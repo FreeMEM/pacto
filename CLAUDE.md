@@ -72,6 +72,8 @@ Estructura:
   - Todo lo nuevo va en Rust (decisión de Francisco). `servidor.py`, `nucleo.py` y `extraer_django.py` son la versión en Python, de referencia; el extractor de Django ya corre en Rust (`nucleo::django`, `pactocode --django RUTA`) y una prueba comprueba que da lo mismo.
   - `pactocode/UX.md` lleva el diseño de la experiencia, el catálogo de capacidades y los temas hechos y pendientes.
   - `python3 pactocode/construir.py` genera `pactocode.html`, suelta y sin servidor.
+  - Paquetes (decidido el 2026-12-16): .deb, AppImage y pacman (.pkg.tar.zst) en GitHub Releases, sin repositorios apt/AUR; Flatpak aplazado (el aislamiento impide lanzar claude, la shell, ssh y git). Los compila `.github/workflows/release.yml` al subir una etiqueta `vX.Y.Z` (versión en `app/Cargo.toml` y `app/escritorio/tauri.conf.json`): Ubuntu 22.04 por la glibc y `makepkg` en Arch. `app/escritorio/empaquetar/` lleva el servicio de usuario, `preparar.sh` (copia el prototipo de Pacto en el paquete) y `renombrar-deb.sh`. Instalado, PactoCode lee de `/usr/share/pactocode` (`main.rs`, `instalado()`), abre las consolas en la carpeta personal (`Estado::carpeta_propia`) y usa el prototipo de `PACTOCODE_PROTOTIPO` para los `.pacto` sueltos. shiva (CachyOS) es la máquina que lo usa instalado.
+  - Temas: claro, oscuro verde y oscuro amarillo (selector en la barra de arriba, `localStorage` de cada PactoCode), para distinguir los de shiva y pegaso abiertos a la vez.
 
 Límites conocidos: inferencia de tipos parcial; desbordamiento comprobado en las fronteras; leer un campo copia; un archivo por programa; niveles 2 y 3 se comportan como el 1; sin `pacto fmt`.
 
