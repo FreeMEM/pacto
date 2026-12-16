@@ -1,0 +1,414 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Pacto Estudio</title>
+<meta name="claude:search" content="Entorno visual para entender y depurar programas escritos en el lenguaje Pacto. Muestra un mapa de llaves y efectos, explicaciones en español de cada función y una depuración paso a paso con puntos de parada por eventos, no por líneas. Parecido a un depurador con viaje en el tiempo y a un diagrama de flujo de datos.">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Space+Grotesk:wght@500;600&family=Inter:wght@400;500;600&family=JetBrains+Mono:wght@400;500&display=swap">
+<style>
+:root{color-scheme:light dark;--bg:light-dark(#ffffff,#0a0d18);--ink:light-dark(#0b0d12,#e8ebf5);--mute:light-dark(#545b6b,#9aa3ba);--zone:light-dark(#eef2ff,#131a2e);--line:light-dark(#cfd6ea,#27304a);--cobalt:light-dark(#1240e0,#5b82ff);--acc:light-dark(#e2470b,#ff7a3d);--bad:light-dark(#c4122f,#ff5d73);--good:light-dark(#0f7a43,#4fd18b);--card:light-dark(#ffffff,#10162a)}
+:root[data-theme=light]{color-scheme:light}:root[data-theme=dark]{color-scheme:dark}
+*{box-sizing:border-box;min-width:0}
+body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.55 Inter,system-ui,sans-serif;overflow-x:clip}
+h1,h2,h3{font-family:"Space Grotesk",Inter,sans-serif;font-weight:600;line-height:1.1;margin:0}
+code,pre,.mono{font-family:"JetBrains Mono",ui-monospace,monospace}
+pre,.scroll{overflow-x:auto}
+button,select,label{font:inherit}
+button,select{min-height:40px;border-radius:6px;border:1px solid var(--line);background:var(--card);color:var(--ink);padding:0 12px;cursor:pointer}
+button:focus-visible,select:focus-visible,input:focus-visible,[tabindex]:focus-visible{outline:3px solid var(--acc);outline-offset:2px}
+.wrap{max-width:1240px;margin:0 auto;padding:0 16px}
+@media (prefers-reduced-motion:reduce){*,*::before,*::after{animation:none!important;transition:none!important}}
+</style>
+</head>
+<body>
+
+<style>
+.strip{background:#1240e0;color:#fff}
+.strip .wrap{display:flex;flex-wrap:wrap;gap:12px 20px;align-items:center;padding-block:14px}
+.strip h1{font-size:clamp(26px,4vw,36px)}
+.strip p{margin:0;opacity:.85;font-size:14px;flex:1 1 260px}
+.progs{background:var(--zone);border-bottom:1px solid var(--line)}
+.progs .wrap{display:flex;gap:8px;overflow-x:auto;padding-block:10px;scroll-snap-type:x proximity}
+.progs button{flex:none;scroll-snap-align:start;text-align:left;line-height:1.2;padding:6px 12px}
+.progs button small{display:block;color:var(--mute);font-size:12px}
+.progs button[aria-pressed=true]{background:var(--cobalt);border-color:var(--cobalt);color:#fff}
+.progs button[aria-pressed=true] small{color:#dfe6ff}
+.prog-sum{display:flex;flex-wrap:wrap;gap:8px 18px;align-items:baseline;padding-block:14px 4px}
+.prog-sum h2{font-size:clamp(22px,3vw,30px)}
+.pill{display:inline-block;font-size:13px;padding:2px 10px;border-radius:99px;background:var(--zone);border:1px solid var(--line)}
+.pill.k{border-color:var(--cobalt);color:var(--cobalt);font-weight:600}
+.pill.bad{border-color:var(--bad);color:var(--bad);font-weight:600}
+</style>
+<header class="strip"><div class="wrap">
+  <h1>Pacto Estudio</h1>
+  <p>Ve qué puede hacer un programa antes de leer su código, y síguelo paso a paso parando en lo que importa: llaves, contratos y cambios. Ejecuciones reales del prototipo 0.1.</p>
+</div></header>
+<nav class="progs" aria-label="Programas"><div class="wrap" id="progs"></div></nav>
+<div class="wrap prog-sum" id="sum"></div>
+
+<style>
+.top{display:grid;grid-template-columns:minmax(0,1.45fr) minmax(0,1fr);gap:20px;padding-block:12px 20px;align-items:start}
+@media(max-width:900px){.top{grid-template-columns:minmax(0,1fr)}}
+.panel{background:var(--card);border:1px solid var(--line);border-radius:10px;padding:16px}
+.panel h3{font-size:18px;margin-bottom:10px;display:flex;justify-content:space-between;gap:10px;align-items:baseline}
+.panel h3 span{font:13px Inter,sans-serif;color:var(--mute)}
+.map-box{background:var(--zone);border-color:transparent}
+#map{width:100%;height:auto;display:block}
+#map text{font-family:Inter,sans-serif}
+.legend{display:flex;flex-wrap:wrap;gap:6px 16px;font-size:13px;color:var(--mute);margin-top:8px}
+.legend i{display:inline-block;width:18px;height:3px;vertical-align:middle;margin-right:6px;border-radius:2px}
+.ctl{display:flex;flex-wrap:wrap;gap:8px;margin-bottom:12px}
+.ctl .go{background:var(--cobalt);border-color:var(--cobalt);color:#fff;font-weight:600}
+.now{border-left:4px solid var(--cobalt);background:var(--zone);border-radius:6px;padding:12px 14px;min-height:120px}
+.now.bad{border-color:var(--bad)}
+.now.eff{border-color:var(--acc)}
+.now .k{font-size:13px;color:var(--mute);margin-bottom:4px}
+.now .t{font-weight:600;font-size:17px;line-height:1.35}
+.now dl{margin:8px 0 0;display:grid;grid-template-columns:auto minmax(0,1fr);gap:2px 10px;font-size:14px}
+.now dt{color:var(--mute)}.now dd{margin:0;font-family:"JetBrains Mono",monospace;font-size:13px;overflow-wrap:anywhere}
+.bp{margin-top:14px;display:grid;gap:4px}
+.bp b{font-family:"Space Grotesk",sans-serif;font-size:15px;margin-bottom:2px}
+.bp label{display:flex;gap:10px;align-items:center;min-height:34px;font-size:15px;cursor:pointer}
+.bp input[type=checkbox]{width:20px;height:20px;accent-color:var(--cobalt)}
+.bp select{min-height:34px;font-size:14px;max-width:180px}
+.bp .row{display:flex;flex-wrap:wrap;gap:8px;align-items:center}
+.out{margin-top:14px}
+.out pre{background:#0b0d12;color:#e8ebf5;border-radius:6px;padding:10px 12px;margin:6px 0 0;min-height:44px;font-size:13px;white-space:pre-wrap}
+</style>
+<main>
+<div class="wrap top">
+  <section class="panel map-box" aria-labelledby="map-h">
+    <h3 id="map-h">Mapa de llaves <span>quién puede tocar qué</span></h3>
+    <div class="scroll"><svg id="map" role="img" aria-label="Mapa de llaves y efectos del programa"></svg></div>
+    <div class="legend">
+      <span><i style="background:var(--cobalt)"></i>llave que se pasa</span>
+      <span><i style="background:var(--acc)"></i>efecto: toca el exterior</span>
+      <span><i style="background:var(--mute)"></i>llamada sin llaves</span>
+    </div>
+  </section>
+  <section class="panel" aria-labelledby="dbg-h">
+    <h3 id="dbg-h">Depurador <span id="pos"></span></h3>
+    <div class="ctl">
+      <button id="b-ini" title="Inicio">⏮ Inicio</button>
+      <button id="b-ant" title="Paso atrás (flecha izquierda)">◀ Atrás</button>
+      <button id="b-sig" title="Paso adelante (flecha derecha)">Paso ▶</button>
+      <button id="b-cont" class="go" title="Hasta el siguiente punto de parada">Continuar ⏭</button>
+    </div>
+    <div class="now" id="now" aria-live="polite"></div>
+    <div class="bp" id="bp">
+      <b>Parar cuando…</b>
+      <label><input type="checkbox" data-k="efecto" checked> se use una llave (efecto)</label>
+      <label><input type="checkbox" data-k="restriccion" checked> se restrinja una llave</label>
+      <label><input type="checkbox" data-k="contrato"> se compruebe un contrato</label>
+      <label><input type="checkbox" data-k="fallo" checked> algo falle</label>
+      <div class="row"><label><input type="checkbox" data-k="llamada"> se entre en</label><select id="bp-fn" aria-label="Función"></select></div>
+      <div class="row"><label><input type="checkbox" data-k="cambio"> cambie</label><select id="bp-var" aria-label="Variable"></select></div>
+    </div>
+    <div class="out"><b style="font-family:'Space Grotesk',sans-serif">Salida hasta este paso</b><pre id="out"></pre></div>
+  </section>
+</div>
+
+<style>
+.mid{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:20px;padding-bottom:20px}
+@media(max-width:900px){.mid{grid-template-columns:minmax(0,1fr)}}
+.ev{list-style:none;margin:0;padding:0;max-height:430px;overflow-y:auto;border-top:1px solid var(--line)}
+.ev li{border-bottom:1px solid var(--line)}
+.ev button{all:unset;box-sizing:border-box;display:flex;gap:8px;width:100%;padding:7px 8px;font-size:14px;cursor:pointer;align-items:baseline}
+.ev button:focus-visible{outline:3px solid var(--acc)}
+.ev li.cur button{background:var(--zone);font-weight:600}
+.ev li.hit button::after{content:"●";color:var(--acc);margin-left:auto;font-size:11px}
+.tag{flex:none;font-size:11px;font-weight:600;padding:1px 6px;border-radius:4px;border:1px solid var(--line);color:var(--mute);min-width:74px;text-align:center}
+.tag.efecto,.tag.restriccion{color:var(--acc);border-color:var(--acc)}
+.tag.contrato{color:var(--cobalt);border-color:var(--cobalt)}
+.tag.fallo,.tag.nok{color:var(--bad);border-color:var(--bad)}
+.cards{display:grid;gap:10px}
+.fcard{border:1px solid var(--line);border-radius:8px;padding:12px 14px;background:var(--card)}
+.fcard.on{border-color:var(--cobalt);box-shadow:0 0 0 2px var(--cobalt) inset}
+.fcard h4{margin:0 0 4px;font:600 16px "JetBrains Mono",monospace;display:flex;gap:8px;align-items:center;flex-wrap:wrap}
+.fcard p{margin:2px 0;font-size:15px}
+.fcard .c{color:var(--cobalt)}
+.diag{border-left:4px solid var(--bad);background:var(--zone);padding:10px 12px;border-radius:6px;margin-bottom:10px}
+.diag b{color:var(--bad)}
+</style>
+<div class="wrap mid">
+  <section class="panel" aria-labelledby="ev-h">
+    <h3 id="ev-h">Lo que pasó <span>cada evento de la ejecución</span></h3>
+    <ol class="ev" id="ev"></ol>
+  </section>
+  <section class="panel" aria-labelledby="ex-h">
+    <h3 id="ex-h">Qué hace cada función <span>generado de firmas y contratos, sin IA</span></h3>
+    <div id="diags"></div>
+    <div class="cards" id="cards"></div>
+  </section>
+</div>
+
+<style>
+.code{padding-bottom:40px}
+.code pre{background:var(--zone);border-radius:10px;padding:14px 16px;font-size:13.5px;line-height:1.6;margin:0}
+.kw{color:var(--cobalt);font-weight:600}.st{color:var(--acc)}.cm{color:var(--mute);font-style:italic}
+.code .bar{display:flex;flex-wrap:wrap;justify-content:space-between;gap:10px;align-items:center;margin-bottom:10px}
+.switch{display:flex;gap:8px;align-items:center;font-size:15px;cursor:pointer}
+.switch input{width:20px;height:20px;accent-color:var(--cobalt)}
+.foot{color:var(--mute);font-size:13px;padding-bottom:30px}
+</style>
+<section class="wrap code" aria-labelledby="code-h">
+  <div class="bar">
+    <h3 id="code-h" style="font-size:20px">Código</h3>
+    <label class="switch"><input type="checkbox" id="es"> Ver palabras clave en español</label>
+  </div>
+  <pre id="src"></pre>
+</section>
+<p class="wrap foot">Las ejecuciones se grabaron con el prototipo de Pacto 0.1 (Python) y aquí se reproducen: por eso se puede ir hacia atrás. El código se guarda siempre con palabras clave en inglés; la vista en español solo cambia cómo se muestra.</p>
+</main>
+
+<script id="datos" type="application/json">/*DATOS*/</script>
+<script>
+{
+const D = JSON.parse(document.getElementById('datos').textContent);
+const $ = id => document.getElementById(id);
+const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+const KEYN = {Console:'Pantalla y teclado', FsRead:'Disco · lectura', FsWrite:'Disco · escritura', Clock:'Reloj'};
+const KEYS = {Console:'la consola', FsRead:'lectura de disco', FsWrite:'escritura en disco', Clock:'el reloj'};
+const TAG = {llamada:'llamada', retorno:'retorno', contrato:'contrato', efecto:'efecto', restriccion:'restricción', cambio:'cambio', fallo:'fallo'};
+let P = null, cur = -1;
+
+function pick(clave){
+  P = D.find(p => p.clave === clave) || D[0];
+  try { history.replaceState(null, '', '#' + P.clave); } catch(e) {}
+  for (const b of document.querySelectorAll('#progs button')) b.setAttribute('aria-pressed', b.dataset.k === P.clave);
+  const m = P.modelo, bad = P.diagnosticos.filter(d => d.gravedad !== 'aviso');
+  $('sum').innerHTML = `<h2>${esc(P.resumen)}</h2><span class="pill mono">${esc(P.archivo)}</span>` +
+    (m && m.llaves_pedidas.length ? m.llaves_pedidas.map(k => `<span class="pill k">pide ${esc(KEYS[k]||k)}</span>`).join('') : '<span class="pill">no pide llaves</span>') +
+    (bad.length ? `<span class="pill bad">${esc(bad[0].codigo)}</span>` : '');
+  const fns = m ? m.funciones.map(f => f.nombre) : [];
+  $('bp-fn').innerHTML = fns.map(n => `<option>${esc(n)}</option>`).join('');
+  const vars = [...new Set(P.eventos.filter(e => e.t === 'cambio').map(e => e.var))];
+  $('bp-var').innerHTML = vars.length ? vars.map(v => `<option>${esc(v)}</option>`).join('') : '<option value="">(ninguna)</option>';
+  renderCards(); renderSrc(); renderEvents(); drawMap();
+  cur = -1; go(firstStop());
+}
+
+function hit(e){
+  for (const c of document.querySelectorAll('#bp input[type=checkbox]')){
+    if (!c.checked) continue;
+    const k = c.dataset.k;
+    if (k === 'llamada' && e.t === 'llamada' && e.fn === $('bp-fn').value) return true;
+    if (k === 'cambio' && e.t === 'cambio' && e.var === $('bp-var').value) return true;
+    if (k === 'contrato' && e.t === 'contrato') return true;
+    if (k === 'fallo' && (e.t === 'fallo' || (e.t === 'contrato' && !e.ok))) return true;
+    if ((k === 'efecto' || k === 'restriccion') && e.t === k) return true;
+  }
+  return false;
+}
+function firstStop(){ return P.eventos.length ? 0 : -1; }
+function go(i){
+  const n = P.eventos.length;
+  cur = Math.max(n ? 0 : -1, Math.min(i, n - 1));
+  renderNow(); markEvents(); highlightMap(); renderOut();
+}
+function cont(){
+  for (let i = cur + 1; i < P.eventos.length; i++) if (hit(P.eventos[i])) return go(i);
+  go(P.eventos.length - 1);
+}
+
+function sentence(e){
+  const a = e.args ? Object.entries(e.args) : [];
+  switch (e.t){
+    case 'llamada': return [e.desde ? `${e.desde} llama a ${e.fn}` : `El sistema arranca ${e.fn}`, a.map(([k,v]) => [k + (v.modo === 'own' ? '' : ' · ' + v.modo), v.valor])];
+    case 'retorno': return [`${e.fn} termina y devuelve un valor`, [['valor', e.valor]]];
+    case 'contrato': return [`${e.clase === 'requires' ? 'Exige' : 'Garantiza'} (${e.fn}): «${e.texto}» ${e.ok ? '✓ se cumple' : '✗ no se cumple'}`, []];
+    case 'efecto': return [`${e.fn} usa su llave ${e.variable} para ${e.metodo}`, [['llave', e.llave], ['efecto', e.efecto], ...e.detalle.map((d,i) => ['dato ' + (i+1), d]), ['resultado', e.resultado]]];
+    case 'restriccion': return [`${e.fn} restringe la llave ${e.variable}`, [['antes', e.llave], ['ahora', e.nueva]]];
+    case 'cambio': return [`${e.fn} cambia ${e.destino}`, [[e.var, e.valor]]];
+    case 'fallo': return [`Fallo ${e.codigo}: ${e.mensaje}`, []];
+  }
+  return [e.t, []];
+}
+function renderNow(){
+  const box = $('now');
+  if (cur < 0){
+    const d = P.diagnosticos.find(d => d.gravedad === 'error');
+    box.className = 'now bad';
+    box.innerHTML = `<div class="k">No se ejecutó</div><div class="t">${esc(d ? 'El programa no compila: ' + d.mensaje : 'No hay eventos')}</div>`;
+    $('pos').textContent = ''; return;
+  }
+  const e = P.eventos[cur], [t, rows] = sentence(e);
+  const bad = e.t === 'fallo' || (e.t === 'contrato' && !e.ok);
+  box.className = 'now' + (bad ? ' bad' : (e.t === 'efecto' || e.t === 'restriccion') ? ' eff' : '');
+  box.innerHTML = `<div class="k">Paso ${cur + 1} · ${TAG[e.t]} · en ${esc(e.fn || 'sistema')}</div><div class="t">${esc(t)}</div>` +
+    (rows.length ? `<dl>${rows.map(([k,v]) => `<dt>${esc(k)}</dt><dd>${esc(v)}</dd>`).join('')}</dl>` : '');
+  $('pos').textContent = `paso ${cur + 1} de ${P.eventos.length}`;
+}
+function renderOut(){
+  const lines = P.eventos.slice(0, cur + 1).filter(e => e.t === 'efecto' && e.metodo === 'print').map(e => (e.detalle[0] || '').replace(/^"|"$/g, ''));
+  const tail = cur === P.eventos.length - 1 ? P.salida.split('\n').filter(l => l.startsWith('main terminó')) : [];
+  const fail = P.eventos.slice(0, cur + 1).find(e => e.t === 'fallo');
+  $('out').textContent = [...lines, ...tail, ...(fail ? ['⛔ ' + fail.codigo + ': ' + fail.mensaje] : [])].join('\n') || '(nada todavía)';
+}
+
+function renderEvents(){
+  $('ev').innerHTML = P.eventos.map((e, i) => {
+    const [t] = sentence(e), bad = e.t === 'fallo' || (e.t === 'contrato' && !e.ok);
+    return `<li data-i="${i}"><button style="padding-left:${8 + Math.min(e.nivel, 4) * 14}px"><span class="tag ${bad ? 'nok' : e.t}">${TAG[e.t]}</span><span>${esc(t)}</span></button></li>`;
+  }).join('') || '<li style="padding:10px;color:var(--mute)">Sin ejecución: el programa no pasó la comprobación.</li>';
+}
+function markEvents(){
+  for (const li of $('ev').children){
+    const i = +li.dataset.i; if (isNaN(i)) continue;
+    li.classList.toggle('cur', i === cur);
+    li.classList.toggle('hit', hit(P.eventos[i]));
+  }
+  const c = $('ev').querySelector('.cur');
+  if (c) { const box = $('ev'); const top = c.offsetTop - box.offsetTop; if (top < box.scrollTop || top > box.scrollTop + box.clientHeight - 40) box.scrollTop = top - 120; }
+}
+
+function renderCards(){
+  const m = P.modelo;
+  $('diags').innerHTML = P.diagnosticos.filter(d => d.gravedad === 'error').map(d =>
+    `<div class="diag"><b>${esc(d.codigo)}</b> ${esc(d.mensaje)}<br><small>línea ${d.donde.linea}${d.donde.funcion ? ' · en ' + esc(d.donde.funcion) : ''}${d.arreglos ? ' · arreglo: ' + esc(d.arreglos[0].descripcion) : ''}</small></div>`).join('');
+  if (!m){ $('cards').innerHTML = ''; return; }
+  $('cards').innerHTML = m.funciones.map(f => `<article class="fcard" id="card-${esc(f.nombre)}">
+    <h4>${esc(f.nombre)} ${f.pura ? '<span class="pill">pura</span>' : f.efectos.map(x => `<span class="pill" style="color:var(--acc);border-color:var(--acc)">${esc(x)}</span>`).join('')}</h4>
+    ${f.explicacion.map(l => `<p class="${/^(Exige|Garantiza)/.test(l) ? 'c' : ''}">${esc(l)}</p>`).join('')}</article>`).join('');
+}
+
+const ES = {module:'módulo',level:'nivel',pub:'pub',type:'tipo',enum:'enum',fn:'función',let:'sea',mut:'mut',ref:'ref',if:'si',else:'sino',match:'según',for:'para',in:'en',while:'mientras',return:'devuelve',effects:'efectos',requires:'exige',ensures:'garantiza',where:'donde',true:'cierto',false:'falso',and:'y',or:'o',not:'no',old:'antes',result:'resultado',value:'valor'};
+function renderSrc(){
+  const es = $('es').checked;
+  const re = /(\/\/[^\n]*)|("(?:[^"\\]|\\.)*")|\b([A-Za-z_]\w*)\b/g;
+  let html = '', last = 0, m;
+  const s = P.fuente;
+  while ((m = re.exec(s))){
+    html += esc(s.slice(last, m.index)); last = re.lastIndex;
+    if (m[1]) html += `<span class="cm">${esc(m[1])}</span>`;
+    else if (m[2]) html += `<span class="st">${esc(m[2])}</span>`;
+    else if (m[3] in ES) html += `<span class="kw">${esc(es ? ES[m[3]] : m[3])}</span>`;
+    else html += esc(m[3]);
+  }
+  $('src').innerHTML = html + esc(s.slice(last));
+}
+
+const NS = 'http://www.w3.org/2000/svg';
+let geo = {};
+function drawMap(){
+  const svg = $('map'), m = P.modelo;
+  svg.innerHTML = '';
+  if (!m){ svg.setAttribute('viewBox', '0 0 760 120'); svg.innerHTML = '<text x="20" y="60" fill="currentColor">Sin modelo: el programa no se pudo leer.</text>'; return; }
+  const fns = m.funciones, main = fns.find(f => f.nombre === 'main'), others = fns.filter(f => f !== main);
+  const res = [...new Set(fns.flatMap(f => f.usos_de_llave.map(u => u.llave)))];
+  const restr = fns.flatMap(f => f.restricciones);
+  const W = 760, NH = 52, gap = 16, top = 40;
+  const nTop = Math.max(others.length, 1);
+  const topH = nTop * (NH + gap) - gap;
+  const resY = top + topH + 70, resW = 190;
+  const resCols = 2, resRows = Math.ceil(res.length / resCols);
+  const H = res.length ? resY + resRows * (NH + gap) + 4 : top + topH + 20;
+  svg.setAttribute('viewBox', `0 0 ${W} ${H}`);
+  svg.style.minWidth = '600px';
+  geo = {};
+  const midY = top + topH / 2 - NH / 2;
+  const place = (id, x, y, w) => geo[id] = {x, y, w, h: NH};
+  place('sistema', 16, midY, 130);
+  if (main) place('fn:main', 262, midY, 150);
+  others.forEach((f, i) => place('fn:' + f.nombre, 520, top + i * (NH + gap), 170));
+  res.forEach((k, i) => place('res:' + k, 16 + (i % resCols) * (resW + 40) + 60, resY + Math.floor(i / resCols) * (NH + gap), resW));
+  const el = (t, a, p = svg) => { const e = document.createElementNS(NS, t); for (const k in a) e.setAttribute(k, a[k]); p.appendChild(e); return e; };
+  const defs = el('defs', {});
+  for (const [id, col] of [['a-k','var(--cobalt)'],['a-e','var(--acc)'],['a-m','var(--mute)']]){
+    const mk = el('marker', {id, viewBox:'0 0 10 10', refX:9, refY:5, markerWidth:10, markerHeight:10, markerUnits:'userSpaceOnUse', orient:'auto-start-reverse'}, defs);
+    el('path', {d:'M0 0L10 5L0 10z', fill:col}, mk);
+  }
+  const head = (x, y, t) => { el('text', {x, y, 'font-size':12, fill:'var(--mute)', 'letter-spacing':'.04em'}).textContent = t; };
+  head(16, 22, 'SISTEMA'); if (main) head(262, 22, 'PROGRAMA'); if (others.length) head(520, 22, 'FUNCIONES');
+  if (res.length) head(16, resY - 16, 'EXTERIOR');
+  const edges = el('g', {});
+  const edge = (a, b, kind, label, id, down) => {
+    const A = geo[a], B = geo[b]; if (!A || !B) return;
+    let d, lx, ly;
+    if (down) {
+      const fromMain = a === 'fn:main';
+      const x1 = fromMain ? A.x + A.w / 2 : A.x, y1 = fromMain ? A.y + A.h : A.y + A.h / 2;
+      const x2 = B.x + B.w / 2, y2 = B.y - 4;
+      d = fromMain ? `M${x1} ${y1}C${x1} ${(y1 + y2) / 2} ${x2} ${(y1 + y2) / 2} ${x2} ${y2}` : `M${x1} ${y1}C${x1 - 60} ${y1} ${x2} ${y1} ${x2} ${y2}`;
+      lx = (x1 + x2) / 2; ly = (y1 + y2) / 2 + 4;
+    } else {
+      const x1 = A.x + A.w, y1 = A.y + A.h / 2, x2 = B.x - 4, y2 = B.y + B.h / 2, mx = (x1 + x2) / 2;
+      d = `M${x1} ${y1}C${mx} ${y1} ${mx} ${y2} ${x2} ${y2}`; lx = mx; ly = (y1 + y2) / 2 - 7;
+    }
+    const col = kind === 'k' ? 'var(--cobalt)' : kind === 'e' ? 'var(--acc)' : 'var(--mute)';
+    const g = el('g', {'data-edge': id || ''}, edges);
+    el('path', {d, fill:'none', stroke:col, 'stroke-width': kind === 'm' ? 1.4 : 2.2, 'stroke-dasharray': kind === 'm' ? '4 4' : '', 'marker-end':`url(#a-${kind})`}, g);
+    if (label){ const t = el('text', {x:lx, y:ly, 'text-anchor':'middle', 'font-size':11.5, fill:col, 'font-weight':600, 'paint-order':'stroke', stroke:'var(--zone)', 'stroke-width':5}, g); t.textContent = label; }
+  };
+  if (main) edge('sistema', 'fn:main', 'k', m.llaves_pedidas.join(' + ') || 'sin llaves', 'arranque');
+  for (const f of fns) for (const c of f.llamadas){
+    const keys = c.args.filter(a => a.llave);
+    edge('fn:' + f.nombre, 'fn:' + c.fn, keys.length ? 'k' : 'm', keys.map(a => (a.modo === 'own' ? '' : a.modo + ' ') + a.expresion).join(', '), 'call:' + f.nombre + '>' + c.fn);
+  }
+  for (const f of fns){
+    const byKey = {};
+    for (const u of f.usos_de_llave) (byKey[u.llave] = byKey[u.llave] || []).push(u.metodo);
+    for (const k in byKey) edge('fn:' + f.nombre, 'res:' + k, 'e', [...new Set(byKey[k])].join(', '), 'eff:' + f.nombre + '>' + k, true);
+  }
+  const box = (id, title, sub, opts = {}) => {
+    const G = geo[id]; if (!G) return;
+    const g = el('g', {'data-node': id});
+    el('rect', {x:G.x, y:G.y, width:G.w, height:G.h, rx:8, fill: opts.fill || 'var(--card)', stroke: opts.stroke || 'var(--line)', 'stroke-width': 1.5}, g);
+    el('text', {x:G.x + 10, y:G.y + 21, 'font-size':14, 'font-weight':600, fill: opts.ink || 'var(--ink)', 'font-family':'JetBrains Mono, monospace'}, g).textContent = title;
+    el('text', {x:G.x + 10, y:G.y + 40, 'font-size':11.5, fill: opts.subcol || 'var(--mute)'}, g).textContent = sub;
+    if (id.startsWith('fn:')) { g.style.cursor = 'pointer'; g.setAttribute('tabindex', '0'); g.addEventListener('click', () => focusCard(id.slice(3))); g.addEventListener('keydown', ev => { if (ev.key === 'Enter') focusCard(id.slice(3)); }); }
+  };
+  box('sistema', 'PactoOS', 'concede las llaves', {fill:'#1240e0', stroke:'#1240e0', ink:'#fff', subcol:'#dfe6ff'});
+  for (const f of fns) box('fn:' + f.nombre, f.nombre, f.pura ? 'pura' : f.efectos.join(', '), f.pura ? {} : {stroke:'var(--acc)'});
+  for (const k of res){
+    const r = restr.find(r => r.llave === k);
+    box('res:' + k, KEYN[k] || k, r ? 'solo la carpeta ' + r.carpeta + '/' : 'sin límite de carpeta', {fill:'var(--card)', stroke:'var(--acc)'});
+  }
+  svg.insertBefore(edges, svg.querySelector('[data-node]'));
+}
+function highlightMap(){
+  const svg = $('map');
+  for (const r of svg.querySelectorAll('[data-node] rect')) r.style.strokeWidth = '';
+  for (const g of svg.querySelectorAll('[data-edge]')) g.style.opacity = '';
+  for (const p of svg.querySelectorAll('[data-edge] path')) p.style.strokeWidth = '';
+  document.querySelectorAll('.fcard.on').forEach(c => c.classList.remove('on'));
+  if (cur < 0) return;
+  const e = P.eventos[cur];
+  const n = svg.querySelector(`[data-node="fn:${CSS.escape(e.fn || '')}"] rect`);
+  if (n) n.style.strokeWidth = '4';
+  const card = document.getElementById('card-' + e.fn); if (card) card.classList.add('on');
+  let id = null;
+  if (e.t === 'llamada') id = e.desde ? `call:${e.desde}>${e.fn}` : 'arranque';
+  if (e.t === 'efecto') { const k = (e.llave.match(/llave (\w+)/) || [])[1]; id = `eff:${e.fn}>${k}`; }
+  if (id) { const g = svg.querySelector(`[data-edge="${CSS.escape(id)}"]`); if (g) g.querySelector('path').style.strokeWidth = '5'; }
+}
+function focusCard(name){
+  const c = document.getElementById('card-' + name); if (!c) return;
+  document.querySelectorAll('.fcard.on').forEach(x => x.classList.remove('on'));
+  c.classList.add('on'); c.scrollIntoView({block:'nearest', behavior:'smooth'});
+  $('bp-fn').value = name;
+}
+
+$('progs').innerHTML = D.map(p => `<button data-k="${esc(p.clave)}" aria-pressed="false">${esc(p.clave)}<small>${esc(p.resumen)}</small></button>`).join('');
+$('progs').addEventListener('click', ev => { const b = ev.target.closest('button'); if (b) pick(b.dataset.k); });
+$('ev').addEventListener('click', ev => { const li = ev.target.closest('li'); if (li && li.dataset.i) go(+li.dataset.i); });
+$('b-ini').onclick = () => go(0);
+$('b-ant').onclick = () => go(cur - 1);
+$('b-sig').onclick = () => go(cur + 1);
+$('b-cont').onclick = cont;
+$('bp').addEventListener('change', markEvents);
+$('es').addEventListener('change', renderSrc);
+document.addEventListener('keydown', ev => {
+  if (ev.target.closest('select,input')) return;
+  if (ev.key === 'ArrowRight') go(cur + 1);
+  if (ev.key === 'ArrowLeft') go(cur - 1);
+});
+const start = () => pick((location.hash || '#gastos').slice(1));
+window.addEventListener('hashchange', () => { if (!P || location.hash.slice(1) !== P.clave) start(); });
+start();
+}
+</script>
+</body>
+</html>

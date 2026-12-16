@@ -1,0 +1,16 @@
+module fallos.ejecucion
+
+type Counter { name: Text, count: U32 }
+
+fn bump(c: mut Counter, by: U32)
+    requires by > 0 "hay que sumar al menos 1"
+    ensures c.count == old(c.count) + by
+{
+    c.count = c.count + by;
+}
+
+fn main(out: Key[Console]) effects { console.print } {
+    let mut visits = Counter { name: "visitas", count: 0 };
+    bump(mut visits, 0);
+    out.print(visits.count.to_text());
+}

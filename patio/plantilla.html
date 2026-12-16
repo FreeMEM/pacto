@@ -1,0 +1,775 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Pacto · patio de juegos</title>
+<meta name="description" content="Prueba Pacto en el navegador: un lenguaje que escribe una IA y revisa una persona. Efectos en la firma, llaves en lugar de permisos globales y contratos que se comprueban.">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://cdn.jsdelivr.net">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Space+Grotesk:wght@500;600&family=Inter:wght@400;500;600&family=JetBrains+Mono:wght@400;500&display=swap">
+<style>
+:root{color-scheme:light dark;--bg:light-dark(#ffffff,#0a0d18);--ink:light-dark(#0b0d12,#e8ebf5);--mute:light-dark(#545b6b,#9aa3ba);--zone:light-dark(#eef2ff,#131a2e);--line:light-dark(#cfd6ea,#27304a);--cobalt:light-dark(#1240e0,#5b82ff);--acc:light-dark(#e2470b,#ff7a3d);--bad:light-dark(#c4122f,#ff5d73);--good:light-dark(#0f7a43,#4fd18b);--card:light-dark(#ffffff,#10162a);--badbg:light-dark(#fde8ec,#3a1420);--warnbg:light-dark(#fff1e6,#33200f)}
+*{box-sizing:border-box;min-width:0}
+body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.55 Inter,system-ui,sans-serif;overflow-x:clip}
+h1,h2,h3{font-family:"Space Grotesk",Inter,sans-serif;font-weight:600;line-height:1.1;margin:0}
+code,pre,.mono{font-family:"JetBrains Mono",ui-monospace,monospace}
+pre,.scroll{overflow-x:auto}
+button,select,label,textarea{font:inherit}
+button,select{min-height:40px;border-radius:6px;border:1px solid var(--line);background:var(--card);color:var(--ink);padding:0 12px;cursor:pointer}
+button:disabled{opacity:.5;cursor:default}
+button:focus-visible,select:focus-visible,input:focus-visible,textarea:focus-visible,[tabindex]:focus-visible{outline:3px solid var(--acc);outline-offset:2px}
+.wrap{max-width:1320px;margin:0 auto;padding:0 16px}
+@media (prefers-reduced-motion:reduce){*,*::before,*::after{animation:none!important;transition:none!important}}
+
+.strip{background:#1240e0;color:#fff}
+.strip .wrap{display:flex;flex-wrap:wrap;gap:10px 22px;align-items:center;padding-block:14px}
+.strip h1{font-size:clamp(26px,4vw,36px)}
+.strip h1 small{font:500 15px Inter,sans-serif;opacity:.8;margin-left:8px}
+.strip p{margin:0;opacity:.88;font-size:14px;flex:1 1 320px;max-width:720px}
+.estado{font-size:13px;padding:4px 12px;border-radius:99px;background:rgba(255,255,255,.14);border:1px solid rgba(255,255,255,.35);white-space:nowrap}
+.estado.ok::before{content:"● ";color:#7dffb4}
+.estado.mal{background:#c4122f;border-color:#fff}
+
+.barra{background:var(--zone);border-bottom:1px solid var(--line)}
+.barra .wrap{display:flex;flex-wrap:wrap;gap:8px 10px;align-items:center;padding-block:10px}
+.barra select{max-width:min(100%,420px)}
+.barra .go{background:var(--cobalt);border-color:var(--cobalt);color:#fff;font-weight:600}
+.barra .hint{color:var(--mute);font-size:13px}
+.barra .sp{flex:1}
+.aviso-corto{font-size:13px;color:var(--good)}
+
+.juego{display:grid;grid-template-columns:minmax(0,1.25fr) minmax(0,1fr);gap:20px;padding-block:16px 20px;align-items:start}
+@media(max-width:960px){.juego{grid-template-columns:minmax(0,1fr)}}
+.panel{background:var(--card);border:1px solid var(--line);border-radius:10px;padding:16px}
+.panel h3{font-size:18px;margin-bottom:10px;display:flex;justify-content:space-between;gap:10px;align-items:baseline;flex-wrap:wrap}
+.panel h3 span{font:13px Inter,sans-serif;color:var(--mute)}
+.lado{display:grid;gap:16px}
+
+/* editor: un textarea transparente sobre el código coloreado */
+.ed{display:grid;grid-template-columns:auto minmax(0,1fr);border:1px solid var(--line);border-radius:10px;background:var(--zone);height:min(64vh,660px);min-height:340px;overflow:hidden}
+.ed:focus-within{border-color:var(--cobalt);box-shadow:0 0 0 1px var(--cobalt)}
+.gut{font-variant-ligatures:none;padding:12px 8px 12px 12px;text-align:right;color:var(--mute);font:13.5px/1.6 "JetBrains Mono",monospace;user-select:none;overflow:hidden;white-space:pre;border-right:1px solid var(--line)}
+.gut .err{color:var(--bad);font-weight:600}.gut .warn{color:var(--acc);font-weight:600}
+.ed-in{position:relative;overflow:hidden}
+#hl,#code{position:absolute;inset:0;margin:0;padding:12px 14px;font:13.5px/1.6 "JetBrains Mono",monospace;white-space:pre;tab-size:4;border:0;letter-spacing:0;font-variant-ligatures:none}
+#hl{pointer-events:none;overflow:hidden;color:var(--ink)}
+#hl .l{width:max-content;min-width:100%}
+#hl .l.err{background:var(--badbg)}#hl .l.warn{background:var(--warnbg)}
+#code{overflow:auto;background:transparent;color:transparent;caret-color:var(--ink);resize:none;outline:none;width:100%;height:100%}
+#code::selection{background:color-mix(in srgb,var(--cobalt) 32%,transparent);color:transparent}
+.kw{color:var(--cobalt);font-weight:600}.st{color:var(--acc)}.cm{color:var(--mute);font-style:italic}.nu{color:var(--good)}.ty{color:light-dark(#7a2dbd,#c79bff)}
+
+.tabs{margin-top:12px}
+.tabs [role=tablist]{display:flex;gap:6px;flex-wrap:wrap}
+.tabs [role=tab]{min-height:36px;font-size:14px}
+.tabs [role=tab][aria-selected=true]{background:var(--cobalt);border-color:var(--cobalt);color:#fff}
+.tabs [role=tabpanel]{margin-top:10px;border:1px solid var(--line);border-radius:10px;padding:12px 14px;background:var(--card)}
+.tabs p{margin:0 0 8px;font-size:14px;color:var(--mute)}
+.llaves{display:grid;grid-template-columns:repeat(auto-fit,minmax(220px,1fr));gap:4px 16px}
+.llaves label{display:flex;gap:10px;align-items:center;min-height:34px;font-size:15px;cursor:pointer}
+.llaves input{width:20px;height:20px;accent-color:var(--cobalt)}
+.llaves code{font-size:13px}
+.disco-bar{display:flex;flex-wrap:wrap;gap:8px;align-items:center;margin-bottom:8px}
+.tabs textarea{width:100%;min-height:120px;border:1px solid var(--line);border-radius:6px;background:var(--zone);color:var(--ink);padding:8px 10px;font:13px/1.5 "JetBrains Mono",monospace;resize:vertical}
+
+.ok-box{border-left:4px solid var(--good);background:var(--zone);padding:10px 12px;border-radius:6px;font-weight:600}
+.diag{border-left:4px solid var(--bad);background:var(--zone);padding:10px 12px;border-radius:6px;margin-bottom:10px}
+.diag.aviso{border-color:var(--acc)}
+.diag .cab{display:flex;gap:8px;align-items:baseline;justify-content:space-between;flex-wrap:wrap}
+.diag b{color:var(--bad)}.diag.aviso b{color:var(--acc)}
+.diag pre{margin:6px 0;font-size:12.5px;line-height:1.45;color:var(--mute)}
+.diag small{display:block;color:var(--mute);font-size:13px}
+.diag .ir{min-height:30px;font-size:13px;padding:0 10px}
+.salida pre{background:#0b0d12;color:#e8ebf5;border-radius:6px;padding:10px 12px;margin:0;min-height:60px;font-size:13px;white-space:pre-wrap;max-height:260px;overflow:auto}
+.salida .fin{margin-top:8px;font-size:14px}
+.pill{display:inline-block;font-size:13px;padding:2px 10px;border-radius:99px;background:var(--zone);border:1px solid var(--line)}
+.pill.k{border-color:var(--cobalt);color:var(--cobalt);font-weight:600}
+.pill.bad{border-color:var(--bad);color:var(--bad);font-weight:600}
+.pill.good{border-color:var(--good);color:var(--good);font-weight:600}
+.cards{display:grid;gap:10px;max-height:420px;overflow-y:auto}
+.fcard{border:1px solid var(--line);border-radius:8px;padding:12px 14px;background:var(--card)}
+.fcard.on{border-color:var(--cobalt);box-shadow:0 0 0 2px var(--cobalt) inset}
+.fcard h4{margin:0 0 4px;font:600 16px "JetBrains Mono",monospace;display:flex;gap:8px;align-items:center;flex-wrap:wrap}
+.fcard p{margin:2px 0;font-size:15px}
+.fcard .c{color:var(--cobalt)}
+.vacio{color:var(--mute);font-size:15px;margin:0}
+
+/* estudio: mapa, depurador y eventos */
+.sec-h{display:flex;flex-wrap:wrap;gap:6px 14px;align-items:baseline;padding-top:8px}
+.sec-h h2{font-size:clamp(22px,3vw,28px)}
+.sec-h p{margin:0;color:var(--mute);font-size:15px}
+.top{display:grid;grid-template-columns:minmax(0,1.45fr) minmax(0,1fr);gap:20px;padding-block:12px 20px;align-items:start}
+@media(max-width:900px){.top{grid-template-columns:minmax(0,1fr)}}
+.map-box{background:var(--zone);border-color:transparent}
+#map{width:100%;height:auto;display:block}
+#map text{font-family:Inter,sans-serif}
+.legend{display:flex;flex-wrap:wrap;gap:6px 16px;font-size:13px;color:var(--mute);margin-top:8px}
+.legend i{display:inline-block;width:18px;height:3px;vertical-align:middle;margin-right:6px;border-radius:2px}
+.ctl{display:flex;flex-wrap:wrap;gap:8px;margin-bottom:12px}
+.ctl .go{background:var(--cobalt);border-color:var(--cobalt);color:#fff;font-weight:600}
+.now{border-left:4px solid var(--cobalt);background:var(--zone);border-radius:6px;padding:12px 14px;min-height:120px}
+.now.bad{border-color:var(--bad)}
+.now.eff{border-color:var(--acc)}
+.now .k{font-size:13px;color:var(--mute);margin-bottom:4px}
+.now .t{font-weight:600;font-size:17px;line-height:1.35}
+.now dl{margin:8px 0 0;display:grid;grid-template-columns:auto minmax(0,1fr);gap:2px 10px;font-size:14px}
+.now dt{color:var(--mute)}.now dd{margin:0;font-family:"JetBrains Mono",monospace;font-size:13px;overflow-wrap:anywhere}
+.bp{margin-top:14px;display:grid;gap:4px}
+.bp b{font-family:"Space Grotesk",sans-serif;font-size:15px;margin-bottom:2px}
+.bp label{display:flex;gap:10px;align-items:center;min-height:34px;font-size:15px;cursor:pointer}
+.bp input[type=checkbox]{width:20px;height:20px;accent-color:var(--cobalt)}
+.bp select{min-height:34px;font-size:14px;max-width:180px}
+.bp .row{display:flex;flex-wrap:wrap;gap:8px;align-items:center}
+.out{margin-top:14px}
+.out pre{background:#0b0d12;color:#e8ebf5;border-radius:6px;padding:10px 12px;margin:6px 0 0;min-height:44px;font-size:13px;white-space:pre-wrap}
+.ev{list-style:none;margin:0;padding:0;max-height:430px;overflow-y:auto;border-top:1px solid var(--line)}
+.ev li{border-bottom:1px solid var(--line)}
+.ev button{all:unset;box-sizing:border-box;display:flex;gap:8px;width:100%;padding:7px 8px;font-size:14px;cursor:pointer;align-items:baseline}
+.ev button:focus-visible{outline:3px solid var(--acc)}
+.ev li.cur button{background:var(--zone);font-weight:600}
+.ev li.hit button::after{content:"●";color:var(--acc);margin-left:auto;font-size:11px}
+.tag{flex:none;font-size:11px;font-weight:600;padding:1px 6px;border-radius:4px;border:1px solid var(--line);color:var(--mute);min-width:74px;text-align:center}
+.tag.efecto,.tag.restriccion{color:var(--acc);border-color:var(--acc)}
+.tag.contrato{color:var(--cobalt);border-color:var(--cobalt)}
+.tag.fallo,.tag.nok{color:var(--bad);border-color:var(--bad)}
+.foot{color:var(--mute);font-size:13px;padding-bottom:30px}
+.sr{position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0 0 0 0)}
+</style>
+</head>
+<body>
+
+<header class="strip"><div class="wrap">
+  <h1>Pacto<small>patio de juegos</small></h1>
+  <p>Un lenguaje que escribe una IA y revisa una persona. Los efectos van en la firma, los permisos son llaves que solo da el sistema y los contratos se comprueban. Todo corre en tu navegador.</p>
+  <span class="estado" id="estado" role="status">Cargando Python…</span>
+</div></header>
+
+<nav class="barra" aria-label="Herramientas"><div class="wrap">
+  <label class="sr" for="ej">Ejemplo</label>
+  <select id="ej"></select>
+  <button id="run" class="go" disabled title="Ctrl+Enter">Ejecutar ▶</button>
+  <span class="hint">Ctrl+Enter</span>
+  <span class="sp"></span>
+  <span class="aviso-corto" id="copiado" aria-live="polite"></span>
+  <button id="share">Copiar enlace</button>
+</div></nav>
+
+<main>
+<div class="wrap juego">
+  <section aria-label="Editor">
+    <div class="ed">
+      <div class="gut" id="gut" aria-hidden="true"></div>
+      <div class="ed-in">
+        <pre id="hl" aria-hidden="true"></pre>
+        <textarea id="code" spellcheck="false" autocapitalize="off" autocomplete="off" aria-label="Código Pacto. Tab sangra; Escape y luego Tab sale del editor."></textarea>
+      </div>
+    </div>
+    <div class="tabs">
+      <div role="tablist" aria-label="Lo que ve el programa">
+        <button role="tab" id="t-llaves" aria-controls="p-llaves" aria-selected="true">Llaves que concedes</button>
+        <button role="tab" id="t-disco" aria-controls="p-disco" aria-selected="false" tabindex="-1">Disco virtual</button>
+        <button role="tab" id="t-teclado" aria-controls="p-teclado" aria-selected="false" tabindex="-1">Teclado</button>
+      </div>
+      <div role="tabpanel" id="p-llaves" aria-labelledby="t-llaves">
+        <p>Tú eres el piloto. <code>main</code> solo recibe las llaves que marques. Si pide una que no das, el sistema se niega y el programa no arranca.</p>
+        <div class="llaves" id="llaves">
+          <label><input type="checkbox" value="Console" checked> <span><code>Console</code> · pantalla y teclado</span></label>
+          <label><input type="checkbox" value="FsRead" checked> <span><code>FsRead</code> · leer del disco</span></label>
+          <label><input type="checkbox" value="FsWrite" checked> <span><code>FsWrite</code> · escribir en el disco</span></label>
+          <label><input type="checkbox" value="Clock" checked> <span><code>Clock</code> · el reloj</span></label>
+        </div>
+      </div>
+      <div role="tabpanel" id="p-disco" aria-labelledby="t-disco" hidden>
+        <p>Un disco de mentira, solo en esta pestaña. Las llaves de disco llegan hasta su raíz; <code>restrict</code> las encoge a una carpeta.</p>
+        <div class="disco-bar">
+          <label class="sr" for="d-arch">Archivo</label>
+          <select id="d-arch"></select>
+          <button id="d-rest">Restaurar disco</button>
+        </div>
+        <label class="sr" for="d-txt">Contenido del archivo</label>
+        <textarea id="d-txt" spellcheck="false"></textarea>
+      </div>
+      <div role="tabpanel" id="p-teclado" aria-labelledby="t-teclado" hidden>
+        <p>Lo que leerá <code>read_line()</code>: una línea por llamada.</p>
+        <label class="sr" for="entrada">Entrada de teclado</label>
+        <textarea id="entrada" spellcheck="false" placeholder="Ana&#10;42"></textarea>
+      </div>
+    </div>
+  </section>
+
+  <div class="lado">
+    <section class="panel" aria-labelledby="c-h">
+      <h3 id="c-h">Comprobación <span>mientras escribes</span></h3>
+      <div id="diags" aria-live="polite"><p class="vacio">Esperando a Python…</p></div>
+    </section>
+    <section class="panel salida" aria-labelledby="s-h">
+      <h3 id="s-h">Salida <span id="s-sub"></span></h3>
+      <pre id="salida">Pulsa Ejecutar.</pre>
+      <div class="fin" id="fin"></div>
+    </section>
+    <section class="panel" aria-labelledby="ex-h">
+      <h3 id="ex-h">Qué hace cada función <span>de firmas y contratos, sin IA</span></h3>
+      <div class="cards" id="cards"></div>
+    </section>
+  </div>
+</div>
+
+<section class="wrap" aria-labelledby="est-h">
+  <div class="sec-h"><h2 id="est-h">Estudio</h2><p>Quién puede tocar qué, y la última ejecución paso a paso.</p></div>
+  <div class="top">
+    <section class="panel map-box" aria-labelledby="map-h">
+      <h3 id="map-h">Mapa de llaves <span>quién puede tocar qué</span></h3>
+      <div class="scroll"><svg id="map" role="img" aria-label="Mapa de llaves y efectos del programa"></svg></div>
+      <div class="legend">
+        <span><i style="background:var(--cobalt)"></i>llave que se pasa</span>
+        <span><i style="background:var(--acc)"></i>efecto: toca el exterior</span>
+        <span><i style="background:var(--mute)"></i>llamada sin llaves</span>
+      </div>
+    </section>
+    <section class="panel" aria-labelledby="dbg-h">
+      <h3 id="dbg-h">Depurador <span id="pos"></span></h3>
+      <div class="ctl">
+        <button id="b-ini">⏮ Inicio</button>
+        <button id="b-ant" title="Flecha izquierda">◀ Atrás</button>
+        <button id="b-sig" title="Flecha derecha">Paso ▶</button>
+        <button id="b-cont" class="go">Continuar ⏭</button>
+      </div>
+      <div class="now" id="now" aria-live="polite"></div>
+      <div class="bp" id="bp">
+        <b>Parar cuando…</b>
+        <label><input type="checkbox" data-k="efecto" checked> se use una llave (efecto)</label>
+        <label><input type="checkbox" data-k="restriccion" checked> se restrinja una llave</label>
+        <label><input type="checkbox" data-k="contrato"> se compruebe un contrato</label>
+        <label><input type="checkbox" data-k="fallo" checked> algo falle</label>
+        <div class="row"><label><input type="checkbox" data-k="llamada"> se entre en</label><select id="bp-fn" aria-label="Función"></select></div>
+        <div class="row"><label><input type="checkbox" data-k="cambio"> cambie</label><select id="bp-var" aria-label="Variable"></select></div>
+      </div>
+      <div class="out"><b style="font-family:'Space Grotesk',sans-serif">Salida hasta este paso</b><pre id="out"></pre></div>
+    </section>
+  </div>
+  <section class="panel" aria-labelledby="ev-h" style="margin-bottom:20px">
+    <h3 id="ev-h">Lo que pasó <span>cada evento de la ejecución</span></h3>
+    <ol class="ev" id="ev"></ol>
+  </section>
+</section>
+<p class="wrap foot">Prototipo de Pacto 0.1, escrito en Python y ejecutado con Pyodide dentro de tu navegador: tu código no sale de esta pestaña. El enlace que copias lleva el código dentro. El compilador definitivo se escribirá en Rust.</p>
+</main>
+
+<script id="datos" type="application/json">/*DATOS*/</script>
+
+<script id="worker-src" type="text/plain">
+const PYODIDE = 'https://cdn.jsdelivr.net/pyodide/v314.0.8/full/';
+
+const PY = [
+  'import json, os, shutil, sys, traceback',
+  'sys.path.insert(0, "/home/pyodide")',
+  'from pacto.__main__ import trace_src',
+  'DISCO = "/patio"',
+  'def leer_disco():',
+  '    out = {}',
+  '    for base, _, files in os.walk(DISCO):',
+  '        for f in files:',
+  '            full = os.path.join(base, f)',
+  '            try:',
+  '                with open(full, encoding="utf-8") as h:',
+  '                    out[os.path.relpath(full, DISCO)] = h.read()',
+  '            except Exception:',
+  '                pass',
+  '    return out',
+  'def patio(texto):',
+  '    a = json.loads(texto)',
+  '    try:',
+  '        if a["t"] == "check":',
+  '            d = trace_src(a["src"], "patio.pacto", run=False)',
+  '        else:',
+  '            shutil.rmtree(DISCO, ignore_errors=True)',
+  '            os.makedirs(DISCO, exist_ok=True)',
+  '            for rel, txt in a["disco"].items():',
+  '                full = os.path.join(DISCO, rel)',
+  '                os.makedirs(os.path.dirname(full), exist_ok=True)',
+  '                with open(full, "w", encoding="utf-8") as h:',
+  '                    h.write(txt)',
+  '            d = trace_src(a["src"], "patio.pacto", DISCO, a["deny"], a["entrada"])',
+  '            d["disco"] = leer_disco()',
+  '    except RecursionError:',
+  '        return json.dumps({"interno": "recursion"})',
+  '    except Exception:',
+  '        return json.dumps({"interno": traceback.format_exc()})',
+  '    return json.dumps(d, ensure_ascii=False)',
+].join('\n');
+let patio = null;
+onmessage = async ({data: m}) => {
+  if (m.t === 'init') {
+    try {
+      const {loadPyodide} = await import(PYODIDE + 'pyodide.mjs');
+      const py = await loadPyodide({indexURL: PYODIDE});
+      py.FS.mkdirTree('/home/pyodide/pacto');
+      for (const [n, s] of Object.entries(m.pacto)) py.FS.writeFile('/home/pyodide/pacto/' + n, s);
+      py.runPython(PY);
+      patio = py.globals.get('patio');
+      postMessage({t: 'listo', version: py.version});
+    } catch (e) { postMessage({t: 'fallo_carga', msg: String(e)}); }
+    return;
+  }
+  try { postMessage({t: 'res', id: m.id, data: JSON.parse(patio(JSON.stringify(m)))}); }
+  catch (e) { postMessage({t: 'res', id: m.id, data: {interno: String(e)}}); }
+};
+</script>
+
+<script>
+{
+const DATA = JSON.parse(document.getElementById('datos').textContent);
+const $ = id => document.getElementById(id);
+const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+const code = $('code');
+const LIMITE_MS = 10000;
+const KEYN = {Console:'Pantalla y teclado', FsRead:'Disco · lectura', FsWrite:'Disco · escritura', Clock:'Reloj'};
+const TAG = {llamada:'llamada', retorno:'retorno', contrato:'contrato', efecto:'efecto', restriccion:'restricción', cambio:'cambio', fallo:'fallo'};
+
+// ---------- estado ----------
+let chk = null;        // última comprobación del código actual
+let run = null;        // última ejecución (vale si run.fuente === code.value)
+let cur = -1;
+let disco = {...DATA.disco};
+const runOk = () => run && run.fuente === code.value;
+const actual = () => runOk() ? run : chk;
+
+// ---------- Python en un worker ----------
+const WSRC = $('worker-src').textContent;
+let W = null, ready = false, inflight = null, queue = [], seq = 0;
+function setEstado(kind, txt){
+  const e = $('estado');
+  e.className = 'estado' + (kind === 'ok' ? ' ok' : kind === 'mal' ? ' mal' : '');
+  e.textContent = txt;
+  $('run').disabled = !ready;
+}
+function boot(){
+  ready = false;
+  setEstado('carga', 'Cargando Python… (unos 10 MB la primera vez)');
+  W = new Worker(URL.createObjectURL(new Blob([WSRC], {type: 'text/javascript'})), {type: 'module'});
+  W.onmessage = ({data: m}) => {
+    if (m.t === 'listo'){ ready = true; setEstado('ok', 'Listo · Python ' + m.version.split(' ')[0] + ' en tu navegador'); pump(); if (!chk) programarCheck(0); return; }
+    if (m.t === 'fallo_carga'){ setEstado('mal', 'No se pudo cargar Python'); $('diags').innerHTML = `<div class="diag"><b>No se pudo cargar Python</b><small>${esc(m.msg)}</small></div>`; return; }
+    if (inflight && m.id === inflight.id){ clearTimeout(inflight.timer); const r = inflight.res; inflight = null; r(m.data); pump(); }
+  };
+  W.onerror = e => setEstado('mal', 'Error al cargar: ' + (e.message || 'sin conexión'));
+  W.postMessage({t: 'init', pacto: DATA.pacto});
+}
+function ask(msg){
+  if (msg.t === 'check'){ queue = queue.filter(q => { if (q.msg.t === 'check'){ q.res({stale: true}); return false; } return true; }); }
+  return new Promise(res => { queue.push({msg, res}); pump(); });
+}
+function pump(){
+  if (inflight || !ready || !queue.length) return;
+  const {msg, res} = queue.shift(), id = ++seq;
+  const timer = setTimeout(() => { inflight = null; W.terminate(); res({timeout: true}); boot(); }, LIMITE_MS);
+  inflight = {id, res, timer};
+  W.postMessage({...msg, id});
+}
+
+// ---------- editor ----------
+const KW = new Set('module level pub type enum fn let mut ref if else match for in while return effects requires ensures where true false and or not old result value'.split(' '));
+function hlLine(s){
+  const re = /(\/\/.*)|("(?:[^"\\]|\\.)*"?)|\b(\d[\d_]*)\b|\b([A-Za-z_]\w*)\b/g;
+  let html = '', last = 0, m;
+  while ((m = re.exec(s))){
+    html += esc(s.slice(last, m.index)); last = re.lastIndex;
+    if (m[1]) html += `<span class="cm">${esc(m[1])}</span>`;
+    else if (m[2]) html += `<span class="st">${esc(m[2])}</span>`;
+    else if (m[3]) html += `<span class="nu">${esc(m[3])}</span>`;
+    else if (KW.has(m[4])) html += `<span class="kw">${esc(m[4])}</span>`;
+    else if (/^[A-Z]/.test(m[4])) html += `<span class="ty">${esc(m[4])}</span>`;
+    else html += esc(m[4]);
+  }
+  return html + esc(s.slice(last));
+}
+function diagsActuales(){ const a = actual(); return a && a.fuente === code.value ? a.diagnosticos : []; }
+function pintarEditor(){
+  const lines = code.value.split('\n'), marks = {};
+  for (const d of diagsActuales()){
+    const l = d.donde.linea; if (!l) continue;
+    marks[l] = (marks[l] === 'err' || d.gravedad !== 'aviso') ? 'err' : 'warn';
+  }
+  $('hl').innerHTML = lines.map((l, i) => `<div class="l${marks[i + 1] ? ' ' + marks[i + 1] : ''}">${hlLine(l) || ' '}</div>`).join('') + '<div class="l"> </div>';
+  $('gut').innerHTML = lines.map((_, i) => marks[i + 1] ? `<span class="${marks[i + 1]}">${i + 1}</span>` : String(i + 1)).join('\n') + '\n ';
+  sync();
+}
+function sync(){ $('hl').scrollTop = $('gut').scrollTop = code.scrollTop; $('hl').scrollLeft = code.scrollLeft; }
+code.addEventListener('scroll', sync);
+code.addEventListener('input', onEdit);
+function onEdit(){ pintarEditor(); programarCheck(); pintarTodo(); }
+function ins(t){ if (!document.execCommand('insertText', false, t)){ code.setRangeText(t, code.selectionStart, code.selectionEnd, 'end'); onEdit(); } }
+let escapar = false;
+code.addEventListener('keydown', ev => {
+  if (ev.key === 'Escape'){ escapar = true; return; }
+  const salir = escapar; escapar = false;
+  if ((ev.ctrlKey || ev.metaKey) && ev.key === 'Enter'){ ev.preventDefault(); ejecutar(); return; }
+  if (ev.key === 'Tab' && !ev.shiftKey && !salir && !ev.ctrlKey && !ev.altKey){ ev.preventDefault(); ins('    '); return; }
+  if (ev.key === 'Enter' && !ev.shiftKey && !ev.ctrlKey && !ev.altKey && !ev.metaKey){
+    const s = code.value, p = code.selectionStart, ini = s.lastIndexOf('\n', p - 1) + 1;
+    const linea = s.slice(ini, p), sang = linea.match(/^\s*/)[0];
+    ev.preventDefault(); ins('\n' + sang + (/[{(\[]\s*$/.test(linea) ? '    ' : ''));
+  }
+});
+function irA(linea, col){
+  const ls = code.value.split('\n'); let p = 0;
+  for (let i = 0; i < linea - 1 && i < ls.length; i++) p += ls[i].length + 1;
+  p += Math.max(0, (col || 1) - 1);
+  code.focus(); code.setSelectionRange(p, p);
+  const lh = parseFloat(getComputedStyle(code).lineHeight) || 21.6;
+  code.scrollTop = Math.max(0, (linea - 4) * lh);
+}
+function ponerCodigo(src){ code.value = src; code.scrollTop = 0; run = null; chk = null; cur = -1; pintarEditor(); programarCheck(0); pintarTodo(); }
+
+// ---------- comprobar y ejecutar ----------
+let tCheck = null;
+function programarCheck(ms = 300){ clearTimeout(tCheck); tCheck = setTimeout(comprobar, ms); }
+async function comprobar(){
+  if (!ready) return;
+  const src = code.value;
+  const r = await ask({t: 'check', src});
+  if (r.stale || r.timeout || src !== code.value) return;
+  chk = r.interno ? {fuente: src, modelo: null, eventos: [], diagnosticos: [], interno: r.interno} : r;
+  pintarEditor(); pintarTodo();
+}
+async function ejecutar(){
+  if (!ready) return;
+  const src = code.value;
+  const deny = [...document.querySelectorAll('#llaves input:not(:checked)')].map(c => c.value);
+  $('run').disabled = true; $('salida').textContent = 'Ejecutando…'; $('fin').innerHTML = ''; $('s-sub').textContent = '';
+  const r = await ask({t: 'run', src, deny, entrada: $('entrada').value, disco});
+  $('run').disabled = !ready;
+  if (r.timeout){
+    run = {fuente: src, modelo: chk && chk.modelo, eventos: [], salida: '', codigo: null, diagnosticos: [], aviso:
+      `Se paró: siguió más de ${LIMITE_MS / 1000} s (¿un bucle sin fin?). Python se reinicia.`};
+  } else if (r.interno){
+    run = {fuente: src, modelo: chk && chk.modelo, eventos: [], salida: '', codigo: null, diagnosticos: [], aviso:
+      r.interno === 'recursion' ? 'Se paró: una función se llamó a sí misma demasiadas veces.' : 'Fallo interno del prototipo:\n' + r.interno};
+  } else {
+    run = r;
+    if (r.disco){ disco = r.disco; pintarDisco(); }
+  }
+  if (src !== code.value) return;
+  cur = -1; pintarEditor(); pintarTodo(); ir(primerParo());
+}
+$('run').onclick = ejecutar;
+document.addEventListener('keydown', ev => { if ((ev.ctrlKey || ev.metaKey) && ev.key === 'Enter' && ev.target !== code){ ev.preventDefault(); ejecutar(); } });
+
+// ---------- paneles ----------
+function pintarTodo(){ pintarDiags(); pintarSalida(); pintarCards(); dibujarMapa(); prepararDepurador(); }
+function pintarDiags(){
+  const a = actual(), box = $('diags');
+  if (!ready && !a){ return; }
+  if (!a || a.fuente !== code.value){ box.innerHTML = '<p class="vacio">Comprobando…</p>'; return; }
+  if (a.interno){ box.innerHTML = `<div class="diag"><b>Fallo interno del prototipo</b><pre>${esc(a.interno)}</pre></div>`; return; }
+  const ds = [...a.diagnosticos].sort((x, y) => (x.gravedad === 'aviso') - (y.gravedad === 'aviso') || x.donde.linea - y.donde.linea);
+  if (!ds.length){ box.innerHTML = '<div class="ok-box">Correcto: sin errores ni avisos.</div>'; return; }
+  const lines = code.value.split('\n');
+  const nombre = {error: 'error', aviso: 'aviso', ejecucion: 'fallo al ejecutar'};
+  box.innerHTML = ds.map((d, i) => {
+    const l = d.donde.linea, c = d.donde.columna, src = lines[l - 1];
+    const snip = src !== undefined && l ? `<pre>${String(l).padStart(3)} | ${esc(src)}\n    | ${' '.repeat(Math.max(0, c - 1))}^</pre>` : '';
+    return `<div class="diag${d.gravedad === 'aviso' ? ' aviso' : ''}"><div class="cab"><span><b>${nombre[d.gravedad]} ${esc(d.codigo)}</b> ${esc(d.mensaje)}</span>${l ? `<button class="ir" data-l="${l}" data-c="${c}">línea ${l}</button>` : ''}</div>${snip}` +
+      `${d.donde.funcion ? `<small>en ${esc(d.donde.funcion)}</small>` : ''}${(d.arreglos || []).map(f => `<small>arreglo: ${esc(f.descripcion)}${f.riesgo === 'pide_revision' ? ' (pide revisión: da más permisos)' : ''}</small>`).join('')}</div>`;
+  }).join('');
+}
+$('diags').addEventListener('click', ev => { const b = ev.target.closest('.ir'); if (b) irA(+b.dataset.l, +b.dataset.c); });
+
+function pintarSalida(){
+  const pre = $('salida'), fin = $('fin');
+  if (!runOk()){ pre.textContent = run ? 'El código cambió. Pulsa Ejecutar.' : 'Pulsa Ejecutar.'; fin.innerHTML = ''; $('s-sub').textContent = ''; return; }
+  if (run.aviso){ pre.textContent = run.aviso; fin.innerHTML = '<span class="pill bad">sin terminar</span>'; return; }
+  const fallo = run.diagnosticos.find(d => d.gravedad === 'ejecucion');
+  pre.textContent = (run.salida + (fallo ? `⛔ ${fallo.codigo}: ${fallo.mensaje}` : '')).replace(/\n$/, '') || '(nada)';
+  const errs = run.diagnosticos.some(d => d.gravedad === 'error');
+  fin.innerHTML = errs ? '<span class="pill bad">no compila: no se ejecutó</span>'
+    : fallo ? `<span class="pill bad">se paró con ${esc(fallo.codigo)}</span>`
+    : run.codigo === 0 ? '<span class="pill good">terminó bien</span>' : '<span class="pill bad">main devolvió Err</span>';
+  $('s-sub').textContent = run.eventos.length ? `${run.eventos.length} eventos grabados` : '';
+}
+
+function pintarCards(){
+  const a = actual(), m = a && a.modelo;
+  if (!m){ $('cards').innerHTML = `<p class="vacio">${a && a.fuente === code.value ? 'El programa no se puede leer todavía.' : '…'}</p>`; return; }
+  $('cards').innerHTML = m.funciones.map(f => `<article class="fcard" id="card-${esc(f.nombre)}">
+    <h4>${esc(f.nombre)} ${f.pura ? '<span class="pill">pura</span>' : f.efectos.map(x => `<span class="pill" style="color:var(--acc);border-color:var(--acc)">${esc(x)}</span>`).join('')}</h4>
+    ${f.explicacion.map(l => `<p class="${/^(Exige|Garantiza)/.test(l) ? 'c' : ''}">${esc(l)}</p>`).join('')}</article>`).join('');
+}
+
+// ---------- depurador ----------
+const EV = () => runOk() ? run.eventos : [];
+function prepararDepurador(){
+  const m = actual() && actual().modelo, fns = m ? m.funciones.map(f => f.nombre) : [];
+  const keepFn = $('bp-fn').value, keepVar = $('bp-var').value;
+  $('bp-fn').innerHTML = fns.map(n => `<option>${esc(n)}</option>`).join('');
+  if (fns.includes(keepFn)) $('bp-fn').value = keepFn;
+  const vars = [...new Set(EV().filter(e => e.t === 'cambio').map(e => e.var))];
+  $('bp-var').innerHTML = vars.length ? vars.map(v => `<option>${esc(v)}</option>`).join('') : '<option value="">(ninguna)</option>';
+  if (vars.includes(keepVar)) $('bp-var').value = keepVar;
+  pintarEventos();
+  if (!runOk()) cur = -1;
+  ir(cur);
+}
+function hit(e){
+  for (const c of document.querySelectorAll('#bp input[type=checkbox]')){
+    if (!c.checked) continue;
+    const k = c.dataset.k;
+    if (k === 'llamada' && e.t === 'llamada' && e.fn === $('bp-fn').value) return true;
+    if (k === 'cambio' && e.t === 'cambio' && e.var === $('bp-var').value) return true;
+    if (k === 'contrato' && e.t === 'contrato') return true;
+    if (k === 'fallo' && (e.t === 'fallo' || (e.t === 'contrato' && !e.ok))) return true;
+    if ((k === 'efecto' || k === 'restriccion') && e.t === k) return true;
+  }
+  return false;
+}
+function primerParo(){ return EV().length ? 0 : -1; }
+function ir(i){
+  const n = EV().length;
+  cur = Math.max(n ? 0 : -1, Math.min(i, n - 1));
+  pintarAhora(); marcarEventos(); resaltarMapa(); pintarOut();
+}
+function seguir(){
+  const E = EV();
+  for (let i = cur + 1; i < E.length; i++) if (hit(E[i])) return ir(i);
+  ir(E.length - 1);
+}
+function frase(e){
+  const a = e.args ? Object.entries(e.args) : [];
+  switch (e.t){
+    case 'llamada': return [e.desde ? `${e.desde} llama a ${e.fn}` : `El sistema arranca ${e.fn}`, a.map(([k,v]) => [k + (v.modo === 'own' ? '' : ' · ' + v.modo), v.valor])];
+    case 'retorno': return [`${e.fn} termina y devuelve un valor`, [['valor', e.valor]]];
+    case 'contrato': return [`${e.clase === 'requires' ? 'Exige' : 'Garantiza'} (${e.fn}): "${e.texto}" ${e.ok ? '✓ se cumple' : '✗ no se cumple'}`, []];
+    case 'efecto': return [`${e.fn} usa su llave ${e.variable} para ${e.metodo}`, [['llave', e.llave], ['efecto', e.efecto], ...e.detalle.map((d,i) => ['dato ' + (i+1), d]), ['resultado', e.resultado]]];
+    case 'restriccion': return [`${e.fn} restringe la llave ${e.variable}`, [['antes', e.llave], ['ahora', e.nueva]]];
+    case 'cambio': return [`${e.fn} cambia ${e.destino}`, [[e.var, e.valor]]];
+    case 'fallo': return [`Fallo ${e.codigo}: ${e.mensaje}`, []];
+  }
+  return [e.t, []];
+}
+function pintarAhora(){
+  const box = $('now'), E = EV();
+  if (cur < 0){
+    box.className = 'now';
+    $('pos').textContent = '';
+    if (!runOk()){ box.innerHTML = '<div class="k">Sin ejecución</div><div class="t">Pulsa Ejecutar y aquí podrás recorrer lo que pasó, también hacia atrás.</div>'; return; }
+    const d = run.diagnosticos.find(d => d.gravedad !== 'aviso');
+    box.className = 'now bad';
+    box.innerHTML = `<div class="k">No se ejecutó</div><div class="t">${esc(run.aviso || (d ? (d.gravedad === 'error' ? 'El programa no compila: ' : '') + d.mensaje : 'No hubo eventos'))}</div>`;
+    return;
+  }
+  const e = E[cur], [t, rows] = frase(e);
+  const bad = e.t === 'fallo' || (e.t === 'contrato' && !e.ok);
+  box.className = 'now' + (bad ? ' bad' : (e.t === 'efecto' || e.t === 'restriccion') ? ' eff' : '');
+  box.innerHTML = `<div class="k">Paso ${cur + 1} · ${TAG[e.t]} · en ${esc(e.fn || 'sistema')}</div><div class="t">${esc(t)}</div>` +
+    (rows.length ? `<dl>${rows.map(([k,v]) => `<dt>${esc(k)}</dt><dd>${esc(v)}</dd>`).join('')}</dl>` : '');
+  $('pos').textContent = `paso ${cur + 1} de ${E.length}`;
+}
+function pintarOut(){
+  const E = EV();
+  if (!runOk()){ $('out').textContent = '(nada todavía)'; return; }
+  const lines = E.slice(0, cur + 1).filter(e => e.t === 'efecto' && e.metodo === 'print').map(e => (e.detalle[0] || '').replace(/^"|"$/g, ''));
+  const tail = cur === E.length - 1 ? run.salida.split('\n').filter(l => l.startsWith('main terminó')) : [];
+  const fail = E.slice(0, cur + 1).find(e => e.t === 'fallo');
+  $('out').textContent = [...lines, ...tail, ...(fail ? ['⛔ ' + fail.codigo + ': ' + fail.mensaje] : [])].join('\n') || '(nada todavía)';
+}
+function pintarEventos(){
+  const E = EV();
+  $('ev').innerHTML = E.map((e, i) => {
+    const [t] = frase(e), bad = e.t === 'fallo' || (e.t === 'contrato' && !e.ok);
+    return `<li data-i="${i}"><button style="padding-left:${8 + Math.min(e.nivel, 4) * 14}px"><span class="tag ${bad ? 'nok' : e.t}">${TAG[e.t]}</span><span>${esc(t)}</span></button></li>`;
+  }).join('') || `<li style="padding:10px;color:var(--mute)">${runOk() ? 'Sin eventos: el programa no llegó a ejecutarse.' : 'Pulsa Ejecutar para grabar la ejecución.'}</li>`;
+}
+function marcarEventos(){
+  const E = EV();
+  for (const li of $('ev').children){
+    const i = +li.dataset.i; if (isNaN(i) || !E[i]) continue;
+    li.classList.toggle('cur', i === cur);
+    li.classList.toggle('hit', hit(E[i]));
+  }
+  const c = $('ev').querySelector('.cur');
+  if (c){ const box = $('ev'); const top = c.offsetTop - box.offsetTop; if (top < box.scrollTop || top > box.scrollTop + box.clientHeight - 40) box.scrollTop = top - 120; }
+}
+$('ev').addEventListener('click', ev => { const li = ev.target.closest('li'); if (li && li.dataset.i) ir(+li.dataset.i); });
+$('b-ini').onclick = () => ir(0);
+$('b-ant').onclick = () => ir(cur - 1);
+$('b-sig').onclick = () => ir(cur + 1);
+$('b-cont').onclick = seguir;
+$('bp').addEventListener('change', marcarEventos);
+document.addEventListener('keydown', ev => {
+  if (ev.target.closest('select,input,textarea')) return;
+  if (ev.key === 'ArrowRight') ir(cur + 1);
+  if (ev.key === 'ArrowLeft') ir(cur - 1);
+});
+
+// ---------- mapa ----------
+const NS = 'http://www.w3.org/2000/svg';
+let geo = {};
+function dibujarMapa(){
+  const svg = $('map'), a = actual(), m = a && a.modelo;
+  svg.innerHTML = '';
+  if (!m){ svg.setAttribute('viewBox', '0 0 760 120'); svg.innerHTML = '<text x="20" y="60" fill="currentColor">Sin mapa: el programa no se puede leer todavía.</text>'; return; }
+  const fns = m.funciones, main = fns.find(f => f.nombre === 'main'), others = fns.filter(f => f !== main);
+  const res = [...new Set(fns.flatMap(f => f.usos_de_llave.map(u => u.llave)))];
+  const restr = fns.flatMap(f => f.restricciones);
+  const W = 760, NH = 52, gap = 16, top = 40;
+  const nTop = Math.max(others.length, 1);
+  const topH = nTop * (NH + gap) - gap;
+  const resY = top + topH + 70, resW = 190;
+  const resCols = 2, resRows = Math.ceil(res.length / resCols);
+  const H = res.length ? resY + resRows * (NH + gap) + 4 : top + topH + 20;
+  svg.setAttribute('viewBox', `0 0 ${W} ${H}`);
+  svg.style.minWidth = '600px';
+  geo = {};
+  const midY = top + topH / 2 - NH / 2;
+  const place = (id, x, y, w) => geo[id] = {x, y, w, h: NH};
+  place('sistema', 16, midY, 130);
+  if (main) place('fn:main', 262, midY, 150);
+  others.forEach((f, i) => place('fn:' + f.nombre, 520, top + i * (NH + gap), 170));
+  res.forEach((k, i) => place('res:' + k, 16 + (i % resCols) * (resW + 40) + 60, resY + Math.floor(i / resCols) * (NH + gap), resW));
+  const el = (t, at, p = svg) => { const e = document.createElementNS(NS, t); for (const k in at) e.setAttribute(k, at[k]); p.appendChild(e); return e; };
+  const defs = el('defs', {});
+  for (const [id, col] of [['a-k','var(--cobalt)'],['a-e','var(--acc)'],['a-m','var(--mute)']]){
+    const mk = el('marker', {id, viewBox:'0 0 10 10', refX:9, refY:5, markerWidth:10, markerHeight:10, markerUnits:'userSpaceOnUse', orient:'auto-start-reverse'}, defs);
+    el('path', {d:'M0 0L10 5L0 10z', fill:col}, mk);
+  }
+  const head = (x, y, t) => { el('text', {x, y, 'font-size':12, fill:'var(--mute)', 'letter-spacing':'.04em'}).textContent = t; };
+  head(16, 22, 'SISTEMA'); if (main) head(262, 22, 'PROGRAMA'); if (others.length) head(520, 22, 'FUNCIONES');
+  if (res.length) head(16, resY - 16, 'EXTERIOR');
+  const edges = el('g', {});
+  const edge = (a, b, kind, label, id, down) => {
+    const A = geo[a], B = geo[b]; if (!A || !B) return;
+    let d, lx, ly;
+    if (down){
+      const fromMain = a === 'fn:main';
+      const x1 = fromMain ? A.x + A.w / 2 : A.x, y1 = fromMain ? A.y + A.h : A.y + A.h / 2;
+      const x2 = B.x + B.w / 2, y2 = B.y - 4;
+      d = fromMain ? `M${x1} ${y1}C${x1} ${(y1 + y2) / 2} ${x2} ${(y1 + y2) / 2} ${x2} ${y2}` : `M${x1} ${y1}C${x1 - 60} ${y1} ${x2} ${y1} ${x2} ${y2}`;
+      lx = (x1 + x2) / 2; ly = (y1 + y2) / 2 + 4;
+    } else {
+      const x1 = A.x + A.w, y1 = A.y + A.h / 2, x2 = B.x - 4, y2 = B.y + B.h / 2, mx = (x1 + x2) / 2;
+      d = `M${x1} ${y1}C${mx} ${y1} ${mx} ${y2} ${x2} ${y2}`; lx = mx; ly = (y1 + y2) / 2 - 7;
+    }
+    const col = kind === 'k' ? 'var(--cobalt)' : kind === 'e' ? 'var(--acc)' : 'var(--mute)';
+    const g = el('g', {'data-edge': id || ''}, edges);
+    el('path', {d, fill:'none', stroke:col, 'stroke-width': kind === 'm' ? 1.4 : 2.2, 'stroke-dasharray': kind === 'm' ? '4 4' : '', 'marker-end':`url(#a-${kind})`}, g);
+    if (label){ const t = el('text', {x:lx, y:ly, 'text-anchor':'middle', 'font-size':11.5, fill:col, 'font-weight':600, 'paint-order':'stroke', stroke:'var(--zone)', 'stroke-width':5}, g); t.textContent = label; }
+  };
+  if (main) edge('sistema', 'fn:main', 'k', m.llaves_pedidas.join(' + ') || 'sin llaves', 'arranque');
+  for (const f of fns) for (const c of f.llamadas){
+    const keys = c.args.filter(x => x.llave);
+    edge('fn:' + f.nombre, 'fn:' + c.fn, keys.length ? 'k' : 'm', keys.map(x => (x.modo === 'own' ? '' : x.modo + ' ') + x.expresion).join(', '), 'call:' + f.nombre + '>' + c.fn);
+  }
+  for (const f of fns){
+    const byKey = {};
+    for (const u of f.usos_de_llave) (byKey[u.llave] = byKey[u.llave] || []).push(u.metodo);
+    for (const k in byKey) edge('fn:' + f.nombre, 'res:' + k, 'e', [...new Set(byKey[k])].join(', '), 'eff:' + f.nombre + '>' + k, true);
+  }
+  const box = (id, title, sub, opts = {}) => {
+    const G = geo[id]; if (!G) return;
+    const g = el('g', {'data-node': id});
+    el('rect', {x:G.x, y:G.y, width:G.w, height:G.h, rx:8, fill: opts.fill || 'var(--card)', stroke: opts.stroke || 'var(--line)', 'stroke-width': 1.5}, g);
+    el('text', {x:G.x + 10, y:G.y + 21, 'font-size':14, 'font-weight':600, fill: opts.ink || 'var(--ink)', 'font-family':'JetBrains Mono, monospace'}, g).textContent = title;
+    el('text', {x:G.x + 10, y:G.y + 40, 'font-size':11.5, fill: opts.subcol || 'var(--mute)'}, g).textContent = sub;
+    if (id.startsWith('fn:')){ g.style.cursor = 'pointer'; g.setAttribute('tabindex', '0'); g.addEventListener('click', () => verTarjeta(id.slice(3))); g.addEventListener('keydown', ev => { if (ev.key === 'Enter') verTarjeta(id.slice(3)); }); }
+  };
+  box('sistema', 'AliadaOS', 'concede las llaves', {fill:'#1240e0', stroke:'#1240e0', ink:'#fff', subcol:'#dfe6ff'});
+  for (const f of fns) box('fn:' + f.nombre, f.nombre, f.pura ? 'pura' : f.efectos.join(', '), f.pura ? {} : {stroke:'var(--acc)'});
+  for (const k of res){
+    const r = restr.find(r => r.llave === k);
+    box('res:' + k, KEYN[k] || k, r ? 'solo la carpeta ' + r.carpeta + '/' : 'sin límite de carpeta', {fill:'var(--card)', stroke:'var(--acc)'});
+  }
+  svg.insertBefore(edges, svg.querySelector('[data-node]'));
+}
+function resaltarMapa(){
+  const svg = $('map');
+  for (const r of svg.querySelectorAll('[data-node] rect')) r.style.strokeWidth = '';
+  for (const p of svg.querySelectorAll('[data-edge] path')) p.style.strokeWidth = '';
+  document.querySelectorAll('.fcard.on').forEach(c => c.classList.remove('on'));
+  if (cur < 0) return;
+  const e = EV()[cur];
+  const n = svg.querySelector(`[data-node="fn:${CSS.escape(e.fn || '')}"] rect`);
+  if (n) n.style.strokeWidth = '4';
+  const card = document.getElementById('card-' + e.fn); if (card) card.classList.add('on');
+  let id = null;
+  if (e.t === 'llamada') id = e.desde ? `call:${e.desde}>${e.fn}` : 'arranque';
+  if (e.t === 'efecto'){ const k = (e.llave.match(/llave (\w+)/) || [])[1]; id = `eff:${e.fn}>${k}`; }
+  if (id){ const g = svg.querySelector(`[data-edge="${CSS.escape(id)}"]`); if (g) g.querySelector('path').style.strokeWidth = '5'; }
+}
+function verTarjeta(name){
+  const c = document.getElementById('card-' + name); if (!c) return;
+  document.querySelectorAll('.fcard.on').forEach(x => x.classList.remove('on'));
+  c.classList.add('on'); c.scrollIntoView({block:'nearest', behavior:'smooth'});
+  $('bp-fn').value = name;
+}
+
+// ---------- pestañas, disco ----------
+const tabs = [...document.querySelectorAll('[role=tab]')];
+function elegirTab(t){
+  for (const x of tabs){ const on = x === t; x.setAttribute('aria-selected', on); x.tabIndex = on ? 0 : -1; $(x.getAttribute('aria-controls')).hidden = !on; }
+}
+for (const t of tabs){
+  t.onclick = () => elegirTab(t);
+  t.onkeydown = ev => {
+    const i = tabs.indexOf(t), d = ev.key === 'ArrowRight' ? 1 : ev.key === 'ArrowLeft' ? -1 : 0;
+    if (d){ const n = tabs[(i + d + tabs.length) % tabs.length]; elegirTab(n); n.focus(); }
+  };
+}
+function pintarDisco(){
+  const sel = $('d-arch'), prev = sel.value, files = Object.keys(disco).sort();
+  sel.innerHTML = files.map(f => `<option>${esc(f)}</option>`).join('');
+  sel.value = files.includes(prev) ? prev : files[0] || '';
+  $('d-txt').value = disco[sel.value] ?? '';
+}
+$('d-arch').onchange = () => { $('d-txt').value = disco[$('d-arch').value] ?? ''; };
+$('d-txt').oninput = () => { if ($('d-arch').value) disco[$('d-arch').value] = $('d-txt').value; };
+$('d-rest').onclick = () => { disco = {...DATA.disco}; pintarDisco(); };
+
+// ---------- ejemplos y enlaces ----------
+const grupos = [...new Set(DATA.ejemplos.map(e => e.grupo))];
+$('ej').innerHTML = grupos.map(g => `<optgroup label="${esc(g)}">` +
+  DATA.ejemplos.filter(e => e.grupo === g).map(e => `<option value="${esc(e.clave)}">${esc(e.clave)} · ${esc(e.resumen)}</option>`).join('') + '</optgroup>').join('') +
+  '<option value="" hidden>Tu código</option>';
+$('ej').onchange = () => {
+  const e = DATA.ejemplos.find(x => x.clave === $('ej').value); if (!e) return;
+  try { history.replaceState(null, '', '#' + e.clave); } catch (_) {}
+  ponerCodigo(e.fuente);
+};
+async function empaquetar(s){
+  const st = new Blob([s]).stream().pipeThrough(new CompressionStream('deflate-raw'));
+  const b = new Uint8Array(await new Response(st).arrayBuffer());
+  let bin = ''; for (const x of b) bin += String.fromCharCode(x);
+  return btoa(bin).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
+}
+async function desempaquetar(t){
+  const bin = atob(t.replace(/-/g, '+').replace(/_/g, '/'));
+  const st = new Blob([Uint8Array.from(bin, c => c.charCodeAt(0))]).stream().pipeThrough(new DecompressionStream('deflate-raw'));
+  return new Response(st).text();
+}
+$('share').onclick = async () => {
+  const e = DATA.ejemplos.find(x => x.fuente === code.value);
+  const hash = e ? '#' + e.clave : '#codigo=' + await empaquetar(code.value);
+  try { history.replaceState(null, '', hash); } catch (_) { location.hash = hash; }
+  let ok = false;
+  try { await navigator.clipboard.writeText(location.href); ok = true; } catch (_) {}
+  $('copiado').textContent = ok ? 'Enlace copiado' : 'Enlace listo en la barra de direcciones';
+  setTimeout(() => $('copiado').textContent = '', 4000);
+};
+async function desdeHash(){
+  const h = decodeURIComponent(location.hash.slice(1));
+  if (h.startsWith('codigo=')){
+    try { $('ej').value = ''; ponerCodigo(await desempaquetar(h.slice(7))); return; } catch (_) {}
+  }
+  const e = DATA.ejemplos.find(x => x.clave === h) || DATA.ejemplos[0];
+  $('ej').value = e.clave; ponerCodigo(e.fuente);
+}
+code.addEventListener('input', () => { if ($('ej').value && !DATA.ejemplos.some(x => x.clave === $('ej').value && x.fuente === code.value)) $('ej').value = ''; });
+window.addEventListener('hashchange', () => { const h = location.hash.slice(1); if (h.startsWith('codigo=') || (DATA.ejemplos.some(x => x.clave === h) && $('ej').value !== h)) desdeHash(); });
+
+pintarDisco();
+desdeHash();
+boot();
+}
+</script>
+</body>
+</html>

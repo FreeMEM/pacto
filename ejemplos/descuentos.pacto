@@ -1,0 +1,18 @@
+module ejemplos.descuentos level 1
+
+// Un tipo refinado: un U32 que nunca pasa de 100.
+type Percent = U32 where value <= 100
+
+/// Precio en céntimos tras aplicar un descuento.
+fn apply_discount(price: U64, discount: Percent) -> U64
+    requires price > 0 "el precio no puede ser cero"
+    ensures result <= price "nunca cobra más que el precio original"
+{
+    price - price * discount / 100
+}
+
+fn main(out: Key[Console]) effects { console.print } {
+    let price: U64 = 2500;
+    let final_price = apply_discount(price, Percent(20));
+    out.print("Precio final: " + final_price.to_text() + " céntimos");
+}

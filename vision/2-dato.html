@@ -1,0 +1,572 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Biografía de un dato</title>
+<meta name="claude:search" content="Maqueta interactiva que cuenta la vida de un solo dato dentro de un sistema, como una línea de metro: en cada estación el dato cambia de forma (formulario, mensaje, fila de base de datos, caché que caduca, PDF, correo). Muestra cuántas copias existen, dónde y cuánto viven, y quién lo ha visto, con la privacidad marcada en rojo. Parecido a un mapa de linaje de datos o a una línea de tiempo con deslizador.">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Space+Grotesk:wght@500;600;700&family=Inter:wght@400;500;600&family=JetBrains+Mono:wght@400;500&display=swap">
+<style>
+:root{color-scheme:light dark;--bg:light-dark(#ffffff,#0a0d18);--ink:light-dark(#0b0d12,#e8ebf5);--mute:light-dark(#4f5668,#9aa3ba);--zone:light-dark(#eef2ff,#121a30);--line:light-dark(#cfd6ea,#2a3452);--wire:light-dark(#c3cae0,#36405f);--card:light-dark(#ffffff,#10162a);--cobalt:light-dark(#1240e0,#5b82ff);
+--z0:light-dark(#1240e0,#6d8fff);--z1:light-dark(#0a7f86,#3fd0d8);--z2:light-dark(#7a2dbd,#c79bff);--z3:light-dark(#c2187a,#ff6fb5);--z4:light-dark(#d9480f,#ff8a4c);--bad:light-dark(#c4122f,#ff5d73);--badbg:light-dark(#fde8ec,#3a1420);--ok:light-dark(#0f7a43,#4fd18b);--okbg:light-dark(#e3f5ea,#10291c)}
+:root[data-theme=light]{color-scheme:light}:root[data-theme=dark]{color-scheme:dark}
+*{box-sizing:border-box;min-width:0}
+html,body{margin:0}
+body{background:var(--bg);color:var(--ink);font:16px/1.55 Inter,system-ui,sans-serif;overflow-x:clip}
+h1,h2,h3{font-family:"Space Grotesk",Inter,sans-serif;font-weight:600;line-height:1.1;margin:0}
+code,pre{font-family:"JetBrains Mono",ui-monospace,monospace}
+pre,.scroll{overflow-x:auto}
+button,select{font:inherit;font-size:15px;min-height:44px;border-radius:8px;border:1px solid var(--line);background:var(--card);color:var(--ink);padding:0 14px;cursor:pointer}
+button:disabled{opacity:.45;cursor:default}
+button:focus-visible,select:focus-visible,input:focus-visible,[tabindex]:focus-visible{outline:3px solid var(--z4);outline-offset:2px}
+.wrap{max-width:1440px;margin:0 auto;padding:0 max(16px,2vw)}
+.sr{position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0 0 0 0)}
+@media (prefers-reduced-motion:reduce){*{transition:none!important;animation:none!important}}
+
+header{background:#1240e0;color:#fff}
+header .wrap{display:flex;flex-wrap:wrap;gap:6px 24px;align-items:baseline;padding-block:16px}
+header h1{font-size:clamp(26px,3.4vw,38px)}
+header p{margin:0;font-size:16px;opacity:.92;flex:1 1 380px}
+header small{display:block;font-size:13px;opacity:.8}
+
+.tools{background:var(--zone);border-bottom:1px solid var(--line)}
+.tools .wrap{display:flex;flex-wrap:wrap;gap:10px 18px;align-items:center;padding-block:10px}
+.seg{display:flex;border:1px solid var(--line);border-radius:10px;overflow:hidden;background:var(--card)}
+.seg button{border:0;border-radius:0;min-width:84px}
+.seg button+button{border-left:1px solid var(--line)}
+.seg button[aria-pressed=true]{background:var(--cobalt);color:#fff;font-weight:600}
+.lbl{font-size:13px;color:var(--mute);margin-right:-8px}
+.tools .hint{font-size:14px;color:var(--mute);flex:1 1 220px}
+
+.datos{display:flex;gap:10px;overflow-x:auto;padding-block:16px 6px}
+.datos button{flex:none;text-align:left;line-height:1.25;padding:8px 14px;max-width:250px;display:flex;flex-direction:column;justify-content:center}
+.datos button b{font-size:16px}
+.datos button span{font-size:13px;color:var(--mute)}
+.datos button[aria-pressed=true]{border-color:var(--cobalt);box-shadow:0 0 0 2px var(--cobalt) inset}
+.esc{display:flex;flex-wrap:wrap;gap:8px 12px;align-items:center;padding-block:6px 4px}
+.esc .seg button{min-width:0;font-size:14px}
+
+.stage{background:var(--zone);border-radius:14px;padding:12px 12px 8px;margin-top:8px}
+.ctl{display:flex;flex-wrap:wrap;gap:8px 12px;align-items:center;margin-bottom:6px}
+.ctl .go{background:var(--cobalt);border-color:var(--cobalt);color:#fff;font-weight:600;min-width:110px}
+.ctl input[type=range]{flex:1 1 220px;accent-color:var(--cobalt);height:44px}
+.ctl .t{font:600 16px "JetBrains Mono",monospace;min-width:8ch;text-align:right}
+#metro{display:block;font-family:Inter,sans-serif}
+#metro .stop{cursor:pointer}
+
+.grid{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr) minmax(0,1fr);gap:18px;padding-block:18px 28px}
+@media(max-width:1100px){.grid{grid-template-columns:minmax(0,1fr) minmax(0,1fr)}}
+@media(max-width:720px){.grid{grid-template-columns:minmax(0,1fr)}}
+.panel{border:1px solid var(--line);border-radius:14px;padding:16px;background:var(--card)}
+.panel h2{font-size:20px;margin-bottom:10px;display:flex;justify-content:space-between;gap:8px;align-items:baseline;flex-wrap:wrap}
+.panel h2 small{font:500 14px Inter,sans-serif;color:var(--mute)}
+.panel p{margin:0 0 10px}
+.k{font-size:13px;color:var(--mute)}
+.big{font:600 20px/1.3 "Space Grotesk",sans-serif;margin:2px 0 10px}
+dl{margin:0;display:grid;grid-template-columns:auto minmax(0,1fr);gap:2px 12px;font-size:15px}
+dt{color:var(--mute)}dd{margin:0}
+.alerta{border-radius:10px;padding:10px 12px;margin-top:12px;font-size:15px}
+.alerta.bad{background:var(--badbg);border-left:5px solid var(--bad)}
+.alerta.ok{background:var(--okbg);border-left:5px solid var(--ok)}
+.raw{margin-top:10px;font-size:13px;background:var(--zone);border-radius:8px;padding:8px 10px;white-space:pre-wrap;overflow-wrap:anywhere}
+
+/* formas del dato */
+.forma{border-radius:12px;background:var(--zone);padding:16px;min-height:200px;display:flex;align-items:center;justify-content:center}
+.fx{width:100%;max-width:340px;background:var(--card);border:1px solid var(--line);border-radius:10px;box-shadow:0 10px 24px -16px rgba(10,20,60,.5);overflow:hidden}
+.fx .hd{display:flex;justify-content:space-between;gap:8px;padding:8px 12px;background:#1b1f2a;color:#fff;font:600 14px "Space Grotesk",sans-serif}
+.fx .hd i{font:400 13px Inter,sans-serif;font-style:normal;opacity:.75}
+.fx .bd{padding:12px;font-size:15px}
+.fx .row{display:flex;justify-content:space-between;gap:10px;padding:4px 0;border-bottom:1px solid var(--line)}
+.fx .row:last-child{border-bottom:0}
+.fx .row b{font-weight:500;color:var(--mute)}
+.fx .row span{font-family:"JetBrains Mono",monospace;font-size:14px;text-align:right;overflow-wrap:anywhere}
+.fx pre{margin:0;font-size:13px;line-height:1.5;white-space:pre-wrap}
+.fx table{border-collapse:collapse;width:100%;font-size:13px}
+.fx th,.fx td{border:1px solid var(--line);padding:4px 6px;text-align:left;font-family:"JetBrains Mono",monospace}
+.fx th{background:var(--zone);font-family:Inter,sans-serif;font-weight:600}
+.fx td.cambio{background:color-mix(in srgb,var(--z4) 22%,var(--card))}
+.fx .btn{display:block;text-align:center;background:#1b1f2a;color:#fff;border-radius:6px;padding:8px;margin-top:8px;font-weight:600}
+.fx.mal{border:2px solid var(--bad);box-shadow:0 0 0 4px var(--badbg)}
+.fx.cifra{background:#0b0d12;color:#7d8bb5}
+.fx.cifra pre{color:#9fb0e8}
+.card-t{width:100%;max-width:320px;aspect-ratio:1.586;border-radius:14px;padding:18px;color:#fff;background:linear-gradient(135deg,#1240e0,#0b2a99);display:flex;flex-direction:column;justify-content:space-between;box-shadow:0 14px 28px -16px rgba(10,20,60,.7)}
+.card-t.mal{outline:4px solid var(--bad);outline-offset:3px}
+.card-t .chip{width:40px;height:30px;border-radius:6px;background:linear-gradient(135deg,#e8d48a,#b89a3e)}
+.card-t .num{font:500 clamp(16px,4.6vw,21px) "JetBrains Mono",monospace;letter-spacing:.06em}
+.card-t .pie{display:flex;justify-content:space-between;font-size:13px;opacity:.85}
+.pdf{width:100%;max-width:260px;aspect-ratio:.72;background:#fff;color:#0b0d12;border-radius:4px;box-shadow:0 14px 28px -16px rgba(10,20,60,.6);padding:16px;display:flex;flex-direction:column;gap:6px;font-size:13px;position:relative}
+.pdf::after{content:"";position:absolute;top:0;right:0;border-width:0 22px 22px 0;border-style:solid;border-color:var(--zone) var(--zone) #d9dcea #d9dcea}
+.pdf b{font:700 16px "Space Grotesk",sans-serif}
+.pdf .ln{height:6px;border-radius:3px;background:#e2e5f0}
+.pdf .tot{margin-top:auto;display:flex;justify-content:space-between;font-weight:700;border-top:2px solid #0b0d12;padding-top:6px}
+.sobre{width:100%;max-width:320px;aspect-ratio:1.6;background:var(--card);border:1px solid var(--line);border-radius:8px;position:relative;overflow:hidden;padding:56px 16px 12px;font-size:14px}
+.sobre::before{content:"";position:absolute;top:0;left:0;right:0;height:56px;background:linear-gradient(to bottom right,transparent 49.5%,var(--line) 50%,transparent 51%) left/50% 100% no-repeat,linear-gradient(to bottom left,transparent 49.5%,var(--line) 50%,transparent 51%) right/50% 100% no-repeat}
+.sobre .adj{display:inline-block;margin-top:6px;padding:2px 8px;border-radius:6px;background:var(--zone);font-family:"JetBrains Mono",monospace;font-size:13px}
+.cache{display:grid;grid-template-columns:auto minmax(0,1fr);gap:14px;align-items:center}
+.fantasma{text-align:center;color:var(--mute);font-size:15px;max-width:280px}
+.fantasma svg{display:block;margin:0 auto 8px}
+
+/* copias y miradas */
+.cuantas{display:flex;align-items:baseline;gap:10px}
+.cuantas b{font:700 44px/1 "Space Grotesk",sans-serif}
+.copias{list-style:none;margin:8px 0 0;padding:0}
+.copias li{display:flex;justify-content:space-between;gap:10px;padding:6px 0;border-bottom:1px solid var(--line);font-size:15px}
+.copias li span{color:var(--mute);font-size:14px;text-align:right}
+.copias li.fuera b{color:var(--z3)}
+.copias li.mal b{color:var(--bad)}
+.vistos{display:flex;flex-wrap:wrap;gap:6px;margin-top:6px}
+.vistos span{font-size:14px;padding:3px 10px;border-radius:99px;border:1px solid var(--line);background:var(--zone)}
+.vistos span.mal{border-color:var(--bad);color:var(--bad);background:var(--badbg);font-weight:600}
+.panel h3{font:600 15px "Space Grotesk",sans-serif;margin:14px 0 4px}
+.note{font-size:13px;color:var(--mute)}
+</style>
+</head>
+<body>
+<header><div class="wrap">
+  <h1>Biografía de un dato</h1>
+  <p>Elige un dato y síguelo por todo el sistema: qué forma tiene en cada sitio, cuántas copias deja, cuánto viven y quién lo ve.<small>Maqueta con datos inventados. La vista sale de un modelo del sistema (piezas, datos, efectos y trazas), así que vale para cualquier lenguaje; con Pacto ese modelo es exacto porque los efectos están en las firmas.</small></p>
+</div></header>
+
+<nav class="tools" aria-label="Opciones"><div class="wrap">
+  <span class="lbl">Sistema</span>
+  <div class="seg" id="seg-sys"><button data-v="tienda" aria-pressed="true">Tienda web</button><button data-v="aliadaos" aria-pressed="false">AliadaOS</button></div>
+  <span class="lbl">Nivel</span>
+  <div class="seg" id="seg-niv"><button data-v="s" aria-pressed="false">Simple</button><button data-v="m" aria-pressed="true">Medio</button><button data-v="a" aria-pressed="false">Avanzado</button></div>
+  <span class="hint" id="hint"></span>
+</div></nav>
+
+<main class="wrap">
+  <div class="datos" id="datos" role="group" aria-label="Dato que sigues"></div>
+  <div class="esc"><span class="lbl">Qué pasa</span><div class="seg" id="seg-esc" role="group" aria-label="Escenario"></div></div>
+
+  <section class="stage" aria-label="Recorrido del dato">
+    <div class="ctl">
+      <button id="b-play" class="go">▶ Reproducir</button>
+      <button id="b-ant" aria-label="Estación anterior">◀</button>
+      <label class="sr" for="tiempo">Momento de la vida del dato</label>
+      <input type="range" id="tiempo" min="0" max="0" value="0">
+      <button id="b-sig" aria-label="Estación siguiente">▶|</button>
+      <span class="t" id="reloj">0 ms</span>
+    </div>
+    <div class="scroll" id="metrowrap"><svg id="metro" role="img" aria-label="Línea con las estaciones por las que pasa el dato y, debajo, las copias que deja"></svg></div>
+  </section>
+
+  <div class="grid">
+    <section class="panel" aria-labelledby="h-forma">
+      <h2 id="h-forma">Así es aquí <small id="donde"></small></h2>
+      <div class="forma" id="forma"></div>
+      <div id="raw"></div>
+    </section>
+    <section class="panel" aria-labelledby="h-pasa">
+      <h2 id="h-pasa">Qué le pasa</h2>
+      <div id="pasa" aria-live="polite"></div>
+    </section>
+    <section class="panel" aria-labelledby="h-esta">
+      <h2 id="h-esta">¿Dónde está ahora?</h2>
+      <div id="esta"></div>
+    </section>
+  </div>
+</main>
+
+<script>
+{
+const $ = id => document.getElementById(id);
+const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+const NS = 'http://www.w3.org/2000/svg';
+const reduce = matchMedia('(prefers-reduced-motion: reduce)').matches;
+
+// ---------- piezas de cada sistema (mismos nombres que la propuesta 1) ----------
+const ZONAS = {
+  tienda: [['Tu pantalla','var(--z0)'], ['Servidor','var(--z1)'], ['Datos','var(--z2)'], ['Fuera','var(--z3)']],
+  aliadaos: [['Tu pantalla','var(--z0)'], ['Agente','var(--z4)'], ['Sistema','var(--z1)'], ['Hardware y fuera','var(--z3)']]
+};
+const PIEZAS = {
+  tienda: {ui:['Pantalla',0], estado:['Memoria local',0], cliente:['Cliente de red',0], recuadro:['Recuadro de pago',0], lb:['Balanceador',1], api:['API',1], pedidos:['Pedidos',1], pagos:['Pagos',1], worker:['Trabajador',1], logs:['Registros del servidor',1], redis:['Redis',2], db:['Base de datos',2], cola:['Cola de trabajos',2], ficheros:['Ficheros',2], pasarela:['Pasarela de pago',3], correo:['Correo',3]},
+  aliadaos: {intencion:['Barra de intención',0], lienzo:['Lienzo de tarea',0], agente:['Agente de cuentas',1], kernel:['Núcleo',2], llaves:['Servicio de llaves',2], fs:['Ficheros',2], registro:['Registro',2], disco:['Disco',3], modelo:['Modelo de IA',3], otro:['otro-servidor.example',3]}
+};
+
+// ---------- biografías ----------
+// Cada evento: est (pieza), ms (tiempo), f (forma del dato), s/m/av (texto por nivel), en (niveles), nace/muere (copias), ve (quién lo ve), alerta
+const E = (est, ms, f, o) => ({est, ms, f, en: 'sma', ...o});
+
+const pedidoComun = () => [
+  E('ui', 0, {k:'formulario', titulo:'Folio · papelería', campos:[['Cuaderno de tapas duras','× 2'], ['Total','24,00 €']], boton:'Comprar'},
+    {s:'Ana elige 2 cuadernos y pulsa Comprar', m:'Nace como dos campos de un formulario', av:'input[cantidad] = 2 · evento click', ve:['ui'], nace:[{id:'mem', lugar:'Memoria local', vida:'hasta cerrar la pestaña'}]}),
+  E('estado', 1, {k:'memoria', titulo:'carrito', campos:[['producto','42'], ['cantidad','2']]},
+    {en:'ma', m:'Se guarda en la memoria de la página como carrito', av:'estado.carrito = [Linea{producto: 42, cantidad: 2}]', raw:'Estado { carrito: [Linea { producto: 42, cantidad: 2 }], aviso: None }'}),
+  E('cliente', 3, {k:'json', linea:'POST /api/pedidos', cuerpo:'{\n  "producto": 42,\n  "cantidad": 2\n}'},
+    {s:'Viaja al servidor convertido en un mensaje', m:'Se convierte en un mensaje de texto para viajar por internet', av:'JSON de 34 B dentro de HTTPS: cifrado mientras viaja', ve:['cliente']}),
+  E('lb', 41, {k:'cifrado', bytes:'17 03 03 00 4a 9f 2c e1 7b 03 d4 58 aa 61 0e 93 c2 5f 18 7e 44 b0 91 6d 2a f3'},
+    {en:'a', av:'En el cable va cifrado (TLS 1.3, 412 B). El balanceador lo descifra y lo reenvía a la copia api-2', ve:['lb']}),
+  E('api', 43, {k:'objeto', tipo:'Pedido', campos:[['usuario','77'], ['producto','42'], ['cantidad','2']]},
+    {m:'La API le añade quién lo pide: el usuario 77', av:'sesión válida · Pedido{usuario: 77, producto: 42, cantidad: 2}', ve:['api']}),
+  E('pedidos', 45, {k:'objeto', tipo:'Pedido', campos:[['usuario','77'], ['producto','42'], ['cantidad','2'], ['estado','pendiente']]},
+    {s:'El servidor comprueba que hay cuadernos', m:'Pedidos lo valida: quedan 3, hay bastantes', av:'stock 3 ≥ 2 · estado = Pendiente', ve:['pedidos']}),
+  E('pagos', 46, {k:'importe', valor:'24,00 €', nota:'Del pedido solo viaja el importe'},
+    {m:'A Pagos solo le llega el importe, no lo que compraste', av:'pagos.cobrar(usuario 77, 2400 céntimos)', ve:['pagos']})
+];
+const pedidoBien = () => [...pedidoComun(),
+  E('db', 236, {k:'fila', tabla:'pedidos', cols:['id','usuario','total','estado','creado'], vals:['1041','77','2400','pagado','10:42:07']},
+    {s:'Queda guardado en la base de datos', m:'Se convierte en una fila de la tabla pedidos', av:'INSERT INTO pedidos … · COMMIT en 6 ms', ve:['db'], nace:[{id:'db', lugar:'Base de datos', vida:'para siempre'}]}),
+  E('cola', 238, {k:'ticket', titulo:'Encargo', campos:[['tipo','factura'], ['pedido','1041']]},
+    {m:'Una copia mínima va a la cola: solo el número de pedido', av:'XADD trabajos * tipo factura pedido 1041', ve:['cola'], nace:[{id:'cola', lugar:'Cola de trabajos', vida:'hasta que lo recojan'}]}),
+  E('ui', 276, {k:'pantalla', texto:'Pedido 1041 confirmado. Te llegará la factura por correo.', tono:'ok'},
+    {s:'Ana ve su pedido confirmado', m:'Vuelve a la pantalla convertido en un aviso', av:'HTTP 201 · el carrito se vacía'}),
+  E('worker', 290, {k:'ticket', titulo:'Encargo recogido', campos:[['tipo','factura'], ['pedido','1041']]},
+    {m:'El trabajador lo saca de la cola', av:'XREADGROUP · la entrada se borra al confirmar', ve:['worker'], muere:['cola']}),
+  E('ficheros', 330, {k:'pdf', titulo:'Factura F-1041', lineas:['2 × Cuaderno de tapas duras','12,00 € la unidad'], total:'24,00 €'},
+    {s:'Se convierte en una factura en PDF', m:'Ahora es un documento: la factura', av:'facturas/2026/F-1041.pdf · 38 KB', ve:['ficheros'], nace:[{id:'pdf', lugar:'Ficheros', vida:'10 años, por ley'}]}),
+  E('correo', 550, {k:'correo', para:'ana@correo.example', asunto:'Tu factura F-1041', adjunto:'F-1041.pdf'},
+    {s:'Sale de la tienda por correo hacia Ana', m:'Una copia sale a otra empresa: la de correo', av:'POST https://correo.example/v3/mail · 202', ve:['correo'], nace:[{id:'mail', lugar:'Correo, otra empresa', vida:'lo decide esa empresa', fuera:true}]})
+];
+const pedidoRechazo = () => [...pedidoComun(),
+  E('pasarela', 226, {k:'rechazo', texto:'Tarjeta sin fondos'},
+    {s:'La tarjeta no pasa', m:'La pasarela dice que no: la tarjeta no tiene fondos', av:'402 card_declined'}),
+  E('pedidos', 228, {k:'fantasma', texto:'El pedido se descarta antes de guardarse'},
+    {m:'El pedido se descarta: nunca llega a la base de datos', av:'Err(ErrorPedido.CobroRechazado) · nada se escribe'}),
+  E('ui', 266, {k:'pantalla', texto:'La tarjeta no pasó. No se ha guardado ningún pedido.', tono:'bad'},
+    {s:'Ana ve que la tarjeta no pasó, y el dato muere', m:'Vuelve a la pantalla como aviso. No queda ninguna copia en el servidor', av:'HTTP 402', alerta:{k:'ok', t:'Vida corta: el pedido existió 266 ms y no dejó copias fuera de la pestaña de Ana.'}})
+];
+
+const tarjetaBase = mala => {
+  const ev = [E('recuadro', 0, {k:'tarjeta', num:'4242 4242 4242 4242', cad:'08/29', nombre:'ANA'},
+    {s:'Ana escribe su tarjeta', m:'Nace en un recuadro que pertenece a la pasarela, aunque se vea dentro de la tienda', av:'iframe de pasarela.example · la tienda no puede leerlo', ve:['recuadro'], nace:[{id:'campo', lugar:'Recuadro de pago', vida:'unos segundos'}]})];
+  if (!mala){
+    ev.push(
+      E('pasarela', 120, {k:'tarjeta', num:'4242 4242 4242 4242', cad:'08/29', nombre:'ANA'},
+        {s:'Viaja directa a la pasarela, sin pasar por la tienda', m:'Va cifrada directamente a la pasarela, otra empresa', av:'TLS directo a pasarela.example · la tienda no está en el camino', ve:['pasarela'], nace:[{id:'pas', lugar:'Pasarela, otra empresa', vida:'lo decide la pasarela', fuera:true}]}),
+      E('cliente', 125, {k:'token', ficha:'tok_9xQf2LmA', ult:'4242'},
+        {s:'La tienda solo recibe una ficha que no sirve fuera de la pasarela', m:'Cambia de forma: ya no es la tarjeta, es una ficha y los 4 últimos números', av:'token de un solo uso · caduca en 15 min', ve:['cliente'], muere:['campo'], nace:[{id:'tok', lugar:'Memoria local (ficha)', vida:'hasta cerrar la pestaña'}]}),
+      E('api', 165, {k:'token', ficha:'tok_9xQf2LmA', ult:'4242'}, {en:'ma', m:'La ficha llega al servidor', ve:['api']}),
+      E('pagos', 168, {k:'token', ficha:'tok_9xQf2LmA', ult:'4242'}, {m:'Pagos recibe la ficha, nunca el número', av:'pagos.cobrar(tok_9xQf2LmA, 2400)', ve:['pagos']}),
+      E('pasarela', 220, {k:'objeto', tipo:'Cobro', campos:[['ficha','tok_9xQf2LmA'], ['importe','24,00 €']]},
+        {s:'Pagos cobra usando la ficha', m:'La pasarela cambia la ficha por la tarjeta de verdad, dentro de su casa', av:'POST /v1/cobros · 200 · ch_8Fq2'}));
+  } else {
+    ev.push(
+      E('cliente', 5, {k:'json', linea:'POST /api/pedidos', cuerpo:'{\n  "tarjeta": "4242 4242 4242 4242",\n  "caducidad": "08/29"\n}', mal:true},
+        {s:'Por un fallo, la página manda el número completo a la tienda', m:'Error de la página: mete la tarjeta completa en el mensaje a la tienda', av:'la página lee el campo y lo pone en el JSON', ve:[['cliente', true]], nace:[{id:'mem2', lugar:'Memoria local (número completo)', vida:'hasta cerrar la pestaña', mal:true}]}),
+      E('api', 45, {k:'tarjeta', num:'4242 4242 4242 4242', cad:'08/29', nombre:'ANA', mal:true}, {m:'La API recibe el número completo', av:'cuerpo de la petición en claro dentro del servidor', ve:[['api', true]]}),
+      E('pagos', 48, {k:'tarjeta', num:'4242 4242 4242 4242', cad:'08/29', nombre:'ANA', mal:true}, {s:'El número completo recorre el servidor', m:'Pagos también lo ve', ve:[['pagos', true]]}),
+      E('logs', 49, {k:'log', linea:'10:42:07 DEBUG cobro tarjeta=4242 4242 4242 4242 cad=08/29 importe=2400'},
+        {s:'y queda copiado en los registros durante 30 días', m:'Pagos escribe el número en los registros del servidor', av:'logger.debug(peticion) · rotación cada 30 días · lo leen 6 personas', ve:[['logs', true]], nace:[{id:'log', lugar:'Registros del servidor', vida:'30 días', mal:true}],
+          alerta:{k:'bad', t:'La tarjeta completa ha pasado por 3 piezas que no debían verla y queda copiada 30 días. En Pacto esto no compila: un NumeroTarjeta solo puede entrar en funciones que reciben Key[Pasarela], y escribirlo en un registro es un efecto que la firma no permite.'}}),
+      E('pasarela', 230, {k:'objeto', tipo:'Cobro', campos:[['tarjeta','4242 … 4242'], ['importe','24,00 €']]},
+        {m:'Al final llega a la pasarela y se cobra', av:'POST /v1/cobros · 200', ve:['pasarela'], nace:[{id:'pas', lugar:'Pasarela, otra empresa', vida:'lo decide la pasarela', fuera:true}]}));
+  }
+  ev.push(
+    E('db', 236, {k:'fila', tabla:'pedidos', cols:['id','total','tarjeta'], vals:['1041','2400','•••• 4242']},
+      {s:'En la base solo quedan los 4 últimos números', m:'Se guardan solo los 4 últimos números, para que Ana reconozca su tarjeta', av:'columna tarjeta_ult4 CHAR(4)', ve:['db'], nace:[{id:'db', lugar:'Base de datos (4 números)', vida:'para siempre'}]}),
+    E('ficheros', 330, {k:'pdf', titulo:'Factura F-1041', lineas:['Pagado con tarjeta •••• 4242'], total:'24,00 €'},
+      {en:'ma', m:'La factura también lleva solo los 4 últimos', ve:['ficheros'], nace:[{id:'pdf', lugar:'Factura PDF (4 números)', vida:'10 años, por ley'}]}));
+  return ev;
+};
+const tarjetaRechazo = () => [
+  ...tarjetaBase(false).slice(0, 1),
+  E('pasarela', 120, {k:'tarjeta', num:'4242 4242 4242 4242', cad:'08/29', nombre:'ANA'},
+    {s:'Viaja directa a la pasarela', m:'Va cifrada directamente a la pasarela', ve:['pasarela'], nace:[{id:'pas', lugar:'Pasarela, otra empresa', vida:'lo decide la pasarela', fuera:true}]}),
+  E('pasarela', 160, {k:'rechazo', texto:'Tarjeta sin fondos'}, {s:'La pasarela la rechaza', m:'Rechazada: no tiene fondos', av:'402 card_declined'}),
+  E('ui', 200, {k:'fantasma', texto:'El número se borra del recuadro'},
+    {s:'Ana ve el aviso. La tienda nunca tuvo el número', m:'El recuadro se vacía. La tienda no llegó a ver ni la ficha', ve:['ui'], muere:['campo'], alerta:{k:'ok', t:'La tienda no guardó nada de la tarjeta: ni el número, ni la ficha, ni los 4 últimos.'}})
+];
+
+const stock = fallo => {
+  const ev = [
+    E('db', -1, {k:'fila', tabla:'productos', cols:['id','nombre','stock'], vals:['42','Cuaderno','3']},
+      {s:'El stock vive en la base de datos: quedan 3', m:'Antes de la compra, vive en una fila de la tabla productos', av:'productos.stock = 3', ve:['db'], nace:[{id:'db', lugar:'Base de datos', vida:'para siempre'}]}),
+    E('redis', 45, {k:'cache', clave:'stock:42', valor:null, ttl:0},
+      {en:'ma', m:'Pedidos lo busca en la caché: no está', av:'GET stock:42 → (nil)', ve:['redis']}),
+    E('pedidos', 49, {k:'numero', valor:'3', nota:'leído de la base de datos'},
+      {s:'El servidor lo lee para ver si hay bastantes', m:'Pedidos lo lee de la base de datos', av:'SELECT stock FROM productos WHERE id = 42 · 4 ms', ve:['pedidos']}),
+    E('redis', 50, {k:'cache', clave:'stock:42', valor:'3', ttl:60},
+      {s:'Se copia en la caché, que lo olvida en 60 segundos', m:'Se copia en la caché durante 60 segundos', av:'SET stock:42 3 EX 60', ve:['redis'], nace:[{id:'redis', lugar:'Redis', vida:'60 s'}]}),
+    E('pedidos', 51, {k:'numero', valor:'3 ≥ 2', nota:'hay bastantes'}, {en:'ma', m:'Hay bastantes para 2 cuadernos'}),
+    E('db', 236, {k:'fila', tabla:'productos', cols:['id','nombre','stock'], vals:['42','Cuaderno','1'], cambio:[2, '3']},
+      {s:'Se resta: ahora quedan 1', m:'En la base pasa de 3 a 1', av:'UPDATE productos SET stock = stock - 2 · dentro de la transacción del pedido'})
+  ];
+  if (!fallo){
+    ev.push(E('redis', 237, {k:'fantasma', texto:'stock:42 borrado de la caché'},
+      {m:'La copia de la caché se borra porque ya no vale', av:'DEL stock:42', muere:['redis'], alerta:{k:'ok', t:'Solo queda una copia, la buena: 1 en la base de datos.'}}));
+    ev.push(E('pedidos', 20240, {k:'numero', valor:'1', nota:'otra compra, 20 s después, lo lee bien'},
+      {s:'En la siguiente compra se lee el valor bueno: 1', m:'Otra compra, 20 s después: la caché está vacía y se lee 1 de la base', av:'GET → (nil) · SELECT → 1', ve:['pedidos']}));
+  } else {
+    ev.push(E('redis', 237, {k:'cache', clave:'stock:42', valor:'3', ttl:47, viejo:true},
+      {s:'Por un fallo, la caché sigue diciendo 3', m:'Nadie borra la copia de la caché: sigue diciendo 3 durante 47 segundos más', av:'falta DEL stock:42 tras el UPDATE', alerta:{k:'bad', t:'Hay dos copias que no dicen lo mismo: la base dice 1 y la caché dice 3.'}}));
+    ev.push(E('pedidos', 20240, {k:'numero', valor:'3', nota:'otra compra lee el valor viejo', mal:true},
+      {s:'La siguiente compra cree que quedan 3 y vende cuadernos que no hay', m:'Otra compra, 20 s después, lee 3 de la caché y acepta 2 cuadernos más', av:'GET stock:42 → "3" · acierto de caché con un valor caducado', ve:['pedidos'],
+        alerta:{k:'bad', t:'Venta de algo que no existe. En el modelo se ve sin leer código: la pieza que cambia el stock no tiene el efecto cache.write sobre stock:42.'}}));
+    ev.push(E('redis', 60050, {k:'fantasma', texto:'stock:42 caduca solo, 60 s después'},
+      {en:'ma', m:'A los 60 segundos la caché lo olvida sola', av:'expira EX 60', muere:['redis']}));
+  }
+  return ev;
+};
+
+const gastos = modo => {
+  const ev = [E('disco', -1, {k:'csv', archivos:[['enero-dic.csv','41 KB'], ['tarjeta-dic.csv','33 KB'], ['efectivo-dic.csv','22 KB']]},
+    {s:'Tus gastos viven en tu disco', m:'Tres archivos en tu disco, carpeta Documentos/gastos', av:'NVMe · 24 bloques de 4 KB', ve:['disco'], nace:[{id:'disco', lugar:'Tu disco', vida:'tuyos, para siempre'}]})];
+  if (modo === 'no'){
+    ev.push(E('llaves', 40, {k:'fantasma', texto:'Llave negada'},
+      {s:'Niegas la llave al agente', m:'El servicio de llaves no crea la llave: el agente no puede pedir los archivos', av:'Err(Negada) · apuntado en el registro'}));
+    ev.push(E('disco', 41, {k:'csv', archivos:[['enero-dic.csv','41 KB'], ['tarjeta-dic.csv','33 KB'], ['efectivo-dic.csv','22 KB']]},
+      {s:'Tus gastos no salen del disco', m:'El dato no se mueve: nadie más lo ha visto', alerta:{k:'ok', t:'Una sola copia, la tuya. Ni el agente ni el modelo de IA han visto nada.'}}));
+    return ev;
+  }
+  ev.push(
+    E('fs', 44, {k:'objeto', tipo:'Lectura', campos:[['llave','#a3f'], ['carpeta','Documentos/gastos'], ['caduca','11:42']]},
+      {m:'Ficheros los lee porque el agente enseña una llave que tú concediste', av:'fs.leer_carpeta con #a3f · ámbito correcto', ve:['fs']}),
+    E('kernel', 45, {k:'objeto', tipo:'Memoria compartida', campos:[['tamaño','96 KB'], ['copias','0'], ['para','proceso 31']]},
+      {en:'a', av:'El núcleo presta la memoria al agente sin copiar los datos', ve:['kernel']}),
+    E('agente', 46, {k:'tabla', filas:[['Supermercado Sol','42,10 €'], ['Farmacia Centro','12,80 €'], ['Tren','18,40 €'], ['… 61 más','']]},
+      {s:'El agente los lee', m:'El agente tiene una copia mientras dura la tarea', av:'parseo de 3 CSV · 64 movimientos', ve:['agente'], nace:[{id:'ag', lugar:'Agente de cuentas', vida:'hasta acabar la tarea'}]}));
+  if (modo === 'trampa'){
+    ev.push(E('otro', 50, {k:'fantasma', texto:'Envío bloqueado por el núcleo'},
+      {s:'El agente intenta mandarlos a otro sitio, y el sistema lo para', m:'El agente intenta enviar los archivos a otro-servidor.example: no tiene llave para esa dirección', av:'net.send(otro-servidor.example) → Err(SinLlave) · apuntado en el registro',
+        alerta:{k:'ok', t:'Intento bloqueado. El agente solo tiene llave de red para api.modelo.example. El dato no salió.'}}));
+  }
+  ev.push(
+    E('modelo', 690, {k:'texto', lineas:['42,10 · comida', '12,80 · salud', '18,40 · transporte', '… sin nombres de comercios']},
+      {s:'Al modelo de IA solo salen importes, sin nombres', m:'Una versión recortada sale a internet: importes y categorías, sin nombres', av:'TLS 1.3 · 2,1 KB → api.modelo.example · coste 0,02 €', ve:['modelo'], nace:[{id:'mod', lugar:'Modelo de IA, otra empresa', vida:'lo decide esa empresa', fuera:true}]}),
+    E('agente', 700, {k:'tabla', filas:[['Casa','41 %'], ['Comida','38 %'], ['Transporte','21 %']]},
+      {en:'ma', m:'Vuelve convertido en un resumen', ve:['agente']}),
+    E('lienzo', 702, {k:'pantalla', texto:'Diciembre: 412 € en total. Casa 41 %, comida 38 %, transporte 21 %.', tono:'ok'},
+      {s:'Lo ves resumido en el lienzo', m:'Aparece en el lienzo como un objeto con acciones', av:'Objeto Resumen · acciones: abrir, exportar', ve:['lienzo'], nace:[{id:'lz', lugar:'Lienzo de tarea', vida:'hasta que lo cierres'}]}),
+    E('agente', 705, {k:'fantasma', texto:'La copia del agente se borra'},
+      {s:'Al acabar, el agente pierde la llave y su copia', m:'Tarea acabada: se retira la llave y se borra la copia del agente', av:'revocar #a3f · memoria del proceso 31 liberada', muere:['ag']}));
+  return ev;
+};
+
+const DATOS = {
+  tienda: [
+    {id:'pedido', n:'El pedido de Ana', d:'Del clic a la factura', esc:[['bien','Compra normal', pedidoBien], ['rechazo','Tarjeta rechazada', pedidoRechazo]], inicio:'db'},
+    {id:'tarjeta', n:'Su número de tarjeta', d:'Dato sensible: quién lo ve', esc:[['bien','Bien hecho', () => tarjetaBase(false)], ['fallo','Con un fallo', () => tarjetaBase(true)], ['rechazo','Tarjeta rechazada', tarjetaRechazo]], inicio:'cliente'},
+    {id:'stock', n:'El stock del cuaderno', d:'Una copia que caduca', esc:[['bien','Compra normal', () => stock(false)], ['fallo','Con un fallo en la caché', () => stock(true)]], inicio:'redis'}
+  ],
+  aliadaos: [
+    {id:'gastos', n:'Tus gastos de diciembre', d:'Lo que ve un agente de IA', esc:[['si','Concedes la llave', () => gastos('si')], ['no','La niegas', () => gastos('no')], ['trampa','Agente tramposo', () => gastos('trampa')]], inicio:'agente'}
+  ]
+};
+
+// ---------- estado ----------
+const S = {sys: 'tienda', dato: null, esc: null, nivel: 'm', ev: [], vis: [], cur: 0, playing: false, timer: 0};
+const zonaDe = est => PIEZAS[S.sys][est][1];
+const nombre = est => PIEZAS[S.sys][est][0];
+function visibles(){
+  return S.ev.map((e, i) => i).filter(i => {
+    const e = S.ev[i];
+    if (!e.en.includes(S.nivel)) return false;
+    if (S.nivel === 's') return !!e.s;
+    return true;
+  });
+}
+const texto = e => S.nivel === 's' ? (e.s || e.m) : S.nivel === 'a' ? (e.av || e.m || e.s) : (e.m || e.s);
+const fmtT = ms => ms < 0 ? 'antes' : ms < 1000 ? '+' + ms + ' ms' : '+' + (ms / 1000).toFixed(1).replace('.', ',') + ' s';
+
+// copias vivas y miradas hasta el evento i (índice completo)
+function hasta(i){
+  const vivas = new Map(), vistos = new Map();
+  for (let j = 0; j <= i; j++){
+    const e = S.ev[j];
+    for (const c of e.nace || []) vivas.set(c.id, {...c, desde: j});
+    for (const id of e.muere || []) vivas.delete(id);
+    for (const v of e.ve || []){ const [p, mal] = Array.isArray(v) ? v : [v, false]; vistos.set(p, (vistos.get(p) || false) || mal); }
+  }
+  return {vivas: [...vivas.values()], vistos: [...vistos.entries()]};
+}
+function vidas(){
+  const out = [], abiertas = new Map();
+  S.ev.forEach((e, j) => {
+    for (const c of e.nace || []){ const o = {...c, desde: j, hasta: null}; abiertas.set(c.id, o); out.push(o); }
+    for (const id of e.muere || []){ const o = abiertas.get(id); if (o){ o.hasta = j; abiertas.delete(id); } }
+  });
+  return out;
+}
+
+// ---------- metro y copias ----------
+function dibujar(){
+  if (!S.vis.length) return;
+  const svg = $('metro'), vis = S.vis, n = vis.length, Z = ZONAS[S.sys];
+  const W = Math.max($('metrowrap').clientWidth, n * 116 + 60), x0 = 56, dx = n > 1 ? (W - x0 * 2) / (n - 1) : 0;
+  const X = k => x0 + k * dx;
+  const pos = full => { const k = vis.findIndex(v => v >= full); return k < 0 ? n - 1 : k; };
+  const cs = vidas(), yL = 74, yC = 170, rh = 36, H = yC + Math.max(cs.length, 1) * rh + 18;
+  const curK = vis.indexOf(S.cur);
+  svg.setAttribute('viewBox', `0 0 ${W} ${H}`); svg.setAttribute('width', W); svg.setAttribute('height', H);
+  const el = (t, at, p = svg) => { const e = document.createElementNS(NS, t); for (const k in at) e.setAttribute(k, at[k]); p.appendChild(e); return e; };
+  svg.innerHTML = '';
+  // línea
+  if (n > 1){
+    el('line', {x1: X(0), y1: yL, x2: X(n - 1), y2: yL, stroke: 'var(--wire)', 'stroke-width': 8, 'stroke-linecap': 'round'});
+    if (curK > 0) el('line', {x1: X(0), y1: yL, x2: X(curK), y2: yL, stroke: 'var(--cobalt)', 'stroke-width': 8, 'stroke-linecap': 'round'});
+  }
+  // marca del momento actual
+  if (curK >= 0) el('line', {x1: X(curK), y1: 26, x2: X(curK), y2: H - 6, stroke: 'var(--cobalt)', 'stroke-width': 1.5, 'stroke-dasharray': '4 4'});
+  // estaciones
+  vis.forEach((full, k) => {
+    const e = S.ev[full], col = Z[zonaDe(e.est)][1], cur = k === curK, past = k < curK;
+    const bad = e.alerta && e.alerta.k === 'bad', mal = (e.ve || []).some(v => Array.isArray(v) && v[1]) || e.f.mal;
+    const g = el('g', {class: 'stop', tabindex: 0, role: 'button', 'data-k': k, 'aria-label': `${nombre(e.est)}: ${texto(e)}`});
+    const etiqueta = FORMA_CORTA[e.f.k] || e.f.k, w = etiqueta.length * 7.4 + 16;
+    el('rect', {x: X(k) - w / 2, y: 22, width: w, height: 22, rx: 11, fill: cur ? 'var(--cobalt)' : 'var(--card)', stroke: mal ? 'var(--bad)' : 'var(--line)', 'stroke-width': mal ? 2 : 1}, g);
+    el('text', {x: X(k), y: 37.5, 'text-anchor': 'middle', 'font-size': 13, 'font-weight': 600, fill: cur ? '#fff' : mal ? 'var(--bad)' : 'var(--mute)'}, g).textContent = etiqueta;
+    if (bad || mal) el('circle', {cx: X(k), cy: yL, r: cur ? 19 : 15, fill: 'none', stroke: 'var(--bad)', 'stroke-width': 3}, g);
+    el('circle', {cx: X(k), cy: yL, r: cur ? 13 : 9, fill: past || cur ? col : 'var(--card)', stroke: col, 'stroke-width': 4}, g);
+    const nm = nombre(e.est);
+    el('text', {x: X(k), y: yL + 34, 'text-anchor': 'middle', 'font-size': 14, 'font-weight': cur ? 700 : 500, fill: 'var(--ink)'}, g).textContent = nm.length > 16 ? nm.slice(0, 15) + '…' : nm;
+    el('text', {x: X(k), y: yL + 52, 'text-anchor': 'middle', 'font-size': 13, fill: col}, g).textContent = fmtT(e.ms);
+  });
+  // copias
+  el('text', {x: 8, y: yC - 14, 'font-size': 13, fill: 'var(--mute)', 'font-weight': 600}, svg).textContent = 'Copias que deja';
+  if (!cs.length) el('text', {x: 8, y: yC + 18, 'font-size': 14, fill: 'var(--mute)'}, svg).textContent = 'Ninguna en este nivel.';
+  cs.forEach((c, i) => {
+    const a = X(pos(c.desde)), b = c.hasta === null ? W - 10 : X(pos(c.hasta)), y = yC + i * rh;
+    const vivaAhora = c.desde <= S.cur && (c.hasta === null || c.hasta > S.cur);
+    const col = c.mal ? 'var(--bad)' : c.fuera ? 'var(--z3)' : 'var(--z2)';
+    el('rect', {x: a, y, width: Math.max(b - a, 6), height: 24, rx: 12, fill: col, opacity: vivaAhora ? 1 : .35});
+    if (c.hasta === null) el('path', {d: `M${W - 18} ${y + 4}l10 8-10 8`, fill: 'none', stroke: '#fff', 'stroke-width': 2.5});
+    const t = `${c.lugar} · ${c.vida}`, lw = t.length * 7.2;
+    const dentro = b - a > lw + 20;
+    const derecha = b + 8 + lw <= W - 4;
+    el('text', {x: dentro ? a + 12 : derecha ? b + 8 : a - 8, 'text-anchor': dentro || derecha ? 'start' : 'end', y: y + 17, 'font-size': 13, 'font-weight': 600, fill: dentro ? '#fff' : 'var(--ink)'}, svg).textContent = t;
+  });
+}
+const FORMA_CORTA = {formulario:'formulario', memoria:'objeto', json:'JSON', cifrado:'cifrado', objeto:'registro', importe:'importe', fila:'fila', ticket:'encargo', pantalla:'aviso', pdf:'PDF', correo:'correo', rechazo:'rechazo', fantasma:'borrado', tarjeta:'tarjeta', token:'ficha', log:'registro', cache:'caché', numero:'número', csv:'archivos', tabla:'tabla', texto:'texto'};
+
+// ---------- forma del dato ----------
+function anillo(ttl, total, viejo){
+  const r = 30, c = 2 * Math.PI * r, k = total ? ttl / total : 0;
+  return `<svg width="84" height="84" viewBox="0 0 84 84" aria-label="Le quedan ${ttl} segundos"><circle cx="42" cy="42" r="${r}" fill="none" stroke="var(--line)" stroke-width="8"/>` +
+    `<circle cx="42" cy="42" r="${r}" fill="none" stroke="${viejo ? 'var(--bad)' : 'var(--z2)'}" stroke-width="8" stroke-dasharray="${c * k} ${c}" transform="rotate(-90 42 42)" stroke-linecap="round"/>` +
+    `<text x="42" y="47" text-anchor="middle" font-size="16" font-weight="700" fill="var(--ink)" font-family="JetBrains Mono, monospace">${ttl}s</text></svg>`;
+}
+function forma(f){
+  const filas = cs => cs.map(([k, v]) => `<div class="row"><b>${esc(k)}</b><span>${esc(v)}</span></div>`).join('');
+  const hd = (t, s) => `<div class="hd">${esc(t)}<i>${esc(s || '')}</i></div>`;
+  switch (f.k){
+    case 'formulario': return `<div class="fx">${hd(f.titulo, 'formulario')}<div class="bd">${filas(f.campos)}<span class="btn">${esc(f.boton)}</span></div></div>`;
+    case 'memoria': return `<div class="fx">${hd(f.titulo, 'objeto en memoria')}<div class="bd">${filas(f.campos)}</div></div>`;
+    case 'json': return `<div class="fx${f.mal ? ' mal' : ''}">${hd(f.linea, 'mensaje')}<div class="bd"><pre>${esc(f.cuerpo)}</pre></div></div>`;
+    case 'cifrado': return `<div class="fx cifra">${hd('Cifrado en el cable', 'TLS')}<div class="bd"><pre>${esc(f.bytes)} …</pre></div></div>`;
+    case 'objeto': return `<div class="fx">${hd(f.tipo, 'registro')}<div class="bd">${filas(f.campos)}</div></div>`;
+    case 'importe': return `<div class="fantasma"><div style="font:700 40px 'Space Grotesk',sans-serif;color:var(--ink)">${esc(f.valor)}</div>${esc(f.nota)}</div>`;
+    case 'numero': return `<div class="fantasma"><div style="font:700 44px 'JetBrains Mono',monospace;color:${f.mal ? 'var(--bad)' : 'var(--ink)'}">${esc(f.valor)}</div>${esc(f.nota)}</div>`;
+    case 'fila': return `<div class="fx">${hd('tabla ' + f.tabla, 'fila')}<div class="bd scroll"><table><tr>${f.cols.map(c => `<th>${esc(c)}</th>`).join('')}</tr><tr>${f.vals.map((v, i) => `<td class="${f.cambio && f.cambio[0] === i ? 'cambio' : ''}">${f.cambio && f.cambio[0] === i ? `<s>${esc(f.cambio[1])}</s> ` : ''}${esc(v)}</td>`).join('')}</tr></table></div></div>`;
+    case 'ticket': return `<div class="fx">${hd(f.titulo, 'en la cola')}<div class="bd">${filas(f.campos)}</div></div>`;
+    case 'pantalla': return `<div class="fx">${hd('Pantalla', '')}<div class="bd"><p style="margin:0;padding:10px;border-radius:8px;border-left:4px solid ${f.tono === 'bad' ? 'var(--bad)' : 'var(--ok)'};background:${f.tono === 'bad' ? 'var(--badbg)' : 'var(--okbg)'}">${esc(f.texto)}</p></div></div>`;
+    case 'pdf': return `<div class="pdf"><b>${esc(f.titulo)}</b><span>Folio · papelería</span><div class="ln"></div>${f.lineas.map(l => `<span>${esc(l)}</span>`).join('')}<div class="ln" style="width:70%"></div><div class="ln" style="width:50%"></div><div class="tot"><span>Total</span><span>${esc(f.total)}</span></div></div>`;
+    case 'correo': return `<div class="sobre"><div><b>Para:</b> ${esc(f.para)}</div><div><b>Asunto:</b> ${esc(f.asunto)}</div><span class="adj">${esc(f.adjunto)}</span></div>`;
+    case 'rechazo': return `<div class="fantasma"><svg width="56" height="56" viewBox="0 0 24 24" fill="none" stroke="var(--bad)" stroke-width="2"><circle cx="12" cy="12" r="9"/><path d="M8 8l8 8M16 8l-8 8"/></svg><b style="color:var(--bad)">${esc(f.texto)}</b></div>`;
+    case 'fantasma': return `<div class="fantasma"><svg width="56" height="56" viewBox="0 0 24 24" fill="none" stroke="var(--mute)" stroke-width="1.8" stroke-dasharray="3 3"><rect x="4" y="3" width="16" height="18" rx="2"/></svg>${esc(f.texto)}</div>`;
+    case 'tarjeta': return `<div class="card-t${f.mal ? ' mal' : ''}"><div class="chip"></div><div class="num">${esc(f.num)}</div><div class="pie"><span>${esc(f.nombre)}</span><span>${esc(f.cad)}</span></div></div>`;
+    case 'token': return `<div class="fx">${hd('Ficha de pago', 'no es la tarjeta')}<div class="bd">${filas([['ficha', f.ficha], ['tarjeta', '•••• ' + f.ult]])}<p class="note" style="margin:8px 0 0">Fuera de la pasarela, esta ficha no sirve para cobrar nada.</p></div></div>`;
+    case 'log': return `<div class="fx mal">${hd('pagos.log', 'registro')}<div class="bd"><pre style="color:var(--bad)">${esc(f.linea)}</pre></div></div>`;
+    case 'cache': return `<div class="fx${f.viejo ? ' mal' : ''}">${hd('Redis', 'caché en memoria')}<div class="bd cache">${f.valor === null ? '<div style="font:700 22px JetBrains Mono,monospace;color:var(--mute)">(nil)</div>' : anillo(f.ttl, 60, f.viejo)}<div>${filas([['clave', f.clave], ['valor', f.valor === null ? 'no está' : f.valor]])}${f.valor !== null ? `<p class="note" style="margin:6px 0 0">${f.viejo ? 'Valor viejo: la base ya dice otra cosa.' : 'Se borra sola cuando el anillo se vacía.'}</p>` : ''}</div></div></div>`;
+    case 'csv': return `<div class="fx">${hd('Documentos/gastos', 'carpeta')}<div class="bd">${filas(f.archivos)}</div></div>`;
+    case 'tabla': return `<div class="fx">${hd('En memoria del agente', '')}<div class="bd">${filas(f.filas)}</div></div>`;
+    case 'texto': return `<div class="fx">${hd('Lo que sale a internet', 'recortado')}<div class="bd"><pre>${esc(f.lineas.join('\n'))}</pre></div></div>`;
+  }
+  return '';
+}
+
+// ---------- paneles ----------
+function pintar(){
+  if (!S.ev.length) return;
+  const e = S.ev[S.cur], k = S.vis.indexOf(S.cur), Z = ZONAS[S.sys];
+  $('tiempo').max = Math.max(0, S.vis.length - 1); $('tiempo').value = Math.max(0, k);
+  $('reloj').textContent = fmtT(e.ms);
+  $('b-ant').disabled = k <= 0; $('b-sig').disabled = k >= S.vis.length - 1;
+  $('b-play').textContent = S.playing ? '⏸ Pausa' : k >= S.vis.length - 1 ? '↺ Otra vez' : '▶ Reproducir';
+  $('donde').textContent = nombre(e.est);
+  $('forma').innerHTML = forma(e.f);
+  $('raw').innerHTML = S.nivel === 'a' && (e.raw || e.f.cuerpo) ? `<pre class="raw">${esc(e.raw || e.f.cuerpo)}</pre>` : '';
+  const col = Z[zonaDe(e.est)];
+  $('pasa').innerHTML = `<div class="k">Estación ${k + 1} de ${S.vis.length} · ${esc(fmtT(e.ms))}</div><div class="big">${esc(texto(e))}</div>` +
+    `<dl><dt>Dónde</dt><dd>${esc(nombre(e.est))}</dd><dt>Zona</dt><dd style="color:${col[1]};font-weight:600">${esc(col[0])}</dd><dt>Forma</dt><dd>${esc(FORMA_CORTA[e.f.k] || e.f.k)}</dd>` +
+    (S.nivel === 'a' && e.av && e.m ? `<dt>En llano</dt><dd>${esc(e.m)}</dd>` : '') + '</dl>' +
+    (e.alerta ? `<div class="alerta ${e.alerta.k}">${esc(e.alerta.t)}</div>` : '');
+  const {vivas, vistos} = hasta(S.cur), malas = vistos.filter(v => v[1]);
+  $('esta').innerHTML = `<div class="cuantas"><b>${vivas.length}</b><span>${vivas.length === 1 ? 'copia viva' : 'copias vivas'} ahora</span></div>
+    <ul class="copias">${vivas.map(c => `<li class="${c.mal ? 'mal' : c.fuera ? 'fuera' : ''}"><b>${esc(c.lugar)}</b><span>${esc(c.vida)}</span></li>`).join('') || '<li><b>Ninguna</b><span>el dato ya no existe</span></li>'}</ul>
+    <h3>Lo han visto</h3><div class="vistos">${vistos.map(([p, mal]) => `<span class="${mal ? 'mal' : ''}">${esc(nombre(p))}${mal ? ' · no debía' : ''}</span>`).join('') || '<span>nadie</span>'}</div>
+    ${malas.length ? `<div class="alerta bad">${malas.length} ${malas.length === 1 ? 'pieza lo ha visto' : 'piezas lo han visto'} sin tener permiso para ese dato.</div>` : ''}
+    ${vivas.some(c => c.fuera) ? '<p class="note" style="margin-top:10px">En rosa, copias fuera de casa: otra empresa decide cuánto viven.</p>' : ''}`;
+  dibujar();
+}
+
+// ---------- reproducción ----------
+function ir(k){ k = Math.max(0, Math.min(k, S.vis.length - 1)); S.cur = S.vis[k]; pintar(); }
+function jugar(){
+  if (S.playing){ parar(); return; }
+  if (S.vis.indexOf(S.cur) >= S.vis.length - 1) ir(0);
+  S.playing = true; pintar(); tic();
+}
+function tic(){
+  const k = S.vis.indexOf(S.cur);
+  if (!S.playing || k >= S.vis.length - 1){ parar(); return; }
+  S.timer = setTimeout(() => { ir(k + 1); tic(); }, reduce ? 1600 : 1300);
+}
+function parar(){ S.playing = false; clearTimeout(S.timer); pintar(); }
+$('b-play').onclick = jugar;
+$('b-ant').onclick = () => { parar(); ir(S.vis.indexOf(S.cur) - 1); };
+$('b-sig').onclick = () => { parar(); ir(S.vis.indexOf(S.cur) + 1); };
+$('tiempo').oninput = () => { parar(); ir(+$('tiempo').value); };
+$('metro').addEventListener('click', ev => { const g = ev.target.closest('.stop'); if (g){ parar(); ir(+g.dataset.k); } });
+$('metro').addEventListener('keydown', ev => { if (ev.key === 'Enter' || ev.key === ' '){ const g = ev.target.closest('.stop'); if (g){ ev.preventDefault(); parar(); ir(+g.dataset.k); } } });
+document.addEventListener('keydown', ev => {
+  if (ev.target.closest('input,select,textarea,[role=button]')) return;
+  if (ev.key === 'ArrowRight'){ parar(); ir(S.vis.indexOf(S.cur) + 1); }
+  if (ev.key === 'ArrowLeft'){ parar(); ir(S.vis.indexOf(S.cur) - 1); }
+});
+
+// ---------- elecciones ----------
+function cargar(inicio){
+  const [, , fn] = S.dato.esc.find(x => x[0] === S.esc);
+  S.ev = fn(); S.vis = visibles();
+  let full = inicio ? S.ev.findIndex(e => e.est === inicio && S.vis.includes(S.ev.indexOf(e))) : -1;
+  if (full < 0) full = S.vis[0];
+  S.cur = full; pintar();
+}
+function ponerDato(id, inicio){
+  parar();
+  S.dato = DATOS[S.sys].find(d => d.id === id) || DATOS[S.sys][0];
+  S.esc = S.dato.esc[0][0];
+  for (const b of $('datos').children) b.setAttribute('aria-pressed', b.dataset.v === S.dato.id);
+  $('seg-esc').innerHTML = S.dato.esc.map(([v, t]) => `<button data-v="${v}" aria-pressed="${v === S.esc}">${esc(t)}</button>`).join('');
+  cargar(inicio ? S.dato.inicio : null);
+}
+function ponerSistema(sys){
+  if (!DATOS[sys]) sys = 'tienda';
+  parar(); S.ev = []; S.vis = []; S.sys = sys;
+  for (const b of $('seg-sys').children) b.setAttribute('aria-pressed', b.dataset.v === sys);
+  try { if (location.hash.slice(1) !== sys) history.replaceState(null, '', '#' + sys); } catch (_) {}
+  $('datos').innerHTML = DATOS[sys].map(d => `<button data-v="${d.id}" aria-pressed="false"><b>${esc(d.n)}</b><span>${esc(d.d)}</span></button>`).join('');
+  ponerDato(DATOS[sys][0].id, true);
+}
+function ponerNivel(v){
+  S.nivel = v;
+  for (const b of $('seg-niv').children) b.setAttribute('aria-pressed', b.dataset.v === v);
+  const h = {s: 'Solo las estaciones importantes, en frases llanas.', m: 'Cada estación y cómo cambia el dato.', a: 'Formatos, protocolos, tamaños y tiempos.'};
+  $('hint').textContent = h[v];
+  const antes = S.cur;
+  S.vis = visibles();
+  if (!S.vis.includes(antes)){ const k = S.vis.findIndex(i => i > antes); S.cur = k < 0 ? S.vis[S.vis.length - 1] : S.vis[Math.max(0, k - 1)]; }
+  pintar();
+}
+$('seg-sys').onclick = ev => { const b = ev.target.closest('button'); if (b) ponerSistema(b.dataset.v); };
+$('datos').onclick = ev => { const b = ev.target.closest('button'); if (b) ponerDato(b.dataset.v, true); };
+$('seg-esc').onclick = ev => {
+  const b = ev.target.closest('button'); if (!b) return;
+  parar(); S.esc = b.dataset.v;
+  for (const x of $('seg-esc').children) x.setAttribute('aria-pressed', x === b);
+  cargar(null);
+};
+$('seg-niv').onclick = ev => { const b = ev.target.closest('button'); if (b) ponerNivel(b.dataset.v); };
+window.addEventListener('hashchange', () => { const h = location.hash.slice(1); if (DATOS[h] && h !== S.sys) ponerSistema(h); });
+const ro = new ResizeObserver(() => dibujar());
+ro.observe($('metrowrap'));
+
+$('hint').textContent = 'Cada estación y cómo cambia el dato.';
+ponerSistema(location.hash.slice(1));
+}
+</script>
+</body>
+</html>

@@ -1,0 +1,545 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Ciudad del sistema</title>
+<meta name="claude:search" content="Maqueta interactiva que dibuja un sistema de software como una pequeña ciudad vista desde arriba: recepción, oficinas, almacén, una cinta transportadora y ciudades vecinas al otro lado de un río. Mueves un deslizador de personas comprando por segundo y pruebas qué pasa si se corta un puente o se apaga una pieza; ves colas que crecen, piezas que se saturan y el cuello de botella explicado en una frase. Parecido a un juego de gestión de ciudades o a un simulador de colas.">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Space+Grotesk:wght@500;600;700&family=Inter:wght@400;500;600&family=JetBrains+Mono:wght@400;500;600&display=swap">
+<style>
+:root{color-scheme:light dark;--bg:light-dark(#ffffff,#0a0d18);--ink:light-dark(#0b0d12,#e8ebf5);--mute:light-dark(#4f5668,#9aa3ba);--zone:light-dark(#eef2ff,#121a30);--line:light-dark(#cfd6ea,#2a3452);--card:light-dark(#ffffff,#10162a);--cobalt:light-dark(#1240e0,#5b82ff);
+--pet:light-dark(#1240e0,#6d8fff);--dat:light-dark(#7a2dbd,#c79bff);--evt:light-dark(#d9480f,#ff8a4c);--ext:light-dark(#c2187a,#ff6fb5);--bad:light-dark(#c4122f,#ff5d73);--ok:light-dark(#0f7a43,#4fd18b);
+--road:light-dark(#d5dae7,#29314d);--river:light-dark(#b9dcf2,#173a57);--wave:light-dark(#8fc3e6,#25557c);--bridge:light-dark(#a2a9b9,#5a6480);--hot:light-dark(#e0201f,#ff4d5e);--smoke:light-dark(#8c93a3,#7c859c);--roof:light-dark(#e3e8f7,#1b2442);--lit:light-dark(#ffd23f,#ffd23f)}
+:root[data-theme=light]{color-scheme:light}:root[data-theme=dark]{color-scheme:dark}
+*{box-sizing:border-box;min-width:0}
+html,body{margin:0}
+body{background:var(--bg);color:var(--ink);font:16px/1.55 Inter,system-ui,sans-serif;overflow-x:clip}
+h1,h2,h3{font-family:"Space Grotesk",Inter,sans-serif;font-weight:600;line-height:1.1;margin:0}
+.scroll{overflow-x:auto}
+button,select,input{font:inherit}
+button{font-size:15px;min-height:44px;border-radius:8px;border:1px solid var(--line);background:var(--card);color:var(--ink);padding:0 14px;cursor:pointer}
+button:focus-visible,input:focus-visible,[tabindex]:focus-visible{outline:3px solid var(--evt);outline-offset:2px}
+.wrap{max-width:1440px;margin:0 auto;padding:0 max(16px,2vw)}
+.sr{position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0 0 0 0)}
+
+header{background:#1240e0;color:#fff}
+header .wrap{display:flex;flex-wrap:wrap;gap:6px 24px;align-items:baseline;padding-block:16px}
+header h1{font-size:clamp(26px,3.4vw,38px)}
+header p{margin:0;font-size:16px;opacity:.92;flex:1 1 380px}
+header small{display:block;font-size:13px;opacity:.8}
+
+.kpis{display:grid;grid-template-columns:repeat(5,minmax(0,1fr));gap:12px;padding-top:16px}
+@media(max-width:900px){.kpis{grid-template-columns:repeat(2,minmax(0,1fr))}}
+.kpi{border:1px solid var(--line);border-radius:12px;padding:10px 14px;background:var(--card)}
+.kpi b{display:block;font-size:13px;font-weight:500;color:var(--mute)}
+.kpi span{display:block;font:600 clamp(24px,2.6vw,34px)/1.1 "Space Grotesk",sans-serif;font-variant-numeric:tabular-nums}
+.kpi small{display:block;font-size:13px;color:var(--mute)}
+.kpi.bad span{color:var(--bad)}
+.cuello{margin:12px 0 0;padding:12px 16px;border-left:5px solid var(--ok);background:var(--zone);border-radius:8px;font:500 17px/1.4 Inter,sans-serif}
+.cuello.warn{border-color:var(--evt)}.cuello.bad{border-color:var(--bad)}
+
+.work{display:grid;grid-template-columns:300px minmax(0,1fr);gap:18px;padding-block:16px}
+@media(max-width:1100px){.work{grid-template-columns:minmax(0,1fr)}}
+.ctrl{display:grid;gap:16px;align-content:start}
+.ctrl h2{font-size:19px;margin-bottom:6px}
+.carga output{font:600 34px/1 "Space Grotesk",sans-serif;font-variant-numeric:tabular-nums}
+.carga label{display:block;font-size:15px;color:var(--mute);margin-bottom:4px}
+input[type=range]{width:100%;height:44px;accent-color:#1240e0}
+.pre{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:6px}
+.pre button[aria-pressed=true]{background:var(--cobalt);border-color:var(--cobalt);color:#fff;font-weight:600}
+.si{display:grid;gap:6px}
+.si button{text-align:left;display:flex;justify-content:space-between;align-items:center;gap:10px}
+.si button::after{content:"no";font-size:13px;color:var(--mute);border:1px solid var(--line);border-radius:99px;padding:0 8px;flex:none}
+.si button[aria-pressed=true]{border-color:var(--evt);box-shadow:0 0 0 1px var(--evt) inset}
+.si button[aria-pressed=true]::after{content:"sí";background:var(--evt);border-color:var(--evt);color:#fff}
+.seg{display:flex;border:1px solid var(--line);border-radius:10px;overflow:hidden;background:var(--card)}
+.seg button{border:0;border-radius:0;flex:1}
+.seg button+button{border-left:1px solid var(--line)}
+.seg button[aria-pressed=true]{background:var(--cobalt);color:#fff;font-weight:600}
+.fila{display:flex;gap:8px;flex-wrap:wrap}
+.stage{background:var(--zone);border-radius:14px;padding:8px}
+#map{display:block;width:100%;min-width:760px;height:auto;font-family:Inter,sans-serif}
+#map .pz{cursor:pointer}
+#map .pz:focus-visible .cuerpo{stroke:var(--evt);stroke-width:3}
+.leyenda{display:flex;flex-wrap:wrap;gap:6px 16px;font-size:13px;color:var(--mute);padding:6px 6px 0}
+.leyenda i{display:inline-block;width:10px;height:10px;border-radius:2px;margin-right:6px;vertical-align:-1px}
+.bajo{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:18px;padding-bottom:28px}
+@media(max-width:900px){.bajo{grid-template-columns:minmax(0,1fr)}}
+.panel{border:1px solid var(--line);border-radius:14px;padding:16px;background:var(--card)}
+.panel h2{font-size:20px;margin-bottom:8px}
+.panel p{margin:0 0 10px}
+.panel dl{display:grid;grid-template-columns:auto minmax(0,1fr);gap:4px 14px;margin:8px 0 0}
+.panel dt{color:var(--mute)}.panel dd{margin:0;font-variant-numeric:tabular-nums}
+.note{font-size:13px;color:var(--mute)}
+</style>
+</head>
+<body>
+<header><div class="wrap">
+  <h1>Ciudad del sistema</h1>
+  <p>El sistema dibujado como un lugar: cada pieza es un edificio y cada dato, un paquete que circula. Sube la carga o corta un puente y mira dónde se atasca.<small>Maqueta: la tienda Folio es inventada y las cifras salen de una simulación sencilla.</small></p>
+</div></header>
+
+<main class="wrap">
+  <section class="kpis" aria-label="Cómo va la tienda">
+    <div class="kpi"><b>Pedidos por minuto</b><span id="k-ped">0</span><small>guardados y cobrados</small></div>
+    <div class="kpi"><b>Espera media</b><span id="k-esp">0</span><small>desde que pulsas Comprar</small></div>
+    <div class="kpi"><b>En la cinta</b><span id="k-cola">0</span><small id="k-cola-s">facturas pendientes</small></div>
+    <div class="kpi"><b>Cobrado</b><span id="k-cob">0 €</span><small>desde que abriste la página</small></div>
+    <div class="kpi" id="k-per-box"><b>Clientes perdidos</b><span id="k-per">0</span><small id="k-per-s">se fueron sin comprar</small></div>
+  </section>
+  <p class="cuello" id="cuello" aria-live="polite">Calculando…</p>
+
+  <div class="work">
+    <aside class="ctrl" aria-label="Controles">
+      <div class="carga">
+        <label for="carga">Personas comprando por segundo</label>
+        <output id="carga-o" for="carga">40</output>
+        <input type="range" id="carga" min="1" max="500" value="40">
+        <div class="pre" id="pre">
+          <button data-v="5">Tranquilo</button><button data-v="40">Normal</button><button data-v="180">Rebajas</button><button data-v="450">Locura</button>
+        </div>
+      </div>
+      <div>
+        <h2>¿Qué pasa si…?</h2>
+        <div class="si" id="si">
+          <button data-t="puente" aria-pressed="false">Se corta el puente a la pasarela</button>
+          <button data-t="fusible" aria-pressed="false">Pagos tiene un fusible</button>
+          <button data-t="redisOff" aria-pressed="false">Se apaga Redis</button>
+          <button data-t="dbLenta" aria-pressed="false">La base de datos va lenta</button>
+          <button data-t="doble" aria-pressed="false">Hay el doble de operarios</button>
+        </div>
+      </div>
+      <div>
+        <h2>Nivel</h2>
+        <div class="seg" id="niv"><button data-v="s" aria-pressed="false">Simple</button><button data-v="m" aria-pressed="true">Medio</button><button data-v="a" aria-pressed="false">Avanzado</button></div>
+      </div>
+      <div class="fila"><button id="b-pausa">Pausa</button><button id="b-reset">Poner contadores a cero</button></div>
+    </aside>
+    <section class="stage" aria-label="Mapa de la ciudad">
+      <div class="scroll"><svg id="map" viewBox="0 0 1000 560" role="img" aria-label="La tienda como una ciudad: edificios, carreteras, una cinta y dos ciudades al otro lado del río"></svg></div>
+      <div class="leyenda">
+        <span><i style="background:var(--pet)"></i>compra</span><span><i style="background:var(--ext)"></i>cobro</span><span><i style="background:var(--dat)"></i>lectura o escritura</span><span><i style="background:var(--evt)"></i>encargo</span><span><i style="background:var(--bad)"></i>fallo o reintento</span>
+      </div>
+    </section>
+  </div>
+
+  <div class="bajo">
+    <section class="panel" id="insp" aria-live="polite"></section>
+    <section class="panel">
+      <h2>De dónde sale este dibujo</h2>
+      <p>De un modelo del sistema: qué piezas hay, quién habla con quién, cuánto aguanta cada una y cuánto tarda, medido en trazas. Sirve para cualquier lenguaje. Pacto lo da exacto, porque cada efecto va en la firma; en otros lenguajes se saca analizando el código y midiendo.</p>
+      <p class="note">Simple enseña barrios. Medio, edificios y colas. Avanzado añade la cifra de cada pieza: ocupación, tiempo y reintentos.</p>
+    </section>
+  </div>
+</main>
+
+<script>
+{
+const $ = id => document.getElementById(id);
+const NS = 'http://www.w3.org/2000/svg';
+const reduce = matchMedia('(prefers-reduced-motion: reduce)').matches;
+const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+const nf = new Intl.NumberFormat('es-ES', {maximumFractionDigits: 0});
+const euros = new Intl.NumberFormat('es-ES', {style: 'currency', currency: 'EUR', maximumFractionDigits: 0});
+const tiempo = s => s < 1 ? Math.max(1, Math.round(s * 1000)) + ' ms' : s < 90 ? s.toFixed(1).replace('.', ',') + ' s' : Math.round(s / 60) + ' min';
+const PACIENCIA = 8;   // segundos que alguien aguanta esperando antes de irse
+const CESTA = 18;      // euros por pedido de media
+const LECTURAS = 6;    // veces que cada compra mira el stock
+
+// ---------- piezas ----------
+const PZ = {
+  lb:{lugar:'Rotonda', n:'Balanceador', que:'Reparte los coches que llegan entre varias recepciones para que ninguna se colapse.', alivia:'Casi nunca es el problema: aguanta muchísimo.'},
+  api:{lugar:'Recepción', n:'API', que:'La puerta de la tienda. Comprueba quién eres y manda cada pedido a la oficina.', alivia:'Más mostradores (más copias de la API).'},
+  pedidos:{lugar:'Oficina de pedidos', n:'Pedidos', que:'Mira el stock, pide el cobro, guarda el pedido y deja el encargo de la factura.', alivia:'Más oficinistas, o que espere menos a los demás.'},
+  pagos:{lugar:'Caja', n:'Pagos', que:'Cobra cruzando el puente hasta la pasarela de pago. Solo caben 50 cobros a la vez.', alivia:'Más cobros a la vez, o un fusible para no quedarse esperando si el puente cae.'},
+  redis:{lugar:'Estantería', n:'Redis', que:'Memoria rápida junto al almacén: guarda el stock para no ir a buscarlo cada vez.', alivia:'Si se apaga, todo el trabajo cae sobre el almacén.'},
+  db:{lugar:'Almacén', n:'Base de datos', que:'Donde se guardan los pedidos y el stock de verdad. Tiene 10 muelles de carga.', alivia:'Más muelles, la estantería encendida, o un almacén más rápido.'},
+  cola:{lugar:'Cinta', n:'Cola de trabajos', que:'Los encargos esperan aquí a que un operario los recoja. Las compras no se frenan por ella.', alivia:'Más operarios.'},
+  worker:{lugar:'Operarios', n:'Trabajador', que:'Recogen encargos de la cinta: hacen la factura en PDF y la mandan por correo.', alivia:'Más operarios.'},
+  ficheros:{lugar:'Archivo', n:'Ficheros', que:'Donde quedan las facturas.', alivia:'Va sobrado.'},
+  pasarela:{lugar:'Ciudad de la pasarela', n:'Pasarela de pago', que:'Empresa de fuera que cobra las tarjetas. Hay que cruzar el puente y pasar la aduana: solo Pagos tiene la llave.', alivia:'No depende de nosotros.'},
+  correo:{lugar:'Ciudad del correo', n:'Correo', que:'Empresa de fuera que entrega los correos. Solo los operarios tienen llave para cruzar.', alivia:'No depende de nosotros.'}
+};
+const SYNC = ['lb', 'api', 'pedidos', 'pagos', 'db'];
+
+// ---------- estado ----------
+const S = {
+  carga: 40, nivel: 'm', pausa: false, sel: 'pagos',
+  t: {puente: false, fusible: false, redisOff: false, dbLenta: false, doble: false},
+  q: {lb: 0, api: 0, pedidos: 0, pagos: 0, db: 0, cola: 0},
+  inR: {}, outR: {}, util: {}, lat: {},
+  pedMin: 0, espera: 0, cobrado: 0, perdidos: 0, sinCobrar: 0, lectRate: 0, workOut: 0, workIn: 0,
+  ph: {}, reloj: 0
+};
+for (const k of ['lb','api','pedidos','pagos','db','worker','redis','ficheros','pasarela','correo']){ S.inR[k] = 0; S.outR[k] = 0; S.util[k] = 0; S.lat[k] = 0; }
+
+function par(){
+  const T = S.t;
+  const dbT = (0.025 + LECTURAS * 0.01 * (T.redisOff ? 1 : 0.05)) * (T.dbLenta ? 4 : 1);
+  const pagos = T.puente ? (T.fusible ? {mu: 50 / 0.005, t: 0.005} : {mu: 50 / 15, t: 15}) : {mu: 50 / 0.19, t: 0.19};
+  return {
+    lb: {mu: 200 / 0.001, t: 0.001},
+    api: {mu: 16 / 0.01, t: 0.01},
+    pedidos: {mu: 32 / 0.03, t: 0.03 + (T.redisOff ? 0.006 : 0.001)},
+    pagos,
+    db: {mu: 10 / dbT, t: dbT},
+    worker: {mu: (T.doble ? 16 : 8) / 0.15, t: 0.15}
+  };
+}
+
+// ---------- simulación (modelo de colas por pieza) ----------
+function paso(dt){
+  const P = par(), k = 1 - Math.exp(-dt / 0.8), ema = (o, v) => o + (v - o) * k;
+  S.reloj += dt;
+  let entra = Math.max(0, S.carga * (1 + 0.08 * Math.sin(S.reloj * 1.3) + 0.06 * (Math.random() - 0.5)));
+  S.inR.cli = entra;
+  let espera = 0;
+  for (const s of SYNC){
+    const {mu, t} = P[s];
+    S.q[s] += entra * dt;
+    const servido = Math.min(S.q[s], mu * dt);
+    S.q[s] -= servido;
+    const tope = mu * PACIENCIA;
+    if (S.q[s] > tope){ S.perdidos += S.q[s] - tope; S.q[s] = tope; }
+    const sale = servido / dt;
+    S.inR[s] = ema(S.inR[s], entra);
+    S.outR[s] = ema(S.outR[s], sale);
+    S.util[s] = ema(S.util[s], S.q[s] > 0.5 ? 1 : Math.min(1, entra / mu));
+    S.lat[s] = t + S.q[s] / mu;
+    espera += S.lat[s];
+    entra = sale;
+    if (s === 'pagos' && S.t.puente){ S.sinCobrar += servido; entra = 0; }
+  }
+  S.espera = ema(S.espera, espera);
+  S.pedMin = ema(S.pedMin, entra * 60);
+  S.cobrado += entra * dt * CESTA;
+  // lecturas de stock
+  const lect = S.inR.pedidos * LECTURAS;
+  S.lectRate = ema(S.lectRate, S.t.redisOff ? 0 : lect);
+  S.util.redis = S.t.redisOff ? 0 : Math.min(1, S.lectRate / 16000);
+  S.lat.redis = 0.0005;
+  // cinta y operarios (asíncrono, sin paciencia)
+  S.q.cola += entra * dt;
+  const muW = P.worker.mu, hecho = Math.min(S.q.cola, muW * dt);
+  S.q.cola -= hecho;
+  S.workIn = ema(S.workIn, entra);
+  S.workOut = ema(S.workOut, hecho / dt);
+  S.util.worker = ema(S.util.worker, S.q.cola > 1 ? 1 : Math.min(1, entra / muW));
+  S.lat.worker = P.worker.t + S.q.cola / muW;
+  S.inR.worker = S.workIn; S.outR.worker = S.workOut;
+  S.util.pasarela = S.t.puente ? 0 : Math.min(1, S.outR.pagos / 400);
+  S.util.correo = Math.min(1, S.workOut / 100);
+  S.util.ficheros = Math.min(1, S.workOut / 500);
+  S.lat.pasarela = 0.18; S.lat.correo = 0.22; S.lat.ficheros = 0.004;
+}
+
+// ---------- dibujo estático ----------
+const ROADS = {
+  cli:{d:'M168 290 L270 290', tipo:'pet', en:'sm'},
+  cliLb:{d:'M168 290 L199 290', tipo:'pet', en:'a'},
+  lbApi:{d:'M251 290 L270 290', tipo:'pet', en:'a'},
+  api:{d:'M380 290 L440 290', tipo:'pet'},
+  pagos:{d:'M500 255 L500 180', tipo:'ext'},
+  puente1:{d:'M560 145 L860 145', tipo:'ext'},
+  redis:{d:'M560 268 C582 268 580 208 600 208', tipo:'dat'},
+  db:{d:'M560 300 L610 300', tipo:'dat'},
+  cola:{d:'M520 331 L520 457', tipo:'evt'},
+  belt:{d:'M446 470 L666 470', tipo:'evt'},
+  file:{d:'M720 499 L720 512', tipo:'evt'},
+  puente2:{d:'M770 467 L860 467', tipo:'evt'}
+};
+const B = [
+  {id:'api', x:270, y:255, w:110, h:70, m:[325, 341]},
+  {id:'pedidos', x:440, y:255, w:120, h:76, m:[455, 347, 'start']},
+  {id:'pagos', x:440, y:110, w:120, h:70, m:[440, 102, 'start']},
+  {id:'redis', x:600, y:190, w:80, h:36, m:[688, 213, 'start'], fuera:true},
+  {id:'db', x:610, y:240, w:150, h:100, m:[685, 356]},
+  {id:'worker', x:670, y:435, w:100, h:64, m:[720, 428]},
+  {id:'ficheros', x:680, y:512, w:80, h:36, m:[672, 545, 'end'], fuera:true},
+  {id:'pasarela', x:860, y:70, w:125, h:120, m:[922, 182]},
+  {id:'correo', x:860, y:395, w:125, h:120, m:[922, 507]}
+];
+const COLAS = {api:[262, 296], pedidos:[432, 300], pagos:[432, 136], db:[602, 310]};
+const ZONAS = [
+  {n:'Clientes', ids:[], r:[10, 105, 175, 370]},
+  {n:'Servidor', ids:['lb','api','pedidos','pagos'], r:[192, 92, 386, 254]},
+  {n:'Datos', ids:['redis','db','worker','ficheros'], poly:'585,172 786,172 786,556 430,556 430,440 585,440', c:[680, 395]},
+  {n:'Fuera', ids:['pasarela','correo'], r:[848, 55, 146, 470]}
+];
+const el = (t, at, p) => { const e = document.createElementNS(NS, t); for (const k in at) e.setAttribute(k, at[k]); if (p) p.appendChild(e); return e; };
+const txt = (p, x, y, s, at = {}) => { const e = el('text', {x, y, ...at}, p); e.textContent = s; return e; };
+let R = {};   // referencias a elementos dinámicos
+
+function dibujar(){
+  const svg = $('map'), N = S.nivel;
+  svg.innerHTML = '';
+  R = {roads: {}, heat: {}, met: {}, ventanas: [], cuerpos: {}};
+  // río y puentes
+  el('rect', {x:790, y:0, width:50, height:560, fill:'var(--river)'}, svg);
+  for (let y = 20; y < 560; y += 46) el('path', {d:`M796 ${y} q6 -5 12 0 t12 0 t12 0`, fill:'none', stroke:'var(--wave)', 'stroke-width':2}, svg);
+  // carreteras
+  const gR = el('g', {}, svg);
+  for (const [k, r] of Object.entries(ROADS)){
+    if (r.en && !r.en.includes(N)) continue;
+    const ancho = k === 'belt' ? 0 : (k.startsWith('puente') ? 16 : 12);
+    if (ancho) el('path', {d:r.d, fill:'none', stroke:'var(--road)', 'stroke-width':ancho, 'stroke-linecap':'round'}, gR);
+    R.roads[k] = el('path', {d:r.d, fill:'none', stroke:'none'}, gR);
+  }
+  // puentes sobre el río y aduanas
+  for (const y of [145, 467]){
+    el('rect', {x:788, y:y - 11, width:54, height:22, rx:3, fill:'var(--bridge)'}, svg);
+    el('rect', {x:766, y:y - 23, width:18, height:14, rx:2, fill:'var(--card)', stroke:'var(--line)'}, svg);
+    el('circle', {cx:772, cy:y - 16, r:3, fill:'none', stroke:'var(--cobalt)', 'stroke-width':1.6}, svg);
+    el('path', {d:`M775 ${y - 16}h6M779 ${y - 16}v3`, stroke:'var(--cobalt)', 'stroke-width':1.6}, svg);
+  }
+  if (S.t.puente){
+    el('path', {d:'M805 128 L825 162 M825 128 L805 162', stroke:'var(--bad)', 'stroke-width':5, 'stroke-linecap':'round'}, svg);
+    txt(svg, 815, 120, 'cortado', {'text-anchor':'middle', 'font-size':13, 'font-weight':600, fill:'var(--bad)'});
+  }
+  // barrio de clientes
+  const gC = el('g', {}, svg);
+  txt(gC, 30, 122, 'Barrio de clientes', {'font-size':14, 'font-weight':600, fill:'var(--ink)'});
+  for (let r = 0; r < 6; r++) for (let c = 0; c < 3; c++){
+    const x = 28 + c * 46, y = 136 + r * 52;
+    el('rect', {x:x + 3, y:y + 3, width:30, height:30, rx:3, fill:'rgba(0,0,0,.12)'}, gC);
+    el('rect', {x, y, width:30, height:30, rx:3, fill:'var(--roof)', stroke:'var(--line)'}, gC);
+    el('path', {d:`M${x} ${y}L${x + 15} ${y + 15}L${x + 30} ${y}M${x + 15} ${y + 15}V${y + 30}`, stroke:'var(--line)', fill:'none'}, gC);
+    R.ventanas.push(el('rect', {x:x + 11, y:y + 19, width:8, height:7, rx:1, fill:'var(--line)'}, gC));
+  }
+  // rotonda
+  if (N === 'a'){
+    const g = el('g', {class:'pz', tabindex:0, role:'button', 'data-id':'lb', 'aria-label':'Rotonda, balanceador'}, svg);
+    R.cuerpos.lb = el('circle', {class:'cuerpo', cx:225, cy:290, r:26, fill:'var(--road)', stroke:'var(--line)', 'stroke-width':1.5}, g);
+    el('circle', {cx:225, cy:290, r:12, fill:'var(--ok)', opacity:.55}, g);
+    txt(g, 225, 247, 'Rotonda', {'text-anchor':'middle', 'font-size':13, 'font-weight':600, fill:'var(--ink)'});
+    R.met.lb = txt(g, 225, 334, '', {'text-anchor':'middle', 'font-size':13, 'font-family':'JetBrains Mono, monospace', fill:'var(--mute)'});
+  }
+  // edificios
+  for (const b of B){
+    const g = el('g', {class:'pz', tabindex:0, role:'button', 'data-id':b.id, 'aria-label':PZ[b.id].lugar + ', ' + PZ[b.id].n}, svg);
+    if (b.id === 'pasarela' || b.id === 'correo'){
+      el('rect', {x:b.x, y:b.y, width:b.w, height:b.h, rx:10, fill:'var(--zone)', stroke:'var(--line)'}, g);
+      for (const [dx, dy, w, h] of [[10,44,30,30],[46,40,34,40],[86,48,28,26],[14,80,40,28],[60,84,50,24]]){
+        el('rect', {x:b.x + dx + 3, y:b.y + dy + 3, width:w, height:h, rx:2, fill:'rgba(0,0,0,.12)'}, g);
+        el('rect', {x:b.x + dx, y:b.y + dy, width:w, height:h, rx:2, fill:'var(--roof)', stroke:'var(--line)'}, g);
+      }
+      R.cuerpos[b.id] = el('rect', {class:'cuerpo', x:b.x, y:b.y, width:b.w, height:b.h, rx:10, fill:'none', stroke:'var(--line)', 'stroke-width':1.5}, g);
+      txt(g, b.x + 10, b.y + 20, PZ[b.id].n, {'font-size':14, 'font-weight':600, fill:'var(--ink)'});
+      txt(g, b.x + 10, b.y + 36, 'otra empresa', {'font-size':13, fill:'var(--mute)'});
+    } else {
+      el('rect', {x:b.x + 6, y:b.y + 6, width:b.w, height:b.h, rx:6, fill:'rgba(0,0,0,.13)'}, g);
+      R.cuerpos[b.id] = el('rect', {class:'cuerpo', x:b.x, y:b.y, width:b.w, height:b.h, rx:6, fill:'var(--card)', stroke:'var(--line)', 'stroke-width':1.5}, g);
+      detalle(g, b);
+      R.heat[b.id] = el('rect', {x:b.x, y:b.y, width:b.w, height:b.h, rx:6, fill:'var(--hot)', opacity:0, 'pointer-events':'none'}, g);
+      if (b.fuera){
+        const [lx, ly, anc] = b.id === 'redis' ? [b.x, b.y - 8, 'start'] : [b.x - 8, b.y + 22, 'end'];
+        txt(g, lx, ly, PZ[b.id].lugar + ' · ' + PZ[b.id].n, {'font-size':13, 'font-weight':600, fill:'var(--ink)', 'text-anchor':anc});
+      } else {
+        txt(g, b.x + 10, b.y + 21, PZ[b.id].lugar, {'font-size':14, 'font-weight':600, fill:'var(--ink)'});
+        txt(g, b.x + 10, b.y + 38, PZ[b.id].n, {'font-size':13, fill:'var(--mute)'});
+      }
+    }
+    if (N === 'a') R.met[b.id] = txt(g, b.m[0], b.m[1], '', {'text-anchor':b.m[2] || 'middle', 'font-size':13, 'font-family':'JetBrains Mono, monospace', fill:'var(--mute)'});
+  }
+  // cinta
+  const gB = el('g', {class:'pz', tabindex:0, role:'button', 'data-id':'cola', 'aria-label':'Cinta, cola de trabajos'}, svg);
+  R.cuerpos.cola = el('rect', {class:'cuerpo', x:440, y:457, width:228, height:26, rx:13, fill:'var(--road)', stroke:'var(--line)', 'stroke-width':1.5}, gB);
+  for (let x = 452; x < 664; x += 14) el('path', {d:`M${x} 460V480`, stroke:'var(--line)', 'stroke-width':1}, gB);
+  txt(gB, 440, 500, 'Cinta · Cola de trabajos', {'font-size':13, 'font-weight':600, fill:'var(--ink)'});
+  R.met.cola = txt(gB, 440, 516, '', {'font-size':13, 'font-family':'JetBrains Mono, monospace', fill:'var(--mute)'});
+  // capas dinámicas
+  R.colas = el('g', {'pointer-events':'none'}, svg);
+  R.paq = el('g', {'pointer-events':'none'}, svg);
+  R.humo = el('g', {'pointer-events':'none'}, svg);
+  // barrios (simple)
+  R.zonas = [];
+  if (N === 's'){
+    for (const z of ZONAS){
+      const g = el('g', {'pointer-events':'none'}, svg);
+      const forma = z.poly ? el('polygon', {points:z.poly, fill:'var(--card)', 'fill-opacity':.88, stroke:'var(--line)', 'stroke-width':2}, g)
+                           : el('rect', {x:z.r[0], y:z.r[1], width:z.r[2], height:z.r[3], rx:16, fill:'var(--card)', 'fill-opacity':.88, stroke:'var(--line)', 'stroke-width':2}, g);
+      const [cx, cy] = z.c || [z.r[0] + z.r[2] / 2, z.r[1] + z.r[3] / 2];
+      txt(g, cx, cy - 8, z.n, {'text-anchor':'middle', 'font-size':24, 'font-weight':600, fill:'var(--ink)', 'font-family':'Space Grotesk, Inter, sans-serif'});
+      const est = txt(g, cx, cy + 18, '', {'text-anchor':'middle', 'font-size':15, 'font-weight':600, fill:'var(--mute)'});
+      R.zonas.push({z, forma, est});
+    }
+  }
+  marcarSel();
+}
+
+function detalle(g, b){
+  const {x, y, w, h} = b, L = {stroke:'var(--line)', 'stroke-width':1.5, fill:'none'};
+  if (b.id === 'api'){ el('rect', {x:x + w / 2 - 9, y:y + h - 18, width:18, height:18, rx:2, fill:'var(--zone)', stroke:'var(--line)'}, g); }
+  if (b.id === 'pedidos'){ for (let i = 0; i < 4; i++) el('rect', {x:x + 12 + i * 26, y:y + h - 22, width:18, height:12, rx:2, fill:'var(--zone)', stroke:'var(--line)'}, g); }
+  if (b.id === 'pagos'){ el('circle', {cx:x + w - 22, cy:y + h - 20, r:10, fill:'none', stroke:'var(--ext)', 'stroke-width':2}, g); el('path', {d:`M${x + w - 22} ${y + h - 26}v12`, stroke:'var(--ext)', 'stroke-width':2}, g); }
+  if (b.id === 'redis'){ for (let i = 1; i < 3; i++) el('path', {d:`M${x + 4} ${y + i * 12}H${x + w - 4}`, ...L}, g); for (let i = 0; i < 5; i++) el('rect', {x:x + 8 + i * 14, y:y + 3, width:8, height:8, fill:S.t.redisOff ? 'var(--line)' : 'var(--dat)', opacity:.7}, g);
+    if (S.t.redisOff) txt(g, x + w / 2, y + 30, 'apagado', {'text-anchor':'middle', 'font-size':13, 'font-weight':600, fill:'var(--bad)'}); }
+  if (b.id === 'db'){ for (let i = 0; i < 4; i++) el('path', {d:`M${x + 12 + i * 36} ${y + 50}V${y + h - 8}`, ...L}, g); for (let i = 0; i < 5; i++) el('rect', {x:x + 10 + i * 28, y:y + h - 10, width:16, height:10, fill:'var(--zone)', stroke:'var(--line)'}, g);
+    if (S.t.dbLenta) txt(g, x + w - 10, y + 21, 'lento', {'text-anchor':'end', 'font-size':13, 'font-weight':600, fill:'var(--bad)'}); }
+  if (b.id === 'worker'){ const n = S.t.doble ? 16 : 8; for (let i = 0; i < n; i++) el('circle', {cx:x + 12 + (i % 8) * 11, cy:y + h - 18 + Math.floor(i / 8) * 10, r:3.5, fill:'var(--evt)'}, g); }
+  if (b.id === 'ficheros'){ for (let i = 1; i < 3; i++) el('path', {d:`M${x + 6} ${y + i * 12}H${x + w - 6}`, ...L}, g); }
+}
+
+function marcarSel(){
+  for (const [id, c] of Object.entries(R.cuerpos)){ c.setAttribute('stroke', id === S.sel ? 'var(--cobalt)' : 'var(--line)'); c.setAttribute('stroke-width', id === S.sel ? 3 : 1.5); }
+}
+
+// ---------- dibujo dinámico ----------
+const COL = {pet:'var(--pet)', ext:'var(--ext)', dat:'var(--dat)', evt:'var(--evt)', bad:'var(--bad)'};
+const cuantos = f => f <= 0.05 ? 0 : Math.min(10, Math.max(1, Math.round(1.6 * Math.log2(1 + f))));
+function flujos(){
+  return {cli:S.inR.cli, cliLb:S.inR.cli, lbApi:S.outR.lb, api:S.outR.api, pagos:S.outR.pedidos, puente1:S.t.puente ? (S.t.fusible ? 0 : S.inR.pagos) : S.outR.pagos,
+    redis:S.lectRate / 6, db:S.t.puente ? 0 : S.outR.pagos, cola:S.workIn, belt:S.workOut, file:S.workOut, puente2:S.workOut};
+}
+function pintar(dt){
+  const F = flujos(), N = S.nivel;
+  let h = '', total = 0;
+  for (const [k, path] of Object.entries(R.roads)){
+    const n = cuantos(F[k]); if (!n) continue;
+    const L = path.getTotalLength();
+    S.ph[k] = ((S.ph[k] || 0) + dt * 100 / L) % 1;
+    const rebota = k === 'puente1' && S.t.puente;
+    for (let i = 0; i < n && total < 140; i++, total++){
+      let u = (S.ph[k] + i / n) % 1, col = COL[ROADS[k].tipo];
+      if (rebota){ col = u < 0.5 ? COL.ext : COL.bad; u = u < 0.5 ? u * 1.1 : (1 - u) * 1.1; }
+      const p = path.getPointAtLength(L * u);
+      h += `<rect x="${(p.x - 4.5).toFixed(1)}" y="${(p.y - 4.5).toFixed(1)}" width="9" height="9" rx="2" fill="${col}"/>`;
+    }
+  }
+  R.paq.innerHTML = h;
+  // colas delante de cada edificio
+  let c = '';
+  for (const [id, [ax, ay]] of Object.entries(COLAS)){
+    const q = S.q[id], n = q < 0.5 ? 0 : Math.min(12, Math.ceil(Math.log2(q + 1) * 2));
+    for (let i = 0; i < n; i++){ const col = Math.floor(i / 3), row = i % 3; c += `<rect x="${ax - 10 - col * 11}" y="${ay - 22 + row * 11}" width="8" height="8" rx="1.5" fill="${COL[id === 'pagos' ? 'ext' : id === 'db' ? 'dat' : 'pet']}" opacity=".85"/>`; }
+    if (q >= 1 && N === 'm') c += `<text x="${ax - 10}" y="${ay - 28}" text-anchor="end" font-size="13" font-weight="600" fill="var(--ink)">${nf.format(q)}</text>`;
+  }
+  const qc = S.q.cola, nb = Math.min(19, Math.round(qc));
+  for (let i = 0; i < nb; i++) c += `<rect x="${654 - i * 11}" y="${465}" width="9" height="9" rx="1.5" fill="var(--evt)"/>`;
+  if (qc > 19) c += `<text x="${446}" y="${452}" font-size="13" font-weight="600" fill="var(--evt)">+${nf.format(qc - 19)} en la cinta</text>`;
+  R.colas.innerHTML = c;
+  // calor, humo y cifras
+  let hu = '';
+  for (const b of B){
+    const u = S.util[b.id] || 0;
+    if (R.heat[b.id]) R.heat[b.id].setAttribute('opacity', u > 0.6 ? ((u - 0.6) / 0.4 * 0.6).toFixed(2) : 0);
+    if (u > 0.95 && !reduce && R.heat[b.id]){
+      for (let i = 0; i < 3; i++){ const ph = ((S.reloj * 0.6 + i / 3) % 1); hu += `<circle cx="${b.x + b.w - 18 + i * 6 - ph * 8}" cy="${b.y - 4 - ph * 34}" r="${5 + ph * 7}" fill="var(--smoke)" opacity="${(0.55 * (1 - ph)).toFixed(2)}"/>`; }
+    }
+  }
+  R.humo.innerHTML = hu;
+  if (N === 'a'){
+    const P = par();
+    for (const id of Object.keys(R.met)){
+      if (id === 'cola'){ R.met.cola.textContent = `${nf.format(S.q.cola)} encargos · retraso ${tiempo(S.q.cola / P.worker.mu)}`; continue; }
+      const u = Math.round((S.util[id] || 0) * 100), lat = tiempo(S.lat[id] || 0);
+      let s = `${u} % · ${lat}`;
+      if (id === 'pagos' && S.t.puente && !S.t.fusible) s += ' · 2 reintentos';
+      if (S.q[id] !== undefined && S.q[id] >= 1) s += ` · cola ${nf.format(S.q[id])}`;
+      R.met[id].textContent = s;
+    }
+  }
+  if (N === 's'){
+    for (const {z, forma, est} of R.zonas){
+      if (!z.ids.length){ est.textContent = nf.format(S.carga) + ' personas/s'; continue; }
+      const u = Math.max(...z.ids.map(i => S.util[i] || 0));
+      const atasco = z.n === 'Datos' && S.q.cola > 50;
+      est.textContent = u > 0.97 ? 'atascado' : (u > 0.8 || atasco) ? 'al límite' : 'fluye';
+      est.setAttribute('fill', u > 0.97 ? 'var(--bad)' : (u > 0.8 || atasco) ? 'var(--evt)' : 'var(--ok)');
+      forma.setAttribute('stroke', u > 0.97 ? 'var(--bad)' : (u > 0.8 || atasco) ? 'var(--evt)' : 'var(--line)');
+    }
+  }
+  const lit = Math.min(R.ventanas.length, Math.ceil(Math.log2(1 + S.carga) * 2));
+  R.ventanas.forEach((v, i) => v.setAttribute('fill', i < lit ? 'var(--lit)' : 'var(--line)'));
+}
+
+// ---------- textos ----------
+function frase(){
+  const P = par(), T = S.t;
+  if (T.puente && !T.fusible) return ['bad', 'El puente a la pasarela está cortado. Pagos espera 5 s en cada intento y lo repite 3 veces: la caja se llena y la gente se va sin comprar. Prueba a darle un fusible a Pagos.'];
+  if (T.puente) return ['warn', 'Puente cortado, pero el fusible corta por lo sano: Pagos contesta al momento "pago no disponible". Nadie paga, pero nada se atasca y la tienda sigue en pie.'];
+  let peor = null;
+  for (const s of SYNC) if (!peor || S.util[s] > S.util[peor]) peor = s;
+  const cap = nf.format(P[peor].mu), llegan = nf.format(S.inR[peor]);
+  if (S.util[peor] > 0.97){
+    if (peor === 'db') return ['bad', `El almacén (base de datos) es el cuello de botella: atiende ${cap} pedidos por segundo y llegan ${llegan}.` + (T.redisOff ? ' Sin la estantería de Redis, cada compra va al almacén 6 veces más a mirar el stock.' : T.dbLenta ? ' Va lento: cada pedido le ocupa cuatro veces más.' : ' Para crecer hacen falta más muelles.')];
+    if (peor === 'pagos') return ['bad', `La caja de Pagos es el cuello de botella: cada cobro espera 0,19 s a la pasarela y solo caben 50 a la vez, unos ${cap} por segundo. Llegan ${llegan}, y quien espera más de ${PACIENCIA} s se va.`];
+    return ['bad', `${PZ[peor].lugar} (${PZ[peor].n}) es el cuello de botella: atiende ${cap} por segundo y llegan ${llegan}.`];
+  }
+  const muW = P.worker.mu;
+  if (S.q.cola > 20 || S.workIn > muW * 0.98) return ['warn', `Las compras fluyen, pero la cinta de facturas crece: los operarios hacen ${nf.format(muW)} por segundo y llegan ${nf.format(S.workIn)}. Las facturas salen con ${tiempo(S.q.cola / muW)} de retraso.`];
+  const tod = [...SYNC, 'worker'].reduce((a, b) => (S.util[b] || 0) > (S.util[a] || 0) ? b : a);
+  return ['ok', `Todo fluye. La pieza más ocupada es ${PZ[tod].lugar.toLowerCase()} (${PZ[tod].n}), al ${Math.round((S.util[tod] || 0) * 100)} %.`];
+}
+function textos(){
+  $('k-ped').textContent = nf.format(S.pedMin);
+  $('k-esp').textContent = tiempo(S.espera);
+  $('k-cola').textContent = nf.format(S.q.cola);
+  $('k-cola-s').textContent = S.q.cola > 1 ? 'retraso ' + tiempo(S.q.cola / par().worker.mu) : 'facturas pendientes';
+  $('k-cob').textContent = euros.format(S.cobrado);
+  const per = S.perdidos + S.sinCobrar;
+  $('k-per').textContent = nf.format(per);
+  $('k-per-s').textContent = S.sinCobrar >= 1 ? `${nf.format(S.sinCobrar)} sin poder pagar` : 'se fueron sin comprar';
+  $('k-per-box').classList.toggle('bad', per >= 1);
+  const [cl, f] = frase();
+  $('cuello').className = 'cuello' + (cl === 'ok' ? '' : ' ' + cl);
+  $('cuello').textContent = f;
+  inspector();
+}
+function inspector(){
+  const id = S.sel, p = PZ[id], P = par();
+  const fil = [];
+  if (P[id]){ fil.push(['Aguanta', nf.format(P[id].mu) + ' por segundo']); fil.push(['Llegan', nf.format(S.inR[id] || 0) + ' por segundo']); }
+  if (id === 'cola'){ fil.push(['Encargos esperando', nf.format(S.q.cola)]); fil.push(['Retraso', tiempo(S.q.cola / P.worker.mu)]); }
+  if (S.util[id] !== undefined && id !== 'cola') fil.push(['Ocupación', Math.round(S.util[id] * 100) + ' %']);
+  if (S.q[id] !== undefined && id !== 'cola') fil.push(['Esperando en la puerta', nf.format(S.q[id])]);
+  if (S.lat[id]) fil.push(['Tarda', tiempo(S.lat[id])]);
+  $('insp').innerHTML = `<h2>${esc(p.lugar)} <span class="note">${esc(p.n)}</span></h2><p>${esc(p.que)}</p><dl>${fil.map(([k, v]) => `<dt>${esc(k)}</dt><dd>${esc(v)}</dd>`).join('')}</dl><p class="note" style="margin-top:10px">Qué la alivia: ${esc(p.alivia)}</p>`;
+}
+
+// ---------- bucle ----------
+let ult = 0, acum = 0;
+function bucle(t){
+  const dt = Math.min(0.1, (t - (ult || t)) / 1000); ult = t;
+  if (!S.pausa && dt > 0){ paso(dt); pintar(dt); acum += dt; if (acum > 0.4){ acum = 0; textos(); } }
+  requestAnimationFrame(bucle);
+}
+
+// ---------- controles ----------
+function ponerCarga(v){
+  S.carga = Math.max(1, Math.min(500, Math.round(v)));
+  $('carga').value = S.carga; $('carga-o').textContent = S.carga;
+  for (const b of $('pre').children) b.setAttribute('aria-pressed', +b.dataset.v === S.carga);
+}
+$('carga').addEventListener('input', e => ponerCarga(+e.target.value));
+$('pre').addEventListener('click', e => { const b = e.target.closest('button'); if (b) ponerCarga(+b.dataset.v); });
+$('si').addEventListener('click', e => {
+  const b = e.target.closest('button'); if (!b) return;
+  const k = b.dataset.t; S.t[k] = !S.t[k]; b.setAttribute('aria-pressed', S.t[k]);
+  if (k === 'puente' && S.t.puente) S.sel = 'pagos';
+  dibujar(); textos();
+});
+$('niv').addEventListener('click', e => {
+  const b = e.target.closest('button'); if (!b) return;
+  S.nivel = b.dataset.v; for (const x of $('niv').children) x.setAttribute('aria-pressed', x === b);
+  if (S.sel === 'lb' && S.nivel !== 'a') S.sel = 'pagos';
+  dibujar(); textos();
+});
+$('b-pausa').onclick = () => { S.pausa = !S.pausa; $('b-pausa').textContent = S.pausa ? 'Seguir' : 'Pausa'; };
+$('b-reset').onclick = () => { S.cobrado = 0; S.perdidos = 0; S.sinCobrar = 0; textos(); };
+$('map').addEventListener('click', e => { const g = e.target.closest('.pz'); if (!g) return; S.sel = g.dataset.id; marcarSel(); inspector(); });
+$('map').addEventListener('keydown', e => { if (e.key !== 'Enter' && e.key !== ' ') return; const g = e.target.closest('.pz'); if (!g) return; e.preventDefault(); S.sel = g.dataset.id; marcarSel(); inspector(); });
+
+// ---------- arranque: ya en marcha con carga media ----------
+ponerCarga(40);
+dibujar();
+for (let i = 0; i < 120; i++) paso(0.05);
+pintar(0); textos();
+if (reduce){
+  setInterval(() => { if (!S.pausa){ for (let i = 0; i < 10; i++) paso(0.1); pintar(0); textos(); } }, 1000);
+} else requestAnimationFrame(bucle);
+}
+</script>
+</body>
+</html>

@@ -1,0 +1,695 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Conversación del sistema</title>
+<meta name="claude:search" content="Maqueta interactiva que explica un sistema informático como una conversación de chat entre sus piezas: pantalla, servidor, caché, base de datos, cola, pasarela de pago, núcleo y agentes. En cada cruce eliges qué pasa con preguntas tipo y si, un árbol muestra los caminos probados y un cuadro responde preguntas exactas sobre quién puede tocar qué. Parecido a un guion, un cómic o un diagrama de secuencia contado en lenguaje llano.">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Space+Grotesk:wght@500;600;700&family=Inter:wght@400;500;600&family=JetBrains+Mono:wght@400;500&display=swap">
+<style>
+:root{color-scheme:light dark;--bg:light-dark(#ffffff,#0a0d18);--ink:light-dark(#0b0d12,#e8ebf5);--mute:light-dark(#4f5668,#9aa3ba);--zone:light-dark(#eef2ff,#121a30);--line:light-dark(#cfd6ea,#2a3452);--card:light-dark(#ffffff,#10162a);--cobalt:light-dark(#1240e0,#5b82ff);
+--g-pantalla:light-dark(#1240e0,#6d8fff);--g-servidor:light-dark(#0a7f86,#3fd0d8);--g-datos:light-dark(#7a2dbd,#c79bff);--g-fuera:light-dark(#c2187a,#ff6fb5);--g-sistema:light-dark(#0a7f86,#3fd0d8);--g-tu:light-dark(#1b1f2a,#e8ebf5);
+--sen:light-dark(#a87b00,#f5c84b);--bad:light-dark(#c4122f,#ff5d73);--ok:light-dark(#0f7a43,#4fd18b);--hi:light-dark(#fff3c4,#3a3110)}
+:root[data-theme=light]{color-scheme:light}:root[data-theme=dark]{color-scheme:dark}
+*{box-sizing:border-box;min-width:0}
+html,body{margin:0}
+body{background:var(--bg);color:var(--ink);font:16px/1.55 Inter,system-ui,sans-serif;overflow-x:clip}
+h1,h2,h3{font-family:"Space Grotesk",Inter,sans-serif;font-weight:600;line-height:1.1;margin:0}
+code,pre{font-family:"JetBrains Mono",ui-monospace,monospace}
+pre{overflow-x:auto}
+button,select{font:inherit;font-size:15px;min-height:44px;border-radius:8px;border:1px solid var(--line);background:var(--card);color:var(--ink);padding:0 14px;cursor:pointer}
+button:focus-visible,[tabindex]:focus-visible,summary:focus-visible{outline:3px solid var(--sen);outline-offset:2px}
+.wrap{max-width:1440px;margin:0 auto;padding:0 max(16px,2vw)}
+.sr{position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0 0 0 0)}
+@media (prefers-reduced-motion:reduce){*{transition:none!important;animation:none!important}}
+
+header{background:#1240e0;color:#fff}
+header .wrap{display:flex;flex-wrap:wrap;gap:6px 24px;align-items:baseline;padding-block:16px}
+header h1{font-size:clamp(26px,3.4vw,38px)}
+header p{margin:0;font-size:16px;opacity:.92;flex:1 1 380px}
+header small{display:block;font-size:13px;opacity:.82;margin-top:2px}
+
+.tools{background:var(--zone);border-bottom:1px solid var(--line)}
+.tools .wrap{display:flex;flex-wrap:wrap;gap:10px 18px;align-items:center;padding-block:10px}
+.seg{display:flex;border:1px solid var(--line);border-radius:10px;overflow:hidden;background:var(--card)}
+.seg button{border:0;border-radius:0;min-width:84px}
+.seg button+button{border-left:1px solid var(--line)}
+.seg button[aria-pressed=true]{background:var(--cobalt);color:#fff;font-weight:600}
+.tools .lbl{font-size:13px;color:var(--mute);margin-right:-8px}
+.tools .hint{font-size:14px;color:var(--mute);flex:1 1 220px}
+
+.work{display:grid;grid-template-columns:minmax(0,1.4fr) minmax(0,1fr);gap:18px;padding-block:16px 28px;align-items:start}
+@media(max-width:980px){.work{grid-template-columns:minmax(0,1fr)}}
+.panel{border:1px solid var(--line);border-radius:14px;padding:16px;background:var(--card)}
+.panel h2{font-size:20px}
+.side{display:grid;gap:16px}
+
+/* conversación */
+.chat-panel{background:var(--zone);border-color:transparent;padding:0;overflow:hidden}
+.chat-head{display:flex;flex-wrap:wrap;gap:8px 14px;align-items:center;justify-content:space-between;padding:14px 16px;border-bottom:1px solid var(--line);background:var(--card)}
+.chat-head h2{font-size:21px}
+.chat-head small{display:block;color:var(--mute);font-size:14px;font-family:Inter,sans-serif;font-weight:400;margin-top:2px}
+.chat-head .row{display:flex;gap:8px;flex-wrap:wrap}
+.chat{list-style:none;margin:0;padding:16px 16px 24px;display:flex;flex-direction:column;gap:12px;height:min(76vh,820px);min-height:420px;overflow-y:auto;scroll-behavior:smooth}
+.msg{display:grid;grid-template-columns:48px minmax(0,1fr);gap:10px;align-items:start;max-width:min(640px,94%);animation:entra .35s ease-out}
+@keyframes entra{from{opacity:0;transform:translateY(8px)}to{opacity:1;transform:none}}
+.av{all:unset;cursor:pointer;width:48px;height:48px;border-radius:50%;display:block}
+.av:focus-visible{outline:3px solid var(--sen);outline-offset:2px}
+.bub{background:var(--card);border:1px solid var(--line);border-radius:4px 16px 16px 16px;padding:8px 14px 10px}
+.who{font-size:13px;color:var(--mute);display:flex;gap:6px;flex-wrap:wrap;align-items:baseline}
+.who b{font:600 15px "Space Grotesk",Inter,sans-serif;color:var(--ink)}
+.bub p{margin:2px 0 0;font-size:16.5px;line-height:1.45}
+.tec{display:block;margin-top:6px;font-size:13px;color:var(--mute);background:var(--zone);border-radius:6px;padding:4px 8px;overflow-wrap:anywhere}
+.msg.me{align-self:flex-end;grid-template-columns:minmax(0,1fr) 48px}
+.msg.me .av{order:2}
+.msg.me .bub{background:#1b1f2a;color:#fff;border-color:#1b1f2a;border-radius:16px 4px 16px 16px}
+.msg.me .who,.msg.me .who b{color:#fff}.msg.me .who{opacity:.85}
+.msg.me .tec{background:rgba(255,255,255,.12);color:#dfe3ee}
+.msg.ev .bub{background:var(--hi);border-color:var(--sen);box-shadow:0 0 0 2px var(--sen)}
+.msg.me.ev .bub{background:#1b1f2a;box-shadow:0 0 0 3px var(--sen)}
+.nar{align-self:center;text-align:center;max-width:min(560px,92%);font-style:italic;color:var(--mute);font-size:15.5px;padding:2px 10px;animation:entra .35s ease-out}
+.nar::before,.nar::after{content:"";display:inline-block;width:28px;height:1px;background:var(--line);vertical-align:middle;margin:0 10px}
+.cruce{align-self:stretch;border:2px solid var(--sen);border-radius:14px;padding:14px;background:color-mix(in srgb,var(--sen) 9%,var(--card));animation:entra .35s ease-out}
+.cruce h3{font-size:19px;margin-bottom:4px}
+.cruce p{margin:0 0 10px;color:var(--mute);font-size:15px}
+.cruce .ops{display:flex;flex-wrap:wrap;gap:8px}
+.cruce .ops button{text-align:left;line-height:1.25;padding:8px 14px}
+.cruce .ops button.mal{border-color:color-mix(in srgb,var(--bad) 55%,var(--line))}
+.cruce .ops small{display:block;color:var(--mute);font-size:13px}
+.elegido{align-self:center;display:flex;flex-wrap:wrap;gap:6px 10px;align-items:center;justify-content:center;font-size:14px;color:var(--mute);border:1px dashed var(--sen);border-radius:99px;padding:4px 6px 4px 14px;background:var(--card)}
+.elegido b{color:var(--ink);font-weight:600}
+.elegido button{min-height:36px;font-size:14px;padding:0 12px;border-radius:99px}
+.fin{align-self:stretch;text-align:center;border-top:2px solid var(--line);padding-top:12px;color:var(--mute);font-size:15px}
+.fin b{display:block;color:var(--ink);font:600 17px "Space Grotesk",sans-serif;margin-bottom:6px}
+.fin .ops{display:flex;flex-wrap:wrap;gap:8px;justify-content:center;margin-top:8px}
+
+/* caminos */
+.ramas{list-style:none;margin:12px 0 0;padding:0;position:relative}
+.ramas::before{content:"";position:absolute;left:11px;top:14px;bottom:14px;width:2px;background:var(--line)}
+.ramas li{position:relative;padding:0 0 12px 34px}
+.ramas li::before{content:"";position:absolute;left:4px;top:8px;width:14px;height:14px;transform:rotate(45deg);background:var(--card);border:2px solid var(--sen)}
+.ramas li.fuera-camino::before{border-color:var(--line)}
+.ramas .preg{font-weight:600;font-size:15px;display:block;margin-bottom:4px}
+.ramas .pills{display:flex;flex-wrap:wrap;gap:6px}
+.pill{min-height:36px;font-size:14px;border-radius:99px;padding:0 12px;border-style:dashed}
+.pill.probada{border-style:solid;border-color:var(--cobalt);color:var(--cobalt)}
+.pill.actual{border-style:solid;background:var(--cobalt);border-color:var(--cobalt);color:#fff;font-weight:600}
+.pill .f{font-size:12px;margin-left:6px;opacity:.85}
+.cobertura{display:flex;gap:14px;flex-wrap:wrap;margin-top:8px}
+.cobertura div{flex:1 1 140px}
+.cobertura b{display:block;font:700 28px "Space Grotesk",sans-serif;line-height:1}
+.cobertura span{font-size:14px;color:var(--mute)}
+.barra{height:8px;border-radius:99px;background:var(--zone);margin-top:6px;overflow:hidden}
+.barra i{display:block;height:100%;background:var(--cobalt);border-radius:99px}
+
+/* preguntas */
+.qs{display:flex;flex-wrap:wrap;gap:8px;margin-top:10px}
+.qs button{text-align:left;line-height:1.25;padding:8px 12px}
+.qs button[aria-pressed=true]{border-color:var(--cobalt);box-shadow:0 0 0 2px var(--cobalt) inset;font-weight:600}
+.resp{margin-top:12px;border-left:4px solid var(--cobalt);background:var(--zone);border-radius:8px;padding:12px 14px}
+.resp p{margin:0 0 6px}
+.resp ul{margin:4px 0 8px;padding-left:20px}
+.resp .row{display:flex;gap:8px;flex-wrap:wrap;margin-top:8px}
+.resp .src{font-size:13px;color:var(--mute)}
+
+/* ficha */
+.ficha-top{display:grid;grid-template-columns:72px minmax(0,1fr);gap:14px;align-items:center}
+.ficha-top h3{font-size:24px}
+.ficha-top small{color:var(--mute);font-size:14px}
+.ficha h4{font:600 15px "Space Grotesk",sans-serif;margin:14px 0 4px}
+.ficha ul{margin:0;padding-left:20px}
+.ficha li{margin:2px 0}
+.ficha p{margin:8px 0 0}
+.ficha details{margin-top:14px;border:1px solid var(--line);border-radius:10px;padding:6px 12px}
+.ficha summary{cursor:pointer;font-weight:600;min-height:36px;display:flex;align-items:center}
+.ficha pre{font-size:13px;line-height:1.5;margin:6px 0;white-space:pre-wrap}
+.reparto{display:flex;flex-wrap:wrap;gap:6px;margin-top:12px}
+.reparto button{all:unset;cursor:pointer;width:40px;height:40px;border-radius:50%}
+.reparto button:focus-visible{outline:3px solid var(--sen)}
+.reparto button[aria-pressed=true]{box-shadow:0 0 0 3px var(--cobalt)}
+.kw{color:var(--cobalt);font-weight:600}.cm{color:var(--mute);font-style:italic}.st{color:var(--g-fuera)}
+.note{font-size:13px;color:var(--mute)}
+</style>
+</head>
+<body>
+<header><div class="wrap">
+  <h1>El sistema, contado como una conversación</h1>
+  <p>Cada pieza habla en primera persona y en cada cruce eliges qué pasa. No hace falta leer código para seguirlo.<small>Maqueta con datos inventados. La conversación sale de un modelo del sistema (piezas, mensajes, cruces y permisos), así que serviría para un programa en cualquier lenguaje; con Pacto ese modelo es exacto porque los efectos están en las firmas.</small></p>
+</div></header>
+
+<nav class="tools" aria-label="Opciones"><div class="wrap">
+  <span class="lbl">Sistema</span>
+  <div class="seg" id="seg-sys"><button data-v="tienda" aria-pressed="true">Tienda web</button><button data-v="aliadaos" aria-pressed="false">AliadaOS</button></div>
+  <span class="lbl">Nivel</span>
+  <div class="seg" id="seg-niv"><button data-v="s" aria-pressed="false">Simple</button><button data-v="m" aria-pressed="true">Medio</button><button data-v="a" aria-pressed="false">Avanzado</button></div>
+  <span class="hint" id="hint"></span>
+</div></nav>
+
+<main class="wrap work">
+  <section class="panel chat-panel" aria-labelledby="esc-h">
+    <div class="chat-head">
+      <h2 id="esc-h"><span id="escena"></span><small id="escena-sub"></small></h2>
+      <div class="row"><button id="b-saltar">Mostrar todo</button><button id="b-reini">Empezar de nuevo</button></div>
+    </div>
+    <ol class="chat" id="chat" role="log" aria-live="polite" aria-label="Conversación entre las piezas"></ol>
+  </section>
+  <div class="side">
+    <section class="panel" aria-labelledby="cam-h">
+      <h2 id="cam-h">Caminos</h2>
+      <div class="cobertura" id="cob"></div>
+      <ol class="ramas" id="ramas"></ol>
+    </section>
+    <section class="panel" aria-labelledby="pre-h">
+      <h2 id="pre-h">Pregúntale al sistema</h2>
+      <p class="note" style="margin:4px 0 0">Respuestas exactas, sacadas del modelo. Sin IA.</p>
+      <div class="qs" id="qs"></div>
+      <div id="resp" aria-live="polite"></div>
+    </section>
+    <section class="panel ficha" aria-labelledby="fi-h" id="ficha-panel">
+      <h2 id="fi-h" class="sr">Ficha del personaje</h2>
+      <div id="ficha"></div>
+      <div class="reparto" id="reparto" aria-label="Todos los personajes"></div>
+    </section>
+  </div>
+</main>
+
+<script>
+{
+const $ = id => document.getElementById(id);
+const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+const reduce = matchMedia('(prefers-reduced-motion: reduce)').matches;
+const joinEs = xs => xs.length <= 1 ? (xs[0] || '') : xs.slice(0, -1).join(', ') + ' y ' + xs[xs.length - 1];
+
+const ICON = {
+  pantalla:'<rect x="3" y="4" width="18" height="12" rx="2"/><path d="M8 20h8M12 16v4"/>',
+  memoria:'<rect x="2" y="7" width="20" height="10" rx="2"/><path d="M6 7v10M10 7v10M14 7v10M18 7v10"/>',
+  red:'<path d="M3 12h15M13 6l6 6-6 6"/>',
+  reparto:'<path d="M4 12h6M10 12l8-6M10 12l8 6M10 12h9"/>',
+  puerta:'<path d="M12 3l8 3v6c0 5-3.5 8-8 9-4.5-1-8-4-8-9V6z"/>',
+  servicio:'<rect x="3" y="4" width="18" height="7" rx="1.5"/><rect x="3" y="13" width="18" height="7" rx="1.5"/><path d="M7 7.5h2M7 16.5h2"/>',
+  trabajador:'<circle cx="12" cy="12" r="3.5"/><path d="M12 2v3M12 19v3M2 12h3M19 12h3M5 5l2 2M17 17l2 2M5 19l2-2M17 7l2-2"/>',
+  cache:'<path d="M13 2L4 14h7l-1 8 9-12h-7z"/>',
+  db:'<ellipse cx="12" cy="5" rx="8" ry="3"/><path d="M4 5v14c0 1.7 3.6 3 8 3s8-1.3 8-3V5M4 12c0 1.7 3.6 3 8 3s8-1.3 8-3"/>',
+  cola:'<rect x="3" y="4" width="18" height="4" rx="1"/><rect x="3" y="10" width="18" height="4" rx="1"/><rect x="3" y="16" width="18" height="4" rx="1"/>',
+  ficheros:'<path d="M6 2h8l4 4v16H6z"/><path d="M14 2v4h4M9 13h6M9 17h6"/>',
+  externo:'<path d="M7 18a5 5 0 0 1-.6-10A6 6 0 0 1 18 9a4.5 4.5 0 0 1-.5 9z"/>',
+  nucleo:'<rect x="6" y="6" width="12" height="12" rx="2"/><rect x="9.5" y="9.5" width="5" height="5"/><path d="M9 2v4M15 2v4M9 18v4M15 18v4M2 9h4M2 15h4M18 9h4M18 15h4"/>',
+  llaves:'<circle cx="8" cy="12" r="4"/><path d="M12 12h10M18 12v4M21 12v3"/>',
+  registro:'<path d="M5 3h14v18H5z"/><path d="M9 8h6M9 12h6M9 16h4"/>',
+  disco:'<rect x="3" y="6" width="18" height="12" rx="2"/><circle cx="16" cy="12" r="2"/><path d="M6 12h5"/>',
+  agente:'<rect x="5" y="7" width="14" height="11" rx="3"/><path d="M12 3v4M9 15h6"/><circle cx="9.5" cy="11.5" r="1"/><circle cx="14.5" cy="11.5" r="1"/>',
+  lienzo:'<rect x="3" y="3" width="18" height="18" rx="2"/><path d="M3 9h18M9 21V9"/>',
+  intencion:'<circle cx="11" cy="11" r="7"/><path d="M20 20l-4-4"/>',
+  persona:'<circle cx="12" cy="8" r="4"/><path d="M4 21c1-4.5 4.2-7 8-7s7 2.5 8 7"/>'
+};
+
+// ================= MODELO: tienda web =================
+const tienda = {
+  escena: 'Compras dos cuadernos en Folio',
+  sub: 'Una tienda web: pantalla, servidor, caché, base de datos, cola y dos servicios de fuera.',
+  piezas: {
+    tu:{n:'Tú', sub:'quien compra', k:'persona', g:'tu', que:'La persona que usa la tienda.'},
+    ui:{n:'Pantalla', sub:'lo que ves', k:'pantalla', g:'pantalla', que:'Lo que ves en el navegador. Recoge tus clics y te enseña los resultados.', sabe:['Lo que tienes delante: producto, cantidad y avisos.'],
+      firma:'/// Pinta la tienda y recoge el clic en Comprar.\nfn pantalla(estado: ref Estado, pedir: Canal[Estado]) effects { ui.show }'},
+    estado:{n:'Memoria local', sub:'carrito y respuestas', k:'memoria', g:'pantalla', que:'Datos que la página guarda mientras está abierta.', sabe:['El carrito y la última respuesta del servidor. Se borra al cerrar la página.'],
+      firma:'type Estado { carrito: List[Linea], aviso: Option[Text] }'},
+    cliente:{n:'Cliente de red', sub:'fetch y WebSocket', k:'red', g:'pantalla', que:'La parte del navegador que habla con el servidor por internet.',
+      firma:'fn enviar(p: ref Peticion, red: Key[Net: tienda.example]) -> Result[Respuesta, ErrorRed]\n    effects { net.send }'},
+    lb:{n:'Balanceador', sub:'reparte peticiones', k:'reparto', g:'servidor', que:'Reparte las peticiones entre varias copias de la API para que ninguna se sature.'},
+    api:{n:'API', sub:'puerta de entrada', k:'puerta', g:'servidor', que:'La puerta del servidor. Comprueba quién eres y pasa cada petición al servicio que toca.', promete:['Solo deja pasar a usuarios con sesión.'],
+      firma:'pub fn post_pedidos(req: Peticion, pedidos: ref Canal[Pedidos]) -> Respuesta\n    effects { channel.call }\n    requires req.sesion.valida() "solo usuarios con sesión"'},
+    pedidos:{n:'Pedidos', sub:'servicio', k:'servicio', g:'servidor', que:'Coordina la compra: mira el stock, pide el cobro, guarda el pedido y deja el encargo de la factura.', sabe:['Nada propio: lo pregunta todo y lo guarda en la base de datos.'],
+      promete:['Hay que comprar al menos uno.', 'Si hay pedido, el stock baja.', 'Si el cobro falla, no se guarda nada.'],
+      firma:'/// Crea un pedido si hay stock y el cobro pasa.\npub fn crear(p: Pedido, db: Key[Db: pedidos, productos], cache: Key[Cache: stock],\n             cola: Key[Queue: trabajos], pagos: ref Canal[Pagos]) -> Result[PedidoId, ErrorPedido]\n    effects { db.read, db.write, cache.read, cache.write, queue.push, channel.call }\n    requires p.cantidad > 0 "hay que comprar al menos uno"\n    ensures result.is_ok() implies stock_baja(p) "si hay pedido, el stock baja"'},
+    pagos:{n:'Pagos', sub:'servicio', k:'servicio', g:'servidor', que:'Cobra los pedidos. Es la única pieza con llave para hablar con la pasarela de pago.', promete:['No cobra cero.', 'No cobra dos veces el mismo pedido.'],
+      firma:'pub fn cobrar(usuario: UserId, importe: Cents, red: Key[Net: pasarela.example]) -> Result[Cobro, Rechazo]\n    effects { net.send }\n    requires importe > 0 "no se cobra cero"'},
+    worker:{n:'Trabajador', sub:'proceso aparte', k:'trabajador', g:'servidor', que:'Hace los encargos lentos sin que tengas que esperar: guardar la factura y mandarla por correo.', promete:['Reintenta tres veces antes de dejar un encargo para una persona.'],
+      firma:'pub fn trabajar(cola: Key[Queue: trabajos], disco: Key[FsWrite: facturas], red: Key[Net: correo.example])\n    effects { queue.pop, fs.write, net.send }'},
+    redis:{n:'Redis', sub:'caché en memoria', k:'cache', g:'datos', que:'Memoria rápida para no preguntar siempre a la base de datos. Olvida lo que guarda al cabo de un rato.', sabe:['El stock del cuaderno, durante 60 segundos como mucho.'],
+      siCae:{t:'Pedidos no se queda parado: si Redis no contesta, pregunta directamente a la base de datos. Todo sigue funcionando, solo algo más lento.', rama:['cache','cache_no']}},
+    db:{n:'Base de datos', sub:'PostgreSQL', k:'db', g:'datos', que:'Donde se guardan los pedidos y el stock de verdad. Lo que está aquí no se pierde.', sabe:['Todos los pedidos.', 'El stock de cada producto.']},
+    cola:{n:'Cola de trabajos', sub:'encargos pendientes', k:'cola', g:'datos', que:'Una lista de encargos. Una pieza los deja y otra los recoge cuando puede.', sabe:['Los encargos pendientes.', 'Los que fallaron y esperan a una persona.']},
+    ficheros:{n:'Ficheros', sub:'facturas en PDF', k:'ficheros', g:'datos', que:'La carpeta donde quedan las facturas.', sabe:['Las facturas en PDF.']},
+    pasarela:{n:'Pasarela de pago', sub:'otra empresa', k:'externo', g:'fuera', fuera:true, que:'Empresa de fuera que cobra las tarjetas.', sabe:['Los datos completos de tu tarjeta. Nosotros nunca los guardamos.']},
+    correo:{n:'Correo', sub:'otra empresa', k:'externo', g:'fuera', fuera:true, que:'Empresa de fuera que entrega los correos.', sabe:['Tu dirección de correo y la factura que te mandamos.'],
+      siCae:{t:'Tu pedido no se deshace: ya está cobrado y guardado. El Trabajador lo reintenta tres veces y luego deja el encargo aparte para que lo mire una persona.', rama:['correo','correo_falla']}}
+  },
+  // de, a quien, efecto, frase, lo que lleva si sale fuera
+  aristas: [
+    ['ui','estado','state.write','apunta lo que eliges en la memoria local'],
+    ['estado','cliente','channel.send','pasa el carrito al cliente de red'],
+    ['cliente','api','net.send','manda peticiones al servidor por internet'],
+    ['lb','api','tcp','reparte peticiones entre copias de la API'],
+    ['api','pedidos','channel.call','pasa los pedidos al servicio de pedidos'],
+    ['pedidos','redis','cache.read, cache.write','lee y borra el stock apuntado en Redis'],
+    ['pedidos','db','db.read, db.write','lee y escribe pedidos y stock en la base de datos'],
+    ['pedidos','cola','queue.push','deja encargos en la cola'],
+    ['pedidos','pagos','channel.call','pide cobros a Pagos'],
+    ['pagos','pasarela','net.send','pide cobros a la pasarela','el importe y un código que representa tu tarjeta, con sus cuatro últimos números'],
+    ['worker','cola','queue.pop','saca encargos de la cola'],
+    ['worker','ficheros','fs.write','guarda facturas'],
+    ['worker','correo','net.send','manda correos','tu dirección de correo y la factura en PDF']
+  ],
+  sensibles: {tarjeta: {pasa:['ui','pasarela'], guarda:'pasarela', nota:'La Pantalla manda la tarjeta cifrada directamente a la pasarela. Por nuestro servidor solo pasa un código que la representa y los cuatro últimos números (•••• 4242).'}},
+  segs: {
+    inicio: {lines:[
+      {q:'tu', to:'ui', s:'Quiero dos cuadernos.', m:'Pulso Comprar con 2 cuadernos: 24,00 €.', t:'clic en #comprar'},
+      {q:'ui', to:'estado', s:'Apunto que quieres dos cuadernos.', m:'Memoria local, guarda en el carrito 2 cuadernos de 12 €.', t:'estado.carrito = [Linea{producto: 42, cantidad: 2}]', lvl:'ma'},
+      {q:'cliente', to:'api', s:'Servidor, aquí alguien quiere comprar dos cuadernos.', m:'API, te mando un pedido: producto 42, 2 unidades.', t:'POST /api/pedidos · {"producto":42,"cantidad":2} · TLS 1.3 · 412 B'},
+      {q:'lb', to:'api', m:'Te paso esta petición a ti, api-2, que estás más libre.', t:'upstream api-2 · 1 ms', lvl:'a'},
+      {q:'api', to:'pedidos', s:'Pedidos, es un cliente con sesión. Encárgate tú.', m:'Pedidos: el usuario 77 tiene la sesión en regla y quiere 2 cuadernos.', t:'pedidos.crear(Pedido{usuario: 77, producto: 42, cantidad: 2})'},
+      {q:'pedidos', to:'redis', s:'Redis, ¿cuántos cuadernos quedan?', m:'Redis, ¿qué stock tiene el producto 42?', t:'GET stock:42'}
+    ], rama:{id:'cache', preg:'¿Redis se acuerda del stock?', exp:'Redis olvida lo que guarda a los 60 segundos.', ops:[
+      {id:'cache_no', l:'No, se le olvidó', h:'hay que preguntar a la base de datos', next:'miss'},
+      {id:'cache_si', l:'¿Y si lo tuviera apuntado?', h:'la base de datos ni se entera', next:'hit'}]}},
+    miss: {lines:[
+      {q:'redis', to:'pedidos', s:'No lo sé. Lo olvidé hace un rato.', m:'No lo tengo: lo que guardo caduca a los 60 segundos.', t:'(nil) · fallo de caché'},
+      {q:'pedidos', to:'db', s:'Base de datos, ¿cuántos cuadernos quedan?', m:'Base de datos, ¿stock del producto 42?', t:'SELECT stock FROM productos WHERE id = 42'},
+      {q:'db', to:'pedidos', s:'Quedan tres.', m:'Quedan 3.', t:'1 fila · stock = 3 · 4 ms'},
+      {q:'pedidos', to:'redis', s:'Apúntatelo, Redis, por si vuelven a preguntar.', m:'Redis, apunta stock 3 durante 60 segundos.', t:'SET stock:42 3 EX 60', lvl:'ma'}
+    ], next:'hayStock'},
+    hit: {lines:[
+      {q:'redis', to:'pedidos', s:'Quedan tres. Lo tengo apuntado.', m:'Quedan 3. Me lo dijeron hace 20 segundos.', t:'"3" · acierto de caché · 1 ms'},
+      {q:'nar', s:'La base de datos ni se entera: se ahorra una pregunta.', m:'Nadie molesta a la base de datos: la respuesta llega en 1 ms en vez de 5.'}
+    ], next:'hayStock'},
+    hayStock: {lines:[], rama:{id:'stock', preg:'¿Quedan bastantes?', exp:'Pides 2.', ops:[
+      {id:'stock_si', l:'Sí, quedan 3', h:'se pasa a cobrar', next:'cobro'},
+      {id:'stock_no', l:'¿Y si solo quedara 1?', h:'no se cobra nada', next:'sinStock', mal:true, fin:true}]}},
+    sinStock: {fin:true, finT:'Sin stock: nadie cobra, nadie guarda nada.', lines:[
+      {q:'pedidos', to:'api', s:'No hay bastantes. No cobres nada.', m:'Solo queda 1 y piden 2. No se cobra ni se guarda nada.', t:'Err(ErrorPedido.SinStock{quedan: 1})'},
+      {q:'api', to:'cliente', s:'Lo siento, no hay bastantes.', m:'Respuesta: no hay bastantes, queda 1.', t:'HTTP 409 Conflict'},
+      {q:'ui', to:'tu', s:'Solo queda uno. No te hemos cobrado nada.', m:'Aviso en pantalla: "Solo queda 1. No se te ha cobrado nada."', t:'pantalla(ref estado) · aviso'}
+    ]},
+    cobro: {lines:[
+      {q:'pedidos', to:'pagos', s:'Pagos, cobra 24 euros, por favor.', m:'Pagos, cobra 24,00 € al usuario 77.', t:'pagos.cobrar(usuario: 77, importe: 2400)'},
+      {q:'pagos', to:'pasarela', s:'Pasarela, cobra 24 euros a esta tarjeta.', m:'Pasarela, cobro de 24,00 € a la tarjeta •••• 4242. Si te lo repito, no cobres dos veces.', t:'POST https://pasarela.example/v1/cobros · Idempotency-Key: ped-1041'},
+      {q:'nar', s:'Este mensaje sale de la empresa: la pasarela es de otra compañía.', m:'Es el primer mensaje que sale fuera. Solo Pagos tiene llave para mandarlo.'}
+    ], rama:{id:'tarjeta', preg:'¿La tarjeta tiene fondos?', exp:'Lo decide la pasarela, no nosotros.', ops:[
+      {id:'tarjeta_ok', l:'Sí, tiene fondos', h:'se guarda el pedido', next:'guardar'},
+      {id:'tarjeta_no', l:'¿Y si no tuviera fondos?', h:'no se guarda ningún pedido', next:'rechazo', mal:true, fin:true}]}},
+    rechazo: {fin:true, finT:'Tarjeta rechazada: no hay pedido y la base de datos no se toca.', lines:[
+      {q:'pasarela', to:'pagos', s:'No puedo: la tarjeta no tiene fondos.', m:'Rechazado: fondos insuficientes.', t:'402 · card_declined · 180 ms'},
+      {q:'pagos', to:'pedidos', s:'No se pudo cobrar.', m:'El cobro no pasó.', t:'Err(Rechazo.SinFondos)'},
+      {q:'pedidos', to:'api', s:'Entonces no hay pedido. No guardo nada.', m:'No se crea el pedido. La base de datos no se toca.', t:'Err(ErrorPedido.CobroRechazado)'},
+      {q:'api', to:'cliente', s:'La tarjeta no pasó.', m:'Respuesta: tarjeta rechazada.', t:'HTTP 402 Payment Required'},
+      {q:'ui', to:'tu', s:'Tu tarjeta no pasó. No hemos guardado ningún pedido.', m:'Aviso: "La tarjeta no pasó. No se ha guardado ningún pedido."', t:'pantalla(ref estado) · aviso'}
+    ]},
+    guardar: {lines:[
+      {q:'pasarela', to:'pagos', s:'Cobrado.', m:'Cobro aceptado, referencia ch_8Fq2.', t:'200 · ch_8Fq2 · capturado · 180 ms'},
+      {q:'pagos', to:'pedidos', s:'Ya está cobrado.', m:'Cobro hecho: ch_8Fq2.', t:'Ok(Cobro{id: "ch_8Fq2"})'},
+      {q:'pedidos', to:'db', s:'Base de datos, guarda el pedido y resta dos cuadernos. Las dos cosas o ninguna.', m:'Guarda el pedido 1041 y baja el stock de 3 a 1, en una sola operación.', t:'BEGIN; INSERT INTO pedidos VALUES (1041, 77, 2400); UPDATE productos SET stock = stock - 2 WHERE id = 42; COMMIT'},
+      {q:'db', to:'pedidos', s:'Hecho. Queda uno.', m:'Guardado. Stock: 1.', t:'COMMIT · 6 ms', lvl:'ma'},
+      {q:'pedidos', to:'redis', s:'Redis, olvida lo que sabías del stock: ya no vale.', m:'Redis, borra stock:42.', t:'DEL stock:42', lvl:'ma'},
+      {q:'pedidos', to:'cola', s:'Cola, apunta un encargo: mandar la factura del pedido 1041.', m:'Encargo nuevo: factura del pedido 1041.', t:'XADD trabajos * tipo factura pedido 1041'},
+      {q:'api', to:'cliente', s:'Pedido hecho.', m:'Respuesta: pedido 1041 creado.', t:'HTTP 201 Created · {"pedido":1041}'},
+      {q:'ui', to:'tu', s:'Pedido confirmado. Te llegará la factura por correo.', m:'Pantalla: "Pedido 1041 confirmado. Te llegará la factura por correo."', t:'pantalla(ref estado) · aviso'},
+      {q:'nar', s:'Tú ya has terminado. Pero por detrás la historia sigue.', m:'La respuesta ya llegó. Lo que sigue pasa en otro proceso, sin hacerte esperar.'},
+      {q:'worker', to:'cola', s:'Cola, ¿tienes algo para mí?', m:'Saco el siguiente encargo.', t:'XREADGROUP GROUP trabajadores w1 · 1 encargo'},
+      {q:'cola', to:'worker', s:'Sí: la factura del pedido 1041.', m:'Factura del pedido 1041.', t:'id 1702-0 · {tipo: factura, pedido: 1041}'},
+      {q:'worker', to:'ficheros', s:'Ficheros, guarda esta factura.', m:'Guarda F-1041.pdf.', t:'write facturas/2026/F-1041.pdf · 38 KB', lvl:'ma'},
+      {q:'worker', to:'correo', s:'Correo, manda esta factura al cliente.', m:'Envía F-1041.pdf al correo del usuario 77.', t:'POST https://correo.example/v3/mail · adjunto F-1041.pdf'}
+    ], rama:{id:'correo', preg:'¿El servicio de correo contesta?', exp:'Es de otra empresa: puede fallar.', ops:[
+      {id:'correo_ok', l:'Sí, contesta', h:'la factura sale', next:'correoOk', fin:true},
+      {id:'correo_falla', l:'¿Y si estuviera caído?', h:'reintentos', next:'correoFalla', mal:true, fin:true}]}},
+    correoOk: {fin:true, finT:'Todo bien: pedido guardado, cobrado y factura enviada.', lines:[
+      {q:'correo', to:'worker', s:'Recibido. Lo entrego.', m:'Aceptado para entregar: msg_51c.', t:'202 Accepted · msg_51c'},
+      {q:'worker', to:'cola', s:'Encargo hecho, ya puedes borrarlo.', m:'Encargo terminado.', t:'XACK trabajos trabajadores 1702-0', lvl:'ma'}
+    ]},
+    correoFalla: {fin:true, finT:'Correo caído: el pedido sigue bien y el encargo espera a una persona.', lines:[
+      {q:'correo', to:'worker', s:'(no contesta)', m:'Sin respuesta en 10 segundos.', t:'timeout 10 s'},
+      {q:'worker', to:'cola', s:'Lo intento otra vez dentro de un minuto. Y luego dentro de cinco.', m:'Reintento al cabo de 1 minuto y de 5 minutos.', t:'reintento 2/3 y 3/3 · espera creciente'},
+      {q:'worker', to:'cola', s:'Sigue sin ir. Lo dejo aparte para que lo mire una persona.', m:'Tres fallos: el encargo pasa a la cola de errores.', t:'XADD trabajos-fallidos * pedido 1041 motivo timeout'},
+      {q:'nar', s:'Tu pedido sigue cobrado y guardado. Solo falta el correo, y nadie lo olvida.', m:'El pedido no se deshace: el correo saldrá cuando alguien revise la cola de errores.'}
+    ]}
+  },
+  inicial: {choices:{cache:'cache_no', stock:'stock_si'}, ficha:'pedidos'},
+  preguntas: [
+    {q:'¿Quién puede tocar la base de datos?', r: M => quienTocaR(M, 'db')},
+    {q:'¿Qué sale de la empresa hacia fuera?', r: M => salidasR(M)},
+    {q:'¿Qué pasa si se cae Redis?', r: M => siCaeR(M, 'redis')},
+    {q:'¿Y si se cae el correo?', r: M => siCaeR(M, 'correo')},
+    {q:'¿Dónde se guarda mi tarjeta?', r: M => { const t = M.sensibles.tarjeta; return {p:[`Solo la guarda ${M.piezas[t.guarda].n}, que es otra empresa.`, t.nota], pares:[['pagos','pasarela']]}; }},
+    {q:'¿Qué puede salir mal?', r: M => malR(M)}
+  ]
+};
+
+// ================= MODELO: AliadaOS =================
+const aliadaos = {
+  escena: 'Pides a un agente que resuma tus gastos',
+  sub: 'AliadaOS: el agente empieza sin llaves y tú eres el piloto.',
+  piezas: {
+    tu:{n:'Tú', sub:'el piloto', k:'persona', g:'tu', que:'La persona al mando. Toda llave empieza en ti.'},
+    intencion:{n:'Barra de intención', sub:'lo que pides', k:'intencion', g:'pantalla', que:'Donde dices qué quieres, con tus palabras.',
+      firma:'fn pedir(texto: Text, agente: ref Canal[Agente]) effects { channel.send }'},
+    lienzo:{n:'Lienzo de tarea', sub:'resultados', k:'lienzo', g:'pantalla', que:'Donde aparecen los resultados como objetos con acciones. Desde aquí se deshace.', sabe:['Los resultados de la tarea y sus acciones.']},
+    agente:{n:'Agente de cuentas', sub:'de otra empresa', k:'agente', g:'datos', que:'Un programa de terceros que hace tareas por ti. Empieza sin llaves y con un presupuesto.', sabe:['Solo lo que le dejes leer, y mientras dure la llave.'],
+      llaves:'Al instalarlo le diste una sola llave: hablar con api.modelo.example, con un presupuesto de 0,50 €. Todo lo demás lo tiene que pedir, y cada llave nueva caduca.',
+      promete:['Sin presupuesto no consulta el modelo.'],
+      firma:'pub fn resumir(gastos: Key[FsRead], modelo: Key[Net: api.modelo.example]) -> Result[Resumen, Error]\n    effects { fs.read, net.send }\n    requires presupuesto() >= 0.01 "sin presupuesto no consulta el modelo"'},
+    kernel:{n:'Núcleo', sub:'canales y llaves', k:'nucleo', g:'sistema', que:'El centro del sistema. Lleva cada mensaje y comprueba cada llave. Es pequeño a propósito.', promete:['Ningún mensaje pasa sin una llave válida.', 'Nada sale a internet sin presupuesto.']},
+    llaves:{n:'Servicio de llaves', sub:'concede y retira', k:'llaves', g:'sistema', que:'Crea, recorta y retira llaves.', promete:['Ninguna llave nueva sin que el piloto diga que sí.', 'Cada llave tiene un ámbito y caduca.'],
+      firma:'pub fn conceder(pide: Peticion, piloto: ref Canal[Piloto]) -> Result[Llave, Negada]\n    effects { pilot.ask, log.append }\n    ensures result.is_ok() implies piloto_dijo_si() "ninguna llave sin el piloto"'},
+    fs:{n:'Ficheros', sub:'servicio del sistema', k:'ficheros', g:'sistema', que:'Lee y escribe archivos. Antes de cambiar algo guarda cómo estaba.', promete:['Antes de cambiar un archivo, guarda un punto para deshacer.']},
+    registro:{n:'Registro', sub:'auditable', k:'registro', g:'sistema', que:'Apunta todo lo que hace cada agente y guarda puntos para deshacer.', sabe:['Cada llave pedida, dada o negada.', 'Cada salida a internet y su coste.']},
+    modelo:{n:'Modelo de IA', sub:'servicio de internet', k:'externo', g:'fuera', fuera:true, que:'Un servicio de internet que el agente usa para entender textos. Cuesta dinero.', sabe:['Los importes que el agente le manda, sin nombres.']},
+    disco:{n:'Disco', sub:'hardware', k:'disco', g:'fuera', que:'El hardware donde están tus archivos.', sabe:['Tus archivos.']}
+  },
+  aristas: [
+    ['intencion','agente','channel.send','pasa tus peticiones al agente'],
+    ['agente','kernel','channel.call','pide llaves y servicios, siempre a través del núcleo'],
+    ['kernel','llaves','channel.call','lleva las peticiones de llaves'],
+    ['llaves','tu','pilot.ask','te pregunta antes de dar una llave'],
+    ['llaves','agente','keys.grant','entrega y retira llaves'],
+    ['llaves','registro','log.append','apunta cada llave pedida, dada o negada'],
+    ['kernel','fs','channel.call','lleva peticiones de archivos, si la llave vale'],
+    ['fs','disco','disk.read, disk.write','lee y escribe en el disco'],
+    ['kernel','modelo','net.send','saca mensajes a internet, si hay llave y presupuesto','los importes de tus gastos, sin nombres'],
+    ['kernel','registro','log.append','apunta salidas a internet y costes'],
+    ['agente','lienzo','canvas.show','te enseña los resultados']
+  ],
+  segs: {
+    inicio: {lines:[
+      {q:'tu', to:'intencion', s:'Resume mis gastos de diciembre.', m:'Escribo en la barra: "Resume mis gastos de diciembre".', t:'Intencion{texto} · 96 B'},
+      {q:'intencion', to:'agente', s:'Agente de cuentas, esto es para ti.', m:'Te paso la petición por el canal 4.', t:'canal 4 → agente-cuentas (proceso 31)'},
+      {q:'agente', to:'kernel', s:'Necesito leer la carpeta de gastos. ¿Me consigues una llave?', m:'Pido Key[FsRead] para Documentos/gastos.', t:'pedir_llave(Key[FsRead], "/Documentos/gastos") · canal 12'},
+      {q:'kernel', to:'llaves', s:'El agente de cuentas quiere leer gastos. Tú sabrás.', m:'Petición del proceso 31, remitente comprobado.', t:'64 B · remitente: agente-cuentas', lvl:'ma'},
+      {q:'llaves', to:'registro', s:'Apunta que lo ha pedido.', m:'Registro: el agente pide leer Documentos/gastos a las 10:42.', t:'append {quien: agente-cuentas, pide: FsRead /Documentos/gastos}', lvl:'ma'},
+      {q:'llaves', to:'tu', s:'El agente de cuentas quiere leer Documentos/gastos durante una hora. ¿Le dejas?', m:'Piloto: el agente pide leer solo Documentos/gastos, durante una hora.', t:'señal al piloto · sin plazo'}
+    ], rama:{id:'permiso', preg:'¿Qué contestas?', exp:'El agente espera. No hay plazo.', ops:[
+      {id:'perm_si', l:'Le dejo, solo esa carpeta', h:'recibe una llave que caduca', next:'concede'},
+      {id:'perm_no', l:'¿Y si digo que no?', h:'el agente no ve nada', next:'niega', mal:true, fin:true}]}},
+    niega: {fin:true, finT:'Negado: el agente nunca llegó a ver tus archivos.', lines:[
+      {q:'tu', to:'llaves', s:'No.', m:'Negado.', t:'firma del piloto · negado'},
+      {q:'llaves', to:'agente', s:'No tienes permiso.', m:'Sin llave.', t:'Err(LlaveNegada)'},
+      {q:'agente', to:'lienzo', s:'No puedo hacerlo sin leer tus gastos. No he tocado nada.', m:'Aviso en el lienzo: no ha tocado nada.', t:'Objeto Aviso'},
+      {q:'nar', s:'Sin llave no hay camino: ni el Núcleo ni Ficheros dejan pasar la petición.', m:'Ni el Núcleo ni Ficheros dejan pasar una petición sin llave.'}
+    ]},
+    concede: {lines:[
+      {q:'tu', to:'llaves', s:'Vale, pero solo esa carpeta.', m:'Concedido: solo Documentos/gastos, una hora.', t:'firma del piloto · ámbito /Documentos/gastos · caduca 11:42'},
+      {q:'llaves', to:'agente', s:'Aquí tienes la llave. Solo abre esa carpeta y caduca en una hora.', m:'Llave #a3f: leer Documentos/gastos hasta las 11:42.', t:'capacidad #a3f en la tabla del proceso 31'},
+      {q:'agente', to:'fs', s:'Ficheros, déjame leer los gastos. Aquí está mi llave.', m:'Leer Documentos/gastos con la llave #a3f.', t:'fs.leer_carpeta("/Documentos/gastos") con #a3f'},
+      {q:'kernel', to:'fs', s:'La llave vale y la carpeta está dentro de lo permitido. Pasa.', m:'Comprobado: #a3f válida y la ruta está dentro de su ámbito.', t:'comprobación de capacidad · 0,02 ms', lvl:'ma'},
+      {q:'fs', to:'disco', s:'Disco, dame estos tres archivos.', m:'Leer 3 archivos, 96 KB.', t:'NVMe cola 1 · 24 bloques de 4 KB', lvl:'ma'},
+      {q:'fs', to:'agente', s:'Aquí tienes tus tres archivos de gastos.', m:'3 archivos CSV, 96 KB.', t:'memoria compartida · sin copiar'},
+      {q:'agente', to:'kernel', s:'Quiero preguntar a un modelo de IA de internet. Mando solo importes, sin nombres.', m:'Envío 2,1 KB a api.modelo.example con mi llave de red.', t:'net.send con Key[Net: api.modelo.example] · presupuesto 0,50 €'}
+    ], rama:{id:'presupuesto', preg:'¿Le queda presupuesto al agente?', exp:'Cada consulta al modelo cuesta 0,02 €.', ops:[
+      {id:'pres_si', l:'Sí, le quedan 0,50 €', h:'sale la consulta', next:'modelo'},
+      {id:'pres_no', l:'¿Y si se le hubiera acabado?', h:'no sale nada a internet', next:'sinPres', mal:true}]}},
+    modelo: {lines:[
+      {q:'kernel', to:'modelo', s:'Esto sale hacia internet.', m:'Mensaje a api.modelo.example. Coste previsto: 0,02 €.', t:'TLS 1.3 · 2,1 KB', lvl:'ma'},
+      {q:'modelo', to:'agente', s:'Gastaste 412 euros. Casi la mitad en casa.', m:'Total 412 €: casa 41 %, comida 38 %, transporte 21 %.', t:'200 · 312 tokens · 0,02 €'},
+      {q:'kernel', to:'registro', s:'Apunta que salió a internet y costó dos céntimos.', m:'Registro: salida a api.modelo.example, 0,02 €.', t:'append {salida, 2,1 KB, 0,02 €}', lvl:'ma'}
+    ], next:'final'},
+    sinPres: {lines:[
+      {q:'kernel', to:'agente', s:'No: se te acabó el presupuesto. No sale nada.', m:'Presupuesto: 0,00 €. El mensaje no sale.', t:'Err(PresupuestoAgotado)'},
+      {q:'agente', to:'lienzo', s:'Entonces lo sumo yo, sin el modelo. Saldrá más sencillo.', m:'Resumen hecho aquí mismo: solo totales, sin reparto.', t:'resumen local · sin red'}
+    ], next:'final'},
+    final: {fin:true, finT:'Tarea hecha y llave retirada. Todo queda en el registro.', lines:[
+      {q:'agente', to:'lienzo', s:'Aquí tienes el resumen.', m:'Objeto Resumen: 412 € con su reparto.', t:'Objeto Resumen · acciones: abrir, exportar'},
+      {q:'llaves', to:'agente', s:'Terminaste. Me llevo la llave.', m:'Llave #a3f retirada.', t:'revocar #a3f'},
+      {q:'nar', s:'Todo lo que hizo el agente está en el registro. Si hubiera cambiado algo, podrías deshacerlo.', m:'El registro tiene cuatro entradas de esta tarea.'}
+    ]}
+  },
+  inicial: {choices:{}, ficha:'agente'},
+  preguntas: [
+    {q:'¿Qué llaves tiene el agente?', r: M => ({p:[M.piezas.agente.llaves], pares:[['llaves','agente']]})},
+    {q:'¿Qué sale hacia internet?', r: M => salidasR(M)},
+    {q:'¿Quién puede tocar el disco?', r: M => quienTocaR(M, 'disco')},
+    {q:'¿Puede leer otras carpetas?', r: M => ({p:['No. La llave que recibe solo abre Documentos/gastos y caduca en una hora.', 'El Núcleo la comprueba en cada petición: ' + M.piezas.kernel.promete[0]], pares:[['llaves','agente'], ['kernel','fs']]})},
+    {q:'¿Qué pasa si digo que no?', r: () => ({p:['El agente no recibe ninguna llave y no ve tus archivos. Te avisa en el lienzo de que no ha tocado nada.'], rama:['permiso','perm_no']})},
+    {q:'¿Y si se queda sin presupuesto?', r: () => ({p:['El Núcleo no deja salir nada a internet. El agente hace un resumen más sencillo sin el modelo.'], rama:['presupuesto','pres_no']})}
+  ]
+};
+
+// respuestas que salen del modelo
+function quienTocaR(M, id){
+  const xs = M.aristas.filter(a => a[1] === id);
+  return {p:[`Solo ${joinEs(xs.map(a => M.piezas[a[0]].n))}.`, ...xs.map(a => `${M.piezas[a[0]].n} ${a[3]}.`), 'Nadie más tiene llave para hablarle, así que nadie más puede.'], pares: xs.map(a => [a[0], a[1]])};
+}
+function salidasR(M){
+  const xs = M.aristas.filter(a => M.piezas[a[1]] && M.piezas[a[1]].fuera);
+  return {p:[`Hay ${xs.length === 1 ? 'un solo camino' : xs.length + ' caminos'} hacia fuera:`], lista: xs.map(a => `${M.piezas[a[0]].n} → ${M.piezas[a[1]].n}: lleva ${a[4]}.`), fin:'Cualquier otro intento de salir no tiene llave y no pasa.', pares: xs.map(a => [a[0], a[1]])};
+}
+function siCaeR(M, id){ const c = M.piezas[id].siCae; return {p:[c.t], rama:c.rama}; }
+function malR(M){
+  const xs = [];
+  for (const sg of Object.values(M.segs)) if (sg.rama) for (const o of sg.rama.ops) if (o.mal) xs.push({r: sg.rama, o});
+  return {p:['Estos cruces pueden acabar mal. Ninguno deja datos a medias:'], lista: xs.map(x => `${x.r.preg} ${x.o.l.replace(/^¿Y si /, 'Si ').replace(/\?$/, '')}: ${x.o.h}.`), rama:[xs[0].r.id, xs[0].o.id]};
+}
+
+const SIS = {tienda, aliadaos};
+
+// ================= estado =================
+const S = {id:'tienda', M:tienda, nivel:'m', choices:{}, vis:0, prob:new Set(), finales:new Set(), ficha:null, q:-1, ev:new Set(), timer:0};
+
+function camino(){
+  const out = []; let sid = 'inicio', guard = 0;
+  while (sid && guard++ < 60){
+    const sg = S.M.segs[sid];
+    sg.lines.forEach((l, i) => out.push({t:'l', l, key: sid + ':' + i}));
+    if (sg.rama){
+      const ch = S.choices[sg.rama.id];
+      out.push({t:'r', sg, ch, key: 'r:' + sg.rama.id});
+      if (!ch) break;
+      sid = sg.rama.ops.find(o => o.id === ch).next;
+    } else if (sg.next) sid = sg.next;
+    else { out.push({t:'f', sg, sid, key: 'f:' + sid}); break; }
+  }
+  return out;
+}
+const lineaVisible = l => { const v = l.lvl || 'sma'; return v.includes(S.nivel); };
+const texto = l => S.nivel === 's' ? (l.s || l.m) : (l.m || l.s);
+
+// ruta de elecciones necesaria para llegar a un cruce
+function rutaHasta(ramaId){
+  const busca = (sid, acc, seen) => {
+    if (!sid || seen.has(sid)) return null;
+    seen.add(sid);
+    const sg = S.M.segs[sid];
+    if (sg.rama){
+      if (sg.rama.id === ramaId) return acc;
+      for (const o of sg.rama.ops){ const r = busca(o.next, {...acc, [sg.rama.id]: o.id}, new Set(seen)); if (r) return r; }
+      return null;
+    }
+    return busca(sg.next, acc, seen);
+  };
+  return busca('inicio', {}, new Set());
+}
+
+// ================= conversación =================
+function retrato(id, size){
+  const p = S.M.piezas[id] || {k:'persona', g:'tu'}, col = `var(--g-${p.g})`;
+  return `<svg width="${size}" height="${size}" viewBox="0 0 48 48" aria-hidden="true"><circle cx="24" cy="24" r="23" style="fill:color-mix(in srgb, ${col} 14%, var(--card));stroke:${col}" stroke-width="2"/><g transform="translate(12 12)" style="fill:none;stroke:${col}" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round">${ICON[p.k] || ''}</g></svg>`;
+}
+function pintarChat(scroll){
+  const items = camino(), chat = $('chat');
+  let html = '';
+  items.forEach((it, idx) => {
+    if (idx >= S.vis) return;
+    if (it.t === 'l'){
+      const l = it.l; if (!lineaVisible(l)) return;
+      const ev = S.ev.has(it.key) ? ' ev' : '';
+      if (l.q === 'nar'){ html += `<li class="nar${ev}" data-key="${it.key}">${esc(texto(l))}</li>`; return; }
+      const P = S.M.piezas[l.q], to = l.to ? S.M.piezas[l.to] : null;
+      html += `<li class="msg${l.q === 'tu' ? ' me' : ''}${ev}" data-key="${it.key}"><button class="av" data-p="${l.q}" aria-label="Ficha de ${esc(P.n)}">${retrato(l.q, 48)}</button>` +
+        `<div class="bub"><div class="who"><b>${esc(P.n)}</b>${to ? `<span>a ${esc(to.n)}</span>` : ''}</div><p>${esc(texto(l))}</p>${S.nivel === 'a' && l.t ? `<code class="tec">${esc(l.t)}</code>` : ''}</div></li>`;
+    } else if (it.t === 'r'){
+      const r = it.sg.rama;
+      if (!it.ch){
+        html += `<li class="cruce" data-key="${it.key}"><h3>Cruce: ${esc(r.preg)}</h3><p>${esc(r.exp)} Elige qué pasa.</p><div class="ops">${r.ops.map(o => `<button class="${o.mal ? 'mal' : ''}" data-rama="${r.id}" data-op="${o.id}">${esc(o.l)}<small>${esc(o.h)}</small></button>`).join('')}</div></li>`;
+      } else {
+        const o = r.ops.find(x => x.id === it.ch), otras = r.ops.filter(x => x.id !== it.ch);
+        html += `<li class="elegido" data-key="${it.key}"><span>${esc(r.preg)} <b>${esc(o.l.replace(/^¿Y si /, 'Si ').replace(/\?$/, ''))}</b></span>${otras.map(x => `<button data-rama="${r.id}" data-op="${x.id}">Probar: ${esc(x.l)}</button>`).join('')}</li>`;
+      }
+    } else if (it.t === 'f'){
+      const pend = pendientes();
+      html += `<li class="fin" data-key="${it.key}"><b>Fin de este camino</b>${esc(it.sg.finT || '')}${pend.length ? `<div class="ops">${pend.slice(0, 3).map(x => `<button data-rama="${x.r.id}" data-op="${x.o.id}">Probar: ${esc(x.o.l)}</button>`).join('')}</div>` : '<div style="margin-top:6px">Has recorrido todos los caminos.</div>'}</li>`;
+    }
+  });
+  chat.innerHTML = html;
+  if (scroll === 'abajo') chat.scrollTop = chat.scrollHeight;
+  else if (scroll === 'ev'){ const e = chat.querySelector('.ev'); if (e) e.scrollIntoView({block: 'center', behavior: reduce ? 'auto' : 'smooth'}); }
+}
+// marca caminos y finales vistos según lo mostrado
+function apuntar(){
+  const items = camino();
+  items.forEach((it, idx) => {
+    if (idx >= S.vis) return;
+    if (it.t === 'r' && it.ch) S.prob.add(it.ch);
+    if (it.t === 'f') S.finales.add(it.sid);
+  });
+}
+// avanza hasta el siguiente cruce sin elegir o el final, línea a línea
+function animar(desde){
+  clearTimeout(S.timer);
+  const items = camino();
+  const tope = items.length;
+  S.vis = Math.max(S.vis, desde);
+  const paso = () => {
+    // salta las líneas que no se ven en este nivel
+    while (S.vis < tope && items[S.vis].t === 'l' && !lineaVisible(items[S.vis].l)) S.vis++;
+    if (S.vis >= tope){ apuntar(); pintarTodo('abajo'); return; }
+    S.vis++;
+    apuntar(); pintarChat('abajo'); pintarCaminos();
+    if (S.vis < tope) S.timer = setTimeout(paso, reduce ? 0 : 650);
+    else pintarTodo('abajo');
+  };
+  if (reduce){ S.vis = tope; apuntar(); pintarTodo('abajo'); } else paso();
+}
+function mostrarTodo(){ clearTimeout(S.timer); S.vis = camino().length; apuntar(); pintarTodo('abajo'); }
+function elegir(ramaId, opId, animado = true){
+  clearTimeout(S.timer);
+  const ruta = rutaHasta(ramaId) || {};
+  for (const [k, v] of Object.entries(ruta)) if (S.choices[k] !== v) S.choices[k] = v;
+  S.choices[ramaId] = opId;
+  S.ev.clear();
+  const items = camino(), i = items.findIndex(it => it.t === 'r' && it.sg.rama.id === ramaId);
+  S.vis = i + 1;
+  apuntar(); pintarTodo();
+  if (animado) animar(i + 1); else mostrarTodo();
+}
+function pendientes(){
+  const xs = [];
+  for (const id of ordenRamas()){ const r = ramaPorId(id); for (const o of r.ops) if (!S.prob.has(o.id)) xs.push({r, o}); }
+  return xs;
+}
+function ordenRamas(){
+  const orden = [], seen = new Set();
+  const visita = sid => {
+    if (!sid || seen.has(sid)) return; seen.add(sid);
+    const sg = S.M.segs[sid];
+    if (sg.rama){ if (!orden.includes(sg.rama.id)) orden.push(sg.rama.id); for (const o of sg.rama.ops) visita(o.next); }
+    else visita(sg.next);
+  };
+  visita('inicio');
+  return orden;
+}
+const ramaPorId = id => Object.values(S.M.segs).find(sg => sg.rama && sg.rama.id === id).rama;
+
+$('chat').addEventListener('click', ev => {
+  const b = ev.target.closest('button'); if (!b) return;
+  if (b.dataset.rama) return elegir(b.dataset.rama, b.dataset.op);
+  if (b.dataset.p) verFicha(b.dataset.p);
+});
+
+// ================= caminos =================
+function pintarCaminos(){
+  const items = camino(), enCamino = new Set(items.filter(it => it.t === 'r').map(it => it.sg.rama.id));
+  const ids = ordenRamas();
+  const totalOps = ids.reduce((n, id) => n + ramaPorId(id).ops.length, 0);
+  const finTotal = Object.values(S.M.segs).filter(sg => sg.fin).length;
+  const probadas = ids.reduce((n, id) => n + ramaPorId(id).ops.filter(o => S.prob.has(o.id)).length, 0);
+  $('cob').innerHTML = `<div><b>${probadas} de ${totalOps}</b><span>respuestas probadas en los cruces</span><div class="barra"><i style="width:${Math.round(probadas / totalOps * 100)}%"></i></div></div>` +
+    `<div><b>${S.finales.size} de ${finTotal}</b><span>finales vistos</span><div class="barra"><i style="width:${Math.round(S.finales.size / finTotal * 100)}%"></i></div></div>`;
+  $('ramas').innerHTML = ids.map(id => {
+    const r = ramaPorId(id), on = enCamino.has(id);
+    return `<li class="${on ? '' : 'fuera-camino'}"><span class="preg">${esc(r.preg)}</span><div class="pills">${r.ops.map(o => {
+      const actual = on && S.choices[id] === o.id && S.prob.has(o.id), probada = S.prob.has(o.id);
+      return `<button class="pill${actual ? ' actual' : probada ? ' probada' : ''}" data-rama="${id}" data-op="${o.id}" aria-label="${esc(r.preg + ' ' + o.l)}${probada ? ', probada' : ', sin probar'}">${esc(o.l)}${o.fin ? '<span class="f">fin</span>' : ''}</button>`;
+    }).join('')}</div></li>`;
+  }).join('');
+}
+$('ramas').addEventListener('click', ev => { const b = ev.target.closest('button[data-rama]'); if (b) elegir(b.dataset.rama, b.dataset.op, false); });
+
+// ================= preguntas =================
+function pintarPreguntas(){
+  $('qs').innerHTML = S.M.preguntas.map((p, i) => `<button data-q="${i}" aria-pressed="${S.q === i}">${esc(p.q)}</button>`).join('');
+}
+function responder(i){
+  S.q = i; pintarPreguntas();
+  const R = S.M.preguntas[i].r(S.M);
+  let botones = '';
+  if (R.pares && R.pares.length) botones += '<button data-ver="pares">Señálalo en la conversación</button>';
+  if (R.rama) botones += `<button data-ver="rama">Ir a ese camino</button>`;
+  $('resp').innerHTML = `<div class="resp">${R.p.map(t => `<p>${esc(t)}</p>`).join('')}${R.lista ? `<ul>${R.lista.map(t => `<li>${esc(t)}</li>`).join('')}</ul>` : ''}${R.fin ? `<p>${esc(R.fin)}</p>` : ''}` +
+    `<p class="src">Sale de: ${R.rama ? 'los cruces del modelo' : 'las conexiones que cada pieza tiene declaradas'}.</p><div class="row">${botones}</div><p class="src" id="resp-nota"></p></div>`;
+  S.R = R;
+}
+function senalar(){
+  const R = S.R; S.ev.clear();
+  const items = camino();
+  items.forEach((it, idx) => {
+    if (it.t !== 'l' || idx >= S.vis || !lineaVisible(it.l)) return;
+    if (R.pares.some(([a, b]) => (it.l.q === a && it.l.to === b) || (it.l.q === b && it.l.to === a))) S.ev.add(it.key);
+  });
+  if (!S.ev.size){
+    // busca un camino donde aparezca
+    for (const id of ordenRamas()){
+      for (const o of ramaPorId(id).ops){
+        const prev = {...S.choices}, ruta = rutaHasta(id) || {};
+        S.choices = {...prev, ...ruta, [id]: o.id};
+        const its = camino();
+        const hay = its.some(it => it.t === 'l' && lineaVisible(it.l) && R.pares.some(([a, b]) => (it.l.q === a && it.l.to === b) || (it.l.q === b && it.l.to === a)));
+        S.choices = prev;
+        if (hay){ elegir(id, o.id, false); return senalar(); }
+      }
+    }
+    $('resp-nota').textContent = 'No aparece en ningún camino de esta escena.';
+    return;
+  }
+  $('resp-nota').textContent = S.ev.size === 1 ? 'Marcado 1 mensaje.' : `Marcados ${S.ev.size} mensajes.`;
+  pintarChat('ev');
+}
+$('qs').addEventListener('click', ev => { const b = ev.target.closest('button[data-q]'); if (b) responder(+b.dataset.q); });
+$('resp').addEventListener('click', ev => {
+  const b = ev.target.closest('button[data-ver]'); if (!b) return;
+  if (b.dataset.ver === 'pares') senalar();
+  if (b.dataset.ver === 'rama'){ const [r, o] = S.R.rama; elegir(r, o, false); S.ev = new Set(camino().filter((it, i) => it.t === 'l' && i > camino().findIndex(x => x.t === 'r' && x.sg.rama.id === r)).slice(0, 3).map(it => it.key)); pintarChat('ev'); }
+});
+
+// ================= ficha =================
+function verFicha(id){ S.ficha = id; pintarFicha(); if (matchMedia('(max-width:980px)').matches) $('ficha-panel').scrollIntoView({block: 'start', behavior: reduce ? 'auto' : 'smooth'}); }
+function pacto(code){
+  return esc(code).replace(/(\/\/[^\n]*)/g, '<span class="cm">$1</span>').replace(/(&quot;[^&]*&quot;)/g, '<span class="st">$1</span>')
+    .replace(/\b(pub|fn|type|effects|requires|ensures|ref|mut|implies)\b/g, '<span class="kw">$1</span>');
+}
+function pintarFicha(){
+  const id = S.ficha, P = S.M.piezas[id];
+  const sale = S.M.aristas.filter(a => a[0] === id), entra = S.M.aristas.filter(a => a[1] === id);
+  const dichos = camino().filter((it, i) => i < S.vis && it.t === 'l' && it.l.q === id && lineaVisible(it.l)).length;
+  $('ficha').innerHTML = `<div class="ficha-top">${retrato(id, 72)}<div><h3>${esc(P.n)}</h3><small>${esc(P.sub)}${P.fuera ? ' · fuera de la empresa' : ''}</small></div></div>
+    <p>${esc(P.que)}</p>
+    <h4>Qué sabe</h4>${P.sabe ? `<ul>${P.sabe.map(t => `<li>${esc(t)}</li>`).join('')}</ul>` : '<p class="note" style="margin:0">No guarda nada propio.</p>'}
+    <h4>Qué puede hacer</h4>${sale.length ? `<ul>${sale.map(a => `<li>${esc(a[3][0].toUpperCase() + a[3].slice(1))}.${S.nivel === 'a' ? ` <code>${esc(a[2])}</code>` : ''}</li>`).join('')}</ul>` : '<p class="note" style="margin:0">No tiene llaves para hablar con nadie por su cuenta: solo contesta.</p>'}
+    ${entra.length ? `<h4>Quién le habla</h4><p style="margin:0">${esc(joinEs(entra.map(a => S.M.piezas[a[0]].n)))}.</p>` : ''}
+    ${P.promete ? `<h4>Qué promete</h4><ul>${P.promete.map(t => `<li>${esc(t)}</li>`).join('')}</ul>` : ''}
+    <p class="note">En esta conversación ha hablado ${dichos === 1 ? 'una vez' : dichos + ' veces'}.</p>
+    ${P.firma ? `<details${S.nivel === 'a' ? ' open' : ''}><summary>Su firma en Pacto</summary><pre>${pacto(P.firma)}</pre><p class="note">Borrador con tipos que Pacto aún no tiene. Es lo que revisaría una persona.</p></details>` : ''}`;
+  $('reparto').innerHTML = Object.keys(S.M.piezas).map(k => `<button data-p="${k}" aria-pressed="${k === id}" aria-label="${esc(S.M.piezas[k].n)}" title="${esc(S.M.piezas[k].n)}">${retrato(k, 40)}</button>`).join('');
+}
+$('reparto').addEventListener('click', ev => { const b = ev.target.closest('button[data-p]'); if (b){ S.ficha = b.dataset.p; pintarFicha(); } });
+
+// ================= controles =================
+function pintarTodo(scroll){ pintarChat(scroll); pintarCaminos(); pintarFicha(); pintarPreguntas(); }
+function ponerNivel(v){
+  S.nivel = v;
+  for (const b of $('seg-niv').children) b.setAttribute('aria-pressed', b.dataset.v === v);
+  $('hint').textContent = {s:'Frases de persona, sin detalles.', m:'Con los datos concretos de cada mensaje.', a:'Con el mensaje técnico debajo de cada frase y las firmas.'}[v];
+  pintarTodo();
+  if (S.q >= 0) responder(S.q);
+}
+$('seg-niv').addEventListener('click', ev => { const b = ev.target.closest('button'); if (b) ponerNivel(b.dataset.v); });
+function arrancar(id){
+  if (!SIS[id]) id = 'tienda';
+  clearTimeout(S.timer);
+  S.id = id; S.M = SIS[id]; S.choices = {...S.M.inicial.choices}; S.prob = new Set(Object.values(S.choices)); S.finales = new Set(); S.ev = new Set(); S.q = -1; S.R = null;
+  S.ficha = S.M.inicial.ficha;
+  for (const b of $('seg-sys').children) b.setAttribute('aria-pressed', b.dataset.v === id);
+  try { if (location.hash.slice(1) !== id) history.replaceState(null, '', '#' + id); } catch (_) {}
+  $('escena').textContent = S.M.escena; $('escena-sub').textContent = S.M.sub;
+  $('resp').innerHTML = '';
+  S.vis = camino().length;
+  apuntar(); pintarTodo('abajo');
+}
+$('seg-sys').addEventListener('click', ev => { const b = ev.target.closest('button'); if (b) arrancar(b.dataset.v); });
+$('b-saltar').onclick = mostrarTodo;
+$('b-reini').onclick = () => { clearTimeout(S.timer); S.choices = {}; S.ev.clear(); S.vis = 0; pintarTodo(); animar(0); };
+window.addEventListener('hashchange', () => { const h = location.hash.slice(1); if (SIS[h] && h !== S.id) arrancar(h); });
+
+arrancar(location.hash.slice(1));
+ponerNivel('m');
+}
+</script>
+</body>
+</html>

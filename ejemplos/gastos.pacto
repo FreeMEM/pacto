@@ -1,0 +1,66 @@
+module ejemplos.gastos
+
+type Expense {
+    concept: Text,
+    cents: U64,
+}
+
+enum ParseError {
+    BadLine(line: Text),
+    BadAmount(text: Text),
+}
+
+/// Convierte una línea "Café;180" en un gasto.
+fn parse_line(line: ref Text) -> Result[Expense, ParseError] {
+    let parts = line.split(";");
+    if parts.len() != 2 {
+        return Err(ParseError.BadLine(line.to_text()));
+    }
+    let amount = match parts[1].trim().parse_int() {
+        Some(n) => n,
+        None => {
+            return Err(ParseError.BadAmount(parts[1]));
+        },
+    };
+    Ok(Expense { concept: parts[0].trim(), cents: amount })
+}
+
+/// Suma de los importes en céntimos.
+fn total(expenses: ref List[Expense]) -> U64 {
+    let mut sum: U64 = 0;
+    for e in expenses {
+        sum += e.cents;
+    }
+    sum
+}
+
+/// Escribe un número de 0 a 99 con dos cifras, como en "05".
+fn two_digits(n: U64) -> Text
+    requires n < 100 "solo números de dos cifras"
+{
+    if n < 10 { "0" + n.to_text() } else { n.to_text() }
+}
+
+/// Lee datos/gastos.csv, avisa de las líneas malas y escribe el total.
+fn main(out: Key[Console], disk: Key[FsRead]) -> Result[(), IoError]
+    effects { console.print, fs.read }
+{
+    // Restringe la llave: desde aquí solo se puede leer dentro de datos/.
+    let data = disk.restrict("datos");
+    let text = data.read_text("gastos.csv")?;
+    let mut expenses: List[Expense] = [];
+    for line in text.lines() {
+        if line.starts_with("#") or line.trim().is_empty() {
+            out.print("(comentario)");
+        } else {
+            match parse_line(ref line) {
+                Ok(e) => expenses.push(e),
+                Err(ParseError.BadLine(l)) => out.print("Línea ignorada: " + l),
+                Err(ParseError.BadAmount(t)) => out.print("Importe no válido: " + t),
+            }
+        }
+    }
+    let t = total(ref expenses);
+    out.print(expenses.len().to_text() + " gastos, total " + (t / 100).to_text() + "," + two_digits(t % 100) + " €");
+    Ok(())
+}

@@ -1,0 +1,682 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Revisar un cambio Pacto</title>
+<meta name="claude:search" content="Maqueta interactiva para revisar un cambio hecho por una IA sin leer el código. Muestra el mapa del sistema antes y después, los poderes que gana cada pieza con su radio de daño, los datos nuevos y los que salen fuera, las promesas que se cumplen o se rompen y la misma compra paso a paso en dos columnas. Termina con aprobar, pedir cambios o rechazar. Parecido a una revisión de código, pero del comportamiento.">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Space+Grotesk:wght@500;600;700&family=Inter:wght@400;500;600&family=JetBrains+Mono:wght@400;500&display=swap">
+<style>
+:root{color-scheme:light dark;--bg:light-dark(#ffffff,#0a0d18);--ink:light-dark(#0b0d12,#e8ebf5);--mute:light-dark(#4f5668,#9aa3ba);--zone:light-dark(#eef2ff,#121a30);--line:light-dark(#cfd6ea,#2a3452);--wire:light-dark(#b4bdd8,#3a4566);--card:light-dark(#ffffff,#10162a);--cobalt:light-dark(#1240e0,#5b82ff);
+--add:light-dark(#0f7a43,#4fd18b);--del:light-dark(#c4122f,#ff5d73);--chg:light-dark(#a87b00,#f5c84b);--evt:light-dark(#d9480f,#ff8a4c);
+--addbg:light-dark(#e3f5ea,#0f2a1c);--delbg:light-dark(#fde8ec,#3a1420);--chgbg:light-dark(#fff4d6,#33280c)}
+:root[data-theme=light]{color-scheme:light}:root[data-theme=dark]{color-scheme:dark}
+*{box-sizing:border-box;min-width:0}
+html,body{margin:0}
+body{background:var(--bg);color:var(--ink);font:16px/1.55 Inter,system-ui,sans-serif;overflow-x:clip}
+h1,h2,h3{font-family:"Space Grotesk",Inter,sans-serif;font-weight:600;line-height:1.1;margin:0}
+code,pre{font-family:"JetBrains Mono",ui-monospace,monospace}
+pre,.scroll{overflow-x:auto}
+button,select,textarea{font:inherit;font-size:15px}
+button,select{min-height:44px;border-radius:8px;border:1px solid var(--line);background:var(--card);color:var(--ink);padding:0 14px;cursor:pointer}
+button:focus-visible,select:focus-visible,textarea:focus-visible,input:focus-visible,[tabindex]:focus-visible{outline:3px solid var(--evt);outline-offset:2px}
+.wrap{max-width:1440px;margin:0 auto;padding:0 max(16px,2vw)}
+.sr{position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0 0 0 0)}
+@media (prefers-reduced-motion:reduce){*{transition:none!important;animation:none!important}}
+
+header{background:#1240e0;color:#fff}
+header .wrap{display:flex;flex-wrap:wrap;gap:6px 24px;align-items:baseline;padding-block:16px}
+header h1{font-size:clamp(26px,3.4vw,38px)}
+header p{margin:0;font-size:16px;opacity:.92;flex:1 1 380px}
+header small{display:block;font-size:13px;opacity:.8}
+
+.cambio{background:var(--zone);border-bottom:1px solid var(--line)}
+.cambio .wrap{display:grid;grid-template-columns:minmax(0,1.3fr) minmax(0,1fr);gap:14px 28px;padding-block:18px;align-items:start}
+@media(max-width:900px){.cambio .wrap{grid-template-columns:minmax(0,1fr)}}
+.cambio h2{font-size:clamp(24px,3vw,34px);margin:2px 0 8px}
+.cambio .pedido{margin:0;font-size:15px;color:var(--mute)}
+.cambio .pedido q{color:var(--ink)}
+.riesgo{border-left:5px solid var(--del);background:var(--card);border-radius:8px;padding:12px 14px;font-size:16px}
+.riesgo b{color:var(--del)}
+.chips{display:flex;flex-wrap:wrap;gap:8px;margin-top:12px}
+.chip{display:flex;flex-direction:column;line-height:1.15;padding:6px 12px;border-radius:10px;background:var(--card);border:1px solid var(--line)}
+.chip b{font:600 22px "Space Grotesk",sans-serif}
+.chip span{font-size:13px;color:var(--mute)}
+.chip.add b{color:var(--add)}.chip.del b{color:var(--del)}.chip.chg b{color:var(--chg)}
+
+.tools{display:flex;flex-wrap:wrap;gap:10px 18px;align-items:center;padding-block:14px 4px}
+.seg{display:flex;border:1px solid var(--line);border-radius:10px;overflow:hidden;background:var(--card)}
+.seg button{border:0;border-radius:0;min-width:84px}
+.seg button+button{border-left:1px solid var(--line)}
+.seg button[aria-pressed=true]{background:var(--cobalt);color:#fff;font-weight:600}
+.lbl{font-size:13px;color:var(--mute);margin-right:-8px}
+.hint{font-size:14px;color:var(--mute);flex:1 1 240px}
+
+.top{display:grid;grid-template-columns:minmax(0,2fr) minmax(0,1fr);gap:18px;padding-block:10px 22px;align-items:start}
+@media(max-width:1000px){.top{grid-template-columns:minmax(0,1fr)}}
+.stage{background:var(--zone);border-radius:14px;padding:10px}
+#map{display:block;font-family:Inter,sans-serif}
+.leyenda{display:flex;flex-wrap:wrap;gap:6px 18px;font-size:13px;color:var(--mute);padding:8px 4px 2px}
+.leyenda i{display:inline-block;width:20px;height:4px;border-radius:2px;vertical-align:middle;margin-right:6px}
+.radio{margin-top:8px;display:grid;grid-template-columns:minmax(0,1fr);gap:8px;background:var(--card);border-radius:10px;padding:12px}
+.radio .row{display:flex;flex-wrap:wrap;gap:8px 12px;align-items:center}
+.radio label{font-weight:600}
+.radio .cmp{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:10px}
+.radio .cmp div{border-radius:8px;padding:8px 10px;background:var(--zone);font-size:15px}
+.radio .cmp b{display:block;font:600 26px "Space Grotesk",sans-serif}
+.radio .cmp .mas b{color:var(--del)}
+.radio ul{margin:0;padding-left:18px;font-size:15px}
+
+.panel{border:1px solid var(--line);border-radius:14px;padding:16px;background:var(--card)}
+.panel h2,.sec h2{font-size:22px;margin-bottom:10px}
+.mirar{display:grid;gap:10px}
+.hall{border:1px solid var(--line);border-left:5px solid var(--chg);border-radius:10px;padding:10px 12px;background:var(--card)}
+.hall.alto{border-left-color:var(--del)}.hall.bajo{border-left-color:var(--wire)}
+.hall.on{box-shadow:0 0 0 2px var(--cobalt)}
+.hall .cab{display:flex;gap:10px;align-items:flex-start}
+.hall input{width:22px;height:22px;margin:3px 0 0;accent-color:var(--cobalt);flex:none}
+.hall b{display:block;font-size:16px;line-height:1.3}
+.hall p{margin:4px 0 6px;font-size:15px}
+.hall code{font-size:13px;background:var(--zone);padding:1px 5px;border-radius:4px}
+.hall .ver{min-height:36px;font-size:14px;padding:0 10px}
+.sev{font-size:13px;font-weight:600;color:var(--mute)}
+.hall.alto .sev{color:var(--del)}
+
+.sec{padding-block:18px;border-top:1px solid var(--line)}
+.sec>p{margin:0 0 12px;color:var(--mute);max-width:72ch}
+.grid2{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:18px}
+@media(max-width:900px){.grid2{grid-template-columns:minmax(0,1fr)}}
+.poder{border:1px solid var(--line);border-radius:10px;padding:12px;margin-bottom:10px}
+.poder h3{font-size:18px;display:flex;gap:8px;align-items:center;flex-wrap:wrap;margin-bottom:6px}
+.poder ul{margin:0 0 8px;padding-left:0;list-style:none}
+.poder li{padding:2px 0;font-size:15px}
+.poder li::before{display:inline-block;width:1.2em;font-weight:700}
+.poder li.g::before{content:"+";color:var(--add)}.poder li.p::before{content:"−";color:var(--del)}
+.poder code{font-size:13px;background:var(--zone);padding:1px 5px;border-radius:4px}
+.pill{display:inline-block;font:600 13px Inter,sans-serif;padding:1px 9px;border-radius:99px;border:1px solid currentColor}
+.pill.add{color:var(--add)}.pill.del{color:var(--del)}.pill.chg{color:var(--chg)}.pill.mute{color:var(--mute)}
+
+table{width:100%;border-collapse:collapse;font-size:15px}
+th{text-align:left;font-size:13px;color:var(--mute);font-weight:600;padding:6px 8px;border-bottom:1px solid var(--line)}
+td{padding:9px 8px;border-bottom:1px solid var(--line);vertical-align:top}
+td.fuera{color:var(--del);font-weight:600}
+tr.quitado td{text-decoration:line-through;color:var(--mute)}
+tr.quitado td:last-child{text-decoration:none}
+
+.promesas{list-style:none;margin:0;padding:0;display:grid;gap:8px}
+.promesas li{display:grid;grid-template-columns:92px minmax(0,1fr);gap:12px;align-items:start;border:1px solid var(--line);border-radius:10px;padding:10px 12px}
+.promesas li.rota{border-color:var(--del);background:var(--delbg)}
+.promesas li.falta{border-color:var(--chg);background:var(--chgbg)}
+.promesas b{display:block}
+.promesas span{font-size:14px;color:var(--mute)}
+.promesas .estado,.estado{font:600 13px Inter,sans-serif;text-align:center;border-radius:99px;padding:2px 0;color:#fff}
+.estado.sigue{background:var(--mute)}.estado.nueva{background:var(--add)}.estado.rota{background:var(--del)}.promesas .estado.falta,.estado.falta{background:var(--chg);color:#111}.estado.cambia{background:var(--cobalt)}
+
+.rec{border:1px solid var(--line);border-radius:12px;overflow:hidden}
+.rec .h,.rec .r{display:grid;grid-template-columns:40px minmax(0,1fr) minmax(0,1fr)}
+.rec .h{background:var(--zone);font:600 15px "Space Grotesk",sans-serif}
+.rec .h div,.rec .r div{padding:8px 10px}
+.rec .r{border-top:1px solid var(--line);font-size:15px}
+.rec .n{color:var(--mute);font:13px "JetBrains Mono",monospace;padding-top:10px!important}
+.rec .r .vacio{background:repeating-linear-gradient(135deg,transparent 0 8px,var(--zone) 8px 10px)}
+.rec .r.nuevo div:nth-child(3){background:var(--addbg);border-left:4px solid var(--add)}
+.rec .r.quitado div:nth-child(2){background:var(--delbg);border-left:4px solid var(--del)}
+.rec .r.cambia div:nth-child(2),.rec .r.cambia div:nth-child(3){background:var(--chgbg)}
+.rec .r.mal div:nth-child(3){background:var(--delbg);border-left:4px solid var(--del);font-weight:600}
+.rec .r code{display:block;font-size:13px;color:var(--mute);margin-top:2px}
+.rec .div{grid-column:1/-1;font-size:13px;font-weight:600;color:var(--evt);padding:4px 10px!important;background:var(--card)}
+.rec .fin{padding:10px;font-size:15px;background:var(--zone);border-top:1px solid var(--line)}
+
+.diff{margin:0;border:1px solid var(--line);border-radius:10px;padding:10px 0;font-size:13.5px;line-height:1.6;background:var(--card)}
+.diff span{display:block;padding:0 12px;white-space:pre}
+.diff .ad{background:var(--addbg)}.diff .de{background:var(--delbg)}
+.diff .ad::before{content:"+ ";color:var(--add);font-weight:700}.diff .de::before{content:"− ";color:var(--del);font-weight:700}
+.diff .eq::before{content:"  "}
+.firmas details{border:1px solid var(--line);border-radius:12px;padding:10px 14px}
+.firmas summary{cursor:pointer;font-weight:600;min-height:32px;display:flex;align-items:center}
+.firmas h3{font-size:16px;margin:14px 0 6px}
+
+.decide{background:#1240e0;color:#fff;margin-top:18px}
+.decide .wrap{padding-block:22px;display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1.1fr);gap:16px 28px;align-items:start}
+@media(max-width:900px){.decide .wrap{grid-template-columns:minmax(0,1fr)}}
+.decide h2{font-size:28px;margin-bottom:6px}
+.decide p{margin:0;opacity:.92}
+.decide .btns{display:flex;flex-wrap:wrap;gap:10px}
+.decide button{border-color:#fff;background:transparent;color:#fff;font-weight:600;min-width:130px}
+.decide button.ap{background:#fff;color:#1240e0}
+.decide button[aria-pressed=true]{outline:3px solid #ffe08a;outline-offset:2px}
+.decide textarea{width:100%;min-height:150px;margin-top:10px;border-radius:8px;border:0;padding:10px 12px;font:15px/1.5 Inter,sans-serif;color:#0b0d12;background:#fff}
+.decide .res{margin-top:10px;background:rgba(255,255,255,.14);border-radius:8px;padding:10px 12px;font-size:15px}
+.decide .res button{margin-top:8px}
+.foot{color:var(--mute);font-size:13px;padding-block:16px 28px}
+@media(max-width:600px){table{font-size:14px}.stack thead{display:none}.stack tr{display:grid;padding-block:10px;border-bottom:1px solid var(--line)}.stack td{display:flow-root;border:0;padding:3px 0;padding-inline-start:8em;text-align:start}.stack td::before{content:attr(data-l);float:inline-start;width:7.5em;margin-inline-start:-8em;white-space:normal;color:var(--mute);font-size:13px}.stack td:empty{display:none}
+.rec .h,.rec .r{grid-template-columns:28px minmax(0,1fr) minmax(0,1fr)}.rec .h div,.rec .r div{padding:8px 6px}.promesas li{grid-template-columns:minmax(0,1fr)}.promesas .estado{justify-self:start;padding:2px 10px}}
+</style>
+</head>
+<body>
+<header><div class="wrap">
+  <h1>Revisar un cambio</h1>
+  <p>La IA ha programado algo. Tú no lees el código: miras qué cambia en el comportamiento y decides.<small>Maqueta con datos inventados. La revisión sale de comparar dos modelos del sistema (piezas, efectos, datos, promesas y recorridos): con Pacto es exacta porque los efectos están en las firmas; con otros lenguajes, aproximada.</small></p>
+</div></header>
+
+<section class="cambio" aria-labelledby="cam-h"><div class="wrap">
+  <div>
+    <p class="pedido">Lo que pediste: <q>Que los clientes ganen puntos al comprar y les llegue un SMS.</q></p>
+    <h2 id="cam-h">La IA propone: puntos de fidelidad con aviso por SMS</h2>
+    <div class="chips" id="chips"></div>
+  </div>
+  <div>
+    <div class="riesgo" id="riesgo"></div>
+  </div>
+</div></section>
+
+<main class="wrap">
+  <div class="tools" role="group" aria-label="Opciones de la vista">
+    <span class="lbl">Nivel</span>
+    <div class="seg" id="seg-niv"><button data-v="s" aria-pressed="false">Simple</button><button data-v="m" aria-pressed="true">Medio</button><button data-v="a" aria-pressed="false">Avanzado</button></div>
+    <span class="lbl">Ver</span>
+    <div class="seg" id="seg-ver"><button data-v="antes" aria-pressed="false">Antes</button><button data-v="dif" aria-pressed="true">Diferencia</button><button data-v="despues" aria-pressed="false">Después</button></div>
+    <span class="hint" id="hint"></span>
+  </div>
+
+  <div class="top">
+    <section class="stage" aria-label="Mapa del sistema">
+      <div class="scroll" id="mapwrap"><svg id="map" role="img" aria-label="Mapa del sistema con el cambio marcado"></svg></div>
+      <div class="leyenda" id="leyenda"></div>
+      <div class="radio" aria-labelledby="rad-l">
+        <div class="row">
+          <label id="rad-l" for="rad">Radio de daño: imagina que falla o atacan a</label>
+          <select id="rad"></select>
+        </div>
+        <div id="radres" aria-live="polite"></div>
+      </div>
+    </section>
+    <section class="panel" aria-labelledby="mir-h">
+      <h2 id="mir-h">Lo que hay que mirar</h2>
+      <div class="mirar" id="mirar"></div>
+    </section>
+  </div>
+
+  <section class="sec" aria-labelledby="pod-h">
+    <h2 id="pod-h">Poderes que cambian</h2>
+    <p>Cada pieza solo puede hacer lo que dicen sus llaves y sus efectos. Esto es lo que gana o pierde cada una.</p>
+    <div class="grid2" id="poderes"></div>
+  </section>
+
+  <section class="sec" aria-labelledby="dat-h">
+    <h2 id="dat-h">Datos</h2>
+    <p>Qué se guarda de nuevo, dónde, cuánto tiempo y qué sale fuera de la tienda.</p>
+    <div class="scroll"><table class="stack" id="datos"></table></div>
+  </section>
+
+  <section class="sec" aria-labelledby="pro-h">
+    <h2 id="pro-h">Promesas</h2>
+    <p>Lo que el sistema garantiza, comprobado contra el código nuevo.</p>
+    <ul class="promesas" id="promesas"></ul>
+  </section>
+
+  <section class="sec" aria-labelledby="rec-h">
+    <h2 id="rec-h">La misma compra, antes y después</h2>
+    <div class="tools" style="padding-top:0">
+      <div class="seg" id="seg-rec"></div>
+    </div>
+    <div class="rec" id="rec"></div>
+  </section>
+
+  <section class="sec firmas" aria-labelledby="fir-h">
+    <h2 id="fir-h">Firmas que cambian</h2>
+    <details id="fir-det"><summary>Ver el cambio en las firmas de Pacto (no el código)</summary><div id="firmas"></div></details>
+  </section>
+</main>
+
+<section class="decide" aria-labelledby="dec-h"><div class="wrap">
+  <div>
+    <h2 id="dec-h">Tu decisión</h2>
+    <p id="dec-res"></p>
+  </div>
+  <div>
+    <div class="btns">
+      <button class="ap" id="d-ap" aria-pressed="false">Aprobar</button>
+      <button id="d-ca" aria-pressed="false">Pedir cambios</button>
+      <button id="d-re" aria-pressed="false">Rechazar</button>
+    </div>
+    <div id="dec-box"></div>
+  </div>
+</div></section>
+<p class="wrap foot">Maqueta: nada se envía a ninguna IA ni se guarda. Sistema de ejemplo: la tienda Folio de la propuesta 1.</p>
+
+<script>
+{
+const $ = id => document.getElementById(id);
+const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+const NS = 'http://www.w3.org/2000/svg';
+
+const ICON = {
+  pantalla:'<rect x="3" y="4" width="18" height="12" rx="2"/><path d="M8 20h8M12 16v4"/>',
+  memoria:'<rect x="2" y="7" width="20" height="10" rx="2"/><path d="M6 7v10M10 7v10M14 7v10M18 7v10"/>',
+  red:'<path d="M3 12h15M13 6l6 6-6 6"/>',
+  puerta:'<path d="M12 3l8 3v6c0 5-3.5 8-8 9-4.5-1-8-4-8-9V6z"/>',
+  servicio:'<rect x="3" y="4" width="18" height="7" rx="1.5"/><rect x="3" y="13" width="18" height="7" rx="1.5"/><path d="M7 7.5h2M7 16.5h2"/>',
+  trabajador:'<circle cx="12" cy="12" r="3.5"/><path d="M12 2v3M12 19v3M2 12h3M19 12h3M5 5l2 2M17 17l2 2M5 19l2-2M17 7l2-2"/>',
+  estrella:'<path d="M12 3l2.7 5.6 6.1.9-4.4 4.3 1 6.1L12 17l-5.4 2.9 1-6.1L3.2 9.8l6.1-.9z"/>',
+  cache:'<path d="M13 2L4 14h7l-1 8 9-12h-7z"/>',
+  db:'<ellipse cx="12" cy="5" rx="8" ry="3"/><path d="M4 5v14c0 1.7 3.6 3 8 3s8-1.3 8-3V5M4 12c0 1.7 3.6 3 8 3s8-1.3 8-3"/>',
+  cola:'<rect x="3" y="4" width="18" height="4" rx="1"/><rect x="3" y="10" width="18" height="4" rx="1"/><rect x="3" y="16" width="18" height="4" rx="1"/>',
+  ficheros:'<path d="M6 2h8l4 4v16H6z"/><path d="M14 2v4h4M9 13h6M9 17h6"/>',
+  externo:'<path d="M7 18a5 5 0 0 1-.6-10A6 6 0 0 1 18 9a4.5 4.5 0 0 1-.5 9z"/>'
+};
+
+// ---------- el modelo del sistema, antes y después ----------
+// est: igual | nuevo | cambia | sinuso
+const NODOS = {
+  ui:{n:'Pantalla', sub:'botón y formulario', k:'pantalla', c:0, r:0.5, est:'igual'},
+  cliente:{n:'Cliente de red', sub:'fetch y WebSocket', k:'red', c:0, r:1.5, est:'igual'},
+  estado:{n:'Memoria local', sub:'carrito y respuestas', k:'memoria', c:0, r:2.5, est:'igual'},
+  api:{n:'API', sub:'puerta de entrada', k:'puerta', c:1, r:1.5, est:'igual'},
+  pagos:{n:'Pagos', sub:'servicio', k:'servicio', c:2, r:0.5, est:'cambia'},
+  pedidos:{n:'Pedidos', sub:'servicio', k:'servicio', c:2, r:1.5, est:'cambia'},
+  worker:{n:'Trabajador', sub:'proceso aparte', k:'trabajador', c:2, r:2.5, est:'igual'},
+  puntos:{n:'Puntos', sub:'servicio', k:'estrella', c:2, r:3.5, est:'nuevo'},
+  redis:{n:'Redis', sub:'caché en memoria', k:'cache', c:3, r:0, est:'sinuso'},
+  db:{n:'Base de datos', sub:'PostgreSQL', k:'db', c:3, r:1, est:'cambia'},
+  cola:{n:'Cola de trabajos', sub:'encargos pendientes', k:'cola', c:3, r:2, est:'igual'},
+  ficheros:{n:'Ficheros', sub:'facturas en PDF', k:'ficheros', c:3, r:3, est:'igual'},
+  pasarela:{n:'Pasarela de pago', sub:'servicio externo', k:'externo', c:4, r:0.5, est:'igual'},
+  correo:{n:'Correo', sub:'servicio externo', k:'externo', c:4, r:2.5, est:'igual'},
+  sms:{n:'SMS', sub:'proveedor externo', k:'externo', c:4, r:3.5, est:'nuevo'}
+};
+const COLS = ['Navegador', 'Entrada', 'Lógica del servidor', 'Memoria y datos', 'Servicios de fuera'];
+// [origen, destino, efecto, datos que pasan, estado]
+const ARISTAS = [
+  ['ui','estado','state.write','carrito','igual'],
+  ['estado','cliente','channel.send','petición','igual'],
+  ['cliente','api','net.send','petición HTTPS','igual'],
+  ['api','pedidos','channel.call','pedido','igual'],
+  ['pedidos','redis','cache.read, cache.write','stock','quitado'],
+  ['pedidos','db','db.read, db.write','pedidos y stock','igual'],
+  ['pedidos','pagos','channel.call','importe','igual'],
+  ['pedidos','cola','queue.push','encargo de factura','igual'],
+  ['pagos','pasarela','net.send','importe y tarjeta','igual'],
+  ['pagos','db','db.write','ficha de clientes','nuevo'],
+  ['pedidos','puntos','channel.call','pedido e importe','nuevo'],
+  ['puntos','db','db.read, db.write','saldo e historial de puntos','nuevo'],
+  ['puntos','sms','net.send','teléfono y texto','nuevo'],
+  ['cola','worker','queue.pop','encargo','igual'],
+  ['worker','ficheros','fs.write','factura PDF','igual'],
+  ['worker','correo','net.send','correo con factura','igual']
+];
+const enVersion = (e, v) => v === 'antes' ? e[4] !== 'nuevo' : v === 'despues' ? e[4] !== 'quitado' : true;
+const nodoEnVersion = (id, v) => v !== 'antes' || NODOS[id].est !== 'nuevo';
+
+const HALLAZGOS = [
+  {id:'h1', sev:'alto', t:'Pagos puede cambiar la ficha de los clientes',
+    s:'La pieza que cobra ahora también puede tocar los datos de los clientes. No lo necesita para los puntos.',
+    m:'Pagos gana escritura en la tabla de clientes. Pagos habla con una empresa de fuera: si falla o la engañan, ahora puede estropear fichas de clientes. Puntos ya guarda el saldo.',
+    av:'pagos.cobrar: + db: Key[Db: clientes] · effects + db.write', nodos:['pagos','db'], arista:'pagos>db', radio:'pagos',
+    nota:'Quita a Pagos la escritura en clientes: el saldo de puntos lo guarda solo Puntos.'},
+  {id:'h2', sev:'alto', t:'Si falla el guardado, quedan puntos y un SMS de un pedido que no existe',
+    s:'Los puntos se dan antes de guardar el pedido. Si guardar falla, el cliente se queda con puntos de una compra que no se hizo.',
+    m:'Puntos suma y avisa por SMS antes de que Pedidos guarde el pedido. En el recorrido "Falla el guardado" se rompe la promesa de no dejar nada a medias.',
+    av:'orden en pedidos.crear: puntos.sumar(...) va antes de COMMIT', nodos:['pedidos','puntos','sms'], rec:'falla',
+    nota:'Da los puntos dentro de la misma operación que guarda el pedido, y manda el SMS solo cuando el pedido ya esté guardado.'},
+  {id:'h3', sev:'medio', t:'El teléfono del cliente sale a otra empresa sin pedir permiso',
+    s:'Para mandar el SMS, el teléfono sale de la tienda. Nada comprueba que el cliente aceptó.',
+    m:'El teléfono y el texto viajan al proveedor de SMS, que los guarda 30 días. No hay ninguna promesa de que el cliente haya aceptado recibir SMS.',
+    av:'puntos.sumar: net.send(sms.example) sin requires sobre consentimiento', nodos:['puntos','sms'], arista:'puntos>sms',
+    nota:'Añade la promesa "el SMS solo sale si el cliente aceptó recibirlo" y compruébala antes de enviar.'},
+  {id:'h4', sev:'bajo', t:'Redis se queda sin uso',
+    s:'Pedidos ya no usa la caché. El stock siempre es el real, pero la base de datos trabaja más.',
+    m:'Pedidos deja de leer y borrar el stock en Redis. Nadie más usa Redis: se puede apagar o volver a usar. La base recibe una lectura más por compra.',
+    av:'pedidos.crear: − cache: Key[Cache: stock] · effects − cache.read, cache.write', nodos:['redis','pedidos'], arista:'pedidos>redis',
+    nota:'Explica por qué quitas la caché de stock, o vuelve a usarla.'}
+];
+
+const PODERES = [
+  {id:'pagos', est:'cambia', g:[['Puede escribir en la ficha de clientes','db.write · Key[Db: clientes]']], p:[], riesgo:'Sube su radio de daño: además de la pasarela, ahora llega a los clientes.'},
+  {id:'pedidos', est:'cambia', g:[['Puede pedir a Puntos que sume','channel.call · Canal[Puntos]']], p:[['Ya no lee ni borra el stock en la caché','cache.read, cache.write · Key[Cache: stock]']], riesgo:'Llega a más sitios a través de Puntos.'},
+  {id:'puntos', est:'nuevo', g:[['Puede leer y cambiar el saldo de puntos','db.read, db.write · Key[Db: puntos]'],['Puede mandar mensajes al proveedor de SMS','net.send · Key[Net: sms.example]']], p:[], riesgo:'Pieza nueva con salida a internet.'},
+  {id:'redis', est:'sinuso', g:[], p:[['Nadie la usa ya','sin llaves que apunten a ella']], riesgo:'Se puede apagar.'}
+];
+
+const DATOS = [
+  {d:'Saldo de puntos', donde:'Base de datos, ficha del cliente', tiempo:'mientras exista la cuenta', fuera:'', est:'nuevo'},
+  {d:'Historial de puntos por pedido', donde:'Base de datos', tiempo:'2 años', fuera:'', est:'nuevo'},
+  {d:'Teléfono del cliente', donde:'Base de datos (ya estaba)', tiempo:'como antes', fuera:'Sale al proveedor de SMS, que lo guarda 30 días', est:'cambia'},
+  {d:'Texto del SMS con los puntos', donde:'Proveedor de SMS', tiempo:'30 días, según su contrato', fuera:'Se crea fuera de la tienda', est:'nuevo'},
+  {d:'Stock en caché', donde:'Redis', tiempo:'60 segundos', fuera:'', est:'quitado'}
+];
+
+const PROMESAS = [
+  {t:'Si algo falla, no queda nada a medias', est:'rota', c:'Se rompe en el recorrido "Falla el guardado": quedan 24 puntos y un SMS sin pedido.', rec:'falla'},
+  {t:'El SMS solo sale si el cliente aceptó recibirlo', est:'falta', c:'Nadie lo promete: el cambio no mira el permiso del cliente.'},
+  {t:'El pedido se cobra una sola vez', est:'sigue', c:'Comprobada en los tres recorridos.'},
+  {t:'El stock nunca baja de cero', est:'sigue', c:'Comprobada.'},
+  {t:'Los puntos nunca son negativos', est:'nueva', c:'Comprobada con 10.000 casos generados.'},
+  {t:'Un punto por cada euro, redondeando hacia abajo', est:'nueva', c:'Comprobada.'},
+  {t:'El stock que ves tiene como mucho 60 segundos de retraso', est:'cambia', c:'Ahora es siempre el real, porque ya no hay caché.'}
+];
+const EST_PRO = {rota:'rota', falta:'falta', sigue:'sigue', nueva:'nueva', cambia:'cambia'};
+
+// recorridos: k = igual | nuevo | quitado | cambia; mal = el después acaba mal
+const RECORRIDOS = {
+  normal: {n:'Compra normal', filas:[
+    {k:'igual', s:'Pulsas Comprar: 2 cuadernos', av:'ui → estado · state.write'},
+    {k:'igual', s:'La petición llega a la API', av:'cliente → api · net.send'},
+    {k:'igual', s:'La API pasa el pedido a Pedidos', av:'api → pedidos · channel.call'},
+    {k:'cambia', antes:'Pedidos mira el stock en la caché', despues:'Pedidos lee el stock en la base de datos', ava:'pedidos → redis · cache.read', avd:'pedidos → db · db.read'},
+    {k:'igual', s:'Pagos cobra 24 € con la pasarela', av:'pagos → pasarela · net.send'},
+    {k:'nuevo', s:'Pedidos pide a Puntos que sume 24 puntos', av:'pedidos → puntos · channel.call'},
+    {k:'nuevo', s:'Puntos guarda el nuevo saldo en la ficha del cliente', av:'puntos → db · db.write'},
+    {k:'nuevo', s:'Puntos manda el SMS "Has ganado 24 puntos" al teléfono del cliente', av:'puntos → sms · net.send'},
+    {k:'igual', s:'Pedidos guarda el pedido y resta el stock', av:'pedidos → db · db.write'},
+    {k:'quitado', s:'Pedidos borra el stock de la caché', av:'pedidos → redis · cache.write'},
+    {k:'igual', s:'Deja el encargo de la factura en la cola', av:'pedidos → cola · queue.push'},
+    {k:'igual', s:'La pantalla enseña el pedido confirmado', av:'estado → ui · state.write'},
+    {k:'igual', s:'El trabajador crea la factura y la manda por correo', av:'worker → correo · net.send'}
+  ], fin:'Antes, 11 pasos. Después, 12. Termina bien en los dos, pero ahora un dato más sale fuera: el teléfono.'},
+  rechazo: {n:'Tarjeta rechazada', filas:[
+    {k:'igual', s:'Pulsas Comprar: 2 cuadernos', av:'ui → estado · state.write'},
+    {k:'igual', s:'La petición llega a la API', av:'cliente → api · net.send'},
+    {k:'igual', s:'La API pasa el pedido a Pedidos', av:'api → pedidos · channel.call'},
+    {k:'cambia', antes:'Pedidos mira el stock en la caché', despues:'Pedidos lee el stock en la base de datos', ava:'pedidos → redis · cache.read', avd:'pedidos → db · db.read'},
+    {k:'igual', s:'La pasarela rechaza la tarjeta', av:'pasarela → pagos · 402'},
+    {k:'igual', s:'No se guarda nada y no se dan puntos', av:'pedidos → api · Err(CobroRechazado)'},
+    {k:'igual', s:'La pantalla avisa de que la tarjeta no pasó', av:'estado → ui · state.write'}
+  ], fin:'Igual en lo importante: sin cobro no hay puntos ni SMS.'},
+  falla: {n:'Falla el guardado', filas:[
+    {k:'igual', s:'Pulsas Comprar: 2 cuadernos', av:'ui → estado · state.write'},
+    {k:'igual', s:'La petición llega a la API', av:'cliente → api · net.send'},
+    {k:'igual', s:'La API pasa el pedido a Pedidos', av:'api → pedidos · channel.call'},
+    {k:'cambia', antes:'Pedidos mira el stock en la caché', despues:'Pedidos lee el stock en la base de datos', ava:'pedidos → redis · cache.read', avd:'pedidos → db · db.read'},
+    {k:'igual', s:'Pagos cobra 24 € con la pasarela', av:'pagos → pasarela · net.send'},
+    {k:'nuevo', s:'Puntos suma 24 puntos al cliente', av:'puntos → db · db.write'},
+    {k:'nuevo', s:'Puntos manda el SMS "Has ganado 24 puntos"', av:'puntos → sms · net.send'},
+    {k:'igual', s:'La base de datos no responde: guardar el pedido falla', av:'pedidos → db · ROLLBACK'},
+    {k:'igual', s:'Pagos devuelve los 24 €', av:'pagos → pasarela · net.send (reembolso)'},
+    {k:'cambia', mal:true, antes:'No queda nada: ni pedido ni cobro', despues:'Quedan 24 puntos y un SMS de un pedido que no existe', ava:'estado final limpio', avd:'clientes.puntos + 24 · SMS enviado'},
+    {k:'igual', s:'La pantalla avisa del error', av:'estado → ui · state.write'}
+  ], fin:'Aquí está el problema: el después deja cosas a medias.'}
+};
+
+const FIRMAS = [
+  {n:'Pedidos · crear', l:[
+    ['eq','pub fn crear(p: Pedido, db: Key[Db: pedidos, productos],'],
+    ['de','             cache: Key[Cache: stock],'],
+    ['eq','             cola: Key[Queue: trabajos], pagos: ref Canal[Pagos],'],
+    ['ad','             puntos: ref Canal[Puntos],'],
+    ['eq',') -> Result[PedidoId, ErrorPedido]'],
+    ['de','    effects { db.read, db.write, cache.read, cache.write, queue.push, channel.call }'],
+    ['ad','    effects { db.read, db.write, queue.push, channel.call }'],
+    ['eq','    requires p.cantidad > 0 "hay que comprar al menos uno"']]},
+  {n:'Pagos · cobrar', l:[
+    ['eq','pub fn cobrar(usuario: UserId, importe: Cents, red: Key[Net: pasarela.example],'],
+    ['ad','              db: Key[Db: clientes],'],
+    ['eq',') -> Result[Cobro, Rechazo]'],
+    ['de','    effects { net.send }'],
+    ['ad','    effects { net.send, db.write }']]},
+  {n:'Puntos · sumar (nueva)', l:[
+    ['ad','/// Suma un punto por euro y avisa por SMS.'],
+    ['ad','pub fn sumar(cliente: ClienteId, importe: Cents,'],
+    ['ad','             db: Key[Db: puntos, historial_puntos], sms: Key[Net: sms.example])'],
+    ['ad','    -> Result[Puntos, ErrorPuntos]'],
+    ['ad','    effects { db.read, db.write, net.send }'],
+    ['ad','    ensures result.saldo >= 0 "los puntos nunca son negativos"'],
+    ['ad','    ensures result.ganados == importe / 100 "un punto por euro, hacia abajo"']]}
+];
+
+// ---------- estado de la vista ----------
+const V = {nivel:'m', ver:'dif', rec:'normal', foco:null, radio:'pagos', vistos:new Set(), decision:null, confirmar:false, nota:''};
+
+// ---------- radio de daño ----------
+function radio(id, v){
+  const nodos = new Set(), bienes = [], vis = new Set([id]);
+  const pila = [id];
+  while (pila.length){
+    const x = pila.pop();
+    for (const e of ARISTAS){
+      if (e[0] !== x || !enVersion(e, v) || !nodoEnVersion(e[1], v)) continue;
+      const b = e[1], k = NODOS[b].k;
+      nodos.add(b);
+      if (k === 'servicio' || k === 'estrella'){ if (!vis.has(b)){ vis.add(b); pila.push(b); } continue; }
+      bienes.push({nodo:b, datos:e[3], tipo: k === 'externo' ? 'filtrar' : 'estropear'});
+    }
+  }
+  return {nodos, bienes};
+}
+
+// ---------- mapa ----------
+let G = null;
+function geometria(){
+  const W = Math.max(900, $('mapwrap').clientWidth), pad = 12, gap = Math.max(28, W * 0.034);
+  const cw = (W - pad * 2 - gap * 4) / 5, top = 44, rh = 96, nh = 58;
+  const rects = {};
+  for (const [id, n] of Object.entries(NODOS)) rects[id] = {x: pad + n.c * (cw + gap), y: top + n.r * rh, w: cw, h: nh, col: n.c, row: n.r};
+  return {W, H: top + 3.5 * rh + nh + 16, pad, gap, cw, rects};
+}
+function ruta(A, B){
+  if (A.col === B.col){
+    const down = B.y > A.y;
+    if (Math.abs(A.row - B.row) <= 1.01){ const x = A.x + A.w / 2; return `M${x} ${down ? A.y + A.h : A.y}L${x} ${down ? B.y : B.y + B.h}`; }
+    const x1 = A.x + A.w, y1 = A.y + A.h / 2, x2 = B.x + B.w, y2 = B.y + B.h / 2, bx = x1 + G.gap * 0.8;
+    return `M${x1} ${y1}C${bx} ${y1} ${bx} ${y2} ${x2} ${y2}`;
+  }
+  const r = B.x > A.x, x1 = r ? A.x + A.w : A.x, y1 = A.y + A.h / 2, x2 = r ? B.x : B.x + B.w, y2 = B.y + B.h / 2, mx = (x1 + x2) / 2;
+  return `M${x1} ${y1}C${mx} ${y1} ${mx} ${y2} ${x2} ${y2}`;
+}
+const el = (t, at, p) => { const e = document.createElementNS(NS, t); for (const k in at) e.setAttribute(k, at[k]); if (p) p.appendChild(e); return e; };
+function implicados(){
+  const s = new Set();
+  for (const [id, n] of Object.entries(NODOS)) if (n.est !== 'igual') s.add(id);
+  for (const e of ARISTAS) if (e[4] !== 'igual'){ s.add(e[0]); s.add(e[1]); }
+  return s;
+}
+function dibujar(){
+  G = geometria();
+  const svg = $('map'), v = V.ver, dif = v === 'dif';
+  svg.innerHTML = '';
+  svg.setAttribute('viewBox', `0 0 ${G.W} ${G.H}`);
+  svg.setAttribute('width', G.W); svg.setAttribute('height', G.H);
+  const solo = V.nivel === 's' ? implicados() : null;
+  const ve = id => nodoEnVersion(id, v) && (!solo || solo.has(id));
+  COLS.forEach((c, i) => { el('text', {x: G.pad + i * (G.cw + G.gap) + 2, y: 22, 'font-size': 13, fill: 'var(--mute)', 'font-weight': 500}, svg).textContent = c; });
+  const wires = el('g', {}, svg), nodes = el('g', {}, svg);
+  const rIds = V.radio ? radio(V.radio, v === 'antes' ? 'antes' : 'despues') : null;
+  const rAntes = V.radio ? radio(V.radio, 'antes') : null;
+  const foco = V.foco ? HALLAZGOS.find(h => h.id === V.foco) : null;
+  for (const e of ARISTAS){
+    if (!enVersion(e, v) || !ve(e[0]) || !ve(e[1])) continue;
+    const d = ruta(G.rects[e[0]], G.rects[e[1]]);
+    let col = 'var(--wire)', w = 2, dash = '';
+    if (dif && e[4] === 'nuevo'){ col = 'var(--add)'; w = 3.5; }
+    if (dif && e[4] === 'quitado'){ col = 'var(--del)'; w = 3; dash = '7 6'; }
+    const enfoco = foco && foco.arista === e[0] + '>' + e[1];
+    if (enfoco){ w += 2.5; }
+    const p = el('path', {d, fill: 'none', stroke: enfoco ? 'var(--cobalt)' : col, 'stroke-width': w, 'stroke-dasharray': dash, 'stroke-linecap': 'round'}, wires);
+    if (V.nivel === 'a' && (e[4] !== 'igual' || enfoco)){
+      const L = p.getTotalLength(), pt = p.getPointAtLength(L / 2), txt = (e[4] === 'quitado' ? '− ' : e[4] === 'nuevo' ? '+ ' : '') + e[2];
+      const tw = txt.length * 7.4 + 14;
+      el('rect', {x: pt.x - tw / 2, y: pt.y - 11, width: tw, height: 22, rx: 11, fill: 'var(--card)', stroke: col}, wires);
+      el('text', {x: pt.x, y: pt.y + 4.5, 'text-anchor': 'middle', 'font-size': 13, fill: 'var(--ink)', 'font-family': 'JetBrains Mono, monospace'}, wires).textContent = txt;
+    }
+  }
+  for (const [id, n] of Object.entries(NODOS)){
+    if (!ve(id)) continue;
+    const R = G.rects[id], g = el('g', {}, nodes);
+    let stroke = 'var(--line)', sw = 1.5, fill = 'var(--card)', dash = '', op = 1, pill = '', pc = '';
+    if (dif || v === 'despues'){
+      if (n.est === 'nuevo'){ stroke = 'var(--add)'; sw = 2.5; pill = 'nuevo'; pc = 'var(--add)'; }
+      if (n.est === 'cambia'){ stroke = 'var(--chg)'; sw = 2.5; pill = 'cambia'; pc = 'var(--chg)'; }
+      if (n.est === 'sinuso'){ dash = '6 5'; op = .6; pill = 'sin uso'; pc = 'var(--mute)'; }
+      if (!dif){ stroke = n.est === 'sinuso' ? 'var(--line)' : 'var(--line)'; sw = 1.5; pill = n.est === 'sinuso' ? 'sin uso' : ''; }
+    }
+    if (rIds){
+      if (id === V.radio){ stroke = 'var(--ink)'; sw = 3; }
+      else if (rIds.nodos.has(id)){ fill = 'var(--delbg)'; stroke = 'var(--del)'; sw = 2.5; }
+      if (v === 'despues' && rAntes.nodos.has(id) && id !== V.radio){ fill = 'color-mix(in srgb,var(--del) 8%,var(--card))'; }
+    }
+    if (foco && foco.nodos.includes(id)){ stroke = 'var(--cobalt)'; sw = 3.5; }
+    el('rect', {x: R.x, y: R.y, width: R.w, height: R.h, rx: 12, fill, stroke, 'stroke-width': sw, 'stroke-dasharray': dash, opacity: op}, g);
+    const ic = el('svg', {x: R.x + 9, y: R.y + 10, width: 19, height: 19, viewBox: '0 0 24 24', fill: 'none', stroke: 'var(--cobalt)', 'stroke-width': 1.9, 'stroke-linecap': 'round', 'stroke-linejoin': 'round', opacity: op}, g);
+    ic.innerHTML = ICON[n.k] || '';
+    el('text', {x: R.x + 33, y: R.y + 25, 'font-size': 14.5, 'font-weight': 600, fill: 'var(--ink)', opacity: op}, g).textContent = n.n;
+    el('text', {x: R.x + 11, y: R.y + 47, 'font-size': 13, fill: 'var(--mute)', opacity: op}, g).textContent = n.sub;
+    if (pill){
+      const pw = pill.length * 7.4 + 16;
+      el('rect', {x: R.x + R.w - pw - 8, y: R.y - 10, width: pw, height: 20, rx: 10, fill: pc}, g);
+      el('text', {x: R.x + R.w - pw / 2 - 8, y: R.y + 4.5, 'text-anchor': 'middle', 'font-size': 13, 'font-weight': 600, fill: n.est === 'cambia' ? '#111' : '#fff'}, g).textContent = pill;
+    }
+  }
+  const rotulo = {antes: 'Mapa antes del cambio', dif: 'Mapa con el cambio marcado', despues: 'Mapa después del cambio'};
+  svg.setAttribute('aria-label', rotulo[v] + (V.nivel === 's' ? ', solo las piezas que cambian' : ''));
+  pintarLeyenda();
+}
+function pintarLeyenda(){
+  const v = V.ver, it = [];
+  if (v === 'dif') it.push(['var(--add)', 'conexión nueva'], ['var(--del)', 'conexión quitada'], ['var(--chg)', 'pieza que cambia']);
+  if (V.radio) it.push(['var(--del)', 'alcance del radio de daño' + (v === 'dif' ? ' después' : '')]);
+  if (V.nivel === 's') it.push(['var(--wire)', 'solo se ven las piezas que tocan el cambio']);
+  $('leyenda').innerHTML = it.map(([c, t]) => `<span><i style="background:${c}"></i>${esc(t)}</span>`).join('');
+}
+
+// ---------- paneles ----------
+function pintarCabecera(){
+  const nuevosN = Object.values(NODOS).filter(n => n.est === 'nuevo').length;
+  const nuevasA = ARISTAS.filter(e => e[4] === 'nuevo').length, quitadasA = ARISTAS.filter(e => e[4] === 'quitado').length;
+  const poderes = PODERES.reduce((s, p) => s + p.g.length, 0);
+  const fuera = DATOS.filter(d => d.fuera).length, rotas = PROMESAS.filter(p => p.est === 'rota').length, faltan = PROMESAS.filter(p => p.est === 'falta').length;
+  const chips = [['add', '+' + nuevosN, 'piezas'], ['add', '+' + nuevasA, 'conexiones'], ['del', '−' + quitadasA, 'conexión'], ['chg', '+' + poderes, 'poderes'], ['del', String(fuera), 'datos salen fuera'], ['del', String(rotas), 'promesa rota'], ['chg', String(faltan), 'promesa que falta']];
+  $('chips').innerHTML = chips.map(([c, b, t]) => `<div class="chip ${c}"><b>${esc(b)}</b><span>${esc(t)}</span></div>`).join('');
+  const txt = {
+    s: 'Hace lo que pediste, pero da a la pieza que cobra acceso a los clientes, saca teléfonos fuera sin pedir permiso y puede dejar puntos de compras que fallaron.',
+    m: 'Hace lo pedido, pero amplía lo que Pagos puede tocar, saca el teléfono del cliente a otra empresa sin una promesa de consentimiento y rompe "nada a medias" si falla el guardado.',
+    a: 'Funciona en el camino feliz. Tres problemas: db.write(clientes) en pagos sin motivo, net.send(sms) sin requires de consentimiento, y puntos.sumar antes del COMMIT en pedidos.crear.'
+  };
+  $('riesgo').innerHTML = `<b>Riesgo medio-alto.</b> ${esc(txt[V.nivel])}`;
+}
+function pintarHallazgos(){
+  $('mirar').innerHTML = HALLAZGOS.map(h => `<article class="hall ${h.sev}${V.foco === h.id ? ' on' : ''}">
+    <div class="cab"><input type="checkbox" id="v-${h.id}" data-visto="${h.id}"${V.vistos.has(h.id) ? ' checked' : ''} aria-label="Marcar como visto: ${esc(h.t)}">
+    <div><span class="sev">${h.sev === 'alto' ? 'Importante' : h.sev === 'medio' ? 'A revisar' : 'Menor'}</span><b>${esc(h.t)}</b>
+    <p>${esc(V.nivel === 's' ? h.s : h.m)}</p>${V.nivel === 'a' ? `<p><code>${esc(h.av)}</code></p>` : ''}
+    <button class="ver" data-foco="${h.id}" aria-pressed="${V.foco === h.id}">${V.foco === h.id ? 'Quitar del mapa' : 'Ver en el mapa'}</button>
+    ${h.rec ? ` <button class="ver" data-irrec="${h.rec}">Ver el recorrido</button>` : ''}</div></div></article>`).join('');
+}
+function pintarRadio(){
+  const sel = $('rad');
+  if (!sel.options.length){
+    const ids = ['pagos', 'pedidos', 'puntos', 'worker', 'api'];
+    sel.innerHTML = '<option value="">nadie</option>' + ids.map(id => `<option value="${id}">${esc(NODOS[id].n)}</option>`).join('');
+  }
+  sel.value = V.radio || '';
+  if (!V.radio){ $('radres').innerHTML = '<p style="margin:0;color:var(--mute)">Elige una pieza para ver hasta dónde llegaría un fallo suyo.</p>'; return; }
+  const a = radio(V.radio, 'antes'), d = radio(V.radio, 'despues');
+  const nuevos = d.bienes.filter(b => !a.bienes.some(x => x.nodo === b.nodo && x.datos === b.datos));
+  const frase = b => `${b.tipo === 'filtrar' ? 'Filtrar' : 'Estropear'} ${b.datos} (${NODOS[b.nodo].n})`;
+  $('radres').innerHTML = `<div class="cmp"><div><span>Antes llega a</span><b>${a.nodos.size}</b><span>${a.nodos.size === 1 ? 'pieza' : 'piezas'}</span></div>
+    <div class="${d.nodos.size > a.nodos.size ? 'mas' : ''}"><span>Después llega a</span><b>${d.nodos.size}</b><span>${d.nodos.size === 1 ? 'pieza' : 'piezas'}${d.nodos.size > a.nodos.size ? ', el radio crece' : d.nodos.size < a.nodos.size ? ', el radio baja' : ''}</span></div></div>
+    ${nuevos.length ? `<div><b>Lo nuevo que podría hacer mal:</b><ul>${nuevos.map(b => `<li>${esc(frase(b))}</li>`).join('')}</ul></div>` : '<p style="margin:0">El cambio no le da alcance nuevo.</p>'}`;
+}
+function pintarPoderes(){
+  $('poderes').innerHTML = PODERES.map(p => {
+    const n = NODOS[p.id], pill = p.est === 'nuevo' ? '<span class="pill add">nueva</span>' : p.est === 'sinuso' ? '<span class="pill mute">sin uso</span>' : '<span class="pill chg">cambia</span>';
+    const li = (cls, [t, c]) => `<li class="${cls}">${esc(t)}${V.nivel === 'a' ? ` <code>${esc(c)}</code>` : ''}</li>`;
+    return `<article class="poder"><h3>${esc(n.n)} ${pill}</h3><ul>${p.g.map(x => li('g', x)).join('')}${p.p.map(x => li('p', x)).join('')}</ul>
+      <p style="margin:0 0 8px;font-size:15px;color:var(--mute)">${esc(p.riesgo)}</p>
+      ${p.est !== 'sinuso' ? `<button data-radio="${p.id}">Ver su radio de daño</button>` : ''}</article>`;
+  }).join('');
+}
+function pintarDatos(){
+  const est = {nuevo:'<span class="pill add">nuevo</span>', cambia:'<span class="pill chg">cambia</span>', quitado:'<span class="pill del">ya no se guarda</span>'};
+  const cols = V.nivel === 's' ? ['Dato', 'Sale fuera', ''] : ['Dato', 'Dónde', 'Cuánto tiempo', 'Sale fuera', ''];
+  $('datos').innerHTML = `<thead><tr>${cols.map(c => `<th>${esc(c)}</th>`).join('')}</tr></thead><tbody>` + DATOS.map(d => {
+    const fuera = `<td class="${d.fuera ? 'fuera' : ''}">${esc(d.fuera || 'No')}</td>`;
+    return `<tr class="${d.est === 'quitado' ? 'quitado' : ''}"><td>${esc(d.d)}</td>${V.nivel === 's' ? '' : `<td>${esc(d.donde)}</td><td>${esc(d.tiempo)}</td>`}${fuera}<td>${est[d.est]}</td></tr>`;
+  }).join('') + '</tbody>';
+}
+function pintarPromesas(){
+  $('promesas').innerHTML = PROMESAS.map(p => `<li class="${p.est}"><span class="estado ${p.est}">${EST_PRO[p.est]}</span><div><b>${esc(p.t)}</b><span>${esc(p.c)}</span>${p.rec ? ` <button class="ver" data-irrec="${p.rec}" style="min-height:36px;margin-top:6px">Ver el recorrido</button>` : ''}</div></li>`).join('');
+}
+function pintarRecorrido(){
+  $('seg-rec').innerHTML = Object.entries(RECORRIDOS).map(([k, r]) => `<button data-rec="${k}" aria-pressed="${V.rec === k}">${esc(r.n)}</button>`).join('');
+  const R = RECORRIDOS[V.rec];
+  let na = 0, nd = 0, primera = true;
+  const filas = R.filas.map(f => {
+    const izq = f.k === 'nuevo' ? null : (f.k === 'cambia' ? f.antes : f.s);
+    const der = f.k === 'quitado' ? null : (f.k === 'cambia' ? f.despues : f.s);
+    const avI = f.k === 'cambia' ? f.ava : f.av, avD = f.k === 'cambia' ? f.avd : f.av;
+    if (izq) na++; if (der) nd++;
+    const marca = f.k !== 'igual' && primera ? (primera = false, '<div class="div">Aquí empiezan a ser distintos</div>') : '';
+    const celda = (t, av) => t ? `<div>${esc(t)}${V.nivel === 'a' && av ? `<code>${esc(av)}</code>` : ''}</div>` : '<div class="vacio" aria-label="no ocurre"></div>';
+    return marca + `<div class="r ${f.k}${f.mal ? ' mal' : ''}"><div class="n">${na + nd}</div>${celda(izq, avI)}${celda(der, avD)}</div>`;
+  }).join('');
+  $('rec').innerHTML = `<div class="h"><div></div><div>Antes</div><div>Después</div></div>${filas}<div class="fin">${esc(R.fin)}</div>`;
+  // numerar por fila, no por suma
+  [...$('rec').querySelectorAll('.r .n')].forEach((n, i) => { n.textContent = i + 1; });
+}
+function pintarFirmas(){
+  $('fir-det').open = V.nivel === 'a';
+  $('firmas').innerHTML = FIRMAS.map(f => `<h3>${esc(f.n)}</h3><pre class="diff">${f.l.map(([t, s]) => `<span class="${t}">${esc(s)}</span>`).join('')}</pre>`).join('');
+}
+function pintarDecision(){
+  const altos = HALLAZGOS.filter(h => h.sev === 'alto' && !V.vistos.has(h.id)).length;
+  const vistos = V.vistos.size;
+  $('dec-res').textContent = `Has marcado ${vistos} de ${HALLAZGOS.length} avisos como vistos.` + (altos ? ` Quedan ${altos} importantes sin mirar.` : '');
+  for (const [id, d] of [['d-ap', 'aprobar'], ['d-ca', 'cambios'], ['d-re', 'rechazar']]) $(id).setAttribute('aria-pressed', V.decision === d);
+  const box = $('dec-box');
+  if (V.decision === 'aprobar' && V.confirmar){
+    box.innerHTML = `<div class="res">Quedan ${altos} avisos importantes sin marcar. ¿Apruebas igualmente?<br><button id="d-ok">Aprobar igualmente</button></div>`; return;
+  }
+  if (V.decision === 'cambios'){
+    box.innerHTML = `<label class="sr" for="nota">Nota para la IA</label><textarea id="nota">${esc(V.nota)}</textarea><div class="res" id="d-env">Esta nota se le enviaría a la IA junto con los avisos. En la maqueta no se envía. <br><button id="d-send">Registrar la petición</button></div>`; return;
+  }
+  const fin = {aprobar: 'Cambio aprobado. Se registraría con tu firma y las promesas comprobadas.', rechazar: 'Cambio rechazado. La IA no lo aplicaría y quedaría anotado por qué.', enviado: 'Petición de cambios registrada. La IA volvería con una versión nueva para revisar.'};
+  box.innerHTML = V.decision && fin[V.decision] ? `<div class="res">${esc(fin[V.decision])} En la maqueta no se envía nada.</div>` : '';
+}
+function notaPorDefecto(){
+  return 'Antes de aprobarlo, cambia esto:\n' + HALLAZGOS.filter(h => h.sev !== 'bajo').map((h, i) => `${i + 1}. ${h.nota}`).join('\n');
+}
+
+function pintarTodo(){ dibujar(); pintarCabecera(); pintarHallazgos(); pintarRadio(); pintarPoderes(); pintarDatos(); pintarPromesas(); pintarRecorrido(); pintarFirmas(); pintarDecision(); pista(); }
+function pista(){
+  const h = {s: 'Lo esencial: solo las piezas que tocan el cambio, en frases llanas.', m: 'Todo el sistema y qué datos pasan.', a: 'Efectos, llaves y el cambio en las firmas.'};
+  $('hint').textContent = h[V.nivel];
+}
+
+// ---------- eventos ----------
+const seg = (id, key) => $(id).addEventListener('click', ev => {
+  const b = ev.target.closest('button[data-v]'); if (!b) return;
+  V[key] = b.dataset.v;
+  for (const x of $(id).children) x.setAttribute('aria-pressed', x === b);
+  pintarTodo();
+});
+seg('seg-niv', 'nivel'); seg('seg-ver', 'ver');
+$('rad').addEventListener('change', () => { V.radio = $('rad').value || null; dibujar(); pintarRadio(); });
+document.addEventListener('click', ev => {
+  const t = ev.target.closest('button'); if (!t) return;
+  if (t.dataset.foco){ V.foco = V.foco === t.dataset.foco ? null : t.dataset.foco; const h = HALLAZGOS.find(x => x.id === V.foco); if (h && h.radio){ V.radio = h.radio; } dibujar(); pintarHallazgos(); pintarRadio(); if (V.foco) $('mapwrap').scrollIntoView({block: 'nearest', behavior: 'smooth'}); return; }
+  if (t.dataset.irrec){ V.rec = t.dataset.irrec; pintarRecorrido(); $('rec-h').scrollIntoView({block: 'start', behavior: 'smooth'}); return; }
+  if (t.dataset.rec){ V.rec = t.dataset.rec; pintarRecorrido(); return; }
+  if (t.dataset.radio){ V.radio = t.dataset.radio; dibujar(); pintarRadio(); $('mapwrap').scrollIntoView({block: 'nearest', behavior: 'smooth'}); return; }
+  if (t.id === 'd-ap'){ const altos = HALLAZGOS.some(h => h.sev === 'alto' && !V.vistos.has(h.id)); V.decision = 'aprobar'; V.confirmar = altos; pintarDecision(); return; }
+  if (t.id === 'd-ok'){ V.confirmar = false; pintarDecision(); return; }
+  if (t.id === 'd-ca'){ V.decision = 'cambios'; if (!V.nota) V.nota = notaPorDefecto(); V.confirmar = false; pintarDecision(); return; }
+  if (t.id === 'd-re'){ V.decision = 'rechazar'; V.confirmar = false; pintarDecision(); return; }
+  if (t.id === 'd-send'){ V.decision = 'enviado'; pintarDecision(); return; }
+});
+document.addEventListener('change', ev => {
+  const c = ev.target.closest('[data-visto]'); if (!c) return;
+  if (c.checked) V.vistos.add(c.dataset.visto); else V.vistos.delete(c.dataset.visto);
+  if (V.decision === 'aprobar') V.confirmar = HALLAZGOS.some(h => h.sev === 'alto' && !V.vistos.has(h.id));
+  pintarDecision();
+});
+document.addEventListener('input', ev => { if (ev.target.id === 'nota') V.nota = ev.target.value; });
+
+new MutationObserver(() => { for (const c of document.querySelectorAll('.stack td:not([data-l])')){ let i = 0, p = c; while ((p = p.previousElementSibling)) i += p.colSpan; c.dataset.l = c.closest('table').rows[0].cells[i]?.textContent || ''; } }).observe(document.body, {childList: true, subtree: true});
+const roMapa = new ResizeObserver(() => dibujar());
+roMapa.observe($('mapwrap'));
+pintarTodo();
+}
+</script>
+</body>
+</html>

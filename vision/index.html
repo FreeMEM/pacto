@@ -1,0 +1,190 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Ver un sistema sin código</title>
+<meta name="claude:search" content="Comparación de cinco maquetas de interfaz para entender y diseñar sistemas de software sin leer código: mapa por capas, biografía de un dato, ciudad bajo carga, conversación entre piezas y revisión de cambios. Recoge las ideas más fuertes de cada una y propone cómo juntarlas sobre un mismo modelo del sistema. Es un documento de decisión con enlaces a cada maqueta.">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Space+Grotesk:wght@500;600;700&family=Inter:wght@400;500;600&display=swap">
+<style>
+:root{color-scheme:light dark;--bg:light-dark(#ffffff,#0a0d18);--ink:light-dark(#0b0d12,#e8ebf5);--mute:light-dark(#4f5668,#9aa3ba);--zone:light-dark(#eef2ff,#121a30);--line:light-dark(#cfd6ea,#2a3452);--card:light-dark(#ffffff,#10162a);--cobalt:light-dark(#1240e0,#6d8fff);--acc:light-dark(#d9480f,#ff8a4c)}
+:root[data-theme=light]{color-scheme:light}:root[data-theme=dark]{color-scheme:dark}
+*{box-sizing:border-box;min-width:0}
+body{margin:0;background:var(--bg);color:var(--ink);font:17px/1.6 Inter,system-ui,sans-serif;overflow-x:clip}
+h1,h2,h3{font-family:"Space Grotesk",Inter,sans-serif;font-weight:600;line-height:1.1;margin:0}
+a{color:var(--cobalt)}
+a:focus-visible{outline:3px solid var(--acc);outline-offset:2px}
+.wrap{max-width:1200px;margin:0 auto;padding:0 max(16px,4vw)}
+header{background:#1240e0;color:#fff;padding-block:clamp(28px,5vw,56px)}
+header h1{font-size:clamp(32px,5vw,52px);line-height:1.05;max-width:16ch}
+header p{max-width:62ch;font-size:18px;margin:16px 0 0;opacity:.94}
+header .note{font-size:14px;opacity:.8;margin-top:10px}
+section{padding-block:clamp(28px,4vw,52px);border-bottom:1px solid var(--line)}
+section>h2{font-size:clamp(26px,3vw,34px);margin-bottom:8px;max-width:30ch}
+section>p.lead{max-width:68ch;color:var(--mute);margin:0 0 20px}
+.fusion{display:grid;grid-template-columns:minmax(0,1.1fr) minmax(0,1fr);gap:28px;align-items:center}
+@media(max-width:820px){.fusion{grid-template-columns:minmax(0,1fr)}}
+.fusion svg{width:100%;height:auto;display:block}
+.fusion ol{margin:0;padding-left:22px}
+.fusion li{margin:6px 0}
+.cards{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,340px),1fr));gap:16px}
+.card{border:1px solid var(--line);border-radius:14px;padding:18px;background:var(--card);display:flex;flex-direction:column;gap:8px}
+.card h3{font-size:22px}
+.card h3 span{color:var(--cobalt);margin-right:6px}
+.card p{margin:0}
+.card .go{margin-top:auto;padding-top:6px;font-weight:600}
+.card b{font-weight:600}
+.card .flojo{color:var(--mute);font-size:15px}
+.ideas{list-style:none;margin:0;padding:0;display:grid;gap:10px}
+.ideas li{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:4px 16px;align-items:baseline;padding:12px 16px;border-radius:10px;background:var(--zone)}
+.ideas li.top{background:color-mix(in srgb,var(--cobalt) 14%,var(--card));border-left:5px solid var(--cobalt)}
+.ideas b{font-weight:600}
+.ideas small{color:var(--mute);font-size:14px;white-space:nowrap}
+.ideas span{grid-column:1/-1;color:var(--mute);font-size:15px}
+.modelo{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,200px),1fr));gap:12px}
+.modelo div{border:1px solid var(--line);border-radius:12px;padding:14px;background:var(--card)}
+.modelo b{display:block;font-family:"Space Grotesk",sans-serif;font-size:18px;margin-bottom:4px}
+.modelo p{margin:0;font-size:15px;color:var(--mute)}
+.two{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:24px}
+@media(max-width:820px){.two{grid-template-columns:minmax(0,1fr)}}
+.two h3{font-size:20px;margin-bottom:8px}
+.two ul{margin:0;padding-left:20px}
+.two li{margin:6px 0}
+.steps{counter-reset:s;list-style:none;margin:0;padding:0;display:grid;gap:10px}
+.steps li{counter-increment:s;display:grid;grid-template-columns:44px minmax(0,1fr);gap:12px;align-items:start}
+.steps li::before{content:counter(s);display:grid;place-items:center;width:44px;height:44px;border-radius:50%;background:var(--cobalt);color:#fff;font:600 18px "Space Grotesk",sans-serif}
+.steps p{margin:8px 0 0}
+footer{padding-block:24px;color:var(--mute);font-size:14px}
+</style>
+</head>
+<body>
+<header><div class="wrap">
+  <h1>Cinco formas de ver un sistema sin leer código</h1>
+  <p>La propuesta: un mapa por capas como base, con cuatro lentes encima. Seguir un dato, cargar el sistema, preguntarle y revisar un cambio de la IA. Todas leen el mismo modelo del sistema, así que sirven para Pacto y para cualquier lenguaje.</p>
+  <p class="note">Las cinco son maquetas con sistemas inventados (la tienda Folio y AliadaOS) y ejecuciones simuladas.</p>
+</div></header>
+
+<main>
+<section class="wrap" aria-labelledby="f-h">
+  <h2 id="f-h">Cómo juntarlas</h2>
+  <p class="lead">No hace falta elegir una. Cada una responde a una pregunta distinta sobre el mismo sistema.</p>
+  <div class="fusion">
+    <svg viewBox="0 0 520 330" role="img" aria-label="Un mapa central rodeado de cuatro lentes: dato, carga, preguntas y revisión">
+      <rect x="150" y="105" width="220" height="120" rx="16" fill="#1240e0"/>
+      <text x="260" y="152" text-anchor="middle" fill="#fff" font-family="Space Grotesk, sans-serif" font-size="22" font-weight="600">Mapa por capas</text>
+      <text x="260" y="178" text-anchor="middle" fill="#dfe6ff" font-family="Inter, sans-serif" font-size="14">qué piezas hay y qué viaja</text>
+      <text x="260" y="198" text-anchor="middle" fill="#dfe6ff" font-family="Inter, sans-serif" font-size="14">simple · medio · avanzado</text>
+      <g font-family="Inter, sans-serif" font-size="15" fill="currentColor">
+        <g stroke="var(--line)" stroke-width="2"><path d="M150 140L110 80M370 140L410 80M150 190L110 250M370 190L410 250"/></g>
+        <rect x="10" y="20" width="190" height="62" rx="12" fill="var(--card)" stroke="var(--cobalt)" stroke-width="2"/>
+        <text x="24" y="46" font-weight="600" font-size="16">Seguir un dato</text><text x="24" y="68" fill="var(--mute)" font-size="13">dónde está y quién lo vio</text>
+        <rect x="320" y="20" width="190" height="62" rx="12" fill="var(--card)" stroke="var(--cobalt)" stroke-width="2"/>
+        <text x="334" y="46" font-weight="600" font-size="16">Cargar el sistema</text><text x="334" y="68" fill="var(--mute)" font-size="13">dónde se atasca</text>
+        <rect x="10" y="248" width="190" height="62" rx="12" fill="var(--card)" stroke="var(--cobalt)" stroke-width="2"/>
+        <text x="24" y="274" font-weight="600" font-size="16">Preguntarle</text><text x="24" y="296" fill="var(--mute)" font-size="13">respuestas exactas, sin IA</text>
+        <rect x="320" y="248" width="190" height="62" rx="12" fill="var(--card)" stroke="var(--acc)" stroke-width="2.5"/>
+        <text x="334" y="274" font-weight="600" font-size="16">Revisar un cambio</text><text x="334" y="296" fill="var(--mute)" font-size="13">aprobar lo que hizo la IA</text>
+      </g>
+    </svg>
+    <ol>
+      <li><b>La base es el mapa</b> (propuesta 1). Manejas la pantalla y ves viajar los mensajes, con los datos guardados debajo. Desde el mapa también se diseña: dibujas una conexión y ves cómo cambian las firmas.</li>
+      <li><b>Al tocar un dato</b>, el mapa pasa a la lente de la propuesta 2: su vida, sus copias y quién lo ha visto.</li>
+      <li><b>Un deslizador de carga</b> convierte el mapa en la ciudad de la propuesta 3. Las mismas piezas, ahora con colas y cuellos de botella.</li>
+      <li><b>Un cuadro de preguntas</b> y el modo conversación (propuesta 4) explican lo que se ve y marcan los caminos que faltan por probar.</li>
+      <li><b>Cuando la IA cambia algo</b>, todo se ve en modo antes y después (propuesta 5), y el piloto aprueba, pide cambios o rechaza.</li>
+    </ol>
+  </div>
+</section>
+
+<section class="wrap" aria-labelledby="p-h">
+  <h2 id="p-h">Las cinco maquetas</h2>
+  <p class="lead">Todas comparten la tienda Folio y tienen tres niveles de detalle. Las probé en el navegador y no dan errores.</p>
+  <div class="cards">
+    <article class="card"><h3><span>1</span>Mapa por capas</h3>
+      <p>Pantalla, servidor, caché, cola, base de datos y servicios de fuera en columnas. Cada mensaje viaja por su flecha con el dato que lleva.</p>
+      <p><b>Lo más fuerte:</b> los datos guardados se ven cambiar en el momento exacto, y dibujar una conexión te dice qué permiso nuevo necesita.</p>
+      <p class="flojo">Flojo: con cientos de piezas el dibujo fijo no escala; hará falta agrupar y hacer zoom.</p>
+      <a class="go" href="https://claude.ai/artifact/5xVhNDtNbf9Edtb7MXhrVt">Abrir la propuesta 1</a></article>
+    <article class="card"><h3><span>2</span>Biografía de un dato</h3>
+      <p>Eliges un dato, como el pedido o la tarjeta, y lo sigues por una línea de metro. En cada estación cambia de forma: formulario, JSON, fila, PDF.</p>
+      <p><b>Lo más fuerte:</b> las copias con su tiempo de vida, y la privacidad como color: si alguien ve la tarjeta sin permiso, se pone rojo.</p>
+      <p class="flojo">Flojo: la línea es recta y no refleja ramas; en móvil se desplaza de lado.</p>
+      <a class="go" href="https://claude.ai/artifact/7zSwPNEJTDjZF9rpehYU2S">Abrir la propuesta 2</a></article>
+    <article class="card"><h3><span>3</span>Ciudad bajo carga</h3>
+      <p>El sistema como un lugar: recepción, oficinas, almacén, una cinta de encargos y un río con puente hasta las empresas de fuera.</p>
+      <p><b>Lo más fuerte:</b> el cuello de botella explicado en una frase con cifras, y los "qué pasa si" (se cae el puente, se apaga Redis) que enseñan patrones sin código.</p>
+      <p class="flojo">Flojo: la simulación es aproximada y necesita capacidades medidas de verdad.</p>
+      <a class="go" href="https://claude.ai/artifact/TncpdmKbUxGE2R4YSsx917">Abrir la propuesta 3</a></article>
+    <article class="card"><h3><span>4</span>Conversación entre piezas</h3>
+      <p>Cada pieza habla en primera persona. En los cruces eliges "¿y si…?" y la conversación sigue por esa rama.</p>
+      <p><b>Lo más fuerte:</b> preguntas exactas al sistema con la prueba marcada, y un contador de caminos probados que cualquiera entiende.</p>
+      <p class="flojo">Flojo: las frases están escritas a mano; generarlas desde trazas reales es el problema difícil.</p>
+      <a class="go" href="https://claude.ai/artifact/2BZqe9nYebb4BhGis3mzq3">Abrir la propuesta 4</a></article>
+    <article class="card"><h3><span>5</span>Revisar un cambio de la IA</h3>
+      <p>La IA propone puntos de fidelidad con aviso por SMS. Lo revisas por comportamiento: piezas y flechas nuevas, poderes, datos que salen, promesas.</p>
+      <p><b>Lo más fuerte:</b> el radio de daño antes y después, y la misma compra en dos columnas, donde aparece el fallo que un diff de texto esconde.</p>
+      <p class="flojo">Flojo: todo está escrito a mano; falta calcularlo comparando dos modelos reales.</p>
+      <a class="go" href="https://claude.ai/artifact/YRxs7H5AkVknJ9WnyYCuVV">Abrir la propuesta 5</a></article>
+  </div>
+</section>
+
+<section class="wrap" aria-labelledby="i-h">
+  <h2 id="i-h">Las ideas más potentes, por orden</h2>
+  <p class="lead">Las cinco primeras son las que más diferencian esta interfaz de un diagrama de arquitectura normal.</p>
+  <ol class="ideas">
+    <li class="top"><b>Radio de daño</b><small>propuesta 5</small><span>Eliges una pieza, imaginas que falla o la atacan, y se ilumina lo que podría estropear. Con llaves en Pacto, ese radio es exacto.</span></li>
+    <li class="top"><b>Revisar comportamiento, no texto</b><small>propuesta 5</small><span>Antes y después del mapa, de los poderes, de los datos y de un recorrido concreto. Es la pantalla del piloto humano.</span></li>
+    <li class="top"><b>Copias de cada dato y quién lo vio</b><small>propuesta 2</small><span>Privacidad y retención visibles. Encaja con la constelación de AliadaOS y con agentes que manejan tus datos.</span></li>
+    <li class="top"><b>Preguntas exactas con prueba</b><small>propuesta 4</small><span>"¿Quién puede tocar la base de datos?" se responde desde el modelo y marca dónde ocurre. Sin IA, sin alucinaciones.</span></li>
+    <li class="top"><b>Diseñar en el dibujo</b><small>propuesta 1</small><span>Dibujas una conexión y se traduce en un cambio de firma y de llave. La IA escribe el cómo.</span></li>
+    <li><b>Datos vivos debajo del mapa</b><small>propuesta 1</small><span>Caché, base, cola y ficheros cambian justo cuando llega el mensaje.</span></li>
+    <li><b>Cuello de botella en una frase</b><small>propuesta 3</small><span>"Llegan 424 por segundo y la caja atiende 263": sin gráficas que interpretar.</span></li>
+    <li><b>Caminos probados y por probar</b><small>propuesta 4</small><span>La cobertura de pruebas convertida en algo que se toca.</span></li>
+    <li><b>Qué pasa si…</b><small>propuestas 3 y 4</small><span>Cortes y fallos que se prueban con un botón y enseñan reintentos, fusibles y colas.</span></li>
+    <li><b>Tres niveles en todo</b><small>todas</small><span>La misma vista sirve a quien no programa y a quien quiere ver el SQL.</span></li>
+  </ol>
+</section>
+
+<section class="wrap" aria-labelledby="m-h">
+  <h2 id="m-h">Por qué sirve para cualquier lenguaje</h2>
+  <p class="lead">Las cinco vistas leen lo mismo: un modelo del sistema. La interfaz no necesita el código, solo este modelo.</p>
+  <div class="modelo">
+    <div><b>Piezas</b><p>Pantallas, servicios, cachés, colas, bases, servicios externos, con su tipo.</p></div>
+    <div><b>Conexiones</b><p>Quién puede hablar con quién y con qué efecto: leer, escribir, enviar a la red.</p></div>
+    <div><b>Datos</b><p>Qué forma tienen, dónde se copian y cuánto viven.</p></div>
+    <div><b>Promesas</b><p>Contratos: lo que el sistema garantiza y si está comprobado.</p></div>
+    <div><b>Trazas</b><p>Ejecuciones reales o simuladas: qué mensaje fue de dónde a dónde.</p></div>
+  </div>
+  <div class="two" style="margin-top:22px">
+    <div><h3>Con Pacto, exacto</h3><ul><li>Los efectos y las llaves están en las firmas: las conexiones no se adivinan.</li><li>El prototipo ya saca parte del modelo: funciones, llamadas, llaves y contratos.</li><li>El radio de daño y "quién puede tocar qué" son seguros, no estimados.</li></ul></div>
+    <div><h3>Con otros lenguajes, aproximado</h3><ul><li>Las conexiones salen de analizar el código y de observar la ejecución (trazas tipo OpenTelemetry).</li><li>Lo que no se ejecutó o no se declaró puede faltar.</li><li>Aun así, las vistas funcionan: es una puerta de entrada que lleva a Pacto.</li></ul></div>
+  </div>
+</section>
+
+<section class="wrap" aria-labelledby="r-h">
+  <h2 id="r-h">Lo difícil de verdad</h2>
+  <div class="two">
+    <ul>
+      <li><b>Escalar el dibujo.</b> Un sistema real tiene cientos de piezas. Hace falta agrupar por capas y abrir grupos al hacer zoom.</li>
+      <li><b>Frases llanas desde trazas.</b> La conversación y el nivel simple necesitan texto humano generado de forma fiable.</li>
+    </ul>
+    <ul>
+      <li><b>Datos de carga reales.</b> La ciudad necesita capacidades medidas o declaradas por pieza.</li>
+      <li><b>Diseñar, no solo ver.</b> Convertir un cambio en el dibujo en un encargo preciso para la IA, y comprobar después que lo cumplió.</li>
+    </ul>
+  </div>
+</section>
+
+<section class="wrap" aria-labelledby="s-h">
+  <h2 id="s-h">Siguientes pasos que propongo</h2>
+  <ol class="steps">
+    <li><div><b>Escribir el formato del modelo del sistema.</b><p>Un JSON con piezas, conexiones, datos, promesas y trazas. Es el contrato entre lenguajes e interfaz.</p></div></li>
+    <li><div><b>Juntar las cinco en una sola maqueta</b><p>sobre ese formato: el mapa como base y las cuatro lentes encima.</p></div></li>
+    <li><div><b>Conectarla al prototipo de Pacto</b><p>para que los programas de ejemplo salgan en el mapa con sus llaves reales, no inventadas.</p></div></li>
+  </ol>
+</section>
+</main>
+<footer class="wrap">Maquetas hechas para decidir la dirección de Pacto y AliadaOS. Nada aquí es un sistema real.</footer>
+</body>
+</html>

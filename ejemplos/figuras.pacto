@@ -1,0 +1,35 @@
+module ejemplos.figuras
+
+enum Shape {
+    Circle(radius: U32),
+    Rect(width: U32, height: U32),
+    Square(side: U32),
+}
+
+/// Área aproximada, con pi ≈ 314 / 100.
+fn area(s: ref Shape) -> U64 {
+    match s {
+        Shape.Circle(r) => r * r * 314 / 100,
+        Shape.Rect(w, h) => w * h,
+        Shape.Square(l) => l * l,
+    }
+}
+
+/// Descripción de la figura en palabras.
+fn describe(s: ref Shape) -> Text {
+    match s {
+        Shape.Circle(r) => "círculo de radio " + r.to_text(),
+        Shape.Rect(w, h) => "rectángulo de " + w.to_text() + " x " + h.to_text(),
+        Shape.Square(l) => "cuadrado de lado " + l.to_text(),
+    }
+}
+
+fn main(out: Key[Console]) effects { console.print } {
+    let shapes = [Shape.Circle(10), Shape.Rect(3, 4), Shape.Square(5)];
+    let mut total: U64 = 0;
+    for s in shapes {
+        out.print(describe(ref s) + ": " + area(ref s).to_text());
+        total += area(ref s);
+    }
+    out.print("Área total: " + total.to_text());
+}

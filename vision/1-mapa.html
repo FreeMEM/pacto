@@ -1,0 +1,756 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Vista de sistema Pacto</title>
+<meta name="claude:search" content="Maqueta interactiva de una vista de sistema para el lenguaje Pacto y el sistema operativo AliadaOS. Manejas una pantalla de ejemplo y ves cómo viajan los datos entre interfaz, servidor, caché, colas, base de datos, ficheros, núcleo y servicios externos, en niveles simple, medio y avanzado. Se pueden dibujar conexiones nuevas y ver cómo cambian las firmas. Parecido a un diagrama de arquitectura animado o a un trazador de peticiones.">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Space+Grotesk:wght@500;600;700&family=Inter:wght@400;500;600&family=JetBrains+Mono:wght@400;500&display=swap">
+<style>
+:root{color-scheme:light dark;--bg:light-dark(#ffffff,#0a0d18);--ink:light-dark(#0b0d12,#e8ebf5);--mute:light-dark(#4f5668,#9aa3ba);--zone:light-dark(#eef2ff,#121a30);--line:light-dark(#cfd6ea,#2a3452);--wire:light-dark(#b4bdd8,#3a4566);--card:light-dark(#ffffff,#10162a);--cobalt:light-dark(#1240e0,#5b82ff);
+--pet:light-dark(#1240e0,#6d8fff);--res:light-dark(#0a7f86,#3fd0d8);--dat:light-dark(#7a2dbd,#c79bff);--evt:light-dark(#d9480f,#ff8a4c);--ext:light-dark(#c2187a,#ff6fb5);--sen:light-dark(#a87b00,#f5c84b);--bad:light-dark(#c4122f,#ff5d73);--ok:light-dark(#0f7a43,#4fd18b)}
+:root[data-theme=light]{color-scheme:light}:root[data-theme=dark]{color-scheme:dark}
+*{box-sizing:border-box;min-width:0}
+html,body{margin:0}
+body{background:var(--bg);color:var(--ink);font:16px/1.55 Inter,system-ui,sans-serif;overflow-x:clip}
+h1,h2,h3{font-family:"Space Grotesk",Inter,sans-serif;font-weight:600;line-height:1.1;margin:0}
+code,pre{font-family:"JetBrains Mono",ui-monospace,monospace}
+pre,.scroll{overflow-x:auto}
+button,select{font:inherit;font-size:15px;min-height:44px;border-radius:8px;border:1px solid var(--line);background:var(--card);color:var(--ink);padding:0 14px;cursor:pointer}
+button:disabled{opacity:.45;cursor:default}
+button:focus-visible,select:focus-visible,[tabindex]:focus-visible{outline:3px solid var(--evt);outline-offset:2px}
+.wrap{max-width:1440px;margin:0 auto;padding:0 max(16px,2vw)}
+.sr{position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0 0 0 0)}
+@media (prefers-reduced-motion:reduce){*{transition:none!important;animation:none!important}}
+
+header{background:#1240e0;color:#fff}
+header .wrap{display:flex;flex-wrap:wrap;gap:6px 24px;align-items:baseline;padding-block:16px}
+header h1{font-size:clamp(26px,3.4vw,38px)}
+header p{margin:0;font-size:16px;opacity:.92;flex:1 1 380px}
+header small{display:block;font-size:13px;opacity:.8}
+
+.tools{background:var(--zone);border-bottom:1px solid var(--line)}
+.tools .wrap{display:flex;flex-wrap:wrap;gap:10px 18px;align-items:center;padding-block:10px}
+.seg{display:flex;border:1px solid var(--line);border-radius:10px;overflow:hidden;background:var(--card)}
+.seg button{border:0;border-radius:0;min-width:84px}
+.seg button+button{border-left:1px solid var(--line)}
+.seg button[aria-pressed=true]{background:var(--cobalt);color:#fff;font-weight:600}
+.tools .lbl{font-size:13px;color:var(--mute);margin-right:-8px}
+.tools .hint{font-size:14px;color:var(--mute);flex:1 1 220px}
+#b-con[aria-pressed=true]{background:var(--evt);border-color:var(--evt);color:#fff;font-weight:600}
+
+.work{display:grid;grid-template-columns:300px minmax(0,1fr);gap:18px;padding-block:16px}
+@media(max-width:1100px){.work{grid-template-columns:minmax(0,1fr)}}
+.side h2,.panel h2{font-size:20px;margin-bottom:10px}
+.stage{background:var(--zone);border-radius:14px;padding:10px 10px 12px}
+.mapwrap{width:100%}
+#map{display:block;width:100%;min-width:900px;font-family:Inter,sans-serif}
+#map .node{cursor:pointer}
+#map .node:focus-visible rect.box{stroke:var(--evt);stroke-width:3}
+.datos{display:flex;flex-wrap:wrap;gap:8px;margin-top:10px}
+.datos button{min-height:44px;display:flex;flex-direction:column;align-items:flex-start;justify-content:center;padding:4px 12px;line-height:1.2;text-align:left}
+.datos b{font-size:13px;font-weight:500;color:var(--mute)}
+.datos span{font:600 15px "JetBrains Mono",monospace}
+.datos .chg{border-color:var(--evt);box-shadow:0 0 0 2px var(--evt) inset}
+
+/* pantalla de ejemplo */
+.app{border:1px solid var(--line);border-radius:14px;overflow:hidden;background:var(--card);box-shadow:0 10px 30px -18px rgba(10,20,60,.45)}
+.app .bar{display:flex;justify-content:space-between;align-items:center;padding:10px 14px;background:#1b1f2a;color:#fff;font:600 15px "Space Grotesk",sans-serif}
+.app .bar i{font:400 13px Inter,sans-serif;font-style:normal;opacity:.75}
+.app .in{padding:14px;display:grid;gap:12px}
+.prod{display:grid;grid-template-columns:76px minmax(0,1fr);gap:12px;align-items:center}
+.prod b{display:block;font-size:16px;line-height:1.25}
+.prod span{color:var(--mute);font-size:15px}
+.qty{display:flex;align-items:center;gap:10px}
+.qty output{font:600 18px "JetBrains Mono",monospace;min-width:2ch;text-align:center}
+.qty button{width:44px;padding:0;font-size:20px}
+.buy{background:#1b1f2a;color:#fff;border-color:#1b1f2a;font-weight:600;width:100%}
+.msg{margin:0;padding:10px 12px;border-radius:8px;font-size:15px;background:var(--zone)}
+.msg.ok{background:color-mix(in srgb,var(--ok) 14%,var(--card));color:var(--ink);border-left:4px solid var(--ok)}
+.msg.bad{background:color-mix(in srgb,var(--bad) 12%,var(--card));border-left:4px solid var(--bad)}
+.msg.wait{border-left:4px solid var(--pet)}
+.test{margin-top:14px;padding:12px;border:1px dashed var(--line);border-radius:12px;display:grid;gap:8px;font-size:15px}
+.test b{font-size:14px;color:var(--mute);font-weight:600}
+.test label{display:flex;gap:10px;align-items:center;justify-content:space-between}
+.ask{border:2px solid var(--sen);border-radius:10px;padding:12px;background:color-mix(in srgb,var(--sen) 10%,var(--card))}
+.ask b{display:block;margin-bottom:4px}
+.ask p{margin:0 0 10px;font-size:15px;color:var(--mute)}
+.ask .row{display:flex;gap:8px;flex-wrap:wrap}
+.ask .yes{background:var(--cobalt);color:#fff;border-color:var(--cobalt);font-weight:600}
+.lienzo{border:1px solid var(--line);border-radius:10px;padding:12px;min-height:96px;background:var(--zone)}
+.lienzo small{display:block;color:var(--mute);font-size:13px;margin-bottom:4px}
+.intent{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:8px}
+.intent select{width:100%}
+
+.below{display:grid;grid-template-columns:minmax(0,1.15fr) minmax(0,1fr);gap:18px;padding-bottom:28px}
+@media(max-width:900px){.below{grid-template-columns:minmax(0,1fr)}}
+.panel{border:1px solid var(--line);border-radius:14px;padding:16px;background:var(--card)}
+.ctl{display:flex;flex-wrap:wrap;gap:8px;margin-bottom:12px;align-items:center}
+.ctl .go{background:var(--cobalt);border-color:var(--cobalt);color:#fff;font-weight:600;min-width:120px}
+.now{border-left:5px solid var(--pet);background:var(--zone);border-radius:8px;padding:12px 14px;min-height:110px}
+.now .k{font-size:13px;color:var(--mute)}
+.now .t{font:600 19px/1.3 "Space Grotesk",sans-serif;margin:2px 0 6px}
+.now dl{margin:0;display:grid;grid-template-columns:auto minmax(0,1fr);gap:2px 12px;font-size:15px}
+.now dt{color:var(--mute)}.now dd{margin:0}
+.now pre{margin:8px 0 0;font-size:13px;background:var(--card);border-radius:6px;padding:8px 10px;white-space:pre-wrap;overflow-wrap:anywhere}
+.tl{list-style:none;margin:12px 0 0;padding:0;max-height:360px;overflow-y:auto;border-top:1px solid var(--line)}
+.tl li{border-bottom:1px solid var(--line)}
+.tl button{all:unset;box-sizing:border-box;display:flex;gap:10px;width:100%;padding:8px 6px;font-size:15px;cursor:pointer;align-items:baseline}
+.tl button:focus-visible{outline:3px solid var(--evt)}
+.tl li.fut button{opacity:.45}
+.tl li.cur button{background:var(--zone);font-weight:600}
+.tl .ms{margin-left:auto;font:13px "JetBrains Mono",monospace;color:var(--mute);flex:none}
+.tag{flex:none;font-size:13px;font-weight:600;padding:0 8px;border-radius:99px;color:#fff;min-width:78px;text-align:center}
+.insp p{margin:0 0 10px}
+.insp h3{font-size:22px;display:flex;gap:10px;align-items:center}
+.insp h3 small{font:500 14px Inter,sans-serif;color:var(--mute)}
+.insp h4{font:600 15px "Space Grotesk",sans-serif;margin:14px 0 6px}
+.insp ul{margin:0;padding-left:18px}
+.insp li{margin:2px 0}
+.insp details{margin-top:14px;border:1px solid var(--line);border-radius:10px;padding:8px 12px}
+.insp summary{cursor:pointer;font-weight:600;min-height:32px;display:flex;align-items:center}
+.insp pre{font-size:13px;line-height:1.5;margin:8px 0 2px;white-space:pre-wrap}
+.prop{border:1px solid var(--evt);border-radius:10px;padding:10px 12px;margin-top:10px}
+.prop p{margin:0 0 8px;font-size:15px}
+.prop code{background:var(--zone);padding:1px 5px;border-radius:4px;font-size:14px}
+.note{font-size:13px;color:var(--mute)}
+.kw{color:var(--cobalt);font-weight:600}.cm{color:var(--mute);font-style:italic}.st{color:var(--evt)}
+</style>
+</head>
+<body>
+<header><div class="wrap">
+  <h1>Vista de sistema</h1>
+  <p>Manejas la pantalla y ves por detrás cómo viajan los datos entre las piezas. Diseñas y revisas el qué en el dibujo; la IA escribe el cómo.<small>Maqueta: los dos sistemas son inventados y la ejecución está simulada. Pacto 0.1 aún no tiene red, bases de datos ni colas.</small></p>
+</div></header>
+
+<nav class="tools" aria-label="Opciones de la vista"><div class="wrap">
+  <span class="lbl">Sistema</span>
+  <div class="seg" id="seg-sys"><button data-v="tienda" aria-pressed="true">Tienda web</button><button data-v="aliadaos" aria-pressed="false">AliadaOS</button></div>
+  <span class="lbl">Nivel</span>
+  <div class="seg" id="seg-niv"><button data-v="s" aria-pressed="false">Simple</button><button data-v="m" aria-pressed="true">Medio</button><button data-v="a" aria-pressed="false">Avanzado</button></div>
+  <button id="b-con" aria-pressed="false">Dibujar conexión</button>
+  <span class="hint" id="hint"></span>
+</div></nav>
+
+<main class="wrap">
+  <div class="work">
+    <aside class="side" aria-labelledby="ui-h">
+      <h2 id="ui-h">Tu pantalla</h2>
+      <div id="ui"></div>
+    </aside>
+    <section class="stage" aria-label="Mapa del sistema">
+      <div class="mapwrap scroll" id="mapwrap"><svg id="map" role="img" aria-label="Piezas del sistema y mensajes entre ellas"></svg></div>
+      <div class="datos" id="datos" aria-label="Datos guardados ahora"></div>
+    </section>
+  </div>
+  <div class="below">
+    <section class="panel" aria-labelledby="tl-h">
+      <h2 id="tl-h">Lo que pasa</h2>
+      <div class="ctl">
+        <button id="b-ini" aria-label="Al principio">⏮</button>
+        <button id="b-ant" aria-label="Paso atrás">◀</button>
+        <button id="b-play" class="go">▶ Seguir</button>
+        <button id="b-sig" aria-label="Paso adelante">▶|</button>
+        <label class="sr" for="vel">Velocidad</label>
+        <select id="vel"><option value="1">Lento</option><option value="2" selected>Normal</option><option value="3">Rápido</option></select>
+      </div>
+      <div class="now" id="now" aria-live="polite"></div>
+      <ol class="tl" id="tl"></ol>
+    </section>
+    <section class="panel insp" id="insp" aria-live="polite"></section>
+  </div>
+</main>
+
+<script>
+{
+const $ = id => document.getElementById(id);
+const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+const NS = 'http://www.w3.org/2000/svg';
+const reduce = matchMedia('(prefers-reduced-motion: reduce)').matches;
+
+const ICON = {
+  pantalla:'<rect x="3" y="4" width="18" height="12" rx="2"/><path d="M8 20h8M12 16v4"/>',
+  memoria:'<rect x="2" y="7" width="20" height="10" rx="2"/><path d="M6 7v10M10 7v10M14 7v10M18 7v10"/>',
+  red:'<path d="M3 12h15M13 6l6 6-6 6"/>',
+  reparto:'<path d="M4 12h6M10 12l8-6M10 12l8 6M10 12h9"/>',
+  puerta:'<path d="M12 3l8 3v6c0 5-3.5 8-8 9-4.5-1-8-4-8-9V6z"/>',
+  servicio:'<rect x="3" y="4" width="18" height="7" rx="1.5"/><rect x="3" y="13" width="18" height="7" rx="1.5"/><path d="M7 7.5h2M7 16.5h2"/>',
+  trabajador:'<circle cx="12" cy="12" r="3.5"/><path d="M12 2v3M12 19v3M2 12h3M19 12h3M5 5l2 2M17 17l2 2M5 19l2-2M17 7l2-2"/>',
+  cache:'<path d="M13 2L4 14h7l-1 8 9-12h-7z"/>',
+  db:'<ellipse cx="12" cy="5" rx="8" ry="3"/><path d="M4 5v14c0 1.7 3.6 3 8 3s8-1.3 8-3V5M4 12c0 1.7 3.6 3 8 3s8-1.3 8-3"/>',
+  cola:'<rect x="3" y="4" width="18" height="4" rx="1"/><rect x="3" y="10" width="18" height="4" rx="1"/><rect x="3" y="16" width="18" height="4" rx="1"/>',
+  ficheros:'<path d="M6 2h8l4 4v16H6z"/><path d="M14 2v4h4M9 13h6M9 17h6"/>',
+  externo:'<path d="M7 18a5 5 0 0 1-.6-10A6 6 0 0 1 18 9a4.5 4.5 0 0 1-.5 9z"/>',
+  nucleo:'<rect x="6" y="6" width="12" height="12" rx="2"/><rect x="9.5" y="9.5" width="5" height="5"/><path d="M9 2v4M15 2v4M9 18v4M15 18v4M2 9h4M2 15h4M18 9h4M18 15h4"/>',
+  llaves:'<circle cx="8" cy="12" r="4"/><path d="M12 12h10M18 12v4M21 12v3"/>',
+  registro:'<path d="M5 3h14v18H5z"/><path d="M9 8h6M9 12h6M9 16h4"/>',
+  disco:'<rect x="3" y="6" width="18" height="12" rx="2"/><circle cx="16" cy="12" r="2"/><path d="M6 12h5"/>',
+  agente:'<rect x="5" y="7" width="14" height="11" rx="3"/><path d="M12 3v4M9 15h6"/><circle cx="9.5" cy="11.5" r="1"/><circle cx="14.5" cy="11.5" r="1"/>',
+  lienzo:'<rect x="3" y="3" width="18" height="18" rx="2"/><path d="M3 9h18M9 21V9"/>',
+  intencion:'<circle cx="11" cy="11" r="7"/><path d="M20 20l-4-4"/>'
+};
+const TIPO = {peticion:['petición','var(--pet)'], respuesta:['respuesta','var(--res)'], datos:['datos','var(--dat)'], memoria:['memoria','var(--dat)'], evento:['encargo','var(--evt)'], externo:['fuera','var(--ext)'], senal:['señal','var(--sen)']};
+const EF = {db:['db.write','Key[Db]'], cache:['cache.write','Key[Cache]'], cola:['queue.push','Key[Queue]'], ficheros:['fs.write','Key[FsWrite]'], externo:['net.send','Key[Net]'], disco:['disk.write','Key[Disk]'], llaves:['keys.ask','Canal[Llaves]'], registro:['log.append','Key[Log]'], pantalla:['ui.show','Canal[Pantalla]'], lienzo:['canvas.show','Canal[Lienzo]'], memoria:['state.write','Canal[Estado]'], intencion:['pilot.ask','Canal[Piloto]']};
+
+// ---------- utilidades de trazas ----------
+function traza(){ const steps = []; const p = (de, a, tipo, o) => steps.push({de, a, tipo, en: 'sma', ...o}); return {p, steps}; }
+const eur = c => (c / 100).toFixed(2).replace('.', ',') + ' €';
+
+// ---------- sistema 1: tienda web ----------
+const tienda = {
+  nombre: 'Tienda web',
+  cols: ['Navegador', 'Entrada', 'Lógica del servidor', 'Memoria y datos', 'Servicios de fuera'],
+  grupos: [
+    {n: 'Tu pantalla', d: 'Lo que ves y tocas', cols: [0]},
+    {n: 'Servidor', d: 'Recibe, decide y coordina', cols: [1, 2]},
+    {n: 'Datos', d: 'Lo que se guarda y lo pendiente', cols: [3]},
+    {n: 'Fuera', d: 'Servicios de otras empresas', cols: [4]}
+  ],
+  nodos: {
+    ui:{n:'Pantalla', sub:'botón y formulario', k:'pantalla', c:0, r:0.5, que:'Lo que ves en el navegador. Recoge tus clics y enseña los resultados.',
+      firma:'/// Pinta la tienda y recoge el clic en Comprar.\nfn pantalla(estado: ref Estado, pedir: Canal[Estado]) effects { ui.show }'},
+    cliente:{n:'Cliente de red', sub:'fetch y WebSocket', k:'red', c:0, r:1.5, que:'La parte del navegador que habla con el servidor por internet.',
+      firma:'fn enviar(p: ref Peticion, red: Key[Net: tienda.example]) -> Result[Respuesta, ErrorRed]\n    effects { net.send }'},
+    estado:{n:'Memoria local', sub:'carrito y respuestas', k:'memoria', c:0, r:2.5, que:'Datos que la página guarda mientras está abierta: el carrito y la última respuesta.',
+      firma:'type Estado { carrito: List[Linea], aviso: Option[Text] }'},
+    lb:{n:'Balanceador', sub:'reparte peticiones', k:'reparto', c:1, r:0.5, solo:'a', que:'Reparte las peticiones entre varias copias de la API para que ninguna se sature.',
+      firma:'// Pieza de red: se configura, no se programa en Pacto.'},
+    api:{n:'API', sub:'puerta de entrada', k:'puerta', c:1, r:1.5, que:'La puerta del servidor. Comprueba quién eres y pasa cada petición al servicio que toca.',
+      firma:'/// Recibe POST /pedidos y lo pasa a pedidos.crear.\npub fn post_pedidos(req: Peticion, pedidos: ref Canal[Pedidos]) -> Respuesta\n    effects { channel.call }\n    requires req.sesion.valida() "solo usuarios con sesión"'},
+    pagos:{n:'Pagos', sub:'servicio', k:'servicio', c:2, r:0.5, que:'Cobra los pedidos. Es la única pieza que puede hablar con la pasarela de pago.',
+      firma:'/// Cobra un importe con la pasarela.\npub fn cobrar(usuario: UserId, importe: Cents, red: Key[Net: pasarela.example]) -> Result[Cobro, Rechazo]\n    effects { net.send }\n    requires importe > 0 "no se cobra cero"'},
+    pedidos:{n:'Pedidos', sub:'servicio', k:'servicio', c:2, r:1.5, que:'Crea los pedidos: mira el stock, pide el cobro, guarda el pedido y deja el encargo de la factura.',
+      firma:'/// Crea un pedido si hay stock y el cobro pasa.\npub fn crear(p: Pedido, db: Key[Db: pedidos, productos], cache: Key[Cache: stock],\n             cola: Key[Queue: trabajos], pagos: ref Canal[Pagos]) -> Result[PedidoId, ErrorPedido]\n    effects { db.read, db.write, cache.read, cache.write, queue.push, channel.call }\n    requires p.cantidad > 0 "hay que comprar al menos uno"\n    ensures result.is_ok() implies stock_baja(p) "si hay pedido, el stock baja"'},
+    worker:{n:'Trabajador', sub:'proceso aparte', k:'trabajador', c:2, r:2.5, que:'Hace los encargos lentos sin que tengas que esperar: crear la factura y mandarla por correo.',
+      firma:'/// Saca encargos de la cola y los hace.\npub fn trabajar(cola: Key[Queue: trabajos], disco: Key[FsWrite: facturas], red: Key[Net: correo.example])\n    effects { queue.pop, fs.write, net.send }'},
+    redis:{n:'Redis', sub:'caché en memoria', k:'cache', c:3, r:0, que:'Memoria rápida para no preguntar siempre a la base de datos. Lo que guarda caduca.'},
+    db:{n:'Base de datos', sub:'PostgreSQL', k:'db', c:3, r:1, que:'Donde se guardan los pedidos y el stock de verdad. Lo que está aquí no se pierde.'},
+    cola:{n:'Cola de trabajos', sub:'encargos pendientes', k:'cola', c:3, r:2, que:'Una lista de encargos. Una pieza los deja, otra los recoge cuando puede.'},
+    ficheros:{n:'Ficheros', sub:'facturas en PDF', k:'ficheros', c:3, r:3, que:'Carpeta donde quedan las facturas.'},
+    pasarela:{n:'Pasarela de pago', sub:'servicio externo', k:'externo', c:4, r:0.5, que:'Empresa de fuera que cobra las tarjetas. Solo Pagos tiene llave para hablarle.'},
+    correo:{n:'Correo', sub:'servicio externo', k:'externo', c:4, r:2.5, que:'Empresa de fuera que entrega los correos.'}
+  },
+  aristas: [
+    ['ui','estado','state.write','memoria'], ['estado','cliente','channel.send','memoria'], ['cliente','api','net.send','HTTPS'],
+    ['cliente','lb','net.send','HTTPS'], ['lb','api','tcp','HTTP'], ['api','pedidos','channel.call','RPC'],
+    ['pedidos','redis','cache.read, cache.write','RESP'], ['pedidos','db','db.read, db.write','SQL'], ['pedidos','cola','queue.push','XADD'],
+    ['pedidos','pagos','channel.call','RPC'], ['pagos','pasarela','net.send','HTTPS'], ['cola','worker','queue.pop','XREAD'],
+    ['worker','ficheros','fs.write','disco'], ['worker','correo','net.send','HTTPS']
+  ],
+  inicial: () => ({carrito: 0, stock: 3, cache: null, pedidos: [], cola: [], facturas: [], correos: 0, msg: null}),
+  datos: s => [
+    ['Carrito', s.carrito ? s.carrito + ' cuadernos' : 'vacío', 'estado'],
+    ['Caché de stock', s.cache === null ? 'vacía' : String(s.cache), 'redis'],
+    ['Stock en la base', String(s.stock), 'db'],
+    ['Pedidos guardados', String(s.pedidos.length), 'db'],
+    ['Cola', s.cola.length ? s.cola.length + ' pendiente' : 'vacía', 'cola'],
+    ['Facturas', String(s.facturas.length), 'ficheros'],
+    ['Correos enviados', String(s.correos), 'correo']
+  ],
+  comprar(st, q, tarjeta){
+    const {p, steps} = traza(), id = 1041 + st.pedidos.length, total = q * 1200;
+    const resp = (code, txt, msg) => {
+      p('api','cliente','respuesta',{en:'sm', s:'El servidor responde: ' + txt, m:'Respuesta: ' + txt, d:txt});
+      p('api','lb','respuesta',{en:'a', av:`HTTP ${code} · ${txt}`, d:String(code), ms:1});
+      p('lb','cliente','respuesta',{en:'a', av:`HTTP ${code} vuelve al navegador`, proto:'HTTPS', ms:35, d:String(code), pay: msg.k === 'ok' ? {pedido:id, estado:'pagado'} : {error:txt}});
+      p('cliente','estado','memoria',{en:'ma', m:'Guarda la respuesta en la memoria de la página', av:'estado.aviso = respuesta', d:txt});
+      p('estado','ui','memoria',{s:'La pantalla te lo enseña', m:'La pantalla se vuelve a pintar con el resultado', av:'pantalla(ref estado) · 1 cambio', d:txt, mut: s => { s.msg = msg; if (msg.k === 'ok') s.carrito = 0; }});
+    };
+    p('ui','estado','memoria',{s:`Pulsas Comprar: ${q} cuadernos`, m:`La pantalla apunta el carrito en su memoria: ${q} cuadernos`, av:`clic → estado.carrito = [Linea{producto: 42, cantidad: ${q}}]`, d:`carrito: ${q}`, mut: s => { s.carrito = q; s.msg = {t:'Enviando el pedido…', k:'wait'}; }});
+    p('estado','cliente','peticion',{en:'ma', m:'Prepara la petición con el carrito', av:'enviar(ref Peticion{POST /api/pedidos})', d:`${q} × cuaderno`, pay:{producto:42, cantidad:q}});
+    p('cliente','api','peticion',{en:'sm', s:'La petición viaja por internet hasta el servidor', m:`Petición: comprar ${q} cuadernos`, d:`comprar ${q}`});
+    p('cliente','lb','peticion',{en:'a', av:'HTTPS POST /api/pedidos · TLS 1.3 · 412 B', proto:'HTTPS', ms:38, d:'POST /api/pedidos', pay:{producto:42, cantidad:q}});
+    p('lb','api','peticion',{en:'a', av:'El balanceador elige la copia api-2, la menos cargada', ms:1, d:'→ api-2'});
+    p('api','pedidos','peticion',{m:'La API comprueba quién eres y pasa el pedido', av:`sesión válida (usuario 77) · pedidos.crear(Pedido{producto: 42, cantidad: ${q}})`, ms:2, d:'pedido del usuario 77'});
+    if (st.cache === null){
+      p('pedidos','redis','datos',{s:'El servidor mira cuántos cuadernos quedan', m:'Busca el stock en la caché', av:'GET stock:42', ms:1, d:'¿stock?'});
+      p('redis','pedidos','respuesta',{en:'ma', m:'No está en la caché', av:'(nil) · fallo de caché', ms:1, d:'vacío'});
+      p('pedidos','db','datos',{en:'ma', m:'Lo lee de la base de datos', av:'SELECT stock FROM productos WHERE id = 42', ms:4, d:'¿stock?'});
+      p('db','pedidos','respuesta',{en:'ma', m:`Quedan ${st.stock}`, av:`1 fila · stock = ${st.stock}`, ms:1, d:`stock ${st.stock}`});
+      p('pedidos','redis','datos',{en:'ma', m:'Lo guarda en la caché para la próxima vez, 60 segundos', av:`SET stock:42 ${st.stock} EX 60`, ms:1, d:`stock ${st.stock}`, mut: s => { s.cache = s.stock; }});
+    } else {
+      p('pedidos','redis','datos',{s:'El servidor mira cuántos cuadernos quedan', m:'Busca el stock en la caché', av:'GET stock:42', ms:1, d:'¿stock?'});
+      p('redis','pedidos','respuesta',{en:'ma', m:`Quedan ${st.cache}: estaba en la caché`, av:`"${st.cache}" · acierto de caché, sin tocar la base`, ms:1, d:`stock ${st.cache}`});
+    }
+    if (st.stock < q){
+      p('pedidos','api','respuesta',{en:'ma', m:`No hay bastantes: quedan ${st.stock}. No se cobra nada`, av:`Err(ErrorPedido.SinStock{quedan: ${st.stock}})`, d:'sin stock'});
+      resp(409, 'no hay bastantes', {t:`Solo quedan ${st.stock}. No se te ha cobrado nada.`, k:'bad'});
+      return steps;
+    }
+    p('pedidos','pagos','peticion',{m:`Pide cobrar ${eur(total)}`, av:`pagos.cobrar(usuario 77, ${total} céntimos)`, ms:1, d:eur(total)});
+    p('pagos','pasarela','externo',{s:'Se cobra con una pasarela de pago, que es de otra empresa', m:'Envía el cobro a la pasarela', av:`POST https://pasarela.example/v1/cobros · Idempotency-Key: ped-${id}`, proto:'HTTPS', ms:180, d:eur(total), pay:{importe:total, moneda:'EUR', tarjeta:'•••• 4242'}});
+    if (tarjeta === 'no'){
+      p('pasarela','pagos','respuesta',{m:'Rechazada: la tarjeta no tiene fondos', av:'402 · card_declined', ms:0, d:'rechazada'});
+      p('pagos','pedidos','respuesta',{en:'ma', m:'El cobro no pasó', av:'Err(Rechazo.SinFondos)', d:'rechazada'});
+      p('pedidos','api','respuesta',{en:'ma', m:'No se crea el pedido y no se guarda nada', av:'Err(ErrorPedido.CobroRechazado)', d:'sin pedido'});
+      resp(402, 'tarjeta rechazada', {t:'La tarjeta no pasó. No se ha guardado ningún pedido.', k:'bad'});
+      return steps;
+    }
+    p('pasarela','pagos','respuesta',{en:'ma', m:'Cobro aceptado', av:'200 · ch_8Fq2 · capturado', d:'aceptado'});
+    p('pagos','pedidos','respuesta',{en:'ma', m:'Cobro hecho', av:'Ok(Cobro{id: "ch_8Fq2"})', d:'cobrado'});
+    p('pedidos','db','datos',{s:'Se guarda el pedido y se resta el stock', m:'Guarda el pedido y resta el stock: todo o nada', av:`BEGIN; INSERT INTO pedidos VALUES (${id}, 77, ${total}); UPDATE productos SET stock = stock - ${q} WHERE id = 42; COMMIT`, ms:6, d:`pedido ${id}`, mut: s => { s.stock -= q; s.pedidos.push(id); }});
+    p('pedidos','redis','datos',{en:'ma', m:'Borra el stock de la caché, porque ya no vale', av:'DEL stock:42', ms:1, d:'borrar stock', mut: s => { s.cache = null; }});
+    p('pedidos','cola','evento',{s:'Deja un encargo: enviar la factura', m:'Deja en la cola el encargo "enviar factura"', av:`XADD trabajos * tipo factura pedido ${id}`, ms:1, d:`factura ${id}`, mut: s => { s.cola.push(id); }});
+    p('pedidos','api','respuesta',{en:'ma', m:`Pedido ${id} creado`, av:`Ok(PedidoId(${id}))`, d:`pedido ${id}`});
+    resp(201, 'pedido hecho', {t:`Pedido ${id} confirmado. Te llegará la factura por correo.`, k:'ok'});
+    p('cola','worker','evento',{s:'Mientras, un trabajador aparte recoge el encargo', m:'El trabajador saca el encargo de la cola', av:`XREADGROUP · encargo factura ${id}`, ms:3, d:`factura ${id}`, mut: s => { s.cola.shift(); }});
+    p('worker','ficheros','datos',{en:'ma', m:'Crea la factura en PDF', av:`write facturas/2026/F-${id}.pdf · 38 KB`, ms:40, d:`F-${id}.pdf`, mut: s => { s.facturas.push(`F-${id}.pdf`); }});
+    p('worker','correo','externo',{s:'y la manda por correo con un servicio de fuera', m:'Envía el correo con la factura', av:`POST https://correo.example/v3/mail · adjunto F-${id}.pdf`, ms:220, d:'correo + PDF'});
+    p('correo','worker','respuesta',{en:'ma', m:'Correo aceptado para entregar', av:'202 · msg_51c', d:'aceptado', mut: s => { s.correos++; }});
+    return steps;
+  },
+  ui(s){
+    const f = S.form, q = f.qty, busy = S.playing;
+    const libro = '<svg viewBox="0 0 76 76" width="76" height="76" aria-hidden="true"><rect x="0" y="0" width="76" height="76" rx="10" fill="var(--zone)"/><rect x="20" y="12" width="38" height="52" rx="3" fill="#1240e0"/><rect x="20" y="12" width="7" height="52" fill="#0b2a99"/><rect x="33" y="22" width="18" height="5" rx="1" fill="#fff" opacity=".85"/><path d="M58 15v46" stroke="#fff" stroke-width="2" opacity=".35"/></svg>';
+    return `<div class="app"><div class="bar">Folio<i>papelería</i></div><div class="in">
+      <div class="prod">${libro}<div><b>Cuaderno de tapas duras</b><span>12,00 € la unidad</span></div></div>
+      <div class="qty"><button data-act="menos" aria-label="Uno menos"${q <= 1 || busy ? ' disabled' : ''}>−</button><output aria-label="Cantidad">${q}</output><button data-act="mas" aria-label="Uno más"${q >= 5 || busy ? ' disabled' : ''}>+</button></div>
+      <button class="buy" data-act="comprar"${busy ? ' disabled' : ''}>Comprar · ${eur(q * 1200)}</button>
+      ${s.msg ? `<p class="msg ${s.msg.k}">${esc(s.msg.t)}</p>` : '<p class="msg">Elige cuántos y pulsa Comprar.</p>'}
+    </div></div>
+    <div class="test"><b>Para probar, fuera de la tienda</b>
+      <label for="tarjeta">Tarjeta <select id="tarjeta"><option value="ok"${f.tarjeta === 'ok' ? ' selected' : ''}>con fondos</option><option value="no"${f.tarjeta === 'no' ? ' selected' : ''}>sin fondos</option></select></label>
+      <button data-act="reponer"${busy ? ' disabled' : ''}>Reponer 5 en el almacén</button>
+    </div>`;
+  },
+  accion(act){
+    const f = S.form;
+    if (act === 'menos') f.qty = Math.max(1, f.qty - 1);
+    if (act === 'mas') f.qty = Math.min(5, f.qty + 1);
+    if (act === 'comprar') return nuevaEjecucion(st => tienda.comprar(st, f.qty, f.tarjeta));
+    if (act === 'reponer'){ const st = estadoFinal(); st.stock += 5; st.cache = null; st.msg = null; reiniciar(st); return; }
+    pintarUI();
+  },
+  arranque(){ S.form = {qty: 2, tarjeta: 'ok'}; const st = tienda.inicial(); reiniciar(st); S.steps = tienda.comprar(structuredClone(st), 2, 'ok'); calcular(); saltar(S.steps.findIndex(x => x.de === 'pagos' && x.a === 'pasarela')); }
+};
+
+// ---------- sistema 2: AliadaOS ----------
+const INTENCIONES = {
+  gastos: {t:'Resume mis gastos de diciembre', llave:'FsRead', carpeta:'Documentos/gastos', verbo:'leer'},
+  facturas: {t:'Ordena mis facturas por año', llave:'FsWrite', carpeta:'Documentos/facturas', verbo:'cambiar'}
+};
+const aliadaos = {
+  nombre: 'AliadaOS',
+  cols: ['Tu pantalla', 'Agente', 'Núcleo', 'Servicios del sistema', 'Hardware y fuera'],
+  grupos: [
+    {n: 'Tu pantalla', d: 'Lo que pides y lo que ves', cols: [0]},
+    {n: 'Agente', d: 'Trabaja para ti con llaves prestadas', cols: [1]},
+    {n: 'Sistema', d: 'Decide quién puede hacer qué', cols: [2, 3]},
+    {n: 'Fuera', d: 'Disco y servicios de internet', cols: [4]}
+  ],
+  nodos: {
+    intencion:{n:'Barra de intención', sub:'lo que pides', k:'intencion', c:0, r:0.5, que:'Donde dices qué quieres. Aquí también te pregunta el sistema cuando hace falta tu permiso: el piloto eres tú.',
+      firma:'fn pedir(texto: Text, agente: ref Canal[Agente]) effects { channel.send }'},
+    lienzo:{n:'Lienzo de tarea', sub:'resultados y acciones', k:'lienzo', c:0, r:2.5, que:'Donde aparecen los resultados como objetos con acciones. Desde aquí puedes deshacer lo que hizo un agente.',
+      firma:'fn mostrar(o: Objeto, acciones: List[Accion]) effects { canvas.show }'},
+    agente:{n:'Agente de cuentas', sub:'WASM · de terceros', k:'agente', c:1, r:1.5, que:'Un programa de otra empresa que hace tareas por ti. No tiene ninguna llave hasta que tú se la das, y tiene un presupuesto.',
+      firma:'/// Resume gastos. Lee solo con la llave que le presten.\npub fn resumir(gastos: Key[FsRead], modelo: Key[Net: api.modelo.example]) -> Result[Resumen, Error]\n    effects { fs.read, net.send }\n    requires presupuesto() >= 0.01 "sin presupuesto no consulta el modelo"'},
+    kernel:{n:'Núcleo', sub:'canales y llaves', k:'nucleo', c:2, r:1.5, que:'El centro del sistema. Lleva los mensajes entre piezas por canales y comprueba cada llave. Es pequeño a propósito.',
+      firma:'// Micronúcleo: canales, memoria y tabla de llaves de cada proceso.'},
+    llaves:{n:'Servicio de llaves', sub:'concede y retira', k:'llaves', c:3, r:0.5, que:'Crea, recorta y retira llaves. Nunca concede una sin preguntarte si no estaba ya permitida.',
+      firma:'pub fn conceder(pide: Peticion, piloto: ref Canal[Piloto]) -> Result[Llave, Negada]\n    effects { pilot.ask, log.append }\n    ensures result.is_ok() implies piloto_dijo_si() "ninguna llave sin el piloto"'},
+    fs:{n:'Ficheros', sub:'servicio nativo', k:'ficheros', c:3, r:1.5, que:'Lee y escribe archivos. Antes de cambiar algo guarda cómo estaba, para poder deshacer.',
+      firma:'pub fn mover(de: Ruta, a: Ruta, llave: Key[FsWrite], registro: Key[Log]) -> Result[(), IoError]\n    effects { disk.write, log.append }'},
+    registro:{n:'Registro', sub:'auditable y deshacer', k:'registro', c:3, r:2.5, que:'Apunta todo lo que hace cada agente y guarda puntos para deshacer.',
+      firma:'pub fn deshacer(agente: AgentId, desde: Hora, fs: ref Canal[Ficheros]) -> Result[Int, Error]\n    effects { channel.call }'},
+    modelo:{n:'Modelo de IA', sub:'API externa', k:'externo', c:4, r:0.5, que:'Un servicio de internet que el agente usa para entender textos. Cada consulta cuesta dinero del presupuesto.'},
+    disco:{n:'Disco', sub:'NVMe', k:'disco', c:4, r:2.5, que:'El hardware donde están tus archivos.'}
+  },
+  aristas: [
+    ['intencion','agente','channel.send','canal'], ['agente','lienzo','canvas.show','canal'], ['agente','kernel','channel.call','canal'],
+    ['kernel','llaves','channel.call','canal'], ['kernel','fs','channel.call','canal'], ['kernel','registro','log.append','canal'],
+    ['llaves','intencion','pilot.ask','señal'], ['llaves','registro','log.append','canal'], ['fs','registro','log.append','canal'],
+    ['fs','disco','disk.read, disk.write','NVMe'], ['kernel','modelo','net.send','TLS'], ['lienzo','registro','undo','canal']
+  ],
+  inicial: () => ({llaves: [], registro: 0, facturas: '14 sueltas', gasto: 0, pregunta: null, resultado: null, deshacible: false}),
+  datos: s => [
+    ['Llaves del agente', s.llaves.length ? s.llaves.join(', ') : 'ninguna', 'llaves'],
+    ['Pregunta al piloto', s.pregunta ? 'esperando' : 'ninguna', 'intencion'],
+    ['Registro', s.registro + ' entradas', 'registro'],
+    ['Facturas', s.facturas, 'fs'],
+    ['Presupuesto del agente', eur(50 - s.gasto * 100), 'agente']
+  ],
+  pedir(st, it){
+    const {p, steps} = traza(), I = INTENCIONES[it];
+    p('intencion','agente','peticion',{s:`Pides: "${I.t}"`, m:'Tu petición llega al agente por un canal', av:`canal 4 → agente-cuentas · Intencion{texto: "${I.t}"} · 96 B`, d:'tu petición', mut: s => { s.resultado = null; s.deshacible = false; }});
+    p('agente','kernel','peticion',{s:'El agente pide permiso: necesita una llave', m:`El agente pide la llave ${I.llave} para ${I.carpeta}`, av:`pedir_llave(Key[${I.llave}], "/${I.carpeta}") · canal 12`, d:`¿Key[${I.llave}]?`});
+    p('kernel','llaves','peticion',{en:'ma', m:'El núcleo pasa la petición al servicio de llaves', av:'64 B · remitente comprobado: agente-cuentas, proceso 31', d:`¿Key[${I.llave}]?`});
+    p('llaves','registro','datos',{en:'ma', m:'Apunta la petición en el registro', av:`append {quien: agente-cuentas, pide: Key[${I.llave}] /${I.carpeta}, hora: 10:42:07}`, d:'apuntado', mut: s => { s.registro++; }});
+    p('llaves','intencion','senal',{s:'El sistema te pregunta a ti', m:`Te pregunta si dejas al agente ${I.verbo} ${I.carpeta}`, av:'señal al piloto · el agente espera, sin plazo', d:'¿concedes?', mut: s => { s.pregunta = {it, ...I}; }});
+    return steps;
+  },
+  responder(st, si){
+    const {p, steps} = traza(), I = st.pregunta, w = I.llave === 'FsWrite';
+    if (!si){
+      p('intencion','llaves','senal',{s:'Dices que no', m:'Respuesta del piloto: no', av:'firma del piloto · negado', d:'no', mut: s => { s.pregunta = null; }});
+      p('llaves','registro','datos',{en:'ma', m:'Apunta: negado por el piloto', d:'apuntado', mut: s => { s.registro++; }});
+      p('llaves','kernel','respuesta',{en:'ma', m:'No crea ninguna llave', av:'Err(Negada)', d:'negado'});
+      p('kernel','agente','respuesta',{s:'El agente no recibe la llave', m:'El agente recibe un no', av:'Err(LlaveNegada) en el canal 12', d:'negado'});
+      p('agente','lienzo','respuesta',{s:'El agente te explica que sin permiso no puede', m:'El agente lo cuenta en el lienzo', av:'Objeto Aviso{texto}', d:'aviso', mut: s => { s.resultado = {t:`No puedo hacerlo sin ${I.verbo} ${I.carpeta}. No he tocado nada.`, k:'bad'}; }});
+      return steps;
+    }
+    p('intencion','llaves','senal',{s:'Concedes: solo esa carpeta y durante una hora', m:'Respuesta del piloto: sí, solo esa carpeta, una hora', av:`firma del piloto · Key[${I.llave}] limitada a /${I.carpeta} · caduca a las 11:42`, d:'sí, 1 hora', mut: s => { s.pregunta = null; }});
+    p('llaves','registro','datos',{en:'ma', m:'Apunta: llave concedida por el piloto', d:'apuntado', mut: s => { s.registro++; }});
+    p('llaves','kernel','respuesta',{en:'ma', m:'Crea la llave y se la pasa al núcleo', av:`capacidad #a3f · derechos: ${I.verbo} · ámbito: /${I.carpeta}`, d:`Key[${I.llave}]`});
+    p('kernel','agente','respuesta',{s:'El agente recibe la llave', m:'El núcleo entrega la llave al agente', av:'#a3f entra en la tabla del proceso 31', d:`Key[${I.llave}]`, mut: s => { s.llaves.push(`${I.llave} ${I.carpeta}`); }});
+    if (!w){
+      p('agente','kernel','peticion',{s:'El agente lee tus gastos', m:'Pide leer la carpeta y enseña la llave', av:'fs.leer_carpeta("/Documentos/gastos") con #a3f', d:'leer carpeta'});
+      p('kernel','fs','peticion',{en:'ma', m:'El núcleo comprueba la llave y pasa la petición', av:'#a3f válida · la ruta está dentro de su ámbito', d:'leer carpeta'});
+      p('fs','disco','datos',{en:'ma', m:'Lee los archivos del disco', av:'NVMe cola 1 · 24 bloques de 4 KB', ms:0.3, d:'3 archivos'});
+      p('disco','fs','respuesta',{en:'ma', m:'Llegan 96 KB', d:'96 KB'});
+      p('fs','kernel','respuesta',{en:'ma', m:'Devuelve los 3 archivos', av:'memoria compartida · 96 KB · sin copiar', d:'3 CSV'});
+      p('kernel','agente','respuesta',{en:'ma', m:'Los datos llegan al agente', d:'3 CSV'});
+      p('agente','kernel','externo',{s:'El agente consulta un modelo de IA de internet', m:'Manda los importes, sin nombres, al modelo de IA', av:'net.send con Key[Net: api.modelo.example], concedida al instalar · presupuesto 0,50 €', d:'importes sin nombres'});
+      p('kernel','modelo','externo',{en:'ma', m:'El mensaje sale a internet', av:'TLS 1.3 · 2,1 KB → api.modelo.example', ms:640, d:'2,1 KB'});
+      p('modelo','kernel','respuesta',{en:'ma', m:'Contesta el modelo', av:'200 · 312 tokens · coste 0,02 €', d:'resumen'});
+      p('kernel','registro','datos',{en:'ma', m:'Apunta la salida a internet y lo que costó', av:'append {salida: api.modelo.example, 2,1 KB, 0,02 €}', d:'apuntado', mut: s => { s.registro++; s.gasto += 0.02; }});
+      p('kernel','agente','respuesta',{en:'ma', m:'La respuesta llega al agente', d:'resumen'});
+      p('agente','lienzo','respuesta',{s:'Ves el resumen en el lienzo', m:'Pone el resumen en el lienzo, como un objeto con acciones', av:'Objeto Resumen{total: 412 €, comida: 38 %} · acciones: abrir, exportar', d:'resumen', mut: s => { s.resultado = {t:'Diciembre: 412 € en total. Casa 41 %, comida 38 %, transporte 21 %.', k:'ok'}; }});
+    } else {
+      p('agente','kernel','peticion',{s:'El agente ordena tus facturas', m:'Pide mover 14 archivos a carpetas por año', av:'fs.mover × 14 con #a3f', d:'mover 14'});
+      p('kernel','fs','peticion',{en:'ma', m:'El núcleo comprueba la llave y pasa la petición', av:'#a3f válida para escribir en /Documentos/facturas', d:'mover 14'});
+      p('fs','registro','datos',{s:'Antes de tocar nada, el sistema guarda cómo estaba', m:'Guarda un punto para deshacer', av:'punto de deshacer #77 · 14 rutas originales', d:'punto #77', mut: s => { s.registro++; }});
+      p('fs','disco','datos',{en:'ma', m:'Mueve los archivos en el disco', av:'14 renombrados · carpetas 2024, 2025 y 2026', ms:0.8, d:'14 archivos'});
+      p('disco','fs','respuesta',{en:'ma', m:'Hecho', d:'ok', mut: s => { s.facturas = 'en 3 carpetas por año'; }});
+      p('fs','kernel','respuesta',{en:'ma', m:'Avisa de que terminó', d:'ok'});
+      p('kernel','agente','respuesta',{en:'ma', m:'El agente recibe la confirmación', d:'ok'});
+      p('agente','lienzo','respuesta',{s:'Ves el resultado, con un botón para deshacer', m:'Pone el resultado en el lienzo, con la acción deshacer', av:'Objeto Cambios{14 movidos} · acciones: ver, deshacer', d:'resultado', mut: s => { s.resultado = {t:'Hecho: 14 facturas en 3 carpetas por año.', k:'ok'}; s.deshacible = true; }});
+    }
+    p('llaves','kernel','senal',{s:'Al terminar, la llave se retira sola', m:'Tarea acabada: el servicio de llaves retira la llave', av:'revocar #a3f', d:'retirar'});
+    p('kernel','agente','senal',{en:'ma', m:'El agente se queda sin llave', av:'#a3f sale de la tabla del proceso 31', d:'sin llave', mut: s => { s.llaves = []; }});
+    return steps;
+  },
+  deshacer(){
+    const {p, steps} = traza();
+    p('lienzo','registro','peticion',{s:'Pides deshacer lo que hizo el agente', m:'El lienzo pide al registro deshacer, sin pasar por el agente', av:'registro.deshacer(agente-cuentas, desde 10:42) · punto #77', d:'deshacer'});
+    p('registro','fs','peticion',{en:'ma', m:'El registro manda volver al punto guardado', d:'punto #77'});
+    p('fs','disco','datos',{en:'ma', m:'Devuelve los 14 archivos a su sitio', av:'14 renombrados inversos', ms:0.8, d:'14 archivos'});
+    p('disco','fs','respuesta',{en:'ma', m:'Hecho', d:'ok', mut: s => { s.facturas = '14 sueltas'; }});
+    p('fs','registro','datos',{en:'ma', m:'Apunta: deshecho', d:'apuntado', mut: s => { s.registro++; }});
+    p('registro','lienzo','respuesta',{s:'Todo vuelve a estar como antes', m:'El lienzo confirma que todo está como antes', d:'como antes', mut: s => { s.deshacible = false; s.resultado = {t:'Deshecho: las 14 facturas están como antes.', k:'ok'}; }});
+    return steps;
+  },
+  ui(s){
+    const busy = S.playing, alFinal = S.cur >= S.steps.length - 1, I = s.pregunta;
+    const opts = Object.entries(INTENCIONES).map(([k, v]) => `<option value="${k}"${S.form.it === k ? ' selected' : ''}>${esc(v.t)}</option>`).join('');
+    return `<div class="app"><div class="bar">AliadaOS<i>10:42</i></div><div class="in">
+      <label class="sr" for="intencion">Qué quieres pedir</label>
+      <div class="intent"><select id="intencion">${opts}</select><button data-act="pedir"${busy || I ? ' disabled' : ''}>Pedir</button></div>
+      ${I && alFinal && !busy ? `<div class="ask" role="alertdialog" aria-label="Permiso"><b>El agente de cuentas quiere ${esc(I.verbo)} ${esc(I.carpeta)}</b><p>Solo esa carpeta, durante una hora. Quedará apuntado en el registro.</p><div class="row"><button class="yes" data-act="si">Conceder</button><button data-act="no">Negar</button></div></div>` : ''}
+      <div class="lienzo"><small>Lienzo de tarea</small>${s.resultado ? `<p class="msg ${s.resultado.k}">${esc(s.resultado.t)}</p>` : I ? 'Esperando tu respuesta.' : 'Vacío. Pide algo arriba.'}
+      ${s.deshacible && !busy ? '<div style="margin-top:8px"><button data-act="deshacer">Deshacer lo del agente</button></div>' : ''}</div>
+    </div></div>
+    <p class="note" style="margin-top:12px">El agente empieza sin llaves. Tú decides cada permiso, y todo queda en el registro.</p>`;
+  },
+  accion(act){
+    if (act === 'pedir') return nuevaEjecucion(st => aliadaos.pedir(st, S.form.it));
+    if (act === 'si' || act === 'no') return continuar(st => aliadaos.responder(st, act === 'si'));
+    if (act === 'deshacer') return nuevaEjecucion(() => aliadaos.deshacer());
+  },
+  arranque(){ S.form = {it: 'gastos'}; const st = aliadaos.inicial(); reiniciar(st); S.steps = aliadaos.pedir(structuredClone(st), 'gastos'); calcular(); saltar(S.steps.length - 1); }
+};
+
+const SIS = {tienda, aliadaos};
+
+// ---------- estado de la vista ----------
+const S = {id: 'tienda', sys: tienda, nivel: 'm', steps: [], snaps: [], base: null, cur: -1, playing: false, timer: 0, anim: 0, sel: null, con: null, props: {tienda: [], aliadaos: []}, form: {}};
+const estadoEn = i => i < 0 ? S.base : S.snaps[i];
+const estadoFinal = () => structuredClone(estadoEn(S.steps.length - 1));
+function calcular(){
+  S.snaps = [];
+  let st = S.base;
+  for (const x of S.steps){ st = structuredClone(st); if (x.mut) x.mut(st); S.snaps.push(st); }
+}
+function reiniciar(st){ parar(); S.base = st; S.steps = []; S.snaps = []; S.cur = -1; pintarTodo(); }
+function nuevaEjecucion(fn){ const st = estadoFinal(); parar(); S.base = st; S.steps = fn(structuredClone(st)); calcular(); S.cur = -1; pintarTodo(); jugar(); }
+function continuar(fn){ const st = estadoFinal(); parar(); S.steps = S.steps.concat(fn(structuredClone(st))); calcular(); pintarTodo(); jugar(); }
+
+const grupoDe = id => S.sys.grupos.findIndex(g => g.cols.includes(S.sys.nodos[id].c));
+const nodoVisible = id => !(S.sys.nodos[id].solo === 'a' && S.nivel !== 'a');
+function visible(i){
+  const x = S.steps[i]; if (!x || !x.en.includes(S.nivel)) return false;
+  if (S.nivel === 's') return !!x.s || grupoDe(x.de) !== grupoDe(x.a);
+  return true;
+}
+const siguiente = i => { for (let j = i + 1; j < S.steps.length; j++) if (visible(j)) return j; return -1; };
+const anterior = i => { for (let j = i - 1; j >= 0; j--) if (visible(j)) return j; return -1; };
+const texto = x => S.nivel === 's' ? (x.s || x.m) : S.nivel === 'a' ? (x.av || x.m) : (x.m || x.s);
+
+// ---------- geometría ----------
+let G = null;
+function geometria(){
+  const W = Math.max(900, $('mapwrap').clientWidth), pad = 14, gap = Math.max(30, W * 0.035);
+  const cw = (W - pad * 2 - gap * 4) / 5, top = 46, rh = 108, nh = 62;
+  const rects = {};
+  for (const [id, n] of Object.entries(S.sys.nodos)) rects[id] = {x: pad + n.c * (cw + gap), y: top + n.r * rh, w: cw, h: nh, col: n.c, row: n.r};
+  const H = top + 3 * rh + nh + 16;
+  const grupos = S.sys.grupos.map(g => { const a = g.cols[0], b = g.cols[g.cols.length - 1]; return {x: pad + a * (cw + gap) - 6, y: top - 4, w: (b - a + 1) * cw + (b - a) * gap + 12, h: 3 * rh + nh + 8, col: a, row: 1.5}; });
+  return {W, H, pad, gap, cw, top, rects, grupos};
+}
+const rectDe = id => S.nivel === 's' ? G.grupos[grupoDe(id)] : G.rects[id];
+function ruta(A, B){
+  if (A === B) return null;
+  if (A.col === B.col){
+    const down = B.y > A.y;
+    if (Math.abs(A.row - B.row) <= 1.01){ const x = A.x + A.w / 2; return `M${x} ${down ? A.y + A.h : A.y}L${x} ${down ? B.y : B.y + B.h}`; }
+    const x1 = A.x + A.w, y1 = A.y + A.h / 2, x2 = B.x + B.w, y2 = B.y + B.h / 2, bx = x1 + G.gap * 0.8;
+    return `M${x1} ${y1}C${bx} ${y1} ${bx} ${y2} ${x2} ${y2}`;
+  }
+  const r = B.x > A.x, x1 = r ? A.x + A.w : A.x, y1 = A.y + A.h / 2, x2 = r ? B.x : B.x + B.w, y2 = B.y + B.h / 2, mx = (x1 + x2) / 2;
+  return `M${x1} ${y1}C${mx} ${y1} ${mx} ${y2} ${x2} ${y2}`;
+}
+
+// ---------- mapa ----------
+const el = (t, at, p) => { const e = document.createElementNS(NS, t); for (const k in at) e.setAttribute(k, at[k]); if (p) p.appendChild(e); return e; };
+function dibujar(){
+  cancelAnimationFrame(S.anim);
+  G = geometria();
+  const svg = $('map'), sys = S.sys;
+  svg.innerHTML = '';
+  svg.setAttribute('viewBox', `0 0 ${G.W} ${G.H}`);
+  svg.style.height = G.H + 'px'; svg.style.minWidth = G.W + 'px';
+  // columnas
+  sys.cols.forEach((c, i) => {
+    const x = G.pad + i * (G.cw + G.gap);
+    el('text', {x: x + 2, y: 24, 'font-size': 13, fill: 'var(--mute)', 'font-weight': 500}, svg).textContent = c;
+  });
+  const wires = el('g', {id: 'wires'}, svg), hot = el('g', {id: 'hot'}, svg), nodes = el('g', {}, svg);
+  el('g', {id: 'fx'}, svg);
+  if (S.nivel === 's'){
+    const pares = new Set();
+    for (const [a, b] of sys.aristas){ const ga = grupoDe(a), gb = grupoDe(b); if (ga !== gb) pares.add(Math.min(ga, gb) + '-' + Math.max(ga, gb)); }
+    for (const k of pares){ const [a, b] = k.split('-').map(Number); el('path', {d: ruta(G.grupos[a], G.grupos[b]), fill: 'none', stroke: 'var(--wire)', 'stroke-width': 3}, wires); }
+    sys.grupos.forEach((g, i) => {
+      const R = G.grupos[i], gg = el('g', {class: 'node', tabindex: 0, 'data-g': i, role: 'button', 'aria-label': g.n}, nodes);
+      el('rect', {class: 'box', x: R.x, y: R.y, width: R.w, height: R.h, rx: 16, fill: 'var(--card)', stroke: 'var(--line)', 'stroke-width': 1.5}, gg);
+      const cx = R.x + R.w / 2;
+      el('text', {x: cx, y: R.y + R.h / 2 - 22, 'text-anchor': 'middle', 'font-size': 22, 'font-weight': 600, fill: 'var(--ink)', 'font-family': 'Space Grotesk, Inter, sans-serif'}, gg).textContent = g.n;
+      el('text', {x: cx, y: R.y + R.h / 2 + 4, 'text-anchor': 'middle', 'font-size': 14, fill: 'var(--mute)'}, gg).textContent = g.d;
+      const miembros = Object.entries(sys.nodos).filter(([id, n]) => g.cols.includes(n.c) && nodoVisible(id)).map(([, n]) => n.n);
+      el('text', {x: cx, y: R.y + R.h / 2 + 30, 'text-anchor': 'middle', 'font-size': 13, fill: 'var(--mute)'}, gg).textContent = miembros.length + ' piezas dentro';
+    });
+  } else {
+    for (const [a, b, , proto] of sys.aristas){
+      if (!nodoVisible(a) || !nodoVisible(b)) continue;
+      if (S.nivel === 'm' && ((a === 'cliente' && b === 'lb') || (a === 'lb'))) continue;
+      if (S.nivel === 'a' && a === 'cliente' && b === 'api') continue;
+      const path = el('path', {d: ruta(G.rects[a], G.rects[b]), fill: 'none', stroke: 'var(--wire)', 'stroke-width': 2}, wires);
+      if (S.nivel === 'a'){
+        const L = path.getTotalLength(), pt = path.getPointAtLength(L / 2);
+        const w = proto.length * 7.2 + 12;
+        el('rect', {x: pt.x - w / 2, y: pt.y - 10, width: w, height: 20, rx: 10, fill: 'var(--zone)', stroke: 'var(--wire)'}, wires);
+        el('text', {x: pt.x, y: pt.y + 4.5, 'text-anchor': 'middle', 'font-size': 13, fill: 'var(--mute)', 'font-family': 'JetBrains Mono, monospace'}, wires).textContent = proto;
+      }
+    }
+    for (const pr of S.props[S.id]) el('path', {d: ruta(G.rects[pr.de], G.rects[pr.a]), fill: 'none', stroke: 'var(--evt)', 'stroke-width': 2.5, 'stroke-dasharray': '7 6'}, wires);
+    for (const [id, n] of Object.entries(sys.nodos)){
+      if (!nodoVisible(id)) continue;
+      const R = G.rects[id], g = el('g', {class: 'node', tabindex: 0, 'data-id': id, role: 'button', 'aria-label': n.n + ', ' + n.sub}, nodes);
+      el('rect', {class: 'box', x: R.x, y: R.y, width: R.w, height: R.h, rx: 12, fill: 'var(--card)', stroke: 'var(--line)', 'stroke-width': 1.5}, g);
+      const ic = el('svg', {x: R.x + 10, y: R.y + 11, width: 20, height: 20, viewBox: '0 0 24 24', fill: 'none', stroke: 'var(--cobalt)', 'stroke-width': 1.9, 'stroke-linecap': 'round', 'stroke-linejoin': 'round'}, g);
+      ic.innerHTML = ICON[n.k] || '';
+      el('text', {x: R.x + 36, y: R.y + 26, 'font-size': 15, 'font-weight': 600, fill: 'var(--ink)'}, g).textContent = n.n;
+      el('text', {x: R.x + 12, y: R.y + 49, 'font-size': 13, fill: 'var(--mute)'}, g).textContent = n.sub;
+    }
+  }
+  marcar();
+}
+function marcar(){
+  const svg = $('map'), x = S.steps[S.cur], vis = x && visible(S.cur);
+  for (const r of svg.querySelectorAll('.node rect.box')){ r.setAttribute('stroke', 'var(--line)'); r.setAttribute('stroke-width', 1.5); }
+  const pinta = (sel, col, w) => { const r = svg.querySelector(sel + ' rect.box'); if (r){ r.setAttribute('stroke', col); r.setAttribute('stroke-width', w); } };
+  if (S.sel && S.nivel !== 's') pinta(`[data-id="${S.sel}"]`, 'var(--cobalt)', 3);
+  if (S.con && S.con.de) pinta(`[data-id="${S.con.de}"]`, 'var(--evt)', 3.5);
+  const hot = $('hot'); if (!hot) return; hot.innerHTML = '';
+  if (!vis) return;
+  const col = TIPO[x.tipo][1];
+  const sel = id => S.nivel === 's' ? `[data-g="${grupoDe(id)}"]` : `[data-id="${id}"]`;
+  pinta(sel(x.de), col, 3); pinta(sel(x.a), col, 3.5);
+  const d = ruta(rectDe(x.de), rectDe(x.a));
+  if (d) el('path', {d, fill: 'none', stroke: col, 'stroke-width': 4.5, 'stroke-linecap': 'round'}, hot);
+}
+function volar(i, dur, fin){
+  const x = S.steps[i], fx = $('fx'), d = ruta(rectDe(x.de), rectDe(x.a));
+  if (reduce || !fx){ fin(); return; }
+  fx.innerHTML = '';
+  const col = TIPO[x.tipo][1];
+  if (!d){
+    const R = rectDe(x.a), ring = el('rect', {x: R.x, y: R.y, width: R.w, height: R.h, rx: 16, fill: 'none', stroke: col, 'stroke-width': 4}, fx);
+    const t0 = performance.now();
+    const paso = t => { const k = Math.min(1, (t - t0) / dur); ring.setAttribute('opacity', String(1 - k)); if (k < 1) S.anim = requestAnimationFrame(paso); else { fx.innerHTML = ''; fin(); } };
+    S.anim = requestAnimationFrame(paso); return;
+  }
+  const path = el('path', {d, fill: 'none', stroke: 'none'}, fx), L = path.getTotalLength();
+  const etiqueta = S.nivel === 's' ? '' : (x.d || '');
+  const chip = el('g', {}, fx), w = etiqueta.length * 7.6 + 18;
+  if (etiqueta){ el('rect', {x: -w / 2, y: -32, width: w, height: 22, rx: 11, fill: col}, chip); el('text', {x: 0, y: -16.5, 'text-anchor': 'middle', 'font-size': 13, 'font-weight': 600, fill: '#fff'}, chip).textContent = etiqueta; }
+  el('circle', {r: 8, fill: col, stroke: 'var(--card)', 'stroke-width': 3}, chip);
+  const t0 = performance.now();
+  const paso = t => {
+    const k = Math.min(1, (t - t0) / dur), e = k < .5 ? 2 * k * k : 1 - ((-2 * k + 2) ** 2) / 2, pt = path.getPointAtLength(L * e);
+    chip.setAttribute('transform', `translate(${pt.x} ${pt.y})`);
+    if (k < 1) S.anim = requestAnimationFrame(paso); else { fx.innerHTML = ''; fin(); }
+  };
+  S.anim = requestAnimationFrame(paso);
+}
+
+// ---------- reproducción ----------
+const VEL = {1: 1500, 2: 850, 3: 400};
+function jugar(){
+  if (S.playing) return;
+  if (siguiente(S.cur) < 0) return;
+  S.playing = true; pintarControles(); pintarUI(); tic();
+}
+function tic(){
+  const n = siguiente(S.cur);
+  if (n < 0 || !S.playing){ parar(); return; }
+  const dur = VEL[$('vel').value];
+  const previo = S.cur;
+  S.cur = n; S.prev = previo; pintarAhora(); pintarLista();
+  volar(n, dur, () => { marcar(); pintarDatos(previo); pintarUI(); pintarInspector(); S.timer = setTimeout(tic, dur * 0.35); });
+}
+function parar(){ S.playing = false; clearTimeout(S.timer); cancelAnimationFrame(S.anim); const fx = $('fx'); if (fx) fx.innerHTML = ''; pintarControles(); pintarUI(); }
+function saltar(i){ parar(); const previo = S.cur; S.cur = Math.max(-1, Math.min(i, S.steps.length - 1)); marcar(); pintarAhora(); pintarLista(); pintarDatos(previo); pintarUI(); pintarInspector(); }
+$('b-ini').onclick = () => saltar(-1);
+$('b-ant').onclick = () => saltar(anterior(S.cur));
+$('b-sig').onclick = () => { const n = siguiente(S.cur); if (n >= 0) saltar(n); };
+$('b-play').onclick = () => S.playing ? parar() : jugar();
+function pintarControles(){
+  $('b-play').textContent = S.playing ? '⏸ Pausa' : '▶ Seguir';
+  $('b-play').disabled = !S.playing && siguiente(S.cur) < 0;
+  $('b-sig').disabled = siguiente(S.cur) < 0; $('b-ant').disabled = S.cur < 0;
+}
+
+// ---------- paneles ----------
+const nombre = id => S.nivel === 's' ? S.sys.grupos[grupoDe(id)].n : S.sys.nodos[id].n;
+function pintarAhora(){
+  const box = $('now'), x = S.steps[S.cur];
+  pintarControles();
+  if (!x || !visible(S.cur)){
+    box.style.borderLeftColor = 'var(--pet)';
+    box.innerHTML = S.steps.length ? '<div class="k">Al principio</div><div class="t">Pulsa Seguir para ver cómo viajan los datos.</div>' : `<div class="k">Sin mensajes</div><div class="t">${S.id === 'tienda' ? 'Pulsa Comprar en la pantalla de la izquierda.' : 'Pide algo en la barra de intención.'}</div>`;
+    return;
+  }
+  const [tn, col] = TIPO[x.tipo];
+  box.style.borderLeftColor = col;
+  const filas = [['De', nombre(x.de) + ' → ' + nombre(x.a)]];
+  if (S.nivel !== 's' && x.d) filas.push(['Lleva', x.d]);
+  if (S.nivel === 'a'){ if (x.proto) filas.push(['Protocolo', x.proto]); if (x.ms !== undefined) filas.push(['Tiempo', x.ms + ' ms']); }
+  const vis = S.steps.map((_, i) => i).filter(visible), pos = vis.indexOf(S.cur) + 1;
+  box.innerHTML = `<div class="k">Paso ${pos} de ${vis.length} · ${tn}</div><div class="t">${esc(texto(x))}</div><dl>${filas.map(([k, v]) => `<dt>${esc(k)}</dt><dd>${esc(v)}</dd>`).join('')}</dl>` +
+    (S.nivel === 'a' && x.pay ? `<pre>${esc(JSON.stringify(x.pay, null, 1))}</pre>` : '');
+}
+function pintarLista(){
+  const vis = S.steps.map((_, i) => i).filter(visible);
+  $('tl').innerHTML = vis.map(i => {
+    const x = S.steps[i], [tn, col] = TIPO[x.tipo];
+    return `<li class="${i === S.cur ? 'cur' : i > S.cur ? 'fut' : ''}" data-i="${i}"><button><span class="tag" style="background:${col}">${tn}</span><span>${esc(texto(x))}</span>${S.nivel === 'a' && x.ms !== undefined ? `<span class="ms">${x.ms} ms</span>` : ''}</button></li>`;
+  }).join('') || '<li style="padding:10px;color:var(--mute)">Todavía no ha pasado nada.</li>';
+  const c = $('tl').querySelector('.cur');
+  if (c){ const box = $('tl'), top = c.offsetTop - box.offsetTop; if (top < box.scrollTop || top > box.scrollTop + box.clientHeight - 50) box.scrollTop = top - 100; }
+}
+$('tl').addEventListener('click', ev => { const li = ev.target.closest('li[data-i]'); if (li) saltar(+li.dataset.i); });
+function pintarDatos(previo){
+  const ahora = S.sys.datos(estadoEn(S.cur)), antes = previo === undefined ? ahora : S.sys.datos(estadoEn(previo));
+  $('datos').innerHTML = ahora.map(([k, v, id], i) => `<button data-id="${id}" class="${antes[i] && antes[i][1] !== v ? 'chg' : ''}"><b>${esc(k)}</b><span>${esc(v)}</span></button>`).join('');
+}
+$('datos').addEventListener('click', ev => { const b = ev.target.closest('button[data-id]'); if (b){ if (S.nivel === 's') ponerNivel('m'); elegir(b.dataset.id); } });
+function pintarUI(){ if (!S.base) return; $('ui').innerHTML = S.sys.ui(estadoEn(S.cur)); }
+$('ui').addEventListener('click', ev => { const b = ev.target.closest('[data-act]'); if (b && !b.disabled) S.sys.accion(b.dataset.act); });
+$('ui').addEventListener('change', ev => { if (ev.target.id === 'tarjeta') S.form.tarjeta = ev.target.value; if (ev.target.id === 'intencion') S.form.it = ev.target.value; });
+
+function pacto(code){
+  return esc(code).replace(/(\/\/[^\n]*)/g, '<span class="cm">$1</span>').replace(/(&quot;[^&]*&quot;)/g, '<span class="st">$1</span>')
+    .replace(/\b(pub|fn|type|effects|requires|ensures|ref|mut|implies)\b/g, '<span class="kw">$1</span>');
+}
+function pintarInspector(){
+  const box = $('insp'), props = S.props[S.id];
+  const listaProps = props.length ? `<h4>Cambios que propones</h4>${props.map((p, i) => tarjetaProp(p, i)).join('')}` : '';
+  if (!S.sel){
+    box.innerHTML = `<h2>Pieza</h2><p>${S.nivel === 's' ? 'En el nivel simple se ven los bloques grandes. Pasa a medio para ver cada pieza.' : 'Toca una pieza del dibujo para ver qué es, qué entra, qué sale y qué guarda.'}</p>${listaProps}`;
+    return;
+  }
+  const n = S.sys.nodos[S.sel], id = S.sel;
+  const ent = S.sys.aristas.filter(a => a[1] === id && nodoVisible(a[0])), sal = S.sys.aristas.filter(a => a[0] === id && nodoVisible(a[1]));
+  const linea = (otro, ef) => `<li>${esc(S.sys.nodos[otro].n)}${S.nivel === 'a' ? ` · <code>${esc(ef)}</code>` : ''}</li>`;
+  const paso = S.steps.slice(0, S.cur + 1).filter((x, i) => visible(i) && (x.de === id || x.a === id));
+  const guarda = S.sys.datos(estadoEn(S.cur)).filter(d => d[2] === id);
+  box.innerHTML = `<h3><svg width="26" height="26" viewBox="0 0 24 24" fill="none" stroke="var(--cobalt)" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${ICON[n.k]}</svg>${esc(n.n)} <small>${esc(n.sub)}</small></h3>
+    <p>${esc(n.que)}</p>
+    ${guarda.length ? `<h4>Guarda ahora</h4><ul>${guarda.map(d => `<li>${esc(d[0])}: <b>${esc(d[1])}</b></li>`).join('')}</ul>` : ''}
+    ${sal.length ? `<h4>Puede mandar a</h4><ul>${sal.map(a => linea(a[1], a[2])).join('')}</ul>` : ''}
+    ${ent.length ? `<h4>Recibe de</h4><ul>${ent.map(a => linea(a[0], a[2])).join('')}</ul>` : ''}
+    <h4>Ha pasado por aquí</h4><p>${paso.length ? paso.length + ' mensajes en esta ejecución. El último: ' + esc(texto(paso[paso.length - 1])) + '.' : 'Nada todavía en esta ejecución.'}</p>
+    ${n.firma ? `<details${S.nivel === 'a' ? ' open' : ''}><summary>Firma en Pacto</summary><pre>${pacto(n.firma)}</pre><p class="note">Borrador con tipos que Pacto aún no tiene. Es lo que revisaría una persona: qué recibe, qué toca y qué promete.</p></details>` : ''}
+    ${listaProps}`;
+}
+function tarjetaProp(p, i){
+  const A = S.sys.nodos[p.de], B = S.sys.nodos[p.a], [ef, key] = EF[B.k] || ['channel.call', `Canal[${B.n}]`];
+  return `<div class="prop"><p><b>${esc(A.n)} → ${esc(B.n)}</b></p><p>En Pacto, la firma de ${esc(A.n)} gana <code>${esc(ef)}</code> en <code>effects</code> y tiene que recibir <code>${esc(key)}</code>. Quien revisa ve ese cambio en la firma, sin leer el código. Después la IA escribe el cómo.</p><button data-quitar="${i}">Quitar</button></div>`;
+}
+$('insp').addEventListener('click', ev => { const b = ev.target.closest('[data-quitar]'); if (b){ S.props[S.id].splice(+b.dataset.quitar, 1); dibujar(); pintarInspector(); } });
+
+// ---------- selección y dibujo de conexiones ----------
+function elegir(id){
+  if (S.con){
+    if (!S.con.de){ S.con.de = id; pista(); marcar(); return; }
+    if (S.con.de !== id){
+      const ya = S.sys.aristas.some(([a, b]) => (a === S.con.de && b === id) || (a === id && b === S.con.de));
+      if (ya) $('hint').textContent = 'Esas dos piezas ya pueden hablar. Elige otro destino.';
+      else { S.props[S.id].push({de: S.con.de, a: id}); S.sel = S.con.de; S.con = null; $('b-con').setAttribute('aria-pressed', 'false'); pista(); dibujar(); pintarInspector(); }
+      return;
+    }
+  }
+  S.sel = id; marcar(); pintarInspector();
+}
+$('map').addEventListener('click', ev => {
+  const g = ev.target.closest('.node'); if (!g) return;
+  if (g.dataset.g !== undefined){ const grp = S.sys.grupos[+g.dataset.g]; const first = Object.entries(S.sys.nodos).find(([, n]) => grp.cols.includes(n.c)); ponerNivel('m'); if (first) elegir(first[0]); return; }
+  elegir(g.dataset.id);
+});
+$('map').addEventListener('keydown', ev => { if (ev.key === 'Enter' || ev.key === ' '){ const g = ev.target.closest('.node'); if (g){ ev.preventDefault(); g.dispatchEvent(new MouseEvent('click', {bubbles: true})); } } });
+$('b-con').onclick = () => {
+  if (S.nivel === 's') ponerNivel('m');
+  S.con = S.con ? null : {de: null};
+  $('b-con').setAttribute('aria-pressed', S.con ? 'true' : 'false'); pista(); marcar();
+};
+function pista(){
+  const h = {s: 'Bloques grandes y frases llanas.', m: 'Cada pieza y lo que lleva cada mensaje.', a: 'Protocolos, tiempos, contenido y firmas en Pacto.'};
+  $('hint').textContent = S.con ? (S.con.de ? `Desde ${S.sys.nodos[S.con.de].n}: ahora toca la pieza destino.` : 'Toca la pieza que quiere hablar con otra.') : h[S.nivel];
+}
+
+// ---------- nivel y sistema ----------
+function ponerNivel(v){
+  if (S.nivel === v) return;
+  S.nivel = v;
+  for (const b of $('seg-niv').children) b.setAttribute('aria-pressed', b.dataset.v === v);
+  if (S.cur >= 0 && !visible(S.cur)){ const a = anterior(S.cur); S.cur = a; }
+  if (S.sel && !nodoVisible(S.sel)) S.sel = null;
+  pista(); dibujar(); pintarAhora(); pintarLista(); pintarInspector();
+}
+$('seg-niv').onclick = ev => { const b = ev.target.closest('button'); if (b){ const playing = S.playing; parar(); ponerNivel(b.dataset.v); if (playing) jugar(); } };
+function ponerSistema(id){
+  if (!SIS[id]) id = 'tienda';
+  parar(); S.id = id; S.sys = SIS[id]; S.sel = null; S.con = null; $('b-con').setAttribute('aria-pressed', 'false');
+  for (const b of $('seg-sys').children) b.setAttribute('aria-pressed', b.dataset.v === id);
+  try { if (location.hash.slice(1) !== id) history.replaceState(null, '', '#' + id); } catch (_) {}
+  S.sys.arranque();
+  dibujar(); pista();
+}
+$('seg-sys').onclick = ev => { const b = ev.target.closest('button'); if (b) ponerSistema(b.dataset.v); };
+window.addEventListener('hashchange', () => { const h = location.hash.slice(1); if (SIS[h] && h !== S.id) ponerSistema(h); });
+
+function pintarTodo(){ if (G) marcar(); pintarAhora(); pintarLista(); pintarDatos(); pintarUI(); pintarInspector(); }
+const ro = new ResizeObserver(() => { if (S.playing){ parar(); } dibujar(); });
+ro.observe($('mapwrap'));
+document.addEventListener('keydown', ev => {
+  if (ev.target.closest('select,input,textarea')) return;
+  if (ev.key === 'ArrowRight'){ const n = siguiente(S.cur); if (n >= 0) saltar(n); }
+  if (ev.key === 'ArrowLeft') saltar(anterior(S.cur));
+});
+ponerSistema(location.hash.slice(1));
+}
+</script>
+</body>
+</html>

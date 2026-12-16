@@ -1,0 +1,27 @@
+module ejemplos.contadores
+
+type Counter {
+    name: Text,
+    count: U32,
+}
+
+/// Suma 'by' al contador. 'mut' en la firma y en la llamada: quien lee
+/// bump(mut visits, 3) sabe que visits va a cambiar sin abrir esta función.
+fn bump(c: mut Counter, by: U32)
+    requires by > 0 "hay que sumar al menos 1"
+    ensures c.count == old(c.count) + by "el contador sube exactamente 'by'"
+{
+    c.count = c.count + by;
+}
+
+/// Texto del contador, por ejemplo "visitas: 5".
+fn label(c: ref Counter) -> Text {
+    c.name + ": " + c.count.to_text()
+}
+
+fn main(out: Key[Console]) effects { console.print } {
+    let mut visits = Counter { name: "visitas", count: 0 };
+    bump(mut visits, 3);
+    bump(mut visits, 2);
+    out.print(label(ref visits));
+}
