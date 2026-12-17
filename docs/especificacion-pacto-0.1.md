@@ -117,6 +117,7 @@ Reglas:
 3. **Todo efecto se declara** (E0201). Si una función llama a un método de llave o a otra función con efectos, debe declararlos en `effects { ... }`. Sin `effects`, la función es pura.
 4. **Lo que sobra se avisa** (W0201). Un efecto declarado y no usado es un permiso de más.
 5. **Restringir, nunca ampliar.** `disk.restrict("datos")` da una llave que solo ve `datos/`. Una ruta que intente salir, como `../secreto.txt`, devuelve `Err(IoError.Denied)`; un `restrict` que intente salir detiene el programa (R0007).
+6. **Cada llave, lo suyo.** Una `Key[FsRead]` solo lee y lista; una `Key[FsWrite]`, solo escribe. Lo exige el comprobador (E0101) y, por si acaso, también el intérprete: un método que la llave no tiene detiene el programa (R0007).
 
 ```
 fn main(out: Key[Console], disk: Key[FsRead]) -> Result[(), IoError]
@@ -238,7 +239,7 @@ error[E0201] 'print' sobre una llave Console usa el efecto 'console.print', que 
 | E0701–E0707 | Número de argumentos, campos, tipo desconocido, `?` mal usado, falta el retorno, tipos incompatibles |
 | E0801 | `main` mal formado |
 | W0201 | Avisos: efecto declarado que no se usa (W0201), función pública sin documentación (W0301) |
-| R0001–R0008 | En ejecución: `requires`, `ensures`, desbordamiento, índice fuera, división por cero, tipo refinado, llave denegada o ampliada, tipos incompatibles |
+| R0001–R0009 | En ejecución: `requires`, `ensures`, desbordamiento, índice fuera, división por cero, tipo refinado, llave denegada o ampliada, tipos incompatibles, recursión demasiado honda (más de 2000 llamadas anidadas) |
 
 Códigos de salida de `pacto run`: 0 bien, 1 error al compilar o `main` devolvió `Err`, 3 fallo en ejecución.
 
@@ -374,7 +375,7 @@ Los 18 programas se ejecutaron con el prototipo y los 18 dan el resultado espera
 | `contadores` | Préstamo `mut` y `old()` en `ensures` | "visitas: 5" |
 | `gastos` | Lectura de disco con llave restringida, `Result` y `?` | "3 gastos, total 50,25 €" |
 | `f01` a `f08` | Efecto no declarado, llave fabricada, uso tras mover, `match` incompleto, modo de paso, llave en registro, efecto en contrato, préstamo devuelto | No compilan: E0201, E0301, E0501, E0601, E0403, E0302, E0202, E0503 |
-| `f09` a `f11`, `f13` | `requires`, tipo refinado, `ensures`, desbordamiento de `U8` | Se detienen al ejecutar: R0001, R0006, R0002, R0003 |
+| `f09` a `f11`, `f13`, `f15` | `requires`, tipo refinado, `ensures`, desbordamiento de `U8`, recursión que nunca llega a su caso final | Se detienen al ejecutar: R0001, R0006, R0002, R0003, R0009 |
 | `f12` | Programa hostil que intenta leer `../secreto.txt` con una llave limitada a `datos/` | Recibe `Err(IoError.Denied)` y no lee nada |
 
 El ejemplo más completo, `gastos.pacto`:

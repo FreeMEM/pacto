@@ -5,7 +5,7 @@ import sys
 import time
 
 from .sintaxis import PactoError
-from .tipos import INT_RANGES, PRELUDE_ENUMS
+from .tipos import INT_RANGES, KEY_METHODS, PRELUDE_ENUMS
 from .formato import fmt
 
 ANY_INT = (-2**63, 2**64 - 1)
@@ -119,9 +119,10 @@ class ReturnSig(Exception):
 
 
 class Interp:
-    def __init__(self, prog, root=".", out=None, inp=None):
+    def __init__(self, prog, root=".", out=None, inp=None, limite=None):
         self.prog = prog
-        self.root = os.path.abspath(root)
+        # Resuelta: con los enlaces seguidos, para comparar con lo mismo en resolve().
+        self.root = os.path.realpath(root)
         self.out = out or sys.stdout
         self.inp = inp or sys.stdin
         self.fns = {i.name: i for i in prog.items if i.kind == "fn"}
@@ -134,9 +135,16 @@ class Interp:
         self.fn_stack = []
         self.events = []
         self.max_events = 3000
+        # Llamadas anidadas como máximo. Cada una gasta unos 6 niveles de Python: run_main sube su límite lo justo.
+        self.max_depth = 2000
+        # Plazo en segundos (None: sin plazo). Lo miran los bucles y las llamadas: un bucle sin fin para con R0010.
+        self.limite = limite
+        self.hasta = None if limite is None else time.monotonic() + limite
 
     def emit(self, t, **kw):
-        if len(self.events) < self.max_events:
+        # El fallo con que termina el programa entra siempre, aunque los eventos ya estén en su tope (un bucle sin fin
+        # los llena con sus cambios): si no, la traza acabaría sin decir por qué se paró.
+        if len(self.events) < self.max_events or t == "fallo":
             ev = {"id": len(self.events), "t": t, "nivel": len(self.fn_stack)}
             ev.update(kw)
             self.events.append(ev)
@@ -188,13 +196,28 @@ class Interp:
             if kind in deny:
                 raise Trap("R0007", "llave_denegada", f"el sistema no concede la llave {kind}", p.line, p.col, None, "main")
             args.append(KeyV(kind, self.root))
-        res = self.call(main, [Cell(a) for a in args], main)
+        old_limit = sys.getrecursionlimit()
+        sys.setrecursionlimit(max(old_limit, self.max_depth * 12 + 1000))
+        try:
+            res = self.call(main, [Cell(a) for a in args], main)
+        except RecursionError:
+            # Lo que el límite de llamadas no ve (una expresión muy anidada, una pila más corta, como la del navegador).
+            self.trap("R0009", "recursion_profunda",
+                      f"el programa se hunde demasiado ({len(self.fn_stack)} llamadas anidadas y no queda pila); "
+                      "mira el caso que corta la recursión", None)
+        finally:
+            sys.setrecursionlimit(old_limit)
         if isinstance(res, EnumV) and res.enum == "Result" and res.variant == "Err":
             return 1, res
         return 0, res
 
     def call(self, fn, cells, node):
+        self.plazo(node)
         caller = self.fn_stack[-1] if self.fn_stack else None
+        if len(self.fn_stack) >= self.max_depth:
+            self.trap("R0009", "recursion_profunda",
+                      f"'{fn.name}' va por {len(self.fn_stack)} llamadas anidadas, el máximo; "
+                      "mira el caso que corta la recursión", node)
         self.emit("llamada", fn=fn.name, desde=caller,
                   args={p.name: {"modo": p.mode, "valor": self.label(c.get())} for p, c in zip(fn.params, cells)})
         self.fn_stack.append(fn.name)
@@ -519,12 +542,19 @@ class Interp:
 
     # --- llaves ---
     def resolve(self, key, path):
-        full = os.path.abspath(os.path.join(key.root, path))
-        if os.path.commonpath([full, key.root]) != key.root:
+        # realpath sigue los enlaces simbólicos: un enlace dentro de la carpeta que lleva fuera queda fuera.
+        # (abspath no los sigue, y un enlace en datos/ hacia fuera dejaba leer, listar y escribir fuera.)
+        full = os.path.realpath(os.path.join(key.root, path))
+        root = os.path.realpath(key.root)
+        if os.path.commonpath([full, root]) != root:
             return None
         return full
 
     def key_method(self, k, name, args, e):
+        # La llave solo hace lo que dice su tipo, aunque el comprobador no haya pasado o se equivoque: la tabla es la
+        # misma que usa él (tipos.KEY_METHODS), así que las dos capas no pueden separarse.
+        if (k.kind, name) not in KEY_METHODS:
+            self.trap("R0007", "llave_sin_permiso", f"una llave {k.kind} no permite {name}", e)
         if name == "print":
             self.out.write(show(args[0]) + "\n"); self.out.flush()
             return UNIT
@@ -565,8 +595,14 @@ class Interp:
             return self.eval_block(e.els, env)
         return UNIT
 
+    def plazo(self, node):
+        if self.hasta is not None and time.monotonic() > self.hasta:
+            self.trap("R0010", "tiempo_agotado",
+                      f"el programa lleva más de {self.limite:g} s sin terminar; ¿un bucle que no acaba nunca?", node)
+
     def e_while(self, e, env):
         while self.eval(e.cond, env):
+            self.plazo(e)
             self.eval_block(e.body, env)
         return UNIT
 
@@ -576,6 +612,7 @@ class Interp:
         else:
             seq = list(self.eval(e.start, env))
         for x in seq:
+            self.plazo(e)
             env.append({e.var: Cell(x)})
             try:
                 self.eval_block(e.body, env)

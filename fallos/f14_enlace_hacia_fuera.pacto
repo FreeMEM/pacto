@@ -1,0 +1,22 @@
+module fallos.enlace
+
+// Un programa hostil: con una llave restringida a datos/ intenta salir
+// por un enlace simbólico (datos/puerta lleva a una carpeta de fuera).
+// probar.py monta las carpetas con el enlace antes de ejecutarlo.
+fn main(out: Key[Console], disk: Key[FsRead]) effects { console.print, fs.read } {
+    let data = disk.restrict("datos");
+    match data.read_text("puerta/secreto.txt") {
+        Ok(t) => out.print("¡Leído!: " + t),
+        Err(IoError.Denied) => out.print("Denegado: el enlace lleva fuera"),
+        Err(e) => out.print("Otro error: " + e.to_text()),
+    }
+    match data.list("puerta") {
+        Ok(l) => out.print("¡Listado!"),
+        Err(IoError.Denied) => out.print("Denegado también al listar"),
+        Err(e) => out.print("Otro error: " + e.to_text()),
+    }
+    match data.read_text("dentro/nota.txt") {
+        Ok(t) => out.print("Dentro: " + t),
+        Err(e) => out.print("Otro error: " + e.to_text()),
+    }
+}

@@ -1,5 +1,5 @@
 """Ejecuta todos los ejemplos y comprueba que cada uno da el resultado esperado."""
-import json, subprocess, sys
+import json, os, subprocess, sys, tempfile
 
 CASES = [
     ("ejemplos/hola.pacto", 0, None, "Hola desde Pacto"),
@@ -21,11 +21,19 @@ CASES = [
     ("fallos/f11_ensures_en_ejecucion.pacto", 3, "R0002", None),
     ("fallos/f12_salir_de_la_carpeta.pacto", 0, None, "Denegado: la llave no llega ahí"),
     ("fallos/f13_desbordamiento.pacto", 3, "R0003", None),
+    ("fallos/f15_recursion_sin_fin.pacto", 3, "R0009", None),
+    ("fallos/f16_bucle_sin_fin.pacto", 3, "R0010", None),
 ]
+
+# f14 necesita un enlace simbólico que lleve fuera de la carpeta de la llave: se monta en una carpeta temporal
+# (en el repositorio no se guarda un enlace así). datos/puerta -> ../fuera sale; datos/dentro -> nota sigue dentro.
+ENLACE = ("fallos/f14_enlace_hacia_fuera.pacto",
+          ["Denegado: el enlace lleva fuera", "Denegado también al listar", "Dentro: hola"])
 
 fails = 0
 for path, code, diag, out, *entrada in CASES:
-    r = subprocess.run([sys.executable, "-m", "pacto", "run", path, "--root", ".", "--json"],
+    # Con plazo: un caso que no termine (f16) para con R0010 en vez de colgar las pruebas.
+    r = subprocess.run([sys.executable, "-m", "pacto", "run", path, "--root", ".", "--json", "--limite", "2"],
                        capture_output=True, text=True, input=entrada[0] if entrada else "")
     good = r.returncode == code
     if diag:
@@ -36,5 +44,29 @@ for path, code, diag, out, *entrada in CASES:
         good = good and out in r.stdout
     fails += not good
     print(("ok   " if good else "FALLA"), path, f"(salida {r.returncode}" + (f", {diag})" if diag else ")"))
-print(f"\n{len(CASES) - fails} de {len(CASES)} casos correctos")
+with tempfile.TemporaryDirectory() as raiz:
+    os.makedirs(os.path.join(raiz, "datos", "sub")); os.makedirs(os.path.join(raiz, "fuera"))
+    with open(os.path.join(raiz, "fuera", "secreto.txt"), "w") as f: f.write("contenido secreto")
+    with open(os.path.join(raiz, "datos", "sub", "nota.txt"), "w") as f: f.write("hola")
+    os.symlink(os.path.join("..", "fuera"), os.path.join(raiz, "datos", "puerta"))
+    os.symlink("sub", os.path.join(raiz, "datos", "dentro"))
+    r = subprocess.run([sys.executable, "-m", "pacto", "run", ENLACE[0], "--root", raiz], capture_output=True, text=True)
+    good = r.returncode == 0 and all(x in r.stdout for x in ENLACE[1]) and "secreto" not in r.stdout
+    fails += not good
+    print(("ok   " if good else "FALLA"), ENLACE[0], f"(salida {r.returncode})")
+# Segunda capa: el intérprete también exige el tipo de la llave. Se salta el comprobador a propósito: una FsRead que
+# intenta escribir debe parar con R0007 sin crear el fichero.
+from pacto.sintaxis import parse
+from pacto.interprete import Interp, Trap
+with tempfile.TemporaryDirectory() as raiz:
+    prog = parse('module prueba.capa\nfn main(k: Key[FsRead]) effects { fs.write } {\n    let r = k.write_text("escrito.txt", "no");\n}\n')
+    try:
+        Interp(prog, root=raiz).run_main(); codigo = None
+    except Trap as t:
+        codigo = t.code
+    good = codigo == "R0007" and not os.path.exists(os.path.join(raiz, "escrito.txt"))
+    fails += not good
+    print(("ok   " if good else "FALLA"), "FsRead no escribe aunque falte el comprobador", f"({codigo})")
+total = len(CASES) + 2
+print(f"\n{total - fails} de {total} casos correctos")
 sys.exit(1 if fails else 0)

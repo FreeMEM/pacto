@@ -1,10 +1,13 @@
 """Uso:
   python3 -m pacto check   programa.pacto [--json]
-  python3 -m pacto run     programa.pacto [--json] [--root CARPETA] [--deny LLAVE ...]
+  python3 -m pacto run     programa.pacto [--json] [--root CARPETA] [--deny LLAVE ...] [--limite SEGUNDOS]
   python3 -m pacto resumen programa.pacto
   python3 -m pacto explica programa.pacto
   python3 -m pacto modelo  programa.pacto
-  python3 -m pacto traza   programa.pacto [--root CARPETA] [--deny LLAVE ...] [--stdin]
+  python3 -m pacto traza   programa.pacto [--root CARPETA] [--deny LLAVE ...] [--stdin] [--limite SEGUNDOS]
+
+--limite corta con R0010 el programa que pase de esos segundos sin terminar. run no tiene plazo si no se pide;
+traza, 10 s (como el patio de juegos).
 """
 import io
 import json
@@ -90,7 +93,7 @@ def cmd_resumen(path):
     return 0 if not errors else 1
 
 
-def cmd_human(cmd, path, root, deny, entrada=""):
+def cmd_human(cmd, path, root, deny, entrada="", limite=None):
     src, prog, errors, warnings = front(path)
     if prog is None and cmd != "traza":
         report(path, src, errors, warnings, False)
@@ -101,12 +104,15 @@ def cmd_human(cmd, path, root, deny, entrada=""):
     if cmd == "modelo":
         print(json.dumps(program_model(prog), ensure_ascii=False, indent=2))
         return 0
-    data = trace_src(src, path, root, deny, entrada)
+    data = trace_src(src, path, root, deny, entrada, limite=LIMITE_TRAZA if limite is None else limite)
     print(json.dumps(data, ensure_ascii=False, indent=1))
     return 1 if prog is None else 0
 
 
-def trace_src(src, path, root=".", deny=(), entrada="", run=True):
+LIMITE_TRAZA = 10
+
+
+def trace_src(src, path, root=".", deny=(), entrada="", run=True, limite=LIMITE_TRAZA):
     """Comprueba y, si se puede, ejecuta; devuelve fuente, modelo, eventos, salida y diagnósticos.
     Con run=False solo comprueba (lo usa el patio de juegos mientras se escribe)."""
     _, prog, errors, warnings = front_src(src, path)
@@ -120,7 +126,7 @@ def trace_src(src, path, root=".", deny=(), entrada="", run=True):
     if errors:
         code = 1
     elif run:
-        interp = Interp(prog, root=root, out=out, inp=io.StringIO(entrada))
+        interp = Interp(prog, root=root, out=out, inp=io.StringIO(entrada), limite=limite)
         try:
             code, res = interp.run_main(deny=deny)
             if code:
@@ -143,11 +149,18 @@ def main(argv):
         return 2
     cmd, path = argv[0], argv[1]
     as_json = "--json" in argv
-    root, deny = ".", []
+    root, deny, limite = ".", [], None
     i = 2
     while i < len(argv):
         if argv[i] == "--root":
             root = argv[i + 1]; i += 2
+        elif argv[i] == "--limite":
+            try:
+                limite = float(argv[i + 1])
+            except (IndexError, ValueError):
+                print("--limite pide un número de segundos", file=sys.stderr)
+                return 2
+            i += 2
         elif argv[i] == "--deny":
             deny.append(argv[i + 1]); i += 2
         else:
@@ -156,7 +169,7 @@ def main(argv):
         return cmd_resumen(path)
     if cmd in ("explica", "modelo", "traza"):
         # Con --stdin, la traza lee de la entrada estándar lo que el programa leerá por teclado (read_line).
-        return cmd_human(cmd, path, root, deny, sys.stdin.read() if "--stdin" in argv else "")
+        return cmd_human(cmd, path, root, deny, sys.stdin.read() if "--stdin" in argv else "", limite)
     src, prog, errors, warnings = front(path)
     if errors or cmd == "check":
         report(path, src, errors, warnings, as_json)
@@ -165,7 +178,7 @@ def main(argv):
         return 1 if errors else 0
     if warnings and not as_json:
         report(path, src, [], warnings, False)
-    interp = Interp(prog, root=root)
+    interp = Interp(prog, root=root, limite=limite)
     try:
         code, res = interp.run_main(deny=deny)
     except Trap as t:
