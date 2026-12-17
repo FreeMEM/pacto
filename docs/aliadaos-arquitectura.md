@@ -57,6 +57,7 @@ Un agente es un grupo de procesos con identidad propia, una persona responsable,
 - **Llaves atenuadas.** Una llave delegada puede limitarse por ruta, por número de usos, por tiempo o por destino de red. DashOS ya marcaba las llaves de aparato con el bit "una vez"; PactoOS generaliza la idea a cualquier llave.
 - **Presupuestos.** Los cupos de memoria por grupo se amplían a CPU, ancho de banda, operaciones de disco y llamadas a modelos. Al agotarse, el agente se congela y la persona decide si amplía o cancela.
 - **Subagentes.** Un agente puede lanzar otros, pero solo con un subconjunto de sus propias llaves y de su presupuesto. Los permisos nunca crecen al bajar por el árbol.
+- **Instalar, solo con llave.** Instalar es añadir código que se ejecuta, así que se trata como un efecto más: un agente solo instala si su encargo trae `Llave<Instalar>`; sin ella, usa lo que ya hay. La llave se atenúa como cualquier otra (por origen o firma, por hash de contenido y por caducidad), y con ella el agente instala proveedores en WASM para sí mismo o para su lienzo, nunca para todo el sistema. Lo instalado corre con un subconjunto de las llaves del agente, nunca con más; cada instalación queda en el registro y se deshace como cualquier otro cambio del almacén. Dentro de una caja (apt, pacman, winget…) instala con la llave de esa caja y después de una instantánea de la máquina virtual, para poder volver atrás. El código nativo (servicios, controladores), instalar para todo el sistema o compartir lo instalado con la persona u otros agentes pide siempre confirmación en `guardian`.
 - **Comunicación entre agentes** por los mismos canales del kernel, con mensajes tipados en Pacto. Un agente no puede inyectar instrucciones en otro: lo que recibe son datos con tipo, no texto que se ejecute.
 - **Congelar y revocar.** La persona puede pausar un agente al instante (el kernel congela su grupo de procesos, igual que al dormir) o revocar una llave; todo lo derivado de ella deja de funcionar en el acto.
 
@@ -359,7 +360,6 @@ La primera meta es un núcleo mínimo escrito en Pacto que arranque en ARM64 y x
 
 Preguntas abiertas:
 
-- ¿Los agentes pueden instalar paquetes, o solo usarlos?
 - ¿Qué modelo local cabe en una Pi 5 con 8 GB sin ahogar el escritorio?
 - ¿Qué se considera "sistema maduro" para abrir las cajas de BSD y macOS?
 

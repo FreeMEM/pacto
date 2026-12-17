@@ -30,6 +30,7 @@ Lenguaje:
 
 Sistema:
 - Agentes como actores con llaves delegadas, presupuesto y registro auditable; deshacer todo cambio de un agente.
+- Los agentes instalan solo con `Llave<Instalar>` en el encargo (decidido el 2026-12-17): proveedores WASM para sí o su lienzo, con parte de sus llaves, en el registro y deshacibles; en una caja, tras una instantánea; lo nativo, para todo el sistema o compartido, con confirmación en `guardian`.
 - Interfaz sin aplicaciones: intención, lienzos de tarea y objetos con acciones tipadas; catálogo de tipos base.
 - Proveedores de terceros en WASM. Kernel, controladores y servicios nativos.
 - Modos de uso: navegador, hospedado sobre Windows/Linux/macOS, máquina virtual y nativo.
