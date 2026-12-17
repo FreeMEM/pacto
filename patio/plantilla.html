@@ -6,7 +6,8 @@
 <title>Pacto · patio de juegos</title>
 <meta name="description" content="Prueba Pacto en el navegador: un lenguaje que escribe una IA y revisa una persona. Efectos en la firma, llaves en lugar de permisos globales y contratos que se comprueban.">
 <link rel="preconnect" href="https://fonts.googleapis.com">
-<link rel="preconnect" href="https://cdn.jsdelivr.net">
+<!-- Nada de código de otros sitios: Pyodide se sirve junto a la página (pyodide/, con su hash comprobado al construir). -->
+<meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' 'unsafe-inline' 'wasm-unsafe-eval' blob:; worker-src 'self' blob:; connect-src 'self'; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; font-src https://fonts.gstatic.com; img-src 'self' data:; base-uri 'none'; form-action 'none'">
 <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Space+Grotesk:wght@500;600&family=Inter:wght@400;500;600&family=JetBrains+Mono:wght@400;500&display=swap">
 <style>
 :root{color-scheme:light dark;--bg:light-dark(#ffffff,#0a0d18);--ink:light-dark(#0b0d12,#e8ebf5);--mute:light-dark(#545b6b,#9aa3ba);--zone:light-dark(#eef2ff,#131a2e);--line:light-dark(#cfd6ea,#27304a);--cobalt:light-dark(#1240e0,#5b82ff);--acc:light-dark(#e2470b,#ff7a3d);--bad:light-dark(#c4122f,#ff5d73);--good:light-dark(#0f7a43,#4fd18b);--card:light-dark(#ffffff,#10162a);--badbg:light-dark(#fde8ec,#3a1420);--warnbg:light-dark(#fff1e6,#33200f)}
@@ -259,7 +260,6 @@ button:focus-visible,select:focus-visible,input:focus-visible,textarea:focus-vis
 <script id="datos" type="application/json">/*DATOS*/</script>
 
 <script id="worker-src" type="text/plain">
-const PYODIDE = 'https://cdn.jsdelivr.net/pyodide/v314.0.8/full/';
 
 const PY = [
   'import json, os, shutil, sys, traceback',
@@ -302,8 +302,10 @@ let patio = null;
 onmessage = async ({data: m}) => {
   if (m.t === 'init') {
     try {
-      const {loadPyodide} = await import(PYODIDE + 'pyodide.mjs');
-      const py = await loadPyodide({indexURL: PYODIDE});
+      // m.pyodide: la carpeta pyodide/ junto a la página, con la dirección entera (el worker nace de un blob: y no
+      // sabe dónde está la página).
+      const {loadPyodide} = await import(m.pyodide + 'pyodide.mjs');
+      const py = await loadPyodide({indexURL: m.pyodide});
       py.FS.mkdirTree('/home/pyodide/pacto');
       for (const [n, s] of Object.entries(m.pacto)) py.FS.writeFile('/home/pyodide/pacto/' + n, s);
       py.runPython(PY);
@@ -346,7 +348,9 @@ function setEstado(kind, txt){
 }
 function boot(){
   ready = false;
-  setEstado('carga', 'Cargando Python… (unos 10 MB la primera vez)');
+  if (location.protocol === 'file:'){ setEstado('mal', 'Abre el patio desde un servidor web');
+    $('diags').innerHTML = '<div class="diag"><b>Abierto como fichero</b><small>El navegador no deja cargar Python desde file://. En la carpeta del patio: python3 -m http.server, y abre http://localhost:8000/</small></div>'; return; }
+  setEstado('carga', 'Cargando Python… (unos 12 MB la primera vez)');
   W = new Worker(URL.createObjectURL(new Blob([WSRC], {type: 'text/javascript'})), {type: 'module'});
   W.onmessage = ({data: m}) => {
     if (m.t === 'listo'){ ready = true; setEstado('ok', 'Listo · Python ' + m.version.split(' ')[0] + ' en tu navegador'); pump(); if (!chk) programarCheck(0); return; }
@@ -354,7 +358,7 @@ function boot(){
     if (inflight && m.id === inflight.id){ clearTimeout(inflight.timer); const r = inflight.res; inflight = null; r(m.data); pump(); }
   };
   W.onerror = e => setEstado('mal', 'Error al cargar: ' + (e.message || 'sin conexión'));
-  W.postMessage({t: 'init', pacto: DATA.pacto});
+  W.postMessage({t: 'init', pacto: DATA.pacto, pyodide: new URL('pyodide/', location.href).href});
 }
 function ask(msg){
   if (msg.t === 'check'){ queue = queue.filter(q => { if (q.msg.t === 'check'){ q.res({stale: true}); return false; } return true; }); }

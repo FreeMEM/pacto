@@ -60,7 +60,7 @@ Estructura:
 - `pacto/formato.py`: imprime nodos como texto.
 - `ejemplos/` (6 que funcionan; `saludo.pacto` lee por teclado), `fallos/` (13 que ponen a prueba las reglas), `datos/` (datos de ejemplo).
 - `estudio/`: Pacto Estudio, interfaz visual (mapa de llaves, depurador por eventos, explicaciones, vista en español).
-- `patio/`: patio de juegos en el navegador. El paquete `pacto/` corre sin cambios en Pyodide (v314.0.8, desde jsDelivr) dentro de un worker de módulo; `construir.py` mete en `index.html` el código Python, los ejemplos y un disco virtual (`datos/` y `secreto.txt`). Comprueba mientras se escribe, ejecuta con Ctrl+Enter, deja negar llaves, corta a los 10 s y comparte el código en el enlace (`#codigo=` comprimido). Hay que regenerarlo tras tocar `pacto/`, los ejemplos o `patio/plantilla.html`. El navegador lo usa a través de `trace_src` en `pacto/__main__.py`.
+- `patio/`: patio de juegos en el navegador. El paquete `pacto/` corre sin cambios en Pyodide (v314.0.8) dentro de un worker de módulo. Pyodide se sirve junto a la página, en `patio/pyodide/` (fuera de git): `construir.py` lo baja una vez y compara cada fichero con su SHA-256 fijado; una CSP impide cargar código de otros sitios. Hay que abrirlo por HTTP (`python3 -m http.server` en `patio/`), no como fichero; `construir.py` mete en `index.html` el código Python, los ejemplos y un disco virtual (`datos/` y `secreto.txt`). Comprueba mientras se escribe, ejecuta con Ctrl+Enter, deja negar llaves, corta a los 10 s y comparte el código en el enlace (`#codigo=` comprimido). Hay que regenerarlo tras tocar `pacto/`, los ejemplos o `patio/plantilla.html`. El navegador lo usa a través de `trace_src` en `pacto/__main__.py`.
 
 - `vision/`: maquetas de la interfaz para entender y diseñar sistemas sin leer código (1-mapa, 2-dato, 3-ciudad, 4-conversacion, 5-revision) e `index.html`, que las compara y propone juntarlas sobre un modelo del sistema común. Datos inventados; cada una está publicada como artefacto.
 
@@ -79,7 +79,7 @@ Límites conocidos: inferencia de tipos parcial; desbordamiento comprobado en la
 
 ## Siguientes pasos posibles
 
-1. Publicar el patio de juegos (`patio/index.html`, una sola página estática) y preparar el Show HN.
+1. Publicar el patio de juegos (`patio/index.html` y `patio/pyodide/`, estáticos) y preparar el Show HN.
 2. Desarrollo visual en el estudio: crear funciones como fichas, arrastrar llaves, contratos como frases.
 3. Pacto 0.2: módulos con `use` y hashes de contenido, rasgos y genéricos de usuario, o pruebas por propiedades (nivel 2).
 4. Empezar el compilador en Rust (Cranelift) con backends ARM64 y x86-64.

@@ -1,9 +1,11 @@
 """Genera patio/index.html: el prototipo de Pacto corriendo en el navegador con Pyodide.
 
-Mete en la página el código del paquete pacto/, los ejemplos y un disco virtual con datos/.
+Mete en la página el código del paquete pacto/, los ejemplos y un disco virtual con datos/, y deja Pyodide en
+patio/pyodide/ para servirlo junto a la página: se baja una vez y cada fichero se compara con su SHA-256 fijado aquí.
+Si alguno no coincide, se para sin escribir nada. Publicar el patio es subir index.html y pyodide/.
 Uso: python3 patio/construir.py
 """
-import json, pathlib
+import hashlib, json, pathlib, sys, urllib.request
 
 BASE = pathlib.Path(__file__).resolve().parent.parent
 EJEMPLOS = [
@@ -28,11 +30,49 @@ EJEMPLOS = [
 ]
 
 
+# Pyodide fijado: los cinco ficheros que carga (pyodide.mjs trae pyodide.asm.mjs, el .wasm, la biblioteca estándar y
+# el lockfile). Hashes de jsDelivr contrastados con el paquete de npm en unpkg el 2026-12-16. Para subir de versión,
+# cambia PYODIDE y pon los hashes nuevos.
+PYODIDE = "314.0.8"
+PYODIDE_URL = f"https://cdn.jsdelivr.net/pyodide/v{PYODIDE}/full/"
+PYODIDE_SHA256 = {
+    "pyodide.mjs": "1bb8cc14f9405aaa7cd4e00c12edd0a8539de9cc026618d6ee5a9663f367dc70",
+    "pyodide.asm.mjs": "22514b8be6980e28a02c8b1d6387ce8dfe666fc4edf8d547cff5dce29ff4d972",
+    "pyodide.asm.wasm": "e14d49ceca9b4a0e274ea918f3a898de2d3880b6e5573a6cfe1a2267ecc70329",
+    "python_stdlib.zip": "2bd3394a145bfbbe5bbc9d9d6ab9136abbb986c6fef6c142b3a2962227aa5c28",
+    "pyodide-lock.json": "5dc2fc119108bc148c7457dc86e7675b5c87e1cafd420b9c34c1eaef7b36c010",
+}
+
+
+def traer_pyodide():
+    """Deja en patio/pyodide/ los ficheros de Pyodide, todos con su hash. Los que ya están bien no se bajan."""
+    carpeta = BASE / "patio" / "pyodide"
+    carpeta.mkdir(exist_ok=True)
+    bajados = 0
+    for nombre, esperado in PYODIDE_SHA256.items():
+        destino = carpeta / nombre
+        if destino.is_file() and hashlib.sha256(destino.read_bytes()).hexdigest() == esperado:
+            continue
+        with urllib.request.urlopen(PYODIDE_URL + nombre, timeout=120) as r:
+            contenido = r.read()
+        visto = hashlib.sha256(contenido).hexdigest()
+        if visto != esperado:
+            sys.exit(f"{nombre}: el hash no coincide (esperado {esperado}, llega {visto}). No se ha escrito ese fichero.")
+        destino.write_bytes(contenido)
+        bajados += 1
+    for sobra in carpeta.iterdir():
+        if sobra.name not in PYODIDE_SHA256:
+            sobra.unlink()
+    total = sum((carpeta / n).stat().st_size for n in PYODIDE_SHA256) / 1e6
+    print(f"patio/pyodide/: Pyodide {PYODIDE}, {len(PYODIDE_SHA256)} ficheros comprobados ({bajados} bajados), {total:.1f} MB")
+
+
 def leer(p):
     return p.read_text(encoding="utf-8")
 
 
 def main():
+    traer_pyodide()
     ejemplos = []
     for grupo, ruta, resumen in EJEMPLOS:
         p = BASE / ruta
