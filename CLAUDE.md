@@ -37,6 +37,20 @@ Sistema:
 - Cajas (máquinas virtuales) por arquitectura nativa, sin traducción entre arquitecturas: primero Linux (varias distribuciones a la vez), luego Windows; BSD y macOS con el sistema maduro; retro (Amiga, PowerPC) mucho después.
 - Constelación de dispositivos (PC, móvil, tablet, navegador) con llaves que viajan por la red; app móvil con llamada y videollamada.
 
+## El compilador en Rust (`compilador/`)
+
+Decidido el 2026-12-18: el lenguaje se diseña para la IA y el procesador (nadie lee el código; la persona ve PactoCode), con la meta de ser más rápido que C, y el compilador es solo Rust, sin Python. Diseño en `docs/superpowers/specs/2026-12-18-compilador-rust-design.md` (fases F1–F4).
+
+```
+cd compilador && cargo build --release   # deja target/release/pacto
+cd compilador && cargo test              # paridad con el prototipo (oros) y pruebas propias
+compilador/oro/generar.sh                # regenera los oros con el prototipo (tras cambiar el lenguaje 0.1)
+```
+
+- F1 (hecha): `pacto` en Rust con las mismas órdenes, mensajes, códigos de salida y JSON que el prototipo, byte a byte. Crates `sintaxis` (léxico, analizador, AST, formato), `comprobar` (comprobador y modelo) y `ejecutar` (intérprete sobre el AST, con llaves, contratos y traza); `pacto` es el binario.
+- `oro/casos/` guarda lo que responde el prototipo a 63 programas (ejemplos, fallos y `oro/extra/`, uno por código de error); `pacto/tests/paridad.rs` los compara.
+- Siguen en Python hasta F4: el patio, el estudio y `probar.py`. F2 añade el backend (LLVM IR como texto, compilado con clang), F3 la semántica 0.2 (regiones, sin copias implícitas).
+
 ## El prototipo (Python 3, sin dependencias)
 
 ```
@@ -46,7 +60,7 @@ python3 -m pacto resumen archivo.pacto
 python3 -m pacto explica archivo.pacto
 python3 -m pacto modelo  archivo.pacto
 python3 -m pacto traza   archivo.pacto [--root CARPETA] [--stdin]
-python3 probar.py                 # 26 casos; deben pasar todos
+python3 probar.py                 # 27 casos (26 + cargo test del compilador); deben pasar todos
 python3 estudio/construir.py      # regenera estudio/datos.json
 python3 patio/construir.py        # regenera patio/index.html (el patio de juegos)
 ```
@@ -86,5 +100,5 @@ Límites conocidos: inferencia de tipos parcial; desbordamiento comprobado en la
 1. Publicar el patio de juegos (`patio/index.html` y `patio/pyodide/`, estáticos) y preparar el Show HN.
 2. Desarrollo visual en el estudio: crear funciones como fichas, arrastrar llaves, contratos como frases.
 3. Pacto 0.2: módulos con `use` y hashes de contenido, rasgos y genéricos de usuario, o pruebas por propiedades (nivel 2).
-4. Empezar el compilador en Rust (Cranelift) con backends ARM64 y x86-64.
+4. Compilador en Rust: F2, backend nativo (LLVM IR como texto con clang) para ARM64 y x86-64.
 5. Comprobar las marcas "ALIADA" y "PACTO" en TMview (clases 9 y 42) antes de anunciar.

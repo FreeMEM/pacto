@@ -249,11 +249,10 @@ impl<'a> Comprobador<'a> {
             return text_t();
         }
         for (side, t) in [(izq.pos, &bl), (der.pos, &br)] {
-            if let Some(x) = t {
-                if !es_intlit(t) && !es_entero(&x.name) {
+            if let Some(x) = t
+                && !es_intlit(t) && !es_entero(&x.name) {
                     self.err("E0707", "tipos_incompatibles", format!("'{op}' necesita números y llega {x}"), side);
                 }
-            }
         }
         for t in [&lt, &rt] {
             if t.is_some() && !es_intlit(t) && es_entero(&self.base_of(t).unwrap().name) {
@@ -264,11 +263,10 @@ impl<'a> Comprobador<'a> {
     }
 
     fn x_field(&mut self, base: &Expr, nombre: &str, pos: Pos) -> T {
-        if let ExprK::Var(b) = &base.k {
-            if self.enums.contains_key(b) && self.lookup(b).is_none() {
+        if let ExprK::Var(b) = &base.k
+            && self.enums.contains_key(b) && self.lookup(b).is_none() {
                 return self.enum_ctor(b, nombre, &[], pos);
             }
-        }
         let t = self.expr(base, false, false);
         let bt = self.base_of(&t)?;
         if let Some(r) = self.records.get(&bt.name) {
@@ -337,13 +335,11 @@ impl<'a> Comprobador<'a> {
     }
 
     fn x_call(&mut self, callee: &Expr, args: &[Arg], pos: Pos) -> T {
-        if let ExprK::Field { base, nombre } = &callee.k {
-            if let ExprK::Var(b) = &base.k {
-                if self.enums.contains_key(b) {
+        if let ExprK::Field { base, nombre } = &callee.k
+            && let ExprK::Var(b) = &base.k
+                && self.enums.contains_key(b) {
                     return self.enum_ctor(b, nombre, args, pos);
                 }
-            }
-        }
         let ExprK::Var(name) = &callee.k else {
             self.err("E0001", "sintaxis", "solo se llama a funciones por su nombre", pos);
             return None;
@@ -415,15 +411,14 @@ impl<'a> Comprobador<'a> {
     }
 
     fn x_method(&mut self, recv: &Expr, nombre: &str, args: &[Arg], pos: Pos) -> T {
-        if let ExprK::Var(b) = &recv.k {
-            if self.enums.contains_key(b) && self.lookup(b).is_none() {
+        if let ExprK::Var(b) = &recv.k
+            && self.enums.contains_key(b) && self.lookup(b).is_none() {
                 return self.enum_ctor(b, nombre, args, pos);
             }
-        }
         let rt = self.expr(recv, false, false);
         let bt = self.base_of(&rt);
-        if let Some(b) = &bt {
-            if b.name == "Key" {
+        if let Some(b) = &bt
+            && b.name == "Key" {
                 let kind = b.args.first().cloned().flatten().map(|k| k.name);
                 let kd = kind.clone().unwrap_or("None".into());
                 let Some((eff, arity, ret)) = kind.as_deref().and_then(|k| metodo_llave(k, nombre)) else {
@@ -444,7 +439,6 @@ impl<'a> Comprobador<'a> {
                 }
                 return Some(ret);
             }
-        }
         let Some((kinds, arity, mutates)) = metodo_valor(nombre) else {
             self.err("E0101", "nombre_no_definido", format!("no existe el método '{nombre}'"), pos);
             for a in args {
@@ -452,22 +446,19 @@ impl<'a> Comprobador<'a> {
             }
             return None;
         };
-        if let (Some(b), Some(ks)) = (&bt, kinds) {
-            if !ks.contains(&b.name.as_str()) {
+        if let (Some(b), Some(ks)) = (&bt, kinds)
+            && !ks.contains(&b.name.as_str()) {
                 self.err("E0707", "tipos_incompatibles", format!("{b} no tiene el método '{nombre}'"), pos);
             }
-        }
         if args.len() != arity {
             self.err("E0701", "aridad", format!("'{nombre}' recibe {arity} argumento(s)"), pos);
         }
-        if mutates {
-            if let Some(v) = Self::root_var(recv).and_then(|n| self.lookup(n)) {
-                if !v.mutable {
+        if mutates
+            && let Some(v) = Self::root_var(recv).and_then(|n| self.lookup(n))
+                && !v.mutable {
                     self.err_con("E0401", "asignacion_inmutable", format!("'{nombre}' modifica '{}', que no es mutable", v.name), pos,
                                  vec![Arreglo::nuevo("declarar_mut", format!("declara 'let mut {}' o recíbelo con 'mut'", v.name))]);
                 }
-            }
-        }
         let mut ats = Vec::new();
         for a in args {
             if a.modo != Modo::Own {
@@ -478,14 +469,12 @@ impl<'a> Comprobador<'a> {
         if nombre == "push" && !ats.is_empty() && Self::has_key(&ats[0]) {
             self.key_hidden(args[0].pos);
         }
-        if nombre == "push" && !ats.is_empty() {
-            if let Some(b) = &bt {
-                if !b.args.is_empty() {
+        if nombre == "push" && !ats.is_empty()
+            && let Some(b) = &bt
+                && !b.args.is_empty() {
                     let el = b.args[0].clone();
                     self.expect_type(&el, &ats[0], args[0].pos, "el elemento");
                 }
-            }
-        }
         ret_metodo(nombre, &bt, &ats)
     }
 }

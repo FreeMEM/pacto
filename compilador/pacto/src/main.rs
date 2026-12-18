@@ -76,7 +76,7 @@ const LIMITE_TRAZA: f64 = 10.0;
 
 /// Ejecuta `main` con la salida y la entrada dadas: eventos, código y diagnóstico de fallo si lo hubo.
 fn ejecutar(prog: &Programa, raiz: &str, negar: &[String], limite: Option<f64>, salida: Box<dyn Write + '_>,
-            entrada: Box<dyn BufRead + '_>) -> (Vec<Value>, Result<(i32, Option<String>), Diag>) {
+            entrada: Box<dyn BufRead + '_>) -> (Vec<Value>, pacto_ejecutar::Final) {
     let mut it = Interprete::nuevo(prog, Path::new(raiz), salida, entrada, limite);
     let r = it.ejecutar_main(negar);
     (std::mem::take(&mut it.eventos), r)

@@ -117,12 +117,11 @@ impl<'a> Comprobador<'a> {
                 }
                 Some(rv) => {
                     t = self.expr(&a.expr, false, false);
-                    if let Some(v) = self.lookup(rv) {
-                        if a.modo == Modo::Mut && !v.mutable {
+                    if let Some(v) = self.lookup(rv)
+                        && a.modo == Modo::Mut && !v.mutable {
                             self.err_con("E0402", "prestamo_mut", format!("'{}' no es mutable: no se puede prestar con 'mut'", v.name), a.pos,
                                          vec![Arreglo::nuevo("declarar_mut", format!("declara 'let mut {}'", v.name))]);
                         }
-                    }
                 }
             }
         } else {

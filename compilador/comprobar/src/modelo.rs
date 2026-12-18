@@ -143,6 +143,9 @@ impl<K: std::hash::Hash + Eq + Clone, V> Orden<K, V> {
     }
 }
 
+/// Lo que distingue dos llamadas para no repetirlas: función y, por argumento, parámetro, modo y si es llave.
+type Firma = (String, Vec<(String, String, bool)>);
+
 fn fn_model(f: &Funcion, fns: &Orden<String, &Funcion>) -> Map<String, Value> {
     let mut keys: HashMap<String, String> = f.params.iter()
         .filter(|p| p.tipo.nombre == "Key" && !p.tipo.args.is_empty())
@@ -152,10 +155,10 @@ fn fn_model(f: &Funcion, fns: &Orden<String, &Funcion>) -> Map<String, Value> {
     walk(&f.cuerpo, &mut nodos);
     let mut restricts = Vec::new();
     for n in &nodos {
-        if let Nodo::Let(nombre, valor, linea) = n {
-            if let ExprK::Method { recv, nombre: m, args } = &valor.k {
-                if let ExprK::Var(r) = &recv.k {
-                    if m == "restrict" && keys.contains_key(r) {
+        if let Nodo::Let(nombre, valor, linea) = n
+            && let ExprK::Method { recv, nombre: m, args } = &valor.k
+                && let ExprK::Var(r) = &recv.k
+                    && m == "restrict" && keys.contains_key(r) {
                         let k = keys[r].clone();
                         keys.insert(nombre.to_string(), k.clone());
                         let carpeta = match args.first().map(|a| &a.expr) {
@@ -165,29 +168,24 @@ fn fn_model(f: &Funcion, fns: &Orden<String, &Funcion>) -> Map<String, Value> {
                         };
                         restricts.push(json!({"de": r, "a": nombre, "llave": k, "carpeta": carpeta, "linea": linea}));
                     }
-                }
-            }
-        }
     }
     let mut uses: Orden<(String, String), Value> = Orden::default();
-    let mut calls: Vec<(Value, (String, Vec<(String, String, bool)>))> = Vec::new();
+    let mut calls: Vec<(Value, Firma)> = Vec::new();
     for n in &nodos {
         let Nodo::Expr(e) = n else { continue };
         match &e.k {
             ExprK::Method { recv, nombre, .. } => {
-                if let ExprK::Var(r) = &recv.k {
-                    if let Some(k) = keys.get(r) {
-                        if nombre != "restrict" {
+                if let ExprK::Var(r) = &recv.k
+                    && let Some(k) = keys.get(r)
+                        && nombre != "restrict" {
                             let eff = metodo_llave(k, nombre).and_then(|m| m.0);
                             uses.insert((r.clone(), nombre.clone()),
                                         json!({"variable": r, "llave": k, "metodo": nombre, "efecto": eff, "linea": e.pos.linea}));
                         }
-                    }
-                }
             }
             ExprK::Call { callee, args } => {
-                if let ExprK::Var(cn) = &callee.k {
-                    if let Some(callee_fn) = fns.get(cn) {
+                if let ExprK::Var(cn) = &callee.k
+                    && let Some(callee_fn) = fns.get(cn) {
                         let mut av = Vec::new();
                         let mut sig = Vec::new();
                         for (a, p) in args.iter().zip(&callee_fn.params) {
@@ -201,7 +199,6 @@ fn fn_model(f: &Funcion, fns: &Orden<String, &Funcion>) -> Map<String, Value> {
                         }
                         calls.push((json!({"fn": callee_fn.nombre, "args": av, "linea": e.pos.linea}), (callee_fn.nombre.clone(), sig)));
                     }
-                }
             }
             _ => {}
         }

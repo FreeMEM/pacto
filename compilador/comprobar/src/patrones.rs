@@ -19,11 +19,10 @@ impl<'a> Comprobador<'a> {
             return Some(if name == "Some" { vec![inner] } else { vec![] });
         }
         if enumeracion == Some("Result") || (enumeracion.is_none() && (name == "Ok" || name == "Err")) {
-            if let Some(x) = t {
-                if x.name == "Result" && x.args.len() == 2 {
+            if let Some(x) = t
+                && x.name == "Result" && x.args.len() == 2 {
                     return Some(vec![if name == "Ok" { x.args[0].clone() } else { x.args[1].clone() }]);
                 }
-            }
             return Some(vec![None]);
         }
         let vs = self.enums.get(enumeracion?)?;
@@ -37,12 +36,11 @@ impl<'a> Comprobador<'a> {
                 self.declare(v);
             }
             PatronK::Variant { enumeracion, nombre, subs } => {
-                if let Some(en) = enumeracion {
-                    if !self.enums.contains_key(en) {
+                if let Some(en) = enumeracion
+                    && !self.enums.contains_key(en) {
                         self.err("E0101", "nombre_no_definido", format!("no existe la enumeración '{en}'"), p.pos);
                         return;
                     }
-                }
                 if enumeracion.is_none() && !["Some", "None", "Ok", "Err"].contains(&nombre.as_str()) {
                     self.err("E0101", "nombre_no_definido",
                              format!("'{nombre}' no es una variante conocida; escribe Enumeracion.{nombre}"), p.pos);

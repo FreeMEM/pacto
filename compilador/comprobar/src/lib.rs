@@ -56,7 +56,7 @@ impl FnCtx {
     }
 }
 
-pub(crate) type Variantes = Vec<(String, Vec<(String, T)>)>;
+pub(crate) use tipos::Variantes;
 
 pub(crate) struct Comprobador<'a> {
     pub prog: &'a Programa,
@@ -434,12 +434,11 @@ impl<'a> Comprobador<'a> {
             Stmt::Assign { destino, valor, pos } => {
                 self.assign_target(destino, *pos);
                 let t = self.expr(valor, true, false);
-                if let ExprK::Var(n) = &destino.k {
-                    if let Some(v) = self.lookup(n) {
+                if let ExprK::Var(n) = &destino.k
+                    && let Some(v) = self.lookup(n) {
                         self.expect_type(&v.ty, &t, valor.pos, &format!("'{}'", v.name));
                         self.ctx().moved.remove(&v.uid);
                     }
-                }
                 false
             }
             Stmt::Return { valor, pos } => {

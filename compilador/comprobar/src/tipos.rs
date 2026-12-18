@@ -104,7 +104,10 @@ pub fn metodo_llave(kind: &str, metodo: &str) -> Option<(Option<&'static str>, u
 }
 
 /// Enumeraciones del preludio: IoError.
-pub fn preludio() -> Vec<(String, Vec<(String, Vec<(String, T)>)>)> {
+/// Las variantes de una enumeración: nombre y campos (nombre y tipo).
+pub type Variantes = Vec<(String, Vec<(String, T)>)>;
+
+pub fn preludio() -> Vec<(String, Variantes)> {
     vec![(
         "IoError".into(),
         vec![

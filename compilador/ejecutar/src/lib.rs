@@ -30,6 +30,9 @@ pub enum Ctl {
 
 type R<T> = Result<T, Ctl>;
 
+/// Cómo acabó `main`: código de salida y, si devolvió `Err`, su texto; o el fallo que lo paró.
+pub type Final = Result<(i32, Option<String>), Diag>;
+
 /// Un lugar donde se lee y se escribe: una variable, un campo o una posición de lista.
 #[derive(Clone)]
 enum Lugar {
@@ -177,11 +180,10 @@ impl<'p> Interprete<'p> {
     /// Comprueba rangos de enteros y tipos refinados en las fronteras.
     fn check_value(&mut self, tipo: Option<&str>, v: &Valor, pos: Pos) -> R<()> {
         let Some(name) = tipo else { return Ok(()) };
-        if rango(name).is_some() {
-            if let Valor::Int(n) = v {
+        if rango(name).is_some()
+            && let Valor::Int(n) = v {
                 self.check_int(*n, pos, Some(name))?;
             }
-        }
         if let Some(r) = self.refined.get(name).copied() {
             self.check_value(Some(&r.base.nombre), v, pos)?;
             let mut env = vec![Marco::default()];
@@ -195,7 +197,7 @@ impl<'p> Interprete<'p> {
 
     // --- ejecución ---
     /// Ejecuta `main`: (código de salida, error de `main` si devolvió `Err`) o el fallo que lo paró.
-    pub fn ejecutar_main(&mut self, negar: &[String]) -> Result<(i32, Option<String>), Diag> {
+    pub fn ejecutar_main(&mut self, negar: &[String]) -> Final {
         let Some(main) = self.fns.get("main").copied() else {
             return Err(Diag::nuevo("E0801", "main", "el programa no tiene fn main", Pos::default()));
         };
@@ -354,11 +356,10 @@ impl<'p> Interprete<'p> {
         match l {
             Lugar::Celda(c) => *c.borrow_mut() = v,
             Lugar::Campo(base, n) => {
-                if let Valor::Rec(r) = self.get(base)? {
-                    if let Some(slot) = r.borrow_mut().campos.iter_mut().find(|(k, _)| k == n) {
+                if let Valor::Rec(r) = self.get(base)?
+                    && let Some(slot) = r.borrow_mut().campos.iter_mut().find(|(k, _)| k == n) {
                         slot.1 = v;
                     }
-                }
             }
             Lugar::Indice(base, i, pos) => {
                 if let Valor::List(l) = self.get(base)? {
@@ -495,11 +496,10 @@ impl<'p> Interprete<'p> {
             }
             ExprK::Bin { op, izq, der } => self.e_bin(op, izq, der, e.pos, env),
             ExprK::Field { base, nombre } => {
-                if let ExprK::Var(b) = &base.k {
-                    if self.enums.contains(b) && !Self::sombreado(env, b) {
+                if let ExprK::Var(b) = &base.k
+                    && self.enums.contains(b) && !Self::sombreado(env, b) {
                         return Ok(enumv(b, nombre, vec![]));
                     }
-                }
                 match self.eval(base, env)? {
                     Valor::Rec(r) => Ok(r.borrow().campo(nombre).cloned().unwrap_or(Valor::Unit)),
                     _ => Err(self.trap("R0099", "interno", format!("'{nombre}' no es un campo"), e.pos)),
@@ -715,13 +715,12 @@ impl<'p> Interprete<'p> {
             Item::Enum(e) if e.nombre == en => Some(e),
             _ => None,
         });
-        if let Some(n) = nodo {
-            if let Some(v) = n.variantes.iter().find(|v| v.nombre == variante) {
+        if let Some(n) = nodo
+            && let Some(v) = n.variantes.iter().find(|v| v.nombre == variante) {
                 for (c, x) in v.campos.iter().zip(&vals) {
                     self.check_value(Some(&c.tipo.nombre), x, pos)?;
                 }
             }
-        }
         Ok(enumv(en, variante, vals))
     }
 
@@ -756,12 +755,11 @@ impl<'p> Interprete<'p> {
     }
 
     fn e_method(&mut self, recv: &Expr, n: &str, args: &[Arg], pos: Pos, env: &mut Vec<Marco>) -> R<Valor> {
-        if let ExprK::Var(b) = &recv.k {
-            if self.enums.contains(b) && !Self::sombreado(env, b) {
+        if let ExprK::Var(b) = &recv.k
+            && self.enums.contains(b) && !Self::sombreado(env, b) {
                 let b = b.clone();
                 return self.constructor(&b, n, args, pos, env);
             }
-        }
         let lugar = if matches!(recv.k, ExprK::Var(_) | ExprK::Field { .. } | ExprK::Index { .. }) {
             self.place(recv, env)?
         } else {
@@ -891,10 +889,10 @@ impl<'p> Interprete<'p> {
                     "read_text" => std::fs::read(&full).and_then(|b| {
                         String::from_utf8(b).map_err(|e| std::io::Error::new(std::io::ErrorKind::InvalidData, e.to_string()))
                     }).map(|s| Valor::Str(llaves::saltos_universales(&s))),
-                    "list" => std::fs::read_dir(&full).and_then(|d| {
+                    "list" => std::fs::read_dir(&full).map(|d| {
                         let mut v: Vec<String> = d.filter_map(|x| x.ok()).map(|x| x.file_name().to_string_lossy().into_owned()).collect();
                         v.sort();
-                        Ok(lista(v.into_iter().map(Valor::Str).collect()))
+                        lista(v.into_iter().map(Valor::Str).collect())
                     }),
                     _ => std::fs::write(&full, texto(1)).map(|_| Valor::Unit),
                 };
@@ -908,12 +906,11 @@ impl<'p> Interprete<'p> {
     }
 
     fn plazo(&mut self, pos: Pos) -> R<()> {
-        if let (Some(h), Some(l)) = (self.hasta, self.limite) {
-            if Instant::now() > h {
+        if let (Some(h), Some(l)) = (self.hasta, self.limite)
+            && Instant::now() > h {
                 return Err(self.trap("R0010", "tiempo_agotado",
                                      format!("el programa lleva más de {} s sin terminar; ¿un bucle que no acaba nunca?", fmt_g(l)), pos));
             }
-        }
         Ok(())
     }
 }

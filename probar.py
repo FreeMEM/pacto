@@ -84,10 +84,20 @@ with tempfile.TemporaryDirectory() as raiz:
     fails += not good
     print(("ok   " if good else "FALLA"), "una llave no sube por la pila aunque falte el comprobador", f"({codigo})")
 total = len(CASES) + 3
+# El compilador en Rust (compilador/): si está construido, cargo test compara su binario con los oros del prototipo.
+import shutil
+if os.path.exists("compilador/target/release/pacto") and shutil.which("cargo"):
+    print("\nCompilador en Rust (cargo test en compilador/):", flush=True)
+    r = subprocess.run(["cargo", "test", "-q"], cwd="compilador", capture_output=True, text=True)
+    good = r.returncode == 0
+    fails += not good
+    total += 1
+    print(("ok   " if good else "FALLA"), "el binario de Rust da lo mismo que el prototipo (cargo test)")
+    if not good:
+        print(r.stdout[-3000:] + r.stderr[-3000:])
 print(f"\n{total - fails} de {total} casos correctos")
 # El patio en el navegador: un bucle sin fin lo para el intérprete (8 s) antes que el vigilante (12 s). Necesita node y
 # Chrome; sin ellos se dice y no cuenta como fallo.
-import shutil
 if shutil.which("node") and os.path.exists("patio/index.html"):
     print("\nPatio en Chrome sin ventana (unos 40 s):", flush=True)
     r = subprocess.run(["node", "patio/probar.mjs"])
