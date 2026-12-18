@@ -13,7 +13,7 @@ Pacto lo escribe una IA y lo dirige una persona que **nunca mira el código fuen
 ## Objetivos
 
 - **O1. Sustituir al prototipo.** El compilador acepta y rechaza los mismos programas de Pacto 0.1, con los mismos códigos (E…, W…, R…), y da el mismo JSON en `check --json`, `modelo`, `traza`, `resumen` y `explica`. PactoCode deja de llamar a `python3` y llama al binario `pacto`.
-- **O2. Código nativo rápido.** `pacto build` genera ejecutables para x86-64 y ARM64 (y WASM) que corren en la misma liga que el C equivalente.
+- **O2. Más rápido que C.** `pacto build` genera ejecutables para x86-64 y ARM64 (y WASM). La meta de Francisco es ganar al C equivalente, no igualarlo.
 - **O3. Semántica pensada para la velocidad (Pacto 0.2).** Préstamos que se devuelven, campos que se prestan, efecto `alloc`, arrays de tamaño fijo, números en coma flotante y comprobaciones que desaparecen cuando están demostradas.
 - **O4. Sin Python en el repositorio.** El patio de juegos corre el compilador compilado a WASM, y las pruebas y los generadores (`probar.py`, `patio/construir.py`, `estudio/construir.py`) pasan a Rust.
 
@@ -93,8 +93,8 @@ Cada fase es un PR que deja todo funcionando.
 | Fase | Qué entrega | Se da por buena cuando |
 | --- | --- | --- |
 | F1. Paridad | Sintaxis, comprobador, MIR, intérprete y las órdenes de hoy en Rust. PR en `pactocode` para que use `pacto` en vez de `python3` | Los 26 casos de `probar.py`, portados a `cargo test`, dan los mismos códigos y salidas; el JSON de `modelo` y `traza` es el mismo; PactoCode funciona sin `python3` |
-| F2. Nativo | `pacto build` con LLVM para x86-64 y ARM64 (cruzado con `--target`), `pacto-rt`, y una batería de pruebas de rendimiento en `bancos/` con su versión en C y en Rust | Los ejemplos compilados dan lo mismo que el intérprete; la batería queda a ≤ 1,25× del tiempo de C con `clang -O2` |
-| F3. Velocidad | Las reglas 1 a 7 de arriba, en el comprobador, la MIR, el intérprete y LLVM, más la especificación 0.2 | La batería, reescrita con la semántica nueva, queda a ≤ 1,1× de C; los bucles calientes de la batería quedan sin `alloc` y sin comprobaciones restantes |
+| F2. Nativo | `pacto build` con LLVM para x86-64 y ARM64 (cruzado con `--target`), `pacto-rt`, y una batería de pruebas de rendimiento en `bancos/` con su versión en C y en Rust | Los ejemplos compilados dan lo mismo que el intérprete; la batería queda a ≤ 1,25× del tiempo de C con `clang -O2` (todavía con todas las comprobaciones: es el punto de partida) |
+| F3. Velocidad | Las reglas 1 a 7 de arriba, en el comprobador, la MIR, el intérprete y LLVM, más la especificación 0.2 | La batería, reescrita con la semántica nueva, es **más rápida que C** en conjunto (media geométrica < 1,0× del C normal) y en ninguna prueba pasa de 1,05×; los bucles calientes quedan sin `alloc` y sin comprobaciones restantes |
 | F4. Sin Python | El compilador compilado a WASM dentro del patio; `--target wasm32-wasip1`; `probar.py` y los `construir.py` en Rust; fuera `pacto/` | No queda ningún `.py` en el repositorio; el patio pasa su prueba en Chrome |
 
 Notas de las fases (decisiones de Claude):
@@ -102,7 +102,7 @@ Notas de las fases (decisiones de Claude):
 - **F1 conserva la semántica 0.1**, también que leer un campo copia, para que la paridad sea exacta. La semántica cambia en F3, con sus propios casos en `fallos/`.
 - **Paquetes de PactoCode.** `app/escritorio/empaquetar/preparar.sh` copia hoy el prototipo de Python en el paquete. En F1 copiará el binario `pacto`. `clang` es dependencia opcional: solo hace falta para `pacto build`.
 - **ARM64** se compila de forma cruzada y se prueba con `qemu-aarch64` si está instalado, o en una Raspberry Pi.
-- **Las metas de ≤ 1,25× y ≤ 1,1× de C** son mías, para tener una cifra que perseguir; se miden en la misma máquina y se apuntan con la máquina y la fecha.
+- **Más rápido que C** (meta de Francisco). Pacto solo puede ganar donde sabe más que C: no hay alias (C solo lo sabe con `restrict`), las comprobaciones demostradas desaparecen, la disposición en memoria la elige el compilador y nada se copia sin decirlo. Para que la comparación sea limpia, cada prueba tiene tres versiones: C normal (`clang -O2`), C afinado a mano (`restrict`, `-O3`) y Rust (`--release`). La meta se mide contra el C normal y se informa también contra el afinado. Las cifras se apuntan con la máquina y la fecha. La meta de F2 (≤ 1,25×) es mía: el punto de partida antes de la semántica nueva.
 
 Batería de F2/F3 (`bancos/`): sumar los importes de un CSV grande (texto, análisis, enteros), ordenar una lista de registros, buscar palabras en un texto largo, y un cálculo numérico en `F64` (en F3, cuando haya coma flotante).
 
