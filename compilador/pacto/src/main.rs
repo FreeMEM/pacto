@@ -27,7 +27,10 @@ pub struct Frente {
 pub fn frente(fuente: String) -> Frente {
     match analizar(&fuente) {
         Err(e) => Frente { fuente, prog: None, errores: vec![e], avisos: vec![] },
-        Ok(p) => Frente { fuente, prog: Some(p), errores: vec![], avisos: vec![] },
+        Ok(p) => {
+            let (errores, avisos) = pacto_comprobar::comprobar(&p, "");
+            Frente { fuente, prog: Some(p), errores, avisos }
+        }
     }
 }
 
