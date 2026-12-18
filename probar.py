@@ -23,6 +23,8 @@ CASES = [
     ("fallos/f13_desbordamiento.pacto", 3, "R0003", None),
     ("fallos/f15_recursion_sin_fin.pacto", 3, "R0009", None),
     ("fallos/f16_bucle_sin_fin.pacto", 3, "R0010", None),
+    ("fallos/f17_llave_devuelta.pacto", 1, "E0304", None),
+    ("fallos/f18_llave_en_lista.pacto", 1, "E0302", None),
 ]
 
 # f14 necesita un enlace simbólico que lleve fuera de la carpeta de la llave: se monta en una carpeta temporal
@@ -67,7 +69,21 @@ with tempfile.TemporaryDirectory() as raiz:
     good = codigo == "R0007" and not os.path.exists(os.path.join(raiz, "escrito.txt"))
     fails += not good
     print(("ok   " if good else "FALLA"), "FsRead no escribe aunque falte el comprobador", f"({codigo})")
-total = len(CASES) + 2
+# Y tampoco deja que una llave suba por la pila: sin comprobador, devolverla para con R0007 antes de que se use.
+with tempfile.TemporaryDirectory() as raiz:
+    with open(os.path.join(raiz, "secreto.txt"), "w") as f: f.write("contenido secreto")
+    os.makedirs(os.path.join(raiz, "datos"))
+    prog = parse('module prueba.sube\nfn sube(k: Key[FsRead]) -> Key[FsRead] {\n    k\n}\n'
+                 'fn main(out: Key[Console], k: Key[FsRead]) effects { console.print, fs.read } {\n'
+                 '    let d = k.restrict("datos");\n    let s = sube(k);\n    out.print(s.read_text("secreto.txt"));\n}\n')
+    try:
+        Interp(prog, root=raiz).run_main(); codigo = None
+    except Trap as t:
+        codigo = t.code
+    good = codigo == "R0007"
+    fails += not good
+    print(("ok   " if good else "FALLA"), "una llave no sube por la pila aunque falte el comprobador", f"({codigo})")
+total = len(CASES) + 3
 print(f"\n{total - fails} de {total} casos correctos")
 # El patio en el navegador: un bucle sin fin lo para el intérprete (8 s) antes que el vigilante (12 s). Necesita node y
 # Chrome; sin ellos se dice y no cuenta como fallo.
