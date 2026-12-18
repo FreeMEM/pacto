@@ -1,0 +1,138 @@
+{
+ "archivo": "fallos/f12_salir_de_la_carpeta.pacto",
+ "fuente": "module fallos.carpeta\n\n// Un programa hostil: con una llave restringida a datos/\n// intenta leer un archivo de fuera.\nfn main(out: Key[Console], disk: Key[FsRead]) effects { console.print, fs.read } {\n    let data = disk.restrict(\"datos\");\n    match data.read_text(\"../secreto.txt\") {\n        Ok(t) => out.print(\"¡Leído!: \" + t),\n        Err(IoError.Denied) => out.print(\"Denegado: la llave no llega ahí\"),\n        Err(e) => out.print(\"Otro error: \" + e.to_text()),\n    }\n}\n",
+ "modelo": {
+  "modulo": "fallos.carpeta",
+  "nivel": 1,
+  "funciones": [
+   {
+    "nombre": "main",
+    "pub": false,
+    "doc": "",
+    "linea": 5,
+    "parametros": [
+     {
+      "nombre": "out",
+      "modo": "own",
+      "tipo": "Key[Console]"
+     },
+     {
+      "nombre": "disk",
+      "modo": "own",
+      "tipo": "Key[FsRead]"
+     }
+    ],
+    "devuelve": "()",
+    "efectos": [
+     "console.print",
+     "fs.read"
+    ],
+    "pura": false,
+    "requires": [],
+    "ensures": [],
+    "restricciones": [
+     {
+      "de": "disk",
+      "a": "data",
+      "llave": "FsRead",
+      "carpeta": "datos",
+      "linea": 6
+     }
+    ],
+    "usos_de_llave": [
+     {
+      "variable": "data",
+      "llave": "FsRead",
+      "metodo": "read_text",
+      "efecto": "fs.read",
+      "linea": 7
+     },
+     {
+      "variable": "out",
+      "llave": "Console",
+      "metodo": "print",
+      "efecto": "console.print",
+      "linea": 10
+     }
+    ],
+    "llamadas": [],
+    "explicacion": [
+     "Recibe out, una llave de la consola y disk, una llave de lectura de disco.",
+     "Puede escribir en pantalla y leer archivos.",
+     "Limita su llave de lectura de disco a la carpeta datos/."
+    ]
+   }
+  ],
+  "tipos": [],
+  "llaves_pedidas": [
+   "Console",
+   "FsRead"
+  ]
+ },
+ "eventos": [
+  {
+   "id": 0,
+   "t": "llamada",
+   "nivel": 0,
+   "fn": "main",
+   "desde": null,
+   "args": {
+    "out": {
+     "modo": "own",
+     "valor": "<llave Console>"
+    },
+    "disk": {
+     "modo": "own",
+     "valor": "<llave FsRead: raíz>"
+    }
+   }
+  },
+  {
+   "id": 1,
+   "t": "restriccion",
+   "nivel": 1,
+   "fn": "main",
+   "llave": "<llave FsRead: raíz>",
+   "variable": "disk",
+   "nueva": "<llave FsRead: datos/>"
+  },
+  {
+   "id": 2,
+   "t": "efecto",
+   "nivel": 1,
+   "fn": "main",
+   "efecto": "fs.read",
+   "metodo": "read_text",
+   "llave": "<llave FsRead: datos/>",
+   "variable": "data",
+   "detalle": [
+    "\"../secreto.txt\""
+   ],
+   "resultado": "Err(IoError.Denied)"
+  },
+  {
+   "id": 3,
+   "t": "efecto",
+   "nivel": 1,
+   "fn": "main",
+   "efecto": "console.print",
+   "metodo": "print",
+   "llave": "<llave Console>",
+   "variable": "out",
+   "detalle": [
+    "\"Denegado: la llave no llega ahí\""
+   ],
+   "resultado": "()"
+  },
+  {
+   "id": 4,
+   "t": "retorno",
+   "nivel": 0,
+   "fn": "main",
+   "valor": "()"
+  }
+ ],
+ "salida": "Denegado: la llave no llega ahí\n",
+ "codigo": 0,
+ "diagnosticos": []
+}

@@ -1,0 +1,201 @@
+{
+ "archivo": "ejemplos/descuentos.pacto",
+ "fuente": "module ejemplos.descuentos level 1\n\n// Un tipo refinado: un U32 que nunca pasa de 100.\ntype Percent = U32 where value <= 100\n\n/// Precio en céntimos tras aplicar un descuento.\nfn apply_discount(price: U64, discount: Percent) -> U64\n    requires price > 0 \"el precio no puede ser cero\"\n    ensures result <= price \"nunca cobra más que el precio original\"\n{\n    price - price * discount / 100\n}\n\nfn main(out: Key[Console]) effects { console.print } {\n    let price: U64 = 2500;\n    let final_price = apply_discount(price, Percent(20));\n    out.print(\"Precio final: \" + final_price.to_text() + \" céntimos\");\n}\n",
+ "modelo": {
+  "modulo": "ejemplos.descuentos",
+  "nivel": 1,
+  "funciones": [
+   {
+    "nombre": "apply_discount",
+    "pub": false,
+    "doc": "Precio en céntimos tras aplicar un descuento.",
+    "linea": 7,
+    "parametros": [
+     {
+      "nombre": "price",
+      "modo": "own",
+      "tipo": "U64"
+     },
+     {
+      "nombre": "discount",
+      "modo": "own",
+      "tipo": "Percent"
+     }
+    ],
+    "devuelve": "U64",
+    "efectos": [],
+    "pura": true,
+    "requires": [
+     {
+      "codigo": "price > 0",
+      "frase": "el precio no puede ser cero"
+     }
+    ],
+    "ensures": [
+     {
+      "codigo": "result <= price",
+      "frase": "nunca cobra más que el precio original"
+     }
+    ],
+    "restricciones": [],
+    "usos_de_llave": [],
+    "llamadas": [],
+    "explicacion": [
+     "Precio en céntimos tras aplicar un descuento.",
+     "Recibe price (U64, se le entrega) y discount (Percent, se le entrega).",
+     "Devuelve U64.",
+     "Es pura: no toca pantalla, teclado, disco ni reloj.",
+     "Exige: el precio no puede ser cero.",
+     "Garantiza: nunca cobra más que el precio original."
+    ]
+   },
+   {
+    "nombre": "main",
+    "pub": false,
+    "doc": "",
+    "linea": 14,
+    "parametros": [
+     {
+      "nombre": "out",
+      "modo": "own",
+      "tipo": "Key[Console]"
+     }
+    ],
+    "devuelve": "()",
+    "efectos": [
+     "console.print"
+    ],
+    "pura": false,
+    "requires": [],
+    "ensures": [],
+    "restricciones": [],
+    "usos_de_llave": [
+     {
+      "variable": "out",
+      "llave": "Console",
+      "metodo": "print",
+      "efecto": "console.print",
+      "linea": 17
+     }
+    ],
+    "llamadas": [
+     {
+      "fn": "apply_discount",
+      "args": [
+       {
+        "parametro": "price",
+        "modo": "own",
+        "expresion": "price",
+        "llave": false,
+        "tipo_llave": null
+       },
+       {
+        "parametro": "discount",
+        "modo": "own",
+        "expresion": "Percent(20)",
+        "llave": false,
+        "tipo_llave": null
+       }
+      ],
+      "linea": 16
+     }
+    ],
+    "explicacion": [
+     "Recibe out, una llave de la consola.",
+     "Puede escribir en pantalla.",
+     "Usa apply_discount."
+    ]
+   }
+  ],
+  "tipos": [
+   {
+    "nombre": "Percent",
+    "clase": "refined"
+   }
+  ],
+  "llaves_pedidas": [
+   "Console"
+  ]
+ },
+ "eventos": [
+  {
+   "id": 0,
+   "t": "llamada",
+   "nivel": 0,
+   "fn": "main",
+   "desde": null,
+   "args": {
+    "out": {
+     "modo": "own",
+     "valor": "<llave Console>"
+    }
+   }
+  },
+  {
+   "id": 1,
+   "t": "llamada",
+   "nivel": 1,
+   "fn": "apply_discount",
+   "desde": "main",
+   "args": {
+    "price": {
+     "modo": "own",
+     "valor": "2500"
+    },
+    "discount": {
+     "modo": "own",
+     "valor": "20"
+    }
+   }
+  },
+  {
+   "id": 2,
+   "t": "contrato",
+   "nivel": 2,
+   "fn": "apply_discount",
+   "clase": "requires",
+   "texto": "el precio no puede ser cero",
+   "ok": true
+  },
+  {
+   "id": 3,
+   "t": "contrato",
+   "nivel": 2,
+   "fn": "apply_discount",
+   "clase": "ensures",
+   "texto": "nunca cobra más que el precio original",
+   "ok": true
+  },
+  {
+   "id": 4,
+   "t": "retorno",
+   "nivel": 1,
+   "fn": "apply_discount",
+   "valor": "2000"
+  },
+  {
+   "id": 5,
+   "t": "efecto",
+   "nivel": 1,
+   "fn": "main",
+   "efecto": "console.print",
+   "metodo": "print",
+   "llave": "<llave Console>",
+   "variable": "out",
+   "detalle": [
+    "\"Precio final: 2000 céntimos\""
+   ],
+   "resultado": "()"
+  },
+  {
+   "id": 6,
+   "t": "retorno",
+   "nivel": 0,
+   "fn": "main",
+   "valor": "()"
+  }
+ ],
+ "salida": "Precio final: 2000 céntimos\n",
+ "codigo": 0,
+ "diagnosticos": []
+}

@@ -1,0 +1,320 @@
+{
+ "archivo": "ejemplos/contadores.pacto",
+ "fuente": "module ejemplos.contadores\n\ntype Counter {\n    name: Text,\n    count: U32,\n}\n\n/// Suma 'by' al contador. 'mut' en la firma y en la llamada: quien lee\n/// bump(mut visits, 3) sabe que visits va a cambiar sin abrir esta función.\nfn bump(c: mut Counter, by: U32)\n    requires by > 0 \"hay que sumar al menos 1\"\n    ensures c.count == old(c.count) + by \"el contador sube exactamente 'by'\"\n{\n    c.count = c.count + by;\n}\n\n/// Texto del contador, por ejemplo \"visitas: 5\".\nfn label(c: ref Counter) -> Text {\n    c.name + \": \" + c.count.to_text()\n}\n\nfn main(out: Key[Console]) effects { console.print } {\n    let mut visits = Counter { name: \"visitas\", count: 0 };\n    bump(mut visits, 3);\n    bump(mut visits, 2);\n    out.print(label(ref visits));\n}\n",
+ "modelo": {
+  "modulo": "ejemplos.contadores",
+  "nivel": 1,
+  "funciones": [
+   {
+    "nombre": "bump",
+    "pub": false,
+    "doc": "Suma 'by' al contador. 'mut' en la firma y en la llamada: quien lee bump(mut visits, 3) sabe que visits va a cambiar sin abrir esta función.",
+    "linea": 10,
+    "parametros": [
+     {
+      "nombre": "c",
+      "modo": "mut",
+      "tipo": "Counter"
+     },
+     {
+      "nombre": "by",
+      "modo": "own",
+      "tipo": "U32"
+     }
+    ],
+    "devuelve": "()",
+    "efectos": [],
+    "pura": true,
+    "requires": [
+     {
+      "codigo": "by > 0",
+      "frase": "hay que sumar al menos 1"
+     }
+    ],
+    "ensures": [
+     {
+      "codigo": "c.count == old(c.count) + by",
+      "frase": "el contador sube exactamente 'by'"
+     }
+    ],
+    "restricciones": [],
+    "usos_de_llave": [],
+    "llamadas": [],
+    "explicacion": [
+     "Suma 'by' al contador. 'mut' en la firma y en la llamada: quien lee bump(mut visits, 3) sabe que visits va a cambiar sin abrir esta función.",
+     "Recibe c (Counter, prestado para modificar) y by (U32, se le entrega).",
+     "Es pura: no toca pantalla, teclado, disco ni reloj.",
+     "Exige: hay que sumar al menos 1.",
+     "Garantiza: el contador sube exactamente 'by'."
+    ]
+   },
+   {
+    "nombre": "label",
+    "pub": false,
+    "doc": "Texto del contador, por ejemplo \"visitas: 5\".",
+    "linea": 18,
+    "parametros": [
+     {
+      "nombre": "c",
+      "modo": "ref",
+      "tipo": "Counter"
+     }
+    ],
+    "devuelve": "Text",
+    "efectos": [],
+    "pura": true,
+    "requires": [],
+    "ensures": [],
+    "restricciones": [],
+    "usos_de_llave": [],
+    "llamadas": [],
+    "explicacion": [
+     "Texto del contador, por ejemplo \"visitas: 5\".",
+     "Recibe c (Counter, prestado para leer).",
+     "Devuelve Text.",
+     "Es pura: no toca pantalla, teclado, disco ni reloj."
+    ]
+   },
+   {
+    "nombre": "main",
+    "pub": false,
+    "doc": "",
+    "linea": 22,
+    "parametros": [
+     {
+      "nombre": "out",
+      "modo": "own",
+      "tipo": "Key[Console]"
+     }
+    ],
+    "devuelve": "()",
+    "efectos": [
+     "console.print"
+    ],
+    "pura": false,
+    "requires": [],
+    "ensures": [],
+    "restricciones": [],
+    "usos_de_llave": [
+     {
+      "variable": "out",
+      "llave": "Console",
+      "metodo": "print",
+      "efecto": "console.print",
+      "linea": 26
+     }
+    ],
+    "llamadas": [
+     {
+      "fn": "bump",
+      "args": [
+       {
+        "parametro": "c",
+        "modo": "mut",
+        "expresion": "visits",
+        "llave": false,
+        "tipo_llave": null
+       },
+       {
+        "parametro": "by",
+        "modo": "own",
+        "expresion": "3",
+        "llave": false,
+        "tipo_llave": null
+       }
+      ],
+      "linea": 24
+     },
+     {
+      "fn": "label",
+      "args": [
+       {
+        "parametro": "c",
+        "modo": "ref",
+        "expresion": "visits",
+        "llave": false,
+        "tipo_llave": null
+       }
+      ],
+      "linea": 26
+     }
+    ],
+    "explicacion": [
+     "Recibe out, una llave de la consola.",
+     "Puede escribir en pantalla.",
+     "Usa bump y label."
+    ]
+   }
+  ],
+  "tipos": [
+   {
+    "nombre": "Counter",
+    "clase": "record"
+   }
+  ],
+  "llaves_pedidas": [
+   "Console"
+  ]
+ },
+ "eventos": [
+  {
+   "id": 0,
+   "t": "llamada",
+   "nivel": 0,
+   "fn": "main",
+   "desde": null,
+   "args": {
+    "out": {
+     "modo": "own",
+     "valor": "<llave Console>"
+    }
+   }
+  },
+  {
+   "id": 1,
+   "t": "llamada",
+   "nivel": 1,
+   "fn": "bump",
+   "desde": "main",
+   "args": {
+    "c": {
+     "modo": "mut",
+     "valor": "Counter { name: \"visitas\", count: 0 }"
+    },
+    "by": {
+     "modo": "own",
+     "valor": "3"
+    }
+   }
+  },
+  {
+   "id": 2,
+   "t": "contrato",
+   "nivel": 2,
+   "fn": "bump",
+   "clase": "requires",
+   "texto": "hay que sumar al menos 1",
+   "ok": true
+  },
+  {
+   "id": 3,
+   "t": "cambio",
+   "nivel": 2,
+   "fn": "bump",
+   "var": "c",
+   "destino": "c.count",
+   "valor": "Counter { name: \"visitas\", count: 3 }"
+  },
+  {
+   "id": 4,
+   "t": "contrato",
+   "nivel": 2,
+   "fn": "bump",
+   "clase": "ensures",
+   "texto": "el contador sube exactamente 'by'",
+   "ok": true
+  },
+  {
+   "id": 5,
+   "t": "retorno",
+   "nivel": 1,
+   "fn": "bump",
+   "valor": "()"
+  },
+  {
+   "id": 6,
+   "t": "llamada",
+   "nivel": 1,
+   "fn": "bump",
+   "desde": "main",
+   "args": {
+    "c": {
+     "modo": "mut",
+     "valor": "Counter { name: \"visitas\", count: 3 }"
+    },
+    "by": {
+     "modo": "own",
+     "valor": "2"
+    }
+   }
+  },
+  {
+   "id": 7,
+   "t": "contrato",
+   "nivel": 2,
+   "fn": "bump",
+   "clase": "requires",
+   "texto": "hay que sumar al menos 1",
+   "ok": true
+  },
+  {
+   "id": 8,
+   "t": "cambio",
+   "nivel": 2,
+   "fn": "bump",
+   "var": "c",
+   "destino": "c.count",
+   "valor": "Counter { name: \"visitas\", count: 5 }"
+  },
+  {
+   "id": 9,
+   "t": "contrato",
+   "nivel": 2,
+   "fn": "bump",
+   "clase": "ensures",
+   "texto": "el contador sube exactamente 'by'",
+   "ok": true
+  },
+  {
+   "id": 10,
+   "t": "retorno",
+   "nivel": 1,
+   "fn": "bump",
+   "valor": "()"
+  },
+  {
+   "id": 11,
+   "t": "llamada",
+   "nivel": 1,
+   "fn": "label",
+   "desde": "main",
+   "args": {
+    "c": {
+     "modo": "ref",
+     "valor": "Counter { name: \"visitas\", count: 5 }"
+    }
+   }
+  },
+  {
+   "id": 12,
+   "t": "retorno",
+   "nivel": 1,
+   "fn": "label",
+   "valor": "\"visitas: 5\""
+  },
+  {
+   "id": 13,
+   "t": "efecto",
+   "nivel": 1,
+   "fn": "main",
+   "efecto": "console.print",
+   "metodo": "print",
+   "llave": "<llave Console>",
+   "variable": "out",
+   "detalle": [
+    "\"visitas: 5\""
+   ],
+   "resultado": "()"
+  },
+  {
+   "id": 14,
+   "t": "retorno",
+   "nivel": 0,
+   "fn": "main",
+   "valor": "()"
+  }
+ ],
+ "salida": "visitas: 5\n",
+ "codigo": 0,
+ "diagnosticos": []
+}

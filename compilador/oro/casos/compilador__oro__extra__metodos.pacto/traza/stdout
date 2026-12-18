@@ -1,0 +1,1108 @@
+{
+ "archivo": "compilador/oro/extra/metodos.pacto",
+ "fuente": "module extra.metodos\n// Funciona: recorre los métodos de Text, List, Option y Result, y las formas de control.\n\ntype Punto { x: I64, y: I64 }\n\nenum Color { Rojo, Verde, Azul(intensidad: U8) }\n\ntype Nota = U8 where value <= 10\n\n/// Suma los elementos de una lista.\nfn suma(l: ref List[I64]) -> I64\n    ensures result >= 0 \"la suma de positivos no baja de cero\"\n{\n    let mut t: I64 = 0;\n    for x in l { t += x; }\n    t\n}\n\n/// Mueve un punto.\nfn mover(p: mut Punto, dx: I64)\n    requires dx != 0 \"hay que moverse algo\"\n    ensures p.x == old(p.x) + dx\n{\n    p.x = p.x + dx;\n}\n\n/// Nombre de un color.\nfn nombre(c: ref Color) -> Text {\n    match c {\n        Color.Rojo => \"rojo\",\n        Color.Verde => \"verde\",\n        Color.Azul(i) => \"azul \" + i.to_text(),\n    }\n}\n\n/// Primer número de un texto, o error.\nfn primero(t: ref Text) -> Option[I64] {\n    let partes = t.split(\",\");\n    let n = partes[0].trim().parse_int()?;\n    Some(n * 2)\n}\n\nfn main(out: Key[Console]) effects { console.print } {\n    let mut l = [3, 1, 2];\n    l.push(10);\n    out.print(l);\n    out.print(l.len());\n    out.print(l.is_empty());\n    out.print(l.contains(10));\n    out.print(l.get(1));\n    out.print(l.get(9));\n    let ultimo = l.pop();\n    out.print(ultimo);\n    out.print(suma(ref l));\n    l[0] = 7;\n    out.print(l[0]);\n    let t = \"  Hola,Mundo  \";\n    out.print(t.trim());\n    out.print(t.to_upper());\n    out.print(t.split(\",\"));\n    out.print(\"a\\nb\\nc\".lines());\n    out.print(t.contains(\"Mundo\"));\n    out.print(t.trim().starts_with(\"Hola\"));\n    out.print(\"42\".parse_int());\n    out.print(\"x\".parse_int().is_none());\n    out.print(\"x\".parse_int().unwrap_or(5));\n    out.print(\"\".is_empty());\n    let t1 = \"21, 3\";\n    out.print(primero(ref t1));\n    let t2 = \"nada\";\n    out.print(primero(ref t2));\n    let r: Result[I64, Text] = Ok(1);\n    out.print(r.is_ok());\n    out.print(r.is_err());\n    let mut p = Punto { x: 1, y: 2 };\n    mover(mut p, 5);\n    p.y = 9;\n    out.print(p);\n    let cs = [Color.Rojo, Color.Azul(200), Color.Verde];\n    for c in cs { out.print(nombre(ref c)); }\n    let n = Nota(7);\n    out.print(n);\n    let mut i = 0;\n    while i < 3 { i += 1; }\n    out.print(i);\n    for k in 0..3 { out.print(k * k); }\n    let v = if i > 2 { \"grande\" } else { \"pequeño\" };\n    out.print(v);\n    let lit = match i { 1 => \"uno\", 3 => \"tres\", _ => \"otro\" };\n    out.print(lit);\n    let b = match i == 3 { true => \"sí\", false => \"no\" };\n    out.print(b);\n    out.print(not true or false and true);\n    out.print(-i);\n    out.print(());\n    out.print(\"comillas \\\"dentro\\\" y \\\\ barra\\ttab\");\n    let x = { let y = 2; y * 3 };\n    out.print(x);\n}\n",
+ "modelo": {
+  "modulo": "extra.metodos",
+  "nivel": 1,
+  "funciones": [
+   {
+    "nombre": "suma",
+    "pub": false,
+    "doc": "Suma los elementos de una lista.",
+    "linea": 11,
+    "parametros": [
+     {
+      "nombre": "l",
+      "modo": "ref",
+      "tipo": "List[I64]"
+     }
+    ],
+    "devuelve": "I64",
+    "efectos": [],
+    "pura": true,
+    "requires": [],
+    "ensures": [
+     {
+      "codigo": "result >= 0",
+      "frase": "la suma de positivos no baja de cero"
+     }
+    ],
+    "restricciones": [],
+    "usos_de_llave": [],
+    "llamadas": [],
+    "explicacion": [
+     "Suma los elementos de una lista.",
+     "Recibe l (List[I64], prestado para leer).",
+     "Devuelve I64.",
+     "Es pura: no toca pantalla, teclado, disco ni reloj.",
+     "Garantiza: la suma de positivos no baja de cero."
+    ]
+   },
+   {
+    "nombre": "mover",
+    "pub": false,
+    "doc": "Mueve un punto.",
+    "linea": 20,
+    "parametros": [
+     {
+      "nombre": "p",
+      "modo": "mut",
+      "tipo": "Punto"
+     },
+     {
+      "nombre": "dx",
+      "modo": "own",
+      "tipo": "I64"
+     }
+    ],
+    "devuelve": "()",
+    "efectos": [],
+    "pura": true,
+    "requires": [
+     {
+      "codigo": "dx != 0",
+      "frase": "hay que moverse algo"
+     }
+    ],
+    "ensures": [
+     {
+      "codigo": "p.x == old(p.x) + dx",
+      "frase": null
+     }
+    ],
+    "restricciones": [],
+    "usos_de_llave": [],
+    "llamadas": [],
+    "explicacion": [
+     "Mueve un punto.",
+     "Recibe p (Punto, prestado para modificar) y dx (I64, se le entrega).",
+     "Es pura: no toca pantalla, teclado, disco ni reloj.",
+     "Exige: hay que moverse algo.",
+     "Garantiza: p.x == old(p.x) + dx."
+    ]
+   },
+   {
+    "nombre": "nombre",
+    "pub": false,
+    "doc": "Nombre de un color.",
+    "linea": 28,
+    "parametros": [
+     {
+      "nombre": "c",
+      "modo": "ref",
+      "tipo": "Color"
+     }
+    ],
+    "devuelve": "Text",
+    "efectos": [],
+    "pura": true,
+    "requires": [],
+    "ensures": [],
+    "restricciones": [],
+    "usos_de_llave": [],
+    "llamadas": [],
+    "explicacion": [
+     "Nombre de un color.",
+     "Recibe c (Color, prestado para leer).",
+     "Devuelve Text.",
+     "Es pura: no toca pantalla, teclado, disco ni reloj."
+    ]
+   },
+   {
+    "nombre": "primero",
+    "pub": false,
+    "doc": "Primer número de un texto, o error.",
+    "linea": 37,
+    "parametros": [
+     {
+      "nombre": "t",
+      "modo": "ref",
+      "tipo": "Text"
+     }
+    ],
+    "devuelve": "Option[I64]",
+    "efectos": [],
+    "pura": true,
+    "requires": [],
+    "ensures": [],
+    "restricciones": [],
+    "usos_de_llave": [],
+    "llamadas": [],
+    "explicacion": [
+     "Primer número de un texto, o error.",
+     "Recibe t (Text, prestado para leer).",
+     "Devuelve Option[I64].",
+     "Es pura: no toca pantalla, teclado, disco ni reloj."
+    ]
+   },
+   {
+    "nombre": "main",
+    "pub": false,
+    "doc": "",
+    "linea": 43,
+    "parametros": [
+     {
+      "nombre": "out",
+      "modo": "own",
+      "tipo": "Key[Console]"
+     }
+    ],
+    "devuelve": "()",
+    "efectos": [
+     "console.print"
+    ],
+    "pura": false,
+    "requires": [],
+    "ensures": [],
+    "restricciones": [],
+    "usos_de_llave": [
+     {
+      "variable": "out",
+      "llave": "Console",
+      "metodo": "print",
+      "efecto": "console.print",
+      "linea": 98
+     }
+    ],
+    "llamadas": [
+     {
+      "fn": "suma",
+      "args": [
+       {
+        "parametro": "l",
+        "modo": "ref",
+        "expresion": "l",
+        "llave": false,
+        "tipo_llave": null
+       }
+      ],
+      "linea": 54
+     },
+     {
+      "fn": "primero",
+      "args": [
+       {
+        "parametro": "t",
+        "modo": "ref",
+        "expresion": "t1",
+        "llave": false,
+        "tipo_llave": null
+       }
+      ],
+      "linea": 69
+     },
+     {
+      "fn": "mover",
+      "args": [
+       {
+        "parametro": "p",
+        "modo": "mut",
+        "expresion": "p",
+        "llave": false,
+        "tipo_llave": null
+       },
+       {
+        "parametro": "dx",
+        "modo": "own",
+        "expresion": "5",
+        "llave": false,
+        "tipo_llave": null
+       }
+      ],
+      "linea": 76
+     },
+     {
+      "fn": "nombre",
+      "args": [
+       {
+        "parametro": "c",
+        "modo": "ref",
+        "expresion": "c",
+        "llave": false,
+        "tipo_llave": null
+       }
+      ],
+      "linea": 80
+     }
+    ],
+    "explicacion": [
+     "Recibe out, una llave de la consola.",
+     "Puede escribir en pantalla.",
+     "Usa mover, nombre, primero y suma."
+    ]
+   }
+  ],
+  "tipos": [
+   {
+    "nombre": "Punto",
+    "clase": "record"
+   },
+   {
+    "nombre": "Color",
+    "clase": "enum"
+   },
+   {
+    "nombre": "Nota",
+    "clase": "refined"
+   }
+  ],
+  "llaves_pedidas": [
+   "Console"
+  ]
+ },
+ "eventos": [
+  {
+   "id": 0,
+   "t": "llamada",
+   "nivel": 0,
+   "fn": "main",
+   "desde": null,
+   "args": {
+    "out": {
+     "modo": "own",
+     "valor": "<llave Console>"
+    }
+   }
+  },
+  {
+   "id": 1,
+   "t": "cambio",
+   "nivel": 1,
+   "fn": "main",
+   "var": "l",
+   "destino": "l.push(…)",
+   "valor": "[3, 1, 2, 10]"
+  },
+  {
+   "id": 2,
+   "t": "efecto",
+   "nivel": 1,
+   "fn": "main",
+   "efecto": "console.print",
+   "metodo": "print",
+   "llave": "<llave Console>",
+   "variable": "out",
+   "detalle": [
+    "[3, 1, 2, 10]"
+   ],
+   "resultado": "()"
+  },
+  {
+   "id": 3,
+   "t": "efecto",
+   "nivel": 1,
+   "fn": "main",
+   "efecto": "console.print",
+   "metodo": "print",
+   "llave": "<llave Console>",
+   "variable": "out",
+   "detalle": [
+    "4"
+   ],
+   "resultado": "()"
+  },
+  {
+   "id": 4,
+   "t": "efecto",
+   "nivel": 1,
+   "fn": "main",
+   "efecto": "console.print",
+   "metodo": "print",
+   "llave": "<llave Console>",
+   "variable": "out",
+   "detalle": [
+    "false"
+   ],
+   "resultado": "()"
+  },
+  {
+   "id": 5,
+   "t": "efecto",
+   "nivel": 1,
+   "fn": "main",
+   "efecto": "console.print",
+   "metodo": "print",
+   "llave": "<llave Console>",
+   "variable": "out",
+   "detalle": [
+    "true"
+   ],
+   "resultado": "()"
+  },
+  {
+   "id": 6,
+   "t": "efecto",
+   "nivel": 1,
+   "fn": "main",
+   "efecto": "console.print",
+   "metodo": "print",
+   "llave": "<llave Console>",
+   "variable": "out",
+   "detalle": [
+    "Some(1)"
+   ],
+   "resultado": "()"
+  },
+  {
+   "id": 7,
+   "t": "efecto",
+   "nivel": 1,
+   "fn": "main",
+   "efecto": "console.print",
+   "metodo": "print",
+   "llave": "<llave Console>",
+   "variable": "out",
+   "detalle": [
+    "None"
+   ],
+   "resultado": "()"
+  },
+  {
+   "id": 8,
+   "t": "cambio",
+   "nivel": 1,
+   "fn": "main",
+   "var": "l",
+   "destino": "l.pop()",
+   "valor": "[3, 1, 2]"
+  },
+  {
+   "id": 9,
+   "t": "efecto",
+   "nivel": 1,
+   "fn": "main",
+   "efecto": "console.print",
+   "metodo": "print",
+   "llave": "<llave Console>",
+   "variable": "out",
+   "detalle": [
+    "Some(10)"
+   ],
+   "resultado": "()"
+  },
+  {
+   "id": 10,
+   "t": "llamada",
+   "nivel": 1,
+   "fn": "suma",
+   "desde": "main",
+   "args": {
+    "l": {
+     "modo": "ref",
+     "valor": "[3, 1, 2]"
+    }
+   }
+  },
+  {
+   "id": 11,
+   "t": "cambio",
+   "nivel": 2,
+   "fn": "suma",
+   "var": "t",
+   "destino": "t",
+   "valor": "3"
+  },
+  {
+   "id": 12,
+   "t": "cambio",
+   "nivel": 2,
+   "fn": "suma",
+   "var": "t",
+   "destino": "t",
+   "valor": "4"
+  },
+  {
+   "id": 13,
+   "t": "cambio",
+   "nivel": 2,
+   "fn": "suma",
+   "var": "t",
+   "destino": "t",
+   "valor": "6"
+  },
+  {
+   "id": 14,
+   "t": "contrato",
+   "nivel": 2,
+   "fn": "suma",
+   "clase": "ensures",
+   "texto": "la suma de positivos no baja de cero",
+   "ok": true
+  },
+  {
+   "id": 15,
+   "t": "retorno",
+   "nivel": 1,
+   "fn": "suma",
+   "valor": "6"
+  },
+  {
+   "id": 16,
+   "t": "efecto",
+   "nivel": 1,
+   "fn": "main",
+   "efecto": "console.print",
+   "metodo": "print",
+   "llave": "<llave Console>",
+   "variable": "out",
+   "detalle": [
+    "6"
+   ],
+   "resultado": "()"
+  },
+  {
+   "id": 17,
+   "t": "cambio",
+   "nivel": 1,
+   "fn": "main",
+   "var": "l",
+   "destino": "l[0]",
+   "valor": "[7, 1, 2]"
+  },
+  {
+   "id": 18,
+   "t": "efecto",
+   "nivel": 1,
+   "fn": "main",
+   "efecto": "console.print",
+   "metodo": "print",
+   "llave": "<llave Console>",
+   "variable": "out",
+   "detalle": [
+    "7"
+   ],
+   "resultado": "()"
+  },
+  {
+   "id": 19,
+   "t": "efecto",
+   "nivel": 1,
+   "fn": "main",
+   "efecto": "console.print",
+   "metodo": "print",
+   "llave": "<llave Console>",
+   "variable": "out",
+   "detalle": [
+    "\"Hola,Mundo\""
+   ],
+   "resultado": "()"
+  },
+  {
+   "id": 20,
+   "t": "efecto",
+   "nivel": 1,
+   "fn": "main",
+   "efecto": "console.print",
+   "metodo": "print",
+   "llave": "<llave Console>",
+   "variable": "out",
+   "detalle": [
+    "\"  HOLA,MUNDO  \""
+   ],
+   "resultado": "()"
+  },
+  {
+   "id": 21,
+   "t": "efecto",
+   "nivel": 1,
+   "fn": "main",
+   "efecto": "console.print",
+   "metodo": "print",
+   "llave": "<llave Console>",
+   "variable": "out",
+   "detalle": [
+    "[\"  Hola\", \"Mundo  \"]"
+   ],
+   "resultado": "()"
+  },
+  {
+   "id": 22,
+   "t": "efecto",
+   "nivel": 1,
+   "fn": "main",
+   "efecto": "console.print",
+   "metodo": "print",
+   "llave": "<llave Console>",
+   "variable": "out",
+   "detalle": [
+    "[\"a\", \"b\", \"c\"]"
+   ],
+   "resultado": "()"
+  },
+  {
+   "id": 23,
+   "t": "efecto",
+   "nivel": 1,
+   "fn": "main",
+   "efecto": "console.print",
+   "metodo": "print",
+   "llave": "<llave Console>",
+   "variable": "out",
+   "detalle": [
+    "true"
+   ],
+   "resultado": "()"
+  },
+  {
+   "id": 24,
+   "t": "efecto",
+   "nivel": 1,
+   "fn": "main",
+   "efecto": "console.print",
+   "metodo": "print",
+   "llave": "<llave Console>",
+   "variable": "out",
+   "detalle": [
+    "true"
+   ],
+   "resultado": "()"
+  },
+  {
+   "id": 25,
+   "t": "efecto",
+   "nivel": 1,
+   "fn": "main",
+   "efecto": "console.print",
+   "metodo": "print",
+   "llave": "<llave Console>",
+   "variable": "out",
+   "detalle": [
+    "Some(42)"
+   ],
+   "resultado": "()"
+  },
+  {
+   "id": 26,
+   "t": "efecto",
+   "nivel": 1,
+   "fn": "main",
+   "efecto": "console.print",
+   "metodo": "print",
+   "llave": "<llave Console>",
+   "variable": "out",
+   "detalle": [
+    "true"
+   ],
+   "resultado": "()"
+  },
+  {
+   "id": 27,
+   "t": "efecto",
+   "nivel": 1,
+   "fn": "main",
+   "efecto": "console.print",
+   "metodo": "print",
+   "llave": "<llave Console>",
+   "variable": "out",
+   "detalle": [
+    "5"
+   ],
+   "resultado": "()"
+  },
+  {
+   "id": 28,
+   "t": "efecto",
+   "nivel": 1,
+   "fn": "main",
+   "efecto": "console.print",
+   "metodo": "print",
+   "llave": "<llave Console>",
+   "variable": "out",
+   "detalle": [
+    "true"
+   ],
+   "resultado": "()"
+  },
+  {
+   "id": 29,
+   "t": "llamada",
+   "nivel": 1,
+   "fn": "primero",
+   "desde": "main",
+   "args": {
+    "t": {
+     "modo": "ref",
+     "valor": "\"21, 3\""
+    }
+   }
+  },
+  {
+   "id": 30,
+   "t": "retorno",
+   "nivel": 1,
+   "fn": "primero",
+   "valor": "Some(42)"
+  },
+  {
+   "id": 31,
+   "t": "efecto",
+   "nivel": 1,
+   "fn": "main",
+   "efecto": "console.print",
+   "metodo": "print",
+   "llave": "<llave Console>",
+   "variable": "out",
+   "detalle": [
+    "Some(42)"
+   ],
+   "resultado": "()"
+  },
+  {
+   "id": 32,
+   "t": "llamada",
+   "nivel": 1,
+   "fn": "primero",
+   "desde": "main",
+   "args": {
+    "t": {
+     "modo": "ref",
+     "valor": "\"nada\""
+    }
+   }
+  },
+  {
+   "id": 33,
+   "t": "retorno",
+   "nivel": 1,
+   "fn": "primero",
+   "valor": "None"
+  },
+  {
+   "id": 34,
+   "t": "efecto",
+   "nivel": 1,
+   "fn": "main",
+   "efecto": "console.print",
+   "metodo": "print",
+   "llave": "<llave Console>",
+   "variable": "out",
+   "detalle": [
+    "None"
+   ],
+   "resultado": "()"
+  },
+  {
+   "id": 35,
+   "t": "efecto",
+   "nivel": 1,
+   "fn": "main",
+   "efecto": "console.print",
+   "metodo": "print",
+   "llave": "<llave Console>",
+   "variable": "out",
+   "detalle": [
+    "true"
+   ],
+   "resultado": "()"
+  },
+  {
+   "id": 36,
+   "t": "efecto",
+   "nivel": 1,
+   "fn": "main",
+   "efecto": "console.print",
+   "metodo": "print",
+   "llave": "<llave Console>",
+   "variable": "out",
+   "detalle": [
+    "false"
+   ],
+   "resultado": "()"
+  },
+  {
+   "id": 37,
+   "t": "llamada",
+   "nivel": 1,
+   "fn": "mover",
+   "desde": "main",
+   "args": {
+    "p": {
+     "modo": "mut",
+     "valor": "Punto { x: 1, y: 2 }"
+    },
+    "dx": {
+     "modo": "own",
+     "valor": "5"
+    }
+   }
+  },
+  {
+   "id": 38,
+   "t": "contrato",
+   "nivel": 2,
+   "fn": "mover",
+   "clase": "requires",
+   "texto": "hay que moverse algo",
+   "ok": true
+  },
+  {
+   "id": 39,
+   "t": "cambio",
+   "nivel": 2,
+   "fn": "mover",
+   "var": "p",
+   "destino": "p.x",
+   "valor": "Punto { x: 6, y: 2 }"
+  },
+  {
+   "id": 40,
+   "t": "contrato",
+   "nivel": 2,
+   "fn": "mover",
+   "clase": "ensures",
+   "texto": "p.x == old(p.x) + dx",
+   "ok": true
+  },
+  {
+   "id": 41,
+   "t": "retorno",
+   "nivel": 1,
+   "fn": "mover",
+   "valor": "()"
+  },
+  {
+   "id": 42,
+   "t": "cambio",
+   "nivel": 1,
+   "fn": "main",
+   "var": "p",
+   "destino": "p.y",
+   "valor": "Punto { x: 6, y: 9 }"
+  },
+  {
+   "id": 43,
+   "t": "efecto",
+   "nivel": 1,
+   "fn": "main",
+   "efecto": "console.print",
+   "metodo": "print",
+   "llave": "<llave Console>",
+   "variable": "out",
+   "detalle": [
+    "Punto { x: 6, y: 9 }"
+   ],
+   "resultado": "()"
+  },
+  {
+   "id": 44,
+   "t": "llamada",
+   "nivel": 1,
+   "fn": "nombre",
+   "desde": "main",
+   "args": {
+    "c": {
+     "modo": "ref",
+     "valor": "Color.Rojo"
+    }
+   }
+  },
+  {
+   "id": 45,
+   "t": "retorno",
+   "nivel": 1,
+   "fn": "nombre",
+   "valor": "\"rojo\""
+  },
+  {
+   "id": 46,
+   "t": "efecto",
+   "nivel": 1,
+   "fn": "main",
+   "efecto": "console.print",
+   "metodo": "print",
+   "llave": "<llave Console>",
+   "variable": "out",
+   "detalle": [
+    "\"rojo\""
+   ],
+   "resultado": "()"
+  },
+  {
+   "id": 47,
+   "t": "llamada",
+   "nivel": 1,
+   "fn": "nombre",
+   "desde": "main",
+   "args": {
+    "c": {
+     "modo": "ref",
+     "valor": "Color.Azul(200)"
+    }
+   }
+  },
+  {
+   "id": 48,
+   "t": "retorno",
+   "nivel": 1,
+   "fn": "nombre",
+   "valor": "\"azul 200\""
+  },
+  {
+   "id": 49,
+   "t": "efecto",
+   "nivel": 1,
+   "fn": "main",
+   "efecto": "console.print",
+   "metodo": "print",
+   "llave": "<llave Console>",
+   "variable": "out",
+   "detalle": [
+    "\"azul 200\""
+   ],
+   "resultado": "()"
+  },
+  {
+   "id": 50,
+   "t": "llamada",
+   "nivel": 1,
+   "fn": "nombre",
+   "desde": "main",
+   "args": {
+    "c": {
+     "modo": "ref",
+     "valor": "Color.Verde"
+    }
+   }
+  },
+  {
+   "id": 51,
+   "t": "retorno",
+   "nivel": 1,
+   "fn": "nombre",
+   "valor": "\"verde\""
+  },
+  {
+   "id": 52,
+   "t": "efecto",
+   "nivel": 1,
+   "fn": "main",
+   "efecto": "console.print",
+   "metodo": "print",
+   "llave": "<llave Console>",
+   "variable": "out",
+   "detalle": [
+    "\"verde\""
+   ],
+   "resultado": "()"
+  },
+  {
+   "id": 53,
+   "t": "efecto",
+   "nivel": 1,
+   "fn": "main",
+   "efecto": "console.print",
+   "metodo": "print",
+   "llave": "<llave Console>",
+   "variable": "out",
+   "detalle": [
+    "7"
+   ],
+   "resultado": "()"
+  },
+  {
+   "id": 54,
+   "t": "cambio",
+   "nivel": 1,
+   "fn": "main",
+   "var": "i",
+   "destino": "i",
+   "valor": "1"
+  },
+  {
+   "id": 55,
+   "t": "cambio",
+   "nivel": 1,
+   "fn": "main",
+   "var": "i",
+   "destino": "i",
+   "valor": "2"
+  },
+  {
+   "id": 56,
+   "t": "cambio",
+   "nivel": 1,
+   "fn": "main",
+   "var": "i",
+   "destino": "i",
+   "valor": "3"
+  },
+  {
+   "id": 57,
+   "t": "efecto",
+   "nivel": 1,
+   "fn": "main",
+   "efecto": "console.print",
+   "metodo": "print",
+   "llave": "<llave Console>",
+   "variable": "out",
+   "detalle": [
+    "3"
+   ],
+   "resultado": "()"
+  },
+  {
+   "id": 58,
+   "t": "efecto",
+   "nivel": 1,
+   "fn": "main",
+   "efecto": "console.print",
+   "metodo": "print",
+   "llave": "<llave Console>",
+   "variable": "out",
+   "detalle": [
+    "0"
+   ],
+   "resultado": "()"
+  },
+  {
+   "id": 59,
+   "t": "efecto",
+   "nivel": 1,
+   "fn": "main",
+   "efecto": "console.print",
+   "metodo": "print",
+   "llave": "<llave Console>",
+   "variable": "out",
+   "detalle": [
+    "1"
+   ],
+   "resultado": "()"
+  },
+  {
+   "id": 60,
+   "t": "efecto",
+   "nivel": 1,
+   "fn": "main",
+   "efecto": "console.print",
+   "metodo": "print",
+   "llave": "<llave Console>",
+   "variable": "out",
+   "detalle": [
+    "4"
+   ],
+   "resultado": "()"
+  },
+  {
+   "id": 61,
+   "t": "efecto",
+   "nivel": 1,
+   "fn": "main",
+   "efecto": "console.print",
+   "metodo": "print",
+   "llave": "<llave Console>",
+   "variable": "out",
+   "detalle": [
+    "\"grande\""
+   ],
+   "resultado": "()"
+  },
+  {
+   "id": 62,
+   "t": "efecto",
+   "nivel": 1,
+   "fn": "main",
+   "efecto": "console.print",
+   "metodo": "print",
+   "llave": "<llave Console>",
+   "variable": "out",
+   "detalle": [
+    "\"tres\""
+   ],
+   "resultado": "()"
+  },
+  {
+   "id": 63,
+   "t": "efecto",
+   "nivel": 1,
+   "fn": "main",
+   "efecto": "console.print",
+   "metodo": "print",
+   "llave": "<llave Console>",
+   "variable": "out",
+   "detalle": [
+    "\"sí\""
+   ],
+   "resultado": "()"
+  },
+  {
+   "id": 64,
+   "t": "efecto",
+   "nivel": 1,
+   "fn": "main",
+   "efecto": "console.print",
+   "metodo": "print",
+   "llave": "<llave Console>",
+   "variable": "out",
+   "detalle": [
+    "false"
+   ],
+   "resultado": "()"
+  },
+  {
+   "id": 65,
+   "t": "efecto",
+   "nivel": 1,
+   "fn": "main",
+   "efecto": "console.print",
+   "metodo": "print",
+   "llave": "<llave Console>",
+   "variable": "out",
+   "detalle": [
+    "-3"
+   ],
+   "resultado": "()"
+  },
+  {
+   "id": 66,
+   "t": "efecto",
+   "nivel": 1,
+   "fn": "main",
+   "efecto": "console.print",
+   "metodo": "print",
+   "llave": "<llave Console>",
+   "variable": "out",
+   "detalle": [
+    "()"
+   ],
+   "resultado": "()"
+  },
+  {
+   "id": 67,
+   "t": "efecto",
+   "nivel": 1,
+   "fn": "main",
+   "efecto": "console.print",
+   "metodo": "print",
+   "llave": "<llave Console>",
+   "variable": "out",
+   "detalle": [
+    "\"comillas \"dentro\" y \\ barra\ttab\""
+   ],
+   "resultado": "()"
+  },
+  {
+   "id": 68,
+   "t": "efecto",
+   "nivel": 1,
+   "fn": "main",
+   "efecto": "console.print",
+   "metodo": "print",
+   "llave": "<llave Console>",
+   "variable": "out",
+   "detalle": [
+    "6"
+   ],
+   "resultado": "()"
+  },
+  {
+   "id": 69,
+   "t": "retorno",
+   "nivel": 0,
+   "fn": "main",
+   "valor": "()"
+  }
+ ],
+ "salida": "[3, 1, 2, 10]\n4\nfalse\ntrue\nSome(1)\nNone\nSome(10)\n6\n7\nHola,Mundo\n  HOLA,MUNDO  \n[\"  Hola\", \"Mundo  \"]\n[\"a\", \"b\", \"c\"]\ntrue\ntrue\nSome(42)\ntrue\n5\ntrue\nSome(42)\nNone\ntrue\nfalse\nPunto { x: 6, y: 9 }\nrojo\nazul 200\nverde\n7\n3\n0\n1\n4\ngrande\ntres\nsí\nfalse\n-3\n()\ncomillas \"dentro\" y \\ barra\ttab\n6\n",
+ "codigo": 0,
+ "diagnosticos": []
+}

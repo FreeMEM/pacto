@@ -1,0 +1,18 @@
+module extra.disco
+// Funciona: lee, lista y no deja escribir fuera ni en una carpeta.
+fn main(out: Key[Console], disk: Key[FsRead], w: Key[FsWrite]) -> Result[(), IoError]
+    effects { console.print, fs.read, fs.write }
+{
+    let d = disk.restrict("datos");
+    let texto = d.read_text("gastos.csv")?;
+    out.print(texto.lines().len());
+    out.print(d.list("."));
+    out.print(d.read_text("no_existe.txt"));
+    out.print(d.read_text("../secreto.txt"));
+    out.print(d.read_text("/etc/hostname"));
+    out.print(w.write_text("../fuera.txt", "no"));
+    out.print(w.write_text("datos", "no"));
+    let solo = w.restrict("datos");
+    out.print(d.read_text("."));
+    Err(IoError.NotFound)
+}

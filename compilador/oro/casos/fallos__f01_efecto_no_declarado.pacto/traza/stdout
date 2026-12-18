@@ -1,0 +1,148 @@
+{
+ "archivo": "fallos/f01_efecto_no_declarado.pacto",
+ "fuente": "module fallos.efecto\n\n// greet escribe en pantalla, pero su firma no lo dice.\nfn greet(out: ref Key[Console], name: Text) {\n    out.print(\"Hola, \" + name);\n}\n\nfn main(out: Key[Console]) effects { console.print } {\n    greet(ref out, \"Ana\");\n}\n",
+ "modelo": {
+  "modulo": "fallos.efecto",
+  "nivel": 1,
+  "funciones": [
+   {
+    "nombre": "greet",
+    "pub": false,
+    "doc": "",
+    "linea": 4,
+    "parametros": [
+     {
+      "nombre": "out",
+      "modo": "ref",
+      "tipo": "Key[Console]"
+     },
+     {
+      "nombre": "name",
+      "modo": "own",
+      "tipo": "Text"
+     }
+    ],
+    "devuelve": "()",
+    "efectos": [],
+    "pura": true,
+    "requires": [],
+    "ensures": [],
+    "restricciones": [],
+    "usos_de_llave": [
+     {
+      "variable": "out",
+      "llave": "Console",
+      "metodo": "print",
+      "efecto": "console.print",
+      "linea": 5
+     }
+    ],
+    "llamadas": [],
+    "explicacion": [
+     "Recibe out, una llave de la consola y name (Text, se le entrega).",
+     "Es pura: no toca pantalla, teclado, disco ni reloj."
+    ]
+   },
+   {
+    "nombre": "main",
+    "pub": false,
+    "doc": "",
+    "linea": 8,
+    "parametros": [
+     {
+      "nombre": "out",
+      "modo": "own",
+      "tipo": "Key[Console]"
+     }
+    ],
+    "devuelve": "()",
+    "efectos": [
+     "console.print"
+    ],
+    "pura": false,
+    "requires": [],
+    "ensures": [],
+    "restricciones": [],
+    "usos_de_llave": [],
+    "llamadas": [
+     {
+      "fn": "greet",
+      "args": [
+       {
+        "parametro": "out",
+        "modo": "ref",
+        "expresion": "out",
+        "llave": true,
+        "tipo_llave": "Console"
+       },
+       {
+        "parametro": "name",
+        "modo": "own",
+        "expresion": "\"Ana\"",
+        "llave": false,
+        "tipo_llave": null
+       }
+      ],
+      "linea": 9
+     }
+    ],
+    "explicacion": [
+     "Recibe out, una llave de la consola.",
+     "Puede escribir en pantalla.",
+     "Usa greet."
+    ]
+   }
+  ],
+  "tipos": [],
+  "llaves_pedidas": [
+   "Console"
+  ]
+ },
+ "eventos": [],
+ "salida": "",
+ "codigo": 1,
+ "diagnosticos": [
+  {
+   "codigo": "E0201",
+   "gravedad": "error",
+   "tipo": "efecto_no_declarado",
+   "mensaje": "'print' sobre una llave Console usa el efecto 'console.print', que 'greet' no declara",
+   "donde": {
+    "archivo": "fallos/f01_efecto_no_declarado.pacto",
+    "linea": 5,
+    "columna": 8,
+    "funcion": "greet"
+   },
+   "arreglos": [
+    {
+     "accion": "declarar_efecto",
+     "descripcion": "añade 'console.print' a effects {...} de 'greet'",
+     "riesgo": "pide_revision"
+    },
+    {
+     "accion": "quitar_llamada",
+     "descripcion": "quita la llamada",
+     "riesgo": "ninguno"
+    }
+   ]
+  },
+  {
+   "codigo": "W0201",
+   "gravedad": "aviso",
+   "tipo": "efecto_sin_usar",
+   "mensaje": "'main' declara 'console.print' pero no lo usa: quítalo para pedir menos permisos",
+   "donde": {
+    "archivo": "fallos/f01_efecto_no_declarado.pacto",
+    "linea": 8,
+    "columna": 38,
+    "funcion": "main"
+   },
+   "arreglos": [
+    {
+     "accion": "quitar_efecto",
+     "descripcion": "borra 'console.print' de effects"
+    }
+   ]
+  }
+ ]
+}
