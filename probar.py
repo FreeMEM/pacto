@@ -69,4 +69,15 @@ with tempfile.TemporaryDirectory() as raiz:
     print(("ok   " if good else "FALLA"), "FsRead no escribe aunque falte el comprobador", f"({codigo})")
 total = len(CASES) + 2
 print(f"\n{total - fails} de {total} casos correctos")
+# El patio en el navegador: un bucle sin fin lo para el intérprete (8 s) antes que el vigilante (12 s). Necesita node y
+# Chrome; sin ellos se dice y no cuenta como fallo.
+import shutil
+if shutil.which("node") and os.path.exists("patio/index.html"):
+    print("\nPatio en Chrome sin ventana (unos 40 s):", flush=True)
+    r = subprocess.run(["node", "patio/probar.mjs"])
+    if r.returncode == 1:
+        fails += 1
+        print("FALLA el patio (patio/probar.mjs)")
+else:
+    print("\nsin probar: el patio necesita node y patio/index.html (python3 patio/construir.py)")
 sys.exit(1 if fails else 0)

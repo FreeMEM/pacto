@@ -290,7 +290,7 @@ const PY = [
   '                os.makedirs(os.path.dirname(full), exist_ok=True)',
   '                with open(full, "w", encoding="utf-8") as h:',
   '                    h.write(txt)',
-  '            d = trace_src(a["src"], "patio.pacto", DISCO, a["deny"], a["entrada"])',
+  '            d = trace_src(a["src"], "patio.pacto", DISCO, a["deny"], a["entrada"], limite=a["limite"])',
   '            d["disco"] = leer_disco()',
   '    except RecursionError:',
   '        return json.dumps({"interno": "recursion"})',
@@ -325,7 +325,10 @@ const DATA = JSON.parse(document.getElementById('datos').textContent);
 const $ = id => document.getElementById(id);
 const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 const code = $('code');
-const LIMITE_MS = 10000;
+// Dos plazos: el intérprete para solo a los LIMITE_PY s (R0010, con la línea donde estaba) y, si Python no contesta,
+// el vigilante mata el worker a los LIMITE_MS y lo recarga (unos 12 MB). El del vigilante tiene que ser mayor.
+const LIMITE_PY = 8;
+const LIMITE_MS = 12000;
 const KEYN = {Console:'Pantalla y teclado', FsRead:'Disco · lectura', FsWrite:'Disco · escritura', Clock:'Reloj'};
 const TAG = {llamada:'llamada', retorno:'retorno', contrato:'contrato', efecto:'efecto', restriccion:'restricción', cambio:'cambio', fallo:'fallo'};
 
@@ -433,7 +436,13 @@ async function comprobar(){
   if (!ready) return;
   const src = code.value;
   const r = await ask({t: 'check', src});
-  if (r.stale || r.timeout || src !== code.value) return;
+  if (r.stale || src !== code.value) return;
+  if (r.timeout){
+    // Comprobar no ejecuta: si se pasa de plazo es un fallo del prototipo, y se dice en vez de callarlo.
+    chk = {fuente: src, modelo: null, eventos: [], diagnosticos: [], plazo: true, interno:
+      `Comprobar el código tardó más de ${LIMITE_MS / 1000} s y se cortó. Python se reinicia; edita o pulsa Ejecutar para volver a probar.`};
+    pintarEditor(); pintarTodo(); return;
+  }
   chk = r.interno ? {fuente: src, modelo: null, eventos: [], diagnosticos: [], interno: r.interno} : r;
   pintarEditor(); pintarTodo();
 }
@@ -442,11 +451,11 @@ async function ejecutar(){
   const src = code.value;
   const deny = [...document.querySelectorAll('#llaves input:not(:checked)')].map(c => c.value);
   $('run').disabled = true; $('salida').textContent = 'Ejecutando…'; $('fin').innerHTML = ''; $('s-sub').textContent = '';
-  const r = await ask({t: 'run', src, deny, entrada: $('entrada').value, disco});
+  const r = await ask({t: 'run', src, deny, entrada: $('entrada').value, disco, limite: LIMITE_PY});
   $('run').disabled = !ready;
   if (r.timeout){
     run = {fuente: src, modelo: chk && chk.modelo, eventos: [], salida: '', codigo: null, diagnosticos: [], aviso:
-      `Se paró: siguió más de ${LIMITE_MS / 1000} s (¿un bucle sin fin?). Python se reinicia.`};
+      `Se paró desde fuera: Python no contestó en ${LIMITE_MS / 1000} s y su propio plazo (${LIMITE_PY} s) no llegó a saltar. Python se reinicia; no se sabe en qué línea estaba.`};
   } else if (r.interno){
     run = {fuente: src, modelo: chk && chk.modelo, eventos: [], salida: '', codigo: null, diagnosticos: [], aviso:
       r.interno === 'recursion' ? 'Se paró: una función se llamó a sí misma demasiadas veces.' : 'Fallo interno del prototipo:\n' + r.interno};
@@ -466,7 +475,7 @@ function pintarDiags(){
   const a = actual(), box = $('diags');
   if (!ready && !a){ return; }
   if (!a || a.fuente !== code.value){ box.innerHTML = '<p class="vacio">Comprobando…</p>'; return; }
-  if (a.interno){ box.innerHTML = `<div class="diag"><b>Fallo interno del prototipo</b><pre>${esc(a.interno)}</pre></div>`; return; }
+  if (a.interno){ box.innerHTML = `<div class="diag"><b>${a.plazo ? 'Comprobación cortada' : 'Fallo interno del prototipo'}</b><pre>${esc(a.interno)}</pre></div>`; return; }
   const ds = [...a.diagnosticos].sort((x, y) => (x.gravedad === 'aviso') - (y.gravedad === 'aviso') || x.donde.linea - y.donde.linea);
   if (!ds.length){ box.innerHTML = '<div class="ok-box">Correcto: sin errores ni avisos.</div>'; return; }
   const lines = code.value.split('\n');

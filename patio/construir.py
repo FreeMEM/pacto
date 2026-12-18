@@ -27,6 +27,7 @@ EJEMPLOS = [
     ("Fallan al ejecutar", "fallos/f11_ensures_en_ejecucion.pacto", "Un error de lógica que atrapa el ensures"),
     ("Fallan al ejecutar", "fallos/f12_salir_de_la_carpeta.pacto", "Intenta leer fuera de su carpeta"),
     ("Fallan al ejecutar", "fallos/f13_desbordamiento.pacto", "Desbordamiento de un entero"),
+    ("Fallan al ejecutar", "fallos/f16_bucle_sin_fin.pacto", "Un bucle que no acaba nunca"),
 ]
 
 
