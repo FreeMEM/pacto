@@ -34,6 +34,39 @@ pub fn frente(fuente: String) -> Frente {
     }
 }
 
+/// `pacto resumen`: el manifiesto (llaves que pide) y la firma de cada función.
+fn resumen(path: &str, f: &Frente) -> u8 {
+    let Some(prog) = &f.prog else {
+        salida::informe(path, &f.fuente, &f.errores, &f.avisos, false, None);
+        return 1;
+    };
+    println!("módulo {} · nivel {}", prog.nombre, prog.nivel);
+    let fns: Vec<&pacto_sintaxis::ast::Funcion> = prog.items.iter().filter_map(|i| match i {
+        pacto_sintaxis::ast::Item::Fn(f) => Some(f),
+        _ => None,
+    }).collect();
+    if let Some(main) = fns.iter().find(|f| f.nombre == "main") {
+        let keys: Vec<&str> = main.params.iter().filter(|p| !p.tipo.args.is_empty()).map(|p| p.tipo.args[0].nombre.as_str()).collect();
+        println!("llaves que pide al sistema: {}", if keys.is_empty() { "ninguna".into() } else { keys.join(", ") });
+    }
+    for it in fns {
+        let effs: Vec<&str> = it.efectos.iter().map(|e| e.0.as_str()).collect();
+        let effs = if effs.is_empty() { "pura".into() } else { effs.join(", ") };
+        let modes: Vec<String> = it.params.iter().map(|p| {
+            let m = if p.modo == pacto_sintaxis::ast::Modo::Own { String::new() } else { format!("{} ", p.modo.as_str()) };
+            format!("{}: {m}{}", p.nombre, pacto_sintaxis::fmt_tipo(&p.tipo))
+        }).collect();
+        let contratos = if it.requires.is_empty() && it.ensures.is_empty() {
+            String::new()
+        } else {
+            format!(" · {} requires, {} ensures", it.requires.len(), it.ensures.len())
+        };
+        println!("  {}fn {}({}) -> {}  · efectos: {effs}{contratos}", if it.publica { "pub " } else { "" }, it.nombre,
+                 modes.join(", "), pacto_sintaxis::fmt_tipo(&it.ret));
+    }
+    if f.errores.is_empty() { 0 } else { 1 }
+}
+
 fn main() -> ExitCode {
     let argv: Vec<String> = std::env::args().skip(1).collect();
     const ORDENES: [&str; 6] = ["check", "run", "resumen", "explica", "modelo", "traza"];
@@ -51,6 +84,22 @@ fn main() -> ExitCode {
         }
     };
     let f = frente(fuente);
+    if cmd == "resumen" {
+        return ExitCode::from(resumen(path, &f));
+    }
+    if cmd == "explica" || cmd == "modelo" {
+        let Some(prog) = &f.prog else {
+            salida::informe(path, &f.fuente, &f.errores, &f.avisos, false, None);
+            return ExitCode::from(1);
+        };
+        let m = pacto_comprobar::modelo::modelo(prog);
+        if cmd == "explica" {
+            println!("{}", pacto_comprobar::modelo::explicar(&m));
+        } else {
+            println!("{}", salida::json_con_sangria(&m, 2));
+        }
+        return ExitCode::from(0);
+    }
     if !f.errores.is_empty() || cmd == "check" {
         salida::informe(path, &f.fuente, &f.errores, &f.avisos, como_json, None);
         if !como_json && f.errores.is_empty() {
