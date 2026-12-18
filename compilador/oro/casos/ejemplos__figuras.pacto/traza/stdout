@@ -1,0 +1,424 @@
+{
+ "archivo": "ejemplos/figuras.pacto",
+ "fuente": "module ejemplos.figuras\n\nenum Shape {\n    Circle(radius: U32),\n    Rect(width: U32, height: U32),\n    Square(side: U32),\n}\n\n/// Área aproximada, con pi ≈ 314 / 100.\nfn area(s: ref Shape) -> U64 {\n    match s {\n        Shape.Circle(r) => r * r * 314 / 100,\n        Shape.Rect(w, h) => w * h,\n        Shape.Square(l) => l * l,\n    }\n}\n\n/// Descripción de la figura en palabras.\nfn describe(s: ref Shape) -> Text {\n    match s {\n        Shape.Circle(r) => \"círculo de radio \" + r.to_text(),\n        Shape.Rect(w, h) => \"rectángulo de \" + w.to_text() + \" x \" + h.to_text(),\n        Shape.Square(l) => \"cuadrado de lado \" + l.to_text(),\n    }\n}\n\nfn main(out: Key[Console]) effects { console.print } {\n    let shapes = [Shape.Circle(10), Shape.Rect(3, 4), Shape.Square(5)];\n    let mut total: U64 = 0;\n    for s in shapes {\n        out.print(describe(ref s) + \": \" + area(ref s).to_text());\n        total += area(ref s);\n    }\n    out.print(\"Área total: \" + total.to_text());\n}\n",
+ "modelo": {
+  "modulo": "ejemplos.figuras",
+  "nivel": 1,
+  "funciones": [
+   {
+    "nombre": "area",
+    "pub": false,
+    "doc": "Área aproximada, con pi ≈ 314 / 100.",
+    "linea": 10,
+    "parametros": [
+     {
+      "nombre": "s",
+      "modo": "ref",
+      "tipo": "Shape"
+     }
+    ],
+    "devuelve": "U64",
+    "efectos": [],
+    "pura": true,
+    "requires": [],
+    "ensures": [],
+    "restricciones": [],
+    "usos_de_llave": [],
+    "llamadas": [],
+    "explicacion": [
+     "Área aproximada, con pi ≈ 314 / 100.",
+     "Recibe s (Shape, prestado para leer).",
+     "Devuelve U64.",
+     "Es pura: no toca pantalla, teclado, disco ni reloj."
+    ]
+   },
+   {
+    "nombre": "describe",
+    "pub": false,
+    "doc": "Descripción de la figura en palabras.",
+    "linea": 19,
+    "parametros": [
+     {
+      "nombre": "s",
+      "modo": "ref",
+      "tipo": "Shape"
+     }
+    ],
+    "devuelve": "Text",
+    "efectos": [],
+    "pura": true,
+    "requires": [],
+    "ensures": [],
+    "restricciones": [],
+    "usos_de_llave": [],
+    "llamadas": [],
+    "explicacion": [
+     "Descripción de la figura en palabras.",
+     "Recibe s (Shape, prestado para leer).",
+     "Devuelve Text.",
+     "Es pura: no toca pantalla, teclado, disco ni reloj."
+    ]
+   },
+   {
+    "nombre": "main",
+    "pub": false,
+    "doc": "",
+    "linea": 27,
+    "parametros": [
+     {
+      "nombre": "out",
+      "modo": "own",
+      "tipo": "Key[Console]"
+     }
+    ],
+    "devuelve": "()",
+    "efectos": [
+     "console.print"
+    ],
+    "pura": false,
+    "requires": [],
+    "ensures": [],
+    "restricciones": [],
+    "usos_de_llave": [
+     {
+      "variable": "out",
+      "llave": "Console",
+      "metodo": "print",
+      "efecto": "console.print",
+      "linea": 34
+     }
+    ],
+    "llamadas": [
+     {
+      "fn": "describe",
+      "args": [
+       {
+        "parametro": "s",
+        "modo": "ref",
+        "expresion": "s",
+        "llave": false,
+        "tipo_llave": null
+       }
+      ],
+      "linea": 31
+     },
+     {
+      "fn": "area",
+      "args": [
+       {
+        "parametro": "s",
+        "modo": "ref",
+        "expresion": "s",
+        "llave": false,
+        "tipo_llave": null
+       }
+      ],
+      "linea": 31
+     }
+    ],
+    "explicacion": [
+     "Recibe out, una llave de la consola.",
+     "Puede escribir en pantalla.",
+     "Usa area y describe."
+    ]
+   }
+  ],
+  "tipos": [
+   {
+    "nombre": "Shape",
+    "clase": "enum"
+   }
+  ],
+  "llaves_pedidas": [
+   "Console"
+  ]
+ },
+ "eventos": [
+  {
+   "id": 0,
+   "t": "llamada",
+   "nivel": 0,
+   "fn": "main",
+   "desde": null,
+   "args": {
+    "out": {
+     "modo": "own",
+     "valor": "<llave Console>"
+    }
+   }
+  },
+  {
+   "id": 1,
+   "t": "llamada",
+   "nivel": 1,
+   "fn": "describe",
+   "desde": "main",
+   "args": {
+    "s": {
+     "modo": "ref",
+     "valor": "Shape.Circle(10)"
+    }
+   }
+  },
+  {
+   "id": 2,
+   "t": "retorno",
+   "nivel": 1,
+   "fn": "describe",
+   "valor": "\"círculo de radio 10\""
+  },
+  {
+   "id": 3,
+   "t": "llamada",
+   "nivel": 1,
+   "fn": "area",
+   "desde": "main",
+   "args": {
+    "s": {
+     "modo": "ref",
+     "valor": "Shape.Circle(10)"
+    }
+   }
+  },
+  {
+   "id": 4,
+   "t": "retorno",
+   "nivel": 1,
+   "fn": "area",
+   "valor": "314"
+  },
+  {
+   "id": 5,
+   "t": "efecto",
+   "nivel": 1,
+   "fn": "main",
+   "efecto": "console.print",
+   "metodo": "print",
+   "llave": "<llave Console>",
+   "variable": "out",
+   "detalle": [
+    "\"círculo de radio 10: 314\""
+   ],
+   "resultado": "()"
+  },
+  {
+   "id": 6,
+   "t": "llamada",
+   "nivel": 1,
+   "fn": "area",
+   "desde": "main",
+   "args": {
+    "s": {
+     "modo": "ref",
+     "valor": "Shape.Circle(10)"
+    }
+   }
+  },
+  {
+   "id": 7,
+   "t": "retorno",
+   "nivel": 1,
+   "fn": "area",
+   "valor": "314"
+  },
+  {
+   "id": 8,
+   "t": "cambio",
+   "nivel": 1,
+   "fn": "main",
+   "var": "total",
+   "destino": "total",
+   "valor": "314"
+  },
+  {
+   "id": 9,
+   "t": "llamada",
+   "nivel": 1,
+   "fn": "describe",
+   "desde": "main",
+   "args": {
+    "s": {
+     "modo": "ref",
+     "valor": "Shape.Rect(3, 4)"
+    }
+   }
+  },
+  {
+   "id": 10,
+   "t": "retorno",
+   "nivel": 1,
+   "fn": "describe",
+   "valor": "\"rectángulo de 3 x 4\""
+  },
+  {
+   "id": 11,
+   "t": "llamada",
+   "nivel": 1,
+   "fn": "area",
+   "desde": "main",
+   "args": {
+    "s": {
+     "modo": "ref",
+     "valor": "Shape.Rect(3, 4)"
+    }
+   }
+  },
+  {
+   "id": 12,
+   "t": "retorno",
+   "nivel": 1,
+   "fn": "area",
+   "valor": "12"
+  },
+  {
+   "id": 13,
+   "t": "efecto",
+   "nivel": 1,
+   "fn": "main",
+   "efecto": "console.print",
+   "metodo": "print",
+   "llave": "<llave Console>",
+   "variable": "out",
+   "detalle": [
+    "\"rectángulo de 3 x 4: 12\""
+   ],
+   "resultado": "()"
+  },
+  {
+   "id": 14,
+   "t": "llamada",
+   "nivel": 1,
+   "fn": "area",
+   "desde": "main",
+   "args": {
+    "s": {
+     "modo": "ref",
+     "valor": "Shape.Rect(3, 4)"
+    }
+   }
+  },
+  {
+   "id": 15,
+   "t": "retorno",
+   "nivel": 1,
+   "fn": "area",
+   "valor": "12"
+  },
+  {
+   "id": 16,
+   "t": "cambio",
+   "nivel": 1,
+   "fn": "main",
+   "var": "total",
+   "destino": "total",
+   "valor": "326"
+  },
+  {
+   "id": 17,
+   "t": "llamada",
+   "nivel": 1,
+   "fn": "describe",
+   "desde": "main",
+   "args": {
+    "s": {
+     "modo": "ref",
+     "valor": "Shape.Square(5)"
+    }
+   }
+  },
+  {
+   "id": 18,
+   "t": "retorno",
+   "nivel": 1,
+   "fn": "describe",
+   "valor": "\"cuadrado de lado 5\""
+  },
+  {
+   "id": 19,
+   "t": "llamada",
+   "nivel": 1,
+   "fn": "area",
+   "desde": "main",
+   "args": {
+    "s": {
+     "modo": "ref",
+     "valor": "Shape.Square(5)"
+    }
+   }
+  },
+  {
+   "id": 20,
+   "t": "retorno",
+   "nivel": 1,
+   "fn": "area",
+   "valor": "25"
+  },
+  {
+   "id": 21,
+   "t": "efecto",
+   "nivel": 1,
+   "fn": "main",
+   "efecto": "console.print",
+   "metodo": "print",
+   "llave": "<llave Console>",
+   "variable": "out",
+   "detalle": [
+    "\"cuadrado de lado 5: 25\""
+   ],
+   "resultado": "()"
+  },
+  {
+   "id": 22,
+   "t": "llamada",
+   "nivel": 1,
+   "fn": "area",
+   "desde": "main",
+   "args": {
+    "s": {
+     "modo": "ref",
+     "valor": "Shape.Square(5)"
+    }
+   }
+  },
+  {
+   "id": 23,
+   "t": "retorno",
+   "nivel": 1,
+   "fn": "area",
+   "valor": "25"
+  },
+  {
+   "id": 24,
+   "t": "cambio",
+   "nivel": 1,
+   "fn": "main",
+   "var": "total",
+   "destino": "total",
+   "valor": "351"
+  },
+  {
+   "id": 25,
+   "t": "efecto",
+   "nivel": 1,
+   "fn": "main",
+   "efecto": "console.print",
+   "metodo": "print",
+   "llave": "<llave Console>",
+   "variable": "out",
+   "detalle": [
+    "\"Área total: 351\""
+   ],
+   "resultado": "()"
+  },
+  {
+   "id": 26,
+   "t": "retorno",
+   "nivel": 0,
+   "fn": "main",
+   "valor": "()"
+  }
+ ],
+ "salida": "círculo de radio 10: 314\nrectángulo de 3 x 4: 12\ncuadrado de lado 5: 25\nÁrea total: 351\n",
+ "codigo": 0,
+ "diagnosticos": []
+}

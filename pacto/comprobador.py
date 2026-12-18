@@ -112,8 +112,10 @@ class Checker:
         self.check_main()
         return self.errors, self.warnings
 
-    def check_type_node(self, tn, where, in_storage=False):
+    def check_type_node(self, tn, where, in_storage=False, nested=False):
         if tn.name == "Key":
+            if nested and not in_storage:
+                self.key_hidden(where)
             if in_storage:
                 self.err("E0302", "llave_guardada",
                          "una llave no puede guardarse en un registro ni en una enumeración: pásala como parámetro",
@@ -132,7 +134,17 @@ class Checker:
         if len(tn.args) != expected:
             self.err("E0702", "tipo_desconocido", f"'{tn.name}' lleva {expected} argumento(s) de tipo", where)
         for a in tn.args:
-            self.check_type_node(a, where, in_storage)
+            self.check_type_node(a, where, in_storage, nested=True)
+
+    # Las llaves solo bajan por la pila: de main a quien las usa, siempre como parámetros a la vista.
+    # Ni se devuelven (E0304) ni van dentro de una lista, Option o Result (E0302), donde dejarían de verse.
+    def key_hidden(self, where):
+        self.err("E0302", "llave_guardada",
+                 "una llave no puede ir dentro de una lista, un Option ni un Result: pásala sola, como parámetro",
+                 where, [{"accion": "pasar_como_parametro", "descripcion": "pasa cada llave como un parámetro propio"}])
+
+    def has_key(self, t):
+        return t is not None and t != INTLIT and (t.name == "Key" or any(self.has_key(a) for a in t.args))
 
     def check_main(self):
         main = self.fns.get("main")
@@ -206,6 +218,11 @@ class Checker:
                                               f"efecto desconocido '{e}'; los efectos de 0.1 son: {', '.join(sorted(KNOWN_EFFECTS))}",
                                               line, col, None, fn.name))
         self.check_type_node(fn.ret, fn)
+        if self.has_key(from_node(fn.ret)):
+            self.err("E0304", "llave_devuelta",
+                     f"'{fn.name}' no puede devolver una llave: las llaves solo bajan, de main a quien las usa",
+                     fn, [{"accion": "pasar_como_parametro",
+                           "descripcion": "pasa la llave como parámetro a la función que la usa; si hay que limitarla, usa restrict allí"}])
         seen = set()
         for p in fn.params:
             self.check_type_node(p.type, p)
@@ -404,6 +421,9 @@ class Checker:
 
     def x_list(self, e, consume, r):
         ts = [self.expr(i, consume=True) for i in e.items]
+        for i, t in zip(e.items, ts):
+            if self.has_key(t):
+                self.key_hidden(i)
         elem = next((t for t in ts if t is not None), None)
         if elem == INTLIT:
             elem = T("I64")
@@ -560,6 +580,8 @@ class Checker:
             t = self.expr(e.args[0].expr, consume=True)
             if t == INTLIT:
                 t = T("I64")
+            if self.has_key(t):
+                self.key_hidden(e.args[0])
             return {"Some": T("Option", [t]), "Ok": T("Result", [t, None]), "Err": T("Result", [None, t])}[name]
         if name in self.refined:
             if len(e.args) != 1:
@@ -637,6 +659,8 @@ class Checker:
             if a.mode != "own":
                 self.err("E0403", "modo_de_paso", "los métodos de los valores reciben valores", a)
             ats.append(self.expr(a.expr, consume=mutates))
+        if e.name == "push" and ats and self.has_key(ats[0]):
+            self.key_hidden(e.args[0])
         if e.name == "push" and bt is not None and bt.args and ats:
             self.expect_type(bt.args[0], ats[0], e.args[0], "el elemento")
         return retf(bt, ats)

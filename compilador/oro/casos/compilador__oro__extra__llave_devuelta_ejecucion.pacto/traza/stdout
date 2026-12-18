@@ -1,0 +1,174 @@
+{
+ "archivo": "compilador/oro/extra/llave_devuelta_ejecucion.pacto",
+ "fuente": "module extra.e0304\n// E0304 junto a otros errores de llaves en la misma función.\nfn dame(k: Key[Console]) -> Option[Key[Console]] { Some(k) }\nfn main(out: Key[Console]) effects { console.print } {\n    let mut l = [1];\n    l.push(out);\n}\n",
+ "modelo": {
+  "modulo": "extra.e0304",
+  "nivel": 1,
+  "funciones": [
+   {
+    "nombre": "dame",
+    "pub": false,
+    "doc": "",
+    "linea": 3,
+    "parametros": [
+     {
+      "nombre": "k",
+      "modo": "own",
+      "tipo": "Key[Console]"
+     }
+    ],
+    "devuelve": "Option[Key[Console]]",
+    "efectos": [],
+    "pura": true,
+    "requires": [],
+    "ensures": [],
+    "restricciones": [],
+    "usos_de_llave": [],
+    "llamadas": [],
+    "explicacion": [
+     "Recibe k, una llave de la consola.",
+     "Devuelve Option[Key[Console]].",
+     "Es pura: no toca pantalla, teclado, disco ni reloj."
+    ]
+   },
+   {
+    "nombre": "main",
+    "pub": false,
+    "doc": "",
+    "linea": 4,
+    "parametros": [
+     {
+      "nombre": "out",
+      "modo": "own",
+      "tipo": "Key[Console]"
+     }
+    ],
+    "devuelve": "()",
+    "efectos": [
+     "console.print"
+    ],
+    "pura": false,
+    "requires": [],
+    "ensures": [],
+    "restricciones": [],
+    "usos_de_llave": [],
+    "llamadas": [],
+    "explicacion": [
+     "Recibe out, una llave de la consola.",
+     "Puede escribir en pantalla."
+    ]
+   }
+  ],
+  "tipos": [],
+  "llaves_pedidas": [
+   "Console"
+  ]
+ },
+ "eventos": [],
+ "salida": "",
+ "codigo": 1,
+ "diagnosticos": [
+  {
+   "codigo": "E0302",
+   "gravedad": "error",
+   "tipo": "llave_guardada",
+   "mensaje": "una llave no puede ir dentro de una lista, un Option ni un Result: pásala sola, como parámetro",
+   "donde": {
+    "archivo": "compilador/oro/extra/llave_devuelta_ejecucion.pacto",
+    "linea": 3,
+    "columna": 1,
+    "funcion": "dame"
+   },
+   "arreglos": [
+    {
+     "accion": "pasar_como_parametro",
+     "descripcion": "pasa cada llave como un parámetro propio"
+    }
+   ]
+  },
+  {
+   "codigo": "E0304",
+   "gravedad": "error",
+   "tipo": "llave_devuelta",
+   "mensaje": "'dame' no puede devolver una llave: las llaves solo bajan, de main a quien las usa",
+   "donde": {
+    "archivo": "compilador/oro/extra/llave_devuelta_ejecucion.pacto",
+    "linea": 3,
+    "columna": 1,
+    "funcion": "dame"
+   },
+   "arreglos": [
+    {
+     "accion": "pasar_como_parametro",
+     "descripcion": "pasa la llave como parámetro a la función que la usa; si hay que limitarla, usa restrict allí"
+    }
+   ]
+  },
+  {
+   "codigo": "E0302",
+   "gravedad": "error",
+   "tipo": "llave_guardada",
+   "mensaje": "una llave no puede ir dentro de una lista, un Option ni un Result: pásala sola, como parámetro",
+   "donde": {
+    "archivo": "compilador/oro/extra/llave_devuelta_ejecucion.pacto",
+    "linea": 3,
+    "columna": 57,
+    "funcion": "dame"
+   },
+   "arreglos": [
+    {
+     "accion": "pasar_como_parametro",
+     "descripcion": "pasa cada llave como un parámetro propio"
+    }
+   ]
+  },
+  {
+   "codigo": "E0302",
+   "gravedad": "error",
+   "tipo": "llave_guardada",
+   "mensaje": "una llave no puede ir dentro de una lista, un Option ni un Result: pásala sola, como parámetro",
+   "donde": {
+    "archivo": "compilador/oro/extra/llave_devuelta_ejecucion.pacto",
+    "linea": 6,
+    "columna": 12,
+    "funcion": "main"
+   },
+   "arreglos": [
+    {
+     "accion": "pasar_como_parametro",
+     "descripcion": "pasa cada llave como un parámetro propio"
+    }
+   ]
+  },
+  {
+   "codigo": "E0707",
+   "gravedad": "error",
+   "tipo": "tipos_incompatibles",
+   "mensaje": "el elemento: se esperaba I64 y llega Key[Console]",
+   "donde": {
+    "archivo": "compilador/oro/extra/llave_devuelta_ejecucion.pacto",
+    "linea": 6,
+    "columna": 12,
+    "funcion": "main"
+   }
+  },
+  {
+   "codigo": "W0201",
+   "gravedad": "aviso",
+   "tipo": "efecto_sin_usar",
+   "mensaje": "'main' declara 'console.print' pero no lo usa: quítalo para pedir menos permisos",
+   "donde": {
+    "archivo": "compilador/oro/extra/llave_devuelta_ejecucion.pacto",
+    "linea": 4,
+    "columna": 38,
+    "funcion": "main"
+   },
+   "arreglos": [
+    {
+     "accion": "quitar_efecto",
+     "descripcion": "borra 'console.print' de effects"
+    }
+   ]
+  }
+ ]
+}

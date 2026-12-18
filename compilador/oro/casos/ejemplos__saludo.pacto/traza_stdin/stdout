@@ -1,0 +1,183 @@
+{
+ "archivo": "ejemplos/saludo.pacto",
+ "fuente": "module ejemplos.saludo\n\n// Lee un nombre por teclado y saluda. Si no llega nada, saluda igual.\nfn saludo(nombre: Text) -> Text {\n    if nombre.len() == 0 {\n        return \"Hola, quien seas\";\n    }\n    \"Hola, \" + nombre\n}\n\nfn main(con: Key[Console]) effects { console.print, console.read } {\n    con.print(\"¿Cómo te llamas?\");\n    let nombre = match con.read_line() {\n        Some(t) => t.trim(),\n        None => \"\",\n    };\n    con.print(saludo(nombre));\n}\n",
+ "modelo": {
+  "modulo": "ejemplos.saludo",
+  "nivel": 1,
+  "funciones": [
+   {
+    "nombre": "saludo",
+    "pub": false,
+    "doc": "",
+    "linea": 4,
+    "parametros": [
+     {
+      "nombre": "nombre",
+      "modo": "own",
+      "tipo": "Text"
+     }
+    ],
+    "devuelve": "Text",
+    "efectos": [],
+    "pura": true,
+    "requires": [],
+    "ensures": [],
+    "restricciones": [],
+    "usos_de_llave": [],
+    "llamadas": [],
+    "explicacion": [
+     "Recibe nombre (Text, se le entrega).",
+     "Devuelve Text.",
+     "Es pura: no toca pantalla, teclado, disco ni reloj."
+    ]
+   },
+   {
+    "nombre": "main",
+    "pub": false,
+    "doc": "",
+    "linea": 11,
+    "parametros": [
+     {
+      "nombre": "con",
+      "modo": "own",
+      "tipo": "Key[Console]"
+     }
+    ],
+    "devuelve": "()",
+    "efectos": [
+     "console.print",
+     "console.read"
+    ],
+    "pura": false,
+    "requires": [],
+    "ensures": [],
+    "restricciones": [],
+    "usos_de_llave": [
+     {
+      "variable": "con",
+      "llave": "Console",
+      "metodo": "print",
+      "efecto": "console.print",
+      "linea": 17
+     },
+     {
+      "variable": "con",
+      "llave": "Console",
+      "metodo": "read_line",
+      "efecto": "console.read",
+      "linea": 13
+     }
+    ],
+    "llamadas": [
+     {
+      "fn": "saludo",
+      "args": [
+       {
+        "parametro": "nombre",
+        "modo": "own",
+        "expresion": "nombre",
+        "llave": false,
+        "tipo_llave": null
+       }
+      ],
+      "linea": 17
+     }
+    ],
+    "explicacion": [
+     "Recibe con, una llave de la consola.",
+     "Puede escribir en pantalla y leer del teclado.",
+     "Usa saludo."
+    ]
+   }
+  ],
+  "tipos": [],
+  "llaves_pedidas": [
+   "Console"
+  ]
+ },
+ "eventos": [
+  {
+   "id": 0,
+   "t": "llamada",
+   "nivel": 0,
+   "fn": "main",
+   "desde": null,
+   "args": {
+    "con": {
+     "modo": "own",
+     "valor": "<llave Console>"
+    }
+   }
+  },
+  {
+   "id": 1,
+   "t": "efecto",
+   "nivel": 1,
+   "fn": "main",
+   "efecto": "console.print",
+   "metodo": "print",
+   "llave": "<llave Console>",
+   "variable": "con",
+   "detalle": [
+    "\"¿Cómo te llamas?\""
+   ],
+   "resultado": "()"
+  },
+  {
+   "id": 2,
+   "t": "efecto",
+   "nivel": 1,
+   "fn": "main",
+   "efecto": "console.read",
+   "metodo": "read_line",
+   "llave": "<llave Console>",
+   "variable": "con",
+   "detalle": [],
+   "resultado": "Some(\"Francisco\")"
+  },
+  {
+   "id": 3,
+   "t": "llamada",
+   "nivel": 1,
+   "fn": "saludo",
+   "desde": "main",
+   "args": {
+    "nombre": {
+     "modo": "own",
+     "valor": "\"Francisco\""
+    }
+   }
+  },
+  {
+   "id": 4,
+   "t": "retorno",
+   "nivel": 1,
+   "fn": "saludo",
+   "valor": "\"Hola, Francisco\""
+  },
+  {
+   "id": 5,
+   "t": "efecto",
+   "nivel": 1,
+   "fn": "main",
+   "efecto": "console.print",
+   "metodo": "print",
+   "llave": "<llave Console>",
+   "variable": "con",
+   "detalle": [
+    "\"Hola, Francisco\""
+   ],
+   "resultado": "()"
+  },
+  {
+   "id": 6,
+   "t": "retorno",
+   "nivel": 0,
+   "fn": "main",
+   "valor": "()"
+  }
+ ],
+ "salida": "¿Cómo te llamas?\nHola, Francisco\n",
+ "codigo": 0,
+ "diagnosticos": []
+}

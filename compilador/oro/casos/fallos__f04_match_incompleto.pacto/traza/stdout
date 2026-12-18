@@ -1,0 +1,118 @@
+{
+ "archivo": "fallos/f04_match_incompleto.pacto",
+ "fuente": "module fallos.semaforo\n\nenum Light { Red, Amber, Green }\n\nfn can_go(l: Light) -> Bool {\n    match l {\n        Light.Green => true,\n        Light.Red => false,\n    }\n}\n\nfn main(out: Key[Console]) effects { console.print } {\n    out.print(can_go(Light.Amber).to_text());\n}\n",
+ "modelo": {
+  "modulo": "fallos.semaforo",
+  "nivel": 1,
+  "funciones": [
+   {
+    "nombre": "can_go",
+    "pub": false,
+    "doc": "",
+    "linea": 5,
+    "parametros": [
+     {
+      "nombre": "l",
+      "modo": "own",
+      "tipo": "Light"
+     }
+    ],
+    "devuelve": "Bool",
+    "efectos": [],
+    "pura": true,
+    "requires": [],
+    "ensures": [],
+    "restricciones": [],
+    "usos_de_llave": [],
+    "llamadas": [],
+    "explicacion": [
+     "Recibe l (Light, se le entrega).",
+     "Devuelve Bool.",
+     "Es pura: no toca pantalla, teclado, disco ni reloj."
+    ]
+   },
+   {
+    "nombre": "main",
+    "pub": false,
+    "doc": "",
+    "linea": 12,
+    "parametros": [
+     {
+      "nombre": "out",
+      "modo": "own",
+      "tipo": "Key[Console]"
+     }
+    ],
+    "devuelve": "()",
+    "efectos": [
+     "console.print"
+    ],
+    "pura": false,
+    "requires": [],
+    "ensures": [],
+    "restricciones": [],
+    "usos_de_llave": [
+     {
+      "variable": "out",
+      "llave": "Console",
+      "metodo": "print",
+      "efecto": "console.print",
+      "linea": 13
+     }
+    ],
+    "llamadas": [
+     {
+      "fn": "can_go",
+      "args": [
+       {
+        "parametro": "l",
+        "modo": "own",
+        "expresion": "Light.Amber",
+        "llave": false,
+        "tipo_llave": null
+       }
+      ],
+      "linea": 13
+     }
+    ],
+    "explicacion": [
+     "Recibe out, una llave de la consola.",
+     "Puede escribir en pantalla.",
+     "Usa can_go."
+    ]
+   }
+  ],
+  "tipos": [
+   {
+    "nombre": "Light",
+    "clase": "enum"
+   }
+  ],
+  "llaves_pedidas": [
+   "Console"
+  ]
+ },
+ "eventos": [],
+ "salida": "",
+ "codigo": 1,
+ "diagnosticos": [
+  {
+   "codigo": "E0601",
+   "gravedad": "error",
+   "tipo": "match_incompleto",
+   "mensaje": "faltan casos en el match: Light.Amber",
+   "donde": {
+    "archivo": "fallos/f04_match_incompleto.pacto",
+    "linea": 6,
+    "columna": 5,
+    "funcion": "can_go"
+   },
+   "arreglos": [
+    {
+     "accion": "anadir_caso",
+     "descripcion": "añade un caso para Light.Amber"
+    }
+   ]
+  }
+ ]
+}

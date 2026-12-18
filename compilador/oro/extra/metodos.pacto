@@ -1,0 +1,99 @@
+module extra.metodos
+// Funciona: recorre los métodos de Text, List, Option y Result, y las formas de control.
+
+type Punto { x: I64, y: I64 }
+
+enum Color { Rojo, Verde, Azul(intensidad: U8) }
+
+type Nota = U8 where value <= 10
+
+/// Suma los elementos de una lista.
+fn suma(l: ref List[I64]) -> I64
+    ensures result >= 0 "la suma de positivos no baja de cero"
+{
+    let mut t: I64 = 0;
+    for x in l { t += x; }
+    t
+}
+
+/// Mueve un punto.
+fn mover(p: mut Punto, dx: I64)
+    requires dx != 0 "hay que moverse algo"
+    ensures p.x == old(p.x) + dx
+{
+    p.x = p.x + dx;
+}
+
+/// Nombre de un color.
+fn nombre(c: ref Color) -> Text {
+    match c {
+        Color.Rojo => "rojo",
+        Color.Verde => "verde",
+        Color.Azul(i) => "azul " + i.to_text(),
+    }
+}
+
+/// Primer número de un texto, o error.
+fn primero(t: ref Text) -> Option[I64] {
+    let partes = t.split(",");
+    let n = partes[0].trim().parse_int()?;
+    Some(n * 2)
+}
+
+fn main(out: Key[Console]) effects { console.print } {
+    let mut l = [3, 1, 2];
+    l.push(10);
+    out.print(l);
+    out.print(l.len());
+    out.print(l.is_empty());
+    out.print(l.contains(10));
+    out.print(l.get(1));
+    out.print(l.get(9));
+    let ultimo = l.pop();
+    out.print(ultimo);
+    out.print(suma(ref l));
+    l[0] = 7;
+    out.print(l[0]);
+    let t = "  Hola,Mundo  ";
+    out.print(t.trim());
+    out.print(t.to_upper());
+    out.print(t.split(","));
+    out.print("a\nb\nc".lines());
+    out.print(t.contains("Mundo"));
+    out.print(t.trim().starts_with("Hola"));
+    out.print("42".parse_int());
+    out.print("x".parse_int().is_none());
+    out.print("x".parse_int().unwrap_or(5));
+    out.print("".is_empty());
+    let t1 = "21, 3";
+    out.print(primero(ref t1));
+    let t2 = "nada";
+    out.print(primero(ref t2));
+    let r: Result[I64, Text] = Ok(1);
+    out.print(r.is_ok());
+    out.print(r.is_err());
+    let mut p = Punto { x: 1, y: 2 };
+    mover(mut p, 5);
+    p.y = 9;
+    out.print(p);
+    let cs = [Color.Rojo, Color.Azul(200), Color.Verde];
+    for c in cs { out.print(nombre(ref c)); }
+    let n = Nota(7);
+    out.print(n);
+    let mut i = 0;
+    while i < 3 { i += 1; }
+    out.print(i);
+    for k in 0..3 { out.print(k * k); }
+    let v = if i > 2 { "grande" } else { "pequeño" };
+    out.print(v);
+    let lit = match i { 1 => "uno", 3 => "tres", _ => "otro" };
+    out.print(lit);
+    let b = match i == 3 { true => "sí", false => "no" };
+    out.print(b);
+    out.print(not true or false and true);
+    out.print(-i);
+    out.print(());
+    out.print("comillas \"dentro\" y \\ barra\ttab");
+    let x = { let y = 2; y * 3 };
+    out.print(x);
+}

@@ -1,0 +1,259 @@
+//! El árbol de un programa Pacto. Cada nodo lleva la posición del mismo token que le da el prototipo de Python,
+//! porque los diagnósticos y la traza la citan.
+
+use crate::Pos;
+
+#[derive(Debug, Clone)]
+pub struct Programa {
+    pub nombre: String,
+    pub nivel: i128,
+    pub items: Vec<Item>,
+    pub pos: Pos,
+}
+
+#[derive(Debug, Clone)]
+pub enum Item {
+    Fn(Funcion),
+    Registro(Registro),
+    Refinado(Refinado),
+    Enum(Enumeracion),
+}
+
+impl Item {
+    pub fn nombre(&self) -> &str {
+        match self {
+            Item::Fn(x) => &x.nombre,
+            Item::Registro(x) => &x.nombre,
+            Item::Refinado(x) => &x.nombre,
+            Item::Enum(x) => &x.nombre,
+        }
+    }
+
+    pub fn pos(&self) -> Pos {
+        match self {
+            Item::Fn(x) => x.pos,
+            Item::Registro(x) => x.pos,
+            Item::Refinado(x) => x.pos,
+            Item::Enum(x) => x.pos,
+        }
+    }
+
+    /// La clase como la nombra el prototipo: "fn", "record", "refined" o "enum".
+    pub fn clase(&self) -> &'static str {
+        match self {
+            Item::Fn(_) => "fn",
+            Item::Registro(_) => "record",
+            Item::Refinado(_) => "refined",
+            Item::Enum(_) => "enum",
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+pub struct Tipo {
+    pub nombre: String,
+    pub args: Vec<Tipo>,
+    pub pos: Pos,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Modo {
+    Own,
+    Ref,
+    Mut,
+}
+
+impl Modo {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Modo::Own => "own",
+            Modo::Ref => "ref",
+            Modo::Mut => "mut",
+        }
+    }
+}
+
+#[derive(Debug, Clone)]
+pub struct Param {
+    pub nombre: String,
+    pub modo: Modo,
+    pub tipo: Tipo,
+    pub pos: Pos,
+}
+
+#[derive(Debug, Clone)]
+pub struct Contrato {
+    pub expr: Expr,
+    pub frase: Option<String>,
+    pub pos: Pos,
+}
+
+#[derive(Debug, Clone)]
+pub struct Funcion {
+    pub nombre: String,
+    pub publica: bool,
+    pub params: Vec<Param>,
+    pub ret: Tipo,
+    pub efectos: Vec<(String, Pos)>,
+    pub requires: Vec<Contrato>,
+    pub ensures: Vec<Contrato>,
+    pub cuerpo: Bloque,
+    pub doc: String,
+    pub pos: Pos,
+}
+
+#[derive(Debug, Clone)]
+pub struct Campo {
+    pub nombre: String,
+    pub tipo: Tipo,
+    pub pos: Pos,
+}
+
+#[derive(Debug, Clone)]
+pub struct Registro {
+    pub nombre: String,
+    pub publica: bool,
+    pub campos: Vec<Campo>,
+    pub pos: Pos,
+}
+
+#[derive(Debug, Clone)]
+pub struct Refinado {
+    pub nombre: String,
+    pub publica: bool,
+    pub base: Tipo,
+    pub pred: Expr,
+    pub pos: Pos,
+}
+
+#[derive(Debug, Clone)]
+pub struct Variante {
+    pub nombre: String,
+    pub campos: Vec<Campo>,
+    pub pos: Pos,
+}
+
+#[derive(Debug, Clone)]
+pub struct Enumeracion {
+    pub nombre: String,
+    pub publica: bool,
+    pub variantes: Vec<Variante>,
+    pub pos: Pos,
+}
+
+#[derive(Debug, Clone)]
+pub struct Bloque {
+    pub stmts: Vec<Stmt>,
+    pub cola: Option<Box<Expr>>,
+    pub pos: Pos,
+}
+
+#[derive(Debug, Clone)]
+pub enum Stmt {
+    Let { nombre: String, mutable: bool, ann: Option<Tipo>, valor: Expr, pos: Pos },
+    Assign { destino: Expr, valor: Expr, pos: Pos },
+    Return { valor: Option<Expr>, pos: Pos },
+    Expr { expr: Expr, semi: bool, pos: Pos },
+}
+
+impl Stmt {
+    pub fn pos(&self) -> Pos {
+        match self {
+            Stmt::Let { pos, .. } | Stmt::Assign { pos, .. } | Stmt::Return { pos, .. } | Stmt::Expr { pos, .. } => *pos,
+        }
+    }
+}
+
+#[derive(Debug, Clone)]
+pub struct Expr {
+    pub k: ExprK,
+    pub pos: Pos,
+}
+
+#[derive(Debug, Clone)]
+pub struct Arg {
+    pub modo: Modo,
+    pub expr: Expr,
+    pub pos: Pos,
+}
+
+#[derive(Debug, Clone)]
+pub struct Brazo {
+    pub patron: Patron,
+    pub cuerpo: Expr,
+    pub pos: Pos,
+}
+
+#[derive(Debug, Clone)]
+pub enum ExprK {
+    Int(i128),
+    Str(String),
+    Bool(bool),
+    Unit,
+    Var(String),
+    /// `old(expr)`; `id` distingue cada `old` para guardar su valor al entrar en la función.
+    Old { expr: Box<Expr>, id: u32 },
+    List(Vec<Expr>),
+    Block(Bloque),
+    Unary { op: &'static str, expr: Box<Expr> },
+    Bin { op: String, izq: Box<Expr>, der: Box<Expr> },
+    Field { base: Box<Expr>, nombre: String },
+    Index { base: Box<Expr>, idx: Box<Expr> },
+    Try(Box<Expr>),
+    RecordLit { nombre: String, campos: Vec<(String, Expr, Pos)> },
+    Call { callee: Box<Expr>, args: Vec<Arg> },
+    Method { recv: Box<Expr>, nombre: String, args: Vec<Arg> },
+    If { cond: Box<Expr>, then: Bloque, els: Option<Bloque> },
+    Match { subj: Box<Expr>, brazos: Vec<Brazo> },
+    While { cond: Box<Expr>, cuerpo: Bloque },
+    For { var: String, inicio: Box<Expr>, fin: Option<Box<Expr>>, cuerpo: Bloque },
+}
+
+impl ExprK {
+    /// El nombre de la clase de nodo en el prototipo ("var", "field", "if"…).
+    pub fn clase(&self) -> &'static str {
+        match self {
+            ExprK::Int(_) => "int",
+            ExprK::Str(_) => "str",
+            ExprK::Bool(_) => "bool",
+            ExprK::Unit => "unit",
+            ExprK::Var(_) => "var",
+            ExprK::Old { .. } => "old",
+            ExprK::List(_) => "list",
+            ExprK::Block(_) => "block",
+            ExprK::Unary { .. } => "unary",
+            ExprK::Bin { .. } => "bin",
+            ExprK::Field { .. } => "field",
+            ExprK::Index { .. } => "index",
+            ExprK::Try(_) => "try",
+            ExprK::RecordLit { .. } => "recordlit",
+            ExprK::Call { .. } => "call",
+            ExprK::Method { .. } => "method",
+            ExprK::If { .. } => "if",
+            ExprK::Match { .. } => "match",
+            ExprK::While { .. } => "while",
+            ExprK::For { .. } => "for",
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub enum Lit {
+    Int(i128),
+    Str(String),
+    Bool(bool),
+}
+
+#[derive(Debug, Clone)]
+pub struct Patron {
+    pub k: PatronK,
+    pub pos: Pos,
+}
+
+#[derive(Debug, Clone)]
+pub enum PatronK {
+    Wild,
+    Bind(String),
+    Lit(Lit),
+    Variant { enumeracion: Option<String>, nombre: String, subs: Vec<Patron> },
+}

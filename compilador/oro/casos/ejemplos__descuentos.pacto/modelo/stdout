@@ -1,0 +1,116 @@
+{
+  "modulo": "ejemplos.descuentos",
+  "nivel": 1,
+  "funciones": [
+    {
+      "nombre": "apply_discount",
+      "pub": false,
+      "doc": "Precio en céntimos tras aplicar un descuento.",
+      "linea": 7,
+      "parametros": [
+        {
+          "nombre": "price",
+          "modo": "own",
+          "tipo": "U64"
+        },
+        {
+          "nombre": "discount",
+          "modo": "own",
+          "tipo": "Percent"
+        }
+      ],
+      "devuelve": "U64",
+      "efectos": [],
+      "pura": true,
+      "requires": [
+        {
+          "codigo": "price > 0",
+          "frase": "el precio no puede ser cero"
+        }
+      ],
+      "ensures": [
+        {
+          "codigo": "result <= price",
+          "frase": "nunca cobra más que el precio original"
+        }
+      ],
+      "restricciones": [],
+      "usos_de_llave": [],
+      "llamadas": [],
+      "explicacion": [
+        "Precio en céntimos tras aplicar un descuento.",
+        "Recibe price (U64, se le entrega) y discount (Percent, se le entrega).",
+        "Devuelve U64.",
+        "Es pura: no toca pantalla, teclado, disco ni reloj.",
+        "Exige: el precio no puede ser cero.",
+        "Garantiza: nunca cobra más que el precio original."
+      ]
+    },
+    {
+      "nombre": "main",
+      "pub": false,
+      "doc": "",
+      "linea": 14,
+      "parametros": [
+        {
+          "nombre": "out",
+          "modo": "own",
+          "tipo": "Key[Console]"
+        }
+      ],
+      "devuelve": "()",
+      "efectos": [
+        "console.print"
+      ],
+      "pura": false,
+      "requires": [],
+      "ensures": [],
+      "restricciones": [],
+      "usos_de_llave": [
+        {
+          "variable": "out",
+          "llave": "Console",
+          "metodo": "print",
+          "efecto": "console.print",
+          "linea": 17
+        }
+      ],
+      "llamadas": [
+        {
+          "fn": "apply_discount",
+          "args": [
+            {
+              "parametro": "price",
+              "modo": "own",
+              "expresion": "price",
+              "llave": false,
+              "tipo_llave": null
+            },
+            {
+              "parametro": "discount",
+              "modo": "own",
+              "expresion": "Percent(20)",
+              "llave": false,
+              "tipo_llave": null
+            }
+          ],
+          "linea": 16
+        }
+      ],
+      "explicacion": [
+        "Recibe out, una llave de la consola.",
+        "Puede escribir en pantalla.",
+        "Usa apply_discount."
+      ]
+    }
+  ],
+  "tipos": [
+    {
+      "nombre": "Percent",
+      "clase": "refined"
+    }
+  ],
+  "llaves_pedidas": [
+    "Console"
+  ]
+}
