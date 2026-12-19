@@ -33,6 +33,9 @@ pub struct KeyV {
 #[derive(Debug, Clone)]
 pub enum Valor {
     Int(i128),
+    /// Un número con decimales; `true` si es `F32` (se redondea a 32 bits tras cada operación). Un literal que aún no
+    /// tiene tipo va como `F64` y se redondea al encontrarse con un `F32`.
+    Float(f64, bool),
     Bool(bool),
     Str(String),
     Unit,
@@ -85,6 +88,7 @@ impl Valor {
         match self {
             Valor::Bool(b) => *b,
             Valor::Int(n) => *n != 0,
+            Valor::Float(x, _) => *x != 0.0,
             Valor::Str(s) => !s.is_empty(),
             Valor::List(l) => !l.borrow().is_empty(),
             _ => true,
@@ -102,6 +106,7 @@ impl Valor {
             Valor::Rec(_) => 5,
             Valor::Enum(_) => 6,
             Valor::Key(_) => 7,
+            Valor::Float(..) => 8,
         }
     }
 
@@ -117,6 +122,10 @@ impl Valor {
 pub fn igual(a: &Valor, b: &Valor) -> bool {
     match (a, b) {
         (Valor::Int(x), Valor::Int(y)) => x == y,
+        (Valor::Float(..), Valor::Float(..)) => {
+            let (x, y) = a_par(a, b);
+            x == y
+        }
         (Valor::Bool(x), Valor::Bool(y)) => x == y,
         (Valor::Int(x), Valor::Bool(y)) | (Valor::Bool(y), Valor::Int(x)) => *x == *y as i128,
         (Valor::Str(x), Valor::Str(y)) => x == y,
@@ -136,6 +145,16 @@ pub fn igual(a: &Valor, b: &Valor) -> bool {
         }
         (Valor::Key(x), Valor::Key(y)) => Rc::ptr_eq(x, y),
         _ => false,
+    }
+}
+
+/// Dos decimales listos para operar: si alguno es `F32`, los dos redondeados a 32 bits (un literal junto a un `F32` es
+/// un `F32`, como en lo compilado).
+pub fn a_par(a: &Valor, b: &Valor) -> (f64, f64) {
+    match (a, b) {
+        (Valor::Float(x, fx), Valor::Float(y, fy)) if *fx || *fy => (*x as f32 as f64, *y as f32 as f64),
+        (Valor::Float(x, _), Valor::Float(y, _)) => (*x, *y),
+        _ => (f64::NAN, f64::NAN),
     }
 }
 
@@ -167,6 +186,8 @@ pub fn show(v: &Valor) -> String {
     match v {
         Valor::Bool(b) => if *b { "true" } else { "false" }.into(),
         Valor::Int(n) => n.to_string(),
+        Valor::Float(x, true) => format!("{:?}", *x as f32),
+        Valor::Float(x, false) => format!("{x:?}"),
         Valor::Str(s) => s.clone(),
         Valor::Unit => "()".into(),
         Valor::List(l) => format!("[{}]", l.borrow().iter().map(show_inner).collect::<Vec<_>>().join(", ")),

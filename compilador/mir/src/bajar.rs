@@ -202,6 +202,7 @@ impl<'p> B<'p> {
                 }
                 Op::Const(Const::Int(*v, t))
             }
+            TK::Float(_) => todo!("decimales en la MIR: tarea 3 de F3.2"),
             TK::Str(s) => self.guardar(Valor::Texto(s.clone()), TN::Text),
             TK::Bool(b) => Op::Const(Const::Bool(*b)),
             TK::Unit => Op::Const(Const::Unit),

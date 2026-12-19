@@ -26,7 +26,7 @@ fn tiene_desconocido(t: &TN) -> bool {
 #[test]
 fn tipa_todos_los_validos() {
     let mut vistos = 0;
-    for dir in ["ejemplos", "compilador/oro/extra", "fallos"] {
+    for dir in ["ejemplos", "compilador/oro/extra", "fallos", "compilador/oro/flotante"] {
         for f in std::fs::read_dir(raiz().join(dir)).unwrap() {
             let f = f.unwrap().path();
             if f.extension().is_none_or(|x| x != "pacto") {

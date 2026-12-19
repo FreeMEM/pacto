@@ -20,7 +20,7 @@ fn en_f(cuerpo: &str) -> String {
 fn decimales_bien() {
     let src = en_f(
         "let x: F64 = 1.5;\nlet y = x * 2.0 + 1.0e-3;\nlet z: F32 = 0.5;\nlet w = z / 2.0;\nlet n = y.to_i64();\n\
-         let r = (y.sqrt() + x.abs()).to_text();\nlet m = 3.to_f64() + x;\nlet b = x < y;\nlet c = -x;\nlet d: F32 = w.to_f32() + z;",
+         let r = (y.sqrt() + x.abs()).to_text();\nlet m = 3.to_f64() + x;\nlet b = x < y;\nlet c = -x;\nlet d: F32 = w.to_f32() + z;\nlet e = 0.1 + 0.2 == 0.3;",
     );
     assert_eq!(codigos(&src), Vec::<String>::new());
 }

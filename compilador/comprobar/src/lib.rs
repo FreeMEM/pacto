@@ -283,7 +283,7 @@ impl<'a> Comprobador<'a> {
             return es_entero(&be.name);
         }
         if es_floatlit(act) {
-            return es_flotante(&be.name);
+            return es_flotante(&be.name) || be.name == "FloatLit";
         }
         if es_entero(&be.name) && es_entero(&ba.name) {
             return true;

@@ -177,6 +177,19 @@ impl<'p> Interprete<'p> {
         Ok(v)
     }
 
+    /// Un decimal que llega a un sitio con tipo: `F32` se redondea a 32 bits (un literal sin tipo aún va como F64).
+    fn a_tipo(&self, tipo: Option<&str>, v: Valor) -> Valor {
+        let mut t = tipo.map(String::from);
+        while let Some(r) = t.as_deref().and_then(|n| self.refined.get(n)) {
+            t = Some(r.base.nombre.clone());
+        }
+        match (t.as_deref(), v) {
+            (Some("F32"), Valor::Float(x, _)) => Valor::Float(x as f32 as f64, true),
+            (Some("F64"), Valor::Float(x, _)) => Valor::Float(x, false),
+            (_, v) => v,
+        }
+    }
+
     /// Comprueba rangos de enteros y tipos refinados en las fronteras.
     fn check_value(&mut self, tipo: Option<&str>, v: &Valor, pos: Pos) -> R<()> {
         let Some(name) = tipo else { return Ok(()) };
@@ -236,7 +249,12 @@ impl<'p> Interprete<'p> {
         self.fn_stack.push(f.nombre.clone());
         let mut env = vec![Marco::default()];
         for (p, c) in f.params.iter().zip(cells) {
-            let c = if p.modo == Modo::Own { Lugar::Celda(celda(self.get(&c)?)) } else { c };
+            let c = if p.modo == Modo::Own {
+                let v = self.get(&c)?;
+                Lugar::Celda(celda(self.a_tipo(Some(&p.tipo.nombre), v)))
+            } else {
+                c
+            };
             let v = self.get(&c)?;
             self.check_value(Some(&p.tipo.nombre), &v, pos)?;
             env[0].vars.insert(p.nombre.clone(), c);
@@ -264,6 +282,7 @@ impl<'p> Interprete<'p> {
             return Err(self.trap("R0007", "llave_devuelta", format!("'{}' intenta devolver una llave: las llaves solo bajan", f.nombre), f.pos));
         }
         let rpos = f.cuerpo.cola.as_ref().map(|c| c.pos).unwrap_or(f.pos);
+        let v = self.a_tipo(Some(&f.ret.nombre), v);
         self.check_value(Some(&f.ret.nombre), &v, rpos)?;
         if self.contracts {
             let mut cenv = env;
@@ -416,6 +435,7 @@ impl<'p> Interprete<'p> {
                     v = v.copia();
                 }
                 if let Some(a) = ann {
+                    v = self.a_tipo(Some(&a.nombre), v);
                     self.check_value(Some(&a.nombre), &v, *pos)?;
                 }
                 env.last_mut().unwrap().vars.insert(nombre.clone(), Lugar::Celda(celda(v)));
@@ -426,6 +446,10 @@ impl<'p> Interprete<'p> {
                     v = v.copia();
                 }
                 let l = self.place(destino, env)?;
+                // Lo que se guarda donde había un F32 es un F32 (los tipos no cambian al asignar).
+                if let (Valor::Float(x, false), Ok(Valor::Float(_, true))) = (&v, self.get(&l)) {
+                    v = Valor::Float(*x as f32 as f64, true);
+                }
                 self.set(&l, v)?;
                 let mut root = destino;
                 while let ExprK::Field { base, .. } | ExprK::Index { base, .. } = &root.k {
@@ -458,8 +482,7 @@ impl<'p> Interprete<'p> {
     fn eval(&mut self, e: &Expr, env: &mut Vec<Marco>) -> R<Valor> {
         match &e.k {
             ExprK::Int(n) => Ok(Valor::Int(*n)),
-            // Los decimales se ejecutan desde la tarea 2 de F3.2.
-            ExprK::Float(_) => Ok(Valor::Unit),
+            ExprK::Float(x) => Ok(Valor::Float(*x, false)),
             ExprK::Str(s) => Ok(Valor::Str(s.clone())),
             ExprK::Bool(b) => Ok(Valor::Bool(*b)),
             ExprK::Unit => Ok(Valor::Unit),
@@ -492,6 +515,7 @@ impl<'p> Interprete<'p> {
                 }
                 match v {
                     Valor::Int(n) => Ok(Valor::Int(self.check_int(-n, e.pos, None)?)),
+                    Valor::Float(x, f) => Ok(Valor::Float(-x, f)),
                     Valor::Bool(b) => Ok(Valor::Int(self.check_int(-(b as i128), e.pos, None)?)),
                     v => Err(self.trap("R0008", "tipos_incompatibles", format!("'-' sobre {}", show_inner(&v)), e.pos)),
                 }
@@ -526,6 +550,7 @@ impl<'p> Interprete<'p> {
                 for (fname, fe, _) in campos {
                     let v = self.eval(fe, env)?;
                     let t = rec.campos.iter().find(|c| &c.nombre == fname).map(|c| c.tipo.nombre.clone());
+                    let v = self.a_tipo(t.as_deref(), v);
                     self.check_value(t.as_deref(), &v, fe.pos)?;
                     vals.insert(fname, v);
                 }
@@ -643,6 +668,25 @@ impl<'p> Interprete<'p> {
             return Ok(Valor::Bool(self.eval(izq, env)?.verdad() || self.eval(der, env)?.verdad()));
         }
         let (a, b) = (self.eval(izq, env)?, self.eval(der, env)?);
+        // Decimales: IEEE 754, sin parar nunca (entre cero da inf o NaN; con NaN, todo es falso salvo !=).
+        if let (Valor::Float(_, fa), Valor::Float(_, fb)) = (&a, &b) {
+            let (x, y) = a_par(&a, &b);
+            let f32_ = *fa || *fb;
+            let r = match op {
+                "==" => return Ok(Valor::Bool(x == y)),
+                "!=" => return Ok(Valor::Bool(x != y)),
+                "<" => return Ok(Valor::Bool(x < y)),
+                "<=" => return Ok(Valor::Bool(x <= y)),
+                ">" => return Ok(Valor::Bool(x > y)),
+                ">=" => return Ok(Valor::Bool(x >= y)),
+                "+" => x + y,
+                "-" => x - y,
+                "*" => x * y,
+                "/" => x / y,
+                _ => return Err(self.trap("R0008", "tipos_incompatibles", format!("'{op}' entre {} y {}", show_inner(&a), show_inner(&b)), pos)),
+            };
+            return Ok(Valor::Float(if f32_ { r as f32 as f64 } else { r }, f32_));
+        }
         match op {
             "==" => return Ok(Valor::Bool(igual(&a, &b))),
             "!=" => return Ok(Valor::Bool(!igual(&a, &b))),
@@ -846,6 +890,31 @@ impl<'p> Interprete<'p> {
             "unwrap_or" => match &r {
                 Valor::Enum(e) if e.variante == "Some" => e.vals[0].clone(),
                 _ => a[0].clone(),
+            },
+            "to_f64" => match r {
+                Valor::Int(n) => Valor::Float(n as f64, false),
+                Valor::Float(x, _) => Valor::Float(x, false),
+                _ => return Err(self.trap("R0099", "interno", "to_f64 sobre algo que no es un número".into(), pos)),
+            },
+            "to_f32" => match r {
+                Valor::Int(n) => Valor::Float(n as f32 as f64, true),
+                Valor::Float(x, _) => Valor::Float(x as f32 as f64, true),
+                _ => return Err(self.trap("R0099", "interno", "to_f32 sobre algo que no es un número".into(), pos)),
+            },
+            "sqrt" => match r {
+                Valor::Float(x, true) => Valor::Float((x as f32).sqrt() as f64, true),
+                Valor::Float(x, false) => Valor::Float(x.sqrt(), false),
+                _ => return Err(self.trap("R0099", "interno", "sqrt sobre algo que no es un decimal".into(), pos)),
+            },
+            "abs" => match r {
+                Valor::Float(x, f) => Valor::Float(x.abs(), f),
+                _ => return Err(self.trap("R0099", "interno", "abs sobre algo que no es un decimal".into(), pos)),
+            },
+            "to_i64" => match r {
+                // Trunca hacia cero; NaN o lo que no cabe en I64 para el programa, como un desbordamiento.
+                Valor::Float(x, _) if !x.is_nan() && x.trunc() >= -9223372036854775808.0 && x.trunc() < 9223372036854775808.0 => Valor::Int(x.trunc() as i128),
+                Valor::Float(..) => return Err(self.trap("R0003", "desbordamiento", format!("el número {} no cabe en I64", show(&r)), pos)),
+                _ => return Err(self.trap("R0099", "interno", "to_i64 sobre algo que no es un decimal".into(), pos)),
             },
             "is_ok" => Valor::Bool(r.variante() == Some("Ok")),
             "is_err" => Valor::Bool(r.variante() == Some("Err")),

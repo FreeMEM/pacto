@@ -74,6 +74,8 @@ impl IntT {
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub enum TN {
     Int(IntT),
+    /// Con decimales, IEEE 754: 32 o 64 bits.
+    Float(u8),
     Bool,
     Text,
     Unit,
@@ -92,6 +94,7 @@ impl TN {
     pub fn nombre(&self) -> String {
         match self {
             TN::Int(i) => i.nombre(),
+            TN::Float(b) => format!("F{b}"),
             TN::Bool => "Bool".into(),
             TN::Text => "Text".into(),
             TN::Unit => "()".into(),
@@ -161,6 +164,7 @@ pub struct TArg {
 #[derive(Clone, Debug)]
 pub enum TK {
     Int(i128),
+    Float(f64),
     Str(String),
     Bool(bool),
     Unit,
@@ -338,7 +342,7 @@ impl TExpr {
             }
         };
         match &self.k {
-            TK::Int(_) | TK::Str(_) | TK::Bool(_) | TK::Unit | TK::Local(..) | TK::Old(_) => {}
+            TK::Int(_) | TK::Float(_) | TK::Str(_) | TK::Bool(_) | TK::Unit | TK::Local(..) | TK::Old(_) => {}
             TK::Lista(v) | TK::Variante(_, v) => v.iter().for_each(&mut *f),
             TK::Bloque(b) => bloque(b, f),
             TK::No(a) | TK::Neg(a) | TK::Campo(a, _) | TK::Copia(a) | TK::Conv(a) | TK::Prueba(a) | TK::ATexto(a) => f(a),
@@ -411,7 +415,7 @@ struct Tipador<'p> {
 /// ¿Es un literal entero (o una cuenta solo de literales)? Toma su tipo del otro lado o del contexto.
 fn es_literal(e: &Expr) -> bool {
     match &e.k {
-        ExprK::Int(_) => true,
+        ExprK::Int(_) | ExprK::Float(_) => true,
         ExprK::Unary { op: "-", expr } => es_literal(expr),
         ExprK::Bin { op, izq, der } => ["+", "-", "*", "/", "%"].contains(&op.as_str()) && es_literal(izq) && es_literal(der),
         _ => false,
@@ -483,6 +487,8 @@ impl<'p> Tipador<'p> {
             "Option" => opt(a(0)),
             "Result" => res(a(0), a(1)),
             "Key" => TN::Key(t.args.first().map(|k| k.nombre.clone()).unwrap_or_default()),
+            "F32" => TN::Float(32),
+            "F64" => TN::Float(64),
             n => match IntT::de_nombre(n) {
                 Some(i) => TN::Int(i),
                 None if self.registros.contains_key(n) => TN::Rec(n.into()),
@@ -504,6 +510,8 @@ impl<'p> Tipador<'p> {
             "Bool" => TN::Bool,
             "Text" => TN::Text,
             "()" => TN::Unit,
+            "F32" => TN::Float(32),
+            "F64" | "FloatLit" => TN::Float(64),
             n => match IntT::de_nombre(n) {
                 Some(i) => TN::Int(i),
                 None if self.enums.contains_key(n) => TN::Enum(n.into()),
@@ -525,7 +533,7 @@ impl<'p> Tipador<'p> {
 
     fn es_copia(&self, t: &TN) -> bool {
         match t {
-            TN::Int(_) | TN::Bool | TN::Unit | TN::Never | TN::Desconocido => true,
+            TN::Int(_) | TN::Float(_) | TN::Bool | TN::Unit | TN::Never | TN::Desconocido => true,
             TN::Refin(_) => self.es_copia(&self.base(t)),
             TN::Enum(n) => self.enums[n].iter().all(|(_, f)| f.is_empty()),
             TN::Opt(a) => self.es_copia(a),
@@ -575,7 +583,7 @@ impl<'p> Tipador<'p> {
 
     /// El tipo entero de una cuenta y sus dos lados, con los literales tomando el tipo del otro lado.
     fn lados(&mut self, izq: &Expr, der: &Expr, esp: Option<&TN>) -> (TExpr, TExpr) {
-        let esp_int = esp.map(|t| self.base(t)).filter(|t| matches!(t, TN::Int(_)));
+        let esp_int = esp.map(|t| self.base(t)).filter(|t| matches!(t, TN::Int(_) | TN::Float(_)));
         if es_literal(izq) && !es_literal(der) {
             let d = self.expr(der, esp_int.as_ref(), false, false);
             let bd = self.base(&d.ty);
@@ -615,8 +623,13 @@ impl<'p> Tipador<'p> {
                 };
                 self.mk(TK::Int(*v), ty, pos)
             }
-            // Los decimales se tipan en la tarea 2 de F3.2; hasta entonces, sin tipo (build los rechaza).
-            ExprK::Float(_) => self.mk(TK::Unit, TN::Desconocido, pos),
+            ExprK::Float(x) => {
+                let ty = match esp.map(|t| self.base(t)) {
+                    Some(TN::Float(b)) => TN::Float(b),
+                    _ => TN::Float(64),
+                };
+                self.mk(TK::Float(*x), ty, pos)
+            }
             ExprK::Str(s) => self.mk(TK::Str(s.clone()), TN::Text, pos),
             ExprK::Bool(b) => self.mk(TK::Bool(*b), TN::Bool, pos),
             ExprK::Unit => self.mk(TK::Unit, TN::Unit, pos),
@@ -947,6 +960,10 @@ impl<'p> Tipador<'p> {
             "trim" | "to_upper" | "to_text" => (None, TN::Text),
             "starts_with" => (Some(TN::Text), TN::Bool),
             "parse_int" => (None, opt(TN::Int(I64))),
+            "to_f64" => (None, TN::Float(64)),
+            "to_f32" => (None, TN::Float(32)),
+            "to_i64" => (None, TN::Int(I64)),
+            "sqrt" | "abs" => (None, if matches!(br, TN::Float(_)) { br.clone() } else { TN::Float(64) }),
             "unwrap_or" => (Some(el.clone()), el.clone()),
             _ => (None, TN::Desconocido),
         };
