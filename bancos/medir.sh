@@ -14,6 +14,7 @@ PRUEBAS=(
   "csv|csv/suma|--root datos|datos/gastos.csv"
   "ordenar|ordenar/ordenar||"
   "palabras|palabras/palabras|--root datos|datos/texto.txt"
+  "mandel|mandel/mandel||"
 )
 
 # La mediana de VECES ejecuciones, en segundos con tres decimales.
@@ -33,8 +34,9 @@ FILAS=""
 for p in "${PRUEBAS[@]}"; do
   IFS='|' read -r nombre base apacto ac <<< "$p"
   $PACTO build "$base.pacto" -o "bin/${nombre}_pacto" 2> "bin/${nombre}_avisos.txt" || { cat "bin/${nombre}_avisos.txt" >&2; exit 1; }
-  clang -O2 "$base.c" -o "bin/${nombre}_c"
-  clang -O2 "${base}_afinado.c" -o "bin/${nombre}_afinado"
+  # -ffp-contract=off: las mismas operaciones IEEE que Pacto y Rust, sin juntar multiplicar y sumar en una (fma).
+  clang -O2 -ffp-contract=off "$base.c" -o "bin/${nombre}_c"
+  clang -O2 -ffp-contract=off "${base}_afinado.c" -o "bin/${nombre}_afinado"
   rustc -O --edition 2021 "$base.rs" -o "bin/${nombre}_rust"
   # shellcheck disable=SC2086
   ref=$(bin/${nombre}_pacto $apacto)
@@ -90,6 +92,9 @@ done
   razonar sobre todo el bucle). En `csv` y `palabras` no se quita nada que importe. Quitar las comprobaciones
   no cambió los tiempos de forma medible (ordenar, mismo runtime: 56–58 ms con y sin ellas): eran saltos que
   el procesador predice bien, y lo que cuesta es la memoria.
+- **mandel (F3.2).** Cálculo con decimales: Pacto queda a la par de C (mismo algoritmo, IEEE 754 estricto, sin
+  `fast-math`). C afinado lleva dos puntos a la vez para que el procesador solape sus cuentas; el compilador
+  todavía no lo hace solo.
 NOTAS
 } > RESULTADOS.md
 echo "escrito bancos/RESULTADOS.md"

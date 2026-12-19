@@ -1,0 +1,37 @@
+module bancos.mandel
+
+// Cálculo numérico en F64: cuenta los puntos de una malla de 1200 × 800 sobre [-2, 0.5] × [-1, 1] que no escapan
+// del conjunto de Mandelbrot en 500 vueltas. Las cuatro versiones hacen las mismas operaciones en el mismo orden.
+
+fn dentro(cr: F64, ci: F64) -> Bool {
+    let mut zr = 0.0;
+    let mut zi = 0.0;
+    let mut k: U64 = 0;
+    while k < 500 {
+        let zr2 = zr * zr;
+        let zi2 = zi * zi;
+        if zr2 + zi2 > 4.0 {
+            return false;
+        }
+        zi = 2.0 * zr * zi + ci;
+        zr = zr2 - zi2 + cr;
+        k += 1;
+    }
+    true
+}
+
+fn main(out: Key[Console]) effects { console.print } {
+    let ancho: U64 = 1200;
+    let alto: U64 = 800;
+    let mut n: U64 = 0;
+    for j in 0..alto {
+        let ci = -1.0 + j.to_f64() * (2.0 / 800.0);
+        for i in 0..ancho {
+            let cr = -2.0 + i.to_f64() * (2.5 / 1200.0);
+            if dentro(cr, ci) {
+                n += 1;
+            }
+        }
+    }
+    out.print(n);
+}

@@ -44,6 +44,7 @@ Todo tipo tiene un tamaño y un significado explícitos: no hay `int` a secas, n
 | --- | --- | --- |
 | `U8` `U16` `U32` `U64` | Enteros sin signo | Se copia |
 | `I8` `I16` `I32` `I64` | Enteros con signo | Se copia |
+| `F32` `F64` | Números con decimales, IEEE 754 (solo en el compilador de Rust, ver abajo) | Se copia |
 | `Bool` | `true` o `false` | Se copia |
 | `()` | Unidad: sin valor | Se copia |
 | `Text` | Texto UTF-8 | Se mueve |
@@ -52,6 +53,15 @@ Todo tipo tiene un tamaño y un significado explícitos: no hay `int` a secas, n
 | `Result[T, E]` | `Ok(x)` o `Err(e)` | Se copia si `T` y `E` se copian |
 | `Key[K]` | Una llave del sistema (ver Efectos y llaves) | Se mueve; nunca se fabrica |
 | Registros y enumeraciones | Definidos por el programa | Se mueven, salvo enumeraciones sin datos |
+
+**Números con decimales (solo en el compilador de Rust).** `F32` y `F64` siguen IEEE 754 al pie de la letra, sin `fast-math`, y dan lo mismo en el intérprete, en x86-64 y en ARM64. El prototipo de Python y el patio no los entienden.
+
+- Se escriben con punto y al menos un dígito a cada lado (`1.5`, `0.25`), con exponente si hace falta (`1.0e-9`). `1.` y `.5` no son números, para que `0..3` siga siendo un rango. Sin otro tipo que lo fije, un decimal es `F64`.
+- `+ - * /` y `-x` entre decimales del mismo tipo. `%` no existe para decimales. Mezclar enteros y decimales, o `F32` y `F64`, es E0707: se convierte con `.to_f64()` o `.to_f32()`.
+- Dividir entre cero no para el programa: da `inf`, `-inf` o `NaN`. `NaN` no es igual a nada, ni a sí mismo; con él, toda comparación es falsa salvo `!=`.
+- Métodos: `.sqrt()`, `.abs()`, `.to_f64()`, `.to_f32()` (también en los enteros), `.to_i64()` (trunca hacia cero; con `NaN` o fuera de `I64` para el programa con R0003) y `.to_text()`.
+- `print` y `.to_text()` escriben el número más corto que vuelve a dar el mismo valor: `1.0`, `0.1`, `1e-7`, `inf`, `NaN`.
+- Un decimal no puede ir en un patrón de `match`, ni servir de índice ni de rango.
 
 Registros, enumeraciones y tipos refinados:
 

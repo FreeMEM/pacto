@@ -1,6 +1,6 @@
 # bancos/: Pacto compilado contra C y Rust
 
-Tres pruebas, cada una escrita cuatro veces:
+Cuatro pruebas, cada una escrita cuatro veces:
 
 - **Pacto**: el programa tal como lo escribiría la IA, compilado con `pacto build` y con todas sus
   comprobaciones: desbordamiento en cada operación, índices, contratos y R0009.
@@ -14,6 +14,7 @@ Tres pruebas, cada una escrita cuatro veces:
 | `csv/` | Suma los importes de un CSV de 1 000 000 líneas, con una línea mala de cada 1000 (`lines`, `split`, `trim` y `parse_int`). |
 | `ordenar/` | Ordena 200 000 registros `{nombre: Text, importe: U64}` por importe, con una ordenación por mezcla escrita a mano (0.1 no trae `sort`). |
 | `palabras/` | Cuenta cuántas de 200 000 líneas contienen cada una de 50 palabras. |
+| `mandel/` | Cálculo numérico en `F64`: cuenta los puntos de una malla de 1200 × 800 que no escapan del conjunto de Mandelbrot en 500 vueltas. Las cuatro versiones hacen las mismas operaciones IEEE en el mismo orden (el C, con `-ffp-contract=off`), así que dan el mismo número; C afinado lleva dos puntos a la vez. |
 
 ```
 bancos/datos.sh        # genera bancos/datos/ (siempre los mismos datos; fuera de git)

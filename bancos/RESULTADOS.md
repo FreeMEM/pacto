@@ -1,16 +1,17 @@
 # Resultados de bancos/
 
 - Máquina: Intel(R) Core(TM) i5-8500 CPU @ 3.00GHz, 6 hilos, Linux 7.0.0-44-generic
-- Fecha: 2026-12-19 15:45
+- Fecha: 2026-12-19 20:27
 - Compiladores: Ubuntu clang version 21.1.8 (6ubuntu1); rustc 1.100.1 (20ddd0171 2026-11-25)
 - Mediana de 5 ejecuciones, en segundos, de cada programa entero (lectura de datos incluida).
 - Pacto con todas sus comprobaciones (desbordamiento, índices, contratos); C con `clang -O2`; Rust con `rustc -O`.
 
 | Prueba | Pacto | C | C afinado | Rust | Pacto/C | Pacto/C afinado |
 |---|---|---|---|---|---|---|
-| csv | 0.166 | 0.141 | 0.028 | 0.064 | **1.18×** | 5.93× |
-| ordenar | 0.059 | 0.049 | 0.030 | 0.056 | **1.20×** | 1.97× |
-| palabras | 0.251 | 0.221 | 0.403 | 0.245 | **1.14×** | 0.62× |
+| csv | 0.166 | 0.139 | 0.027 | 0.063 | **1.19×** | 6.15× |
+| ordenar | 0.058 | 0.048 | 0.030 | 0.055 | **1.21×** | 1.93× |
+| palabras | 0.250 | 0.220 | 0.402 | 0.242 | **1.14×** | 0.62× |
+| mandel | 0.498 | 0.502 | 0.280 | 0.515 | **0.99×** | 1.78× |
 
 ## Cómo leerlo
 
@@ -27,3 +28,6 @@
   razonar sobre todo el bucle). En `csv` y `palabras` no se quita nada que importe. Quitar las comprobaciones
   no cambió los tiempos de forma medible (ordenar, mismo runtime: 56–58 ms con y sin ellas): eran saltos que
   el procesador predice bien, y lo que cuesta es la memoria.
+- **mandel (F3.2).** Cálculo con decimales: Pacto queda a la par de C (mismo algoritmo, IEEE 754 estricto, sin
+  `fast-math`). C afinado lleva dos puntos a la vez para que el procesador solape sus cuentas; el compilador
+  todavía no lo hace solo.
