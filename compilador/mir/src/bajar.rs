@@ -229,6 +229,11 @@ impl<'p> B<'p> {
                 let a = self.op(a);
                 self.guardar(Valor::No(a), TN::Bool)
             }
+            // `-literal` es una constante: `-9223372036854775808` cabe en I64 aunque el literal sin signo no.
+            TK::Neg(a) if matches!(a.k, TK::Int(_)) => {
+                let TK::Int(v) = a.k else { unreachable!() };
+                self.op(&TExpr { k: TK::Int(-v), ty: ty.clone(), pos: e.pos })
+            }
             TK::Neg(a) => {
                 let t = self.base_int(&ty).unwrap_or(I128);
                 let a = self.op(a);

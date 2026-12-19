@@ -78,3 +78,97 @@ fn propiedad_sin_fugas() {
         assert_eq!(v.status.code(), Some(0), "valgrind: {}", String::from_utf8_lossy(&v.stderr));
     }
 }
+
+/// Separa un `.esperado` en (stdout, stderr, código).
+fn esperado(ruta: &Path) -> (String, String, i32) {
+    let s = std::fs::read_to_string(ruta).unwrap();
+    let parte = |de: &str, a: &str| {
+        let i = s.find(de).unwrap() + de.len() + 1;
+        let f = s[i..].find(a).map(|f| i + f).unwrap_or(s.len());
+        s[i..f].to_string()
+    };
+    (parte("--- stdout", "--- stderr"), parte("--- stderr", "--- código"), parte("--- código", "\u{0}").trim().parse().unwrap())
+}
+
+#[test]
+fn enteros_en_cada_anchura() {
+    let bin = compilar("compilador/oro/nativo/enteros.pacto");
+    let o = ejecutar(&bin, &[], b"", &[]);
+    let (out, err, codigo) = esperado(&repo().join("compilador/oro/nativo/enteros.esperado"));
+    assert_eq!(String::from_utf8_lossy(&o.stdout), out);
+    assert_eq!(String::from_utf8_lossy(&o.stderr), err);
+    assert_eq!(o.status.code(), Some(codigo));
+}
+
+/// Compara un programa compilado con el oro `run` del intérprete (stdout, stderr y código).
+fn como_el_oro(programa: &str) -> Option<String> {
+    let caso = repo().join("compilador/oro/casos").join(programa.replace('/', "__")).join("run");
+    let bin = compilar(programa);
+    let args: Vec<String> = std::fs::read_to_string(caso.join("args")).unwrap().lines().map(String::from).collect();
+    // Los argumentos del oro son los de `pacto run`: el ejecutable toma solo --root y --deny.
+    let mut nativos = Vec::new();
+    let mut i = 2;
+    while i < args.len() {
+        if args[i] == "--root" || args[i] == "--deny" {
+            nativos.push(args[i].as_str());
+            nativos.push(args[i + 1].as_str());
+        }
+        i += if args[i].starts_with("--") { 2 } else { 1 };
+    }
+    let entrada = std::fs::read(caso.join("entrada")).unwrap_or_default();
+    let o = ejecutar(&bin, &nativos, &entrada, &[]);
+    let mut dif = Vec::new();
+    for (que, real, oro) in [
+        ("stdout", String::from_utf8_lossy(&o.stdout).into_owned(), std::fs::read_to_string(caso.join("stdout")).unwrap()),
+        ("stderr", String::from_utf8_lossy(&o.stderr).into_owned(), std::fs::read_to_string(caso.join("stderr")).unwrap()),
+        ("código", o.status.code().unwrap_or(-1).to_string(), std::fs::read_to_string(caso.join("codigo")).unwrap().trim().to_string()),
+    ] {
+        if real != oro {
+            dif.push(format!("  {que}: se esperaba {oro:?}\n  {}llega {real:?}", " ".repeat(que.len())));
+        }
+    }
+    (!dif.is_empty()).then(|| format!("{programa}\n{}", dif.join("\n")))
+}
+
+#[test]
+fn fallos_en_ejecucion_como_el_interprete() {
+    let fallos: Vec<String> = ["f09_requires_en_ejecucion", "f10_refinado_en_ejecucion", "f11_ensures_en_ejecucion", "f13_desbordamiento", "f15_recursion_sin_fin"]
+        .iter().filter_map(|f| como_el_oro(&format!("fallos/{f}.pacto"))).collect();
+    assert!(fallos.is_empty(), "{}", fallos.join("\n"));
+}
+
+/// Una trampa de enteros por programa. El código compilado comprueba cada operación en su tipo; el intérprete 0.1
+/// solo en las fronteras (aquí `let y = x - 1` no tiene ninguna, así que sigue): es la diferencia documentada de
+/// F2, y solo la división por cero se compara también con el intérprete.
+#[test]
+fn trampas_de_enteros() {
+    let casos = [
+        ("let x: I8 = -128;\n    let y = x - 1;", "desbordamiento: -129 se sale del rango de I8 (-128..127)"),
+        ("let x: U8 = 255;\n    let y = x + 1;", "desbordamiento: 256 se sale del rango de U8 (0..255)"),
+        ("let x: I64 = -9223372036854775808;\n    let y = x / -1;", "desbordamiento: 9223372036854775808 se sale del rango de I64 (-9223372036854775808..9223372036854775807)"),
+        ("let x: I64 = 7;\n    let z: I64 = 0;\n    let y = x / z;", "división por cero"),
+        ("let x: U16 = 7;\n    let z: U16 = 0;\n    let y = x % z;", "división por cero"),
+        ("let x: I32 = -2147483648;\n    let y = -x;", "desbordamiento: 2147483648 se sale del rango de I32 (-2147483648..2147483647)"),
+    ];
+    let dir = scratch();
+    let mut mal = Vec::new();
+    for (k, (cuerpo, msg)) in casos.iter().enumerate() {
+        let f = dir.join(format!("trampa{k}.pacto"));
+        std::fs::write(&f, format!("module t\nfn main() {{\n    {cuerpo}\n}}\n")).unwrap();
+        let bin = compilar(f.to_str().unwrap());
+        let o = ejecutar(&bin, &[], b"", &[]);
+        let err = String::from_utf8_lossy(&o.stderr).into_owned();
+        let primera = err.lines().next().unwrap_or("").to_string();
+        let codigo = if msg.starts_with("división") { "R0005" } else { "R0003" };
+        let quiero = format!("fallo en ejecución[{codigo}] {msg}");
+        if primera != quiero || o.status.code() != Some(3) {
+            mal.push(format!("{cuerpo}\n  se esperaba {quiero:?}\n  llega {primera:?} (código {:?})", o.status.code()));
+        }
+        let interprete = Command::new(env!("CARGO_BIN_EXE_pacto")).arg("run").arg(&f).output().unwrap();
+        let ip = String::from_utf8_lossy(&interprete.stderr).lines().next().unwrap_or("").to_string();
+        if codigo == "R0005" && ip != quiero {
+            mal.push(format!("{cuerpo}\n  el intérprete dice {ip:?}"));
+        }
+    }
+    assert!(mal.is_empty(), "{}", mal.join("\n"));
+}
