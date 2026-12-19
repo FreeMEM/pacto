@@ -1,4 +1,4 @@
-//! Propiedad y préstamos: mover, prestar, asignar y bucles (E0401–E0403, E0501–E0504).
+//! Propiedad y préstamos: mover, prestar, asignar y bucles (E0401–E0403, E0501–E0505).
 
 use crate::tipos::*;
 use crate::{Comprobador, Var};
@@ -45,10 +45,32 @@ impl<'a> Comprobador<'a> {
             };
             self.err_con("E0401", "asignacion_inmutable", format!("'{}' no es mutable", v.name), pos, vec![fix]);
         }
+        self.check_not_iterated(&v, pos);
         if !matches!(target.k, ExprK::Var(_)) {
             self.check_not_moved(&v, rpos);
             if let ExprK::Index { idx, .. } = &target.k {
                 self.expr(idx, false, false);
+            }
+        }
+    }
+
+    /// E0505: lo que un `for` recorre no cambia dentro del bucle.
+    pub(crate) fn check_not_iterated(&mut self, v: &Var, pos: Pos) {
+        if self.ctx().recorridas.contains(&v.uid) {
+            self.err_con("E0505", "prestamo_solapado", format!("'{}' se está recorriendo con for: no se puede cambiar dentro del bucle", v.name), pos,
+                         vec![Arreglo::nuevo("cambiar_despues", "guarda los cambios en otra variable y aplícalos al salir del bucle")]);
+        }
+    }
+
+    /// E0505: lo prestado con `mut` no va en ningún otro argumento de la misma llamada (ni entero ni una parte).
+    pub(crate) fn check_disjoint(&mut self, name: &str, args: &[Arg]) {
+        let roots: Vec<Option<&str>> = args.iter().map(|a| Self::root_var(&a.expr)).collect();
+        for (j, a) in args.iter().enumerate() {
+            let Some(rj) = roots[j] else { continue };
+            if (0..j).any(|i| roots[i] == Some(rj) && (args[i].modo == Modo::Mut || a.modo == Modo::Mut)) {
+                self.err_con("E0505", "prestamo_solapado",
+                             format!("'{rj}' se presta con 'mut' y va también en otro argumento: '{name}' vería cambiar lo que lee"), a.pos,
+                             vec![Arreglo::nuevo("separar_argumentos", format!("pasa en otra variable lo que '{name}' necesite leer de '{rj}'"))]);
             }
         }
     }
@@ -118,9 +140,12 @@ impl<'a> Comprobador<'a> {
                 Some(rv) => {
                     t = self.expr(&a.expr, false, false);
                     if let Some(v) = self.lookup(rv)
-                        && a.modo == Modo::Mut && !v.mutable {
-                            self.err_con("E0402", "prestamo_mut", format!("'{}' no es mutable: no se puede prestar con 'mut'", v.name), a.pos,
-                                         vec![Arreglo::nuevo("declarar_mut", format!("declara 'let mut {}'", v.name))]);
+                        && a.modo == Modo::Mut {
+                            if !v.mutable {
+                                self.err_con("E0402", "prestamo_mut", format!("'{}' no es mutable: no se puede prestar con 'mut'", v.name), a.pos,
+                                             vec![Arreglo::nuevo("declarar_mut", format!("declara 'let mut {}'", v.name))]);
+                            }
+                            self.check_not_iterated(&v, a.pos);
                         }
                 }
             }

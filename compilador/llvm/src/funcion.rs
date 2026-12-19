@@ -24,7 +24,8 @@ pub(crate) fn generar(g: &mut Gen, f: &FuncionMir) -> String {
         let lt = if l.clase == ClaseMir::Puntero { "ptr".to_string() } else { x.g.ty(&l.ty) };
         x.c.entrada += &format!("  %x{i} = alloca {lt}\n");
         if i < f.n_params {
-            let atributo = if l.clase == ClaseMir::Puntero && x.g.sin_alias.contains(&f.nombre) { " noalias" } else { "" };
+            // E0505 prohíbe prestar lo mismo con `mut` y en otro argumento: los punteros que recibe no se solapan.
+            let atributo = if l.clase == ClaseMir::Puntero { " noalias" } else { "" };
             params.push(format!("{lt}{atributo} %a{i}"));
             x.c.entrada += &format!("  store {lt} %a{i}, ptr %x{i}\n");
         }

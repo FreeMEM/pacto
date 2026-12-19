@@ -175,6 +175,7 @@ Cada valor tiene un único dueño y no hay recolector de basura. Las reglas son 
 - **Uso tras mover** (E0501). Un valor entregado ya no se puede usar; el arreglo sugerido es prestarlo con `ref`.
 - **Nada se entrega dentro de un bucle** (E0504) si se definió fuera: en la segunda vuelta ya no existiría.
 - **Un préstamo no se devuelve** (E0503) **ni se entrega** (E0502). Para eso están los valores propios.
+- **Lo que se presta con `mut` no se presta a la vez de otra forma** (E0505). En una llamada, lo prestado con `mut` no va en ningún otro argumento, ni entero ni una parte: `crece(mut l, ref l)`, `mm(mut l, mut l)` y `dos(mut r, ref r.a)` no compilan. Dos `ref` de lo mismo sí. Y dentro de `for x in l`, que presta `l` para leerla, `l` no cambia: ni se asigna, ni `push`/`pop`, ni se presta con `mut`. Así una función nunca ve cambiar lo que lee por otro camino, y el compilador marca todos sus préstamos como que no se solapan (`noalias`), lo que le deja optimizar como en Fortran o en Rust. La regla mira la variable de la que cuelga cada argumento: `r.a` y `r.b` cuentan como lo mismo.
 - **Mutabilidad explícita** (E0401, E0402). Solo se asigna, se usa `push`/`pop` o se presta con `mut` lo declarado `let mut` o recibido como `mut`.
 - **Leer un campo** de un registro da una copia del campo en el prototipo; el compilador definitivo decidirá si eso es un movimiento parcial.
 
@@ -235,7 +236,7 @@ error[E0201] 'print' sobre una llave Console usa el efecto 'console.print', que 
 | E0201–E0204 | Efecto no declarado, efecto en un contrato, efecto desconocido, `old` fuera de `ensures` |
 | E0301–E0304 | Llave fabricada o nombre del sistema redefinido, llave guardada en un registro o escondida en una lista, `Option` o `Result`, llave mutable, llave devuelta |
 | E0401–E0403 | Asignar a algo inmutable, prestar con `mut` algo inmutable, modo de paso distinto de la firma |
-| E0501–E0504 | Uso tras mover, entregar un préstamo, devolver un préstamo, mover dentro de un bucle |
+| E0501–E0505 | Uso tras mover, entregar un préstamo, devolver un préstamo, mover dentro de un bucle, prestar con `mut` algo que también se lee o se recorre |
 | E0601 | `match` incompleto |
 | E0701–E0707 | Número de argumentos, campos, tipo desconocido, `?` mal usado, falta el retorno, tipos incompatibles |
 | E0801 | `main` mal formado |
@@ -379,6 +380,7 @@ Los 18 programas se ejecutaron con el prototipo y los 18 dan el resultado espera
 | `f09` a `f11`, `f13`, `f15` | `requires`, tipo refinado, `ensures`, desbordamiento de `U8`, recursión que nunca llega a su caso final | Se detienen al ejecutar: R0001, R0006, R0002, R0003, R0009 |
 | `f12` | Programa hostil que intenta leer `../secreto.txt` con una llave limitada a `datos/` | Recibe `Err(IoError.Denied)` y no lee nada |
 | `f17`, `f18` | Una función que devuelve la llave amplia en lugar de la limitada; dos llaves escondidas en una lista | No compilan: E0304, E0302 |
+| `f19` | Presta la misma lista para cambiarla y para leerla en la misma llamada | No compila: E0505 |
 
 El ejemplo más completo, `gastos.pacto`:
 

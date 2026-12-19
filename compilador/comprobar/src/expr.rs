@@ -169,10 +169,17 @@ impl<'a> Comprobador<'a> {
                     }
                     el = elem(&st);
                 }
+                let recorrida = if fin.is_none() { Self::root_var(inicio).and_then(|n| self.lookup(n)).map(|v| v.uid) } else { None };
                 self.push();
                 let v = self.nueva_var(var, false, Modo::Own, el);
                 self.declare(v);
+                if let Some(uid) = recorrida {
+                    self.ctx().recorridas.push(uid);
+                }
                 self.loop_body(cuerpo);
+                if recorrida.is_some() {
+                    self.ctx().recorridas.pop();
+                }
                 self.pop();
                 Some(ty("()"))
             }
@@ -392,6 +399,7 @@ impl<'a> Comprobador<'a> {
         for (a, p) in args.iter().zip(&f.params) {
             self.check_arg(a, p.modo, &Some(from_node(&p.tipo)), &format!("'{}'", p.nombre));
         }
+        self.check_disjoint(name, args);
         Some(from_node(&f.ret))
     }
 
@@ -454,11 +462,13 @@ impl<'a> Comprobador<'a> {
             self.err("E0701", "aridad", format!("'{nombre}' recibe {arity} argumento(s)"), pos);
         }
         if mutates
-            && let Some(v) = Self::root_var(recv).and_then(|n| self.lookup(n))
-                && !v.mutable {
+            && let Some(v) = Self::root_var(recv).and_then(|n| self.lookup(n)) {
+                if !v.mutable {
                     self.err_con("E0401", "asignacion_inmutable", format!("'{nombre}' modifica '{}', que no es mutable", v.name), pos,
                                  vec![Arreglo::nuevo("declarar_mut", format!("declara 'let mut {}' o recíbelo con 'mut'", v.name))]);
                 }
+                self.check_not_iterated(&v, pos);
+            }
         let mut ats = Vec::new();
         for a in args {
             if a.modo != Modo::Own {

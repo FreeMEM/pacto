@@ -37,6 +37,8 @@ pub(crate) struct FnCtx {
     pub moved: HashSet<u64>,
     pub loop_depth: u32,
     pub loop_outer: Vec<HashSet<u64>>,
+    /// Variables que un `for` está recorriendo: no se cambian dentro del bucle (E0505).
+    pub recorridas: Vec<u64>,
     pub in_contract: bool,
     pub ret: Ty,
 }
@@ -51,6 +53,7 @@ impl FnCtx {
             moved: HashSet::new(),
             loop_depth: 0,
             loop_outer: vec![],
+            recorridas: vec![],
             in_contract: false,
             ret,
         }

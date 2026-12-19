@@ -25,6 +25,7 @@ CASES = [
     ("fallos/f16_bucle_sin_fin.pacto", 3, "R0010", None),
     ("fallos/f17_llave_devuelta.pacto", 1, "E0304", None),
     ("fallos/f18_llave_en_lista.pacto", 1, "E0302", None),
+    ("fallos/f19_prestamo_solapado.pacto", 1, "E0505", None),
 ]
 
 # f14 necesita un enlace simbólico que lleve fuera de la carpeta de la llave: se monta en una carpeta temporal

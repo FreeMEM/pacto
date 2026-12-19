@@ -55,6 +55,7 @@ class FnCtx:
         self.moved = set()       # uids movidos (estado actual)
         self.loop_depth = 0
         self.loop_outer = []     # pila: uids definidos fuera del bucle
+        self.recorridas = []     # uids de las variables que un for está recorriendo
         self.in_contract = False
         self.ret = from_node(fn.ret)
 
@@ -343,10 +344,31 @@ class Checker:
             fix = [{"accion": "declarar_mut", "descripcion": f"declara 'let mut {v.name}'"}] if v.mode == "own" else \
                   [{"accion": "pedir_mut", "descripcion": f"recibe '{v.name}' como 'mut' en lugar de 'ref'"}]
             self.err("E0401", "asignacion_inmutable", f"'{v.name}' no es mutable", s, fix)
+        self.check_not_iterated(v, s)
         if target.kind != "var":
             self.check_not_moved(v, rv)
             if target.kind == "index":
                 self.expr(target.idx, consume=False)
+
+    def check_not_iterated(self, v, node):
+        if v.uid in self.ctx.recorridas:
+            self.err("E0505", "prestamo_solapado",
+                     f"'{v.name}' se está recorriendo con for: no se puede cambiar dentro del bucle", node,
+                     [{"accion": "cambiar_despues", "descripcion": "guarda los cambios en otra variable y aplícalos al salir del bucle"}])
+
+    def check_disjoint(self, name, args):
+        roots = [self.root_var(a.expr) for a in args]
+        for j, a in enumerate(args):
+            rj = roots[j]
+            if rj is None:
+                continue
+            for i in range(j):
+                if roots[i] is not None and roots[i].name == rj.name and "mut" in (args[i].mode, a.mode):
+                    self.err("E0505", "prestamo_solapado",
+                             f"'{rj.name}' se presta con 'mut' y va también en otro argumento: '{name}' vería cambiar lo que lee", a,
+                             [{"accion": "separar_argumentos",
+                               "descripcion": f"pasa en otra variable lo que '{name}' necesite leer de '{rj.name}'"}])
+                    break
 
     def check_not_moved(self, v, node):
         if v.uid in self.ctx.moved:
@@ -555,6 +577,8 @@ class Checker:
                 if a.mode == "mut" and v is not None and not v.mutable:
                     self.err("E0402", "prestamo_mut", f"'{v.name}' no es mutable: no se puede prestar con 'mut'", a,
                              [{"accion": "declarar_mut", "descripcion": f"declara 'let mut {v.name}'"}])
+                if a.mode == "mut" and v is not None:
+                    self.check_not_iterated(v, a)
         else:
             t = self.expr(a.expr, consume=(pmode == "own"))
         self.expect_type(ptype, t, a, what)
@@ -602,6 +626,7 @@ class Checker:
             self.err("E0701", "aridad", f"'{name}' recibe {len(fn.params)} argumento(s) y le llegan {len(e.args)}", e)
         for a, p in zip(e.args, fn.params):
             self.check_arg(a, p.mode, from_node(p.type), f"'{p.name}'")
+        self.check_disjoint(name, e.args)
         return from_node(fn.ret)
 
     def need_effect(self, eff, node, why):
@@ -654,6 +679,8 @@ class Checker:
             if v is not None and not v.mutable:
                 self.err("E0401", "asignacion_inmutable", f"'{e.name}' modifica '{v.name}', que no es mutable", e,
                          [{"accion": "declarar_mut", "descripcion": f"declara 'let mut {v.name}' o recíbelo con 'mut'"}])
+            if v is not None:
+                self.check_not_iterated(v, e)
         ats = []
         for a in e.args:
             if a.mode != "own":
@@ -702,9 +729,15 @@ class Checker:
             if st is not None and st.name != "List":
                 self.err("E0707", "tipos_incompatibles", f"for recorre una lista o un rango a..b, y esto es {st!r}", e.start)
             elem = _elem(st)
+        rv = self.root_var(e.start) if e.end is None else None
+        iterated = self.lookup(rv.name) if rv is not None else None
         self.push()
         self.declare(Var(e.var, False, "own", elem))
+        if iterated is not None:
+            self.ctx.recorridas.append(iterated.uid)
         self.loop_body(e.body)
+        if iterated is not None:
+            self.ctx.recorridas.pop()
         self.pop()
         return UNIT
 

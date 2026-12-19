@@ -78,7 +78,7 @@ Estructura:
 - `pacto/interprete.py`: intérprete con contratos, llaves limitadas a carpeta y traza de eventos.
 - `pacto/modelo.py`: modelo del programa y explicaciones en español (sin IA).
 - `pacto/formato.py`: imprime nodos como texto.
-- `ejemplos/` (6 que funcionan; `saludo.pacto` lee por teclado), `fallos/` (18 que ponen a prueba las reglas), `datos/` (datos de ejemplo).
+- `ejemplos/` (6 que funcionan; `saludo.pacto` lee por teclado), `fallos/` (19 que ponen a prueba las reglas), `datos/` (datos de ejemplo).
 - `estudio/`: Pacto Estudio, interfaz visual (mapa de llaves, depurador por eventos, explicaciones, vista en español).
 - `patio/`: patio de juegos en el navegador. El paquete `pacto/` corre sin cambios en Pyodide (v314.0.8) dentro de un worker de módulo. Pyodide se sirve junto a la página, en `patio/pyodide/` (fuera de git): `construir.py` lo baja una vez y compara cada fichero con su SHA-256 fijado; una CSP impide cargar código de otros sitios. Hay que abrirlo por HTTP (`python3 -m http.server` en `patio/`), no como fichero; `construir.py` mete en `index.html` el código Python, los ejemplos y un disco virtual (`datos/` y `secreto.txt`). Comprueba mientras se escribe, ejecuta con Ctrl+Enter, deja negar llaves, para un bucle sin fin a los 8 s con R0010 y su línea (si Python no contesta, un vigilante lo mata a los 12 s; `node patio/probar.mjs`, también desde `probar.py`, lo prueba en Chrome sin ventana) y comparte el código en el enlace (`#codigo=` comprimido). Hay que regenerarlo tras tocar `pacto/`, los ejemplos o `patio/plantilla.html`. El navegador lo usa a través de `trace_src` en `pacto/__main__.py`.
 

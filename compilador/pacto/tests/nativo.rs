@@ -87,19 +87,18 @@ fn propiedad_sin_fugas() {
 }
 
 
-/// `noalias` solo donde ninguna llamada solapa sus préstamos (0.1 deja `f(mut l, ref l)`), y lo compilado da lo
-/// mismo que el intérprete también cuando se solapan.
+/// Como 0.1 prohíbe prestar lo mismo con `mut` y en otro argumento (E0505), todos los punteros que recibe una
+/// función llevan `noalias`; y lo compilado da lo mismo que el intérprete.
 #[test]
-fn noalias_solo_sin_solapes() {
+fn noalias_en_todas() {
     let programa = "compilador/oro/nativo/alias.pacto";
     let ll = scratch().join("alias.ll");
     let o = Command::new(env!("CARGO_BIN_EXE_pacto")).args(["build", programa, "--emit-llvm", "-o"]).arg(&ll).current_dir(repo()).output().unwrap();
     assert!(o.status.success(), "{}", String::from_utf8_lossy(&o.stderr));
     let ir = std::fs::read_to_string(&ll).unwrap();
     let cabeza = |f: &str| ir.lines().find(|l| l.starts_with("define") && l.contains(&format!("@\"p.{f}\""))).unwrap_or_else(|| panic!("no está {f}")).to_string();
-    assert!(cabeza("copia_en").contains("ptr noalias %a0, ptr noalias %a1"), "{}", cabeza("copia_en"));
-    for f in ["crece", "cuenta", "anade"] {
-        assert!(!cabeza(f).contains("noalias"), "{}", cabeza(f));
+    for f in ["copia_en", "suma", "cuenta", "anade"] {
+        assert!(cabeza(f).contains("ptr noalias %a0, ptr noalias %a1"), "{}", cabeza(f));
     }
     let bin = compilar(programa);
     let o = ejecutar(&bin, &[], b"", &[]);
