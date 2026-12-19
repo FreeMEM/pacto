@@ -25,7 +25,14 @@ pub(crate) fn generar(g: &mut Gen, f: &FuncionMir) -> String {
         x.c.entrada += &format!("  %x{i} = alloca {lt}\n");
         if i < f.n_params {
             // E0505 prohíbe prestar lo mismo con `mut` y en otro argumento: los punteros que recibe no se solapan.
-            let atributo = if l.clase == ClaseMir::Puntero { " noalias" } else { "" };
+            // Lo prestado con `ref` no se escribe.
+            let solo_lee = x.g.prog.funciones.iter().find(|t| t.nombre == f.nombre)
+                .is_some_and(|t| t.params.get(i) == Some(&pacto_sintaxis::ast::Modo::Ref));
+            let atributo = match (l.clase == ClaseMir::Puntero, solo_lee) {
+                (true, true) => " noalias readonly",
+                (true, false) => " noalias",
+                _ => "",
+            };
             params.push(format!("{lt}{atributo} %a{i}"));
             x.c.entrada += &format!("  store {lt} %a{i}, ptr %x{i}\n");
         }

@@ -97,8 +97,11 @@ fn noalias_en_todas() {
     assert!(o.status.success(), "{}", String::from_utf8_lossy(&o.stderr));
     let ir = std::fs::read_to_string(&ll).unwrap();
     let cabeza = |f: &str| ir.lines().find(|l| l.starts_with("define") && l.contains(&format!("@\"p.{f}\""))).unwrap_or_else(|| panic!("no está {f}")).to_string();
-    for f in ["copia_en", "suma", "cuenta", "anade"] {
-        assert!(cabeza(f).contains("ptr noalias %a0, ptr noalias %a1"), "{}", cabeza(f));
+    // Lo prestado con `ref` además no se escribe: `readonly`.
+    for (f, a0, a1) in [("copia_en", true, false), ("suma", true, true), ("cuenta", false, true), ("anade", false, true)] {
+        let attr = |ro: bool| if ro { "ptr noalias readonly" } else { "ptr noalias" };
+        let esperado = format!("{} %a0, {} %a1", attr(a0), attr(a1));
+        assert!(cabeza(f).contains(&esperado), "{f}: {}", cabeza(f));
     }
     let bin = compilar(programa);
     let o = ejecutar(&bin, &[], b"", &[]);
