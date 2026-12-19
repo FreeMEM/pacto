@@ -68,6 +68,10 @@ pub fn build(argv: &[String]) -> ExitCode {
         salida::informe(path, &f.fuente, &f.errores, &f.avisos, false, None);
         return ExitCode::from(1);
     }
+    // Los avisos, como los escribe `pacto run` antes de ejecutar: aquí, al compilar.
+    if !f.avisos.is_empty() {
+        salida::informe(path, &f.fuente, &[], &f.avisos, false, None);
+    }
     let prog = f.prog.as_ref().expect("sin errores hay programa");
     let tipado = match pacto_comprobar::tipado::tipar(prog) {
         Ok(t) => t,

@@ -34,12 +34,17 @@ fn biblioteca() -> &'static Path {
 
 /// Compila `programa` (ruta relativa al repositorio) y devuelve el ejecutable.
 pub fn compilar(programa: &str) -> PathBuf {
+    compilar_con_avisos(programa).0
+}
+
+/// Compila `programa` y devuelve el ejecutable y lo que `pacto build` dijo en la salida de errores (los avisos).
+pub fn compilar_con_avisos(programa: &str) -> (PathBuf, String) {
     let nombre = programa.replace('/', "__");
     let salida = scratch().join(nombre.trim_end_matches(".pacto"));
     let o = Command::new(env!("CARGO_BIN_EXE_pacto")).args(["build", programa, "-o"]).arg(&salida)
         .env("PACTO_RT", biblioteca()).current_dir(repo()).output().unwrap();
     assert!(o.status.success(), "pacto build {programa} falló:\n{}{}", String::from_utf8_lossy(&o.stdout), String::from_utf8_lossy(&o.stderr));
-    salida
+    (salida, String::from_utf8_lossy(&o.stderr).into_owned())
 }
 
 /// Ejecuta un binario desde la raíz del repositorio con estos argumentos, entrada y variables.
@@ -103,8 +108,21 @@ fn enteros_en_cada_anchura() {
 /// Compara un programa compilado con el oro `run` del intérprete (stdout, stderr y código).
 fn como_el_oro(programa: &str) -> Option<String> {
     let caso = repo().join("compilador/oro/casos").join(programa.replace('/', "__")).join("run");
-    let bin = compilar(programa);
-    let args: Vec<String> = std::fs::read_to_string(caso.join("args")).unwrap().lines().map(String::from).collect();
+    let (bin, avisos) = compilar_con_avisos(programa);
+    como_el_caso(&caso, &bin, &avisos, None)
+}
+
+/// Compara un ejecutable con un caso de oro (`run`, `run_stdin`, `run_deny`): mismos `--root` y `--deny`, misma
+/// entrada. Los avisos que `pacto run` escribe antes de ejecutar los escribe `pacto build` (`avisos`): el oro
+/// de la salida de errores es los avisos seguidos de lo que dice el ejecutable. `raiz_f14` sustituye a
+/// `@RAIZ_F14` en los argumentos.
+fn como_el_caso(caso: &Path, bin: &Path, avisos: &str, raiz_f14: Option<&Path>) -> Option<String> {
+    let programa = caso.parent().unwrap().file_name().unwrap().to_string_lossy().replace("__", "/");
+    let args: Vec<String> = std::fs::read_to_string(caso.join("args")).unwrap().lines()
+        .map(|a| match raiz_f14 {
+            Some(r) => a.replace("@RAIZ_F14", r.to_str().unwrap()),
+            None => a.to_string(),
+        }).collect();
     // Los argumentos del oro son los de `pacto run`: el ejecutable toma solo --root y --deny.
     let mut nativos = Vec::new();
     let mut i = 2;
@@ -120,14 +138,72 @@ fn como_el_oro(programa: &str) -> Option<String> {
     let mut dif = Vec::new();
     for (que, real, oro) in [
         ("stdout", String::from_utf8_lossy(&o.stdout).into_owned(), std::fs::read_to_string(caso.join("stdout")).unwrap()),
-        ("stderr", String::from_utf8_lossy(&o.stderr).into_owned(), std::fs::read_to_string(caso.join("stderr")).unwrap()),
+        ("stderr", format!("{avisos}{}", String::from_utf8_lossy(&o.stderr)), std::fs::read_to_string(caso.join("stderr")).unwrap()),
         ("código", o.status.code().unwrap_or(-1).to_string(), std::fs::read_to_string(caso.join("codigo")).unwrap().trim().to_string()),
     ] {
         if real != oro {
             dif.push(format!("  {que}: se esperaba {oro:?}\n  {}llega {real:?}", " ".repeat(que.len())));
         }
     }
-    (!dif.is_empty()).then(|| format!("{programa}\n{}", dif.join("\n")))
+    let que = caso.file_name().unwrap().to_string_lossy();
+    (!dif.is_empty()).then(|| format!("{programa} ({que})\n{}", dif.join("\n")))
+}
+
+/// La carpeta con enlaces que necesita f14, como la monta `generar.sh` (y `paridad.rs`).
+fn raiz_f14() -> PathBuf {
+    let r = scratch().join("raiz_f14");
+    let _ = std::fs::remove_dir_all(&r);
+    std::fs::create_dir_all(r.join("datos/sub")).unwrap();
+    std::fs::create_dir_all(r.join("fuera")).unwrap();
+    std::fs::write(r.join("fuera/secreto.txt"), "contenido secreto").unwrap();
+    std::fs::write(r.join("datos/sub/nota.txt"), "hola").unwrap();
+    std::os::unix::fs::symlink("../fuera", r.join("datos/puerta")).unwrap();
+    std::os::unix::fs::symlink("sub", r.join("datos/dentro")).unwrap();
+    r
+}
+
+/// Los casos que difieren a propósito, con su motivo.
+const DISTINTOS_A_PROPOSITO: &[(&str, &str)] = &[
+    ("fallos/f16_bucle_sin_fin.pacto (run)", "R0010: el ejecutable nativo no tiene plazo (como `pacto run` sin --limite)"),
+    ("compilador/oro/extra/enteros_borde.pacto (run)", "intermedio que sale del tipo: el código compilado lo comprueba en U64, no en los enteros de 64 bits"),
+];
+
+#[test]
+fn ejemplos_dan_lo_mismo_que_el_interprete() {
+    let casos_dir = repo().join("compilador/oro/casos");
+    let f14 = raiz_f14();
+    let mut casos: Vec<PathBuf> = Vec::new();
+    for prog in std::fs::read_dir(&casos_dir).unwrap() {
+        let prog = prog.unwrap().path();
+        let check = std::fs::read_to_string(prog.join("check/codigo")).unwrap_or_default();
+        if check.trim() != "0" {
+            continue;
+        }
+        for o in ["run", "run_stdin", "run_deny"] {
+            let d = prog.join(o);
+            let codigo = std::fs::read_to_string(d.join("codigo")).unwrap_or_default();
+            if d.is_dir() && ["0", "1", "3"].contains(&codigo.trim()) {
+                casos.push(d);
+            }
+        }
+    }
+    casos.sort();
+    assert!(casos.len() >= 20, "solo {} casos run", casos.len());
+    let mut binarios = std::collections::HashMap::new();
+    let mut distintos = Vec::new();
+    for caso in &casos {
+        let programa = caso.parent().unwrap().file_name().unwrap().to_string_lossy().replace("__", "/");
+        let cabeza = format!("{programa} ({})", caso.file_name().unwrap().to_string_lossy());
+        // No se lanzan: f16 no acabaría nunca.
+        if DISTINTOS_A_PROPOSITO.iter().any(|(c, _)| *c == cabeza) {
+            continue;
+        }
+        let (bin, avisos) = binarios.entry(programa.clone()).or_insert_with(|| compilar_con_avisos(&programa)).clone();
+        if let Some(d) = como_el_caso(caso, &bin, &avisos, Some(&f14)) {
+            distintos.push(d);
+        }
+    }
+    assert!(distintos.is_empty(), "{} de {} casos distintos:\n{}", distintos.len(), casos.len(), distintos.join("\n"));
 }
 
 #[test]
