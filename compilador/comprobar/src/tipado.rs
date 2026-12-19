@@ -186,6 +186,10 @@ pub enum TK {
     Indice(Box<TExpr>, Box<TExpr>),
     /// Copia a fondo de una parte de algo (un campo, un elemento) que se entrega como propia.
     Copia(Box<TExpr>),
+    /// Saca un campo de un registro propio (o temporal): el registro queda deshecho y se liberan los demás campos.
+    Mover(Box<TExpr>),
+    /// `ref lugar` en un `let`: la variable guarda la dirección del lugar.
+    Ref(Box<TExpr>),
     /// Convierte al tipo de la expresión (otra anchura de entero, o un refinado) comprobándolo en `pos`.
     Conv(Box<TExpr>),
     Prueba(Box<TExpr>),
@@ -198,7 +202,8 @@ pub enum TK {
     Metodo { nombre: String, recv: Box<TExpr>, args: Vec<TExpr> },
     Si(Box<TExpr>, TBloque, Option<TBloque>),
     /// `copia`: las variables de los patrones son copias, porque algún brazo cambia lo que se mira.
-    Segun { subj: Box<TExpr>, brazos: Vec<(TPatron, TExpr)>, copia: bool },
+    /// `mueve`: el sujeto es un temporal y lo ligado se saca de él sin copiarlo.
+    Segun { subj: Box<TExpr>, brazos: Vec<(TPatron, TExpr)>, copia: bool, mueve: bool },
     Mientras(Box<TExpr>, TBloque),
     ParaRango(usize, Box<TExpr>, Box<TExpr>, TBloque),
     /// `copia`: el cuerpo cambia la lista, así que cada elemento se copia en vez de mirarlo.
@@ -345,7 +350,7 @@ impl TExpr {
             TK::Int(_) | TK::Float(_) | TK::Str(_) | TK::Bool(_) | TK::Unit | TK::Local(..) | TK::Old(_) => {}
             TK::Lista(v) | TK::Variante(_, v) => v.iter().for_each(&mut *f),
             TK::Bloque(b) => bloque(b, f),
-            TK::No(a) | TK::Neg(a) | TK::Campo(a, _) | TK::Copia(a) | TK::Conv(a) | TK::Prueba(a) | TK::ATexto(a) => f(a),
+            TK::No(a) | TK::Neg(a) | TK::Campo(a, _) | TK::Copia(a) | TK::Mover(a) | TK::Ref(a) | TK::Conv(a) | TK::Prueba(a) | TK::ATexto(a) => f(a),
             TK::Arit(_, a, b) | TK::Cmp(_, a, b) | TK::Y(a, b) | TK::O(a, b) | TK::Concat(a, b) | TK::Indice(a, b) => {
                 f(a);
                 f(b);
@@ -447,7 +452,7 @@ fn muta(e: &Expr, n: &str) -> bool {
             ((nombre == "push" || nombre == "pop") && raiz(recv) == Some(n)) || muta(recv, n) || args(a)
         }
         ExprK::Call { callee, args: a } => muta(callee, n) || args(a),
-        ExprK::Old { expr, .. } | ExprK::Unary { expr, .. } | ExprK::Try(expr) | ExprK::Field { base: expr, .. } => muta(expr, n),
+        ExprK::Old { expr, .. } | ExprK::Ref(expr) | ExprK::Unary { expr, .. } | ExprK::Try(expr) | ExprK::Field { base: expr, .. } => muta(expr, n),
         ExprK::Bin { izq, der, .. } | ExprK::Index { base: izq, idx: der } => muta(izq, n) || muta(der, n),
         ExprK::List(v) => v.iter().any(|x| muta(x, n)),
         ExprK::RecordLit { campos, .. } => campos.iter().any(|(_, x, _)| muta(x, n)),
@@ -456,6 +461,15 @@ fn muta(e: &Expr, n: &str) -> bool {
         ExprK::Match { subj, brazos } => muta(subj, n) || brazos.iter().any(|b| muta(&b.cuerpo, n)),
         ExprK::While { cond, cuerpo } => muta(cond, n) || en_bloque(cuerpo),
         ExprK::For { inicio, fin, cuerpo, .. } => muta(inicio, n) || fin.as_ref().is_some_and(|f| muta(f, n)) || en_bloque(cuerpo),
+        _ => false,
+    }
+}
+
+/// Si un lugar pasa por un índice (`l[i].campo`).
+fn tiene_indice(t: &TExpr) -> bool {
+    match &t.k {
+        TK::Indice(..) => true,
+        TK::Campo(b, _) => tiene_indice(b),
         _ => false,
     }
 }
@@ -600,8 +614,10 @@ impl<'p> Tipador<'p> {
     fn expr(&mut self, e: &Expr, esp: Option<&TN>, consume: bool, returning: bool) -> TExpr {
         let mut t = self.expr_sin(e, esp, consume, returning);
         if consume && matches!(t.k, TK::Campo(..) | TK::Indice(..)) && !self.es_copia(&t.ty) {
+            // El comprobador solo deja pasar un campo que cuelga de algo propio: se mueve.
             let ty = t.ty.clone();
-            t = TExpr { k: TK::Copia(caja(t)), ty, pos: e.pos };
+            let k = if matches!(t.k, TK::Campo(..)) && !tiene_indice(&t) { TK::Mover(caja(t)) } else { TK::Copia(caja(t)) };
+            t = TExpr { k, ty, pos: e.pos };
         }
         if t.ty.tiene_desconocido() {
             self.e0901(e.pos, format!("no sé de qué tipo es esta expresión ({}): anótalo", t.ty.nombre()));
@@ -653,6 +669,11 @@ impl<'p> Tipador<'p> {
                 };
                 let _ = returning;
                 self.mk(TK::Local(id, uso), ty, pos)
+            }
+            ExprK::Ref(x) => {
+                let l = self.expr(x, None, false, false);
+                let ty = l.ty.clone();
+                self.mk(TK::Ref(caja(l)), ty, pos)
             }
             ExprK::Old { expr, id } => {
                 let v = self.expr(expr, None, false, false);
@@ -792,11 +813,13 @@ impl<'p> Tipador<'p> {
             ExprK::Match { subj, brazos } => {
                 let s = self.expr(subj, None, false, false);
                 let copia = raiz(subj).is_some_and(|r| brazos.iter().any(|b| muta(&b.cuerpo, r)));
+                // Un temporal recién hecho (una llamada o un constructor): lo ligado se saca de él.
+                let mueve = matches!(s.k, TK::Llamada(..) | TK::Metodo { .. } | TK::Llave { .. } | TK::Variante(..));
                 let mut ty: Option<TN> = esp.cloned();
                 let mut out = Vec::new();
                 for b in brazos {
                     self.ambitos.push(HashMap::new());
-                    let p = self.patron(&b.patron, &s.ty, copia);
+                    let p = self.patron(&b.patron, &s.ty, copia || mueve);
                     let x = self.expr(&b.cuerpo, ty.as_ref(), consume, returning);
                     self.ambitos.pop();
                     if ty.is_none() && x.ty != TN::Never {
@@ -809,7 +832,7 @@ impl<'p> Tipador<'p> {
                     let xp = x.pos;
                     (p, self.coercer(x, &ty, xp))
                 }).collect();
-                self.mk(TK::Segun { subj: caja(s), brazos: out, copia }, ty, pos)
+                self.mk(TK::Segun { subj: caja(s), brazos: out, copia, mueve }, ty, pos)
             }
         }
     }
@@ -1048,7 +1071,13 @@ impl<'p> Tipador<'p> {
                         (v, ty)
                     }
                 };
-                let id = self.declarar(nombre, ty, *mutable, Clase::Propia, *pos);
+                // Guardar un préstamo (`ref lugar`, o una variable que ya es préstamo) es guardar su dirección.
+                let v = match v.k {
+                    TK::Local(i, Uso::Copia) if self.locales[i].clase == Clase::Vista => TExpr { k: TK::Ref(caja(TExpr { k: TK::Local(i, Uso::Lee), ..v.clone() })), ..v },
+                    _ => v,
+                };
+                let clase = if matches!(v.k, TK::Ref(_)) { Clase::Vista } else { Clase::Propia };
+                let id = self.declarar(nombre, ty, *mutable, clase, *pos);
                 TStmt::Let(id, v)
             }
             Stmt::Assign { destino, valor, pos } => {

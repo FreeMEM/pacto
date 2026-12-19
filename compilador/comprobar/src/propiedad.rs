@@ -94,14 +94,59 @@ impl<'a> Comprobador<'a> {
                 Some(o)
             }
             ExprK::Var(n) => self.lookup(n).filter(|v| v.vista).map(|v| v.origenes),
+            ExprK::Ref(x) => Some(self.origenes_de(x)),
             _ => None,
         }
+    }
+
+    /// Las variables de las que cuelga un lugar o una vista: su raíz y lo que cuelga de ella. Vacío si es temporal.
+    pub(crate) fn origenes_de(&self, e: &Expr) -> Vec<u64> {
+        if let Some(o) = self.vista_de(e) {
+            return o;
+        }
+        let Some(v) = Self::root_var(e).and_then(|n| self.lookup(n)) else { return vec![] };
+        let mut o = vec![v.uid];
+        o.extend(v.origenes.iter().copied());
+        o
+    }
+
+    /// Un campo o un elemento que no se copia, donde se consume. Un campo de un registro propio se mueve (el registro
+    /// queda deshecho); de una lista, un préstamo o una vista no se saca nada sin decirlo (E0506).
+    pub(crate) fn consumir_lugar(&mut self, e: &Expr) {
+        let mut x = e;
+        let mut indice = false;
+        while let ExprK::Field { base, .. } | ExprK::Index { base, .. } = &x.k {
+            indice |= matches!(x.k, ExprK::Index { .. });
+            x = base;
+        }
+        let ExprK::Var(n) = &x.k else {
+            if indice {
+                self.copia_escondida(e, "de una lista no se saca nada");
+            }
+            return;
+        };
+        let Some(v) = self.lookup(n) else { return };
+        if indice {
+            self.copia_escondida(e, "de una lista no se saca nada");
+        } else if v.mode != Modo::Own || v.vista {
+            self.copia_escondida(e, &format!("'{}' es un préstamo: lo que tiene dentro no es tuyo", v.name));
+        } else {
+            self.mover(&v, e.pos, false);
+        }
+    }
+
+    /// E0506 de un campo o un elemento que se copiaría sin decirlo: se presta con `ref` o se copia con `.copy()`.
+    fn copia_escondida(&mut self, e: &Expr, porque: &str) {
+        let l = pacto_sintaxis::formato::fmt_expr(e);
+        self.err_con("E0506", "copia_escondida", format!("leer '{l}' aquí lo copiaría sin decirlo: {porque}"), e.pos,
+                     vec![Arreglo::nuevo("prestar", format!("guárdalo prestado con 'let x = ref {l};' si solo hay que leerlo")),
+                          Arreglo::nuevo("copiar", format!("escribe '{l}.copy()' si hace falta una copia propia"))]);
     }
 
     /// E0506: una vista no se guarda (en un campo, una lista, un parámetro propio o un retorno) sin copiarla.
     pub(crate) fn vista_guardada(&mut self, pos: Pos) {
         self.err_con("E0506", "copia_escondida",
-                     "esto es una vista de otro texto (sin copia): para guardarlo hace falta una copia propia", pos,
+                     "esto es una vista o un préstamo de otra cosa (sin copia): para guardarlo hace falta una copia propia", pos,
                      vec![Arreglo::nuevo("copiar", "escribe .copy() detrás para guardar una copia propia")]);
     }
 

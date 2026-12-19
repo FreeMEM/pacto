@@ -194,6 +194,8 @@ pub enum ExprK {
     Var(String),
     /// `old(expr)`; `id` distingue cada `old` para guardar su valor al entrar en la función.
     Old { expr: Box<Expr>, id: u32 },
+    /// `ref lugar`: un préstamo de solo lectura guardado en una variable (solo como valor de un `let`).
+    Ref(Box<Expr>),
     List(Vec<Expr>),
     Block(Bloque),
     Unary { op: &'static str, expr: Box<Expr> },
@@ -221,6 +223,7 @@ impl ExprK {
             ExprK::Unit => "unit",
             ExprK::Var(_) => "var",
             ExprK::Old { .. } => "old",
+            ExprK::Ref(_) => "ref",
             ExprK::List(_) => "list",
             ExprK::Block(_) => "block",
             ExprK::Unary { .. } => "unary",

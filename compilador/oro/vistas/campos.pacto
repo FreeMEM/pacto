@@ -1,0 +1,59 @@
+module oro.campos
+
+// Nada se copia sin decirlo (F3.3): un campo se mueve (y su registro queda deshecho), lo ligado de un temporal se
+// mueve, y lo que solo se lee se presta con ref.
+
+type Gasto {
+    concepto: Text,
+    cents: U64,
+}
+
+type Par {
+    gasto: Gasto,
+    nota: Text,
+}
+
+enum Linea {
+    Buena(g: Gasto, origen: Text),
+    Mala(texto: Text),
+}
+
+fn leer(t: ref Text) -> Linea {
+    let p = t.split(";");
+    if p.len() != 2 {
+        return Linea.Mala(t.copy());
+    }
+    match p[1].trim().parse_int() {
+        Some(n) => Linea.Buena(Gasto { concepto: p[0].trim().copy(), cents: n.to_text().len() }, "csv".copy()),
+        None => Linea.Mala(t.copy()),
+    }
+}
+
+fn main(out: Key[Console]) effects { console.print } {
+    let mut gastos: List[Gasto] = [];
+    let mut malas: List[Text] = [];
+    let texto = "café;180\nmal\npan;95\nagua;x";
+    for l in texto.lines() {
+        match leer(ref l) {
+            Linea.Buena(g, _) => gastos.push(g),
+            Linea.Mala(m) => malas.push(m),
+        }
+    }
+    out.print(gastos.len());
+    out.print(malas);
+    let primero = ref gastos[0];
+    out.print(primero.concepto);
+    let c = ref gastos[1].concepto;
+    out.print(c);
+    let par = Par { gasto: Gasto { concepto: "té", cents: 3 }, nota: "una nota" };
+    let n = par.gasto.cents;
+    let solo = par.gasto.concepto;
+    out.print(solo + " " + n.to_text());
+    let otro = Gasto { concepto: "leche", cents: 70 };
+    if otro.cents > 50 {
+        let k = otro.concepto;
+        out.print("caro: " + k);
+    }
+    let copia = gastos[0].concepto.copy();
+    out.print(copia);
+}

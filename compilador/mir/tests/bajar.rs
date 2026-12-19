@@ -57,11 +57,14 @@ fn mover_quita_la_bandera() {
     assert!(main.contains("libera_si t"), "{m}");
 }
 
+/// F3.3: leer un campo que no se copia lo mueve; los demás campos que se liberan se liberan ahí, y el registro no.
 #[test]
-fn leer_campo_copia() {
-    let src = "module t\ntype R {\n    nombre: Text,\n}\nfn main() {\n    let r = R { nombre: \"a\" };\n    let x = r.nombre;\n}\n";
+fn leer_campo_mueve() {
+    let src = "module t\ntype R {\n    nombre: Text,\n    otro: Text,\n}\nfn main() {\n    let r = R { nombre: \"a\", otro: \"b\" };\n    let x = r.nombre;\n}\n";
     let m = mir(src);
-    assert!(funcion(&m, "main").contains("copia r.nombre"), "{m}");
+    let main = funcion(&m, "main");
+    assert!(!main.contains("copia"), "{m}");
+    assert!(main.contains("libera r.otro") && main.contains("bandera r = falso"), "{m}");
 }
 
 #[test]

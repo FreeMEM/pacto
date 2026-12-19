@@ -69,7 +69,12 @@ impl<'a> Comprobador<'a> {
         if consume && !matches!(e.k, ExprK::Var(_)) && self.vista_de(e).is_some() {
             self.vista_guardada(e.pos);
         }
-        self.expr_k(e, consume, returning)
+        let t = self.expr_k(e, consume, returning);
+        // Leer un campo o un elemento que no se copia, donde se consume: se mueve o es una copia escondida.
+        if consume && matches!(e.k, ExprK::Field { .. } | ExprK::Index { .. }) && t.is_some() && !self.is_copy(&t) {
+            self.consumir_lugar(e);
+        }
+        t
     }
 
     fn expr_k(&mut self, e: &Expr, consume: bool, returning: bool) -> T {
@@ -80,6 +85,12 @@ impl<'a> Comprobador<'a> {
             ExprK::Bool(_) => bool_t(),
             ExprK::Unit => Some(ty("()")),
             ExprK::Var(n) => self.x_var(n, e.pos, consume, returning),
+            ExprK::Ref(x) => {
+                if Self::root_var(x).is_none() {
+                    self.err("E0403", "modo_de_paso", "solo se presta una variable o una parte de ella", x.pos);
+                }
+                self.expr(x, false, false)
+            }
             ExprK::Old { expr, .. } => {
                 if !self.ctx().in_contract {
                     self.err("E0204", "old_fuera_de_contrato", "old(...) solo se usa en ensures", e.pos);
@@ -199,7 +210,8 @@ impl<'a> Comprobador<'a> {
                     el = elem(&st);
                 }
                 let recorrida = if fin.is_none() { Self::root_var(inicio).and_then(|n| self.lookup(n)).map(|v| v.uid) } else { None };
-                let vista = if fin.is_none() { self.vista_de(inicio) } else { None };
+                // La variable de un `for` sobre una lista es un préstamo de cada elemento (si no se copia solo).
+                let vista = if fin.is_none() && !self.is_copy(&el) { Some(self.origenes_de(inicio)) } else { None };
                 self.push();
                 let mut v = self.nueva_var(var, false, Modo::Own, el);
                 if let Some(o) = vista {
@@ -219,6 +231,7 @@ impl<'a> Comprobador<'a> {
             }
             ExprK::Match { subj, brazos } => {
                 let st = self.expr(subj, false, false);
+                let subj_origenes = (Self::root_var(subj).is_some() || self.vista_de(subj).is_some()).then(|| self.origenes_de(subj));
                 let start = self.ctx().moved.clone();
                 let mut results = Vec::new();
                 let mut t_out = None;
@@ -226,6 +239,17 @@ impl<'a> Comprobador<'a> {
                     self.ctx().moved = start.clone();
                     self.push();
                     self.pattern(&b.patron, &st);
+                    // Lo ligado de un lugar es un préstamo de ese lugar; lo de un temporal se mueve.
+                    if let Some(o) = subj_origenes.clone() {
+                        let copia: Vec<bool> = self.ctx().scopes.last().unwrap().values().map(|v| v.ty.clone()).collect::<Vec<_>>()
+                            .iter().map(|t| self.is_copy(t)).collect();
+                        for (v, c) in self.ctx().scopes.last_mut().unwrap().values_mut().zip(copia) {
+                            if !c {
+                                v.vista = true;
+                                v.origenes = o.clone();
+                            }
+                        }
+                    }
                     let t = self.expr(&b.cuerpo, consume, returning);
                     self.pop();
                     if t_out.is_none() {

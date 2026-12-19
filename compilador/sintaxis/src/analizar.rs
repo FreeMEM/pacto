@@ -333,7 +333,12 @@ impl Parser {
                 ann = Some(self.type_expr()?);
             }
             self.expect_p("=")?;
-            let valor = self.expr(false)?;
+            let valor = match self.eat_kw("ref") {
+                Some(p) => {
+                    Expr { k: ExprK::Ref(Box::new(self.expr(false)?)), pos: p }
+                }
+                None => self.expr(false)?,
+            };
             self.expect_p(";")?;
             return Ok(Stmt::Let { nombre, mutable, ann, valor, pos });
         }

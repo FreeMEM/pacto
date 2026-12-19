@@ -493,6 +493,7 @@ impl<'p> Interprete<'p> {
                 let l = self.lookup(env, n, e.pos)?;
                 self.get(&l)
             }
+            ExprK::Ref(x) => self.eval(x, env),
             ExprK::Old { id, .. } => {
                 let olds = env.iter().rev().find_map(|m| m.olds.clone());
                 match olds.and_then(|o| o.get(id).cloned()) {

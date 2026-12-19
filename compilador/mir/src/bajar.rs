@@ -320,6 +320,13 @@ impl<'p> B<'p> {
                 let l = self.lugar(x);
                 self.guardar(Valor::Copia(l), ty)
             }
+            TK::Mover(x) => {
+                let l = self.lugar(x);
+                let t = self.guardar(Valor::Usa(Op::Lugar(l.clone())), ty);
+                self.deshacer(&l);
+                t
+            }
+            TK::Ref(_) => unreachable!("ref solo va en un let"),
             TK::Conv(x) => {
                 let o = self.op(x);
                 self.conv(o, &x.ty, &ty, e.pos, None)
@@ -398,16 +405,23 @@ impl<'p> B<'p> {
                     None => Op::Const(Const::Unit),
                 }
             }
-            TK::Segun { subj, brazos, copia } => {
+            TK::Segun { subj, brazos, copia, mueve } => {
                 let sl = self.lugar(subj);
                 let st = subj.ty.clone();
+                // Lo ligado se saca del temporal sin copiarlo; si al final no es un temporal, se copia (el tipado ya
+                // declaró lo ligado como propio).
+                let mueve_de_verdad = *mueve && sl.proy.is_empty() && self.es_temp[sl.local];
+                let copia = *copia || (*mueve && !mueve_de_verdad);
                 let valor = !matches!(ty, TN::Unit | TN::Never);
                 let r = valor.then(|| self.temp(ty.clone()));
                 let fin = self.nuevo_bloque();
                 for (p, cuerpo) in brazos {
                     let no = self.nuevo_bloque();
                     self.ambitos.push(vec![]);
-                    self.patron(p, &sl, &st, no, *copia);
+                    self.patron(p, &sl, &st, no, copia, mueve_de_verdad);
+                    if mueve_de_verdad {
+                        self.sacar_ligados(p, &sl, &st);
+                    }
                     let o = self.op(cuerpo);
                     if let (Some(r), false) = (r, cuerpo.ty == TN::Never) {
                         let o = self.propio_op(o, &ty);
@@ -688,9 +702,13 @@ impl<'p> B<'p> {
     }
 
     /// Comprueba un patrón contra un lugar; si no encaja, salta a `no`. Si encaja, deja ligadas sus variables.
-    fn patron(&mut self, p: &TPatron, l: &Lugar, t: &TN, no: BloqueId, copia: bool) {
+    fn patron(&mut self, p: &TPatron, l: &Lugar, t: &TN, no: BloqueId, copia: bool, mueve: bool) {
         match p {
             TPatron::Comodin => {}
+            TPatron::Liga(id) if mueve => {
+                // La bandera se pone en `sacar_ligados`, cuando ya casó todo el patrón.
+                self.emit(Instr::Asigna(Lugar::de(*id), Valor::Usa(Op::Lugar(l.clone()))));
+            }
             TPatron::Liga(id) => {
                 if copia {
                     let v = if self.prog.es_copia(t) { Valor::Usa(Op::Lugar(l.clone())) } else { Valor::Copia(l.clone()) };
@@ -723,9 +741,63 @@ impl<'p> B<'p> {
                 for (k, sp) in subs.iter().enumerate() {
                     let sl = l.con(Proy::Carga(*idx, k));
                     let st = self.f.tipo(self.prog, &sl);
-                    self.patron(sp, &sl, &st, no, copia);
+                    self.patron(sp, &sl, &st, no, copia, mueve);
                 }
             }
+        }
+    }
+
+    /// Tras casar un patrón que saca lo ligado de un temporal: lo ligado pasa a ser propio, lo que no se ligó se
+    /// libera ahí, y el temporal ya no se libera.
+    fn sacar_ligados(&mut self, p: &TPatron, sl: &Lugar, st: &TN) {
+        self.soltar_resto(p, sl, st);
+        if self.libera(st) {
+            self.emit(Instr::Bandera(sl.local, false));
+        }
+    }
+
+    fn soltar_resto(&mut self, p: &TPatron, l: &Lugar, t: &TN) {
+        match p {
+            TPatron::Liga(id) => {
+                if self.libera(t) {
+                    self.emit(Instr::Bandera(*id, true));
+                    self.ambitos.last_mut().unwrap().push(*id);
+                }
+            }
+            TPatron::Comodin | TPatron::Lit(_) => {
+                if self.libera(t) {
+                    self.emit(Instr::Libera(l.clone()));
+                }
+            }
+            TPatron::Variante(idx, subs) => {
+                for (k, sp) in subs.iter().enumerate() {
+                    let sl = l.con(Proy::Carga(*idx, k));
+                    let st = self.f.tipo(self.prog, &sl);
+                    self.soltar_resto(sp, &sl, &st);
+                }
+            }
+        }
+    }
+
+    /// Tras sacar el campo `l` de su registro: los demás campos que se liberan se liberan ya, a cada nivel, y el
+    /// registro (ya deshecho) no se libera más.
+    fn deshacer(&mut self, l: &Lugar) {
+        let raiz = l.local;
+        let mut cur = Lugar::de(raiz);
+        for p in &l.proy {
+            let Proy::Campo(i) = p else { unreachable!("solo se saca un campo por campos") };
+            let t = self.f.tipo(self.prog, &cur);
+            if let TN::Rec(r) = self.prog.base(&t) {
+                for (j, (_, ft)) in self.prog.registro(&r).to_vec().iter().enumerate() {
+                    if j != *i && self.libera(ft) {
+                        self.emit(Instr::Libera(cur.con(Proy::Campo(j))));
+                    }
+                }
+            }
+            cur = cur.con(Proy::Campo(*i));
+        }
+        if self.f.locales[raiz].clase == ClaseMir::Valor && self.libera(&self.f.locales[raiz].ty.clone()) {
+            self.emit(Instr::Bandera(raiz, false));
         }
     }
 
@@ -773,6 +845,10 @@ impl<'p> B<'p> {
     fn stmt(&mut self, s: &TStmt) {
         self.abrir_temps();
         match s {
+            TStmt::Let(id, TExpr { k: TK::Ref(x), .. }) => {
+                let l = self.lugar(x);
+                self.emit(Instr::Asigna(Lugar::de(*id), Valor::Direccion(l)));
+            }
             TStmt::Let(id, v) => {
                 let o = self.tomar(v);
                 let ty = self.f.locales[*id].ty.clone();
