@@ -23,6 +23,9 @@ CASES = [
     ("fallos/f13_desbordamiento.pacto", 3, "R0003", None),
     ("fallos/f15_recursion_sin_fin.pacto", 3, "R0009", None),
     ("fallos/f16_bucle_sin_fin.pacto", 3, "R0010", None),
+    ("fallos/f17_llave_devuelta.pacto", 1, "E0304", None),
+    ("fallos/f18_llave_en_lista.pacto", 1, "E0302", None),
+    ("fallos/f19_prestamo_solapado.pacto", 1, "E0505", None),
 ]
 
 # f14 necesita un enlace simbólico que lleve fuera de la carpeta de la llave: se monta en una carpeta temporal
@@ -67,11 +70,39 @@ with tempfile.TemporaryDirectory() as raiz:
     good = codigo == "R0007" and not os.path.exists(os.path.join(raiz, "escrito.txt"))
     fails += not good
     print(("ok   " if good else "FALLA"), "FsRead no escribe aunque falte el comprobador", f"({codigo})")
-total = len(CASES) + 2
+# Y tampoco deja que una llave suba por la pila: sin comprobador, devolverla para con R0007 antes de que se use.
+with tempfile.TemporaryDirectory() as raiz:
+    with open(os.path.join(raiz, "secreto.txt"), "w") as f: f.write("contenido secreto")
+    os.makedirs(os.path.join(raiz, "datos"))
+    prog = parse('module prueba.sube\nfn sube(k: Key[FsRead]) -> Key[FsRead] {\n    k\n}\n'
+                 'fn main(out: Key[Console], k: Key[FsRead]) effects { console.print, fs.read } {\n'
+                 '    let d = k.restrict("datos");\n    let s = sube(k);\n    out.print(s.read_text("secreto.txt"));\n}\n')
+    try:
+        Interp(prog, root=raiz).run_main(); codigo = None
+    except Trap as t:
+        codigo = t.code
+    good = codigo == "R0007"
+    fails += not good
+    print(("ok   " if good else "FALLA"), "una llave no sube por la pila aunque falte el comprobador", f"({codigo})")
+total = len(CASES) + 3
+# El compilador en Rust (compilador/): si está construido, cargo test compara su binario con los oros del prototipo.
+import shutil
+if os.path.exists("compilador/target/release/pacto") and shutil.which("cargo"):
+    print("\nCompilador en Rust (cargo test en compilador/):", flush=True)
+    # La prueba de ARM64 necesita la libc de aarch64 y qemu-aarch64: solo cuenta si están instalados.
+    arm64 = os.path.isdir("/usr/aarch64-linux-gnu/lib") and shutil.which("qemu-aarch64")
+    orden = ["cargo", "test", "-q"] + ([] if arm64 else ["--", "--skip", "aarch64_da_lo_mismo"])
+    r = subprocess.run(orden, cwd="compilador", capture_output=True, text=True)
+    good = r.returncode == 0
+    fails += not good
+    total += 1
+    print(("ok   " if good else "FALLA"), "el binario de Rust da lo mismo que el prototipo, también compilado (cargo test)"
+          + ("" if arm64 else "; sin ARM64: falta gcc-aarch64-linux-gnu, libc6-dev-arm64-cross o qemu-user"))
+    if not good:
+        print(r.stdout[-3000:] + r.stderr[-3000:])
 print(f"\n{total - fails} de {total} casos correctos")
 # El patio en el navegador: un bucle sin fin lo para el intérprete (8 s) antes que el vigilante (12 s). Necesita node y
 # Chrome; sin ellos se dice y no cuenta como fallo.
-import shutil
 if shutil.which("node") and os.path.exists("patio/index.html"):
     print("\nPatio en Chrome sin ventana (unos 40 s):", flush=True)
     r = subprocess.run(["node", "patio/probar.mjs"])

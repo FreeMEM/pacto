@@ -44,6 +44,7 @@ Todo tipo tiene un tamaño y un significado explícitos: no hay `int` a secas, n
 | --- | --- | --- |
 | `U8` `U16` `U32` `U64` | Enteros sin signo | Se copia |
 | `I8` `I16` `I32` `I64` | Enteros con signo | Se copia |
+| `F32` `F64` | Números con decimales, IEEE 754 (solo en el compilador de Rust, ver abajo) | Se copia |
 | `Bool` | `true` o `false` | Se copia |
 | `()` | Unidad: sin valor | Se copia |
 | `Text` | Texto UTF-8 | Se mueve |
@@ -52,6 +53,15 @@ Todo tipo tiene un tamaño y un significado explícitos: no hay `int` a secas, n
 | `Result[T, E]` | `Ok(x)` o `Err(e)` | Se copia si `T` y `E` se copian |
 | `Key[K]` | Una llave del sistema (ver Efectos y llaves) | Se mueve; nunca se fabrica |
 | Registros y enumeraciones | Definidos por el programa | Se mueven, salvo enumeraciones sin datos |
+
+**Números con decimales (solo en el compilador de Rust).** `F32` y `F64` siguen IEEE 754 al pie de la letra, sin `fast-math`, y dan lo mismo en el intérprete, en x86-64 y en ARM64. El prototipo de Python y el patio no los entienden.
+
+- Se escriben con punto y al menos un dígito a cada lado (`1.5`, `0.25`), con exponente si hace falta (`1.0e-9`). `1.` y `.5` no son números, para que `0..3` siga siendo un rango. Sin otro tipo que lo fije, un decimal es `F64`.
+- `+ - * /` y `-x` entre decimales del mismo tipo. `%` no existe para decimales. Mezclar enteros y decimales, o `F32` y `F64`, es E0707: se convierte con `.to_f64()` o `.to_f32()`.
+- Dividir entre cero no para el programa: da `inf`, `-inf` o `NaN`. `NaN` no es igual a nada, ni a sí mismo; con él, toda comparación es falsa salvo `!=`.
+- Métodos: `.sqrt()`, `.abs()`, `.to_f64()`, `.to_f32()` (también en los enteros), `.to_i64()` (trunca hacia cero; con `NaN` o fuera de `I64` para el programa con R0003) y `.to_text()`.
+- `print` y `.to_text()` escriben el número más corto que vuelve a dar el mismo valor: `1.0`, `0.1`, `1e-7`, `inf`, `NaN`.
+- Un decimal no puede ir en un patrón de `match`, ni servir de índice ni de rango.
 
 Registros, enumeraciones y tipos refinados:
 
@@ -113,11 +123,12 @@ Todo contacto con el exterior necesita dos cosas: una llave que el programa reci
 Reglas:
 
 1. **Las llaves no se fabrican** (E0301). No hay forma de escribir una llave: solo existen las que el sistema entrega a `main`.
-2. **Las llaves no se esconden** (E0302). No pueden ir en un campo de registro ni de enumeración; viajan siempre como parámetros, a la vista.
-3. **Todo efecto se declara** (E0201). Si una función llama a un método de llave o a otra función con efectos, debe declararlos en `effects { ... }`. Sin `effects`, la función es pura.
-4. **Lo que sobra se avisa** (W0201). Un efecto declarado y no usado es un permiso de más.
-5. **Restringir, nunca ampliar.** `disk.restrict("datos")` da una llave que solo ve `datos/`. Una ruta que intente salir, como `../secreto.txt`, devuelve `Err(IoError.Denied)`; un `restrict` que intente salir detiene el programa (R0007).
-6. **Cada llave, lo suyo.** Una `Key[FsRead]` solo lee y lista; una `Key[FsWrite]`, solo escribe. Lo exige el comprobador (E0101) y, por si acaso, también el intérprete: un método que la llave no tiene detiene el programa (R0007).
+2. **Las llaves no se esconden** (E0302). No pueden ir en un campo de registro ni de enumeración, ni dentro de una lista, un `Option` o un `Result`; viajan siempre solas, como parámetros, a la vista.
+3. **Las llaves solo bajan** (E0304). Una función no puede devolver una llave: la autoridad va de `main` hacia quien la usa, nunca hacia arriba. Así, quien lee una llamada sabe qué llave usa cada línea sin abrir otras funciones. La única llave nueva que aparece en una función es la que da `restrict`, más limitada que la original y escrita a la vista. El intérprete lo comprueba otra vez: una función que intenta devolver una llave detiene el programa (R0007).
+4. **Todo efecto se declara** (E0201). Si una función llama a un método de llave o a otra función con efectos, debe declararlos en `effects { ... }`. Sin `effects`, la función es pura.
+5. **Lo que sobra se avisa** (W0201). Un efecto declarado y no usado es un permiso de más.
+6. **Restringir, nunca ampliar.** `disk.restrict("datos")` da una llave que solo ve `datos/`. Una ruta que intente salir, como `../secreto.txt`, devuelve `Err(IoError.Denied)`; un `restrict` que intente salir detiene el programa (R0007).
+7. **Cada llave, lo suyo.** Una `Key[FsRead]` solo lee y lista; una `Key[FsWrite]`, solo escribe. Lo exige el comprobador (E0101) y, por si acaso, también el intérprete: un método que la llave no tiene detiene el programa (R0007).
 
 ```
 fn main(out: Key[Console], disk: Key[FsRead]) -> Result[(), IoError]
@@ -158,6 +169,8 @@ fn bump(c: mut Counter, by: U32)
 | 2 | Como el 1 | Contratos frente a miles de entradas generadas |
 | 3 | Como el 1 | Prueba formal con un solucionador SMT; sin comprobaciones en ejecución |
 
+**Comprobaciones demostradas.** El ejecutable de `pacto build` comprueba en cada operación los desbordamientos, las divisiones por cero, los índices y los rangos de enteros. Las que el compilador demuestra que nunca fallan, las quita. Para eso usa las condiciones de `if`, `while` y `for`, `and`, `len()`, los `requires` y los refinados cuyo `where` compara `value` con números. Por ejemplo, dentro de `while i < xs.len()` el índice `xs[i]` no se comprueba, y `requires a.len() == de.len()` sirve para indexar `a` con lo que vale para `de`. Ante la duda, la comprobación se queda. `pacto modelo programa.pacto --comprobaciones` dice cuántas se quitaron y dónde quedan las demás. `pacto run` las hace todas.
+
 La anotación de coste (`cost time O(n), memory 512`) del diseño general queda para una versión posterior.
 
 ## Memoria: propiedad y préstamos
@@ -174,6 +187,7 @@ Cada valor tiene un único dueño y no hay recolector de basura. Las reglas son 
 - **Uso tras mover** (E0501). Un valor entregado ya no se puede usar; el arreglo sugerido es prestarlo con `ref`.
 - **Nada se entrega dentro de un bucle** (E0504) si se definió fuera: en la segunda vuelta ya no existiría.
 - **Un préstamo no se devuelve** (E0503) **ni se entrega** (E0502). Para eso están los valores propios.
+- **Lo que se presta con `mut` no se presta a la vez de otra forma** (E0505). En una llamada, lo prestado con `mut` no va en ningún otro argumento, ni entero ni una parte: `crece(mut l, ref l)`, `mm(mut l, mut l)` y `dos(mut r, ref r.a)` no compilan. Dos `ref` de lo mismo sí. Y dentro de `for x in l`, que presta `l` para leerla, `l` no cambia: ni se asigna, ni `push`/`pop`, ni se presta con `mut`. Así una función nunca ve cambiar lo que lee por otro camino, y el compilador marca todos sus préstamos como que no se solapan (`noalias`), lo que le deja optimizar como en Fortran o en Rust. La regla mira la variable de la que cuelga cada argumento: `r.a` y `r.b` cuentan como lo mismo.
 - **Mutabilidad explícita** (E0401, E0402). Solo se asigna, se usa `push`/`pop` o se presta con `mut` lo declarado `let mut` o recibido como `mut`.
 - **Leer un campo** de un registro da una copia del campo en el prototipo; el compilador definitivo decidirá si eso es un movimiento parcial.
 
@@ -232,9 +246,9 @@ error[E0201] 'print' sobre una llave Console usa el efecto 'console.print', que 
 | E0001–E0003 | Sintaxis, palabra reservada, nivel no válido, símbolo que Pacto escribe con palabras |
 | E0101, E0102 | Nombre no definido o duplicado |
 | E0201–E0204 | Efecto no declarado, efecto en un contrato, efecto desconocido, `old` fuera de `ensures` |
-| E0301–E0303 | Llave fabricada o nombre del sistema redefinido, llave guardada en un registro, llave mutable |
+| E0301–E0304 | Llave fabricada o nombre del sistema redefinido, llave guardada en un registro o escondida en una lista, `Option` o `Result`, llave mutable, llave devuelta |
 | E0401–E0403 | Asignar a algo inmutable, prestar con `mut` algo inmutable, modo de paso distinto de la firma |
-| E0501–E0504 | Uso tras mover, entregar un préstamo, devolver un préstamo, mover dentro de un bucle |
+| E0501–E0505 | Uso tras mover, entregar un préstamo, devolver un préstamo, mover dentro de un bucle, prestar con `mut` algo que también se lee o se recorre |
 | E0601 | `match` incompleto |
 | E0701–E0707 | Número de argumentos, campos, tipo desconocido, `?` mal usado, falta el retorno, tipos incompatibles |
 | E0801 | `main` mal formado |
@@ -377,6 +391,8 @@ Los 18 programas se ejecutaron con el prototipo y los 18 dan el resultado espera
 | `f01` a `f08` | Efecto no declarado, llave fabricada, uso tras mover, `match` incompleto, modo de paso, llave en registro, efecto en contrato, préstamo devuelto | No compilan: E0201, E0301, E0501, E0601, E0403, E0302, E0202, E0503 |
 | `f09` a `f11`, `f13`, `f15` | `requires`, tipo refinado, `ensures`, desbordamiento de `U8`, recursión que nunca llega a su caso final | Se detienen al ejecutar: R0001, R0006, R0002, R0003, R0009 |
 | `f12` | Programa hostil que intenta leer `../secreto.txt` con una llave limitada a `datos/` | Recibe `Err(IoError.Denied)` y no lee nada |
+| `f17`, `f18` | Una función que devuelve la llave amplia en lugar de la limitada; dos llaves escondidas en una lista | No compilan: E0304, E0302 |
+| `f19` | Presta la misma lista para cambiarla y para leerla en la misma llamada | No compila: E0505 |
 
 El ejemplo más completo, `gastos.pacto`:
 
@@ -490,7 +506,6 @@ Límites conocidos, que el compilador en Rust debe resolver:
 
 - ¿Los efectos deben admitir comodines, como `fs.*`, o siempre uno por uno? Uno por uno es más revisable; el comodín, más cómodo.
 - ¿Leer un campo no copiable debe moverlo (como Rust) o prestarlo? Afecta a lo natural que resulta leer registros.
-- ¿Las llaves pueden devolverse desde una función? Hoy sí (así funciona `restrict`), lo que deja subir autoridad por la pila de llamadas.
 - ¿Las palabras `result` y `value` deben estar reservadas en todo el lenguaje o solo dentro de contratos?
 - ¿Qué viene primero en 0.2: módulos con `use` y hashes de contenido, rasgos y genéricos de usuario, o pruebas por propiedades (nivel 2)?
 - ¿Cuándo se empieza el compilador en Rust: tras estabilizar 0.2 en el prototipo, o ya, en paralelo?

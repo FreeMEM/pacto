@@ -1,0 +1,48 @@
+module nativo.alias
+// Pacto prohíbe prestar lo mismo con mut y en otro argumento (E0505): el compilador marca `noalias` en todas las
+// funciones, también cuando reciben una parte de un registro o la vista de un for.
+
+type R {
+    a: List[U64],
+    b: U64,
+}
+
+/// Recibe dos listas distintas.
+fn copia_en(de: ref List[U64], a: mut List[U64]) {
+    for x in de {
+        a.push(x);
+    }
+}
+
+/// Lee dos veces la misma lista: dos préstamos de lectura sí pueden coincidir.
+fn suma(x: ref List[U64], y: ref List[U64]) -> U64 {
+    x.len() + y.len()
+}
+
+/// Recibe un registro y una lista de otro registro.
+fn cuenta(x: mut R, y: ref List[U64]) {
+    x.b = y.len();
+    x.a.push(9);
+    x.b += y.len();
+}
+
+/// Recibe una vista: el elemento de un `for` sobre otra lista.
+fn anade(l: mut List[U64], e: ref U64) {
+    l.push(e);
+}
+
+fn main(out: Key[Console]) effects { console.print } {
+    let mut l: List[U64] = [1, 2];
+    let mut m: List[U64] = [];
+    copia_en(ref l, mut m);
+    out.print(suma(ref l, ref l));
+    let mut r = R { a: [5], b: 0 };
+    let s = R { a: [6, 7], b: 0 };
+    cuenta(mut r, ref s.a);
+    out.print(r.b);
+    let otra: List[U64] = [7];
+    for e in otra {
+        anade(mut m, ref e);
+    }
+    out.print(m);
+}

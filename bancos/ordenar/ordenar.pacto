@@ -1,0 +1,73 @@
+module bancos.ordenar
+
+type Registro {
+    nombre: Text,
+    importe: U64,
+}
+
+/// Una pasada de la ordenación por mezcla: mezcla en `a` los tramos de `ancho` de `de`, por importe.
+fn mezcla(regs: ref List[Registro], de: ref List[U64], a: mut List[U64], ancho: U64)
+    requires a.len() == de.len() "las dos listas de índices miden lo mismo"
+{
+    let n = de.len();
+    let mut izq: U64 = 0;
+    while izq < n {
+        let medio = if izq + ancho < n { izq + ancho } else { n };
+        let der = if izq + 2 * ancho < n { izq + 2 * ancho } else { n };
+        let mut i = izq;
+        let mut j = medio;
+        let mut k = izq;
+        while k < der {
+            if i < medio and (j >= der or regs[de[i]].importe <= regs[de[j]].importe) {
+                a[k] = de[i];
+                i += 1;
+            } else {
+                a[k] = de[j];
+                j += 1;
+            }
+            k += 1;
+        }
+        izq += 2 * ancho;
+    }
+}
+
+/// Ordena por importe 200 000 registros (ordenación por mezcla de abajo arriba sobre sus índices, estable,
+/// alternando entre dos listas) y escribe el primero, el último y una suma de control.
+fn main(out: Key[Console]) effects { console.print } {
+    let n: U64 = 200000;
+    let mut regs: List[Registro] = [];
+    let mut x: U64 = 12345;
+    let mut i: U64 = 0;
+    while i < n {
+        x = x * 48271 % 2147483647;
+        regs.push(Registro { nombre: "n" + (x % 100000).to_text(), importe: x % 1000000 });
+        i += 1;
+    }
+    let mut idx: List[U64] = [];
+    let mut tmp: List[U64] = [];
+    for k in 0..n {
+        idx.push(k);
+        tmp.push(0);
+    }
+    let mut ancho: U64 = 1;
+    let mut en_tmp = false;
+    while ancho < n {
+        if en_tmp {
+            mezcla(ref regs, ref tmp, mut idx, ancho);
+        } else {
+            mezcla(ref regs, ref idx, mut tmp, ancho);
+        }
+        en_tmp = not en_tmp;
+        ancho = ancho * 2;
+    }
+    let mut control: U64 = 0;
+    for k in 0..n {
+        let r = if en_tmp { tmp[k] } else { idx[k] };
+        control += (k + 1) * regs[r].importe;
+    }
+    let primero = if en_tmp { tmp[0] } else { idx[0] };
+    let ultimo = if en_tmp { tmp[n - 1] } else { idx[n - 1] };
+    out.print(regs[primero].nombre);
+    out.print(regs[ultimo].nombre);
+    out.print(control);
+}

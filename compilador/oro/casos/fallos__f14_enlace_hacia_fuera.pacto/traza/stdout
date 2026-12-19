@@ -1,0 +1,201 @@
+{
+ "archivo": "fallos/f14_enlace_hacia_fuera.pacto",
+ "fuente": "module fallos.enlace\n\n// Un programa hostil: con una llave restringida a datos/ intenta salir\n// por un enlace simbólico (datos/puerta lleva a una carpeta de fuera).\n// probar.py monta las carpetas con el enlace antes de ejecutarlo.\nfn main(out: Key[Console], disk: Key[FsRead]) effects { console.print, fs.read } {\n    let data = disk.restrict(\"datos\");\n    match data.read_text(\"puerta/secreto.txt\") {\n        Ok(t) => out.print(\"¡Leído!: \" + t),\n        Err(IoError.Denied) => out.print(\"Denegado: el enlace lleva fuera\"),\n        Err(e) => out.print(\"Otro error: \" + e.to_text()),\n    }\n    match data.list(\"puerta\") {\n        Ok(l) => out.print(\"¡Listado!\"),\n        Err(IoError.Denied) => out.print(\"Denegado también al listar\"),\n        Err(e) => out.print(\"Otro error: \" + e.to_text()),\n    }\n    match data.read_text(\"dentro/nota.txt\") {\n        Ok(t) => out.print(\"Dentro: \" + t),\n        Err(e) => out.print(\"Otro error: \" + e.to_text()),\n    }\n}\n",
+ "modelo": {
+  "modulo": "fallos.enlace",
+  "nivel": 1,
+  "funciones": [
+   {
+    "nombre": "main",
+    "pub": false,
+    "doc": "",
+    "linea": 6,
+    "parametros": [
+     {
+      "nombre": "out",
+      "modo": "own",
+      "tipo": "Key[Console]"
+     },
+     {
+      "nombre": "disk",
+      "modo": "own",
+      "tipo": "Key[FsRead]"
+     }
+    ],
+    "devuelve": "()",
+    "efectos": [
+     "console.print",
+     "fs.read"
+    ],
+    "pura": false,
+    "requires": [],
+    "ensures": [],
+    "restricciones": [
+     {
+      "de": "disk",
+      "a": "data",
+      "llave": "FsRead",
+      "carpeta": "datos",
+      "linea": 7
+     }
+    ],
+    "usos_de_llave": [
+     {
+      "variable": "data",
+      "llave": "FsRead",
+      "metodo": "read_text",
+      "efecto": "fs.read",
+      "linea": 18
+     },
+     {
+      "variable": "out",
+      "llave": "Console",
+      "metodo": "print",
+      "efecto": "console.print",
+      "linea": 20
+     },
+     {
+      "variable": "data",
+      "llave": "FsRead",
+      "metodo": "list",
+      "efecto": "fs.read",
+      "linea": 13
+     }
+    ],
+    "llamadas": [],
+    "explicacion": [
+     "Recibe out, una llave de la consola y disk, una llave de lectura de disco.",
+     "Puede escribir en pantalla y leer archivos.",
+     "Limita su llave de lectura de disco a la carpeta datos/."
+    ]
+   }
+  ],
+  "tipos": [],
+  "llaves_pedidas": [
+   "Console",
+   "FsRead"
+  ]
+ },
+ "eventos": [
+  {
+   "id": 0,
+   "t": "llamada",
+   "nivel": 0,
+   "fn": "main",
+   "desde": null,
+   "args": {
+    "out": {
+     "modo": "own",
+     "valor": "<llave Console>"
+    },
+    "disk": {
+     "modo": "own",
+     "valor": "<llave FsRead: raíz>"
+    }
+   }
+  },
+  {
+   "id": 1,
+   "t": "restriccion",
+   "nivel": 1,
+   "fn": "main",
+   "llave": "<llave FsRead: raíz>",
+   "variable": "disk",
+   "nueva": "<llave FsRead: datos/>"
+  },
+  {
+   "id": 2,
+   "t": "efecto",
+   "nivel": 1,
+   "fn": "main",
+   "efecto": "fs.read",
+   "metodo": "read_text",
+   "llave": "<llave FsRead: datos/>",
+   "variable": "data",
+   "detalle": [
+    "\"puerta/secreto.txt\""
+   ],
+   "resultado": "Err(IoError.Denied)"
+  },
+  {
+   "id": 3,
+   "t": "efecto",
+   "nivel": 1,
+   "fn": "main",
+   "efecto": "console.print",
+   "metodo": "print",
+   "llave": "<llave Console>",
+   "variable": "out",
+   "detalle": [
+    "\"Denegado: el enlace lleva fuera\""
+   ],
+   "resultado": "()"
+  },
+  {
+   "id": 4,
+   "t": "efecto",
+   "nivel": 1,
+   "fn": "main",
+   "efecto": "fs.read",
+   "metodo": "list",
+   "llave": "<llave FsRead: datos/>",
+   "variable": "data",
+   "detalle": [
+    "\"puerta\""
+   ],
+   "resultado": "Err(IoError.Denied)"
+  },
+  {
+   "id": 5,
+   "t": "efecto",
+   "nivel": 1,
+   "fn": "main",
+   "efecto": "console.print",
+   "metodo": "print",
+   "llave": "<llave Console>",
+   "variable": "out",
+   "detalle": [
+    "\"Denegado también al listar\""
+   ],
+   "resultado": "()"
+  },
+  {
+   "id": 6,
+   "t": "efecto",
+   "nivel": 1,
+   "fn": "main",
+   "efecto": "fs.read",
+   "metodo": "read_text",
+   "llave": "<llave FsRead: datos/>",
+   "variable": "data",
+   "detalle": [
+    "\"dentro/nota.txt\""
+   ],
+   "resultado": "Ok(\"hola\")"
+  },
+  {
+   "id": 7,
+   "t": "efecto",
+   "nivel": 1,
+   "fn": "main",
+   "efecto": "console.print",
+   "metodo": "print",
+   "llave": "<llave Console>",
+   "variable": "out",
+   "detalle": [
+    "\"Dentro: hola\""
+   ],
+   "resultado": "()"
+  },
+  {
+   "id": 8,
+   "t": "retorno",
+   "nivel": 0,
+   "fn": "main",
+   "valor": "()"
+  }
+ ],
+ "salida": "Denegado: el enlace lleva fuera\nDenegado también al listar\nDentro: hola\n",
+ "codigo": 0,
+ "diagnosticos": []
+}

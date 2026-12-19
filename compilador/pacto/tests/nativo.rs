@@ -1,0 +1,414 @@
+//! `pacto build`: los programas compilados dan lo mismo que el intérprete y no pierden memoria.
+//!
+//! Necesitan `clang`: si no está, fallan diciéndolo (no se saltan en silencio). `libpacto_rt.a` se construye una vez
+//! en su propia carpeta de destino, para no esperar al cerrojo del `cargo test` que las lanza.
+
+use std::path::{Path, PathBuf};
+use std::process::{Command, Output, Stdio};
+use std::sync::OnceLock;
+
+fn repo() -> PathBuf {
+    Path::new(env!("CARGO_MANIFEST_DIR")).join("../..").canonicalize().unwrap()
+}
+
+/// Los ejecutables de las pruebas (unos 7 MB cada uno), en la carpeta temporal que cargo da dentro de `target/`:
+/// cada ejecución sobrescribe la anterior en lugar de llenar `/tmp`.
+fn scratch() -> PathBuf {
+    let d = Path::new(env!("CARGO_TARGET_TMPDIR")).join("nativo");
+    std::fs::create_dir_all(&d).unwrap();
+    d
+}
+
+/// La biblioteca de ejecución, construida en `target/rt-pruebas` (una vez por proceso de pruebas).
+fn biblioteca() -> &'static Path {
+    static RT: OnceLock<PathBuf> = OnceLock::new();
+    RT.get_or_init(|| {
+        assert!(Command::new("clang").arg("--version").output().is_ok(), "las pruebas de pacto build necesitan clang y no está");
+        let compilador = repo().join("compilador");
+        let destino = compilador.join("target/rt-pruebas");
+        let cargo = std::env::var("CARGO").unwrap_or_else(|_| "cargo".into());
+        let o = Command::new(cargo).args(["build", "--release", "-q", "-p", "pacto-rt"]).env("CARGO_TARGET_DIR", &destino)
+            .current_dir(&compilador).output().unwrap();
+        assert!(o.status.success(), "no se pudo construir pacto-rt: {}", String::from_utf8_lossy(&o.stderr));
+        destino.join("release/libpacto_rt.a")
+    })
+}
+
+/// Compila `programa` (ruta relativa al repositorio) y devuelve el ejecutable.
+pub fn compilar(programa: &str) -> PathBuf {
+    compilar_con_avisos(programa).0
+}
+
+/// Compila `programa` y devuelve el ejecutable y lo que `pacto build` dijo en la salida de errores (los avisos).
+pub fn compilar_con_avisos(programa: &str) -> (PathBuf, String) {
+    let nombre = programa.replace('/', "__");
+    let salida = scratch().join(nombre.trim_end_matches(".pacto"));
+    let o = Command::new(env!("CARGO_BIN_EXE_pacto")).args(["build", programa, "-o"]).arg(&salida)
+        .env("PACTO_RT", biblioteca()).current_dir(repo()).output().unwrap();
+    assert!(o.status.success(), "pacto build {programa} falló:\n{}{}", String::from_utf8_lossy(&o.stdout), String::from_utf8_lossy(&o.stderr));
+    (salida, String::from_utf8_lossy(&o.stderr).into_owned())
+}
+
+/// Ejecuta un binario desde la raíz del repositorio con estos argumentos, entrada y variables.
+pub fn ejecutar(bin: &Path, args: &[&str], entrada: &[u8], vars: &[(&str, &str)]) -> Output {
+    use std::io::Write;
+    let mut c = Command::new(bin);
+    c.args(args).current_dir(repo()).stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::piped());
+    for (k, v) in vars {
+        c.env(k, v);
+    }
+    let mut h = c.spawn().unwrap();
+    h.stdin.take().unwrap().write_all(entrada).unwrap();
+    h.wait_with_output().unwrap()
+}
+
+#[test]
+fn hola_compilado() {
+    let bin = compilar("ejemplos/hola.pacto");
+    let o = ejecutar(&bin, &[], b"", &[]);
+    let oro = repo().join("compilador/oro/casos/ejemplos__hola.pacto/run");
+    assert_eq!(String::from_utf8_lossy(&o.stdout), std::fs::read_to_string(oro.join("stdout")).unwrap());
+    assert_eq!(o.status.code(), Some(0));
+}
+
+#[test]
+fn propiedad_sin_fugas() {
+    let programa = "compilador/oro/nativo/propiedad.pacto";
+    let bin = compilar(programa);
+    let o = ejecutar(&bin, &[], b"", &[("PACTO_RT_CONTAR", "1")]);
+    let interprete = Command::new(env!("CARGO_BIN_EXE_pacto")).args(["run", programa]).current_dir(repo()).output().unwrap();
+    assert_eq!(String::from_utf8_lossy(&o.stdout), String::from_utf8_lossy(&interprete.stdout), "la salida compilada no es la del intérprete");
+    assert_eq!(String::from_utf8_lossy(&o.stderr), "reservas vivas: 0\n");
+    assert_eq!(o.status.code(), Some(0));
+    if Command::new("valgrind").arg("--version").output().is_ok() {
+        let v = Command::new("valgrind").args(["--error-exitcode=9", "--leak-check=full", "-q"]).arg(&bin).current_dir(repo()).output().unwrap();
+        assert_eq!(v.status.code(), Some(0), "valgrind: {}", String::from_utf8_lossy(&v.stderr));
+    }
+}
+
+
+/// Como 0.1 prohíbe prestar lo mismo con `mut` y en otro argumento (E0505), todos los punteros que recibe una
+/// función llevan `noalias`; y lo compilado da lo mismo que el intérprete.
+#[test]
+fn noalias_en_todas() {
+    let programa = "compilador/oro/nativo/alias.pacto";
+    let ll = scratch().join("alias.ll");
+    let o = Command::new(env!("CARGO_BIN_EXE_pacto")).args(["build", programa, "--emit-llvm", "-o"]).arg(&ll).current_dir(repo()).output().unwrap();
+    assert!(o.status.success(), "{}", String::from_utf8_lossy(&o.stderr));
+    let ir = std::fs::read_to_string(&ll).unwrap();
+    let cabeza = |f: &str| ir.lines().find(|l| l.starts_with("define") && l.contains(&format!("@\"p.{f}\""))).unwrap_or_else(|| panic!("no está {f}")).to_string();
+    // Lo prestado con `ref` además no se escribe: `readonly`.
+    for (f, a0, a1) in [("copia_en", true, false), ("suma", true, true), ("cuenta", false, true), ("anade", false, true)] {
+        let attr = |ro: bool| if ro { "ptr noalias readonly" } else { "ptr noalias" };
+        let esperado = format!("{} %a0, {} %a1", attr(a0), attr(a1));
+        assert!(cabeza(f).contains(&esperado), "{f}: {}", cabeza(f));
+    }
+    let bin = compilar(programa);
+    let o = ejecutar(&bin, &[], b"", &[]);
+    let interprete = Command::new(env!("CARGO_BIN_EXE_pacto")).args(["run", programa]).current_dir(repo()).output().unwrap();
+    assert_eq!(String::from_utf8_lossy(&o.stdout), String::from_utf8_lossy(&interprete.stdout));
+}
+
+/// Separa un `.esperado` en (stdout, stderr, código).
+fn esperado(ruta: &Path) -> (String, String, i32) {
+    let s = std::fs::read_to_string(ruta).unwrap();
+    let parte = |de: &str, a: &str| {
+        let i = s.find(de).unwrap() + de.len() + 1;
+        let f = s[i..].find(a).map(|f| i + f).unwrap_or(s.len());
+        s[i..f].to_string()
+    };
+    (parte("--- stdout", "--- stderr"), parte("--- stderr", "--- código"), parte("--- código", "\u{0}").trim().parse().unwrap())
+}
+
+#[test]
+fn enteros_en_cada_anchura() {
+    let bin = compilar("compilador/oro/nativo/enteros.pacto");
+    let o = ejecutar(&bin, &[], b"", &[]);
+    let (out, err, codigo) = esperado(&repo().join("compilador/oro/nativo/enteros.esperado"));
+    assert_eq!(String::from_utf8_lossy(&o.stdout), out);
+    assert_eq!(String::from_utf8_lossy(&o.stderr), err);
+    assert_eq!(o.status.code(), Some(codigo));
+}
+
+/// Compara un programa compilado con el oro `run` del intérprete (stdout, stderr y código).
+fn como_el_oro(programa: &str) -> Option<String> {
+    let caso = repo().join("compilador/oro/casos").join(programa.replace('/', "__")).join("run");
+    let (bin, avisos) = compilar_con_avisos(programa);
+    como_el_caso(&caso, &bin, &avisos, None)
+}
+
+/// Compara un ejecutable con un caso de oro (`run`, `run_stdin`, `run_deny`): mismos `--root` y `--deny`, misma
+/// entrada. Los avisos que `pacto run` escribe antes de ejecutar los escribe `pacto build` (`avisos`): el oro
+/// de la salida de errores es los avisos seguidos de lo que dice el ejecutable. `raiz_f14` sustituye a
+/// `@RAIZ_F14` en los argumentos.
+fn como_el_caso(caso: &Path, bin: &Path, avisos: &str, raiz_f14: Option<&Path>) -> Option<String> {
+    let programa = caso.parent().unwrap().file_name().unwrap().to_string_lossy().replace("__", "/");
+    let args: Vec<String> = std::fs::read_to_string(caso.join("args")).unwrap().lines()
+        .map(|a| match raiz_f14 {
+            Some(r) => a.replace("@RAIZ_F14", r.to_str().unwrap()),
+            None => a.to_string(),
+        }).collect();
+    // Los argumentos del oro son los de `pacto run`: el ejecutable toma solo --root y --deny.
+    let mut nativos = Vec::new();
+    let mut i = 2;
+    while i < args.len() {
+        if args[i] == "--root" || args[i] == "--deny" {
+            nativos.push(args[i].as_str());
+            nativos.push(args[i + 1].as_str());
+        }
+        i += if args[i].starts_with("--") { 2 } else { 1 };
+    }
+    let entrada = std::fs::read(caso.join("entrada")).unwrap_or_default();
+    let o = ejecutar(bin, &nativos, &entrada, &[]);
+    let mut dif = Vec::new();
+    for (que, real, oro) in [
+        ("stdout", String::from_utf8_lossy(&o.stdout).into_owned(), std::fs::read_to_string(caso.join("stdout")).unwrap()),
+        ("stderr", format!("{avisos}{}", String::from_utf8_lossy(&o.stderr)), std::fs::read_to_string(caso.join("stderr")).unwrap()),
+        ("código", o.status.code().unwrap_or(-1).to_string(), std::fs::read_to_string(caso.join("codigo")).unwrap().trim().to_string()),
+    ] {
+        if real != oro {
+            dif.push(format!("  {que}: se esperaba {oro:?}\n  {}llega {real:?}", " ".repeat(que.len())));
+        }
+    }
+    let que = caso.file_name().unwrap().to_string_lossy();
+    (!dif.is_empty()).then(|| format!("{programa} ({que})\n{}", dif.join("\n")))
+}
+
+/// La carpeta con enlaces que necesita f14, como la monta `generar.sh` (y `paridad.rs`).
+fn raiz_f14() -> PathBuf {
+    let r = scratch().join("raiz_f14");
+    let _ = std::fs::remove_dir_all(&r);
+    std::fs::create_dir_all(r.join("datos/sub")).unwrap();
+    std::fs::create_dir_all(r.join("fuera")).unwrap();
+    std::fs::write(r.join("fuera/secreto.txt"), "contenido secreto").unwrap();
+    std::fs::write(r.join("datos/sub/nota.txt"), "hola").unwrap();
+    std::os::unix::fs::symlink("../fuera", r.join("datos/puerta")).unwrap();
+    std::os::unix::fs::symlink("sub", r.join("datos/dentro")).unwrap();
+    r
+}
+
+/// Los casos que difieren a propósito, con su motivo.
+const DISTINTOS_A_PROPOSITO: &[(&str, &str)] = &[
+    ("fallos/f16_bucle_sin_fin.pacto (run)", "R0010: el ejecutable nativo no tiene plazo (como `pacto run` sin --limite)"),
+    ("compilador/oro/extra/enteros_borde.pacto (run)", "intermedio que sale del tipo: el código compilado lo comprueba en U64, no en los enteros de 64 bits"),
+];
+
+#[test]
+fn ejemplos_dan_lo_mismo_que_el_interprete() {
+    let casos_dir = repo().join("compilador/oro/casos");
+    let f14 = raiz_f14();
+    let mut casos: Vec<PathBuf> = Vec::new();
+    for prog in std::fs::read_dir(&casos_dir).unwrap() {
+        let prog = prog.unwrap().path();
+        let check = std::fs::read_to_string(prog.join("check/codigo")).unwrap_or_default();
+        if check.trim() != "0" {
+            continue;
+        }
+        for o in ["run", "run_stdin", "run_deny"] {
+            let d = prog.join(o);
+            let codigo = std::fs::read_to_string(d.join("codigo")).unwrap_or_default();
+            if d.is_dir() && ["0", "1", "3"].contains(&codigo.trim()) {
+                casos.push(d);
+            }
+        }
+    }
+    casos.sort();
+    assert!(casos.len() >= 20, "solo {} casos run", casos.len());
+    let mut binarios = std::collections::HashMap::new();
+    let mut distintos = Vec::new();
+    for caso in &casos {
+        let programa = caso.parent().unwrap().file_name().unwrap().to_string_lossy().replace("__", "/");
+        let cabeza = format!("{programa} ({})", caso.file_name().unwrap().to_string_lossy());
+        // No se lanzan: f16 no acabaría nunca.
+        if DISTINTOS_A_PROPOSITO.iter().any(|(c, _)| *c == cabeza) {
+            continue;
+        }
+        let (bin, avisos) = binarios.entry(programa.clone()).or_insert_with(|| compilar_con_avisos(&programa)).clone();
+        if let Some(d) = como_el_caso(caso, &bin, &avisos, Some(&f14)) {
+            distintos.push(d);
+        }
+    }
+    assert!(distintos.is_empty(), "{} de {} casos distintos:\n{}", distintos.len(), casos.len(), distintos.join("\n"));
+}
+
+#[test]
+fn fallos_en_ejecucion_como_el_interprete() {
+    let fallos: Vec<String> = ["f09_requires_en_ejecucion", "f10_refinado_en_ejecucion", "f11_ensures_en_ejecucion", "f13_desbordamiento", "f15_recursion_sin_fin"]
+        .iter().filter_map(|f| como_el_oro(&format!("fallos/{f}.pacto"))).collect();
+    assert!(fallos.is_empty(), "{}", fallos.join("\n"));
+}
+
+/// Una trampa de enteros por programa. El código compilado comprueba cada operación en su tipo; el intérprete 0.1
+/// solo en las fronteras (aquí `let y = x - 1` no tiene ninguna, así que sigue): es la diferencia documentada de
+/// F2, y solo la división por cero se compara también con el intérprete.
+#[test]
+fn trampas_de_enteros() {
+    let casos = [
+        ("let x: I8 = -128;\n    let y = x - 1;", "desbordamiento: -129 se sale del rango de I8 (-128..127)"),
+        ("let x: U8 = 255;\n    let y = x + 1;", "desbordamiento: 256 se sale del rango de U8 (0..255)"),
+        ("let x: I64 = -9223372036854775808;\n    let y = x / -1;", "desbordamiento: 9223372036854775808 se sale del rango de I64 (-9223372036854775808..9223372036854775807)"),
+        ("let x: I64 = 7;\n    let z: I64 = 0;\n    let y = x / z;", "división por cero"),
+        ("let x: U16 = 7;\n    let z: U16 = 0;\n    let y = x % z;", "división por cero"),
+        ("let x: I32 = -2147483648;\n    let y = -x;", "desbordamiento: 2147483648 se sale del rango de I32 (-2147483648..2147483647)"),
+    ];
+    let dir = scratch();
+    let mut mal = Vec::new();
+    for (k, (cuerpo, msg)) in casos.iter().enumerate() {
+        let f = dir.join(format!("trampa{k}.pacto"));
+        std::fs::write(&f, format!("module t\nfn main() {{\n    {cuerpo}\n}}\n")).unwrap();
+        let bin = compilar(f.to_str().unwrap());
+        let o = ejecutar(&bin, &[], b"", &[]);
+        let err = String::from_utf8_lossy(&o.stderr).into_owned();
+        let primera = err.lines().next().unwrap_or("").to_string();
+        let codigo = if msg.starts_with("división") { "R0005" } else { "R0003" };
+        let quiero = format!("fallo en ejecución[{codigo}] {msg}");
+        if primera != quiero || o.status.code() != Some(3) {
+            mal.push(format!("{cuerpo}\n  se esperaba {quiero:?}\n  llega {primera:?} (código {:?})", o.status.code()));
+        }
+        let interprete = Command::new(env!("CARGO_BIN_EXE_pacto")).arg("run").arg(&f).output().unwrap();
+        let ip = String::from_utf8_lossy(&interprete.stderr).lines().next().unwrap_or("").to_string();
+        if codigo == "R0005" && ip != quiero {
+            mal.push(format!("{cuerpo}\n  el intérprete dice {ip:?}"));
+        }
+    }
+    assert!(mal.is_empty(), "{}", mal.join("\n"));
+}
+
+/// La biblioteca de ejecución para aarch64, en `target/rt-pruebas/aarch64-unknown-linux-gnu`.
+fn biblioteca_aarch64() -> &'static Path {
+    static RT: OnceLock<PathBuf> = OnceLock::new();
+    RT.get_or_init(|| {
+        let compilador = repo().join("compilador");
+        let destino = compilador.join("target/rt-pruebas");
+        let cargo = std::env::var("CARGO").unwrap_or_else(|_| "cargo".into());
+        let o = Command::new(cargo).args(["build", "--release", "-q", "-p", "pacto-rt", "--target", "aarch64-unknown-linux-gnu"])
+            .env("CARGO_TARGET_DIR", &destino).current_dir(&compilador).output().unwrap();
+        assert!(o.status.success(), "no se pudo construir pacto-rt para aarch64 (¿rustup target add aarch64-unknown-linux-gnu?): {}",
+                String::from_utf8_lossy(&o.stderr));
+        destino.join("aarch64-unknown-linux-gnu/release/libpacto_rt.a")
+    })
+}
+
+/// Los programas de los casos run (con check correcto).
+fn programas_run() -> Vec<String> {
+    let mut v: Vec<String> = std::fs::read_dir(repo().join("compilador/oro/casos")).unwrap()
+        .map(|p| p.unwrap().path())
+        .filter(|p| std::fs::read_to_string(p.join("check/codigo")).unwrap_or_default().trim() == "0" && p.join("run").is_dir())
+        .map(|p| p.file_name().unwrap().to_string_lossy().replace("__", "/"))
+        .collect();
+    v.sort();
+    v
+}
+
+/// El IR de cada programa es válido para aarch64: clang lo compila a un objeto ARM64 (no necesita la libc ni qemu).
+#[test]
+fn aarch64_compila_a_objeto() {
+    let dir = scratch();
+    let mut mal = Vec::new();
+    for programa in programas_run() {
+        let ll = dir.join(format!("{}.aarch64.ll", programa.replace('/', "__")));
+        let o = Command::new(env!("CARGO_BIN_EXE_pacto")).args(["build", &programa, "--target", "aarch64", "--emit-llvm", "-o"]).arg(&ll)
+            .current_dir(repo()).output().unwrap();
+        if !o.status.success() {
+            mal.push(format!("{programa}: {}", String::from_utf8_lossy(&o.stderr)));
+            continue;
+        }
+        let obj = ll.with_extension("o");
+        let c = Command::new("clang").args(["-O2", "-c", "--target=aarch64-unknown-linux-gnu", "-Wno-override-module"]).arg(&ll).arg("-o").arg(&obj)
+            .output().expect("las pruebas de pacto build necesitan clang y no está");
+        if !c.status.success() {
+            mal.push(format!("{programa}: {}", String::from_utf8_lossy(&c.stderr)));
+        }
+    }
+    assert!(mal.is_empty(), "{}", mal.join("\n"));
+}
+
+/// La prueba de la Tarea 6 con `--target aarch64`, ejecutada con qemu. Necesita la libc de aarch64 y qemu-user:
+/// sin ellos falla diciendo qué instalar.
+#[test]
+fn aarch64_da_lo_mismo() {
+    let sysroot = Path::new("/usr/aarch64-linux-gnu");
+    let qemu = Command::new("qemu-aarch64").arg("--version").output().is_ok();
+    let mut falta = Vec::new();
+    if !sysroot.join("lib").is_dir() {
+        falta.push("la libc de aarch64 en /usr/aarch64-linux-gnu (sudo apt install gcc-aarch64-linux-gnu libc6-dev-arm64-cross)");
+    }
+    if !qemu {
+        falta.push("qemu-aarch64 (sudo apt install qemu-user)");
+    }
+    assert!(falta.is_empty(), "para probar ARM64 falta: {}", falta.join("; "));
+    let rt = biblioteca_aarch64();
+    let f14 = raiz_f14();
+    let dir = scratch();
+    let mut distintos = Vec::new();
+    for programa in programas_run() {
+        let bin = dir.join(format!("{}.aarch64", programa.replace('/', "__")));
+        let o = Command::new(env!("CARGO_BIN_EXE_pacto")).args(["build", &programa, "--target", "aarch64", "-o"]).arg(&bin)
+            .env("PACTO_RT", rt).current_dir(repo()).output().unwrap();
+        assert!(o.status.success(), "pacto build --target aarch64 {programa}: {}", String::from_utf8_lossy(&o.stderr));
+        let avisos = String::from_utf8_lossy(&o.stderr).into_owned();
+        // Un envoltorio que lanza el binario bajo qemu con la libc de aarch64.
+        let envoltorio = bin.with_extension("sh");
+        std::fs::write(&envoltorio, format!("#!/bin/sh\nexec qemu-aarch64 -L {} {} \"$@\"\n", sysroot.display(), bin.display())).unwrap();
+        std::fs::set_permissions(&envoltorio, std::os::unix::fs::PermissionsExt::from_mode(0o755)).unwrap();
+        for o in ["run", "run_stdin", "run_deny"] {
+            let caso = repo().join("compilador/oro/casos").join(programa.replace('/', "__")).join(o);
+            let cabeza = format!("{programa} ({o})");
+            if !caso.is_dir() || DISTINTOS_A_PROPOSITO.iter().any(|(c, _)| *c == cabeza) {
+                continue;
+            }
+            if let Some(d) = como_el_caso(&caso, &envoltorio, &avisos, Some(&f14)) {
+                distintos.push(d);
+            }
+        }
+    }
+    // Los decimales (F3.2), contra su `.esperado`: IEEE 754 sin `fast-math` da lo mismo en ARM64.
+    let mut flot: Vec<String> = std::fs::read_dir(repo().join("compilador/oro/flotante")).unwrap()
+        .map(|f| f.unwrap().path()).filter(|p| p.extension().is_some_and(|e| e == "pacto"))
+        .map(|p| p.strip_prefix(repo()).unwrap().to_str().unwrap().to_string()).collect();
+    flot.sort();
+    for programa in flot {
+        let bin = dir.join(format!("{}.aarch64", programa.replace('/', "__")));
+        let o = Command::new(env!("CARGO_BIN_EXE_pacto")).args(["build", &programa, "--target", "aarch64", "-o"]).arg(&bin)
+            .env("PACTO_RT", rt).current_dir(repo()).output().unwrap();
+        assert!(o.status.success(), "pacto build --target aarch64 {programa}: {}", String::from_utf8_lossy(&o.stderr));
+        let o = Command::new("qemu-aarch64").arg("-L").arg(sysroot).arg(&bin).current_dir(repo()).output().unwrap();
+        let (out, err, codigo) = esperado(&repo().join(programa.replace(".pacto", ".esperado")));
+        if String::from_utf8_lossy(&o.stdout) != out || String::from_utf8_lossy(&o.stderr) != err || o.status.code() != Some(codigo) {
+            distintos.push(format!("{programa}: {}{}{:?}", String::from_utf8_lossy(&o.stdout), String::from_utf8_lossy(&o.stderr), o.status.code()));
+        }
+    }
+    assert!(distintos.is_empty(), "{} casos distintos en aarch64:\n{}", distintos.len(), distintos.join("\n"));
+}
+
+/// Lo compilado con las comprobaciones demostradas quitadas da lo mismo que el intérprete, también la trampa del
+/// índice que no se puede demostrar.
+#[test]
+fn demostrado_da_lo_mismo() {
+    let bin = compilar("compilador/oro/nativo/demostrar.pacto");
+    let o = ejecutar(&bin, &[], b"", &[]);
+    let (out, err, codigo) = esperado(&repo().join("compilador/oro/nativo/demostrar.esperado"));
+    assert_eq!(String::from_utf8_lossy(&o.stdout), out);
+    assert_eq!(String::from_utf8_lossy(&o.stderr), err);
+    assert_eq!(o.status.code(), Some(codigo));
+}
+
+/// `modelo --comprobaciones` cuenta las quitadas y dice dónde quedan; sin la opción, el modelo no cambia.
+#[test]
+fn modelo_cuenta_comprobaciones() {
+    let programa = "compilador/oro/nativo/demostrar.pacto";
+    let o = Command::new(env!("CARGO_BIN_EXE_pacto")).args(["modelo", programa, "--comprobaciones"]).current_dir(repo()).output().unwrap();
+    assert!(o.status.success(), "{}", String::from_utf8_lossy(&o.stderr));
+    let v: serde_json::Value = serde_json::from_slice(&o.stdout).unwrap();
+    let c = &v["comprobaciones"];
+    assert!(c["quitadas"].as_u64().unwrap() >= 1, "{c}");
+    let quedan = c["quedan"].as_array().unwrap();
+    assert!(
+        quedan.iter().any(|q| q["tipo"] == "indice" && q["funcion"] == "uno_de_mas" && q["linea"] == 19 && q["columna"] == 15),
+        "{c}"
+    );
+    assert!(!quedan.iter().any(|q| q["tipo"] == "indice" && q["funcion"] == "suma"), "{c}");
+    let sin = Command::new(env!("CARGO_BIN_EXE_pacto")).args(["modelo", programa]).current_dir(repo()).output().unwrap();
+    let v: serde_json::Value = serde_json::from_slice(&sin.stdout).unwrap();
+    assert!(v.get("comprobaciones").is_none());
+}

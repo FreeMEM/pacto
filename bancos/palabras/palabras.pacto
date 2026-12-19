@@ -1,0 +1,20 @@
+module bancos.palabras
+
+/// Para cada una de 50 palabras, cuántas líneas de texto.txt la contienen.
+fn main(out: Key[Console], disk: Key[FsRead]) -> Result[(), IoError]
+    effects { console.print, fs.read }
+{
+    let text = disk.read_text("texto.txt")?;
+    let lineas = text.lines();
+    let palabras: List[Text] = ["p0", "p3", "p6", "p9", "p12", "p15", "p18", "p21", "p24", "p27", "p30", "p33", "p36", "p39", "p42", "p45", "p48", "p51", "p54", "p57", "p60", "p63", "p66", "p69", "p72", "p75", "p78", "p81", "p84", "p87", "p90", "p93", "p96", "p99", "p102", "p105", "p108", "p111", "p114", "p117", "p120", "p123", "p126", "p129", "p132", "p135", "p138", "p141", "p144", "p147"];
+    for p in palabras {
+        let mut n: U64 = 0;
+        for l in lineas {
+            if l.contains(p) {
+                n += 1;
+            }
+        }
+        out.print(p + " " + n.to_text());
+    }
+    Ok(())
+}

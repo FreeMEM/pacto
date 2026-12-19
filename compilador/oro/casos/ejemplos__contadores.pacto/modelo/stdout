@@ -1,0 +1,155 @@
+{
+  "modulo": "ejemplos.contadores",
+  "nivel": 1,
+  "funciones": [
+    {
+      "nombre": "bump",
+      "pub": false,
+      "doc": "Suma 'by' al contador. 'mut' en la firma y en la llamada: quien lee bump(mut visits, 3) sabe que visits va a cambiar sin abrir esta función.",
+      "linea": 10,
+      "parametros": [
+        {
+          "nombre": "c",
+          "modo": "mut",
+          "tipo": "Counter"
+        },
+        {
+          "nombre": "by",
+          "modo": "own",
+          "tipo": "U32"
+        }
+      ],
+      "devuelve": "()",
+      "efectos": [],
+      "pura": true,
+      "requires": [
+        {
+          "codigo": "by > 0",
+          "frase": "hay que sumar al menos 1"
+        }
+      ],
+      "ensures": [
+        {
+          "codigo": "c.count == old(c.count) + by",
+          "frase": "el contador sube exactamente 'by'"
+        }
+      ],
+      "restricciones": [],
+      "usos_de_llave": [],
+      "llamadas": [],
+      "explicacion": [
+        "Suma 'by' al contador. 'mut' en la firma y en la llamada: quien lee bump(mut visits, 3) sabe que visits va a cambiar sin abrir esta función.",
+        "Recibe c (Counter, prestado para modificar) y by (U32, se le entrega).",
+        "Es pura: no toca pantalla, teclado, disco ni reloj.",
+        "Exige: hay que sumar al menos 1.",
+        "Garantiza: el contador sube exactamente 'by'."
+      ]
+    },
+    {
+      "nombre": "label",
+      "pub": false,
+      "doc": "Texto del contador, por ejemplo \"visitas: 5\".",
+      "linea": 18,
+      "parametros": [
+        {
+          "nombre": "c",
+          "modo": "ref",
+          "tipo": "Counter"
+        }
+      ],
+      "devuelve": "Text",
+      "efectos": [],
+      "pura": true,
+      "requires": [],
+      "ensures": [],
+      "restricciones": [],
+      "usos_de_llave": [],
+      "llamadas": [],
+      "explicacion": [
+        "Texto del contador, por ejemplo \"visitas: 5\".",
+        "Recibe c (Counter, prestado para leer).",
+        "Devuelve Text.",
+        "Es pura: no toca pantalla, teclado, disco ni reloj."
+      ]
+    },
+    {
+      "nombre": "main",
+      "pub": false,
+      "doc": "",
+      "linea": 22,
+      "parametros": [
+        {
+          "nombre": "out",
+          "modo": "own",
+          "tipo": "Key[Console]"
+        }
+      ],
+      "devuelve": "()",
+      "efectos": [
+        "console.print"
+      ],
+      "pura": false,
+      "requires": [],
+      "ensures": [],
+      "restricciones": [],
+      "usos_de_llave": [
+        {
+          "variable": "out",
+          "llave": "Console",
+          "metodo": "print",
+          "efecto": "console.print",
+          "linea": 26
+        }
+      ],
+      "llamadas": [
+        {
+          "fn": "bump",
+          "args": [
+            {
+              "parametro": "c",
+              "modo": "mut",
+              "expresion": "visits",
+              "llave": false,
+              "tipo_llave": null
+            },
+            {
+              "parametro": "by",
+              "modo": "own",
+              "expresion": "3",
+              "llave": false,
+              "tipo_llave": null
+            }
+          ],
+          "linea": 24
+        },
+        {
+          "fn": "label",
+          "args": [
+            {
+              "parametro": "c",
+              "modo": "ref",
+              "expresion": "visits",
+              "llave": false,
+              "tipo_llave": null
+            }
+          ],
+          "linea": 26
+        }
+      ],
+      "explicacion": [
+        "Recibe out, una llave de la consola.",
+        "Puede escribir en pantalla.",
+        "Usa bump y label."
+      ]
+    }
+  ],
+  "tipos": [
+    {
+      "nombre": "Counter",
+      "clase": "record"
+    }
+  ],
+  "llaves_pedidas": [
+    "Console"
+  ]
+}

@@ -1,0 +1,937 @@
+//! Del árbol tipado (`pacto_comprobar::tipado`) a la MIR.
+//!
+//! Propiedad: cada variable propia que necesita liberarse lleva una bandera; se pone al darle valor, se quita al
+//! moverla y se libera al salir de su ámbito si sigue puesta. Los valores intermedios van a temporales con la misma
+//! regla, y los que nadie se queda se liberan al acabar la sentencia. Leer una variable de un tipo que se copia la
+//! carga enseguida (el intérprete evalúa de izquierda a derecha y una llamada con `mut` podría cambiarla después).
+
+use crate::*;
+use pacto_comprobar::tipado::{Clase, TBloque, TExpr, TFuncion, TPatron, TStmt, TK, Uso};
+use pacto_sintaxis::ast::{Lit, Modo};
+use std::collections::HashMap;
+
+const I32: IntT = IntT { con_signo: true, bits: 32 };
+const I128: IntT = IntT { con_signo: true, bits: 128 };
+const U64: IntT = IntT { con_signo: false, bits: 64 };
+const I64: IntT = IntT { con_signo: true, bits: 64 };
+
+struct B<'p> {
+    prog: &'p TPrograma,
+    f: FuncionMir,
+    cur: BloqueId,
+    /// Variables propias de cada ámbito abierto (se liberan al cerrarlo, o todas en un `return`).
+    ambitos: Vec<Vec<LocalId>>,
+    /// Temporales de cada sentencia abierta.
+    temps: Vec<Vec<LocalId>>,
+    es_temp: Vec<bool>,
+    ret: LocalId,
+    salida: BloqueId,
+    olds: HashMap<u32, LocalId>,
+}
+
+fn rango_contiene(a: IntT, b: IntT) -> bool {
+    let (alo, ahi) = a.rango();
+    let (blo, bhi) = b.rango();
+    alo <= blo && bhi <= ahi
+}
+
+impl<'p> B<'p> {
+    fn libera(&self, t: &TN) -> bool {
+        necesita_liberar(self.prog, t)
+    }
+
+    /// Los bits de un tipo con decimales (64 si no lo es).
+    fn bits_float(&self, t: &TN) -> u8 {
+        match self.prog.base(t) {
+            TN::Float(b) => b,
+            _ => 64,
+        }
+    }
+
+    fn base_int(&self, t: &TN) -> Option<IntT> {
+        match self.prog.base(t) {
+            TN::Int(i) => Some(i),
+            _ => None,
+        }
+    }
+
+    fn nuevo_bloque(&mut self) -> BloqueId {
+        self.f.bloques.push(BloqueMir { instr: vec![], fin: Fin::Inalcanzable });
+        self.f.bloques.len() - 1
+    }
+
+    fn emit(&mut self, i: Instr) {
+        self.f.bloques[self.cur].instr.push(i);
+    }
+
+    fn check(&mut self, c: Check) {
+        self.emit(Instr::Check(c));
+    }
+
+    /// Cierra el bloque actual y sigue en uno nuevo (al que nada salta si no se dice).
+    fn terminar(&mut self, fin: Fin) {
+        self.f.bloques[self.cur].fin = fin;
+        self.cur = self.nuevo_bloque();
+    }
+
+    fn local(&mut self, nombre: String, ty: TN, clase: ClaseMir, temp: bool) -> LocalId {
+        self.f.locales.push(LocalMir { nombre, ty, clase });
+        self.es_temp.push(temp);
+        self.f.locales.len() - 1
+    }
+
+    fn temp(&mut self, ty: TN) -> LocalId {
+        let n = self.f.locales.len();
+        let t = self.local(format!("_t{n}"), ty.clone(), ClaseMir::Valor, true);
+        if self.libera(&ty) {
+            self.temps.last_mut().expect("sentencia abierta").push(t);
+        }
+        t
+    }
+
+    /// Guarda un valor nuevo en un temporal (propio, con su bandera puesta si hay que liberarlo).
+    fn guardar(&mut self, v: Valor, ty: TN) -> Op {
+        let t = self.temp(ty.clone());
+        self.emit(Instr::Asigna(Lugar::de(t), v));
+        if self.libera(&ty) {
+            self.emit(Instr::Bandera(t, true));
+        }
+        Op::Lugar(Lugar::de(t))
+    }
+
+    fn abrir_temps(&mut self) {
+        self.temps.push(vec![]);
+    }
+
+    fn cerrar_temps(&mut self) {
+        let ts = self.temps.pop().unwrap();
+        for t in ts.into_iter().rev() {
+            self.emit(Instr::LiberaSi(t));
+        }
+    }
+
+    fn cerrar_ambito(&mut self) {
+        let ls = self.ambitos.pop().unwrap();
+        for l in ls.into_iter().rev() {
+            self.emit(Instr::LiberaSi(l));
+        }
+    }
+
+    /// Libera todo lo vivo (temporales y ámbitos abiertos) y salta a la salida: un `return` o un `?`.
+    fn salir(&mut self) {
+        let mut vivos: Vec<LocalId> = self.temps.iter().flatten().copied().collect();
+        vivos.extend(self.ambitos.iter().flatten().copied());
+        for l in vivos.into_iter().rev() {
+            self.emit(Instr::LiberaSi(l));
+        }
+        let s = self.salida;
+        self.terminar(Fin::Salta(s));
+    }
+
+    // --- expresiones ---
+
+    /// El lugar de una expresión: una variable con sus campos e índices (comprobando cada índice), o, si no es un
+    /// lugar, un temporal con su valor.
+    fn lugar(&mut self, e: &TExpr) -> Lugar {
+        match &e.k {
+            TK::Local(id, _) => Lugar::de(*id),
+            TK::Campo(b, i) => self.lugar(b).con(Proy::Campo(*i)),
+            TK::Indice(b, i) => {
+                let l = self.lugar(b);
+                let io = self.op(i);
+                let io = match io {
+                    Op::Lugar(ref x) if !self.es_temp[x.local] || !x.proy.is_empty() => self.guardar(Valor::Usa(io), i.ty.clone()),
+                    o => o,
+                };
+                self.check(Check::Indice { lista: l.clone(), i: io.clone(), pos: e.pos });
+                l.con(Proy::Indice(io))
+            }
+            _ => match self.op(e) {
+                Op::Lugar(l) => l,
+                Op::Const(c) => {
+                    let t = self.temp(e.ty.clone());
+                    self.emit(Instr::Asigna(Lugar::de(t), Valor::Usa(Op::Const(c))));
+                    Lugar::de(t)
+                }
+            },
+        }
+    }
+
+    /// Un valor propio: mueve (quitando la bandera) o copia, según lo que dijo el tipado.
+    fn tomar(&mut self, e: &TExpr) -> Op {
+        let o = self.op(e);
+        if let Op::Lugar(l) = &o
+            && l.proy.is_empty()
+            && self.f.locales[l.local].clase == ClaseMir::Valor
+            && self.libera(&self.f.locales[l.local].ty.clone())
+            && (self.es_temp[l.local] || matches!(e.k, TK::Local(_, Uso::Mueve)))
+        {
+            self.emit(Instr::Bandera(l.local, false));
+        }
+        o
+    }
+
+    /// Un valor propio también cuando la expresión solo mira algo de fuera (el valor de un bloque, un `if` o un
+    /// `match`): lo copia si hace falta.
+    fn propio(&mut self, e: &TExpr) -> Op {
+        let o = self.tomar(e);
+        if self.prog.es_copia(&e.ty) {
+            return o;
+        }
+        match &o {
+            Op::Lugar(l) if !(l.proy.is_empty() && self.es_temp[l.local]) && !matches!(e.k, TK::Local(_, Uso::Mueve)) => {
+                let l = l.clone();
+                let t = self.guardar(Valor::Copia(l), e.ty.clone());
+                self.tomar_temp(&t);
+                t
+            }
+            _ => o,
+        }
+    }
+
+    fn tomar_temp(&mut self, o: &Op) {
+        if let Op::Lugar(l) = o
+            && l.proy.is_empty()
+            && self.es_temp[l.local]
+            && self.libera(&self.f.locales[l.local].ty.clone())
+        {
+            self.emit(Instr::Bandera(l.local, false));
+        }
+    }
+
+    /// Lo que vale una expresión, para mirarlo o usarlo enseguida.
+    fn op(&mut self, e: &TExpr) -> Op {
+        let ty = e.ty.clone();
+        match &e.k {
+            TK::Int(v) => {
+                let t = self.base_int(&ty).unwrap_or(I128);
+                let (lo, hi) = t.rango();
+                if *v < lo || *v > hi {
+                    self.check(Check::Rango { v: Op::Const(Const::Int(*v, I128)), de: I128, a: t, pos: e.pos, en: None });
+                }
+                Op::Const(Const::Int(*v, t))
+            }
+            TK::Float(x) => {
+                let b = self.bits_float(&ty);
+                Op::Const(Const::Float(if b == 32 { *x as f32 as f64 } else { *x }, b))
+            }
+            TK::Str(s) => self.guardar(Valor::Texto(s.clone()), TN::Text),
+            TK::Bool(b) => Op::Const(Const::Bool(*b)),
+            TK::Unit => Op::Const(Const::Unit),
+            TK::Local(id, uso) => {
+                let l = Lugar::de(*id);
+                if *uso == Uso::Copia {
+                    return self.guardar(Valor::Copia(l), ty);
+                }
+                if self.prog.es_copia(&ty) {
+                    return self.guardar(Valor::Usa(Op::Lugar(l)), ty);
+                }
+                Op::Lugar(l)
+            }
+            TK::Old(id) => Op::Lugar(Lugar::de(self.olds[id])),
+            TK::Lista(items) => {
+                let el = match &ty {
+                    TN::List(a) => (**a).clone(),
+                    _ => TN::Unit,
+                };
+                let ops = items.iter().map(|i| self.tomar(i)).collect();
+                self.guardar(Valor::Lista(el, ops), ty)
+            }
+            TK::Bloque(b) => self.bloque(b),
+            TK::No(a) => {
+                let a = self.op(a);
+                self.guardar(Valor::No(a), TN::Bool)
+            }
+            // `-literal` es una constante: `-9223372036854775808` cabe en I64 aunque el literal sin signo no.
+            TK::Neg(a) if matches!(self.prog.base(&ty), TN::Float(_)) => {
+                let b = self.bits_float(&ty);
+                if let TK::Float(x) = a.k {
+                    return Op::Const(Const::Float(if b == 32 { -x as f32 as f64 } else { -x }, b));
+                }
+                let a = self.op(a);
+                self.guardar(Valor::NegF(a, b), ty)
+            }
+            TK::Neg(a) if matches!(a.k, TK::Int(_)) => {
+                let TK::Int(v) = a.k else { unreachable!() };
+                self.op(&TExpr { k: TK::Int(-v), ty: ty.clone(), pos: e.pos })
+            }
+            TK::Neg(a) => {
+                let t = self.base_int(&ty).unwrap_or(I128);
+                let a = self.op(a);
+                let cero = Op::Const(Const::Int(0, t));
+                self.check(Check::Desborde { op: "-", a: cero.clone(), b: a.clone(), t, pos: e.pos });
+                self.guardar(Valor::Arit("-", cero, a, t), ty)
+            }
+            TK::Arit(o, a, b) if matches!(self.prog.base(&ty), TN::Float(_)) => {
+                let bits = self.bits_float(&ty);
+                let (a, b) = (self.op(a), self.op(b));
+                self.guardar(Valor::AritF(o, a, b, bits), TN::Float(bits))
+            }
+            TK::Arit(o, a, b) => {
+                let t = self.base_int(&ty).unwrap_or(I128);
+                let (a, b) = (self.op(a), self.op(b));
+                match *o {
+                    "/" | "%" => {
+                        self.check(Check::DivCero { b: b.clone(), pos: e.pos });
+                        if *o == "/" && t.con_signo {
+                            self.check(Check::Desborde { op: "/", a: a.clone(), b: b.clone(), t, pos: e.pos });
+                        }
+                    }
+                    _ => self.check(Check::Desborde { op: o, a: a.clone(), b: b.clone(), t, pos: e.pos }),
+                }
+                self.guardar(Valor::Arit(o, a, b, t), TN::Int(t))
+            }
+            TK::Cmp(o, a, b) => {
+                let t = self.prog.base(&a.ty);
+                let (a, b) = (self.op(a), self.op(b));
+                self.guardar(Valor::Cmp(o, a, b, t), TN::Bool)
+            }
+            TK::Y(a, b) | TK::O(a, b) => {
+                let es_y = matches!(e.k, TK::Y(..));
+                let r = self.temp(TN::Bool);
+                let ao = self.op(a);
+                let (sigue, corto, fin) = (self.nuevo_bloque(), self.nuevo_bloque(), self.nuevo_bloque());
+                let fin_si = if es_y { Fin::Si(ao, sigue, corto) } else { Fin::Si(ao, corto, sigue) };
+                self.f.bloques[self.cur].fin = fin_si;
+                self.cur = sigue;
+                self.abrir_temps();
+                let bo = self.op(b);
+                self.emit(Instr::Asigna(Lugar::de(r), Valor::Usa(bo)));
+                self.cerrar_temps();
+                self.f.bloques[self.cur].fin = Fin::Salta(fin);
+                self.cur = corto;
+                self.emit(Instr::Asigna(Lugar::de(r), Valor::Usa(Op::Const(Const::Bool(!es_y)))));
+                self.f.bloques[self.cur].fin = Fin::Salta(fin);
+                self.cur = fin;
+                Op::Lugar(Lugar::de(r))
+            }
+            TK::Concat(a, b) => {
+                let (a, b) = (self.op(a), self.op(b));
+                self.guardar(Valor::Concat(a, b), TN::Text)
+            }
+            TK::Campo(..) | TK::Indice(..) => {
+                let l = self.lugar(e);
+                if self.prog.es_copia(&ty) {
+                    return self.guardar(Valor::Usa(Op::Lugar(l)), ty);
+                }
+                Op::Lugar(l)
+            }
+            TK::Copia(x) => {
+                let l = self.lugar(x);
+                self.guardar(Valor::Copia(l), ty)
+            }
+            TK::Conv(x) => {
+                let o = self.op(x);
+                self.conv(o, &x.ty, &ty, e.pos, None)
+            }
+            TK::Prueba(x) => self.prueba(x, &ty),
+            TK::Registro(n, campos) => {
+                let mut ops: Vec<Option<Op>> = vec![None; self.prog.registro(n).len()];
+                for (i, c) in campos {
+                    ops[*i] = Some(self.tomar(c));
+                }
+                let ops = ops.into_iter().map(|o| o.unwrap_or(Op::Const(Const::Unit))).collect();
+                self.guardar(Valor::Registro(n.clone(), ops), ty)
+            }
+            TK::Variante(i, args) => {
+                let ops = args.iter().map(|a| self.tomar(a)).collect();
+                self.guardar(Valor::Variante(ty.clone(), *i, ops), ty)
+            }
+            TK::Llamada(n, args) => {
+                // Como el intérprete: primero los argumentos, luego R0009 y luego, ya "dentro" de la función, la
+                // comprobación de cada parámetro.
+                let mut a = Vec::new();
+                let mut convs = Vec::new();
+                for (k, x) in args.iter().enumerate() {
+                    a.push(match (x.modo, &x.e.k) {
+                        (Modo::Own, TK::Conv(inner)) => {
+                            convs.push((k, inner.ty.clone(), x.e.ty.clone(), x.e.pos));
+                            ArgM::Valor(self.tomar(inner))
+                        }
+                        (Modo::Own, _) => ArgM::Valor(self.tomar(&x.e)),
+                        (Modo::Ref, _) => ArgM::Ref(self.lugar(&x.e)),
+                        (Modo::Mut, _) => ArgM::Mut(self.lugar(&x.e)),
+                    });
+                }
+                self.check(Check::Recursion { f: n.clone(), pos: e.pos });
+                for (k, de, a_ty, pos) in convs {
+                    let ArgM::Valor(o) = a[k].clone() else { unreachable!() };
+                    a[k] = ArgM::Valor(self.conv(o, &de, &a_ty, pos, Some(n)));
+                }
+                self.guardar(Valor::Llama(n.clone(), a), ty)
+            }
+            TK::Llave { metodo, recv, args, .. } => {
+                let mut a = vec![self.op(recv)];
+                for x in args {
+                    a.push(self.op(x));
+                }
+                self.guardar(Valor::Intr(format!("llave.{metodo}"), a, e.pos), ty)
+            }
+            TK::Metodo { nombre, recv, args } => self.metodo(nombre, recv, args, &ty, e.pos),
+            TK::ATexto(x) => {
+                let o = self.op(x);
+                self.guardar(Valor::Mostrar(o), TN::Text)
+            }
+            TK::Si(c, t, els) => {
+                let co = self.op(c);
+                let valor = !matches!(ty, TN::Unit | TN::Never);
+                let r = valor.then(|| self.temp(ty.clone()));
+                let (bt, be, fin) = (self.nuevo_bloque(), self.nuevo_bloque(), self.nuevo_bloque());
+                self.f.bloques[self.cur].fin = Fin::Si(co, bt, be);
+                for (b, rama) in [(bt, Some(t)), (be, els.as_ref())] {
+                    self.cur = b;
+                    if let Some(rama) = rama {
+                        let o = self.bloque(rama);
+                        if let (Some(r), false) = (r, rama.ty == TN::Never) {
+                            let o = self.propio_op(o, &ty);
+                            self.emit(Instr::Asigna(Lugar::de(r), Valor::Usa(o)));
+                            if self.libera(&ty) {
+                                self.emit(Instr::Bandera(r, true));
+                            }
+                        }
+                    }
+                    self.f.bloques[self.cur].fin = Fin::Salta(fin);
+                }
+                self.cur = fin;
+                match r {
+                    Some(r) => Op::Lugar(Lugar::de(r)),
+                    None => Op::Const(Const::Unit),
+                }
+            }
+            TK::Segun { subj, brazos, copia } => {
+                let sl = self.lugar(subj);
+                let st = subj.ty.clone();
+                let valor = !matches!(ty, TN::Unit | TN::Never);
+                let r = valor.then(|| self.temp(ty.clone()));
+                let fin = self.nuevo_bloque();
+                for (p, cuerpo) in brazos {
+                    let no = self.nuevo_bloque();
+                    self.ambitos.push(vec![]);
+                    self.patron(p, &sl, &st, no, *copia);
+                    let o = self.op(cuerpo);
+                    if let (Some(r), false) = (r, cuerpo.ty == TN::Never) {
+                        let o = self.propio_op(o, &ty);
+                        self.emit(Instr::Asigna(Lugar::de(r), Valor::Usa(o)));
+                        if self.libera(&ty) {
+                            self.emit(Instr::Bandera(r, true));
+                        }
+                    }
+                    self.cerrar_ambito();
+                    self.f.bloques[self.cur].fin = Fin::Salta(fin);
+                    self.cur = no;
+                }
+                self.f.bloques[self.cur].fin = Fin::Inalcanzable;
+                self.cur = fin;
+                match r {
+                    Some(r) => Op::Lugar(Lugar::de(r)),
+                    None => Op::Const(Const::Unit),
+                }
+            }
+            TK::Mientras(c, cuerpo) => {
+                let (cab, dentro, fuera) = (self.nuevo_bloque(), self.nuevo_bloque(), self.nuevo_bloque());
+                self.f.bloques[self.cur].fin = Fin::Salta(cab);
+                self.cur = cab;
+                self.abrir_temps();
+                let co = self.op(c);
+                let co = self.guardar(Valor::Usa(co), TN::Bool);
+                self.cerrar_temps();
+                self.f.bloques[self.cur].fin = Fin::Si(co, dentro, fuera);
+                self.cur = dentro;
+                self.cuerpo_bucle(cuerpo);
+                self.f.bloques[self.cur].fin = Fin::Salta(cab);
+                self.cur = fuera;
+                Op::Const(Const::Unit)
+            }
+            TK::ParaRango(v, a, b, cuerpo) => {
+                let t = self.base_int(&self.f.locales[*v].ty.clone()).unwrap_or(I128);
+                let ao = self.op(a);
+                let bo = self.op(b);
+                let bo = self.guardar(Valor::Usa(bo), TN::Int(t));
+                self.emit(Instr::Asigna(Lugar::de(*v), Valor::Usa(ao)));
+                let (cab, dentro, fuera) = (self.nuevo_bloque(), self.nuevo_bloque(), self.nuevo_bloque());
+                self.f.bloques[self.cur].fin = Fin::Salta(cab);
+                self.cur = cab;
+                let c = self.guardar(Valor::Cmp("<", Op::Lugar(Lugar::de(*v)), bo, TN::Int(t)), TN::Bool);
+                self.f.bloques[self.cur].fin = Fin::Si(c, dentro, fuera);
+                self.cur = dentro;
+                self.cuerpo_bucle(cuerpo);
+                let uno = Op::Const(Const::Int(1, t));
+                self.emit(Instr::Asigna(Lugar::de(*v), Valor::Arit("+", Op::Lugar(Lugar::de(*v)), uno, t)));
+                self.f.bloques[self.cur].fin = Fin::Salta(cab);
+                self.cur = fuera;
+                Op::Const(Const::Unit)
+            }
+            TK::ParaLista { var, lista, cuerpo, copia } => {
+                let ll = self.lugar(lista);
+                let i = self.guardar(Valor::Usa(Op::Const(Const::Int(0, U64))), TN::Int(U64));
+                let Op::Lugar(il) = i.clone() else { unreachable!() };
+                let (cab, dentro, fuera) = (self.nuevo_bloque(), self.nuevo_bloque(), self.nuevo_bloque());
+                self.f.bloques[self.cur].fin = Fin::Salta(cab);
+                self.cur = cab;
+                let n = self.guardar(Valor::Intr("m.len".into(), vec![Op::Lugar(ll.clone())], e.pos), TN::Int(U64));
+                let c = self.guardar(Valor::Cmp("<", i.clone(), n, TN::Int(U64)), TN::Bool);
+                self.f.bloques[self.cur].fin = Fin::Si(c, dentro, fuera);
+                self.cur = dentro;
+                let elem = ll.con(Proy::Indice(i.clone()));
+                let vt = self.f.locales[*var].ty.clone();
+                if *copia {
+                    let v = if self.prog.es_copia(&vt) { Valor::Usa(Op::Lugar(elem)) } else { Valor::Copia(elem) };
+                    self.emit(Instr::Asigna(Lugar::de(*var), v));
+                    if self.libera(&vt) {
+                        self.emit(Instr::Bandera(*var, true));
+                    }
+                } else {
+                    self.emit(Instr::Asigna(Lugar::de(*var), Valor::Direccion(elem)));
+                }
+                self.cuerpo_bucle(cuerpo);
+                if *copia && self.libera(&vt) {
+                    self.emit(Instr::LiberaSi(*var));
+                }
+                let uno = Op::Const(Const::Int(1, U64));
+                self.emit(Instr::Asigna(il.clone(), Valor::Arit("+", i, uno, U64)));
+                self.f.bloques[self.cur].fin = Fin::Salta(cab);
+                self.cur = fuera;
+                Op::Const(Const::Unit)
+            }
+        }
+    }
+
+    /// Como `propio`, para un valor ya calculado: un lugar que no es un temporal se copia.
+    fn propio_op(&mut self, o: Op, ty: &TN) -> Op {
+        if self.prog.es_copia(ty) {
+            return o;
+        }
+        match &o {
+            Op::Lugar(l) if !(l.proy.is_empty() && self.es_temp[l.local]) => {
+                let t = self.guardar(Valor::Copia(l.clone()), ty.clone());
+                self.tomar_temp(&t);
+                t
+            }
+            _ => {
+                self.tomar_temp(&o);
+                o
+            }
+        }
+    }
+
+    /// Lleva un valor a otra anchura de entero o a un refinado, con sus comprobaciones.
+    fn conv(&mut self, o: Op, de: &TN, a: &TN, pos: Pos, en: Option<&str>) -> Op {
+        let mut o = o;
+        if let (Some(bd), Some(ba)) = (self.base_int(de), self.base_int(a))
+            && bd != ba
+        {
+            if !rango_contiene(ba, bd) {
+                self.check(Check::Rango { v: o.clone(), de: bd, a: ba, pos, en: en.map(String::from) });
+            }
+            o = self.guardar(Valor::Conv(o, bd, ba), TN::Int(ba));
+        }
+        if let TN::Refin(n) = a
+            && de != a
+        {
+            self.refinado(n, &o, pos, en);
+        }
+        o
+    }
+
+    fn refinado(&mut self, n: &str, o: &Op, pos: Pos, en: Option<&str>) {
+        if let TN::Refin(m) = &self.prog.refinado(n).base.clone() {
+            self.refinado(m, o, pos, en);
+        }
+        self.check(Check::Refinado { nombre: n.into(), v: o.clone(), pos, en: en.map(String::from) });
+    }
+
+    fn prueba(&mut self, x: &TExpr, ty: &TN) -> Op {
+        let o = self.tomar(x);
+        let xt = x.ty.clone();
+        let tl = match o {
+            Op::Lugar(l) if l.proy.is_empty() && self.es_temp[l.local] => {
+                if self.libera(&xt) {
+                    self.emit(Instr::Bandera(l.local, true));
+                }
+                l.local
+            }
+            o => {
+                let Op::Lugar(l) = self.guardar(Valor::Usa(o), xt.clone()) else { unreachable!() };
+                l.local
+            }
+        };
+        let es_opt = matches!(xt, TN::Opt(_));
+        let ok = if es_opt { 1 } else { 0 };
+        let tag = self.guardar(Valor::Etiqueta(Lugar::de(tl)), TN::Int(I32));
+        let (bien, mal) = (self.nuevo_bloque(), self.nuevo_bloque());
+        self.f.bloques[self.cur].fin = Fin::Segun(tag, vec![(ok, bien)], mal);
+        self.cur = mal;
+        let ret_ty = self.f.ret.clone();
+        let v = if es_opt {
+            Valor::Variante(ret_ty, 0, vec![])
+        } else {
+            Valor::Variante(ret_ty, 1, vec![Op::Lugar(Lugar::de(tl).con(Proy::Carga(1, 0)))])
+        };
+        self.emit(Instr::Asigna(Lugar::de(self.ret), v));
+        if self.libera(&xt) {
+            self.emit(Instr::Bandera(tl, false));
+        }
+        self.salir();
+        self.cur = bien;
+        let p = self.guardar(Valor::Usa(Op::Lugar(Lugar::de(tl).con(Proy::Carga(ok as usize, 0)))), ty.clone());
+        if self.libera(&xt) {
+            self.emit(Instr::Bandera(tl, false));
+        }
+        p
+    }
+
+    fn metodo(&mut self, nombre: &str, recv: &TExpr, args: &[TExpr], ty: &TN, pos: Pos) -> Op {
+        match nombre {
+            "to_f64" | "to_f32" => {
+                let bits = if nombre == "to_f64" { 64 } else { 32 };
+                let x = self.op(recv);
+                if self.prog.base(&recv.ty) == TN::Float(bits) {
+                    return x;
+                }
+                self.guardar(Valor::AFlot(x, bits), TN::Float(bits))
+            }
+            "to_i64" => {
+                let x = self.op(recv);
+                self.check(Check::AEntero { v: x.clone(), pos });
+                self.guardar(Valor::AEntero(x), TN::Int(I64))
+            }
+            "sqrt" | "abs" => {
+                let x = self.op(recv);
+                self.guardar(Valor::Intr(format!("f.{nombre}"), vec![x], pos), ty.clone())
+            }
+            "push" => {
+                let l = self.lugar(recv);
+                let x = self.tomar(&args[0]);
+                let t = self.temp(TN::Unit);
+                self.emit(Instr::Asigna(Lugar::de(t), Valor::Intr("m.push".into(), vec![Op::Lugar(l), x], pos)));
+                Op::Const(Const::Unit)
+            }
+            "pop" => {
+                let l = self.lugar(recv);
+                self.guardar(Valor::Intr("m.pop".into(), vec![Op::Lugar(l)], pos), ty.clone())
+            }
+            "is_some" | "is_none" | "is_ok" | "is_err" => {
+                let l = self.lugar(recv);
+                let tag = self.guardar(Valor::Etiqueta(l), TN::Int(I32));
+                let quiero = matches!(nombre, "is_some" | "is_err") as i128;
+                self.guardar(Valor::Cmp("==", tag, Op::Const(Const::Int(quiero, I32)), TN::Int(I32)), TN::Bool)
+            }
+            "unwrap_or" => {
+                let l = self.lugar(recv);
+                let x = self.tomar(&args[0]);
+                let x = match x {
+                    Op::Lugar(xl) if xl.proy.is_empty() && self.es_temp[xl.local] => {
+                        if self.libera(ty) {
+                            self.emit(Instr::Bandera(xl.local, true));
+                        }
+                        Op::Lugar(xl)
+                    }
+                    o => o,
+                };
+                let r = self.temp(ty.clone());
+                let tag = self.guardar(Valor::Etiqueta(l.clone()), TN::Int(I32));
+                let (si, no, fin) = (self.nuevo_bloque(), self.nuevo_bloque(), self.nuevo_bloque());
+                self.f.bloques[self.cur].fin = Fin::Segun(tag, vec![(1, si)], no);
+                self.cur = si;
+                let carga = l.con(Proy::Carga(1, 0));
+                let v = if self.prog.es_copia(ty) { Valor::Usa(Op::Lugar(carga)) } else { Valor::Copia(carga) };
+                self.emit(Instr::Asigna(Lugar::de(r), v));
+                self.f.bloques[self.cur].fin = Fin::Salta(fin);
+                self.cur = no;
+                self.emit(Instr::Asigna(Lugar::de(r), Valor::Usa(x.clone())));
+                self.tomar_temp(&x);
+                self.f.bloques[self.cur].fin = Fin::Salta(fin);
+                self.cur = fin;
+                if self.libera(ty) {
+                    self.emit(Instr::Bandera(r, true));
+                }
+                Op::Lugar(Lugar::de(r))
+            }
+            "get" => {
+                let l = self.lugar(recv);
+                let i = self.op(&args[0]);
+                let it = args[0].ty.clone();
+                let i = self.guardar(Valor::Usa(i), it);
+                let c = self.guardar(Valor::Intr("m.en_rango".into(), vec![Op::Lugar(l.clone()), i.clone()], pos), TN::Bool);
+                let r = self.temp(ty.clone());
+                let (si, no, fin) = (self.nuevo_bloque(), self.nuevo_bloque(), self.nuevo_bloque());
+                self.f.bloques[self.cur].fin = Fin::Si(c, si, no);
+                self.cur = si;
+                let el = l.con(Proy::Indice(i));
+                let et = match ty {
+                    TN::Opt(a) => (**a).clone(),
+                    _ => TN::Unit,
+                };
+                let v = if self.prog.es_copia(&et) { Valor::Usa(Op::Lugar(el)) } else { Valor::Copia(el) };
+                let x = self.guardar(v, et);
+                self.tomar_temp(&x);
+                self.emit(Instr::Asigna(Lugar::de(r), Valor::Variante(ty.clone(), 1, vec![x])));
+                self.f.bloques[self.cur].fin = Fin::Salta(fin);
+                self.cur = no;
+                self.emit(Instr::Asigna(Lugar::de(r), Valor::Variante(ty.clone(), 0, vec![])));
+                self.f.bloques[self.cur].fin = Fin::Salta(fin);
+                self.cur = fin;
+                if self.libera(ty) {
+                    self.emit(Instr::Bandera(r, true));
+                }
+                Op::Lugar(Lugar::de(r))
+            }
+            _ => {
+                let l = self.lugar(recv);
+                let mut a = vec![Op::Lugar(l)];
+                for x in args {
+                    a.push(self.op(x));
+                }
+                self.guardar(Valor::Intr(format!("m.{nombre}"), a, pos), ty.clone())
+            }
+        }
+    }
+
+    /// Comprueba un patrón contra un lugar; si no encaja, salta a `no`. Si encaja, deja ligadas sus variables.
+    fn patron(&mut self, p: &TPatron, l: &Lugar, t: &TN, no: BloqueId, copia: bool) {
+        match p {
+            TPatron::Comodin => {}
+            TPatron::Liga(id) => {
+                if copia {
+                    let v = if self.prog.es_copia(t) { Valor::Usa(Op::Lugar(l.clone())) } else { Valor::Copia(l.clone()) };
+                    self.emit(Instr::Asigna(Lugar::de(*id), v));
+                    if self.libera(t) {
+                        self.emit(Instr::Bandera(*id, true));
+                        self.ambitos.last_mut().unwrap().push(*id);
+                    }
+                } else {
+                    self.emit(Instr::Asigna(Lugar::de(*id), Valor::Direccion(l.clone())));
+                }
+            }
+            TPatron::Lit(lit) => {
+                let bt = self.prog.base(t);
+                let c = match lit {
+                    Lit::Int(v) => Op::Const(Const::Int(*v, self.base_int(&bt).unwrap_or(I128))),
+                    Lit::Bool(b) => Op::Const(Const::Bool(*b)),
+                    Lit::Str(s) => self.guardar(Valor::Texto(s.clone()), TN::Text),
+                };
+                let ig = self.guardar(Valor::Cmp("==", Op::Lugar(l.clone()), c, bt), TN::Bool);
+                let si = self.nuevo_bloque();
+                self.f.bloques[self.cur].fin = Fin::Si(ig, si, no);
+                self.cur = si;
+            }
+            TPatron::Variante(idx, subs) => {
+                let tag = self.guardar(Valor::Etiqueta(l.clone()), TN::Int(I32));
+                let si = self.nuevo_bloque();
+                self.f.bloques[self.cur].fin = Fin::Segun(tag, vec![(*idx as i64, si)], no);
+                self.cur = si;
+                for (k, sp) in subs.iter().enumerate() {
+                    let sl = l.con(Proy::Carga(*idx, k));
+                    let st = self.f.tipo(self.prog, &sl);
+                    self.patron(sp, &sl, &st, no, copia);
+                }
+            }
+        }
+    }
+
+    // --- sentencias y bloques ---
+
+    /// El cuerpo de un bucle: los temporales de su cola (si la tiene) se liberan en cada vuelta, no al acabar el
+    /// bucle.
+    fn cuerpo_bucle(&mut self, b: &TBloque) {
+        self.abrir_temps();
+        self.bloque(b);
+        self.cerrar_temps();
+    }
+
+    fn bloque(&mut self, b: &TBloque) -> Op {
+        self.ambitos.push(vec![]);
+        for s in &b.stmts {
+            self.stmt(s);
+        }
+        let o = match &b.cola {
+            Some(c) => {
+                let o = self.op(c);
+                // Lo que sale del bloque no puede apuntar a algo que se libera al cerrarlo.
+                match &o {
+                    Op::Lugar(l) if self.ambitos.last().unwrap().contains(&l.local) => {
+                        if l.proy.is_empty() {
+                            self.emit(Instr::Bandera(l.local, false));
+                            let local = l.local;
+                            self.ambitos.last_mut().unwrap().retain(|x| *x != local);
+                            let ty = c.ty.clone();
+                            self.guardar(Valor::Usa(o), ty)
+                        } else {
+                            let ty = c.ty.clone();
+                            self.guardar(Valor::Copia(l.clone()), ty)
+                        }
+                    }
+                    _ => o,
+                }
+            }
+            None => Op::Const(Const::Unit),
+        };
+        self.cerrar_ambito();
+        o
+    }
+
+    fn stmt(&mut self, s: &TStmt) {
+        self.abrir_temps();
+        match s {
+            TStmt::Let(id, v) => {
+                let o = self.tomar(v);
+                let ty = self.f.locales[*id].ty.clone();
+                let o = self.propio_op_let(o, v, &ty);
+                self.emit(Instr::Asigna(Lugar::de(*id), Valor::Usa(o)));
+                if self.libera(&ty) && self.f.locales[*id].clase == ClaseMir::Valor {
+                    self.emit(Instr::Bandera(*id, true));
+                    self.ambitos.last_mut().unwrap().push(*id);
+                }
+            }
+            TStmt::Asigna(d, v, _) => {
+                let o = self.tomar(v);
+                let ty = d.ty.clone();
+                match &d.k {
+                    TK::Local(id, _) if self.f.locales[*id].clase == ClaseMir::Valor => {
+                        if self.libera(&ty) {
+                            self.emit(Instr::LiberaSi(*id));
+                        }
+                        self.emit(Instr::Asigna(Lugar::de(*id), Valor::Usa(o)));
+                        if self.libera(&ty) {
+                            self.emit(Instr::Bandera(*id, true));
+                        }
+                    }
+                    _ => {
+                        let l = self.lugar(d);
+                        if self.libera(&ty) {
+                            self.emit(Instr::Libera(l.clone()));
+                        }
+                        self.emit(Instr::Asigna(l, Valor::Usa(o)));
+                    }
+                }
+            }
+            TStmt::Devuelve(v, _) => {
+                let o = match v {
+                    Some(v) => self.propio(v),
+                    None => Op::Const(Const::Unit),
+                };
+                self.emit(Instr::Asigna(Lugar::de(self.ret), Valor::Usa(o)));
+                self.salir();
+            }
+            TStmt::Expr(e) => {
+                self.op(e);
+            }
+        }
+        self.cerrar_temps();
+    }
+
+    /// En un `let`, el valor ya es propio salvo que sea un lugar que solo se mira (copia el de un tipo copiable).
+    fn propio_op_let(&mut self, o: Op, v: &TExpr, ty: &TN) -> Op {
+        if self.prog.es_copia(ty) || matches!(v.k, TK::Local(_, Uso::Mueve)) {
+            return o;
+        }
+        self.propio_op(o, ty)
+    }
+
+    fn funcion(&mut self, tf: &TFuncion) {
+        let nivel = self.prog.nivel;
+        self.abrir_temps();
+        let entrada = self.cur;
+        // Cada parámetro propio que hay que liberar se libera en la salida, después de los ensures.
+        let mut params = Vec::new();
+        for i in 0..tf.params.len() {
+            let l = &self.f.locales[i];
+            if l.clase == ClaseMir::Valor && self.libera(&l.ty.clone()) {
+                self.emit(Instr::Bandera(i, true));
+                params.push(i);
+            }
+        }
+        if nivel >= 1 {
+            for c in &tf.requires {
+                self.abrir_temps();
+                let o = self.op(&c.expr);
+                self.check(Check::Requires { f: tf.nombre.clone(), cond: o, frase: c.frase.clone(), pos: c.pos });
+                self.cerrar_temps();
+            }
+            for (id, e) in &tf.olds {
+                let l = self.local(format!("_old{id}"), e.ty.clone(), ClaseMir::Valor, false);
+                let o = self.op(e);
+                let o = self.propio_op(o, &e.ty);
+                self.emit(Instr::Asigna(Lugar::de(l), Valor::Usa(o)));
+                if self.libera(&e.ty) {
+                    self.emit(Instr::Bandera(l, true));
+                    params.push(l);
+                }
+                self.olds.insert(*id, l);
+            }
+        }
+        let _ = entrada;
+        let o = self.bloque(&tf.cuerpo);
+        if tf.cuerpo.ty != TN::Never {
+            let o = self.propio_op(o, &tf.ret.clone());
+            self.emit(Instr::Asigna(Lugar::de(self.ret), Valor::Usa(o)));
+        }
+        self.cerrar_temps();
+        let s = self.salida;
+        self.f.bloques[self.cur].fin = Fin::Salta(s);
+        self.cur = s;
+        self.abrir_temps();
+        if nivel >= 1 && !tf.ensures.is_empty() {
+            let r = tf.resultado.unwrap();
+            self.emit(Instr::Asigna(Lugar::de(r), Valor::Direccion(Lugar::de(self.ret))));
+            for c in &tf.ensures {
+                self.abrir_temps();
+                let o = self.op(&c.expr);
+                let res = Op::Lugar(Lugar::de(self.ret));
+                self.check(Check::Ensures { f: tf.nombre.clone(), cond: o, frase: c.frase.clone(), resultado: res, pos: c.pos });
+                self.cerrar_temps();
+            }
+        }
+        self.cerrar_temps();
+        for p in params.into_iter().rev() {
+            self.emit(Instr::LiberaSi(p));
+        }
+        let ret = if tf.ret == TN::Unit { Op::Const(Const::Unit) } else { Op::Lugar(Lugar::de(self.ret)) };
+        self.f.bloques[self.cur].fin = Fin::Devuelve(ret);
+    }
+}
+
+fn nuevo<'p>(prog: &'p TPrograma, nombre: String, locales: &[pacto_comprobar::tipado::Local], n_params: usize, ret: TN, pos: Pos, cuenta: bool) -> B<'p> {
+    let mut b = B {
+        prog,
+        f: FuncionMir { nombre, n_params, ret: ret.clone(), locales: vec![], bloques: vec![], cuenta_llamadas: cuenta, pos },
+        cur: 0,
+        ambitos: vec![],
+        temps: vec![],
+        es_temp: vec![],
+        ret: 0,
+        salida: 0,
+        olds: HashMap::new(),
+    };
+    for l in locales {
+        let clase = if l.clase == Clase::Propia { ClaseMir::Valor } else { ClaseMir::Puntero };
+        b.local(l.nombre.clone(), l.ty.clone(), clase, false);
+    }
+    b.ret = b.local("_ret".into(), if ret == TN::Never { TN::Unit } else { ret }, ClaseMir::Valor, false);
+    b.cur = b.nuevo_bloque();
+    b.salida = b.nuevo_bloque();
+    b
+}
+
+/// Baja un programa tipado a la MIR.
+pub fn bajar(prog: &TPrograma) -> Mir {
+    let mut funciones = Vec::new();
+    for r in &prog.refinados {
+        let mut b = nuevo(prog, fn_refinado(&r.nombre), &r.locales, 1, TN::Bool, Pos::default(), false);
+        b.abrir_temps();
+        let o = b.op(&r.pred);
+        b.emit(Instr::Asigna(Lugar::de(b.ret), Valor::Usa(o)));
+        b.cerrar_temps();
+        let s = b.salida;
+        b.f.bloques[b.cur].fin = Fin::Salta(s);
+        b.cur = s;
+        b.f.bloques[s].fin = Fin::Devuelve(Op::Lugar(Lugar::de(b.ret)));
+        funciones.push(b.f);
+    }
+    for tf in &prog.funciones {
+        let mut b = nuevo(prog, tf.nombre.clone(), &tf.locales, tf.params.len(), tf.ret.clone(), tf.pos, true);
+        b.funcion(tf);
+        funciones.push(b.f);
+    }
+    Mir { prog: prog.clone(), funciones }
+}

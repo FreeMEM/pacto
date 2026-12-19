@@ -1,0 +1,131 @@
+{
+ "archivo": "fallos/f08_prestamo_devuelto.pacto",
+ "fuente": "module fallos.prestamo\n\n// Devuelve algo que solo le habían prestado.\nfn longest(a: ref Text, b: ref Text) -> Text {\n    if a.len() >= b.len() { a } else { b }\n}\n\nfn main(out: Key[Console]) effects { console.print } {\n    let x = \"uno\";\n    let y = \"tres\";\n    out.print(longest(ref x, ref y));\n}\n",
+ "modelo": {
+  "modulo": "fallos.prestamo",
+  "nivel": 1,
+  "funciones": [
+   {
+    "nombre": "longest",
+    "pub": false,
+    "doc": "",
+    "linea": 4,
+    "parametros": [
+     {
+      "nombre": "a",
+      "modo": "ref",
+      "tipo": "Text"
+     },
+     {
+      "nombre": "b",
+      "modo": "ref",
+      "tipo": "Text"
+     }
+    ],
+    "devuelve": "Text",
+    "efectos": [],
+    "pura": true,
+    "requires": [],
+    "ensures": [],
+    "restricciones": [],
+    "usos_de_llave": [],
+    "llamadas": [],
+    "explicacion": [
+     "Recibe a (Text, prestado para leer) y b (Text, prestado para leer).",
+     "Devuelve Text.",
+     "Es pura: no toca pantalla, teclado, disco ni reloj."
+    ]
+   },
+   {
+    "nombre": "main",
+    "pub": false,
+    "doc": "",
+    "linea": 8,
+    "parametros": [
+     {
+      "nombre": "out",
+      "modo": "own",
+      "tipo": "Key[Console]"
+     }
+    ],
+    "devuelve": "()",
+    "efectos": [
+     "console.print"
+    ],
+    "pura": false,
+    "requires": [],
+    "ensures": [],
+    "restricciones": [],
+    "usos_de_llave": [
+     {
+      "variable": "out",
+      "llave": "Console",
+      "metodo": "print",
+      "efecto": "console.print",
+      "linea": 11
+     }
+    ],
+    "llamadas": [
+     {
+      "fn": "longest",
+      "args": [
+       {
+        "parametro": "a",
+        "modo": "ref",
+        "expresion": "x",
+        "llave": false,
+        "tipo_llave": null
+       },
+       {
+        "parametro": "b",
+        "modo": "ref",
+        "expresion": "y",
+        "llave": false,
+        "tipo_llave": null
+       }
+      ],
+      "linea": 11
+     }
+    ],
+    "explicacion": [
+     "Recibe out, una llave de la consola.",
+     "Puede escribir en pantalla.",
+     "Usa longest."
+    ]
+   }
+  ],
+  "tipos": [],
+  "llaves_pedidas": [
+   "Console"
+  ]
+ },
+ "eventos": [],
+ "salida": "",
+ "codigo": 1,
+ "diagnosticos": [
+  {
+   "codigo": "E0503",
+   "gravedad": "error",
+   "tipo": "prestamo_devuelto",
+   "mensaje": "'a' es un préstamo: no se puede devolver, solo usar dentro de la función",
+   "donde": {
+    "archivo": "fallos/f08_prestamo_devuelto.pacto",
+    "linea": 5,
+    "columna": 29,
+    "funcion": "longest"
+   }
+  },
+  {
+   "codigo": "E0503",
+   "gravedad": "error",
+   "tipo": "prestamo_devuelto",
+   "mensaje": "'b' es un préstamo: no se puede devolver, solo usar dentro de la función",
+   "donde": {
+    "archivo": "fallos/f08_prestamo_devuelto.pacto",
+    "linea": 5,
+    "columna": 40,
+    "funcion": "longest"
+   }
+  }
+ ]
+}
