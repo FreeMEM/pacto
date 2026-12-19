@@ -30,7 +30,7 @@ fn metodo_valor(n: &str) -> Option<(Option<&'static [&'static str]>, usize, bool
         "split" => (Some(&["Text"]), 1, false),
         "lines" | "trim" | "to_upper" | "parse_int" => (Some(&["Text"]), 0, false),
         "starts_with" => (Some(&["Text"]), 1, false),
-        "to_text" => (None, 0, false),
+        "to_text" | "copy" => (None, 0, false),
         "is_some" | "is_none" => (Some(&["Option"]), 0, false),
         "unwrap_or" => (Some(&["Option"]), 1, false),
         "is_ok" | "is_err" => (Some(&["Result"]), 0, false),
@@ -40,6 +40,9 @@ fn metodo_valor(n: &str) -> Option<(Option<&'static [&'static str]>, usize, bool
     })
 }
 
+/// Los métodos que dan vistas del texto en lugar de copias.
+pub(crate) const VISTAS: &[&str] = &["lines", "split", "trim"];
+
 fn ret_metodo(n: &str, r: &T, a: &[T]) -> T {
     match n {
         "len" => Some(ty("U64")),
@@ -48,6 +51,7 @@ fn ret_metodo(n: &str, r: &T, a: &[T]) -> T {
         "pop" | "get" => Some(ty_args("Option", vec![elem(r)])),
         "split" | "lines" => Some(ty_args("List", vec![text_t()])),
         "trim" | "to_upper" | "to_text" => text_t(),
+        "copy" => r.clone(),
         "parse_int" => Some(ty_args("Option", vec![Some(ty("I64"))])),
         "to_f64" => Some(ty("F64")),
         "to_f32" => Some(ty("F32")),
@@ -60,6 +64,15 @@ fn ret_metodo(n: &str, r: &T, a: &[T]) -> T {
 
 impl<'a> Comprobador<'a> {
     pub(crate) fn expr(&mut self, e: &Expr, consume: bool, returning: bool) -> T {
+        // Una vista que se consume (va a un campo, a una lista, a un parámetro propio o se devuelve) se guardaría
+        // colgando de otro texto. Las variables lo miran en `mover`.
+        if consume && !matches!(e.k, ExprK::Var(_)) && self.vista_de(e).is_some() {
+            self.vista_guardada(e.pos);
+        }
+        self.expr_k(e, consume, returning)
+    }
+
+    fn expr_k(&mut self, e: &Expr, consume: bool, returning: bool) -> T {
         match &e.k {
             ExprK::Int(_) => Some(intlit()),
             ExprK::Float(_) => Some(floatlit()),
@@ -186,8 +199,13 @@ impl<'a> Comprobador<'a> {
                     el = elem(&st);
                 }
                 let recorrida = if fin.is_none() { Self::root_var(inicio).and_then(|n| self.lookup(n)).map(|v| v.uid) } else { None };
+                let vista = if fin.is_none() { self.vista_de(inicio) } else { None };
                 self.push();
-                let v = self.nueva_var(var, false, Modo::Own, el);
+                let mut v = self.nueva_var(var, false, Modo::Own, el);
+                if let Some(o) = vista {
+                    v.vista = true;
+                    v.origenes = o;
+                }
                 self.declare(v);
                 if let Some(uid) = recorrida {
                     self.ctx().recorridas.push(uid);
@@ -459,6 +477,11 @@ impl<'a> Comprobador<'a> {
             }
         let rt = self.expr(recv, false, false);
         let bt = self.base_of(&rt);
+        if VISTAS.contains(&nombre) && bt.as_ref().is_some_and(|b| b.name == "Text") && self.vista_de(recv).is_none() && Self::root_var(recv).is_none() && !matches!(recv.k, ExprK::Str(_)) {
+            self.err_con("E0507", "vista_de_temporal",
+                         format!("'{nombre}' da trozos del texto sin copiarlo, y este texto es temporal: se liberaría con los trozos vivos"),
+                         recv.pos, vec![Arreglo::nuevo("guardar_en_variable", "guarda el texto en una variable antes de partirlo: let t = ...;")]);
+        }
         if let Some(b) = &bt
             && b.name == "Key" {
                 let kind = b.args.first().cloned().flatten().map(|k| k.name);

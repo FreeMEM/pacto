@@ -27,6 +27,11 @@ pub(crate) struct Var {
     pub mode: Modo,
     pub ty: T,
     pub uid: u64,
+    /// Una vista (o un préstamo guardado): no se guarda sin `.copy()`, y mientras siga en su ámbito sus orígenes no
+    /// cambian (E0505).
+    pub vista: bool,
+    /// Las variables de las que cuelga, también a través de otras vistas.
+    pub origenes: Vec<u64>,
 }
 
 pub(crate) struct FnCtx {
@@ -115,7 +120,7 @@ impl<'a> Comprobador<'a> {
 
     pub(crate) fn nueva_var(&mut self, name: &str, mutable: bool, mode: Modo, ty: T) -> Var {
         self.uids += 1;
-        Var { name: name.into(), mutable, mode, ty, uid: self.uids }
+        Var { name: name.into(), mutable, mode, ty, uid: self.uids, vista: false, origenes: vec![] }
     }
 
     // --- declaración ---
@@ -422,7 +427,9 @@ impl<'a> Comprobador<'a> {
     fn stmt(&mut self, s: &Stmt) -> bool {
         match s {
             Stmt::Let { nombre, mutable, ann, valor, pos } => {
-                let t = self.expr(valor, true, false);
+                // Una vista se puede guardar en una variable: la variable pasa a ser vista de lo mismo.
+                let vista = self.vista_de(valor);
+                let t = self.expr(valor, vista.is_none(), false);
                 let mut annt = None;
                 if let Some(a) = ann {
                     self.check_type_node(a, *pos, false, false);
@@ -434,7 +441,11 @@ impl<'a> Comprobador<'a> {
                     self.err("E0303", "llave_mutable", "una llave no puede ser mutable", *pos);
                 }
                 let ty_var = if annt.is_some() { annt } else if es_intlit(&t) { Some(ty("I64")) } else if es_floatlit(&t) { Some(ty("F64")) } else { t };
-                let v = self.nueva_var(nombre, *mutable, Modo::Own, ty_var);
+                let mut v = self.nueva_var(nombre, *mutable, Modo::Own, ty_var);
+                if let Some(o) = vista {
+                    v.vista = true;
+                    v.origenes = o;
+                }
                 self.declare(v);
                 false
             }

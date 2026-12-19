@@ -54,12 +54,55 @@ impl<'a> Comprobador<'a> {
         }
     }
 
-    /// E0505: lo que un `for` recorre no cambia dentro del bucle.
-    pub(crate) fn check_not_iterated(&mut self, v: &Var, pos: Pos) {
+    /// E0505: lo que un `for` recorre no cambia dentro del bucle, y el origen de una vista viva no cambia ni se
+    /// entrega. Devuelve si hubo error.
+    pub(crate) fn check_not_iterated(&mut self, v: &Var, pos: Pos) -> bool {
         if self.ctx().recorridas.contains(&v.uid) {
             self.err_con("E0505", "prestamo_solapado", format!("'{}' se está recorriendo con for: no se puede cambiar dentro del bucle", v.name), pos,
                          vec![Arreglo::nuevo("cambiar_despues", "guarda los cambios en otra variable y aplícalos al salir del bucle")]);
+            return true;
         }
+        self.check_vista_viva(v, pos)
+    }
+
+    /// E0505: el origen de una vista que sigue en su ámbito no cambia ni se entrega.
+    pub(crate) fn check_vista_viva(&mut self, v: &Var, pos: Pos) -> bool {
+        let vista = self.ctx().scopes.iter().flat_map(|s| s.values()).find(|w| w.vista && w.origenes.contains(&v.uid)).map(|w| w.name.clone());
+        if let Some(w) = vista {
+            self.err_con("E0505", "prestamo_solapado",
+                         format!("'{w}' es una vista de '{}' y sigue viva: '{}' no puede cambiar ni entregarse mientras tanto", v.name, v.name), pos,
+                         vec![Arreglo::nuevo("copiar", format!("guarda '{w}' con .copy() si tiene que sobrevivir a '{}'", v.name))]);
+            return true;
+        }
+        false
+    }
+
+    /// Si `e` es una vista (de `lines`, `split` o `trim`, o una variable que guarda una), las variables de las que
+    /// cuelga. Un literal no cuelga de nada: está en memoria estática.
+    pub(crate) fn vista_de(&self, e: &Expr) -> Option<Vec<u64>> {
+        match &e.k {
+            ExprK::Method { recv, nombre, .. } if crate::expr::VISTAS.contains(&nombre.as_str()) => {
+                if let Some(o) = self.vista_de(recv) {
+                    return Some(o);
+                }
+                if matches!(recv.k, ExprK::Str(_)) {
+                    return Some(vec![]);
+                }
+                let v = self.lookup(Self::root_var(recv)?)?;
+                let mut o = vec![v.uid];
+                o.extend(v.origenes.iter().copied());
+                Some(o)
+            }
+            ExprK::Var(n) => self.lookup(n).filter(|v| v.vista).map(|v| v.origenes),
+            _ => None,
+        }
+    }
+
+    /// E0506: una vista no se guarda (en un campo, una lista, un parámetro propio o un retorno) sin copiarla.
+    pub(crate) fn vista_guardada(&mut self, pos: Pos) {
+        self.err_con("E0506", "copia_escondida",
+                     "esto es una vista de otro texto (sin copia): para guardarlo hace falta una copia propia", pos,
+                     vec![Arreglo::nuevo("copiar", "escribe .copy() detrás para guardar una copia propia")]);
     }
 
     /// E0505: lo prestado con `mut` no va en ningún otro argumento de la misma llamada (ni entero ni una parte).
@@ -84,6 +127,13 @@ impl<'a> Comprobador<'a> {
 
     pub(crate) fn mover(&mut self, v: &Var, pos: Pos, returning: bool) {
         if self.is_copy(&v.ty) {
+            return;
+        }
+        if v.vista {
+            self.vista_guardada(pos);
+            return;
+        }
+        if self.check_vista_viva(v, pos) {
             return;
         }
         if v.mode != Modo::Own {

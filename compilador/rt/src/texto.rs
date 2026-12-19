@@ -256,7 +256,7 @@ pub unsafe extern "C" fn pacto_texto_starts_with(t: *const Texto, s: *const Text
 /// Punteros válidos.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn pacto_texto_trim(out: *mut Texto, t: *const Texto) {
-    unsafe { out.write(Texto::de(recorta(st(t)).as_bytes())) };
+    unsafe { out.write(Texto::vista(recorta(st(t)).as_bytes())) };
 }
 
 /// # Safety
@@ -280,11 +280,11 @@ pub unsafe extern "C" fn pacto_texto_split(out: *mut Lista, t: *const Texto, sep
     if let [b] = sep.as_bytes() {
         // Un separador de un byte (ASCII): partir los bytes, sin buscar subcadenas.
         for s in unsafe { (*t).bytes() }.split(|c| c == b) {
-            l.empuja_texto(Texto::de(s));
+            l.empuja_texto(Texto::vista(s));
         }
     } else {
         for s in unsafe { st(t) }.split(sep) {
-            l.empuja_texto(Texto::de(s.as_bytes()));
+            l.empuja_texto(Texto::vista(s.as_bytes()));
         }
     }
     unsafe { out.write(l) };
@@ -295,7 +295,7 @@ pub unsafe extern "C" fn pacto_texto_split(out: *mut Lista, t: *const Texto, sep
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn pacto_texto_lines(out: *mut Lista, t: *const Texto) {
     let mut l = Lista::VACIA;
-    lineas(unsafe { (*t).bytes() }, |s| l.empuja_texto(Texto::de(s)));
+    lineas(unsafe { (*t).bytes() }, |s| l.empuja_texto(Texto::vista(s)));
     unsafe { out.write(l) };
 }
 
@@ -402,6 +402,25 @@ mod pruebas {
             let suyas: Vec<String> = t.split(sep).map(String::from).collect();
             assert_eq!(mias, suyas, "{t:?} {sep:?}");
         }
+    }
+
+    /// `lines`, `split` y `trim` dan vistas: `cap` 0 (nadie las libera) y los bytes son los del original.
+    #[test]
+    fn vistas_apuntan_al_original() {
+        let t = Texto::de(" a;b \nc".as_bytes());
+        let dentro = |x: &Texto| x.cap == 0 && x.ptr as usize >= t.ptr as usize && x.ptr as usize + x.len <= t.ptr as usize + t.len;
+        let elems = |l: &Lista| (0..l.len).map(|i| unsafe { std::ptr::read((l.ptr as *const Texto).add(i)) }).collect::<Vec<_>>();
+        let mut r = Texto::VACIO;
+        unsafe { pacto_texto_trim(&mut r, &t) };
+        assert!(dentro(&r) && unsafe { r.como_str() } == "a;b \nc");
+        let mut l = Lista::VACIA;
+        unsafe { pacto_texto_lines(&mut l, &t) };
+        assert!(elems(&l).iter().all(dentro));
+        let sep = Texto::de(b";");
+        let mut l = Lista::VACIA;
+        unsafe { pacto_texto_split(&mut l, &t, &sep, 0, 0, std::ptr::null(), 0) };
+        let e = elems(&l);
+        assert!(e.iter().all(dentro) && e.len() == 2 && unsafe { e[1].como_str() } == "b \nc");
     }
 
     #[test]

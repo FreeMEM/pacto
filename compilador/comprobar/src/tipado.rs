@@ -958,6 +958,7 @@ impl<'p> Tipador<'p> {
             "split" => (Some(TN::Text), lista(TN::Text)),
             "lines" => (None, lista(TN::Text)),
             "trim" | "to_upper" | "to_text" => (None, TN::Text),
+            "copy" => (None, r.ty.clone()),
             "starts_with" => (Some(TN::Text), TN::Bool),
             "parse_int" => (None, opt(TN::Int(I64))),
             "to_f64" => (None, TN::Float(64)),
@@ -983,6 +984,10 @@ impl<'p> Tipador<'p> {
         }
         if nombre == "to_text" {
             return self.mk(TK::ATexto(caja(r)), TN::Text, pos);
+        }
+        if nombre == "copy" {
+            let ty = r.ty.clone();
+            return self.mk(TK::Copia(caja(r)), ty, pos);
         }
         self.mk(TK::Metodo { nombre: nombre.into(), recv: caja(r), args: v }, ret, pos)
     }

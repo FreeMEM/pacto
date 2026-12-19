@@ -843,6 +843,7 @@ impl<'p> Interprete<'p> {
         };
         Ok(match n {
             "to_text" => Valor::Str(show(&r)),
+            "copy" => r.copia(),
             "len" => Valor::Int(largo(&r)),
             "is_empty" => Valor::Bool(largo(&r) == 0),
             "push" | "pop" => {

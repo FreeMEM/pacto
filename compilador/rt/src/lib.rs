@@ -43,6 +43,11 @@ impl Texto {
     pub const VACIO: Texto = Texto { ptr: std::ptr::null_mut(), len: 0, cap: 0 };
 
     /// Un texto nuevo con una copia de estos bytes.
+    /// Una vista de bytes de otro texto (o estáticos): `cap` 0, así que nadie la libera.
+    pub fn vista(b: &[u8]) -> Texto {
+        Texto { ptr: b.as_ptr() as *mut u8, len: b.len(), cap: 0 }
+    }
+
     pub fn de(b: &[u8]) -> Texto {
         if b.is_empty() {
             return Texto::VACIO;

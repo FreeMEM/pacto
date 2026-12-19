@@ -1,4 +1,5 @@
-//! Números con decimales (F3.2): cada programa de `compilador/oro/flotante/` da lo que dice su `.esperado`, en el
+//! Lo que solo entiende el compilador de Rust (decimales de F3.2, vistas y regiones de F3.3): cada programa de
+//! `compilador/oro/flotante/` y `compilador/oro/vistas/` da lo que dice su `.esperado`, en el
 //! intérprete y compilado.
 
 use std::path::{Path, PathBuf};
@@ -9,15 +10,16 @@ fn repo() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR")).join("../..").canonicalize().unwrap()
 }
 
-/// Los programas de `oro/flotante`, como rutas relativas al repositorio.
+/// Los programas de `oro/flotante` y `oro/vistas`, como rutas relativas al repositorio.
 fn programas() -> Vec<String> {
-    let mut v: Vec<String> = std::fs::read_dir(repo().join("compilador/oro/flotante")).unwrap()
+    let mut v: Vec<String> = ["flotante", "vistas"].iter()
+        .flat_map(|d| std::fs::read_dir(repo().join("compilador/oro").join(d)).unwrap())
         .map(|f| f.unwrap().path())
         .filter(|p| p.extension().is_some_and(|e| e == "pacto"))
         .map(|p| p.strip_prefix(repo()).unwrap().to_str().unwrap().to_string())
         .collect();
     v.sort();
-    assert!(v.len() >= 3, "faltan programas en oro/flotante");
+    assert!(v.len() >= 4, "faltan programas en oro/flotante u oro/vistas");
     v
 }
 
