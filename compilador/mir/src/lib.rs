@@ -1,0 +1,213 @@
+//! La MIR de Pacto: cada función es un grafo de bloques sobre lugares (variables con campos, índices y cargas de
+//! variantes), con los movimientos y las liberaciones explícitos y **cada comprobación como instrucción** (`Check`),
+//! para poder quitar en F3 las que se demuestren. `pacto-llvm` la convierte en LLVM IR.
+
+mod bajar;
+mod mostrar;
+
+pub use bajar::bajar;
+pub use mostrar::mostrar;
+pub use pacto_comprobar::tipado::{IntT, TPrograma, TN};
+use pacto_sintaxis::Pos;
+
+pub type LocalId = usize;
+pub type BloqueId = usize;
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ClaseMir {
+    /// El valor vive en la variable. Si necesita liberarse, lleva una bandera.
+    Valor,
+    /// La variable guarda la dirección del valor (parámetros `ref` y `mut`, vistas): leerla es leer lo apuntado.
+    Puntero,
+}
+
+#[derive(Clone, Debug)]
+pub struct LocalMir {
+    pub nombre: String,
+    pub ty: TN,
+    pub clase: ClaseMir,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub enum Proy {
+    Campo(usize),
+    Indice(Op),
+    /// El campo `f` de la variante `v` (de una enumeración, `Option` o `Result`).
+    Carga(usize, usize),
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct Lugar {
+    pub local: LocalId,
+    pub proy: Vec<Proy>,
+}
+
+impl Lugar {
+    pub fn de(local: LocalId) -> Lugar {
+        Lugar { local, proy: vec![] }
+    }
+
+    pub fn con(&self, p: Proy) -> Lugar {
+        let mut l = self.clone();
+        l.proy.push(p);
+        l
+    }
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub enum Const {
+    Int(i128, IntT),
+    Bool(bool),
+    Unit,
+}
+
+/// Lo que se lee: un lugar (se carga el valor tal cual) o una constante.
+#[derive(Clone, Debug, PartialEq)]
+pub enum Op {
+    Lugar(Lugar),
+    Const(Const),
+}
+
+#[derive(Clone, Debug)]
+pub enum ArgM {
+    Valor(Op),
+    Ref(Lugar),
+    Mut(Lugar),
+}
+
+#[derive(Clone, Debug)]
+pub enum Valor {
+    Usa(Op),
+    /// `+ - * / %` sin comprobar (la comprobación es un `Check` anterior). `%` de `MIN` entre `-1` da 0.
+    Arit(&'static str, Op, Op, IntT),
+    /// Comparación entre dos valores del tipo dado.
+    Cmp(&'static str, Op, Op, TN),
+    No(Op),
+    /// De un entero a otro (el `Check::Rango` va antes si estrecha).
+    Conv(Op, IntT, IntT),
+    Texto(String),
+    Concat(Op, Op),
+    Lista(TN, Vec<Op>),
+    Registro(String, Vec<Op>),
+    Variante(TN, usize, Vec<Op>),
+    Llama(String, Vec<ArgM>),
+    /// Una operación de la biblioteca de ejecución o del propio IR (métodos de valores y de llaves).
+    Intr(String, Vec<Op>, Pos),
+    /// Copia a fondo.
+    Copia(Lugar),
+    /// La dirección de un lugar (para una variable `Puntero`).
+    Direccion(Lugar),
+    /// La etiqueta de una variante.
+    Etiqueta(Lugar),
+    /// El texto de un valor, como lo escribe `print`.
+    Mostrar(Op),
+}
+
+#[derive(Clone, Debug)]
+pub enum Check {
+    Desborde { op: &'static str, a: Op, b: Op, t: IntT, pos: Pos },
+    DivCero { b: Op, pos: Pos },
+    Indice { lista: Lugar, i: Op, pos: Pos },
+    Rango { v: Op, de: IntT, a: IntT, pos: Pos },
+    Refinado { nombre: String, v: Op, pos: Pos },
+    Requires { f: String, cond: Op, frase: Option<String>, pos: Pos },
+    Ensures { f: String, cond: Op, frase: Option<String>, resultado: Op, pos: Pos },
+    Recursion { f: String, pos: Pos },
+}
+
+#[derive(Clone, Debug)]
+pub enum Instr {
+    Asigna(Lugar, Valor),
+    Bandera(LocalId, bool),
+    /// Libera la variable si su bandera está puesta, y la quita.
+    LiberaSi(LocalId),
+    /// Libera un lugar que seguro que tiene valor (un campo antes de reasignarlo).
+    Libera(Lugar),
+    Check(Check),
+}
+
+#[derive(Clone, Debug)]
+pub enum Fin {
+    Salta(BloqueId),
+    Si(Op, BloqueId, BloqueId),
+    /// Según una etiqueta (`i32`): (valor, destino) y el destino si no es ninguno.
+    Segun(Op, Vec<(i64, BloqueId)>, BloqueId),
+    Devuelve(Op),
+    Inalcanzable,
+}
+
+#[derive(Clone, Debug)]
+pub struct BloqueMir {
+    pub instr: Vec<Instr>,
+    pub fin: Fin,
+}
+
+#[derive(Clone, Debug)]
+pub struct FuncionMir {
+    pub nombre: String,
+    /// Los parámetros son los primeros locales.
+    pub n_params: usize,
+    pub ret: TN,
+    pub locales: Vec<LocalMir>,
+    pub bloques: Vec<BloqueMir>,
+    /// Lleva la cuenta de llamadas anidadas (R0009). Las condiciones de los refinados no.
+    pub cuenta_llamadas: bool,
+    pub pos: Pos,
+}
+
+#[derive(Clone, Debug)]
+pub struct Mir {
+    pub prog: TPrograma,
+    pub funciones: Vec<FuncionMir>,
+}
+
+impl Mir {
+    pub fn funcion(&self, n: &str) -> &FuncionMir {
+        self.funciones.iter().find(|f| f.nombre == n).expect("función")
+    }
+}
+
+/// El nombre de la función que comprueba un refinado.
+pub fn fn_refinado(nombre: &str) -> String {
+    format!("refinado.{nombre}")
+}
+
+impl FuncionMir {
+    /// El tipo de un lugar.
+    pub fn tipo(&self, prog: &TPrograma, l: &Lugar) -> TN {
+        let mut t = self.locales[l.local].ty.clone();
+        for p in &l.proy {
+            t = match (prog.base(&t), p) {
+                (TN::Rec(r), Proy::Campo(i)) => prog.registro(&r)[*i].1.clone(),
+                (TN::List(a), Proy::Indice(_)) => *a,
+                (TN::Opt(a), Proy::Carga(_, _)) => *a,
+                (TN::Res(a, b), Proy::Carga(v, _)) => if *v == 0 { *a } else { *b },
+                (TN::Enum(e), Proy::Carga(v, f)) => prog.enumeracion(&e)[*v].1[*f].clone(),
+                (t, p) => panic!("proyección {p:?} sobre {t:?}"),
+            };
+        }
+        t
+    }
+
+    pub fn tipo_op(&self, prog: &TPrograma, o: &Op) -> TN {
+        match o {
+            Op::Lugar(l) => self.tipo(prog, l),
+            Op::Const(Const::Int(_, t)) => TN::Int(*t),
+            Op::Const(Const::Bool(_)) => TN::Bool,
+            Op::Const(Const::Unit) => TN::Unit,
+        }
+    }
+}
+
+/// ¿Hay que liberar algo al tirar un valor de este tipo?
+pub fn necesita_liberar(prog: &TPrograma, t: &TN) -> bool {
+    match t {
+        TN::Text | TN::List(_) => true,
+        TN::Refin(_) => necesita_liberar(prog, &prog.base(t)),
+        TN::Opt(a) => necesita_liberar(prog, a),
+        TN::Res(a, b) => necesita_liberar(prog, a) || necesita_liberar(prog, b),
+        TN::Rec(r) => prog.registro(r).iter().any(|(_, t)| necesita_liberar(prog, t)),
+        TN::Enum(e) => prog.enumeracion(e).iter().any(|(_, f)| f.iter().any(|t| necesita_liberar(prog, t))),
+        _ => false,
+    }
+}
