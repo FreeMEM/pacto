@@ -84,6 +84,12 @@ done
   original) y que el compilador fusione `lines` con el bucle: es trabajo de F3.
 - En `palabras`, C afinado sale más lento que C: prueba las 50 palabras en cada línea con `memmem`, que en glibc
   es más lento que `strstr` para agujas tan cortas.
+- **Comprobaciones (F3.1).** `pacto build` quita las que demuestra; `pacto modelo bancos/ordenar/ordenar.pacto
+  --comprobaciones` dice cuáles quedan. En `mezcla`, con `requires a.len() == de.len()`, el bucle interior solo
+  comprueba `regs[de[i]]` y `regs[de[j]]` (dependen de los datos) y `de[j]` en la rama `else` (haría falta
+  razonar sobre todo el bucle). En `csv` y `palabras` no se quita nada que importe. Quitar las comprobaciones
+  no cambió los tiempos de forma medible (ordenar, mismo runtime: 56–58 ms con y sin ellas): eran saltos que
+  el procesador predice bien, y lo que cuesta es la memoria.
 NOTAS
 } > RESULTADOS.md
 echo "escrito bancos/RESULTADOS.md"
