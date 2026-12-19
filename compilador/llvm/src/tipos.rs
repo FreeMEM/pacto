@@ -320,8 +320,19 @@ impl Gen<'_> {
     fn cuerpo_soltar(&mut self, c: &mut Cuerpo, t: &TN) {
         match t {
             TN::Text => {
+                // `cap` 0: vacío o un literal estático (no se libera).
+                let pc = c.t();
+                c.i(format!("{pc} = getelementptr %vec, ptr %v, i32 0, i32 2"));
+                let cap = c.load("i64", &pc);
+                let suya = c.t();
+                c.i(format!("{suya} = icmp ne i64 {cap}, 0"));
+                let (si, fin) = (c.l(), c.l());
+                c.i(format!("br i1 {suya}, label %{si}, label %{fin}"));
+                c.etiqueta(&si);
                 let d = c.load("ptr", "%v");
-                c.i(format!("call void @pacto_libera(ptr {d})"));
+                libera_en_linea(c, &d);
+                c.i(format!("br label %{fin}"));
+                c.etiqueta(&fin);
             }
             TN::List(a) => {
                 if self.libera(a) {
@@ -329,8 +340,16 @@ impl Gen<'_> {
                     let a = (**a).clone();
                     c.bucle_lista("%v", &et, |c, ep, _| self.soltar(c, ep, &a));
                 }
+                // Una lista sin reserva tiene el puntero nulo.
                 let d = c.load("ptr", "%v");
-                c.i(format!("call void @pacto_libera(ptr {d})"));
+                let nulo = c.t();
+                c.i(format!("{nulo} = icmp eq ptr {d}, null"));
+                let (si, fin) = (c.l(), c.l());
+                c.i(format!("br i1 {nulo}, label %{fin}, label %{si}"));
+                c.etiqueta(&si);
+                libera_en_linea(c, &d);
+                c.i(format!("br label %{fin}"));
+                c.etiqueta(&fin);
             }
             TN::Rec(n) => {
                 for (i, (_, ft)) in self.prog.registro(n).to_vec().iter().enumerate() {
@@ -633,4 +652,12 @@ impl Gen<'_> {
         c.i(format!("{r} = call i1 @\"{nombre}\"(ptr {l}, ptr {x})"));
         r
     }
+}
+
+/// `pacto_libera` sin llamarla: descuenta la reserva de `pacto_vivas` y llama a `free`. `d` no es nulo.
+fn libera_en_linea(c: &mut Cuerpo, d: &str) {
+    let v = c.load("i64", "@pacto_vivas");
+    let v1 = c.op("sub", "i64", &v, "1");
+    c.i(format!("store i64 {v1}, ptr @pacto_vivas"));
+    c.i(format!("call void @free(ptr {d})"));
 }

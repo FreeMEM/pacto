@@ -84,6 +84,27 @@ fn propiedad_sin_fugas() {
     }
 }
 
+
+/// `noalias` solo donde ninguna llamada solapa sus préstamos (0.1 deja `f(mut l, ref l)`), y lo compilado da lo
+/// mismo que el intérprete también cuando se solapan.
+#[test]
+fn noalias_solo_sin_solapes() {
+    let programa = "compilador/oro/nativo/alias.pacto";
+    let ll = scratch().join("alias.ll");
+    let o = Command::new(env!("CARGO_BIN_EXE_pacto")).args(["build", programa, "--emit-llvm", "-o"]).arg(&ll).current_dir(repo()).output().unwrap();
+    assert!(o.status.success(), "{}", String::from_utf8_lossy(&o.stderr));
+    let ir = std::fs::read_to_string(&ll).unwrap();
+    let cabeza = |f: &str| ir.lines().find(|l| l.starts_with("define") && l.contains(&format!("@\"p.{f}\""))).unwrap_or_else(|| panic!("no está {f}")).to_string();
+    assert!(cabeza("copia_en").contains("ptr noalias %a0, ptr noalias %a1"), "{}", cabeza("copia_en"));
+    for f in ["crece", "cuenta", "anade"] {
+        assert!(!cabeza(f).contains("noalias"), "{}", cabeza(f));
+    }
+    let bin = compilar(programa);
+    let o = ejecutar(&bin, &[], b"", &[]);
+    let interprete = Command::new(env!("CARGO_BIN_EXE_pacto")).args(["run", programa]).current_dir(repo()).output().unwrap();
+    assert_eq!(String::from_utf8_lossy(&o.stdout), String::from_utf8_lossy(&interprete.stdout));
+}
+
 /// Separa un `.esperado` en (stdout, stderr, código).
 fn esperado(ruta: &Path) -> (String, String, i32) {
     let s = std::fs::read_to_string(ruta).unwrap();

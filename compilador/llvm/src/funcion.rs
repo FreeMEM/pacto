@@ -24,7 +24,8 @@ pub(crate) fn generar(g: &mut Gen, f: &FuncionMir) -> String {
         let lt = if l.clase == ClaseMir::Puntero { "ptr".to_string() } else { x.g.ty(&l.ty) };
         x.c.entrada += &format!("  %x{i} = alloca {lt}\n");
         if i < f.n_params {
-            params.push(format!("{lt} %a{i}"));
+            let atributo = if l.clase == ClaseMir::Puntero && x.g.sin_alias.contains(&f.nombre) { " noalias" } else { "" };
+            params.push(format!("{lt}{atributo} %a{i}"));
             x.c.entrada += &format!("  store {lt} %a{i}, ptr %x{i}\n");
         }
     }
@@ -235,8 +236,15 @@ impl F<'_, '_> {
                 r
             }
             Valor::Texto(s) => {
+                // Un literal no reserva: apunta a su constante con `cap` 0 (ver `Texto` en pacto-rt).
                 let (n, l) = self.g.cad(s.as_bytes());
-                self.por_salida("%vec", |x, o| x.c.i(format!("call void @pacto_texto_lit(ptr {o}, ptr {n}, i64 {l})")))
+                let r = self.c.t();
+                if l == 0 {
+                    self.c.i(format!("{r} = select i1 true, %vec zeroinitializer, %vec zeroinitializer"));
+                } else {
+                    self.c.i(format!("{r} = insertvalue %vec {{ ptr null, i64 {l}, i64 0 }}, ptr {n}, 0"));
+                }
+                r
             }
             Valor::Concat(a, b) => {
                 let (pa, pb) = (self.ptr_op(a), self.ptr_op(b));

@@ -1,16 +1,48 @@
 //! Los métodos de texto, como en el intérprete.
 
 use crate::{cad, pacto_libera, pacto_reserva, trampa, Lista, Texto};
+#[cfg(test)]
+use pacto_sintaxis::py;
 
 /// `str.isspace` de Python: los espacios de Unicode y también los separadores de 0x1c a 0x1f.
 pub fn es_espacio(c: char) -> bool {
     c.is_whitespace() || ('\u{1c}'..='\u{1f}').contains(&c)
 }
 
+/// `str.strip()` de Python: quita `es_espacio` por los dos lados. Mira los bytes ASCII sin decodificar y solo
+/// decodifica si en un borde hay un carácter que no es ASCII.
+pub fn recorta(s: &str) -> &str {
+    let b = s.as_bytes();
+    let espacio_ascii = |c: u8| matches!(c, b' ' | b'\t' | b'\n' | 0x0b | 0x0c | b'\r' | 0x1c..=0x1f);
+    let mut a = 0;
+    while a < b.len() && espacio_ascii(b[a]) {
+        a += 1;
+    }
+    let mut z = b.len();
+    while z > a && espacio_ascii(b[z - 1]) {
+        z -= 1;
+    }
+    // Un borde que no es ASCII puede ser un espacio de Unicode (U+00A0, U+3000…): camino lento.
+    if (a < z && b[a] >= 0x80) || (z > a && b[z - 1] >= 0x80) {
+        return s[a..z].trim_matches(es_espacio);
+    }
+    &s[a..z]
+}
+
 /// `int(texto.strip())` de Python (copia de `parse_int` del intérprete): None si no es un número; Err con el número
 /// exacto si no cabe en i128.
 pub fn parse_int(s: &str) -> Option<Result<i128, String>> {
-    let t = s.trim_matches(es_espacio);
+    let t = recorta(s);
+    // Camino rápido: signo opcional y hasta 18 cifras ASCII, sin guiones bajos (cabe en i64 sin comprobar).
+    let (neg, c) = match t.as_bytes().first() {
+        Some(b'-') => (true, &t.as_bytes()[1..]),
+        Some(b'+') => (false, &t.as_bytes()[1..]),
+        _ => (false, t.as_bytes()),
+    };
+    if !c.is_empty() && c.len() <= 18 && c.iter().all(u8::is_ascii_digit) {
+        let v = c.iter().fold(0i128, |a, d| a * 10 + (d - b'0') as i128);
+        return Some(Ok(if neg { -v } else { v }));
+    }
     let (neg, cuerpo) = match t.strip_prefix('-') {
         Some(r) => (true, r),
         None => (false, t.strip_prefix('+').unwrap_or(t)),
@@ -54,7 +86,10 @@ pub unsafe extern "C" fn pacto_texto_copia(out: *mut Texto, t: *const Texto) {
 /// `t` es un texto propio que no se vuelve a usar.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn pacto_texto_libera(t: *const Texto) {
-    unsafe { pacto_libera((*t).ptr) };
+    // `cap` 0: vacío o un literal en memoria estática, que no es de nadie.
+    if unsafe { (*t).cap } > 0 {
+        unsafe { pacto_libera((*t).ptr) };
+    }
 }
 
 /// # Safety
@@ -93,7 +128,9 @@ pub unsafe extern "C" fn pacto_texto_empuja(t: *mut Texto, p: *const u8, n: usiz
             if t.len > 0 {
                 std::ptr::copy_nonoverlapping(t.ptr, q, t.len);
             }
-            pacto_libera(t.ptr);
+            if t.cap > 0 {
+                pacto_libera(t.ptr);
+            }
         }
         t.ptr = q;
         t.cap = cap;
@@ -144,7 +181,57 @@ pub unsafe extern "C" fn pacto_texto_cmp(a: *const Texto, b: *const Texto) -> i3
 /// Punteros válidos.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn pacto_texto_contains(t: *const Texto, s: *const Texto) -> i32 {
-    unsafe { st(t).contains(st(s)) as i32 }
+    unsafe { contiene((*t).bytes(), (*s).bytes()) as i32 }
+}
+
+/// `aguja` está en `pajar`. Sobre UTF-8 válido da lo mismo que `str::contains`, porque una aguja válida solo
+/// coincide en un límite de carácter. En x86-64 busca de 16 en 16 posiciones las que tienen el primer y el último
+/// byte de la aguja (SSE2, que todo x86-64 tiene) y solo en ellas compara el resto: con pajares cortos, como una
+/// línea, `str::contains` gasta más en preparar su buscador que en buscar.
+pub fn contiene(pajar: &[u8], aguja: &[u8]) -> bool {
+    #[cfg(target_arch = "x86_64")]
+    {
+        let n = aguja.len();
+        if n >= 2 && pajar.len() >= n - 1 + 16 {
+            return unsafe { contiene_sse2(pajar, aguja) };
+        }
+    }
+    unsafe { std::str::from_utf8_unchecked(pajar).contains(std::str::from_utf8_unchecked(aguja)) }
+}
+
+/// # Safety
+/// `aguja.len() >= 2` y `pajar.len() >= aguja.len() - 1 + 16`.
+#[cfg(target_arch = "x86_64")]
+unsafe fn contiene_sse2(pajar: &[u8], aguja: &[u8]) -> bool {
+    use std::arch::x86_64::*;
+    let n = aguja.len();
+    // Las posiciones posibles van de 0 a `ultima`; cada bloque mira 16. El último bloque se solapa con el anterior
+    // para no leer fuera del pajar.
+    let ultima = pajar.len() - n;
+    let (pa, pz) = unsafe { (_mm_set1_epi8(aguja[0] as i8), _mm_set1_epi8(aguja[n - 1] as i8)) };
+    let medio = &aguja[1..n - 1];
+    let mut i = 0;
+    loop {
+        let i0 = i.min(ultima + 1 - 16);
+        let mut m = unsafe {
+            let a = _mm_loadu_si128(pajar.as_ptr().add(i0) as *const __m128i);
+            let z = _mm_loadu_si128(pajar.as_ptr().add(i0 + n - 1) as *const __m128i);
+            _mm_movemask_epi8(_mm_and_si128(_mm_cmpeq_epi8(a, pa), _mm_cmpeq_epi8(z, pz))) as u32
+        };
+        while m != 0 {
+            let k = i0 + m.trailing_zeros() as usize;
+            // El medio suele ser corto: compararlo aquí sale más barato que llamar a `bcmp`.
+            let cand = unsafe { pajar.get_unchecked(k + 1..k + n - 1) };
+            if medio.iter().zip(cand).all(|(a, b)| a == b) {
+                return true;
+            }
+            m &= m - 1;
+        }
+        if i0 + 16 > ultima {
+            return false;
+        }
+        i += 16;
+    }
 }
 
 /// # Safety
@@ -158,7 +245,7 @@ pub unsafe extern "C" fn pacto_texto_starts_with(t: *const Texto, s: *const Text
 /// Punteros válidos.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn pacto_texto_trim(out: *mut Texto, t: *const Texto) {
-    unsafe { out.write(Texto::de(st(t).trim_matches(es_espacio).as_bytes())) };
+    unsafe { out.write(Texto::de(recorta(st(t)).as_bytes())) };
 }
 
 /// # Safety
@@ -178,16 +265,70 @@ pub unsafe extern "C" fn pacto_texto_split(out: *mut Lista, t: *const Texto, sep
     if sep.is_empty() {
         trampa::trampa("R0099", "separador vacío", linea, col, unsafe { cad(f, fl) });
     }
-    let v = unsafe { st(t) }.split(sep).map(|s| Texto::de(s.as_bytes())).collect();
-    unsafe { out.write(Lista::de_textos(v)) };
+    let mut l = Lista::VACIA;
+    if let [b] = sep.as_bytes() {
+        // Un separador de un byte (ASCII): partir los bytes, sin buscar subcadenas.
+        for s in unsafe { (*t).bytes() }.split(|c| c == b) {
+            l.empuja_texto(Texto::de(s));
+        }
+    } else {
+        for s in unsafe { st(t) }.split(sep) {
+            l.empuja_texto(Texto::de(s.as_bytes()));
+        }
+    }
+    unsafe { out.write(l) };
 }
 
 /// # Safety
 /// Punteros válidos.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn pacto_texto_lines(out: *mut Lista, t: *const Texto) {
-    let v = pacto_sintaxis::py::splitlines(unsafe { st(t) }).iter().map(|s| Texto::de(s.as_bytes())).collect();
-    unsafe { out.write(Lista::de_textos(v)) };
+    let mut l = Lista::VACIA;
+    lineas(unsafe { (*t).bytes() }, |s| l.empuja_texto(Texto::de(s)));
+    unsafe { out.write(l) };
+}
+
+/// Los bytes que pueden empezar un salto de línea de Python (`\n`, `\r`, `\x0b`, `\x0c`, `\x1c`–`\x1e`, y los
+/// primeros bytes de U+0085, U+2028 y U+2029).
+const PUEDE_CORTAR: [bool; 256] = {
+    let mut t = [false; 256];
+    let mut i = 0;
+    let bytes = [b'\n', b'\r', 0x0b, 0x0c, 0x1c, 0x1d, 0x1e, 0xc2, 0xe2];
+    while i < bytes.len() {
+        t[bytes[i] as usize] = true;
+        i += 1;
+    }
+    t
+};
+
+/// `str.splitlines()` de Python sobre los bytes UTF-8, sin copiar: los mismos cortes que `py::splitlines`
+/// (`\n`, `\r`, `\r\n`, `\x0b`, `\x0c`, `\x1c`–`\x1e`, U+0085, U+2028 y U+2029) y sin línea vacía al final. Da
+/// cada línea a `cada`.
+pub fn lineas<'a>(b: &'a [u8], mut cada: impl FnMut(&'a [u8])) {
+    let (mut ini, mut i) = (0, 0);
+    while i < b.len() {
+        if !PUEDE_CORTAR[b[i] as usize] {
+            i += 1;
+            continue;
+        }
+        let corte = match b[i] {
+            b'\r' if b.get(i + 1) == Some(&b'\n') => 2,
+            b'\n' | b'\r' | 0x0b | 0x0c | 0x1c | 0x1d | 0x1e => 1,
+            0xc2 if b.get(i + 1) == Some(&0x85) => 2,
+            0xe2 if b.get(i + 1) == Some(&0x80) && matches!(b.get(i + 2), Some(0xa8 | 0xa9)) => 3,
+            _ => 0,
+        };
+        if corte > 0 {
+            cada(&b[ini..i]);
+            i += corte;
+            ini = i;
+        } else {
+            i += 1;
+        }
+    }
+    if ini < b.len() {
+        cada(&b[ini..]);
+    }
 }
 
 /// `parse_int`: 1 y el valor en `out` si es un número de I64, 0 si no es un número; si no cabe, R0003.
@@ -204,5 +345,61 @@ pub unsafe extern "C" fn pacto_texto_parse_int(t: *const Texto, out: *mut i64, l
         }
         Some(Ok(v)) => trampa::desborde_texto(&v.to_string(), "I64", linea, col, unsafe { cad(f, fl) }),
         Some(Err(g)) => trampa::desborde_texto(&g, "I64", linea, col, unsafe { cad(f, fl) }),
+    }
+}
+
+#[cfg(test)]
+mod pruebas {
+    use super::*;
+
+    #[test]
+    fn lineas_como_splitlines() {
+        for s in ["a\r\nb\n\nc", "x\ry\u{85}z\u{2028}w\u{2029}", "\n\n", "", "sin salto", "a\x0bb\x0cc\x1cd\x1de\x1ef\r", "ñ\u{2027}é\n"] {
+            let mut mias = Vec::new();
+            lineas(s.as_bytes(), |b| mias.push(String::from_utf8(b.to_vec()).unwrap()));
+            assert_eq!(mias, py::splitlines(s), "{s:?}");
+        }
+    }
+
+    #[test]
+    fn contiene_como_str_contains() {
+        let largo = "p36 p73 p25 p113 p182 ñandú é p7 p999 xyz abcabd aaab".repeat(3);
+        let pajares = ["", "a", "p1 p12 p123", "ñandú é", "aaab", "abcabd", "xyz", "p36 p73 p25 p113 p182", "0123456789abcdefgh", "0123456789abcdefg", &largo];
+        let agujas = ["", "a", "p12", "p1234", "ú", "dú é", "aab", "abd", "z", "xyzw", "é", "p18", "p182", "p25 ", "gh", "fgh", "01", "0123456789abcdefgh", "aaab p36", "p999 x"];
+        for p in pajares {
+            for a in agujas {
+                assert_eq!(contiene(p.as_bytes(), a.as_bytes()), p.contains(a), "{p:?} {a:?}");
+            }
+        }
+    }
+
+    #[test]
+    fn recorta_como_strip() {
+        for s in ["", "  ", " a ", "\t\x1c a b \x1f\r\n", "\u{a0}x\u{3000}", " \u{a0} y \u{2028}", "ñ", " é ", "\u{85}"] {
+            assert_eq!(recorta(s), s.trim_matches(es_espacio), "{s:?}");
+        }
+    }
+
+    #[test]
+    fn split_de_un_byte_como_str_split() {
+        for (t, sep) in [("a;b;;c;", ";"), ("", ";"), (";", ";"), ("ñ;é", ";"), ("x", ";"), ("a, b", ", ")] {
+            let tt = Texto::de(t.as_bytes());
+            let ss = Texto::de(sep.as_bytes());
+            let mut l = Lista::VACIA;
+            unsafe { pacto_texto_split(&mut l, &tt, &ss, 0, 0, std::ptr::null(), 0) };
+            let mias: Vec<String> = (0..l.len).map(|i| unsafe { (*(l.ptr as *const Texto).add(i)).como_str().to_string() }).collect();
+            let suyas: Vec<String> = t.split(sep).map(String::from).collect();
+            assert_eq!(mias, suyas, "{t:?} {sep:?}");
+        }
+    }
+
+    #[test]
+    fn parse_int_rapido_y_lento_iguales() {
+        for s in ["0", "-0", "+5", "123456789012345678", "1234567890123456789", "-9223372036854775808", " 7 ", "1_000", "", "-", "+", "12a", "٣"] {
+            let rapido = parse_int(s);
+            let t = recorta(s);
+            let lento = if t.contains('_') || t.len() > 18 || t.is_empty() { rapido.clone() } else { t.parse::<i128>().ok().map(Ok) };
+            assert_eq!(rapido, lento, "{s:?}");
+        }
     }
 }

@@ -9,7 +9,7 @@ mod funcion;
 mod tipos;
 
 use cuerpo::Cuerpo;
-use pacto_mir::{Mir, TN};
+use pacto_mir::{ArgM, Instr, Mir, Valor, TN};
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -56,6 +56,8 @@ pub(crate) struct Gen<'m> {
     cadenas: HashMap<Vec<u8>, usize>,
     pub globales: String,
     pub intrinsecos: BTreeSet<String>,
+    /// Las funciones cuyos parámetros `ref` y `mut` llevan `noalias` (ver `sin_solapes`).
+    pub sin_alias: HashSet<String>,
 }
 
 impl<'m> Gen<'m> {
@@ -89,6 +91,8 @@ const DECLARACIONES: &str = r#"
 
 declare ptr @pacto_reserva(i64)
 declare void @pacto_libera(ptr)
+declare void @free(ptr)
+@pacto_vivas = external global i64
 declare void @pacto_lista_crece(ptr, i64)
 declare void @pacto_texto_lit(ptr, ptr, i64)
 declare void @pacto_texto_copia(ptr, ptr)
@@ -128,6 +132,39 @@ attributes #1 = { noreturn nounwind }
 "#;
 
 /// El `.ll` de un programa: sus funciones, sus ayudantes y `main`, que arranca pacto-rt y llama a la `main` de Pacto.
+/// Las funciones a las que ninguna llamada presta memoria que se solape con algo que pueda escribir: en cada
+/// llamada, cada argumento `mut` sale de una variable propia del que llama (no de un puntero ni de una vista) y
+/// ningún otro argumento prestado sale de esa misma variable. Pacto 0.1 deja prestar lo mismo a la vez como `mut`
+/// y `ref` (`f(mut l, ref l)`); esas funciones se quedan sin `noalias`.
+fn sin_solapes(m: &Mir) -> HashSet<String> {
+    let mut malas = HashSet::new();
+    for f in &m.funciones {
+        let propia = |l: &pacto_mir::Lugar| f.locales[l.local].clase == pacto_mir::ClaseMir::Valor;
+        for b in &f.bloques {
+            for ins in &b.instr {
+                let Instr::Asigna(_, Valor::Llama(g, args)) = ins else { continue };
+                let prestados: Vec<(&pacto_mir::Lugar, bool)> = args
+                    .iter()
+                    .filter_map(|a| match a {
+                        ArgM::Ref(l) => Some((l, false)),
+                        ArgM::Mut(l) => Some((l, true)),
+                        ArgM::Valor(_) => None,
+                    })
+                    .collect();
+                let bien = prestados.iter().enumerate().all(|(i, (l, es_mut))| {
+                    !es_mut
+                        || (propia(l)
+                            && prestados.iter().enumerate().all(|(j, (o, _))| i == j || (propia(o) && o.local != l.local)))
+                });
+                if !bien {
+                    malas.insert(g.clone());
+                }
+            }
+        }
+    }
+    m.funciones.iter().map(|f| f.nombre.clone()).filter(|n| !malas.contains(n)).collect()
+}
+
 pub fn generar(m: &Mir, fuente: &str, archivo: &str, destino: Destino) -> String {
     let mut g = Gen {
         prog: &m.prog,
@@ -137,6 +174,7 @@ pub fn generar(m: &Mir, fuente: &str, archivo: &str, destino: Destino) -> String
         cadenas: HashMap::new(),
         globales: String::new(),
         intrinsecos: BTreeSet::new(),
+        sin_alias: sin_solapes(m),
     };
     let mut funciones = String::new();
     for f in &m.funciones {

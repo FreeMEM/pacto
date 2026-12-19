@@ -113,19 +113,58 @@ pub unsafe extern "C" fn pacto_restrict(fd: i32, ruta: *const Texto, linea: u32,
 /// Punteros válidos.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn pacto_read_text(fd: i32, ruta: *const Texto, out: *mut Texto, err: *mut Texto) -> i32 {
-    let r = abrir(fd, unsafe { (*ruta).como_str() }, libc::O_RDONLY, 0).and_then(|f| {
-        let mut b = Vec::new();
-        std::fs::File::from(f).read_to_end(&mut b).map_err(io)?;
-        String::from_utf8(b).map_err(|e| Fallo::Otro(e.to_string()))
-    });
-    match r {
-        Ok(s) => {
-            let s = s.replace("\r\n", "\n").replace('\r', "\n");
-            unsafe { out.write(Texto::de(s.as_bytes())) };
+    match abrir(fd, unsafe { (*ruta).como_str() }, libc::O_RDONLY, 0).and_then(|f| leer_texto(std::fs::File::from(f))) {
+        Ok(t) => {
+            unsafe { out.write(t) };
             OK
         }
         Err(e) => fallo(e, err),
     }
+}
+
+/// Lee el fichero entero directamente en la memoria del texto (sin copiarlo de un búfer intermedio), comprueba
+/// que es UTF-8 y aplica los saltos de línea universales de Python (`\r\n` y `\r` pasan a `\n`).
+fn leer_texto(mut f: std::fs::File) -> Result<Texto, Fallo> {
+    // Un byte de más para que la lectura que ve el final no tenga que crecer.
+    let tam = f.metadata().map(|m| m.len() as usize).unwrap_or(0);
+    let mut t = Texto { ptr: crate::pacto_reserva(tam + 1), len: 0, cap: tam + 1 };
+    loop {
+        if t.len == t.cap {
+            let cap = t.cap * 2;
+            let q = crate::pacto_reserva(cap);
+            unsafe {
+                std::ptr::copy_nonoverlapping(t.ptr, q, t.len);
+                crate::pacto_libera(t.ptr);
+            }
+            t.ptr = q;
+            t.cap = cap;
+        }
+        let libre = unsafe { std::slice::from_raw_parts_mut(t.ptr.add(t.len), t.cap - t.len) };
+        match f.read(libre) {
+            Ok(0) => break,
+            Ok(n) => t.len += n,
+            Err(e) if e.kind() == std::io::ErrorKind::Interrupted => {}
+            Err(e) => {
+                unsafe { crate::pacto_texto_libera(&t) };
+                return Err(io(e));
+            }
+        }
+    }
+    if let Err(e) = std::str::from_utf8(unsafe { t.bytes() }) {
+        unsafe { crate::pacto_texto_libera(&t) };
+        return Err(Fallo::Otro(e.to_string()));
+    }
+    // Casi ningún fichero trae '\r': entonces no hay nada que cambiar.
+    if unsafe { t.bytes() }.contains(&b'\r') {
+        let s = unsafe { t.como_str() }.replace("\r\n", "\n").replace('\r', "\n");
+        unsafe { crate::pacto_texto_libera(&t) };
+        return Ok(Texto::de(s.as_bytes()));
+    }
+    if t.len == 0 {
+        unsafe { crate::pacto_texto_libera(&t) };
+        return Ok(Texto::VACIO);
+    }
+    Ok(t)
 }
 
 /// `write_text`.

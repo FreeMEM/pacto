@@ -1,0 +1,48 @@
+module nativo.alias
+// Préstamos que se solapan (0.1 los deja) y que no: el compilador solo marca `noalias` en los segundos.
+
+type R {
+    a: List[U64],
+    b: U64,
+}
+
+/// Siempre recibe listas distintas: puede llevar `noalias`.
+fn copia_en(de: ref List[U64], a: mut List[U64]) {
+    for x in de {
+        a.push(x);
+    }
+}
+
+/// Recibe la misma lista dos veces: no puede llevar `noalias`.
+fn crece(x: mut List[U64], y: ref List[U64]) {
+    x.push(y.len());
+    x.push(y.len());
+}
+
+/// Recibe un registro y una lista de dentro del mismo registro.
+fn cuenta(x: mut R, y: ref List[U64]) {
+    x.b = y.len();
+    x.a.push(9);
+    x.b += y.len();
+}
+
+/// Recibe una vista: el elemento de un `for` sobre la lista que cambia.
+fn anade(l: mut List[U64], e: ref U64) {
+    l.push(e);
+}
+
+fn main(out: Key[Console]) effects { console.print } {
+    let mut l: List[U64] = [1, 2];
+    let mut m: List[U64] = [];
+    copia_en(ref l, mut m);
+    crece(mut l, ref l);
+    out.print(l);
+    let mut r = R { a: [5], b: 0 };
+    cuenta(mut r, ref r.a);
+    out.print(r.b);
+    let otra: List[U64] = [7];
+    for e in otra {
+        anade(mut m, ref e);
+    }
+    out.print(m);
+}

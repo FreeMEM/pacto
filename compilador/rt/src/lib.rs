@@ -22,6 +22,8 @@ pub use trampa::*;
 /// Un texto en UTF-8: `{ptr, len, cap}`. Vacío: puntero nulo y capacidad 0.
 #[repr(C)]
 #[derive(Clone, Copy, Debug)]
+/// `cap` 0 con `len` mayor que 0 es un literal en memoria estática: se lee como cualquier texto, pero no se
+/// libera, y crecer lo copia antes a memoria propia.
 pub struct Texto {
     pub ptr: *mut u8,
     pub len: usize,
@@ -65,6 +67,15 @@ impl Texto {
 
 impl Lista {
     pub const VACIA: Lista = Lista { ptr: std::ptr::null_mut(), len: 0, cap: 0 };
+
+    /// Añade un texto al final de una lista de textos.
+    pub fn empuja_texto(&mut self, t: Texto) {
+        if self.len == self.cap {
+            unsafe { pacto_lista_crece(self, std::mem::size_of::<Texto>()) };
+        }
+        unsafe { (self.ptr as *mut Texto).add(self.len).write(t) };
+        self.len += 1;
+    }
 
     /// Una lista nueva de textos.
     pub fn de_textos(v: Vec<Texto>) -> Lista {

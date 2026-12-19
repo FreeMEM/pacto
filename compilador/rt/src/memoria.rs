@@ -3,7 +3,17 @@
 use crate::Lista;
 use std::sync::atomic::{AtomicIsize, Ordering};
 
-static VIVAS: AtomicIsize = AtomicIsize::new(0);
+/// El programa compilado tiene un solo hilo: la cuenta se lee y se escribe sin operaciones atómicas de
+/// lectura-modificación-escritura (que en x86-64 son `lock xadd`, caras en cada reserva).
+/// Exportada con su nombre: el código compilado libera en línea (sin llamar a `pacto_libera`) y la descuenta
+/// él mismo.
+#[unsafe(no_mangle)]
+pub static pacto_vivas: AtomicIsize = AtomicIsize::new(0);
+use pacto_vivas as VIVAS;
+
+fn suma_vivas(d: isize) {
+    VIVAS.store(VIVAS.load(Ordering::Relaxed) + d, Ordering::Relaxed);
+}
 
 pub fn reservas_vivas() -> isize {
     VIVAS.load(Ordering::Relaxed)
@@ -19,7 +29,7 @@ pub extern "C" fn pacto_reserva(n: usize) -> *mut u8 {
     if p.is_null() {
         crate::trampa::sin_memoria();
     }
-    VIVAS.fetch_add(1, Ordering::Relaxed);
+    suma_vivas(1);
     p
 }
 
@@ -30,7 +40,7 @@ pub extern "C" fn pacto_reserva(n: usize) -> *mut u8 {
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn pacto_libera(p: *mut u8) {
     if !p.is_null() {
-        VIVAS.fetch_sub(1, Ordering::Relaxed);
+        suma_vivas(-1);
         unsafe { libc::free(p as *mut libc::c_void) };
     }
 }

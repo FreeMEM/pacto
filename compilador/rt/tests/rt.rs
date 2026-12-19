@@ -111,3 +111,16 @@ fn write_text_no_sale() {
     assert_eq!(unsafe { pacto_write_text(fd, &t("../fuera.txt"), &t("x"), &mut e) }, 2);
     assert!(!base.join("fuera.txt").exists());
 }
+
+/// Un texto con `cap` 0 y bytes es un literal en memoria estática: crecer lo copia sin liberarlo y soltarlo no
+/// libera nada.
+#[test]
+fn texto_estatico_no_se_libera() {
+    static HOLA: [u8; 4] = *b"hola";
+    let mut t = Texto { ptr: HOLA.as_ptr() as *mut u8, len: 4, cap: 0 };
+    unsafe { pacto_texto_libera(&t) };
+    unsafe { pacto_texto_empuja(&mut t, b"!".as_ptr(), 1) };
+    assert_eq!(unsafe { t.como_str() }, "hola!");
+    assert_eq!(&HOLA, b"hola");
+    unsafe { pacto_texto_libera(&t) };
+}
