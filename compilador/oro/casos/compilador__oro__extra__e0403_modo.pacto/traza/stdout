@@ -1,0 +1,148 @@
+{
+ "archivo": "compilador/oro/extra/e0403_modo.pacto",
+ "fuente": "module extra.e0403\n// Busca E0403 en constructores, métodos y préstamos de expresiones.\nenum Caja { Llena(n: I64) }\nfn lee(t: ref Text) -> U64 { t.len() }\nfn main(out: Key[Console]) effects { console.print } {\n    let c = Caja.Llena(ref 1);\n    let l = [1];\n    let b = l.contains(ref 1);\n    out.print(ref \"x\");\n    let n = lee(ref \"a\" + \"b\");\n}\n",
+ "modelo": {
+  "modulo": "extra.e0403",
+  "nivel": 1,
+  "funciones": [
+   {
+    "nombre": "lee",
+    "pub": false,
+    "doc": "",
+    "linea": 4,
+    "parametros": [
+     {
+      "nombre": "t",
+      "modo": "ref",
+      "tipo": "Text"
+     }
+    ],
+    "devuelve": "U64",
+    "efectos": [],
+    "pura": true,
+    "requires": [],
+    "ensures": [],
+    "restricciones": [],
+    "usos_de_llave": [],
+    "llamadas": [],
+    "explicacion": [
+     "Recibe t (Text, prestado para leer).",
+     "Devuelve U64.",
+     "Es pura: no toca pantalla, teclado, disco ni reloj."
+    ]
+   },
+   {
+    "nombre": "main",
+    "pub": false,
+    "doc": "",
+    "linea": 5,
+    "parametros": [
+     {
+      "nombre": "out",
+      "modo": "own",
+      "tipo": "Key[Console]"
+     }
+    ],
+    "devuelve": "()",
+    "efectos": [
+     "console.print"
+    ],
+    "pura": false,
+    "requires": [],
+    "ensures": [],
+    "restricciones": [],
+    "usos_de_llave": [
+     {
+      "variable": "out",
+      "llave": "Console",
+      "metodo": "print",
+      "efecto": "console.print",
+      "linea": 9
+     }
+    ],
+    "llamadas": [
+     {
+      "fn": "lee",
+      "args": [
+       {
+        "parametro": "t",
+        "modo": "ref",
+        "expresion": "\"a\" + \"b\"",
+        "llave": false,
+        "tipo_llave": null
+       }
+      ],
+      "linea": 10
+     }
+    ],
+    "explicacion": [
+     "Recibe out, una llave de la consola.",
+     "Puede escribir en pantalla.",
+     "Usa lee."
+    ]
+   }
+  ],
+  "tipos": [
+   {
+    "nombre": "Caja",
+    "clase": "enum"
+   }
+  ],
+  "llaves_pedidas": [
+   "Console"
+  ]
+ },
+ "eventos": [],
+ "salida": "",
+ "codigo": 1,
+ "diagnosticos": [
+  {
+   "codigo": "E0403",
+   "gravedad": "error",
+   "tipo": "modo_de_paso",
+   "mensaje": "los constructores reciben valores, sin ref ni mut",
+   "donde": {
+    "archivo": "compilador/oro/extra/e0403_modo.pacto",
+    "linea": 6,
+    "columna": 24,
+    "funcion": "main"
+   }
+  },
+  {
+   "codigo": "E0403",
+   "gravedad": "error",
+   "tipo": "modo_de_paso",
+   "mensaje": "los métodos de los valores reciben valores",
+   "donde": {
+    "archivo": "compilador/oro/extra/e0403_modo.pacto",
+    "linea": 8,
+    "columna": 24,
+    "funcion": "main"
+   }
+  },
+  {
+   "codigo": "E0403",
+   "gravedad": "error",
+   "tipo": "modo_de_paso",
+   "mensaje": "los métodos de las llaves reciben valores",
+   "donde": {
+    "archivo": "compilador/oro/extra/e0403_modo.pacto",
+    "linea": 9,
+    "columna": 15,
+    "funcion": "main"
+   }
+  },
+  {
+   "codigo": "E0403",
+   "gravedad": "error",
+   "tipo": "modo_de_paso",
+   "mensaje": "solo se presta una variable o una parte de ella",
+   "donde": {
+    "archivo": "compilador/oro/extra/e0403_modo.pacto",
+    "linea": 10,
+    "columna": 17,
+    "funcion": "main"
+   }
+  }
+ ]
+}

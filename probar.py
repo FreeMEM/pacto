@@ -25,6 +25,7 @@ CASES = [
     ("fallos/f16_bucle_sin_fin.pacto", 3, "R0010", None),
     ("fallos/f17_llave_devuelta.pacto", 1, "E0304", None),
     ("fallos/f18_llave_en_lista.pacto", 1, "E0302", None),
+    ("fallos/f19_prestamo_solapado.pacto", 1, "E0505", None),
 ]
 
 # f14 necesita un enlace simbólico que lleve fuera de la carpeta de la llave: se monta en una carpeta temporal
@@ -84,10 +85,24 @@ with tempfile.TemporaryDirectory() as raiz:
     fails += not good
     print(("ok   " if good else "FALLA"), "una llave no sube por la pila aunque falte el comprobador", f"({codigo})")
 total = len(CASES) + 3
+# El compilador en Rust (compilador/): si está construido, cargo test compara su binario con los oros del prototipo.
+import shutil
+if os.path.exists("compilador/target/release/pacto") and shutil.which("cargo"):
+    print("\nCompilador en Rust (cargo test en compilador/):", flush=True)
+    # La prueba de ARM64 necesita la libc de aarch64 y qemu-aarch64: solo cuenta si están instalados.
+    arm64 = os.path.isdir("/usr/aarch64-linux-gnu/lib") and shutil.which("qemu-aarch64")
+    orden = ["cargo", "test", "-q"] + ([] if arm64 else ["--", "--skip", "aarch64_da_lo_mismo"])
+    r = subprocess.run(orden, cwd="compilador", capture_output=True, text=True)
+    good = r.returncode == 0
+    fails += not good
+    total += 1
+    print(("ok   " if good else "FALLA"), "el binario de Rust da lo mismo que el prototipo, también compilado (cargo test)"
+          + ("" if arm64 else "; sin ARM64: falta gcc-aarch64-linux-gnu, libc6-dev-arm64-cross o qemu-user"))
+    if not good:
+        print(r.stdout[-3000:] + r.stderr[-3000:])
 print(f"\n{total - fails} de {total} casos correctos")
 # El patio en el navegador: un bucle sin fin lo para el intérprete (8 s) antes que el vigilante (12 s). Necesita node y
 # Chrome; sin ellos se dice y no cuenta como fallo.
-import shutil
 if shutil.which("node") and os.path.exists("patio/index.html"):
     print("\nPatio en Chrome sin ventana (unos 40 s):", flush=True)
     r = subprocess.run(["node", "patio/probar.mjs"])

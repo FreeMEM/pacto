@@ -1,0 +1,158 @@
+//! Propiedad y préstamos: mover, prestar, asignar y bucles (E0401–E0403, E0501–E0505).
+
+use crate::tipos::*;
+use crate::{Comprobador, Var};
+use pacto_sintaxis::ast::*;
+use pacto_sintaxis::{Arreglo, Pos};
+use std::collections::HashSet;
+
+impl<'a> Comprobador<'a> {
+    /// La variable de la que cuelga un lugar (`a.b[i]` → `a`).
+    pub(crate) fn root_var(e: &Expr) -> Option<&str> {
+        let mut e = e;
+        loop {
+            match &e.k {
+                ExprK::Field { base, .. } | ExprK::Index { base, .. } => e = base,
+                ExprK::Var(n) => return Some(n),
+                _ => return None,
+            }
+        }
+    }
+
+    fn root_pos(e: &Expr) -> Pos {
+        let mut e = e;
+        while let ExprK::Field { base, .. } | ExprK::Index { base, .. } = &e.k {
+            e = base;
+        }
+        e.pos
+    }
+
+    pub(crate) fn assign_target(&mut self, target: &Expr, pos: Pos) {
+        let Some(rv) = Self::root_var(target) else {
+            self.err("E0001", "sintaxis", "destino de asignación no válido", pos);
+            return;
+        };
+        let rpos = Self::root_pos(target);
+        let Some(v) = self.lookup(rv) else {
+            self.err("E0101", "nombre_no_definido", format!("'{rv}' no está definido"), rpos);
+            return;
+        };
+        if !v.mutable {
+            let fix = if v.mode == Modo::Own {
+                Arreglo::nuevo("declarar_mut", format!("declara 'let mut {}'", v.name))
+            } else {
+                Arreglo::nuevo("pedir_mut", format!("recibe '{}' como 'mut' en lugar de 'ref'", v.name))
+            };
+            self.err_con("E0401", "asignacion_inmutable", format!("'{}' no es mutable", v.name), pos, vec![fix]);
+        }
+        self.check_not_iterated(&v, pos);
+        if !matches!(target.k, ExprK::Var(_)) {
+            self.check_not_moved(&v, rpos);
+            if let ExprK::Index { idx, .. } = &target.k {
+                self.expr(idx, false, false);
+            }
+        }
+    }
+
+    /// E0505: lo que un `for` recorre no cambia dentro del bucle.
+    pub(crate) fn check_not_iterated(&mut self, v: &Var, pos: Pos) {
+        if self.ctx().recorridas.contains(&v.uid) {
+            self.err_con("E0505", "prestamo_solapado", format!("'{}' se está recorriendo con for: no se puede cambiar dentro del bucle", v.name), pos,
+                         vec![Arreglo::nuevo("cambiar_despues", "guarda los cambios en otra variable y aplícalos al salir del bucle")]);
+        }
+    }
+
+    /// E0505: lo prestado con `mut` no va en ningún otro argumento de la misma llamada (ni entero ni una parte).
+    pub(crate) fn check_disjoint(&mut self, name: &str, args: &[Arg]) {
+        let roots: Vec<Option<&str>> = args.iter().map(|a| Self::root_var(&a.expr)).collect();
+        for (j, a) in args.iter().enumerate() {
+            let Some(rj) = roots[j] else { continue };
+            if (0..j).any(|i| roots[i] == Some(rj) && (args[i].modo == Modo::Mut || a.modo == Modo::Mut)) {
+                self.err_con("E0505", "prestamo_solapado",
+                             format!("'{rj}' se presta con 'mut' y va también en otro argumento: '{name}' vería cambiar lo que lee"), a.pos,
+                             vec![Arreglo::nuevo("separar_argumentos", format!("pasa en otra variable lo que '{name}' necesite leer de '{rj}'"))]);
+            }
+        }
+    }
+
+    pub(crate) fn check_not_moved(&mut self, v: &Var, pos: Pos) {
+        if self.ctx().moved.contains(&v.uid) {
+            self.err_con("E0501", "uso_tras_mover", format!("'{}' ya se entregó (se movió) antes y no se puede volver a usar", v.name), pos,
+                         vec![Arreglo::nuevo("prestar", format!("pasa 'ref {}' en la llamada anterior si solo había que leerlo", v.name))]);
+        }
+    }
+
+    pub(crate) fn mover(&mut self, v: &Var, pos: Pos, returning: bool) {
+        if self.is_copy(&v.ty) {
+            return;
+        }
+        if v.mode != Modo::Own {
+            let m = v.mode.as_str();
+            if returning {
+                self.err("E0503", "prestamo_devuelto",
+                         format!("'{}' es un préstamo: no se puede devolver, solo usar dentro de la función", v.name), pos);
+            } else {
+                self.err_con("E0502", "mover_prestamo",
+                             format!("'{}' es un préstamo ({m}): no se puede entregar; pásalo como '{m} {}'", v.name, v.name), pos,
+                             vec![Arreglo::nuevo("pasar_prestado", format!("usa '{m} {}'", v.name))]);
+            }
+            return;
+        }
+        let c = self.ctx();
+        if c.loop_depth > 0 && c.loop_outer.last().is_some_and(|o| o.contains(&v.uid)) {
+            self.err_con("E0504", "mover_en_bucle",
+                         format!("'{}' se entregaría en cada vuelta del bucle; tras la primera ya no existe", v.name), pos,
+                         vec![Arreglo::nuevo("prestar", format!("pasa 'ref {}'", v.name))]);
+        }
+        self.ctx().moved.insert(v.uid);
+    }
+
+    pub(crate) fn loop_body(&mut self, body: &Bloque) {
+        let c = self.ctx();
+        c.loop_depth += 1;
+        let outer: HashSet<u64> = c.scopes.iter().flat_map(|s| s.values().map(|v| v.uid)).collect();
+        c.loop_outer.push(outer);
+        let before = c.moved.clone();
+        self.block(body, true, false);
+        let c = self.ctx();
+        c.moved.extend(before);
+        c.loop_outer.pop();
+        c.loop_depth -= 1;
+    }
+
+    pub(crate) fn check_arg(&mut self, a: &Arg, pmode: Modo, ptype: &T, what: &str) -> T {
+        if a.modo != pmode {
+            let want = match pmode {
+                Modo::Own => "sin ref ni mut",
+                Modo::Ref => "con 'ref'",
+                Modo::Mut => "con 'mut'",
+            };
+            self.err_con("E0403", "modo_de_paso", format!("{what} se pasa {want}: la llamada debe decir lo mismo que la firma"), a.pos,
+                         vec![Arreglo::nuevo("ajustar_llamada", format!("escribe el argumento {want}"))]);
+        }
+        let t;
+        if a.modo != Modo::Own {
+            match Self::root_var(&a.expr) {
+                None => {
+                    self.err("E0403", "modo_de_paso", "solo se presta una variable o una parte de ella", a.pos);
+                    t = self.expr(&a.expr, false, false);
+                }
+                Some(rv) => {
+                    t = self.expr(&a.expr, false, false);
+                    if let Some(v) = self.lookup(rv)
+                        && a.modo == Modo::Mut {
+                            if !v.mutable {
+                                self.err_con("E0402", "prestamo_mut", format!("'{}' no es mutable: no se puede prestar con 'mut'", v.name), a.pos,
+                                             vec![Arreglo::nuevo("declarar_mut", format!("declara 'let mut {}'", v.name))]);
+                            }
+                            self.check_not_iterated(&v, a.pos);
+                        }
+                }
+            }
+        } else {
+            t = self.expr(&a.expr, pmode == Modo::Own, false);
+        }
+        self.expect_type(ptype, &t, a.pos, what);
+        t
+    }
+}

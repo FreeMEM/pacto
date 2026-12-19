@@ -1,0 +1,618 @@
+//! Análisis sintáctico: tokens → árbol, con los mismos errores (E0001–E0003) que el prototipo.
+
+use crate::ast::*;
+use crate::lexico::{tokenize, Tk, Token, RESERVED_FUTURE};
+use crate::{Arreglo, Diag, Pos};
+use std::collections::HashMap;
+
+type R<T> = Result<T, Diag>;
+
+/// Analiza un programa completo.
+pub fn analizar(fuente: &str) -> R<Programa> {
+    let (toks, docs) = tokenize(fuente)?;
+    Parser { t: toks, i: 0, docs, no_record: false, olds: 0 }.programa()
+}
+
+struct Parser {
+    t: Vec<Token>,
+    i: usize,
+    docs: HashMap<u32, String>,
+    no_record: bool,
+    olds: u32,
+}
+
+const BIN_LEVELS: [&[&str]; 5] = [&["or"], &["and"], &["==", "!=", "<", "<=", ">", ">="], &["+", "-"], &["*", "/", "%"]];
+
+fn sintaxis(msg: impl Into<String>, pos: Pos) -> Diag {
+    Diag::nuevo("E0001", "sintaxis", msg, pos)
+}
+
+impl Parser {
+    fn cur(&self) -> &Token {
+        &self.t[self.i]
+    }
+
+    fn peek(&self, k: usize) -> &Token {
+        &self.t[(self.i + k).min(self.t.len() - 1)]
+    }
+
+    fn at_p(&self, v: &str) -> bool {
+        matches!(self.cur().tk, Tk::P(p) if p == v)
+    }
+
+    fn at_kw(&self, v: &str) -> bool {
+        matches!(self.cur().tk, Tk::Kw(k) if k == v)
+    }
+
+    fn eat_p(&mut self, v: &str) -> Option<Pos> {
+        if self.at_p(v) {
+            let p = self.cur().pos;
+            self.i += 1;
+            Some(p)
+        } else {
+            None
+        }
+    }
+
+    fn eat_kw(&mut self, v: &str) -> Option<Pos> {
+        if self.at_kw(v) {
+            let p = self.cur().pos;
+            self.i += 1;
+            Some(p)
+        } else {
+            None
+        }
+    }
+
+    fn fallo_esperado(&self, want: &str) -> Diag {
+        sintaxis(format!("se esperaba {} y hay {}", crate::py::repr(want), self.cur().repr()), self.cur().pos)
+    }
+
+    fn expect_p(&mut self, v: &str) -> R<Pos> {
+        self.eat_p(v).ok_or_else(|| self.fallo_esperado(v))
+    }
+
+    fn expect_kw(&mut self, v: &str) -> R<Pos> {
+        self.eat_kw(v).ok_or_else(|| self.fallo_esperado(v))
+    }
+
+    fn reservada(&self) -> Option<&'static str> {
+        match self.cur().tk {
+            Tk::Kw(k) if RESERVED_FUTURE.contains(&k) => Some(k),
+            _ => None,
+        }
+    }
+
+    fn ident(&mut self, what: &str) -> R<(String, Pos)> {
+        if let Some(k) = self.reservada() {
+            return Err(Diag::nuevo("E0002", "palabra_reservada", format!("'{k}' está reservada para una versión futura de Pacto"),
+                                   self.cur().pos));
+        }
+        match &self.cur().tk {
+            Tk::Ident(s) => {
+                let r = (s.clone(), self.cur().pos);
+                self.i += 1;
+                Ok(r)
+            }
+            _ => Err(self.fallo_esperado(what)),
+        }
+    }
+
+    fn doc_above(&self, line: u32) -> String {
+        let mut out = Vec::new();
+        let mut l = line.wrapping_sub(1);
+        while let Some(d) = self.docs.get(&l) {
+            out.insert(0, d.clone());
+            l = l.wrapping_sub(1);
+        }
+        out.join(" ")
+    }
+
+    // --- programa ---
+    fn programa(&mut self) -> R<Programa> {
+        let pos = self.expect_kw("module")?;
+        let mut path = vec![self.ident("el nombre del módulo")?.0];
+        while self.eat_p(".").is_some() {
+            path.push(self.ident("un nombre")?.0);
+        }
+        let mut nivel = 1;
+        if self.eat_kw("level").is_some() {
+            nivel = match self.cur().tk {
+                Tk::Int(n) => {
+                    self.i += 1;
+                    n
+                }
+                _ => return Err(self.fallo_esperado("un nivel (0 a 3)")),
+            };
+            if !(0..=3).contains(&nivel) {
+                return Err(Diag::nuevo("E0003", "nivel", "el nivel de verificación va de 0 a 3", pos));
+            }
+        }
+        let mut items = Vec::new();
+        while self.cur().tk != Tk::Eof {
+            items.push(self.item()?);
+        }
+        Ok(Programa { nombre: path.join("."), nivel, items, pos })
+    }
+
+    fn item(&mut self) -> R<Item> {
+        let start_line = self.cur().pos.linea;
+        let publica = self.eat_kw("pub").is_some();
+        if self.at_kw("fn") {
+            let mut f = self.fn_decl(publica)?;
+            f.doc = self.doc_above(start_line);
+            return Ok(Item::Fn(f));
+        }
+        if self.at_kw("type") {
+            return self.type_decl(publica);
+        }
+        if self.at_kw("enum") {
+            return self.enum_decl(publica).map(Item::Enum);
+        }
+        if let Some(k) = self.reservada() {
+            return Err(Diag::nuevo("E0002", "palabra_reservada",
+                                   format!("'{k}' está reservada: llegará en una versión posterior de Pacto"), self.cur().pos));
+        }
+        Err(sintaxis(format!("se esperaba fn, type o enum y hay {}", self.valor_repr()), self.cur().pos))
+    }
+
+    /// `repr(self.cur.value)`: el fin del archivo tiene valor None en el prototipo.
+    fn valor_repr(&self) -> String {
+        if self.cur().tk == Tk::Eof { "None".into() } else { self.cur().repr() }
+    }
+
+    fn type_expr(&mut self) -> R<Tipo> {
+        let pos = self.cur().pos;
+        if self.eat_p("(").is_some() {
+            self.expect_p(")")?;
+            return Ok(Tipo { nombre: "()".into(), args: vec![], pos });
+        }
+        let nombre = self.ident("un tipo")?.0;
+        let mut args = Vec::new();
+        if self.eat_p("[").is_some() {
+            args.push(self.type_expr()?);
+            while self.eat_p(",").is_some() {
+                args.push(self.type_expr()?);
+            }
+            self.expect_p("]")?;
+        }
+        Ok(Tipo { nombre, args, pos })
+    }
+
+    fn modo(&mut self) -> Modo {
+        if self.eat_kw("ref").is_some() {
+            Modo::Ref
+        } else if self.eat_kw("mut").is_some() {
+            Modo::Mut
+        } else {
+            Modo::Own
+        }
+    }
+
+    fn fn_decl(&mut self, publica: bool) -> R<Funcion> {
+        let pos = self.expect_kw("fn")?;
+        let nombre = self.ident("el nombre de la función")?.0;
+        self.expect_p("(")?;
+        let mut params = Vec::new();
+        while !self.at_p(")") {
+            let (pnombre, ppos) = self.ident("un parámetro")?;
+            self.expect_p(":")?;
+            let modo = self.modo();
+            let tipo = self.type_expr()?;
+            params.push(Param { nombre: pnombre, modo, tipo, pos: ppos });
+            if self.eat_p(",").is_none() {
+                break;
+            }
+        }
+        self.expect_p(")")?;
+        let mut ret = Tipo { nombre: "()".into(), args: vec![], pos };
+        if self.eat_p("->").is_some() {
+            ret = self.type_expr()?;
+        }
+        let mut efectos = Vec::new();
+        if self.eat_kw("effects").is_some() {
+            self.expect_p("{")?;
+            while !self.at_p("}") {
+                let epos = self.cur().pos;
+                let mut parts = vec![self.ident("un efecto")?.0];
+                self.expect_p(".")?;
+                parts.push(self.ident("un nombre")?.0);
+                efectos.push((parts.join("."), epos));
+                if self.eat_p(",").is_none() {
+                    break;
+                }
+            }
+            self.expect_p("}")?;
+        }
+        let (mut requires, mut ensures) = (Vec::new(), Vec::new());
+        loop {
+            let cpos = self.cur().pos;
+            if self.eat_kw("requires").is_some() {
+                requires.push(self.contrato(cpos)?);
+            } else if self.eat_kw("ensures").is_some() {
+                ensures.push(self.contrato(cpos)?);
+            } else {
+                break;
+            }
+        }
+        let cuerpo = self.block()?;
+        Ok(Funcion { nombre, publica, params, ret, efectos, requires, ensures, cuerpo, doc: String::new(), pos })
+    }
+
+    fn contrato(&mut self, pos: Pos) -> R<Contrato> {
+        let expr = self.expr(false)?;
+        let frase = match &self.cur().tk {
+            Tk::Str(s) => {
+                let s = s.clone();
+                self.i += 1;
+                Some(s)
+            }
+            _ => None,
+        };
+        Ok(Contrato { expr, frase, pos })
+    }
+
+    fn campos(&mut self, cierre: &str) -> R<Vec<Campo>> {
+        let mut campos = Vec::new();
+        while !self.at_p(cierre) {
+            let (nombre, pos) = self.ident("un campo")?;
+            self.expect_p(":")?;
+            campos.push(Campo { nombre, tipo: self.type_expr()?, pos });
+            if self.eat_p(",").is_none() {
+                break;
+            }
+        }
+        self.expect_p(cierre)?;
+        Ok(campos)
+    }
+
+    fn type_decl(&mut self, publica: bool) -> R<Item> {
+        let pos = self.expect_kw("type")?;
+        let nombre = self.ident("el nombre del tipo")?.0;
+        if self.eat_p("=").is_some() {
+            let base = self.type_expr()?;
+            self.expect_kw("where")?;
+            let pred = self.expr(false)?;
+            return Ok(Item::Refinado(Refinado { nombre, publica, base, pred, pos }));
+        }
+        self.expect_p("{")?;
+        let campos = self.campos("}")?;
+        Ok(Item::Registro(Registro { nombre, publica, campos, pos }))
+    }
+
+    fn enum_decl(&mut self, publica: bool) -> R<Enumeracion> {
+        let pos = self.expect_kw("enum")?;
+        let nombre = self.ident("el nombre de la enumeración")?.0;
+        self.expect_p("{")?;
+        let mut variantes = Vec::new();
+        while !self.at_p("}") {
+            let (vnombre, vpos) = self.ident("una variante")?;
+            let mut campos = Vec::new();
+            if self.eat_p("(").is_some() {
+                campos = self.campos(")")?;
+            }
+            variantes.push(Variante { nombre: vnombre, campos, pos: vpos });
+            if self.eat_p(",").is_none() {
+                break;
+            }
+        }
+        self.expect_p("}")?;
+        Ok(Enumeracion { nombre, publica, variantes, pos })
+    }
+
+    // --- bloques y sentencias ---
+    fn block(&mut self) -> R<Bloque> {
+        let pos = self.expect_p("{")?;
+        let (mut stmts, mut cola) = (Vec::new(), None);
+        while !self.at_p("}") {
+            let s = self.stmt()?;
+            if let Stmt::Expr { expr, semi: false, .. } = &s {
+                if self.at_p("}") {
+                    let Stmt::Expr { expr, .. } = s else { unreachable!() };
+                    cola = Some(Box::new(expr));
+                    break;
+                }
+                if !matches!(expr.k, ExprK::If { .. } | ExprK::Match { .. } | ExprK::Block(_) | ExprK::While { .. } | ExprK::For { .. }) {
+                    return Err(sintaxis("falta ';' al final de la sentencia", self.cur().pos)
+                        .con(vec![Arreglo::nuevo("anadir_punto_y_coma", "añade ';'")]));
+                }
+            }
+            stmts.push(s);
+        }
+        self.expect_p("}")?;
+        Ok(Bloque { stmts, cola, pos })
+    }
+
+    fn stmt(&mut self) -> R<Stmt> {
+        let pos = self.cur().pos;
+        if self.eat_kw("let").is_some() {
+            let mutable = self.eat_kw("mut").is_some();
+            let nombre = self.ident("un nombre")?.0;
+            let mut ann = None;
+            if self.eat_p(":").is_some() {
+                ann = Some(self.type_expr()?);
+            }
+            self.expect_p("=")?;
+            let valor = self.expr(false)?;
+            self.expect_p(";")?;
+            return Ok(Stmt::Let { nombre, mutable, ann, valor, pos });
+        }
+        if self.eat_kw("return").is_some() {
+            let mut valor = None;
+            if !self.at_p(";") {
+                valor = Some(self.expr(false)?);
+            }
+            self.expect_p(";")?;
+            return Ok(Stmt::Return { valor, pos });
+        }
+        if self.eat_kw("while").is_some() {
+            let cond = Box::new(self.expr(true)?);
+            let cuerpo = self.block()?;
+            return Ok(Stmt::Expr { expr: Expr { k: ExprK::While { cond, cuerpo }, pos }, semi: false, pos });
+        }
+        if self.eat_kw("for").is_some() {
+            let var = self.ident("una variable")?.0;
+            self.expect_kw("in")?;
+            let inicio = Box::new(self.expr(true)?);
+            let mut fin = None;
+            if self.eat_p("..").is_some() {
+                fin = Some(Box::new(self.expr(true)?));
+            }
+            let cuerpo = self.block()?;
+            return Ok(Stmt::Expr { expr: Expr { k: ExprK::For { var, inicio, fin, cuerpo }, pos }, semi: false, pos });
+        }
+        let e = self.expr(false)?;
+        for op in ["=", "+=", "-=", "*="] {
+            if let Some(oppos) = self.eat_p(op) {
+                let mut valor = self.expr(false)?;
+                self.expect_p(";")?;
+                if !matches!(e.k, ExprK::Var(_) | ExprK::Field { .. } | ExprK::Index { .. }) {
+                    return Err(sintaxis("solo se puede asignar a una variable, un campo o una posición", oppos));
+                }
+                if op != "=" {
+                    valor = Expr { k: ExprK::Bin { op: op[..1].into(), izq: Box::new(e.clone()), der: Box::new(valor) }, pos: oppos };
+                }
+                return Ok(Stmt::Assign { destino: e, valor, pos });
+            }
+        }
+        let semi = self.eat_p(";").is_some();
+        Ok(Stmt::Expr { expr: e, semi, pos })
+    }
+
+    // --- expresiones ---
+    fn expr(&mut self, no_record: bool) -> R<Expr> {
+        let saved = self.no_record;
+        self.no_record = no_record;
+        let r = self.binary(0);
+        self.no_record = saved;
+        r
+    }
+
+    fn op_actual(&self, lvl: usize) -> Option<&'static str> {
+        match self.cur().tk {
+            Tk::P(v) | Tk::Kw(v) if BIN_LEVELS[lvl].contains(&v) => Some(v),
+            _ => None,
+        }
+    }
+
+    fn binary(&mut self, lvl: usize) -> R<Expr> {
+        if lvl == BIN_LEVELS.len() {
+            return self.unary();
+        }
+        let mut left = self.binary(lvl + 1)?;
+        while let Some(op) = self.op_actual(lvl) {
+            let oppos = self.cur().pos;
+            self.i += 1;
+            let right = self.binary(lvl + 1)?;
+            left = Expr { k: ExprK::Bin { op: op.into(), izq: Box::new(left), der: Box::new(right) }, pos: oppos };
+            if lvl == 2 && matches!(self.cur().tk, Tk::P(v) if BIN_LEVELS[2].contains(&v)) {
+                return Err(sintaxis("las comparaciones no se encadenan: usa 'and' entre ellas", self.cur().pos));
+            }
+        }
+        Ok(left)
+    }
+
+    fn unary(&mut self) -> R<Expr> {
+        let pos = self.cur().pos;
+        if self.eat_kw("not").is_some() {
+            return Ok(Expr { k: ExprK::Unary { op: "not", expr: Box::new(self.unary()?) }, pos });
+        }
+        if self.eat_p("-").is_some() {
+            return Ok(Expr { k: ExprK::Unary { op: "-", expr: Box::new(self.unary()?) }, pos });
+        }
+        let p = self.primary()?;
+        self.postfix(p)
+    }
+
+    fn args(&mut self) -> R<Vec<Arg>> {
+        let mut args = Vec::new();
+        while !self.at_p(")") {
+            let pos = self.cur().pos;
+            let modo = self.modo();
+            args.push(Arg { modo, expr: self.expr(false)?, pos });
+            if self.eat_p(",").is_none() {
+                break;
+            }
+        }
+        self.expect_p(")")?;
+        Ok(args)
+    }
+
+    fn postfix(&mut self, mut e: Expr) -> R<Expr> {
+        loop {
+            let pos = self.cur().pos;
+            if self.eat_p("(").is_some() {
+                e = Expr { k: ExprK::Call { callee: Box::new(e), args: self.args()? }, pos };
+            } else if self.eat_p(".").is_some() {
+                let nombre = self.ident("un campo o un método")?.0;
+                if self.eat_p("(").is_some() {
+                    e = Expr { k: ExprK::Method { recv: Box::new(e), nombre, args: self.args()? }, pos };
+                } else {
+                    e = Expr { k: ExprK::Field { base: Box::new(e), nombre }, pos };
+                }
+            } else if self.eat_p("[").is_some() {
+                let idx = self.expr(false)?;
+                self.expect_p("]")?;
+                e = Expr { k: ExprK::Index { base: Box::new(e), idx: Box::new(idx) }, pos };
+            } else if self.eat_p("?").is_some() {
+                e = Expr { k: ExprK::Try(Box::new(e)), pos };
+            } else {
+                return Ok(e);
+            }
+        }
+    }
+
+    fn primary(&mut self) -> R<Expr> {
+        let pos = self.cur().pos;
+        let tk = self.cur().tk.clone();
+        let simple = match &tk {
+            Tk::Int(n) => Some(ExprK::Int(*n)),
+            Tk::Float(x) => Some(ExprK::Float(*x)),
+            Tk::Str(s) => Some(ExprK::Str(s.clone())),
+            Tk::Kw("true") => Some(ExprK::Bool(true)),
+            Tk::Kw("false") => Some(ExprK::Bool(false)),
+            Tk::Kw("result") => Some(ExprK::Var("result".into())),
+            Tk::Kw("value") => Some(ExprK::Var("value".into())),
+            _ => None,
+        };
+        if let Some(k) = simple {
+            self.i += 1;
+            return Ok(Expr { k, pos });
+        }
+        if self.eat_kw("old").is_some() {
+            self.expect_p("(")?;
+            let e = self.expr(false)?;
+            self.expect_p(")")?;
+            self.olds += 1;
+            return Ok(Expr { k: ExprK::Old { expr: Box::new(e), id: self.olds }, pos });
+        }
+        if self.at_p("(") && matches!(self.peek(1).tk, Tk::P(")")) {
+            self.i += 2;
+            return Ok(Expr { k: ExprK::Unit, pos });
+        }
+        if self.eat_p("(").is_some() {
+            let e = self.expr(false)?;
+            self.expect_p(")")?;
+            return Ok(e);
+        }
+        if self.eat_p("[").is_some() {
+            let mut items = Vec::new();
+            while !self.at_p("]") {
+                items.push(self.expr(false)?);
+                if self.eat_p(",").is_none() {
+                    break;
+                }
+            }
+            self.expect_p("]")?;
+            return Ok(Expr { k: ExprK::List(items), pos });
+        }
+        if self.at_p("{") {
+            let b = self.block()?;
+            return Ok(Expr { pos: b.pos, k: ExprK::Block(b) });
+        }
+        if self.eat_kw("if").is_some() {
+            let cond = Box::new(self.expr(true)?);
+            let then = self.block()?;
+            let mut els = None;
+            if self.eat_kw("else").is_some() {
+                if self.at_kw("if") {
+                    let inner = self.primary()?;
+                    els = Some(Bloque { stmts: vec![], pos: inner.pos, cola: Some(Box::new(inner)) });
+                } else {
+                    els = Some(self.block()?);
+                }
+            }
+            return Ok(Expr { k: ExprK::If { cond, then, els }, pos });
+        }
+        if self.eat_kw("match").is_some() {
+            let subj = Box::new(self.expr(true)?);
+            self.expect_p("{")?;
+            let mut brazos = Vec::new();
+            while !self.at_p("}") {
+                let ppos = self.cur().pos;
+                let patron = self.patron()?;
+                self.expect_p("=>")?;
+                let cuerpo = self.expr(false)?;
+                brazos.push(Brazo { patron, cuerpo, pos: ppos });
+                if self.eat_p(",").is_none() {
+                    break;
+                }
+            }
+            self.expect_p("}")?;
+            return Ok(Expr { k: ExprK::Match { subj, brazos }, pos });
+        }
+        if let Tk::Ident(nombre) = tk {
+            self.i += 1;
+            let es_registro = nombre.chars().next().is_some_and(char::is_uppercase) && !self.no_record && self.at_p("{")
+                && matches!(self.peek(1).tk, Tk::Ident(_)) && matches!(self.peek(2).tk, Tk::P(":"));
+            if es_registro {
+                self.expect_p("{")?;
+                let mut campos = Vec::new();
+                while !self.at_p("}") {
+                    let (fnombre, fpos) = self.ident("un nombre")?;
+                    self.expect_p(":")?;
+                    campos.push((fnombre, self.expr(false)?, fpos));
+                    if self.eat_p(",").is_none() {
+                        break;
+                    }
+                }
+                self.expect_p("}")?;
+                return Ok(Expr { k: ExprK::RecordLit { nombre, campos }, pos });
+            }
+            return Ok(Expr { k: ExprK::Var(nombre), pos });
+        }
+        if let Some(k) = self.reservada() {
+            return Err(Diag::nuevo("E0002", "palabra_reservada", format!("'{k}' está reservada para una versión futura de Pacto"), pos));
+        }
+        Err(sintaxis(format!("se esperaba una expresión y hay {}", self.cur().repr()), pos))
+    }
+
+    fn patron(&mut self) -> R<Patron> {
+        let pos = self.cur().pos;
+        let lit = match &self.cur().tk {
+            Tk::Int(n) => Some(Lit::Int(*n)),
+            Tk::Str(s) => Some(Lit::Str(s.clone())),
+            Tk::Kw("true") => Some(Lit::Bool(true)),
+            Tk::Kw("false") => Some(Lit::Bool(false)),
+            _ => None,
+        };
+        if let Some(l) = lit {
+            self.i += 1;
+            return Ok(Patron { k: PatronK::Lit(l), pos });
+        }
+        if self.eat_p("-").is_some() {
+            return match self.cur().tk {
+                Tk::Int(n) => {
+                    self.i += 1;
+                    Ok(Patron { k: PatronK::Lit(Lit::Int(-n)), pos })
+                }
+                _ => Err(self.fallo_esperado("INT")),
+            };
+        }
+        let mut nombre = self.ident("un patrón")?.0;
+        if nombre == "_" {
+            return Ok(Patron { k: PatronK::Wild, pos });
+        }
+        let mut enumeracion = None;
+        if self.eat_p(".").is_some() {
+            enumeracion = Some(nombre);
+            nombre = self.ident("una variante")?.0;
+        }
+        if enumeracion.is_none() && !["Some", "None", "Ok", "Err"].contains(&nombre.as_str())
+            && !nombre.chars().next().is_some_and(char::is_uppercase)
+        {
+            return Ok(Patron { k: PatronK::Bind(nombre), pos });
+        }
+        let mut subs = Vec::new();
+        if self.eat_p("(").is_some() {
+            while !self.at_p(")") {
+                subs.push(self.patron()?);
+                if self.eat_p(",").is_none() {
+                    break;
+                }
+            }
+            self.expect_p(")")?;
+        }
+        Ok(Patron { k: PatronK::Variant { enumeracion, nombre, subs }, pos })
+    }
+}

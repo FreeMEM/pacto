@@ -44,6 +44,7 @@ Todo tipo tiene un tamaño y un significado explícitos: no hay `int` a secas, n
 | --- | --- | --- |
 | `U8` `U16` `U32` `U64` | Enteros sin signo | Se copia |
 | `I8` `I16` `I32` `I64` | Enteros con signo | Se copia |
+| `F32` `F64` | Números con decimales, IEEE 754 (solo en el compilador de Rust, ver abajo) | Se copia |
 | `Bool` | `true` o `false` | Se copia |
 | `()` | Unidad: sin valor | Se copia |
 | `Text` | Texto UTF-8 | Se mueve |
@@ -52,6 +53,15 @@ Todo tipo tiene un tamaño y un significado explícitos: no hay `int` a secas, n
 | `Result[T, E]` | `Ok(x)` o `Err(e)` | Se copia si `T` y `E` se copian |
 | `Key[K]` | Una llave del sistema (ver Efectos y llaves) | Se mueve; nunca se fabrica |
 | Registros y enumeraciones | Definidos por el programa | Se mueven, salvo enumeraciones sin datos |
+
+**Números con decimales (solo en el compilador de Rust).** `F32` y `F64` siguen IEEE 754 al pie de la letra, sin `fast-math`, y dan lo mismo en el intérprete, en x86-64 y en ARM64. El prototipo de Python y el patio no los entienden.
+
+- Se escriben con punto y al menos un dígito a cada lado (`1.5`, `0.25`), con exponente si hace falta (`1.0e-9`). `1.` y `.5` no son números, para que `0..3` siga siendo un rango. Sin otro tipo que lo fije, un decimal es `F64`.
+- `+ - * /` y `-x` entre decimales del mismo tipo. `%` no existe para decimales. Mezclar enteros y decimales, o `F32` y `F64`, es E0707: se convierte con `.to_f64()` o `.to_f32()`.
+- Dividir entre cero no para el programa: da `inf`, `-inf` o `NaN`. `NaN` no es igual a nada, ni a sí mismo; con él, toda comparación es falsa salvo `!=`.
+- Métodos: `.sqrt()`, `.abs()`, `.to_f64()`, `.to_f32()` (también en los enteros), `.to_i64()` (trunca hacia cero; con `NaN` o fuera de `I64` para el programa con R0003) y `.to_text()`.
+- `print` y `.to_text()` escriben el número más corto que vuelve a dar el mismo valor: `1.0`, `0.1`, `1e-7`, `inf`, `NaN`.
+- Un decimal no puede ir en un patrón de `match`, ni servir de índice ni de rango.
 
 Registros, enumeraciones y tipos refinados:
 
@@ -159,6 +169,8 @@ fn bump(c: mut Counter, by: U32)
 | 2 | Como el 1 | Contratos frente a miles de entradas generadas |
 | 3 | Como el 1 | Prueba formal con un solucionador SMT; sin comprobaciones en ejecución |
 
+**Comprobaciones demostradas.** El ejecutable de `pacto build` comprueba en cada operación los desbordamientos, las divisiones por cero, los índices y los rangos de enteros. Las que el compilador demuestra que nunca fallan, las quita. Para eso usa las condiciones de `if`, `while` y `for`, `and`, `len()`, los `requires` y los refinados cuyo `where` compara `value` con números. Por ejemplo, dentro de `while i < xs.len()` el índice `xs[i]` no se comprueba, y `requires a.len() == de.len()` sirve para indexar `a` con lo que vale para `de`. Ante la duda, la comprobación se queda. `pacto modelo programa.pacto --comprobaciones` dice cuántas se quitaron y dónde quedan las demás. `pacto run` las hace todas.
+
 La anotación de coste (`cost time O(n), memory 512`) del diseño general queda para una versión posterior.
 
 ## Memoria: propiedad y préstamos
@@ -175,6 +187,7 @@ Cada valor tiene un único dueño y no hay recolector de basura. Las reglas son 
 - **Uso tras mover** (E0501). Un valor entregado ya no se puede usar; el arreglo sugerido es prestarlo con `ref`.
 - **Nada se entrega dentro de un bucle** (E0504) si se definió fuera: en la segunda vuelta ya no existiría.
 - **Un préstamo no se devuelve** (E0503) **ni se entrega** (E0502). Para eso están los valores propios.
+- **Lo que se presta con `mut` no se presta a la vez de otra forma** (E0505). En una llamada, lo prestado con `mut` no va en ningún otro argumento, ni entero ni una parte: `crece(mut l, ref l)`, `mm(mut l, mut l)` y `dos(mut r, ref r.a)` no compilan. Dos `ref` de lo mismo sí. Y dentro de `for x in l`, que presta `l` para leerla, `l` no cambia: ni se asigna, ni `push`/`pop`, ni se presta con `mut`. Así una función nunca ve cambiar lo que lee por otro camino, y el compilador marca todos sus préstamos como que no se solapan (`noalias`), lo que le deja optimizar como en Fortran o en Rust. La regla mira la variable de la que cuelga cada argumento: `r.a` y `r.b` cuentan como lo mismo.
 - **Mutabilidad explícita** (E0401, E0402). Solo se asigna, se usa `push`/`pop` o se presta con `mut` lo declarado `let mut` o recibido como `mut`.
 - **Leer un campo** de un registro da una copia del campo en el prototipo; el compilador definitivo decidirá si eso es un movimiento parcial.
 
@@ -235,7 +248,7 @@ error[E0201] 'print' sobre una llave Console usa el efecto 'console.print', que 
 | E0201–E0204 | Efecto no declarado, efecto en un contrato, efecto desconocido, `old` fuera de `ensures` |
 | E0301–E0304 | Llave fabricada o nombre del sistema redefinido, llave guardada en un registro o escondida en una lista, `Option` o `Result`, llave mutable, llave devuelta |
 | E0401–E0403 | Asignar a algo inmutable, prestar con `mut` algo inmutable, modo de paso distinto de la firma |
-| E0501–E0504 | Uso tras mover, entregar un préstamo, devolver un préstamo, mover dentro de un bucle |
+| E0501–E0505 | Uso tras mover, entregar un préstamo, devolver un préstamo, mover dentro de un bucle, prestar con `mut` algo que también se lee o se recorre |
 | E0601 | `match` incompleto |
 | E0701–E0707 | Número de argumentos, campos, tipo desconocido, `?` mal usado, falta el retorno, tipos incompatibles |
 | E0801 | `main` mal formado |
@@ -379,6 +392,7 @@ Los 18 programas se ejecutaron con el prototipo y los 18 dan el resultado espera
 | `f09` a `f11`, `f13`, `f15` | `requires`, tipo refinado, `ensures`, desbordamiento de `U8`, recursión que nunca llega a su caso final | Se detienen al ejecutar: R0001, R0006, R0002, R0003, R0009 |
 | `f12` | Programa hostil que intenta leer `../secreto.txt` con una llave limitada a `datos/` | Recibe `Err(IoError.Denied)` y no lee nada |
 | `f17`, `f18` | Una función que devuelve la llave amplia en lugar de la limitada; dos llaves escondidas en una lista | No compilan: E0304, E0302 |
+| `f19` | Presta la misma lista para cambiarla y para leerla en la misma llamada | No compila: E0505 |
 
 El ejemplo más completo, `gastos.pacto`:
 
