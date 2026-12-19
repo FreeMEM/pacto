@@ -7,6 +7,7 @@
 //! de 128 bits no se siguen, y si el análisis no converge la función se deja como estaba.
 
 use crate::*;
+use pacto_comprobar::tipado::{TExpr, TK};
 use std::collections::{BTreeMap, HashMap, HashSet};
 
 /// Lo que quitó `demostrar` y lo que queda.
@@ -242,6 +243,58 @@ fn aritmetica(op: &str, a: Iv, b: Iv) -> Option<Iv> {
 struct Analisis<'a> {
     prog: &'a TPrograma,
     f: &'a FuncionMir,
+}
+
+/// El intervalo que da el predicado de un refinado si es una cadena de `and` que compara `value` con constantes
+/// (`value <= 100`, `1 <= value`); con otra forma, `None`.
+fn intervalo_refinado(prog: &TPrograma, nombre: &str) -> Option<Iv> {
+    let r = prog.refinados.iter().find(|r| r.nombre == nombre)?;
+    let TN::Int(t) = prog.base(&r.base) else { return None };
+    let lim = limites(t)?;
+    fn sin_conv(e: &TExpr) -> &TExpr {
+        match &e.k {
+            TK::Conv(x) => sin_conv(x),
+            _ => e,
+        }
+    }
+    fn hojas(e: &TExpr, r: &pacto_comprobar::tipado::TRefinado, iv: Iv) -> Option<Iv> {
+        match &e.k {
+            TK::Y(a, b) => hojas(b, r, hojas(a, r, iv)?),
+            TK::Cmp(op, a, b) => {
+                let es_value = |x: &TExpr| matches!(sin_conv(x).k, TK::Local(id, _) if r.locales[id].nombre == "value");
+                let constante = |x: &TExpr| match sin_conv(x).k {
+                    TK::Int(k) => Some(k),
+                    _ => None,
+                };
+                // `value op k`, o `k op value` dado la vuelta.
+                let (op, k) = if es_value(a) {
+                    (*op, constante(b)?)
+                } else if es_value(b) {
+                    let op = match *op {
+                        "<" => ">",
+                        "<=" => ">=",
+                        ">" => "<",
+                        ">=" => "<=",
+                        o => o,
+                    };
+                    (op, constante(a)?)
+                } else {
+                    return None;
+                };
+                let c = match op {
+                    "<" => (i128::MIN, k.checked_sub(1)?),
+                    "<=" => (i128::MIN, k),
+                    ">" => (k.checked_add(1)?, i128::MAX),
+                    ">=" => (k, i128::MAX),
+                    "==" => (k, k),
+                    _ => return None,
+                };
+                corta(iv, c)
+            }
+            _ => None,
+        }
+    }
+    hojas(&r.pred, r, lim)
 }
 
 fn usa_op(o: &Op, r: &mut HashSet<LocalId>) {
@@ -726,6 +779,20 @@ impl Analisis<'_> {
 
     /// Lo que se sabe después de una comprobación que no paró el programa.
     fn tras_check(&self, e: &mut Estado, c: &Check) {
+        match c {
+            Check::Requires { cond: Op::Lugar(l), .. } | Check::Ensures { cond: Op::Lugar(l), .. } if l.proy.is_empty() => {
+                if let Some((v, _)) = e.conds.get(&l.local).cloned() {
+                    self.aplica(e, &v);
+                }
+            }
+            Check::Refinado { nombre, v: Op::Lugar(l), .. } if l.proy.is_empty() => {
+                if let Some(r) = intervalo_refinado(self.prog, nombre) {
+                    let iv = self.iv_local(e, l.local).and_then(|a| corta(a, r));
+                    self.fija(e, l.local, iv.or(Some(r)));
+                }
+            }
+            _ => {}
+        }
         if let Check::Indice { lista, i, .. } = c
             && lista.proy.is_empty()
             && let Some(ti) = Self::termino(i)
@@ -878,7 +945,16 @@ impl Analisis<'_> {
             return Some(entrada);
         }
         let vivos = vivos(self.f);
-        entrada[0] = Some(Estado::default());
+        // Un parámetro de tipo refinado ya se comprobó en la llamada.
+        let mut inicio = Estado::default();
+        for x in 0..self.f.n_params {
+            if let TN::Refin(n) = &self.f.locales[x].ty
+                && let Some(iv) = intervalo_refinado(self.prog, n)
+            {
+                self.fija(&mut inicio, x, Some(iv));
+            }
+        }
+        entrada[0] = Some(inicio);
         let mut pendientes = vec![0usize];
         let mut vueltas = 0;
         while let Some(b) = pendientes.pop() {

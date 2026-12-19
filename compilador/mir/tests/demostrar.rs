@@ -140,3 +140,26 @@ fn programas_reales_en_poco_tiempo() {
         assert!(ini.elapsed().as_secs_f64() < 2.0, "{} tarda {:?}", p.display(), ini.elapsed());
     }
 }
+
+#[test]
+fn requires_de_largos_iguales_quita_indice() {
+    let src = "module t\nfn f(de: ref List[U64], a: mut List[U64])\n    requires a.len() == de.len()\n{\n    let mut i: U64 = 0;\n    while i < de.len() {\n        a[i] = de[i];\n        i += 1;\n    }\n}\nfn main() {\n    let v: List[U64] = [1];\n    let mut w: List[U64] = [0];\n    f(ref v, mut w);\n}\n";
+    let (m, _) = tras(src);
+    let f = funcion(&m, "f");
+    assert!(!f.contains("check indice"), "{m}");
+    assert!(f.contains("check requires f"), "{m}");
+}
+
+#[test]
+fn refinado_acota_el_parametro() {
+    let src = "module t\ntype Pct = U8 where value <= 100\nfn f(p: Pct) -> U8 {\n    p + 100\n}\nfn main() {\n    let y = f(Pct(5));\n}\n";
+    let (m, _) = tras(src);
+    assert!(!funcion(&m, "f").contains("check desborde"), "{m}");
+}
+
+#[test]
+fn refinado_con_otra_forma_no_acota() {
+    let src = "module t\ntype Par = U8 where value % 2 == 0\nfn f(p: Par) -> U8 {\n    p + 100\n}\nfn main() {\n    let y = f(Par(4));\n}\n";
+    let (m, _) = tras(src);
+    assert!(funcion(&m, "f").contains("check desborde + U8"), "{m}");
+}
