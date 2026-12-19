@@ -1,0 +1,17 @@
+module fallos.devolver
+
+// Devolver una llave haría subir la autoridad por la pila: quien llama a 'elegir'
+// ya no sabe, leyendo su propio código, qué carpeta toca la llave que recibe.
+// Las llaves solo bajan, de main a quien las usa.
+fn elegir(datos: Key[FsRead], todo: Key[FsRead], grande: Bool) -> Key[FsRead] {
+    if grande { todo } else { datos }
+}
+
+fn main(out: Key[Console], disk: Key[FsRead]) -> Result[(), IoError]
+    effects { console.print, fs.read }
+{
+    let datos = disk.restrict("datos");
+    let k = elegir(datos, disk, true);
+    out.print(k.read_text("secreto.txt")?);
+    Ok(())
+}

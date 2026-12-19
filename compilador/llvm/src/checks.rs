@@ -1,0 +1,181 @@
+//! Cada `Check` de la MIR: la condición y, en una rama fría, la trampa con el mensaje exacto del intérprete.
+
+use crate::funcion::{nombre_llvm, F};
+use crate::Gen;
+use pacto_mir::*;
+
+impl F<'_, '_> {
+    /// Si `ok` es falso, salta a un bloque frío que hace `trampa` y no vuelve.
+    fn si_no(&mut self, ok: &str, trampa: impl FnOnce(&mut Self)) {
+        let (bien, mal) = (self.c.l(), self.c.l());
+        self.c.i(format!("br i1 {ok}, label %{bien}, label %{mal}"));
+        self.c.etiqueta(&mal);
+        trampa(self);
+        self.c.i("unreachable");
+        self.c.etiqueta(&bien);
+    }
+
+    fn fija(&mut self, codigo: &str, msg: &str, pos: pacto_sintaxis::Pos, en: Option<&str>) {
+        let co = self.g.cad_args(codigo);
+        let m = self.g.cad_args(msg);
+        let f = self.nombre_fn(en);
+        self.c.i(format!("call void @pacto_trampa_fija({co}, {m}, i32 {}, i32 {}, {f})", pos.linea, pos.columna));
+    }
+
+    /// Trampa con un mensaje que se escribe en ejecución: `partes` se van añadiendo a un texto nuevo.
+    fn con_texto(&mut self, codigo: &str, pos: pacto_sintaxis::Pos, en: Option<&str>, partes: impl FnOnce(&mut Self, &str)) {
+        let o = self.c.alloca("%vec");
+        self.c.i(format!("store %vec zeroinitializer, ptr {o}"));
+        partes(self, &o);
+        let co = self.g.cad_args(codigo);
+        let f = self.nombre_fn(en);
+        self.c.i(format!("call void @pacto_trampa({co}, ptr {o}, i32 {}, i32 {}, {f})", pos.linea, pos.columna));
+    }
+
+    /// Llama a `pacto_trampa_desborde` con un valor exacto en `i128`.
+    fn desborde(&mut self, v128: &str, t: IntT, pos: pacto_sintaxis::Pos, en: Option<&str>) {
+        let lo = self.c.t();
+        self.c.i(format!("{lo} = trunc i128 {v128} to i64"));
+        let sh = self.c.op("lshr", "i128", v128, "64");
+        let hi = self.c.t();
+        self.c.i(format!("{hi} = trunc i128 {sh} to i64"));
+        let f = self.nombre_fn(en);
+        self.c.i(format!(
+            "call void @pacto_trampa_desborde(i64 {lo}, i64 {hi}, i32 {}, i32 {}, i32 {}, i32 {}, {f})",
+            t.bits, t.con_signo as i32, pos.linea, pos.columna
+        ));
+    }
+
+    fn a_i128(&mut self, v: &str, t: IntT) -> String {
+        if t.bits == 128 {
+            return v.into();
+        }
+        let r = self.c.t();
+        self.c.i(format!("{r} = {} i{} {v} to i128", if t.con_signo { "sext" } else { "zext" }, t.bits));
+        r
+    }
+
+    pub fn check(&mut self, ch: &Check) {
+        match ch {
+            Check::Desborde { op, a, b, t, pos } => {
+                let lt = format!("i{}", t.bits);
+                let (x, y) = (self.op(a), self.op(b));
+                let ok = if *op == "/" {
+                    let (min, _) = t.rango();
+                    let es_min = self.c.op("icmp eq", &lt, &x, &Gen::constante(min, *t));
+                    let es_m1 = self.c.op("icmp eq", &lt, &y, "-1");
+                    let ambos = self.c.op("and", "i1", &es_min, &es_m1);
+                    self.c.op("xor", "i1", &ambos, "true")
+                } else {
+                    let nombre = match *op {
+                        "+" => "add",
+                        "-" => "sub",
+                        _ => "mul",
+                    };
+                    let intr = format!("llvm.{}{nombre}.with.overflow.{lt}", if t.con_signo { "s" } else { "u" });
+                    self.g.intrinsecos.insert(format!("declare {{ {lt}, i1 }} @{intr}({lt}, {lt})"));
+                    let r = self.c.t();
+                    self.c.i(format!("{r} = call {{ {lt}, i1 }} @{intr}({lt} {x}, {lt} {y})"));
+                    let ov = self.c.t();
+                    self.c.i(format!("{ov} = extractvalue {{ {lt}, i1 }} {r}, 1"));
+                    self.c.op("xor", "i1", &ov, "true")
+                };
+                let (op, t, pos) = (*op, *t, *pos);
+                self.si_no(&ok, |s| {
+                    let (xa, ya) = (s.a_i128(&x, t), s.a_i128(&y, t));
+                    let exacto = match op {
+                        "+" => s.c.op("add", "i128", &xa, &ya),
+                        "-" => s.c.op("sub", "i128", &xa, &ya),
+                        "*" => s.c.op("mul", "i128", &xa, &ya),
+                        _ => s.c.op("sub", "i128", "0", &xa),
+                    };
+                    s.desborde(&exacto, t, pos, None);
+                });
+            }
+            Check::DivCero { b, pos } => {
+                let t = self.g.entero(&self.tipo_op(b)).expect("entero");
+                let y = self.op(b);
+                let ok = self.c.op("icmp ne", &format!("i{}", t.bits), &y, "0");
+                let pos = *pos;
+                self.si_no(&ok, |s| s.fija("R0005", "división por cero", pos, None));
+            }
+            Check::Indice { lista, i, pos } => {
+                let it = self.g.entero(&self.tipo_op(i)).expect("índice entero");
+                let p = self.dir(lista);
+                let iv = self.op(i);
+                let ok = self.en_rango(&p, &iv, it);
+                let pos = *pos;
+                self.si_no(&ok, |s| {
+                    let lp = s.c.gep("%vec", &p, "i32 0, i32 1");
+                    let len = s.c.load("i64", &lp);
+                    let i64v = Gen::a_i64(&mut s.c, &iv, it);
+                    s.con_texto("R0004", pos, None, |s, o| {
+                        s.g.empuja(&mut s.c, o, "índice ");
+                        s.c.i(format!("call void @pacto_texto_empuja_entero(ptr {o}, i64 {i64v}, i32 {})", (!it.con_signo) as i32));
+                        s.g.empuja(&mut s.c, o, " fuera de la lista de ");
+                        s.c.i(format!("call void @pacto_texto_empuja_entero(ptr {o}, i64 {len}, i32 1)"));
+                        s.g.empuja(&mut s.c, o, " elementos");
+                    });
+                });
+            }
+            Check::Rango { v, de, a, pos, en } => {
+                let x = self.op(v);
+                let x128 = self.a_i128(&x, *de);
+                let (lo, hi) = a.rango();
+                let c1 = self.c.op("icmp sge", "i128", &x128, &lo.to_string());
+                let c2 = self.c.op("icmp sle", "i128", &x128, &hi.to_string());
+                let ok = self.c.op("and", "i1", &c1, &c2);
+                let (a, pos, en) = (*a, *pos, en.clone());
+                self.si_no(&ok, |s| s.desborde(&x128, a, pos, en.as_deref()));
+            }
+            Check::Refinado { nombre, v, pos, en } => {
+                let t = self.tipo_op(v);
+                let lt = self.g.ty(&t);
+                let x = self.op(v);
+                let p = self.c.alloca(&lt);
+                self.c.i(format!("store {lt} {x}, ptr {p}"));
+                let ok = self.c.t();
+                self.c.i(format!("{ok} = call i1 {}(ptr {p})", nombre_llvm(&fn_refinado(nombre))));
+                let (pos, en, nombre) = (*pos, en.clone(), nombre.clone());
+                self.si_no(&ok, |s| {
+                    s.con_texto("R0006", pos, en.as_deref(), |s, o| {
+                        s.g.empuja(&mut s.c, o, "el valor ");
+                        s.g.mostrar_dentro(&mut s.c, o, &p, &t);
+                        s.g.empuja(&mut s.c, o, &format!(" no cumple la condición de {nombre}"));
+                    });
+                });
+            }
+            Check::Requires { f, cond, frase, pos } => {
+                let ok = self.op(cond);
+                let why = frase.as_ref().filter(|s| !s.is_empty()).map(|s| format!(": {s}")).unwrap_or_default();
+                let msg = format!("no se cumple 'requires' de '{f}' al llamarla{why}");
+                let pos = *pos;
+                self.si_no(&ok, |s| s.fija("R0001", &msg, pos, None));
+            }
+            Check::Ensures { f, cond, frase, resultado, pos } => {
+                let ok = self.op(cond);
+                let why = frase.as_ref().filter(|s| !s.is_empty()).map(|s| format!(": {s}")).unwrap_or_default();
+                let (f, pos) = (f.clone(), *pos);
+                let t = self.tipo_op(resultado);
+                let p = self.ptr_op(resultado);
+                self.si_no(&ok, |s| {
+                    s.con_texto("R0002", pos, None, |s, o| {
+                        s.g.empuja(&mut s.c, o, &format!("'{f}' devolvió "));
+                        s.g.mostrar_dentro(&mut s.c, o, &p, &t);
+                        s.g.empuja(&mut s.c, o, &format!(" y no cumple su 'ensures'{why}"));
+                    });
+                });
+            }
+            Check::Recursion { f, pos } => {
+                let d = self.c.load("i64", "@pacto.prof");
+                let ok = self.c.op("icmp ult", "i64", &d, "2000");
+                let pos = *pos;
+                let callee = self.g.cad_args(f);
+                self.si_no(&ok, |s| {
+                    let fname = s.nombre_fn(None);
+                    s.c.i(format!("call void @pacto_trampa_recursion({callee}, i64 {d}, i32 {}, i32 {}, {fname})", pos.linea, pos.columna));
+                });
+            }
+        }
+    }
+}

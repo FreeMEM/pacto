@@ -1,0 +1,379 @@
+{
+ "archivo": "compilador/oro/extra/disco.pacto",
+ "fuente": "module extra.disco\n// Funciona: lee, lista y no deja escribir fuera ni en una carpeta.\nfn main(out: Key[Console], disk: Key[FsRead], w: Key[FsWrite]) -> Result[(), IoError]\n    effects { console.print, fs.read, fs.write }\n{\n    let d = disk.restrict(\"datos\");\n    let texto = d.read_text(\"gastos.csv\")?;\n    out.print(texto.lines().len());\n    out.print(d.list(\".\"));\n    out.print(d.read_text(\"no_existe.txt\"));\n    out.print(d.read_text(\"../secreto.txt\"));\n    out.print(d.read_text(\"/etc/hostname\"));\n    out.print(w.write_text(\"../fuera.txt\", \"no\"));\n    out.print(w.write_text(\"datos\", \"no\"));\n    let solo = w.restrict(\"datos\");\n    out.print(d.read_text(\".\"));\n    Err(IoError.NotFound)\n}\n",
+ "modelo": {
+  "modulo": "extra.disco",
+  "nivel": 1,
+  "funciones": [
+   {
+    "nombre": "main",
+    "pub": false,
+    "doc": "",
+    "linea": 3,
+    "parametros": [
+     {
+      "nombre": "out",
+      "modo": "own",
+      "tipo": "Key[Console]"
+     },
+     {
+      "nombre": "disk",
+      "modo": "own",
+      "tipo": "Key[FsRead]"
+     },
+     {
+      "nombre": "w",
+      "modo": "own",
+      "tipo": "Key[FsWrite]"
+     }
+    ],
+    "devuelve": "Result[(), IoError]",
+    "efectos": [
+     "console.print",
+     "fs.read",
+     "fs.write"
+    ],
+    "pura": false,
+    "requires": [],
+    "ensures": [],
+    "restricciones": [
+     {
+      "de": "disk",
+      "a": "d",
+      "llave": "FsRead",
+      "carpeta": "datos",
+      "linea": 6
+     },
+     {
+      "de": "w",
+      "a": "solo",
+      "llave": "FsWrite",
+      "carpeta": "datos",
+      "linea": 15
+     }
+    ],
+    "usos_de_llave": [
+     {
+      "variable": "d",
+      "llave": "FsRead",
+      "metodo": "read_text",
+      "efecto": "fs.read",
+      "linea": 16
+     },
+     {
+      "variable": "out",
+      "llave": "Console",
+      "metodo": "print",
+      "efecto": "console.print",
+      "linea": 16
+     },
+     {
+      "variable": "d",
+      "llave": "FsRead",
+      "metodo": "list",
+      "efecto": "fs.read",
+      "linea": 9
+     },
+     {
+      "variable": "w",
+      "llave": "FsWrite",
+      "metodo": "write_text",
+      "efecto": "fs.write",
+      "linea": 14
+     }
+    ],
+    "llamadas": [],
+    "explicacion": [
+     "Recibe out, una llave de la consola, disk, una llave de lectura de disco y w, una llave de escritura en disco.",
+     "Devuelve Result[(), IoError].",
+     "Puede escribir en pantalla, leer archivos y escribir archivos.",
+     "Limita su llave de lectura de disco a la carpeta datos/.",
+     "Limita su llave de escritura en disco a la carpeta datos/."
+    ]
+   }
+  ],
+  "tipos": [],
+  "llaves_pedidas": [
+   "Console",
+   "FsRead",
+   "FsWrite"
+  ]
+ },
+ "eventos": [
+  {
+   "id": 0,
+   "t": "llamada",
+   "nivel": 0,
+   "fn": "main",
+   "desde": null,
+   "args": {
+    "out": {
+     "modo": "own",
+     "valor": "<llave Console>"
+    },
+    "disk": {
+     "modo": "own",
+     "valor": "<llave FsRead: raíz>"
+    },
+    "w": {
+     "modo": "own",
+     "valor": "<llave FsWrite: raíz>"
+    }
+   }
+  },
+  {
+   "id": 1,
+   "t": "restriccion",
+   "nivel": 1,
+   "fn": "main",
+   "llave": "<llave FsRead: raíz>",
+   "variable": "disk",
+   "nueva": "<llave FsRead: datos/>"
+  },
+  {
+   "id": 2,
+   "t": "efecto",
+   "nivel": 1,
+   "fn": "main",
+   "efecto": "fs.read",
+   "metodo": "read_text",
+   "llave": "<llave FsRead: datos/>",
+   "variable": "d",
+   "detalle": [
+    "\"gastos.csv\""
+   ],
+   "resultado": "Ok(\"# concepto;céntimos\nCafé;180\nLibro de Rust;3995\nesta línea está mal\nCine;850\nTaxi;abc…"
+  },
+  {
+   "id": 3,
+   "t": "efecto",
+   "nivel": 1,
+   "fn": "main",
+   "efecto": "console.print",
+   "metodo": "print",
+   "llave": "<llave Console>",
+   "variable": "out",
+   "detalle": [
+    "6"
+   ],
+   "resultado": "()"
+  },
+  {
+   "id": 4,
+   "t": "efecto",
+   "nivel": 1,
+   "fn": "main",
+   "efecto": "fs.read",
+   "metodo": "list",
+   "llave": "<llave FsRead: datos/>",
+   "variable": "d",
+   "detalle": [
+    "\".\""
+   ],
+   "resultado": "Ok([\"gastos.csv\"])"
+  },
+  {
+   "id": 5,
+   "t": "efecto",
+   "nivel": 1,
+   "fn": "main",
+   "efecto": "console.print",
+   "metodo": "print",
+   "llave": "<llave Console>",
+   "variable": "out",
+   "detalle": [
+    "Ok([\"gastos.csv\"])"
+   ],
+   "resultado": "()"
+  },
+  {
+   "id": 6,
+   "t": "efecto",
+   "nivel": 1,
+   "fn": "main",
+   "efecto": "fs.read",
+   "metodo": "read_text",
+   "llave": "<llave FsRead: datos/>",
+   "variable": "d",
+   "detalle": [
+    "\"no_existe.txt\""
+   ],
+   "resultado": "Err(IoError.NotFound)"
+  },
+  {
+   "id": 7,
+   "t": "efecto",
+   "nivel": 1,
+   "fn": "main",
+   "efecto": "console.print",
+   "metodo": "print",
+   "llave": "<llave Console>",
+   "variable": "out",
+   "detalle": [
+    "Err(IoError.NotFound)"
+   ],
+   "resultado": "()"
+  },
+  {
+   "id": 8,
+   "t": "efecto",
+   "nivel": 1,
+   "fn": "main",
+   "efecto": "fs.read",
+   "metodo": "read_text",
+   "llave": "<llave FsRead: datos/>",
+   "variable": "d",
+   "detalle": [
+    "\"../secreto.txt\""
+   ],
+   "resultado": "Err(IoError.Denied)"
+  },
+  {
+   "id": 9,
+   "t": "efecto",
+   "nivel": 1,
+   "fn": "main",
+   "efecto": "console.print",
+   "metodo": "print",
+   "llave": "<llave Console>",
+   "variable": "out",
+   "detalle": [
+    "Err(IoError.Denied)"
+   ],
+   "resultado": "()"
+  },
+  {
+   "id": 10,
+   "t": "efecto",
+   "nivel": 1,
+   "fn": "main",
+   "efecto": "fs.read",
+   "metodo": "read_text",
+   "llave": "<llave FsRead: datos/>",
+   "variable": "d",
+   "detalle": [
+    "\"/etc/hostname\""
+   ],
+   "resultado": "Err(IoError.Denied)"
+  },
+  {
+   "id": 11,
+   "t": "efecto",
+   "nivel": 1,
+   "fn": "main",
+   "efecto": "console.print",
+   "metodo": "print",
+   "llave": "<llave Console>",
+   "variable": "out",
+   "detalle": [
+    "Err(IoError.Denied)"
+   ],
+   "resultado": "()"
+  },
+  {
+   "id": 12,
+   "t": "efecto",
+   "nivel": 1,
+   "fn": "main",
+   "efecto": "fs.write",
+   "metodo": "write_text",
+   "llave": "<llave FsWrite: raíz>",
+   "variable": "w",
+   "detalle": [
+    "\"../fuera.txt\"",
+    "\"no\""
+   ],
+   "resultado": "Err(IoError.Denied)"
+  },
+  {
+   "id": 13,
+   "t": "efecto",
+   "nivel": 1,
+   "fn": "main",
+   "efecto": "console.print",
+   "metodo": "print",
+   "llave": "<llave Console>",
+   "variable": "out",
+   "detalle": [
+    "Err(IoError.Denied)"
+   ],
+   "resultado": "()"
+  },
+  {
+   "id": 14,
+   "t": "efecto",
+   "nivel": 1,
+   "fn": "main",
+   "efecto": "fs.write",
+   "metodo": "write_text",
+   "llave": "<llave FsWrite: raíz>",
+   "variable": "w",
+   "detalle": [
+    "\"datos\"",
+    "\"no\""
+   ],
+   "resultado": "Err(IoError.Invalid(\"Is a directory\"))"
+  },
+  {
+   "id": 15,
+   "t": "efecto",
+   "nivel": 1,
+   "fn": "main",
+   "efecto": "console.print",
+   "metodo": "print",
+   "llave": "<llave Console>",
+   "variable": "out",
+   "detalle": [
+    "Err(IoError.Invalid(\"Is a directory\"))"
+   ],
+   "resultado": "()"
+  },
+  {
+   "id": 16,
+   "t": "restriccion",
+   "nivel": 1,
+   "fn": "main",
+   "llave": "<llave FsWrite: raíz>",
+   "variable": "w",
+   "nueva": "<llave FsWrite: datos/>"
+  },
+  {
+   "id": 17,
+   "t": "efecto",
+   "nivel": 1,
+   "fn": "main",
+   "efecto": "fs.read",
+   "metodo": "read_text",
+   "llave": "<llave FsRead: datos/>",
+   "variable": "d",
+   "detalle": [
+    "\".\""
+   ],
+   "resultado": "Err(IoError.Invalid(\"Is a directory\"))"
+  },
+  {
+   "id": 18,
+   "t": "efecto",
+   "nivel": 1,
+   "fn": "main",
+   "efecto": "console.print",
+   "metodo": "print",
+   "llave": "<llave Console>",
+   "variable": "out",
+   "detalle": [
+    "Err(IoError.Invalid(\"Is a directory\"))"
+   ],
+   "resultado": "()"
+  },
+  {
+   "id": 19,
+   "t": "retorno",
+   "nivel": 0,
+   "fn": "main",
+   "valor": "Err(IoError.NotFound)"
+  }
+ ],
+ "salida": "6\nOk([\"gastos.csv\"])\nErr(IoError.NotFound)\nErr(IoError.Denied)\nErr(IoError.Denied)\nErr(IoError.Denied)\nErr(IoError.Invalid(\"Is a directory\"))\nErr(IoError.Invalid(\"Is a directory\"))\nmain terminó con error: IoError.NotFound\n",
+ "codigo": 1,
+ "diagnosticos": []
+}

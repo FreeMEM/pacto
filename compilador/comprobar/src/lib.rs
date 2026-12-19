@@ -1,0 +1,464 @@
+//! Comprobador estático de Pacto 0.1 (`pacto/comprobador.py`): nombres, efectos, llaves, modos de paso,
+//! mutabilidad, uso tras mover, préstamos que escapan, `match` exhaustivo, aridad y tipos cuando se conocen.
+
+mod expr;
+pub mod modelo;
+mod patrones;
+mod propiedad;
+pub mod tipado;
+pub mod tipos;
+
+use pacto_sintaxis::ast::*;
+use pacto_sintaxis::{Arreglo, Diag, Pos};
+use std::collections::{HashMap, HashSet};
+use tipos::*;
+
+/// Errores y avisos de un programa, en el orden en que los encuentra el prototipo.
+pub fn comprobar(p: &Programa, _archivo: &str) -> (Vec<Diag>, Vec<Diag>) {
+    let mut c = Comprobador::new(p);
+    c.run();
+    (c.errores, c.avisos)
+}
+
+#[derive(Clone, Debug)]
+pub(crate) struct Var {
+    pub name: String,
+    pub mutable: bool,
+    pub mode: Modo,
+    pub ty: T,
+    pub uid: u64,
+}
+
+pub(crate) struct FnCtx {
+    pub nombre: String,
+    pub declared: HashSet<String>,
+    pub used: HashSet<String>,
+    pub scopes: Vec<HashMap<String, Var>>,
+    pub moved: HashSet<u64>,
+    pub loop_depth: u32,
+    pub loop_outer: Vec<HashSet<u64>>,
+    pub in_contract: bool,
+    pub ret: Ty,
+}
+
+impl FnCtx {
+    fn new(nombre: &str, efectos: &[(String, Pos)], ret: Ty) -> FnCtx {
+        FnCtx {
+            nombre: nombre.into(),
+            declared: efectos.iter().map(|e| e.0.clone()).collect(),
+            used: HashSet::new(),
+            scopes: vec![HashMap::new()],
+            moved: HashSet::new(),
+            loop_depth: 0,
+            loop_outer: vec![],
+            in_contract: false,
+            ret,
+        }
+    }
+}
+
+pub(crate) use tipos::Variantes;
+
+pub(crate) struct Comprobador<'a> {
+    pub prog: &'a Programa,
+    pub errores: Vec<Diag>,
+    pub avisos: Vec<Diag>,
+    pub records: HashMap<String, &'a Registro>,
+    pub enums: HashMap<String, Variantes>,
+    pub refined: HashMap<String, &'a Refinado>,
+    pub fns: HashMap<String, &'a Funcion>,
+    pub ctx: Option<FnCtx>,
+    uids: u64,
+}
+
+impl<'a> Comprobador<'a> {
+    fn new(prog: &'a Programa) -> Self {
+        let mut enums = HashMap::new();
+        for (n, vs) in preludio() {
+            enums.insert(n, vs);
+        }
+        Comprobador {
+            prog,
+            errores: vec![],
+            avisos: vec![],
+            records: HashMap::new(),
+            enums,
+            refined: HashMap::new(),
+            fns: HashMap::new(),
+            ctx: None,
+            uids: 0,
+        }
+    }
+
+    // --- diagnósticos ---
+    fn diag(&self, codigo: &'static str, tipo: &'static str, msg: String, pos: Pos, arreglos: Vec<Arreglo>) -> Diag {
+        let mut d = Diag::nuevo(codigo, tipo, msg, pos).con(arreglos);
+        d.funcion = self.ctx.as_ref().map(|c| c.nombre.clone());
+        d
+    }
+
+    pub(crate) fn err(&mut self, codigo: &'static str, tipo: &'static str, msg: impl Into<String>, pos: Pos) {
+        self.err_con(codigo, tipo, msg, pos, vec![]);
+    }
+
+    pub(crate) fn err_con(&mut self, codigo: &'static str, tipo: &'static str, msg: impl Into<String>, pos: Pos, a: Vec<Arreglo>) {
+        let d = self.diag(codigo, tipo, msg.into(), pos, a);
+        self.errores.push(d);
+    }
+
+    pub(crate) fn ctx(&mut self) -> &mut FnCtx {
+        self.ctx.as_mut().expect("dentro de una función")
+    }
+
+    pub(crate) fn nueva_var(&mut self, name: &str, mutable: bool, mode: Modo, ty: T) -> Var {
+        self.uids += 1;
+        Var { name: name.into(), mutable, mode, ty, uid: self.uids }
+    }
+
+    // --- declaración ---
+    fn run(&mut self) {
+        let prog = self.prog;
+        let mut registrados: HashSet<String> = HashSet::new();
+        for it in &prog.items {
+            let nombre = it.nombre().to_string();
+            if es_nombre_reservado(&nombre) && it.clase() != "fn" {
+                self.err("E0301", "nombre_reservado",
+                         format!("'{nombre}' es un nombre del sistema: no se puede redefinir (las llaves no se fabrican)"), it.pos());
+                continue;
+            }
+            if registrados.contains(&nombre) || self.enums.contains_key(&nombre) {
+                self.err("E0102", "nombre_duplicado", format!("'{nombre}' ya está definido"), it.pos());
+                continue;
+            }
+            registrados.insert(nombre.clone());
+            match it {
+                Item::Fn(f) => {
+                    self.fns.insert(nombre, f);
+                }
+                Item::Registro(r) => {
+                    self.records.insert(nombre, r);
+                }
+                Item::Refinado(r) => {
+                    self.refined.insert(nombre, r);
+                }
+                Item::Enum(e) => {
+                    let vs = e.variantes.iter()
+                        .map(|v| (v.nombre.clone(), v.campos.iter().map(|c| (c.nombre.clone(), Some(from_node(&c.tipo)))).collect()))
+                        .collect();
+                    self.enums.insert(nombre, vs);
+                }
+            }
+        }
+        for it in &prog.items {
+            match it {
+                Item::Registro(r) => {
+                    for c in &r.campos {
+                        self.check_type_node(&c.tipo, c.pos, true, false);
+                    }
+                }
+                Item::Enum(e) => {
+                    for v in &e.variantes {
+                        for c in &v.campos {
+                            self.check_type_node(&c.tipo, c.pos, true, false);
+                        }
+                    }
+                }
+                Item::Refinado(r) => {
+                    self.check_type_node(&r.base, r.pos, false, false);
+                    self.check_pure_expr(r);
+                }
+                Item::Fn(_) => {}
+            }
+        }
+        for it in &prog.items {
+            if let Item::Fn(f) = it {
+                self.check_fn(f);
+            }
+        }
+        self.check_main();
+    }
+
+    pub(crate) fn check_type_node(&mut self, tn: &Tipo, donde: Pos, in_storage: bool, nested: bool) {
+        if tn.nombre == "Key" {
+            if nested && !in_storage {
+                self.key_hidden(donde);
+            }
+            if in_storage {
+                self.err_con("E0302", "llave_guardada",
+                             "una llave no puede guardarse en un registro ni en una enumeración: pásala como parámetro", donde,
+                             vec![Arreglo::nuevo("pasar_como_parametro", "recibe la llave como parámetro de la función que la usa")]);
+            }
+            if tn.args.len() != 1 || !es_llave_kind(&tn.args[0].nombre) {
+                let mut k = KEY_KINDS.to_vec();
+                k.sort();
+                self.err("E0702", "tipo_desconocido", format!("Key necesita un tipo de llave: {}", k.join(", ")), donde);
+            }
+            return;
+        }
+        if es_llave_kind(&tn.nombre) {
+            self.err("E0702", "tipo_desconocido", format!("'{}' solo se usa dentro de Key[...]", tn.nombre), donde);
+            return;
+        }
+        let n = &tn.nombre;
+        if !es_builtin(n) && !self.records.contains_key(n) && !self.enums.contains_key(n) && !self.refined.contains_key(n) {
+            self.err("E0702", "tipo_desconocido", format!("tipo desconocido '{n}'"), donde);
+        }
+        let expected = match n.as_str() {
+            "List" | "Option" => 1,
+            "Result" => 2,
+            _ => 0,
+        };
+        if tn.args.len() != expected {
+            self.err("E0702", "tipo_desconocido", format!("'{n}' lleva {expected} argumento(s) de tipo"), donde);
+        }
+        for a in &tn.args {
+            self.check_type_node(a, donde, in_storage, true);
+        }
+    }
+
+    /// Las llaves solo bajan por la pila: ni se devuelven (E0304) ni van dentro de una lista, Option o Result (E0302).
+    pub(crate) fn key_hidden(&mut self, donde: Pos) {
+        self.err_con("E0302", "llave_guardada",
+                     "una llave no puede ir dentro de una lista, un Option ni un Result: pásala sola, como parámetro", donde,
+                     vec![Arreglo::nuevo("pasar_como_parametro", "pasa cada llave como un parámetro propio")]);
+    }
+
+    pub(crate) fn has_key(t: &T) -> bool {
+        match t {
+            Some(x) if x.name != "IntLit" || !x.args.is_empty() => x.name == "Key" || x.args.iter().any(Self::has_key),
+            _ => false,
+        }
+    }
+
+    fn check_main(&mut self) {
+        let Some(main) = self.fns.get("main").copied() else { return };
+        for p in &main.params {
+            if p.tipo.nombre != "Key" {
+                self.err("E0801", "main", "main solo recibe llaves: cada parámetro debe ser Key[...]", p.pos);
+            }
+        }
+        if main.ret.nombre != "()" && main.ret.nombre != "Result" {
+            self.err("E0801", "main", "main devuelve () o Result[(), E]", main.pos);
+        }
+    }
+
+    // --- utilidades de tipos ---
+    pub(crate) fn is_copy(&self, t: &T) -> bool {
+        let Some(x) = t else { return true };
+        if es_intlit(t) || es_entero(&x.name) || x.name == "Bool" || x.name == "()" {
+            return true;
+        }
+        if let Some(r) = self.refined.get(&x.name) {
+            return self.is_copy(&Some(from_node(&r.base)));
+        }
+        if let Some(vs) = self.enums.get(&x.name) {
+            return vs.iter().all(|(_, f)| f.is_empty());
+        }
+        if x.name == "Option" || x.name == "Result" {
+            return x.args.iter().all(|a| self.is_copy(a));
+        }
+        false
+    }
+
+    pub(crate) fn base_of(&self, t: &T) -> T {
+        let mut t = t.clone();
+        while let Some(x) = &t {
+            match self.refined.get(&x.name) {
+                Some(r) => t = Some(from_node(&r.base)),
+                None => break,
+            }
+        }
+        t
+    }
+
+    pub(crate) fn compatible(&self, exp: &T, act: &T) -> bool {
+        if exp.is_none() || act.is_none() {
+            return true;
+        }
+        let (be, ba) = (self.base_of(exp).unwrap(), self.base_of(act).unwrap());
+        if es_intlit(act) {
+            return es_entero(&be.name);
+        }
+        if es_entero(&be.name) && es_entero(&ba.name) {
+            return true;
+        }
+        if be.name != ba.name {
+            return false;
+        }
+        be.args.iter().zip(ba.args.iter()).all(|(x, y)| self.compatible(x, y))
+    }
+
+    pub(crate) fn expect_type(&mut self, exp: &T, act: &T, pos: Pos, what: &str) {
+        if !self.compatible(exp, act) {
+            self.err("E0707", "tipos_incompatibles", format!("{what}: se esperaba {} y llega {}", rep(exp), rep(act)), pos);
+        }
+    }
+
+    // --- ámbitos ---
+    pub(crate) fn push(&mut self) {
+        self.ctx().scopes.push(HashMap::new());
+    }
+
+    pub(crate) fn pop(&mut self) {
+        self.ctx().scopes.pop();
+    }
+
+    pub(crate) fn declare(&mut self, v: Var) {
+        let c = self.ctx();
+        c.moved.remove(&v.uid);
+        c.scopes.last_mut().unwrap().insert(v.name.clone(), v);
+    }
+
+    pub(crate) fn lookup(&self, name: &str) -> Option<Var> {
+        self.ctx.as_ref()?.scopes.iter().rev().find_map(|s| s.get(name).cloned())
+    }
+
+    // --- funciones ---
+    fn check_fn(&mut self, f: &'a Funcion) {
+        self.ctx = Some(FnCtx::new(&f.nombre, &f.efectos, from_node(&f.ret)));
+        for (e, pos) in &f.efectos {
+            if !KNOWN_EFFECTS.contains(&e.as_str()) {
+                let mut k = KNOWN_EFFECTS.to_vec();
+                k.sort();
+                self.err("E0203", "efecto_desconocido", format!("efecto desconocido '{e}'; los efectos de 0.1 son: {}", k.join(", ")), *pos);
+            }
+        }
+        self.check_type_node(&f.ret, f.pos, false, false);
+        if Self::has_key(&Some(from_node(&f.ret))) {
+            self.err_con("E0304", "llave_devuelta",
+                         format!("'{}' no puede devolver una llave: las llaves solo bajan, de main a quien las usa", f.nombre), f.pos,
+                         vec![Arreglo::nuevo("pasar_como_parametro",
+                                             "pasa la llave como parámetro a la función que la usa; si hay que limitarla, usa restrict allí")]);
+        }
+        let mut seen = HashSet::new();
+        for p in &f.params {
+            self.check_type_node(&p.tipo, p.pos, false, false);
+            if !seen.insert(p.nombre.clone()) {
+                self.err("E0102", "nombre_duplicado", format!("parámetro '{}' repetido", p.nombre), p.pos);
+            }
+            let v = self.nueva_var(&p.nombre, p.modo == Modo::Mut, p.modo, Some(from_node(&p.tipo)));
+            self.declare(v);
+        }
+        for r in &f.requires {
+            self.contract(&r.expr, false);
+        }
+        for e in &f.ensures {
+            self.contract(&e.expr, true);
+        }
+        if f.publica && f.doc.is_empty() {
+            let d = self.diag("W0301", "falta_documentacion",
+                              format!("'{}' es pública y no dice para qué sirve: añade un comentario /// encima", f.nombre), f.pos,
+                              vec![Arreglo::nuevo("documentar", "añade /// con una frase sobre qué hace")]);
+            self.avisos.push(d);
+        }
+        let (t, div) = self.block(&f.cuerpo, true, true);
+        let ret = Some(self.ctx().ret.clone());
+        if ret.as_ref().unwrap().name != "()" && !div && f.cuerpo.cola.is_none() {
+            self.err("E0706", "falta_retorno",
+                     format!("'{}' debe devolver {} y su cuerpo no termina en un valor", f.nombre, rep(&ret)), f.pos);
+        } else if let Some(cola) = &f.cuerpo.cola {
+            self.expect_type(&ret, &t, cola.pos, "valor devuelto");
+        }
+        for (e, pos) in &f.efectos {
+            if KNOWN_EFFECTS.contains(&e.as_str()) && !self.ctx().used.contains(e) {
+                let d = self.diag("W0201", "efecto_sin_usar",
+                                  format!("'{}' declara '{e}' pero no lo usa: quítalo para pedir menos permisos", f.nombre), *pos,
+                                  vec![Arreglo::nuevo("quitar_efecto", format!("borra '{e}' de effects"))]);
+                self.avisos.push(d);
+            }
+        }
+        self.ctx = None;
+    }
+
+    fn contract(&mut self, e: &Expr, allow_result: bool) {
+        let saved = self.ctx().in_contract;
+        self.ctx().in_contract = true;
+        self.push();
+        if allow_result {
+            let ret = Some(self.ctx().ret.clone());
+            let v = self.nueva_var("result", false, Modo::Ref, ret);
+            self.declare(v);
+        }
+        let t = self.expr(e, false, false);
+        self.pop();
+        self.ctx().in_contract = saved;
+        self.expect_type(&Some(ty("Bool")), &t, e.pos, "un contrato");
+    }
+
+    fn check_pure_expr(&mut self, r: &Refinado) {
+        self.ctx = Some(FnCtx::new(&format!("<predicado de {}>", r.nombre), &[], ty("()")));
+        self.ctx().in_contract = true;
+        let v = self.nueva_var("value", false, Modo::Own, Some(from_node(&r.base)));
+        self.declare(v);
+        let t = self.expr(&r.pred, false, false);
+        self.expect_type(&Some(ty("Bool")), &t, r.pred.pos, "la condición del tipo");
+        self.ctx = None;
+    }
+
+    // --- bloques ---
+    /// Devuelve (tipo, diverge).
+    pub(crate) fn block(&mut self, b: &Bloque, consume: bool, ret_ctx: bool) -> (T, bool) {
+        self.push();
+        let mut div = false;
+        for s in &b.stmts {
+            if self.stmt(s) {
+                div = true;
+            }
+        }
+        let mut t = None;
+        if let Some(c) = &b.cola {
+            t = self.expr(c, consume, ret_ctx);
+        }
+        self.pop();
+        (t, div)
+    }
+
+    fn stmt(&mut self, s: &Stmt) -> bool {
+        match s {
+            Stmt::Let { nombre, mutable, ann, valor, pos } => {
+                let t = self.expr(valor, true, false);
+                let mut annt = None;
+                if let Some(a) = ann {
+                    self.check_type_node(a, *pos, false, false);
+                    annt = Some(from_node(a));
+                    self.expect_type(&annt, &t, valor.pos, &format!("'{nombre}'"));
+                }
+                let efectivo = if annt.is_some() { &annt } else { &t };
+                if matches!(efectivo, Some(x) if x.name == "Key") && *mutable {
+                    self.err("E0303", "llave_mutable", "una llave no puede ser mutable", *pos);
+                }
+                let ty_var = if annt.is_some() { annt } else if es_intlit(&t) { Some(ty("I64")) } else { t };
+                let v = self.nueva_var(nombre, *mutable, Modo::Own, ty_var);
+                self.declare(v);
+                false
+            }
+            Stmt::Assign { destino, valor, pos } => {
+                self.assign_target(destino, *pos);
+                let t = self.expr(valor, true, false);
+                if let ExprK::Var(n) = &destino.k
+                    && let Some(v) = self.lookup(n) {
+                        self.expect_type(&v.ty, &t, valor.pos, &format!("'{}'", v.name));
+                        self.ctx().moved.remove(&v.uid);
+                    }
+                false
+            }
+            Stmt::Return { valor, pos } => {
+                if self.ctx().in_contract {
+                    self.err("E0202", "efecto_en_contrato", "return no se permite aquí", *pos);
+                }
+                let ret = Some(self.ctx().ret.clone());
+                if let Some(v) = valor {
+                    let t = self.expr(v, true, true);
+                    self.expect_type(&ret, &t, v.pos, "valor devuelto");
+                } else if ret.as_ref().unwrap().name != "()" {
+                    self.err("E0706", "falta_retorno", format!("return sin valor en una función que devuelve {}", rep(&ret)), *pos);
+                }
+                true
+            }
+            Stmt::Expr { expr, .. } => {
+                self.expr(expr, true, false);
+                false
+            }
+        }
+    }
+}

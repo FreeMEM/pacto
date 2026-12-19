@@ -1,0 +1,637 @@
+//! Una función de la MIR en LLVM IR. Cada local es una `alloca` (las de valor, su valor; las de puntero, la
+//! dirección) y cada bandera otra (`i1`); `mem2reg` de LLVM las pasa a registros.
+
+use crate::{Cuerpo, Gen};
+use pacto_mir::*;
+use std::collections::HashMap;
+
+pub(crate) struct F<'a, 'm> {
+    pub g: &'a mut Gen<'m>,
+    pub f: &'a FuncionMir,
+    pub c: Cuerpo,
+    banderas: HashMap<LocalId, String>,
+}
+
+pub(crate) fn nombre_llvm(f: &str) -> String {
+    format!("@\"p.{f}\"")
+}
+
+
+pub(crate) fn generar(g: &mut Gen, f: &FuncionMir) -> String {
+    let mut x = F { g, f, c: Cuerpo::default(), banderas: HashMap::new() };
+    let mut params = Vec::new();
+    for (i, l) in f.locales.iter().enumerate() {
+        let lt = if l.clase == ClaseMir::Puntero { "ptr".to_string() } else { x.g.ty(&l.ty) };
+        x.c.entrada += &format!("  %x{i} = alloca {lt}\n");
+        if i < f.n_params {
+            let atributo = if l.clase == ClaseMir::Puntero && x.g.sin_alias.contains(&f.nombre) { " noalias" } else { "" };
+            params.push(format!("{lt}{atributo} %a{i}"));
+            x.c.entrada += &format!("  store {lt} %a{i}, ptr %x{i}\n");
+        }
+    }
+    for b in &f.bloques {
+        for ins in &b.instr {
+            if let Instr::Bandera(l, _) | Instr::LiberaSi(l) = ins
+                && !x.banderas.contains_key(l)
+            {
+                let n = format!("%f{l}");
+                x.c.entrada += &format!("  {n} = alloca i1\n  store i1 false, ptr {n}\n");
+                x.banderas.insert(*l, n);
+            }
+        }
+    }
+    if f.cuenta_llamadas {
+        x.c.entrada += "  %prof = load i64, ptr @pacto.prof\n  %prof1 = add i64 %prof, 1\n  store i64 %prof1, ptr @pacto.prof\n";
+    }
+    for (i, b) in f.bloques.iter().enumerate() {
+        x.c.etiqueta(&format!("b{i}"));
+        for ins in &b.instr {
+            x.instr(ins);
+        }
+        x.fin(&b.fin);
+    }
+    let rt = x.g.ty(&f.ret);
+    format!("define internal {rt} {}({}) {{\nentry:\n{}  br label %b0\n{}}}\n\n", nombre_llvm(&f.nombre), params.join(", "), x.c.entrada, x.c.s)
+}
+
+impl F<'_, '_> {
+    pub fn tipo(&self, l: &Lugar) -> TN {
+        self.f.tipo(self.g.prog, l)
+    }
+
+    pub fn tipo_op(&self, o: &Op) -> TN {
+        self.f.tipo_op(self.g.prog, o)
+    }
+
+    /// La función que dice un diagnóstico de aquí (`en`, si lo hay).
+    pub fn nombre_fn(&mut self, en: Option<&str>) -> String {
+        let n = en.unwrap_or(if self.f.nombre.starts_with("refinado.") { "" } else { &self.f.nombre }).to_string();
+        if n.is_empty() { "ptr null, i64 0".into() } else { self.g.cad_args(&n) }
+    }
+
+    /// La dirección de un lugar.
+    pub fn dir(&mut self, l: &Lugar) -> String {
+        let loc = &self.f.locales[l.local];
+        let mut p = if loc.clase == ClaseMir::Puntero { self.c.load("ptr", &format!("%x{}", l.local)) } else { format!("%x{}", l.local) };
+        for (k, pr) in l.proy.iter().enumerate() {
+            let t = self.tipo(&Lugar { local: l.local, proy: l.proy[..k].to_vec() });
+            p = match pr {
+                Proy::Campo(i) => self.g.campo(&mut self.c, &t, &p, *i),
+                Proy::Indice(o) => {
+                    let TN::List(el) = self.g.norm(&t) else { panic!("índice sobre {t:?}") };
+                    let et = self.g.ty(&el);
+                    let dp = self.c.gep("%vec", &p, "i32 0, i32 0");
+                    let data = self.c.load("ptr", &dp);
+                    let i = self.op(o);
+                    let it = self.g.entero(&self.tipo_op(o)).expect("índice entero");
+                    let i = Gen::a_i64(&mut self.c, &i, it);
+                    self.c.gep(&et, &data, &format!("i64 {i}"))
+                }
+                Proy::Carga(v, f) => self.g.carga(&mut self.c, &t, &p, *v, *f),
+            };
+        }
+        p
+    }
+
+    /// El valor de un operando.
+    pub fn op(&mut self, o: &Op) -> String {
+        match o {
+            Op::Const(Const::Int(v, t)) => Gen::constante(*v, *t),
+            Op::Const(Const::Bool(b)) => b.to_string(),
+            Op::Const(Const::Unit) => "0".into(),
+            Op::Lugar(l) => {
+                let t = self.tipo(l);
+                let lt = self.g.ty(&t);
+                let p = self.dir(l);
+                self.c.load(&lt, &p)
+            }
+        }
+    }
+
+    /// Un puntero a un operando (su lugar, o una copia en la pila de una constante).
+    pub fn ptr_op(&mut self, o: &Op) -> String {
+        match o {
+            Op::Lugar(l) => self.dir(l),
+            _ => {
+                let t = self.tipo_op(o);
+                let lt = self.g.ty(&t);
+                let v = self.op(o);
+                let p = self.c.alloca(&lt);
+                self.c.i(format!("store {lt} {v}, ptr {p}"));
+                p
+            }
+        }
+    }
+
+    fn instr(&mut self, ins: &Instr) {
+        match ins {
+            Instr::Asigna(l, Valor::Direccion(src)) if l.proy.is_empty() && self.f.locales[l.local].clase == ClaseMir::Puntero => {
+                let p = self.dir(src);
+                self.c.i(format!("store ptr {p}, ptr %x{}", l.local));
+            }
+            Instr::Asigna(l, v) => {
+                let t = self.tipo(l);
+                let val = self.valor(v, &t);
+                let lt = self.g.ty(&t);
+                let p = self.dir(l);
+                self.c.i(format!("store {lt} {val}, ptr {p}"));
+            }
+            Instr::Bandera(l, b) => {
+                let f = self.banderas[l].clone();
+                self.c.i(format!("store i1 {b}, ptr {f}"));
+            }
+            Instr::LiberaSi(l) => {
+                let Some(fl) = self.banderas.get(l).cloned() else { return };
+                let v = self.c.load("i1", &fl);
+                let (si, fin) = (self.c.l(), self.c.l());
+                self.c.i(format!("br i1 {v}, label %{si}, label %{fin}"));
+                self.c.etiqueta(&si);
+                let t = self.f.locales[*l].ty.clone();
+                let p = self.dir(&Lugar::de(*l));
+                self.g.soltar(&mut self.c, &p, &t);
+                self.c.i(format!("store i1 false, ptr {fl}"));
+                self.c.i(format!("br label %{fin}"));
+                self.c.etiqueta(&fin);
+            }
+            Instr::Libera(l) => {
+                let t = self.tipo(l);
+                let p = self.dir(l);
+                self.g.soltar(&mut self.c, &p, &t);
+            }
+            Instr::Check(ch) => self.check(ch),
+        }
+    }
+
+    fn fin(&mut self, fin: &Fin) {
+        match fin {
+            Fin::Salta(b) => self.c.i(format!("br label %b{b}")),
+            Fin::Si(o, a, b) => {
+                let v = self.op(o);
+                self.c.i(format!("br i1 {v}, label %b{a}, label %b{b}"));
+            }
+            Fin::Segun(o, casos, otro) => {
+                let v = self.op(o);
+                let cs: Vec<String> = casos.iter().map(|(k, d)| format!("i32 {k}, label %b{d}")).collect();
+                self.c.i(format!("switch i32 {v}, label %b{otro} [ {} ]", cs.join(" ")));
+            }
+            Fin::Devuelve(o) => {
+                let rt = self.g.ty(&self.f.ret);
+                let v = self.op(o);
+                if self.f.cuenta_llamadas {
+                    let p = self.c.load("i64", "@pacto.prof");
+                    let p1 = self.c.op("sub", "i64", &p, "1");
+                    self.c.i(format!("store i64 {p1}, ptr @pacto.prof"));
+                }
+                self.c.i(format!("ret {rt} {v}"));
+            }
+            Fin::Inalcanzable => self.c.i("unreachable"),
+        }
+    }
+
+    /// Un valor nuevo de un `%vec` que se llena por puntero (pacto-rt).
+    fn por_salida(&mut self, ty: &str, llamada: impl FnOnce(&mut Self, &str)) -> String {
+        let o = self.c.alloca(ty);
+        self.c.i(format!("store {ty} zeroinitializer, ptr {o}"));
+        llamada(self, &o);
+        self.c.load(ty, &o)
+    }
+
+    fn valor(&mut self, v: &Valor, dest: &TN) -> String {
+        match v {
+            Valor::Usa(o) => self.op(o),
+            Valor::Arit(o, a, b, t) => {
+                let lt = format!("i{}", t.bits);
+                let (x, y) = (self.op(a), self.op(b));
+                match *o {
+                    "+" => self.c.op("add", &lt, &x, &y),
+                    "-" => self.c.op("sub", &lt, &x, &y),
+                    "*" => self.c.op("mul", &lt, &x, &y),
+                    "/" => self.c.op(if t.con_signo { "sdiv" } else { "udiv" }, &lt, &x, &y),
+                    _ if t.con_signo => {
+                        // `srem MIN, -1` es indefinido en LLVM; en Pacto da 0.
+                        let m1 = self.c.op("icmp eq", &lt, &y, "-1");
+                        let y1 = self.c.t();
+                        self.c.i(format!("{y1} = select i1 {m1}, {lt} 1, {lt} {y}"));
+                        let r = self.c.op("srem", &lt, &x, &y1);
+                        let r2 = self.c.t();
+                        self.c.i(format!("{r2} = select i1 {m1}, {lt} 0, {lt} {r}"));
+                        r2
+                    }
+                    _ => self.c.op("urem", &lt, &x, &y),
+                }
+            }
+            Valor::Cmp(o, a, b, t) => self.comparar(o, a, b, t),
+            Valor::No(a) => {
+                let x = self.op(a);
+                self.c.op("xor", "i1", &x, "true")
+            }
+            Valor::Conv(a, de, h) => {
+                let x = self.op(a);
+                if de.bits == h.bits {
+                    return x;
+                }
+                let r = self.c.t();
+                let op = if h.bits < de.bits { "trunc" } else if de.con_signo { "sext" } else { "zext" };
+                self.c.i(format!("{r} = {op} i{} {x} to i{}", de.bits, h.bits));
+                r
+            }
+            Valor::Texto(s) => {
+                // Un literal no reserva: apunta a su constante con `cap` 0 (ver `Texto` en pacto-rt).
+                let (n, l) = self.g.cad(s.as_bytes());
+                let r = self.c.t();
+                if l == 0 {
+                    self.c.i(format!("{r} = select i1 true, %vec zeroinitializer, %vec zeroinitializer"));
+                } else {
+                    self.c.i(format!("{r} = insertvalue %vec {{ ptr null, i64 {l}, i64 0 }}, ptr {n}, 0"));
+                }
+                r
+            }
+            Valor::Concat(a, b) => {
+                let (pa, pb) = (self.ptr_op(a), self.ptr_op(b));
+                self.por_salida("%vec", |x, o| x.c.i(format!("call void @pacto_texto_concat(ptr {o}, ptr {pa}, ptr {pb})")))
+            }
+            Valor::Lista(el, ops) => {
+                if ops.is_empty() {
+                    return "zeroinitializer".into();
+                }
+                let et = self.g.ty(el);
+                let (s, _) = self.g.tam(el);
+                let n = ops.len();
+                let p = self.c.t();
+                self.c.i(format!("{p} = call ptr @pacto_reserva(i64 {})", s * n as u64));
+                for (i, o) in ops.iter().enumerate() {
+                    let v = self.op(o);
+                    let d = self.c.gep(&et, &p, &format!("i64 {i}"));
+                    self.c.i(format!("store {et} {v}, ptr {d}"));
+                }
+                let r1 = self.c.t();
+                self.c.i(format!("{r1} = insertvalue %vec undef, ptr {p}, 0"));
+                let r2 = self.c.t();
+                self.c.i(format!("{r2} = insertvalue %vec {r1}, i64 {n}, 1"));
+                let r3 = self.c.t();
+                self.c.i(format!("{r3} = insertvalue %vec {r2}, i64 {n}, 2"));
+                r3
+            }
+            Valor::Registro(n, ops) => {
+                let t = TN::Rec(n.clone());
+                let rt = self.g.ty(&t);
+                let campos = self.g.prog.registro(n).to_vec();
+                let mut acc = "undef".to_string();
+                for (i, (o, (_, ft))) in ops.iter().zip(&campos).enumerate() {
+                    let v = self.op(o);
+                    let ftl = self.g.ty(ft);
+                    let r = self.c.t();
+                    self.c.i(format!("{r} = insertvalue {rt} {acc}, {ftl} {v}, {i}"));
+                    acc = r;
+                }
+                if campos.is_empty() { "zeroinitializer".into() } else { acc }
+            }
+            Valor::Variante(t, i, ops) => {
+                let et = self.g.ty(t);
+                let p = self.c.alloca(&et);
+                self.c.i(format!("store {et} zeroinitializer, ptr {p}"));
+                self.c.i(format!("store i32 {i}, ptr {p}"));
+                let campos = self.g.variantes(t)[*i].1.clone();
+                for (k, (o, ft)) in ops.iter().zip(&campos).enumerate() {
+                    let v = self.op(o);
+                    let d = self.g.carga(&mut self.c, t, &p, *i, k);
+                    let ftl = self.g.ty(ft);
+                    self.c.i(format!("store {ftl} {v}, ptr {d}"));
+                }
+                self.c.load(&et, &p)
+            }
+            Valor::Llama(n, args) => {
+                let mut a = Vec::new();
+                for x in args {
+                    a.push(match x {
+                        ArgM::Valor(o) => {
+                            let t = self.tipo_op(o);
+                            let lt = self.g.ty(&t);
+                            let v = self.op(o);
+                            format!("{lt} {v}")
+                        }
+                        ArgM::Ref(l) | ArgM::Mut(l) => {
+                            let p = self.dir(l);
+                            format!("ptr {p}")
+                        }
+                    });
+                }
+                let rt = self.g.ty(dest);
+                let r = self.c.t();
+                self.c.i(format!("{r} = call {rt} {}({})", nombre_llvm(n), a.join(", ")));
+                r
+            }
+            Valor::Intr(n, ops, pos) => self.intrinseco(n, ops, *pos, dest),
+            Valor::Copia(l) => {
+                let t = self.tipo(l);
+                let p = self.dir(l);
+                self.g.copiar(&mut self.c, &p, &t)
+            }
+            Valor::Direccion(l) => self.dir(l),
+            Valor::Etiqueta(l) => {
+                let p = self.dir(l);
+                self.c.load("i32", &p)
+            }
+            Valor::Mostrar(o) => {
+                let t = self.tipo_op(o);
+                let p = self.ptr_op(o);
+                self.por_salida("%vec", |x, out| x.g.mostrar(&mut x.c, out, &p, &t))
+            }
+        }
+    }
+
+    fn comparar(&mut self, o: &str, a: &Op, b: &Op, t: &TN) -> String {
+        let t = self.g.norm(t);
+        let pred = |s: bool| match (o, s) {
+            ("==", _) => "eq",
+            ("!=", _) => "ne",
+            ("<", true) => "slt",
+            ("<=", true) => "sle",
+            (">", true) => "sgt",
+            (">=", true) => "sge",
+            ("<", false) => "ult",
+            ("<=", false) => "ule",
+            (">", false) => "ugt",
+            _ => "uge",
+        };
+        match &t {
+            TN::Int(i) => {
+                let (x, y) = (self.op(a), self.op(b));
+                self.c.op(&format!("icmp {}", pred(i.con_signo)), &format!("i{}", i.bits), &x, &y)
+            }
+            TN::Bool => {
+                let (x, y) = (self.op(a), self.op(b));
+                self.c.op(&format!("icmp {}", pred(false)), "i1", &x, &y)
+            }
+            TN::Unit => (o == "==" || o == "<=" || o == ">=").to_string(),
+            _ if o == "==" || o == "!=" => {
+                let (pa, pb) = (self.ptr_op(a), self.ptr_op(b));
+                let r = self.g.igual(&mut self.c, &pa, &pb, &t);
+                if o == "==" { r } else { self.c.op("xor", "i1", &r, "true") }
+            }
+            _ => {
+                let (pa, pb) = (self.ptr_op(a), self.ptr_op(b));
+                let r = self.g.orden(&mut self.c, &pa, &pb, &t);
+                self.c.op(&format!("icmp {}", pred(true)), "i32", &r, "0")
+            }
+        }
+    }
+
+    /// Construye en memoria un `Result[T, IoError]` a partir del código de pacto-rt (0 Ok, 1 NotFound, 2 Denied,
+    /// 3 Invalid con su mensaje en `err`) y lo carga.
+    fn resultado_io(&mut self, dest: &TN, codigo: &str, ok: Option<(&str, &str)>, err: &str) -> String {
+        let et = self.g.ty(dest);
+        let p = self.c.alloca(&et);
+        self.c.i(format!("store {et} zeroinitializer, ptr {p}"));
+        let (bien, mal, fin) = (self.c.l(), self.c.l(), self.c.l());
+        let es_ok = self.c.op("icmp eq", "i32", codigo, "0");
+        self.c.i(format!("br i1 {es_ok}, label %{bien}, label %{mal}"));
+        self.c.etiqueta(&bien);
+        self.c.i(format!("store i32 0, ptr {p}"));
+        if let Some((ty, v)) = ok {
+            let d = self.g.carga(&mut self.c, dest, &p, 0, 0);
+            let x = self.c.load(ty, v);
+            self.c.i(format!("store {ty} {x}, ptr {d}"));
+        }
+        self.c.i(format!("br label %{fin}"));
+        self.c.etiqueta(&mal);
+        self.c.i(format!("store i32 1, ptr {p}"));
+        let io = TN::Enum("IoError".into());
+        let ep = self.g.carga(&mut self.c, dest, &p, 1, 0);
+        let vs = self.g.variantes(&io);
+        let idx = |n: &str| vs.iter().position(|(v, _)| v == n).expect("variante de IoError");
+        let (nf, de, inv) = (idx("NotFound"), idx("Denied"), idx("Invalid"));
+        let tag = self.c.t();
+        self.c.i(format!("{tag} = sub i32 {codigo}, 1"));
+        let t1 = self.c.t();
+        self.c.i(format!("{t1} = icmp eq i32 {codigo}, 1"));
+        let t2 = self.c.t();
+        self.c.i(format!("{t2} = icmp eq i32 {codigo}, 2"));
+        let s1 = self.c.t();
+        self.c.i(format!("{s1} = select i1 {t2}, i32 {de}, i32 {inv}"));
+        let s2 = self.c.t();
+        self.c.i(format!("{s2} = select i1 {t1}, i32 {nf}, i32 {s1}"));
+        let _ = tag;
+        self.c.i(format!("store i32 {s2}, ptr {ep}"));
+        let es_inv = self.c.op("icmp eq", "i32", codigo, "3");
+        let (si, no) = (self.c.l(), self.c.l());
+        self.c.i(format!("br i1 {es_inv}, label %{si}, label %{no}"));
+        self.c.etiqueta(&si);
+        let mp = self.g.carga(&mut self.c, &io, &ep, inv, 0);
+        let m = self.c.load("%vec", err);
+        self.c.i(format!("store %vec {m}, ptr {mp}"));
+        self.c.i(format!("br label %{no}"));
+        self.c.etiqueta(&no);
+        self.c.i(format!("br label %{fin}"));
+        self.c.etiqueta(&fin);
+        self.c.load(&et, &p)
+    }
+
+    fn pos_args(&mut self, pos: pacto_sintaxis::Pos) -> String {
+        let f = self.nombre_fn(None);
+        format!("i32 {}, i32 {}, {f}", pos.linea, pos.columna)
+    }
+
+    fn intrinseco(&mut self, n: &str, ops: &[Op], pos: pacto_sintaxis::Pos, dest: &TN) -> String {
+        let recv_t = self.g.norm(&self.tipo_op(&ops[0]));
+        match n {
+            "m.len" | "m.is_empty" => {
+                let p = self.ptr_op(&ops[0]);
+                let len = if recv_t == TN::Text {
+                    let r = self.c.t();
+                    self.c.i(format!("{r} = call i64 @pacto_texto_len_chars(ptr {p})"));
+                    r
+                } else {
+                    let lp = self.c.gep("%vec", &p, "i32 0, i32 1");
+                    self.c.load("i64", &lp)
+                };
+                if n == "m.len" { len } else { self.c.op("icmp eq", "i64", &len, "0") }
+            }
+            "m.push" => {
+                let TN::List(el) = recv_t else { panic!("push sobre {recv_t:?}") };
+                let et = self.g.ty(&el);
+                let (s, _) = self.g.tam(&el);
+                let v = self.op(&ops[1]);
+                let p = self.ptr_op(&ops[0]);
+                let lp = self.c.gep("%vec", &p, "i32 0, i32 1");
+                let len = self.c.load("i64", &lp);
+                let cp = self.c.gep("%vec", &p, "i32 0, i32 2");
+                let cap = self.c.load("i64", &cp);
+                let lleno = self.c.op("icmp eq", "i64", &len, &cap);
+                let (crece, sigue) = (self.c.l(), self.c.l());
+                self.c.i(format!("br i1 {lleno}, label %{crece}, label %{sigue}"));
+                self.c.etiqueta(&crece);
+                self.c.i(format!("call void @pacto_lista_crece(ptr {p}, i64 {s})"));
+                self.c.i(format!("br label %{sigue}"));
+                self.c.etiqueta(&sigue);
+                let dp = self.c.gep("%vec", &p, "i32 0, i32 0");
+                let data = self.c.load("ptr", &dp);
+                let d = self.c.gep(&et, &data, &format!("i64 {len}"));
+                self.c.i(format!("store {et} {v}, ptr {d}"));
+                let l1 = self.c.op("add", "i64", &len, "1");
+                self.c.i(format!("store i64 {l1}, ptr {lp}"));
+                "0".into()
+            }
+            "m.pop" => {
+                let TN::List(el) = recv_t else { panic!("pop sobre {recv_t:?}") };
+                let et = self.g.ty(&el);
+                let ot = self.g.ty(dest);
+                let r = self.c.alloca(&ot);
+                self.c.i(format!("store {ot} zeroinitializer, ptr {r}"));
+                let p = self.ptr_op(&ops[0]);
+                let lp = self.c.gep("%vec", &p, "i32 0, i32 1");
+                let len = self.c.load("i64", &lp);
+                let vacia = self.c.op("icmp eq", "i64", &len, "0");
+                let (hay, fin) = (self.c.l(), self.c.l());
+                self.c.i(format!("br i1 {vacia}, label %{fin}, label %{hay}"));
+                self.c.etiqueta(&hay);
+                let l1 = self.c.op("sub", "i64", &len, "1");
+                self.c.i(format!("store i64 {l1}, ptr {lp}"));
+                let dp = self.c.gep("%vec", &p, "i32 0, i32 0");
+                let data = self.c.load("ptr", &dp);
+                let e = self.c.gep(&et, &data, &format!("i64 {l1}"));
+                let v = self.c.load(&et, &e);
+                self.c.i(format!("store i32 1, ptr {r}"));
+                let d = self.g.carga(&mut self.c, dest, &r, 1, 0);
+                self.c.i(format!("store {et} {v}, ptr {d}"));
+                self.c.i(format!("br label %{fin}"));
+                self.c.etiqueta(&fin);
+                self.c.load(&ot, &r)
+            }
+            "m.contains" => {
+                let (pr, px) = (self.ptr_op(&ops[0]), self.ptr_op(&ops[1]));
+                match recv_t {
+                    TN::Text => {
+                        let r = self.c.t();
+                        self.c.i(format!("{r} = call i32 @pacto_texto_contains(ptr {pr}, ptr {px})"));
+                        self.c.op("icmp ne", "i32", &r, "0")
+                    }
+                    TN::List(el) => self.g.contiene(&mut self.c, &pr, &px, &el),
+                    t => panic!("contains sobre {t:?}"),
+                }
+            }
+            "m.starts_with" => {
+                let (pr, px) = (self.ptr_op(&ops[0]), self.ptr_op(&ops[1]));
+                let r = self.c.t();
+                self.c.i(format!("{r} = call i32 @pacto_texto_starts_with(ptr {pr}, ptr {px})"));
+                self.c.op("icmp ne", "i32", &r, "0")
+            }
+            "m.trim" | "m.to_upper" | "m.lines" => {
+                let pr = self.ptr_op(&ops[0]);
+                let f = match n {
+                    "m.trim" => "pacto_texto_trim",
+                    "m.to_upper" => "pacto_texto_upper",
+                    _ => "pacto_texto_lines",
+                };
+                self.por_salida("%vec", |x, o| x.c.i(format!("call void @{f}(ptr {o}, ptr {pr})")))
+            }
+            "m.split" => {
+                let (pr, ps) = (self.ptr_op(&ops[0]), self.ptr_op(&ops[1]));
+                let pa = self.pos_args(pos);
+                self.por_salida("%vec", |x, o| x.c.i(format!("call void @pacto_texto_split(ptr {o}, ptr {pr}, ptr {ps}, {pa})")))
+            }
+            "m.parse_int" => {
+                let pr = self.ptr_op(&ops[0]);
+                let pa = self.pos_args(pos);
+                let v = self.c.alloca("i64");
+                self.c.i(format!("store i64 0, ptr {v}"));
+                let r = self.c.t();
+                self.c.i(format!("{r} = call i32 @pacto_texto_parse_int(ptr {pr}, ptr {v}, {pa})"));
+                let ot = self.g.ty(dest);
+                let o = self.c.alloca(&ot);
+                self.c.i(format!("store {ot} zeroinitializer, ptr {o}"));
+                self.c.i(format!("store i32 {r}, ptr {o}"));
+                let d = self.g.carga(&mut self.c, dest, &o, 1, 0);
+                let x = self.c.load("i64", &v);
+                self.c.i(format!("store i64 {x}, ptr {d}"));
+                self.c.load(&ot, &o)
+            }
+            "m.en_rango" => {
+                let p = self.ptr_op(&ops[0]);
+                let i = self.op(&ops[1]);
+                let it = self.g.entero(&self.tipo_op(&ops[1])).expect("índice entero");
+                self.en_rango(&p, &i, it)
+            }
+            "llave.print" => {
+                let t = self.tipo_op(&ops[1]);
+                if self.g.norm(&t) == TN::Text {
+                    let p = self.ptr_op(&ops[1]);
+                    self.c.i(format!("call void @pacto_print(ptr {p})"));
+                } else {
+                    let p = self.ptr_op(&ops[1]);
+                    let o = self.c.alloca("%vec");
+                    self.c.i(format!("store %vec zeroinitializer, ptr {o}"));
+                    self.g.mostrar(&mut self.c, &o, &p, &t);
+                    self.c.i(format!("call void @pacto_print(ptr {o})"));
+                    self.g.soltar(&mut self.c, &o, &TN::Text);
+                }
+                "0".into()
+            }
+            "llave.read_line" => {
+                let o = self.c.alloca("%vec");
+                self.c.i(format!("store %vec zeroinitializer, ptr {o}"));
+                let r = self.c.t();
+                self.c.i(format!("{r} = call i32 @pacto_read_line(ptr {o})"));
+                let ot = self.g.ty(dest);
+                let res = self.c.alloca(&ot);
+                self.c.i(format!("store {ot} zeroinitializer, ptr {res}"));
+                self.c.i(format!("store i32 {r}, ptr {res}"));
+                let d = self.g.carga(&mut self.c, dest, &res, 1, 0);
+                let x = self.c.load("%vec", &o);
+                self.c.i(format!("store %vec {x}, ptr {d}"));
+                self.c.load(&ot, &res)
+            }
+            "llave.now_ms" => {
+                let r = self.c.t();
+                self.c.i(format!("{r} = call i64 @pacto_now_ms()"));
+                r
+            }
+            "llave.restrict" => {
+                let fd = self.op(&ops[0]);
+                let pr = self.ptr_op(&ops[1]);
+                let pa = self.pos_args(pos);
+                let r = self.c.t();
+                self.c.i(format!("{r} = call i32 @pacto_restrict(i32 {fd}, ptr {pr}, {pa})"));
+                r
+            }
+            "llave.read_text" | "llave.list" => {
+                let fd = self.op(&ops[0]);
+                let pr = self.ptr_op(&ops[1]);
+                let (o, e) = (self.c.alloca("%vec"), self.c.alloca("%vec"));
+                self.c.i(format!("store %vec zeroinitializer, ptr {o}"));
+                self.c.i(format!("store %vec zeroinitializer, ptr {e}"));
+                let f = if n == "llave.list" { "pacto_list" } else { "pacto_read_text" };
+                let r = self.c.t();
+                self.c.i(format!("{r} = call i32 @{f}(i32 {fd}, ptr {pr}, ptr {o}, ptr {e})"));
+                self.resultado_io(dest, &r, Some(("%vec", &o)), &e)
+            }
+            "llave.write_text" => {
+                let fd = self.op(&ops[0]);
+                let (pr, pc) = (self.ptr_op(&ops[1]), self.ptr_op(&ops[2]));
+                let e = self.c.alloca("%vec");
+                self.c.i(format!("store %vec zeroinitializer, ptr {e}"));
+                let r = self.c.t();
+                self.c.i(format!("{r} = call i32 @pacto_write_text(i32 {fd}, ptr {pr}, ptr {pc}, ptr {e})"));
+                self.resultado_io(dest, &r, None, &e)
+            }
+            _ => panic!("operación desconocida {n}"),
+        }
+    }
+
+    /// `i1`: ¿es `i` (entero del tipo `it`) un índice de la lista en `p`?
+    pub fn en_rango(&mut self, p: &str, i: &str, it: IntT) -> String {
+        let lp = self.c.gep("%vec", p, "i32 0, i32 1");
+        let len = self.c.load("i64", &lp);
+        let i64v = Gen::a_i64(&mut self.c, i, it);
+        let menor = self.c.op("icmp ult", "i64", &i64v, &len);
+        if it.con_signo {
+            let neg = self.c.op("icmp slt", &format!("i{}", it.bits), i, "0");
+            let noneg = self.c.op("xor", "i1", &neg, "true");
+            self.c.op("and", "i1", &noneg, &menor)
+        } else if it.bits > 64 {
+            panic!("índice de 128 bits")
+        } else {
+            menor
+        }
+    }
+}

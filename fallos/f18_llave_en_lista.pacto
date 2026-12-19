@@ -1,0 +1,12 @@
+module fallos.lista
+
+// Una llave dentro de una lista deja de verse: quien lee 'llaves[1]' no sabe
+// qué llave es ni hasta dónde llega. Las llaves viajan solas, como parámetros.
+fn main(out: Key[Console], disk: Key[FsRead]) -> Result[(), IoError]
+    effects { console.print, fs.read }
+{
+    let datos = disk.restrict("datos");
+    let llaves = [datos, disk];
+    out.print(llaves[1].read_text("secreto.txt")?);
+    Ok(())
+}

@@ -1,0 +1,945 @@
+//! Intérprete de Pacto 0.1 (`pacto/interprete.py`): ejecuta contratos (nivel 1) y llaves, y deja una traza de
+//! eventos (llamadas, retornos, contratos, cambios, efectos, restricciones y fallos) igual que el prototipo.
+
+pub mod llaves;
+pub mod valores;
+
+use pacto_comprobar::tipos::{metodo_llave, rango};
+use pacto_sintaxis::ast::*;
+use pacto_sintaxis::{fmt_expr, py, Diag, Pos};
+use serde_json::{json, Map, Value};
+use std::cell::RefCell;
+use std::collections::HashMap;
+use std::io::{BufRead, Write};
+use std::path::{Path, PathBuf};
+use std::rc::Rc;
+use std::time::{Duration, Instant};
+use valores::*;
+
+type Cell = Rc<RefCell<Valor>>;
+
+fn celda(v: Valor) -> Cell {
+    Rc::new(RefCell::new(v))
+}
+
+/// Por qué se corta la evaluación: un fallo (que acaba el programa) o un `return`.
+pub enum Ctl {
+    Trap(Diag),
+    Ret(Valor),
+}
+
+type R<T> = Result<T, Ctl>;
+
+/// Cómo acabó `main`: código de salida y, si devolvió `Err`, su texto; o el fallo que lo paró.
+pub type Final = Result<(i32, Option<String>), Diag>;
+
+/// Un lugar donde se lee y se escribe: una variable, un campo o una posición de lista.
+#[derive(Clone)]
+enum Lugar {
+    Celda(Cell),
+    Campo(Box<Lugar>, String),
+    Indice(Box<Lugar>, i128, Pos),
+}
+
+#[derive(Default)]
+struct Marco {
+    vars: HashMap<String, Lugar>,
+    olds: Option<Rc<HashMap<u32, Valor>>>,
+}
+
+/// Un entero con signo sin límite práctico, solo para escribir el número exacto de un desbordamiento.
+fn exacto(neg: bool, mag: u128) -> String {
+    if neg && mag != 0 { format!("-{mag}") } else { mag.to_string() }
+}
+
+fn partes(a: i128) -> (bool, u128) {
+    (a < 0, a.unsigned_abs())
+}
+
+/// `{x:g}` de Python para el plazo en segundos.
+fn fmt_g(x: f64) -> String {
+    if x.fract() == 0.0 && x.abs() < 1e16 { format!("{}", x as i64) } else { format!("{x}") }
+}
+
+pub struct Interprete<'p> {
+    prog: &'p Programa,
+    root: PathBuf,
+    salida: Box<dyn Write + 'p>,
+    entrada: Box<dyn BufRead + 'p>,
+    fns: HashMap<String, &'p Funcion>,
+    records: HashMap<String, &'p Registro>,
+    refined: HashMap<String, &'p Refinado>,
+    enums: Vec<String>,
+    contracts: bool,
+    fn_stack: Vec<String>,
+    pub eventos: Vec<Value>,
+    max_events: usize,
+    max_depth: usize,
+    limite: Option<f64>,
+    hasta: Option<Instant>,
+}
+
+impl<'p> Interprete<'p> {
+    pub fn nuevo(prog: &'p Programa, raiz: &Path, salida: Box<dyn Write + 'p>, entrada: Box<dyn BufRead + 'p>, limite: Option<f64>) -> Self {
+        let (mut fns, mut records, mut refined, mut enums) = (HashMap::new(), HashMap::new(), HashMap::new(), vec!["IoError".to_string()]);
+        for it in &prog.items {
+            match it {
+                Item::Fn(f) => {
+                    fns.insert(f.nombre.clone(), f);
+                }
+                Item::Registro(r) => {
+                    records.insert(r.nombre.clone(), r);
+                }
+                Item::Refinado(r) => {
+                    refined.insert(r.nombre.clone(), r);
+                }
+                Item::Enum(e) => enums.push(e.nombre.clone()),
+            }
+        }
+        Interprete {
+            prog,
+            root: llaves::realpath(raiz),
+            salida,
+            entrada,
+            fns,
+            records,
+            refined,
+            enums,
+            contracts: prog.nivel >= 1,
+            fn_stack: vec![],
+            eventos: vec![],
+            max_events: 3000,
+            max_depth: 2000,
+            limite,
+            hasta: limite.map(|s| Instant::now() + Duration::from_secs_f64(s.max(0.0))),
+        }
+    }
+
+    fn emit(&mut self, t: &str, kw: Vec<(&str, Value)>) {
+        if self.eventos.len() < self.max_events || t == "fallo" {
+            let mut ev = Map::new();
+            ev.insert("id".into(), json!(self.eventos.len()));
+            ev.insert("t".into(), json!(t));
+            ev.insert("nivel".into(), json!(self.fn_stack.len()));
+            for (k, v) in kw {
+                ev.insert(k.into(), v);
+            }
+            self.eventos.push(Value::Object(ev));
+        }
+    }
+
+    fn fn_actual(&self) -> Value {
+        json!(self.fn_stack.last())
+    }
+
+    fn key_label(&self, k: &KeyV) -> String {
+        let donde = if k.kind == "Console" || k.kind == "Clock" {
+            String::new()
+        } else {
+            let rel = llaves::relpath(&k.root, &self.root);
+            format!(": {}", if rel == "." { "raíz".to_string() } else { format!("{rel}/") })
+        };
+        format!("<llave {}{donde}>", k.kind)
+    }
+
+    fn label(&self, v: &Valor) -> String {
+        match v {
+            Valor::Key(k) => self.key_label(k),
+            v => short(show_inner(v)),
+        }
+    }
+
+    // --- trampas ---
+    fn trap(&mut self, codigo: &'static str, tipo: &'static str, msg: String, pos: Pos) -> Ctl {
+        let f = self.fn_stack.last().cloned();
+        self.emit("fallo", vec![("fn", json!(f)), ("codigo", json!(codigo)), ("mensaje", json!(msg))]);
+        let mut d = Diag::nuevo(codigo, tipo, msg, pos);
+        d.funcion = f;
+        Ctl::Trap(d)
+    }
+
+    fn desborde(&mut self, v: String, pos: Pos, typename: Option<&str>) -> Ctl {
+        let what = match typename {
+            Some(t) => {
+                let (lo, hi) = rango(t).unwrap();
+                format!("del rango de {t} ({lo}..{hi})")
+            }
+            None => "de los enteros de 64 bits".into(),
+        };
+        self.trap("R0003", "desbordamiento", format!("desbordamiento: {v} se sale {what}"), pos)
+    }
+
+    fn check_int(&mut self, v: i128, pos: Pos, typename: Option<&str>) -> R<i128> {
+        let (lo, hi) = typename.and_then(rango).unwrap_or((i64::MIN as i128, u64::MAX as i128));
+        if !(lo <= v && v <= hi) {
+            return Err(self.desborde(v.to_string(), pos, typename));
+        }
+        Ok(v)
+    }
+
+    /// Comprueba rangos de enteros y tipos refinados en las fronteras.
+    fn check_value(&mut self, tipo: Option<&str>, v: &Valor, pos: Pos) -> R<()> {
+        let Some(name) = tipo else { return Ok(()) };
+        if rango(name).is_some()
+            && let Valor::Int(n) = v {
+                self.check_int(*n, pos, Some(name))?;
+            }
+        if let Some(r) = self.refined.get(name).copied() {
+            self.check_value(Some(&r.base.nombre), v, pos)?;
+            let mut env = vec![Marco::default()];
+            env[0].vars.insert("value".into(), Lugar::Celda(celda(v.clone())));
+            if !self.eval(&r.pred, &mut env)?.verdad() {
+                return Err(self.trap("R0006", "tipo_refinado", format!("el valor {} no cumple la condición de {name}", show_inner(v)), pos));
+            }
+        }
+        Ok(())
+    }
+
+    // --- ejecución ---
+    /// Ejecuta `main`: (código de salida, error de `main` si devolvió `Err`) o el fallo que lo paró.
+    pub fn ejecutar_main(&mut self, negar: &[String]) -> Final {
+        let Some(main) = self.fns.get("main").copied() else {
+            return Err(Diag::nuevo("E0801", "main", "el programa no tiene fn main", Pos::default()));
+        };
+        let mut args = Vec::new();
+        for p in &main.params {
+            let kind = p.tipo.args[0].nombre.clone();
+            if negar.contains(&kind) {
+                let mut d = Diag::nuevo("R0007", "llave_denegada", format!("el sistema no concede la llave {kind}"), p.pos);
+                d.funcion = Some("main".into());
+                return Err(d);
+            }
+            args.push(Lugar::Celda(celda(Valor::Key(Rc::new(KeyV { kind, root: self.root.clone() })))));
+        }
+        match self.call(main, args, main.pos) {
+            Ok(Valor::Enum(e)) if e.enumeracion == "Result" && e.variante == "Err" => Ok((1, Some(show(&e.vals[0])))),
+            Ok(_) => Ok((0, None)),
+            Err(Ctl::Trap(d)) => Err(d),
+            Err(Ctl::Ret(_)) => unreachable!("call recoge los return"),
+        }
+    }
+
+    fn call(&mut self, f: &'p Funcion, cells: Vec<Lugar>, pos: Pos) -> R<Valor> {
+        self.plazo(pos)?;
+        let caller = self.fn_stack.last().cloned();
+        if self.fn_stack.len() >= self.max_depth {
+            let n = self.fn_stack.len();
+            return Err(self.trap("R0009", "recursion_profunda",
+                                 format!("'{}' va por {n} llamadas anidadas, el máximo; mira el caso que corta la recursión", f.nombre), pos));
+        }
+        let mut args = Map::new();
+        for (p, c) in f.params.iter().zip(&cells) {
+            let v = self.get(c)?;
+            args.insert(p.nombre.clone(), json!({"modo": p.modo.as_str(), "valor": self.label(&v)}));
+        }
+        self.emit("llamada", vec![("fn", json!(f.nombre)), ("desde", json!(caller)), ("args", Value::Object(args))]);
+        self.fn_stack.push(f.nombre.clone());
+        let mut env = vec![Marco::default()];
+        for (p, c) in f.params.iter().zip(cells) {
+            let c = if p.modo == Modo::Own { Lugar::Celda(celda(self.get(&c)?)) } else { c };
+            let v = self.get(&c)?;
+            self.check_value(Some(&p.tipo.nombre), &v, pos)?;
+            env[0].vars.insert(p.nombre.clone(), c);
+        }
+        let mut olds = HashMap::new();
+        if self.contracts {
+            for r in &f.requires {
+                let okv = self.eval(&r.expr, &mut env)?.verdad();
+                let texto = r.frase.clone().filter(|s| !s.is_empty()).unwrap_or_else(|| fmt_expr(&r.expr));
+                self.emit("contrato", vec![("fn", json!(f.nombre)), ("clase", json!("requires")), ("texto", json!(texto)), ("ok", json!(okv))]);
+                if !okv {
+                    let why = r.frase.as_ref().filter(|s| !s.is_empty()).map(|s| format!(": {s}")).unwrap_or_default();
+                    return Err(self.trap("R0001", "requires_incumplido", format!("no se cumple 'requires' de '{}' al llamarla{why}", f.nombre), r.expr.pos));
+                }
+            }
+            for e in &f.ensures {
+                self.collect_olds(&e.expr, &mut env, &mut olds)?;
+            }
+        }
+        let v = match self.eval_block(&f.cuerpo, &mut env) {
+            Ok(v) | Err(Ctl::Ret(v)) => v,
+            Err(t) => return Err(t),
+        };
+        if has_key(&v) {
+            return Err(self.trap("R0007", "llave_devuelta", format!("'{}' intenta devolver una llave: las llaves solo bajan", f.nombre), f.pos));
+        }
+        let rpos = f.cuerpo.cola.as_ref().map(|c| c.pos).unwrap_or(f.pos);
+        self.check_value(Some(&f.ret.nombre), &v, rpos)?;
+        if self.contracts {
+            let mut cenv = env;
+            let mut m = Marco::default();
+            m.vars.insert("result".into(), Lugar::Celda(celda(v.clone())));
+            m.olds = Some(Rc::new(olds));
+            cenv.push(m);
+            for e in &f.ensures {
+                let okv = self.eval(&e.expr, &mut cenv)?.verdad();
+                let texto = e.frase.clone().filter(|s| !s.is_empty()).unwrap_or_else(|| fmt_expr(&e.expr));
+                self.emit("contrato", vec![("fn", json!(f.nombre)), ("clase", json!("ensures")), ("texto", json!(texto)), ("ok", json!(okv))]);
+                if !okv {
+                    let why = e.frase.as_ref().filter(|s| !s.is_empty()).map(|s| format!(": {s}")).unwrap_or_default();
+                    return Err(self.trap("R0002", "ensures_incumplido",
+                                         format!("'{}' devolvió {} y no cumple su 'ensures'{why}", f.nombre, show_inner(&v)), e.expr.pos));
+                }
+            }
+        }
+        self.fn_stack.pop();
+        let l = self.label(&v);
+        self.emit("retorno", vec![("fn", json!(f.nombre)), ("valor", json!(l))]);
+        Ok(v)
+    }
+
+    /// Guarda el valor de cada `old(...)` al entrar en la función.
+    fn collect_olds(&mut self, e: &Expr, env: &mut Vec<Marco>, olds: &mut HashMap<u32, Valor>) -> R<()> {
+        match &e.k {
+            ExprK::Old { expr, id } => {
+                let v = self.eval(expr, env)?.copia();
+                olds.insert(*id, v);
+                return Ok(());
+            }
+            ExprK::Unary { expr: x, .. } | ExprK::Try(x) | ExprK::Field { base: x, .. } => self.collect_olds(x, env, olds)?,
+            ExprK::Bin { izq, der, .. } => {
+                self.collect_olds(izq, env, olds)?;
+                self.collect_olds(der, env, olds)?;
+            }
+            ExprK::Index { base, idx } => {
+                self.collect_olds(base, env, olds)?;
+                self.collect_olds(idx, env, olds)?;
+            }
+            ExprK::List(items) => {
+                for i in items {
+                    self.collect_olds(i, env, olds)?;
+                }
+            }
+            ExprK::Call { callee: x, args } | ExprK::Method { recv: x, args, .. } => {
+                self.collect_olds(x, env, olds)?;
+                for a in args {
+                    self.collect_olds(&a.expr, env, olds)?;
+                }
+            }
+            ExprK::RecordLit { campos, .. } => {
+                for (_, v, _) in campos {
+                    self.collect_olds(v, env, olds)?;
+                }
+            }
+            _ => {}
+        }
+        Ok(())
+    }
+
+    fn lookup(&mut self, env: &[Marco], name: &str, pos: Pos) -> R<Lugar> {
+        match env.iter().rev().find_map(|m| m.vars.get(name)) {
+            Some(l) => Ok(l.clone()),
+            None => Err(self.trap("R0099", "interno", format!("'{name}' no está definido"), pos)),
+        }
+    }
+
+    fn get(&mut self, l: &Lugar) -> R<Valor> {
+        match l {
+            Lugar::Celda(c) => Ok(c.borrow().clone()),
+            Lugar::Campo(base, n) => match self.get(base)? {
+                Valor::Rec(r) => Ok(r.borrow().campo(n).cloned().unwrap_or(Valor::Unit)),
+                _ => Ok(Valor::Unit),
+            },
+            Lugar::Indice(base, i, pos) => {
+                let lst = self.get(base)?;
+                let Valor::List(l) = lst else { return Ok(Valor::Unit) };
+                let n = l.borrow().len() as i128;
+                if !(0 <= *i && *i < n) {
+                    return Err(self.trap("R0004", "indice_fuera", format!("índice {i} fuera de la lista de {n} elementos"), *pos));
+                }
+                Ok(l.borrow()[*i as usize].clone())
+            }
+        }
+    }
+
+    fn set(&mut self, l: &Lugar, v: Valor) -> R<()> {
+        match l {
+            Lugar::Celda(c) => *c.borrow_mut() = v,
+            Lugar::Campo(base, n) => {
+                if let Valor::Rec(r) = self.get(base)?
+                    && let Some(slot) = r.borrow_mut().campos.iter_mut().find(|(k, _)| k == n) {
+                        slot.1 = v;
+                    }
+            }
+            Lugar::Indice(base, i, pos) => {
+                if let Valor::List(l) = self.get(base)? {
+                    let n = l.borrow().len() as i128;
+                    if !(0 <= *i && *i < n) {
+                        return Err(self.trap("R0004", "indice_fuera", format!("índice {i} fuera de la lista de {n} elementos"), *pos));
+                    }
+                    l.borrow_mut()[*i as usize] = v;
+                }
+            }
+        }
+        Ok(())
+    }
+
+    fn place(&mut self, e: &Expr, env: &mut Vec<Marco>) -> R<Lugar> {
+        match &e.k {
+            ExprK::Var(n) => self.lookup(env, n, e.pos),
+            ExprK::Field { base, nombre } => Ok(Lugar::Campo(Box::new(self.place(base, env)?), nombre.clone())),
+            ExprK::Index { base, idx } => {
+                let b = self.place(base, env)?;
+                let i = match self.eval(idx, env)? {
+                    Valor::Int(i) => i,
+                    Valor::Bool(b) => b as i128,
+                    _ => -1,
+                };
+                Ok(Lugar::Indice(Box::new(b), i, e.pos))
+            }
+            _ => Ok(Lugar::Celda(celda(self.eval(e, env)?))),
+        }
+    }
+
+    fn eval_block(&mut self, b: &Bloque, env: &mut Vec<Marco>) -> R<Valor> {
+        env.push(Marco::default());
+        let r = self.eval_block_dentro(b, env);
+        env.pop();
+        r
+    }
+
+    fn eval_block_dentro(&mut self, b: &Bloque, env: &mut Vec<Marco>) -> R<Valor> {
+        for s in &b.stmts {
+            self.exec(s, env)?;
+        }
+        match &b.cola {
+            Some(c) => self.eval(c, env),
+            None => Ok(Valor::Unit),
+        }
+    }
+
+    fn exec(&mut self, s: &Stmt, env: &mut Vec<Marco>) -> R<()> {
+        match s {
+            Stmt::Let { nombre, ann, valor, pos, .. } => {
+                let mut v = self.eval(valor, env)?;
+                if matches!(valor.k, ExprK::Field { .. } | ExprK::Index { .. }) {
+                    v = v.copia();
+                }
+                if let Some(a) = ann {
+                    self.check_value(Some(&a.nombre), &v, *pos)?;
+                }
+                env.last_mut().unwrap().vars.insert(nombre.clone(), Lugar::Celda(celda(v)));
+            }
+            Stmt::Assign { destino, valor, pos } => {
+                let mut v = self.eval(valor, env)?;
+                if matches!(valor.k, ExprK::Field { .. } | ExprK::Index { .. }) {
+                    v = v.copia();
+                }
+                let l = self.place(destino, env)?;
+                self.set(&l, v)?;
+                let mut root = destino;
+                while let ExprK::Field { base, .. } | ExprK::Index { base, .. } = &root.k {
+                    root = base;
+                }
+                let ExprK::Var(rn) = &root.k else { return Ok(()) };
+                let rl = self.lookup(env, rn, *pos)?;
+                let rv = self.get(&rl)?;
+                let (f, l) = (self.fn_actual(), self.label(&rv));
+                self.emit("cambio", vec![("fn", f), ("var", json!(rn)), ("destino", json!(fmt_expr(destino))), ("valor", json!(l))]);
+            }
+            Stmt::Return { valor, .. } => {
+                let v = match valor {
+                    Some(v) => self.eval(v, env)?,
+                    None => Valor::Unit,
+                };
+                return Err(Ctl::Ret(v));
+            }
+            Stmt::Expr { expr, .. } => {
+                self.eval(expr, env)?;
+            }
+        }
+        Ok(())
+    }
+
+    fn sombreado(env: &[Marco], n: &str) -> bool {
+        env.iter().any(|m| m.vars.contains_key(n))
+    }
+
+    fn eval(&mut self, e: &Expr, env: &mut Vec<Marco>) -> R<Valor> {
+        match &e.k {
+            ExprK::Int(n) => Ok(Valor::Int(*n)),
+            ExprK::Str(s) => Ok(Valor::Str(s.clone())),
+            ExprK::Bool(b) => Ok(Valor::Bool(*b)),
+            ExprK::Unit => Ok(Valor::Unit),
+            ExprK::Var(n) => {
+                if n == "None" {
+                    return Ok(none());
+                }
+                let l = self.lookup(env, n, e.pos)?;
+                self.get(&l)
+            }
+            ExprK::Old { id, .. } => {
+                let olds = env.iter().rev().find_map(|m| m.olds.clone());
+                match olds.and_then(|o| o.get(id).cloned()) {
+                    Some(v) => Ok(v),
+                    None => Err(self.trap("R0099", "interno", "'__olds__' no está definido".into(), e.pos)),
+                }
+            }
+            ExprK::List(items) => {
+                let mut v = Vec::new();
+                for i in items {
+                    v.push(self.eval(i, env)?);
+                }
+                Ok(lista(v))
+            }
+            ExprK::Block(b) => self.eval_block(b, env),
+            ExprK::Unary { op, expr } => {
+                let v = self.eval(expr, env)?;
+                if *op == "not" {
+                    return Ok(Valor::Bool(!v.verdad()));
+                }
+                match v {
+                    Valor::Int(n) => Ok(Valor::Int(self.check_int(-n, e.pos, None)?)),
+                    Valor::Bool(b) => Ok(Valor::Int(self.check_int(-(b as i128), e.pos, None)?)),
+                    v => Err(self.trap("R0008", "tipos_incompatibles", format!("'-' sobre {}", show_inner(&v)), e.pos)),
+                }
+            }
+            ExprK::Bin { op, izq, der } => self.e_bin(op, izq, der, e.pos, env),
+            ExprK::Field { base, nombre } => {
+                if let ExprK::Var(b) = &base.k
+                    && self.enums.contains(b) && !Self::sombreado(env, b) {
+                        return Ok(enumv(b, nombre, vec![]));
+                    }
+                match self.eval(base, env)? {
+                    Valor::Rec(r) => Ok(r.borrow().campo(nombre).cloned().unwrap_or(Valor::Unit)),
+                    _ => Err(self.trap("R0099", "interno", format!("'{nombre}' no es un campo"), e.pos)),
+                }
+            }
+            ExprK::Index { .. } => {
+                let l = self.place(e, env)?;
+                self.get(&l)
+            }
+            ExprK::Try(x) => {
+                let v = self.eval(x, env)?;
+                match &v {
+                    Valor::Enum(en) if en.variante == "Some" || en.variante == "Ok" => Ok(en.vals[0].clone()),
+                    _ => Err(Ctl::Ret(v)),
+                }
+            }
+            ExprK::RecordLit { nombre, campos } => {
+                let Some(rec) = self.records.get(nombre).copied() else {
+                    return Err(self.trap("R0099", "interno", format!("no existe el registro '{nombre}'"), e.pos));
+                };
+                let mut vals: HashMap<&str, Valor> = HashMap::new();
+                for (fname, fe, _) in campos {
+                    let v = self.eval(fe, env)?;
+                    let t = rec.campos.iter().find(|c| &c.nombre == fname).map(|c| c.tipo.nombre.clone());
+                    self.check_value(t.as_deref(), &v, fe.pos)?;
+                    vals.insert(fname, v);
+                }
+                let campos = rec.campos.iter().map(|c| (c.nombre.clone(), vals.remove(c.nombre.as_str()).unwrap_or(Valor::Unit))).collect();
+                Ok(Valor::Rec(Rc::new(RefCell::new(Rec { nombre: nombre.clone(), campos }))))
+            }
+            ExprK::Call { callee, args } => self.e_call(callee, args, e.pos, env),
+            ExprK::Method { recv, nombre, args } => self.e_method(recv, nombre, args, e.pos, env),
+            ExprK::If { cond, then, els } => {
+                if self.eval(cond, env)?.verdad() {
+                    return self.eval_block(then, env);
+                }
+                match els {
+                    Some(b) => self.eval_block(b, env),
+                    None => Ok(Valor::Unit),
+                }
+            }
+            ExprK::While { cond, cuerpo } => {
+                while self.eval(cond, env)?.verdad() {
+                    self.plazo(e.pos)?;
+                    self.eval_block(cuerpo, env)?;
+                }
+                Ok(Valor::Unit)
+            }
+            ExprK::For { var, inicio, fin, cuerpo } => {
+                let seq: Vec<Valor> = match fin {
+                    Some(f) => {
+                        let (a, b) = (self.eval(inicio, env)?, self.eval(f, env)?);
+                        let (Valor::Int(a), Valor::Int(b)) = (a, b) else { return Ok(Valor::Unit) };
+                        return self.bucle_rango(var, a, b, cuerpo, e.pos, env);
+                    }
+                    None => match self.eval(inicio, env)? {
+                        Valor::List(l) => l.borrow().clone(),
+                        Valor::Str(s) => s.chars().map(|c| Valor::Str(c.to_string())).collect(),
+                        _ => vec![],
+                    },
+                };
+                for x in seq {
+                    self.plazo(e.pos)?;
+                    self.vuelta(var, x, cuerpo, env)?;
+                }
+                Ok(Valor::Unit)
+            }
+            ExprK::Match { subj, brazos } => {
+                let v = self.eval(subj, env)?;
+                for b in brazos {
+                    let mut binds = Vec::new();
+                    if Self::encaja(&b.patron, &v, &mut binds) {
+                        let mut m = Marco::default();
+                        for (k, x) in binds {
+                            m.vars.insert(k, Lugar::Celda(celda(x)));
+                        }
+                        env.push(m);
+                        let r = self.eval(&b.cuerpo, env);
+                        env.pop();
+                        return r;
+                    }
+                }
+                Err(self.trap("R0099", "interno", "ningún caso del match encaja".into(), e.pos))
+            }
+        }
+    }
+
+    fn bucle_rango(&mut self, var: &str, a: i128, b: i128, cuerpo: &Bloque, pos: Pos, env: &mut Vec<Marco>) -> R<Valor> {
+        let mut x = a;
+        while x < b {
+            self.plazo(pos)?;
+            self.vuelta(var, Valor::Int(x), cuerpo, env)?;
+            x += 1;
+        }
+        Ok(Valor::Unit)
+    }
+
+    fn vuelta(&mut self, var: &str, x: Valor, cuerpo: &Bloque, env: &mut Vec<Marco>) -> R<()> {
+        let mut m = Marco::default();
+        m.vars.insert(var.into(), Lugar::Celda(celda(x)));
+        env.push(m);
+        let r = self.eval_block(cuerpo, env);
+        env.pop();
+        r.map(|_| ())
+    }
+
+    fn encaja(p: &Patron, v: &Valor, binds: &mut Vec<(String, Valor)>) -> bool {
+        match &p.k {
+            PatronK::Wild => true,
+            PatronK::Bind(n) => {
+                binds.retain(|(k, _)| k != n);
+                binds.push((n.clone(), v.clone()));
+                true
+            }
+            PatronK::Lit(l) => match (l, v) {
+                (Lit::Int(a), Valor::Int(b)) => a == b,
+                (Lit::Str(a), Valor::Str(b)) => a == b,
+                (Lit::Bool(a), Valor::Bool(b)) => a == b,
+                _ => false,
+            },
+            PatronK::Variant { enumeracion, nombre, subs } => {
+                let Valor::Enum(e) = v else { return false };
+                if &e.variante != nombre {
+                    return false;
+                }
+                if enumeracion.as_ref().is_some_and(|en| en != &e.enumeracion) {
+                    return false;
+                }
+                subs.iter().zip(&e.vals).all(|(sp, sv)| Self::encaja(sp, sv, binds))
+            }
+        }
+    }
+
+    fn e_bin(&mut self, op: &str, izq: &Expr, der: &Expr, pos: Pos, env: &mut Vec<Marco>) -> R<Valor> {
+        if op == "and" {
+            return Ok(Valor::Bool(self.eval(izq, env)?.verdad() && self.eval(der, env)?.verdad()));
+        }
+        if op == "or" {
+            return Ok(Valor::Bool(self.eval(izq, env)?.verdad() || self.eval(der, env)?.verdad()));
+        }
+        let (a, b) = (self.eval(izq, env)?, self.eval(der, env)?);
+        match op {
+            "==" => return Ok(Valor::Bool(igual(&a, &b))),
+            "!=" => return Ok(Valor::Bool(!igual(&a, &b))),
+            "<" | "<=" | ">" | ">=" => {
+                let ord = if a.clase() == b.clase() { menor(&a, &b) } else { None };
+                let Some(o) = ord else {
+                    return Err(self.trap("R0008", "tipos_incompatibles",
+                                         format!("no se puede comparar {} con {}", show_inner(&a), show_inner(&b)), pos));
+                };
+                use std::cmp::Ordering::*;
+                return Ok(Valor::Bool(match op {
+                    "<" => o == Less,
+                    "<=" => o != Greater,
+                    ">" => o == Greater,
+                    _ => o != Less,
+                }));
+            }
+            _ => {}
+        }
+        if let (Valor::Str(x), Valor::Str(y), "+") = (&a, &b, op) {
+            return Ok(Valor::Str(format!("{x}{y}")));
+        }
+        let (Valor::Int(x), Valor::Int(y)) = (&a, &b) else {
+            return Err(self.trap("R0008", "tipos_incompatibles", format!("'{op}' entre {} y {}", show_inner(&a), show_inner(&b)), pos));
+        };
+        let (x, y) = (*x, *y);
+        if (op == "/" || op == "%") && y == 0 {
+            return Err(self.trap("R0005", "division_por_cero", "división por cero".into(), pos));
+        }
+        let r = match op {
+            "+" => x.checked_add(y).ok_or_else(|| {
+                let ((na, ma), (nb, mb)) = (partes(x), partes(y));
+                if na == nb { exacto(na, ma + mb) } else { "?".into() }
+            }),
+            "-" => x.checked_sub(y).ok_or_else(|| {
+                let ((na, ma), (nb, mb)) = (partes(x), partes(y));
+                if na != nb { exacto(na, ma + mb) } else { "?".into() }
+            }),
+            "*" => x.checked_mul(y).ok_or_else(|| {
+                let ((na, ma), (nb, mb)) = (partes(x), partes(y));
+                exacto(na != nb, ma.saturating_mul(mb))
+            }),
+            "/" => {
+                let q = x.unsigned_abs() / y.unsigned_abs();
+                Ok(if (x >= 0) == (y > 0) { q as i128 } else { -(q as i128) })
+            }
+            _ => {
+                let q = (x.unsigned_abs() / y.unsigned_abs()) as i128;
+                let q = if (x >= 0) == (y > 0) { q } else { -q };
+                Ok(x - y * q)
+            }
+        };
+        match r {
+            Ok(v) => Ok(Valor::Int(self.check_int(v, pos, None)?)),
+            Err(texto) => Err(self.desborde(texto, pos, None)),
+        }
+    }
+
+    fn arg_cell(&mut self, a: &Arg, env: &mut Vec<Marco>) -> R<Lugar> {
+        if a.modo == Modo::Mut {
+            return self.place(&a.expr, env);
+        }
+        Ok(Lugar::Celda(celda(self.eval(&a.expr, env)?)))
+    }
+
+    fn constructor(&mut self, en: &str, variante: &str, args: &[Arg], pos: Pos, env: &mut Vec<Marco>) -> R<Valor> {
+        let mut vals = Vec::new();
+        for a in args {
+            vals.push(self.eval(&a.expr, env)?);
+        }
+        let nodo = self.prog.items.iter().find_map(|i| match i {
+            Item::Enum(e) if e.nombre == en => Some(e),
+            _ => None,
+        });
+        if let Some(n) = nodo
+            && let Some(v) = n.variantes.iter().find(|v| v.nombre == variante) {
+                for (c, x) in v.campos.iter().zip(&vals) {
+                    self.check_value(Some(&c.tipo.nombre), x, pos)?;
+                }
+            }
+        Ok(enumv(en, variante, vals))
+    }
+
+    fn e_call(&mut self, callee: &Expr, args: &[Arg], pos: Pos, env: &mut Vec<Marco>) -> R<Valor> {
+        if let ExprK::Field { base, nombre } = &callee.k {
+            let en = match &base.k {
+                ExprK::Var(b) => b.clone(),
+                _ => String::new(),
+            };
+            return self.constructor(&en, nombre, args, pos, env);
+        }
+        let ExprK::Var(name) = &callee.k else { return Ok(Valor::Unit) };
+        match name.as_str() {
+            "Some" => return Ok(some(self.eval(&args[0].expr, env)?)),
+            "Ok" => return Ok(ok(self.eval(&args[0].expr, env)?)),
+            "Err" => return Ok(err(self.eval(&args[0].expr, env)?)),
+            _ => {}
+        }
+        if self.refined.contains_key(name) {
+            let v = self.eval(&args[0].expr, env)?;
+            self.check_value(Some(name), &v, pos)?;
+            return Ok(v);
+        }
+        let Some(f) = self.fns.get(name).copied() else {
+            return Err(self.trap("R0099", "interno", format!("no existe la función '{name}'"), pos));
+        };
+        let mut cells = Vec::new();
+        for a in args {
+            cells.push(self.arg_cell(a, env)?);
+        }
+        self.call(f, cells, pos)
+    }
+
+    fn e_method(&mut self, recv: &Expr, n: &str, args: &[Arg], pos: Pos, env: &mut Vec<Marco>) -> R<Valor> {
+        if let ExprK::Var(b) = &recv.k
+            && self.enums.contains(b) && !Self::sombreado(env, b) {
+                let b = b.clone();
+                return self.constructor(&b, n, args, pos, env);
+            }
+        let lugar = if matches!(recv.k, ExprK::Var(_) | ExprK::Field { .. } | ExprK::Index { .. }) {
+            self.place(recv, env)?
+        } else {
+            Lugar::Celda(celda(self.eval(recv, env)?))
+        };
+        let r = self.get(&lugar)?;
+        let mut a = Vec::new();
+        for x in args {
+            a.push(self.eval(&x.expr, env)?);
+        }
+        if let Valor::Key(k) = &r {
+            let res = self.key_method(k, n, &a, pos)?;
+            let f = self.fn_actual();
+            if n == "restrict" {
+                let nueva = self.label(&res);
+                self.emit("restriccion", vec![("fn", f), ("llave", json!(self.key_label(k))), ("variable", json!(fmt_expr(recv))),
+                                              ("nueva", json!(nueva))]);
+            } else {
+                let eff = metodo_llave(&k.kind, n).and_then(|m| m.0);
+                let detalle: Vec<String> = a.iter().map(|x| self.label(x)).collect();
+                let resultado = self.label(&res);
+                self.emit("efecto", vec![("fn", f), ("efecto", json!(eff)), ("metodo", json!(n)), ("llave", json!(self.key_label(k))),
+                                         ("variable", json!(fmt_expr(recv))), ("detalle", json!(detalle)), ("resultado", json!(resultado))]);
+            }
+            return Ok(res);
+        }
+        let texto = |v: &Valor| match v {
+            Valor::Str(s) => s.clone(),
+            _ => String::new(),
+        };
+        let largo = |v: &Valor| match v {
+            Valor::Str(s) => s.chars().count() as i128,
+            Valor::List(l) => l.borrow().len() as i128,
+            _ => 0,
+        };
+        Ok(match n {
+            "to_text" => Valor::Str(show(&r)),
+            "len" => Valor::Int(largo(&r)),
+            "is_empty" => Valor::Bool(largo(&r) == 0),
+            "push" | "pop" => {
+                let Valor::List(l) = &r else { return Ok(Valor::Unit) };
+                let res = if n == "push" {
+                    l.borrow_mut().push(a[0].clone());
+                    Valor::Unit
+                } else {
+                    let x = l.borrow_mut().pop();
+                    x.map(some).unwrap_or_else(none)
+                };
+                let (f, lab) = (self.fn_actual(), self.label(&r));
+                let destino = format!("{}{}", fmt_expr(recv), if n == "push" { ".push(…)" } else { ".pop()" });
+                self.emit("cambio", vec![("fn", f), ("var", json!(fmt_expr(recv))), ("destino", json!(destino)), ("valor", json!(lab))]);
+                res
+            }
+            "get" => {
+                let (Valor::List(l), Valor::Int(i)) = (&r, &a[0]) else { return Ok(none()) };
+                let l = l.borrow();
+                if 0 <= *i && (*i as usize) < l.len() { some(l[*i as usize].clone()) } else { none() }
+            }
+            "contains" => match &r {
+                Valor::Str(s) => Valor::Bool(s.contains(&texto(&a[0]))),
+                Valor::List(l) => Valor::Bool(l.borrow().iter().any(|x| igual(x, &a[0]))),
+                _ => Valor::Bool(false),
+            },
+            "split" => {
+                let sep = texto(&a[0]);
+                if sep.is_empty() {
+                    return Err(self.trap("R0099", "interno", "separador vacío".into(), pos));
+                }
+                lista(texto(&r).split(sep.as_str()).map(|s| Valor::Str(s.into())).collect())
+            }
+            "lines" => lista(py::splitlines(&texto(&r)).into_iter().map(Valor::Str).collect()),
+            "trim" => Valor::Str(texto(&r).trim_matches(es_espacio).to_string()),
+            "to_upper" => Valor::Str(texto(&r).to_uppercase()),
+            "starts_with" => Valor::Bool(texto(&r).starts_with(&texto(&a[0]))),
+            "parse_int" => match parse_int(&texto(&r)) {
+                None => none(),
+                Some(Ok(v)) => some(Valor::Int(self.check_int(v, pos, Some("I64"))?)),
+                Some(Err(grande)) => return Err(self.desborde(grande, pos, Some("I64"))),
+            },
+            "is_some" => Valor::Bool(r.variante() == Some("Some")),
+            "is_none" => Valor::Bool(r.variante() == Some("None")),
+            "unwrap_or" => match &r {
+                Valor::Enum(e) if e.variante == "Some" => e.vals[0].clone(),
+                _ => a[0].clone(),
+            },
+            "is_ok" => Valor::Bool(r.variante() == Some("Ok")),
+            "is_err" => Valor::Bool(r.variante() == Some("Err")),
+            _ => return Err(self.trap("R0099", "interno", format!("método desconocido {n}"), pos)),
+        })
+    }
+
+    // --- llaves ---
+    fn key_method(&mut self, k: &KeyV, name: &str, a: &[Valor], pos: Pos) -> R<Valor> {
+        if metodo_llave(&k.kind, name).is_none() {
+            return Err(self.trap("R0007", "llave_sin_permiso", format!("una llave {} no permite {name}", k.kind), pos));
+        }
+        let texto = |i: usize| match a.get(i) {
+            Some(Valor::Str(s)) => s.clone(),
+            Some(v) => show(v),
+            None => String::new(),
+        };
+        let io_err = |v: &str, vals: Vec<Valor>| err(enumv("IoError", v, vals));
+        match name {
+            "print" => {
+                let _ = writeln!(self.salida, "{}", show(&a[0]));
+                let _ = self.salida.flush();
+                Ok(Valor::Unit)
+            }
+            "read_line" => {
+                let mut l = String::new();
+                match self.entrada.read_line(&mut l) {
+                    Ok(0) | Err(_) => Ok(none()),
+                    Ok(_) => {
+                        let l = llaves::saltos_universales(&l);
+                        Ok(some(Valor::Str(l.trim_end_matches('\n').to_string())))
+                    }
+                }
+            }
+            "now_ms" => Ok(Valor::Int(std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_millis() as i128).unwrap_or(0))),
+            "restrict" => match llaves::resolve(&k.root, &texto(0)) {
+                None => Err(self.trap("R0007", "llave_ampliada", "restrict no puede salir de la carpeta de la llave".into(), pos)),
+                Some(sub) => Ok(Valor::Key(Rc::new(KeyV { kind: k.kind.clone(), root: sub }))),
+            },
+            _ => {
+                let Some(full) = llaves::resolve(&k.root, &texto(0)) else { return Ok(io_err("Denied", vec![])) };
+                let r = match name {
+                    "read_text" => std::fs::read(&full).and_then(|b| {
+                        String::from_utf8(b).map_err(|e| std::io::Error::new(std::io::ErrorKind::InvalidData, e.to_string()))
+                    }).map(|s| Valor::Str(llaves::saltos_universales(&s))),
+                    "list" => std::fs::read_dir(&full).map(|d| {
+                        let mut v: Vec<String> = d.filter_map(|x| x.ok()).map(|x| x.file_name().to_string_lossy().into_owned()).collect();
+                        v.sort();
+                        lista(v.into_iter().map(Valor::Str).collect())
+                    }),
+                    _ => std::fs::write(&full, texto(1)).map(|_| Valor::Unit),
+                };
+                Ok(match r {
+                    Ok(v) => ok(v),
+                    Err(e) if e.kind() == std::io::ErrorKind::NotFound => io_err("NotFound", vec![]),
+                    Err(e) => io_err("Invalid", vec![Valor::Str(llaves::strerror(&e))]),
+                })
+            }
+        }
+    }
+
+    fn plazo(&mut self, pos: Pos) -> R<()> {
+        if let (Some(h), Some(l)) = (self.hasta, self.limite)
+            && Instant::now() > h {
+                return Err(self.trap("R0010", "tiempo_agotado",
+                                     format!("el programa lleva más de {} s sin terminar; ¿un bucle que no acaba nunca?", fmt_g(l)), pos));
+            }
+        Ok(())
+    }
+}
+
+/// `str.isspace` de Python: los espacios de Unicode y también los separadores de 0x1c a 0x1f.
+fn es_espacio(c: char) -> bool {
+    c.is_whitespace() || ('\u{1c}'..='\u{1f}').contains(&c)
+}
+
+/// `int(texto.strip())` de Python: signo, cifras y guiones bajos entre cifras. None si no es un número;
+/// Err con el número exacto si no cabe en i128.
+fn parse_int(s: &str) -> Option<Result<i128, String>> {
+    let t = s.trim_matches(es_espacio);
+    let (neg, cuerpo) = match t.strip_prefix('-') {
+        Some(r) => (true, r),
+        None => (false, t.strip_prefix('+').unwrap_or(t)),
+    };
+    if cuerpo.is_empty() || cuerpo.starts_with('_') || cuerpo.ends_with('_') || cuerpo.contains("__") {
+        return None;
+    }
+    if !cuerpo.chars().all(|c| c.is_ascii_digit() || c == '_') {
+        return None;
+    }
+    let cifras: String = cuerpo.chars().filter(|c| *c != '_').collect();
+    match cifras.parse::<i128>() {
+        Ok(v) => Some(Ok(if neg { -v } else { v })),
+        Err(_) => {
+            let sin_ceros = cifras.trim_start_matches('0');
+            Some(Err(format!("{}{}", if neg { "-" } else { "" }, sin_ceros)))
+        }
+    }
+}
