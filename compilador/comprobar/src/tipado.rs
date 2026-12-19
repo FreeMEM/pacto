@@ -188,8 +188,11 @@ pub enum TK {
     Copia(Box<TExpr>),
     /// Saca un campo de un registro propio (o temporal): el registro queda deshecho y se liberan los demás campos.
     Mover(Box<TExpr>),
-    /// `ref lugar` en un `let`: la variable guarda la dirección del lugar.
+    /// `ref lugar` en un `let`: la variable guarda la dirección del lugar. También lo que devuelve, prestado, una
+    /// función con región que no devuelve un texto.
     Ref(Box<TExpr>),
+    /// Un texto prestado devuelto con región: su cabecera con `cap` 0 (una vista, que nadie libera).
+    VistaDe(Box<TExpr>),
     /// Convierte al tipo de la expresión (otra anchura de entero, o un refinado) comprobándolo en `pos`.
     Conv(Box<TExpr>),
     Prueba(Box<TExpr>),
@@ -250,6 +253,8 @@ pub struct TFuncion {
     /// Los parámetros son los primeros locales, en orden.
     pub params: Vec<Modo>,
     pub ret: TN,
+    /// `-> ref['a] T` (F3.3): devuelve algo prestado. Un `Text` se devuelve como vista; lo demás, como puntero.
+    pub ret_prestado: bool,
     /// Dónde comprueba el intérprete el valor devuelto: la cola del cuerpo o, si no hay, la función.
     pub pos_ret: Pos,
     pub locales: Vec<Local>,
@@ -287,6 +292,11 @@ pub struct TPrograma {
 }
 
 impl TPrograma {
+    /// Si la función devuelve un puntero: un préstamo con región que no es un texto.
+    pub fn devuelve_puntero(&self, f: &str) -> bool {
+        self.funciones.iter().find(|t| t.nombre == f).is_some_and(|t| t.ret_prestado && self.base(&t.ret) != TN::Text)
+    }
+
     pub fn registro(&self, n: &str) -> &[(String, TN)] {
         &self.registros.iter().find(|r| r.0 == n).expect("registro").1
     }
@@ -350,7 +360,7 @@ impl TExpr {
             TK::Int(_) | TK::Float(_) | TK::Str(_) | TK::Bool(_) | TK::Unit | TK::Local(..) | TK::Old(_) => {}
             TK::Lista(v) | TK::Variante(_, v) => v.iter().for_each(&mut *f),
             TK::Bloque(b) => bloque(b, f),
-            TK::No(a) | TK::Neg(a) | TK::Campo(a, _) | TK::Copia(a) | TK::Mover(a) | TK::Ref(a) | TK::Conv(a) | TK::Prueba(a) | TK::ATexto(a) => f(a),
+            TK::No(a) | TK::Neg(a) | TK::Campo(a, _) | TK::Copia(a) | TK::Mover(a) | TK::Ref(a) | TK::VistaDe(a) | TK::Conv(a) | TK::Prueba(a) | TK::ATexto(a) => f(a),
             TK::Arit(_, a, b) | TK::Cmp(_, a, b) | TK::Y(a, b) | TK::O(a, b) | TK::Concat(a, b) | TK::Indice(a, b) => {
                 f(a);
                 f(b);
@@ -414,6 +424,7 @@ struct Tipador<'p> {
     locales: Vec<Local>,
     ambitos: Vec<HashMap<String, usize>>,
     ret: TN,
+    ret_prestado: bool,
     olds: Vec<(u32, TExpr)>,
 }
 
@@ -623,6 +634,38 @@ impl<'p> Tipador<'p> {
             self.e0901(e.pos, format!("no sé de qué tipo es esta expresión ({}): anótalo", t.ty.nombre()));
         }
         t
+    }
+
+    /// Lo que devuelve una función con región. Un texto prestado se devuelve como vista (cabecera con `cap` 0),
+    /// también por cada rama; lo demás, como dirección (el comprobador no deja ramas ahí).
+    fn hoja_prestada(&mut self, x: TExpr) -> TExpr {
+        let texto = self.base(&self.ret) == TN::Text;
+        let TExpr { k, ty, pos } = x;
+        let k = match k {
+            TK::Si(c, mut a, b) if texto => {
+                a.cola = a.cola.map(|h| caja(self.hoja_prestada(*h)));
+                let b = b.map(|mut b| {
+                    b.cola = b.cola.map(|h| caja(self.hoja_prestada(*h)));
+                    b
+                });
+                TK::Si(c, a, b)
+            }
+            TK::Bloque(mut b) if texto => {
+                b.cola = b.cola.map(|h| caja(self.hoja_prestada(*h)));
+                TK::Bloque(b)
+            }
+            TK::Segun { subj, brazos, copia, mueve } if texto => {
+                let brazos = brazos.into_iter().map(|(p, h)| (p, self.hoja_prestada(h))).collect();
+                TK::Segun { subj, brazos, copia, mueve }
+            }
+            TK::Ref(l) => if texto { TK::VistaDe(l) } else { TK::Ref(l) },
+            TK::Local(i, _) if texto || self.locales[i].clase != Clase::Propia => {
+                let l = caja(TExpr { k: TK::Local(i, Uso::Lee), ty: ty.clone(), pos });
+                if texto { TK::VistaDe(l) } else { TK::Ref(l) }
+            }
+            k => k,
+        };
+        TExpr { k, ty, pos }
     }
 
     fn mk(&self, k: TK, ty: TN, pos: Pos) -> TExpr {
@@ -1076,6 +1119,13 @@ impl<'p> Tipador<'p> {
                     TK::Local(i, Uso::Copia) if self.locales[i].clase == Clase::Vista => TExpr { k: TK::Ref(caja(TExpr { k: TK::Local(i, Uso::Lee), ..v.clone() })), ..v },
                     _ => v,
                 };
+                // Lo que devuelve como puntero una función con región, también se guarda como préstamo.
+                let v = match &v.k {
+                    TK::Llamada(n, _) if self.fns.get(n).is_some_and(|f| f.ret_region.is_some()) && self.base(&v.ty) != TN::Text => {
+                        TExpr { k: TK::Ref(caja(v.clone())), ..v }
+                    }
+                    _ => v,
+                };
                 let clase = if matches!(v.k, TK::Ref(_)) { Clase::Vista } else { Clase::Propia };
                 let id = self.declarar(nombre, ty, *mutable, clase, *pos);
                 TStmt::Let(id, v)
@@ -1089,10 +1139,12 @@ impl<'p> Tipador<'p> {
             }
             Stmt::Return { valor, pos } => {
                 let ret = self.ret.clone();
+                let prestado = self.ret_prestado;
                 let v = valor.as_ref().map(|v| {
-                    let x = self.expr(v, Some(&ret), true, true);
+                    let x = self.expr(v, Some(&ret), !prestado, true);
                     let p = x.pos;
-                    self.coercer(x, &ret, p)
+                    let x = self.coercer(x, &ret, p);
+                    if prestado { self.hoja_prestada(x) } else { x }
                 });
                 TStmt::Devuelve(v, *pos)
             }
@@ -1134,14 +1186,17 @@ impl<'p> Tipador<'p> {
         };
         let pos_ret = f.cuerpo.cola.as_ref().map(|c| c.pos).unwrap_or(f.pos);
         let ret = self.ret.clone();
-        let mut cuerpo = self.bloque(&f.cuerpo, Some(&ret), true, true);
+        self.ret_prestado = f.ret_region.is_some();
+        let mut cuerpo = self.bloque(&f.cuerpo, Some(&ret), !self.ret_prestado, true);
         if let Some(c) = cuerpo.cola.take() {
-            cuerpo.cola = Some(caja(self.coercer(*c, &ret, pos_ret)));
+            let c = self.coercer(*c, &ret, pos_ret);
+            cuerpo.cola = Some(caja(if self.ret_prestado { self.hoja_prestada(c) } else { c }));
         }
         TFuncion {
             nombre: f.nombre.clone(),
             params: f.params.iter().map(|p| p.modo).collect(),
             ret,
+            ret_prestado: self.ret_prestado,
             pos_ret,
             locales: std::mem::take(&mut self.locales),
             requires,
@@ -1165,6 +1220,7 @@ pub fn tipar(p: &Programa) -> Result<TPrograma, Vec<Diag>> {
         locales: vec![],
         ambitos: vec![],
         ret: TN::Unit,
+        ret_prestado: false,
         olds: vec![],
     };
     for it in &p.items {

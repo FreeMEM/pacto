@@ -12,7 +12,7 @@ fn mir_de(ruta: &str) -> String {
 
 #[test]
 fn solo_las_copias_escritas() {
-    for ruta in ["oro/vistas/vistas.pacto", "oro/vistas/campos.pacto"] {
+    for ruta in ["oro/vistas/vistas.pacto", "oro/vistas/campos.pacto", "oro/vistas/regiones.pacto"] {
         let src = std::fs::read_to_string(concat!(env!("CARGO_MANIFEST_DIR"), "/../").to_string() + ruta).unwrap();
         let escritas: usize = src.lines().filter(|l| !l.trim_start().starts_with("//")).map(|l| l.matches(".copy()").count()).sum();
         let m = mir_de(ruta);

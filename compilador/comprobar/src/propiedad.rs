@@ -95,8 +95,76 @@ impl<'a> Comprobador<'a> {
             }
             ExprK::Var(n) => self.lookup(n).filter(|v| v.vista).map(|v| v.origenes),
             ExprK::Ref(x) => Some(self.origenes_de(x)),
+            // Una función que devuelve con región: lo devuelto cuelga de los argumentos de esa región.
+            ExprK::Call { callee, args } => {
+                let ExprK::Var(n) = &callee.k else { return None };
+                let f = self.fns.get(n)?;
+                let r = f.ret_region.as_ref()?;
+                let mut o = Vec::new();
+                for (p, a) in f.params.iter().zip(args) {
+                    if p.region.as_ref() == Some(r) {
+                        o.extend(self.origenes_de(&a.expr));
+                    }
+                }
+                Some(o)
+            }
             _ => None,
         }
+    }
+
+    /// El cuerpo de una función que devuelve con región: su cola se devuelve prestada.
+    pub(crate) fn bloque_prestado(&mut self, b: &Bloque) -> (T, bool) {
+        self.push();
+        let mut div = false;
+        for s in &b.stmts {
+            if self.stmt(s) {
+                div = true;
+            }
+        }
+        let t = b.cola.as_ref().and_then(|c| self.devolver_prestado(c));
+        self.pop();
+        (t, div)
+    }
+
+    /// Lo que devuelve una función con región: cada valor posible (por cada rama de `if` y `match`) cuelga de los
+    /// parámetros de esa región: `ref lugar`, uno de esos parámetros o una vista suya (E0503 si no).
+    pub(crate) fn devolver_prestado(&mut self, e: &Expr) -> T {
+        let antes = std::mem::replace(&mut self.ctx().ref_ok, true);
+        let t = self.expr(e, false, false);
+        self.ctx().ref_ok = antes;
+        let mut hojas = Vec::new();
+        if !self.ctx().region_mal {
+            hojas_de(e, &mut hojas);
+        }
+        let region = self.ctx().region_params.clone();
+        let r = self.ctx().ret_region.clone().unwrap_or_default();
+        // Un texto prestado se devuelve como vista, también por ramas; lo demás es un puntero a un lugar, y una rama
+        // de `if` o `match` daría un valor, no un lugar.
+        let ret = Some(self.ctx().ret.clone());
+        let texto = self.base_of(&ret).is_some_and(|b| b.name == "Text");
+        if !texto && matches!(e.k, ExprK::If { .. } | ExprK::Match { .. } | ExprK::Block(_)) {
+            self.err_con("E0503", "prestamo_devuelto", "un préstamo se devuelve con 'return' en cada rama, no como valor de un if o un match", e.pos,
+                         vec![Arreglo::nuevo("devolver_en_cada_rama", "escribe 'return ...;' dentro de cada rama")]);
+            return t;
+        }
+        for h in hojas {
+            let o = match &h.k {
+                ExprK::Ref(x) => Some(self.origenes_de(x)),
+                ExprK::Var(n) => self.lookup(n).map(|v| if v.vista { v.origenes } else { vec![v.uid] }),
+                _ => self.vista_de(h),
+            };
+            let bien = o.is_some_and(|o| (o.is_empty() && self.vista_de(h).is_some()) || (!o.is_empty() && o.iter().all(|u| region.contains(u) || self.es_vista(*u)) && o.iter().any(|u| region.contains(u))));
+            if !bien {
+                self.err_con("E0503", "prestamo_devuelto",
+                             format!("lo que se devuelve tiene que colgar de un parámetro de la región '{r}"), h.pos,
+                             vec![Arreglo::nuevo("prestar_de_la_region", format!("devuelve 'ref' de un parámetro 'ref['{r}]', o recibe éste con esa región"))]);
+            }
+        }
+        t
+    }
+
+    fn es_vista(&self, uid: u64) -> bool {
+        self.ctx.as_ref().is_some_and(|c| c.scopes.iter().flat_map(|s| s.values()).any(|v| v.uid == uid && v.vista))
     }
 
     /// Las variables de las que cuelga un lugar o una vista: su raíz y lo que cuelga de ella. Vacío si es temporal.
@@ -184,6 +252,7 @@ impl<'a> Comprobador<'a> {
         if v.mode != Modo::Own {
             let m = v.mode.as_str();
             if returning {
+                // Sin arreglo, como el prototipo (f08 da lo mismo en los dos).
                 self.err("E0503", "prestamo_devuelto",
                          format!("'{}' es un préstamo: no se puede devolver, solo usar dentro de la función", v.name), pos);
             } else {
@@ -249,5 +318,26 @@ impl<'a> Comprobador<'a> {
         }
         self.expect_type(ptype, &t, a.pos, what);
         t
+    }
+}
+
+/// Los valores que puede dar una expresión: las colas de las ramas de `if`, `match` y bloques.
+fn hojas_de<'e>(e: &'e Expr, out: &mut Vec<&'e Expr>) {
+    match &e.k {
+        ExprK::If { then, els, .. } => {
+            if let Some(c) = &then.cola {
+                hojas_de(c, out);
+            }
+            if let Some(c) = els.as_ref().and_then(|b| b.cola.as_ref()) {
+                hojas_de(c, out);
+            }
+        }
+        ExprK::Match { brazos, .. } => brazos.iter().for_each(|b| hojas_de(&b.cuerpo, out)),
+        ExprK::Block(b) => {
+            if let Some(c) = &b.cola {
+                hojas_de(c, out);
+            }
+        }
+        _ => out.push(e),
     }
 }

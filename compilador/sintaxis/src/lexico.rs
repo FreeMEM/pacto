@@ -27,6 +27,8 @@ pub enum Tk {
     Float(f64),
     Str(String),
     Ident(String),
+    /// Una región: `'a` (F3.3).
+    Region(String),
     Kw(&'static str),
     P(&'static str),
     Eof,
@@ -45,6 +47,7 @@ impl Token {
             Tk::Int(n) => n.to_string(),
             Tk::Float(x) => format!("{x:?}"),
             Tk::Str(s) | Tk::Ident(s) => crate::py::repr(s),
+            Tk::Region(r) => crate::py::repr(&format!("'{r}")),
             Tk::Kw(s) | Tk::P(s) => crate::py::repr(s),
             Tk::Eof => crate::py::repr("fin del archivo"),
         }
@@ -149,6 +152,19 @@ pub fn tokenize(src: &str) -> Result<(Vec<Token>, HashMap<u32, String>), Diag> {
             col += (j - i) as u32;
             i = j;
             continue;
+        }
+        if c == '\'' {
+            let mut j = i + 1;
+            if j < n && (s[j].is_alphabetic() || s[j] == '_') {
+                while j < n && (s[j].is_alphanumeric() || s[j] == '_') {
+                    j += 1;
+                }
+                toks.push(Token { tk: Tk::Region(s[i + 1..j].iter().collect()), pos });
+                col += (j - i) as u32;
+                i = j;
+                continue;
+            }
+            return Err(Diag::nuevo("E0001", "sintaxis", "una región se escribe con un apóstrofo y un nombre: 'a", pos));
         }
         if c == '"' {
             let mut j = i + 1;

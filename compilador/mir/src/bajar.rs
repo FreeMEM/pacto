@@ -326,7 +326,15 @@ impl<'p> B<'p> {
                 self.deshacer(&l);
                 t
             }
-            TK::Ref(_) => unreachable!("ref solo va en un let"),
+            // Lo que devuelve, prestado, una función con región que no da un texto: un puntero.
+            TK::Ref(x) => {
+                let l = self.lugar(x);
+                self.puntero(Valor::Direccion(l), ty)
+            }
+            TK::VistaDe(x) => {
+                let l = self.lugar(x);
+                self.guardar(Valor::Vista(l), ty)
+            }
             TK::Conv(x) => {
                 let o = self.op(x);
                 self.conv(o, &x.ty, &ty, e.pos, None)
@@ -364,6 +372,9 @@ impl<'p> B<'p> {
                 for (k, de, a_ty, pos) in convs {
                     let ArgM::Valor(o) = a[k].clone() else { unreachable!() };
                     a[k] = ArgM::Valor(self.conv(o, &de, &a_ty, pos, Some(n)));
+                }
+                if self.prog.devuelve_puntero(n) {
+                    return self.puntero(Valor::Llama(n.clone(), a), ty);
                 }
                 self.guardar(Valor::Llama(n.clone(), a), ty)
             }
@@ -747,6 +758,14 @@ impl<'p> B<'p> {
         }
     }
 
+    /// Un puntero en una variable `Puntero` nueva (no es un temporal: no tiene bandera ni se libera).
+    fn puntero(&mut self, v: Valor, ty: TN) -> Op {
+        let n = self.f.locales.len();
+        let p = self.local(format!("_p{n}"), ty, ClaseMir::Puntero, false);
+        self.emit(Instr::Asigna(Lugar::de(p), v));
+        Op::Lugar(Lugar::de(p))
+    }
+
     /// Tras casar un patrón que saca lo ligado de un temporal: lo ligado pasa a ser propio, lo que no se ligó se
     /// libera ahí, y el temporal ya no se libera.
     fn sacar_ligados(&mut self, p: &TPatron, sl: &Lugar, st: &TN) {
@@ -881,6 +900,11 @@ impl<'p> B<'p> {
                     }
                 }
             }
+            TStmt::Devuelve(Some(v), _) if self.f.locales[self.ret].clase == ClaseMir::Puntero => {
+                let Op::Lugar(l) = self.op(v) else { unreachable!("un préstamo es un lugar") };
+                self.emit(Instr::Asigna(Lugar::de(self.ret), Valor::Direccion(l)));
+                self.salir();
+            }
             TStmt::Devuelve(v, _) => {
                 let o = match v {
                     Some(v) => self.propio(v),
@@ -938,7 +962,10 @@ impl<'p> B<'p> {
         }
         let _ = entrada;
         let o = self.bloque(&tf.cuerpo);
-        if tf.cuerpo.ty != TN::Never {
+        if tf.cuerpo.ty != TN::Never && self.f.locales[self.ret].clase == ClaseMir::Puntero {
+            let Op::Lugar(l) = o else { unreachable!("un préstamo es un lugar") };
+            self.emit(Instr::Asigna(Lugar::de(self.ret), Valor::Direccion(l)));
+        } else if tf.cuerpo.ty != TN::Never {
             let o = self.propio_op(o, &tf.ret.clone());
             self.emit(Instr::Asigna(Lugar::de(self.ret), Valor::Usa(o)));
         }
@@ -983,7 +1010,8 @@ fn nuevo<'p>(prog: &'p TPrograma, nombre: String, locales: &[pacto_comprobar::ti
         let clase = if l.clase == Clase::Propia { ClaseMir::Valor } else { ClaseMir::Puntero };
         b.local(l.nombre.clone(), l.ty.clone(), clase, false);
     }
-    b.ret = b.local("_ret".into(), if ret == TN::Never { TN::Unit } else { ret }, ClaseMir::Valor, false);
+    let clase_ret = if prog.devuelve_puntero(&b.f.nombre) { ClaseMir::Puntero } else { ClaseMir::Valor };
+    b.ret = b.local("_ret".into(), if ret == TN::Never { TN::Unit } else { ret }, clase_ret, false);
     b.cur = b.nuevo_bloque();
     b.salida = b.nuevo_bloque();
     b

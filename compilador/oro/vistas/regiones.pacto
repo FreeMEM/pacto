@@ -1,0 +1,51 @@
+module oro.regiones
+
+// Regiones (F3.3): una función devuelve algo prestado de sus parámetros si escribe la región.
+
+type Gasto {
+    concepto: Text,
+    cents: U64,
+}
+
+/// El gasto mayor, prestado de la lista (sin copiarlo).
+fn mayor['a](l: ref['a] List[Gasto]) -> ref['a] Gasto {
+    let mut m: U64 = 0;
+    for i in 0..l.len() {
+        if l[i].cents > l[m].cents {
+            m = i;
+        }
+    }
+    ref l[m]
+}
+
+/// El texto sin espacios alrededor, como vista del original.
+fn limpio['a](t: ref['a] Text) -> ref['a] Text {
+    t.trim()
+}
+
+/// El más largo de dos textos, prestado de uno de ellos.
+fn largo['a](a: ref['a] Text, b: ref['a] Text) -> ref['a] Text {
+    if a.len() >= b.len() {
+        return a;
+    }
+    b
+}
+
+fn main(out: Key[Console]) effects { console.print } {
+    let mut gastos = [Gasto { concepto: "café".copy(), cents: 180 }, Gasto { concepto: "pan".copy(), cents: 950 }, Gasto { concepto: "agua".copy(), cents: 70 }];
+    if true {
+        let g = mayor(ref gastos);
+        out.print(g.concepto + " " + g.cents.to_text());
+    }
+    gastos.push(Gasto { concepto: "leche".copy(), cents: 2000 });
+    let g = mayor(ref gastos);
+    out.print(g.concepto);
+    let t = "   hola mundo  ".copy();
+    let c = limpio(ref t);
+    out.print("[" + c + "]");
+    let otro = "adiós";
+    let l = largo(ref c, ref otro);
+    out.print(l);
+    let mas = limpio(ref c);
+    out.print(mas.len());
+}

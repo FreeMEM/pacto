@@ -179,6 +179,18 @@ impl Parser {
         Ok(Tipo { nombre, args, pos })
     }
 
+    /// Una región, `'a`.
+    fn region(&mut self) -> R<String> {
+        match &self.cur().tk {
+            Tk::Region(r) => {
+                let r = r.clone();
+                self.i += 1;
+                Ok(r)
+            }
+            _ => Err(self.fallo_esperado("una región ('a)")),
+        }
+    }
+
     fn modo(&mut self) -> Modo {
         if self.eat_kw("ref").is_some() {
             Modo::Ref
@@ -192,21 +204,45 @@ impl Parser {
     fn fn_decl(&mut self, publica: bool) -> R<Funcion> {
         let pos = self.expect_kw("fn")?;
         let nombre = self.ident("el nombre de la función")?.0;
+        let mut regiones = Vec::new();
+        if self.eat_p("[").is_some() {
+            loop {
+                let p = self.cur().pos;
+                regiones.push((self.region()?, p));
+                if self.eat_p(",").is_none() {
+                    break;
+                }
+            }
+            self.expect_p("]")?;
+        }
         self.expect_p("(")?;
         let mut params = Vec::new();
         while !self.at_p(")") {
             let (pnombre, ppos) = self.ident("un parámetro")?;
             self.expect_p(":")?;
             let modo = self.modo();
+            let region = if modo != Modo::Own && self.eat_p("[").is_some() {
+                let r = self.region()?;
+                self.expect_p("]")?;
+                Some(r)
+            } else {
+                None
+            };
             let tipo = self.type_expr()?;
-            params.push(Param { nombre: pnombre, modo, tipo, pos: ppos });
+            params.push(Param { nombre: pnombre, modo, region, tipo, pos: ppos });
             if self.eat_p(",").is_none() {
                 break;
             }
         }
         self.expect_p(")")?;
         let mut ret = Tipo { nombre: "()".into(), args: vec![], pos };
+        let mut ret_region = None;
         if self.eat_p("->").is_some() {
+            if self.eat_kw("ref").is_some() {
+                self.expect_p("[")?;
+                ret_region = Some(self.region()?);
+                self.expect_p("]")?;
+            }
             ret = self.type_expr()?;
         }
         let mut efectos = Vec::new();
@@ -236,7 +272,7 @@ impl Parser {
             }
         }
         let cuerpo = self.block()?;
-        Ok(Funcion { nombre, publica, params, ret, efectos, requires, ensures, cuerpo, doc: String::new(), pos })
+        Ok(Funcion { nombre, publica, params, regiones, ret, ret_region, efectos, requires, ensures, cuerpo, doc: String::new(), pos })
     }
 
     fn contrato(&mut self, pos: Pos) -> R<Contrato> {
@@ -333,12 +369,7 @@ impl Parser {
                 ann = Some(self.type_expr()?);
             }
             self.expect_p("=")?;
-            let valor = match self.eat_kw("ref") {
-                Some(p) => {
-                    Expr { k: ExprK::Ref(Box::new(self.expr(false)?)), pos: p }
-                }
-                None => self.expr(false)?,
-            };
+            let valor = self.expr(false)?;
             self.expect_p(";")?;
             return Ok(Stmt::Let { nombre, mutable, ann, valor, pos });
         }
@@ -424,6 +455,10 @@ impl Parser {
         }
         if self.eat_p("-").is_some() {
             return Ok(Expr { k: ExprK::Unary { op: "-", expr: Box::new(self.unary()?) }, pos });
+        }
+        // `ref lugar` (F3.3): el comprobador solo lo deja en un `let` y al devolver un préstamo con región.
+        if self.eat_kw("ref").is_some() {
+            return Ok(Expr { k: ExprK::Ref(Box::new(self.unary()?)), pos });
         }
         let p = self.primary()?;
         self.postfix(p)

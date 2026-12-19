@@ -86,7 +86,9 @@ impl<'a> Comprobador<'a> {
             ExprK::Unit => Some(ty("()")),
             ExprK::Var(n) => self.x_var(n, e.pos, consume, returning),
             ExprK::Ref(x) => {
-                if Self::root_var(x).is_none() {
+                if !self.ctx().ref_ok {
+                    self.err("E0403", "modo_de_paso", "'ref' solo va en un let (let x = ref lugar) o al devolver un préstamo con región", e.pos);
+                } else if Self::root_var(x).is_none() {
                     self.err("E0403", "modo_de_paso", "solo se presta una variable o una parte de ella", x.pos);
                 }
                 self.expr(x, false, false)

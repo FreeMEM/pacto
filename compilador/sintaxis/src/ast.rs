@@ -77,6 +77,8 @@ impl Modo {
 pub struct Param {
     pub nombre: String,
     pub modo: Modo,
+    /// `ref['a] T`: la región del préstamo (F3.3).
+    pub region: Option<String>,
     pub tipo: Tipo,
     pub pos: Pos,
 }
@@ -93,7 +95,11 @@ pub struct Funcion {
     pub nombre: String,
     pub publica: bool,
     pub params: Vec<Param>,
+    /// Las regiones que declara: `fn f['a, 'b](...)` (F3.3).
+    pub regiones: Vec<(String, Pos)>,
     pub ret: Tipo,
+    /// `-> ref['a] T`: devuelve un préstamo de los parámetros de esa región.
+    pub ret_region: Option<String>,
     pub efectos: Vec<(String, Pos)>,
     pub requires: Vec<Contrato>,
     pub ensures: Vec<Contrato>,
