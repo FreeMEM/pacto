@@ -159,6 +159,8 @@ fn bump(c: mut Counter, by: U32)
 | 2 | Como el 1 | Contratos frente a miles de entradas generadas |
 | 3 | Como el 1 | Prueba formal con un solucionador SMT; sin comprobaciones en ejecución |
 
+**Comprobaciones demostradas.** El ejecutable de `pacto build` comprueba en cada operación los desbordamientos, las divisiones por cero, los índices y los rangos de enteros. Las que el compilador demuestra que nunca fallan, las quita. Para eso usa las condiciones de `if`, `while` y `for`, `and`, `len()`, los `requires` y los refinados cuyo `where` compara `value` con números. Por ejemplo, dentro de `while i < xs.len()` el índice `xs[i]` no se comprueba, y `requires a.len() == de.len()` sirve para indexar `a` con lo que vale para `de`. Ante la duda, la comprobación se queda. `pacto modelo programa.pacto --comprobaciones` dice cuántas se quitaron y dónde quedan las demás. `pacto run` las hace todas.
+
 La anotación de coste (`cost time O(n), memory 512`) del diseño general queda para una versión posterior.
 
 ## Memoria: propiedad y préstamos

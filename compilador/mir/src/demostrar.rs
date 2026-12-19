@@ -35,6 +35,19 @@ enum Termino {
     Largo(LocalId),
 }
 
+/// Un operando de un cálculo guardado: un término o una constante.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+enum Operando {
+    T(Termino),
+    K(i128),
+}
+
+impl Operando {
+    fn es(&self, t: Termino) -> bool {
+        *self == Operando::T(t)
+    }
+}
+
 /// `a < b` si es estricto; si no, `a <= b`.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 struct Hecho {
@@ -68,7 +81,7 @@ struct Estado {
     /// Lo que se sabe si el local booleano vale verdad y si vale falso.
     conds: HashMap<LocalId, (Conj, Conj)>,
     /// Locales que guardan `a op b`: otro cálculo igual vale lo mismo.
-    defs: HashMap<LocalId, (&'static str, Termino, Termino)>,
+    defs: HashMap<LocalId, (&'static str, Operando, Operando)>,
     /// El punto no se alcanza.
     muerto: bool,
 }
@@ -422,15 +435,27 @@ fn poda(e: &mut Estado, vivos: &HashSet<LocalId>) {
             .find(|h| h.a == t && !h.estricto && v(&h.b) && cl.contains(&Hecho { a: h.b, b: t, estricto: false }))
             .map_or(t, |h| h.b)
     };
+    let canon_op = |o: Operando| match o {
+        Operando::T(t) => Operando::T(canon(t)),
+        k => k,
+    };
     for d in e.defs.values_mut() {
-        *d = (d.0, canon(d.1), canon(d.2));
+        *d = (d.0, canon_op(d.1), canon_op(d.2));
     }
     // Un local que guarda `a op b` con `a` y `b` vivos sigue sirviendo de nombre para ese cálculo.
+    // Se repite porque un cálculo puede usar otro (`izq + t` con `t = 2 * ancho`).
     let mut vivos = vivos.clone();
-    for (x, (_, a, b)) in &e.defs {
-        if v(a) && v(b) {
-            vivos.insert(*x);
+    loop {
+        let v_op = |o: &Operando| match o {
+            Operando::T(Termino::Local(y) | Termino::Largo(y)) => vivos.contains(y),
+            Operando::K(_) => true,
+        };
+        let nuevos: Vec<LocalId> =
+            e.defs.iter().filter(|(x, (_, a, b))| !vivos.contains(*x) && v_op(a) && v_op(b)).map(|(x, _)| *x).collect();
+        if nuevos.is_empty() {
+            break;
         }
+        vivos.extend(nuevos);
     }
     let vivos = &vivos;
     // Lo que sabe el camino también vale cuando valga cada condición: se suma antes de encadenar.
@@ -450,7 +475,11 @@ fn poda(e: &mut Estado, vivos: &HashSet<LocalId>) {
     let poda_hechos = |hs: &HashSet<Hecho>| -> HashSet<Hecho> { cierre(hs).into_iter().filter(|h| vivo(&h.a) && vivo(&h.b)).collect() };
     e.hechos = poda_hechos(&e.hechos);
     e.inter.retain(|x, _| vivos.contains(x));
-    e.defs.retain(|x, (_, a, b)| vivos.contains(x) && vivo(a) && vivo(b));
+    let vivo_op = |o: &Operando| match o {
+        Operando::T(t) => vivo(t),
+        Operando::K(_) => true,
+    };
+    e.defs.retain(|x, (_, a, b)| vivos.contains(x) && vivo_op(a) && vivo_op(b));
     e.conds.retain(|x, _| vivos.contains(x));
     for (v, f) in e.conds.values_mut() {
         for lado in [v, f].into_iter().flatten() {
@@ -521,7 +550,7 @@ impl Analisis<'_> {
     /// Olvida todo lo que nombra el término `t`.
     fn olvida_termino(&self, e: &mut Estado, t: Termino) {
         e.hechos.retain(|h| !h.nombra(t));
-        e.defs.retain(|x, (_, a, b)| Termino::Local(*x) != t && *a != t && *b != t);
+        e.defs.retain(|x, (_, a, b)| Termino::Local(*x) != t && !a.es(t) && !b.es(t));
         if let Termino::Local(x) = t {
             e.inter.remove(&x);
             e.conds.remove(&x);
@@ -658,7 +687,7 @@ impl Analisis<'_> {
                 let x = l.local;
                 let mut nuevos: Vec<Hecho> = Vec::new();
                 let mut cond: Option<(Conj, Conj)> = None;
-                let mut def: Option<(&'static str, Termino, Termino)> = None;
+                let mut def: Option<(&'static str, Operando, Operando)> = None;
                 let xt = Termino::Local(x);
                 match v {
                     Valor::Usa(Op::Lugar(y)) | Valor::Conv(Op::Lugar(y), _, _) if y.proy.is_empty() => {
@@ -675,8 +704,15 @@ impl Analisis<'_> {
                     }
                     Valor::Cmp(op, a, b, t) if self.int_de(t).is_some() => cond = Some(self.comparacion(e, op, a, b)),
                     Valor::Arit(op, a, b, _) => {
-                        if let (Some(ta), Some(tb)) = (Self::termino(a), Self::termino(b)) {
-                            let igual = |p: Termino, q: Termino| self.menor_igual(e, p, q) && self.menor_igual(e, q, p);
+                        let operando = |o: &Op| match o {
+                            Op::Const(Const::Int(k, _)) => Some(Operando::K(*k)),
+                            _ => Self::termino(o).map(Operando::T),
+                        };
+                        if let (Some(ta), Some(tb)) = (operando(a), operando(b)) {
+                            let igual = |p: Operando, q: Operando| match (p, q) {
+                                (Operando::T(p), Operando::T(q)) => self.menor_igual(e, p, q) && self.menor_igual(e, q, p),
+                                (p, q) => p == q,
+                            };
                             for (y, (op2, a2, b2)) in &e.defs {
                                 if op2 == op && igual(*a2, ta) && igual(*b2, tb) && *y != x {
                                     nuevos.push(Hecho { a: xt, b: Termino::Local(*y), estricto: false });
@@ -759,8 +795,8 @@ impl Analisis<'_> {
                     mete(&mut e.hechos, h);
                 }
                 if let Some(d) = def
-                    && d.1 != xt
-                    && d.2 != xt
+                    && !d.1.es(xt)
+                    && !d.2.es(xt)
                 {
                     e.defs.insert(x, d);
                 }

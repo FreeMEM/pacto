@@ -163,3 +163,11 @@ fn refinado_con_otra_forma_no_acota() {
     let (m, _) = tras(src);
     assert!(funcion(&m, "f").contains("check desborde + U8"), "{m}");
 }
+
+#[test]
+fn calculo_con_constante_repetido_vale_lo_mismo() {
+    // der = min(izq + 2 * ancho, n): las dos `2 * ancho` son el mismo cálculo.
+    let src = "module t\nfn f(de: ref List[U64], izq: U64, ancho: U64) -> U64 {\n    let n = de.len();\n    let der = if izq + 2 * ancho < n { izq + 2 * ancho } else { n };\n    let mut s: U64 = 0;\n    let mut j = izq;\n    while j < der {\n        s = de[j];\n        j += 1;\n    }\n    s\n}\nfn main() {\n    let v: List[U64] = [1];\n    let y = f(ref v, 0, 1);\n}\n";
+    let (m, _) = tras(src);
+    assert!(!funcion(&m, "f").contains("check indice"), "{m}");
+}
