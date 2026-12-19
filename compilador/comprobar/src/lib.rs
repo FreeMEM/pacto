@@ -5,6 +5,7 @@ mod expr;
 pub mod modelo;
 mod patrones;
 mod propiedad;
+pub mod tipado;
 pub mod tipos;
 
 use pacto_sintaxis::ast::*;
