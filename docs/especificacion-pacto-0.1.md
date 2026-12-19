@@ -113,11 +113,12 @@ Todo contacto con el exterior necesita dos cosas: una llave que el programa reci
 Reglas:
 
 1. **Las llaves no se fabrican** (E0301). No hay forma de escribir una llave: solo existen las que el sistema entrega a `main`.
-2. **Las llaves no se esconden** (E0302). No pueden ir en un campo de registro ni de enumeración; viajan siempre como parámetros, a la vista.
-3. **Todo efecto se declara** (E0201). Si una función llama a un método de llave o a otra función con efectos, debe declararlos en `effects { ... }`. Sin `effects`, la función es pura.
-4. **Lo que sobra se avisa** (W0201). Un efecto declarado y no usado es un permiso de más.
-5. **Restringir, nunca ampliar.** `disk.restrict("datos")` da una llave que solo ve `datos/`. Una ruta que intente salir, como `../secreto.txt`, devuelve `Err(IoError.Denied)`; un `restrict` que intente salir detiene el programa (R0007).
-6. **Cada llave, lo suyo.** Una `Key[FsRead]` solo lee y lista; una `Key[FsWrite]`, solo escribe. Lo exige el comprobador (E0101) y, por si acaso, también el intérprete: un método que la llave no tiene detiene el programa (R0007).
+2. **Las llaves no se esconden** (E0302). No pueden ir en un campo de registro ni de enumeración, ni dentro de una lista, un `Option` o un `Result`; viajan siempre solas, como parámetros, a la vista.
+3. **Las llaves solo bajan** (E0304). Una función no puede devolver una llave: la autoridad va de `main` hacia quien la usa, nunca hacia arriba. Así, quien lee una llamada sabe qué llave usa cada línea sin abrir otras funciones. La única llave nueva que aparece en una función es la que da `restrict`, más limitada que la original y escrita a la vista. El intérprete lo comprueba otra vez: una función que intenta devolver una llave detiene el programa (R0007).
+4. **Todo efecto se declara** (E0201). Si una función llama a un método de llave o a otra función con efectos, debe declararlos en `effects { ... }`. Sin `effects`, la función es pura.
+5. **Lo que sobra se avisa** (W0201). Un efecto declarado y no usado es un permiso de más.
+6. **Restringir, nunca ampliar.** `disk.restrict("datos")` da una llave que solo ve `datos/`. Una ruta que intente salir, como `../secreto.txt`, devuelve `Err(IoError.Denied)`; un `restrict` que intente salir detiene el programa (R0007).
+7. **Cada llave, lo suyo.** Una `Key[FsRead]` solo lee y lista; una `Key[FsWrite]`, solo escribe. Lo exige el comprobador (E0101) y, por si acaso, también el intérprete: un método que la llave no tiene detiene el programa (R0007).
 
 ```
 fn main(out: Key[Console], disk: Key[FsRead]) -> Result[(), IoError]
@@ -232,7 +233,7 @@ error[E0201] 'print' sobre una llave Console usa el efecto 'console.print', que 
 | E0001–E0003 | Sintaxis, palabra reservada, nivel no válido, símbolo que Pacto escribe con palabras |
 | E0101, E0102 | Nombre no definido o duplicado |
 | E0201–E0204 | Efecto no declarado, efecto en un contrato, efecto desconocido, `old` fuera de `ensures` |
-| E0301–E0303 | Llave fabricada o nombre del sistema redefinido, llave guardada en un registro, llave mutable |
+| E0301–E0304 | Llave fabricada o nombre del sistema redefinido, llave guardada en un registro o escondida en una lista, `Option` o `Result`, llave mutable, llave devuelta |
 | E0401–E0403 | Asignar a algo inmutable, prestar con `mut` algo inmutable, modo de paso distinto de la firma |
 | E0501–E0504 | Uso tras mover, entregar un préstamo, devolver un préstamo, mover dentro de un bucle |
 | E0601 | `match` incompleto |
@@ -377,6 +378,7 @@ Los 18 programas se ejecutaron con el prototipo y los 18 dan el resultado espera
 | `f01` a `f08` | Efecto no declarado, llave fabricada, uso tras mover, `match` incompleto, modo de paso, llave en registro, efecto en contrato, préstamo devuelto | No compilan: E0201, E0301, E0501, E0601, E0403, E0302, E0202, E0503 |
 | `f09` a `f11`, `f13`, `f15` | `requires`, tipo refinado, `ensures`, desbordamiento de `U8`, recursión que nunca llega a su caso final | Se detienen al ejecutar: R0001, R0006, R0002, R0003, R0009 |
 | `f12` | Programa hostil que intenta leer `../secreto.txt` con una llave limitada a `datos/` | Recibe `Err(IoError.Denied)` y no lee nada |
+| `f17`, `f18` | Una función que devuelve la llave amplia en lugar de la limitada; dos llaves escondidas en una lista | No compilan: E0304, E0302 |
 
 El ejemplo más completo, `gastos.pacto`:
 
@@ -490,7 +492,6 @@ Límites conocidos, que el compilador en Rust debe resolver:
 
 - ¿Los efectos deben admitir comodines, como `fs.*`, o siempre uno por uno? Uno por uno es más revisable; el comodín, más cómodo.
 - ¿Leer un campo no copiable debe moverlo (como Rust) o prestarlo? Afecta a lo natural que resulta leer registros.
-- ¿Las llaves pueden devolverse desde una función? Hoy sí (así funciona `restrict`), lo que deja subir autoridad por la pila de llamadas.
 - ¿Las palabras `result` y `value` deben estar reservadas en todo el lenguaje o solo dentro de contratos?
 - ¿Qué viene primero en 0.2: módulos con `use` y hashes de contenido, rasgos y genéricos de usuario, o pruebas por propiedades (nivel 2)?
 - ¿Cuándo se empieza el compilador en Rust: tras estabilizar 0.2 en el prototipo, o ya, en paralelo?
