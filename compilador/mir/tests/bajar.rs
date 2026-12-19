@@ -99,3 +99,10 @@ fn baja_todos_los_validos() {
     }
     assert!(vistos >= 20, "solo {vistos}");
 }
+
+#[test]
+#[ignore]
+fn ver_mir() {
+    let src = std::fs::read_to_string(std::env::var("MIR_SRC").unwrap()).unwrap();
+    println!("{}", mir(&src));
+}

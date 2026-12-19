@@ -3,9 +3,11 @@
 //! para poder quitar en F3 las que se demuestren. `pacto-llvm` la convierte en LLVM IR.
 
 mod bajar;
+mod demostrar;
 mod mostrar;
 
 pub use bajar::bajar;
+pub use demostrar::{demostrar, Informe, Quedan};
 pub use mostrar::mostrar;
 pub use pacto_comprobar::tipado::{IntT, TPrograma, TN};
 use pacto_sintaxis::Pos;
