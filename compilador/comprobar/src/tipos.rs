@@ -28,11 +28,33 @@ pub fn es_intlit(t: &T) -> bool {
     matches!(t, Some(x) if x.name == "IntLit" && x.args.is_empty())
 }
 
+/// Un número con decimales sin tipo fijo aún: vale como `F32` o `F64`, y `F64` si nada lo fija.
+pub fn floatlit() -> Ty {
+    ty("FloatLit")
+}
+
+pub fn es_floatlit(t: &T) -> bool {
+    matches!(t, Some(x) if x.name == "FloatLit" && x.args.is_empty())
+}
+
+/// Los tipos con decimales (IEEE 754).
+pub fn es_flotante(n: &str) -> bool {
+    n == "F32" || n == "F64"
+}
+
+/// ¿Un entero o un decimal (con su literal sin tipo)?
+pub fn es_numero(n: &str) -> bool {
+    es_entero(n) || es_flotante(n) || n == "IntLit" || n == "FloatLit"
+}
+
 impl fmt::Display for Ty {
     /// El `repr` de `T` en el prototipo: sale en los mensajes.
     fn fmt(&self, f: &mut fmt::Formatter) -> fmt::Result {
         if self.name == "IntLit" {
             return write!(f, "un número entero");
+        }
+        if self.name == "FloatLit" {
+            return write!(f, "un número con decimales");
         }
         if self.args.is_empty() {
             return write!(f, "{}", self.name);
@@ -64,7 +86,7 @@ pub fn es_llave_kind(n: &str) -> bool {
 }
 
 pub fn es_builtin(n: &str) -> bool {
-    es_entero(n) || ["Bool", "Text", "()", "List", "Option", "Result", "Key"].contains(&n)
+    es_entero(n) || es_flotante(n) || ["Bool", "Text", "()", "List", "Option", "Result", "Key"].contains(&n)
 }
 
 pub fn es_nombre_reservado(n: &str) -> bool {

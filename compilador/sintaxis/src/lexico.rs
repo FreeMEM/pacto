@@ -23,6 +23,8 @@ const WORD_OPS: &[(&str, &str)] = &[("&&", "and"), ("||", "or"), ("!", "not")];
 #[derive(Debug, Clone, PartialEq)]
 pub enum Tk {
     Int(i128),
+    /// Un número con decimales: `1.5`, `0.25`, `1.0e-9` (F3.2).
+    Float(f64),
     Str(String),
     Ident(String),
     Kw(&'static str),
@@ -41,6 +43,7 @@ impl Token {
     pub fn repr(&self) -> String {
         match &self.tk {
             Tk::Int(n) => n.to_string(),
+            Tk::Float(x) => format!("{x:?}"),
             Tk::Str(s) | Tk::Ident(s) => crate::py::repr(s),
             Tk::Kw(s) | Tk::P(s) => crate::py::repr(s),
             Tk::Eof => crate::py::repr("fin del archivo"),
@@ -98,6 +101,32 @@ pub fn tokenize(src: &str) -> Result<(Vec<Token>, HashMap<u32, String>), Diag> {
             } else {
                 while j < n && (s[j].is_ascii_digit() || s[j] == '_') {
                     j += 1;
+                }
+                // Decimales: un punto seguido de un dígito (así `0..3` y `7.to_f64()` siguen siendo enteros), y un
+                // exponente opcional si lleva dígitos detrás.
+                if j + 1 < n && s[j] == '.' && s[j + 1].is_ascii_digit() {
+                    j += 1;
+                    while j < n && (s[j].is_ascii_digit() || s[j] == '_') {
+                        j += 1;
+                    }
+                    if j < n && (s[j] == 'e' || s[j] == 'E') {
+                        let k = if j + 1 < n && (s[j + 1] == '+' || s[j + 1] == '-') { j + 2 } else { j + 1 };
+                        if k < n && s[k].is_ascii_digit() {
+                            j = k;
+                            while j < n && s[j].is_ascii_digit() {
+                                j += 1;
+                            }
+                        }
+                    }
+                    let txt: String = s[i..j].iter().filter(|c| **c != '_').collect();
+                    let x: f64 = txt.parse().map_err(|_| Diag::nuevo("E0001", "sintaxis", format!("número no válido: {txt}"), pos))?;
+                    if !x.is_finite() {
+                        return Err(Diag::nuevo("E0001", "sintaxis", format!("número demasiado grande: {txt}"), pos));
+                    }
+                    toks.push(Token { tk: Tk::Float(x), pos });
+                    col += (j - i) as u32;
+                    i = j;
+                    continue;
                 }
                 entero(&s[i..j], 10, pos)?
             };

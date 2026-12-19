@@ -20,6 +20,7 @@ fn text_t() -> T {
 /// Métodos de los valores: (tipos de receptor o None si vale cualquiera, aridad, muta el receptor).
 fn metodo_valor(n: &str) -> Option<(Option<&'static [&'static str]>, usize, bool)> {
     const LT: &[&str] = &["List", "Text"];
+    const NUM: &[&str] = &["U8", "U16", "U32", "U64", "I8", "I16", "I32", "I64", "IntLit", "F32", "F64", "FloatLit"];
     Some(match n {
         "len" | "is_empty" => (Some(LT), 0, false),
         "push" => (Some(&["List"]), 1, true),
@@ -33,6 +34,8 @@ fn metodo_valor(n: &str) -> Option<(Option<&'static [&'static str]>, usize, bool
         "is_some" | "is_none" => (Some(&["Option"]), 0, false),
         "unwrap_or" => (Some(&["Option"]), 1, false),
         "is_ok" | "is_err" => (Some(&["Result"]), 0, false),
+        "to_f64" | "to_f32" => (Some(NUM), 0, false),
+        "to_i64" | "sqrt" | "abs" => (Some(&["F32", "F64", "FloatLit"]), 0, false),
         _ => return None,
     })
 }
@@ -46,6 +49,10 @@ fn ret_metodo(n: &str, r: &T, a: &[T]) -> T {
         "split" | "lines" => Some(ty_args("List", vec![text_t()])),
         "trim" | "to_upper" | "to_text" => text_t(),
         "parse_int" => Some(ty_args("Option", vec![Some(ty("I64"))])),
+        "to_f64" => Some(ty("F64")),
+        "to_f32" => Some(ty("F32")),
+        "to_i64" => Some(ty("I64")),
+        "sqrt" | "abs" => if es_floatlit(r) { Some(ty("F64")) } else { r.clone() },
         "unwrap_or" => elem(r).or_else(|| a.first().cloned().flatten()),
         _ => None,
     }
@@ -55,6 +62,7 @@ impl<'a> Comprobador<'a> {
     pub(crate) fn expr(&mut self, e: &Expr, consume: bool, returning: bool) -> T {
         match &e.k {
             ExprK::Int(_) => Some(intlit()),
+            ExprK::Float(_) => Some(floatlit()),
             ExprK::Str(_) => text_t(),
             ExprK::Bool(_) => bool_t(),
             ExprK::Unit => Some(ty("()")),
@@ -75,6 +83,9 @@ impl<'a> Comprobador<'a> {
                 let mut el = ts.iter().find(|t| t.is_some()).cloned().flatten();
                 if es_intlit(&el) {
                     el = Some(ty("I64"));
+                }
+                if es_floatlit(&el) {
+                    el = Some(ty("F64"));
                 }
                 Some(ty_args("List", vec![el]))
             }
@@ -151,6 +162,11 @@ impl<'a> Comprobador<'a> {
                 if let Some(f) = fin {
                     let et = self.expr(f, false, false);
                     for (side, t) in [(inicio.pos, &st), (f.pos, &et)] {
+                        let n = self.base_of(t).map(|x| x.name).unwrap_or_default();
+                        if es_floatlit(t) || es_flotante(&n) {
+                            self.err("E0707", "tipos_incompatibles", "un rango a..b necesita enteros, no números con decimales", side);
+                            break;
+                        }
                         if t.is_some() && !es_intlit(t) && !es_entero(&self.base_of(t).unwrap().name) {
                             self.err("E0707", "tipos_incompatibles", "un rango a..b necesita números", side);
                         }
@@ -257,9 +273,24 @@ impl<'a> Comprobador<'a> {
         }
         for (side, t) in [(izq.pos, &bl), (der.pos, &br)] {
             if let Some(x) = t
-                && !es_intlit(t) && !es_entero(&x.name) {
+                && !es_numero(&x.name) {
                     self.err("E0707", "tipos_incompatibles", format!("'{op}' necesita números y llega {x}"), side);
                 }
+        }
+        // Con decimales: los dos lados con decimales y del mismo tipo, y sin '%'.
+        let decimal = |t: &T| t.as_ref().is_some_and(|x| es_flotante(&x.name) || x.name == "FloatLit");
+        let entero = |t: &T| t.as_ref().is_some_and(|x| es_entero(&x.name) || x.name == "IntLit");
+        if decimal(&bl) || decimal(&br) {
+            if entero(&bl) || entero(&br) {
+                self.err_con("E0707", "tipos_incompatibles", "no se mezclan enteros y números con decimales: convierte con .to_f64()", pos,
+                             vec![Arreglo::nuevo("convertir", "añade .to_f64() al entero")]);
+            } else if op == "%" {
+                self.err("E0707", "tipos_incompatibles", "'%' no se usa con números con decimales", pos);
+            } else if let (Some(a), Some(b)) = (&bl, &br)
+                && es_flotante(&a.name) && es_flotante(&b.name) && a.name != b.name {
+                    self.err("E0707", "tipos_incompatibles", "no se mezclan F32 y F64: convierte con .to_f64() o .to_f32()", pos);
+                }
+            return [&bl, &br].into_iter().find(|t| t.as_ref().is_some_and(|x| es_flotante(&x.name))).cloned().unwrap_or(Some(floatlit()));
         }
         for t in [&lt, &rt] {
             if t.is_some() && !es_intlit(t) && es_entero(&self.base_of(t).unwrap().name) {
@@ -364,6 +395,9 @@ impl<'a> Comprobador<'a> {
             let mut t = self.expr(&args[0].expr, true, false);
             if es_intlit(&t) {
                 t = Some(ty("I64"));
+            }
+            if es_floatlit(&t) {
+                t = Some(ty("F64"));
             }
             if Self::has_key(&t) {
                 self.key_hidden(args[0].pos);

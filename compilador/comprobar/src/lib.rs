@@ -248,7 +248,7 @@ impl<'a> Comprobador<'a> {
     // --- utilidades de tipos ---
     pub(crate) fn is_copy(&self, t: &T) -> bool {
         let Some(x) = t else { return true };
-        if es_intlit(t) || es_entero(&x.name) || x.name == "Bool" || x.name == "()" {
+        if es_intlit(t) || es_floatlit(t) || es_entero(&x.name) || es_flotante(&x.name) || x.name == "Bool" || x.name == "()" {
             return true;
         }
         if let Some(r) = self.refined.get(&x.name) {
@@ -281,6 +281,9 @@ impl<'a> Comprobador<'a> {
         let (be, ba) = (self.base_of(exp).unwrap(), self.base_of(act).unwrap());
         if es_intlit(act) {
             return es_entero(&be.name);
+        }
+        if es_floatlit(act) {
+            return es_flotante(&be.name);
         }
         if es_entero(&be.name) && es_entero(&ba.name) {
             return true;
@@ -430,7 +433,7 @@ impl<'a> Comprobador<'a> {
                 if matches!(efectivo, Some(x) if x.name == "Key") && *mutable {
                     self.err("E0303", "llave_mutable", "una llave no puede ser mutable", *pos);
                 }
-                let ty_var = if annt.is_some() { annt } else if es_intlit(&t) { Some(ty("I64")) } else { t };
+                let ty_var = if annt.is_some() { annt } else if es_intlit(&t) { Some(ty("I64")) } else if es_floatlit(&t) { Some(ty("F64")) } else { t };
                 let v = self.nueva_var(nombre, *mutable, Modo::Own, ty_var);
                 self.declare(v);
                 false

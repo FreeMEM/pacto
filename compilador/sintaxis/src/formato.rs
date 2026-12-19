@@ -27,6 +27,7 @@ pub fn fmt_expr(e: &Expr) -> String {
 fn fmt(e: &Expr, parent: u8) -> String {
     match &e.k {
         ExprK::Int(n) => n.to_string(),
+        ExprK::Float(x) => format!("{x:?}"),
         ExprK::Str(s) => format!("\"{}\"", s.replace('\\', "\\\\").replace('"', "\\\"")),
         ExprK::Bool(b) => if *b { "true" } else { "false" }.into(),
         ExprK::Unit => "()".into(),

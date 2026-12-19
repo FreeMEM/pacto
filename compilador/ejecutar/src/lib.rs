@@ -458,6 +458,8 @@ impl<'p> Interprete<'p> {
     fn eval(&mut self, e: &Expr, env: &mut Vec<Marco>) -> R<Valor> {
         match &e.k {
             ExprK::Int(n) => Ok(Valor::Int(*n)),
+            // Los decimales se ejecutan desde la tarea 2 de F3.2.
+            ExprK::Float(_) => Ok(Valor::Unit),
             ExprK::Str(s) => Ok(Valor::Str(s.clone())),
             ExprK::Bool(b) => Ok(Valor::Bool(*b)),
             ExprK::Unit => Ok(Valor::Unit),

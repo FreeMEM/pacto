@@ -187,6 +187,7 @@ pub struct Brazo {
 #[derive(Debug, Clone)]
 pub enum ExprK {
     Int(i128),
+    Float(f64),
     Str(String),
     Bool(bool),
     Unit,
@@ -214,6 +215,7 @@ impl ExprK {
     pub fn clase(&self) -> &'static str {
         match self {
             ExprK::Int(_) => "int",
+            ExprK::Float(_) => "float",
             ExprK::Str(_) => "str",
             ExprK::Bool(_) => "bool",
             ExprK::Unit => "unit",

@@ -615,6 +615,8 @@ impl<'p> Tipador<'p> {
                 };
                 self.mk(TK::Int(*v), ty, pos)
             }
+            // Los decimales se tipan en la tarea 2 de F3.2; hasta entonces, sin tipo (build los rechaza).
+            ExprK::Float(_) => self.mk(TK::Unit, TN::Desconocido, pos),
             ExprK::Str(s) => self.mk(TK::Str(s.clone()), TN::Text, pos),
             ExprK::Bool(b) => self.mk(TK::Bool(*b), TN::Bool, pos),
             ExprK::Unit => self.mk(TK::Unit, TN::Unit, pos),
