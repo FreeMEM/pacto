@@ -117,8 +117,11 @@ pub fn build(argv: &[String]) -> ExitCode {
     let mut cmd = Command::new("clang");
     cmd.arg("-O2").arg(format!("--target={}", destino.triple())).arg("-Wno-override-module").arg(&tmp).arg(&rt).arg("-o").arg(&salida_a);
     if destino != Destino::nativo() {
-        // Compilación cruzada: la libc del destino (sysroot) y lld, que enlaza para cualquier arquitectura.
-        let sysroot = std::env::var("PACTO_SYSROOT").unwrap_or_else(|_| format!("/usr/{}", sysroot_gnu(destino)));
+        // Compilación cruzada: la libc del destino y lld, que enlaza para cualquier arquitectura. Con los paquetes
+        // de Debian/Ubuntu, clang encuentra solo la libc (/usr/<triple>) y el GCC cruzado (/usr/lib/gcc-cross);
+        // con --sysroot dejaría de ver el segundo (crtbeginS.o, libgcc). PACTO_SYSROOT es para otra libc.
+        let propio = std::env::var("PACTO_SYSROOT").ok();
+        let sysroot = propio.clone().unwrap_or_else(|| format!("/usr/{}", sysroot_gnu(destino)));
         if !Path::new(&sysroot).is_dir() {
             let paquete = match destino {
                 Destino::Aarch64 => "gcc-aarch64-linux-gnu libc6-dev-arm64-cross",
@@ -128,7 +131,10 @@ pub fn build(argv: &[String]) -> ExitCode {
             let _ = std::fs::remove_file(&tmp);
             return ExitCode::from(2);
         }
-        cmd.arg(format!("--sysroot={sysroot}")).arg("-fuse-ld=lld");
+        if propio.is_some() {
+            cmd.arg(format!("--sysroot={sysroot}"));
+        }
+        cmd.arg("-fuse-ld=lld");
     }
     if let Ok(extra) = std::env::var("PACTO_CLANG") {
         cmd.args(extra.split_whitespace());
