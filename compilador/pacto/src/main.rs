@@ -15,7 +15,7 @@ pub const USO: &str = "Uso:
   pacto run     programa.pacto [--json] [--root CARPETA] [--deny LLAVE ...] [--limite SEGUNDOS]
   pacto resumen programa.pacto
   pacto explica programa.pacto
-  pacto modelo  programa.pacto
+  pacto modelo  programa.pacto [--comprobaciones]
   pacto traza   programa.pacto [--root CARPETA] [--deny LLAVE ...] [--stdin] [--limite SEGUNDOS]
   pacto build   programa.pacto [-o SALIDA] [--target x86_64|aarch64] [--emit-llvm]
 
@@ -117,6 +117,18 @@ fn traza(path: &str, f: &Frente, raiz: &str, negar: &[String], entrada: String, 
            "salida": String::from_utf8_lossy(&out), "codigo": codigo, "diagnosticos": diags})
 }
 
+/// Cuántas comprobaciones quita `pacto build` y cuáles quedan (función, tipo y posición), en el orden del programa.
+fn comprobaciones(tipado: &pacto_comprobar::tipado::TPrograma) -> Value {
+    let mut mir = pacto_mir::bajar(tipado);
+    let inf = pacto_mir::demostrar(&mut mir);
+    let quedan: Vec<Value> = inf
+        .quedan
+        .iter()
+        .map(|q| json!({"funcion": q.funcion, "tipo": q.tipo, "linea": q.pos.linea, "columna": q.pos.columna}))
+        .collect();
+    json!({"quitadas": inf.quitadas, "quedan": quedan})
+}
+
 fn main() -> ExitCode {
     // Pila grande: la recursión de Pacto llega a 2000 llamadas anidadas antes de cortar con R0009.
     let hilo = std::thread::Builder::new().stack_size(1 << 30).spawn(principal).expect("hilo principal");
@@ -185,7 +197,14 @@ fn principal() -> ExitCode {
             salida::informe(path, &f.fuente, &f.errores, &f.avisos, false, None);
             return ExitCode::from(1);
         };
-        let m = pacto_comprobar::modelo::modelo(prog);
+        let mut m = pacto_comprobar::modelo::modelo(prog);
+        if cmd == "modelo"
+            && argv.iter().any(|a| a == "--comprobaciones")
+            && let Ok(tipado) = pacto_comprobar::tipado::tipar(prog)
+            && let Some(o) = m.as_object_mut()
+        {
+            o.insert("comprobaciones".into(), comprobaciones(&tipado));
+        }
         if cmd == "explica" {
             println!("{}", pacto_comprobar::modelo::explicar(&m));
         } else {

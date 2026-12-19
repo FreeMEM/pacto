@@ -88,7 +88,9 @@ pub fn build(argv: &[String]) -> ExitCode {
             return ExitCode::from(1);
         }
     };
-    let mir = pacto_mir::bajar(&tipado);
+    let mut mir = pacto_mir::bajar(&tipado);
+    // Las comprobaciones que nunca fallan, fuera (el intérprete las sigue haciendo todas).
+    pacto_mir::demostrar(&mut mir);
     let ll = pacto_llvm::generar(&mir, &f.fuente, path, destino);
     let base = Path::new(path).with_extension("");
     if emitir {

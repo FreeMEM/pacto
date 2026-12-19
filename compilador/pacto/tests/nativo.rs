@@ -361,3 +361,35 @@ fn aarch64_da_lo_mismo() {
     }
     assert!(distintos.is_empty(), "{} casos distintos en aarch64:\n{}", distintos.len(), distintos.join("\n"));
 }
+
+/// Lo compilado con las comprobaciones demostradas quitadas da lo mismo que el intérprete, también la trampa del
+/// índice que no se puede demostrar.
+#[test]
+fn demostrado_da_lo_mismo() {
+    let bin = compilar("compilador/oro/nativo/demostrar.pacto");
+    let o = ejecutar(&bin, &[], b"", &[]);
+    let (out, err, codigo) = esperado(&repo().join("compilador/oro/nativo/demostrar.esperado"));
+    assert_eq!(String::from_utf8_lossy(&o.stdout), out);
+    assert_eq!(String::from_utf8_lossy(&o.stderr), err);
+    assert_eq!(o.status.code(), Some(codigo));
+}
+
+/// `modelo --comprobaciones` cuenta las quitadas y dice dónde quedan; sin la opción, el modelo no cambia.
+#[test]
+fn modelo_cuenta_comprobaciones() {
+    let programa = "compilador/oro/nativo/demostrar.pacto";
+    let o = Command::new(env!("CARGO_BIN_EXE_pacto")).args(["modelo", programa, "--comprobaciones"]).current_dir(repo()).output().unwrap();
+    assert!(o.status.success(), "{}", String::from_utf8_lossy(&o.stderr));
+    let v: serde_json::Value = serde_json::from_slice(&o.stdout).unwrap();
+    let c = &v["comprobaciones"];
+    assert!(c["quitadas"].as_u64().unwrap() >= 1, "{c}");
+    let quedan = c["quedan"].as_array().unwrap();
+    assert!(
+        quedan.iter().any(|q| q["tipo"] == "indice" && q["funcion"] == "uno_de_mas" && q["linea"] == 19 && q["columna"] == 15),
+        "{c}"
+    );
+    assert!(!quedan.iter().any(|q| q["tipo"] == "indice" && q["funcion"] == "suma"), "{c}");
+    let sin = Command::new(env!("CARGO_BIN_EXE_pacto")).args(["modelo", programa]).current_dir(repo()).output().unwrap();
+    let v: serde_json::Value = serde_json::from_slice(&sin.stdout).unwrap();
+    assert!(v.get("comprobaciones").is_none());
+}
