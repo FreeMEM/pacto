@@ -697,8 +697,10 @@ impl<'p> Tipador<'p> {
             }
             ExprK::Index { base, idx } => {
                 let b = self.expr(base, None, false, false);
+                // El índice conserva su tipo: uno negativo es R0004 (fuera de la lista), como en el intérprete.
                 let i = self.expr(idx, Some(&TN::Int(U64)), false, false);
-                let i = self.coercer(i, &TN::Int(U64), idx.pos);
+                let bi = self.base(&i.ty);
+                let i = self.coercer(i, &bi, idx.pos);
                 let ty = match self.base(&b.ty) {
                     TN::List(a) => *a,
                     _ => TN::Desconocido,
@@ -951,6 +953,10 @@ impl<'p> Tipador<'p> {
         for a in args {
             let x = self.expr(&a.expr, esp_arg.as_ref(), mutates || nombre == "unwrap_or", false);
             let x = match &esp_arg {
+                Some(_) if nombre == "get" => {
+                    let bx = self.base(&x.ty);
+                    self.coercer(x, &bx, a.pos)
+                }
                 Some(t) => self.coercer(x, t, a.pos),
                 None => x,
             };

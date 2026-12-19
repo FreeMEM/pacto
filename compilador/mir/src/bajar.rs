@@ -131,7 +131,7 @@ impl<'p> B<'p> {
                 let l = self.lugar(b);
                 let io = self.op(i);
                 let io = match io {
-                    Op::Lugar(ref x) if !self.es_temp[x.local] || !x.proy.is_empty() => self.guardar(Valor::Usa(io), TN::Int(U64)),
+                    Op::Lugar(ref x) if !self.es_temp[x.local] || !x.proy.is_empty() => self.guardar(Valor::Usa(io), i.ty.clone()),
                     o => o,
                 };
                 self.check(Check::Indice { lista: l.clone(), i: io.clone(), pos: e.pos });
@@ -198,7 +198,7 @@ impl<'p> B<'p> {
                 let t = self.base_int(&ty).unwrap_or(I128);
                 let (lo, hi) = t.rango();
                 if *v < lo || *v > hi {
-                    self.check(Check::Rango { v: Op::Const(Const::Int(*v, I128)), de: I128, a: t, pos: e.pos });
+                    self.check(Check::Rango { v: Op::Const(Const::Int(*v, I128)), de: I128, a: t, pos: e.pos, en: None });
                 }
                 Op::Const(Const::Int(*v, t))
             }
@@ -291,7 +291,7 @@ impl<'p> B<'p> {
             }
             TK::Conv(x) => {
                 let o = self.op(x);
-                self.conv(o, &x.ty, &ty, e.pos)
+                self.conv(o, &x.ty, &ty, e.pos, None)
             }
             TK::Prueba(x) => self.prueba(x, &ty),
             TK::Registro(n, campos) => {
@@ -307,13 +307,25 @@ impl<'p> B<'p> {
                 self.guardar(Valor::Variante(ty.clone(), *i, ops), ty)
             }
             TK::Llamada(n, args) => {
+                // Como el intérprete: primero los argumentos, luego R0009 y luego, ya "dentro" de la función, la
+                // comprobación de cada parámetro.
                 let mut a = Vec::new();
-                for x in args {
-                    a.push(match x.modo {
-                        Modo::Own => ArgM::Valor(self.tomar(&x.e)),
-                        Modo::Ref => ArgM::Ref(self.lugar(&x.e)),
-                        Modo::Mut => ArgM::Mut(self.lugar(&x.e)),
+                let mut convs = Vec::new();
+                for (k, x) in args.iter().enumerate() {
+                    a.push(match (x.modo, &x.e.k) {
+                        (Modo::Own, TK::Conv(inner)) => {
+                            convs.push((k, inner.ty.clone(), x.e.ty.clone(), x.e.pos));
+                            ArgM::Valor(self.tomar(inner))
+                        }
+                        (Modo::Own, _) => ArgM::Valor(self.tomar(&x.e)),
+                        (Modo::Ref, _) => ArgM::Ref(self.lugar(&x.e)),
+                        (Modo::Mut, _) => ArgM::Mut(self.lugar(&x.e)),
                     });
+                }
+                self.check(Check::Recursion { f: n.clone(), pos: e.pos });
+                for (k, de, a_ty, pos) in convs {
+                    let ArgM::Valor(o) = a[k].clone() else { unreachable!() };
+                    a[k] = ArgM::Valor(self.conv(o, &de, &a_ty, pos, Some(n)));
                 }
                 self.guardar(Valor::Llama(n.clone(), a), ty)
             }
@@ -394,7 +406,7 @@ impl<'p> B<'p> {
                 self.cerrar_temps();
                 self.f.bloques[self.cur].fin = Fin::Si(co, dentro, fuera);
                 self.cur = dentro;
-                self.bloque(cuerpo);
+                self.cuerpo_bucle(cuerpo);
                 self.f.bloques[self.cur].fin = Fin::Salta(cab);
                 self.cur = fuera;
                 Op::Const(Const::Unit)
@@ -411,7 +423,7 @@ impl<'p> B<'p> {
                 let c = self.guardar(Valor::Cmp("<", Op::Lugar(Lugar::de(*v)), bo, TN::Int(t)), TN::Bool);
                 self.f.bloques[self.cur].fin = Fin::Si(c, dentro, fuera);
                 self.cur = dentro;
-                self.bloque(cuerpo);
+                self.cuerpo_bucle(cuerpo);
                 let uno = Op::Const(Const::Int(1, t));
                 self.emit(Instr::Asigna(Lugar::de(*v), Valor::Arit("+", Op::Lugar(Lugar::de(*v)), uno, t)));
                 self.f.bloques[self.cur].fin = Fin::Salta(cab);
@@ -440,7 +452,7 @@ impl<'p> B<'p> {
                 } else {
                     self.emit(Instr::Asigna(Lugar::de(*var), Valor::Direccion(elem)));
                 }
-                self.bloque(cuerpo);
+                self.cuerpo_bucle(cuerpo);
                 if *copia && self.libera(&vt) {
                     self.emit(Instr::LiberaSi(*var));
                 }
@@ -472,29 +484,29 @@ impl<'p> B<'p> {
     }
 
     /// Lleva un valor a otra anchura de entero o a un refinado, con sus comprobaciones.
-    fn conv(&mut self, o: Op, de: &TN, a: &TN, pos: Pos) -> Op {
+    fn conv(&mut self, o: Op, de: &TN, a: &TN, pos: Pos, en: Option<&str>) -> Op {
         let mut o = o;
         if let (Some(bd), Some(ba)) = (self.base_int(de), self.base_int(a))
             && bd != ba
         {
             if !rango_contiene(ba, bd) {
-                self.check(Check::Rango { v: o.clone(), de: bd, a: ba, pos });
+                self.check(Check::Rango { v: o.clone(), de: bd, a: ba, pos, en: en.map(String::from) });
             }
             o = self.guardar(Valor::Conv(o, bd, ba), TN::Int(ba));
         }
         if let TN::Refin(n) = a
             && de != a
         {
-            self.refinado(n, &o, pos);
+            self.refinado(n, &o, pos, en);
         }
         o
     }
 
-    fn refinado(&mut self, n: &str, o: &Op, pos: Pos) {
+    fn refinado(&mut self, n: &str, o: &Op, pos: Pos, en: Option<&str>) {
         if let TN::Refin(m) = &self.prog.refinado(n).base.clone() {
-            self.refinado(m, o, pos);
+            self.refinado(m, o, pos, en);
         }
-        self.check(Check::Refinado { nombre: n.into(), v: o.clone(), pos });
+        self.check(Check::Refinado { nombre: n.into(), v: o.clone(), pos, en: en.map(String::from) });
     }
 
     fn prueba(&mut self, x: &TExpr, ty: &TN) -> Op {
@@ -590,9 +602,9 @@ impl<'p> B<'p> {
             "get" => {
                 let l = self.lugar(recv);
                 let i = self.op(&args[0]);
-                let i = self.guardar(Valor::Usa(i), TN::Int(U64));
-                let n = self.guardar(Valor::Intr("m.len".into(), vec![Op::Lugar(l.clone())], pos), TN::Int(U64));
-                let c = self.guardar(Valor::Cmp("<", i.clone(), n, TN::Int(U64)), TN::Bool);
+                let it = args[0].ty.clone();
+                let i = self.guardar(Valor::Usa(i), it);
+                let c = self.guardar(Valor::Intr("m.en_rango".into(), vec![Op::Lugar(l.clone()), i.clone()], pos), TN::Bool);
                 let r = self.temp(ty.clone());
                 let (si, no, fin) = (self.nuevo_bloque(), self.nuevo_bloque(), self.nuevo_bloque());
                 self.f.bloques[self.cur].fin = Fin::Si(c, si, no);
@@ -670,6 +682,14 @@ impl<'p> B<'p> {
     }
 
     // --- sentencias y bloques ---
+
+    /// El cuerpo de un bucle: los temporales de su cola (si la tiene) se liberan en cada vuelta, no al acabar el
+    /// bucle.
+    fn cuerpo_bucle(&mut self, b: &TBloque) {
+        self.abrir_temps();
+        self.bloque(b);
+        self.cerrar_temps();
+    }
 
     fn bloque(&mut self, b: &TBloque) -> Op {
         self.ambitos.push(vec![]);
@@ -772,9 +792,6 @@ impl<'p> B<'p> {
                 self.emit(Instr::Bandera(i, true));
                 params.push(i);
             }
-        }
-        if self.f.cuenta_llamadas {
-            self.check(Check::Recursion { f: tf.nombre.clone(), pos: tf.pos });
         }
         if nivel >= 1 {
             for c in &tf.requires {

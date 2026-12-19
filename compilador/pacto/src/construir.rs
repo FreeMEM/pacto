@@ -1,0 +1,124 @@
+//! `pacto build`: comprueba, tipa, baja a la MIR, escribe LLVM IR y lo compila con `clang -O2` enlazando
+//! `libpacto_rt.a`. El ejecutable acepta `--root` y `--deny` como `pacto run`.
+
+use crate::{frente, salida};
+use pacto_llvm::Destino;
+use std::path::{Path, PathBuf};
+use std::process::{Command, ExitCode};
+
+/// Dónde está `libpacto_rt.a` para este destino: `PACTO_RT`, junto al binario `pacto` (o en su
+/// `target/<triple>/release`), o None.
+fn biblioteca(destino: Destino) -> Option<PathBuf> {
+    if let Some(p) = std::env::var_os("PACTO_RT") {
+        return Some(PathBuf::from(p));
+    }
+    let exe = std::env::current_exe().ok()?;
+    let dir = exe.parent()?;
+    let triple = destino.triple();
+    let mut cand = Vec::new();
+    if destino == Destino::nativo() {
+        cand.push(dir.join("libpacto_rt.a"));
+    }
+    cand.push(dir.join("..").join(triple).join("release/libpacto_rt.a"));
+    cand.push(dir.join("../../target").join(triple).join("release/libpacto_rt.a"));
+    cand.into_iter().find(|p| p.is_file())
+}
+
+pub fn build(argv: &[String]) -> ExitCode {
+    let Some(path) = argv.get(1) else {
+        eprintln!("{}", crate::USO);
+        return ExitCode::from(2);
+    };
+    let (mut salida_a, mut destino, mut emitir) = (None, Destino::nativo(), false);
+    let mut i = 2;
+    while i < argv.len() {
+        match argv[i].as_str() {
+            "-o" => {
+                salida_a = argv.get(i + 1).cloned();
+                i += 2;
+            }
+            "--target" => {
+                let n = argv.get(i + 1).cloned().unwrap_or_default();
+                let Some(d) = Destino::de_nombre(&n) else {
+                    eprintln!("destino desconocido '{n}': usa x86_64 o aarch64");
+                    return ExitCode::from(2);
+                };
+                destino = d;
+                i += 2;
+            }
+            "--emit-llvm" => {
+                emitir = true;
+                i += 1;
+            }
+            otro => {
+                eprintln!("opción desconocida '{otro}'\n{}", crate::USO);
+                return ExitCode::from(2);
+            }
+        }
+    }
+    let fuente = match std::fs::read_to_string(path) {
+        Ok(s) => s,
+        Err(e) => {
+            eprintln!("no puedo leer {path}: {e}");
+            return ExitCode::from(1);
+        }
+    };
+    let f = frente(fuente);
+    if !f.errores.is_empty() {
+        salida::informe(path, &f.fuente, &f.errores, &f.avisos, false, None);
+        return ExitCode::from(1);
+    }
+    let prog = f.prog.as_ref().expect("sin errores hay programa");
+    let tipado = match pacto_comprobar::tipado::tipar(prog) {
+        Ok(t) => t,
+        Err(errores) => {
+            salida::informe(path, &f.fuente, &errores, &[], false, None);
+            return ExitCode::from(1);
+        }
+    };
+    let mir = pacto_mir::bajar(&tipado);
+    let ll = pacto_llvm::generar(&mir, &f.fuente, path, destino);
+    let base = Path::new(path).with_extension("");
+    if emitir {
+        let destino_ll = salida_a.map(PathBuf::from).unwrap_or_else(|| base.with_extension("ll"));
+        if let Err(e) = std::fs::write(&destino_ll, ll) {
+            eprintln!("no puedo escribir {}: {e}", destino_ll.display());
+            return ExitCode::from(1);
+        }
+        return ExitCode::from(0);
+    }
+    let salida_a = salida_a.map(PathBuf::from).unwrap_or(base);
+    if Command::new("clang").arg("--version").output().is_err() {
+        eprintln!("pacto build necesita clang (con soporte para {}): instálalo y vuelve a probar", destino.triple());
+        return ExitCode::from(2);
+    }
+    let Some(rt) = biblioteca(destino) else {
+        let t = if destino == Destino::nativo() { String::new() } else { format!(" --target {}", destino.triple()) };
+        eprintln!("no encuentro libpacto_rt.a para {}: constrúyela con 'cargo build --release -p pacto-rt{t}' (o indica su ruta en PACTO_RT)", destino.triple());
+        return ExitCode::from(2);
+    };
+    let tmp = std::env::temp_dir().join(format!("pacto-build-{}-{}.ll", std::process::id(), salida_a.file_name().and_then(|s| s.to_str()).unwrap_or("prog")));
+    if let Err(e) = std::fs::write(&tmp, &ll) {
+        eprintln!("no puedo escribir {}: {e}", tmp.display());
+        return ExitCode::from(1);
+    }
+    let mut cmd = Command::new("clang");
+    cmd.arg("-O2").arg(format!("--target={}", destino.triple())).arg("-Wno-override-module").arg(&tmp).arg(&rt).arg("-o").arg(&salida_a);
+    if let Ok(extra) = std::env::var("PACTO_CLANG") {
+        cmd.args(extra.split_whitespace());
+    }
+    cmd.args(["-lm", "-ldl", "-lpthread"]);
+    let r = cmd.output();
+    let _ = std::fs::remove_file(&tmp);
+    match r {
+        Ok(o) if o.status.success() => ExitCode::from(0),
+        Ok(o) => {
+            eprintln!("clang no pudo compilar {path}:\n{}", String::from_utf8_lossy(&o.stderr));
+            ExitCode::from(1)
+        }
+        Err(e) => {
+            eprintln!("no puedo lanzar clang: {e}");
+            ExitCode::from(2)
+        }
+    }
+}

@@ -108,10 +108,13 @@ pub enum Check {
     Desborde { op: &'static str, a: Op, b: Op, t: IntT, pos: Pos },
     DivCero { b: Op, pos: Pos },
     Indice { lista: Lugar, i: Op, pos: Pos },
-    Rango { v: Op, de: IntT, a: IntT, pos: Pos },
-    Refinado { nombre: String, v: Op, pos: Pos },
+    /// `en`: la función que dice el diagnóstico si no es la actual (los parámetros se comprueban en la llamada,
+    /// pero el intérprete lo hace ya dentro de la función llamada).
+    Rango { v: Op, de: IntT, a: IntT, pos: Pos, en: Option<String> },
+    Refinado { nombre: String, v: Op, pos: Pos, en: Option<String> },
     Requires { f: String, cond: Op, frase: Option<String>, pos: Pos },
     Ensures { f: String, cond: Op, frase: Option<String>, resultado: Op, pos: Pos },
+    /// Antes de llamar a `f` (en la llamada): R0009 si ya van 2000 llamadas anidadas.
     Recursion { f: String, pos: Pos },
 }
 
