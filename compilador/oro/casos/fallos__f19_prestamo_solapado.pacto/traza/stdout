@@ -1,0 +1,124 @@
+{
+ "archivo": "fallos/f19_prestamo_solapado.pacto",
+ "fuente": "module fallos.solapado\n\n// Presta la misma lista para cambiarla y para leerla en la misma llamada.\nfn crece(x: mut List[U64], y: ref List[U64]) {\n    x.push(y.len());\n    x.push(y.len());\n}\n\nfn main(out: Key[Console]) effects { console.print } {\n    let mut l: List[U64] = [1, 2];\n    crece(mut l, ref l);\n    out.print(l);\n}\n",
+ "modelo": {
+  "modulo": "fallos.solapado",
+  "nivel": 1,
+  "funciones": [
+   {
+    "nombre": "crece",
+    "pub": false,
+    "doc": "",
+    "linea": 4,
+    "parametros": [
+     {
+      "nombre": "x",
+      "modo": "mut",
+      "tipo": "List[U64]"
+     },
+     {
+      "nombre": "y",
+      "modo": "ref",
+      "tipo": "List[U64]"
+     }
+    ],
+    "devuelve": "()",
+    "efectos": [],
+    "pura": true,
+    "requires": [],
+    "ensures": [],
+    "restricciones": [],
+    "usos_de_llave": [],
+    "llamadas": [],
+    "explicacion": [
+     "Recibe x (List[U64], prestado para modificar) y y (List[U64], prestado para leer).",
+     "Es pura: no toca pantalla, teclado, disco ni reloj."
+    ]
+   },
+   {
+    "nombre": "main",
+    "pub": false,
+    "doc": "",
+    "linea": 9,
+    "parametros": [
+     {
+      "nombre": "out",
+      "modo": "own",
+      "tipo": "Key[Console]"
+     }
+    ],
+    "devuelve": "()",
+    "efectos": [
+     "console.print"
+    ],
+    "pura": false,
+    "requires": [],
+    "ensures": [],
+    "restricciones": [],
+    "usos_de_llave": [
+     {
+      "variable": "out",
+      "llave": "Console",
+      "metodo": "print",
+      "efecto": "console.print",
+      "linea": 12
+     }
+    ],
+    "llamadas": [
+     {
+      "fn": "crece",
+      "args": [
+       {
+        "parametro": "x",
+        "modo": "mut",
+        "expresion": "l",
+        "llave": false,
+        "tipo_llave": null
+       },
+       {
+        "parametro": "y",
+        "modo": "ref",
+        "expresion": "l",
+        "llave": false,
+        "tipo_llave": null
+       }
+      ],
+      "linea": 11
+     }
+    ],
+    "explicacion": [
+     "Recibe out, una llave de la consola.",
+     "Puede escribir en pantalla.",
+     "Usa crece."
+    ]
+   }
+  ],
+  "tipos": [],
+  "llaves_pedidas": [
+   "Console"
+  ]
+ },
+ "eventos": [],
+ "salida": "",
+ "codigo": 1,
+ "diagnosticos": [
+  {
+   "codigo": "E0505",
+   "gravedad": "error",
+   "tipo": "prestamo_solapado",
+   "mensaje": "'l' se presta con 'mut' y va también en otro argumento: 'crece' vería cambiar lo que lee",
+   "donde": {
+    "archivo": "fallos/f19_prestamo_solapado.pacto",
+    "linea": 11,
+    "columna": 18,
+    "funcion": "main"
+   },
+   "arreglos": [
+    {
+     "accion": "separar_argumentos",
+     "descripcion": "pasa en otra variable lo que 'crece' necesite leer de 'l'"
+    }
+   ]
+  }
+ ]
+}

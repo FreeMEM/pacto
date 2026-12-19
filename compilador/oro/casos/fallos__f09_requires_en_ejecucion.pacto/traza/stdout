@@ -1,0 +1,183 @@
+{
+ "archivo": "fallos/f09_requires_en_ejecucion.pacto",
+ "fuente": "module fallos.ejecucion\n\ntype Counter { name: Text, count: U32 }\n\nfn bump(c: mut Counter, by: U32)\n    requires by > 0 \"hay que sumar al menos 1\"\n    ensures c.count == old(c.count) + by\n{\n    c.count = c.count + by;\n}\n\nfn main(out: Key[Console]) effects { console.print } {\n    let mut visits = Counter { name: \"visitas\", count: 0 };\n    bump(mut visits, 0);\n    out.print(visits.count.to_text());\n}\n",
+ "modelo": {
+  "modulo": "fallos.ejecucion",
+  "nivel": 1,
+  "funciones": [
+   {
+    "nombre": "bump",
+    "pub": false,
+    "doc": "",
+    "linea": 5,
+    "parametros": [
+     {
+      "nombre": "c",
+      "modo": "mut",
+      "tipo": "Counter"
+     },
+     {
+      "nombre": "by",
+      "modo": "own",
+      "tipo": "U32"
+     }
+    ],
+    "devuelve": "()",
+    "efectos": [],
+    "pura": true,
+    "requires": [
+     {
+      "codigo": "by > 0",
+      "frase": "hay que sumar al menos 1"
+     }
+    ],
+    "ensures": [
+     {
+      "codigo": "c.count == old(c.count) + by",
+      "frase": null
+     }
+    ],
+    "restricciones": [],
+    "usos_de_llave": [],
+    "llamadas": [],
+    "explicacion": [
+     "Recibe c (Counter, prestado para modificar) y by (U32, se le entrega).",
+     "Es pura: no toca pantalla, teclado, disco ni reloj.",
+     "Exige: hay que sumar al menos 1.",
+     "Garantiza: c.count == old(c.count) + by."
+    ]
+   },
+   {
+    "nombre": "main",
+    "pub": false,
+    "doc": "",
+    "linea": 12,
+    "parametros": [
+     {
+      "nombre": "out",
+      "modo": "own",
+      "tipo": "Key[Console]"
+     }
+    ],
+    "devuelve": "()",
+    "efectos": [
+     "console.print"
+    ],
+    "pura": false,
+    "requires": [],
+    "ensures": [],
+    "restricciones": [],
+    "usos_de_llave": [
+     {
+      "variable": "out",
+      "llave": "Console",
+      "metodo": "print",
+      "efecto": "console.print",
+      "linea": 15
+     }
+    ],
+    "llamadas": [
+     {
+      "fn": "bump",
+      "args": [
+       {
+        "parametro": "c",
+        "modo": "mut",
+        "expresion": "visits",
+        "llave": false,
+        "tipo_llave": null
+       },
+       {
+        "parametro": "by",
+        "modo": "own",
+        "expresion": "0",
+        "llave": false,
+        "tipo_llave": null
+       }
+      ],
+      "linea": 14
+     }
+    ],
+    "explicacion": [
+     "Recibe out, una llave de la consola.",
+     "Puede escribir en pantalla.",
+     "Usa bump."
+    ]
+   }
+  ],
+  "tipos": [
+   {
+    "nombre": "Counter",
+    "clase": "record"
+   }
+  ],
+  "llaves_pedidas": [
+   "Console"
+  ]
+ },
+ "eventos": [
+  {
+   "id": 0,
+   "t": "llamada",
+   "nivel": 0,
+   "fn": "main",
+   "desde": null,
+   "args": {
+    "out": {
+     "modo": "own",
+     "valor": "<llave Console>"
+    }
+   }
+  },
+  {
+   "id": 1,
+   "t": "llamada",
+   "nivel": 1,
+   "fn": "bump",
+   "desde": "main",
+   "args": {
+    "c": {
+     "modo": "mut",
+     "valor": "Counter { name: \"visitas\", count: 0 }"
+    },
+    "by": {
+     "modo": "own",
+     "valor": "0"
+    }
+   }
+  },
+  {
+   "id": 2,
+   "t": "contrato",
+   "nivel": 2,
+   "fn": "bump",
+   "clase": "requires",
+   "texto": "hay que sumar al menos 1",
+   "ok": false
+  },
+  {
+   "id": 3,
+   "t": "fallo",
+   "nivel": 2,
+   "fn": "bump",
+   "codigo": "R0001",
+   "mensaje": "no se cumple 'requires' de 'bump' al llamarla: hay que sumar al menos 1"
+  }
+ ],
+ "salida": "",
+ "codigo": 3,
+ "diagnosticos": [
+  {
+   "codigo": "R0001",
+   "gravedad": "ejecucion",
+   "tipo": "requires_incumplido",
+   "mensaje": "no se cumple 'requires' de 'bump' al llamarla: hay que sumar al menos 1",
+   "donde": {
+    "archivo": "fallos/f09_requires_en_ejecucion.pacto",
+    "linea": 6,
+    "columna": 17,
+    "funcion": "bump"
+   }
+  }
+ ]
+}

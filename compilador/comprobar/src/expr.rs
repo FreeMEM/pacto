@@ -1,0 +1,490 @@
+//! Comprobación de expresiones: tipos, efectos, llaves y movimientos (`x_*` del prototipo).
+
+use crate::tipos::*;
+use crate::Comprobador;
+use pacto_sintaxis::ast::*;
+use pacto_sintaxis::{Arreglo, Pos};
+
+fn elem(t: &T) -> T {
+    t.as_ref().and_then(|x| x.args.first().cloned()).flatten()
+}
+
+fn bool_t() -> T {
+    Some(ty("Bool"))
+}
+
+fn text_t() -> T {
+    Some(ty("Text"))
+}
+
+/// Métodos de los valores: (tipos de receptor o None si vale cualquiera, aridad, muta el receptor).
+fn metodo_valor(n: &str) -> Option<(Option<&'static [&'static str]>, usize, bool)> {
+    const LT: &[&str] = &["List", "Text"];
+    Some(match n {
+        "len" | "is_empty" => (Some(LT), 0, false),
+        "push" => (Some(&["List"]), 1, true),
+        "pop" => (Some(&["List"]), 0, true),
+        "get" => (Some(&["List"]), 1, false),
+        "contains" => (Some(LT), 1, false),
+        "split" => (Some(&["Text"]), 1, false),
+        "lines" | "trim" | "to_upper" | "parse_int" => (Some(&["Text"]), 0, false),
+        "starts_with" => (Some(&["Text"]), 1, false),
+        "to_text" => (None, 0, false),
+        "is_some" | "is_none" => (Some(&["Option"]), 0, false),
+        "unwrap_or" => (Some(&["Option"]), 1, false),
+        "is_ok" | "is_err" => (Some(&["Result"]), 0, false),
+        _ => return None,
+    })
+}
+
+fn ret_metodo(n: &str, r: &T, a: &[T]) -> T {
+    match n {
+        "len" => Some(ty("U64")),
+        "is_empty" | "contains" | "starts_with" | "is_some" | "is_none" | "is_ok" | "is_err" => bool_t(),
+        "push" => Some(ty("()")),
+        "pop" | "get" => Some(ty_args("Option", vec![elem(r)])),
+        "split" | "lines" => Some(ty_args("List", vec![text_t()])),
+        "trim" | "to_upper" | "to_text" => text_t(),
+        "parse_int" => Some(ty_args("Option", vec![Some(ty("I64"))])),
+        "unwrap_or" => elem(r).or_else(|| a.first().cloned().flatten()),
+        _ => None,
+    }
+}
+
+impl<'a> Comprobador<'a> {
+    pub(crate) fn expr(&mut self, e: &Expr, consume: bool, returning: bool) -> T {
+        match &e.k {
+            ExprK::Int(_) => Some(intlit()),
+            ExprK::Str(_) => text_t(),
+            ExprK::Bool(_) => bool_t(),
+            ExprK::Unit => Some(ty("()")),
+            ExprK::Var(n) => self.x_var(n, e.pos, consume, returning),
+            ExprK::Old { expr, .. } => {
+                if !self.ctx().in_contract {
+                    self.err("E0204", "old_fuera_de_contrato", "old(...) solo se usa en ensures", e.pos);
+                }
+                self.expr(expr, false, false)
+            }
+            ExprK::List(items) => {
+                let ts: Vec<T> = items.iter().map(|i| self.expr(i, true, false)).collect();
+                for (i, t) in items.iter().zip(&ts) {
+                    if Self::has_key(t) {
+                        self.key_hidden(i.pos);
+                    }
+                }
+                let mut el = ts.iter().find(|t| t.is_some()).cloned().flatten();
+                if es_intlit(&el) {
+                    el = Some(ty("I64"));
+                }
+                Some(ty_args("List", vec![el]))
+            }
+            ExprK::Block(b) => self.block(b, consume, false).0,
+            ExprK::Unary { op, expr } => {
+                let t = self.expr(expr, false, false);
+                if *op == "not" {
+                    self.expect_type(&bool_t(), &t, expr.pos, "'not'");
+                    return bool_t();
+                }
+                t
+            }
+            ExprK::Bin { op, izq, der } => self.x_bin(op, izq, der, e.pos),
+            ExprK::Field { base, nombre } => self.x_field(base, nombre, e.pos),
+            ExprK::Index { base, idx } => {
+                let bt = self.expr(base, false, false);
+                let it = self.expr(idx, false, false);
+                self.expect_type(&Some(ty("U64")), &it, idx.pos, "el índice");
+                if matches!(&bt, Some(x) if x.name != "List") {
+                    self.err("E0707", "tipos_incompatibles", format!("solo las listas se indexan con [ ] y esto es {}", rep(&bt)), e.pos);
+                    return None;
+                }
+                elem(&bt)
+            }
+            ExprK::Try(x) => {
+                let ret = self.ctx().ret.name.clone();
+                let es_or = |n: &str| n == "Option" || n == "Result";
+                if !es_or(&ret) {
+                    self.err("E0705", "interrogacion", "'?' solo se usa en funciones que devuelven Option o Result", e.pos);
+                }
+                let t = self.expr(x, true, false);
+                match &t {
+                    Some(tt) if es_or(&tt.name) => {
+                        if tt.name != ret && es_or(&ret) {
+                            self.err("E0705", "interrogacion", format!("'?' sobre {} dentro de una función que devuelve {ret}", tt.name), e.pos);
+                        }
+                        tt.args.first().cloned().flatten()
+                    }
+                    _ => None,
+                }
+            }
+            ExprK::RecordLit { nombre, campos } => self.x_recordlit(nombre, campos, e.pos),
+            ExprK::Call { callee, args } => self.x_call(callee, args, e.pos),
+            ExprK::Method { recv, nombre, args } => self.x_method(recv, nombre, args, e.pos),
+            ExprK::If { cond, then, els } => {
+                let ct = self.expr(cond, false, false);
+                self.expect_type(&bool_t(), &ct, cond.pos, "la condición de if");
+                let start = self.ctx().moved.clone();
+                let (t1, d1) = self.block(then, consume, returning);
+                let after_then = std::mem::replace(&mut self.ctx().moved, start);
+                let (mut t2, mut d2) = (None, false);
+                if let Some(b) = els {
+                    (t2, d2) = self.block(b, consume, returning);
+                }
+                let after_else = self.ctx().moved.clone();
+                self.ctx().moved = if d1 && !d2 {
+                    after_else
+                } else if d2 && !d1 {
+                    after_then
+                } else {
+                    after_then.union(&after_else).copied().collect()
+                };
+                if t1.is_some() { t1 } else { t2 }
+            }
+            ExprK::While { cond, cuerpo } => {
+                let ct = self.expr(cond, false, false);
+                self.expect_type(&bool_t(), &ct, cond.pos, "la condición de while");
+                self.loop_body(cuerpo);
+                Some(ty("()"))
+            }
+            ExprK::For { var, inicio, fin, cuerpo } => {
+                let st = self.expr(inicio, false, false);
+                let el;
+                if let Some(f) = fin {
+                    let et = self.expr(f, false, false);
+                    for (side, t) in [(inicio.pos, &st), (f.pos, &et)] {
+                        if t.is_some() && !es_intlit(t) && !es_entero(&self.base_of(t).unwrap().name) {
+                            self.err("E0707", "tipos_incompatibles", "un rango a..b necesita números", side);
+                        }
+                    }
+                    el = if st.is_some() && !es_intlit(&st) {
+                        st.clone()
+                    } else if et.is_some() && !es_intlit(&et) {
+                        et.clone()
+                    } else {
+                        Some(ty("I64"))
+                    };
+                } else {
+                    if matches!(&st, Some(x) if x.name != "List") {
+                        self.err("E0707", "tipos_incompatibles",
+                                 format!("for recorre una lista o un rango a..b, y esto es {}", rep(&st)), inicio.pos);
+                    }
+                    el = elem(&st);
+                }
+                let recorrida = if fin.is_none() { Self::root_var(inicio).and_then(|n| self.lookup(n)).map(|v| v.uid) } else { None };
+                self.push();
+                let v = self.nueva_var(var, false, Modo::Own, el);
+                self.declare(v);
+                if let Some(uid) = recorrida {
+                    self.ctx().recorridas.push(uid);
+                }
+                self.loop_body(cuerpo);
+                if recorrida.is_some() {
+                    self.ctx().recorridas.pop();
+                }
+                self.pop();
+                Some(ty("()"))
+            }
+            ExprK::Match { subj, brazos } => {
+                let st = self.expr(subj, false, false);
+                let start = self.ctx().moved.clone();
+                let mut results = Vec::new();
+                let mut t_out = None;
+                for b in brazos {
+                    self.ctx().moved = start.clone();
+                    self.push();
+                    self.pattern(&b.patron, &st);
+                    let t = self.expr(&b.cuerpo, consume, returning);
+                    self.pop();
+                    if t_out.is_none() {
+                        t_out = t;
+                    }
+                    results.push(self.ctx().moved.clone());
+                }
+                self.ctx().moved = if results.is_empty() { start } else { results.into_iter().flatten().collect() };
+                self.exhaustive(brazos, e.pos);
+                t_out
+            }
+        }
+    }
+
+    fn x_var(&mut self, n: &str, pos: Pos, consume: bool, returning: bool) -> T {
+        if n == "Key" || es_llave_kind(n) {
+            self.err_con("E0301", "llave_fabricada", "las llaves no se fabrican: solo existen las que el sistema entrega a main", pos,
+                         vec![Arreglo::nuevo("recibir_llave", "añade un parámetro Key[...] a main y pásala hasta aquí")]);
+            return None;
+        }
+        if n == "None" {
+            return Some(ty_args("Option", vec![None]));
+        }
+        let Some(v) = self.lookup(n) else {
+            if n == "result" {
+                self.err("E0101", "nombre_no_definido", "'result' solo existe dentro de ensures", pos);
+            } else if self.fns.contains_key(n) {
+                self.err("E0101", "nombre_no_definido", format!("'{n}' es una función: llámala con ()"), pos);
+            } else {
+                self.err("E0101", "nombre_no_definido", format!("'{n}' no está definido"), pos);
+            }
+            return None;
+        };
+        self.check_not_moved(&v, pos);
+        if consume {
+            self.mover(&v, pos, returning);
+        }
+        v.ty
+    }
+
+    fn x_bin(&mut self, op: &str, izq: &Expr, der: &Expr, pos: Pos) -> T {
+        let lt = self.expr(izq, false, false);
+        let rt = self.expr(der, false, false);
+        if op == "and" || op == "or" {
+            let w = format!("'{op}'");
+            self.expect_type(&bool_t(), &lt, izq.pos, &w);
+            self.expect_type(&bool_t(), &rt, der.pos, &w);
+            return bool_t();
+        }
+        if ["==", "!=", "<", "<=", ">", ">="].contains(&op) {
+            if lt.is_some() && rt.is_some() && !(self.compatible(&lt, &rt) || self.compatible(&rt, &lt)) {
+                self.err("E0707", "tipos_incompatibles", format!("no se puede comparar {} con {}", rep(&lt), rep(&rt)), pos);
+            }
+            return bool_t();
+        }
+        let (bl, br) = (self.base_of(&lt), self.base_of(&rt));
+        if op == "+" && (bl == text_t() || br == text_t()) {
+            if bl.is_some() && br.is_some() && (bl != text_t() || br != text_t()) {
+                self.err_con("E0707", "tipos_incompatibles", "solo se suma Text con Text; usa .to_text() para convertir", pos,
+                             vec![Arreglo::nuevo("convertir", "añade .to_text() al número")]);
+            }
+            return text_t();
+        }
+        for (side, t) in [(izq.pos, &bl), (der.pos, &br)] {
+            if let Some(x) = t
+                && !es_intlit(t) && !es_entero(&x.name) {
+                    self.err("E0707", "tipos_incompatibles", format!("'{op}' necesita números y llega {x}"), side);
+                }
+        }
+        for t in [&lt, &rt] {
+            if t.is_some() && !es_intlit(t) && es_entero(&self.base_of(t).unwrap().name) {
+                return self.base_of(t);
+            }
+        }
+        if es_intlit(&lt) || es_intlit(&rt) { Some(intlit()) } else { None }
+    }
+
+    fn x_field(&mut self, base: &Expr, nombre: &str, pos: Pos) -> T {
+        if let ExprK::Var(b) = &base.k
+            && self.enums.contains_key(b) && self.lookup(b).is_none() {
+                return self.enum_ctor(b, nombre, &[], pos);
+            }
+        let t = self.expr(base, false, false);
+        let bt = self.base_of(&t)?;
+        if let Some(r) = self.records.get(&bt.name) {
+            if let Some(c) = r.campos.iter().find(|c| c.nombre == nombre) {
+                return Some(from_node(&c.tipo));
+            }
+            self.err("E0101", "nombre_no_definido", format!("'{}' no tiene el campo '{nombre}'", bt.name), pos);
+            return None;
+        }
+        self.err("E0707", "tipos_incompatibles", format!("{bt} no tiene campos"), pos);
+        None
+    }
+
+    fn x_recordlit(&mut self, nombre: &str, campos: &[(String, Expr, Pos)], pos: Pos) -> T {
+        if nombre == "Key" || es_llave_kind(nombre) {
+            self.err("E0301", "llave_fabricada", "las llaves no se fabrican", pos);
+            return None;
+        }
+        let Some(rec) = self.records.get(nombre).copied() else {
+            self.err("E0101", "nombre_no_definido", format!("no existe el registro '{nombre}'"), pos);
+            for (_, fe, _) in campos {
+                self.expr(fe, true, false);
+            }
+            return None;
+        };
+        let want: Vec<(String, T)> = rec.campos.iter().map(|c| (c.nombre.clone(), Some(from_node(&c.tipo)))).collect();
+        let mut got: Vec<String> = Vec::new();
+        for (fname, fe, _) in campos {
+            let t = self.expr(fe, true, false);
+            match want.iter().find(|(n, _)| n == fname) {
+                None => self.err("E0704", "campos", format!("'{nombre}' no tiene el campo '{fname}'"), fe.pos),
+                Some((_, wt)) => self.expect_type(&wt.clone(), &t, fe.pos, &format!("el campo '{fname}'")),
+            }
+            if got.contains(fname) {
+                self.err("E0704", "campos", format!("campo '{fname}' repetido"), fe.pos);
+            }
+            got.push(fname.clone());
+        }
+        let missing: Vec<&str> = want.iter().filter(|(n, _)| !got.contains(n)).map(|(n, _)| n.as_str()).collect();
+        if !missing.is_empty() {
+            self.err("E0704", "campos", format!("faltan campos en '{nombre}': {}", missing.join(", ")), pos);
+        }
+        Some(ty(nombre))
+    }
+
+    pub(crate) fn enum_ctor(&mut self, enumeracion: &str, variante: &str, args: &[Arg], pos: Pos) -> T {
+        let vs = self.enums.get(enumeracion).cloned().unwrap_or_default();
+        for (vname, fields) in vs {
+            if vname == variante {
+                if fields.len() != args.len() {
+                    self.err("E0701", "aridad",
+                             format!("{enumeracion}.{variante} lleva {} valor(es) y recibe {}", fields.len(), args.len()), pos);
+                }
+                for ((fname, ft), a) in fields.iter().zip(args) {
+                    if a.modo != Modo::Own {
+                        self.err("E0403", "modo_de_paso", "los constructores reciben valores, sin ref ni mut", a.pos);
+                    }
+                    let t = self.expr(&a.expr, true, false);
+                    self.expect_type(ft, &t, a.pos, &format!("el campo '{fname}'"));
+                }
+                return Some(ty(enumeracion));
+            }
+        }
+        self.err("E0101", "nombre_no_definido", format!("'{enumeracion}' no tiene la variante '{variante}'"), pos);
+        None
+    }
+
+    fn x_call(&mut self, callee: &Expr, args: &[Arg], pos: Pos) -> T {
+        if let ExprK::Field { base, nombre } = &callee.k
+            && let ExprK::Var(b) = &base.k
+                && self.enums.contains_key(b) {
+                    return self.enum_ctor(b, nombre, args, pos);
+                }
+        let ExprK::Var(name) = &callee.k else {
+            self.err("E0001", "sintaxis", "solo se llama a funciones por su nombre", pos);
+            return None;
+        };
+        if name == "Key" || es_llave_kind(name) {
+            self.err_con("E0301", "llave_fabricada", "las llaves no se fabrican: solo existen las que el sistema entrega a main", pos,
+                         vec![Arreglo::nuevo("recibir_llave", "añade un parámetro Key[...] a main y pásala hasta aquí")]);
+            return None;
+        }
+        if ["Some", "Ok", "Err"].contains(&name.as_str()) {
+            if args.len() != 1 {
+                self.err("E0701", "aridad", format!("{name} lleva un valor"), pos);
+                return None;
+            }
+            let mut t = self.expr(&args[0].expr, true, false);
+            if es_intlit(&t) {
+                t = Some(ty("I64"));
+            }
+            if Self::has_key(&t) {
+                self.key_hidden(args[0].pos);
+            }
+            return Some(match name.as_str() {
+                "Some" => ty_args("Option", vec![t]),
+                "Ok" => ty_args("Result", vec![t, None]),
+                _ => ty_args("Result", vec![None, t]),
+            });
+        }
+        if let Some(r) = self.refined.get(name).copied() {
+            if args.len() != 1 {
+                self.err("E0701", "aridad", format!("{name}(...) lleva un valor"), pos);
+                return None;
+            }
+            let t = self.expr(&args[0].expr, true, false);
+            self.expect_type(&Some(from_node(&r.base)), &t, args[0].pos, &format!("'{name}'"));
+            return Some(ty(name));
+        }
+        let Some(f) = self.fns.get(name).copied() else {
+            self.err("E0101", "nombre_no_definido", format!("no existe la función '{name}'"), pos);
+            for a in args {
+                self.expr(&a.expr, false, false);
+            }
+            return None;
+        };
+        for (eff, _) in &f.efectos {
+            self.need_effect(eff, pos, &format!("la llamada a '{name}'"));
+        }
+        if args.len() != f.params.len() {
+            self.err("E0701", "aridad", format!("'{name}' recibe {} argumento(s) y le llegan {}", f.params.len(), args.len()), pos);
+        }
+        for (a, p) in args.iter().zip(&f.params) {
+            self.check_arg(a, p.modo, &Some(from_node(&p.tipo)), &format!("'{}'", p.nombre));
+        }
+        self.check_disjoint(name, args);
+        Some(from_node(&f.ret))
+    }
+
+    pub(crate) fn need_effect(&mut self, eff: &str, pos: Pos, why: &str) {
+        if self.ctx().in_contract {
+            self.err("E0202", "efecto_en_contrato", format!("un contrato debe ser puro y {why} tiene el efecto '{eff}'"), pos);
+            return;
+        }
+        self.ctx().used.insert(eff.into());
+        if !self.ctx().declared.contains(eff) {
+            let f = self.ctx().nombre.clone();
+            self.err_con("E0201", "efecto_no_declarado", format!("{why} usa el efecto '{eff}', que '{f}' no declara"), pos, vec![
+                Arreglo::con_riesgo("declarar_efecto", format!("añade '{eff}' a effects {{...}} de '{f}'"), "pide_revision"),
+                Arreglo::con_riesgo("quitar_llamada", "quita la llamada", "ninguno"),
+            ]);
+        }
+    }
+
+    fn x_method(&mut self, recv: &Expr, nombre: &str, args: &[Arg], pos: Pos) -> T {
+        if let ExprK::Var(b) = &recv.k
+            && self.enums.contains_key(b) && self.lookup(b).is_none() {
+                return self.enum_ctor(b, nombre, args, pos);
+            }
+        let rt = self.expr(recv, false, false);
+        let bt = self.base_of(&rt);
+        if let Some(b) = &bt
+            && b.name == "Key" {
+                let kind = b.args.first().cloned().flatten().map(|k| k.name);
+                let kd = kind.clone().unwrap_or("None".into());
+                let Some((eff, arity, ret)) = kind.as_deref().and_then(|k| metodo_llave(k, nombre)) else {
+                    self.err("E0101", "nombre_no_definido", format!("una llave {kd} no tiene el método '{nombre}'"), pos);
+                    return None;
+                };
+                if let Some(eff) = eff {
+                    self.need_effect(eff, pos, &format!("'{nombre}' sobre una llave {kd}"));
+                }
+                if args.len() != arity {
+                    self.err("E0701", "aridad", format!("'{nombre}' recibe {arity} argumento(s)"), pos);
+                }
+                for a in args {
+                    if a.modo != Modo::Own {
+                        self.err("E0403", "modo_de_paso", "los métodos de las llaves reciben valores", a.pos);
+                    }
+                    self.expr(&a.expr, false, false);
+                }
+                return Some(ret);
+            }
+        let Some((kinds, arity, mutates)) = metodo_valor(nombre) else {
+            self.err("E0101", "nombre_no_definido", format!("no existe el método '{nombre}'"), pos);
+            for a in args {
+                self.expr(&a.expr, false, false);
+            }
+            return None;
+        };
+        if let (Some(b), Some(ks)) = (&bt, kinds)
+            && !ks.contains(&b.name.as_str()) {
+                self.err("E0707", "tipos_incompatibles", format!("{b} no tiene el método '{nombre}'"), pos);
+            }
+        if args.len() != arity {
+            self.err("E0701", "aridad", format!("'{nombre}' recibe {arity} argumento(s)"), pos);
+        }
+        if mutates
+            && let Some(v) = Self::root_var(recv).and_then(|n| self.lookup(n)) {
+                if !v.mutable {
+                    self.err_con("E0401", "asignacion_inmutable", format!("'{nombre}' modifica '{}', que no es mutable", v.name), pos,
+                                 vec![Arreglo::nuevo("declarar_mut", format!("declara 'let mut {}' o recíbelo con 'mut'", v.name))]);
+                }
+                self.check_not_iterated(&v, pos);
+            }
+        let mut ats = Vec::new();
+        for a in args {
+            if a.modo != Modo::Own {
+                self.err("E0403", "modo_de_paso", "los métodos de los valores reciben valores", a.pos);
+            }
+            ats.push(self.expr(&a.expr, mutates, false));
+        }
+        if nombre == "push" && !ats.is_empty() && Self::has_key(&ats[0]) {
+            self.key_hidden(args[0].pos);
+        }
+        if nombre == "push" && !ats.is_empty()
+            && let Some(b) = &bt
+                && !b.args.is_empty() {
+                    let el = b.args[0].clone();
+                    self.expect_type(&el, &ats[0], args[0].pos, "el elemento");
+                }
+        ret_metodo(nombre, &bt, &ats)
+    }
+}

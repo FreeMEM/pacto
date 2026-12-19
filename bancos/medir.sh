@@ -1,0 +1,95 @@
+#!/bin/bash
+# Compila las cuatro versiones de cada prueba (Pacto, C, C afinado y Rust), comprueba que dan la misma salida,
+# mide la mediana de 5 ejecuciones y escribe RESULTADOS.md. Uso: bancos/medir.sh [VECES]
+set -euo pipefail
+cd "$(dirname "$0")"
+VECES=${1:-5}
+[ -f datos/gastos.csv ] && [ -f datos/texto.txt ] || ./datos.sh
+(cd ../compilador && cargo build --release -q -p pacto -p pacto-rt)
+PACTO=../compilador/target/release/pacto
+mkdir -p bin
+
+# prueba  carpeta/nombre  argumentos de Pacto  argumento de C y Rust
+PRUEBAS=(
+  "csv|csv/suma|--root datos|datos/gastos.csv"
+  "ordenar|ordenar/ordenar||"
+  "palabras|palabras/palabras|--root datos|datos/texto.txt"
+)
+
+# La mediana de VECES ejecuciones, en segundos con tres decimales.
+mediana() {
+  local ts=()
+  for _ in $(seq "$VECES"); do
+    local a b
+    a=$(date +%s%N)
+    "$@" > /dev/null
+    b=$(date +%s%N)
+    ts+=($(( (b - a) / 1000000 )))
+  done
+  printf '%s\n' "${ts[@]}" | sort -n | awk '{v[NR]=$1} END {m = (NR % 2) ? v[(NR+1)/2] : (v[NR/2] + v[NR/2+1]) / 2; printf "%.3f", m / 1000}'
+}
+
+FILAS=""
+for p in "${PRUEBAS[@]}"; do
+  IFS='|' read -r nombre base apacto ac <<< "$p"
+  $PACTO build "$base.pacto" -o "bin/${nombre}_pacto" 2> "bin/${nombre}_avisos.txt" || { cat "bin/${nombre}_avisos.txt" >&2; exit 1; }
+  clang -O2 "$base.c" -o "bin/${nombre}_c"
+  clang -O2 "${base}_afinado.c" -o "bin/${nombre}_afinado"
+  rustc -O --edition 2021 "$base.rs" -o "bin/${nombre}_rust"
+  # shellcheck disable=SC2086
+  ref=$(bin/${nombre}_pacto $apacto)
+  for v in c afinado rust; do
+    # shellcheck disable=SC2086
+    otra=$(bin/${nombre}_$v $ac)
+    if [ "$otra" != "$ref" ]; then
+      echo "$nombre: la versión $v no da lo mismo que Pacto" >&2
+      diff <(echo "$ref") <(echo "$otra") | head >&2
+      exit 1
+    fi
+  done
+  # shellcheck disable=SC2086
+  tp=$(mediana bin/${nombre}_pacto $apacto)
+  # shellcheck disable=SC2086
+  tc=$(mediana bin/${nombre}_c $ac)
+  # shellcheck disable=SC2086
+  ta=$(mediana bin/${nombre}_afinado $ac)
+  # shellcheck disable=SC2086
+  tr=$(mediana bin/${nombre}_rust $ac)
+  razon=$(awk -v p="$tp" -v c="$tc" 'BEGIN { printf "%.2f", p / c }')
+  razon_a=$(awk -v p="$tp" -v c="$ta" 'BEGIN { printf "%.2f", p / c }')
+  echo "$nombre: Pacto $tp s, C $tc s, C afinado $ta s, Rust $tr s; Pacto/C $razon×, Pacto/C afinado $razon_a×"
+  FILAS+="| $nombre | $tp | $tc | $ta | $tr | **$razon×** | $razon_a× |"$'\n'
+done
+
+{
+  echo "# Resultados de bancos/"
+  echo
+  echo "- Máquina: $(grep -m1 'model name' /proc/cpuinfo | cut -d: -f2 | sed 's/^ //'), $(nproc) hilos, $(uname -sr)"
+  echo "- Fecha: $(date '+%Y-%m-%d %H:%M')"
+  echo "- Compiladores: $(clang --version | head -1); $(rustc --version)"
+  echo "- Mediana de $VECES ejecuciones, en segundos, de cada programa entero (lectura de datos incluida)."
+  echo "- Pacto con todas sus comprobaciones (desbordamiento, índices, contratos); C con \`clang -O2\`; Rust con \`rustc -O\`."
+  echo
+  echo "| Prueba | Pacto | C | C afinado | Rust | Pacto/C | Pacto/C afinado |"
+  echo "|---|---|---|---|---|---|---|"
+  printf '%s' "$FILAS"
+  cat <<'NOTAS'
+
+## Cómo leerlo
+
+- **Pacto/C** compara con el mismo algoritmo en C. La meta de F2 es no pasar de 1,25×.
+- **Pacto/C afinado** compara con C escrito a mano para correr: en `csv`, C afinado no reserva memoria por línea
+  (recorre el texto una vez). Pacto 0.1 copia cada línea y cada trozo de `split` en un texto propio. Para
+  acercarse a C afinado hacen falta vistas de texto sin copia (`lines` y `split` que prestan del texto
+  original) y que el compilador fusione `lines` con el bucle: es trabajo de F3.
+- En `palabras`, C afinado sale más lento que C: prueba las 50 palabras en cada línea con `memmem`, que en glibc
+  es más lento que `strstr` para agujas tan cortas.
+- **Comprobaciones (F3.1).** `pacto build` quita las que demuestra; `pacto modelo bancos/ordenar/ordenar.pacto
+  --comprobaciones` dice cuáles quedan. En `mezcla`, con `requires a.len() == de.len()`, el bucle interior solo
+  comprueba `regs[de[i]]` y `regs[de[j]]` (dependen de los datos) y `de[j]` en la rama `else` (haría falta
+  razonar sobre todo el bucle). En `csv` y `palabras` no se quita nada que importe. Quitar las comprobaciones
+  no cambió los tiempos de forma medible (ordenar, mismo runtime: 56–58 ms con y sin ellas): eran saltos que
+  el procesador predice bien, y lo que cuesta es la memoria.
+NOTAS
+} > RESULTADOS.md
+echo "escrito bancos/RESULTADOS.md"

@@ -1,0 +1,154 @@
+{
+ "archivo": "fallos/f17_llave_devuelta.pacto",
+ "fuente": "module fallos.devolver\n\n// Devolver una llave haría subir la autoridad por la pila: quien llama a 'elegir'\n// ya no sabe, leyendo su propio código, qué carpeta toca la llave que recibe.\n// Las llaves solo bajan, de main a quien las usa.\nfn elegir(datos: Key[FsRead], todo: Key[FsRead], grande: Bool) -> Key[FsRead] {\n    if grande { todo } else { datos }\n}\n\nfn main(out: Key[Console], disk: Key[FsRead]) -> Result[(), IoError]\n    effects { console.print, fs.read }\n{\n    let datos = disk.restrict(\"datos\");\n    let k = elegir(datos, disk, true);\n    out.print(k.read_text(\"secreto.txt\")?);\n    Ok(())\n}\n",
+ "modelo": {
+  "modulo": "fallos.devolver",
+  "nivel": 1,
+  "funciones": [
+   {
+    "nombre": "elegir",
+    "pub": false,
+    "doc": "",
+    "linea": 6,
+    "parametros": [
+     {
+      "nombre": "datos",
+      "modo": "own",
+      "tipo": "Key[FsRead]"
+     },
+     {
+      "nombre": "todo",
+      "modo": "own",
+      "tipo": "Key[FsRead]"
+     },
+     {
+      "nombre": "grande",
+      "modo": "own",
+      "tipo": "Bool"
+     }
+    ],
+    "devuelve": "Key[FsRead]",
+    "efectos": [],
+    "pura": true,
+    "requires": [],
+    "ensures": [],
+    "restricciones": [],
+    "usos_de_llave": [],
+    "llamadas": [],
+    "explicacion": [
+     "Recibe datos, una llave de lectura de disco, todo, una llave de lectura de disco y grande (Bool, se le entrega).",
+     "Devuelve Key[FsRead].",
+     "Es pura: no toca pantalla, teclado, disco ni reloj."
+    ]
+   },
+   {
+    "nombre": "main",
+    "pub": false,
+    "doc": "",
+    "linea": 10,
+    "parametros": [
+     {
+      "nombre": "out",
+      "modo": "own",
+      "tipo": "Key[Console]"
+     },
+     {
+      "nombre": "disk",
+      "modo": "own",
+      "tipo": "Key[FsRead]"
+     }
+    ],
+    "devuelve": "Result[(), IoError]",
+    "efectos": [
+     "console.print",
+     "fs.read"
+    ],
+    "pura": false,
+    "requires": [],
+    "ensures": [],
+    "restricciones": [
+     {
+      "de": "disk",
+      "a": "datos",
+      "llave": "FsRead",
+      "carpeta": "datos",
+      "linea": 13
+     }
+    ],
+    "usos_de_llave": [
+     {
+      "variable": "out",
+      "llave": "Console",
+      "metodo": "print",
+      "efecto": "console.print",
+      "linea": 15
+     }
+    ],
+    "llamadas": [
+     {
+      "fn": "elegir",
+      "args": [
+       {
+        "parametro": "datos",
+        "modo": "own",
+        "expresion": "datos",
+        "llave": true,
+        "tipo_llave": "FsRead"
+       },
+       {
+        "parametro": "todo",
+        "modo": "own",
+        "expresion": "disk",
+        "llave": true,
+        "tipo_llave": "FsRead"
+       },
+       {
+        "parametro": "grande",
+        "modo": "own",
+        "expresion": "true",
+        "llave": false,
+        "tipo_llave": null
+       }
+      ],
+      "linea": 14
+     }
+    ],
+    "explicacion": [
+     "Recibe out, una llave de la consola y disk, una llave de lectura de disco.",
+     "Devuelve Result[(), IoError].",
+     "Puede escribir en pantalla y leer archivos.",
+     "Limita su llave de lectura de disco a la carpeta datos/.",
+     "Usa elegir."
+    ]
+   }
+  ],
+  "tipos": [],
+  "llaves_pedidas": [
+   "Console",
+   "FsRead"
+  ]
+ },
+ "eventos": [],
+ "salida": "",
+ "codigo": 1,
+ "diagnosticos": [
+  {
+   "codigo": "E0304",
+   "gravedad": "error",
+   "tipo": "llave_devuelta",
+   "mensaje": "'elegir' no puede devolver una llave: las llaves solo bajan, de main a quien las usa",
+   "donde": {
+    "archivo": "fallos/f17_llave_devuelta.pacto",
+    "linea": 6,
+    "columna": 1,
+    "funcion": "elegir"
+   },
+   "arreglos": [
+    {
+     "accion": "pasar_como_parametro",
+     "descripcion": "pasa la llave como parámetro a la función que la usa; si hay que limitarla, usa restrict allí"
+    }
+   ]
+  }
+ ]
+}

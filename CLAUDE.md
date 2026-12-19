@@ -37,6 +37,26 @@ Sistema:
 - Cajas (máquinas virtuales) por arquitectura nativa, sin traducción entre arquitecturas: primero Linux (varias distribuciones a la vez), luego Windows; BSD y macOS con el sistema maduro; retro (Amiga, PowerPC) mucho después.
 - Constelación de dispositivos (PC, móvil, tablet, navegador) con llaves que viajan por la red; app móvil con llamada y videollamada.
 
+## El compilador en Rust (`compilador/`)
+
+Decidido el 2026-12-18: el lenguaje se diseña para la IA y el procesador (nadie lee el código; la persona ve PactoCode), con la meta de ser más rápido que C, y el compilador es solo Rust, sin Python. Diseño en `docs/superpowers/specs/2026-12-18-compilador-rust-design.md` (fases F1–F4).
+
+```
+cd compilador && cargo build --release   # deja target/release/pacto (y libpacto_rt.a)
+cd compilador && cargo test              # paridad con el prototipo (oros), compilados y pruebas propias
+compilador/oro/generar.sh                # regenera los oros con el prototipo (tras cambiar el lenguaje 0.1)
+pacto build programa.pacto [-o SALIDA] [--target x86_64|aarch64] [--emit-llvm]   # ejecutable nativo
+bancos/medir.sh                          # Pacto contra C, C afinado y Rust; escribe bancos/RESULTADOS.md
+```
+
+- F1 (hecha): `pacto` en Rust con las mismas órdenes, mensajes, códigos de salida y JSON que el prototipo, byte a byte. Crates `sintaxis` (léxico, analizador, AST, formato), `comprobar` (comprobador y modelo) y `ejecutar` (intérprete sobre el AST, con llaves, contratos y traza); `pacto` es el binario.
+- `oro/casos/` guarda lo que responde el prototipo a 63 programas (ejemplos, fallos y `oro/extra/`, uno por código de error); `pacto/tests/paridad.rs` los compara.
+- F2 (hecha): `pacto build` compila a un ejecutable nativo. Crates `mir` (MIR con las comprobaciones como instrucciones; antes, `comprobar/src/tipado.rs` da los tipos de cada expresión), `llvm` (LLVM IR como texto, que compila `clang -O2`) y `rt` (`libpacto_rt.a`: texto, listas, llaves con `openat2` y `RESOLVE_BENEATH`, trampas con los mensajes del intérprete). Necesita `clang` (`PACTO_CLANG` añade opciones, como `-fsanitize=address`; `PACTO_RT` señala la biblioteca; `PACTO_RT_CONTAR=1` escribe las reservas vivas al salir). Lo compilado da lo mismo que `pacto run` en los casos del oro, salvo dos a propósito: no hay R0010 (bucle sin fin) y el desbordamiento se comprueba en cada operación, no solo en las fronteras. Los avisos los escribe `pacto build`.
+- F3.1 (hecha): `pacto build` quita las comprobaciones que demuestra (`mir/src/demostrar.rs`: intervalos y hechos `a < b` entre locales y largos de listas, de condiciones, `len()`, `requires` y refinados); `pacto modelo programa.pacto --comprobaciones` dice cuántas quitó y cuáles quedan. Los préstamos `ref` llevan `noalias readonly`. Plan de F3 en cuatro subfases en `docs/superpowers/plans/2026-12-19-compilador-f3-1-comprobaciones.md`.
+- ARM64: `--target aarch64` necesita `gcc-aarch64-linux-gnu`, `libc6-dev-arm64-cross` (o `PACTO_SYSROOT`) y `lld`; `qemu-user` para probarlo (`aarch64_da_lo_mismo`; `probar.py` la salta si falta).
+- `bancos/`: tres pruebas (csv, ordenar, palabras) en Pacto, C, C afinado y Rust. Con todas las comprobaciones, Pacto queda entre 1,1× y 1,25× de `clang -O2` con el mismo algoritmo (cifras en `bancos/RESULTADOS.md`).
+- Siguen en Python hasta F4: el patio, el estudio y `probar.py`. F3 trae la semántica 0.2 (regiones, vistas de texto sin copia, sin copias implícitas).
+
 ## El prototipo (Python 3, sin dependencias)
 
 ```
@@ -46,7 +66,7 @@ python3 -m pacto resumen archivo.pacto
 python3 -m pacto explica archivo.pacto
 python3 -m pacto modelo  archivo.pacto
 python3 -m pacto traza   archivo.pacto [--root CARPETA] [--stdin]
-python3 probar.py                 # 19 casos; deben pasar todos
+python3 probar.py                 # 27 casos (26 + cargo test del compilador); deben pasar todos
 python3 estudio/construir.py      # regenera estudio/datos.json
 python3 patio/construir.py        # regenera patio/index.html (el patio de juegos)
 ```
@@ -59,7 +79,7 @@ Estructura:
 - `pacto/interprete.py`: intérprete con contratos, llaves limitadas a carpeta y traza de eventos.
 - `pacto/modelo.py`: modelo del programa y explicaciones en español (sin IA).
 - `pacto/formato.py`: imprime nodos como texto.
-- `ejemplos/` (6 que funcionan; `saludo.pacto` lee por teclado), `fallos/` (13 que ponen a prueba las reglas), `datos/` (datos de ejemplo).
+- `ejemplos/` (6 que funcionan; `saludo.pacto` lee por teclado), `fallos/` (19 que ponen a prueba las reglas), `datos/` (datos de ejemplo).
 - `estudio/`: Pacto Estudio, interfaz visual (mapa de llaves, depurador por eventos, explicaciones, vista en español).
 - `patio/`: patio de juegos en el navegador. El paquete `pacto/` corre sin cambios en Pyodide (v314.0.8) dentro de un worker de módulo. Pyodide se sirve junto a la página, en `patio/pyodide/` (fuera de git): `construir.py` lo baja una vez y compara cada fichero con su SHA-256 fijado; una CSP impide cargar código de otros sitios. Hay que abrirlo por HTTP (`python3 -m http.server` en `patio/`), no como fichero; `construir.py` mete en `index.html` el código Python, los ejemplos y un disco virtual (`datos/` y `secreto.txt`). Comprueba mientras se escribe, ejecuta con Ctrl+Enter, deja negar llaves, para un bucle sin fin a los 8 s con R0010 y su línea (si Python no contesta, un vigilante lo mata a los 12 s; `node patio/probar.mjs`, también desde `probar.py`, lo prueba en Chrome sin ventana) y comparte el código en el enlace (`#codigo=` comprimido). Hay que regenerarlo tras tocar `pacto/`, los ejemplos o `patio/plantilla.html`. El navegador lo usa a través de `trace_src` en `pacto/__main__.py`.
 
@@ -86,5 +106,5 @@ Límites conocidos: inferencia de tipos parcial; desbordamiento comprobado en la
 1. Publicar el patio de juegos (`patio/index.html` y `patio/pyodide/`, estáticos) y preparar el Show HN.
 2. Desarrollo visual en el estudio: crear funciones como fichas, arrastrar llaves, contratos como frases.
 3. Pacto 0.2: módulos con `use` y hashes de contenido, rasgos y genéricos de usuario, o pruebas por propiedades (nivel 2).
-4. Empezar el compilador en Rust (Cranelift) con backends ARM64 y x86-64.
+4. Compilador en Rust: F3, semántica 0.2 (regiones, vistas sin copia) para acercarse a C afinado.
 5. Comprobar las marcas "ALIADA" y "PACTO" en TMview (clases 9 y 42) antes de anunciar.

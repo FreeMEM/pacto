@@ -53,6 +53,19 @@ class KeyV:
         return self
 
 
+def has_key(v):
+    """¿Lleva una llave dentro, a cualquier profundidad? Segunda capa de E0302 y E0304."""
+    if isinstance(v, KeyV):
+        return True
+    if isinstance(v, (list, tuple)):
+        return any(has_key(x) for x in v)
+    if isinstance(v, EnumV):
+        return any(has_key(x) for x in v.vals)
+    if isinstance(v, Rec):
+        return any(has_key(x) for x in (v.fields.values() if isinstance(v.fields, dict) else v.fields))
+    return False
+
+
 def some(v):
     return EnumV("Option", "Some", (v,))
 
@@ -242,6 +255,8 @@ class Interp:
             v = self.eval_block(fn.body, env)
         except ReturnSig as rs:
             v = rs.v
+        if has_key(v):
+            self.trap("R0007", "llave_devuelta", f"'{fn.name}' intenta devolver una llave: las llaves solo bajan", fn)
         self.check_value(fn.ret, v, fn.body.tail or fn)
         if self.contracts:
             cenv = env + [{"result": Cell(v), "__olds__": Cell(olds)}]
