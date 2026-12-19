@@ -248,3 +248,94 @@ fn trampas_de_enteros() {
     }
     assert!(mal.is_empty(), "{}", mal.join("\n"));
 }
+
+/// La biblioteca de ejecución para aarch64, en `target/rt-pruebas/aarch64-unknown-linux-gnu`.
+fn biblioteca_aarch64() -> &'static Path {
+    static RT: OnceLock<PathBuf> = OnceLock::new();
+    RT.get_or_init(|| {
+        let compilador = repo().join("compilador");
+        let destino = compilador.join("target/rt-pruebas");
+        let cargo = std::env::var("CARGO").unwrap_or_else(|_| "cargo".into());
+        let o = Command::new(cargo).args(["build", "--release", "-q", "-p", "pacto-rt", "--target", "aarch64-unknown-linux-gnu"])
+            .env("CARGO_TARGET_DIR", &destino).current_dir(&compilador).output().unwrap();
+        assert!(o.status.success(), "no se pudo construir pacto-rt para aarch64 (¿rustup target add aarch64-unknown-linux-gnu?): {}",
+                String::from_utf8_lossy(&o.stderr));
+        destino.join("aarch64-unknown-linux-gnu/release/libpacto_rt.a")
+    })
+}
+
+/// Los programas de los casos run (con check correcto).
+fn programas_run() -> Vec<String> {
+    let mut v: Vec<String> = std::fs::read_dir(repo().join("compilador/oro/casos")).unwrap()
+        .map(|p| p.unwrap().path())
+        .filter(|p| std::fs::read_to_string(p.join("check/codigo")).unwrap_or_default().trim() == "0" && p.join("run").is_dir())
+        .map(|p| p.file_name().unwrap().to_string_lossy().replace("__", "/"))
+        .collect();
+    v.sort();
+    v
+}
+
+/// El IR de cada programa es válido para aarch64: clang lo compila a un objeto ARM64 (no necesita la libc ni qemu).
+#[test]
+fn aarch64_compila_a_objeto() {
+    let dir = scratch();
+    let mut mal = Vec::new();
+    for programa in programas_run() {
+        let ll = dir.join(format!("{}.aarch64.ll", programa.replace('/', "__")));
+        let o = Command::new(env!("CARGO_BIN_EXE_pacto")).args(["build", &programa, "--target", "aarch64", "--emit-llvm", "-o"]).arg(&ll)
+            .current_dir(repo()).output().unwrap();
+        if !o.status.success() {
+            mal.push(format!("{programa}: {}", String::from_utf8_lossy(&o.stderr)));
+            continue;
+        }
+        let obj = ll.with_extension("o");
+        let c = Command::new("clang").args(["-O2", "-c", "--target=aarch64-unknown-linux-gnu", "-Wno-override-module"]).arg(&ll).arg("-o").arg(&obj)
+            .output().expect("las pruebas de pacto build necesitan clang y no está");
+        if !c.status.success() {
+            mal.push(format!("{programa}: {}", String::from_utf8_lossy(&c.stderr)));
+        }
+    }
+    assert!(mal.is_empty(), "{}", mal.join("\n"));
+}
+
+/// La prueba de la Tarea 6 con `--target aarch64`, ejecutada con qemu. Necesita la libc de aarch64 y qemu-user:
+/// sin ellos falla diciendo qué instalar.
+#[test]
+fn aarch64_da_lo_mismo() {
+    let sysroot = Path::new("/usr/aarch64-linux-gnu");
+    let qemu = Command::new("qemu-aarch64").arg("--version").output().is_ok();
+    let mut falta = Vec::new();
+    if !sysroot.join("lib").is_dir() {
+        falta.push("la libc de aarch64 en /usr/aarch64-linux-gnu (sudo apt install gcc-aarch64-linux-gnu libc6-dev-arm64-cross)");
+    }
+    if !qemu {
+        falta.push("qemu-aarch64 (sudo apt install qemu-user)");
+    }
+    assert!(falta.is_empty(), "para probar ARM64 falta: {}", falta.join("; "));
+    let rt = biblioteca_aarch64();
+    let f14 = raiz_f14();
+    let dir = scratch();
+    let mut distintos = Vec::new();
+    for programa in programas_run() {
+        let bin = dir.join(format!("{}.aarch64", programa.replace('/', "__")));
+        let o = Command::new(env!("CARGO_BIN_EXE_pacto")).args(["build", &programa, "--target", "aarch64", "-o"]).arg(&bin)
+            .env("PACTO_RT", rt).current_dir(repo()).output().unwrap();
+        assert!(o.status.success(), "pacto build --target aarch64 {programa}: {}", String::from_utf8_lossy(&o.stderr));
+        let avisos = String::from_utf8_lossy(&o.stderr).into_owned();
+        // Un envoltorio que lanza el binario bajo qemu con la libc de aarch64.
+        let envoltorio = bin.with_extension("sh");
+        std::fs::write(&envoltorio, format!("#!/bin/sh\nexec qemu-aarch64 -L {} {} \"$@\"\n", sysroot.display(), bin.display())).unwrap();
+        std::fs::set_permissions(&envoltorio, std::os::unix::fs::PermissionsExt::from_mode(0o755)).unwrap();
+        for o in ["run", "run_stdin", "run_deny"] {
+            let caso = repo().join("compilador/oro/casos").join(programa.replace('/', "__")).join(o);
+            let cabeza = format!("{programa} ({o})");
+            if !caso.is_dir() || DISTINTOS_A_PROPOSITO.iter().any(|(c, _)| *c == cabeza) {
+                continue;
+            }
+            if let Some(d) = como_el_caso(&caso, &envoltorio, &avisos, Some(&f14)) {
+                distintos.push(d);
+            }
+        }
+    }
+    assert!(distintos.is_empty(), "{} casos distintos en aarch64:\n{}", distintos.len(), distintos.join("\n"));
+}

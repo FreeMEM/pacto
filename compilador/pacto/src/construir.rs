@@ -24,6 +24,14 @@ fn biblioteca(destino: Destino) -> Option<PathBuf> {
     cand.into_iter().find(|p| p.is_file())
 }
 
+/// El nombre de la carpeta de la libc cruzada en Debian y Ubuntu (`/usr/<esto>`).
+pub fn sysroot_gnu(destino: Destino) -> &'static str {
+    match destino {
+        Destino::Aarch64 => "aarch64-linux-gnu",
+        Destino::X86_64 => "x86_64-linux-gnu",
+    }
+}
+
 pub fn build(argv: &[String]) -> ExitCode {
     let Some(path) = argv.get(1) else {
         eprintln!("{}", crate::USO);
@@ -108,6 +116,20 @@ pub fn build(argv: &[String]) -> ExitCode {
     }
     let mut cmd = Command::new("clang");
     cmd.arg("-O2").arg(format!("--target={}", destino.triple())).arg("-Wno-override-module").arg(&tmp).arg(&rt).arg("-o").arg(&salida_a);
+    if destino != Destino::nativo() {
+        // Compilación cruzada: la libc del destino (sysroot) y lld, que enlaza para cualquier arquitectura.
+        let sysroot = std::env::var("PACTO_SYSROOT").unwrap_or_else(|_| format!("/usr/{}", sysroot_gnu(destino)));
+        if !Path::new(&sysroot).is_dir() {
+            let paquete = match destino {
+                Destino::Aarch64 => "gcc-aarch64-linux-gnu libc6-dev-arm64-cross",
+                Destino::X86_64 => "gcc-x86-64-linux-gnu libc6-dev-amd64-cross",
+            };
+            eprintln!("para compilar para {} falta su libc en {sysroot}: instala {paquete} (o indica otra en PACTO_SYSROOT)", destino.triple());
+            let _ = std::fs::remove_file(&tmp);
+            return ExitCode::from(2);
+        }
+        cmd.arg(format!("--sysroot={sysroot}")).arg("-fuse-ld=lld");
+    }
     if let Ok(extra) = std::env::var("PACTO_CLANG") {
         cmd.args(extra.split_whitespace());
     }
