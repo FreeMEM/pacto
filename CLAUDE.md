@@ -42,14 +42,19 @@ Sistema:
 Decidido el 2026-12-18: el lenguaje se diseña para la IA y el procesador (nadie lee el código; la persona ve PactoCode), con la meta de ser más rápido que C, y el compilador es solo Rust, sin Python. Diseño en `docs/superpowers/specs/2026-12-18-compilador-rust-design.md` (fases F1–F4).
 
 ```
-cd compilador && cargo build --release   # deja target/release/pacto
-cd compilador && cargo test              # paridad con el prototipo (oros) y pruebas propias
+cd compilador && cargo build --release   # deja target/release/pacto (y libpacto_rt.a)
+cd compilador && cargo test              # paridad con el prototipo (oros), compilados y pruebas propias
 compilador/oro/generar.sh                # regenera los oros con el prototipo (tras cambiar el lenguaje 0.1)
+pacto build programa.pacto [-o SALIDA] [--target x86_64|aarch64] [--emit-llvm]   # ejecutable nativo
+bancos/medir.sh                          # Pacto contra C, C afinado y Rust; escribe bancos/RESULTADOS.md
 ```
 
 - F1 (hecha): `pacto` en Rust con las mismas órdenes, mensajes, códigos de salida y JSON que el prototipo, byte a byte. Crates `sintaxis` (léxico, analizador, AST, formato), `comprobar` (comprobador y modelo) y `ejecutar` (intérprete sobre el AST, con llaves, contratos y traza); `pacto` es el binario.
 - `oro/casos/` guarda lo que responde el prototipo a 63 programas (ejemplos, fallos y `oro/extra/`, uno por código de error); `pacto/tests/paridad.rs` los compara.
-- Siguen en Python hasta F4: el patio, el estudio y `probar.py`. F2 añade el backend (LLVM IR como texto, compilado con clang), F3 la semántica 0.2 (regiones, sin copias implícitas).
+- F2 (hecha): `pacto build` compila a un ejecutable nativo. Crates `mir` (MIR con las comprobaciones como instrucciones; antes, `comprobar/src/tipado.rs` da los tipos de cada expresión), `llvm` (LLVM IR como texto, que compila `clang -O2`) y `rt` (`libpacto_rt.a`: texto, listas, llaves con `openat2` y `RESOLVE_BENEATH`, trampas con los mensajes del intérprete). Necesita `clang` (`PACTO_CLANG` añade opciones, como `-fsanitize=address`; `PACTO_RT` señala la biblioteca; `PACTO_RT_CONTAR=1` escribe las reservas vivas al salir). Lo compilado da lo mismo que `pacto run` en los casos del oro, salvo dos a propósito: no hay R0010 (bucle sin fin) y el desbordamiento se comprueba en cada operación, no solo en las fronteras. Los avisos los escribe `pacto build`.
+- ARM64: `--target aarch64` necesita `gcc-aarch64-linux-gnu`, `libc6-dev-arm64-cross` (o `PACTO_SYSROOT`) y `lld`; `qemu-user` para probarlo (`aarch64_da_lo_mismo`; `probar.py` la salta si falta).
+- `bancos/`: tres pruebas (csv, ordenar, palabras) en Pacto, C, C afinado y Rust. Con todas las comprobaciones, Pacto queda entre 1,1× y 1,25× de `clang -O2` con el mismo algoritmo (cifras en `bancos/RESULTADOS.md`).
+- Siguen en Python hasta F4: el patio, el estudio y `probar.py`. F3 trae la semántica 0.2 (regiones, vistas de texto sin copia, sin copias implícitas).
 
 ## El prototipo (Python 3, sin dependencias)
 
@@ -100,5 +105,5 @@ Límites conocidos: inferencia de tipos parcial; desbordamiento comprobado en la
 1. Publicar el patio de juegos (`patio/index.html` y `patio/pyodide/`, estáticos) y preparar el Show HN.
 2. Desarrollo visual en el estudio: crear funciones como fichas, arrastrar llaves, contratos como frases.
 3. Pacto 0.2: módulos con `use` y hashes de contenido, rasgos y genéricos de usuario, o pruebas por propiedades (nivel 2).
-4. Compilador en Rust: F2, backend nativo (LLVM IR como texto con clang) para ARM64 y x86-64.
+4. Compilador en Rust: F3, semántica 0.2 (regiones, vistas sin copia) para acercarse a C afinado.
 5. Comprobar las marcas "ALIADA" y "PACTO" en TMview (clases 9 y 42) antes de anunciar.

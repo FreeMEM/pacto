@@ -88,11 +88,15 @@ total = len(CASES) + 3
 import shutil
 if os.path.exists("compilador/target/release/pacto") and shutil.which("cargo"):
     print("\nCompilador en Rust (cargo test en compilador/):", flush=True)
-    r = subprocess.run(["cargo", "test", "-q"], cwd="compilador", capture_output=True, text=True)
+    # La prueba de ARM64 necesita la libc de aarch64 y qemu-aarch64: solo cuenta si están instalados.
+    arm64 = os.path.isdir("/usr/aarch64-linux-gnu/lib") and shutil.which("qemu-aarch64")
+    orden = ["cargo", "test", "-q"] + ([] if arm64 else ["--", "--skip", "aarch64_da_lo_mismo"])
+    r = subprocess.run(orden, cwd="compilador", capture_output=True, text=True)
     good = r.returncode == 0
     fails += not good
     total += 1
-    print(("ok   " if good else "FALLA"), "el binario de Rust da lo mismo que el prototipo (cargo test)")
+    print(("ok   " if good else "FALLA"), "el binario de Rust da lo mismo que el prototipo, también compilado (cargo test)"
+          + ("" if arm64 else "; sin ARM64: falta gcc-aarch64-linux-gnu, libc6-dev-arm64-cross o qemu-user"))
     if not good:
         print(r.stdout[-3000:] + r.stderr[-3000:])
 print(f"\n{total - fails} de {total} casos correctos")

@@ -11,8 +11,10 @@ fn repo() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR")).join("../..").canonicalize().unwrap()
 }
 
+/// Los ejecutables de las pruebas (unos 7 MB cada uno), en la carpeta temporal que cargo da dentro de `target/`:
+/// cada ejecución sobrescribe la anterior en lugar de llenar `/tmp`.
 fn scratch() -> PathBuf {
-    let d = std::env::temp_dir().join(format!("pacto-nativo-{}", std::process::id()));
+    let d = Path::new(env!("CARGO_TARGET_TMPDIR")).join("nativo");
     std::fs::create_dir_all(&d).unwrap();
     d
 }
