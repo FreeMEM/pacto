@@ -13,6 +13,7 @@ use std::collections::HashMap;
 const I32: IntT = IntT { con_signo: true, bits: 32 };
 const I128: IntT = IntT { con_signo: true, bits: 128 };
 const U64: IntT = IntT { con_signo: false, bits: 64 };
+const I64: IntT = IntT { con_signo: true, bits: 64 };
 
 struct B<'p> {
     prog: &'p TPrograma,
@@ -37,6 +38,14 @@ fn rango_contiene(a: IntT, b: IntT) -> bool {
 impl<'p> B<'p> {
     fn libera(&self, t: &TN) -> bool {
         necesita_liberar(self.prog, t)
+    }
+
+    /// Los bits de un tipo con decimales (64 si no lo es).
+    fn bits_float(&self, t: &TN) -> u8 {
+        match self.prog.base(t) {
+            TN::Float(b) => b,
+            _ => 64,
+        }
     }
 
     fn base_int(&self, t: &TN) -> Option<IntT> {
@@ -202,7 +211,10 @@ impl<'p> B<'p> {
                 }
                 Op::Const(Const::Int(*v, t))
             }
-            TK::Float(_) => todo!("decimales en la MIR: tarea 3 de F3.2"),
+            TK::Float(x) => {
+                let b = self.bits_float(&ty);
+                Op::Const(Const::Float(if b == 32 { *x as f32 as f64 } else { *x }, b))
+            }
             TK::Str(s) => self.guardar(Valor::Texto(s.clone()), TN::Text),
             TK::Bool(b) => Op::Const(Const::Bool(*b)),
             TK::Unit => Op::Const(Const::Unit),
@@ -231,6 +243,14 @@ impl<'p> B<'p> {
                 self.guardar(Valor::No(a), TN::Bool)
             }
             // `-literal` es una constante: `-9223372036854775808` cabe en I64 aunque el literal sin signo no.
+            TK::Neg(a) if matches!(self.prog.base(&ty), TN::Float(_)) => {
+                let b = self.bits_float(&ty);
+                if let TK::Float(x) = a.k {
+                    return Op::Const(Const::Float(if b == 32 { -x as f32 as f64 } else { -x }, b));
+                }
+                let a = self.op(a);
+                self.guardar(Valor::NegF(a, b), ty)
+            }
             TK::Neg(a) if matches!(a.k, TK::Int(_)) => {
                 let TK::Int(v) = a.k else { unreachable!() };
                 self.op(&TExpr { k: TK::Int(-v), ty: ty.clone(), pos: e.pos })
@@ -241,6 +261,11 @@ impl<'p> B<'p> {
                 let cero = Op::Const(Const::Int(0, t));
                 self.check(Check::Desborde { op: "-", a: cero.clone(), b: a.clone(), t, pos: e.pos });
                 self.guardar(Valor::Arit("-", cero, a, t), ty)
+            }
+            TK::Arit(o, a, b) if matches!(self.prog.base(&ty), TN::Float(_)) => {
+                let bits = self.bits_float(&ty);
+                let (a, b) = (self.op(a), self.op(b));
+                self.guardar(Valor::AritF(o, a, b, bits), TN::Float(bits))
             }
             TK::Arit(o, a, b) => {
                 let t = self.base_int(&ty).unwrap_or(I128);
@@ -557,6 +582,23 @@ impl<'p> B<'p> {
 
     fn metodo(&mut self, nombre: &str, recv: &TExpr, args: &[TExpr], ty: &TN, pos: Pos) -> Op {
         match nombre {
+            "to_f64" | "to_f32" => {
+                let bits = if nombre == "to_f64" { 64 } else { 32 };
+                let x = self.op(recv);
+                if self.prog.base(&recv.ty) == TN::Float(bits) {
+                    return x;
+                }
+                self.guardar(Valor::AFlot(x, bits), TN::Float(bits))
+            }
+            "to_i64" => {
+                let x = self.op(recv);
+                self.check(Check::AEntero { v: x.clone(), pos });
+                self.guardar(Valor::AEntero(x), TN::Int(I64))
+            }
+            "sqrt" | "abs" => {
+                let x = self.op(recv);
+                self.guardar(Valor::Intr(format!("f.{nombre}"), vec![x], pos), ty.clone())
+            }
             "push" => {
                 let l = self.lugar(recv);
                 let x = self.tomar(&args[0]);

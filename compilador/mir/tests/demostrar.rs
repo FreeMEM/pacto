@@ -171,3 +171,12 @@ fn calculo_con_constante_repetido_vale_lo_mismo() {
     let (m, _) = tras(src);
     assert!(!funcion(&m, "f").contains("check indice"), "{m}");
 }
+
+/// Pasar un decimal a entero nunca se da por demostrado: ni con una constante que cabe.
+#[test]
+fn a_entero_no_se_quita() {
+    let (m, inf) = tras("module t\nfn f(x: F64) -> I64 {\n    x.to_i64()\n}\nfn main() {\n    let y = f(2.5);\n    let z = 7.5.to_i64();\n}\n");
+    assert!(funcion(&m, "f").contains("check aentero"), "{m}");
+    assert!(funcion(&m, "main").contains("check aentero"), "{m}");
+    assert!(inf.quedan.iter().any(|q| q.funcion == "f" && q.tipo == "desbordamiento"), "{m}");
+}

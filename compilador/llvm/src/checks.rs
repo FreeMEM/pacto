@@ -92,6 +92,29 @@ impl F<'_, '_> {
                     s.desborde(&exacto, t, pos, None);
                 });
             }
+            // Truncado cabe en I64 si está en [-2^63, 2^63); las comparaciones ordenadas son falsas con NaN.
+            Check::AEntero { v, pos } => {
+                let TN::Float(b) = self.g.norm(&self.tipo_op(v)) else { panic!("aentero de algo que no es decimal") };
+                let x = self.op(v);
+                let d = if b == 64 {
+                    x
+                } else {
+                    let r = self.c.t();
+                    self.c.i(format!("{r} = fpext float {x} to double"));
+                    r
+                };
+                let c1 = self.c.op("fcmp oge", "double", &d, "-9.223372036854775808e18");
+                let c2 = self.c.op("fcmp olt", "double", &d, "9.223372036854775808e18");
+                let ok = self.c.op("and", "i1", &c1, &c2);
+                let pos = *pos;
+                self.si_no(&ok, |s| {
+                    s.con_texto("R0003", pos, None, |s, o| {
+                        s.g.empuja(&mut s.c, o, "el número ");
+                        s.c.i(format!("call void @pacto_texto_empuja_flotante(ptr {o}, double {d}, i32 {b})"));
+                        s.g.empuja(&mut s.c, o, " no cabe en I64");
+                    })
+                });
+            }
             Check::DivCero { b, pos } => {
                 let t = self.g.entero(&self.tipo_op(b)).expect("entero");
                 let y = self.op(b);

@@ -16,6 +16,11 @@ fn redondea(n: u64, a: u64) -> u64 {
 }
 
 impl Gen<'_> {
+    /// El tipo de LLVM de un decimal de estos bits.
+    pub fn flot(bits: u8) -> &'static str {
+        if bits == 32 { "float" } else { "double" }
+    }
+
     /// El tipo sin refinados, a cualquier profundidad.
     pub fn norm(&self, t: &TN) -> TN {
         match t {
@@ -71,6 +76,7 @@ impl Gen<'_> {
                 let b = (i.bits / 8) as u64;
                 (b, b)
             }
+            TN::Float(b) => ((b / 8) as u64, (b / 8) as u64),
             TN::Bool | TN::Unit | TN::Never => (1, 1),
             TN::Text | TN::List(_) => (24, 8),
             TN::Key(_) => (4, 4),
@@ -90,6 +96,7 @@ impl Gen<'_> {
     pub fn ty(&mut self, t: &TN) -> String {
         match self.norm(t) {
             TN::Int(i) => format!("i{}", i.bits),
+            TN::Float(b) => Gen::flot(b).into(),
             TN::Bool => "i1".into(),
             TN::Unit | TN::Never => "i8".into(),
             TN::Text | TN::List(_) => "%vec".into(),
@@ -215,6 +222,17 @@ impl Gen<'_> {
                 let v = c.load(&lt, "%v");
                 let v = Self::a_i64(c, &v, *i);
                 c.i(format!("call void @pacto_texto_empuja_entero(ptr %o, i64 {v}, i32 {})", (!i.con_signo && i.bits == 64) as i32));
+            }
+            TN::Float(b) => {
+                let v = c.load(Gen::flot(*b), "%v");
+                let d = if *b == 64 {
+                    v
+                } else {
+                    let r = c.t();
+                    c.i(format!("{r} = fpext float {v} to double"));
+                    r
+                };
+                c.i(format!("call void @pacto_texto_empuja_flotante(ptr %o, double {d}, i32 {b})"));
             }
             TN::Bool => {
                 let v = c.load("i1", "%v");
@@ -470,6 +488,12 @@ impl Gen<'_> {
                 let y = c.load(&lt, b);
                 return c.op("icmp eq", &lt, &x, &y);
             }
+            TN::Float(_) => {
+                let lt = self.ty(&t);
+                let x = c.load(&lt, a);
+                let y = c.load(&lt, b);
+                return c.op("fcmp oeq", &lt, &x, &y);
+            }
             TN::Unit => return "true".into(),
             TN::Text => {
                 let r = c.t();
@@ -566,6 +590,19 @@ impl Gen<'_> {
                 let s = matches!(t, TN::Int(i) if i.con_signo);
                 let lo = c.op(if s { "icmp slt" } else { "icmp ult" }, &lt, &x, &y);
                 let hi = c.op(if s { "icmp sgt" } else { "icmp ugt" }, &lt, &x, &y);
+                let r1 = c.t();
+                c.i(format!("{r1} = select i1 {hi}, i32 1, i32 0"));
+                let r = c.t();
+                c.i(format!("{r} = select i1 {lo}, i32 -1, i32 {r1}"));
+                return r;
+            }
+            // Con NaN ni menor ni mayor: 0.
+            TN::Float(_) => {
+                let lt = self.ty(&t);
+                let x = c.load(&lt, a);
+                let y = c.load(&lt, b);
+                let lo = c.op("fcmp olt", &lt, &x, &y);
+                let hi = c.op("fcmp ogt", &lt, &x, &y);
                 let r1 = c.t();
                 c.i(format!("{r1} = select i1 {hi}, i32 1, i32 0"));
                 let r = c.t();

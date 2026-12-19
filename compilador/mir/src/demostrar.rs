@@ -196,6 +196,7 @@ fn tipo_check(c: &Check) -> &'static str {
         Check::Requires { .. } => "requires",
         Check::Ensures { .. } => "ensures",
         Check::Recursion { .. } => "recursion",
+        Check::AEntero { .. } => "desbordamiento",
     }
 }
 
@@ -207,7 +208,8 @@ fn pos_check(c: &Check, defecto: Pos) -> Pos {
         | Check::Rango { pos, .. }
         | Check::Refinado { pos, .. }
         | Check::Requires { pos, .. }
-        | Check::Ensures { pos, .. } => *pos,
+        | Check::Ensures { pos, .. }
+        | Check::AEntero { pos, .. } => *pos,
         Check::Recursion { .. } => defecto,
     }
 }
@@ -337,8 +339,9 @@ fn usos(ins: &Instr) -> (HashSet<LocalId>, Option<LocalId>) {
                 usa_lugar(l, &mut r);
             }
             match v {
-                Valor::Usa(o) | Valor::No(o) | Valor::Conv(o, _, _) | Valor::Mostrar(o) => usa_op(o, &mut r),
-                Valor::Arit(_, a, b, _) | Valor::Cmp(_, a, b, _) | Valor::Concat(a, b) => {
+                Valor::Usa(o) | Valor::No(o) | Valor::Conv(o, _, _) | Valor::Mostrar(o) | Valor::NegF(o, _) | Valor::AFlot(o, _)
+                | Valor::AEntero(o) => usa_op(o, &mut r),
+                Valor::Arit(_, a, b, _) | Valor::Cmp(_, a, b, _) | Valor::Concat(a, b) | Valor::AritF(_, a, b, _) => {
                     usa_op(a, &mut r);
                     usa_op(b, &mut r);
                 }
@@ -371,7 +374,7 @@ fn usos(ins: &Instr) -> (HashSet<LocalId>, Option<LocalId>) {
                 usa_lugar(lista, &mut r);
                 usa_op(i, &mut r);
             }
-            Check::Rango { v, .. } | Check::Refinado { v, .. } => usa_op(v, &mut r),
+            Check::Rango { v, .. } | Check::Refinado { v, .. } | Check::AEntero { v, .. } => usa_op(v, &mut r),
             Check::Requires { cond, .. } => usa_op(cond, &mut r),
             Check::Ensures { cond, resultado, .. } => {
                 usa_op(cond, &mut r);

@@ -59,6 +59,8 @@ impl Lugar {
 #[derive(Clone, Debug, PartialEq)]
 pub enum Const {
     Int(i128, IntT),
+    /// Un decimal de 32 o 64 bits (el de 32, ya redondeado).
+    Float(f64, u8),
     Bool(bool),
     Unit,
 }
@@ -103,6 +105,13 @@ pub enum Valor {
     Etiqueta(Lugar),
     /// El texto de un valor, como lo escribe `print`.
     Mostrar(Op),
+    /// `+ - * /` entre decimales de estos bits, IEEE 754 sin banderas (nunca para el programa).
+    AritF(&'static str, Op, Op, u8),
+    NegF(Op, u8),
+    /// De un entero o un decimal a un decimal de estos bits (redondeando al más cercano).
+    AFlot(Op, u8),
+    /// De un decimal a `I64`, truncando hacia cero (su `Check::AEntero` va antes).
+    AEntero(Op),
 }
 
 #[derive(Clone, Debug)]
@@ -118,6 +127,8 @@ pub enum Check {
     Ensures { f: String, cond: Op, frase: Option<String>, resultado: Op, pos: Pos },
     /// Antes de llamar a `f` (en la llamada): R0009 si ya van 2000 llamadas anidadas.
     Recursion { f: String, pos: Pos },
+    /// Un decimal que se pasa a `I64`: R0003 si es NaN o, truncado, no cabe.
+    AEntero { v: Op, pos: Pos },
 }
 
 #[derive(Clone, Debug)]
@@ -198,6 +209,7 @@ impl FuncionMir {
         match o {
             Op::Lugar(l) => self.tipo(prog, l),
             Op::Const(Const::Int(_, t)) => TN::Int(*t),
+            Op::Const(Const::Float(_, b)) => TN::Float(*b),
             Op::Const(Const::Bool(_)) => TN::Bool,
             Op::Const(Const::Unit) => TN::Unit,
         }

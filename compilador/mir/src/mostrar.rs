@@ -20,6 +20,7 @@ fn op(f: &FuncionMir, prog: &TPrograma, o: &Op) -> String {
     match o {
         Op::Lugar(l) => lugar(f, prog, l),
         Op::Const(Const::Int(v, t)) => format!("{v}_{}", t.nombre()),
+        Op::Const(Const::Float(v, b)) => format!("{v:?}_F{b}"),
         Op::Const(Const::Bool(b)) => b.to_string(),
         Op::Const(Const::Unit) => "()".into(),
     }
@@ -54,6 +55,10 @@ fn valor(f: &FuncionMir, prog: &TPrograma, v: &Valor) -> String {
         Valor::Direccion(l) => format!("&{}", lugar(f, prog, l)),
         Valor::Etiqueta(l) => format!("etiqueta {}", lugar(f, prog, l)),
         Valor::Mostrar(o) => format!("mostrar {}", op(f, prog, o)),
+        Valor::AritF(o, a, b, bits) => format!("{} {o} {} (F{bits})", op(f, prog, a), op(f, prog, b)),
+        Valor::NegF(a, bits) => format!("- {} (F{bits})", op(f, prog, a)),
+        Valor::AFlot(a, bits) => format!("a_f{bits} {}", op(f, prog, a)),
+        Valor::AEntero(a) => format!("a_i64 {}", op(f, prog, a)),
     }
 }
 
@@ -61,6 +66,7 @@ fn check(f: &FuncionMir, prog: &TPrograma, c: &Check) -> String {
     let p = |p: &Pos| format!("@{}:{}", p.linea, p.columna);
     match c {
         Check::Desborde { op: o, a, b, t, pos } => format!("check desborde {o} {} {} {} {}", t.nombre(), p(pos), op(f, prog, a), op(f, prog, b)),
+        Check::AEntero { v, pos } => format!("check aentero {} {}", p(pos), op(f, prog, v)),
         Check::DivCero { b, pos } => format!("check divcero {} {}", p(pos), op(f, prog, b)),
         Check::Indice { lista, i, pos } => format!("check indice {} {} {}", lugar(f, prog, lista), op(f, prog, i), p(pos)),
         Check::Rango { v, de, a, pos, .. } => format!("check rango {}->{} {} {}", de.nombre(), a.nombre(), p(pos), op(f, prog, v)),

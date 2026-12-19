@@ -105,6 +105,8 @@ impl F<'_, '_> {
     pub fn op(&mut self, o: &Op) -> String {
         match o {
             Op::Const(Const::Int(v, t)) => Gen::constante(*v, *t),
+            // LLVM escribe los decimales, también los `float`, como el `double` exacto en hexadecimal.
+            Op::Const(Const::Float(x, _)) => format!("0x{:016X}", x.to_bits()),
             Op::Const(Const::Bool(b)) => b.to_string(),
             Op::Const(Const::Unit) => "0".into(),
             Op::Lugar(l) => {
@@ -345,6 +347,45 @@ impl F<'_, '_> {
                 let p = self.ptr_op(o);
                 self.por_salida("%vec", |x, out| x.g.mostrar(&mut x.c, out, &p, &t))
             }
+            // IEEE 754 sin banderas: ni `fast` ni `contract`, para que todo destino dé lo mismo.
+            Valor::AritF(o, a, b, bits) => {
+                let lt = Gen::flot(*bits);
+                let (x, y) = (self.op(a), self.op(b));
+                let i = match *o {
+                    "+" => "fadd",
+                    "-" => "fsub",
+                    "*" => "fmul",
+                    _ => "fdiv",
+                };
+                self.c.op(i, lt, &x, &y)
+            }
+            Valor::NegF(a, bits) => {
+                let x = self.op(a);
+                let r = self.c.t();
+                self.c.i(format!("{r} = fneg {} {x}", Gen::flot(*bits)));
+                r
+            }
+            Valor::AFlot(a, bits) => {
+                let de = self.g.norm(&self.tipo_op(a));
+                let x = self.op(a);
+                let h = Gen::flot(*bits);
+                let (i, dt) = match de {
+                    TN::Int(t) => (if t.con_signo { "sitofp" } else { "uitofp" }, format!("i{}", t.bits)),
+                    TN::Float(b) if b == *bits => return x,
+                    TN::Float(b) => (if b < *bits { "fpext" } else { "fptrunc" }, Gen::flot(b).to_string()),
+                    t => panic!("a decimal desde {t:?}"),
+                };
+                let r = self.c.t();
+                self.c.i(format!("{r} = {i} {dt} {x} to {h}"));
+                r
+            }
+            Valor::AEntero(a) => {
+                let TN::Float(b) = self.g.norm(&self.tipo_op(a)) else { panic!("a_i64 de algo que no es decimal") };
+                let x = self.op(a);
+                let r = self.c.t();
+                self.c.i(format!("{r} = fptosi {} {x} to i64", Gen::flot(b)));
+                r
+            }
         }
     }
 
@@ -366,6 +407,19 @@ impl F<'_, '_> {
             TN::Int(i) => {
                 let (x, y) = (self.op(a), self.op(b));
                 self.c.op(&format!("icmp {}", pred(i.con_signo)), &format!("i{}", i.bits), &x, &y)
+            }
+            // Ordenadas (falsas con NaN) salvo `!=`, que con NaN es verdad: como IEEE 754 y el intérprete.
+            TN::Float(bits) => {
+                let (x, y) = (self.op(a), self.op(b));
+                let p = match o {
+                    "==" => "oeq",
+                    "!=" => "une",
+                    "<" => "olt",
+                    "<=" => "ole",
+                    ">" => "ogt",
+                    _ => "oge",
+                };
+                self.c.op(&format!("fcmp {p}"), Gen::flot(*bits), &x, &y)
             }
             TN::Bool => {
                 let (x, y) = (self.op(a), self.op(b));
@@ -443,6 +497,14 @@ impl F<'_, '_> {
     fn intrinseco(&mut self, n: &str, ops: &[Op], pos: pacto_sintaxis::Pos, dest: &TN) -> String {
         let recv_t = self.g.norm(&self.tipo_op(&ops[0]));
         match n {
+            "f.sqrt" | "f.abs" => {
+                let TN::Float(b) = recv_t else { panic!("{n} de algo que no es decimal") };
+                let x = self.op(&ops[0]);
+                let r = self.c.t();
+                let lt = Gen::flot(b);
+                self.c.i(format!("{r} = call {lt} @llvm.{}.f{b}({lt} {x})", if n == "f.sqrt" { "sqrt" } else { "fabs" }));
+                r
+            }
             "m.len" | "m.is_empty" => {
                 let p = self.ptr_op(&ops[0]);
                 let len = if recv_t == TN::Text {

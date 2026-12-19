@@ -157,6 +157,17 @@ pub unsafe extern "C" fn pacto_texto_empuja_entero(t: *mut Texto, v: i64, sin_si
     unsafe { pacto_texto_empuja(t, s.as_ptr(), s.len()) };
 }
 
+/// El texto de un decimal, como el intérprete: el `{:?}` de Rust (`1.0`, `0.1`, `1e-7`, `inf`, `NaN`), en `f32` si
+/// `bits` es 32.
+///
+/// # Safety
+/// `t` es un texto propio.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn pacto_texto_empuja_flotante(t: *mut Texto, x: f64, bits: i32) {
+    let s = if bits == 32 { format!("{:?}", x as f32) } else { format!("{x:?}") };
+    unsafe { pacto_texto_empuja(t, s.as_ptr(), s.len()) };
+}
+
 /// # Safety
 /// `t` válido.
 #[unsafe(no_mangle)]

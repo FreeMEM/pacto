@@ -362,6 +362,22 @@ fn aarch64_da_lo_mismo() {
             }
         }
     }
+    // Los decimales (F3.2), contra su `.esperado`: IEEE 754 sin `fast-math` da lo mismo en ARM64.
+    let mut flot: Vec<String> = std::fs::read_dir(repo().join("compilador/oro/flotante")).unwrap()
+        .map(|f| f.unwrap().path()).filter(|p| p.extension().is_some_and(|e| e == "pacto"))
+        .map(|p| p.strip_prefix(repo()).unwrap().to_str().unwrap().to_string()).collect();
+    flot.sort();
+    for programa in flot {
+        let bin = dir.join(format!("{}.aarch64", programa.replace('/', "__")));
+        let o = Command::new(env!("CARGO_BIN_EXE_pacto")).args(["build", &programa, "--target", "aarch64", "-o"]).arg(&bin)
+            .env("PACTO_RT", rt).current_dir(repo()).output().unwrap();
+        assert!(o.status.success(), "pacto build --target aarch64 {programa}: {}", String::from_utf8_lossy(&o.stderr));
+        let o = Command::new("qemu-aarch64").arg("-L").arg(sysroot).arg(&bin).current_dir(repo()).output().unwrap();
+        let (out, err, codigo) = esperado(&repo().join(programa.replace(".pacto", ".esperado")));
+        if String::from_utf8_lossy(&o.stdout) != out || String::from_utf8_lossy(&o.stderr) != err || o.status.code() != Some(codigo) {
+            distintos.push(format!("{programa}: {}{}{:?}", String::from_utf8_lossy(&o.stdout), String::from_utf8_lossy(&o.stderr), o.status.code()));
+        }
+    }
     assert!(distintos.is_empty(), "{} casos distintos en aarch64:\n{}", distintos.len(), distintos.join("\n"));
 }
 
