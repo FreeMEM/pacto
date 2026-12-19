@@ -134,7 +134,7 @@ fn como_el_caso(caso: &Path, bin: &Path, avisos: &str, raiz_f14: Option<&Path>) 
         i += if args[i].starts_with("--") { 2 } else { 1 };
     }
     let entrada = std::fs::read(caso.join("entrada")).unwrap_or_default();
-    let o = ejecutar(&bin, &nativos, &entrada, &[]);
+    let o = ejecutar(bin, &nativos, &entrada, &[]);
     let mut dif = Vec::new();
     for (que, real, oro) in [
         ("stdout", String::from_utf8_lossy(&o.stdout).into_owned(), std::fs::read_to_string(caso.join("stdout")).unwrap()),
