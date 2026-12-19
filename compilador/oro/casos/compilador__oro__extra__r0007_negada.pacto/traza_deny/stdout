@@ -1,0 +1,91 @@
+{
+ "archivo": "compilador/oro/extra/r0007_negada.pacto",
+ "fuente": "module extra.r0007a\n// Busca R0007: el sistema no concede la llave (se ejecuta con --deny FsRead).\nfn main(out: Key[Console], disk: Key[FsRead]) effects { console.print, fs.read } {\n    out.print(\"no llega\");\n}\n",
+ "modelo": {
+  "modulo": "extra.r0007a",
+  "nivel": 1,
+  "funciones": [
+   {
+    "nombre": "main",
+    "pub": false,
+    "doc": "",
+    "linea": 3,
+    "parametros": [
+     {
+      "nombre": "out",
+      "modo": "own",
+      "tipo": "Key[Console]"
+     },
+     {
+      "nombre": "disk",
+      "modo": "own",
+      "tipo": "Key[FsRead]"
+     }
+    ],
+    "devuelve": "()",
+    "efectos": [
+     "console.print",
+     "fs.read"
+    ],
+    "pura": false,
+    "requires": [],
+    "ensures": [],
+    "restricciones": [],
+    "usos_de_llave": [
+     {
+      "variable": "out",
+      "llave": "Console",
+      "metodo": "print",
+      "efecto": "console.print",
+      "linea": 4
+     }
+    ],
+    "llamadas": [],
+    "explicacion": [
+     "Recibe out, una llave de la consola y disk, una llave de lectura de disco.",
+     "Puede escribir en pantalla y leer archivos."
+    ]
+   }
+  ],
+  "tipos": [],
+  "llaves_pedidas": [
+   "Console",
+   "FsRead"
+  ]
+ },
+ "eventos": [],
+ "salida": "",
+ "codigo": 3,
+ "diagnosticos": [
+  {
+   "codigo": "W0201",
+   "gravedad": "aviso",
+   "tipo": "efecto_sin_usar",
+   "mensaje": "'main' declara 'fs.read' pero no lo usa: quítalo para pedir menos permisos",
+   "donde": {
+    "archivo": "compilador/oro/extra/r0007_negada.pacto",
+    "linea": 3,
+    "columna": 72,
+    "funcion": "main"
+   },
+   "arreglos": [
+    {
+     "accion": "quitar_efecto",
+     "descripcion": "borra 'fs.read' de effects"
+    }
+   ]
+  },
+  {
+   "codigo": "R0007",
+   "gravedad": "ejecucion",
+   "tipo": "llave_denegada",
+   "mensaje": "el sistema no concede la llave FsRead",
+   "donde": {
+    "archivo": "compilador/oro/extra/r0007_negada.pacto",
+    "linea": 3,
+    "columna": 28,
+    "funcion": "main"
+   }
+  }
+ ]
+}

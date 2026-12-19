@@ -1,0 +1,119 @@
+//! Tipos estáticos y las tablas del sistema (`pacto/tipos.py`).
+
+use pacto_sintaxis::ast::Tipo;
+use std::fmt;
+
+/// Un tipo estático. `None` (en `T`) significa "desconocido"; `IntLit` es un número sin tipo fijo aún.
+#[derive(Clone, PartialEq, Eq, Hash, Debug)]
+pub struct Ty {
+    pub name: String,
+    pub args: Vec<T>,
+}
+
+pub type T = Option<Ty>;
+
+pub fn ty(name: &str) -> Ty {
+    Ty { name: name.into(), args: vec![] }
+}
+
+pub fn ty_args(name: &str, args: Vec<T>) -> Ty {
+    Ty { name: name.into(), args }
+}
+
+pub fn intlit() -> Ty {
+    ty("IntLit")
+}
+
+pub fn es_intlit(t: &T) -> bool {
+    matches!(t, Some(x) if x.name == "IntLit" && x.args.is_empty())
+}
+
+impl fmt::Display for Ty {
+    /// El `repr` de `T` en el prototipo: sale en los mensajes.
+    fn fmt(&self, f: &mut fmt::Formatter) -> fmt::Result {
+        if self.name == "IntLit" {
+            return write!(f, "un número entero");
+        }
+        if self.args.is_empty() {
+            return write!(f, "{}", self.name);
+        }
+        let a: Vec<String> = self.args.iter().map(|a| a.as_ref().map(|x| x.to_string()).unwrap_or("?".into())).collect();
+        write!(f, "{}[{}]", self.name, a.join(", "))
+    }
+}
+
+pub fn from_node(n: &Tipo) -> Ty {
+    Ty { name: n.nombre.clone(), args: n.args.iter().map(|a| Some(from_node(a))).collect() }
+}
+
+/// `repr` de un tipo que puede ser desconocido.
+pub fn rep(t: &T) -> String {
+    t.as_ref().map(|x| x.to_string()).unwrap_or("None".into())
+}
+
+pub const INT_TYPES: [&str; 8] = ["U8", "U16", "U32", "U64", "I8", "I16", "I32", "I64"];
+pub const KEY_KINDS: [&str; 4] = ["Console", "FsRead", "FsWrite", "Clock"];
+pub const KNOWN_EFFECTS: [&str; 5] = ["console.print", "console.read", "fs.read", "fs.write", "clock.read"];
+
+pub fn es_entero(n: &str) -> bool {
+    INT_TYPES.contains(&n)
+}
+
+pub fn es_llave_kind(n: &str) -> bool {
+    KEY_KINDS.contains(&n)
+}
+
+pub fn es_builtin(n: &str) -> bool {
+    es_entero(n) || ["Bool", "Text", "()", "List", "Option", "Result", "Key"].contains(&n)
+}
+
+pub fn es_nombre_reservado(n: &str) -> bool {
+    es_builtin(n) || es_llave_kind(n) || ["IoError", "Some", "None", "Ok", "Err"].contains(&n)
+}
+
+/// Rango de cada tipo entero.
+pub fn rango(n: &str) -> Option<(i128, i128)> {
+    Some(match n {
+        "U8" => (0, 255),
+        "U16" => (0, 65535),
+        "U32" => (0, u32::MAX as i128),
+        "U64" => (0, u64::MAX as i128),
+        "I8" => (-128, 127),
+        "I16" => (-32768, 32767),
+        "I32" => (i32::MIN as i128, i32::MAX as i128),
+        "I64" => (i64::MIN as i128, i64::MAX as i128),
+        _ => return None,
+    })
+}
+
+/// Métodos de las llaves: (tipo de llave, método) -> (efecto, aridad, tipo devuelto).
+pub fn metodo_llave(kind: &str, metodo: &str) -> Option<(Option<&'static str>, usize, Ty)> {
+    let opt = |t: Ty| ty_args("Option", vec![Some(t)]);
+    let res = |a: Ty, b: Ty| ty_args("Result", vec![Some(a), Some(b)]);
+    Some(match (kind, metodo) {
+        ("Console", "print") => (Some("console.print"), 1, ty("()")),
+        ("Console", "read_line") => (Some("console.read"), 0, opt(ty("Text"))),
+        ("FsRead", "read_text") => (Some("fs.read"), 1, res(ty("Text"), ty("IoError"))),
+        ("FsRead", "list") => (Some("fs.read"), 1, res(ty_args("List", vec![Some(ty("Text"))]), ty("IoError"))),
+        ("FsRead", "restrict") => (None, 1, ty_args("Key", vec![Some(ty("FsRead"))])),
+        ("FsWrite", "write_text") => (Some("fs.write"), 2, res(ty("()"), ty("IoError"))),
+        ("FsWrite", "restrict") => (None, 1, ty_args("Key", vec![Some(ty("FsWrite"))])),
+        ("Clock", "now_ms") => (Some("clock.read"), 0, ty("U64")),
+        _ => return None,
+    })
+}
+
+/// Enumeraciones del preludio: IoError.
+/// Las variantes de una enumeración: nombre y campos (nombre y tipo).
+pub type Variantes = Vec<(String, Vec<(String, T)>)>;
+
+pub fn preludio() -> Vec<(String, Variantes)> {
+    vec![(
+        "IoError".into(),
+        vec![
+            ("NotFound".into(), vec![]),
+            ("Denied".into(), vec![]),
+            ("Invalid".into(), vec![("reason".into(), Some(ty("Text")))]),
+        ],
+    )]
+}

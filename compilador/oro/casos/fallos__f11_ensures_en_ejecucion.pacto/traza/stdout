@@ -1,0 +1,173 @@
+{
+ "archivo": "fallos/f11_ensures_en_ejecucion.pacto",
+ "fuente": "module fallos.maximo\n\n// Un error de lógica: el contrato lo detecta al ejecutar.\nfn max(a: I32, b: I32) -> I32\n    ensures result >= a and result >= b \"el resultado es el mayor de los dos\"\n{\n    if a > b { b } else { a }\n}\n\nfn main(out: Key[Console]) effects { console.print } {\n    out.print(max(3, 7).to_text());\n}\n",
+ "modelo": {
+  "modulo": "fallos.maximo",
+  "nivel": 1,
+  "funciones": [
+   {
+    "nombre": "max",
+    "pub": false,
+    "doc": "",
+    "linea": 4,
+    "parametros": [
+     {
+      "nombre": "a",
+      "modo": "own",
+      "tipo": "I32"
+     },
+     {
+      "nombre": "b",
+      "modo": "own",
+      "tipo": "I32"
+     }
+    ],
+    "devuelve": "I32",
+    "efectos": [],
+    "pura": true,
+    "requires": [],
+    "ensures": [
+     {
+      "codigo": "result >= a and result >= b",
+      "frase": "el resultado es el mayor de los dos"
+     }
+    ],
+    "restricciones": [],
+    "usos_de_llave": [],
+    "llamadas": [],
+    "explicacion": [
+     "Recibe a (I32, se le entrega) y b (I32, se le entrega).",
+     "Devuelve I32.",
+     "Es pura: no toca pantalla, teclado, disco ni reloj.",
+     "Garantiza: el resultado es el mayor de los dos."
+    ]
+   },
+   {
+    "nombre": "main",
+    "pub": false,
+    "doc": "",
+    "linea": 10,
+    "parametros": [
+     {
+      "nombre": "out",
+      "modo": "own",
+      "tipo": "Key[Console]"
+     }
+    ],
+    "devuelve": "()",
+    "efectos": [
+     "console.print"
+    ],
+    "pura": false,
+    "requires": [],
+    "ensures": [],
+    "restricciones": [],
+    "usos_de_llave": [
+     {
+      "variable": "out",
+      "llave": "Console",
+      "metodo": "print",
+      "efecto": "console.print",
+      "linea": 11
+     }
+    ],
+    "llamadas": [
+     {
+      "fn": "max",
+      "args": [
+       {
+        "parametro": "a",
+        "modo": "own",
+        "expresion": "3",
+        "llave": false,
+        "tipo_llave": null
+       },
+       {
+        "parametro": "b",
+        "modo": "own",
+        "expresion": "7",
+        "llave": false,
+        "tipo_llave": null
+       }
+      ],
+      "linea": 11
+     }
+    ],
+    "explicacion": [
+     "Recibe out, una llave de la consola.",
+     "Puede escribir en pantalla.",
+     "Usa max."
+    ]
+   }
+  ],
+  "tipos": [],
+  "llaves_pedidas": [
+   "Console"
+  ]
+ },
+ "eventos": [
+  {
+   "id": 0,
+   "t": "llamada",
+   "nivel": 0,
+   "fn": "main",
+   "desde": null,
+   "args": {
+    "out": {
+     "modo": "own",
+     "valor": "<llave Console>"
+    }
+   }
+  },
+  {
+   "id": 1,
+   "t": "llamada",
+   "nivel": 1,
+   "fn": "max",
+   "desde": "main",
+   "args": {
+    "a": {
+     "modo": "own",
+     "valor": "3"
+    },
+    "b": {
+     "modo": "own",
+     "valor": "7"
+    }
+   }
+  },
+  {
+   "id": 2,
+   "t": "contrato",
+   "nivel": 2,
+   "fn": "max",
+   "clase": "ensures",
+   "texto": "el resultado es el mayor de los dos",
+   "ok": false
+  },
+  {
+   "id": 3,
+   "t": "fallo",
+   "nivel": 2,
+   "fn": "max",
+   "codigo": "R0002",
+   "mensaje": "'max' devolvió 3 y no cumple su 'ensures': el resultado es el mayor de los dos"
+  }
+ ],
+ "salida": "",
+ "codigo": 3,
+ "diagnosticos": [
+  {
+   "codigo": "R0002",
+   "gravedad": "ejecucion",
+   "tipo": "ensures_incumplido",
+   "mensaje": "'max' devolvió 3 y no cumple su 'ensures': el resultado es el mayor de los dos",
+   "donde": {
+    "archivo": "fallos/f11_ensures_en_ejecucion.pacto",
+    "linea": 5,
+    "columna": 25,
+    "funcion": "max"
+   }
+  }
+ ]
+}

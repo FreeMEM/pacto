@@ -1,0 +1,110 @@
+module nativo.propiedad
+
+// Movimientos en if, match, bucles, return a mitad y ?, y vistas que se consumen:
+// compilado y con PACTO_RT_CONTAR=1 debe acabar con 0 reservas vivas.
+
+type Caja {
+    nombre: Text,
+    cosas: List[Text],
+}
+
+enum Forma {
+    Punto,
+    Etiqueta(texto: Text),
+    Par(a: Text, b: Text),
+}
+
+fn largo(t: Text) -> U64 {
+    t.len()
+}
+
+fn primera_larga(xs: ref List[Text]) -> Option[Text] {
+    for x in xs {
+        if x.len() > 3 {
+            return Some(x.to_text());
+        }
+    }
+    None
+}
+
+fn suma_textos(xs: List[Text]) -> Result[U64, Text] {
+    let mut n: U64 = 0;
+    for x in xs {
+        if x == "fallo" {
+            return Err("encontré " + x);
+        }
+        n += x.len();
+    }
+    Ok(n)
+}
+
+fn usa_interrogacion(xs: List[Text]) -> Result[U64, Text] {
+    let a = suma_textos(xs)?;
+    let b = suma_textos(["uno", "dos"])?;
+    Ok(a + b)
+}
+
+fn describe(f: ref Forma) -> Text {
+    match f {
+        Forma.Punto => "punto",
+        Forma.Etiqueta(t) => "etiqueta " + t,
+        Forma.Par(a, b) => a + "/" + b,
+    }
+}
+
+fn main(out: Key[Console]) effects { console.print } {
+    let a = "hola";
+    let b = "adiós";
+    let elegido = if a.len() > 2 { a } else { b };
+    out.print(elegido);
+
+    let mut lista: List[Text] = [];
+    let mut i: U64 = 0;
+    while i < 5 {
+        let t = "elemento " + i.to_text();
+        if i % 2 == 0 {
+            lista.push(t);
+        } else {
+            let n = largo(t);
+            out.print(n);
+        }
+        i += 1;
+    }
+    out.print(lista);
+
+    match primera_larga(ref lista) {
+        Some(x) => out.print("larga: " + x),
+        None => out.print("ninguna"),
+    }
+
+    let caja = Caja { nombre: "c", cosas: lista };
+    let copia = caja.cosas;
+    out.print(copia.len());
+    let otra = caja;
+    out.print(otra.nombre);
+
+    let formas: List[Forma] = [Forma.Punto, Forma.Etiqueta("e"), Forma.Par("x", "y")];
+    for f in formas {
+        out.print(describe(ref f));
+    }
+    for f in formas {
+        match f {
+            Forma.Etiqueta(t) => {
+                let guardado = t;
+                out.print(guardado);
+            },
+            _ => out.print("otra"),
+        }
+    }
+
+    out.print(usa_interrogacion(["a", "bb"]));
+    out.print(usa_interrogacion(["a", "fallo", "c"]));
+
+    let mut pila: List[Text] = ["p", "q"];
+    let quitado = pila.pop();
+    out.print(quitado);
+    let nada = pila.get(7);
+    out.print(nada);
+    pila[0] = "nuevo";
+    out.print(pila);
+}

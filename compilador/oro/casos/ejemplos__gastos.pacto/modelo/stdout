@@ -1,0 +1,207 @@
+{
+  "modulo": "ejemplos.gastos",
+  "nivel": 1,
+  "funciones": [
+    {
+      "nombre": "parse_line",
+      "pub": false,
+      "doc": "Convierte una línea \"Café;180\" en un gasto.",
+      "linea": 14,
+      "parametros": [
+        {
+          "nombre": "line",
+          "modo": "ref",
+          "tipo": "Text"
+        }
+      ],
+      "devuelve": "Result[Expense, ParseError]",
+      "efectos": [],
+      "pura": true,
+      "requires": [],
+      "ensures": [],
+      "restricciones": [],
+      "usos_de_llave": [],
+      "llamadas": [],
+      "explicacion": [
+        "Convierte una línea \"Café;180\" en un gasto.",
+        "Recibe line (Text, prestado para leer).",
+        "Devuelve Result[Expense, ParseError].",
+        "Es pura: no toca pantalla, teclado, disco ni reloj."
+      ]
+    },
+    {
+      "nombre": "total",
+      "pub": false,
+      "doc": "Suma de los importes en céntimos.",
+      "linea": 29,
+      "parametros": [
+        {
+          "nombre": "expenses",
+          "modo": "ref",
+          "tipo": "List[Expense]"
+        }
+      ],
+      "devuelve": "U64",
+      "efectos": [],
+      "pura": true,
+      "requires": [],
+      "ensures": [],
+      "restricciones": [],
+      "usos_de_llave": [],
+      "llamadas": [],
+      "explicacion": [
+        "Suma de los importes en céntimos.",
+        "Recibe expenses (List[Expense], prestado para leer).",
+        "Devuelve U64.",
+        "Es pura: no toca pantalla, teclado, disco ni reloj."
+      ]
+    },
+    {
+      "nombre": "two_digits",
+      "pub": false,
+      "doc": "Escribe un número de 0 a 99 con dos cifras, como en \"05\".",
+      "linea": 38,
+      "parametros": [
+        {
+          "nombre": "n",
+          "modo": "own",
+          "tipo": "U64"
+        }
+      ],
+      "devuelve": "Text",
+      "efectos": [],
+      "pura": true,
+      "requires": [
+        {
+          "codigo": "n < 100",
+          "frase": "solo números de dos cifras"
+        }
+      ],
+      "ensures": [],
+      "restricciones": [],
+      "usos_de_llave": [],
+      "llamadas": [],
+      "explicacion": [
+        "Escribe un número de 0 a 99 con dos cifras, como en \"05\".",
+        "Recibe n (U64, se le entrega).",
+        "Devuelve Text.",
+        "Es pura: no toca pantalla, teclado, disco ni reloj.",
+        "Exige: solo números de dos cifras."
+      ]
+    },
+    {
+      "nombre": "main",
+      "pub": false,
+      "doc": "Lee datos/gastos.csv, avisa de las líneas malas y escribe el total.",
+      "linea": 45,
+      "parametros": [
+        {
+          "nombre": "out",
+          "modo": "own",
+          "tipo": "Key[Console]"
+        },
+        {
+          "nombre": "disk",
+          "modo": "own",
+          "tipo": "Key[FsRead]"
+        }
+      ],
+      "devuelve": "Result[(), IoError]",
+      "efectos": [
+        "console.print",
+        "fs.read"
+      ],
+      "pura": false,
+      "requires": [],
+      "ensures": [],
+      "restricciones": [
+        {
+          "de": "disk",
+          "a": "data",
+          "llave": "FsRead",
+          "carpeta": "datos",
+          "linea": 49
+        }
+      ],
+      "usos_de_llave": [
+        {
+          "variable": "data",
+          "llave": "FsRead",
+          "metodo": "read_text",
+          "efecto": "fs.read",
+          "linea": 50
+        },
+        {
+          "variable": "out",
+          "llave": "Console",
+          "metodo": "print",
+          "efecto": "console.print",
+          "linea": 64
+        }
+      ],
+      "llamadas": [
+        {
+          "fn": "parse_line",
+          "args": [
+            {
+              "parametro": "line",
+              "modo": "ref",
+              "expresion": "line",
+              "llave": false,
+              "tipo_llave": null
+            }
+          ],
+          "linea": 56
+        },
+        {
+          "fn": "total",
+          "args": [
+            {
+              "parametro": "expenses",
+              "modo": "ref",
+              "expresion": "expenses",
+              "llave": false,
+              "tipo_llave": null
+            }
+          ],
+          "linea": 63
+        },
+        {
+          "fn": "two_digits",
+          "args": [
+            {
+              "parametro": "n",
+              "modo": "own",
+              "expresion": "t % 100",
+              "llave": false,
+              "tipo_llave": null
+            }
+          ],
+          "linea": 64
+        }
+      ],
+      "explicacion": [
+        "Lee datos/gastos.csv, avisa de las líneas malas y escribe el total.",
+        "Recibe out, una llave de la consola y disk, una llave de lectura de disco.",
+        "Devuelve Result[(), IoError].",
+        "Puede escribir en pantalla y leer archivos.",
+        "Limita su llave de lectura de disco a la carpeta datos/.",
+        "Usa parse_line, total y two_digits."
+      ]
+    }
+  ],
+  "tipos": [
+    {
+      "nombre": "Expense",
+      "clase": "record"
+    },
+    {
+      "nombre": "ParseError",
+      "clase": "enum"
+    }
+  ],
+  "llaves_pedidas": [
+    "Console",
+    "FsRead"
+  ]
+}

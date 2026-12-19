@@ -1,0 +1,107 @@
+{
+ "archivo": "fallos/f18_llave_en_lista.pacto",
+ "fuente": "module fallos.lista\n\n// Una llave dentro de una lista deja de verse: quien lee 'llaves[1]' no sabe\n// qué llave es ni hasta dónde llega. Las llaves viajan solas, como parámetros.\nfn main(out: Key[Console], disk: Key[FsRead]) -> Result[(), IoError]\n    effects { console.print, fs.read }\n{\n    let datos = disk.restrict(\"datos\");\n    let llaves = [datos, disk];\n    out.print(llaves[1].read_text(\"secreto.txt\")?);\n    Ok(())\n}\n",
+ "modelo": {
+  "modulo": "fallos.lista",
+  "nivel": 1,
+  "funciones": [
+   {
+    "nombre": "main",
+    "pub": false,
+    "doc": "",
+    "linea": 5,
+    "parametros": [
+     {
+      "nombre": "out",
+      "modo": "own",
+      "tipo": "Key[Console]"
+     },
+     {
+      "nombre": "disk",
+      "modo": "own",
+      "tipo": "Key[FsRead]"
+     }
+    ],
+    "devuelve": "Result[(), IoError]",
+    "efectos": [
+     "console.print",
+     "fs.read"
+    ],
+    "pura": false,
+    "requires": [],
+    "ensures": [],
+    "restricciones": [
+     {
+      "de": "disk",
+      "a": "datos",
+      "llave": "FsRead",
+      "carpeta": "datos",
+      "linea": 8
+     }
+    ],
+    "usos_de_llave": [
+     {
+      "variable": "out",
+      "llave": "Console",
+      "metodo": "print",
+      "efecto": "console.print",
+      "linea": 10
+     }
+    ],
+    "llamadas": [],
+    "explicacion": [
+     "Recibe out, una llave de la consola y disk, una llave de lectura de disco.",
+     "Devuelve Result[(), IoError].",
+     "Puede escribir en pantalla y leer archivos.",
+     "Limita su llave de lectura de disco a la carpeta datos/."
+    ]
+   }
+  ],
+  "tipos": [],
+  "llaves_pedidas": [
+   "Console",
+   "FsRead"
+  ]
+ },
+ "eventos": [],
+ "salida": "",
+ "codigo": 1,
+ "diagnosticos": [
+  {
+   "codigo": "E0302",
+   "gravedad": "error",
+   "tipo": "llave_guardada",
+   "mensaje": "una llave no puede ir dentro de una lista, un Option ni un Result: pásala sola, como parámetro",
+   "donde": {
+    "archivo": "fallos/f18_llave_en_lista.pacto",
+    "linea": 9,
+    "columna": 19,
+    "funcion": "main"
+   },
+   "arreglos": [
+    {
+     "accion": "pasar_como_parametro",
+     "descripcion": "pasa cada llave como un parámetro propio"
+    }
+   ]
+  },
+  {
+   "codigo": "E0302",
+   "gravedad": "error",
+   "tipo": "llave_guardada",
+   "mensaje": "una llave no puede ir dentro de una lista, un Option ni un Result: pásala sola, como parámetro",
+   "donde": {
+    "archivo": "fallos/f18_llave_en_lista.pacto",
+    "linea": 9,
+    "columna": 26,
+    "funcion": "main"
+   },
+   "arreglos": [
+    {
+     "accion": "pasar_como_parametro",
+     "descripcion": "pasa cada llave como un parámetro propio"
+    }
+   ]
+  }
+ ]
+}

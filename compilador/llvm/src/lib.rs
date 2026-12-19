@@ -1,0 +1,226 @@
+//! `pacto-llvm`: de la MIR a LLVM IR en texto. No enlaza LLVM: `pacto build` da el `.ll` a `clang -O2`.
+//!
+//! Antiobjetivo: nada de comportamiento indefinido. No se usa `nsw`, `nuw`, `inbounds` ni `fast-math`; cada
+//! desbordamiento se comprueba con `llvm.*.with.overflow` y cada índice con una comparación, antes de la operación.
+
+mod checks;
+mod cuerpo;
+mod funcion;
+mod tipos;
+
+use cuerpo::Cuerpo;
+use pacto_mir::{Mir, TN};
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Destino {
+    X86_64,
+    Aarch64,
+}
+
+impl Destino {
+    pub fn triple(self) -> &'static str {
+        match self {
+            Destino::X86_64 => "x86_64-unknown-linux-gnu",
+            Destino::Aarch64 => "aarch64-unknown-linux-gnu",
+        }
+    }
+
+    pub fn de_nombre(n: &str) -> Option<Destino> {
+        match n {
+            "x86_64" | "x86-64" => Some(Destino::X86_64),
+            "aarch64" | "arm64" => Some(Destino::Aarch64),
+            _ => None,
+        }
+    }
+
+    /// La arquitectura en la que corre este compilador (para el destino por defecto).
+    pub fn nativo() -> Destino {
+        if cfg!(target_arch = "aarch64") { Destino::Aarch64 } else { Destino::X86_64 }
+    }
+
+    fn disposicion(self) -> &'static str {
+        match self {
+            Destino::X86_64 => "e-m:e-p270:32:32-p271:32:32-p272:64:64-i64:64-i128:128-f80:128-n8:16:32:64-S128",
+            Destino::Aarch64 => "e-m:e-i8:8:32-i16:16:32-i64:64-i128:128-n32:64-S128-Fn32",
+        }
+    }
+}
+
+/// El estado del módulo: tipos con nombre, cadenas fijas y funciones de ayuda ya escritas.
+pub(crate) struct Gen<'m> {
+    pub prog: &'m pacto_mir::TPrograma,
+    pub tipos_def: BTreeMap<String, String>,
+    pub ayudantes: String,
+    pub hechos: HashSet<String>,
+    cadenas: HashMap<Vec<u8>, usize>,
+    pub globales: String,
+    pub intrinsecos: BTreeSet<String>,
+}
+
+impl<'m> Gen<'m> {
+    /// Una cadena fija en el módulo: (nombre del global, longitud en bytes).
+    pub fn cad(&mut self, b: &[u8]) -> (String, usize) {
+        let n = self.cadenas.len();
+        let i = *self.cadenas.entry(b.to_vec()).or_insert(n);
+        if i == n {
+            let mut s = String::new();
+            for &c in b {
+                if c.is_ascii_graphic() && c != b'"' && c != b'\\' || c == b' ' {
+                    s.push(c as char);
+                } else {
+                    s += &format!("\\{c:02X}");
+                }
+            }
+            self.globales += &format!("@s.{i} = private unnamed_addr constant [{} x i8] c\"{s}\"\n", b.len());
+        }
+        (format!("@s.{i}"), b.len())
+    }
+
+    /// `ptr @s.N, i64 LEN` para pasar una cadena fija a pacto-rt.
+    pub fn cad_args(&mut self, s: &str) -> String {
+        let (n, l) = self.cad(s.as_bytes());
+        format!("ptr {n}, i64 {l}")
+    }
+}
+
+const DECLARACIONES: &str = r#"
+%vec = type { ptr, i64, i64 }
+
+declare ptr @pacto_reserva(i64)
+declare void @pacto_libera(ptr)
+declare void @free(ptr)
+@pacto_vivas = external global i64
+declare void @pacto_lista_crece(ptr, i64)
+declare void @pacto_texto_lit(ptr, ptr, i64)
+declare void @pacto_texto_copia(ptr, ptr)
+declare void @pacto_texto_concat(ptr, ptr, ptr)
+declare void @pacto_texto_empuja(ptr, ptr, i64)
+declare void @pacto_texto_empuja_t(ptr, ptr)
+declare void @pacto_texto_empuja_entero(ptr, i64, i32)
+declare i64 @pacto_texto_len_chars(ptr)
+declare i32 @pacto_texto_cmp(ptr, ptr)
+declare i32 @pacto_texto_contains(ptr, ptr)
+declare i32 @pacto_texto_starts_with(ptr, ptr)
+declare void @pacto_texto_trim(ptr, ptr)
+declare void @pacto_texto_upper(ptr, ptr)
+declare void @pacto_texto_split(ptr, ptr, ptr, i32, i32, ptr, i64)
+declare void @pacto_texto_lines(ptr, ptr)
+declare i32 @pacto_texto_parse_int(ptr, ptr, i32, i32, ptr, i64)
+declare void @pacto_print(ptr)
+declare i32 @pacto_read_line(ptr)
+declare i64 @pacto_now_ms()
+declare i32 @pacto_restrict(i32, ptr, i32, i32, ptr, i64)
+declare i32 @pacto_read_text(i32, ptr, ptr, ptr)
+declare i32 @pacto_write_text(i32, ptr, ptr, ptr)
+declare i32 @pacto_list(i32, ptr, ptr, ptr)
+declare void @pacto_trampa(ptr, i64, ptr, i32, i32, ptr, i64) #0
+declare void @pacto_trampa_fija(ptr, i64, ptr, i64, i32, i32, ptr, i64) #0
+declare void @pacto_trampa_desborde(i64, i64, i32, i32, i32, i32, ptr, i64) #0
+declare void @pacto_trampa_recursion(ptr, i64, i64, i32, i32, ptr, i64) #0
+declare void @pacto_error_main(ptr) #1
+declare void @pacto_salir(i32) #1
+declare i32 @pacto_arranque(i32, ptr, ptr, i64, ptr, i64)
+declare i32 @pacto_negada(ptr, i64)
+
+@pacto.prof = internal global i64 0
+
+attributes #0 = { cold noreturn nounwind }
+attributes #1 = { noreturn nounwind }
+"#;
+
+/// El `.ll` de un programa: sus funciones, sus ayudantes y `main`, que arranca pacto-rt y llama a la `main` de Pacto.
+pub fn generar(m: &Mir, fuente: &str, archivo: &str, destino: Destino) -> String {
+    let mut g = Gen {
+        prog: &m.prog,
+        tipos_def: BTreeMap::new(),
+        ayudantes: String::new(),
+        hechos: HashSet::new(),
+        cadenas: HashMap::new(),
+        globales: String::new(),
+        intrinsecos: BTreeSet::new(),
+    };
+    let mut funciones = String::new();
+    for f in &m.funciones {
+        funciones += &funcion::generar(&mut g, f);
+    }
+    funciones += &entrada(&mut g, m, fuente, archivo);
+    let mut s = format!("; Programa de Pacto compilado: {archivo}\ntarget datalayout = \"{}\"\ntarget triple = \"{}\"\n", destino.disposicion(), destino.triple());
+    s += DECLARACIONES;
+    for d in g.tipos_def.values() {
+        s += d;
+        s += "\n";
+    }
+    for i in &g.intrinsecos {
+        s += i;
+        s += "\n";
+    }
+    s += &g.globales;
+    s += "\n";
+    s += &funciones;
+    s += &g.ayudantes;
+    s
+}
+
+/// `main` de C: arranca pacto-rt (argumentos, fuente para los diagnósticos, carpeta de las llaves), niega las llaves
+/// de `--deny`, llama a la `main` de Pacto y sale con 0, o con 1 si devolvió `Err`.
+fn entrada(g: &mut Gen, m: &Mir, fuente: &str, archivo: &str) -> String {
+    let mut c = Cuerpo::default();
+    let (fu, fl) = g.cad(fuente.as_bytes());
+    let (ar, al) = g.cad(archivo.as_bytes());
+    let fd = c.t();
+    c.i(format!("{fd} = call i32 @pacto_arranque(i32 %argc, ptr %argv, ptr {fu}, i64 {fl}, ptr {ar}, i64 {al})"));
+    let Some(tf) = m.prog.funciones.iter().find(|f| f.nombre == "main") else {
+        let a = g.cad_args("E0801");
+        let b = g.cad_args("el programa no tiene fn main");
+        c.i(format!("call void @pacto_trampa_fija({a}, {b}, i32 0, i32 0, ptr null, i64 0)"));
+        c.i("unreachable");
+        return format!("define i32 @main(i32 %argc, ptr %argv) {{\nentry:\n{}{}}}\n", c.entrada, c.s);
+    };
+    let mut args = Vec::new();
+    for (i, l) in tf.locales[..tf.params.len()].iter().enumerate() {
+        let TN::Key(kind) = &l.ty else { continue };
+        let k = g.cad_args(kind);
+        let n = c.t();
+        c.i(format!("{n} = call i32 @pacto_negada({k})"));
+        let b = c.t();
+        c.i(format!("{b} = icmp ne i32 {n}, 0"));
+        let (no, si) = (c.l(), c.l());
+        c.i(format!("br i1 {b}, label %{no}, label %{si}"));
+        c.etiqueta(&no);
+        let co = g.cad_args("R0007");
+        let msg = g.cad_args(&format!("el sistema no concede la llave {kind}"));
+        let fm = g.cad_args("main");
+        c.i(format!("call void @pacto_trampa_fija({co}, {msg}, i32 {}, i32 {}, {fm})", l.pos.linea, l.pos.columna));
+        c.i("unreachable");
+        c.etiqueta(&si);
+        let v = if kind == "FsRead" || kind == "FsWrite" { fd.clone() } else { "0".into() };
+        let _ = i;
+        args.push(format!("i32 {v}"));
+    }
+    let fm = m.funcion("main");
+    let rt = g.ty(&fm.ret);
+    let r = c.t();
+    c.i(format!("{r} = call {rt} @\"p.main\"({})", args.join(", ")));
+    if let TN::Res(_, e) = g.norm(&fm.ret) {
+        let p = c.alloca(&rt);
+        c.i(format!("store {rt} {r}, ptr {p}"));
+        let tag = c.t();
+        c.i(format!("{tag} = load i32, ptr {p}"));
+        let es = c.t();
+        c.i(format!("{es} = icmp eq i32 {tag}, 1"));
+        let (mal, bien) = (c.l(), c.l());
+        c.i(format!("br i1 {es}, label %{mal}, label %{bien}"));
+        c.etiqueta(&mal);
+        let carga = g.carga(&mut c, &fm.ret, &p, 1, 0);
+        let txt = c.alloca("%vec");
+        c.i(format!("store %vec zeroinitializer, ptr {txt}"));
+        g.mostrar(&mut c, &txt, &carga, &e);
+        c.i(format!("call void @pacto_error_main(ptr {txt})"));
+        c.i("unreachable");
+        c.etiqueta(&bien);
+    }
+    c.i("call void @pacto_salir(i32 0)");
+    c.i("unreachable");
+    format!("define i32 @main(i32 %argc, ptr %argv) {{\nentry:\n{}{}}}\n", c.entrada, c.s)
+}

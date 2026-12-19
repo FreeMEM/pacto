@@ -1,0 +1,129 @@
+{
+ "archivo": "fallos/f05_modo_de_paso.pacto",
+ "fuente": "module fallos.modo\n\ntype Account { owner: Text, cents: U64 }\n\nfn deposit(a: mut Account, cents: U64) {\n    a.cents = a.cents + cents;\n}\n\nfn main(out: Key[Console]) effects { console.print } {\n    let acc = Account { owner: \"Ana\", cents: 0 };\n    deposit(acc, 500);\n    out.print(acc.cents.to_text());\n}\n",
+ "modelo": {
+  "modulo": "fallos.modo",
+  "nivel": 1,
+  "funciones": [
+   {
+    "nombre": "deposit",
+    "pub": false,
+    "doc": "",
+    "linea": 5,
+    "parametros": [
+     {
+      "nombre": "a",
+      "modo": "mut",
+      "tipo": "Account"
+     },
+     {
+      "nombre": "cents",
+      "modo": "own",
+      "tipo": "U64"
+     }
+    ],
+    "devuelve": "()",
+    "efectos": [],
+    "pura": true,
+    "requires": [],
+    "ensures": [],
+    "restricciones": [],
+    "usos_de_llave": [],
+    "llamadas": [],
+    "explicacion": [
+     "Recibe a (Account, prestado para modificar) y cents (U64, se le entrega).",
+     "Es pura: no toca pantalla, teclado, disco ni reloj."
+    ]
+   },
+   {
+    "nombre": "main",
+    "pub": false,
+    "doc": "",
+    "linea": 9,
+    "parametros": [
+     {
+      "nombre": "out",
+      "modo": "own",
+      "tipo": "Key[Console]"
+     }
+    ],
+    "devuelve": "()",
+    "efectos": [
+     "console.print"
+    ],
+    "pura": false,
+    "requires": [],
+    "ensures": [],
+    "restricciones": [],
+    "usos_de_llave": [
+     {
+      "variable": "out",
+      "llave": "Console",
+      "metodo": "print",
+      "efecto": "console.print",
+      "linea": 12
+     }
+    ],
+    "llamadas": [
+     {
+      "fn": "deposit",
+      "args": [
+       {
+        "parametro": "a",
+        "modo": "own",
+        "expresion": "acc",
+        "llave": false,
+        "tipo_llave": null
+       },
+       {
+        "parametro": "cents",
+        "modo": "own",
+        "expresion": "500",
+        "llave": false,
+        "tipo_llave": null
+       }
+      ],
+      "linea": 11
+     }
+    ],
+    "explicacion": [
+     "Recibe out, una llave de la consola.",
+     "Puede escribir en pantalla.",
+     "Usa deposit."
+    ]
+   }
+  ],
+  "tipos": [
+   {
+    "nombre": "Account",
+    "clase": "record"
+   }
+  ],
+  "llaves_pedidas": [
+   "Console"
+  ]
+ },
+ "eventos": [],
+ "salida": "",
+ "codigo": 1,
+ "diagnosticos": [
+  {
+   "codigo": "E0403",
+   "gravedad": "error",
+   "tipo": "modo_de_paso",
+   "mensaje": "'a' se pasa con 'mut': la llamada debe decir lo mismo que la firma",
+   "donde": {
+    "archivo": "fallos/f05_modo_de_paso.pacto",
+    "linea": 11,
+    "columna": 13,
+    "funcion": "main"
+   },
+   "arreglos": [
+    {
+     "accion": "ajustar_llamada",
+     "descripcion": "escribe el argumento con 'mut'"
+    }
+   ]
+  }
+ ]
+}

@@ -1,0 +1,249 @@
+{
+  "modulo": "extra.metodos",
+  "nivel": 1,
+  "funciones": [
+    {
+      "nombre": "suma",
+      "pub": false,
+      "doc": "Suma los elementos de una lista.",
+      "linea": 11,
+      "parametros": [
+        {
+          "nombre": "l",
+          "modo": "ref",
+          "tipo": "List[I64]"
+        }
+      ],
+      "devuelve": "I64",
+      "efectos": [],
+      "pura": true,
+      "requires": [],
+      "ensures": [
+        {
+          "codigo": "result >= 0",
+          "frase": "la suma de positivos no baja de cero"
+        }
+      ],
+      "restricciones": [],
+      "usos_de_llave": [],
+      "llamadas": [],
+      "explicacion": [
+        "Suma los elementos de una lista.",
+        "Recibe l (List[I64], prestado para leer).",
+        "Devuelve I64.",
+        "Es pura: no toca pantalla, teclado, disco ni reloj.",
+        "Garantiza: la suma de positivos no baja de cero."
+      ]
+    },
+    {
+      "nombre": "mover",
+      "pub": false,
+      "doc": "Mueve un punto.",
+      "linea": 20,
+      "parametros": [
+        {
+          "nombre": "p",
+          "modo": "mut",
+          "tipo": "Punto"
+        },
+        {
+          "nombre": "dx",
+          "modo": "own",
+          "tipo": "I64"
+        }
+      ],
+      "devuelve": "()",
+      "efectos": [],
+      "pura": true,
+      "requires": [
+        {
+          "codigo": "dx != 0",
+          "frase": "hay que moverse algo"
+        }
+      ],
+      "ensures": [
+        {
+          "codigo": "p.x == old(p.x) + dx",
+          "frase": null
+        }
+      ],
+      "restricciones": [],
+      "usos_de_llave": [],
+      "llamadas": [],
+      "explicacion": [
+        "Mueve un punto.",
+        "Recibe p (Punto, prestado para modificar) y dx (I64, se le entrega).",
+        "Es pura: no toca pantalla, teclado, disco ni reloj.",
+        "Exige: hay que moverse algo.",
+        "Garantiza: p.x == old(p.x) + dx."
+      ]
+    },
+    {
+      "nombre": "nombre",
+      "pub": false,
+      "doc": "Nombre de un color.",
+      "linea": 28,
+      "parametros": [
+        {
+          "nombre": "c",
+          "modo": "ref",
+          "tipo": "Color"
+        }
+      ],
+      "devuelve": "Text",
+      "efectos": [],
+      "pura": true,
+      "requires": [],
+      "ensures": [],
+      "restricciones": [],
+      "usos_de_llave": [],
+      "llamadas": [],
+      "explicacion": [
+        "Nombre de un color.",
+        "Recibe c (Color, prestado para leer).",
+        "Devuelve Text.",
+        "Es pura: no toca pantalla, teclado, disco ni reloj."
+      ]
+    },
+    {
+      "nombre": "primero",
+      "pub": false,
+      "doc": "Primer número de un texto, o error.",
+      "linea": 37,
+      "parametros": [
+        {
+          "nombre": "t",
+          "modo": "ref",
+          "tipo": "Text"
+        }
+      ],
+      "devuelve": "Option[I64]",
+      "efectos": [],
+      "pura": true,
+      "requires": [],
+      "ensures": [],
+      "restricciones": [],
+      "usos_de_llave": [],
+      "llamadas": [],
+      "explicacion": [
+        "Primer número de un texto, o error.",
+        "Recibe t (Text, prestado para leer).",
+        "Devuelve Option[I64].",
+        "Es pura: no toca pantalla, teclado, disco ni reloj."
+      ]
+    },
+    {
+      "nombre": "main",
+      "pub": false,
+      "doc": "",
+      "linea": 43,
+      "parametros": [
+        {
+          "nombre": "out",
+          "modo": "own",
+          "tipo": "Key[Console]"
+        }
+      ],
+      "devuelve": "()",
+      "efectos": [
+        "console.print"
+      ],
+      "pura": false,
+      "requires": [],
+      "ensures": [],
+      "restricciones": [],
+      "usos_de_llave": [
+        {
+          "variable": "out",
+          "llave": "Console",
+          "metodo": "print",
+          "efecto": "console.print",
+          "linea": 98
+        }
+      ],
+      "llamadas": [
+        {
+          "fn": "suma",
+          "args": [
+            {
+              "parametro": "l",
+              "modo": "ref",
+              "expresion": "l",
+              "llave": false,
+              "tipo_llave": null
+            }
+          ],
+          "linea": 54
+        },
+        {
+          "fn": "primero",
+          "args": [
+            {
+              "parametro": "t",
+              "modo": "ref",
+              "expresion": "t1",
+              "llave": false,
+              "tipo_llave": null
+            }
+          ],
+          "linea": 69
+        },
+        {
+          "fn": "mover",
+          "args": [
+            {
+              "parametro": "p",
+              "modo": "mut",
+              "expresion": "p",
+              "llave": false,
+              "tipo_llave": null
+            },
+            {
+              "parametro": "dx",
+              "modo": "own",
+              "expresion": "5",
+              "llave": false,
+              "tipo_llave": null
+            }
+          ],
+          "linea": 76
+        },
+        {
+          "fn": "nombre",
+          "args": [
+            {
+              "parametro": "c",
+              "modo": "ref",
+              "expresion": "c",
+              "llave": false,
+              "tipo_llave": null
+            }
+          ],
+          "linea": 80
+        }
+      ],
+      "explicacion": [
+        "Recibe out, una llave de la consola.",
+        "Puede escribir en pantalla.",
+        "Usa mover, nombre, primero y suma."
+      ]
+    }
+  ],
+  "tipos": [
+    {
+      "nombre": "Punto",
+      "clase": "record"
+    },
+    {
+      "nombre": "Color",
+      "clase": "enum"
+    },
+    {
+      "nombre": "Nota",
+      "clase": "refined"
+    }
+  ],
+  "llaves_pedidas": [
+    "Console"
+  ]
+}

@@ -1,0 +1,1177 @@
+//! Tipado completo para `pacto build`: convierte un programa que el comprobador acepta en un árbol tipado y resuelto
+//! (cada expresión con un tipo concreto, cada nombre con su variable, cada llamada con su destino), que la MIR baja.
+//!
+//! Sigue las reglas del comprobador (`expr.rs`) y añade lo que el intérprete no necesita: el tipo de cada literal
+//! (que toma el del contexto), las conversiones entre anchuras de enteros y hacia los refinados (que el código
+//! compilado comprueba), y qué lecturas mueven, copian o solo miran. Lo que no se puede deducir es E0901.
+
+use crate::tipos::{metodo_llave, preludio, Ty, T};
+use pacto_sintaxis::ast::*;
+use pacto_sintaxis::{fmt_expr, Arreglo, Diag, Pos};
+use std::collections::HashMap;
+
+/// Un tipo de entero: con o sin signo y su anchura. 128 bits solo aparece por dentro, para comparar enteros de
+/// signo distinto sin perder nada.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub struct IntT {
+    pub con_signo: bool,
+    pub bits: u32,
+}
+
+pub const I64: IntT = IntT { con_signo: true, bits: 64 };
+pub const U64: IntT = IntT { con_signo: false, bits: 64 };
+
+impl IntT {
+    pub fn de_nombre(n: &str) -> Option<IntT> {
+        let (s, b) = n.split_at(1);
+        let con_signo = match s {
+            "I" => true,
+            "U" => false,
+            _ => return None,
+        };
+        match b {
+            "8" | "16" | "32" | "64" => Some(IntT { con_signo, bits: b.parse().unwrap() }),
+            _ => None,
+        }
+    }
+
+    pub fn nombre(self) -> String {
+        format!("{}{}", if self.con_signo { "I" } else { "U" }, self.bits)
+    }
+
+    pub fn rango(self) -> (i128, i128) {
+        if self.bits == 128 {
+            return (i128::MIN, i128::MAX);
+        }
+        if self.con_signo {
+            (-(1i128 << (self.bits - 1)), (1i128 << (self.bits - 1)) - 1)
+        } else {
+            (0, (1i128 << self.bits) - 1)
+        }
+    }
+
+    /// El tipo más estrecho que contiene a los dos.
+    pub fn comun(a: IntT, b: IntT) -> IntT {
+        if a == b {
+            return a;
+        }
+        if a.con_signo == b.con_signo {
+            return IntT { con_signo: a.con_signo, bits: a.bits.max(b.bits) };
+        }
+        let (s, u) = if a.con_signo { (a, b) } else { (b, a) };
+        if s.bits > u.bits {
+            s
+        } else if u.bits < 64 {
+            IntT { con_signo: true, bits: (u.bits * 2).max(s.bits) }
+        } else {
+            IntT { con_signo: true, bits: 128 }
+        }
+    }
+}
+
+/// Un tipo concreto. `Never` es el de lo que no termina (un bloque que acaba en `return`); `Desconocido`, lo que el
+/// contexto no fija (es E0901 si queda en el resultado).
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
+pub enum TN {
+    Int(IntT),
+    Bool,
+    Text,
+    Unit,
+    Never,
+    Desconocido,
+    List(Box<TN>),
+    Opt(Box<TN>),
+    Res(Box<TN>, Box<TN>),
+    Rec(String),
+    Enum(String),
+    Refin(String),
+    Key(String),
+}
+
+impl TN {
+    pub fn nombre(&self) -> String {
+        match self {
+            TN::Int(i) => i.nombre(),
+            TN::Bool => "Bool".into(),
+            TN::Text => "Text".into(),
+            TN::Unit => "()".into(),
+            TN::Never => "!".into(),
+            TN::Desconocido => "?".into(),
+            TN::List(a) => format!("List[{}]", a.nombre()),
+            TN::Opt(a) => format!("Option[{}]", a.nombre()),
+            TN::Res(a, b) => format!("Result[{}, {}]", a.nombre(), b.nombre()),
+            TN::Rec(n) | TN::Enum(n) | TN::Refin(n) => n.clone(),
+            TN::Key(k) => format!("Key[{k}]"),
+        }
+    }
+
+    pub fn tiene_desconocido(&self) -> bool {
+        match self {
+            TN::Desconocido => true,
+            TN::List(a) | TN::Opt(a) => a.tiene_desconocido(),
+            TN::Res(a, b) => a.tiene_desconocido() || b.tiene_desconocido(),
+            _ => false,
+        }
+    }
+}
+
+/// Qué hace una lectura de variable: solo mirar, mover el valor (la variable deja de valer) o copiarlo a fondo (una
+/// vista o un préstamo que se entrega como propio).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Uso {
+    Lee,
+    Mueve,
+    Copia,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Clase {
+    /// Propia: se libera al salir de su ámbito si no se movió.
+    Propia,
+    /// Parámetro `ref`: un puntero de solo lectura.
+    Ref,
+    /// Parámetro `mut`: un puntero que se puede cambiar.
+    Mut,
+    /// Una vista: la variable de un `for` sobre una lista, la de un patrón o `result`. No se libera.
+    Vista,
+}
+
+#[derive(Clone, Debug)]
+pub struct Local {
+    pub nombre: String,
+    pub ty: TN,
+    pub mutable: bool,
+    pub clase: Clase,
+    pub pos: Pos,
+}
+
+#[derive(Clone, Debug)]
+pub struct TExpr {
+    pub k: TK,
+    pub ty: TN,
+    pub pos: Pos,
+}
+
+#[derive(Clone, Debug)]
+pub struct TArg {
+    pub modo: Modo,
+    pub e: TExpr,
+}
+
+#[derive(Clone, Debug)]
+pub enum TK {
+    Int(i128),
+    Str(String),
+    Bool(bool),
+    Unit,
+    Local(usize, Uso),
+    /// El valor de `old(...)` guardado al entrar (`TFuncion::olds`).
+    Old(u32),
+    Lista(Vec<TExpr>),
+    Bloque(TBloque),
+    No(Box<TExpr>),
+    Neg(Box<TExpr>),
+    /// `+ - * / %` entre enteros del tipo de la expresión.
+    Arit(&'static str, Box<TExpr>, Box<TExpr>),
+    /// `== != < <= > >=`, con los dos lados del mismo tipo.
+    Cmp(&'static str, Box<TExpr>, Box<TExpr>),
+    Y(Box<TExpr>, Box<TExpr>),
+    O(Box<TExpr>, Box<TExpr>),
+    Concat(Box<TExpr>, Box<TExpr>),
+    Campo(Box<TExpr>, usize),
+    Indice(Box<TExpr>, Box<TExpr>),
+    /// Copia a fondo de una parte de algo (un campo, un elemento) que se entrega como propia.
+    Copia(Box<TExpr>),
+    /// Convierte al tipo de la expresión (otra anchura de entero, o un refinado) comprobándolo en `pos`.
+    Conv(Box<TExpr>),
+    Prueba(Box<TExpr>),
+    /// Registro con sus campos en el orden del fuente (que es el de evaluación): (índice del campo, valor).
+    Registro(String, Vec<(usize, TExpr)>),
+    /// Variante de una enumeración, también de `Option` (0 None, 1 Some) y `Result` (0 Ok, 1 Err).
+    Variante(usize, Vec<TExpr>),
+    Llamada(String, Vec<TArg>),
+    Llave { kind: String, metodo: String, recv: Box<TExpr>, args: Vec<TExpr> },
+    Metodo { nombre: String, recv: Box<TExpr>, args: Vec<TExpr> },
+    Si(Box<TExpr>, TBloque, Option<TBloque>),
+    /// `copia`: las variables de los patrones son copias, porque algún brazo cambia lo que se mira.
+    Segun { subj: Box<TExpr>, brazos: Vec<(TPatron, TExpr)>, copia: bool },
+    Mientras(Box<TExpr>, TBloque),
+    ParaRango(usize, Box<TExpr>, Box<TExpr>, TBloque),
+    /// `copia`: el cuerpo cambia la lista, así que cada elemento se copia en vez de mirarlo.
+    ParaLista { var: usize, lista: Box<TExpr>, cuerpo: TBloque, copia: bool },
+    /// El texto de un valor (`to_text`, y lo que se da a una llave donde pide texto).
+    ATexto(Box<TExpr>),
+}
+
+#[derive(Clone, Debug)]
+pub enum TPatron {
+    Comodin,
+    Liga(usize),
+    Lit(Lit),
+    Variante(usize, Vec<TPatron>),
+}
+
+#[derive(Clone, Debug)]
+pub enum TStmt {
+    Let(usize, TExpr),
+    Asigna(TExpr, TExpr, Pos),
+    Devuelve(Option<TExpr>, Pos),
+    Expr(TExpr),
+}
+
+#[derive(Clone, Debug)]
+pub struct TBloque {
+    pub stmts: Vec<TStmt>,
+    pub cola: Option<Box<TExpr>>,
+    pub ty: TN,
+}
+
+#[derive(Clone, Debug)]
+pub struct TContrato {
+    pub expr: TExpr,
+    pub frase: Option<String>,
+    /// La frase o, si no hay, el código del contrato: lo que dice la traza.
+    pub texto: String,
+    pub pos: Pos,
+}
+
+#[derive(Clone, Debug)]
+pub struct TFuncion {
+    pub nombre: String,
+    /// Los parámetros son los primeros locales, en orden.
+    pub params: Vec<Modo>,
+    pub ret: TN,
+    /// Dónde comprueba el intérprete el valor devuelto: la cola del cuerpo o, si no hay, la función.
+    pub pos_ret: Pos,
+    pub locales: Vec<Local>,
+    pub requires: Vec<TContrato>,
+    pub ensures: Vec<TContrato>,
+    /// Cada `old(...)` de los ensures, en el orden en que el intérprete los guarda.
+    pub olds: Vec<(u32, TExpr)>,
+    /// El local `result` de los ensures.
+    pub resultado: Option<usize>,
+    pub cuerpo: TBloque,
+    pub pos: Pos,
+}
+
+#[derive(Clone, Debug)]
+pub struct TRefinado {
+    pub nombre: String,
+    pub base: TN,
+    pub pred: TExpr,
+    pub locales: Vec<Local>,
+}
+
+/// Las variantes de una enumeración: nombre y tipos de sus campos.
+pub type VariantesT = Vec<(String, Vec<TN>)>;
+/// Lo mismo con el nombre de cada campo, mientras se tipa.
+type VariantesN = Vec<(String, Vec<(String, TN)>)>;
+
+#[derive(Clone, Debug)]
+pub struct TPrograma {
+    pub nombre: String,
+    pub nivel: i128,
+    pub funciones: Vec<TFuncion>,
+    pub registros: Vec<(String, Vec<(String, TN)>)>,
+    pub enums: Vec<(String, VariantesT)>,
+    pub refinados: Vec<TRefinado>,
+}
+
+impl TPrograma {
+    pub fn registro(&self, n: &str) -> &[(String, TN)] {
+        &self.registros.iter().find(|r| r.0 == n).expect("registro").1
+    }
+
+    pub fn enumeracion(&self, n: &str) -> &[(String, Vec<TN>)] {
+        &self.enums.iter().find(|r| r.0 == n).expect("enumeración").1
+    }
+
+    pub fn refinado(&self, n: &str) -> &TRefinado {
+        self.refinados.iter().find(|r| r.nombre == n).expect("refinado")
+    }
+
+    pub fn funcion(&self, n: &str) -> &TFuncion {
+        self.funciones.iter().find(|f| f.nombre == n).expect("función")
+    }
+
+    /// El tipo sin refinados encima.
+    pub fn base(&self, t: &TN) -> TN {
+        match t {
+            TN::Refin(n) => self.base(&self.refinado(n).base),
+            t => t.clone(),
+        }
+    }
+
+    /// ¿Se copia al usarlo (como en el comprobador)?
+    pub fn es_copia(&self, t: &TN) -> bool {
+        match t {
+            TN::Int(_) | TN::Bool | TN::Unit | TN::Never => true,
+            TN::Refin(_) => self.es_copia(&self.base(t)),
+            TN::Enum(n) => self.enumeracion(n).iter().all(|(_, f)| f.is_empty()),
+            TN::Opt(a) => self.es_copia(a),
+            TN::Res(a, b) => self.es_copia(a) && self.es_copia(b),
+            _ => false,
+        }
+    }
+}
+
+impl TExpr {
+    /// Las subexpresiones directas (también las de bloques y brazos), para recorrer el árbol.
+    pub fn hijos(&self, f: &mut dyn FnMut(&TExpr)) {
+        let bloque = |b: &TBloque, f: &mut dyn FnMut(&TExpr)| {
+            for s in &b.stmts {
+                match s {
+                    TStmt::Let(_, e) | TStmt::Expr(e) => f(e),
+                    TStmt::Asigna(d, v, _) => {
+                        f(d);
+                        f(v);
+                    }
+                    TStmt::Devuelve(v, _) => {
+                        if let Some(v) = v {
+                            f(v);
+                        }
+                    }
+                }
+            }
+            if let Some(c) = &b.cola {
+                f(c);
+            }
+        };
+        match &self.k {
+            TK::Int(_) | TK::Str(_) | TK::Bool(_) | TK::Unit | TK::Local(..) | TK::Old(_) => {}
+            TK::Lista(v) | TK::Variante(_, v) => v.iter().for_each(&mut *f),
+            TK::Bloque(b) => bloque(b, f),
+            TK::No(a) | TK::Neg(a) | TK::Campo(a, _) | TK::Copia(a) | TK::Conv(a) | TK::Prueba(a) | TK::ATexto(a) => f(a),
+            TK::Arit(_, a, b) | TK::Cmp(_, a, b) | TK::Y(a, b) | TK::O(a, b) | TK::Concat(a, b) | TK::Indice(a, b) => {
+                f(a);
+                f(b);
+            }
+            TK::Registro(_, cs) => cs.iter().for_each(|(_, e)| f(e)),
+            TK::Llamada(_, args) => args.iter().for_each(|a| f(&a.e)),
+            TK::Llave { recv, args, .. } | TK::Metodo { recv, args, .. } => {
+                f(recv);
+                args.iter().for_each(&mut *f);
+            }
+            TK::Si(c, t, e) => {
+                f(c);
+                bloque(t, f);
+                if let Some(e) = e {
+                    bloque(e, f);
+                }
+            }
+            TK::Segun { subj, brazos, .. } => {
+                f(subj);
+                brazos.iter().for_each(|(_, e)| f(e));
+            }
+            TK::Mientras(c, b) => {
+                f(c);
+                bloque(b, f);
+            }
+            TK::ParaRango(_, a, b, c) => {
+                f(a);
+                f(b);
+                bloque(c, f);
+            }
+            TK::ParaLista { lista, cuerpo, .. } => {
+                f(lista);
+                bloque(cuerpo, f);
+            }
+        }
+    }
+}
+
+impl TFuncion {
+    /// Cada expresión de primer nivel de la función: contratos, olds y el cuerpo entero.
+    pub fn cada_expr(&self, f: &mut dyn FnMut(&TExpr)) {
+        for c in self.requires.iter().chain(&self.ensures) {
+            f(&c.expr);
+        }
+        for (_, e) in &self.olds {
+            f(e);
+        }
+        let cuerpo = TExpr { k: TK::Bloque(self.cuerpo.clone()), ty: self.cuerpo.ty.clone(), pos: self.pos };
+        f(&cuerpo);
+    }
+}
+
+// ---------------------------------------------------------------------------------------------------------------
+
+struct Tipador<'p> {
+    registros: HashMap<String, &'p Registro>,
+    enums: HashMap<String, VariantesN>,
+    refinados: HashMap<String, &'p Refinado>,
+    fns: HashMap<String, &'p Funcion>,
+    errores: Vec<Diag>,
+    locales: Vec<Local>,
+    ambitos: Vec<HashMap<String, usize>>,
+    ret: TN,
+    olds: Vec<(u32, TExpr)>,
+}
+
+/// ¿Es un literal entero (o una cuenta solo de literales)? Toma su tipo del otro lado o del contexto.
+fn es_literal(e: &Expr) -> bool {
+    match &e.k {
+        ExprK::Int(_) => true,
+        ExprK::Unary { op: "-", expr } => es_literal(expr),
+        ExprK::Bin { op, izq, der } => ["+", "-", "*", "/", "%"].contains(&op.as_str()) && es_literal(izq) && es_literal(der),
+        _ => false,
+    }
+}
+
+/// La variable de la que cuelga un lugar (`a.b[i]` → `a`).
+fn raiz(e: &Expr) -> Option<&str> {
+    match &e.k {
+        ExprK::Var(n) => Some(n),
+        ExprK::Field { base, .. } | ExprK::Index { base, .. } => raiz(base),
+        _ => None,
+    }
+}
+
+/// ¿Cambia algo de este código la variable `n` (asignar, push/pop o prestarla con mut)? Por lo seguro: sí si duda.
+fn muta(e: &Expr, n: &str) -> bool {
+    let en_bloque = |b: &Bloque| {
+        b.stmts.iter().any(|s| match s {
+            Stmt::Let { valor, .. } => muta(valor, n),
+            Stmt::Assign { destino, valor, .. } => raiz(destino) == Some(n) || muta(destino, n) || muta(valor, n),
+            Stmt::Return { valor, .. } => valor.as_ref().is_some_and(|v| muta(v, n)),
+            Stmt::Expr { expr, .. } => muta(expr, n),
+        }) || b.cola.as_ref().is_some_and(|c| muta(c, n))
+    };
+    let args = |a: &[Arg]| a.iter().any(|a| (a.modo == Modo::Mut && raiz(&a.expr) == Some(n)) || muta(&a.expr, n));
+    match &e.k {
+        ExprK::Method { recv, nombre, args: a } => {
+            ((nombre == "push" || nombre == "pop") && raiz(recv) == Some(n)) || muta(recv, n) || args(a)
+        }
+        ExprK::Call { callee, args: a } => muta(callee, n) || args(a),
+        ExprK::Old { expr, .. } | ExprK::Unary { expr, .. } | ExprK::Try(expr) | ExprK::Field { base: expr, .. } => muta(expr, n),
+        ExprK::Bin { izq, der, .. } | ExprK::Index { base: izq, idx: der } => muta(izq, n) || muta(der, n),
+        ExprK::List(v) => v.iter().any(|x| muta(x, n)),
+        ExprK::RecordLit { campos, .. } => campos.iter().any(|(_, x, _)| muta(x, n)),
+        ExprK::Block(b) => en_bloque(b),
+        ExprK::If { cond, then, els } => muta(cond, n) || en_bloque(then) || els.as_ref().is_some_and(en_bloque),
+        ExprK::Match { subj, brazos } => muta(subj, n) || brazos.iter().any(|b| muta(&b.cuerpo, n)),
+        ExprK::While { cond, cuerpo } => muta(cond, n) || en_bloque(cuerpo),
+        ExprK::For { inicio, fin, cuerpo, .. } => muta(inicio, n) || fin.as_ref().is_some_and(|f| muta(f, n)) || en_bloque(cuerpo),
+        _ => false,
+    }
+}
+
+fn opt(t: TN) -> TN {
+    TN::Opt(Box::new(t))
+}
+
+fn res(a: TN, b: TN) -> TN {
+    TN::Res(Box::new(a), Box::new(b))
+}
+
+fn lista(t: TN) -> TN {
+    TN::List(Box::new(t))
+}
+
+fn caja(e: TExpr) -> Box<TExpr> {
+    Box::new(e)
+}
+
+impl<'p> Tipador<'p> {
+    fn tn(&self, t: &Tipo) -> TN {
+        let a = |i: usize| t.args.get(i).map(|x| self.tn(x)).unwrap_or(TN::Desconocido);
+        match t.nombre.as_str() {
+            "Bool" => TN::Bool,
+            "Text" => TN::Text,
+            "()" => TN::Unit,
+            "List" => lista(a(0)),
+            "Option" => opt(a(0)),
+            "Result" => res(a(0), a(1)),
+            "Key" => TN::Key(t.args.first().map(|k| k.nombre.clone()).unwrap_or_default()),
+            n => match IntT::de_nombre(n) {
+                Some(i) => TN::Int(i),
+                None if self.registros.contains_key(n) => TN::Rec(n.into()),
+                None if self.enums.contains_key(n) => TN::Enum(n.into()),
+                None if self.refinados.contains_key(n) => TN::Refin(n.into()),
+                None => TN::Desconocido,
+            },
+        }
+    }
+
+    fn tn_de_ty(&self, t: &T) -> TN {
+        let Some(t) = t else { return TN::Desconocido };
+        let a = |i: usize| self.tn_de_ty(t.args.get(i).unwrap_or(&None));
+        match t.name.as_str() {
+            "List" => lista(a(0)),
+            "Option" => opt(a(0)),
+            "Result" => res(a(0), a(1)),
+            "Key" => TN::Key(t.args.first().cloned().flatten().map(|k: Ty| k.name).unwrap_or_default()),
+            "Bool" => TN::Bool,
+            "Text" => TN::Text,
+            "()" => TN::Unit,
+            n => match IntT::de_nombre(n) {
+                Some(i) => TN::Int(i),
+                None if self.enums.contains_key(n) => TN::Enum(n.into()),
+                None if self.registros.contains_key(n) => TN::Rec(n.into()),
+                None => TN::Refin(n.into()),
+            },
+        }
+    }
+
+    fn base(&self, t: &TN) -> TN {
+        match t {
+            TN::Refin(n) => match self.refinados.get(n) {
+                Some(r) => self.base(&self.tn(&r.base)),
+                None => TN::Desconocido,
+            },
+            t => t.clone(),
+        }
+    }
+
+    fn es_copia(&self, t: &TN) -> bool {
+        match t {
+            TN::Int(_) | TN::Bool | TN::Unit | TN::Never | TN::Desconocido => true,
+            TN::Refin(_) => self.es_copia(&self.base(t)),
+            TN::Enum(n) => self.enums[n].iter().all(|(_, f)| f.is_empty()),
+            TN::Opt(a) => self.es_copia(a),
+            TN::Res(a, b) => self.es_copia(a) && self.es_copia(b),
+            _ => false,
+        }
+    }
+
+    fn e0901(&mut self, pos: Pos, msg: String) {
+        if self.errores.iter().any(|d| d.pos == pos) {
+            return;
+        }
+        let d = Diag::nuevo("E0901", "tipo_sin_resolver", msg, pos)
+            .con(vec![Arreglo::nuevo("anotar_tipo", "escribe el tipo: let nombre: Tipo = ...")]);
+        self.errores.push(d);
+    }
+
+    fn declarar(&mut self, nombre: &str, ty: TN, mutable: bool, clase: Clase, pos: Pos) -> usize {
+        self.locales.push(Local { nombre: nombre.into(), ty, mutable, clase, pos });
+        let id = self.locales.len() - 1;
+        self.ambitos.last_mut().unwrap().insert(nombre.into(), id);
+        id
+    }
+
+    fn buscar(&self, n: &str) -> Option<usize> {
+        self.ambitos.iter().rev().find_map(|a| a.get(n).copied())
+    }
+
+    /// Lleva un valor a otro tipo: igual, sin nada; enteros de otra anchura o un refinado, con `Conv`.
+    fn coercer(&mut self, e: TExpr, dest: &TN, pos: Pos) -> TExpr {
+        if e.ty == *dest || e.ty == TN::Never || *dest == TN::Desconocido {
+            return e;
+        }
+        let (bd, be) = (self.base(dest), self.base(&e.ty));
+        let conv = matches!(dest, TN::Refin(_)) || matches!(e.ty, TN::Refin(_)) || matches!((&bd, &be), (TN::Int(_), TN::Int(_)));
+        if conv && (matches!(bd, TN::Int(_)) || bd == be) {
+            return TExpr { k: TK::Conv(caja(e)), ty: dest.clone(), pos };
+        }
+        if e.ty.tiene_desconocido() {
+            return e;
+        }
+        if bd != be {
+            self.e0901(pos, format!("no sé convertir {} en {} sin copiarlo entero: usa el mismo tipo", e.ty.nombre(), dest.nombre()));
+        }
+        e
+    }
+
+    /// El tipo entero de una cuenta y sus dos lados, con los literales tomando el tipo del otro lado.
+    fn lados(&mut self, izq: &Expr, der: &Expr, esp: Option<&TN>) -> (TExpr, TExpr) {
+        let esp_int = esp.map(|t| self.base(t)).filter(|t| matches!(t, TN::Int(_)));
+        if es_literal(izq) && !es_literal(der) {
+            let d = self.expr(der, esp_int.as_ref(), false, false);
+            let bd = self.base(&d.ty);
+            let i = self.expr(izq, Some(&bd), false, false);
+            (i, d)
+        } else {
+            let i = self.expr(izq, if es_literal(izq) { esp_int.as_ref() } else { None }, false, false);
+            let bi = self.base(&i.ty);
+            let d = self.expr(der, Some(&bi), false, false);
+            (i, d)
+        }
+    }
+
+    fn expr(&mut self, e: &Expr, esp: Option<&TN>, consume: bool, returning: bool) -> TExpr {
+        let mut t = self.expr_sin(e, esp, consume, returning);
+        if consume && matches!(t.k, TK::Campo(..) | TK::Indice(..)) && !self.es_copia(&t.ty) {
+            let ty = t.ty.clone();
+            t = TExpr { k: TK::Copia(caja(t)), ty, pos: e.pos };
+        }
+        if t.ty.tiene_desconocido() {
+            self.e0901(e.pos, format!("no sé de qué tipo es esta expresión ({}): anótalo", t.ty.nombre()));
+        }
+        t
+    }
+
+    fn mk(&self, k: TK, ty: TN, pos: Pos) -> TExpr {
+        TExpr { k, ty, pos }
+    }
+
+    fn expr_sin(&mut self, e: &Expr, esp: Option<&TN>, consume: bool, returning: bool) -> TExpr {
+        let pos = e.pos;
+        match &e.k {
+            ExprK::Int(v) => {
+                let ty = match esp.map(|t| self.base(t)) {
+                    Some(TN::Int(i)) => TN::Int(i),
+                    _ => TN::Int(I64),
+                };
+                self.mk(TK::Int(*v), ty, pos)
+            }
+            ExprK::Str(s) => self.mk(TK::Str(s.clone()), TN::Text, pos),
+            ExprK::Bool(b) => self.mk(TK::Bool(*b), TN::Bool, pos),
+            ExprK::Unit => self.mk(TK::Unit, TN::Unit, pos),
+            ExprK::Var(n) if n == "None" && self.buscar(n).is_none() => {
+                let inner = match esp {
+                    Some(TN::Opt(a)) => (**a).clone(),
+                    _ => TN::Desconocido,
+                };
+                self.mk(TK::Variante(0, vec![]), opt(inner), pos)
+            }
+            ExprK::Var(n) => {
+                let Some(id) = self.buscar(n) else {
+                    return self.mk(TK::Unit, TN::Desconocido, pos);
+                };
+                let l = &self.locales[id];
+                let ty = l.ty.clone();
+                let uso = if consume && !self.es_copia(&ty) {
+                    if l.clase == Clase::Propia { Uso::Mueve } else { Uso::Copia }
+                } else {
+                    Uso::Lee
+                };
+                let _ = returning;
+                self.mk(TK::Local(id, uso), ty, pos)
+            }
+            ExprK::Old { expr, id } => {
+                let v = self.expr(expr, None, false, false);
+                let ty = v.ty.clone();
+                if !self.olds.iter().any(|(i, _)| i == id) {
+                    self.olds.push((*id, v));
+                }
+                self.mk(TK::Old(*id), ty, pos)
+            }
+            ExprK::List(items) => {
+                let mut el = match esp {
+                    Some(TN::List(a)) => (**a).clone(),
+                    _ => TN::Desconocido,
+                };
+                let mut v = Vec::new();
+                for it in items {
+                    let x = self.expr(it, if el == TN::Desconocido { None } else { Some(&el) }, true, false);
+                    if el == TN::Desconocido {
+                        el = x.ty.clone();
+                    }
+                    let x = self.coercer(x, &el.clone(), it.pos);
+                    v.push(x);
+                }
+                self.mk(TK::Lista(v), lista(el), pos)
+            }
+            ExprK::Block(b) => {
+                let b = self.bloque(b, esp, consume, returning);
+                let ty = b.ty.clone();
+                self.mk(TK::Bloque(b), ty, pos)
+            }
+            ExprK::Unary { op, expr } => {
+                if *op == "not" {
+                    let x = self.expr(expr, Some(&TN::Bool), false, false);
+                    return self.mk(TK::No(caja(x)), TN::Bool, pos);
+                }
+                let esp_int = esp.map(|t| self.base(t));
+                let x = self.expr(expr, esp_int.as_ref(), false, false);
+                let ty = self.base(&x.ty);
+                let x = self.coercer(x, &ty, pos);
+                self.mk(TK::Neg(caja(x)), ty, pos)
+            }
+            ExprK::Bin { op, izq, der } => self.bin(op, izq, der, esp, pos),
+            ExprK::Field { base, nombre } => {
+                if let ExprK::Var(b) = &base.k
+                    && self.enums.contains_key(b)
+                    && self.buscar(b).is_none()
+                {
+                    let idx = self.enums[b].iter().position(|(v, _)| v == nombre).unwrap_or(0);
+                    return self.mk(TK::Variante(idx, vec![]), TN::Enum(b.clone()), pos);
+                }
+                let b = self.expr(base, None, false, false);
+                let TN::Rec(r) = self.base(&b.ty) else { return self.mk(TK::Unit, TN::Desconocido, pos) };
+                let rec = self.registros[&r];
+                let idx = rec.campos.iter().position(|c| &c.nombre == nombre).unwrap_or(0);
+                let ty = self.tn(&rec.campos[idx].tipo);
+                self.mk(TK::Campo(caja(b), idx), ty, pos)
+            }
+            ExprK::Index { base, idx } => {
+                let b = self.expr(base, None, false, false);
+                // El índice conserva su tipo: uno negativo es R0004 (fuera de la lista), como en el intérprete.
+                let i = self.expr(idx, Some(&TN::Int(U64)), false, false);
+                let bi = self.base(&i.ty);
+                let i = self.coercer(i, &bi, idx.pos);
+                let ty = match self.base(&b.ty) {
+                    TN::List(a) => *a,
+                    _ => TN::Desconocido,
+                };
+                self.mk(TK::Indice(caja(b), caja(i)), ty, pos)
+            }
+            ExprK::Try(x) => {
+                let v = self.expr(x, None, true, false);
+                let ty = match &v.ty {
+                    TN::Opt(a) | TN::Res(a, _) => (**a).clone(),
+                    _ => TN::Desconocido,
+                };
+                self.mk(TK::Prueba(caja(v)), ty, pos)
+            }
+            ExprK::RecordLit { nombre, campos } => {
+                let rec = self.registros[nombre];
+                let mut v = Vec::new();
+                for (fname, fe, _) in campos {
+                    let idx = rec.campos.iter().position(|c| &c.nombre == fname).unwrap_or(0);
+                    let ft = self.tn(&rec.campos[idx].tipo);
+                    let x = self.expr(fe, Some(&ft), true, false);
+                    let x = self.coercer(x, &ft, fe.pos);
+                    v.push((idx, x));
+                }
+                self.mk(TK::Registro(nombre.clone(), v), TN::Rec(nombre.clone()), pos)
+            }
+            ExprK::Call { callee, args } => self.llamada(callee, args, esp, pos),
+            ExprK::Method { recv, nombre, args } => self.metodo(recv, nombre, args, esp, pos),
+            ExprK::If { cond, then, els } => {
+                let c = self.expr(cond, Some(&TN::Bool), false, false);
+                let t = self.bloque(then, esp, consume, returning);
+                let Some(els) = els else {
+                    return self.mk(TK::Si(caja(c), t, None), TN::Unit, pos);
+                };
+                let esp2 = if esp.is_some() { esp.cloned() } else if t.ty != TN::Never { Some(t.ty.clone()) } else { None };
+                let mut eb = self.bloque(els, esp2.as_ref(), consume, returning);
+                let ty = if t.ty == TN::Never { eb.ty.clone() } else { t.ty.clone() };
+                if let Some(c2) = eb.cola.take() {
+                    let c2 = self.coercer(*c2, &ty, els.pos);
+                    eb.cola = Some(caja(c2));
+                }
+                self.mk(TK::Si(caja(c), t, Some(eb)), ty, pos)
+            }
+            ExprK::While { cond, cuerpo } => {
+                let c = self.expr(cond, Some(&TN::Bool), false, false);
+                let b = self.bloque(cuerpo, None, true, false);
+                self.mk(TK::Mientras(caja(c), b), TN::Unit, pos)
+            }
+            ExprK::For { var, inicio, fin, cuerpo } => {
+                if let Some(f) = fin {
+                    let (a, b) = self.lados(inicio, f, None);
+                    let ty = self.base(&a.ty);
+                    let ty = if matches!(ty, TN::Int(_)) { ty } else { TN::Int(I64) };
+                    let a = self.coercer(a, &ty, inicio.pos);
+                    let b = self.coercer(b, &ty, f.pos);
+                    self.ambitos.push(HashMap::new());
+                    let v = self.declarar(var, ty, false, Clase::Propia, pos);
+                    let c = self.bloque(cuerpo, None, true, false);
+                    self.ambitos.pop();
+                    return self.mk(TK::ParaRango(v, caja(a), caja(b), c), TN::Unit, pos);
+                }
+                let l = self.expr(inicio, None, false, false);
+                let el = match self.base(&l.ty) {
+                    TN::List(a) => *a,
+                    _ => TN::Desconocido,
+                };
+                let copia = raiz(inicio).is_some_and(|r| muta(&Expr { k: ExprK::Block(cuerpo.clone()), pos }, r));
+                self.ambitos.push(HashMap::new());
+                let v = self.declarar(var, el, false, if copia { Clase::Propia } else { Clase::Vista }, pos);
+                let c = self.bloque(cuerpo, None, true, false);
+                self.ambitos.pop();
+                self.mk(TK::ParaLista { var: v, lista: caja(l), cuerpo: c, copia }, TN::Unit, pos)
+            }
+            ExprK::Match { subj, brazos } => {
+                let s = self.expr(subj, None, false, false);
+                let copia = raiz(subj).is_some_and(|r| brazos.iter().any(|b| muta(&b.cuerpo, r)));
+                let mut ty: Option<TN> = esp.cloned();
+                let mut out = Vec::new();
+                for b in brazos {
+                    self.ambitos.push(HashMap::new());
+                    let p = self.patron(&b.patron, &s.ty, copia);
+                    let x = self.expr(&b.cuerpo, ty.as_ref(), consume, returning);
+                    self.ambitos.pop();
+                    if ty.is_none() && x.ty != TN::Never {
+                        ty = Some(x.ty.clone());
+                    }
+                    out.push((p, x));
+                }
+                let ty = ty.unwrap_or(TN::Never);
+                let out = out.into_iter().map(|(p, x)| {
+                    let xp = x.pos;
+                    (p, self.coercer(x, &ty, xp))
+                }).collect();
+                self.mk(TK::Segun { subj: caja(s), brazos: out, copia }, ty, pos)
+            }
+        }
+    }
+
+    fn bin(&mut self, op: &str, izq: &Expr, der: &Expr, esp: Option<&TN>, pos: Pos) -> TExpr {
+        if op == "and" || op == "or" {
+            let a = self.expr(izq, Some(&TN::Bool), false, false);
+            let b = self.expr(der, Some(&TN::Bool), false, false);
+            let k = if op == "and" { TK::Y(caja(a), caja(b)) } else { TK::O(caja(a), caja(b)) };
+            return self.mk(k, TN::Bool, pos);
+        }
+        let cmp = ["==", "!=", "<", "<=", ">", ">="].iter().find(|o| **o == op).copied();
+        if let Some(o) = cmp {
+            let (a, b) = self.lados(izq, der, None);
+            let (ba, bb) = (self.base(&a.ty), self.base(&b.ty));
+            let comun = match (&ba, &bb) {
+                (TN::Int(x), TN::Int(y)) => TN::Int(IntT::comun(*x, *y)),
+                _ => ba.clone(),
+            };
+            let a = self.coercer(a, &comun, izq.pos);
+            let b = self.coercer(b, &comun, der.pos);
+            return self.mk(TK::Cmp(o, caja(a), caja(b)), TN::Bool, pos);
+        }
+        let (a, b) = self.lados(izq, der, esp);
+        let (ba, bb) = (self.base(&a.ty), self.base(&b.ty));
+        if op == "+" && (ba == TN::Text || bb == TN::Text) {
+            return self.mk(TK::Concat(caja(a), caja(b)), TN::Text, pos);
+        }
+        let ty = if es_literal(izq) && !es_literal(der) { bb } else { ba };
+        let a = self.coercer(a, &ty, izq.pos);
+        let b = self.coercer(b, &ty, der.pos);
+        let o = ["+", "-", "*", "/", "%"].into_iter().find(|o| *o == op).unwrap_or("+");
+        self.mk(TK::Arit(o, caja(a), caja(b)), ty, pos)
+    }
+
+    fn variante_de(&self, enumeracion: &str, nombre: &str) -> Option<(usize, Vec<TN>)> {
+        let vs = self.enums.get(enumeracion)?;
+        let i = vs.iter().position(|(v, _)| v == nombre)?;
+        Some((i, vs[i].1.iter().map(|(_, t)| t.clone()).collect()))
+    }
+
+    fn constructor(&mut self, en: &str, nombre: &str, args: &[Arg], pos: Pos) -> TExpr {
+        let (idx, campos) = self.variante_de(en, nombre).unwrap_or((0, vec![]));
+        let mut v = Vec::new();
+        for (a, ft) in args.iter().zip(&campos) {
+            let x = self.expr(&a.expr, Some(ft), true, false);
+            v.push(self.coercer(x, ft, pos));
+        }
+        self.mk(TK::Variante(idx, v), TN::Enum(en.into()), pos)
+    }
+
+    fn llamada(&mut self, callee: &Expr, args: &[Arg], esp: Option<&TN>, pos: Pos) -> TExpr {
+        if let ExprK::Field { base, nombre } = &callee.k
+            && let ExprK::Var(b) = &base.k
+            && self.enums.contains_key(b)
+        {
+            return self.constructor(b, nombre, args, pos);
+        }
+        let ExprK::Var(name) = &callee.k else { return self.mk(TK::Unit, TN::Desconocido, pos) };
+        match name.as_str() {
+            "Some" => {
+                let inner = match esp {
+                    Some(TN::Opt(a)) if !a.tiene_desconocido() => Some((**a).clone()),
+                    _ => None,
+                };
+                let x = self.expr(&args[0].expr, inner.as_ref(), true, false);
+                let ty = inner.unwrap_or_else(|| x.ty.clone());
+                let x = self.coercer(x, &ty, args[0].pos);
+                return self.mk(TK::Variante(1, vec![x]), opt(ty), pos);
+            }
+            "Ok" | "Err" => {
+                let (a, b) = match esp {
+                    Some(TN::Res(a, b)) => ((**a).clone(), (**b).clone()),
+                    _ => (TN::Desconocido, TN::Desconocido),
+                };
+                let es_ok = name == "Ok";
+                let lado = if es_ok { a.clone() } else { b.clone() };
+                let x = self.expr(&args[0].expr, if lado == TN::Desconocido { None } else { Some(&lado) }, true, false);
+                let lado = if lado == TN::Desconocido { x.ty.clone() } else { lado };
+                let x = self.coercer(x, &lado, args[0].pos);
+                let ty = if es_ok { res(lado, b) } else { res(a, lado) };
+                return self.mk(TK::Variante(if es_ok { 0 } else { 1 }, vec![x]), ty, pos);
+            }
+            _ => {}
+        }
+        if let Some(r) = self.refinados.get(name).copied() {
+            let base = self.tn(&r.base);
+            let x = self.expr(&args[0].expr, Some(&base), true, false);
+            return self.coercer(x, &TN::Refin(name.clone()), pos);
+        }
+        let Some(f) = self.fns.get(name).copied() else { return self.mk(TK::Unit, TN::Desconocido, pos) };
+        let mut v = Vec::new();
+        for (a, p) in args.iter().zip(&f.params) {
+            let pt = self.tn(&p.tipo);
+            if p.modo == Modo::Own {
+                let x = self.expr(&a.expr, Some(&pt), true, false);
+                v.push(TArg { modo: Modo::Own, e: self.coercer(x, &pt, pos) });
+            } else {
+                let x = self.expr(&a.expr, None, false, false);
+                if self.base(&x.ty) != self.base(&pt) {
+                    self.e0901(a.pos, format!("no puedo prestar {} donde se pide {}: usa el mismo tipo", x.ty.nombre(), pt.nombre()));
+                }
+                v.push(TArg { modo: p.modo, e: x });
+            }
+        }
+        let ret = self.tn(&f.ret);
+        self.mk(TK::Llamada(name.clone(), v), ret, pos)
+    }
+
+    fn metodo(&mut self, recv: &Expr, nombre: &str, args: &[Arg], _esp: Option<&TN>, pos: Pos) -> TExpr {
+        if let ExprK::Var(b) = &recv.k
+            && self.enums.contains_key(b)
+            && self.buscar(b).is_none()
+        {
+            return self.constructor(b, nombre, args, pos);
+        }
+        let r = self.expr(recv, None, false, false);
+        let br = self.base(&r.ty);
+        if let TN::Key(kind) = &br {
+            let ret = metodo_llave(kind, nombre).map(|m| self.tn_de_ty(&Some(m.2))).unwrap_or(TN::Desconocido);
+            let mut v = Vec::new();
+            for a in args {
+                let x = self.expr(&a.expr, None, false, false);
+                let x = if nombre == "print" || self.base(&x.ty) == TN::Text {
+                    x
+                } else {
+                    let p = x.pos;
+                    self.mk(TK::ATexto(caja(x)), TN::Text, p)
+                };
+                v.push(x);
+            }
+            return self.mk(TK::Llave { kind: kind.clone(), metodo: nombre.into(), recv: caja(r), args: v }, ret, pos);
+        }
+        let el = match &br {
+            TN::List(a) | TN::Opt(a) => (**a).clone(),
+            TN::Res(a, _) => (**a).clone(),
+            _ => TN::Desconocido,
+        };
+        let (esp_arg, ret): (Option<TN>, TN) = match nombre {
+            "len" => (None, TN::Int(U64)),
+            "is_empty" | "is_some" | "is_none" | "is_ok" | "is_err" => (None, TN::Bool),
+            "push" => (Some(el.clone()), TN::Unit),
+            "pop" => (None, opt(el.clone())),
+            "get" => (Some(TN::Int(U64)), opt(el.clone())),
+            "contains" => (Some(if br == TN::Text { TN::Text } else { el.clone() }), TN::Bool),
+            "split" => (Some(TN::Text), lista(TN::Text)),
+            "lines" => (None, lista(TN::Text)),
+            "trim" | "to_upper" | "to_text" => (None, TN::Text),
+            "starts_with" => (Some(TN::Text), TN::Bool),
+            "parse_int" => (None, opt(TN::Int(I64))),
+            "unwrap_or" => (Some(el.clone()), el.clone()),
+            _ => (None, TN::Desconocido),
+        };
+        let mutates = nombre == "push";
+        let mut v = Vec::new();
+        for a in args {
+            let x = self.expr(&a.expr, esp_arg.as_ref(), mutates || nombre == "unwrap_or", false);
+            let x = match &esp_arg {
+                Some(_) if nombre == "get" => {
+                    let bx = self.base(&x.ty);
+                    self.coercer(x, &bx, a.pos)
+                }
+                Some(t) => self.coercer(x, t, a.pos),
+                None => x,
+            };
+            v.push(x);
+        }
+        if nombre == "to_text" {
+            return self.mk(TK::ATexto(caja(r)), TN::Text, pos);
+        }
+        self.mk(TK::Metodo { nombre: nombre.into(), recv: caja(r), args: v }, ret, pos)
+    }
+
+    fn patron(&mut self, p: &Patron, t: &TN, copia: bool) -> TPatron {
+        match &p.k {
+            PatronK::Wild => TPatron::Comodin,
+            PatronK::Bind(n) => TPatron::Liga(self.declarar(n, t.clone(), false, if copia { Clase::Propia } else { Clase::Vista }, p.pos)),
+            PatronK::Lit(l) => TPatron::Lit(l.clone()),
+            PatronK::Variant { enumeracion, nombre, subs } => {
+                let bt = self.base(t);
+                let (idx, campos) = match (&bt, nombre.as_str()) {
+                    (TN::Opt(a), "Some") => (1, vec![(**a).clone()]),
+                    (TN::Opt(_), _) => (0, vec![]),
+                    (TN::Res(a, _), "Ok") => (0, vec![(**a).clone()]),
+                    (TN::Res(_, b), _) => (1, vec![(**b).clone()]),
+                    (TN::Enum(en), _) => self.variante_de(enumeracion.as_deref().unwrap_or(en), nombre).unwrap_or((0, vec![])),
+                    _ => (0, vec![]),
+                };
+                let subs = subs.iter().zip(&campos).map(|(s, ft)| self.patron(s, ft, copia)).collect();
+                TPatron::Variante(idx, subs)
+            }
+        }
+    }
+
+    fn bloque(&mut self, b: &Bloque, esp: Option<&TN>, consume: bool, returning: bool) -> TBloque {
+        self.ambitos.push(HashMap::new());
+        let mut stmts = Vec::new();
+        let mut diverge = false;
+        for s in &b.stmts {
+            let t = self.stmt(s);
+            diverge = match &t {
+                TStmt::Devuelve(..) => true,
+                TStmt::Expr(e) => e.ty == TN::Never,
+                _ => false,
+            };
+            stmts.push(t);
+        }
+        let cola = b.cola.as_ref().map(|c| caja(self.expr(c, esp, consume, returning)));
+        self.ambitos.pop();
+        let ty = match &cola {
+            Some(c) => c.ty.clone(),
+            None if diverge => TN::Never,
+            None => TN::Unit,
+        };
+        TBloque { stmts, cola, ty }
+    }
+
+    fn stmt(&mut self, s: &Stmt) -> TStmt {
+        match s {
+            Stmt::Let { nombre, mutable, ann, valor, pos } => {
+                let at = ann.as_ref().map(|a| self.tn(a));
+                let v = self.expr(valor, at.as_ref(), true, false);
+                let (v, ty) = match at {
+                    Some(t) => (self.coercer(v, &t, *pos), t),
+                    None => {
+                        let ty = v.ty.clone();
+                        (v, ty)
+                    }
+                };
+                let id = self.declarar(nombre, ty, *mutable, Clase::Propia, *pos);
+                TStmt::Let(id, v)
+            }
+            Stmt::Assign { destino, valor, pos } => {
+                let d = self.expr(destino, None, false, false);
+                let dt = d.ty.clone();
+                let v = self.expr(valor, Some(&dt), true, false);
+                let v = self.coercer(v, &dt, *pos);
+                TStmt::Asigna(d, v, *pos)
+            }
+            Stmt::Return { valor, pos } => {
+                let ret = self.ret.clone();
+                let v = valor.as_ref().map(|v| {
+                    let x = self.expr(v, Some(&ret), true, true);
+                    let p = x.pos;
+                    self.coercer(x, &ret, p)
+                });
+                TStmt::Devuelve(v, *pos)
+            }
+            Stmt::Expr { expr, .. } => TStmt::Expr(self.expr(expr, None, true, false)),
+        }
+    }
+
+    fn contrato(&mut self, c: &Contrato) -> TContrato {
+        let e = self.expr(&c.expr, Some(&TN::Bool), false, false);
+        let texto = c.frase.clone().filter(|s| !s.is_empty()).unwrap_or_else(|| fmt_expr(&c.expr));
+        TContrato { expr: e, frase: c.frase.clone(), texto, pos: c.expr.pos }
+    }
+
+    fn funcion(&mut self, f: &Funcion) -> TFuncion {
+        self.locales.clear();
+        self.olds.clear();
+        self.ambitos = vec![HashMap::new()];
+        self.ret = self.tn(&f.ret);
+        for p in &f.params {
+            let t = self.tn(&p.tipo);
+            let clase = match p.modo {
+                Modo::Own => Clase::Propia,
+                Modo::Ref => Clase::Ref,
+                Modo::Mut => Clase::Mut,
+            };
+            self.declarar(&p.nombre, t, p.modo == Modo::Mut, clase, p.pos);
+        }
+        let requires = f.requires.iter().map(|c| self.contrato(c)).collect();
+        let mut resultado = None;
+        let ensures = if f.ensures.is_empty() {
+            vec![]
+        } else {
+            self.ambitos.push(HashMap::new());
+            let r = self.ret.clone();
+            resultado = Some(self.declarar("result", r, false, Clase::Vista, f.pos));
+            let v = f.ensures.iter().map(|c| self.contrato(c)).collect();
+            self.ambitos.pop();
+            v
+        };
+        let pos_ret = f.cuerpo.cola.as_ref().map(|c| c.pos).unwrap_or(f.pos);
+        let ret = self.ret.clone();
+        let mut cuerpo = self.bloque(&f.cuerpo, Some(&ret), true, true);
+        if let Some(c) = cuerpo.cola.take() {
+            cuerpo.cola = Some(caja(self.coercer(*c, &ret, pos_ret)));
+        }
+        TFuncion {
+            nombre: f.nombre.clone(),
+            params: f.params.iter().map(|p| p.modo).collect(),
+            ret,
+            pos_ret,
+            locales: std::mem::take(&mut self.locales),
+            requires,
+            ensures,
+            olds: std::mem::take(&mut self.olds),
+            resultado,
+            cuerpo,
+            pos: f.pos,
+        }
+    }
+}
+
+/// Tipa un programa que el comprobador ya aceptó.
+pub fn tipar(p: &Programa) -> Result<TPrograma, Vec<Diag>> {
+    let mut t = Tipador {
+        registros: HashMap::new(),
+        enums: HashMap::new(),
+        refinados: HashMap::new(),
+        fns: HashMap::new(),
+        errores: vec![],
+        locales: vec![],
+        ambitos: vec![],
+        ret: TN::Unit,
+        olds: vec![],
+    };
+    for it in &p.items {
+        match it {
+            Item::Fn(f) => {
+                t.fns.insert(f.nombre.clone(), f);
+            }
+            Item::Registro(r) => {
+                t.registros.insert(r.nombre.clone(), r);
+            }
+            Item::Refinado(r) => {
+                t.refinados.insert(r.nombre.clone(), r);
+            }
+            Item::Enum(e) => {
+                t.enums.insert(e.nombre.clone(), vec![]);
+            }
+        }
+    }
+    for (n, _) in preludio() {
+        t.enums.insert(n, vec![]);
+    }
+    // Con todos los nombres conocidos, los campos de cada variante.
+    let mut enums = Vec::new();
+    for (n, vs) in preludio() {
+        let vs: VariantesN = vs.iter().map(|(v, f)| (v.clone(), f.iter().map(|(c, ty)| (c.clone(), t.tn_de_ty(ty))).collect())).collect();
+        enums.push((n, vs));
+    }
+    for it in &p.items {
+        if let Item::Enum(e) = it {
+            let vs = e.variantes.iter().map(|v| (v.nombre.clone(), v.campos.iter().map(|c| (c.nombre.clone(), t.tn(&c.tipo))).collect())).collect();
+            enums.push((e.nombre.clone(), vs));
+        }
+    }
+    for (n, vs) in &enums {
+        t.enums.insert(n.clone(), vs.clone());
+    }
+    let mut refinados = Vec::new();
+    for it in &p.items {
+        if let Item::Refinado(r) = it {
+            t.locales.clear();
+            t.ambitos = vec![HashMap::new()];
+            let base = t.tn(&r.base);
+            t.declarar("value", base.clone(), false, Clase::Vista, r.pos);
+            let pred = t.expr(&r.pred, Some(&TN::Bool), false, false);
+            refinados.push(TRefinado { nombre: r.nombre.clone(), base, pred, locales: std::mem::take(&mut t.locales) });
+        }
+    }
+    let mut funciones = Vec::new();
+    for it in &p.items {
+        if let Item::Fn(f) = it {
+            funciones.push(t.funcion(f));
+        }
+    }
+    if !t.errores.is_empty() {
+        return Err(t.errores);
+    }
+    let registros = p.items.iter().filter_map(|i| match i {
+        Item::Registro(r) => Some((r.nombre.clone(), r.campos.iter().map(|c| (c.nombre.clone(), t.tn(&c.tipo))).collect())),
+        _ => None,
+    }).collect();
+    let enums = enums.into_iter().map(|(n, vs)| (n, vs.into_iter().map(|(v, f)| (v, f.into_iter().map(|(_, t)| t).collect())).collect())).collect();
+    Ok(TPrograma { nombre: p.nombre.clone(), nivel: p.nivel, funciones, registros, enums, refinados })
+}

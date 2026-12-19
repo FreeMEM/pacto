@@ -1,0 +1,522 @@
+{
+ "archivo": "ejemplos/gastos.pacto",
+ "fuente": "module ejemplos.gastos\n\ntype Expense {\n    concept: Text,\n    cents: U64,\n}\n\nenum ParseError {\n    BadLine(line: Text),\n    BadAmount(text: Text),\n}\n\n/// Convierte una línea \"Café;180\" en un gasto.\nfn parse_line(line: ref Text) -> Result[Expense, ParseError] {\n    let parts = line.split(\";\");\n    if parts.len() != 2 {\n        return Err(ParseError.BadLine(line.to_text()));\n    }\n    let amount = match parts[1].trim().parse_int() {\n        Some(n) => n,\n        None => {\n            return Err(ParseError.BadAmount(parts[1]));\n        },\n    };\n    Ok(Expense { concept: parts[0].trim(), cents: amount })\n}\n\n/// Suma de los importes en céntimos.\nfn total(expenses: ref List[Expense]) -> U64 {\n    let mut sum: U64 = 0;\n    for e in expenses {\n        sum += e.cents;\n    }\n    sum\n}\n\n/// Escribe un número de 0 a 99 con dos cifras, como en \"05\".\nfn two_digits(n: U64) -> Text\n    requires n < 100 \"solo números de dos cifras\"\n{\n    if n < 10 { \"0\" + n.to_text() } else { n.to_text() }\n}\n\n/// Lee datos/gastos.csv, avisa de las líneas malas y escribe el total.\nfn main(out: Key[Console], disk: Key[FsRead]) -> Result[(), IoError]\n    effects { console.print, fs.read }\n{\n    // Restringe la llave: desde aquí solo se puede leer dentro de datos/.\n    let data = disk.restrict(\"datos\");\n    let text = data.read_text(\"gastos.csv\")?;\n    let mut expenses: List[Expense] = [];\n    for line in text.lines() {\n        if line.starts_with(\"#\") or line.trim().is_empty() {\n            out.print(\"(comentario)\");\n        } else {\n            match parse_line(ref line) {\n                Ok(e) => expenses.push(e),\n                Err(ParseError.BadLine(l)) => out.print(\"Línea ignorada: \" + l),\n                Err(ParseError.BadAmount(t)) => out.print(\"Importe no válido: \" + t),\n            }\n        }\n    }\n    let t = total(ref expenses);\n    out.print(expenses.len().to_text() + \" gastos, total \" + (t / 100).to_text() + \",\" + two_digits(t % 100) + \" €\");\n    Ok(())\n}\n",
+ "modelo": {
+  "modulo": "ejemplos.gastos",
+  "nivel": 1,
+  "funciones": [
+   {
+    "nombre": "parse_line",
+    "pub": false,
+    "doc": "Convierte una línea \"Café;180\" en un gasto.",
+    "linea": 14,
+    "parametros": [
+     {
+      "nombre": "line",
+      "modo": "ref",
+      "tipo": "Text"
+     }
+    ],
+    "devuelve": "Result[Expense, ParseError]",
+    "efectos": [],
+    "pura": true,
+    "requires": [],
+    "ensures": [],
+    "restricciones": [],
+    "usos_de_llave": [],
+    "llamadas": [],
+    "explicacion": [
+     "Convierte una línea \"Café;180\" en un gasto.",
+     "Recibe line (Text, prestado para leer).",
+     "Devuelve Result[Expense, ParseError].",
+     "Es pura: no toca pantalla, teclado, disco ni reloj."
+    ]
+   },
+   {
+    "nombre": "total",
+    "pub": false,
+    "doc": "Suma de los importes en céntimos.",
+    "linea": 29,
+    "parametros": [
+     {
+      "nombre": "expenses",
+      "modo": "ref",
+      "tipo": "List[Expense]"
+     }
+    ],
+    "devuelve": "U64",
+    "efectos": [],
+    "pura": true,
+    "requires": [],
+    "ensures": [],
+    "restricciones": [],
+    "usos_de_llave": [],
+    "llamadas": [],
+    "explicacion": [
+     "Suma de los importes en céntimos.",
+     "Recibe expenses (List[Expense], prestado para leer).",
+     "Devuelve U64.",
+     "Es pura: no toca pantalla, teclado, disco ni reloj."
+    ]
+   },
+   {
+    "nombre": "two_digits",
+    "pub": false,
+    "doc": "Escribe un número de 0 a 99 con dos cifras, como en \"05\".",
+    "linea": 38,
+    "parametros": [
+     {
+      "nombre": "n",
+      "modo": "own",
+      "tipo": "U64"
+     }
+    ],
+    "devuelve": "Text",
+    "efectos": [],
+    "pura": true,
+    "requires": [
+     {
+      "codigo": "n < 100",
+      "frase": "solo números de dos cifras"
+     }
+    ],
+    "ensures": [],
+    "restricciones": [],
+    "usos_de_llave": [],
+    "llamadas": [],
+    "explicacion": [
+     "Escribe un número de 0 a 99 con dos cifras, como en \"05\".",
+     "Recibe n (U64, se le entrega).",
+     "Devuelve Text.",
+     "Es pura: no toca pantalla, teclado, disco ni reloj.",
+     "Exige: solo números de dos cifras."
+    ]
+   },
+   {
+    "nombre": "main",
+    "pub": false,
+    "doc": "Lee datos/gastos.csv, avisa de las líneas malas y escribe el total.",
+    "linea": 45,
+    "parametros": [
+     {
+      "nombre": "out",
+      "modo": "own",
+      "tipo": "Key[Console]"
+     },
+     {
+      "nombre": "disk",
+      "modo": "own",
+      "tipo": "Key[FsRead]"
+     }
+    ],
+    "devuelve": "Result[(), IoError]",
+    "efectos": [
+     "console.print",
+     "fs.read"
+    ],
+    "pura": false,
+    "requires": [],
+    "ensures": [],
+    "restricciones": [
+     {
+      "de": "disk",
+      "a": "data",
+      "llave": "FsRead",
+      "carpeta": "datos",
+      "linea": 49
+     }
+    ],
+    "usos_de_llave": [
+     {
+      "variable": "data",
+      "llave": "FsRead",
+      "metodo": "read_text",
+      "efecto": "fs.read",
+      "linea": 50
+     },
+     {
+      "variable": "out",
+      "llave": "Console",
+      "metodo": "print",
+      "efecto": "console.print",
+      "linea": 64
+     }
+    ],
+    "llamadas": [
+     {
+      "fn": "parse_line",
+      "args": [
+       {
+        "parametro": "line",
+        "modo": "ref",
+        "expresion": "line",
+        "llave": false,
+        "tipo_llave": null
+       }
+      ],
+      "linea": 56
+     },
+     {
+      "fn": "total",
+      "args": [
+       {
+        "parametro": "expenses",
+        "modo": "ref",
+        "expresion": "expenses",
+        "llave": false,
+        "tipo_llave": null
+       }
+      ],
+      "linea": 63
+     },
+     {
+      "fn": "two_digits",
+      "args": [
+       {
+        "parametro": "n",
+        "modo": "own",
+        "expresion": "t % 100",
+        "llave": false,
+        "tipo_llave": null
+       }
+      ],
+      "linea": 64
+     }
+    ],
+    "explicacion": [
+     "Lee datos/gastos.csv, avisa de las líneas malas y escribe el total.",
+     "Recibe out, una llave de la consola y disk, una llave de lectura de disco.",
+     "Devuelve Result[(), IoError].",
+     "Puede escribir en pantalla y leer archivos.",
+     "Limita su llave de lectura de disco a la carpeta datos/.",
+     "Usa parse_line, total y two_digits."
+    ]
+   }
+  ],
+  "tipos": [
+   {
+    "nombre": "Expense",
+    "clase": "record"
+   },
+   {
+    "nombre": "ParseError",
+    "clase": "enum"
+   }
+  ],
+  "llaves_pedidas": [
+   "Console",
+   "FsRead"
+  ]
+ },
+ "eventos": [
+  {
+   "id": 0,
+   "t": "llamada",
+   "nivel": 0,
+   "fn": "main",
+   "desde": null,
+   "args": {
+    "out": {
+     "modo": "own",
+     "valor": "<llave Console>"
+    },
+    "disk": {
+     "modo": "own",
+     "valor": "<llave FsRead: raíz>"
+    }
+   }
+  },
+  {
+   "id": 1,
+   "t": "restriccion",
+   "nivel": 1,
+   "fn": "main",
+   "llave": "<llave FsRead: raíz>",
+   "variable": "disk",
+   "nueva": "<llave FsRead: datos/>"
+  },
+  {
+   "id": 2,
+   "t": "efecto",
+   "nivel": 1,
+   "fn": "main",
+   "efecto": "fs.read",
+   "metodo": "read_text",
+   "llave": "<llave FsRead: datos/>",
+   "variable": "data",
+   "detalle": [
+    "\"gastos.csv\""
+   ],
+   "resultado": "Ok(\"# concepto;céntimos\nCafé;180\nLibro de Rust;3995\nesta línea está mal\nCine;850\nTaxi;abc…"
+  },
+  {
+   "id": 3,
+   "t": "efecto",
+   "nivel": 1,
+   "fn": "main",
+   "efecto": "console.print",
+   "metodo": "print",
+   "llave": "<llave Console>",
+   "variable": "out",
+   "detalle": [
+    "\"(comentario)\""
+   ],
+   "resultado": "()"
+  },
+  {
+   "id": 4,
+   "t": "llamada",
+   "nivel": 1,
+   "fn": "parse_line",
+   "desde": "main",
+   "args": {
+    "line": {
+     "modo": "ref",
+     "valor": "\"Café;180\""
+    }
+   }
+  },
+  {
+   "id": 5,
+   "t": "retorno",
+   "nivel": 1,
+   "fn": "parse_line",
+   "valor": "Ok(Expense { concept: \"Café\", cents: 180 })"
+  },
+  {
+   "id": 6,
+   "t": "cambio",
+   "nivel": 1,
+   "fn": "main",
+   "var": "expenses",
+   "destino": "expenses.push(…)",
+   "valor": "[Expense { concept: \"Café\", cents: 180 }]"
+  },
+  {
+   "id": 7,
+   "t": "llamada",
+   "nivel": 1,
+   "fn": "parse_line",
+   "desde": "main",
+   "args": {
+    "line": {
+     "modo": "ref",
+     "valor": "\"Libro de Rust;3995\""
+    }
+   }
+  },
+  {
+   "id": 8,
+   "t": "retorno",
+   "nivel": 1,
+   "fn": "parse_line",
+   "valor": "Ok(Expense { concept: \"Libro de Rust\", cents: 3995 })"
+  },
+  {
+   "id": 9,
+   "t": "cambio",
+   "nivel": 1,
+   "fn": "main",
+   "var": "expenses",
+   "destino": "expenses.push(…)",
+   "valor": "[Expense { concept: \"Café\", cents: 180 }, Expense { concept: \"Libro de Rust\", cents: 3995…"
+  },
+  {
+   "id": 10,
+   "t": "llamada",
+   "nivel": 1,
+   "fn": "parse_line",
+   "desde": "main",
+   "args": {
+    "line": {
+     "modo": "ref",
+     "valor": "\"esta línea está mal\""
+    }
+   }
+  },
+  {
+   "id": 11,
+   "t": "retorno",
+   "nivel": 1,
+   "fn": "parse_line",
+   "valor": "Err(ParseError.BadLine(\"esta línea está mal\"))"
+  },
+  {
+   "id": 12,
+   "t": "efecto",
+   "nivel": 1,
+   "fn": "main",
+   "efecto": "console.print",
+   "metodo": "print",
+   "llave": "<llave Console>",
+   "variable": "out",
+   "detalle": [
+    "\"Línea ignorada: esta línea está mal\""
+   ],
+   "resultado": "()"
+  },
+  {
+   "id": 13,
+   "t": "llamada",
+   "nivel": 1,
+   "fn": "parse_line",
+   "desde": "main",
+   "args": {
+    "line": {
+     "modo": "ref",
+     "valor": "\"Cine;850\""
+    }
+   }
+  },
+  {
+   "id": 14,
+   "t": "retorno",
+   "nivel": 1,
+   "fn": "parse_line",
+   "valor": "Ok(Expense { concept: \"Cine\", cents: 850 })"
+  },
+  {
+   "id": 15,
+   "t": "cambio",
+   "nivel": 1,
+   "fn": "main",
+   "var": "expenses",
+   "destino": "expenses.push(…)",
+   "valor": "[Expense { concept: \"Café\", cents: 180 }, Expense { concept: \"Libro de Rust\", cents: 3995…"
+  },
+  {
+   "id": 16,
+   "t": "llamada",
+   "nivel": 1,
+   "fn": "parse_line",
+   "desde": "main",
+   "args": {
+    "line": {
+     "modo": "ref",
+     "valor": "\"Taxi;abc\""
+    }
+   }
+  },
+  {
+   "id": 17,
+   "t": "retorno",
+   "nivel": 1,
+   "fn": "parse_line",
+   "valor": "Err(ParseError.BadAmount(\"abc\"))"
+  },
+  {
+   "id": 18,
+   "t": "efecto",
+   "nivel": 1,
+   "fn": "main",
+   "efecto": "console.print",
+   "metodo": "print",
+   "llave": "<llave Console>",
+   "variable": "out",
+   "detalle": [
+    "\"Importe no válido: abc\""
+   ],
+   "resultado": "()"
+  },
+  {
+   "id": 19,
+   "t": "llamada",
+   "nivel": 1,
+   "fn": "total",
+   "desde": "main",
+   "args": {
+    "expenses": {
+     "modo": "ref",
+     "valor": "[Expense { concept: \"Café\", cents: 180 }, Expense { concept: \"Libro de Rust\", cents: 3995…"
+    }
+   }
+  },
+  {
+   "id": 20,
+   "t": "cambio",
+   "nivel": 2,
+   "fn": "total",
+   "var": "sum",
+   "destino": "sum",
+   "valor": "180"
+  },
+  {
+   "id": 21,
+   "t": "cambio",
+   "nivel": 2,
+   "fn": "total",
+   "var": "sum",
+   "destino": "sum",
+   "valor": "4175"
+  },
+  {
+   "id": 22,
+   "t": "cambio",
+   "nivel": 2,
+   "fn": "total",
+   "var": "sum",
+   "destino": "sum",
+   "valor": "5025"
+  },
+  {
+   "id": 23,
+   "t": "retorno",
+   "nivel": 1,
+   "fn": "total",
+   "valor": "5025"
+  },
+  {
+   "id": 24,
+   "t": "llamada",
+   "nivel": 1,
+   "fn": "two_digits",
+   "desde": "main",
+   "args": {
+    "n": {
+     "modo": "own",
+     "valor": "25"
+    }
+   }
+  },
+  {
+   "id": 25,
+   "t": "contrato",
+   "nivel": 2,
+   "fn": "two_digits",
+   "clase": "requires",
+   "texto": "solo números de dos cifras",
+   "ok": true
+  },
+  {
+   "id": 26,
+   "t": "retorno",
+   "nivel": 1,
+   "fn": "two_digits",
+   "valor": "\"25\""
+  },
+  {
+   "id": 27,
+   "t": "efecto",
+   "nivel": 1,
+   "fn": "main",
+   "efecto": "console.print",
+   "metodo": "print",
+   "llave": "<llave Console>",
+   "variable": "out",
+   "detalle": [
+    "\"3 gastos, total 50,25 €\""
+   ],
+   "resultado": "()"
+  },
+  {
+   "id": 28,
+   "t": "retorno",
+   "nivel": 0,
+   "fn": "main",
+   "valor": "Ok(())"
+  }
+ ],
+ "salida": "(comentario)\nLínea ignorada: esta línea está mal\nImporte no válido: abc\n3 gastos, total 50,25 €\n",
+ "codigo": 0,
+ "diagnosticos": []
+}

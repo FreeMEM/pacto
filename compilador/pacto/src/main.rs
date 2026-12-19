@@ -1,0 +1,227 @@
+//! La orden `pacto`: check, run, resumen, explica, modelo y traza, como el prototipo de Python, y build (nativo).
+
+mod construir;
+mod salida;
+
+use pacto_sintaxis::{analizar, ast::Programa, Diag};
+use pacto_ejecutar::Interprete;
+use serde_json::{json, Value};
+use std::io::{BufRead, Read, Write};
+use std::path::Path;
+use std::process::ExitCode;
+
+pub const USO: &str = "Uso:
+  pacto check   programa.pacto [--json]
+  pacto run     programa.pacto [--json] [--root CARPETA] [--deny LLAVE ...] [--limite SEGUNDOS]
+  pacto resumen programa.pacto
+  pacto explica programa.pacto
+  pacto modelo  programa.pacto
+  pacto traza   programa.pacto [--root CARPETA] [--deny LLAVE ...] [--stdin] [--limite SEGUNDOS]
+  pacto build   programa.pacto [-o SALIDA] [--target x86_64|aarch64] [--emit-llvm]
+
+--limite corta con R0010 el programa que pase de esos segundos sin terminar. run no tiene plazo si no se pide;
+traza, 10 s (como el patio de juegos).";
+
+/// Fuente, programa (si se pudo analizar), errores y avisos.
+pub struct Frente {
+    pub fuente: String,
+    pub prog: Option<Programa>,
+    pub errores: Vec<Diag>,
+    pub avisos: Vec<Diag>,
+}
+
+pub fn frente(fuente: String) -> Frente {
+    match analizar(&fuente) {
+        Err(e) => Frente { fuente, prog: None, errores: vec![e], avisos: vec![] },
+        Ok(p) => {
+            let (errores, avisos) = pacto_comprobar::comprobar(&p, "");
+            Frente { fuente, prog: Some(p), errores, avisos }
+        }
+    }
+}
+
+/// `pacto resumen`: el manifiesto (llaves que pide) y la firma de cada función.
+fn resumen(path: &str, f: &Frente) -> u8 {
+    let Some(prog) = &f.prog else {
+        salida::informe(path, &f.fuente, &f.errores, &f.avisos, false, None);
+        return 1;
+    };
+    println!("módulo {} · nivel {}", prog.nombre, prog.nivel);
+    let fns: Vec<&pacto_sintaxis::ast::Funcion> = prog.items.iter().filter_map(|i| match i {
+        pacto_sintaxis::ast::Item::Fn(f) => Some(f),
+        _ => None,
+    }).collect();
+    if let Some(main) = fns.iter().find(|f| f.nombre == "main") {
+        let keys: Vec<&str> = main.params.iter().filter(|p| !p.tipo.args.is_empty()).map(|p| p.tipo.args[0].nombre.as_str()).collect();
+        println!("llaves que pide al sistema: {}", if keys.is_empty() { "ninguna".into() } else { keys.join(", ") });
+    }
+    for it in fns {
+        let effs: Vec<&str> = it.efectos.iter().map(|e| e.0.as_str()).collect();
+        let effs = if effs.is_empty() { "pura".into() } else { effs.join(", ") };
+        let modes: Vec<String> = it.params.iter().map(|p| {
+            let m = if p.modo == pacto_sintaxis::ast::Modo::Own { String::new() } else { format!("{} ", p.modo.as_str()) };
+            format!("{}: {m}{}", p.nombre, pacto_sintaxis::fmt_tipo(&p.tipo))
+        }).collect();
+        let contratos = if it.requires.is_empty() && it.ensures.is_empty() {
+            String::new()
+        } else {
+            format!(" · {} requires, {} ensures", it.requires.len(), it.ensures.len())
+        };
+        println!("  {}fn {}({}) -> {}  · efectos: {effs}{contratos}", if it.publica { "pub " } else { "" }, it.nombre,
+                 modes.join(", "), pacto_sintaxis::fmt_tipo(&it.ret));
+    }
+    if f.errores.is_empty() { 0 } else { 1 }
+}
+
+/// Plazo por defecto de `traza`, en segundos (el mismo que el patio de juegos).
+const LIMITE_TRAZA: f64 = 10.0;
+
+/// Ejecuta `main` con la salida y la entrada dadas: eventos, código y diagnóstico de fallo si lo hubo.
+fn ejecutar(prog: &Programa, raiz: &str, negar: &[String], limite: Option<f64>, salida: Box<dyn Write + '_>,
+            entrada: Box<dyn BufRead + '_>) -> (Vec<Value>, pacto_ejecutar::Final) {
+    let mut it = Interprete::nuevo(prog, Path::new(raiz), salida, entrada, limite);
+    let r = it.ejecutar_main(negar);
+    (std::mem::take(&mut it.eventos), r)
+}
+
+/// `trace_src` del prototipo: comprueba, ejecuta si se puede y lo devuelve todo en un JSON.
+fn traza(path: &str, f: &Frente, raiz: &str, negar: &[String], entrada: String, limite: f64) -> Value {
+    let Some(prog) = &f.prog else {
+        let diags: Vec<Value> = f.errores.iter().map(|e| salida::diag_json(e, path, "error")).collect();
+        return json!({"archivo": path, "fuente": f.fuente, "modelo": null, "eventos": [], "salida": "", "diagnosticos": diags});
+    };
+    let modelo = pacto_comprobar::modelo::modelo(prog);
+    let mut diags: Vec<Value> = f.errores.iter().map(|e| salida::diag_json(e, path, "error")).collect();
+    diags.extend(f.avisos.iter().map(|w| salida::diag_json(w, path, "aviso")));
+    let mut eventos = Vec::new();
+    let mut out: Vec<u8> = Vec::new();
+    let codigo: Value = if !f.errores.is_empty() {
+        json!(1)
+    } else {
+        let (ev, r) = ejecutar(prog, raiz, negar, Some(limite), Box::new(&mut out), Box::new(std::io::Cursor::new(entrada.into_bytes())));
+        eventos = ev;
+        match r {
+            Ok((c, err)) => {
+                if let Some(e) = err {
+                    out.extend_from_slice(format!("main terminó con error: {e}\n").as_bytes());
+                }
+                json!(c)
+            }
+            Err(d) => {
+                diags.push(salida::diag_json(&d, path, "ejecucion"));
+                json!(3)
+            }
+        }
+    };
+    json!({"archivo": path, "fuente": f.fuente, "modelo": modelo, "eventos": eventos,
+           "salida": String::from_utf8_lossy(&out), "codigo": codigo, "diagnosticos": diags})
+}
+
+fn main() -> ExitCode {
+    // Pila grande: la recursión de Pacto llega a 2000 llamadas anidadas antes de cortar con R0009.
+    let hilo = std::thread::Builder::new().stack_size(1 << 30).spawn(principal).expect("hilo principal");
+    hilo.join().unwrap_or(ExitCode::from(101))
+}
+
+fn principal() -> ExitCode {
+    let argv: Vec<String> = std::env::args().skip(1).collect();
+    if argv.first().is_some_and(|a| a == "build") {
+        return construir::build(&argv);
+    }
+    const ORDENES: [&str; 6] = ["check", "run", "resumen", "explica", "modelo", "traza"];
+    if argv.len() < 2 || !ORDENES.contains(&argv[0].as_str()) {
+        eprintln!("{USO}");
+        return ExitCode::from(2);
+    }
+    let (cmd, path) = (argv[0].as_str(), argv[1].as_str());
+    let como_json = argv.iter().any(|a| a == "--json");
+    let fuente = match std::fs::read_to_string(path) {
+        Ok(s) => s,
+        Err(e) => {
+            eprintln!("no puedo leer {path}: {e}");
+            return ExitCode::from(1);
+        }
+    };
+    let (mut raiz, mut negar, mut limite) = (".".to_string(), Vec::new(), None);
+    let mut i = 2;
+    while i < argv.len() {
+        match argv[i].as_str() {
+            "--root" => {
+                raiz = argv.get(i + 1).cloned().unwrap_or_default();
+                i += 2;
+            }
+            "--limite" => {
+                match argv.get(i + 1).and_then(|s| s.trim().parse::<f64>().ok()) {
+                    Some(l) => limite = Some(l),
+                    None => {
+                        eprintln!("--limite pide un número de segundos");
+                        return ExitCode::from(2);
+                    }
+                }
+                i += 2;
+            }
+            "--deny" => {
+                negar.extend(argv.get(i + 1).cloned());
+                i += 2;
+            }
+            _ => i += 1,
+        }
+    }
+    let f = frente(fuente);
+    if cmd == "traza" {
+        let mut entrada = String::new();
+        if argv.iter().any(|a| a == "--stdin") {
+            let _ = std::io::stdin().read_to_string(&mut entrada);
+        }
+        let v = traza(path, &f, &raiz, &negar, entrada, limite.unwrap_or(LIMITE_TRAZA));
+        println!("{}", salida::json_con_sangria(&v, 1));
+        return ExitCode::from(if f.prog.is_none() { 1 } else { 0 });
+    }
+    if cmd == "resumen" {
+        return ExitCode::from(resumen(path, &f));
+    }
+    if cmd == "explica" || cmd == "modelo" {
+        let Some(prog) = &f.prog else {
+            salida::informe(path, &f.fuente, &f.errores, &f.avisos, false, None);
+            return ExitCode::from(1);
+        };
+        let m = pacto_comprobar::modelo::modelo(prog);
+        if cmd == "explica" {
+            println!("{}", pacto_comprobar::modelo::explicar(&m));
+        } else {
+            println!("{}", salida::json_con_sangria(&m, 2));
+        }
+        return ExitCode::from(0);
+    }
+    if !f.errores.is_empty() || cmd == "check" {
+        salida::informe(path, &f.fuente, &f.errores, &f.avisos, como_json, None);
+        if !como_json && f.errores.is_empty() {
+            let n = f.avisos.len();
+            eprintln!("{path}: correcto{}", if n > 0 { format!(" ({n} aviso(s))") } else { String::new() });
+        }
+        return ExitCode::from(if f.errores.is_empty() { 0 } else { 1 });
+    }
+    if !f.avisos.is_empty() && !como_json {
+        salida::informe(path, &f.fuente, &[], &f.avisos, false, None);
+    }
+    let prog = f.prog.as_ref().unwrap();
+    let stdin = std::io::stdin();
+    let (_, r) = ejecutar(prog, &raiz, &negar, limite, Box::new(std::io::stdout()), Box::new(stdin.lock()));
+    match r {
+        Err(d) => {
+            if como_json {
+                let v = json!({"archivo": path, "ok": false, "diagnosticos": [salida::diag_json(&d, path, "ejecucion")]});
+                println!("{}", salida::json_con_sangria(&v, 2));
+            } else {
+                eprint!("{}", salida::texto(&d, path, "ejecucion", &pacto_sintaxis::py::splitlines(&f.fuente)));
+            }
+            ExitCode::from(3)
+        }
+        Ok((c, err)) => {
+            if let Some(e) = err {
+                eprintln!("main terminó con error: {e}");
+            }
+            ExitCode::from(c as u8)
+        }
+    }
+}

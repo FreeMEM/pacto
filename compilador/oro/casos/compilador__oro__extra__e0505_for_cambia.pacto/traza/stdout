@@ -1,0 +1,182 @@
+{
+ "archivo": "compilador/oro/extra/e0505_for_cambia.pacto",
+ "fuente": "module extra.e0505_for\n// Busca E0505: cambiar una lista mientras se recorre (asignar, push, prestar con mut).\ntype R { a: List[U64], b: U64 }\nfn anade(l: mut List[U64], e: U64) { l.push(e); }\nfn main() {\n    let mut l: List[U64] = [1, 2];\n    let mut otra: List[U64] = [];\n    for e in l {\n        l.push(e);\n        anade(mut l, e);\n        l = [];\n        otra.push(e);\n    }\n    let mut r = R { a: [1], b: 0 };\n    for e in r.a {\n        r.b = e;\n        r.a[0] = 2;\n    }\n    for i in 0..3 {\n        otra.push(i);\n    }\n}\n",
+ "modelo": {
+  "modulo": "extra.e0505_for",
+  "nivel": 1,
+  "funciones": [
+   {
+    "nombre": "anade",
+    "pub": false,
+    "doc": "",
+    "linea": 4,
+    "parametros": [
+     {
+      "nombre": "l",
+      "modo": "mut",
+      "tipo": "List[U64]"
+     },
+     {
+      "nombre": "e",
+      "modo": "own",
+      "tipo": "U64"
+     }
+    ],
+    "devuelve": "()",
+    "efectos": [],
+    "pura": true,
+    "requires": [],
+    "ensures": [],
+    "restricciones": [],
+    "usos_de_llave": [],
+    "llamadas": [],
+    "explicacion": [
+     "Recibe l (List[U64], prestado para modificar) y e (U64, se le entrega).",
+     "Es pura: no toca pantalla, teclado, disco ni reloj."
+    ]
+   },
+   {
+    "nombre": "main",
+    "pub": false,
+    "doc": "",
+    "linea": 5,
+    "parametros": [],
+    "devuelve": "()",
+    "efectos": [],
+    "pura": true,
+    "requires": [],
+    "ensures": [],
+    "restricciones": [],
+    "usos_de_llave": [],
+    "llamadas": [
+     {
+      "fn": "anade",
+      "args": [
+       {
+        "parametro": "l",
+        "modo": "mut",
+        "expresion": "l",
+        "llave": false,
+        "tipo_llave": null
+       },
+       {
+        "parametro": "e",
+        "modo": "own",
+        "expresion": "e",
+        "llave": false,
+        "tipo_llave": null
+       }
+      ],
+      "linea": 10
+     }
+    ],
+    "explicacion": [
+     "Es pura: no toca pantalla, teclado, disco ni reloj.",
+     "Usa anade."
+    ]
+   }
+  ],
+  "tipos": [
+   {
+    "nombre": "R",
+    "clase": "record"
+   }
+  ],
+  "llaves_pedidas": []
+ },
+ "eventos": [],
+ "salida": "",
+ "codigo": 1,
+ "diagnosticos": [
+  {
+   "codigo": "E0505",
+   "gravedad": "error",
+   "tipo": "prestamo_solapado",
+   "mensaje": "'l' se está recorriendo con for: no se puede cambiar dentro del bucle",
+   "donde": {
+    "archivo": "compilador/oro/extra/e0505_for_cambia.pacto",
+    "linea": 9,
+    "columna": 10,
+    "funcion": "main"
+   },
+   "arreglos": [
+    {
+     "accion": "cambiar_despues",
+     "descripcion": "guarda los cambios en otra variable y aplícalos al salir del bucle"
+    }
+   ]
+  },
+  {
+   "codigo": "E0505",
+   "gravedad": "error",
+   "tipo": "prestamo_solapado",
+   "mensaje": "'l' se está recorriendo con for: no se puede cambiar dentro del bucle",
+   "donde": {
+    "archivo": "compilador/oro/extra/e0505_for_cambia.pacto",
+    "linea": 10,
+    "columna": 15,
+    "funcion": "main"
+   },
+   "arreglos": [
+    {
+     "accion": "cambiar_despues",
+     "descripcion": "guarda los cambios en otra variable y aplícalos al salir del bucle"
+    }
+   ]
+  },
+  {
+   "codigo": "E0505",
+   "gravedad": "error",
+   "tipo": "prestamo_solapado",
+   "mensaje": "'l' se está recorriendo con for: no se puede cambiar dentro del bucle",
+   "donde": {
+    "archivo": "compilador/oro/extra/e0505_for_cambia.pacto",
+    "linea": 11,
+    "columna": 9,
+    "funcion": "main"
+   },
+   "arreglos": [
+    {
+     "accion": "cambiar_despues",
+     "descripcion": "guarda los cambios en otra variable y aplícalos al salir del bucle"
+    }
+   ]
+  },
+  {
+   "codigo": "E0505",
+   "gravedad": "error",
+   "tipo": "prestamo_solapado",
+   "mensaje": "'r' se está recorriendo con for: no se puede cambiar dentro del bucle",
+   "donde": {
+    "archivo": "compilador/oro/extra/e0505_for_cambia.pacto",
+    "linea": 16,
+    "columna": 9,
+    "funcion": "main"
+   },
+   "arreglos": [
+    {
+     "accion": "cambiar_despues",
+     "descripcion": "guarda los cambios en otra variable y aplícalos al salir del bucle"
+    }
+   ]
+  },
+  {
+   "codigo": "E0505",
+   "gravedad": "error",
+   "tipo": "prestamo_solapado",
+   "mensaje": "'r' se está recorriendo con for: no se puede cambiar dentro del bucle",
+   "donde": {
+    "archivo": "compilador/oro/extra/e0505_for_cambia.pacto",
+    "linea": 17,
+    "columna": 9,
+    "funcion": "main"
+   },
+   "arreglos": [
+    {
+     "accion": "cambiar_despues",
+     "descripcion": "guarda los cambios en otra variable y aplícalos al salir del bucle"
+    }
+   ]
+  }
+ ]
+}
