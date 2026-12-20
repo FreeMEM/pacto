@@ -494,10 +494,15 @@ impl<'p> B<'p> {
                 let ll = self.lugar(lista);
                 let i = self.guardar(Valor::Usa(Op::Const(Const::Int(0, U64))), TN::Int(U64));
                 let Op::Lugar(il) = i.clone() else { unreachable!() };
+                // El cuerpo no cambia la lista (E0505): su largo se lee una vez, antes del bucle.
+                let n_fijo = (!*copia).then(|| self.largo(&ll, e.pos));
                 let (cab, dentro, fuera) = (self.nuevo_bloque(), self.nuevo_bloque(), self.nuevo_bloque());
                 self.f.bloques[self.cur].fin = Fin::Salta(cab);
                 self.cur = cab;
-                let n = self.largo(&ll, e.pos);
+                let n = match n_fijo {
+                    Some(n) => n,
+                    None => self.largo(&ll, e.pos),
+                };
                 let c = self.guardar(Valor::Cmp("<", i.clone(), n, TN::Int(U64)), TN::Bool);
                 self.f.bloques[self.cur].fin = Fin::Si(c, dentro, fuera);
                 self.cur = dentro;

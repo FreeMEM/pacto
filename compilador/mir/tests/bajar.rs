@@ -109,3 +109,14 @@ fn ver_mir() {
     let src = std::fs::read_to_string(std::env::var("MIR_SRC").unwrap()).unwrap();
     println!("{}", mir(&src));
 }
+
+/// Un `for` sobre una lista (F3.4) lee su largo una vez, antes del bucle: el cuerpo no puede cambiarla (E0505).
+#[test]
+fn for_lee_el_largo_una_vez() {
+    let src = "module t\nfn main(out: Key[Console]) effects { alloc, console.print } {\n    let xs = [1, 2, 3];\n    for x in xs {\n        out.print(x);\n    }\n}\n";
+    let m = mir(src);
+    let main = funcion(&m, "main");
+    assert_eq!(main.matches("m.len").count(), 1, "{m}");
+    let antes_del_primer_salto = &main[..main.find("salta").unwrap()];
+    assert!(antes_del_primer_salto.contains("m.len(xs)"), "{m}");
+}
