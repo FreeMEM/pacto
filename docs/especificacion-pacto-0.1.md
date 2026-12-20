@@ -217,7 +217,7 @@ fn mayor['a](gastos: ref['a] List[Expense]) -> ref['a] Expense {
 }
 ```
 
-  Lo devuelto tiene que colgar de un parámetro de esa región (E0503 si no; E0508 si la región no está declarada). En la llamada (`let g = mayor(ref gastos);`) el resultado es un préstamo: mientras viva, `gastos` no cambia. Un texto prestado se devuelve también por ramas de `if` o `match`; cualquier otro préstamo, con `return` en cada rama. Sin región, devolver un préstamo sigue siendo E0503, como en `f08`.
+  Lo devuelto tiene que colgar de un parámetro de esa región (E0503 si no; E0508 si la región no está declarada). En la llamada (`let g = mayor(ref gastos);`) el resultado es un préstamo: mientras viva, `gastos` no cambia. Un texto prestado se devuelve también por ramas de `if` o `match`; cualquier otro préstamo, con `return` en cada rama. Sin región, devolver un préstamo sigue siendo E0503, como en `f08`. La región va también en parámetros `mut` (`fn ultimo['a](l: mut['a] List[Expense]) -> ref['a] Expense`, que puede cambiar la lista antes de devolver un préstamo de ella), nunca en uno propio (`own['a]` es E0001), y lo devuelto es siempre un `ref`.
 
 Reservado para versiones posteriores: `region` (memoria que se libera de golpe, con tamaño declarado) y `unsafe "motivo" { }` (acceso a registros de hardware, solo con nivel 3 o firma humana). El analizador ya rechaza estas palabras como nombres para que nadie las ocupe.
 
