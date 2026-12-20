@@ -71,7 +71,7 @@ fn walk<'a>(b: &'a Bloque, out: &mut Vec<Nodo<'a>>) {
 fn walk_e<'a>(e: &'a Expr, out: &mut Vec<Nodo<'a>>) {
     out.push(Nodo::Expr(e));
     match &e.k {
-        ExprK::Old { expr: x, .. } | ExprK::Unary { expr: x, .. } | ExprK::Try(x) | ExprK::Field { base: x, .. } => walk_e(x, out),
+        ExprK::Old { expr: x, .. } | ExprK::Ref(x) | ExprK::Unary { expr: x, .. } | ExprK::Try(x) | ExprK::Field { base: x, .. } => walk_e(x, out),
         ExprK::List(items) => items.iter().for_each(|i| walk_e(i, out)),
         ExprK::Block(b) => walk(b, out),
         ExprK::Bin { izq, der, .. } => {

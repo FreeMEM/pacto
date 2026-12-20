@@ -1,0 +1,37 @@
+module oro.vistas
+
+// Vistas de texto (F3.3): lines, split y trim no copian. Lo que sobrevive al texto se guarda con .copy().
+
+fn main(out: Key[Console]) effects { console.print } {
+    let mut guardados: List[Text] = [];
+    let mut total: I64 = 0;
+    let mut malas: U64 = 0;
+    if true {
+        let texto = "café; 180\nmala\n pan ;95 \nagua;x\n\nleche;  70";
+        for linea in texto.lines() {
+            let partes = linea.split(";");
+            if partes.len() == 2 {
+                match partes[1].trim().parse_int() {
+                    Some(n) => {
+                        total += n;
+                        guardados.push(partes[0].trim().copy());
+                    },
+                    None => {
+                        malas += 1;
+                    },
+                }
+            } else {
+                malas += 1;
+            }
+        }
+        let mut u = texto.trim();
+        u = u + "!";
+        out.print(u.len());
+        out.print(texto.len());
+    }
+    out.print(total);
+    out.print(malas);
+    out.print(guardados);
+    let espacio = "  hola  ".trim();
+    out.print("[" + espacio + "]");
+}

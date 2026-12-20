@@ -54,12 +54,168 @@ impl<'a> Comprobador<'a> {
         }
     }
 
-    /// E0505: lo que un `for` recorre no cambia dentro del bucle.
-    pub(crate) fn check_not_iterated(&mut self, v: &Var, pos: Pos) {
+    /// E0505: lo que un `for` recorre no cambia dentro del bucle, y el origen de una vista viva no cambia ni se
+    /// entrega. Devuelve si hubo error.
+    pub(crate) fn check_not_iterated(&mut self, v: &Var, pos: Pos) -> bool {
         if self.ctx().recorridas.contains(&v.uid) {
             self.err_con("E0505", "prestamo_solapado", format!("'{}' se está recorriendo con for: no se puede cambiar dentro del bucle", v.name), pos,
                          vec![Arreglo::nuevo("cambiar_despues", "guarda los cambios en otra variable y aplícalos al salir del bucle")]);
+            return true;
         }
+        self.check_vista_viva(v, pos)
+    }
+
+    /// E0505: el origen de una vista que sigue en su ámbito no cambia ni se entrega.
+    pub(crate) fn check_vista_viva(&mut self, v: &Var, pos: Pos) -> bool {
+        let vista = self.ctx().scopes.iter().flat_map(|s| s.values()).find(|w| w.vista && w.origenes.contains(&v.uid)).map(|w| w.name.clone());
+        if let Some(w) = vista {
+            self.err_con("E0505", "prestamo_solapado",
+                         format!("'{w}' es una vista de '{}' y sigue viva: '{}' no puede cambiar ni entregarse mientras tanto", v.name, v.name), pos,
+                         vec![Arreglo::nuevo("copiar", format!("guarda '{w}' con .copy() si tiene que sobrevivir a '{}'", v.name))]);
+            return true;
+        }
+        false
+    }
+
+    /// Si `e` es una vista (de `lines`, `split` o `trim`, o una variable que guarda una), las variables de las que
+    /// cuelga. Un literal no cuelga de nada: está en memoria estática.
+    pub(crate) fn vista_de(&self, e: &Expr) -> Option<Vec<u64>> {
+        match &e.k {
+            ExprK::Method { recv, nombre, .. } if crate::expr::VISTAS.contains(&nombre.as_str()) => {
+                if let Some(o) = self.vista_de(recv) {
+                    return Some(o);
+                }
+                if matches!(recv.k, ExprK::Str(_)) {
+                    return Some(vec![]);
+                }
+                let v = self.lookup(Self::root_var(recv)?)?;
+                let mut o = vec![v.uid];
+                o.extend(v.origenes.iter().copied());
+                Some(o)
+            }
+            ExprK::Var(n) => self.lookup(n).filter(|v| v.vista).map(|v| v.origenes),
+            ExprK::Ref(x) => Some(self.origenes_de(x)),
+            // Una función que devuelve con región: lo devuelto cuelga de los argumentos de esa región.
+            ExprK::Call { callee, args } => {
+                let ExprK::Var(n) = &callee.k else { return None };
+                let f = self.fns.get(n)?;
+                let r = f.ret_region.as_ref()?;
+                let mut o = Vec::new();
+                for (p, a) in f.params.iter().zip(args) {
+                    if p.region.as_ref() == Some(r) {
+                        o.extend(self.origenes_de(&a.expr));
+                    }
+                }
+                Some(o)
+            }
+            _ => None,
+        }
+    }
+
+    /// El cuerpo de una función que devuelve con región: su cola se devuelve prestada.
+    pub(crate) fn bloque_prestado(&mut self, b: &Bloque) -> (T, bool) {
+        self.push();
+        let mut div = false;
+        for s in &b.stmts {
+            if self.stmt(s) {
+                div = true;
+            }
+        }
+        let t = b.cola.as_ref().and_then(|c| self.devolver_prestado(c));
+        self.pop();
+        (t, div)
+    }
+
+    /// Lo que devuelve una función con región: cada valor posible (por cada rama de `if` y `match`) cuelga de los
+    /// parámetros de esa región: `ref lugar`, uno de esos parámetros o una vista suya (E0503 si no).
+    pub(crate) fn devolver_prestado(&mut self, e: &Expr) -> T {
+        let antes = std::mem::replace(&mut self.ctx().ref_ok, true);
+        let t = self.expr(e, false, false);
+        self.ctx().ref_ok = antes;
+        let mut hojas = Vec::new();
+        if !self.ctx().region_mal {
+            hojas_de(e, &mut hojas);
+        }
+        let region = self.ctx().region_params.clone();
+        let r = self.ctx().ret_region.clone().unwrap_or_default();
+        // Un texto prestado se devuelve como vista, también por ramas; lo demás es un puntero a un lugar, y una rama
+        // de `if` o `match` daría un valor, no un lugar.
+        let ret = Some(self.ctx().ret.clone());
+        let texto = self.base_of(&ret).is_some_and(|b| b.name == "Text");
+        if !texto && matches!(e.k, ExprK::If { .. } | ExprK::Match { .. } | ExprK::Block(_)) {
+            self.err_con("E0503", "prestamo_devuelto", "un préstamo se devuelve con 'return' en cada rama, no como valor de un if o un match", e.pos,
+                         vec![Arreglo::nuevo("devolver_en_cada_rama", "escribe 'return ...;' dentro de cada rama")]);
+            return t;
+        }
+        for h in hojas {
+            let o = match &h.k {
+                ExprK::Ref(x) => Some(self.origenes_de(x)),
+                ExprK::Var(n) => self.lookup(n).map(|v| if v.vista { v.origenes } else { vec![v.uid] }),
+                _ => self.vista_de(h),
+            };
+            let bien = o.is_some_and(|o| (o.is_empty() && self.vista_de(h).is_some()) || (!o.is_empty() && o.iter().all(|u| region.contains(u) || self.es_vista(*u)) && o.iter().any(|u| region.contains(u))));
+            if !bien {
+                self.err_con("E0503", "prestamo_devuelto",
+                             format!("lo que se devuelve tiene que colgar de un parámetro de la región '{r}"), h.pos,
+                             vec![Arreglo::nuevo("prestar_de_la_region", format!("devuelve 'ref' de un parámetro 'ref['{r}]', o recibe éste con esa región"))]);
+            }
+        }
+        t
+    }
+
+    fn es_vista(&self, uid: u64) -> bool {
+        self.ctx.as_ref().is_some_and(|c| c.scopes.iter().flat_map(|s| s.values()).any(|v| v.uid == uid && v.vista))
+    }
+
+    /// Las variables de las que cuelga un lugar o una vista: su raíz y lo que cuelga de ella. Vacío si es temporal.
+    pub(crate) fn origenes_de(&self, e: &Expr) -> Vec<u64> {
+        if let Some(o) = self.vista_de(e) {
+            return o;
+        }
+        let Some(v) = Self::root_var(e).and_then(|n| self.lookup(n)) else { return vec![] };
+        let mut o = vec![v.uid];
+        o.extend(v.origenes.iter().copied());
+        o
+    }
+
+    /// Un campo o un elemento que no se copia, donde se consume. Un campo de un registro propio se mueve (el registro
+    /// queda deshecho); de una lista, un préstamo o una vista no se saca nada sin decirlo (E0506).
+    pub(crate) fn consumir_lugar(&mut self, e: &Expr) {
+        let mut x = e;
+        let mut indice = false;
+        while let ExprK::Field { base, .. } | ExprK::Index { base, .. } = &x.k {
+            indice |= matches!(x.k, ExprK::Index { .. });
+            x = base;
+        }
+        let ExprK::Var(n) = &x.k else {
+            if indice {
+                self.copia_escondida(e, "de una lista no se saca nada");
+            }
+            return;
+        };
+        let Some(v) = self.lookup(n) else { return };
+        if indice {
+            self.copia_escondida(e, "de una lista no se saca nada");
+        } else if v.mode != Modo::Own || v.vista {
+            self.copia_escondida(e, &format!("'{}' es un préstamo: lo que tiene dentro no es tuyo", v.name));
+        } else {
+            self.mover(&v, e.pos, false);
+        }
+    }
+
+    /// E0506 de un campo o un elemento que se copiaría sin decirlo: se presta con `ref` o se copia con `.copy()`.
+    fn copia_escondida(&mut self, e: &Expr, porque: &str) {
+        let l = pacto_sintaxis::formato::fmt_expr(e);
+        self.err_con("E0506", "copia_escondida", format!("leer '{l}' aquí lo copiaría sin decirlo: {porque}"), e.pos,
+                     vec![Arreglo::nuevo("prestar", format!("guárdalo prestado con 'let x = ref {l};' si solo hay que leerlo")),
+                          Arreglo::nuevo("copiar", format!("escribe '{l}.copy()' si hace falta una copia propia"))]);
+    }
+
+    /// E0506: una vista no se guarda (en un campo, una lista, un parámetro propio o un retorno) sin copiarla.
+    pub(crate) fn vista_guardada(&mut self, pos: Pos) {
+        self.err_con("E0506", "copia_escondida",
+                     "esto es una vista o un préstamo de otra cosa (sin copia): para guardarlo hace falta una copia propia", pos,
+                     vec![Arreglo::nuevo("copiar", "escribe .copy() detrás para guardar una copia propia")]);
     }
 
     /// E0505: lo prestado con `mut` no va en ningún otro argumento de la misma llamada (ni entero ni una parte).
@@ -86,9 +242,17 @@ impl<'a> Comprobador<'a> {
         if self.is_copy(&v.ty) {
             return;
         }
+        if v.vista {
+            self.vista_guardada(pos);
+            return;
+        }
+        if self.check_vista_viva(v, pos) {
+            return;
+        }
         if v.mode != Modo::Own {
             let m = v.mode.as_str();
             if returning {
+                // Sin arreglo, como el prototipo (f08 da lo mismo en los dos).
                 self.err("E0503", "prestamo_devuelto",
                          format!("'{}' es un préstamo: no se puede devolver, solo usar dentro de la función", v.name), pos);
             } else {
@@ -154,5 +318,26 @@ impl<'a> Comprobador<'a> {
         }
         self.expect_type(ptype, &t, a.pos, what);
         t
+    }
+}
+
+/// Los valores que puede dar una expresión: las colas de las ramas de `if`, `match` y bloques.
+fn hojas_de<'e>(e: &'e Expr, out: &mut Vec<&'e Expr>) {
+    match &e.k {
+        ExprK::If { then, els, .. } => {
+            if let Some(c) = &then.cola {
+                hojas_de(c, out);
+            }
+            if let Some(c) = els.as_ref().and_then(|b| b.cola.as_ref()) {
+                hojas_de(c, out);
+            }
+        }
+        ExprK::Match { brazos, .. } => brazos.iter().for_each(|b| hojas_de(&b.cuerpo, out)),
+        ExprK::Block(b) => {
+            if let Some(c) = &b.cola {
+                hojas_de(c, out);
+            }
+        }
+        _ => out.push(e),
     }
 }

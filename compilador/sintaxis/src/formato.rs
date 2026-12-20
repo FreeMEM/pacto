@@ -33,6 +33,7 @@ fn fmt(e: &Expr, parent: u8) -> String {
         ExprK::Unit => "()".into(),
         ExprK::Var(n) => n.clone(),
         ExprK::Old { expr, .. } => format!("old({})", fmt(expr, 0)),
+        ExprK::Ref(x) => format!("ref {}", fmt(x, 0)),
         ExprK::Bin { op, izq, der } => {
             let p = prec(op);
             let s = format!("{} {op} {}", fmt(izq, p), fmt(der, p + 1));

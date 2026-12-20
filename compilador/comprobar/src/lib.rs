@@ -27,6 +27,11 @@ pub(crate) struct Var {
     pub mode: Modo,
     pub ty: T,
     pub uid: u64,
+    /// Una vista (o un préstamo guardado): no se guarda sin `.copy()`, y mientras siga en su ámbito sus orígenes no
+    /// cambian (E0505).
+    pub vista: bool,
+    /// Las variables de las que cuelga, también a través de otras vistas.
+    pub origenes: Vec<u64>,
 }
 
 pub(crate) struct FnCtx {
@@ -41,6 +46,13 @@ pub(crate) struct FnCtx {
     pub recorridas: Vec<u64>,
     pub in_contract: bool,
     pub ret: Ty,
+    /// `-> ref['a] T` (F3.3): los parámetros de esa región, de los que tiene que colgar lo devuelto.
+    pub ret_region: Option<String>,
+    pub region_params: Vec<u64>,
+    /// Una región sin declarar (E0508): no se mira de dónde cuelga lo devuelto.
+    pub region_mal: bool,
+    /// Dónde vale `ref lugar`: en un `let` y al devolver con región.
+    pub ref_ok: bool,
 }
 
 impl FnCtx {
@@ -56,6 +68,10 @@ impl FnCtx {
             recorridas: vec![],
             in_contract: false,
             ret,
+            ret_region: None,
+            region_params: vec![],
+            region_mal: false,
+            ref_ok: false,
         }
     }
 }
@@ -115,7 +131,7 @@ impl<'a> Comprobador<'a> {
 
     pub(crate) fn nueva_var(&mut self, name: &str, mutable: bool, mode: Modo, ty: T) -> Var {
         self.uids += 1;
-        Var { name: name.into(), mutable, mode, ty, uid: self.uids }
+        Var { name: name.into(), mutable, mode, ty, uid: self.uids, vista: false, origenes: vec![] }
     }
 
     // --- declaración ---
@@ -336,6 +352,18 @@ impl<'a> Comprobador<'a> {
                          vec![Arreglo::nuevo("pasar_como_parametro",
                                              "pasa la llave como parámetro a la función que la usa; si hay que limitarla, usa restrict allí")]);
         }
+        // Regiones (F3.3): cada una que se usa está declarada tras el nombre.
+        let declaradas: Vec<&str> = f.regiones.iter().map(|(r, _)| r.as_str()).collect();
+        let mut regiones_bien = true;
+        for r in f.params.iter().filter_map(|p| p.region.as_ref().map(|r| (r, p.pos))).chain(f.ret_region.as_ref().map(|r| (r, f.pos))) {
+            if !declaradas.contains(&r.0.as_str()) {
+                regiones_bien = false;
+                self.err_con("E0508", "region_desconocida", format!("la región '{} no está declarada en '{}'", r.0, f.nombre), r.1,
+                             vec![Arreglo::nuevo("declarar_region", format!("escribe fn {}['{}](...)", f.nombre, r.0))]);
+            }
+        }
+        self.ctx().ret_region = f.ret_region.clone();
+        self.ctx().region_mal = !regiones_bien;
         let mut seen = HashSet::new();
         for p in &f.params {
             self.check_type_node(&p.tipo, p.pos, false, false);
@@ -343,6 +371,9 @@ impl<'a> Comprobador<'a> {
                 self.err("E0102", "nombre_duplicado", format!("parámetro '{}' repetido", p.nombre), p.pos);
             }
             let v = self.nueva_var(&p.nombre, p.modo == Modo::Mut, p.modo, Some(from_node(&p.tipo)));
+            if p.region.is_some() && p.region == f.ret_region {
+                self.ctx().region_params.push(v.uid);
+            }
             self.declare(v);
         }
         for r in &f.requires {
@@ -357,7 +388,7 @@ impl<'a> Comprobador<'a> {
                               vec![Arreglo::nuevo("documentar", "añade /// con una frase sobre qué hace")]);
             self.avisos.push(d);
         }
-        let (t, div) = self.block(&f.cuerpo, true, true);
+        let (t, div) = if self.ctx().ret_region.is_some() { self.bloque_prestado(&f.cuerpo) } else { self.block(&f.cuerpo, true, true) };
         let ret = Some(self.ctx().ret.clone());
         if ret.as_ref().unwrap().name != "()" && !div && f.cuerpo.cola.is_none() {
             self.err("E0706", "falta_retorno",
@@ -422,7 +453,11 @@ impl<'a> Comprobador<'a> {
     fn stmt(&mut self, s: &Stmt) -> bool {
         match s {
             Stmt::Let { nombre, mutable, ann, valor, pos } => {
-                let t = self.expr(valor, true, false);
+                // Una vista se puede guardar en una variable: la variable pasa a ser vista de lo mismo.
+                let vista = self.vista_de(valor);
+                let antes = std::mem::replace(&mut self.ctx().ref_ok, matches!(valor.k, ExprK::Ref(_)));
+                let t = self.expr(valor, vista.is_none(), false);
+                self.ctx().ref_ok = antes;
                 let mut annt = None;
                 if let Some(a) = ann {
                     self.check_type_node(a, *pos, false, false);
@@ -434,7 +469,11 @@ impl<'a> Comprobador<'a> {
                     self.err("E0303", "llave_mutable", "una llave no puede ser mutable", *pos);
                 }
                 let ty_var = if annt.is_some() { annt } else if es_intlit(&t) { Some(ty("I64")) } else if es_floatlit(&t) { Some(ty("F64")) } else { t };
-                let v = self.nueva_var(nombre, *mutable, Modo::Own, ty_var);
+                let mut v = self.nueva_var(nombre, *mutable, Modo::Own, ty_var);
+                if let Some(o) = vista {
+                    v.vista = true;
+                    v.origenes = o;
+                }
                 self.declare(v);
                 false
             }
@@ -454,7 +493,7 @@ impl<'a> Comprobador<'a> {
                 }
                 let ret = Some(self.ctx().ret.clone());
                 if let Some(v) = valor {
-                    let t = self.expr(v, true, true);
+                    let t = if self.ctx().ret_region.is_some() { self.devolver_prestado(v) } else { self.expr(v, true, true) };
                     self.expect_type(&ret, &t, v.pos, "valor devuelto");
                 } else if ret.as_ref().unwrap().name != "()" {
                     self.err("E0706", "falta_retorno", format!("return sin valor en una función que devuelve {}", rep(&ret)), *pos);

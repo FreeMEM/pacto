@@ -493,6 +493,7 @@ impl<'p> Interprete<'p> {
                 let l = self.lookup(env, n, e.pos)?;
                 self.get(&l)
             }
+            ExprK::Ref(x) => self.eval(x, env),
             ExprK::Old { id, .. } => {
                 let olds = env.iter().rev().find_map(|m| m.olds.clone());
                 match olds.and_then(|o| o.get(id).cloned()) {
@@ -843,6 +844,7 @@ impl<'p> Interprete<'p> {
         };
         Ok(match n {
             "to_text" => Valor::Str(show(&r)),
+            "copy" => r.copia(),
             "len" => Valor::Int(largo(&r)),
             "is_empty" => Valor::Bool(largo(&r) == 0),
             "push" | "pop" => {

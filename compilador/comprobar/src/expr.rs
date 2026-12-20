@@ -30,7 +30,7 @@ fn metodo_valor(n: &str) -> Option<(Option<&'static [&'static str]>, usize, bool
         "split" => (Some(&["Text"]), 1, false),
         "lines" | "trim" | "to_upper" | "parse_int" => (Some(&["Text"]), 0, false),
         "starts_with" => (Some(&["Text"]), 1, false),
-        "to_text" => (None, 0, false),
+        "to_text" | "copy" => (None, 0, false),
         "is_some" | "is_none" => (Some(&["Option"]), 0, false),
         "unwrap_or" => (Some(&["Option"]), 1, false),
         "is_ok" | "is_err" => (Some(&["Result"]), 0, false),
@@ -40,6 +40,9 @@ fn metodo_valor(n: &str) -> Option<(Option<&'static [&'static str]>, usize, bool
     })
 }
 
+/// Los métodos que dan vistas del texto en lugar de copias.
+pub(crate) const VISTAS: &[&str] = &["lines", "split", "trim"];
+
 fn ret_metodo(n: &str, r: &T, a: &[T]) -> T {
     match n {
         "len" => Some(ty("U64")),
@@ -48,6 +51,7 @@ fn ret_metodo(n: &str, r: &T, a: &[T]) -> T {
         "pop" | "get" => Some(ty_args("Option", vec![elem(r)])),
         "split" | "lines" => Some(ty_args("List", vec![text_t()])),
         "trim" | "to_upper" | "to_text" => text_t(),
+        "copy" => r.clone(),
         "parse_int" => Some(ty_args("Option", vec![Some(ty("I64"))])),
         "to_f64" => Some(ty("F64")),
         "to_f32" => Some(ty("F32")),
@@ -60,6 +64,20 @@ fn ret_metodo(n: &str, r: &T, a: &[T]) -> T {
 
 impl<'a> Comprobador<'a> {
     pub(crate) fn expr(&mut self, e: &Expr, consume: bool, returning: bool) -> T {
+        // Una vista que se consume (va a un campo, a una lista, a un parámetro propio o se devuelve) se guardaría
+        // colgando de otro texto. Las variables lo miran en `mover`.
+        if consume && !matches!(e.k, ExprK::Var(_)) && self.vista_de(e).is_some() {
+            self.vista_guardada(e.pos);
+        }
+        let t = self.expr_k(e, consume, returning);
+        // Leer un campo o un elemento que no se copia, donde se consume: se mueve o es una copia escondida.
+        if consume && matches!(e.k, ExprK::Field { .. } | ExprK::Index { .. }) && t.is_some() && !self.is_copy(&t) {
+            self.consumir_lugar(e);
+        }
+        t
+    }
+
+    fn expr_k(&mut self, e: &Expr, consume: bool, returning: bool) -> T {
         match &e.k {
             ExprK::Int(_) => Some(intlit()),
             ExprK::Float(_) => Some(floatlit()),
@@ -67,6 +85,14 @@ impl<'a> Comprobador<'a> {
             ExprK::Bool(_) => bool_t(),
             ExprK::Unit => Some(ty("()")),
             ExprK::Var(n) => self.x_var(n, e.pos, consume, returning),
+            ExprK::Ref(x) => {
+                if !self.ctx().ref_ok {
+                    self.err("E0403", "modo_de_paso", "'ref' solo va en un let (let x = ref lugar) o al devolver un préstamo con región", e.pos);
+                } else if Self::root_var(x).is_none() {
+                    self.err("E0403", "modo_de_paso", "solo se presta una variable o una parte de ella", x.pos);
+                }
+                self.expr(x, false, false)
+            }
             ExprK::Old { expr, .. } => {
                 if !self.ctx().in_contract {
                     self.err("E0204", "old_fuera_de_contrato", "old(...) solo se usa en ensures", e.pos);
@@ -186,8 +212,14 @@ impl<'a> Comprobador<'a> {
                     el = elem(&st);
                 }
                 let recorrida = if fin.is_none() { Self::root_var(inicio).and_then(|n| self.lookup(n)).map(|v| v.uid) } else { None };
+                // La variable de un `for` sobre una lista es un préstamo de cada elemento (si no se copia solo).
+                let vista = if fin.is_none() && !self.is_copy(&el) { Some(self.origenes_de(inicio)) } else { None };
                 self.push();
-                let v = self.nueva_var(var, false, Modo::Own, el);
+                let mut v = self.nueva_var(var, false, Modo::Own, el);
+                if let Some(o) = vista {
+                    v.vista = true;
+                    v.origenes = o;
+                }
                 self.declare(v);
                 if let Some(uid) = recorrida {
                     self.ctx().recorridas.push(uid);
@@ -201,6 +233,7 @@ impl<'a> Comprobador<'a> {
             }
             ExprK::Match { subj, brazos } => {
                 let st = self.expr(subj, false, false);
+                let subj_origenes = (Self::root_var(subj).is_some() || self.vista_de(subj).is_some()).then(|| self.origenes_de(subj));
                 let start = self.ctx().moved.clone();
                 let mut results = Vec::new();
                 let mut t_out = None;
@@ -208,6 +241,17 @@ impl<'a> Comprobador<'a> {
                     self.ctx().moved = start.clone();
                     self.push();
                     self.pattern(&b.patron, &st);
+                    // Lo ligado de un lugar es un préstamo de ese lugar; lo de un temporal se mueve.
+                    if let Some(o) = subj_origenes.clone() {
+                        let copia: Vec<bool> = self.ctx().scopes.last().unwrap().values().map(|v| v.ty.clone()).collect::<Vec<_>>()
+                            .iter().map(|t| self.is_copy(t)).collect();
+                        for (v, c) in self.ctx().scopes.last_mut().unwrap().values_mut().zip(copia) {
+                            if !c {
+                                v.vista = true;
+                                v.origenes = o.clone();
+                            }
+                        }
+                    }
                     let t = self.expr(&b.cuerpo, consume, returning);
                     self.pop();
                     if t_out.is_none() {
@@ -459,6 +503,11 @@ impl<'a> Comprobador<'a> {
             }
         let rt = self.expr(recv, false, false);
         let bt = self.base_of(&rt);
+        if VISTAS.contains(&nombre) && bt.as_ref().is_some_and(|b| b.name == "Text") && self.vista_de(recv).is_none() && Self::root_var(recv).is_none() && !matches!(recv.k, ExprK::Str(_)) {
+            self.err_con("E0507", "vista_de_temporal",
+                         format!("'{nombre}' da trozos del texto sin copiarlo, y este texto es temporal: se liberaría con los trozos vivos"),
+                         recv.pos, vec![Arreglo::nuevo("guardar_en_variable", "guarda el texto en una variable antes de partirlo: let t = ...;")]);
+        }
         if let Some(b) = &bt
             && b.name == "Key" {
                 let kind = b.args.first().cloned().flatten().map(|k| k.name);

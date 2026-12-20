@@ -101,6 +101,8 @@ pub enum Valor {
     Copia(Lugar),
     /// La dirección de un lugar (para una variable `Puntero`).
     Direccion(Lugar),
+    /// Un texto prestado: su cabecera con `cap` 0 (una vista, que nadie libera).
+    Vista(Lugar),
     /// La etiqueta de una variante.
     Etiqueta(Lugar),
     /// El texto de un valor, como lo escribe `print`.

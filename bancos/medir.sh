@@ -81,9 +81,9 @@ done
 
 - **Pacto/C** compara con el mismo algoritmo en C. La meta de F2 es no pasar de 1,25×.
 - **Pacto/C afinado** compara con C escrito a mano para correr: en `csv`, C afinado no reserva memoria por línea
-  (recorre el texto una vez). Pacto 0.1 copia cada línea y cada trozo de `split` en un texto propio. Para
-  acercarse a C afinado hacen falta vistas de texto sin copia (`lines` y `split` que prestan del texto
-  original) y que el compilador fusione `lines` con el bucle: es trabajo de F3.
+  (recorre el texto una vez). Desde F3.3, `lines`, `split` y `trim` no copian: dan vistas del texto original.
+  Pero cada uno aún reserva su lista de vistas; para acercarse a C afinado falta que el compilador fusione
+  `lines` con el bucle.
 - En `palabras`, C afinado sale más lento que C: prueba las 50 palabras en cada línea con `memmem`, que en glibc
   es más lento que `strstr` para agujas tan cortas.
 - **Comprobaciones (F3.1).** `pacto build` quita las que demuestra; `pacto modelo bancos/ordenar/ordenar.pacto
@@ -95,6 +95,9 @@ done
 - **mandel (F3.2).** Cálculo con decimales: Pacto queda a la par de C (mismo algoritmo, IEEE 754 estricto, sin
   `fast-math`). C afinado lleva dos puntos a la vez para que el procesador solape sus cuentas; el compilador
   todavía no lo hace solo.
+- **Sin copias (F3.3).** Con vistas, `csv` pasa de 1,19× a 0,71× de C: el C de referencia copia cada línea y
+  cada trozo, y Pacto ya no. `palabras` baja de 1,14× a 1,06×: copiaba solo las líneas, y su tiempo se va en
+  buscar las palabras.
 NOTAS
 } > RESULTADOS.md
 echo "escrito bancos/RESULTADOS.md"

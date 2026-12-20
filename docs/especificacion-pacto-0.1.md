@@ -191,6 +191,32 @@ Cada valor tiene un único dueño y no hay recolector de basura. Las reglas son 
 - **Mutabilidad explícita** (E0401, E0402). Solo se asigna, se usa `push`/`pop` o se presta con `mut` lo declarado `let mut` o recibido como `mut`.
 - **Leer un campo** de un registro da una copia del campo en el prototipo; el compilador definitivo decidirá si eso es un movimiento parcial.
 
+### Sin copias escondidas, vistas y regiones (solo en el compilador de Rust)
+
+El compilador de Rust no copia nada que no se copie solo (enteros, decimales, `Bool` y lo que solo los lleva) sin que el programa lo escriba. El prototipo de Python sigue copiando como en 0.1; los programas que comparten los dos se escriben de modo que den lo mismo en ambos.
+
+- **Vistas de texto.** `t.lines()`, `t.split(s)` y `t.trim()` no copian: dan trozos que apuntan dentro de `t`. Mientras la variable que guarda un trozo siga viva (hasta el final del bloque donde se declaró), `t` no se cambia, no se entrega, no se presta con `mut` ni se le hace `push`/`pop` (E0505). Un trozo de un trozo cuelga del texto original.
+- **Una vista no se guarda sin copiarla** (E0506). Para meterla en un registro, una variante o una lista, entregarla a un parámetro propio o devolverla, se escribe `.copy()` (o `.to_text()`, que en un texto hace lo mismo).
+- **No hay vista de un temporal** (E0507): `(a + b).trim()` no compila, porque el texto se liberaría con el trozo vivo. Se guarda antes en una variable. Un literal sí vale: está en memoria fija.
+- **Leer un campo que no se copia** donde se consume (un `let`, un argumento propio, un campo, `push`, `return`) lo mueve si el registro es una variable propia: el registro queda deshecho y usarlo después es E0501. Si el registro es prestado, es E0506, con dos arreglos: `let x = ref r.campo;` para leerlo, o `r.campo.copy()` para tener una copia propia.
+- **De una lista no se saca nada** (E0506): `let x = l[i];` con un elemento que no se copia no compila; `let x = ref l[i];` o `l[i].copy()`.
+- **`let x = ref lugar;`** guarda un préstamo de solo lectura. Mientras viva, el lugar no cambia.
+- **`for` y `match` no copian.** La variable de un `for` sobre una lista y lo que liga un `match` sobre un lugar son préstamos; si un brazo cambia lo que se mira, es E0505. Un `match` sobre lo que devuelve una llamada saca lo ligado sin copiarlo.
+- **`.copy()`** hace una copia a fondo de cualquier valor. Es el único sitio donde se copia algo que no se copia solo.
+- **Regiones.** Una función devuelve algo prestado de sus parámetros si escribe la región tras su nombre, en esos parámetros y en el retorno, siempre explícita:
+
+```
+fn mayor['a](gastos: ref['a] List[Expense]) -> ref['a] Expense {
+    let mut m: U64 = 0;
+    for i in 0..gastos.len() {
+        if gastos[i].cents > gastos[m].cents { m = i; }
+    }
+    ref gastos[m]
+}
+```
+
+  Lo devuelto tiene que colgar de un parámetro de esa región (E0503 si no; E0508 si la región no está declarada). En la llamada (`let g = mayor(ref gastos);`) el resultado es un préstamo: mientras viva, `gastos` no cambia. Un texto prestado se devuelve también por ramas de `if` o `match`; cualquier otro préstamo, con `return` en cada rama. Sin región, devolver un préstamo sigue siendo E0503, como en `f08`.
+
 Reservado para versiones posteriores: `region` (memoria que se libera de golpe, con tamaño declarado) y `unsafe "motivo" { }` (acceso a registros de hardware, solo con nivel 3 o firma humana). El analizador ya rechaza estas palabras como nombres para que nadie las ocupe.
 
 ## Módulos y programa principal
@@ -248,7 +274,8 @@ error[E0201] 'print' sobre una llave Console usa el efecto 'console.print', que 
 | E0201–E0204 | Efecto no declarado, efecto en un contrato, efecto desconocido, `old` fuera de `ensures` |
 | E0301–E0304 | Llave fabricada o nombre del sistema redefinido, llave guardada en un registro o escondida en una lista, `Option` o `Result`, llave mutable, llave devuelta |
 | E0401–E0403 | Asignar a algo inmutable, prestar con `mut` algo inmutable, modo de paso distinto de la firma |
-| E0501–E0505 | Uso tras mover, entregar un préstamo, devolver un préstamo, mover dentro de un bucle, prestar con `mut` algo que también se lee o se recorre |
+| E0501–E0505 | Uso tras mover, entregar un préstamo, devolver un préstamo, mover dentro de un bucle, prestar con `mut` algo que también se lee o se recorre (o que tiene una vista viva) |
+| E0506–E0508 | Solo en el compilador de Rust: copia escondida (guardar una vista, o sacar algo de una lista o de un préstamo), vista de un temporal, región sin declarar |
 | E0601 | `match` incompleto |
 | E0701–E0707 | Número de argumentos, campos, tipo desconocido, `?` mal usado, falta el retorno, tipos incompatibles |
 | E0801 | `main` mal formado |

@@ -58,7 +58,7 @@ pub(crate) fn generar(g: &mut Gen, f: &FuncionMir) -> String {
         }
         x.fin(&b.fin);
     }
-    let rt = x.g.ty(&f.ret);
+    let rt = if x.g.prog.devuelve_puntero(&f.nombre) { "ptr".to_string() } else { x.g.ty(&f.ret) };
     format!("define internal {rt} {}({}) {{\nentry:\n{}  br label %b0\n{}}}\n\n", nombre_llvm(&f.nombre), params.join(", "), x.c.entrada, x.c.s)
 }
 
@@ -139,6 +139,12 @@ impl F<'_, '_> {
                 let p = self.dir(src);
                 self.c.i(format!("store ptr {p}, ptr %x{}", l.local));
             }
+            // Lo que devuelve, prestado, una función con región: un puntero.
+            Instr::Asigna(l, v @ Valor::Llama(..)) if l.proy.is_empty() && self.f.locales[l.local].clase == ClaseMir::Puntero => {
+                let t = self.f.locales[l.local].ty.clone();
+                let p = self.valor(v, &t);
+                self.c.i(format!("store ptr {p}, ptr %x{}", l.local));
+            }
             Instr::Asigna(l, v) => {
                 let t = self.tipo(l);
                 let val = self.valor(v, &t);
@@ -185,8 +191,12 @@ impl F<'_, '_> {
                 self.c.i(format!("switch i32 {v}, label %b{otro} [ {} ]", cs.join(" ")));
             }
             Fin::Devuelve(o) => {
-                let rt = self.g.ty(&self.f.ret);
-                let v = self.op(o);
+                let puntero = self.g.prog.devuelve_puntero(&self.f.nombre);
+                let rt = if puntero { "ptr".to_string() } else { self.g.ty(&self.f.ret) };
+                let v = match o {
+                    Op::Lugar(l) if puntero => self.c.load("ptr", &format!("%x{}", l.local)),
+                    _ => self.op(o),
+                };
                 if self.f.cuenta_llamadas {
                     let p = self.c.load("i64", "@pacto.prof");
                     let p1 = self.c.op("sub", "i64", &p, "1");
@@ -326,7 +336,7 @@ impl F<'_, '_> {
                         }
                     });
                 }
-                let rt = self.g.ty(dest);
+                let rt = if self.g.prog.devuelve_puntero(n) { "ptr".to_string() } else { self.g.ty(dest) };
                 let r = self.c.t();
                 self.c.i(format!("{r} = call {rt} {}({})", nombre_llvm(n), a.join(", ")));
                 r
@@ -338,6 +348,13 @@ impl F<'_, '_> {
                 self.g.copiar(&mut self.c, &p, &t)
             }
             Valor::Direccion(l) => self.dir(l),
+            Valor::Vista(l) => {
+                let p = self.dir(l);
+                let h = self.c.load("%vec", &p);
+                let r = self.c.t();
+                self.c.i(format!("{r} = insertvalue %vec {h}, i64 0, 2"));
+                r
+            }
             Valor::Etiqueta(l) => {
                 let p = self.dir(l);
                 self.c.load("i32", &p)

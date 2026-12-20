@@ -52,6 +52,7 @@ fn valor(f: &FuncionMir, prog: &TPrograma, v: &Valor) -> String {
         }
         Valor::Intr(n, a, _) => format!("{n}({})", ops(f, prog, a)),
         Valor::Copia(l) => format!("copia {}", lugar(f, prog, l)),
+        Valor::Vista(l) => format!("vista {}", lugar(f, prog, l)),
         Valor::Direccion(l) => format!("&{}", lugar(f, prog, l)),
         Valor::Etiqueta(l) => format!("etiqueta {}", lugar(f, prog, l)),
         Valor::Mostrar(o) => format!("mostrar {}", op(f, prog, o)),

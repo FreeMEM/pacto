@@ -77,6 +77,8 @@ impl Modo {
 pub struct Param {
     pub nombre: String,
     pub modo: Modo,
+    /// `ref['a] T`: la región del préstamo (F3.3).
+    pub region: Option<String>,
     pub tipo: Tipo,
     pub pos: Pos,
 }
@@ -93,7 +95,11 @@ pub struct Funcion {
     pub nombre: String,
     pub publica: bool,
     pub params: Vec<Param>,
+    /// Las regiones que declara: `fn f['a, 'b](...)` (F3.3).
+    pub regiones: Vec<(String, Pos)>,
     pub ret: Tipo,
+    /// `-> ref['a] T`: devuelve un préstamo de los parámetros de esa región.
+    pub ret_region: Option<String>,
     pub efectos: Vec<(String, Pos)>,
     pub requires: Vec<Contrato>,
     pub ensures: Vec<Contrato>,
@@ -194,6 +200,8 @@ pub enum ExprK {
     Var(String),
     /// `old(expr)`; `id` distingue cada `old` para guardar su valor al entrar en la función.
     Old { expr: Box<Expr>, id: u32 },
+    /// `ref lugar`: un préstamo de solo lectura guardado en una variable (solo como valor de un `let`).
+    Ref(Box<Expr>),
     List(Vec<Expr>),
     Block(Bloque),
     Unary { op: &'static str, expr: Box<Expr> },
@@ -221,6 +229,7 @@ impl ExprK {
             ExprK::Unit => "unit",
             ExprK::Var(_) => "var",
             ExprK::Old { .. } => "old",
+            ExprK::Ref(_) => "ref",
             ExprK::List(_) => "list",
             ExprK::Block(_) => "block",
             ExprK::Unary { .. } => "unary",
