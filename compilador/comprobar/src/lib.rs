@@ -342,7 +342,7 @@ impl<'a> Comprobador<'a> {
             if !KNOWN_EFFECTS.contains(&e.as_str()) {
                 let mut k = KNOWN_EFFECTS.to_vec();
                 k.sort();
-                self.err("E0203", "efecto_desconocido", format!("efecto desconocido '{e}'; los efectos de 0.1 son: {}", k.join(", ")), *pos);
+                self.err("E0203", "efecto_desconocido", format!("efecto desconocido '{e}'; los efectos son: {}", k.join(", ")), *pos);
             }
         }
         self.check_type_node(&f.ret, f.pos, false, false);

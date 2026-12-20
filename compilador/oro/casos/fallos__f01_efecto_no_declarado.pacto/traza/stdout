@@ -1,6 +1,6 @@
 {
  "archivo": "fallos/f01_efecto_no_declarado.pacto",
- "fuente": "module fallos.efecto\n\n// greet escribe en pantalla, pero su firma no lo dice.\nfn greet(out: ref Key[Console], name: Text) {\n    out.print(\"Hola, \" + name);\n}\n\nfn main(out: Key[Console]) effects { console.print } {\n    greet(ref out, \"Ana\");\n}\n",
+ "fuente": "module fallos.efecto\n\n// greet escribe en pantalla, pero su firma no lo dice.\nfn greet(out: ref Key[Console], name: Text) effects { alloc } {\n    out.print(\"Hola, \" + name);\n}\n\nfn main(out: Key[Console]) effects { alloc, console.print } {\n    greet(ref out, \"Ana\");\n}\n",
  "modelo": {
   "modulo": "fallos.efecto",
   "nivel": 1,
@@ -23,8 +23,10 @@
      }
     ],
     "devuelve": "()",
-    "efectos": [],
-    "pura": true,
+    "efectos": [
+     "alloc"
+    ],
+    "pura": false,
     "requires": [],
     "ensures": [],
     "restricciones": [],
@@ -40,7 +42,7 @@
     "llamadas": [],
     "explicacion": [
      "Recibe out, una llave de la consola y name (Text, se le entrega).",
-     "Es pura: no toca pantalla, teclado, disco ni reloj."
+     "Puede reservar memoria."
     ]
    },
    {
@@ -57,6 +59,7 @@
     ],
     "devuelve": "()",
     "efectos": [
+     "alloc",
      "console.print"
     ],
     "pura": false,
@@ -88,7 +91,7 @@
     ],
     "explicacion": [
      "Recibe out, una llave de la consola.",
-     "Puede escribir en pantalla.",
+     "Puede reservar memoria y escribir en pantalla.",
      "Usa greet."
     ]
    }
@@ -134,7 +137,7 @@
    "donde": {
     "archivo": "fallos/f01_efecto_no_declarado.pacto",
     "linea": 8,
-    "columna": 38,
+    "columna": 45,
     "funcion": "main"
    },
    "arreglos": [

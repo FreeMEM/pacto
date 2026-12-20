@@ -641,6 +641,35 @@ impl F<'_, '_> {
             }
             "llave.print" => {
                 let t = self.tipo_op(&ops[1]);
+                // Un número o un Bool se escriben sin reservar memoria (F3.4).
+                match self.g.norm(&t) {
+                    TN::Int(i) => {
+                        let v = self.op(&ops[1]);
+                        let v = crate::Gen::a_i64(&mut self.c, &v, i);
+                        self.c.i(format!("call void @pacto_print_entero(i64 {v}, i32 {})", (!i.con_signo && i.bits == 64) as i32));
+                        return "0".into();
+                    }
+                    TN::Float(b) => {
+                        let v = self.op(&ops[1]);
+                        let d = if b == 64 {
+                            v
+                        } else {
+                            let r = self.c.t();
+                            self.c.i(format!("{r} = fpext float {v} to double"));
+                            r
+                        };
+                        self.c.i(format!("call void @pacto_print_flotante(double {d}, i32 {b})"));
+                        return "0".into();
+                    }
+                    TN::Bool => {
+                        let v = self.op(&ops[1]);
+                        let r = self.c.t();
+                        self.c.i(format!("{r} = zext i1 {v} to i32"));
+                        self.c.i(format!("call void @pacto_print_bool(i32 {r})"));
+                        return "0".into();
+                    }
+                    _ => {}
+                }
                 if self.g.norm(&t) == TN::Text {
                     let p = self.ptr_op(&ops[1]);
                     self.c.i(format!("call void @pacto_print(ptr {p})"));

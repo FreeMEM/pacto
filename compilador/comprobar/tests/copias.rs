@@ -16,7 +16,7 @@ fn codigos(src: &str) -> Vec<String> {
 
 /// Un programa con el registro `R` y una función `f` que lleva `cuerpo`.
 fn con_r(cuerpo: &str) -> String {
-    format!("module prueba\n\ntype R {{\n    nombre: Text,\n    n: U64,\n}}\n\nfn f() {{\n{cuerpo}\n}}\n\nfn main() {{}}\n")
+    format!("module prueba\n\ntype R {{\n    nombre: Text,\n    n: U64,\n}}\n\nfn f() effects {{ alloc }} {{\n{cuerpo}\n}}\n\nfn main() {{}}\n")
 }
 
 #[test]

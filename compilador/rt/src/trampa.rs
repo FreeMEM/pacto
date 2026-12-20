@@ -1,29 +1,49 @@
 //! Trampas (fallos en ejecución, código 3) y la salida estándar con búfer.
 
 use crate::{cad, Texto};
-use std::io::Write;
 use std::sync::{Mutex, OnceLock};
 
-static SALIDA: Mutex<Vec<u8>> = Mutex::new(Vec::new());
+/// El búfer de la salida: fijo, para que escribir no reserve memoria (F3.4: un programa sin `alloc` no reserva).
+const TAM_SALIDA: usize = 1 << 16;
+static SALIDA: Mutex<([u8; TAM_SALIDA], usize)> = Mutex::new(([0; TAM_SALIDA], 0));
+
+/// Escribe todo `b` en la salida estándar, sin búfer de por medio.
+fn escribe_ya(mut b: &[u8]) {
+    while !b.is_empty() {
+        let n = unsafe { libc::write(1, b.as_ptr() as *const libc::c_void, b.len()) };
+        if n <= 0 {
+            if n < 0 && std::io::Error::last_os_error().kind() == std::io::ErrorKind::Interrupted {
+                continue;
+            }
+            return;
+        }
+        b = &b[n as usize..];
+    }
+}
 /// (nombre del archivo, líneas del fuente): para escribir el diagnóstico con su línea, como `pacto run`.
 pub(crate) static FUENTE: OnceLock<(String, Vec<String>)> = OnceLock::new();
 
-/// Escribe en la salida estándar (con búfer; se vacía al pasar de 64 KiB).
+/// Escribe en la salida estándar (con un búfer de 64 KiB).
 pub fn escribe(b: &[u8]) {
     let mut s = SALIDA.lock().unwrap_or_else(|e| e.into_inner());
-    s.extend_from_slice(b);
-    if s.len() >= 1 << 16 {
-        let _ = std::io::stdout().write_all(&s);
-        s.clear();
+    let (buf, len) = &mut *s;
+    if *len + b.len() > TAM_SALIDA {
+        escribe_ya(&buf[..*len]);
+        *len = 0;
+    }
+    if b.len() > TAM_SALIDA {
+        escribe_ya(b);
+    } else {
+        buf[*len..*len + b.len()].copy_from_slice(b);
+        *len += b.len();
     }
 }
 
 pub fn vacia() {
     let mut s = SALIDA.lock().unwrap_or_else(|e| e.into_inner());
-    let mut o = std::io::stdout();
-    let _ = o.write_all(&s);
-    let _ = o.flush();
-    s.clear();
+    let (buf, len) = &mut *s;
+    escribe_ya(&buf[..*len]);
+    *len = 0;
 }
 
 /// Vacía la salida, escribe la cuenta de reservas si se pidió y sale.
@@ -31,6 +51,7 @@ pub fn salir(codigo: i32) -> ! {
     vacia();
     if std::env::var_os("PACTO_RT_CONTAR").is_some_and(|v| v == "1") {
         eprintln!("reservas vivas: {}", crate::reservas_vivas());
+        eprintln!("reservas hechas: {}", crate::reservas_hechas());
     }
     std::process::exit(codigo)
 }

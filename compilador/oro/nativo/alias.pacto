@@ -8,7 +8,7 @@ type R {
 }
 
 /// Recibe dos listas distintas.
-fn copia_en(de: ref List[U64], a: mut List[U64]) {
+fn copia_en(de: ref List[U64], a: mut List[U64]) effects { alloc } {
     for x in de {
         a.push(x);
     }
@@ -20,18 +20,18 @@ fn suma(x: ref List[U64], y: ref List[U64]) -> U64 {
 }
 
 /// Recibe un registro y una lista de otro registro.
-fn cuenta(x: mut R, y: ref List[U64]) {
+fn cuenta(x: mut R, y: ref List[U64]) effects { alloc } {
     x.b = y.len();
     x.a.push(9);
     x.b += y.len();
 }
 
 /// Recibe una vista: el elemento de un `for` sobre otra lista.
-fn anade(l: mut List[U64], e: ref U64) {
+fn anade(l: mut List[U64], e: ref U64) effects { alloc } {
     l.push(e);
 }
 
-fn main(out: Key[Console]) effects { console.print } {
+fn main(out: Key[Console]) effects { alloc, console.print } {
     let mut l: List[U64] = [1, 2];
     let mut m: List[U64] = [];
     copia_en(ref l, mut m);

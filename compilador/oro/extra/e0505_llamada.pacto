@@ -2,10 +2,10 @@ module extra.e0505_llamada
 // Busca E0505: lo prestado con mut va también en otro argumento de la misma llamada.
 type R { a: List[U64], b: U64 }
 fn dos(x: mut R, y: ref List[U64]) { x.b = y.len(); }
-fn mm(x: mut List[U64], y: mut List[U64]) { x.push(y.len()); }
+fn mm(x: mut List[U64], y: mut List[U64]) effects { alloc } { x.push(y.len()); }
 fn val(x: mut R, n: U64) { x.b = n; }
 fn leen(x: ref List[U64], y: ref List[U64]) -> U64 { x.len() + y.len() }
-fn main() {
+fn main() effects { alloc } {
     let mut r = R { a: [1], b: 0 };
     let mut l: List[U64] = [];
     dos(mut r, ref r.a);

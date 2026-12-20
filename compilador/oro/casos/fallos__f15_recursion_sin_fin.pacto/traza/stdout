@@ -1,6 +1,6 @@
 {
  "archivo": "fallos/f15_recursion_sin_fin.pacto",
- "fuente": "module fallos.recursion\n\n// Cuenta hacia atrás, pero el caso que corta mira n == 0 y la llamada sube en vez de bajar:\n// nunca llega. El programa para con R0009 en vez de tumbar el intérprete.\nfn cuenta(n: U32) -> U32 {\n    if n == 0 {\n        return 0;\n    }\n    cuenta(n + 1)\n}\n\nfn main(out: Key[Console]) effects { console.print } {\n    out.print(cuenta(1).to_text());\n}\n",
+ "fuente": "module fallos.recursion\n\n// Cuenta hacia atrás, pero el caso que corta mira n == 0 y la llamada sube en vez de bajar:\n// nunca llega. El programa para con R0009 en vez de tumbar el intérprete.\nfn cuenta(n: U32) -> U32 {\n    if n == 0 {\n        return 0;\n    }\n    cuenta(n + 1)\n}\n\nfn main(out: Key[Console]) effects { alloc, console.print } {\n    out.print(cuenta(1).to_text());\n}\n",
  "modelo": {
   "modulo": "fallos.recursion",
   "nivel": 1,
@@ -60,6 +60,7 @@
     ],
     "devuelve": "()",
     "efectos": [
+     "alloc",
      "console.print"
     ],
     "pura": false,
@@ -92,7 +93,7 @@
     ],
     "explicacion": [
      "Recibe out, una llave de la consola.",
-     "Puede escribir en pantalla.",
+     "Puede reservar memoria y escribir en pantalla.",
      "Usa cuenta."
     ]
    }

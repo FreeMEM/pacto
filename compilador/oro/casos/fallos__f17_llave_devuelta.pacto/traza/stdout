@@ -1,6 +1,6 @@
 {
  "archivo": "fallos/f17_llave_devuelta.pacto",
- "fuente": "module fallos.devolver\n\n// Devolver una llave haría subir la autoridad por la pila: quien llama a 'elegir'\n// ya no sabe, leyendo su propio código, qué carpeta toca la llave que recibe.\n// Las llaves solo bajan, de main a quien las usa.\nfn elegir(datos: Key[FsRead], todo: Key[FsRead], grande: Bool) -> Key[FsRead] {\n    if grande { todo } else { datos }\n}\n\nfn main(out: Key[Console], disk: Key[FsRead]) -> Result[(), IoError]\n    effects { console.print, fs.read }\n{\n    let datos = disk.restrict(\"datos\");\n    let k = elegir(datos, disk, true);\n    out.print(k.read_text(\"secreto.txt\")?);\n    Ok(())\n}\n",
+ "fuente": "module fallos.devolver\n\n// Devolver una llave haría subir la autoridad por la pila: quien llama a 'elegir'\n// ya no sabe, leyendo su propio código, qué carpeta toca la llave que recibe.\n// Las llaves solo bajan, de main a quien las usa.\nfn elegir(datos: Key[FsRead], todo: Key[FsRead], grande: Bool) -> Key[FsRead] {\n    if grande { todo } else { datos }\n}\n\nfn main(out: Key[Console], disk: Key[FsRead]) -> Result[(), IoError]\n    effects { alloc, console.print, fs.read }\n{\n    let datos = disk.restrict(\"datos\");\n    let k = elegir(datos, disk, true);\n    out.print(k.read_text(\"secreto.txt\")?);\n    Ok(())\n}\n",
  "modelo": {
   "modulo": "fallos.devolver",
   "nivel": 1,
@@ -60,6 +60,7 @@
     ],
     "devuelve": "Result[(), IoError]",
     "efectos": [
+     "alloc",
      "console.print",
      "fs.read"
     ],
@@ -116,7 +117,7 @@
     "explicacion": [
      "Recibe out, una llave de la consola y disk, una llave de lectura de disco.",
      "Devuelve Result[(), IoError].",
-     "Puede escribir en pantalla y leer archivos.",
+     "Puede reservar memoria, escribir en pantalla y leer archivos.",
      "Limita su llave de lectura de disco a la carpeta datos/.",
      "Usa elegir."
     ]

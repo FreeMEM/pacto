@@ -20,19 +20,19 @@ fn funcion<'a>(m: &'a str, nombre: &str) -> &'a str {
 
 #[test]
 fn suma_u8_lleva_check_desborde() {
-    let m = mir("module t\nfn add(a: U8, b: U8) -> U8 {\n    a + b\n}\nfn main() {\n    let x = add(1, 2);\n}\n");
+    let m = mir("module t\nfn add(a: U8, b: U8) -> U8 {\n    a + b\n}\nfn main() effects { alloc } {\n    let x = add(1, 2);\n}\n");
     assert!(funcion(&m, "add").contains("check desborde + U8 @3:7"), "{m}");
 }
 
 #[test]
 fn indexar_lleva_check_indice() {
-    let m = mir("module t\nfn f(xs: ref List[U8]) -> U8 {\n    xs[0]\n}\nfn main() {\n    let v: List[U8] = [1, 2];\n    let y = f(ref v);\n}\n");
+    let m = mir("module t\nfn f(xs: ref List[U8]) -> U8 {\n    xs[0]\n}\nfn main() effects { alloc } {\n    let v: List[U8] = [1, 2];\n    let y = f(ref v);\n}\n");
     assert!(funcion(&m, "f").contains("check indice xs"), "{m}");
 }
 
 #[test]
 fn requires_y_ensures_son_checks() {
-    let src = "module t\nfn f(n: U8) -> U8\n    requires n > 0\n    ensures result > 0\n{\n    n\n}\nfn main() {\n    let y = f(1);\n}\n";
+    let src = "module t\nfn f(n: U8) -> U8\n    requires n > 0\n    ensures result > 0\n{\n    n\n}\nfn main() effects { alloc } {\n    let y = f(1);\n}\n";
     let m = mir(src);
     let f = funcion(&m, "f");
     assert!(f.contains("check requires f"), "{m}");
@@ -41,14 +41,14 @@ fn requires_y_ensures_son_checks() {
 
 #[test]
 fn nivel0_sin_contratos() {
-    let src = "module t\nlevel 0\nfn f(n: U8) -> U8\n    requires n > 0\n{\n    n\n}\nfn main() {\n    let y = f(1);\n}\n";
+    let src = "module t\nlevel 0\nfn f(n: U8) -> U8\n    requires n > 0\n{\n    n\n}\nfn main() effects { alloc } {\n    let y = f(1);\n}\n";
     let m = mir(src);
     assert!(!funcion(&m, "f").contains("check requires"), "{m}");
 }
 
 #[test]
 fn mover_quita_la_bandera() {
-    let src = "module t\nfn g(s: Text) -> U64 {\n    s.len()\n}\nfn main() {\n    let t = \"a\";\n    let n = g(t);\n}\n";
+    let src = "module t\nfn g(s: Text) -> U64 {\n    s.len()\n}\nfn main() effects { alloc } {\n    let t = \"a\";\n    let n = g(t);\n}\n";
     let m = mir(src);
     let main = funcion(&m, "main");
     let mueve = main.find("bandera t = falso").unwrap_or_else(|| panic!("{m}"));
@@ -60,7 +60,7 @@ fn mover_quita_la_bandera() {
 /// F3.3: leer un campo que no se copia lo mueve; los demás campos que se liberan se liberan ahí, y el registro no.
 #[test]
 fn leer_campo_mueve() {
-    let src = "module t\ntype R {\n    nombre: Text,\n    otro: Text,\n}\nfn main() {\n    let r = R { nombre: \"a\", otro: \"b\" };\n    let x = r.nombre;\n}\n";
+    let src = "module t\ntype R {\n    nombre: Text,\n    otro: Text,\n}\nfn main() effects { alloc } {\n    let r = R { nombre: \"a\", otro: \"b\" };\n    let x = r.nombre;\n}\n";
     let m = mir(src);
     let main = funcion(&m, "main");
     assert!(!main.contains("copia"), "{m}");
@@ -69,7 +69,7 @@ fn leer_campo_mueve() {
 
 #[test]
 fn vista_de_for_no_se_libera() {
-    let src = "module t\nfn main(out: Key[Console]) effects { console.print } {\n    let xs = [\"a\", \"b\"];\n    for x in xs {\n        out.print(x);\n    }\n}\n";
+    let src = "module t\nfn main(out: Key[Console]) effects { alloc, console.print } {\n    let xs = [\"a\", \"b\"];\n    for x in xs {\n        out.print(x);\n    }\n}\n";
     let m = mir(src);
     let main = funcion(&m, "main");
     assert!(main.contains("x = &xs["), "{m}");

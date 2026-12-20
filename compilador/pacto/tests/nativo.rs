@@ -78,7 +78,7 @@ fn propiedad_sin_fugas() {
     let o = ejecutar(&bin, &[], b"", &[("PACTO_RT_CONTAR", "1")]);
     let interprete = Command::new(env!("CARGO_BIN_EXE_pacto")).args(["run", programa]).current_dir(repo()).output().unwrap();
     assert_eq!(String::from_utf8_lossy(&o.stdout), String::from_utf8_lossy(&interprete.stdout), "la salida compilada no es la del intérprete");
-    assert_eq!(String::from_utf8_lossy(&o.stderr), "reservas vivas: 0\n");
+    assert!(String::from_utf8_lossy(&o.stderr).starts_with("reservas vivas: 0\n"), "{}", String::from_utf8_lossy(&o.stderr));
     assert_eq!(o.status.code(), Some(0));
     if Command::new("valgrind").arg("--version").output().is_ok() {
         let v = Command::new("valgrind").args(["--error-exitcode=9", "--leak-check=full", "-q"]).arg(&bin).current_dir(repo()).output().unwrap();
@@ -86,6 +86,17 @@ fn propiedad_sin_fugas() {
     }
 }
 
+
+/// Un programa sin `alloc` (F3.4) no reserva memoria al correr: ni para escribir números.
+#[test]
+fn sin_alloc_no_reserva() {
+    let programa = "compilador/oro/nativo/sin_alloc.pacto";
+    let bin = compilar(programa);
+    let o = ejecutar(&bin, &[], b"", &[("PACTO_RT_CONTAR", "1")]);
+    let interprete = Command::new(env!("CARGO_BIN_EXE_pacto")).args(["run", programa]).current_dir(repo()).output().unwrap();
+    assert_eq!(String::from_utf8_lossy(&o.stdout), String::from_utf8_lossy(&interprete.stdout));
+    assert_eq!(String::from_utf8_lossy(&o.stderr), "reservas vivas: 0\nreservas hechas: 0\n");
+}
 
 /// Como 0.1 prohíbe prestar lo mismo con `mut` y en otro argumento (E0505), todos los punteros que recibe una
 /// función llevan `noalias`; y lo compilado da lo mismo que el intérprete.

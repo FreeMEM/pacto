@@ -216,7 +216,7 @@ class Checker:
         for e, line, col in fn.effects:
             if e not in KNOWN_EFFECTS:
                 self.errors.append(PactoError("E0203", "efecto_desconocido",
-                                              f"efecto desconocido '{e}'; los efectos de 0.1 son: {', '.join(sorted(KNOWN_EFFECTS))}",
+                                              f"efecto desconocido '{e}'; los efectos son: {', '.join(sorted(KNOWN_EFFECTS))}",
                                               line, col, None, fn.name))
         self.check_type_node(fn.ret, fn)
         if self.has_key(from_node(fn.ret)):
@@ -246,7 +246,8 @@ class Checker:
         elif fn.body.tail is not None:
             self.expect_type(self.ctx.ret, t, fn.body.tail, "valor devuelto")
         for e, line, col in fn.effects:
-            if e in KNOWN_EFFECTS and e not in self.ctx.used:
+            # `alloc` (0.2) lo comprueba el compilador de Rust; el prototipo solo acepta el nombre.
+            if e in KNOWN_EFFECTS and e != "alloc" and e not in self.ctx.used:
                 self.warnings.append(PactoError("W0201", "efecto_sin_usar",
                                                 f"'{fn.name}' declara '{e}' pero no lo usa: quítalo para pedir menos permisos",
                                                 line, col, [{"accion": "quitar_efecto", "descripcion": f"borra '{e}' de effects"}],

@@ -251,8 +251,10 @@ impl Parser {
             while !self.at_p("}") {
                 let epos = self.cur().pos;
                 let mut parts = vec![self.ident("un efecto")?.0];
-                self.expect_p(".")?;
-                parts.push(self.ident("un nombre")?.0);
+                // `alloc` (0.2) es un nombre solo; los demás, `grupo.accion`.
+                if self.eat_p(".").is_some() {
+                    parts.push(self.ident("un nombre")?.0);
+                }
                 efectos.push((parts.join("."), epos));
                 if self.eat_p(",").is_none() {
                     break;

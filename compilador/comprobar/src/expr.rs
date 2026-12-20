@@ -100,6 +100,9 @@ impl<'a> Comprobador<'a> {
                 self.expr(expr, false, false)
             }
             ExprK::List(items) => {
+                if !items.is_empty() {
+                    self.need_effect("alloc", e.pos, "una lista con elementos");
+                }
                 let ts: Vec<T> = items.iter().map(|i| self.expr(i, true, false)).collect();
                 for (i, t) in items.iter().zip(&ts) {
                     if Self::has_key(t) {
@@ -309,6 +312,7 @@ impl<'a> Comprobador<'a> {
         }
         let (bl, br) = (self.base_of(&lt), self.base_of(&rt));
         if op == "+" && (bl == text_t() || br == text_t()) {
+            self.need_effect("alloc", pos, "juntar textos con +");
             if bl.is_some() && br.is_some() && (bl != text_t() || br != text_t()) {
                 self.err_con("E0707", "tipos_incompatibles", "solo se suma Text con Text; usa .to_text() para convertir", pos,
                              vec![Arreglo::nuevo("convertir", "añade .to_text() al número")]);
@@ -519,6 +523,10 @@ impl<'a> Comprobador<'a> {
                 if let Some(eff) = eff {
                     self.need_effect(eff, pos, &format!("'{nombre}' sobre una llave {kd}"));
                 }
+                // Lo que da un texto o una lista nuevos los reserva.
+                if matches!(nombre, "read_text" | "list" | "read_line") {
+                    self.need_effect("alloc", pos, &format!("'{nombre}' (da un texto o una lista nuevos)"));
+                }
                 if args.len() != arity {
                     self.err("E0701", "aridad", format!("'{nombre}' recibe {arity} argumento(s)"), pos);
                 }
@@ -526,10 +534,28 @@ impl<'a> Comprobador<'a> {
                     if a.modo != Modo::Own {
                         self.err("E0403", "modo_de_paso", "los métodos de las llaves reciben valores", a.pos);
                     }
-                    self.expr(&a.expr, false, false);
+                    let t = self.expr(&a.expr, false, false);
+                    // Lo que no es un texto se convierte en uno; solo un número o un Bool se escriben sin reservar.
+                    let n = self.base_of(&t).map(|b| b.name);
+                    let sin_reservar = match n.as_deref() {
+                        None | Some("Text") => true,
+                        Some(n) => nombre == "print" && (crate::tipos::es_entero(n) || matches!(n, "F32" | "F64" | "Bool" | "IntLit" | "FloatLit")),
+                    };
+                    if !sin_reservar {
+                        self.need_effect("alloc", a.pos, "convertir en texto lo que no es un número");
+                    }
                 }
                 return Some(ret);
             }
+        // Reservar memoria (0.2): lo que hace un texto o una lista nuevos.
+        let reserva = match nombre {
+            "push" | "lines" | "split" | "to_upper" | "to_text" => true,
+            "copy" => !self.is_copy(&rt),
+            _ => false,
+        };
+        if reserva {
+            self.need_effect("alloc", pos, &format!("'{nombre}'"));
+        }
         let Some((kinds, arity, mutates)) = metodo_valor(nombre) else {
             self.err("E0101", "nombre_no_definido", format!("no existe el método '{nombre}'"), pos);
             for a in args {

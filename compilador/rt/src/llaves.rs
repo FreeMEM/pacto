@@ -222,6 +222,32 @@ pub unsafe extern "C" fn pacto_print(t: *const Texto) {
     trampa::escribe(b"\n");
 }
 
+/// `print` de un entero, sin reservar memoria: lo escribe desde la pila.
+#[unsafe(no_mangle)]
+pub extern "C" fn pacto_print_entero(v: i64, sin_signo: i32) {
+    let mut b = [0u8; 24];
+    let mut c = std::io::Cursor::new(&mut b[..]);
+    let _ = if sin_signo != 0 { writeln!(c, "{}", v as u64) } else { writeln!(c, "{v}") };
+    let n = c.position() as usize;
+    trampa::escribe(&b[..n]);
+}
+
+/// `print` de un decimal, como `pacto_texto_empuja_flotante`, sin reservar memoria.
+#[unsafe(no_mangle)]
+pub extern "C" fn pacto_print_flotante(x: f64, bits: i32) {
+    let mut b = [0u8; 64];
+    let mut c = std::io::Cursor::new(&mut b[..]);
+    let _ = if bits == 32 { writeln!(c, "{:?}", x as f32) } else { writeln!(c, "{x:?}") };
+    let n = c.position() as usize;
+    trampa::escribe(&b[..n]);
+}
+
+/// `print` de un `Bool`.
+#[unsafe(no_mangle)]
+pub extern "C" fn pacto_print_bool(v: i32) {
+    trampa::escribe(if v != 0 { b"true\n" } else { b"false\n" });
+}
+
 /// `read_line`: 1 y la línea (sin el salto) en `out`; 0 si la entrada se acabó o no es UTF-8.
 ///
 /// # Safety

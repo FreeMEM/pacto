@@ -243,8 +243,9 @@ class Parser:
             while not self.at("P", "}"):
                 etok = self.cur
                 parts = [self.ident("un efecto").value]
-                self.expect("P", ".")
-                parts.append(self.ident().value)
+                # `alloc` (0.2) es un nombre solo; los demás, `grupo.accion`.
+                if self.eat("P", "."):
+                    parts.append(self.ident().value)
                 effects.append((".".join(parts), etok.line, etok.col))
                 if not self.eat("P", ","):
                     break

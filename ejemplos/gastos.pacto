@@ -11,7 +11,7 @@ enum ParseError {
 }
 
 /// Convierte una línea "Café;180" en un gasto.
-fn parse_line(line: ref Text) -> Result[Expense, ParseError] {
+fn parse_line(line: ref Text) -> Result[Expense, ParseError] effects { alloc } {
     let parts = line.split(";");
     if parts.len() != 2 {
         return Err(ParseError.BadLine(line.to_text()));
@@ -36,6 +36,7 @@ fn total(expenses: ref List[Expense]) -> U64 {
 
 /// Escribe un número de 0 a 99 con dos cifras, como en "05".
 fn two_digits(n: U64) -> Text
+    effects { alloc }
     requires n < 100 "solo números de dos cifras"
 {
     if n < 10 { "0" + n.to_text() } else { n.to_text() }
@@ -43,7 +44,7 @@ fn two_digits(n: U64) -> Text
 
 /// Lee datos/gastos.csv, avisa de las líneas malas y escribe el total.
 fn main(out: Key[Console], disk: Key[FsRead]) -> Result[(), IoError]
-    effects { console.print, fs.read }
+    effects { alloc, console.print, fs.read }
 {
     // Restringe la llave: desde aquí solo se puede leer dentro de datos/.
     let data = disk.restrict("datos");

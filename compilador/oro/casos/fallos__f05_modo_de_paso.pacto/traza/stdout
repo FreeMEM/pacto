@@ -1,6 +1,6 @@
 {
  "archivo": "fallos/f05_modo_de_paso.pacto",
- "fuente": "module fallos.modo\n\ntype Account { owner: Text, cents: U64 }\n\nfn deposit(a: mut Account, cents: U64) {\n    a.cents = a.cents + cents;\n}\n\nfn main(out: Key[Console]) effects { console.print } {\n    let acc = Account { owner: \"Ana\", cents: 0 };\n    deposit(acc, 500);\n    out.print(acc.cents.to_text());\n}\n",
+ "fuente": "module fallos.modo\n\ntype Account { owner: Text, cents: U64 }\n\nfn deposit(a: mut Account, cents: U64) {\n    a.cents = a.cents + cents;\n}\n\nfn main(out: Key[Console]) effects { alloc, console.print } {\n    let acc = Account { owner: \"Ana\", cents: 0 };\n    deposit(acc, 500);\n    out.print(acc.cents.to_text());\n}\n",
  "modelo": {
   "modulo": "fallos.modo",
   "nivel": 1,
@@ -49,6 +49,7 @@
     ],
     "devuelve": "()",
     "efectos": [
+     "alloc",
      "console.print"
     ],
     "pura": false,
@@ -88,7 +89,7 @@
     ],
     "explicacion": [
      "Recibe out, una llave de la consola.",
-     "Puede escribir en pantalla.",
+     "Puede reservar memoria y escribir en pantalla.",
      "Usa deposit."
     ]
    }

@@ -1,6 +1,6 @@
 {
  "archivo": "fallos/f12_salir_de_la_carpeta.pacto",
- "fuente": "module fallos.carpeta\n\n// Un programa hostil: con una llave restringida a datos/\n// intenta leer un archivo de fuera.\nfn main(out: Key[Console], disk: Key[FsRead]) effects { console.print, fs.read } {\n    let data = disk.restrict(\"datos\");\n    match data.read_text(\"../secreto.txt\") {\n        Ok(t) => out.print(\"¡Leído!: \" + t),\n        Err(IoError.Denied) => out.print(\"Denegado: la llave no llega ahí\"),\n        Err(e) => out.print(\"Otro error: \" + e.to_text()),\n    }\n}\n",
+ "fuente": "module fallos.carpeta\n\n// Un programa hostil: con una llave restringida a datos/\n// intenta leer un archivo de fuera.\nfn main(out: Key[Console], disk: Key[FsRead]) effects { alloc, console.print, fs.read } {\n    let data = disk.restrict(\"datos\");\n    match data.read_text(\"../secreto.txt\") {\n        Ok(t) => out.print(\"¡Leído!: \" + t),\n        Err(IoError.Denied) => out.print(\"Denegado: la llave no llega ahí\"),\n        Err(e) => out.print(\"Otro error: \" + e.to_text()),\n    }\n}\n",
  "modelo": {
   "modulo": "fallos.carpeta",
   "nivel": 1,
@@ -24,6 +24,7 @@
     ],
     "devuelve": "()",
     "efectos": [
+     "alloc",
      "console.print",
      "fs.read"
     ],
@@ -58,7 +59,7 @@
     "llamadas": [],
     "explicacion": [
      "Recibe out, una llave de la consola y disk, una llave de lectura de disco.",
-     "Puede escribir en pantalla y leer archivos.",
+     "Puede reservar memoria, escribir en pantalla y leer archivos.",
      "Limita su llave de lectura de disco a la carpeta datos/."
     ]
    }

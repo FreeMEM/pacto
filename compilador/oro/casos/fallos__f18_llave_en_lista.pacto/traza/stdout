@@ -1,6 +1,6 @@
 {
  "archivo": "fallos/f18_llave_en_lista.pacto",
- "fuente": "module fallos.lista\n\n// Una llave dentro de una lista deja de verse: quien lee 'llaves[1]' no sabe\n// qué llave es ni hasta dónde llega. Las llaves viajan solas, como parámetros.\nfn main(out: Key[Console], disk: Key[FsRead]) -> Result[(), IoError]\n    effects { console.print, fs.read }\n{\n    let datos = disk.restrict(\"datos\");\n    let llaves = [datos, disk];\n    out.print(llaves[1].read_text(\"secreto.txt\")?);\n    Ok(())\n}\n",
+ "fuente": "module fallos.lista\n\n// Una llave dentro de una lista deja de verse: quien lee 'llaves[1]' no sabe\n// qué llave es ni hasta dónde llega. Las llaves viajan solas, como parámetros.\nfn main(out: Key[Console], disk: Key[FsRead]) -> Result[(), IoError]\n    effects { alloc, console.print, fs.read }\n{\n    let datos = disk.restrict(\"datos\");\n    let llaves = [datos, disk];\n    out.print(llaves[1].read_text(\"secreto.txt\")?);\n    Ok(())\n}\n",
  "modelo": {
   "modulo": "fallos.lista",
   "nivel": 1,
@@ -24,6 +24,7 @@
     ],
     "devuelve": "Result[(), IoError]",
     "efectos": [
+     "alloc",
      "console.print",
      "fs.read"
     ],
@@ -52,7 +53,7 @@
     "explicacion": [
      "Recibe out, una llave de la consola y disk, una llave de lectura de disco.",
      "Devuelve Result[(), IoError].",
-     "Puede escribir en pantalla y leer archivos.",
+     "Puede reservar memoria, escribir en pantalla y leer archivos.",
      "Limita su llave de lectura de disco a la carpeta datos/."
     ]
    }

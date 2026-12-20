@@ -18,7 +18,7 @@ fn largo(t: Text) -> U64 {
     t.len()
 }
 
-fn primera_larga(xs: ref List[Text]) -> Option[Text] {
+fn primera_larga(xs: ref List[Text]) -> Option[Text] effects { alloc } {
     for x in xs {
         if x.len() > 3 {
             return Some(x.to_text());
@@ -27,7 +27,7 @@ fn primera_larga(xs: ref List[Text]) -> Option[Text] {
     None
 }
 
-fn suma_textos(xs: List[Text]) -> Result[U64, Text] {
+fn suma_textos(xs: List[Text]) -> Result[U64, Text] effects { alloc } {
     let mut n: U64 = 0;
     for x in xs {
         if x == "fallo" {
@@ -38,13 +38,13 @@ fn suma_textos(xs: List[Text]) -> Result[U64, Text] {
     Ok(n)
 }
 
-fn usa_interrogacion(xs: List[Text]) -> Result[U64, Text] {
+fn usa_interrogacion(xs: List[Text]) -> Result[U64, Text] effects { alloc } {
     let a = suma_textos(xs)?;
     let b = suma_textos(["uno", "dos"])?;
     Ok(a + b)
 }
 
-fn describe(f: ref Forma) -> Text {
+fn describe(f: ref Forma) -> Text effects { alloc } {
     match f {
         Forma.Punto => "punto",
         Forma.Etiqueta(t) => "etiqueta " + t,
@@ -52,7 +52,7 @@ fn describe(f: ref Forma) -> Text {
     }
 }
 
-fn main(out: Key[Console]) effects { console.print } {
+fn main(out: Key[Console]) effects { alloc, console.print } {
     let a = "hola";
     let b = "adiós";
     let elegido = if a.len() > 2 { a } else { b };

@@ -27,34 +27,34 @@ fn funcion<'a>(m: &'a str, nombre: &str) -> &'a str {
 
 #[test]
 fn constantes_que_caben_no_se_comprueban() {
-    let (m, inf) = tras("module t\nfn main() {\n    let x: U8 = 100;\n    let y = x + 27;\n}\n");
+    let (m, inf) = tras("module t\nfn main() effects { alloc } {\n    let x: U8 = 100;\n    let y = x + 27;\n}\n");
     assert!(!funcion(&m, "main").contains("check desborde"), "{m}");
     assert_eq!(inf.quitadas, 1, "{m}");
 }
 
 #[test]
 fn parametro_sin_cota_se_comprueba() {
-    let (m, inf) = tras("module t\nfn f(a: U8) -> U8 {\n    a + 1\n}\nfn main() {\n    let y = f(1);\n}\n");
+    let (m, inf) = tras("module t\nfn f(a: U8) -> U8 {\n    a + 1\n}\nfn main() effects { alloc } {\n    let y = f(1);\n}\n");
     assert!(funcion(&m, "f").contains("check desborde + U8 @3:7"), "{m}");
     assert!(inf.quedan.iter().any(|q| q.funcion == "f" && q.tipo == "desbordamiento" && q.pos.linea == 3), "{m}");
 }
 
 #[test]
 fn division_por_constante_no_cero() {
-    let (m, _) = tras("module t\nfn f(a: U64) -> U64 {\n    a / 4\n}\nfn main() {\n    let y = f(9);\n}\n");
+    let (m, _) = tras("module t\nfn f(a: U64) -> U64 {\n    a / 4\n}\nfn main() effects { alloc } {\n    let y = f(9);\n}\n");
     assert!(!funcion(&m, "f").contains("check divcero"), "{m}");
 }
 
 #[test]
 fn bucle_que_crece_termina_y_comprueba() {
-    let src = "module t\nfn main() {\n    let mut x: U64 = 1;\n    let mut i: U64 = 0;\n    while i < 10 {\n        x = x * 2;\n        i += 1;\n    }\n}\n";
+    let src = "module t\nfn main() effects { alloc } {\n    let mut x: U64 = 1;\n    let mut i: U64 = 0;\n    while i < 10 {\n        x = x * 2;\n        i += 1;\n    }\n}\n";
     let (m, _) = tras(src);
     assert!(funcion(&m, "main").contains("check desborde * U64"), "{m}");
 }
 
 #[test]
 fn for_con_len_no_comprueba_indice() {
-    let src = "module t\nfn f(xs: ref List[U64]) -> U64 {\n    let mut s: U64 = 0;\n    let mut i: U64 = 0;\n    while i < xs.len() {\n        s = xs[i];\n        i += 1;\n    }\n    s\n}\nfn main() {\n    let v: List[U64] = [1];\n    let y = f(ref v);\n}\n";
+    let src = "module t\nfn f(xs: ref List[U64]) -> U64 {\n    let mut s: U64 = 0;\n    let mut i: U64 = 0;\n    while i < xs.len() {\n        s = xs[i];\n        i += 1;\n    }\n    s\n}\nfn main() effects { alloc } {\n    let v: List[U64] = [1];\n    let y = f(ref v);\n}\n";
     let (m, _) = tras(src);
     let f = funcion(&m, "f");
     assert!(!f.contains("check indice"), "{m}");
@@ -63,45 +63,45 @@ fn for_con_len_no_comprueba_indice() {
 
 #[test]
 fn indice_tras_pop_sigue_comprobado() {
-    let src = "module t\nfn main() {\n    let mut l: List[U64] = [1, 2];\n    let n = l.len();\n    if 1 < n {\n        let x = l.pop();\n        let y = l[1];\n    }\n}\n";
+    let src = "module t\nfn main() effects { alloc } {\n    let mut l: List[U64] = [1, 2];\n    let n = l.len();\n    if 1 < n {\n        let x = l.pop();\n        let y = l[1];\n    }\n}\n";
     let (m, _) = tras(src);
     assert!(funcion(&m, "main").contains("check indice l"), "{m}");
 }
 
 #[test]
 fn indice_tras_prestar_mut_sigue_comprobado() {
-    let src = "module t\nfn vacia(l: mut List[U64]) {\n    l = [];\n}\nfn main() {\n    let mut l: List[U64] = [1, 2];\n    let mut i: U64 = 0;\n    while i < l.len() {\n        vacia(mut l);\n        let y = l[i];\n        i += 1;\n    }\n}\n";
+    let src = "module t\nfn vacia(l: mut List[U64]) {\n    l = [];\n}\nfn main() effects { alloc } {\n    let mut l: List[U64] = [1, 2];\n    let mut i: U64 = 0;\n    while i < l.len() {\n        vacia(mut l);\n        let y = l[i];\n        i += 1;\n    }\n}\n";
     let (m, _) = tras(src);
     assert!(funcion(&m, "main").contains("check indice l"), "{m}");
 }
 
 #[test]
 fn menor_o_igual_no_basta() {
-    let src = "module t\nfn f(xs: ref List[U64], i: U64) -> U64 {\n    if i <= xs.len() { xs[i] } else { 0 }\n}\nfn main() {\n    let v: List[U64] = [1];\n    let y = f(ref v, 1);\n}\n";
+    let src = "module t\nfn f(xs: ref List[U64], i: U64) -> U64 {\n    if i <= xs.len() { xs[i] } else { 0 }\n}\nfn main() effects { alloc } {\n    let v: List[U64] = [1];\n    let y = f(ref v, 1);\n}\n";
     let (m, _) = tras(src);
     assert!(funcion(&m, "f").contains("check indice xs"), "{m}");
 }
 
 #[test]
 fn hecho_muere_al_reasignar() {
-    let src = "module t\nfn f(xs: ref List[U64]) -> U64 {\n    let mut i: U64 = 0;\n    if i < xs.len() {\n        i = i + 5;\n        xs[i]\n    } else { 0 }\n}\nfn main() {\n    let v: List[U64] = [1];\n    let y = f(ref v);\n}\n";
+    let src = "module t\nfn f(xs: ref List[U64]) -> U64 {\n    let mut i: U64 = 0;\n    if i < xs.len() {\n        i = i + 5;\n        xs[i]\n    } else { 0 }\n}\nfn main() effects { alloc } {\n    let v: List[U64] = [1];\n    let y = f(ref v);\n}\n";
     let (m, _) = tras(src);
     assert!(funcion(&m, "f").contains("check indice xs"), "{m}");
 }
 
 #[test]
 fn y_da_hechos_y_o_no() {
-    let y = "module t\nfn f(xs: ref List[U64], a: U64, b: U64) -> U64 {\n    if a < xs.len() and b < xs.len() { xs[a] + xs[b] } else { 0 }\n}\nfn main() {\n    let v: List[U64] = [1];\n    let r = f(ref v, 0, 0);\n}\n";
+    let y = "module t\nfn f(xs: ref List[U64], a: U64, b: U64) -> U64 {\n    if a < xs.len() and b < xs.len() { xs[a] + xs[b] } else { 0 }\n}\nfn main() effects { alloc } {\n    let v: List[U64] = [1];\n    let r = f(ref v, 0, 0);\n}\n";
     let (m, _) = tras(y);
     assert!(!funcion(&m, "f").contains("check indice"), "{m}");
 }
 
 #[test]
 fn or_no_da_hechos() {
-    let o = "module t\nfn f(xs: ref List[U64], a: U64, b: U64) -> U64 {\n    if a < xs.len() or b < xs.len() { xs[a] } else { 0 }\n}\nfn main() {\n    let v: List[U64] = [1];\n    let r = f(ref v, 0, 0);\n}\n";
+    let o = "module t\nfn f(xs: ref List[U64], a: U64, b: U64) -> U64 {\n    if a < xs.len() or b < xs.len() { xs[a] } else { 0 }\n}\nfn main() effects { alloc } {\n    let v: List[U64] = [1];\n    let r = f(ref v, 0, 0);\n}\n";
     let (m, _) = tras(o);
     assert!(funcion(&m, "f").contains("check indice xs"), "{m}");
-    let e = "module t\nfn f(xs: ref List[U64], a: U64, b: U64) -> U64 {\n    if a < xs.len() and b < xs.len() { 0 } else { xs[a] }\n}\nfn main() {\n    let v: List[U64] = [1];\n    let r = f(ref v, 0, 0);\n}\n";
+    let e = "module t\nfn f(xs: ref List[U64], a: U64, b: U64) -> U64 {\n    if a < xs.len() and b < xs.len() { 0 } else { xs[a] }\n}\nfn main() effects { alloc } {\n    let v: List[U64] = [1];\n    let r = f(ref v, 0, 0);\n}\n";
     let (m, _) = tras(e);
     assert!(funcion(&m, "f").contains("check indice xs"), "{m}");
 }
@@ -109,7 +109,7 @@ fn or_no_da_hechos() {
 #[test]
 fn medio_acotado_por_if() {
     // El patrón de bancos/ordenar: medio = min(izq + ancho, n) e i < medio ⇒ de[i] seguro.
-    let src = "module t\nfn f(de: ref List[U64], izq: U64, ancho: U64) -> U64 {\n    let n = de.len();\n    let medio = if izq + ancho < n { izq + ancho } else { n };\n    let mut s: U64 = 0;\n    let mut i = izq;\n    while i < medio {\n        s = de[i];\n        i += 1;\n    }\n    s\n}\nfn main() {\n    let v: List[U64] = [1];\n    let y = f(ref v, 0, 1);\n}\n";
+    let src = "module t\nfn f(de: ref List[U64], izq: U64, ancho: U64) -> U64 {\n    let n = de.len();\n    let medio = if izq + ancho < n { izq + ancho } else { n };\n    let mut s: U64 = 0;\n    let mut i = izq;\n    while i < medio {\n        s = de[i];\n        i += 1;\n    }\n    s\n}\nfn main() effects { alloc } {\n    let v: List[U64] = [1];\n    let y = f(ref v, 0, 1);\n}\n";
     let (m, _) = tras(src);
     assert!(!funcion(&m, "f").contains("check indice"), "{m}");
 }
@@ -143,7 +143,7 @@ fn programas_reales_en_poco_tiempo() {
 
 #[test]
 fn requires_de_largos_iguales_quita_indice() {
-    let src = "module t\nfn f(de: ref List[U64], a: mut List[U64])\n    requires a.len() == de.len()\n{\n    let mut i: U64 = 0;\n    while i < de.len() {\n        a[i] = de[i];\n        i += 1;\n    }\n}\nfn main() {\n    let v: List[U64] = [1];\n    let mut w: List[U64] = [0];\n    f(ref v, mut w);\n}\n";
+    let src = "module t\nfn f(de: ref List[U64], a: mut List[U64])\n    requires a.len() == de.len()\n{\n    let mut i: U64 = 0;\n    while i < de.len() {\n        a[i] = de[i];\n        i += 1;\n    }\n}\nfn main() effects { alloc } {\n    let v: List[U64] = [1];\n    let mut w: List[U64] = [0];\n    f(ref v, mut w);\n}\n";
     let (m, _) = tras(src);
     let f = funcion(&m, "f");
     assert!(!f.contains("check indice"), "{m}");
@@ -152,14 +152,14 @@ fn requires_de_largos_iguales_quita_indice() {
 
 #[test]
 fn refinado_acota_el_parametro() {
-    let src = "module t\ntype Pct = U8 where value <= 100\nfn f(p: Pct) -> U8 {\n    p + 100\n}\nfn main() {\n    let y = f(Pct(5));\n}\n";
+    let src = "module t\ntype Pct = U8 where value <= 100\nfn f(p: Pct) -> U8 {\n    p + 100\n}\nfn main() effects { alloc } {\n    let y = f(Pct(5));\n}\n";
     let (m, _) = tras(src);
     assert!(!funcion(&m, "f").contains("check desborde"), "{m}");
 }
 
 #[test]
 fn refinado_con_otra_forma_no_acota() {
-    let src = "module t\ntype Par = U8 where value % 2 == 0\nfn f(p: Par) -> U8 {\n    p + 100\n}\nfn main() {\n    let y = f(Par(4));\n}\n";
+    let src = "module t\ntype Par = U8 where value % 2 == 0\nfn f(p: Par) -> U8 {\n    p + 100\n}\nfn main() effects { alloc } {\n    let y = f(Par(4));\n}\n";
     let (m, _) = tras(src);
     assert!(funcion(&m, "f").contains("check desborde + U8"), "{m}");
 }
@@ -167,7 +167,7 @@ fn refinado_con_otra_forma_no_acota() {
 #[test]
 fn calculo_con_constante_repetido_vale_lo_mismo() {
     // der = min(izq + 2 * ancho, n): las dos `2 * ancho` son el mismo cálculo.
-    let src = "module t\nfn f(de: ref List[U64], izq: U64, ancho: U64) -> U64 {\n    let n = de.len();\n    let der = if izq + 2 * ancho < n { izq + 2 * ancho } else { n };\n    let mut s: U64 = 0;\n    let mut j = izq;\n    while j < der {\n        s = de[j];\n        j += 1;\n    }\n    s\n}\nfn main() {\n    let v: List[U64] = [1];\n    let y = f(ref v, 0, 1);\n}\n";
+    let src = "module t\nfn f(de: ref List[U64], izq: U64, ancho: U64) -> U64 {\n    let n = de.len();\n    let der = if izq + 2 * ancho < n { izq + 2 * ancho } else { n };\n    let mut s: U64 = 0;\n    let mut j = izq;\n    while j < der {\n        s = de[j];\n        j += 1;\n    }\n    s\n}\nfn main() effects { alloc } {\n    let v: List[U64] = [1];\n    let y = f(ref v, 0, 1);\n}\n";
     let (m, _) = tras(src);
     assert!(!funcion(&m, "f").contains("check indice"), "{m}");
 }
@@ -175,7 +175,7 @@ fn calculo_con_constante_repetido_vale_lo_mismo() {
 /// Pasar un decimal a entero nunca se da por demostrado: ni con una constante que cabe.
 #[test]
 fn a_entero_no_se_quita() {
-    let (m, inf) = tras("module t\nfn f(x: F64) -> I64 {\n    x.to_i64()\n}\nfn main() {\n    let y = f(2.5);\n    let z = 7.5.to_i64();\n}\n");
+    let (m, inf) = tras("module t\nfn f(x: F64) -> I64 {\n    x.to_i64()\n}\nfn main() effects { alloc } {\n    let y = f(2.5);\n    let z = 7.5.to_i64();\n}\n");
     assert!(funcion(&m, "f").contains("check aentero"), "{m}");
     assert!(funcion(&m, "main").contains("check aentero"), "{m}");
     assert!(inf.quedan.iter().any(|q| q.funcion == "f" && q.tipo == "desbordamiento"), "{m}");
