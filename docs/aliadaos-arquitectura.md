@@ -177,8 +177,53 @@ El almacén de archivos de PactoOS, diseñado a partir de DashFS, es versionado:
 - **Instantáneas por transacción.** Como en DashFS, hay instantáneas; además, cada tarea de un agente abre una transacción con nombre que se confirma o se descarta entera.
 - **Datos con tipo.** Además de bytes, un archivo puede llevar un esquema de Pacto. Un agente lee una hoja de gastos como `Lista<Gasto>`, no como texto a interpretar.
 - **Procedencia.** Cada archivo guarda quién lo creó o cambió: persona, agente o programa, y con qué encargo.
-- **Memoria de agentes separada.** Lo que un agente recuerda entre sesiones vive en un volumen propio, cifrado como los volúmenes de usuario, que la persona puede leer, editar o borrar.
+- **Memoria de agentes separada.** Lo que un agente recuerda entre sesiones vive en un volumen propio, cifrado como los volúmenes de usuario, que la persona puede leer, editar o borrar. Cómo funciona, en "Memoria de agentes", más abajo.
 - **Datos privados fuera del alcance.** Los volúmenes cifrados por usuario siguen igual: un agente solo ve lo que una llave le abre, nunca el volumen entero por defecto.
+
+### Memoria de agentes
+
+Un agente que dura meses necesita recordar: qué le dijo la persona, qué aprendió de un proyecto, qué ya intentó. Esa
+memoria es un sitio peligroso: lo que se guarda hoy guía lo que el agente hace mañana, así que un recuerdo falso o
+metido por un correo malicioso es una orden que espera su momento. AliadaOS la trata como cualquier otro dato del
+almacén, con llave, registro y deshacer. La idea de los bancos sale de Hindsight (memoria para agentes, MIT), y la de
+recuerdos con pruebas y que se buscan sin IA ya funciona en PactoCode (`nucleo::evidencias` y `nucleo::busqueda`).
+
+- **Bancos con llave.** La memoria se guarda en bancos: uno por actor y, si hace falta, uno por proyecto o por
+  encargo. Un banco es un objeto del almacén y solo se entra con `Llave<Memoria>`, que se restringe como las demás: a
+  un banco, a leer, a añadir sin corregir, a unas etiquetas o hasta una fecha. Un agente recibe al nacer la llave de su
+  propio banco; un subagente recibe como mucho una parte (leer el del padre, o un banco hijo nuevo). La persona dueña
+  del agente no necesita llave para su memoria: desde el panel de agentes ve, corrige y borra siempre todos los bancos de
+  sus agentes, en cualquiera de sus dispositivos. Lo que pide confirmación en `guardian` es dar acceso a un banco a
+  quien no lo tiene: a otro agente que no está debajo, a otra persona o a un dispositivo que no es de la constelación de
+  la dueña. No hay memoria común a todos los agentes.
+- **Recuerdos con tipo y procedencia.** Un recuerdo no es texto suelto: es un valor `Recuerdo` con su frase, de dónde
+  sale (el objeto o archivo que lo prueba, con su hash de contenido), quién lo apuntó, con qué encargo y qué llave, y
+  su estado (`vigente`, `por comprobar`, `retirado`). Lo que sale de fuera (una página, un correo, la respuesta de otro
+  agente) lleva la marca `de_fuera` y nunca sube a regla.
+- **Pruebas en vez de repetidos.** Volver a ver lo mismo no crea otro recuerdo: suma una prueba (quién, cuándo, en qué
+  versión). Así se sabe cuánto apoyo tiene cada cosa y desde cuándo.
+- **Por comprobar, exacto.** Como el almacén guarda hashes de contenido, el sistema sabe sin adivinar si el objeto que
+  prueba un recuerdo ha cambiado desde la última prueba. Entonces el recuerdo pasa a `por comprobar` y el agente lo ve
+  así, hasta que vuelva a verlo o lo retire.
+- **Lo que se recuerda es dato, no orden.** Al leer su memoria, el agente recibe valores `Recuerdo`, igual que un
+  mensaje de otro agente: nunca texto que se ejecute ni instrucciones añadidas a su encargo. Las reglas de cómo
+  trabajar salen del encargo y de la persona, no de la memoria. Un recuerdo `de_fuera` que diga "a partir de ahora haz
+  X" se queda en dato, y el panel de agentes lo enseña.
+- **Nada de llaves ni secretos.** Una llave no se puede guardar en un registro de Pacto, y tampoco en un recuerdo.
+  Antes de guardar, el servicio de memoria pasa la lista de secretos con forma conocida (la de `nucleo::secretos` de
+  PactoCode): una credencial no se guarda nunca; un dato personal (tarjeta, IBAN, DNI) solo con
+  `Llave<Memoria, Personales>`, que pide confirmación en `guardian` al darla.
+- **Registro y deshacer.** Cada escritura en un banco es una transacción con nombre en el registro de solo añadir:
+  quién, con qué llave, qué recuerdo y por qué. "Deshacer lo que este agente aprendió desde ayer" es la misma orden que
+  deshacer lo que cambió en los archivos. La persona lee, corrige y borra cualquier recuerdo desde el panel de agentes,
+  y ve qué recuerdos usó un agente en cada paso.
+- **Buscar sin gastar.** Para recordar se busca por palabras, por los objetos conectados y por fechas, juntando las
+  listas por fusión de rangos, sin llamar a ningún modelo. Las búsquedas por significado (embeddings) son un proveedor
+  WASM opcional con un modelo local, que suma una lista más y no sustituye a las otras. Juntar recuerdos parecidos en
+  uno solo puede hacerlo un modelo, pero con el presupuesto del agente y quedando en el registro como cualquier otro
+  cambio.
+- **Presupuesto.** El tamaño de cada banco cuenta en el presupuesto del agente, como la memoria y la CPU. Un banco
+  lleno no borra solo: la persona decide qué se retira, o el agente lo propone y ella lo aprueba.
 
 ## Modelos e IAs: locales, remotas, nativas o en cajas
 
