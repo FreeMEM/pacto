@@ -568,8 +568,12 @@ class Checker:
                      [{"accion": "ajustar_llamada", "descripcion": f"escribe el argumento {want}"}])
         if a.mode in ("ref", "mut"):
             rv = self.root_var(a.expr)
-            if rv is None:
-                self.err("E0403", "modo_de_paso", "solo se presta una variable o una parte de ella", a)
+            if rv is None and a.mode == "ref" and a.expr.kind == "str":
+                # Un literal de texto se presta para leer: está en memoria fija y no es de nadie.
+                t = self.expr(a.expr, consume=False)
+            elif rv is None:
+                self.err("E0403", "modo_de_paso", "solo se presta una variable o una parte de ella", a,
+                         [{"accion": "guardar_en_variable", "descripcion": "guárdalo antes en una variable: let t = …;"}])
                 t = self.expr(a.expr, consume=False)
             else:
                 t = self.expr(a.expr, consume=False)

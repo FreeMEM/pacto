@@ -297,8 +297,13 @@ impl<'a> Comprobador<'a> {
         let t;
         if a.modo != Modo::Own {
             match Self::root_var(&a.expr) {
+                // Un literal de texto se presta para leer: está en memoria estática y no es de nadie.
+                None if a.modo == Modo::Ref && matches!(a.expr.k, ExprK::Str(_)) => {
+                    t = self.expr(&a.expr, false, false);
+                }
                 None => {
-                    self.err("E0403", "modo_de_paso", "solo se presta una variable o una parte de ella", a.pos);
+                    self.err_con("E0403", "modo_de_paso", "solo se presta una variable o una parte de ella", a.pos,
+                                 vec![Arreglo::nuevo("guardar_en_variable", "guárdalo antes en una variable: let t = …;")]);
                     t = self.expr(&a.expr, false, false);
                 }
                 Some(rv) => {

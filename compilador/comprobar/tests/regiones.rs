@@ -56,3 +56,15 @@ fn prestamo_por_ramas_es_e0503() {
     let bien = "module prueba\n\nfn f['a](a: ref['a] List[U64], b: ref['a] List[U64]) -> ref['a] List[U64] {\n    if a.len() > 0 {\n        return a;\n    }\n    b\n}\n\nfn main() {}\n";
     assert_eq!(codigos(bien), Vec::<String>::new());
 }
+
+/// Un literal de texto se presta con `ref`, con región o sin ella; prestar cualquier otra expresión, o un literal con
+/// `mut`, sigue siendo E0403.
+#[test]
+fn literal_prestado() {
+    let bien = "module prueba\n\nfn limpio['a](t: ref['a] Text) -> ref['a] Text { t.trim() }\n\nfn lee(t: ref Text) -> U64 { t.len() }\n\n\
+        fn main() {\n    let c = limpio(ref \"  abc  \");\n    let n = lee(ref \"a\");\n    let k = c.len() + n;\n}\n";
+    assert_eq!(codigos(bien), Vec::<String>::new());
+    let mal = "module prueba\n\nfn lee(t: ref Text) -> U64 { t.len() }\n\nfn cambia(t: mut Text) {}\n\n\
+        fn main() {\n    let n = lee(ref \"a\" + \"b\");\n    cambia(mut \"x\");\n}\n";
+    assert_eq!(codigos(mal), vec!["E0403", "E0403"]);
+}

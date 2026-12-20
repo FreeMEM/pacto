@@ -1,0 +1,183 @@
+{
+ "archivo": "compilador/oro/extra/ref_literal.pacto",
+ "fuente": "module extra.ref_literal\n// Un literal de texto se presta para leer: está en memoria fija y no es de nadie.\nfn lee(t: ref Text) -> U64 { t.len() }\nfn main(out: Key[Console]) effects { console.print } {\n    out.print(lee(ref \"hola\"));\n    let n = lee(ref \"\");\n    out.print(n);\n}\n",
+ "modelo": {
+  "modulo": "extra.ref_literal",
+  "nivel": 1,
+  "funciones": [
+   {
+    "nombre": "lee",
+    "pub": false,
+    "doc": "",
+    "linea": 3,
+    "parametros": [
+     {
+      "nombre": "t",
+      "modo": "ref",
+      "tipo": "Text"
+     }
+    ],
+    "devuelve": "U64",
+    "efectos": [],
+    "pura": true,
+    "requires": [],
+    "ensures": [],
+    "restricciones": [],
+    "usos_de_llave": [],
+    "llamadas": [],
+    "explicacion": [
+     "Recibe t (Text, prestado para leer).",
+     "Devuelve U64.",
+     "Es pura: no toca pantalla, teclado, disco ni reloj."
+    ]
+   },
+   {
+    "nombre": "main",
+    "pub": false,
+    "doc": "",
+    "linea": 4,
+    "parametros": [
+     {
+      "nombre": "out",
+      "modo": "own",
+      "tipo": "Key[Console]"
+     }
+    ],
+    "devuelve": "()",
+    "efectos": [
+     "console.print"
+    ],
+    "pura": false,
+    "requires": [],
+    "ensures": [],
+    "restricciones": [],
+    "usos_de_llave": [
+     {
+      "variable": "out",
+      "llave": "Console",
+      "metodo": "print",
+      "efecto": "console.print",
+      "linea": 7
+     }
+    ],
+    "llamadas": [
+     {
+      "fn": "lee",
+      "args": [
+       {
+        "parametro": "t",
+        "modo": "ref",
+        "expresion": "\"hola\"",
+        "llave": false,
+        "tipo_llave": null
+       }
+      ],
+      "linea": 5
+     }
+    ],
+    "explicacion": [
+     "Recibe out, una llave de la consola.",
+     "Puede escribir en pantalla.",
+     "Usa lee."
+    ]
+   }
+  ],
+  "tipos": [],
+  "llaves_pedidas": [
+   "Console"
+  ]
+ },
+ "eventos": [
+  {
+   "id": 0,
+   "t": "llamada",
+   "nivel": 0,
+   "fn": "main",
+   "desde": null,
+   "args": {
+    "out": {
+     "modo": "own",
+     "valor": "<llave Console>"
+    }
+   }
+  },
+  {
+   "id": 1,
+   "t": "llamada",
+   "nivel": 1,
+   "fn": "lee",
+   "desde": "main",
+   "args": {
+    "t": {
+     "modo": "ref",
+     "valor": "\"hola\""
+    }
+   }
+  },
+  {
+   "id": 2,
+   "t": "retorno",
+   "nivel": 1,
+   "fn": "lee",
+   "valor": "4"
+  },
+  {
+   "id": 3,
+   "t": "efecto",
+   "nivel": 1,
+   "fn": "main",
+   "efecto": "console.print",
+   "metodo": "print",
+   "llave": "<llave Console>",
+   "variable": "out",
+   "detalle": [
+    "4"
+   ],
+   "resultado": "()"
+  },
+  {
+   "id": 4,
+   "t": "llamada",
+   "nivel": 1,
+   "fn": "lee",
+   "desde": "main",
+   "args": {
+    "t": {
+     "modo": "ref",
+     "valor": "\"\""
+    }
+   }
+  },
+  {
+   "id": 5,
+   "t": "retorno",
+   "nivel": 1,
+   "fn": "lee",
+   "valor": "0"
+  },
+  {
+   "id": 6,
+   "t": "efecto",
+   "nivel": 1,
+   "fn": "main",
+   "efecto": "console.print",
+   "metodo": "print",
+   "llave": "<llave Console>",
+   "variable": "out",
+   "detalle": [
+    "0"
+   ],
+   "resultado": "()"
+  },
+  {
+   "id": 7,
+   "t": "retorno",
+   "nivel": 0,
+   "fn": "main",
+   "valor": "()"
+  }
+ ],
+ "salida": "4\n0\n",
+ "codigo": 0,
+ "diagnosticos": []
+}

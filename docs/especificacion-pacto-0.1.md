@@ -183,7 +183,7 @@ Cada valor tiene un único dueño y no hay recolector de basura. Las reglas son 
 | `x: ref T` | `f(ref x)` | Se presta para leer |
 | `x: mut T` | `f(mut x)` | Se presta para modificar; `x` debe ser `let mut` |
 
-- **La llamada repite el modo** (E0403). `deposit(acc, 500)` no compila si la firma dice `a: mut Account`: hay que escribir `deposit(mut acc, 500)`. Leyendo solo la llamada se sabe qué cambia.
+- **La llamada repite el modo** (E0403). `deposit(acc, 500)` no compila si la firma dice `a: mut Account`: hay que escribir `deposit(mut acc, 500)`. Leyendo solo la llamada se sabe qué cambia. Se presta una variable o una parte de ella (`ref r.a`, `ref l[i]`), y también un literal de texto para leer (`lee(ref "hola")`): está en memoria fija y no es de nadie. Cualquier otra expresión (`ref a + b`, `ref f(x)`, `mut "x"`) es E0403: se guarda antes en una variable.
 - **Uso tras mover** (E0501). Un valor entregado ya no se puede usar; el arreglo sugerido es prestarlo con `ref`.
 - **Nada se entrega dentro de un bucle** (E0504) si se definió fuera: en la segunda vuelta ya no existiría.
 - **Un préstamo no se devuelve** (E0503) **ni se entrega** (E0502). Para eso están los valores propios.
