@@ -98,7 +98,12 @@ impl<'a> Comprobador<'a> {
                 if !self.ctx().in_contract {
                     self.err("E0204", "old_fuera_de_contrato", "old(...) solo se usa en ensures", e.pos);
                 }
-                self.expr(expr, false, false)
+                let t = self.expr(expr, false, false);
+                // Guardar al entrar algo que no se copia solo es copiarlo entero: reserva memoria.
+                if t.is_some() && !self.is_copy(&t) {
+                    self.need_effect("alloc", e.pos, "old(...) de algo que no se copia solo (usa old(x.len()) o un campo que se copie)");
+                }
+                t
             }
             ExprK::List(items) => {
                 if !items.is_empty() {

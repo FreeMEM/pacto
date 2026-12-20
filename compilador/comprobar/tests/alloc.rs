@@ -90,3 +90,13 @@ fn escribir_una_lista_o_un_registro_lo_pide() {
         assert_eq!(codigos(&con_f("console.print", c)), vec!["E0201"], "{c}");
     }
 }
+
+/// `old(x)` de algo que no se copia solo lo copia entero al entrar: reserva memoria, y en un contrato es E0202.
+/// Se escribe `old(l.len())`, que no copia nada (F3.4).
+#[test]
+fn old_de_una_lista_es_e0202() {
+    let src = "module t\nfn g(l: mut List[U64])\n    ensures l.len() == old(l).len()\n{\n    l[0] = 3;\n}\n";
+    assert_eq!(codigos(src), vec!["E0202"]);
+    let bien = "module t\nfn g(l: mut List[U64])\n    ensures l.len() == old(l.len())\n{\n    l[0] = 3;\n}\n";
+    assert!(codigos(bien).is_empty(), "{:?}", codigos(bien));
+}
