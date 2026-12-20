@@ -6,22 +6,28 @@ use pacto_llvm::Destino;
 use std::path::{Path, PathBuf};
 use std::process::{Command, ExitCode};
 
-/// Dónde está `libpacto_rt.a` para este destino: `PACTO_RT`, junto al binario `pacto` (o en su
-/// `target/<triple>/release`), o None.
+/// Dónde está `libpacto_rt.a` para este destino: `PACTO_RT`, o el primero de `candidatos` que exista, o None.
 fn biblioteca(destino: Destino) -> Option<PathBuf> {
     if let Some(p) = std::env::var_os("PACTO_RT") {
         return Some(PathBuf::from(p));
     }
     let exe = std::env::current_exe().ok()?;
-    let dir = exe.parent()?;
+    candidatos(exe.parent()?, destino).into_iter().find(|p| p.is_file())
+}
+
+/// Dónde buscar `libpacto_rt.a` desde la carpeta `dir` del binario `pacto`, en orden. Para el nativo, junto al binario
+/// y en la carpeta `release` hermana (lo que deja `cargo build --release -p pacto-rt`, también para el `pacto` de
+/// depuración); para cualquier destino, en `target/<triple>/release`.
+fn candidatos(dir: &Path, destino: Destino) -> Vec<PathBuf> {
     let triple = destino.triple();
     let mut cand = Vec::new();
     if destino == Destino::nativo() {
         cand.push(dir.join("libpacto_rt.a"));
+        cand.push(dir.join("../release/libpacto_rt.a"));
     }
     cand.push(dir.join("..").join(triple).join("release/libpacto_rt.a"));
     cand.push(dir.join("../../target").join(triple).join("release/libpacto_rt.a"));
-    cand.into_iter().find(|p| p.is_file())
+    cand
 }
 
 /// El nombre de la carpeta de la libc cruzada en Debian y Ubuntu (`/usr/<esto>`).
@@ -154,5 +160,29 @@ pub fn build(argv: &[String]) -> ExitCode {
             eprintln!("no puedo lanzar clang: {e}");
             ExitCode::from(2)
         }
+    }
+}
+
+#[cfg(test)]
+mod pruebas {
+    use super::*;
+
+    fn otro(d: Destino) -> Destino {
+        if d == Destino::Aarch64 { Destino::X86_64 } else { Destino::Aarch64 }
+    }
+
+    #[test]
+    fn desde_debug_busca_en_release_para_el_nativo() {
+        // `cargo build --release -p pacto-rt` deja la biblioteca en target/release/: el pacto de depuración
+        // (target/debug/pacto) tiene que mirar ahí, justo después de junto a sí mismo.
+        let dir = Path::new("/x/target/debug");
+        let nativo = candidatos(dir, Destino::nativo());
+        let release = dir.join("../release/libpacto_rt.a");
+        assert_eq!(nativo[0], dir.join("libpacto_rt.a"));
+        assert_eq!(nativo[1], release, "{nativo:?}");
+        // Para otra arquitectura no vale la del nativo.
+        let cruzado = candidatos(dir, otro(Destino::nativo()));
+        assert!(!cruzado.contains(&release), "{cruzado:?}");
+        assert!(!cruzado.contains(&dir.join("libpacto_rt.a")), "{cruzado:?}");
     }
 }
