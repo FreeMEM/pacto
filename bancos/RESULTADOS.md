@@ -1,17 +1,17 @@
 # Resultados de bancos/
 
 - Máquina: Intel(R) Core(TM) i5-8500 CPU @ 3.00GHz, 6 hilos, Linux 7.0.0-44-generic
-- Fecha: 2026-12-20 01:10
+- Fecha: 2026-12-20 18:40
 - Compiladores: Ubuntu clang version 21.1.8 (6ubuntu1); rustc 1.100.1 (20ddd0171 2026-11-25)
 - Mediana de 5 ejecuciones, en segundos, de cada programa entero (lectura de datos incluida).
 - Pacto con todas sus comprobaciones (desbordamiento, índices, contratos); C con `clang -O2`; Rust con `rustc -O`.
 
 | Prueba | Pacto | C | C afinado | Rust | Pacto/C | Pacto/C afinado |
 |---|---|---|---|---|---|---|
-| csv | 0.101 | 0.143 | 0.028 | 0.064 | **0.71×** | 3.61× |
-| ordenar | 0.060 | 0.049 | 0.030 | 0.058 | **1.22×** | 2.00× |
-| palabras | 0.240 | 0.227 | 0.413 | 0.251 | **1.06×** | 0.58× |
-| mandel | 0.509 | 0.512 | 0.286 | 0.524 | **0.99×** | 1.78× |
+| csv | 0.097 | 0.140 | 0.028 | 0.064 | **0.69×** | 3.46× |
+| ordenar | 0.052 | 0.048 | 0.030 | 0.055 | **1.08×** | 1.73× |
+| palabras | 0.234 | 0.226 | 0.405 | 0.243 | **1.04×** | 0.58× |
+| mandel | 0.499 | 0.503 | 0.280 | 0.514 | **0.99×** | 1.78× |
 
 ## Cómo leerlo
 
@@ -34,3 +34,14 @@
 - **Sin copias (F3.3).** Con vistas, `csv` pasa de 1,19× a 0,71× de C: el C de referencia copia cada línea y
   cada trozo, y Pacto ya no. `palabras` baja de 1,14× a 1,06×: copiaba solo las líneas, y su tiempo se va en
   buscar las palabras.
+- **Lo que Pacto sabe, a LLVM (F3.4).** La cabecera (puntero y largo) de una lista prestada con `ref` se lee una
+  vez al entrar en la función, y un `for` lee el largo una vez: `ordenar` pasa de 1,22× a 1,06–1,08× de C. Hacer lo
+  mismo con la lista `mut` de `mezcla` ahorra una lectura en el bucle interior, pero deja a LLVM sin registros
+  en el de fuera y sale un 3–6 % más lento, así que no se hace.
+- **Lo que queda (F3.4).** En `ordenar`, el bucle interior de `mezcla` comprueba `regs[de[i]]` y `regs[de[j]]`
+  (el índice sale de los datos, no se puede demostrar) y lee en cada vuelta dónde están los datos de `a`. En
+  `csv` quedan `parts[1]` (tras `parts.len() == 2`, que el compilador aún no aprovecha), el rango de
+  `parse_int` y los desbordamientos de las sumas; lo que cuesta allí es reservar en cada línea la lista de
+  trozos de `split`. En `palabras` y `mandel` solo queda el desbordamiento de los contadores.
+- **Memoria (F3.4).** `PACTO_RT_CONTAR=1` escribe al salir cuántas reservas quedan vivas y cuántas se hicieron.
+  Una función sin `alloc` en su firma no reserva nada.

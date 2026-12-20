@@ -2,6 +2,8 @@
 
 Dec 14, 2026 · @Francisco
 
+> Esta es la versión que entiende el prototipo de Python. El compilador de Rust sigue la 0.2 (`especificacion-pacto-0.2.md`), que la sustituye: memoria como efecto (`alloc`), nada se copia sin decirlo, regiones, `F32`/`F64`, `Array[T, N]` y comprobaciones demostradas.
+
 ## Resumen
 
 Pacto 0.1 es el primer núcleo del lenguaje: lo justo para escribir programas reales, comprobar efectos y llaves, y ejecutar contratos. Es el lenguaje con el que se construirá PactoOS.

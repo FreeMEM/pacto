@@ -1,0 +1,598 @@
+# Especificación de Pacto 0.2
+
+Dec 20, 2026 · @Francisco
+
+## Resumen
+
+Pacto 0.2 es el lenguaje que compila el compilador de Rust (`compilador/`, `pacto build`). Parte de 0.1 y la cambia para que el código sea tan rápido como C sin perder ninguna garantía. El código lo escribe un agente. La persona no lo lee: ve en PactoCode qué llaves pide cada parte, qué promete, qué memoria reserva y qué comprobaciones quedan. La 0.1 (`especificacion-pacto-0.1.md`) queda como historia y es la que entiende el prototipo de Python.
+
+Qué cambia respecto a 0.1:
+
+1. **Reservar memoria es un efecto** (`alloc`). Una función que no lo declara no reserva memoria en el montón, garantizado.
+2. **Nada se copia sin decirlo.** Leer un campo lo mueve o lo presta; `lines`, `split` y `trim` dan vistas del texto original; `.copy()` es la única copia de algo que no se copia solo.
+3. **Préstamos que se devuelven, con regiones** (`fn mayor['a](l: ref['a] List[T]) -> ref['a] T`). Siempre escritas, sin reglas que las adivinen.
+4. **Números con decimales** (`F32`, `F64`) y **arrays de tamaño fijo** en la pila (`Array[T, N]`).
+5. **Comprobaciones demostradas.** Las que el compilador demuestra que no fallan, desaparecen; las demás se dicen.
+6. **Lo que Pacto sabe, se lo dice a LLVM**: lo prestado no se solapa (`noalias`) y lo prestado con `ref` no cambia mientras dura la llamada.
+
+Lo que sigue de 0.1:
+
+1. **Palabras clave en inglés.** `fn`, `type`, `requires`, `effects`. Los modelos han visto muchísimo código así y lo escriben mejor desde el primer día. Los comentarios y los nombres pueden ir en cualquier idioma.
+2. **Todo efecto en la firma.** Una función sin `effects` es pura; si llama a algo con efectos, el compilador la rechaza.
+3. **Las llaves no se fabrican.** Solo existen las que el sistema entrega a `main` por sus parámetros, y solo se pueden pasar o restringir.
+4. **Préstamos visibles en la llamada.** `copy(ref a, mut b)`: leyendo una llamada se sabe qué se lee y qué se modifica sin abrir la otra función.
+5. **Sin tiempos de vida escondidos.** Un préstamo no se guarda nunca en un registro; solo sale de una función si la firma escribe su región.
+6. **Contratos en la firma.** `requires` y `ensures`, comprobados en ejecución en el nivel 1; la prueba formal llega en versiones posteriores.
+7. **Genéricos con corchetes.** `List[U32]`, `Result[T, E]`: sin ambigüedad con `<` y `>`.
+8. **Un compilador en Rust** con LLVM (`pacto build`, para x86-64 y ARM64), un intérprete (`pacto run`) y las mismas órdenes que el prototipo de Python, que sigue en 0.1 hasta que desaparezca.
+
+## Léxico
+
+El código fuente es UTF-8. Las palabras clave están en inglés; los nombres, los textos y los comentarios pueden ir en cualquier idioma.
+
+| Grupo | Palabras |
+| --- | --- |
+| Estructura | `module`, `level`, `pub`, `type`, `enum`, `fn` |
+| Variables y préstamos | `let`, `mut`, `ref` |
+| Control | `if`, `else`, `match`, `for`, `in`, `while`, `return` |
+| Efectos y contratos | `effects`, `requires`, `ensures`, `where`, `old`, `result`, `value` |
+| Valores | `true`, `false` |
+| Reservadas para después | `unsafe`, `region`, `trait`, `impl`, `use` |
+
+- **Regiones.** Un apóstrofo y un nombre: `'a`, `'datos`. Solo van en la firma de una función.
+
+- **Nombres.** Valores y funciones en `snake_case`; tipos y variantes en `PascalCase`. El formato canónico lo impondrá `pacto fmt` (aún no existe en el prototipo).
+- **Enteros.** `42`, `1_000_000`, `0xFF`. Un literal no tiene tipo fijo hasta que se usa.
+- **Texto.** Entre comillas dobles, con `\n`, `\t`, `\"` y `\\`.
+- **Comentarios.** `//` hasta el final de la línea.
+- **Unidad.** `()` es el valor vacío, lo que devuelve una función sin resultado.
+
+## Tipos
+
+Todo tipo tiene un tamaño y un significado explícitos: no hay `int` a secas, ni nulos, ni conversiones automáticas.
+
+| Tipo | Qué es | Se copia o se mueve |
+| --- | --- | --- |
+| `U8` `U16` `U32` `U64` | Enteros sin signo | Se copia |
+| `I8` `I16` `I32` `I64` | Enteros con signo | Se copia |
+| `F32` `F64` | Números con decimales, IEEE 754 (ver abajo) | Se copia |
+| `Bool` | `true` o `false` | Se copia |
+| `()` | Unidad: sin valor | Se copia |
+| `Text` | Texto UTF-8 | Se mueve |
+| `List[T]` | Lista que crece, en el montón | Se mueve |
+| `Array[T, N]` | N elementos de un tipo que se copia, en la pila | Se mueve; `.copy()` lo copia |
+| `Option[T]` | `Some(x)` o `None` | Se copia si `T` se copia |
+| `Result[T, E]` | `Ok(x)` o `Err(e)` | Se copia si `T` y `E` se copian |
+| `Key[K]` | Una llave del sistema (ver Efectos y llaves) | Se mueve; nunca se fabrica |
+| Registros y enumeraciones | Definidos por el programa | Se mueven, salvo enumeraciones sin datos |
+
+**Números con decimales.** `F32` y `F64` siguen IEEE 754 al pie de la letra, sin `fast-math`, y dan lo mismo en el intérprete, en x86-64 y en ARM64.
+
+- Se escriben con punto y al menos un dígito a cada lado (`1.5`, `0.25`), con exponente si hace falta (`1.0e-9`). `1.` y `.5` no son números, para que `0..3` siga siendo un rango. Sin otro tipo que lo fije, un decimal es `F64`.
+- `+ - * /` y `-x` entre decimales del mismo tipo. `%` no existe para decimales. Mezclar enteros y decimales, o `F32` y `F64`, es E0707: se convierte con `.to_f64()` o `.to_f32()`.
+- Dividir entre cero no para el programa: da `inf`, `-inf` o `NaN`. `NaN` no es igual a nada, ni a sí mismo; con él, toda comparación es falsa salvo `!=`.
+- Métodos: `.sqrt()`, `.abs()`, `.to_f64()`, `.to_f32()` (también en los enteros), `.to_i64()` (trunca hacia cero; con `NaN` o fuera de `I64` para el programa con R0003) y `.to_text()`.
+- `print` y `.to_text()` escriben el número más corto que vuelve a dar el mismo valor: `1.0`, `0.1`, `1e-7`, `inf`, `NaN`.
+- Un decimal no puede ir en un patrón de `match`, ni servir de índice ni de rango.
+
+**Arrays de tamaño fijo.** `Array[T, N]` guarda N elementos en la pila, sin reservar memoria. N es un número escrito mayor que 0, y T, un tipo que se copia solo (números, `Bool`, enumeraciones sin datos u `Option` de ellos); para lo demás está `List`.
+
+```
+fn histograma(n: U64) -> Array[U32, 8] {
+    let mut h: Array[U32, 8] = Array.fill(0);
+    let mut x: U64 = 12345;
+    for i in 0..n {
+        x = x * 48271 % 2147483647;
+        let c = x % 8;
+        h[c] += 1;
+    }
+    h
+}
+```
+
+- Se crea en un `let` con el tipo escrito: con una lista de exactamente N elementos (`let a: Array[U64, 3] = [1, 2, 3];`) o con `Array.fill(v)`, todos iguales. Sin el tipo escrito, `Array.fill` es E0901.
+- `a[i]` lee y escribe, comprobado (R0004) salvo que el compilador demuestre que `i` cabe; `a.len()` es N; `for x in a` lo recorre.
+- Se entrega, se presta (`ref`, `mut`) o se copia con `.copy()`, que no reserva memoria.
+
+Registros, enumeraciones y tipos refinados:
+
+```
+type Expense {
+    concept: Text,
+    cents: U64,
+}
+
+enum Shape {
+    Circle(radius: U32),
+    Rect(width: U32, height: U32),
+}
+
+// Un tipo refinado: un U32 que nunca pasa de 100.
+type Percent = U32 where value <= 100
+```
+
+- **Construcción.** `Expense { concept: "Café", cents: 180 }`, `Shape.Circle(10)`, `Percent(20)`.
+- **Desbordamiento comprobado.** Un entero que se sale del rango de su tipo detiene el programa con el error R0003; nunca da la vuelta en silencio.
+- **Refinados.** La condición tras `where` es pura y usa `value`. Se comprueba al construir el valor y al pasarlo por una frontera con tipo (parámetro, `let` anotado, campo, retorno); si falla, R0006.
+- **Genéricos.** Con corchetes: `List[Expense]`, `Result[(), IoError]`. En 0.2 solo los tipos del sistema son genéricos.
+
+## Funciones, expresiones y control de flujo
+
+Una función dice en su cabecera todo lo que un revisor necesita: parámetros con su modo de paso, resultado, efectos y contrato. El cuerpo es un bloque cuyo último valor, sin `;`, es el resultado.
+
+```
+fn apply_discount(price: U64, discount: Percent) -> U64
+    requires price > 0
+    ensures result <= price
+{
+    price - price * discount / 100
+}
+```
+
+- **Todo es expresión** salvo `let`, la asignación y `return`. `if` y `match` devuelven valor: `let label = if n < 10 { "0" + n.to_text() } else { n.to_text() };`
+- **Variables.** `let x = ...` no cambia nunca; `let mut x = ...` puede reasignarse con `=`, `+=`, `-=` o `*=`.
+- **Bucles.** `for i in 0..n { }` recorre un rango sin incluir `n`; `for x in lista { }` la recorre sin consumirla; `while cond { }`.
+- **match exhaustivo.** Debe cubrir todas las variantes, también las anidadas, o terminar en `_ =>`. Si falta alguna, el compilador dice cuál (E0601).
+- **Errores como valores.** `?` tras un `Result` u `Option` devuelve el error al que llamó; solo se usa en funciones que devuelven ese tipo (E0705).
+- **Comparaciones sin encadenar.** `a < b < c` no compila: se escribe `a < b and b < c`.
+- **Métodos del sistema.** `Text`: `len`, `is_empty`, `contains`, `split`, `lines`, `trim`, `to_upper`, `starts_with`, `parse_int`. `List`: `len`, `is_empty`, `push`, `pop`, `get`, `contains`, e índice `lista[i]` comprobado (R0004). `Array`: `len`, `is_empty` e índice. `Option`: `is_some`, `is_none`, `unwrap_or`. `Result`: `is_ok`, `is_err`. Cualquier valor: `to_text` y `copy`.
+
+## Efectos y llaves
+
+Todo contacto con el exterior necesita dos cosas: una llave que el programa recibió y el efecto declarado en la firma. La llave dice *a qué* se puede acceder; el efecto dice *qué tipo de acción* hace la función, para que el revisor lo vea sin leer el cuerpo.
+
+| Llave | Método | Efecto | Devuelve |
+| --- | --- | --- | --- |
+| `Key[Console]` | `print(valor)` | `console.print` | `()` |
+| `Key[Console]` | `read_line()` | `console.read` | `Option[Text]` |
+| `Key[FsRead]` | `read_text(ruta)` | `fs.read` | `Result[Text, IoError]` |
+| `Key[FsRead]` | `list(ruta)` | `fs.read` | `Result[List[Text], IoError]` |
+| `Key[FsWrite]` | `write_text(ruta, texto)` | `fs.write` | `Result[(), IoError]` |
+| `Key[Clock]` | `now_ms()` | `clock.read` | `U64` |
+| `Key[FsRead]`, `Key[FsWrite]` | `restrict(subcarpeta)` | ninguno | Una llave más limitada |
+
+Reglas:
+
+1. **Las llaves no se fabrican** (E0301). No hay forma de escribir una llave: solo existen las que el sistema entrega a `main`.
+2. **Las llaves no se esconden** (E0302). No pueden ir en un campo de registro ni de enumeración, ni dentro de una lista, un `Option` o un `Result`; viajan siempre solas, como parámetros, a la vista.
+3. **Las llaves solo bajan** (E0304). Una función no puede devolver una llave: la autoridad va de `main` hacia quien la usa, nunca hacia arriba. Así, quien lee una llamada sabe qué llave usa cada línea sin abrir otras funciones. La única llave nueva que aparece en una función es la que da `restrict`, más limitada que la original y escrita a la vista. El intérprete lo comprueba otra vez: una función que intenta devolver una llave detiene el programa (R0007).
+4. **Todo efecto se declara** (E0201). Si una función llama a un método de llave o a otra función con efectos, debe declararlos en `effects { ... }`. Sin `effects`, la función es pura.
+5. **Lo que sobra se avisa** (W0201). Un efecto declarado y no usado es un permiso de más.
+6. **Restringir, nunca ampliar.** `disk.restrict("datos")` da una llave que solo ve `datos/`. Una ruta que intente salir, como `../secreto.txt`, devuelve `Err(IoError.Denied)`; un `restrict` que intente salir detiene el programa (R0007).
+7. **Cada llave, lo suyo.** Una `Key[FsRead]` solo lee y lista; una `Key[FsWrite]`, solo escribe. Lo exige el comprobador (E0101) y, por si acaso, también el intérprete: un método que la llave no tiene detiene el programa (R0007).
+
+```
+fn main(out: Key[Console], disk: Key[FsRead]) -> Result[(), IoError]
+    effects { alloc, console.print, fs.read }
+{
+    let data = disk.restrict("datos");
+    let text = data.read_text("gastos.csv")?;
+    out.print(text);
+    Ok(())
+}
+```
+
+En PactoOS cada `Key` será una llave del kernel, comprobada otra vez en ejecución. En `pacto run` y en el ejecutable de `pacto build`, la llave está limitada a una carpeta (`--root`).
+
+### Reservar memoria: el efecto `alloc`
+
+Reservar memoria en el montón es un efecto, como leer un archivo, pero sin llave: lo declara toda función que reserve o llame a una que reserve (E0201, con el arreglo de añadir `alloc`), y si se declara sin usarse, avisa W0201. Así, una función sin `alloc` no reserva memoria, garantizado, y PactoCode lo puede decir de cada parte del programa.
+
+```
+fn total(gastos: ref List[Expense]) -> U64 {
+    let mut s: U64 = 0;
+    for g in gastos {
+        s += g.cents;
+    }
+    s
+}
+
+fn etiqueta(n: U64) -> Text effects { alloc } {
+    "total: " + n.to_text()
+}
+```
+
+- **Reservan:** una lista con elementos (`[1, 2]`), `push`, `+` entre textos, `to_text`, `to_upper`, `.copy()` de algo que no se copia solo, `lines` y `split` (la lista de trozos), los métodos de llave que dan un texto o una lista nuevos (`read_text`, `list`, `read_line`), y convertir en texto, para una llave, lo que no es un número, un `Bool` ni un texto.
+- **No reservan:** `[]`, mover, prestar, leer, construir registros y variantes, `pop`, `len`, `contains`, `trim`, `Array` y escribir con `print` un número, un `Bool` o un texto.
+- Un contrato no puede reservar (E0202), como no puede tener ningún otro efecto.
+- Si el programa se para por un fallo, el mensaje puede reservar memoria: el programa ya se está acabando. El arranque tampoco cuenta: ocurre una vez, antes de `main`.
+
+## Contratos
+
+Un contrato es la parte de la firma que lee la persona: qué exige la función al llamarla y qué promete al terminar. Se comprueban al ejecutar, salvo los que el compilador demuestra; la prueba formal llegará en los niveles 2 y 3.
+
+```
+fn bump(c: mut Counter, by: U32)
+    requires by > 0
+    ensures c.count == old(c.count) + by
+{
+    c.count = c.count + by;
+}
+```
+
+- **`requires`** se evalúa al entrar. Si falla, la culpa es de quien llama: R0001.
+- **`ensures`** se evalúa al salir. Puede usar `result` (el valor devuelto) y `old(expr)` (el valor de `expr` al entrar). Si falla, la culpa es de la función: R0002.
+- **Los contratos son puros** (E0202). No pueden llamar a nada con efectos: un contrato que escribe en pantalla o lee del disco no compila.
+- **Puede haber varios** `requires` y `ensures`; todos deben cumplirse.
+- **Nivel del módulo.** `module tienda level 1` en la cabecera. En 0.2: nivel 0, sin contratos al ejecutar; nivel 1 (por defecto), contratos al ejecutar, quitados si se demuestran. Los niveles 2 (pruebas por propiedades) y 3 (prueba formal) se aceptan pero aún se comportan como el 1.
+
+| Nivel | Qué hace en 0.2 | Qué hará |
+| --- | --- | --- |
+| 0 | Tipos, efectos, llaves y préstamos al compilar | Igual |
+| 1 | Lo anterior y contratos al ejecutar | Igual |
+| 2 | Como el 1 | Contratos frente a miles de entradas generadas |
+| 3 | Como el 1 | Prueba formal con un solucionador SMT; sin comprobaciones en ejecución |
+
+**Comprobaciones demostradas.** El ejecutable de `pacto build` comprueba en cada operación los desbordamientos, las divisiones por cero, los índices y los rangos de enteros. Las que el compilador demuestra que nunca fallan, las quita. Para eso usa las condiciones de `if`, `while` y `for`, `and`, `len()`, los `requires` y los refinados cuyo `where` compara `value` con números. Por ejemplo, dentro de `while i < xs.len()` el índice `xs[i]` no se comprueba, y `requires a.len() == de.len()` sirve para indexar `a` con lo que vale para `de`. Ante la duda, la comprobación se queda. `pacto modelo programa.pacto --comprobaciones` dice cuántas se quitaron y dónde quedan las demás. `pacto run` las hace todas.
+
+La anotación de coste (`cost time O(n), memory 512`) del diseño general queda para una versión posterior.
+
+## Memoria: propiedad y préstamos
+
+Cada valor tiene un único dueño y no hay recolector de basura. Las reglas son más simples que las de Rust: un préstamo nunca se guarda en un registro, y solo sale de una función si su firma escribe la región (ver abajo).
+
+| En la firma | En la llamada | Qué significa |
+| --- | --- | --- |
+| `x: T` | `f(x)` | Se entrega: quien llama ya no puede usar `x` (salvo tipos que se copian) |
+| `x: ref T` | `f(ref x)` | Se presta para leer |
+| `x: mut T` | `f(mut x)` | Se presta para modificar; `x` debe ser `let mut` |
+
+- **La llamada repite el modo** (E0403). `deposit(acc, 500)` no compila si la firma dice `a: mut Account`: hay que escribir `deposit(mut acc, 500)`. Leyendo solo la llamada se sabe qué cambia.
+- **Uso tras mover** (E0501). Un valor entregado ya no se puede usar; el arreglo sugerido es prestarlo con `ref`.
+- **Nada se entrega dentro de un bucle** (E0504) si se definió fuera: en la segunda vuelta ya no existiría.
+- **Un préstamo no se devuelve sin región** (E0503) **ni se entrega** (E0502). Para eso están los valores propios.
+- **Lo que se presta con `mut` no se presta a la vez de otra forma** (E0505). En una llamada, lo prestado con `mut` no va en ningún otro argumento, ni entero ni una parte: `crece(mut l, ref l)`, `mm(mut l, mut l)` y `dos(mut r, ref r.a)` no compilan. Dos `ref` de lo mismo sí. Y dentro de `for x in l`, que presta `l` para leerla, `l` no cambia: ni se asigna, ni `push`/`pop`, ni se presta con `mut`. Así una función nunca ve cambiar lo que lee por otro camino, y el compilador marca todos sus préstamos como que no se solapan (`noalias`), lo que le deja optimizar como en Fortran o en Rust. La regla mira la variable de la que cuelga cada argumento: `r.a` y `r.b` cuentan como lo mismo.
+- **Mutabilidad explícita** (E0401, E0402). Solo se asigna, se usa `push`/`pop` o se presta con `mut` lo declarado `let mut` o recibido como `mut`.
+
+### Sin copias escondidas, vistas y regiones
+
+Nada que no se copie solo (enteros, decimales, `Bool` y lo que solo los lleva) se copia sin que el programa lo escriba.
+
+- **Vistas de texto.** `t.lines()`, `t.split(s)` y `t.trim()` no copian: dan trozos que apuntan dentro de `t`. Mientras la variable que guarda un trozo siga viva (hasta el final del bloque donde se declaró), `t` no se cambia, no se entrega, no se presta con `mut` ni se le hace `push`/`pop` (E0505). Un trozo de un trozo cuelga del texto original.
+- **Una vista no se guarda sin copiarla** (E0506). Para meterla en un registro, una variante o una lista, entregarla a un parámetro propio o devolverla, se escribe `.copy()` (o `.to_text()`, que en un texto hace lo mismo).
+- **No hay vista de un temporal** (E0507): `(a + b).trim()` no compila, porque el texto se liberaría con el trozo vivo. Se guarda antes en una variable. Un literal sí vale: está en memoria fija.
+- **Leer un campo que no se copia** donde se consume (un `let`, un argumento propio, un campo, `push`, `return`) lo mueve si el registro es una variable propia: el registro queda deshecho y usarlo después es E0501. Si el registro es prestado, es E0506, con dos arreglos: `let x = ref r.campo;` para leerlo, o `r.campo.copy()` para tener una copia propia.
+- **De una lista no se saca nada** (E0506): `let x = l[i];` con un elemento que no se copia no compila; `let x = ref l[i];` o `l[i].copy()`.
+- **`let x = ref lugar;`** guarda un préstamo de solo lectura. Mientras viva, el lugar no cambia.
+- **`for` y `match` no copian.** La variable de un `for` sobre una lista y lo que liga un `match` sobre un lugar son préstamos; si un brazo cambia lo que se mira, es E0505. Un `match` sobre lo que devuelve una llamada saca lo ligado sin copiarlo.
+- **`.copy()`** hace una copia a fondo de cualquier valor. Es el único sitio donde se copia algo que no se copia solo.
+- **Regiones.** Una función devuelve algo prestado de sus parámetros si escribe la región tras su nombre, en esos parámetros y en el retorno, siempre explícita:
+
+```
+fn mayor['a](gastos: ref['a] List[Expense]) -> ref['a] Expense {
+    let mut m: U64 = 0;
+    for i in 0..gastos.len() {
+        if gastos[i].cents > gastos[m].cents { m = i; }
+    }
+    ref gastos[m]
+}
+```
+
+  Lo devuelto tiene que colgar de un parámetro de esa región (E0503 si no; E0508 si la región no está declarada). En la llamada (`let g = mayor(ref gastos);`) el resultado es un préstamo: mientras viva, `gastos` no cambia. Un texto prestado se devuelve también por ramas de `if` o `match`; cualquier otro préstamo, con `return` en cada rama. Sin región, devolver un préstamo sigue siendo E0503, como en `f08`.
+
+Reservado para versiones posteriores: `region` (memoria que se libera de golpe, con tamaño declarado) y `unsafe "motivo" { }` (acceso a registros de hardware, solo con nivel 3 o firma humana). El analizador ya rechaza estas palabras como nombres para que nadie las ocupe.
+
+## Módulos y programa principal
+
+Un archivo es un módulo y empieza por su nombre y, si quiere, su nivel: `module ejemplos.gastos level 1`. En 0.2 un programa cabe en un solo archivo; la importación entre módulos (`use`) llegará con el código direccionado por contenido.
+
+La firma de `main` es el manifiesto del programa:
+
+- **Solo recibe llaves** (E0801). Cada parámetro de `main` es un `Key[...]`, y esa lista es exactamente lo que el programa pide al sistema.
+- **Devuelve `()` o `Result[(), E]`.** Si devuelve `Err`, el programa termina con código 1 y muestra el error.
+- **El sistema puede negarse.** Si no concede una llave, el programa no arranca (R0007). Con `pacto run` o el ejecutable de `pacto build` se simula con `--deny FsRead`.
+
+`pacto resumen` muestra ese manifiesto y la firma de cada función, que es lo que una persona revisa:
+
+```
+módulo ejemplos.gastos · nivel 1
+llaves que pide al sistema: Console, FsRead
+  fn parse_line(line: ref Text) -> Result[Expense, ParseError]  · efectos: alloc
+  fn total(expenses: ref List[Expense]) -> U64  · efectos: pura
+  fn two_digits(n: U64) -> Text  · efectos: alloc · 1 requires, 0 ensures
+  fn main(out: Key[Console], disk: Key[FsRead]) -> Result[(), IoError]  · efectos: alloc, console.print, fs.read
+```
+
+## Diagnósticos
+
+Cada error sale en dos formas: texto para la persona y JSON (`--json`) para el agente, con arreglos que el agente puede aplicar sin interpretar frases. Un arreglo marcado `pide_revision` amplía permisos y debe verlo una persona.
+
+```
+error[E0201] 'print' sobre una llave Console usa el efecto 'console.print', que 'greet' no declara
+  --> fallos/f01_efecto_no_declarado.pacto:5:8 (en greet)
+   |     out.print("Hola, " + name);
+   |        ^
+  arreglo: añade 'console.print' a effects {...} de 'greet'
+  arreglo: quita la llamada
+```
+
+```json
+{
+  "codigo": "E0201",
+  "gravedad": "error",
+  "tipo": "efecto_no_declarado",
+  "mensaje": "'print' sobre una llave Console usa el efecto 'console.print', que 'greet' no declara",
+  "donde": { "archivo": "fallos/f01_efecto_no_declarado.pacto", "linea": 5, "columna": 8, "funcion": "greet" },
+  "arreglos": [
+    { "accion": "declarar_efecto", "descripcion": "añade 'console.print' a effects {...} de 'greet'", "riesgo": "pide_revision" },
+    { "accion": "quitar_llamada", "descripcion": "quita la llamada", "riesgo": "ninguno" }
+  ]
+}
+```
+
+| Código | Cuándo |
+| --- | --- |
+| E0001–E0003 | Sintaxis, palabra reservada, nivel no válido, símbolo que Pacto escribe con palabras |
+| E0101, E0102 | Nombre no definido o duplicado |
+| E0201–E0204 | Efecto no declarado (también `alloc`), efecto en un contrato, efecto desconocido, `old` fuera de `ensures` |
+| E0301–E0304 | Llave fabricada o nombre del sistema redefinido, llave guardada en un registro o escondida en una lista, `Option` o `Result`, llave mutable, llave devuelta |
+| E0401–E0403 | Asignar a algo inmutable, prestar con `mut` algo inmutable, modo de paso distinto de la firma |
+| E0501–E0505 | Uso tras mover, entregar un préstamo, devolver un préstamo, mover dentro de un bucle, prestar con `mut` algo que también se lee o se recorre (o que tiene una vista viva) |
+| E0506–E0508 | Copia escondida (guardar una vista, o sacar algo de una lista o de un préstamo), vista de un temporal, región sin declarar |
+| E0601 | `match` incompleto |
+| E0701–E0707 | Número de argumentos, campos, tipo desconocido, `?` mal usado, falta el retorno, tipos incompatibles |
+| E0801 | `main` mal formado |
+| E0901 | Tipo que no se puede saber (una lista vacía sin tipo, `Array.fill` sin el tipo escrito) |
+| W0201 | Avisos: efecto declarado que no se usa (W0201), función pública sin documentación (W0301) |
+| R0001–R0009 | En ejecución: `requires`, `ensures`, desbordamiento, índice fuera, división por cero, tipo refinado, llave denegada o ampliada, tipos incompatibles, recursión demasiado honda (más de 2000 llamadas anidadas) |
+
+Códigos de salida de `pacto run`: 0 bien, 1 error al compilar o `main` devolvió `Err`, 3 fallo en ejecución.
+
+## Pacto para personas
+
+Pacto lo escribe sobre todo un agente, pero lo revisa y lo dirige una persona. Por eso el lenguaje y sus herramientas están pensados para que la persona entienda qué hace un programa sin leer su código línea a línea: qué llaves pide, qué promete y qué ha pasado al ejecutarlo.
+
+### En el lenguaje (ya en el prototipo)
+
+- **Contratos con frase.** Cada `requires` y `ensures` puede llevar su explicación, que aparece en los errores, en la revisión y en las explicaciones:
+
+  ```
+  fn apply_discount(price: U64, discount: Percent) -> U64
+      requires price > 0 "el precio no puede ser cero"
+      ensures result <= price "nunca cobra más que el precio original"
+  ```
+
+  Si falla: `no se cumple 'requires' de 'bump' al llamarla: hay que sumar al menos 1`.
+- **Palabras en vez de símbolos.** `and`, `or` y `not` sustituyen a `&&`, `||` y `!`. Se leen mejor, funcionan mejor con lectores de pantalla y los modelos las conocen de Python. Si alguien escribe `&&`, el error E0004 le dice cómo se escribe en Pacto.
+- **Lo público se explica.** Un comentario `///` encima de una función es su documentación. Una función `pub` sin ella genera el aviso W0301.
+
+### Herramientas (ya en el prototipo)
+
+- **`pacto explica`** escribe en español qué hace cada función a partir de su firma, sus efectos y sus contratos. No usa ningún modelo de IA, así que es exacta y siempre da lo mismo:
+
+  ```
+  main
+    Lee datos/gastos.csv, avisa de las líneas malas y escribe el total.
+    Recibe out, una llave de la consola y disk, una llave de lectura de disco.
+    Devuelve Result[(), IoError].
+    Puede escribir en pantalla y leer archivos.
+    Limita su llave de lectura de disco a la carpeta datos/.
+    Usa parse_line, total y two_digits.
+  ```
+- **`pacto modelo`** da en JSON las funciones, sus llaves, efectos, contratos y llamadas.
+- **`pacto traza`** ejecuta el programa y graba cada evento: llamadas, contratos comprobados, usos de llave, restricciones, cambios de valor y fallos.
+
+### Pacto Estudio
+
+[Pacto Estudio](https://claude.ai/artifact/F9LNaw2CQN28Qzkwz331qp) es la primera versión de la interfaz visual, construida sobre ejecuciones reales del prototipo. Tiene cuatro piezas:
+
+1. **Mapa de llaves.** Qué llaves concede el sistema, por qué funciones pasan y qué parte del exterior toca cada una, con las carpetas a las que se restringen.
+2. **Depurador por eventos.** Los puntos de parada no son líneas de código, sino momentos con significado: cuando se usa una llave, cuando se restringe, cuando se comprueba un contrato, cuando algo falla, al entrar en una función o cuando cambia una variable. Se avanza y se retrocede, porque la ejecución está grabada.
+3. **Explicaciones.** Las de `pacto explica`, junto al mapa; al pulsar una función en el mapa se ilumina su ficha.
+4. **Vista en español.** El código se guarda con palabras clave en inglés y puede mostrarse en español: `fn` como `función`, `requires` como `exige`, `ensures` como `garantiza`, `and` como `y`.
+
+### Diseñado, por construir
+
+- **Desarrollo visual.** Crear y cambiar programas desde el mapa: añadir una función como una ficha, arrastrar una llave de una función a otra, escribir un contrato como frase. El estudio genera el código canónico, y la persona o el agente pueden seguir trabajando en texto: las dos vistas son el mismo programa.
+- **Depuración en vivo.** Pasar de reproducir ejecuciones grabadas a pausar un programa que está corriendo, con los mismos puntos de parada por evento.
+- **Diferencias por significado.** Al revisar un cambio, frases como "ahora puede usar la red", "el contrato de pay se ha relajado" o "esta función ha dejado de ser pura" en lugar de líneas cambiadas.
+- **Patio de juegos.** El estudio y el prototipo en el navegador con WASM, con los ejemplos y los fallos como lecciones.
+
+## Plataformas
+
+Pacto no depende de PactoOS. Lo que comprueba el compilador vale en cualquier sistema; lo que cambia es quién hace cumplir las llaves al ejecutar. El primer destino fuera de PactoOS es WASM con WASI, porque WASI ya funciona con capacidades: un módulo solo ve las carpetas y conexiones que se le pasan al arrancar, igual que las llaves de `main`.
+
+| Plataforma | Quién hace cumplir las llaves al ejecutar | Garantías | Orden |
+| --- | --- | --- | --- |
+| PactoOS | El kernel: cada `Key` es una llave del kernel | Completas: compilador y kernel comprueban lo mismo | Objetivo final |
+| WASM con WASI (cualquier sistema) | El entorno WASI: cada llave se traduce en una carpeta o conexión concedida al arrancar | Altas: el módulo no puede llegar a nada que no se le dio | Primero |
+| Linux | La biblioteca de Pacto, apoyada en Landlock | Las del compilador, más el aislamiento que ofrezca el sistema | Después |
+| macOS | La biblioteca de Pacto, apoyada en App Sandbox | Ídem | Después |
+| Windows | La biblioteca de Pacto, apoyada en AppContainer | Ídem | Después |
+
+En todas las plataformas se mantiene lo que comprueba el compilador: efectos declarados, llaves que no se fabrican, contratos y memoria segura. Lo que no se mantiene fuera de PactoOS es la segunda comprobación: si el sistema de debajo está comprometido, Pacto no puede impedirlo, y la documentación de cada plataforma lo dirá así.
+
+Esto permite que Pacto tenga usuarios antes de que exista PactoOS: agentes, herramientas y proveedores escritos hoy en Pacto funcionarán en PactoOS sin cambios y con todas las garantías. El prototipo 0.1 ya funciona en Linux, macOS y Windows; sus llaves de disco se limitan a la carpeta de `--root`.
+
+## Gramática
+
+Esta es la gramática de 0.2 (la del prototipo es la de 0.1, sin regiones, `ref` en expresiones ni tamaños en los tipos). Precedencia de menor a mayor: `or`, `and`, comparaciones (sin encadenar), `+ -`, `* / %`, unarios `not -`, y por último llamada, campo, índice y `?`.
+
+```
+program    = "module" path [ "level" INT ] { item } ;
+path       = IDENT { "." IDENT } ;
+item       = [ "pub" ] ( fn | record | refined | enum ) ;
+
+fn         = "fn" IDENT [ "[" REGION { "," REGION } "]" ] "(" [ param { "," param } ] ")"
+             [ "->" [ "ref" "[" REGION "]" ] type ]
+             [ "effects" "{" [ effect { "," effect } ] "}" ]
+             { ( "requires" | "ensures" ) expr [ STRING ] } block ;
+param      = IDENT ":" [ ( "ref" | "mut" ) [ "[" REGION "]" ] ] type ;
+effect     = IDENT [ "." IDENT ] ;                 (* alloc, console.print *)
+record     = "type" IDENT "{" [ field { "," field } [ "," ] ] "}" ;
+refined    = "type" IDENT "=" type "where" expr ;
+enum       = "enum" IDENT "{" variant { "," variant } [ "," ] "}" ;
+variant    = IDENT [ "(" field { "," field } ")" ] ;
+field      = IDENT ":" type ;
+type       = "(" ")" | INT | IDENT [ "[" type { "," type } "]" ] ;   (* INT: el tamaño de Array *)
+
+block      = "{" { stmt } [ expr ] "}" ;
+stmt       = "let" [ "mut" ] IDENT [ ":" type ] "=" expr ";"
+           | place ( "=" | "+=" | "-=" | "*=" ) expr ";"
+           | "return" [ expr ] ";"
+           | "while" expr block
+           | "for" IDENT "in" expr [ ".." expr ] block
+           | expr ";" | if | match | block ;
+place      = IDENT { "." IDENT | "[" expr "]" } ;
+
+expr       = or ;
+or         = and { "or" and } ;
+and        = cmp { "and" cmp } ;
+cmp        = sum [ ( "==" | "!=" | "<" | "<=" | ">" | ">=" ) sum ] ;
+sum        = prod { ( "+" | "-" ) prod } ;
+prod       = unary { ( "*" | "/" | "%" ) unary } ;
+unary      = ( "not" | "-" | "ref" ) unary | postfix ;      (* ref: en un let o al devolver con región *)
+postfix    = primary { "(" args ")" | "." IDENT [ "(" args ")" ] | "[" expr "]" | "?" } ;
+args       = [ arg { "," arg } ] ;
+arg        = [ "ref" | "mut" ] expr ;
+primary    = INT | STRING | "true" | "false" | "(" ")" | "(" expr ")"
+           | "[" [ expr { "," expr } ] "]"
+           | IDENT "{" IDENT ":" expr { "," IDENT ":" expr } "}"   (* registro *)
+           | IDENT | "result" | "value" | "old" "(" expr ")"
+           | block | if | match ;
+if         = "if" expr block [ "else" ( if | block ) ] ;
+match      = "match" expr "{" arm { "," arm } [ "," ] "}" ;
+arm        = pattern "=>" expr ;
+pattern    = "_" | INT | "-" INT | STRING | "true" | "false" | IDENT
+           | [ IDENT "." ] IDENT [ "(" pattern { "," pattern } ")" ] ;
+```
+
+`REGION` es un apóstrofo seguido de un nombre (`'a`). Un registro literal solo se reconoce cuando el nombre empieza por mayúscula y tras `{` viene `nombre:`. Dentro de la condición de `if`, `while`, `for` y `match` no se reconoce, para no confundirlo con el bloque.
+
+## Programas de ejemplo
+
+Los programas de `ejemplos/` y `fallos/` dan el resultado esperado en el prototipo y en el compilador de Rust (`python3 probar.py`, `cargo test`). Cinco funcionan con normalidad; los otros trece ponen a prueba las reglas y muestran qué detiene Pacto.
+
+| Programa | Qué muestra | Resultado |
+| --- | --- | --- |
+| `hola` | La llave mínima: solo consola | Escribe "Hola desde Pacto" |
+| `descuentos` | Tipo refinado `Percent`, `requires` y `ensures` | "Precio final: 2000 céntimos" |
+| `figuras` | Enumeración con datos y `match` exhaustivo | "Área total: 351" |
+| `contadores` | Préstamo `mut` y `old()` en `ensures` | "visitas: 5" |
+| `gastos` | Lectura de disco con llave restringida, `Result` y `?` | "3 gastos, total 50,25 €" |
+| `f01` a `f08` | Efecto no declarado, llave fabricada, uso tras mover, `match` incompleto, modo de paso, llave en registro, efecto en contrato, préstamo devuelto | No compilan: E0201, E0301, E0501, E0601, E0403, E0302, E0202, E0503 |
+| `f09` a `f11`, `f13`, `f15` | `requires`, tipo refinado, `ensures`, desbordamiento de `U8`, recursión que nunca llega a su caso final | Se detienen al ejecutar: R0001, R0006, R0002, R0003, R0009 |
+| `f12` | Programa hostil que intenta leer `../secreto.txt` con una llave limitada a `datos/` | Recibe `Err(IoError.Denied)` y no lee nada |
+| `f17`, `f18` | Una función que devuelve la llave amplia en lugar de la limitada; dos llaves escondidas en una lista | No compilan: E0304, E0302 |
+| `f19` | Presta la misma lista para cambiarla y para leerla en la misma llamada | No compila: E0505 |
+
+El ejemplo más completo, `gastos.pacto`:
+
+```
+module ejemplos.gastos
+
+type Expense {
+    concept: Text,
+    cents: U64,
+}
+
+enum ParseError {
+    BadLine(line: Text),
+    BadAmount(text: Text),
+}
+
+/// Convierte una línea "Café;180" en un gasto.
+fn parse_line(line: ref Text) -> Result[Expense, ParseError] effects { alloc } {
+    let parts = line.split(";");
+    if parts.len() != 2 {
+        return Err(ParseError.BadLine(line.to_text()));
+    }
+    let amount = match parts[1].trim().parse_int() {
+        Some(n) => n,
+        None => {
+            return Err(ParseError.BadAmount(parts[1].to_text()));
+        },
+    };
+    Ok(Expense { concept: parts[0].trim().to_text(), cents: amount })
+}
+
+/// Suma de los importes en céntimos.
+fn total(expenses: ref List[Expense]) -> U64 {
+    let mut sum: U64 = 0;
+    for e in expenses {
+        sum += e.cents;
+    }
+    sum
+}
+
+/// Escribe un número de 0 a 99 con dos cifras, como en "05".
+fn two_digits(n: U64) -> Text
+    effects { alloc }
+    requires n < 100 "solo números de dos cifras"
+{
+    if n < 10 { "0" + n.to_text() } else { n.to_text() }
+}
+
+/// Lee datos/gastos.csv, avisa de las líneas malas y escribe el total.
+fn main(out: Key[Console], disk: Key[FsRead]) -> Result[(), IoError]
+    effects { alloc, console.print, fs.read }
+{
+    // Restringe la llave: desde aquí solo se puede leer dentro de datos/.
+    let data = disk.restrict("datos");
+    let text = data.read_text("gastos.csv")?;
+    let mut expenses: List[Expense] = [];
+    for line in text.lines() {
+        if line.starts_with("#") or line.trim().is_empty() {
+            out.print("(comentario)");
+        } else {
+            match parse_line(ref line) {
+                Ok(e) => expenses.push(e),
+                Err(ParseError.BadLine(l)) => out.print("Línea ignorada: " + l),
+                Err(ParseError.BadAmount(t)) => out.print("Importe no válido: " + t),
+            }
+        }
+    }
+    let t = total(ref expenses);
+    out.print(expenses.len().to_text() + " gastos, total " + (t / 100).to_text() + "," + two_digits(t % 100) + " €");
+    Ok(())
+}
+```
+
+Salida con un archivo que tiene un comentario, tres líneas buenas y dos malas:
+
+```
+(comentario)
+Línea ignorada: esta línea está mal
+Importe no válido: abc
+3 gastos, total 50,25 €
+```
+
+## El compilador
+
+El compilador está en Rust (`compilador/`). `pacto check`, `run`, `resumen`, `explica`, `modelo` y `traza` hacen lo mismo que en el prototipo; `pacto build` compila a un ejecutable nativo con LLVM (a través de `clang -O2`), para x86-64 y ARM64.
+
+```
+pacto check   programa.pacto [--json]
+pacto run     programa.pacto [--json] [--root CARPETA] [--deny LLAVE]
+pacto build   programa.pacto [-o SALIDA] [--target x86_64|aarch64] [--emit-llvm]
+pacto modelo  programa.pacto [--comprobaciones]
+```
+
+| Qué | Al compilar | Al ejecutar |
+| --- | --- | --- |
+| Efectos declarados, puros y `alloc` | Sí | — |
+| Llaves no fabricadas, guardadas ni devueltas | Sí | La carpeta de la llave se respeta |
+| Modos de paso, mutabilidad, uso tras mover, préstamos, vistas y regiones | Sí | — |
+| `match` exhaustivo, también anidado | Sí | — |
+| Tipos | Sí | Rangos de enteros y refinados |
+| Contratos | Que sean puros; quitados si se demuestran | `requires` y `ensures` en nivel 1 o más |
+| Desbordamiento, índices, división por cero | Quitados si se demuestran | Los demás, en cada operación |
+
+**Lo que Pacto sabe, se lo dice a LLVM.** Como dos préstamos de lo mismo con `mut` no pueden ir a la vez (E0505), todos los parámetros prestados llevan `noalias`, y los prestados con `ref`, además `readonly`. Una lista prestada con `ref` no cambia mientras dura la llamada, así que su cabecera (dónde están sus datos y cuántos hay) se lee una vez al entrar; y un `for` lee una vez el largo de la lista que recorre, porque el cuerpo no puede cambiarla. Nada de eso añade comportamiento indefinido: ni `fast-math`, ni `nsw`/`nuw`/`inbounds` sin demostración.
+
+**El prototipo de Python** sigue siendo de 0.1 (`especificacion-pacto-0.1.md`). Entiende el nombre `alloc` en `effects`, pero no comprueba la regla; tampoco entiende `F32`, `F64`, `Array`, `.copy()`, `let x = ref` ni las regiones. Los programas de `ejemplos/` y `fallos/` se escriben de modo que den lo mismo en los dos.
+
+Límites conocidos:
+
+- **Un solo archivo** por programa, sin `use`, rasgos ni genéricos de usuario.
+- **Niveles 2 y 3** se aceptan pero funcionan como el 1.
+- **Sin `pacto fmt`.** El formato canónico está por hacer.
+- **Un fallo en ejecución** termina el programa sin liberar lo que tenía reservado.
+
+## Preguntas abiertas
+
+- ¿Los efectos deben admitir comodines, como `fs.*`, o siempre uno por uno? Uno por uno es más revisable; el comodín, más cómodo.
+- ¿Las palabras `result` y `value` deben estar reservadas en todo el lenguaje o solo dentro de contratos?
+- ¿Qué viene en 0.3: módulos con `use` y hashes de contenido, rasgos y genéricos de usuario, o pruebas por propiedades (nivel 2)?
+- ¿Un préstamo `mut` que se devuelve con región (`-> mut['a] T`)? Hoy solo se devuelven préstamos `ref`.
+- ¿`alloc` con presupuesto (`alloc(4096)`), para que PactoCode diga cuánta memoria puede llegar a reservar una función?

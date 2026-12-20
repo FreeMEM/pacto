@@ -11,7 +11,8 @@ Responde en español. Francisco es el autor; antes hizo DashOS (micronúcleo en 
 ## Documentos (en `docs/`)
 
 - `pacto-arquitectura.md`: visión general del lenguaje (niveles de verificación, backends, compilador como profesor).
-- `especificacion-pacto-0.1.md`: especificación de 0.1, la que implementa el prototipo. Es la fuente de verdad del lenguaje.
+- `especificacion-pacto-0.2.md`: especificación de 0.2, la que implementa el compilador de Rust. Es la fuente de verdad del lenguaje.
+- `especificacion-pacto-0.1.md`: especificación de 0.1, la que implementa el prototipo de Python.
 - `aliadaos-arquitectura.md`: arquitectura del sistema operativo, modos de uso, constelación de dispositivos, modelo de negocio.
 
 ## Decisiones tomadas
@@ -51,13 +52,14 @@ bancos/medir.sh                          # Pacto contra C, C afinado y Rust; esc
 
 - F1 (hecha): `pacto` en Rust con las mismas órdenes, mensajes, códigos de salida y JSON que el prototipo, byte a byte. Crates `sintaxis` (léxico, analizador, AST, formato), `comprobar` (comprobador y modelo) y `ejecutar` (intérprete sobre el AST, con llaves, contratos y traza); `pacto` es el binario.
 - `oro/casos/` guarda lo que responde el prototipo a 63 programas (ejemplos, fallos y `oro/extra/`, uno por código de error); `pacto/tests/paridad.rs` los compara.
-- F2 (hecha): `pacto build` compila a un ejecutable nativo. Crates `mir` (MIR con las comprobaciones como instrucciones; antes, `comprobar/src/tipado.rs` da los tipos de cada expresión), `llvm` (LLVM IR como texto, que compila `clang -O2`) y `rt` (`libpacto_rt.a`: texto, listas, llaves con `openat2` y `RESOLVE_BENEATH`, trampas con los mensajes del intérprete). Necesita `clang` (`PACTO_CLANG` añade opciones, como `-fsanitize=address`; `PACTO_RT` señala la biblioteca; `PACTO_RT_CONTAR=1` escribe las reservas vivas al salir). Lo compilado da lo mismo que `pacto run` en los casos del oro, salvo dos a propósito: no hay R0010 (bucle sin fin) y el desbordamiento se comprueba en cada operación, no solo en las fronteras. Los avisos los escribe `pacto build`.
+- F2 (hecha): `pacto build` compila a un ejecutable nativo. Crates `mir` (MIR con las comprobaciones como instrucciones; antes, `comprobar/src/tipado.rs` da los tipos de cada expresión), `llvm` (LLVM IR como texto, que compila `clang -O2`) y `rt` (`libpacto_rt.a`: texto, listas, llaves con `openat2` y `RESOLVE_BENEATH`, trampas con los mensajes del intérprete). Necesita `clang` (`PACTO_CLANG` añade opciones, como `-fsanitize=address`; `PACTO_RT` señala la biblioteca; `PACTO_RT_CONTAR=1` escribe al salir las reservas vivas y las hechas). Lo compilado da lo mismo que `pacto run` en los casos del oro, salvo dos a propósito: no hay R0010 (bucle sin fin) y el desbordamiento se comprueba en cada operación, no solo en las fronteras. Los avisos los escribe `pacto build`.
 - F3.1 (hecha): `pacto build` quita las comprobaciones que demuestra (`mir/src/demostrar.rs`: intervalos y hechos `a < b` entre locales y largos de listas, de condiciones, `len()`, `requires` y refinados); `pacto modelo programa.pacto --comprobaciones` dice cuántas quitó y cuáles quedan. Los préstamos `ref` llevan `noalias readonly`. Plan de F3 en cuatro subfases en `docs/superpowers/plans/2026-12-19-compilador-f3-1-comprobaciones.md`.
 - F3.2 (hecha): `F32` y `F64` (IEEE 754, sin `fast-math`) en el comprobador, el intérprete y `pacto build`; el prototipo de Python no los entiende. Sus programas de prueba están en `compilador/oro/flotante/` con su `.esperado`; `bancos/mandel/` mide un cálculo en `F64` (a la par de C). `Array[T, N]` pasa a F3.4, con `alloc`.
 - F3.3 (hecha): nada se copia sin decirlo. `lines`/`split`/`trim` dan vistas (texto con `cap` 0 que apunta al original), leer un campo lo mueve o es E0506 (`ref` o `.copy()`), `let x = ref lugar`, `.copy()` y regiones (`fn f['a](x: ref['a] T) -> ref['a] T`; un `Text` prestado vuelve como vista, lo demás como puntero). Solo en Rust; el prototipo sigue copiando. Programas en `compilador/oro/vistas/`; `mir/tests/copias.rs` comprueba que la MIR solo copia lo que dice `.copy()`.
+- F3.4 (hecha): Pacto 0.2 (`docs/especificacion-pacto-0.2.md`). Reservar memoria es el efecto `alloc`, sin llave: una función sin él no reserva (`comprobar/tests/alloc.rs`; `print` de números y `Bool` escribe desde la pila); el prototipo acepta el nombre pero no comprueba la regla. `Array[T, N]` en la pila, de tipos que se copian (`oro/arrays/`). La cabecera de una lista prestada con `ref` se lee una vez al entrar, y un `for` lee el largo una vez; nada de `!invariant.load`, que tras meter la función en otra sería comportamiento indefinido. Con `mut` no se hace: en `ordenar` dejaba a LLVM sin registros y salía un 3–6 % más lento.
 - ARM64: `--target aarch64` necesita `gcc-aarch64-linux-gnu`, `libc6-dev-arm64-cross` (o `PACTO_SYSROOT`) y `lld`; `qemu-user` para probarlo (`aarch64_da_lo_mismo`; `probar.py` la salta si falta).
-- `bancos/`: tres pruebas (csv, ordenar, palabras) en Pacto, C, C afinado y Rust. Con todas las comprobaciones, Pacto queda entre 1,1× y 1,25× de `clang -O2` con el mismo algoritmo (cifras en `bancos/RESULTADOS.md`).
-- Siguen en Python hasta F4: el patio, el estudio y `probar.py`. F3 trae la semántica 0.2 (regiones, vistas de texto sin copia, sin copias implícitas).
+- `bancos/`: cuatro pruebas (csv, ordenar, palabras, mandel) en Pacto, C, C afinado y Rust. Tras F3.4, con las comprobaciones que no demuestra, Pacto queda en 0,69× (csv), 1,08× (ordenar), 1,04× (palabras) y 0,99× (mandel) de `clang -O2` con el mismo algoritmo: media 0,94× (cifras en `bancos/RESULTADOS.md`).
+- Siguen en Python hasta F4: el patio, el estudio y `probar.py`. F3 trajo la semántica 0.2.
 
 ## El prototipo (Python 3, sin dependencias)
 
@@ -102,7 +104,7 @@ Estructura:
   - Paquetes (decidido el 2026-12-16): .deb, AppImage y pacman (.pkg.tar.zst) en GitHub Releases, sin repositorios apt/AUR; Flatpak aplazado (el aislamiento impide lanzar claude, la shell, ssh y git). Los compila `.github/workflows/release.yml` al subir una etiqueta `vX.Y.Z` (versión en `app/Cargo.toml` y `app/escritorio/tauri.conf.json`): Ubuntu 22.04 por la glibc y `makepkg` en Arch. `app/escritorio/empaquetar/` lleva el servicio de usuario, `preparar.sh` (copia el prototipo de Pacto en el paquete) y `renombrar-deb.sh`. Instalado, PactoCode lee de `/usr/share/pactocode` (`main.rs`, `instalado()`), abre las consolas en la carpeta personal (`Estado::carpeta_propia`) y usa el prototipo de `PACTOCODE_PROTOTIPO` para los `.pacto` sueltos. shiva (CachyOS) es la máquina que lo usa instalado.
   - Temas: claro, oscuro verde y oscuro amarillo (selector en la barra de arriba, `localStorage` de cada PactoCode), para distinguir los de shiva y pegaso abiertos a la vez.
 
-Límites conocidos: inferencia de tipos parcial; desbordamiento comprobado en las fronteras; leer un campo copia; un archivo por programa; niveles 2 y 3 se comportan como el 1; sin `pacto fmt`.
+Límites conocidos del prototipo: inferencia de tipos parcial; desbordamiento comprobado en las fronteras; leer un campo copia. De los dos: un archivo por programa; niveles 2 y 3 se comportan como el 1; sin `pacto fmt`.
 
 ## Siguientes pasos posibles
 
