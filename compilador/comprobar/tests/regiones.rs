@@ -68,3 +68,30 @@ fn literal_prestado() {
         fn main() effects { alloc } {\n    let n = lee(ref \"a\" + \"b\");\n    cambia(mut \"x\");\n}\n";
     assert_eq!(codigos(mal), vec!["E0403", "E0403"]);
 }
+
+/// `mut['a]`: la función puede cambiar lo prestado y devolver un préstamo de ello.
+#[test]
+fn mut_region_bien() {
+    let src = "module prueba\n\ntype E {\n    n: U64,\n}\n\n\
+        fn primero['a](l: mut['a] List[E]) -> ref['a] E effects { alloc } {\n    l.push(E { n: 2 });\n    ref l[0]\n}\n\n\
+        fn main() effects { alloc } {\n    let mut l = [E { n: 1 }];\n    let g = primero(mut l);\n    let k = g.n;\n}\n";
+    assert_eq!(codigos(src), Vec::<String>::new());
+}
+
+/// Lo devuelto por una función con `mut['a]` protege al argumento igual que con `ref['a]`.
+#[test]
+fn mut_region_protege_tras_la_llamada() {
+    let src = "module prueba\n\ntype E {\n    n: U64,\n}\n\n\
+        fn primero['a](l: mut['a] List[E]) -> ref['a] E effects { alloc } {\n    l.push(E { n: 2 });\n    ref l[0]\n}\n\n\
+        fn main() effects { alloc } {\n    let mut l = [E { n: 1 }];\n    let g = primero(mut l);\n    l.push(E { n: 3 });\n    let k = g.n;\n}\n";
+    assert_eq!(codigos(src), vec!["E0505"]);
+}
+
+/// Un parámetro propio no lleva región: no hay préstamo del que colgar.
+#[test]
+fn own_no_lleva_region() {
+    for s in ["module p\n\nfn f['a](t: own['a] Text) -> ref['a] Text { ref t }\n\nfn main() {}\n",
+              "module p\n\nfn f['a](t: ['a] Text) -> ref['a] Text { ref t }\n\nfn main() {}\n"] {
+        assert_eq!(codigos(s), vec!["E0001"], "{s}");
+    }
+}

@@ -31,6 +31,12 @@ fn largo['a](a: ref['a] Text, b: ref['a] Text) -> ref['a] Text {
     b
 }
 
+/// Añade un gasto y devuelve el último, prestado de la lista que acaba de cambiar.
+fn ultimo['a](l: mut['a] List[Gasto]) -> ref['a] Gasto effects { alloc } {
+    l.push(Gasto { concepto: "fruta".copy(), cents: 320 });
+    ref l[l.len() - 1]
+}
+
 fn main(out: Key[Console]) effects { alloc, console.print } {
     let mut gastos = [Gasto { concepto: "café".copy(), cents: 180 }, Gasto { concepto: "pan".copy(), cents: 950 }, Gasto { concepto: "agua".copy(), cents: 70 }];
     if true {
@@ -51,4 +57,7 @@ fn main(out: Key[Console]) effects { alloc, console.print } {
     // Un literal se presta con ref: la vista vive todo el programa, porque el literal está en memoria estática.
     let lit = limpio(ref "  abc  ");
     out.print("[" + lit + "]");
+    let mut otros = [Gasto { concepto: "luz".copy(), cents: 4500 }];
+    let u = ultimo(mut otros);
+    out.print(u.concepto + " " + u.cents.to_text());
 }
