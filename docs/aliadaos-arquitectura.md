@@ -191,9 +191,11 @@ recuerdos con pruebas y que se buscan sin IA ya funciona en PactoCode (`nucleo::
 - **Bancos con llave.** La memoria se guarda en bancos: uno por actor y, si hace falta, uno por proyecto o por
   encargo. Un banco es un objeto del almacén y solo se entra con `Llave<Memoria>`, que se restringe como las demás: a
   un banco, a leer, a añadir sin corregir, a unas etiquetas o hasta una fecha. Un agente recibe al nacer la llave de su
-  propio banco; un subagente recibe como mucho una parte (leer el del padre, o un banco hijo nuevo). Compartir un banco
-  con otro agente que no está debajo, o con la persona de otro dispositivo, pide confirmación en `guardian`. No hay
-  memoria común a todos los agentes.
+  propio banco; un subagente recibe como mucho una parte (leer el del padre, o un banco hijo nuevo). La persona dueña
+  del agente no necesita llave para su memoria: desde el panel de agentes ve, corrige y borra siempre todos los bancos de
+  sus agentes, en cualquiera de sus dispositivos. Lo que pide confirmación en `guardian` es dar acceso a un banco a
+  quien no lo tiene: a otro agente que no está debajo, a otra persona o a un dispositivo que no es de la constelación de
+  la dueña. No hay memoria común a todos los agentes.
 - **Recuerdos con tipo y procedencia.** Un recuerdo no es texto suelto: es un valor `Recuerdo` con su frase, de dónde
   sale (el objeto o archivo que lo prueba, con su hash de contenido), quién lo apuntó, con qué encargo y qué llave, y
   su estado (`vigente`, `por comprobar`, `retirado`). Lo que sale de fuera (una página, un correo, la respuesta de otro
