@@ -219,6 +219,21 @@ impl<'a> Comprobador<'a> {
             return;
         }
         let n = &tn.nombre;
+        // `Array[T, N]` (0.2): N es un número escrito mayor que 0 y T, un tipo que se copia solo.
+        if n == "Array" {
+            let tam_bien = tn.args.get(1).is_some_and(|a| a.args.is_empty() && a.nombre.parse::<u64>().is_ok_and(|v| v > 0));
+            if tn.args.len() != 2 || !tam_bien {
+                self.err("E0702", "tipo_desconocido", "Array lleva un tipo y un tamaño, un número mayor que 0: Array[U64, 16]", donde);
+                return;
+            }
+            self.check_type_node(&tn.args[0], donde, in_storage, true);
+            if !self.is_copy(&Some(from_node(&tn.args[0]))) {
+                self.err_con("E0702", "tipo_desconocido",
+                             format!("un Array solo lleva tipos que se copian solos (números, Bool), y {} no se copia", tn.args[0].nombre), donde,
+                             vec![Arreglo::nuevo("usar_lista", "usa List[...], que vive en el montón (pide alloc)")]);
+            }
+            return;
+        }
         if !es_builtin(n) && !self.records.contains_key(n) && !self.enums.contains_key(n) && !self.refined.contains_key(n) {
             self.err("E0702", "tipo_desconocido", format!("tipo desconocido '{n}'"), donde);
         }
@@ -456,7 +471,16 @@ impl<'a> Comprobador<'a> {
                 // Una vista se puede guardar en una variable: la variable pasa a ser vista de lo mismo.
                 let vista = self.vista_de(valor);
                 let antes = std::mem::replace(&mut self.ctx().ref_ok, matches!(valor.k, ExprK::Ref(_)));
-                let t = self.expr(valor, vista.is_none(), false);
+                let es_array = ann.as_ref().is_some_and(|a| a.nombre == "Array");
+                let t = match &valor.k {
+                    // Un Array se escribe con una lista de exactamente N elementos: vive en la pila, sin alloc.
+                    ExprK::List(items) if es_array => self.literal_array(items, ann.as_ref().unwrap(), valor.pos),
+                    ExprK::Method { recv, nombre: m, .. } if !es_array && m == "fill" && matches!(&recv.k, ExprK::Var(b) if b == "Array") => {
+                        self.err("E0901", "tipo_sin_resolver", format!("Array.fill necesita el tipo escrito: let {nombre}: Array[U64, 8] = Array.fill(0);"), valor.pos);
+                        self.expr(valor, false, false)
+                    }
+                    _ => self.expr(valor, vista.is_none(), false),
+                };
                 self.ctx().ref_ok = antes;
                 let mut annt = None;
                 if let Some(a) = ann {

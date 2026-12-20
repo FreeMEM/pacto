@@ -103,6 +103,8 @@ pub enum Valor {
     Direccion(Lugar),
     /// Un texto prestado: su cabecera con `cap` 0 (una vista, que nadie libera).
     Vista(Lugar),
+    /// Un `Array` (el tipo del destino) con todos sus elementos iguales al operando.
+    Relleno(Op),
     /// La etiqueta de una variante.
     Etiqueta(Lugar),
     /// El texto de un valor, como lo escribe `print`.
@@ -197,7 +199,7 @@ impl FuncionMir {
         for p in &l.proy {
             t = match (prog.base(&t), p) {
                 (TN::Rec(r), Proy::Campo(i)) => prog.registro(&r)[*i].1.clone(),
-                (TN::List(a), Proy::Indice(_)) => *a,
+                (TN::List(a) | TN::Array(a, _), Proy::Indice(_)) => *a,
                 (TN::Opt(a), Proy::Carga(_, _)) => *a,
                 (TN::Res(a, b), Proy::Carga(v, _)) => if *v == 0 { *a } else { *b },
                 (TN::Enum(e), Proy::Carga(v, f)) => prog.enumeracion(&e)[*v].1[*f].clone(),

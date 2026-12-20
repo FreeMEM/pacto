@@ -374,7 +374,7 @@ fn aarch64_da_lo_mismo() {
         }
     }
     // Los decimales (F3.2) y las vistas (F3.3), contra su `.esperado`: IEEE 754 sin `fast-math` da lo mismo en ARM64.
-    let mut flot: Vec<String> = ["flotante", "vistas"].iter()
+    let mut flot: Vec<String> = ["flotante", "vistas", "arrays"].iter()
         .flat_map(|d| std::fs::read_dir(repo().join("compilador/oro").join(d)).unwrap())
         .map(|f| f.unwrap().path()).filter(|p| p.extension().is_some_and(|e| e == "pacto"))
         .map(|p| p.strip_prefix(repo()).unwrap().to_str().unwrap().to_string()).collect();

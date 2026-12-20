@@ -180,3 +180,14 @@ fn a_entero_no_se_quita() {
     assert!(funcion(&m, "main").contains("check aentero"), "{m}");
     assert!(inf.quedan.iter().any(|q| q.funcion == "f" && q.tipo == "desbordamiento"), "{m}");
 }
+
+/// Un Array (F3.4) tiene un largo constante: un índice que se sabe menor que N no se comprueba, en un `for` sobre
+/// `0..a.len()`, con un parámetro prestado o con un resto (`x % 8`). Uno que puede salirse, sí.
+#[test]
+fn array_con_indice_acotado_no_se_comprueba() {
+    let src = "module t\nfn suma(a: ref Array[U64, 4]) -> U64 {\n    let mut s: U64 = 0;\n    for i in 0..a.len() {\n        s += a[i] % 100;\n    }\n    s\n}\nfn caja(x: U64) -> U32 {\n    let mut h: Array[U32, 8] = Array.fill(0);\n    h[x % 8] = 1;\n    h[3]\n}\nfn fuera(i: U64) -> U64 {\n    let a: Array[U64, 3] = [1, 2, 3];\n    a[i]\n}\nfn main() {}\n";
+    let (m, _) = tras(src);
+    assert!(!funcion(&m, "suma").contains("check indice"), "{m}");
+    assert!(!funcion(&m, "caja").contains("check indice"), "{m}");
+    assert!(funcion(&m, "fuera").contains("check indice"), "{m}");
+}

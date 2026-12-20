@@ -33,6 +33,7 @@ fn ops(f: &FuncionMir, prog: &TPrograma, v: &[Op]) -> String {
 fn valor(f: &FuncionMir, prog: &TPrograma, v: &Valor) -> String {
     match v {
         Valor::Usa(o) => op(f, prog, o),
+        Valor::Relleno(o) => format!("relleno {}", op(f, prog, o)),
         Valor::Arit(o, a, b, t) => format!("{} {o} {} ({})", op(f, prog, a), op(f, prog, b), t.nombre()),
         Valor::Cmp(o, a, b, _) => format!("{} {o} {}", op(f, prog, a), op(f, prog, b)),
         Valor::No(a) => format!("not {}", op(f, prog, a)),

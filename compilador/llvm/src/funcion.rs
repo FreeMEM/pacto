@@ -85,6 +85,13 @@ impl F<'_, '_> {
             let t = self.tipo(&Lugar { local: l.local, proy: l.proy[..k].to_vec() });
             p = match pr {
                 Proy::Campo(i) => self.g.campo(&mut self.c, &t, &p, *i),
+                Proy::Indice(o) if matches!(self.g.norm(&t), TN::Array(..)) => {
+                    let at = self.g.ty(&t);
+                    let i = self.op(o);
+                    let it = self.g.entero(&self.tipo_op(o)).expect("índice entero");
+                    let i = Gen::a_i64(&mut self.c, &i, it);
+                    self.c.gep(&at, &p, &format!("i64 0, i64 {i}"))
+                }
                 Proy::Indice(o) => {
                     let TN::List(el) = self.g.norm(&t) else { panic!("índice sobre {t:?}") };
                     let et = self.g.ty(&el);
@@ -144,6 +151,16 @@ impl F<'_, '_> {
                 let t = self.f.locales[l.local].ty.clone();
                 let p = self.valor(v, &t);
                 self.c.i(format!("store ptr {p}, ptr %x{}", l.local));
+            }
+            // `Array.fill(x)`: x en cada elemento, recorriendo el Array como una lista.
+            Instr::Asigna(l, Valor::Relleno(o)) => {
+                let t = self.tipo(l);
+                let TN::Array(el, n) = self.g.norm(&t) else { panic!("relleno sobre {t:?}") };
+                let et = self.g.ty(&el);
+                let x = self.op(o);
+                let p = self.dir(l);
+                let h = Gen::cabecera(&mut self.c, &p, n);
+                self.c.bucle_lista(&h, &et, |c, ep, _| c.i(format!("store {et} {x}, ptr {ep}")));
             }
             Instr::Asigna(l, v) => {
                 let t = self.tipo(l);
@@ -270,6 +287,21 @@ impl F<'_, '_> {
                 let (pa, pb) = (self.ptr_op(a), self.ptr_op(b));
                 self.por_salida("%vec", |x, o| x.c.i(format!("call void @pacto_texto_concat(ptr {o}, ptr {pa}, ptr {pb})")))
             }
+            // Un Array escrito como lista: un valor de LLVM con sus N elementos.
+            Valor::Lista(_, ops) if matches!(self.g.norm(dest), TN::Array(..)) => {
+                let at = self.g.ty(dest);
+                let mut r = "undef".to_string();
+                for (i, o) in ops.iter().enumerate() {
+                    let t = self.tipo_op(o);
+                    let et = self.g.ty(&t);
+                    let v = self.op(o);
+                    let n = self.c.t();
+                    self.c.i(format!("{n} = insertvalue {at} {r}, {et} {v}, {i}"));
+                    r = n;
+                }
+                r
+            }
+            Valor::Relleno(_) => unreachable!("el relleno se escribe en su sitio"),
             Valor::Lista(el, ops) => {
                 if ops.is_empty() {
                     return "zeroinitializer".into();

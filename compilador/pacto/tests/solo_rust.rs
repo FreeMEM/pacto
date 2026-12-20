@@ -1,5 +1,6 @@
-//! Lo que solo entiende el compilador de Rust (decimales de F3.2, vistas y regiones de F3.3): cada programa de
-//! `compilador/oro/flotante/` y `compilador/oro/vistas/` da lo que dice su `.esperado`, en el
+//! Lo que solo entiende el compilador de Rust (decimales de F3.2, vistas y regiones de F3.3, arrays de F3.4): cada
+//! programa de `compilador/oro/flotante/`, `compilador/oro/vistas/` y `compilador/oro/arrays/` da lo que dice su
+//! `.esperado`, en el
 //! intérprete y compilado.
 
 use std::path::{Path, PathBuf};
@@ -10,9 +11,9 @@ fn repo() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR")).join("../..").canonicalize().unwrap()
 }
 
-/// Los programas de `oro/flotante` y `oro/vistas`, como rutas relativas al repositorio.
+/// Los programas de `oro/flotante`, `oro/vistas` y `oro/arrays`, como rutas relativas al repositorio.
 fn programas() -> Vec<String> {
-    let mut v: Vec<String> = ["flotante", "vistas"].iter()
+    let mut v: Vec<String> = ["flotante", "vistas", "arrays"].iter()
         .flat_map(|d| std::fs::read_dir(repo().join("compilador/oro").join(d)).unwrap())
         .map(|f| f.unwrap().path())
         .filter(|p| p.extension().is_some_and(|e| e == "pacto"))

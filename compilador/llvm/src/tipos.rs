@@ -26,6 +26,7 @@ impl Gen<'_> {
         match t {
             TN::Refin(_) => self.norm(&self.prog.base(t)),
             TN::List(a) => TN::List(Box::new(self.norm(a))),
+            TN::Array(a, n) => TN::Array(Box::new(self.norm(a)), *n),
             TN::Opt(a) => TN::Opt(Box::new(self.norm(a))),
             TN::Res(a, b) => TN::Res(Box::new(self.norm(a)), Box::new(self.norm(b))),
             TN::Never => TN::Unit,
@@ -79,6 +80,10 @@ impl Gen<'_> {
             TN::Float(b) => ((b / 8) as u64, (b / 8) as u64),
             TN::Bool | TN::Unit | TN::Never => (1, 1),
             TN::Text | TN::List(_) => (24, 8),
+            TN::Array(a, n) => {
+                let (s, al) = self.tam(&a);
+                (s * n, al)
+            }
             TN::Key(_) => (4, 4),
             TN::Rec(n) => {
                 let ts: Vec<TN> = self.prog.registro(&n).iter().map(|(_, t)| t.clone()).collect();
@@ -92,6 +97,19 @@ impl Gen<'_> {
         }
     }
 
+    /// Una cabecera de lista (sin capacidad: nadie la libera) que apunta a los `n` elementos de un Array en `p`, para
+    /// recorrerlo con `bucle_lista`.
+    pub fn cabecera(c: &mut Cuerpo, p: &str, n: u64) -> String {
+        let h = c.alloca("%vec");
+        let dp = c.gep("%vec", &h, "i32 0, i32 0");
+        c.i(format!("store ptr {p}, ptr {dp}"));
+        let lp = c.gep("%vec", &h, "i32 0, i32 1");
+        c.i(format!("store i64 {n}, ptr {lp}"));
+        let cp = c.gep("%vec", &h, "i32 0, i32 2");
+        c.i(format!("store i64 0, ptr {cp}"));
+        h
+    }
+
     /// El tipo de LLVM (y su definición, la primera vez).
     pub fn ty(&mut self, t: &TN) -> String {
         match self.norm(t) {
@@ -100,6 +118,7 @@ impl Gen<'_> {
             TN::Bool => "i1".into(),
             TN::Unit | TN::Never => "i8".into(),
             TN::Text | TN::List(_) => "%vec".into(),
+            TN::Array(a, n) => format!("[{n} x {}]", self.ty(&a)),
             TN::Key(_) => "i32".into(),
             TN::Rec(n) => {
                 let nombre = format!("%\"r.{n}\"");
@@ -249,11 +268,17 @@ impl Gen<'_> {
             TN::Text => c.i("call void @pacto_texto_empuja_t(ptr %o, ptr %v)"),
             TN::Unit | TN::Never => self.empuja(c, "%o", "()"),
             TN::Key(k) => self.empuja(c, "%o", &format!("<llave {k}>")),
-            TN::List(a) => {
+            TN::List(_) | TN::Array(..) => {
+                // Un Array se recorre como una lista: una cabecera (sin capacidad) que apunta a sus elementos.
+                let (v, a) = match t {
+                    TN::Array(a, n) => (Self::cabecera(c, "%v", *n), a),
+                    TN::List(a) => ("%v".to_string(), a),
+                    _ => unreachable!(),
+                };
                 self.empuja(c, "%o", "[");
                 let et = self.ty(a);
                 let a = (**a).clone();
-                c.bucle_lista("%v", &et, |c, ep, iv| {
+                c.bucle_lista(&v, &et, |c, ep, iv| {
                     let primero = c.op("icmp eq", "i64", iv, "0");
                     let (coma, sigue) = (c.l(), c.l());
                     c.i(format!("br i1 {primero}, label %{sigue}, label %{coma}"));

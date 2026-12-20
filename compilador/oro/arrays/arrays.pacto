@@ -1,0 +1,54 @@
+module oro.arrays
+
+// Arrays de tamaño fijo (F3.4): en la pila, sin `alloc`. Ninguna función de este programa reserva memoria.
+
+/// La suma de los elementos, prestados para leer.
+fn suma(a: ref Array[U64, 4]) -> U64 {
+    let mut s: U64 = 0;
+    for x in a {
+        s += x;
+    }
+    s
+}
+
+/// Pone `v` en el último sitio.
+fn pon(a: mut Array[U64, 4], v: U64) {
+    a[3] = v;
+}
+
+/// Un histograma de 8 cajas: cuántos de `n` números pseudoaleatorios caen en cada una.
+fn histograma(n: U64) -> Array[U32, 8] {
+    let mut h: Array[U32, 8] = Array.fill(0);
+    let mut x: U64 = 12345;
+    for i in 0..n {
+        x = x * 48271 % 2147483647;
+        let c = x % 8;
+        h[c] += 1;
+    }
+    h
+}
+
+fn main(out: Key[Console]) effects { console.print } {
+    let mut a: Array[U64, 4] = [1, 2, 3, 4];
+    a[0] = 10;
+    pon(mut a, 9);
+    out.print(suma(ref a));
+    out.print(a.len());
+    let b: Array[I32, 3] = Array.fill(-7);
+    out.print(b[2]);
+    let c = a.copy();
+    a[1] = 0;
+    out.print(c[1]);
+    out.print(a[1]);
+    let h = histograma(1000);
+    let mut total: U32 = 0;
+    for k in 0..h.len() {
+        out.print(h[k]);
+        total += h[k];
+    }
+    out.print(total);
+    let f: Array[F64, 2] = [0.5, 1.25];
+    out.print(f[0] + f[1]);
+    let m = h;
+    out.print(m[7]);
+}

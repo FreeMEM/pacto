@@ -340,7 +340,7 @@ fn usos(ins: &Instr) -> (HashSet<LocalId>, Option<LocalId>) {
             }
             match v {
                 Valor::Usa(o) | Valor::No(o) | Valor::Conv(o, _, _) | Valor::Mostrar(o) | Valor::NegF(o, _) | Valor::AFlot(o, _)
-                | Valor::AEntero(o) => usa_op(o, &mut r),
+                | Valor::AEntero(o) | Valor::Relleno(o) => usa_op(o, &mut r),
                 Valor::Arit(_, a, b, _) | Valor::Cmp(_, a, b, _) | Valor::Concat(a, b) | Valor::AritF(_, a, b, _) => {
                     usa_op(a, &mut r);
                     usa_op(b, &mut r);
@@ -876,6 +876,17 @@ impl Analisis<'_> {
                     },
                     _ => false,
                 }
+            }
+            // El largo de un Array es una constante: basta con que el índice quepa en 0..N.
+            Check::Indice { lista, i, .. } if matches!(self.prog.base(&self.f.tipo(self.prog, lista)), TN::Array(..)) => {
+                let TN::Array(_, n) = self.prog.base(&self.f.tipo(self.prog, lista)) else { unreachable!() };
+                let n = n as i128;
+                if !self.iv(e, i).is_some_and(|iv| iv.0 >= 0) {
+                    return false;
+                }
+                // Cabe por su intervalo, o es menor que algo que no pasa de N (`i < a.len()`).
+                self.iv(e, i).is_some_and(|iv| iv.1 < n)
+                    || Self::termino(i).is_some_and(|ti| e.inter.iter().any(|(y, iv)| iv.1 <= n && self.menor(e, ti, Termino::Local(*y))))
             }
             Check::Indice { lista, i, .. } if lista.proy.is_empty() => {
                 let largo = Termino::Largo(lista.local);

@@ -122,6 +122,28 @@ impl F<'_, '_> {
                 let pos = *pos;
                 self.si_no(&ok, |s| s.fija("R0005", "división por cero", pos, None));
             }
+            Check::Indice { lista, i, pos } if matches!(self.g.norm(&self.tipo(lista)), TN::Array(..)) => {
+                let TN::Array(_, n) = self.g.norm(&self.tipo(lista)) else { unreachable!() };
+                let it = self.g.entero(&self.tipo_op(i)).expect("índice entero");
+                let iv = self.op(i);
+                let i64v = Gen::a_i64(&mut self.c, &iv, it);
+                let menor = self.c.op("icmp ult", "i64", &i64v, &n.to_string());
+                let ok = if it.con_signo {
+                    let neg = self.c.op("icmp slt", &format!("i{}", it.bits), &iv, "0");
+                    let noneg = self.c.op("xor", "i1", &neg, "true");
+                    self.c.op("and", "i1", &noneg, &menor)
+                } else {
+                    menor
+                };
+                let pos = *pos;
+                self.si_no(&ok, |s| {
+                    s.con_texto("R0004", pos, None, |s, o| {
+                        s.g.empuja(&mut s.c, o, "índice ");
+                        s.c.i(format!("call void @pacto_texto_empuja_entero(ptr {o}, i64 {i64v}, i32 {})", (!it.con_signo) as i32));
+                        s.g.empuja(&mut s.c, o, &format!(" fuera de la lista de {n} elementos"));
+                    });
+                });
+            }
             Check::Indice { lista, i, pos } => {
                 let it = self.g.entero(&self.tipo_op(i)).expect("índice entero");
                 let p = self.dir(lista);

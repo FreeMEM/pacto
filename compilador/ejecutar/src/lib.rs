@@ -430,7 +430,15 @@ impl<'p> Interprete<'p> {
     fn exec(&mut self, s: &Stmt, env: &mut Vec<Marco>) -> R<()> {
         match s {
             Stmt::Let { nombre, ann, valor, pos, .. } => {
-                let mut v = self.eval(valor, env)?;
+                let mut v = match (&valor.k, ann) {
+                    // `Array.fill(x)` (0.2): N copias de `x`, con N del tipo escrito. Un Array es una lista aquí.
+                    (ExprK::Method { recv, nombre: m, args }, Some(a)) if a.nombre == "Array" && m == "fill" && matches!(&recv.k, ExprK::Var(b) if b == "Array") => {
+                        let x = self.eval(&args[0].expr, env)?;
+                        let n: usize = a.args.get(1).and_then(|t| t.nombre.parse().ok()).unwrap_or(0);
+                        lista((0..n).map(|_| x.copia()).collect())
+                    }
+                    _ => self.eval(valor, env)?,
+                };
                 if matches!(valor.k, ExprK::Field { .. } | ExprK::Index { .. }) {
                     v = v.copia();
                 }

@@ -86,7 +86,7 @@ pub fn es_llave_kind(n: &str) -> bool {
 }
 
 pub fn es_builtin(n: &str) -> bool {
-    es_entero(n) || es_flotante(n) || ["Bool", "Text", "()", "List", "Option", "Result", "Key"].contains(&n)
+    es_entero(n) || es_flotante(n) || ["Bool", "Text", "()", "List", "Array", "Option", "Result", "Key"].contains(&n)
 }
 
 pub fn es_nombre_reservado(n: &str) -> bool {
