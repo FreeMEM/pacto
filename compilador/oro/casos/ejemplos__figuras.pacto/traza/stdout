@@ -1,6 +1,6 @@
 {
  "archivo": "ejemplos/figuras.pacto",
- "fuente": "module ejemplos.figuras\n\nenum Shape {\n    Circle(radius: U32),\n    Rect(width: U32, height: U32),\n    Square(side: U32),\n}\n\n/// Área aproximada, con pi ≈ 314 / 100.\nfn area(s: ref Shape) -> U64 {\n    match s {\n        Shape.Circle(r) => r * r * 314 / 100,\n        Shape.Rect(w, h) => w * h,\n        Shape.Square(l) => l * l,\n    }\n}\n\n/// Descripción de la figura en palabras.\nfn describe(s: ref Shape) -> Text {\n    match s {\n        Shape.Circle(r) => \"círculo de radio \" + r.to_text(),\n        Shape.Rect(w, h) => \"rectángulo de \" + w.to_text() + \" x \" + h.to_text(),\n        Shape.Square(l) => \"cuadrado de lado \" + l.to_text(),\n    }\n}\n\nfn main(out: Key[Console]) effects { console.print } {\n    let shapes = [Shape.Circle(10), Shape.Rect(3, 4), Shape.Square(5)];\n    let mut total: U64 = 0;\n    for s in shapes {\n        out.print(describe(ref s) + \": \" + area(ref s).to_text());\n        total += area(ref s);\n    }\n    out.print(\"Área total: \" + total.to_text());\n}\n",
+ "fuente": "module ejemplos.figuras\n\nenum Shape {\n    Circle(radius: U32),\n    Rect(width: U32, height: U32),\n    Square(side: U32),\n}\n\n/// Área aproximada, con pi ≈ 314 / 100.\nfn area(s: ref Shape) -> U64 {\n    match s {\n        Shape.Circle(r) => r * r * 314 / 100,\n        Shape.Rect(w, h) => w * h,\n        Shape.Square(l) => l * l,\n    }\n}\n\n/// Descripción de la figura en palabras.\nfn describe(s: ref Shape) -> Text effects { alloc } {\n    match s {\n        Shape.Circle(r) => \"círculo de radio \" + r.to_text(),\n        Shape.Rect(w, h) => \"rectángulo de \" + w.to_text() + \" x \" + h.to_text(),\n        Shape.Square(l) => \"cuadrado de lado \" + l.to_text(),\n    }\n}\n\nfn main(out: Key[Console]) effects { alloc, console.print } {\n    let shapes = [Shape.Circle(10), Shape.Rect(3, 4), Shape.Square(5)];\n    let mut total: U64 = 0;\n    for s in shapes {\n        out.print(describe(ref s) + \": \" + area(ref s).to_text());\n        total += area(ref s);\n    }\n    out.print(\"Área total: \" + total.to_text());\n}\n",
  "modelo": {
   "modulo": "ejemplos.figuras",
   "nivel": 1,
@@ -45,8 +45,10 @@
      }
     ],
     "devuelve": "Text",
-    "efectos": [],
-    "pura": true,
+    "efectos": [
+     "alloc"
+    ],
+    "pura": false,
     "requires": [],
     "ensures": [],
     "restricciones": [],
@@ -56,7 +58,7 @@
      "Descripción de la figura en palabras.",
      "Recibe s (Shape, prestado para leer).",
      "Devuelve Text.",
-     "Es pura: no toca pantalla, teclado, disco ni reloj."
+     "Puede reservar memoria."
     ]
    },
    {
@@ -73,6 +75,7 @@
     ],
     "devuelve": "()",
     "efectos": [
+     "alloc",
      "console.print"
     ],
     "pura": false,
@@ -118,7 +121,7 @@
     ],
     "explicacion": [
      "Recibe out, una llave de la consola.",
-     "Puede escribir en pantalla.",
+     "Puede reservar memoria y escribir en pantalla.",
      "Usa area y describe."
     ]
    }

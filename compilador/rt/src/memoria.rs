@@ -11,6 +11,13 @@ use std::sync::atomic::{AtomicIsize, Ordering};
 pub static pacto_vivas: AtomicIsize = AtomicIsize::new(0);
 use pacto_vivas as VIVAS;
 
+/// Cuántas reservas se han hecho en total (F3.4: un programa sin `alloc` acaba con 0).
+static HECHAS: AtomicIsize = AtomicIsize::new(0);
+
+pub fn reservas_hechas() -> isize {
+    HECHAS.load(Ordering::Relaxed)
+}
+
 fn suma_vivas(d: isize) {
     VIVAS.store(VIVAS.load(Ordering::Relaxed) + d, Ordering::Relaxed);
 }
@@ -30,6 +37,7 @@ pub extern "C" fn pacto_reserva(n: usize) -> *mut u8 {
         crate::trampa::sin_memoria();
     }
     suma_vivas(1);
+    HECHAS.store(HECHAS.load(Ordering::Relaxed) + 1, Ordering::Relaxed);
     p
 }
 

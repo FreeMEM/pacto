@@ -3,7 +3,7 @@ module fallos.enlace
 // Un programa hostil: con una llave restringida a datos/ intenta salir
 // por un enlace simbólico (datos/puerta lleva a una carpeta de fuera).
 // probar.py monta las carpetas con el enlace antes de ejecutarlo.
-fn main(out: Key[Console], disk: Key[FsRead]) effects { console.print, fs.read } {
+fn main(out: Key[Console], disk: Key[FsRead]) effects { alloc, console.print, fs.read } {
     let data = disk.restrict("datos");
     match data.read_text("puerta/secreto.txt") {
         Ok(t) => out.print("¡Leído!: " + t),

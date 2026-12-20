@@ -78,7 +78,7 @@ fn propiedad_sin_fugas() {
     let o = ejecutar(&bin, &[], b"", &[("PACTO_RT_CONTAR", "1")]);
     let interprete = Command::new(env!("CARGO_BIN_EXE_pacto")).args(["run", programa]).current_dir(repo()).output().unwrap();
     assert_eq!(String::from_utf8_lossy(&o.stdout), String::from_utf8_lossy(&interprete.stdout), "la salida compilada no es la del intérprete");
-    assert_eq!(String::from_utf8_lossy(&o.stderr), "reservas vivas: 0\n");
+    assert!(String::from_utf8_lossy(&o.stderr).starts_with("reservas vivas: 0\n"), "{}", String::from_utf8_lossy(&o.stderr));
     assert_eq!(o.status.code(), Some(0));
     if Command::new("valgrind").arg("--version").output().is_ok() {
         let v = Command::new("valgrind").args(["--error-exitcode=9", "--leak-check=full", "-q"]).arg(&bin).current_dir(repo()).output().unwrap();
@@ -86,6 +86,37 @@ fn propiedad_sin_fugas() {
     }
 }
 
+
+/// Una lista prestada con `ref` no cambia mientras dura la llamada (F3.4): su cabecera (puntero y largo) se lee una
+/// vez al entrar. En el LLVM optimizado de `mezcla`, el bucle interior ya no relee la de `regs` ni la de `de`.
+#[test]
+fn ref_lee_su_cabecera_al_entrar() {
+    let ll = scratch().join("ordenar.ll");
+    let o = Command::new(env!("CARGO_BIN_EXE_pacto")).args(["build", "bancos/ordenar/ordenar.pacto", "--emit-llvm", "-o"]).arg(&ll)
+        .current_dir(repo()).output().unwrap();
+    assert!(o.status.success(), "{}", String::from_utf8_lossy(&o.stderr));
+    let opt = scratch().join("ordenar.opt.ll");
+    let o = Command::new("clang").args(["-O2", "-S", "-emit-llvm", "-Wno-override-module"]).arg(&ll).arg("-o").arg(&opt).output().unwrap();
+    assert!(o.status.success(), "{}", String::from_utf8_lossy(&o.stderr));
+    let ir = std::fs::read_to_string(&opt).unwrap();
+    let ini = ir.find("@p.mezcla(").expect("sin mezcla");
+    let f = &ir[ini..ini + ir[ini..].find("\n}\n").unwrap()];
+    for a in ["%a0", "%a1"] {
+        let cargas = f.lines().filter(|l| l.contains("= load ptr, ptr ") && l.trim_end().ends_with(&format!("ptr {a}, align 8"))).count();
+        assert_eq!(cargas, 1, "{a} se lee {cargas} veces:\n{f}");
+    }
+}
+
+/// Un programa sin `alloc` (F3.4) no reserva memoria al correr: ni para escribir números.
+#[test]
+fn sin_alloc_no_reserva() {
+    let programa = "compilador/oro/nativo/sin_alloc.pacto";
+    let bin = compilar(programa);
+    let o = ejecutar(&bin, &[], b"", &[("PACTO_RT_CONTAR", "1")]);
+    let interprete = Command::new(env!("CARGO_BIN_EXE_pacto")).args(["run", programa]).current_dir(repo()).output().unwrap();
+    assert_eq!(String::from_utf8_lossy(&o.stdout), String::from_utf8_lossy(&interprete.stdout));
+    assert_eq!(String::from_utf8_lossy(&o.stderr), "reservas vivas: 0\nreservas hechas: 0\n");
+}
 
 /// Como 0.1 prohíbe prestar lo mismo con `mut` y en otro argumento (E0505), todos los punteros que recibe una
 /// función llevan `noalias`; y lo compilado da lo mismo que el intérprete.
@@ -363,7 +394,7 @@ fn aarch64_da_lo_mismo() {
         }
     }
     // Los decimales (F3.2) y las vistas (F3.3), contra su `.esperado`: IEEE 754 sin `fast-math` da lo mismo en ARM64.
-    let mut flot: Vec<String> = ["flotante", "vistas"].iter()
+    let mut flot: Vec<String> = ["flotante", "vistas", "arrays"].iter()
         .flat_map(|d| std::fs::read_dir(repo().join("compilador/oro").join(d)).unwrap())
         .map(|f| f.unwrap().path()).filter(|p| p.extension().is_some_and(|e| e == "pacto"))
         .map(|p| p.strip_prefix(repo()).unwrap().to_str().unwrap().to_string()).collect();

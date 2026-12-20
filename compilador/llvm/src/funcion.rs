@@ -10,6 +10,9 @@ pub(crate) struct F<'a, 'm> {
     pub f: &'a FuncionMir,
     pub c: Cuerpo,
     banderas: HashMap<LocalId, String>,
+    /// Las listas prestadas con `ref`: su cabecera no cambia mientras dura la llamada (nadie más la puede cambiar,
+    /// E0505), así que su puntero y su largo se leen una vez al entrar: (puntero a los datos, largo).
+    cabeceras: HashMap<LocalId, (String, String)>,
 }
 
 pub(crate) fn nombre_llvm(f: &str) -> String {
@@ -18,7 +21,7 @@ pub(crate) fn nombre_llvm(f: &str) -> String {
 
 
 pub(crate) fn generar(g: &mut Gen, f: &FuncionMir) -> String {
-    let mut x = F { g, f, c: Cuerpo::default(), banderas: HashMap::new() };
+    let mut x = F { g, f, c: Cuerpo::default(), banderas: HashMap::new(), cabeceras: HashMap::new() };
     let mut params = Vec::new();
     for (i, l) in f.locales.iter().enumerate() {
         let lt = if l.clase == ClaseMir::Puntero { "ptr".to_string() } else { x.g.ty(&l.ty) };
@@ -35,6 +38,10 @@ pub(crate) fn generar(g: &mut Gen, f: &FuncionMir) -> String {
             };
             params.push(format!("{lt}{atributo} %a{i}"));
             x.c.entrada += &format!("  store {lt} %a{i}, ptr %x{i}\n");
+            if solo_lee && l.clase == ClaseMir::Puntero && matches!(x.g.norm(&l.ty), TN::List(_)) {
+                x.c.entrada += &format!("  %h{i}.d = load ptr, ptr %a{i}\n  %h{i}.lp = getelementptr %vec, ptr %a{i}, i32 0, i32 1\n  %h{i}.l = load i64, ptr %h{i}.lp\n");
+                x.cabeceras.insert(i, (format!("%h{i}.d"), format!("%h{i}.l")));
+            }
         }
     }
     for b in &f.bloques {
@@ -85,11 +92,23 @@ impl F<'_, '_> {
             let t = self.tipo(&Lugar { local: l.local, proy: l.proy[..k].to_vec() });
             p = match pr {
                 Proy::Campo(i) => self.g.campo(&mut self.c, &t, &p, *i),
+                Proy::Indice(o) if matches!(self.g.norm(&t), TN::Array(..)) => {
+                    let at = self.g.ty(&t);
+                    let i = self.op(o);
+                    let it = self.g.entero(&self.tipo_op(o)).expect("índice entero");
+                    let i = Gen::a_i64(&mut self.c, &i, it);
+                    self.c.gep(&at, &p, &format!("i64 0, i64 {i}"))
+                }
                 Proy::Indice(o) => {
                     let TN::List(el) = self.g.norm(&t) else { panic!("índice sobre {t:?}") };
                     let et = self.g.ty(&el);
-                    let dp = self.c.gep("%vec", &p, "i32 0, i32 0");
-                    let data = self.c.load("ptr", &dp);
+                    let data = match self.cabeceras.get(&l.local) {
+                        Some((d, _)) if k == 0 => d.clone(),
+                        _ => {
+                            let dp = self.c.gep("%vec", &p, "i32 0, i32 0");
+                            self.c.load("ptr", &dp)
+                        }
+                    };
                     let i = self.op(o);
                     let it = self.g.entero(&self.tipo_op(o)).expect("índice entero");
                     let i = Gen::a_i64(&mut self.c, &i, it);
@@ -144,6 +163,16 @@ impl F<'_, '_> {
                 let t = self.f.locales[l.local].ty.clone();
                 let p = self.valor(v, &t);
                 self.c.i(format!("store ptr {p}, ptr %x{}", l.local));
+            }
+            // `Array.fill(x)`: x en cada elemento, recorriendo el Array como una lista.
+            Instr::Asigna(l, Valor::Relleno(o)) => {
+                let t = self.tipo(l);
+                let TN::Array(el, n) = self.g.norm(&t) else { panic!("relleno sobre {t:?}") };
+                let et = self.g.ty(&el);
+                let x = self.op(o);
+                let p = self.dir(l);
+                let h = Gen::cabecera(&mut self.c, &p, n);
+                self.c.bucle_lista(&h, &et, |c, ep, _| c.i(format!("store {et} {x}, ptr {ep}")));
             }
             Instr::Asigna(l, v) => {
                 let t = self.tipo(l);
@@ -270,6 +299,21 @@ impl F<'_, '_> {
                 let (pa, pb) = (self.ptr_op(a), self.ptr_op(b));
                 self.por_salida("%vec", |x, o| x.c.i(format!("call void @pacto_texto_concat(ptr {o}, ptr {pa}, ptr {pb})")))
             }
+            // Un Array escrito como lista: un valor de LLVM con sus N elementos.
+            Valor::Lista(_, ops) if matches!(self.g.norm(dest), TN::Array(..)) => {
+                let at = self.g.ty(dest);
+                let mut r = "undef".to_string();
+                for (i, o) in ops.iter().enumerate() {
+                    let t = self.tipo_op(o);
+                    let et = self.g.ty(&t);
+                    let v = self.op(o);
+                    let n = self.c.t();
+                    self.c.i(format!("{n} = insertvalue {at} {r}, {et} {v}, {i}"));
+                    r = n;
+                }
+                r
+            }
+            Valor::Relleno(_) => unreachable!("el relleno se escribe en su sitio"),
             Valor::Lista(el, ops) => {
                 if ops.is_empty() {
                     return "zeroinitializer".into();
@@ -524,7 +568,13 @@ impl F<'_, '_> {
             }
             "m.len" | "m.is_empty" => {
                 let p = self.ptr_op(&ops[0]);
-                let len = if recv_t == TN::Text {
+                let guardado = match &ops[0] {
+                    Op::Lugar(l) if l.proy.is_empty() => self.cabeceras.get(&l.local).map(|(_, n)| n.clone()),
+                    _ => None,
+                };
+                let len = if let Some(n) = guardado {
+                    n
+                } else if recv_t == TN::Text {
                     let r = self.c.t();
                     self.c.i(format!("{r} = call i64 @pacto_texto_len_chars(ptr {p})"));
                     r
@@ -637,10 +687,43 @@ impl F<'_, '_> {
                 let p = self.ptr_op(&ops[0]);
                 let i = self.op(&ops[1]);
                 let it = self.g.entero(&self.tipo_op(&ops[1])).expect("índice entero");
-                self.en_rango(&p, &i, it)
+                let l = match &ops[0] {
+                    Op::Lugar(l) => l.clone(),
+                    _ => Lugar { local: usize::MAX, proy: vec![] },
+                };
+                self.en_rango(&l, &p, &i, it)
             }
             "llave.print" => {
                 let t = self.tipo_op(&ops[1]);
+                // Un número o un Bool se escriben sin reservar memoria (F3.4).
+                match self.g.norm(&t) {
+                    TN::Int(i) => {
+                        let v = self.op(&ops[1]);
+                        let v = crate::Gen::a_i64(&mut self.c, &v, i);
+                        self.c.i(format!("call void @pacto_print_entero(i64 {v}, i32 {})", (!i.con_signo && i.bits == 64) as i32));
+                        return "0".into();
+                    }
+                    TN::Float(b) => {
+                        let v = self.op(&ops[1]);
+                        let d = if b == 64 {
+                            v
+                        } else {
+                            let r = self.c.t();
+                            self.c.i(format!("{r} = fpext float {v} to double"));
+                            r
+                        };
+                        self.c.i(format!("call void @pacto_print_flotante(double {d}, i32 {b})"));
+                        return "0".into();
+                    }
+                    TN::Bool => {
+                        let v = self.op(&ops[1]);
+                        let r = self.c.t();
+                        self.c.i(format!("{r} = zext i1 {v} to i32"));
+                        self.c.i(format!("call void @pacto_print_bool(i32 {r})"));
+                        return "0".into();
+                    }
+                    _ => {}
+                }
                 if self.g.norm(&t) == TN::Text {
                     let p = self.ptr_op(&ops[1]);
                     self.c.i(format!("call void @pacto_print(ptr {p})"));
@@ -706,9 +789,19 @@ impl F<'_, '_> {
     }
 
     /// `i1`: ¿es `i` (entero del tipo `it`) un índice de la lista en `p`?
-    pub fn en_rango(&mut self, p: &str, i: &str, it: IntT) -> String {
-        let lp = self.c.gep("%vec", p, "i32 0, i32 1");
-        let len = self.c.load("i64", &lp);
+    /// El largo de la lista en `l` (cuya dirección es `p`): el leído al entrar si es una lista prestada con `ref`.
+    pub fn largo_lista(&mut self, l: &Lugar, p: &str) -> String {
+        match self.cabeceras.get(&l.local) {
+            Some((_, n)) if l.proy.is_empty() => n.clone(),
+            _ => {
+                let lp = self.c.gep("%vec", p, "i32 0, i32 1");
+                self.c.load("i64", &lp)
+            }
+        }
+    }
+
+    pub fn en_rango(&mut self, l: &Lugar, p: &str, i: &str, it: IntT) -> String {
+        let len = self.largo_lista(l, p);
         let i64v = Gen::a_i64(&mut self.c, i, it);
         let menor = self.c.op("icmp ult", "i64", &i64v, &len);
         if it.con_signo {

@@ -1,6 +1,6 @@
 {
  "archivo": "fallos/f19_prestamo_solapado.pacto",
- "fuente": "module fallos.solapado\n\n// Presta la misma lista para cambiarla y para leerla en la misma llamada.\nfn crece(x: mut List[U64], y: ref List[U64]) {\n    x.push(y.len());\n    x.push(y.len());\n}\n\nfn main(out: Key[Console]) effects { console.print } {\n    let mut l: List[U64] = [1, 2];\n    crece(mut l, ref l);\n    out.print(l);\n}\n",
+ "fuente": "module fallos.solapado\n\n// Presta la misma lista para cambiarla y para leerla en la misma llamada.\nfn crece(x: mut List[U64], y: ref List[U64]) effects { alloc } {\n    x.push(y.len());\n    x.push(y.len());\n}\n\nfn main(out: Key[Console]) effects { alloc, console.print } {\n    let mut l: List[U64] = [1, 2];\n    crece(mut l, ref l);\n    out.print(l);\n}\n",
  "modelo": {
   "modulo": "fallos.solapado",
   "nivel": 1,
@@ -23,8 +23,10 @@
      }
     ],
     "devuelve": "()",
-    "efectos": [],
-    "pura": true,
+    "efectos": [
+     "alloc"
+    ],
+    "pura": false,
     "requires": [],
     "ensures": [],
     "restricciones": [],
@@ -32,7 +34,7 @@
     "llamadas": [],
     "explicacion": [
      "Recibe x (List[U64], prestado para modificar) y y (List[U64], prestado para leer).",
-     "Es pura: no toca pantalla, teclado, disco ni reloj."
+     "Puede reservar memoria."
     ]
    },
    {
@@ -49,6 +51,7 @@
     ],
     "devuelve": "()",
     "efectos": [
+     "alloc",
      "console.print"
     ],
     "pura": false,
@@ -88,7 +91,7 @@
     ],
     "explicacion": [
      "Recibe out, una llave de la consola.",
-     "Puede escribir en pantalla.",
+     "Puede reservar memoria y escribir en pantalla.",
      "Usa crece."
     ]
    }

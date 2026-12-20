@@ -1,0 +1,35 @@
+module oro.sin_alloc
+
+// Una función sin `alloc` no reserva memoria (F3.4): ni escribir números ni lo que no hace textos o listas nuevos.
+
+type Punto {
+    x: I64,
+    y: I64,
+}
+
+fn norma(p: ref Punto) -> I64 {
+    p.x * p.x + p.y * p.y
+}
+
+fn main(out: Key[Console]) effects { console.print } {
+    let p = Punto { x: 3, y: 4 };
+    out.print(norma(ref p));
+    out.print("hola");
+    out.print(true);
+    let f: F64 = 1.5;
+    out.print(f);
+    let g: F32 = 0.25;
+    out.print(g);
+    let l: List[U64] = [];
+    out.print(l.len());
+    let o = Some(7);
+    match o {
+        Some(v) => out.print(v),
+        None => out.print(0),
+    }
+    let t = "  a b  ";
+    out.print(t.trim());
+    let u: U8 = 255;
+    out.print(u);
+    out.print(-12);
+}

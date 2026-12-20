@@ -1,6 +1,6 @@
 {
  "archivo": "fallos/f09_requires_en_ejecucion.pacto",
- "fuente": "module fallos.ejecucion\n\ntype Counter { name: Text, count: U32 }\n\nfn bump(c: mut Counter, by: U32)\n    requires by > 0 \"hay que sumar al menos 1\"\n    ensures c.count == old(c.count) + by\n{\n    c.count = c.count + by;\n}\n\nfn main(out: Key[Console]) effects { console.print } {\n    let mut visits = Counter { name: \"visitas\", count: 0 };\n    bump(mut visits, 0);\n    out.print(visits.count.to_text());\n}\n",
+ "fuente": "module fallos.ejecucion\n\ntype Counter { name: Text, count: U32 }\n\nfn bump(c: mut Counter, by: U32)\n    requires by > 0 \"hay que sumar al menos 1\"\n    ensures c.count == old(c.count) + by\n{\n    c.count = c.count + by;\n}\n\nfn main(out: Key[Console]) effects { alloc, console.print } {\n    let mut visits = Counter { name: \"visitas\", count: 0 };\n    bump(mut visits, 0);\n    out.print(visits.count.to_text());\n}\n",
  "modelo": {
   "modulo": "fallos.ejecucion",
   "nivel": 1,
@@ -61,6 +61,7 @@
     ],
     "devuelve": "()",
     "efectos": [
+     "alloc",
      "console.print"
     ],
     "pura": false,
@@ -100,7 +101,7 @@
     ],
     "explicacion": [
      "Recibe out, una llave de la consola.",
-     "Puede escribir en pantalla.",
+     "Puede reservar memoria y escribir en pantalla.",
      "Usa bump."
     ]
    }

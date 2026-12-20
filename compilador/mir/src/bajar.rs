@@ -229,9 +229,13 @@ impl<'p> B<'p> {
                 Op::Lugar(l)
             }
             TK::Old(id) => Op::Lugar(Lugar::de(self.olds[id])),
+            TK::Relleno(x) => {
+                let o = self.op(x);
+                self.guardar(Valor::Relleno(o), ty)
+            }
             TK::Lista(items) => {
                 let el = match &ty {
-                    TN::List(a) => (**a).clone(),
+                    TN::List(a) | TN::Array(a, _) => (**a).clone(),
                     _ => TN::Unit,
                 };
                 let ops = items.iter().map(|i| self.tomar(i)).collect();
@@ -490,10 +494,15 @@ impl<'p> B<'p> {
                 let ll = self.lugar(lista);
                 let i = self.guardar(Valor::Usa(Op::Const(Const::Int(0, U64))), TN::Int(U64));
                 let Op::Lugar(il) = i.clone() else { unreachable!() };
+                // El cuerpo no cambia la lista (E0505): su largo se lee una vez, antes del bucle.
+                let n_fijo = (!*copia).then(|| self.largo(&ll, e.pos));
                 let (cab, dentro, fuera) = (self.nuevo_bloque(), self.nuevo_bloque(), self.nuevo_bloque());
                 self.f.bloques[self.cur].fin = Fin::Salta(cab);
                 self.cur = cab;
-                let n = self.guardar(Valor::Intr("m.len".into(), vec![Op::Lugar(ll.clone())], e.pos), TN::Int(U64));
+                let n = match n_fijo {
+                    Some(n) => n,
+                    None => self.largo(&ll, e.pos),
+                };
                 let c = self.guardar(Valor::Cmp("<", i.clone(), n, TN::Int(U64)), TN::Bool);
                 self.f.bloques[self.cur].fin = Fin::Si(c, dentro, fuera);
                 self.cur = dentro;
@@ -605,7 +614,22 @@ impl<'p> B<'p> {
         p
     }
 
+    /// El largo de una lista o un texto; el de un `Array` es su tamaño, una constante.
+    fn largo(&mut self, l: &Lugar, pos: Pos) -> Op {
+        if let TN::Array(_, n) = self.prog.base(&self.f.tipo(self.prog, l)) {
+            return Op::Const(Const::Int(n as i128, U64));
+        }
+        self.guardar(Valor::Intr("m.len".into(), vec![Op::Lugar(l.clone())], pos), TN::Int(U64))
+    }
+
     fn metodo(&mut self, nombre: &str, recv: &TExpr, args: &[TExpr], ty: &TN, pos: Pos) -> Op {
+        if let TN::Array(_, n) = self.prog.base(&recv.ty) {
+            match nombre {
+                "len" => return Op::Const(Const::Int(n as i128, U64)),
+                "is_empty" => return Op::Const(Const::Bool(false)),
+                _ => {}
+            }
+        }
         match nombre {
             "to_f64" | "to_f32" => {
                 let bits = if nombre == "to_f64" { 64 } else { 32 };

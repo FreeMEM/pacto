@@ -1,6 +1,6 @@
 {
  "archivo": "ejemplos/descuentos.pacto",
- "fuente": "module ejemplos.descuentos level 1\n\n// Un tipo refinado: un U32 que nunca pasa de 100.\ntype Percent = U32 where value <= 100\n\n/// Precio en céntimos tras aplicar un descuento.\nfn apply_discount(price: U64, discount: Percent) -> U64\n    requires price > 0 \"el precio no puede ser cero\"\n    ensures result <= price \"nunca cobra más que el precio original\"\n{\n    price - price * discount / 100\n}\n\nfn main(out: Key[Console]) effects { console.print } {\n    let price: U64 = 2500;\n    let final_price = apply_discount(price, Percent(20));\n    out.print(\"Precio final: \" + final_price.to_text() + \" céntimos\");\n}\n",
+ "fuente": "module ejemplos.descuentos level 1\n\n// Un tipo refinado: un U32 que nunca pasa de 100.\ntype Percent = U32 where value <= 100\n\n/// Precio en céntimos tras aplicar un descuento.\nfn apply_discount(price: U64, discount: Percent) -> U64\n    requires price > 0 \"el precio no puede ser cero\"\n    ensures result <= price \"nunca cobra más que el precio original\"\n{\n    price - price * discount / 100\n}\n\nfn main(out: Key[Console]) effects { alloc, console.print } {\n    let price: U64 = 2500;\n    let final_price = apply_discount(price, Percent(20));\n    out.print(\"Precio final: \" + final_price.to_text() + \" céntimos\");\n}\n",
  "modelo": {
   "modulo": "ejemplos.descuentos",
   "nivel": 1,
@@ -63,6 +63,7 @@
     ],
     "devuelve": "()",
     "efectos": [
+     "alloc",
      "console.print"
     ],
     "pura": false,
@@ -102,7 +103,7 @@
     ],
     "explicacion": [
      "Recibe out, una llave de la consola.",
-     "Puede escribir en pantalla.",
+     "Puede reservar memoria y escribir en pantalla.",
      "Usa apply_discount."
     ]
    }

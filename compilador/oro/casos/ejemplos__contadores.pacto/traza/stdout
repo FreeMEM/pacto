@@ -1,6 +1,6 @@
 {
  "archivo": "ejemplos/contadores.pacto",
- "fuente": "module ejemplos.contadores\n\ntype Counter {\n    name: Text,\n    count: U32,\n}\n\n/// Suma 'by' al contador. 'mut' en la firma y en la llamada: quien lee\n/// bump(mut visits, 3) sabe que visits va a cambiar sin abrir esta función.\nfn bump(c: mut Counter, by: U32)\n    requires by > 0 \"hay que sumar al menos 1\"\n    ensures c.count == old(c.count) + by \"el contador sube exactamente 'by'\"\n{\n    c.count = c.count + by;\n}\n\n/// Texto del contador, por ejemplo \"visitas: 5\".\nfn label(c: ref Counter) -> Text {\n    c.name + \": \" + c.count.to_text()\n}\n\nfn main(out: Key[Console]) effects { console.print } {\n    let mut visits = Counter { name: \"visitas\", count: 0 };\n    bump(mut visits, 3);\n    bump(mut visits, 2);\n    out.print(label(ref visits));\n}\n",
+ "fuente": "module ejemplos.contadores\n\ntype Counter {\n    name: Text,\n    count: U32,\n}\n\n/// Suma 'by' al contador. 'mut' en la firma y en la llamada: quien lee\n/// bump(mut visits, 3) sabe que visits va a cambiar sin abrir esta función.\nfn bump(c: mut Counter, by: U32)\n    requires by > 0 \"hay que sumar al menos 1\"\n    ensures c.count == old(c.count) + by \"el contador sube exactamente 'by'\"\n{\n    c.count = c.count + by;\n}\n\n/// Texto del contador, por ejemplo \"visitas: 5\".\nfn label(c: ref Counter) -> Text effects { alloc } {\n    c.name + \": \" + c.count.to_text()\n}\n\nfn main(out: Key[Console]) effects { alloc, console.print } {\n    let mut visits = Counter { name: \"visitas\", count: 0 };\n    bump(mut visits, 3);\n    bump(mut visits, 2);\n    out.print(label(ref visits));\n}\n",
  "modelo": {
   "modulo": "ejemplos.contadores",
   "nivel": 1,
@@ -61,8 +61,10 @@
      }
     ],
     "devuelve": "Text",
-    "efectos": [],
-    "pura": true,
+    "efectos": [
+     "alloc"
+    ],
+    "pura": false,
     "requires": [],
     "ensures": [],
     "restricciones": [],
@@ -72,7 +74,7 @@
      "Texto del contador, por ejemplo \"visitas: 5\".",
      "Recibe c (Counter, prestado para leer).",
      "Devuelve Text.",
-     "Es pura: no toca pantalla, teclado, disco ni reloj."
+     "Puede reservar memoria."
     ]
    },
    {
@@ -89,6 +91,7 @@
     ],
     "devuelve": "()",
     "efectos": [
+     "alloc",
      "console.print"
     ],
     "pura": false,
@@ -141,7 +144,7 @@
     ],
     "explicacion": [
      "Recibe out, una llave de la consola.",
-     "Puede escribir en pantalla.",
+     "Puede reservar memoria y escribir en pantalla.",
      "Usa bump y label."
     ]
    }

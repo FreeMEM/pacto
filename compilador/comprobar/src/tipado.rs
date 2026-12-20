@@ -82,6 +82,8 @@ pub enum TN {
     Never,
     Desconocido,
     List(Box<TN>),
+    /// `Array[T, N]` (0.2): N elementos de un tipo que se copia, en la pila.
+    Array(Box<TN>, u64),
     Opt(Box<TN>),
     Res(Box<TN>, Box<TN>),
     Rec(String),
@@ -101,6 +103,7 @@ impl TN {
             TN::Never => "!".into(),
             TN::Desconocido => "?".into(),
             TN::List(a) => format!("List[{}]", a.nombre()),
+            TN::Array(a, n) => format!("Array[{}, {n}]", a.nombre()),
             TN::Opt(a) => format!("Option[{}]", a.nombre()),
             TN::Res(a, b) => format!("Result[{}, {}]", a.nombre(), b.nombre()),
             TN::Rec(n) | TN::Enum(n) | TN::Refin(n) => n.clone(),
@@ -213,6 +216,8 @@ pub enum TK {
     ParaLista { var: usize, lista: Box<TExpr>, cuerpo: TBloque, copia: bool },
     /// El texto de un valor (`to_text`, y lo que se da a una llave donde pide texto).
     ATexto(Box<TExpr>),
+    /// `Array.fill(v)` (0.2): un Array (el tipo de la expresión) con todos sus elementos iguales a `v`.
+    Relleno(Box<TExpr>),
 }
 
 #[derive(Clone, Debug)]
@@ -360,7 +365,7 @@ impl TExpr {
             TK::Int(_) | TK::Float(_) | TK::Str(_) | TK::Bool(_) | TK::Unit | TK::Local(..) | TK::Old(_) => {}
             TK::Lista(v) | TK::Variante(_, v) => v.iter().for_each(&mut *f),
             TK::Bloque(b) => bloque(b, f),
-            TK::No(a) | TK::Neg(a) | TK::Campo(a, _) | TK::Copia(a) | TK::Mover(a) | TK::Ref(a) | TK::VistaDe(a) | TK::Conv(a) | TK::Prueba(a) | TK::ATexto(a) => f(a),
+            TK::No(a) | TK::Neg(a) | TK::Campo(a, _) | TK::Copia(a) | TK::Mover(a) | TK::Ref(a) | TK::VistaDe(a) | TK::Conv(a) | TK::Prueba(a) | TK::ATexto(a) | TK::Relleno(a) => f(a),
             TK::Arit(_, a, b) | TK::Cmp(_, a, b) | TK::Y(a, b) | TK::O(a, b) | TK::Concat(a, b) | TK::Indice(a, b) => {
                 f(a);
                 f(b);
@@ -509,6 +514,7 @@ impl<'p> Tipador<'p> {
             "Text" => TN::Text,
             "()" => TN::Unit,
             "List" => lista(a(0)),
+            "Array" => TN::Array(Box::new(a(0)), t.args.get(1).and_then(|n| n.nombre.parse().ok()).unwrap_or(0)),
             "Option" => opt(a(0)),
             "Result" => res(a(0), a(1)),
             "Key" => TN::Key(t.args.first().map(|k| k.nombre.clone()).unwrap_or_default()),
@@ -529,6 +535,7 @@ impl<'p> Tipador<'p> {
         let a = |i: usize| self.tn_de_ty(t.args.get(i).unwrap_or(&None));
         match t.name.as_str() {
             "List" => lista(a(0)),
+            "Array" => TN::Array(Box::new(a(0)), t.args.get(1).cloned().flatten().and_then(|n| n.name.parse().ok()).unwrap_or(0)),
             "Option" => opt(a(0)),
             "Result" => res(a(0), a(1)),
             "Key" => TN::Key(t.args.first().cloned().flatten().map(|k: Ty| k.name).unwrap_or_default()),
@@ -727,9 +734,13 @@ impl<'p> Tipador<'p> {
                 self.mk(TK::Old(*id), ty, pos)
             }
             ExprK::List(items) => {
+                let arr = match esp.map(|t| self.base(t)) {
+                    Some(TN::Array(a, n)) => Some((*a, n)),
+                    _ => None,
+                };
                 let mut el = match esp {
                     Some(TN::List(a)) => (**a).clone(),
-                    _ => TN::Desconocido,
+                    _ => arr.as_ref().map(|(a, _)| a.clone()).unwrap_or(TN::Desconocido),
                 };
                 let mut v = Vec::new();
                 for it in items {
@@ -739,6 +750,10 @@ impl<'p> Tipador<'p> {
                     }
                     let x = self.coercer(x, &el.clone(), it.pos);
                     v.push(x);
+                }
+                // Un Array escrito como lista: sus N elementos, en la pila.
+                if let Some((a, n)) = arr {
+                    return self.mk(TK::Lista(v), TN::Array(Box::new(a), n), pos);
                 }
                 self.mk(TK::Lista(v), lista(el), pos)
             }
@@ -781,7 +796,7 @@ impl<'p> Tipador<'p> {
                 let bi = self.base(&i.ty);
                 let i = self.coercer(i, &bi, idx.pos);
                 let ty = match self.base(&b.ty) {
-                    TN::List(a) => *a,
+                    TN::List(a) | TN::Array(a, _) => *a,
                     _ => TN::Desconocido,
                 };
                 self.mk(TK::Indice(caja(b), caja(i)), ty, pos)
@@ -807,6 +822,15 @@ impl<'p> Tipador<'p> {
                 self.mk(TK::Registro(nombre.clone(), v), TN::Rec(nombre.clone()), pos)
             }
             ExprK::Call { callee, args } => self.llamada(callee, args, esp, pos),
+            ExprK::Method { recv, nombre, args } if nombre == "fill" && matches!(&recv.k, ExprK::Var(b) if b == "Array" && self.buscar(b).is_none()) => {
+                let Some(TN::Array(a, n)) = esp.map(|t| self.base(t)) else {
+                    self.e0901(pos, "Array.fill necesita el tipo escrito: let a: Array[U64, 8] = Array.fill(0);".into());
+                    return self.mk(TK::Unit, TN::Desconocido, pos);
+                };
+                let x = self.expr(&args[0].expr, Some(&a), true, false);
+                let x = self.coercer(x, &a, args[0].pos);
+                self.mk(TK::Relleno(caja(x)), TN::Array(a, n), pos)
+            }
             ExprK::Method { recv, nombre, args } => self.metodo(recv, nombre, args, esp, pos),
             ExprK::If { cond, then, els } => {
                 let c = self.expr(cond, Some(&TN::Bool), false, false);
@@ -843,7 +867,7 @@ impl<'p> Tipador<'p> {
                 }
                 let l = self.expr(inicio, None, false, false);
                 let el = match self.base(&l.ty) {
-                    TN::List(a) => *a,
+                    TN::List(a) | TN::Array(a, _) => *a,
                     _ => TN::Desconocido,
                 };
                 let copia = raiz(inicio).is_some_and(|r| muta(&Expr { k: ExprK::Block(cuerpo.clone()), pos }, r));

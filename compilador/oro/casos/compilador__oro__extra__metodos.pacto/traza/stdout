@@ -1,6 +1,6 @@
 {
  "archivo": "compilador/oro/extra/metodos.pacto",
- "fuente": "module extra.metodos\n// Funciona: recorre los métodos de Text, List, Option y Result, y las formas de control.\n\ntype Punto { x: I64, y: I64 }\n\nenum Color { Rojo, Verde, Azul(intensidad: U8) }\n\ntype Nota = U8 where value <= 10\n\n/// Suma los elementos de una lista.\nfn suma(l: ref List[I64]) -> I64\n    ensures result >= 0 \"la suma de positivos no baja de cero\"\n{\n    let mut t: I64 = 0;\n    for x in l { t += x; }\n    t\n}\n\n/// Mueve un punto.\nfn mover(p: mut Punto, dx: I64)\n    requires dx != 0 \"hay que moverse algo\"\n    ensures p.x == old(p.x) + dx\n{\n    p.x = p.x + dx;\n}\n\n/// Nombre de un color.\nfn nombre(c: ref Color) -> Text {\n    match c {\n        Color.Rojo => \"rojo\",\n        Color.Verde => \"verde\",\n        Color.Azul(i) => \"azul \" + i.to_text(),\n    }\n}\n\n/// Primer número de un texto, o error.\nfn primero(t: ref Text) -> Option[I64] {\n    let partes = t.split(\",\");\n    let n = partes[0].trim().parse_int()?;\n    Some(n * 2)\n}\n\nfn main(out: Key[Console]) effects { console.print } {\n    let mut l = [3, 1, 2];\n    l.push(10);\n    out.print(l);\n    out.print(l.len());\n    out.print(l.is_empty());\n    out.print(l.contains(10));\n    out.print(l.get(1));\n    out.print(l.get(9));\n    let ultimo = l.pop();\n    out.print(ultimo);\n    out.print(suma(ref l));\n    l[0] = 7;\n    out.print(l[0]);\n    let t = \"  Hola,Mundo  \";\n    out.print(t.trim());\n    out.print(t.to_upper());\n    out.print(t.split(\",\"));\n    out.print(\"a\\nb\\nc\".lines());\n    out.print(t.contains(\"Mundo\"));\n    out.print(t.trim().starts_with(\"Hola\"));\n    out.print(\"42\".parse_int());\n    out.print(\"x\".parse_int().is_none());\n    out.print(\"x\".parse_int().unwrap_or(5));\n    out.print(\"\".is_empty());\n    let t1 = \"21, 3\";\n    out.print(primero(ref t1));\n    let t2 = \"nada\";\n    out.print(primero(ref t2));\n    let r: Result[I64, Text] = Ok(1);\n    out.print(r.is_ok());\n    out.print(r.is_err());\n    let mut p = Punto { x: 1, y: 2 };\n    mover(mut p, 5);\n    p.y = 9;\n    out.print(p);\n    let cs = [Color.Rojo, Color.Azul(200), Color.Verde];\n    for c in cs { out.print(nombre(ref c)); }\n    let n = Nota(7);\n    out.print(n);\n    let mut i = 0;\n    while i < 3 { i += 1; }\n    out.print(i);\n    for k in 0..3 { out.print(k * k); }\n    let v = if i > 2 { \"grande\" } else { \"pequeño\" };\n    out.print(v);\n    let lit = match i { 1 => \"uno\", 3 => \"tres\", _ => \"otro\" };\n    out.print(lit);\n    let b = match i == 3 { true => \"sí\", false => \"no\" };\n    out.print(b);\n    out.print(not true or false and true);\n    out.print(-i);\n    out.print(());\n    out.print(\"comillas \\\"dentro\\\" y \\\\ barra\\ttab\");\n    let x = { let y = 2; y * 3 };\n    out.print(x);\n}\n",
+ "fuente": "module extra.metodos\n// Funciona: recorre los métodos de Text, List, Option y Result, y las formas de control.\n\ntype Punto { x: I64, y: I64 }\n\nenum Color { Rojo, Verde, Azul(intensidad: U8) }\n\ntype Nota = U8 where value <= 10\n\n/// Suma los elementos de una lista.\nfn suma(l: ref List[I64]) -> I64\n    ensures result >= 0 \"la suma de positivos no baja de cero\"\n{\n    let mut t: I64 = 0;\n    for x in l { t += x; }\n    t\n}\n\n/// Mueve un punto.\nfn mover(p: mut Punto, dx: I64)\n    requires dx != 0 \"hay que moverse algo\"\n    ensures p.x == old(p.x) + dx\n{\n    p.x = p.x + dx;\n}\n\n/// Nombre de un color.\nfn nombre(c: ref Color) -> Text effects { alloc } {\n    match c {\n        Color.Rojo => \"rojo\",\n        Color.Verde => \"verde\",\n        Color.Azul(i) => \"azul \" + i.to_text(),\n    }\n}\n\n/// Primer número de un texto, o error.\nfn primero(t: ref Text) -> Option[I64] effects { alloc } {\n    let partes = t.split(\",\");\n    let n = partes[0].trim().parse_int()?;\n    Some(n * 2)\n}\n\nfn main(out: Key[Console]) effects { alloc, console.print } {\n    let mut l = [3, 1, 2];\n    l.push(10);\n    out.print(l);\n    out.print(l.len());\n    out.print(l.is_empty());\n    out.print(l.contains(10));\n    out.print(l.get(1));\n    out.print(l.get(9));\n    let ultimo = l.pop();\n    out.print(ultimo);\n    out.print(suma(ref l));\n    l[0] = 7;\n    out.print(l[0]);\n    let t = \"  Hola,Mundo  \";\n    out.print(t.trim());\n    out.print(t.to_upper());\n    out.print(t.split(\",\"));\n    out.print(\"a\\nb\\nc\".lines());\n    out.print(t.contains(\"Mundo\"));\n    out.print(t.trim().starts_with(\"Hola\"));\n    out.print(\"42\".parse_int());\n    out.print(\"x\".parse_int().is_none());\n    out.print(\"x\".parse_int().unwrap_or(5));\n    out.print(\"\".is_empty());\n    let t1 = \"21, 3\";\n    out.print(primero(ref t1));\n    let t2 = \"nada\";\n    out.print(primero(ref t2));\n    let r: Result[I64, Text] = Ok(1);\n    out.print(r.is_ok());\n    out.print(r.is_err());\n    let mut p = Punto { x: 1, y: 2 };\n    mover(mut p, 5);\n    p.y = 9;\n    out.print(p);\n    let cs = [Color.Rojo, Color.Azul(200), Color.Verde];\n    for c in cs { out.print(nombre(ref c)); }\n    let n = Nota(7);\n    out.print(n);\n    let mut i = 0;\n    while i < 3 { i += 1; }\n    out.print(i);\n    for k in 0..3 { out.print(k * k); }\n    let v = if i > 2 { \"grande\" } else { \"pequeño\" };\n    out.print(v);\n    let lit = match i { 1 => \"uno\", 3 => \"tres\", _ => \"otro\" };\n    out.print(lit);\n    let b = match i == 3 { true => \"sí\", false => \"no\" };\n    out.print(b);\n    out.print(not true or false and true);\n    out.print(-i);\n    out.print(());\n    out.print(\"comillas \\\"dentro\\\" y \\\\ barra\\ttab\");\n    let x = { let y = 2; y * 3 };\n    out.print(x);\n}\n",
  "modelo": {
   "modulo": "extra.metodos",
   "nivel": 1,
@@ -94,8 +94,10 @@
      }
     ],
     "devuelve": "Text",
-    "efectos": [],
-    "pura": true,
+    "efectos": [
+     "alloc"
+    ],
+    "pura": false,
     "requires": [],
     "ensures": [],
     "restricciones": [],
@@ -105,7 +107,7 @@
      "Nombre de un color.",
      "Recibe c (Color, prestado para leer).",
      "Devuelve Text.",
-     "Es pura: no toca pantalla, teclado, disco ni reloj."
+     "Puede reservar memoria."
     ]
    },
    {
@@ -121,8 +123,10 @@
      }
     ],
     "devuelve": "Option[I64]",
-    "efectos": [],
-    "pura": true,
+    "efectos": [
+     "alloc"
+    ],
+    "pura": false,
     "requires": [],
     "ensures": [],
     "restricciones": [],
@@ -132,7 +136,7 @@
      "Primer número de un texto, o error.",
      "Recibe t (Text, prestado para leer).",
      "Devuelve Option[I64].",
-     "Es pura: no toca pantalla, teclado, disco ni reloj."
+     "Puede reservar memoria."
     ]
    },
    {
@@ -149,6 +153,7 @@
     ],
     "devuelve": "()",
     "efectos": [
+     "alloc",
      "console.print"
     ],
     "pura": false,
@@ -227,7 +232,7 @@
     ],
     "explicacion": [
      "Recibe out, una llave de la consola.",
-     "Puede escribir en pantalla.",
+     "Puede reservar memoria y escribir en pantalla.",
      "Usa mover, nombre, primero y suma."
     ]
    }

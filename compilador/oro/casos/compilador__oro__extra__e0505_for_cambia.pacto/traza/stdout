@@ -1,6 +1,6 @@
 {
  "archivo": "compilador/oro/extra/e0505_for_cambia.pacto",
- "fuente": "module extra.e0505_for\n// Busca E0505: cambiar una lista mientras se recorre (asignar, push, prestar con mut).\ntype R { a: List[U64], b: U64 }\nfn anade(l: mut List[U64], e: U64) { l.push(e); }\nfn main() {\n    let mut l: List[U64] = [1, 2];\n    let mut otra: List[U64] = [];\n    for e in l {\n        l.push(e);\n        anade(mut l, e);\n        l = [];\n        otra.push(e);\n    }\n    let mut r = R { a: [1], b: 0 };\n    for e in r.a {\n        r.b = e;\n        r.a[0] = 2;\n    }\n    for i in 0..3 {\n        otra.push(i);\n    }\n}\n",
+ "fuente": "module extra.e0505_for\n// Busca E0505: cambiar una lista mientras se recorre (asignar, push, prestar con mut).\ntype R { a: List[U64], b: U64 }\nfn anade(l: mut List[U64], e: U64) effects { alloc } { l.push(e); }\nfn main() effects { alloc } {\n    let mut l: List[U64] = [1, 2];\n    let mut otra: List[U64] = [];\n    for e in l {\n        l.push(e);\n        anade(mut l, e);\n        l = [];\n        otra.push(e);\n    }\n    let mut r = R { a: [1], b: 0 };\n    for e in r.a {\n        r.b = e;\n        r.a[0] = 2;\n    }\n    for i in 0..3 {\n        otra.push(i);\n    }\n}\n",
  "modelo": {
   "modulo": "extra.e0505_for",
   "nivel": 1,
@@ -23,8 +23,10 @@
      }
     ],
     "devuelve": "()",
-    "efectos": [],
-    "pura": true,
+    "efectos": [
+     "alloc"
+    ],
+    "pura": false,
     "requires": [],
     "ensures": [],
     "restricciones": [],
@@ -32,7 +34,7 @@
     "llamadas": [],
     "explicacion": [
      "Recibe l (List[U64], prestado para modificar) y e (U64, se le entrega).",
-     "Es pura: no toca pantalla, teclado, disco ni reloj."
+     "Puede reservar memoria."
     ]
    },
    {
@@ -42,8 +44,10 @@
     "linea": 5,
     "parametros": [],
     "devuelve": "()",
-    "efectos": [],
-    "pura": true,
+    "efectos": [
+     "alloc"
+    ],
+    "pura": false,
     "requires": [],
     "ensures": [],
     "restricciones": [],
@@ -71,7 +75,7 @@
      }
     ],
     "explicacion": [
-     "Es pura: no toca pantalla, teclado, disco ni reloj.",
+     "Puede reservar memoria.",
      "Usa anade."
     ]
    }

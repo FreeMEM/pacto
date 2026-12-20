@@ -1,6 +1,6 @@
 {
  "archivo": "compilador/oro/extra/e0505_llamada.pacto",
- "fuente": "module extra.e0505_llamada\n// Busca E0505: lo prestado con mut va también en otro argumento de la misma llamada.\ntype R { a: List[U64], b: U64 }\nfn dos(x: mut R, y: ref List[U64]) { x.b = y.len(); }\nfn mm(x: mut List[U64], y: mut List[U64]) { x.push(y.len()); }\nfn val(x: mut R, n: U64) { x.b = n; }\nfn leen(x: ref List[U64], y: ref List[U64]) -> U64 { x.len() + y.len() }\nfn main() {\n    let mut r = R { a: [1], b: 0 };\n    let mut l: List[U64] = [];\n    dos(mut r, ref r.a);\n    mm(mut l, mut l);\n    val(mut r, r.b);\n    let n = leen(ref l, ref l);\n    val(mut r, n);\n}\n",
+ "fuente": "module extra.e0505_llamada\n// Busca E0505: lo prestado con mut va también en otro argumento de la misma llamada.\ntype R { a: List[U64], b: U64 }\nfn dos(x: mut R, y: ref List[U64]) { x.b = y.len(); }\nfn mm(x: mut List[U64], y: mut List[U64]) effects { alloc } { x.push(y.len()); }\nfn val(x: mut R, n: U64) { x.b = n; }\nfn leen(x: ref List[U64], y: ref List[U64]) -> U64 { x.len() + y.len() }\nfn main() effects { alloc } {\n    let mut r = R { a: [1], b: 0 };\n    let mut l: List[U64] = [];\n    dos(mut r, ref r.a);\n    mm(mut l, mut l);\n    val(mut r, r.b);\n    let n = leen(ref l, ref l);\n    val(mut r, n);\n}\n",
  "modelo": {
   "modulo": "extra.e0505_llamada",
   "nivel": 1,
@@ -53,8 +53,10 @@
      }
     ],
     "devuelve": "()",
-    "efectos": [],
-    "pura": true,
+    "efectos": [
+     "alloc"
+    ],
+    "pura": false,
     "requires": [],
     "ensures": [],
     "restricciones": [],
@@ -62,7 +64,7 @@
     "llamadas": [],
     "explicacion": [
      "Recibe x (List[U64], prestado para modificar) y y (List[U64], prestado para modificar).",
-     "Es pura: no toca pantalla, teclado, disco ni reloj."
+     "Puede reservar memoria."
     ]
    },
    {
@@ -133,8 +135,10 @@
     "linea": 8,
     "parametros": [],
     "devuelve": "()",
-    "efectos": [],
-    "pura": true,
+    "efectos": [
+     "alloc"
+    ],
+    "pura": false,
     "requires": [],
     "ensures": [],
     "restricciones": [],
@@ -222,7 +226,7 @@
      }
     ],
     "explicacion": [
-     "Es pura: no toca pantalla, teclado, disco ni reloj.",
+     "Puede reservar memoria.",
      "Usa dos, leen, mm y val."
     ]
    }

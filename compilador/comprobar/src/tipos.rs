@@ -75,7 +75,7 @@ pub fn rep(t: &T) -> String {
 
 pub const INT_TYPES: [&str; 8] = ["U8", "U16", "U32", "U64", "I8", "I16", "I32", "I64"];
 pub const KEY_KINDS: [&str; 4] = ["Console", "FsRead", "FsWrite", "Clock"];
-pub const KNOWN_EFFECTS: [&str; 5] = ["console.print", "console.read", "fs.read", "fs.write", "clock.read"];
+pub const KNOWN_EFFECTS: [&str; 6] = ["alloc", "console.print", "console.read", "fs.read", "fs.write", "clock.read"];
 
 pub fn es_entero(n: &str) -> bool {
     INT_TYPES.contains(&n)
@@ -86,7 +86,7 @@ pub fn es_llave_kind(n: &str) -> bool {
 }
 
 pub fn es_builtin(n: &str) -> bool {
-    es_entero(n) || es_flotante(n) || ["Bool", "Text", "()", "List", "Option", "Result", "Key"].contains(&n)
+    es_entero(n) || es_flotante(n) || ["Bool", "Text", "()", "List", "Array", "Option", "Result", "Key"].contains(&n)
 }
 
 pub fn es_nombre_reservado(n: &str) -> bool {

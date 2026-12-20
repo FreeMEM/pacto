@@ -17,7 +17,7 @@ fn codigos(src: &str) -> Vec<String> {
 
 /// Un programa con una función `f` que lleva `cuerpo` y un `main` vacío.
 fn en_f(cuerpo: &str) -> String {
-    format!("module prueba\n\nfn f() {{\n{cuerpo}\n}}\n\nfn main() {{}}\n")
+    format!("module prueba\n\nfn f() effects {{ alloc }} {{\n{cuerpo}\n}}\n\nfn main() {{}}\n")
 }
 
 #[test]

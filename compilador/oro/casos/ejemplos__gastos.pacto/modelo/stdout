@@ -15,8 +15,10 @@
         }
       ],
       "devuelve": "Result[Expense, ParseError]",
-      "efectos": [],
-      "pura": true,
+      "efectos": [
+        "alloc"
+      ],
+      "pura": false,
       "requires": [],
       "ensures": [],
       "restricciones": [],
@@ -26,7 +28,7 @@
         "Convierte una línea \"Café;180\" en un gasto.",
         "Recibe line (Text, prestado para leer).",
         "Devuelve Result[Expense, ParseError].",
-        "Es pura: no toca pantalla, teclado, disco ni reloj."
+        "Puede reservar memoria."
       ]
     },
     {
@@ -69,8 +71,10 @@
         }
       ],
       "devuelve": "Text",
-      "efectos": [],
-      "pura": true,
+      "efectos": [
+        "alloc"
+      ],
+      "pura": false,
       "requires": [
         {
           "codigo": "n < 100",
@@ -85,7 +89,7 @@
         "Escribe un número de 0 a 99 con dos cifras, como en \"05\".",
         "Recibe n (U64, se le entrega).",
         "Devuelve Text.",
-        "Es pura: no toca pantalla, teclado, disco ni reloj.",
+        "Puede reservar memoria.",
         "Exige: solo números de dos cifras."
       ]
     },
@@ -93,7 +97,7 @@
       "nombre": "main",
       "pub": false,
       "doc": "Lee datos/gastos.csv, avisa de las líneas malas y escribe el total.",
-      "linea": 45,
+      "linea": 46,
       "parametros": [
         {
           "nombre": "out",
@@ -108,6 +112,7 @@
       ],
       "devuelve": "Result[(), IoError]",
       "efectos": [
+        "alloc",
         "console.print",
         "fs.read"
       ],
@@ -120,7 +125,7 @@
           "a": "data",
           "llave": "FsRead",
           "carpeta": "datos",
-          "linea": 49
+          "linea": 50
         }
       ],
       "usos_de_llave": [
@@ -129,14 +134,14 @@
           "llave": "FsRead",
           "metodo": "read_text",
           "efecto": "fs.read",
-          "linea": 50
+          "linea": 51
         },
         {
           "variable": "out",
           "llave": "Console",
           "metodo": "print",
           "efecto": "console.print",
-          "linea": 64
+          "linea": 65
         }
       ],
       "llamadas": [
@@ -151,7 +156,7 @@
               "tipo_llave": null
             }
           ],
-          "linea": 56
+          "linea": 57
         },
         {
           "fn": "total",
@@ -164,7 +169,7 @@
               "tipo_llave": null
             }
           ],
-          "linea": 63
+          "linea": 64
         },
         {
           "fn": "two_digits",
@@ -177,14 +182,14 @@
               "tipo_llave": null
             }
           ],
-          "linea": 64
+          "linea": 65
         }
       ],
       "explicacion": [
         "Lee datos/gastos.csv, avisa de las líneas malas y escribe el total.",
         "Recibe out, una llave de la consola y disk, una llave de lectura de disco.",
         "Devuelve Result[(), IoError].",
-        "Puede escribir en pantalla y leer archivos.",
+        "Puede reservar memoria, escribir en pantalla y leer archivos.",
         "Limita su llave de lectura de disco a la carpeta datos/.",
         "Usa parse_line, total y two_digits."
       ]

@@ -19,6 +19,7 @@ fn key_name(k: &str) -> String {
 
 fn effect_phrase(e: &str) -> String {
     match e {
+        "alloc" => "reservar memoria",
         "console.print" => "escribir en pantalla",
         "console.read" => "leer del teclado",
         "fs.read" => "leer archivos",

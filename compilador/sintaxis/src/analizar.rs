@@ -167,6 +167,11 @@ impl Parser {
             self.expect_p(")")?;
             return Ok(Tipo { nombre: "()".into(), args: vec![], pos });
         }
+        // El tamaño de `Array[T, N]` (0.2): un número escrito, que el comprobador valida.
+        if let Tk::Int(n) = self.cur().tk {
+            self.i += 1;
+            return Ok(Tipo { nombre: n.to_string(), args: vec![], pos });
+        }
         let nombre = self.ident("un tipo")?.0;
         let mut args = Vec::new();
         if self.eat_p("[").is_some() {
@@ -251,8 +256,10 @@ impl Parser {
             while !self.at_p("}") {
                 let epos = self.cur().pos;
                 let mut parts = vec![self.ident("un efecto")?.0];
-                self.expect_p(".")?;
-                parts.push(self.ident("un nombre")?.0);
+                // `alloc` (0.2) es un nombre solo; los demás, `grupo.accion`.
+                if self.eat_p(".").is_some() {
+                    parts.push(self.ident("un nombre")?.0);
+                }
                 efectos.push((parts.join("."), epos));
                 if self.eat_p(",").is_none() {
                     break;

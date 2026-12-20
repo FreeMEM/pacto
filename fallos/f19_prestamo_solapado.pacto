@@ -1,12 +1,12 @@
 module fallos.solapado
 
 // Presta la misma lista para cambiarla y para leerla en la misma llamada.
-fn crece(x: mut List[U64], y: ref List[U64]) {
+fn crece(x: mut List[U64], y: ref List[U64]) effects { alloc } {
     x.push(y.len());
     x.push(y.len());
 }
 
-fn main(out: Key[Console]) effects { console.print } {
+fn main(out: Key[Console]) effects { alloc, console.print } {
     let mut l: List[U64] = [1, 2];
     crece(mut l, ref l);
     out.print(l);

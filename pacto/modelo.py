@@ -5,7 +5,7 @@ from .sintaxis import Node
 
 KEY_NAMES = {"Console": "la consola", "FsRead": "lectura de disco", "FsWrite": "escritura en disco",
              "Clock": "el reloj"}
-EFFECT_PHRASES = {"console.print": "escribir en pantalla", "console.read": "leer del teclado",
+EFFECT_PHRASES = {"alloc": "reservar memoria", "console.print": "escribir en pantalla", "console.read": "leer del teclado",
                   "fs.read": "leer archivos", "fs.write": "escribir archivos", "clock.read": "consultar el reloj"}
 MODE_PHRASES = {"own": "se le entrega", "ref": "prestado para leer", "mut": "prestado para modificar"}
 

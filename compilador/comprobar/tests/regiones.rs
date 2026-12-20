@@ -16,14 +16,14 @@ fn regiones_bien() {
         fn mayor['a](l: ref['a] List[E]) -> ref['a] E {\n    let mut m: U64 = 0;\n    for i in 0..l.len() {\n        if l[i].n > l[m].n { m = i; }\n    }\n    ref l[m]\n}\n\n\
         fn campo['a](t: ref['a] Text) -> ref['a] Text { t.trim() }\n\n\
         fn largo['a](a: ref['a] Text, b: ref['a] Text) -> ref['a] Text {\n    if a.len() >= b.len() { a } else { b }\n}\n\n\
-        fn main() {\n    let l = [E { n: 1 }, E { n: 3 }];\n    let g = mayor(ref l);\n    let k = g.n;\n    let t = \" x \";\n    let c = campo(ref t);\n    let u = largo(ref t, ref c);\n}\n";
+        fn main() effects { alloc } {\n    let l = [E { n: 1 }, E { n: 3 }];\n    let g = mayor(ref l);\n    let k = g.n;\n    let t = \" x \";\n    let c = campo(ref t);\n    let u = largo(ref t, ref c);\n}\n";
     assert_eq!(codigos(src), Vec::<String>::new());
 }
 
 #[test]
 fn origen_protegido_tras_la_llamada() {
     let src = "module prueba\n\ntype E {\n    n: U64,\n}\n\nfn primero['a](l: ref['a] List[E]) -> ref['a] E { ref l[0] }\n\n\
-        fn main() {\n    let mut l = [E { n: 1 }];\n    let g = primero(ref l);\n    l.push(E { n: 2 });\n}\n";
+        fn main() effects { alloc } {\n    let mut l = [E { n: 1 }];\n    let g = primero(ref l);\n    l.push(E { n: 2 });\n}\n";
     assert_eq!(codigos(src), vec!["E0505"]);
 }
 
@@ -65,6 +65,6 @@ fn literal_prestado() {
         fn main() {\n    let c = limpio(ref \"  abc  \");\n    let n = lee(ref \"a\");\n    let k = c.len() + n;\n}\n";
     assert_eq!(codigos(bien), Vec::<String>::new());
     let mal = "module prueba\n\nfn lee(t: ref Text) -> U64 { t.len() }\n\nfn cambia(t: mut Text) {}\n\n\
-        fn main() {\n    let n = lee(ref \"a\" + \"b\");\n    cambia(mut \"x\");\n}\n";
+        fn main() effects { alloc } {\n    let n = lee(ref \"a\" + \"b\");\n    cambia(mut \"x\");\n}\n";
     assert_eq!(codigos(mal), vec!["E0403", "E0403"]);
 }

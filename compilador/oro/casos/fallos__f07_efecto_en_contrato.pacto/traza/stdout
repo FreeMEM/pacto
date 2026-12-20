@@ -1,6 +1,6 @@
 {
  "archivo": "fallos/f07_efecto_en_contrato.pacto",
- "fuente": "module fallos.contrato\n\nfn log_and_check(out: ref Key[Console], n: U32) -> Bool effects { console.print } {\n    out.print(\"comprobando\");\n    n > 0\n}\n\nfn half(n: U32, out: ref Key[Console]) -> U32\n    requires log_and_check(ref out, n)\n{\n    n / 2\n}\n\nfn main(out: Key[Console]) effects { console.print } {\n    out.print(half(10, ref out).to_text());\n}\n",
+ "fuente": "module fallos.contrato\n\nfn log_and_check(out: ref Key[Console], n: U32) -> Bool effects { console.print } {\n    out.print(\"comprobando\");\n    n > 0\n}\n\nfn half(n: U32, out: ref Key[Console]) -> U32\n    requires log_and_check(ref out, n)\n{\n    n / 2\n}\n\nfn main(out: Key[Console]) effects { alloc, console.print } {\n    out.print(half(10, ref out).to_text());\n}\n",
  "modelo": {
   "modulo": "fallos.contrato",
   "nivel": 1,
@@ -97,6 +97,7 @@
     ],
     "devuelve": "()",
     "efectos": [
+     "alloc",
      "console.print"
     ],
     "pura": false,
@@ -136,7 +137,7 @@
     ],
     "explicacion": [
      "Recibe out, una llave de la consola.",
-     "Puede escribir en pantalla.",
+     "Puede reservar memoria y escribir en pantalla.",
      "Usa half."
     ]
    }

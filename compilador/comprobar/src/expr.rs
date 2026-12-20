@@ -20,9 +20,10 @@ fn text_t() -> T {
 /// Métodos de los valores: (tipos de receptor o None si vale cualquiera, aridad, muta el receptor).
 fn metodo_valor(n: &str) -> Option<(Option<&'static [&'static str]>, usize, bool)> {
     const LT: &[&str] = &["List", "Text"];
+    const LTA: &[&str] = &["List", "Text", "Array"];
     const NUM: &[&str] = &["U8", "U16", "U32", "U64", "I8", "I16", "I32", "I64", "IntLit", "F32", "F64", "FloatLit"];
     Some(match n {
-        "len" | "is_empty" => (Some(LT), 0, false),
+        "len" | "is_empty" => (Some(LTA), 0, false),
         "push" => (Some(&["List"]), 1, true),
         "pop" => (Some(&["List"]), 0, true),
         "get" => (Some(&["List"]), 1, false),
@@ -97,9 +98,17 @@ impl<'a> Comprobador<'a> {
                 if !self.ctx().in_contract {
                     self.err("E0204", "old_fuera_de_contrato", "old(...) solo se usa en ensures", e.pos);
                 }
-                self.expr(expr, false, false)
+                let t = self.expr(expr, false, false);
+                // Guardar al entrar algo que no se copia solo es copiarlo entero: reserva memoria.
+                if t.is_some() && !self.is_copy(&t) {
+                    self.need_effect("alloc", e.pos, "old(...) de algo que no se copia solo (usa old(x.len()) o un campo que se copie)");
+                }
+                t
             }
             ExprK::List(items) => {
+                if !items.is_empty() {
+                    self.need_effect("alloc", e.pos, "una lista con elementos");
+                }
                 let ts: Vec<T> = items.iter().map(|i| self.expr(i, true, false)).collect();
                 for (i, t) in items.iter().zip(&ts) {
                     if Self::has_key(t) {
@@ -130,7 +139,7 @@ impl<'a> Comprobador<'a> {
                 let bt = self.expr(base, false, false);
                 let it = self.expr(idx, false, false);
                 self.expect_type(&Some(ty("U64")), &it, idx.pos, "el índice");
-                if matches!(&bt, Some(x) if x.name != "List") {
+                if matches!(&bt, Some(x) if x.name != "List" && x.name != "Array") {
                     self.err("E0707", "tipos_incompatibles", format!("solo las listas se indexan con [ ] y esto es {}", rep(&bt)), e.pos);
                     return None;
                 }
@@ -205,7 +214,7 @@ impl<'a> Comprobador<'a> {
                         Some(ty("I64"))
                     };
                 } else {
-                    if matches!(&st, Some(x) if x.name != "List") {
+                    if matches!(&st, Some(x) if x.name != "List" && x.name != "Array") {
                         self.err("E0707", "tipos_incompatibles",
                                  format!("for recorre una lista o un rango a..b, y esto es {}", rep(&st)), inicio.pos);
                     }
@@ -309,6 +318,7 @@ impl<'a> Comprobador<'a> {
         }
         let (bl, br) = (self.base_of(&lt), self.base_of(&rt));
         if op == "+" && (bl == text_t() || br == text_t()) {
+            self.need_effect("alloc", pos, "juntar textos con +");
             if bl.is_some() && br.is_some() && (bl != text_t() || br != text_t()) {
                 self.err_con("E0707", "tipos_incompatibles", "solo se suma Text con Text; usa .to_text() para convertir", pos,
                              vec![Arreglo::nuevo("convertir", "añade .to_text() al número")]);
@@ -496,7 +506,32 @@ impl<'a> Comprobador<'a> {
         }
     }
 
+    /// `[a, b, ...]` como valor de un `Array[T, N]`: N elementos de tipo T.
+    pub(crate) fn literal_array(&mut self, items: &[Expr], ann: &Tipo, pos: Pos) -> T {
+        let el = ann.args.first().map(from_node);
+        let n: usize = ann.args.get(1).and_then(|a| a.nombre.parse().ok()).unwrap_or(0);
+        for i in items {
+            let t = self.expr(i, true, false);
+            self.expect_type(&el, &t, i.pos, "el elemento");
+        }
+        if items.len() != n {
+            self.err("E0707", "tipos_incompatibles", format!("este Array lleva {n} elementos y la lista tiene {}", items.len()), pos);
+        }
+        Some(from_node(ann))
+    }
+
     fn x_method(&mut self, recv: &Expr, nombre: &str, args: &[Arg], pos: Pos) -> T {
+        // `Array.fill(v)` (0.2): un Array con todos sus elementos iguales a `v`; su tipo lo dice el `let`.
+        if let ExprK::Var(b) = &recv.k
+            && b == "Array" && nombre == "fill" && self.lookup(b).is_none() {
+                if args.len() != 1 {
+                    self.err("E0701", "aridad", "'fill' recibe 1 argumento(s)", pos);
+                }
+                for a in args {
+                    self.expr(&a.expr, false, false);
+                }
+                return None;
+            }
         if let ExprK::Var(b) = &recv.k
             && self.enums.contains_key(b) && self.lookup(b).is_none() {
                 return self.enum_ctor(b, nombre, args, pos);
@@ -519,6 +554,10 @@ impl<'a> Comprobador<'a> {
                 if let Some(eff) = eff {
                     self.need_effect(eff, pos, &format!("'{nombre}' sobre una llave {kd}"));
                 }
+                // Lo que da un texto o una lista nuevos los reserva.
+                if matches!(nombre, "read_text" | "list" | "read_line") {
+                    self.need_effect("alloc", pos, &format!("'{nombre}' (da un texto o una lista nuevos)"));
+                }
                 if args.len() != arity {
                     self.err("E0701", "aridad", format!("'{nombre}' recibe {arity} argumento(s)"), pos);
                 }
@@ -526,10 +565,29 @@ impl<'a> Comprobador<'a> {
                     if a.modo != Modo::Own {
                         self.err("E0403", "modo_de_paso", "los métodos de las llaves reciben valores", a.pos);
                     }
-                    self.expr(&a.expr, false, false);
+                    let t = self.expr(&a.expr, false, false);
+                    // Lo que no es un texto se convierte en uno; solo un número o un Bool se escriben sin reservar.
+                    let n = self.base_of(&t).map(|b| b.name);
+                    let sin_reservar = match n.as_deref() {
+                        None | Some("Text") => true,
+                        Some(n) => nombre == "print" && (crate::tipos::es_entero(n) || matches!(n, "F32" | "F64" | "Bool" | "IntLit" | "FloatLit")),
+                    };
+                    if !sin_reservar {
+                        self.need_effect("alloc", a.pos, "convertir en texto lo que no es un número");
+                    }
                 }
                 return Some(ret);
             }
+        // Reservar memoria (0.2): lo que hace un texto o una lista nuevos.
+        let reserva = match nombre {
+            "push" | "lines" | "split" | "to_upper" | "to_text" => true,
+            // Copiar un Array es copiarlo en la pila.
+            "copy" => !self.is_copy(&rt) && bt.as_ref().is_none_or(|b| b.name != "Array"),
+            _ => false,
+        };
+        if reserva {
+            self.need_effect("alloc", pos, &format!("'{nombre}'"));
+        }
         let Some((kinds, arity, mutates)) = metodo_valor(nombre) else {
             self.err("E0101", "nombre_no_definido", format!("no existe el método '{nombre}'"), pos);
             for a in args {

@@ -1,6 +1,6 @@
 {
  "archivo": "compilador/oro/extra/disco.pacto",
- "fuente": "module extra.disco\n// Funciona: lee, lista y no deja escribir fuera ni en una carpeta.\nfn main(out: Key[Console], disk: Key[FsRead], w: Key[FsWrite]) -> Result[(), IoError]\n    effects { console.print, fs.read, fs.write }\n{\n    let d = disk.restrict(\"datos\");\n    let texto = d.read_text(\"gastos.csv\")?;\n    out.print(texto.lines().len());\n    out.print(d.list(\".\"));\n    out.print(d.read_text(\"no_existe.txt\"));\n    out.print(d.read_text(\"../secreto.txt\"));\n    out.print(d.read_text(\"/etc/hostname\"));\n    out.print(w.write_text(\"../fuera.txt\", \"no\"));\n    out.print(w.write_text(\"datos\", \"no\"));\n    let solo = w.restrict(\"datos\");\n    out.print(d.read_text(\".\"));\n    Err(IoError.NotFound)\n}\n",
+ "fuente": "module extra.disco\n// Funciona: lee, lista y no deja escribir fuera ni en una carpeta.\nfn main(out: Key[Console], disk: Key[FsRead], w: Key[FsWrite]) -> Result[(), IoError]\n    effects { alloc, console.print, fs.read, fs.write }\n{\n    let d = disk.restrict(\"datos\");\n    let texto = d.read_text(\"gastos.csv\")?;\n    out.print(texto.lines().len());\n    out.print(d.list(\".\"));\n    out.print(d.read_text(\"no_existe.txt\"));\n    out.print(d.read_text(\"../secreto.txt\"));\n    out.print(d.read_text(\"/etc/hostname\"));\n    out.print(w.write_text(\"../fuera.txt\", \"no\"));\n    out.print(w.write_text(\"datos\", \"no\"));\n    let solo = w.restrict(\"datos\");\n    out.print(d.read_text(\".\"));\n    Err(IoError.NotFound)\n}\n",
  "modelo": {
   "modulo": "extra.disco",
   "nivel": 1,
@@ -29,6 +29,7 @@
     ],
     "devuelve": "Result[(), IoError]",
     "efectos": [
+     "alloc",
      "console.print",
      "fs.read",
      "fs.write"
@@ -86,7 +87,7 @@
     "explicacion": [
      "Recibe out, una llave de la consola, disk, una llave de lectura de disco y w, una llave de escritura en disco.",
      "Devuelve Result[(), IoError].",
-     "Puede escribir en pantalla, leer archivos y escribir archivos.",
+     "Puede reservar memoria, escribir en pantalla, leer archivos y escribir archivos.",
      "Limita su llave de lectura de disco a la carpeta datos/.",
      "Limita su llave de escritura en disco a la carpeta datos/."
     ]

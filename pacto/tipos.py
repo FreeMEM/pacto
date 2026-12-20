@@ -10,7 +10,7 @@ BUILTIN_TYPES = INT_TYPES | {"Bool", "Text", "()", "List", "Option", "Result", "
 RESERVED_TYPE_NAMES = BUILTIN_TYPES | KEY_KINDS | {"IoError", "Some", "None", "Ok", "Err"}
 
 # Efectos conocidos en 0.1: todos nacen de una llave.
-KNOWN_EFFECTS = {"console.print", "console.read", "fs.read", "fs.write", "clock.read"}
+KNOWN_EFFECTS = {"alloc", "console.print", "console.read", "fs.read", "fs.write", "clock.read"}
 
 # Métodos de las llaves: (tipo de llave, método) -> (efecto o None, aridad, tipo devuelto)
 KEY_METHODS = {

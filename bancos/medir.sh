@@ -98,6 +98,17 @@ done
 - **Sin copias (F3.3).** Con vistas, `csv` pasa de 1,19× a 0,71× de C: el C de referencia copia cada línea y
   cada trozo, y Pacto ya no. `palabras` baja de 1,14× a 1,06×: copiaba solo las líneas, y su tiempo se va en
   buscar las palabras.
+- **Lo que Pacto sabe, a LLVM (F3.4).** La cabecera (puntero y largo) de una lista prestada con `ref` se lee una
+  vez al entrar en la función, y un `for` lee el largo una vez: `ordenar` pasa de 1,22× a 1,06–1,08× de C. Hacer lo
+  mismo con la lista `mut` de `mezcla` ahorra una lectura en el bucle interior, pero deja a LLVM sin registros
+  en el de fuera y sale un 3–6 % más lento, así que no se hace.
+- **Lo que queda (F3.4).** En `ordenar`, el bucle interior de `mezcla` comprueba `regs[de[i]]` y `regs[de[j]]`
+  (el índice sale de los datos, no se puede demostrar) y lee en cada vuelta dónde están los datos de `a`. En
+  `csv` quedan `parts[1]` (tras `parts.len() == 2`, que el compilador aún no aprovecha), el rango de
+  `parse_int` y los desbordamientos de las sumas; lo que cuesta allí es reservar en cada línea la lista de
+  trozos de `split`. En `palabras` y `mandel` solo queda el desbordamiento de los contadores.
+- **Memoria (F3.4).** `PACTO_RT_CONTAR=1` escribe al salir cuántas reservas quedan vivas y cuántas se hicieron.
+  Una función sin `alloc` en su firma no reserva nada.
 NOTAS
 } > RESULTADOS.md
 echo "escrito bancos/RESULTADOS.md"

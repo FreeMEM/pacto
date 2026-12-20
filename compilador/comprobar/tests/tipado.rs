@@ -79,7 +79,7 @@ fn literal_toma_el_tipo_del_contexto() {
 
 #[test]
 fn lista_vacia_sin_pista_es_e0901() {
-    let src = "module t\nfn main(out: Key[Console]) effects { console.print } {\n    let xs = [];\n    out.print(xs.len().to_text());\n}\n";
+    let src = "module t\nfn main(out: Key[Console]) effects { alloc, console.print } {\n    let xs = [];\n    out.print(xs.len().to_text());\n}\n";
     let p = analizar(src).unwrap();
     assert!(pacto_comprobar::comprobar(&p, "").0.is_empty());
     let errores = tipar(&p).expect_err("debe pedir el tipo");
