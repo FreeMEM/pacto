@@ -70,8 +70,8 @@ unsafe fn st<'a>(t: *const Texto) -> &'a str {
 /// # Safety
 /// `out` es escribible y `p` apunta a `n` bytes UTF-8.
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn pacto_texto_lit(out: *mut Texto, p: *const u8, n: usize) {
-    let b = if n == 0 { &[][..] } else { unsafe { std::slice::from_raw_parts(p, n) } };
+pub unsafe extern "C" fn pacto_texto_lit(out: *mut Texto, p: *const u8, n: u64) {
+    let b = if n == 0 { &[][..] } else { unsafe { std::slice::from_raw_parts(p, n as usize) } };
     unsafe { out.write(Texto::de(b)) };
 }
 
@@ -101,12 +101,12 @@ pub unsafe extern "C" fn pacto_texto_concat(out: *mut Texto, a: *const Texto, b:
     let r = if n == 0 {
         Texto::VACIO
     } else {
-        let p = pacto_reserva(n);
+        let p = pacto_reserva(n as u64);
         unsafe {
             std::ptr::copy_nonoverlapping(a.as_ptr(), p, a.len());
             std::ptr::copy_nonoverlapping(b.as_ptr(), p.add(a.len()), b.len());
         }
-        Texto { ptr: p, len: n, cap: n }
+        Texto { ptr: p, len: n as u64, cap: n as u64 }
     };
     unsafe { out.write(r) };
 }
@@ -116,7 +116,7 @@ pub unsafe extern "C" fn pacto_texto_concat(out: *mut Texto, a: *const Texto, b:
 /// # Safety
 /// `t` es un texto propio; `p` apunta a `n` bytes UTF-8.
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn pacto_texto_empuja(t: *mut Texto, p: *const u8, n: usize) {
+pub unsafe extern "C" fn pacto_texto_empuja(t: *mut Texto, p: *const u8, n: u64) {
     if n == 0 {
         return;
     }
@@ -126,7 +126,7 @@ pub unsafe extern "C" fn pacto_texto_empuja(t: *mut Texto, p: *const u8, n: usiz
         let q = pacto_reserva(cap);
         unsafe {
             if t.len > 0 {
-                std::ptr::copy_nonoverlapping(t.ptr, q, t.len);
+                std::ptr::copy_nonoverlapping(t.ptr, q, t.len as usize);
             }
             if t.cap > 0 {
                 pacto_libera(t.ptr);
@@ -135,7 +135,7 @@ pub unsafe extern "C" fn pacto_texto_empuja(t: *mut Texto, p: *const u8, n: usiz
         t.ptr = q;
         t.cap = cap;
     }
-    unsafe { std::ptr::copy_nonoverlapping(p, t.ptr.add(t.len), n) };
+    unsafe { std::ptr::copy_nonoverlapping(p, t.ptr.add(t.len as usize), n as usize) };
     t.len += n;
 }
 
@@ -154,7 +154,7 @@ pub unsafe extern "C" fn pacto_texto_empuja_t(t: *mut Texto, s: *const Texto) {
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn pacto_texto_empuja_entero(t: *mut Texto, v: i64, sin_signo: i32) {
     let s = if sin_signo != 0 { (v as u64).to_string() } else { v.to_string() };
-    unsafe { pacto_texto_empuja(t, s.as_ptr(), s.len()) };
+    unsafe { pacto_texto_empuja(t, s.as_ptr(), s.len() as u64) };
 }
 
 /// El texto de un decimal, como el intérprete: el `{:?}` de Rust (`1.0`, `0.1`, `1e-7`, `inf`, `NaN`), en `f32` si
@@ -165,7 +165,7 @@ pub unsafe extern "C" fn pacto_texto_empuja_entero(t: *mut Texto, v: i64, sin_si
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn pacto_texto_empuja_flotante(t: *mut Texto, x: f64, bits: i32) {
     let s = if bits == 32 { format!("{:?}", x as f32) } else { format!("{x:?}") };
-    unsafe { pacto_texto_empuja(t, s.as_ptr(), s.len()) };
+    unsafe { pacto_texto_empuja(t, s.as_ptr(), s.len() as u64) };
 }
 
 /// # Safety
@@ -271,7 +271,7 @@ pub unsafe extern "C" fn pacto_texto_upper(out: *mut Texto, t: *const Texto) {
 /// # Safety
 /// Punteros válidos; `f` apunta a `fl` bytes.
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn pacto_texto_split(out: *mut Lista, t: *const Texto, sep: *const Texto, linea: u32, col: u32, f: *const u8, fl: usize) {
+pub unsafe extern "C" fn pacto_texto_split(out: *mut Lista, t: *const Texto, sep: *const Texto, linea: u32, col: u32, f: *const u8, fl: u64) {
     let sep = unsafe { st(sep) };
     if sep.is_empty() {
         trampa::trampa("R0099", "separador vacío", linea, col, unsafe { cad(f, fl) });
@@ -347,7 +347,7 @@ pub fn lineas<'a>(b: &'a [u8], mut cada: impl FnMut(&'a [u8])) {
 /// # Safety
 /// Punteros válidos; `f` apunta a `fl` bytes.
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn pacto_texto_parse_int(t: *const Texto, out: *mut i64, linea: u32, col: u32, f: *const u8, fl: usize) -> i32 {
+pub unsafe extern "C" fn pacto_texto_parse_int(t: *const Texto, out: *mut i64, linea: u32, col: u32, f: *const u8, fl: u64) -> i32 {
     match parse_int(unsafe { st(t) }) {
         None => 0,
         Some(Ok(v)) if i64::try_from(v).is_ok() => {
@@ -398,7 +398,7 @@ mod pruebas {
             let ss = Texto::de(sep.as_bytes());
             let mut l = Lista::VACIA;
             unsafe { pacto_texto_split(&mut l, &tt, &ss, 0, 0, std::ptr::null(), 0) };
-            let mias: Vec<String> = (0..l.len).map(|i| unsafe { (*(l.ptr as *const Texto).add(i)).como_str().to_string() }).collect();
+            let mias: Vec<String> = (0..l.len as usize).map(|i| unsafe { (*(l.ptr as *const Texto).add(i)).como_str().to_string() }).collect();
             let suyas: Vec<String> = t.split(sep).map(String::from).collect();
             assert_eq!(mias, suyas, "{t:?} {sep:?}");
         }
@@ -408,8 +408,8 @@ mod pruebas {
     #[test]
     fn vistas_apuntan_al_original() {
         let t = Texto::de(" a;b \nc".as_bytes());
-        let dentro = |x: &Texto| x.cap == 0 && x.ptr as usize >= t.ptr as usize && x.ptr as usize + x.len <= t.ptr as usize + t.len;
-        let elems = |l: &Lista| (0..l.len).map(|i| unsafe { std::ptr::read((l.ptr as *const Texto).add(i)) }).collect::<Vec<_>>();
+        let dentro = |x: &Texto| x.cap == 0 && x.ptr as usize >= t.ptr as usize && x.ptr as usize + x.len as usize <= t.ptr as usize + t.len as usize;
+        let elems = |l: &Lista| (0..l.len as usize).map(|i| unsafe { std::ptr::read((l.ptr as *const Texto).add(i)) }).collect::<Vec<_>>();
         let mut r = Texto::VACIO;
         unsafe { pacto_texto_trim(&mut r, &t) };
         assert!(dentro(&r) && unsafe { r.como_str() } == "a;b \nc");

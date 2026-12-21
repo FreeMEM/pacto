@@ -1,6 +1,6 @@
 //! Las llaves sobre el sistema. Las de disco son el descriptor de su carpeta, y cada ruta se abre con
 //! `openat2(carpeta, ruta, RESOLVE_BENEATH)`: el núcleo rechaza (`EXDEV`) lo que sale de la carpeta, también por un
-//! enlace, sin la carrera entre resolver y abrir que tiene el intérprete. Una carpeta que no existe (un `restrict`
+//! enlace, sin la carrera entre resolver y abrir que tiene el intérprete (en WASI, recorriendo la ruta a mano). Una carpeta que no existe (un `restrict`
 //! hacia algo que aún no está) es el descriptor `NO_EXISTE`: todo lo de dentro da `NotFound`.
 
 use crate::{trampa, Lista, Texto};
@@ -15,14 +15,124 @@ pub const NOT_FOUND: i32 = 1;
 pub const DENIED: i32 = 2;
 pub const INVALID: i32 = 3;
 
-#[repr(C)]
-struct OpenHow {
-    flags: u64,
-    mode: u64,
-    resolve: u64,
+/// Con qué se abre una carpeta sin leerla (para `restrict` y la raíz). WASI no tiene `O_PATH`.
+#[cfg(not(target_os = "wasi"))]
+const O_CARPETA: i32 = libc::O_PATH | libc::O_CLOEXEC;
+#[cfg(target_os = "wasi")]
+const O_CARPETA: i32 = libc::O_RDONLY;
+
+/// Abre `ruta` dentro de la carpeta `fd`: el descriptor o el errno (`EXDEV` si sale). En Linux, `openat2` con
+/// `RESOLVE_BENEATH`.
+#[cfg(not(target_os = "wasi"))]
+fn abrir_dentro(fd: i32, c: &std::ffi::CStr, flags: i32, mode: u32) -> Result<i32, i32> {
+    #[repr(C)]
+    struct OpenHow {
+        flags: u64,
+        mode: u64,
+        resolve: u64,
+    }
+    const RESOLVE_BENEATH: u64 = 0x08;
+    let how = OpenHow { flags: (flags | libc::O_CLOEXEC) as u64, mode: mode as u64, resolve: RESOLVE_BENEATH };
+    let r = unsafe { libc::syscall(libc::SYS_openat2, fd, c.as_ptr(), &how as *const OpenHow, std::mem::size_of::<OpenHow>()) };
+    if r < 0 { Err(std::io::Error::last_os_error().raw_os_error().unwrap_or(libc::EIO)) } else { Ok(r as i32) }
 }
 
-const RESOLVE_BENEATH: u64 = 0x08;
+/// En WASI no basta con el propio WASI: el de node, por ejemplo, sigue un enlace que lleva fuera de la carpeta, aun
+/// con `O_NOFOLLOW`. Así que la ruta se recorre aquí, nombre a nombre desde la carpeta anterior: `..` vuelve a la de
+/// antes y nunca por encima de `fd`; un enlace se lee y se sigue a mano; lo demás se abre y se comprueba que lo
+/// abierto es lo que había con ese nombre (mismo inodo y no un enlace), por si cambió entre mirarlo y abrirlo. Una
+/// ruta absoluta, o un enlace a una, sale.
+#[cfg(target_os = "wasi")]
+fn abrir_dentro(fd: i32, c: &std::ffi::CStr, flags: i32, mode: u32) -> Result<i32, i32> {
+    use std::collections::VecDeque;
+    let ruta = c.to_str().map_err(|_| libc::EINVAL)?;
+    if ruta.starts_with('/') {
+        return Err(libc::EXDEV);
+    }
+    let trozos = |r: &str| r.split('/').filter(|p| !p.is_empty() && *p != ".").map(String::from).collect::<Vec<_>>();
+    let mut pend: VecDeque<String> = trozos(ruta).into();
+    // pila[0] es la carpeta de la llave (no se cierra); las demás, las carpetas abiertas por el camino.
+    let mut pila: Vec<i32> = vec![fd];
+    let mut saltos = 0;
+    let r = loop {
+        let cur = *pila.last().unwrap();
+        let Some(nombre) = pend.pop_front() else {
+            break abrir_uno(cur, ".", flags, mode);
+        };
+        if nombre == ".." {
+            if pila.len() == 1 {
+                break Err(libc::EXDEV);
+            }
+            unsafe { libc::close(pila.pop().unwrap()) };
+            continue;
+        }
+        if let Some(destino) = leer_enlace(cur, &nombre) {
+            saltos += 1;
+            if saltos > 40 {
+                break Err(libc::ELOOP);
+            }
+            if destino.starts_with('/') {
+                break Err(libc::EXDEV);
+            }
+            for t in trozos(&destino).into_iter().rev() {
+                pend.push_front(t);
+            }
+            continue;
+        }
+        let ultimo = pend.is_empty();
+        let fl = if ultimo { flags | libc::O_NOFOLLOW } else { libc::O_RDONLY | libc::O_DIRECTORY | libc::O_NOFOLLOW };
+        match abrir_uno(cur, &nombre, fl, mode) {
+            Ok(n) if !es_lo_mismo(n, cur, &nombre) => {
+                unsafe { libc::close(n) };
+                break Err(libc::EXDEV);
+            }
+            Ok(n) if ultimo => break Ok(n),
+            Ok(n) => pila.push(n),
+            Err(e) => break Err(e),
+        }
+    };
+    for &d in &pila[1..] {
+        unsafe { libc::close(d) };
+    }
+    r
+}
+
+/// `openat` de un solo nombre (o "."), con los errores de salir de la carpeta como `EXDEV`.
+#[cfg(target_os = "wasi")]
+fn abrir_uno(fd: i32, nombre: &str, flags: i32, mode: u32) -> Result<i32, i32> {
+    let c = std::ffi::CString::new(nombre).map_err(|_| libc::EINVAL)?;
+    let r = unsafe { libc::openat(fd, c.as_ptr(), flags, mode) };
+    if r >= 0 {
+        return Ok(r);
+    }
+    let e = std::io::Error::last_os_error().raw_os_error().unwrap_or(libc::EIO);
+    Err(if e == libc::ENOTCAPABLE || e == libc::EPERM { libc::EXDEV } else { e })
+}
+
+/// ¿Es `abierto` lo que hay ahora con `nombre` en `fd`, y no un enlace?
+#[cfg(target_os = "wasi")]
+fn es_lo_mismo(abierto: i32, fd: i32, nombre: &str) -> bool {
+    let Ok(c) = std::ffi::CString::new(nombre) else { return false };
+    let (mut a, mut b) = unsafe { (std::mem::zeroed::<libc::stat>(), std::mem::zeroed::<libc::stat>()) };
+    let visto = unsafe { libc::fstat(abierto, &mut a) == 0 && libc::fstatat(fd, c.as_ptr(), &mut b, libc::AT_SYMLINK_NOFOLLOW) == 0 };
+    visto
+        && (b.st_mode & libc::S_IFMT) != libc::S_IFLNK
+        && a.st_dev == b.st_dev
+        && a.st_ino == b.st_ino
+}
+
+/// El destino de `nombre` dentro de `fd` si es un enlace.
+#[cfg(target_os = "wasi")]
+fn leer_enlace(fd: i32, nombre: &str) -> Option<String> {
+    let c = std::ffi::CString::new(nombre).ok()?;
+    let mut b = vec![0u8; 4096];
+    let n = unsafe { libc::readlinkat(fd, c.as_ptr(), b.as_mut_ptr() as *mut libc::c_char, b.len()) };
+    if n < 0 {
+        return None;
+    }
+    b.truncate(n as usize);
+    String::from_utf8(b).ok()
+}
 
 enum Fallo {
     Errno(i32),
@@ -48,12 +158,8 @@ fn abrir(fd: i32, ruta: &str, flags: i32, mode: u32) -> Result<OwnedFd, Fallo> {
     }
     let ruta = if ruta.is_empty() { "." } else { ruta };
     let c = std::ffi::CString::new(ruta).expect("sin NUL");
-    let how = OpenHow { flags: (flags | libc::O_CLOEXEC) as u64, mode: mode as u64, resolve: RESOLVE_BENEATH };
-    let r = unsafe { libc::syscall(libc::SYS_openat2, fd, c.as_ptr(), &how as *const OpenHow, std::mem::size_of::<OpenHow>()) };
-    if r < 0 {
-        return Err(Fallo::Errno(std::io::Error::last_os_error().raw_os_error().unwrap_or(libc::EIO)));
-    }
-    Ok(unsafe { OwnedFd::from_raw_fd(r as i32) })
+    let r = abrir_dentro(fd, &c, flags, mode).map_err(Fallo::Errno)?;
+    Ok(unsafe { OwnedFd::from_raw_fd(r) })
 }
 
 /// La clase de un fallo y su mensaje (para `Invalid`).
@@ -84,13 +190,13 @@ fn io(e: std::io::Error) -> Fallo {
 /// Abre la carpeta raíz de las llaves de disco (o `NO_EXISTE`).
 pub fn abrir_carpeta(ruta: &str) -> i32 {
     let Ok(c) = std::ffi::CString::new(ruta) else { return NO_EXISTE };
-    let r = unsafe { libc::open(c.as_ptr(), libc::O_PATH | libc::O_CLOEXEC) };
+    let r = unsafe { libc::open(c.as_ptr(), O_CARPETA) };
     if r < 0 { NO_EXISTE } else { r }
 }
 
 /// `restrict`: el descriptor de una carpeta de dentro, o `Err("R0007")` si sale.
 pub fn restringir(fd: i32, ruta: &str) -> Result<i32, &'static str> {
-    match abrir(fd, ruta, libc::O_PATH, 0) {
+    match abrir(fd, ruta, O_CARPETA, 0) {
         Ok(f) => Ok(std::os::fd::IntoRawFd::into_raw_fd(f)),
         Err(Fallo::Errno(libc::EXDEV)) => Err("R0007"),
         Err(_) => Ok(NO_EXISTE),
@@ -100,7 +206,7 @@ pub fn restringir(fd: i32, ruta: &str) -> Result<i32, &'static str> {
 /// # Safety
 /// `ruta` válido; `f` apunta a `fl` bytes.
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn pacto_restrict(fd: i32, ruta: *const Texto, linea: u32, col: u32, f: *const u8, fl: usize) -> i32 {
+pub unsafe extern "C" fn pacto_restrict(fd: i32, ruta: *const Texto, linea: u32, col: u32, f: *const u8, fl: u64) -> i32 {
     match restringir(fd, unsafe { (*ruta).como_str() }) {
         Ok(n) => n,
         Err(c) => trampa::trampa(c, "restrict no puede salir de la carpeta de la llave", linea, col, unsafe { crate::cad(f, fl) }),
@@ -126,23 +232,27 @@ pub unsafe extern "C" fn pacto_read_text(fd: i32, ruta: *const Texto, out: *mut 
 /// que es UTF-8 y aplica los saltos de línea universales de Python (`\r\n` y `\r` pasan a `\n`).
 fn leer_texto(mut f: std::fs::File) -> Result<Texto, Fallo> {
     // Un byte de más para que la lectura que ve el final no tenga que crecer.
+    // Una carpeta es "Is a directory" (Linux lo dice al leer; WASI diría "Bad file descriptor").
+    if f.metadata().is_ok_and(|m| m.is_dir()) {
+        return Err(Fallo::Errno(libc::EISDIR));
+    }
     let tam = f.metadata().map(|m| m.len() as usize).unwrap_or(0);
-    let mut t = Texto { ptr: crate::pacto_reserva(tam + 1), len: 0, cap: tam + 1 };
+    let mut t = Texto { ptr: crate::pacto_reserva(tam as u64 + 1), len: 0, cap: tam as u64 + 1 };
     loop {
         if t.len == t.cap {
             let cap = t.cap * 2;
             let q = crate::pacto_reserva(cap);
             unsafe {
-                std::ptr::copy_nonoverlapping(t.ptr, q, t.len);
+                std::ptr::copy_nonoverlapping(t.ptr, q, t.len as usize);
                 crate::pacto_libera(t.ptr);
             }
             t.ptr = q;
             t.cap = cap;
         }
-        let libre = unsafe { std::slice::from_raw_parts_mut(t.ptr.add(t.len), t.cap - t.len) };
+        let libre = unsafe { std::slice::from_raw_parts_mut(t.ptr.add(t.len as usize), (t.cap - t.len) as usize) };
         match f.read(libre) {
             Ok(0) => break,
-            Ok(n) => t.len += n,
+            Ok(n) => t.len += n as u64,
             Err(e) if e.kind() == std::io::ErrorKind::Interrupted => {}
             Err(e) => {
                 unsafe { crate::pacto_texto_libera(&t) };

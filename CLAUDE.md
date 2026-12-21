@@ -12,7 +12,7 @@ Responde en español. Francisco es el autor; antes hizo DashOS (micronúcleo en 
 
 - `pacto-arquitectura.md`: visión general del lenguaje (niveles de verificación, backends, compilador como profesor).
 - `especificacion-pacto-0.2.md`: especificación de 0.2, la que implementa el compilador de Rust. Es la fuente de verdad del lenguaje.
-- `especificacion-pacto-0.1.md`: especificación de 0.1, la que implementa el prototipo de Python.
+- `especificacion-pacto-0.1.md`: especificación de 0.1, la que implementaba el prototipo de Python (quitado en F4).
 - `aliadaos-arquitectura.md`: arquitectura del sistema operativo, modos de uso, constelación de dispositivos, modelo de negocio.
 
 ## Decisiones tomadas
@@ -45,47 +45,29 @@ Decidido el 2026-12-18: el lenguaje se diseña para la IA y el procesador (nadie
 ```
 cd compilador && cargo build --release   # deja target/release/pacto (y libpacto_rt.a)
 cd compilador && cargo test              # paridad con el prototipo (oros), compilados y pruebas propias
-compilador/oro/generar.sh                # regenera los oros con el prototipo (tras cambiar el lenguaje 0.1)
-pacto build programa.pacto [-o SALIDA] [--target x86_64|aarch64] [--emit-llvm]   # ejecutable nativo
+cd compilador && cargo tareas probar     # todo: cargo test y el patio en Chrome sin ventana; deben pasar
+cd compilador && cargo tareas patio      # regenera patio/index.html y patio/pacto.wasm
+cd compilador && cargo tareas estudio    # regenera estudio/datos.json y estudio/index.html
+pacto build programa.pacto [-o SALIDA] [--target x86_64|aarch64|wasm32-wasip1] [--emit-llvm]
 bancos/medir.sh                          # Pacto contra C, C afinado y Rust; escribe bancos/RESULTADOS.md
 ```
 
 - F1 (hecha): `pacto` en Rust con las mismas órdenes, mensajes, códigos de salida y JSON que el prototipo, byte a byte. Crates `sintaxis` (léxico, analizador, AST, formato), `comprobar` (comprobador y modelo) y `ejecutar` (intérprete sobre el AST, con llaves, contratos y traza); `pacto` es el binario.
-- `oro/casos/` guarda lo que responde el prototipo a 63 programas (ejemplos, fallos y `oro/extra/`, uno por código de error); `pacto/tests/paridad.rs` los compara.
+- `oro/casos/` guarda lo que respondía el prototipo a 63 programas (ejemplos, fallos y `oro/extra/`, uno por código de error); `pacto/tests/paridad.rs` los compara. Desde F4 son fijos: el prototipo y `generar.sh` ya no están.
 - F2 (hecha): `pacto build` compila a un ejecutable nativo. Crates `mir` (MIR con las comprobaciones como instrucciones; antes, `comprobar/src/tipado.rs` da los tipos de cada expresión), `llvm` (LLVM IR como texto, que compila `clang -O2`) y `rt` (`libpacto_rt.a`: texto, listas, llaves con `openat2` y `RESOLVE_BENEATH`, trampas con los mensajes del intérprete). Necesita `clang` (`PACTO_CLANG` añade opciones, como `-fsanitize=address`; `PACTO_RT` señala la biblioteca; `PACTO_RT_CONTAR=1` escribe al salir las reservas vivas y las hechas). Lo compilado da lo mismo que `pacto run` en los casos del oro, salvo dos a propósito: no hay R0010 (bucle sin fin) y el desbordamiento se comprueba en cada operación, no solo en las fronteras. Los avisos los escribe `pacto build`.
 - F3.1 (hecha): `pacto build` quita las comprobaciones que demuestra (`mir/src/demostrar.rs`: intervalos y hechos `a < b` entre locales y largos de listas, de condiciones, `len()`, `requires` y refinados); `pacto modelo programa.pacto --comprobaciones` dice cuántas quitó y cuáles quedan. Los préstamos `ref` llevan `noalias readonly`. Plan de F3 en cuatro subfases en `docs/superpowers/plans/2026-12-19-compilador-f3-1-comprobaciones.md`.
 - F3.2 (hecha): `F32` y `F64` (IEEE 754, sin `fast-math`) en el comprobador, el intérprete y `pacto build`; el prototipo de Python no los entiende. Sus programas de prueba están en `compilador/oro/flotante/` con su `.esperado`; `bancos/mandel/` mide un cálculo en `F64` (a la par de C). `Array[T, N]` pasa a F3.4, con `alloc`.
 - F3.3 (hecha): nada se copia sin decirlo. `lines`/`split`/`trim` dan vistas (texto con `cap` 0 que apunta al original), leer un campo lo mueve o es E0506 (`ref` o `.copy()`), `let x = ref lugar`, `.copy()` y regiones (`fn f['a](x: ref['a] T) -> ref['a] T`; un `Text` prestado vuelve como vista, lo demás como puntero). Solo en Rust; el prototipo sigue copiando. Programas en `compilador/oro/vistas/`; `mir/tests/copias.rs` comprueba que la MIR solo copia lo que dice `.copy()`.
 - F3.4 (hecha): Pacto 0.2 (`docs/especificacion-pacto-0.2.md`). Reservar memoria es el efecto `alloc`, sin llave: una función sin él no reserva (`comprobar/tests/alloc.rs`; `print` de números y `Bool` escribe desde la pila); el prototipo acepta el nombre pero no comprueba la regla. `Array[T, N]` en la pila, de tipos que se copian (`oro/arrays/`). La cabecera de una lista prestada con `ref` se lee una vez al entrar, y un `for` lee el largo una vez; nada de `!invariant.load`, que tras meter la función en otra sería comportamiento indefinido. Con `mut` no se hace: en `ordenar` dejaba a LLVM sin registros y salía un 3–6 % más lento.
-- ARM64: `--target aarch64` necesita `gcc-aarch64-linux-gnu`, `libc6-dev-arm64-cross` (o `PACTO_SYSROOT`) y `lld`; `qemu-user` para probarlo (`aarch64_da_lo_mismo`; `probar.py` la salta si falta).
+- ARM64: `--target aarch64` necesita `gcc-aarch64-linux-gnu`, `libc6-dev-arm64-cross` (o `PACTO_SYSROOT`) y `lld`; `qemu-user` para probarlo (`aarch64_da_lo_mismo`; `cargo tareas probar` la salta si falta). En shiva falta.
 - `bancos/`: cuatro pruebas (csv, ordenar, palabras, mandel) en Pacto, C, C afinado y Rust. Tras F3.4, con las comprobaciones que no demuestra, Pacto queda en 0,69× (csv), 1,08× (ordenar), 1,04× (palabras) y 0,99× (mandel) de `clang -O2` con el mismo algoritmo: media 0,94× (cifras en `bancos/RESULTADOS.md`).
-- Siguen en Python hasta F4: el patio, el estudio y `probar.py`. F3 trajo la semántica 0.2.
+- F4 (hecha): sin Python en el repositorio. `pacto build --target wasm32-wasip1` da un `.wasm` de WASI (la libc de WASI, de `rustup target add wasm32-wasip1`, `/usr/share/wasi-sysroot` o `PACTO_WASI_SYSROOT`); `wasm_da_lo_mismo` lo prueba con el WASI de node (`pacto/tests/wasi.mjs`; node de `PATH`, de nvm o `PACTO_NODE`). El runtime habla con lo compilado en longitudes de 64 bits también en WASM, y allí recorre las rutas nombre a nombre: el WASI de node sigue enlaces que salen de la carpeta aunque se le pida `O_NOFOLLOW`. El patio corre `pacto` compilado a `wasm32-wasip1` con un WASI propio en el worker; las tareas del repositorio están en el crate `tareas` (`cargo tareas …`, alias en `compilador/.cargo/config.toml`). Plan en `docs/superpowers/plans/2026-12-21-compilador-f4-sin-python.md`.
 
-## El prototipo (Python 3, sin dependencias)
+## El resto del repositorio
 
-```
-python3 -m pacto check   archivo.pacto [--json]
-python3 -m pacto run     archivo.pacto [--json] [--root CARPETA] [--deny LLAVE]
-python3 -m pacto resumen archivo.pacto
-python3 -m pacto explica archivo.pacto
-python3 -m pacto modelo  archivo.pacto
-python3 -m pacto traza   archivo.pacto [--root CARPETA] [--stdin]
-python3 probar.py                 # 27 casos (26 + cargo test del compilador); deben pasar todos
-python3 estudio/construir.py      # regenera estudio/datos.json
-python3 patio/construir.py        # regenera patio/index.html (el patio de juegos)
-```
-
-Después de cambiar `estudio/plantilla.html` o los datos, se genera `estudio/index.html` sustituyendo `/*DATOS*/` por el contenido de `datos.json` (escapando `</`).
-
-Estructura:
-- `pacto/sintaxis.py`: léxico y analizador (AST con `Node`).
-- `pacto/comprobador.py`: efectos, llaves, modos de paso, mutabilidad, movimientos, préstamos, `match` exhaustivo, tipos cuando se conocen.
-- `pacto/interprete.py`: intérprete con contratos, llaves limitadas a carpeta y traza de eventos.
-- `pacto/modelo.py`: modelo del programa y explicaciones en español (sin IA).
-- `pacto/formato.py`: imprime nodos como texto.
 - `ejemplos/` (6 que funcionan; `saludo.pacto` lee por teclado), `fallos/` (19 que ponen a prueba las reglas), `datos/` (datos de ejemplo).
-- `estudio/`: Pacto Estudio, interfaz visual (mapa de llaves, depurador por eventos, explicaciones, vista en español).
-- `patio/`: patio de juegos en el navegador. El paquete `pacto/` corre sin cambios en Pyodide (v314.0.8) dentro de un worker de módulo. Pyodide se sirve junto a la página, en `patio/pyodide/` (fuera de git): `construir.py` lo baja una vez y compara cada fichero con su SHA-256 fijado; una CSP impide cargar código de otros sitios. Hay que abrirlo por HTTP (`python3 -m http.server` en `patio/`), no como fichero; `construir.py` mete en `index.html` el código Python, los ejemplos y un disco virtual (`datos/` y `secreto.txt`). Comprueba mientras se escribe, ejecuta con Ctrl+Enter, deja negar llaves, para un bucle sin fin a los 8 s con R0010 y su línea (si Python no contesta, un vigilante lo mata a los 12 s; `node patio/probar.mjs`, también desde `probar.py`, lo prueba en Chrome sin ventana) y comparte el código en el enlace (`#codigo=` comprimido). Hay que regenerarlo tras tocar `pacto/`, los ejemplos o `patio/plantilla.html`. El navegador lo usa a través de `trace_src` en `pacto/__main__.py`.
+- `estudio/`: Pacto Estudio, interfaz visual (mapa de llaves, depurador por eventos, explicaciones, vista en español). `cargo tareas estudio` graba las ejecuciones con `pacto traza` y mete los datos en `index.html` (sustituye `/*DATOS*/` de la plantilla).
+- `patio/`: patio de juegos en el navegador. `pacto.wasm` (el binario `pacto` compilado a `wasm32-wasip1`, fuera de git) corre en un worker con un WASI propio de la plantilla: un disco en memoria (`datos/` y `secreto.txt`), la entrada y la salida en búferes; cada petición es una instancia nueva de `pacto traza` (`--sin-ejecutar` para comprobar mientras se escribe). Una CSP impide cargar código de otros sitios y hay que abrirlo por HTTP, no como fichero. Comprueba mientras se escribe, ejecuta con Ctrl+Enter, deja negar llaves, para un bucle sin fin a los 8 s con R0010 y su línea (si no contesta, un vigilante mata el worker a los 12 s) y comparte el código en el enlace (`#codigo=` comprimido). En el navegador la pila la pone V8 (unos 400 KB en un worker de Chrome): el intérprete compilado a WASM cuenta las expresiones anidadas y a las 500 para con R0009 y su línea. `node patio/probar.mjs` lo prueba en Chrome sin ventana. Hay que regenerarlo (`cargo tareas patio`) tras tocar el compilador, los ejemplos o `patio/plantilla.html`.
 
 - `vision/`: maquetas de la interfaz para entender y diseñar sistemas sin leer código (1-mapa, 2-dato, 3-ciudad, 4-conversacion, 5-revision) e `index.html`, que las compara y propone juntarlas sobre un modelo del sistema común. Datos inventados; cada una está publicada como artefacto.
 
@@ -101,15 +83,14 @@ Estructura:
   - Todo lo nuevo va en Rust (decisión de Francisco). `servidor.py`, `nucleo.py` y `extraer_django.py` son la versión en Python, de referencia; el extractor de Django ya corre en Rust (`nucleo::django`, `pactocode --django RUTA`) y una prueba comprueba que da lo mismo.
   - `pactocode/UX.md` lleva el diseño de la experiencia, el catálogo de capacidades y los temas hechos y pendientes.
   - `python3 pactocode/construir.py` genera `pactocode.html`, suelta y sin servidor.
-  - Paquetes (decidido el 2026-12-16): .deb, AppImage y pacman (.pkg.tar.zst) en GitHub Releases, sin repositorios apt/AUR; Flatpak aplazado (el aislamiento impide lanzar claude, la shell, ssh y git). Los compila `.github/workflows/release.yml` al subir una etiqueta `vX.Y.Z` (versión en `app/Cargo.toml` y `app/escritorio/tauri.conf.json`): Ubuntu 22.04 por la glibc y `makepkg` en Arch. `app/escritorio/empaquetar/` lleva el servicio de usuario, `preparar.sh` (copia el prototipo de Pacto en el paquete) y `renombrar-deb.sh`. Instalado, PactoCode lee de `/usr/share/pactocode` (`main.rs`, `instalado()`), abre las consolas en la carpeta personal (`Estado::carpeta_propia`) y usa el prototipo de `PACTOCODE_PROTOTIPO` para los `.pacto` sueltos. shiva (CachyOS) es la máquina que lo usa instalado.
+  - Paquetes (decidido el 2026-12-16): .deb, AppImage y pacman (.pkg.tar.zst) en GitHub Releases, sin repositorios apt/AUR; Flatpak aplazado (el aislamiento impide lanzar claude, la shell, ssh y git). Los compila `.github/workflows/release.yml` al subir una etiqueta `vX.Y.Z` (versión en `app/Cargo.toml` y `app/escritorio/tauri.conf.json`): Ubuntu 22.04 por la glibc y `makepkg` en Arch. `app/escritorio/empaquetar/` lleva el servicio de usuario, `preparar.sh` (copia el binario `pacto` en el paquete; hasta F4 también el prototipo) y `renombrar-deb.sh`. Instalado, PactoCode lee de `/usr/share/pactocode` (`main.rs`, `instalado()`), abre las consolas en la carpeta personal (`Estado::carpeta_propia`) y usa el prototipo de `PACTOCODE_PROTOTIPO` para los `.pacto` sueltos. shiva (CachyOS) es la máquina que lo usa instalado.
   - Temas: claro, oscuro verde y oscuro amarillo (selector en la barra de arriba, `localStorage` de cada PactoCode), para distinguir los de shiva y pegaso abiertos a la vez.
 
-Límites conocidos del prototipo: inferencia de tipos parcial; desbordamiento comprobado en las fronteras; leer un campo copia. De los dos: un archivo por programa; niveles 2 y 3 se comportan como el 1; sin `pacto fmt`.
+Límites conocidos del compilador: un archivo por programa; niveles 2 y 3 se comportan como el 1; sin `pacto fmt`.
 
 ## Siguientes pasos posibles
 
-1. Publicar el patio de juegos (`patio/index.html` y `patio/pyodide/`, estáticos) y preparar el Show HN.
+1. Publicar el patio de juegos (`patio/index.html` y `patio/pacto.wasm`, estáticos) y preparar el Show HN.
 2. Desarrollo visual en el estudio: crear funciones como fichas, arrastrar llaves, contratos como frases.
 3. Pacto 0.2: módulos con `use` y hashes de contenido, rasgos y genéricos de usuario, o pruebas por propiedades (nivel 2).
-4. Compilador en Rust: F3, semántica 0.2 (regiones, vistas sin copia) para acercarse a C afinado.
-5. Comprobar las marcas "ALIADA" y "PACTO" en TMview (clases 9 y 42) antes de anunciar.
+4. Comprobar las marcas "ALIADA" y "PACTO" en TMview (clases 9 y 42) antes de anunciar.

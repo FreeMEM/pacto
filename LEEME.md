@@ -1,42 +1,53 @@
-# Pacto 0.1 — prototipo
+# Pacto
 
-Prototipo del lenguaje Pacto en Python 3 (sin dependencias). Sirve para probar el diseño; el compilador definitivo se escribirá en Rust.
+Un lenguaje que escribe una IA y revisa una persona: la persona lee el *qué* (firma, efectos, llaves, contratos) y la máquina demuestra el *cómo*. La especificación vigente es [la 0.2](docs/especificacion-pacto-0.2.md).
+
+El compilador está en Rust, en `compilador/`. Compila a ejecutables de x86-64 y ARM64 y a WebAssembly con WASI, con LLVM a través de `clang`.
 
 ## Uso
 
 ```
-python3 -m pacto check   programa.pacto [--json]
-python3 -m pacto run     programa.pacto [--json] [--root CARPETA] [--deny LLAVE]
-python3 -m pacto resumen programa.pacto
-python3 -m pacto explica programa.pacto
-python3 -m pacto modelo  programa.pacto
-python3 -m pacto traza   programa.pacto [--root CARPETA]
-python3 probar.py
-python3 estudio/construir.py   # regenera los datos de Pacto Estudio
-python3 patio/construir.py     # regenera el patio de juegos (patio/index.html)
+cd compilador && cargo build --release      # deja target/release/pacto
+
+pacto check   programa.pacto [--json]
+pacto run     programa.pacto [--json] [--root CARPETA] [--deny LLAVE ...] [--limite SEGUNDOS]
+pacto resumen programa.pacto
+pacto explica programa.pacto
+pacto modelo  programa.pacto [--comprobaciones]
+pacto traza   programa.pacto [--root CARPETA] [--deny LLAVE ...] [--stdin] [--sin-ejecutar]
+pacto build   programa.pacto [-o SALIDA] [--target x86_64|aarch64|wasm32-wasip1] [--emit-llvm]
 ```
 
-- `check` comprueba sin ejecutar: efectos, llaves, préstamos, `match` exhaustivo y tipos cuando se conocen.
-- `run` comprueba y ejecuta, con los contratos activos (nivel 1 o más).
+- `check` comprueba sin ejecutar: efectos, llaves, préstamos, `match` exhaustivo y tipos.
+- `run` comprueba y ejecuta con el intérprete, con los contratos activos (nivel 1 o más).
 - `resumen` muestra las llaves que pide `main` y la firma de cada función.
 - `explica` describe en español cada función a partir de su firma y sus contratos, sin IA.
 - `modelo` y `traza` dan en JSON el modelo del programa y los eventos de una ejecución.
-- `--json` da los diagnósticos en JSON, para agentes.
-- `--root` es la carpeta a la que llegan las llaves de disco (por defecto, la actual).
-- `--deny FsRead` simula que el sistema niega una llave.
+- `build` compila a un ejecutable, que acepta `--root` y `--deny` como `run`. Con `--target wasm32-wasip1` da un `.wasm` para un entorno WASI con la carpeta abierta: `wasmtime --dir . programa.wasm`.
+- `--json` da los diagnósticos en JSON, para agentes. `--root` es la carpeta a la que llegan las llaves de disco (por defecto, la actual). `--deny FsRead` simula que el sistema niega una llave.
 
-Ejecuta los ejemplos desde esta carpeta, por ejemplo: `python3 -m pacto run ejemplos/gastos.pacto`.
+Ejecuta los ejemplos desde esta carpeta, por ejemplo: `compilador/target/release/pacto run ejemplos/gastos.pacto`.
+
+## Tareas del repositorio
+
+Desde `compilador/`:
+
+```
+cargo tareas probar    # todas las pruebas: cargo test y el patio en Chrome sin ventana
+cargo tareas patio     # patio/index.html y patio/pacto.wasm
+cargo tareas estudio   # estudio/datos.json y estudio/index.html
+```
+
+`probar` salta, diciéndolo, lo que necesita algo que falta: ARM64 (la libc de aarch64 y qemu) y WASM y el patio (node 20 o más, y Chrome o Chromium para el patio).
 
 ## Contenido
 
-- `pacto/sintaxis.py`: analizador léxico y sintáctico.
-- `pacto/comprobador.py`: comprobaciones estáticas.
-- `pacto/interprete.py`: intérprete con contratos y llaves.
-- `ejemplos/`: cinco programas que funcionan.
-- `fallos/`: trece programas que ponen a prueba las reglas.
+- `compilador/`: el compilador (sintaxis, comprobador, intérprete, MIR, LLVM y la biblioteca de ejecución) y sus pruebas. `compilador/oro/casos/` guarda lo que respondía el prototipo en Python a cada programa: el compilador sigue dando lo mismo.
+- `ejemplos/`: programas que funcionan. `fallos/`: programas que ponen a prueba las reglas.
+- `patio/`: patio de juegos. El compilador, compilado a WebAssembly (`pacto.wasm`), corre en el navegador con un disco en memoria. Para probarlo en local, sirve la carpeta con cualquier servidor web y abre su dirección.
 - `estudio/`: Pacto Estudio, la interfaz visual (`index.html` se genera desde `plantilla.html` y `datos.json`).
-- `patio/`: patio de juegos. El prototipo corre en el navegador con Pyodide; `index.html` es una sola página estática que se genera desde `plantilla.html`. Para probarlo en local: `python3 -m http.server -d patio` y abre la dirección que indica.
-- `probar.py`: ejecuta los 18 y comprueba el resultado esperado.
+- `bancos/`: Pacto contra C y Rust (`bancos/medir.sh`).
+- `docs/`: especificaciones y arquitectura.
 
 ## Licencia
 

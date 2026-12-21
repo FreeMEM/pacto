@@ -19,7 +19,7 @@ fn biblioteca(destino: Destino) -> Option<PathBuf> {
 /// y en la carpeta `release` hermana (lo que deja `cargo build --release -p pacto-rt`, también para el `pacto` de
 /// depuración); para cualquier destino, en `target/<triple>/release`.
 fn candidatos(dir: &Path, destino: Destino) -> Vec<PathBuf> {
-    let triple = destino.triple();
+    let triple = destino.de_cargo();
     let mut cand = Vec::new();
     if destino == Destino::nativo() {
         cand.push(dir.join("libpacto_rt.a"));
@@ -35,7 +35,24 @@ pub fn sysroot_gnu(destino: Destino) -> &'static str {
     match destino {
         Destino::Aarch64 => "aarch64-linux-gnu",
         Destino::X86_64 => "x86_64-linux-gnu",
+        Destino::Wasm32 => "wasm32-wasip1",
     }
+}
+
+/// La libc de WASI: `PACTO_WASI_SYSROOT` (un sysroot de wasi-sdk o de wasi-libc), la del sistema si está, o la
+/// que trae el destino `wasm32-wasip1` de Rust (`rustup target add wasm32-wasip1`). Devuelve la carpeta donde están
+/// `crt1-command.o` y `libc.a`.
+fn libc_wasi() -> Option<PathBuf> {
+    let en = |raiz: PathBuf| [raiz.join("lib/wasm32-wasip1"), raiz.join("lib/wasm32-wasi"), raiz.clone()]
+        .into_iter().find(|d| d.join("crt1-command.o").is_file() && d.join("libc.a").is_file());
+    if let Some(p) = std::env::var_os("PACTO_WASI_SYSROOT") {
+        return en(PathBuf::from(p));
+    }
+    if let Some(d) = en(PathBuf::from("/usr/share/wasi-sysroot")) {
+        return Some(d);
+    }
+    let o = Command::new("rustc").args(["--print", "target-libdir", "--target", "wasm32-wasip1"]).output().ok()?;
+    en(PathBuf::from(String::from_utf8_lossy(&o.stdout).trim()).join("self-contained"))
 }
 
 pub fn build(argv: &[String]) -> ExitCode {
@@ -54,7 +71,7 @@ pub fn build(argv: &[String]) -> ExitCode {
             "--target" => {
                 let n = argv.get(i + 1).cloned().unwrap_or_default();
                 let Some(d) = Destino::de_nombre(&n) else {
-                    eprintln!("destino desconocido '{n}': usa x86_64 o aarch64");
+                    eprintln!("destino desconocido '{n}': usa x86_64, aarch64 o wasm32-wasip1");
                     return ExitCode::from(2);
                 };
                 destino = d;
@@ -113,7 +130,7 @@ pub fn build(argv: &[String]) -> ExitCode {
         return ExitCode::from(2);
     }
     let Some(rt) = biblioteca(destino) else {
-        let t = if destino == Destino::nativo() { String::new() } else { format!(" --target {}", destino.triple()) };
+        let t = if destino == Destino::nativo() { String::new() } else { format!(" --target {}", destino.de_cargo()) };
         eprintln!("no encuentro libpacto_rt.a para {}: constrúyela con 'cargo build --release -p pacto-rt{t}' (o indica su ruta en PACTO_RT)", destino.triple());
         return ExitCode::from(2);
     };
@@ -124,7 +141,17 @@ pub fn build(argv: &[String]) -> ExitCode {
     }
     let mut cmd = Command::new("clang");
     cmd.arg("-O2").arg(format!("--target={}", destino.triple())).arg("-Wno-override-module").arg(&tmp).arg(&rt).arg("-o").arg(&salida_a);
-    if destino != Destino::nativo() {
+    if destino == Destino::Wasm32 {
+        // WASI: la libc va a mano (clang no sabe dónde está la de Rust) y sin las bibliotecas de clang: las
+        // funciones de ayuda que pida LLVM (aritmética de 128 bits) las trae libpacto_rt.a. La pila, 8 MB. Sin la
+        // información de depuración de la biblioteca estándar de Rust: 77 KB en vez de 2 MB.
+        let Some(libc) = libc_wasi() else {
+            eprintln!("para compilar para wasm32-wasip1 falta la libc de WASI: 'rustup target add wasm32-wasip1', el paquete wasi-libc o PACTO_WASI_SYSROOT");
+            let _ = std::fs::remove_file(&tmp);
+            return ExitCode::from(2);
+        };
+        cmd.args(["-nostdlib", "-Wl,-z,stack-size=8388608", "-Wl,--strip-debug"]).arg(libc.join("crt1-command.o")).arg(libc.join("libc.a"));
+    } else if destino != Destino::nativo() {
         // Compilación cruzada: la libc del destino y lld, que enlaza para cualquier arquitectura. Con los paquetes
         // de Debian/Ubuntu, clang encuentra solo la libc (/usr/<triple>) y el GCC cruzado (/usr/lib/gcc-cross);
         // con --sysroot dejaría de ver el segundo (crtbeginS.o, libgcc). PACTO_SYSROOT es para otra libc.
@@ -134,6 +161,7 @@ pub fn build(argv: &[String]) -> ExitCode {
             let paquete = match destino {
                 Destino::Aarch64 => "gcc-aarch64-linux-gnu libc6-dev-arm64-cross",
                 Destino::X86_64 => "gcc-x86-64-linux-gnu libc6-dev-amd64-cross",
+                Destino::Wasm32 => unreachable!(),
             };
             eprintln!("para compilar para {} falta su libc en {sysroot}: instala {paquete} (o indica otra en PACTO_SYSROOT)", destino.triple());
             let _ = std::fs::remove_file(&tmp);
@@ -147,7 +175,9 @@ pub fn build(argv: &[String]) -> ExitCode {
     if let Ok(extra) = std::env::var("PACTO_CLANG") {
         cmd.args(extra.split_whitespace());
     }
-    cmd.args(["-lm", "-ldl", "-lpthread"]);
+    if destino != Destino::Wasm32 {
+        cmd.args(["-lm", "-ldl", "-lpthread"]);
+    }
     let r = cmd.output();
     let _ = std::fs::remove_file(&tmp);
     match r {

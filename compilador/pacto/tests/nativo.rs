@@ -205,7 +205,7 @@ fn como_el_caso(caso: &Path, bin: &Path, avisos: &str, raiz_f14: Option<&Path>) 
     (!dif.is_empty()).then(|| format!("{programa} ({que})\n{}", dif.join("\n")))
 }
 
-/// La carpeta con enlaces que necesita f14, como la monta `generar.sh` (y `paridad.rs`).
+/// La carpeta con enlaces que necesita f14, como la monta `paridad.rs`.
 fn raiz_f14() -> PathBuf {
     let r = scratch().join("raiz_f14");
     let _ = std::fs::remove_dir_all(&r);
@@ -305,19 +305,23 @@ fn trampas_de_enteros() {
     assert!(mal.is_empty(), "{}", mal.join("\n"));
 }
 
-/// La biblioteca de ejecución para aarch64, en `target/rt-pruebas/aarch64-unknown-linux-gnu`.
-fn biblioteca_aarch64() -> &'static Path {
-    static RT: OnceLock<PathBuf> = OnceLock::new();
-    RT.get_or_init(|| {
-        let compilador = repo().join("compilador");
-        let destino = compilador.join("target/rt-pruebas");
-        let cargo = std::env::var("CARGO").unwrap_or_else(|_| "cargo".into());
-        let o = Command::new(cargo).args(["build", "--release", "-q", "-p", "pacto-rt", "--target", "aarch64-unknown-linux-gnu"])
-            .env("CARGO_TARGET_DIR", &destino).current_dir(&compilador).output().unwrap();
-        assert!(o.status.success(), "no se pudo construir pacto-rt para aarch64 (¿rustup target add aarch64-unknown-linux-gnu?): {}",
-                String::from_utf8_lossy(&o.stderr));
-        destino.join("aarch64-unknown-linux-gnu/release/libpacto_rt.a")
-    })
+/// La biblioteca de ejecución para otro destino de cargo, en `target/rt-pruebas/<destino>` (una vez por destino).
+fn biblioteca_destino(destino: &'static str) -> &'static Path {
+    static RT: std::sync::Mutex<Vec<(&'static str, &'static Path)>> = std::sync::Mutex::new(Vec::new());
+    let mut hechas = RT.lock().unwrap();
+    if let Some((_, p)) = hechas.iter().find(|(d, _)| *d == destino) {
+        return p;
+    }
+    let compilador = repo().join("compilador");
+    let carpeta = compilador.join("target/rt-pruebas");
+    let cargo = std::env::var("CARGO").unwrap_or_else(|_| "cargo".into());
+    let o = Command::new(cargo).args(["build", "--release", "-q", "-p", "pacto-rt", "--target", destino])
+        .env("CARGO_TARGET_DIR", &carpeta).current_dir(&compilador).output().unwrap();
+    assert!(o.status.success(), "no se pudo construir pacto-rt para {destino} (¿rustup target add {destino}?): {}",
+            String::from_utf8_lossy(&o.stderr));
+    let p: &'static Path = Box::leak(carpeta.join(destino).join("release/libpacto_rt.a").into_boxed_path());
+    hechas.push((destino, p));
+    p
 }
 
 /// Los programas de los casos run (con check correcto).
@@ -355,7 +359,7 @@ fn aarch64_compila_a_objeto() {
 }
 
 /// La prueba de la Tarea 6 con `--target aarch64`, ejecutada con qemu. Necesita la libc de aarch64 y qemu-user:
-/// sin ellos falla diciendo qué instalar.
+/// si faltan, falla diciendo qué instalar (`cargo tareas probar` la salta).
 #[test]
 fn aarch64_da_lo_mismo() {
     let sysroot = Path::new("/usr/aarch64-linux-gnu");
@@ -368,20 +372,58 @@ fn aarch64_da_lo_mismo() {
         falta.push("qemu-aarch64 (sudo apt install qemu-user)");
     }
     assert!(falta.is_empty(), "para probar ARM64 falta: {}", falta.join("; "));
-    let rt = biblioteca_aarch64();
+    // Un envoltorio que lanza el binario bajo qemu con la libc de aarch64.
+    otro_destino_da_lo_mismo("aarch64", biblioteca_destino("aarch64-unknown-linux-gnu"), |bin| {
+        format!("exec qemu-aarch64 -L {} {} \"$@\"", sysroot.display(), bin.display())
+    });
+}
+
+/// Lo mismo con `--target wasm32-wasip1`, ejecutado en el WASI de node (`tests/wasi.mjs`). Necesita node 20 o más
+/// (`PACTO_NODE`, el de `PATH` o el más nuevo de nvm) y el destino de Rust (`rustup target add wasm32-wasip1`), que
+/// trae la libc de WASI.
+#[test]
+fn wasm_da_lo_mismo() {
+    let node = node().expect("para probar WASM falta node 20 o más (en PATH, en nvm o en PACTO_NODE)");
+    let mjs = repo().join("compilador/pacto/tests/wasi.mjs");
+    otro_destino_da_lo_mismo("wasm32-wasip1", biblioteca_destino("wasm32-wasip1"), |bin| {
+        format!("exec {} --no-warnings {} {} \"$@\"", node.display(), mjs.display(), bin.display())
+    });
+}
+
+/// node: `PACTO_NODE`, el de `PATH` o el más nuevo de `~/.nvm`.
+fn node() -> Option<PathBuf> {
+    if let Some(p) = std::env::var_os("PACTO_NODE") {
+        return Some(PathBuf::from(p));
+    }
+    if Command::new("node").arg("--version").output().is_ok_and(|o| o.status.success()) {
+        return Some(PathBuf::from("node"));
+    }
+    let nvm = Path::new(&std::env::var("HOME").ok()?).join(".nvm/versions/node");
+    let mut vs: Vec<(Vec<u32>, PathBuf)> = std::fs::read_dir(nvm).ok()?.flatten()
+        .map(|e| (e.file_name().to_string_lossy().trim_start_matches('v').split('.').filter_map(|n| n.parse().ok()).collect(), e.path().join("bin/node")))
+        .filter(|(_, p)| p.is_file()).collect();
+    vs.sort();
+    vs.pop().map(|(_, p)| p)
+}
+
+/// Compila cada programa de los oros (y los de `flotante`, `vistas` y `arrays`) para `destino` y comprueba que da
+/// lo mismo que el intérprete. `lanzar(bin)` es la línea de shell que ejecuta el binario con sus argumentos.
+fn otro_destino_da_lo_mismo(destino: &str, rt: &Path, lanzar: impl Fn(&Path) -> String) {
     let f14 = raiz_f14();
     let dir = scratch();
+    let compilar = |programa: &str| {
+        let bin = dir.join(format!("{}.{destino}", programa.replace('/', "__")));
+        let o = Command::new(env!("CARGO_BIN_EXE_pacto")).args(["build", programa, "--target", destino, "-o"]).arg(&bin)
+            .env("PACTO_RT", rt).current_dir(repo()).output().unwrap();
+        assert!(o.status.success(), "pacto build --target {destino} {programa}: {}", String::from_utf8_lossy(&o.stderr));
+        let envoltorio = bin.with_extension("sh");
+        std::fs::write(&envoltorio, format!("#!/bin/sh\n{}\n", lanzar(&bin))).unwrap();
+        std::fs::set_permissions(&envoltorio, std::os::unix::fs::PermissionsExt::from_mode(0o755)).unwrap();
+        (envoltorio, String::from_utf8_lossy(&o.stderr).into_owned())
+    };
     let mut distintos = Vec::new();
     for programa in programas_run() {
-        let bin = dir.join(format!("{}.aarch64", programa.replace('/', "__")));
-        let o = Command::new(env!("CARGO_BIN_EXE_pacto")).args(["build", &programa, "--target", "aarch64", "-o"]).arg(&bin)
-            .env("PACTO_RT", rt).current_dir(repo()).output().unwrap();
-        assert!(o.status.success(), "pacto build --target aarch64 {programa}: {}", String::from_utf8_lossy(&o.stderr));
-        let avisos = String::from_utf8_lossy(&o.stderr).into_owned();
-        // Un envoltorio que lanza el binario bajo qemu con la libc de aarch64.
-        let envoltorio = bin.with_extension("sh");
-        std::fs::write(&envoltorio, format!("#!/bin/sh\nexec qemu-aarch64 -L {} {} \"$@\"\n", sysroot.display(), bin.display())).unwrap();
-        std::fs::set_permissions(&envoltorio, std::os::unix::fs::PermissionsExt::from_mode(0o755)).unwrap();
+        let (envoltorio, avisos) = compilar(&programa);
         for o in ["run", "run_stdin", "run_deny"] {
             let caso = repo().join("compilador/oro/casos").join(programa.replace('/', "__")).join(o);
             let cabeza = format!("{programa} ({o})");
@@ -393,24 +435,21 @@ fn aarch64_da_lo_mismo() {
             }
         }
     }
-    // Los decimales (F3.2) y las vistas (F3.3), contra su `.esperado`: IEEE 754 sin `fast-math` da lo mismo en ARM64.
+    // Los decimales (F3.2) y las vistas (F3.3), contra su `.esperado`: IEEE 754 sin `fast-math` da lo mismo en todos.
     let mut flot: Vec<String> = ["flotante", "vistas", "arrays"].iter()
         .flat_map(|d| std::fs::read_dir(repo().join("compilador/oro").join(d)).unwrap())
         .map(|f| f.unwrap().path()).filter(|p| p.extension().is_some_and(|e| e == "pacto"))
         .map(|p| p.strip_prefix(repo()).unwrap().to_str().unwrap().to_string()).collect();
     flot.sort();
     for programa in flot {
-        let bin = dir.join(format!("{}.aarch64", programa.replace('/', "__")));
-        let o = Command::new(env!("CARGO_BIN_EXE_pacto")).args(["build", &programa, "--target", "aarch64", "-o"]).arg(&bin)
-            .env("PACTO_RT", rt).current_dir(repo()).output().unwrap();
-        assert!(o.status.success(), "pacto build --target aarch64 {programa}: {}", String::from_utf8_lossy(&o.stderr));
-        let o = Command::new("qemu-aarch64").arg("-L").arg(sysroot).arg(&bin).current_dir(repo()).output().unwrap();
+        let (envoltorio, _) = compilar(&programa);
+        let o = ejecutar(&envoltorio, &[], b"", &[]);
         let (out, err, codigo) = esperado(&repo().join(programa.replace(".pacto", ".esperado")));
         if String::from_utf8_lossy(&o.stdout) != out || String::from_utf8_lossy(&o.stderr) != err || o.status.code() != Some(codigo) {
             distintos.push(format!("{programa}: {}{}{:?}", String::from_utf8_lossy(&o.stdout), String::from_utf8_lossy(&o.stderr), o.status.code()));
         }
     }
-    assert!(distintos.is_empty(), "{} casos distintos en aarch64:\n{}", distintos.len(), distintos.join("\n"));
+    assert!(distintos.is_empty(), "{} casos distintos en {destino}:\n{}", distintos.len(), distintos.join("\n"));
 }
 
 /// Lo compilado con las comprobaciones demostradas quitadas da lo mismo que el intérprete, también la trampa del

@@ -1,4 +1,4 @@
-//! La orden `pacto`: check, run, resumen, explica, modelo y traza, como el prototipo de Python, y build (nativo).
+//! La orden `pacto`: check, run, resumen, explica, modelo y traza, como el prototipo de Python, y build (nativo o WASM).
 
 mod construir;
 mod salida;
@@ -16,8 +16,9 @@ pub const USO: &str = "Uso:
   pacto resumen programa.pacto
   pacto explica programa.pacto
   pacto modelo  programa.pacto [--comprobaciones]
-  pacto traza   programa.pacto [--root CARPETA] [--deny LLAVE ...] [--stdin] [--limite SEGUNDOS]
-  pacto build   programa.pacto [-o SALIDA] [--target x86_64|aarch64] [--emit-llvm]
+  pacto traza   programa.pacto [--root CARPETA] [--deny LLAVE ...] [--stdin] [--limite SEGUNDOS] [--sin-ejecutar]
+  pacto build   programa.pacto [-o SALIDA] [--target x86_64|aarch64|wasm32-wasip1] [--emit-llvm]
+  pacto --version
 
 --limite corta con R0010 el programa que pase de esos segundos sin terminar. run no tiene plazo si no se pide;
 traza, 10 s (como el patio de juegos).";
@@ -84,8 +85,9 @@ fn ejecutar(prog: &Programa, raiz: &str, negar: &[String], limite: Option<f64>, 
     (std::mem::take(&mut it.eventos), r)
 }
 
-/// `trace_src` del prototipo: comprueba, ejecuta si se puede y lo devuelve todo en un JSON.
-fn traza(path: &str, f: &Frente, raiz: &str, negar: &[String], entrada: String, limite: f64) -> Value {
+/// `trace_src` del prototipo: comprueba, ejecuta si se puede y lo devuelve todo en un JSON. Sin `correr` solo
+/// comprueba (`--sin-ejecutar`, lo que hace el patio mientras se escribe) y `codigo` queda `null` si no hay errores.
+fn traza(path: &str, f: &Frente, raiz: &str, negar: &[String], entrada: String, limite: f64, correr: bool) -> Value {
     let Some(prog) = &f.prog else {
         let diags: Vec<Value> = f.errores.iter().map(|e| salida::diag_json(e, path, "error")).collect();
         return json!({"archivo": path, "fuente": f.fuente, "modelo": null, "eventos": [], "salida": "", "diagnosticos": diags});
@@ -97,6 +99,8 @@ fn traza(path: &str, f: &Frente, raiz: &str, negar: &[String], entrada: String, 
     let mut out: Vec<u8> = Vec::new();
     let codigo: Value = if !f.errores.is_empty() {
         json!(1)
+    } else if !correr {
+        Value::Null
     } else {
         let (ev, r) = ejecutar(prog, raiz, negar, Some(limite), Box::new(&mut out), Box::new(std::io::Cursor::new(entrada.into_bytes())));
         eventos = ev;
@@ -129,16 +133,27 @@ fn comprobaciones(tipado: &pacto_comprobar::tipado::TPrograma) -> Value {
     json!({"quitadas": inf.quitadas, "quedan": quedan})
 }
 
+#[cfg(not(target_family = "wasm"))]
 fn main() -> ExitCode {
     // Pila grande: la recursión de Pacto llega a 2000 llamadas anidadas antes de cortar con R0009.
     let hilo = std::thread::Builder::new().stack_size(1 << 30).spawn(principal).expect("hilo principal");
     hilo.join().unwrap_or(ExitCode::from(101))
 }
 
+/// En WASM no hay hilos: la pila grande la fija el enlazador (`compilador/.cargo/config.toml`).
+#[cfg(target_family = "wasm")]
+fn main() -> ExitCode {
+    principal()
+}
+
 fn principal() -> ExitCode {
     let argv: Vec<String> = std::env::args().skip(1).collect();
     if argv.first().is_some_and(|a| a == "build") {
         return construir::build(&argv);
+    }
+    if argv.first().is_some_and(|a| a == "--version") {
+        println!("pacto {} (Pacto 0.2)", env!("CARGO_PKG_VERSION"));
+        return ExitCode::SUCCESS;
     }
     const ORDENES: [&str; 6] = ["check", "run", "resumen", "explica", "modelo", "traza"];
     if argv.len() < 2 || !ORDENES.contains(&argv[0].as_str()) {
@@ -185,7 +200,8 @@ fn principal() -> ExitCode {
         if argv.iter().any(|a| a == "--stdin") {
             let _ = std::io::stdin().read_to_string(&mut entrada);
         }
-        let v = traza(path, &f, &raiz, &negar, entrada, limite.unwrap_or(LIMITE_TRAZA));
+        let correr = !argv.iter().any(|a| a == "--sin-ejecutar");
+        let v = traza(path, &f, &raiz, &negar, entrada, limite.unwrap_or(LIMITE_TRAZA), correr);
         println!("{}", salida::json_con_sangria(&v, 1));
         return ExitCode::from(if f.prog.is_none() { 1 } else { 0 });
     }

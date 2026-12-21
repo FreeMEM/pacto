@@ -1,5 +1,6 @@
 //! Paridad con el prototipo de Python: para cada programa de prueba y cada orden, el binario `pacto` debe dar
-//! exactamente la misma salida, los mismos errores y el mismo código que guardó `compilador/oro/generar.sh`.
+//! exactamente la misma salida, los mismos errores y el mismo código que el prototipo (`compilador/oro/casos/`). El
+//! prototipo y el script que los guardaba se quitaron en F4: los oros quedan fijos.
 
 use std::fs;
 use std::io::Write;
@@ -10,7 +11,7 @@ fn raiz_repo() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR")).join("../..").canonicalize().unwrap()
 }
 
-/// La carpeta con enlaces que necesita f14, como la monta `generar.sh`.
+/// La carpeta con enlaces que necesita f14, como la montaba el script que guardó los oros.
 fn raiz_f14() -> tempdir::Dir {
     let d = tempdir::Dir::nueva();
     let r = d.ruta();
@@ -30,8 +31,11 @@ mod tempdir {
 
     impl Dir {
         pub fn nueva() -> Dir {
+            // Un contador además de la hora: dos pruebas en paralelo pueden pedirla en el mismo nanosegundo.
+            static N: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+            let i = N.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
             let n = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_nanos();
-            let p = std::env::temp_dir().join(format!("pacto-paridad-{}-{n}", std::process::id()));
+            let p = std::env::temp_dir().join(format!("pacto-paridad-{}-{i}-{n}", std::process::id()));
             std::fs::create_dir_all(&p).unwrap();
             Dir(p)
         }
@@ -62,7 +66,7 @@ fn comparar(ordenes: &[&str]) {
         }
     }
     casos.sort();
-    assert!(!casos.is_empty(), "no hay oros para {ordenes:?}: lanza compilador/oro/generar.sh");
+    assert!(!casos.is_empty(), "no hay oros para {ordenes:?} en compilador/oro/casos");
     let mut distintos = Vec::new();
     for caso in &casos {
         let args: Vec<String> = fs::read_to_string(caso.join("args")).unwrap().lines()

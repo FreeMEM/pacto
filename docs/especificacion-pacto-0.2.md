@@ -461,7 +461,7 @@ pattern    = "_" | INT | "-" INT | STRING | "true" | "false" | IDENT
 
 ## Programas de ejemplo
 
-Los programas de `ejemplos/` y `fallos/` dan el resultado esperado en el prototipo y en el compilador de Rust (`python3 probar.py`, `cargo test`). Cinco funcionan con normalidad; los otros trece ponen a prueba las reglas y muestran qué detiene Pacto.
+Los programas de `ejemplos/` y `fallos/` dan el resultado esperado en el compilador de Rust, igual que lo daban en el prototipo de Python (`cargo tareas probar`). Cinco funcionan con normalidad; los otros trece ponen a prueba las reglas y muestran qué detiene Pacto.
 
 | Programa | Qué muestra | Resultado |
 | --- | --- | --- |
@@ -559,12 +559,12 @@ Importe no válido: abc
 
 ## El compilador
 
-El compilador está en Rust (`compilador/`). `pacto check`, `run`, `resumen`, `explica`, `modelo` y `traza` hacen lo mismo que en el prototipo; `pacto build` compila a un ejecutable nativo con LLVM (a través de `clang -O2`), para x86-64 y ARM64.
+El compilador está en Rust (`compilador/`). `pacto check`, `run`, `resumen`, `explica`, `modelo` y `traza` hacen lo mismo que en el prototipo; `pacto build` compila con LLVM (a través de `clang -O2`) a un ejecutable de x86-64 o ARM64, o a WebAssembly con WASI (`--target wasm32-wasip1`).
 
 ```
 pacto check   programa.pacto [--json]
 pacto run     programa.pacto [--json] [--root CARPETA] [--deny LLAVE]
-pacto build   programa.pacto [-o SALIDA] [--target x86_64|aarch64] [--emit-llvm]
+pacto build   programa.pacto [-o SALIDA] [--target x86_64|aarch64|wasm32-wasip1] [--emit-llvm]
 pacto modelo  programa.pacto [--comprobaciones]
 ```
 
@@ -580,7 +580,9 @@ pacto modelo  programa.pacto [--comprobaciones]
 
 **Lo que Pacto sabe, se lo dice a LLVM.** Como dos préstamos de lo mismo con `mut` no pueden ir a la vez (E0505), todos los parámetros prestados llevan `noalias`, y los prestados con `ref`, además `readonly`. Una lista prestada con `ref` no cambia mientras dura la llamada, así que su cabecera (dónde están sus datos y cuántos hay) se lee una vez al entrar; y un `for` lee una vez el largo de la lista que recorre, porque el cuerpo no puede cambiarla. Nada de eso añade comportamiento indefinido: ni `fast-math`, ni `nsw`/`nuw`/`inbounds` sin demostración.
 
-**El prototipo de Python** sigue siendo de 0.1 (`especificacion-pacto-0.1.md`). Entiende el nombre `alloc` en `effects`, pero no comprueba la regla; tampoco entiende `F32`, `F64`, `Array`, `.copy()`, `let x = ref` ni las regiones. Los programas de `ejemplos/` y `fallos/` se escriben de modo que den lo mismo en los dos.
+**El prototipo de Python**, de 0.1 (`especificacion-pacto-0.1.md`), ya no está en el repositorio (desde F4). Lo que respondía a cada programa sigue en `compilador/oro/casos/`, y el compilador da lo mismo.
+
+**En WebAssembly**, las llaves de disco se comprueban en la propia biblioteca de ejecución, nombre a nombre y sin seguir a ciegas los enlaces, porque no todos los entornos WASI impiden salir de la carpeta abierta (el de node no lo impide). El patio de juegos corre el intérprete en el navegador; allí la pila la pone el navegador, así que una recursión para con R0009 antes que en nativo, tanto antes cuanto más anidadas estén sus expresiones.
 
 Límites conocidos:
 

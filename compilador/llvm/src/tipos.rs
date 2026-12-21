@@ -70,7 +70,8 @@ impl Gen<'_> {
         m.div_ceil(8)
     }
 
-    /// (tamaño, alineación) como los calcula LLVM en x86-64 y en ARM64 (iguales para estos tipos).
+    /// (tamaño, alineación) como los calcula LLVM en x86-64, en ARM64 y en WASM (iguales para estos tipos: en WASM el
+    /// puntero de `%vec` ocupa 4 bytes, pero las longitudes de 64 bits lo rellenan hasta 8).
     pub fn tam(&self, t: &TN) -> (u64, u64) {
         match self.norm(t) {
             TN::Int(i) => {

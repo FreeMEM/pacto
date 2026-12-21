@@ -75,9 +75,16 @@ pub struct Interprete<'p> {
     pub eventos: Vec<Value>,
     max_events: usize,
     max_depth: usize,
+    /// Expresiones que se están evaluando unas dentro de otras (solo cuenta en WASM; ver `eval`).
+    #[cfg_attr(not(target_family = "wasm"), allow(dead_code))]
+    niveles: usize,
     limite: Option<f64>,
     hasta: Option<Instant>,
 }
+
+/// Cuántas expresiones anidadas deja evaluar el intérprete compilado a WASM (ver `Interprete::eval`).
+#[cfg(target_family = "wasm")]
+const MAX_NIVELES_WASM: usize = 500;
 
 impl<'p> Interprete<'p> {
     pub fn nuevo(prog: &'p Programa, raiz: &Path, salida: Box<dyn Write + 'p>, entrada: Box<dyn BufRead + 'p>, limite: Option<f64>) -> Self {
@@ -110,6 +117,7 @@ impl<'p> Interprete<'p> {
             eventos: vec![],
             max_events: 3000,
             max_depth: 2000,
+            niveles: 0,
             limite,
             hasta: limite.map(|s| Instant::now() + Duration::from_secs_f64(s.max(0.0))),
         }
@@ -487,7 +495,40 @@ impl<'p> Interprete<'p> {
         env.iter().any(|m| m.vars.contains_key(n))
     }
 
+    /// En WASM la pila la pone el navegador (unos 400 KB en un worker de Chrome) y una recursión de Pacto la agota
+    /// mucho antes de las 2000 llamadas, tanto antes cuanto más anidadas estén sus expresiones (de 0,4 a 2 KB por
+    /// llamada). Así que allí cada expresión cuenta un nivel y, pasados `MAX_NIVELES_WASM`, para con R0009 y su
+    /// línea en vez de con un error del navegador. En nativo no cuenta: la pila es de 1 GB.
+    #[cfg(target_family = "wasm")]
+    #[inline(never)]
     fn eval(&mut self, e: &Expr, env: &mut Vec<Marco>) -> R<Valor> {
+        if self.niveles >= MAX_NIVELES_WASM {
+            return Err(self.sin_pila(e.pos));
+        }
+        self.niveles += 1;
+        let r = self.eval_k(e, env);
+        self.niveles -= 1;
+        r
+    }
+
+    #[cfg(not(target_family = "wasm"))]
+    #[inline(always)]
+    fn eval(&mut self, e: &Expr, env: &mut Vec<Marco>) -> R<Valor> {
+        self.eval_k(e, env)
+    }
+
+    /// R0009 cuando la pila del navegador no da para más (aparte, para que no agrande el marco de `eval`).
+    #[cfg(target_family = "wasm")]
+    #[cold]
+    #[inline(never)]
+    fn sin_pila(&mut self, pos: Pos) -> Ctl {
+        let n = self.fn_stack.len();
+        let f = self.fn_stack.last().cloned().unwrap_or_else(|| "main".into());
+        self.trap("R0009", "recursion_profunda",
+                  format!("'{f}' va por {n} llamadas anidadas y la pila del navegador no da para más; mira el caso que corta la recursión"), pos)
+    }
+
+    fn eval_k(&mut self, e: &Expr, env: &mut Vec<Marco>) -> R<Valor> {
         match &e.k {
             ExprK::Int(n) => Ok(Valor::Int(*n)),
             ExprK::Float(x) => Ok(Valor::Float(*x, false)),

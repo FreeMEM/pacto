@@ -5,7 +5,7 @@ use std::path::PathBuf;
 
 fn t(s: &str) -> Texto {
     let mut out = Texto::VACIO;
-    unsafe { pacto_texto_lit(&mut out, s.as_ptr(), s.len()) };
+    unsafe { pacto_texto_lit(&mut out, s.as_ptr(), s.len() as u64) };
     out
 }
 
@@ -14,7 +14,7 @@ fn s(x: &Texto) -> String {
 }
 
 fn textos(l: &Lista) -> Vec<String> {
-    unsafe { std::slice::from_raw_parts(l.ptr as *const Texto, l.len).iter().map(s).collect() }
+    unsafe { std::slice::from_raw_parts(l.ptr as *const Texto, l.len as usize).iter().map(s).collect() }
 }
 
 #[test]

@@ -1,38 +1,38 @@
 //! Reservas, con la cuenta de las vivas (`PACTO_RT_CONTAR=1` la escribe al salir; debe ser 0).
 
 use crate::Lista;
-use std::sync::atomic::{AtomicIsize, Ordering};
+use std::sync::atomic::{AtomicI64, Ordering};
 
 /// El programa compilado tiene un solo hilo: la cuenta se lee y se escribe sin operaciones atómicas de
 /// lectura-modificación-escritura (que en x86-64 son `lock xadd`, caras en cada reserva).
 /// Exportada con su nombre: el código compilado libera en línea (sin llamar a `pacto_libera`) y la descuenta
 /// él mismo.
 #[unsafe(no_mangle)]
-pub static pacto_vivas: AtomicIsize = AtomicIsize::new(0);
+pub static pacto_vivas: AtomicI64 = AtomicI64::new(0);
 use pacto_vivas as VIVAS;
 
 /// Cuántas reservas se han hecho en total (F3.4: un programa sin `alloc` acaba con 0).
-static HECHAS: AtomicIsize = AtomicIsize::new(0);
+static HECHAS: AtomicI64 = AtomicI64::new(0);
 
-pub fn reservas_hechas() -> isize {
+pub fn reservas_hechas() -> i64 {
     HECHAS.load(Ordering::Relaxed)
 }
 
-fn suma_vivas(d: isize) {
+fn suma_vivas(d: i64) {
     VIVAS.store(VIVAS.load(Ordering::Relaxed) + d, Ordering::Relaxed);
 }
 
-pub fn reservas_vivas() -> isize {
+pub fn reservas_vivas() -> i64 {
     VIVAS.load(Ordering::Relaxed)
 }
 
 /// Reserva `n` bytes (nulo si `n` es 0). Sin memoria, para con un mensaje y el código 3.
 #[unsafe(no_mangle)]
-pub extern "C" fn pacto_reserva(n: usize) -> *mut u8 {
+pub extern "C" fn pacto_reserva(n: u64) -> *mut u8 {
     if n == 0 {
         return std::ptr::null_mut();
     }
-    let p = unsafe { libc::malloc(n) } as *mut u8;
+    let p = unsafe { libc::malloc(n as usize) } as *mut u8;
     if p.is_null() {
         crate::trampa::sin_memoria();
     }
@@ -58,14 +58,14 @@ pub unsafe extern "C" fn pacto_libera(p: *mut u8) {
 /// # Safety
 /// `l` apunta a una lista válida.
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn pacto_lista_crece(l: *mut Lista, tam: usize) {
+pub unsafe extern "C" fn pacto_lista_crece(l: *mut Lista, tam: u64) {
     let l = unsafe { &mut *l };
     let cap = (l.cap * 2).max(4);
     let n = cap.checked_mul(tam).unwrap_or_else(|| crate::trampa::sin_memoria());
     if l.ptr.is_null() {
         l.ptr = pacto_reserva(n.max(1));
     } else {
-        let p = unsafe { libc::realloc(l.ptr as *mut libc::c_void, n.max(1)) } as *mut u8;
+        let p = unsafe { libc::realloc(l.ptr as *mut libc::c_void, n.max(1) as usize) } as *mut u8;
         if p.is_null() {
             crate::trampa::sin_memoria();
         }
