@@ -1,5 +1,6 @@
 //! Cómo salen los diagnósticos y el JSON, igual que en `pacto/__main__.py`.
 
+use pacto_sintaxis::modulos::Fichero;
 use pacto_sintaxis::{py, Diag};
 use serde::Serialize;
 use serde_json::{json, Map, Value};
@@ -13,7 +14,13 @@ pub fn json_con_sangria(v: &Value, n: usize) -> String {
     String::from_utf8(buf).unwrap()
 }
 
-pub fn diag_json(d: &Diag, archivo: &str, gravedad: &str) -> Value {
+/// La ruta del fichero de un diagnóstico (el de entrada si no hay otro).
+fn ruta(d: &Diag, ficheros: &[Fichero]) -> String {
+    ficheros.get(d.pos.fichero as usize).or(ficheros.first()).map(|f| f.ruta.clone()).unwrap_or_default()
+}
+
+pub fn diag_json(d: &Diag, ficheros: &[Fichero], gravedad: &str) -> Value {
+    let archivo = ruta(d, ficheros);
     let mut donde = Map::new();
     donde.insert("archivo".into(), json!(archivo));
     donde.insert("linea".into(), json!(d.pos.linea));
@@ -43,7 +50,9 @@ pub fn diag_json(d: &Diag, archivo: &str, gravedad: &str) -> Value {
 }
 
 /// El diagnóstico en texto, con la línea y el `^` bajo la columna.
-pub fn texto(d: &Diag, archivo: &str, gravedad: &str, lineas: &[String]) -> String {
+pub fn texto(d: &Diag, ficheros: &[Fichero], gravedad: &str) -> String {
+    let archivo = ruta(d, ficheros);
+    let lineas = ficheros.get(d.pos.fichero as usize).map(|f| py::splitlines(&f.fuente)).unwrap_or_default();
     let etiqueta = match gravedad {
         "error" => "error",
         "aviso" => "aviso",
@@ -62,10 +71,11 @@ pub fn texto(d: &Diag, archivo: &str, gravedad: &str, lineas: &[String]) -> Stri
 }
 
 /// `report` del prototipo: en JSON a la salida, o en texto (ordenado por posición) a la salida de errores.
-pub fn informe(archivo: &str, fuente: &str, errores: &[Diag], avisos: &[Diag], como_json: bool, extra: Option<Map<String, Value>>) {
+pub fn informe(ficheros: &[Fichero], errores: &[Diag], avisos: &[Diag], como_json: bool, extra: Option<Map<String, Value>>) {
+    let archivo = ficheros.first().map(|f| f.ruta.as_str()).unwrap_or_default();
     if como_json {
-        let mut diags: Vec<Value> = errores.iter().map(|e| diag_json(e, archivo, "error")).collect();
-        diags.extend(avisos.iter().map(|w| diag_json(w, archivo, "aviso")));
+        let mut diags: Vec<Value> = errores.iter().map(|e| diag_json(e, ficheros, "error")).collect();
+        diags.extend(avisos.iter().map(|w| diag_json(w, ficheros, "aviso")));
         let mut out = Map::new();
         out.insert("archivo".into(), json!(archivo));
         out.insert("ok".into(), json!(errores.is_empty()));
@@ -75,12 +85,11 @@ pub fn informe(archivo: &str, fuente: &str, errores: &[Diag], avisos: &[Diag], c
         }
         println!("{}", json_con_sangria(&Value::Object(out), 2));
     } else {
-        let lineas = py::splitlines(fuente);
         for (lista, gravedad) in [(errores, "error"), (avisos, "aviso")] {
             let mut v: Vec<&Diag> = lista.iter().collect();
-            v.sort_by_key(|d| (d.pos.linea, d.pos.columna));
+            v.sort_by_key(|d| (d.pos.fichero, d.pos.linea, d.pos.columna));
             for d in v {
-                eprint!("{}", texto(d, archivo, gravedad, &lineas));
+                eprint!("{}", texto(d, ficheros, gravedad));
             }
         }
     }

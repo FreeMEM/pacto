@@ -142,6 +142,7 @@ declare void @pacto_trampa_recursion(ptr, i64, i64, i32, i32, ptr, i64) #0
 declare void @pacto_error_main(ptr) #1
 declare void @pacto_salir(i32) #1
 declare i32 @pacto_arranque(i32, ptr, ptr, i64, ptr, i64)
+declare void @pacto_fichero(i32, ptr, i64, ptr, i64)
 declare i32 @pacto_negada(ptr, i64)
 
 @pacto.prof = internal global i64 0
@@ -151,7 +152,14 @@ attributes #1 = { noreturn nounwind }
 "#;
 
 /// El `.ll` de un programa: sus funciones, sus ayudantes y `main`, que arranca pacto-rt y llama a la `main` de Pacto.
-pub fn generar(m: &Mir, fuente: &str, archivo: &str, destino: Destino) -> String {
+/// La línea de `pos` como la recibe el runtime: con el número de fichero en los bits altos (0 en el de entrada, así
+/// que un programa de un fichero no cambia).
+pub(crate) fn linea(pos: &pacto_sintaxis::Pos) -> u32 {
+    pos.linea | (pos.fichero as u32) << 20
+}
+
+/// `otros`: (ruta, texto) de los demás ficheros del programa, por número desde 1.
+pub fn generar(m: &Mir, fuente: &str, archivo: &str, otros: &[(String, String)], destino: Destino) -> String {
     let mut g = Gen {
         prog: &m.prog,
         tipos_def: BTreeMap::new(),
@@ -165,7 +173,7 @@ pub fn generar(m: &Mir, fuente: &str, archivo: &str, destino: Destino) -> String
     for f in &m.funciones {
         funciones += &funcion::generar(&mut g, f);
     }
-    let mut ent = entrada(&mut g, m, fuente, archivo);
+    let mut ent = entrada(&mut g, m, fuente, archivo, otros);
     if destino == Destino::Wasm32 {
         // La libc de WASI arranca con `__main_argc_argv` (clang renombra así la `main` de C que recibe argumentos).
         ent = ent.replacen("define i32 @main(", "define i32 @__main_argc_argv(", 1);
@@ -190,12 +198,17 @@ pub fn generar(m: &Mir, fuente: &str, archivo: &str, destino: Destino) -> String
 
 /// `main` de C: arranca pacto-rt (argumentos, fuente para los diagnósticos, carpeta de las llaves), niega las llaves
 /// de `--deny`, llama a la `main` de Pacto y sale con 0, o con 1 si devolvió `Err`.
-fn entrada(g: &mut Gen, m: &Mir, fuente: &str, archivo: &str) -> String {
+fn entrada(g: &mut Gen, m: &Mir, fuente: &str, archivo: &str, otros: &[(String, String)]) -> String {
     let mut c = Cuerpo::default();
     let (fu, fl) = g.cad(fuente.as_bytes());
     let (ar, al) = g.cad(archivo.as_bytes());
     let fd = c.t();
     c.i(format!("{fd} = call i32 @pacto_arranque(i32 %argc, ptr %argv, ptr {fu}, i64 {fl}, ptr {ar}, i64 {al})"));
+    for (i, (ruta, texto)) in otros.iter().enumerate() {
+        let (rp, rl) = g.cad(ruta.as_bytes());
+        let (tp, tl) = g.cad(texto.as_bytes());
+        c.i(format!("call void @pacto_fichero(i32 {}, ptr {rp}, i64 {rl}, ptr {tp}, i64 {tl})", i + 1));
+    }
     let Some(tf) = m.prog.funciones.iter().find(|f| f.nombre == "main") else {
         let a = g.cad_args("E0801");
         let b = g.cad_args("el programa no tiene fn main");
@@ -217,7 +230,7 @@ fn entrada(g: &mut Gen, m: &Mir, fuente: &str, archivo: &str) -> String {
         let co = g.cad_args("R0007");
         let msg = g.cad_args(&format!("el sistema no concede la llave {kind}"));
         let fm = g.cad_args("main");
-        c.i(format!("call void @pacto_trampa_fija({co}, {msg}, i32 {}, i32 {}, {fm})", l.pos.linea, l.pos.columna));
+        c.i(format!("call void @pacto_trampa_fija({co}, {msg}, i32 {}, i32 {}, {fm})", linea(&l.pos), l.pos.columna));
         c.i("unreachable");
         c.etiqueta(&si);
         let v = if kind == "FsRead" || kind == "FsWrite" { fd.clone() } else { "0".into() };

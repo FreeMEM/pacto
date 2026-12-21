@@ -3,7 +3,8 @@
 mod construir;
 mod salida;
 
-use pacto_sintaxis::{analizar, ast::Programa, Diag};
+use pacto_sintaxis::modulos::{cargar, Fichero};
+use pacto_sintaxis::{ast::Programa, Diag};
 use pacto_ejecutar::Interprete;
 use serde_json::{json, Value};
 use std::io::{BufRead, Read, Write};
@@ -25,26 +26,68 @@ traza, 10 s (como el patio de juegos).";
 
 /// Fuente, programa (si se pudo analizar), errores y avisos.
 pub struct Frente {
+    /// El texto del fichero de entrada.
     pub fuente: String,
+    /// Todos los ficheros del programa, el de entrada primero.
+    pub ficheros: Vec<Fichero>,
     pub prog: Option<Programa>,
     pub errores: Vec<Diag>,
     pub avisos: Vec<Diag>,
 }
 
-pub fn frente(fuente: String) -> Frente {
-    match analizar(&fuente) {
-        Err(e) => Frente { fuente, prog: None, errores: vec![e], avisos: vec![] },
-        Ok(p) => {
+/// Analiza y comprueba el programa que empieza en `path`, con los módulos que use.
+pub fn frente(path: &str, fuente: String) -> Frente {
+    let leer = |r: &str| std::fs::read_to_string(r).map_err(|e| e.to_string());
+    let c = cargar(path, fuente.clone(), &leer);
+    match c.prog {
+        None => Frente { fuente, ficheros: c.ficheros, prog: None, errores: c.errores, avisos: vec![] },
+        Some(p) => {
             let (errores, avisos) = pacto_comprobar::comprobar(&p, "");
-            Frente { fuente, prog: Some(p), errores, avisos }
+            Frente { fuente, ficheros: c.ficheros, prog: Some(p), errores, avisos }
         }
     }
 }
 
-/// `pacto resumen`: el manifiesto (llaves que pide) y la firma de cada función.
-fn resumen(path: &str, f: &Frente) -> u8 {
+/// El hash de contenido de un módulo: SHA-256 de sus tokens, así que no cambia al reformatearlo ni al tocar sus
+/// comentarios. En hexadecimal.
+pub fn huella(fuente: &str) -> String {
+    use sha2::{Digest, Sha256};
+    let mut h = Sha256::new();
+    if let Ok((toks, _)) = pacto_sintaxis::lexico::tokenize(fuente) {
+        for t in toks {
+            h.update(format!("{:?}\n", t.tk).as_bytes());
+        }
+    }
+    h.finalize().iter().map(|b| format!("{b:02x}")).collect()
+}
+
+/// Los módulos de un programa de varios ficheros: nombre, ruta y hash de contenido.
+fn modulos_json(f: &Frente) -> Value {
+    Value::Array(f.ficheros.iter().map(|x| json!({"modulo": x.modulo, "ruta": x.ruta, "sha256": huella(&x.fuente)})).collect())
+}
+
+/// Una línea de `pacto resumen` por función.
+fn linea_resumen(it: &pacto_sintaxis::ast::Funcion, nombre: &str) {
+    let effs: Vec<&str> = it.efectos.iter().map(|e| e.0.as_str()).collect();
+    let effs = if effs.is_empty() { "pura".into() } else { effs.join(", ") };
+    let modes: Vec<String> = it.params.iter().map(|p| {
+        let m = if p.modo == pacto_sintaxis::ast::Modo::Own { String::new() } else { format!("{} ", p.modo.as_str()) };
+        format!("{}: {m}{}", p.nombre, pacto_sintaxis::fmt_tipo(&p.tipo))
+    }).collect();
+    let contratos = if it.requires.is_empty() && it.ensures.is_empty() {
+        String::new()
+    } else {
+        format!(" · {} requires, {} ensures", it.requires.len(), it.ensures.len())
+    };
+    println!("  {}fn {}({}) -> {}  · efectos: {effs}{contratos}", if it.publica { "pub " } else { "" }, nombre,
+             modes.join(", "), pacto_sintaxis::fmt_tipo(&it.ret));
+}
+
+/// `pacto resumen`: el manifiesto (llaves que pide) y la firma de cada función. Con varios módulos, cada uno con su
+/// hash de contenido y sus funciones.
+fn resumen(f: &Frente) -> u8 {
     let Some(prog) = &f.prog else {
-        salida::informe(path, &f.fuente, &f.errores, &f.avisos, false, None);
+        salida::informe(&f.ficheros, &f.errores, &f.avisos, false, None);
         return 1;
     };
     println!("módulo {} · nivel {}", prog.nombre, prog.nivel);
@@ -56,20 +99,27 @@ fn resumen(path: &str, f: &Frente) -> u8 {
         let keys: Vec<&str> = main.params.iter().filter(|p| !p.tipo.args.is_empty()).map(|p| p.tipo.args[0].nombre.as_str()).collect();
         println!("llaves que pide al sistema: {}", if keys.is_empty() { "ninguna".into() } else { keys.join(", ") });
     }
-    for it in fns {
-        let effs: Vec<&str> = it.efectos.iter().map(|e| e.0.as_str()).collect();
-        let effs = if effs.is_empty() { "pura".into() } else { effs.join(", ") };
-        let modes: Vec<String> = it.params.iter().map(|p| {
-            let m = if p.modo == pacto_sintaxis::ast::Modo::Own { String::new() } else { format!("{} ", p.modo.as_str()) };
-            format!("{}: {m}{}", p.nombre, pacto_sintaxis::fmt_tipo(&p.tipo))
-        }).collect();
-        let contratos = if it.requires.is_empty() && it.ensures.is_empty() {
-            String::new()
-        } else {
-            format!(" · {} requires, {} ensures", it.requires.len(), it.ensures.len())
-        };
-        println!("  {}fn {}({}) -> {}  · efectos: {effs}{contratos}", if it.publica { "pub " } else { "" }, it.nombre,
-                 modes.join(", "), pacto_sintaxis::fmt_tipo(&it.ret));
+    if f.ficheros.len() == 1 {
+        for it in fns {
+            linea_resumen(it, &it.nombre);
+        }
+        return if f.errores.is_empty() { 0 } else { 1 };
+    }
+    for (i, x) in f.ficheros.iter().enumerate() {
+        if i > 0 {
+            println!("módulo {} · {}", x.modulo, x.ruta);
+        }
+        println!("  sha256 {}", huella(&x.fuente));
+        for it in &fns {
+            let corto = if i == 0 {
+                (!it.nombre.contains('.')).then_some(it.nombre.as_str())
+            } else {
+                it.nombre.strip_prefix(&format!("{}.", x.modulo)).filter(|r| !r.contains('.'))
+            };
+            if let Some(c) = corto {
+                linea_resumen(it, c);
+            }
+        }
     }
     if f.errores.is_empty() { 0 } else { 1 }
 }
@@ -89,12 +139,12 @@ fn ejecutar(prog: &Programa, raiz: &str, negar: &[String], limite: Option<f64>, 
 /// comprueba (`--sin-ejecutar`, lo que hace el patio mientras se escribe) y `codigo` queda `null` si no hay errores.
 fn traza(path: &str, f: &Frente, raiz: &str, negar: &[String], entrada: String, limite: f64, correr: bool) -> Value {
     let Some(prog) = &f.prog else {
-        let diags: Vec<Value> = f.errores.iter().map(|e| salida::diag_json(e, path, "error")).collect();
+        let diags: Vec<Value> = f.errores.iter().map(|e| salida::diag_json(e, &f.ficheros, "error")).collect();
         return json!({"archivo": path, "fuente": f.fuente, "modelo": null, "eventos": [], "salida": "", "diagnosticos": diags});
     };
     let modelo = pacto_comprobar::modelo::modelo(prog);
-    let mut diags: Vec<Value> = f.errores.iter().map(|e| salida::diag_json(e, path, "error")).collect();
-    diags.extend(f.avisos.iter().map(|w| salida::diag_json(w, path, "aviso")));
+    let mut diags: Vec<Value> = f.errores.iter().map(|e| salida::diag_json(e, &f.ficheros, "error")).collect();
+    diags.extend(f.avisos.iter().map(|w| salida::diag_json(w, &f.ficheros, "aviso")));
     let mut eventos = Vec::new();
     let mut out: Vec<u8> = Vec::new();
     let codigo: Value = if !f.errores.is_empty() {
@@ -112,7 +162,7 @@ fn traza(path: &str, f: &Frente, raiz: &str, negar: &[String], entrada: String, 
                 json!(c)
             }
             Err(d) => {
-                diags.push(salida::diag_json(&d, path, "ejecucion"));
+                diags.push(salida::diag_json(&d, &f.ficheros, "ejecucion"));
                 json!(3)
             }
         }
@@ -194,7 +244,7 @@ fn principal() -> ExitCode {
             _ => i += 1,
         }
     }
-    let f = frente(fuente);
+    let f = frente(path, fuente);
     if cmd == "traza" {
         let mut entrada = String::new();
         if argv.iter().any(|a| a == "--stdin") {
@@ -206,14 +256,19 @@ fn principal() -> ExitCode {
         return ExitCode::from(if f.prog.is_none() { 1 } else { 0 });
     }
     if cmd == "resumen" {
-        return ExitCode::from(resumen(path, &f));
+        return ExitCode::from(resumen(&f));
     }
     if cmd == "explica" || cmd == "modelo" {
         let Some(prog) = &f.prog else {
-            salida::informe(path, &f.fuente, &f.errores, &f.avisos, false, None);
+            salida::informe(&f.ficheros, &f.errores, &f.avisos, false, None);
             return ExitCode::from(1);
         };
         let mut m = pacto_comprobar::modelo::modelo(prog);
+        if f.ficheros.len() > 1
+            && let Some(o) = m.as_object_mut()
+        {
+            o.insert("modulos".into(), modulos_json(&f));
+        }
         if cmd == "modelo"
             && argv.iter().any(|a| a == "--comprobaciones")
             && let Ok(tipado) = pacto_comprobar::tipado::tipar(prog)
@@ -229,7 +284,7 @@ fn principal() -> ExitCode {
         return ExitCode::from(0);
     }
     if !f.errores.is_empty() || cmd == "check" {
-        salida::informe(path, &f.fuente, &f.errores, &f.avisos, como_json, None);
+        salida::informe(&f.ficheros, &f.errores, &f.avisos, como_json, None);
         if !como_json && f.errores.is_empty() {
             let n = f.avisos.len();
             eprintln!("{path}: correcto{}", if n > 0 { format!(" ({n} aviso(s))") } else { String::new() });
@@ -237,7 +292,7 @@ fn principal() -> ExitCode {
         return ExitCode::from(if f.errores.is_empty() { 0 } else { 1 });
     }
     if !f.avisos.is_empty() && !como_json {
-        salida::informe(path, &f.fuente, &[], &f.avisos, false, None);
+        salida::informe(&f.ficheros, &[], &f.avisos, false, None);
     }
     let prog = f.prog.as_ref().unwrap();
     let stdin = std::io::stdin();
@@ -245,10 +300,10 @@ fn principal() -> ExitCode {
     match r {
         Err(d) => {
             if como_json {
-                let v = json!({"archivo": path, "ok": false, "diagnosticos": [salida::diag_json(&d, path, "ejecucion")]});
+                let v = json!({"archivo": path, "ok": false, "diagnosticos": [salida::diag_json(&d, &f.ficheros, "ejecucion")]});
                 println!("{}", salida::json_con_sangria(&v, 2));
             } else {
-                eprint!("{}", salida::texto(&d, path, "ejecucion", &pacto_sintaxis::py::splitlines(&f.fuente)));
+                eprint!("{}", salida::texto(&d, &f.ficheros, "ejecucion"));
             }
             ExitCode::from(3)
         }

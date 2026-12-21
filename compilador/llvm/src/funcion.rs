@@ -552,7 +552,7 @@ impl F<'_, '_> {
 
     fn pos_args(&mut self, pos: pacto_sintaxis::Pos) -> String {
         let f = self.nombre_fn(None);
-        format!("i32 {}, i32 {}, {f}", pos.linea, pos.columna)
+        format!("i32 {}, i32 {}, {f}", crate::linea(&pos), pos.columna)
     }
 
     fn intrinseco(&mut self, n: &str, ops: &[Op], pos: pacto_sintaxis::Pos, dest: &TN) -> String {

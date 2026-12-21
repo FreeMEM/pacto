@@ -1,0 +1,544 @@
+//! Programas de varios ficheros: sigue los `use` desde el fichero de entrada, analiza cada módulo una vez y lo junta
+//! todo en un solo `Programa`, con los nombres de los demás módulos completos (`ejemplos.util.texto.dos_cifras`). El
+//! comprobador, la MIR, el intérprete y LLVM trabajan después sobre ese programa como si fuera de un fichero.
+//!
+//! Un programa sin `use` sale tal cual: ni un nombre ni una posición cambian.
+
+use crate::analizar::analizar_fichero;
+use crate::ast::*;
+use crate::{Arreglo, Diag, Pos};
+use std::collections::{HashMap, HashSet};
+
+/// Un fichero del programa: su ruta (como se leyó), su texto y su módulo.
+#[derive(Debug, Clone)]
+pub struct Fichero {
+    pub ruta: String,
+    pub fuente: String,
+    pub modulo: String,
+}
+
+/// Lo que da la carga: el programa junto (si se pudo analizar todo), los ficheros por número y los errores.
+pub struct Cargado {
+    pub prog: Option<Programa>,
+    pub ficheros: Vec<Fichero>,
+    pub errores: Vec<Diag>,
+}
+
+/// Carga el programa que empieza en `entrada` (cuyo texto es `fuente`). `leer` lee otro fichero por su ruta.
+pub fn cargar(entrada: &str, fuente: String, leer: &dyn Fn(&str) -> Result<String, String>) -> Cargado {
+    let prog = analizar_fichero(&fuente, 0);
+    let mut ficheros = vec![Fichero { ruta: entrada.to_string(), fuente, modulo: String::new() }];
+    let prog = match prog {
+        Ok(p) => p,
+        Err(e) => return Cargado { prog: None, ficheros, errores: vec![e] },
+    };
+    ficheros[0].modulo = prog.nombre.clone();
+    if prog.usos.is_empty() {
+        return Cargado { prog: Some(prog), ficheros, errores: vec![] };
+    }
+    let raiz = raiz_de(entrada, &prog.nombre);
+    let mut c = Carga { raiz, leer, ficheros, mods: vec![], por_nombre: HashMap::new(), errores: vec![] };
+    c.mods.push(prog);
+    c.por_nombre.insert(c.mods[0].nombre.clone(), 0);
+    let mut camino = vec![0];
+    c.seguir(0, &mut camino);
+    if !c.errores.is_empty() {
+        return Cargado { prog: None, ficheros: c.ficheros, errores: c.errores };
+    }
+    let Carga { ficheros, mods, .. } = c;
+    match juntar(mods) {
+        Ok(p) => Cargado { prog: Some(p), ficheros, errores: vec![] },
+        Err(errores) => Cargado { prog: None, ficheros, errores },
+    }
+}
+
+/// La raíz del proyecto: la carpeta del fichero de entrada menos tantas carpetas como tramos tenga el nombre de su
+/// módulo antes del último, si coinciden (`ejemplos/informe.pacto` con `module ejemplos.informe` → la de arriba).
+fn raiz_de(entrada: &str, modulo: &str) -> String {
+    let carpeta = match entrada.rfind('/') {
+        Some(i) => &entrada[..i],
+        None => "",
+    };
+    let tramos: Vec<&str> = modulo.split('.').collect();
+    let mut partes: Vec<&str> = if carpeta.is_empty() { vec![] } else { carpeta.split('/').collect() };
+    let previos = &tramos[..tramos.len().saturating_sub(1)];
+    if partes.len() >= previos.len() && partes[partes.len() - previos.len()..] == *previos {
+        partes.truncate(partes.len() - previos.len());
+        return partes.join("/");
+    }
+    carpeta.to_string()
+}
+
+fn ruta_en(raiz: &str, modulo: &str) -> String {
+    let rel = format!("{}.pacto", modulo.replace('.', "/"));
+    if raiz.is_empty() { rel } else { format!("{raiz}/{rel}") }
+}
+
+struct Carga<'a> {
+    raiz: String,
+    leer: &'a dyn Fn(&str) -> Result<String, String>,
+    ficheros: Vec<Fichero>,
+    mods: Vec<Programa>,
+    por_nombre: HashMap<String, usize>,
+    errores: Vec<Diag>,
+}
+
+impl Carga<'_> {
+    /// Carga los módulos que usa `i`, en profundidad; `camino` son los que se están cargando, para ver los ciclos.
+    fn seguir(&mut self, i: usize, camino: &mut Vec<usize>) {
+        let usos = self.mods[i].usos.clone();
+        for u in usos {
+            let nombre = u.modulo();
+            if let Some(&j) = self.por_nombre.get(&nombre) {
+                if let Some(k) = camino.iter().position(|&x| x == j) {
+                    let mut ciclo: Vec<String> = camino[k..].iter().map(|&x| self.mods[x].nombre.clone()).collect();
+                    ciclo.push(nombre.clone());
+                    self.errores.push(Diag::nuevo("E1104", "ciclo_modulos",
+                        format!("ciclo entre módulos: {}", ciclo.join(" -> ")), u.pos)
+                        .con(vec![Arreglo::nuevo("romper_ciclo", "mueve lo que comparten a un módulo que usen los dos")]));
+                }
+                continue;
+            }
+            let ruta = ruta_en(&self.raiz, &nombre);
+            let fuente = match (self.leer)(&ruta) {
+                Ok(s) => s,
+                Err(_) => {
+                    self.errores.push(Diag::nuevo("E1101", "modulo_no_encontrado",
+                        format!("no encuentro el módulo {nombre}: busqué {ruta}"), u.pos));
+                    continue;
+                }
+            };
+            let n = self.ficheros.len();
+            if n > u16::MAX as usize {
+                self.errores.push(Diag::nuevo("E1101", "modulo_no_encontrado", "demasiados módulos", u.pos));
+                return;
+            }
+            self.ficheros.push(Fichero { ruta: ruta.clone(), fuente, modulo: nombre.clone() });
+            let p = match analizar_fichero(&self.ficheros[n].fuente, n as u16) {
+                Ok(p) => p,
+                Err(e) => {
+                    self.errores.push(e);
+                    continue;
+                }
+            };
+            if p.nombre != nombre {
+                self.errores.push(Diag::nuevo("E1102", "modulo_mal_nombrado",
+                    format!("{ruta} dice ser el módulo {}, pero por su ruta es {nombre}", p.nombre), p.pos)
+                    .con(vec![Arreglo::nuevo("renombrar_modulo", format!("cambia la cabecera a 'module {nombre}'"))]));
+                continue;
+            }
+            if let Some(m) = p.items.iter().find(|it| matches!(it, Item::Fn(f) if f.nombre == "main")) {
+                self.errores.push(Diag::nuevo("E1105", "main_en_modulo",
+                    format!("el módulo {nombre} tiene fn main: solo puede tenerla el fichero de entrada"), m.pos())
+                    .con(vec![Arreglo::nuevo("renombrar_funcion", "cambia el nombre de main o quítala")]));
+            }
+            let j = self.mods.len();
+            self.mods.push(p);
+            self.por_nombre.insert(nombre, j);
+            camino.push(j);
+            self.seguir(j, camino);
+            camino.pop();
+        }
+    }
+}
+
+/// Qué hay en un módulo: cada nombre corto, con su nombre completo y si es público.
+type Tabla = HashMap<String, (String, bool)>;
+
+fn tabla(m: &Programa, entrada: bool) -> Tabla {
+    m.items.iter().map(|it| {
+        let corto = it.nombre().to_string();
+        let completo = if entrada { corto.clone() } else { format!("{}.{corto}", m.nombre) };
+        (corto, (completo, it.publica()))
+    }).collect()
+}
+
+/// Junta los módulos (el 0 es el de entrada) en un programa.
+fn juntar(mods: Vec<Programa>) -> Result<Programa, Vec<Diag>> {
+    let tablas: HashMap<String, Tabla> = mods.iter().enumerate().map(|(i, m)| (m.nombre.clone(), tabla(m, i == 0))).collect();
+    let mut errores = Vec::new();
+    let mut items = Vec::new();
+    let (nombre, nivel, pos) = (mods[0].nombre.clone(), mods[0].nivel, mods[0].pos);
+    let mut usos0 = Vec::new();
+    for (i, m) in mods.into_iter().enumerate() {
+        let propia = &tablas[&m.nombre];
+        let mut r = Resolver { nombres: HashMap::new(), alias: HashMap::new(), tablas: &tablas, locales: vec![], errores: vec![] };
+        for (corto, (completo, _)) in propia {
+            r.nombres.insert(corto.clone(), completo.clone());
+        }
+        for u in &m.usos {
+            let modulo = u.modulo();
+            let Some(t) = tablas.get(&modulo) else { continue };
+            match &u.nombres {
+                None => {
+                    let a = u.alias().to_string();
+                    if propia.contains_key(&a) || r.alias.contains_key(&a) {
+                        r.errores.push(e1106(&a, u.pos));
+                    } else {
+                        r.alias.insert(a, modulo);
+                    }
+                }
+                Some(ns) => {
+                    for (n, npos) in ns {
+                        match t.get(n) {
+                            None => r.errores.push(no_esta(n, &modulo, *npos)),
+                            Some((_, false)) => r.errores.push(e1103(n, &modulo, *npos)),
+                            Some((completo, true)) => {
+                                if propia.contains_key(n) || r.nombres.get(n).is_some_and(|c| c != completo) {
+                                    r.errores.push(e1106(n, *npos));
+                                } else {
+                                    r.nombres.insert(n.clone(), completo.clone());
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        for mut it in m.items {
+            r.item(&mut it);
+            if i > 0 {
+                let completo = propia[it.nombre()].0.clone();
+                renombrar(&mut it, &completo);
+            }
+            items.push(it);
+        }
+        errores.append(&mut r.errores);
+        if i == 0 {
+            usos0 = m.usos;
+        }
+    }
+    if !errores.is_empty() {
+        return Err(errores);
+    }
+    Ok(Programa { nombre, nivel, usos: usos0, items, pos })
+}
+
+fn renombrar(it: &mut Item, completo: &str) {
+    let n = match it {
+        Item::Fn(x) => &mut x.nombre,
+        Item::Registro(x) => &mut x.nombre,
+        Item::Refinado(x) => &mut x.nombre,
+        Item::Enum(x) => &mut x.nombre,
+    };
+    *n = completo.to_string();
+}
+
+fn e1103(n: &str, modulo: &str, pos: Pos) -> Diag {
+    Diag::nuevo("E1103", "no_publico", format!("'{n}' no es pub en el módulo {modulo}"), pos)
+        .con(vec![Arreglo::con_riesgo("hacer_publico", format!("pon 'pub' delante de '{n}' en {modulo}"), "pide_revision")])
+}
+
+fn e1106(n: &str, pos: Pos) -> Diag {
+    Diag::nuevo("E1106", "nombre_tapado", format!("'{n}' ya es el nombre de un módulo o de algo traído con use"), pos)
+        .con(vec![Arreglo::nuevo("renombrar", format!("usa otro nombre en lugar de '{n}'"))])
+}
+
+fn no_esta(n: &str, modulo: &str, pos: Pos) -> Diag {
+    Diag::nuevo("E0101", "nombre_no_definido", format!("'{n}' no está en el módulo {modulo}"), pos)
+}
+
+/// Pone los nombres completos en un módulo, sabiendo qué nombres son variables locales.
+struct Resolver<'a> {
+    /// Nombre corto → completo: lo del propio módulo y lo traído con `use a.b.{x}`.
+    nombres: HashMap<String, String>,
+    /// Alias de módulo (`texto`) → nombre del módulo.
+    alias: HashMap<String, String>,
+    tablas: &'a HashMap<String, Tabla>,
+    locales: Vec<HashSet<String>>,
+    errores: Vec<Diag>,
+}
+
+impl Resolver<'_> {
+    fn local(&self, n: &str) -> bool {
+        self.locales.iter().any(|s| s.contains(n))
+    }
+
+    fn declarar(&mut self, n: &str, pos: Pos) {
+        if self.alias.contains_key(n) {
+            self.errores.push(e1106(n, pos));
+        }
+        if let Some(s) = self.locales.last_mut() {
+            s.insert(n.to_string());
+        }
+    }
+
+    /// `alias.nombre`: el nombre completo, si es público.
+    fn de_modulo(&mut self, alias: &str, n: &str, pos: Pos) -> Option<String> {
+        let modulo = self.alias.get(alias)?.clone();
+        match self.tablas[&modulo].get(n) {
+            None => {
+                self.errores.push(no_esta(n, &modulo, pos));
+                None
+            }
+            Some((_, false)) => {
+                self.errores.push(e1103(n, &modulo, pos));
+                None
+            }
+            Some((c, true)) => Some(c.clone()),
+        }
+    }
+
+    /// Un nombre de tipo, de registro o de enumeración: `T` o `texto.T`.
+    fn nombre_tipo(&mut self, n: &mut String, pos: Pos) {
+        if let Some((a, resto)) = n.split_once('.') {
+            if self.alias.contains_key(a) && !resto.contains('.') {
+                let (a, resto) = (a.to_string(), resto.to_string());
+                if let Some(c) = self.de_modulo(&a, &resto, pos) {
+                    *n = c;
+                }
+            }
+        } else if let Some(c) = self.nombres.get(n.as_str()) {
+            *n = c.clone();
+        }
+    }
+
+    fn tipo(&mut self, t: &mut Tipo) {
+        self.nombre_tipo(&mut t.nombre, t.pos);
+        for a in &mut t.args {
+            self.tipo(a);
+        }
+    }
+
+    fn item(&mut self, it: &mut Item) {
+        match it {
+            Item::Fn(f) => {
+                self.locales.push(HashSet::new());
+                for p in &mut f.params {
+                    self.tipo(&mut p.tipo);
+                    let (n, pos) = (p.nombre.clone(), p.pos);
+                    self.declarar(&n, pos);
+                }
+                self.tipo(&mut f.ret);
+                for c in f.requires.iter_mut().chain(f.ensures.iter_mut()) {
+                    self.expr(&mut c.expr);
+                }
+                self.bloque(&mut f.cuerpo);
+                self.locales.pop();
+            }
+            Item::Registro(r) => {
+                for c in &mut r.campos {
+                    self.tipo(&mut c.tipo);
+                }
+            }
+            Item::Refinado(r) => {
+                self.tipo(&mut r.base);
+                self.locales.push(HashSet::new());
+                self.expr(&mut r.pred);
+                self.locales.pop();
+            }
+            Item::Enum(e) => {
+                for v in &mut e.variantes {
+                    for c in &mut v.campos {
+                        self.tipo(&mut c.tipo);
+                    }
+                }
+            }
+        }
+    }
+
+    fn bloque(&mut self, b: &mut Bloque) {
+        self.locales.push(HashSet::new());
+        for s in &mut b.stmts {
+            match s {
+                Stmt::Let { nombre, ann, valor, pos, .. } => {
+                    if let Some(t) = ann {
+                        self.tipo(t);
+                    }
+                    self.expr(valor);
+                    let (n, p) = (nombre.clone(), *pos);
+                    self.declarar(&n, p);
+                }
+                Stmt::Assign { destino, valor, .. } => {
+                    self.expr(destino);
+                    self.expr(valor);
+                }
+                Stmt::Return { valor, .. } => {
+                    if let Some(v) = valor {
+                        self.expr(v);
+                    }
+                }
+                Stmt::Expr { expr, .. } => self.expr(expr),
+            }
+        }
+        if let Some(c) = &mut b.cola {
+            self.expr(c);
+        }
+        self.locales.pop();
+    }
+
+    fn patron(&mut self, p: &mut Patron) {
+        match &mut p.k {
+            PatronK::Bind(n) => {
+                let n = n.clone();
+                self.declarar(&n, p.pos);
+            }
+            PatronK::Variant { enumeracion, subs, .. } => {
+                if let Some(e) = enumeracion {
+                    self.nombre_tipo(e, p.pos);
+                }
+                for s in subs {
+                    self.patron(s);
+                }
+            }
+            PatronK::Wild | PatronK::Lit(_) => {}
+        }
+    }
+
+    /// `alias` si `e` es el nombre de un módulo usado y no una variable.
+    fn alias_de(&self, e: &Expr) -> Option<String> {
+        match &e.k {
+            ExprK::Var(a) if !self.local(a) && self.alias.contains_key(a) => Some(a.clone()),
+            _ => None,
+        }
+    }
+
+    fn expr(&mut self, e: &mut Expr) {
+        let pos = e.pos;
+        // `texto.f(x)` → `ejemplos.util.texto.f(x)`.
+        if let ExprK::Method { recv, nombre, args } = &mut e.k
+            && let Some(a) = self.alias_de(recv)
+        {
+            let completo = self.de_modulo(&a, nombre, pos);
+            let mut args = std::mem::take(args);
+            for x in &mut args {
+                self.expr(&mut x.expr);
+            }
+            if let Some(c) = completo {
+                e.k = ExprK::Call { callee: Box::new(Expr { k: ExprK::Var(c), pos: recv.pos }), args };
+            }
+            return;
+        }
+        // `texto.Color` (y luego `.Rojo`) → el nombre completo del tipo.
+        if let ExprK::Field { base, nombre } = &e.k
+            && let Some(a) = self.alias_de(base)
+        {
+            let n = nombre.clone();
+            if let Some(c) = self.de_modulo(&a, &n, pos) {
+                e.k = ExprK::Var(c);
+            }
+            return;
+        }
+        match &mut e.k {
+            ExprK::Int(_) | ExprK::Float(_) | ExprK::Str(_) | ExprK::Bool(_) | ExprK::Unit => {}
+            ExprK::Var(n) => {
+                if !self.local(n)
+                    && let Some(c) = self.nombres.get(n.as_str())
+                {
+                    *n = c.clone();
+                }
+            }
+            ExprK::Old { expr, .. } | ExprK::Ref(expr) | ExprK::Try(expr) | ExprK::Unary { expr, .. } => self.expr(expr),
+            ExprK::List(v) => {
+                for x in v {
+                    self.expr(x);
+                }
+            }
+            ExprK::Block(b) => self.bloque(b),
+            ExprK::Bin { izq, der, .. } => {
+                self.expr(izq);
+                self.expr(der);
+            }
+            ExprK::Field { base, .. } => self.expr(base),
+            ExprK::Index { base, idx } => {
+                self.expr(base);
+                self.expr(idx);
+            }
+            ExprK::RecordLit { nombre, campos } => {
+                self.nombre_tipo(nombre, pos);
+                for (_, x, _) in campos {
+                    self.expr(x);
+                }
+            }
+            ExprK::Call { callee, args } => {
+                self.expr(callee);
+                for x in args {
+                    self.expr(&mut x.expr);
+                }
+            }
+            ExprK::Method { recv, args, .. } => {
+                self.expr(recv);
+                for x in args {
+                    self.expr(&mut x.expr);
+                }
+            }
+            ExprK::If { cond, then, els } => {
+                self.expr(cond);
+                self.bloque(then);
+                if let Some(b) = els {
+                    self.bloque(b);
+                }
+            }
+            ExprK::Match { subj, brazos } => {
+                self.expr(subj);
+                for b in brazos {
+                    self.locales.push(HashSet::new());
+                    self.patron(&mut b.patron);
+                    self.expr(&mut b.cuerpo);
+                    self.locales.pop();
+                }
+            }
+            ExprK::While { cond, cuerpo } => {
+                self.expr(cond);
+                self.bloque(cuerpo);
+            }
+            ExprK::For { var, inicio, fin, cuerpo } => {
+                self.expr(inicio);
+                if let Some(f) = fin {
+                    self.expr(f);
+                }
+                self.locales.push(HashSet::new());
+                let v = var.clone();
+                self.declarar(&v, pos);
+                self.bloque(cuerpo);
+                self.locales.pop();
+            }
+        }
+    }
+}
+
+#[cfg(test)]
+mod pruebas {
+    use super::*;
+
+    fn leer_de(ficheros: &'static [(&'static str, &'static str)]) -> impl Fn(&str) -> Result<String, String> {
+        move |r: &str| ficheros.iter().find(|(n, _)| *n == r).map(|(_, s)| s.to_string()).ok_or_else(|| "no existe".into())
+    }
+
+    #[test]
+    fn raiz() {
+        assert_eq!(raiz_de("ejemplos/informe.pacto", "ejemplos.informe"), "");
+        assert_eq!(raiz_de("/x/p/ejemplos/informe.pacto", "ejemplos.informe"), "/x/p");
+        assert_eq!(raiz_de("informe.pacto", "informe"), "");
+        assert_eq!(raiz_de("/x/otra/informe.pacto", "ejemplos.informe"), "/x/otra");
+    }
+
+    #[test]
+    fn junta_y_resuelve() {
+        static F: &[(&str, &str)] = &[
+            ("p/util/texto.pacto", "module util.texto\npub fn doble(n: U64) -> U64 { n * 2 }\nfn privada() -> U64 { 1 }\npub enum Color { Rojo, Verde }\n"),
+        ];
+        let c = cargar("p/main.pacto", "module main\nuse util.texto\nfn main() { let x = texto.doble(2); let c = texto.Color.Rojo; }\n".into(), &leer_de(F));
+        assert!(c.errores.is_empty(), "{:?}", c.errores);
+        let p = c.prog.unwrap();
+        let nombres: Vec<&str> = p.items.iter().map(|i| i.nombre()).collect();
+        assert_eq!(nombres, ["main", "util.texto.doble", "util.texto.privada", "util.texto.Color"]);
+        assert_eq!(c.ficheros[1].ruta, "p/util/texto.pacto");
+    }
+
+    #[test]
+    fn errores() {
+        static F: &[(&str, &str)] = &[
+            ("a.pacto", "module a\nuse b\npub fn f() -> U64 { 1 }\n"),
+            ("b.pacto", "module b\nuse a\nfn g() -> U64 { 1 }\n"),
+            ("mal.pacto", "module otro\n"),
+        ];
+        let codigos = |fuente: &str| -> Vec<&'static str> {
+            cargar("main.pacto", fuente.to_string(), &leer_de(F)).errores.iter().map(|d| d.codigo).collect()
+        };
+        assert_eq!(codigos("module main\nuse nada\nfn main() {}\n"), ["E1101"]);
+        assert_eq!(codigos("module main\nuse mal\nfn main() {}\n"), ["E1102"]);
+        assert_eq!(codigos("module main\nuse a\nfn main() {}\n"), ["E1104"]);
+        assert_eq!(codigos("module main\nuse main\nfn main() {}\n"), ["E1104"]);
+    }
+}

@@ -7,8 +7,29 @@ use crate::Pos;
 pub struct Programa {
     pub nombre: String,
     pub nivel: i128,
+    /// Los `use` de la cabecera, en orden.
+    pub usos: Vec<Uso>,
     pub items: Vec<Item>,
     pub pos: Pos,
+}
+
+/// `use a.b.c` (lo público de `c` como `c.nombre`) o `use a.b.c.{x, Y}` (esos nombres sin prefijo).
+#[derive(Debug, Clone)]
+pub struct Uso {
+    pub ruta: Vec<String>,
+    pub nombres: Option<Vec<(String, Pos)>>,
+    pub pos: Pos,
+}
+
+impl Uso {
+    pub fn modulo(&self) -> String {
+        self.ruta.join(".")
+    }
+
+    /// El nombre con el que se usa el módulo: su último tramo.
+    pub fn alias(&self) -> &str {
+        self.ruta.last().map(String::as_str).unwrap_or("")
+    }
 }
 
 #[derive(Debug, Clone)]
@@ -35,6 +56,15 @@ impl Item {
             Item::Registro(x) => x.pos,
             Item::Refinado(x) => x.pos,
             Item::Enum(x) => x.pos,
+        }
+    }
+
+    pub fn publica(&self) -> bool {
+        match self {
+            Item::Fn(x) => x.publica,
+            Item::Registro(x) => x.publica,
+            Item::Refinado(x) => x.publica,
+            Item::Enum(x) => x.publica,
         }
     }
 

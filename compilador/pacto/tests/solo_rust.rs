@@ -11,16 +11,21 @@ fn repo() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR")).join("../..").canonicalize().unwrap()
 }
 
-/// Los programas de `oro/flotante`, `oro/vistas` y `oro/arrays`, como rutas relativas al repositorio.
+/// Los programas de `oro/flotante`, `oro/vistas`, `oro/arrays` y `oro/modulos`, como rutas relativas al repositorio.
 fn programas() -> Vec<String> {
-    let mut v: Vec<String> = ["flotante", "vistas", "arrays"].iter()
+    programas_de(&["flotante", "vistas", "arrays", "modulos"])
+}
+
+/// Los programas (los `.pacto` de primer nivel; los de las subcarpetas son módulos que usan) de esas carpetas.
+fn programas_de(carpetas: &[&str]) -> Vec<String> {
+    let mut v: Vec<String> = carpetas.iter()
         .flat_map(|d| std::fs::read_dir(repo().join("compilador/oro").join(d)).unwrap())
         .map(|f| f.unwrap().path())
         .filter(|p| p.extension().is_some_and(|e| e == "pacto"))
         .map(|p| p.strip_prefix(repo()).unwrap().to_str().unwrap().to_string())
         .collect();
     v.sort();
-    assert!(v.len() >= 4, "faltan programas en oro/flotante u oro/vistas");
+    assert!(v.len() >= carpetas.len(), "faltan programas en {carpetas:?}");
     v
 }
 
@@ -45,7 +50,8 @@ fn compara(programa: &str, o: &Output) -> Option<String> {
 
 #[test]
 fn interprete_da_lo_esperado() {
-    let fallos: Vec<String> = programas().iter().filter_map(|p| {
+    // `oro/modulos-mal`: un programa por error de módulos (E1101–E1106), que no compila.
+    let fallos: Vec<String> = programas_de(&["flotante", "vistas", "arrays", "modulos", "modulos-mal"]).iter().filter_map(|p| {
         let o = Command::new(env!("CARGO_BIN_EXE_pacto")).args(["run", p]).current_dir(repo()).output().unwrap();
         compara(p, &o)
     }).collect();
@@ -97,4 +103,26 @@ fn sin_fast_math() {
             assert!(!(l.contains(b) && (l.contains(" fadd") || l.contains(" fsub") || l.contains(" fmul") || l.contains(" fdiv") || l.contains("fcmp") || l.contains("call"))), "{b} en: {l}");
         }
     }
+}
+
+/// El hash de contenido de un módulo (en `pacto modelo`) no cambia al reformatearlo ni al cambiar sus comentarios, y
+/// sí al cambiar su código.
+#[test]
+fn hash_de_modulo() {
+    let d = Path::new(env!("CARGO_TARGET_TMPDIR")).join("hash_de_modulo");
+    std::fs::create_dir_all(d.join("util")).unwrap();
+    let principal = "module principal\nuse util.uno\nfn main(out: Key[Console]) effects { alloc, console.print } { out.print(uno.f().to_text()); }\n";
+    std::fs::write(d.join("principal.pacto"), principal).unwrap();
+    let hash = |texto: &str| -> String {
+        std::fs::write(d.join("util/uno.pacto"), texto).unwrap();
+        let o = Command::new(env!("CARGO_BIN_EXE_pacto")).args(["modelo", "principal.pacto"]).current_dir(&d).output().unwrap();
+        let v: serde_json::Value = serde_json::from_slice(&o.stdout).unwrap();
+        v["modulos"][1]["sha256"].as_str().unwrap().to_string()
+    };
+    let a = hash("module util.uno\npub fn f() -> U64 { 1 }\n");
+    let b = hash("module util.uno\n\n/// Uno.\npub fn f()\n    -> U64\n{\n    1 // siempre\n}\n");
+    let c = hash("module util.uno\npub fn f() -> U64 { 2 }\n");
+    assert_eq!(a, b);
+    assert_ne!(a, c);
+    assert_eq!(a.len(), 64);
 }
