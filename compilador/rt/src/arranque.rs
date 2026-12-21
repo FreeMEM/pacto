@@ -11,7 +11,7 @@ static NEGADAS: OnceLock<Vec<String>> = OnceLock::new();
 /// # Safety
 /// `argv` tiene `argc` cadenas C válidas; `fuente` y `archivo` apuntan a sus bytes.
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn pacto_arranque(argc: i32, argv: *const *const libc::c_char, fuente: *const u8, fl: usize, archivo: *const u8, al: usize) -> i32 {
+pub unsafe extern "C" fn pacto_arranque(argc: i32, argv: *const *const libc::c_char, fuente: *const u8, fl: u64, archivo: *const u8, al: u64) -> i32 {
     let args: Vec<String> = (0..argc.max(0) as usize)
         .map(|i| unsafe { std::ffi::CStr::from_ptr(*argv.add(i)) }.to_string_lossy().into_owned())
         .collect();
@@ -41,7 +41,7 @@ pub unsafe extern "C" fn pacto_arranque(argc: i32, argv: *const *const libc::c_c
 /// # Safety
 /// `k` apunta a `kl` bytes.
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn pacto_negada(k: *const u8, kl: usize) -> i32 {
+pub unsafe extern "C" fn pacto_negada(k: *const u8, kl: u64) -> i32 {
     let k = unsafe { cad(k, kl) };
     NEGADAS.get().is_some_and(|v| v.iter().any(|x| x == k)) as i32
 }

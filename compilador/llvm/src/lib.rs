@@ -16,6 +16,8 @@ use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 pub enum Destino {
     X86_64,
     Aarch64,
+    /// WebAssembly con WASI (preview 1): un `.wasm` que corre en wasmtime, en node o en un navegador con WASI.
+    Wasm32,
 }
 
 impl Destino {
@@ -23,6 +25,15 @@ impl Destino {
         match self {
             Destino::X86_64 => "x86_64-unknown-linux-gnu",
             Destino::Aarch64 => "aarch64-unknown-linux-gnu",
+            Destino::Wasm32 => "wasm32-unknown-wasip1",
+        }
+    }
+
+    /// El nombre del destino para cargo y rustup (la carpeta de `target/`).
+    pub fn de_cargo(self) -> &'static str {
+        match self {
+            Destino::Wasm32 => "wasm32-wasip1",
+            d => d.triple(),
         }
     }
 
@@ -30,6 +41,7 @@ impl Destino {
         match n {
             "x86_64" | "x86-64" => Some(Destino::X86_64),
             "aarch64" | "arm64" => Some(Destino::Aarch64),
+            "wasm32-wasip1" | "wasm32" | "wasm" | "wasi" => Some(Destino::Wasm32),
             _ => None,
         }
     }
@@ -43,6 +55,7 @@ impl Destino {
         match self {
             Destino::X86_64 => "e-m:e-p270:32:32-p271:32:32-p272:64:64-i64:64-i128:128-f80:128-n8:16:32:64-S128",
             Destino::Aarch64 => "e-m:e-i8:8:32-i16:16:32-i64:64-i128:128-n32:64-S128-Fn32",
+            Destino::Wasm32 => "e-m:e-p:32:32-p10:8:8-p20:8:8-i64:64-i128:128-n32:64-S128-ni:1:10:20",
         }
     }
 }
@@ -152,7 +165,12 @@ pub fn generar(m: &Mir, fuente: &str, archivo: &str, destino: Destino) -> String
     for f in &m.funciones {
         funciones += &funcion::generar(&mut g, f);
     }
-    funciones += &entrada(&mut g, m, fuente, archivo);
+    let mut ent = entrada(&mut g, m, fuente, archivo);
+    if destino == Destino::Wasm32 {
+        // La libc de WASI arranca con `__main_argc_argv` (clang renombra así la `main` de C que recibe argumentos).
+        ent = ent.replacen("define i32 @main(", "define i32 @__main_argc_argv(", 1);
+    }
+    funciones += &ent;
     let mut s = format!("; Programa de Pacto compilado: {archivo}\ntarget datalayout = \"{}\"\ntarget triple = \"{}\"\n", destino.disposicion(), destino.triple());
     s += DECLARACIONES;
     for d in g.tipos_def.values() {

@@ -96,7 +96,7 @@ pub(crate) fn sin_memoria() -> ! {
 /// # Safety
 /// Cadenas fijas válidas y `msg` un texto válido.
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn pacto_trampa(c: *const u8, cl: usize, msg: *const Texto, linea: u32, col: u32, f: *const u8, fl: usize) -> ! {
+pub unsafe extern "C" fn pacto_trampa(c: *const u8, cl: u64, msg: *const Texto, linea: u32, col: u32, f: *const u8, fl: u64) -> ! {
     unsafe { trampa(cad(c, cl), (*msg).como_str(), linea, col, cad(f, fl)) }
 }
 
@@ -105,7 +105,7 @@ pub unsafe extern "C" fn pacto_trampa(c: *const u8, cl: usize, msg: *const Texto
 /// # Safety
 /// Cadenas fijas válidas.
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn pacto_trampa_fija(c: *const u8, cl: usize, m: *const u8, ml: usize, linea: u32, col: u32, f: *const u8, fl: usize) -> ! {
+pub unsafe extern "C" fn pacto_trampa_fija(c: *const u8, cl: u64, m: *const u8, ml: u64, linea: u32, col: u32, f: *const u8, fl: u64) -> ! {
     unsafe { trampa(cad(c, cl), cad(m, ml), linea, col, cad(f, fl)) }
 }
 
@@ -114,7 +114,7 @@ pub unsafe extern "C" fn pacto_trampa_fija(c: *const u8, cl: usize, m: *const u8
 /// # Safety
 /// Cadena fija válida.
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn pacto_trampa_desborde(bajo: u64, alto: u64, bits: u32, con_signo: i32, linea: u32, col: u32, f: *const u8, fl: usize) -> ! {
+pub unsafe extern "C" fn pacto_trampa_desborde(bajo: u64, alto: u64, bits: u32, con_signo: i32, linea: u32, col: u32, f: *const u8, fl: u64) -> ! {
     let v = (((alto as u128) << 64) | bajo as u128) as i128;
     let tipo = format!("{}{bits}", if con_signo != 0 { "I" } else { "U" });
     desborde_texto(&v.to_string(), &tipo, linea, col, unsafe { cad(f, fl) })
@@ -125,7 +125,7 @@ pub unsafe extern "C" fn pacto_trampa_desborde(bajo: u64, alto: u64, bits: u32, 
 /// # Safety
 /// Cadenas fijas válidas.
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn pacto_trampa_recursion(g: *const u8, gl: usize, n: u64, linea: u32, col: u32, f: *const u8, fl: usize) -> ! {
+pub unsafe extern "C" fn pacto_trampa_recursion(g: *const u8, gl: u64, n: u64, linea: u32, col: u32, f: *const u8, fl: u64) -> ! {
     let g = unsafe { cad(g, gl) };
     let m = format!("'{g}' va por {n} llamadas anidadas, el máximo; mira el caso que corta la recursión");
     trampa("R0009", &m, linea, col, unsafe { cad(f, fl) })

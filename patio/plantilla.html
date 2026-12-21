@@ -6,7 +6,7 @@
 <title>Pacto · patio de juegos</title>
 <meta name="description" content="Prueba Pacto en el navegador: un lenguaje que escribe una IA y revisa una persona. Efectos en la firma, llaves en lugar de permisos globales y contratos que se comprueban.">
 <link rel="preconnect" href="https://fonts.googleapis.com">
-<!-- Nada de código de otros sitios: Pyodide se sirve junto a la página (pyodide/, con su hash comprobado al construir). -->
+<!-- Nada de código de otros sitios: pacto.wasm (el compilador en Rust) se sirve junto a la página. -->
 <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' 'unsafe-inline' 'wasm-unsafe-eval' blob:; worker-src 'self' blob:; connect-src 'self'; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; font-src https://fonts.gstatic.com; img-src 'self' data:; base-uri 'none'; form-action 'none'">
 <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Space+Grotesk:wght@500;600&family=Inter:wght@400;500;600&family=JetBrains+Mono:wght@400;500&display=swap">
 <style>
@@ -143,7 +143,7 @@ button:focus-visible,select:focus-visible,input:focus-visible,textarea:focus-vis
 <header class="strip"><div class="wrap">
   <h1>Pacto<small>patio de juegos</small></h1>
   <p>Un lenguaje que escribe una IA y revisa una persona. Los efectos van en la firma, los permisos son llaves que solo da el sistema y los contratos se comprueban. Todo corre en tu navegador.</p>
-  <span class="estado" id="estado" role="status">Cargando Python…</span>
+  <span class="estado" id="estado" role="status">Cargando Pacto…</span>
 </div></header>
 
 <nav class="barra" aria-label="Herramientas"><div class="wrap">
@@ -202,7 +202,7 @@ button:focus-visible,select:focus-visible,input:focus-visible,textarea:focus-vis
   <div class="lado">
     <section class="panel" aria-labelledby="c-h">
       <h3 id="c-h">Comprobación <span>mientras escribes</span></h3>
-      <div id="diags" aria-live="polite"><p class="vacio">Esperando a Python…</p></div>
+      <div id="diags" aria-live="polite"><p class="vacio">Esperando a Pacto…</p></div>
     </section>
     <section class="panel salida" aria-labelledby="s-h">
       <h3 id="s-h">Salida <span id="s-sub"></span></h3>
@@ -254,68 +254,227 @@ button:focus-visible,select:focus-visible,input:focus-visible,textarea:focus-vis
     <ol class="ev" id="ev"></ol>
   </section>
 </section>
-<p class="wrap foot">Prototipo de Pacto 0.1, escrito en Python y ejecutado con Pyodide dentro de tu navegador: tu código no sale de esta pestaña. El enlace que copias lleva el código dentro. El compilador definitivo se escribirá en Rust.</p>
+<p class="wrap foot">El compilador de Pacto, escrito en Rust y compilado a WebAssembly, corre dentro de tu navegador: tu código no sale de esta pestaña. El enlace que copias lleva el código dentro.</p>
 </main>
 
 <script id="datos" type="application/json">/*DATOS*/</script>
 
 <script id="worker-src" type="text/plain">
+// pacto.wasm (el compilador en Rust, compilado a wasm32-wasip1) con un WASI mínimo: un disco en memoria, la entrada
+// y la salida en búferes, sin red ni nada del ordenador. Cada petición arranca una instancia nueva con su disco.
+const E = {BADF: 8, EXIST: 20, INVAL: 28, ISDIR: 31, LOOP: 32, NOENT: 44, NOSYS: 52, NOTDIR: 54, NOTCAPABLE: 76};
+const enc = new TextEncoder(), dec = new TextDecoder();
+class Salida { constructor(codigo){ this.codigo = codigo; } }
+const carpeta = () => ({tipo: 'dir', hijos: new Map()});
 
-const PY = [
-  'import json, os, shutil, sys, traceback',
-  'sys.path.insert(0, "/home/pyodide")',
-  'from pacto.__main__ import trace_src',
-  'DISCO = "/patio"',
-  'def leer_disco():',
-  '    out = {}',
-  '    for base, _, files in os.walk(DISCO):',
-  '        for f in files:',
-  '            full = os.path.join(base, f)',
-  '            try:',
-  '                with open(full, encoding="utf-8") as h:',
-  '                    out[os.path.relpath(full, DISCO)] = h.read()',
-  '            except Exception:',
-  '                pass',
-  '    return out',
-  'def patio(texto):',
-  '    a = json.loads(texto)',
-  '    try:',
-  '        if a["t"] == "check":',
-  '            d = trace_src(a["src"], "patio.pacto", run=False)',
-  '        else:',
-  '            shutil.rmtree(DISCO, ignore_errors=True)',
-  '            os.makedirs(DISCO, exist_ok=True)',
-  '            for rel, txt in a["disco"].items():',
-  '                full = os.path.join(DISCO, rel)',
-  '                os.makedirs(os.path.dirname(full), exist_ok=True)',
-  '                with open(full, "w", encoding="utf-8") as h:',
-  '                    h.write(txt)',
-  '            d = trace_src(a["src"], "patio.pacto", DISCO, a["deny"], a["entrada"], limite=a["limite"])',
-  '            d["disco"] = leer_disco()',
-  '    except RecursionError:',
-  '        return json.dumps({"interno": "recursion"})',
-  '    except Exception:',
-  '        return json.dumps({"interno": traceback.format_exc()})',
-  '    return json.dumps(d, ensure_ascii=False)',
-].join('\n');
-let patio = null;
+// {ruta: texto} (o {enlace: destino}) -> árbol de carpetas, ficheros y enlaces.
+function montar(ficheros){
+  const raiz = carpeta();
+  for (const [ruta, v] of Object.entries(ficheros)){
+    const partes = ruta.split('/');
+    let d = raiz;
+    for (const p of partes.slice(0, -1)){ if (!d.hijos.has(p)) d.hijos.set(p, carpeta()); d = d.hijos.get(p); }
+    d.hijos.set(partes.at(-1), typeof v === 'string' ? {tipo: 'fichero', datos: enc.encode(v)} : {tipo: 'enlace', destino: v.enlace});
+  }
+  return raiz;
+}
+// Los ficheros de texto bajo una carpeta, como {ruta relativa: texto}.
+function leerCarpeta(d, pre = '', out = {}){
+  for (const [n, h] of d?.hijos || []){
+    if (h.tipo === 'dir') leerCarpeta(h, pre + n + '/', out);
+    else if (h.tipo === 'fichero'){ try { out[pre + n] = new TextDecoder('utf-8', {fatal: true}).decode(h.datos); } catch {} }
+  }
+  return out;
+}
+
+// Sigue una ruta desde una carpeta abierta (pila: de la carpeta preabierta a esa). Nunca sale de la preabierta.
+function resolver(pila0, ruta, seguir){
+  if (ruta.startsWith('/')) return {e: E.NOTCAPABLE};
+  const pila = [...pila0], partes = ruta.split('/').filter(p => p && p !== '.');
+  let saltos = 0;
+  for (let i = 0; i < partes.length; i++){
+    const p = partes[i], ultimo = i === partes.length - 1;
+    if (p === '..'){ if (pila.length <= 1) return {e: E.NOTCAPABLE}; pila.pop(); continue; }
+    const d = pila.at(-1);
+    if (d.tipo !== 'dir') return {e: E.NOTDIR};
+    const n = d.hijos.get(p);
+    if (!n) return ultimo ? {e: E.NOENT, pila, padre: d, nombre: p} : {e: E.NOENT};
+    if (n.tipo === 'enlace' && (!ultimo || seguir)){
+      if (++saltos > 40) return {e: E.LOOP};
+      if (n.destino.startsWith('/')) return {e: E.NOTCAPABLE};
+      partes.splice(i + 1, 0, ...n.destino.split('/').filter(x => x && x !== '.'));
+      continue;
+    }
+    pila.push(n);
+  }
+  return {e: 0, pila, nodo: pila.at(-1)};
+}
+
+function wasi(args, raiz, entrada){
+  const io = {mem: null, salida: [[], []]};
+  const dv = () => new DataView(io.mem.buffer), u8 = () => new Uint8Array(io.mem.buffer);
+  const texto = (p, l) => dec.decode(u8().slice(p, p + l));
+  const stdin = {nodo: {tipo: 'fichero', datos: enc.encode(entrada)}, pos: 0};
+  const fds = new Map([[0, stdin], [3, {pila: [raiz], pre: '/'}]]);
+  let siguiente = 4, inos = 1;
+  const ino = new WeakMap();
+  const inodo = n => { if (!ino.has(n)) ino.set(n, inos++); return BigInt(ino.get(n)); };
+  const tipoDe = n => n.tipo === 'dir' ? 3 : n.tipo === 'enlace' ? 7 : 4;
+  const largo = n => n.tipo === 'fichero' ? n.datos.length : n.tipo === 'enlace' ? enc.encode(n.destino).length : 0;
+  const estado = (n, p) => {
+    const v = dv();
+    for (let i = 0; i < 64; i += 8) v.setBigUint64(p + i, 0n, true);
+    v.setBigUint64(p + 8, inodo(n), true); v.setUint8(p + 16, tipoDe(n));
+    v.setBigUint64(p + 24, 1n, true); v.setBigUint64(p + 32, BigInt(largo(n)), true);
+    return 0;
+  };
+  const iovs = (p, n) => { const v = dv(), r = []; for (let i = 0; i < n; i++) r.push([v.getUint32(p + 8 * i, true), v.getUint32(p + 8 * i + 4, true)]); return r; };
+  const carp = fd => { const f = fds.get(fd); return f && f.pila ? f : null; };
+  const argv = args.map(a => enc.encode(a + '\0'));
+  const imp = {
+    args_sizes_get(pn, pt){ const v = dv(); v.setUint32(pn, argv.length, true); v.setUint32(pt, argv.reduce((s, a) => s + a.length, 0), true); return 0; },
+    args_get(pp, pb){ for (const a of argv){ dv().setUint32(pp, pb, true); u8().set(a, pb); pp += 4; pb += a.length; } return 0; },
+    environ_sizes_get(pn, pt){ dv().setUint32(pn, 0, true); dv().setUint32(pt, 0, true); return 0; },
+    environ_get(){ return 0; },
+    clock_time_get(id, _prec, p){
+      const ns = id === 0 ? BigInt(Date.now()) * 1000000n : BigInt(Math.round(performance.now() * 1e6));
+      dv().setBigUint64(p, ns, true); return 0;
+    },
+    random_get(p, l){ for (let i = 0; i < l; i += 65536) crypto.getRandomValues(u8().subarray(p + i, p + Math.min(l, i + 65536))); return 0; },
+    proc_exit(c){ throw new Salida(c); },
+    fd_prestat_get(fd, p){ const f = fds.get(fd); if (!f?.pre) return E.BADF; dv().setUint8(p, 0); dv().setUint32(p + 4, enc.encode(f.pre).length, true); return 0; },
+    fd_prestat_dir_name(fd, p, l){ const f = fds.get(fd); if (!f?.pre) return E.BADF; u8().set(enc.encode(f.pre).subarray(0, l), p); return 0; },
+    fd_fdstat_get(fd, p){
+      const f = fds.get(fd);
+      if (!f && fd !== 1 && fd !== 2) return E.BADF;
+      const v = dv();
+      v.setUint8(p, fd <= 2 ? 2 : f.pila ? 3 : tipoDe(f.nodo)); v.setUint16(p + 2, 0, true);
+      v.setBigUint64(p + 8, 0xffffffffffffffffn, true); v.setBigUint64(p + 16, 0xffffffffffffffffn, true);
+      return 0;
+    },
+    fd_filestat_get(fd, p){
+      if (fd <= 2){ estado({tipo: 'dispositivo'}, p); dv().setUint8(p + 16, 2); return 0; }
+      const f = fds.get(fd); if (!f) return E.BADF;
+      return estado(f.pila ? f.pila.at(-1) : f.nodo, p);
+    },
+    path_filestat_get(fd, flags, pp, pl, p){
+      const f = carp(fd); if (!f) return E.BADF;
+      const r = resolver(f.pila, texto(pp, pl), flags & 1);
+      return r.e || estado(r.nodo, p);
+    },
+    path_readlink(fd, pp, pl, b, bl, pu){
+      const f = carp(fd); if (!f) return E.BADF;
+      const r = resolver(f.pila, texto(pp, pl), false);
+      if (r.e) return r.e;
+      if (r.nodo.tipo !== 'enlace') return E.INVAL;
+      const d = enc.encode(r.nodo.destino).subarray(0, bl);
+      u8().set(d, b); dv().setUint32(pu, d.length, true); return 0;
+    },
+    path_open(fd, dflags, pp, pl, oflags, _rb, _ri, fdflags, pfd){
+      const f = carp(fd); if (!f) return E.BADF;
+      const r = resolver(f.pila, texto(pp, pl), dflags & 1);
+      let pila;
+      if (r.e === E.NOENT && r.padre && (oflags & 1)){
+        const nuevo = {tipo: 'fichero', datos: new Uint8Array(0)};
+        r.padre.hijos.set(r.nombre, nuevo); pila = [...r.pila, nuevo];
+      } else if (r.e) return r.e;
+      else if ((oflags & 1) && (oflags & 4)) return E.EXIST;
+      else pila = r.pila;
+      const nodo = pila.at(-1);
+      if (nodo.tipo === 'enlace') return E.LOOP;
+      if ((oflags & 2) && nodo.tipo !== 'dir') return E.NOTDIR;
+      if (nodo.tipo === 'dir'){
+        if (oflags & 9) return E.ISDIR;
+        fds.set(siguiente, {pila});
+      } else {
+        if (oflags & 8) nodo.datos = new Uint8Array(0);
+        fds.set(siguiente, {nodo, pos: 0, anadir: !!(fdflags & 1)});
+      }
+      dv().setUint32(pfd, siguiente++, true); return 0;
+    },
+    fd_close(fd){ const f = fds.get(fd); if (!f || f.pre) return fd <= 2 ? 0 : E.BADF; fds.delete(fd); return 0; },
+    fd_read(fd, pi, n, pr){
+      const f = fds.get(fd); if (!f) return E.BADF; if (!f.nodo) return E.ISDIR;
+      let total = 0;
+      for (const [p, l] of iovs(pi, n)){
+        const trozo = f.nodo.datos.subarray(f.pos, f.pos + l);
+        u8().set(trozo, p); f.pos += trozo.length; total += trozo.length;
+        if (trozo.length < l) break;
+      }
+      dv().setUint32(pr, total, true); return 0;
+    },
+    fd_write(fd, pi, n, pw){
+      const trozos = iovs(pi, n).map(([p, l]) => u8().slice(p, p + l));
+      const total = trozos.reduce((s, t) => s + t.length, 0);
+      if (fd === 1 || fd === 2) io.salida[fd - 1].push(...trozos);
+      else {
+        const f = fds.get(fd); if (!f) return E.BADF; if (!f.nodo) return E.ISDIR;
+        if (f.anadir) f.pos = f.nodo.datos.length;
+        for (const t of trozos){
+          const fin = f.pos + t.length;
+          if (fin > f.nodo.datos.length){ const mas = new Uint8Array(fin); mas.set(f.nodo.datos); f.nodo.datos = mas; }
+          f.nodo.datos.set(t, f.pos); f.pos = fin;
+        }
+      }
+      dv().setUint32(pw, total, true); return 0;
+    },
+    fd_readdir(fd, b, bl, cookie, pu){
+      const f = carp(fd); if (!f) return E.BADF;
+      const d = f.pila.at(-1), ents = [['.', d], ['..', f.pila.at(-2) || d], ...d.hijos];
+      let usado = 0;
+      for (let i = Number(cookie); i < ents.length && usado < bl; i++){
+        const [nombre, h] = ents[i], nb = enc.encode(nombre), ent = new Uint8Array(24 + nb.length), v = new DataView(ent.buffer);
+        v.setBigUint64(0, BigInt(i + 1), true); v.setBigUint64(8, inodo(h), true); v.setUint32(16, nb.length, true); v.setUint8(20, tipoDe(h));
+        ent.set(nb, 24);
+        const cabe = Math.min(ent.length, bl - usado);
+        u8().set(ent.subarray(0, cabe), b + usado); usado += cabe;
+      }
+      dv().setUint32(pu, usado, true); return 0;
+    },
+  };
+  return {io, imp};
+}
+
+// Ejecuta pacto.wasm con estos argumentos y este disco: código de salida, stdout, stderr y el disco tal como quedó.
+async function correr(modulo, args, ficheros, entrada = ''){
+  const raiz = montar(ficheros), {io, imp} = wasi(['pacto', ...args], raiz, entrada);
+  const importa = {};
+  for (const i of WebAssembly.Module.imports(modulo)) importa[i.name] = imp[i.name] || (() => E.NOSYS);
+  const inst = await WebAssembly.instantiate(modulo, {wasi_snapshot_preview1: importa});
+  io.mem = inst.exports.memory;
+  let codigo = 0;
+  try { inst.exports._start(); } catch (e){ if (e instanceof Salida) codigo = e.codigo; else throw e; }
+  const junta = t => { const b = new Uint8Array(t.reduce((s, x) => s + x.length, 0)); let p = 0; for (const x of t){ b.set(x, p); p += x.length; } return dec.decode(b); };
+  return {codigo, stdout: junta(io.salida[0]), stderr: junta(io.salida[1]), raiz};
+}
+
+let modulo = null;
 onmessage = async ({data: m}) => {
-  if (m.t === 'init') {
+  if (m.t === 'init'){
     try {
-      // m.pyodide: la carpeta pyodide/ junto a la página, con la dirección entera (el worker nace de un blob: y no
-      // sabe dónde está la página).
-      const {loadPyodide} = await import(m.pyodide + 'pyodide.mjs');
-      const py = await loadPyodide({indexURL: m.pyodide});
-      py.FS.mkdirTree('/home/pyodide/pacto');
-      for (const [n, s] of Object.entries(m.pacto)) py.FS.writeFile('/home/pyodide/pacto/' + n, s);
-      py.runPython(PY);
-      patio = py.globals.get('patio');
-      postMessage({t: 'listo', version: py.version});
-    } catch (e) { postMessage({t: 'fallo_carga', msg: String(e)}); }
+      modulo = await WebAssembly.compileStreaming(fetch(m.wasm));
+      const v = await correr(modulo, ['--version'], {});
+      postMessage({t: 'listo', version: v.stdout.trim()});
+    } catch (e){ postMessage({t: 'fallo_carga', msg: String(e)}); }
     return;
   }
-  try { postMessage({t: 'res', id: m.id, data: JSON.parse(patio(JSON.stringify(m)))}); }
-  catch (e) { postMessage({t: 'res', id: m.id, data: {interno: String(e)}}); }
+  let r;
+  try {
+    if (m.t === 'check') r = await correr(modulo, ['traza', 'patio.pacto', '--sin-ejecutar'], {'patio.pacto': m.src});
+    else {
+      const ficheros = {'patio.pacto': m.src};
+      for (const [rel, txt] of Object.entries(m.disco)) ficheros['patio/' + rel] = txt;
+      const args = ['traza', 'patio.pacto', '--root', '/patio', '--stdin', '--limite', String(m.limite), ...m.deny.flatMap(d => ['--deny', d])];
+      r = await correr(modulo, args, ficheros, m.entrada);
+    }
+  } catch (e){
+    postMessage({t: 'res', id: m.id, data: {interno: e instanceof RangeError ? 'recursion' : String(e)}});
+    return;
+  }
+  let d;
+  try { d = JSON.parse(r.stdout); } catch { d = {interno: (r.stderr || r.stdout || 'pacto.wasm no contestó').trim()}; }
+  if (m.t === 'run' && !d.interno) d.disco = leerCarpeta(r.raiz.hijos.get('patio'));
+  postMessage({t: 'res', id: m.id, data: d});
 };
 </script>
 
@@ -325,9 +484,9 @@ const DATA = JSON.parse(document.getElementById('datos').textContent);
 const $ = id => document.getElementById(id);
 const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 const code = $('code');
-// Dos plazos: el intérprete para solo a los LIMITE_PY s (R0010, con la línea donde estaba) y, si Python no contesta,
-// el vigilante mata el worker a los LIMITE_MS y lo recarga (unos 12 MB). El del vigilante tiene que ser mayor.
-const LIMITE_PY = 8;
+// Dos plazos: el intérprete para solo a los LIMITE_PACTO s (R0010, con la línea donde estaba) y, si pacto.wasm no
+// contesta, el vigilante mata el worker a los LIMITE_MS y lo recarga. El del vigilante tiene que ser mayor.
+const LIMITE_PACTO = 8;
 const LIMITE_MS = 12000;
 const KEYN = {Console:'Pantalla y teclado', FsRead:'Disco · lectura', FsWrite:'Disco · escritura', Clock:'Reloj'};
 const TAG = {llamada:'llamada', retorno:'retorno', contrato:'contrato', efecto:'efecto', restriccion:'restricción', cambio:'cambio', fallo:'fallo'};
@@ -340,7 +499,7 @@ let disco = {...DATA.disco};
 const runOk = () => run && run.fuente === code.value;
 const actual = () => runOk() ? run : chk;
 
-// ---------- Python en un worker ----------
+// ---------- pacto.wasm en un worker ----------
 const WSRC = $('worker-src').textContent;
 let W = null, ready = false, inflight = null, queue = [], seq = 0;
 function setEstado(kind, txt){
@@ -352,16 +511,16 @@ function setEstado(kind, txt){
 function boot(){
   ready = false;
   if (location.protocol === 'file:'){ setEstado('mal', 'Abre el patio desde un servidor web');
-    $('diags').innerHTML = '<div class="diag"><b>Abierto como fichero</b><small>El navegador no deja cargar Python desde file://. En la carpeta del patio: python3 -m http.server, y abre http://localhost:8000/</small></div>'; return; }
-  setEstado('carga', 'Cargando Python… (unos 12 MB la primera vez)');
+    $('diags').innerHTML = '<div class="diag"><b>Abierto como fichero</b><small>El navegador no deja cargar pacto.wasm desde file://. Sirve la carpeta del patio con cualquier servidor web y ábrela por http://</small></div>'; return; }
+  setEstado('carga', 'Cargando Pacto… (1,4 MB la primera vez)');
   W = new Worker(URL.createObjectURL(new Blob([WSRC], {type: 'text/javascript'})), {type: 'module'});
   W.onmessage = ({data: m}) => {
-    if (m.t === 'listo'){ ready = true; setEstado('ok', 'Listo · Python ' + m.version.split(' ')[0] + ' en tu navegador'); pump(); if (!chk) programarCheck(0); return; }
-    if (m.t === 'fallo_carga'){ setEstado('mal', 'No se pudo cargar Python'); $('diags').innerHTML = `<div class="diag"><b>No se pudo cargar Python</b><small>${esc(m.msg)}</small></div>`; return; }
+    if (m.t === 'listo'){ ready = true; setEstado('ok', 'Listo · ' + m.version + ' en tu navegador'); pump(); if (!chk) programarCheck(0); return; }
+    if (m.t === 'fallo_carga'){ setEstado('mal', 'No se pudo cargar Pacto'); $('diags').innerHTML = `<div class="diag"><b>No se pudo cargar Pacto</b><small>${esc(m.msg)}</small></div>`; return; }
     if (inflight && m.id === inflight.id){ clearTimeout(inflight.timer); const r = inflight.res; inflight = null; r(m.data); pump(); }
   };
   W.onerror = e => setEstado('mal', 'Error al cargar: ' + (e.message || 'sin conexión'));
-  W.postMessage({t: 'init', pacto: DATA.pacto, pyodide: new URL('pyodide/', location.href).href});
+  W.postMessage({t: 'init', wasm: new URL('pacto.wasm', location.href).href});
 }
 function ask(msg){
   if (msg.t === 'check'){ queue = queue.filter(q => { if (q.msg.t === 'check'){ q.res({stale: true}); return false; } return true; }); }
@@ -438,9 +597,9 @@ async function comprobar(){
   const r = await ask({t: 'check', src});
   if (r.stale || src !== code.value) return;
   if (r.timeout){
-    // Comprobar no ejecuta: si se pasa de plazo es un fallo del prototipo, y se dice en vez de callarlo.
+    // Comprobar no ejecuta: si se pasa de plazo es un fallo del compilador, y se dice en vez de callarlo.
     chk = {fuente: src, modelo: null, eventos: [], diagnosticos: [], plazo: true, interno:
-      `Comprobar el código tardó más de ${LIMITE_MS / 1000} s y se cortó. Python se reinicia; edita o pulsa Ejecutar para volver a probar.`};
+      `Comprobar el código tardó más de ${LIMITE_MS / 1000} s y se cortó. Pacto se reinicia; edita o pulsa Ejecutar para volver a probar.`};
     pintarEditor(); pintarTodo(); return;
   }
   chk = r.interno ? {fuente: src, modelo: null, eventos: [], diagnosticos: [], interno: r.interno} : r;
@@ -451,14 +610,14 @@ async function ejecutar(){
   const src = code.value;
   const deny = [...document.querySelectorAll('#llaves input:not(:checked)')].map(c => c.value);
   $('run').disabled = true; $('salida').textContent = 'Ejecutando…'; $('fin').innerHTML = ''; $('s-sub').textContent = '';
-  const r = await ask({t: 'run', src, deny, entrada: $('entrada').value, disco, limite: LIMITE_PY});
+  const r = await ask({t: 'run', src, deny, entrada: $('entrada').value, disco, limite: LIMITE_PACTO});
   $('run').disabled = !ready;
   if (r.timeout){
     run = {fuente: src, modelo: chk && chk.modelo, eventos: [], salida: '', codigo: null, diagnosticos: [], aviso:
-      `Se paró desde fuera: Python no contestó en ${LIMITE_MS / 1000} s y su propio plazo (${LIMITE_PY} s) no llegó a saltar. Python se reinicia; no se sabe en qué línea estaba.`};
+      `Se paró desde fuera: Pacto no contestó en ${LIMITE_MS / 1000} s y su propio plazo (${LIMITE_PACTO} s) no llegó a saltar. Pacto se reinicia; no se sabe en qué línea estaba.`};
   } else if (r.interno){
     run = {fuente: src, modelo: chk && chk.modelo, eventos: [], salida: '', codigo: null, diagnosticos: [], aviso:
-      r.interno === 'recursion' ? 'Se paró: una función se llamó a sí misma demasiadas veces.' : 'Fallo interno del prototipo:\n' + r.interno};
+      r.interno === 'recursion' ? 'Se paró: una función se llamó a sí misma demasiadas veces.' : 'Fallo interno del compilador:\n' + r.interno};
   } else {
     run = r;
     if (r.disco){ disco = r.disco; pintarDisco(); }
@@ -475,7 +634,7 @@ function pintarDiags(){
   const a = actual(), box = $('diags');
   if (!ready && !a){ return; }
   if (!a || a.fuente !== code.value){ box.innerHTML = '<p class="vacio">Comprobando…</p>'; return; }
-  if (a.interno){ box.innerHTML = `<div class="diag"><b>${a.plazo ? 'Comprobación cortada' : 'Fallo interno del prototipo'}</b><pre>${esc(a.interno)}</pre></div>`; return; }
+  if (a.interno){ box.innerHTML = `<div class="diag"><b>${a.plazo ? 'Comprobación cortada' : 'Fallo interno del compilador'}</b><pre>${esc(a.interno)}</pre></div>`; return; }
   const ds = [...a.diagnosticos].sort((x, y) => (x.gravedad === 'aviso') - (y.gravedad === 'aviso') || x.donde.linea - y.donde.linea);
   if (!ds.length){ box.innerHTML = '<div class="ok-box">Correcto: sin errores ni avisos.</div>'; return; }
   const lines = code.value.split('\n');

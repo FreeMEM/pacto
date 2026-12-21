@@ -26,8 +26,8 @@ pub use trampa::*;
 /// libera, y crecer lo copia antes a memoria propia.
 pub struct Texto {
     pub ptr: *mut u8,
-    pub len: usize,
-    pub cap: usize,
+    pub len: u64,
+    pub cap: u64,
 }
 
 /// Una lista: `{ptr, len, cap}` de elementos en línea; el tamaño de cada uno lo sabe el IR.
@@ -35,8 +35,8 @@ pub struct Texto {
 #[derive(Clone, Copy, Debug)]
 pub struct Lista {
     pub ptr: *mut u8,
-    pub len: usize,
-    pub cap: usize,
+    pub len: u64,
+    pub cap: u64,
 }
 
 impl Texto {
@@ -45,22 +45,22 @@ impl Texto {
     /// Un texto nuevo con una copia de estos bytes.
     /// Una vista de bytes de otro texto (o estáticos): `cap` 0, así que nadie la libera.
     pub fn vista(b: &[u8]) -> Texto {
-        Texto { ptr: b.as_ptr() as *mut u8, len: b.len(), cap: 0 }
+        Texto { ptr: b.as_ptr() as *mut u8, len: b.len() as u64, cap: 0 }
     }
 
     pub fn de(b: &[u8]) -> Texto {
         if b.is_empty() {
             return Texto::VACIO;
         }
-        let p = pacto_reserva(b.len());
+        let p = pacto_reserva(b.len() as u64);
         unsafe { std::ptr::copy_nonoverlapping(b.as_ptr(), p, b.len()) };
-        Texto { ptr: p, len: b.len(), cap: b.len() }
+        Texto { ptr: p, len: b.len() as u64, cap: b.len() as u64 }
     }
 
     /// # Safety
     /// `ptr` y `len` describen bytes válidos (o `len` es 0).
     pub unsafe fn bytes(&self) -> &[u8] {
-        if self.len == 0 { &[] } else { unsafe { std::slice::from_raw_parts(self.ptr, self.len) } }
+        if self.len == 0 { &[] } else { unsafe { std::slice::from_raw_parts(self.ptr, self.len as usize) } }
     }
 
     /// # Safety
@@ -76,9 +76,9 @@ impl Lista {
     /// Añade un texto al final de una lista de textos.
     pub fn empuja_texto(&mut self, t: Texto) {
         if self.len == self.cap {
-            unsafe { pacto_lista_crece(self, std::mem::size_of::<Texto>()) };
+            unsafe { pacto_lista_crece(self, std::mem::size_of::<Texto>() as u64) };
         }
-        unsafe { (self.ptr as *mut Texto).add(self.len).write(t) };
+        unsafe { (self.ptr as *mut Texto).add(self.len as usize).write(t) };
         self.len += 1;
     }
 
@@ -88,11 +88,11 @@ impl Lista {
             return Lista::VACIA;
         }
         let tam = std::mem::size_of::<Texto>();
-        let p = pacto_reserva(v.len() * tam) as *mut Texto;
+        let p = pacto_reserva((v.len() * tam) as u64) as *mut Texto;
         for (i, t) in v.iter().enumerate() {
             unsafe { p.add(i).write(*t) };
         }
-        Lista { ptr: p as *mut u8, len: v.len(), cap: v.len() }
+        Lista { ptr: p as *mut u8, len: v.len() as u64, cap: v.len() as u64 }
     }
 }
 
@@ -100,6 +100,6 @@ impl Lista {
 ///
 /// # Safety
 /// `p` apunta a `n` bytes UTF-8 que viven todo el programa.
-pub unsafe fn cad<'a>(p: *const u8, n: usize) -> &'a str {
-    if p.is_null() || n == 0 { "" } else { unsafe { std::str::from_utf8_unchecked(std::slice::from_raw_parts(p, n)) } }
+pub unsafe fn cad<'a>(p: *const u8, n: u64) -> &'a str {
+    if p.is_null() || n == 0 { "" } else { unsafe { std::str::from_utf8_unchecked(std::slice::from_raw_parts(p, n as usize)) } }
 }
