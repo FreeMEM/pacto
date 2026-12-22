@@ -5,6 +5,7 @@ use medios.musica.xm
 use medios.musica.s3m
 use medios.musica.it
 use medios.musica.modulo.{Modulo}
+use medios.musica.voces
 use medios.musica.motor_xm
 use medios.musica.motor_it
 use medios.musica.zx
@@ -145,4 +146,59 @@ pub fn rellena(c: mut Cancion, sale: mut List[F32], n: U64) requires sale.len() 
 pub fn imita(c: mut Cancion) {
     if c.con_xm.len() > 0 { c.con_xm[0].recorta = true; c.con_xm[0].ancho = 1.0; c.fuerza = 0.12; }
     if c.con_it.len() > 0 { c.con_it[0].recorta = true; c.con_it[0].ancho = 1.0; c.fuerza = 0.12; }
+}
+
+/// Cuántos canales tiene para dibujar.
+pub fn canales(c: ref Cancion) -> U64 { if c.modulo.len() > 0 { c.modulo[0].canales } else { 3 } }
+
+/// Lo que suena ahora mismo en cada canal, más o menos entre -1 y 1: para dibujar su onda. Lo suma en `sale`, desde `donde`.
+pub fn asoma(c: ref Cancion, sale: mut List[F32], donde: U64) requires donde + canales(ref c) <= sale.len() "hace falta un número por canal" {
+    let cuantos = canales(ref c);
+    for i in 0..cuantos { sale[donde + i] = 0.0; }
+    for e in c.con_xm { for i in 0..cuantos { sale[donde + i] = voces.asoma(ref e.voces[i], ref c.modulo[0].monton); } }
+    for e in c.con_it {
+        for n in e.notas { if n.canal < cuantos { sale[donde + n.canal] += voces.asoma(ref n.voz, ref c.modulo[0].monton); } }
+    }
+    for m in c.con_c64 { for i in 0..3 { sale[donde + i] = m.bus.sid.ve[i]; } }
+    for p in c.con_pt { for i in 0..3 { sale[donde + i] = p.ay.ve[i]; } }
+    for g in c.con_ym { for i in 0..3 { sale[donde + i] = g.ay.ve[i]; } }
+    for m in c.con_zx { for i in 0..3 { sale[donde + i] = m.ay.ve[i]; } }
+}
+
+/// Ya ha llegado al final, o ha vuelto a un sitio por el que había pasado. Las que son un programa no lo saben.
+pub fn acabada(c: ref Cancion) -> Bool {
+    for e in c.con_xm { if e.acabada { return true; } }
+    for e in c.con_it { if e.acabada { return true; } }
+    for p in c.con_pt { if p.acabada { return true; } }
+    for g in c.con_ym { if g.acabada { return true; } }
+    false
+}
+
+/// Avanza `n` instantes, sin guardar el sonido. `borrador` es sitio para trabajar: dos números por instante.
+pub fn avanza(c: mut Cancion, borrador: mut List[F32], n: U64) requires borrador.len() >= n * 2 "cada instante lleva dos números" {
+    if c.con_xm.len() > 0 { let _a = motor_xm.avanza(ref c.modulo[0], mut c.con_xm[0], n); return (); }
+    if c.con_it.len() > 0 { let _b = motor_it.avanza(ref c.modulo[0], mut c.con_it[0], n); return (); }
+    if c.con_pt.len() > 0 { let _c = pt.avanza(mut c.con_pt[0], n); return (); }
+    rellena(mut c, mut borrador, n);
+}
+
+/// Los segundos que dura, o 0 si no se puede saber: un SID es un programa y no lo dice.
+pub fn segundos(d: ref List[U8], cual: U64) -> U64 effects { alloc } {
+    if c64.es(ref d) { return 0; }
+    if zx.es(ref d) { return zx.segundos(ref d, cual); }
+    let frecuencia: U64 = 48000;
+    match abre(ref d, cual, 48000) {
+        None => 0,
+        Some(abierta) => {
+            let mut c = abierta;
+            // Más de media hora es que da vueltas sin repetirse.
+            let tope = frecuencia * 1800;
+            let mut n: U64 = 0;
+            if c.con_xm.len() > 0 { n = motor_xm.avanza(ref c.modulo[0], mut c.con_xm[0], tope); }
+            if c.con_it.len() > 0 { n = motor_it.avanza(ref c.modulo[0], mut c.con_it[0], tope); }
+            if c.con_pt.len() > 0 { n = pt.avanza(mut c.con_pt[0], tope); }
+            if c.con_ym.len() > 0 { n = ym.dura(ref c.con_ym[0]); }
+            n / frecuencia
+        },
+    }
 }

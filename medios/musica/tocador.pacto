@@ -1,0 +1,111 @@
+module medios.musica.tocador level 1
+
+use medios.musica.cancion
+use medios.musica.cancion.{Cancion}
+
+// Toca una canción: lleva la cuenta del tiempo, salta a donde se le pida, no deja que el sonido se pase de fuerte y
+// guarda la onda de cada canal para dibujarla.
+
+// Cada cuántos instantes se guarda un punto de la onda (6000 por segundo) y cuántos se recuerdan.
+fn cada() -> U64 { 8 }
+
+/// Cuántos puntos de la onda de cada canal se recuerdan: más de un segundo.
+pub fn recuerda() -> U64 { 8192 }
+
+pub type Tocador {
+    c: Cancion,
+    datos: List[U8],
+    /// Instantes por segundo; los que han sonado; los que dura, o 0 si no se sabe.
+    salida: U32,
+    pos: U64,
+    dura: U64,
+    /// Adónde está saltando, si `pos` aún no ha llegado.
+    meta: U64,
+    canales: U64,
+    trazas: List[F32],
+    puntos: U64,
+    /// Instantes seguidos en silencio.
+    callado: U64,
+    /// Lo que baja el volumen para no pasarse.
+    freno: F32,
+    borrador: List[F32],
+    trozo: List[F32],
+}
+
+fn ceros(n: U64) -> List[F32] effects { alloc } {
+    let mut l: List[F32] = [];
+    for i in 0..n { l.push(0.0); let _i = i; }
+    l
+}
+
+/// Abre una canción para tocarla. `cual` elige entre las del fichero; `segundos` es lo que dura, o 0 para averiguarlo.
+pub fn nuevo(datos: List[U8], cual: U64, segundos: U64, salida: U32) -> Option[Tocador] effects { alloc } {
+    match cancion.abre(ref datos, cual, salida) {
+        None => None,
+        Some(c) => {
+            let s = if segundos > 0 { segundos } else { cancion.segundos(ref datos, c.cual) };
+            let n = cancion.canales(ref c);
+            Some(Tocador {
+                c: c, datos: datos, salida: salida, pos: 0, dura: s * salida, meta: 0, canales: n, trazas: ceros(n * recuerda()), puntos: 0,
+                callado: 0, freno: 1.0, borrador: ceros(8192), trozo: ceros(16),
+            })
+        },
+    }
+}
+
+/// Añade a `fuera` los `n` instantes siguientes, estéreo.
+pub fn toca(t: mut Tocador, fuera: mut List[I16], n: U64) effects { alloc } {
+    let sigue_abajo: F32 = 0.99997;
+    let mut hecho: U64 = 0;
+    while hecho < n {
+        cancion.rellena(mut t.c, mut t.trozo, cada());
+        let k = t.puntos % recuerda();
+        cancion.asoma(ref t.c, mut t.trazas, k * t.canales);
+        t.puntos += 1;
+        let mut pico: F32 = 0.0;
+        for i in 0..cada() * 2 { let x = t.trozo[i].abs(); if x > pico { pico = x; } }
+        if pico < 12.0 { t.callado += cada(); } else { t.callado = 0; }
+        // Baja de golpe y vuelve despacio.
+        t.freno = 1.0 - (1.0 - t.freno) * sigue_abajo;
+        if pico * t.freno > 31000.0 { t.freno = 31000.0 / pico; }
+        for i in 0..cada() * 2 { fuera.push((t.trozo[i] * t.freno).to_i64()); }
+        hecho += cada();
+    }
+    t.pos += hecho;
+    t.meta = t.pos;
+}
+
+/// Pide saltar a ese instante. Se llega llamando a `camina`.
+pub fn salta(t: mut Tocador, a: U64) effects { alloc } {
+    if a < t.pos {
+        match cancion.abre(ref t.datos, t.c.cual, t.salida) {
+            Some(c) => { t.c = c; },
+            None => {},
+        }
+        t.pos = 0;
+    }
+    t.meta = a;
+    t.callado = 0;
+}
+
+/// Anda un poco hacia el sitio pedido; da true cuando ha llegado.
+pub fn camina(t: mut Tocador) -> Bool {
+    if t.pos >= t.meta { return true; }
+    let falta = t.meta - t.pos;
+    let n = if falta < 4096 { falta } else { 4096 };
+    cancion.avanza(mut t.c, mut t.borrador, n);
+    t.pos += n;
+    t.pos >= t.meta
+}
+
+/// Se ha acabado: ha pasado su tiempo, ha vuelto al principio o lleva cuatro segundos en silencio.
+pub fn acabada(t: ref Tocador) -> Bool {
+    if t.dura > 0 { return t.pos >= t.dura; }
+    cancion.acabada(ref t.c) or t.callado > t.salida * 4
+}
+
+/// El punto de la onda de un canal que sonó hace `hace` puntos.
+pub fn traza(t: ref Tocador, canal: U64, hace: U64) -> F32 requires canal < t.canales "no hay tantos canales" {
+    if hace >= t.puntos or hace >= recuerda() { return 0.0; }
+    t.trazas[(t.puntos - 1 - hace) % recuerda() * t.canales + canal]
+}

@@ -1,0 +1,198 @@
+module medios.musica.coleccion level 1
+
+use medios.musica.cancion
+use bibliotecas.sqlite
+use bibliotecas.sqlite.{Dato, Db, Fallo}
+
+// La colección: qué canciones hay en la carpeta, apuntadas en una base de datos dentro de ella para no abrirlas cada vez.
+
+/// Una canción de la colección.
+pub type Ficha {
+    ruta: Text,
+    titulo: Text,
+    autor: Text,
+    formato: Text,
+    /// La primera carpeta de su ruta: amiga, c64, spectrum…
+    maquina: Text,
+    canciones: U64,
+    segundos: U64,
+    favorita: Bool,
+}
+
+fn texto(d: ref Dato) -> Text effects { alloc } {
+    match d {
+        Dato.Texto(t) => t.copy(),
+        Dato.Entero(n) => n.to_text(),
+        _ => "",
+    }
+}
+
+fn entero(d: ref Dato) -> I64 {
+    match d {
+        Dato.Entero(n) => n,
+        _ => 0,
+    }
+}
+
+/// Abre la base de datos de la carpeta, y la crea si no está.
+pub fn abrir(leer: ref Key[FsRead], escribir: ref Key[FsWrite]) -> Result[Db, Fallo] effects { extern, alloc, fs.read, fs.write } {
+    let db = sqlite.abrir(ref leer, ref escribir, ref "coleccion.db")?;
+    let nada: List[Dato] = [];
+    sqlite.ejecutar(ref db, ref "create table if not exists canciones (ruta text primary key, titulo text not null, autor text not null, formato text not null, maquina text not null, canciones integer not null, segundos integer not null, favorita integer not null default 0, veces integer not null default 0)", ref nada)?;
+    sqlite.ejecutar(ref db, ref "create table if not exists ajustes (clave text primary key, valor text not null)", ref nada)?;
+    sqlite.ejecutar(ref db, ref "create table if not exists en_lista (lista text not null, ruta text not null, orden integer not null, primary key (lista, ruta))", ref nada)?;
+    Ok(db)
+}
+
+/// El nombre del fichero, sin sus carpetas ni su extensión.
+pub fn ultimo(ruta: ref Text) -> Text effects { alloc } {
+    let mut u = "";
+    for t in ruta.split("/") { u = t.copy(); }
+    let partes = u.split(".");
+    if partes.len() < 2 { return u.copy(); }
+    let mut sin = "";
+    for i in 0..partes.len() - 1 { sin = if i == 0 { partes[0].copy() } else { sin + "." + partes[i] }; }
+    sin
+}
+
+fn de_carpetas(ruta: ref Text) -> List[Text] effects { alloc } {
+    let mut l: List[Text] = [];
+    for t in ruta.split("/") { l.push(t.copy()); }
+    l
+}
+
+/// Las rutas de todos los ficheros de una carpeta y de las que tiene dentro.
+pub fn recorre(leer: ref Key[FsRead]) -> List[Text] effects { alloc, fs.read } {
+    let mut faltan: List[Text] = [""];
+    let mut hay: List[Text] = [];
+    while faltan.len() > 0 {
+        let carpeta = faltan.pop().unwrap_or("");
+        match leer.list(if carpeta == "" { "." } else { carpeta.copy() }) {
+            Err(_) => { if carpeta != "" { hay.push(carpeta); } },
+            Ok(l) => { for n in l { faltan.push(if carpeta == "" { n.copy() } else { carpeta + "/" + n }); } },
+        }
+    }
+    hay
+}
+
+/// Apunta un fichero si es una canción que se sabe tocar. Da true si lo es.
+pub fn apunta(leer: ref Key[FsRead], db: ref Db, ruta: ref Text) -> Result[Bool, Fallo] effects { extern, alloc, fs.read, fs.write } {
+    match leer.read_bytes(ruta) {
+        Err(_) => Ok(false),
+        Ok(d) => {
+            // 999 pide la canción que el fichero ponga primera.
+            match cancion.abre(ref d, 999, 48000) {
+                None => Ok(false),
+                Some(c) => {
+                    let partes = de_carpetas(ref ruta);
+                    // El título de un AY es el de una de sus canciones; el nombre del juego está en el del fichero.
+                    let titulo = if c.titulo.trim() == "" or c.formato == "AY" { ultimo(ref ruta) } else { c.titulo.trim().copy() };
+                    let autor = if c.autor.trim() != "" { c.autor.trim().copy() } else { if partes.len() > 2 { partes[partes.len() - 2].copy() } else { "" } };
+                    let maquina = if partes.len() > 1 { partes[0].copy() } else { "" };
+                    let segundos = cancion.segundos(ref d, c.cual);
+                    let v = [Dato.Texto(ruta.copy()), Dato.Texto(titulo), Dato.Texto(autor), Dato.Texto(c.formato.copy()), Dato.Texto(maquina), Dato.Entero(c.canciones), Dato.Entero(segundos)];
+                    sqlite.ejecutar(ref db, ref "insert or ignore into canciones (ruta, titulo, autor, formato, maquina, canciones, segundos) values (?, ?, ?, ?, ?, ?, ?)", ref v)?;
+                    Ok(true)
+                },
+            }
+        },
+    }
+}
+
+/// Las rutas que ya están apuntadas.
+pub fn apuntadas(db: ref Db) -> Result[List[Text], Fallo] effects { extern, alloc, fs.read, fs.write } {
+    let nada: List[Dato] = [];
+    let mut l: List[Text] = [];
+    for f in sqlite.consultar(ref db, ref "select ruta from canciones order by ruta", ref nada)? { l.push(texto(ref f[0])); }
+    Ok(l)
+}
+
+fn ficha(f: ref List[Dato]) -> Ficha effects { alloc } {
+    Ficha {
+        ruta: texto(ref f[0]), titulo: texto(ref f[1]), autor: texto(ref f[2]), formato: texto(ref f[3]), maquina: texto(ref f[4]),
+        canciones: entero(ref f[5]), segundos: entero(ref f[6]), favorita: entero(ref f[7]) != 0,
+    }
+}
+
+/// Las canciones que tienen todas las palabras de `busca` en el título, el autor, la ruta o el formato. `lista` es "" (todas),
+/// "*" (favoritas), "maquina:x" o el nombre de una lista.
+pub fn busca(db: ref Db, lista: ref Text, que: ref Text) -> Result[List[Ficha], Fallo] effects { extern, alloc, fs.read, fs.write } {
+    let mut sql = "select c.ruta, c.titulo, c.autor, c.formato, c.maquina, c.canciones, c.segundos, c.favorita from canciones c";
+    let mut v: List[Dato] = [];
+    let mut orden = " order by c.maquina, c.autor collate nocase, c.titulo collate nocase";
+    if lista == "*" {
+        sql = sql + " where c.favorita = 1";
+    } else {
+        if lista.starts_with("maquina:") {
+            sql = sql + " where 'maquina:' || c.maquina = ?";
+            v.push(Dato.Texto(lista.copy()));
+        } else {
+            if lista == "" { sql = sql + " where 1"; } else {
+                sql = sql + " join en_lista e on e.ruta = c.ruta where e.lista = ?";
+                v.push(Dato.Texto(lista.copy()));
+                orden = " order by e.orden";
+            }
+        }
+    }
+    for p in que.split(" ") {
+        if p != "" {
+            sql = sql + " and instr(lower(c.titulo || ' ' || c.autor || ' ' || c.ruta || ' ' || c.formato), lower(?)) > 0";
+            v.push(Dato.Texto(p.copy()));
+        }
+    }
+    let todo = sql + orden;
+    let mut l: List[Ficha] = [];
+    for f in sqlite.consultar(ref db, ref todo, ref v)? {
+        l.push(ficha(ref f));
+    }
+    Ok(l)
+}
+
+/// Los nombres de las máquinas, en orden.
+pub fn maquinas(db: ref Db) -> Result[List[Text], Fallo] effects { extern, alloc, fs.read, fs.write } {
+    let nada: List[Dato] = [];
+    let mut l: List[Text] = [];
+    for f in sqlite.consultar(ref db, ref "select distinct maquina from canciones where maquina <> '' order by 1", ref nada)? { l.push(texto(ref f[0])); }
+    Ok(l)
+}
+
+/// Marca una canción como favorita, o deja de hacerlo.
+pub fn favorita(db: ref Db, ruta: ref Text, si: Bool) -> Result[(), Fallo] effects { extern, alloc, fs.read, fs.write } {
+    let v = [Dato.Entero(if si { 1 } else { 0 }), Dato.Texto(ruta.copy())];
+    sqlite.ejecutar(ref db, ref "update canciones set favorita = ? where ruta = ?", ref v)
+}
+
+/// Apunta que se ha escuchado una vez más.
+pub fn escuchada(db: ref Db, ruta: ref Text) -> Result[(), Fallo] effects { extern, alloc, fs.read, fs.write } {
+    let v = [Dato.Texto(ruta.copy())];
+    sqlite.ejecutar(ref db, ref "update canciones set veces = veces + 1 where ruta = ?", ref v)
+}
+
+/// Guarda un ajuste.
+pub fn guarda(db: ref Db, clave: ref Text, valor: ref Text) -> Result[(), Fallo] effects { extern, alloc, fs.read, fs.write } {
+    let v = [Dato.Texto(clave.copy()), Dato.Texto(valor.copy())];
+    sqlite.ejecutar(ref db, ref "insert or replace into ajustes values (?, ?)", ref v)
+}
+
+/// Lee un ajuste, o "" si no está.
+pub fn ajuste(db: ref Db, clave: ref Text) -> Result[Text, Fallo] effects { extern, alloc, fs.read, fs.write } {
+    let v = [Dato.Texto(clave.copy())];
+    let mut r = "";
+    for f in sqlite.consultar(ref db, ref "select valor from ajustes where clave = ?", ref v)? { r = texto(ref f[0]); }
+    Ok(r)
+}
+
+/// La ficha de un fichero, si está apuntado: ninguna o una.
+pub fn una(db: ref Db, ruta: ref Text) -> Result[List[Ficha], Fallo] effects { extern, alloc, fs.read, fs.write } {
+    let v = [Dato.Texto(ruta.copy())];
+    let mut l: List[Ficha] = [];
+    for f in sqlite.consultar(ref db, ref "select ruta, titulo, autor, formato, maquina, canciones, segundos, favorita from canciones where ruta = ?", ref v)? { l.push(ficha(ref f)); }
+    Ok(l)
+}
+
+/// Los ficheros de la carpeta que no están entre los apuntados.
+pub fn nuevas(leer: ref Key[FsRead], sabidas: ref List[Text]) -> List[Text] effects { alloc, fs.read } {
+    let mut l: List[Text] = [];
+    for r in recorre(ref leer) { if not sabidas.contains(r) and not r.starts_with("coleccion.db") { l.push(r.copy()); } }
+    l
+}

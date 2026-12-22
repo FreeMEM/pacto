@@ -1,0 +1,655 @@
+module medios.ventana.retro level 1
+
+use bibliotecas.sdl
+use bibliotecas.sdl.{Evento, Tecla, Sonido}
+use bibliotecas.letras
+use bibliotecas.letras.{Tipo}
+use bibliotecas.sqlite
+use bibliotecas.sqlite.{Db, Fallo}
+use medios.ventana.lienzo
+use medios.ventana.lienzo.{Lienzo}
+use medios.musica.coleccion
+use medios.musica.coleccion.{Ficha}
+use medios.musica.tocador
+use medios.musica.tocador.{Tocador}
+
+// El reproductor de música de ordenadores de 8 y 16 bits. Se lanza con la carpeta de la música: --root ~/Música/retro
+//
+// Escribir busca. Intro toca, el espacio para y sigue, las flechas mueven la lista y saltan diez segundos.
+
+// Los colores.
+fn fondo() -> U32 { 4279308310 }
+fn panel() -> U32 { 4279900191 }
+fn claro() -> U32 { 4293454304 }
+fn medio() -> U32 { 4288385428 }
+fn tenue() -> U32 { 4283319384 }
+fn realce() -> U32 { 4280953394 }
+fn ambar() -> U32 { 4294950733 }
+fn blanco() -> U32 { 4294967295 }
+
+fn color_de(formato: ref Text) -> U32 {
+    if formato == "PSID" or formato == "RSID" { return 4286351103; }
+    if formato == "MOD" { return 4294937690; }
+    if formato == "XM" or formato == "IT" or formato == "S3M" { return 4284007582; }
+    if formato == "AY" or formato == "PT3" or formato == "PT2" or formato == "STP" { return 4294929270; }
+    4284927487
+}
+
+fn alto_fila() -> I32 { 26 }
+fn ancho_lista() -> I32 { 440 }
+fn alto_cabeza() -> I32 { 96 }
+fn alto_pie() -> I32 { 104 }
+
+/// Los tres tamaños de letra de la ventana.
+pub type Letras {
+    normal: Tipo,
+    negrita: Tipo,
+    grande: Tipo,
+}
+
+/// Todo lo que sabe el reproductor.
+pub type App {
+    fichas: List[Ficha],
+    /// Las pestañas: su nombre y lo que buscan.
+    nombres: List[Text],
+    listas: List[Text],
+    pestana: U64,
+    busca: Text,
+    elegida: U64,
+    primera: U64,
+    /// Las rutas que suenan una tras otra, y cuál va: no cambian al buscar otra cosa.
+    cola: List[Text],
+    va: U64,
+    sonando: List[Tocador],
+    actual: List[Ficha],
+    en_marcha: Bool,
+    al_azar: Bool,
+    repite: Bool,
+    volumen: F32,
+    /// Lo que queda por apuntar en la colección.
+    faltan: List[Text],
+    aviso: Text,
+    azar: U64,
+    completa: Bool,
+    raton_x: I32,
+    raton_y: I32,
+    /// Qué se arrastra: 0 nada, 1 el tiempo, 2 el volumen.
+    arrastra: U32,
+    acaba: Bool,
+}
+
+fn mayor(a: I32, b: I32) -> I32 { if a > b { a } else { b } }
+fn menor(a: I32, b: I32) -> I32 { if a < b { a } else { b } }
+
+fn cerca(a: I32, b: I32, r: I32) -> Bool { a - b < r and b - a < r }
+
+fn reloj(s: U64) -> Text effects { alloc } {
+    let r = s % 60;
+    (s / 60).to_text() + ":" + (if r < 10 { "0" } else { "" }) + r.to_text()
+}
+
+fn que_falla(f: ref Fallo) -> Text effects { alloc } {
+    match f {
+        Fallo.Sql(_, m) => m.copy(),
+        Fallo.Fichero(e) => e.to_text(),
+        _ => "la base de datos no se deja abrir",
+    }
+}
+
+/// Vuelve a pedir la lista de lo que se ve.
+fn refresca(a: mut App, db: ref Db) effects { extern, alloc, fs.read, fs.write } {
+    match coleccion.busca(ref db, ref a.listas[a.pestana], ref a.busca) {
+        Ok(l) => { a.fichas = l; },
+        Err(e) => { a.aviso = que_falla(ref e); },
+    }
+    if a.elegida >= a.fichas.len() { a.elegida = 0; a.primera = 0; }
+}
+
+fn pon_pestanas(a: mut App, db: ref Db) effects { extern, alloc, fs.read, fs.write } {
+    a.nombres = ["todo", "favoritas"];
+    a.listas = ["", "*"];
+    match coleccion.maquinas(ref db) {
+        Ok(l) => { for m in l { a.nombres.push(m.copy()); a.listas.push("maquina:" + m); } },
+        Err(_) => {},
+    }
+    if a.pestana >= a.listas.len() { a.pestana = 0; }
+}
+
+fn suerte(a: mut App, n: U64) -> U64 requires n > 0 "hay que elegir entre algo" {
+    a.azar = (a.azar *% 6364136223846793005) +% 1442695040888963407;
+    (a.azar >> 33) % n
+}
+
+/// Pone a sonar un fichero. `cual` es la canción de dentro; 999, la primera que diga el fichero.
+fn pon(a: mut App, leer: ref Key[FsRead], s: ref Sonido, db: ref Db, ruta: ref Text, cual: U64) effects { extern, alloc, fs.read, fs.write } {
+    let _v = sdl.vaciar(ref s);
+    a.sonando = [];
+    a.actual = [];
+    a.aviso = "";
+    let mut ficha: List[Ficha] = [];
+    match coleccion.una(ref db, ref ruta) {
+        Ok(l) => { ficha = l; },
+        Err(_) => {},
+    }
+    if ficha.len() == 0 { a.aviso = "no conozco " + ruta; return (); }
+    match leer.read_bytes(ruta) {
+        Err(e) => { a.aviso = ruta + ": " + e.to_text(); },
+        Ok(d) => {
+            match tocador.nuevo(d, cual, if cual == 999 { ficha[0].segundos } else { 0 }, 48000) {
+                None => { a.aviso = "no sé tocar " + ruta; },
+                Some(t) => {
+                    a.sonando.push(t);
+                    a.actual = ficha;
+                    let _m = sdl.sonar(ref s, a.en_marcha);
+                    let _e = coleccion.escuchada(ref db, ref ruta);
+                    let _g = coleccion.guarda(ref db, ref "ultima", ref ruta);
+                },
+            }
+        },
+    }
+}
+
+/// Toca la elegida, y detrás de ella lo que hay en la lista.
+fn toca_elegida(a: mut App, leer: ref Key[FsRead], s: ref Sonido, db: ref Db) effects { extern, alloc, fs.read, fs.write } {
+    if a.fichas.len() == 0 { return (); }
+    let mut cola: List[Text] = [];
+    for f in a.fichas { cola.push(f.ruta.copy()); }
+    a.cola = cola;
+    a.va = a.elegida;
+    a.en_marcha = true;
+    let ruta = a.cola[a.va].copy();
+    pon(mut a, ref leer, ref s, ref db, ref ruta, 999);
+}
+
+fn otra(a: mut App, leer: ref Key[FsRead], s: ref Sonido, db: ref Db, adelante: Bool) effects { extern, alloc, fs.read, fs.write } {
+    let n = a.cola.len();
+    if n == 0 { return (); }
+    if a.al_azar { a.va = suerte(mut a, n); } else { a.va = if adelante { (a.va + 1) % n } else { (a.va + n - 1) % n }; }
+    let ruta = a.cola[a.va].copy();
+    pon(mut a, ref leer, ref s, ref db, ref ruta, 999);
+}
+
+/// Cambia de canción dentro del mismo fichero.
+fn otra_de_dentro(a: mut App, leer: ref Key[FsRead], s: ref Sonido, db: ref Db, adelante: Bool) effects { extern, alloc, fs.read, fs.write } {
+    if a.sonando.len() == 0 or a.actual.len() == 0 { return (); }
+    let n = a.sonando[0].c.canciones;
+    if n < 2 { return (); }
+    let cual = if adelante { (a.sonando[0].c.cual + 1) % n } else { (a.sonando[0].c.cual + n - 1) % n };
+    let ruta = a.actual[0].ruta.copy();
+    pon(mut a, ref leer, ref s, ref db, ref ruta, cual);
+}
+
+fn salta_a(a: mut App, s: ref Sonido, instante: I64) effects { extern, alloc } {
+    if a.sonando.len() == 0 { return (); }
+    let _v = sdl.vaciar(ref s);
+    tocador.salta(mut a.sonando[0], if instante < 0 { 0 } else { instante });
+}
+
+fn marcha(a: mut App, s: ref Sonido) effects { extern } {
+    a.en_marcha = not a.en_marcha;
+    let _m = sdl.sonar(ref s, a.en_marcha);
+}
+
+fn mueve(a: mut App, cuanto: I64, filas: U64) {
+    let n: I64 = a.fichas.len();
+    if n == 0 { return (); }
+    let e: I64 = a.elegida;
+    let mut x = e + cuanto;
+    if x < 0 { x = 0; }
+    if x >= n { x = n - 1; }
+    a.elegida = x;
+    if a.elegida < a.primera { a.primera = a.elegida; }
+    if a.elegida >= a.primera + filas { a.primera = a.elegida + 1 - filas; }
+}
+
+/// Marca o desmarca la que suena, o la elegida si no suena nada.
+fn marca(a: mut App, db: ref Db) effects { extern, alloc, fs.read, fs.write } {
+    if a.actual.len() == 0 { return (); }
+    a.actual[0].favorita = not a.actual[0].favorita;
+    let _f = coleccion.favorita(ref db, ref a.actual[0].ruta, a.actual[0].favorita);
+    refresca(mut a, ref db);
+}
+
+// ---- Pintar
+
+fn pinta_corazon(l: mut Lienzo, x: I32, y: I32, color: U32) {
+    lienzo.redonda(mut l, x, y, 9, 9, 4, color, 255);
+    lienzo.redonda(mut l, x + 7, y, 9, 9, 4, color, 255);
+    for i in 0..16 {
+        let d = if i < 8 { 8 - i } else { i - 7 };
+        lienzo.trazo(mut l, x + i, (y + 5).to_f32(), (y + 15 - d).to_f32(), 1.0, color);
+    }
+}
+
+fn pinta_lista(l: mut Lienzo, t: mut Letras, a: ref App) effects { extern, alloc } {
+    let an = ancho_lista();
+    let al = l.al;
+    lienzo.caja(mut l, 0, 0, an, al, panel());
+    // La búsqueda.
+    lienzo.redonda(mut l, 14, 14, an - 28, 34, 17, realce(), 255);
+    if a.busca == "" {
+        let _x = lienzo.escribe(mut l, mut t.normal, 32, 36, an - 60, ref "Escribe para buscar", medio());
+    } else {
+        let x = lienzo.escribe(mut l, mut t.normal, 32, 36, an - 60, ref a.busca, blanco());
+        lienzo.caja(mut l, x + 1, 22, 2, 18, ambar());
+    }
+    // Las pestañas.
+    let mut x: I32 = 14;
+    for i in 0..a.nombres.len() {
+        let ancho = lienzo.mide(mut t.normal, ref a.nombres[i]);
+        if i == a.pestana { lienzo.redonda(mut l, x - 5, 58, ancho + 10, 24, 12, realce(), 255); }
+        let _f = lienzo.escribe(mut l, mut t.normal, x, 75, ancho + 4, ref a.nombres[i], if i == a.pestana { ambar() } else { medio() });
+        x += ancho + 12;
+    }
+    let arriba = alto_cabeza();
+    lienzo.recorta(mut l, 0, arriba, an, l.al - arriba - 28);
+    let filas: U64 = mayor(0, (l.al - arriba - 28) / alto_fila() + 1);
+    for k in 0..filas {
+        let i = a.primera + k;
+        if i < a.fichas.len() {
+            let fila: I32 = k;
+            let y = arriba + fila * alto_fila();
+            let suena = a.actual.len() > 0 and a.actual[0].ruta == a.fichas[i].ruta;
+            if i == a.elegida { lienzo.redonda(mut l, 8, y, an - 22, alto_fila(), 6, realce(), 255); }
+            lienzo.redonda(mut l, 14, y + 7, 4, 12, 2, color_de(ref a.fichas[i].formato), 255);
+            let color = if suena { ambar() } else { claro() };
+            let _a = lienzo.escribe(mut l, mut t.normal, 26, y + 18, 216, ref a.fichas[i].titulo, color);
+            let _b = lienzo.escribe(mut l, mut t.normal, 252, y + 18, 112, ref a.fichas[i].autor, medio());
+            if a.fichas[i].favorita { lienzo.redonda(mut l, 370, y + 10, 7, 7, 3, ambar(), 255); }
+            let dura = if a.fichas[i].segundos > 0 { reloj(a.fichas[i].segundos) } else { "–" };
+            let ancho = lienzo.mide(mut t.normal, ref dura);
+            let _c = lienzo.escribe(mut l, mut t.normal, an - 24 - ancho, y + 18, 60, ref dura, medio());
+        }
+    }
+    lienzo.entero(mut l);
+    // La barra.
+    let n: I32 = a.fichas.len();
+    let caben = (l.al - arriba - 28) / alto_fila();
+    if n > caben and caben > 0 {
+        let hueco = l.al - arriba - 32;
+        let largo = mayor(24, hueco * caben / n);
+        let desde: I32 = a.primera;
+        let y = arriba + (hueco - largo) * desde / mayor(1, n - caben);
+        lienzo.redonda(mut l, an - 9, y, 5, largo, 2, tenue(), 255);
+    }
+    let pie = if a.faltan.len() > 0 { "Mirando " + a.faltan.len().to_text() + " ficheros…" } else { n.to_text() + (if n == 1 { " canción" } else { " canciones" }) };
+    let _p = lienzo.escribe(mut l, mut t.normal, 16, l.al - 10, an - 30, ref pie, medio());
+}
+
+/// La onda de un canal. Empieza donde cruza el cero hacia arriba, para que no tiemble.
+fn pinta_onda(l: mut Lienzo, t: ref Tocador, canal: U64, atras: U64, x: I32, y: I32, an: I32, al: I32, color: U32) {
+    // Un punto cada dos píxeles: unos 50 milisegundos en la caja más ancha.
+    let puntos: U64 = an / 2;
+    let mut hace = atras + puntos + 160;
+    let tope = atras + puntos;
+    let mut sigue = true;
+    let mut minimo: F32 = 9.0;
+    let mut maximo: F32 = -9.0;
+    for k in 0..puntos {
+        let v = tocador.traza(ref t, canal, atras + k);
+        if v < minimo { minimo = v; }
+        if v > maximo { maximo = v; }
+    }
+    let centro = (maximo + minimo) * 0.5;
+    while sigue and hace > tope {
+        if tocador.traza(ref t, canal, hace + 1) < centro and tocador.traza(ref t, canal, hace) >= centro { sigue = false; } else { hace -= 1; }
+    }
+    // Lo que falta hasta llenar la caja, sin estirar lo que apenas suena.
+    let mitad = (maximo - minimo) * 0.5;
+    let escala = al.to_f32() * 0.42 / (if mitad > 0.25 { mitad } else { 0.25 });
+    let medio_y = y.to_f32() + al.to_f32() * 0.5;
+    let mut antes = medio_y - (tocador.traza(ref t, canal, hace) - centro) * escala;
+    for k in 0..puntos {
+        let ahora = medio_y - (tocador.traza(ref t, canal, hace - k) - centro) * escala;
+        let i: I32 = k * 2;
+        let entre = (antes + ahora) * 0.5;
+        lienzo.trazo(mut l, x + i, antes, entre, 1.6, color);
+        lienzo.trazo(mut l, x + i + 1, entre, ahora, 1.6, color);
+        antes = ahora;
+    }
+}
+
+fn pinta_ondas(l: mut Lienzo, t: ref Tocador, atras: U64, color: U32, x: I32, y: I32, an: I32, al: I32) {
+    let n: I32 = t.canales;
+    let mut columnas: I32 = 1;
+    if n > 3 { columnas = 2; }
+    if n > 8 { columnas = 4; }
+    if n > 32 { columnas = 6; }
+    let filas = (n + columnas - 1) / columnas;
+    let ancho = (an - (columnas - 1) * 8) / columnas;
+    let alto = (al - (filas - 1) * 8) / filas;
+    if ancho < 20 or alto < 6 { return (); }
+    for c in 0..n {
+        let cx = x + (c % columnas) * (ancho + 8);
+        let cy = y + (c / columnas) * (alto + 8);
+        lienzo.redonda(mut l, cx, cy, ancho, alto, 8, panel(), 255);
+        lienzo.recorta(mut l, cx + 6, cy + 2, ancho - 12, alto - 4);
+        pinta_onda(mut l, ref t, c, atras, cx + 6, cy, ancho - 12, alto, color);
+        lienzo.entero(mut l);
+    }
+}
+
+fn boton(l: mut Lienzo, a: ref App, x: I32, y: I32, r: I32, color: U32) {
+    let dentro = (a.raton_x - x) * (a.raton_x - x) + (a.raton_y - y) * (a.raton_y - y) <= r * r;
+    lienzo.redonda(mut l, x - r, y - r, r * 2, r * 2, r, if dentro { lienzo.mezcla(color, blanco(), 40) } else { color }, 255);
+}
+
+// Los botones del pie, por su centro: anterior, marcha, siguiente, al azar, repetir y favorita.
+fn boton_x(i: I32, an: I32) -> I32 {
+    let c = ancho_lista() + (an - ancho_lista()) / 2;
+    if i == 0 { return c - 58; }
+    if i == 1 { return c; }
+    if i == 2 { return c + 58; }
+    if i == 3 { return c - 116; }
+    if i == 4 { return c + 116; }
+    ancho_lista() + 34
+}
+
+fn barra_x() -> I32 { ancho_lista() + 74 }
+
+fn pinta_pie(l: mut Lienzo, t: mut Letras, a: ref App, pendientes: U64) effects { extern, alloc } {
+    let x0 = ancho_lista();
+    let arriba = l.al - alto_pie();
+    let y = l.al - 40;
+    let mut pos: U64 = 0;
+    let mut dura: U64 = 0;
+    for s in a.sonando {
+        pos = if s.pos > pendientes { s.pos - pendientes } else { 0 };
+        dura = s.dura;
+    }
+    // El tiempo.
+    let bx = barra_x();
+    let ban = l.an - bx - 74;
+    let ty = arriba + 18;
+    let ahora = reloj(pos / 48000);
+    let m = lienzo.mide(mut t.normal, ref ahora);
+    let _a = lienzo.escribe(mut l, mut t.normal, bx - 12 - m, ty + 5, 60, ref ahora, medio());
+    let final = if dura > 0 { reloj(dura / 48000) } else { "–" };
+    let _b = lienzo.escribe(mut l, mut t.normal, l.an - 62, ty + 5, 60, ref final, medio());
+    lienzo.redonda(mut l, bx, ty - 2, ban, 4, 2, realce(), 255);
+    if dura > 0 {
+        let hecho: I32 = (if pos < dura { pos } else { dura }) * ban / dura;
+        lienzo.redonda(mut l, bx, ty - 2, hecho, 4, 2, ambar(), 255);
+        lienzo.redonda(mut l, bx + hecho - 6, ty - 6, 12, 12, 6, ambar(), 255);
+    }
+    // Los botones.
+    let b0 = boton_x(0, l.an);
+    let b1 = boton_x(1, l.an);
+    let b2 = boton_x(2, l.an);
+    boton(mut l, ref a, b0, y, 18, realce());
+    lienzo.flecha(mut l, b0 + 5, y - 7, -12, 14, claro());
+    lienzo.caja(mut l, b0 - 8, y - 6, 2, 12, claro());
+    boton(mut l, ref a, b1, y, 24, ambar());
+    if a.en_marcha {
+        lienzo.redonda(mut l, b1 - 8, y - 9, 5, 18, 2, fondo(), 255);
+        lienzo.redonda(mut l, b1 + 3, y - 9, 5, 18, 2, fondo(), 255);
+    } else {
+        lienzo.flecha(mut l, b1 - 6, y - 10, 17, 20, fondo());
+    }
+    boton(mut l, ref a, b2, y, 18, realce());
+    lienzo.flecha(mut l, b2 - 5, y - 7, 12, 14, claro());
+    lienzo.caja(mut l, b2 + 7, y - 6, 2, 12, claro());
+    let _c = lienzo.escribe(mut l, mut t.normal, boton_x(3, l.an) - 22, y + 5, 60, ref "al azar", if a.al_azar { ambar() } else { medio() });
+    let _d = lienzo.escribe(mut l, mut t.normal, boton_x(4, l.an) - 22, y + 5, 60, ref "repetir", if a.repite { ambar() } else { medio() });
+    pinta_corazon(mut l, x0 + 26, y - 8, if a.actual.len() > 0 and a.actual[0].favorita { ambar() } else { tenue() });
+    // El volumen.
+    let vx = l.an - 134;
+    lienzo.redonda(mut l, vx, y - 2, 110, 4, 2, realce(), 255);
+    let v: I32 = (a.volumen * 110.0).to_i64();
+    lienzo.redonda(mut l, vx, y - 2, v, 4, 2, claro(), 255);
+    lienzo.redonda(mut l, vx + v - 5, y - 5, 10, 10, 5, claro(), 255);
+}
+
+/// Pinta la ventana entera.
+pub fn pinta(l: mut Lienzo, t: mut Letras, a: ref App, pendientes: U64) effects { extern, alloc } {
+    let total = l.an;
+    let al = l.al;
+    lienzo.caja(mut l, 0, 0, total, al, fondo());
+    pinta_lista(mut l, mut t, ref a);
+    let x = ancho_lista() + 28;
+    let an = l.an - x - 28;
+    if a.actual.len() > 0 and a.sonando.len() > 0 {
+        let color = color_de(ref a.actual[0].formato);
+        let _t = lienzo.escribe(mut l, mut t.grande, x, 48, an, ref a.actual[0].titulo, blanco());
+        let mut debajo = a.actual[0].autor.copy();
+        if a.sonando[0].c.canciones > 1 {
+            debajo = debajo + "   ·   " + (a.sonando[0].c.cual + 1).to_text() + " de " + a.sonando[0].c.canciones.to_text() + "  " + a.sonando[0].c.titulo;
+        }
+        let f = lienzo.escribe(mut l, mut t.negrita, x, 74, 60, ref a.actual[0].formato, color);
+        let _d = lienzo.escribe(mut l, mut t.normal, f + 12, 74, an - (f - x) - 12, ref debajo, medio());
+        if tocador_salta(ref a) {
+            let _s = lienzo.escribe(mut l, mut t.normal, x, 112, an, ref "Buscando el sitio…", medio());
+        }
+        pinta_ondas(mut l, ref a.sonando[0], pendientes / 8, color, x, alto_cabeza(), an, l.al - alto_cabeza() - alto_pie() - 14);
+    } else {
+        let _n = lienzo.escribe(mut l, mut t.grande, x, 48, an, ref "Música retro", blanco());
+        let dice = if a.aviso == "" { "Elige una canción y pulsa Intro" } else { a.aviso.copy() };
+        let _m = lienzo.escribe(mut l, mut t.normal, x, 74, an, ref dice, medio());
+    }
+    pinta_pie(mut l, mut t, ref a, pendientes);
+}
+
+fn tocador_salta(a: ref App) -> Bool { a.sonando.len() > 0 and a.sonando[0].pos < a.sonando[0].meta }
+
+// ---- Eventos
+
+fn sin_ultima(t: ref Text) -> Text effects { alloc } {
+    let mut b = t.bytes();
+    let mut sigue = b.len() > 0;
+    while sigue {
+        // Los bytes 10xxxxxx son la cola de un carácter de varios.
+        let x = b.pop().unwrap_or(0);
+        sigue = b.len() > 0 and x & 192 == 128;
+    }
+    b.utf8().unwrap_or("")
+}
+
+fn filas_que_caben(al: I32) -> U64 { mayor(1, (al - alto_cabeza() - 28) / alto_fila()) }
+
+/// Cambia el volumen, de 0 a 1.
+pub fn pon_volumen(a: mut App, s: ref Sonido, v: F32) effects { extern } {
+    a.volumen = if v < 0.0 { 0.0 } else { if v > 1.0 { 1.0 } else { v } };
+    // El oído no es lineal: el cuadrado se parece más.
+    let _v = sdl.volumen(ref s, a.volumen * a.volumen);
+}
+
+fn pulsa(a: mut App, k: Tecla, mayus: Bool, control: Bool, leer: ref Key[FsRead], s: ref Sonido, db: ref Db, v: ref sdl.Ventana, al: I32) effects { extern, alloc, fs.read, fs.write } {
+    let filas = filas_que_caben(al);
+    let pagina: I64 = filas;
+    match k {
+        Tecla.Arriba => { if control { let x = a.volumen + 0.05; pon_volumen(mut a, ref s, x); } else { mueve(mut a, -1, filas); } },
+        Tecla.Abajo => { if control { let x = a.volumen - 0.05; pon_volumen(mut a, ref s, x); } else { mueve(mut a, 1, filas); } },
+        Tecla.AvanzaPagina => { mueve(mut a, -pagina, filas); },
+        Tecla.RetrocedePagina => { mueve(mut a, pagina, filas); },
+        Tecla.Inicio => { mueve(mut a, -1000000, filas); },
+        Tecla.Fin => { mueve(mut a, 1000000, filas); },
+        Tecla.Intro => { toca_elegida(mut a, ref leer, ref s, ref db); },
+        Tecla.Espacio => {
+            if a.busca == "" { marcha(mut a, ref s); } else { a.busca = a.busca + " "; }
+        },
+        Tecla.Escape => {
+            if a.busca != "" { a.busca = ""; refresca(mut a, ref db); } else { if a.completa { a.completa = false; let _c = sdl.pantalla_completa(ref v, false); } }
+        },
+        Tecla.Borrar => { a.busca = sin_ultima(ref a.busca); refresca(mut a, ref db); },
+        Tecla.Tabulador => {
+            let n = a.listas.len();
+            a.pestana = if mayus { (a.pestana + n - 1) % n } else { (a.pestana + 1) % n };
+            refresca(mut a, ref db);
+        },
+        Tecla.Izquierda => { if mayus { otra_de_dentro(mut a, ref leer, ref s, ref db, false); } else { if control { otra(mut a, ref leer, ref s, ref db, false); } else { salto(mut a, ref s, -10); } } },
+        Tecla.Derecha => { if mayus { otra_de_dentro(mut a, ref leer, ref s, ref db, true); } else { if control { otra(mut a, ref leer, ref s, ref db, true); } else { salto(mut a, ref s, 10); } } },
+        Tecla.Funcion(n) => {
+            if n == 11 { a.completa = not a.completa; let _c = sdl.pantalla_completa(ref v, a.completa); }
+        },
+        Tecla.Letra(c) => {
+            if control {
+                if c == "f" { marca(mut a, ref db); }
+                if c == "s" { a.al_azar = not a.al_azar; }
+                if c == "r" { a.repite = not a.repite; }
+                if c == "q" { a.acaba = true; }
+            } else {
+                a.busca = a.busca + c;
+                a.elegida = 0;
+                a.primera = 0;
+                refresca(mut a, ref db);
+            }
+        },
+        _ => {},
+    }
+}
+
+fn salto(a: mut App, s: ref Sonido, segundos: I64) effects { extern, alloc } {
+    if a.sonando.len() == 0 { return (); }
+    let quedan: I64 = sdl.pendientes(ref s);
+    let pos: I64 = a.sonando[0].meta;
+    salta_a(mut a, ref s, pos - quedan + segundos * 48000);
+}
+
+fn tiempo_en(a: mut App, s: ref Sonido, x: I32, an: I32) effects { extern, alloc } {
+    if a.sonando.len() == 0 { return (); }
+    let dura: I64 = a.sonando[0].dura;
+    let ancho = an - barra_x() - 74;
+    let dentro: I64 = menor(ancho, mayor(0, x - barra_x()));
+    if dura > 0 and ancho > 0 { salta_a(mut a, ref s, dura * dentro / ancho); }
+}
+
+fn clic(a: mut App, t: mut Letras, x: I32, y: I32, veces: I32, an: I32, al: I32, leer: ref Key[FsRead], s: ref Sonido, db: ref Db) effects { extern, alloc, fs.read, fs.write } {
+    if x < ancho_lista() {
+        if y >= alto_cabeza() and y < al - 28 {
+            let i = a.primera + ((y - alto_cabeza()) / alto_fila());
+            if i < a.fichas.len() { a.elegida = i; if veces >= 2 { toca_elegida(mut a, ref leer, ref s, ref db); } }
+        }
+        if y >= 54 and y < 88 {
+            let mut cx: I32 = 14;
+            for i in 0..a.nombres.len() {
+                let ancho = lienzo.mide(mut t.normal, ref a.nombres[i]);
+                if x >= cx - 6 and x < cx + ancho + 6 { a.pestana = i; }
+                cx += ancho + 12;
+            }
+            a.elegida = 0;
+            a.primera = 0;
+            refresca(mut a, ref db);
+        }
+        return ();
+    }
+    let by = al - 40;
+    if y >= al - alto_pie() and y < al - alto_pie() + 34 {
+        a.arrastra = 1;
+        tiempo_en(mut a, ref s, x, an);
+        return ();
+    }
+    if y > by - 26 {
+        if x > an - 146 { a.arrastra = 2; pon_volumen(mut a, ref s, (x - (an - 134)).to_f32() / 110.0); return (); }
+        if cerca(x, boton_x(0, an), 22) { otra(mut a, ref leer, ref s, ref db, false); }
+        if cerca(x, boton_x(1, an), 26) { if a.sonando.len() == 0 { toca_elegida(mut a, ref leer, ref s, ref db); } else { marcha(mut a, ref s); } }
+        if cerca(x, boton_x(2, an), 22) { otra(mut a, ref leer, ref s, ref db, true); }
+        if cerca(x, boton_x(3, an), 28) { a.al_azar = not a.al_azar; }
+        if cerca(x, boton_x(4, an), 28) { a.repite = not a.repite; }
+        if cerca(x, boton_x(5, an), 20) { marca(mut a, ref db); }
+    }
+}
+
+/// Hace lo que pide un evento.
+pub fn atiende(a: mut App, e: Evento, t: mut Letras, leer: ref Key[FsRead], s: ref Sonido, db: ref Db, v: ref sdl.Ventana, an: I32, al: I32) effects { extern, alloc, fs.read, fs.write } {
+    match e {
+        Evento.Cerrar => { a.acaba = true; },
+        Evento.Pulsa(k, mayus, control) => { pulsa(mut a, k.copy(), mayus, control, ref leer, ref s, ref db, ref v, al); },
+        Evento.Raton(x, y) => {
+            a.raton_x = x;
+            a.raton_y = y;
+            if a.arrastra == 2 { pon_volumen(mut a, ref s, (x - (an - 134)).to_f32() / 110.0); }
+        },
+        Evento.Boton(x, y, cual, baja, veces) => {
+            if cual == 1 and baja { clic(mut a, mut t, x, y, veces, an, al, ref leer, ref s, ref db); }
+            if not baja {
+                if a.arrastra == 1 { tiempo_en(mut a, ref s, x, an); }
+                a.arrastra = 0;
+            }
+        },
+        Evento.Rueda(x, _, pasos) => {
+            if x < ancho_lista() {
+                let caben: I64 = filas_que_caben(al);
+                let n: I64 = a.fichas.len();
+                let p: I64 = a.primera;
+                let mut q = p - pasos * 3;
+                if q > n - caben { q = n - caben; }
+                if q < 0 { q = 0; }
+                a.primera = q;
+            } else {
+                let x2 = a.volumen + pasos.to_f32() * 0.03;
+                pon_volumen(mut a, ref s, x2);
+            }
+        },
+        _ => {},
+    }
+}
+
+/// Llena la cola del sonido y pasa a la siguiente cuando acaba una.
+pub fn alimenta(a: mut App, leer: ref Key[FsRead], s: ref Sonido, db: ref Db) effects { extern, alloc, clock.read, fs.read, fs.write } {
+    if a.sonando.len() == 0 or not a.en_marcha { return (); }
+    if tocador_salta(ref a) {
+        // Trabaja un rato y deja pintar.
+        let t0 = sdl.ahora();
+        while tocador_salta(ref a) and sdl.ahora() - t0 < 25 { let _c = tocador.camina(mut a.sonando[0]); }
+        return ();
+    }
+    if tocador.acabada(ref a.sonando[0]) {
+        if sdl.pendientes(ref s) > 0 { return (); }
+        if a.repite { let ruta = a.actual[0].ruta.copy(); let cual = a.sonando[0].c.cual; pon(mut a, ref leer, ref s, ref db, ref ruta, cual); } else { otra(mut a, ref leer, ref s, ref db, true); }
+        return ();
+    }
+    let cola = sdl.pendientes(ref s);
+    // Un octavo de segundo: aguanta un tirón y los botones responden al momento.
+    if cola < 6000 {
+        let mut m: List[I16] = [];
+        tocador.toca(mut a.sonando[0], mut m, 6400 - cola);
+        let _p = sdl.poner(ref s, ref m);
+    }
+}
+
+/// Apunta un poco más de lo que falta por mirar en la carpeta.
+pub fn mira(a: mut App, leer: ref Key[FsRead], db: ref Db) effects { extern, alloc, clock.read, fs.read, fs.write } {
+    if a.faltan.len() == 0 { return (); }
+    let t0 = sdl.ahora();
+    while a.faltan.len() > 0 and sdl.ahora() - t0 < 8 {
+        let r = a.faltan.pop().unwrap_or("");
+        let _a = coleccion.apunta(ref leer, ref db, ref r);
+    }
+    if a.faltan.len() == 0 { pon_pestanas(mut a, ref db); }
+    if a.faltan.len() % 16 == 0 { refresca(mut a, ref db); }
+}
+
+fn tipo(nombre: ref Text, px: I32) -> Result[Tipo, Text] effects { extern, alloc } requires px >= 6 and px <= 48 "los dibujos son de 64 píxeles como mucho" {
+    match letras.abrir(ref nombre, px) {
+        Some(t) => Ok(t),
+        None => Err("no encuentro letras en este sistema"),
+    }
+}
+
+
+/// Abre las letras.
+pub fn abre_letras() -> Result[Letras, Text] effects { extern, alloc } {
+    Ok(Letras { normal: tipo(ref "Noto Sans", 14)?, negrita: tipo(ref "Noto Sans:bold", 14)?, grande: tipo(ref "Noto Sans:bold", 28)? })
+}
+
+/// Abre la colección de la carpeta.
+pub fn abre_coleccion(leer: ref Key[FsRead], escribir: ref Key[FsWrite]) -> Result[Db, Text] effects { extern, alloc, fs.read, fs.write } {
+    match coleccion.abrir(ref leer, ref escribir) {
+        Ok(d) => Ok(d),
+        Err(e) => Err(que_falla(ref e)),
+    }
+}
+
+/// El reproductor recién abierto, con la lista de lo que ya se conoce y lo que falta por mirar.
+pub fn nueva(leer: ref Key[FsRead], db: ref Db, azar: U64) -> App effects { extern, alloc, fs.read, fs.write } {
+    let mut a = App {
+        fichas: [], nombres: [], listas: [], pestana: 0, busca: "", elegida: 0, primera: 0, cola: [], va: 0, sonando: [], actual: [],
+        en_marcha: true, al_azar: false, repite: false, volumen: 0.85, faltan: [], aviso: "", azar: azar +% 88172645463325252,
+        completa: false, raton_x: 0, raton_y: 0, arrastra: 0, acaba: false,
+    };
+    pon_pestanas(mut a, ref db);
+    refresca(mut a, ref db);
+    let sabidas = match coleccion.apuntadas(ref db) { Ok(l) => l, Err(_) => [] };
+    a.faltan = coleccion.nuevas(ref leer, ref sabidas);
+    a
+}

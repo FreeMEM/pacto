@@ -1,0 +1,37 @@
+module medios.musica_retro level 1
+
+use bibliotecas.sdl
+use medios.ventana.lienzo
+use medios.ventana.retro
+
+// El reproductor de música de ordenadores de 8 y 16 bits. Se lanza con la carpeta de la música: --root ~/Música/retro
+//
+// Escribir busca. Intro toca la elegida, el espacio para y sigue, y las flechas mueven la lista y saltan diez segundos. Con
+// Mayús, las flechas cambian de canción dentro del fichero; con Control, de fichero y de volumen. Control+F marca como
+// favorita, Control+S pone al azar, Control+R repite, F11 llena la pantalla y Control+Q sale.
+
+fn main(leer: Key[FsRead], escribir: Key[FsWrite], tiempo: Key[Clock]) -> Result[(), Text] effects { extern, alloc, clock.read, fs.read, fs.write } {
+    let db = retro.abre_coleccion(ref leer, ref escribir)?;
+    let v = sdl.abrir_ventana(ref "Música retro", 1120, 720)?;
+    let s = sdl.abrir_sonido(48000, 2)?;
+    let mut t = retro.abre_letras()?;
+    let mut a = retro.nueva(ref leer, ref db, sdl.ahora());
+    retro.pon_volumen(mut a, ref s, 0.85);
+    let mut l = lienzo.nuevo(1120, 720);
+    while not a.acaba {
+        let m = sdl.tamano(ref v);
+        if m[0] != l.an or m[1] != l.al { if m[0] > 0 and m[1] > 0 { l = lienzo.nuevo(m[0], m[1]); } }
+        let mut hay = true;
+        while hay {
+            match sdl.evento(ref v, 0) {
+                Some(e) => { retro.atiende(mut a, e, mut t, ref leer, ref s, ref db, ref v, l.an, l.al); },
+                None => { hay = false; },
+            }
+        }
+        retro.alimenta(mut a, ref leer, ref s, ref db);
+        retro.mira(mut a, ref leer, ref db);
+        retro.pinta(mut l, mut t, ref a, sdl.pendientes(ref s));
+        let _e = sdl.ensenar(ref v, ref l.px, l.an, l.al);
+    }
+    Ok(())
+}

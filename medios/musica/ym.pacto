@@ -48,6 +48,8 @@ pub type Grabacion {
     con_signo: Bool,
     de_4_bits: Bool,
     trucos: List[Truco],
+    /// Ya ha vuelto al principio.
+    acabada: Bool,
 }
 
 fn sin_truco() -> Truco { Truco { clase: 0, voz: 0, paso: 0.0, pos: 0.0, alto: false, valor: 0, inicio: 0, largo: 0 } }
@@ -85,7 +87,7 @@ fn nueva(datos: List[U8], formato: Text, reloj: F64, por_segundo: F64, salida: U
     Grabacion {
         titulo: "", autor: "", nota: "", formato: formato, datos: datos, inicio: 0, cuadros: 0, registros: 14, seguidos: true, vuelta: 0,
         por_segundo: por_segundo, salida: salida, ay: ay.nuevo(reloj, salida, es_ym, reparto), cuadro: 0, quedan: 0.0, version: 3,
-        muestras_ini: [], muestras_largo: [], con_signo: false, de_4_bits: false, trucos: [sin_truco(), sin_truco()],
+        muestras_ini: [], muestras_largo: [], con_signo: false, de_4_bits: false, trucos: [sin_truco(), sin_truco()], acabada: false,
     }
 }
 
@@ -223,7 +225,7 @@ fn siguiente(g: mut Grabacion) {
         prepara(mut g, 1, cb, b & 3, db, nb);
     }
     g.cuadro += 1;
-    if g.cuadro >= g.cuadros { g.cuadro = g.vuelta; }
+    if g.cuadro >= g.cuadros { g.cuadro = g.vuelta; g.acabada = true; }
 }
 
 /// Un golpe del reloj de un truco en este instante.
@@ -272,3 +274,6 @@ pub fn rellena(g: mut Grabacion, sale: mut List[F32], n: U64) requires sale.len(
         }
     }
 }
+
+/// Cuánto dura una pasada, en instantes.
+pub fn dura(g: ref Grabacion) -> U64 { (g.cuadros.to_f64() / g.por_segundo * g.salida.to_f64()).to_i64() }

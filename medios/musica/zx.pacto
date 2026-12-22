@@ -172,3 +172,10 @@ pub fn rellena(m: mut Maquina, sale: mut List[F32], n: U64) requires sale.len() 
     }
     if n > hecho { ay.suena(mut m.ay, mut sale, hecho, n - hecho, 12000.0); }
 }
+
+/// Los segundos que dice el fichero que dura una canción, o 0 si no lo dice.
+pub fn segundos(d: ref List[U8], cual: U64) -> U64 {
+    let datos = puntero(ref d, puntero(ref d, 18) + cual * 4 + 2);
+    let cuadros = bytes.u16b(ref d, datos + 4) + bytes.u16b(ref d, datos + 6);
+    cuadros / 50
+}

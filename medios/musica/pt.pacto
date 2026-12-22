@@ -82,6 +82,8 @@ pub type Tocada {
     env_suma: I32,
     salida: U32,
     quedan: F64,
+    /// Ya ha vuelto al principio.
+    acabada: Bool,
 }
 
 fn nuevo_canal() -> Canal {
@@ -194,7 +196,7 @@ fn monta(d: ref List[U8], clase: U32, salida: U32) -> Tocada effects { alloc } {
         clase: clase, version: 0, datos: d.copy(), titulo: "", autor: "", tabla: [], c: [nuevo_canal(), nuevo_canal(), nuevo_canal()],
         ay: ay.nuevo(1773400.0, salida, false, 1), posiciones: 0, vuelta: 0, lista: 0, patrones: 0, muestras: 0, adornos: 0, posicion: 0,
         traspone: 0, tempo: 0, falta: 1, env: 0, env_forma: -1, env_mueve: 0, env_mas: 0, env_cada: 0, env_cuenta: 0, ruido: 0,
-        ruido_mas: 0, mezcla: 0, env_suma: 0, salida: salida, quedan: 0.0,
+        ruido_mas: 0, mezcla: 0, env_suma: 0, salida: salida, quedan: 0.0, acabada: false,
     };
     if clase == 3 {
         let v = bytes.u8(ref d, 13);
@@ -544,7 +546,7 @@ fn cuadro(p: mut Tocada) {
             if p.c[k].faltan <= 0 {
                 if k == 0 and b(ref p, p.c[0].pos) == 0 {
                     p.posicion += 1;
-                    if p.posicion >= p.posiciones { p.posicion = p.vuelta; }
+                    if p.posicion >= p.posiciones { p.posicion = p.vuelta; p.acabada = true; }
                     if p.clase == 3 { p.ruido = 0; }
                     abre_patron(mut p);
                 }
@@ -590,4 +592,20 @@ pub fn rellena(p: mut Tocada, sale: mut List[F32], n: U64) requires sale.len() >
         i += k;
         p.quedan -= k.to_f64();
     }
+}
+
+/// Avanza sin sonar. Da los instantes que ha andado hasta volver al principio, o `tope`.
+pub fn avanza(p: mut Tocada, tope: U64) -> U64 {
+    let mut hecho: U64 = 0;
+    while hecho < tope and not p.acabada {
+        if p.quedan < 1.0 {
+            cuadro(mut p);
+            p.quedan += p.salida.to_f64() * 70908.0 / 3546900.0;
+        }
+        let mut k: U64 = p.quedan.to_i64();
+        if k > tope - hecho { k = tope - hecho; }
+        hecho += k;
+        p.quedan -= k.to_f64();
+    }
+    hecho
 }
