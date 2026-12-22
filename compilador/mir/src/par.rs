@@ -41,8 +41,10 @@ fn cada_local(e: &mut TExpr, f: &mut dyn FnMut(&mut usize)) {
     }
     e.bloques_mut(&mut |b| {
         for s in &mut b.stmts {
-            if let TStmt::Let(i, _) = s {
-                f(i);
+            match s {
+                TStmt::Let(i, _) => f(i),
+                TStmt::Abre(ids, _) => ids.iter_mut().for_each(|(_, i)| f(i)),
+                _ => {}
             }
         }
     });

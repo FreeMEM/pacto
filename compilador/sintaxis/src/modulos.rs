@@ -364,6 +364,15 @@ impl Resolver<'_> {
                     let (n, p) = (nombre.clone(), *pos);
                     self.declarar(&n, p);
                 }
+                Stmt::Abre { tipo, campos, valor, pos } => {
+                    self.nombre_tipo(tipo, *pos);
+                    self.expr(valor);
+                    for c in campos {
+                        if let Some(n) = &c.var {
+                            self.declarar(n, c.pos);
+                        }
+                    }
+                }
                 Stmt::Assign { destino, valor, .. } => {
                     self.expr(destino);
                     self.expr(valor);

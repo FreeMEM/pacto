@@ -925,6 +925,20 @@ impl<'p> B<'p> {
                     self.ambitos.last_mut().unwrap().push(*id);
                 }
             }
+            TStmt::Abre(ids, v) => {
+                let o = self.tomar(v);
+                let o = self.propio_op_let(o, v, &v.ty);
+                self.tomar_temp(&o);
+                let Op::Lugar(l) = o else { unreachable!("un registro está en un lugar") };
+                // Se van todos los campos: del registro no queda nada que liberar.
+                for (i, id) in ids {
+                    self.emit(Instr::Asigna(Lugar::de(*id), Valor::Usa(Op::Lugar(l.con(Proy::Campo(*i))))));
+                    if self.libera(&self.f.locales[*id].ty.clone()) {
+                        self.emit(Instr::Bandera(*id, true));
+                        self.ambitos.last_mut().unwrap().push(*id);
+                    }
+                }
+            }
             TStmt::Asigna(d, v, _) => {
                 let o = self.tomar(v);
                 let ty = d.ty.clone();

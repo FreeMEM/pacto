@@ -585,6 +585,10 @@ impl<'a> Comprobador<'a> {
                 self.declare(v);
                 false
             }
+            Stmt::Abre { tipo, campos, valor, pos } => {
+                self.x_abre(tipo, campos, valor, *pos);
+                false
+            }
             Stmt::Assign { destino, valor, pos } => {
                 self.assign_target(destino, *pos);
                 let t = self.expr(valor, true, false);

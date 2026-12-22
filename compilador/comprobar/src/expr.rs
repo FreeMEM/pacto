@@ -470,6 +470,46 @@ impl<'a> Comprobador<'a> {
         Some(ty_args(nombre, params.iter().map(|p| sol.get(&p.0).cloned().flatten()).collect()))
     }
 
+    /// `let Par { primero, segundo } = p;`: el registro se entrega y cada campo queda en su variable. Se nombran todos:
+    /// el que no se quiere, con `_`.
+    pub(crate) fn x_abre(&mut self, tipo: &str, campos: &[CampoAbierto], valor: &Expr, pos: Pos) {
+        let t = self.expr(valor, true, false);
+        let b = self.base_of(&t);
+        let mut tipos: Vec<(String, T)> = Vec::new();
+        match self.records.get(tipo).copied() {
+            None => self.err("E0101", "nombre_no_definido", format!("no existe el registro '{tipo}'"), pos),
+            Some(_) if b.as_ref().is_some_and(|b| b.name != tipo) => {
+                self.err("E0707", "tipos_incompatibles", format!("se abre un {tipo} y llega {}", rep(&t)), valor.pos);
+            }
+            Some(rec) => {
+                let (params, sol) = (self.params_de(tipo), self.solucion_de(&b));
+                tipos = rec.campos.iter().map(|c| (c.nombre.clone(), sustituir(&Some(from_node(&c.tipo)), params, &sol))).collect();
+                for (i, c) in campos.iter().enumerate() {
+                    if !tipos.iter().any(|(n, _)| *n == c.campo) {
+                        self.err("E0704", "campos", format!("'{tipo}' no tiene el campo '{}'", c.campo), c.pos);
+                    } else if campos[..i].iter().any(|d| d.campo == c.campo) {
+                        self.err("E0704", "campos", format!("campo '{}' repetido", c.campo), c.pos);
+                    } else if c.var.is_some() && campos[..i].iter().any(|d| d.var == c.var) {
+                        self.err("E0102", "nombre_duplicado", format!("'{}' está dos veces al abrir '{tipo}'", c.var.as_deref().unwrap_or("_")), c.pos);
+                    }
+                }
+                let faltan: Vec<&str> = tipos.iter().map(|(n, _)| n.as_str()).filter(|n| !campos.iter().any(|c| c.campo == *n)).collect();
+                if !faltan.is_empty() {
+                    let resto = faltan.iter().map(|n| format!("{n}: _")).collect::<Vec<_>>().join(", ");
+                    self.err_con("E0704", "campos", format!("al abrir '{tipo}' faltan campos: {}", faltan.join(", ")), pos,
+                                 vec![Arreglo::nuevo("descartar", format!("si no hacen falta, escribe {resto}"))]);
+                }
+            }
+        }
+        for c in campos {
+            let t = tipos.iter().find(|(n, _)| *n == c.campo).and_then(|(_, t)| t.clone());
+            if let Some(n) = &c.var {
+                let v = self.nueva_var(n, c.mutable, Modo::Own, t);
+                self.declare(v);
+            }
+        }
+    }
+
     pub(crate) fn enum_ctor(&mut self, enumeracion: &str, variante: &str, args: &[Arg], pos: Pos) -> T {
         let vs = self.enums.get(enumeracion).cloned().unwrap_or_default();
         for (vname, fields) in vs {

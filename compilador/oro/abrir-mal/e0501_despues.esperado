@@ -1,0 +1,30 @@
+--- stdout
+--- stderr
+error[E0501] 'p' ya se entregó (se movió) antes y no se puede volver a usar
+  --> compilador/oro/abrir-mal/e0501_despues.pacto:8:5 (en usa)
+   |     p.segundo
+   |     ^
+  arreglo: pasa 'ref p' en la llamada anterior si solo había que leerlo
+error[E0502] 'p' es un préstamo (ref): no se puede entregar; pásalo como 'ref p'
+  --> compilador/oro/abrir-mal/e0501_despues.pacto:13:39 (en prestado)
+   |     let Par { primero: _, segundo } = p;
+   |                                       ^
+  arreglo: usa 'ref p'
+error[E0506] leer 'l[0]' aquí lo copiaría sin decirlo: de una lista no se saca nada
+  --> compilador/oro/abrir-mal/e0501_despues.pacto:19:40 (en de_lista)
+   |     let Par { primero: _, segundo } = l[0];
+   |                                        ^
+  arreglo: guárdalo prestado con 'let x = ref l[0];' si solo hay que leerlo
+  arreglo: escribe 'l[0].copy()' si hace falta una copia propia
+error[E0401] 'primero' no es mutable
+  --> compilador/oro/abrir-mal/e0501_despues.pacto:26:5 (en fijo)
+   |     primero = "otro";
+   |     ^
+  arreglo: declara 'let mut primero'
+aviso[W0201] 'fijo' declara 'alloc' pero no lo usa: quítalo para pedir menos permisos
+  --> compilador/oro/abrir-mal/e0501_despues.pacto:24:35 (en fijo)
+   | fn fijo(p: Par) -> Text effects { alloc } {
+   |                                   ^
+  arreglo: borra 'alloc' de effects
+--- código
+1

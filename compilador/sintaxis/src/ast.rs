@@ -231,9 +231,20 @@ pub struct Bloque {
     pub pos: Pos,
 }
 
+/// Un campo al abrir un registro: su nombre y la variable que se lo queda (`None` si es `_`).
+#[derive(Debug, Clone)]
+pub struct CampoAbierto {
+    pub campo: String,
+    pub var: Option<String>,
+    pub mutable: bool,
+    pub pos: Pos,
+}
+
 #[derive(Debug, Clone)]
 pub enum Stmt {
     Let { nombre: String, mutable: bool, ann: Option<Tipo>, valor: Expr, pos: Pos },
+    /// `let Par { primero, segundo: b } = p;`: abre un registro y se queda con todos sus campos.
+    Abre { tipo: String, campos: Vec<CampoAbierto>, valor: Expr, pos: Pos },
     Assign { destino: Expr, valor: Expr, pos: Pos },
     Return { valor: Option<Expr>, pos: Pos },
     Expr { expr: Expr, semi: bool, pos: Pos },
@@ -242,7 +253,7 @@ pub enum Stmt {
 impl Stmt {
     pub fn pos(&self) -> Pos {
         match self {
-            Stmt::Let { pos, .. } | Stmt::Assign { pos, .. } | Stmt::Return { pos, .. } | Stmt::Expr { pos, .. } => *pos,
+            Stmt::Let { pos, .. } | Stmt::Abre { pos, .. } | Stmt::Assign { pos, .. } | Stmt::Return { pos, .. } | Stmt::Expr { pos, .. } => *pos,
         }
     }
 }
