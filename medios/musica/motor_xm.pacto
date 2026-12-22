@@ -1,0 +1,667 @@
+module medios.musica.motor_xm level 1
+
+use medios.mates
+use medios.musica.modulo
+use medios.musica.modulo.{Modulo, Envolvente}
+use medios.musica.voces
+use medios.musica.voces.{Voz}
+
+// Toca MOD y XM: en cada tic decide el tono y el volumen de cada canal, como ProTracker y FastTracker 2.
+//
+// Los periodos van en cuartos de los del Amiga. Con la escala lineal de FastTracker, un semitono son 64.
+
+/// Lo que está haciendo un canal.
+pub type Canal {
+    ins: U32,
+    /// La muestra que suena (0 es ninguna) y su nota.
+    muestra: U32,
+    nota: I32,
+    fino: I32,
+    periodo: I32,
+    destino: I32,
+    vol: I32,
+    pan: I32,
+    /// Lo que los efectos cambian solo durante un tic.
+    d_periodo: I32,
+    d_vol: I32,
+    arpegio: I32,
+    /// La celda de esta fila.
+    c_nota: I32,
+    c_ins: U32,
+    c_vol: I32,
+    efecto: I32,
+    dato: I32,
+    // Los últimos valores de cada efecto: un cero los repite.
+    m_sube: I32,
+    m_baja: I32,
+    m_tono: I32,
+    m_vib_v: I32,
+    m_vib_p: I32,
+    m_tre_v: I32,
+    m_tre_p: I32,
+    m_vol: I32,
+    m_fsube: I32,
+    m_fbaja: I32,
+    m_fvsube: I32,
+    m_fvbaja: I32,
+    m_xsube: I32,
+    m_xbaja: I32,
+    m_salto: I32,
+    m_pan: I32,
+    m_global: I32,
+    m_repite: I32,
+    m_tremor: I32,
+    cuenta: I32,
+    tremor: I32,
+    vib_pos: I32,
+    tre_pos: I32,
+    vib_onda: I32,
+    tre_onda: I32,
+    gliss: Bool,
+    suelta: Bool,
+    apagado: I32,
+    env_v: I32,
+    env_p: I32,
+    av_pos: I32,
+    av_amp: I32,
+    bucle_fila: U64,
+    bucle_veces: I32,
+}
+
+/// Una canción sonando.
+pub type Estado {
+    canales: List[Canal],
+    voces: List[Voz],
+    orden: U64,
+    fila: U64,
+    tic: I32,
+    velocidad: I32,
+    tempo: I32,
+    global: I32,
+    espera: I32,
+    salta_orden: I64,
+    salta_fila: I64,
+    vuelve_fila: I64,
+    visto: List[Bool],
+    /// Ya ha vuelto a un sitio por el que había pasado.
+    acabada: Bool,
+    /// Cuánto falta de este tic, y la fracción que se debe.
+    quedan: U64,
+    resto: F64,
+    /// Tics de un número entero de instantes, como hace libopenmpt. Solo para compararse con él.
+    recorta: Bool,
+    salida: U32,
+    /// De 0 (mono) a 1 (los canales del Amiga, cada uno en su lado).
+    ancho: F32,
+    seno: List[I32],
+    periodos: List[I32],
+}
+
+/// Preparada para tocar desde el principio a `salida` instantes por segundo.
+pub fn nuevo(m: ref Modulo, salida: U32) -> Estado effects { alloc } {
+    let mut canales: List[Canal] = [];
+    let mut v: List[Voz] = [];
+    for c in 0..m.canales {
+        canales.push(Canal {
+            ins: 0, muestra: 0, nota: 0, fino: 0, periodo: 0, destino: 0, vol: 0, pan: m.pan[c], d_periodo: 0, d_vol: 0, arpegio: 0,
+            c_nota: 0, c_ins: 0, c_vol: 0, efecto: 0, dato: 0, m_sube: 0, m_baja: 0, m_tono: 0, m_vib_v: 0, m_vib_p: 0, m_tre_v: 0,
+            m_tre_p: 0, m_vol: 0, m_fsube: 0, m_fbaja: 0, m_fvsube: 0, m_fvbaja: 0, m_xsube: 0, m_xbaja: 0, m_salto: 0, m_pan: 0,
+            m_global: 0, m_repite: 0, m_tremor: 0, cuenta: 0, tremor: 0, vib_pos: 0, tre_pos: 0, vib_onda: 0, tre_onda: 0, gliss: false,
+            suelta: false, apagado: 65536, env_v: 0, env_p: 0, av_pos: 0, av_amp: 0, bucle_fila: 0, bucle_veces: 0,
+        });
+        v.push(voces.muda());
+    }
+    let mut visto: List[Bool] = [];
+    for i in 0..m.ordenes.len() * 256 { visto.push(false); let _i = i; }
+    Estado {
+        canales: canales, voces: v, orden: 0, fila: 0, tic: 0, velocidad: m.velocidad, tempo: m.tempo, global: 64, espera: 0,
+        salta_orden: -1, salta_fila: -1, vuelve_fila: -1, visto: visto, acabada: false, quedan: 0, resto: 0.0, recorta: false, salida: salida, ancho: 0.6,
+        seno: [0, 24, 49, 74, 97, 120, 141, 161, 180, 197, 212, 224, 235, 244, 250, 253, 255, 253, 250, 244, 235, 224, 212, 197, 180, 161, 141, 120, 97, 74, 49, 24],
+        periodos: periodos(),
+    }
+}
+
+/// Los periodos de ProTracker: 36 notas por cada afinación, de -8 a 7. No siguen la fórmula: llevan sus redondeos.
+fn periodos() -> List[I32] effects { alloc } {
+    [
+        907, 856, 808, 762, 720, 678, 640, 604, 570, 538, 508, 480, 453, 428, 404, 381, 360, 339, 320, 302, 285, 269, 254, 240, 226, 214, 202, 190, 180, 170, 160, 151, 143, 135, 127, 120,
+        900, 850, 802, 757, 715, 675, 636, 601, 567, 535, 505, 477, 450, 425, 401, 379, 357, 337, 318, 300, 284, 268, 253, 238, 225, 212, 200, 189, 179, 169, 159, 150, 142, 134, 126, 119,
+        894, 844, 796, 752, 709, 670, 632, 597, 563, 532, 502, 474, 447, 422, 398, 376, 355, 335, 316, 298, 282, 266, 251, 237, 223, 211, 199, 188, 177, 167, 158, 149, 141, 133, 125, 118,
+        887, 838, 791, 746, 704, 665, 628, 592, 559, 528, 498, 470, 444, 419, 395, 373, 352, 332, 314, 296, 280, 264, 249, 235, 222, 209, 198, 187, 176, 166, 157, 148, 140, 132, 125, 118,
+        881, 832, 785, 741, 699, 660, 623, 588, 555, 524, 494, 467, 441, 416, 392, 370, 350, 330, 312, 294, 278, 262, 247, 233, 220, 208, 196, 185, 175, 165, 156, 147, 139, 131, 123, 117,
+        875, 826, 779, 736, 694, 655, 619, 584, 551, 520, 491, 463, 437, 413, 390, 368, 347, 328, 309, 292, 276, 260, 245, 232, 219, 206, 195, 184, 174, 164, 155, 146, 138, 130, 123, 116,
+        868, 820, 774, 730, 689, 651, 614, 580, 547, 516, 487, 460, 434, 410, 387, 365, 345, 325, 307, 290, 274, 258, 244, 230, 217, 205, 193, 183, 172, 163, 154, 145, 137, 129, 122, 115,
+        862, 814, 768, 725, 684, 646, 610, 575, 543, 513, 484, 457, 431, 407, 384, 363, 342, 323, 305, 288, 272, 256, 242, 228, 216, 203, 192, 181, 171, 161, 152, 144, 136, 128, 121, 114,
+        856, 808, 762, 720, 678, 640, 604, 570, 538, 508, 480, 453, 428, 404, 381, 360, 339, 320, 302, 285, 269, 254, 240, 226, 214, 202, 190, 180, 170, 160, 151, 143, 135, 127, 120, 113,
+        850, 802, 757, 715, 674, 637, 601, 567, 535, 505, 477, 450, 425, 401, 379, 357, 337, 318, 300, 284, 268, 253, 239, 225, 213, 201, 189, 179, 169, 159, 150, 142, 134, 126, 119, 113,
+        844, 796, 752, 709, 670, 632, 597, 563, 532, 502, 474, 447, 422, 398, 376, 355, 335, 316, 298, 282, 266, 251, 237, 224, 211, 199, 188, 177, 167, 158, 149, 141, 133, 125, 118, 112,
+        838, 791, 746, 704, 665, 628, 592, 559, 528, 498, 470, 444, 419, 395, 373, 352, 332, 314, 296, 280, 264, 249, 235, 222, 209, 198, 187, 176, 166, 157, 148, 140, 132, 125, 118, 111,
+        832, 785, 741, 699, 660, 623, 588, 555, 524, 495, 467, 441, 416, 392, 370, 350, 330, 312, 294, 278, 262, 247, 233, 220, 208, 196, 185, 175, 165, 156, 147, 139, 131, 124, 117, 110,
+        826, 779, 736, 694, 655, 619, 584, 551, 520, 491, 463, 437, 413, 390, 368, 347, 328, 309, 292, 276, 260, 245, 232, 219, 206, 195, 184, 174, 164, 155, 146, 138, 130, 123, 116, 109,
+        820, 774, 730, 689, 651, 614, 580, 547, 516, 487, 460, 434, 410, 387, 365, 345, 325, 307, 290, 274, 258, 244, 230, 217, 205, 193, 183, 172, 163, 154, 145, 137, 129, 122, 115, 109,
+        814, 768, 725, 684, 646, 610, 575, 543, 513, 484, 457, 431, 407, 384, 363, 342, 323, 305, 288, 272, 256, 242, 228, 216, 204, 192, 181, 171, 161, 152, 144, 136, 128, 121, 114, 108,
+    ]
+}
+
+/// El periodo de una nota (0 es la más grave; 48, el do central) con su afinación en 1/128 de semitono.
+fn periodo_de(m: ref Modulo, tabla: ref List[I32], nota: I32, fino: I32) -> I32 {
+    if m.es_mod and nota >= 36 and nota < 72 { return tabla[(fino / 16 + 8) * 36 + nota - 36] * 4; }
+    // FastTracker solo mira de 8 en 8 partes de la afinación, siempre hacia abajo.
+    let fino = if m.es_mod { fino } else { (fino >> 3) * 8 };
+    if m.lineal { return 7680 - nota * 64 - fino / 2; }
+    if not m.es_mod {
+        // La tabla de FastTracker es la de ProTracker: un octavo de semitono por paso, y entre dos pasos, en línea recta.
+        let k = nota % 12;
+        let r = fino >> 4;
+        let parte = fino & 15;
+        let a = tabla[(r + 8) * 36 + k];
+        let b = if r < 7 { tabla[(r + 9) * 36 + k] } else { tabla[8 * 36 + k + 1] };
+        return ((a * (16 - parte) + b * parte) * 2) >> (nota / 12);
+    }
+    let x = 1712.0 * mates.dos_a((48 * 128 - nota * 128 - fino).to_f64() / 1536.0);
+    // ProTracker guarda los periodos enteros; aquí van por cuatro.
+    mates.redondea(x / 4.0) * 4
+}
+
+fn hz_de(m: ref Modulo, periodo: I32) -> F64 {
+    if periodo <= 0 { return 0.0; }
+    if m.lineal { return 8363.0 * mates.dos_a((4608 - periodo).to_f64() / 768.0); }
+    if m.es_mod { 14187580.0 / periodo.to_f64() } else { 14317456.0 / periodo.to_f64() }
+}
+
+fn limita(x: I32, a: I32, b: I32) -> I32 {
+    if x < a { return a; }
+    if x > b { b } else { x }
+}
+
+fn limita_periodo(m: ref Modulo, p: I32) -> I32 {
+    if m.es_mod { limita(p, 113 * 4, 856 * 4) } else { limita(p, 1, 31999) }
+}
+
+/// Cuánto vale la onda de un vibrato o un trémolo: de -255 a 255. `pos` va de 0 a 63.
+fn onda(seno: ref List[I32], clase: I32, pos: I32) -> I32 {
+    let p = pos & 63;
+    let k = p & 31;
+    let c = clase & 3;
+    let mut x: I32 = 255;
+    if c == 0 { x = seno[k]; }
+    if c == 1 { x = if p < 32 { k * 8 } else { 255 - k * 8 }; }
+    if p < 32 { x } else { -x }
+}
+
+/// Empieza de cero lo que lleva el instrumento: curvas, vibrato propio y apagado.
+fn reinicia(c: mut Canal) {
+    c.suelta = false;
+    c.apagado = 65536;
+    c.env_v = 0;
+    c.env_p = 0;
+    c.av_pos = 0;
+    c.av_amp = 0;
+}
+
+/// La nota y el instrumento de la fila.
+fn toca(m: ref Modulo, tabla: ref List[I32], c: mut Canal, v: mut Voz) {
+    let desliza = c.efecto == 3 or c.efecto == 5 or c.c_vol >= 240;
+    if c.c_ins > 0 { c.ins = c.c_ins; }
+    let mut suena = false;
+    if c.c_nota > 0 and c.c_nota < 97 and c.ins > 0 and c.ins <= m.instrumentos.len() {
+        let n: U64 = c.c_nota - 1;
+        let ins = ref m.instrumentos[c.ins - 1];
+        let s: U32 = ins.muestra[n];
+        if s > 0 {
+            let mu = ref m.muestras[s - 1];
+            let nota = c.c_nota - 1 + mu.relativa;
+            if nota >= 0 and nota < 119 {
+                if desliza and v.activa and c.periodo > 0 {
+                    c.destino = periodo_de(ref m, ref tabla, nota, c.fino);
+                } else {
+                    c.muestra = s;
+                    c.nota = nota;
+                    c.fino = if c.efecto == 14 and c.dato >> 4 == 5 { if m.es_mod { (((c.dato & 15) ^ 8) - 8) * 16 } else { (c.dato & 15) * 16 - 128 } } else { mu.fino };
+                    c.periodo = periodo_de(ref m, ref tabla, nota, c.fino);
+                    c.destino = c.periodo;
+                    suena = true;
+                }
+            }
+        } else {
+            if not desliza { v.activa = false; }
+        }
+    }
+    if suena {
+        let mut desde: I32 = 0;
+        if c.efecto == 9 {
+            if c.dato > 0 { c.m_salto = c.dato; }
+            desde = c.m_salto * 256;
+        }
+        let mu = ref m.muestras[c.muestra - 1];
+        // En ProTracker, empezar más allá del final deja solo el bucle; en FastTracker, silencio.
+        if desde >= mu.largo and not m.es_mod {
+            v.activa = false;
+        } else {
+            voces.empieza(mut v, ref mu, desde);
+        }
+        if c.vib_onda < 4 { c.vib_pos = 0; }
+        if c.tre_onda < 4 { c.tre_pos = 0; }
+        c.cuenta = 0;
+        c.tremor = 0;
+    }
+    if c.c_nota == 97 { suelta(ref m, mut c); }
+    if c.c_ins > 0 and c.c_nota != 97 {
+        let mut s = c.muestra;
+        if m.es_mod and c.c_ins <= m.muestras.len() { s = c.c_ins; }
+        if s > 0 {
+            let mu = ref m.muestras[s - 1];
+            c.vol = mu.volumen;
+            if mu.pan >= 0 { c.pan = mu.pan; }
+        }
+        reinicia(mut c);
+    }
+}
+
+/// Suelta la nota: si no hay curva de volumen que la acabe, se corta.
+fn suelta(m: ref Modulo, c: mut Canal) {
+    c.suelta = true;
+    if c.ins > 0 and c.ins <= m.instrumentos.len() {
+        if not m.instrumentos[c.ins - 1].volumen.activa { c.vol = 0; }
+    }
+}
+
+fn desliza_vol(c: mut Canal, x: I32) {
+    if x >> 4 > 0 { c.vol = limita(c.vol + (x >> 4), 0, 64); } else { c.vol = limita(c.vol - (x & 15), 0, 64); }
+}
+
+/// Los efectos que se hacen al empezar la fila.
+fn al_empezar(m: ref Modulo, c: mut Canal, v: mut Voz) {
+    let x = c.dato;
+    // La columna de volumen de FastTracker.
+    let w = c.c_vol;
+    let y = w & 15;
+    if w >= 16 and w <= 80 { c.vol = w - 16; }
+    let h = w >> 4;
+    if h == 8 { c.vol = limita(c.vol - y, 0, 64); }
+    if h == 9 { c.vol = limita(c.vol + y, 0, 64); }
+    if h == 10 and y > 0 { c.m_vib_v = y; }
+    if h == 11 and y > 0 { c.m_vib_p = y; }
+    if h == 12 { c.pan = y * 17; }
+    if h == 15 and y > 0 { c.m_tono = y * 16; }
+
+    if c.efecto == 1 and x > 0 { c.m_sube = x; }
+    if c.efecto == 2 and x > 0 { c.m_baja = x; }
+    if c.efecto == 3 and x > 0 { c.m_tono = x; }
+    if c.efecto == 4 {
+        if x >> 4 > 0 { c.m_vib_v = x >> 4; }
+        if x & 15 > 0 { c.m_vib_p = x & 15; }
+    }
+    if c.efecto == 7 {
+        if x >> 4 > 0 { c.m_tre_v = x >> 4; }
+        if x & 15 > 0 { c.m_tre_p = x & 15; }
+    }
+    if (c.efecto == 5 or c.efecto == 6 or c.efecto == 10) and x > 0 { c.m_vol = x; }
+    // En ProTracker, la mayoría de efectos con cero no repiten: no hacen nada.
+    if m.es_mod and x == 0 {
+        if c.efecto == 1 { c.m_sube = 0; }
+        if c.efecto == 2 { c.m_baja = 0; }
+        if c.efecto == 5 or c.efecto == 6 or c.efecto == 10 { c.m_vol = 0; }
+    }
+    if c.efecto == 8 { c.pan = if x == 255 { 256 } else { x }; }
+    if c.efecto == 12 { c.vol = limita(x, 0, 64); }
+    if c.efecto == 14 {
+        let e = x >> 4;
+        let z = x & 15;
+        if e == 1 {
+            if z > 0 or m.es_mod { c.m_fsube = z; }
+            c.periodo = limita_periodo(ref m, c.periodo - c.m_fsube * 4);
+        }
+        if e == 2 {
+            if z > 0 or m.es_mod { c.m_fbaja = z; }
+            c.periodo = limita_periodo(ref m, c.periodo + c.m_fbaja * 4);
+        }
+        if e == 3 { c.gliss = z > 0; }
+        if e == 4 { c.vib_onda = z & 7; }
+        if e == 7 { c.tre_onda = z & 7; }
+        if e == 8 { c.pan = z * 17; }
+        if e == 10 {
+            if z > 0 or m.es_mod { c.m_fvsube = z; }
+            c.vol = limita(c.vol + c.m_fvsube, 0, 64);
+        }
+        if e == 11 {
+            if z > 0 or m.es_mod { c.m_fvbaja = z; }
+            c.vol = limita(c.vol - c.m_fvbaja, 0, 64);
+        }
+        if e == 12 and z == 0 { c.vol = 0; }
+    }
+    if c.efecto == 17 and x > 0 { c.m_global = x; }
+    if c.efecto == 20 and x == 0 { suelta(ref m, mut c); }
+    if c.efecto == 21 { c.env_v = x; c.env_p = x; }
+    if c.efecto == 25 and x > 0 { c.m_pan = x; }
+    if c.efecto == 27 {
+        if x >> 4 > 0 { c.m_repite = (c.m_repite & 15) | (x & 240); }
+        if x & 15 > 0 { c.m_repite = (c.m_repite & 240) | (x & 15); }
+    }
+    if c.efecto == 29 and x > 0 { c.m_tremor = x; }
+    if c.efecto == 33 {
+        if x >> 4 == 1 {
+            if x & 15 > 0 { c.m_xsube = x & 15; }
+            c.periodo = limita_periodo(ref m, c.periodo - c.m_xsube);
+        }
+        if x >> 4 == 2 {
+            if x & 15 > 0 { c.m_xbaja = x & 15; }
+            c.periodo = limita_periodo(ref m, c.periodo + c.m_xbaja);
+        }
+    }
+    let _v = v.activa;
+}
+
+fn hacia_la_nota(m: ref Modulo, c: mut Canal) {
+    if c.destino == 0 or c.periodo == 0 { return (); }
+    let paso = c.m_tono * 4;
+    if c.periodo < c.destino {
+        c.periodo = if c.periodo + paso > c.destino { c.destino } else { c.periodo + paso };
+    } else {
+        c.periodo = if c.periodo - paso < c.destino { c.destino } else { c.periodo - paso };
+    }
+    let _m = m.canales;
+}
+
+fn vibra(c: mut Canal, seno: ref List[I32], entero: Bool) {
+    let o = onda(ref seno, c.vib_onda, c.vib_pos) * c.m_vib_p;
+    // ProTracker trabaja con periodos enteros, que aquí son múltiplos de cuatro.
+    c.d_periodo = if entero { o / 128 * 4 } else { o / 32 };
+    c.vib_pos = (c.vib_pos + c.m_vib_v) & 63;
+}
+
+/// Vuelve a empezar la muestra, con el cambio de volumen que pide Rxy.
+fn repite(m: ref Modulo, c: mut Canal, v: mut Voz, cambio: I32) {
+    if c.muestra > 0 { voces.empieza(mut v, ref m.muestras[c.muestra - 1], 0); }
+    let mut x = c.vol;
+    if cambio >= 1 and cambio <= 5 { x -= 1 << (cambio - 1); }
+    if cambio == 6 { x = x * 2 / 3; }
+    if cambio == 7 { x = x / 2; }
+    if cambio >= 9 and cambio <= 13 { x += 1 << (cambio - 9); }
+    if cambio == 14 { x = x * 3 / 2; }
+    if cambio == 15 { x = x * 2; }
+    c.vol = limita(x, 0, 64);
+}
+
+/// Los efectos de los demás tics.
+fn en_marcha(m: ref Modulo, tabla: ref List[I32], c: mut Canal, v: mut Voz, seno: ref List[I32], tic: I32, velocidad: I32) {
+    let x = c.dato;
+    let h = c.c_vol >> 4;
+    let y = c.c_vol & 15;
+    if h == 6 { c.vol = limita(c.vol - y, 0, 64); }
+    if h == 7 { c.vol = limita(c.vol + y, 0, 64); }
+    if h == 11 { vibra(mut c, ref seno, m.es_mod); }
+    if h == 13 { c.pan = limita(c.pan - y, 0, 256); }
+    if h == 14 { c.pan = limita(c.pan + y, 0, 256); }
+    if h == 15 { hacia_la_nota(ref m, mut c); }
+
+    if c.efecto == 0 and x > 0 {
+        // FastTracker cuenta los tics hacia atrás, así que su arpegio va al revés.
+        let k = if m.es_mod { tic % 3 } else { (velocidad - tic) % 3 };
+        c.arpegio = if k == 1 { x >> 4 } else { if k == 2 { x & 15 } else { 0 } };
+    }
+    if c.efecto == 1 { c.periodo = limita_periodo(ref m, c.periodo - c.m_sube * 4); }
+    if c.efecto == 2 { c.periodo = limita_periodo(ref m, c.periodo + c.m_baja * 4); }
+    if c.efecto == 3 or c.efecto == 5 { hacia_la_nota(ref m, mut c); }
+    if c.efecto == 4 or c.efecto == 6 { vibra(mut c, ref seno, m.es_mod); }
+    if c.efecto == 7 {
+        c.d_vol = (onda(ref seno, c.tre_onda, c.tre_pos) * c.m_tre_p) / 64;
+        c.tre_pos = (c.tre_pos + c.m_tre_v) & 63;
+    }
+    if c.efecto == 5 or c.efecto == 6 or c.efecto == 10 { let q = c.m_vol; desliza_vol(mut c, q); }
+    if c.efecto == 14 {
+        let e = x >> 4;
+        let z = x & 15;
+        if e == 9 and z > 0 { if tic % z == 0 { repite(ref m, mut c, mut v, 0); } }
+        if e == 12 and tic == z { c.vol = 0; }
+        if e == 13 and tic == z {
+            if not m.es_mod {
+                // En FastTracker, una nota que espera sin nota repite la última, y siempre reinicia las curvas.
+                if c.c_nota == 0 and c.muestra > 0 { c.c_nota = c.nota + 1 - m.muestras[c.muestra - 1].relativa; }
+                if c.c_nota != 97 { reinicia(mut c); }
+            }
+            toca(ref m, ref tabla, mut c, mut v);
+            al_empezar(ref m, mut c, mut v);
+        }
+    }
+    if c.efecto == 20 and tic == x { suelta(ref m, mut c); }
+    if c.efecto == 25 {
+        if c.m_pan >> 4 > 0 { c.pan = limita(c.pan + (c.m_pan >> 4), 0, 256); } else { c.pan = limita(c.pan - (c.m_pan & 15), 0, 256); }
+    }
+    if c.efecto == 27 {
+        c.cuenta += 1;
+        let cada = c.m_repite & 15;
+        if cada > 0 and c.cuenta >= cada {
+            c.cuenta = 0;
+            let cambio = c.m_repite >> 4;
+            repite(ref m, mut c, mut v, cambio);
+        }
+    }
+    if c.efecto == 29 {
+        let on = (c.m_tremor >> 4) + 1;
+        let off = (c.m_tremor & 15) + 1;
+        if c.tremor % (on + off) >= on { c.d_vol = -64; }
+        c.tremor += 1;
+    }
+}
+
+/// Un paso de una curva: da la nueva posición.
+fn anda(e: ref Envolvente, pos: I32, suelta: Bool) -> I32 {
+    let n: I32 = e.x.len() & 255;
+    if n == 0 { return 0; }
+    if e.espera_ini >= 0 and e.espera_ini < n and not suelta and pos == e.x[e.espera_ini] { return pos; }
+    let mut p = pos + 1;
+    if e.bucle_fin >= 0 and p > e.x[e.bucle_fin] { p = e.x[e.bucle_ini]; }
+    if p > e.x[n - 1] { p = e.x[n - 1]; }
+    p
+}
+
+/// Con todo lo anterior, a qué velocidad y a qué volumen suena la voz en este tic.
+fn afina(m: ref Modulo, tabla: ref List[I32], c: mut Canal, v: mut Voz, seno: ref List[I32], global: I32, salida: U32, ancho: F32) {
+    if c.muestra == 0 or c.periodo == 0 { return (); }
+    let mut periodo = c.periodo + c.d_periodo;
+    let mut vol = limita(c.vol + c.d_vol, 0, 64).to_f32() / 64.0 * global.to_f32() / 64.0;
+    let mut pan = c.pan;
+    if c.ins > 0 and c.ins <= m.instrumentos.len() and not m.es_mod {
+        let i = ref m.instrumentos[c.ins - 1];
+        if i.volumen.activa {
+            vol = vol * modulo.valor(ref i.volumen, c.env_v).to_f32() / 64.0;
+            c.env_v = anda(ref i.volumen, c.env_v, c.suelta);
+        }
+        if i.pan.activa {
+            let lado = if pan > 128 { 256 - pan } else { pan };
+            pan = limita(pan + (modulo.valor(ref i.pan, c.env_p) - 32) * lado / 32, 0, 256);
+            c.env_p = anda(ref i.pan, c.env_p, c.suelta);
+        }
+        vol = vol * c.apagado.to_f32() / 65536.0;
+        if c.suelta { c.apagado = limita(c.apagado - i.apaga * 2, 0, 65536); }
+        if i.vib_hondo > 0 {
+            if i.vib_barrido > 0 and c.av_amp < i.vib_hondo * 256 {
+                if not c.suelta { c.av_amp = limita(c.av_amp + i.vib_hondo * 256 / i.vib_barrido, 0, i.vib_hondo * 256); }
+            } else {
+                if i.vib_barrido == 0 { c.av_amp = i.vib_hondo * 256; }
+            }
+            c.av_pos = (c.av_pos + i.vib_ritmo) & 255;
+            let mut o: I32 = 0;
+            if i.vib_onda == 0 { o = -onda(ref seno, 0, c.av_pos / 4) / 4; }
+            if i.vib_onda == 1 { o = if c.av_pos < 128 { 64 } else { -64 }; }
+            if i.vib_onda == 2 { o = (((c.av_pos >> 1) + 64) & 127) - 64; }
+            if i.vib_onda == 3 { o = ((64 - (c.av_pos >> 1)) & 127) - 64; }
+            periodo += o * c.av_amp / 16384;
+        }
+    }
+    // ProTracker busca en su tabla la nota que suena ahora y sube desde ella.
+    let mut arp = c.arpegio;
+    if arp > 0 and m.es_mod {
+        let base = (c.fino / 16 + 8) * 36;
+        let mut k: I32 = 0;
+        while k < 36 and arp > 0 {
+            if c.periodo >= tabla[base + k] * 4 {
+                periodo = if k + arp < 36 { tabla[base + k + arp] * 4 } else { 0 };
+                arp = 0;
+            }
+            k += 1;
+        }
+    }
+    let mut hz = hz_de(ref m, periodo);
+    if arp > 0 { hz = hz * mates.dos_a(arp.to_f64() / 12.0); }
+    voces.velocidad(mut v, hz, salida);
+    if m.es_mod {
+        // Cada canal del Amiga va entero a un lado: se acercan según el ancho pedido.
+        let p = (pan - 128).to_f32() / 128.0 * ancho;
+        v.a_izq = vol * (1.0 - p) * 0.5;
+        v.a_der = vol * (1.0 + p) * 0.5;
+    } else {
+        v.a_izq = vol * ((256 - pan).to_f32() / 256.0).sqrt();
+        v.a_der = vol * (pan.to_f32() / 256.0).sqrt();
+    }
+}
+
+/// Lee la fila y hace su primer tic.
+fn empieza_fila(m: ref Modulo, e: mut Estado) {
+    let p = ref m.patrones[m.ordenes[e.orden]];
+    if e.fila >= p.filas { e.fila = 0; }
+    if e.fila < 256 {
+        let k = e.orden * 256 + e.fila;
+        if e.visto[k] { e.acabada = true; }
+        e.visto[k] = true;
+    }
+    for i in 0..m.canales {
+        let q = p.inicio + (e.fila * m.canales + i) * 5;
+        e.canales[i].c_nota = m.celdas[q];
+        e.canales[i].c_ins = m.celdas[q + 1];
+        e.canales[i].c_vol = m.celdas[q + 2];
+        e.canales[i].efecto = m.celdas[q + 3];
+        e.canales[i].dato = m.celdas[q + 4];
+        e.canales[i].arpegio = 0;
+        e.canales[i].d_periodo = 0;
+        e.canales[i].d_vol = 0;
+        let ef = e.canales[i].efecto;
+        let x = e.canales[i].dato;
+        // Con EDx la nota espera a su tic.
+        if not (ef == 14 and x >> 4 == 13 and x & 15 > 0) {
+            toca(ref m, ref e.periodos, mut e.canales[i], mut e.voces[i]);
+            al_empezar(ref m, mut e.canales[i], mut e.voces[i]);
+        }
+        if ef == 11 { e.salta_orden = x; if e.salta_fila < 0 { e.salta_fila = 0; } }
+        if ef == 13 {
+            let f = (x >> 4) * 10 + (x & 15);
+            e.salta_fila = if f > 63 { 0 } else { f };
+            if e.salta_orden < 0 { e.salta_orden = e.orden + 1; }
+        }
+        if ef == 15 {
+            if x < 32 { if x > 0 { e.velocidad = x; } else { e.acabada = true; } } else { e.tempo = x; }
+        }
+        if ef == 16 { e.global = limita(x, 0, 64); }
+        if ef == 14 and x >> 4 == 14 { e.espera = x & 15; }
+        if ef == 14 and x >> 4 == 6 {
+            if x & 15 == 0 {
+                e.canales[i].bucle_fila = e.fila;
+            } else {
+                if e.canales[i].bucle_veces == 0 {
+                    e.canales[i].bucle_veces = x & 15;
+                    e.vuelve_fila = e.canales[i].bucle_fila;
+                } else {
+                    e.canales[i].bucle_veces -= 1;
+                    if e.canales[i].bucle_veces > 0 { e.vuelve_fila = e.canales[i].bucle_fila; }
+                }
+            }
+        }
+    }
+}
+
+/// Pasa a la fila siguiente, o a donde digan los saltos.
+fn avanza_fila(m: ref Modulo, e: mut Estado) {
+    if e.vuelve_fila >= 0 {
+        // Volver atrás a propósito no cuenta como acabar.
+        let mut f: U64 = e.vuelve_fila;
+        let hasta = e.fila;
+        e.fila = f;
+        while f <= hasta and f < 256 { e.visto[e.orden * 256 + f] = false; f += 1; }
+        e.vuelve_fila = -1;
+        e.salta_orden = -1;
+        e.salta_fila = -1;
+        return ();
+    }
+    let mut nuevo = false;
+    if e.salta_orden >= 0 {
+        e.orden = e.salta_orden;
+        e.fila = if e.salta_fila > 0 { e.salta_fila } else { 0 };
+        nuevo = true;
+    } else {
+        e.fila += 1;
+        if e.fila >= m.patrones[m.ordenes[e.orden]].filas { e.fila = 0; e.orden += 1; nuevo = true; }
+    }
+    e.salta_orden = -1;
+    e.salta_fila = -1;
+    if nuevo {
+        for i in 0..m.canales { e.canales[i].bucle_fila = 0; e.canales[i].bucle_veces = 0; }
+        if e.orden >= m.ordenes.len() {
+            e.orden = m.vuelta;
+            if e.orden >= m.ordenes.len() { e.orden = 0; }
+            e.acabada = true;
+        }
+    }
+}
+
+/// Hace un tic: la partitura, los efectos y el tono y el volumen de cada voz.
+fn tic(m: ref Modulo, e: mut Estado) {
+    let antes = e.tempo;
+    if e.tic == 0 {
+        empieza_fila(ref m, mut e);
+    } else {
+        let t = e.tic;
+        let vel = e.velocidad;
+        for i in 0..m.canales {
+            e.canales[i].d_periodo = 0;
+            e.canales[i].d_vol = 0;
+            en_marcha(ref m, ref e.periodos, mut e.canales[i], mut e.voces[i], ref e.seno, t % vel, vel);
+            if e.canales[i].efecto == 17 {
+                let g = e.canales[i].m_global;
+                e.global = limita(if g >> 4 > 0 { e.global + (g >> 4) } else { e.global - (g & 15) }, 0, 64);
+            }
+        }
+    }
+    let g = e.global;
+    for i in 0..m.canales {
+        afina(ref m, ref e.periodos, mut e.canales[i], mut e.voces[i], ref e.seno, g, e.salida, e.ancho);
+    }
+    e.tic += 1;
+    if e.tic >= e.velocidad * (1 + e.espera) {
+        e.tic = 0;
+        e.espera = 0;
+        avanza_fila(ref m, mut e);
+    }
+    // El reloj del Amiga ya estaba en marcha: un tempo nuevo vale desde el tic siguiente.
+    let tempo = if m.es_mod { antes } else { e.tempo };
+    let dura = e.salida.to_f64() * 2.5 / tempo.to_f64() + e.resto;
+    e.quedan = dura.to_i64();
+    e.resto = if e.recorta { 0.0 } else { dura - e.quedan.to_f64() };
+}
+
+/// Suma `n` instantes de música a `sale` (izquierda y derecha alternadas). Cada valor va de -32768 a 32767 por voz.
+pub fn rellena(m: ref Modulo, e: mut Estado, sale: mut List[F32], n: U64)
+    requires sale.len() >= n * 2 "hacen falta dos valores por instante"
+{
+    let mut hecho: U64 = 0;
+    while hecho < n {
+        if e.quedan == 0 { tic(ref m, mut e); }
+        let k = if e.quedan < n - hecho { e.quedan } else { n - hecho };
+        for i in 0..m.canales { voces.mezcla(mut e.voces[i], ref m.monton, mut sale, hecho, k, 0.02); }
+        hecho += k;
+        e.quedan -= k;
+    }
+}
+
+/// Avanza sin sonar. Da los instantes que ha andado hasta acabar la canción, o `tope`.
+pub fn avanza(m: ref Modulo, e: mut Estado, tope: U64) -> U64 {
+    let mut hecho: U64 = 0;
+    while hecho < tope and not e.acabada {
+        if e.quedan == 0 { tic(ref m, mut e); }
+        let k = if e.quedan < tope - hecho { e.quedan } else { tope - hecho };
+        for i in 0..m.canales { voces.salta(mut e.voces[i], k); }
+        hecho += k;
+        e.quedan -= k;
+    }
+    hecho
+}

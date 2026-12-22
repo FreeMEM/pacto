@@ -1,0 +1,77 @@
+module medios.a_wav level 1
+
+use medios.musica.mod
+use medios.musica.xm
+use medios.musica.modulo.{Modulo}
+use medios.musica.motor_xm
+
+// Convierte una canción en un WAV. Pide por teclado el fichero, los segundos y el nombre del WAV.
+
+fn pon16(s: mut List[U8], x: I64) effects { alloc } {
+    s.push(x & 255);
+    s.push((x >> 8) & 255);
+}
+
+fn pon32(s: mut List[U8], x: I64) effects { alloc } {
+    pon16(mut s, x);
+    pon16(mut s, x >> 16);
+}
+
+fn lee(d: ref List[U8]) -> Option[Modulo] effects { alloc } {
+    if xm.es(ref d) { return xm.leer(ref d); }
+    if mod.es(ref d) { return mod.leer(ref d); }
+    None
+}
+
+fn main(c: Key[Console], leer: Key[FsRead], escribir: Key[FsWrite]) -> Result[(), Text]
+    effects { console.print, console.read, fs.read, fs.write, alloc }
+{
+    let nombre = c.read_line().unwrap_or("");
+    let segundos = c.read_line().unwrap_or("30").parse_int().unwrap_or(30);
+    let sale = c.read_line().unwrap_or("salida.wav");
+    // Con "openmpt" en la cuarta línea, cuenta los tics como libopenmpt para poder compararse.
+    let recorta = c.read_line().unwrap_or("") == "openmpt";
+    match leer.read_bytes(nombre) {
+        Err(e) => Err(e.to_text()),
+        Ok(d) => match lee(ref d) {
+            None => Err("no sé leer este formato"),
+            Some(m) => {
+                c.print(m.formato + ": " + m.titulo + ", " + m.canales.to_text() + " canales");
+                let mut e = motor_xm.nuevo(ref m, 48000);
+                e.ancho = 1.0;
+                e.recorta = recorta;
+                let n: U64 = segundos * 48000;
+                let mut w: List[U8] = "RIFF".bytes();
+                let largo: I64 = n * 4;
+                pon32(mut w, largo + 36);
+                for b in "WAVEfmt ".bytes() { w.push(b); }
+                pon32(mut w, 16);
+                pon16(mut w, 1);
+                pon16(mut w, 2);
+                pon32(mut w, 48000);
+                pon32(mut w, 192000);
+                pon16(mut w, 4);
+                pon16(mut w, 16);
+                for b in "data".bytes() { w.push(b); }
+                pon32(mut w, largo);
+                let mut trozo: List[F32] = [];
+                for i in 0..2048 { trozo.push(0.0); let _i = i; }
+                let mut hecho: U64 = 0;
+                while hecho < n {
+                    for i in 0..2048 { trozo[i] = 0.0; }
+                    motor_xm.rellena(ref m, mut e, mut trozo, 1024);
+                    for x in trozo {
+                        let y = x * 0.35;
+                        let v: I64 = if y > 32767.0 { 32767 } else { if y < -32768.0 { -32768 } else { y.to_i64() } };
+                        pon16(mut w, v);
+                    }
+                    hecho += 1024;
+                }
+                match escribir.write_bytes(sale, w) {
+                    Ok(_) => Ok(()),
+                    Err(e) => Err(e.to_text()),
+                }
+            },
+        },
+    }
+}

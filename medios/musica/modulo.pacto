@@ -1,0 +1,115 @@
+module medios.musica.modulo level 1
+
+use medios.musica.voces.{Muestra}
+
+// Un módulo de tracker ya leído, venga de MOD, XM, S3M o IT.
+
+/// Una curva de volumen, panorámica o tono: puntos unidos por rectas.
+pub type Envolvente {
+    activa: Bool,
+    /// Sigue desde el principio en cada nota nueva, o no (IT).
+    lleva: Bool,
+    x: List[I32],
+    y: List[I32],
+    /// Los puntos en los que espera a que se suelte la nota; -1 si ninguno.
+    espera_ini: I32,
+    espera_fin: I32,
+    bucle_ini: I32,
+    bucle_fin: I32,
+}
+
+/// Un instrumento: qué muestra toca cada nota y cómo evoluciona.
+pub type Instrumento {
+    nombre: Text,
+    /// Para cada nota, la muestra (0 es ninguna) y la nota con la que suena.
+    muestra: List[U32],
+    nota: List[I32],
+    volumen: Envolvente,
+    pan: Envolvente,
+    tono: Envolvente,
+    /// Cuánto baja en cada tic desde que se suelta la nota, de 65536.
+    apaga: I32,
+    vib_onda: I32,
+    vib_barrido: I32,
+    vib_hondo: I32,
+    vib_ritmo: I32,
+    /// Lo que añade IT: volumen global (0 a 128), qué pasa con la nota anterior y con las repetidas, y el filtro.
+    global: I32,
+    nna: I32,
+    dct: I32,
+    dca: I32,
+    pan_fija: I32,
+    pan_por_nota: I32,
+    pan_centro: I32,
+    corte: I32,
+    resonancia: I32,
+}
+
+/// Un trozo de la partitura: `filas` por cada canal, desde `inicio` en la lista de celdas.
+pub type Patron {
+    inicio: U64,
+    filas: U64,
+}
+
+/// Un módulo entero.
+pub type Modulo {
+    titulo: Text,
+    formato: Text,
+    canales: U64,
+    ordenes: List[U32],
+    vuelta: U64,
+    patrones: List[Patron],
+    /// Cinco bytes por celda: nota, instrumento, volumen, efecto y su valor.
+    celdas: List[U8],
+    instrumentos: List[Instrumento],
+    muestras: List[Muestra],
+    monton: List[I16],
+    velocidad: I32,
+    tempo: I32,
+    /// De 0 a 128.
+    global: I32,
+    mezcla: I32,
+    /// Pan inicial (0 a 256) y volumen (0 a 64) de cada canal.
+    pan: List[I32],
+    vol_canal: List[I32],
+    /// Tono por escala lineal o por periodos del Amiga.
+    lineal: Bool,
+    /// 1 si es un MOD, con las costumbres de ProTracker.
+    es_mod: Bool,
+    texto: Text,
+}
+
+/// Una curva apagada.
+pub fn sin_envolvente() -> Envolvente {
+    Envolvente { activa: false, lleva: false, x: [], y: [], espera_ini: -1, espera_fin: -1, bucle_ini: -1, bucle_fin: -1 }
+}
+
+/// Un instrumento que toca siempre la misma muestra, sin curvas.
+pub fn simple(nombre: ref Text, muestra: U32) -> Instrumento effects { alloc } {
+    let mut m: List[U32] = [];
+    let mut n: List[I32] = [];
+    for i in 0..120 { m.push(muestra); n.push(i); }
+    Instrumento {
+        nombre: nombre.copy(), muestra: m, nota: n, volumen: sin_envolvente(), pan: sin_envolvente(), tono: sin_envolvente(),
+        apaga: 0, vib_onda: 0, vib_barrido: 0, vib_hondo: 0, vib_ritmo: 0, global: 128, nna: 0, dct: 0, dca: 0,
+        pan_fija: -1, pan_por_nota: 0, pan_centro: 60, corte: -1, resonancia: -1,
+    }
+}
+
+/// El valor de una curva en el instante `t`.
+pub fn valor(e: ref Envolvente, t: I32) -> I32 {
+    let n = e.x.len();
+    if n == 0 { return 0; }
+    let mut i: U64 = 0;
+    while i < n {
+        if t <= e.x[i] {
+            if i == 0 or t == e.x[i] { return e.y[i]; }
+            let x0 = e.x[i - 1];
+            let y0 = e.y[i - 1];
+            if e.x[i] <= x0 { return e.y[i]; }
+            return y0 + (e.y[i] - y0) * (t - x0) / (e.x[i] - x0);
+        }
+        i += 1;
+    }
+    e.y[n - 1]
+}

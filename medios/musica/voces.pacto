@@ -1,0 +1,132 @@
+module medios.musica.voces level 1
+
+// El mezclador de los trackers: cada voz lee una muestra a su velocidad y se suma a la salida estéreo.
+
+/// Un sonido grabado, dentro del montón común de muestras.
+pub type Muestra {
+    nombre: Text,
+    /// Dónde empieza en el montón y cuántos valores tiene.
+    inicio: U64,
+    largo: U64,
+    /// Cuántos valores se repiten al llegar al final; 0 si no se repite.
+    bucle: U64,
+    /// De 0 a 64.
+    volumen: I32,
+    /// De 0 (izquierda) a 256 (derecha); -1 si la pone el canal.
+    pan: I32,
+    /// En 1/128 de semitono.
+    fino: I32,
+    /// Semitonos que se suman a la nota.
+    relativa: I32,
+    /// Valores por segundo al tocar el do central.
+    velocidad: U32,
+}
+
+/// Una voz sonando.
+pub type Voz {
+    activa: Bool,
+    inicio: U64,
+    /// El final y lo que se vuelve atrás desde él, en 1/2^32 de valor, como la posición.
+    fin: U64,
+    bucle: U64,
+    pos: U64,
+    paso: U64,
+    /// El volumen de cada lado, y al que va: cambia poco a poco para que no haga ruido.
+    izq: F32,
+    der: F32,
+    a_izq: F32,
+    a_der: F32,
+}
+
+/// Una voz callada.
+pub fn muda() -> Voz {
+    Voz { activa: false, inicio: 0, fin: 0, bucle: 0, pos: 0, paso: 0, izq: 0.0, der: 0.0, a_izq: 0.0, a_der: 0.0 }
+}
+
+/// Empieza a tocar una muestra desde el valor `desde`.
+pub fn empieza(v: mut Voz, m: ref Muestra, desde: U64) {
+    v.activa = m.largo > 0 and (desde < m.largo or m.bucle > 0);
+    v.inicio = m.inicio;
+    v.fin = m.largo << 32;
+    v.bucle = m.bucle << 32;
+    let mut d = desde;
+    if m.bucle > 0 and d >= m.largo { d = m.largo - m.bucle; }
+    v.pos = d << 32;
+    v.izq = 0.0;
+    v.der = 0.0;
+}
+
+/// Cuántos valores por segundo lee la voz.
+pub fn velocidad(v: mut Voz, hz: F64, salida: U32) {
+    let p = hz / salida.to_f64() * 4294967296.0;
+    v.paso = if p > 0.0 and p < 1.0e15 { p.to_i64() } else { 0 };
+}
+
+/// Añade al montón una muestra ya leída y deja su sitio apuntado. Si va y vuelve, se escribe la vuelta detrás.
+pub fn guarda(monton: mut List[I16], m: mut Muestra, datos: ref List[I16], bucle_ini: U64, bucle_largo: U64, ida_y_vuelta: Bool) effects { alloc } {
+    m.inicio = monton.len();
+    let mut n = datos.len();
+    let hay = bucle_largo > 0 and bucle_ini < n;
+    if hay and bucle_ini + bucle_largo < n { n = bucle_ini + bucle_largo; }
+    for i in 0..n { monton.push(datos[i]); }
+    m.largo = n;
+    m.bucle = 0;
+    if hay {
+        m.bucle = n - bucle_ini;
+        if ida_y_vuelta {
+            let mut i = n;
+            while i > bucle_ini {
+                i -= 1;
+                monton.push(datos[i]);
+            }
+            m.largo = n + m.bucle;
+            m.bucle = m.bucle * 2;
+        }
+    }
+    // Un valor de más: el que sigue al último, para poder interpolar sin mirar si se acaba.
+    let sigue = if m.bucle > 0 { monton[m.inicio + m.largo - m.bucle] } else { 0 };
+    monton.push(sigue);
+    monton.push(sigue);
+}
+
+/// Suma `n` instantes de la voz a la salida (izquierda y derecha alternadas) desde el instante `desde`, interpolando
+/// entre valores.
+pub fn mezcla(v: mut Voz, monton: ref List[I16], sale: mut List[F32], desde: U64, n: U64, rampa: F32) {
+    if not v.activa { return (); }
+    let mut pos = v.pos;
+    let mut izq = v.izq;
+    let mut der = v.der;
+    let mut i: U64 = 0;
+    while i < n and v.activa {
+        let k = v.inicio + (pos >> 32);
+        let f = ((pos >> 16) & 65535).to_f32() * 0.0000152587890625;
+        let a = monton[k].to_f32();
+        let x = a + (monton[k + 1].to_f32() - a) * f;
+        izq += (v.a_izq - izq) * rampa;
+        der += (v.a_der - der) * rampa;
+        sale[(desde + i) * 2] += x * izq;
+        sale[(desde + i) * 2 + 1] += x * der;
+        pos += v.paso;
+        if pos >= v.fin {
+            if v.bucle > 0 {
+                pos = v.fin - v.bucle + (pos - v.fin) % v.bucle;
+            } else {
+                v.activa = false;
+            }
+        }
+        i += 1;
+    }
+    v.pos = pos;
+    v.izq = izq;
+    v.der = der;
+}
+
+/// Avanza `n` instantes sin sonar: para medir y para saltar.
+pub fn salta(v: mut Voz, n: U64) {
+    if not v.activa { return (); }
+    let mut pos = v.pos + v.paso * n;
+    if pos >= v.fin {
+        if v.bucle > 0 { pos = v.fin - v.bucle + (pos - v.fin) % v.bucle; } else { v.activa = false; }
+    }
+    v.pos = pos;
+}

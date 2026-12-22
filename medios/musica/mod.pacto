@@ -1,0 +1,177 @@
+module medios.musica.mod level 1
+
+use medios.bytes
+use medios.mates
+use medios.musica.modulo
+use medios.musica.modulo.{Modulo, Patron, Instrumento}
+use medios.musica.voces
+use medios.musica.voces.{Muestra}
+
+// Lee los MOD del Amiga (ProTracker y sus parientes, con 15 o 31 muestras y de 1 a 99 canales).
+
+/// Cuántos canales dice la firma, o 0 si no es de un MOD.
+fn canales_de(d: ref List[U8]) -> U64 effects { alloc } {
+    let a: U64 = bytes.u8(ref d, 1080);
+    let b: U64 = bytes.u8(ref d, 1081);
+    for f in ["M.K.", "M!K!", "M&K!", "N.T.", "FLT4", "4CHN", "NSMS", "LARD", "PATT"] {
+        if bytes.pone(ref d, 1080, ref f) { return 4; }
+    }
+    for f in ["OKTA", "CD81", "OCTA", "FLT8"] {
+        if bytes.pone(ref d, 1080, ref f) { return 8; }
+    }
+    let cifra = a >= 48 and a <= 57;
+    if cifra and bytes.pone(ref d, 1081, ref "CHN") { return a - 48; }
+    if cifra and b >= 48 and b <= 57 and (bytes.pone(ref d, 1082, ref "CH") or bytes.pone(ref d, 1082, ref "CN")) {
+        return (a - 48) * 10 + b - 48;
+    }
+    if bytes.pone(ref d, 1080, ref "TDZ") and bytes.u8(ref d, 1083) >= 49 and bytes.u8(ref d, 1083) <= 57 {
+        return bytes.u8(ref d, 1083) - 48;
+    }
+    0
+}
+
+/// Los primeros MOD, de 15 muestras, no llevan firma: se reconocen porque todo lo que dicen es posible.
+fn parece_de_15(d: ref List[U8]) -> Bool {
+    if d.len() < 1624 { return false; }
+    let n = d[470];
+    if n == 0 or n > 128 { return false; }
+    for i in 0..15 {
+        let p = 20 + i * 30;
+        if bytes.u8(ref d, p + 24) > 15 or bytes.u8(ref d, p + 25) > 64 { return false; }
+        // El nombre es texto o ceros.
+        for k in 0..22 {
+            let c = bytes.u8(ref d, p + k);
+            if c != 0 and c < 32 { return false; }
+        }
+    }
+    let mut alto: U64 = 0;
+    for i in 0..128 {
+        let o: U64 = bytes.u8(ref d, 472 + i);
+        if o > 63 { return false; }
+        if o > alto { alto = o; }
+    }
+    // Las notas del primer patrón tienen que ser periodos del Amiga.
+    for i in 0..256 {
+        let q = bytes.u16b(ref d, 600 + i * 4);
+        let periodo = q & 4095;
+        if q >> 12 != 0 or (periodo != 0 and (periodo < 100 or periodo > 900)) { return false; }
+    }
+    600 + (alto + 1) * 1024 <= d.len()
+}
+
+/// ¿Es un MOD?
+pub fn es(d: ref List[U8]) -> Bool effects { alloc } {
+    canales_de(ref d) > 0 or parece_de_15(ref d)
+}
+
+/// La nota (1 es el do más grave) más cercana a un periodo del Amiga.
+fn nota_de(periodo: U32, tabla: ref List[U32]) -> U8 {
+    if periodo == 0 { return 0; }
+    let mut mejor: U64 = 0;
+    let mut dif: U32 = 100000;
+    for i in 0..tabla.len() {
+        let t = tabla[i];
+        let x = if t > periodo { t - periodo } else { periodo - t };
+        if x < dif { dif = x; mejor = i; }
+    }
+    // La tabla empieza en la nota 13.
+    (mejor + 13) & 255
+}
+
+/// Lee un MOD. Lo que falte en el fichero queda en silencio.
+pub fn leer(d: ref List[U8]) -> Option[Modulo] effects { alloc } {
+    let firmado = canales_de(ref d);
+    if firmado == 0 and not parece_de_15(ref d) { return None; }
+    let quince = firmado == 0;
+    let canales = if quince { 4 } else { firmado };
+    let nm: U64 = if quince { 15 } else { 31 };
+    let cab: U64 = 20 + nm * 30;
+    let largo: U64 = bytes.u8(ref d, cab);
+    let mut ordenes: List[U32] = [];
+    let mut alto: U64 = 0;
+    for i in 0..128 {
+        let o: U64 = bytes.u8(ref d, cab + 2 + i);
+        if i < largo { ordenes.push(o); }
+        if o > alto and (i < largo or not quince) { alto = o; }
+    }
+    if ordenes.len() == 0 { return None; }
+    let mut p = cab + 130;
+    if not quince { p += 4; }
+
+    // Periodos de la nota 13 a la 108.
+    let mut tabla: List[U32] = [];
+    for i in 0..96 {
+        let x = 428.0 * mates.dos_a((36.0 - i.to_f64()) / 12.0);
+        tabla.push(mates.redondea(x));
+    }
+
+    let mut patrones: List[Patron] = [];
+    let mut celdas: List[U8] = [];
+    let ocho = bytes.pone(ref d, 1080, ref "FLT8") and not quince;
+    for k in 0..alto + 1 {
+        patrones.push(Patron { inicio: celdas.len(), filas: 64 });
+        for f in 0..64 {
+            for c in 0..canales {
+                // Startrekker guarda los ocho canales como dos patrones de cuatro, uno detrás de otro.
+                let q = if ocho { p + (f * 4 + c % 4 + c / 4 * 256) * 4 } else { p + (f * canales + c) * 4 };
+                let a = bytes.u8(ref d, q);
+                let b = bytes.u8(ref d, q + 2);
+                let periodo = bytes.u16b(ref d, q) & 4095;
+                celdas.push(nota_de(periodo, ref tabla));
+                celdas.push((a & 240) | (b >> 4));
+                celdas.push(0);
+                celdas.push(b & 15);
+                celdas.push(bytes.u8(ref d, q + 3));
+            }
+        }
+        p += 64 * canales * 4;
+        let _k = k;
+    }
+
+    let mut monton: List[I16] = [];
+    let mut muestras: List[Muestra] = [];
+    let mut instrumentos: List[Instrumento] = [];
+    let mut texto = "";
+    for i in 0..nm {
+        let q = 20 + i * 30;
+        let nombre = bytes.texto(ref d, q, 22);
+        texto = texto + nombre + "\n";
+        let n: U64 = bytes.u16b(ref d, q + 22) * 2;
+        let nibble: I32 = bytes.u8(ref d, q + 24) & 15;
+        let mut vol: I32 = bytes.u8(ref d, q + 25);
+        if vol > 64 { vol = 64; }
+        let mut bi: U64 = bytes.u16b(ref d, q + 26);
+        // En los de 15 muestras el principio del bucle va en bytes, no en palabras.
+        if not quince { bi = bi * 2; }
+        let bl: U64 = bytes.u16b(ref d, q + 28) * 2;
+        // Algunos programas lo escribían en bytes también con 31.
+        if not quince and bi + bl > n and bi / 2 + bl <= n { bi = bi / 2; }
+        let mut datos: List[I16] = [];
+        for k in 0..n {
+            if p + k < d.len() { datos.push(bytes.i8(ref d, p + k) * 256); }
+        }
+        p += n;
+        let mut m = Muestra {
+            nombre: nombre.copy(), inicio: 0, largo: 0, bucle: 0, volumen: vol, pan: -1,
+            fino: ((nibble ^ 8) - 8) * 16, relativa: 0, velocidad: 8363,
+        };
+        voces.guarda(mut monton, mut m, ref datos, bi, if bl > 2 { bl } else { 0 }, false);
+        muestras.push(m);
+        instrumentos.push(modulo.simple(ref nombre, i + 1));
+    }
+
+    let mut pan: List[I32] = [];
+    let mut vol_canal: List[I32] = [];
+    for c in 0..canales {
+        // El Amiga saca los canales 1 y 4 por la izquierda, y el 2 y el 3 por la derecha.
+        pan.push(if c % 4 == 0 or c % 4 == 3 { 0 } else { 256 });
+        vol_canal.push(64);
+    }
+    let vuelta: U64 = bytes.u8(ref d, cab + 1);
+    Some(Modulo {
+        titulo: bytes.texto(ref d, 0, 20), formato: if quince { "MOD (SoundTracker)" } else { "MOD" },
+        canales: canales, vuelta: if vuelta < ordenes.len() and not quince { vuelta } else { 0 }, ordenes: ordenes,
+        patrones: patrones, celdas: celdas, instrumentos: instrumentos, muestras: muestras, monton: monton,
+        velocidad: 6, tempo: 125, global: 128, mezcla: 48, pan: pan, vol_canal: vol_canal, lineal: false, es_mod: true, texto: texto,
+    })
+}
