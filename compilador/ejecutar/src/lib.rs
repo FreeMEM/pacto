@@ -4,6 +4,7 @@
 pub mod llaves;
 pub mod valores;
 
+use pacto_comprobar::tipado::IntT;
 use pacto_comprobar::tipos::{metodo_llave, rango};
 use pacto_sintaxis::ast::*;
 use pacto_sintaxis::{fmt_expr, py, Diag, Pos};
@@ -80,6 +81,14 @@ pub struct Interprete<'p> {
     niveles: usize,
     limite: Option<f64>,
     hasta: Option<Instant>,
+    /// Ver `tipo_op`.
+    tipos_op: Option<HashMap<Pos, IntT>>,
+}
+
+/// Los bits bajos de `v` que caben en `t`, leídos como un `t`.
+fn da_la_vuelta(v: i128, t: IntT) -> i128 {
+    let fuera = 128 - t.bits;
+    if t.con_signo { v << fuera >> fuera } else { ((v as u128) << fuera >> fuera) as i128 }
 }
 
 /// Cuántas expresiones anidadas deja evaluar el intérprete compilado a WASM (ver `Interprete::eval`).
@@ -122,6 +131,7 @@ impl<'p> Interprete<'p> {
             niveles: 0,
             limite,
             hasta: limite.map(|s| Instant::now() + Duration::from_secs_f64(s.max(0.0))),
+            tipos_op: None,
         }
     }
 
@@ -177,6 +187,16 @@ impl<'p> Interprete<'p> {
             None => "de los enteros de 64 bits".into(),
         };
         self.trap("R0003", "desbordamiento", format!("desbordamiento: {v} se sale {what}"), pos)
+    }
+
+    /// El tipo de la operación con el operador en `pos`. El programa se tipa la primera vez que hace falta; si no se
+    /// puede (alguien ejecuta sin comprobar), I64.
+    fn tipo_op(&mut self, pos: Pos) -> IntT {
+        let prog = self.prog;
+        let m = self.tipos_op.get_or_insert_with(|| {
+            pacto_comprobar::tipado::tipar(prog).map(|t| pacto_comprobar::tipado::tipos_de_operaciones(&t)).unwrap_or_default()
+        });
+        m.get(&pos).copied().unwrap_or(pacto_comprobar::tipado::I64)
     }
 
     fn check_int(&mut self, v: i128, pos: Pos, typename: Option<&str>) -> R<i128> {
@@ -565,6 +585,10 @@ impl<'p> Interprete<'p> {
                 if *op == "not" {
                     return Ok(Valor::Bool(!v.verdad()));
                 }
+                if let ("~", Valor::Int(n)) = (*op, &v) {
+                    let t = self.tipo_op(e.pos);
+                    return Ok(Valor::Int(da_la_vuelta(!n, t)));
+                }
                 match v {
                     Valor::Int(n) => Ok(Valor::Int(self.check_int(-n, e.pos, None)?)),
                     Valor::Float(x, f) => Ok(Valor::Float(-x, f)),
@@ -765,6 +789,25 @@ impl<'p> Interprete<'p> {
             return Err(self.trap("R0008", "tipos_incompatibles", format!("'{op}' entre {} y {}", show_inner(&a), show_inner(&b)), pos));
         };
         let (x, y) = (*x, *y);
+        // Las que dan la vuelta y las de bits necesitan su tipo.
+        if matches!(op, "+%" | "-%" | "*%" | "&" | "|" | "^" | "<<" | ">>") {
+            let t = self.tipo_op(pos);
+            let r = match op {
+                "+%" => x.wrapping_add(y),
+                "-%" => x.wrapping_sub(y),
+                "*%" => x.wrapping_mul(y),
+                "&" => x & y,
+                "|" => x | y,
+                "^" => x ^ y,
+                _ if !(0..t.bits as i128).contains(&y) => {
+                    return Err(self.trap("R0013", "desplazamiento_fuera",
+                                         format!("no se puede desplazar {y} bits un {}: tiene que ser de 0 a {}", t.nombre(), t.bits - 1), pos));
+                }
+                "<<" => x.wrapping_shl(y as u32),
+                _ => x >> y,
+            };
+            return Ok(Valor::Int(da_la_vuelta(r, t)));
+        }
         if (op == "/" || op == "%") && y == 0 {
             return Err(self.trap("R0005", "division_por_cero", "división por cero".into(), pos));
         }
@@ -1020,6 +1063,14 @@ impl<'p> Interprete<'p> {
                     "read_text" => std::fs::read(&full).and_then(|b| {
                         String::from_utf8(b).map_err(|e| std::io::Error::new(std::io::ErrorKind::InvalidData, e.to_string()))
                     }).map(|s| Valor::Str(llaves::saltos_universales(&s))),
+                    "read_bytes" => std::fs::read(&full).map(|b| lista(b.into_iter().map(|x| Valor::Int(x as i128)).collect())),
+                    "write_bytes" => {
+                        let b: Vec<u8> = match a.get(1) {
+                            Some(Valor::List(l)) => l.borrow().iter().map(|x| if let Valor::Int(n) = x { *n as u8 } else { 0 }).collect(),
+                            _ => vec![],
+                        };
+                        std::fs::write(&full, b).map(|_| Valor::Unit)
+                    }
                     "list" => std::fs::read_dir(&full).map(|d| {
                         let mut v: Vec<String> = d.filter_map(|x| x.ok()).map(|x| x.file_name().to_string_lossy().into_owned()).collect();
                         v.sort();

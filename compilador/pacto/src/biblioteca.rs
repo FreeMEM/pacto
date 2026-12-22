@@ -403,3 +403,24 @@ fn comprobar_cabecera(suyas: &[&TExterna], recursos: &[&TRecurso], cabeceras: &[
     }
     if mal.is_empty() { Ok(()) } else { Err(Cabecera::Distintas(mal)) }
 }
+
+/// Para `pacto enlazar`: las opciones de clang y las cabeceras de una biblioteca según `pacto.toml`, o según
+/// `pkg-config` con su mismo nombre. Vacías si no se sabe nada.
+pub fn opciones(lib: &str) -> Result<(Vec<String>, Vec<String>), String> {
+    let t = match buscar_toml("") {
+        None => None,
+        Some(r) => std::fs::read_to_string(&r).map_err(|e| e.to_string())
+            .and_then(|s| s.parse::<toml::Table>().map_err(|e| e.to_string()))
+            .map_err(|e| format!("no puedo leer {}: {e}", r.display()))?
+            .get("biblioteca").and_then(|b| b.get(lib)).and_then(|b| b.as_table()).cloned(),
+    };
+    let Some(t) = t else {
+        let cflags = if lib.starts_with('-') { vec![] } else { pkg_config(&["--cflags", lib]).unwrap_or_default() };
+        return Ok((cflags, vec![]));
+    };
+    let mut cflags = Vec::new();
+    for q in textos(&t, "pkg-config")?.iter().filter(|q| !q.starts_with('-')) {
+        cflags.extend(pkg_config(&["--cflags", q])?);
+    }
+    Ok((cflags, textos(&t, "cabecera")?))
+}

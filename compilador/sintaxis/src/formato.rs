@@ -7,8 +7,12 @@ fn prec(op: &str) -> u8 {
         "or" => 1,
         "and" => 2,
         "==" | "!=" | "<" | "<=" | ">" | ">=" => 3,
-        "+" | "-" => 4,
-        _ => 5,
+        "|" => 4,
+        "^" => 5,
+        "&" => 6,
+        "<<" | ">>" => 7,
+        "+" | "-" | "+%" | "-%" => 8,
+        _ => 9,
     }
 }
 
@@ -39,12 +43,12 @@ fn fmt(e: &Expr, parent: u8) -> String {
             let s = format!("{} {op} {}", fmt(izq, p), fmt(der, p + 1));
             if p < parent { format!("({s})") } else { s }
         }
-        ExprK::Unary { op, expr } => format!("{}{}", if *op == "not" { "not " } else { "-" }, fmt(expr, 6)),
-        ExprK::Field { base, nombre } => format!("{}.{nombre}", fmt(base, 7)),
-        ExprK::Index { base, idx } => format!("{}[{}]", fmt(base, 7), fmt(idx, 0)),
-        ExprK::Call { callee, args } => format!("{}({})", fmt(callee, 7), fmt_args(args)),
-        ExprK::Method { recv, nombre, args } => format!("{}.{nombre}({})", fmt(recv, 7), fmt_args(args)),
-        ExprK::Try(x) => format!("{}?", fmt(x, 7)),
+        ExprK::Unary { op, expr } => format!("{}{}", if *op == "not" { "not " } else { op }, fmt(expr, 10)),
+        ExprK::Field { base, nombre } => format!("{}.{nombre}", fmt(base, 11)),
+        ExprK::Index { base, idx } => format!("{}[{}]", fmt(base, 11), fmt(idx, 0)),
+        ExprK::Call { callee, args } => format!("{}({})", fmt(callee, 11), fmt_args(args)),
+        ExprK::Method { recv, nombre, args } => format!("{}.{nombre}({})", fmt(recv, 11), fmt_args(args)),
+        ExprK::Try(x) => format!("{}?", fmt(x, 11)),
         ExprK::List(items) => format!("[{}]", items.iter().map(|i| fmt(i, 0)).collect::<Vec<_>>().join(", ")),
         ExprK::RecordLit { nombre, campos } => {
             format!("{nombre} {{ {} }}", campos.iter().map(|(n, v, _)| format!("{n}: {}", fmt(v, 0))).collect::<Vec<_>>().join(", "))

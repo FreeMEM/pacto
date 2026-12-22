@@ -1,0 +1,76 @@
+module bits
+level 1
+
+/// Bits, desplazamientos y aritmética que da la vuelta: el intérprete y lo compilado dan lo mismo.
+
+fn baja(x: U16) -> U8 {
+    return x & 255;
+}
+
+/// El registro de un generador de ruido de 17 bits, como el del AY.
+fn ruido(r: U32) -> U32 {
+    return (r >> 1) | (((r ^ (r >> 3)) & 1) << 16);
+}
+
+/// FNV-1a de 32 bits.
+fn mezcla(h: U32, b: U8) -> U32 {
+    return (h ^ b) *% 16777619;
+}
+
+fn con_signo(b: U8) -> I64 {
+    let ancho: I64 = b;
+    return (ancho ^ 128) - 128;
+}
+
+fn main(consola: ref Key[Console]) -> ()
+    effects { console.print }
+{
+    let a: U8 = 200;
+    let b: U8 = 100;
+    consola.print(a +% b);
+    consola.print(b -% a);
+    consola.print(a *% b);
+    consola.print(~a);
+    consola.print(a & b);
+    consola.print(a | b);
+    consola.print(a ^ b);
+    consola.print(a << 1);
+    consola.print(a >> 3);
+    let n: I8 = -128;
+    consola.print(n -% 1);
+    consola.print(n >> 2);
+    consola.print(~n);
+    consola.print(n *% n);
+    let g: I64 = -9;
+    consola.print(g >> 1);
+    consola.print(g & 7);
+    consola.print(1 << 40);
+    consola.print(~0);
+    // Las comparaciones van por debajo de los bits; la suma, por encima.
+    consola.print(a & 8 == 8);
+    consola.print(1 << 2 + 1);
+    consola.print(6 | 1 ^ 3 & 2);
+    consola.print(baja(4660));
+    consola.print(con_signo(255));
+    consola.print(con_signo(127));
+    let mut r: U32 = 1;
+    let mut h: U32 = 2166136261;
+    for i in 0..1000 {
+        r = ruido(r);
+        h = mezcla(h, baja(r & 65535));
+    }
+    consola.print(r);
+    consola.print(h);
+    let max: U64 = 18446744073709551615;
+    let mut m = max;
+    m *%= max;
+    consola.print(m);
+    m -%= 2;
+    consola.print(m);
+    m >>= 60;
+    m |= 32;
+    m ^= 1;
+    m <<= 2;
+    m &= 124;
+    consola.print(m);
+}

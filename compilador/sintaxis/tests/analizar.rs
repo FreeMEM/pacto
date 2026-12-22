@@ -17,7 +17,12 @@ fn programas() -> Vec<(PathBuf, Option<serde_json::Value>)> {
             let p = f.unwrap().path();
             if p.extension().is_some_and(|e| e == "pacto") {
                 let rel = p.strip_prefix(&r).unwrap().to_str().unwrap().replace('/', "__");
-                let m = fs::read_to_string(r.join("compilador/oro/casos").join(rel).join("modelo/stdout")).unwrap();
+                let caso = r.join("compilador/oro/casos").join(rel);
+                // Los ejemplos de después del prototipo (F7) no tienen caso.
+                if !caso.is_dir() {
+                    continue;
+                }
+                let m = fs::read_to_string(caso.join("modelo/stdout")).unwrap();
                 v.push((p, serde_json::from_str(&m).ok()));
             }
         }

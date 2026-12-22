@@ -1,0 +1,214 @@
+module bibliotecas.sqlite level 1
+
+// SQLite para Pacto: la capa de abajo (extern) y las funciones que usan los programas.
+//
+// Una base abierta no sale de la carpeta de su llave: la ruta la da la llave, se abre sin seguir enlaces y no se
+// puede adjuntar otro fichero (por eso tampoco funciona VACUUM). Los valores van siempre con '?', nunca pegados a la
+// consulta.
+
+extern "C" lib "sqlite3" {
+    type Conexion drop sqlite3_close_v2;
+    type Sentencia drop sqlite3_finalize;
+    fn sqlite3_open_v2(ruta: ref Text, db: mut Option[Conexion], modo: I32, vfs: CPtr[U8]) -> I32 effects { alloc, fs.read, fs.write };
+    fn pacto_sqlite_encierra(db: ref Conexion) -> I32;
+    fn sqlite3_errmsg(db: ref Conexion) -> CPtr[U8];
+    fn sqlite3_errstr(codigo: I32) -> CPtr[U8];
+    fn sqlite3_prepare_v2(db: ref Conexion, sql: ref Text, bytes: I32, s: mut Option[Sentencia], resto: CPtr[()]) -> I32 effects { alloc, fs.read };
+    fn sqlite3_bind_parameter_count(s: ref Sentencia) -> I32;
+    fn sqlite3_bind_int64(s: ref Sentencia, i: I32, v: I64) -> I32 effects { alloc };
+    fn sqlite3_bind_double(s: ref Sentencia, i: I32, v: F64) -> I32 effects { alloc };
+    fn sqlite3_bind_null(s: ref Sentencia, i: I32) -> I32;
+    fn pacto_sqlite_texto(s: ref Sentencia, i: I32, p: ref Text, n: U64) -> I32 effects { alloc };
+    fn sqlite3_step(s: ref Sentencia) -> I32 effects { alloc, fs.read, fs.write };
+    fn sqlite3_reset(s: ref Sentencia) -> I32;
+    fn sqlite3_column_count(s: ref Sentencia) -> I32;
+    fn sqlite3_column_type(s: ref Sentencia, i: I32) -> I32;
+    fn sqlite3_column_int64(s: ref Sentencia, i: I32) -> I64;
+    fn sqlite3_column_double(s: ref Sentencia, i: I32) -> F64;
+    fn sqlite3_column_text(s: ref Sentencia, i: I32) -> CPtr[U8] effects { alloc };
+    fn sqlite3_column_bytes(s: ref Sentencia, i: I32) -> I32 effects { alloc };
+}
+
+/// Una base de datos abierta. Se cierra sola.
+pub type Db {
+    con: Conexion,
+}
+
+/// Una consulta preparada, con sus valores. Se cierra sola.
+pub type Consulta {
+    s: Sentencia,
+}
+
+/// Lo que va en un '?' o sale de una columna.
+pub enum Dato {
+    Entero(n: I64),
+    Real(x: F64),
+    Texto(t: Text),
+    Nulo,
+}
+
+/// Lo que dice SQLite cuando algo falla, o la llave cuando no deja abrir el fichero.
+pub enum Fallo {
+    Sql(codigo: I32, mensaje: Text),
+    Fichero(motivo: IoError),
+    /// Las dos llaves de 'abrir' llevan a carpetas distintas.
+    Carpetas,
+    /// Un texto con un cero dentro, o que no es UTF-8.
+    TextoMalo,
+}
+
+fn mensaje(codigo: I32) -> Fallo effects { extern, alloc } {
+    let m = unsafe "errstr da siempre una cadena constante" { Text.de_c(sqlite3_errstr(codigo)) };
+    Fallo.Sql(codigo, m.unwrap_or("error de SQLite"))
+}
+
+fn fallo_de(c: ref Conexion, codigo: I32) -> Fallo effects { extern, alloc } {
+    let m = unsafe "la conexión está abierta y el mensaje se copia antes de otra llamada" { Text.de_c(sqlite3_errmsg(ref c)) };
+    Fallo.Sql(codigo, m.unwrap_or("error de SQLite"))
+}
+
+fn abre(ruta: ref Text, modo: I32) -> Result[Db, Fallo] effects { extern, alloc, fs.read, fs.write } {
+    match ruta.con_cero() {
+        None => Err(Fallo.TextoMalo),
+        Some(z) => {
+            let mut o: Option[Conexion] = None;
+            let r = unsafe "z acaba en cero; sin vfs usa el del sistema" { sqlite3_open_v2(ref z, mut o, modo, CPtr.nulo()) };
+            match o.take() {
+                None => Err(mensaje(r)),
+                Some(con) => {
+                    if r != 0 { return Err(fallo_de(ref con, r)); }
+                    let e = unsafe "la conexión está recién abierta" { pacto_sqlite_encierra(ref con) };
+                    if e != 0 { return Err(fallo_de(ref con, e)); }
+                    Ok(Db { con: con })
+                },
+            }
+        },
+    }
+}
+
+/// Abre (o crea) una base de datos para leer y escribir. Las dos llaves tienen que ser de la misma carpeta.
+pub fn abrir(leer: ref Key[FsRead], escribir: ref Key[FsWrite], nombre: ref Text) -> Result[Db, Fallo] effects { extern, alloc, fs.read, fs.write } {
+    let e = unsafe "la ruta solo se da a sqlite3_open_v2, que no sigue enlaces" { escribir.ruta_c(nombre) };
+    match e {
+        Err(m) => Err(Fallo.Fichero(m.copy())),
+        Ok(ruta) => {
+            // SQLITE_OPEN_READWRITE | CREATE | NOFOLLOW
+            match unsafe "solo se compara con la otra" { leer.ruta_c(nombre) } {
+                Ok(otra) => { if otra != ruta { return Err(Fallo.Carpetas); } },
+                Err(m) => { return Err(Fallo.Fichero(m)); },
+            }
+            abre(ref ruta, 16777222)
+        },
+    }
+}
+
+/// Abre una base de datos que ya existe, solo para leer. Si no está, es Fallo.Sql con el código 14.
+pub fn abrir_lectura(leer: ref Key[FsRead], nombre: ref Text) -> Result[Db, Fallo] effects { extern, alloc, fs.read, fs.write } {
+    match unsafe "la ruta solo se da a sqlite3_open_v2, que no sigue enlaces" { leer.ruta_c(nombre) } {
+        Err(m) => Err(Fallo.Fichero(m)),
+        // SQLITE_OPEN_READONLY | NOFOLLOW
+        Ok(ruta) => abre(ref ruta, 16777217),
+    }
+}
+
+/// Prepara una consulta. Con ';' solo vale la primera orden.
+pub fn preparar(db: ref Db, sql: ref Text) -> Result[Consulta, Fallo] effects { extern, alloc, fs.read } {
+    match sql.con_cero() {
+        None => Err(Fallo.TextoMalo),
+        Some(z) => {
+            let mut o: Option[Sentencia] = None;
+            let r = unsafe "z acaba en cero y -1 le dice que lo busque" { sqlite3_prepare_v2(ref db.con, ref z, -1, mut o, CPtr.nulo()) };
+            if r != 0 { return Err(fallo_de(ref db.con, r)); }
+            match o.take() {
+                Some(s) => Ok(Consulta { s: s }),
+                None => Err(Fallo.Sql(21, "la consulta está vacía")),
+            }
+        },
+    }
+}
+
+/// Pone los valores de los '?', en orden, y deja la consulta lista para empezar.
+pub fn poner(db: ref Db, q: ref Consulta, valores: ref List[Dato]) -> Result[(), Fallo] effects { extern, alloc } {
+    let faltan = unsafe "la sentencia está preparada" { sqlite3_bind_parameter_count(ref q.s) };
+    if faltan.to_text() != valores.len().to_text() {
+        return Err(Fallo.Sql(25, "la consulta tiene " + faltan.to_text() + " '?' y llegan " + valores.len().to_text() + " valores"));
+    }
+    unsafe "la sentencia está preparada; reset repite el error de la vuelta anterior, que ya se dio" { sqlite3_reset(ref q.s); }
+    let mut i: I32 = 1;
+    for v in valores {
+        let r = unsafe "i va de 1 al número de '?'; el texto se copia" {
+            match v {
+                Dato.Entero(n) => sqlite3_bind_int64(ref q.s, i, n),
+                Dato.Real(x) => sqlite3_bind_double(ref q.s, i, x),
+                Dato.Texto(t) => pacto_sqlite_texto(ref q.s, i, ref t, t.byte_len()),
+                Dato.Nulo => sqlite3_bind_null(ref q.s, i),
+            }
+        };
+        if r != 0 { return Err(fallo_de(ref db.con, r)); }
+        i = i + 1;
+    }
+    Ok(())
+}
+
+fn columna(q: ref Consulta, i: I32) -> Result[Dato, Fallo] effects { extern, alloc } {
+    unsafe "hay una fila y i es menor que el número de columnas; el texto se copia ya" {
+        let t = sqlite3_column_type(ref q.s, i);
+        if t == 1 { return Ok(Dato.Entero(sqlite3_column_int64(ref q.s, i))); }
+        if t == 2 { return Ok(Dato.Real(sqlite3_column_double(ref q.s, i))); }
+        if t == 5 { return Ok(Dato.Nulo); }
+        // Texto (3) o bytes (4): column_text antes que column_bytes, como pide SQLite.
+        let p = sqlite3_column_text(ref q.s, i);
+        let n = sqlite3_column_bytes(ref q.s, i);
+        if n == 0 { return Ok(Dato.Texto("")); }
+        match Text.de_c_n(p, n) {
+            Some(s) => Ok(Dato.Texto(s)),
+            None => Err(Fallo.TextoMalo),
+        }
+    }
+}
+
+/// La fila siguiente, o None al acabar.
+pub fn siguiente(db: ref Db, q: ref Consulta) -> Result[Option[List[Dato]], Fallo] effects { extern, alloc, fs.read, fs.write } {
+    let r = unsafe "la sentencia está preparada" { sqlite3_step(ref q.s) };
+    if r == 101 { return Ok(None); }
+    if r != 100 { return Err(fallo_de(ref db.con, r)); }
+    let n = unsafe "la sentencia está preparada" { sqlite3_column_count(ref q.s) };
+    let mut fila: List[Dato] = [];
+    for i in 0..n {
+        fila.push(columna(ref q, i)?);
+    }
+    Ok(Some(fila))
+}
+
+/// Ejecuta una orden y da todas sus filas.
+pub fn consultar(db: ref Db, sql: ref Text, valores: ref List[Dato]) -> Result[List[List[Dato]], Fallo] effects { extern, alloc, fs.read, fs.write } {
+    let q = preparar(ref db, ref sql)?;
+    poner(ref db, ref q, ref valores)?;
+    let mut filas: List[List[Dato]] = [];
+    let mut sigue = true;
+    while sigue {
+        match siguiente(ref db, ref q)? {
+            Some(f) => { filas.push(f); },
+            None => { sigue = false; },
+        }
+    }
+    Ok(filas)
+}
+
+/// Ejecuta una orden de la que no interesan las filas (crear, insertar, borrar).
+pub fn ejecutar(db: ref Db, sql: ref Text, valores: ref List[Dato]) -> Result[(), Fallo] effects { extern, alloc, fs.read, fs.write } {
+    consultar(ref db, ref sql, ref valores)?;
+    Ok(())
+}
+
+/// El primer valor de la primera fila si es un entero; 0 si no hay o es nulo.
+pub fn entero(db: ref Db, sql: ref Text, valores: ref List[Dato]) -> Result[I64, Fallo] effects { extern, alloc, fs.read, fs.write } {
+    let filas = consultar(ref db, ref sql, ref valores)?;
+    if filas.len() > 0 and filas[0].len() > 0 {
+        match filas[0][0] {
+            Dato.Entero(n) => { return Ok(n); },
+            _ => {},
+        }
+    }
+    Ok(0)
+}

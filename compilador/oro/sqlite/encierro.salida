@@ -1,0 +1,21 @@
+enlace.db -> bibliotecas.sqlite.Fallo.Fichero(IoError.Denied)
+carpeta_enlace/a.db -> bibliotecas.sqlite.Fallo.Fichero(IoError.Denied)
+../a.db -> bibliotecas.sqlite.Fallo.Fichero(IoError.Denied)
+/tmp/a.db -> bibliotecas.sqlite.Fallo.Fichero(IoError.Denied)
+sub -> bibliotecas.sqlite.Fallo.Fichero(IoError.Invalid("Is a directory"))
+ -> bibliotecas.sqlite.Fallo.Fichero(IoError.Invalid("la ruta no acaba en el nombre de un fichero"))
+dentro.db -> bibliotecas.sqlite.Fallo.Carpetas
+no_esta.db -> bibliotecas.sqlite.Fallo.Sql(14, "unable to open database file")
+attach 'otra.db' as o -> bibliotecas.sqlite.Fallo.Sql(1, "too many attached databases - max 0")
+vacuum into 'copia.db' -> bibliotecas.sqlite.Fallo.Sql(1, "too many attached databases - max 0")
+select load_extension('x') -> bibliotecas.sqlite.Fallo.Sql(1, "not authorized")
+selec 1 -> bibliotecas.sqlite.Fallo.Sql(1, "near "selec": syntax error")
+ -> bibliotecas.sqlite.Fallo.Sql(21, "la consulta está vacía")
+select ? -> bibliotecas.sqlite.Fallo.Sql(25, "la consulta tiene 1 '?' y llegan 0 valores")
+create table t (a, b, c, d) -> []
+insert into t values (?, ?, ?, ?) -> []
+insert into t values (?, ?, '', x'ff') -> []
+select a, b, c from t -> [[bibliotecas.sqlite.Dato.Entero(-9007199254740993), bibliotecas.sqlite.Dato.Real(0.5), bibliotecas.sqlite.Dato.Texto("ñandú 🎵")], [bibliotecas.sqlite.Dato.Texto(""), bibliotecas.sqlite.Dato.Entero(0), bibliotecas.sqlite.Dato.Texto("")]]
+select d from t -> bibliotecas.sqlite.Fallo.TextoMalo
+select count(*) from t -> [[bibliotecas.sqlite.Dato.Entero(2)]]
+delete from t -> bibliotecas.sqlite.Fallo.Sql(8, "attempt to write a readonly database")

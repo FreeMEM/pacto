@@ -1,0 +1,22 @@
+module escribe
+level 1
+
+fn main(consola: ref Key[Console], lee: ref Key[FsRead], disco: ref Key[FsWrite]) -> ()
+    effects { console.print, fs.read, fs.write, alloc }
+{
+    let mut b: List[U8] = [];
+    for i in 0..256 { b.push(i & 255); }
+    b.push(0);
+    match disco.write_bytes("salida.bin", b) {
+        Ok(_) => consola.print("escrito"),
+        Err(e) => consola.print(e),
+    }
+    match lee.read_bytes("salida.bin") {
+        Ok(c) => consola.print(c == b),
+        Err(e) => consola.print(e),
+    }
+    match disco.write_bytes("vacio.bin", []) {
+        Ok(_) => consola.print(b.len()),
+        Err(e) => consola.print(e),
+    }
+}

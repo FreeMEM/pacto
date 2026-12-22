@@ -19,6 +19,9 @@ pub struct IntT {
     pub bits: u32,
 }
 
+/// Las operaciones entre enteros. `+%`, `-%` y `*%` dan la vuelta al pasarse; las de bits no se pasan nunca.
+pub const ARIT: [&str; 13] = ["+", "-", "*", "/", "%", "+%", "-%", "*%", "&", "|", "^", "<<", ">>"];
+
 pub const I64: IntT = IntT { con_signo: true, bits: 64 };
 pub const U64: IntT = IntT { con_signo: false, bits: 64 };
 
@@ -536,6 +539,25 @@ impl TFuncion {
     }
 }
 
+/// El tipo con el que se hace cada operación que lo necesita para dar su resultado (las que dan la vuelta y las
+/// de bits), por la posición de su operador. El intérprete, que no lleva tipos, lo consulta aquí.
+pub fn tipos_de_operaciones(p: &TPrograma) -> std::collections::HashMap<Pos, IntT> {
+    fn mira(p: &TPrograma, e: &TExpr, m: &mut std::collections::HashMap<Pos, IntT>) {
+        if let (TK::Arit(..), TN::Int(t)) = (&e.k, p.base(&e.ty)) {
+            m.insert(e.pos, t);
+        }
+        e.hijos(&mut |h| mira(p, h, m));
+    }
+    let mut m = std::collections::HashMap::new();
+    for f in &p.funciones {
+        f.cada_expr(&mut |e| mira(p, e, &mut m));
+    }
+    for r in &p.refinados {
+        mira(p, &r.pred, &mut m);
+    }
+    m
+}
+
 // ---------------------------------------------------------------------------------------------------------------
 
 struct Tipador<'p> {
@@ -597,8 +619,8 @@ fn nombre_copia(base: &str, args: &[TN]) -> String {
 fn es_literal(e: &Expr) -> bool {
     match &e.k {
         ExprK::Int(_) | ExprK::Float(_) => true,
-        ExprK::Unary { op: "-", expr } => es_literal(expr),
-        ExprK::Bin { op, izq, der } => ["+", "-", "*", "/", "%"].contains(&op.as_str()) && es_literal(izq) && es_literal(der),
+        ExprK::Unary { op: "-" | "~", expr } => es_literal(expr),
+        ExprK::Bin { op, izq, der } => ARIT.contains(&op.as_str()) && es_literal(izq) && es_literal(der),
         _ => false,
     }
 }
@@ -1087,6 +1109,15 @@ impl<'p> Tipador<'p> {
                 let x = self.expr(expr, esp_int.as_ref(), false, false);
                 let ty = self.base(&x.ty);
                 let x = self.coercer(x, &ty, pos);
+                // `~x` es `x ^ todos los bits`.
+                if *op == "~" {
+                    let unos = match &ty {
+                        TN::Int(t) if !t.con_signo => t.rango().1,
+                        _ => -1,
+                    };
+                    let u = self.mk(TK::Int(unos), ty.clone(), pos);
+                    return self.mk(TK::Arit("^", caja(x), caja(u)), ty, pos);
+                }
                 self.mk(TK::Neg(caja(x)), ty, pos)
             }
             ExprK::Bin { op, izq, der } => self.bin(op, izq, der, esp, pos),
@@ -1252,6 +1283,17 @@ impl<'p> Tipador<'p> {
             let b = self.coercer(b, &comun, der.pos);
             return self.mk(TK::Cmp(o, caja(a), caja(b)), TN::Bool, pos);
         }
+        if let Some(o) = ["<<", ">>"].into_iter().find(|o| *o == op) {
+            // El tipo lo pone lo que se desplaza; cuántos bits conserva el suyo.
+            let esp_int = esp.map(|t| self.base(t)).filter(|t| matches!(t, TN::Int(_)));
+            let a = self.expr(izq, if es_literal(izq) { esp_int.as_ref() } else { None }, false, false);
+            let ty = self.base(&a.ty);
+            let a = self.coercer(a, &ty, izq.pos);
+            let b = self.expr(der, None, false, false);
+            let bb = self.base(&b.ty);
+            let b = self.coercer(b, &bb, der.pos);
+            return self.mk(TK::Arit(o, caja(a), caja(b)), ty, pos);
+        }
         let (a, b) = self.lados(izq, der, esp);
         let (ba, bb) = (self.base(&a.ty), self.base(&b.ty));
         if op == "+" && (ba == TN::Text || bb == TN::Text) {
@@ -1260,7 +1302,7 @@ impl<'p> Tipador<'p> {
         let ty = if es_literal(izq) && !es_literal(der) { bb } else { ba };
         let a = self.coercer(a, &ty, izq.pos);
         let b = self.coercer(b, &ty, der.pos);
-        let o = ["+", "-", "*", "/", "%"].into_iter().find(|o| *o == op).unwrap_or("+");
+        let o = ARIT.into_iter().find(|o| *o == op).unwrap_or("+");
         self.mk(TK::Arit(o, caja(a), caja(b)), ty, pos)
     }
 
@@ -1413,8 +1455,9 @@ impl<'p> Tipador<'p> {
             let ret = metodo_llave(kind, nombre).map(|m| self.tn_de_ty(&Some(m.2))).unwrap_or(TN::Desconocido);
             let mut v = Vec::new();
             for a in args {
-                let x = self.expr(&a.expr, None, false, false);
-                let x = if nombre == "print" || self.base(&x.ty) == TN::Text {
+                let bytes = TN::List(Box::new(TN::Int(IntT { con_signo: false, bits: 8 })));
+                let x = self.expr(&a.expr, (nombre == "write_bytes" && v.len() == 1).then_some(&bytes), false, false);
+                let x = if nombre == "print" || (nombre == "write_bytes" && v.len() == 1) || self.base(&x.ty) == TN::Text {
                     x
                 } else {
                     let p = x.pos;

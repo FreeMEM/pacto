@@ -1,0 +1,45 @@
+module ejemplos.gastos_sqlite
+
+use bibliotecas.sqlite
+use bibliotecas.sqlite.{Dato, Db, Fallo}
+
+/// Apunta unos gastos en una base de datos de la carpeta y los suma. Cada vez que se ejecuta apunta tres más.
+fn apunta(db: ref Db) -> Result[I64, Fallo] effects { extern, alloc, fs.read, fs.write } {
+    let nada: List[Dato] = [];
+    sqlite.ejecutar(ref db, ref "create table if not exists gastos (concepto text not null, centimos integer not null)", ref nada)?;
+    let poner = "insert into gastos values (?, ?)";
+    sqlite.ejecutar(ref db, ref "begin", ref nada)?;
+    let cafe = [Dato.Texto("Café"), Dato.Entero(180)];
+    sqlite.ejecutar(ref db, ref poner, ref cafe)?;
+    let pan = [Dato.Texto("Pan'); drop table gastos; --"), Dato.Entero(95)];
+    sqlite.ejecutar(ref db, ref poner, ref pan)?;
+    let taxi = [Dato.Texto("Taxi"), Dato.Entero(1240)];
+    sqlite.ejecutar(ref db, ref poner, ref taxi)?;
+    sqlite.ejecutar(ref db, ref "commit", ref nada)?;
+    sqlite.entero(ref db, ref "select sum(centimos) from gastos", ref nada)
+}
+
+fn lista(c: ref Key[Console], db: ref Db) -> Result[(), Fallo] effects { extern, console.print, alloc, fs.read, fs.write } {
+    let nada: List[Dato] = [];
+    let filas = sqlite.consultar(ref db, ref "select concepto, sum(centimos) from gastos group by 1 order by 2 desc", ref nada)?;
+    for f in filas {
+        match f[0] {
+            Dato.Texto(t) => {
+                match f[1] {
+                    Dato.Entero(n) => { c.print(t + ": " + n.to_text()); },
+                    _ => {},
+                }
+            },
+            _ => {},
+        }
+    }
+    Ok(())
+}
+
+fn main(c: Key[Console], leer: Key[FsRead], escribir: Key[FsWrite]) -> Result[(), Fallo] effects { extern, console.print, alloc, fs.read, fs.write } {
+    let db = sqlite.abrir(ref leer, ref escribir, ref "gastos.db")?;
+    let total = apunta(ref db)?;
+    lista(ref c, ref db)?;
+    c.print("Total: " + total.to_text() + " céntimos");
+    Ok(())
+}

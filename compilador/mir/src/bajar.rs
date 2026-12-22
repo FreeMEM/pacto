@@ -282,7 +282,9 @@ impl<'p> B<'p> {
                             self.check(Check::Desborde { op: "/", a: a.clone(), b: b.clone(), t, pos: e.pos });
                         }
                     }
-                    _ => self.check(Check::Desborde { op: o, a: a.clone(), b: b.clone(), t, pos: e.pos }),
+                    "+" | "-" | "*" => self.check(Check::Desborde { op: o, a: a.clone(), b: b.clone(), t, pos: e.pos }),
+                    "<<" | ">>" => self.check(Check::Desplaza { b: b.clone(), t, pos: e.pos }),
+                    _ => {}
                 }
                 self.guardar(Valor::Arit(o, a, b, t), TN::Int(t))
             }

@@ -2,6 +2,7 @@
 
 mod biblioteca;
 mod construir;
+mod enlazar;
 mod salida;
 
 use pacto_sintaxis::modulos::{cargar, Fichero};
@@ -20,6 +21,7 @@ pub const USO: &str = "Uso:
   pacto modelo  programa.pacto [--comprobaciones]
   pacto traza   programa.pacto [--root CARPETA] [--deny LLAVE ...] [--stdin] [--limite SEGUNDOS] [--sin-ejecutar]
   pacto build   programa.pacto [-o SALIDA] [--target x86_64|aarch64|wasm32-wasip1] [--emit-llvm]
+  pacto enlazar BIBLIOTECA [--cabecera FICHERO.h ...] FUNCIÓN ...
   pacto --version
 
 --limite corta con R0010 el programa que pase de esos segundos sin terminar. run no tiene plazo si no se pide;
@@ -207,6 +209,9 @@ fn principal() -> ExitCode {
     let argv: Vec<String> = std::env::args().skip(1).collect();
     if argv.first().is_some_and(|a| a == "build") {
         return construir::build(&argv);
+    }
+    if argv.first().is_some_and(|a| a == "enlazar") {
+        return enlazar::enlazar(&argv);
     }
     if argv.first().is_some_and(|a| a == "--version") {
         println!("pacto {} (Pacto 0.2)", env!("CARGO_PKG_VERSION"));

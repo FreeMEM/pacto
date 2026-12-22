@@ -130,6 +130,8 @@ pub enum Valor {
 pub enum Check {
     Desborde { op: &'static str, a: Op, b: Op, t: IntT, pos: Pos },
     DivCero { b: Op, pos: Pos },
+    /// R0013 si `b` no está entre 0 y los bits de `t` menos uno.
+    Desplaza { b: Op, t: IntT, pos: Pos },
     Indice { lista: Lugar, i: Op, pos: Pos },
     /// `en`: la función que dice el diagnóstico si no es la actual (los parámetros se comprueban en la llamada,
     /// pero el intérprete lo hace ya dentro de la función llamada).

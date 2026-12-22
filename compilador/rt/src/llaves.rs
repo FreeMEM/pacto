@@ -228,9 +228,23 @@ pub unsafe extern "C" fn pacto_read_text(fd: i32, ruta: *const Texto, out: *mut 
     }
 }
 
-/// Lee el fichero entero directamente en la memoria del texto (sin copiarlo de un búfer intermedio), comprueba
-/// que es UTF-8 y aplica los saltos de línea universales de Python (`\r\n` y `\r` pasan a `\n`).
-fn leer_texto(mut f: std::fs::File) -> Result<Texto, Fallo> {
+/// `read_bytes`: los bytes del fichero, tal cual, en una `List[U8]`.
+///
+/// # Safety
+/// Punteros válidos.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn pacto_read_bytes(fd: i32, ruta: *const Texto, out: *mut Lista, err: *mut Texto) -> i32 {
+    match abrir(fd, unsafe { (*ruta).como_str() }, libc::O_RDONLY, 0).and_then(|f| leer_todo(std::fs::File::from(f))) {
+        Ok(t) => {
+            unsafe { out.write(Lista { ptr: t.ptr, len: t.len, cap: t.cap }) };
+            OK
+        }
+        Err(e) => fallo(e, err),
+    }
+}
+
+/// Lee el fichero entero directamente en la memoria del texto (sin copiarlo de un búfer intermedio).
+fn leer_todo(mut f: std::fs::File) -> Result<Texto, Fallo> {
     // Un byte de más para que la lectura que ve el final no tenga que crecer.
     // Una carpeta es "Is a directory" (Linux lo dice al leer; WASI diría "Bad file descriptor").
     if f.metadata().is_ok_and(|m| m.is_dir()) {
@@ -260,6 +274,17 @@ fn leer_texto(mut f: std::fs::File) -> Result<Texto, Fallo> {
             }
         }
     }
+    if t.len == 0 {
+        unsafe { crate::pacto_texto_libera(&t) };
+        return Ok(Texto::VACIO);
+    }
+    Ok(t)
+}
+
+/// Lee el fichero, comprueba que es UTF-8 y aplica los saltos de línea universales de Python (`\r\n` y `\r` pasan
+/// a `\n`).
+fn leer_texto(f: std::fs::File) -> Result<Texto, Fallo> {
+    let t = leer_todo(f)?;
     if let Err(e) = std::str::from_utf8(unsafe { t.bytes() }) {
         unsafe { crate::pacto_texto_libera(&t) };
         return Err(Fallo::Otro(e.to_string()));
@@ -269,10 +294,6 @@ fn leer_texto(mut f: std::fs::File) -> Result<Texto, Fallo> {
         let s = unsafe { t.como_str() }.replace("\r\n", "\n").replace('\r', "\n");
         unsafe { crate::pacto_texto_libera(&t) };
         return Ok(Texto::de(s.as_bytes()));
-    }
-    if t.len == 0 {
-        unsafe { crate::pacto_texto_libera(&t) };
-        return Ok(Texto::VACIO);
     }
     Ok(t)
 }
@@ -388,14 +409,14 @@ pub extern "C" fn pacto_now_ms() -> i64 {
 /// carpeta donde está se resuelve con las mismas reglas que lo demás (nada de fuera, tampoco por un enlace) y se
 /// pregunta al núcleo dónde quedó; el nombre del final se añade tal cual y no puede ser un enlace. Entre esta
 /// comprobación y lo que abra C cabe una carrera: por eso la biblioteca tiene que abrir sin seguir enlaces
-/// (`O_NOFOLLOW` o lo que tenga). Para leer, el fichero tiene que existir.
+/// (`O_NOFOLLOW` o lo que tenga). El fichero puede no existir todavía.
 ///
 /// # Safety
 /// Punteros válidos.
 #[cfg(target_os = "linux")]
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn pacto_ruta_c(fd: i32, ruta: *const Texto, escribe: i32, out: *mut Texto, err: *mut Texto) -> i32 {
-    match ruta_real(fd, unsafe { (*ruta).como_str() }, escribe != 0) {
+pub unsafe extern "C" fn pacto_ruta_c(fd: i32, ruta: *const Texto, out: *mut Texto, err: *mut Texto) -> i32 {
+    match ruta_real(fd, unsafe { (*ruta).como_str() }) {
         Ok(r) => {
             unsafe { out.write(Texto::de(r.as_bytes())) };
             OK
@@ -405,7 +426,7 @@ pub unsafe extern "C" fn pacto_ruta_c(fd: i32, ruta: *const Texto, escribe: i32,
 }
 
 #[cfg(target_os = "linux")]
-fn ruta_real(fd: i32, ruta: &str, escribe: bool) -> Result<String, Fallo> {
+fn ruta_real(fd: i32, ruta: &str) -> Result<String, Fallo> {
     use std::os::fd::AsRawFd;
     let (carpeta, nombre) = match ruta.rsplit_once('/') {
         Some(("", n)) => ("/", n),
@@ -428,7 +449,7 @@ fn ruta_real(fd: i32, ruta: &str, escribe: bool) -> Result<String, Fallo> {
                 return Err(Fallo::Errno(libc::EISDIR));
             }
         }
-        Err(Fallo::Errno(libc::ENOENT)) if escribe => {}
+        Err(Fallo::Errno(libc::ENOENT)) => {}
         Err(e) => return Err(e),
     }
     Ok(format!("{}/{nombre}", real.trim_end_matches('/')))
