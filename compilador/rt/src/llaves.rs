@@ -388,14 +388,14 @@ pub extern "C" fn pacto_now_ms() -> i64 {
 /// carpeta donde está se resuelve con las mismas reglas que lo demás (nada de fuera, tampoco por un enlace) y se
 /// pregunta al núcleo dónde quedó; el nombre del final se añade tal cual y no puede ser un enlace. Entre esta
 /// comprobación y lo que abra C cabe una carrera: por eso la biblioteca tiene que abrir sin seguir enlaces
-/// (`O_NOFOLLOW` o lo que tenga). Para leer, el fichero tiene que existir.
+/// (`O_NOFOLLOW` o lo que tenga). El fichero puede no existir todavía.
 ///
 /// # Safety
 /// Punteros válidos.
 #[cfg(target_os = "linux")]
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn pacto_ruta_c(fd: i32, ruta: *const Texto, escribe: i32, out: *mut Texto, err: *mut Texto) -> i32 {
-    match ruta_real(fd, unsafe { (*ruta).como_str() }, escribe != 0) {
+pub unsafe extern "C" fn pacto_ruta_c(fd: i32, ruta: *const Texto, out: *mut Texto, err: *mut Texto) -> i32 {
+    match ruta_real(fd, unsafe { (*ruta).como_str() }) {
         Ok(r) => {
             unsafe { out.write(Texto::de(r.as_bytes())) };
             OK
@@ -405,7 +405,7 @@ pub unsafe extern "C" fn pacto_ruta_c(fd: i32, ruta: *const Texto, escribe: i32,
 }
 
 #[cfg(target_os = "linux")]
-fn ruta_real(fd: i32, ruta: &str, escribe: bool) -> Result<String, Fallo> {
+fn ruta_real(fd: i32, ruta: &str) -> Result<String, Fallo> {
     use std::os::fd::AsRawFd;
     let (carpeta, nombre) = match ruta.rsplit_once('/') {
         Some(("", n)) => ("/", n),
@@ -428,7 +428,7 @@ fn ruta_real(fd: i32, ruta: &str, escribe: bool) -> Result<String, Fallo> {
                 return Err(Fallo::Errno(libc::EISDIR));
             }
         }
-        Err(Fallo::Errno(libc::ENOENT)) if escribe => {}
+        Err(Fallo::Errno(libc::ENOENT)) => {}
         Err(e) => return Err(e),
     }
     Ok(format!("{}/{nombre}", real.trim_end_matches('/')))

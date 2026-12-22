@@ -95,7 +95,7 @@ let total = sqlite.entero(mut db, "select sum(centimos) from gastos")?;
 | `CPtr[T]` | Puntero crudo, puede ser nulo |
 
 - **`CPtr[T]`** solo existe en módulos con `extern`, solo se crea o se lee dentro de `unsafe`, y no puede ir en una firma `pub`, en un campo ni en una lista (E1303).
-- **Texto hacia C.** `t.ptr()` y `t.len()` cuando C acepta la longitud. Si espera un cero final, `t.con_cero()` da una copia con él, o `None` si el texto ya lleva un cero dentro, que C leería cortado.
+- **Texto hacia C.** `ref t` pasa el puntero a sus bytes y `t.byte_len()` cuántos son, cuando C acepta la longitud. Igual con `ref`/`mut` de una lista o un `Array` de números. Si espera un cero final, `t.con_cero()` da una copia con él, o `None` si el texto ya lleva un cero dentro, que C leería cortado.
 - **Texto desde C.** `Text.de_c(p)` y `Text.de_c_n(p, n)` copian y comprueban el UTF-8; dan `None` si es nulo o no vale.
 - **Fuera de F7** (E1302): estructuras por valor, argumentos variables y funciones de vuelta.
 

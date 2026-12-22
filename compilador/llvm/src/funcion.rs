@@ -849,14 +849,13 @@ impl F<'_, '_> {
                 self.resultado_io(dest, &r, Some(("%vec", &o)), &e)
             }
             "llave.ruta_c" => {
-                let escribe = matches!(&recv_t, TN::Key(k) if k == "FsWrite") as i32;
                 let fd = self.op(&ops[0]);
                 let pr = self.ptr_op(&ops[1]);
                 let (o, e) = (self.c.alloca("%vec"), self.c.alloca("%vec"));
                 self.c.i(format!("store %vec zeroinitializer, ptr {o}"));
                 self.c.i(format!("store %vec zeroinitializer, ptr {e}"));
                 let r = self.c.t();
-                self.c.i(format!("{r} = call i32 @pacto_ruta_c(i32 {fd}, ptr {pr}, i32 {escribe}, ptr {o}, ptr {e})"));
+                self.c.i(format!("{r} = call i32 @pacto_ruta_c(i32 {fd}, ptr {pr}, ptr {o}, ptr {e})"));
                 self.resultado_io(dest, &r, Some(("%vec", &o)), &e)
             }
             "llave.write_text" => {

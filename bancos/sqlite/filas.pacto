@@ -1,0 +1,34 @@
+module bancos.sqlite.filas
+
+use bibliotecas.sqlite
+use bibliotecas.sqlite.{Dato, Fallo}
+
+fn main(c: Key[Console], leer: Key[FsRead], escribir: Key[FsWrite]) -> Result[(), Fallo] effects { extern, console.print, alloc, fs.read, fs.write } {
+    let db = sqlite.abrir(ref leer, ref escribir, ref "banco.db")?;
+    let nada: List[Dato] = [];
+    sqlite.ejecutar(ref db, ref "drop table if exists t", ref nada)?;
+    sqlite.ejecutar(ref db, ref "create table t (n integer, s text)", ref nada)?;
+    sqlite.ejecutar(ref db, ref "begin", ref nada)?;
+    let mete = sqlite.preparar(ref db, ref "insert into t values (?, ?)")?;
+    for i in 0..1_000_000 {
+        let fila = [Dato.Entero(i), Dato.Texto("una fila cualquiera")];
+        sqlite.poner(ref db, ref mete, ref fila)?;
+        sqlite.siguiente(ref db, ref mete)?;
+    }
+    sqlite.ejecutar(ref db, ref "commit", ref nada)?;
+    let q = sqlite.preparar(ref db, ref "select n, s from t")?;
+    let mut suma: I64 = 0;
+    let mut bytes: U64 = 0;
+    let mut sigue = true;
+    while sigue {
+        match sqlite.siguiente(ref db, ref q)? {
+            None => { sigue = false; },
+            Some(f) => {
+                match f[0] { Dato.Entero(n) => { suma += n; }, _ => {}, }
+                match f[1] { Dato.Texto(t) => { bytes += t.byte_len(); }, _ => {}, }
+            },
+        }
+    }
+    c.print(suma.to_text() + " " + bytes.to_text());
+    Ok(())
+}

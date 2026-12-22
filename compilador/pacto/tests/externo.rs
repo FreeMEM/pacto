@@ -79,3 +79,66 @@ fn run_con_limite() {
     assert_eq!(o.status.code(), Some(3), "{:?}", salida(&o));
     assert!(salida(&o).1.contains("R0010"), "{:?}", salida(&o));
 }
+
+fn hay_sqlite() -> bool {
+    let hay = Command::new("pkg-config").args(["--atleast-version=3.37", "sqlite3"]).status().is_ok_and(|s| s.success());
+    if !hay {
+        eprintln!("SALTADA: falta SQLite 3.37 o más nuevo con su cabecera (libsqlite3-dev, sqlite)");
+    }
+    hay
+}
+
+/// `ejemplos/gastos_sqlite.pacto` guarda entre una ejecución y otra, y no pierde memoria.
+#[test]
+fn sqlite_guarda_y_suma() {
+    if !hay_sqlite() {
+        return;
+    }
+    let d = carpeta("gastos");
+    for total in ["1515", "3030"] {
+        let o = pacto(&["run", "ejemplos/gastos_sqlite.pacto", "--root", d.to_str().unwrap()], &[("PACTO_CLANG", "-fsanitize=address -g")]);
+        let (out, err) = salida(&o);
+        assert_eq!((o.status.code(), err.as_str()), (Some(0), ""), "{out}");
+        assert!(out.ends_with(&format!("Total: {total} céntimos\n")), "{out}");
+    }
+}
+
+/// Una base de datos no sale de la carpeta de su llave: ni por un enlace, ni con '..', ni con ATTACH o VACUUM INTO.
+#[test]
+fn sqlite_no_sale_de_la_carpeta() {
+    if !hay_sqlite() {
+        return;
+    }
+    let (d, fuera) = (carpeta("encierro"), carpeta("fuera"));
+    std::fs::create_dir(d.join("sub")).unwrap();
+    std::os::unix::fs::symlink(&fuera, d.join("carpeta_enlace")).unwrap();
+    std::os::unix::fs::symlink(fuera.join("a.db"), d.join("enlace.db")).unwrap();
+    let o = pacto(&["run", "compilador/oro/sqlite/encierro.pacto", "--root", d.to_str().unwrap()], &[("PACTO_CLANG", "-fsanitize=address -g")]);
+    let (out, err) = salida(&o);
+    let quiero = std::fs::read_to_string(repo().join("compilador/oro/sqlite/encierro.salida")).unwrap();
+    assert_eq!((out, err.as_str(), o.status.code()), (quiero, "", Some(0)));
+    assert_eq!(std::fs::read_dir(&fuera).unwrap().count(), 0, "se ha escrito fuera de la carpeta");
+    for n in ["otra.db", "copia.db"] {
+        assert!(!repo().join(n).exists(), "{n}");
+    }
+}
+
+/// `pacto enlazar` escribe un bloque que coincide con la cabecera de la que sale.
+#[test]
+fn enlazar_escribe_lo_que_compila() {
+    let d = carpeta("enlazar");
+    std::fs::write(d.join("pacto.toml"), "[biblioteca.x]\nnivel = \"c\"\ncabecera = \"x.h\"\ntrozos = [\"x.c\"]\nmotivo = \"prueba\"\n").unwrap();
+    std::fs::write(d.join("x.h"), "#pragma once\n#include <stdint.h>\ntypedef struct S S; typedef uint16_t Id;\n\
+        S *abre(const char *match, Id id); double *media(float **v, long n, _Bool); void di(const char *f, ...);\n").unwrap();
+    std::fs::write(d.join("x.c"), "#include \"x.h\"\nS *abre(const char *m, Id i) { (void)m; (void)i; return 0; }\n\
+        double *media(float **v, long n, _Bool b) { (void)v; (void)n; (void)b; return 0; }\n").unwrap();
+    let o = Command::new(env!("CARGO_BIN_EXE_pacto")).args(["enlazar", "x", "abre", "media", "di"]).current_dir(&d).output().unwrap();
+    let (bloque, err) = salida(&o);
+    assert_eq!((o.status.code(), err.as_str()), (Some(0), ""), "{bloque}");
+    assert!(bloque.contains("fn abre(a_match: CPtr[U8], id: U16) -> CPtr[()];"), "{bloque}");
+    assert!(bloque.contains("'di' necesita un trozo en C"), "{bloque}");
+    let p = d.join("x.pacto");
+    std::fs::write(&p, format!("module x level 1\n{bloque}\nfn main() -> () {{}}\n")).unwrap();
+    let o = pacto(&["run", p.to_str().unwrap()], &[]);
+    assert_eq!(o.status.code(), Some(0), "{:?}\n{bloque}", salida(&o));
+}

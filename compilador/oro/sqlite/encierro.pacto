@@ -1,0 +1,63 @@
+module compilador.oro.sqlite.encierro
+
+use bibliotecas.sqlite
+use bibliotecas.sqlite.{Dato, Db, Fallo}
+
+// La base de datos no sale de la carpeta de su llave, y los errores llegan como valores (lo prueba externo.rs).
+
+fn di(c: ref Key[Console], que: Text, f: Fallo) -> () effects { console.print, alloc } {
+    c.print(que + " -> " + f.to_text());
+}
+
+fn intenta(c: ref Key[Console], leer: ref Key[FsRead], escribir: ref Key[FsWrite], nombre: Text) -> () effects { extern, console.print, alloc, fs.read, fs.write } {
+    match sqlite.abrir(ref leer, ref escribir, ref nombre) {
+        Ok(db) => {
+            let nada: List[Dato] = [];
+            match sqlite.ejecutar(ref db, ref "create table t (x)", ref nada) {
+                Ok(_) => { c.print(nombre + " -> ABIERTA"); },
+                Err(f) => { di(ref c, nombre, f); },
+            }
+        },
+        Err(f) => { di(ref c, nombre, f); },
+    }
+}
+
+fn orden(c: ref Key[Console], db: ref Db, sql: Text, valores: List[Dato]) -> () effects { extern, console.print, alloc, fs.read, fs.write } {
+    match sqlite.consultar(ref db, ref sql, ref valores) {
+        Ok(filas) => { c.print(sql + " -> " + filas.to_text()); },
+        Err(f) => { di(ref c, sql, f); },
+    }
+}
+
+fn main(c: Key[Console], leer: Key[FsRead], escribir: Key[FsWrite]) -> Result[(), Fallo] effects { extern, console.print, alloc, fs.read, fs.write } {
+    intenta(ref c, ref leer, ref escribir, "enlace.db");
+    intenta(ref c, ref leer, ref escribir, "carpeta_enlace/a.db");
+    intenta(ref c, ref leer, ref escribir, "../a.db");
+    intenta(ref c, ref leer, ref escribir, "/tmp/a.db");
+    intenta(ref c, ref leer, ref escribir, "sub");
+    intenta(ref c, ref leer, ref escribir, "");
+    let otra = leer.restrict("sub");
+    intenta(ref c, ref otra, ref escribir, "dentro.db");
+    match sqlite.abrir_lectura(ref leer, ref "no_esta.db") {
+        Ok(_) => { c.print("ABIERTA"); },
+        Err(f) => { di(ref c, "no_esta.db", f); },
+    }
+
+    let db = sqlite.abrir(ref leer, ref escribir, ref "sub/buena.db")?;
+    orden(ref c, ref db, "attach 'otra.db' as o", []);
+    orden(ref c, ref db, "vacuum into 'copia.db'", []);
+    orden(ref c, ref db, "select load_extension('x')", []);
+    orden(ref c, ref db, "selec 1", []);
+    orden(ref c, ref db, "", []);
+    orden(ref c, ref db, "select ?", []);
+    orden(ref c, ref db, "create table t (a, b, c, d)", []);
+    orden(ref c, ref db, "insert into t values (?, ?, ?, ?)", [Dato.Entero(-9007199254740993), Dato.Real(0.5), Dato.Texto("ñandú 🎵"), Dato.Nulo]);
+    orden(ref c, ref db, "insert into t values (?, ?, '', x'ff')", [Dato.Texto(""), Dato.Entero(0)]);
+    orden(ref c, ref db, "select a, b, c from t", []);
+    orden(ref c, ref db, "select d from t", []);
+
+    let sola = sqlite.abrir_lectura(ref leer, ref "sub/buena.db")?;
+    orden(ref c, ref sola, "select count(*) from t", []);
+    orden(ref c, ref sola, "delete from t", []);
+    Ok(())
+}
