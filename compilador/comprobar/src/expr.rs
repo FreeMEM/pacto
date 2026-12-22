@@ -36,6 +36,9 @@ fn metodo_valor(n: &str) -> Option<(Option<&'static [&'static str]>, usize, bool
         "to_text" | "copy" => (None, 0, false),
         // `len` cuenta caracteres; esto, los bytes en UTF-8.
         "byte_len" => (Some(&["Text"]), 0, false),
+        // Un texto en sus bytes de UTF-8, y al revés (None si no lo son).
+        "bytes" => (Some(&["Text"]), 0, false),
+        "utf8" => (Some(&["List"]), 0, false),
         // Para hablar con C (F7).
         "con_cero" => (Some(&["Text"]), 0, false),
         "es_nulo" => (Some(&["CPtr"]), 0, false),
@@ -54,7 +57,8 @@ pub(crate) const VISTAS: &[&str] = &["lines", "split", "trim"];
 fn ret_metodo(n: &str, r: &T, a: &[T]) -> T {
     match n {
         "len" | "byte_len" => Some(ty("U64")),
-        "con_cero" => Some(ty_args("Option", vec![text_t()])),
+        "bytes" => Some(ty_args("List", vec![Some(ty("U8"))])),
+        "con_cero" | "utf8" => Some(ty_args("Option", vec![text_t()])),
         "is_empty" | "es_nulo" | "contains" | "starts_with" | "is_some" | "is_none" | "is_ok" | "is_err" => bool_t(),
         "push" => Some(ty("()")),
         "pop" | "get" => Some(ty_args("Option", vec![elem(r)])),
@@ -660,7 +664,7 @@ impl<'a> Comprobador<'a> {
             }
         // Reservar memoria (0.2): lo que hace un texto o una lista nuevos.
         let reserva = match nombre {
-            "push" | "lines" | "split" | "to_upper" | "to_text" | "con_cero" => true,
+            "push" | "lines" | "split" | "to_upper" | "to_text" | "con_cero" | "bytes" | "utf8" => true,
             // Copiar un Array es copiarlo en la pila.
             "copy" => !self.is_copy(&rt) && bt.as_ref().is_none_or(|b| b.name != "Array"),
             _ => false,
@@ -679,6 +683,9 @@ impl<'a> Comprobador<'a> {
             && !ks.contains(&b.name.as_str()) {
                 self.err("E0707", "tipos_incompatibles", format!("{b} no tiene el método '{nombre}'"), pos);
             }
+        if nombre == "utf8" && bt.as_ref().is_some_and(|b| b.name == "List") && !self.compatible(&Some(ty_args("List", vec![Some(ty("U8"))])), &bt) {
+            self.err("E0707", "tipos_incompatibles", format!("'utf8' es de List[U8] y esto es {}", rep(&bt)), pos);
+        }
         if args.len() != arity {
             self.err("E0701", "aridad", format!("'{nombre}' recibe {arity} argumento(s)"), pos);
         }

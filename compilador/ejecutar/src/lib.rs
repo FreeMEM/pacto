@@ -941,6 +941,12 @@ impl<'p> Interprete<'p> {
             "copy" => r.copia(),
             "len" => Valor::Int(largo(&r)),
             "byte_len" => Valor::Int(texto(&r).len() as i128),
+            "bytes" => lista(texto(&r).bytes().map(|b| Valor::Int(b as i128)).collect()),
+            "utf8" => {
+                let Valor::List(l) = &r else { return Ok(none()) };
+                let b: Vec<u8> = l.borrow().iter().map(|x| if let Valor::Int(n) = x { *n as u8 } else { 0 }).collect();
+                String::from_utf8(b).map(|s| some(Valor::Str(s))).unwrap_or_else(|_| none())
+            }
             "is_empty" => Valor::Bool(largo(&r) == 0),
             "take" => {
                 self.set(&lugar, none())?;

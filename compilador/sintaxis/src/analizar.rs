@@ -15,7 +15,7 @@ pub fn analizar(fuente: &str) -> R<Programa> {
 /// Analiza un fichero de un programa de varios: sus posiciones llevan su número.
 pub fn analizar_fichero(fuente: &str, fichero: u16) -> R<Programa> {
     let (toks, docs) = tokenize_fichero(fuente, fichero)?;
-    Parser { t: toks, i: 0, docs, no_record: false, olds: 0 }.programa()
+    Parser { t: toks, i: 0, docs, no_record: false, olds: 0, empezada: None }.programa()
 }
 
 struct Parser {
@@ -24,6 +24,8 @@ struct Parser {
     docs: HashMap<u32, String>,
     no_record: bool,
     olds: u32,
+    /// El bloque con el que empieza la sentencia, ya leído: `unary` sigue desde él.
+    empezada: Option<Expr>,
 }
 
 /// De menos a más fuerte. Los de bits van por encima de las comparaciones: `a & b == c` es `(a & b) == c`.
@@ -531,7 +533,21 @@ impl Parser {
             let cuerpo = self.block()?;
             return Ok(Stmt::Expr { expr: Expr { k: ExprK::For { var, inicio, fin, cuerpo, par }, pos }, semi: false, pos });
         }
-        let e = self.expr(false)?;
+        // Una sentencia que empieza por un bloque acaba con él: un '[', un '(' o un '-' detrás empiezan otra.
+        let bloque = self.at_kw("if") || self.at_kw("match") || self.at_kw("unsafe") || self.at_p("{");
+        let e = if bloque {
+            let guardado = std::mem::replace(&mut self.no_record, false);
+            let b = self.primary()?;
+            self.no_record = guardado;
+            if ["[", "(", "-", "~"].iter().any(|p| self.at_p(p)) {
+                b
+            } else {
+                self.empezada = Some(b);
+                self.expr(false)?
+            }
+        } else {
+            self.expr(false)?
+        };
         for op in ["=", "+=", "-=", "*=", "+%=", "-%=", "*%=", "&=", "|=", "^=", "<<=", ">>="] {
             if let Some(oppos) = self.eat_p(op) {
                 let mut valor = self.expr(false)?;
@@ -583,6 +599,9 @@ impl Parser {
     }
 
     fn unary(&mut self) -> R<Expr> {
+        if let Some(b) = self.empezada.take() {
+            return self.postfix(b);
+        }
         let pos = self.cur().pos;
         if self.eat_kw("not").is_some() {
             return Ok(Expr { k: ExprK::Unary { op: "not", expr: Box::new(self.unary()?) }, pos });

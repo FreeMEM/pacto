@@ -140,7 +140,7 @@ fn apply_discount(price: U64, discount: Percent) -> U64
 - **match exhaustivo.** Debe cubrir todas las variantes, también las anidadas, o terminar en `_ =>`. Si falta alguna, el compilador dice cuál (E0601).
 - **Errores como valores.** `?` tras un `Result` u `Option` devuelve el error al que llamó; solo se usa en funciones que devuelven ese tipo (E0705).
 - **Comparaciones sin encadenar.** `a < b < c` no compila: se escribe `a < b and b < c`.
-- **Métodos del sistema.** `Text`: `len`, `is_empty`, `contains`, `split`, `lines`, `trim`, `to_upper`, `starts_with`, `parse_int`. `List`: `len`, `is_empty`, `push`, `pop`, `get`, `contains`, e índice `lista[i]` comprobado (R0004). `Array`: `len`, `is_empty` e índice. `Option`: `is_some`, `is_none`, `unwrap_or`. `Result`: `is_ok`, `is_err`. Cualquier valor: `to_text` y `copy`.
+- **Métodos del sistema.** `Text`: `len`, `is_empty`, `contains`, `split`, `lines`, `trim`, `to_upper`, `starts_with`, `parse_int`, `byte_len`, `bytes` (sus bytes en UTF-8, una `List[U8]`). `List`: `len`, `is_empty`, `push`, `pop`, `get`, `contains`; en `List[U8]`, `utf8` (un `Option[Text]`: `None` si no es UTF-8) ; e índice `lista[i]` comprobado (R0004). `Array`: `len`, `is_empty` e índice. `Option`: `is_some`, `is_none`, `unwrap_or`. `Result`: `is_ok`, `is_err`. Cualquier valor: `to_text` y `copy`.
 
 ## Efectos y llaves
 
@@ -199,7 +199,7 @@ fn etiqueta(n: U64) -> Text effects { alloc } {
 }
 ```
 
-- **Reservan:** una lista con elementos (`[1, 2]`), `push`, `+` entre textos, `to_text`, `to_upper`, `.copy()` de algo que no se copia solo, `lines` y `split` (la lista de trozos), los métodos de llave que dan un texto o una lista nuevos (`read_text`, `read_bytes`, `list`, `read_line`), y convertir en texto, para una llave, lo que no es un número, un `Bool` ni un texto.
+- **Reservan:** una lista con elementos (`[1, 2]`), `push`, `+` entre textos, `to_text`, `to_upper`, `bytes`, `utf8`, `.copy()` de algo que no se copia solo, `lines` y `split` (la lista de trozos), los métodos de llave que dan un texto o una lista nuevos (`read_text`, `read_bytes`, `list`, `read_line`), y convertir en texto, para una llave, lo que no es un número, un `Bool` ni un texto.
 - **No reservan:** `[]`, mover, prestar, leer, construir registros y variantes, `pop`, `len`, `contains`, `trim`, `Array` y escribir con `print` un número, un `Bool` o un texto.
 - Un contrato no puede reservar (E0202), como no puede tener ningún otro efecto. Eso incluye `old(x)` de algo que no se copia solo, que lo copiaría entero al entrar: se escribe `old(l.len())` o el campo que haga falta.
 - Si el programa se para por un fallo, el mensaje puede reservar memoria: el programa ya se está acabando. El arranque tampoco cuenta: ocurre una vez, antes de `main`.

@@ -1,0 +1,28 @@
+module sentencias
+level 1
+
+/// Un bloque al principio de una sentencia la cierra: lo que sigue es otra, aunque empiece por '[', '(' o '-'.
+
+fn signo(x: I64) -> I64 {
+    if x > 100 { return 1; }
+    -x
+}
+
+fn dos(x: I64) -> List[I64] effects { alloc } {
+    if x < 0 { return []; }
+    [x, x + 1]
+}
+
+fn par(x: I64) -> Text effects { alloc } {
+    if x % 2 == 0 { "par" } else { "impar" }.to_upper()
+}
+
+fn main(consola: Key[Console])
+    effects { console.print, alloc }
+{
+    consola.print(signo(5));
+    consola.print(dos(5));
+    consola.print(par(5));
+    match dos(3).len() { 2 => (), _ => (), }
+    (consola.print("fin"))
+}
