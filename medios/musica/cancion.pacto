@@ -8,6 +8,7 @@ use medios.musica.modulo.{Modulo}
 use medios.musica.motor_xm
 use medios.musica.motor_it
 use medios.musica.zx
+use medios.musica.ym
 
 // La puerta común a todos los formatos: abrir una canción, sin saber de qué clase es, y pedirle sonido.
 
@@ -26,11 +27,12 @@ pub type Cancion {
     con_xm: List[motor_xm.Estado],
     con_it: List[motor_it.Estado],
     con_zx: List[zx.Maquina],
+    con_ym: List[ym.Grabacion],
 }
 
 fn vacia(formato: Text, titulo: Text) -> Cancion {
     Cancion {
-        formato: formato, titulo: titulo, autor: "", nota: "", canciones: 1, cual: 0, fuerza: 1.0, modulo: [], con_xm: [], con_it: [], con_zx: [],
+        formato: formato, titulo: titulo, autor: "", nota: "", canciones: 1, cual: 0, fuerza: 1.0, modulo: [], con_xm: [], con_it: [], con_zx: [], con_ym: [],
     }
 }
 
@@ -41,6 +43,20 @@ fn de_modulo(m: Modulo, salida: U32) -> Cancion effects { alloc } {
     if m.formato == "S3M" or m.formato == "IT" { c.con_it.push(motor_it.nuevo(ref m, salida)); } else { c.con_xm.push(motor_xm.nuevo(ref m, salida)); }
     c.modulo.push(m);
     c
+}
+
+fn de_ym(g: ym.Grabacion) -> Cancion effects { alloc } {
+    let mut c = vacia(g.formato.copy(), g.titulo.copy());
+    c.autor = g.autor.copy();
+    c.nota = g.nota.copy();
+    c.con_ym.push(g);
+    c
+}
+
+fn lee_ym(d: ref List[U8], salida: U32) -> Option[ym.Grabacion] effects { alloc } {
+    if ym.es(ref d) { return ym.leer(ref d, salida); }
+    if ym.es_vtx(ref d) { return ym.leer_vtx(ref d, salida); }
+    None
 }
 
 fn abre_zx(d: ref List[U8], cual: U64, salida: U32) -> Cancion effects { alloc } {
@@ -67,6 +83,10 @@ fn lee_modulo(d: ref List[U8]) -> Option[Modulo] effects { alloc } {
 /// Abre una canción a partir de los bytes de su fichero. `cual` elige entre las que traiga, desde 0.
 pub fn abre(d: ref List[U8], cual: U64, salida: U32) -> Option[Cancion] effects { alloc } {
     if zx.es(ref d) { return Some(abre_zx(ref d, cual, salida)); }
+    match lee_ym(ref d, salida) {
+        Some(g) => { return Some(de_ym(g)); },
+        None => {},
+    }
     match lee_modulo(ref d) {
         None => None,
         Some(x) => Some(de_modulo(x, salida)),
@@ -78,6 +98,7 @@ pub fn rellena(c: mut Cancion, sale: mut List[F32], n: U64) requires sale.len() 
     for i in 0..n * 2 { sale[i] = 0.0; }
     if c.con_xm.len() > 0 { motor_xm.rellena(ref c.modulo[0], mut c.con_xm[0], mut sale, n); }
     if c.con_it.len() > 0 { motor_it.rellena(ref c.modulo[0], mut c.con_it[0], mut sale, n); }
+    if c.con_ym.len() > 0 { ym.rellena(mut c.con_ym[0], mut sale, n); }
     if c.con_zx.len() > 0 { zx.rellena(mut c.con_zx[0], mut sale, n); }
     for i in 0..n * 2 { sale[i] = sale[i] * c.fuerza; }
 }

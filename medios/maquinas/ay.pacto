@@ -23,6 +23,8 @@ pub type Ay {
     /// Pasos del chip por instante de salida.
     pasos: F64,
     resto: F64,
+    /// Un valor fijo que sale por un canal en vez de su tono (de 0 a 1), o -1: así tocan muestras los Atari ST.
+    fijo: Array[F32, 3],
     /// Lo último que sonó en cada canal, para dibujarlo.
     ve: Array[F32, 3],
     /// Quita la parte continua: el chip solo da valores positivos.
@@ -45,7 +47,7 @@ pub fn nuevo(reloj: F64, salida: U32, es_ym: Bool, reparto: I32) -> Ay {
     let mut a = Ay {
         r: [0, 0, 0, 0, 0, 0, 0, 255, 0, 0, 0, 0, 0, 0, 0, 0], cuenta: [0, 0, 0], alto: [0, 0, 0], ruido_cuenta: 0, ruido: 1, env_cuenta: 0,
         env: 0, env_va: 0, niveles: if es_ym { ym } else { ay }, izq: [0.7, 0.7, 0.7], der: [0.7, 0.7, 0.7],
-        pasos: reloj / 8.0 / salida.to_f64(), resto: 0.0, ve: [0.0, 0.0, 0.0], media_i: 0.0, media_d: 0.0,
+        pasos: reloj / 8.0 / salida.to_f64(), resto: 0.0, fijo: [-1.0, -1.0, -1.0], ve: [0.0, 0.0, 0.0], media_i: 0.0, media_d: 0.0,
     };
     if reparto > 0 {
         a.izq[0] = 1.0;
@@ -132,7 +134,7 @@ pub fn suena(a: mut Ay, sale: mut List[F32], desde: U64, n: U64, fuerza: F32) {
         }
         if k > 0 {
             let f = 1.0.to_f32() / k.to_f32();
-            for c in 0..3 { a.ve[c] = suma[c] * f; }
+            for c in 0..3 { a.ve[c] = if a.fijo[c] >= 0.0 { a.fijo[c] } else { suma[c] * f }; }
         }
         let x = a.ve[0] * a.izq[0] + a.ve[1] * a.izq[1] + a.ve[2] * a.izq[2];
         let y = a.ve[0] * a.der[0] + a.ve[1] * a.der[1] + a.ve[2] * a.der[2];

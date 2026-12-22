@@ -1,0 +1,20 @@
+module medios.pruebas.deslha level 1
+
+use medios.lha
+
+// Saca el primer fichero de un LHA, para compararlo con el programa lha. Pide el comprimido y el nombre de salida.
+
+fn main(c: Key[Console], leer: Key[FsRead], escribir: Key[FsWrite]) -> Result[(), Text]
+    effects { console.read, fs.read, fs.write, alloc }
+{
+    match leer.read_bytes(c.read_line().unwrap_or("")) {
+        Err(e) => Err(e.to_text()),
+        Ok(d) => match lha.primero(ref d) {
+            None => Err("no se puede descomprimir"),
+            Some(x) => match escribir.write_bytes(c.read_line().unwrap_or("salida"), x) {
+                Ok(_) => Ok(()),
+                Err(e) => Err(e.to_text()),
+            },
+        },
+    }
+}
