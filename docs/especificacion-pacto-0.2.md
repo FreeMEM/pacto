@@ -32,12 +32,12 @@ El código fuente es UTF-8. Las palabras clave están en inglés; los nombres, l
 
 | Grupo | Palabras |
 | --- | --- |
-| Estructura | `module`, `level`, `pub`, `type`, `enum`, `fn` |
+| Estructura | `module`, `level`, `use`, `pub`, `type`, `enum`, `fn` |
 | Variables y préstamos | `let`, `mut`, `ref` |
 | Control | `if`, `else`, `match`, `for`, `in`, `while`, `return` |
 | Efectos y contratos | `effects`, `requires`, `ensures`, `where`, `old`, `result`, `value` |
 | Valores | `true`, `false` |
-| Reservadas para después | `unsafe`, `region`, `trait`, `impl`, `use` |
+| Reservadas para después | `unsafe`, `region`, `trait`, `impl` |
 
 - **Regiones.** Un apóstrofo y un nombre: `'a`, `'datos`. Solo van en la firma de una función.
 
@@ -274,7 +274,31 @@ Reservado para versiones posteriores: `region` (memoria que se libera de golpe, 
 
 ## Módulos y programa principal
 
-Un archivo es un módulo y empieza por su nombre y, si quiere, su nivel: `module ejemplos.gastos level 1`. En 0.2 un programa cabe en un solo archivo; la importación entre módulos (`use`) llegará con el código direccionado por contenido.
+Un archivo es un módulo y empieza por su nombre y, si quiere, su nivel: `module ejemplos.gastos level 1`.
+
+Un programa puede repartirse en varios archivos (desde F5, solo en el compilador de Rust):
+
+```
+module informe
+
+use util.texto                    // lo público de util/texto.pacto, como texto.nombre
+use util.forma.{Forma, area}      // esos nombres, sin prefijo
+
+fn main(out: Key[Console]) effects { alloc, console.print } {
+    out.print(texto.euros(1205));
+    let f = Forma.Cuadrado(3);
+    out.print(area(ref f).to_text());
+}
+```
+
+- **El nombre de un módulo es su ruta** desde la raíz del proyecto: `util.texto` vive en `util/texto.pacto` (E1101 si no está, E1102 si su cabecera dice otro nombre). La raíz es la carpeta del archivo de entrada menos tantas carpetas como tramos tenga su nombre antes del último: `ejemplos/informe.pacto` con `module ejemplos.informe` tiene la raíz arriba de `ejemplos/`.
+- **Los `use` van tras la cabecera.** `use a.b.c` deja usar lo público de `c` como `c.nombre` (funciones, tipos, `c.Color.Rojo`, `c.Punto { x: 1 }`); `use a.b.c.{x, Y}` trae esos nombres sin prefijo.
+- **Solo lo `pub` se ve desde fuera** (E1103; el arreglo, poner `pub`, pide revisión). Los campos de un registro público se ven todos.
+- **Sin ciclos entre módulos** (E1104) y **`main` solo en el archivo de entrada** (E1105). Las llaves siguen naciendo en `main` y pasan a otros módulos como parámetros.
+- **Un nombre local no tapa un módulo** ni algo traído con `use` (E1106).
+- Dentro del compilador, lo de otro módulo lleva su nombre completo (`util.texto.euros`), y así sale en los mensajes. Un fallo en otro módulo cita su archivo: `util/texto.pacto:6:16`.
+- `pacto resumen` da un bloque por módulo con su **hash de contenido** (SHA-256 de sus tokens: no cambia al reformatearlo ni al tocar sus comentarios); `pacto modelo` lo da en `modulos`. El almacén de hashes y las dependencias fijas entre paquetes llegarán con los paquetes.
+- El nivel de verificación que cuenta es el del archivo de entrada.
 
 La firma de `main` es el manifiesto del programa:
 
@@ -333,6 +357,7 @@ error[E0201] 'print' sobre una llave Console usa el efecto 'console.print', que 
 | E0701–E0707 | Número de argumentos, campos, tipo desconocido, `?` mal usado, falta el retorno, tipos incompatibles |
 | E0801 | `main` mal formado |
 | E0901 | Tipo que no se puede saber (una lista vacía sin tipo, `Array.fill` sin el tipo escrito) |
+| E1101–E1106 | Módulos: no se encuentra, su nombre no es su ruta, algo que no es `pub`, ciclo, `main` fuera del archivo de entrada, nombre local que tapa un módulo |
 | W0201 | Avisos: efecto declarado que no se usa (W0201), función pública sin documentación (W0301) |
 | R0001–R0009 | En ejecución: `requires`, `ensures`, desbordamiento, índice fuera, división por cero, tipo refinado, llave denegada o ampliada, tipos incompatibles, recursión demasiado honda (más de 2000 llamadas anidadas) |
 
@@ -586,7 +611,8 @@ pacto modelo  programa.pacto [--comprobaciones]
 
 Límites conocidos:
 
-- **Un solo archivo** por programa, sin `use`, rasgos ni genéricos de usuario.
+- **Sin rasgos ni genéricos de usuario.** Ni paquetes: los módulos de un programa están en su carpeta.
+- **El patio de juegos** solo tiene un archivo.
 - **Niveles 2 y 3** se aceptan pero funcionan como el 1.
 - **Sin `pacto fmt`.** El formato canónico está por hacer.
 - **Un fallo en ejecución** termina el programa sin liberar lo que tenía reservado.
@@ -595,6 +621,6 @@ Límites conocidos:
 
 - ¿Los efectos deben admitir comodines, como `fs.*`, o siempre uno por uno? Uno por uno es más revisable; el comodín, más cómodo.
 - ¿Las palabras `result` y `value` deben estar reservadas en todo el lenguaje o solo dentro de contratos?
-- ¿Qué viene en 0.3: módulos con `use` y hashes de contenido, rasgos y genéricos de usuario, o pruebas por propiedades (nivel 2)?
+- ¿Qué viene después de los módulos y los hilos: rasgos y genéricos de usuario, o pruebas por propiedades (nivel 2)?
 - ¿Un préstamo `mut` que se devuelve con región (`-> mut['a] T`)? Hoy solo se devuelven préstamos `ref`.
 - ¿`alloc` con presupuesto (`alloc(4096)`), para que PactoCode diga cuánta memoria puede llegar a reservar una función?

@@ -23,6 +23,26 @@ fn escribe_ya(mut b: &[u8]) {
 /// (nombre del archivo, líneas del fuente): para escribir el diagnóstico con su línea, como `pacto run`.
 pub(crate) static FUENTE: OnceLock<(String, Vec<String>)> = OnceLock::new();
 
+/// Los demás ficheros de un programa de varios módulos, por número (el 1 es el primero).
+static OTROS: Mutex<Vec<(String, Vec<String>)>> = Mutex::new(Vec::new());
+
+/// Lo compilado cita la línea con el número de fichero en los bits altos (ver `pacto_llvm`).
+const BITS_LINEA: u32 = 20;
+
+/// Guarda otro fichero del programa (`n` desde 1), para citarlo en los diagnósticos.
+///
+/// # Safety
+/// `ruta` y `fuente` apuntan a `rl` y `fl` bytes de UTF-8.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn pacto_fichero(n: u32, ruta: *const u8, rl: u64, fuente: *const u8, fl: u64) {
+    let mut o = OTROS.lock().unwrap_or_else(|e| e.into_inner());
+    let i = n as usize - 1;
+    if o.len() <= i {
+        o.resize(i + 1, (String::new(), Vec::new()));
+    }
+    o[i] = (unsafe { cad(ruta, rl) }.to_string(), pacto_sintaxis::py::splitlines(unsafe { cad(fuente, fl) }));
+}
+
 /// Escribe en la salida estándar (con un búfer de 64 KiB).
 pub fn escribe(b: &[u8]) {
     let mut s = SALIDA.lock().unwrap_or_else(|e| e.into_inner());
@@ -59,7 +79,13 @@ pub fn salir(codigo: i32) -> ! {
 /// El diagnóstico como `salida::texto` de `pacto run`, y sale con 3.
 pub fn trampa(codigo: &str, mensaje: &str, linea: u32, col: u32, f: &str) -> ! {
     vacia();
-    let (archivo, lineas) = FUENTE.get().map(|(a, l)| (a.as_str(), l.as_slice())).unwrap_or(("", &[]));
+    let (fichero, linea) = (linea >> BITS_LINEA, linea & ((1 << BITS_LINEA) - 1));
+    let otros = OTROS.lock().unwrap_or_else(|e| e.into_inner());
+    let (archivo, lineas) = if fichero == 0 {
+        FUENTE.get().map(|(a, l)| (a.as_str(), l.as_slice())).unwrap_or(("", &[]))
+    } else {
+        otros.get(fichero as usize - 1).map(|(a, l)| (a.as_str(), l.as_slice())).unwrap_or(("", &[]))
+    };
     let en = if f.is_empty() { String::new() } else { format!(" (en {f})") };
     let mut s = format!("fallo en ejecución[{codigo}] {mensaje}\n  --> {archivo}:{linea}:{col}{en}\n");
     let l = linea as usize;

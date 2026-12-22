@@ -19,7 +19,7 @@ impl F<'_, '_> {
         let co = self.g.cad_args(codigo);
         let m = self.g.cad_args(msg);
         let f = self.nombre_fn(en);
-        self.c.i(format!("call void @pacto_trampa_fija({co}, {m}, i32 {}, i32 {}, {f})", pos.linea, pos.columna));
+        self.c.i(format!("call void @pacto_trampa_fija({co}, {m}, i32 {}, i32 {}, {f})", crate::linea(&pos), pos.columna));
     }
 
     /// Trampa con un mensaje que se escribe en ejecución: `partes` se van añadiendo a un texto nuevo.
@@ -29,7 +29,7 @@ impl F<'_, '_> {
         partes(self, &o);
         let co = self.g.cad_args(codigo);
         let f = self.nombre_fn(en);
-        self.c.i(format!("call void @pacto_trampa({co}, ptr {o}, i32 {}, i32 {}, {f})", pos.linea, pos.columna));
+        self.c.i(format!("call void @pacto_trampa({co}, ptr {o}, i32 {}, i32 {}, {f})", crate::linea(&pos), pos.columna));
     }
 
     /// Llama a `pacto_trampa_desborde` con un valor exacto en `i128`.
@@ -42,7 +42,7 @@ impl F<'_, '_> {
         let f = self.nombre_fn(en);
         self.c.i(format!(
             "call void @pacto_trampa_desborde(i64 {lo}, i64 {hi}, i32 {}, i32 {}, i32 {}, i32 {}, {f})",
-            t.bits, t.con_signo as i32, pos.linea, pos.columna
+            t.bits, t.con_signo as i32, crate::linea(&pos), pos.columna
         ));
     }
 
@@ -218,7 +218,7 @@ impl F<'_, '_> {
                 let callee = self.g.cad_args(f);
                 self.si_no(&ok, |s| {
                     let fname = s.nombre_fn(None);
-                    s.c.i(format!("call void @pacto_trampa_recursion({callee}, i64 {d}, i32 {}, i32 {}, {fname})", pos.linea, pos.columna));
+                    s.c.i(format!("call void @pacto_trampa_recursion({callee}, i64 {d}, i32 {}, i32 {}, {fname})", crate::linea(&pos), pos.columna));
                 });
             }
         }

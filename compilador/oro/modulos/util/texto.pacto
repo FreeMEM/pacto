@@ -1,0 +1,18 @@
+module util.texto
+
+/// Un número de 0 a 99 con dos cifras, como en "05".
+pub fn dos_cifras(n: U64) -> Text
+    effects { alloc }
+    requires n < 100 "solo números de dos cifras"
+{
+    if n < 10 { cero() + n.to_text() } else { n.to_text() }
+}
+
+/// Euros y céntimos, como en "12,05 €".
+pub fn euros(cents: U64) -> Text effects { alloc } {
+    (cents / 100).to_text() + "," + dos_cifras(cents % 100) + " €"
+}
+
+fn cero() -> Text {
+    "0"
+}

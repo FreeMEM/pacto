@@ -1,7 +1,7 @@
 //! Análisis sintáctico: tokens → árbol, con los mismos errores (E0001–E0003) que el prototipo.
 
 use crate::ast::*;
-use crate::lexico::{tokenize, Tk, Token, RESERVED_FUTURE};
+use crate::lexico::{tokenize_fichero, Tk, Token, RESERVED_FUTURE};
 use crate::{Arreglo, Diag, Pos};
 use std::collections::HashMap;
 
@@ -9,7 +9,12 @@ type R<T> = Result<T, Diag>;
 
 /// Analiza un programa completo.
 pub fn analizar(fuente: &str) -> R<Programa> {
-    let (toks, docs) = tokenize(fuente)?;
+    analizar_fichero(fuente, 0)
+}
+
+/// Analiza un fichero de un programa de varios: sus posiciones llevan su número.
+pub fn analizar_fichero(fuente: &str, fichero: u16) -> R<Programa> {
+    let (toks, docs) = tokenize_fichero(fuente, fichero)?;
     Parser { t: toks, i: 0, docs, no_record: false, olds: 0 }.programa()
 }
 
@@ -128,11 +133,37 @@ impl Parser {
                 return Err(Diag::nuevo("E0003", "nivel", "el nivel de verificación va de 0 a 3", pos));
             }
         }
+        let mut usos = Vec::new();
+        while let Some(upos) = self.eat_kw("use") {
+            usos.push(self.uso(upos)?);
+        }
         let mut items = Vec::new();
         while self.cur().tk != Tk::Eof {
             items.push(self.item()?);
         }
-        Ok(Programa { nombre: path.join("."), nivel, items, pos })
+        Ok(Programa { nombre: path.join("."), nivel, usos, items, pos })
+    }
+
+    /// Lo que sigue a `use`: `a.b.c` o `a.b.c.{x, Y}`, sin punto y coma.
+    fn uso(&mut self, pos: Pos) -> R<Uso> {
+        let mut ruta = vec![self.ident("el nombre de un módulo")?.0];
+        let mut nombres = None;
+        while self.eat_p(".").is_some() {
+            if self.eat_p("{").is_some() {
+                let mut v = Vec::new();
+                while !self.at_p("}") {
+                    v.push(self.ident("un nombre")?);
+                    if self.eat_p(",").is_none() {
+                        break;
+                    }
+                }
+                self.expect_p("}")?;
+                nombres = Some(v);
+                break;
+            }
+            ruta.push(self.ident("un nombre")?.0);
+        }
+        Ok(Uso { ruta, nombres, pos })
     }
 
     fn item(&mut self) -> R<Item> {
@@ -172,7 +203,12 @@ impl Parser {
             self.i += 1;
             return Ok(Tipo { nombre: n.to_string(), args: vec![], pos });
         }
-        let nombre = self.ident("un tipo")?.0;
+        let mut nombre = self.ident("un tipo")?.0;
+        // `texto.Resumen`: un tipo de otro módulo.
+        while self.at_p(".") && matches!(self.peek(1).tk, Tk::Ident(_)) {
+            self.i += 1;
+            nombre = format!("{nombre}.{}", self.ident("un tipo")?.0);
+        }
         let mut args = Vec::new();
         if self.eat_p("[").is_some() {
             args.push(self.type_expr()?);
@@ -588,9 +624,17 @@ impl Parser {
             self.expect_p("}")?;
             return Ok(Expr { k: ExprK::Match { subj, brazos }, pos });
         }
-        if let Tk::Ident(nombre) = tk {
+        if let Tk::Ident(mut nombre) = tk {
             self.i += 1;
-            let es_registro = nombre.chars().next().is_some_and(char::is_uppercase) && !self.no_record && self.at_p("{")
+            // `texto.Punto { x: 1 }`: un registro de otro módulo.
+            let mayuscula = |t: &Tk| matches!(t, Tk::Ident(n) if n.chars().next().is_some_and(char::is_uppercase));
+            if !self.no_record && self.at_p(".") && mayuscula(&self.peek(1).tk) && matches!(self.peek(2).tk, Tk::P("{"))
+                && matches!(self.peek(3).tk, Tk::Ident(_)) && matches!(self.peek(4).tk, Tk::P(":"))
+            {
+                self.i += 1;
+                nombre = format!("{nombre}.{}", self.ident("un tipo")?.0);
+            }
+            let es_registro = nombre.rsplit('.').next().is_some_and(|n| n.chars().next().is_some_and(char::is_uppercase)) && !self.no_record && self.at_p("{")
                 && matches!(self.peek(1).tk, Tk::Ident(_)) && matches!(self.peek(2).tk, Tk::P(":"));
             if es_registro {
                 self.expect_p("{")?;
@@ -641,8 +685,12 @@ impl Parser {
             return Ok(Patron { k: PatronK::Wild, pos });
         }
         let mut enumeracion = None;
-        if self.eat_p(".").is_some() {
-            enumeracion = Some(nombre);
+        // `Color.Rojo` o, de otro módulo, `texto.Color.Rojo`.
+        while self.eat_p(".").is_some() {
+            enumeracion = Some(match enumeracion {
+                None => nombre,
+                Some(e) => format!("{e}.{nombre}"),
+            });
             nombre = self.ident("una variante")?.0;
         }
         if enumeracion.is_none() && !["Some", "None", "Ok", "Err"].contains(&nombre.as_str())

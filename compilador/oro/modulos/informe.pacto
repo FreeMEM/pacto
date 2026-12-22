@@ -1,0 +1,23 @@
+module informe
+
+use util.texto
+use util.forma.{Forma, area}
+use util.forma
+
+/// Usa funciones, tipos y variantes de otros módulos.
+fn main(out: Key[Console]) effects { alloc, console.print } {
+    out.print(texto.euros(1205));
+    let figuras: List[Forma] = [Forma.Cuadrado(3), forma.Forma.Rectangulo(2, 5)];
+    let mut total: U64 = 0;
+    for f in figuras {
+        total += area(ref f);
+        out.print(forma.area_corta(ref f));
+    }
+    out.print("total " + total.to_text());
+    let p = forma.Punto { x: 1, y: 2 };
+    out.print((p.x + p.y).to_text());
+    match figuras[0] {
+        forma.Forma.Cuadrado(l) => out.print("cuadrado de " + l.to_text()),
+        Forma.Rectangulo(_, _) => out.print("rectángulo"),
+    }
+}

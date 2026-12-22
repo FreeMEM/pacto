@@ -10,7 +10,7 @@ pub const KEYWORDS: &[&str] = &[
 ];
 
 /// Reservadas para versiones futuras: el analizador las rechaza como nombres.
-pub const RESERVED_FUTURE: &[&str] = &["unsafe", "region", "trait", "impl", "use"];
+pub const RESERVED_FUTURE: &[&str] = &["unsafe", "region", "trait", "impl"];
 
 const PUNCT: &[&str] = &[
     "..", "->", "=>", "==", "!=", "<=", ">=", "+=", "-=", "*=", "{", "}", "(", ")", "[", "]", ",", ":", ";", ".", "=",
@@ -56,6 +56,11 @@ impl Token {
 
 /// Tokens y comentarios de documentación (línea -> texto).
 pub fn tokenize(src: &str) -> Result<(Vec<Token>, HashMap<u32, String>), Diag> {
+    tokenize_fichero(src, 0)
+}
+
+/// Como `tokenize`, con las posiciones marcadas con el número de fichero.
+pub fn tokenize_fichero(src: &str, fichero: u16) -> Result<(Vec<Token>, HashMap<u32, String>), Diag> {
     let s: Vec<char> = src.chars().collect();
     let n = s.len();
     let (mut toks, mut docs) = (Vec::new(), HashMap::new());
@@ -88,11 +93,11 @@ pub fn tokenize(src: &str) -> Result<(Vec<Token>, HashMap<u32, String>), Diag> {
         for (sym, word) in WORD_OPS {
             if starts(i, sym) && !(*sym == "!" && starts(i, "!=")) {
                 return Err(Diag::nuevo("E0004", "simbolo_por_palabra", format!("Pacto escribe '{word}' en lugar de '{sym}'"),
-                                       Pos { linea: line, columna: col })
+                                       Pos { linea: line, columna: col, fichero })
                     .con(vec![Arreglo::nuevo("usar_palabra", format!("cambia '{sym}' por '{word}'"))]));
             }
         }
-        let pos = Pos { linea: line, columna: col };
+        let pos = Pos { linea: line, columna: col, fichero };
         if c.is_ascii_digit() {
             let mut j = i;
             let val = if starts(i, "0x") {
@@ -207,7 +212,7 @@ pub fn tokenize(src: &str) -> Result<(Vec<Token>, HashMap<u32, String>), Diag> {
             }
         }
     }
-    toks.push(Token { tk: Tk::Eof, pos: Pos { linea: line, columna: col } });
+    toks.push(Token { tk: Tk::Eof, pos: Pos { linea: line, columna: col, fichero } });
     Ok((toks, docs))
 }
 

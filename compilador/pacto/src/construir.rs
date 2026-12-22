@@ -94,27 +94,28 @@ pub fn build(argv: &[String]) -> ExitCode {
             return ExitCode::from(1);
         }
     };
-    let f = frente(fuente);
+    let f = frente(path, fuente);
     if !f.errores.is_empty() {
-        salida::informe(path, &f.fuente, &f.errores, &f.avisos, false, None);
+        salida::informe(&f.ficheros, &f.errores, &f.avisos, false, None);
         return ExitCode::from(1);
     }
     // Los avisos, como los escribe `pacto run` antes de ejecutar: aquí, al compilar.
     if !f.avisos.is_empty() {
-        salida::informe(path, &f.fuente, &[], &f.avisos, false, None);
+        salida::informe(&f.ficheros, &[], &f.avisos, false, None);
     }
     let prog = f.prog.as_ref().expect("sin errores hay programa");
     let tipado = match pacto_comprobar::tipado::tipar(prog) {
         Ok(t) => t,
         Err(errores) => {
-            salida::informe(path, &f.fuente, &errores, &[], false, None);
+            salida::informe(&f.ficheros, &errores, &[], false, None);
             return ExitCode::from(1);
         }
     };
     let mut mir = pacto_mir::bajar(&tipado);
     // Las comprobaciones que nunca fallan, fuera (el intérprete las sigue haciendo todas).
     pacto_mir::demostrar(&mut mir);
-    let ll = pacto_llvm::generar(&mir, &f.fuente, path, destino);
+    let otros: Vec<(String, String)> = f.ficheros[1..].iter().map(|x| (x.ruta.clone(), x.fuente.clone())).collect();
+    let ll = pacto_llvm::generar(&mir, &f.fuente, path, &otros, destino);
     let base = Path::new(path).with_extension("");
     if emitir {
         let destino_ll = salida_a.map(PathBuf::from).unwrap_or_else(|| base.with_extension("ll"));

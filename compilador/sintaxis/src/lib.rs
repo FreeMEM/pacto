@@ -4,16 +4,19 @@ pub mod analizar;
 pub mod ast;
 pub mod formato;
 pub mod lexico;
+pub mod modulos;
 pub mod py;
 
-pub use analizar::analizar;
+pub use analizar::{analizar, analizar_fichero};
 pub use formato::{fmt_expr, fmt_tipo};
 
-/// Posición en el fuente: línea y columna desde 1; la columna cuenta caracteres, no bytes.
+/// Posición en el fuente: línea y columna desde 1; la columna cuenta caracteres, no bytes. `fichero` dice de qué
+/// fichero del programa es: 0 el de entrada, los demás los módulos que usa, en el orden en que se cargan.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Hash)]
 pub struct Pos {
     pub linea: u32,
     pub columna: u32,
+    pub fichero: u16,
 }
 
 /// Un arreglo que el diagnóstico propone; `riesgo` solo lo llevan algunos.
