@@ -9,6 +9,7 @@ use medios.musica.motor_xm
 use medios.musica.motor_it
 use medios.musica.zx
 use medios.musica.ym
+use medios.musica.pt
 
 // La puerta común a todos los formatos: abrir una canción, sin saber de qué clase es, y pedirle sonido.
 
@@ -28,11 +29,12 @@ pub type Cancion {
     con_it: List[motor_it.Estado],
     con_zx: List[zx.Maquina],
     con_ym: List[ym.Grabacion],
+    con_pt: List[pt.Tocada],
 }
 
 fn vacia(formato: Text, titulo: Text) -> Cancion {
     Cancion {
-        formato: formato, titulo: titulo, autor: "", nota: "", canciones: 1, cual: 0, fuerza: 1.0, modulo: [], con_xm: [], con_it: [], con_zx: [], con_ym: [],
+        formato: formato, titulo: titulo, autor: "", nota: "", canciones: 1, cual: 0, fuerza: 1.0, modulo: [], con_xm: [], con_it: [], con_zx: [], con_ym: [], con_pt: [],
     }
 }
 
@@ -51,6 +53,20 @@ fn de_ym(g: ym.Grabacion) -> Cancion effects { alloc } {
     c.nota = g.nota.copy();
     c.con_ym.push(g);
     c
+}
+
+fn de_pt(p: pt.Tocada) -> Cancion effects { alloc } {
+    let mut c = vacia(if p.clase == 3 { "PT3" } else { if p.clase == 2 { "PT2" } else { "STP" } }, p.titulo.copy());
+    c.autor = p.autor.copy();
+    c.con_pt.push(p);
+    c
+}
+
+fn lee_pt(d: ref List[U8], salida: U32) -> Option[pt.Tocada] effects { alloc } {
+    if pt.es_pt3(ref d) { return pt.leer(ref d, 3, salida); }
+    if pt.es_stp(ref d) { return pt.leer(ref d, 1, salida); }
+    if pt.es_pt2(ref d) { return pt.leer(ref d, 2, salida); }
+    None
 }
 
 fn lee_ym(d: ref List[U8], salida: U32) -> Option[ym.Grabacion] effects { alloc } {
@@ -87,6 +103,10 @@ pub fn abre(d: ref List[U8], cual: U64, salida: U32) -> Option[Cancion] effects 
         Some(g) => { return Some(de_ym(g)); },
         None => {},
     }
+    match lee_pt(ref d, salida) {
+        Some(p) => { return Some(de_pt(p)); },
+        None => {},
+    }
     match lee_modulo(ref d) {
         None => None,
         Some(x) => Some(de_modulo(x, salida)),
@@ -98,6 +118,7 @@ pub fn rellena(c: mut Cancion, sale: mut List[F32], n: U64) requires sale.len() 
     for i in 0..n * 2 { sale[i] = 0.0; }
     if c.con_xm.len() > 0 { motor_xm.rellena(ref c.modulo[0], mut c.con_xm[0], mut sale, n); }
     if c.con_it.len() > 0 { motor_it.rellena(ref c.modulo[0], mut c.con_it[0], mut sale, n); }
+    if c.con_pt.len() > 0 { pt.rellena(mut c.con_pt[0], mut sale, n); }
     if c.con_ym.len() > 0 { ym.rellena(mut c.con_ym[0], mut sale, n); }
     if c.con_zx.len() > 0 { zx.rellena(mut c.con_zx[0], mut sale, n); }
     for i in 0..n * 2 { sale[i] = sale[i] * c.fuerza; }
