@@ -13,6 +13,8 @@ use medios.musica.ym
 use medios.musica.pt
 use medios.musica.c64
 use medios.musica.sap
+use medios.musica.midi
+use bibliotecas.sinte
 
 // La puerta común a todos los formatos: abrir una canción, sin saber de qué clase es, y pedirle sonido.
 
@@ -35,11 +37,12 @@ pub type Cancion {
     con_pt: List[pt.Tocada],
     con_c64: List[c64.Maquina],
     con_sap: List[sap.Maquina],
+    con_midi: List[midi.Partitura],
 }
 
 fn vacia(formato: Text, titulo: Text) -> Cancion {
     Cancion {
-        formato: formato, titulo: titulo, autor: "", nota: "", canciones: 1, cual: 0, fuerza: 1.0, modulo: [], con_xm: [], con_it: [], con_zx: [], con_ym: [], con_pt: [], con_c64: [], con_sap: [],
+        formato: formato, titulo: titulo, autor: "", nota: "", canciones: 1, cual: 0, fuerza: 1.0, modulo: [], con_xm: [], con_it: [], con_zx: [], con_ym: [], con_pt: [], con_c64: [], con_sap: [], con_midi: [],
     }
 }
 
@@ -113,6 +116,18 @@ fn abre_c64(d: ref List[U8], cual: U64, salida: U32) -> Cancion effects { alloc 
     c
 }
 
+fn abre_midi(d: ref List[U8], salida: U32) -> Option[Cancion] effects { extern, alloc } {
+    match midi.leer(ref d, salida) {
+        None => None,
+        Some(p) => {
+            let mut c = vacia("MIDI", p.titulo.copy());
+            c.nota = p.nota.copy();
+            c.con_midi.push(p);
+            Some(c)
+        },
+    }
+}
+
 fn abre_sap(d: ref List[U8], cual: U64, salida: U32) -> Option[Cancion] effects { alloc } {
     let f = sap.ficha(ref d);
     let elegida = if cual < f.canciones { cual } else { f.primera };
@@ -132,9 +147,10 @@ fn abre_sap(d: ref List[U8], cual: U64, salida: U32) -> Option[Cancion] effects 
 
 /// Abre una canción a partir de los bytes de su fichero. `cual` elige entre las que traiga, desde 0; si no la hay, suena
 /// la que el fichero ponga primera.
-pub fn abre(d: ref List[U8], cual: U64, salida: U32) -> Option[Cancion] effects { alloc } {
+pub fn abre(d: ref List[U8], cual: U64, salida: U32) -> Option[Cancion] effects { extern, alloc } {
     if c64.es(ref d) { return Some(abre_c64(ref d, cual, salida)); }
     if sap.es(ref d) { return abre_sap(ref d, cual, salida); }
+    if midi.es(ref d) { return abre_midi(ref d, salida); }
     if zx.es(ref d) { return Some(abre_zx(ref d, cual, salida)); }
     match lee_ym(ref d, salida) {
         Some(g) => { return Some(de_ym(g)); },
@@ -151,11 +167,12 @@ pub fn abre(d: ref List[U8], cual: U64, salida: U32) -> Option[Cancion] effects 
 }
 
 /// Deja en `sale` los `n` instantes siguientes, estéreo, entre -32768 y 32767 salvo picos.
-pub fn rellena(c: mut Cancion, sale: mut List[F32], n: U64) requires sale.len() >= n * 2 "cada instante lleva dos números" {
+pub fn rellena(c: mut Cancion, sale: mut List[F32], n: U64) effects { extern, alloc } requires sale.len() >= n * 2 "cada instante lleva dos números" {
     for i in 0..n * 2 { sale[i] = 0.0; }
     if c.con_xm.len() > 0 { motor_xm.rellena(ref c.modulo[0], mut c.con_xm[0], mut sale, n); }
     if c.con_it.len() > 0 { motor_it.rellena(ref c.modulo[0], mut c.con_it[0], mut sale, n); }
     if c.con_c64.len() > 0 { c64.rellena(mut c.con_c64[0], mut sale, n); }
+    if c.con_midi.len() > 0 { midi.rellena(mut c.con_midi[0], mut sale, n); }
     if c.con_sap.len() > 0 { sap.rellena(mut c.con_sap[0], mut sale, n); }
     if c.con_pt.len() > 0 { pt.rellena(mut c.con_pt[0], mut sale, n); }
     if c.con_ym.len() > 0 { ym.rellena(mut c.con_ym[0], mut sale, n); }
@@ -173,11 +190,12 @@ pub fn imita(c: mut Cancion) {
 pub fn canales(c: ref Cancion) -> U64 {
     if c.modulo.len() > 0 { return c.modulo[0].canales; }
     if c.con_sap.len() > 0 { return c.con_sap[0].bus.pokeys.len() * 4; }
+    if c.con_midi.len() > 0 { return c.con_midi[0].canales.len(); }
     3
 }
 
 /// Lo que suena ahora mismo en cada canal, más o menos entre -1 y 1: para dibujar su onda. Lo suma en `sale`, desde `donde`.
-pub fn asoma(c: ref Cancion, sale: mut List[F32], donde: U64) requires donde + canales(ref c) <= sale.len() "hace falta un número por canal" {
+pub fn asoma(c: ref Cancion, sale: mut List[F32], donde: U64) effects { extern } requires donde + canales(ref c) <= sale.len() "hace falta un número por canal" {
     let cuantos = canales(ref c);
     for i in 0..cuantos { sale[donde + i] = 0.0; }
     for e in c.con_xm { for i in 0..cuantos { sale[donde + i] = voces.asoma(ref e.voces[i], ref c.modulo[0].monton); } }
@@ -185,6 +203,7 @@ pub fn asoma(c: ref Cancion, sale: mut List[F32], donde: U64) requires donde + c
         for n in e.notas { if n.canal < cuantos { sale[donde + n.canal] += voces.asoma(ref n.voz, ref c.modulo[0].monton); } }
     }
     for m in c.con_c64 { for i in 0..3 { sale[donde + i] = m.bus.sid.ve[i]; } }
+    for p in c.con_midi { for i in 0..cuantos { sale[donde + i] = sinte.asoma(ref p.s, p.canales[i]) * 4.0; } }
     for m in c.con_sap { for i in 0..cuantos { sale[donde + i] = m.bus.pokeys[i / 4].ve[i % 4]; } }
     for p in c.con_pt { for i in 0..3 { sale[donde + i] = p.ay.ve[i]; } }
     for g in c.con_ym { for i in 0..3 { sale[donde + i] = g.ay.ve[i]; } }
@@ -201,15 +220,16 @@ pub fn acabada(c: ref Cancion) -> Bool {
 }
 
 /// Avanza `n` instantes, sin guardar el sonido. `borrador` es sitio para trabajar: dos números por instante.
-pub fn avanza(c: mut Cancion, borrador: mut List[F32], n: U64) requires borrador.len() >= n * 2 "cada instante lleva dos números" {
+pub fn avanza(c: mut Cancion, borrador: mut List[F32], n: U64) effects { extern, alloc } requires borrador.len() >= n * 2 "cada instante lleva dos números" {
     if c.con_xm.len() > 0 { let _a = motor_xm.avanza(ref c.modulo[0], mut c.con_xm[0], n); return (); }
     if c.con_it.len() > 0 { let _b = motor_it.avanza(ref c.modulo[0], mut c.con_it[0], n); return (); }
+    if c.con_midi.len() > 0 { midi.avanza(mut c.con_midi[0], n); return (); }
     if c.con_pt.len() > 0 { let _c = pt.avanza(mut c.con_pt[0], n); return (); }
     rellena(mut c, mut borrador, n);
 }
 
 /// Los segundos que dura, o 0 si no se puede saber: un SID es un programa y no lo dice.
-pub fn segundos(d: ref List[U8], cual: U64) -> U64 effects { alloc } {
+pub fn segundos(d: ref List[U8], cual: U64) -> U64 effects { extern, alloc } {
     if c64.es(ref d) { return 0; }
     if zx.es(ref d) { return zx.segundos(ref d, cual); }
     if sap.es(ref d) {
@@ -227,6 +247,7 @@ pub fn segundos(d: ref List[U8], cual: U64) -> U64 effects { alloc } {
             if c.con_xm.len() > 0 { n = motor_xm.avanza(ref c.modulo[0], mut c.con_xm[0], tope); }
             if c.con_it.len() > 0 { n = motor_it.avanza(ref c.modulo[0], mut c.con_it[0], tope); }
             if c.con_pt.len() > 0 { n = pt.avanza(mut c.con_pt[0], tope); }
+            if c.con_midi.len() > 0 { n = c.con_midi[0].dura; }
             if c.con_ym.len() > 0 { n = ym.dura(ref c.con_ym[0]); }
             n / frecuencia
         },

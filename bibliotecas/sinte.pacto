@@ -1,0 +1,47 @@
+module bibliotecas.sinte level 1
+
+// Un sintetizador General MIDI: FluidSynth con el banco de sonidos que tenga el sistema en /usr/share.
+
+extern "C" lib "fluidsynth" {
+    type SinteC drop pacto_sinte_cierra;
+    fn pacto_sinte_abre(frecuencia: I32) -> Option[SinteC] effects { alloc };
+    fn pacto_sinte_manda(s: ref SinteC, estado: I32, a: I32, b: I32) effects { alloc };
+    fn pacto_sinte_largo(s: ref SinteC, d: ref List[U8], n: U64) effects { alloc };
+    fn pacto_sinte_suena(s: ref SinteC, sale: mut List[F32], desde: U64, n: U64, fuerza: F32) -> Bool effects { alloc };
+    fn pacto_sinte_asoma(s: ref SinteC, canal: I32) -> F32;
+}
+
+/// Un sintetizador con sus dieciséis canales. Se cierra solo.
+pub type Sinte {
+    s: SinteC,
+}
+
+/// Abre un sintetizador, si hay un banco de sonidos en el sistema.
+pub fn abrir(frecuencia: U32) -> Option[Sinte] effects { extern, alloc } requires frecuencia >= 8000 and frecuencia <= 96000 "FluidSynth no llega a más" {
+    match unsafe "la función no guarda nada nuestro" { pacto_sinte_abre(frecuencia) } {
+        Some(s) => Some(Sinte { s: s }),
+        None => None,
+    }
+}
+
+/// Manda un mensaje MIDI de los cortos: su primer byte y sus uno o dos datos.
+pub fn manda(s: ref Sinte, estado: U8, a: U8, b: U8) effects { extern, alloc } {
+    unsafe "la función recorta los números a lo que MIDI admite" { pacto_sinte_manda(ref s.s, estado, a, b) }
+}
+
+/// Manda un mensaje largo, sin el F0 del principio ni el F7 del final.
+pub fn largo(s: ref Sinte, d: ref List[U8]) effects { extern, alloc } {
+    unsafe "se pasa el largo de la lista" { pacto_sinte_largo(ref s.s, ref d, d.len()) }
+}
+
+/// Suma `n` instantes de sonido estéreo a `sale`, desde el instante `desde`. Con fuerza 1.0 va de -1 a 1.
+pub fn suena(s: ref Sinte, sale: mut List[F32], desde: U64, n: U64, fuerza: F32) effects { extern, alloc }
+    requires desde <= sale.len() and n <= sale.len() and (desde + n) * 2 <= sale.len() "cada instante lleva dos números"
+{
+    let _bien = unsafe "hay sitio para esos instantes" { pacto_sinte_suena(ref s.s, mut sale, desde, n, fuerza) };
+}
+
+/// Lo último que sonó en un canal.
+pub fn asoma(s: ref Sinte, canal: U64) -> F32 effects { extern } requires canal < 16 "MIDI tiene dieciséis canales" {
+    unsafe "solo lee un número" { pacto_sinte_asoma(ref s.s, canal) }
+}

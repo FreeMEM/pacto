@@ -1,0 +1,205 @@
+module medios.musica.midi level 1
+
+use medios.bytes
+use bibliotecas.sinte
+use bibliotecas.sinte.{Sinte}
+
+// Los ficheros MIDI (.mid y .rmi): se juntan sus pistas en una sola lista de sucesos con su instante, y se le van mandando
+// al sintetizador.
+
+pub type Partitura {
+    s: Sinte,
+    titulo: Text,
+    nota: Text,
+    datos: List[U8],
+    /// De cada suceso, su instante y sus bytes juntos: el primero, abajo. Uno largo lleva 240 y dónde está en `datos`.
+    cuando: List[U64],
+    que: List[U32],
+    largos: List[U64],
+    /// Los canales que tocan alguna nota.
+    canales: List[U64],
+    pos: U64,
+    siguiente: U64,
+    dura: U64,
+}
+
+type Pista {
+    i: U64,
+    fin: U64,
+    tic: U64,
+    estado: U32,
+}
+
+/// ¿Es un MIDI?
+pub fn es(d: ref List[U8]) -> Bool effects { alloc } {
+    bytes.pone(ref d, 0, ref "MThd") or bytes.pone(ref d, 0, ref "RIFF") and bytes.pone(ref d, 8, ref "RMID")
+}
+
+/// Un número de los de MIDI, de siete en siete bits. `i` queda detrás.
+fn numero(d: ref List[U8], i: mut U64) -> U64 {
+    let mut v: U64 = 0;
+    let mut sigue = true;
+    let mut k: U64 = 0;
+    while sigue and k < 4 {
+        let b: U64 = bytes.u8(ref d, i);
+        i += 1;
+        k += 1;
+        v = (v << 7) | (b & 127);
+        sigue = b >= 128;
+    }
+    v
+}
+
+fn limpio(d: ref List[U8], i: U64, n: U64) -> Text effects { alloc } {
+    let t = bytes.texto(ref d, i, if n > 100 { 100 } else { n });
+    t.trim().copy()
+}
+
+/// Lee un MIDI y lo deja listo para tocar. None si no lo es o si el sistema no tiene un banco de sonidos.
+pub fn leer(d: ref List[U8], salida: U32) -> Option[Partitura] effects { extern, alloc } {
+    let mut i: U64 = 0;
+    if bytes.pone(ref d, 0, ref "RIFF") {
+        while i + 4 < d.len() and not bytes.pone(ref d, i, ref "MThd") { i += 1; }
+    }
+    if not bytes.pone(ref d, i, ref "MThd") { return None; }
+    let division = bytes.u16b(ref d, i + 12);
+    let cabeza: U64 = bytes.u32b(ref d, i + 4);
+    i += 8 + cabeza;
+    let mut pistas: List[Pista] = [];
+    while i + 8 <= d.len() and pistas.len() < 256 {
+        let n: U64 = bytes.u32b(ref d, i + 4);
+        let fin = if i + 8 + n > d.len() { d.len() } else { i + 8 + n };
+        if bytes.pone(ref d, i, ref "MTrk") {
+            let mut p = Pista { i: i + 8, fin: fin, tic: 0, estado: 0 };
+            p.tic = numero(ref d, mut p.i);
+            pistas.push(p);
+        }
+        i = fin;
+    }
+    if pistas.len() == 0 or division == 0 { return None; }
+    // Los instantes que dura un tic, que cambia con el tempo. Con el bit alto, el tiempo va en cuadros de vídeo.
+    let por_segundo = salida.to_f64();
+    let en_cuadros = division >= 32768;
+    let negra = division.to_f64();
+    let mut cada = por_segundo * 0.5 / negra;
+    if en_cuadros { cada = por_segundo / ((256 - (division >> 8)) * (division & 255) + 1).to_f64(); }
+    let mut cuando: List[U64] = [];
+    let mut que: List[U32] = [];
+    let mut largos: List[U64] = [];
+    let mut suena: Array[Bool, 16] = Array.fill(false);
+    let mut titulo = "";
+    let mut nota = "";
+    let mut tic: U64 = 0;
+    let mut t = 0.0;
+    let mut quedan = true;
+    while quedan {
+        // La pista a la que le toca antes.
+        let mut k = pistas.len();
+        for j in 0..pistas.len() { if pistas[j].i < pistas[j].fin { if k == pistas.len() { k = j; } else { if pistas[j].tic < pistas[k].tic { k = j; } } } }
+        if k == pistas.len() or que.len() > 4000000 {
+            quedan = false;
+        } else {
+            t += (pistas[k].tic - tic).to_f64() * cada;
+            tic = pistas[k].tic;
+            let mut j = pistas[k].i;
+            let b: U32 = bytes.u8(ref d, j);
+            if b >= 128 { j += 1; if b < 240 { pistas[k].estado = b; } }
+            let estado = if b >= 240 { b } else { pistas[k].estado };
+            if estado == 255 {
+                let clase = bytes.u8(ref d, j);
+                j += 1;
+                let n = numero(ref d, mut j);
+                if clase == 81 and n == 3 and not en_cuadros {
+                    // Son tres bytes: se leen cuatro desde el de antes y se quita el que sobra.
+                    let us = bytes.u32b(ref d, j - 1) & 16777215;
+                    cada = por_segundo * us.to_f64() / 1000000.0 / negra;
+                }
+                if clase == 3 and titulo == "" and tic == 0 { titulo = limpio(ref d, j, n); }
+                if clase == 2 and nota == "" { nota = limpio(ref d, j, n); }
+                j += n;
+                if clase == 47 { j = pistas[k].fin; }
+            } else {
+                if estado >= 240 {
+                    let n = numero(ref d, mut j);
+                    if estado == 240 {
+                        cuando.push(t.to_i64());
+                        que.push(240 | ((largos.len() & 65535) << 8));
+                        largos.push(j);
+                        largos.push(n);
+                    }
+                    j += n;
+                } else {
+                    if estado < 128 {
+                        // Un dato sin nadie delante: la pista está rota.
+                        j = pistas[k].fin;
+                    } else {
+                        let a: U32 = bytes.u8(ref d, j) & 127;
+                        j += 1;
+                        let mut z: U32 = 0;
+                        if estado < 192 or estado >= 224 { z = bytes.u8(ref d, j) & 127; j += 1; }
+                        cuando.push(t.to_i64());
+                        que.push(estado | (a << 8) | (z << 16));
+                        if estado >= 144 and estado < 160 and z > 0 { suena[estado & 15] = true; }
+                    }
+                }
+            }
+            if j < pistas[k].fin { pistas[k].tic += numero(ref d, mut j); }
+            pistas[k].i = j;
+        }
+    }
+    let mut canales: List[U64] = [];
+    for c in 0..16 { if suena[c] { canales.push(c); } }
+    if canales.len() == 0 { return None; }
+    match sinte.abrir(salida) {
+        None => None,
+        Some(s) => {
+            let fin: U64 = t.to_i64();
+            let cola: U64 = salida;
+            Some(Partitura {
+                s: s, titulo: titulo, nota: nota, datos: d.copy(), cuando: cuando, que: que, largos: largos, canales: canales, pos: 0, siguiente: 0,
+                dura: fin + cola * 2,
+            })
+        },
+    }
+}
+
+fn manda(p: mut Partitura, x: U32) effects { extern, alloc } {
+    if x & 255 == 240 {
+        let k: U64 = x >> 8;
+        let desde = p.largos[k];
+        let mut m: List[U8] = [];
+        for i in 0..p.largos[k + 1] { let b = bytes.u8(ref p.datos, desde + i); if b < 128 { m.push(b); } }
+        sinte.largo(ref p.s, ref m);
+    } else {
+        sinte.manda(ref p.s, x & 255, (x >> 8) & 127, (x >> 16) & 127);
+    }
+}
+
+/// Suma `n` instantes de sonido a `sale`.
+pub fn rellena(p: mut Partitura, sale: mut List[F32], n: U64) effects { extern, alloc } requires sale.len() >= n * 2 "cada instante lleva dos números" {
+    let mut hecho: U64 = 0;
+    while hecho < n {
+        while p.siguiente < p.que.len() and p.cuando[p.siguiente] <= p.pos {
+            let x = p.que[p.siguiente];
+            p.siguiente += 1;
+            manda(mut p, x);
+        }
+        let mut k = n - hecho;
+        if p.siguiente < p.que.len() and p.cuando[p.siguiente] - p.pos < k { k = p.cuando[p.siguiente] - p.pos; }
+        sinte.suena(ref p.s, mut sale, hecho, k, 18000.0);
+        hecho += k;
+        p.pos += k;
+    }
+}
+
+/// Avanza sin sonar: manda todo menos las notas, para llegar con los instrumentos y los volúmenes puestos.
+pub fn avanza(p: mut Partitura, n: U64) effects { extern, alloc } {
+    let hasta = p.pos + n;
+    for c in 0..16 { sinte.manda(ref p.s, 176 + c, 123, 0); }
+    while p.siguiente < p.que.len() and p.cuando[p.siguiente] <= hasta {
+        let x = p.que[p.siguiente];
+        p.siguiente += 1;
+        if x & 224 != 128 { manda(mut p, x); }
+    }
+    p.pos = hasta;
+}

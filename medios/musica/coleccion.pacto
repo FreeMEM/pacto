@@ -85,8 +85,8 @@ pub fn apunta(leer: ref Key[FsRead], db: ref Db, ruta: ref Text) -> Result[Bool,
                 None => Ok(false),
                 Some(c) => {
                     let partes = de_carpetas(ref ruta);
-                    // El título de un AY es el de una de sus canciones; el nombre del juego está en el del fichero.
-                    let titulo = if c.titulo.trim() == "" or c.formato == "AY" { ultimo(ref ruta) } else { c.titulo.trim().copy() };
+                    // El título de un AY es el de una de sus canciones, y el de un MIDI, el de su primera pista: dice más el nombre del fichero.
+                    let titulo = if c.titulo.trim() == "" or c.formato == "AY" or c.formato == "MIDI" { ultimo(ref ruta) } else { c.titulo.trim().copy() };
                     let autor = if c.autor.trim() != "" { c.autor.trim().copy() } else { if partes.len() > 2 { partes[partes.len() - 2].copy() } else { "" } };
                     let maquina = if partes.len() > 1 { partes[0].copy() } else { "" };
                     let segundos = cancion.segundos(ref d, c.cual);

@@ -29,6 +29,8 @@ fn blanco() -> U32 { 4294967295 }
 
 fn color_de(formato: ref Text) -> U32 {
     if formato == "PSID" or formato == "RSID" { return 4286351103; }
+    if formato == "MIDI" { return 4294955345; }
+    if formato == "SAP" { return 4290809599; }
     if formato == "MOD" { return 4294937690; }
     if formato == "XM" or formato == "IT" or formato == "S3M" { return 4284007582; }
     if formato == "AY" or formato == "PT3" or formato == "PT2" or formato == "STP" { return 4294929270; }
@@ -39,6 +41,8 @@ fn alto_fila() -> I32 { 26 }
 fn ancho_lista() -> I32 { 440 }
 fn alto_cabeza() -> I32 { 96 }
 fn alto_pie() -> I32 { 104 }
+// Donde empieza la lista: debajo de las dos filas de pestañas.
+fn alto_lista() -> I32 { 118 }
 
 /// Los tres tamaños de letra de la ventana.
 pub type Letras {
@@ -221,6 +225,22 @@ fn pinta_corazon(l: mut Lienzo, x: I32, y: I32, color: U32) {
     }
 }
 
+/// Dónde va cada pestaña: tres números, su izquierda, su alto y su ancho.
+fn donde_pestanas(t: mut Letras, nombres: ref List[Text]) -> List[I32] effects { extern, alloc } {
+    let mut l: List[I32] = [];
+    let mut x: I32 = 22;
+    let mut y: I32 = 56;
+    for n in nombres {
+        let ancho = lienzo.mide(mut t.normal, ref n);
+        if x + ancho > ancho_lista() - 16 and x > 22 { x = 22; y += 28; }
+        l.push(x);
+        l.push(y);
+        l.push(ancho);
+        x += ancho + 18;
+    }
+    l
+}
+
 fn pinta_lista(l: mut Lienzo, t: mut Letras, a: ref App) effects { extern, alloc } {
     let an = ancho_lista();
     let al = l.al;
@@ -234,14 +254,15 @@ fn pinta_lista(l: mut Lienzo, t: mut Letras, a: ref App) effects { extern, alloc
         lienzo.caja(mut l, x + 1, 22, 2, 18, ambar());
     }
     // Las pestañas.
-    let mut x: I32 = 14;
+    let sitios = donde_pestanas(mut t, ref a.nombres);
     for i in 0..a.nombres.len() {
-        let ancho = lienzo.mide(mut t.normal, ref a.nombres[i]);
-        if i == a.pestana { lienzo.redonda(mut l, x - 5, 58, ancho + 10, 24, 12, realce(), 255); }
-        let _f = lienzo.escribe(mut l, mut t.normal, x, 75, ancho + 4, ref a.nombres[i], if i == a.pestana { ambar() } else { medio() });
-        x += ancho + 12;
+        let x = sitios[i * 3];
+        let y = sitios[i * 3 + 1];
+        let ancho = sitios[i * 3 + 2];
+        if i == a.pestana { lienzo.redonda(mut l, x - 8, y, ancho + 16, 24, 12, realce(), 255); }
+        let _f = lienzo.escribe(mut l, mut t.normal, x, y + 17, ancho + 4, ref a.nombres[i], if i == a.pestana { ambar() } else { medio() });
     }
-    let arriba = alto_cabeza();
+    let arriba = alto_lista();
     lienzo.recorta(mut l, 0, arriba, an, l.al - arriba - 28);
     let filas: U64 = mayor(0, (l.al - arriba - 28) / alto_fila() + 1);
     for k in 0..filas {
@@ -444,7 +465,7 @@ fn sin_ultima(t: ref Text) -> Text effects { alloc } {
     b.utf8().unwrap_or("")
 }
 
-fn filas_que_caben(al: I32) -> U64 { mayor(1, (al - alto_cabeza() - 28) / alto_fila()) }
+fn filas_que_caben(al: I32) -> U64 { mayor(1, (al - alto_lista() - 28) / alto_fila()) }
 
 /// Cambia el volumen, de 0 a 1.
 pub fn pon_volumen(a: mut App, s: ref Sonido, v: F32) effects { extern } {
@@ -515,16 +536,16 @@ fn tiempo_en(a: mut App, s: ref Sonido, x: I32, an: I32) effects { extern, alloc
 
 fn clic(a: mut App, t: mut Letras, x: I32, y: I32, veces: I32, an: I32, al: I32, leer: ref Key[FsRead], s: ref Sonido, db: ref Db) effects { extern, alloc, fs.read, fs.write } {
     if x < ancho_lista() {
-        if y >= alto_cabeza() and y < al - 28 {
-            let i = a.primera + ((y - alto_cabeza()) / alto_fila());
+        if y >= alto_lista() and y < al - 28 {
+            let i = a.primera + ((y - alto_lista()) / alto_fila());
             if i < a.fichas.len() { a.elegida = i; if veces >= 2 { toca_elegida(mut a, ref leer, ref s, ref db); } }
         }
-        if y >= 54 and y < 88 {
-            let mut cx: I32 = 14;
+        if y >= 54 and y < alto_lista() {
+            let sitios = donde_pestanas(mut t, ref a.nombres);
             for i in 0..a.nombres.len() {
-                let ancho = lienzo.mide(mut t.normal, ref a.nombres[i]);
-                if x >= cx - 6 and x < cx + ancho + 6 { a.pestana = i; }
-                cx += ancho + 12;
+                let cx = sitios[i * 3];
+                let cy = sitios[i * 3 + 1];
+                if x >= cx - 8 and x < cx + sitios[i * 3 + 2] + 8 and y >= cy and y < cy + 26 { a.pestana = i; }
             }
             a.elegida = 0;
             a.primera = 0;

@@ -39,7 +39,7 @@ fn ceros(n: U64) -> List[F32] effects { alloc } {
 }
 
 /// Abre una canción para tocarla. `cual` elige entre las del fichero; `segundos` es lo que dura, o 0 para averiguarlo.
-pub fn nuevo(datos: List[U8], cual: U64, segundos: U64, salida: U32) -> Option[Tocador] effects { alloc } {
+pub fn nuevo(datos: List[U8], cual: U64, segundos: U64, salida: U32) -> Option[Tocador] effects { extern, alloc } {
     match cancion.abre(ref datos, cual, salida) {
         None => None,
         Some(c) => {
@@ -54,7 +54,7 @@ pub fn nuevo(datos: List[U8], cual: U64, segundos: U64, salida: U32) -> Option[T
 }
 
 /// Añade a `fuera` los `n` instantes siguientes, estéreo.
-pub fn toca(t: mut Tocador, fuera: mut List[I16], n: U64) effects { alloc } {
+pub fn toca(t: mut Tocador, fuera: mut List[I16], n: U64) effects { extern, alloc } {
     let sigue_abajo: F32 = 0.99997;
     let mut hecho: U64 = 0;
     while hecho < n {
@@ -76,7 +76,7 @@ pub fn toca(t: mut Tocador, fuera: mut List[I16], n: U64) effects { alloc } {
 }
 
 /// Pide saltar a ese instante. Se llega llamando a `camina`.
-pub fn salta(t: mut Tocador, a: U64) effects { alloc } {
+pub fn salta(t: mut Tocador, a: U64) effects { extern, alloc } {
     if a < t.pos {
         match cancion.abre(ref t.datos, t.c.cual, t.salida) {
             Some(c) => { t.c = c; },
@@ -89,7 +89,7 @@ pub fn salta(t: mut Tocador, a: U64) effects { alloc } {
 }
 
 /// Anda un poco hacia el sitio pedido; da true cuando ha llegado.
-pub fn camina(t: mut Tocador) -> Bool {
+pub fn camina(t: mut Tocador) -> Bool effects { extern, alloc } {
     if t.pos >= t.meta { return true; }
     let falta = t.meta - t.pos;
     let n = if falta < 4096 { falta } else { 4096 };
