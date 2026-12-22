@@ -54,6 +54,7 @@ fn walk<'a>(b: &'a Bloque, out: &mut Vec<Nodo<'a>>) {
                 out.push(Nodo::Let(nombre, valor, pos.linea));
                 walk_e(valor, out);
             }
+            Stmt::Abre { valor, .. } => walk_e(valor, out),
             Stmt::Assign { destino, valor, .. } => {
                 walk_e(destino, out);
                 walk_e(valor, out);

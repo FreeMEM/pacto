@@ -247,6 +247,8 @@ pub enum TPatron {
 
 #[derive(Clone, Debug)]
 pub enum TStmt {
+    /// Abre un registro: de cada campo (su posición), la variable que se lo queda.
+    Abre(Vec<(usize, usize)>, TExpr),
     Let(usize, TExpr),
     Asigna(TExpr, TExpr, Pos),
     Devuelve(Option<TExpr>, Pos),
@@ -389,7 +391,7 @@ impl TExpr {
         let bloque = |b: &TBloque, f: &mut dyn FnMut(&TExpr)| {
             for s in &b.stmts {
                 match s {
-                    TStmt::Let(_, e) | TStmt::Expr(e) => f(e),
+                    TStmt::Let(_, e) | TStmt::Abre(_, e) | TStmt::Expr(e) => f(e),
                     TStmt::Asigna(d, v, _) => {
                         f(d);
                         f(v);
@@ -452,7 +454,7 @@ impl TExpr {
         let bloque = |b: &mut TBloque, f: &mut dyn FnMut(&mut TExpr)| {
             for s in &mut b.stmts {
                 match s {
-                    TStmt::Let(_, e) | TStmt::Expr(e) => f(e),
+                    TStmt::Let(_, e) | TStmt::Abre(_, e) | TStmt::Expr(e) => f(e),
                     TStmt::Asigna(d, v, _) => {
                         f(d);
                         f(v);
@@ -638,7 +640,7 @@ fn raiz(e: &Expr) -> Option<&str> {
 fn muta(e: &Expr, n: &str) -> bool {
     let en_bloque = |b: &Bloque| {
         b.stmts.iter().any(|s| match s {
-            Stmt::Let { valor, .. } => muta(valor, n),
+            Stmt::Let { valor, .. } | Stmt::Abre { valor, .. } => muta(valor, n),
             Stmt::Assign { destino, valor, .. } => raiz(destino) == Some(n) || muta(destino, n) || muta(valor, n),
             Stmt::Return { valor, .. } => valor.as_ref().is_some_and(|v| muta(v, n)),
             Stmt::Expr { expr, .. } => muta(expr, n),
@@ -1589,6 +1591,21 @@ impl<'p> Tipador<'p> {
                 let clase = if matches!(v.k, TK::Ref(_)) { Clase::Vista } else { Clase::Propia };
                 let id = self.declarar(nombre, ty, *mutable, clase, *pos);
                 TStmt::Let(id, v)
+            }
+            Stmt::Abre { tipo, campos, valor, .. } => {
+                let v = self.expr(valor, None, true, false);
+                let TN::Rec(r) = self.base(&v.ty) else {
+                    self.e0901(valor.pos, format!("no se puede saber qué {tipo} se abre aquí"));
+                    return TStmt::Expr(v);
+                };
+                let tipos = self.campos_de(&r);
+                let mut ids = Vec::new();
+                for c in campos {
+                    let Some(i) = tipos.iter().position(|(n, _)| *n == c.campo) else { continue };
+                    // `_` no se puede nombrar: su valor muere al acabar el bloque, como el de una variable sin usar.
+                    ids.push((i, self.declarar(c.var.as_deref().unwrap_or("_"), tipos[i].1.clone(), c.mutable, Clase::Propia, c.pos)));
+                }
+                TStmt::Abre(ids, v)
             }
             Stmt::Assign { destino, valor, pos } => {
                 let d = self.expr(destino, None, false, false);

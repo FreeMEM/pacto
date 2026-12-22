@@ -478,6 +478,16 @@ impl<'p> Interprete<'p> {
                 }
                 env.last_mut().unwrap().vars.insert(nombre.clone(), Lugar::Celda(celda(v)));
             }
+            Stmt::Abre { campos, valor, .. } => {
+                let v = self.eval(valor, env)?;
+                for c in campos {
+                    // El registro se ha entregado: nadie más ve sus campos.
+                    if let (Some(n), Valor::Rec(r)) = (&c.var, &v) {
+                        let x = r.borrow().campo(&c.campo).cloned().unwrap_or(Valor::Unit);
+                        env.last_mut().unwrap().vars.insert(n.clone(), Lugar::Celda(celda(x)));
+                    }
+                }
+            }
             Stmt::Assign { destino, valor, pos } => {
                 let mut v = self.eval(valor, env)?;
                 if matches!(valor.k, ExprK::Field { .. } | ExprK::Index { .. }) {

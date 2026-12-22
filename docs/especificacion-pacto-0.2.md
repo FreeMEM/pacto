@@ -311,6 +311,7 @@ Nada que no se copie solo (enteros, decimales, `Bool` y lo que solo los lleva) s
 - **Una vista no se guarda sin copiarla** (E0506). Para meterla en un registro, una variante o una lista, entregarla a un parámetro propio o devolverla, se escribe `.copy()` (o `.to_text()`, que en un texto hace lo mismo).
 - **No hay vista de un temporal** (E0507): `(a + b).trim()` no compila, porque el texto se liberaría con el trozo vivo. Se guarda antes en una variable. Un literal sí vale: está en memoria fija.
 - **Leer un campo que no se copia** donde se consume (un `let`, un argumento propio, un campo, `push`, `return`) lo mueve si el registro es una variable propia: el registro queda deshecho y usarlo después es E0501. Si el registro es prestado, es E0506, con dos arreglos: `let x = ref r.campo;` para leerlo, o `r.campo.copy()` para tener una copia propia.
+- **Abrir un registro** saca todos sus campos a la vez, sin copiar: `let Par { primero, mut segundo } = p;`. `campo: nombre` lo llama de otra forma y `campo: _` lo descarta. Se nombran todos (E0704) y el registro queda entregado.
 - **De una lista no se saca nada** (E0506): `let x = l[i];` con un elemento que no se copia no compila; `let x = ref l[i];` o `l[i].copy()`.
 - **`let x = ref lugar;`** guarda un préstamo de solo lectura. Mientras viva, el lugar no cambia.
 - **`for` y `match` no copian.** La variable de un `for` sobre una lista y lo que liga un `match` sobre un lugar son préstamos; si un brazo cambia lo que se mira, es E0505. Un `match` sobre lo que devuelve una llamada saca lo ligado sin copiarlo.
@@ -522,11 +523,13 @@ type       = "(" ")" | INT | IDENT [ "[" type { "," type } "]" ] ;   (* INT: el 
 
 block      = "{" { stmt } [ expr ] "}" ;
 stmt       = "let" [ "mut" ] IDENT [ ":" type ] "=" expr ";"
+           | "let" path "{" [ opened { "," opened } [ "," ] ] "}" "=" expr ";"   (* abre un registro *)
            | place ( "=" | "+=" | "-=" | "*=" | "+%=" | "-%=" | "*%=" | "&=" | "|=" | "^=" | "<<=" | ">>=" ) expr ";"
            | "return" [ expr ] ";"
            | "while" expr block
            | "for" IDENT "in" expr [ ".." expr ] block
            | expr ";" | if | match | block ;
+opened     = [ "mut" ] IDENT | IDENT ":" [ "mut" ] ( IDENT | "_" ) ;
 place      = IDENT { "." IDENT | "[" expr "]" } ;
 
 expr       = or ;

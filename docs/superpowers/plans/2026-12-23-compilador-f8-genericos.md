@@ -20,6 +20,11 @@ La sesión que hace los programas de medios la necesita más que los tamaños: s
 - [x] `comprobar`: `is_copy` dice que sí para ese `T`; E1404 en la llamada; `resumen` y `modelo` lo enseñan.
 - [x] Pruebas: `oro/genericos/copia.pacto` y `oro/genericos-mal/{e1404_no_se_copia,e0001_condicion,e0001_en_tipo}.pacto`.
 
+## Abrir registros (hecha)
+
+- [x] `let Par { primero, mut segundo: b, tercero: _ } = p;` en `sintaxis`, `comprobar`, `mir` y `ejecutar`.
+- [x] Pruebas: `oro/abrir/`, `oro/abrir-mal/` y `oro/externo/abrir.pacto` (un recurso de C se cierra una vez).
+
 ## F8.2: tamaños (`N: Size`)
 
 - [ ] `sintaxis`: `[T, N: Size]` en `type`, `enum` y `fn`; `N` como tamaño en `Array[T, N]`.
@@ -32,4 +37,4 @@ La sesión que hace los programas de medios la necesita más que los tamaños: s
 
 ## F8.3b: sumar y comparar un `T`
 
-Lleva su propio diseño. Antes conviene abrir registros (`let Par { primero, segundo } = p;`), que hoy no se puede.
+Lleva su propio diseño.

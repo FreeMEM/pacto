@@ -42,7 +42,22 @@ Moverlo, prestarlo (`ref`, `mut`), guardarlo en un registro, `List`, `Option` o 
 
 Un `T` se trata como un tipo que **no se copia**: usarlo dos veces es E0501 y sacarlo de un préstamo, E0506. Así la función vale también para un recurso de F7, que no se puede duplicar.
 
-**Lo que se nota al usarlo.** Pacto no deja sacar dos campos de un mismo registro sin copiar uno. Con tipos concretos se escribe `.copy()`; con un `T` no se puede, así que hoy no hay manera de dar la vuelta a un `Par[A, B]`. De un `Option` sí se saca, con `take()`. Lo arreglaría abrir un registro entero (`let Par { primero, segundo } = p;`), que vale para todo el lenguaje y es lo primero que conviene hacer después.
+### Abrir un registro
+
+Pacto no deja sacar dos campos de un mismo registro por separado: con el primero, el registro queda deshecho. Con tipos concretos se copiaba uno; con un `T` no se puede. Por eso hay una forma de sacarlos todos a la vez, que vale para cualquier registro:
+
+```
+fn da_la_vuelta[A, B](p: Par[A, B]) -> Par[B, A] {
+    let Par { primero, segundo } = p;
+    Par { primero: segundo, segundo: primero }
+}
+```
+
+- El registro se entrega (E0501 si se usa después) y cada campo queda en una variable. No copia ni reserva nada.
+- `primero: a` le da otro nombre, `mut primero` lo deja cambiar y `primero: _` lo descarta: muere al acabar el bloque.
+- **Se nombran todos los campos** (E0704). Si mañana el registro gana uno, el compilador avisa en cada sitio que lo abre.
+- Lo prestado no se abre (E0502), ni el elemento de una lista (E0506).
+- Solo un nivel y solo registros: para las enumeraciones está `match`.
 
 ### Las reglas
 

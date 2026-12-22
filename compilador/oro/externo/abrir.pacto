@@ -1,0 +1,37 @@
+module abrir level 1
+
+// Un recurso que se saca abriendo su registro se cierra una vez, y el que se descarta con `_`, también.
+extern "C" lib "prueba" {
+    type Caja drop caja_cierra;
+    fn caja_abre(v: I32) -> Option[Caja] effects { alloc };
+    fn caja_cierra(c: Caja) -> I32;
+    fn cajas_abiertas() -> I32;
+}
+
+type Par[A, B] { primero: A, segundo: B }
+
+fn abiertas() -> I32 effects { extern } {
+    unsafe "solo lee un contador" { cajas_abiertas() }
+}
+
+fn abre(v: I32) -> Par[Option[Caja], Text] effects { extern, alloc } {
+    Par { primero: unsafe "abre" { caja_abre(v) }, segundo: "caja" }
+}
+
+fn saca(p: Par[Option[Caja], Text]) -> Option[Caja] effects { extern } {
+    let Par { primero, segundo: _ } = p;
+    primero
+}
+
+fn deja(p: Par[Option[Caja], Text]) -> Text effects { extern } {
+    let Par { primero: _, segundo } = p;
+    segundo
+}
+
+/// Abre cajas, saca una y descarta otra.
+pub fn main(c: Key[Console]) -> () effects { extern, console.print, alloc } {
+    let x = saca(abre(1));
+    c.print(abiertas());
+    c.print(deja(abre(2)));
+    c.print(abiertas());
+}

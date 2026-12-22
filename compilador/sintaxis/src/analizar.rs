@@ -511,9 +511,46 @@ impl Parser {
         Ok(Bloque { stmts, cola, pos })
     }
 
+    /// Detrás de `let`: `Par {` o `texto.Par {`.
+    fn abre_registro(&self) -> bool {
+        let ident = |i: usize| matches!(self.peek(i).tk, Tk::Ident(_));
+        ident(0) && (self.peek(1).tk == Tk::P("{") || (self.peek(1).tk == Tk::P(".") && ident(2) && self.peek(3).tk == Tk::P("{")))
+    }
+
+    /// `Par { primero, mut segundo, tercero: c, cuarto: _ } = valor;`
+    fn abre(&mut self, pos: Pos) -> R<Stmt> {
+        let mut tipo = self.ident("un registro")?.0;
+        if self.eat_p(".").is_some() {
+            tipo = format!("{tipo}.{}", self.ident("un registro")?.0);
+        }
+        self.expect_p("{")?;
+        let mut campos = Vec::new();
+        while !self.at_p("}") {
+            let mut mutable = self.eat_kw("mut").is_some();
+            let (campo, pos) = self.ident("un campo")?;
+            let mut var = campo.clone();
+            if !mutable && self.eat_p(":").is_some() {
+                mutable = self.eat_kw("mut").is_some();
+                var = self.ident("un nombre")?.0;
+            }
+            campos.push(CampoAbierto { campo, var: (var != "_").then_some(var), mutable, pos });
+            if self.eat_p(",").is_none() {
+                break;
+            }
+        }
+        self.expect_p("}")?;
+        self.expect_p("=")?;
+        let valor = self.expr(false)?;
+        self.expect_p(";")?;
+        Ok(Stmt::Abre { tipo, campos, valor, pos })
+    }
+
     fn stmt(&mut self) -> R<Stmt> {
         let pos = self.cur().pos;
         if self.eat_kw("let").is_some() {
+            if self.abre_registro() {
+                return self.abre(pos);
+            }
             let mutable = self.eat_kw("mut").is_some();
             let nombre = self.ident("un nombre")?.0;
             let mut ann = None;

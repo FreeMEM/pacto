@@ -1,0 +1,80 @@
+module abrir level 1
+
+use util.cosas
+
+type Par[A, B] { primero: A, segundo: B }
+
+type Doble { izq: Par[Text, U64], der: Text }
+
+fn da_la_vuelta[A, B](p: Par[A, B]) -> Par[B, A] {
+    let Par { primero, segundo } = p;
+    Par { primero: segundo, segundo: primero }
+}
+
+/// Un campo se tira y el otro cambia.
+fn crece(p: Par[Text, List[I64]]) -> List[I64] effects { alloc } {
+    let Par { primero: _, mut segundo } = p;
+    segundo.push(9);
+    segundo
+}
+
+/// Lo abierto en una vuelta muere en ella.
+fn cuenta(n: U64) -> Text effects { alloc } {
+    let mut t = "".copy();
+    for i in 0..n {
+        let Par { primero: a, segundo: b } = Par { primero: "x".copy(), segundo: i.to_text() };
+        t = t + a + b;
+        let Par { primero: _, segundo: _ } = Par { primero: b, segundo: a };
+    }
+    t
+}
+
+/// Sale antes de usar lo que ha abierto.
+fn pronto(p: Par[Text, Text], ya: Bool) -> Text {
+    let Par { primero, segundo } = p;
+    if ya {
+        return primero;
+    }
+    segundo
+}
+
+/// También dentro de un `par for`.
+fn cuadrados(n: U64) -> List[U64] effects { alloc, par } {
+    let mut l: List[U64] = [];
+    for i in 0..n {
+        l.push(0);
+    }
+    par for i in 0..l.len() with mut l {
+        let Par { primero, segundo } = Par { primero: i, segundo: i };
+        l[i] = primero * segundo;
+    }
+    l
+}
+
+fn main(out: Key[Console]) effects { console.print, alloc, par } {
+    out.print(cuadrados(100)[99]);
+    let v = da_la_vuelta(Par { primero: "uno".copy(), segundo: [1, 2, 3] });
+    out.print(v.primero.len());
+    out.print(v.segundo);
+    let vuelta = da_la_vuelta(v);
+    out.print(vuelta.primero);
+    let l = crece(Par { primero: "fuera".copy(), segundo: [1, 2] });
+    out.print(l[2]);
+    out.print(cuenta(3));
+    out.print(pronto(Par { primero: "a".copy(), segundo: "b".copy() }, true));
+    out.print(pronto(Par { primero: "a".copy(), segundo: "b".copy() }, false));
+    // Un campo que es otro registro, sacado del suyo.
+    let d = Doble { izq: Par { primero: "dentro".copy(), segundo: 5 }, der: "der".copy() };
+    let Par { primero: mut t, segundo: n } = d.izq;
+    t = t + "!";
+    out.print(t);
+    out.print(n);
+    // De otro módulo.
+    let cosas.Ficha { nombre, notas } = cosas.Ficha { nombre: "ana".copy(), notas: ["a".copy(), "b".copy()] };
+    out.print(nombre);
+    out.print(notas.len());
+    // Todo números.
+    let Par { primero: x, segundo: y } = Par { primero: 1, segundo: 2.5 };
+    out.print(x);
+    out.print(y);
+}
