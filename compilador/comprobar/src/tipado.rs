@@ -98,6 +98,8 @@ pub enum TN {
     Recurso(String),
     /// Un puntero crudo de C, que puede ser nulo (F7).
     CPtr(Box<TN>),
+    /// Lo que vale un `N: Size` (F8) en una copia. No es el tipo de ningún valor.
+    Tam(u64),
 }
 
 impl TN {
@@ -117,13 +119,14 @@ impl TN {
             TN::Rec(n) | TN::Enum(n) | TN::Refin(n) | TN::Recurso(n) => n.clone(),
             TN::CPtr(a) => format!("CPtr[{}]", a.nombre()),
             TN::Key(k) => format!("Key[{k}]"),
+            TN::Tam(n) => n.to_string(),
         }
     }
 
     pub fn tiene_desconocido(&self) -> bool {
         match self {
             TN::Desconocido => true,
-            TN::List(a) | TN::Opt(a) | TN::CPtr(a) => a.tiene_desconocido(),
+            TN::List(a) | TN::Opt(a) | TN::CPtr(a) | TN::Array(a, _) => a.tiene_desconocido(),
             TN::Res(a, b) => a.tiene_desconocido() || b.tiene_desconocido(),
             // Una copia de un genérico (F8) sin terminar de deducir: `Par[U64, ?]`.
             TN::Rec(n) | TN::Enum(n) => n.contains('?'),
@@ -745,7 +748,7 @@ impl<'p> Tipador<'p> {
         }
         let dentro: Vec<TN> = match self.base(t) {
             TN::List(a) if pat.nombre == "List" => vec![*a],
-            TN::Array(a, _) if pat.nombre == "Array" => vec![*a],
+            TN::Array(a, n) if pat.nombre == "Array" => vec![*a, if n == 0 { TN::Desconocido } else { TN::Tam(n) }],
             TN::Opt(a) if pat.nombre == "Option" => vec![*a],
             TN::Res(a, b) if pat.nombre == "Result" => vec![*a, *b],
             TN::Rec(n) | TN::Enum(n) => match self.copias.borrow().get(&n) {
@@ -850,7 +853,13 @@ impl<'p> Tipador<'p> {
             "Text" => TN::Text,
             "()" => TN::Unit,
             "List" => lista(a(0)),
-            "Array" => TN::Array(Box::new(a(0)), t.args.get(1).and_then(|n| n.nombre.parse().ok()).unwrap_or(0)),
+            "Array" => {
+                let n = t.args.get(1).and_then(|n| match sub.get(&n.nombre) {
+                    Some(TN::Tam(v)) => Some(*v),
+                    _ => n.nombre.parse().ok(),
+                });
+                TN::Array(Box::new(a(0)), n.unwrap_or(0))
+            }
             "Option" => opt(a(0)),
             "Result" => res(a(0), a(1)),
             "Key" => TN::Key(t.args.first().map(|k| k.nombre.clone()).unwrap_or_default()),
@@ -1048,6 +1057,10 @@ impl<'p> Tipador<'p> {
             }
             ExprK::Var(n) => {
                 let Some(id) = self.buscar(n) else {
+                    if let Some(TN::Tam(v)) = self.sub.get(n) {
+                        let v = *v as i128;
+                        return self.mk(TK::Int(v), TN::Int(IntT { con_signo: false, bits: 64 }), pos);
+                    }
                     return self.mk(TK::Unit, TN::Desconocido, pos);
                 };
                 let l = &self.locales[id];

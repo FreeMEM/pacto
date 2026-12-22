@@ -119,6 +119,7 @@ type Percent = U32 where value <= 100
   - Al llamar o al construir no se escriben: se deducen de los valores y, si no basta, del tipo que se espera (`let c: Cola[F32] = vacia();`).
   - Un `T` se mueve, se presta y se guarda; no se copia, ni se compara, ni se opera, ni se escribe (E1402). La función se comprueba una vez, donde se define.
   - `fn llena[T: Copy](n: U64, v: T)` pide un tipo que se copia solo; dentro, ese `T` se copia. Con otro tipo, E1404. Solo en funciones.
+  - `fn suma[N: Size](a: ref Array[I64, N])` vale para un `Array` de cualquier tamaño. `N` sale de un parámetro (E1401) y dentro es un `U64` que no cambia. Solo en funciones.
   - Dentro de un genérico no se convierten números: `Par[U8, Text]` no es `Par[U64, Text]` (E0707). Un literal entero toma el tipo si cabe; uno con decimales es `F64`.
   - Un `T` no puede ser una llave (E0302). Si es un recurso de C y la función se lo queda, las dos declaran `extern`.
   - `pacto build` hace una copia por cada tipo usado: no cuesta nada al ejecutar.
@@ -512,7 +513,7 @@ fn         = "fn" IDENT [ "[" ( REGION | tparam ) { "," ( REGION | tparam ) } "]
 param      = IDENT ":" [ ( "ref" | "mut" ) [ "[" REGION "]" ] ] type ;
 effect     = IDENT [ "." IDENT ] ;                 (* alloc, console.print *)
                                                    (* entre corchetes, las regiones y luego los parámetros de tipo *)
-tparam     = IDENT [ ":" "Copy" ] ;
+tparam     = IDENT [ ":" ( "Copy" | "Size" ) ] ;
 params     = "[" IDENT { "," IDENT } "]" ;
 record     = "type" IDENT [ params ] "{" [ field { "," field } [ "," ] ] "}" ;
 refined    = "type" IDENT "=" type "where" expr ;
@@ -687,7 +688,7 @@ pacto modelo  programa.pacto [--comprobaciones]
 
 Límites conocidos:
 
-- **Genéricos con una sola condición, `Copy`.** No se puede pedir que un `T` se sume o se compare, ni que un tamaño sea un parámetro. Tampoco hay rasgos ni paquetes: los módulos de un programa están en su carpeta.
+- **Genéricos con una sola condición, `Copy`.** No se puede pedir que un `T` se sume o se compare, ni poner `Copy` o un tamaño (`N: Size`) en un `type`. Tampoco hay rasgos ni paquetes: los módulos de un programa están en su carpeta.
 - **El patio de juegos** solo tiene un archivo.
 - **Niveles 2 y 3** se aceptan pero funcionan como el 1.
 - **Sin `pacto fmt`.** El formato canónico está por hacer.

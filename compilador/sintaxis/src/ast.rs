@@ -170,6 +170,8 @@ pub struct Funcion {
     pub tipos: Vec<(String, Pos)>,
     /// De esos, los que piden un tipo que se copia: `fn f[T: Copy](...)`.
     pub se_copian: Vec<String>,
+    /// Y los que no son un tipo sino el tamaño de un `Array`: `fn f[N: Size](a: ref Array[U8, N])`.
+    pub tamanos: Vec<String>,
     pub ret: Tipo,
     /// `-> ref['a] T`: devuelve un préstamo de los parámetros de esa región.
     pub ret_region: Option<String>,

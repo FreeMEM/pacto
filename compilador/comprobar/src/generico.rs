@@ -79,6 +79,8 @@ impl<'a> Comprobador<'a> {
             let tipo_que_ya_esta = es_nombre_reservado(n) || n == "Array" || self.records.contains_key(n) || self.enums.contains_key(n)
                 || self.refined.contains_key(n) || self.recursos.contains(n);
             let usado = match it {
+                // Un tamaño, de un parámetro Array: de ahí sale su valor en cada llamada.
+                Item::Fn(f) if f.tamanos.contains(n) => f.params.iter().any(|p| p.tipo.nombre == "Array" && p.tipo.args.get(1).is_some_and(|a| a.nombre == *n)),
                 Item::Fn(f) => f.params.iter().map(|p| &p.tipo).chain([&f.ret]).any(|t| nombra(t, n)),
                 Item::Registro(r) => r.campos.iter().any(|c| nombra(&c.tipo, n)),
                 Item::Enum(e) => e.variantes.iter().flat_map(|v| &v.campos).any(|c| nombra(&c.tipo, n)),
@@ -89,6 +91,9 @@ impl<'a> Comprobador<'a> {
             } else if tipo_que_ya_esta {
                 self.err_con("E1401", "parametro_de_tipo", format!("'{n}' ya es un tipo: el parámetro necesita otro nombre"), *pos,
                              vec![Arreglo::nuevo("renombrar", "usa una letra, como T")]);
+            } else if !usado && matches!(it, Item::Fn(f) if f.tamanos.contains(n)) {
+                self.err_con("E1401", "parametro_de_tipo", format!("el tamaño '{n}' no es el de ningún parámetro Array de '{}': no se sabría cuánto vale", it.nombre()), *pos,
+                             vec![Arreglo::nuevo("recibir_array", format!("recibe un Array con ese tamaño: a: ref Array[U8, {n}]"))]);
             } else if !usado {
                 let donde = if matches!(it, Item::Fn(_)) { "la firma" } else { "ningún campo" };
                 self.err_con("E1401", "parametro_de_tipo", format!("el parámetro de tipo '{n}' no se usa en {donde} de '{}'", it.nombre()), *pos,
@@ -99,7 +104,7 @@ impl<'a> Comprobador<'a> {
     }
 
     pub(crate) fn es_param(&self, t: &T) -> bool {
-        t.as_ref().is_some_and(|x| x.args.is_empty() && self.tipos.iter().any(|p| p.0 == x.name))
+        t.as_ref().is_some_and(|x| x.args.is_empty() && self.tipos.iter().any(|p| p.0 == x.name) && !self.tamanos.contains(&x.name))
     }
 
     /// ¿Lleva dentro un parámetro de tipo de la función que se comprueba?

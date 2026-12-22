@@ -311,7 +311,7 @@ impl Resolver<'_> {
         self.tipos = it.tipos().iter().map(|t| t.0.clone()).collect();
         match it {
             Item::Fn(f) => {
-                self.locales.push(HashSet::new());
+                self.locales.push(f.tamanos.iter().cloned().collect());
                 for p in &mut f.params {
                     self.tipo(&mut p.tipo);
                     let (n, pos) = (p.nombre.clone(), p.pos);

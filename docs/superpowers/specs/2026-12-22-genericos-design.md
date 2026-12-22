@@ -1,6 +1,6 @@
 # Genéricos de usuario: diseño (F8)
 
-Fecha: 2026-12-22. Estado: F8.1 hecha, y de F8.3, `T: Copy`; el resto, propuesto. Sale del commit `e6231a7` de F7.1 (`2026-12-22-bibliotecas-externas-design.md`), así que su PR va apilado sobre el de F7.1.
+Fecha: 2026-12-22. Estado: F8.1 hecha, F8.2 en las funciones, y de F8.3, `T: Copy`; el resto, propuesto. Sale del commit `e6231a7` de F7.1 (`2026-12-22-bibliotecas-externas-design.md`), así que su PR va apilado sobre el de F7.1.
 
 Hoy solo son genéricos los tipos del sistema: `List`, `Array`, `Option`, `Result`. Un programa que necesita una cola de sonidos y otra de imágenes escribe la cola dos veces. Fases, cada una en su rama y su PR:
 
@@ -105,13 +105,17 @@ Un número equivocado de argumentos de tipo sigue siendo E0702, como en `List`.
 ## F8.2. Tamaños
 
 ```
-type Buf[N: Size] { datos: Array[F32, N], pos: U64 }
-fn suma[N: Size](a: ref Array[F32, N]) -> F32 { ... a.len() ... }
+fn suma[N: Size](a: ref Array[F32, N]) -> F32 { … for i in 0..N { … } }
+fn gira[T: Copy, N: Size](a: mut Array[T, N]) { … }
 ```
 
-`N` es un número mayor que 0 conocido al compilar. Se deduce igual que un tipo. Dentro vale como un `U64` constante, así que `demostrar.rs` puede quitar comprobaciones de índice en cada copia. Sin cuentas con `N` (`N + 1`) en esta fase.
+- `N` es un número mayor que 0 conocido al compilar. Se deduce en cada llamada, como un tipo, y cada tamaño usado tiene su copia (`suma[4]`).
+- **Sale de un parámetro**: alguno tiene que ser `Array[…, N]` (E1401). Así el intérprete lo sabe mirando el Array que llega.
+- Dentro se lee como un `U64` que no cambia (E0401) y es una constante en cada copia, así que `demostrar.rs` quita comprobaciones de índice.
+- Con él se declaran otros: `let r: Array[Bool, N] = Array.fill(false);`. Con una lista escrita no, porque el largo cambia (E0707).
+- No es un tipo (E0702). Sin cuentas en el tipo (`Array[T, N + 1]`); con el valor, las que se quiera.
 
-Es lo que la sesión de audio y vídeo prevé necesitar primero: tablas de onda, búferes de mezcla y la memoria de 64 KB. Es una previsión: aún no hay un programa que lo pida.
+**Falta** ponerlo en un `type` (`type Buf[N: Size] { datos: Array[F32, N] }`): el intérprete no sabría cuánto vale al construirlo. Nadie lo pide aún: los `Array` de los programas de medios tienen el tamaño fijo.
 
 ## Pruebas
 

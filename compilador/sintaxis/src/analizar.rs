@@ -321,7 +321,7 @@ impl Parser {
         let pos = self.expect_kw("fn")?;
         let nombre = self.ident("el nombre de la función")?.0;
         // `['a, 'b, A, B]`: las regiones y, detrás, los parámetros de tipo (F8).
-        let (mut regiones, mut tipos, mut se_copian) = (Vec::new(), Vec::new(), Vec::new());
+        let (mut regiones, mut tipos, mut se_copian, mut tamanos) = (Vec::new(), Vec::new(), Vec::new(), Vec::new());
         if self.eat_p("[").is_some() {
             loop {
                 let p = self.cur().pos;
@@ -331,10 +331,11 @@ impl Parser {
                     let t = self.ident("un parámetro de tipo")?;
                     if self.eat_p(":").is_some() {
                         let (c, cpos) = self.ident("una condición")?;
-                        if c != "Copy" {
-                            return Err(sintaxis(format!("no hay ninguna condición '{c}': un parámetro de tipo solo puede pedir 'Copy'"), cpos));
+                        match c.as_str() {
+                            "Copy" => se_copian.push(t.0.clone()),
+                            "Size" => tamanos.push(t.0.clone()),
+                            _ => return Err(sintaxis(format!("no hay ninguna condición '{c}': es 'T: Copy', un tipo que se copia, o 'N: Size', un tamaño"), cpos)),
                         }
-                        se_copian.push(t.0.clone());
                     }
                     tipos.push(t);
                 }
@@ -403,7 +404,7 @@ impl Parser {
             }
         }
         let cuerpo = Bloque { stmts: vec![], cola: None, pos };
-        Ok(Funcion { nombre, publica, params, regiones, tipos, se_copian, ret, ret_region, efectos, requires, ensures, cuerpo, doc: String::new(), pos })
+        Ok(Funcion { nombre, publica, params, regiones, tipos, se_copian, tamanos, ret, ret_region, efectos, requires, ensures, cuerpo, doc: String::new(), pos })
     }
 
     fn contrato(&mut self, pos: Pos) -> R<Contrato> {
@@ -440,7 +441,7 @@ impl Parser {
             loop {
                 v.push(self.ident("un parámetro de tipo")?);
                 if self.at_p(":") {
-                    return Err(sintaxis("las condiciones, como 'T: Copy', van en las funciones, no en los tipos", self.cur().pos));
+                    return Err(sintaxis("'T: Copy' y 'N: Size' van en las funciones, no en los tipos", self.cur().pos));
                 }
                 if self.eat_p(",").is_none() {
                     break;

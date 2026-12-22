@@ -1,0 +1,31 @@
+--- stdout
+--- stderr
+error[E1401] el tamaño 'N' no es el de ningún parámetro Array de 'ceros': no se sabría cuánto vale
+  --> compilador/oro/genericos-mal/e1401_tamano.pacto:4:10
+   | fn ceros[N: Size]() -> Array[U8, N] {
+   |          ^
+  arreglo: recibe un Array con ese tamaño: a: ref Array[U8, N]
+error[E0702] 'N' es un tamaño, no un tipo: va en Array[..., N]
+  --> compilador/oro/genericos-mal/e1401_tamano.pacto:10:39 (en tipo)
+   | fn tipo[N: Size](a: ref Array[U8, N], x: N) { }
+   |                                       ^
+error[E0401] 'N' no es mutable
+  --> compilador/oro/genericos-mal/e1401_tamano.pacto:13:43 (en cambia)
+   | fn cambia[N: Size](a: ref Array[U8, N]) { N = 3; }
+   |                                           ^
+  arreglo: declara 'let mut N'
+error[E0707] el tamaño N cambia en cada llamada: no se puede escribir la lista
+  --> compilador/oro/genericos-mal/e1401_tamano.pacto:17:27 (en lista)
+   |     let b: Array[U8, N] = [1, 2];
+   |                           ^
+  arreglo: usa Array.fill(v)
+error[E0707] 'b': se esperaba Array[U8, N] y llega Array[U8, M]
+  --> compilador/oro/genericos-mal/e1401_tamano.pacto:21:93 (en otro)
+   | fn otro[N: Size, M: Size](a: ref Array[U8, N], b: ref Array[U8, M]) -> U64 { iguales(ref a, ref b) }
+   |                                                                                             ^
+error[E0707] 'b': se esperaba Array[U8, 3] y llega Array[U8, 4]
+  --> compilador/oro/genericos-mal/e1401_tamano.pacto:28:28 (en main)
+   |     let c = iguales(ref a, ref b);
+   |                            ^
+--- código
+1

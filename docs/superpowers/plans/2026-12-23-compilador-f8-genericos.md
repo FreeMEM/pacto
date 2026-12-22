@@ -25,15 +25,17 @@ La sesión que hace los programas de medios la necesita más que los tamaños: s
 - [x] `let Par { primero, mut segundo: b, tercero: _ } = p;` en `sintaxis`, `comprobar`, `mir` y `ejecutar`.
 - [x] Pruebas: `oro/abrir/`, `oro/abrir-mal/` y `oro/externo/abrir.pacto` (un recurso de C se cierra una vez).
 
-## F8.2: tamaños (`N: Size`)
+## F8.2: tamaños en las funciones (hecha)
 
-- [ ] `sintaxis`: `[T, N: Size]` en `type`, `enum` y `fn`; `N` como tamaño en `Array[T, N]`.
-- [ ] `comprobar`: deducir `N` del tipo del array; `N` como `U64` de solo lectura en el cuerpo; error si no coincide.
-- [ ] `T: Copy` en un `type`, para guardar un `Array[T, N]` en un registro.
-- [ ] `tipado.rs`: `N` como parte del nombre de la copia (`suma[4]`).
-- [ ] `mir/src/demostrar.rs`: comprobar que un índice menor que `N` se demuestra en cada copia.
-- [ ] El intérprete: de dónde saca `N`, porque hoy no sabe de tipos.
-- [ ] Pruebas como en F8.1, con un búfer de audio.
+- [x] `sintaxis`: `fn f[T: Copy, N: Size]`; `N` como tamaño en `Array[T, N]`.
+- [x] `comprobar`: `N` sale del tipo de un parámetro (E1401 si no); dentro, un `U64` que no cambia.
+- [x] `tipado.rs`: `TN::Tam`, parte del nombre de la copia (`suma[4]`).
+- [x] `ejecutar`: `N` es el largo del Array que llega.
+- [x] Pruebas: `oro/genericos/tamanos.pacto`, `oro/genericos/tamano_fuera.pacto` y `oro/genericos-mal/e1401_tamano.pacto`.
+
+## F8.2b: tamaños y `T: Copy` en un `type`
+
+- [ ] `type Buf[T: Copy, N: Size] { datos: Array[T, N] }`, para un búfer circular en la pila. Cuando un programa lo pida.
 
 ## F8.3b: sumar y comparar un `T`
 

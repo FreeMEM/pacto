@@ -236,6 +236,9 @@ fn fn_model(f: &Funcion, fns: &Orden<String, &Funcion>) -> Map<String, Value> {
     // Solo si es genérica (F8).
     if !f.tipos.is_empty() {
         m.insert("parametros_de_tipo".into(), Value::Array(f.tipos.iter().map(|t| json!(t.0)).collect()));
+        if !f.tamanos.is_empty() {
+            m.insert("parametros_de_tamano".into(), json!(f.tamanos));
+        }
         if !f.se_copian.is_empty() {
             m.insert("parametros_que_se_copian".into(), json!(f.se_copian));
         }
