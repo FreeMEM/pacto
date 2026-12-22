@@ -114,7 +114,12 @@ type Percent = U32 where value <= 100
 - **Construcción.** `Expense { concept: "Café", cents: 180 }`, `Shape.Circle(10)`, `Percent(20)`.
 - **Desbordamiento comprobado.** Un entero que se sale del rango de su tipo detiene el programa con el error R0003; nunca da la vuelta en silencio.
 - **Refinados.** La condición tras `where` es pura y usa `value`. Se comprueba al construir el valor y al pasarlo por una frontera con tipo (parámetro, `let` anotado, campo, retorno); si falla, R0006.
-- **Genéricos.** Con corchetes: `List[Expense]`, `Result[(), IoError]`. En 0.2 solo los tipos del sistema son genéricos.
+- **Genéricos.** Con corchetes: `List[Expense]`, `Result[(), IoError]`. Un programa define los suyos con parámetros tras el nombre: `type Par[A, B] { primero: A, segundo: B }`, `enum Arbol[T] { … }`, `fn junta[A, B](a: A, b: B) -> Par[B, A] { … }` (en una función, detrás de las regiones: `fn f['a, T]`).
+  - Al llamar o al construir no se escriben: se deducen de los valores y, si no basta, del tipo que se espera (`let c: Cola[F32] = vacia();`).
+  - Un `T` se mueve, se presta y se guarda; no se copia, ni se compara, ni se opera, ni se escribe (E1402). La función se comprueba una vez, donde se define.
+  - Dentro de un genérico no se convierten números: `Par[U8, Text]` no es `Par[U64, Text]` (E0707). Un literal entero toma el tipo si cabe; uno con decimales es `F64`.
+  - Un `T` no puede ser una llave (E0302). Si es un recurso de C y la función se lo queda, las dos declaran `extern`.
+  - `pacto build` hace una copia por cada tipo usado: no cuesta nada al ejecutar.
 
 ## Funciones, expresiones y control de flujo
 
@@ -381,6 +386,7 @@ error[E0201] 'print' sobre una llave Console usa el efecto 'console.print', que 
 | E0901 | Tipo que no se puede saber (una lista vacía sin tipo, `Array.fill` sin el tipo escrito) |
 | E1101–E1106 | Módulos: no se encuentra, su nombre no es su ruta, algo que no es `pub`, ciclo, `main` fuera del archivo de entrada, nombre local que tapa un módulo |
 | E1201–E1204 | `par for`: cambiar algo de fuera, usar una posición que no es la de la vuelta, un efecto de fuera, salir del bucle |
+| E1401–E1403 | Genéricos: un parámetro de tipo repetido, sin usar o con el nombre de otro tipo; una operación que `T` no permite; copias sin fin (solo `pacto build`) |
 | W0201 | Avisos: efecto declarado que no se usa (W0201), función pública sin documentación (W0301) |
 | R0001–R0009 | En ejecución: `requires`, `ensures`, desbordamiento, índice fuera, división por cero, tipo refinado, llave denegada o ampliada, tipos incompatibles, recursión demasiado honda (más de 2000 llamadas anidadas) |
 
@@ -461,15 +467,17 @@ program    = "module" path [ "level" INT ] { item } ;
 path       = IDENT { "." IDENT } ;
 item       = [ "pub" ] ( fn | record | refined | enum ) ;
 
-fn         = "fn" IDENT [ "[" REGION { "," REGION } "]" ] "(" [ param { "," param } ] ")"
+fn         = "fn" IDENT [ "[" ( REGION | IDENT ) { "," ( REGION | IDENT ) } "]" ] "(" [ param { "," param } ] ")"
              [ "->" [ "ref" "[" REGION "]" ] type ]
              [ "effects" "{" [ effect { "," effect } ] "}" ]
              { ( "requires" | "ensures" ) expr [ STRING ] } block ;
 param      = IDENT ":" [ ( "ref" | "mut" ) [ "[" REGION "]" ] ] type ;
 effect     = IDENT [ "." IDENT ] ;                 (* alloc, console.print *)
-record     = "type" IDENT "{" [ field { "," field } [ "," ] ] "}" ;
+                                                   (* entre corchetes, las regiones y luego los parámetros de tipo *)
+params     = "[" IDENT { "," IDENT } "]" ;
+record     = "type" IDENT [ params ] "{" [ field { "," field } [ "," ] ] "}" ;
 refined    = "type" IDENT "=" type "where" expr ;
-enum       = "enum" IDENT "{" variant { "," variant } [ "," ] "}" ;
+enum       = "enum" IDENT [ params ] "{" variant { "," variant } [ "," ] "}" ;
 variant    = IDENT [ "(" field { "," field } ")" ] ;
 field      = IDENT ":" type ;
 type       = "(" ")" | INT | IDENT [ "[" type { "," type } "]" ] ;   (* INT: el tamaño de Array *)
@@ -634,7 +642,7 @@ pacto modelo  programa.pacto [--comprobaciones]
 
 Límites conocidos:
 
-- **Sin rasgos ni genéricos de usuario.** Ni paquetes: los módulos de un programa están en su carpeta.
+- **Genéricos sin condiciones.** No se puede pedir que un `T` se sume o se compare, ni que un tamaño sea un parámetro. Tampoco hay rasgos ni paquetes: los módulos de un programa están en su carpeta.
 - **El patio de juegos** solo tiene un archivo.
 - **Niveles 2 y 3** se aceptan pero funcionan como el 1.
 - **Sin `pacto fmt`.** El formato canónico está por hacer.
@@ -644,6 +652,6 @@ Límites conocidos:
 
 - ¿Los efectos deben admitir comodines, como `fs.*`, o siempre uno por uno? Uno por uno es más revisable; el comodín, más cómodo.
 - ¿Las palabras `result` y `value` deben estar reservadas en todo el lenguaje o solo dentro de contratos?
-- ¿Qué viene después: rasgos y genéricos de usuario, o pruebas por propiedades (nivel 2)?
+- ¿Qué viene después: condiciones sobre los parámetros de tipo, o pruebas por propiedades (nivel 2)?
 - ¿Un préstamo `mut` que se devuelve con región (`-> mut['a] T`)? Hoy solo se devuelven préstamos `ref`.
 - ¿`alloc` con presupuesto (`alloc(4096)`), para que PactoCode diga cuánta memoria puede llegar a reservar una función?

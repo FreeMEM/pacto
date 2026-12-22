@@ -1,0 +1,17 @@
+module e0201_generico level 1
+
+extern "C" lib "prueba" {
+    type Caja drop caja_cierra;
+    fn caja_abre(v: I32) -> Option[Caja];
+    fn caja_cierra(c: Caja) -> I32;
+}
+
+type Par[A, B] { primero: A, segundo: B }
+
+fn tira[T](x: T) {}
+
+fn main() effects { extern, alloc } {
+    tira(unsafe "abre" { caja_abre(1) });
+    let p = Par { primero: unsafe "abre" { caja_abre(1) }, segundo: "x" };
+    let q = p.copy();
+}

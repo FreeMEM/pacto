@@ -13,7 +13,7 @@ fn repo() -> PathBuf {
 
 /// Los programas de `oro/flotante`, `oro/vistas`, `oro/arrays` y `oro/modulos`, como rutas relativas al repositorio.
 fn programas() -> Vec<String> {
-    programas_de(&["flotante", "vistas", "arrays", "modulos", "par"])
+    programas_de(&["flotante", "vistas", "arrays", "modulos", "par", "genericos"])
 }
 
 /// Los programas (los `.pacto` de primer nivel; los de las subcarpetas son módulos que usan) de esas carpetas.
@@ -51,7 +51,7 @@ fn compara(programa: &str, o: &Output) -> Option<String> {
 #[test]
 fn interprete_da_lo_esperado() {
     // `oro/modulos-mal`: un programa por error de módulos (E1101–E1106), que no compila.
-    let fallos: Vec<String> = programas_de(&["flotante", "vistas", "arrays", "modulos", "modulos-mal", "par", "par-mal", "externo", "externo-mal"]).iter().filter_map(|p| {
+    let fallos: Vec<String> = programas_de(&["flotante", "vistas", "arrays", "modulos", "modulos-mal", "par", "par-mal", "genericos", "genericos-mal", "externo", "externo-mal"]).iter().filter_map(|p| {
         let o = Command::new(env!("CARGO_BIN_EXE_pacto")).args(["run", p]).env("PACTO_RT", biblioteca()).current_dir(repo()).output().unwrap();
         compara(p, &o)
     }).collect();
@@ -181,6 +181,13 @@ fn vigilado(ll: &str) -> String {
 fn par_sin_carreras() {
     let d = Path::new(env!("CARGO_TARGET_TMPDIR")).join("tsan");
     std::fs::create_dir_all(&d).unwrap();
+    // El reparto (`rt/src/par.rs`) está en la biblioteca de Rust, que ThreadSanitizer no ve por dentro: a veces toma por
+    // carrera que un hilo libere el trabajo, ya acabado, que reservó `pacto_par`. Solo se descarta eso.
+    let falso = |a: &str| {
+        let marcos: Vec<&str> = a.lines().map(str::trim).filter(|l| l.starts_with('#')).collect();
+        marcos.first().is_some_and(|m| m.starts_with("#0 free "))
+            && marcos.windows(2).any(|m| (m[0].starts_with("#0 malloc ") || m[0].starts_with("#0 calloc ")) && m[1].starts_with("#1 pacto_par "))
+    };
     let avisos = |nombre: &str, ll: &str| -> usize {
         let (f, bin) = (d.join(format!("{nombre}.ll")), d.join(nombre));
         std::fs::write(&f, vigilado(ll)).unwrap();
@@ -188,8 +195,8 @@ fn par_sin_carreras() {
             .arg("-o").arg(&bin).args(["-lm", "-ldl", "-lpthread"]).output().unwrap();
         assert!(o.status.success(), "clang: {}", String::from_utf8_lossy(&o.stderr));
         let o = Command::new(&bin).env("PACTO_HILOS", "8")
-            .env("TSAN_OPTIONS", "halt_on_error=1 symbolize=0 atexit_sleep_ms=50").current_dir(repo()).output().unwrap();
-        String::from_utf8_lossy(&o.stderr).matches("WARNING: ThreadSanitizer").count()
+            .env("TSAN_OPTIONS", "halt_on_error=0 atexit_sleep_ms=50").current_dir(repo()).output().unwrap();
+        String::from_utf8_lossy(&o.stderr).split("WARNING: ThreadSanitizer").skip(1).filter(|a| !falso(a)).count()
     };
     let ir = |p: &str| std::fs::read_to_string(construir(p, &["--emit-llvm"], ".ll")).unwrap();
     for p in programas_de(&["par"]) {
@@ -203,4 +210,41 @@ fn par_sin_carreras() {
         if l.contains("getelementptr i64, ptr") { format!("{}, i64 0\n", l.rsplit_once(", ").unwrap().0) } else { format!("{l}\n") }
     }).collect();
     assert_ne!(avisos("estropeado", &format!("{}{cuerpo}{}", &bien[..i], &bien[j..])), 0, "la prueba no ve una carrera de verdad");
+}
+
+/// Una genérica (F8) no cuesta nada: su copia es la misma LLVM IR que la función escrita a mano con esos tipos.
+#[test]
+fn generico_sin_coste() {
+    let d = Path::new(env!("CARGO_TARGET_TMPDIR")).join("genericos");
+    std::fs::create_dir_all(&d).unwrap();
+    let ir = |nombre: &str, tipos: &str| {
+        let p = d.join(format!("{nombre}.pacto"));
+        std::fs::write(&p, format!("module x level 1\n{tipos}\nfn main(out: Key[Console]) effects {{ console.print }} {{\n    let p = junta(7, \"a\");\n    out.print(p.primero);\n}}\n")).unwrap();
+        let o = d.join(format!("{nombre}.ll"));
+        let r = Command::new(env!("CARGO_BIN_EXE_pacto")).arg("build").arg(&p).arg("--emit-llvm").arg("-o").arg(&o).output().unwrap();
+        assert!(r.status.success(), "{}", String::from_utf8_lossy(&r.stderr));
+        let s = std::fs::read_to_string(o).unwrap().replace("[I64, Text]", "").replace("[Text, I64]", "");
+        let i = s.find("@\"p.junta\"(i64 %a0").unwrap();
+        s[i..i + s[i..].find("\n}").unwrap()].to_string()
+    };
+    let generica = ir("generica", "type Par[A, B] { primero: A, segundo: B }\nfn junta[A, B](a: A, b: B) -> Par[B, A] { Par { primero: b, segundo: a } }");
+    let a_mano = ir("a_mano", "type Par { primero: Text, segundo: I64 }\nfn junta(a: I64, b: Text) -> Par { Par { primero: b, segundo: a } }");
+    assert_eq!(generica, a_mano);
+}
+
+/// E1403: lo que pediría copias sin fin no compila (ni se queda colgado).
+#[test]
+fn copias_sin_fin() {
+    let d = Path::new(env!("CARGO_TARGET_TMPDIR")).join("genericos");
+    std::fs::create_dir_all(&d).unwrap();
+    for (nombre, cuerpo) in [
+        ("fn", "type Caja[T] { dentro: T }\nfn f[T](n: U64, x: T) -> U64 { if n == 0 { 0 } else { f(n - 1, Caja { dentro: x }) } }\nfn main() { let a = f(3, 1); }"),
+        ("tipo", "enum Caja[T] { Mas(x: List[Caja[Option[T]]]), Fin(x: T) }\nfn main() { let a = Caja.Fin(1); }"),
+    ] {
+        let p = d.join(format!("sin_fin_{nombre}.pacto"));
+        std::fs::write(&p, format!("module x level 1\n{cuerpo}\n")).unwrap();
+        let o = Command::new(env!("CARGO_BIN_EXE_pacto")).arg("build").arg(&p).arg("-o").arg(d.join("sin_fin")).output().unwrap();
+        let e = String::from_utf8_lossy(&o.stderr).to_string() + &String::from_utf8_lossy(&o.stdout);
+        assert!(o.status.code() == Some(1) && e.contains("E1403"), "{nombre}: {e}");
+    }
 }

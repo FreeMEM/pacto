@@ -1,6 +1,6 @@
 # Genéricos de usuario: diseño (F8)
 
-Fecha: 2026-12-22. Estado: propuesto, sin construir. Sale del commit `e6231a7` de F7.1 (`2026-12-22-bibliotecas-externas-design.md`), así que su PR va apilado sobre el de F7.1.
+Fecha: 2026-12-22. Estado: F8.1 hecha; F8.2 y F8.3, propuestas. Sale del commit `e6231a7` de F7.1 (`2026-12-22-bibliotecas-externas-design.md`), así que su PR va apilado sobre el de F7.1.
 
 Hoy solo son genéricos los tipos del sistema: `List`, `Array`, `Option`, `Result`. Un programa que necesita una cola de sonidos y otra de imágenes escribe la cola dos veces. Fases, cada una en su rama y su PR:
 
@@ -23,43 +23,44 @@ type Par[A, B] { primero: A, segundo: B }
 
 enum Arbol[T] { Hoja(valor: T), Vacio }
 
-fn da_la_vuelta[A, B](p: Par[A, B]) -> Par[B, A] {
-    Par { primero: p.segundo, segundo: p.primero }
+fn junta[A, B](a: A, b: B) -> Par[B, A] {
+    Par { primero: b, segundo: a }
 }
 
 fn cuantos[T](l: ref List[T]) -> U64 { l.len() }
 ```
 
 - Los parámetros van entre corchetes tras el nombre. En una función, después de las regiones: `fn f['a, T](x: ref['a] T) -> ref['a] T`.
-- **Al llamar no se escriben.** Se deducen de los argumentos: `da_la_vuelta(p)`. Si los argumentos no bastan, del tipo que se espera: `let c: Cola[I16] = vacia();`. Si tampoco, E1402, con la anotación como arreglo.
-- Un número sin tipo cuenta como `I64` y uno con decimales como `F64`, igual que hoy en `Some(3)`, salvo que otro argumento o el tipo esperado digan otra cosa.
+- **Al llamar no se escriben.** Se deducen de los argumentos: `junta(7, "siete")`. Si los argumentos no bastan, del tipo que se espera: `let c: Cola[I16] = vacia();`. Si tampoco, E0901 al compilar, como con `None`.
+- Un número sin tipo cuenta como `I64` y uno con decimales como `F64`, igual que hoy en `Some(3)`, salvo que otro argumento o el tipo esperado digan otro entero. Si no cabe en él, E0707.
+- **Dentro de un genérico no se convierte nada**: `Par[U8, Text]` no vale donde se pide `Par[U64, Text]`, y un decimal para `F32` se escribe con `.to_f32()`. El intérprete no sabe qué es `T`, y así da lo mismo que lo compilado.
 - Al construir un registro o una variante se deduce igual: `Par { primero: 1, segundo: "a" }`.
 
 ### Qué se puede hacer con un `T`
 
-Moverlo, prestarlo (`ref`, `mut`), guardarlo en un registro, `List`, `Option` o `Result`, y dejarlo morir. Nada más: ni operadores, ni `.copy()`, ni métodos, ni campos (E1403).
+Moverlo, prestarlo (`ref`, `mut`), guardarlo en un registro, `List`, `Option` o `Result`, y dejarlo morir. Nada más: ni operadores, ni `.copy()`, ni métodos, ni `match` con literales (E1402). Tampoco lo que copia o compara por dentro: `get`, `unwrap_or`, `contains`, `to_text`.
 
 Un `T` se trata como un tipo que **no se copia**: usarlo dos veces es E0501 y sacarlo de un préstamo, E0506. Así la función vale también para un recurso de F7, que no se puede duplicar.
 
+**Lo que se nota al usarlo.** Pacto no deja sacar dos campos de un mismo registro sin copiar uno. Con tipos concretos se escribe `.copy()`; con un `T` no se puede, así que hoy no hay manera de dar la vuelta a un `Par[A, B]`. De un `Option` sí se saca, con `take()`. Lo arreglaría abrir un registro entero (`let Par { primero, segundo } = p;`), que vale para todo el lenguaje y es lo primero que conviene hacer después.
+
 ### Las reglas
 
-1. **`T` nunca es una llave** ni contiene una (E1404). Si pudiera serlo, `Par[Key[Console], U64]` guardaría una llave.
+1. **`T` nunca es una llave** ni contiene una (E0302), ni un `CPtr` (E1303). Si pudiera serlo, `Par[Key[Console], U64]` guardaría una llave.
 2. **`T` no es un préstamo.** Los préstamos siguen saliendo solo por regiones.
 3. **Los nombres de los parámetros** no repiten un tipo que exista ni otro parámetro, y todos se usan en la firma o en los campos (E1401).
-4. **Una copia no puede pedir otra mayor sin fin.** `fn f[T](x: T) { f(Par { primero: x, … }) }` necesitaría infinitas copias: E1405 al pasar de 64 niveles de anidamiento.
+4. **Una copia no puede pedir otra mayor sin fin.** `fn f[T](x: T) { f(Caja { dentro: x }) }` necesitaría infinitas copias: E1403 al pasar de 64 niveles de anidamiento o de 4096 copias. Solo lo dice `pacto build`: el intérprete no hace copias.
 5. **`Array[T, N]` con `T` de parámetro no se admite en F8.1**: solo lleva tipos que se copian, y eso es una condición sobre `T` (F8.3).
 6. **`main` no es genérica**, ni lo son los refinados ni lo declarado en `extern`.
-7. **Los efectos no dependen de `T`**, con una excepción que hay que resolver: soltar un `T` que lleva un recurso de F7 llama a C, y eso pide `extern`. Se mira en cada uso: si el tipo concreto contiene un recurso, quien llama y la función genérica tienen que declarar `extern` (E0201 en la llamada). Es la única comprobación que no se hace en la definición.
+7. **Los efectos no dependen de `T`**, con una excepción que hay que resolver: soltar un `T` que lleva un recurso de F7 llama a C, y eso pide `extern`. Se mira en cada uso: si el tipo concreto contiene un recurso y la función se lo queda (no lo recibe con `ref`), quien llama y ella tienen que declarar `extern` (E0201 en la llamada). Es la única comprobación que no se hace en la definición. **Hueco:** si esa genérica se lo pasa a otra genérica, a la segunda no se le exige; quien lee la primera sí ve `extern`.
 
 ### Errores nuevos
 
 | Código | Cuándo |
 | --- | --- |
 | E1401 | Parámetro de tipo repetido, sin usar o con el nombre de otro tipo |
-| E1402 | No se puede deducir un tipo en una llamada |
-| E1403 | Operación que `T` no permite |
-| E1404 | Una llave en el lugar de `T` |
-| E1405 | Copias sin fin |
+| E1402 | Operación que `T` no permite |
+| E1403 | Copias sin fin |
 
 Un número equivocado de argumentos de tipo sigue siendo E0702, como en `List`.
 
@@ -67,9 +68,9 @@ Un número equivocado de argumentos de tipo sigue siendo E0702, como en `List`.
 
 1. **`sintaxis`**: `Funcion`, `Registro` y `Enumeracion` ganan `tipos: Vec<(String, Pos)>`. En `modulos.rs`, un parámetro no se completa con el nombre del módulo.
 2. **`comprobar`**, fichero nuevo `generico.rs`: sustituir parámetros en un tipo, casar un tipo con parámetros contra uno concreto y las reglas de arriba. Dentro del cuerpo, `T` es un `Ty` con su nombre, que `is_copy` da por no copiable. `x_call`, `x_recordlit`, `enum_ctor`, los campos y los patrones sustituyen antes de comparar.
-3. **`tipado.rs`**: aquí se hacen las copias. Una llamada deduce los tipos, da nombre a la copia (`da_la_vuelta[U64, Text]`) y la apunta en una cola; `tipar` la vacía. Los registros y las enumeraciones, igual: `TN::Rec("Par[U64, Text]")`.
-4. **`mir` y `llvm`** reciben un programa sin genéricos y no deberían cambiar: buscan registros y funciones por su nombre, y los símbolos de LLVM ya van entre comillas. Es lo primero que hay que comprobar.
-5. **`ejecutar`**: los valores llevan su propio tipo, así que el cuerpo corre tal cual. Hay que vigilar las fronteras: `check_value` y `a_tipo` miran el nombre del tipo (`F32`, `U8`, un refinado) y con `T` no harían nada. El valor ya pasó por ahí al entrar, salvo los literales: `Par { primero: 0.1, … }` donde se espera `Par[F32, …]` tiene que redondear igual que lo compilado.
+3. **`tipado.rs`**: aquí se hacen las copias. Una llamada deduce los tipos, da nombre a la copia (`junta[U64, Text]`) y la apunta en una cola; `tipar` la vacía. Los registros y las enumeraciones, igual: `TN::Rec("Par[U64, Text]")`.
+4. **`mir` y `llvm`** reciben un programa sin genéricos y no cambian, salvo para citar los nombres sin sus tipos en las trampas y al escribir un registro.
+5. **`ejecutar`** no cambia: los valores llevan su propio tipo y el cuerpo corre tal cual. Lo que no sabría hacer (redondear a `F32` o mirar si un literal cabe en `T`) lo cierra el comprobador antes.
 6. **`resumen` y `modelo`**: la función sale una vez, con sus parámetros. Los modelos de los programas de hoy no cambian. `--comprobaciones` y las trampas citan el nombre sin los tipos.
 
 ## F8.2. Tamaños
@@ -85,14 +86,13 @@ Es lo que la sesión de audio y vídeo prevé necesitar primero: tablas de onda,
 
 ## Pruebas
 
-- `oro/genericos/`: par, árbol, cola con listas, funciones que se llaman entre sí con tipos distintos, genéricos de otro módulo, `T` con `Text` dentro (se libera una vez) y `F32` con literales. Cada uno con su `.esperado`, y lo mismo en `run`, `build` y WASM.
+- `oro/genericos/`: registros, árbol, cola en otro módulo con dos tipos, funciones que se llaman entre sí, `T` con `Text` dentro y `F32`. Cada uno con su `.esperado`, en `run` y en `build`.
 - `oro/genericos-mal/`: un caso por error, y E0501 y E0506 sobre un `T`.
-- Un recurso de F7 dentro de `Par[Conexion, Text]`: se cierra una vez, `.copy()` no compila y sin `extern` tampoco.
-- Con `-fsanitize=address`: ni fugas ni dobles liberaciones.
-- **Sin coste**: la LLVM IR de `da_la_vuelta[U64, Text]` es la misma que la de la función escrita a mano, salvo los nombres.
+- `oro/externo/genericos.pacto`: un recurso de C dentro de un `Par` se cierra una vez, también con `-fsanitize=address`; `.copy()` no compila y sin `extern` tampoco.
+- **Sin coste**: la LLVM IR de `junta[I64, Text]` es la misma que la de la función escrita a mano, salvo los nombres (`generico_sin_coste`).
 - Los 63 casos del oro dan lo mismo, byte a byte.
 
-F8.1 está hecha cuando `ejemplos/cola.pacto` usa una misma cola con dos tipos y todo lo anterior pasa.
+F8.1 está hecha cuando `oro/genericos/colas.pacto` usa una misma cola con dos tipos y todo lo anterior pasa.
 
 ## Qué queda fuera
 

@@ -1,0 +1,35 @@
+module colas level 1
+
+use util.cola
+use util.cola.{Cola, mete}
+
+type Imagen { nombre: Text, ancho: U32 }
+
+fn suma(c: mut Cola[F32]) -> F64 effects { alloc } {
+    let mut t = 0.0;
+    while cola.cuantos(ref c) > 0 {
+        match cola.saca(mut c) {
+            Some(x) => { t = t + x.to_f64(); },
+            None => {},
+        }
+    }
+    t
+}
+
+fn main(out: Key[Console]) effects { alloc, console.print } {
+    let mut sonido: Cola[F32] = cola.vacia();
+    let mut i = 0;
+    while i < 4 {
+        mete(mut sonido, i.to_f32());
+        i = i + 1;
+    }
+    out.print(suma(mut sonido));
+    let mut video: Cola[Imagen] = cola.vacia();
+    mete(mut video, Imagen { nombre: "una", ancho: 640 });
+    mete(mut video, Imagen { nombre: "dos", ancho: 320 });
+    match cola.saca(mut video) {
+        Some(im) => out.print(im.nombre),
+        None => out.print("nada"),
+    }
+    out.print(cola.cuantos(ref video));
+}

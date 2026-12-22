@@ -63,6 +63,16 @@ pub struct Recurso {
 }
 
 impl Item {
+    /// Sus parámetros de tipo (F8).
+    pub fn tipos(&self) -> &[(String, Pos)] {
+        match self {
+            Item::Fn(x) => &x.tipos,
+            Item::Registro(x) => &x.tipos,
+            Item::Enum(x) => &x.tipos,
+            _ => &[],
+        }
+    }
+
     pub fn nombre(&self) -> &str {
         match self {
             Item::Fn(x) => &x.nombre,
@@ -156,6 +166,8 @@ pub struct Funcion {
     pub params: Vec<Param>,
     /// Las regiones que declara: `fn f['a, 'b](...)` (F3.3).
     pub regiones: Vec<(String, Pos)>,
+    /// Los parámetros de tipo: `fn f[A, B](...)` (F8), tras las regiones.
+    pub tipos: Vec<(String, Pos)>,
     pub ret: Tipo,
     /// `-> ref['a] T`: devuelve un préstamo de los parámetros de esa región.
     pub ret_region: Option<String>,
@@ -178,6 +190,8 @@ pub struct Campo {
 pub struct Registro {
     pub nombre: String,
     pub publica: bool,
+    /// `type Par[A, B] { ... }` (F8).
+    pub tipos: Vec<(String, Pos)>,
     pub campos: Vec<Campo>,
     pub pos: Pos,
 }
@@ -202,6 +216,8 @@ pub struct Variante {
 pub struct Enumeracion {
     pub nombre: String,
     pub publica: bool,
+    /// `enum Arbol[T] { ... }` (F8).
+    pub tipos: Vec<(String, Pos)>,
     pub variantes: Vec<Variante>,
     pub pos: Pos,
 }

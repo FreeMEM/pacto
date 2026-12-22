@@ -8,7 +8,8 @@
 use crate::tipos::{metodo_llave, preludio, Ty, T};
 use pacto_sintaxis::ast::*;
 use pacto_sintaxis::{fmt_expr, Arreglo, Diag, Pos};
-use std::collections::HashMap;
+use std::cell::RefCell;
+use std::collections::{BTreeMap, HashMap, HashSet, VecDeque};
 
 /// Un tipo de entero: con o sin signo y su anchura. 128 bits solo aparece por dentro, para comparar enteros de
 /// signo distinto sin perder nada.
@@ -121,6 +122,8 @@ impl TN {
             TN::Desconocido => true,
             TN::List(a) | TN::Opt(a) | TN::CPtr(a) => a.tiene_desconocido(),
             TN::Res(a, b) => a.tiene_desconocido() || b.tiene_desconocido(),
+            // Una copia de un genérico (F8) sin terminar de deducir: `Par[U64, ?]`.
+            TN::Rec(n) | TN::Enum(n) => n.contains('?'),
             _ => false,
         }
     }
@@ -538,6 +541,15 @@ impl TFuncion {
 struct Tipador<'p> {
     registros: HashMap<String, &'p Registro>,
     enums: HashMap<String, VariantesN>,
+    /// Las enumeraciones genéricas (F8); en `enums` están solo sus nombres.
+    enums_gen: HashMap<String, &'p Enumeracion>,
+    /// Lo que es cada parámetro de tipo en la copia que se está haciendo.
+    sub: Sub,
+    /// Las copias de registros y enumeraciones: `Par[U64, Text]` → (`Par`, [U64, Text]). Se apuntan al nombrarlas.
+    copias: RefCell<BTreeMap<String, (String, Vec<TN>)>>,
+    /// Las copias de funciones pedidas, y las que faltan por hacer.
+    pedidas: HashSet<String>,
+    pendientes: VecDeque<(String, &'p Funcion, Sub)>,
     refinados: HashMap<String, &'p Refinado>,
     fns: HashMap<String, &'p Funcion>,
     recursos: HashMap<String, String>,
@@ -547,6 +559,38 @@ struct Tipador<'p> {
     ret: TN,
     ret_prestado: bool,
     olds: Vec<(u32, TExpr)>,
+}
+
+/// Lo que es cada parámetro de tipo (F8).
+type Sub = HashMap<String, TN>;
+
+/// Tope de las copias de genéricos: una función que se llama a sí misma con un tipo cada vez mayor no acabaría.
+const MAX_COPIAS: usize = 4096;
+const MAX_ANIDADOS: usize = 64;
+
+/// ¿Es un valor que no fija su tipo (un literal, `None`, una lista vacía o algo hecho solo de ellos)? Se tipa después
+/// que los demás, cuando ya se sabe qué se espera.
+fn es_debil(e: &Expr) -> bool {
+    match &e.k {
+        ExprK::Var(n) => n == "None",
+        ExprK::List(v) => v.iter().all(es_debil),
+        ExprK::RecordLit { campos, .. } => campos.iter().all(|c| es_debil(&c.1)),
+        ExprK::Call { args, .. } => args.iter().all(|a| a.modo == Modo::Own && es_debil(&a.expr)),
+        // `Arbol.Hoja(3)` y `Arbol.Vacio`: lo que cuelga de un nombre de tipo.
+        ExprK::Method { recv, args, .. } => matches!(&recv.k, ExprK::Var(_)) && !args.is_empty() && args.iter().all(|a| es_debil(&a.expr)),
+        ExprK::Field { base, .. } => matches!(&base.k, ExprK::Var(_)),
+        _ => es_literal(e),
+    }
+}
+
+/// `f[U64, Text]` → `f`: el nombre de una copia sin sus tipos.
+pub fn sin_tipos(n: &str) -> &str {
+    n.split('[').next().unwrap_or(n)
+}
+
+fn nombre_copia(base: &str, args: &[TN]) -> String {
+    let a: Vec<String> = args.iter().map(|t| t.nombre()).collect();
+    format!("{base}[{}]", a.join(", "))
 }
 
 /// ¿Es un literal entero (o una cuenta solo de literales)? Toma su tipo del otro lado o del contexto.
@@ -624,7 +668,159 @@ fn caja(e: TExpr) -> Box<TExpr> {
 
 impl<'p> Tipador<'p> {
     fn tn(&self, t: &Tipo) -> TN {
-        let a = |i: usize| t.args.get(i).map(|x| self.tn(x)).unwrap_or(TN::Desconocido);
+        self.tn_con(t, &self.sub)
+    }
+
+    /// Los parámetros de un registro o una enumeración genéricos.
+    fn params_de(&self, n: &str) -> &'p [(String, Pos)] {
+        self.registros.get(n).map(|r| r.tipos.as_slice()).or_else(|| self.enums_gen.get(n).map(|e| e.tipos.as_slice())).unwrap_or(&[])
+    }
+
+    /// El tipo de una copia, que queda apuntada para sacarla al final.
+    fn copia_de(&self, base: &str, args: Vec<TN>) -> TN {
+        let n = nombre_copia(base, &args);
+        if !n.contains('?') {
+            self.copias.borrow_mut().entry(n.clone()).or_insert_with(|| (base.into(), args));
+        } else {
+            self.copias.borrow_mut().insert(n.clone(), (base.into(), args));
+        }
+        if self.registros.contains_key(base) { TN::Rec(n) } else { TN::Enum(n) }
+    }
+
+    /// `Par[U64, Text]` → A es U64 y B, Text. Vacío si el tipo no es una copia.
+    fn sub_de(&self, n: &str) -> Sub {
+        let c = self.copias.borrow();
+        let Some((base, args)) = c.get(n) else { return Sub::new() };
+        self.params_de(base).iter().map(|p| p.0.clone()).zip(args.iter().cloned()).collect()
+    }
+
+    /// Los campos de un registro, con sus tipos ya concretos.
+    fn campos_de(&self, n: &str) -> Vec<(String, TN)> {
+        let sub = self.sub_de(n);
+        self.registros[sin_tipos(n)].campos.iter().map(|c| (c.nombre.clone(), self.tn_con(&c.tipo, &sub))).collect()
+    }
+
+    /// Las variantes de una enumeración, con los tipos de sus campos ya concretos.
+    fn variantes_de(&self, n: &str) -> VariantesN {
+        let Some(e) = self.enums_gen.get(sin_tipos(n)) else { return self.enums[n].clone() };
+        let sub = self.sub_de(n);
+        e.variantes.iter().map(|v| (v.nombre.clone(), v.campos.iter().map(|c| (c.nombre.clone(), self.tn_con(&c.tipo, &sub))).collect())).collect()
+    }
+
+    /// Apunta en `sol` lo que dice un valor de tipo `t` de los parámetros que hay en `pat`.
+    fn casar(&self, pat: &Tipo, t: &TN, params: &[(String, Pos)], sol: &mut Sub) {
+        if pat.args.is_empty() {
+            if params.iter().any(|p| p.0 == pat.nombre) && *t != TN::Never {
+                let nuevo = match sol.get(&pat.nombre) {
+                    Some(v) if !v.tiene_desconocido() || t.tiene_desconocido() => return,
+                    _ => t.clone(),
+                };
+                sol.insert(pat.nombre.clone(), nuevo);
+            }
+            return;
+        }
+        let dentro: Vec<TN> = match self.base(t) {
+            TN::List(a) if pat.nombre == "List" => vec![*a],
+            TN::Array(a, _) if pat.nombre == "Array" => vec![*a],
+            TN::Opt(a) if pat.nombre == "Option" => vec![*a],
+            TN::Res(a, b) if pat.nombre == "Result" => vec![*a, *b],
+            TN::Rec(n) | TN::Enum(n) => match self.copias.borrow().get(&n) {
+                Some((b, args)) if *b == pat.nombre => args.clone(),
+                _ => return,
+            },
+            _ => return,
+        };
+        for (p, x) in pat.args.iter().zip(&dentro) {
+            self.casar(p, x, params, sol);
+        }
+    }
+
+    /// Tipa los valores que van a los sitios `pats` de un genérico, deduciendo sus parámetros: primero los que dicen su
+    /// tipo; luego lo que se espera (`casa_esp`), y al final los literales y los vacíos. `pos_conv`: dónde falla una
+    /// conversión, si no es en el propio valor.
+    fn valores_genericos(&mut self, exprs: &[&Expr], pats: &[(Modo, &Tipo)], params: &[(String, Pos)], sol: &mut Sub,
+                         pos_conv: Option<Pos>, casa_esp: &dyn Fn(&Self, &mut Sub)) -> Vec<TExpr> {
+        let mut out: Vec<Option<TExpr>> = exprs.iter().map(|_| None).collect();
+        for debiles in [false, true] {
+            if debiles {
+                casa_esp(self, sol);
+            }
+            for (i, (e, (modo, pat))) in exprs.iter().zip(pats).enumerate() {
+                if es_debil(e) != debiles {
+                    continue;
+                }
+                let con = self.con_huecos(params, sol);
+                let quiere = self.tn_con(pat, &con);
+                let own = *modo == Modo::Own;
+                let x = self.expr(e, if own && quiere != TN::Desconocido { Some(&quiere) } else { None }, own, false);
+                self.casar(pat, &x.ty, params, sol);
+                out[i] = Some(x);
+            }
+        }
+        let con = self.con_huecos(params, sol);
+        out.into_iter().flatten().zip(pats).map(|(x, (modo, pat))| {
+            let pt = self.tn_con(pat, &con);
+            let pos = x.pos;
+            if *modo == Modo::Own {
+                return self.coercer(x, &pt, pos_conv.unwrap_or(pos));
+            }
+            if self.base(&x.ty) != self.base(&pt) {
+                self.e0901(pos, format!("no puedo prestar {} donde se pide {}: usa el mismo tipo", x.ty.nombre(), pt.nombre()));
+            }
+            x
+        }).collect()
+    }
+
+    fn con_huecos(&self, params: &[(String, Pos)], sol: &Sub) -> Sub {
+        params.iter().map(|p| (p.0.clone(), sol.get(&p.0).cloned().unwrap_or(TN::Desconocido))).collect()
+    }
+
+    /// Una copia de una función: la pide si es la primera vez y da su nombre.
+    fn pedir_copia(&mut self, f: &'p Funcion, sol: Sub, pos: Pos) -> String {
+        let args: Vec<TN> = f.tipos.iter().map(|p| sol[&p.0].clone()).collect();
+        let n = nombre_copia(&f.nombre, &args);
+        if n.contains('?') || self.pedidas.contains(&n) {
+            return n;
+        }
+        if self.sin_fin(&n, self.pedidas.len()) {
+            self.e1403(&f.nombre, pos);
+            return n;
+        }
+        self.pedidas.insert(n.clone());
+        self.pendientes.push_back((n.clone(), f, sol));
+        n
+    }
+
+    fn sin_fin(&self, n: &str, cuantas: usize) -> bool {
+        let mut hondo = 0usize;
+        let mut max = 0;
+        for c in n.chars() {
+            match c {
+                '[' => hondo += 1,
+                ']' => hondo = hondo.saturating_sub(1),
+                _ => {}
+            }
+            max = max.max(hondo);
+        }
+        cuantas >= MAX_COPIAS || max > MAX_ANIDADOS || n.len() > 1 << 16
+    }
+
+    fn e1403(&mut self, n: &str, pos: Pos) {
+        if !self.errores.iter().any(|d| d.codigo == "E1403") {
+            self.errores.push(Diag::nuevo("E1403", "copias_sin_fin",
+                format!("'{n}' se usa a sí mismo con un tipo cada vez mayor: harían falta infinitas copias"), pos)
+                .con(vec![Arreglo::nuevo("mismo_tipo", "úsalo dentro con los mismos parámetros con los que se declara")]));
+        }
+    }
+
+    fn tn_con(&self, t: &Tipo, sub: &Sub) -> TN {
+        if t.args.is_empty() && let Some(x) = sub.get(&t.nombre) {
+            return x.clone();
+        }
+        let a = |i: usize| t.args.get(i).map(|x| self.tn_con(x, sub)).unwrap_or(TN::Desconocido);
+        if !self.params_de(&t.nombre).is_empty() {
+            return self.copia_de(&t.nombre, (0..t.args.len()).map(a).collect());
+        }
         match t.nombre.as_str() {
             "Bool" => TN::Bool,
             "Text" => TN::Text,
@@ -687,7 +883,7 @@ impl<'p> Tipador<'p> {
         match t {
             TN::Int(_) | TN::Float(_) | TN::Bool | TN::Unit | TN::Never | TN::Desconocido | TN::CPtr(_) => true,
             TN::Refin(_) => self.es_copia(&self.base(t)),
-            TN::Enum(n) => self.enums[n].iter().all(|(_, f)| f.is_empty()),
+            TN::Enum(n) => self.variantes_de(n).iter().all(|(_, f)| f.is_empty()),
             TN::Opt(a) => self.es_copia(a),
             TN::Res(a, b) => self.es_copia(a) && self.es_copia(b),
             _ => false,
@@ -899,14 +1095,13 @@ impl<'p> Tipador<'p> {
                     && self.enums.contains_key(b)
                     && self.buscar(b).is_none()
                 {
-                    let idx = self.enums[b].iter().position(|(v, _)| v == nombre).unwrap_or(0);
-                    return self.mk(TK::Variante(idx, vec![]), TN::Enum(b.clone()), pos);
+                    return self.constructor(b, nombre, &[], esp, pos);
                 }
                 let b = self.expr(base, None, false, false);
                 let TN::Rec(r) = self.base(&b.ty) else { return self.mk(TK::Unit, TN::Desconocido, pos) };
-                let rec = self.registros[&r];
-                let idx = rec.campos.iter().position(|c| &c.nombre == nombre).unwrap_or(0);
-                let ty = self.tn(&rec.campos[idx].tipo);
+                let campos = self.campos_de(&r);
+                let idx = campos.iter().position(|c| &c.0 == nombre).unwrap_or(0);
+                let ty = campos[idx].1.clone();
                 self.mk(TK::Campo(caja(b), idx), ty, pos)
             }
             ExprK::Index { base, idx } => {
@@ -931,6 +1126,15 @@ impl<'p> Tipador<'p> {
             }
             ExprK::RecordLit { nombre, campos } => {
                 let rec = self.registros[nombre];
+                if !rec.tipos.is_empty() {
+                    let idx: Vec<usize> = campos.iter().map(|(n, _, _)| rec.campos.iter().position(|c| &c.nombre == n).unwrap_or(0)).collect();
+                    let exprs: Vec<&Expr> = campos.iter().map(|c| &c.1).collect();
+                    let pats: Vec<(Modo, &Tipo)> = idx.iter().map(|i| (Modo::Own, &rec.campos[*i].tipo)).collect();
+                    let mut sol = Sub::new();
+                    let xs = self.valores_genericos(&exprs, &pats, &rec.tipos, &mut sol, None, &|s, sol| s.casar_copia(nombre, esp, sol));
+                    let ty = self.copia_de(nombre, rec.tipos.iter().map(|p| sol.get(&p.0).cloned().unwrap_or(TN::Desconocido)).collect());
+                    return self.mk(TK::Registro(ty.nombre(), idx.into_iter().zip(xs).collect()), ty, pos);
+                }
                 let mut v = Vec::new();
                 for (fname, fe, _) in campos {
                     let idx = rec.campos.iter().position(|c| &c.nombre == fname).unwrap_or(0);
@@ -1061,12 +1265,33 @@ impl<'p> Tipador<'p> {
     }
 
     fn variante_de(&self, enumeracion: &str, nombre: &str) -> Option<(usize, Vec<TN>)> {
-        let vs = self.enums.get(enumeracion)?;
+        let vs = self.enums.contains_key(sin_tipos(enumeracion)).then(|| self.variantes_de(enumeracion))?;
         let i = vs.iter().position(|(v, _)| v == nombre)?;
         Some((i, vs[i].1.iter().map(|(_, t)| t.clone()).collect()))
     }
 
-    fn constructor(&mut self, en: &str, nombre: &str, args: &[Arg], pos: Pos) -> TExpr {
+    /// Lo que dice el tipo esperado de los parámetros de un registro o una enumeración.
+    fn casar_copia(&self, base: &str, esp: Option<&TN>, sol: &mut Sub) {
+        let Some(TN::Rec(n) | TN::Enum(n)) = esp.map(|t| self.base(t)) else { return };
+        if sin_tipos(&n) == base {
+            for (p, t) in self.sub_de(&n) {
+                if sol.get(&p).is_none_or(|v| v.tiene_desconocido()) {
+                    sol.insert(p, t);
+                }
+            }
+        }
+    }
+
+    fn constructor(&mut self, en: &str, nombre: &str, args: &[Arg], esp: Option<&TN>, pos: Pos) -> TExpr {
+        if let Some(e) = self.enums_gen.get(en).copied() {
+            let idx = e.variantes.iter().position(|v| v.nombre == nombre).unwrap_or(0);
+            let exprs: Vec<&Expr> = args.iter().map(|a| &a.expr).collect();
+            let pats: Vec<(Modo, &Tipo)> = e.variantes[idx].campos.iter().map(|c| (Modo::Own, &c.tipo)).collect();
+            let mut sol = Sub::new();
+            let xs = self.valores_genericos(&exprs, &pats, &e.tipos, &mut sol, Some(pos), &|s, sol| s.casar_copia(en, esp, sol));
+            let ty = self.copia_de(en, e.tipos.iter().map(|p| sol.get(&p.0).cloned().unwrap_or(TN::Desconocido)).collect());
+            return self.mk(TK::Variante(idx, xs), ty, pos);
+        }
         let (idx, campos) = self.variante_de(en, nombre).unwrap_or((0, vec![]));
         let mut v = Vec::new();
         for (a, ft) in args.iter().zip(&campos) {
@@ -1081,7 +1306,7 @@ impl<'p> Tipador<'p> {
             && let ExprK::Var(b) = &base.k
             && self.enums.contains_key(b)
         {
-            return self.constructor(b, nombre, args, pos);
+            return self.constructor(b, nombre, args, esp, pos);
         }
         let ExprK::Var(name) = &callee.k else { return self.mk(TK::Unit, TN::Desconocido, pos) };
         match name.as_str() {
@@ -1116,6 +1341,24 @@ impl<'p> Tipador<'p> {
             return self.coercer(x, &TN::Refin(name.clone()), pos);
         }
         let Some(f) = self.fns.get(name).copied() else { return self.mk(TK::Unit, TN::Desconocido, pos) };
+        if !f.tipos.is_empty() {
+            let exprs: Vec<&Expr> = args.iter().map(|a| &a.expr).collect();
+            let pats: Vec<(Modo, &Tipo)> = f.params.iter().map(|p| (p.modo, &p.tipo)).collect();
+            let mut sol = Sub::new();
+            let xs = self.valores_genericos(&exprs, &pats, &f.tipos, &mut sol, Some(pos), &|s, sol| {
+                if let Some(t) = esp {
+                    s.casar(&f.ret, t, &f.tipos, sol);
+                }
+            });
+            let sol = self.con_huecos(&f.tipos, &sol);
+            let ret = self.tn_con(&f.ret, &sol);
+            if let Some((p, _)) = f.tipos.iter().find(|p| sol[&p.0].tiene_desconocido()) {
+                self.e0901(pos, format!("no sé qué es '{p}' en esta llamada a '{name}': anótalo"));
+            }
+            let n = self.pedir_copia(f, sol, pos);
+            let v = xs.into_iter().zip(&f.params).map(|(e, p)| TArg { modo: p.modo, e }).collect();
+            return self.mk(TK::Llamada(n, v), ret, pos);
+        }
         let mut v = Vec::new();
         for (a, p) in args.iter().zip(&f.params) {
             let pt = self.tn(&p.tipo);
@@ -1139,7 +1382,7 @@ impl<'p> Tipador<'p> {
             && self.enums.contains_key(b)
             && self.buscar(b).is_none()
         {
-            return self.constructor(b, nombre, args, pos);
+            return self.constructor(b, nombre, args, esp, pos);
         }
         if let ExprK::Var(b) = &recv.k
             && self.buscar(b).is_none()
@@ -1237,14 +1480,14 @@ impl<'p> Tipador<'p> {
             PatronK::Wild => TPatron::Comodin,
             PatronK::Bind(n) => TPatron::Liga(self.declarar(n, t.clone(), false, if copia { Clase::Propia } else { Clase::Vista }, p.pos)),
             PatronK::Lit(l) => TPatron::Lit(l.clone()),
-            PatronK::Variant { enumeracion, nombre, subs } => {
+            PatronK::Variant { nombre, subs, .. } => {
                 let bt = self.base(t);
                 let (idx, campos) = match (&bt, nombre.as_str()) {
                     (TN::Opt(a), "Some") => (1, vec![(**a).clone()]),
                     (TN::Opt(_), _) => (0, vec![]),
                     (TN::Res(a, _), "Ok") => (0, vec![(**a).clone()]),
                     (TN::Res(_, b), _) => (1, vec![(**b).clone()]),
-                    (TN::Enum(en), _) => self.variante_de(enumeracion.as_deref().unwrap_or(en), nombre).unwrap_or((0, vec![])),
+                    (TN::Enum(en), _) => self.variante_de(en, nombre).unwrap_or((0, vec![])),
                     _ => (0, vec![]),
                 };
                 let subs = subs.iter().zip(&campos).map(|(s, ft)| self.patron(s, ft, copia)).collect();
@@ -1295,7 +1538,7 @@ impl<'p> Tipador<'p> {
                 };
                 // Lo que devuelve como puntero una función con región, también se guarda como préstamo.
                 let v = match &v.k {
-                    TK::Llamada(n, _) if self.fns.get(n).is_some_and(|f| f.ret_region.is_some()) && self.base(&v.ty) != TN::Text => {
+                    TK::Llamada(n, _) if self.fns.get(sin_tipos(n)).is_some_and(|f| f.ret_region.is_some()) && self.base(&v.ty) != TN::Text => {
                         TExpr { k: TK::Ref(caja(v.clone())), ..v }
                     }
                     _ => v,
@@ -1388,6 +1631,11 @@ pub fn tipar(p: &Programa) -> Result<TPrograma, Vec<Diag>> {
     let mut t = Tipador {
         registros: HashMap::new(),
         enums: HashMap::new(),
+        enums_gen: HashMap::new(),
+        sub: Sub::new(),
+        copias: RefCell::new(BTreeMap::new()),
+        pedidas: HashSet::new(),
+        pendientes: VecDeque::new(),
         refinados: HashMap::new(),
         fns: HashMap::new(),
         recursos: HashMap::new(),
@@ -1417,6 +1665,9 @@ pub fn tipar(p: &Programa) -> Result<TPrograma, Vec<Diag>> {
             }
             Item::Enum(e) => {
                 t.enums.insert(e.nombre.clone(), vec![]);
+                if !e.tipos.is_empty() {
+                    t.enums_gen.insert(e.nombre.clone(), e);
+                }
             }
         }
     }
@@ -1430,7 +1681,7 @@ pub fn tipar(p: &Programa) -> Result<TPrograma, Vec<Diag>> {
         enums.push((n, vs));
     }
     for it in &p.items {
-        if let Item::Enum(e) = it {
+        if let Item::Enum(e) = it && e.tipos.is_empty() {
             let vs = e.variantes.iter().map(|v| (v.nombre.clone(), v.campos.iter().map(|c| (c.nombre.clone(), t.tn(&c.tipo))).collect())).collect();
             enums.push((e.nombre.clone(), vs));
         }
@@ -1451,17 +1702,47 @@ pub fn tipar(p: &Programa) -> Result<TPrograma, Vec<Diag>> {
     }
     let mut funciones = Vec::new();
     for it in &p.items {
-        if let Item::Fn(f) = it {
+        if let Item::Fn(f) = it && f.tipos.is_empty() {
             funciones.push(t.funcion(f));
         }
     }
+    // Las copias de las genéricas, que al tiparse pueden pedir otras.
+    while let Some((n, f, sub)) = t.pendientes.pop_front() {
+        t.sub = sub;
+        let mut tf = t.funcion(f);
+        tf.nombre = n;
+        funciones.push(tf);
+    }
+    t.sub = Sub::new();
     if !t.errores.is_empty() {
         return Err(t.errores);
     }
-    let registros = p.items.iter().filter_map(|i| match i {
-        Item::Registro(r) => Some((r.nombre.clone(), r.campos.iter().map(|c| (c.nombre.clone(), t.tn(&c.tipo))).collect())),
+    let mut registros: Vec<(String, Vec<(String, TN)>)> = p.items.iter().filter_map(|i| match i {
+        Item::Registro(r) if r.tipos.is_empty() => Some((r.nombre.clone(), t.campos_de(&r.nombre))),
         _ => None,
     }).collect();
+    // Las copias de registros y enumeraciones; mirar sus campos puede apuntar otras.
+    let mut hechas = HashSet::new();
+    loop {
+        let faltan: Vec<(String, String)> = t.copias.borrow().iter()
+            .filter(|(n, _)| !n.contains('?') && !hechas.contains(*n)).map(|(n, (b, _))| (n.clone(), b.clone())).collect();
+        if faltan.is_empty() {
+            break;
+        }
+        for (n, base) in faltan {
+            if t.sin_fin(&n, hechas.len()) {
+                let pos = p.items.iter().find(|i| i.nombre() == base).map(|i| i.pos()).unwrap_or(p.pos);
+                t.e1403(&base, pos);
+                return Err(t.errores);
+            }
+            if t.registros.contains_key(&base) {
+                registros.push((n.clone(), t.campos_de(&n)));
+            } else {
+                enums.push((n.clone(), t.variantes_de(&n)));
+            }
+            hechas.insert(n);
+        }
+    }
     let externas = p.items.iter().filter_map(|i| match i {
         Item::Externa(x) => Some(TExterna {
             nombre: x.f.nombre.clone(),
