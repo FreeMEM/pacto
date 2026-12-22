@@ -19,6 +19,8 @@ pub type Maquina {
     cuadro: U64,
     /// El programa ha terminado lo suyo y espera.
     ocioso: Bool,
+    /// Ha movido la pila a mano: ya no se sabe cuándo termina, así que se le deja correr.
+    suelto: Bool,
     reloj: F64,
 }
 
@@ -91,7 +93,7 @@ pub fn monta(d: ref List[U8], cual: U64, salida: U32) -> Maquina effects { alloc
     b.puerto = if real { 55 } else { bancos(inicio) };
     let cuadro = b.lineas * b.por_linea;
     let mut m = Maquina {
-        cpu: mos6502.nueva(), bus: b, toca: toca, con_reloj: (velocidades >> bit) & 1 == 1, proxima: cuadro, cuadro: cuadro, ocioso: false,
+        cpu: mos6502.nueva(), bus: b, toca: toca, con_reloj: (velocidades >> bit) & 1 == 1, proxima: cuadro, cuadro: cuadro, ocioso: false, suelto: false,
         reloj: reloj,
     };
     m.cpu.a = cual;
@@ -101,7 +103,7 @@ pub fn monta(d: ref List[U8], cual: U64, salida: U32) -> Maquina effects { alloc
 }
 
 /// Corre hasta el ciclo `hasta`.
-fn corre(m: mut Maquina, hasta: U64) {
+pub fn corre(m: mut Maquina, hasta: U64) {
     while m.cpu.t < hasta {
         if m.cpu.t >= m.bus.suceso { bus65.sucede(mut m.bus, m.cpu.t); }
         if m.toca != 0 and m.ocioso and m.cpu.t >= m.proxima {
@@ -124,7 +126,8 @@ fn corre(m: mut Maquina, hasta: U64) {
         } else {
             let antes = m.cpu.sp;
             mos6502.paso(mut m.cpu, mut m.bus);
-            if m.cpu.ultima == 96 or m.cpu.ultima == 64 {
+            if m.cpu.ultima == 154 and m.toca == 0 { m.suelto = true; }
+            if not m.suelto and (m.cpu.ultima == 96 or m.cpu.ultima == 64) {
                 if m.cpu.sp == 255 or m.cpu.sp < 16 and antes > 240 { m.ocioso = true; m.cpu.sp = 255; }
             }
         }

@@ -245,6 +245,8 @@ pub fn paso(c: mut Cpu, b: mut Bus) {
         },
         27 => { let l = saca(mut c, ref b); let h = saca(mut c, ref b); c.pc = ((l | (h << 8)) + 1) & 65535; },
         18 => {
+            // Lee de paso el byte que sigue: quien salta a DD0C cuenta con ello para apagar el aviso del reloj.
+            let _d = bus65.lee(mut b, c.pc, c.t);
             let p = saca(mut c, ref b);
             pon_estado(mut c, p);
             let l = saca(mut c, ref b);

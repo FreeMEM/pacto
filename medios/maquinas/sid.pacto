@@ -113,13 +113,14 @@ pub fn nuevo(es_8580: Bool, reloj: F64, salida: U32) -> Sid effects { alloc } {
 
 /// La frecuencia de corte para un valor del registro: cada chip tiene su curva.
 fn hercios(es_8580: Bool, fc: U32) -> F64 {
+    // La del 6581 no es recta, y cambia de un chip a otro: esta es la de un ejemplar medio.
     let viejo: Array[F64, 27] = [
-        220.0, 230.0, 250.0, 300.0, 420.0, 780.0, 1600.0, 3200.0, 5000.0, 5700.0, 6000.0, 4600.0, 4800.0, 5300.0, 6000.0, 6600.0, 7200.0, 9500.0,
-        12000.0, 14500.0, 16000.0, 17100.0, 17700.0, 18000.0, 18000.0, 18000.0, 18000.0,
+        349.0, 466.0, 539.0, 623.0, 831.0, 1142.0, 1663.0, 2096.0, 2798.0, 3844.0, 4843.0, 5760.0, 6849.0, 7913.0, 8883.0, 9970.0,
+        9143.0, 10263.0, 11192.0, 12205.0, 13309.0, 15377.0, 17260.0, 19374.0, 21127.0, 23715.0, 23715.0,
     ];
     let donde: Array[F64, 27] = [
-        0.0, 128.0, 256.0, 384.0, 512.0, 640.0, 768.0, 896.0, 992.0, 1016.0, 1023.0, 1024.0, 1032.0, 1056.0, 1088.0, 1120.0, 1152.0, 1280.0, 1408.0,
-        1536.0, 1664.0, 1792.0, 1920.0, 2047.0, 2048.0, 2049.0, 2050.0,
+        0.0, 128.0, 192.0, 256.0, 320.0, 384.0, 448.0, 512.0, 576.0, 640.0, 704.0, 768.0, 832.0, 896.0, 960.0, 1023.0,
+        1024.0, 1088.0, 1152.0, 1216.0, 1280.0, 1408.0, 1536.0, 1664.0, 1792.0, 2047.0, 2048.0,
     ];
     let nuevo: Array[F64, 18] = [
         0.0, 800.0, 1600.0, 2500.0, 3300.0, 4100.0, 4800.0, 5600.0, 6500.0, 7500.0, 8400.0, 9200.0, 9800.0, 10500.0, 11000.0, 11700.0, 12500.0, 12500.0,
@@ -131,7 +132,7 @@ fn hercios(es_8580: Bool, fc: U32) -> F64 {
         return nuevo[k] + (nuevo[k + 1] - nuevo[k]) * resto;
     }
     let mut k: U64 = 0;
-    while k < 24 and donde[k + 1] <= x { k += 1; }
+    while k < 25 and donde[k + 1] <= x { k += 1; }
     viejo[k] + (viejo[k + 1] - viejo[k]) * (x - donde[k]) / (donde[k + 1] - donde[k])
 }
 
@@ -220,7 +221,10 @@ fn mueve_env(s: mut Sid, i: U64, base: U64) {
 pub fn avanza(s: mut Sid, hasta: U64) {
     let cero: F32 = if s.es_8580 { 2048.0 } else { 896.0 };
     let continua: F32 = if s.es_8580 { 0.0 } else { 0.5 };
-    let mezclador: F32 = if s.es_8580 { 0.0 } else { -0.0556 };
+    let mezclador: F32 = if s.es_8580 { 0.3 } else { -0.0556 };
+    // Lo que pasa por el filtro del 6581 sale más flojo.
+    let gana: F32 = if s.es_8580 { 1.0 } else { 0.65 };
+    let nivel: F32 = if s.es_8580 { 0.72 } else { 0.9 };
     while s.t < hasta {
         s.t += 1;
         for i in 0..3 {
@@ -264,8 +268,8 @@ pub fn avanza(s: mut Sid, hasta: U64) {
         if modo & 16 != 0 { f += s.paso_bajo; }
         if modo & 32 != 0 { f += s.paso_banda; }
         if modo & 64 != 0 { f += s.paso_alto; }
-        let y = (limpio + f + mezclador) * (modo & 15).to_f32() / 15.0;
-        s.ext_bajo += (y - s.ext_bajo) * 0.1015;
+        let y = (limpio + f * gana + mezclador) * (modo & 15).to_f32() / 15.0;
+        s.ext_bajo += (y * nivel - s.ext_bajo) * 0.1015;
         s.ext_media += (s.ext_bajo - s.ext_media) * 0.0001;
         s.suma += s.ext_bajo - s.ext_media;
         s.sumados += 1.0;

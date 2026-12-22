@@ -1,0 +1,29 @@
+module medios.pruebas.traza_c64 level 1
+
+use medios.musica.c64
+use medios.maquinas.bus65
+use medios.maquinas.mos6502
+
+// Escribe las órdenes que ejecuta un SID entre dos ciclos: para averiguar por qué una canción no suena.
+// Pide el fichero, el ciclo en el que empieza y el ciclo en el que acaba.
+
+fn main(c: Key[Console], leer: Key[FsRead]) -> Result[(), Text] effects { console.print, console.read, fs.read, alloc } {
+    let nombre = c.read_line().unwrap_or("");
+    let desde = c.read_line().unwrap_or("0").parse_int().unwrap_or(0);
+    let hasta = c.read_line().unwrap_or("20000").parse_int().unwrap_or(20000);
+    match leer.read_bytes(nombre) {
+        Err(e) => Err(e.to_text()),
+        Ok(d) => {
+            let mut m = c64.monta(ref d, 0, 48000);
+            while m.cpu.t < hasta {
+                let t = m.cpu.t;
+                let pc = m.cpu.pc;
+                c64.corre(mut m, t + 1);
+                if t >= desde {
+                    c.print(t.to_text() + " " + pc.to_text() + " " + m.cpu.ultima.to_text() + " " + m.cpu.a.to_text() + " " + m.cpu.x.to_text() + " " + m.cpu.y.to_text() + " " + m.cpu.sp.to_text());
+                }
+            }
+            Ok(())
+        },
+    }
+}
