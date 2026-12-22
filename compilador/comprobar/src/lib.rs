@@ -324,6 +324,29 @@ impl<'a> Comprobador<'a> {
         false
     }
 
+    /// ¿Se copia sin reservar memoria? Lo que se copia solo, un Array y un registro hecho de cosas así.
+    pub(crate) fn cabe_en_la_pila(&self, t: &T, dentro: &mut Vec<String>) -> bool {
+        if self.is_copy(t) {
+            return true;
+        }
+        let Some(x) = self.base_of(t) else { return true };
+        if x.name == "Array" {
+            return true;
+        }
+        if x.name == "Option" || x.name == "Result" {
+            return x.args.iter().all(|a| self.cabe_en_la_pila(a, dentro));
+        }
+        let Some(r) = self.records.get(&x.name) else { return false };
+        // Un registro que se contiene a sí mismo no puede estar entero en la pila.
+        if dentro.contains(&x.name) {
+            return false;
+        }
+        dentro.push(x.name.clone());
+        let cabe = r.campos.iter().all(|f| self.cabe_en_la_pila(&Some(from_node(&f.tipo)), dentro));
+        dentro.pop();
+        cabe
+    }
+
     pub(crate) fn base_of(&self, t: &T) -> T {
         let mut t = t.clone();
         while let Some(x) = &t {

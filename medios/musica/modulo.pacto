@@ -43,6 +43,8 @@ pub type Instrumento {
     pan_centro: I32,
     corte: I32,
     resonancia: I32,
+    /// La curva de tono mueve el filtro, no el tono.
+    tono_filtra: Bool,
 }
 
 /// Un trozo de la partitura: `filas` por cada canal, desde `inicio` en la lista de celdas.
@@ -76,6 +78,13 @@ pub type Modulo {
     lineal: Bool,
     /// 1 si es un MOD, con las costumbres de ProTracker.
     es_mod: Bool,
+    es_s3m: Bool,
+    /// Lo que un IT puede pedir: instrumentos además de muestras, efectos de antes y que Gxx no comparta su memoria.
+    con_instrumentos: Bool,
+    viejo: Bool,
+    compat_g: Bool,
+    /// Los deslizamientos de volumen también en el primer tic (Scream Tracker 3.0).
+    rapidos: Bool,
     texto: Text,
 }
 
@@ -92,7 +101,7 @@ pub fn simple(nombre: ref Text, muestra: U32) -> Instrumento effects { alloc } {
     Instrumento {
         nombre: nombre.copy(), muestra: m, nota: n, volumen: sin_envolvente(), pan: sin_envolvente(), tono: sin_envolvente(),
         apaga: 0, vib_onda: 0, vib_barrido: 0, vib_hondo: 0, vib_ritmo: 0, global: 128, nna: 0, dct: 0, dca: 0,
-        pan_fija: -1, pan_por_nota: 0, pan_centro: 60, corte: -1, resonancia: -1,
+        pan_fija: -1, pan_por_nota: 0, pan_centro: 60, corte: -1, resonancia: -1, tono_filtra: false,
     }
 }
 
@@ -112,4 +121,20 @@ pub fn valor(e: ref Envolvente, t: I32) -> I32 {
         i += 1;
     }
     e.y[n - 1]
+}
+
+/// Como `valor`, con decimales.
+pub fn valor_fino(e: ref Envolvente, t: I32) -> F32 {
+    let n = e.x.len();
+    if n == 0 { return 0.0.to_f32(); }
+    let mut i: U64 = 0;
+    while i < n {
+        if t <= e.x[i] {
+            if i == 0 or t == e.x[i] or e.x[i] <= e.x[i - 1] { return e.y[i].to_f32(); }
+            let a = e.y[i - 1].to_f32();
+            return a + (e.y[i].to_f32() - a) * (t - e.x[i - 1]).to_f32() / (e.x[i] - e.x[i - 1]).to_f32();
+        }
+        i += 1;
+    }
+    e.y[n - 1].to_f32()
 }

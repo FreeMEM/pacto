@@ -1,5 +1,7 @@
 module medios.musica.voces level 1
 
+use medios.mates
+
 // El mezclador de los trackers: cada voz lee una muestra a su velocidad y se suma a la salida estéreo.
 
 /// Un sonido grabado, dentro del montón común de muestras.
@@ -20,6 +22,13 @@ pub type Muestra {
     relativa: I32,
     /// Valores por segundo al tocar el do central.
     velocidad: U32,
+    /// Volumen de la muestra en IT (0 a 64) y su vibrato propio: ritmo, fondo, entrada y onda.
+    global: I32,
+    vib: Array[I32, 4],
+    /// Otra copia, con el bucle de mientras la nota no se suelta. Sin él, todo a cero.
+    sus_inicio: U64,
+    sus_largo: U64,
+    sus_bucle: U64,
 }
 
 /// Una voz sonando.
@@ -36,11 +45,18 @@ pub type Voz {
     der: F32,
     a_izq: F32,
     a_der: F32,
+    /// El filtro de IT: cuánto de lo que entra y de los dos últimos valores.
+    filtra: Bool,
+    fa: F32,
+    fb: F32,
+    fc: F32,
+    y1: F32,
+    y2: F32,
 }
 
 /// Una voz callada.
 pub fn muda() -> Voz {
-    Voz { activa: false, inicio: 0, fin: 0, bucle: 0, pos: 0, paso: 0, izq: 0.0, der: 0.0, a_izq: 0.0, a_der: 0.0 }
+    Voz { activa: false, inicio: 0, fin: 0, bucle: 0, pos: 0, paso: 0, izq: 0.0, der: 0.0, a_izq: 0.0, a_der: 0.0, filtra: false, fa: 1.0, fb: 0.0, fc: 0.0, y1: 0.0, y2: 0.0 }
 }
 
 /// Empieza a tocar una muestra desde el valor `desde`.
@@ -54,6 +70,50 @@ pub fn empieza(v: mut Voz, m: ref Muestra, desde: U64) {
     v.pos = d << 32;
     v.izq = 0.0;
     v.der = 0.0;
+    v.y1 = 0.0;
+    v.y2 = 0.0;
+}
+
+/// Como `empieza`, con el bucle de mientras no se suelta la nota, si lo hay.
+pub fn empieza_sostenida(v: mut Voz, m: ref Muestra, desde: U64) {
+    empieza(mut v, ref m, desde);
+    if m.sus_bucle > 0 {
+        v.activa = true;
+        v.inicio = m.sus_inicio;
+        v.fin = m.sus_largo << 32;
+        v.bucle = m.sus_bucle << 32;
+        if desde < m.sus_largo { v.pos = desde << 32; }
+    }
+}
+
+/// La nota se suelta: pasa de la copia con el bucle de sostén a la normal, en el mismo sitio.
+pub fn suelta(v: mut Voz, m: ref Muestra) {
+    if m.sus_bucle == 0 or v.inicio != m.sus_inicio { return (); }
+    v.inicio = m.inicio;
+    v.fin = m.largo << 32;
+    v.bucle = m.bucle << 32;
+    if v.pos >= v.fin {
+        if m.bucle > 0 { v.pos = v.fin - v.bucle + (v.pos - v.fin) % v.bucle; } else { v.activa = false; }
+    }
+}
+
+/// Pone el filtro: `corte` de 0 a 127 y `mueve` de -256 a 256, y `reson` de 0 a 127, como Impulse Tracker.
+pub fn filtro(v: mut Voz, corte: I32, mueve: I32, reson: I32, salida: U32) {
+    if corte >= 127 and mueve >= 256 and reson == 0 { v.filtra = false; return (); }
+    let mut hz = 110.0 * mates.dos_a(0.25 + (corte * (mueve + 256)).to_f64() / 12288.0);
+    if hz < 120.0 { hz = 120.0; }
+    if hz > 20000.0 { hz = 20000.0; }
+    if hz > salida.to_f64() / 2.0 { hz = salida.to_f64() / 2.0; }
+    let r = salida.to_f64() / (2.0 * mates.pi() * hz);
+    // 10 elevado a (-reson · 24/128 / 20).
+    let am = mates.dos_a(-reson.to_f64() * 0.009375 * 3.321928094887362);
+    let d = am * r + am - 1.0;
+    let e = r * r;
+    let total = 1.0 + d + e;
+    v.filtra = true;
+    v.fa = (1.0 / total).to_f32();
+    v.fb = ((d + e + e) / total).to_f32();
+    v.fc = (-e / total).to_f32();
 }
 
 /// Cuántos valores por segundo lee la voz.
@@ -101,7 +161,12 @@ pub fn mezcla(v: mut Voz, monton: ref List[I16], sale: mut List[F32], desde: U64
         let k = v.inicio + (pos >> 32);
         let f = ((pos >> 16) & 65535).to_f32() * 0.0000152587890625;
         let a = monton[k].to_f32();
-        let x = a + (monton[k + 1].to_f32() - a) * f;
+        let mut x = a + (monton[k + 1].to_f32() - a) * f;
+        if v.filtra {
+            x = x * v.fa + v.y1 * v.fb + v.y2 * v.fc;
+            v.y2 = v.y1;
+            v.y1 = x;
+        }
         izq += (v.a_izq - izq) * rampa;
         der += (v.a_der - der) * rampa;
         sale[(desde + i) * 2] += x * izq;

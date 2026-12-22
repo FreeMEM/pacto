@@ -3,7 +3,10 @@ module medios.a_wav level 1
 use medios.musica.mod
 use medios.musica.xm
 use medios.musica.modulo.{Modulo}
+use medios.musica.s3m
+use medios.musica.it
 use medios.musica.motor_xm
+use medios.musica.motor_it
 
 // Convierte una canción en un WAV. Pide por teclado el fichero, los segundos y el nombre del WAV.
 
@@ -19,6 +22,8 @@ fn pon32(s: mut List[U8], x: I64) effects { alloc } {
 
 fn lee(d: ref List[U8]) -> Option[Modulo] effects { alloc } {
     if xm.es(ref d) { return xm.leer(ref d); }
+    if s3m.es(ref d) { return s3m.leer(ref d); }
+    if it.es(ref d) { return it.leer(ref d); }
     if mod.es(ref d) { return mod.leer(ref d); }
     None
 }
@@ -37,9 +42,13 @@ fn main(c: Key[Console], leer: Key[FsRead], escribir: Key[FsWrite]) -> Result[()
             None => Err("no sé leer este formato"),
             Some(m) => {
                 c.print(m.formato + ": " + m.titulo + ", " + m.canales.to_text() + " canales");
+                let con_it = m.formato == "S3M" or m.formato == "IT";
                 let mut e = motor_xm.nuevo(ref m, 48000);
+                let mut f = motor_it.nuevo(ref m, 48000);
                 e.ancho = 1.0;
                 e.recorta = recorta;
+                f.ancho = 1.0;
+                f.recorta = recorta;
                 let n: U64 = segundos * 48000;
                 let mut w: List[U8] = "RIFF".bytes();
                 let largo: I64 = n * 4;
@@ -59,7 +68,7 @@ fn main(c: Key[Console], leer: Key[FsRead], escribir: Key[FsWrite]) -> Result[()
                 let mut hecho: U64 = 0;
                 while hecho < n {
                     for i in 0..2048 { trozo[i] = 0.0; }
-                    motor_xm.rellena(ref m, mut e, mut trozo, 1024);
+                    if con_it { motor_it.rellena(ref m, mut f, mut trozo, 1024); } else { motor_xm.rellena(ref m, mut e, mut trozo, 1024); }
                     for x in trozo {
                         let y = x * 0.35;
                         let v: I64 = if y > 32767.0 { 32767 } else { if y < -32768.0 { -32768 } else { y.to_i64() } };

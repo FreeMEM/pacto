@@ -1,0 +1,152 @@
+module medios.musica.s3m level 1
+
+use medios.bytes
+use medios.musica.modulo
+use medios.musica.modulo.{Modulo, Patron, Instrumento}
+use medios.musica.voces
+use medios.musica.voces.{Muestra}
+
+// Lee los S3M de Scream Tracker 3.
+//
+// Las celdas de S3M y de IT: la nota va de 1 a 120 (61 es el do central), 254 la corta, 255 la suelta y 253 la apaga;
+// el volumen lleva uno de más (0 es ninguno), y los efectos son letras, de 1 (A) a 26 (Z).
+
+/// ¿Es un S3M?
+pub fn es(d: ref List[U8]) -> Bool effects { alloc } { bytes.pone(ref d, 44, ref "SCRM") }
+
+/// Lee un S3M.
+pub fn leer(d: ref List[U8]) -> Option[Modulo] effects { alloc } {
+    if not es(ref d) { return None; }
+    let no: U64 = bytes.u16(ref d, 32);
+    let ni: U64 = bytes.u16(ref d, 34);
+    let np: U64 = bytes.u16(ref d, 36);
+    if no > 256 or ni > 255 or np > 255 { return None; }
+    let marcas = bytes.u16(ref d, 38);
+    let hecho_con = bytes.u16(ref d, 40);
+    let sin_signo = bytes.u16(ref d, 42) != 1;
+    let estereo = bytes.u8(ref d, 51) & 128 != 0;
+
+    // Los canales que se usan: los 16 primeros son de muestras, y los demás, del chip AdLib.
+    let mut canales: U64 = 1;
+    let mut pan: List[I32] = [];
+    let mut vol_canal: List[I32] = [];
+    let con_pan = bytes.u8(ref d, 53) == 252;
+    let tabla_pan = 96 + no + (ni + np) * 2;
+    for c in 0..32 {
+        let t: I32 = bytes.u8(ref d, 64 + c);
+        if t < 128 { canales = c + 1; }
+        let mut p: I32 = 128;
+        if estereo {
+            if t & 127 < 8 { p = 51; }
+            if t & 127 >= 8 and t & 127 < 16 { p = 204; }
+        }
+        if con_pan {
+            let x: I32 = bytes.u8(ref d, tabla_pan + c);
+            if x & 32 != 0 { p = (x & 15) * 17; }
+        }
+        pan.push(p);
+        vol_canal.push(if t < 16 { 64 } else { 0 });
+    }
+
+    let mut ordenes: List[U32] = [];
+    for i in 0..no {
+        let o: U32 = bytes.u8(ref d, 96 + i);
+        ordenes.push(if o < np { o } else { if o == 255 { 65535 } else { 65534 } });
+    }
+    if ordenes.len() == 0 { ordenes.push(65535); }
+
+    let mut monton: List[I16] = [];
+    let mut muestras: List[Muestra] = [];
+    let mut instrumentos: List[Instrumento] = [];
+    let mut texto = "";
+    for i in 0..ni {
+        let q: U64 = bytes.u16(ref d, 96 + no + i * 2) * 16;
+        let nombre = bytes.texto(ref d, q + 48, 28);
+        texto = texto + nombre + "\n";
+        let mut m = Muestra {
+            nombre: nombre.copy(), inicio: 0, largo: 0, bucle: 0, volumen: bytes.u8(ref d, q + 28), pan: -1, fino: 0, relativa: 0,
+            velocidad: bytes.u32(ref d, q + 32), global: 64, vib: [0, 0, 0, 0], sus_inicio: 0, sus_largo: 0, sus_bucle: 0,
+        };
+        if m.volumen > 64 { m.volumen = 64; }
+        let mut datos: List[I16] = [];
+        let f = bytes.u8(ref d, q + 31);
+        let bi: U64 = bytes.u32(ref d, q + 20);
+        let bf: U64 = bytes.u32(ref d, q + 24);
+        if bytes.u8(ref d, q) == 1 {
+            let alto: U64 = bytes.u8(ref d, q + 13);
+            let en: U64 = ((alto << 16) | bytes.u16(ref d, q + 14)) * 16;
+            let n: U64 = bytes.u32(ref d, q + 16);
+            let de16 = f & 4 != 0;
+            let mut j: U64 = 0;
+            while j < n and en + j < d.len() {
+                if de16 {
+                    let x: I32 = bytes.u16(ref d, en + j * 2);
+                    datos.push(if sin_signo { x - 32768 } else { bytes.i16(ref d, en + j * 2) });
+                } else {
+                    let x: I32 = bytes.u8(ref d, en + j);
+                    datos.push(if sin_signo { (x - 128) * 256 } else { bytes.i8(ref d, en + j) * 256 });
+                }
+                j += 1;
+            }
+        }
+        voces.guarda(mut monton, mut m, ref datos, bi, if f & 1 != 0 and bf > bi { bf - bi } else { 0 }, false);
+        muestras.push(m);
+        instrumentos.push(modulo.simple(ref nombre, (i & 65535) + 1));
+    }
+
+    let mut patrones: List[Patron] = [];
+    let mut celdas: List[U8] = [];
+    for k in 0..np {
+        let base = celdas.len();
+        patrones.push(Patron { inicio: base, filas: 64 });
+        for i in 0..64 * canales * 5 { celdas.push(0); let _i = i; }
+        let en: U64 = bytes.u16(ref d, 96 + no + ni * 2 + k * 2) * 16;
+        if en > 0 {
+            let mut q = en + 2;
+            let mut fila: U64 = 0;
+            while fila < 64 and q < d.len() {
+                let que = d[q];
+                q += 1;
+                if que == 0 {
+                    fila += 1;
+                } else {
+                    let c: U64 = que & 31;
+                    let mut x: Array[U8, 5] = [0, 0, 0, 0, 0];
+                    if que & 32 != 0 {
+                        let n = bytes.u8(ref d, q);
+                        if n == 254 { x[0] = 254; }
+                        if n < 128 and n & 15 < 12 { x[0] = (n >> 4) * 12 + (n & 15) + 13; }
+                        x[1] = bytes.u8(ref d, q + 1);
+                        q += 2;
+                    }
+                    if que & 64 != 0 {
+                        let v = bytes.u8(ref d, q);
+                        if v <= 64 { x[2] = v + 1; }
+                        if v >= 128 and v <= 192 { x[2] = v + 1; }
+                        q += 1;
+                    }
+                    if que & 128 != 0 {
+                        x[3] = bytes.u8(ref d, q);
+                        x[4] = bytes.u8(ref d, q + 1);
+                        if x[3] > 26 { x[3] = 0; }
+                        // Cxx va en decimal.
+                        if x[3] == 3 { x[4] = (x[4] >> 4) * 10 + (x[4] & 15); }
+                        q += 2;
+                    }
+                    if c < canales { for i in 0..5 { celdas[base + (fila * canales + c) * 5 + i] = x[i]; } }
+                }
+            }
+        }
+    }
+    let vel: I32 = bytes.u8(ref d, 49);
+    let tempo: I32 = bytes.u8(ref d, 50);
+    let mut gv: I32 = bytes.u8(ref d, 48);
+    if gv > 64 { gv = 64; }
+    Some(Modulo {
+        titulo: bytes.texto(ref d, 0, 28), formato: "S3M", canales: canales, vuelta: 0, ordenes: ordenes, patrones: patrones,
+        celdas: celdas, instrumentos: instrumentos, muestras: muestras, monton: monton,
+        velocidad: if vel == 0 or vel == 255 { 6 } else { vel }, tempo: if tempo < 33 { 125 } else { tempo },
+        global: gv * 2, mezcla: bytes.u8(ref d, 51) & 127, pan: pan, vol_canal: vol_canal, lineal: false, es_mod: false, es_s3m: true,
+        con_instrumentos: false, viejo: true, compat_g: false, rapidos: marcas & 64 != 0 or hecho_con == 4864, texto: texto,
+    })
+}
