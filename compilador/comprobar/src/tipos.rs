@@ -75,7 +75,7 @@ pub fn rep(t: &T) -> String {
 
 pub const INT_TYPES: [&str; 8] = ["U8", "U16", "U32", "U64", "I8", "I16", "I32", "I64"];
 pub const KEY_KINDS: [&str; 4] = ["Console", "FsRead", "FsWrite", "Clock"];
-pub const KNOWN_EFFECTS: [&str; 7] = ["alloc", "console.print", "console.read", "fs.read", "fs.write", "clock.read", "par"];
+pub const KNOWN_EFFECTS: [&str; 8] = ["alloc", "console.print", "console.read", "fs.read", "fs.write", "clock.read", "par", "extern"];
 
 pub fn es_entero(n: &str) -> bool {
     INT_TYPES.contains(&n)
@@ -120,6 +120,9 @@ pub fn metodo_llave(kind: &str, metodo: &str) -> Option<(Option<&'static str>, u
         ("FsRead", "restrict") => (None, 1, ty_args("Key", vec![Some(ty("FsRead"))])),
         ("FsWrite", "write_text") => (Some("fs.write"), 2, res(ty("()"), ty("IoError"))),
         ("FsWrite", "restrict") => (None, 1, ty_args("Key", vec![Some(ty("FsWrite"))])),
+        // La ruta real de un fichero de la carpeta, para dársela a C (F7). Solo en `unsafe`.
+        ("FsRead", "ruta_c") => (Some("fs.read"), 1, res(ty("Text"), ty("IoError"))),
+        ("FsWrite", "ruta_c") => (Some("fs.write"), 1, res(ty("Text"), ty("IoError"))),
         ("Clock", "now_ms") => (Some("clock.read"), 0, ty("U64")),
         _ => return None,
     })

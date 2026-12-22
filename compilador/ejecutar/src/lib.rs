@@ -101,6 +101,8 @@ impl<'p> Interprete<'p> {
                     refined.insert(r.nombre.clone(), r);
                 }
                 Item::Enum(e) => enums.push(e.nombre.clone()),
+                // Un programa con código de fuera no se interpreta: `pacto run` lo compila (F7).
+                Item::Externa(_) | Item::Recurso(_) => {}
             }
         }
         Interprete {
@@ -557,7 +559,7 @@ impl<'p> Interprete<'p> {
                 }
                 Ok(lista(v))
             }
-            ExprK::Block(b) => self.eval_block(b, env),
+            ExprK::Block(b) | ExprK::Unsafe { cuerpo: b, .. } => self.eval_block(b, env),
             ExprK::Unary { op, expr } => {
                 let v = self.eval(expr, env)?;
                 if *op == "not" {
@@ -895,7 +897,14 @@ impl<'p> Interprete<'p> {
             "to_text" => Valor::Str(show(&r)),
             "copy" => r.copia(),
             "len" => Valor::Int(largo(&r)),
+            "byte_len" => Valor::Int(texto(&r).len() as i128),
             "is_empty" => Valor::Bool(largo(&r) == 0),
+            "take" => {
+                self.set(&lugar, none())?;
+                let (f, lab) = (self.fn_actual(), self.label(&none()));
+                self.emit("cambio", vec![("fn", f), ("var", json!(fmt_expr(recv))), ("destino", json!(format!("{}.take()", fmt_expr(recv)))), ("valor", json!(lab))]);
+                r
+            }
             "push" | "pop" => {
                 let Valor::List(l) = &r else { return Ok(Valor::Unit) };
                 let res = if n == "push" {

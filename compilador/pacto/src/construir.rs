@@ -1,7 +1,7 @@
 //! `pacto build`: comprueba, tipa, baja a la MIR, escribe LLVM IR y lo compila con `clang -O2` enlazando
 //! `libpacto_rt.a`. El ejecutable acepta `--root` y `--deny` como `pacto run`.
 
-use crate::{frente, salida};
+use crate::{biblioteca as bib, frente, salida, Frente};
 use pacto_llvm::Destino;
 use std::path::{Path, PathBuf};
 use std::process::{Command, ExitCode};
@@ -103,45 +103,140 @@ pub fn build(argv: &[String]) -> ExitCode {
     if !f.avisos.is_empty() {
         salida::informe(&f.ficheros, &[], &f.avisos, false, None);
     }
+    let base = Path::new(path).with_extension("");
+    let salida_a = salida_a.map(PathBuf::from).unwrap_or_else(|| if emitir { base.with_extension("ll") } else { base });
+    match compilar(&f, path, &salida_a, destino, emitir) {
+        Ok(()) => ExitCode::SUCCESS,
+        Err(c) => ExitCode::from(c),
+    }
+}
+
+/// ¿Llama el programa a código de fuera (F7)? Entonces no se interpreta.
+pub fn con_extern(p: &pacto_sintaxis::ast::Programa) -> bool {
+    use pacto_sintaxis::ast::Item;
+    p.items.iter().any(|i| matches!(i, Item::Externa(_) | Item::Recurso(_)))
+}
+
+/// En WASM no hay procesos: no se puede compilar ni lanzar nada.
+#[cfg(target_family = "wasm")]
+pub fn compilar_y_ejecutar(_: &Frente, path: &str, _: &str, _: &[String], _: Option<f64>) -> u8 {
+    eprintln!("{path} usa código de fuera y aquí no se puede compilar");
+    2
+}
+
+/// `pacto run` de un programa con código de fuera: lo compila a un temporal y lo ejecuta. Con `limite`, lo para a
+/// esos segundos con R0010, como el intérprete (sin la línea, que aquí no se sabe).
+#[cfg(not(target_family = "wasm"))]
+pub fn compilar_y_ejecutar(f: &Frente, path: &str, raiz: &str, negar: &[String], limite: Option<f64>) -> u8 {
+    let dir = std::env::temp_dir().join(format!("pacto-run-{}", std::process::id()));
+    // La carpeta es nueva y solo de este usuario: nadie puede cambiar el programa entre compilarlo y lanzarlo.
+    use std::os::unix::fs::DirBuilderExt;
+    if let Err(e) = std::fs::DirBuilder::new().mode(0o700).create(&dir) {
+        eprintln!("no puedo crear {}: {e}", dir.display());
+        return 2;
+    }
+    let bin = dir.join("programa");
+    let r = compilar(f, path, &bin, Destino::nativo(), false).map_or_else(|c| c, |()| lanzar(&bin, raiz, negar, limite));
+    let _ = std::fs::remove_file(&bin);
+    let _ = std::fs::remove_dir(&dir);
+    r
+}
+
+#[cfg(not(target_family = "wasm"))]
+fn lanzar(bin: &Path, raiz: &str, negar: &[String], limite: Option<f64>) -> u8 {
+    let mut c = Command::new(bin);
+    c.args(["--root", raiz]);
+    for n in negar {
+        c.args(["--deny", n]);
+    }
+    let mut h = match c.spawn() {
+        Ok(h) => h,
+        Err(e) => {
+            eprintln!("no puedo ejecutar el programa compilado: {e}");
+            return 2;
+        }
+    };
+    let fin = limite.map(|l| std::time::Instant::now() + std::time::Duration::from_secs_f64(l.clamp(0.0, 1e6)));
+    loop {
+        let r = if fin.is_some() { h.try_wait() } else { h.wait().map(Some) };
+        match r {
+            Ok(Some(s)) => {
+                use std::os::unix::process::ExitStatusExt;
+                if let Some(n) = s.signal() {
+                    eprintln!("el programa murió con la señal {n}: un fallo así solo puede venir del código de fuera");
+                    return 3;
+                }
+                return s.code().unwrap_or(3) as u8;
+            }
+            Ok(None) if fin.is_some_and(|f| std::time::Instant::now() >= f) => {
+                let _ = h.kill();
+                let _ = h.wait();
+                eprintln!("ejecucion[R0010]: el programa pasó de {} segundos sin terminar", limite.unwrap_or(0.0));
+                return 3;
+            }
+            Ok(None) => std::thread::sleep(std::time::Duration::from_millis(5)),
+            Err(e) => {
+                eprintln!("no puedo esperar al programa: {e}");
+                return 2;
+            }
+        }
+    }
+}
+
+/// Compila un programa ya comprobado (o escribe su LLVM IR). Err: el código de salida, con el fallo ya escrito.
+pub fn compilar(f: &Frente, path: &str, salida_a: &Path, destino: Destino, emitir: bool) -> Result<(), u8> {
     let prog = f.prog.as_ref().expect("sin errores hay programa");
+    let informe = |e: &[pacto_sintaxis::Diag]| salida::informe(&f.ficheros, e, &[], false, None);
     let tipado = match pacto_comprobar::tipado::tipar(prog) {
         Ok(t) => t,
         Err(errores) => {
-            salida::informe(&f.ficheros, &errores, &[], false, None);
-            return ExitCode::from(1);
+            informe(&errores);
+            return Err(1);
         }
+    };
+    if destino == Destino::Wasm32
+        && let Some((lib, pos)) = bib::usadas(&tipado).first()
+    {
+        informe(&[pacto_sintaxis::Diag::nuevo("E1306", "biblioteca_no_disponible",
+            format!("'{}' es una biblioteca de C y no hay cómo enlazarla para {}", lib, destino.de_cargo()), *pos)]);
+        return Err(1);
+    }
+    // Emitir el LLVM IR no enlaza nada: no hace falta tener las bibliotecas.
+    let enlace = if emitir {
+        bib::Enlace::default()
+    } else {
+        bib::preparar(&tipado, &pacto_sintaxis::modulos::raiz_de(path, &prog.nombre)).map_err(|e| {
+            informe(&e);
+            1
+        })?
     };
     let mut mir = pacto_mir::bajar(&tipado);
     // Las comprobaciones que nunca fallan, fuera (el intérprete las sigue haciendo todas).
     pacto_mir::demostrar(&mut mir);
     let otros: Vec<(String, String)> = f.ficheros[1..].iter().map(|x| (x.ruta.clone(), x.fuente.clone())).collect();
     let ll = pacto_llvm::generar(&mir, &f.fuente, path, &otros, destino);
-    let base = Path::new(path).with_extension("");
     if emitir {
-        let destino_ll = salida_a.map(PathBuf::from).unwrap_or_else(|| base.with_extension("ll"));
-        if let Err(e) = std::fs::write(&destino_ll, ll) {
-            eprintln!("no puedo escribir {}: {e}", destino_ll.display());
-            return ExitCode::from(1);
-        }
-        return ExitCode::from(0);
+        return std::fs::write(salida_a, ll).map_err(|e| {
+            eprintln!("no puedo escribir {}: {e}", salida_a.display());
+            1
+        });
     }
-    let salida_a = salida_a.map(PathBuf::from).unwrap_or(base);
     if Command::new("clang").arg("--version").output().is_err() {
         eprintln!("pacto build necesita clang (con soporte para {}): instálalo y vuelve a probar", destino.triple());
-        return ExitCode::from(2);
+        return Err(2);
     }
     let Some(rt) = biblioteca(destino) else {
         let t = if destino == Destino::nativo() { String::new() } else { format!(" --target {}", destino.de_cargo()) };
         eprintln!("no encuentro libpacto_rt.a para {}: constrúyela con 'cargo build --release -p pacto-rt{t}' (o indica su ruta en PACTO_RT)", destino.triple());
-        return ExitCode::from(2);
+        return Err(2);
     };
     let tmp = std::env::temp_dir().join(format!("pacto-build-{}-{}.ll", std::process::id(), salida_a.file_name().and_then(|s| s.to_str()).unwrap_or("prog")));
     if let Err(e) = std::fs::write(&tmp, &ll) {
         eprintln!("no puedo escribir {}: {e}", tmp.display());
-        return ExitCode::from(1);
+        return Err(1);
     }
     let mut cmd = Command::new("clang");
-    cmd.arg("-O2").arg(format!("--target={}", destino.triple())).arg("-Wno-override-module").arg(&tmp).arg(&rt).arg("-o").arg(&salida_a);
+    cmd.arg("-O2").arg(format!("--target={}", destino.triple())).arg("-Wno-override-module").arg(&tmp).arg(&rt).arg("-o").arg(salida_a);
     if destino == Destino::Wasm32 {
         // WASI: la libc va a mano (clang no sabe dónde está la de Rust) y sin las bibliotecas de clang: las
         // funciones de ayuda que pida LLVM (aritmética de 128 bits) las trae libpacto_rt.a. La pila, 8 MB. Sin la
@@ -149,7 +244,7 @@ pub fn build(argv: &[String]) -> ExitCode {
         let Some(libc) = libc_wasi() else {
             eprintln!("para compilar para wasm32-wasip1 falta la libc de WASI: 'rustup target add wasm32-wasip1', el paquete wasi-libc o PACTO_WASI_SYSROOT");
             let _ = std::fs::remove_file(&tmp);
-            return ExitCode::from(2);
+            return Err(2);
         };
         cmd.args(["-nostdlib", "-Wl,-z,stack-size=8388608", "-Wl,--strip-debug"]).arg(libc.join("crt1-command.o")).arg(libc.join("libc.a"));
     } else if destino != Destino::nativo() {
@@ -166,7 +261,7 @@ pub fn build(argv: &[String]) -> ExitCode {
             };
             eprintln!("para compilar para {} falta su libc en {sysroot}: instala {paquete} (o indica otra en PACTO_SYSROOT)", destino.triple());
             let _ = std::fs::remove_file(&tmp);
-            return ExitCode::from(2);
+            return Err(2);
         }
         if propio.is_some() {
             cmd.arg(format!("--sysroot={sysroot}"));
@@ -176,20 +271,22 @@ pub fn build(argv: &[String]) -> ExitCode {
     if let Ok(extra) = std::env::var("PACTO_CLANG") {
         cmd.args(extra.split_whitespace());
     }
+    // Lo de fuera: los trozos en C se compilan con el programa y las bibliotecas van al final.
+    cmd.args(&enlace.cflags).args(&enlace.trozos).args(&enlace.libs);
     if destino != Destino::Wasm32 {
         cmd.args(["-lm", "-ldl", "-lpthread"]);
     }
     let r = cmd.output();
     let _ = std::fs::remove_file(&tmp);
     match r {
-        Ok(o) if o.status.success() => ExitCode::from(0),
+        Ok(o) if o.status.success() => Ok(()),
         Ok(o) => {
             eprintln!("clang no pudo compilar {path}:\n{}", String::from_utf8_lossy(&o.stderr));
-            ExitCode::from(1)
+            Err(1)
         }
         Err(e) => {
             eprintln!("no puedo lanzar clang: {e}");
-            ExitCode::from(2)
+            Err(2)
         }
     }
 }

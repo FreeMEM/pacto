@@ -90,6 +90,10 @@ pub enum TN {
     Enum(String),
     Refin(String),
     Key(String),
+    /// Un puntero de C del que solo se sabe cómo se cierra (F7).
+    Recurso(String),
+    /// Un puntero crudo de C, que puede ser nulo (F7).
+    CPtr(Box<TN>),
 }
 
 impl TN {
@@ -106,7 +110,8 @@ impl TN {
             TN::Array(a, n) => format!("Array[{}, {n}]", a.nombre()),
             TN::Opt(a) => format!("Option[{}]", a.nombre()),
             TN::Res(a, b) => format!("Result[{}, {}]", a.nombre(), b.nombre()),
-            TN::Rec(n) | TN::Enum(n) | TN::Refin(n) => n.clone(),
+            TN::Rec(n) | TN::Enum(n) | TN::Refin(n) | TN::Recurso(n) => n.clone(),
+            TN::CPtr(a) => format!("CPtr[{}]", a.nombre()),
             TN::Key(k) => format!("Key[{k}]"),
         }
     }
@@ -114,7 +119,7 @@ impl TN {
     pub fn tiene_desconocido(&self) -> bool {
         match self {
             TN::Desconocido => true,
-            TN::List(a) | TN::Opt(a) => a.tiene_desconocido(),
+            TN::List(a) | TN::Opt(a) | TN::CPtr(a) => a.tiene_desconocido(),
             TN::Res(a, b) => a.tiene_desconocido() || b.tiene_desconocido(),
             _ => false,
         }
@@ -222,6 +227,8 @@ pub enum TK {
     ATexto(Box<TExpr>),
     /// `Array.fill(v)` (0.2): un Array (el tipo de la expresión) con todos sus elementos iguales a `v`.
     Relleno(Box<TExpr>),
+    /// `CPtr.nulo()` (F7).
+    Nulo,
 }
 
 #[derive(Clone, Debug)]
@@ -298,12 +305,39 @@ pub struct TPrograma {
     pub registros: Vec<(String, Vec<(String, TN)>)>,
     pub enums: Vec<(String, VariantesT)>,
     pub refinados: Vec<TRefinado>,
+    /// Las funciones de los bloques `extern` (F7).
+    pub externas: Vec<TExterna>,
+    pub recursos: Vec<TRecurso>,
+}
+
+/// Un recurso de fuera y la función de C que lo cierra.
+#[derive(Clone, Debug)]
+pub struct TRecurso {
+    pub nombre: String,
+    pub cierre: String,
+    pub lib: String,
+    pub pos: Pos,
+}
+
+/// Una función de fuera: cómo se llama en Pacto y en su biblioteca, y qué cruza.
+#[derive(Clone, Debug)]
+pub struct TExterna {
+    pub nombre: String,
+    pub simbolo: String,
+    pub lib: String,
+    pub params: Vec<(Modo, TN)>,
+    pub ret: TN,
+    pub pos: Pos,
 }
 
 impl TPrograma {
     /// Si la función devuelve un puntero: un préstamo con región que no es un texto.
     pub fn devuelve_puntero(&self, f: &str) -> bool {
         self.funciones.iter().find(|t| t.nombre == f).is_some_and(|t| t.ret_prestado && self.base(&t.ret) != TN::Text)
+    }
+
+    pub fn externa(&self, n: &str) -> Option<&TExterna> {
+        self.externas.iter().find(|x| x.nombre == n)
     }
 
     pub fn registro(&self, n: &str) -> &[(String, TN)] {
@@ -333,7 +367,7 @@ impl TPrograma {
     /// ¿Se copia al usarlo (como en el comprobador)?
     pub fn es_copia(&self, t: &TN) -> bool {
         match t {
-            TN::Int(_) | TN::Bool | TN::Unit | TN::Never => true,
+            TN::Int(_) | TN::Bool | TN::Unit | TN::Never | TN::CPtr(_) => true,
             TN::Refin(_) => self.es_copia(&self.base(t)),
             TN::Enum(n) => self.enumeracion(n).iter().all(|(_, f)| f.is_empty()),
             TN::Opt(a) => self.es_copia(a),
@@ -366,7 +400,7 @@ impl TExpr {
             }
         };
         match &self.k {
-            TK::Int(_) | TK::Float(_) | TK::Str(_) | TK::Bool(_) | TK::Unit | TK::Local(..) | TK::Old(_) => {}
+            TK::Int(_) | TK::Float(_) | TK::Str(_) | TK::Bool(_) | TK::Unit | TK::Nulo | TK::Local(..) | TK::Old(_) => {}
             TK::Lista(v) | TK::Variante(_, v) => v.iter().for_each(&mut *f),
             TK::Bloque(b) => bloque(b, f),
             TK::No(a) | TK::Neg(a) | TK::Campo(a, _) | TK::Copia(a) | TK::Mover(a) | TK::Ref(a) | TK::VistaDe(a) | TK::Conv(a) | TK::Prueba(a) | TK::ATexto(a) | TK::Relleno(a) => f(a),
@@ -429,7 +463,7 @@ impl TExpr {
             }
         };
         match &mut self.k {
-            TK::Int(_) | TK::Float(_) | TK::Str(_) | TK::Bool(_) | TK::Unit | TK::Local(..) | TK::Old(_) => {}
+            TK::Int(_) | TK::Float(_) | TK::Str(_) | TK::Bool(_) | TK::Unit | TK::Nulo | TK::Local(..) | TK::Old(_) => {}
             TK::Lista(v) | TK::Variante(_, v) => v.iter_mut().for_each(&mut *f),
             TK::Bloque(b) => bloque(b, f),
             TK::No(a) | TK::Neg(a) | TK::Campo(a, _) | TK::Copia(a) | TK::Mover(a) | TK::Ref(a) | TK::VistaDe(a) | TK::Conv(a) | TK::Prueba(a) | TK::ATexto(a) | TK::Relleno(a) => f(a),
@@ -506,6 +540,7 @@ struct Tipador<'p> {
     enums: HashMap<String, VariantesN>,
     refinados: HashMap<String, &'p Refinado>,
     fns: HashMap<String, &'p Funcion>,
+    recursos: HashMap<String, String>,
     errores: Vec<Diag>,
     locales: Vec<Local>,
     ambitos: Vec<HashMap<String, usize>>,
@@ -546,14 +581,14 @@ fn muta(e: &Expr, n: &str) -> bool {
     let args = |a: &[Arg]| a.iter().any(|a| (a.modo == Modo::Mut && raiz(&a.expr) == Some(n)) || muta(&a.expr, n));
     match &e.k {
         ExprK::Method { recv, nombre, args: a } => {
-            ((nombre == "push" || nombre == "pop") && raiz(recv) == Some(n)) || muta(recv, n) || args(a)
+            (matches!(nombre.as_str(), "push" | "pop" | "take") && raiz(recv) == Some(n)) || muta(recv, n) || args(a)
         }
         ExprK::Call { callee, args: a } => muta(callee, n) || args(a),
         ExprK::Old { expr, .. } | ExprK::Ref(expr) | ExprK::Unary { expr, .. } | ExprK::Try(expr) | ExprK::Field { base: expr, .. } => muta(expr, n),
         ExprK::Bin { izq, der, .. } | ExprK::Index { base: izq, idx: der } => muta(izq, n) || muta(der, n),
         ExprK::List(v) => v.iter().any(|x| muta(x, n)),
         ExprK::RecordLit { campos, .. } => campos.iter().any(|(_, x, _)| muta(x, n)),
-        ExprK::Block(b) => en_bloque(b),
+        ExprK::Block(b) | ExprK::Unsafe { cuerpo: b, .. } => en_bloque(b),
         ExprK::If { cond, then, els } => muta(cond, n) || en_bloque(then) || els.as_ref().is_some_and(en_bloque),
         ExprK::Match { subj, brazos } => muta(subj, n) || brazos.iter().any(|b| muta(&b.cuerpo, n)),
         ExprK::While { cond, cuerpo } => muta(cond, n) || en_bloque(cuerpo),
@@ -601,6 +636,8 @@ impl<'p> Tipador<'p> {
             "Key" => TN::Key(t.args.first().map(|k| k.nombre.clone()).unwrap_or_default()),
             "F32" => TN::Float(32),
             "F64" => TN::Float(64),
+            "CPtr" => TN::CPtr(Box::new(a(0))),
+            n if self.recursos.contains_key(n) => TN::Recurso(n.into()),
             n => match IntT::de_nombre(n) {
                 Some(i) => TN::Int(i),
                 None if self.registros.contains_key(n) => TN::Rec(n.into()),
@@ -625,6 +662,8 @@ impl<'p> Tipador<'p> {
             "()" => TN::Unit,
             "F32" => TN::Float(32),
             "F64" | "FloatLit" => TN::Float(64),
+            "CPtr" => TN::CPtr(Box::new(a(0))),
+            n if self.recursos.contains_key(n) => TN::Recurso(n.into()),
             n => match IntT::de_nombre(n) {
                 Some(i) => TN::Int(i),
                 None if self.enums.contains_key(n) => TN::Enum(n.into()),
@@ -646,7 +685,7 @@ impl<'p> Tipador<'p> {
 
     fn es_copia(&self, t: &TN) -> bool {
         match t {
-            TN::Int(_) | TN::Float(_) | TN::Bool | TN::Unit | TN::Never | TN::Desconocido => true,
+            TN::Int(_) | TN::Float(_) | TN::Bool | TN::Unit | TN::Never | TN::Desconocido | TN::CPtr(_) => true,
             TN::Refin(_) => self.es_copia(&self.base(t)),
             TN::Enum(n) => self.enums[n].iter().all(|(_, f)| f.is_empty()),
             TN::Opt(a) => self.es_copia(a),
@@ -838,7 +877,7 @@ impl<'p> Tipador<'p> {
                 }
                 self.mk(TK::Lista(v), lista(el), pos)
             }
-            ExprK::Block(b) => {
+            ExprK::Block(b) | ExprK::Unsafe { cuerpo: b, .. } => {
                 let b = self.bloque(b, esp, consume, returning);
                 let ty = b.ty.clone();
                 self.mk(TK::Bloque(b), ty, pos)
@@ -963,10 +1002,11 @@ impl<'p> Tipador<'p> {
                 self.mk(TK::ParaLista { var: v, lista: caja(l), cuerpo: c, copia }, TN::Unit, pos)
             }
             ExprK::Match { subj, brazos } => {
-                let s = self.expr(subj, None, false, false);
+                let de_unsafe = matches!(subj.k, ExprK::Unsafe { .. });
+                let s = self.expr(subj, None, de_unsafe, false);
                 let copia = raiz(subj).is_some_and(|r| brazos.iter().any(|b| muta(&b.cuerpo, r)));
                 // Un temporal recién hecho (una llamada o un constructor): lo ligado se saca de él.
-                let mueve = matches!(s.k, TK::Llamada(..) | TK::Metodo { .. } | TK::Llave { .. } | TK::Variante(..));
+                let mueve = de_unsafe || matches!(s.k, TK::Llamada(..) | TK::Metodo { .. } | TK::Llave { .. } | TK::Variante(..));
                 let mut ty: Option<TN> = esp.cloned();
                 let mut out = Vec::new();
                 for b in brazos {
@@ -1094,12 +1134,35 @@ impl<'p> Tipador<'p> {
         self.mk(TK::Llamada(name.clone(), v), ret, pos)
     }
 
-    fn metodo(&mut self, recv: &Expr, nombre: &str, args: &[Arg], _esp: Option<&TN>, pos: Pos) -> TExpr {
+    fn metodo(&mut self, recv: &Expr, nombre: &str, args: &[Arg], esp: Option<&TN>, pos: Pos) -> TExpr {
         if let ExprK::Var(b) = &recv.k
             && self.enums.contains_key(b)
             && self.buscar(b).is_none()
         {
             return self.constructor(b, nombre, args, pos);
+        }
+        if let ExprK::Var(b) = &recv.k
+            && self.buscar(b).is_none()
+        {
+            match (b.as_str(), nombre) {
+                ("CPtr", "nulo") => {
+                    let ty = match esp.map(|t| self.base(t)) {
+                        Some(t @ TN::CPtr(_)) => t,
+                        _ => TN::CPtr(Box::new(TN::Desconocido)),
+                    };
+                    return self.mk(TK::Nulo, ty, pos);
+                }
+                ("Text", "de_c" | "de_c_n") => {
+                    let p = self.expr(&args[0].expr, None, false, false);
+                    let mut v = Vec::new();
+                    if let Some(n) = args.get(1) {
+                        let x = self.expr(&n.expr, Some(&TN::Int(U64)), false, false);
+                        v.push(self.coercer(x, &TN::Int(U64), n.pos));
+                    }
+                    return self.mk(TK::Metodo { nombre: nombre.into(), recv: caja(p), args: v }, opt(TN::Text), pos);
+                }
+                _ => {}
+            }
         }
         let r = self.expr(recv, None, false, false);
         let br = self.base(&r.ty);
@@ -1124,10 +1187,12 @@ impl<'p> Tipador<'p> {
             _ => TN::Desconocido,
         };
         let (esp_arg, ret): (Option<TN>, TN) = match nombre {
-            "len" => (None, TN::Int(U64)),
-            "is_empty" | "is_some" | "is_none" | "is_ok" | "is_err" => (None, TN::Bool),
+            "len" | "byte_len" => (None, TN::Int(U64)),
+            "con_cero" => (None, opt(TN::Text)),
+            "es_nulo" | "is_empty" | "is_some" | "is_none" | "is_ok" | "is_err" => (None, TN::Bool),
             "push" => (Some(el.clone()), TN::Unit),
             "pop" => (None, opt(el.clone())),
+            "take" => (None, br.clone()),
             "get" => (Some(TN::Int(U64)), opt(el.clone())),
             "contains" => (Some(if br == TN::Text { TN::Text } else { el.clone() }), TN::Bool),
             "split" => (Some(TN::Text), lista(TN::Text)),
@@ -1325,6 +1390,7 @@ pub fn tipar(p: &Programa) -> Result<TPrograma, Vec<Diag>> {
         enums: HashMap::new(),
         refinados: HashMap::new(),
         fns: HashMap::new(),
+        recursos: HashMap::new(),
         errores: vec![],
         locales: vec![],
         ambitos: vec![],
@@ -1336,6 +1402,12 @@ pub fn tipar(p: &Programa) -> Result<TPrograma, Vec<Diag>> {
         match it {
             Item::Fn(f) => {
                 t.fns.insert(f.nombre.clone(), f);
+            }
+            Item::Externa(x) => {
+                t.fns.insert(x.f.nombre.clone(), &x.f);
+            }
+            Item::Recurso(r) => {
+                t.recursos.insert(r.nombre.clone(), r.cierre.clone());
             }
             Item::Registro(r) => {
                 t.registros.insert(r.nombre.clone(), r);
@@ -1390,6 +1462,21 @@ pub fn tipar(p: &Programa) -> Result<TPrograma, Vec<Diag>> {
         Item::Registro(r) => Some((r.nombre.clone(), r.campos.iter().map(|c| (c.nombre.clone(), t.tn(&c.tipo))).collect())),
         _ => None,
     }).collect();
+    let externas = p.items.iter().filter_map(|i| match i {
+        Item::Externa(x) => Some(TExterna {
+            nombre: x.f.nombre.clone(),
+            simbolo: x.simbolo.clone(),
+            lib: x.lib.clone(),
+            params: x.f.params.iter().map(|p| (p.modo, t.tn(&p.tipo))).collect(),
+            ret: t.tn(&x.f.ret),
+            pos: x.f.pos,
+        }),
+        _ => None,
+    }).collect();
+    let recursos = p.items.iter().filter_map(|i| match i {
+        Item::Recurso(r) => Some(TRecurso { nombre: r.nombre.clone(), cierre: r.cierre.clone(), lib: r.lib.clone(), pos: r.pos }),
+        _ => None,
+    }).collect();
     let enums = enums.into_iter().map(|(n, vs)| (n, vs.into_iter().map(|(v, f)| (v, f.into_iter().map(|(_, t)| t).collect())).collect())).collect();
-    Ok(TPrograma { nombre: p.nombre.clone(), nivel: p.nivel, funciones, registros, enums, refinados })
+    Ok(TPrograma { nombre: p.nombre.clone(), nivel: p.nivel, funciones, registros, enums, refinados, externas, recursos })
 }

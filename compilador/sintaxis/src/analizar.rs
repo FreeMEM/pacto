@@ -139,7 +139,12 @@ impl Parser {
         }
         let mut items = Vec::new();
         while self.cur().tk != Tk::Eof {
-            items.push(self.item()?);
+            // `extern "C" lib "x" { }` (F7): `extern` solo es palabra clave aquí, delante de un texto.
+            if matches!(&self.cur().tk, Tk::Ident(n) if n == "extern") && matches!(self.peek(1).tk, Tk::Str(_)) {
+                self.externo(&mut items)?;
+            } else {
+                items.push(self.item()?);
+            }
         }
         Ok(Programa { nombre: path.join("."), nivel, usos, items, pos })
     }
@@ -164,6 +169,63 @@ impl Parser {
             ruta.push(self.ident("un nombre")?.0);
         }
         Ok(Uso { ruta, nombres, pos })
+    }
+
+    fn texto(&mut self, what: &str) -> R<String> {
+        match &self.cur().tk {
+            Tk::Str(s) => {
+                let s = s.clone();
+                self.i += 1;
+                Ok(s)
+            }
+            _ => Err(self.fallo_esperado(what)),
+        }
+    }
+
+    /// Una palabra que solo es clave en este sitio (`lib`, `drop`).
+    fn palabra(&mut self, w: &str) -> R<()> {
+        if matches!(&self.cur().tk, Tk::Ident(n) if n == w) {
+            self.i += 1;
+            return Ok(());
+        }
+        Err(self.fallo_esperado(w))
+    }
+
+    /// `extern "C" lib "nombre" { type X drop f; fn g(...) -> T effects { }; }`.
+    fn externo(&mut self, items: &mut Vec<Item>) -> R<()> {
+        self.i += 1;
+        let pos = self.cur().pos;
+        let abi = self.texto("\"C\"")?;
+        if abi != "C" {
+            return Err(sintaxis(format!("extern solo entiende \"C\" y dice {}", crate::py::repr(&abi)), pos));
+        }
+        self.palabra("lib")?;
+        let lib = self.texto("el nombre de la biblioteca")?;
+        self.expect_p("{")?;
+        while !self.at_p("}") {
+            if let Some(p) = self.eat_kw("pub") {
+                return Err(sintaxis("lo de un bloque extern no es pub: se usa desde una función de este módulo", p)
+                    .con(vec![Arreglo::nuevo("quitar_pub", "quita 'pub' y escribe una función pub que lo envuelva")]));
+            }
+            if let Some(pos) = self.eat_kw("type") {
+                let nombre = self.ident("el nombre del recurso")?.0;
+                self.palabra("drop")?;
+                let cierre = self.ident("la función que lo cierra")?.0;
+                self.expect_p(";")?;
+                items.push(Item::Recurso(Recurso { nombre, lib: lib.clone(), cierre, pos }));
+                continue;
+            }
+            let linea = self.cur().pos.linea;
+            let mut f = self.firma(false)?;
+            if !f.requires.is_empty() || !f.ensures.is_empty() || !f.regiones.is_empty() {
+                return Err(sintaxis("una función de extern no lleva contratos ni regiones: van en la que la envuelve", f.pos));
+            }
+            self.expect_p(";")?;
+            f.doc = self.doc_above(linea);
+            items.push(Item::Externa(Externa { simbolo: f.nombre.clone(), f, lib: lib.clone() }));
+        }
+        self.expect_p("}")?;
+        Ok(())
     }
 
     fn item(&mut self) -> R<Item> {
@@ -243,6 +305,13 @@ impl Parser {
     }
 
     fn fn_decl(&mut self, publica: bool) -> R<Funcion> {
+        let mut f = self.firma(publica)?;
+        f.cuerpo = self.block()?;
+        Ok(f)
+    }
+
+    /// La cabecera de una función, con el cuerpo vacío.
+    fn firma(&mut self, publica: bool) -> R<Funcion> {
         let pos = self.expect_kw("fn")?;
         let nombre = self.ident("el nombre de la función")?.0;
         let mut regiones = Vec::new();
@@ -314,7 +383,7 @@ impl Parser {
                 break;
             }
         }
-        let cuerpo = self.block()?;
+        let cuerpo = Bloque { stmts: vec![], cola: None, pos };
         Ok(Funcion { nombre, publica, params, regiones, ret, ret_region, efectos, requires, ensures, cuerpo, doc: String::new(), pos })
     }
 
@@ -391,7 +460,7 @@ impl Parser {
                     cola = Some(Box::new(expr));
                     break;
                 }
-                if !matches!(expr.k, ExprK::If { .. } | ExprK::Match { .. } | ExprK::Block(_) | ExprK::While { .. } | ExprK::For { .. }) {
+                if !matches!(expr.k, ExprK::If { .. } | ExprK::Match { .. } | ExprK::Block(_) | ExprK::Unsafe { .. } | ExprK::While { .. } | ExprK::For { .. }) {
                     return Err(sintaxis("falta ';' al final de la sentencia", self.cur().pos)
                         .con(vec![Arreglo::nuevo("anadir_punto_y_coma", "añade ';'")]));
                 }
@@ -610,6 +679,18 @@ impl Parser {
         if self.at_p("{") {
             let b = self.block()?;
             return Ok(Expr { pos: b.pos, k: ExprK::Block(b) });
+        }
+        if self.eat_kw("unsafe").is_some() {
+            let Tk::Str(motivo) = self.cur().tk.clone() else {
+                return Err(Diag::nuevo("E1307", "unsafe_sin_motivo", "unsafe lleva un motivo: unsafe \"por qué es correcto\" { }", pos)
+                    .con(vec![Arreglo::nuevo("escribir_motivo", "escribe por qué la llamada es correcta")]));
+            };
+            if motivo.trim().is_empty() {
+                return Err(Diag::nuevo("E1307", "unsafe_sin_motivo", "el motivo de unsafe está vacío", pos));
+            }
+            self.i += 1;
+            let cuerpo = self.block()?;
+            return Ok(Expr { k: ExprK::Unsafe { motivo, cuerpo }, pos });
         }
         if self.eat_kw("if").is_some() {
             let cond = Box::new(self.expr(true)?);

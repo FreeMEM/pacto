@@ -86,6 +86,8 @@ impl Gen<'_> {
                 (s * n, al)
             }
             TN::Key(_) => (4, 4),
+            // F7 no compila para WASM: el puntero ocupa 8.
+            TN::Recurso(_) | TN::CPtr(_) => (8, 8),
             TN::Rec(n) => {
                 let ts: Vec<TN> = self.prog.registro(&n).iter().map(|(_, t)| t.clone()).collect();
                 self.tam_estructura(&ts)
@@ -121,6 +123,7 @@ impl Gen<'_> {
             TN::Text | TN::List(_) => "%vec".into(),
             TN::Array(a, n) => format!("[{n} x {}]", self.ty(&a)),
             TN::Key(_) => "i32".into(),
+            TN::Recurso(_) | TN::CPtr(_) => "ptr".into(),
             TN::Rec(n) => {
                 let nombre = format!("%\"r.{n}\"");
                 if !self.tipos_def.contains_key(&nombre) {
@@ -269,6 +272,7 @@ impl Gen<'_> {
             TN::Text => c.i("call void @pacto_texto_empuja_t(ptr %o, ptr %v)"),
             TN::Unit | TN::Never => self.empuja(c, "%o", "()"),
             TN::Key(k) => self.empuja(c, "%o", &format!("<llave {k}>")),
+            TN::Recurso(_) | TN::CPtr(_) => self.empuja(c, "%o", &format!("<{}>", t.nombre())),
             TN::List(_) | TN::Array(..) => {
                 // Un Array se recorre como una lista: una cabecera (sin capacidad) que apunta a sus elementos.
                 let (v, a) = match t {
@@ -363,6 +367,7 @@ impl Gen<'_> {
 
     fn cuerpo_soltar(&mut self, c: &mut Cuerpo, t: &TN) {
         match t {
+            TN::Recurso(n) => self.cierra_recurso(c, n),
             TN::Text => {
                 // `cap` 0: vacío o un literal estático (no se libera).
                 let pc = c.t();
@@ -508,7 +513,7 @@ impl Gen<'_> {
     pub fn igual(&mut self, c: &mut Cuerpo, a: &str, b: &str, t: &TN) -> String {
         let t = self.norm(t);
         match &t {
-            TN::Int(_) | TN::Bool | TN::Key(_) => {
+            TN::Int(_) | TN::Bool | TN::Key(_) | TN::Recurso(_) | TN::CPtr(_) => {
                 let lt = self.ty(&t);
                 let x = c.load(&lt, a);
                 let y = c.load(&lt, b);

@@ -1,0 +1,94 @@
+module recursos level 1
+
+// Un recurso se cierra una vez: al morir su dueño, al darle otro valor o al entregarlo a C.
+extern "C" lib "prueba" {
+    type Caja drop caja_cierra;
+    fn caja_abre(v: I32) -> Option[Caja] effects { alloc };
+    fn caja_abre_en(v: I32, c: mut Option[Caja]) -> I32 effects { alloc };
+    fn caja_valor(c: ref Caja) -> I32;
+    fn caja_valor_o(c: Option[Caja], otro: I32) -> I32;
+    fn caja_pon(c: ref Caja, v: I32) -> ();
+    fn caja_cierra(c: Caja) -> I32;
+    fn cajas_abiertas() -> I32;
+}
+
+type Par {
+    a: Caja,
+    b: Option[Caja],
+    nombre: Text,
+}
+
+fn abre(v: I32) -> Result[Caja, Text] effects { extern, alloc } {
+    let mut r = unsafe "nulo si v es negativo" { caja_abre(v) };
+    match r.take() {
+        Some(c) => Ok(c),
+        None => Err("no se abre " + v.to_text()),
+    }
+}
+
+fn valor(c: ref Caja) -> I32 effects { extern } {
+    unsafe "la caja está abierta mientras se presta" { caja_valor(ref c) }
+}
+
+fn abiertas() -> I32 effects { extern } {
+    unsafe "solo lee un contador" { cajas_abiertas() }
+}
+
+fn suma(a: I32, b: I32) -> Result[I32, Text] effects { extern, alloc } {
+    let x = abre(a)?;
+    let y = abre(b)?;
+    Ok(valor(ref x) + valor(ref y))
+}
+
+fn se_la_queda(c: Caja) -> I32 effects { extern } {
+    valor(ref c)
+}
+
+/// Abre, presta, entrega y suelta cajas, contando las abiertas.
+pub fn main(c: Key[Console]) -> () effects { extern, console.print, alloc } {
+    match suma(2, 3) {
+        Ok(n) => { c.print(n); },
+        Err(e) => { c.print(e); },
+    }
+    match suma(2, -3) {
+        Ok(n) => { c.print(n); },
+        Err(e) => { c.print(e); },
+    }
+    c.print("abiertas: " + abiertas().to_text());
+
+    let mut o: Option[Caja] = None;
+    let r = unsafe "rellena o" { caja_abre_en(8, mut o) };
+    c.print(r.to_text() + " " + o.is_some().to_text() + " abiertas: " + abiertas().to_text());
+    o = None;
+    c.print("abiertas: " + abiertas().to_text());
+
+    let mut l: List[Caja] = [];
+    for i in 0..3 {
+        match unsafe "abre" { caja_abre(i) } {
+            Some(x) => { l.push(x); },
+            None => {},
+        }
+    }
+    c.print("lista: " + l.len().to_text() + " abiertas: " + abiertas().to_text());
+    match l.pop() {
+        Some(x) => { c.print(se_la_queda(x)); },
+        None => {},
+    }
+    c.print("abiertas: " + abiertas().to_text());
+    match l.pop() {
+        Some(x) => { let k = unsafe "la cierra C" { caja_cierra(x) }; c.print(k); },
+        None => {},
+    }
+    c.print("abiertas: " + abiertas().to_text());
+
+    match abre(40) {
+        Ok(a) => {
+            unsafe "la caja está abierta" { caja_pon(ref a, 41); }
+            let p = Par { a: a, b: unsafe "abre" { caja_abre(1) }, nombre: "par" };
+            c.print(p.nombre.to_text() + ": " + valor(ref p.a).to_text() + " abiertas: " + abiertas().to_text());
+        },
+        Err(e) => { c.print(e); },
+    }
+    c.print("abiertas: " + abiertas().to_text());
+    c.print(unsafe "acepta nulo" { caja_valor_o(None, 9) });
+}

@@ -1,0 +1,24 @@
+module take level 1
+
+// take() saca lo que hay en un Option y deja None, sin copiarlo.
+type Nodo {
+    nombre: Option[Text],
+}
+
+fn saca(o: mut Option[Text]) -> Text effects { alloc } {
+    match o.take() {
+        Some(t) => t,
+        None => "nada".copy(),
+    }
+}
+
+/// Saca dos veces de una variable y de un campo.
+pub fn main(c: Key[Console]) -> () effects { console.print, alloc } {
+    let mut o = Some("uno" + "!");
+    c.print(saca(mut o));
+    c.print(saca(mut o));
+    let mut n = Nodo { nombre: Some("dos" + "!") };
+    let x = n.nombre.take();
+    c.print(x);
+    c.print(n.nombre.is_none());
+}

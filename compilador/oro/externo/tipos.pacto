@@ -1,0 +1,79 @@
+module tipos level 1
+
+// Cada tipo que cruza a C y vuelve.
+extern "C" lib "prueba" {
+    fn p_i8(a: I8, b: U8) -> I8;
+    fn p_u16(a: U16, b: I16) -> U16;
+    fn p_i32(a: I32) -> I32;
+    fn p_u64(a: U64, b: I64) -> U64;
+    fn p_f32(a: F32) -> F32;
+    fn p_f64(a: F64, b: F32) -> F64;
+    fn p_no(a: Bool) -> Bool;
+    fn p_doble(x: mut I64, b: mut Bool, d: mut F64) -> ();
+    fn suma_bytes(p: ref Text, n: U64) -> I64;
+    fn suma_enteros(p: ref List[I64], n: U64) -> I64;
+    fn llena(p: mut Array[F32, 4], n: U64) -> ();
+    fn largo_c(s: ref Text) -> U64;
+    fn con_nulo() -> CPtr[U8];
+    fn saluda(n: I32) -> CPtr[U8];
+}
+
+fn numeros(c: ref Key[Console]) -> () effects { extern, console.print } {
+    unsafe "funciones puras de prueba.c" {
+        c.print(p_i8(-100, 20));
+        c.print(p_u16(65000, -1));
+        c.print(p_i32(7));
+        c.print(p_u64(18446744073709551614, 1));
+        c.print(p_f32(3.0));
+        c.print(p_f64(1.5, 0.25));
+        c.print(p_no(true));
+        let mut x: I64 = 21;
+        let mut b = false;
+        let mut d = 5.0;
+        p_doble(mut x, mut b, mut d);
+        c.print(x);
+        c.print(b);
+        c.print(d);
+    }
+}
+
+fn saludo(n: I32) -> Option[Text] effects { extern, alloc } {
+    unsafe "saluda da nulo o una cadena constante" {
+        let p = saluda(n);
+        if p.es_nulo() { return None; }
+        Text.de_c(p)
+    }
+}
+
+/// Un valor de cada tipo, de ida y vuelta.
+pub fn main(c: Key[Console]) -> () effects { extern, console.print, alloc } {
+    numeros(ref c);
+    let t = "aé";
+    let vacio = "";
+    let l: List[I64] = [1, 2, 39];
+    let mut a: Array[F32, 4] = Array.fill(0.0);
+    unsafe "se pasa el largo de cada una" {
+        c.print(suma_bytes(ref t, t.byte_len()));
+        c.print(suma_bytes(ref vacio, 0));
+        c.print(suma_enteros(ref l, l.len()));
+        llena(mut a, 4);
+    }
+    c.print(a[3]);
+    match "cuatro".con_cero() {
+        Some(z) => {
+            let n = unsafe "acaba en cero" { largo_c(ref z) };
+            c.print(n);
+        },
+        None => { c.print("lleva un cero"); },
+    }
+    match unsafe "con_nulo son 3 bytes" { Text.de_c_n(con_nulo(), 3) } {
+        Some(s) => { c.print(s.byte_len().to_text() + " " + s.con_cero().is_none().to_text()); },
+        None => { c.print("nada"); },
+    }
+    c.print(saludo(0).is_none());
+    match saludo(1) {
+        Some(s) => { c.print(s); },
+        None => { c.print("nada"); },
+    }
+    c.print(saludo(2).is_none());
+}

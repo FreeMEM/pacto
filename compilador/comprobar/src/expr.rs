@@ -26,12 +26,19 @@ fn metodo_valor(n: &str) -> Option<(Option<&'static [&'static str]>, usize, bool
         "len" | "is_empty" => (Some(LTA), 0, false),
         "push" => (Some(&["List"]), 1, true),
         "pop" => (Some(&["List"]), 0, true),
+        // Saca lo que hay y deja None.
+        "take" => (Some(&["Option"]), 0, true),
         "get" => (Some(&["List"]), 1, false),
         "contains" => (Some(LT), 1, false),
         "split" => (Some(&["Text"]), 1, false),
         "lines" | "trim" | "to_upper" | "parse_int" => (Some(&["Text"]), 0, false),
         "starts_with" => (Some(&["Text"]), 1, false),
         "to_text" | "copy" => (None, 0, false),
+        // `len` cuenta caracteres; esto, los bytes en UTF-8.
+        "byte_len" => (Some(&["Text"]), 0, false),
+        // Para hablar con C (F7).
+        "con_cero" => (Some(&["Text"]), 0, false),
+        "es_nulo" => (Some(&["CPtr"]), 0, false),
         "is_some" | "is_none" => (Some(&["Option"]), 0, false),
         "unwrap_or" => (Some(&["Option"]), 1, false),
         "is_ok" | "is_err" => (Some(&["Result"]), 0, false),
@@ -46,13 +53,14 @@ pub(crate) const VISTAS: &[&str] = &["lines", "split", "trim"];
 
 fn ret_metodo(n: &str, r: &T, a: &[T]) -> T {
     match n {
-        "len" => Some(ty("U64")),
-        "is_empty" | "contains" | "starts_with" | "is_some" | "is_none" | "is_ok" | "is_err" => bool_t(),
+        "len" | "byte_len" => Some(ty("U64")),
+        "con_cero" => Some(ty_args("Option", vec![text_t()])),
+        "is_empty" | "es_nulo" | "contains" | "starts_with" | "is_some" | "is_none" | "is_ok" | "is_err" => bool_t(),
         "push" => Some(ty("()")),
         "pop" | "get" => Some(ty_args("Option", vec![elem(r)])),
         "split" | "lines" => Some(ty_args("List", vec![text_t()])),
         "trim" | "to_upper" | "to_text" => text_t(),
-        "copy" => r.clone(),
+        "copy" | "take" => r.clone(),
         "parse_int" => Some(ty_args("Option", vec![Some(ty("I64"))])),
         "to_f64" => Some(ty("F64")),
         "to_f32" => Some(ty("F32")),
@@ -125,6 +133,13 @@ impl<'a> Comprobador<'a> {
                 Some(ty_args("List", vec![el]))
             }
             ExprK::Block(b) => self.block(b, consume, false).0,
+            ExprK::Unsafe { cuerpo, .. } => {
+                self.unsafe_fuera(e.pos);
+                let antes = std::mem::replace(&mut self.ctx().en_unsafe, true);
+                let t = self.block(cuerpo, consume, returning).0;
+                self.ctx().en_unsafe = antes;
+                t
+            }
             ExprK::Unary { op, expr } => {
                 let t = self.expr(expr, false, false);
                 if *op == "not" {
@@ -257,7 +272,8 @@ impl<'a> Comprobador<'a> {
                 Some(ty("()"))
             }
             ExprK::Match { subj, brazos } => {
-                let st = self.expr(subj, false, false);
+                // El valor de un `unsafe` es de quien lo mira, como el de una llamada.
+                let st = self.expr(subj, matches!(subj.k, ExprK::Unsafe { .. }), false);
                 let subj_origenes = (Self::root_var(subj).is_some() || self.vista_de(subj).is_some()).then(|| self.origenes_de(subj));
                 let start = self.ctx().moved.clone();
                 let mut results = Vec::new();
@@ -494,6 +510,12 @@ impl<'a> Comprobador<'a> {
             }
             return None;
         };
+        if self.externas.contains(name) {
+            self.pide_unsafe(&format!("la llamada a '{name}', de fuera,"), pos);
+            if !f.efectos.iter().any(|(e, _)| e == "extern") {
+                self.need_effect("extern", pos, &format!("la llamada a '{name}'"));
+            }
+        }
         for (eff, _) in &f.efectos {
             self.need_effect(eff, pos, &format!("la llamada a '{name}'"));
         }
@@ -559,8 +581,22 @@ impl<'a> Comprobador<'a> {
             && self.enums.contains_key(b) && self.lookup(b).is_none() {
                 return self.enum_ctor(b, nombre, args, pos);
             }
+        if let ExprK::Var(b) = &recv.k
+            && self.lookup(b).is_none()
+            && let Some(t) = self.estatico_c(b, nombre, args, pos) {
+                return t;
+            }
         let rt = self.expr(recv, false, false);
         let bt = self.base_of(&rt);
+        if nombre == "con_cero" && !self.hay_extern(pos) {
+            self.err("E1303", "puntero_escapa", "con_cero solo se usa en un módulo con un bloque extern", pos);
+        }
+        // Estos copian lo que dan; `pop` lo saca, y si nadie se lo queda se cierra.
+        match nombre {
+            "copy" | "get" | "unwrap_or" => self.recurso_copiado(&rt, &format!("'{nombre}'"), pos),
+            "pop" | "take" => self.puede_cerrar(&rt, pos),
+            _ => {}
+        }
         if VISTAS.contains(&nombre) && bt.as_ref().is_some_and(|b| b.name == "Text") && self.vista_de(recv).is_none() && Self::root_var(recv).is_none() && !matches!(recv.k, ExprK::Str(_)) {
             self.err_con("E0507", "vista_de_temporal",
                          format!("'{nombre}' da trozos del texto sin copiarlo, y este texto es temporal: se liberaría con los trozos vivos"),
@@ -578,7 +614,10 @@ impl<'a> Comprobador<'a> {
                     self.need_effect(eff, pos, &format!("'{nombre}' sobre una llave {kd}"));
                 }
                 // Lo que da un texto o una lista nuevos los reserva.
-                if matches!(nombre, "read_text" | "list" | "read_line") {
+                if nombre == "ruta_c" {
+                    self.pide_unsafe("sacar una ruta de su llave", pos);
+                }
+                if matches!(nombre, "read_text" | "list" | "read_line" | "ruta_c") {
                     self.need_effect("alloc", pos, &format!("'{nombre}' (da un texto o una lista nuevos)"));
                 }
                 if args.len() != arity {
@@ -603,7 +642,7 @@ impl<'a> Comprobador<'a> {
             }
         // Reservar memoria (0.2): lo que hace un texto o una lista nuevos.
         let reserva = match nombre {
-            "push" | "lines" | "split" | "to_upper" | "to_text" => true,
+            "push" | "lines" | "split" | "to_upper" | "to_text" | "con_cero" => true,
             // Copiar un Array es copiarlo en la pila.
             "copy" => !self.is_copy(&rt) && bt.as_ref().is_none_or(|b| b.name != "Array"),
             _ => false,
