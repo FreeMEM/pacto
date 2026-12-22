@@ -102,6 +102,8 @@ pub(crate) struct Comprobador<'a> {
     /// Los parámetros de los registros y enumeraciones genéricos (F8), y los de lo que se está comprobando.
     pub genericos: HashMap<String, &'a [(String, Pos)]>,
     pub tipos: &'a [(String, Pos)],
+    /// De esos, los que se copian (`T: Copy`).
+    pub se_copian: &'a [String],
     pub ctx: Option<FnCtx>,
     uids: u64,
 }
@@ -125,6 +127,7 @@ impl<'a> Comprobador<'a> {
             con_extern: HashSet::new(),
             genericos: HashMap::new(),
             tipos: &[],
+            se_copian: &[],
             ctx: None,
             uids: 0,
         }
@@ -227,7 +230,11 @@ impl<'a> Comprobador<'a> {
         for it in &prog.items {
             self.tipos = it.tipos();
             match it {
-                Item::Fn(f) => self.check_fn(f),
+                Item::Fn(f) => {
+                    self.se_copian = &f.se_copian;
+                    self.check_fn(f);
+                    self.se_copian = &[];
+                }
                 Item::Externa(x) => self.check_externa(x),
                 _ => {}
             }
@@ -331,6 +338,9 @@ impl<'a> Comprobador<'a> {
     // --- utilidades de tipos ---
     pub(crate) fn is_copy(&self, t: &T) -> bool {
         let Some(x) = t else { return true };
+        if x.args.is_empty() && self.se_copian.contains(&x.name) {
+            return true;
+        }
         if es_intlit(t) || es_floatlit(t) || es_entero(&x.name) || es_flotante(&x.name) || x.name == "Bool" || x.name == "()" || x.name == "CPtr" {
             return true;
         }

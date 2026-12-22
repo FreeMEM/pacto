@@ -6,6 +6,7 @@
 //!
 //! - E1401: un parámetro de tipo repetido, que no se usa o que se llama como otro tipo.
 //! - E1402: una operación que no vale para cualquier tipo.
+//! - E1404: un tipo que no se copia donde la función pide `T: Copy`.
 
 use crate::tipos::*;
 use crate::Comprobador;
@@ -104,6 +105,27 @@ impl<'a> Comprobador<'a> {
     /// ¿Lleva dentro un parámetro de tipo de la función que se comprueba?
     pub(crate) fn tiene_param(&self, t: &T) -> bool {
         !self.tipos.is_empty() && (self.es_param(t) || t.as_ref().is_some_and(|x| x.args.iter().any(|a| self.tiene_param(a))))
+    }
+
+    /// ¿Lleva dentro un parámetro del que no se sabe que se copie?
+    pub(crate) fn tiene_param_sin_copia(&self, t: &T) -> bool {
+        (self.es_param(t) && !self.is_copy(t)) || t.as_ref().is_some_and(|x| x.args.iter().any(|a| self.tiene_param_sin_copia(a)))
+    }
+
+    /// E1404, en la llamada: `fn f[T: Copy]` solo recibe tipos que se copian solos.
+    pub(crate) fn check_se_copian(&mut self, f: &Funcion, sol: &Solucion, pos: Pos) {
+        for n in &f.se_copian {
+            let t = sol.get(n).cloned().flatten();
+            if self.is_copy(&t) {
+                continue;
+            }
+            let arreglo = if self.es_param(&t) {
+                Arreglo::nuevo("pedir_copia", format!("escribe '{}: Copy' en la firma de la función que llama", rep(&t)))
+            } else {
+                Arreglo::nuevo("otro_tipo", "dale un número, un Bool o una enumeración sin datos")
+            };
+            self.err_con("E1404", "tipo_que_no_se_copia", format!("'{}' pide un {n} que se copie solo, y {} no se copia", f.nombre, rep(&t)), pos, vec![arreglo]);
+        }
     }
 
     /// E1402: de un `T` solo se sabe que se mueve, se presta y se guarda. Devuelve si dio el error.

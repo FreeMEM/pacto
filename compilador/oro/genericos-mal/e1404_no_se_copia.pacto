@@ -1,0 +1,20 @@
+module copia_mal level 1
+
+fn llena[T: Copy](n: U64, v: T) -> List[T] effects { alloc } {
+    let mut l: List[T] = [];
+    for i in 0..n {
+        l.push(v);
+    }
+    l
+}
+
+/// U no dice que se copie.
+fn otra[U](v: U) -> List[U] effects { alloc } { llena(2, v) }
+
+/// Copy no deja sumar.
+fn suma[T: Copy](a: T, b: T) -> T { a + b }
+
+fn main() effects { alloc } {
+    let a = llena(2, "texto");
+    let b = llena(2, [1, 2]);
+}

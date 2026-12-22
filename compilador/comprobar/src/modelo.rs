@@ -235,6 +235,9 @@ fn fn_model(f: &Funcion, fns: &Orden<String, &Funcion>) -> Map<String, Value> {
     // Solo si es genérica (F8).
     if !f.tipos.is_empty() {
         m.insert("parametros_de_tipo".into(), Value::Array(f.tipos.iter().map(|t| json!(t.0)).collect()));
+        if !f.se_copian.is_empty() {
+            m.insert("parametros_que_se_copian".into(), json!(f.se_copian));
+        }
     }
     // Solo si los hay: el modelo de un programa sin código de fuera no cambia.
     let us = motivos(f);

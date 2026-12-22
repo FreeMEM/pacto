@@ -373,7 +373,7 @@ impl TPrograma {
     /// ¿Se copia al usarlo (como en el comprobador)?
     pub fn es_copia(&self, t: &TN) -> bool {
         match t {
-            TN::Int(_) | TN::Bool | TN::Unit | TN::Never | TN::CPtr(_) => true,
+            TN::Int(_) | TN::Float(_) | TN::Bool | TN::Unit | TN::Never | TN::CPtr(_) => true,
             TN::Refin(_) => self.es_copia(&self.base(t)),
             TN::Enum(n) => self.enumeracion(n).iter().all(|(_, f)| f.is_empty()),
             TN::Opt(a) => self.es_copia(a),

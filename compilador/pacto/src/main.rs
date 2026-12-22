@@ -83,7 +83,7 @@ fn linea_resumen(it: &pacto_sintaxis::ast::Funcion, nombre: &str) {
         format!(" · {} requires, {} ensures", it.requires.len(), it.ensures.len())
     };
     // Los parámetros de tipo de una genérica (F8).
-    let tipos: Vec<&str> = it.tipos.iter().map(|t| t.0.as_str()).collect();
+    let tipos: Vec<String> = it.tipos.iter().map(|t| if it.se_copian.contains(&t.0) { format!("{}: Copy", t.0) } else { t.0.clone() }).collect();
     let nombre = if tipos.is_empty() { nombre.to_string() } else { format!("{nombre}[{}]", tipos.join(", ")) };
     println!("  {}fn {}({}) -> {}  · efectos: {effs}{contratos}", if it.publica { "pub " } else { "" }, nombre,
              modes.join(", "), pacto_sintaxis::fmt_tipo(&it.ret));
