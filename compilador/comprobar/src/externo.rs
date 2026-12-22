@@ -88,7 +88,7 @@ impl<'a> Comprobador<'a> {
         }
     }
 
-    fn cptr_escapa(&mut self, msg: &str, pos: Pos) {
+    pub(crate) fn cptr_escapa(&mut self, msg: &str, pos: Pos) {
         self.err_con("E1303", "puntero_escapa", msg, pos,
                      vec![Arreglo::nuevo("copiar", "copia lo que apunta a un valor de Pacto (Text.de_c) y usa ese valor")]);
     }

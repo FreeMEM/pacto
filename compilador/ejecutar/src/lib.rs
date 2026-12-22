@@ -278,6 +278,16 @@ impl<'p> Interprete<'p> {
         self.emit("llamada", vec![("fn", json!(f.nombre)), ("desde", json!(caller)), ("args", Value::Object(args))]);
         self.fn_stack.push(f.nombre.clone());
         let mut env = vec![Marco::default()];
+        // `N: Size` (F8): el largo del Array que lo lleva.
+        for n in &f.tamanos {
+            if let Some(i) = f.params.iter().position(|p| p.tipo.nombre == "Array" && p.tipo.args.get(1).is_some_and(|a| a.nombre == *n))
+                && let Valor::List(l) = self.get(&cells[i])? {
+                    let v = Valor::Int(l.borrow().len() as i128);
+                    env[0].vars.insert(n.clone(), Lugar::Celda(celda(v.clone())));
+                    // Aparte, para `Array.fill`: una variable puede llamarse igual.
+                    env[0].vars.insert(format!("#{n}"), Lugar::Celda(celda(v)));
+                }
+        }
         for (p, c) in f.params.iter().zip(cells) {
             let c = if p.modo == Modo::Own {
                 let v = self.get(&c)?;
@@ -463,7 +473,16 @@ impl<'p> Interprete<'p> {
         match (&valor.k, tipo) {
             (ExprK::Method { recv, nombre: m, args }, Some(a)) if a.nombre == "Array" && m == "fill" && matches!(&recv.k, ExprK::Var(b) if b == "Array") => {
                 let x = self.eval(&args[0].expr, env)?;
-                let n: usize = a.args.get(1).and_then(|t| t.nombre.parse().ok()).unwrap_or(0);
+                let n: usize = match a.args.get(1) {
+                    Some(t) => match t.nombre.parse() {
+                        Ok(n) => n,
+                        Err(_) => match self.eval(&Expr { k: ExprK::Var(format!("#{}", t.nombre)), pos: t.pos }, env)? {
+                            Valor::Int(n) => n as usize,
+                            _ => 0,
+                        },
+                    },
+                    None => 0,
+                };
                 Ok(lista((0..n).map(|_| x.copia()).collect()))
             }
             _ => self.eval(valor, env),
@@ -482,6 +501,16 @@ impl<'p> Interprete<'p> {
                     self.check_value(Some(&a.nombre), &v, *pos)?;
                 }
                 env.last_mut().unwrap().vars.insert(nombre.clone(), Lugar::Celda(celda(v)));
+            }
+            Stmt::Abre { campos, valor, .. } => {
+                let v = self.eval(valor, env)?;
+                for c in campos {
+                    // El registro se ha entregado: nadie más ve sus campos.
+                    if let (Some(n), Valor::Rec(r)) = (&c.var, &v) {
+                        let x = r.borrow().campo(&c.campo).cloned().unwrap_or(Valor::Unit);
+                        env.last_mut().unwrap().vars.insert(n.clone(), Lugar::Celda(celda(x)));
+                    }
+                }
             }
             Stmt::Assign { destino, valor, pos } => {
                 let mut v = self.eval(valor, env)?;

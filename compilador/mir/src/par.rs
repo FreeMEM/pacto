@@ -10,9 +10,10 @@ use std::collections::BTreeMap;
 
 const MARCA: &str = "#par";
 
-/// El nombre de una función como lo escribió la persona: el cuerpo de un `par for` lleva el de la función donde está.
+/// El nombre de una función como lo escribió la persona: el cuerpo de un `par for` lleva el de la función donde está, y la
+/// copia de una genérica (`f[U64]`, F8), el de la genérica.
 pub fn nombre_visible(n: &str) -> &str {
-    n.split(MARCA).next().unwrap_or(n)
+    sin_tipos(n.split(MARCA).next().unwrap_or(n))
 }
 
 /// ¿Es el cuerpo de un `par for`?
@@ -40,8 +41,10 @@ fn cada_local(e: &mut TExpr, f: &mut dyn FnMut(&mut usize)) {
     }
     e.bloques_mut(&mut |b| {
         for s in &mut b.stmts {
-            if let TStmt::Let(i, _) = s {
-                f(i);
+            match s {
+                TStmt::Let(i, _) => f(i),
+                TStmt::Abre(ids, _) => ids.iter_mut().for_each(|(_, i)| f(i)),
+                _ => {}
             }
         }
     });

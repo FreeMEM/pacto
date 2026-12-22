@@ -115,7 +115,15 @@ type Percent = U32 where value <= 100
 - **Construcción.** `Expense { concept: "Café", cents: 180 }`, `Shape.Circle(10)`, `Percent(20)`.
 - **Desbordamiento comprobado.** Un entero que se sale del rango de su tipo detiene el programa con el error R0003; nunca da la vuelta en silencio.
 - **Refinados.** La condición tras `where` es pura y usa `value`. Se comprueba al construir el valor y al pasarlo por una frontera con tipo (parámetro, `let` anotado, campo, retorno); si falla, R0006.
-- **Genéricos.** Con corchetes: `List[Expense]`, `Result[(), IoError]`. En 0.2 solo los tipos del sistema son genéricos.
+- **Genéricos.** Con corchetes: `List[Expense]`, `Result[(), IoError]`. Un programa define los suyos con parámetros tras el nombre: `type Par[A, B] { primero: A, segundo: B }`, `enum Arbol[T] { … }`, `fn junta[A, B](a: A, b: B) -> Par[B, A] { … }` (en una función, detrás de las regiones: `fn f['a, T]`).
+  - Al llamar o al construir no se escriben: se deducen de los valores y, si no basta, del tipo que se espera (`let c: Cola[F32] = vacia();`).
+  - Un `T` se mueve, se presta y se guarda; no se copia, ni se compara, ni se opera, ni se escribe (E1402). La función se comprueba una vez, donde se define.
+  - `fn llena[T: Copy](n: U64, v: T)` pide un tipo que se copia solo; dentro, ese `T` se copia. Con otro tipo, E1404. Solo en funciones.
+  - `fn ordena[T: Copy + Ord](l: mut List[T])` pide además que se ordene: un número o un `Text` (E1405). Dentro, dos `T` se comparan con `==`, `<` y los demás.
+  - `fn suma[N: Size](a: ref Array[I64, N])` vale para un `Array` de cualquier tamaño. `N` sale de un parámetro (E1401) y dentro es un `U64` que no cambia. Solo en funciones.
+  - Dentro de un genérico no se convierten números: `Par[U8, Text]` no es `Par[U64, Text]` (E0707). Un literal entero toma el tipo si cabe; uno con decimales es `F64`.
+  - Un `T` no puede ser una llave (E0302). Si es un recurso de C y la función se lo queda, las dos declaran `extern`.
+  - `pacto build` hace una copia por cada tipo usado: no cuesta nada al ejecutar.
 
 ## Funciones, expresiones y control de flujo
 
@@ -305,6 +313,7 @@ Nada que no se copie solo (enteros, decimales, `Bool` y lo que solo los lleva) s
 - **Una vista no se guarda sin copiarla** (E0506). Para meterla en un registro, una variante o una lista, entregarla a un parámetro propio o devolverla, se escribe `.copy()` (o `.to_text()`, que en un texto hace lo mismo).
 - **No hay vista de un temporal** (E0507): `(a + b).trim()` no compila, porque el texto se liberaría con el trozo vivo. Se guarda antes en una variable. Un literal sí vale: está en memoria fija.
 - **Leer un campo que no se copia** donde se consume (un `let`, un argumento propio, un campo, `push`, `return`) lo mueve si el registro es una variable propia: el registro queda deshecho y usarlo después es E0501. Si el registro es prestado, es E0506, con dos arreglos: `let x = ref r.campo;` para leerlo, o `r.campo.copy()` para tener una copia propia.
+- **Abrir un registro** saca todos sus campos a la vez, sin copiar: `let Par { primero, mut segundo } = p;`. `campo: nombre` lo llama de otra forma y `campo: _` lo descarta. Se nombran todos (E0704) y el registro queda entregado.
 - **De una lista no se saca nada** (E0506): `let x = l[i];` con un elemento que no se copia no compila; `let x = ref l[i];` o `l[i].copy()`.
 - **`let x = ref lugar;`** guarda un préstamo de solo lectura. Mientras viva, el lugar no cambia.
 - **`for` y `match` no copian.** La variable de un `for` sobre una lista y lo que liga un `match` sobre un lugar son préstamos; si un brazo cambia lo que se mira, es E0505. Un `match` sobre lo que devuelve una llamada saca lo ligado sin copiarlo.
@@ -413,6 +422,7 @@ error[E0201] 'print' sobre una llave Console usa el efecto 'console.print', que 
 | E1101–E1106 | Módulos: no se encuentra, su nombre no es su ruta, algo que no es `pub`, ciclo, `main` fuera del archivo de entrada, nombre local que tapa un módulo |
 | E1201–E1204 | `par for`: cambiar algo de fuera, usar una posición que no es la de la vuelta, un efecto de fuera, salir del bucle |
 | E1301–E1307 | Código de fuera: llamada sin `unsafe`, tipo que no cruza, `CPtr` que se escapa, declaración distinta de la cabecera, biblioteca sin declarar o que no se encuentra, no disponible para ese destino, `unsafe` sin motivo |
+| E1401–E1405 | Genéricos: un parámetro de tipo repetido, sin usar o con el nombre de otro tipo; una operación que `T` no permite; copias sin fin (solo `pacto build`); un tipo que no se copia o no se ordena donde se pide `T: Copy` o `T: Ord` |
 | W0201 | Avisos: efecto declarado que no se usa (W0201), función pública sin documentación (W0301) |
 | R0001–R0009 | En ejecución: `requires`, `ensures`, desbordamiento, índice fuera, división por cero, tipo refinado, llave denegada o ampliada, tipos incompatibles, recursión demasiado honda (más de 2000 llamadas anidadas) |
 | R0010, R0011 | En ejecución: pasó del límite de tiempo pedido; C dio un puntero nulo donde se declaró que no podía |
@@ -497,26 +507,32 @@ item       = [ "pub" ] ( fn | record | refined | enum ) | extern ;
 extern     = "extern" STRING "lib" STRING "{" { ( "type" IDENT "drop" IDENT | extern_fn ) ";" } "}" ;
              (* extern_fn: una fn sin regiones, contratos ni bloque *)
 
-fn         = "fn" IDENT [ "[" REGION { "," REGION } "]" ] "(" [ param { "," param } ] ")"
+fn         = "fn" IDENT [ "[" ( REGION | tparam ) { "," ( REGION | tparam ) } "]" ] "(" [ param { "," param } ] ")"
              [ "->" [ "ref" "[" REGION "]" ] type ]
              [ "effects" "{" [ effect { "," effect } ] "}" ]
              { ( "requires" | "ensures" ) expr [ STRING ] } block ;
 param      = IDENT ":" [ ( "ref" | "mut" ) [ "[" REGION "]" ] ] type ;
 effect     = IDENT [ "." IDENT ] ;                 (* alloc, console.print *)
-record     = "type" IDENT "{" [ field { "," field } [ "," ] ] "}" ;
+                                                   (* entre corchetes, las regiones y luego los parámetros de tipo *)
+tparam     = IDENT [ ":" ( "Size" | cond { "+" cond } ) ] ;
+cond       = "Copy" | "Ord" ;
+params     = "[" IDENT { "," IDENT } "]" ;
+record     = "type" IDENT [ params ] "{" [ field { "," field } [ "," ] ] "}" ;
 refined    = "type" IDENT "=" type "where" expr ;
-enum       = "enum" IDENT "{" variant { "," variant } [ "," ] "}" ;
+enum       = "enum" IDENT [ params ] "{" variant { "," variant } [ "," ] "}" ;
 variant    = IDENT [ "(" field { "," field } ")" ] ;
 field      = IDENT ":" type ;
 type       = "(" ")" | INT | IDENT [ "[" type { "," type } "]" ] ;   (* INT: el tamaño de Array *)
 
 block      = "{" { stmt } [ expr ] "}" ;
 stmt       = "let" [ "mut" ] IDENT [ ":" type ] "=" expr ";"
+           | "let" path "{" [ opened { "," opened } [ "," ] ] "}" "=" expr ";"   (* abre un registro *)
            | place ( "=" | "+=" | "-=" | "*=" | "+%=" | "-%=" | "*%=" | "&=" | "|=" | "^=" | "<<=" | ">>=" ) expr ";"
            | "return" [ expr ] ";"
            | "while" expr block
            | "for" IDENT "in" expr [ ".." expr ] block
            | expr ";" | if | match | block ;
+opened     = [ "mut" ] IDENT | IDENT ":" [ "mut" ] ( IDENT | "_" ) ;
 place      = IDENT { "." IDENT | "[" expr "]" } ;
 
 expr       = or ;
@@ -674,7 +690,7 @@ pacto modelo  programa.pacto [--comprobaciones]
 
 Límites conocidos:
 
-- **Sin rasgos ni genéricos de usuario.** Ni paquetes: los módulos de un programa están en su carpeta.
+- **Genéricos con dos condiciones, `Copy` y `Ord`.** No se puede pedir que un `T` se sume, ni poner `Copy` o un tamaño (`N: Size`) en un `type`. Tampoco hay rasgos ni paquetes: los módulos de un programa están en su carpeta.
 - **El patio de juegos** solo tiene un archivo.
 - **Niveles 2 y 3** se aceptan pero funcionan como el 1.
 - **Sin `pacto fmt`.** El formato canónico está por hacer.
@@ -684,6 +700,6 @@ Límites conocidos:
 
 - ¿Los efectos deben admitir comodines, como `fs.*`, o siempre uno por uno? Uno por uno es más revisable; el comodín, más cómodo.
 - ¿Las palabras `result` y `value` deben estar reservadas en todo el lenguaje o solo dentro de contratos?
-- ¿Qué viene después: rasgos y genéricos de usuario, o pruebas por propiedades (nivel 2)?
+- ¿Qué viene después: condiciones sobre los parámetros de tipo, o pruebas por propiedades (nivel 2)?
 - ¿Un préstamo `mut` que se devuelve con región (`-> mut['a] T`)? Hoy solo se devuelven préstamos `ref`.
 - ¿`alloc` con presupuesto (`alloc(4096)`), para que PactoCode diga cuánta memoria puede llegar a reservar una función?

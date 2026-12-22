@@ -1,0 +1,73 @@
+module orden level 1
+
+type Nota = U64 where value <= 10
+
+/// La posición del mayor.
+fn mayor[T: Ord](l: ref List[T]) -> U64
+    requires l.len() > 0 "la lista no puede estar vacía"
+{
+    let mut m = 0;
+    for i in 1..l.len() {
+        if l[i] > l[m] {
+            m = i;
+        }
+    }
+    m
+}
+
+/// Ordena por inserción, sin reservar.
+fn ordena[T: Copy + Ord](l: mut List[T]) {
+    for i in 1..l.len() {
+        let x = l[i];
+        let mut j = i;
+        while j > 0 and l[j - 1] > x {
+            l[j] = l[j - 1];
+            j -= 1;
+        }
+        l[j] = x;
+    }
+}
+
+/// Lo mismo con un Array, y con un tamaño.
+fn mediana[T: Copy + Ord, N: Size](a: ref Array[T, N]) -> T {
+    let mut b: Array[T, N] = Array.fill(a[0]);
+    for i in 0..N {
+        let mut j = i;
+        while j > 0 and b[j - 1] > a[i] {
+            b[j] = b[j - 1];
+            j -= 1;
+        }
+        b[j] = a[i];
+    }
+    b[N / 2]
+}
+
+fn donde[T: Ord](l: ref List[T], x: ref T) -> Option[U64] {
+    for i in 0..l.len() {
+        if l[i] == x {
+            return Some(i);
+        }
+    }
+    None
+}
+
+/// Llama a otra que también pide orden.
+fn es_mayor[T: Ord](l: ref List[T], i: U64) -> Bool { mayor(ref l) == i }
+
+fn main(out: Key[Console]) effects { console.print, alloc } {
+    let mut n = [5, -2, 9, 1];
+    out.print(mayor(ref n));
+    ordena(mut n);
+    out.print(n[0]);
+    out.print(n[3]);
+    let t = ["pera".copy(), "ñu".copy(), "zorro".copy(), "ábaco".copy(), "Zeta".copy()];
+    out.print(t[mayor(ref t)]);
+    out.print(donde(ref t, ref t[2]).unwrap_or(99));
+    let d: Array[F64, 5] = [2.5, 0.5, 9.0, -1.0, 3.0];
+    out.print(mediana(ref d));
+    let g: Array[U8, 3] = [200, 7, 130];
+    out.print(mediana(ref g));
+    let notas = [Nota(3), Nota(8), Nota(5)];
+    out.print(mayor(ref notas));
+    out.print(es_mayor(ref notas, 1));
+}

@@ -348,6 +348,7 @@ impl<'a> Comprobador<'a> {
             t = self.expr(&a.expr, pmode == Modo::Own, false);
         }
         self.expect_type(ptype, &t, a.pos, what);
+        self.literales(&a.expr, ptype, false);
         t
     }
 }

@@ -383,7 +383,7 @@ impl<'p> B<'p> {
                         (Modo::Mut, _) => ArgM::Mut(self.lugar(&x.e)),
                     });
                 }
-                self.check(Check::Recursion { f: n.clone(), pos: e.pos });
+                self.check(Check::Recursion { f: crate::nombre_visible(&n).to_string(), pos: e.pos });
                 for (k, de, a_ty, pos) in convs {
                     let ArgM::Valor(o) = a[k].clone() else { unreachable!() };
                     a[k] = ArgM::Valor(self.conv(o, &de, &a_ty, pos, Some(n)));
@@ -925,6 +925,20 @@ impl<'p> B<'p> {
                     self.ambitos.last_mut().unwrap().push(*id);
                 }
             }
+            TStmt::Abre(ids, v) => {
+                let o = self.tomar(v);
+                let o = self.propio_op_let(o, v, &v.ty);
+                self.tomar_temp(&o);
+                let Op::Lugar(l) = o else { unreachable!("un registro está en un lugar") };
+                // Se van todos los campos: del registro no queda nada que liberar.
+                for (i, id) in ids {
+                    self.emit(Instr::Asigna(Lugar::de(*id), Valor::Usa(Op::Lugar(l.con(Proy::Campo(*i))))));
+                    if self.libera(&self.f.locales[*id].ty.clone()) {
+                        self.emit(Instr::Bandera(*id, true));
+                        self.ambitos.last_mut().unwrap().push(*id);
+                    }
+                }
+            }
             TStmt::Asigna(d, v, _) => {
                 let o = self.tomar(v);
                 let ty = d.ty.clone();
@@ -992,7 +1006,7 @@ impl<'p> B<'p> {
             for c in &tf.requires {
                 self.abrir_temps();
                 let o = self.op(&c.expr);
-                self.check(Check::Requires { f: tf.nombre.clone(), cond: o, frase: c.frase.clone(), pos: c.pos });
+                self.check(Check::Requires { f: crate::nombre_visible(&tf.nombre).to_string(), cond: o, frase: c.frase.clone(), pos: c.pos });
                 self.cerrar_temps();
             }
             for (id, e) in &tf.olds {
@@ -1028,7 +1042,7 @@ impl<'p> B<'p> {
                 self.abrir_temps();
                 let o = self.op(&c.expr);
                 let res = Op::Lugar(Lugar::de(self.ret));
-                self.check(Check::Ensures { f: tf.nombre.clone(), cond: o, frase: c.frase.clone(), resultado: res, pos: c.pos });
+                self.check(Check::Ensures { f: crate::nombre_visible(&tf.nombre).to_string(), cond: o, frase: c.frase.clone(), resultado: res, pos: c.pos });
                 self.cerrar_temps();
             }
         }

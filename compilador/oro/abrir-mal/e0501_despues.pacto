@@ -1,0 +1,30 @@
+module mal level 1
+
+type Par { primero: Text, segundo: U64 }
+
+/// Tras abrirlo, el registro ya no está.
+fn usa(p: Par) -> U64 {
+    let Par { primero, segundo: _ } = p;
+    p.segundo
+}
+
+/// Lo prestado no se abre.
+fn prestado(p: ref Par) -> U64 {
+    let Par { primero: _, segundo } = p;
+    segundo
+}
+
+/// De una lista no se saca nada.
+fn de_lista(l: List[Par]) -> U64 {
+    let Par { primero: _, segundo } = l[0];
+    segundo
+}
+
+/// Sin 'mut' no se cambia.
+fn fijo(p: Par) -> Text effects { alloc } {
+    let Par { primero, segundo: _ } = p;
+    primero = "otro";
+    primero
+}
+
+fn main() { }

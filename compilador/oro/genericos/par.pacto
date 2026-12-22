@@ -1,0 +1,72 @@
+module par level 1
+
+type Par[A, B] { primero: A, segundo: B }
+
+enum Arbol[T] { Nodo(valor: T, hijos: List[Arbol[T]]), Vacio }
+
+fn junta[A, B](a: A, b: B) -> Par[B, A] {
+    Par { primero: b, segundo: a }
+}
+
+fn el_segundo[A, B](p: Par[A, B]) -> B { p.segundo }
+
+fn mira['a, A, B](p: ref['a] Par[A, B]) -> ref['a] A { ref p.primero }
+
+fn cuantos[T](l: ref List[T]) -> U64 { l.len() }
+
+fn igual[T](x: T) -> T { x }
+
+fn hoja[T](x: T) -> Arbol[T] { Arbol.Nodo(x, []) }
+
+fn cuenta[T](a: ref Arbol[T]) -> U64 {
+    match a {
+        Arbol.Nodo(_, hijos) => {
+            let mut n = 1;
+            for h in hijos {
+                n = n + cuenta(ref h);
+            }
+            n
+        },
+        Arbol.Vacio => 0,
+    }
+}
+
+fn o_si_no[T](x: Option[T], d: T) -> T {
+    let mut y = x;
+    match y.take() {
+        Some(v) => v,
+        None => d,
+    }
+}
+
+fn cambia[T](c: mut Par[T, T], v: T) {
+    c.primero = v;
+}
+
+fn main(out: Key[Console]) effects { alloc, console.print } {
+    let p = junta(7, "siete");
+    out.print(p.primero);
+    out.print(p.segundo);
+    let q: Par[U8, F64] = Par { primero: 200, segundo: 0.5 };
+    out.print(q.primero);
+    out.print(el_segundo(q));
+    out.print(mira(ref p));
+    let nombres = ["ana", "luis"];
+    out.print(cuantos(ref nombres));
+    out.print(igual(igual("texto")));
+    let a = Arbol.Nodo("raíz", [hoja("uno"), Arbol.Nodo("dos", [hoja("tres")]), Arbol.Vacio]);
+    out.print(cuenta(ref a));
+    let vacio: Arbol[U64] = Arbol.Vacio;
+    out.print(cuenta(ref vacio));
+    out.print(o_si_no(None, "nada"));
+    out.print(o_si_no(Some(3), 4));
+    let mut dos = Par { primero: "a", segundo: "b" };
+    cambia(mut dos, "c");
+    out.print(dos.primero + dos.segundo);
+    let anidado = Par { primero: Par { primero: 1, segundo: "x" }, segundo: [Par { primero: true, segundo: "y" }] };
+    out.print(anidado.primero.segundo);
+    out.print(anidado.segundo[0].segundo);
+    let copia = anidado.copy();
+    out.print(copia.primero.primero);
+    out.print(copia.primero);
+}

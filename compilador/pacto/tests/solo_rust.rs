@@ -13,7 +13,7 @@ fn repo() -> PathBuf {
 
 /// Los programas de `oro/flotante`, `oro/vistas`, `oro/arrays` y `oro/modulos`, como rutas relativas al repositorio.
 fn programas() -> Vec<String> {
-    programas_de(&["flotante", "vistas", "arrays", "bits", "modulos", "par"])
+    programas_de(&["flotante", "vistas", "arrays", "bits", "modulos", "par", "genericos", "abrir"])
 }
 
 /// Los programas (los `.pacto` de primer nivel; los de las subcarpetas son módulos que usan) de esas carpetas.
@@ -51,7 +51,7 @@ fn compara(programa: &str, o: &Output) -> Option<String> {
 #[test]
 fn interprete_da_lo_esperado() {
     // `oro/modulos-mal`: un programa por error de módulos (E1101–E1106), que no compila.
-    let fallos: Vec<String> = programas_de(&["flotante", "vistas", "arrays", "bits", "modulos", "modulos-mal", "par", "par-mal", "externo", "externo-mal", "bits-mal"]).iter().filter_map(|p| {
+    let fallos: Vec<String> = programas_de(&["flotante", "vistas", "arrays", "bits", "modulos", "modulos-mal", "par", "par-mal", "genericos", "genericos-mal", "abrir", "abrir-mal", "externo", "externo-mal", "bits-mal"]).iter().filter_map(|p| {
         let o = Command::new(env!("CARGO_BIN_EXE_pacto")).args(["run", p]).env("PACTO_RT", biblioteca()).current_dir(repo()).output().unwrap();
         compara(p, &o)
     }).collect();
@@ -209,6 +209,43 @@ fn par_sin_carreras() {
         if l.contains("getelementptr i64, ptr") { format!("{}, i64 0\n", l.rsplit_once(", ").unwrap().0) } else { format!("{l}\n") }
     }).collect();
     assert_ne!(avisos("estropeado", &format!("{}{cuerpo}{}", &bien[..i], &bien[j..])), 0, "la prueba no ve una carrera de verdad");
+}
+
+/// Una genérica (F8) no cuesta nada: su copia es la misma LLVM IR que la función escrita a mano con esos tipos.
+#[test]
+fn generico_sin_coste() {
+    let d = Path::new(env!("CARGO_TARGET_TMPDIR")).join("genericos");
+    std::fs::create_dir_all(&d).unwrap();
+    let ir = |nombre: &str, tipos: &str| {
+        let p = d.join(format!("{nombre}.pacto"));
+        std::fs::write(&p, format!("module x level 1\n{tipos}\nfn main(out: Key[Console]) effects {{ console.print }} {{\n    let p = junta(7, \"a\");\n    out.print(p.primero);\n}}\n")).unwrap();
+        let o = d.join(format!("{nombre}.ll"));
+        let r = Command::new(env!("CARGO_BIN_EXE_pacto")).arg("build").arg(&p).arg("--emit-llvm").arg("-o").arg(&o).output().unwrap();
+        assert!(r.status.success(), "{}", String::from_utf8_lossy(&r.stderr));
+        let s = std::fs::read_to_string(o).unwrap().replace("[I64, Text]", "").replace("[Text, I64]", "");
+        let i = s.find("@\"p.junta\"(i64 %a0").unwrap();
+        s[i..i + s[i..].find("\n}").unwrap()].to_string()
+    };
+    let generica = ir("generica", "type Par[A, B] { primero: A, segundo: B }\nfn junta[A, B](a: A, b: B) -> Par[B, A] { Par { primero: b, segundo: a } }");
+    let a_mano = ir("a_mano", "type Par { primero: Text, segundo: I64 }\nfn junta(a: I64, b: Text) -> Par { Par { primero: b, segundo: a } }");
+    assert_eq!(generica, a_mano);
+}
+
+/// E1403: lo que pediría copias sin fin no compila (ni se queda colgado).
+#[test]
+fn copias_sin_fin() {
+    let d = Path::new(env!("CARGO_TARGET_TMPDIR")).join("genericos");
+    std::fs::create_dir_all(&d).unwrap();
+    for (nombre, cuerpo) in [
+        ("fn", "type Caja[T] { dentro: T }\nfn f[T](n: U64, x: T) -> U64 { if n == 0 { 0 } else { f(n - 1, Caja { dentro: x }) } }\nfn main() { let a = f(3, 1); }"),
+        ("tipo", "enum Caja[T] { Mas(x: List[Caja[Option[T]]]), Fin(x: T) }\nfn main() { let a = Caja.Fin(1); }"),
+    ] {
+        let p = d.join(format!("sin_fin_{nombre}.pacto"));
+        std::fs::write(&p, format!("module x level 1\n{cuerpo}\n")).unwrap();
+        let o = Command::new(env!("CARGO_BIN_EXE_pacto")).arg("build").arg(&p).arg("-o").arg(d.join("sin_fin")).output().unwrap();
+        let e = String::from_utf8_lossy(&o.stderr).to_string() + &String::from_utf8_lossy(&o.stdout);
+        assert!(o.status.code() == Some(1) && e.contains("E1403"), "{nombre}: {e}");
+    }
 }
 
 /// `write_bytes` y `read_bytes` ida y vuelta, interpretado y compilado, cada uno en su carpeta.

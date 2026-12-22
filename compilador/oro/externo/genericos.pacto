@@ -1,0 +1,46 @@
+module genericos level 1
+
+// Un recurso dentro de un genérico (F8) se cierra una vez, como en un registro normal.
+extern "C" lib "prueba" {
+    type Caja drop caja_cierra;
+    fn caja_abre(v: I32) -> Option[Caja] effects { alloc };
+    fn caja_valor(c: ref Caja) -> I32;
+    fn caja_cierra(c: Caja) -> I32;
+    fn cajas_abiertas() -> I32;
+}
+
+type Par[A, B] { primero: A, segundo: B }
+
+fn junta[A, B](a: A, b: B) -> Par[A, B] effects { extern } { Par { primero: a, segundo: b } }
+
+fn tira[T](x: T) effects { extern } {}
+
+fn mira[T](x: ref T) -> U64 { 1 }
+
+fn abiertas() -> I32 effects { extern } {
+    unsafe "solo lee un contador" { cajas_abiertas() }
+}
+
+fn abre(v: I32) -> Par[Option[Caja], Text] effects { extern, alloc } {
+    junta(unsafe "abre" { caja_abre(v) }, "caja")
+}
+
+/// Mete cajas en genéricos y las suelta, contando las abiertas.
+pub fn main(c: Key[Console]) -> () effects { extern, console.print, alloc } {
+    let mut p = abre(4);
+    c.print(p.segundo + " " + abiertas().to_text());
+    match p.primero.take() {
+        Some(x) => {
+            c.print(mira(ref x));
+            tira(x);
+        },
+        None => {},
+    }
+    c.print(abiertas());
+    p.primero = unsafe "abre" { caja_abre(5) };
+    c.print(abiertas());
+    p = abre(6);
+    c.print(abiertas());
+    tira(p);
+    c.print(abiertas());
+}
