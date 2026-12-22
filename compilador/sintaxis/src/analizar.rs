@@ -319,14 +319,22 @@ impl Parser {
         let pos = self.expect_kw("fn")?;
         let nombre = self.ident("el nombre de la función")?.0;
         // `['a, 'b, A, B]`: las regiones y, detrás, los parámetros de tipo (F8).
-        let (mut regiones, mut tipos) = (Vec::new(), Vec::new());
+        let (mut regiones, mut tipos, mut se_copian) = (Vec::new(), Vec::new(), Vec::new());
         if self.eat_p("[").is_some() {
             loop {
                 let p = self.cur().pos;
                 if tipos.is_empty() && !matches!(self.cur().tk, Tk::Ident(_)) {
                     regiones.push((self.region()?, p));
                 } else {
-                    tipos.push(self.ident("un parámetro de tipo")?);
+                    let t = self.ident("un parámetro de tipo")?;
+                    if self.eat_p(":").is_some() {
+                        let (c, cpos) = self.ident("una condición")?;
+                        if c != "Copy" {
+                            return Err(sintaxis(format!("no hay ninguna condición '{c}': un parámetro de tipo solo puede pedir 'Copy'"), cpos));
+                        }
+                        se_copian.push(t.0.clone());
+                    }
+                    tipos.push(t);
                 }
                 if self.eat_p(",").is_none() {
                     break;
@@ -393,7 +401,7 @@ impl Parser {
             }
         }
         let cuerpo = Bloque { stmts: vec![], cola: None, pos };
-        Ok(Funcion { nombre, publica, params, regiones, tipos, ret, ret_region, efectos, requires, ensures, cuerpo, doc: String::new(), pos })
+        Ok(Funcion { nombre, publica, params, regiones, tipos, se_copian, ret, ret_region, efectos, requires, ensures, cuerpo, doc: String::new(), pos })
     }
 
     fn contrato(&mut self, pos: Pos) -> R<Contrato> {
@@ -429,6 +437,9 @@ impl Parser {
         if self.eat_p("[").is_some() {
             loop {
                 v.push(self.ident("un parámetro de tipo")?);
+                if self.at_p(":") {
+                    return Err(sintaxis("las condiciones, como 'T: Copy', van en las funciones, no en los tipos", self.cur().pos));
+                }
                 if self.eat_p(",").is_none() {
                     break;
                 }

@@ -168,6 +168,8 @@ pub struct Funcion {
     pub regiones: Vec<(String, Pos)>,
     /// Los parámetros de tipo: `fn f[A, B](...)` (F8), tras las regiones.
     pub tipos: Vec<(String, Pos)>,
+    /// De esos, los que piden un tipo que se copia: `fn f[T: Copy](...)`.
+    pub se_copian: Vec<String>,
     pub ret: Tipo,
     /// `-> ref['a] T`: devuelve un préstamo de los parámetros de esa región.
     pub ret_region: Option<String>,

@@ -1,0 +1,59 @@
+module copia level 1
+
+enum Color { Rojo, Verde }
+
+/// Una lista de n veces el mismo valor.
+fn llena[T: Copy](n: U64, v: T) -> List[T] effects { alloc } {
+    let mut l: List[T] = [];
+    for i in 0..n {
+        l.push(v);
+    }
+    l
+}
+
+/// Se copia al leer de una lista prestada, y se usa dos veces.
+fn doble[T: Copy](l: ref List[T]) -> List[T] effects { alloc } {
+    let mut r: List[T] = [];
+    for i in 0..l.len() {
+        let v = l[i];
+        r.push(v);
+        r.push(v.copy());
+    }
+    r
+}
+
+fn segundo[T: Copy](l: ref List[T], si_no: T) -> T {
+    l.get(1).unwrap_or(si_no)
+}
+
+fn cuatro[T: Copy](v: T) -> Array[T, 4] {
+    let a: Array[T, 4] = Array.fill(v);
+    a
+}
+
+/// Una llama a otra; B no tiene que copiarse.
+fn junta[A: Copy, B](a: A, b: B) -> Option[A] effects { alloc } {
+    let l = llena(3, a);
+    let c = b;
+    Some(segundo(ref l, a))
+}
+
+fn main(out: Key[Console]) effects { console.print, alloc } {
+    let b = llena(3, true);
+    out.print(b.len());
+    out.print(b[2]);
+    let u: List[U8] = llena(2, 255);
+    out.print(u[1]);
+    let f = llena(2, (1.5).to_f32());
+    out.print(f[1]);
+    let d = doble(ref f);
+    out.print(d.len());
+    let c = llena(2, Color.Verde);
+    out.print(match c[1] { Color.Rojo => "rojo", Color.Verde => "verde" });
+    let o = llena(2, Some(7));
+    out.print(segundo(ref o, None).unwrap_or(0));
+    let a = cuatro(9);
+    out.print(a[3]);
+    out.print(junta(5, "texto").unwrap_or(0));
+    out.print(segundo(ref u, 1));
+}

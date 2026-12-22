@@ -1,6 +1,6 @@
 # Genéricos de usuario: diseño (F8)
 
-Fecha: 2026-12-22. Estado: F8.1 hecha; F8.2 y F8.3, propuestas. Sale del commit `e6231a7` de F7.1 (`2026-12-22-bibliotecas-externas-design.md`), así que su PR va apilado sobre el de F7.1.
+Fecha: 2026-12-22. Estado: F8.1 hecha, y de F8.3, `T: Copy`; el resto, propuesto. Sale del commit `e6231a7` de F7.1 (`2026-12-22-bibliotecas-externas-design.md`), así que su PR va apilado sobre el de F7.1.
 
 Hoy solo son genéricos los tipos del sistema: `List`, `Array`, `Option`, `Result`. Un programa que necesita una cola de sonidos y otra de imágenes escribe la cola dos veces. Fases, cada una en su rama y su PR:
 
@@ -54,6 +54,19 @@ Un `T` se trata como un tipo que **no se copia**: usarlo dos veces es E0501 y sa
 6. **`main` no es genérica**, ni lo son los refinados ni lo declarado en `extern`.
 7. **Los efectos no dependen de `T`**, con una excepción que hay que resolver: soltar un `T` que lleva un recurso de F7 llama a C, y eso pide `extern`. Se mira en cada uso: si el tipo concreto contiene un recurso y la función se lo queda (no lo recibe con `ref`), quien llama y ella tienen que declarar `extern` (E0201 en la llamada). Es la única comprobación que no se hace en la definición. **Hueco:** si esa genérica se lo pasa a otra genérica, a la segunda no se le exige; quien lee la primera sí ve `extern`.
 
+### `T: Copy` (F8.3, primera condición)
+
+```
+fn llena[T: Copy](n: U64, v: T) -> List[T] effects { alloc } { … }
+```
+
+Va antes que los tamaños porque es lo que piden los programas de audio y vídeo: hacer una lista con n veces el mismo valor.
+
+- `Copy` pide un tipo que **se copia solo**: números, `Bool`, refinados de ellos, enumeraciones sin datos, y `Option` y `Result` de todo eso. Un `Text` o una lista no valen (E1404 en la llamada), aunque tengan `.copy()`: esa copia reserva memoria y la firma tendría que decirlo.
+- Dentro, el `T` se usa como un número: dos veces, sacado de una lista prestada, con `.copy()`, `get`, `unwrap_or` y en `Array[T, 4]`. Sumarlo o compararlo sigue siendo E1402.
+- Una genérica que llama a otra que pide `Copy` tiene que pedirlo también (E1404).
+- Solo en funciones. En un `type` o un `enum` es E0001: habría que mirarlo en cada sitio donde se nombra el tipo. Hará falta para un búfer con un `Array[T, N]` dentro, con F8.2.
+
 ### Errores nuevos
 
 | Código | Cuándo |
@@ -61,6 +74,7 @@ Un `T` se trata como un tipo que **no se copia**: usarlo dos veces es E0501 y sa
 | E1401 | Parámetro de tipo repetido, sin usar o con el nombre de otro tipo |
 | E1402 | Operación que `T` no permite |
 | E1403 | Copias sin fin |
+| E1404 | Un tipo que no se copia donde se pide `T: Copy` |
 
 Un número equivocado de argumentos de tipo sigue siendo E0702, como en `List`.
 

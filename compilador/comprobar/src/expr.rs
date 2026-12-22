@@ -583,6 +583,7 @@ impl<'a> Comprobador<'a> {
             }
             self.check_disjoint(name, args);
             self.check_solucion(&f.tipos, &sol, pos);
+            self.check_se_copian(f, &sol, pos);
             self.check_cierre_generico(f, &sol, pos);
             return sustituir(&Some(from_node(&f.ret)), &f.tipos, &sol);
         }
@@ -664,7 +665,9 @@ impl<'a> Comprobador<'a> {
         // Lo que copia, compara o escribe un valor no vale para un `T` cualquiera; sobre un `T` suelto, nada.
         if self.es_param(&rt) || matches!(nombre, "copy" | "get" | "unwrap_or" | "contains" | "to_text") {
             let suelto = self.es_param(&rt);
-            if self.pide_param(&rt, &format!("'{nombre}'"), pos) && suelto {
+            // Copiar sí, si lo que hay dentro se copia (`T: Copy`).
+            let copia = matches!(nombre, "copy" | "get" | "unwrap_or") && !self.tiene_param_sin_copia(&rt);
+            if !copia && self.pide_param(&rt, &format!("'{nombre}'"), pos) && suelto {
                 return None;
             }
         }
