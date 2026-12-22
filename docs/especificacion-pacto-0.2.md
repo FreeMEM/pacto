@@ -131,6 +131,7 @@ fn apply_discount(price: U64, discount: Percent) -> U64
 
 - **Todo es expresión** salvo `let`, la asignación y `return`. `if` y `match` devuelven valor: `let label = if n < 10 { "0" + n.to_text() } else { n.to_text() };`
 - **Variables.** `let x = ...` no cambia nunca; `let mut x = ...` puede reasignarse con `=`, `+=`, `-=` o `*=`.
+- **Bucles en varios núcleos.** `par for i in 0..n with mut lista { }` (ver "Hilos").
 - **Bucles.** `for i in 0..n { }` recorre un rango sin incluir `n`; `for x in lista { }` la recorre sin consumirla; `while cond { }`.
 - **match exhaustivo.** Debe cubrir todas las variantes, también las anidadas, o terminar en `_ =>`. Si falta alguna, el compilador dice cuál (E0601).
 - **Errores como valores.** `?` tras un `Result` u `Option` devuelve el error al que llamó; solo se usa en funciones que devuelven ese tipo (E0705).
@@ -196,6 +197,27 @@ fn etiqueta(n: U64) -> Text effects { alloc } {
 - **No reservan:** `[]`, mover, prestar, leer, construir registros y variantes, `pop`, `len`, `contains`, `trim`, `Array` y escribir con `print` un número, un `Bool` o un texto.
 - Un contrato no puede reservar (E0202), como no puede tener ningún otro efecto. Eso incluye `old(x)` de algo que no se copia solo, que lo copiaría entero al entrar: se escribe `old(l.len())` o el campo que haga falta.
 - Si el programa se para por un fallo, el mensaje puede reservar memoria: el programa ya se está acabando. El arranque tampoco cuenta: ocurre una vez, antes de `main`.
+
+## Hilos: `par for`
+
+`par for` (desde F6) reparte las vueltas de un rango entre los núcleos del procesador:
+
+```
+fn cuadrados(salida: mut List[U64]) effects { par } {
+    par for i in 0..salida.len() with mut salida {
+        salida[i] = i * i;
+    }
+}
+```
+
+Da siempre lo mismo que un `for`, solo que antes. Lo aseguran cuatro reglas dentro del cuerpo:
+
+- **Lo de fuera solo se lee** (E1201).
+- **Una lista de `with mut` solo se usa como `lista[i]`**, con la `i` del bucle, o `lista.len()` (E1202). Tampoco a través de una vista guardada antes.
+- **Sin más efectos que `alloc` y `par`** (E1203): nada de consola ni de disco.
+- **Sin salir del bucle**: ni `return` ni `?` (E1204).
+
+Usar varios núcleos es el efecto `par`, sin llave, como `alloc`. Si fallan varias vueltas, el programa para con el fallo de la primera. `PACTO_HILOS` dice cuántos hilos usar; si no, tantos como núcleos. `pacto run` y WASM hacen las vueltas en orden. Un `par for` dentro de otro no abre más hilos. `par` y `with` solo son palabras clave en ese sitio.
 
 ## Contratos
 
@@ -358,6 +380,7 @@ error[E0201] 'print' sobre una llave Console usa el efecto 'console.print', que 
 | E0801 | `main` mal formado |
 | E0901 | Tipo que no se puede saber (una lista vacía sin tipo, `Array.fill` sin el tipo escrito) |
 | E1101–E1106 | Módulos: no se encuentra, su nombre no es su ruta, algo que no es `pub`, ciclo, `main` fuera del archivo de entrada, nombre local que tapa un módulo |
+| E1201–E1204 | `par for`: cambiar algo de fuera, usar una posición que no es la de la vuelta, un efecto de fuera, salir del bucle |
 | W0201 | Avisos: efecto declarado que no se usa (W0201), función pública sin documentación (W0301) |
 | R0001–R0009 | En ejecución: `requires`, `ensures`, desbordamiento, índice fuera, división por cero, tipo refinado, llave denegada o ampliada, tipos incompatibles, recursión demasiado honda (más de 2000 llamadas anidadas) |
 
@@ -621,6 +644,6 @@ Límites conocidos:
 
 - ¿Los efectos deben admitir comodines, como `fs.*`, o siempre uno por uno? Uno por uno es más revisable; el comodín, más cómodo.
 - ¿Las palabras `result` y `value` deben estar reservadas en todo el lenguaje o solo dentro de contratos?
-- ¿Qué viene después de los módulos y los hilos: rasgos y genéricos de usuario, o pruebas por propiedades (nivel 2)?
+- ¿Qué viene después: rasgos y genéricos de usuario, o pruebas por propiedades (nivel 2)?
 - ¿Un préstamo `mut` que se devuelve con región (`-> mut['a] T`)? Hoy solo se devuelven préstamos `ref`.
 - ¿`alloc` con presupuesto (`alloc(4096)`), para que PactoCode diga cuánta memoria puede llegar a reservar una función?

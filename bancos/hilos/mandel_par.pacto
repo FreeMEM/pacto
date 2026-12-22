@@ -1,0 +1,46 @@
+module bancos.mandel_par
+
+// mandel.pacto con `par for`: cada fila, en un hilo. Cuenta los puntos de una malla de 2400 × 1600 sobre [-2, 0.5] × [-1, 1] que no escapan
+// del conjunto de Mandelbrot en 500 vueltas. Las dos versiones hacen las mismas operaciones en el mismo orden.
+
+fn dentro(cr: F64, ci: F64) -> Bool {
+    let mut zr = 0.0;
+    let mut zi = 0.0;
+    let mut k: U64 = 0;
+    while k < 500 {
+        let zr2 = zr * zr;
+        let zi2 = zi * zi;
+        if zr2 + zi2 > 4.0 {
+            return false;
+        }
+        zi = 2.0 * zr * zi + ci;
+        zr = zr2 - zi2 + cr;
+        k += 1;
+    }
+    true
+}
+
+fn main(out: Key[Console]) effects { alloc, console.print, par } {
+    let ancho: U64 = 2400;
+    let alto: U64 = 1600;
+    let mut filas: List[U64] = [];
+    for j in 0..alto {
+        filas.push(0);
+    }
+    par for j in 0..alto with mut filas {
+        let ci = -1.0 + j.to_f64() * (2.0 / 1600.0);
+        let mut n: U64 = 0;
+        for i in 0..ancho {
+            let cr = -2.0 + i.to_f64() * (2.5 / 2400.0);
+            if dentro(cr, ci) {
+                n += 1;
+            }
+        }
+        filas[j] = n;
+    }
+    let mut n: U64 = 0;
+    for f in filas {
+        n += f;
+    }
+    out.print(n);
+}

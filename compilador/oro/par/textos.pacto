@@ -1,0 +1,59 @@
+module textos
+
+type Ficha {
+    nombre: Text,
+    puntos: List[U64],
+}
+
+enum Nota {
+    Bien(texto: Text),
+    Mal,
+}
+
+fn puntua(nombre: ref Text, hasta: U64) -> Ficha effects { alloc } {
+    let mut puntos: List[U64] = [];
+    for k in 0..hasta { puntos.push(k * 2); }
+    Ficha { nombre: nombre.to_upper(), puntos: puntos }
+}
+
+fn suma(l: ref List[U64]) -> U64 {
+    let mut s: U64 = 0;
+    for x in l { s += x; }
+    s
+}
+
+/// Textos, registros y variantes en listas que escriben los hilos; lee de fuera una lista, un número y una vista.
+fn main(out: Key[Console]) effects { alloc, console.print, par } {
+    let origen = "ana,luis,eva,mar,leo";
+    let nombres = origen.split(",");
+    let extra: U64 = 3;
+    let n: U64 = 400;
+    let mut fichas: List[Ficha] = [];
+    let mut notas: List[Nota] = [];
+    for i in 0..n {
+        fichas.push(Ficha { nombre: "", puntos: [] });
+        notas.push(Nota.Mal);
+    }
+    par for i in 0..n with mut fichas, notas {
+        let nombre = ref nombres[i % 5];
+        fichas[i] = puntua(ref nombre, i % 7 + extra);
+        let s = suma(ref fichas[i].puntos);
+        if s > 30 {
+            notas[i] = Nota.Bien(fichas[i].nombre + " " + s.to_text());
+        }
+        fichas[i].puntos.push(s);
+    }
+    let mut total: U64 = 0;
+    let mut bien: U64 = 0;
+    for i in 0..n {
+        total += suma(ref fichas[i].puntos);
+        match notas[i] {
+            Nota.Bien(t) => {
+                bien += 1;
+                if i < 12 { out.print(t); }
+            },
+            Nota.Mal => {},
+        }
+    }
+    out.print(total.to_text() + " " + bien.to_text());
+}

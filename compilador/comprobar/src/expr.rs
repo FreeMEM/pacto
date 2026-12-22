@@ -191,7 +191,20 @@ impl<'a> Comprobador<'a> {
                 self.loop_body(cuerpo);
                 Some(ty("()"))
             }
-            ExprK::For { var, inicio, fin, cuerpo } => {
+            ExprK::For { var, inicio, fin, cuerpo, par } => {
+                if let Some(con) = par {
+                    self.need_effect("par", e.pos, "par for");
+                    for (n, npos) in con {
+                        match self.lookup(n) {
+                            None => self.err("E0101", "nombre_no_definido", format!("'{n}' no está definido"), *npos),
+                            Some(v) if !matches!(self.base_of(&v.ty), Some(x) if x.name == "List" || x.name == "Array") => {
+                                self.err("E0707", "tipos_incompatibles", format!("with mut lleva listas, y '{n}' es {}", rep(&v.ty)), *npos);
+                            }
+                            Some(_) => {}
+                        }
+                    }
+                    self.reglas_par(var, con, fin.is_some(), cuerpo, e.pos);
+                }
                 let st = self.expr(inicio, false, false);
                 let el;
                 if let Some(f) = fin {
@@ -233,7 +246,10 @@ impl<'a> Comprobador<'a> {
                 if let Some(uid) = recorrida {
                     self.ctx().recorridas.push(uid);
                 }
+                let antes = self.ctx().par;
+                self.ctx().par = antes || par.is_some();
                 self.loop_body(cuerpo);
+                self.ctx().par = antes;
                 if recorrida.is_some() {
                     self.ctx().recorridas.pop();
                 }
@@ -494,6 +510,13 @@ impl<'a> Comprobador<'a> {
     pub(crate) fn need_effect(&mut self, eff: &str, pos: Pos, why: &str) {
         if self.ctx().in_contract {
             self.err("E0202", "efecto_en_contrato", format!("un contrato debe ser puro y {why} tiene el efecto '{eff}'"), pos);
+            return;
+        }
+        if self.ctx().par && eff != "alloc" && eff != "par" {
+            self.ctx().used.insert(eff.into());
+            self.err_con("E1203", "par_efecto",
+                         format!("dentro de par for, {why} usa el efecto '{eff}': las vueltas van a la vez y en cualquier orden"), pos,
+                         vec![Arreglo::nuevo("sacar_del_bucle", "guarda lo de cada vuelta en una lista de 'with mut' y haz esto tras el bucle")]);
             return;
         }
         self.ctx().used.insert(eff.into());

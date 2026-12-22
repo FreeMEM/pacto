@@ -43,13 +43,13 @@ fn valor(f: &FuncionMir, prog: &TPrograma, v: &Valor) -> String {
         Valor::Lista(_, v) => format!("[{}]", ops(f, prog, v)),
         Valor::Registro(n, v) => format!("{n} {{ {} }}", ops(f, prog, v)),
         Valor::Variante(t, i, v) => format!("{}#{i}({})", t.nombre(), ops(f, prog, v)),
-        Valor::Llama(n, a) => {
+        Valor::Llama(n, a) | Valor::Par(n, a) => {
             let a: Vec<String> = a.iter().map(|x| match x {
                 ArgM::Valor(o) => op(f, prog, o),
                 ArgM::Ref(l) => format!("ref {}", lugar(f, prog, l)),
                 ArgM::Mut(l) => format!("mut {}", lugar(f, prog, l)),
             }).collect();
-            format!("llama {n}({})", a.join(", "))
+            format!("{} {n}({})", if matches!(v, Valor::Par(..)) { "par" } else { "llama" }, a.join(", "))
         }
         Valor::Intr(n, a, _) => format!("{n}({})", ops(f, prog, a)),
         Valor::Copia(l) => format!("copia {}", lugar(f, prog, l)),

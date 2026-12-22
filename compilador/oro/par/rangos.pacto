@@ -1,0 +1,26 @@
+module rangos
+
+/// Rangos vacíos, al revés, de una vuelta, con enteros cortos y con signo, un Array, y un par for dentro de otro.
+fn main(out: Key[Console]) effects { alloc, console.print, par } {
+    let mut a: Array[I64, 8] = Array.fill(7);
+    let cero: U64 = 0;
+    let ocho: U64 = 8;
+    par for i in ocho..cero with mut a { a[i] = 1; }
+    par for i in cero..cero with mut a { a[i] = 1; }
+    par for i in 2..3 with mut a { a[i] = 100; }
+    let ini: I8 = 4;
+    let fin: I8 = 8;
+    par for i in ini..fin with mut a { a[i] = -5; }
+    for x in a { out.print(x); }
+    let mut filas: List[List[U64]] = [];
+    for i in 0..20 { filas.push([]); }
+    par for i in 0..20 with mut filas {
+        let mut fila: List[U64] = [];
+        for k in 0..50 { fila.push(0); }
+        par for j in 0..50 with mut fila { fila[j] = i * j; }
+        filas[i] = fila;
+    }
+    let mut suma: U64 = 0;
+    for f in filas { for x in f { suma += x; } }
+    out.print(suma.to_text());
+}

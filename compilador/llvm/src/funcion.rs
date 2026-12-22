@@ -70,6 +70,45 @@ pub(crate) fn generar(g: &mut Gen, f: &FuncionMir) -> String {
 }
 
 impl F<'_, '_> {
+    /// Un `par for`: deja en la pila las direcciones de lo que usa el cuerpo y llama a `pacto_par` con un trampolín,
+    /// que las lee y llama al cuerpo con su trozo del rango. El trampolín pone también cuántas llamadas anidadas van
+    /// (R0009), que cada hilo cuenta aparte.
+    fn par(&mut self, n: &str, args: &[ArgM]) {
+        let (ArgM::Valor(desde), ArgM::Valor(hasta)) = (&args[0], &args[1]) else { unreachable!("un par lleva su rango") };
+        let t = self.tipo_op(desde);
+        let it = self.g.entero(&t).expect("rango entero");
+        let lt = self.g.ty(&t);
+        let (a, b) = (self.op(desde), self.op(hasta));
+        let hay = self.c.op(if it.con_signo { "icmp slt" } else { "icmp ult" }, &lt, &a, &b);
+        let (a, b) = (Gen::a_i64(&mut self.c, &a, it), Gen::a_i64(&mut self.c, &b, it));
+        let dif = self.c.op("sub", "i64", &b, &a);
+        let vueltas = self.c.t();
+        self.c.i(format!("{vueltas} = select i1 {hay}, i64 {dif}, i64 0"));
+        let ent = self.c.alloca(&format!("[{} x i64]", args.len()));
+        let prof = self.c.load("i64", "@pacto.prof");
+        self.c.i(format!("store i64 {prof}, ptr {ent}"));
+        let mut tr = format!("  %p = load i64, ptr %e\n  store i64 %p, ptr @pacto.prof\n");
+        let mut pasa = String::new();
+        for (k, x) in args.iter().enumerate().skip(2) {
+            let (ArgM::Ref(l) | ArgM::Mut(l)) = x else { unreachable!("lo de fuera va por puntero") };
+            let p = self.dir(l);
+            let d = self.c.gep("i64", &ent, &format!("i64 {k}"));
+            self.c.i(format!("store ptr {p}, ptr {d}"));
+            tr += &format!("  %d{k} = getelementptr i64, ptr %e, i64 {k}\n  %a{k} = load ptr, ptr %d{k}\n");
+            pasa += &format!(", ptr %a{k}");
+        }
+        let (d, h) = if it.bits < 64 {
+            tr += &format!("  %dt = trunc i64 %d to {lt}\n  %ht = trunc i64 %h to {lt}\n");
+            ("%dt", "%ht")
+        } else {
+            ("%d", "%h")
+        };
+        let rt = self.g.ty(&TN::Unit);
+        tr += &format!("  %r = call {rt} {}({lt} {d}, {lt} {h}{pasa})\n  ret void\n", nombre_llvm(n));
+        self.g.ayudantes += &format!("define internal void @\"par.{n}\"(ptr %e, i64 %d, i64 %h) {{\n{tr}}}\n\n");
+        self.c.i(format!("call void @pacto_par(ptr @\"par.{n}\", ptr {ent}, i64 {a}, i64 {vueltas})"));
+    }
+
     pub fn tipo(&self, l: &Lugar) -> TN {
         self.f.tipo(self.g.prog, l)
     }
@@ -80,7 +119,7 @@ impl F<'_, '_> {
 
     /// La función que dice un diagnóstico de aquí (`en`, si lo hay).
     pub fn nombre_fn(&mut self, en: Option<&str>) -> String {
-        let n = en.unwrap_or(if self.f.nombre.starts_with("refinado.") { "" } else { &self.f.nombre }).to_string();
+        let n = en.unwrap_or(if self.f.nombre.starts_with("refinado.") { "" } else { pacto_mir::nombre_visible(&self.f.nombre) }).to_string();
         if n.is_empty() { "ptr null, i64 0".into() } else { self.g.cad_args(&n) }
     }
 
@@ -384,6 +423,10 @@ impl F<'_, '_> {
                 let r = self.c.t();
                 self.c.i(format!("{r} = call {rt} {}({})", nombre_llvm(n), a.join(", ")));
                 r
+            }
+            Valor::Par(n, args) => {
+                self.par(n, args);
+                "0".into()
             }
             Valor::Intr(n, ops, pos) => self.intrinseco(n, ops, *pos, dest),
             Valor::Copia(l) => {

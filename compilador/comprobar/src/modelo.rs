@@ -25,6 +25,7 @@ fn effect_phrase(e: &str) -> String {
         "fs.read" => "leer archivos",
         "fs.write" => "escribir archivos",
         "clock.read" => "consultar el reloj",
+        "par" => "usar varios núcleos",
         _ => return e.into(),
     }
     .into()

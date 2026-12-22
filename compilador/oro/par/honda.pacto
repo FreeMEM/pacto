@@ -1,0 +1,16 @@
+module honda
+
+fn baja(n: U64) -> U64 { if n == 0 { 0 } else { baja(n - 1) + 1 } }
+
+fn reparte(l: mut List[U64], hondo: U64) effects { par } {
+    par for i in 0..l.len() with mut l { l[i] = baja(hondo + i * 10); }
+}
+
+/// Las llamadas anidadas se cuentan desde main, también dentro de cada hilo.
+fn main(out: Key[Console]) effects { alloc, console.print, par } {
+    let mut l: List[U64] = [];
+    for i in 0..8 { l.push(0); }
+    reparte(mut l, 1800);
+    out.print(l[7].to_text());
+    reparte(mut l, 1950);
+}

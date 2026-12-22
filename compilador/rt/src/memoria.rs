@@ -18,7 +18,29 @@ pub fn reservas_hechas() -> i64 {
     HECHAS.load(Ordering::Relaxed)
 }
 
+#[cfg(not(target_family = "wasm"))]
+thread_local! {
+    /// Lo que ha reservado (vivas, hechas) este hilo dentro de un `par for`: se suma al acabar cada trozo, para que
+    /// los hilos no se peleen por la misma cuenta en cada reserva.
+    static CUENTAS: std::cell::Cell<(i64, i64)> = const { std::cell::Cell::new((0, 0)) };
+}
+
+/// Suma a las cuentas del programa las de este hilo.
+#[cfg(not(target_family = "wasm"))]
+pub(crate) fn vuelca_cuentas() {
+    let (v, h) = CUENTAS.replace((0, 0));
+    if v != 0 || h != 0 {
+        VIVAS.fetch_add(v, Ordering::Relaxed);
+        HECHAS.fetch_add(h, Ordering::Relaxed);
+    }
+}
+
 fn suma_vivas(d: i64) {
+    #[cfg(not(target_family = "wasm"))]
+    if crate::par::dentro() {
+        let (v, h) = CUENTAS.get();
+        return CUENTAS.set((v + d, h));
+    }
     VIVAS.store(VIVAS.load(Ordering::Relaxed) + d, Ordering::Relaxed);
 }
 
@@ -37,6 +59,12 @@ pub extern "C" fn pacto_reserva(n: u64) -> *mut u8 {
         crate::trampa::sin_memoria();
     }
     suma_vivas(1);
+    #[cfg(not(target_family = "wasm"))]
+    if crate::par::dentro() {
+        let (v, h) = CUENTAS.get();
+        CUENTAS.set((v, h + 1));
+        return p;
+    }
     HECHAS.store(HECHAS.load(Ordering::Relaxed) + 1, Ordering::Relaxed);
     p
 }

@@ -717,10 +717,7 @@ impl Gen<'_> {
     }
 }
 
-/// `pacto_libera` sin llamarla: descuenta la reserva de `pacto_vivas` y llama a `free`. `d` no es nulo.
+/// `pacto_libera` sin llamarla, si el programa no tiene hilos (ver `SUELTA`). `d` no es nulo.
 fn libera_en_linea(c: &mut Cuerpo, d: &str) {
-    let v = c.load("i64", "@pacto_vivas");
-    let v1 = c.op("sub", "i64", &v, "1");
-    c.i(format!("store i64 {v1}, ptr @pacto_vivas"));
-    c.i(format!("call void @free(ptr {d})"));
+    c.i(format!("call void @pacto.suelta(ptr {d})"));
 }

@@ -142,16 +142,35 @@ declare void @pacto_trampa_recursion(ptr, i64, i64, i32, i32, ptr, i64) #0
 declare void @pacto_error_main(ptr) #1
 declare void @pacto_salir(i32) #1
 declare i32 @pacto_arranque(i32, ptr, ptr, i64, ptr, i64)
+declare void @pacto_par(ptr, ptr, i64, i64)
 declare void @pacto_fichero(i32, ptr, i64, ptr, i64)
 declare i32 @pacto_negada(ptr, i64)
 
-@pacto.prof = internal global i64 0
 
 attributes #0 = { cold noreturn nounwind }
 attributes #1 = { noreturn nounwind }
 "#;
 
 /// El `.ll` de un programa: sus funciones, sus ayudantes y `main`, que arranca pacto-rt y llama a la `main` de Pacto.
+/// Libera en línea: descuenta la reserva de `pacto_vivas` y llama a `free`.
+const SUELTA: &str = "@pacto.prof = internal global i64 0
+define internal void @pacto.suelta(ptr %d) alwaysinline {
+  %v = load i64, ptr @pacto_vivas
+  %v1 = sub i64 %v, 1
+  store i64 %v1, ptr @pacto_vivas
+  call void @free(ptr %d)
+  ret void
+}
+";
+
+/// Con `par for`: cada hilo lleva su cuenta de llamadas anidadas, y la de reservas la lleva pacto-rt.
+const SUELTA_HILOS: &str = "@pacto.prof = internal thread_local global i64 0
+define internal void @pacto.suelta(ptr %d) alwaysinline {
+  call void @pacto_libera(ptr %d)
+  ret void
+}
+";
+
 /// La línea de `pos` como la recibe el runtime: con el número de fichero en los bits altos (0 en el de entrada, así
 /// que un programa de un fichero no cambia).
 pub(crate) fn linea(pos: &pacto_sintaxis::Pos) -> u32 {
@@ -181,6 +200,8 @@ pub fn generar(m: &Mir, fuente: &str, archivo: &str, otros: &[(String, String)],
     funciones += &ent;
     let mut s = format!("; Programa de Pacto compilado: {archivo}\ntarget datalayout = \"{}\"\ntarget triple = \"{}\"\n", destino.disposicion(), destino.triple());
     s += DECLARACIONES;
+    let hilos = destino != Destino::Wasm32 && m.funciones.iter().any(|f| pacto_mir::es_cuerpo_par(&f.nombre));
+    s += if hilos { SUELTA_HILOS } else { SUELTA };
     for d in g.tipos_def.values() {
         s += d;
         s += "\n";

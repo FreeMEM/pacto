@@ -212,6 +212,10 @@ pub enum TK {
     Segun { subj: Box<TExpr>, brazos: Vec<(TPatron, TExpr)>, copia: bool, mueve: bool },
     Mientras(Box<TExpr>, TBloque),
     ParaRango(usize, Box<TExpr>, Box<TExpr>, TBloque),
+    /// `par for` (F6), con las listas de `with mut`. `pacto_mir` saca su cuerpo a una función y deja un `Par`.
+    ParRango { var: usize, desde: Box<TExpr>, hasta: Box<TExpr>, cuerpo: TBloque, con: Vec<usize> },
+    /// Reparte un rango (los dos primeros argumentos) entre los hilos: cada uno llama a la función con su trozo.
+    Par(String, Vec<TArg>),
     /// `copia`: el cuerpo cambia la lista, así que cada elemento se copia en vez de mirarlo.
     ParaLista { var: usize, lista: Box<TExpr>, cuerpo: TBloque, copia: bool },
     /// El texto de un valor (`to_text`, y lo que se da a una llave donde pide texto).
@@ -371,7 +375,7 @@ impl TExpr {
                 f(b);
             }
             TK::Registro(_, cs) => cs.iter().for_each(|(_, e)| f(e)),
-            TK::Llamada(_, args) => args.iter().for_each(|a| f(&a.e)),
+            TK::Llamada(_, args) | TK::Par(_, args) => args.iter().for_each(|a| f(&a.e)),
             TK::Llave { recv, args, .. } | TK::Metodo { recv, args, .. } => {
                 f(recv);
                 args.iter().for_each(&mut *f);
@@ -391,7 +395,7 @@ impl TExpr {
                 f(c);
                 bloque(b, f);
             }
-            TK::ParaRango(_, a, b, c) => {
+            TK::ParaRango(_, a, b, c) | TK::ParRango { desde: a, hasta: b, cuerpo: c, .. } => {
                 f(a);
                 f(b);
                 bloque(c, f);
@@ -400,6 +404,83 @@ impl TExpr {
                 f(lista);
                 bloque(cuerpo, f);
             }
+        }
+    }
+
+    /// Como `hijos`, para cambiarlas.
+    pub fn hijos_mut(&mut self, f: &mut dyn FnMut(&mut TExpr)) {
+        let bloque = |b: &mut TBloque, f: &mut dyn FnMut(&mut TExpr)| {
+            for s in &mut b.stmts {
+                match s {
+                    TStmt::Let(_, e) | TStmt::Expr(e) => f(e),
+                    TStmt::Asigna(d, v, _) => {
+                        f(d);
+                        f(v);
+                    }
+                    TStmt::Devuelve(v, _) => {
+                        if let Some(v) = v {
+                            f(v);
+                        }
+                    }
+                }
+            }
+            if let Some(c) = &mut b.cola {
+                f(c);
+            }
+        };
+        match &mut self.k {
+            TK::Int(_) | TK::Float(_) | TK::Str(_) | TK::Bool(_) | TK::Unit | TK::Local(..) | TK::Old(_) => {}
+            TK::Lista(v) | TK::Variante(_, v) => v.iter_mut().for_each(&mut *f),
+            TK::Bloque(b) => bloque(b, f),
+            TK::No(a) | TK::Neg(a) | TK::Campo(a, _) | TK::Copia(a) | TK::Mover(a) | TK::Ref(a) | TK::VistaDe(a) | TK::Conv(a) | TK::Prueba(a) | TK::ATexto(a) | TK::Relleno(a) => f(a),
+            TK::Arit(_, a, b) | TK::Cmp(_, a, b) | TK::Y(a, b) | TK::O(a, b) | TK::Concat(a, b) | TK::Indice(a, b) => {
+                f(a);
+                f(b);
+            }
+            TK::Registro(_, cs) => cs.iter_mut().for_each(|(_, e)| f(e)),
+            TK::Llamada(_, args) | TK::Par(_, args) => args.iter_mut().for_each(|a| f(&mut a.e)),
+            TK::Llave { recv, args, .. } | TK::Metodo { recv, args, .. } => {
+                f(recv);
+                args.iter_mut().for_each(&mut *f);
+            }
+            TK::Si(c, t, e) => {
+                f(c);
+                bloque(t, f);
+                if let Some(e) = e {
+                    bloque(e, f);
+                }
+            }
+            TK::Segun { subj, brazos, .. } => {
+                f(subj);
+                brazos.iter_mut().for_each(|(_, e)| f(e));
+            }
+            TK::Mientras(c, b) => {
+                f(c);
+                bloque(b, f);
+            }
+            TK::ParaRango(_, a, b, c) | TK::ParRango { desde: a, hasta: b, cuerpo: c, .. } => {
+                f(a);
+                f(b);
+                bloque(c, f);
+            }
+            TK::ParaLista { lista, cuerpo, .. } => {
+                f(lista);
+                bloque(cuerpo, f);
+            }
+        }
+    }
+
+    /// Los bloques directos de la expresión.
+    pub fn bloques_mut(&mut self, f: &mut dyn FnMut(&mut TBloque)) {
+        match &mut self.k {
+            TK::Bloque(b) | TK::Mientras(_, b) | TK::ParaRango(_, _, _, b) | TK::ParRango { cuerpo: b, .. } | TK::ParaLista { cuerpo: b, .. } => f(b),
+            TK::Si(_, t, e) => {
+                f(t);
+                if let Some(e) = e {
+                    f(e);
+                }
+            }
+            _ => {}
         }
     }
 }
@@ -852,8 +933,9 @@ impl<'p> Tipador<'p> {
                 let b = self.bloque(cuerpo, None, true, false);
                 self.mk(TK::Mientras(caja(c), b), TN::Unit, pos)
             }
-            ExprK::For { var, inicio, fin, cuerpo } => {
+            ExprK::For { var, inicio, fin, cuerpo, par } => {
                 if let Some(f) = fin {
+                    let con: Option<Vec<usize>> = par.as_ref().map(|c| c.iter().filter_map(|(n, _)| self.buscar(n)).collect());
                     let (a, b) = self.lados(inicio, f, None);
                     let ty = self.base(&a.ty);
                     let ty = if matches!(ty, TN::Int(_)) { ty } else { TN::Int(I64) };
@@ -863,6 +945,9 @@ impl<'p> Tipador<'p> {
                     let v = self.declarar(var, ty, false, Clase::Propia, pos);
                     let c = self.bloque(cuerpo, None, true, false);
                     self.ambitos.pop();
+                    if let Some(con) = con {
+                        return self.mk(TK::ParRango { var: v, desde: caja(a), hasta: caja(b), cuerpo: c, con }, TN::Unit, pos);
+                    }
                     return self.mk(TK::ParaRango(v, caja(a), caja(b), c), TN::Unit, pos);
                 }
                 let l = self.expr(inicio, None, false, false);
