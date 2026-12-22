@@ -239,6 +239,9 @@ fn fn_model(f: &Funcion, fns: &Orden<String, &Funcion>) -> Map<String, Value> {
         if !f.tamanos.is_empty() {
             m.insert("parametros_de_tamano".into(), json!(f.tamanos));
         }
+        if !f.numeros.is_empty() {
+            m.insert("parametros_numericos".into(), json!(f.numeros));
+        }
         if !f.se_ordenan.is_empty() {
             m.insert("parametros_que_se_ordenan".into(), json!(f.se_ordenan));
         }

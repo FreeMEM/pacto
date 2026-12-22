@@ -8,6 +8,7 @@
 //! - E1402: una operación que no vale para cualquier tipo.
 //! - E1404: un tipo que no se copia donde la función pide `T: Copy`.
 //! - E1405: un tipo que no se ordena donde pide `T: Ord`.
+//! - E1406: un tipo que no es un número donde pide `T: Num`.
 
 use crate::tipos::*;
 use crate::Comprobador;
@@ -122,7 +123,7 @@ impl<'a> Comprobador<'a> {
     pub(crate) fn check_se_copian(&mut self, f: &Funcion, sol: &Solucion, pos: Pos) {
         for n in &f.se_copian {
             let t = sol.get(n).cloned().flatten();
-            if self.is_copy(&t) {
+            if self.is_copy(&t) || f.numeros.contains(n) {
                 continue;
             }
             let arreglo = if self.es_param(&t) {
@@ -131,6 +132,82 @@ impl<'a> Comprobador<'a> {
                 Arreglo::nuevo("otro_tipo", "dale un número, un Bool o una enumeración sin datos")
             };
             self.err_con("E1404", "tipo_que_no_se_copia", format!("'{}' pide un {n} que se copie solo, y {} no se copia", f.nombre, rep(&t)), pos, vec![arreglo]);
+        }
+    }
+
+    pub(crate) fn es_num(&self, t: &T) -> bool {
+        t.as_ref().is_some_and(|x| x.args.is_empty() && self.numeros.contains(&x.name))
+    }
+
+    /// E1406, en la llamada: `fn f[T: Num]` solo recibe números. Un refinado no vale: una suma se saldría de su condición.
+    pub(crate) fn check_numeros(&mut self, f: &Funcion, sol: &Solucion, pos: Pos) {
+        for n in &f.numeros {
+            let t = sol.get(n).cloned().flatten();
+            if t.as_ref().is_none_or(|x| es_numero(&x.name) || es_lit(x)) || self.es_num(&t) {
+                continue;
+            }
+            let arreglo = if self.es_param(&t) {
+                Arreglo::nuevo("pedir_numero", format!("escribe '{}: Num' en la firma de la función que llama", rep(&t)))
+            } else if let Some(b) = self.base_of(&t).filter(|b| es_numero(&b.name)) {
+                Arreglo::nuevo("usar_base", format!("dale un {b}: al operar con un {} el resultado podría no cumplir su condición", rep(&t)))
+            } else {
+                Arreglo::nuevo("otro_tipo", "dale un número")
+            };
+            self.err_con("E1406", "tipo_que_no_es_numero", format!("'{}' pide un {n} que sea un número, y {} no vale", f.nombre, rep(&t)), pos, vec![arreglo]);
+        }
+    }
+
+    /// Una cuenta o una comparación con un `T: Num`: el otro lado es el mismo `T` o un literal que cabe en todos.
+    pub(crate) fn x_bin_num(&mut self, op: &str, (izq, lt): (&Expr, &T), (der, rt): (&Expr, &T), pos: Pos) -> T {
+        let compara = ["==", "!=", "<", "<=", ">", ">="].contains(&op);
+        let num = if self.es_num(lt) { lt.clone() } else { rt.clone() };
+        let sale = if compara { crate::expr::bool_t() } else { num.clone() };
+        if !compara && !["+", "-", "*", "/"].contains(&op) {
+            self.err_con("E1402", "operacion_de_parametro", format!("'{op}' no vale para todos los números, y aquí llega {}", rep(&num)), pos,
+                         vec![Arreglo::nuevo("tipo_concreto", "escribe la función para un tipo de entero concreto")]);
+            return sale;
+        }
+        if lt.is_some() && rt.is_some() && !self.mismo(lt, rt) {
+            self.err("E0707", "tipos_incompatibles", format!("'{op}' entre {} y {}: dentro de una genérica no se convierte nada", rep(lt), rep(rt)), pos);
+            return sale;
+        }
+        self.literal_num(izq);
+        self.literal_num(der);
+        sale
+    }
+
+    /// Los literales enteros que acaban siendo un `T: Num` caben en cualquier número: de 0 a 127.
+    fn literal_num(&mut self, e: &Expr) {
+        let valor = match &e.k {
+            ExprK::Int(v) => *v,
+            ExprK::Unary { op: "-", expr } => if let ExprK::Int(v) = expr.k { -v } else { return },
+            ExprK::Bin { izq, der, .. } => {
+                self.literal_num(izq);
+                return self.literal_num(der);
+            }
+            ExprK::If { then, els, .. } => {
+                for c in then.cola.iter().chain(els.iter().flat_map(|b| &b.cola)) {
+                    self.literal_num(c);
+                }
+                return;
+            }
+            ExprK::Match { brazos, .. } => {
+                for b in brazos {
+                    self.literal_num(&b.cuerpo);
+                }
+                return;
+            }
+            ExprK::Block(b) => {
+                if let Some(c) = &b.cola {
+                    self.literal_num(c);
+                }
+                return;
+            }
+            _ => return,
+        };
+        if !(0..=127).contains(&valor) && !self.errores.iter().any(|d| d.pos == e.pos) {
+            self.err_con("E0707", "tipos_incompatibles", format!("{valor} no cabe en todos los números: aquí solo valen los literales de 0 a 127"), e.pos,
+                         vec![Arreglo::nuevo("parametro", "recíbelo como un parámetro de tipo T")]);
         }
     }
 
@@ -143,7 +220,7 @@ impl<'a> Comprobador<'a> {
     pub(crate) fn check_se_ordenan(&mut self, f: &Funcion, sol: &Solucion, pos: Pos) {
         for n in &f.se_ordenan {
             let t = sol.get(n).cloned().flatten();
-            if self.es_ordenable(&t) {
+            if self.es_ordenable(&t) || f.numeros.contains(n) {
                 continue;
             }
             let arreglo = if self.es_param(&t) {
@@ -191,7 +268,7 @@ impl<'a> Comprobador<'a> {
         let (Some(x), Some(y)) = (a, b) else { return true };
         for (l, o) in [(x, y), (y, x)] {
             if es_lit(l) {
-                return o.name == l.name || if l.name == "IntLit" { es_entero(&o.name) } else { o.name == "F64" };
+                return o.name == l.name || if l.name == "IntLit" { es_entero(&o.name) || self.numeros.contains(&o.name) } else { o.name == "F64" };
             }
         }
         x.name == y.name && x.args.len() == y.args.len() && x.args.iter().zip(&y.args).all(|(p, q)| self.mismo(p, q))
@@ -201,6 +278,9 @@ impl<'a> Comprobador<'a> {
     /// al ejecutarse (R0003), pero ahí el intérprete no sabe qué es `T`. `dentro`: `e` es ya un valor de tipo `T`.
     pub(crate) fn literales(&mut self, e: &Expr, t: &T, dentro: bool) {
         let Some(x) = t else { return };
+        if self.es_num(t) {
+            return self.literal_num(e);
+        }
         let valor = match &e.k {
             ExprK::Int(v) => Some(*v),
             ExprK::Unary { op: "-", expr } => if let ExprK::Int(v) = expr.k { Some(-v) } else { None },

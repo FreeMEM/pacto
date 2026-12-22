@@ -1,0 +1,64 @@
+--- stdout
+--- stderr
+error[E1406] 'suma' pide un T que sea un número, y U no vale
+  --> compilador/oro/genericos-mal/e1406_numeros.pacto:7:35 (en otra)
+   | fn otra[U](a: U, b: U) -> U { suma(a, b) }
+   |                                   ^
+  arreglo: escribe 'U: Num' en la firma de la función que llama
+error[E1402] '%' no vale para todos los números, y aquí llega T
+  --> compilador/oro/genericos-mal/e1406_numeros.pacto:10:33 (en resto)
+   | fn resto[T: Num](a: T) -> T { a % 2 }
+   |                                 ^
+  arreglo: escribe la función para un tipo de entero concreto
+error[E0707] '+' entre T y U64: dentro de una genérica no se convierte nada
+  --> compilador/oro/genericos-mal/e1406_numeros.pacto:12:42 (en mezcla)
+   | fn mezcla[T: Num](a: T, i: U64) -> T { a + i }
+   |                                          ^
+error[E0707] 1000 no cabe en todos los números: aquí solo valen los literales de 0 a 127
+  --> compilador/oro/genericos-mal/e1406_numeros.pacto:14:36 (en grande)
+   | fn grande[T: Num](a: T) -> T { a * 1000 }
+   |                                    ^
+  arreglo: recíbelo como un parámetro de tipo T
+error[E0707] -1 no cabe en todos los números: aquí solo valen los literales de 0 a 127
+  --> compilador/oro/genericos-mal/e1406_numeros.pacto:16:45 (en negativo)
+   | fn negativo[T: Num](a: T) -> T { let x: T = -1; x }
+   |                                             ^
+  arreglo: recíbelo como un parámetro de tipo T
+error[E0707] 500 no cabe en todos los números: aquí solo valen los literales de 0 a 127
+  --> compilador/oro/genericos-mal/e1406_numeros.pacto:18:57 (en rama)
+   | fn rama[T: Num](a: T, c: Bool) -> T { if c { a } else { 500 } }
+   |                                                         ^
+  arreglo: recíbelo como un parámetro de tipo T
+error[E0707] '*' entre T y un número con decimales: dentro de una genérica no se convierte nada
+  --> compilador/oro/genericos-mal/e1406_numeros.pacto:20:35 (en decimal)
+   | fn decimal[T: Num](a: T) -> T { a * 0.5 }
+   |                                   ^
+error[E1402] '-' no vale para cualquier tipo, y aquí llega T: un parámetro de tipo solo se mueve, se presta y se guarda
+  --> compilador/oro/genericos-mal/e1406_numeros.pacto:22:33 (en cambia)
+   | fn cambia[T: Num](a: T) -> T { -a }
+   |                                 ^
+  arreglo: haz esa operación fuera de la función genérica, donde se sabe el tipo
+error[E0707] '+' entre I64 y T: dentro de una genérica no se convierte nada
+  --> compilador/oro/genericos-mal/e1406_numeros.pacto:25:53 (en suelto)
+   | fn suelto[T: Num](a: T) -> T { let mut s = 0; s = s + a; s }
+   |                                                     ^
+error[E0707] 's': se esperaba I64 y llega T
+  --> compilador/oro/genericos-mal/e1406_numeros.pacto:25:53 (en suelto)
+   | fn suelto[T: Num](a: T) -> T { let mut s = 0; s = s + a; s }
+   |                                                     ^
+error[E0707] valor devuelto: se esperaba T y llega I64
+  --> compilador/oro/genericos-mal/e1406_numeros.pacto:25:58 (en suelto)
+   | fn suelto[T: Num](a: T) -> T { let mut s = 0; s = s + a; s }
+   |                                                          ^
+error[E1406] 'suma' pide un T que sea un número, y Text no vale
+  --> compilador/oro/genericos-mal/e1406_numeros.pacto:28:17 (en main)
+   |     let a = suma("a", "b");
+   |                 ^
+  arreglo: dale un número
+error[E1406] 'suma' pide un T que sea un número, y Nota no vale
+  --> compilador/oro/genericos-mal/e1406_numeros.pacto:29:17 (en main)
+   |     let n = suma(Nota(3), Nota(4));
+   |                 ^
+  arreglo: dale un U64: al operar con un Nota el resultado podría no cumplir su condición
+--- código
+1
