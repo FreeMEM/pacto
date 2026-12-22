@@ -2,8 +2,11 @@ module medios.maquinas.bus65 level 1
 
 use medios.maquinas.sid
 use medios.maquinas.sid.{Sid}
+use medios.maquinas.pokey
+use medios.maquinas.pokey.{Pokey}
 
-// Lo que hay al otro lado del procesador 6502 en un Commodore 64: memoria, bancos, relojes, vídeo y sonido.
+// Lo que hay al otro lado del procesador 6502 en un Commodore 64: memoria, bancos, relojes, vídeo y sonido. Si lleva
+// chips POKEY, es un Atari de 8 bits: toda la memoria a la vista y sus registros en D000-D7FF.
 
 /// Uno de los dos chips de relojes (CIA).
 pub type Cia {
@@ -35,6 +38,10 @@ pub type Bus {
     suceso: U64,
     lineas: U64,
     por_linea: U64,
+    /// Los POKEY de un Atari: ninguno, uno, o dos si es estéreo.
+    pokeys: List[Pokey],
+    /// Un Atari espera a que acabe la línea.
+    espera: Bool,
 }
 
 fn nueva_cia() -> Cia {
@@ -69,7 +76,70 @@ pub fn nuevo(s: Sid, ntsc: Bool) -> Bus effects { alloc } {
     Bus {
         ram: ram, rom: rom, es: es, puerto: 55, sid: s, cia: [nueva_cia(), nueva_cia()], linea: 311, v_aviso: 0, v_deja: 0, v_proxima: 0,
         suceso: 0, lineas: if ntsc { 263 } else { 312 }, por_linea: if ntsc { 65 } else { 63 },
+        pokeys: [], espera: false,
     }
+}
+
+/// Un Atari vacío, con un POKEY o dos. En vez de su ROM lleva lo justo para atender a los relojes.
+pub fn atari(estereo: Bool, reloj: F64, salida: U32) -> Bus effects { alloc } {
+    let mut b = nuevo(sid.nuevo(true, reloj, salida), false);
+    b.por_linea = 114;
+    b.pokeys.push(pokey.nuevo(reloj, salida));
+    if estereo { b.pokeys.push(pokey.nuevo(reloj, salida)); }
+    // E000: guarda A y salta al vector del reloj que ha avisado, que se lee en E100. E010: solo vuelve.
+    let entra: Array[U8, 4] = [72, 108, 0, 225];
+    for i in 0..4 { b.ram[57344 + i] = entra[i]; }
+    b.ram[57360] = 104;
+    b.ram[57361] = 64;
+    b.ram[65535] = 224;
+    b.ram[65531] = 224;
+    b.ram[65530] = 17;
+    for i in 0..4 { b.ram[528 + i * 2] = 16; b.ram[529 + i * 2] = 224; }
+    b.v_proxima = 1 << 62;
+    b.suceso = 0;
+    b
+}
+
+fn cual_avisa(b: ref Bus) -> U64 {
+    let a = b.pokeys[0].aviso;
+    if a & 1 != 0 { return 0; }
+    if a & 2 != 0 { return 1; }
+    2
+}
+
+fn lee_atari(b: mut Bus, a: U32, t: U64) -> U8 {
+    if a == 57600 { return b.ram[528 + cual_avisa(ref b) * 2]; }
+    if a == 57601 {
+        // Al saltar se da por atendido.
+        let k = cual_avisa(ref b);
+        b.pokeys[0].aviso = b.pokeys[0].aviso & (7 ^ (1 << k));
+        return b.ram[529 + k * 2];
+    }
+    if a < 53248 or a >= 55296 { return b.ram[a & 65535]; }
+    let p = (a >> 8) & 7;
+    if p == 2 {
+        let k: U64 = if b.pokeys.len() > 1 and a & 16 != 0 { 1 } else { 0 };
+        return pokey.lee(mut b.pokeys[k], a & 15, t);
+    }
+    if p == 4 {
+        // La línea por la que va el vídeo, entre dos.
+        if a & 15 == 11 { return t / 114 % 312 / 2; }
+        return 255;
+    }
+    // Es un Atari europeo.
+    if p == 0 and a & 31 == 20 { return 1; }
+    255
+}
+
+fn pon_atari(b: mut Bus, a: U32, v: U8, t: U64) {
+    if a < 53248 or a >= 55296 { b.ram[a & 65535] = v; return (); }
+    let p = (a >> 8) & 7;
+    if p == 2 {
+        let k: U64 = if b.pokeys.len() > 1 and a & 16 != 0 { 1 } else { 0 };
+        pokey.pon(mut b.pokeys[k], a & 15, v, t);
+        b.suceso = pokey.proximo(ref b.pokeys[0]);
+    }
+    if p == 4 and a & 15 == 10 { b.espera = true; }
 }
 
 /// Lo que le queda a un reloj.
@@ -113,6 +183,7 @@ fn ve_es(b: mut Bus, a: U32, t: U64) -> U8 {
 
 /// Lee un byte como lo ve el procesador en el ciclo `t`.
 pub fn lee(b: mut Bus, a: U32, t: U64) -> U8 {
+    if b.pokeys.len() > 0 { return lee_atari(mut b, a, t); }
     if a < 53248 { if a == 1 { return b.puerto; } return b.ram[a]; }
     let p = b.puerto;
     if a < 57344 { if p & 4 != 0 and p & 3 != 0 { return ve_es(mut b, a, t); } return b.ram[a & 65535]; }
@@ -183,6 +254,7 @@ fn pon_es(b: mut Bus, a: U32, v: U8, t: U64) {
 
 /// Escribe un byte en el ciclo `t`.
 pub fn pon(b: mut Bus, a: U32, v: U8, t: U64) {
+    if b.pokeys.len() > 0 { pon_atari(mut b, a, v, t); return (); }
     if a >= 53248 and a < 57344 and b.puerto & 4 != 0 and b.puerto & 3 != 0 { pon_es(mut b, a, v, t); return (); }
     if a == 1 { b.puerto = v; }
     b.ram[a & 65535] = v;
@@ -191,6 +263,11 @@ pub fn pon(b: mut Bus, a: U32, v: U8, t: U64) {
 /// Atiende los sucesos que ya han llegado.
 pub fn sucede(b: mut Bus, t: U64) {
     if t < b.suceso { return (); }
+    if b.pokeys.len() > 0 {
+        pokey.avanza(mut b.pokeys[0], t);
+        b.suceso = pokey.proximo(ref b.pokeys[0]);
+        return ();
+    }
     if b.v_proxima <= t { b.v_aviso = b.v_aviso | 1; mira_linea(mut b, t); }
     for i in 0..2 {
         for k in 0..2 {
@@ -224,7 +301,10 @@ pub fn sucede(b: mut Bus, t: U64) {
 }
 
 /// ¿Pide alguien una interrupción?
-pub fn irq(b: ref Bus) -> Bool { b.v_aviso & b.v_deja != 0 or b.cia[0].aviso & b.cia[0].deja != 0 }
+pub fn irq(b: ref Bus) -> Bool {
+    if b.pokeys.len() > 0 { return b.pokeys[0].aviso != 0; }
+    b.v_aviso & b.v_deja != 0 or b.cia[0].aviso & b.cia[0].deja != 0
+}
 
 /// ¿Y una de las que no se pueden apagar?
 pub fn nmi(b: ref Bus) -> Bool { b.cia[1].aviso & b.cia[1].deja != 0 }

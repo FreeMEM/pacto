@@ -70,7 +70,8 @@ fn sigue(c: mut Cpu, b: mut Bus) -> U32 {
 pub fn mete(c: mut Cpu, b: mut Bus, v: U32) { b.ram[256 + c.sp] = v & 255; c.sp = (c.sp + 255) & 255; }
 fn saca(c: mut Cpu, b: ref Bus) -> U32 { c.sp = (c.sp + 1) & 255; b.ram[256 + c.sp] }
 
-fn estado(c: ref Cpu) -> U32 {
+/// Los indicadores en un byte, como los guarda la pila.
+pub fn estado(c: ref Cpu) -> U32 {
     c.n & 128 | (c.v << 6) | 32 | (if c.decimal { 8 } else { 0 }) | (if c.tapa { 4 } else { 0 }) | (if c.z == 0 { 2 } else { 0 }) | c.c
 }
 
