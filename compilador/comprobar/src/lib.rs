@@ -3,6 +3,7 @@
 
 mod expr;
 mod externo;
+mod generico;
 pub mod modelo;
 mod par;
 mod patrones;
@@ -98,6 +99,9 @@ pub(crate) struct Comprobador<'a> {
     pub recursos: HashSet<String>,
     pub externas: HashSet<String>,
     pub con_extern: HashSet<u16>,
+    /// Los parámetros de los registros y enumeraciones genéricos (F8), y los de lo que se está comprobando.
+    pub genericos: HashMap<String, &'a [(String, Pos)]>,
+    pub tipos: &'a [(String, Pos)],
     pub ctx: Option<FnCtx>,
     uids: u64,
 }
@@ -119,6 +123,8 @@ impl<'a> Comprobador<'a> {
             recursos: HashSet::new(),
             externas: HashSet::new(),
             con_extern: HashSet::new(),
+            genericos: HashMap::new(),
+            tipos: &[],
             ctx: None,
             uids: 0,
         }
@@ -165,6 +171,9 @@ impl<'a> Comprobador<'a> {
                 continue;
             }
             registrados.insert(nombre.clone());
+            if !it.tipos().is_empty() && it.clase() != "fn" {
+                self.genericos.insert(nombre.clone(), it.tipos());
+            }
             match it {
                 Item::Fn(f) => {
                     self.fns.insert(nombre, f);
@@ -193,6 +202,8 @@ impl<'a> Comprobador<'a> {
             }
         }
         for it in &prog.items {
+            self.check_params_tipo(it);
+            self.tipos = it.tipos();
             match it {
                 Item::Registro(r) => {
                     for c in &r.campos {
@@ -214,12 +225,14 @@ impl<'a> Comprobador<'a> {
             }
         }
         for it in &prog.items {
+            self.tipos = it.tipos();
             match it {
                 Item::Fn(f) => self.check_fn(f),
                 Item::Externa(x) => self.check_externa(x),
                 _ => {}
             }
         }
+        self.tipos = &[];
         self.check_main();
     }
 
@@ -264,13 +277,19 @@ impl<'a> Comprobador<'a> {
             }
             return;
         }
+        if self.tipos.iter().any(|p| &p.0 == n) {
+            if !tn.args.is_empty() {
+                self.err("E0702", "tipo_desconocido", format!("'{n}' es un parámetro de tipo: no lleva corchetes"), donde);
+            }
+            return;
+        }
         if !es_builtin(n) && !self.es_recurso(n) && !self.records.contains_key(n) && !self.enums.contains_key(n) && !self.refined.contains_key(n) {
             self.err("E0702", "tipo_desconocido", format!("tipo desconocido '{n}'"), donde);
         }
         let expected = match n.as_str() {
             "List" | "Option" => 1,
             "Result" => 2,
-            _ => 0,
+            _ => self.params_de(n).len(),
         };
         if tn.args.len() != expected {
             self.err("E0702", "tipo_desconocido", format!("'{n}' lleva {expected} argumento(s) de tipo"), donde);
@@ -296,6 +315,9 @@ impl<'a> Comprobador<'a> {
 
     fn check_main(&mut self) {
         let Some(main) = self.fns.get("main").copied() else { return };
+        if let Some((_, pos)) = main.tipos.first() {
+            self.err("E0801", "main", "main no lleva parámetros de tipo", *pos);
+        }
         for p in &main.params {
             if p.tipo.nombre != "Key" {
                 self.err("E0801", "main", "main solo recibe llaves: cada parámetro debe ser Key[...]", p.pos);
@@ -351,6 +373,9 @@ impl<'a> Comprobador<'a> {
         }
         if be.name != ba.name {
             return false;
+        }
+        if !self.params_de(&be.name).is_empty() {
+            return self.mismo(&Some(be), &Some(ba));
         }
         be.args.iter().zip(ba.args.iter()).all(|(x, y)| self.compatible(x, y))
     }
@@ -453,8 +478,13 @@ impl<'a> Comprobador<'a> {
                      format!("'{}' debe devolver {} y su cuerpo no termina en un valor", f.nombre, rep(&ret)), f.pos);
         } else if let Some(cola) = &f.cuerpo.cola {
             self.expect_type(&ret, &t, cola.pos, "valor devuelto");
+            self.literales(cola, &ret, false);
         }
         for (e, pos) in &f.efectos {
+            // Una genérica declara `extern` por los recursos que le pueden dar, aunque ella no llame a C.
+            if e == "extern" && !f.tipos.is_empty() {
+                continue;
+            }
             if KNOWN_EFFECTS.contains(&e.as_str()) && !self.ctx().used.contains(e) {
                 let d = self.diag("W0201", "efecto_sin_usar",
                                   format!("'{}' declara '{e}' pero no lo usa: quítalo para pedir menos permisos", f.nombre), *pos,
@@ -530,12 +560,13 @@ impl<'a> Comprobador<'a> {
                     self.check_type_node(a, *pos, false, false);
                     annt = Some(from_node(a));
                     self.expect_type(&annt, &t, valor.pos, &format!("'{nombre}'"));
+                    self.literales(valor, &annt, false);
                 }
                 let efectivo = if annt.is_some() { &annt } else { &t };
                 if matches!(efectivo, Some(x) if x.name == "Key") && *mutable {
                     self.err("E0303", "llave_mutable", "una llave no puede ser mutable", *pos);
                 }
-                let ty_var = if annt.is_some() { annt } else if es_intlit(&t) { Some(ty("I64")) } else if es_floatlit(&t) { Some(ty("F64")) } else { t };
+                let ty_var = if annt.is_some() { annt } else if es_intlit(&t) { Some(ty("I64")) } else if es_floatlit(&t) { Some(ty("F64")) } else { generico::fijar(t) };
                 let mut v = self.nueva_var(nombre, *mutable, Modo::Own, ty_var);
                 if let Some(o) = vista {
                     v.vista = true;
@@ -552,8 +583,12 @@ impl<'a> Comprobador<'a> {
                 if let ExprK::Var(n) = &destino.k
                     && let Some(v) = self.lookup(n) {
                         self.expect_type(&v.ty, &t, valor.pos, &format!("'{}'", v.name));
+                        self.literales(valor, &v.ty, false);
                         self.ctx().moved.remove(&v.uid);
                     }
+                if !matches!(destino.k, ExprK::Var(_)) {
+                    self.check_destino_generico(destino, valor, &t);
+                }
                 false
             }
             Stmt::Return { valor, pos } => {
@@ -564,6 +599,7 @@ impl<'a> Comprobador<'a> {
                 if let Some(v) = valor {
                     let t = if self.ctx().ret_region.is_some() { self.devolver_prestado(v) } else { self.expr(v, true, true) };
                     self.expect_type(&ret, &t, v.pos, "valor devuelto");
+                    self.literales(v, &ret, false);
                 } else if ret.as_ref().unwrap().name != "()" {
                     self.err("E0706", "falta_retorno", format!("return sin valor en una función que devuelve {}", rep(&ret)), *pos);
                 }

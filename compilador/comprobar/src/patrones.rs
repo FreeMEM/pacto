@@ -1,5 +1,6 @@
 //! Patrones de `match` y exhaustividad (E0601), como en el prototipo.
 
+use crate::generico::sustituir;
 use crate::tipos::*;
 use crate::Comprobador;
 use pacto_sintaxis::ast::*;
@@ -26,7 +27,9 @@ impl<'a> Comprobador<'a> {
             return Some(vec![None]);
         }
         let vs = self.enums.get(enumeracion?)?;
-        vs.iter().find(|(v, _)| v == name).map(|(_, f)| f.iter().map(|(_, ft)| ft.clone()).collect())
+        let params = self.params_de(enumeracion?);
+        let sol = self.solucion_de(t);
+        vs.iter().find(|(v, _)| v == name).map(|(_, f)| f.iter().map(|(_, ft)| sustituir(ft, params, &sol)).collect())
     }
 
     pub(crate) fn pattern(&mut self, p: &Patron, t: &T) {
@@ -59,7 +62,10 @@ impl<'a> Comprobador<'a> {
                     self.pattern(sp, ft);
                 }
             }
-            PatronK::Wild | PatronK::Lit(_) => {}
+            PatronK::Lit(_) => {
+                self.pide_param(t, "comparar con un literal", p.pos);
+            }
+            PatronK::Wild => {}
         }
     }
 

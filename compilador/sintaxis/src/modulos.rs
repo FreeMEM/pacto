@@ -162,7 +162,7 @@ fn juntar(mods: Vec<Programa>) -> Result<Programa, Vec<Diag>> {
     let mut usos0 = Vec::new();
     for (i, m) in mods.into_iter().enumerate() {
         let propia = &tablas[&m.nombre];
-        let mut r = Resolver { nombres: HashMap::new(), alias: HashMap::new(), tablas: &tablas, locales: vec![], errores: vec![] };
+        let mut r = Resolver { nombres: HashMap::new(), alias: HashMap::new(), tablas: &tablas, locales: vec![], tipos: vec![], errores: vec![] };
         for (corto, (completo, _)) in propia {
             r.nombres.insert(corto.clone(), completo.clone());
         }
@@ -248,6 +248,8 @@ struct Resolver<'a> {
     alias: HashMap<String, String>,
     tablas: &'a HashMap<String, Tabla>,
     locales: Vec<HashSet<String>>,
+    /// Los parámetros de tipo de lo que se está mirando (F8): no son nombres de ningún módulo.
+    tipos: Vec<String>,
     errores: Vec<Diag>,
 }
 
@@ -283,6 +285,9 @@ impl Resolver<'_> {
 
     /// Un nombre de tipo, de registro o de enumeración: `T` o `texto.T`.
     fn nombre_tipo(&mut self, n: &mut String, pos: Pos) {
+        if self.tipos.contains(n) {
+            return;
+        }
         if let Some((a, resto)) = n.split_once('.') {
             if self.alias.contains_key(a) && !resto.contains('.') {
                 let (a, resto) = (a.to_string(), resto.to_string());
@@ -303,6 +308,7 @@ impl Resolver<'_> {
     }
 
     fn item(&mut self, it: &mut Item) {
+        self.tipos = it.tipos().iter().map(|t| t.0.clone()).collect();
         match it {
             Item::Fn(f) => {
                 self.locales.push(HashSet::new());

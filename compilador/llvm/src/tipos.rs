@@ -297,7 +297,7 @@ impl Gen<'_> {
             }
             TN::Rec(n) => {
                 let campos = self.prog.registro(n).to_vec();
-                self.empuja(c, "%o", &format!("{n} {{ "));
+                self.empuja(c, "%o", &format!("{} {{ ", pacto_comprobar::tipado::sin_tipos(n)));
                 for (i, (nombre, ft)) in campos.iter().enumerate() {
                     self.empuja(c, "%o", &format!("{}{nombre}: ", if i > 0 { ", " } else { "" }));
                     let p = self.campo(c, t, "%v", i);

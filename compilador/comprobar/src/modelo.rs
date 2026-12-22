@@ -232,6 +232,10 @@ fn fn_model(f: &Funcion, fns: &Orden<String, &Funcion>) -> Map<String, Value> {
     m.insert("restricciones".into(), Value::Array(restricts));
     m.insert("usos_de_llave".into(), Value::Array(uses.valores()));
     m.insert("llamadas".into(), Value::Array(uniq));
+    // Solo si es genérica (F8).
+    if !f.tipos.is_empty() {
+        m.insert("parametros_de_tipo".into(), Value::Array(f.tipos.iter().map(|t| json!(t.0)).collect()));
+    }
     // Solo si los hay: el modelo de un programa sin código de fuera no cambia.
     let us = motivos(f);
     if !us.is_empty() {
@@ -260,7 +264,13 @@ pub fn modelo(p: &Programa) -> Value {
     }
     let mut funciones: Vec<Map<String, Value>> = fns.claves.iter().map(|n| fn_model(fns.get(n).unwrap(), &fns)).collect();
     let tipos: Vec<Value> = p.items.iter().filter(|i| i.clase() != "fn")
-        .map(|i| json!({"nombre": i.nombre(), "clase": i.clase()})).collect();
+        .map(|i| {
+            let mut t = json!({"nombre": i.nombre(), "clase": i.clase()});
+            if !i.tipos().is_empty() {
+                t["parametros_de_tipo"] = i.tipos().iter().map(|t| json!(t.0)).collect();
+            }
+            t
+        }).collect();
     let llaves: Vec<Value> = fns.get(&"main".to_string())
         .map(|m| m.params.iter().filter(|p| !p.tipo.args.is_empty()).map(|p| json!(p.tipo.args[0].nombre)).collect())
         .unwrap_or_default();

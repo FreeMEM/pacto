@@ -1,0 +1,110 @@
+# Genéricos de usuario: diseño (F8)
+
+Fecha: 2026-12-22. Estado: F8.1 hecha; F8.2 y F8.3, propuestas. Sale del commit `e6231a7` de F7.1 (`2026-12-22-bibliotecas-externas-design.md`), así que su PR va apilado sobre el de F7.1.
+
+Hoy solo son genéricos los tipos del sistema: `List`, `Array`, `Option`, `Result`. Un programa que necesita una cola de sonidos y otra de imágenes escribe la cola dos veces. Fases, cada una en su rama y su PR:
+
+- **F8.1. Tipos y funciones con parámetros.** Guardar, mover y prestar valores de cualquier tipo.
+- **F8.2. Tamaños.** `N` como parámetro, para `Array[T, N]`.
+- **F8.3. Condiciones sobre `T`.** Sumar, comparar o copiar un `T`. Con su propio diseño; aquí solo se le reserva el sitio.
+
+## Principios
+
+- **Se comprueba una vez, en la definición.** Una función genérica correcta lo es para todos los tipos. El error sale donde está el fallo, no donde se usa.
+- **No cuesta nada al ejecutar.** Cada tipo usado tiene su propia copia compilada, igual que si se hubiera escrito a mano.
+- **La firma dice todo.** Lo que una función puede hacer con `T` se lee en ella.
+
+## F8.1. Tipos y funciones con parámetros
+
+### Qué escribe el programador
+
+```
+type Par[A, B] { primero: A, segundo: B }
+
+enum Arbol[T] { Hoja(valor: T), Vacio }
+
+fn junta[A, B](a: A, b: B) -> Par[B, A] {
+    Par { primero: b, segundo: a }
+}
+
+fn cuantos[T](l: ref List[T]) -> U64 { l.len() }
+```
+
+- Los parámetros van entre corchetes tras el nombre. En una función, después de las regiones: `fn f['a, T](x: ref['a] T) -> ref['a] T`.
+- **Al llamar no se escriben.** Se deducen de los argumentos: `junta(7, "siete")`. Si los argumentos no bastan, del tipo que se espera: `let c: Cola[I16] = vacia();`. Si tampoco, E0901 al compilar, como con `None`.
+- Un número sin tipo cuenta como `I64` y uno con decimales como `F64`, igual que hoy en `Some(3)`, salvo que otro argumento o el tipo esperado digan otro entero. Si no cabe en él, E0707.
+- **Dentro de un genérico no se convierte nada**: `Par[U8, Text]` no vale donde se pide `Par[U64, Text]`, y un decimal para `F32` se escribe con `.to_f32()`. El intérprete no sabe qué es `T`, y así da lo mismo que lo compilado.
+- Al construir un registro o una variante se deduce igual: `Par { primero: 1, segundo: "a" }`.
+
+### Qué se puede hacer con un `T`
+
+Moverlo, prestarlo (`ref`, `mut`), guardarlo en un registro, `List`, `Option` o `Result`, y dejarlo morir. Nada más: ni operadores, ni `.copy()`, ni métodos, ni `match` con literales (E1402). Tampoco lo que copia o compara por dentro: `get`, `unwrap_or`, `contains`, `to_text`.
+
+Un `T` se trata como un tipo que **no se copia**: usarlo dos veces es E0501 y sacarlo de un préstamo, E0506. Así la función vale también para un recurso de F7, que no se puede duplicar.
+
+**Lo que se nota al usarlo.** Pacto no deja sacar dos campos de un mismo registro sin copiar uno. Con tipos concretos se escribe `.copy()`; con un `T` no se puede, así que hoy no hay manera de dar la vuelta a un `Par[A, B]`. De un `Option` sí se saca, con `take()`. Lo arreglaría abrir un registro entero (`let Par { primero, segundo } = p;`), que vale para todo el lenguaje y es lo primero que conviene hacer después.
+
+### Las reglas
+
+1. **`T` nunca es una llave** ni contiene una (E0302), ni un `CPtr` (E1303). Si pudiera serlo, `Par[Key[Console], U64]` guardaría una llave.
+2. **`T` no es un préstamo.** Los préstamos siguen saliendo solo por regiones.
+3. **Los nombres de los parámetros** no repiten un tipo que exista ni otro parámetro, y todos se usan en la firma o en los campos (E1401).
+4. **Una copia no puede pedir otra mayor sin fin.** `fn f[T](x: T) { f(Caja { dentro: x }) }` necesitaría infinitas copias: E1403 al pasar de 64 niveles de anidamiento o de 4096 copias. Solo lo dice `pacto build`: el intérprete no hace copias.
+5. **`Array[T, N]` con `T` de parámetro no se admite en F8.1**: solo lleva tipos que se copian, y eso es una condición sobre `T` (F8.3).
+6. **`main` no es genérica**, ni lo son los refinados ni lo declarado en `extern`.
+7. **Los efectos no dependen de `T`**, con una excepción que hay que resolver: soltar un `T` que lleva un recurso de F7 llama a C, y eso pide `extern`. Se mira en cada uso: si el tipo concreto contiene un recurso y la función se lo queda (no lo recibe con `ref`), quien llama y ella tienen que declarar `extern` (E0201 en la llamada). Es la única comprobación que no se hace en la definición. **Hueco:** si esa genérica se lo pasa a otra genérica, a la segunda no se le exige; quien lee la primera sí ve `extern`.
+
+### Errores nuevos
+
+| Código | Cuándo |
+| --- | --- |
+| E1401 | Parámetro de tipo repetido, sin usar o con el nombre de otro tipo |
+| E1402 | Operación que `T` no permite |
+| E1403 | Copias sin fin |
+
+Un número equivocado de argumentos de tipo sigue siendo E0702, como en `List`.
+
+### Cómo se hace en el compilador
+
+1. **`sintaxis`**: `Funcion`, `Registro` y `Enumeracion` ganan `tipos: Vec<(String, Pos)>`. En `modulos.rs`, un parámetro no se completa con el nombre del módulo.
+2. **`comprobar`**, fichero nuevo `generico.rs`: sustituir parámetros en un tipo, casar un tipo con parámetros contra uno concreto y las reglas de arriba. Dentro del cuerpo, `T` es un `Ty` con su nombre, que `is_copy` da por no copiable. `x_call`, `x_recordlit`, `enum_ctor`, los campos y los patrones sustituyen antes de comparar.
+3. **`tipado.rs`**: aquí se hacen las copias. Una llamada deduce los tipos, da nombre a la copia (`junta[U64, Text]`) y la apunta en una cola; `tipar` la vacía. Los registros y las enumeraciones, igual: `TN::Rec("Par[U64, Text]")`.
+4. **`mir` y `llvm`** reciben un programa sin genéricos y no cambian, salvo para citar los nombres sin sus tipos en las trampas y al escribir un registro.
+5. **`ejecutar`** no cambia: los valores llevan su propio tipo y el cuerpo corre tal cual. Lo que no sabría hacer (redondear a `F32` o mirar si un literal cabe en `T`) lo cierra el comprobador antes.
+6. **`resumen` y `modelo`**: la función sale una vez, con sus parámetros. Los modelos de los programas de hoy no cambian. `--comprobaciones` y las trampas citan el nombre sin los tipos.
+
+## F8.2. Tamaños
+
+```
+type Buf[N: Size] { datos: Array[F32, N], pos: U64 }
+fn suma[N: Size](a: ref Array[F32, N]) -> F32 { ... a.len() ... }
+```
+
+`N` es un número mayor que 0 conocido al compilar. Se deduce igual que un tipo. Dentro vale como un `U64` constante, así que `demostrar.rs` puede quitar comprobaciones de índice en cada copia. Sin cuentas con `N` (`N + 1`) en esta fase.
+
+Es lo que la sesión de audio y vídeo prevé necesitar primero: tablas de onda, búferes de mezcla y la memoria de 64 KB. Es una previsión: aún no hay un programa que lo pida.
+
+## Pruebas
+
+- `oro/genericos/`: registros, árbol, cola en otro módulo con dos tipos, funciones que se llaman entre sí, `T` con `Text` dentro y `F32`. Cada uno con su `.esperado`, en `run` y en `build`.
+- `oro/genericos-mal/`: un caso por error, y E0501 y E0506 sobre un `T`.
+- `oro/externo/genericos.pacto`: un recurso de C dentro de un `Par` se cierra una vez, también con `-fsanitize=address`; `.copy()` no compila y sin `extern` tampoco.
+- **Sin coste**: la LLVM IR de `junta[I64, Text]` es la misma que la de la función escrita a mano, salvo los nombres (`generico_sin_coste`).
+- Los 63 casos del oro dan lo mismo, byte a byte.
+
+F8.1 está hecha cuando `oro/genericos/colas.pacto` usa una misma cola con dos tipos y todo lo anterior pasa.
+
+## Qué queda fuera
+
+- Rasgos, métodos de usuario y funciones como valores.
+- Escribir los tipos en la llamada (`f[U64](x)`). La sintaxis queda libre por si hace falta.
+- Genéricos sobre regiones o efectos.
+
+## Decisiones que puede cambiar Francisco
+
+| Decisión | Propuesta | Alternativa |
+| --- | --- | --- |
+| Cuándo se comprueba | Una vez, en la definición (como Rust) | En cada uso (como C++): más permisivo sin condiciones, pero los errores salen lejos del fallo |
+| Cómo se compila | Una copia por tipo | Una sola con punteros: ejecutable menor, más lento; va contra la meta de ganar a C |
+| Tipos en la llamada | Solo deducidos | También escritos: útil si no se deducen, a cambio de dos formas de decir lo mismo |
+| Orden | Tipos, tamaños, condiciones | Condiciones antes que tamaños, si se quiere un `ordena[T]` antes que el audio |

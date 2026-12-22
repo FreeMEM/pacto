@@ -1,0 +1,95 @@
+module mas level 1
+
+type Positivo = U8 where value > 0
+
+type Caja[T] { dentro: T }
+
+type Ficha { nombre: Text, caja: Caja[Text] }
+
+enum Uno[T, E] { Bien(v: T), Mal(e: E), Nada }
+
+fn mete[T](x: T) -> Caja[T] { Caja { dentro: x } }
+
+fn envuelve[T](x: T) -> Caja[Caja[T]] { mete(mete(x)) }
+
+fn prueba[T](x: Option[T]) -> Option[Caja[T]] {
+    let y = x?;
+    Some(mete(y))
+}
+
+fn repite[T](veces: U64, l: mut List[T], x: T) effects { alloc } requires veces < 10 {
+    if veces == 0 {
+        l.push(x);
+    } else {
+        repite(veces - 1, mut l, x);
+    }
+}
+
+fn cual[T, E](u: ref Uno[T, E]) -> U64 {
+    match u {
+        Uno.Bien(_) => 1,
+        Uno.Mal(_) => 2,
+        Uno.Nada => 3,
+    }
+}
+
+fn recorre[T](l: ref List[T]) -> U64 ensures result == l.len() {
+    let mut n: U64 = 0;
+    for x in l {
+        n = n + 1;
+    }
+    n
+}
+
+fn parte[T](l: mut List[T]) -> Uno[List[T], Text] effects { alloc } {
+    if l.len() < 2 {
+        return Uno.Mal("corta");
+    }
+    let mut otra: List[T] = [];
+    match l.pop() {
+        Some(x) => { otra.push(x); },
+        None => {},
+    }
+    Uno.Bien(otra)
+}
+
+fn main(out: Key[Console]) effects { alloc, console.print } {
+    let c = envuelve("hondo");
+    out.print(c.dentro.dentro);
+    match prueba(Some(5)) {
+        Some(k) => out.print(k.dentro),
+        None => out.print("nada"),
+    }
+    let sin: Option[Text] = None;
+    out.print(prueba(sin).is_none());
+    let mut l = ["a"];
+    repite(3, mut l, "b");
+    out.print(recorre(ref l));
+    let u: Uno[U64, Text] = Uno.Nada;
+    out.print(cual(ref u));
+    let v: Uno[U64, Text] = Uno.Mal("x");
+    out.print(cual(ref v));
+    let w = parte(mut l);
+    match w {
+        Uno.Bien(x) => out.print(x),
+        Uno.Mal(e) => out.print(e),
+        Uno.Nada => out.print("nada"),
+    }
+    let mut numeros: List[I16] = [];
+    let z = parte(mut numeros);
+    match z {
+        Uno.Bien(x) => out.print(x),
+        Uno.Mal(e) => out.print(e),
+        Uno.Nada => out.print("nada"),
+    }
+    let p = mete(Positivo(3));
+    out.print(p.dentro);
+    let f = Ficha { nombre: "f", caja: mete("g") };
+    out.print(f);
+    let medio: F32 = 0.1;
+    let g = mete(medio);
+    out.print(g.dentro);
+    out.print(g);
+    let e: Caja[U8] = mete(200);
+    out.print(e.dentro + 50);
+}

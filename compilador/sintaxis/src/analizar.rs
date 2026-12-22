@@ -221,8 +221,8 @@ impl Parser {
             }
             let linea = self.cur().pos.linea;
             let mut f = self.firma(false)?;
-            if !f.requires.is_empty() || !f.ensures.is_empty() || !f.regiones.is_empty() {
-                return Err(sintaxis("una función de extern no lleva contratos ni regiones: van en la que la envuelve", f.pos));
+            if !f.requires.is_empty() || !f.ensures.is_empty() || !f.regiones.is_empty() || !f.tipos.is_empty() {
+                return Err(sintaxis("una función de extern no lleva contratos, regiones ni parámetros de tipo: van en la que la envuelve", f.pos));
             }
             self.expect_p(";")?;
             f.doc = self.doc_above(linea);
@@ -318,11 +318,16 @@ impl Parser {
     fn firma(&mut self, publica: bool) -> R<Funcion> {
         let pos = self.expect_kw("fn")?;
         let nombre = self.ident("el nombre de la función")?.0;
-        let mut regiones = Vec::new();
+        // `['a, 'b, A, B]`: las regiones y, detrás, los parámetros de tipo (F8).
+        let (mut regiones, mut tipos) = (Vec::new(), Vec::new());
         if self.eat_p("[").is_some() {
             loop {
                 let p = self.cur().pos;
-                regiones.push((self.region()?, p));
+                if tipos.is_empty() && !matches!(self.cur().tk, Tk::Ident(_)) {
+                    regiones.push((self.region()?, p));
+                } else {
+                    tipos.push(self.ident("un parámetro de tipo")?);
+                }
                 if self.eat_p(",").is_none() {
                     break;
                 }
@@ -388,7 +393,7 @@ impl Parser {
             }
         }
         let cuerpo = Bloque { stmts: vec![], cola: None, pos };
-        Ok(Funcion { nombre, publica, params, regiones, ret, ret_region, efectos, requires, ensures, cuerpo, doc: String::new(), pos })
+        Ok(Funcion { nombre, publica, params, regiones, tipos, ret, ret_region, efectos, requires, ensures, cuerpo, doc: String::new(), pos })
     }
 
     fn contrato(&mut self, pos: Pos) -> R<Contrato> {
@@ -418,9 +423,28 @@ impl Parser {
         Ok(campos)
     }
 
+    /// `[A, B]` tras el nombre de un registro o de una enumeración (F8).
+    fn params_tipo(&mut self) -> R<Vec<(String, Pos)>> {
+        let mut v = Vec::new();
+        if self.eat_p("[").is_some() {
+            loop {
+                v.push(self.ident("un parámetro de tipo")?);
+                if self.eat_p(",").is_none() {
+                    break;
+                }
+            }
+            self.expect_p("]")?;
+        }
+        Ok(v)
+    }
+
     fn type_decl(&mut self, publica: bool) -> R<Item> {
         let pos = self.expect_kw("type")?;
         let nombre = self.ident("el nombre del tipo")?.0;
+        let tipos = self.params_tipo()?;
+        if self.at_p("=") && !tipos.is_empty() {
+            return Err(sintaxis("un tipo con condición (where) no lleva parámetros de tipo", tipos[0].1));
+        }
         if self.eat_p("=").is_some() {
             let base = self.type_expr()?;
             self.expect_kw("where")?;
@@ -429,12 +453,13 @@ impl Parser {
         }
         self.expect_p("{")?;
         let campos = self.campos("}")?;
-        Ok(Item::Registro(Registro { nombre, publica, campos, pos }))
+        Ok(Item::Registro(Registro { nombre, publica, tipos, campos, pos }))
     }
 
     fn enum_decl(&mut self, publica: bool) -> R<Enumeracion> {
         let pos = self.expect_kw("enum")?;
         let nombre = self.ident("el nombre de la enumeración")?.0;
+        let tipos = self.params_tipo()?;
         self.expect_p("{")?;
         let mut variantes = Vec::new();
         while !self.at_p("}") {
@@ -449,7 +474,7 @@ impl Parser {
             }
         }
         self.expect_p("}")?;
-        Ok(Enumeracion { nombre, publica, variantes, pos })
+        Ok(Enumeracion { nombre, publica, tipos, variantes, pos })
     }
 
     // --- bloques y sentencias ---

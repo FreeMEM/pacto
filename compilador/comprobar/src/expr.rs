@@ -1,5 +1,6 @@
 //! Comprobación de expresiones: tipos, efectos, llaves y movimientos (`x_*` del prototipo).
 
+use crate::generico::{sustituir, Solucion};
 use crate::tipos::*;
 use crate::Comprobador;
 use pacto_sintaxis::ast::*;
@@ -107,6 +108,7 @@ impl<'a> Comprobador<'a> {
                     self.err("E0204", "old_fuera_de_contrato", "old(...) solo se usa en ensures", e.pos);
                 }
                 let t = self.expr(expr, false, false);
+                self.pide_param(&t, "old(...)", e.pos);
                 // Guardar al entrar algo que no se copia solo es copiarlo entero: reserva memoria.
                 if t.is_some() && !self.is_copy(&t) {
                     self.need_effect("alloc", e.pos, "old(...) de algo que no se copia solo (usa old(x.len()) o un campo que se copie)");
@@ -142,6 +144,9 @@ impl<'a> Comprobador<'a> {
             }
             ExprK::Unary { op, expr } => {
                 let t = self.expr(expr, false, false);
+                if self.pide_param(&t, &format!("'{op}'"), expr.pos) {
+                    return None;
+                }
                 if *op == "not" {
                     self.expect_type(&bool_t(), &t, expr.pos, "'not'");
                     return bool_t();
@@ -349,6 +354,9 @@ impl<'a> Comprobador<'a> {
             self.expect_type(&bool_t(), &rt, der.pos, &w);
             return bool_t();
         }
+        if self.pide_param(&lt, &format!("'{op}'"), izq.pos) || self.pide_param(&rt, &format!("'{op}'"), der.pos) {
+            return if ["==", "!=", "<", "<=", ">", ">="].contains(&op) { bool_t() } else { None };
+        }
         if ["==", "!=", "<", "<=", ">", ">="].contains(&op) {
             if lt.is_some() && rt.is_some() && !(self.compatible(&lt, &rt) || self.compatible(&rt, &lt)) {
                 self.err("E0707", "tipos_incompatibles", format!("no se puede comparar {} con {}", rep(&lt), rep(&rt)), pos);
@@ -406,7 +414,8 @@ impl<'a> Comprobador<'a> {
         let bt = self.base_of(&t)?;
         if let Some(r) = self.records.get(&bt.name) {
             if let Some(c) = r.campos.iter().find(|c| c.nombre == nombre) {
-                return Some(from_node(&c.tipo));
+                let sol = self.solucion_de(&Some(bt.clone()));
+                return sustituir(&Some(from_node(&c.tipo)), self.params_de(&bt.name), &sol);
             }
             self.err("E0101", "nombre_no_definido", format!("'{}' no tiene el campo '{nombre}'", bt.name), pos);
             return None;
@@ -429,11 +438,21 @@ impl<'a> Comprobador<'a> {
         };
         let want: Vec<(String, T)> = rec.campos.iter().map(|c| (c.nombre.clone(), Some(from_node(&c.tipo)))).collect();
         let mut got: Vec<String> = Vec::new();
+        let params = self.params_de(nombre);
+        let mut sol = Solucion::new();
+        let mut llegan: Vec<(&str, T, T, &Expr)> = Vec::new();
         for (fname, fe, _) in campos {
             let t = self.expr(fe, true, false);
             match want.iter().find(|(n, _)| n == fname) {
                 None => self.err("E0704", "campos", format!("'{nombre}' no tiene el campo '{fname}'"), fe.pos),
-                Some((_, wt)) => self.expect_type(&wt.clone(), &t, fe.pos, &format!("el campo '{fname}'")),
+                Some((_, wt)) if !params.is_empty() => {
+                    self.casar(wt, &t, params, &mut sol);
+                    llegan.push((fname, wt.clone(), t, fe));
+                }
+                Some((_, wt)) => {
+                    self.expect_type(wt, &t, fe.pos, &format!("el campo '{fname}'"));
+                    self.literales(fe, wt, false);
+                }
             }
             if got.contains(fname) {
                 self.err("E0704", "campos", format!("campo '{fname}' repetido"), fe.pos);
@@ -444,7 +463,11 @@ impl<'a> Comprobador<'a> {
         if !missing.is_empty() {
             self.err("E0704", "campos", format!("faltan campos en '{nombre}': {}", missing.join(", ")), pos);
         }
-        Some(ty(nombre))
+        for (n, wt, t, fe) in &llegan {
+            self.expect_generico(wt, t, fe, params, &sol, fe.pos, &format!("el campo '{n}'"));
+        }
+        self.check_solucion(params, &sol, pos);
+        Some(ty_args(nombre, params.iter().map(|p| sol.get(&p.0).cloned().flatten()).collect()))
     }
 
     pub(crate) fn enum_ctor(&mut self, enumeracion: &str, variante: &str, args: &[Arg], pos: Pos) -> T {
@@ -455,14 +478,27 @@ impl<'a> Comprobador<'a> {
                     self.err("E0701", "aridad",
                              format!("{enumeracion}.{variante} lleva {} valor(es) y recibe {}", fields.len(), args.len()), pos);
                 }
+                let params = self.params_de(enumeracion);
+                let mut sol = Solucion::new();
+                let mut llegan = Vec::new();
                 for ((fname, ft), a) in fields.iter().zip(args) {
                     if a.modo != Modo::Own {
                         self.err("E0403", "modo_de_paso", "los constructores reciben valores, sin ref ni mut", a.pos);
                     }
                     let t = self.expr(&a.expr, true, false);
-                    self.expect_type(ft, &t, a.pos, &format!("el campo '{fname}'"));
+                    if params.is_empty() {
+                        self.expect_type(ft, &t, a.pos, &format!("el campo '{fname}'"));
+                        self.literales(&a.expr, ft, false);
+                    } else {
+                        self.casar(ft, &t, params, &mut sol);
+                        llegan.push((fname, ft, t, a));
+                    }
                 }
-                return Some(ty(enumeracion));
+                for (fname, ft, t, a) in llegan {
+                    self.expect_generico(ft, &t, &a.expr, params, &sol, a.pos, &format!("el campo '{fname}'"));
+                }
+                self.check_solucion(params, &sol, pos);
+                return Some(ty_args(enumeracion, params.iter().map(|p| sol.get(&p.0).cloned().flatten()).collect()));
             }
         }
         self.err("E0101", "nombre_no_definido", format!("'{enumeracion}' no tiene la variante '{variante}'"), pos);
@@ -532,6 +568,23 @@ impl<'a> Comprobador<'a> {
         }
         if args.len() != f.params.len() {
             self.err("E0701", "aridad", format!("'{name}' recibe {} argumento(s) y le llegan {}", f.params.len(), args.len()), pos);
+        }
+        if !f.tipos.is_empty() {
+            let mut sol = Solucion::new();
+            let mut llegan = Vec::new();
+            for (a, p) in args.iter().zip(&f.params) {
+                let pt = Some(from_node(&p.tipo));
+                let t = self.check_arg(a, p.modo, &None, &format!("'{}'", p.nombre));
+                self.casar(&pt, &t, &f.tipos, &mut sol);
+                llegan.push((pt, t, a, &p.nombre));
+            }
+            for (pt, t, a, n) in llegan {
+                self.expect_generico(&pt, &t, &a.expr, &f.tipos, &sol, a.pos, &format!("'{n}'"));
+            }
+            self.check_disjoint(name, args);
+            self.check_solucion(&f.tipos, &sol, pos);
+            self.check_cierre_generico(f, &sol, pos);
+            return sustituir(&Some(from_node(&f.ret)), &f.tipos, &sol);
         }
         for (a, p) in args.iter().zip(&f.params) {
             self.check_arg(a, p.modo, &Some(from_node(&p.tipo)), &format!("'{}'", p.nombre));
@@ -608,6 +661,13 @@ impl<'a> Comprobador<'a> {
             "pop" | "take" => self.puede_cerrar(&rt, pos),
             _ => {}
         }
+        // Lo que copia, compara o escribe un valor no vale para un `T` cualquiera; sobre un `T` suelto, nada.
+        if self.es_param(&rt) || matches!(nombre, "copy" | "get" | "unwrap_or" | "contains" | "to_text") {
+            let suelto = self.es_param(&rt);
+            if self.pide_param(&rt, &format!("'{nombre}'"), pos) && suelto {
+                return None;
+            }
+        }
         if VISTAS.contains(&nombre) && bt.as_ref().is_some_and(|b| b.name == "Text") && self.vista_de(recv).is_none() && Self::root_var(recv).is_none() && !matches!(recv.k, ExprK::Str(_)) {
             self.err_con("E0507", "vista_de_temporal",
                          format!("'{nombre}' da trozos del texto sin copiarlo, y este texto es temporal: se liberaría con los trozos vivos"),
@@ -644,6 +704,9 @@ impl<'a> Comprobador<'a> {
                         if t.is_some() && !self.compatible(&bytes, &t) {
                             self.err("E0707", "tipos_incompatibles", format!("'write_bytes' escribe una List[U8] y llega {}", rep(&t)), a.pos);
                         }
+                        continue;
+                    }
+                    if self.pide_param(&t, "convertir en texto", a.pos) {
                         continue;
                     }
                     // Lo que no es un texto se convierte en uno; solo un número o un Bool se escriben sin reservar.
@@ -705,6 +768,7 @@ impl<'a> Comprobador<'a> {
                 && !b.args.is_empty() {
                     let el = b.args[0].clone();
                     self.expect_type(&el, &ats[0], args[0].pos, "el elemento");
+                    self.literales(&args[0].expr, &el, false);
                 }
         ret_metodo(nombre, &bt, &ats)
     }

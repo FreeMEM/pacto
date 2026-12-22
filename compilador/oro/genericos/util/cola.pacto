@@ -1,0 +1,31 @@
+module util.cola
+
+pub type Cola[T] { entran: List[T], salen: List[T] }
+
+/// Una cola sin nada.
+pub fn vacia[T]() -> Cola[T] {
+    Cola { entran: [], salen: [] }
+}
+
+/// Mete uno por el final.
+pub fn mete[T](c: mut Cola[T], x: T) effects { alloc } {
+    c.entran.push(x);
+}
+
+/// Saca el que lleva más tiempo.
+pub fn saca[T](c: mut Cola[T]) -> Option[T] effects { alloc } {
+    if c.salen.is_empty() {
+        while not c.entran.is_empty() {
+            match c.entran.pop() {
+                Some(x) => { c.salen.push(x); },
+                None => {},
+            }
+        }
+    }
+    c.salen.pop()
+}
+
+/// Cuántos hay.
+pub fn cuantos[T](c: ref Cola[T]) -> U64 {
+    c.entran.len() + c.salen.len()
+}
