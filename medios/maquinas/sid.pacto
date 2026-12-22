@@ -1,0 +1,280 @@
+module medios.maquinas.sid level 1
+
+use medios.mates
+
+// El chip de sonido del Commodore 64, en sus dos versiones: 6581 y 8580. Avanza ciclo a ciclo.
+//
+// Tres voces con triángulo, sierra, pulso y ruido, su envolvente, y un filtro para las tres. Al elegir varias ondas a
+// la vez se estorban dentro del chip: esa mezcla sale de una tabla calculada al arrancar.
+
+pub type Sid {
+    es_8580: Bool,
+    r: Array[U32, 32],
+    /// Osciladores de 24 bits, y si en este ciclo ha subido el bit más alto.
+    acu: Array[U32, 3],
+    sube: Array[U32, 3],
+    ruido: Array[U32, 3],
+    env: Array[U32, 3],
+    /// 0 sube, 1 baja hasta el sostenido, 2 se apaga.
+    fase: Array[U32, 3],
+    reloj_env: Array[U32, 3],
+    reloj_exp: Array[U32, 3],
+    /// La envolvente llegó a cero y se queda ahí.
+    parada: Array[U32, 3],
+    /// Lo que da ahora cada onda, de 0 a 4095.
+    onda: Array[U32, 3],
+    mezclas: List[U16],
+    /// Estado del filtro.
+    paso_bajo: F32,
+    paso_banda: F32,
+    paso_alto: F32,
+    corte: F32,
+    amortigua: F32,
+    /// Filtro de salida del ordenador.
+    ext_bajo: F32,
+    ext_media: F32,
+    /// Hasta qué ciclo ha sonado, y lo que lleva sumado del instante a medias.
+    t: U64,
+    suma: F32,
+    sumados: F32,
+    resto: F64,
+    /// Ciclos por instante de salida.
+    paso: F64,
+    /// Instantes ya hechos, a la espera de que los recojan.
+    sale: List[F32],
+    n: U64,
+    /// Lo último de cada voz, para dibujarla.
+    ve: Array[F32, 3],
+}
+
+/// La tabla de una mezcla de ondas (3 sierra y triángulo, 5 pulso y triángulo, 6 pulso y sierra, 7 las tres).
+fn mezcla(t: mut List[U16], onda: U32, umbral: F64, pulso: F64, alto: F64, lejos: F64, junta: F64) effects { alloc } {
+    for a in 0..4096 {
+        let mut o: Array[F64, 12] = [0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0];
+        for i in 0..12 { if (a >> i) & 1 == 1 { o[i] = 1.0; } }
+        if onda & 2 == 0 {
+            let arriba = a & 2048 != 0;
+            for k in 0..11 { let i = 11 - k; o[i] = if arriba { 1.0 - o[i - 1] } else { o[i - 1] }; }
+            o[0] = 0.0;
+        }
+        if onda & 3 == 3 {
+            o[0] = o[0] * junta;
+            for i in 1..12 { o[i] = o[i - 1] * (1.0 - junta) + o[i] * junta; }
+        }
+        if onda & 2 != 0 { o[11] = o[11] * alto; }
+        let mut v: U32 = 0;
+        for i in 0..12 {
+            let mut media = 0.0;
+            let mut peso = 0.0;
+            for j in 0..12 {
+                let d = i.to_f64() - j.to_f64();
+                let w = 1.0 / (1.0 + d * d * lejos);
+                media += o[j] * w;
+                peso += w;
+            }
+            if onda > 4 {
+                let d = 12.0 - i.to_f64();
+                let w = 1.0 / (1.0 + d * d * lejos);
+                media += pulso * w;
+                peso += w;
+            }
+            if (o[i] + media / peso) * 0.5 > umbral { v = v | (1 << i); }
+        }
+        t.push(v);
+    }
+}
+
+/// Un chip recién encendido. `reloj` son sus ciclos por segundo.
+pub fn nuevo(es_8580: Bool, reloj: F64, salida: U32) -> Sid effects { alloc } {
+    let mut t: List[U16] = [];
+    if es_8580 {
+        mezcla(mut t, 3, 0.9781665, 0.0, 0.9899469, 8.087667, 0.8226412);
+        mezcla(mut t, 5, 0.9097769, 2.039997, 0.9584096, 0.1765447, 0.0);
+        mezcla(mut t, 6, 0.9231212, 2.084788, 0.9493895, 0.1712518, 0.0);
+        mezcla(mut t, 7, 0.9845552, 1.415612, 0.9703883, 3.68829, 0.8265008);
+    } else {
+        mezcla(mut t, 3, 0.880815, 0.0, 0.0, 0.3279614, 0.5999545);
+        mezcla(mut t, 5, 0.8924618, 2.014781, 1.003332, 0.02992322, 0.0);
+        mezcla(mut t, 6, 0.8646501, 1.712586, 1.137704, 0.02845423, 0.0);
+        mezcla(mut t, 7, 0.9527834, 1.794777, 0.0, 0.09806272, 0.7752482);
+    }
+    let mut sale: List[F32] = [];
+    for i in 0..8192 { sale.push(0.0); let _i = i; }
+    let mut s = Sid {
+        es_8580: es_8580, r: [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0], acu: [0, 0, 0],
+        sube: [0, 0, 0], ruido: [8388600, 8388600, 8388600], env: [0, 0, 0], fase: [2, 2, 2], reloj_env: [0, 0, 0], reloj_exp: [0, 0, 0],
+        parada: [1, 1, 1], onda: [0, 0, 0], mezclas: t, paso_bajo: 0.0, paso_banda: 0.0, paso_alto: 0.0, corte: 0.0, amortigua: 1.0,
+        ext_bajo: 0.0, ext_media: 0.0, t: 0, suma: 0.0, sumados: 0.0, resto: 0.0, paso: reloj / salida.to_f64(), sale: sale, n: 0,
+        ve: [0.0, 0.0, 0.0],
+    };
+    pon_filtro(mut s, reloj);
+    s
+}
+
+/// La frecuencia de corte para un valor del registro: cada chip tiene su curva.
+fn hercios(es_8580: Bool, fc: U32) -> F64 {
+    let viejo: Array[F64, 27] = [
+        220.0, 230.0, 250.0, 300.0, 420.0, 780.0, 1600.0, 3200.0, 5000.0, 5700.0, 6000.0, 4600.0, 4800.0, 5300.0, 6000.0, 6600.0, 7200.0, 9500.0,
+        12000.0, 14500.0, 16000.0, 17100.0, 17700.0, 18000.0, 18000.0, 18000.0, 18000.0,
+    ];
+    let donde: Array[F64, 27] = [
+        0.0, 128.0, 256.0, 384.0, 512.0, 640.0, 768.0, 896.0, 992.0, 1016.0, 1023.0, 1024.0, 1032.0, 1056.0, 1088.0, 1120.0, 1152.0, 1280.0, 1408.0,
+        1536.0, 1664.0, 1792.0, 1920.0, 2047.0, 2048.0, 2049.0, 2050.0,
+    ];
+    let nuevo: Array[F64, 18] = [
+        0.0, 800.0, 1600.0, 2500.0, 3300.0, 4100.0, 4800.0, 5600.0, 6500.0, 7500.0, 8400.0, 9200.0, 9800.0, 10500.0, 11000.0, 11700.0, 12500.0, 12500.0,
+    ];
+    let x = fc.to_f64();
+    if es_8580 {
+        let k = fc / 128;
+        let resto = (x - k.to_f64() * 128.0) / 128.0;
+        return nuevo[k] + (nuevo[k + 1] - nuevo[k]) * resto;
+    }
+    let mut k: U64 = 0;
+    while k < 24 and donde[k + 1] <= x { k += 1; }
+    viejo[k] + (viejo[k + 1] - viejo[k]) * (x - donde[k]) / (donde[k + 1] - donde[k])
+}
+
+fn pon_filtro(s: mut Sid, reloj: F64) {
+    let fc = (s.r[22] << 3) | (s.r[21] & 7);
+    s.corte = (6.283185307 * hercios(s.es_8580, fc) / reloj).to_f32();
+    s.amortigua = 1.0.to_f32() / (0.707 + (s.r[23] >> 4).to_f32() / 15.0);
+}
+
+/// Escribe un registro. Antes hay que haber avanzado hasta el ciclo en el que pasa.
+pub fn escribe(s: mut Sid, reg: U32, v: U8) {
+    let k = reg & 31;
+    let antes = s.r[k];
+    s.r[k] = v;
+    if k < 21 and k % 7 == 4 {
+        let i = k / 7;
+        if v & 1 == 1 and antes & 1 == 0 { s.fase[i] = 0; s.parada[i] = 0; }
+        if v & 1 == 0 and antes & 1 == 1 { s.fase[i] = 2; }
+        if v & 8 != 0 { s.acu[i] = 0; } else { if antes & 8 != 0 { s.ruido[i] = 8388600; } }
+    }
+    if k > 20 and k < 24 { pon_filtro(mut s, s.paso * 48000.0); }
+}
+
+/// Lo que se lee de un registro: solo contestan la tercera voz y los mandos, que no hay.
+pub fn lee(s: ref Sid, reg: U32) -> U8 {
+    let k = reg & 31;
+    if k == 27 { return s.onda[2] >> 4; }
+    if k == 28 { return s.env[2]; }
+    if k == 25 or k == 26 { 255 } else { 0 }
+}
+
+fn onda(s: ref Sid, i: U64, c: U32, base: U64) -> U32 {
+    let a = s.acu[i];
+    let cual = c >> 4;
+    let mut v: U32 = 0;
+    if cual & 7 == 1 {
+        let giro = if c & 4 != 0 { a ^ s.acu[(i + 2) % 3] } else { a };
+        v = ((if giro & 8388608 != 0 { a ^ 16777215 } else { a }) >> 11) & 4094;
+    }
+    if cual & 7 == 2 { v = a >> 12; }
+    let pulso = cual & 4 != 0 and ((a >> 12) >= (s.r[base + 2] | ((s.r[base + 3] & 15) << 8)) or c & 8 != 0);
+    if cual & 7 == 4 { v = if pulso { 4095 } else { 0 }; }
+    if cual & 3 != 0 and cual & 7 != 1 and cual & 7 != 2 {
+        let t: U64 = if cual & 7 == 3 { 0 } else { (cual & 7) - 4 };
+        let giro = if cual & 3 == 1 and c & 4 != 0 and s.acu[(i + 2) % 3] & 8388608 != 0 { a ^ 8388608 } else { a };
+        if cual & 7 == 3 or pulso { v = s.mezclas[t * 4096 + (giro >> 12)]; }
+    }
+    if cual & 8 != 0 {
+        let r = s.ruido[i];
+        let x = ((r >> 9) & 2048) | ((r >> 8) & 1024) | ((r >> 5) & 512) | ((r >> 3) & 256) | ((r >> 2) & 128) | ((r << 1) & 64) | ((r << 3) & 32) | ((r << 4) & 16);
+        v = if cual == 8 { x } else { x & v };
+    }
+    v
+}
+
+/// Lo que tarda la envolvente en dar un paso, para cada velocidad.
+fn mueve_env(s: mut Sid, i: U64, base: U64) {
+    let tarda: Array[U32, 16] = [9, 32, 63, 95, 149, 220, 267, 313, 392, 977, 1954, 3126, 3907, 11720, 19532, 31251];
+    let f = s.fase[i];
+    let v = if f == 0 { s.r[base + 5] >> 4 } else { if f == 1 { s.r[base + 5] & 15 } else { s.r[base + 6] & 15 } };
+    // El contador es de 15 bits: si se le pasa el momento, tiene que dar la vuelta entera.
+    s.reloj_env[i] = (s.reloj_env[i] + 1) & 32767;
+    if s.reloj_env[i] != tarda[v & 15] { return (); }
+    s.reloj_env[i] = 0;
+    let e = s.env[i];
+    if f == 0 {
+        s.reloj_exp[i] = 0;
+        if s.parada[i] == 0 { s.env[i] = (e + 1) & 255; if e == 254 { s.fase[i] = 1; } }
+        return ();
+    }
+    s.reloj_exp[i] += 1;
+    let cada: U32 = if e > 93 { 1 } else { if e > 54 { 2 } else { if e > 26 { 4 } else { if e > 14 { 8 } else { if e > 6 { 16 } else { if e > 0 { 30 } else { 1 } } } } } };
+    if s.reloj_exp[i] < cada { return (); }
+    s.reloj_exp[i] = 0;
+    if s.parada[i] != 0 { return (); }
+    if f == 1 {
+        let sostiene = (s.r[base + 6] >> 4) * 17;
+        if e != sostiene { s.env[i] = (e + 255) & 255; }
+    } else {
+        s.env[i] = (e + 255) & 255;
+    }
+    if s.env[i] == 0 { s.parada[i] = 1; }
+}
+
+/// Avanza hasta el ciclo `hasta` y deja en `sale` los instantes que vayan saliendo.
+pub fn avanza(s: mut Sid, hasta: U64) {
+    let cero: F32 = if s.es_8580 { 2048.0 } else { 896.0 };
+    let continua: F32 = if s.es_8580 { 0.0 } else { 0.5 };
+    let mezclador: F32 = if s.es_8580 { 0.0 } else { -0.0556 };
+    while s.t < hasta {
+        s.t += 1;
+        for i in 0..3 {
+            let base = i * 7;
+            let c = s.r[base + 4];
+            if c & 8 == 0 {
+                let antes = s.acu[i];
+                let a = (antes + (s.r[base] | (s.r[base + 1] << 8))) & 16777215;
+                s.acu[i] = a;
+                s.sube[i] = (antes ^ 16777215) & a & 8388608;
+                if (antes ^ 524288) & a & 524288 != 0 {
+                    let r = s.ruido[i];
+                    s.ruido[i] = ((r << 1) & 8388607) | (((r >> 22) ^ (r >> 17)) & 1);
+                }
+            } else {
+                s.sube[i] = 0;
+            }
+            mueve_env(mut s, i, base);
+        }
+        for i in 0..3 {
+            // Sincronizar: el oscilador de la voz anterior reinicia el de esta.
+            if s.r[i * 7 + 4] & 2 != 0 and s.sube[(i + 2) % 3] != 0 { s.acu[i] = 0; }
+        }
+        let mut limpio: F32 = 0.0;
+        let mut entra: F32 = 0.0;
+        let filtra = s.r[23];
+        let modo = s.r[24];
+        for i in 0..3 {
+            let c = s.r[i * 7 + 4];
+            // Sin ninguna onda elegida se queda la última.
+            if c & 240 != 0 { s.onda[i] = onda(ref s, i, c, i * 7); }
+            let v = (s.onda[i].to_f32() - cero) * s.env[i].to_f32() * 0.0000009577;
+            s.ve[i] = v;
+            if (filtra >> i) & 1 == 1 { entra += v + continua; } else { if i != 2 or modo & 128 == 0 { limpio += v + continua; } }
+        }
+        let w = s.corte;
+        s.paso_bajo -= w * s.paso_banda;
+        s.paso_banda -= w * s.paso_alto;
+        s.paso_alto = s.paso_banda * s.amortigua - s.paso_bajo - entra;
+        let mut f: F32 = 0.0;
+        if modo & 16 != 0 { f += s.paso_bajo; }
+        if modo & 32 != 0 { f += s.paso_banda; }
+        if modo & 64 != 0 { f += s.paso_alto; }
+        let y = (limpio + f + mezclador) * (modo & 15).to_f32() / 15.0;
+        s.ext_bajo += (y - s.ext_bajo) * 0.1015;
+        s.ext_media += (s.ext_bajo - s.ext_media) * 0.0001;
+        s.suma += s.ext_bajo - s.ext_media;
+        s.sumados += 1.0;
+        s.resto += 1.0;
+        if s.resto >= s.paso {
+            s.resto -= s.paso;
+            if s.n < s.sale.len() { s.sale[s.n] = s.suma / s.sumados; s.n += 1; }
+            s.suma = 0.0;
+            s.sumados = 0.0;
+        }
+    }
+}
