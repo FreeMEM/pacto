@@ -1,0 +1,8 @@
+module e1203_par level 1
+extern "C" lib "prueba" {
+    fn uno(a: I64) -> I32;
+}
+fn main() -> () effects { extern, alloc, par } {
+    let mut l: List[I32] = [0, 0];
+    par for i in 0..2 with mut l { l[i] = unsafe "pura" { uno(1) }; }
+}

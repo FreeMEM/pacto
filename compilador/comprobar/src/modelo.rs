@@ -26,6 +26,7 @@ fn effect_phrase(e: &str) -> String {
         "fs.write" => "escribir archivos",
         "clock.read" => "consultar el reloj",
         "par" => "usar varios núcleos",
+        "extern" => "llamar a código de fuera que Pacto no comprueba",
         _ => return e.into(),
     }
     .into()
@@ -75,7 +76,7 @@ fn walk_e<'a>(e: &'a Expr, out: &mut Vec<Nodo<'a>>) {
     match &e.k {
         ExprK::Old { expr: x, .. } | ExprK::Ref(x) | ExprK::Unary { expr: x, .. } | ExprK::Try(x) | ExprK::Field { base: x, .. } => walk_e(x, out),
         ExprK::List(items) => items.iter().for_each(|i| walk_e(i, out)),
-        ExprK::Block(b) => walk(b, out),
+        ExprK::Block(b) | ExprK::Unsafe { cuerpo: b, .. } => walk(b, out),
         ExprK::Bin { izq, der, .. } => {
             walk_e(izq, out);
             walk_e(der, out);
@@ -231,7 +232,22 @@ fn fn_model(f: &Funcion, fns: &Orden<String, &Funcion>) -> Map<String, Value> {
     m.insert("restricciones".into(), Value::Array(restricts));
     m.insert("usos_de_llave".into(), Value::Array(uses.valores()));
     m.insert("llamadas".into(), Value::Array(uniq));
+    // Solo si los hay: el modelo de un programa sin código de fuera no cambia.
+    let us = motivos(f);
+    if !us.is_empty() {
+        m.insert("unsafe".into(), Value::Array(us.iter().map(|(m, l)| json!({"motivo": m, "linea": l})).collect()));
+    }
     m
+}
+
+/// Los motivos de los `unsafe` de una función, en orden, con su línea.
+pub fn motivos(f: &Funcion) -> Vec<(String, u32)> {
+    let mut nodos = Vec::new();
+    walk(&f.cuerpo, &mut nodos);
+    nodos.iter().filter_map(|n| match n {
+        Nodo::Expr(Expr { k: ExprK::Unsafe { motivo, .. }, pos }) => Some((motivo.clone(), pos.linea)),
+        _ => None,
+    }).collect()
 }
 
 /// `program_model` del prototipo.

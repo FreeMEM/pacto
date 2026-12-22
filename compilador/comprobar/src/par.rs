@@ -166,7 +166,7 @@ impl Reglas<'_> {
             }
             ExprK::Method { recv, nombre, args } => {
                 let es_len = nombre == "len" && args.is_empty() && matches!(&recv.k, ExprK::Var(n) if self.es_con(n));
-                if nombre == "push" || nombre == "pop" {
+                if matches!(nombre.as_str(), "push" | "pop" | "take") {
                     self.cambia(recv, e.pos);
                     self.lugar(recv);
                 } else if !es_len {
@@ -192,7 +192,7 @@ impl Reglas<'_> {
                     self.expr(x);
                 }
             }
-            ExprK::Block(b) => self.bloque(b),
+            ExprK::Block(b) | ExprK::Unsafe { cuerpo: b, .. } => self.bloque(b),
             ExprK::Bin { izq, der, .. } => {
                 self.expr(izq);
                 self.expr(der);

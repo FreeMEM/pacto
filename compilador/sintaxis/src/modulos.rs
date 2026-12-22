@@ -54,7 +54,7 @@ pub fn cargar(entrada: &str, fuente: String, leer: &dyn Fn(&str) -> Result<Strin
 
 /// La raíz del proyecto: la carpeta del fichero de entrada menos tantas carpetas como tramos tenga el nombre de su
 /// módulo antes del último, si coinciden (`ejemplos/informe.pacto` con `module ejemplos.informe` → la de arriba).
-fn raiz_de(entrada: &str, modulo: &str) -> String {
+pub fn raiz_de(entrada: &str, modulo: &str) -> String {
     let carpeta = match entrada.rfind('/') {
         Some(i) => &entrada[..i],
         None => "",
@@ -220,6 +220,8 @@ fn renombrar(it: &mut Item, completo: &str) {
         Item::Registro(x) => &mut x.nombre,
         Item::Refinado(x) => &mut x.nombre,
         Item::Enum(x) => &mut x.nombre,
+        Item::Externa(x) => &mut x.f.nombre,
+        Item::Recurso(x) => &mut x.nombre,
     };
     *n = completo.to_string();
 }
@@ -316,6 +318,13 @@ impl Resolver<'_> {
                 self.bloque(&mut f.cuerpo);
                 self.locales.pop();
             }
+            Item::Externa(x) => {
+                for p in &mut x.f.params {
+                    self.tipo(&mut p.tipo);
+                }
+                self.tipo(&mut x.f.ret);
+            }
+            Item::Recurso(_) => {}
             Item::Registro(r) => {
                 for c in &mut r.campos {
                     self.tipo(&mut c.tipo);
@@ -434,7 +443,7 @@ impl Resolver<'_> {
                     self.expr(x);
                 }
             }
-            ExprK::Block(b) => self.bloque(b),
+            ExprK::Block(b) | ExprK::Unsafe { cuerpo: b, .. } => self.bloque(b),
             ExprK::Bin { izq, der, .. } => {
                 self.expr(izq);
                 self.expr(der);

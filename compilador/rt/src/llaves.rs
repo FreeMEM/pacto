@@ -383,3 +383,53 @@ pub unsafe extern "C" fn pacto_read_line(out: *mut Texto) -> i32 {
 pub extern "C" fn pacto_now_ms() -> i64 {
     std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_millis() as i64).unwrap_or(0)
 }
+
+/// `ruta_c` (F7): la ruta real de un fichero de la carpeta de la llave, para dársela a una biblioteca de C. La
+/// carpeta donde está se resuelve con las mismas reglas que lo demás (nada de fuera, tampoco por un enlace) y se
+/// pregunta al núcleo dónde quedó; el nombre del final se añade tal cual y no puede ser un enlace. Entre esta
+/// comprobación y lo que abra C cabe una carrera: por eso la biblioteca tiene que abrir sin seguir enlaces
+/// (`O_NOFOLLOW` o lo que tenga). El fichero puede no existir todavía.
+///
+/// # Safety
+/// Punteros válidos.
+#[cfg(target_os = "linux")]
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn pacto_ruta_c(fd: i32, ruta: *const Texto, out: *mut Texto, err: *mut Texto) -> i32 {
+    match ruta_real(fd, unsafe { (*ruta).como_str() }) {
+        Ok(r) => {
+            unsafe { out.write(Texto::de(r.as_bytes())) };
+            OK
+        }
+        Err(e) => fallo(e, err),
+    }
+}
+
+#[cfg(target_os = "linux")]
+fn ruta_real(fd: i32, ruta: &str) -> Result<String, Fallo> {
+    use std::os::fd::AsRawFd;
+    let (carpeta, nombre) = match ruta.rsplit_once('/') {
+        Some(("", n)) => ("/", n),
+        Some((c, n)) => (c, n),
+        None => (".", ruta),
+    };
+    if matches!(nombre, "" | "." | "..") {
+        return Err(Fallo::Otro("la ruta no acaba en el nombre de un fichero".into()));
+    }
+    let c = abrir(fd, carpeta, O_CARPETA | libc::O_DIRECTORY, 0)?;
+    let real = std::fs::read_link(format!("/proc/self/fd/{}", c.as_raw_fd())).map_err(io)?;
+    let real = real.to_str().ok_or_else(|| Fallo::Otro("la ruta de la carpeta no es UTF-8".into()))?.to_string();
+    match abrir(c.as_raw_fd(), nombre, libc::O_PATH | libc::O_NOFOLLOW, 0) {
+        Ok(f) => {
+            let m = std::fs::File::from(f).metadata().map_err(io)?;
+            if m.file_type().is_symlink() {
+                return Err(Fallo::Errno(libc::EXDEV));
+            }
+            if m.is_dir() {
+                return Err(Fallo::Errno(libc::EISDIR));
+            }
+        }
+        Err(Fallo::Errno(libc::ENOENT)) => {}
+        Err(e) => return Err(e),
+    }
+    Ok(format!("{}/{nombre}", real.trim_end_matches('/')))
+}

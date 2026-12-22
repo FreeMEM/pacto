@@ -37,7 +37,8 @@ El código fuente es UTF-8. Las palabras clave están en inglés; los nombres, l
 | Control | `if`, `else`, `match`, `for`, `in`, `while`, `return` |
 | Efectos y contratos | `effects`, `requires`, `ensures`, `where`, `old`, `result`, `value` |
 | Valores | `true`, `false` |
-| Reservadas para después | `unsafe`, `region`, `trait`, `impl` |
+| Código de fuera | `unsafe`; y solo en su sitio, `extern`, `lib` y `drop` |
+| Reservadas para después | `region`, `trait`, `impl` |
 
 - **Regiones.** Un apóstrofo y un nombre: `'a`, `'datos`. Solo van en la firma de una función.
 
@@ -197,6 +198,31 @@ fn etiqueta(n: U64) -> Text effects { alloc } {
 - **No reservan:** `[]`, mover, prestar, leer, construir registros y variantes, `pop`, `len`, `contains`, `trim`, `Array` y escribir con `print` un número, un `Bool` o un texto.
 - Un contrato no puede reservar (E0202), como no puede tener ningún otro efecto. Eso incluye `old(x)` de algo que no se copia solo, que lo copiaría entero al entrar: se escribe `old(l.len())` o el campo que haga falta.
 - Si el programa se para por un fallo, el mensaje puede reservar memoria: el programa ya se está acabando. El arranque tampoco cuenta: ocurre una vez, antes de `main`.
+
+## Código de fuera: `extern` y `unsafe`
+
+Desde F7 un programa puede usar bibliotecas de C. El diseño, con sus porqués, está en `superpowers/specs/2026-12-22-bibliotecas-externas-design.md`; `bibliotecas/sqlite.pacto` es el ejemplo completo.
+
+```
+extern "C" lib "sqlite3" {
+    type Conexion drop sqlite3_close_v2;
+    fn sqlite3_open_v2(ruta: ref Text, db: mut Option[Conexion], modo: I32, vfs: CPtr[U8]) -> I32 effects { alloc, fs.read, fs.write };
+}
+```
+
+- **Un bloque `extern` nunca es `pub`.** Los demás módulos usan las funciones de Pacto que lo envuelven.
+- **`unsafe "motivo" { }`** es el único sitio donde se llama a una función externa (E1301). El motivo es obligatorio (E1307) y sale en `pacto resumen` y en `pacto modelo`. No apaga ninguna otra regla, y solo vale en un módulo con un bloque `extern`.
+- **El efecto `extern`**, sin llave, lo declara toda función que llegue a código de fuera. Los demás efectos de una función externa los dice quien la declara: el compilador los propaga, pero no puede comprobar que sean ciertos.
+- **Un recurso** (`type X drop f;`) es un puntero que nunca es nulo, se mueve, no se copia (E0506) y se cierra con `f` al morir. La función donde puede morir declara `extern`. Donde C puede dar un nulo se escribe `Option[X]`; si llega uno sin `Option`, R0011.
+- **Lo que cruza** (E1302 si no): enteros, `F32`, `F64`, `Bool`, recursos, `Option` de un recurso y `CPtr[T]`; `mut` de cualquiera de ellos, como puntero; y `ref Text`, `ref`/`mut` de una `List` o un `Array` de números, como puntero a sus datos. El largo se pasa aparte.
+- **`CPtr[T]`** es un puntero crudo, que puede ser nulo (`CPtr.nulo()`, `p.es_nulo()`). No sale de su módulo: ni en una firma `pub`, ni en un campo, ni en una lista (E1303).
+- **Textos.** `t.byte_len()` da los bytes (`len()` cuenta caracteres). `t.con_cero()` da una copia acabada en cero, o `None` si ya lleva uno dentro. `Text.de_c(p)` y `Text.de_c_n(p, n)` copian lo que hay en C y dan `None` si es nulo o no es UTF-8.
+- **`llave.ruta_c(nombre)`**, en `Key[FsRead]` y `Key[FsWrite]` y solo en `unsafe`, da la ruta real de un fichero de la carpeta de la llave, para una biblioteca que abre los ficheros por su cuenta. Rechaza lo que sale de la carpeta; la biblioteca tiene que abrir sin seguir enlaces.
+- **`pacto.toml`**, en la raíz del proyecto, dice de cada biblioteca su nivel (`"c"`), su `motivo`, cómo se encuentra (`pkg-config`, `version`), su `cabecera` y los `trozos` en C que se compilan con el programa.
+- **Las declaraciones se comparan con la cabecera** al compilar (E1304). `pacto enlazar sqlite3 sqlite3_step …` escribe el bloque a partir de ella.
+- `pacto run` compila el programa y lo ejecuta. `pacto traza`, el estudio y el patio no lo ejecutan, y para WASM no compila (E1306).
+
+`o.take()`, en cualquier `mut Option[T]`, saca lo que hay sin copiarlo y deja `None`.
 
 ## Hilos: `par for`
 
@@ -381,8 +407,10 @@ error[E0201] 'print' sobre una llave Console usa el efecto 'console.print', que 
 | E0901 | Tipo que no se puede saber (una lista vacía sin tipo, `Array.fill` sin el tipo escrito) |
 | E1101–E1106 | Módulos: no se encuentra, su nombre no es su ruta, algo que no es `pub`, ciclo, `main` fuera del archivo de entrada, nombre local que tapa un módulo |
 | E1201–E1204 | `par for`: cambiar algo de fuera, usar una posición que no es la de la vuelta, un efecto de fuera, salir del bucle |
+| E1301–E1307 | Código de fuera: llamada sin `unsafe`, tipo que no cruza, `CPtr` que se escapa, declaración distinta de la cabecera, biblioteca sin declarar o que no se encuentra, no disponible para ese destino, `unsafe` sin motivo |
 | W0201 | Avisos: efecto declarado que no se usa (W0201), función pública sin documentación (W0301) |
 | R0001–R0009 | En ejecución: `requires`, `ensures`, desbordamiento, índice fuera, división por cero, tipo refinado, llave denegada o ampliada, tipos incompatibles, recursión demasiado honda (más de 2000 llamadas anidadas) |
+| R0010, R0011 | En ejecución: pasó del límite de tiempo pedido; C dio un puntero nulo donde se declaró que no podía |
 
 Códigos de salida de `pacto run`: 0 bien, 1 error al compilar o `main` devolvió `Err`, 3 fallo en ejecución.
 
@@ -459,7 +487,9 @@ Esta es la gramática de 0.2 (la del prototipo es la de 0.1, sin regiones, `ref`
 ```
 program    = "module" path [ "level" INT ] { item } ;
 path       = IDENT { "." IDENT } ;
-item       = [ "pub" ] ( fn | record | refined | enum ) ;
+item       = [ "pub" ] ( fn | record | refined | enum ) | extern ;
+extern     = "extern" STRING "lib" STRING "{" { ( "type" IDENT "drop" IDENT | extern_fn ) ";" } "}" ;
+             (* extern_fn: una fn sin regiones, contratos ni bloque *)
 
 fn         = "fn" IDENT [ "[" REGION { "," REGION } "]" ] "(" [ param { "," param } ] ")"
              [ "->" [ "ref" "[" REGION "]" ] type ]
@@ -497,7 +527,7 @@ primary    = INT | STRING | "true" | "false" | "(" ")" | "(" expr ")"
            | "[" [ expr { "," expr } ] "]"
            | IDENT "{" IDENT ":" expr { "," IDENT ":" expr } "}"   (* registro *)
            | IDENT | "result" | "value" | "old" "(" expr ")"
-           | block | if | match ;
+           | block | "unsafe" STRING block | if | match ;
 if         = "if" expr block [ "else" ( if | block ) ] ;
 match      = "match" expr "{" arm { "," arm } [ "," ] "}" ;
 arm        = pattern "=>" expr ;

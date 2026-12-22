@@ -2,6 +2,7 @@
 //! mutabilidad, uso tras mover, préstamos que escapan, `match` exhaustivo, aridad y tipos cuando se conocen.
 
 mod expr;
+mod externo;
 pub mod modelo;
 mod par;
 mod patrones;
@@ -56,6 +57,8 @@ pub(crate) struct FnCtx {
     pub ref_ok: bool,
     /// Dentro del cuerpo de un `par for` (F6): solo valen los efectos `alloc` y `par` (E1203).
     pub par: bool,
+    /// Dentro de `unsafe "motivo" { }` (F7).
+    pub en_unsafe: bool,
 }
 
 impl FnCtx {
@@ -76,6 +79,7 @@ impl FnCtx {
             region_mal: false,
             ref_ok: false,
             par: false,
+            en_unsafe: false,
         }
     }
 }
@@ -90,6 +94,10 @@ pub(crate) struct Comprobador<'a> {
     pub enums: HashMap<String, Variantes>,
     pub refined: HashMap<String, &'a Refinado>,
     pub fns: HashMap<String, &'a Funcion>,
+    /// Los recursos y las funciones de los bloques `extern`, y los ficheros que tienen alguno (F7).
+    pub recursos: HashSet<String>,
+    pub externas: HashSet<String>,
+    pub con_extern: HashSet<u16>,
     pub ctx: Option<FnCtx>,
     uids: u64,
 }
@@ -108,6 +116,9 @@ impl<'a> Comprobador<'a> {
             enums,
             refined: HashMap::new(),
             fns: HashMap::new(),
+            recursos: HashSet::new(),
+            externas: HashSet::new(),
+            con_extern: HashSet::new(),
             ctx: None,
             uids: 0,
         }
@@ -144,7 +155,7 @@ impl<'a> Comprobador<'a> {
         let mut registrados: HashSet<String> = HashSet::new();
         for it in &prog.items {
             let nombre = it.nombre().to_string();
-            if es_nombre_reservado(&nombre) && it.clase() != "fn" {
+            if (es_nombre_reservado(&nombre) || nombre == "CPtr") && it.clase() != "fn" {
                 self.err("E0301", "nombre_reservado",
                          format!("'{nombre}' es un nombre del sistema: no se puede redefinir (las llaves no se fabrican)"), it.pos());
                 continue;
@@ -157,6 +168,15 @@ impl<'a> Comprobador<'a> {
             match it {
                 Item::Fn(f) => {
                     self.fns.insert(nombre, f);
+                }
+                Item::Externa(x) => {
+                    self.con_extern.insert(x.f.pos.fichero);
+                    self.externas.insert(nombre.clone());
+                    self.fns.insert(nombre, &x.f);
+                }
+                Item::Recurso(r) => {
+                    self.con_extern.insert(r.pos.fichero);
+                    self.recursos.insert(nombre);
                 }
                 Item::Registro(r) => {
                     self.records.insert(nombre, r);
@@ -190,12 +210,14 @@ impl<'a> Comprobador<'a> {
                     self.check_type_node(&r.base, r.pos, false, false);
                     self.check_pure_expr(r);
                 }
-                Item::Fn(_) => {}
+                Item::Fn(_) | Item::Externa(_) | Item::Recurso(_) => {}
             }
         }
         for it in &prog.items {
-            if let Item::Fn(f) = it {
-                self.check_fn(f);
+            match it {
+                Item::Fn(f) => self.check_fn(f),
+                Item::Externa(x) => self.check_externa(x),
+                _ => {}
             }
         }
         self.check_main();
@@ -223,6 +245,10 @@ impl<'a> Comprobador<'a> {
             return;
         }
         let n = &tn.nombre;
+        if n == "CPtr" {
+            self.check_cptr(tn, donde, in_storage || nested);
+            return;
+        }
         // `Array[T, N]` (0.2): N es un número escrito mayor que 0 y T, un tipo que se copia solo.
         if n == "Array" {
             let tam_bien = tn.args.get(1).is_some_and(|a| a.args.is_empty() && a.nombre.parse::<u64>().is_ok_and(|v| v > 0));
@@ -238,7 +264,7 @@ impl<'a> Comprobador<'a> {
             }
             return;
         }
-        if !es_builtin(n) && !self.records.contains_key(n) && !self.enums.contains_key(n) && !self.refined.contains_key(n) {
+        if !es_builtin(n) && !self.es_recurso(n) && !self.records.contains_key(n) && !self.enums.contains_key(n) && !self.refined.contains_key(n) {
             self.err("E0702", "tipo_desconocido", format!("tipo desconocido '{n}'"), donde);
         }
         let expected = match n.as_str() {
@@ -283,7 +309,7 @@ impl<'a> Comprobador<'a> {
     // --- utilidades de tipos ---
     pub(crate) fn is_copy(&self, t: &T) -> bool {
         let Some(x) = t else { return true };
-        if es_intlit(t) || es_floatlit(t) || es_entero(&x.name) || es_flotante(&x.name) || x.name == "Bool" || x.name == "()" {
+        if es_intlit(t) || es_floatlit(t) || es_entero(&x.name) || es_flotante(&x.name) || x.name == "Bool" || x.name == "()" || x.name == "CPtr" {
             return true;
         }
         if let Some(r) = self.refined.get(&x.name) {
@@ -357,6 +383,12 @@ impl<'a> Comprobador<'a> {
     // --- funciones ---
     fn check_fn(&mut self, f: &'a Funcion) {
         self.ctx = Some(FnCtx::new(&f.nombre, &f.efectos, from_node(&f.ret)));
+        self.check_efectos(f);
+        self.check_firma_publica(f);
+        self.check_cuerpo(f);
+    }
+
+    pub(crate) fn check_efectos(&mut self, f: &Funcion) {
         for (e, pos) in &f.efectos {
             if !KNOWN_EFFECTS.contains(&e.as_str()) {
                 let mut k = KNOWN_EFFECTS.to_vec();
@@ -364,6 +396,9 @@ impl<'a> Comprobador<'a> {
                 self.err("E0203", "efecto_desconocido", format!("efecto desconocido '{e}'; los efectos son: {}", k.join(", ")), *pos);
             }
         }
+    }
+
+    fn check_cuerpo(&mut self, f: &'a Funcion) {
         self.check_type_node(&f.ret, f.pos, false, false);
         if Self::has_key(&Some(from_node(&f.ret))) {
             self.err_con("E0304", "llave_devuelta",
@@ -390,6 +425,10 @@ impl<'a> Comprobador<'a> {
                 self.err("E0102", "nombre_duplicado", format!("parámetro '{}' repetido", p.nombre), p.pos);
             }
             let v = self.nueva_var(&p.nombre, p.modo == Modo::Mut, p.modo, Some(from_node(&p.tipo)));
+            // Un recurso que se recibe entero se cierra aquí, o se entrega a quien lo cierre.
+            if p.modo == Modo::Own {
+                self.puede_cerrar(&v.ty.clone(), p.pos);
+            }
             if p.region.is_some() && p.region == f.ret_region {
                 self.ctx().region_params.push(v.uid);
             }
@@ -508,6 +547,8 @@ impl<'a> Comprobador<'a> {
             Stmt::Assign { destino, valor, pos } => {
                 self.assign_target(destino, *pos);
                 let t = self.expr(valor, true, false);
+                // Lo que había en el destino se tira.
+                self.puede_cerrar(&t, *pos);
                 if let ExprK::Var(n) = &destino.k
                     && let Some(v) = self.lookup(n) {
                         self.expect_type(&v.ty, &t, valor.pos, &format!("'{}'", v.name));

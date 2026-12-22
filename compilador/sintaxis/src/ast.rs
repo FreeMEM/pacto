@@ -38,6 +38,28 @@ pub enum Item {
     Registro(Registro),
     Refinado(Refinado),
     Enum(Enumeracion),
+    /// Una función de fuera, declarada en un bloque `extern` (F7).
+    Externa(Externa),
+    /// `type X drop f;` en un bloque `extern`: un puntero del que solo se sabe cómo se cierra.
+    Recurso(Recurso),
+}
+
+/// Una función de una biblioteca de C. `f` es su firma, con el cuerpo vacío.
+#[derive(Debug, Clone)]
+pub struct Externa {
+    pub f: Funcion,
+    pub lib: String,
+    /// Su nombre en la biblioteca (el de `f` lleva delante el del módulo).
+    pub simbolo: String,
+}
+
+#[derive(Debug, Clone)]
+pub struct Recurso {
+    pub nombre: String,
+    pub lib: String,
+    /// La función de C que lo cierra.
+    pub cierre: String,
+    pub pos: Pos,
 }
 
 impl Item {
@@ -47,6 +69,8 @@ impl Item {
             Item::Registro(x) => &x.nombre,
             Item::Refinado(x) => &x.nombre,
             Item::Enum(x) => &x.nombre,
+            Item::Externa(x) => &x.f.nombre,
+            Item::Recurso(x) => &x.nombre,
         }
     }
 
@@ -56,6 +80,8 @@ impl Item {
             Item::Registro(x) => x.pos,
             Item::Refinado(x) => x.pos,
             Item::Enum(x) => x.pos,
+            Item::Externa(x) => x.f.pos,
+            Item::Recurso(x) => x.pos,
         }
     }
 
@@ -65,6 +91,7 @@ impl Item {
             Item::Registro(x) => x.publica,
             Item::Refinado(x) => x.publica,
             Item::Enum(x) => x.publica,
+            Item::Externa(_) | Item::Recurso(_) => false,
         }
     }
 
@@ -75,6 +102,8 @@ impl Item {
             Item::Registro(_) => "record",
             Item::Refinado(_) => "refined",
             Item::Enum(_) => "enum",
+            Item::Externa(_) => "fn",
+            Item::Recurso(_) => "resource",
         }
     }
 }
@@ -234,6 +263,8 @@ pub enum ExprK {
     Ref(Box<Expr>),
     List(Vec<Expr>),
     Block(Bloque),
+    /// `unsafe "motivo" { }` (F7): el único sitio donde se llama a una función de fuera.
+    Unsafe { motivo: String, cuerpo: Bloque },
     Unary { op: &'static str, expr: Box<Expr> },
     Bin { op: String, izq: Box<Expr>, der: Box<Expr> },
     Field { base: Box<Expr>, nombre: String },
@@ -263,6 +294,7 @@ impl ExprK {
             ExprK::Ref(_) => "ref",
             ExprK::List(_) => "list",
             ExprK::Block(_) => "block",
+            ExprK::Unsafe { .. } => "unsafe",
             ExprK::Unary { .. } => "unary",
             ExprK::Bin { .. } => "bin",
             ExprK::Field { .. } => "field",

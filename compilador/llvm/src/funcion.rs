@@ -167,6 +167,7 @@ impl F<'_, '_> {
             Op::Const(Const::Float(x, _)) => format!("0x{:016X}", x.to_bits()),
             Op::Const(Const::Bool(b)) => b.to_string(),
             Op::Const(Const::Unit) => "0".into(),
+            Op::Const(Const::Nulo(_)) => "null".into(),
             Op::Lugar(l) => {
                 let t = self.tipo(l);
                 let lt = self.g.ty(&t);
@@ -424,6 +425,7 @@ impl F<'_, '_> {
                 self.c.i(format!("{r} = call {rt} {}({})", nombre_llvm(n), a.join(", ")));
                 r
             }
+            Valor::Externa(n, args, pos) => self.externa(n, args, *pos),
             Valor::Par(n, args) => {
                 self.par(n, args);
                 "0".into()
@@ -627,6 +629,27 @@ impl F<'_, '_> {
                 };
                 if n == "m.len" { len } else { self.c.op("icmp eq", "i64", &len, "0") }
             }
+            "m.byte_len" => {
+                let p = self.ptr_op(&ops[0]);
+                let lp = self.c.gep("%vec", &p, "i32 0, i32 1");
+                self.c.load("i64", &lp)
+            }
+            "m.es_nulo" => {
+                let v = self.op(&ops[0]);
+                self.c.op("icmp eq", "ptr", &v, "null")
+            }
+            "m.con_cero" => {
+                let p = self.ptr_op(&ops[0]);
+                self.texto_opt(&format!("pacto_texto_con_cero(ptr {p}"), dest)
+            }
+            "m.de_c" => {
+                let v = self.op(&ops[0]);
+                self.texto_opt(&format!("pacto_texto_de_c(ptr {v}"), dest)
+            }
+            "m.de_c_n" => {
+                let (v, n) = (self.op(&ops[0]), self.op(&ops[1]));
+                self.texto_opt(&format!("pacto_texto_de_c_n(ptr {v}, i64 {n}"), dest)
+            }
             "m.push" => {
                 let TN::List(el) = recv_t else { panic!("push sobre {recv_t:?}") };
                 let et = self.g.ty(&el);
@@ -651,6 +674,13 @@ impl F<'_, '_> {
                 let l1 = self.c.op("add", "i64", &len, "1");
                 self.c.i(format!("store i64 {l1}, ptr {lp}"));
                 "0".into()
+            }
+            "m.take" => {
+                let ot = self.g.ty(dest);
+                let p = self.ptr_op(&ops[0]);
+                let v = self.c.load(&ot, &p);
+                self.c.i(format!("store {ot} zeroinitializer, ptr {p}"));
+                v
             }
             "m.pop" => {
                 let TN::List(el) = recv_t else { panic!("pop sobre {recv_t:?}") };
@@ -816,6 +846,16 @@ impl F<'_, '_> {
                 let f = if n == "llave.list" { "pacto_list" } else { "pacto_read_text" };
                 let r = self.c.t();
                 self.c.i(format!("{r} = call i32 @{f}(i32 {fd}, ptr {pr}, ptr {o}, ptr {e})"));
+                self.resultado_io(dest, &r, Some(("%vec", &o)), &e)
+            }
+            "llave.ruta_c" => {
+                let fd = self.op(&ops[0]);
+                let pr = self.ptr_op(&ops[1]);
+                let (o, e) = (self.c.alloca("%vec"), self.c.alloca("%vec"));
+                self.c.i(format!("store %vec zeroinitializer, ptr {o}"));
+                self.c.i(format!("store %vec zeroinitializer, ptr {e}"));
+                let r = self.c.t();
+                self.c.i(format!("{r} = call i32 @pacto_ruta_c(i32 {fd}, ptr {pr}, ptr {o}, ptr {e})"));
                 self.resultado_io(dest, &r, Some(("%vec", &o)), &e)
             }
             "llave.write_text" => {

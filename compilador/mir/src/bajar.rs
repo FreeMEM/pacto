@@ -218,6 +218,7 @@ impl<'p> B<'p> {
             TK::Str(s) => self.guardar(Valor::Texto(s.clone()), TN::Text),
             TK::Bool(b) => Op::Const(Const::Bool(*b)),
             TK::Unit => Op::Const(Const::Unit),
+            TK::Nulo => Op::Const(Const::Nulo(ty)),
             TK::Local(id, uso) => {
                 let l = Lugar::de(*id);
                 if *uso == Uso::Copia {
@@ -355,6 +356,14 @@ impl<'p> B<'p> {
             TK::Variante(i, args) => {
                 let ops = args.iter().map(|a| self.tomar(a)).collect();
                 self.guardar(Valor::Variante(ty.clone(), *i, ops), ty)
+            }
+            TK::Llamada(n, args) if self.prog.externa(n).is_some() => {
+                let a = args.iter().map(|x| match x.modo {
+                    Modo::Own => ArgM::Valor(self.tomar(&x.e)),
+                    Modo::Ref => ArgM::Ref(self.lugar(&x.e)),
+                    Modo::Mut => ArgM::Mut(self.lugar(&x.e)),
+                }).collect();
+                self.guardar(Valor::Externa(n.clone(), a, e.pos), ty)
             }
             TK::Llamada(n, args) => {
                 // Como el intérprete: primero los argumentos, luego R0009 y luego, ya "dentro" de la función, la
@@ -667,9 +676,9 @@ impl<'p> B<'p> {
                 self.emit(Instr::Asigna(Lugar::de(t), Valor::Intr("m.push".into(), vec![Op::Lugar(l), x], pos)));
                 Op::Const(Const::Unit)
             }
-            "pop" => {
+            "pop" | "take" => {
                 let l = self.lugar(recv);
-                self.guardar(Valor::Intr("m.pop".into(), vec![Op::Lugar(l)], pos), ty.clone())
+                self.guardar(Valor::Intr(format!("m.{nombre}"), vec![Op::Lugar(l)], pos), ty.clone())
             }
             "is_some" | "is_none" | "is_ok" | "is_err" => {
                 let l = self.lugar(recv);

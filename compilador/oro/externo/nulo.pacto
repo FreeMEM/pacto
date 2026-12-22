@@ -1,0 +1,15 @@
+module nulo level 1
+
+// C da un nulo donde la declaración dice que no puede: R0011.
+extern "C" lib "prueba" {
+    type Caja drop caja_cierra;
+    fn caja_abre(v: I32) -> Caja effects { alloc };
+}
+
+/// Para con R0011 en la segunda caja.
+pub fn main(c: Key[Console]) -> () effects { extern, console.print, alloc } {
+    let a = unsafe "v es positivo" { caja_abre(1) };
+    c.print("una");
+    let b = unsafe "mal: v es negativo" { caja_abre(-1) };
+    c.print("no llega");
+}

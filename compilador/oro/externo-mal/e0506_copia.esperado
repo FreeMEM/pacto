@@ -1,0 +1,25 @@
+--- stdout
+--- stderr
+error[E0506] 'copy' copiaría Caja, y un recurso de fuera no se copia
+  --> compilador/oro/externo-mal/e0506_copia.pacto:6:14 (en copia)
+   |     let a = c.copy();
+   |              ^
+  arreglo: préstalo con ref o mut, o entrégalo
+error[E0506] 'get' copiaría List[Caja], y un recurso de fuera no se copia
+  --> compilador/oro/externo-mal/e0506_copia.pacto:7:14 (en copia)
+   |     let b = l.get(0);
+   |              ^
+  arreglo: préstalo con ref o mut, o entrégalo
+error[E0506] leer 'l[0]' aquí lo copiaría sin decirlo: de una lista no se saca nada
+  --> compilador/oro/externo-mal/e0506_copia.pacto:8:14 (en copia)
+   |     let d = l[0];
+   |              ^
+  arreglo: guárdalo prestado con 'let x = ref l[0];' si solo hay que leerlo
+  arreglo: escribe 'l[0].copy()' si hace falta una copia propia
+aviso[W0201] 'copia' declara 'extern' pero no lo usa: quítalo para pedir menos permisos
+  --> compilador/oro/externo-mal/e0506_copia.pacto:5:58 (en copia)
+   | fn copia(c: ref Caja, l: ref List[Caja]) -> () effects { extern, alloc } {
+   |                                                          ^
+  arreglo: borra 'extern' de effects
+--- código
+1

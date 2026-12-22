@@ -1,6 +1,8 @@
 //! La orden `pacto`: check, run, resumen, explica, modelo y traza, como el prototipo de Python, y build (nativo o WASM).
 
+mod biblioteca;
 mod construir;
+mod enlazar;
 mod salida;
 
 use pacto_sintaxis::modulos::{cargar, Fichero};
@@ -19,6 +21,7 @@ pub const USO: &str = "Uso:
   pacto modelo  programa.pacto [--comprobaciones]
   pacto traza   programa.pacto [--root CARPETA] [--deny LLAVE ...] [--stdin] [--limite SEGUNDOS] [--sin-ejecutar]
   pacto build   programa.pacto [-o SALIDA] [--target x86_64|aarch64|wasm32-wasip1] [--emit-llvm]
+  pacto enlazar BIBLIOTECA [--cabecera FICHERO.h ...] FUNCIÓN ...
   pacto --version
 
 --limite corta con R0010 el programa que pase de esos segundos sin terminar. run no tiene plazo si no se pide;
@@ -81,6 +84,9 @@ fn linea_resumen(it: &pacto_sintaxis::ast::Funcion, nombre: &str) {
     };
     println!("  {}fn {}({}) -> {}  · efectos: {effs}{contratos}", if it.publica { "pub " } else { "" }, nombre,
              modes.join(", "), pacto_sintaxis::fmt_tipo(&it.ret));
+    for (motivo, linea) in pacto_comprobar::modelo::motivos(it) {
+        println!("    unsafe (línea {linea}): {motivo}");
+    }
 }
 
 /// `pacto resumen`: el manifiesto (llaves que pide) y la firma de cada función. Con varios módulos, cada uno con su
@@ -201,6 +207,9 @@ fn principal() -> ExitCode {
     if argv.first().is_some_and(|a| a == "build") {
         return construir::build(&argv);
     }
+    if argv.first().is_some_and(|a| a == "enlazar") {
+        return enlazar::enlazar(&argv);
+    }
     if argv.first().is_some_and(|a| a == "--version") {
         println!("pacto {} (Pacto 0.2)", env!("CARGO_PKG_VERSION"));
         return ExitCode::SUCCESS;
@@ -251,6 +260,10 @@ fn principal() -> ExitCode {
             let _ = std::io::stdin().read_to_string(&mut entrada);
         }
         let correr = !argv.iter().any(|a| a == "--sin-ejecutar");
+        if correr && f.errores.is_empty() && f.prog.as_ref().is_some_and(construir::con_extern) {
+            eprintln!("{path} usa código de fuera y la traza no lo sabe seguir: usa 'pacto run', o 'pacto traza --sin-ejecutar'");
+            return ExitCode::from(2);
+        }
         let v = traza(path, &f, &raiz, &negar, entrada, limite.unwrap_or(LIMITE_TRAZA), correr);
         println!("{}", salida::json_con_sangria(&v, 1));
         return ExitCode::from(if f.prog.is_none() { 1 } else { 0 });
@@ -295,6 +308,13 @@ fn principal() -> ExitCode {
         salida::informe(&f.ficheros, &[], &f.avisos, false, None);
     }
     let prog = f.prog.as_ref().unwrap();
+    if construir::con_extern(prog) {
+        if como_json {
+            eprintln!("{path} usa código de fuera: se compila para ejecutarlo, y así 'run' no da --json");
+            return ExitCode::from(2);
+        }
+        return ExitCode::from(construir::compilar_y_ejecutar(&f, path, &raiz, &negar, limite));
+    }
     let stdin = std::io::stdin();
     let (_, r) = ejecutar(prog, &raiz, &negar, limite, Box::new(std::io::stdout()), Box::new(stdin.lock()));
     match r {

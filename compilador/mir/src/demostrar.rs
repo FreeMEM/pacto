@@ -348,7 +348,7 @@ fn usos(ins: &Instr) -> (HashSet<LocalId>, Option<LocalId>) {
                 Valor::Lista(_, os) | Valor::Registro(_, os) | Valor::Variante(_, _, os) | Valor::Intr(_, os, _) => {
                     os.iter().for_each(|o| usa_op(o, &mut r))
                 }
-                Valor::Llama(_, args) | Valor::Par(_, args) => {
+                Valor::Llama(_, args) | Valor::Par(_, args) | Valor::Externa(_, args, _) => {
                     for a in args {
                         match a {
                             ArgM::Valor(o) => usa_op(o, &mut r),
@@ -765,7 +765,7 @@ impl Analisis<'_> {
                             }
                         }
                     }
-                    Valor::Llama(_, args) | Valor::Par(_, args) => {
+                    Valor::Llama(_, args) | Valor::Par(_, args) | Valor::Externa(_, args, _) => {
                         for a in args {
                             if let ArgM::Mut(l) = a {
                                 self.olvida_termino(e, Termino::Local(l.local));

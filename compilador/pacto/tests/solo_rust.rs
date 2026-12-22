@@ -51,8 +51,8 @@ fn compara(programa: &str, o: &Output) -> Option<String> {
 #[test]
 fn interprete_da_lo_esperado() {
     // `oro/modulos-mal`: un programa por error de módulos (E1101–E1106), que no compila.
-    let fallos: Vec<String> = programas_de(&["flotante", "vistas", "arrays", "modulos", "modulos-mal", "par", "par-mal"]).iter().filter_map(|p| {
-        let o = Command::new(env!("CARGO_BIN_EXE_pacto")).args(["run", p]).current_dir(repo()).output().unwrap();
+    let fallos: Vec<String> = programas_de(&["flotante", "vistas", "arrays", "modulos", "modulos-mal", "par", "par-mal", "externo", "externo-mal"]).iter().filter_map(|p| {
+        let o = Command::new(env!("CARGO_BIN_EXE_pacto")).args(["run", p]).env("PACTO_RT", biblioteca()).current_dir(repo()).output().unwrap();
         compara(p, &o)
     }).collect();
     assert!(fallos.is_empty(), "{}", fallos.join("\n\n"));

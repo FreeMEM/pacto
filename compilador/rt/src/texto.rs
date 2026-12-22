@@ -433,3 +433,61 @@ mod pruebas {
         }
     }
 }
+
+// --- Con C (F7) ---
+
+/// `t.con_cero()`: una copia acabada en un byte cero, o 0 si ya lleva uno dentro (C lo tomaría por el final).
+///
+/// # Safety
+/// Punteros válidos.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn pacto_texto_con_cero(t: *const Texto, out: *mut Texto) -> i32 {
+    let b = unsafe { (*t).bytes() };
+    if b.contains(&0) {
+        return 0;
+    }
+    let n = b.len() as u64 + 1;
+    let p = pacto_reserva(n);
+    unsafe {
+        std::ptr::copy_nonoverlapping(b.as_ptr(), p, b.len());
+        p.add(b.len()).write(0);
+        out.write(Texto { ptr: p, len: n, cap: n });
+    }
+    1
+}
+
+/// `Text.de_c(p)`: una copia de la cadena de C (hasta su cero), o 0 si es nula o no es UTF-8.
+///
+/// # Safety
+/// `p` es nulo o apunta a una cadena de C.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn pacto_texto_de_c(p: *const u8, out: *mut Texto) -> i32 {
+    if p.is_null() {
+        return 0;
+    }
+    let b = unsafe { std::ffi::CStr::from_ptr(p as *const std::ffi::c_char) }.to_bytes();
+    copia_utf8(b, out)
+}
+
+/// `Text.de_c_n(p, n)`: una copia de `n` bytes, o 0 si no son UTF-8 (o `p` es nulo y `n` no es 0).
+///
+/// # Safety
+/// `p` apunta a `n` bytes, o es nulo.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn pacto_texto_de_c_n(p: *const u8, n: u64, out: *mut Texto) -> i32 {
+    if n == 0 {
+        return copia_utf8(&[], out);
+    }
+    if p.is_null() || n > isize::MAX as u64 {
+        return 0;
+    }
+    copia_utf8(unsafe { std::slice::from_raw_parts(p, n as usize) }, out)
+}
+
+fn copia_utf8(b: &[u8], out: *mut Texto) -> i32 {
+    if std::str::from_utf8(b).is_err() {
+        return 0;
+    }
+    unsafe { out.write(Texto::de(b)) };
+    1
+}

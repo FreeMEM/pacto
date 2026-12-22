@@ -65,6 +65,8 @@ pub enum Const {
     Float(f64, u8),
     Bool(bool),
     Unit,
+    /// Un `CPtr` nulo del tipo dado.
+    Nulo(TN),
 }
 
 /// Lo que se lee: un lugar (se carga el valor tal cual) o una constante.
@@ -97,6 +99,8 @@ pub enum Valor {
     Registro(String, Vec<Op>),
     Variante(TN, usize, Vec<Op>),
     Llama(String, Vec<ArgM>),
+    /// Una función de fuera (F7), por su nombre en Pacto. La posición, para R0011.
+    Externa(String, Vec<ArgM>, Pos),
     /// `par for`: reparte el rango (los dos primeros argumentos) entre los hilos, que llaman a la función.
     Par(String, Vec<ArgM>),
     /// Una operación de la biblioteca de ejecución o del propio IR (métodos de valores y de llaves).
@@ -220,6 +224,7 @@ impl FuncionMir {
             Op::Const(Const::Float(_, b)) => TN::Float(*b),
             Op::Const(Const::Bool(_)) => TN::Bool,
             Op::Const(Const::Unit) => TN::Unit,
+            Op::Const(Const::Nulo(t)) => t.clone(),
         }
     }
 }
@@ -227,7 +232,7 @@ impl FuncionMir {
 /// ¿Hay que liberar algo al tirar un valor de este tipo?
 pub fn necesita_liberar(prog: &TPrograma, t: &TN) -> bool {
     match t {
-        TN::Text | TN::List(_) => true,
+        TN::Text | TN::List(_) | TN::Recurso(_) => true,
         TN::Refin(_) => necesita_liberar(prog, &prog.base(t)),
         TN::Opt(a) => necesita_liberar(prog, a),
         TN::Res(a, b) => necesita_liberar(prog, a) || necesita_liberar(prog, b),

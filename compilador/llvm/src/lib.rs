@@ -5,6 +5,7 @@
 
 mod checks;
 mod cuerpo;
+mod externo;
 mod funcion;
 mod tipos;
 
@@ -69,6 +70,8 @@ pub(crate) struct Gen<'m> {
     cadenas: HashMap<Vec<u8>, usize>,
     pub globales: String,
     pub intrinsecos: BTreeSet<String>,
+    /// Las funciones de C que se llaman (F7): símbolo y declaración.
+    pub externas: BTreeMap<String, String>,
 }
 
 impl<'m> Gen<'m> {
@@ -97,7 +100,7 @@ impl<'m> Gen<'m> {
     }
 }
 
-const DECLARACIONES: &str = r#"
+pub(crate) const DECLARACIONES: &str = r#"
 %vec = type { ptr, i64, i64 }
 
 declare ptr @pacto_reserva(i64)
@@ -145,6 +148,11 @@ declare i32 @pacto_arranque(i32, ptr, ptr, i64, ptr, i64)
 declare void @pacto_par(ptr, ptr, i64, i64)
 declare void @pacto_fichero(i32, ptr, i64, ptr, i64)
 declare i32 @pacto_negada(ptr, i64)
+declare i32 @pacto_texto_con_cero(ptr, ptr)
+declare i32 @pacto_texto_de_c(ptr, ptr)
+declare i32 @pacto_texto_de_c_n(ptr, i64, ptr)
+declare i32 @pacto_ruta_c(i32, ptr, ptr, ptr)
+@pacto.cero = private constant i64 0
 
 
 attributes #0 = { cold noreturn nounwind }
@@ -187,6 +195,7 @@ pub fn generar(m: &Mir, fuente: &str, archivo: &str, otros: &[(String, String)],
         cadenas: HashMap::new(),
         globales: String::new(),
         intrinsecos: BTreeSet::new(),
+        externas: BTreeMap::new(),
     };
     let mut funciones = String::new();
     for f in &m.funciones {
@@ -208,6 +217,10 @@ pub fn generar(m: &Mir, fuente: &str, archivo: &str, otros: &[(String, String)],
     }
     for i in &g.intrinsecos {
         s += i;
+        s += "\n";
+    }
+    for d in g.externas.values() {
+        s += d;
         s += "\n";
     }
     s += &g.globales;
