@@ -218,12 +218,38 @@ impl<'a> Comprobador<'a> {
                      vec![Arreglo::nuevo("copiar", "escribe .copy() detrás para guardar una copia propia")]);
     }
 
+    /// Los pasos de un lugar desde su variable: `r.a[i].b` da `a`, un índice y `b`.
+    fn pasos(e: &Expr) -> Vec<Option<&str>> {
+        let (mut e, mut v) = (e, Vec::new());
+        loop {
+            match &e.k {
+                ExprK::Field { base, nombre } => {
+                    v.push(Some(nombre.as_str()));
+                    e = base;
+                }
+                ExprK::Index { base, .. } => {
+                    v.push(None);
+                    e = base;
+                }
+                _ => break,
+            }
+        }
+        v.reverse();
+        v
+    }
+
+    /// ¿Seguro que dos lugares de la misma variable no se tocan? Sí si en algún paso van a campos distintos, como
+    /// `r.a[i]` y `r.b`. Dos índices pueden ser el mismo.
+    fn separados(a: &Expr, b: &Expr) -> bool {
+        Self::pasos(a).iter().zip(Self::pasos(b)).any(|(x, y)| matches!((x, y), (Some(x), Some(y)) if *x != y))
+    }
+
     /// E0505: lo prestado con `mut` no va en ningún otro argumento de la misma llamada (ni entero ni una parte).
     pub(crate) fn check_disjoint(&mut self, name: &str, args: &[Arg]) {
         let roots: Vec<Option<&str>> = args.iter().map(|a| Self::root_var(&a.expr)).collect();
         for (j, a) in args.iter().enumerate() {
             let Some(rj) = roots[j] else { continue };
-            if (0..j).any(|i| roots[i] == Some(rj) && (args[i].modo == Modo::Mut || a.modo == Modo::Mut)) {
+            if (0..j).any(|i| roots[i] == Some(rj) && (args[i].modo == Modo::Mut || a.modo == Modo::Mut) && !Self::separados(&args[i].expr, &a.expr)) {
                 self.err_con("E0505", "prestamo_solapado",
                              format!("'{rj}' se presta con 'mut' y va también en otro argumento: '{name}' vería cambiar lo que lee"), a.pos,
                              vec![Arreglo::nuevo("separar_argumentos", format!("pasa en otra variable lo que '{name}' necesite leer de '{rj}'"))]);

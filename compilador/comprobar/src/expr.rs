@@ -391,6 +391,14 @@ impl<'a> Comprobador<'a> {
         }
         // Al desplazar, el tipo lo pone lo que se desplaza; cuántos bits, un entero cualquiera.
         if op == "<<" || op == ">>" {
+            if let (Some(t), ExprK::Int(n)) = (&bl, &der.k)
+                && let Some((_, max)) = crate::tipos::rango(&t.name) {
+                    let bits = if t.name.starts_with('I') { 129 - max.leading_zeros() } else { 128 - max.leading_zeros() } as i128;
+                    if *n >= bits {
+                        self.err_con("E0708", "desplazamiento_fuera", format!("un {} tiene {bits} bits: desplazarlo {n} siempre falla", t.name), pos,
+                                     vec![Arreglo::nuevo("ensanchar", "guárdalo antes en un tipo más ancho: let x: U32 = ...;")]);
+                    }
+                }
             return if bl.is_some() { bl } else { None };
         }
         for t in [&lt, &rt] {
@@ -434,7 +442,12 @@ impl<'a> Comprobador<'a> {
         let want: Vec<(String, T)> = rec.campos.iter().map(|c| (c.nombre.clone(), Some(from_node(&c.tipo)))).collect();
         let mut got: Vec<String> = Vec::new();
         for (fname, fe, _) in campos {
-            let t = self.expr(fe, true, false);
+            // Un campo Array se escribe como en un `let`: una lista de N elementos o `Array.fill(v)`.
+            let ann = rec.campos.iter().find(|c| &c.nombre == fname).map(|c| &c.tipo).filter(|t| t.nombre == "Array");
+            let t = match (&fe.k, ann) {
+                (ExprK::List(items), Some(a)) => self.literal_array(items, a, fe.pos),
+                _ => self.expr(fe, true, false),
+            };
             match want.iter().find(|(n, _)| n == fname) {
                 None => self.err("E0704", "campos", format!("'{nombre}' no tiene el campo '{fname}'"), fe.pos),
                 Some((_, wt)) => self.expect_type(&wt.clone(), &t, fe.pos, &format!("el campo '{fname}'")),
