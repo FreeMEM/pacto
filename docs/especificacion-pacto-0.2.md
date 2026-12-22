@@ -91,7 +91,7 @@ fn histograma(n: U64) -> Array[U32, 8] {
 }
 ```
 
-- Se crea en un `let` con el tipo escrito: con una lista de exactamente N elementos (`let a: Array[U64, 3] = [1, 2, 3];`) o con `Array.fill(v)`, todos iguales. Sin el tipo escrito, `Array.fill` es E0901.
+- Se crea en un `let` con el tipo escrito: con una lista de exactamente N elementos (`let a: Array[U64, 3] = [1, 2, 3];`) o con `Array.fill(v)`, todos iguales. En un campo de un registro se escribe igual: el tipo lo dice el registro. Sin el tipo escrito, `Array.fill` es E0901.
 - `a[i]` lee y escribe, comprobado (R0004) salvo que el compilador demuestre que `i` cabe; `a.len()` es N; `for x in a` lo recorre.
 - Se entrega, se presta (`ref`, `mut`) o se copia con `.copy()`, que no reserva memoria.
 
@@ -146,7 +146,7 @@ fn apply_discount(price: U64, discount: Percent) -> U64
 - **match exhaustivo.** Debe cubrir todas las variantes, también las anidadas, o terminar en `_ =>`. Si falta alguna, el compilador dice cuál (E0601).
 - **Errores como valores.** `?` tras un `Result` u `Option` devuelve el error al que llamó; solo se usa en funciones que devuelven ese tipo (E0705).
 - **Comparaciones sin encadenar.** `a < b < c` no compila: se escribe `a < b and b < c`.
-- **Métodos del sistema.** `Text`: `len`, `is_empty`, `contains`, `split`, `lines`, `trim`, `to_upper`, `starts_with`, `parse_int`. `List`: `len`, `is_empty`, `push`, `pop`, `get`, `contains`, e índice `lista[i]` comprobado (R0004). `Array`: `len`, `is_empty` e índice. `Option`: `is_some`, `is_none`, `unwrap_or`. `Result`: `is_ok`, `is_err`. Cualquier valor: `to_text` y `copy`.
+- **Métodos del sistema.** `Text`: `len`, `is_empty`, `contains`, `split`, `lines`, `trim`, `to_upper`, `starts_with`, `parse_int`, `byte_len`, `bytes` (sus bytes en UTF-8, una `List[U8]`). `List`: `len`, `is_empty`, `push`, `pop`, `get`, `contains`; en `List[U8]`, `utf8` (un `Option[Text]`: `None` si no es UTF-8) ; e índice `lista[i]` comprobado (R0004). `Array`: `len`, `is_empty` e índice. `Option`: `is_some`, `is_none`, `unwrap_or`. `Result`: `is_ok`, `is_err`. Cualquier valor: `to_text` y `copy`.
 
 ## Efectos y llaves
 
@@ -205,7 +205,7 @@ fn etiqueta(n: U64) -> Text effects { alloc } {
 }
 ```
 
-- **Reservan:** una lista con elementos (`[1, 2]`), `push`, `+` entre textos, `to_text`, `to_upper`, `.copy()` de algo que no se copia solo, `lines` y `split` (la lista de trozos), los métodos de llave que dan un texto o una lista nuevos (`read_text`, `read_bytes`, `list`, `read_line`), y convertir en texto, para una llave, lo que no es un número, un `Bool` ni un texto.
+- **Reservan:** una lista con elementos (`[1, 2]`), `push`, `+` entre textos, `to_text`, `to_upper`, `bytes`, `utf8`, `.copy()` de algo que no se copia solo, `lines` y `split` (la lista de trozos), los métodos de llave que dan un texto o una lista nuevos (`read_text`, `read_bytes`, `list`, `read_line`), y convertir en texto, para una llave, lo que no es un número, un `Bool` ni un texto.
 - **No reservan:** `[]`, mover, prestar, leer, construir registros y variantes, `pop`, `len`, `contains`, `trim`, `Array` y escribir con `print` un número, un `Bool` o un texto.
 - Un contrato no puede reservar (E0202), como no puede tener ningún otro efecto. Eso incluye `old(x)` de algo que no se copia solo, que lo copiaría entero al entrar: se escribe `old(l.len())` o el campo que haga falta.
 - Si el programa se para por un fallo, el mensaje puede reservar memoria: el programa ya se está acabando. El arranque tampoco cuenta: ocurre una vez, antes de `main`.
@@ -300,7 +300,7 @@ Cada valor tiene un único dueño y no hay recolector de basura. Las reglas son 
 - **Uso tras mover** (E0501). Un valor entregado ya no se puede usar; el arreglo sugerido es prestarlo con `ref`.
 - **Nada se entrega dentro de un bucle** (E0504) si se definió fuera: en la segunda vuelta ya no existiría.
 - **Un préstamo no se devuelve sin región** (E0503) **ni se entrega** (E0502). Para eso están los valores propios.
-- **Lo que se presta con `mut` no se presta a la vez de otra forma** (E0505). En una llamada, lo prestado con `mut` no va en ningún otro argumento, ni entero ni una parte: `crece(mut l, ref l)`, `mm(mut l, mut l)` y `dos(mut r, ref r.a)` no compilan. Dos `ref` de lo mismo sí. Y dentro de `for x in l`, que presta `l` para leerla, `l` no cambia: ni se asigna, ni `push`/`pop`, ni se presta con `mut`. Así una función nunca ve cambiar lo que lee por otro camino, y el compilador marca todos sus préstamos como que no se solapan (`noalias`), lo que le deja optimizar como en Fortran o en Rust. La regla mira la variable de la que cuelga cada argumento: `r.a` y `r.b` cuentan como lo mismo.
+- **Lo que se presta con `mut` no se presta a la vez de otra forma** (E0505). En una llamada, lo prestado con `mut` no va en ningún otro argumento, ni entero ni una parte: `crece(mut l, ref l)`, `mm(mut l, mut l)` y `dos(mut r, ref r.a)` no compilan. Dos `ref` de lo mismo sí, y dos campos distintos también, porque no se tocan: `sube(mut r.a[i], ref r.b)`. Y dentro de `for x in l`, que presta `l` para leerla, `l` no cambia: ni se asigna, ni `push`/`pop`, ni se presta con `mut`. Así una función nunca ve cambiar lo que lee por otro camino, y el compilador marca todos sus préstamos como que no se solapan (`noalias`), lo que le deja optimizar como en Fortran o en Rust. Dos posiciones de una lista cuentan como la misma: `cambia(mut l[i], mut l[j])` no compila.
 - **Mutabilidad explícita** (E0401, E0402). Solo se asigna, se usa `push`/`pop` o se presta con `mut` lo declarado `let mut` o recibido como `mut`.
 
 ### Sin copias escondidas, vistas y regiones
@@ -414,7 +414,7 @@ error[E0201] 'print' sobre una llave Console usa el efecto 'console.print', que 
 | E0501–E0505 | Uso tras mover, entregar un préstamo, devolver un préstamo, mover dentro de un bucle, prestar con `mut` algo que también se lee o se recorre (o que tiene una vista viva) |
 | E0506–E0508 | Copia escondida (guardar una vista, o sacar algo de una lista o de un préstamo), vista de un temporal, región sin declarar |
 | E0601 | `match` incompleto |
-| E0701–E0707 | Número de argumentos, campos, tipo desconocido, `?` mal usado, falta el retorno, tipos incompatibles |
+| E0701–E0708 | Número de argumentos, campos, tipo desconocido, `?` mal usado, falta el retorno, tipos incompatibles, desplazar tantos bits como tiene el tipo |
 | E0801 | `main` mal formado |
 | E0901 | Tipo que no se puede saber (una lista vacía sin tipo, `Array.fill` sin el tipo escrito) |
 | E1101–E1106 | Módulos: no se encuentra, su nombre no es su ruta, algo que no es `pub`, ciclo, `main` fuera del archivo de entrada, nombre local que tapa un módulo |

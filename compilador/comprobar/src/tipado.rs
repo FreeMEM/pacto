@@ -1191,13 +1191,25 @@ impl<'p> Tipador<'p> {
             ExprK::Method { recv, nombre, args } => self.metodo(recv, nombre, args, esp, pos),
             ExprK::If { cond, then, els } => {
                 let c = self.expr(cond, Some(&TN::Bool), false, false);
-                let t = self.bloque(then, esp, consume, returning);
+                let mut t = self.bloque(then, esp, consume, returning);
                 let Some(els) = els else {
                     return self.mk(TK::Si(caja(c), t, None), TN::Unit, pos);
                 };
                 let esp2 = if esp.is_some() { esp.cloned() } else if t.ty != TN::Never { Some(t.ty.clone()) } else { None };
                 let mut eb = self.bloque(els, esp2.as_ref(), consume, returning);
-                let ty = if t.ty == TN::Never { eb.ty.clone() } else { t.ty.clone() };
+                // Con dos enteros distintos manda el que cabe a los dos: `if c { un_u8 } else { -1 }` en un I32 es I32.
+                let ty = match (&t.ty, &eb.ty) {
+                    (TN::Never, _) => eb.ty.clone(),
+                    (TN::Int(a), TN::Int(b)) => TN::Int(IntT::comun(*a, *b)),
+                    _ => t.ty.clone(),
+                };
+                if let Some(c1) = t.cola.take() {
+                    let c1 = self.coercer(*c1, &ty, then.pos);
+                    if c1.ty != TN::Never {
+                        t.ty = c1.ty.clone();
+                    }
+                    t.cola = Some(caja(c1));
+                }
                 if let Some(c2) = eb.cola.take() {
                     let c2 = self.coercer(*c2, &ty, els.pos);
                     eb.cola = Some(caja(c2));
@@ -1476,7 +1488,8 @@ impl<'p> Tipador<'p> {
         };
         let (esp_arg, ret): (Option<TN>, TN) = match nombre {
             "len" | "byte_len" => (None, TN::Int(U64)),
-            "con_cero" => (None, opt(TN::Text)),
+            "con_cero" | "utf8" => (None, opt(TN::Text)),
+            "bytes" => (None, lista(TN::Int(IntT { con_signo: false, bits: 8 }))),
             "es_nulo" | "is_empty" | "is_some" | "is_none" | "is_ok" | "is_err" => (None, TN::Bool),
             "push" => (Some(el.clone()), TN::Unit),
             "pop" => (None, opt(el.clone())),

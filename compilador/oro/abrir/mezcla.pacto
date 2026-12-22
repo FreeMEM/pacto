@@ -1,0 +1,30 @@
+module mezcla level 1
+
+type Bufer[T] { datos: Array[U8, 2], de: T, otro: List[T] }
+
+type Par[A, B] { primero: A, segundo: B }
+
+fn cambia[A, B](a: mut A, b: mut B) -> U64 { 1 }
+
+/// Dos campos del mismo registro, prestados a la vez.
+fn mete(l: mut List[U64], o: mut List[U64]) effects { alloc } {
+    l.push(1);
+    o.push(2);
+}
+
+fn main(out: Key[Console]) effects { console.print, alloc } {
+    let b = Bufer { datos: [1, 2], de: "x", otro: ["y"] };
+    out.print(b.datos[1]);
+    let Bufer { datos, de, otro: _ } = b;
+    out.print(datos[0]);
+    out.print(de);
+    let x: List[U64] = [];
+    let y: List[U64] = [];
+    let mut p = Par { primero: x, segundo: y };
+    mete(mut p.primero, mut p.segundo);
+    out.print(cambia(mut p.primero, mut p.segundo));
+    let Par { primero, segundo } = p;
+    out.print(primero.len() + segundo.len());
+    let t = "hola".bytes();
+    out.print(t.len());
+}

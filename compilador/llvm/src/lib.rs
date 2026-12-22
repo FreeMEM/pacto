@@ -151,6 +151,8 @@ declare void @pacto_fichero(i32, ptr, i64, ptr, i64)
 declare i32 @pacto_negada(ptr, i64)
 declare i32 @pacto_texto_con_cero(ptr, ptr)
 declare i32 @pacto_texto_de_c(ptr, ptr)
+declare void @pacto_texto_bytes(ptr, ptr)
+declare i32 @pacto_bytes_utf8(ptr, ptr)
 declare i32 @pacto_texto_de_c_n(ptr, i64, ptr)
 declare i32 @pacto_ruta_c(i32, ptr, ptr, ptr)
 @pacto.cero = private constant i64 0

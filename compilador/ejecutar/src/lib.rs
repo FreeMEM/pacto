@@ -457,18 +457,23 @@ impl<'p> Interprete<'p> {
         }
     }
 
+    /// Un valor para un sitio con tipo escrito. `Array.fill(x)` (0.2) son N copias de `x`, con N del tipo: un Array es
+    /// una lista aquí.
+    fn eval_para(&mut self, valor: &Expr, tipo: Option<&Tipo>, env: &mut Vec<Marco>) -> R<Valor> {
+        match (&valor.k, tipo) {
+            (ExprK::Method { recv, nombre: m, args }, Some(a)) if a.nombre == "Array" && m == "fill" && matches!(&recv.k, ExprK::Var(b) if b == "Array") => {
+                let x = self.eval(&args[0].expr, env)?;
+                let n: usize = a.args.get(1).and_then(|t| t.nombre.parse().ok()).unwrap_or(0);
+                Ok(lista((0..n).map(|_| x.copia()).collect()))
+            }
+            _ => self.eval(valor, env),
+        }
+    }
+
     fn exec(&mut self, s: &Stmt, env: &mut Vec<Marco>) -> R<()> {
         match s {
             Stmt::Let { nombre, ann, valor, pos, .. } => {
-                let mut v = match (&valor.k, ann) {
-                    // `Array.fill(x)` (0.2): N copias de `x`, con N del tipo escrito. Un Array es una lista aquí.
-                    (ExprK::Method { recv, nombre: m, args }, Some(a)) if a.nombre == "Array" && m == "fill" && matches!(&recv.k, ExprK::Var(b) if b == "Array") => {
-                        let x = self.eval(&args[0].expr, env)?;
-                        let n: usize = a.args.get(1).and_then(|t| t.nombre.parse().ok()).unwrap_or(0);
-                        lista((0..n).map(|_| x.copia()).collect())
-                    }
-                    _ => self.eval(valor, env)?,
-                };
+                let mut v = self.eval_para(valor, ann.as_ref(), env)?;
                 if matches!(valor.k, ExprK::Field { .. } | ExprK::Index { .. }) {
                     v = v.copia();
                 }
@@ -634,8 +639,9 @@ impl<'p> Interprete<'p> {
                 };
                 let mut vals: HashMap<&str, Valor> = HashMap::new();
                 for (fname, fe, _) in campos {
-                    let v = self.eval(fe, env)?;
-                    let t = rec.campos.iter().find(|c| &c.nombre == fname).map(|c| c.tipo.nombre.clone());
+                    let tipo = rec.campos.iter().find(|c| &c.nombre == fname).map(|c| &c.tipo);
+                    let v = self.eval_para(fe, tipo, env)?;
+                    let t = tipo.map(|t| t.nombre.clone());
                     let v = self.a_tipo(t.as_deref(), v);
                     self.check_value(t.as_deref(), &v, fe.pos)?;
                     vals.insert(fname, v);
@@ -951,6 +957,12 @@ impl<'p> Interprete<'p> {
             "copy" => r.copia(),
             "len" => Valor::Int(largo(&r)),
             "byte_len" => Valor::Int(texto(&r).len() as i128),
+            "bytes" => lista(texto(&r).bytes().map(|b| Valor::Int(b as i128)).collect()),
+            "utf8" => {
+                let Valor::List(l) = &r else { return Ok(none()) };
+                let b: Vec<u8> = l.borrow().iter().map(|x| if let Valor::Int(n) = x { *n as u8 } else { 0 }).collect();
+                String::from_utf8(b).map(|s| some(Valor::Str(s))).unwrap_or_else(|_| none())
+            }
             "is_empty" => Valor::Bool(largo(&r) == 0),
             "take" => {
                 self.set(&lugar, none())?;

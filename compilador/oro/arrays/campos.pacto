@@ -1,0 +1,35 @@
+module oro.arrays.campos level 1
+
+// Dos campos de un registro se prestan a la vez, y un Array va dentro de un registro.
+
+type Canal { vol: I32, pos: U64, nombre: Text }
+type Estado { canales: List[Canal], datos: List[I16], t: Array[I32, 4], fila: U32 }
+
+
+fn sube(c: mut Canal, d: ref List[I16]) {
+    c.vol += d[0];
+}
+
+fn toca(e: mut Estado, i: U64) {
+    e.canales[i].vol = e.canales[i].vol + 1;
+    e.canales[i].pos +%= 5;
+    e.t[2] += 1;
+    sube(mut e.canales[i], ref e.datos);
+    let v = e.canales[i].vol;
+    e.canales[i].vol = if v > 64 { 64 } else { v };
+}
+
+fn main(c: Key[Console]) effects { console.print, alloc } {
+    let mut e = Estado { canales: [], datos: [5, 6], t: Array.fill(0), fila: 0 };
+    for i in 0..4 { e.canales.push(Canal { vol: 0, pos: 0, nombre: "c" + i.to_text() }); }
+    toca(mut e, 2);
+    toca(mut e, 2);
+    c.print(e.canales[2].vol);
+    c.print(e.canales[2].nombre);
+    c.print(e.t[2]);
+    let x: F32 = 0.5;
+    let y = x * e.fila.to_f32() + 1.0;
+    c.print(y);
+    let e2 = Estado { canales: [], datos: [], t: [1, 2, 3, 4], fila: 1 };
+    c.print(e2.t[3]);
+}

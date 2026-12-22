@@ -657,6 +657,17 @@ impl F<'_, '_> {
                 let p = self.ptr_op(&ops[0]);
                 self.texto_opt(&format!("pacto_texto_con_cero(ptr {p}"), dest)
             }
+            // Una lista de bytes y un texto son lo mismo en memoria: basta con copiar (y mirar que sea UTF-8).
+            "m.bytes" => {
+                let p = self.ptr_op(&ops[0]);
+                let o = self.c.alloca("%vec");
+                self.c.i(format!("call void @pacto_texto_bytes(ptr {p}, ptr {o})"));
+                self.c.load("%vec", &o)
+            }
+            "m.utf8" => {
+                let p = self.ptr_op(&ops[0]);
+                self.texto_opt(&format!("pacto_bytes_utf8(ptr {p}"), dest)
+            }
             "m.de_c" => {
                 let v = self.op(&ops[0]);
                 self.texto_opt(&format!("pacto_texto_de_c(ptr {v}"), dest)
