@@ -365,7 +365,10 @@ impl<'a> Comprobador<'a> {
             self.expect_type(&bool_t(), &rt, der.pos, &w);
             return bool_t();
         }
-        if self.pide_param(&lt, &format!("'{op}'"), izq.pos) || self.pide_param(&rt, &format!("'{op}'"), der.pos) {
+        // Dos valores de un mismo `T: Ord` se comparan; el resto de tipos se mira debajo.
+        let comparable = ["==", "!=", "<", "<=", ">", ">="].contains(&op) && self.es_ordenable(&lt) && self.es_ordenable(&rt);
+        if comparable {
+        } else if self.pide_param(&lt, &format!("'{op}'"), izq.pos) || self.pide_param(&rt, &format!("'{op}'"), der.pos) {
             return if ["==", "!=", "<", "<=", ">", ">="].contains(&op) { bool_t() } else { None };
         }
         if ["==", "!=", "<", "<=", ">", ">="].contains(&op) {
@@ -670,6 +673,7 @@ impl<'a> Comprobador<'a> {
             self.check_disjoint(name, args);
             self.check_solucion(&f.tipos, &sol, pos);
             self.check_se_copian(f, &sol, pos);
+            self.check_se_ordenan(f, &sol, pos);
             self.check_cierre_generico(f, &sol, pos);
             return sustituir(&Some(from_node(&f.ret)), &f.tipos, &sol);
         }

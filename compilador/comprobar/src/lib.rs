@@ -106,6 +106,8 @@ pub(crate) struct Comprobador<'a> {
     pub descartados: HashSet<Pos>,
     /// De esos, los que se copian (`T: Copy`).
     pub se_copian: &'a [String],
+    /// Los que se ordenan (`T: Ord`).
+    pub se_ordenan: &'a [String],
     /// Los que son un tamaño (`N: Size`).
     pub tamanos: &'a [String],
     pub ctx: Option<FnCtx>,
@@ -133,6 +135,7 @@ impl<'a> Comprobador<'a> {
             tipos: &[],
             descartados: HashSet::new(),
             se_copian: &[],
+            se_ordenan: &[],
             tamanos: &[],
             ctx: None,
             uids: 0,
@@ -238,9 +241,11 @@ impl<'a> Comprobador<'a> {
             match it {
                 Item::Fn(f) => {
                     self.se_copian = &f.se_copian;
+                    self.se_ordenan = &f.se_ordenan;
                     self.tamanos = &f.tamanos;
                     self.check_fn(f);
                     self.se_copian = &[];
+                    self.se_ordenan = &[];
                     self.tamanos = &[];
                 }
                 Item::Externa(x) => self.check_externa(x),

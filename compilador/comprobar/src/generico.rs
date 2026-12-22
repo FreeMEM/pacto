@@ -7,6 +7,7 @@
 //! - E1401: un parámetro de tipo repetido, que no se usa o que se llama como otro tipo.
 //! - E1402: una operación que no vale para cualquier tipo.
 //! - E1404: un tipo que no se copia donde la función pide `T: Copy`.
+//! - E1405: un tipo que no se ordena donde pide `T: Ord`.
 
 use crate::tipos::*;
 use crate::Comprobador;
@@ -130,6 +131,27 @@ impl<'a> Comprobador<'a> {
                 Arreglo::nuevo("otro_tipo", "dale un número, un Bool o una enumeración sin datos")
             };
             self.err_con("E1404", "tipo_que_no_se_copia", format!("'{}' pide un {n} que se copie solo, y {} no se copia", f.nombre, rep(&t)), pos, vec![arreglo]);
+        }
+    }
+
+    /// ¿Se compara con `<`? Los números, los textos y los `T: Ord`.
+    pub(crate) fn es_ordenable(&self, t: &T) -> bool {
+        self.base_of(t).is_none_or(|b| es_numero(&b.name) || es_lit(&b) || b.name == "Text" || (b.args.is_empty() && self.se_ordenan.contains(&b.name)))
+    }
+
+    /// E1405, en la llamada: `fn f[T: Ord]` solo recibe tipos que se ordenan.
+    pub(crate) fn check_se_ordenan(&mut self, f: &Funcion, sol: &Solucion, pos: Pos) {
+        for n in &f.se_ordenan {
+            let t = sol.get(n).cloned().flatten();
+            if self.es_ordenable(&t) {
+                continue;
+            }
+            let arreglo = if self.es_param(&t) {
+                Arreglo::nuevo("pedir_orden", format!("escribe '{}: Ord' en la firma de la función que llama", rep(&t)))
+            } else {
+                Arreglo::nuevo("otro_tipo", "dale un número o un Text")
+            };
+            self.err_con("E1405", "tipo_que_no_se_ordena", format!("'{}' pide un {n} que se ordene, y {} no se ordena", f.nombre, rep(&t)), pos, vec![arreglo]);
         }
     }
 

@@ -37,6 +37,12 @@ La sesión que hace los programas de medios la necesita más que los tamaños: s
 
 - [ ] `type Buf[T: Copy, N: Size] { datos: Array[T, N] }`, para un búfer circular en la pila. Cuando un programa lo pida.
 
-## F8.3b: sumar y comparar un `T`
+## F8.3b: `T: Ord` (hecha)
 
-Lleva su propio diseño.
+- [x] `fn f[T: Ord]` y `fn f[T: Copy + Ord]`; E1405 en la llamada.
+- [x] Pruebas: `oro/genericos/orden.pacto` y `oro/genericos-mal/{e1405_orden,e0001_tamano_y}.pacto`.
+
+## F8.3c: `T: Num`
+
+- [ ] Que el intérprete sepa qué es cada `T` en cada llamada (hoy no, y no vería un desbordamiento).
+- [ ] `+`, `-`, `*`, `/` y los literales dentro de la genérica.

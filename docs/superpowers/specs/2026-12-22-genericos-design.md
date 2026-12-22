@@ -1,6 +1,6 @@
 # Genéricos de usuario: diseño (F8)
 
-Fecha: 2026-12-22. Estado: F8.1 hecha, F8.2 en las funciones, y de F8.3, `T: Copy`; el resto, propuesto. Sale del commit `e6231a7` de F7.1 (`2026-12-22-bibliotecas-externas-design.md`), así que su PR va apilado sobre el de F7.1.
+Fecha: 2026-12-22. Estado: F8.1 hecha, F8.2 en las funciones, y de F8.3, `T: Copy` y `T: Ord`; el resto, propuesto. Sale del commit `e6231a7` de F7.1 (`2026-12-22-bibliotecas-externas-design.md`), así que su PR va apilado sobre el de F7.1.
 
 Hoy solo son genéricos los tipos del sistema: `List`, `Array`, `Option`, `Result`. Un programa que necesita una cola de sonidos y otra de imágenes escribe la cola dos veces. Fases, cada una en su rama y su PR:
 
@@ -82,6 +82,21 @@ Va antes que los tamaños porque es lo que piden los programas de audio y vídeo
 - Una genérica que llama a otra que pide `Copy` tiene que pedirlo también (E1404).
 - Solo en funciones. En un `type` o un `enum` es E0001: habría que mirarlo en cada sitio donde se nombra el tipo. Hará falta para un búfer con un `Array[T, N]` dentro, con F8.2.
 
+### `T: Ord` (F8.3, segunda condición)
+
+```
+fn ordena[T: Copy + Ord](l: mut List[T]) { … if l[i] > l[m] { … } }
+```
+
+- `Ord` pide un número (también refinado) o un `Text` (E1405 en la llamada). Da `==`, `!=`, `<`, `<=`, `>` y `>=` entre dos valores del mismo `T`; con otro tipo o con un literal, E0707.
+- No implica `Copy`: se escriben las dos, `T: Copy + Ord`. Sin `Copy` se comparan los elementos de una lista sin sacarlos.
+- Con decimales, `NaN` no es mayor ni menor que nada: una lista que lo lleve no queda ordenada. Es lo que ya pasa sin genéricos.
+- No se comparan listas ni registros con un `T` dentro (E1402).
+
+### Por qué no `T: Num`
+
+Sumar un `T` necesita saber su tipo para avisar del desbordamiento (R0003) y para redondear a `F32`. Lo compilado lo sabe, porque cada copia tiene el suyo. El intérprete no: sumaría dos `U8` hasta 300 sin decir nada, y `pacto run` y `pacto build` darían resultados distintos. Antes hay que llevar al intérprete lo que es cada `T` en cada llamada. El camino corto: ya pide al tipado el tipo de las operaciones de bits (`tipado::tipos_de_operaciones`), aunque por posición, y en una genérica la misma posición tiene un tipo en cada copia.
+
 ### Errores nuevos
 
 | Código | Cuándo |
@@ -90,6 +105,7 @@ Va antes que los tamaños porque es lo que piden los programas de audio y vídeo
 | E1402 | Operación que `T` no permite |
 | E1403 | Copias sin fin |
 | E1404 | Un tipo que no se copia donde se pide `T: Copy` |
+| E1405 | Un tipo que no se ordena donde se pide `T: Ord` |
 
 Un número equivocado de argumentos de tipo sigue siendo E0702, como en `List`.
 

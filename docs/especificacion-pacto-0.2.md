@@ -119,6 +119,7 @@ type Percent = U32 where value <= 100
   - Al llamar o al construir no se escriben: se deducen de los valores y, si no basta, del tipo que se espera (`let c: Cola[F32] = vacia();`).
   - Un `T` se mueve, se presta y se guarda; no se copia, ni se compara, ni se opera, ni se escribe (E1402). La función se comprueba una vez, donde se define.
   - `fn llena[T: Copy](n: U64, v: T)` pide un tipo que se copia solo; dentro, ese `T` se copia. Con otro tipo, E1404. Solo en funciones.
+  - `fn ordena[T: Copy + Ord](l: mut List[T])` pide además que se ordene: un número o un `Text` (E1405). Dentro, dos `T` se comparan con `==`, `<` y los demás.
   - `fn suma[N: Size](a: ref Array[I64, N])` vale para un `Array` de cualquier tamaño. `N` sale de un parámetro (E1401) y dentro es un `U64` que no cambia. Solo en funciones.
   - Dentro de un genérico no se convierten números: `Par[U8, Text]` no es `Par[U64, Text]` (E0707). Un literal entero toma el tipo si cabe; uno con decimales es `F64`.
   - Un `T` no puede ser una llave (E0302). Si es un recurso de C y la función se lo queda, las dos declaran `extern`.
@@ -421,7 +422,7 @@ error[E0201] 'print' sobre una llave Console usa el efecto 'console.print', que 
 | E1101–E1106 | Módulos: no se encuentra, su nombre no es su ruta, algo que no es `pub`, ciclo, `main` fuera del archivo de entrada, nombre local que tapa un módulo |
 | E1201–E1204 | `par for`: cambiar algo de fuera, usar una posición que no es la de la vuelta, un efecto de fuera, salir del bucle |
 | E1301–E1307 | Código de fuera: llamada sin `unsafe`, tipo que no cruza, `CPtr` que se escapa, declaración distinta de la cabecera, biblioteca sin declarar o que no se encuentra, no disponible para ese destino, `unsafe` sin motivo |
-| E1401–E1404 | Genéricos: un parámetro de tipo repetido, sin usar o con el nombre de otro tipo; una operación que `T` no permite; copias sin fin (solo `pacto build`); un tipo que no se copia donde se pide `T: Copy` |
+| E1401–E1405 | Genéricos: un parámetro de tipo repetido, sin usar o con el nombre de otro tipo; una operación que `T` no permite; copias sin fin (solo `pacto build`); un tipo que no se copia o no se ordena donde se pide `T: Copy` o `T: Ord` |
 | W0201 | Avisos: efecto declarado que no se usa (W0201), función pública sin documentación (W0301) |
 | R0001–R0009 | En ejecución: `requires`, `ensures`, desbordamiento, índice fuera, división por cero, tipo refinado, llave denegada o ampliada, tipos incompatibles, recursión demasiado honda (más de 2000 llamadas anidadas) |
 | R0010, R0011 | En ejecución: pasó del límite de tiempo pedido; C dio un puntero nulo donde se declaró que no podía |
@@ -513,7 +514,8 @@ fn         = "fn" IDENT [ "[" ( REGION | tparam ) { "," ( REGION | tparam ) } "]
 param      = IDENT ":" [ ( "ref" | "mut" ) [ "[" REGION "]" ] ] type ;
 effect     = IDENT [ "." IDENT ] ;                 (* alloc, console.print *)
                                                    (* entre corchetes, las regiones y luego los parámetros de tipo *)
-tparam     = IDENT [ ":" ( "Copy" | "Size" ) ] ;
+tparam     = IDENT [ ":" ( "Size" | cond { "+" cond } ) ] ;
+cond       = "Copy" | "Ord" ;
 params     = "[" IDENT { "," IDENT } "]" ;
 record     = "type" IDENT [ params ] "{" [ field { "," field } [ "," ] ] "}" ;
 refined    = "type" IDENT "=" type "where" expr ;
@@ -688,7 +690,7 @@ pacto modelo  programa.pacto [--comprobaciones]
 
 Límites conocidos:
 
-- **Genéricos con una sola condición, `Copy`.** No se puede pedir que un `T` se sume o se compare, ni poner `Copy` o un tamaño (`N: Size`) en un `type`. Tampoco hay rasgos ni paquetes: los módulos de un programa están en su carpeta.
+- **Genéricos con dos condiciones, `Copy` y `Ord`.** No se puede pedir que un `T` se sume, ni poner `Copy` o un tamaño (`N: Size`) en un `type`. Tampoco hay rasgos ni paquetes: los módulos de un programa están en su carpeta.
 - **El patio de juegos** solo tiene un archivo.
 - **Niveles 2 y 3** se aceptan pero funcionan como el 1.
 - **Sin `pacto fmt`.** El formato canónico está por hacer.
