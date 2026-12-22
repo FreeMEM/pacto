@@ -161,14 +161,20 @@ fn limita(x: I32, a: I32, b: I32) -> I32 {
 
 /// Los valores por segundo de una nota (0 a 119; 60 es el do central).
 fn hz_de(m: ref Modulo, nota: I32, central: U32) -> F64 {
-    if m.es_s3m {
+    if m.enteros {
         // Scream Tracker saca un periodo entero de su tabla.
         let t: Array[I32, 12] = [1712, 1616, 1524, 1440, 1356, 1280, 1208, 1140, 1076, 1016, 960, 907];
         let n = if nota < 12 { 0 } else { nota - 12 };
         let c: I64 = if central == 0 { 8363 } else { central };
         let p: I64 = ((8363 * 16 * t[n % 12]) >> (n / 12)) / c;
         if p <= 0 { return 0.0; }
-        return 14317056.0 / p.to_f64();
+        return 14317456.0 / p.to_f64();
+    }
+    if m.modplug {
+        // ModPlug saca la nota de la tabla de Scream Tracker aunque luego deslice en línea recta.
+        let t: Array[I32, 12] = [1712, 1616, 1524, 1440, 1356, 1280, 1208, 1140, 1076, 1016, 960, 907];
+        let n = if nota < 0 { 0 } else { nota };
+        return central.to_f64() * 1712.0 / t[n % 12].to_f64() * mates.dos_a((n / 12 - 5).to_f64());
     }
     central.to_f64() * mates.dos_a((nota - 60).to_f64() / 12.0)
 }
@@ -177,11 +183,19 @@ fn hz_de(m: ref Modulo, nota: I32, central: U32) -> F64 {
 fn mueve(m: ref Modulo, hz: F64, cuanto: I32) -> F64 {
     if hz <= 0.0 or cuanto == 0 { return hz; }
     if m.lineal { return hz * mates.dos_a(cuanto.to_f64() / 768.0); }
-    let mut p = 14317056.0 / hz;
-    if m.es_s3m { p = mates.redondea(p).to_f64(); }
+    let mut p = 14317456.0 / hz;
+    if m.enteros { p = mates.redondea(p).to_f64(); }
     p -= cuanto.to_f64();
-    if p < 1.0 { return if m.es_s3m { 0.0 } else { 14317056.0 }; }
-    14317056.0 / p
+    if p < 1.0 { return if m.es_s3m { 0.0 } else { 14317456.0 }; }
+    14317456.0 / p
+}
+
+/// Una onda como las de Impulse Tracker: solo el seno y el azar bajan de cero.
+fn onda_it(seno: ref List[I32], clase: I32, pos: I32) -> I32 {
+    let p = pos & 255;
+    if clase & 3 == 1 { return 64 - (p + 1) / 2; }
+    if clase & 3 == 2 { return if p < 128 { 64 } else { 0 }; }
+    onda(ref seno, clase, pos)
 }
 
 /// Una onda de vibrato: de -64 a 64. `pos` va de 0 a 255.
@@ -189,8 +203,8 @@ fn onda(seno: ref List[I32], clase: I32, pos: I32) -> I32 {
     let p = pos & 255;
     let c = clase & 3;
     if c == 0 { return seno[p]; }
-    if c == 1 { return 64 - (p + 1) / 2; }
-    if c == 2 { return if p < 128 { 64 } else { 0 }; }
+    if c == 1 { return if p < 128 { -p / 2 } else { (256 - p) / 2 }; }
+    if c == 2 { return if p < 128 { 64 } else { -64 }; }
     // Al azar: basta con que lo parezca.
     ((p * 73 + 41) * 37 & 127) - 64
 }
@@ -292,7 +306,8 @@ fn empieza_nota(m: ref Modulo, n: mut Nota, c: mut Canal, i: U64, nota: I32, s: 
     estrena(ref m, mut n, otra);
     n.corte = 127;
     n.reson = 0;
-    if c.vib_onda < 4 { c.vib_pos = 0; }
+    // ModPlug empieza en lo más hondo de la onda.
+    if c.vib_onda < 4 { c.vib_pos = if m.modplug and not m.viejo { 64 } else { 0 }; }
     if c.tre_onda < 4 { c.tre_pos = 0; }
     n.pan = c.pan;
     if m.con_instrumentos and iv > 0 {
@@ -351,7 +366,14 @@ fn toca(m: ref Modulo, e: mut Estado, i: U64) {
                 voces.empieza_sostenida(mut e.notas[i].voz, ref m.muestras[s - 1], 0);
                 estrena(ref m, mut e.notas[i], true);
             } else {
-                if ci > 0 and e.notas[i].suelta { estrena(ref m, mut e.notas[i], true); }
+                if ci > 0 and e.notas[i].suelta {
+                    // Vuelve a estar pulsada; las curvas siguen por donde iban, salvo con el Gxx compatible.
+                    let ev = e.notas[i].ev;
+                    let ep = e.notas[i].ep;
+                    let et = e.notas[i].et;
+                    estrena(ref m, mut e.notas[i], true);
+                    if not m.compat_g { e.notas[i].ev = ev; e.notas[i].ep = ep; e.notas[i].et = et; }
+                }
             }
         } else {
             aparta(ref m, mut e, i, nota, s, iv);
@@ -376,11 +398,20 @@ fn baja_vol(vol: I32, x: I32, primero: Bool, rapidos: Bool, tope: I32) -> I32 {
     vol
 }
 
-fn vibra(m: ref Modulo, c: mut Canal, seno: ref List[I32]) {
-    // Impulse Tracker empieza subiendo; con los efectos de antes, bajando y el doble de hondo.
+fn vibra(m: ref Modulo, c: mut Canal, seno: ref List[I32], primero: Bool) {
+    // Con los efectos de antes, el doble de hondo.
     let hondo = if c.vib_fina { c.m_vib_p } else { c.m_vib_p * 4 };
+    if not m.es_s3m and not m.modplug {
+        // Impulse Tracker avanza antes de mirar la onda, y empieza subiendo.
+        if not primero or not m.viejo { c.vib_pos = (c.vib_pos + c.m_vib_v * 4) & 255; }
+        let o = onda_it(ref seno, c.vib_onda, c.vib_pos);
+        c.d_tono += if m.viejo { -o * hondo / 32 } else { o * hondo / 64 };
+        return ();
+    }
     let o = onda(ref seno, c.vib_onda, c.vib_pos);
-    c.d_tono += if m.viejo { -(o * hondo) / 32 } else { o * hondo / 64 };
+    c.d_tono -= if m.viejo { o * hondo / 32 } else { o * hondo / 64 };
+    // Los efectos de antes no avanzan en el primer tic de la fila.
+    if primero and m.viejo { return (); }
     c.vib_pos = (c.vib_pos + c.m_vib_v * 4) & 255;
 }
 
@@ -433,7 +464,7 @@ fn efectos(m: ref Modulo, c: mut Canal, n: mut Nota, seno: ref List[I32], tic: I
             let t: Array[I32, 10] = [0, 1, 4, 8, 16, 32, 64, 96, 128, 255];
             if v > 193 { if m.compat_g { c.m_g = t[v - 193]; } else { c.m_g = t[v - 193]; c.m_tono = c.m_g; } }
         }
-        if v >= 203 and v <= 212 and v > 203 { c.m_vib_p = v - 203; c.vib_fina = false; }
+        if v >= 203 and v <= 212 and v > 203 { if m.modplug { c.m_vib_v = v - 203; } else { c.m_vib_p = v - 203; c.vib_fina = false; } }
     } else {
         if v >= 85 and v <= 94 { n.vol = limita(n.vol + c.m_cvol, 0, 64); }
         if v >= 95 and v <= 104 { n.vol = limita(n.vol - c.m_cvol, 0, 64); }
@@ -441,7 +472,7 @@ fn efectos(m: ref Modulo, c: mut Canal, n: mut Nota, seno: ref List[I32], tic: I
         if v >= 115 and v <= 124 { n.hz = mueve(ref m, n.hz, c.m_tono * 4); }
         if v >= 193 and v <= 202 { let g = if m.compat_g { c.m_g } else { c.m_tono }; hacia_la_nota(ref m, mut c, mut n, g); }
     }
-    if v >= 203 and v <= 212 and (not primero or not m.viejo) { vibra(ref m, mut c, ref seno); }
+    if v >= 203 and v <= 212 { vibra(ref m, mut c, ref seno, primero); }
 
     // D, K y L: volumen.
     if ef == 4 or ef == 11 or ef == 12 {
@@ -475,7 +506,7 @@ fn efectos(m: ref Modulo, c: mut Canal, n: mut Nota, seno: ref List[I32], tic: I
             c.vib_fina = ef == 21;
         }
     }
-    if (ef == 8 or ef == 21 or ef == 11) and (not primero or not m.viejo) { vibra(ref m, mut c, ref seno); }
+    if ef == 8 or ef == 21 or ef == 11 { vibra(ref m, mut c, ref seno, primero); }
     if ef == 9 {
         if primero { c.m_tremor = recuerda(ref m, ref c, c.m_tremor); }
         let mut on = c.m_tremor >> 4;
@@ -530,10 +561,8 @@ fn efectos(m: ref Modulo, c: mut Canal, n: mut Nota, seno: ref List[I32], tic: I
             if x >> 4 > 0 { c.m_tre_v = x >> 4; }
             if x & 15 > 0 { c.m_tre_p = x & 15; }
         }
-        if not primero or not m.viejo {
-            c.d_vol = onda(ref seno, c.tre_onda, c.tre_pos) * c.m_tre_p / 32;
-            c.tre_pos = (c.tre_pos + c.m_tre_v * 4) & 255;
-        }
+        c.d_vol = onda(ref seno, c.tre_onda, c.tre_pos) * c.m_tre_p / 32;
+        if not primero or not m.viejo { c.tre_pos = (c.tre_pos + c.m_tre_v * 4) & 255; }
     }
     if ef == 24 and primero {
         if m.es_s3m {
@@ -649,8 +678,11 @@ fn afina(m: ref Modulo, n: mut Nota, c: ref Canal, delante: Bool, seno: ref List
         voces.filtro(mut n.voz, n.corte, mueve_corte, n.reson, salida);
     }
     if mu.vib[1] > 0 {
-        n.av_amp = limita(n.av_amp + mu.vib[2], 0, mu.vib[1] * 256);
-        let o = onda(ref seno, mu.vib[3], n.av_pos);
+        let entra = if m.modplug { mu.vib[2] * 2 } else { mu.vib[2] };
+        n.av_amp = limita(n.av_amp + entra, 0, mu.vib[1] * 256);
+        // El de ModPlug empieza bajando, salvo la rampa.
+        let lado: I32 = if mu.vib[3] == 1 { 1 } else { -1 };
+        let o = if m.modplug { onda(ref seno, mu.vib[3], n.av_pos) * lado } else { onda_it(ref seno, mu.vib[3], n.av_pos) };
         n.av_pos = (n.av_pos + mu.vib[0]) & 255;
         hz = hz * mates.dos_a((o * (n.av_amp / 256)).to_f64() / 64.0 / 768.0);
     }
