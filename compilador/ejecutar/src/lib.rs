@@ -85,7 +85,7 @@ pub struct Interprete<'p> {
     tipos_op: Option<HashMap<Pos, IntT>>,
     /// Con alguna función `T: Num` (F8), qué copia es cada función de `fn_stack`: sin saber qué es `T` no se vería un
     /// desbordamiento. `None` si el programa no las tiene.
-    copias: Option<HashMap<String, Rc<Copia>>>,
+    copias: Option<Result<HashMap<String, Rc<Copia>>, Vec<Diag>>>,
     copia: Vec<Option<Rc<Copia>>>,
 }
 
@@ -137,7 +137,7 @@ impl<'p> Interprete<'p> {
             hasta: limite.map(|s| Instant::now() + Duration::from_secs_f64(s.max(0.0))),
             tipos_op: None,
             copias: prog.items.iter().any(|i| matches!(i, Item::Fn(f) if !f.numeros.is_empty()))
-                .then(|| pacto_comprobar::tipado::tipar(prog).map(|t| pacto_comprobar::tipado::copias(&t)).unwrap_or_default()),
+                .then(|| pacto_comprobar::tipado::tipar(prog).map(|t| pacto_comprobar::tipado::copias(&t))),
             copia: vec![],
         }
     }
@@ -243,7 +243,7 @@ impl<'p> Interprete<'p> {
             self.check_value(Some(&r.base.nombre), v, pos)?;
             let mut env = vec![Marco::default()];
             env[0].vars.insert("value".into(), Lugar::Celda(celda(v.clone())));
-            let c = self.copias.as_ref().and_then(|c| c.get("").cloned());
+            let c = self.copias.as_ref().and_then(|c| c.as_ref().ok()?.get("").cloned());
             self.copia.push(c);
             let cumple = self.eval(&r.pred, &mut env)?.verdad();
             self.copia.pop();
@@ -260,6 +260,10 @@ impl<'p> Interprete<'p> {
         let Some(main) = self.fns.get("main").copied() else {
             return Err(Diag::nuevo("E0801", "main", "el programa no tiene fn main", Pos::default()));
         };
+        // Sin los tipos no se sabría con qué números se llama a cada `T: Num`: lo mismo que diría `pacto build`.
+        if let Some(Err(e)) = &self.copias && let Some(d) = e.first() {
+            return Err(d.clone());
+        }
         let mut args = Vec::new();
         for p in &main.params {
             let kind = p.tipo.args[0].nombre.clone();
@@ -292,13 +296,10 @@ impl<'p> Interprete<'p> {
             args.insert(p.nombre.clone(), json!({"modo": p.modo.as_str(), "valor": self.label(&v)}));
         }
         self.emit("llamada", vec![("fn", json!(f.nombre)), ("desde", json!(caller)), ("args", Value::Object(args))]);
-        if let Some(todas) = &self.copias {
+        if let Some(Ok(todas)) = &self.copias {
             // A quién se llama lo dice la copia de quien llama; las que no son genéricas se llaman por su nombre.
             let n = self.copia.last().and_then(|c| c.as_ref()?.llamadas.get(&pos)).filter(|_| !f.tipos.is_empty()).unwrap_or(&f.nombre);
             let c = todas.get(n).cloned();
-            if c.is_none() && !f.numeros.is_empty() {
-                return Err(self.trap("R0099", "interno", format!("no se sabe con qué números se llama a '{}'; pacto build dice por qué", f.nombre), pos));
-            }
             self.copia.push(c);
         }
         self.fn_stack.push(f.nombre.clone());
