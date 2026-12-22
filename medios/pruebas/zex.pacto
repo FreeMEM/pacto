@@ -1,0 +1,40 @@
+module medios.pruebas.zex level 1
+
+use medios.maquinas.z80
+use medios.bytes
+
+// Pasa un programa de CP/M por el Z80: sirve para ZEXDOC y ZEXALL, los exámenes del procesador. Pide el fichero.
+
+fn main(c: Key[Console], leer: Key[FsRead]) -> Result[(), Text] effects { console.print, console.read, fs.read, alloc } {
+    match leer.read_bytes(c.read_line().unwrap_or("")) {
+        Err(e) => Err(e.to_text()),
+        Ok(d) => {
+            let mut b = z80.bus();
+            let mut p = z80.nueva();
+            for i in 0..d.len() { b.ram[256 + i] = d[i]; }
+            z80.pon16(mut b, 6, 61440);
+            z80.pon(mut b, 5, 201);
+            p.pc = 256;
+            let mut linea: List[U8] = [];
+            while p.pc != 0 {
+                if p.pc == 5 {
+                    let mut a = z80.par(ref p, 1);
+                    if p.r[1] == 2 { linea.push(p.r[3]); }
+                    if p.r[1] == 9 {
+                        while z80.lee(ref b, a) != 36 { linea.push(z80.lee(ref b, a)); a += 1; }
+                    }
+                    if linea.len() > 0 and linea[linea.len() - 1] == 10 {
+                        let t = bytes.texto(ref linea, 0, linea.len());
+                        c.print(t.trim());
+                        linea = [];
+                    }
+                }
+                z80.paso(mut p, mut b);
+            }
+            let t = bytes.texto(ref linea, 0, linea.len());
+            c.print(t.trim());
+            c.print(p.t);
+            Ok(())
+        },
+    }
+}
