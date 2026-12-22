@@ -1,0 +1,39 @@
+module medios.pitido level 1
+
+use bibliotecas.sdl
+
+/// Prueba de SDL: un segundo de un tono de 440 Hz y una ventana con un degradado.
+
+fn onda(f: U64, n: U64) -> List[I16] effects { alloc } {
+    let mut m: List[I16] = [];
+    for i in 0..n {
+        // Una onda cuadrada suave: dos niveles.
+        let v: I16 = if (i * f * 2 / 48000) & 1 == 0 { 3000 } else { -3000 };
+        m.push(v);
+        m.push(v);
+    }
+    m
+}
+
+fn main(c: Key[Console], reloj: Key[Clock]) -> Result[(), Text] effects { extern, console.print, alloc, clock.read } {
+    let v = sdl.abrir_ventana(ref "Pitido", 640, 360)?;
+    let s = sdl.abrir_sonido(48000, 2)?;
+    let m = onda(440, 48000);
+    let _a = sdl.poner(ref s, ref m);
+    c.print(sdl.pendientes(ref s));
+    let _b = sdl.sonar(ref s, true);
+    let mut px: List[U32] = [];
+    for y in 0..360 {
+        for x in 0..640 { px.push(4278190080 | (x * 255 / 640) << 16 | (y * 255 / 360) << 8 | 64); }
+    }
+    let t0 = sdl.ahora();
+    while sdl.ahora() - t0 < 1000 {
+        match sdl.evento(ref v, 10) {
+            Some(sdl.Evento.Cerrar) => { return Ok(()); },
+            _ => (),
+        }
+        c.print(sdl.ensenar(ref v, ref px, 640, 360));
+    }
+    c.print(sdl.pendientes(ref s));
+    Ok(())
+}

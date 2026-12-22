@@ -37,6 +37,9 @@ fn metodo_valor(n: &str) -> Option<(Option<&'static [&'static str]>, usize, bool
         "to_text" | "copy" => (None, 0, false),
         // `len` cuenta caracteres; esto, los bytes en UTF-8.
         "byte_len" => (Some(&["Text"]), 0, false),
+        // Un texto en sus bytes de UTF-8, y al revés (None si no lo son).
+        "bytes" => (Some(&["Text"]), 0, false),
+        "utf8" => (Some(&["List"]), 0, false),
         // Para hablar con C (F7).
         "con_cero" => (Some(&["Text"]), 0, false),
         "es_nulo" => (Some(&["CPtr"]), 0, false),
@@ -55,7 +58,8 @@ pub(crate) const VISTAS: &[&str] = &["lines", "split", "trim"];
 fn ret_metodo(n: &str, r: &T, a: &[T]) -> T {
     match n {
         "len" | "byte_len" => Some(ty("U64")),
-        "con_cero" => Some(ty_args("Option", vec![text_t()])),
+        "bytes" => Some(ty_args("List", vec![Some(ty("U8"))])),
+        "con_cero" | "utf8" => Some(ty_args("Option", vec![text_t()])),
         "is_empty" | "es_nulo" | "contains" | "starts_with" | "is_some" | "is_none" | "is_ok" | "is_err" => bool_t(),
         "push" => Some(ty("()")),
         "pop" | "get" => Some(ty_args("Option", vec![elem(r)])),
@@ -210,6 +214,11 @@ impl<'a> Comprobador<'a> {
                 } else {
                     after_then.union(&after_else).copied().collect()
                 };
+                if let Some(b) = els
+                    && consume && !d1 && !d2 && !self.descartados.contains(&e.pos) {
+                        let pos = b.cola.as_ref().map_or(b.pos, |c| c.pos);
+                        self.check_rama(&t1, &t2, pos);
+                    }
                 if t1.is_some() { t1 } else { t2 }
             }
             ExprK::While { cond, cuerpo } => {
@@ -309,6 +318,8 @@ impl<'a> Comprobador<'a> {
                     self.pop();
                     if t_out.is_none() {
                         t_out = t;
+                    } else if consume && !self.descartados.contains(&e.pos) {
+                        self.check_rama(&t_out, &t, b.cuerpo.pos);
                     }
                     results.push(self.ctx().moved.clone());
                 }
@@ -395,6 +406,14 @@ impl<'a> Comprobador<'a> {
         }
         // Al desplazar, el tipo lo pone lo que se desplaza; cuántos bits, un entero cualquiera.
         if op == "<<" || op == ">>" {
+            if let (Some(t), ExprK::Int(n)) = (&bl, &der.k)
+                && let Some((_, max)) = crate::tipos::rango(&t.name) {
+                    let bits = if t.name.starts_with('I') { 129 - max.leading_zeros() } else { 128 - max.leading_zeros() } as i128;
+                    if *n >= bits {
+                        self.err_con("E0708", "desplazamiento_fuera", format!("un {} tiene {bits} bits: desplazarlo {n} siempre falla", t.name), pos,
+                                     vec![Arreglo::nuevo("ensanchar", "guárdalo antes en un tipo más ancho: let x: U32 = ...;")]);
+                    }
+                }
             return if bl.is_some() { bl } else { None };
         }
         for t in [&lt, &rt] {
@@ -424,6 +443,28 @@ impl<'a> Comprobador<'a> {
         None
     }
 
+    /// Apunta los `if` y `match` que dan el valor de `e`, que nadie usa.
+    pub(crate) fn descarta(&mut self, e: &Expr) {
+        let colas: Vec<&Expr> = match &e.k {
+            ExprK::If { then, els, .. } => then.cola.as_deref().into_iter().chain(els.as_ref().and_then(|b| b.cola.as_deref())).collect(),
+            ExprK::Match { brazos, .. } => brazos.iter().map(|b| &b.cuerpo).collect(),
+            ExprK::Block(b) | ExprK::Unsafe { cuerpo: b, .. } => b.cola.as_deref().into_iter().collect(),
+            ExprK::While { cuerpo, .. } | ExprK::For { cuerpo, .. } => cuerpo.cola.as_deref().into_iter().collect(),
+            _ => return,
+        };
+        self.descartados.insert(e.pos);
+        for c in colas {
+            self.descarta(c);
+        }
+    }
+
+    /// Las ramas de un `if` o un `match` cuyo valor se usa dan el mismo tipo (o uno que vale por el otro).
+    fn check_rama(&mut self, primera: &T, otra: &T, pos: Pos) {
+        if !self.compatible(primera, otra) && !self.compatible(otra, primera) && !self.mismo(primera, otra) {
+            self.err("E0707", "tipos_incompatibles", format!("las ramas dan tipos distintos: la primera, {}, y esta, {}", rep(primera), rep(otra)), pos);
+        }
+    }
+
     fn x_recordlit(&mut self, nombre: &str, campos: &[(String, Expr, Pos)], pos: Pos) -> T {
         if nombre == "Key" || es_llave_kind(nombre) {
             self.err("E0301", "llave_fabricada", "las llaves no se fabrican", pos);
@@ -442,7 +483,12 @@ impl<'a> Comprobador<'a> {
         let mut sol = Solucion::new();
         let mut llegan: Vec<(&str, T, T, &Expr)> = Vec::new();
         for (fname, fe, _) in campos {
-            let t = self.expr(fe, true, false);
+            // Un campo Array se escribe como en un `let`: una lista de N elementos o `Array.fill(v)`.
+            let ann = rec.campos.iter().find(|c| &c.nombre == fname).map(|c| &c.tipo).filter(|t| t.nombre == "Array");
+            let t = match (&fe.k, ann) {
+                (ExprK::List(items), Some(a)) => self.literal_array(items, a, fe.pos),
+                _ => self.expr(fe, true, false),
+            };
             match want.iter().find(|(n, _)| n == fname) {
                 None => self.err("E0704", "campos", format!("'{nombre}' no tiene el campo '{fname}'"), fe.pos),
                 Some((_, wt)) if !params.is_empty() => {
@@ -766,7 +812,7 @@ impl<'a> Comprobador<'a> {
             }
         // Reservar memoria (0.2): lo que hace un texto o una lista nuevos.
         let reserva = match nombre {
-            "push" | "lines" | "split" | "to_upper" | "to_text" | "con_cero" => true,
+            "push" | "lines" | "split" | "to_upper" | "to_text" | "con_cero" | "bytes" | "utf8" => true,
             // Copiar un Array es copiarlo en la pila.
             "copy" => !self.is_copy(&rt) && bt.as_ref().is_none_or(|b| b.name != "Array"),
             _ => false,
@@ -785,6 +831,9 @@ impl<'a> Comprobador<'a> {
             && !ks.contains(&b.name.as_str()) {
                 self.err("E0707", "tipos_incompatibles", format!("{b} no tiene el método '{nombre}'"), pos);
             }
+        if nombre == "utf8" && bt.as_ref().is_some_and(|b| b.name == "List") && !self.compatible(&Some(ty_args("List", vec![Some(ty("U8"))])), &bt) {
+            self.err("E0707", "tipos_incompatibles", format!("'utf8' es de List[U8] y esto es {}", rep(&bt)), pos);
+        }
         if args.len() != arity {
             self.err("E0701", "aridad", format!("'{nombre}' recibe {arity} argumento(s)"), pos);
         }

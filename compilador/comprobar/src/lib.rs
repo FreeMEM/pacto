@@ -102,6 +102,8 @@ pub(crate) struct Comprobador<'a> {
     /// Los parámetros de los registros y enumeraciones genéricos (F8), y los de lo que se está comprobando.
     pub genericos: HashMap<String, &'a [(String, Pos)]>,
     pub tipos: &'a [(String, Pos)],
+    /// Los `if` y `match` cuyo valor se tira: sus ramas pueden dar tipos distintos.
+    pub descartados: HashSet<Pos>,
     /// De esos, los que se copian (`T: Copy`).
     pub se_copian: &'a [String],
     pub ctx: Option<FnCtx>,
@@ -127,6 +129,7 @@ impl<'a> Comprobador<'a> {
             con_extern: HashSet::new(),
             genericos: HashMap::new(),
             tipos: &[],
+            descartados: HashSet::new(),
             se_copian: &[],
             ctx: None,
             uids: 0,
@@ -620,6 +623,7 @@ impl<'a> Comprobador<'a> {
                 true
             }
             Stmt::Expr { expr, .. } => {
+                self.descarta(expr);
                 self.expr(expr, true, false);
                 false
             }

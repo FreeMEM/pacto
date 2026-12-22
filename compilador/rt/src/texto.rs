@@ -484,6 +484,24 @@ pub unsafe extern "C" fn pacto_texto_de_c_n(p: *const u8, n: u64, out: *mut Text
     copia_utf8(unsafe { std::slice::from_raw_parts(p, n as usize) }, out)
 }
 
+/// `t.bytes()`: una lista nueva con los bytes del texto.
+///
+/// # Safety
+/// Punteros válidos.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn pacto_texto_bytes(t: *const Texto, out: *mut Texto) {
+    unsafe { out.write(Texto::de((*t).bytes())) };
+}
+
+/// `b.utf8()`: un texto con esos bytes, o 0 si no son UTF-8. Una `List[U8]` se lee como un `Texto`: son iguales.
+///
+/// # Safety
+/// Punteros válidos.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn pacto_bytes_utf8(l: *const Texto, out: *mut Texto) -> i32 {
+    copia_utf8(unsafe { (*l).bytes() }, out)
+}
+
 fn copia_utf8(b: &[u8], out: *mut Texto) -> i32 {
     if std::str::from_utf8(b).is_err() {
         return 0;
