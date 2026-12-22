@@ -106,6 +106,8 @@ pub(crate) struct Comprobador<'a> {
     pub descartados: HashSet<Pos>,
     /// De esos, los que se copian (`T: Copy`).
     pub se_copian: &'a [String],
+    /// Los que son un tamaño (`N: Size`).
+    pub tamanos: &'a [String],
     pub ctx: Option<FnCtx>,
     uids: u64,
 }
@@ -131,6 +133,7 @@ impl<'a> Comprobador<'a> {
             tipos: &[],
             descartados: HashSet::new(),
             se_copian: &[],
+            tamanos: &[],
             ctx: None,
             uids: 0,
         }
@@ -235,8 +238,10 @@ impl<'a> Comprobador<'a> {
             match it {
                 Item::Fn(f) => {
                     self.se_copian = &f.se_copian;
+                    self.tamanos = &f.tamanos;
                     self.check_fn(f);
                     self.se_copian = &[];
+                    self.tamanos = &[];
                 }
                 Item::Externa(x) => self.check_externa(x),
                 _ => {}
@@ -274,7 +279,7 @@ impl<'a> Comprobador<'a> {
         }
         // `Array[T, N]` (0.2): N es un número escrito mayor que 0 y T, un tipo que se copia solo.
         if n == "Array" {
-            let tam_bien = tn.args.get(1).is_some_and(|a| a.args.is_empty() && a.nombre.parse::<u64>().is_ok_and(|v| v > 0));
+            let tam_bien = tn.args.get(1).is_some_and(|a| a.args.is_empty() && (self.tamanos.contains(&a.nombre) || a.nombre.parse::<u64>().is_ok_and(|v| v > 0)));
             if tn.args.len() != 2 || !tam_bien {
                 self.err("E0702", "tipo_desconocido", "Array lleva un tipo y un tamaño, un número mayor que 0: Array[U64, 16]", donde);
                 return;
@@ -290,6 +295,8 @@ impl<'a> Comprobador<'a> {
         if self.tipos.iter().any(|p| &p.0 == n) {
             if !tn.args.is_empty() {
                 self.err("E0702", "tipo_desconocido", format!("'{n}' es un parámetro de tipo: no lleva corchetes"), donde);
+            } else if self.tamanos.contains(n) {
+                self.err("E0702", "tipo_desconocido", format!("'{n}' es un tamaño, no un tipo: va en Array[..., {n}]"), donde);
             }
             return;
         }
@@ -456,6 +463,11 @@ impl<'a> Comprobador<'a> {
         }
         self.ctx().ret_region = f.ret_region.clone();
         self.ctx().region_mal = !regiones_bien;
+        // Un tamaño se lee como un U64 que no cambia.
+        for n in &f.tamanos {
+            let v = self.nueva_var(n, false, Modo::Own, Some(ty("U64")));
+            self.declare(v);
+        }
         let mut seen = HashSet::new();
         for p in &f.params {
             self.check_type_node(&p.tipo, p.pos, false, false);

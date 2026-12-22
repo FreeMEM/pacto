@@ -1,0 +1,69 @@
+module tamanos level 1
+
+/// Suma un Array de cualquier tamaño.
+fn suma[N: Size](a: ref Array[I64, N]) -> I64 {
+    let mut s = 0;
+    for i in 0..N {
+        s += a[i];
+    }
+    s
+}
+
+/// Devuelve otro del mismo tamaño, con otro tipo.
+fn mayores[N: Size](a: ref Array[I64, N], que: I64) -> Array[Bool, N] {
+    let mut r: Array[Bool, N] = Array.fill(false);
+    for i in 0..a.len() {
+        r[i] = a[i] > que;
+    }
+    r
+}
+
+/// Cualquier tipo que se copie y cualquier tamaño.
+fn gira[T: Copy, N: Size](a: mut Array[T, N]) {
+    let primero = a[0];
+    for i in 1..N {
+        a[i - 1] = a[i];
+    }
+    a[N - 1] = primero;
+}
+
+/// Dos arrays del mismo tamaño; llama a otra con el suyo.
+fn mezcla[N: Size](a: ref Array[I64, N], b: ref Array[I64, N]) -> I64
+    requires N > 1 "hacen falta al menos dos"
+{
+    let mut r: Array[I64, N] = Array.fill(0);
+    for i in 0..N {
+        r[i] = a[i] * b[i];
+    }
+    suma(ref r)
+}
+
+/// Una variable puede llamarse como el tamaño, y no lo cambia.
+fn tapa[N: Size](a: Array[U8, N]) -> U64 {
+    let N = 1;
+    let r: Array[U8, N] = Array.fill(7);
+    r.len()
+}
+
+/// Dos tamaños a la vez.
+fn caben[N: Size, M: Size](a: ref Array[U8, N], b: ref Array[U8, M]) -> Bool { N <= M }
+
+fn main(out: Key[Console]) effects { console.print } {
+    let a: Array[I64, 3] = [1, 2, 3];
+    let mut b: Array[I64, 5] = [10, 20, 30, 40, 50];
+    out.print(suma(ref a));
+    out.print(suma(ref b));
+    let m = mayores(ref b, 25);
+    out.print(m.len());
+    out.print(m[1]);
+    out.print(m[2]);
+    gira(mut b);
+    out.print(b[4]);
+    out.print(b[0]);
+    out.print(mezcla(ref a, ref a));
+    let c: Array[U8, 4] = Array.fill(1);
+    let d: Array[U8, 9] = Array.fill(1);
+    out.print(caben(ref c, ref d));
+    out.print(caben(ref d, ref c));
+    out.print(tapa(c));
+}

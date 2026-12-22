@@ -705,6 +705,11 @@ impl<'a> Comprobador<'a> {
     /// `[a, b, ...]` como valor de un `Array[T, N]`: N elementos de tipo T.
     pub(crate) fn literal_array(&mut self, items: &[Expr], ann: &Tipo, pos: Pos) -> T {
         let el = ann.args.first().map(from_node);
+        if let Some(n) = ann.args.get(1).filter(|a| self.tamanos.contains(&a.nombre)) {
+            self.err_con("E0707", "tipos_incompatibles", format!("el tamaño {} cambia en cada llamada: no se puede escribir la lista", n.nombre), pos,
+                         vec![Arreglo::nuevo("rellenar", "usa Array.fill(v)")]);
+            return Some(from_node(ann));
+        }
         let n: usize = ann.args.get(1).and_then(|a| a.nombre.parse().ok()).unwrap_or(0);
         for i in items {
             let t = self.expr(i, true, false);
