@@ -292,9 +292,24 @@ impl F<'_, '_> {
                 let lt = format!("i{}", t.bits);
                 let (x, y) = (self.op(a), self.op(b));
                 match *o {
-                    "+" => self.c.op("add", &lt, &x, &y),
-                    "-" => self.c.op("sub", &lt, &x, &y),
-                    "*" => self.c.op("mul", &lt, &x, &y),
+                    "&" => self.c.op("and", &lt, &x, &y),
+                    "|" => self.c.op("or", &lt, &x, &y),
+                    "^" => self.c.op("xor", &lt, &x, &y),
+                    "<<" | ">>" => {
+                        // Cuántos bits ya está comprobado: cabe en cualquier tipo.
+                        let bt = self.g.entero(&self.tipo_op(b)).expect("entero").bits;
+                        let y = if bt == t.bits {
+                            y
+                        } else {
+                            let r = self.c.t();
+                            self.c.i(format!("{r} = {} i{bt} {y} to {lt}", if bt > t.bits { "trunc" } else { "zext" }));
+                            r
+                        };
+                        self.c.op(match (*o, t.con_signo) { ("<<", _) => "shl", (_, true) => "ashr", _ => "lshr" }, &lt, &x, &y)
+                    }
+                    "+" | "+%" => self.c.op("add", &lt, &x, &y),
+                    "-" | "-%" => self.c.op("sub", &lt, &x, &y),
+                    "*" | "*%" => self.c.op("mul", &lt, &x, &y),
                     "/" => self.c.op(if t.con_signo { "sdiv" } else { "udiv" }, &lt, &x, &y),
                     _ if t.con_signo => {
                         // `srem MIN, -1` es indefinido en LLVM; en Pacto da 0.
@@ -837,13 +852,17 @@ impl F<'_, '_> {
                 self.c.i(format!("{r} = call i32 @pacto_restrict(i32 {fd}, ptr {pr}, {pa})"));
                 r
             }
-            "llave.read_text" | "llave.list" => {
+            "llave.read_text" | "llave.read_bytes" | "llave.list" => {
                 let fd = self.op(&ops[0]);
                 let pr = self.ptr_op(&ops[1]);
                 let (o, e) = (self.c.alloca("%vec"), self.c.alloca("%vec"));
                 self.c.i(format!("store %vec zeroinitializer, ptr {o}"));
                 self.c.i(format!("store %vec zeroinitializer, ptr {e}"));
-                let f = if n == "llave.list" { "pacto_list" } else { "pacto_read_text" };
+                let f = match n {
+                    "llave.list" => "pacto_list",
+                    "llave.read_bytes" => "pacto_read_bytes",
+                    _ => "pacto_read_text",
+                };
                 let r = self.c.t();
                 self.c.i(format!("{r} = call i32 @{f}(i32 {fd}, ptr {pr}, ptr {o}, ptr {e})"));
                 self.resultado_io(dest, &r, Some(("%vec", &o)), &e)
@@ -858,7 +877,8 @@ impl F<'_, '_> {
                 self.c.i(format!("{r} = call i32 @pacto_ruta_c(i32 {fd}, ptr {pr}, ptr {o}, ptr {e})"));
                 self.resultado_io(dest, &r, Some(("%vec", &o)), &e)
             }
-            "llave.write_text" => {
+            // Un texto y una lista de bytes son lo mismo en memoria: puntero, largo y capacidad.
+            "llave.write_text" | "llave.write_bytes" => {
                 let fd = self.op(&ops[0]);
                 let (pr, pc) = (self.ptr_op(&ops[1]), self.ptr_op(&ops[2]));
                 let e = self.c.alloca("%vec");

@@ -228,9 +228,23 @@ pub unsafe extern "C" fn pacto_read_text(fd: i32, ruta: *const Texto, out: *mut 
     }
 }
 
-/// Lee el fichero entero directamente en la memoria del texto (sin copiarlo de un búfer intermedio), comprueba
-/// que es UTF-8 y aplica los saltos de línea universales de Python (`\r\n` y `\r` pasan a `\n`).
-fn leer_texto(mut f: std::fs::File) -> Result<Texto, Fallo> {
+/// `read_bytes`: los bytes del fichero, tal cual, en una `List[U8]`.
+///
+/// # Safety
+/// Punteros válidos.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn pacto_read_bytes(fd: i32, ruta: *const Texto, out: *mut Lista, err: *mut Texto) -> i32 {
+    match abrir(fd, unsafe { (*ruta).como_str() }, libc::O_RDONLY, 0).and_then(|f| leer_todo(std::fs::File::from(f))) {
+        Ok(t) => {
+            unsafe { out.write(Lista { ptr: t.ptr, len: t.len, cap: t.cap }) };
+            OK
+        }
+        Err(e) => fallo(e, err),
+    }
+}
+
+/// Lee el fichero entero directamente en la memoria del texto (sin copiarlo de un búfer intermedio).
+fn leer_todo(mut f: std::fs::File) -> Result<Texto, Fallo> {
     // Un byte de más para que la lectura que ve el final no tenga que crecer.
     // Una carpeta es "Is a directory" (Linux lo dice al leer; WASI diría "Bad file descriptor").
     if f.metadata().is_ok_and(|m| m.is_dir()) {
@@ -260,6 +274,17 @@ fn leer_texto(mut f: std::fs::File) -> Result<Texto, Fallo> {
             }
         }
     }
+    if t.len == 0 {
+        unsafe { crate::pacto_texto_libera(&t) };
+        return Ok(Texto::VACIO);
+    }
+    Ok(t)
+}
+
+/// Lee el fichero, comprueba que es UTF-8 y aplica los saltos de línea universales de Python (`\r\n` y `\r` pasan
+/// a `\n`).
+fn leer_texto(f: std::fs::File) -> Result<Texto, Fallo> {
+    let t = leer_todo(f)?;
     if let Err(e) = std::str::from_utf8(unsafe { t.bytes() }) {
         unsafe { crate::pacto_texto_libera(&t) };
         return Err(Fallo::Otro(e.to_string()));
@@ -269,10 +294,6 @@ fn leer_texto(mut f: std::fs::File) -> Result<Texto, Fallo> {
         let s = unsafe { t.como_str() }.replace("\r\n", "\n").replace('\r', "\n");
         unsafe { crate::pacto_texto_libera(&t) };
         return Ok(Texto::de(s.as_bytes()));
-    }
-    if t.len == 0 {
-        unsafe { crate::pacto_texto_libera(&t) };
-        return Ok(Texto::VACIO);
     }
     Ok(t)
 }

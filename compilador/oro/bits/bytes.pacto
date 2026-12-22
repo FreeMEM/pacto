@@ -1,0 +1,38 @@
+module bytes
+level 1
+
+/// Un fichero binario entra tal cual: con ceros, con bytes que no son texto y sin tocar los saltos de línea.
+
+/// Un número de 16 bits guardado con el byte alto primero, como en los MOD del Amiga.
+fn palabra(datos: ref List[U8], i: U64) -> U16
+    requires i + 1 < datos.len() "la palabra tiene que caber en los datos"
+{
+    let alto: U16 = datos[i];
+    return (alto << 8) | datos[i + 1];
+}
+
+fn main(consola: ref Key[Console], disco: ref Key[FsRead]) -> ()
+    effects { console.print, fs.read, alloc }
+{
+    match disco.read_bytes("compilador/oro/bits/bytes.bin") {
+        Ok(datos) => {
+            consola.print(datos);
+            consola.print(datos.len());
+            consola.print(palabra(ref datos, 0));
+            consola.print(palabra(ref datos, 4));
+        },
+        Err(e) => consola.print(e),
+    }
+    match disco.read_bytes("compilador/oro/bits/no-existe.bin") {
+        Ok(datos) => consola.print(datos),
+        Err(e) => consola.print(e),
+    }
+    match disco.read_bytes("compilador/oro/bits") {
+        Ok(datos) => consola.print(datos),
+        Err(e) => consola.print(e),
+    }
+    match disco.read_bytes("../fuera.bin") {
+        Ok(datos) => consola.print(datos),
+        Err(e) => consola.print(e),
+    }
+}

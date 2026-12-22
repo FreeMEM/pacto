@@ -146,6 +146,13 @@ impl<'a> Comprobador<'a> {
                     self.expect_type(&bool_t(), &t, expr.pos, "'not'");
                     return bool_t();
                 }
+                if *op == "~" {
+                    let b = self.base_of(&t);
+                    if let Some(x) = &b && !es_entero(&x.name) && x.name != "IntLit" {
+                        self.err("E0707", "tipos_incompatibles", format!("'~' necesita un entero y llega {x}"), expr.pos);
+                    }
+                    return b;
+                }
                 t
             }
             ExprK::Bin { op, izq, der } => self.x_bin(op, izq, der, e.pos),
@@ -367,16 +374,20 @@ impl<'a> Comprobador<'a> {
         let decimal = |t: &T| t.as_ref().is_some_and(|x| es_flotante(&x.name) || x.name == "FloatLit");
         let entero = |t: &T| t.as_ref().is_some_and(|x| es_entero(&x.name) || x.name == "IntLit");
         if decimal(&bl) || decimal(&br) {
-            if entero(&bl) || entero(&br) {
+            if !matches!(op, "+" | "-" | "*" | "/") {
+                self.err("E0707", "tipos_incompatibles", format!("'{op}' no se usa con números con decimales"), pos);
+            } else if entero(&bl) || entero(&br) {
                 self.err_con("E0707", "tipos_incompatibles", "no se mezclan enteros y números con decimales: convierte con .to_f64()", pos,
                              vec![Arreglo::nuevo("convertir", "añade .to_f64() al entero")]);
-            } else if op == "%" {
-                self.err("E0707", "tipos_incompatibles", "'%' no se usa con números con decimales", pos);
             } else if let (Some(a), Some(b)) = (&bl, &br)
                 && es_flotante(&a.name) && es_flotante(&b.name) && a.name != b.name {
                     self.err("E0707", "tipos_incompatibles", "no se mezclan F32 y F64: convierte con .to_f64() o .to_f32()", pos);
                 }
             return [&bl, &br].into_iter().find(|t| t.as_ref().is_some_and(|x| es_flotante(&x.name))).cloned().unwrap_or(Some(floatlit()));
+        }
+        // Al desplazar, el tipo lo pone lo que se desplaza; cuántos bits, un entero cualquiera.
+        if op == "<<" || op == ">>" {
+            return if bl.is_some() { bl } else { None };
         }
         for t in [&lt, &rt] {
             if t.is_some() && !es_intlit(t) && es_entero(&self.base_of(t).unwrap().name) {
@@ -617,17 +628,24 @@ impl<'a> Comprobador<'a> {
                 if nombre == "ruta_c" {
                     self.pide_unsafe("sacar una ruta de su llave", pos);
                 }
-                if matches!(nombre, "read_text" | "list" | "read_line" | "ruta_c") {
+                if matches!(nombre, "read_text" | "read_bytes" | "list" | "read_line" | "ruta_c") {
                     self.need_effect("alloc", pos, &format!("'{nombre}' (da un texto o una lista nuevos)"));
                 }
                 if args.len() != arity {
                     self.err("E0701", "aridad", format!("'{nombre}' recibe {arity} argumento(s)"), pos);
                 }
-                for a in args {
+                for (i, a) in args.iter().enumerate() {
                     if a.modo != Modo::Own {
                         self.err("E0403", "modo_de_paso", "los métodos de las llaves reciben valores", a.pos);
                     }
                     let t = self.expr(&a.expr, false, false);
+                    if nombre == "write_bytes" && i == 1 {
+                        let bytes = Some(ty_args("List", vec![Some(ty("U8"))]));
+                        if t.is_some() && !self.compatible(&bytes, &t) {
+                            self.err("E0707", "tipos_incompatibles", format!("'write_bytes' escribe una List[U8] y llega {}", rep(&t)), a.pos);
+                        }
+                        continue;
+                    }
                     // Lo que no es un texto se convierte en uno; solo un número o un Bool se escriben sin reservar.
                     let n = self.base_of(&t).map(|b| b.name);
                     let sin_reservar = match n.as_deref() {

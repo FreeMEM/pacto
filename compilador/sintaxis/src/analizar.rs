@@ -26,7 +26,11 @@ struct Parser {
     olds: u32,
 }
 
-const BIN_LEVELS: [&[&str]; 5] = [&["or"], &["and"], &["==", "!=", "<", "<=", ">", ">="], &["+", "-"], &["*", "/", "%"]];
+/// De menos a más fuerte. Los de bits van por encima de las comparaciones: `a & b == c` es `(a & b) == c`.
+const BIN_LEVELS: [&[&str]; 9] = [
+    &["or"], &["and"], &["==", "!=", "<", "<=", ">", ">="], &["|"], &["^"], &["&"], &["<<", ">>"],
+    &["+", "-", "+%", "-%"], &["*", "/", "%", "*%"],
+];
 
 fn sintaxis(msg: impl Into<String>, pos: Pos) -> Diag {
     Diag::nuevo("E0001", "sintaxis", msg, pos)
@@ -528,7 +532,7 @@ impl Parser {
             return Ok(Stmt::Expr { expr: Expr { k: ExprK::For { var, inicio, fin, cuerpo, par }, pos }, semi: false, pos });
         }
         let e = self.expr(false)?;
-        for op in ["=", "+=", "-=", "*="] {
+        for op in ["=", "+=", "-=", "*=", "+%=", "-%=", "*%=", "&=", "|=", "^=", "<<=", ">>="] {
             if let Some(oppos) = self.eat_p(op) {
                 let mut valor = self.expr(false)?;
                 self.expect_p(";")?;
@@ -536,7 +540,7 @@ impl Parser {
                     return Err(sintaxis("solo se puede asignar a una variable, un campo o una posición", oppos));
                 }
                 if op != "=" {
-                    valor = Expr { k: ExprK::Bin { op: op[..1].into(), izq: Box::new(e.clone()), der: Box::new(valor) }, pos: oppos };
+                    valor = Expr { k: ExprK::Bin { op: op[..op.len() - 1].into(), izq: Box::new(e.clone()), der: Box::new(valor) }, pos: oppos };
                 }
                 return Ok(Stmt::Assign { destino: e, valor, pos });
             }
@@ -585,6 +589,9 @@ impl Parser {
         }
         if self.eat_p("-").is_some() {
             return Ok(Expr { k: ExprK::Unary { op: "-", expr: Box::new(self.unary()?) }, pos });
+        }
+        if self.eat_p("~").is_some() {
+            return Ok(Expr { k: ExprK::Unary { op: "~", expr: Box::new(self.unary()?) }, pos });
         }
         // `ref lugar` (F3.3): el comprobador solo lo deja en un `let` y al devolver un préstamo con región.
         if self.eat_kw("ref").is_some() {
