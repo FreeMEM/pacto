@@ -120,6 +120,9 @@ pub fn metodo_llave(kind: &str, metodo: &str) -> Option<(Option<&'static str>, u
         ("FsRead", "restrict") => (None, 1, ty_args("Key", vec![Some(ty("FsRead"))])),
         ("FsWrite", "write_text") => (Some("fs.write"), 2, res(ty("()"), ty("IoError"))),
         ("FsWrite", "restrict") => (None, 1, ty_args("Key", vec![Some(ty("FsWrite"))])),
+        // Ficheros binarios: sus bytes tal cual, sin mirar si son texto.
+        ("FsRead", "read_bytes") => (Some("fs.read"), 1, res(ty_args("List", vec![Some(ty("U8"))]), ty("IoError"))),
+        ("FsWrite", "write_bytes") => (Some("fs.write"), 2, res(ty("()"), ty("IoError"))),
         // La ruta real de un fichero de la carpeta, para dársela a C (F7). Solo en `unsafe`.
         ("FsRead", "ruta_c") => (Some("fs.read"), 1, res(ty("Text"), ty("IoError"))),
         ("FsWrite", "ruta_c") => (Some("fs.write"), 1, res(ty("Text"), ty("IoError"))),

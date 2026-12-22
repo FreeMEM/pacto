@@ -71,6 +71,7 @@ fn check(f: &FuncionMir, prog: &TPrograma, c: &Check) -> String {
         Check::Desborde { op: o, a, b, t, pos } => format!("check desborde {o} {} {} {} {}", t.nombre(), p(pos), op(f, prog, a), op(f, prog, b)),
         Check::AEntero { v, pos } => format!("check aentero {} {}", p(pos), op(f, prog, v)),
         Check::DivCero { b, pos } => format!("check divcero {} {}", p(pos), op(f, prog, b)),
+        Check::Desplaza { b, t, pos } => format!("check desplaza {} {} {}", t.nombre(), p(pos), op(f, prog, b)),
         Check::Indice { lista, i, pos } => format!("check indice {} {} {}", lugar(f, prog, lista), op(f, prog, i), p(pos)),
         Check::Rango { v, de, a, pos, .. } => format!("check rango {}->{} {} {}", de.nombre(), a.nombre(), p(pos), op(f, prog, v)),
         Check::Refinado { nombre, v, pos, .. } => format!("check refinado {nombre} {} {}", p(pos), op(f, prog, v)),

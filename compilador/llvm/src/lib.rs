@@ -136,6 +136,7 @@ declare i32 @pacto_read_line(ptr)
 declare i64 @pacto_now_ms()
 declare i32 @pacto_restrict(i32, ptr, i32, i32, ptr, i64)
 declare i32 @pacto_read_text(i32, ptr, ptr, ptr)
+declare i32 @pacto_read_bytes(i32, ptr, ptr, ptr)
 declare i32 @pacto_write_text(i32, ptr, ptr, ptr)
 declare i32 @pacto_list(i32, ptr, ptr, ptr)
 declare void @pacto_trampa(ptr, i64, ptr, i32, i32, ptr, i64) #0
@@ -268,8 +269,14 @@ fn entrada(g: &mut Gen, m: &Mir, fuente: &str, archivo: &str, otros: &[(String, 
         c.i("unreachable");
         c.etiqueta(&si);
         let v = if kind == "FsRead" || kind == "FsWrite" { fd.clone() } else { "0".into() };
-        let _ = i;
-        args.push(format!("i32 {v}"));
+        // `main(consola: ref Key[Console])`: lo que va prestado llega por puntero.
+        if tf.params[i] == pacto_sintaxis::ast::Modo::Own {
+            args.push(format!("i32 {v}"));
+        } else {
+            let p = c.alloca("i32");
+            c.i(format!("store i32 {v}, ptr {p}"));
+            args.push(format!("ptr {p}"));
+        }
     }
     let fm = m.funcion("main");
     let rt = g.ty(&fm.ret);

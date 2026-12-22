@@ -190,6 +190,7 @@ fn tipo_check(c: &Check) -> &'static str {
     match c {
         Check::Desborde { .. } => "desbordamiento",
         Check::DivCero { .. } => "division_por_cero",
+        Check::Desplaza { .. } => "desplazamiento",
         Check::Indice { .. } => "indice",
         Check::Rango { .. } => "rango",
         Check::Refinado { .. } => "refinado",
@@ -204,6 +205,7 @@ fn pos_check(c: &Check, defecto: Pos) -> Pos {
     match c {
         Check::Desborde { pos, .. }
         | Check::DivCero { pos, .. }
+        | Check::Desplaza { pos, .. }
         | Check::Indice { pos, .. }
         | Check::Rango { pos, .. }
         | Check::Refinado { pos, .. }
@@ -250,6 +252,25 @@ fn aritmetica(op: &str, a: Iv, b: Iv) -> Option<Iv> {
         "%" if b.0 > 0 || b.1 < 0 => {
             let m = b.0.checked_abs()?.max(b.1.checked_abs()?) - 1;
             Some(if a.0 >= 0 { (0, m.min(a.1)) } else if a.1 <= 0 { (-m.min(-a.0), 0) } else { (-m, m) })
+        }
+        "&" if a.0 >= 0 && b.0 >= 0 => Some((0, a.1.min(b.1))),
+        "&" if b.0 >= 0 => Some((0, b.1)),
+        "&" if a.0 >= 0 => Some((0, a.1)),
+        // Sin signo, el resultado no tiene más bits que el mayor de los dos.
+        "|" | "^" if a.0 >= 0 && b.0 >= 0 => {
+            let techo = (1i128 << (128 - a.1.max(b.1).leading_zeros()).min(126)) - 1;
+            Some((if op == "|" { a.0.max(b.0) } else { 0 }, techo))
+        }
+        // Su comprobación, que va antes, ya deja el desplazamiento entre 0 y 63.
+        "<<" | ">>" => {
+            let b = (b.0.clamp(0, 63), b.1.clamp(0, 63));
+            if op == "<<" {
+                let v = [a.0.checked_mul(1 << b.0)?, a.0.checked_mul(1 << b.1)?, a.1.checked_mul(1 << b.0)?, a.1.checked_mul(1 << b.1)?];
+                Some((*v.iter().min()?, *v.iter().max()?))
+            } else {
+                let v = [a.0 >> b.0, a.0 >> b.1, a.1 >> b.0, a.1 >> b.1];
+                Some((*v.iter().min()?, *v.iter().max()?))
+            }
         }
         _ => None,
     }
@@ -369,7 +390,7 @@ fn usos(ins: &Instr) -> (HashSet<LocalId>, Option<LocalId>) {
                 usa_op(a, &mut r);
                 usa_op(b, &mut r);
             }
-            Check::DivCero { b, .. } => usa_op(b, &mut r),
+            Check::DivCero { b, .. } | Check::Desplaza { b, .. } => usa_op(b, &mut r),
             Check::Indice { lista, i, .. } => {
                 usa_lugar(lista, &mut r);
                 usa_op(i, &mut r);
@@ -779,9 +800,13 @@ impl Analisis<'_> {
                     Valor::Usa(o) => self.iv(e, o),
                     Valor::Arit(op, a, b, t) => {
                         let r = match (self.iv(e, a), self.iv(e, b)) {
-                            (Some(a), Some(b)) => aritmetica(op, a, b),
+                            (Some(a), Some(b)) => aritmetica(match *op { "+%" => "+", "-%" => "-", "*%" => "*", o => o }, a, b),
+                            // `x & 15` está entre 0 y 15 aunque de `x` no se sepa nada.
+                            (None, Some(k)) | (Some(k), None) if *op == "&" && k.0 >= 0 => Some((0, k.1)),
                             _ => None,
                         };
+                        // Las que dan la vuelta o pierden bits: si pueden pasarse, no se sabe nada.
+                        let r = if matches!(*op, "+%" | "-%" | "*%" | "<<") { r.filter(|r| limites(*t).is_some_and(|l| cabe(*r, l))) } else { r };
                         // Si la operación se pasara, su comprobación (que va antes) ya habría parado.
                         r.zip(limites(*t)).and_then(|(r, t)| corta(r, t))
                     }
@@ -902,6 +927,7 @@ impl Analisis<'_> {
                     _ => false,
                 }
             }
+            Check::Desplaza { b, t, .. } => self.iv(e, b).is_some_and(|b| b.0 >= 0 && b.1 < t.bits as i128),
             Check::DivCero { b, .. } => self.iv(e, b).is_some_and(|b| b.0 > 0 || b.1 < 0),
             Check::Rango { v, de, a, .. } => {
                 limites(*de).is_some() && limites(*a).zip(self.iv(e, v)).is_some_and(|(lim, iv)| cabe(iv, lim))

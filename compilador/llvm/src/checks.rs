@@ -122,6 +122,21 @@ impl F<'_, '_> {
                 let pos = *pos;
                 self.si_no(&ok, |s| s.fija("R0005", "división por cero", pos, None));
             }
+            Check::Desplaza { b, t: que, pos } => {
+                let t = self.g.entero(&self.tipo_op(b)).expect("entero");
+                let y = self.op(b);
+                // Sin signo, uno negativo es enorme: basta una comparación.
+                let ok = self.c.op("icmp ult", &format!("i{}", t.bits), &y, &que.bits.to_string());
+                let (pos, que) = (*pos, *que);
+                self.si_no(&ok, |s| {
+                    let v = Gen::a_i64(&mut s.c, &y, t);
+                    s.con_texto("R0013", pos, None, |s, o| {
+                        s.g.empuja(&mut s.c, o, "no se puede desplazar ");
+                        s.c.i(format!("call void @pacto_texto_empuja_entero(ptr {o}, i64 {v}, i32 {})", (!t.con_signo) as i32));
+                        s.g.empuja(&mut s.c, o, &format!(" bits un {}: tiene que ser de 0 a {}", que.nombre(), que.bits - 1));
+                    });
+                });
+            }
             Check::Indice { lista, i, pos } if matches!(self.g.norm(&self.tipo(lista)), TN::Array(..)) => {
                 let TN::Array(_, n) = self.g.norm(&self.tipo(lista)) else { unreachable!() };
                 let it = self.g.entero(&self.tipo_op(i)).expect("índice entero");

@@ -131,7 +131,10 @@ fn apply_discount(price: U64, discount: Percent) -> U64
 ```
 
 - **Todo es expresión** salvo `let`, la asignación y `return`. `if` y `match` devuelven valor: `let label = if n < 10 { "0" + n.to_text() } else { n.to_text() };`
-- **Variables.** `let x = ...` no cambia nunca; `let mut x = ...` puede reasignarse con `=`, `+=`, `-=` o `*=`.
+- **Variables.** `let x = ...` no cambia nunca; `let mut x = ...` puede reasignarse con `=` o con una operación delante: `+=`, `-=`, `*=`, `+%=`, `-%=`, `*%=`, `&=`, `|=`, `^=`, `<<=` y `>>=`.
+- **Bits.** `&`, `|`, `^`, `~`, `<<` y `>>`, solo entre enteros. `>>` conserva el signo en los tipos con signo. `<<` pierde los bits que se salen. Desplazar menos de 0 bits, o tantos como tiene el tipo o más, para el programa (R0013). Van por encima de las comparaciones: `a & 8 == 8` es `(a & 8) == 8`.
+- **Aritmética que da la vuelta.** `+%`, `-%` y `*%` no fallan al pasarse: se quedan con los bits que caben en el tipo. En un `U8`, `200 +% 100` es 44. Con `+`, `-` y `*`, pasarse sigue siendo un fallo (R0003).
+- **Quedarse con los bits bajos.** `let b: U8 = x & 255;` no lleva comprobación de rango: el compilador ve que siempre cabe.
 - **Bucles en varios núcleos.** `par for i in 0..n with mut lista { }` (ver "Hilos").
 - **Bucles.** `for i in 0..n { }` recorre un rango sin incluir `n`; `for x in lista { }` la recorre sin consumirla; `while cond { }`.
 - **match exhaustivo.** Debe cubrir todas las variantes, también las anidadas, o terminar en `_ =>`. Si falta alguna, el compilador dice cuál (E0601).
@@ -148,8 +151,10 @@ Todo contacto con el exterior necesita dos cosas: una llave que el programa reci
 | `Key[Console]` | `print(valor)` | `console.print` | `()` |
 | `Key[Console]` | `read_line()` | `console.read` | `Option[Text]` |
 | `Key[FsRead]` | `read_text(ruta)` | `fs.read` | `Result[Text, IoError]` |
+| `Key[FsRead]` | `read_bytes(ruta)` | `fs.read` | `Result[List[U8], IoError]` |
 | `Key[FsRead]` | `list(ruta)` | `fs.read` | `Result[List[Text], IoError]` |
 | `Key[FsWrite]` | `write_text(ruta, texto)` | `fs.write` | `Result[(), IoError]` |
+| `Key[FsWrite]` | `write_bytes(ruta, bytes)` | `fs.write` | `Result[(), IoError]` |
 | `Key[Clock]` | `now_ms()` | `clock.read` | `U64` |
 | `Key[FsRead]`, `Key[FsWrite]` | `restrict(subcarpeta)` | ninguno | Una llave más limitada |
 
@@ -194,7 +199,7 @@ fn etiqueta(n: U64) -> Text effects { alloc } {
 }
 ```
 
-- **Reservan:** una lista con elementos (`[1, 2]`), `push`, `+` entre textos, `to_text`, `to_upper`, `.copy()` de algo que no se copia solo, `lines` y `split` (la lista de trozos), los métodos de llave que dan un texto o una lista nuevos (`read_text`, `list`, `read_line`), y convertir en texto, para una llave, lo que no es un número, un `Bool` ni un texto.
+- **Reservan:** una lista con elementos (`[1, 2]`), `push`, `+` entre textos, `to_text`, `to_upper`, `.copy()` de algo que no se copia solo, `lines` y `split` (la lista de trozos), los métodos de llave que dan un texto o una lista nuevos (`read_text`, `read_bytes`, `list`, `read_line`), y convertir en texto, para una llave, lo que no es un número, un `Bool` ni un texto.
 - **No reservan:** `[]`, mover, prestar, leer, construir registros y variantes, `pop`, `len`, `contains`, `trim`, `Array` y escribir con `print` un número, un `Bool` o un texto.
 - Un contrato no puede reservar (E0202), como no puede tener ningún otro efecto. Eso incluye `old(x)` de algo que no se copia solo, que lo copiaría entero al entrar: se escribe `old(l.len())` o el campo que haga falta.
 - Si el programa se para por un fallo, el mensaje puede reservar memoria: el programa ya se está acabando. El arranque tampoco cuenta: ocurre una vez, antes de `main`.
@@ -411,6 +416,7 @@ error[E0201] 'print' sobre una llave Console usa el efecto 'console.print', que 
 | W0201 | Avisos: efecto declarado que no se usa (W0201), función pública sin documentación (W0301) |
 | R0001–R0009 | En ejecución: `requires`, `ensures`, desbordamiento, índice fuera, división por cero, tipo refinado, llave denegada o ampliada, tipos incompatibles, recursión demasiado honda (más de 2000 llamadas anidadas) |
 | R0010, R0011 | En ejecución: pasó del límite de tiempo pedido; C dio un puntero nulo donde se declaró que no podía |
+| R0013 | En ejecución: desplazar un entero más bits de los que tiene |
 
 Códigos de salida de `pacto run`: 0 bien, 1 error al compilar o `main` devolvió `Err`, 3 fallo en ejecución.
 
@@ -482,7 +488,7 @@ Esto permite que Pacto tenga usuarios antes de que exista PactoOS: agentes, herr
 
 ## Gramática
 
-Esta es la gramática de 0.2 (la del prototipo es la de 0.1, sin regiones, `ref` en expresiones ni tamaños en los tipos). Precedencia de menor a mayor: `or`, `and`, comparaciones (sin encadenar), `+ -`, `* / %`, unarios `not -`, y por último llamada, campo, índice y `?`.
+Esta es la gramática de 0.2 (la del prototipo es la de 0.1, sin regiones, `ref` en expresiones ni tamaños en los tipos). Precedencia de menor a mayor: `or`, `and`, comparaciones (sin encadenar), `|`, `^`, `&`, `<< >>`, `+ - +% -%`, `* / % *%`, unarios `not - ~`, y por último llamada, campo, índice y `?`.
 
 ```
 program    = "module" path [ "level" INT ] { item } ;
@@ -506,7 +512,7 @@ type       = "(" ")" | INT | IDENT [ "[" type { "," type } "]" ] ;   (* INT: el 
 
 block      = "{" { stmt } [ expr ] "}" ;
 stmt       = "let" [ "mut" ] IDENT [ ":" type ] "=" expr ";"
-           | place ( "=" | "+=" | "-=" | "*=" ) expr ";"
+           | place ( "=" | "+=" | "-=" | "*=" | "+%=" | "-%=" | "*%=" | "&=" | "|=" | "^=" | "<<=" | ">>=" ) expr ";"
            | "return" [ expr ] ";"
            | "while" expr block
            | "for" IDENT "in" expr [ ".." expr ] block
@@ -516,10 +522,14 @@ place      = IDENT { "." IDENT | "[" expr "]" } ;
 expr       = or ;
 or         = and { "or" and } ;
 and        = cmp { "and" cmp } ;
-cmp        = sum [ ( "==" | "!=" | "<" | "<=" | ">" | ">=" ) sum ] ;
-sum        = prod { ( "+" | "-" ) prod } ;
-prod       = unary { ( "*" | "/" | "%" ) unary } ;
-unary      = ( "not" | "-" | "ref" ) unary | postfix ;      (* ref: en un let o al devolver con región *)
+cmp        = bor [ ( "==" | "!=" | "<" | "<=" | ">" | ">=" ) bor ] ;
+bor        = bxor { "|" bxor } ;
+bxor       = band { "^" band } ;
+band       = shift { "&" shift } ;
+shift      = sum { ( "<<" | ">>" ) sum } ;
+sum        = prod { ( "+" | "-" | "+%" | "-%" ) prod } ;
+prod       = unary { ( "*" | "/" | "%" | "*%" ) unary } ;
+unary      = ( "not" | "-" | "~" | "ref" ) unary | postfix ;      (* ref: en un let o al devolver con región *)
 postfix    = primary { "(" args ")" | "." IDENT [ "(" args ")" ] | "[" expr "]" | "?" } ;
 args       = [ arg { "," arg } ] ;
 arg        = [ "ref" | "mut" ] expr ;
