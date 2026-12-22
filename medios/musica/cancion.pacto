@@ -1,0 +1,89 @@
+module medios.musica.cancion level 1
+
+use medios.musica.mod
+use medios.musica.xm
+use medios.musica.s3m
+use medios.musica.it
+use medios.musica.modulo.{Modulo}
+use medios.musica.motor_xm
+use medios.musica.motor_it
+use medios.musica.zx
+
+// La puerta común a todos los formatos: abrir una canción, sin saber de qué clase es, y pedirle sonido.
+
+/// Una canción abierta. De cada lista de motores hay uno como mucho: el que la toca.
+pub type Cancion {
+    formato: Text,
+    titulo: Text,
+    autor: Text,
+    nota: Text,
+    /// Cuántas canciones trae el fichero y cuál de ellas es esta, desde 0.
+    canciones: U64,
+    cual: U64,
+    /// Lo que hay que multiplicar para que todos los formatos suenen parecido de fuerte.
+    fuerza: F32,
+    modulo: List[Modulo],
+    con_xm: List[motor_xm.Estado],
+    con_it: List[motor_it.Estado],
+    con_zx: List[zx.Maquina],
+}
+
+fn vacia(formato: Text, titulo: Text) -> Cancion {
+    Cancion {
+        formato: formato, titulo: titulo, autor: "", nota: "", canciones: 1, cual: 0, fuerza: 1.0, modulo: [], con_xm: [], con_it: [], con_zx: [],
+    }
+}
+
+fn de_modulo(m: Modulo, salida: U32) -> Cancion effects { alloc } {
+    let mut c = vacia(m.formato.copy(), m.titulo.copy());
+    c.nota = m.texto.copy();
+    c.fuerza = 0.35;
+    if m.formato == "S3M" or m.formato == "IT" { c.con_it.push(motor_it.nuevo(ref m, salida)); } else { c.con_xm.push(motor_xm.nuevo(ref m, salida)); }
+    c.modulo.push(m);
+    c
+}
+
+fn abre_zx(d: ref List[U8], cual: U64, salida: U32) -> Cancion effects { alloc } {
+    let primera = zx.ficha(ref d, 0);
+    let elegida = if cual < primera.canciones { cual } else { 0 };
+    let zx.Cancion { titulo, autor, nota, canciones, primera: _ } = zx.ficha(ref d, elegida);
+    let mut c = vacia("AY", titulo);
+    c.canciones = canciones;
+    c.cual = elegida;
+    c.autor = autor;
+    c.nota = nota;
+    c.con_zx.push(zx.monta(ref d, elegida, salida));
+    c
+}
+
+fn lee_modulo(d: ref List[U8]) -> Option[Modulo] effects { alloc } {
+    if xm.es(ref d) { return xm.leer(ref d); }
+    if s3m.es(ref d) { return s3m.leer(ref d); }
+    if it.es(ref d) { return it.leer(ref d); }
+    if mod.es(ref d) { return mod.leer(ref d); }
+    None
+}
+
+/// Abre una canción a partir de los bytes de su fichero. `cual` elige entre las que traiga, desde 0.
+pub fn abre(d: ref List[U8], cual: U64, salida: U32) -> Option[Cancion] effects { alloc } {
+    if zx.es(ref d) { return Some(abre_zx(ref d, cual, salida)); }
+    match lee_modulo(ref d) {
+        None => None,
+        Some(x) => Some(de_modulo(x, salida)),
+    }
+}
+
+/// Deja en `sale` los `n` instantes siguientes, estéreo, entre -32768 y 32767 salvo picos.
+pub fn rellena(c: mut Cancion, sale: mut List[F32], n: U64) requires sale.len() >= n * 2 "cada instante lleva dos números" {
+    for i in 0..n * 2 { sale[i] = 0.0; }
+    if c.con_xm.len() > 0 { motor_xm.rellena(ref c.modulo[0], mut c.con_xm[0], mut sale, n); }
+    if c.con_it.len() > 0 { motor_it.rellena(ref c.modulo[0], mut c.con_it[0], mut sale, n); }
+    if c.con_zx.len() > 0 { zx.rellena(mut c.con_zx[0], mut sale, n); }
+    for i in 0..n * 2 { sale[i] = sale[i] * c.fuerza; }
+}
+
+/// Para compararse con libopenmpt: cuenta los tics enteros, reparte los canales del todo y baja la fuerza.
+pub fn imita(c: mut Cancion) {
+    if c.con_xm.len() > 0 { c.con_xm[0].recorta = true; c.con_xm[0].ancho = 1.0; c.fuerza = 0.12; }
+    if c.con_it.len() > 0 { c.con_it[0].recorta = true; c.con_it[0].ancho = 1.0; c.fuerza = 0.12; }
+}
