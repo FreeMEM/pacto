@@ -78,6 +78,7 @@ pub fn salir(codigo: i32) -> ! {
 
 /// El diagnóstico como `salida::texto` de `pacto run`, y sale con 3.
 pub fn trampa(codigo: &str, mensaje: &str, linea: u32, col: u32, f: &str) -> ! {
+    crate::par::espera_anteriores();
     vacia();
     let (fichero, linea) = (linea >> BITS_LINEA, linea & ((1 << BITS_LINEA) - 1));
     let otros = OTROS.lock().unwrap_or_else(|e| e.into_inner());

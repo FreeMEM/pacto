@@ -382,6 +382,18 @@ impl<'p> B<'p> {
                 }
                 self.guardar(Valor::Llama(n.clone(), a), ty)
             }
+            TK::ParRango { .. } => unreachable!("par::sacar los quita"),
+            TK::Par(n, args) => {
+                let a = args.iter().map(|x| match x.modo {
+                    Modo::Own => {
+                        let o = self.op(&x.e);
+                        ArgM::Valor(self.guardar(Valor::Usa(o), x.e.ty.clone()))
+                    }
+                    Modo::Ref => ArgM::Ref(self.lugar(&x.e)),
+                    Modo::Mut => ArgM::Mut(self.lugar(&x.e)),
+                }).collect();
+                self.guardar(Valor::Par(n.clone(), a), TN::Unit)
+            }
             TK::Llave { metodo, recv, args, .. } => {
                 let mut a = vec![self.op(recv)];
                 for x in args {
@@ -1043,6 +1055,7 @@ fn nuevo<'p>(prog: &'p TPrograma, nombre: String, locales: &[pacto_comprobar::ti
 
 /// Baja un programa tipado a la MIR.
 pub fn bajar(prog: &TPrograma) -> Mir {
+    let prog = &crate::par::sacar(prog);
     let mut funciones = Vec::new();
     for r in &prog.refinados {
         let mut b = nuevo(prog, fn_refinado(&r.nombre), &r.locales, 1, TN::Bool, Pos::default(), false);
@@ -1057,7 +1070,7 @@ pub fn bajar(prog: &TPrograma) -> Mir {
         funciones.push(b.f);
     }
     for tf in &prog.funciones {
-        let mut b = nuevo(prog, tf.nombre.clone(), &tf.locales, tf.params.len(), tf.ret.clone(), tf.pos, true);
+        let mut b = nuevo(prog, tf.nombre.clone(), &tf.locales, tf.params.len(), tf.ret.clone(), tf.pos, !crate::es_cuerpo_par(&tf.nombre));
         b.funcion(tf);
         funciones.push(b.f);
     }

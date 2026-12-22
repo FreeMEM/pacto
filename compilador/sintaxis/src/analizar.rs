@@ -429,6 +429,11 @@ impl Parser {
             let cuerpo = self.block()?;
             return Ok(Stmt::Expr { expr: Expr { k: ExprK::While { cond, cuerpo }, pos }, semi: false, pos });
         }
+        // `par for` (F6): `par` solo es palabra clave delante de `for`, y `with` detrás del rango.
+        let es_par = matches!(&self.cur().tk, Tk::Ident(n) if n == "par") && self.peek(1).tk == Tk::Kw("for");
+        if es_par {
+            self.i += 1;
+        }
         if self.eat_kw("for").is_some() {
             let var = self.ident("una variable")?.0;
             self.expect_kw("in")?;
@@ -437,8 +442,21 @@ impl Parser {
             if self.eat_p("..").is_some() {
                 fin = Some(Box::new(self.expr(true)?));
             }
+            let mut par = None;
+            if es_par {
+                let mut con = Vec::new();
+                if matches!(&self.cur().tk, Tk::Ident(n) if n == "with") {
+                    self.i += 1;
+                    self.expect_kw("mut")?;
+                    con.push(self.ident("una lista")?);
+                    while self.eat_p(",").is_some() {
+                        con.push(self.ident("una lista")?);
+                    }
+                }
+                par = Some(con);
+            }
             let cuerpo = self.block()?;
-            return Ok(Stmt::Expr { expr: Expr { k: ExprK::For { var, inicio, fin, cuerpo }, pos }, semi: false, pos });
+            return Ok(Stmt::Expr { expr: Expr { k: ExprK::For { var, inicio, fin, cuerpo, par }, pos }, semi: false, pos });
         }
         let e = self.expr(false)?;
         for op in ["=", "+=", "-=", "*="] {

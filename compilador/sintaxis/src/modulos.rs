@@ -482,7 +482,7 @@ impl Resolver<'_> {
                 self.expr(cond);
                 self.bloque(cuerpo);
             }
-            ExprK::For { var, inicio, fin, cuerpo } => {
+            ExprK::For { var, inicio, fin, cuerpo, .. } => {
                 self.expr(inicio);
                 if let Some(f) = fin {
                     self.expr(f);

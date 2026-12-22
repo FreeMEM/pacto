@@ -5,10 +5,12 @@
 mod bajar;
 mod demostrar;
 mod mostrar;
+mod par;
 
 pub use bajar::bajar;
 pub use demostrar::{demostrar, Informe, Quedan};
 pub use mostrar::mostrar;
+pub use par::{es_cuerpo_par, nombre_visible};
 pub use pacto_comprobar::tipado::{IntT, TPrograma, TN};
 use pacto_sintaxis::Pos;
 
@@ -95,6 +97,8 @@ pub enum Valor {
     Registro(String, Vec<Op>),
     Variante(TN, usize, Vec<Op>),
     Llama(String, Vec<ArgM>),
+    /// `par for`: reparte el rango (los dos primeros argumentos) entre los hilos, que llaman a la función.
+    Par(String, Vec<ArgM>),
     /// Una operación de la biblioteca de ejecución o del propio IR (métodos de valores y de llaves).
     Intr(String, Vec<Op>, Pos),
     /// Copia a fondo.

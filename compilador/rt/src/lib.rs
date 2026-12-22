@@ -10,12 +10,14 @@
 mod arranque;
 mod llaves;
 mod memoria;
+mod par;
 mod texto;
 mod trampa;
 
 pub use arranque::*;
 pub use llaves::*;
 pub use memoria::*;
+pub use par::*;
 pub use texto::*;
 pub use trampa::*;
 

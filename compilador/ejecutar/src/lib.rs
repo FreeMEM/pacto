@@ -625,7 +625,7 @@ impl<'p> Interprete<'p> {
                 }
                 Ok(Valor::Unit)
             }
-            ExprK::For { var, inicio, fin, cuerpo } => {
+            ExprK::For { var, inicio, fin, cuerpo, .. } => {
                 let seq: Vec<Valor> = match fin {
                     Some(f) => {
                         let (a, b) = (self.eval(inicio, env)?, self.eval(f, env)?);

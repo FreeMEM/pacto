@@ -3,6 +3,7 @@
 
 mod expr;
 pub mod modelo;
+mod par;
 mod patrones;
 mod propiedad;
 pub mod tipado;
@@ -53,6 +54,8 @@ pub(crate) struct FnCtx {
     pub region_mal: bool,
     /// Dónde vale `ref lugar`: en un `let` y al devolver con región.
     pub ref_ok: bool,
+    /// Dentro del cuerpo de un `par for` (F6): solo valen los efectos `alloc` y `par` (E1203).
+    pub par: bool,
 }
 
 impl FnCtx {
@@ -72,6 +75,7 @@ impl FnCtx {
             region_params: vec![],
             region_mal: false,
             ref_ok: false,
+            par: false,
         }
     }
 }

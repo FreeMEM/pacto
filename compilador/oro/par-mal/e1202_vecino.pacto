@@ -1,0 +1,13 @@
+module e1202_vecino
+
+fn pone(l: mut List[U64]) { l[0] = 1; }
+
+fn main() effects { alloc, par } {
+    let mut l: List[U64] = [1, 2, 3];
+    par for i in 0..2 with mut l {
+        l[i] = l[i + 1];
+        l[0] = i;
+        pone(mut l);
+        l.push(i);
+    }
+}

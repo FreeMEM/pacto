@@ -13,7 +13,7 @@ fn repo() -> PathBuf {
 
 /// Los programas de `oro/flotante`, `oro/vistas`, `oro/arrays` y `oro/modulos`, como rutas relativas al repositorio.
 fn programas() -> Vec<String> {
-    programas_de(&["flotante", "vistas", "arrays", "modulos"])
+    programas_de(&["flotante", "vistas", "arrays", "modulos", "par"])
 }
 
 /// Los programas (los `.pacto` de primer nivel; los de las subcarpetas son módulos que usan) de esas carpetas.
@@ -51,7 +51,7 @@ fn compara(programa: &str, o: &Output) -> Option<String> {
 #[test]
 fn interprete_da_lo_esperado() {
     // `oro/modulos-mal`: un programa por error de módulos (E1101–E1106), que no compila.
-    let fallos: Vec<String> = programas_de(&["flotante", "vistas", "arrays", "modulos", "modulos-mal"]).iter().filter_map(|p| {
+    let fallos: Vec<String> = programas_de(&["flotante", "vistas", "arrays", "modulos", "modulos-mal", "par", "par-mal"]).iter().filter_map(|p| {
         let o = Command::new(env!("CARGO_BIN_EXE_pacto")).args(["run", p]).current_dir(repo()).output().unwrap();
         compara(p, &o)
     }).collect();
@@ -125,4 +125,82 @@ fn hash_de_modulo() {
     assert_eq!(a, b);
     assert_ne!(a, c);
     assert_eq!(a.len(), 64);
+}
+
+/// `par for` (F6) da lo mismo con cualquier número de hilos, también qué vuelta es la que falla.
+#[test]
+fn par_da_lo_mismo_con_cualquier_numero_de_hilos() {
+    let mut fallos = Vec::new();
+    for p in programas_de(&["par"]) {
+        let bin = construir(&p, &["--target", if cfg!(target_arch = "aarch64") { "aarch64" } else { "x86_64" }], ".hilos");
+        for hilos in ["1", "2", "7", "32"] {
+            for _ in 0..5 {
+                let o = Command::new(&bin).env("PACTO_HILOS", hilos).current_dir(repo()).output().unwrap();
+                fallos.extend(compara(&p, &o).map(|d| format!("{hilos} hilos: {d}")));
+            }
+        }
+    }
+    assert!(fallos.is_empty(), "{}", fallos.join("\n\n"));
+}
+
+/// El IR de un programa listo para ThreadSanitizer: cada función, vigilada, y dicho dónde se esperan los hilos (los
+/// cerrojos de la biblioteca de Rust no los ve). El principio del reparto y el final van aparte, para que dos trozos
+/// no parezcan ordenados entre sí.
+fn vigilado(ll: &str) -> String {
+    let mut s = String::new();
+    let mut trampolin = false;
+    for l in ll.lines() {
+        if l.starts_with("define ") {
+            trampolin = l.contains("@\"par.");
+            s += &format!("{} sanitize_thread {{\n", l.strip_suffix(" {").unwrap());
+            if trampolin {
+                s += "  call void @__tsan_acquire(ptr @ini)\n";
+            }
+            continue;
+        }
+        if trampolin && l.trim() == "ret void" {
+            s += "  call void @__tsan_release(ptr @fin)\n";
+        }
+        let reparte = l.contains("call void @pacto_par(");
+        if reparte {
+            s += "  call void @__tsan_release(ptr @ini)\n";
+        }
+        s += l;
+        s += "\n";
+        if reparte {
+            s += "  call void @__tsan_acquire(ptr @fin)\n";
+        }
+    }
+    s + "@ini = global i64 0\n@fin = global i64 0\ndeclare void @__tsan_acquire(ptr)\ndeclare void @__tsan_release(ptr)\n"
+}
+
+/// ThreadSanitizer no ve carreras en los programas de `oro/par`, y sí la ve si se estropea uno a propósito (todas las
+/// vueltas escriben en la posición 0).
+#[test]
+#[cfg(target_os = "linux")]
+fn par_sin_carreras() {
+    let d = Path::new(env!("CARGO_TARGET_TMPDIR")).join("tsan");
+    std::fs::create_dir_all(&d).unwrap();
+    let avisos = |nombre: &str, ll: &str| -> usize {
+        let (f, bin) = (d.join(format!("{nombre}.ll")), d.join(nombre));
+        std::fs::write(&f, vigilado(ll)).unwrap();
+        let o = Command::new("clang").args(["-O1", "-fsanitize=thread", "-Wno-override-module"]).arg(&f).arg(biblioteca())
+            .arg("-o").arg(&bin).args(["-lm", "-ldl", "-lpthread"]).output().unwrap();
+        assert!(o.status.success(), "clang: {}", String::from_utf8_lossy(&o.stderr));
+        let o = Command::new(&bin).env("PACTO_HILOS", "8")
+            .env("TSAN_OPTIONS", "halt_on_error=1 symbolize=0 atexit_sleep_ms=50").current_dir(repo()).output().unwrap();
+        String::from_utf8_lossy(&o.stderr).matches("WARNING: ThreadSanitizer").count()
+    };
+    let ir = |p: &str| std::fs::read_to_string(construir(p, &["--emit-llvm"], ".ll")).unwrap();
+    for p in programas_de(&["par"]) {
+        assert_eq!(avisos(&p.replace('/', "__"), &ir(&p)), 0, "carrera en {p}");
+    }
+    let bien = ir("compilador/oro/par/basico.pacto");
+    // En el cuerpo del `par for`, la dirección del elemento sin sumar la posición.
+    let i = bien.find("@\"p.cuadrados#par0\"").unwrap();
+    let j = i + bien[i..].find("\n}").unwrap();
+    let cuerpo: String = bien[i..j].lines().map(|l| {
+        if l.contains("getelementptr i64, ptr") { format!("{}, i64 0\n", l.rsplit_once(", ").unwrap().0) } else { format!("{l}\n") }
+    }).collect();
+    assert_ne!(avisos("estropeado", &format!("{}{cuerpo}{}", &bien[..i], &bien[j..])), 0, "la prueba no ve una carrera de verdad");
 }

@@ -245,7 +245,8 @@ pub enum ExprK {
     If { cond: Box<Expr>, then: Bloque, els: Option<Bloque> },
     Match { subj: Box<Expr>, brazos: Vec<Brazo> },
     While { cond: Box<Expr>, cuerpo: Bloque },
-    For { var: String, inicio: Box<Expr>, fin: Option<Box<Expr>>, cuerpo: Bloque },
+    /// `par`: es un `par for` (F6), con las listas de `with mut` en las que escribe cada vuelta.
+    For { var: String, inicio: Box<Expr>, fin: Option<Box<Expr>>, cuerpo: Bloque, par: Option<Vec<(String, Pos)>> },
 }
 
 impl ExprK {

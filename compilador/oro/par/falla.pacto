@@ -1,0 +1,15 @@
+module falla
+
+fn divide(a: U64, b: U64) -> U64 { a / b }
+
+/// Fallan muchas vueltas, cada una por lo suyo: el mensaje es el de la primera, la 777.
+fn main(out: Key[Console]) effects { alloc, console.print, par } {
+    let mut l: List[U64] = [];
+    for i in 0..5000 { l.push(0); }
+    out.print("empieza");
+    par for i in 0..5000 with mut l {
+        if i == 777 { l[i] = divide(i, l[i]); }
+        if i > 777 { l[i] = l[i] - i; }
+    }
+    out.print("no llega");
+}

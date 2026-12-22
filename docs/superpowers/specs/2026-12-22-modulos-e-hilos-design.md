@@ -82,26 +82,24 @@ PactoCode: el mapa de un `.pacto` incluye sus módulos como piezas y los `use` c
 ### Qué escribe el programador
 
 ```
-fn brillo(mut fotos: List[Imagen], k: F64) effects { par } {
-    par for f in mut fotos {
-        f = aclarar(ref f, k);
+fn aclarar_todas(fotos: ref List[Imagen], salida: mut List[Imagen], k: F64) effects { alloc, par } {
+    par for i in 0..salida.len() with mut salida {
+        salida[i] = aclarar(ref fotos[i], k);
     }
-}
-
-fn mandel(mut filas: List[Fila]) effects { par } {
-    par for i in 0..filas.len() { ... }
 }
 ```
 
-- **`par for`** reparte las vueltas entre los núcleos. Admite un rango (`par for i in 0..n`), una lista para leer (`par for x in lista`) y una lista para cambiar sus elementos (`par for x in mut lista`).
-- **`for x in mut lista`** llega también al `for` normal: cada vuelta presta un elemento con `mut`.
+- **`par for i in a..b with mut l1, l2 { }`** reparte las vueltas de un rango entre los núcleos. Cada vuelta escribe
+  en su posición de las listas (o `Array`) de `with mut`.
+- `par` y `with` solo son palabras clave en ese sitio: se pueden seguir usando como nombres.
+- Queda para después `par for x in mut lista` (y `for x in mut lista`): con el índice se puede escribir lo mismo.
 
 ### Las reglas que hacen que no se pueda romper nada
 
 Dentro de un `par for`:
 
-1. **Lo de fuera solo se lee.** Ninguna variable de fuera se asigna, se mueve ni se presta con `mut` (E1201). La única que cambia es el elemento de la vuelta, en `for x in mut lista`, y cada vuelta tiene el suyo.
-2. **Con un rango, se escribe por índice solo en `lista[i]`**, con la `i` del propio bucle y una lista declarada en la cabecera: `par for i in 0..n with mut salida { salida[i] = ... }`. Otro índice es E1202. Así dos vueltas nunca escriben en el mismo sitio.
+1. **Lo de fuera solo se lee.** Ninguna variable de fuera se asigna, se mueve ni se presta con `mut` (E1201; mover, E0504).
+2. **Una lista de `with mut` solo se usa como `lista[i]`**, con la `i` del bucle, o `lista.len()` (E1202). Ni se lee otra posición, ni se mira a través de una vista guardada antes. Así dos vueltas nunca tocan el mismo sitio.
 3. **Sin efectos de fuera.** Ni consola, ni disco, ni red (E1203). Solo `alloc` y funciones puras. El orden de las vueltas no cambia nada que se vea.
 4. **Sin salir del bucle**: ni `return` ni `?` dentro (E1204).
 
@@ -119,25 +117,29 @@ Una función con `par for` declara el efecto `par`, sin llave, como `alloc`. As�
 
 Una trampa (por ejemplo, un índice fuera de rango) termina el programa con su mensaje, como hoy. Si fallan varias vueltas a la vez, se informa de la de menor índice. Así el mensaje no depende de qué hilo llegó antes y coincide con el del intérprete.
 
+Se consigue así: los trozos se cogen en orden, y el que falla espera a que acaben los anteriores antes de parar el programa.
+
 ### Cómo se hace en el compilador
 
-1. **`sintaxis`**: `par` como palabra clave; `Stmt::For` gana `par: bool`, `mut` en la lista y `with mut` en la cabecera.
-2. **`comprobar`**: las reglas E1201–E1204 y el efecto `par`.
-3. **`mir`**: el cuerpo de un `par for` se saca a una función aparte que recibe un trozo de vueltas `[desde, hasta)` y un puntero a las variables de fuera, que solo lee. Las comprobaciones que quita `demostrar.rs` siguen valiendo dentro.
-4. **`rt`**: `pacto_par(n, cuerpo, entorno)` reparte las vueltas en trozos entre un grupo de hilos que se crea una vez (tantos como núcleos, o `PACTO_HILOS`). Con pocas vueltas o un núcleo, lo hace en el mismo hilo. La memoria del runtime pasa a contar con atómicos. En WASM, `pacto_par` hace las vueltas en orden.
-5. **`llvm`**: la función del cuerpo lleva `noalias` en el entorno, que es de solo lectura, y en el trozo de la lista.
+1. **`sintaxis`**: `ExprK::For` gana `par`, con las listas de `with mut`.
+2. **`comprobar`**: `par.rs` (E1201, E1202 y E1204), `need_effect` (E1203) y el efecto `par`.
+3. **`mir`**: `par.rs` saca el cuerpo a una función `f#par0(desde, hasta, …)`, que recibe por puntero lo que usa de fuera. En los diagnósticos se llama `f`. Dentro, el compilador ya no sabe que el rango salía de `lista.len()`, así que la comprobación de `lista[i]` se queda.
+4. **`llvm`**: un trampolín por `par for` lee las direcciones y llama al cuerpo con su trozo. Lleva también a cada hilo cuántas llamadas anidadas van (R0009).
+5. **`rt`**: `pacto_par` reparte ocho trozos por hilo entre un grupo que se crea una vez (tantos como núcleos, o `PACTO_HILOS`). Un `par for` dentro de otro se hace en el hilo que lo encuentra. En WASM, las vueltas van en orden.
+6. Un programa sin `par for` se compila como antes: la cuenta de reservas por hilo solo se usa si hay hilos.
 
 ### Pruebas y medida
 
-- `compilador/oro/par/`: programas con `par for` cuya salida debe ser igual a la del mismo programa con `for`. Una prueba los ejecuta con `PACTO_HILOS=1` y con varios hilos y compara.
-- Un caso por error nuevo.
-- Con `-fsanitize=thread` (`PACTO_CLANG`), los programas de `oro/par/` no dan avisos.
-- `bancos/mandel` gana una versión con `par for`, medida contra C con OpenMP.
+- `compilador/oro/par/` en el intérprete, en nativo (con 1, 2, 7 y 32 hilos) y en WASM; un caso por error en `oro/par-mal/`.
+- `par_sin_carreras`: ThreadSanitizer no avisa en esos programas, y sí en uno estropeado a propósito.
+- `bancos/hilos/`: medida contra C con OpenMP.
 
 ## Qué queda fuera
 
 - GPU. Cuando haga falta, `par for` con las mismas reglas es lo que se mandaría a la GPU.
 - Tareas que hablan entre sí por canales (los actores de AliadaOS). Van con el diseño de los canales del sistema.
+- `par for x in mut lista`.
+- Demostrar que `lista[i]` cabe dentro de un `par for`.
 - Reducciones (`par sum`). Primero se mide si hacen falta.
 - Varios ficheros en el patio.
 

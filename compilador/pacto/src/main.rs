@@ -178,7 +178,7 @@ fn comprobaciones(tipado: &pacto_comprobar::tipado::TPrograma) -> Value {
     let quedan: Vec<Value> = inf
         .quedan
         .iter()
-        .map(|q| json!({"funcion": q.funcion, "tipo": q.tipo, "linea": q.pos.linea, "columna": q.pos.columna}))
+        .map(|q| json!({"funcion": pacto_mir::nombre_visible(&q.funcion), "tipo": q.tipo, "linea": q.pos.linea, "columna": q.pos.columna}))
         .collect();
     json!({"quitadas": inf.quitadas, "quedan": quedan})
 }
