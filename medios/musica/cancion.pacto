@@ -10,6 +10,7 @@ use medios.musica.motor_it
 use medios.musica.zx
 use medios.musica.ym
 use medios.musica.pt
+use medios.musica.c64
 
 // La puerta común a todos los formatos: abrir una canción, sin saber de qué clase es, y pedirle sonido.
 
@@ -30,11 +31,12 @@ pub type Cancion {
     con_zx: List[zx.Maquina],
     con_ym: List[ym.Grabacion],
     con_pt: List[pt.Tocada],
+    con_c64: List[c64.Maquina],
 }
 
 fn vacia(formato: Text, titulo: Text) -> Cancion {
     Cancion {
-        formato: formato, titulo: titulo, autor: "", nota: "", canciones: 1, cual: 0, fuerza: 1.0, modulo: [], con_xm: [], con_it: [], con_zx: [], con_ym: [], con_pt: [],
+        formato: formato, titulo: titulo, autor: "", nota: "", canciones: 1, cual: 0, fuerza: 1.0, modulo: [], con_xm: [], con_it: [], con_zx: [], con_ym: [], con_pt: [], con_c64: [],
     }
 }
 
@@ -96,8 +98,22 @@ fn lee_modulo(d: ref List[U8]) -> Option[Modulo] effects { alloc } {
     None
 }
 
-/// Abre una canción a partir de los bytes de su fichero. `cual` elige entre las que traiga, desde 0.
+fn abre_c64(d: ref List[U8], cual: U64, salida: U32) -> Cancion effects { alloc } {
+    let c64.Ficha { titulo, autor, nota, formato, canciones, primera } = c64.ficha(ref d);
+    let elegida = if cual < canciones { cual } else { primera };
+    let mut c = vacia(formato, titulo);
+    c.autor = autor;
+    c.nota = nota;
+    c.canciones = canciones;
+    c.cual = elegida;
+    c.con_c64.push(c64.monta(ref d, elegida, salida));
+    c
+}
+
+/// Abre una canción a partir de los bytes de su fichero. `cual` elige entre las que traiga, desde 0; si no la hay, suena
+/// la que el fichero ponga primera.
 pub fn abre(d: ref List[U8], cual: U64, salida: U32) -> Option[Cancion] effects { alloc } {
+    if c64.es(ref d) { return Some(abre_c64(ref d, cual, salida)); }
     if zx.es(ref d) { return Some(abre_zx(ref d, cual, salida)); }
     match lee_ym(ref d, salida) {
         Some(g) => { return Some(de_ym(g)); },
@@ -118,6 +134,7 @@ pub fn rellena(c: mut Cancion, sale: mut List[F32], n: U64) requires sale.len() 
     for i in 0..n * 2 { sale[i] = 0.0; }
     if c.con_xm.len() > 0 { motor_xm.rellena(ref c.modulo[0], mut c.con_xm[0], mut sale, n); }
     if c.con_it.len() > 0 { motor_it.rellena(ref c.modulo[0], mut c.con_it[0], mut sale, n); }
+    if c.con_c64.len() > 0 { c64.rellena(mut c.con_c64[0], mut sale, n); }
     if c.con_pt.len() > 0 { pt.rellena(mut c.con_pt[0], mut sale, n); }
     if c.con_ym.len() > 0 { ym.rellena(mut c.con_ym[0], mut sale, n); }
     if c.con_zx.len() > 0 { zx.rellena(mut c.con_zx[0], mut sale, n); }

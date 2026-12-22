@@ -1,0 +1,230 @@
+module medios.maquinas.bus65 level 1
+
+use medios.maquinas.sid
+use medios.maquinas.sid.{Sid}
+
+// Lo que hay al otro lado del procesador 6502 en un Commodore 64: memoria, bancos, relojes, vídeo y sonido.
+
+/// Uno de los dos chips de relojes (CIA).
+pub type Cia {
+    /// Lo que vale cada reloj al recargar, y sus mandos.
+    carga: Array[U32, 2],
+    mando: Array[U32, 2],
+    /// En marcha, el ciclo en el que llega a cero; parado, lo que le quedaba.
+    fin: Array[U64, 2],
+    queda: Array[U32, 2],
+    aviso: U32,
+    deja: U32,
+}
+
+pub type Bus {
+    ram: List[U8],
+    rom: List[U8],
+    /// Los registros de entrada y salida escritos, para lo que no se imita.
+    es: List[U8],
+    /// Qué se ve: el puerto 1 del 6510.
+    puerto: U32,
+    sid: Sid,
+    cia: List[Cia],
+    /// Vídeo: la línea que avisa, sus avisos pendientes y los que deja pasar.
+    linea: U32,
+    v_aviso: U32,
+    v_deja: U32,
+    v_proxima: U64,
+    /// El ciclo del próximo suceso de un reloj o del vídeo.
+    suceso: U64,
+    lineas: U64,
+    por_linea: U64,
+}
+
+fn nueva_cia() -> Cia {
+    Cia { carga: [65535, 65535], mando: [0, 0], fin: [0, 0], queda: [65535, 65535], aviso: 0, deja: 0 }
+}
+
+/// Un C64 vacío. En vez de su ROM, que tiene dueño, lleva lo justo para atender interrupciones.
+pub fn nuevo(s: Sid, ntsc: Bool) -> Bus effects { alloc } {
+    let mut ram: List[U8] = [];
+    for i in 0..65536 { ram.push(0); let _i = i; }
+    let mut rom: List[U8] = [];
+    for i in 0..8192 { rom.push(96); let _i = i; }
+    let mut es: List[U8] = [];
+    for i in 0..4096 { es.push(0); let _i = i; }
+    // FF48: guarda los registros y salta por el vector de 0314.
+    let entra: Array[U8, 8] = [72, 138, 72, 152, 72, 108, 20, 3];
+    for i in 0..8 { rom[8008 + i] = entra[i]; }
+    // EA31 y EA7E: atiende el reloj y vuelve. EA81: solo vuelve. FEBC, lo mismo.
+    let sale: Array[U8, 9] = [173, 13, 220, 104, 168, 104, 170, 104, 64];
+    for i in 0..9 { rom[2609 + i] = sale[i]; rom[2686 + i] = sale[i]; }
+    for i in 0..6 { rom[7868 + i] = sale[3 + i]; }
+    // FE43: la interrupción que no se puede apagar, por 0318. FE47: la atiende y vuelve.
+    let nmi: Array[U8, 4] = [120, 108, 24, 3];
+    for i in 0..4 { rom[7747 + i] = nmi[i]; }
+    let fin: Array[U8, 6] = [72, 173, 13, 221, 104, 64];
+    for i in 0..6 { rom[7751 + i] = fin[i]; }
+    let vectores: Array[U8, 6] = [67, 254, 226, 252, 72, 255];
+    for i in 0..6 { rom[8186 + i] = vectores[i]; }
+    let bajos: Array[U8, 6] = [49, 234, 102, 254, 71, 254];
+    for i in 0..6 { ram[788 + i] = bajos[i]; }
+    ram[678] = if ntsc { 0 } else { 1 };
+    Bus {
+        ram: ram, rom: rom, es: es, puerto: 55, sid: s, cia: [nueva_cia(), nueva_cia()], linea: 311, v_aviso: 0, v_deja: 0, v_proxima: 0,
+        suceso: 0, lineas: if ntsc { 263 } else { 312 }, por_linea: if ntsc { 65 } else { 63 },
+    }
+}
+
+/// Lo que le queda a un reloj.
+fn cuenta(c: ref Cia, k: U64, t: U64) -> U32 {
+    if c.mando[k] & 1 == 0 { return c.queda[k]; }
+    if k == 1 and c.mando[1] & 64 != 0 { return c.queda[1]; }
+    if c.fin[k] <= t { return c.carga[k]; }
+    let x = c.fin[k] - t;
+    if x > 65535 { 65535 } else { x }
+}
+
+fn ve_es(b: mut Bus, a: U32, t: U64) -> U8 {
+    let p = (a >> 8) & 15;
+    if p < 4 {
+        let r = a & 63;
+        let l = t / b.por_linea % b.lineas;
+        if r == 17 { return (b.es[17] & 127) | (if l > 255 { 128 } else { 0 }); }
+        if r == 18 { return l & 255; }
+        if r == 25 { return b.v_aviso | 112 | (if b.v_aviso & b.v_deja != 0 { 128 } else { 0 }); }
+        if r == 26 { return b.v_deja | 240; }
+        return b.es[r];
+    }
+    if p < 8 { sid.avanza(mut b.sid, t); return sid.lee(ref b.sid, a & 31); }
+    if p < 12 { return b.es[a & 4095]; }
+    if p < 14 {
+        let k: U64 = p - 12;
+        let r = a & 15;
+        if r == 4 or r == 6 { return cuenta(ref b.cia[k], if r == 4 { 0 } else { 1 }, t) & 255; }
+        if r == 5 or r == 7 { return cuenta(ref b.cia[k], if r == 5 { 0 } else { 1 }, t) >> 8; }
+        if r == 13 {
+            let v = b.cia[k].aviso | (if b.cia[k].aviso & b.cia[k].deja != 0 { 128 } else { 0 });
+            b.cia[k].aviso = 0;
+            return v;
+        }
+        if r > 13 { return b.cia[k].mando[r - 14]; }
+        if r < 2 { return 255; }
+        return b.es[a & 4095];
+    }
+    255
+}
+
+/// Lee un byte como lo ve el procesador en el ciclo `t`.
+pub fn lee(b: mut Bus, a: U32, t: U64) -> U8 {
+    if a < 53248 { if a == 1 { return b.puerto; } return b.ram[a]; }
+    let p = b.puerto;
+    if a < 57344 { if p & 4 != 0 and p & 3 != 0 { return ve_es(mut b, a, t); } return b.ram[a & 65535]; }
+    if p & 2 != 0 { return b.rom[a & 8191]; }
+    b.ram[a & 65535]
+}
+
+/// Pone el reloj `k` en marcha o lo para, según sus mandos.
+fn arranca(c: mut Cia, k: U64, v: U32, t: U64) {
+    if c.mando[k] & 1 == 1 { c.queda[k] = cuenta(ref c, k, t); }
+    if v & 16 != 0 { c.queda[k] = c.carga[k]; }
+    c.mando[k] = v & 239;
+    if v & 1 == 1 { let q: U64 = c.queda[k]; c.fin[k] = t + q + 1; }
+}
+
+fn siguiente(b: mut Bus, t: U64) {
+    let mut s = b.v_proxima;
+    for i in 0..2 {
+        for k in 0..2 {
+            let m = b.cia[i].mando[k];
+            if m & 1 == 1 and not (k == 1 and m & 64 != 0) and b.cia[i].fin[k] < s { s = b.cia[i].fin[k]; }
+        }
+    }
+    b.suceso = if s < t { t } else { s };
+}
+
+fn mira_linea(b: mut Bus, t: U64) {
+    let cuadro = b.lineas * b.por_linea;
+    let l: U64 = b.linea;
+    let dentro = l % b.lineas * b.por_linea;
+    let mut x = t / cuadro * cuadro + dentro;
+    if x <= t { x += cuadro; }
+    b.v_proxima = x;
+}
+
+fn pon_es(b: mut Bus, a: U32, v: U8, t: U64) {
+    let p = (a >> 8) & 15;
+    if p < 4 {
+        let r = a & 63;
+        b.es[r] = v;
+        if r == 17 { b.linea = (b.linea & 255) | (if v & 128 != 0 { 256 } else { 0 }); mira_linea(mut b, t); }
+        if r == 18 { b.linea = (b.linea & 256) | v; mira_linea(mut b, t); }
+        if r == 25 { b.v_aviso = b.v_aviso & (255 ^ v) & 15; }
+        if r == 26 { b.v_deja = v & 15; }
+        if r == 17 or r == 18 { siguiente(mut b, t); }
+        return ();
+    }
+    if p < 8 {
+        sid.avanza(mut b.sid, t);
+        sid.escribe(mut b.sid, a & 31, v);
+        return ();
+    }
+    b.es[a & 4095] = v;
+    if p == 12 or p == 13 {
+        let i: U64 = p - 12;
+        let r = a & 15;
+        if r > 3 and r < 8 {
+            let k: U64 = if r < 6 { 0 } else { 1 };
+            let n: U32 = v;
+            let c = b.cia[i].carga[k];
+            b.cia[i].carga[k] = if r & 1 == 0 { (c & 65280) | n } else { (c & 255) | (n << 8) };
+            if r & 1 == 1 and b.cia[i].mando[k] & 1 == 0 { b.cia[i].queda[k] = b.cia[i].carga[k]; }
+        }
+        if r == 13 { b.cia[i].deja = if v & 128 != 0 { b.cia[i].deja | (v & 31) } else { b.cia[i].deja & (255 ^ v) }; }
+        if r > 13 { arranca(mut b.cia[i], r - 14, v, t); siguiente(mut b, t); }
+    }
+}
+
+/// Escribe un byte en el ciclo `t`.
+pub fn pon(b: mut Bus, a: U32, v: U8, t: U64) {
+    if a >= 53248 and a < 57344 and b.puerto & 4 != 0 and b.puerto & 3 != 0 { pon_es(mut b, a, v, t); return (); }
+    if a == 1 { b.puerto = v; }
+    b.ram[a & 65535] = v;
+}
+
+/// Atiende los sucesos que ya han llegado.
+pub fn sucede(b: mut Bus, t: U64) {
+    if t < b.suceso { return (); }
+    if b.v_proxima <= t { b.v_aviso = b.v_aviso | 1; mira_linea(mut b, t); }
+    for i in 0..2 {
+        for k in 0..2 {
+            let m = b.cia[i].mando[k];
+            if m & 1 == 1 and not (k == 1 and m & 64 != 0) and b.cia[i].fin[k] <= t {
+                let mut veces: U32 = 1;
+                let cada: U64 = b.cia[i].carga[k] + 1;
+                if m & 8 != 0 {
+                    b.cia[i].mando[k] = m & 254;
+                    b.cia[i].queda[k] = b.cia[i].carga[k];
+                } else {
+                    let n = (t - b.cia[i].fin[k]) / cada + 1;
+                    b.cia[i].fin[k] += n * cada;
+                    veces = n;
+                }
+                b.cia[i].aviso = b.cia[i].aviso | (if k == 0 { 1 } else { 2 });
+                // El segundo reloj puede contar las vueltas del primero.
+                if k == 0 and b.cia[i].mando[1] & 65 == 65 {
+                    if b.cia[i].queda[1] < veces {
+                        b.cia[i].queda[1] = b.cia[i].carga[1];
+                        b.cia[i].aviso = b.cia[i].aviso | 2;
+                        if b.cia[i].mando[1] & 8 != 0 { b.cia[i].mando[1] = b.cia[i].mando[1] & 254; }
+                    } else {
+                        b.cia[i].queda[1] -= veces;
+                    }
+                }
+            }
+        }
+    }
+    siguiente(mut b, t + 1);
+}
+
+/// ¿Pide alguien una interrupción?
+pub fn irq(b: ref Bus) -> Bool { b.v_aviso & b.v_deja != 0 or b.cia[0].aviso & b.cia[0].deja != 0 }
+
+/// ¿Y una de las que no se pueden apagar?
+pub fn nmi(b: ref Bus) -> Bool { b.cia[1].aviso & b.cia[1].deja != 0 }
