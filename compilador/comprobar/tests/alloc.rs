@@ -108,3 +108,13 @@ fn copiar_un_registro_de_numeros_no_reserva() {
     assert_eq!(codigos(&con("x: Text")), vec!["E0201"]);
     assert_eq!(codigos(&con("x: List[U8]")), vec!["E0201"]);
 }
+
+/// En un registro genérico cuentan los tipos con los que se usa, no el nombre de sus parámetros.
+#[test]
+fn copiar_un_registro_generico_mira_sus_tipos() {
+    let con = |cond: &str, de: &str| format!("module prueba\n\ntype Caja[T] {{\n    dentro: T,\n}}\n\nfn f[T{cond}](c: ref Caja[{de}], x: T) -> T {{\n    let d = c.copy();\n    x\n}}\n\nfn main() {{}}\n");
+    assert_eq!(codigos(&con(": Copy", "T")), Vec::<String>::new());
+    assert_eq!(codigos(&con(": Copy", "U64")), Vec::<String>::new());
+    assert_eq!(codigos(&con(": Copy", "Text")), vec!["E0201"]);
+    assert_eq!(codigos(&con("", "Caja[Text]")), vec!["E0201"]);
+}

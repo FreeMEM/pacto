@@ -389,7 +389,9 @@ impl<'a> Comprobador<'a> {
             return false;
         }
         dentro.push(x.name.clone());
-        let cabe = r.campos.iter().all(|f| self.cabe_en_la_pila(&Some(from_node(&f.tipo)), dentro));
+        // Los campos, con los tipos de este registro: el `T` de `type Caja[T]` no es el de la función que copia.
+        let (params, sol) = (self.params_de(&x.name), self.solucion_de(&Some(x.clone())));
+        let cabe = r.campos.iter().all(|f| self.cabe_en_la_pila(&generico::sustituir(&Some(from_node(&f.tipo)), params, &sol), dentro));
         dentro.pop();
         cabe
     }
