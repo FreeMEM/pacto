@@ -150,6 +150,8 @@ fn periodo_de(m: ref Modulo, tabla: ref List[I32], nota: I32, fino: I32) -> I32 
     // Los que bajan una octava más doblan la tabla.
     if m.sin_tope and nota >= 24 and nota < 36 { return tabla[(fino / 16 + 8) * 36 + nota - 24] * 8; }
     if m.es_med and fino == 0 and nota >= 72 and nota < 84 { return tabla[8 * 36 + nota - 48] / 2 * 4; }
+    // En dieciseisavos de lo de siempre, para no redondear el tono.
+    if m.exacto { return mates.redondea(27392.0 * mates.dos_a((48 * 128 - nota * 128 - fino).to_f64() / 1536.0)); }
     // FastTracker solo mira de 8 en 8 partes de la afinación, siempre hacia abajo.
     let fino = if m.es_mod { fino } else { (fino >> 3) * 8 };
     if m.lineal { return 7680 - nota * 64 - fino / 2; }
@@ -171,6 +173,7 @@ fn hz_de(m: ref Modulo, periodo: I32) -> F64 {
     if periodo <= 0 { return 0.0; }
     if m.hercios > 0 { return (4000000 - periodo).to_f64() / 4.0; }
     if m.lineal { return 8363.0 * mates.dos_a((4608 - periodo).to_f64() / 768.0); }
+    if m.exacto { return 229079296.0 / periodo.to_f64(); }
     if m.es_mod or m.es_med { 14187580.0 / periodo.to_f64() } else { 14317456.0 / periodo.to_f64() }
 }
 
@@ -180,9 +183,10 @@ fn limita(x: I32, a: I32, b: I32) -> I32 {
 }
 
 /// Cuánto cambia el tono por cada unidad de un deslizamiento: un periodo del Amiga o, en los 669, sus hercios.
-fn paso_de(m: ref Modulo) -> I32 { if m.hercios > 0 { m.hercios } else { 4 } }
+fn paso_de(m: ref Modulo) -> I32 { if m.hercios > 0 { m.hercios } else { if m.exacto { 64 } else { 4 } } }
 
 fn limita_periodo(m: ref Modulo, p: I32) -> I32 {
+    if m.exacto { return limita(p, 16, 511984); }
     if m.sin_tope { return limita(p, 50 * 4, 3424 * 4); }
     // El chip del Amiga no pasa de ahí; OctaMED solo lo salta cuando mezcla él.
     if m.es_med and m.tope { return limita(p, 113 * 4, 31999); }
@@ -395,7 +399,7 @@ fn hacia_la_nota(m: ref Modulo, c: mut Canal) {
 fn vibra(m: ref Modulo, c: mut Canal, seno: ref List[I32], entero: Bool) {
     let o = onda(ref seno, c.vib_onda, c.vib_pos) * c.m_vib_p;
     // ProTracker trabaja con periodos enteros, que aquí son múltiplos de cuatro.
-    c.d_periodo = if entero { o / 128 * 4 } else { if m.hercios > 80 { o * m.hercios / 128 } else { o / 32 } };
+    c.d_periodo = if entero { o / 128 * 4 } else { if m.hercios > 80 { o * m.hercios / 128 } else { if m.exacto { o / 2 } else { o / 32 } } };
     c.vib_pos = (c.vib_pos + c.m_vib_v) & 63;
 }
 
