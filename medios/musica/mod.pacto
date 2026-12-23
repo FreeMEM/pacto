@@ -64,8 +64,18 @@ pub fn es(d: ref List[U8]) -> Bool effects { alloc } {
     canales_de(ref d) > 0 or parece_de_15(ref d)
 }
 
+/// Los periodos de la nota 13 a la 108.
+pub fn periodos() -> List[U32] effects { alloc } {
+    let mut tabla: List[U32] = [];
+    for i in 0..96 {
+        let x = 428.0 * mates.dos_a((36.0 - i.to_f64()) / 12.0);
+        tabla.push(mates.redondea(x));
+    }
+    tabla
+}
+
 /// La nota (1 es el do más grave) más cercana a un periodo del Amiga.
-fn nota_de(periodo: U32, tabla: ref List[U32]) -> U8 {
+pub fn nota_de(periodo: U32, tabla: ref List[U32]) -> U8 {
     if periodo == 0 { return 0; }
     let mut mejor: U64 = 0;
     let mut dif: U32 = 100000;
@@ -98,12 +108,7 @@ pub fn leer(d: ref List[U8]) -> Option[Modulo] effects { alloc } {
     let mut p = cab + 130;
     if not quince { p += 4; }
 
-    // Periodos de la nota 13 a la 108.
-    let mut tabla: List[U32] = [];
-    for i in 0..96 {
-        let x = 428.0 * mates.dos_a((36.0 - i.to_f64()) / 12.0);
-        tabla.push(mates.redondea(x));
-    }
+    let tabla = periodos();
 
     let mut patrones: List[Patron] = [];
     let mut celdas: List[U8] = [];
@@ -172,6 +177,6 @@ pub fn leer(d: ref List[U8]) -> Option[Modulo] effects { alloc } {
         titulo: bytes.texto(ref d, 0, 20), formato: if quince { "MOD (SoundTracker)" } else { "MOD" },
         canales: canales, vuelta: if vuelta < ordenes.len() and not quince { vuelta } else { 0 }, ordenes: ordenes,
         patrones: patrones, celdas: celdas, instrumentos: instrumentos, muestras: muestras, monton: monton,
-        velocidad: 6, tempo: 125, global: 128, mezcla: 48, pan: pan, vol_canal: vol_canal, lineal: false, en_hercios: false, sin_tope: false, es_med: false, tope: false, es_mod: true, es_s3m: false, modplug: false, enteros: false, con_instrumentos: true, viejo: false, compat_g: false, tempos: [], rapidos: false, adlib: [], voz_opl: [], texto: texto,
+        velocidad: 6, tempo: 125, global: 128, mezcla: 48, pan: pan, vol_canal: vol_canal, lineal: false, hercios: 0, sin_tope: false, es_med: false, tope: false, es_mod: true, es_s3m: false, modplug: false, enteros: false, con_instrumentos: true, viejo: false, compat_g: false, tempos: [], rapidos: false, adlib: [], voz_opl: [], texto: texto,
     })
 }

@@ -145,8 +145,10 @@ fn periodos() -> List[I32] effects { alloc } {
 
 /// El periodo de una nota (0 es la más grave; 48, el do central) con su afinación en 1/128 de semitono.
 fn periodo_de(m: ref Modulo, tabla: ref List[I32], nota: I32, fino: I32) -> I32 {
-    if m.en_hercios { return 4000000 - mates.redondea(33452.0 * mates.dos_a((nota - 48).to_f64() / 12.0)); }
+    if m.hercios > 0 { return 4000000 - mates.redondea(33452.0 * mates.dos_a((nota - 48).to_f64() / 12.0)); }
     if (m.es_mod or (m.es_med and fino == 0)) and nota >= 36 and nota < 72 { return tabla[(fino / 16 + 8) * 36 + nota - 36] * 4; }
+    // Los que bajan una octava más doblan la tabla.
+    if m.sin_tope and nota >= 24 and nota < 36 { return tabla[(fino / 16 + 8) * 36 + nota - 24] * 8; }
     if m.es_med and fino == 0 and nota >= 72 and nota < 84 { return tabla[8 * 36 + nota - 48] / 2 * 4; }
     // FastTracker solo mira de 8 en 8 partes de la afinación, siempre hacia abajo.
     let fino = if m.es_mod { fino } else { (fino >> 3) * 8 };
@@ -167,7 +169,7 @@ fn periodo_de(m: ref Modulo, tabla: ref List[I32], nota: I32, fino: I32) -> I32 
 
 fn hz_de(m: ref Modulo, periodo: I32) -> F64 {
     if periodo <= 0 { return 0.0; }
-    if m.en_hercios { return (4000000 - periodo).to_f64() / 4.0; }
+    if m.hercios > 0 { return (4000000 - periodo).to_f64() / 4.0; }
     if m.lineal { return 8363.0 * mates.dos_a((4608 - periodo).to_f64() / 768.0); }
     if m.es_mod or m.es_med { 14187580.0 / periodo.to_f64() } else { 14317456.0 / periodo.to_f64() }
 }
@@ -178,13 +180,13 @@ fn limita(x: I32, a: I32, b: I32) -> I32 {
 }
 
 /// Cuánto cambia el tono por cada unidad de un deslizamiento: un periodo del Amiga o, en los 669, sus hercios.
-fn paso_de(m: ref Modulo) -> I32 { if m.en_hercios { 80 } else { 4 } }
+fn paso_de(m: ref Modulo) -> I32 { if m.hercios > 0 { m.hercios } else { 4 } }
 
 fn limita_periodo(m: ref Modulo, p: I32) -> I32 {
     if m.sin_tope { return limita(p, 50 * 4, 3424 * 4); }
     // El chip del Amiga no pasa de ahí; OctaMED solo lo salta cuando mezcla él.
     if m.es_med and m.tope { return limita(p, 113 * 4, 31999); }
-    if m.es_mod { limita(p, 113 * 4, 856 * 4) } else { if m.en_hercios { limita(p, 1, 3999000) } else { limita(p, 1, 31999) } }
+    if m.es_mod { limita(p, 113 * 4, 856 * 4) } else { if m.hercios > 0 { limita(p, 1, 3999000) } else { limita(p, 1, 31999) } }
 }
 
 /// Cuánto vale la onda de un vibrato o un trémolo: de -255 a 255. `pos` va de 0 a 63.
@@ -336,11 +338,11 @@ fn al_empezar(m: ref Modulo, c: mut Canal, v: mut Voz) {
         let z = x & 15;
         if e == 1 {
             if z > 0 or m.es_mod { c.m_fsube = z; }
-            c.periodo = limita_periodo(ref m, c.periodo - c.m_fsube * 4);
+            c.periodo = limita_periodo(ref m, c.periodo - c.m_fsube * paso_de(ref m));
         }
         if e == 2 {
             if z > 0 or m.es_mod { c.m_fbaja = z; }
-            c.periodo = limita_periodo(ref m, c.periodo + c.m_fbaja * 4);
+            c.periodo = limita_periodo(ref m, c.periodo + c.m_fbaja * paso_de(ref m));
         }
         if e == 3 { c.gliss = z > 0; }
         if e == 4 { c.vib_onda = z & 7; }
@@ -390,10 +392,10 @@ fn hacia_la_nota(m: ref Modulo, c: mut Canal) {
     let _m = m.canales;
 }
 
-fn vibra(c: mut Canal, seno: ref List[I32], entero: Bool) {
+fn vibra(m: ref Modulo, c: mut Canal, seno: ref List[I32], entero: Bool) {
     let o = onda(ref seno, c.vib_onda, c.vib_pos) * c.m_vib_p;
     // ProTracker trabaja con periodos enteros, que aquí son múltiplos de cuatro.
-    c.d_periodo = if entero { o / 128 * 4 } else { o / 32 };
+    c.d_periodo = if entero { o / 128 * 4 } else { if m.hercios > 80 { o * m.hercios / 128 } else { o / 32 } };
     c.vib_pos = (c.vib_pos + c.m_vib_v) & 63;
 }
 
@@ -417,7 +419,7 @@ fn en_marcha(m: ref Modulo, tabla: ref List[I32], c: mut Canal, v: mut Voz, seno
     let y = c.c_vol & 15;
     if h == 6 { c.vol = limita(c.vol - y, 0, 64); }
     if h == 7 { c.vol = limita(c.vol + y, 0, 64); }
-    if h == 11 { vibra(mut c, ref seno, m.es_mod); }
+    if h == 11 { vibra(ref m, mut c, ref seno, m.es_mod); }
     if h == 13 { c.pan = limita(c.pan - y, 0, 256); }
     if h == 14 { c.pan = limita(c.pan + y, 0, 256); }
     if h == 15 { hacia_la_nota(ref m, mut c); }
@@ -433,7 +435,7 @@ fn en_marcha(m: ref Modulo, tabla: ref List[I32], c: mut Canal, v: mut Voz, seno
     if c.efecto == 1 { c.periodo = limita_periodo(ref m, c.periodo - c.m_sube * paso_de(ref m)); }
     if c.efecto == 2 { c.periodo = limita_periodo(ref m, c.periodo + c.m_baja * paso_de(ref m)); }
     if c.efecto == 3 or c.efecto == 5 { hacia_la_nota(ref m, mut c); }
-    if c.efecto == 4 or c.efecto == 6 { vibra(mut c, ref seno, m.es_mod); }
+    if c.efecto == 4 or c.efecto == 6 { vibra(ref m, mut c, ref seno, m.es_mod); }
     if c.efecto == 7 {
         c.d_vol = (onda(ref seno, c.tre_onda, c.tre_pos) * c.m_tre_p) / 64;
         c.tre_pos = (c.tre_pos + c.m_tre_v) & 63;
@@ -575,7 +577,7 @@ fn empieza_fila(m: ref Modulo, e: mut Estado) {
         if not (ef == 14 and x >> 4 == 13 and x & 15 > 0) {
             toca(ref m, ref e.periodos, mut e.canales[i], mut e.voces[i]);
             al_empezar(ref m, mut e.canales[i], mut e.voces[i]);
-            if m.es_med and (ef == 4 or ef == 6) { vibra(mut e.canales[i], ref e.seno, false); }
+            if m.es_med and (ef == 4 or ef == 6) { vibra(ref m, mut e.canales[i], ref e.seno, false); }
             if m.rapidos and (ef == 1 or ef == 2 or ef == 3 or ef == 5 or ef == 10) {
                 let vel = e.velocidad;
                 en_marcha(ref m, ref e.periodos, mut e.canales[i], mut e.voces[i], ref e.seno, 0, vel);
@@ -593,6 +595,8 @@ fn empieza_fila(m: ref Modulo, e: mut Estado) {
             if x < 32 { if x > 0 { e.velocidad = x; } else { e.acabada = true; } } else { e.tempo = x; }
         }
         if ef == 34 { e.tempo = x; }
+        // Game Music Creator: siempre es la velocidad, por alta que sea.
+        if ef == 44 and x > 0 { e.velocidad = x; }
         if ef == 43 { e.salta_fila = x; if e.salta_orden < 0 { e.salta_orden = e.orden + 1; } }
         if ef == 16 { e.global = limita(x, 0, 64); }
         if ef == 14 and x >> 4 == 14 { e.espera = x & 15; }
