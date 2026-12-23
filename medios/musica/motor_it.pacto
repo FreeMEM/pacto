@@ -297,6 +297,28 @@ fn desliza_a_nota(c: ref Canal) -> Bool {
     c.efecto == 7 or c.efecto == 12 or c.c_vol >= 194 and c.c_vol <= 203
 }
 
+fn afina_nota(x: U32) -> F64 {
+    let v = (x & 255).to_f64() / 192.0;
+    if x & 128 != 0 { v - 256.0 / 192.0 } else { v }
+}
+
+/// Desde qué valor empieza la muestra `s`: el principio, o donde diga el efecto de la fila.
+fn salto(m: ref Modulo, c: mut Canal, s: U32) -> U64 requires s > 0 "hay muestra" {
+    let mut desde: U64 = if m.es_s3m or m.enteros or m.formato == "PTM" { c.m_previo } else { 0 };
+    if salta(ref c) {
+        if c.dato > 0 { c.m_salto = c.dato; }
+        // El 27 es el mismo salto que la O, de 128 en 128; del 28 al 30, la O con 65536, 131072 y 196608 más.
+        desde = c.m_salto * (if c.efecto == 27 { 128 } else { 256 }) + c.m_alto * 65536;
+        if c.efecto >= 28 { desde = c.dato * 256 + (c.efecto - 27) * 65536; }
+        if desde >= m.muestras[s - 1].largo and m.muestras[s - 1].bucle == 0 and not m.es_s3m {
+            desde = if m.viejo and m.muestras[s - 1].largo > 0 { m.muestras[s - 1].largo - 1 } else { 0 };
+        }
+    }
+    desde
+}
+
+fn salta(c: ref Canal) -> Bool { c.efecto == 15 or (c.efecto >= 27 and c.efecto <= 30) }
+
 /// Una nota nueva en su canal, desde el principio.
 fn empieza_nota(m: ref Modulo, n: mut Nota, c: mut Canal, i: U64, nota: I32, s: U32, iv: U32, hz: F64, otra: Bool)
     requires s > 0 "hay muestra"
@@ -306,17 +328,10 @@ fn empieza_nota(m: ref Modulo, n: mut Nota, c: mut Canal, i: U64, nota: I32, s: 
     n.ins = iv;
     n.muestra = s;
     n.tecla = nota;
-    n.hz = hz;
-    c.destino = hz;
-    let mut desde: U64 = if m.es_s3m or m.enteros or m.formato == "PTM" { c.m_previo } else { 0 };
-    // El 27 es el mismo salto que la O, de 128 en 128.
-    if c.efecto == 15 or c.efecto == 27 {
-        if c.dato > 0 { c.m_salto = c.dato; }
-        desde = c.m_salto * (if c.efecto == 27 { 128 } else { 256 }) + c.m_alto * 65536;
-        if desde >= m.muestras[s - 1].largo and m.muestras[s - 1].bucle == 0 and not m.es_s3m {
-            desde = if m.viejo and m.muestras[s - 1].largo > 0 { m.muestras[s - 1].largo - 1 } else { 0 };
-        }
-    }
+    // El 31 afina la nota, en dieciseisavos de semitono y con signo.
+    n.hz = if c.efecto == 31 { hz * mates.dos_a(afina_nota(c.dato)) } else { hz };
+    c.destino = n.hz;
+    let desde = salto(ref m, mut c, s);
     c.m_previo = desde;
     voces.empieza_sostenida(mut n.voz, ref m.muestras[s - 1], desde);
     estrena(ref m, mut n, otra);
@@ -375,6 +390,11 @@ fn toca(m: ref Modulo, e: mut Estado, i: U64) {
         let desliza = desliza_a_nota(ref e.canales[i]) and e.notas[i].voz.activa and e.notas[i].hz > 0.0;
         if desliza {
             e.canales[i].destino = hz;
+            // En X-Tracker, saltar sin nota sigue con el sonido desde otro sitio.
+            if m.formato == "DMF" and salta(ref e.canales[i]) {
+                let desde = salto(ref m, mut e.canales[i], s);
+                voces.empieza_sostenida(mut e.notas[i].voz, ref m.muestras[s - 1], desde);
+            }
             if ci > 0 and s != e.notas[i].muestra {
                 // Otro instrumento a mitad de camino: cambia el sonido, no el tono.
                 e.notas[i].muestra = s;
@@ -620,6 +640,8 @@ fn efectos(m: ref Modulo, c: mut Canal, n: mut Nota, seno: ref List[I32], tic: I
             }
             if a == 8 { c.pan = b * 17; n.pan = c.pan; }
             if a == 9 and b == 1 { c.pan = 512; n.pan = 512; }
+            if a == 9 and b == 14 { n.voz.atras = false; }
+            if a == 9 and b == 15 { voces.del_reves(mut n.voz); }
             if a == 10 { c.m_alto = b; }
         }
         // En Scream Tracker, SC0 no hace nada.

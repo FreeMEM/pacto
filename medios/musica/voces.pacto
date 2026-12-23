@@ -40,6 +40,8 @@ pub type Voz {
     bucle: U64,
     pos: U64,
     paso: U64,
+    /// Si va hacia el principio.
+    atras: Bool,
     /// El volumen de cada lado, y al que va: cambia poco a poco para que no haga ruido.
     izq: F32,
     der: F32,
@@ -56,7 +58,7 @@ pub type Voz {
 
 /// Una voz callada.
 pub fn muda() -> Voz {
-    Voz { activa: false, inicio: 0, fin: 0, bucle: 0, pos: 0, paso: 0, izq: 0.0, der: 0.0, a_izq: 0.0, a_der: 0.0, filtra: false, fa: 1.0, fb: 0.0, fc: 0.0, y1: 0.0, y2: 0.0 }
+    Voz { activa: false, inicio: 0, fin: 0, bucle: 0, pos: 0, paso: 0, atras: false, izq: 0.0, der: 0.0, a_izq: 0.0, a_der: 0.0, filtra: false, fa: 1.0, fb: 0.0, fc: 0.0, y1: 0.0, y2: 0.0 }
 }
 
 /// Empieza a tocar una muestra desde el valor `desde`.
@@ -68,6 +70,7 @@ pub fn empieza(v: mut Voz, m: ref Muestra, desde: U64) {
     let mut d = desde;
     if m.bucle > 0 and d >= m.largo { d = m.largo - m.bucle; }
     v.pos = d << 32;
+    v.atras = false;
     v.izq = 0.0;
     v.der = 0.0;
     v.y1 = 0.0;
@@ -149,10 +152,54 @@ pub fn guarda(monton: mut List[I16], m: mut Muestra, datos: ref List[I16], bucle
     monton.push(sigue);
 }
 
+/// La voz sigue hacia el principio; si está empezando, desde el final. En el principio del bucle vuelve a ir adelante.
+pub fn del_reves(v: mut Voz) {
+    if not v.activa { return (); }
+    if v.pos == 0 and v.fin > 0 { v.pos = v.fin - 1; }
+    v.atras = true;
+}
+
+/// Avanza un paso una voz que iba del revés; puede que deje de ir.
+fn retrocede(v: mut Voz) {
+    if not v.atras {
+        v.pos += v.paso;
+        if v.pos >= v.fin {
+            if v.bucle > 0 { v.pos = v.fin - v.bucle + (v.pos - v.fin) % v.bucle; } else { v.activa = false; }
+        }
+        return ();
+    }
+    let suelo: U64 = if v.bucle > 0 and v.bucle <= v.fin and v.pos >= v.fin - v.bucle { v.fin - v.bucle } else { 0 };
+    if v.pos >= suelo + v.paso { v.pos -= v.paso; return (); }
+    if v.bucle == 0 { v.activa = false; return (); }
+    v.pos = suelo + (suelo + v.paso - v.pos) % v.bucle;
+    v.atras = false;
+}
+
+fn mezcla_del_reves(v: mut Voz, monton: ref List[I16], sale: mut List[F32], desde: U64, n: U64, rampa: F32) {
+    let mut i: U64 = 0;
+    while i < n and v.activa {
+        let k = v.inicio + (v.pos >> 32);
+        let a = monton[k].to_f32();
+        let mut x = a + (monton[k + 1].to_f32() - a) * ((v.pos >> 16) & 65535).to_f32() * 0.0000152587890625;
+        if v.filtra {
+            x = x * v.fa + v.y1 * v.fb + v.y2 * v.fc;
+            v.y2 = v.y1;
+            v.y1 = x;
+        }
+        v.izq += (v.a_izq - v.izq) * rampa;
+        v.der += (v.a_der - v.der) * rampa;
+        sale[(desde + i) * 2] += x * v.izq;
+        sale[(desde + i) * 2 + 1] += x * v.der;
+        retrocede(mut v);
+        i += 1;
+    }
+}
+
 /// Suma `n` instantes de la voz a la salida (izquierda y derecha alternadas) desde el instante `desde`, interpolando
 /// entre valores.
 pub fn mezcla(v: mut Voz, monton: ref List[I16], sale: mut List[F32], desde: U64, n: U64, rampa: F32) {
     if not v.activa { return (); }
+    if v.atras { mezcla_del_reves(mut v, ref monton, mut sale, desde, n, rampa); return (); }
     let mut pos = v.pos;
     let mut izq = v.izq;
     let mut der = v.der;
@@ -189,6 +236,11 @@ pub fn mezcla(v: mut Voz, monton: ref List[I16], sale: mut List[F32], desde: U64
 /// Avanza `n` instantes sin sonar: para medir y para saltar.
 pub fn salta(v: mut Voz, n: U64) {
     if not v.activa { return (); }
+    if v.atras {
+        let mut i: U64 = 0;
+        while i < n and v.activa { retrocede(mut v); i += 1; }
+        return ();
+    }
     let mut pos = v.pos + v.paso * n;
     if pos >= v.fin {
         if v.bucle > 0 { pos = v.fin - v.bucle + (pos - v.fin) % v.bucle; } else { v.activa = false; }

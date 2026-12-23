@@ -1,0 +1,408 @@
+module medios.musica.dmf level 1
+
+use medios.bytes
+use medios.mates
+use medios.musica.modulo
+use medios.musica.modulo.{Modulo}
+
+// Lee los DMF de X-Tracker, de PC.
+//
+// Cada patrón lleva una pista general (el tempo) y las de los canales, y en cada fila de un canal caben tres efectos a la vez: el del
+// instrumento, el de la nota y el del volumen. Aquí se pasan a las letras de IT, con uno en la celda y otro en la columna de volumen;
+// el tempo va en dos canales mudos, al final.
+
+/// ¿Es de X-Tracker?
+pub fn es(d: ref List[U8]) -> Bool effects { alloc } { bytes.pone(ref d, 0, ref "DDMF") and d.len() > 80 }
+
+/// El reloj de la canción según se van leyendo filas.
+type Reloj {
+    /// Si va en pulsos por minuto; si no, en cuartos de fila por segundo.
+    con_pulsos: Bool,
+    pulsos: U32,
+    ritmo: U32,
+    /// Filas por pulso.
+    compas: U32,
+    /// Tics de cada fila: de ahí salen las cantidades de los deslizamientos.
+    tics: U32,
+    tempo: U32,
+}
+
+/// Pone el tempo y los tics por fila: cuantos más tics quepan sin pasar de 255, mejor.
+fn ajusta(r: mut Reloj) {
+    // Los pulsos sin saber cuántas filas tiene cada uno no dicen nada.
+    if r.con_pulsos and r.compas == 0 { return (); }
+    let x: F64 = if r.con_pulsos { (r.pulsos * r.compas).to_f64() / 60.0 } else { (r.ritmo + 1).to_f64() / 4.0 };
+    let base = (if x < 0.25 { 0.25 } else { x }) * 2.5;
+    let mut s: U32 = 1;
+    while s < 255 and base * (s + 1).to_f64() < 256.0 { s += 1; }
+    let t = mates.redondea(base * s.to_f64() - 0.5);
+    r.tics = s;
+    r.tempo = if t < 32 { 32 } else { if t > 255 { 255 } else { t } };
+}
+
+/// Un deslizamiento de tono.
+fn tono(x: U32, tics: U32, fino: Bool) -> U32 {
+    if x == 0 { return 0; }
+    if (x < 16 and fino) or tics < 2 { return x & 15 | 240; }
+    let y = x / (tics - 1);
+    if y < 1 { 1 } else { if y > 223 { 223 } else { y } }
+}
+
+/// Uno de volumen, para arriba o para abajo.
+fn sube_o_baja(x: U32, tics: U32, arriba: Bool) -> U32 {
+    if x == 0 { return 0; }
+    let mut y = if x < 4 { 1 } else { x / 4 };
+    let fino = y < 15 or tics < 2;
+    if not fino { y = (y + tics - 2) / (tics - 1); if y < 1 { y = 1; } }
+    if y > 15 { y = 15; }
+    if fino and y == 15 { y = 14; }
+    if arriba { y * 16 + (if fino { 15 } else { 0 }) } else { y + (if fino { 240 } else { 0 }) }
+}
+
+/// La velocidad de un vibrato va en filas; la de IT, en tics.
+fn vibra(x: U32, tics: U32) -> U32 {
+    let filas = if x >> 4 == 0 { 1 } else { x >> 4 };
+    let mut v = 128 / (filas * tics);
+    if v < 1 { v = 1; }
+    if v > 15 { v = 15; }
+    v * 16 + (if x & 15 == 0 { 1 } else { x & 15 })
+}
+
+/// Un retraso, de 256 en la fila.
+fn espera(x: U32, tics: U32) -> U32 { let y = x * tics / 255; if y > 15 { 15 } else { y } }
+
+fn tiembla(x: U32, tics: U32) -> U32 {
+    let a = (x >> 4) * (tics - 1) / 15;
+    let b = (x & 15) * (tics - 1) / 15;
+    (if a < 1 { 1 } else { if a > 15 { 15 } else { a } }) * 16 + (if b < 1 { 1 } else { if b > 15 { 15 } else { b } })
+}
+
+/// Los efectos del instrumento, a letras. Del 28 al 30, saltos de más de 65536.
+fn del_instrumento(e: U32, x: U32, tics: U32) -> U32 {
+    if e == 4 { return 4864 + 208 + espera(x, tics); }
+    if e == 5 { let y = espera(x, tics); return 4352 + (if y < 1 { 1 } else { y }); }
+    if e == 6 { return 3840 + x; }
+    if e >= 7 and e <= 9 { return (e + 21) * 256 + x; }
+    if e == 10 { return 4864 + 159; }
+    0
+}
+
+/// Los de la nota.
+fn de_la_nota(e: U32, x: U32, tics: U32) -> U32 {
+    if e == 1 { return 7936 + x; }
+    if e == 2 { return 4864 + 208 + espera(x, tics); }
+    if e == 3 { return 2560 + x; }
+    if e == 4 { return 1536 + tono(x, tics, true); }
+    if e == 5 { return 1280 + tono(x, tics, true); }
+    if e == 6 { return 1792 + tono(x, tics, false); }
+    if e == 7 { return 2047; }
+    if e >= 8 and e <= 10 { return 2048 + vibra(x, tics); }
+    if e == 11 { return 2304 + tiembla(x, tics); }
+    if e == 12 { let y = espera(x, tics); return 4864 + 192 + (if y < 1 { 1 } else { y }); }
+    0
+}
+
+/// Los del volumen.
+fn del_volumen(e: U32, x: U32, tics: U32) -> U32 {
+    if e == 1 { return 1024 + sube_o_baja(x, tics, true); }
+    if e == 2 { return 1024 + sube_o_baja(x, tics, false); }
+    if e == 3 { return 2304 + tiembla(x, tics); }
+    if e >= 4 and e <= 6 { return 4608 + vibra(x, tics); }
+    if e == 7 { return 6144 + x; }
+    if e == 8 { return 4096 + sube_o_baja(x, tics, true); }
+    if e == 9 { return 4096 + sube_o_baja(x, tics, false); }
+    if e == 10 { return 6400 + vibra(x, tics); }
+    0
+}
+
+/// Un efecto escrito en la columna de volumen de IT, o 0 si no cabe.
+fn columna(par: U32) -> U32 {
+    let x = par & 255;
+    let a = x >> 4;
+    let b = x & 15;
+    if par >> 8 == 24 { return 129 + (x + 2) / 4; }
+    if par >> 8 == 4 and x > 0 {
+        if b == 15 and a < 10 { return 66 + a; }
+        if a == 15 and b < 10 { return 76 + b; }
+        if b == 0 and a < 10 { return 86 + a; }
+        if a == 0 and b < 10 { return 96 + b; }
+    }
+    if par >> 8 == 7 {
+        let t: Array[U32, 10] = [0, 1, 4, 8, 16, 32, 64, 96, 128, 255];
+        let mut k: U64 = 9;
+        while k > 1 and t[k] > x { k -= 1; }
+        return 194 + (k & 15);
+    }
+    0
+}
+
+/// Junta los tres efectos de una fila en lo que cabe en una celda.
+fn pon(m: mut Modulo, z: U64, a: U32, b: U32, c: U32) {
+    let mut uno = a;
+    let mut dos = b;
+    let mut tres = c;
+    // Deslizar hacia una nota, o vibrar, con el volumen: IT tiene letra para las dos cosas a la vez.
+    if uno == 0 and tres >> 8 == 4 and tres & 15 != 15 and tres & 240 != 240 {
+        if dos >> 8 == 8 { dos = 2816 + (tres & 255); tres = 0; }
+    }
+    if m.celdas[z + 2] == 0 {
+        let x = columna(tres);
+        if x > 0 { m.celdas[z + 2] = x & 255; tres = 0; } else {
+            let y = if uno > 0 or tres > 0 { columna(dos) } else { 0 };
+            if y > 0 { m.celdas[z + 2] = y & 255; dos = 0; }
+        }
+    }
+    if uno == 0 { uno = dos; }
+    if uno == 0 { uno = tres; }
+    m.celdas[z + 3] = uno >> 8;
+    m.celdas[z + 4] = uno & 255;
+}
+
+/// Lee un DMF.
+pub fn leer(d: ref List[U8]) -> Option[Modulo] effects { alloc } {
+    let version = bytes.u8(ref d, 4);
+    let mut orden: U64 = 0;
+    let mut largo_orden: U64 = 0;
+    let mut patrones: U64 = 0;
+    let mut fichas: U64 = 0;
+    let mut datos: U64 = 0;
+    let mut p: U64 = 66;
+    while p + 8 <= d.len() and datos == 0 {
+        let n: U64 = bytes.u32(ref d, p + 4);
+        let q = p + 8;
+        if bytes.pone(ref d, p, ref "SEQU") { orden = q; largo_orden = n; }
+        if bytes.pone(ref d, p, ref "PATT") { patrones = q; }
+        if bytes.pone(ref d, p, ref "SMPI") { fichas = q; }
+        if bytes.pone(ref d, p, ref "SMPD") { datos = q; }
+        p = q + n;
+    }
+    if orden == 0 or patrones == 0 { return None; }
+    let np: U64 = bytes.u16(ref d, patrones);
+    let suyos: U64 = bytes.u8(ref d, patrones + 2);
+    if np == 0 or np > 1024 or suyos == 0 or suyos > 32 { return None; }
+    let canales = suyos + 2;
+    let mut m = modulo.en_blanco(ref "DMF", bytes.texto(ref d, 13, 30), canales);
+    m.lineal = true;
+    m.compat_g = true;
+    for c in 0..canales { m.pan[c] = 128; }
+
+    // Dónde está cada patrón.
+    let mut donde: List[U64] = [];
+    p = patrones + 3;
+    for i in 0..np { let _i = i; donde.push(p); p += 8 + bytes.u32(ref d, p + 4); }
+    // Se leen en el orden en que suenan, porque el tempo de uno sigue en el siguiente.
+    let mut hecho: List[U32] = [];
+    for i in 0..np { let _i = i; hecho.push(65535); }
+    // Si la canción no dice a qué velocidad empieza, a ocho filas por segundo, como hace libopenmpt.
+    let mut r = Reloj { con_pulsos: false, pulsos: 125, ritmo: 32, compas: 0, tics: 6, tempo: 120 };
+    let fin: U64 = bytes.u16(ref d, orden + 2);
+    let vuelta: U64 = bytes.u16(ref d, orden);
+    let mut i: U64 = 0;
+    while 4 + i * 2 + 2 <= largo_orden and i <= fin and i < 1024 {
+        let k: U64 = bytes.u16(ref d, orden + 4 + i * 2);
+        if k < np {
+            if hecho[k] == 65535 {
+                hecho[k] = m.patrones.len() & 65535;
+                patron(mut m, ref d, donde[k], suyos, mut r);
+            }
+            if i == vuelta { m.vuelta = m.ordenes.len(); }
+            m.ordenes.push(hecho[k]);
+        }
+        i += 1;
+    }
+    if m.ordenes.len() == 0 or m.celdas.len() > 40000000 { return None; }
+    if fichas == 0 or datos == 0 { return Some(m); }
+    let ns: U64 = bytes.u8(ref d, fichas);
+    p = fichas + 1;
+    let mut q = datos;
+    for i in 0..ns {
+        let _i = i;
+        let nl: U64 = bytes.u8(ref d, p);
+        let nombre = bytes.texto(ref d, p + 1, nl);
+        p += 1 + nl;
+        let v: I32 = bytes.u8(ref d, p + 14);
+        let f = bytes.u8(ref d, p + 15);
+        let mut mu = modulo.muestra(nombre, if v == 0 { 64 } else { (v + 1) / 4 });
+        mu.velocidad = bytes.u16(ref d, p + 12);
+        let mut n: U64 = bytes.u32(ref d, p);
+        let mut bi: U64 = bytes.u32(ref d, p + 4);
+        let mut bf: U64 = bytes.u32(ref d, p + 8);
+        let en_fichero: U64 = bytes.u32(ref d, q);
+        let grande = f & 2 != 0;
+        // Las comprimidas; lo que se saca de cada octeto no pasa de ocho valores.
+        let sueltos = if f & 12 == 4 { suelta(ref d, q + 4, en_fichero, n) } else { [] };
+        if grande { n = n / 2; bi = bi / 2; bf = bf / 2; }
+        let onda = if f & 12 == 4 {
+            if grande { modulo.de_16(ref sueltos, 0, n, false, true) } else { modulo.de_8(ref sueltos, 0, n, true) }
+        } else {
+            if grande { modulo.de_16(ref d, q + 4, n, false, true) } else { modulo.de_8(ref d, q + 4, n, true) }
+        };
+        modulo.anade(mut m, mu, ref onda, bi, if f & 1 != 0 and bf > bi { bf - bi } else { 0 }, false);
+        p += 16 + (if version >= 8 { 8 } else { 0 }) + 6;
+        q += 4 + en_fichero;
+    }
+    Some(m)
+}
+
+fn patron(m: mut Modulo, d: ref List[U8], de: U64, suyos: U64, r: mut Reloj) effects { alloc } {
+    let mut pistas: U64 = bytes.u8(ref d, de);
+    let compas = bytes.u8(ref d, de + 1) >> 4;
+    let mut filas: U64 = bytes.u16(ref d, de + 2);
+    let fin: U64 = de + 8 + bytes.u32(ref d, de + 4);
+    if pistas > 32 { pistas = 32; }
+    if filas == 0 { filas = 1; }
+    if filas > 512 or m.celdas.len() > 40000000 { filas = 64; }
+    let base = modulo.patron(mut m, filas);
+    let mut cambia = compas != r.compas and r.con_pulsos;
+    r.compas = compas;
+    let mut q = de + 8;
+    let mut calla: U32 = 0;
+    let mut quietos: Array[U32, 32] = [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0];
+    let mut hacia: Array[U32, 32] = [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0];
+    let mut ultima: Array[U32, 32] = [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0];
+    for fila in 0..filas {
+        if q >= fin { return (); }
+        if calla > 0 { calla -= 1; } else {
+            let g = bytes.u8(ref d, q);
+            q += 1;
+            if g & 128 != 0 { calla = bytes.u8(ref d, q); q += 1; }
+            if g & 63 != 0 {
+                let x: U32 = bytes.u8(ref d, q);
+                q += 1;
+                let que = g & 63;
+                if que == 1 { r.con_pulsos = false; r.ritmo = if x == 0 { 1 } else { x }; cambia = true; }
+                if que == 2 and x > 0 { r.con_pulsos = true; r.pulsos = x; cambia = true; }
+                if que == 3 { r.compas = x >> 4; cambia = true; }
+                if que == 6 or que == 7 {
+                    let antes = if r.con_pulsos { r.pulsos } else { r.ritmo };
+                    let y = if que == 6 { if antes + x > 255 { 255 } else { antes + x } } else { if antes > x { antes - x } else { 1 } };
+                    if r.con_pulsos { r.pulsos = y; } else { r.ritmo = y; }
+                    cambia = true;
+                }
+            }
+        }
+        if cambia or fila == 0 {
+            if cambia { ajusta(mut r); }
+            let z = base + (fila * m.canales + suyos) * 5;
+            m.celdas[z + 3] = 1;
+            m.celdas[z + 4] = r.tics & 255;
+            m.celdas[z + 8] = 20;
+            m.celdas[z + 9] = r.tempo & 255;
+            cambia = false;
+        }
+        for c in 0..pistas {
+            if quietos[c] > 0 { quietos[c] -= 1; } else {
+                let que = bytes.u8(ref d, q);
+                q += 1;
+                if que & 128 != 0 { quietos[c] = bytes.u8(ref d, q); q += 1; }
+                let mut ins: U8 = 0;
+                let mut nota: U32 = 0;
+                let mut vol: U32 = 0;
+                let mut a: U32 = 0;
+                let mut b: U32 = 0;
+                let mut v: U32 = 0;
+                if que & 64 != 0 { ins = bytes.u8(ref d, q); q += 1; }
+                if que & 32 != 0 {
+                    let n: U32 = bytes.u8(ref d, q);
+                    q += 1;
+                    if n >= 1 and n <= 96 { nota = n + 24; hacia[c] = nota; }
+                    // Una nota que no suena: es a la que se deslizará el tono.
+                    if n >= 129 and n <= 224 { hacia[c] = n - 104; }
+                    if n == 255 { nota = 254; }
+                }
+                let mut otra_vez = false;
+                if nota == 0 and ins > 0 { nota = ultima[c]; otra_vez = true; }
+                if nota > 0 and nota < 254 { ultima[c] = nota; }
+                if que & 16 != 0 { vol = bytes.u8(ref d, q); vol = (vol + 2) / 4 + 1; q += 1; }
+                if que & 8 != 0 {
+                    let e: U32 = bytes.u8(ref d, q);
+                    if e == 1 { nota = 254; }
+                    a = del_instrumento(e, bytes.u8(ref d, q + 1), r.tics);
+                    // Un salto sin nota: la misma, deslizándose hasta ella, para que no vuelva a empezar.
+                    if e >= 6 and e <= 9 and nota == 0 and ultima[c] > 0 and vol == 0 { nota = ultima[c]; vol = 203; }
+                    q += 2;
+                }
+                if que & 4 != 0 {
+                    let e: U32 = bytes.u8(ref d, q);
+                    b = de_la_nota(e, bytes.u8(ref d, q + 1), r.tics);
+                    if e == 7 and nota == 0 { b = 0; }
+                    if e == 6 and (nota == 0 or otra_vez) { nota = hacia[c]; ins = 0; }
+                    if e == 6 and ins > 0 and nota > 0 { b = 0; }
+                    q += 2;
+                }
+                if que & 2 != 0 { v = del_volumen(bytes.u8(ref d, q), bytes.u8(ref d, q + 1), r.tics); q += 2; }
+                if c < suyos {
+                    let z = base + (fila * m.canales + c) * 5;
+                    m.celdas[z] = nota & 255;
+                    m.celdas[z + 1] = ins;
+                    m.celdas[z + 2] = vol & 255;
+                    pon(mut m, z, a, b, v);
+                }
+            }
+        }
+    }
+}
+
+/// Por dónde se va leyendo, bit a bit.
+type Bits { p: U64, b: U64, fin: U64 }
+
+fn bit(d: ref List[U8], t: mut Bits) -> U32 {
+    if t.p >= t.fin or t.p >= d.len() { return 0; }
+    let x: U32 = d[t.p];
+    let r = x >> (t.b & 7) & 1;
+    t.b += 1;
+    if t.b == 8 { t.b = 0; t.p += 1; }
+    r
+}
+
+/// Suelta una muestra comprimida: un árbol de Huffman y, detrás, la diferencia de cada valor con el anterior.
+fn suelta(d: ref List[U8], de: U64, ocupa: U64, n: U64) -> List[U8] effects { alloc } {
+    let mut t = Bits { p: de, b: 0, fin: de + ocupa };
+    // El árbol va en profundidad. Cada nudo: su valor y sus dos hijos (0 si no lo hay; ninguno apunta a la raíz).
+    let mut valor: List[U32] = [];
+    let mut izq: List[U64] = [];
+    let mut der: List[U64] = [];
+    // Los hijos por poner: de quién, y si es el de la derecha.
+    let mut faltan: List[U64] = [0];
+    let mut quedan: U64 = 1;
+    while quedan > 0 and valor.len() < 256 {
+        quedan -= 1;
+        let de_quien = faltan[quedan];
+        let yo = valor.len();
+        if yo > 0 { if de_quien % 2 == 1 { der[de_quien / 2] = yo; } else { izq[de_quien / 2] = yo; } }
+        let mut x: U32 = 0;
+        for k in 0..7 { x = x | bit(ref d, mut t) << (k & 7); }
+        let hay_izq = bit(ref d, mut t) == 1;
+        let hay_der = bit(ref d, mut t) == 1;
+        valor.push(x);
+        izq.push(0);
+        der.push(0);
+        // El de la izquierda se lee antes, así que se deja encima.
+        if hay_der { if quedan < faltan.len() { faltan[quedan] = yo * 2 + 1; } else { faltan.push(yo * 2 + 1); } quedan += 1; }
+        if hay_izq { if quedan < faltan.len() { faltan[quedan] = yo * 2; } else { faltan.push(yo * 2); } quedan += 1; }
+    }
+    let mut sale: List[U8] = [];
+    let mut va: U32 = 0;
+    let mut i: U64 = 0;
+    while i < n and t.p < t.fin and t.p < d.len() {
+        let menos = bit(ref d, mut t) == 1;
+        let mut yo: U64 = 0;
+        let mut dif: U32 = 0;
+        let mut sigue = true;
+        let mut pasos: U32 = 0;
+        while sigue and pasos < 256 {
+            let otro = if bit(ref d, mut t) == 1 { der[yo] } else { izq[yo] };
+            pasos += 1;
+            if otro == 0 { sigue = false; } else {
+                yo = otro;
+                dif = valor[yo];
+                sigue = izq[yo] > 0 and der[yo] > 0;
+            }
+        }
+        if menos { dif = dif ^ 255; }
+        va = va + dif & 255;
+        sale.push(if i == 0 { 0 } else { va & 255 });
+        i += 1;
+    }
+    sale
+}
