@@ -40,9 +40,15 @@ pub fn apaga(v: mut Voz) { v.suena = false; v.ve = 0.0; }
 pub fn mezcla(v: mut Voz, memoria: ref List[U8], sale: mut List[F32], donde: U64, n: U64, izq: F32, der: F32, salida: F64)
     requires sale.len() >= (donde + n) * 2 "dos números por instante"
 {
-    if not v.suena { return (); }
     let periodo = if v.periodo < 100 { 100 } else { v.periodo };
-    let paso = 3546895.0 / periodo.to_f64() / salida;
+    mezcla_a(mut v, ref memoria, mut sale, donde, n, izq, der, 3546895.0 / periodo.to_f64() / salida);
+}
+
+/// Lo mismo, avanzando `paso` bytes por instante, para los programas que afinaban más de lo que deja el periodo.
+pub fn mezcla_a(v: mut Voz, memoria: ref List[U8], sale: mut List[F32], donde: U64, n: U64, izq: F32, der: F32, paso: F64)
+    requires sale.len() >= (donde + n) * 2 "dos números por instante"
+{
+    if not v.suena { return (); }
     let fuerza = v.volumen.to_f32() * 2.0;
     let mut x: F32 = 0.0;
     for i in donde..donde + n {
