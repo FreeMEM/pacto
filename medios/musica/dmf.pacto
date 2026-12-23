@@ -116,17 +116,18 @@ fn del_volumen(e: U32, x: U32, tics: U32) -> U32 {
 }
 
 /// Un efecto escrito en la columna de volumen de IT, o 0 si no cabe.
-fn columna(par: U32) -> U32 {
+pub fn columna(par: U32) -> U32 {
     let x = par & 255;
     let a = x >> 4;
     let b = x & 15;
     if par >> 8 == 24 { return 129 + (x + 2) / 4; }
     if par >> 8 == 4 and x > 0 {
-        if b == 15 and a < 10 { return 66 + a; }
-        if a == 15 and b < 10 { return 76 + b; }
+        if b == 15 and a > 0 and a < 10 { return 66 + a; }
+        if a == 15 and b > 0 and b < 10 { return 76 + b; }
         if b == 0 and a < 10 { return 86 + a; }
         if a == 0 and b < 10 { return 96 + b; }
     }
+    if par == 1792 { return 194; }
     if par >> 8 == 7 {
         let t: Array[U32, 10] = [0, 1, 4, 8, 16, 32, 64, 96, 128, 255];
         let mut k: U64 = 9;
@@ -137,7 +138,7 @@ fn columna(par: U32) -> U32 {
 }
 
 /// Junta los tres efectos de una fila en lo que cabe en una celda.
-fn pon(m: mut Modulo, z: U64, a: U32, b: U32, c: U32) {
+pub fn pon(m: mut Modulo, z: U64, a: U32, b: U32, c: U32) {
     let mut uno = a;
     let mut dos = b;
     let mut tres = c;
@@ -344,9 +345,10 @@ fn patron(m: mut Modulo, d: ref List[U8], de: U64, suyos: U64, r: mut Reloj) eff
 }
 
 /// Por dónde se va leyendo, bit a bit.
-type Bits { p: U64, b: U64, fin: U64 }
+pub type Bits { p: U64, b: U64, fin: U64 }
 
-fn bit(d: ref List[U8], t: mut Bits) -> U32 {
+/// El bit siguiente, empezando por el de menos peso de cada octeto; 0 si ya no quedan.
+pub fn bit(d: ref List[U8], t: mut Bits) -> U32 {
     if t.p >= t.fin or t.p >= d.len() { return 0; }
     let x: U32 = d[t.p];
     let r = x >> (t.b & 7) & 1;

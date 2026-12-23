@@ -169,7 +169,7 @@ fn muestra(d: ref List[U8], p: U64, monton: mut List[I16]) -> Muestra effects { 
     let mut m = Muestra {
         nombre: bytes.texto(ref d, p + 20, 26), inicio: 0, largo: 0, bucle: 0, volumen: bytes.u8(ref d, p + 19),
         pan: if dp >= 128 { (dp - 128) * 4 } else { -1 }, fino: 0, relativa: 0, velocidad: bytes.u32(ref d, p + 60),
-        global: bytes.u8(ref d, p + 17), vib: [0, 0, 0, 0], sus_inicio: 0, sus_largo: 0, sus_bucle: 0,
+        global: bytes.u8(ref d, p + 17), vib: [0, 0, 0, 0], sus_inicio: 0, sus_largo: 0, sus_bucle: 0, dobla: false,
     };
     if m.volumen > 64 { m.volumen = 64; }
     if m.global > 64 { m.global = 64; }
@@ -329,7 +329,7 @@ pub fn leer(d: ref List[U8]) -> Option[Modulo] effects { alloc } {
         titulo: bytes.texto(ref d, 4, 26), formato: "IT", canales: canales, vuelta: 0, ordenes: ordenes, patrones: patrones,
         celdas: celdas, instrumentos: instrumentos, muestras: muestras, monton: monton, velocidad: if vel == 0 { 6 } else { vel },
         tempo: if tempo < 32 { 125 } else { tempo }, global: bytes.u8(ref d, 48), mezcla: bytes.u8(ref d, 49), pan: pan, vol_canal: vol_canal,
-        lineal: marcas & 8 != 0, hercios: 0, exacto: 0, por_tabla: false, eco: [], con_eco: [], tono_ya: false, sin_tope: false, es_med: false, tope: false, es_mod: false, es_s3m: false, modplug: bytes.u16(ref d, 40) == 535 and bytes.u16(ref d, 42) == 512, enteros: false, con_instrumentos: marcas & 4 != 0, viejo: marcas & 16 != 0,
+        lineal: marcas & 8 != 0, hercios: 0, exacto: 0, por_tabla: false, eco: [], con_eco: [], tono_ya: false, sin_tope: false, es_med: false, tope: false, es_mod: false, es_s3m: false, modplug: bytes.u16(ref d, 40) == 535 and bytes.u16(ref d, 42) == 512, digi: false, enteros: false, con_instrumentos: marcas & 4 != 0, viejo: marcas & 16 != 0,
         compat_g: marcas & 32 != 0, tempos: [], rapidos: false, adlib: [], voz_opl: [], texto: texto,
     })
 }
