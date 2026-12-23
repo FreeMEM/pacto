@@ -1,0 +1,132 @@
+module medios.musica.dtm level 1
+
+use medios.bytes
+use medios.mates
+use medios.musica.mod
+use medios.musica.modulo
+use medios.musica.modulo.{Modulo}
+
+// Lee los DTM de Digital Tracker, un rastreador del Atari ST y el Falcon con hasta 32 canales.
+
+/// ¿Es un DTM? Se leen las versiones de antes de la 2.06, que apretó los patrones de otra manera.
+pub fn es(d: ref List[U8]) -> Bool effects { alloc } {
+    if d.len() < 100 or not bytes.pone(ref d, 0, ref "D.T.") { return false; }
+    let p = trozo(ref d, ref "PATT");
+    p > 0 and (bytes.u32b(ref d, p + 4) == 0 or bytes.pone(ref d, p + 4, ref "2.04"))
+}
+
+/// Dónde empieza un trozo del fichero, o 0 si no está.
+fn trozo(d: ref List[U8], cual: ref Text) -> U64 effects { alloc } {
+    let mut p: U64 = 0;
+    while p + 8 <= d.len() {
+        if bytes.pone(ref d, p, ref cual) { return p + 8; }
+        p += 8 + bytes.u32b(ref d, p + 4);
+    }
+    0
+}
+
+/// Lee un DTM.
+pub fn leer(d: ref List[U8]) -> Option[Modulo] effects { alloc } {
+    if not es(ref d) { return None; }
+    let partes = trozo(ref d, ref "PATT");
+    let orden = trozo(ref d, ref "S.Q.");
+    let fichas = trozo(ref d, ref "INST");
+    if orden == 0 or fichas == 0 { return None; }
+    let canales: U64 = bytes.u16b(ref d, partes);
+    let nuevo = bytes.u32b(ref d, partes + 4) != 0;
+    if canales == 0 or canales > 32 { return None; }
+    let cabe: U64 = bytes.u32b(ref d, 4);
+    let mut m = modulo.en_blanco(ref "DTM", if cabe > 14 { bytes.texto(ref d, 22, cabe - 14) } else { "" }, canales);
+    // Con pan propio, los canales empiezan en el centro; si no, repartidos como en un Amiga.
+    if bytes.u8(ref d, 10) == 255 { for c in 0..canales { m.pan[c] = 128; } }
+    m.exacto = 8;
+    m.por_tabla = true;
+    m.rapidos = true;
+    let vel: I32 = bytes.u16b(ref d, 14);
+    let tempo: I32 = bytes.u16b(ref d, 16);
+    if vel > 0 and vel < 32 { m.velocidad = vel; }
+    if tempo >= 32 and tempo < 256 { m.tempo = tempo; }
+    // La cabecera dice cuántos patrones hay, pero la canción puede usar números más altos.
+    let mut np: U64 = 1;
+    for i in 0..bytes.u16b(ref d, orden) {
+        let k: U64 = i;
+        if k < 128 { let o: U32 = bytes.u8(ref d, orden + 8 + k); m.ordenes.push(o); if o >= np { let u: U64 = o; np = u + 1; } }
+    }
+    if m.ordenes.len() == 0 { return None; }
+    let vuelta: U64 = bytes.u16b(ref d, orden + 2);
+    m.vuelta = if vuelta < m.ordenes.len() { vuelta } else { 0 };
+
+    // Los patrones y los sonidos van sueltos y con su número: se apunta dónde está cada uno.
+    let ns: U64 = bytes.u16b(ref d, fichas);
+    let mut patron: List[U64] = [];
+    for k in 0..np { let _k = k; patron.push(0); }
+    let mut sonido: List[U64] = [];
+    for i in 0..ns { let _i = i; sonido.push(0); }
+    let mut p: U64 = 0;
+    while p + 8 <= d.len() {
+        if bytes.pone(ref d, p, ref "DAPT") { let k: U64 = bytes.u16b(ref d, p + 12); if k < np { patron[k] = p + 14; } }
+        if bytes.pone(ref d, p, ref "DAIT") { let k: U64 = bytes.u16b(ref d, p + 8); if k < ns { sonido[k] = p + 10; } }
+        p += 8 + bytes.u32b(ref d, p + 4);
+    }
+    let tabla = mod.periodos();
+    for k in 0..np {
+        let en = patron[k];
+        let mut filas: U64 = if en > 0 { bytes.u16b(ref d, en) } else { 64 };
+        if filas == 0 or filas > 256 { filas = 64; }
+        let base = modulo.patron(mut m, filas);
+        if en > 0 {
+            for i in 0..filas * canales {
+                let q = en + 2 + i * 4;
+                let z = base + i * 5;
+                let a = bytes.u8(ref d, q);
+                let b = bytes.u8(ref d, q + 1);
+                let c = bytes.u8(ref d, q + 2);
+                let mut x = bytes.u8(ref d, q + 3);
+                let ef = c & 15;
+                if nuevo {
+                    // Nota en octava y semitono, y un volumen en la celda.
+                    let nota: U32 = (a >> 4) * 12 + (a & 15);
+                    if a > 0 and a < 128 { m.celdas[z] = nota & 255; }
+                    m.celdas[z + 1] = ((b & 3) << 4) | (c >> 4);
+                    if b >> 2 > 0 { m.celdas[z + 2] = 15 + (b >> 2); }
+                } else {
+                    m.celdas[z] = mod.nota_de(bytes.u16b(ref d, q) & 4095, ref tabla);
+                    m.celdas[z + 1] = (a & 240) | (c >> 4);
+                }
+                // El arpegio, en el orden de los MOD.
+                if ef == 0 { x = ((x & 15) << 4) | (x >> 4); }
+                if not (ef == 15 and x == 0) { m.celdas[z + 3] = ef; m.celdas[z + 4] = x; }
+            }
+        }
+    }
+    for i in 0..ns {
+        let q = fichas + 2 + i * 50;
+        let v: I32 = bytes.u8(ref d, q + 9);
+        let mut mu = modulo.muestra(bytes.texto(ref d, q + 18, 22), if v > 64 { 64 } else { v });
+        let f: I32 = bytes.u8(ref d, q + 8) & 15;
+        // Lo que se aparta de los 8363 hercios va entero en la afinación, en partes de 24576 por octava;
+        // las cuatro cifras de abajo dicen qué tabla de ProTracker toca.
+        let hz: I32 = bytes.u32b(ref d, q + 46) & 131071;
+        mu.fino = (mates.redondea(24576.0 * mates.log2((if hz > 0 { hz } else { 8363 }).to_f64() / 8363.0)) << 4) | (f ^ 8);
+        let mut n: U64 = bytes.u32b(ref d, q + 4);
+        let mut bi: U64 = bytes.u32b(ref d, q + 10);
+        let mut bl: U64 = bytes.u32b(ref d, q + 14);
+        let grande = bytes.u8(ref d, q + 41) == 16;
+        let dos = bytes.u8(ref d, q + 40) & 1 != 0;
+        let mut datos: List[I16] = [];
+        if sonido[i] > 0 {
+            if grande { n = n / 2; bi = bi / 2; bl = bl / 2; }
+            datos = if grande { modulo.de_16(ref d, sonido[i], n, true, true) } else { modulo.de_8(ref d, sonido[i], n, true) };
+            if dos {
+                // De las que son en estéreo se toca la media de los dos lados.
+                let mut uno: List[I16] = [];
+                for k in 0..datos.len() / 2 { uno.push((datos[k * 2] + datos[k * 2 + 1]) / 2); }
+                datos = uno;
+                bi = bi / 2;
+                bl = bl / 2;
+            }
+        }
+        modulo.anade(mut m, mu, ref datos, bi, if bl > 2 { bl } else { 0 }, false);
+    }
+    Some(m)
+}

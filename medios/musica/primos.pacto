@@ -269,3 +269,75 @@ pub fn leer_gmc(d: ref List[U8]) -> Option[Modulo] effects { alloc } {
     }
     Some(m)
 }
+
+/// ¿Es un MOD de SoundTracker 2.6 o Ice Tracker?
+pub fn es_st26(d: ref List[U8]) -> Bool effects { alloc } {
+    d.len() > 1468 + 256 and (bytes.u32b(ref d, 1464) == 1297370624 or bytes.pone(ref d, 1464, ref "IT10"))
+        and d[950] > 0 and d[950] <= 128 and d[951] > 0
+}
+
+/// Lee un MOD de SoundTracker 2.6. En vez de patrones guarda pistas sueltas, y cada paso de la canción dice cuatro.
+pub fn leer_st26(d: ref List[U8]) -> Option[Modulo] effects { alloc } {
+    if not es_st26(ref d) { return None; }
+    let mut m = modulo.en_blanco(ref "ST26", bytes.texto(ref d, 0, 20), 4);
+    m.es_mod = true;
+    let no: U64 = d[950];
+    let pistas: U64 = d[951];
+    let tabla = mod.periodos();
+    let mut una: I32 = 6;
+    let mut otra: I32 = 6;
+    for i in 0..no {
+        m.ordenes.push(i);
+        let base = modulo.patron(mut m, 64);
+        for c in 0..4 {
+            let t: U64 = d[952 + i * 4 + c];
+            if t < pistas {
+                for f in 0..64 {
+                    let q = 1468 + t * 256 + f * 4;
+                    let a = bytes.u8(ref d, q);
+                    let b = bytes.u8(ref d, q + 2);
+                    let nota = mod.nota_de(bytes.u16b(ref d, q) & 4095, ref tabla);
+                    pon(mut m, base + (f * 4 + c) * 5, nota, (a & 240) | (b >> 4), 0, b & 15, bytes.u8(ref d, q + 3));
+                }
+            }
+        }
+        // Fxy, con las dos cifras, no es un tempo: va una fila a x tics y la siguiente a y.
+        for f in 0..64 {
+            let mut libre: U64 = 4;
+            let mut escrito: U64 = 4;
+            for c in 0..4 {
+                let q = base + (f * 4 + c) * 5 + 3;
+                if m.celdas[q] == 15 {
+                    escrito = c;
+                    let v: I32 = m.celdas[q + 1];
+                    una = if v >> 4 > 0 { v >> 4 } else { v };
+                    otra = if v & 15 > 0 { v & 15 } else { una };
+                } else if m.celdas[q] == 0 and m.celdas[q + 1] == 0 and libre == 4 {
+                    libre = c;
+                }
+            }
+            if una != otra {
+                let c = if escrito < 4 { escrito } else { libre };
+                if c < 4 {
+                    let q = base + (f * 4 + c) * 5 + 3;
+                    m.celdas[q] = 15;
+                    m.celdas[q + 1] = if f % 2 == 0 { una } else { otra };
+                }
+            }
+        }
+    }
+    let mut p = 1468 + pistas * 256;
+    for i in 0..31 {
+        let q = 20 + i * 30;
+        let mut mu = modulo.muestra(bytes.texto(ref d, q, 22), tope64(bytes.u8(ref d, q + 25)));
+        let f: I32 = bytes.u8(ref d, q + 24) & 15;
+        mu.fino = ((f ^ 8) - 8) * 16;
+        let n: U64 = bytes.u16b(ref d, q + 22) * 2;
+        let bi: U64 = bytes.u16b(ref d, q + 26) * 2;
+        let bl: U64 = bytes.u16b(ref d, q + 28) * 2;
+        let datos = modulo.de_8(ref d, p, n, true);
+        p += n;
+        modulo.anade(mut m, mu, ref datos, bi, if bl > 2 { bl } else { 0 }, false);
+    }
+    Some(m)
+}

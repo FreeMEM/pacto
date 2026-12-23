@@ -83,6 +83,9 @@ pub type Modulo {
     hercios: I32,
     /// Si no es 0, los periodos salen de la cuenta y no de la tabla del Amiga (ULT y DBM); es lo que divide el vibrato.
     exacto: I32,
+    /// Con `exacto`: las notas salen de las tablas de ProTracker. El `fino` de cada muestra dice cuál (las cuatro cifras de abajo, de 0 a 15)
+    /// y, por encima, su frecuencia en partes de 24576 por octava.
+    por_tabla: Bool,
     /// El eco de Digi Booster Pro (retardo, realimentación, mezcla y cruce), o vacía, y qué canales pasan por él.
     eco: List[U32],
     con_eco: List[Bool],
@@ -123,7 +126,7 @@ pub fn en_blanco(formato: ref Text, titulo: Text, canales: U64) -> Modulo effect
     for c in 0..canales { pan.push(if c % 4 == 0 or c % 4 == 3 { 0 } else { 256 }); vol_canal.push(64); }
     Modulo {
         titulo: titulo, formato: formato.copy(), canales: canales, ordenes: [], vuelta: 0, patrones: [], celdas: [], instrumentos: [],
-        muestras: [], monton: [], velocidad: 6, tempo: 125, global: 128, mezcla: 48, pan: pan, vol_canal: vol_canal, lineal: false, hercios: 0, exacto: 0, eco: [], con_eco: [], tono_ya: false, sin_tope: false, es_med: false, tope: false,
+        muestras: [], monton: [], velocidad: 6, tempo: 125, global: 128, mezcla: 48, pan: pan, vol_canal: vol_canal, lineal: false, hercios: 0, exacto: 0, por_tabla: false, eco: [], con_eco: [], tono_ya: false, sin_tope: false, es_med: false, tope: false,
         es_mod: false, es_s3m: false, enteros: false, con_instrumentos: false, viejo: false, modplug: false, compat_g: false, tempos: [],
         rapidos: false, adlib: [], voz_opl: [], texto: "",
     }

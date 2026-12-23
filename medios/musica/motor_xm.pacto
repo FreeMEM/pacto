@@ -153,6 +153,12 @@ fn periodo_de(m: ref Modulo, tabla: ref List[I32], nota: I32, fino: I32) -> I32 
     // Los que bajan una octava más doblan la tabla.
     if m.sin_tope and nota >= 24 and nota < 36 { return tabla[(fino / 16 + 8) * 36 + nota - 24] * 8; }
     if m.es_med and fino == 0 and nota >= 72 and nota < 84 { return tabla[8 * 36 + nota - 48] / 2 * 4; }
+    if m.por_tabla {
+        let k = nota % 12;
+        let paso = fino & 15;
+        let base = if paso == 8 and k == 11 { 907 } else { tabla[paso * 36 + k] * 2 };
+        return mates.redondea((base * 16).to_f64() * mates.dos_a(((48 - nota + k) * 2048 - (fino >> 4)).to_f64() / 24576.0));
+    }
     // En dieciseisavos de lo de siempre, para no redondear el tono.
     if m.exacto > 0 { return mates.redondea(27392.0 * mates.dos_a((48 * 128 - nota * 128 - fino).to_f64() / 1536.0)); }
     // FastTracker solo mira de 8 en 8 partes de la afinación, siempre hacia abajo.
@@ -235,7 +241,7 @@ fn toca(m: ref Modulo, tabla: ref List[I32], c: mut Canal, v: mut Voz) {
                 } else {
                     c.muestra = s;
                     c.nota = nota;
-                    c.fino = if c.efecto == 14 and c.dato >> 4 == 5 { if m.es_mod { (((c.dato & 15) ^ 8) - 8) * 16 } else { (c.dato & 15) * 16 - 128 } } else { mu.fino };
+                    c.fino = if c.efecto == 14 and c.dato >> 4 == 5 and not m.por_tabla { if m.es_mod { (((c.dato & 15) ^ 8) - 8) * 16 } else { (c.dato & 15) * 16 - 128 } } else { mu.fino };
                     c.periodo = periodo_de(ref m, ref tabla, nota, c.fino);
                     c.destino = c.periodo;
                     suena = true;
