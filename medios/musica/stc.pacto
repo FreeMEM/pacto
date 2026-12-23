@@ -4,9 +4,10 @@ use medios.bytes
 use medios.maquinas.ay
 use medios.maquinas.ay.{Ay}
 
-// Los primeros programas de música del Spectrum 128: Sound Tracker (STC), Pro Tracker 1 (PT1) y ASC Sound Master (ASC).
+// Los primeros programas de música del Spectrum 128: Sound Tracker (STC), Pro Tracker 1 (PT1), ASC Sound Master (ASC)
+// y Pro Sound Creator (PSC).
 //
-// Los tres guardan lo mismo: posiciones, patrones de tres canales, muestras (cómo cambia el sonido en cada cuadro) y
+// Los cuatro guardan lo mismo: posiciones, patrones de tres canales, muestras (cómo cambia el sonido en cada cuadro) y
 // adornos (cómo cambia la nota). En cada cuadro se calculan los registros del chip.
 
 type Canal {
@@ -40,16 +41,19 @@ type Canal {
     mengua: I32,
     mengua_cada: I32,
     mengua_cuenta: I32,
+    /// PSC: el adorno está en marcha.
+    con_adorno: Bool,
     /// Lo calculado para este cuadro.
     tono: I32,
     amplitud: I32,
 }
 
 pub type Tocada {
-    /// 1 Sound Tracker, 2 Pro Tracker 1, 3 ASC.
+    /// 1 Sound Tracker, 2 Pro Tracker 1, 3 ASC, 4 PSC.
     clase: U32,
     datos: List[U8],
     titulo: Text,
+    autor: Text,
     tabla: List[I32],
     c: List[Canal],
     ay: Ay,
@@ -61,11 +65,15 @@ pub type Tocada {
     adornos: U64,
     posicion: U64,
     traspone: I32,
+    /// PSC: las filas que le quedan a la posición, y lo que se suma a las direcciones de muestras y adornos.
+    filas: I32,
+    suma: U64,
     tempo: I32,
     falta: I32,
     mezcla: U32,
     env: I32,
     ruido: I32,
+    ruido_base: I32,
     salida: U32,
     quedan: F64,
     /// Ya ha vuelto al principio.
@@ -143,26 +151,52 @@ fn nuevo_canal() -> Canal {
     Canal {
         pos: 0, salta: 0, faltan: 0, activo: false, nota: 0, volumen: 15, con_env: false, muestra: 0, adorno: 0, m_pos: 0, a_pos: 0, queda: -1,
         m_vuelta: 0, a_vuelta: 0, rompe: false, acabada: false, d_tono: 0, d_nota: 0, d_vol: 0, ruido: 0, ruido_ini: 0, desliza: 0,
-        paso: 0, pasos: 0, mengua: 0, mengua_cada: 0, mengua_cuenta: 0, tono: 0, amplitud: 0,
+        paso: 0, pasos: 0, mengua: 0, mengua_cada: 0, mengua_cuenta: 0, con_adorno: false, tono: 0, amplitud: 0,
     }
 }
 
-/// Prepara un fichero: `clase` es 1 si es un STC, 2 un PT1 y 3 un ASC.
+/// Cuántas posiciones tiene un PSC, o 0 si no lo es. Son fichas de 8 bytes numeradas desde 0, y acaban con un 255.
+fn posiciones_psc(d: ref List[U8]) -> U64 {
+    let n = d.len();
+    if n < 100 or n > 49152 { return 0; }
+    let q: U64 = bytes.u16(ref d, 71);
+    let ad: U64 = bytes.u16(ref d, 74);
+    if q < 88 or ad < 78 or ad >= n or bytes.u8(ref d, 73) == 0 { return 0; }
+    let mut k: U64 = 0;
+    while k < 256 {
+        let i = q + k * 8;
+        if i + 4 > n { return 0; }
+        let filas = bytes.u8(ref d, i + 1);
+        if filas == 255 {
+            let vuelta: U64 = bytes.u16(ref d, i + 2);
+            return if vuelta >= q and vuelta < i and (vuelta - q) % 8 == 0 { k } else { 0 };
+        }
+        if bytes.u8(ref d, i) != k or filas == 0 { return 0; }
+        for c in 0..3 { if bytes.u16(ref d, i + 2 + c * 2) >= n { return 0; } }
+        k += 1;
+    }
+    0
+}
+
+/// ¿Es un PSC?
+pub fn es_psc(d: ref List[U8]) -> Bool { posiciones_psc(ref d) > 0 }
+
+/// Prepara un fichero: `clase` es 1 si es un STC, 2 un PT1, 3 un ASC y 4 un PSC.
 pub fn leer(d: ref List[U8], clase: U32, salida: U32) -> Tocada effects { alloc } {
     let st: Array[I32, 12] = [3832, 3600, 3424, 3200, 3032, 2856, 2696, 2544, 2400, 2272, 2136, 2016];
     let asm: Array[I32, 12] = [3804, 3591, 3390, 3200, 3020, 2850, 2690, 2540, 2396, 2262, 2136, 2016];
     let mut tabla: List[I32] = [];
     for o in 0..8 {
         for n in 0..12 {
-            tabla.push(if clase == 3 { if o > 0 { (asm[n] + (1 << (o - 1))) >> o } else { asm[n] } } else { st[n] >> o });
+            tabla.push(if clase >= 3 { if o > 0 { (asm[n] + (1 << (o - 1))) >> o } else { asm[n] } } else { st[n] >> o });
         }
     }
     // Una errata de la tabla original, que se oye.
-    if clase != 3 { tabla[23] = 1021; }
+    if clase < 3 { tabla[23] = 1021; }
     let mut p = Tocada {
-        clase: clase, datos: d.copy(), titulo: "", tabla: tabla, c: [nuevo_canal(), nuevo_canal(), nuevo_canal()],
+        clase: clase, datos: d.copy(), titulo: "", autor: "", tabla: tabla, c: [nuevo_canal(), nuevo_canal(), nuevo_canal()],
         ay: ay.nuevo(1773400.0, salida, false, 1), posiciones: 1, vuelta: 0, lista: 0, patrones: 0, muestras: 0, adornos: 0, posicion: 0,
-        traspone: 0, tempo: bytes.u8(ref d, 0), falta: 1, mezcla: 0, env: 0, ruido: 0, salida: salida, quedan: 0.0, acabada: false,
+        traspone: 0, filas: 0, suma: 0, tempo: bytes.u8(ref d, 0), falta: 1, mezcla: 0, env: 0, ruido: 0, ruido_base: 0, salida: salida, quedan: 0.0, acabada: false,
     };
     if clase == 1 {
         p.lista = bytes.u16(ref d, 1);
@@ -196,6 +230,19 @@ pub fn leer(d: ref List[U8], clase: U32, salida: U32) -> Tocada effects { alloc 
             if p.patrones > c + 60 { p.titulo = bytes.texto(ref d, c + p.posiciones + 19, 20); }
         }
     }
+    if clase == 4 {
+        p.lista = bytes.u16(ref d, 71);
+        p.tempo = bytes.u8(ref d, 73);
+        p.adornos = bytes.u16(ref d, 74);
+        p.muestras = 76;
+        p.posiciones = posiciones_psc(ref d);
+        let v: U64 = bytes.u16(ref d, p.lista + p.posiciones * 8 + 2);
+        if v >= p.lista { p.vuelta = (v - p.lista) / 8; }
+        // Desde la versión 1.04 las direcciones de las muestras y los adornos cuentan desde el principio de su lista.
+        if bytes.u8(ref d, 8) > 51 { p.suma = 1; }
+        p.titulo = bytes.texto(ref d, 25, 20);
+        p.autor = bytes.texto(ref d, 49, 20);
+    }
     abre_patron(mut p);
     for k in 0..3 { pon_muestra(mut p, k, if clase == 1 { 1 } else { 0 }); pon_adorno(mut p, k, 0); }
     p
@@ -203,7 +250,10 @@ pub fn leer(d: ref List[U8], clase: U32, salida: U32) -> Tocada effects { alloc 
 
 fn abre_patron(p: mut Tocada) {
     let mut de: U64 = 0;
-    if p.clase == 1 {
+    if p.clase == 4 {
+        de = p.lista + p.posicion * 8 + 2;
+        p.filas = b(ref p, de - 1);
+    } else if p.clase == 1 {
         let q = p.lista + 1 + p.posicion * 2;
         let n = b(ref p, q);
         p.traspone = signo(b(ref p, q + 1), 8);
@@ -223,12 +273,14 @@ fn pon_muestra(p: mut Tocada, k: U64, n: U64) {
     if p.clase == 1 { p.c[k].muestra = busca(ref p.datos, 27, n, 99); }
     if p.clase == 2 { p.c[k].muestra = w(ref p, p.muestras + n * 2); }
     if p.clase == 3 { p.c[k].muestra = p.muestras + w(ref p, p.muestras + n * 2); }
+    if p.clase == 4 { p.c[k].muestra = p.muestras * p.suma + w(ref p, p.muestras + n * 2); }
 }
 
 fn pon_adorno(p: mut Tocada, k: U64, n: U64) {
     if p.clase == 1 { p.c[k].adorno = busca(ref p.datos, p.adornos, n, 33); }
     if p.clase == 2 { p.c[k].adorno = w(ref p, p.adornos + n * 2); }
     if p.clase == 3 { p.c[k].adorno = p.adornos + w(ref p, p.adornos + n * 2); }
+    if p.clase == 4 { p.c[k].adorno = p.adornos * p.suma + w(ref p, p.adornos + n * 2); }
 }
 
 fn pon_env(p: mut Tocada, k: U64, forma: I32) {
@@ -334,6 +386,68 @@ fn fila3(p: mut Tocada, k: U64) {
                 p.c[k].mengua_cada = sigue & 31;
                 p.c[k].mengua_cuenta = sigue & 31;
             }
+        }
+    }
+}
+
+/// Lee la fila de un canal en PSC. Las órdenes se apuntan y se aplican juntas al acabar la fila.
+fn fila4(p: mut Tocada, k: U64) {
+    let antes = p.c[k].nota;
+    let mut suena = false;
+    let mut calla = false;
+    let mut sube = 0;
+    let mut desliza = false;
+    let mut hacia = false;
+    let mut quedan = 32;
+    while quedan > 0 {
+        quedan -= 1;
+        let v = b(ref p, p.c[k].pos);
+        let x = b(ref p, p.c[k].pos + 1);
+        p.c[k].pos += 1;
+        let n: U64 = v & 31;
+        if v >= 192 { p.c[k].salta = v - 192; quedan = 0; }
+        if v >= 160 and v < 192 { pon_adorno(mut p, k, n); }
+        if v >= 128 and v < 160 { pon_muestra(mut p, k, n); }
+        if v < 87 { p.c[k].nota = v; suena = true; calla = false; }
+        if v == 87 { p.c[k].volumen = 15; p.c[k].con_env = true; }
+        if v > 87 and v < 103 { p.c[k].volumen = v - 87; p.c[k].con_env = false; }
+        if v == 107 { sube = x; desliza = true; hacia = false; }
+        if v == 108 { sube = -x; desliza = true; hacia = false; }
+        if v == 109 { sube = x; desliza = true; hacia = true; }
+        if v == 110 and x > 0 { p.tempo = x; }
+        if v == 112 { p.c[k].mengua = signo(x, 7); p.c[k].mengua_cuenta = p.c[k].mengua; }
+        if v == 122 and k == 1 {
+            ay.escribe(mut p.ay, 13, x & 15);
+            p.env = w(ref p, p.c[k].pos + 1);
+        }
+        if v == 122 { p.c[k].pos += 2; }
+        if v == 123 and k == 1 { p.ruido_base = x; }
+        if v == 124 { calla = true; suena = false; }
+        if v == 125 { p.c[k].rompe = true; }
+        if v >= 107 and v <= 113 or v == 122 or v == 123 { p.c[k].pos += 1; }
+    }
+    if suena {
+        p.c[k].activo = true;
+        p.c[k].con_adorno = true;
+        p.c[k].rompe = false;
+        p.c[k].m_pos = 0;
+        p.c[k].a_pos = 0;
+        p.c[k].m_vuelta = 0;
+        p.c[k].a_vuelta = 0;
+        p.c[k].d_tono = 0;
+        p.c[k].d_vol = 0;
+        p.c[k].ruido = 0;
+        p.c[k].desliza = 0;
+        p.c[k].pasos = 0;
+    }
+    if calla { p.c[k].activo = false; p.c[k].pasos = 0; }
+    if desliza {
+        p.c[k].paso = sube;
+        p.c[k].pasos = 255;
+        if hacia and suena {
+            p.c[k].desliza = p.tabla[limita(antes, 0, 85)] - p.tabla[limita(p.c[k].nota, 0, 85)];
+            if p.c[k].desliza > 0 { p.c[k].paso = -sube; }
+            p.c[k].pasos = 1;
         }
     }
 }
@@ -447,19 +561,92 @@ fn cuadro3(p: mut Tocada, k: U64) {
     }
 }
 
+fn cuadro4(p: mut Tocada, k: U64) {
+    if not p.c[k].activo { p.c[k].amplitud = 0; return (); }
+    if p.c[k].con_adorno {
+        let a = p.c[k].adorno + p.c[k].a_pos * 2;
+        let que = b(ref p, a);
+        p.c[k].ruido += signo(que, 5);
+        let mut j = p.c[k].nota + signo(b(ref p, a + 1), 8);
+        if j < 0 { j += 86; }
+        if j > 85 { j -= 86; }
+        p.c[k].nota = limita(j, 0, 85);
+        if que & 128 == 0 { p.c[k].a_vuelta = p.c[k].a_pos; }
+        if que & 32 == 0 { p.c[k].con_adorno = false; }
+        if que & 64 == 0 { p.c[k].con_adorno = true; p.c[k].a_pos = p.c[k].a_vuelta; } else { p.c[k].a_pos += 1; }
+    }
+    let q = p.c[k].muestra + p.c[k].m_pos * 6;
+    let que = b(ref p, q + 4);
+    let mueve: I32 = w(ref p, q);
+    p.c[k].d_tono = (p.c[k].d_tono + mueve) & 4095;
+    if p.c[k].pasos != 0 {
+        p.c[k].desliza += p.c[k].paso;
+        if p.c[k].pasos == 1 and (p.c[k].paso >= 0 and p.c[k].desliza >= 0 or p.c[k].paso < 0 and p.c[k].desliza <= 0) {
+            p.c[k].desliza = 0;
+            p.c[k].pasos = 0;
+        }
+    }
+    p.c[k].tono = (p.tabla[limita(p.c[k].nota, 0, 85)] + p.c[k].d_tono + p.c[k].desliza) & 4095;
+    if que & 1 != 0 { p.mezcla = p.mezcla | 8; }
+    if que & 8 != 0 { p.mezcla = p.mezcla | 64; }
+    let mut j = 0;
+    if que & 2 != 0 { j += 1; }
+    if que & 4 != 0 { j -= 1; }
+    // El volumen sube o baja uno cada tantos cuadros.
+    if p.c[k].mengua > 0 {
+        p.c[k].mengua_cuenta -= 1;
+        if p.c[k].mengua_cuenta <= 0 { j += 1; p.c[k].mengua_cuenta = p.c[k].mengua; }
+    }
+    if p.c[k].mengua < 0 {
+        p.c[k].mengua_cuenta += 1;
+        if p.c[k].mengua_cuenta >= 0 { j -= 1; p.c[k].mengua_cuenta = p.c[k].mengua; }
+    }
+    p.c[k].d_vol = limita(p.c[k].d_vol + j, -15, 15);
+    let v = limita(p.c[k].d_vol + (b(ref p, q + 3) & 15), 0, 15);
+    p.c[k].amplitud = (v * (p.c[k].volumen + 1)) >> 4;
+    let con_env = p.c[k].con_env and que & 16 == 0;
+    if con_env { p.c[k].amplitud = p.c[k].amplitud | 16; }
+    let mas = signo(b(ref p, q + 2), 8);
+    if con_env and que & 8 != 0 {
+        p.env = (p.env + mas) & 65535;
+    } else {
+        p.c[k].ruido += mas;
+        if que & 8 == 0 { p.ruido = (p.ruido_base + p.c[k].ruido) & 31; }
+    }
+    if que & 128 == 0 { p.c[k].m_vuelta = p.c[k].m_pos; }
+    if que & 64 == 0 and not p.c[k].rompe {
+        p.c[k].m_pos = p.c[k].m_vuelta;
+    } else {
+        if que & 64 == 0 { p.c[k].rompe = false; }
+        if que & 32 == 0 { p.c[k].activo = false; }
+        p.c[k].m_pos += 1;
+    }
+}
+
 /// Un cuadro: si toca, la fila siguiente; y siempre, los registros del chip.
 fn cuadro(p: mut Tocada) {
     p.falta -= 1;
     if p.falta <= 0 {
+        if p.clase == 4 {
+            if p.filas == 0 {
+                p.posicion += 1;
+                if p.posicion >= p.posiciones { p.posicion = p.vuelta; p.acabada = true; }
+                abre_patron(mut p);
+                for k in 0..3 { p.c[k].faltan = 0; }
+            }
+            p.filas -= 1;
+        }
         for k in 0..3 {
             p.c[k].faltan -= 1;
             if p.c[k].faltan < 0 {
-                if k == 0 and b(ref p, p.c[0].pos) == 255 {
+                if p.clase < 4 and k == 0 and b(ref p, p.c[0].pos) == 255 {
                     p.posicion += 1;
                     if p.posicion >= p.posiciones { p.posicion = p.vuelta; p.acabada = true; }
                     abre_patron(mut p);
                 }
-                if p.clase == 3 { fila3(mut p, k); } else { fila12(mut p, k); }
+                if p.clase < 3 { fila12(mut p, k); }
+                if p.clase == 3 { fila3(mut p, k); }
+                if p.clase == 4 { fila4(mut p, k); }
                 p.c[k].faltan = p.c[k].salta;
             }
         }
@@ -470,6 +657,7 @@ fn cuadro(p: mut Tocada) {
         if p.clase == 1 { cuadro1(mut p, k); }
         if p.clase == 2 { cuadro2(mut p, k); }
         if p.clase == 3 { cuadro3(mut p, k); }
+        if p.clase == 4 { cuadro4(mut p, k); }
         p.mezcla = p.mezcla >> 1;
         let r: U32 = k * 2;
         let t = p.c[k].tono;

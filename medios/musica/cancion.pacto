@@ -99,12 +99,14 @@ fn lee_stc(d: ref List[U8]) -> U32 {
     if stc.es_stc(ref d) { return 1; }
     if stc.es_pt1(ref d) { return 2; }
     if stc.es_asc(ref d) { return 3; }
+    if stc.es_psc(ref d) { return 4; }
     0
 }
 
 fn abre_stc(d: ref List[U8], clase: U32, salida: U32) -> Cancion effects { alloc } {
     let p = stc.leer(ref d, clase, salida);
-    let mut c = vacia(if clase == 1 { "STC" } else { if clase == 2 { "PT1" } else { "ASC" } }, p.titulo.copy());
+    let mut c = vacia(if clase == 1 { "STC" } else { if clase == 2 { "PT1" } else { if clase == 3 { "ASC" } else { "PSC" } } }, p.titulo.copy());
+    c.autor = p.autor.copy();
     c.con_stc.push(p);
     c
 }
