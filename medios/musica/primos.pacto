@@ -83,7 +83,9 @@ pub fn leer_digi(d: ref List[U8]) -> Option[Modulo] effects { alloc } {
         for i in 0..31 {
             let v: I32 = d[548 + i];
             let mut mu = modulo.muestra(if forma == 0 { bytes.texto(ref d, 642 + i * 30, 30) } else { "" }, tope64(v));
-            mu.fino = bytes.i8(ref d, 579 + i) * 16;
+            // Alguna canción trae un valor de más: cuentan solo sus cuatro cifras de abajo.
+            let afinada: I32 = bytes.u8(ref d, 579 + i) & 15;
+            mu.fino = ((afinada ^ 8) - 8) * 16;
             let n: U64 = bytes.u32b(ref d, 176 + i * 4);
             let bi: U64 = bytes.u32b(ref d, 300 + i * 4);
             let bl: U64 = bytes.u32b(ref d, 424 + i * 4);
