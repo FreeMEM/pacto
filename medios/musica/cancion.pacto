@@ -65,6 +65,7 @@ use medios.musica.voodoo
 use medios.musica.delta
 use medios.musica.musicline
 use medios.musica.quartet
+use medios.musica.soundsmith
 use medios.musica.quadra
 use medios.musica.dss
 use medios.musica.ftm
@@ -128,6 +129,7 @@ pub type Cancion {
     con_delta: List[delta.Delta],
     con_ml: List[musicline.Musicline],
     con_q4: List[quartet.Quartet],
+    con_ss: List[soundsmith.Sonido],
     con_quadra: List[quadra.Quadra],
     con_dss: List[dss.Estudio],
     con_ftm: List[ftm.Ftm],
@@ -137,7 +139,7 @@ pub type Cancion {
 
 fn vacia(formato: Text, titulo: Text) -> Cancion {
     Cancion {
-        formato: formato, titulo: titulo, autor: "", nota: "", canciones: 1, numeros: [], cual: 0, fuerza: 1.0, led: led.nuevo(), modulo: [], con_xm: [], con_it: [], con_zx: [], con_kss: [], con_sam: [], con_ym: [], con_pt: [], con_stc: [], con_fxm: [], con_sqt: [], con_ftc: [], con_gtr: [], con_psm: [], con_c64: [], con_sap: [], con_midi: [], con_adlib: [], con_tfmx: [], con_ahx: [], con_fc: [], con_bp: [], con_puma: [], con_jam: [], con_quadra: [], con_dss: [], con_mug: [], con_sid2: [], con_aon: [], con_sonic: [], con_syn: [], con_fab: [], con_ctrl: [], con_jos: [], con_fol: [], con_synt: [], con_is: [], con_is1: [], con_voo: [], con_delta: [], con_ml: [], con_q4: [], con_ftm: [], con_sndh: [], con_juego: [],
+        formato: formato, titulo: titulo, autor: "", nota: "", canciones: 1, numeros: [], cual: 0, fuerza: 1.0, led: led.nuevo(), modulo: [], con_xm: [], con_it: [], con_zx: [], con_kss: [], con_sam: [], con_ym: [], con_pt: [], con_stc: [], con_fxm: [], con_sqt: [], con_ftc: [], con_gtr: [], con_psm: [], con_c64: [], con_sap: [], con_midi: [], con_adlib: [], con_tfmx: [], con_ahx: [], con_fc: [], con_bp: [], con_puma: [], con_jam: [], con_quadra: [], con_dss: [], con_mug: [], con_sid2: [], con_aon: [], con_sonic: [], con_syn: [], con_fab: [], con_ctrl: [], con_jos: [], con_fol: [], con_synt: [], con_is: [], con_is1: [], con_voo: [], con_delta: [], con_ml: [], con_q4: [], con_ss: [], con_ftm: [], con_sndh: [], con_juego: [],
     }
 }
 
@@ -483,6 +485,18 @@ fn abre_fab(d: ref List[U8], cual: U64, salida: U32, numeros: ref List[U64]) -> 
     }
 }
 
+fn abre_ss(d: ref List[U8], salida: U32) -> Option[Cancion] effects { alloc } {
+    match soundsmith.monta(ref d, salida) {
+        None => None,
+        Some(j) => {
+            let mut c = vacia("SoundSmith", "");
+            c.fuerza = 0.22;
+            c.con_ss.push(j);
+            Some(c)
+        },
+    }
+}
+
 fn abre_q4(d: ref List[U8], salida: U32) -> Option[Cancion] effects { alloc } {
     match quartet.monta(ref d, salida) {
         None => None,
@@ -782,6 +796,7 @@ pub fn abre_con(d: ref List[U8], cual: U64, salida: U32, numeros: ref List[U64])
     if delta.es(ref d) { return abre_delta(ref d, salida); }
     if musicline.es(ref d) { return abre_ml(ref d, cual, salida); }
     if quartet.es(ref d) { return abre_q4(ref d, salida); }
+    if soundsmith.es(ref d) { return abre_ss(ref d, salida); }
     if mugician.es(ref d) { return abre_mug(ref d, cual, salida, ref numeros); }
     if puma.es(ref d) { return abre_puma(ref d, salida); }
     if fc.es(ref d) { return abre_fc(ref d, salida); }
@@ -866,6 +881,7 @@ pub fn rellena(c: mut Cancion, sale: mut List[F32], n: U64) effects { extern, al
     if c.con_delta.len() > 0 { delta.rellena(mut c.con_delta[0], mut sale, n); }
     if c.con_ml.len() > 0 { musicline.rellena(mut c.con_ml[0], mut sale, n); }
     if c.con_q4.len() > 0 { quartet.rellena(mut c.con_q4[0], mut sale, n); }
+    if c.con_ss.len() > 0 { soundsmith.rellena(mut c.con_ss[0], mut sale, n); }
     if c.con_mug.len() > 0 { mugician.rellena(mut c.con_mug[0], mut sale, n); }
     if c.con_quadra.len() > 0 { quadra.rellena(mut c.con_quadra[0], mut sale, n); }
     if c.con_dss.len() > 0 { dss.rellena(mut c.con_dss[0], mut sale, n); }
@@ -921,6 +937,7 @@ pub fn canales(c: ref Cancion) -> U64 {
     if c.con_delta.len() > 0 { return 4; }
     if c.con_ml.len() > 0 { return c.con_ml[0].voces.len(); }
     if c.con_q4.len() > 0 { return c.con_q4[0].voces.len(); }
+    if c.con_ss.len() > 0 { return c.con_ss[0].pistas.len(); }
     if c.con_tfmx.len() > 0 { return if c.con_tfmx[0].muchas { 8 } else { 4 }; }
     3
 }
@@ -956,6 +973,7 @@ pub fn asoma(c: ref Cancion, sale: mut List[F32], donde: U64) effects { extern }
     for a in c.con_delta { for i in 0..4 { sale[donde + i] = a.voces[i].chip.ve; } }
     for a in c.con_ml { for i in 0..a.voces.len() { sale[donde + i] = a.voces[i].chip.ve; } }
     for a in c.con_q4 { for i in 0..a.voces.len() { sale[donde + i] = a.voces[i].chip.ve; } }
+    for a in c.con_ss { for i in 0..a.pistas.len() { sale[donde + i] = soundsmith.ve(ref a, i); } }
     for a in c.con_quadra { for i in 0..4 { sale[donde + i] = a.voces[i].chip.ve; } }
     for a in c.con_dss { for i in 0..4 { sale[donde + i] = a.voces[i].chip.ve; } }
     for a in c.con_fc { for i in 0..4 { sale[donde + i] = a.voces[i].chip.ve; } }
@@ -1009,6 +1027,7 @@ pub fn acabada(c: ref Cancion) -> Bool {
     for a in c.con_delta { if a.acabada { return true; } }
     for a in c.con_ml { if a.acabada { return true; } }
     for a in c.con_q4 { if a.acabada { return true; } }
+    for a in c.con_ss { if a.acabada { return true; } }
     for a in c.con_mug { if a.acabada { return true; } }
     for a in c.con_quadra { if a.acabada { return true; } }
     for a in c.con_dss { if a.acabada { return true; } }
@@ -1092,6 +1111,7 @@ pub fn segundos(d: ref List[U8], cual: U64) -> U64 effects { par, extern, alloc 
             if c.con_delta.len() > 0 { n = delta.dura(mut c.con_delta[0], tope); if n >= tope { n = 0; } }
             if c.con_ml.len() > 0 { n = musicline.dura(mut c.con_ml[0], tope); if n >= tope { n = 0; } }
             if c.con_q4.len() > 0 { n = quartet.dura(mut c.con_q4[0], tope); if n >= tope { n = 0; } }
+            if c.con_ss.len() > 0 { n = soundsmith.dura(mut c.con_ss[0], tope); if n >= tope { n = 0; } }
             if c.con_mug.len() > 0 { n = mugician.dura(mut c.con_mug[0], tope); if n >= tope { n = 0; } }
             if c.con_quadra.len() > 0 { n = quadra.dura(mut c.con_quadra[0], tope); if n >= tope { n = 0; } }
             if c.con_dss.len() > 0 { n = dss.dura(mut c.con_dss[0], tope); if n >= tope { n = 0; } }

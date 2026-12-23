@@ -3,6 +3,7 @@ module medios.musica.fichero level 1
 use medios.musica.deli
 use medios.musica.joseph
 use medios.musica.quartet
+use medios.musica.soundsmith
 use medios.musica.tfmx
 
 // Lee una canción del disco. Casi todas son un fichero; las TFMX, las de Quartet y las de Richard Joseph son dos, la
@@ -130,6 +131,10 @@ pub fn lee(leer: ref Key[FsRead], ruta: ref Text) -> Result[List[U8], Text] effe
             if quartet.es_partitura(ref d) {
                 let otra = de_quartet(ref leer, ref ruta);
                 return match leer.read_bytes(otra.copy()) { Err(_) => Err("faltan sus muestras, " + otra), Ok(m) => Ok(quartet.junta(ref d, ref m)), };
+            }
+            if soundsmith.es_partitura(ref d) {
+                let otra = ruta.copy() + ".W";
+                return match leer.read_bytes(otra.copy()) { Err(_) => Err("faltan sus muestras, " + otra), Ok(m) => Ok(soundsmith.junta(ref d, ref m)), };
             }
             let suya = joseph.es_partitura(ref d);
             if not suya and not tfmx.es_partitura(ref d) { return Ok(d); }

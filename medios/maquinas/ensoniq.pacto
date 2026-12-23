@@ -1,0 +1,82 @@
+module medios.maquinas.ensoniq level 1
+
+use medios.bytes
+
+// El Ensoniq 5503 del Apple IIGS: 32 osciladores que leen muestras de una memoria propia de 64 KB. Van por parejas, y uno puede
+// dar el relevo al otro. Un cero en las muestras los para. Las reglas son las que documenta el emulador MAME.
+
+pub type Oscilador {
+    tono: U32,
+    /// Lo que deja pasar, de 0 a 1.
+    volumen: F32,
+    /// Las órdenes: el bit 0 lo para, el 1 y el 2 son el modo y el 4, el lado.
+    control: U32,
+    va: U32,
+    estaba_parado: Bool,
+    /// Dónde empieza su tabla, y cómo se saca de `va` el sitio en ella.
+    base: U64,
+    corre: U32,
+    mascara: U32,
+    tope: U32,
+    /// Lo que suena ahora, con la misma medida que Paula: a todo volumen, de -8192 a 8192.
+    ve: F32,
+}
+
+/// Uno parado.
+pub fn nuevo() -> Oscilador { Oscilador { tono: 0, volumen: 0.0, control: 1, va: 0, estaba_parado: true, base: 0, corre: 9, mascara: 255, tope: 131072, ve: 0.0 } }
+
+/// Los instantes por segundo del chip con tantos osciladores en marcha: cada uno gasta un turno, y el refresco, dos.
+pub fn ritmo(osciladores: U32) -> F64 { 894886.25 / (osciladores + 2).to_f64() }
+
+/// Le dice qué tabla lee: su página y el octeto con lo que mide y su resolución.
+pub fn tabla(o: mut Oscilador, pagina: U32, medida: U32) {
+    let m = (medida >> 3) & 7;
+    let r = medida & 7;
+    let mide: U32 = 256 << m;
+    o.mascara = mide - 1;
+    o.base = (pagina << 8) & (65536 - mide);
+    o.corre = 9 + r - m;
+    o.tope = 1 << (17 + r);
+}
+
+/// Lo que deja pasar un volumen de 0 a 255. El chip lo hace con una resistencia que cambia: hasta 20 no se oye casi nada.
+pub fn fuerza(volumen: U32) -> F32 {
+    let v: I32 = if volumen > 255 { 255 } else { volumen };
+    let curva: Array[I32, 33] = [0, -137, -117, 135, 878, 1800, 2774, 3782, 4815, 5869, 6940, 8028, 9129, 10242, 11367, 12502, 13647, 14801, 15964, 17134, 18312, 19497, 20689, 21888, 23092, 24303, 25519, 26741, 27968, 29199, 30436, 31678, 32768];
+    let k: U64 = v / 8;
+    let a = curva[k];
+    let b = curva[k + 1];
+    (a * 8 + (b - a) * (v & 7)).to_f32() / 262144.0
+}
+
+/// Un instante de una pareja: `a` es el par y `b`, el impar. La memoria empieza en `en`.
+pub fn pareja(a: mut Oscilador, b: mut Oscilador, d: ref List[U8], en: U64) {
+    let relevo = b.control & 7 == 7;
+    if turno(mut a, ref d, en, relevo) { b.control = b.control & 254; }
+    let _fin = turno(mut b, ref d, en, false);
+}
+
+/// El turno de un oscilador. Da true si al acabar pone en marcha a su pareja.
+fn turno(o: mut Oscilador, d: ref List[U8], en: U64, relevo: Bool) -> Bool {
+    let parado = o.control & 1 == 1;
+    let modo = (o.control >> 1) & 3;
+    // El que se encontró parado empieza su tabla desde el principio, si toca una vez o da el relevo.
+    if o.estaba_parado and modo & 1 == 1 { o.va = 0; }
+    o.estaba_parado = parado;
+    let donde: U64 = (o.va >> o.corre) & o.mascara;
+    let x: I32 = bytes.u8(ref d, en + o.base + donde);
+    if parado {
+        o.ve = 0.0;
+        if relevo and x != 0 { o.control = o.control & 254; }
+        return relevo and x == 0 and modo == 3;
+    }
+    o.ve = if x == 0 { 0.0 } else { (x - 128).to_f32() * o.volumen * 64.0 };
+    o.va = (o.va & (o.tope - 1)) + o.tono;
+    let vuelta = o.va >= o.tope;
+    if vuelta { o.va = o.va & (o.tope - 1); }
+    if x == 0 or (vuelta and (modo == 3 or (modo == 1 and not relevo))) {
+        o.control = o.control | 1;
+        return modo == 3;
+    }
+    false
+}
