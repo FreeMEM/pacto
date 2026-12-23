@@ -113,6 +113,7 @@ type Percent = U32 where value <= 100
 ```
 
 - **Construcción.** `Expense { concept: "Café", cents: 180 }`, `Shape.Circle(10)`, `Percent(20)`.
+- **Ramas con literales.** Si una rama de un `if` o un `match` es un literal, toma el tipo de las otras, vaya delante o detrás: `if x < 0.0 { 0.0 } else { x }` con `x: F32` es `F32`. Dos ramas `I64` y `U64` no tienen un tipo para las dos: vale el de la primera, y al ejecutar lo compilado para con R0003 lo que no quepa.
 - **Desbordamiento comprobado.** Un entero que se sale del rango de su tipo detiene el programa con el error R0003; nunca da la vuelta en silencio.
 - **Refinados.** La condición tras `where` es pura y usa `value`. Se comprueba al construir el valor y al pasarlo por una frontera con tipo (parámetro, `let` anotado, campo, retorno); si falla, R0006.
 - **Genéricos.** Con corchetes: `List[Expense]`, `Result[(), IoError]`. Un programa define los suyos con parámetros tras el nombre: `type Par[A, B] { primero: A, segundo: B }`, `enum Arbol[T] { … }`, `fn junta[A, B](a: A, b: B) -> Par[B, A] { … }` (en una función, detrás de las regiones: `fn f['a, T]`).
