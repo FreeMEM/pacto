@@ -1,0 +1,719 @@
+module medios.musica.fabrica level 1
+
+use medios.bytes
+use medios.maquinas.paula
+
+// Soundfactory, del Amiga: cada voz es un pequeño programa de órdenes, y los instrumentos van metidos entre ellas. Mientras
+// suenan, los efectos cambian el propio instrumento. Las cuentas son las del programa que las tocaba, tal como lo desmontó
+// Wanted Team.
+//
+// Un instrumento, contado desde su orden: 4 largo en palabras, 6 periodo con que se grabó, 8 efectos que lleva, 9 a 11 trémolo,
+// 12 a 14 resbalar, 15 octavas, 16 a 19 vibrato, 20 a 23 volumen, 24 a 27 fase, 28 ondas que trae, 29 octava, 30 a 32 filtro,
+// 34 y 36 principio y fin de lo que se repite, y desde 38 la muestra.
+
+pub type Voz {
+    chip: paula.Voz,
+    /// Por dónde va y dónde empezó.
+    pos: U64,
+    principio: U64,
+    /// Lo que tiene pendiente: sitios a los que volver y cuentas de repeticiones.
+    pila: List[U64],
+    /// El instrumento: su número y dónde está.
+    cual: U64,
+    ins: U64,
+    queda: I32,
+    /// Lo que falta para soltar la nota.
+    mitad: I32,
+    nota: I32,
+    sube: I32,
+    fino: I32,
+    /// El periodo de la nota y el que lleva al resbalar hacia ella.
+    periodo: I32,
+    lleva: I32,
+    ultimo: I32,
+    resbala: I32,
+    fuerza: I32,
+    volumen: I32,
+    fase: I32,
+    cuenta: I32,
+    octava: Bool,
+    octava_en: I32,
+    vib_espera: I32,
+    vib_en: I32,
+    vib_quedan: I32,
+    vib_paso: I32,
+    vib: I32,
+    trem_en: I32,
+    trem_paso: I32,
+    trem: I32,
+    desfase: I32,
+    desfase_en: I32,
+    desfase_paso: I32,
+    filtro: I32,
+    filtro_en: I32,
+    filtro_paso: I32,
+    /// Uno si acaba de empezar una nota, dos si acaba de soltarla; y lo mismo, un paso después.
+    aviso: I32,
+    aviso_ya: I32,
+}
+
+pub type Fabrica {
+    /// El fichero, el instrumento de quien no elige ninguno, los cuatro huecos para deformar ondas y un silencio.
+    d: List[U8],
+    huecos: U64,
+    silencio: U64,
+    instrumentos: List[U64],
+    voces: List[Voz],
+    vivas: U32,
+    /// Las voces que ya han vuelto a donde estuvieron, y dónde ha estado cada una.
+    vueltas: U32,
+    vistos: List[U32],
+    baja: Bool,
+    crece: Bool,
+    general: I32,
+    general_resto: I32,
+    general_paso: I32,
+    llamadas: I32,
+    salida: F64,
+    falta: F64,
+    acabada: Bool,
+}
+
+/// ¿Es de Soundfactory?
+pub fn es(d: ref List[U8]) -> Bool {
+    if d.len() < 300 { return false; }
+    let largo: U64 = bytes.u32b(ref d, 0);
+    if largo < 300 or largo > d.len() { return false; }
+    let mut alguna = false;
+    let mut menor = d.len();
+    for i in 0..16 {
+        let v: U32 = bytes.u8(ref d, 4 + i);
+        if v > 15 { return false; }
+        if v > 0 { alguna = true; }
+        for k in 0..4 {
+            let a: U64 = bytes.u32b(ref d, 20 + i * 16 + k * 4);
+            if a > d.len() { return false; }
+            if a < menor { menor = a; }
+        }
+    }
+    alguna and menor == 276
+}
+
+/// Los números de las canciones que trae.
+pub fn canciones(d: ref List[U8]) -> List[U64] effects { alloc } {
+    let mut l: List[U64] = [];
+    for i in 0..16 { if bytes.u8(ref d, 4 + i) > 0 { l.push(i); } }
+    l
+}
+
+fn nueva(principio: U64, ins: U64) -> Voz {
+    Voz {
+        chip: paula.nueva(), pos: principio, principio: principio, pila: [], cual: 0, ins: ins, queda: 1, mitad: 0, nota: 0, sube: 0,
+        fino: 0, periodo: 0, lleva: 0, ultimo: 0, resbala: 0, fuerza: 0, volumen: 0, fase: 0, cuenta: 0, octava: false, octava_en: 0,
+        vib_espera: 0, vib_en: 0, vib_quedan: 0, vib_paso: 0, vib: 0, trem_en: 0, trem_paso: 0, trem: 0, desfase: 0, desfase_en: 0,
+        desfase_paso: 0, filtro: 0, filtro_en: 0, filtro_paso: 0, aviso: 0, aviso_ya: 0,
+    }
+}
+
+/// Prepara la canción `cual` para sonar a `salida` instantes por segundo.
+pub fn monta(d: ref List[U8], cual: U64, salida: U32) -> Option[Fabrica] effects { alloc } {
+    if cual > 15 { return None; }
+    let mut todo = d.copy();
+    if todo.len() & 1 == 1 { todo.push(0); }
+    let de_serie = todo.len();
+    let serie: List[U8] = [
+        132, 0, 255, 255, 0, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1, 0, 64, 30, 0, 0, 0, 0, 1, 0, 1, 50, 2, 0, 0, 0, 0, 0, 100, 156,
+    ];
+    for x in serie { todo.push(x); }
+    let huecos = todo.len();
+    for i in 0..1028 { let _i = i; todo.push(0); }
+    let mut instrumentos: List[U64] = [];
+    for i in 0..64 { let _i = i; instrumentos.push(de_serie); }
+    let mut vistos: List[U32] = [];
+    for i in 0..d.len() { let _i = i; vistos.push(0); }
+    let mut voces: List[Voz] = [];
+    for i in 0..4 { voces.push(nueva(bytes.u32b(ref d, 20 + cual * 16 + i * 4), de_serie)); }
+    Some(Fabrica {
+        d: todo, huecos: huecos, silencio: huecos + 1024, instrumentos: instrumentos, voces: voces, vivas: bytes.u8(ref d, 4 + cual),
+        vueltas: 0, vistos: vistos, baja: false, crece: false, general: 0, general_resto: 0, general_paso: 0, llamadas: 0,
+        salida: salida.to_f64(), falta: 0.0, acabada: false,
+    })
+}
+
+fn signo(x: I32) -> I32 { if x > 127 { x - 256 } else { x } }
+
+/// Lo que dice el instrumento de la voz en uno de sus sitios.
+fn dice(f: ref Fabrica, i: U64, k: U64) -> I32 requires i < f.voces.len() "hay cuatro voces" { bytes.u8(ref f.d, f.voces[i].ins + k) }
+
+fn dice2(f: ref Fabrica, i: U64, k: U64) -> I32 requires i < f.voces.len() "hay cuatro voces" { bytes.u16b(ref f.d, f.voces[i].ins + k) }
+
+fn lleva(f: ref Fabrica, i: U64, cosa: I32) -> Bool requires i < f.voces.len() "hay cuatro voces" { dice(ref f, i, 8) & cosa > 0 }
+
+fn cambia(f: mut Fabrica, i: U64, k: U64, x: I32) requires i < f.voces.len() "hay cuatro voces" {
+    let a = f.voces[i].ins + k;
+    if a < f.d.len() { f.d[a] = x & 255; }
+}
+
+fn coge(f: mut Fabrica, i: U64) -> I32 requires i < f.voces.len() "hay cuatro voces" {
+    let x: I32 = bytes.u8(ref f.d, f.voces[i].pos);
+    f.voces[i].pos += 1;
+    x
+}
+
+fn coge2(f: mut Fabrica, i: U64) -> I32 requires i < f.voces.len() "hay cuatro voces" {
+    let alto = coge(mut f, i);
+    alto * 256 + coge(mut f, i)
+}
+
+/// Un salto se cuenta desde donde acaba de leerse.
+fn lejos(f: mut Fabrica, i: U64) -> U64 requires i < f.voces.len() "hay cuatro voces" {
+    let cuanto: U32 = bytes.u32b(ref f.d, f.voces[i].pos);
+    f.voces[i].pos += 4;
+    let p: U32 = f.voces[i].pos & 1073741823;
+    p +% cuanto
+}
+
+fn guarda(f: mut Fabrica, i: U64, x: U64) effects { alloc } requires i < f.voces.len() "hay cuatro voces" {
+    if f.voces[i].pila.len() < 64 { f.voces[i].pila.push(x); } else { muere(mut f, i); }
+}
+
+fn saca(f: mut Fabrica, i: U64) -> U64 requires i < f.voces.len() "hay cuatro voces" {
+    match f.voces[i].pila.pop() { Some(x) => x, None => { muere(mut f, i); 0 }, }
+}
+
+fn muere(f: mut Fabrica, i: U64) requires i < f.voces.len() "hay cuatro voces" {
+    paula.apaga(mut f.voces[i].chip);
+    f.voces[i].chip.volumen = 0;
+    let suya: U32 = 1 << i;
+    f.vivas &= 15 ^ suya;
+}
+
+fn todas(f: mut Fabrica) { if f.vivas & (15 ^ f.vueltas) == 0 { f.acabada = true; } }
+
+/// ¿Ha estado ya la voz en ese sitio?
+fn vuelve(f: mut Fabrica, i: U64, a: U64) {
+    let suya: U32 = 1 << i;
+    if a < f.vistos.len() { if f.vistos[a] & suya > 0 { f.vueltas |= suya; } }
+}
+
+/// Pone o quita uno de los efectos del instrumento, y copia lo que trae detrás.
+fn efecto(f: mut Fabrica, i: U64, cosa: I32, sitios: ref List[U64]) requires i < f.voces.len() "hay cuatro voces" {
+    let ya = dice(ref f, i, 8);
+    if coge(mut f, i) == 0 { cambia(mut f, i, 8, ya & (255 ^ cosa)); return (); }
+    cambia(mut f, i, 8, ya | cosa);
+    for k in 0..sitios.len() { let x = coge(mut f, i); cambia(mut f, i, sitios[k], x); }
+}
+
+/// Lee órdenes hasta que una deja la voz esperando.
+fn sigue(f: mut Fabrica, i: U64) effects { alloc } requires i < f.voces.len() "hay cuatro voces" {
+    let mut otra = true;
+    let mut cuantas: U64 = 0;
+    let suya: U32 = 1 << i;
+    while otra {
+        cuantas += 1;
+        let aqui = f.voces[i].pos;
+        if cuantas > 4096 or aqui >= f.d.len() { muere(mut f, i); return (); }
+        if f.voces[i].pila.len() == 0 and aqui < f.vistos.len() { f.vistos[aqui] = f.vistos[aqui] | suya; }
+        let orden = coge(mut f, i);
+        if orden < 128 { otra = not empieza(mut f, i, orden); } else { otra = manda(mut f, i, orden - 128); }
+        if f.vivas & suya == 0 { return (); }
+    }
+}
+
+/// Una orden que no es una nota. Dice si hay que seguir leyendo.
+fn manda(f: mut Fabrica, i: U64, orden: I32) -> Bool effects { alloc } requires i < f.voces.len() "hay cuatro voces" {
+    if orden == 0 { f.voces[i].queda = coge2(mut f, i); return false; }
+    if orden == 1 { f.voces[i].fuerza = coge(mut f, i); }
+    if orden == 2 { f.voces[i].fino = coge(mut f, i); }
+    if orden == 3 {
+        let k: U64 = coge(mut f, i) & 63;
+        f.voces[i].cual = k;
+        f.voces[i].ins = f.instrumentos[k];
+    }
+    if orden == 4 {
+        let a = f.voces[i].pos - 1;
+        let k: U64 = coge(mut f, i) & 63;
+        let largo: U64 = coge2(mut f, i);
+        f.instrumentos[k] = a;
+        f.voces[i].pos = a + largo * 2;
+        if largo < 2 { muere(mut f, i); }
+    }
+    if orden == 5 { let a = saca(mut f, i); f.voces[i].pos = a; }
+    if orden == 6 {
+        let a = lejos(mut f, i);
+        let b = f.voces[i].pos;
+        guarda(mut f, i, b);
+        f.voces[i].pos = a;
+    }
+    if orden == 7 {
+        let a = lejos(mut f, i);
+        vuelve(mut f, i, a);
+        f.voces[i].pos = a;
+    }
+    if orden == 8 {
+        let n: U64 = coge(mut f, i);
+        guarda(mut f, i, n);
+        let a = f.voces[i].pos;
+        guarda(mut f, i, a);
+    }
+    if orden == 9 {
+        let a = saca(mut f, i);
+        let n = saca(mut f, i);
+        if n != 1 {
+            f.voces[i].pos = a;
+            guarda(mut f, i, if n == 0 { 255 } else { n - 1 });
+            guarda(mut f, i, a);
+        }
+    }
+    if orden == 10 or orden == 15 {
+        f.general_paso = coge(mut f, i);
+        f.general_resto = 0;
+        f.baja = orden == 10;
+        f.crece = orden == 15;
+        if f.crece and f.general == 0 { f.general = 1; }
+    }
+    if orden == 12 { f.llamadas = (f.llamadas + 1) & 255; }
+    if orden == 13 {
+        let a = f.voces[i].principio;
+        vuelve(mut f, i, a);
+        f.voces[i].pos = a;
+    }
+    if orden == 14 or orden > 28 { muere(mut f, i); return false; }
+    if orden == 16 {
+        for k in 0..3 { let x = coge(mut f, i); cambia(mut f, i, 20 + k, x); }
+        let ya = dice(ref f, i, 8);
+        if coge(mut f, i) == 0 { cambia(mut f, i, 8, ya | 32); } else {
+            cambia(mut f, i, 8, ya & 223);
+            let x = coge(mut f, i);
+            cambia(mut f, i, 23, x);
+        }
+    }
+    if orden == 17 { let ya = dice(ref f, i, 8); cambia(mut f, i, 8, ya | 1); }
+    if orden == 18 { let ya = dice(ref f, i, 8); cambia(mut f, i, 8, ya & 254); }
+    if orden == 19 { let s: List[U64] = [16, 17, 18, 19]; efecto(mut f, i, 2, ref s); }
+    if orden == 20 { let s: List[U64] = [15]; efecto(mut f, i, 4, ref s); }
+    if orden == 21 { let s: List[U64] = [24, 25, 26, 27]; efecto(mut f, i, 8, ref s); }
+    if orden == 22 { let s: List[U64] = [14, 12, 13]; efecto(mut f, i, 16, ref s); }
+    if orden == 23 { let s: List[U64] = [9, 10, 11]; efecto(mut f, i, 64, ref s); }
+    if orden == 24 { let s: List[U64] = [30, 31, 32]; efecto(mut f, i, 128, ref s); }
+    if orden == 25 {
+        f.voces[i].queda = coge2(mut f, i);
+        paula.apaga(mut f.voces[i].chip);
+        return false;
+    }
+    if orden == 26 { let _filtro = coge(mut f, i); }
+    if orden == 27 {
+        if coge(mut f, i) != f.llamadas {
+            f.voces[i].pos -= 2;
+            f.voces[i].queda = 1;
+            return false;
+        }
+    }
+    if orden == 28 { f.voces[i].sube = coge(mut f, i); }
+    true
+}
+
+/// El periodo de una nota con el instrumento de la voz.
+fn periodo_de(f: ref Fabrica, i: U64) -> I32 requires i < f.voces.len() "hay cuatro voces" {
+    let nota: U64 = f.voces[i].nota;
+    let octava: I32 = nota / 12;
+    let k = nota % 12;
+    let grabada: U32 = dice2(ref f, i, 6);
+    if grabada == 0 {
+        // Una onda: cuanto más larga, más deprisa hay que leerla.
+        let base: Array[U32, 12] = [54728, 51656, 48757, 46020, 43437, 40999, 38698, 36526, 34476, 32541, 30715, 28964];
+        let mut p = base[k];
+        let ondas: U32 = dice(ref f, i, 28);
+        p *= ondas;
+        let largo: U32 = dice2(ref f, i, 4);
+        if largo > 1 { if p / largo < 65536 { p = p / largo; } }
+        p = p & 65535;
+        for j in 0..octava { let _j = j; p = p >> 1; }
+        return (p << 1) & 65535;
+    }
+    let veces: Array[U32, 12] = [32768, 30929, 29193, 27555, 26008, 24549, 23171, 21870, 20643, 19484, 18391, 17359];
+    let mut p = (grabada * veces[k]) >> 15;
+    let mut en = dice(ref f, i, 29);
+    while en < octava { p = p >> 1; en += 1; }
+    while en > octava { p = (p << 1) & 65535; en -= 1; }
+    p
+}
+
+/// Una nota. Si no dura nada solo calla la voz, y dice que no.
+fn empieza(f: mut Fabrica, i: U64, escrita: I32) -> Bool requires i < f.voces.len() "hay cuatro voces" {
+    paula.apaga(mut f.voces[i].chip);
+    f.voces[i].nota = (escrita + f.voces[i].sube) & 127;
+    if lleva(ref f, i, 16) {
+        f.voces[i].lleva = f.voces[i].periodo;
+        f.voces[i].resbala = 1;
+    }
+    let suena = periodo_de(ref f, i);
+    f.voces[i].periodo = suena;
+    let dura = coge2(mut f, i);
+    if dura & 32767 == 0 { return false; }
+    f.voces[i].queda = dura & 32767;
+    f.voces[i].mitad = (dura & 32767) / 2;
+    f.voces[i].aviso = 1;
+    if lleva(ref f, i, 4) {
+        f.voces[i].octava = false;
+        f.voces[i].octava_en = dice(ref f, i, 15);
+    }
+    if lleva(ref f, i, 2) {
+        f.voces[i].vib_espera = dice(ref f, i, 16);
+        if f.voces[i].vib_espera == 0 { vibra(mut f, i); f.voces[i].vib_en = dice(ref f, i, 17); }
+    }
+    if lleva(ref f, i, 64) {
+        f.voces[i].trem_en = 1;
+        f.voces[i].trem_paso = -dice(ref f, i, 10);
+        f.voces[i].trem = 0;
+    }
+    if dura < 32768 {
+        f.voces[i].cuenta = 0;
+        let sosten = dice(ref f, i, 22);
+        if dice(ref f, i, 20) > 0 {
+            f.voces[i].volumen = 0;
+            f.voces[i].fase = 0;
+        } else {
+            if dice(ref f, i, 21) > 0 and sosten != 64 {
+                f.voces[i].volumen = 64;
+                f.voces[i].fase = 1;
+            } else {
+                f.voces[i].volumen = sosten;
+                f.voces[i].fase = 2;
+            }
+        }
+    }
+    f.voces[i].chip.luego = f.voces[i].ins + 38;
+    if lleva(ref f, i, 8) {
+        f.voces[i].desfase_en = dice(ref f, i, 26);
+        f.voces[i].desfase_paso = signo(dice(ref f, i, 27));
+        f.voces[i].desfase = dice(ref f, i, 24);
+        desfasa(mut f, i);
+        f.voces[i].chip.luego = f.huecos + i * 256;
+    }
+    if lleva(ref f, i, 128) {
+        f.voces[i].filtro_en = dice(ref f, i, 32);
+        f.voces[i].filtro = dice(ref f, i, 30);
+        f.voces[i].filtro_paso = 1;
+        filtra(mut f, i);
+        f.voces[i].chip.luego = f.huecos + i * 256;
+    }
+    let palabras: U64 = if repite(ref f, i) { dice2(ref f, i, 36) } else { dice2(ref f, i, 4) };
+    f.voces[i].chip.luego_largo = palabras * 2;
+    al_chip(mut f, i);
+    paula.enciende(mut f.voces[i].chip);
+    true
+}
+
+/// ¿Se repite solo un trozo de la muestra?
+fn repite(f: ref Fabrica, i: U64) -> Bool requires i < f.voces.len() "hay cuatro voces" { dice2(ref f, i, 34) > 0 or dice2(ref f, i, 36) > 0 }
+
+fn vibra(f: mut Fabrica, i: U64) requires i < f.voces.len() "hay cuatro voces" {
+    f.voces[i].vib_paso = signo(dice(ref f, i, 18));
+    f.voces[i].vib = 0;
+    f.voces[i].vib_en = 1;
+    f.voces[i].vib_quedan = dice(ref f, i, 19);
+}
+
+fn octeto(f: ref Fabrica, a: U64) -> I32 { signo(bytes.u8(ref f.d, a)) }
+
+/// Suma a la onda ella misma, unos octetos más tarde.
+fn desfasa(f: mut Fabrica, i: U64) requires i < f.voces.len() "hay cuatro voces" {
+    let n: U64 = dice2(ref f, i, 4) * 2;
+    let de = f.voces[i].ins + 38;
+    let a = f.huecos + i * 256;
+    let atras: U64 = f.voces[i].desfase & 255;
+    if atras > n { return (); }
+    let mut k = n - atras;
+    let hay = 1024 - i * 256;
+    for j in 0..(if n > hay { hay } else { n }) {
+        let x = octeto(ref f, de + k) + octeto(ref f, de + j);
+        f.d[a + j] = (x >> 1) & 255;
+        k += 1;
+        if k == n { k = 0; }
+    }
+}
+
+/// La media de unos cuantos octetos seguidos de la onda.
+fn media(f: ref Fabrica, de: U64, n: U64, desde: U64, cuantos: U64) -> I32 requires cuantos > 0 "algo que promediar" {
+    let mut suma: I32 = 0;
+    let mut k = desde;
+    for j in 0..cuantos {
+        let _j = j;
+        suma += octeto(ref f, de + k);
+        k += 1;
+        if k == n { k = 0; }
+    }
+    let c: I32 = cuantos;
+    if suma < 0 { -(-suma / c) } else { suma / c }
+}
+
+/// Suaviza la onda: une con rectas las medias de cada pocos octetos.
+fn filtra(f: mut Fabrica, i: U64) requires i < f.voces.len() "hay cuatro voces" {
+    let n: U64 = dice2(ref f, i, 4) * 2;
+    let c: U64 = f.voces[i].filtro & 255;
+    let a = f.huecos + i * 256;
+    let hay = 1024 - i * 256;
+    let con_fase = lleva(ref f, i, 8);
+    let de = if con_fase { a } else { f.voces[i].ins + 38 };
+    if c == 0 or n == 0 { return (); }
+    if c == 1 {
+        if con_fase { return (); }
+        let quiere = if n == 256 { 256 } else { n + 4 };
+        for j in 0..(if quiere > hay { hay } else { quiere }) { f.d[a + j] = bytes.u8(ref f.d, de + j); }
+        return ();
+    }
+    let ci: I32 = c;
+    let mut sitio = c / 2;
+    let mut ahora = media(ref f, de, n, 0, c);
+    let mut fin = false;
+    while not fin {
+        let mut v = ahora;
+        let mut otro = c / 2 + sitio;
+        if otro >= n { otro -= n; }
+        ahora = media(ref f, de, n, otro, c);
+        let paso: I32 = if ahora < v { -1 } else { 1 };
+        let cuanto = (ahora - v) * paso;
+        let mut suma: I32 = 0;
+        for j in 0..c {
+            let _j = j;
+            if sitio < hay { f.d[a + sitio] = v & 255; }
+            suma += cuanto;
+            while suma >= ci { suma -= ci; v += paso; }
+            sitio += 1;
+            if sitio >= n { sitio -= n; fin = true; }
+        }
+    }
+}
+
+/// Lo que cambia entre nota y nota.
+fn mueve(f: mut Fabrica, i: U64) requires i < f.voces.len() "hay cuatro voces" {
+    let de = f.voces[i].ins + 38;
+    let desde: U64 = dice2(ref f, i, 34) * 2;
+    let hasta: U64 = dice2(ref f, i, 36) * 2;
+    let ya = f.voces[i].aviso_ya;
+    if ya > 0 {
+        if ya == 1 and repite(ref f, i) {
+            f.voces[i].chip.luego = de + desde;
+            f.voces[i].chip.luego_largo = if hasta > desde { hasta - desde } else { 0 };
+        } else {
+            if ya == 2 or lleva(ref f, i, 1) {
+                f.voces[i].chip.luego = f.silencio;
+                f.voces[i].chip.luego_largo = 2;
+            }
+        }
+    }
+    f.voces[i].aviso_ya = f.voces[i].aviso;
+    f.voces[i].aviso = 0;
+    if lleva(ref f, i, 64) {
+        f.voces[i].trem_en = (f.voces[i].trem_en - 1) & 255;
+        if f.voces[i].trem_en == 0 {
+            f.voces[i].trem_en = dice(ref f, i, 9);
+            f.voces[i].trem = (f.voces[i].trem + f.voces[i].trem_paso) & 255;
+            if f.voces[i].trem <= dice(ref f, i, 11) { f.voces[i].trem_paso = -f.voces[i].trem_paso; }
+        }
+    }
+    if lleva(ref f, i, 16) { acerca(mut f, i); }
+    if lleva(ref f, i, 4) {
+        f.voces[i].octava_en = (f.voces[i].octava_en - 1) & 255;
+        if f.voces[i].octava_en == 0 {
+            f.voces[i].octava_en = dice(ref f, i, 15);
+            f.voces[i].octava = not f.voces[i].octava;
+        }
+    }
+    if lleva(ref f, i, 2) {
+        if f.voces[i].vib_espera > 0 {
+            f.voces[i].vib_espera -= 1;
+            if f.voces[i].vib_espera == 0 { vibra(mut f, i); }
+        } else {
+            f.voces[i].vib_en = (f.voces[i].vib_en - 1) & 255;
+            if f.voces[i].vib_en == 0 {
+                f.voces[i].vib_en = dice(ref f, i, 17);
+                f.voces[i].vib = (f.voces[i].vib + f.voces[i].vib_paso) & 65535;
+                f.voces[i].vib_quedan = (f.voces[i].vib_quedan - 1) & 255;
+                if f.voces[i].vib_quedan == 0 {
+                    f.voces[i].vib_quedan = (dice(ref f, i, 19) * 2) & 255;
+                    f.voces[i].vib_paso = -f.voces[i].vib_paso;
+                }
+            }
+        }
+    }
+    envuelve(mut f, i);
+    deforma(mut f, i);
+    al_chip(mut f, i);
+}
+
+fn acerca(f: mut Fabrica, i: U64) requires i < f.voces.len() "hay cuatro voces" {
+    let meta = f.voces[i].periodo;
+    if meta == f.voces[i].lleva { return (); }
+    f.voces[i].resbala = (f.voces[i].resbala - 1) & 255;
+    if f.voces[i].resbala > 0 { return (); }
+    f.voces[i].resbala = dice(ref f, i, 14);
+    let paso = dice2(ref f, i, 12);
+    if meta < f.voces[i].lleva {
+        let p = (f.voces[i].lleva - paso) & 65535;
+        f.voces[i].lleva = if meta < p { p } else { meta };
+    } else {
+        let p = (f.voces[i].lleva + paso) & 65535;
+        f.voces[i].lleva = if meta >= p { p } else { meta };
+    }
+}
+
+/// El volumen: sube, baja hasta donde se queda y, a mitad de la nota, se suelta.
+fn envuelve(f: mut Fabrica, i: U64) requires i < f.voces.len() "hay cuatro voces" {
+    let sosten = dice(ref f, i, 22);
+    let baja = dice(ref f, i, 21);
+    if f.voces[i].fase == 3 {
+        if f.voces[i].volumen == 0 { return (); }
+        let suelta = dice(ref f, i, 23);
+        let mut c = f.voces[i].cuenta + (if sosten < 2 { 1 } else { sosten / 2 });
+        while c >= suelta and f.voces[i].volumen > 0 { c -= suelta; f.voces[i].volumen -= 1; }
+        f.voces[i].cuenta = c & 255;
+        return ();
+    }
+    if not lleva(ref f, i, 32) {
+        if f.voces[i].mitad > 0 { f.voces[i].mitad -= 1; }
+        if f.voces[i].mitad == 0 and f.voces[i].fase == 2 {
+            f.voces[i].fase = 3;
+            f.voces[i].cuenta = 0;
+            // Lo que no se repite acaba con lo que le queda a la muestra.
+            if lleva(ref f, i, 1) and repite(ref f, i) {
+                let quedan = dice2(ref f, i, 4) - dice2(ref f, i, 34);
+                f.voces[i].chip.luego_largo = if quedan > 0 { quedan * 2 } else { 0 };
+                f.voces[i].aviso = 2;
+            }
+            return ();
+        }
+    }
+    if f.voces[i].fase == 1 {
+        let mut c = (f.voces[i].cuenta + 64 - sosten) & 255;
+        let mut sigue = true;
+        while c >= baja and sigue {
+            c -= baja;
+            f.voces[i].volumen = (f.voces[i].volumen - 1) & 255;
+            sigue = f.voces[i].volumen > 0;
+        }
+        f.voces[i].cuenta = c;
+        if f.voces[i].volumen <= sosten { f.voces[i].fase = 2; }
+        return ();
+    }
+    if f.voces[i].fase == 0 {
+        let tope = if baja > 0 { 64 } else { sosten };
+        let sube = dice(ref f, i, 20);
+        let mut c = f.voces[i].cuenta + tope;
+        while c >= sube and sube > 0 { c -= sube; f.voces[i].volumen = (f.voces[i].volumen + 1) & 255; }
+        f.voces[i].cuenta = c & 255;
+        if f.voces[i].volumen == tope {
+            if baja > 0 { f.voces[i].cuenta = 0; }
+            f.voces[i].fase = if baja == 0 or sosten == 64 { 2 } else { 1 };
+        }
+    }
+}
+
+fn deforma(f: mut Fabrica, i: U64) requires i < f.voces.len() "hay cuatro voces" {
+    let mut toca = false;
+    if lleva(ref f, i, 8) {
+        f.voces[i].desfase_en = (f.voces[i].desfase_en - 1) & 255;
+        if f.voces[i].desfase_en == 0 {
+            f.voces[i].desfase_en = dice(ref f, i, 26);
+            let x = f.voces[i].desfase + f.voces[i].desfase_paso;
+            f.voces[i].desfase = x & 255;
+            if x < 0 or x >= dice(ref f, i, 25) or x <= dice(ref f, i, 24) { f.voces[i].desfase_paso = -f.voces[i].desfase_paso; }
+            toca = true;
+        }
+    }
+    if lleva(ref f, i, 128) {
+        f.voces[i].filtro_en = (f.voces[i].filtro_en - 1) & 255;
+        if f.voces[i].filtro_en == 0 {
+            f.voces[i].filtro_en = dice(ref f, i, 32);
+            let x = (f.voces[i].filtro + f.voces[i].filtro_paso) & 255;
+            f.voces[i].filtro = x;
+            if x == dice(ref f, i, 30) or x == dice(ref f, i, 31) { f.voces[i].filtro_paso = -f.voces[i].filtro_paso; }
+            toca = true;
+        }
+    }
+    if toca and lleva(ref f, i, 8) { desfasa(mut f, i); }
+    if toca and lleva(ref f, i, 128) { filtra(mut f, i); }
+}
+
+fn al_chip(f: mut Fabrica, i: U64) requires i < f.voces.len() "hay cuatro voces" {
+    let mut v = f.voces[i].volumen;
+    if lleva(ref f, i, 64) and f.voces[i].trem > 0 { v = (v * f.voces[i].trem) >> 8; }
+    if f.voces[i].fuerza > 0 { v = (v * f.voces[i].fuerza) >> 8; }
+    if (f.baja or f.crece) and f.general > 0 { v = (v * f.general) >> 8; }
+    v = v & 127;
+    f.voces[i].chip.volumen = if v > 64 { 64 } else { v };
+    let mut p = if lleva(ref f, i, 16) { f.voces[i].lleva } else { f.voces[i].periodo };
+    if lleva(ref f, i, 2) and f.voces[i].vib_espera == 0 { p = (p + f.voces[i].vib) & 65535; }
+    if lleva(ref f, i, 4) and f.voces[i].octava { p = p >> 1; }
+    p = (p + f.voces[i].fino) & 65535;
+    f.voces[i].ultimo = p;
+    f.voces[i].chip.periodo = p;
+}
+
+/// El volumen de todo, cuando se va o vuelve. Dice si la música se ha ido del todo.
+fn se_va(f: mut Fabrica) -> Bool {
+    let c = (f.general_resto + f.general_paso) & 255;
+    f.general_resto = c & 3;
+    let paso = c >> 2;
+    if f.crece {
+        f.general += paso;
+        if f.general > 255 { f.general = 0; f.crece = false; }
+        return false;
+    }
+    if f.general == 0 { f.general = (256 - paso) & 255; return false; }
+    f.general -= paso;
+    f.general <= 0
+}
+
+fn paso(f: mut Fabrica) effects { alloc } {
+    f.falta += f.salida / 50.0;
+    if f.baja or f.crece {
+        if se_va(mut f) {
+            f.baja = false;
+            f.general = 0;
+            for i in 0..4 { muere(mut f, i); }
+        }
+    }
+    for n in 0..4 {
+        let i = 3 - n;
+        let suya: U32 = 1 << i;
+        if f.vivas & suya > 0 {
+            f.voces[i].ins = f.instrumentos[f.voces[i].cual];
+            f.voces[i].queda = (f.voces[i].queda - 1) & 65535;
+            if f.voces[i].queda == 0 { sigue(mut f, i); } else {
+                if f.voces[i].queda == 1 and f.voces[i].ultimo >= 429 {
+                    // Las notas graves se cortan un poco antes de la siguiente, si no va ligada.
+                    let sale: U32 = bytes.u8(ref f.d, f.voces[i].pos);
+                    let ligada = bytes.u8(ref f.d, f.voces[i].pos + 1) > 127;
+                    if sale > 128 or (sale < 128 and not ligada) { paula.apaga(mut f.voces[i].chip); }
+                }
+                mueve(mut f, i);
+            }
+        }
+    }
+    todas(mut f);
+}
+
+/// Suma `n` instantes de música a `sale`.
+pub fn rellena(f: mut Fabrica, sale: mut List[F32], n: U64) effects { alloc } requires sale.len() >= n * 2 "dos números por instante" {
+    let mut hecho: U64 = 0;
+    while hecho < n {
+        while f.falta < 1.0 { paso(mut f); }
+        let mut k: U64 = f.falta.to_i64();
+        if k > n - hecho { k = n - hecho; }
+        f.falta -= k.to_f64();
+        for i in 0..4 {
+            let izquierda = i == 0 or i == 3;
+            paula.mezcla(mut f.voces[i].chip, ref f.d, mut sale, hecho, k, if izquierda { 1.0 } else { 0.4 }, if izquierda { 0.4 } else { 1.0 }, f.salida);
+        }
+        hecho += k;
+    }
+}
+
+/// Los instantes que dura, o `tope` si no acaba antes. La deja en su final.
+pub fn dura(f: mut Fabrica, tope: U64) -> U64 effects { alloc } {
+    let mut n = 0.0;
+    while not f.acabada and n < tope.to_f64() { f.falta = 0.0; paso(mut f); n += f.falta; }
+    n.to_i64()
+}
