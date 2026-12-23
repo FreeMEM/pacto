@@ -414,6 +414,13 @@ fn mark(d: ref List[U8]) -> Option[Puertas] {
     Some(p)
 }
 
+/// Delta Music 2. No es de un juego, sino un programa de hacer música, pero guardaba cada canción con el que la toca, siempre el
+/// mismo: se entra derecho a sus dos rutinas, que la de fuera a veces falta.
+fn delta(d: ref List[U8]) -> Option[Puertas] {
+    if w(ref d, 4) != 18944 or l(ref d, 6) != 1728054196 or l(ref d, 956) != 1223163902 or l(ref d, 3014) != 776359500 { return None; }
+    Some(vacias("Delta Music 2", 508, 956))
+}
+
 /// Por dónde se entra, si se conoce el programa.
 pub fn puertas(d: ref List[U8]) -> Option[Puertas] effects { alloc } {
     if d.len() < 512 or d.len() > 1048576 { return None; }
@@ -428,6 +435,7 @@ pub fn puertas(d: ref List[U8]) -> Option[Puertas] effects { alloc } {
     if p.is_none() { p = special_fx(ref d); }
     if p.is_none() { p = barrett(ref d); }
     if p.is_none() { p = mark(ref d); }
+    if p.is_none() { p = delta(ref d); }
     p
 }
 
