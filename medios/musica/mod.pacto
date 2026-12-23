@@ -97,10 +97,13 @@ pub fn leer(d: ref List[U8]) -> Option[Modulo] effects { alloc } {
     let nm: U64 = if quince { 15 } else { 31 };
     let cab: U64 = 20 + nm * 30;
     let largo: U64 = bytes.u8(ref d, cab);
+    // En los de ocho canales de Startrekker, los números de patrón cuentan de dos en dos.
+    let ocho = bytes.pone(ref d, 1080, ref "FLT8") and not quince;
     let mut ordenes: List[U32] = [];
     let mut alto: U64 = 0;
     for i in 0..128 {
-        let o: U64 = bytes.u8(ref d, cab + 2 + i);
+        let mut o: U64 = bytes.u8(ref d, cab + 2 + i);
+        if ocho { o = o / 2; }
         if i < largo { ordenes.push(o); }
         if o > alto and (i < largo or not quince) { alto = o; }
     }
@@ -112,7 +115,6 @@ pub fn leer(d: ref List[U8]) -> Option[Modulo] effects { alloc } {
 
     let mut patrones: List[Patron] = [];
     let mut celdas: List[U8] = [];
-    let ocho = bytes.pone(ref d, 1080, ref "FLT8") and not quince;
     for k in 0..alto + 1 {
         patrones.push(Patron { inicio: celdas.len(), filas: 64 });
         for f in 0..64 {
