@@ -2,12 +2,12 @@ module medios.ventana.retro level 1
 
 use bibliotecas.sdl
 use bibliotecas.sdl.{Evento, Tecla, Sonido}
-use bibliotecas.letras
-use bibliotecas.letras.{Tipo}
 use bibliotecas.sqlite
 use bibliotecas.sqlite.{Db, Fallo}
 use medios.ventana.lienzo
 use medios.ventana.lienzo.{Lienzo}
+use medios.ventana.estilo
+use medios.ventana.estilo.{Letras, fondo, panel, claro, medio, tenue, realce, ambar, blanco, mayor, menor, cerca, reloj}
 use medios.musica.coleccion
 use medios.musica.coleccion.{Ficha}
 use medios.musica.tocador
@@ -16,16 +16,6 @@ use medios.musica.tocador.{Tocador}
 // El reproductor de música de ordenadores de 8 y 16 bits. Se lanza con la carpeta de la música: --root ~/Música/retro
 //
 // Escribir busca. Intro toca, el espacio para y sigue, las flechas mueven la lista y saltan diez segundos.
-
-// Los colores.
-fn fondo() -> U32 { 4279308310 }
-fn panel() -> U32 { 4279900191 }
-fn claro() -> U32 { 4293454304 }
-fn medio() -> U32 { 4288385428 }
-fn tenue() -> U32 { 4283319384 }
-fn realce() -> U32 { 4280953394 }
-fn ambar() -> U32 { 4294950733 }
-fn blanco() -> U32 { 4294967295 }
 
 fn color_de(formato: ref Text) -> U32 {
     if formato == "PSID" or formato == "RSID" { return 4286351103; }
@@ -43,13 +33,6 @@ fn alto_cabeza() -> I32 { 96 }
 fn alto_pie() -> I32 { 104 }
 // Donde empieza la lista: debajo de las dos filas de pestañas.
 fn alto_lista() -> I32 { 118 }
-
-/// Los tres tamaños de letra de la ventana.
-pub type Letras {
-    normal: Tipo,
-    negrita: Tipo,
-    grande: Tipo,
-}
 
 /// Todo lo que sabe el reproductor.
 pub type App {
@@ -80,16 +63,6 @@ pub type App {
     /// Qué se arrastra: 0 nada, 1 el tiempo, 2 el volumen.
     arrastra: U32,
     acaba: Bool,
-}
-
-fn mayor(a: I32, b: I32) -> I32 { if a > b { a } else { b } }
-fn menor(a: I32, b: I32) -> I32 { if a < b { a } else { b } }
-
-fn cerca(a: I32, b: I32, r: I32) -> Bool { a - b < r and b - a < r }
-
-fn reloj(s: U64) -> Text effects { alloc } {
-    let r = s % 60;
-    (s / 60).to_text() + ":" + (if r < 10 { "0" } else { "" }) + r.to_text()
 }
 
 fn que_falla(f: ref Fallo) -> Text effects { alloc } {
@@ -350,11 +323,6 @@ fn pinta_ondas(l: mut Lienzo, t: ref Tocador, atras: U64, color: U32, x: I32, y:
     }
 }
 
-fn boton(l: mut Lienzo, a: ref App, x: I32, y: I32, r: I32, color: U32) {
-    let dentro = (a.raton_x - x) * (a.raton_x - x) + (a.raton_y - y) * (a.raton_y - y) <= r * r;
-    lienzo.redonda(mut l, x - r, y - r, r * 2, r * 2, r, if dentro { lienzo.mezcla(color, blanco(), 40) } else { color }, 255);
-}
-
 // Los botones del pie, por su centro: anterior, marcha, siguiente, al azar, repetir y favorita.
 fn boton_x(i: I32, an: I32) -> I32 {
     let c = ancho_lista() + (an - ancho_lista()) / 2;
@@ -397,17 +365,17 @@ fn pinta_pie(l: mut Lienzo, t: mut Letras, a: ref App, pendientes: U64) effects 
     let b0 = boton_x(0, l.an);
     let b1 = boton_x(1, l.an);
     let b2 = boton_x(2, l.an);
-    boton(mut l, ref a, b0, y, 18, realce());
+    estilo.boton(mut l, a.raton_x, a.raton_y, b0, y, 18, realce());
     lienzo.flecha(mut l, b0 + 5, y - 7, -12, 14, claro());
     lienzo.caja(mut l, b0 - 8, y - 6, 2, 12, claro());
-    boton(mut l, ref a, b1, y, 24, ambar());
+    estilo.boton(mut l, a.raton_x, a.raton_y, b1, y, 24, ambar());
     if a.en_marcha {
         lienzo.redonda(mut l, b1 - 8, y - 9, 5, 18, 2, fondo(), 255);
         lienzo.redonda(mut l, b1 + 3, y - 9, 5, 18, 2, fondo(), 255);
     } else {
         lienzo.flecha(mut l, b1 - 6, y - 10, 17, 20, fondo());
     }
-    boton(mut l, ref a, b2, y, 18, realce());
+    estilo.boton(mut l, a.raton_x, a.raton_y, b2, y, 18, realce());
     lienzo.flecha(mut l, b2 - 5, y - 7, 12, 14, claro());
     lienzo.caja(mut l, b2 + 7, y - 6, 2, 12, claro());
     let _c = lienzo.escribe(mut l, mut t.normal, boton_x(3, l.an) - 22, y + 5, 60, ref "al azar", if a.al_azar { ambar() } else { medio() });
@@ -640,18 +608,6 @@ pub fn mira(a: mut App, leer: ref Key[FsRead], db: ref Db) effects { extern, all
     if a.faltan.len() % 16 == 0 { refresca(mut a, ref db); }
 }
 
-fn tipo(nombre: ref Text, px: I32) -> Result[Tipo, Text] effects { extern, alloc } requires px >= 6 and px <= 48 "los dibujos son de 64 píxeles como mucho" {
-    match letras.abrir(ref nombre, px) {
-        Some(t) => Ok(t),
-        None => Err("no encuentro letras en este sistema"),
-    }
-}
-
-
-/// Abre las letras.
-pub fn abre_letras() -> Result[Letras, Text] effects { extern, alloc } {
-    Ok(Letras { normal: tipo(ref "Noto Sans", 14)?, negrita: tipo(ref "Noto Sans:bold", 14)?, grande: tipo(ref "Noto Sans:bold", 28)? })
-}
 
 /// Abre la colección de la carpeta.
 pub fn abre_coleccion(leer: ref Key[FsRead], escribir: ref Key[FsWrite]) -> Result[Db, Text] effects { extern, alloc, fs.read, fs.write } {
