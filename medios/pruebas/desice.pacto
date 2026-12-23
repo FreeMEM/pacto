@@ -1,0 +1,18 @@
+module medios.pruebas.desice level 1
+
+use medios.musica.ice
+
+// Descomprime un fichero de Pack-Ice: la primera línea dice cuál, y la segunda, dónde dejarlo.
+
+fn main(c: Key[Console], leer: Key[FsRead], escribir: Key[FsWrite]) -> Result[(), Text] effects { console.print, console.read, fs.read, fs.write, alloc } {
+    match leer.read_bytes(c.read_line().unwrap_or("")) {
+        Err(e) => Err(e.to_text()),
+        Ok(d) => match ice.abre(ref d) {
+            None => Err("no está comprimido con Pack-Ice, o está roto"),
+            Some(l) => {
+                c.print(l.len().to_text() + " bytes");
+                match escribir.write_bytes(c.read_line().unwrap_or("salida.bin"), l) { Err(e) => Err(e.to_text()), Ok(_) => Ok(()) }
+            },
+        },
+    }
+}

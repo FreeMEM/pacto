@@ -1,0 +1,869 @@
+module medios.maquinas.m68000 level 1
+
+use medios.maquinas.bus_st
+use medios.maquinas.bus_st.{St}
+
+// El procesador 68000 de los Atari ST y los Amiga. El tiempo sale casi solo: cada acceso a memoria son cuatro ciclos, y
+// se añade lo que algunas órdenes tardan por dentro.
+
+pub type Cpu {
+    /// D0 a D7 y, detrás, A0 a A7.
+    r: Array[U32, 16],
+    pc: U32,
+    /// La pila del modo que no está puesto.
+    otra: U32,
+    maestro: Bool,
+    /// Pide parar tras cada orden: aquí solo se recuerda.
+    traza: Bool,
+    /// Qué interrupciones se callan: las de este nivel y las de menos.
+    tapa: U32,
+    x: Bool,
+    n: Bool,
+    z: Bool,
+    v: Bool,
+    c: Bool,
+    /// Parado hasta la siguiente interrupción.
+    quieto: Bool,
+    /// Sin un sistema de verdad en la memoria, las llamadas que se le hacen se atienden aquí.
+    sistema: Bool,
+    /// La última orden que no se entendió, o 0.
+    rara: U32,
+}
+
+/// Recién encendido, en modo maestro.
+pub fn nuevo() -> Cpu {
+    Cpu {
+        r: [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0], pc: 0, otra: 0, maestro: true, traza: false, tapa: 3, x: false, n: false, z: false, v: false, c: false,
+        quieto: false, sistema: true, rara: 0,
+    }
+}
+
+fn lee1(b: mut St, d: U32) -> U32 { b.t += 4; bus_st.lee(ref b, d) }
+
+fn lee2(b: mut St, d: U32) -> U32 {
+    b.t += 4;
+    let q: U64 = d & 16777215;
+    if q + 1 < b.ram.len() {
+        let alto: U32 = b.ram[q];
+        return alto * 256 + b.ram[q + 1];
+    }
+    bus_st.lee(ref b, d) * 256 + bus_st.lee(ref b, d +% 1)
+}
+
+fn lee4(b: mut St, d: U32) -> U32 { let a = lee2(mut b, d); a * 65536 + lee2(mut b, d +% 2) }
+
+fn pon1(b: mut St, d: U32, v: U32) { b.t += 4; bus_st.pon(mut b, d, v & 255); }
+
+fn pon2(b: mut St, d: U32, v: U32) {
+    b.t += 4;
+    bus_st.pon(mut b, d, (v >> 8) & 255);
+    bus_st.pon(mut b, d +% 1, v & 255);
+}
+
+/// Escribe cuatro bytes.
+pub fn pon4(b: mut St, d: U32, v: U32) { pon2(mut b, d, v >> 16); pon2(mut b, d +% 2, v & 65535); }
+
+fn lee_t(b: mut St, d: U32, t: U32) -> U32 {
+    if t == 1 { return lee1(mut b, d); }
+    if t == 2 { lee2(mut b, d) } else { lee4(mut b, d) }
+}
+
+fn pon_t(b: mut St, d: U32, t: U32, v: U32) {
+    if t == 1 { pon1(mut b, d, v); return (); }
+    if t == 2 { pon2(mut b, d, v); } else { pon4(mut b, d, v); }
+}
+
+fn trae(c: mut Cpu, b: mut St) -> U32 { let x = lee2(mut b, c.pc); c.pc = c.pc +% 2; x }
+
+fn trae4(c: mut Cpu, b: mut St) -> U32 { let x = lee4(mut b, c.pc); c.pc = c.pc +% 4; x }
+
+/// Un número de `t` bytes con signo, llevado a cuatro.
+fn ancho(x: U32, t: U32) -> U32 {
+    if t == 1 { return if x & 128 != 0 { x | 4294967040 } else { x & 255 }; }
+    if t == 2 { return if x & 32768 != 0 { x | 4294901760 } else { x & 65535 }; }
+    x
+}
+
+fn mascara(t: U32) -> U32 { if t == 1 { 255 } else { if t == 2 { 65535 } else { 4294967295 } } }
+
+fn signo(t: U32) -> U32 { if t == 1 { 128 } else { if t == 2 { 32768 } else { 2147483648 } } }
+
+fn mete4(c: mut Cpu, b: mut St, v: U32) { c.r[15] = c.r[15] -% 4; pon4(mut b, c.r[15], v); }
+
+fn saca4(c: mut Cpu, b: mut St) -> U32 { let x = lee4(mut b, c.r[15]); c.r[15] = c.r[15] +% 4; x }
+
+/// Los avisos y el modo, juntos.
+pub fn estado(c: ref Cpu) -> U32 {
+    (if c.traza { 32768 } else { 0 }) | (if c.maestro { 8192 } else { 0 }) | (c.tapa << 8) | (if c.x { 16 } else { 0 }) | (if c.n { 8 } else { 0 }) | (if c.z { 4 } else { 0 })
+        | (if c.v { 2 } else { 0 }) | (if c.c { 1 } else { 0 })
+}
+
+fn pon_avisos(c: mut Cpu, s: U32) {
+    c.x = s & 16 != 0;
+    c.n = s & 8 != 0;
+    c.z = s & 4 != 0;
+    c.v = s & 2 != 0;
+    c.c = s & 1 != 0;
+}
+
+/// Pone los avisos y el modo.
+pub fn pon_estado(c: mut Cpu, s: U32) {
+    pon_avisos(mut c, s);
+    c.tapa = (s >> 8) & 7;
+    c.traza = s & 32768 != 0;
+    let m = s & 8192 != 0;
+    if m != c.maestro {
+        let p = c.r[15];
+        c.r[15] = c.otra;
+        c.otra = p;
+        c.maestro = m;
+    }
+}
+
+/// Salta por un vector, guardando dónde estaba.
+pub fn excepcion(c: mut Cpu, b: mut St, vector: U32) {
+    let s = estado(ref c);
+    pon_estado(mut c, (s | 8192) & 32767);
+    let pc = c.pc;
+    mete4(mut c, mut b, pc);
+    c.r[15] = c.r[15] -% 2;
+    pon2(mut b, c.r[15], s);
+    c.pc = lee4(mut b, vector * 4);
+    c.quieto = false;
+    b.t += 10;
+}
+
+/// Una orden solo para el modo maestro, desde el otro. Da si se ha parado.
+fn prohibida(c: mut Cpu, b: mut St) -> Bool {
+    if c.maestro { return false; }
+    c.pc = c.pc -% 2;
+    excepcion(mut c, mut b, 8);
+    true
+}
+
+/// Una interrupción de nivel `nivel`. Da si se ha atendido.
+pub fn interrumpe(c: mut Cpu, b: mut St, nivel: U32, vector: U32) -> Bool {
+    if nivel <= c.tapa { return false; }
+    excepcion(mut c, mut b, vector);
+    b.t += 14;
+    c.tapa = nivel;
+    true
+}
+
+/// Dónde está un dato: 0 a 15, un registro; de 16 en adelante, la dirección más 16.
+fn donde(c: mut Cpu, b: mut St, modo: U32, reg: U32, t: U32) -> U64 requires reg < 8 "tres bits" {
+    if modo == 0 { return reg; }
+    if modo == 1 { return reg + 8; }
+    let mut d: U32 = 0;
+    let k: U64 = reg + 8;
+    let paso = if t == 1 and reg == 7 { 2 } else { t };
+    if modo == 2 { d = c.r[k]; }
+    if modo == 3 { d = c.r[k]; c.r[k] = d +% paso; }
+    if modo == 4 { d = c.r[k] -% paso; c.r[k] = d; b.t += 2; }
+    if modo == 5 { d = c.r[k] +% ancho(trae(mut c, mut b), 2); }
+    if modo == 6 { let a = c.r[k]; d = con_indice(mut c, mut b, a); }
+    if modo == 7 {
+        if reg == 0 { d = ancho(trae(mut c, mut b), 2); }
+        if reg == 1 { d = trae4(mut c, mut b); }
+        if reg == 2 { let p = c.pc; d = p +% ancho(trae(mut c, mut b), 2); }
+        if reg == 3 { let p = c.pc; d = con_indice(mut c, mut b, p); }
+        if reg == 4 { d = if t == 1 { c.pc +% 1 } else { c.pc }; c.pc = c.pc +% (if t == 4 { 4 } else { 2 }); }
+        if reg > 4 { c.rara = 1; }
+    }
+    let q: U64 = d;
+    q + 16
+}
+
+fn con_indice(c: mut Cpu, b: mut St, base: U32) -> U32 {
+    let x = trae(mut c, mut b);
+    b.t += 2;
+    let r = c.r[x >> 12];
+    base +% ancho(x & 255, 1) +% (if x & 2048 != 0 { r } else { ancho(r & 65535, 2) })
+}
+
+fn coge(c: ref Cpu, b: mut St, q: U64, t: U32) -> U32 {
+    if q < 16 { return c.r[q] & mascara(t); }
+    lee_t(mut b, (q - 16) & 4294967295, t)
+}
+
+fn deja(c: mut Cpu, b: mut St, q: U64, t: U32, v: U32) {
+    if q < 8 { let m = mascara(t); c.r[q] = (c.r[q] & ~m) | (v & m); return (); }
+    if q < 16 { c.r[q] = ancho(v, t); return (); }
+    pon_t(mut b, (q - 16) & 4294967295, t, v);
+}
+
+fn mira(c: mut Cpu, x: U32, t: U32) {
+    c.n = x & signo(t) != 0;
+    c.z = x & mascara(t) == 0;
+    c.v = false;
+    c.c = false;
+}
+
+/// `d` más `s`, con sus avisos. `llevo` es lo que se arrastra.
+fn suma(c: mut Cpu, d: U32, s: U32, llevo: U32, t: U32) -> U32 {
+    let m: U64 = mascara(t);
+    let a: U64 = d;
+    let todo = a + s + llevo;
+    let r: U32 = todo & m;
+    c.c = todo > m;
+    c.x = c.c;
+    c.v = (s ^ r) & (d ^ r) & signo(t) != 0;
+    c.n = r & signo(t) != 0;
+    c.z = r == 0;
+    r
+}
+
+/// `d` menos `s`. No toca el aviso X.
+fn compara(c: mut Cpu, d: U32, s: U32, llevo: U32, t: U32) -> U32 {
+    let m: U64 = mascara(t);
+    let quita: U64 = s;
+    let a: U64 = d;
+    let r: U32 = (a + m + 1 - quita - llevo) & m;
+    c.c = quita + llevo > a;
+    c.v = (s ^ d) & (r ^ d) & signo(t) != 0;
+    c.n = r & signo(t) != 0;
+    c.z = r == 0;
+    r
+}
+
+fn resta(c: mut Cpu, d: U32, s: U32, llevo: U32, t: U32) -> U32 {
+    let r = compara(mut c, d, s, llevo, t);
+    c.x = c.c;
+    r
+}
+
+fn cumple(c: ref Cpu, k: U32) -> Bool {
+    let g = k >> 1;
+    let mut s = true;
+    if g == 1 { s = not c.c and not c.z; }
+    if g == 2 { s = not c.c; }
+    if g == 3 { s = not c.z; }
+    if g == 4 { s = not c.v; }
+    if g == 5 { s = not c.n; }
+    if g == 6 { s = c.n == c.v; }
+    if g == 7 { s = c.n == c.v and not c.z; }
+    if k & 1 == 1 { not s } else { s }
+}
+
+fn tamano(o: U32) -> U32 { let k = (o >> 6) & 3; if k == 0 { 1 } else { if k == 1 { 2 } else { 4 } } }
+
+/// Hace una orden.
+pub fn paso(c: mut Cpu, b: mut St) {
+    let o = trae(mut c, mut b);
+    let g = o >> 12;
+    if g >= 1 and g <= 3 { mueve(mut c, mut b, o); return (); }
+    if g == 4 { cuatro(mut c, mut b, o); return (); }
+    if g == 6 { salta(mut c, mut b, o); return (); }
+    if g == 5 { cinco(mut c, mut b, o); return (); }
+    if g == 7 { let x = ancho(o & 255, 1); c.r[(o >> 9) & 7] = x; mira(mut c, x, 4); return (); }
+    if g == 13 or g == 9 { suma_resta(mut c, mut b, o, g == 13); return (); }
+    if g == 0 { cero(mut c, mut b, o); return (); }
+    if g == 11 { once(mut c, mut b, o); return (); }
+    if g == 14 { desplaza(mut c, mut b, o); return (); }
+    if g == 12 or g == 8 { y_o(mut c, mut b, o, g == 12); return (); }
+    c.rara = o;
+    // Las órdenes que empiezan por A y por F saltan a su vector.
+    c.pc = c.pc -% 2;
+    excepcion(mut c, mut b, if g == 10 { 10 } else { 11 });
+}
+
+fn mueve(c: mut Cpu, b: mut St, o: U32) {
+    let k = o >> 12;
+    let t = if k == 1 { 1 } else { if k == 3 { 2 } else { 4 } };
+    let q = donde(mut c, mut b, (o >> 3) & 7, o & 7, t);
+    let x = coge(ref c, mut b, q, t);
+    let modo = (o >> 6) & 7;
+    let e = donde(mut c, mut b, modo, (o >> 9) & 7, t);
+    if modo == 4 { b.t -= 2; }
+    if modo == 1 { deja(mut c, mut b, e, t, x); return (); }
+    mira(mut c, x, t);
+    deja(mut c, mut b, e, t, x);
+}
+
+fn salta(c: mut Cpu, b: mut St, o: U32) {
+    let k = (o >> 8) & 15;
+    let base = c.pc;
+    let mut d = ancho(o & 255, 1);
+    let largo = o & 255 == 0;
+    if k == 1 {
+        if largo { d = ancho(trae(mut c, mut b), 2); }
+        let pc = c.pc;
+        mete4(mut c, mut b, pc);
+        c.pc = base +% d;
+        b.t += if largo { 2 } else { 6 };
+        return ();
+    }
+    if cumple(ref c, k) {
+        if largo { d = ancho(lee2(mut b, base), 2); }
+        c.pc = base +% d;
+        b.t += if largo { 2 } else { 6 };
+    } else {
+        if largo { c.pc = c.pc +% 2; b.t += 4; }
+        b.t += 4;
+    }
+}
+
+fn cinco(c: mut Cpu, b: mut St, o: U32) {
+    let modo = (o >> 3) & 7;
+    if o & 192 == 192 {
+        let si = cumple(ref c, (o >> 8) & 15);
+        if modo == 1 {
+            let base = c.pc;
+            let d = ancho(trae(mut c, mut b), 2);
+            b.t += 2;
+            if si { b.t += 2; return (); }
+            let k = o & 7;
+            let x = (c.r[k] -% 1) & 65535;
+            c.r[k] = (c.r[k] & 4294901760) | x;
+            if x != 65535 { c.pc = base +% d; } else { b.t += 4; }
+            return ();
+        }
+        let q = donde(mut c, mut b, modo, o & 7, 1);
+        if q >= 16 { let _x = coge(ref c, mut b, q, 1); }
+        if q < 16 and si { b.t += 2; }
+        deja(mut c, mut b, q, 1, if si { 255 } else { 0 });
+        return ();
+    }
+    let t = tamano(o);
+    let mut n = (o >> 9) & 7;
+    if n == 0 { n = 8; }
+    let resta_o = o & 256 != 0;
+    if modo == 1 {
+        let k = (o & 7) + 8;
+        c.r[k] = if resta_o { c.r[k] -% n } else { c.r[k] +% n };
+        b.t += 4;
+        return ();
+    }
+    let q = donde(mut c, mut b, modo, o & 7, t);
+    let x = coge(ref c, mut b, q, t);
+    let r = if resta_o { resta(mut c, x, n, 0, t) } else { suma(mut c, x, n, 0, t) };
+    if t == 4 and q < 16 { b.t += 4; }
+    deja(mut c, mut b, q, t, r);
+}
+
+fn suma_resta(c: mut Cpu, b: mut St, o: U32, mas: Bool) {
+    let k = (o >> 9) & 7;
+    let modo = (o >> 3) & 7;
+    if o & 192 == 192 {
+        let t = if o & 256 != 0 { 4 } else { 2 };
+        let q = donde(mut c, mut b, modo, o & 7, t);
+        let x = ancho(coge(ref c, mut b, q, t), t);
+        c.r[k + 8] = if mas { c.r[k + 8] +% x } else { c.r[k + 8] -% x };
+        b.t += if t == 2 or q < 16 or o & 63 == 60 { 4 } else { 2 };
+        return ();
+    }
+    let t = tamano(o);
+    let al_revés = o & 256 != 0;
+    if al_revés and modo < 2 {
+        // Con lo que se arrastra: entre registros, o en memoria hacia atrás.
+        let q = donde(mut c, mut b, if modo == 0 { 0 } else { 4 }, o & 7, t);
+        let s = coge(ref c, mut b, q, t);
+        let e = donde(mut c, mut b, if modo == 0 { 0 } else { 4 }, k, t);
+        let d = coge(ref c, mut b, e, t);
+        let z = c.z;
+        let llevo = if c.x { 1 } else { 0 };
+        let r = if mas { suma(mut c, d, s, llevo, t) } else { resta(mut c, d, s, llevo, t) };
+        c.z = c.z and z;
+        if modo == 1 { b.t -= 2; } else { if t == 4 { b.t += 4; } }
+        deja(mut c, mut b, e, t, r);
+        return ();
+    }
+    let q = donde(mut c, mut b, modo, o & 7, t);
+    let x = coge(ref c, mut b, q, t);
+    let d = c.r[k] & mascara(t);
+    if al_revés {
+        let r = if mas { suma(mut c, x, d, 0, t) } else { resta(mut c, x, d, 0, t) };
+        deja(mut c, mut b, q, t, r);
+    } else {
+        let r = if mas { suma(mut c, d, x, 0, t) } else { resta(mut c, d, x, 0, t) };
+        deja(mut c, mut b, k, t, r);
+        if t == 4 { b.t += if q < 16 or o & 63 == 60 { 4 } else { 2 }; }
+    }
+}
+
+fn once(c: mut Cpu, b: mut St, o: U32) {
+    let k = (o >> 9) & 7;
+    let modo = (o >> 3) & 7;
+    if o & 192 == 192 {
+        let t = if o & 256 != 0 { 4 } else { 2 };
+        let q = donde(mut c, mut b, modo, o & 7, t);
+        let x = ancho(coge(ref c, mut b, q, t), t);
+        let d = c.r[k + 8];
+        let _r = compara(mut c, d, x, 0, 4);
+        b.t += 2;
+        return ();
+    }
+    let t = tamano(o);
+    if o & 256 != 0 and modo == 1 {
+        let q = donde(mut c, mut b, 3, o & 7, t);
+        let s = coge(ref c, mut b, q, t);
+        let e = donde(mut c, mut b, 3, k, t);
+        let d = coge(ref c, mut b, e, t);
+        let _r = compara(mut c, d, s, 0, t);
+        return ();
+    }
+    let q = donde(mut c, mut b, modo, o & 7, t);
+    let x = coge(ref c, mut b, q, t);
+    let d = c.r[k] & mascara(t);
+    if o & 256 != 0 {
+        mira(mut c, x ^ d, t);
+        deja(mut c, mut b, q, t, x ^ d);
+        if t == 4 and q < 16 { b.t += 4; }
+    } else {
+        let _r = compara(mut c, d, x, 0, t);
+        if t == 4 { b.t += 2; }
+    }
+}
+
+fn y_o(c: mut Cpu, b: mut St, o: U32, es_y: Bool) {
+    let k = (o >> 9) & 7;
+    let modo = (o >> 3) & 7;
+    if o & 192 == 192 {
+        let q = donde(mut c, mut b, modo, o & 7, 2);
+        let s = coge(ref c, mut b, q, 2);
+        if es_y { multiplica(mut c, mut b, k, s, o & 256 != 0); } else { divide(mut c, mut b, k, s, o & 256 != 0); }
+        return ();
+    }
+    if o & 256 != 0 and modo < 2 {
+        let que = (o >> 6) & 3;
+        if que == 0 { decimal(mut c, mut b, o, es_y); return (); }
+        if es_y {
+            // Cambia dos registros.
+            let i: U64 = if o & 248 == 72 { k + 8 } else { k };
+            let j: U64 = if modo == 1 { (o & 7) + 8 } else { o & 7 };
+            let x = c.r[i];
+            c.r[i] = c.r[j];
+            c.r[j] = x;
+            b.t += 2;
+            return ();
+        }
+    }
+    let t = tamano(o);
+    let q = donde(mut c, mut b, modo, o & 7, t);
+    let x = coge(ref c, mut b, q, t);
+    let d = c.r[k] & mascara(t);
+    let r = if es_y { x & d } else { x | d };
+    mira(mut c, r, t);
+    if o & 256 != 0 { deja(mut c, mut b, q, t, r); } else { deja(mut c, mut b, k, t, r); if t == 4 { b.t += if q < 16 or o & 63 == 60 { 4 } else { 2 }; } }
+}
+
+fn multiplica(c: mut Cpu, b: mut St, k: U32, s: U32, con_signo: Bool) requires k < 8 "tres bits" {
+    let mut x: U32 = 0;
+    let a = c.r[k] & 65535;
+    if con_signo {
+        let mut u: I64 = a;
+        if u > 32767 { u -= 65536; }
+        let mut v: I64 = s;
+        if v > 32767 { v -= 65536; }
+        x = (u * v) & 4294967295;
+    } else {
+        let u: U64 = a;
+        x = (u * s) & 4294967295;
+    }
+    c.r[k] = x;
+    mira(mut c, x, 4);
+    // Tarda más cuantos más unos tenga.
+    let mut unos: U64 = 0;
+    let mut y = if con_signo { (s ^ (s << 1)) & 65535 } else { s };
+    while y > 0 { unos += y & 1; y = y >> 1; }
+    b.t += 34 + unos * 2;
+}
+
+fn divide(c: mut Cpu, b: mut St, k: U32, s: U32, con_signo: Bool) requires k < 8 "tres bits" {
+    c.c = false;
+    c.v = false;
+    if s == 0 { c.n = false; c.z = false; excepcion(mut c, mut b, 5); b.t += 4; return (); }
+    let sin_signo = c.r[k];
+    let mut a: I64 = sin_signo;
+    let mut d: I64 = s;
+    let mut desborda = false;
+    let mut q: I64 = 0;
+    let mut r: I64 = 0;
+    // Lo que tarda depende de cada bit: son las cuentas que hace el chip por dentro, de dos en dos ciclos.
+    let mut tarda: U64 = 0;
+    if con_signo {
+        if a > 2147483647 { a -= 4294967296; }
+        if d > 32767 { d -= 65536; }
+        let aa = if a < 0 { -a } else { a };
+        let dd = if d < 0 { -d } else { d };
+        tarda = if a < 0 { 7 } else { 6 };
+        if aa >> 16 >= dd { desborda = true; tarda += 2; } else {
+            q = a / d;
+            r = a % d;
+            desborda = q > 32767 or q < -32768;
+            tarda += 55;
+            if d >= 0 { if a >= 0 { tarda -= 1; } else { tarda += 1; } }
+            let v = aa / dd;
+            for i in 0..15 { if (v >> (15 - i)) & 1 == 0 { tarda += 1; } }
+        }
+    } else {
+        if a >> 16 >= d { desborda = true; tarda = 5; } else {
+            q = a / d;
+            r = a % d;
+            tarda = 38;
+            let alto = d << 16;
+            let mut x = a;
+            for i in 0..15 {
+                let _i = i;
+                let salta = x > 2147483647;
+                x = (x << 1) & 4294967295;
+                if salta { x = (x - alto) & 4294967295; } else {
+                    tarda += 2;
+                    if x >= alto { x -= alto; tarda -= 1; }
+                }
+            }
+        }
+    }
+    b.t += tarda * 2 - 4;
+    if desborda { c.v = true; c.n = true; c.z = false; return (); }
+    c.r[k] = ((r & 65535) << 16) | (q & 65535);
+    c.n = q & 32768 != 0;
+    c.z = q & 65535 == 0;
+}
+
+/// Suma o resta de números en decimal, dos cifras por byte.
+fn decimal(c: mut Cpu, b: mut St, o: U32, mas: Bool) {
+    let modo = if o & 8 != 0 { 4 } else { 0 };
+    let q = donde(mut c, mut b, modo, o & 7, 1);
+    let s = coge(ref c, mut b, q, 1);
+    let e = donde(mut c, mut b, modo, (o >> 9) & 7, 1);
+    let d = coge(ref c, mut b, e, 1);
+    let r = en_decimal(mut c, d, s, mas);
+    if modo == 0 { b.t += 2; } else { b.t -= 2; }
+    deja(mut c, mut b, e, 1, r);
+}
+
+/// Los avisos y las cifras que no son decimales salen como en el chip de verdad.
+fn en_decimal(c: mut Cpu, d: U32, s: U32, mas: Bool) -> U32 {
+    let y: I32 = d & 255;
+    let x: I32 = s & 255;
+    let llevo: I32 = if c.x { 1 } else { 0 };
+    let mut r: I32 = 0;
+    if mas {
+        let t = x + y + llevo;
+        let b = ((x & y) | (~t & x) | (~t & y)) & 136;
+        let e = b | ((((t + 102) ^ t) & 272) >> 1);
+        r = t + e - (e >> 2);
+        c.c = (b | (t & ~r)) & 128 != 0;
+        c.v = ~t & r & 128 != 0;
+    } else {
+        let t = y - x - llevo;
+        let b = ((~y & x) | (t & ~y) | (t & x)) & 136;
+        r = t - (b - (b >> 2));
+        c.c = (b | (~t & r)) & 128 != 0;
+        c.v = t & ~r & 128 != 0;
+    }
+    c.x = c.c;
+    let sale: U32 = r & 255;
+    if sale != 0 { c.z = false; }
+    c.n = sale & 128 != 0;
+    sale
+}
+
+/// Órdenes con el dato dentro, y de bits.
+fn cero(c: mut Cpu, b: mut St, o: U32) {
+    let modo = (o >> 3) & 7;
+    let que = (o >> 9) & 7;
+    if o & 256 != 0 and modo == 1 {
+        // MOVEP: un byte sí y otro no.
+        let d = c.r[(o & 7) + 8] +% ancho(trae(mut c, mut b), 2);
+        let n: U32 = if o & 64 != 0 { 4 } else { 2 };
+        if o & 128 != 0 {
+            let x = c.r[que];
+            for i in 0..n { let j: U32 = i; pon1(mut b, d +% j * 2, x >> ((n - 1 - j) * 8)); }
+        } else {
+            let mut x: U32 = 0;
+            for i in 0..n { let j: U32 = i; x = (x << 8) | lee1(mut b, d +% j * 2); }
+            deja(mut c, mut b, que, n, x);
+        }
+        return ();
+    }
+    if o & 256 != 0 or que == 4 {
+        let cual = if o & 256 != 0 { c.r[que] } else { trae(mut c, mut b) };
+        let t = if modo == 0 { 4 } else { 1 };
+        let q = donde(mut c, mut b, modo, o & 7, t);
+        let x = coge(ref c, mut b, q, t);
+        let bit: U32 = 1 << (cual & (if modo == 0 { 31 } else { 7 }));
+        c.z = x & bit == 0;
+        let hace = (o >> 6) & 3;
+        // En un registro, los 16 bits de arriba y borrar cuestan un poco más.
+        if modo == 0 { b.t += (if hace == 2 { 4 } else { 2 }) + (if hace > 0 and cual & 31 > 15 { 2 } else { 0 }); }
+        if hace == 0 and o & 63 == 60 { b.t += 2; }
+        if hace == 1 { deja(mut c, mut b, q, t, x ^ bit); }
+        if hace == 2 { deja(mut c, mut b, q, t, x & ~bit); }
+        if hace == 3 { deja(mut c, mut b, q, t, x | bit); }
+        return ();
+    }
+    let t = tamano(o);
+    if o & 127 == 124 and prohibida(mut c, mut b) { return (); }
+    let mut s = if t == 4 { trae4(mut c, mut b) } else { trae(mut c, mut b) };
+    s = s & mascara(t);
+    if o & 63 == 60 {
+        // Sobre los avisos o, con dos bytes, sobre todo el estado.
+        let e = estado(ref c);
+        let mut r = e;
+        if que == 0 { r = e | s; }
+        if que == 1 { r = e & (if t == 1 { s | 65280 } else { s }); }
+        if que == 5 { r = e ^ s; }
+        b.t += 12;
+        pon_estado(mut c, r);
+        return ();
+    }
+    let q = donde(mut c, mut b, modo, o & 7, t);
+    let x = coge(ref c, mut b, q, t);
+    if t == 4 and q < 16 { b.t += 4; }
+    if que == 6 { let _r = compara(mut c, x, s, 0, t); return (); }
+    let mut r = x;
+    if que == 0 { r = x | s; }
+    if que == 1 { r = x & s; }
+    if que == 5 { r = x ^ s; }
+    if que == 0 or que == 1 or que == 5 { mira(mut c, r, t); }
+    if que == 2 { r = resta(mut c, x, s, 0, t); }
+    if que == 3 { r = suma(mut c, x, s, 0, t); }
+    if que == 7 { c.rara = o; return (); }
+    deja(mut c, mut b, q, t, r);
+}
+
+fn cuatro(c: mut Cpu, b: mut St, o: U32) {
+    let modo = (o >> 3) & 7;
+    let reg = o & 7;
+    if o == 20081 { return (); }
+    if o == 20085 { c.pc = saca4(mut c, mut b); b.t += 4; return (); }
+    if (o == 20080 or o == 20082 or o == 20083 or o & 65472 == 18112 or o & 65520 == 20064) and prohibida(mut c, mut b) { return (); }
+    if o == 20083 or o == 20087 {
+        let s = lee2(mut b, c.r[15]);
+        c.r[15] = c.r[15] +% 2;
+        c.pc = saca4(mut c, mut b);
+        b.t += 4;
+        // RTR solo devuelve los avisos.
+        if o == 20083 { pon_estado(mut c, s); } else { pon_avisos(mut c, s); }
+        return ();
+    }
+    if o == 20082 { let s = trae(mut c, mut b); pon_estado(mut c, s); c.quieto = true; return (); }
+    if o == 20080 { b.t += 128; return (); }
+    if o == 20086 { if c.v { excepcion(mut c, mut b, 7); } return (); }
+    let grupo = (o >> 6) & 63;
+    if o & 448 == 448 {
+        let q = donde(mut c, mut b, modo, reg, 4);
+        if q >= 16 { c.r[((o >> 9) & 7) + 8] = (q - 16) & 4294967295; }
+        if modo == 6 or o & 63 == 59 { b.t += 2; }
+        return ();
+    }
+    if o & 448 == 384 {
+        // CHK
+        let q = donde(mut c, mut b, modo, reg, 2);
+        let tope = coge(ref c, mut b, q, 2);
+        let x = c.r[(o >> 9) & 7] & 65535;
+        b.t += 6;
+        c.z = x == 0;
+        c.v = false;
+        c.c = false;
+        let limite = tope ^ 32768;
+        c.n = x > 32767;
+        if x > 32767 or x ^ 32768 > limite { excepcion(mut c, mut b, 6); }
+        return ();
+    }
+    if grupo == 59 or grupo == 58 {
+        let q = donde(mut c, mut b, modo, reg, 4);
+        let pc = c.pc;
+        if grupo == 58 { mete4(mut c, mut b, pc); }
+        c.pc = if q >= 16 { (q - 16) & 4294967295 } else { 0 };
+        b.t += if modo == 2 or modo == 6 or reg == 3 { 4 } else { if reg == 1 and modo == 7 { 0 } else { 2 } };
+        return ();
+    }
+    if o & 65528 == 18496 {
+        let x = (c.r[reg] >> 16) | ((c.r[reg] & 65535) << 16);
+        c.r[reg] = x;
+        mira(mut c, x, 4);
+        return ();
+    }
+    if o & 65464 == 18560 {
+        let t = if o & 64 != 0 { 4 } else { 2 };
+        let x = ancho(c.r[reg] & (if t == 4 { 65535 } else { 255 }), t / 2);
+        deja(mut c, mut b, reg, t, x);
+        mira(mut c, x, t);
+        return ();
+    }
+    if o & 64384 == 18560 { varios(mut c, mut b, o); return (); }
+    if o & 65472 == 18496 {
+        let q = donde(mut c, mut b, modo, reg, 4);
+        if modo == 6 or modo == 7 and reg == 3 { b.t += 2; }
+        if q >= 16 { mete4(mut c, mut b, (q - 16) & 4294967295); }
+        return ();
+    }
+    if o & 65520 == 20032 { trampa(mut c, mut b, o & 15); return (); }
+    if o & 65528 == 20048 {
+        let k = reg + 8;
+        let x = c.r[k];
+        mete4(mut c, mut b, x);
+        c.r[k] = c.r[15];
+        c.r[15] = c.r[15] +% ancho(trae(mut c, mut b), 2);
+        return ();
+    }
+    if o & 65528 == 20056 {
+        c.r[15] = c.r[reg + 8];
+        c.r[reg + 8] = saca4(mut c, mut b);
+        return ();
+    }
+    if o & 65528 == 20064 { c.otra = c.r[reg + 8]; return (); }
+    if o & 65528 == 20072 { c.r[reg + 8] = c.otra; return (); }
+    if o & 65472 == 16576 { let e = estado(ref c); let q = donde(mut c, mut b, modo, reg, 2); b.t += if q < 16 { 2 } else { 4 }; deja(mut c, mut b, q, 2, e); return (); }
+    if o & 65472 == 17600 or o & 65472 == 18112 {
+        let q = donde(mut c, mut b, modo, reg, 2);
+        let s = coge(ref c, mut b, q, 2);
+        b.t += 8;
+        if o & 512 != 0 and o & 65472 == 18112 { pon_estado(mut c, s); } else { pon_avisos(mut c, s); }
+        return ();
+    }
+    if o & 65472 == 18432 {
+        let q = donde(mut c, mut b, modo, reg, 1);
+        let x = coge(ref c, mut b, q, 1);
+        let r = en_decimal(mut c, 0, x, false);
+        if q < 16 { b.t += 2; }
+        deja(mut c, mut b, q, 1, r);
+        return ();
+    }
+    if o & 65472 == 19136 {
+        let q = donde(mut c, mut b, modo, reg, 1);
+        let x = coge(ref c, mut b, q, 1);
+        mira(mut c, x, 1);
+        if q >= 16 { b.t += 2; }
+        deja(mut c, mut b, q, 1, x | 128);
+        return ();
+    }
+    let t = tamano(o);
+    let que = (o >> 8) & 15;
+    if o & 192 == 192 or que & 1 == 1 or que == 8 or que > 10 { c.rara = o; excepcion(mut c, mut b, 4); return (); }
+    let q = donde(mut c, mut b, modo, reg, t);
+    let x = coge(ref c, mut b, q, t);
+    if que == 10 { mira(mut c, x, t); return (); }
+    let mut r: U32 = 0;
+    if que == 0 { let z = c.z; r = resta(mut c, 0, x, if c.x { 1 } else { 0 }, t); c.z = c.z and z; }
+    if que == 2 { mira(mut c, 0, t); }
+    if que == 4 { r = resta(mut c, 0, x, 0, t); }
+    if que == 6 { r = ~x & mascara(t); mira(mut c, r, t); }
+    if t == 4 and q < 16 { b.t += 2; }
+    deja(mut c, mut b, q, t, r);
+}
+
+/// MOVEM: varios registros de una vez.
+fn varios(c: mut Cpu, b: mut St, o: U32) {
+    let lista = trae(mut c, mut b);
+    let modo = (o >> 3) & 7;
+    let reg = o & 7;
+    let t = if o & 64 != 0 { 4 } else { 2 };
+    let a_memoria = o & 1024 == 0;
+    if modo == 4 {
+        // Hacia atrás, y la lista del revés.
+        let mut d = c.r[reg + 8];
+        for i in 0..16 {
+            if (lista >> i) & 1 == 1 { d = d -% t; pon_t(mut b, d, t, c.r[15 - i]); }
+        }
+        c.r[reg + 8] = d;
+        return ();
+    }
+    let q = donde(mut c, mut b, if modo == 3 { 2 } else { modo }, reg, t);
+    if q < 16 { c.rara = o; return (); }
+    let mut d: U32 = (q - 16) & 4294967295;
+    for i in 0..16 {
+        if (lista >> i) & 1 == 1 {
+            if a_memoria { pon_t(mut b, d, t, c.r[i]); } else { c.r[i] = ancho(lee_t(mut b, d, t), t); }
+            d = d +% t;
+        }
+    }
+    if not a_memoria { b.t += 4; }
+    if modo == 3 { c.r[reg + 8] = d; }
+}
+
+/// Una llamada al sistema. No hay sistema: se hace lo justo para que las músicas arranquen.
+fn trampa(c: mut Cpu, b: mut St, n: U32) {
+    if not c.sistema { excepcion(mut c, mut b, 32 + n); return (); }
+    if n == 14 {
+        let que = lee2(mut b, c.r[15]);
+        if que == 38 {
+            // Supexec: llama a una función en modo maestro, que es en el que ya estamos.
+            let f = lee4(mut b, c.r[15] +% 2);
+            let pc = c.pc;
+            mete4(mut c, mut b, pc);
+            c.pc = f;
+            return ();
+        }
+        if que == 31 {
+            // Xbtimer: pone en marcha un reloj.
+            let k = lee2(mut b, c.r[15] +% 2);
+            let mando = lee2(mut b, c.r[15] +% 4);
+            let cuenta = lee2(mut b, c.r[15] +% 6);
+            let f = lee4(mut b, c.r[15] +% 8);
+            if k < 4 { reloj_de_sistema(mut b, k, mando, cuenta, f); }
+        }
+    }
+    c.r[0] = 0;
+}
+
+fn reloj_de_sistema(b: mut St, k: U32, mando: U32, cuenta: U32, f: U32) requires k < 4 "hay cuatro relojes" {
+    let numero: Array[U32, 4] = [13, 8, 5, 4];
+    let bit: Array[U32, 4] = [32, 1, 32, 16];
+    let base: U32 = 16775680;
+    pon4(mut b, 256 + numero[k] * 4, f);
+    let g: U32 = if k < 2 { 0 } else { 2 };
+    let cuentas: U32 = base + 31 + k * 2;
+    bus_st.pon(mut b, cuentas, cuenta);
+    if k < 2 { bus_st.pon(mut b, base + 25 + k * 2, mando); } else {
+        let ya = bus_st.lee(ref b, base + 29);
+        bus_st.pon(mut b, base + 29, if k == 2 { (ya & 15) | (mando & 7) << 4 } else { (ya & 240) | (mando & 7) });
+    }
+    let e = bus_st.lee(ref b, base + 7 + g);
+    bus_st.pon(mut b, base + 7 + g, e | bit[k]);
+    let m = bus_st.lee(ref b, base + 19 + g);
+    bus_st.pon(mut b, base + 19 + g, m | bit[k]);
+}
+
+/// Desplazar y girar.
+fn desplaza(c: mut Cpu, b: mut St, o: U32) {
+    let izquierda = o & 256 != 0;
+    if o & 192 == 192 {
+        // En memoria, dos bytes y un solo paso.
+        let q = donde(mut c, mut b, (o >> 3) & 7, o & 7, 2);
+        let x = coge(ref c, mut b, q, 2);
+        let r = mueve_bits(mut c, x, 1, (o >> 9) & 3, izquierda, 2);
+        deja(mut c, mut b, q, 2, r);
+        return ();
+    }
+    let t = tamano(o);
+    let k = (o >> 9) & 7;
+    let n = if o & 32 != 0 { c.r[k] & 63 } else { if k == 0 { 8 } else { k } };
+    let reg = o & 7;
+    let r = mueve_bits(mut c, c.r[reg] & mascara(t), n, (o >> 3) & 3, izquierda, t);
+    b.t += (if t == 4 { 4 } else { 2 }) + n * 2;
+    deja(mut c, mut b, reg, t, r);
+}
+
+/// `que`: 0 aritmético, 1 lógico, 2 giro con X y 3 giro.
+fn mueve_bits(c: mut Cpu, dato: U32, n: U32, que: U32, izquierda: Bool, t: U32) -> U32 {
+    let mut x = dato;
+    let s = signo(t);
+    let m = mascara(t);
+    let mut fuera = false;
+    let mut cambia = false;
+    for i in 0..n {
+        let _i = i;
+        let alto = x & s != 0;
+        if izquierda {
+            fuera = alto;
+            let entra: U32 = if que == 2 and c.x or que == 3 and alto { 1 } else { 0 };
+            x = ((x & ~s) << 1 & m) | entra;
+            if (x & s != 0) != alto { cambia = true; }
+        } else {
+            fuera = x & 1 != 0;
+            let entra = que == 0 and alto or que == 2 and c.x or que == 3 and fuera;
+            x = (x >> 1) | (if entra { s } else { 0 });
+        }
+        if que < 3 { c.x = fuera; }
+    }
+    c.n = x & s != 0;
+    c.z = x == 0;
+    c.v = que == 0 and izquierda and cambia;
+    // Sin moverse, C se borra, salvo en los giros con X, que se queda con ella.
+    c.c = if n == 0 { que == 2 and c.x } else { fuera };
+    x
+}

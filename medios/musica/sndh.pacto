@@ -1,0 +1,237 @@
+module medios.musica.sndh level 1
+
+use medios.bytes
+use medios.maquinas.bus_st
+use medios.maquinas.bus_st.{St}
+use medios.maquinas.m68000
+use medios.maquinas.m68000.{Cpu}
+use medios.musica.ice
+
+// La música de los Atari ST: los ficheros SNDH llevan el programa original del juego o de la demo, que se ejecuta en un
+// 68000 con su chip YM2149, sus relojes y el sonido por memoria de los STE.
+
+pub type Ficha {
+    titulo: Text,
+    autor: Text,
+    nota: Text,
+    canciones: U64,
+    primera: U64,
+    /// Cuántas veces por segundo se llama a la música.
+    veces: U32,
+    /// Lo que dura cada canción, en segundos; 0 si no lo dice.
+    duran: List[U64],
+}
+
+pub type Maquina {
+    cpu: Cpu,
+    bus: St,
+    /// El ciclo de la próxima llamada, y cada cuántos.
+    proxima: F64,
+    cada: F64,
+    ocioso: Bool,
+    /// Para quitar el escalón fijo del chip, que solo da voltajes por encima de cero.
+    fondo_i: F32,
+    fondo_d: F32,
+}
+
+/// Dónde se pone la música en la memoria.
+fn base() -> U32 { 65536 }
+
+/// Dónde se vuelve cuando acaba una llamada.
+fn vuelta() -> U32 { 4096 }
+
+/// ¿Es un SNDH, comprimido o no?
+pub fn es(d: ref List[U8]) -> Bool effects { alloc } { bytes.pone(ref d, 12, ref "SNDH") or ice.es(ref d) }
+
+fn suelta(d: ref List[U8]) -> Option[List[U8]] effects { alloc } {
+    if not ice.es(ref d) { return Some(d.copy()); }
+    match ice.abre(ref d) {
+        None => None,
+        Some(x) => if bytes.pone(ref x, 12, ref "SNDH") { Some(x) } else { None },
+    }
+}
+
+fn hasta_cero(d: ref List[U8], i: U64) -> U64 {
+    let mut n: U64 = 0;
+    while n < 200 and i + n < d.len() and d[i + n] != 0 { n += 1; }
+    n
+}
+
+fn rotulo(d: ref List[U8], i: U64) -> Text effects { alloc } {
+    let t = bytes.texto(ref d, i, hasta_cero(ref d, i));
+    t.trim().copy()
+}
+
+fn cifras(d: ref List[U8], i: U64) -> U32 {
+    let mut v: U32 = 0;
+    for k in 0..4 {
+        let c: U32 = bytes.u8(ref d, i + k);
+        if c < 48 or c > 57 { return v; }
+        v = v * 10 + c - 48;
+    }
+    v
+}
+
+/// Lee las etiquetas de un SNDH ya descomprimido.
+fn etiquetas(d: ref List[U8]) -> Ficha effects { alloc } {
+    let mut f = Ficha { titulo: "", autor: "", nota: "", canciones: 1, primera: 0, veces: 50, duran: [] };
+    let mut i: U64 = 16;
+    // Las etiquetas acaban donde empieza el programa, si no lo dicen antes.
+    let mut fin: U64 = d.len();
+    if fin > 2048 { fin = 2048; }
+    for k in 0..3 {
+        if bytes.u16b(ref d, k * 4) == 24576 {
+            let salto: U64 = bytes.u16b(ref d, k * 4 + 2) + k * 4 + 2;
+            if salto > 16 and salto < fin { fin = salto; }
+        }
+    }
+    while i + 4 < fin and not bytes.pone(ref d, i, ref "HDNS") {
+        let n = hasta_cero(ref d, i);
+        if bytes.pone(ref d, i, ref "TITL") { f.titulo = rotulo(ref d, i + 4); i += n; } else {
+        if bytes.pone(ref d, i, ref "COMM") { f.autor = rotulo(ref d, i + 4); i += n; } else {
+        if bytes.pone(ref d, i, ref "YEAR") { f.nota = rotulo(ref d, i + 4); i += n; } else {
+        if bytes.pone(ref d, i, ref "RIPP") or bytes.pone(ref d, i, ref "CONV") { i += n; } else {
+        if bytes.pone(ref d, i, ref "!#SN") {
+            // Los nombres de cada canción: dónde están y, detrás, ellos.
+            let mut lejos: U64 = i + 4 + f.canciones * 2;
+            for k in 0..f.canciones { let q: U64 = i + bytes.u16b(ref d, i + 4 + k * 2); if q > lejos and q < fin { lejos = q; } }
+            i = lejos + hasta_cero(ref d, lejos);
+        } else {
+        if bytes.pone(ref d, i, ref "##") { f.canciones = cifras(ref d, i + 2); i += 4; } else {
+        if bytes.pone(ref d, i, ref "!#") { f.primera = cifras(ref d, i + 2); i += 4; } else {
+        if bytes.pone(ref d, i, ref "TIME") {
+            for k in 0..f.canciones { f.duran.push(bytes.u16b(ref d, i + 4 + k * 2)); }
+            i += 4 + f.canciones * 2;
+        } else {
+        if bytes.pone(ref d, i, ref "FRMS") {
+            if f.duran.len() == 0 {
+                for k in 0..f.canciones { f.duran.push(bytes.u32b(ref d, i + 4 + k * 4) / (if f.veces == 0 { 50 } else { f.veces })); }
+            }
+            i += 4 + f.canciones * 4;
+        } else {
+        if bytes.pone(ref d, i, ref "TA") or bytes.pone(ref d, i, ref "TB") or bytes.pone(ref d, i, ref "TC") or bytes.pone(ref d, i, ref "TD") or bytes.pone(ref d, i, ref "!V") {
+            let v = cifras(ref d, i + 2);
+            if v > 0 and v < 2000 { f.veces = v; }
+            i += 2;
+            while i < fin and d[i] >= 48 and d[i] < 58 { i += 1; }
+        } else { i += 1; }
+        } } } } } } } } }
+    }
+    if f.canciones == 0 or f.canciones > 128 { f.canciones = 1; }
+    f.primera = if f.primera > 0 and f.primera <= f.canciones { f.primera - 1 } else { 0 };
+    f
+}
+
+/// Lo que cuenta el fichero.
+pub fn ficha(d: ref List[U8]) -> Ficha effects { alloc } {
+    match suelta(ref d) {
+        None => Ficha { titulo: "", autor: "", nota: "", canciones: 1, primera: 0, veces: 50, duran: [] },
+        Some(x) => etiquetas(ref x),
+    }
+}
+
+/// Llama a una rutina: al volver, el procesador queda ocioso.
+fn llama(m: mut Maquina, donde: U32) {
+    m68000.pon_estado(mut m.cpu, 8960);
+    m.cpu.r[15] = 61440 - 4;
+    m68000.pon4(mut m.bus, m.cpu.r[15], vuelta());
+    m.cpu.pc = donde;
+    m.cpu.quieto = false;
+    m.ocioso = false;
+}
+
+/// Prepara una canción.
+pub fn monta(d: ref List[U8], cual: U64, salida: U32) -> Option[Maquina] effects { alloc } {
+    match suelta(ref d) {
+        None => None,
+        Some(x) => {
+            let f = etiquetas(ref x);
+            let mut b = bus_st.nuevo(salida);
+            let sitio: U64 = base();
+            for i in 0..x.len() { if sitio + i < b.ram.len() { b.ram[sitio + i] = x[i]; } }
+            // Todos los vectores llevan a un RTE, y 0x1000 es donde se espera.
+            for v in 2..256 { let q: U32 = v * 4; m68000.pon4(mut b, q, 4112); }
+            m68000.pon4(mut b, vuelta(), 1625161216);
+            m68000.pon4(mut b, 4112, 1316179569);
+            // Lo que el sistema deja apuntado: 2 MB, y que es un STE.
+            m68000.pon4(mut b, 1070, 2097152);
+            m68000.pon4(mut b, 1078, 2064384);
+            b.mfp[17] = 0;
+            b.mfp[23] = 72;
+            let cada = bus_st.reloj() / f.veces.to_f64();
+            let mut m = Maquina { cpu: m68000.nuevo(), bus: b, proxima: 0.0, cada: cada, ocioso: false, fondo_i: 0.0, fondo_d: 0.0 };
+            m.cpu.r[0] = cual + 1;
+            llama(mut m, base());
+            // El arranque puede tardar: algunos preparan sus tablas.
+            let tope = m.bus.t + 400000000;
+            while not m.ocioso and m.bus.t < tope {
+                let hasta = m.bus.t + 20000;
+                corre(mut m, hasta);
+                m.bus.n = 0;
+            }
+            m.proxima = m.bus.t.to_f64();
+            Some(m)
+        },
+    }
+}
+
+/// Corre hasta el ciclo `hasta`.
+fn corre(m: mut Maquina, hasta: U64) {
+    while m.bus.t < hasta {
+        let t = m.bus.t.to_f64();
+        if t >= m.bus.suceso { bus_st.relojes(mut m.bus); }
+        m.ocioso = m.cpu.pc == vuelta();
+        if m.proxima > 0.0 and t >= m.proxima and m.ocioso {
+            m.proxima += m.cada;
+            if m.proxima < t { m.proxima = t + m.cada; }
+            llama(mut m, base() + 8);
+        }
+        if m.cpu.tapa < 6 {
+            let v = bus_st.atiende(mut m.bus);
+            if v > 0 { let _a = m68000.interrumpe(mut m.cpu, mut m.bus, 6, v); }
+        }
+        m.ocioso = m.cpu.pc == vuelta();
+        // Ya sin llamada, no se calla ningún reloj.
+        if m.ocioso and m.cpu.tapa > 3 { m.cpu.tapa = 3; }
+        if m.ocioso or m.cpu.quieto {
+            // Nada que hacer hasta la próxima llamada o el próximo reloj.
+            let mut s = hasta.to_f64();
+            if m.bus.suceso < s { s = m.bus.suceso; }
+            if m.bus.dma and s > t + 400.0 { s = t + 400.0; bus_st.suena(mut m.bus); }
+            if m.ocioso and m.proxima > 0.0 and m.proxima < s { s = m.proxima; }
+            let nuevo: U64 = s.to_i64() + 1;
+            m.bus.t = if nuevo > m.bus.t { nuevo } else { m.bus.t + 4 };
+        } else {
+            m68000.paso(mut m.cpu, mut m.bus);
+        }
+    }
+    bus_st.suena(mut m.bus);
+}
+
+/// Suma `n` instantes de sonido a `sale`.
+pub fn rellena(m: mut Maquina, sale: mut List[F32], n: U64) requires sale.len() >= n * 2 "cada instante lleva dos números" {
+    let mut hecho: U64 = 0;
+    while hecho < n {
+        let quiero = if n - hecho > 1024 { 1024 } else { n - hecho };
+        while m.bus.n < quiero * 4 {
+            let faltan = (quiero * 4 - m.bus.n).to_f64() * m.bus.dura;
+            let hasta: U64 = m.bus.t + faltan.to_i64() + 1;
+            corre(mut m, hasta);
+        }
+        for i in 0..quiero {
+            let mut a: F32 = 0.0;
+            let mut b: F32 = 0.0;
+            for k in 0..4 { a += m.bus.sale[(i * 4 + k) * 2]; b += m.bus.sale[(i * 4 + k) * 2 + 1]; }
+            a = a * 0.25;
+            b = b * 0.25;
+            m.fondo_i += (a - m.fondo_i) * 0.0006;
+            m.fondo_d += (b - m.fondo_d) * 0.0006;
+            sale[(hecho + i) * 2] += a - m.fondo_i;
+            sale[(hecho + i) * 2 + 1] += b - m.fondo_d;
+        }
+        let sobra = m.bus.n - quiero * 4;
+        for i in 0..sobra * 2 { m.bus.sale[i] = m.bus.sale[quiero * 8 + i]; }
+        m.bus.n = sobra;
+        hecho += quiero;
+    }
+}
