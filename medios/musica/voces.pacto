@@ -44,6 +44,8 @@ pub type Voz {
     paso: U64,
     /// Si va hacia el principio.
     atras: Bool,
+    /// Hacia atrás, al llegar al principio del bucle sigue por el final (si no, rebota).
+    gira: Bool,
     /// El volumen de cada lado, y al que va: cambia poco a poco para que no haga ruido.
     izq: F32,
     der: F32,
@@ -60,7 +62,7 @@ pub type Voz {
 
 /// Una voz callada.
 pub fn muda() -> Voz {
-    Voz { activa: false, inicio: 0, fin: 0, bucle: 0, pos: 0, paso: 0, atras: false, izq: 0.0, der: 0.0, a_izq: 0.0, a_der: 0.0, filtra: false, fa: 1.0, fb: 0.0, fc: 0.0, y1: 0.0, y2: 0.0 }
+    Voz { activa: false, inicio: 0, fin: 0, bucle: 0, pos: 0, paso: 0, atras: false, gira: false, izq: 0.0, der: 0.0, a_izq: 0.0, a_der: 0.0, filtra: false, fa: 1.0, fb: 0.0, fc: 0.0, y1: 0.0, y2: 0.0 }
 }
 
 /// Empieza a tocar una muestra desde el valor `desde`.
@@ -178,6 +180,11 @@ fn retrocede(v: mut Voz) {
     let suelo: U64 = if v.bucle > 0 and v.bucle <= v.fin and v.pos >= v.fin - v.bucle { v.fin - v.bucle } else { 0 };
     if v.pos >= suelo + v.paso { v.pos -= v.paso; return (); }
     if v.bucle == 0 { v.activa = false; return (); }
+    if v.gira {
+        // Del principio del bucle, al final, y sigue hacia atrás.
+        v.pos = v.fin - 1 - (suelo + v.paso - v.pos) % v.bucle;
+        return ();
+    }
     v.pos = suelo + (suelo + v.paso - v.pos) % v.bucle;
     v.atras = false;
 }

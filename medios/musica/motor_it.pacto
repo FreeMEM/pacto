@@ -640,6 +640,8 @@ fn efectos(m: ref Modulo, c: mut Canal, n: mut Nota, seno: ref List[I32], tic: I
         // El filtro, con las órdenes de fábrica: Z00 a Z7F el corte, y Z80 a Z8F la resonancia.
         if c.dato < 128 { n.corte = c.dato; } else { if c.dato < 144 { n.reson = (c.dato - 128) * 8; } }
     }
+    // El 32 suelta la nota en ese tic.
+    if ef == 32 and tic == c.dato { suelta(ref m, mut n); }
     if ef == 19 {
         if primero { c.m_s = recuerda(ref m, ref c, c.m_s); }
         let a = c.m_s >> 4;
@@ -660,7 +662,7 @@ fn efectos(m: ref Modulo, c: mut Canal, n: mut Nota, seno: ref List[I32], tic: I
             if a == 8 { c.pan = b * 17; n.pan = c.pan; }
             if a == 9 and b == 1 { c.pan = 512; n.pan = 512; }
             if a == 9 and b == 14 { n.voz.atras = false; }
-            if a == 9 and b == 15 { voces.del_reves(mut n.voz); }
+            if a == 9 and b == 15 { n.voz.gira = m.formato == "AMS"; voces.del_reves(mut n.voz); }
             if a == 10 { c.m_alto = b; }
         }
         // En Scream Tracker, SC0 no hace nada.
@@ -712,7 +714,10 @@ fn afina(m: ref Modulo, n: mut Nota, c: ref Canal, delante: Bool, seno: ref List
                 let ultimo = i.volumen.x[i.volumen.x.len() - 1];
                 let quieta = i.volumen.bucle_fin < 0 and (i.volumen.espera_fin < 0 or n.suelta);
                 if quieta and n.ev >= ultimo {
-                    if i.volumen.y[i.volumen.y.len() - 1] == 0 { n.voz.activa = false; } else { if not m.digi { n.apaga = true; } }
+                    if i.volumen.y[i.volumen.y.len() - 1] == 0 { n.voz.activa = false; } else {
+                        // En los de Velvet Studio, solo si ya se soltó.
+                        if not m.digi and (n.suelta or m.formato != "AMS") { n.apaga = true; }
+                    }
                 }
                 n.ev = anda(ref i.volumen, n.ev, n.suelta);
             }
@@ -724,7 +729,10 @@ fn afina(m: ref Modulo, n: mut Nota, c: ref Canal, delante: Bool, seno: ref List
         }
         if i.tono.activa and n.con_t {
             let y = modulo.valor_fino(ref i.tono, n.et);
-            if i.tono_filtra { mueve_corte = (y * 8.0).to_i64(); } else { hz = hz * mates.dos_a(y.to_f64() / (if m.digi { 64.0 } else { 24.0 })); }
+            if m.formato == "AMS" {
+                // libopenmpt lo cuenta en dieciseisavos de semitono; de verdad es más fino.
+                hz = hz * mates.dos_a(if ancho > 0.9 { ((y.to_f64() / 32.0 + 100.64).to_i64() - 100).to_f64() / 192.0 } else { y.to_f64() / 6144.0 });
+            } else { if i.tono_filtra { mueve_corte = (y * 8.0).to_i64(); } else { hz = hz * mates.dos_a(y.to_f64() / (if m.digi { 64.0 } else { 24.0 })); } }
             n.et = anda(ref i.tono, n.et, n.suelta);
         }
         if m.digi and n.apaga { n.queda = limita(n.queda - i.apaga, 0, 65536); }
