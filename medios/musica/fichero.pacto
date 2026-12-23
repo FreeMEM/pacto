@@ -1,0 +1,42 @@
+module medios.musica.fichero level 1
+
+use medios.musica.tfmx
+
+// Lee una canción del disco. Casi todas son un fichero; las TFMX son dos, la partitura y sus muestras.
+
+/// Lo que hay detrás del primer punto de un nombre.
+pub fn sin_principio(nombre: ref Text) -> Text effects { alloc } {
+    let mut t = "";
+    let mut i: U64 = 0;
+    for p in nombre.split(".") {
+        if i == 1 { t = p.copy(); }
+        if i > 1 { t = t + "." + p; }
+        i += 1;
+    }
+    t
+}
+
+/// Dónde estarían las muestras de una partitura, `mdat.nombre`: al lado, en `smpl.nombre`.
+fn de_muestras(ruta: ref Text) -> Text effects { alloc } {
+    let mut t = "";
+    let partes = ruta.split("/");
+    for i in 0..partes.len() {
+        if i + 1 < partes.len() { t = t + partes[i] + "/"; } else { let n = partes[i].copy(); t = t + "smpl." + sin_principio(ref n); }
+    }
+    t
+}
+
+/// Los bytes de una canción, con todo lo que le haga falta para sonar.
+pub fn lee(leer: ref Key[FsRead], ruta: ref Text) -> Result[List[U8], Text] effects { alloc, fs.read } {
+    match leer.read_bytes(ruta) {
+        Err(e) => Err(e.to_text()),
+        Ok(d) => {
+            if not tfmx.es_partitura(ref d) { return Ok(d); }
+            let otra = de_muestras(ref ruta);
+            match leer.read_bytes(otra.copy()) {
+                Err(_) => Err("faltan sus muestras, " + otra),
+                Ok(m) => Ok(tfmx.junta(ref d, ref m)),
+            }
+        },
+    }
+}

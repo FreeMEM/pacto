@@ -15,6 +15,7 @@ use medios.musica.c64
 use medios.musica.sap
 use medios.musica.midi
 use medios.musica.adlib
+use medios.musica.tfmx
 use bibliotecas.sinte
 
 // La puerta común a todos los formatos: abrir una canción, sin saber de qué clase es, y pedirle sonido.
@@ -40,11 +41,12 @@ pub type Cancion {
     con_sap: List[sap.Maquina],
     con_midi: List[midi.Partitura],
     con_adlib: List[adlib.Tocada],
+    con_tfmx: List[tfmx.Tfmx],
 }
 
 fn vacia(formato: Text, titulo: Text) -> Cancion {
     Cancion {
-        formato: formato, titulo: titulo, autor: "", nota: "", canciones: 1, cual: 0, fuerza: 1.0, modulo: [], con_xm: [], con_it: [], con_zx: [], con_ym: [], con_pt: [], con_c64: [], con_sap: [], con_midi: [], con_adlib: [],
+        formato: formato, titulo: titulo, autor: "", nota: "", canciones: 1, cual: 0, fuerza: 1.0, modulo: [], con_xm: [], con_it: [], con_zx: [], con_ym: [], con_pt: [], con_c64: [], con_sap: [], con_midi: [], con_adlib: [], con_tfmx: [],
     }
 }
 
@@ -158,11 +160,23 @@ fn abre_adlib(d: ref List[U8], cual: U64, salida: U32) -> Cancion effects { allo
     c
 }
 
+fn abre_tfmx(d: ref List[U8], cual: U64, salida: U32) -> Cancion effects { alloc } {
+    let hay = tfmx.canciones(ref d);
+    let mut c = vacia("TFMX", "");
+    c.nota = tfmx.nota(ref d);
+    c.canciones = hay.len();
+    c.cual = if cual < hay.len() { cual } else { 0 };
+    let sitio = if c.cual < hay.len() { hay[c.cual] } else { 0 };
+    c.con_tfmx.push(tfmx.monta(ref d, sitio, salida));
+    c
+}
+
 /// Abre una canción a partir de los bytes de su fichero. `cual` elige entre las que traiga, desde 0; si no la hay, suena
 /// la que el fichero ponga primera.
 pub fn abre(d: ref List[U8], cual: U64, salida: U32) -> Option[Cancion] effects { extern, alloc } {
     if c64.es(ref d) { return Some(abre_c64(ref d, cual, salida)); }
     if sap.es(ref d) { return abre_sap(ref d, cual, salida); }
+    if tfmx.es(ref d) { return Some(abre_tfmx(ref d, cual, salida)); }
     if adlib.es(ref d) { return Some(abre_adlib(ref d, cual, salida)); }
     if midi.es(ref d) { return abre_midi(ref d, salida); }
     if zx.es(ref d) { return Some(abre_zx(ref d, cual, salida)); }
@@ -186,6 +200,7 @@ pub fn rellena(c: mut Cancion, sale: mut List[F32], n: U64) effects { extern, al
     if c.con_xm.len() > 0 { motor_xm.rellena(ref c.modulo[0], mut c.con_xm[0], mut sale, n); }
     if c.con_it.len() > 0 { motor_it.rellena(ref c.modulo[0], mut c.con_it[0], mut sale, n); }
     if c.con_c64.len() > 0 { c64.rellena(mut c.con_c64[0], mut sale, n); }
+    if c.con_tfmx.len() > 0 { tfmx.rellena(mut c.con_tfmx[0], mut sale, n); }
     if c.con_adlib.len() > 0 { adlib.rellena(mut c.con_adlib[0], mut sale, n); }
     if c.con_midi.len() > 0 { midi.rellena(mut c.con_midi[0], mut sale, n); }
     if c.con_sap.len() > 0 { sap.rellena(mut c.con_sap[0], mut sale, n); }
@@ -207,6 +222,7 @@ pub fn canales(c: ref Cancion) -> U64 {
     if c.con_sap.len() > 0 { return c.con_sap[0].bus.pokeys.len() * 4; }
     if c.con_midi.len() > 0 { return c.con_midi[0].canales.len(); }
     if c.con_adlib.len() > 0 { return 9; }
+    if c.con_tfmx.len() > 0 { return if c.con_tfmx[0].muchas { 8 } else { 4 }; }
     3
 }
 
@@ -219,6 +235,7 @@ pub fn asoma(c: ref Cancion, sale: mut List[F32], donde: U64) effects { extern }
         for n in e.notas { if n.canal < cuantos { sale[donde + n.canal] += voces.asoma(ref n.voz, ref c.modulo[0].monton); } }
         for o in e.chip { for i in 0..cuantos { if i < c.modulo[0].voz_opl.len() { sale[donde + i] += o.ve[c.modulo[0].voz_opl[i]]; } } }
     }
+    for t in c.con_tfmx { for i in 0..cuantos { if i < t.voces.len() { sale[donde + i] = t.voces[i].chip.ve; } } }
     for a in c.con_adlib { for i in 0..9 { sale[donde + i] = a.chip.ve[i]; } }
     for m in c.con_c64 { for i in 0..3 { sale[donde + i] = m.bus.sid.ve[i]; } }
     for p in c.con_midi { for i in 0..cuantos { sale[donde + i] = sinte.asoma(ref p.s, p.canales[i]) * 4.0; } }
@@ -232,6 +249,7 @@ pub fn asoma(c: ref Cancion, sale: mut List[F32], donde: U64) effects { extern }
 pub fn acabada(c: ref Cancion) -> Bool {
     for e in c.con_xm { if e.acabada { return true; } }
     for e in c.con_it { if e.acabada { return true; } }
+    for t in c.con_tfmx { if t.acabada { return true; } }
     for a in c.con_adlib { if a.acabada { return true; } }
     for p in c.con_pt { if p.acabada { return true; } }
     for g in c.con_ym { if g.acabada { return true; } }
@@ -266,6 +284,7 @@ pub fn segundos(d: ref List[U8], cual: U64) -> U64 effects { extern, alloc } {
             if c.con_xm.len() > 0 { n = motor_xm.avanza(ref c.modulo[0], mut c.con_xm[0], tope); }
             if c.con_it.len() > 0 { n = motor_it.avanza(ref c.modulo[0], mut c.con_it[0], tope); }
             if c.con_pt.len() > 0 { n = pt.avanza(mut c.con_pt[0], tope); }
+            if c.con_tfmx.len() > 0 { n = tfmx.dura(mut c.con_tfmx[0], tope); if n >= tope { n = 0; } }
             if c.con_adlib.len() > 0 { n = adlib.dura(mut c.con_adlib[0], tope); if n >= tope { n = 0; } }
             if c.con_midi.len() > 0 { n = c.con_midi[0].dura; }
             if c.con_ym.len() > 0 { n = ym.dura(ref c.con_ym[0]); }

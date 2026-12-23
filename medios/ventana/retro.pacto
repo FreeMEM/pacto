@@ -10,6 +10,7 @@ use medios.ventana.estilo
 use medios.ventana.estilo.{Letras, fondo, panel, claro, medio, tenue, realce, ambar, blanco, mayor, menor, cerca, reloj}
 use medios.musica.coleccion
 use medios.musica.coleccion.{Ficha}
+use medios.musica.fichero
 use medios.musica.tocador
 use medios.musica.tocador.{Tocador}
 
@@ -109,8 +110,8 @@ fn pon(a: mut App, leer: ref Key[FsRead], s: ref Sonido, db: ref Db, ruta: ref T
         Err(_) => {},
     }
     if ficha.len() == 0 { a.aviso = "no conozco " + ruta; return (); }
-    match leer.read_bytes(ruta) {
-        Err(e) => { a.aviso = ruta + ": " + e.to_text(); },
+    match fichero.lee(ref leer, ref ruta) {
+        Err(e) => { a.aviso = ruta + ": " + e; },
         Ok(d) => {
             match tocador.nuevo(d, cual, if cual == 999 { ficha[0].segundos } else { 0 }, 48000) {
                 None => { a.aviso = "no sé tocar " + ruta; },
