@@ -49,6 +49,7 @@ use medios.musica.puma
 use medios.musica.jam
 use medios.musica.mugician
 use medios.musica.sidmon2
+use medios.musica.aon
 use medios.musica.quadra
 use medios.musica.ftm
 use medios.musica.sndh
@@ -95,6 +96,7 @@ pub type Cancion {
     con_jam: List[jam.Jam],
     con_mug: List[mugician.Mug],
     con_sid2: List[sidmon2.Sid2],
+    con_aon: List[aon.Aon],
     con_quadra: List[quadra.Quadra],
     con_ftm: List[ftm.Ftm],
     con_sndh: List[sndh.Maquina],
@@ -103,7 +105,7 @@ pub type Cancion {
 
 fn vacia(formato: Text, titulo: Text) -> Cancion {
     Cancion {
-        formato: formato, titulo: titulo, autor: "", nota: "", canciones: 1, numeros: [], cual: 0, fuerza: 1.0, modulo: [], con_xm: [], con_it: [], con_zx: [], con_kss: [], con_sam: [], con_ym: [], con_pt: [], con_stc: [], con_fxm: [], con_sqt: [], con_ftc: [], con_gtr: [], con_psm: [], con_c64: [], con_sap: [], con_midi: [], con_adlib: [], con_tfmx: [], con_ahx: [], con_fc: [], con_bp: [], con_puma: [], con_jam: [], con_quadra: [], con_mug: [], con_sid2: [], con_ftm: [], con_sndh: [], con_juego: [],
+        formato: formato, titulo: titulo, autor: "", nota: "", canciones: 1, numeros: [], cual: 0, fuerza: 1.0, modulo: [], con_xm: [], con_it: [], con_zx: [], con_kss: [], con_sam: [], con_ym: [], con_pt: [], con_stc: [], con_fxm: [], con_sqt: [], con_ftc: [], con_gtr: [], con_psm: [], con_c64: [], con_sap: [], con_midi: [], con_adlib: [], con_tfmx: [], con_ahx: [], con_fc: [], con_bp: [], con_puma: [], con_jam: [], con_quadra: [], con_mug: [], con_sid2: [], con_aon: [], con_ftm: [], con_sndh: [], con_juego: [],
     }
 }
 
@@ -381,6 +383,20 @@ fn abre_jam(d: ref List[U8], salida: U32) -> Option[Cancion] effects { alloc } {
     }
 }
 
+fn abre_aon(d: ref List[U8], salida: U32) -> Option[Cancion] effects { alloc } {
+    match aon.monta(ref d, salida) {
+        None => None,
+        Some(j) => {
+            let mut c = vacia("Art of Noise", aon.titulo(ref d));
+            c.autor = aon.autor(ref d);
+            c.nota = aon.nombres(ref d);
+            c.fuerza = if j.voces.len() == 8 { 0.13 } else { 0.22 };
+            c.con_aon.push(j);
+            Some(c)
+        },
+    }
+}
+
 fn abre_sid2(d: ref List[U8], salida: U32) -> Option[Cancion] effects { alloc } {
     match sidmon2.monta(ref d, salida) {
         None => None,
@@ -496,6 +512,7 @@ pub fn abre_con(d: ref List[U8], cual: U64, salida: U32, numeros: ref List[U64])
     if quadra.es(ref d) { return abre_quadra(ref d, salida); }
     if jam.es(ref d) { return abre_jam(ref d, salida); }
     if sidmon2.es(ref d) { return abre_sid2(ref d, salida); }
+    if aon.es(ref d) { return abre_aon(ref d, salida); }
     if mugician.es(ref d) { return abre_mug(ref d, cual, salida, ref numeros); }
     if puma.es(ref d) { return abre_puma(ref d, salida); }
     if fc.es(ref d) { return abre_fc(ref d, salida); }
@@ -549,6 +566,7 @@ pub fn rellena(c: mut Cancion, sale: mut List[F32], n: U64) effects { extern, al
     if c.con_puma.len() > 0 { puma.rellena(mut c.con_puma[0], mut sale, n); }
     if c.con_jam.len() > 0 { jam.rellena(mut c.con_jam[0], mut sale, n); }
     if c.con_sid2.len() > 0 { sidmon2.rellena(mut c.con_sid2[0], mut sale, n); }
+    if c.con_aon.len() > 0 { aon.rellena(mut c.con_aon[0], mut sale, n); }
     if c.con_mug.len() > 0 { mugician.rellena(mut c.con_mug[0], mut sale, n); }
     if c.con_quadra.len() > 0 { quadra.rellena(mut c.con_quadra[0], mut sale, n); }
     if c.con_ftm.len() > 0 { ftm.rellena(mut c.con_ftm[0], mut sale, n); }
@@ -587,6 +605,7 @@ pub fn canales(c: ref Cancion) -> U64 {
     if c.con_juego.len() > 0 or c.con_ahx.len() > 0 or c.con_fc.len() > 0 or c.con_bp.len() > 0 or c.con_puma.len() > 0 or c.con_jam.len() > 0 or c.con_sid2.len() > 0 or c.con_quadra.len() > 0 { return 4; }
     if c.con_ftm.len() > 0 { return 8; }
     if c.con_mug.len() > 0 { return c.con_mug[0].voces.len(); }
+    if c.con_aon.len() > 0 { return c.con_aon[0].voces.len(); }
     if c.con_tfmx.len() > 0 { return if c.con_tfmx[0].muchas { 8 } else { 4 }; }
     3
 }
@@ -608,6 +627,7 @@ pub fn asoma(c: ref Cancion, sale: mut List[F32], donde: U64) effects { extern }
     for a in c.con_jam { for i in 0..4 { sale[donde + i] = a.voces[i].chip.ve; } }
     for a in c.con_sid2 { for i in 0..4 { sale[donde + i] = a.voces[i].chip.ve; } }
     for a in c.con_mug { for i in 0..a.voces.len() { sale[donde + i] = a.voces[i].chip.ve; } }
+    for a in c.con_aon { for i in 0..a.voces.len() { sale[donde + i] = a.voces[i].chip.ve; } }
     for a in c.con_quadra { for i in 0..4 { sale[donde + i] = a.voces[i].chip.ve; } }
     for a in c.con_fc { for i in 0..4 { sale[donde + i] = a.voces[i].chip.ve; } }
     for a in c.con_bp { for i in 0..4 { sale[donde + i] = a.voces[i].chip.ve; } }
@@ -646,6 +666,7 @@ pub fn acabada(c: ref Cancion) -> Bool {
     for a in c.con_puma { if a.acabada { return true; } }
     for a in c.con_jam { if a.acabada { return true; } }
     for a in c.con_sid2 { if a.acabada { return true; } }
+    for a in c.con_aon { if a.acabada { return true; } }
     for a in c.con_mug { if a.acabada { return true; } }
     for a in c.con_quadra { if a.acabada { return true; } }
     for a in c.con_fc { if a.acabada { return true; } }
@@ -714,6 +735,7 @@ pub fn segundos(d: ref List[U8], cual: U64) -> U64 effects { par, extern, alloc 
             if c.con_puma.len() > 0 { n = puma.dura(mut c.con_puma[0], tope); if n >= tope { n = 0; } }
             if c.con_jam.len() > 0 { n = jam.dura(mut c.con_jam[0], tope); if n >= tope { n = 0; } }
             if c.con_sid2.len() > 0 { n = sidmon2.dura(mut c.con_sid2[0], tope); if n >= tope { n = 0; } }
+            if c.con_aon.len() > 0 { n = aon.dura(mut c.con_aon[0], tope); if n >= tope { n = 0; } }
             if c.con_mug.len() > 0 { n = mugician.dura(mut c.con_mug[0], tope); if n >= tope { n = 0; } }
             if c.con_quadra.len() > 0 { n = quadra.dura(mut c.con_quadra[0], tope); if n >= tope { n = 0; } }
             if c.con_bp.len() > 0 { n = bp.dura(mut c.con_bp[0], tope); if n >= tope { n = 0; } }
