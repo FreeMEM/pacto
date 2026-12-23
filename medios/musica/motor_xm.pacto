@@ -4,6 +4,8 @@ use medios.mates
 use medios.musica.modulo
 use medios.musica.modulo.{Modulo, Envolvente}
 use medios.musica.voces
+use medios.musica.eco
+use medios.musica.eco.{Eco}
 use medios.musica.voces.{Voz}
 
 // Toca MOD y XM: en cada tic decide el tono y el volumen de cada canal, como ProTracker y FastTracker 2.
@@ -95,6 +97,7 @@ pub type Estado {
     ancho: F32,
     seno: List[I32],
     periodos: List[I32],
+    eco: Eco,
 }
 
 /// Preparada para tocar desde el principio a `salida` instantes por segundo.
@@ -117,7 +120,7 @@ pub fn nuevo(m: ref Modulo, salida: U32) -> Estado effects { alloc } {
         canales: canales, voces: v, orden: 0, fila: 0, tic: 0, velocidad: m.velocidad, tempo: m.tempo, global: 64, espera: 0,
         salta_orden: -1, salta_fila: -1, vuelve_fila: -1, visto: visto, acabada: false, quedan: 0, resto: 0.0, recorta: false, salida: salida, ancho: 0.6,
         seno: [0, 24, 49, 74, 97, 120, 141, 161, 180, 197, 212, 224, 235, 244, 250, 253, 255, 253, 250, 244, 235, 224, 212, 197, 180, 161, 141, 120, 97, 74, 49, 24],
-        periodos: periodos(),
+        periodos: periodos(), eco: eco.nuevo(ref m.eco, salida),
     }
 }
 
@@ -151,7 +154,7 @@ fn periodo_de(m: ref Modulo, tabla: ref List[I32], nota: I32, fino: I32) -> I32 
     if m.sin_tope and nota >= 24 and nota < 36 { return tabla[(fino / 16 + 8) * 36 + nota - 24] * 8; }
     if m.es_med and fino == 0 and nota >= 72 and nota < 84 { return tabla[8 * 36 + nota - 48] / 2 * 4; }
     // En dieciseisavos de lo de siempre, para no redondear el tono.
-    if m.exacto { return mates.redondea(27392.0 * mates.dos_a((48 * 128 - nota * 128 - fino).to_f64() / 1536.0)); }
+    if m.exacto > 0 { return mates.redondea(27392.0 * mates.dos_a((48 * 128 - nota * 128 - fino).to_f64() / 1536.0)); }
     // FastTracker solo mira de 8 en 8 partes de la afinación, siempre hacia abajo.
     let fino = if m.es_mod { fino } else { (fino >> 3) * 8 };
     if m.lineal { return 7680 - nota * 64 - fino / 2; }
@@ -173,7 +176,7 @@ fn hz_de(m: ref Modulo, periodo: I32) -> F64 {
     if periodo <= 0 { return 0.0; }
     if m.hercios > 0 { return (4000000 - periodo).to_f64() / 4.0; }
     if m.lineal { return 8363.0 * mates.dos_a((4608 - periodo).to_f64() / 768.0); }
-    if m.exacto { return 229079296.0 / periodo.to_f64(); }
+    if m.exacto > 0 { return 229079296.0 / periodo.to_f64(); }
     if m.es_mod or m.es_med { 14187580.0 / periodo.to_f64() } else { 14317456.0 / periodo.to_f64() }
 }
 
@@ -183,10 +186,10 @@ fn limita(x: I32, a: I32, b: I32) -> I32 {
 }
 
 /// Cuánto cambia el tono por cada unidad de un deslizamiento: un periodo del Amiga o, en los 669, sus hercios.
-fn paso_de(m: ref Modulo) -> I32 { if m.hercios > 0 { m.hercios } else { if m.exacto { 64 } else { 4 } } }
+fn paso_de(m: ref Modulo) -> I32 { if m.hercios > 0 { m.hercios } else { if m.exacto > 0 { 64 } else { 4 } } }
 
 fn limita_periodo(m: ref Modulo, p: I32) -> I32 {
-    if m.exacto { return limita(p, 16, 511984); }
+    if m.exacto > 0 { return limita(p, 16, 511984); }
     if m.sin_tope { return limita(p, 50 * 4, 3424 * 4); }
     // El chip del Amiga no pasa de ahí; OctaMED solo lo salta cuando mezcla él.
     if m.es_med and m.tope { return limita(p, 113 * 4, 31999); }
@@ -399,7 +402,7 @@ fn hacia_la_nota(m: ref Modulo, c: mut Canal) {
 fn vibra(m: ref Modulo, c: mut Canal, seno: ref List[I32], entero: Bool) {
     let o = onda(ref seno, c.vib_onda, c.vib_pos) * c.m_vib_p;
     // ProTracker trabaja con periodos enteros, que aquí son múltiplos de cuatro.
-    c.d_periodo = if entero { o / 128 * 4 } else { if m.hercios > 80 { o * m.hercios / 128 } else { if m.exacto { o / 2 } else { o / 32 } } };
+    c.d_periodo = if entero { o / 128 * 4 } else { if m.hercios > 80 { o * m.hercios / 128 } else { if m.exacto > 0 { o / m.exacto } else { o / 32 } } };
     c.vib_pos = (c.vib_pos + c.m_vib_v) & 63;
 }
 
@@ -582,7 +585,7 @@ fn empieza_fila(m: ref Modulo, e: mut Estado) {
             toca(ref m, ref e.periodos, mut e.canales[i], mut e.voces[i]);
             al_empezar(ref m, mut e.canales[i], mut e.voces[i]);
             if m.es_med and (ef == 4 or ef == 6) { vibra(ref m, mut e.canales[i], ref e.seno, false); }
-            if m.rapidos and (ef == 1 or ef == 2 or ef == 3 or ef == 5 or ef == 10) {
+            if m.rapidos and (ef == 1 or ef == 2 or ef == 3 or ef == 5 or ef == 10) or m.tono_ya and (ef == 3 or ef == 5) {
                 let vel = e.velocidad;
                 en_marcha(ref m, ref e.periodos, mut e.canales[i], mut e.voces[i], ref e.seno, 0, vel);
             }
@@ -696,8 +699,20 @@ pub fn rellena(m: ref Modulo, e: mut Estado, sale: mut List[F32], n: U64)
     let mut hecho: U64 = 0;
     while hecho < n {
         if e.quedan == 0 { tic(ref m, mut e); }
-        let k = if e.quedan < n - hecho { e.quedan } else { n - hecho };
-        for i in 0..m.canales { voces.mezcla(mut e.voces[i], ref m.monton, mut sale, hecho, k, 0.02); }
+        let mut k = if e.quedan < n - hecho { e.quedan } else { n - hecho };
+        if m.eco.len() > 0 {
+            if k > eco.trozo() { k = eco.trozo(); }
+            for i in 0..m.canales {
+                if m.con_eco[i] {
+                    voces.mezcla(mut e.voces[i], ref m.monton, mut e.eco.entra, 0, k, 0.02);
+                } else {
+                    voces.mezcla(mut e.voces[i], ref m.monton, mut sale, hecho, k, 0.02);
+                }
+            }
+            eco.pasa(mut e.eco, mut sale, hecho, k);
+        } else {
+            for i in 0..m.canales { voces.mezcla(mut e.voces[i], ref m.monton, mut sale, hecho, k, 0.02); }
+        }
         hecho += k;
         e.quedan -= k;
     }

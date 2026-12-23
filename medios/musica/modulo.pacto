@@ -1,6 +1,7 @@
 module medios.musica.modulo level 1
 
 use medios.bytes
+use medios.mates
 use medios.musica.voces
 use medios.musica.voces.{Muestra}
 
@@ -80,8 +81,13 @@ pub type Modulo {
     lineal: Bool,
     /// Si no es 0, el tono se desliza en hercios y no en periodos: cuántos cuartos de hercio por paso (669 y FAR).
     hercios: I32,
-    /// Los periodos salen de la cuenta y no de la tabla del Amiga (UltraTracker).
-    exacto: Bool,
+    /// Si no es 0, los periodos salen de la cuenta y no de la tabla del Amiga (ULT y DBM); es lo que divide el vibrato.
+    exacto: I32,
+    /// El eco de Digi Booster Pro (retardo, realimentación, mezcla y cruce), o vacía, y qué canales pasan por él.
+    eco: List[U32],
+    con_eco: List[Bool],
+    /// Ir hacia una nota empieza ya en el primer tic.
+    tono_ya: Bool,
     /// Un MOD que puede salirse de las tres octavas de ProTracker.
     sin_tope: Bool,
     /// Las costumbres de OctaMED: el reloj del Amiga europeo, y arpegio y vibrato a su manera.
@@ -117,7 +123,7 @@ pub fn en_blanco(formato: ref Text, titulo: Text, canales: U64) -> Modulo effect
     for c in 0..canales { pan.push(if c % 4 == 0 or c % 4 == 3 { 0 } else { 256 }); vol_canal.push(64); }
     Modulo {
         titulo: titulo, formato: formato.copy(), canales: canales, ordenes: [], vuelta: 0, patrones: [], celdas: [], instrumentos: [],
-        muestras: [], monton: [], velocidad: 6, tempo: 125, global: 128, mezcla: 48, pan: pan, vol_canal: vol_canal, lineal: false, hercios: 0, exacto: false, sin_tope: false, es_med: false, tope: false,
+        muestras: [], monton: [], velocidad: 6, tempo: 125, global: 128, mezcla: 48, pan: pan, vol_canal: vol_canal, lineal: false, hercios: 0, exacto: 0, eco: [], con_eco: [], tono_ya: false, sin_tope: false, es_med: false, tope: false,
         es_mod: false, es_s3m: false, enteros: false, con_instrumentos: false, viejo: false, modplug: false, compat_g: false, tempos: [],
         rapidos: false, adlib: [], voz_opl: [], texto: "",
     }
@@ -171,6 +177,63 @@ pub fn anade(m: mut Modulo, mu: Muestra, datos: ref List[I16], bucle_ini: U64, b
     m.instrumentos.push(simple(ref x.nombre, n));
     m.texto = m.texto + x.nombre + "\n";
     m.muestras.push(x);
+}
+
+/// Afina una muestra que se grabó a `hz`, y le suma `partes` de 128 en semitono.
+pub fn afina(mu: mut Muestra, hz: I32, partes: I32) {
+    let x = mates.redondea(1536.0 * mates.log2((if hz > 0 { hz } else { 8363 }).to_f64() / 8363.0)) + partes;
+    let semis = (x + 64 + 128 * 64) / 128 - 64;
+    mu.relativa = semis;
+    mu.fino = x - semis * 128;
+}
+
+/// Un efecto (por 256, más su valor) escrito como lo pone la columna de volumen de FastTracker, o 0 si no cabe en ella.
+pub fn columna(par: U32) -> U32 {
+    let x = par & 255;
+    if par >> 8 == 12 { return 16 + (if x > 64 { 64 } else { x }); }
+    if par >> 8 == 8 { return 192 + x / 17; }
+    if par >> 8 == 10 and x > 0 {
+        if x < 16 { return 96 + x; }
+        if x & 15 == 0 { return 112 + (x >> 4); }
+    }
+    0
+}
+
+/// Dos efectos repartidos en una celda, y lo que se quedó fuera.
+pub type Celda { columna: U32, efecto: U32, fuera: U32 }
+
+/// Mete dos efectos en una celda que solo tiene uno y la columna de volumen: da la columna, el efecto y lo que no cabe
+/// pero vale en cualquier canal.
+pub fn junta(a: U32, b: U32) -> Celda {
+    if a == 0 or b == 0 { return Celda { columna: 0, efecto: a + b, fuera: 0 }; }
+    // Primero los volúmenes, luego el pan y al final los cambios de volumen, que en la columna pierden algo.
+    for clase in 0..3 {
+        let que: U32 = if clase == 0 { 12 } else { if clase == 1 { 8 } else { 10 } };
+        if b >> 8 == que and columna(b) > 0 { return Celda { columna: columna(b), efecto: a, fuera: 0 }; }
+        if a >> 8 == que and columna(a) > 0 { return Celda { columna: columna(a), efecto: b, fuera: 0 }; }
+    }
+    if es_de_todos(b) { return Celda { columna: 0, efecto: a, fuera: b }; }
+    if es_de_todos(a) { return Celda { columna: 0, efecto: b, fuera: a }; }
+    Celda { columna: 0, efecto: a, fuera: 0 }
+}
+
+/// La velocidad, el tempo, el volumen de todo y los saltos: dan igual en un canal que en otro.
+fn es_de_todos(par: U32) -> Bool {
+    let e = par >> 8;
+    e == 11 or e == 13 or e == 15 or e == 16 or e == 34
+}
+
+/// Pone en un canal libre de su fila los efectos que no cupieron: ternas de patrón, fila y efecto.
+pub fn coloca(m: mut Modulo, sobran: ref List[U64]) {
+    let canales = m.canales;
+    for i in 0..sobran.len() / 3 {
+        let base = m.patrones[sobran[i * 3]].inicio + sobran[i * 3 + 1] * canales * 5;
+        let que = sobran[i * 3 + 2];
+        let mut c: U64 = 0;
+        while c + 1 < canales and (m.celdas[base + c * 5 + 3] != 0 or m.celdas[base + c * 5 + 4] != 0) { c += 1; }
+        m.celdas[base + c * 5 + 3] = que >> 8;
+        m.celdas[base + c * 5 + 4] = que & 255;
+    }
 }
 
 /// Una curva apagada.
