@@ -112,11 +112,12 @@ fn abre_zx(d: ref List[U8], cual: U64, salida: U32) -> Cancion effects { alloc }
     c
 }
 
-fn abre_kss(d: ref List[U8], cual: U64, salida: U32) -> Cancion effects { alloc } {
+fn abre_kss(d: ref List[U8], cual: U64, salida: U32) -> Cancion effects { alloc, par } {
     let mut c = vacia("KSS", "");
-    c.canciones = kss.canciones(ref d);
-    c.cual = if cual < c.canciones { cual } else { kss.primera(ref d) };
-    c.con_kss.push(kss.monta(ref d, c.cual, salida));
+    let valen = kss.canciones(ref d);
+    c.canciones = valen.len();
+    c.cual = if cual < valen.len() { cual } else { 0 };
+    c.con_kss.push(kss.monta(ref d, valen[c.cual], salida));
     c
 }
 
@@ -241,7 +242,7 @@ fn abre_sndh(d: ref List[U8], cual: U64, salida: U32) -> Option[Cancion] effects
 
 /// Abre una canción a partir de los bytes de su fichero. `cual` elige entre las que traiga, desde 0; si no la hay, suena
 /// la que el fichero ponga primera.
-pub fn abre(d: ref List[U8], cual: U64, salida: U32) -> Option[Cancion] effects { extern, alloc } {
+pub fn abre(d: ref List[U8], cual: U64, salida: U32) -> Option[Cancion] effects { extern, alloc, par } {
     if c64.es(ref d) { return Some(abre_c64(ref d, cual, salida)); }
     if sap.es(ref d) { return abre_sap(ref d, cual, salida); }
     if sndh.es(ref d) { return abre_sndh(ref d, cual, salida); }
@@ -298,7 +299,7 @@ pub fn canales(c: ref Cancion) -> U64 {
     if c.con_sap.len() > 0 { return c.con_sap[0].bus.pokeys.len() * 4; }
     if c.con_midi.len() > 0 { return c.con_midi[0].canales.len(); }
     if c.con_adlib.len() > 0 { return 9; }
-    if c.con_kss.len() > 0 { return 8; }
+    if c.con_kss.len() > 0 { return if c.con_kss[0].pac.len() + c.con_kss[0].audio.len() > 0 { 12 } else { 8 }; }
     if c.con_ahx.len() > 0 or c.con_fc.len() > 0 { return 4; }
     if c.con_tfmx.len() > 0 { return if c.con_tfmx[0].muchas { 8 } else { 4 }; }
     3
@@ -325,7 +326,12 @@ pub fn asoma(c: ref Cancion, sale: mut List[F32], donde: U64) effects { extern }
     for g in c.con_ym { for i in 0..3 { sale[donde + i] = g.ay.ve[i]; } }
     for m in c.con_kss {
         for i in 0..3 { sale[donde + i] = m.ay.ve[i]; }
-        for i in 0..5 { sale[donde + 3 + i] = m.scc.ve[i]; }
+        if cuantos == 8 { for i in 0..5 { sale[donde + 3 + i] = m.scc.ve[i]; } }
+        if cuantos == 12 {
+            for p in m.pac { for i in 0..9 { sale[donde + 3 + i] += p.chip.ve[i]; } }
+            for p in m.audio { for i in 0..9 { sale[donde + 3 + i] += p.ve[i]; } }
+            for p in m.muestras { sale[donde + 11] += p.ve; }
+        }
     }
     for m in c.con_zx { for i in 0..3 { sale[donde + i] = m.ay.ve[i]; } }
 }
@@ -353,7 +359,7 @@ pub fn avanza(c: mut Cancion, borrador: mut List[F32], n: U64) effects { extern,
 }
 
 /// Los segundos que dura, o 0 si no se puede saber: un SID es un programa y no lo dice.
-pub fn segundos(d: ref List[U8], cual: U64) -> U64 effects { extern, alloc } {
+pub fn segundos(d: ref List[U8], cual: U64) -> U64 effects { par, extern, alloc } {
     if c64.es(ref d) { return 0; }
     if kss.es(ref d) { return 0; }
     if zx.es(ref d) { return zx.segundos(ref d, cual); }

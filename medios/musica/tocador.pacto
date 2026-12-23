@@ -39,7 +39,7 @@ fn ceros(n: U64) -> List[F32] effects { alloc } {
 }
 
 /// Abre una canción para tocarla. `cual` elige entre las del fichero; `segundos` es lo que dura, o 0 para averiguarlo.
-pub fn nuevo(datos: List[U8], cual: U64, segundos: U64, salida: U32) -> Option[Tocador] effects { extern, alloc } {
+pub fn nuevo(datos: List[U8], cual: U64, segundos: U64, salida: U32) -> Option[Tocador] effects { par, extern, alloc } {
     match cancion.abre(ref datos, cual, salida) {
         None => None,
         Some(c) => {
@@ -76,7 +76,7 @@ pub fn toca(t: mut Tocador, fuera: mut List[I16], n: U64) effects { extern, allo
 }
 
 /// Pide saltar a ese instante. Se llega llamando a `camina`.
-pub fn salta(t: mut Tocador, a: U64) effects { extern, alloc } {
+pub fn salta(t: mut Tocador, a: U64) effects { par, extern, alloc } {
     if a < t.pos {
         match cancion.abre(ref t.datos, t.c.cual, t.salida) {
             Some(c) => { t.c = c; },

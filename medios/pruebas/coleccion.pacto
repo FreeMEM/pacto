@@ -5,7 +5,7 @@ use bibliotecas.sqlite.{Fallo}
 
 // Apunta las canciones de la carpeta en su base de datos y las escribe: qué son y cuánto duran.
 
-fn main(c: Key[Console], leer: Key[FsRead], escribir: Key[FsWrite]) -> Result[(), Fallo] effects { extern, console.print, alloc, fs.read, fs.write } {
+fn main(c: Key[Console], leer: Key[FsRead], escribir: Key[FsWrite]) -> Result[(), Fallo] effects { par, extern, console.print, alloc, fs.read, fs.write } {
     let db = coleccion.abrir(ref leer, ref escribir)?;
     for r in coleccion.recorre(ref leer) {
         if not coleccion.apunta(ref leer, ref db, ref r)? { c.print("no: " + r); }

@@ -17,6 +17,8 @@ pub type Bus {
     maquina: U32,
     cola: Array[U32, 4],
     en_cola: U64,
+    /// Lo que contesta el chip MSX-AUDIO.
+    estado: U8,
 }
 
 pub type Cpu {
@@ -44,7 +46,7 @@ pub type Cpu {
 pub fn bus() -> Bus effects { alloc } {
     let mut ram: List[U8] = [];
     for i in 0..65536 { ram.push(0); let _i = i; }
-    Bus { ram: ram, hay: false, puerto: 0, valor: 0, ay: [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0], elegido: 0, maquina: 0, cola: [0, 0, 0, 0], en_cola: 0 }
+    Bus { ram: ram, hay: false, puerto: 0, valor: 0, ay: [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0], elegido: 0, maquina: 0, cola: [0, 0, 0, 0], en_cola: 0, estado: 255 }
 }
 
 /// Un procesador recién encendido.
@@ -83,6 +85,7 @@ pub fn pon16(b: mut Bus, a: U32, v: U32) {
 fn entra(b: ref Bus, puerto: U32) -> U8 {
     if b.maquina >= 1 {
         if puerto & 255 == 162 { return b.ay[b.elegido & 15]; }
+        if puerto & 255 == 192 { return b.estado; }
         return 255;
     }
     if puerto & 49154 == 49152 { return b.ay[b.elegido & 15]; }

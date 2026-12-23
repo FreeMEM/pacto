@@ -1,0 +1,114 @@
+module medios.maquinas.adpcm level 1
+
+// La mitad del chip MSX-AUDIO (Y8950) que toca muestras: 256 KB de memoria propia con el sonido apretado a medio byte
+// por instante. La otra mitad es un OPL.
+
+pub type Adpcm {
+    memoria: List[U8],
+    r: Array[U32, 32],
+    /// Por qué medio byte va, si está sonando, y si el próximo byte que llegue es el primero.
+    va: U64,
+    suena: Bool,
+    empieza: Bool,
+    /// Ha llegado al final.
+    fin: Bool,
+    fase: U32,
+    valor: I32,
+    antes: I32,
+    salto: I32,
+    entre: F64,
+    paso: F64,
+    /// Lo que suena, para dibujarlo.
+    ve: F32,
+}
+
+/// Un chip en silencio, con la memoria vacía.
+pub fn nuevo(salida: U32) -> Adpcm effects { alloc } requires salida > 0 "instantes por segundo" {
+    let mut memoria: List[U8] = [];
+    for i in 0..262144 { let _i = i; memoria.push(0); }
+    Adpcm {
+        memoria: memoria, r: [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0],
+        va: 0, suena: false, empieza: false, fin: false, fase: 0, valor: 0, antes: 0, salto: 127, entre: 0.0, paso: 49715.9 / salida.to_f64(), ve: 0.0,
+    }
+}
+
+/// Dónde empieza (9) o acaba (11) lo que se toca, en medios bytes. Los registros cuentan de cuatro en cuatro bytes, o de 32 en 32.
+fn sitio(a: ref Adpcm, k: U64) -> U64 requires k < 31 "dos registros" {
+    let x: U64 = a.r[k + 1] << 8 | a.r[k];
+    x * (if a.r[8] & 3 == 0 { 8 } else { 64 })
+}
+
+fn hasta(a: ref Adpcm) -> U64 { sitio(ref a, 11) + (if a.r[8] & 3 == 0 { 8 } else { 64 }) }
+
+/// Escribe en uno de sus registros, de 7 a 12 (hexadecimal).
+pub fn escribe(a: mut Adpcm, reg: U32, v: U8) {
+    if reg < 7 or reg > 18 { return (); }
+    a.r[reg] = v;
+    if reg == 7 {
+        if v & 1 != 0 { a.suena = false; a.ve = 0.0; return (); }
+        a.empieza = true;
+        a.fin = false;
+        a.suena = v & 160 == 160;
+        if a.suena { arranca(mut a); }
+        return ();
+    }
+    if reg == 15 and a.r[7] & 224 == 96 {
+        if a.empieza { a.va = sitio(ref a, 9); a.empieza = false; }
+        a.memoria[a.va / 2 % 262144] = v;
+        a.va += 2;
+        if a.va >= hasta(ref a) { a.fin = true; a.empieza = true; }
+    }
+}
+
+fn arranca(a: mut Adpcm) {
+    a.va = sitio(ref a, 9);
+    a.fase = 0;
+    a.valor = 0;
+    a.antes = 0;
+    a.salto = 127;
+}
+
+/// Lo que contesta el chip: listo para otro byte, y si ha llegado al final.
+pub fn estado(a: ref Adpcm) -> U8 { if a.fin { 30 } else { 14 } }
+
+fn tic(a: mut Adpcm) {
+    let ritmo: Array[I32, 8] = [57, 57, 57, 57, 77, 102, 128, 153];
+    a.fase += a.r[17] << 8 | a.r[16];
+    if a.fase < 65536 { return (); }
+    a.fase -= 65536;
+    if a.va >= hasta(ref a) {
+        a.fin = true;
+        if a.r[7] & 16 == 0 { a.suena = false; a.ve = 0.0; return (); }
+        arranca(mut a);
+    }
+    let b: U32 = a.memoria[a.va / 2 % 262144];
+    let n = if a.va & 1 == 0 { b >> 4 } else { b & 15 };
+    a.va += 1;
+    a.antes = a.valor;
+    let cuanto: I32 = (n & 7) * 2 + 1;
+    let d = cuanto * a.salto / 8;
+    a.valor += if n & 8 != 0 { -d } else { d };
+    if a.valor > 32767 { a.valor = 32767; }
+    if a.valor < -32768 { a.valor = -32768; }
+    a.salto = a.salto * ritmo[n & 7] / 64;
+    if a.salto < 127 { a.salto = 127; }
+    if a.salto > 24576 { a.salto = 24576; }
+}
+
+/// Suma `n` instantes a `sale`, iguales a los dos lados. `fuerza` es lo que vale al máximo.
+pub fn mezcla(a: mut Adpcm, sale: mut List[F32], donde: U64, n: U64, fuerza: F32) requires sale.len() >= (donde + n) * 2 "dos números por instante" {
+    for i in donde..donde + n {
+        if a.suena {
+            a.entre += a.paso;
+            while a.entre >= 1.0 {
+                a.entre -= 1.0;
+                if a.suena { tic(mut a); }
+            }
+            let f = a.fase.to_f32() / 65536.0;
+            let x = a.antes.to_f32() + (a.valor - a.antes).to_f32() * f;
+            a.ve = x / 32768.0 * a.r[18].to_f32() / 255.0;
+            sale[i * 2] += a.ve * fuerza;
+            sale[i * 2 + 1] += a.ve * fuerza;
+        }
+    }
+}

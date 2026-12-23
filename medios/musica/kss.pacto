@@ -3,19 +3,30 @@ module medios.musica.kss level 1
 use medios.bytes
 use medios.maquinas.ay
 use medios.maquinas.ay.{Ay}
+use medios.maquinas.adpcm
+use medios.maquinas.adpcm.{Adpcm}
+use medios.maquinas.opl
+use medios.maquinas.opl.{Opl}
+use medios.maquinas.opll
+use medios.maquinas.opll.{Opll}
 use medios.maquinas.scc
 use medios.maquinas.scc.{Scc}
 use medios.maquinas.z80
 use medios.maquinas.z80.{Cpu, Bus}
 
 // Ficheros KSS: el programa de música original de un juego de MSX, que se ejecuta tal cual en un Z80 con el chip de
-// sonido del ordenador (PSG) y el SCC de los cartuchos de Konami.
+// sonido del ordenador (PSG), el SCC de los cartuchos de Konami y las ampliaciones FM-PAC y MSX-AUDIO.
 
 pub type Kss {
     cpu: Cpu,
     bus: Bus,
     ay: Ay,
     scc: Scc,
+    /// Las ampliaciones, si la canción las usa, y qué registro tiene elegido cada una.
+    pac: List[Opll],
+    audio: List[Opl],
+    muestras: List[Adpcm],
+    elige: Array[U32, 2],
     /// El pulso en el que toca llamar otra vez a la música, y cada cuántos.
     proxima: U64,
     cuadro: U64,
@@ -40,16 +51,86 @@ pub fn es(d: ref List[U8]) -> Bool effects { alloc } {
     (marca == "KSCC" or marca == "KSSX") and d[15] & 2 == 0
 }
 
-/// Cuántas canciones dice que trae. Los más viejos no lo dicen.
-pub fn canciones(d: ref List[U8]) -> U64 {
+/// Cuántas dice que trae. Los más viejos no lo dicen.
+fn dice(d: ref List[U8]) -> U64 {
     if bytes.u8(ref d, 14) < 12 { return 256; }
     let ultima: U64 = bytes.u16(ref d, 26);
     let total = ultima + 1;
     if total > 256 { 256 } else { total }
 }
 
-/// La canción por la que se empieza.
-pub fn primera(d: ref List[U8]) -> U64 { if bytes.u8(ref d, 14) < 12 { 0 } else { bytes.u16(ref d, 24) } }
+/// Los números que de verdad son canciones. Un KSS suele traer también los efectos de sonido del juego, y muchos números
+/// vacíos, y no dice cuál es cuál: se prueban todos sin hacer el sonido, y valen los que siguen tocando un rato después.
+pub fn canciones(d: ref List[U8]) -> List[U64] effects { alloc, par } {
+    let total = dice(ref d);
+    let mut valen: List[U64] = [];
+    for i in 0..total { let _i = i; valen.push(0); }
+    if total > 1 {
+        par for i in 0..total with mut valen {
+            valen[i] = if sigue_sonando(ref d, i) { 1 } else { 0 };
+        }
+    }
+    let mut salen: List[U64] = [];
+    for i in 0..total { if valen[i] == 1 { salen.push(i); } }
+    if salen.len() == 0 { salen.push(0); }
+    salen
+}
+
+/// ¿Sigue tocando a los ocho segundos?
+fn sigue_sonando(d: ref List[U8], cual: U64) -> Bool effects { alloc } {
+    let mut m = monta(ref d, cual, 48000);
+    let _antes = a_oscuras(mut m, 420);
+    a_oscuras(mut m, 90) > 4
+}
+
+/// Mueve el programa sin hacer el sonido. Devuelve cuántas veces ha escrito algo que suena en un chip.
+fn a_oscuras(m: mut Kss, cuadros: U64) -> U64 {
+    let hasta = m.cpu.t + cuadros * m.cuadro;
+    let mut toques: U64 = 0;
+    while m.cpu.t < hasta {
+        if m.cpu.pc == 65535 {
+            if m.cpu.t < m.proxima { m.cpu.t = m.proxima; }
+            llama(mut m);
+        } else {
+            z80.paso(mut m.cpu, mut m.bus);
+        }
+        if m.bus.en_cola > 0 {
+            for k in 0..m.bus.en_cola {
+                let a = m.bus.cola[k & 3] >> 8;
+                if (a >= 39040 and a < 39055) or (a >= 47264 and a < 47279) { toques += 1; }
+                cartucho(mut m, a, m.bus.cola[k & 3] & 255);
+            }
+            m.bus.en_cola = 0;
+        }
+        if m.bus.hay {
+            m.bus.hay = false;
+            let p = m.bus.puerto & 255;
+            let v = m.bus.valor;
+            if p == 160 { m.bus.elegido = v & 15; }
+            if p == 161 {
+                let r = m.bus.elegido & 15;
+                // Los volúmenes a cero y los tonos que no cambian no son música.
+                if m.bus.ay[r] != v and r != 7 and v != 0 { toques += 1; }
+                m.bus.ay[r] = v;
+            }
+            if p == 124 or p == 192 { m.elige[p >> 7] = v; }
+            if p == 125 and m.elige[0] >> 4 == 2 and v & 16 != 0 { toques += 1; }
+            if p == 193 and m.elige[1] >> 4 == 11 and v & 32 != 0 { toques += 1; }
+            if p == 254 and m.largo == 16384 { cambia(mut m, 0, v); }
+        }
+    }
+    toques
+}
+
+/// Toca llamar a la música.
+fn llama(m: mut Kss) {
+    m.proxima += m.cuadro;
+    m.cpu.sp = 62334;
+    m.bus.ram[62334] = 255;
+    m.bus.ram[62335] = 255;
+    m.cpu.pc = m.toca;
+    if m.muestras.len() > 0 { m.bus.estado = adpcm.estado(ref m.muestras[0]); }
+}
 
 /// Deja en marcha una de las canciones del fichero.
 pub fn monta(d: ref List[U8], cual: U64, salida: U32) -> Kss effects { alloc } {
@@ -81,11 +162,18 @@ pub fn monta(d: ref List[U8], cual: U64, salida: U32) -> Kss effects { alloc } {
     // Hay programas que entran a media rutina y sacan de más: encima también está la salida.
     for i in 0..16 { b.ram[62334 + i] = 255; }
     c.pc = bytes.u16(ref d, 8);
+    let lleva: U32 = bytes.u8(ref d, 15);
+    let mut pac: List[Opll] = [];
+    let mut audio: List[Opl] = [];
+    let mut muestras: List[Adpcm] = [];
+    if lleva & 1 != 0 { pac.push(opll.nuevo(salida)); }
+    if lleva & 8 != 0 { audio.push(opl.nuevo(salida)); muestras.push(adpcm.nuevo(salida)); b.estado = 14; }
     let europeo = bytes.u8(ref d, 15) & 64 != 0;
     let reloj = 3579545.0;
     let cuadro: U64 = if europeo { 71591 } else { 59659 };
     Kss {
-        cpu: c, bus: b, ay: ay.nuevo(reloj / 2.0, salida, true, 0), scc: scc.nuevo(reloj, salida), proxima: cuadro, cuadro: cuadro,
+        cpu: c, bus: b, ay: ay.nuevo(reloj / 2.0, salida, true, 0), scc: scc.nuevo(reloj, salida), pac: pac, audio: audio, muestras: muestras, elige: [0, 0],
+        proxima: cuadro, cuadro: cuadro,
         toca: bytes.u16(ref d, 10), meta: 0.0, paso: reloj / salida.to_f64(), bancos: bancos, largo: largo, primero: bytes.u8(ref d, 12),
         cuantos: cuantos, debajo: debajo, puesto: [false, false],
     }
@@ -121,6 +209,9 @@ fn cartucho(m: mut Kss, a: U32, v: U8) {
 fn chips(m: mut Kss, sale: mut List[F32], desde: U64, n: U64) requires sale.len() >= (desde + n) * 2 "dos números por instante" {
     ay.suena(mut m.ay, mut sale, desde, n, 9000.0);
     scc.suena(mut m.scc, mut sale, desde, n, 5600.0);
+    if m.pac.len() > 0 { opl.mezcla(mut m.pac[0].chip, mut sale, desde, n, 0.7); }
+    if m.audio.len() > 0 { opl.mezcla(mut m.audio[0], mut sale, desde, n, 0.7); }
+    if m.muestras.len() > 0 { adpcm.mezcla(mut m.muestras[0], mut sale, desde, n, 9000.0); }
 }
 
 /// Suma `n` instantes de sonido a `sale`, estéreo.
@@ -134,13 +225,7 @@ pub fn rellena(m: mut Kss, sale: mut List[F32], n: U64) requires sale.len() >= n
             if m.cpu.pc == 65535 {
                 // Ha vuelto: espera a que toque otra vez.
                 if m.cpu.t < m.proxima { m.cpu.t = if m.proxima < hasta { m.proxima } else { hasta }; }
-                if m.cpu.t >= m.proxima {
-                    m.proxima += m.cuadro;
-                    m.cpu.sp = 62334;
-                    m.bus.ram[62334] = 255;
-                    m.bus.ram[62335] = 255;
-                    m.cpu.pc = m.toca;
-                }
+                if m.cpu.t >= m.proxima { llama(mut m); }
             } else {
                 z80.paso(mut m.cpu, mut m.bus);
             }
@@ -165,6 +250,18 @@ pub fn rellena(m: mut Kss, sale: mut List[F32], n: U64) requires sale.len() >= n
                     let r = m.bus.elegido & 15;
                     m.bus.ay[r] = v & mascara[r];
                     ay.escribe(mut m.ay, r, v & mascara[r]);
+                }
+                if p == 124 or p == 192 { m.elige[p >> 7] = v; }
+                if p == 125 and m.pac.len() > 0 {
+                    if i > hecho { chips(mut m, mut sale, hecho, i - hecho); hecho = i; }
+                    opll.escribe(mut m.pac[0], m.elige[0], v);
+                }
+                if p == 193 and m.audio.len() > 0 {
+                    if i > hecho { chips(mut m, mut sale, hecho, i - hecho); hecho = i; }
+                    let r = m.elige[1];
+                    // Es un OPL de los primeros: sin ondas que elegir.
+                    if r >= 32 and r < 224 { opl.escribe(mut m.audio[0], r, v); } else { adpcm.escribe(mut m.muestras[0], r, v); }
+                    m.bus.estado = adpcm.estado(ref m.muestras[0]);
                 }
                 if p == 254 and m.largo == 16384 { cambia(mut m, 0, v); }
             }

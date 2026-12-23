@@ -99,7 +99,7 @@ fn suerte(a: mut App, n: U64) -> U64 requires n > 0 "hay que elegir entre algo" 
 }
 
 /// Pone a sonar un fichero. `cual` es la canción de dentro; 999, la primera que diga el fichero.
-fn pon(a: mut App, leer: ref Key[FsRead], s: ref Sonido, db: ref Db, ruta: ref Text, cual: U64) effects { extern, alloc, fs.read, fs.write } {
+fn pon(a: mut App, leer: ref Key[FsRead], s: ref Sonido, db: ref Db, ruta: ref Text, cual: U64) effects { par, extern, alloc, fs.read, fs.write } {
     let _v = sdl.vaciar(ref s);
     a.sonando = [];
     a.actual = [];
@@ -128,7 +128,7 @@ fn pon(a: mut App, leer: ref Key[FsRead], s: ref Sonido, db: ref Db, ruta: ref T
 }
 
 /// Toca la elegida, y detrás de ella lo que hay en la lista.
-fn toca_elegida(a: mut App, leer: ref Key[FsRead], s: ref Sonido, db: ref Db) effects { extern, alloc, fs.read, fs.write } {
+fn toca_elegida(a: mut App, leer: ref Key[FsRead], s: ref Sonido, db: ref Db) effects { par, extern, alloc, fs.read, fs.write } {
     if a.fichas.len() == 0 { return (); }
     let mut cola: List[Text] = [];
     for f in a.fichas { cola.push(f.ruta.copy()); }
@@ -139,7 +139,7 @@ fn toca_elegida(a: mut App, leer: ref Key[FsRead], s: ref Sonido, db: ref Db) ef
     pon(mut a, ref leer, ref s, ref db, ref ruta, 999);
 }
 
-fn otra(a: mut App, leer: ref Key[FsRead], s: ref Sonido, db: ref Db, adelante: Bool) effects { extern, alloc, fs.read, fs.write } {
+fn otra(a: mut App, leer: ref Key[FsRead], s: ref Sonido, db: ref Db, adelante: Bool) effects { par, extern, alloc, fs.read, fs.write } {
     let n = a.cola.len();
     if n == 0 { return (); }
     if a.al_azar { a.va = suerte(mut a, n); } else { a.va = if adelante { (a.va + 1) % n } else { (a.va + n - 1) % n }; }
@@ -148,7 +148,7 @@ fn otra(a: mut App, leer: ref Key[FsRead], s: ref Sonido, db: ref Db, adelante: 
 }
 
 /// Cambia de canción dentro del mismo fichero.
-fn otra_de_dentro(a: mut App, leer: ref Key[FsRead], s: ref Sonido, db: ref Db, adelante: Bool) effects { extern, alloc, fs.read, fs.write } {
+fn otra_de_dentro(a: mut App, leer: ref Key[FsRead], s: ref Sonido, db: ref Db, adelante: Bool) effects { par, extern, alloc, fs.read, fs.write } {
     if a.sonando.len() == 0 or a.actual.len() == 0 { return (); }
     let n = a.sonando[0].c.canciones;
     if n < 2 { return (); }
@@ -157,7 +157,7 @@ fn otra_de_dentro(a: mut App, leer: ref Key[FsRead], s: ref Sonido, db: ref Db, 
     pon(mut a, ref leer, ref s, ref db, ref ruta, cual);
 }
 
-fn salta_a(a: mut App, s: ref Sonido, instante: I64) effects { extern, alloc } {
+fn salta_a(a: mut App, s: ref Sonido, instante: I64) effects { par, extern, alloc } {
     if a.sonando.len() == 0 { return (); }
     let _v = sdl.vaciar(ref s);
     tocador.salta(mut a.sonando[0], if instante < 0 { 0 } else { instante });
@@ -443,7 +443,7 @@ pub fn pon_volumen(a: mut App, s: ref Sonido, v: F32) effects { extern } {
     let _v = sdl.volumen(ref s, a.volumen * a.volumen);
 }
 
-fn pulsa(a: mut App, k: Tecla, mayus: Bool, control: Bool, leer: ref Key[FsRead], s: ref Sonido, db: ref Db, v: ref sdl.Ventana, al: I32) effects { extern, alloc, fs.read, fs.write } {
+fn pulsa(a: mut App, k: Tecla, mayus: Bool, control: Bool, leer: ref Key[FsRead], s: ref Sonido, db: ref Db, v: ref sdl.Ventana, al: I32) effects { par, extern, alloc, fs.read, fs.write } {
     let filas = filas_que_caben(al);
     let pagina: I64 = filas;
     match k {
@@ -488,14 +488,14 @@ fn pulsa(a: mut App, k: Tecla, mayus: Bool, control: Bool, leer: ref Key[FsRead]
     }
 }
 
-fn salto(a: mut App, s: ref Sonido, segundos: I64) effects { extern, alloc } {
+fn salto(a: mut App, s: ref Sonido, segundos: I64) effects { par, extern, alloc } {
     if a.sonando.len() == 0 { return (); }
     let quedan: I64 = sdl.pendientes(ref s);
     let pos: I64 = a.sonando[0].meta;
     salta_a(mut a, ref s, pos - quedan + segundos * 48000);
 }
 
-fn tiempo_en(a: mut App, s: ref Sonido, x: I32, an: I32) effects { extern, alloc } {
+fn tiempo_en(a: mut App, s: ref Sonido, x: I32, an: I32) effects { par, extern, alloc } {
     if a.sonando.len() == 0 { return (); }
     let dura: I64 = a.sonando[0].dura;
     let ancho = an - barra_x() - 74;
@@ -503,7 +503,7 @@ fn tiempo_en(a: mut App, s: ref Sonido, x: I32, an: I32) effects { extern, alloc
     if dura > 0 and ancho > 0 { salta_a(mut a, ref s, dura * dentro / ancho); }
 }
 
-fn clic(a: mut App, t: mut Letras, x: I32, y: I32, veces: I32, an: I32, al: I32, leer: ref Key[FsRead], s: ref Sonido, db: ref Db) effects { extern, alloc, fs.read, fs.write } {
+fn clic(a: mut App, t: mut Letras, x: I32, y: I32, veces: I32, an: I32, al: I32, leer: ref Key[FsRead], s: ref Sonido, db: ref Db) effects { par, extern, alloc, fs.read, fs.write } {
     if x < ancho_lista() {
         if y >= alto_lista() and y < al - 28 {
             let i = a.primera + ((y - alto_lista()) / alto_fila());
@@ -540,7 +540,7 @@ fn clic(a: mut App, t: mut Letras, x: I32, y: I32, veces: I32, an: I32, al: I32,
 }
 
 /// Hace lo que pide un evento.
-pub fn atiende(a: mut App, e: Evento, t: mut Letras, leer: ref Key[FsRead], s: ref Sonido, db: ref Db, v: ref sdl.Ventana, an: I32, al: I32) effects { extern, alloc, fs.read, fs.write } {
+pub fn atiende(a: mut App, e: Evento, t: mut Letras, leer: ref Key[FsRead], s: ref Sonido, db: ref Db, v: ref sdl.Ventana, an: I32, al: I32) effects { par, extern, alloc, fs.read, fs.write } {
     match e {
         Evento.Cerrar => { a.acaba = true; },
         Evento.Pulsa(k, mayus, control) => { pulsa(mut a, k.copy(), mayus, control, ref leer, ref s, ref db, ref v, al); },
@@ -575,7 +575,7 @@ pub fn atiende(a: mut App, e: Evento, t: mut Letras, leer: ref Key[FsRead], s: r
 }
 
 /// Llena la cola del sonido y pasa a la siguiente cuando acaba una.
-pub fn alimenta(a: mut App, leer: ref Key[FsRead], s: ref Sonido, db: ref Db) effects { extern, alloc, clock.read, fs.read, fs.write } {
+pub fn alimenta(a: mut App, leer: ref Key[FsRead], s: ref Sonido, db: ref Db) effects { par, extern, alloc, clock.read, fs.read, fs.write } {
     if a.sonando.len() == 0 or not a.en_marcha { return (); }
     if tocador_salta(ref a) {
         // Trabaja un rato y deja pintar.
@@ -598,7 +598,7 @@ pub fn alimenta(a: mut App, leer: ref Key[FsRead], s: ref Sonido, db: ref Db) ef
 }
 
 /// Apunta un poco más de lo que falta por mirar en la carpeta.
-pub fn mira(a: mut App, leer: ref Key[FsRead], db: ref Db) effects { extern, alloc, clock.read, fs.read, fs.write } {
+pub fn mira(a: mut App, leer: ref Key[FsRead], db: ref Db) effects { par, extern, alloc, clock.read, fs.read, fs.write } {
     if a.faltan.len() == 0 { return (); }
     let t0 = sdl.ahora();
     while a.faltan.len() > 0 and sdl.ahora() - t0 < 8 {
