@@ -66,6 +66,8 @@ pub type SynTracker {
     salida: F64,
     falta: F64,
     acabada: Bool,
+    /// El filtro del Amiga, encendido.
+    led: Bool,
 }
 
 /// ¿Es de SynTracker?
@@ -93,7 +95,7 @@ pub fn monta(d: ref List[U8], salida: U32) -> Option[SynTracker] effects { alloc
     let pistas: U64 = bytes.u16b(ref d, 18);
     let mut s = SynTracker {
         d: d.copy(), sonidos: 2580 + (pistas + 1) * 128, ondas: d.len(), posiciones: bytes.u16b(ref d, 16), posicion: 0, fila: 0,
-        velocidad: 6, tics: 0, salto: 999, voces: [], salida: salida.to_f64(), falta: 0.0, acabada: false,
+        velocidad: 6, tics: 0, salto: 999, voces: [], salida: salida.to_f64(), falta: 0.0, acabada: false, led: false,
     };
     for i in 0..128 { let _i = i; s.d.push(0); }
     for i in 0..4 { let _i = i; s.voces.push(vacia()); }
@@ -226,6 +228,7 @@ fn efecto(s: mut SynTracker, i: U64, que: I32, x: I32, a: U64, sin_ins: Bool, su
         if sin_ins { s.voces[i].fuerza = 63 * s.voces[i].tope / 64; }
         s.voces[i].baja = x * s.voces[i].tope / 64;
     }
+    if que == 70 { s.led = x != 0; }
     if que == 76 { s.voces[i].fuerza = x * s.voces[i].tope / 64; }
     if que == 77 { s.voces[i].mezcla_cada = x; }
     if que == 79 { if x > 0 { s.voces[i].cada = x; } s.voces[i].lleva = 0; }

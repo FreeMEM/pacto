@@ -75,6 +75,8 @@ pub type Synthesis {
     salida: F64,
     falta: F64,
     acabada: Bool,
+    /// El filtro del Amiga, encendido.
+    led: Bool,
 }
 
 /// Dónde empieza la canción: al principio, o detrás del programa que la toca.
@@ -183,7 +185,7 @@ pub fn monta(d: ref List[U8], cual: U64, salida: U32) -> Option[Synthesis] effec
         cuantos: ns, arpegios: sonidos + ns * 28, ondas: ondas, lugares: lugares, cuantos_lugares: nl, filas: filas, cuantas: nf + 64, huecos: huecos,
         periodos: tabla(), vistos: vistos, ultimo: bytes.u16b(ref d, f + 8), vuelve: bytes.u16b(ref d, f + 10),
         lugar: bytes.u16b(ref d, f + 6), fila: por, por_lugar: por, tic: cada, cada: cada, sin_mover: 0, voces: [],
-        salida: salida.to_f64(), falta: 0.0, acabada: false,
+        salida: salida.to_f64(), falta: 0.0, acabada: false, led: false,
     };
     for i in 0..4 { let _i = i; s.voces.push(calla()); }
     Some(s)
@@ -362,6 +364,7 @@ fn orden(s: mut Synthesis, i: U64, efecto: U64, dato: U64) requires i < s.voces.
     if efecto == 3 { s.voces[i].por_revuelve = dato; s.voces[i].revuelve = 1; }
     if efecto == 4 and dato > 0 and dato <= 64 { s.por_lugar = dato; }
     if efecto == 5 { s.sin_mover = dato; }
+    if efecto == 7 { s.led = dato == 0; }
     if efecto == 8 and dato > 0 and dato <= 16 { s.cada = dato; }
     if efecto == 9 { s.voces[i].sin_efecto = dato; }
     if efecto == 10 { s.voces[i].efecto = dato; }

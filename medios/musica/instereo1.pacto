@@ -67,6 +67,8 @@ pub type InStereo1 {
     salida: F64,
     falta: F64,
     acabada: Bool,
+    /// El filtro del Amiga, encendido.
+    led: Bool,
 }
 
 /// ¿Es de la primera versión de InStereo!?
@@ -136,7 +138,7 @@ pub fn monta(d: ref List[U8], cual: U64, salida: U32) -> Option[InStereo1] effec
         ondas: donde_ondas, posiciones: posiciones, cuantas: cuantas, filas: filas, cuantas_filas: cuantas_filas, sonidos: sonidos, largos: largos,
         huecos: d.len(), ultima: bytes.u16b(ref d, c + 8), vuelve: bytes.u16b(ref d, c + 10), vista: [], posicion: bytes.u16b(ref d, c + 6),
         fila: por_pista, por_pista: por_pista, velocidad: velocidad, tics: velocidad, voces: [], salida: salida.to_f64(), falta: 0.0,
-        acabada: false,
+        acabada: false, led: false,
     };
     for i in 0..2048 { let _i = i; s.d.push(0); }
     for i in 0..cuantas { let _i = i; s.vista.push(false); }
@@ -195,6 +197,7 @@ fn efecto(s: mut InStereo1, i: U64) requires i < s.voces.len() "hay cuatro voces
     if que == 5 { s.voces[i].espera = x; s.voces[i].va = 0; }
     if que == 6 { s.voces[i].va = x; }
     if que == 10 and x > 0 and x <= 64 { s.por_pista = x; }
+    if que == 14 { s.led = x == 0; }
     if que == 15 and x > 0 and x <= 16 { s.velocidad = x; }
 }
 

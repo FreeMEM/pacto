@@ -27,6 +27,8 @@ pub type Amiga {
     avisa_cia: Array[U32, 2],
     /// El ciclo en el que empieza la próxima pantalla.
     pantalla: F64,
+    /// El filtro de lo agudo, que va con la luz: encendido.
+    led: Bool,
 }
 
 /// Los ciclos por segundo del procesador.
@@ -40,7 +42,7 @@ pub fn nuevo() -> Amiga effects { alloc } {
     for i in 0..4 { let _i = i; voces.push(paula.nueva()); }
     Amiga {
         voces: voces, lc: [0, 0, 0, 0], len: [1, 1, 1, 1], vistas: [0, 0, 0, 0], dma: 512, deja: 24576, avisa: 0, cuenta: [65535, 65535, 65535, 65535],
-        mando: [0, 0, 0, 0], fin: [0.0, 0.0, 0.0, 0.0], deja_cia: [0, 0], avisa_cia: [0, 0], pantalla: 0.0,
+        mando: [0, 0, 0, 0], fin: [0.0, 0.0, 0.0, 0.0], deja_cia: [0, 0], avisa_cia: [0, 0], pantalla: 0.0, led: false,
     }
 }
 
@@ -117,6 +119,7 @@ pub fn escribe_cia(a: mut Amiga, cual: U64, r: U32, v: U32, t: U64) requires cua
         // Con el reloj parado y de una sola vez, escribir la parte alta lo pone en marcha.
         if r & 1 == 1 and a.mando[k] & 8 != 0 { a.mando[k] = a.mando[k] | 1; a.fin[k] = t.to_f64() + tarda(ref a, k); }
     }
+    if r == 0 and cual == 1 { a.led = v & 2 == 0; }
     if r == 13 { a.deja_cia[cual] = if v & 128 != 0 { a.deja_cia[cual] | (v & 31) } else { a.deja_cia[cual] & ~(v & 31) & 31 }; }
     if r == 14 or r == 15 {
         let k: U64 = cual * 2 + r - 14;
@@ -133,6 +136,7 @@ pub fn lee_cia(a: ref Amiga, cual: U64, r: U32, t: U64) -> U32 requires cual < 2
         let x: U32 = if a.fin[k] > 0.0 { ((a.fin[k] - t.to_f64()) / 10.0).to_i64() & 65535 } else { a.cuenta[k] };
         return if r & 1 == 0 { x & 255 } else { x >> 8 };
     }
+    if r == 0 and cual == 1 and a.led { return 253; }
     if r == 13 { return a.avisa_cia[cual]; }
     if r == 14 or r == 15 { return a.mando[cual * 2 + r - 14]; }
     255

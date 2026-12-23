@@ -77,6 +77,8 @@ pub type Fabrica {
     salida: F64,
     falta: F64,
     acabada: Bool,
+    /// El filtro del Amiga, encendido.
+    led: Bool,
 }
 
 /// ¿Es de Soundfactory?
@@ -136,7 +138,7 @@ pub fn monta(d: ref List[U8], cual: U64, salida: U32) -> Option[Fabrica] effects
     Some(Fabrica {
         d: todo, huecos: huecos, silencio: huecos + 1024, instrumentos: instrumentos, voces: voces, vivas: bytes.u8(ref d, 4 + cual),
         vueltas: 0, vistos: vistos, baja: false, crece: false, general: 0, general_resto: 0, general_paso: 0, llamadas: 0,
-        salida: salida.to_f64(), falta: 0.0, acabada: false,
+        salida: salida.to_f64(), falta: 0.0, acabada: false, led: false,
     })
 }
 
@@ -301,7 +303,7 @@ fn manda(f: mut Fabrica, i: U64, orden: I32) -> Bool effects { alloc } requires 
         paula.apaga(mut f.voces[i].chip);
         return false;
     }
-    if orden == 26 { let _filtro = coge(mut f, i); }
+    if orden == 26 { f.led = coge(mut f, i) != 0; }
     if orden == 27 {
         if coge(mut f, i) != f.llamadas {
             f.voces[i].pos -= 2;

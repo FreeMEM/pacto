@@ -87,6 +87,8 @@ pub type Estado {
     visto: List[Bool],
     /// Ya ha vuelto a un sitio por el que había pasado.
     acabada: Bool,
+    /// El filtro del Amiga, encendido.
+    led: Bool,
     /// Cuánto falta de este tic, y la fracción que se debe.
     quedan: U64,
     resto: F64,
@@ -118,7 +120,7 @@ pub fn nuevo(m: ref Modulo, salida: U32) -> Estado effects { alloc } {
     for i in 0..m.ordenes.len() * 256 { visto.push(false); let _i = i; }
     Estado {
         canales: canales, voces: v, orden: 0, fila: 0, tic: 0, velocidad: m.velocidad, tempo: m.tempo, global: 64, espera: 0,
-        salta_orden: -1, salta_fila: -1, vuelve_fila: -1, visto: visto, acabada: false, quedan: 0, resto: 0.0, recorta: false, salida: salida, ancho: 0.6,
+        salta_orden: -1, salta_fila: -1, vuelve_fila: -1, visto: visto, acabada: false, led: m.led, quedan: 0, resto: 0.0, recorta: false, salida: salida, ancho: 0.6,
         seno: [0, 24, 49, 74, 97, 120, 141, 161, 180, 197, 212, 224, 235, 244, 250, 253, 255, 253, 250, 244, 235, 224, 212, 197, 180, 161, 141, 120, 97, 74, 49, 24],
         periodos: periodos(), eco: eco.nuevo(ref m.eco, salida),
     }
@@ -588,6 +590,7 @@ fn empieza_fila(m: ref Modulo, e: mut Estado) {
         e.canales[i].d_vol = 0;
         let ef = e.canales[i].efecto;
         let x = e.canales[i].dato;
+        if ef == 14 and x < 16 and m.con_led { e.led = x & 1 == 0; }
         // Con EDx la nota espera a su tic.
         if not (ef == 14 and x >> 4 == 13 and x & 15 > 0) {
             toca(ref m, ref e.periodos, mut e.canales[i], mut e.voces[i]);

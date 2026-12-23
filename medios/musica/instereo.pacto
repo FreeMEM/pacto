@@ -69,6 +69,8 @@ pub type InStereo {
     tempo: F64,
     falta: F64,
     acabada: Bool,
+    /// El filtro del Amiga, encendido.
+    led: Bool,
 }
 
 /// ¿Es de InStereo! 2.0?
@@ -133,7 +135,7 @@ pub fn monta(d: ref List[U8], cual: U64, salida: U32) -> Option[InStereo] effect
         cuantas_muestras: cuantas_muestras, ondas: a + 8, cuantas_ondas: bytes.u32b(ref d, a + 4), sonidos: sonidos, largos: largos,
         ultima: bytes.u16b(ref d, c + 4), vuelve: bytes.u16b(ref d, c + 6), vista: [], posicion: primera - 1, fila: por_pista,
         por_pista: por_pista, velocidad: velocidad, tics: velocidad, voces: [], salida: salida.to_f64(),
-        tempo: if tempo < 10 or tempo > 1000 { 50.0 } else { tempo.to_f64() }, falta: 0.0, acabada: false,
+        tempo: if tempo < 10 or tempo > 1000 { 50.0 } else { tempo.to_f64() }, falta: 0.0, acabada: false, led: false,
     };
     for i in 0..cuantas { let _i = i; s.vista.push(false); }
     for i in 0..4 { let _i = i; s.voces.push(vacia()); }
@@ -232,6 +234,7 @@ fn efecto(s: mut InStereo, i: U64) requires i < s.voces.len() "hay cuatro voces"
     if que == 11 { s.posicion = x; s.fila = s.por_pista; }
     if que == 12 { s.voces[i].fuerza = if x > lleno { lleno } else { x }; }
     if que == 13 { s.fila = s.por_pista; }
+    if que == 14 { s.led = x == 0; }
     if que == 15 and x > 0 and x <= 16 { s.velocidad = x; }
 }
 

@@ -70,6 +70,8 @@ pub type Estudio {
     salida: F64,
     falta: F64,
     acabada: Bool,
+    /// El filtro del Amiga, encendido.
+    led: Bool,
 }
 
 /// ¿Es de Digital Sound Studio?
@@ -168,7 +170,7 @@ pub fn monta(d: ref List[U8], salida: U32) -> Option[Estudio] effects { alloc } 
         d: d.copy(), nombres: nombres(ref d), muestras: muestras, ordenes: ordenes, periodos: tabla(), vistas: vistas, orden: 0,
         fila: 0, desde_orden: 0, corta: false, vuelve: false, vuelve_a: 0, cada: if cada == 0 { 6 } else { cada }, tic: 0,
         tempo: if tempo < 28 { 125 } else { tempo }, quita: 0, repite: 0, arpegio: 3, voces: [], salida: salida.to_f64(), falta: 0.0,
-        acabada: false,
+        acabada: false, led: false,
     };
     e.tic = e.cada - 1;
     e.vistas[0] = true;
@@ -315,6 +317,7 @@ fn en_la_fila(e: mut Estudio, i: U64, con_nota: Bool) requires i < e.voces.len()
             if dato <= hay { e.desde_orden = dato - 2; e.corta = true; }
         }
     }
+    if efecto == 7 { e.led = dato != 0; }
     if efecto == 8 and dato > 0 { desliza(mut e, i, -dato, false); }
     if efecto == 9 and dato > 0 { desliza(mut e, i, dato, false); }
     if efecto == 10 { e.voces[i].a_saltos = dato > 0; }

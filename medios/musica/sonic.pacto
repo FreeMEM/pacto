@@ -99,6 +99,8 @@ pub type Sonic {
     salida: F64,
     falta: F64,
     acabada: Bool,
+    /// El filtro del Amiga, encendido.
+    led: Bool,
 }
 
 fn numero(d: ref List[U8], i: U64) -> U64 { let x: U64 = bytes.u32b(ref d, i); x }
@@ -283,7 +285,7 @@ pub fn monta(d: ref List[U8], cual: U64, salida: U32) -> Option[Sonic] effects {
                 d: datos, s: s, hueco: hueco, periodos: periodos(), seno: seno(), muestras: muestras, primera: primera, ultima: ultima,
                 vuelve: vuelve, orden: primera, fila: 0, filas: if filas == 0 { 1 } else { filas }, salta: true, vistos: vistos, tic: cada,
                 cada: cada, maestro: if version == 1 { 64 } else { 63 }, version: version, azar: 1987, tempo: if tempo < 11.0 { 50.0 } else { tempo }, voces: voces, salida: salida.to_f64(),
-                falta: 0.0, acabada: false,
+                falta: 0.0, acabada: false, led: false,
             })
         },
     }
@@ -446,6 +448,7 @@ fn ordena(x: mut Sonic, i: U64) requires i < x.voces.len() "hay cuatro voces" {
     if o == 11 { x.orden = dato; x.salta = true; }
     if o == 12 { x.voces[i].volumen = if dato > 64 { 64 } else { dato }; }
     if o == 13 and not x.salta { x.orden += 1; x.salta = true; }
+    if o == 14 { x.led = dato == 0; }
     if o == 15 and dato > 0 and dato <= 16 { x.cada = dato; }
 }
 

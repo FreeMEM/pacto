@@ -206,6 +206,8 @@ pub type Musicline {
     salida: F64,
     falta: F64,
     acabada: Bool,
+    /// El filtro del Amiga, encendido.
+    led: Bool,
 }
 
 /// ¿Es de Musicline Editor?
@@ -394,7 +396,7 @@ fn abre(d: ref List[U8], salida: U32) -> Musicline effects { alloc } {
     let mut s = Musicline {
         d: d.copy(), pistas: [], listas: [], largos: [], partes: [], arpegios: [], instrumentos: [0], muestras: [muestra_vacia()], vacio: d.len(),
         huecos: 0, periodos: [], ficha: 0, ocho: false, voces: [], general: 1024, ritmo: 125, velocidad: 6, swing: 0, parada: false,
-        salida: salida.to_f64(), falta: 0.0, acabada: false,
+        salida: salida.to_f64(), falta: 0.0, acabada: false, led: false,
     };
     let vacio = s.vacio;
     for i in 0..1536 { let _i = i; s.d.push(0); }
@@ -729,6 +731,7 @@ fn efecto_otro(s: mut Musicline, i: U64, que: I32, x: I32) requires i < s.voces.
         s.voces[i].uno = s.voces[i].uno | 64;
         s.voces[i].uno_mas = sin(s.voces[i].uno_mas, 1) | (if x != 0 { 1 } else { 0 });
     }
+    if que == 71 { s.led = x != 0; }
     if que == 72 and x != 0 { s.voces[i].corta = x; }
     if que == 73 and s.voces[i].ins_fila == 0 { s.voces[i].repite = 1; }
     if que == 74 and x != 0 { s.voces[i].otra = x; s.voces[i].arp = s.voces[i].arp | 8; }

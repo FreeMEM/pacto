@@ -107,6 +107,8 @@ pub type Aon {
     salida: F64,
     falta: F64,
     acabada: Bool,
+    /// El filtro del Amiga, encendido.
+    led: Bool,
 }
 
 /// Dónde empieza el trozo que se llama `nombre` y cuánto mide, sin salirse del fichero.
@@ -216,7 +218,7 @@ pub fn monta(d: ref List[U8], salida: U32) -> Option[Aon] effects { alloc } {
         d: datos, sonidos: sonidos, hueco: d.len(), periodos: periodos(), arpegios: arpegios[0], lista: lista[0], dibujos: dibujos[0],
         hay_dibujos: dibujos[1] / (256 * canales), ordenes: ordenes, vuelve: if vuelve < ordenes { vuelve } else { 0 }, orden: 0, fila: 0,
         vistos: vistos, corta: false, aplaza: 0, bucle: false, bucle_fila: 0, bucle_veces: 0, suave: false, entera: false, tic: 5, cada: 6, tempo: 125,
-        voces: voces, salida: salida.to_f64(), falta: 0.0, acabada: false,
+        voces: voces, salida: salida.to_f64(), falta: 0.0, acabada: false, led: false,
     })
 }
 
@@ -276,6 +278,7 @@ fn lee(x: mut Aon, i: U64, p: U64) requires i < x.voces.len() "la voz existe" {
     if orden == 13 and x.fila == 63 { x.fila = 62; }
     if orden == 16 { x.voces[i].espera = bajo; }
     if orden == 14 {
+        if alto == 0 { x.led = bajo == 0; }
         if alto == 12 { x.voces[i].espera = bajo; }
         if alto == 14 and x.aplaza < 0 { x.aplaza = bajo; }
         if alto == 6 and bajo > 0 and x.bucle_veces != 240 {

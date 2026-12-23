@@ -59,6 +59,8 @@ pub type Delta {
     salida: F64,
     falta: F64,
     acabada: Bool,
+    /// El filtro del Amiga, encendido.
+    led: Bool,
 }
 
 /// ¿Es de Delta Music 1?
@@ -83,7 +85,7 @@ pub fn monta(d: ref List[U8], salida: U32) -> Option[Delta] effects { alloc } {
     if not es(ref d) { return None; }
     let mut s = Delta {
         d: d.copy(), bloques: 0, cuantos: 0, fichas: [], fin: d.len(), velocidad: 6, voces: [], salida: salida.to_f64(), falta: 0.0,
-        acabada: false,
+        acabada: false, led: false,
     };
     // Detrás del fichero, un poco de silencio.
     for i in 0..4 { let _i = i; s.d.push(0); }
@@ -223,6 +225,7 @@ fn efecto(s: mut Delta, i: U64, ins: U64) requires i < s.voces.len() "hay cuatro
     if que == 2 { s.voces[i].corrido -= x; }
     if que == 3 { s.voces[i].corrido += x; }
     if que >= 5 and que <= 9 { let k: U64 = que - 5; pon(mut s, ins + 9 + k, x); }
+    if que == 4 { s.led = x == 0; }
     if que == 10 { pon(mut s, ins + 8, tope); }
     if que >= 11 and que <= 18 { let k: U64 = que - 11; pon(mut s, ins + 16 + k, x); }
     if que >= 19 and que <= 22 { let k: U64 = que - 19; pon(mut s, ins + 16 + k, x); pon(mut s, ins + 20 + k, x); }

@@ -1,5 +1,7 @@
 module medios.musica.cancion level 1
 
+use medios.maquinas.led
+use medios.maquinas.led.{Led}
 use medios.musica.mod
 use medios.musica.stm
 use medios.musica.mtm
@@ -83,6 +85,8 @@ pub type Cancion {
     cual: U64,
     /// Lo que hay que multiplicar para que todos los formatos suenen parecido de fuerte.
     fuerza: F32,
+    /// El filtro de lo agudo del Amiga.
+    led: Led,
     modulo: List[Modulo],
     con_xm: List[motor_xm.Estado],
     con_it: List[motor_it.Estado],
@@ -131,7 +135,7 @@ pub type Cancion {
 
 fn vacia(formato: Text, titulo: Text) -> Cancion {
     Cancion {
-        formato: formato, titulo: titulo, autor: "", nota: "", canciones: 1, numeros: [], cual: 0, fuerza: 1.0, modulo: [], con_xm: [], con_it: [], con_zx: [], con_kss: [], con_sam: [], con_ym: [], con_pt: [], con_stc: [], con_fxm: [], con_sqt: [], con_ftc: [], con_gtr: [], con_psm: [], con_c64: [], con_sap: [], con_midi: [], con_adlib: [], con_tfmx: [], con_ahx: [], con_fc: [], con_bp: [], con_puma: [], con_jam: [], con_quadra: [], con_dss: [], con_mug: [], con_sid2: [], con_aon: [], con_sonic: [], con_syn: [], con_fab: [], con_ctrl: [], con_jos: [], con_fol: [], con_synt: [], con_is: [], con_is1: [], con_voo: [], con_delta: [], con_ml: [], con_ftm: [], con_sndh: [], con_juego: [],
+        formato: formato, titulo: titulo, autor: "", nota: "", canciones: 1, numeros: [], cual: 0, fuerza: 1.0, led: led.nuevo(), modulo: [], con_xm: [], con_it: [], con_zx: [], con_kss: [], con_sam: [], con_ym: [], con_pt: [], con_stc: [], con_fxm: [], con_sqt: [], con_ftc: [], con_gtr: [], con_psm: [], con_c64: [], con_sap: [], con_midi: [], con_adlib: [], con_tfmx: [], con_ahx: [], con_fc: [], con_bp: [], con_puma: [], con_jam: [], con_quadra: [], con_dss: [], con_mug: [], con_sid2: [], con_aon: [], con_sonic: [], con_syn: [], con_fab: [], con_ctrl: [], con_jos: [], con_fol: [], con_synt: [], con_is: [], con_is1: [], con_voo: [], con_delta: [], con_ml: [], con_ftm: [], con_sndh: [], con_juego: [],
     }
 }
 
@@ -802,6 +806,23 @@ pub fn abre_con(d: ref List[U8], cual: U64, salida: U32, numeros: ref List[U64])
     }
 }
 
+/// Los instantes por segundo, si la canción tiene encendido el filtro del Amiga. Cero, si no.
+fn con_filtro(c: ref Cancion) -> F64 {
+    if c.con_xm.len() > 0 { return if c.con_xm[0].led { c.con_xm[0].salida.to_f64() } else { 0.0 }; }
+    if c.con_juego.len() > 0 { return if c.con_juego[0].bus.amiga[0].led { juegos_amiga.salida(ref c.con_juego[0]) } else { 0.0 }; }
+    if c.con_aon.len() > 0 { return if c.con_aon[0].led { c.con_aon[0].salida } else { 0.0 }; }
+    if c.con_sonic.len() > 0 { return if c.con_sonic[0].led { c.con_sonic[0].salida } else { 0.0 }; }
+    if c.con_dss.len() > 0 { return if c.con_dss[0].led { c.con_dss[0].salida } else { 0.0 }; }
+    if c.con_fab.len() > 0 { return if c.con_fab[0].led { c.con_fab[0].salida } else { 0.0 }; }
+    if c.con_syn.len() > 0 { return if c.con_syn[0].led { c.con_syn[0].salida } else { 0.0 }; }
+    if c.con_synt.len() > 0 { return if c.con_synt[0].led { c.con_synt[0].salida } else { 0.0 }; }
+    if c.con_is.len() > 0 { return if c.con_is[0].led { c.con_is[0].salida } else { 0.0 }; }
+    if c.con_is1.len() > 0 { return if c.con_is1[0].led { c.con_is1[0].salida } else { 0.0 }; }
+    if c.con_delta.len() > 0 { return if c.con_delta[0].led { c.con_delta[0].salida } else { 0.0 }; }
+    if c.con_ml.len() > 0 { return if c.con_ml[0].led { c.con_ml[0].salida } else { 0.0 }; }
+    0.0
+}
+
 /// Deja en `sale` los `n` instantes siguientes, estéreo, entre -32768 y 32767 salvo picos.
 pub fn rellena(c: mut Cancion, sale: mut List[F32], n: U64) effects { extern, alloc } requires sale.len() >= n * 2 "cada instante lleva dos números" {
     for i in 0..n * 2 { sale[i] = 0.0; }
@@ -848,6 +869,8 @@ pub fn rellena(c: mut Cancion, sale: mut List[F32], n: U64) effects { extern, al
     if c.con_sam.len() > 0 { sam.rellena(mut c.con_sam[0], mut sale, n); }
     if c.con_kss.len() > 0 { kss.rellena(mut c.con_kss[0], mut sale, n); }
     if c.con_zx.len() > 0 { zx.rellena(mut c.con_zx[0], mut sale, n); }
+    let filtro = con_filtro(ref c);
+    led.pasa(mut c.led, mut sale, n, filtro);
     for i in 0..n * 2 { sale[i] = sale[i] * c.fuerza; }
 }
 

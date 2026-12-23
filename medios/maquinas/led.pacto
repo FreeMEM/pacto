@@ -1,0 +1,45 @@
+module medios.maquinas.led level 1
+
+// El filtro del Amiga que se enciende a la vez que su luz: quita lo agudo a partir de unos 3090 hercios, para las cuatro voces
+// a la vez. Los números salen de su circuito: dos resistencias de 10 KΩ y condensadores de 6800 y 3900 pF.
+
+pub type Led {
+    /// Si estaba puesto en el trozo anterior.
+    puesto: Bool,
+    /// Lo último que entró y salió de cada oído: dos entradas y dos salidas.
+    antes: Array[F64, 8],
+}
+
+/// Sin estrenar.
+pub fn nuevo() -> Led { Led { puesto: false, antes: [0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0] } }
+
+/// Pasa por el filtro los `n` primeros instantes de `sale`. Con `salida` 0 está apagado y no toca nada.
+pub fn pasa(l: mut Led, sale: mut List[F32], n: U64, salida: F64) requires sale.len() >= n * 2 "dos números por instante" {
+    if salida < 8000.0 or n == 0 { l.puesto = false; return (); }
+    if not l.puesto {
+        // Al encenderse a mitad de una canción sigue desde donde iba, sin chasquido.
+        for i in 0..8 { let x: F64 = sale[i / 4].to_f64(); l.antes[i] = x; }
+        l.puesto = true;
+    }
+    // La tangente de pi por 3090.5 entre los instantes por segundo, con sus cuatro primeros términos.
+    let a = 3.14159265358979 * 3090.5 / salida;
+    let b = a * a;
+    let k = a * (1.0 + b * (1.0 / 3.0 + b * (2.0 / 15.0 + b * 17.0 / 315.0)));
+    let q = 0.6602;
+    let d = 1.0 / (1.0 + k / q + k * k);
+    let x0 = k * k * d;
+    let y1 = 2.0 * (k * k - 1.0) * d;
+    let y2 = (1.0 - k / q + k * k) * d;
+    for o in 0..2 {
+        let j = o * 4;
+        for i in 0..n {
+            let x: F64 = sale[i * 2 + o].to_f64();
+            let y = x0 * (x + 2.0 * l.antes[j] + l.antes[j + 1]) - y1 * l.antes[j + 2] - y2 * l.antes[j + 3];
+            l.antes[j + 1] = l.antes[j];
+            l.antes[j] = x;
+            l.antes[j + 3] = l.antes[j + 2];
+            l.antes[j + 2] = y;
+            sale[i * 2 + o] = y.to_f32();
+        }
+    }
+}
