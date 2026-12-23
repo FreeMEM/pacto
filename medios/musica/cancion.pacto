@@ -26,6 +26,7 @@ use medios.musica.fxm
 use medios.musica.sqt
 use medios.musica.ftc
 use medios.musica.gtr
+use medios.musica.psm
 use medios.musica.st11
 use medios.musica.c64
 use medios.musica.sap
@@ -62,6 +63,7 @@ pub type Cancion {
     con_sqt: List[sqt.Tocada],
     con_ftc: List[ftc.Tocada],
     con_gtr: List[gtr.Tocada],
+    con_psm: List[psm.Tocada],
     con_c64: List[c64.Maquina],
     con_sap: List[sap.Maquina],
     con_midi: List[midi.Partitura],
@@ -74,7 +76,7 @@ pub type Cancion {
 
 fn vacia(formato: Text, titulo: Text) -> Cancion {
     Cancion {
-        formato: formato, titulo: titulo, autor: "", nota: "", canciones: 1, cual: 0, fuerza: 1.0, modulo: [], con_xm: [], con_it: [], con_zx: [], con_kss: [], con_ym: [], con_pt: [], con_stc: [], con_fxm: [], con_sqt: [], con_ftc: [], con_gtr: [], con_c64: [], con_sap: [], con_midi: [], con_adlib: [], con_tfmx: [], con_ahx: [], con_fc: [], con_sndh: [],
+        formato: formato, titulo: titulo, autor: "", nota: "", canciones: 1, cual: 0, fuerza: 1.0, modulo: [], con_xm: [], con_it: [], con_zx: [], con_kss: [], con_ym: [], con_pt: [], con_stc: [], con_fxm: [], con_sqt: [], con_ftc: [], con_gtr: [], con_psm: [], con_c64: [], con_sap: [], con_midi: [], con_adlib: [], con_tfmx: [], con_ahx: [], con_fc: [], con_sndh: [],
     }
 }
 
@@ -141,6 +143,12 @@ fn abre_gtr(d: ref List[U8], salida: U32) -> Cancion effects { alloc } {
 fn abre_sqt(d: ref List[U8], salida: U32) -> Cancion effects { alloc } {
     let mut c = vacia("SQT", "");
     c.con_sqt.push(sqt.leer(ref d, salida));
+    c
+}
+
+fn abre_psm(d: ref List[U8], salida: U32) -> Cancion effects { alloc } {
+    let mut c = vacia("PSM", "");
+    c.con_psm.push(psm.leer(ref d, salida));
     c
 }
 
@@ -328,6 +336,7 @@ pub fn abre(d: ref List[U8], cual: U64, salida: U32) -> Option[Cancion] effects 
         Some(p) => { return Some(de_pt(p)); },
         None => {},
     }
+    if psm.es(ref d) { return Some(abre_psm(ref d, salida)); }
     if gtr.es(ref d) { return Some(abre_gtr(ref d, salida)); }
     if st11.es(ref d) {
         let como_stc = st11.a_stc(ref d);
@@ -364,6 +373,7 @@ pub fn rellena(c: mut Cancion, sale: mut List[F32], n: U64) effects { extern, al
     if c.con_sqt.len() > 0 { sqt.rellena(mut c.con_sqt[0], mut sale, n); }
     if c.con_ftc.len() > 0 { ftc.rellena(mut c.con_ftc[0], mut sale, n); }
     if c.con_gtr.len() > 0 { gtr.rellena(mut c.con_gtr[0], mut sale, n); }
+    if c.con_psm.len() > 0 { psm.rellena(mut c.con_psm[0], mut sale, n); }
     if c.con_ym.len() > 0 { ym.rellena(mut c.con_ym[0], mut sale, n); }
     if c.con_kss.len() > 0 { kss.rellena(mut c.con_kss[0], mut sale, n); }
     if c.con_zx.len() > 0 { zx.rellena(mut c.con_zx[0], mut sale, n); }
@@ -410,6 +420,7 @@ pub fn asoma(c: ref Cancion, sale: mut List[F32], donde: U64) effects { extern }
     for p in c.con_sqt { for i in 0..3 { sale[donde + i] = p.ay.ve[i]; } }
     for p in c.con_ftc { for i in 0..3 { sale[donde + i] = p.ay.ve[i]; } }
     for p in c.con_gtr { for i in 0..3 { sale[donde + i] = p.ay.ve[i]; } }
+    for p in c.con_psm { for i in 0..3 { sale[donde + i] = p.ay.ve[i]; } }
     for p in c.con_pt { for i in 0..3 { sale[donde + i] = p.ay.ve[i]; } }
     for g in c.con_ym { for i in 0..3 { sale[donde + i] = g.ay.ve[i]; } }
     for m in c.con_kss {
@@ -437,6 +448,7 @@ pub fn acabada(c: ref Cancion) -> Bool {
     for p in c.con_sqt { if p.acabada { return true; } }
     for p in c.con_ftc { if p.acabada { return true; } }
     for p in c.con_gtr { if p.acabada { return true; } }
+    for p in c.con_psm { if p.acabada { return true; } }
     for p in c.con_pt { if p.acabada { return true; } }
     for g in c.con_ym { if g.acabada { return true; } }
     false
@@ -452,6 +464,7 @@ pub fn avanza(c: mut Cancion, borrador: mut List[F32], n: U64) effects { extern,
     if c.con_sqt.len() > 0 { let _s = sqt.avanza(mut c.con_sqt[0], n); return (); }
     if c.con_ftc.len() > 0 { let _s = ftc.avanza(mut c.con_ftc[0], n); return (); }
     if c.con_gtr.len() > 0 { let _s = gtr.avanza(mut c.con_gtr[0], n); return (); }
+    if c.con_psm.len() > 0 { let _s = psm.avanza(mut c.con_psm[0], n); return (); }
     if c.con_pt.len() > 0 { let _c = pt.avanza(mut c.con_pt[0], n); return (); }
     rellena(mut c, mut borrador, n);
 }
@@ -484,6 +497,7 @@ pub fn segundos(d: ref List[U8], cual: U64) -> U64 effects { par, extern, alloc 
             if c.con_sqt.len() > 0 { n = sqt.avanza(mut c.con_sqt[0], tope); }
             if c.con_ftc.len() > 0 { n = ftc.avanza(mut c.con_ftc[0], tope); }
             if c.con_gtr.len() > 0 { n = gtr.avanza(mut c.con_gtr[0], tope); }
+            if c.con_psm.len() > 0 { n = psm.avanza(mut c.con_psm[0], tope); }
             if c.con_pt.len() > 0 { n = pt.avanza(mut c.con_pt[0], tope); }
             if c.con_tfmx.len() > 0 { n = tfmx.dura(mut c.con_tfmx[0], tope); if n >= tope { n = 0; } }
             if c.con_fc.len() > 0 { n = fc.dura(mut c.con_fc[0], tope); if n >= tope { n = 0; } }
