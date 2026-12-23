@@ -1,0 +1,464 @@
+module medios.musica.follin level 1
+
+use medios.bytes
+use medios.maquinas.paula
+
+// Follin Player II, de Tim Follin y Mike D. para el Amiga: Ghouls'n Ghosts, Sly Spy, Puzznic. Es un trozo de la memoria del
+// juego, con las direcciones que tenía allí. Cada voz lee sus órdenes una detrás de otra, con saltos, vueltas y trozos que
+// se llaman; los cuatro primeros instrumentos son ondas cuadradas que se van ensanchando y estrechando.
+
+type Voz {
+    chip: paula.Voz,
+    viva: Bool,
+    vuelta: Bool,
+    encendida: Bool,
+    /// Por dónde va, dónde empezaba el trozo que lee, y los sitios a los que volver, con su principio.
+    va: U64,
+    inicio: U64,
+    vueltas: List[U64],
+    repite: I32,
+    desde: U64,
+    /// El instrumento y lo que hay que hacer con él al acabar la nota.
+    cual: U64,
+    ins: U64,
+    marcas: I32,
+    cambia: Bool,
+    fija: I32,
+    quedan: I32,
+    sin_subir: Bool,
+    sube: I32,
+    nota: I32,
+    periodo: I32,
+    /// La onda cuadrada: cada cuánto cambia, por dónde va y hacia dónde.
+    ancho_cada: I32,
+    ancho_falta: I32,
+    ancho: U64,
+    ancho_baja: Bool,
+    /// El volumen: 0 sube, 1 baja, 2 se queda.
+    envuelve: Bool,
+    fase_uno: I32,
+    fuerza_uno: I32,
+    fase: I32,
+    cuenta: I32,
+    fuerza: I32,
+    paso: I32,
+    sube_cada: I32,
+    baja_cada: I32,
+    suelo: I32,
+    /// Lo que resbala o tiembla el periodo.
+    tiembla: I32,
+    tiembla_falta: I32,
+    tiembla_paso: I32,
+    tiembla_cada: I32,
+    tiembla_gira: I32,
+    tiembla_uno: Bool,
+    arriba: Bool,
+    /// El trino: dos tiempos y los semitonos que salta.
+    trino_uno: I32,
+    trino_dos: I32,
+    trino_falta: I32,
+    trino: I32,
+    /// Ir de una nota a otra pasando por las de en medio.
+    resbala: I32,
+    meta: I32,
+}
+
+pub type Follin {
+    d: List[U8],
+    /// La dirección que tenía en el juego el primer octeto, y dónde está la tabla de instrumentos.
+    base: U64,
+    tabla: U64,
+    voces: List[Voz],
+    salida: F64,
+    falta: F64,
+    acabada: Bool,
+}
+
+/// Dónde empiezan las tablas. Cero si no es de este formato.
+fn tablas(d: ref List[U8]) -> U64 {
+    if d.len() < 1200 { return 0; }
+    // O seis saltos al programa del juego, o las tablas a secas, a veces con una cabecera de 28 octetos.
+    let mut saltos: U64 = 0;
+    for i in 0..6 { if bytes.u16b(ref d, i * 6) == 20217 { saltos += 1; } }
+    let a: U64 = if saltos == 6 { 1072 } else { if bytes.u16b(ref d, 0) == 24602 { 28 } else { 0 } };
+    let marca = bytes.u16b(ref d, a);
+    if marca != 4112 and marca != 4114 { return 0; }
+    // La canción cero es un silencio, igual en las cuatro voces.
+    let uno = bytes.u32b(ref d, a + 6);
+    for i in 1..4 { if bytes.u32b(ref d, a + 6 + i * 4) != uno { return 0; } }
+    a + 2
+}
+
+/// La dirección que tenía el primer octeto. El silencio se reconoce por lo que dice, y así se sabe dónde estaba.
+fn origen(d: ref List[U8], t: U64) -> Option[U64] {
+    if t == 1074 { return Some(bytes.u32b(ref d, 2)); }
+    let mut i = t;
+    while i + 6 <= d.len() {
+        if d[i] == 129 {
+            if bytes.u32b(ref d, i) == 2164535810 and bytes.u16b(ref d, i + 4) == 36608 {
+                let suya: U64 = bytes.u32b(ref d, t + 4);
+                if suya < i { return None; }
+                return Some(suya - i);
+            }
+        }
+        i += 2;
+    }
+    None
+}
+
+/// ¿Es de Follin Player II?
+pub fn es(d: ref List[U8]) -> Bool {
+    let t = tablas(ref d);
+    if t == 0 { return false; }
+    match origen(ref d, t) { None => false, Some(_) => true, }
+}
+
+/// Pasa una dirección del juego a su sitio en el fichero. Lo que queda fuera da un sitio más allá del final.
+fn sitio(d: ref List[U8], base: U64, a: U64) -> U64 { if a < base { d.len() } else { a - base } }
+
+/// Las canciones que trae: las distintas de las quince que caben, sin las que solo callan.
+pub fn canciones(d: ref List[U8]) -> List[U64] effects { alloc } {
+    let mut l: List[U64] = [];
+    let t = tablas(ref d);
+    if t == 0 { return l; }
+    let base = match origen(ref d, t) { None => 0, Some(b) => b, };
+    for i in 1..16 {
+        let mut nueva = true;
+        for k in l {
+            let mut igual = true;
+            for v in 0..4 { if bytes.u32b(ref d, t + 4 + i * 16 + v * 4) != bytes.u32b(ref d, t + 4 + k * 16 + v * 4) { igual = false; } }
+            if igual { nueva = false; }
+        }
+        let mut suena = false;
+        for v in 0..4 {
+            let hay: U64 = bytes.u8(ref d, t + 324 + i);
+            let a = sitio(ref d, base, bytes.u32b(ref d, t + 4 + i * 16 + v * 4));
+            if v < hay and a < d.len() { if d[a] != 143 { suena = true; } }
+        }
+        if nueva and suena { l.push(i); }
+    }
+    l
+}
+
+fn nueva() -> Voz {
+    Voz {
+        chip: paula.nueva(), viva: false, vuelta: true, encendida: false, va: 0, inicio: 0, vueltas: [], repite: 0, desde: 0, cual: 0, ins: 0,
+        marcas: 0, cambia: false, fija: 0, quedan: 1, sin_subir: false, sube: 0, nota: 0, periodo: 0, ancho_cada: 0, ancho_falta: 0,
+        ancho: 0, ancho_baja: false, envuelve: false, fase_uno: 0, fuerza_uno: 0, fase: 0, cuenta: 0, fuerza: 0, paso: 0, sube_cada: 0,
+        baja_cada: 0, suelo: 0, tiembla: 0, tiembla_falta: 0, tiembla_paso: 0, tiembla_cada: 0, tiembla_gira: 0, tiembla_uno: false,
+        arriba: false, trino_uno: 0, trino_dos: 0, trino_falta: 0, trino: 0, resbala: 0, meta: 0,
+    }
+}
+
+/// Prepara la canción que está en el sitio `cual` de la tabla, para sonar a `salida` instantes por segundo.
+pub fn monta(d: ref List[U8], cual: U64, salida: U32) -> Option[Follin] effects { alloc } {
+    let t = tablas(ref d);
+    if t == 0 or cual > 15 { return None; }
+    let base = match origen(ref d, t) { None => { return None; }, Some(b) => b, };
+    let mut f = Follin {
+        d: d.copy(), base: base, tabla: sitio(ref d, base, bytes.u32b(ref d, t + 260 + cual * 4)), voces: [], salida: salida.to_f64(), falta: 0.0,
+        acabada: false,
+    };
+    let hay: U64 = bytes.u8(ref d, t + 324 + cual);
+    for v in 0..4 {
+        let mut z = nueva();
+        if v < hay {
+            z.va = sitio(ref d, base, bytes.u32b(ref d, t + 4 + cual * 16 + v * 4));
+            z.inicio = z.va;
+            z.viva = true;
+            z.vuelta = false;
+        }
+        f.voces.push(z);
+        // Las ondas empiezan vacías.
+        let a = instrumento(ref f, v);
+        if bytes.u16b(ref f.d, a + 2) == 24602 {
+            let n: U64 = bytes.u16b(ref f.d, a) * 2;
+            for i in a + 50..a + 50 + n { if i < f.d.len() { f.d[i] = 0; } }
+        }
+    }
+    Some(f)
+}
+
+/// La ficha de un instrumento: lo que mide, 48 octetos que no se usan, y su sonido.
+fn instrumento(f: ref Follin, k: U64) -> U64 { sitio(ref f.d, f.base, bytes.u32b(ref f.d, f.tabla + k * 4)) }
+
+fn periodo_de(nota: I32) -> I32 {
+    let p: Array[I32, 97] = [
+        3822, 3608, 3405, 3214, 3034, 2863, 2703, 2551, 2408, 2273, 2145, 2025, 1911, 1804, 1703, 1607, 1517, 1432, 1351, 1276, 1204, 1136, 1073,
+        1012, 956, 902, 851, 804, 758, 716, 676, 638, 602, 568, 536, 506, 478, 451, 426, 402, 379, 358, 338, 319, 301, 284, 268, 253, 239, 225,
+        213, 201, 190, 179, 169, 159, 150, 142, 134, 127, 119, 113, 106, 100, 95, 89, 84, 80, 75, 71, 67, 63, 60, 56, 53, 50, 47, 45, 42, 40, 38,
+        36, 34, 32, 30, 28, 27, 25, 24, 22, 21, 20, 19, 18, 17, 16, 8,
+    ];
+    let k: U64 = nota & 127;
+    if k < 97 { p[k] } else { 8 }
+}
+
+/// El octeto que toca de las órdenes de una voz.
+fn come(f: mut Follin, i: U64) -> I32 requires i < f.voces.len() "hay cuatro voces" {
+    let a = f.voces[i].va;
+    f.voces[i].va = a + 1;
+    bytes.u8(ref f.d, a)
+}
+
+/// Una dirección de las órdenes, que siempre está en un sitio par.
+fn adonde(f: mut Follin, i: U64) -> U64 requires i < f.voces.len() "hay cuatro voces" {
+    let a = f.voces[i].va + (f.voces[i].va & 1);
+    f.voces[i].va = a + 4;
+    sitio(ref f.d, f.base, bytes.u32b(ref f.d, a))
+}
+
+fn para(v: mut Voz) {
+    v.viva = false;
+    v.vuelta = true;
+    v.encendida = false;
+    paula.apaga(mut v.chip);
+}
+
+/// Pone lo que se va a oír: el sonido de un instrumento, entero y dando vueltas.
+fn pone(f: mut Follin, i: U64, a: U64) requires i < f.voces.len() "hay cuatro voces" {
+    f.voces[i].chip.luego = a + 50;
+    f.voces[i].chip.luego_largo = bytes.u16b(ref f.d, a) * 2;
+    if not f.voces[i].encendida { paula.enciende(mut f.voces[i].chip); }
+    f.voces[i].encendida = true;
+}
+
+/// Lee órdenes hasta la próxima nota.
+fn lee(f: mut Follin, i: U64) effects { alloc } requires i < f.voces.len() "hay cuatro voces" {
+    let mut cuantas = 0;
+    while cuantas < 512 and f.voces[i].viva {
+        cuantas += 1;
+        if f.voces[i].va >= f.d.len() { para(mut f.voces[i]); return (); }
+        let x = come(mut f, i);
+        if x > 0 and x < 128 { nota(mut f, i, x); return (); }
+        manda(mut f, i, x & 127);
+    }
+    // Un trozo que solo da vueltas sin tocar nada no acabaría nunca.
+    if cuantas >= 512 { para(mut f.voces[i]); }
+}
+
+fn manda(f: mut Follin, i: U64, x: I32) effects { alloc } requires i < f.voces.len() "hay cuatro voces" {
+    if x == 1 {
+        let k: U64 = come(mut f, i);
+        f.voces[i].cual = k;
+        f.voces[i].ins = instrumento(ref f, k);
+    }
+    if x == 2 {
+        let a = adonde(mut f, i);
+        // Los que se llaman a sí mismos lo que quieren es volver a empezar.
+        if a >= f.voces[i].inicio and a < f.voces[i].va { salta(mut f, i, a); } else {
+            if f.voces[i].vueltas.len() >= 32 { para(mut f.voces[i]); return (); }
+            let vuelve = f.voces[i].va;
+            let suyo = f.voces[i].inicio;
+            f.voces[i].vueltas.push(vuelve);
+            f.voces[i].vueltas.push(suyo);
+            f.voces[i].va = a;
+            f.voces[i].inicio = a;
+        }
+    }
+    if x == 3 {
+        let n = f.voces[i].vueltas.len();
+        if n < 2 { para(mut f.voces[i]); return (); }
+        f.voces[i].inicio = f.voces[i].vueltas[n - 1];
+        f.voces[i].va = f.voces[i].vueltas[n - 2];
+        let _a = f.voces[i].vueltas.pop();
+        let _b = f.voces[i].vueltas.pop();
+    }
+    if x == 4 { f.voces[i].repite = come(mut f, i); f.voces[i].desde = f.voces[i].va; }
+    if x == 5 {
+        f.voces[i].repite = (f.voces[i].repite - 1) & 255;
+        if f.voces[i].repite != 0 { f.voces[i].va = f.voces[i].desde; }
+    }
+    if x == 6 {
+        let a = come(mut f, i);
+        let b = come(mut f, i);
+        f.voces[i].fuerza_uno = (a >> 4) * 4;
+        f.voces[i].suelo = (a & 15) * 4;
+        f.voces[i].sube_cada = b >> 4;
+        f.voces[i].baja_cada = b & 15;
+        f.voces[i].fase_uno = come(mut f, i);
+    }
+    if x == 7 { f.voces[i].resbala = come(mut f, i); }
+    if x == 8 {
+        f.voces[i].trino = come(mut f, i);
+        f.voces[i].trino_uno = come(mut f, i);
+        f.voces[i].trino_dos = come(mut f, i);
+    }
+    if x == 9 {
+        f.voces[i].tiembla = come(mut f, i);
+        f.voces[i].tiembla_paso = come(mut f, i);
+        f.voces[i].tiembla_cada = come(mut f, i);
+        f.voces[i].tiembla_uno = come(mut f, i) != 0;
+    }
+    if x == 10 { f.voces[i].sube = come(mut f, i); }
+    if x == 11 { f.voces[i].fija = come(mut f, i); }
+    if x == 12 { f.voces[i].envuelve = come(mut f, i) != 0; }
+    if x == 13 { f.voces[i].marcas = come(mut f, i); }
+    if x == 14 {
+        // Aquí quería dibujar la onda, pero escribía en otro sitio: por eso empieza vacía y se va llenando.
+        let c = come(mut f, i);
+        f.voces[i].ancho_cada = c;
+        f.voces[i].ancho_falta = c;
+        f.voces[i].ancho_baja = false;
+        f.voces[i].ancho = 7;
+    }
+    if x == 15 { para(mut f.voces[i]); }
+    if x == 16 { f.voces[i].paso = come(mut f, i); }
+    if x == 17 { f.voces[i].sin_subir = true; }
+    if x == 18 { let a = adonde(mut f, i); salta(mut f, i, a); }
+    // Las órdenes solo llegan hasta aquí: lo demás no es música.
+    if x > 18 { para(mut f.voces[i]); }
+}
+
+/// Sigue en otro sitio. Si es hacia atrás, la voz ha dado la vuelta.
+fn salta(f: mut Follin, i: U64, a: U64) requires i < f.voces.len() "hay cuatro voces" {
+    if a < f.voces[i].va { f.voces[i].vuelta = true; }
+    if a < f.voces[i].inicio or a > f.voces[i].va { f.voces[i].inicio = a; }
+    f.voces[i].va = a;
+}
+
+fn nota(f: mut Follin, i: U64, x: I32) requires i < f.voces.len() "hay cuatro voces" {
+    let n = (x + (if f.voces[i].sin_subir { 0 } else { f.voces[i].sube })) & 255;
+    f.voces[i].sin_subir = false;
+    if f.voces[i].resbala != 0 { f.voces[i].meta = n; } else { f.voces[i].nota = n; }
+    f.voces[i].periodo = periodo_de(f.voces[i].nota);
+    let a = f.voces[i].ins;
+    if a > 0 {
+        pone(mut f, i, a);
+        if f.voces[i].marcas & 64 > 0 { f.voces[i].cambia = true; }
+    }
+    let dura = if f.voces[i].fija > 0 { f.voces[i].fija } else { come(mut f, i) };
+    f.voces[i].quedan = dura;
+    f.voces[i].trino_falta = f.voces[i].trino_uno;
+    f.voces[i].arriba = false;
+    if f.voces[i].tiembla != 0 {
+        f.voces[i].tiembla_falta = f.voces[i].tiembla;
+        f.voces[i].tiembla_gira = f.voces[i].tiembla_cada;
+        f.voces[i].arriba = f.voces[i].tiembla_uno;
+    }
+    if f.voces[i].envuelve {
+        f.voces[i].fase = f.voces[i].fase_uno;
+        f.voces[i].cuenta = if f.voces[i].fase == 0 { f.voces[i].sube_cada } else { f.voces[i].baja_cada };
+        f.voces[i].fuerza = f.voces[i].fuerza_uno;
+    }
+    f.voces[i].chip.periodo = f.voces[i].periodo;
+}
+
+/// La onda cuadrada: cada poco, un octeto pasa de abajo a arriba o al revés.
+fn ensancha(f: mut Follin, i: U64) requires i < f.voces.len() "hay cuatro voces" {
+    f.voces[i].ancho_falta = (f.voces[i].ancho_falta - 1) & 255;
+    if f.voces[i].ancho_falta != 0 { return (); }
+    f.voces[i].ancho_falta = f.voces[i].ancho_cada;
+    let baja = f.voces[i].ancho_baja;
+    let k = if baja and f.voces[i].ancho > 0 { f.voces[i].ancho - 1 } else { f.voces[i].ancho + 1 };
+    if baja and k <= 4 { f.voces[i].ancho_baja = false; }
+    if not baja and k >= 30 { f.voces[i].ancho_baja = true; }
+    f.voces[i].ancho = k;
+    let a = f.voces[i].ins + 50 + k;
+    if f.voces[i].ins > 0 and a < f.d.len() { f.d[a] = if baja { 0 } else { 128 }; }
+}
+
+fn envuelve(v: mut Voz) {
+    if v.fase == 0 or v.fase == 1 {
+        v.cuenta -= 1;
+        if v.cuenta < 0 {
+            if v.fase == 0 {
+                v.cuenta = v.sube_cada;
+                v.fuerza += v.paso;
+                if v.fuerza >= 63 { v.fuerza = 63; v.fase = 1; v.cuenta = v.baja_cada; }
+            } else {
+                v.cuenta = v.baja_cada;
+                if v.fuerza == v.suelo { v.fase = 2; } else {
+                    v.fuerza -= v.paso;
+                    if v.fuerza < 0 { v.fuerza = 0; v.fase = 2; }
+                }
+            }
+        }
+    }
+    v.chip.volumen = if v.fuerza > 64 { 64 } else { v.fuerza };
+}
+
+/// El tono de este tic: el temblor, y mientras no empiece, el trino.
+fn afina(v: mut Voz) {
+    let mut toca = false;
+    if v.tiembla != 0 {
+        if v.tiembla_falta > 0 { v.tiembla_falta -= 1; }
+        toca = v.tiembla_falta == 0;
+    }
+    if toca {
+        v.periodo = (v.periodo + (if v.arriba { v.tiembla_paso } else { 0 - v.tiembla_paso })) & 65535;
+        v.tiembla_gira = (v.tiembla_gira - 1) & 255;
+        if v.tiembla_gira == 0 and v.tiembla_cada != 0 {
+            v.tiembla_gira = (v.tiembla_cada * 2) & 255;
+            v.arriba = not v.arriba;
+        }
+    } else {
+        if v.trino_falta > 0 {
+            v.trino_falta -= 1;
+            if v.trino_falta == 0 {
+                v.arriba = not v.arriba;
+                v.nota = (v.nota + (if v.arriba { v.trino } else { 0 - v.trino })) & 255;
+                v.trino_falta = if v.arriba { v.trino_uno } else { v.trino_dos };
+                v.periodo = periodo_de(v.nota);
+                v.chip.periodo = v.periodo;
+                return ();
+            }
+        }
+    }
+    if v.resbala != 0 and v.nota != v.meta {
+        if v.nota < v.meta {
+            v.nota += v.resbala;
+            if v.nota > v.meta { v.nota = v.meta; }
+        } else {
+            v.nota -= v.resbala;
+            if v.nota < v.meta { v.nota = v.meta; }
+        }
+        v.periodo = periodo_de(v.nota);
+    }
+    v.chip.periodo = if v.periodo == 0 { 65535 } else { v.periodo };
+}
+
+fn paso(f: mut Follin) effects { alloc } {
+    f.falta += f.salida / 50.0;
+    let mut quedan = false;
+    for i in 0..4 {
+        if f.voces[i].cambia {
+            f.voces[i].cambia = false;
+            let k: U64 = f.voces[i].marcas & 63;
+            let a = instrumento(ref f, k);
+            pone(mut f, i, a);
+        }
+        if f.voces[i].viva {
+            if f.voces[i].cual < 4 { ensancha(mut f, i); }
+            envuelve(mut f.voces[i]);
+            afina(mut f.voces[i]);
+            f.voces[i].quedan = (f.voces[i].quedan - 1) & 255;
+            if f.voces[i].quedan == 1 and f.voces[i].marcas & 128 > 0 { f.voces[i].encendida = false; paula.apaga(mut f.voces[i].chip); }
+            if f.voces[i].quedan == 0 { lee(mut f, i); }
+        }
+        if not f.voces[i].vuelta { quedan = true; }
+    }
+    if not quedan { f.acabada = true; }
+}
+
+/// Suma `n` instantes de música a `sale`.
+pub fn rellena(f: mut Follin, sale: mut List[F32], n: U64) effects { alloc } requires sale.len() >= n * 2 "dos números por instante" {
+    let mut hecho: U64 = 0;
+    while hecho < n {
+        while f.falta < 1.0 { paso(mut f); }
+        let mut k: U64 = f.falta.to_i64();
+        if k > n - hecho { k = n - hecho; }
+        f.falta -= k.to_f64();
+        for i in 0..4 {
+            let izquierda = i == 0 or i == 3;
+            paula.mezcla(mut f.voces[i].chip, ref f.d, mut sale, hecho, k, if izquierda { 1.0 } else { 0.4 }, if izquierda { 0.4 } else { 1.0 }, f.salida);
+        }
+        hecho += k;
+    }
+}
+
+/// Los instantes que dura, o `tope` si no acaba antes. La deja en su final.
+pub fn dura(f: mut Follin, tope: U64) -> U64 effects { alloc } {
+    let mut n = 0.0;
+    while not f.acabada and n < tope.to_f64() { f.falta = 0.0; paso(mut f); n += f.falta; }
+    n.to_i64()
+}
