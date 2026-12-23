@@ -750,7 +750,10 @@ fn empieza_fila(m: ref Modulo, e: mut Estado) {
         e.canales[i].dato = m.celdas[q + 4];
         if e.canales[i].efecto != 9 { e.canales[i].tremor = 0; }
         let x = e.canales[i].dato;
-        if e.canales[i].efecto == 1 and x > 0 { e.velocidad = x; }
+        if e.canales[i].efecto == 1 and x > 0 {
+            // Scream Tracker 2 junta en un valor la velocidad y el tempo.
+            if m.tempos.len() > 0 { if x > 15 { e.velocidad = x >> 4; e.tempo = x; } } else { e.velocidad = x; }
+        }
         if e.canales[i].efecto == 2 { e.salta_orden = x; if e.salta_fila < 0 { e.salta_fila = 0; } }
         if e.canales[i].efecto == 3 { e.salta_fila = x; if e.salta_orden < 0 { e.salta_orden = e.orden + 1; } }
         if e.canales[i].efecto == 20 {
@@ -905,7 +908,7 @@ fn tic(m: ref Modulo, e: mut Estado) {
         e.espera_tics = 0;
         avanza_fila(ref m, mut e);
     }
-    let dura = e.salida.to_f64() * 2.5 / e.tempo.to_f64() + e.resto;
+    let dura = e.salida.to_f64() * 2.5 / (if m.tempos.len() > 0 { m.tempos[e.tempo & 255] } else { e.tempo.to_f64() }) + e.resto;
     e.quedan = dura.to_i64();
     e.resto = if e.recorta { 0.0 } else { dura - e.quedan.to_f64() };
 }
