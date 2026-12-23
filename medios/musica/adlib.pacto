@@ -1,0 +1,80 @@
+module medios.musica.adlib level 1
+
+use medios.bytes
+use medios.maquinas.opl
+use medios.musica.d00
+use medios.musica.rad
+
+// Las canciones escritas para el chip AdLib y nada más: su ritmo y su sonido.
+
+/// Una canción abierta. Hay un D00 o un RAD.
+pub type Tocada {
+    chip: opl.Opl,
+    con_d00: List[d00.D00],
+    con_rad: List[rad.Rad],
+    ritmo: F64,
+    salida: F64,
+    queda: F64,
+    acabada: Bool,
+}
+
+/// ¿Es un D00 o un RAD?
+pub fn es(d: ref List[U8]) -> Bool effects { alloc } { d00.es(ref d) or rad.es(ref d) }
+
+/// ¿Es un D00?
+pub fn es_d00(d: ref List[U8]) -> Bool { d00.es(ref d) }
+
+/// La abre por la canción `cual`, desde 0.
+pub fn monta(d: ref List[U8], cual: U64, salida: U32) -> Tocada effects { alloc } requires salida > 0 "instantes por segundo" {
+    let mut o = opl.nuevo(salida);
+    // Deja usar las cuatro formas de onda.
+    opl.escribe(mut o, 1, 32);
+    let mut t = Tocada { chip: o, con_d00: [], con_rad: [], ritmo: 50.0, salida: salida.to_f64(), queda: 0.0, acabada: false };
+    if d00.es(ref d) {
+        t.ritmo = d00.ritmo(ref d);
+        t.con_d00.push(d00.monta(ref d, cual));
+    } else {
+        t.ritmo = rad.ritmo(ref d);
+        t.con_rad.push(rad.monta(ref d));
+    }
+    t
+}
+
+fn paso(t: mut Tocada) {
+    let mut fin = false;
+    if t.con_d00.len() > 0 { fin = d00.paso(mut t.con_d00[0], mut t.chip); }
+    if t.con_rad.len() > 0 { fin = rad.paso(mut t.con_rad[0], mut t.chip); }
+    if fin { t.acabada = true; }
+    t.queda += t.salida / t.ritmo;
+}
+
+/// Suma `n` instantes de música a `sale`.
+pub fn rellena(t: mut Tocada, sale: mut List[F32], n: U64) requires sale.len() >= n * 2 "dos números por instante" {
+    for i in 0..n {
+        while t.queda < 1.0 { paso(mut t); }
+        t.queda -= 1.0;
+        let x = opl.da(mut t.chip);
+        sale[i * 2] += x;
+        sale[i * 2 + 1] += x;
+    }
+}
+
+/// Los instantes que dura, o `tope` si no acaba antes. La deja en su final.
+pub fn dura(t: mut Tocada, tope: U64) -> U64 {
+    let mut n = 0.0;
+    while not t.acabada and n < tope.to_f64() { paso(mut t); n += t.salida / t.ritmo; }
+    n.to_i64()
+}
+
+/// Cuántas canciones trae el fichero.
+pub fn canciones(d: ref List[U8]) -> U64 { if d00.es(ref d) { d00.canciones(ref d) } else { 1 } }
+
+/// El título, el autor o la nota: 0, 1 y 2.
+pub fn dice(d: ref List[U8], que: U32) -> Text effects { alloc } {
+    if d00.es(ref d) {
+        if que > 1 { return ""; }
+        let t = bytes.texto(ref d, if que == 0 { 11 } else { 43 }, 32);
+        return t.trim().copy();
+    }
+    if que == 2 { rad.nota(ref d) } else { "" }
+}

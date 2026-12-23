@@ -1,5 +1,6 @@
 module medios.musica.motor_it level 1
 
+use medios.maquinas.opl
 use medios.mates
 use medios.musica.modulo
 use medios.musica.modulo.{Modulo, Envolvente}
@@ -37,6 +38,8 @@ pub type Nota {
     corte: I32,
     reson: I32,
     nna: I32,
+    /// Acaba de empezar: el chip AdLib tiene que soltar la tecla y volver a pulsarla.
+    pulsa: Bool,
 }
 
 /// Lo que está haciendo un canal de la partitura.
@@ -113,12 +116,14 @@ pub type Estado {
     salida: U32,
     ancho: F32,
     seno: List[I32],
+    /// El chip AdLib, si la canción lo usa.
+    chip: List[opl.Opl],
 }
 
 fn calla() -> Nota {
     Nota {
         voz: voces.muda(), canal: 0, ins: 0, muestra: 0, tecla: 0, hz: 0.0, vol: 0, vol_canal: 64, pan: 128, suelta: false, apaga: false,
-        queda: 65536, ev: 0, ep: 0, et: 0, con_v: false, con_p: false, con_t: false, av_pos: 0, av_amp: 0, corte: 127, reson: 0, nna: 0,
+        queda: 65536, ev: 0, ep: 0, et: 0, con_v: false, con_p: false, con_t: false, av_pos: 0, av_amp: 0, corte: 127, reson: 0, nna: 0, pulsa: false,
     }
 }
 
@@ -148,8 +153,13 @@ pub fn nuevo(m: ref Modulo, salida: U32) -> Estado effects { alloc } {
     let mut e = Estado {
         canales: canales, notas: notas, orden: 0, fila: 0, tic: 0, velocidad: m.velocidad, tempo: m.tempo, global: m.global, espera: 0,
         espera_tics: 0, salta_orden: -1, salta_fila: -1, vuelve_fila: -1, visto: visto, acabada: false, quedan: 0, resto: 0.0,
-        recorta: false, salida: salida, ancho: 0.6, seno: seno,
+        recorta: false, salida: salida, ancho: 0.6, seno: seno, chip: [],
     };
+    if m.adlib.len() > 0 {
+        let mut o = opl.nuevo(salida);
+        opl.escribe(mut o, 1, 32);
+        e.chip.push(o);
+    }
     asienta(ref m, mut e);
     e
 }
@@ -289,6 +299,7 @@ fn empieza_nota(m: ref Modulo, n: mut Nota, c: mut Canal, i: U64, nota: I32, s: 
     requires s > 0 "hay muestra"
 {
     n.canal = i;
+    n.pulsa = true;
     n.ins = iv;
     n.muestra = s;
     n.tecla = nota;
@@ -442,7 +453,7 @@ fn repite(m: ref Modulo, c: mut Canal, n: mut Nota) {
     if cambio == 14 { x = x * 3 / 2; }
     if cambio == 15 { x = x * 2; }
     n.vol = limita(x, 0, 64);
-    if n.muestra > 0 and n.voz.activa { voces.empieza_sostenida(mut n.voz, ref m.muestras[n.muestra - 1], 0); }
+    if n.muestra > 0 and n.voz.activa { n.pulsa = true; voces.empieza_sostenida(mut n.voz, ref m.muestras[n.muestra - 1], 0); }
 }
 
 /// Los efectos de un canal en un tic.
@@ -816,6 +827,43 @@ fn limpia(c: mut Canal) {
     c.calla = false;
 }
 
+/// Con un volumen de 0 a 63, lo que hay que escribir en el registro 40 de una onda.
+fn nivel_opl(vol: I32, r: U32) -> U32 {
+    if vol >= 63 { return r; }
+    let v = if vol > 0 { vol + 1 } else { 0 };
+    let bajo: I32 = r & 63;
+    let suyo = 63 - bajo;
+    let x: U32 = 63 - suyo * v / 64;
+    (r & 192) | x
+}
+
+/// Lleva al chip AdLib lo que toca este tic la nota del canal `i`.
+fn al_chip(m: ref Modulo, n: mut Nota, c: ref Canal, i: U64, o: mut opl.Opl, global: I32) requires i < m.voz_opl.len() "cada canal tiene su voz" {
+    let voz = m.voz_opl[i];
+    if voz > 8 or n.muestra == 0 or n.muestra > m.adlib.len() { return (); }
+    let ins = ref m.adlib[n.muestra - 1];
+    if ins[0] == 0 { return (); }
+    if not n.voz.activa { opl.escribe(mut o, 176 + voz, opl.escrito(ref o, voz) & 31); return (); }
+    let s = opl.sitio(voz);
+    if n.pulsa {
+        n.pulsa = false;
+        opl.escribe(mut o, 176 + voz, opl.escrito(ref o, voz) & 31);
+        let donde: Array[U32, 11] = [32, 35, 64, 67, 96, 99, 128, 131, 224, 227, 0];
+        for k in 0..10 { opl.escribe(mut o, donde[k] + s, ins[k + 1]); }
+        opl.escribe(mut o, 192 + voz, ins[11]);
+    }
+    let mut vol = if c.calla { 0 } else { limita(n.vol + c.d_vol, 0, 64) };
+    vol = vol * n.vol_canal * global * 63 / 524288;
+    if ins[11] & 1 == 1 { opl.escribe(mut o, 64 + s, nivel_opl(vol, ins[3])); }
+    opl.escribe(mut o, 67 + s, nivel_opl(vol, ins[4]));
+    let mut hz = n.hz;
+    if c.arpegio > 0 { hz = hz * mates.dos_a(c.arpegio.to_f64() / 12.0); }
+    hz = mueve(ref m, hz, c.d_tono);
+    let t = opl.tono(hz * 261.625 / 8363.0);
+    opl.escribe(mut o, 160 + voz, t & 255);
+    opl.escribe(mut o, 176 + voz, 32 | (t >> 8));
+}
+
 /// Hace un tic: la partitura, los efectos y el tono y el volumen de cada nota.
 fn tic(m: ref Modulo, e: mut Estado) {
     if e.tic == 0 { empieza_fila(ref m, mut e); }
@@ -847,6 +895,9 @@ fn tic(m: ref Modulo, e: mut Estado) {
         let k = e.notas[i].canal;
         if k < m.canales { afina(ref m, mut e.notas[i], ref e.canales[k], i < m.canales, ref e.seno, g, e.salida, e.ancho); }
     }
+    for i in 0..m.canales {
+        if e.chip.len() > 0 and i < m.voz_opl.len() { al_chip(ref m, mut e.notas[i], ref e.canales[i], i, mut e.chip[0], g); }
+    }
     e.tic += 1;
     if e.tic >= e.velocidad * (1 + e.espera) + e.espera_tics {
         e.tic = 0;
@@ -868,6 +919,7 @@ pub fn rellena(m: ref Modulo, e: mut Estado, sale: mut List[F32], n: U64)
         if e.quedan == 0 { tic(ref m, mut e); }
         let k = if e.quedan < n - hecho { e.quedan } else { n - hecho };
         for i in 0..e.notas.len() { voces.mezcla(mut e.notas[i].voz, ref m.monton, mut sale, hecho, k, 0.02); }
+        if e.chip.len() > 0 { opl.mezcla(mut e.chip[0], mut sale, hecho, k, 1.7); }
         hecho += k;
         e.quedan -= k;
     }

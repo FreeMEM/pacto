@@ -1,0 +1,235 @@
+module medios.musica.rad level 1
+
+use medios.bytes
+use medios.maquinas.opl
+
+// Los RAD de Reality Adlib Tracker 1: nueve canales sobre el chip AdLib, con las filas y los efectos de un MOD.
+
+pub type Canal {
+    ins: U64,
+    /// El tono en una escala seguida: 344 pasos por octava. -1 si aún no ha sonado.
+    tono: I32,
+    destino: I32,
+    tecla: Bool,
+    vol: I32,
+    efecto: U32,
+    dato: I32,
+    m_desliza: I32,
+}
+
+pub type Rad {
+    d: List[U8],
+    /// Dónde empieza cada instrumento, su lista de órdenes y su lista de compases.
+    instrumentos: List[U64],
+    ordenes: U64,
+    cuantos: U64,
+    compases: U64,
+    orden: U64,
+    fila: U64,
+    /// Lo que falta por leer del compás; 0 si está vacío.
+    lee: U64,
+    velocidad: I32,
+    tic: I32,
+    canales: List[Canal],
+    visto: List[Bool],
+    fin: Bool,
+}
+
+/// ¿Es un RAD de la primera versión?
+pub fn es(d: ref List[U8]) -> Bool effects { alloc } { bytes.pone(ref d, 0, ref "RAD by REALiTY!!") and bytes.u8(ref d, 16) == 16 }
+
+/// Los pasos por segundo.
+pub fn ritmo(d: ref List[U8]) -> F64 { if bytes.u8(ref d, 17) & 64 != 0 { 18.2 } else { 50.0 } }
+
+/// Lo que el autor escribió dentro, si escribió algo.
+pub fn nota(d: ref List[U8]) -> Text effects { alloc } {
+    if bytes.u8(ref d, 17) & 128 == 0 { return ""; }
+    let mut t = "";
+    let mut p: U64 = 18;
+    while p < d.len() and d[p] != 0 {
+        if d[p] == 1 { t = t + "\n"; } else {
+            if d[p] < 32 { for i in 0..d[p] { let _i = i; t = t + " "; } } else { t = t + bytes.texto(ref d, p, 1); }
+        }
+        p += 1;
+    }
+    t
+}
+
+/// Preparada para tocar desde el principio.
+pub fn monta(d: ref List[U8]) -> Rad effects { alloc } {
+    let mut p: U64 = 18;
+    let marcas = bytes.u8(ref d, 17);
+    if marcas & 128 != 0 {
+        while bytes.u8(ref d, p) != 0 { p += 1; }
+        p += 1;
+    }
+    let mut ins: List[U64] = [];
+    for i in 0..256 { let _i = i; ins.push(0); }
+    while bytes.u8(ref d, p) != 0 {
+        ins[bytes.u8(ref d, p)] = p + 1;
+        p += 12;
+    }
+    let n: U64 = bytes.u8(ref d, p + 1);
+    let mut canales: List[Canal] = [];
+    for i in 0..9 { let _i = i; canales.push(Canal { ins: 0, tono: -1, destino: -1, tecla: false, vol: 0, efecto: 0, dato: 0, m_desliza: 0 }); }
+    let mut visto: List[Bool] = [];
+    for i in 0..256 * 64 { let _i = i; visto.push(false); }
+    let v: I32 = marcas & 31;
+    let mut r = Rad {
+        d: d.copy(), instrumentos: ins, ordenes: p + 2, cuantos: n, compases: p + 2 + n, orden: 0, fila: 0, lee: 0,
+        velocidad: if v == 0 { 6 } else { v }, tic: 0, canales: canales, visto: visto, fin: false,
+    };
+    busca(mut r);
+    r
+}
+
+/// Pone `lee` donde empieza el compás del orden que toca, y salta las filas que haga falta.
+fn busca(r: mut Rad) {
+    let mut vueltas: U64 = 0;
+    let mut o: U64 = 0;
+    while vueltas < 256 {
+        if r.orden >= r.cuantos { r.orden = 0; r.fin = true; }
+        o = bytes.u8(ref r.d, r.ordenes + r.orden);
+        if o & 128 != 0 {
+            if o & 127 <= r.orden { r.fin = true; }
+            r.orden = o & 127;
+            vueltas += 1;
+        } else { vueltas = 256; }
+    }
+    r.lee = if o < 32 { bytes.u16(ref r.d, r.compases + o * 2) } else { 0 };
+    // Las filas de antes, sin tocarlas.
+    let mut sigue = r.fila > 0;
+    while sigue and r.lee > 0 {
+        let b: U64 = bytes.u8(ref r.d, r.lee);
+        if b & 63 >= r.fila { sigue = false; } else {
+            r.lee += 1;
+            let mut mas = true;
+            while mas and r.lee < r.d.len() {
+                mas = bytes.u8(ref r.d, r.lee) & 128 == 0;
+                r.lee += if bytes.u8(ref r.d, r.lee + 2) & 15 != 0 { 4 } else { 3 };
+            }
+            if b & 128 != 0 or r.lee >= r.d.len() { r.lee = 0; }
+        }
+    }
+}
+
+fn pon_tono(c: ref Canal, voz: U32, o: mut opl.Opl) {
+    if c.tono < 0 { return (); }
+    let octava: U32 = c.tono / 344;
+    let x: U32 = c.tono % 344 + 342;
+    opl.escribe(mut o, 160 + voz, x & 255);
+    opl.escribe(mut o, 176 + voz, (x >> 8) | ((octava & 7) << 2) | (if c.tecla { 32 } else { 0 }));
+}
+
+fn pon_volumen(r: ref Rad, i: U64, voz: U32, o: mut opl.Opl) requires voz < 9 "hay nueve voces" requires i < r.canales.len() "hay nueve canales" {
+    let c = ref r.canales[i];
+    if c.ins == 0 { return (); }
+    let x: U32 = 63 - (c.vol & 63);
+    opl.escribe(mut o, 67 + opl.sitio(voz), (bytes.u8(ref r.d, c.ins + 2) & 192) | x);
+}
+
+fn pon_ins(r: mut Rad, i: U64, voz: U32, o: mut opl.Opl) requires voz < 9 "hay nueve voces" requires i < r.canales.len() "hay nueve canales" {
+    let s = opl.sitio(voz);
+    let p = r.canales[i].ins;
+    let donde: Array[U32, 11] = [35, 32, 67, 64, 99, 96, 131, 128, 0, 227, 224];
+    for k in 0..11 { if donde[k] > 0 { opl.escribe(mut o, donde[k] + s, bytes.u8(ref r.d, p + k)); } }
+    opl.escribe(mut o, 192 + voz, bytes.u8(ref r.d, p + 8));
+    let calla: I32 = bytes.u8(ref r.d, p + 2) & 63;
+    r.canales[i].vol = 63 - calla;
+}
+
+fn celda(r: mut Rad, i: U64, b1: U32, b2: U32, dato: I32, o: mut opl.Opl) requires i < 9 "hay nueve voces" requires r.canales.len() == 9 "hay nueve canales" {
+    let voz: U32 = i;
+    let n: I32 = b1 & 15;
+    let octava: I32 = b1 >> 4 & 7;
+    let que = b2 & 15;
+    let ins: U64 = (b2 >> 4) | (b1 >> 7 << 4);
+    let t: Array[I32, 12] = [363, 385, 408, 432, 458, 485, 514, 544, 577, 611, 647, 686];
+    let hacia = n >= 1 and n <= 12 and que == 3 and r.canales[i].tono >= 0;
+    if n >= 1 and n <= 12 and not hacia { r.canales[i].tecla = false; pon_tono(ref r.canales[i], voz, mut o); }
+    if ins > 0 and r.instrumentos[ins] > 0 and not hacia {
+        r.canales[i].ins = r.instrumentos[ins];
+        pon_ins(mut r, i, voz, mut o);
+    }
+    if n == 15 { r.canales[i].tecla = false; pon_tono(ref r.canales[i], voz, mut o); }
+    if n >= 1 and n <= 12 {
+        let x = octava * 344 + t[n - 1] - 342;
+        if hacia { r.canales[i].destino = x; } else {
+            r.canales[i].tono = x;
+            r.canales[i].destino = x;
+            r.canales[i].tecla = true;
+            pon_tono(ref r.canales[i], voz, mut o);
+        }
+    }
+    r.canales[i].efecto = que;
+    r.canales[i].dato = dato;
+    if que == 3 and dato > 0 { r.canales[i].m_desliza = dato; }
+    if que == 12 { r.canales[i].vol = if dato > 63 { 63 } else { dato }; pon_volumen(ref r, i, voz, mut o); }
+    if que == 15 and dato > 0 { r.velocidad = dato; }
+}
+
+fn fila(r: mut Rad, o: mut opl.Opl) requires r.canales.len() == 9 "hay nueve canales" {
+    let k = r.orden * 64 + r.fila;
+    if k < r.visto.len() {
+        if r.visto[k] { r.fin = true; }
+        r.visto[k] = true;
+    }
+    for i in 0..9 { r.canales[i].efecto = 0; }
+    let mut salta: I64 = -1;
+    let b: U64 = bytes.u8(ref r.d, r.lee);
+    if r.lee > 0 and b & 63 == r.fila {
+        r.lee += 1;
+        let mut mas = true;
+        while mas and r.lee < r.d.len() {
+            let c = bytes.u8(ref r.d, r.lee);
+            mas = c & 128 == 0;
+            let b1 = bytes.u8(ref r.d, r.lee + 1);
+            let b2 = bytes.u8(ref r.d, r.lee + 2);
+            let dato = bytes.u8(ref r.d, r.lee + 3);
+            r.lee += if b2 & 15 != 0 { 4 } else { 3 };
+            if c & 15 < 9 { celda(mut r, c & 15, b1, b2, if b2 & 15 != 0 { dato } else { 0 }, mut o); }
+            if b2 & 15 == 13 { salta = if dato < 64 { dato } else { 0 }; }
+        }
+        if b & 128 != 0 { r.lee = 0; }
+    }
+    r.fila += 1;
+    if salta >= 0 or r.fila >= 64 {
+        r.fila = if salta >= 0 { salta } else { 0 };
+        r.orden += 1;
+        busca(mut r);
+    }
+}
+
+fn efectos(r: mut Rad, i: U64, o: mut opl.Opl) requires i < 9 "hay nueve voces" requires i < r.canales.len() "hay nueve canales" {
+    let voz: U32 = i;
+    let que = r.canales[i].efecto;
+    let dato = r.canales[i].dato;
+    if que == 0 or r.canales[i].tono < 0 { return (); }
+    let mut t = r.canales[i].tono;
+    if que == 1 { t += dato; }
+    if que == 2 { t -= dato; }
+    if que == 3 or que == 5 {
+        let m = r.canales[i].m_desliza;
+        let d = r.canales[i].destino;
+        if t < d { t += m; if t > d { t = d; } } else { t -= m; if t < d { t = d; } }
+    }
+    if t < 0 { t = 0; }
+    if t > 2751 { t = 2751; }
+    if t != r.canales[i].tono { r.canales[i].tono = t; pon_tono(ref r.canales[i], voz, mut o); }
+    if que == 5 or que == 10 {
+        // De 1 a 49 baja, y de 51 en adelante sube.
+        let mut v = r.canales[i].vol + (if dato >= 50 { dato - 50 } else { -dato });
+        if v < 0 { v = 0; }
+        if v > 63 { v = 63; }
+        r.canales[i].vol = v;
+        pon_volumen(ref r, i, voz, mut o);
+    }
+}
+
+/// Un paso de la canción. Da si ya ha acabado.
+pub fn paso(r: mut Rad, o: mut opl.Opl) -> Bool requires r.canales.len() == 9 "hay nueve canales" {
+    if r.tic == 0 { fila(mut r, mut o); } else { for i in 0..9 { efectos(mut r, i, mut o); } }
+    r.tic += 1;
+    if r.tic >= r.velocidad { r.tic = 0; }
+    r.fin
+}

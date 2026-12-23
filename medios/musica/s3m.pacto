@@ -30,6 +30,8 @@ pub fn leer(d: ref List[U8]) -> Option[Modulo] effects { alloc } {
     let mut canales: U64 = 1;
     let mut pan: List[I32] = [];
     let mut vol_canal: List[I32] = [];
+    let mut voz_opl: List[U32] = [];
+    let mut voz: U32 = 0;
     let con_pan = bytes.u8(ref d, 53) == 252;
     let tabla_pan = 96 + no + (ni + np) * 2;
     for c in 0..32 {
@@ -45,7 +47,11 @@ pub fn leer(d: ref List[U8]) -> Option[Modulo] effects { alloc } {
             if x & 32 != 0 { p = (x & 15) * 17; }
         }
         pan.push(p);
-        vol_canal.push(if t < 16 { 64 } else { 0 });
+        // Con el chip suenan las voces de melodía; las cinco de percusión, no.
+        let melodia = t >= 16 and t < 25;
+        vol_canal.push(if t < 25 { 64 } else { 0 });
+        voz_opl.push(voz % 9);
+        if melodia { voz += 1; }
     }
 
     let mut ordenes: List[U32] = [];
@@ -59,6 +65,8 @@ pub fn leer(d: ref List[U8]) -> Option[Modulo] effects { alloc } {
     let mut muestras: List[Muestra] = [];
     let mut instrumentos: List[Instrumento] = [];
     let mut texto = "";
+    let mut adlib: List[Array[U8, 12]] = [];
+    let mut con_chip = false;
     for i in 0..ni {
         let q: U64 = bytes.u16(ref d, 96 + no + i * 2) * 16;
         let nombre = bytes.texto(ref d, q + 48, 28);
@@ -89,7 +97,18 @@ pub fn leer(d: ref List[U8]) -> Option[Modulo] effects { alloc } {
                 j += 1;
             }
         }
-        voces.guarda(mut monton, mut m, ref datos, bi, if f & 1 != 0 and bf > bi { bf - bi } else { 0 }, false);
+        let mut chip: Array[U8, 12] = [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0];
+        let clase = bytes.u8(ref d, q);
+        let suena_en_chip = clase >= 2 and clase <= 7;
+        if suena_en_chip {
+            con_chip = true;
+            chip[0] = 1;
+            for j in 0..11 { chip[j + 1] = bytes.u8(ref d, q + 16 + j); }
+            // Una muestra muda que da vueltas: así el resto del motor no nota la diferencia.
+            for j in 0..64 { let _j = j; datos.push(0); }
+        }
+        adlib.push(chip);
+        voces.guarda(mut monton, mut m, ref datos, if suena_en_chip { 0 } else { bi }, if suena_en_chip { 64 } else { if f & 1 != 0 and bf > bi { bf - bi } else { 0 } }, false);
         muestras.push(m);
         instrumentos.push(modulo.simple(ref nombre, (i & 65535) + 1));
     }
@@ -138,6 +157,7 @@ pub fn leer(d: ref List[U8]) -> Option[Modulo] effects { alloc } {
             }
         }
     }
+    if not con_chip { adlib = []; }
     let vel: I32 = bytes.u8(ref d, 49);
     let tempo: I32 = bytes.u8(ref d, 50);
     let mut gv: I32 = bytes.u8(ref d, 48);
@@ -147,6 +167,6 @@ pub fn leer(d: ref List[U8]) -> Option[Modulo] effects { alloc } {
         celdas: celdas, instrumentos: instrumentos, muestras: muestras, monton: monton,
         velocidad: if vel == 0 or vel == 255 { 6 } else { vel }, tempo: if tempo < 33 { 125 } else { tempo },
         global: gv * 2, mezcla: bytes.u8(ref d, 51) & 127, pan: pan, vol_canal: vol_canal, lineal: false, es_mod: false, es_s3m: true, modplug: false, enteros: hecho_con >> 12 == 1,
-        con_instrumentos: false, viejo: true, compat_g: false, rapidos: marcas & 64 != 0 or hecho_con == 4864, texto: texto,
+        con_instrumentos: false, viejo: true, compat_g: false, rapidos: marcas & 64 != 0 or hecho_con == 4864, adlib: adlib, voz_opl: voz_opl, texto: texto,
     })
 }
