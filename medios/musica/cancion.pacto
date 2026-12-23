@@ -21,6 +21,7 @@ use medios.musica.midi
 use medios.musica.adlib
 use medios.musica.tfmx
 use medios.musica.ahx
+use medios.musica.fc
 use medios.musica.sndh
 use bibliotecas.sinte
 
@@ -49,12 +50,13 @@ pub type Cancion {
     con_adlib: List[adlib.Tocada],
     con_tfmx: List[tfmx.Tfmx],
     con_ahx: List[ahx.Ahx],
+    con_fc: List[fc.Fc],
     con_sndh: List[sndh.Maquina],
 }
 
 fn vacia(formato: Text, titulo: Text) -> Cancion {
     Cancion {
-        formato: formato, titulo: titulo, autor: "", nota: "", canciones: 1, cual: 0, fuerza: 1.0, modulo: [], con_xm: [], con_it: [], con_zx: [], con_ym: [], con_pt: [], con_c64: [], con_sap: [], con_midi: [], con_adlib: [], con_tfmx: [], con_ahx: [], con_sndh: [],
+        formato: formato, titulo: titulo, autor: "", nota: "", canciones: 1, cual: 0, fuerza: 1.0, modulo: [], con_xm: [], con_it: [], con_zx: [], con_ym: [], con_pt: [], con_c64: [], con_sap: [], con_midi: [], con_adlib: [], con_tfmx: [], con_ahx: [], con_fc: [], con_sndh: [],
     }
 }
 
@@ -185,6 +187,18 @@ fn abre_tfmx(d: ref List[U8], cual: U64, salida: U32) -> Cancion effects { alloc
     c
 }
 
+fn abre_fc(d: ref List[U8], salida: U32) -> Option[Cancion] effects { alloc } {
+    match fc.monta(ref d, salida) {
+        None => None,
+        Some(f) => {
+            let mut c = vacia("Future Composer", "");
+            c.fuerza = 0.22;
+            c.con_fc.push(f);
+            Some(c)
+        },
+    }
+}
+
 fn abre_ahx(d: ref List[U8], cual: U64, salida: U32) -> Cancion effects { alloc } {
     let hay = ahx.canciones(ref d);
     let elegida = if cual < hay { cual } else { 0 };
@@ -222,6 +236,7 @@ pub fn abre(d: ref List[U8], cual: U64, salida: U32) -> Option[Cancion] effects 
     if sap.es(ref d) { return abre_sap(ref d, cual, salida); }
     if sndh.es(ref d) { return abre_sndh(ref d, cual, salida); }
     if tfmx.es(ref d) { return Some(abre_tfmx(ref d, cual, salida)); }
+    if fc.es(ref d) { return abre_fc(ref d, salida); }
     if ahx.es(ref d) { return Some(abre_ahx(ref d, cual, salida)); }
     if adlib.es(ref d) { return Some(abre_adlib(ref d, cual, salida)); }
     if midi.es(ref d) { return abre_midi(ref d, salida); }
@@ -248,6 +263,7 @@ pub fn rellena(c: mut Cancion, sale: mut List[F32], n: U64) effects { extern, al
     if c.con_c64.len() > 0 { c64.rellena(mut c.con_c64[0], mut sale, n); }
     if c.con_tfmx.len() > 0 { tfmx.rellena(mut c.con_tfmx[0], mut sale, n); }
     if c.con_sndh.len() > 0 { sndh.rellena(mut c.con_sndh[0], mut sale, n); }
+    if c.con_fc.len() > 0 { fc.rellena(mut c.con_fc[0], mut sale, n); }
     if c.con_ahx.len() > 0 { ahx.rellena(mut c.con_ahx[0], mut sale, n); }
     if c.con_adlib.len() > 0 { adlib.rellena(mut c.con_adlib[0], mut sale, n); }
     if c.con_midi.len() > 0 { midi.rellena(mut c.con_midi[0], mut sale, n); }
@@ -270,7 +286,7 @@ pub fn canales(c: ref Cancion) -> U64 {
     if c.con_sap.len() > 0 { return c.con_sap[0].bus.pokeys.len() * 4; }
     if c.con_midi.len() > 0 { return c.con_midi[0].canales.len(); }
     if c.con_adlib.len() > 0 { return 9; }
-    if c.con_ahx.len() > 0 { return 4; }
+    if c.con_ahx.len() > 0 or c.con_fc.len() > 0 { return 4; }
     if c.con_tfmx.len() > 0 { return if c.con_tfmx[0].muchas { 8 } else { 4 }; }
     3
 }
@@ -286,6 +302,7 @@ pub fn asoma(c: ref Cancion, sale: mut List[F32], donde: U64) effects { extern }
     }
     for t in c.con_tfmx { for i in 0..cuantos { if i < t.voces.len() { sale[donde + i] = t.voces[i].chip.ve; } } }
     for m in c.con_sndh { for i in 0..3 { sale[donde + i] = m.bus.ay.ve[i]; } }
+    for a in c.con_fc { for i in 0..4 { sale[donde + i] = a.voces[i].chip.ve; } }
     for a in c.con_ahx { for i in 0..4 { sale[donde + i] = a.voces[i].ve; } }
     for a in c.con_adlib { for i in 0..9 { sale[donde + i] = a.chip.ve[i]; } }
     for m in c.con_c64 { for i in 0..3 { sale[donde + i] = m.bus.sid.ve[i]; } }
@@ -301,6 +318,7 @@ pub fn acabada(c: ref Cancion) -> Bool {
     for e in c.con_xm { if e.acabada { return true; } }
     for e in c.con_it { if e.acabada { return true; } }
     for t in c.con_tfmx { if t.acabada { return true; } }
+    for a in c.con_fc { if a.acabada { return true; } }
     for a in c.con_ahx { if a.acabada { return true; } }
     for a in c.con_adlib { if a.acabada { return true; } }
     for p in c.con_pt { if p.acabada { return true; } }
@@ -341,6 +359,7 @@ pub fn segundos(d: ref List[U8], cual: U64) -> U64 effects { extern, alloc } {
             if c.con_it.len() > 0 { n = motor_it.avanza(ref c.modulo[0], mut c.con_it[0], tope); }
             if c.con_pt.len() > 0 { n = pt.avanza(mut c.con_pt[0], tope); }
             if c.con_tfmx.len() > 0 { n = tfmx.dura(mut c.con_tfmx[0], tope); if n >= tope { n = 0; } }
+            if c.con_fc.len() > 0 { n = fc.dura(mut c.con_fc[0], tope); if n >= tope { n = 0; } }
             if c.con_ahx.len() > 0 { n = ahx.dura(mut c.con_ahx[0], tope); if n >= tope { n = 0; } }
             if c.con_adlib.len() > 0 { n = adlib.dura(mut c.con_adlib[0], tope); if n >= tope { n = 0; } }
             if c.con_midi.len() > 0 { n = c.con_midi[0].dura; }
