@@ -338,8 +338,8 @@ fn empieza_nota(m: ref Modulo, n: mut Nota, c: mut Canal, i: U64, nota: I32, s: 
     c.m_previo = desde;
     voces.empieza_sostenida(mut n.voz, ref m.muestras[s - 1], desde);
     estrena(ref m, mut n, otra);
-    n.corte = 127;
-    n.reson = 0;
+    // En los IMF el filtro se queda como estaba en el canal.
+    if m.formato != "IMF" { n.corte = 127; n.reson = 0; }
     // ModPlug empieza en lo más hondo de la onda.
     if c.vib_onda < 4 { c.vib_pos = if m.modplug and not m.viejo { 64 } else { 0 }; }
     if c.tre_onda < 4 { c.tre_pos = 0; }
@@ -355,7 +355,8 @@ fn empieza_nota(m: ref Modulo, n: mut Nota, c: mut Canal, i: U64, nota: I32, s: 
         let x = ref m.instrumentos[iv - 1];
         n.pan = limita(n.pan + (nota - 1 - x.pan_centro) * x.pan_por_nota / 2, 0, 256);
     }
-    c.pan = n.pan;
+    // En los IMF, el sitio de la muestra vale solo para esa nota.
+    if m.formato != "IMF" { c.pan = n.pan; }
 }
 
 /// La nota y el instrumento de la fila.
@@ -443,7 +444,8 @@ fn vibra(m: ref Modulo, c: mut Canal, seno: ref List[I32], primero: Bool) {
     let hondo = if c.vib_fina { c.m_vib_p } else { c.m_vib_p * 4 };
     if not m.es_s3m and not m.modplug and not m.digi {
         // Impulse Tracker avanza antes de mirar la onda, y empieza subiendo.
-        if not primero or not m.viejo { c.vib_pos = (c.vib_pos + c.m_vib_v * 4) & 255; }
+        // Orpheus no avanza en el primer tic.
+        if not primero or not (m.viejo or m.formato == "IMF") { c.vib_pos = (c.vib_pos + c.m_vib_v * 4) & 255; }
         let o = onda_it(ref seno, c.vib_onda, c.vib_pos);
         c.d_tono += if m.viejo { -o * hondo / 32 } else { o * hondo / 64 };
         return ();
@@ -523,6 +525,8 @@ fn efectos(m: ref Modulo, c: mut Canal, n: mut Nota, seno: ref List[I32], tic: I
     }
     if v >= 203 and v <= 212 { vibra(ref m, mut c, ref seno, primero); }
 
+    // La resonancia que Orpheus escribe junto al corte.
+    if v >= 227 and v <= 242 and primero { n.reson = (v - 227) * 8; }
     // Los deslizamientos que Digitrakker escribe junto a otro efecto y no caben en la columna de IT.
     if v >= 213 and v <= 225 { n.vol = baja_vol(n.vol, c.m_vol, primero, m.rapidos, 64); }
     // D, K y L: volumen.
@@ -729,7 +733,10 @@ fn afina(m: ref Modulo, n: mut Nota, c: ref Canal, delante: Bool, seno: ref List
             if not m.digi { n.queda = limita(n.queda - i.apaga, 0, 65536); }
             if n.queda == 0 { n.voz.activa = false; }
         }
-        voces.filtro(mut n.voz, n.corte, mueve_corte, n.reson, salida);
+        if m.formato == "IMF" and (n.corte < 127 or mueve_corte < 256 or n.reson > 0) {
+            // El filtro de Orpheus va de 125 a 8000 hercios.
+            voces.filtro_en(mut n.voz, 125.0 * mates.dos_a((n.corte * (mueve_corte + 256)).to_f64() * 6.0 / 65024.0), n.reson, salida);
+        } else { voces.filtro(mut n.voz, n.corte, mueve_corte, n.reson, salida); }
     }
     if mu.vib[1] > 0 {
         let entra = if m.digi { limita(mu.vib[2], 10, 255) * 4 } else { if m.modplug { mu.vib[2] * 2 } else { mu.vib[2] } };
@@ -744,6 +751,8 @@ fn afina(m: ref Modulo, n: mut Nota, c: ref Canal, delante: Bool, seno: ref List
         hz = hz * mates.dos_a(cuanto / 64.0 / 768.0);
     }
     if m.digi { hz = hz * mu.velocidad.to_f64() / 16726.0; }
+    // Al compararse con libopenmpt, hercios enteros, como los suyos.
+    if ancho > 0.9 { let entera: I64 = hz.to_i64(); hz = entera.to_f64(); }
     voces.velocidad(mut n.voz, hz, salida);
     f = f * m.mezcla.to_f32() / 64.0;
     if pan > 256 {

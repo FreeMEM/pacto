@@ -1,0 +1,261 @@
+module medios.musica.imf level 1
+
+use medios.bytes
+use medios.musica.dmf
+use medios.musica.mdl
+use medios.musica.modulo
+use medios.musica.modulo.{Modulo, Envolvente}
+use medios.musica.voces
+
+// Lee los IMF de Imago Orpheus, de PC.
+//
+// Cada fila de un canal lleva hasta dos efectos, y el volumen es uno de ellos. Aquí pasan a las letras de IT, con uno en la celda y
+// otro en la columna de volumen. Las muestras van detrás de su instrumento.
+
+/// ¿Es de Imago Orpheus?
+pub fn es(d: ref List[U8]) -> Bool effects { alloc } { bytes.pone(ref d, 60, ref "IM10") and d.len() > 832 }
+
+/// Los que llevan otro número detrás del nombre.
+fn ampliado(x: U32) -> U32 {
+    let a = x >> 4;
+    let b = x & 15;
+    if a == 3 { return 4864 + 16 + b; }
+    if a == 5 { return 4864 + 48 + b; }
+    if a == 8 { return 4864 + 64 + b; }
+    if a == 10 { return 4864 + 176 + b; }
+    if a == 11 { return 4864 + 224 + b; }
+    if a == 12 { return 4864 + 192 + b; }
+    if a == 13 { return 4864 + 208 + b; }
+    // La nota no hace caso de una de sus curvas.
+    if a == 14 {
+        if b == 1 { return 4864 + 119; }
+        if b == 2 { return 4864 + 121; }
+        if b == 3 { return 4864 + 123; }
+    }
+    0
+}
+
+/// Un deslizamiento fino de volumen: solo en el primer tic.
+fn fino(x: U32) -> U32 {
+    if x == 0 { return 1024; }
+    if x & 240 == 0 { return 1024 + 240 + x; }
+    if x & 15 == 0 { return 1024 + 15 + x; }
+    1024 + x
+}
+
+/// Un deslizamiento fino de tono; los pequeños son los más finos de IT.
+fn tono_fino(x: U32) -> U32 { if x >> 4 > 0 { 240 + (x >> 4) } else { 224 + (x & 15) } }
+
+/// Un efecto, a letra de IT por 256 más su valor. El volumen no pasa por aquí.
+fn efecto(e: U32, x: U32) -> U32 {
+    if e == 1 { return 256 + x; }
+    if e == 2 { return 5120 + x; }
+    if e == 3 { return 1792 + x; }
+    if e == 4 { return 3072 + x; }
+    if e == 5 { return 2048 + x; }
+    if e == 6 { return 2816 + x; }
+    if e == 7 { return 5376 + x; }
+    if e == 8 { return 4608 + x; }
+    if e == 9 { return 2560 + x; }
+    if e == 10 { return 6144 + x; }
+    if e == 11 { return 4096 + x; }
+    if e == 13 { return 1024 + x; }
+    if e == 14 { return fino(x); }
+    if e == 18 { return 1536 + x; }
+    if e == 19 { return 1280 + x; }
+    if e == 20 { return 1536 + tono_fino(x); }
+    if e == 21 { return 1280 + tono_fino(x); }
+    if e == 22 { return 6656 + (255 - x) / 2; }
+    if e == 23 { return 6656 + 128 + (if x > 15 { 15 } else { x }); }
+    if e == 24 { return 3840 + x; }
+    if e == 27 { return 4352 + x; }
+    if e == 28 { return 2304 + x; }
+    if e == 29 { return 512 + x; }
+    if e == 30 { return 768 + (x >> 4) * 10 + (x & 15); }
+    if e == 31 { return 5632 + (if x > 64 { 128 } else { x * 2 }); }
+    if e == 32 { return 5888 + x; }
+    if e == 33 { return ampliado(x); }
+    0
+}
+
+/// Una de las tres curvas del instrumento que empieza en `p`; `parte` es entre cuánto van sus valores y `menos`, lo que se les quita.
+fn curva(d: ref List[U8], p: U64, cual: U64, parte: I32, menos: I32) -> Envolvente effects { alloc } requires parte > 0 "entre algo" {
+    let mut e = modulo.sin_envolvente();
+    let q = p + 352 + cual * 8;
+    let n: U64 = bytes.u8(ref d, q);
+    let f = bytes.u8(ref d, q + 4);
+    if f & 1 == 0 or n == 0 or n > 16 { return e; }
+    let mut antes: I32 = 0;
+    for i in 0..n {
+        let x: I32 = bytes.u16(ref d, p + 160 + cual * 64 + i * 4);
+        let mut y: I32 = bytes.u16(ref d, p + 162 + cual * 64 + i * 4);
+        // La del filtro va al revés: 0 es abierto.
+        if cual == 2 { y = if y > 255 { 0 } else { 255 - y }; }
+        if x > antes { antes = x; }
+        e.x.push(antes);
+        e.y.push((if y / parte > 64 { 64 } else { y / parte }) - menos);
+    }
+    e.activa = true;
+    let hay: I32 = n & 31;
+    let quieta: I32 = bytes.u8(ref d, q + 1);
+    let a: I32 = bytes.u8(ref d, q + 2);
+    let b: I32 = bytes.u8(ref d, q + 3);
+    if f & 2 != 0 and quieta < hay { e.espera_ini = quieta; e.espera_fin = quieta; }
+    if f & 4 != 0 and a <= b and b < hay { e.bucle_ini = a; e.bucle_fin = b; }
+    e
+}
+
+/// Lee un IMF.
+pub fn leer(d: ref List[U8]) -> Option[Modulo] effects { alloc } {
+    let ordenes: U64 = bytes.u16(ref d, 32);
+    let patrones: U64 = bytes.u16(ref d, 34);
+    let instrumentos: U64 = bytes.u16(ref d, 36);
+    if ordenes > 256 or patrones > 256 or instrumentos > 255 { return None; }
+    let mut canales: U64 = 0;
+    for c in 0..32 { if bytes.u8(ref d, 79 + c * 16) < 2 { canales = c + 1; } }
+    if canales == 0 { return None; }
+    let mut m = modulo.en_blanco(ref "IMF", bytes.texto(ref d, 0, 32), canales);
+    m.con_instrumentos = true;
+    m.lineal = bytes.u16(ref d, 38) & 1 != 0;
+    m.velocidad = bytes.u8(ref d, 48);
+    if m.velocidad == 0 { m.velocidad = 6; }
+    m.tempo = bytes.u8(ref d, 49);
+    if m.tempo < 32 { m.tempo = 125; }
+    let maestro: I32 = bytes.u8(ref d, 50);
+    m.global = if maestro > 64 { 128 } else { maestro * 2 };
+    // Orpheus guardaba a veces los dieciséis primeros canales apagados menos uno, y no era verdad.
+    let mut mentira = bytes.u8(ref d, 79) == 0;
+    for c in 1..16 { if bytes.u8(ref d, 79 + c * 16) != 1 { mentira = false; } }
+    for c in 0..canales {
+        let lado: I32 = bytes.u8(ref d, 78 + c * 16);
+        m.pan[c] = lado + lado / 128;
+        // Un canal apagado no suena.
+        if bytes.u8(ref d, 79 + c * 16) > 0 and not (mentira and c < 16) { m.vol_canal[c] = 0; }
+    }
+    for i in 0..ordenes {
+        let o: U32 = bytes.u8(ref d, 576 + i);
+        // Un 255 es un sitio vacío, y se salta.
+        if o < 255 { m.ordenes.push(o); }
+    }
+
+    let mut p: U64 = 832;
+    for k in 0..patrones {
+        let _k = k;
+        let fin = p + bytes.u16(ref d, p);
+        let mut filas: U64 = bytes.u16(ref d, p + 2);
+        if filas == 0 or filas > 256 or m.celdas.len() > 40000000 { filas = 1; }
+        let base = modulo.patron(mut m, filas);
+        patron(mut m, ref d, p + 4, fin, base, filas);
+        p = if fin > p { fin } else { p + 4 };
+    }
+
+    for i in 0..instrumentos {
+        let _i = i;
+        if p + 384 <= d.len() and bytes.pone(ref d, p + 380, ref "II10") { p = instrumento(mut m, ref d, p); } else { p = d.len(); }
+    }
+    Some(m)
+}
+
+/// Lee el instrumento que empieza en `de`, con sus muestras, y da dónde acaba.
+fn instrumento(m: mut Modulo, d: ref List[U8], de: U64) -> U64 effects { alloc } {
+    let mut p = de;
+    let nombre = bytes.texto(ref d, p, 32);
+    let mut x = modulo.simple(ref nombre, 0);
+    let suyas: U64 = bytes.u16(ref d, p + 378);
+    for n in 0..108 {
+        let s: U64 = bytes.u8(ref d, p + 32 + n);
+        if s < suyas { x.muestra[n + 12] = m.muestras.len() + s + 1 & 65535; }
+    }
+    x.volumen = curva(ref d, p, 0, 1, 0);
+    x.pan = curva(ref d, p, 1, 4, 32);
+    x.tono = curva(ref d, p, 2, 4, 32);
+    x.tono_filtra = true;
+    x.apaga = bytes.u16(ref d, p + 376) * 2;
+    // Sin curva ni apagado, soltar la nota la corta.
+    if x.apaga == 0 and not x.volumen.activa { x.apaga = 65535; }
+    m.texto = m.texto + nombre + "\n";
+    m.instrumentos.push(x);
+    p += 384;
+    for s in 0..suyas {
+        let _s = s;
+        if p + 64 <= d.len() { p = muestra(mut m, ref d, p); }
+    }
+    p
+}
+
+/// Lee la muestra que empieza en `p` y da dónde acaba.
+fn muestra(m: mut Modulo, d: ref List[U8], p: U64) -> U64 effects { alloc } {
+    let ocupa: U64 = bytes.u32(ref d, p + 16);
+    let f = bytes.u8(ref d, p + 48);
+    let grande = f & 4 != 0;
+    let bytes_de: U64 = if grande { 2 } else { 1 };
+    let vol: I32 = bytes.u8(ref d, p + 32);
+    let mut mu = modulo.muestra(bytes.texto(ref d, p, 13), if vol > 64 { 64 } else { vol });
+    let hz: U32 = bytes.u32(ref d, p + 28);
+    mu.velocidad = if hz > 1000000 { 1000000 } else { hz };
+    if f & 8 != 0 { let lado: I32 = bytes.u8(ref d, p + 33); mu.pan = lado + lado / 128; }
+    let n = ocupa / bytes_de;
+    let datos = if grande { modulo.de_16(ref d, p + 64, n, false, true) } else { modulo.de_8(ref d, p + 64, n, true) };
+    let a: U64 = bytes.u32(ref d, p + 20) / bytes_de;
+    let mut b: U64 = bytes.u32(ref d, p + 24) / bytes_de;
+    if b > datos.len() { b = datos.len(); }
+    voces.guarda(mut m.monton, mut mu, ref datos, a, if f & 1 != 0 and b > a { b - a } else { 0 }, f & 2 != 0);
+    m.muestras.push(mu);
+    p + 64 + ocupa
+}
+
+/// Un patrón: cada celda empieza por un byte con su canal y lo que lleva; un 0 acaba la fila.
+fn patron(m: mut Modulo, d: ref List[U8], de: U64, fin: U64, base: U64, filas: U64) effects { alloc } {
+    let mut p = de;
+    let mut fila: U64 = 0;
+    let mut sobran: List[U64] = [];
+    while p < fin and p < d.len() and fila < filas {
+        let b: U64 = bytes.u8(ref d, p);
+        p += 1;
+        if b == 0 { fila += 1; } else {
+            let c = b & 31;
+            let mut nota: U32 = 0;
+            let mut ins: U32 = 0;
+            let mut vol: U32 = 0;
+            let mut uno: U32 = 0;
+            let mut dos: U32 = 0;
+            if b & 32 != 0 {
+                let n: U32 = bytes.u8(ref d, p);
+                if n == 160 { nota = 255; } else { if n & 15 < 12 and n < 160 { nota = (n >> 4) * 12 + (n & 15) + 13; } }
+                if nota > 120 and nota < 255 { nota = 0; }
+                ins = bytes.u8(ref d, p + 1);
+                p += 2;
+            }
+            for k in 0..2 {
+                if b & 192 == 192 or b & 192 != 0 and k == 0 {
+                    let e: U32 = bytes.u8(ref d, p);
+                    let x: U32 = bytes.u8(ref d, p + 1);
+                    p += 2;
+                    if e == 12 { if vol == 0 { vol = (if x > 64 { 64 } else { x }) + 1; } } else {
+                        if uno == 0 { uno = efecto(e, x); } else { dos = efecto(e, x); }
+                    }
+                }
+            }
+            if c < m.canales {
+                let z = base + (fila * m.canales + c) * 5;
+                m.celdas[z] = nota & 255;
+                m.celdas[z + 1] = ins & 255;
+                m.celdas[z + 2] = vol & 255;
+                if uno > 0 and dos > 0 {
+                    if mdl.de_todos(dos) { sobran.push(z); sobran.push(dos); dos = 0; } else {
+                        if mdl.de_todos(uno) { sobran.push(z); sobran.push(uno); uno = dos; dos = 0; }
+                    }
+                }
+                // El corte y la resonancia van juntos: la resonancia, en la columna de volumen si está libre.
+                let filtran = uno >> 8 == 26 and dos >> 8 == 26 and vol == 0;
+                if filtran {
+                    if uno & 128 != 0 { let otro = uno; uno = dos; dos = otro; }
+                    m.celdas[z + 2] = 227 + (dos & 15);
+                    dos = 0;
+                }
+                dmf.pon(mut m, z, uno, 0, dos);
+            }
+        }
+    }
+    mdl.coloca(mut m, base, ref sobran);
+}

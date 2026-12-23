@@ -20,6 +20,7 @@ use medios.musica.motor_xm
 use medios.musica.pecera
 use medios.musica.dmf
 use medios.musica.mdl
+use medios.musica.imf
 use medios.musica.motor_it
 use medios.musica.zx
 use medios.musica.hsc
@@ -97,7 +98,7 @@ fn de_modulo(m: Modulo, salida: U32) -> Cancion effects { alloc } {
     let mut c = vacia(m.formato.copy(), m.titulo.copy());
     c.nota = m.texto.copy();
     c.fuerza = 0.35;
-    if m.formato == "S3M" or m.formato == "IT" or m.formato == "STM" or m.formato == "PTM" or m.formato == "DMF" or m.formato == "MDL" or m.formato == "AMF" or m.formato == "GDM" or m.formato == "DSM" { c.con_it.push(motor_it.nuevo(ref m, salida)); } else { c.con_xm.push(motor_xm.nuevo(ref m, salida)); }
+    if m.formato == "S3M" or m.formato == "IT" or m.formato == "STM" or m.formato == "PTM" or m.formato == "DMF" or m.formato == "MDL" or m.formato == "IMF" or m.formato == "AMF" or m.formato == "GDM" or m.formato == "DSM" { c.con_it.push(motor_it.nuevo(ref m, salida)); } else { c.con_xm.push(motor_xm.nuevo(ref m, salida)); }
     c.modulo.push(m);
     c
 }
@@ -225,6 +226,7 @@ fn lee_modulo(d: ref List[U8]) -> Option[Modulo] effects { alloc } {
     if far.es(ref d) { return far.leer(ref d); }
     if dmf.es(ref d) { return dmf.leer(ref d); }
     if mdl.es(ref d) { return mdl.leer(ref d); }
+    if imf.es(ref d) { return imf.leer(ref d); }
     if pecera.es_amf(ref d) { return pecera.leer_amf(ref d); }
     if pecera.es_ptm(ref d) { return pecera.leer_ptm(ref d); }
     if pecera.es_gdm(ref d) { return pecera.leer_gdm(ref d); }

@@ -105,7 +105,12 @@ pub fn suelta(v: mut Voz, m: ref Muestra) {
 /// Pone el filtro: `corte` de 0 a 127 y `mueve` de -256 a 256, y `reson` de 0 a 127, como Impulse Tracker.
 pub fn filtro(v: mut Voz, corte: I32, mueve: I32, reson: I32, salida: U32) {
     if corte >= 127 and mueve >= 256 and reson == 0 { v.filtra = false; return (); }
-    let mut hz = 110.0 * mates.dos_a(0.25 + (corte * (mueve + 256)).to_f64() / 12288.0);
+    filtro_en(mut v, 110.0 * mates.dos_a(0.25 + (corte * (mueve + 256)).to_f64() / 12288.0), reson, salida);
+}
+
+/// Pone el filtro a partir de `tope` hercios.
+pub fn filtro_en(v: mut Voz, tope: F64, reson: I32, salida: U32) {
+    let mut hz = tope;
     if hz < 120.0 { hz = 120.0; }
     if hz > 20000.0 { hz = 20000.0; }
     if hz > salida.to_f64() / 2.0 { hz = salida.to_f64() / 2.0; }
