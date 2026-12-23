@@ -1,0 +1,174 @@
+module medios.musica.kss level 1
+
+use medios.bytes
+use medios.maquinas.ay
+use medios.maquinas.ay.{Ay}
+use medios.maquinas.scc
+use medios.maquinas.scc.{Scc}
+use medios.maquinas.z80
+use medios.maquinas.z80.{Cpu, Bus}
+
+// Ficheros KSS: el programa de música original de un juego de MSX, que se ejecuta tal cual en un Z80 con el chip de
+// sonido del ordenador (PSG) y el SCC de los cartuchos de Konami.
+
+pub type Kss {
+    cpu: Cpu,
+    bus: Bus,
+    ay: Ay,
+    scc: Scc,
+    /// El pulso en el que toca llamar otra vez a la música, y cada cuántos.
+    proxima: U64,
+    cuadro: U64,
+    toca: U32,
+    /// El pulso en el que acaba el último instante hecho.
+    meta: F64,
+    paso: F64,
+    /// Los trozos de cartucho, uno tras otro, y cuánto mide cada uno: 16 u 8 KB.
+    bancos: List[U8],
+    largo: U64,
+    primero: U32,
+    cuantos: U32,
+    /// La memoria que hay debajo de cada ventana mientras se ve un trozo.
+    debajo: List[U8],
+    puesto: Array[Bool, 2],
+}
+
+/// ¿Es un KSS de MSX? Los de consola llevan otro chip y no se tocan aquí.
+pub fn es(d: ref List[U8]) -> Bool effects { alloc } {
+    if d.len() < 17 { return false; }
+    let marca = bytes.texto(ref d, 0, 4);
+    (marca == "KSCC" or marca == "KSSX") and d[15] & 2 == 0
+}
+
+/// Cuántas canciones dice que trae. Los más viejos no lo dicen.
+pub fn canciones(d: ref List[U8]) -> U64 {
+    if bytes.u8(ref d, 14) < 12 { return 256; }
+    let ultima: U64 = bytes.u16(ref d, 26);
+    let total = ultima + 1;
+    if total > 256 { 256 } else { total }
+}
+
+/// La canción por la que se empieza.
+pub fn primera(d: ref List[U8]) -> U64 { if bytes.u8(ref d, 14) < 12 { 0 } else { bytes.u16(ref d, 24) } }
+
+/// Deja en marcha una de las canciones del fichero.
+pub fn monta(d: ref List[U8], cual: U64, salida: U32) -> Kss effects { alloc } {
+    let mut b = z80.bus();
+    b.maquina = 2;
+    for i in 0..16384 { b.ram[i] = 201; }
+    // Las dos llamadas del sistema que usa todo el mundo: escribir y leer un registro del PSG.
+    let sistema: Array[U8, 13] = [211, 160, 245, 123, 211, 161, 241, 201, 211, 160, 219, 162, 201];
+    for i in 0..13 { b.ram[1 + i] = sistema[i]; }
+    let saltos: Array[U8, 6] = [195, 1, 0, 195, 9, 0];
+    for i in 0..6 { b.ram[147 + i] = saltos[i]; }
+    let a: U64 = bytes.u16(ref d, 4);
+    let n: U64 = bytes.u16(ref d, 6);
+    let extra: U64 = bytes.u8(ref d, 14);
+    let de = 16 + extra;
+    for i in 0..n { if a + i < 65536 { b.ram[a + i] = bytes.u8(ref d, de + i); } }
+    let modo: U32 = bytes.u8(ref d, 13);
+    let largo: U64 = if modo & 128 != 0 { 8192 } else { 16384 };
+    let cuantos = modo & 127;
+    let mut bancos: List[U8] = [];
+    let total: U64 = cuantos;
+    for i in 0..total * largo { bancos.push(bytes.u8(ref d, de + n + i)); }
+    let mut debajo: List[U8] = [];
+    for i in 0..16384 { let _i = i; debajo.push(0); }
+    let mut c = z80.nueva();
+    c.r[7] = cual & 255;
+    // Al volver de cada llamada, el procesador cae en FFFF y espera.
+    c.sp = 62334;
+    // Hay programas que entran a media rutina y sacan de más: encima también está la salida.
+    for i in 0..16 { b.ram[62334 + i] = 255; }
+    c.pc = bytes.u16(ref d, 8);
+    let europeo = bytes.u8(ref d, 15) & 64 != 0;
+    let reloj = 3579545.0;
+    let cuadro: U64 = if europeo { 71591 } else { 59659 };
+    Kss {
+        cpu: c, bus: b, ay: ay.nuevo(reloj / 2.0, salida, true, 0), scc: scc.nuevo(reloj, salida), proxima: cuadro, cuadro: cuadro,
+        toca: bytes.u16(ref d, 10), meta: 0.0, paso: reloj / salida.to_f64(), bancos: bancos, largo: largo, primero: bytes.u8(ref d, 12),
+        cuantos: cuantos, debajo: debajo, puesto: [false, false],
+    }
+}
+
+/// Pone un trozo de cartucho en una ventana, o quita el que había si no existe.
+fn cambia(m: mut Kss, ventana: U64, cual: U32) requires ventana < 2 "hay dos ventanas" {
+    let a = 32768 + ventana * 8192;
+    let hay = cual >= m.primero and cual - m.primero < m.cuantos;
+    if not hay and not m.puesto[ventana] { return (); }
+    if hay {
+        if not m.puesto[ventana] { for i in 0..m.largo { m.debajo[ventana * 8192 + i] = m.bus.ram[a + i]; } }
+        let k: U64 = cual - m.primero;
+        for i in 0..m.largo { m.bus.ram[a + i] = m.bancos[k * m.largo + i]; }
+    } else {
+        for i in 0..m.largo { m.bus.ram[a + i] = m.debajo[ventana * 8192 + i]; }
+    }
+    m.puesto[ventana] = hay;
+}
+
+/// Lo que se escribe entre 8000 y BFFF: memoria, un cambio de trozo o el SCC.
+fn cartucho(m: mut Kss, a: U32, v: U8) {
+    if m.largo == 8192 {
+        if a == 36864 { cambia(mut m, 0, v); return (); }
+        if a == 45056 { cambia(mut m, 1, v); return (); }
+    }
+    let ventana: U64 = if m.largo == 8192 and a >= 40960 { 1 } else { 0 };
+    if not m.puesto[ventana] { m.bus.ram[a] = v; }
+    if a >= 38912 and a < 39072 { scc.escribe(mut m.scc, a - 38912, v); }
+    if a >= 47104 and a < 47296 { scc.escribe_i(mut m.scc, a - 47104, v); }
+}
+
+fn chips(m: mut Kss, sale: mut List[F32], desde: U64, n: U64) requires sale.len() >= (desde + n) * 2 "dos números por instante" {
+    ay.suena(mut m.ay, mut sale, desde, n, 9000.0);
+    scc.suena(mut m.scc, mut sale, desde, n, 5600.0);
+}
+
+/// Suma `n` instantes de sonido a `sale`, estéreo.
+pub fn rellena(m: mut Kss, sale: mut List[F32], n: U64) requires sale.len() >= n * 2 "cada instante lleva dos números" {
+    let mascara: Array[U8, 16] = [255, 15, 255, 15, 255, 15, 31, 255, 31, 31, 31, 255, 255, 15, 255, 255];
+    let mut hecho: U64 = 0;
+    for i in 0..n {
+        m.meta += m.paso;
+        let hasta: U64 = m.meta.to_i64();
+        while m.cpu.t < hasta {
+            if m.cpu.pc == 65535 {
+                // Ha vuelto: espera a que toque otra vez.
+                if m.cpu.t < m.proxima { m.cpu.t = if m.proxima < hasta { m.proxima } else { hasta }; }
+                if m.cpu.t >= m.proxima {
+                    m.proxima += m.cuadro;
+                    m.cpu.sp = 62334;
+                    m.bus.ram[62334] = 255;
+                    m.bus.ram[62335] = 255;
+                    m.cpu.pc = m.toca;
+                }
+            } else {
+                z80.paso(mut m.cpu, mut m.bus);
+            }
+            if m.bus.en_cola > 0 {
+                for k in 0..m.bus.en_cola {
+                    let x = m.bus.cola[k & 3];
+                    let a = x >> 8;
+                    // Lo que ya ha sonado, con el chip como estaba.
+                    let toca = (a >= 38912 and a < 39072) or (a >= 47104 and a < 47296);
+                    if toca and i > hecho { chips(mut m, mut sale, hecho, i - hecho); hecho = i; }
+                    cartucho(mut m, a, x & 255);
+                }
+                m.bus.en_cola = 0;
+            }
+            if m.bus.hay {
+                m.bus.hay = false;
+                let p = m.bus.puerto & 255;
+                let v = m.bus.valor;
+                if p == 160 { m.bus.elegido = v & 15; }
+                if p == 161 {
+                    if i > hecho { chips(mut m, mut sale, hecho, i - hecho); hecho = i; }
+                    let r = m.bus.elegido & 15;
+                    m.bus.ay[r] = v & mascara[r];
+                    ay.escribe(mut m.ay, r, v & mascara[r]);
+                }
+                if p == 254 and m.largo == 16384 { cambia(mut m, 0, v); }
+            }
+        }
+    }
+    if n > hecho { chips(mut m, mut sale, hecho, n - hecho); }
+}
