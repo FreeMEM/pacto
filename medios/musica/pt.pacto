@@ -140,7 +140,7 @@ fn stp_cuadra(d: ref List[U8]) -> Bool {
     let q: U64 = bytes.u16(ref d, 3);
     let o: U64 = bytes.u16(ref d, 5);
     let m: U64 = bytes.u16(ref d, 7);
-    bytes.u8(ref d, 0) > 0 and bytes.u8(ref d, 0) < 32 and p > 8 and p < n and q > 8 and o == q + (o - q) / 6 * 6 and q < o and o < n and m == o + 32 and m < n
+    bytes.u8(ref d, 0) > 0 and bytes.u8(ref d, 0) < 32 and p > 8 and p < n and q > 8 and q < o and o == q + (o - q) / 6 * 6 and o < n and m == o + 32 and m < n
 }
 
 /// ¿Es un PT2? No lleva firma: se mira que sus punteros caigan dentro.
@@ -282,6 +282,8 @@ fn fila3(p: mut Tocada, k: U64) {
     let mut hay: U64 = 0;
     let mut sigue = true;
     while sigue {
+        // Más allá del final todo son ceros, y no acabaría nunca.
+        if i >= p.datos.len() { p.c[k].activo = false; p.c[k].pos = i; return (); }
         let v = b(ref p, i);
         i += 1;
         if v >= 240 {
@@ -372,6 +374,8 @@ fn fila2(p: mut Tocada, k: U64) {
     let mut i = p.c[k].pos;
     let mut sigue = true;
     while sigue {
+        // Más allá del final todo son ceros, y no acabaría nunca.
+        if i >= p.datos.len() { p.c[k].activo = false; p.c[k].pos = i; return (); }
         let v = b(ref p, i);
         i += 1;
         if v > 224 { muestra(mut p, k, v - 224); }
@@ -418,6 +422,8 @@ fn fila1(p: mut Tocada, k: U64) {
     let mut i = p.c[k].pos;
     let mut sigue = true;
     while sigue {
+        // Más allá del final todo son ceros, y no acabaría nunca.
+        if i >= p.datos.len() { p.c[k].activo = false; p.c[k].pos = i; return (); }
         let v = b(ref p, i);
         i += 1;
         if v > 0 and v < 97 { p.c[k].nota = v - 1; reinicia(mut p.c[k], true); sigue = false; }

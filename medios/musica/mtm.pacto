@@ -28,12 +28,14 @@ pub fn leer(d: ref List[U8]) -> Option[Modulo] effects { alloc } {
     let mut m = modulo.en_blanco(ref "MTM", bytes.texto(ref d, 4, 20), canales);
     for c in 0..canales { let p: I32 = d[34 + c] & 15; m.pan[c] = p * 16 + 8; }
     let pistas: U64 = bytes.u16(ref d, 24);
-    let np: U64 = bytes.u8(ref d, 26) + 1;
+    let ultimo: U64 = bytes.u8(ref d, 26);
+    let np = ultimo + 1;
     let ns: U64 = d[30];
     let mut filas: U64 = d[32];
     if filas == 0 or filas > 64 { filas = 64; }
     let mut p = 66 + ns * 37;
-    for i in 0..bytes.u8(ref d, 27) + 1 { let o: U32 = bytes.u8(ref d, p + i); m.ordenes.push(if o < np { o } else { 0 }); }
+    let ultima: U64 = bytes.u8(ref d, 27);
+    for i in 0..ultima + 1 { let o: U32 = bytes.u8(ref d, p + i); m.ordenes.push(if o < np { o } else { 0 }); }
     p += 128;
     let lista = p + pistas * 192;
     for k in 0..np {

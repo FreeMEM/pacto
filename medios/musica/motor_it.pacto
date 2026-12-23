@@ -71,6 +71,8 @@ pub type Canal {
     m_vcanal: I32,
     m_salto: I32,
     m_alto: I32,
+    /// Dónde empezó la última nota con salto: en Scream Tracker, las que van sin instrumento empiezan ahí también.
+    m_previo: U64,
     m_pan: I32,
     m_q: I32,
     m_tre_v: I32,
@@ -135,7 +137,7 @@ pub fn nuevo(m: ref Modulo, salida: U32) -> Estado effects { alloc } {
         canales.push(Canal {
             ins: 0, vol_canal: m.vol_canal[c], pan: m.pan[c], destino: 0.0, c_nota: 0, c_ins: 0, c_vol: 0, efecto: 0, dato: 0,
             d_tono: 0, arpegio: 0, d_vol: 0, d_pan: 0, calla: false, m_todos: 0, m_vol: 0, m_tono: 0, m_g: 0, m_vib_v: 0, m_vib_p: 0,
-            m_arp: 0, m_tremor: 0, m_vcanal: 0, m_salto: 0, m_alto: 0, m_pan: 0, m_q: 0, m_tre_v: 0, m_tre_p: 0, m_s: 0, m_tempo: 0,
+            m_arp: 0, m_tremor: 0, m_vcanal: 0, m_salto: 0, m_alto: 0, m_previo: 0, m_pan: 0, m_q: 0, m_tre_v: 0, m_tre_p: 0, m_s: 0, m_tempo: 0,
             m_global: 0, m_y: 0, m_cvol: 0, vib_fina: false, vib_pos: 0, vib_onda: 0, tre_pos: 0, tre_onda: 0, pan_pos: 0, pan_onda: 0,
             cuenta_q: 0, tremor: 0, bucle_fila: 0, bucle_veces: 0,
         });
@@ -176,7 +178,8 @@ fn hz_de(m: ref Modulo, nota: I32, central: U32) -> F64 {
         let t: Array[I32, 12] = [1712, 1616, 1524, 1440, 1356, 1280, 1208, 1140, 1076, 1016, 960, 907];
         let n = if nota < 12 { 0 } else { nota - 12 };
         let c: I64 = if central == 0 { 8363 } else { central };
-        let p: I64 = ((8363 * 16 * t[n % 12]) >> (n / 12)) / c;
+        let grave: I64 = (8363 * 16 * t[n % 12]) >> (n / 12);
+        let p = grave / c;
         if p <= 0 { return 0.0; }
         return 14317456.0 / p.to_f64();
     }
@@ -305,14 +308,16 @@ fn empieza_nota(m: ref Modulo, n: mut Nota, c: mut Canal, i: U64, nota: I32, s: 
     n.tecla = nota;
     n.hz = hz;
     c.destino = hz;
-    let mut desde: U64 = 0;
-    if c.efecto == 15 {
+    let mut desde: U64 = if m.es_s3m or m.enteros or m.formato == "PTM" { c.m_previo } else { 0 };
+    // El 27 es el mismo salto que la O, de 128 en 128.
+    if c.efecto == 15 or c.efecto == 27 {
         if c.dato > 0 { c.m_salto = c.dato; }
-        desde = c.m_salto * 256 + c.m_alto * 65536;
+        desde = c.m_salto * (if c.efecto == 27 { 128 } else { 256 }) + c.m_alto * 65536;
         if desde >= m.muestras[s - 1].largo and m.muestras[s - 1].bucle == 0 and not m.es_s3m {
-            desde = if m.viejo { m.muestras[s - 1].largo - 1 } else { 0 };
+            desde = if m.viejo and m.muestras[s - 1].largo > 0 { m.muestras[s - 1].largo - 1 } else { 0 };
         }
     }
+    c.m_previo = desde;
     voces.empieza_sostenida(mut n.voz, ref m.muestras[s - 1], desde);
     estrena(ref m, mut n, otra);
     n.corte = 127;
@@ -339,7 +344,7 @@ fn empieza_nota(m: ref Modulo, n: mut Nota, c: mut Canal, i: U64, nota: I32, s: 
 fn toca(m: ref Modulo, e: mut Estado, i: U64) {
     let nota = e.canales[i].c_nota;
     let ci = e.canales[i].c_ins;
-    if ci > 0 { e.canales[i].ins = ci; }
+    if ci > 0 { e.canales[i].ins = ci; e.canales[i].m_previo = 0; }
     let ins = e.canales[i].ins;
     // Qué muestra y a qué tono.
     let mut s: U32 = 0;

@@ -185,7 +185,9 @@ pub fn monta(d: ref List[U8], cual: U64, salida: U32) -> Tfmx effects { alloc } 
     let a: U64 = bytes.u32b(ref m, 464);
     let b: U64 = bytes.u32b(ref m, 468);
     let c: U64 = bytes.u32b(ref m, 472);
-    let tempo = bytes.u16b(ref m, 384 + cual * 2);
+    let pedido = bytes.u16b(ref m, 384 + cual * 2);
+    // Más de 511 pulsos no los pide ninguna canción sana: serían miles de pasos por segundo.
+    let tempo = if pedido > 511 { 125 } else { pedido };
     let primero: U64 = bytes.u16b(ref m, 256 + cual * 2);
     let mut t = Tfmx {
         d: m, muestras: trozo(ref d, p[2], p[3]), pasos: if a == 0 { 2048 } else { a }, compases: if a == 0 { 1024 } else { b },
@@ -387,7 +389,10 @@ fn pista(t: mut Tfmx, i: U64) -> Bool requires i < t.pistas.len() "hay ocho pist
             }
         }
     }
+    // Tantas órdenes sin esperar solo las tiene una partitura estropeada: se acabó la canción.
     t.pistas[i].compas = 255;
+    t.parada = true;
+    t.acabada = true;
     false
 }
 
@@ -612,6 +617,7 @@ fn paso(t: mut Tfmx) {
                 vueltas += 1;
                 if pista(mut t, i) { i = 0; } else { i += 1; }
             }
+            if vueltas == 256 { t.parada = true; t.acabada = true; }
         }
     }
     t.falta += t.salida / t.ritmo;

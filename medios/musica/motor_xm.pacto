@@ -167,6 +167,8 @@ fn periodo_de(m: ref Modulo, tabla: ref List[I32], nota: I32, fino: I32) -> I32 
     if not m.es_mod {
         // La tabla de FastTracker es la de ProTracker: un octavo de semitono por paso, y entre dos pasos, en línea recta.
         let k = nota % 12;
+        // Un fichero estropeado puede traer una afinación que no está en la tabla.
+        let fino = if fino < -128 { -128 } else { if fino > 127 { 127 } else { fino } };
         let r = fino >> 4;
         let parte = fino & 15;
         let a = tabla[(r + 8) * 36 + k];
@@ -693,7 +695,9 @@ fn tic(m: ref Modulo, e: mut Estado) {
     }
     // El reloj del Amiga ya estaba en marcha: un tempo nuevo vale desde el tic siguiente.
     let tempo = if m.es_mod { antes } else { e.tempo };
-    let dura = e.salida.to_f64() * 2.5 / (if m.tempos.len() > 0 { m.tempos[tempo & 255] } else { tempo.to_f64() }) + e.resto;
+    let pulso = if m.tempos.len() > 0 { m.tempos[tempo & 255] } else { tempo.to_f64() };
+    // Un fichero estropeado puede pedir un tempo de cero.
+    let dura = e.salida.to_f64() * 2.5 / (if pulso < 1.0 { 125.0 } else { pulso }) + e.resto;
     e.quedan = dura.to_i64();
     e.resto = if e.recorta { 0.0 } else { dura - e.quedan.to_f64() };
 }

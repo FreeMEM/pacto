@@ -78,7 +78,7 @@ fn efecto(ef: U32, x: U32, en_hexa: Bool) -> U32 {
     if ef == 29 { return 43 * 256 + x; }
     if ef == 30 { return 14 * 256 + 224 + y; }
     if ef == 31 { return 14 * 256 + (if x >> 4 > 0 { 208 + (x >> 4) } else { 144 + (x & 15) }); }
-    if ef == 46 { let p = if x < 128 { x + 16 } else { x - 240 }; return 8 * 256 + (if p > 31 { 255 } else { p * 8 }); }
+    if ef == 46 { let p = if x < 128 { x + 16 } else { if x < 240 { 0 } else { x - 240 } }; return 8 * 256 + (if p > 31 { 255 } else { p * 8 }); }
     0
 }
 
@@ -159,8 +159,12 @@ pub fn leer(d: ref List[U8]) -> Option[Modulo] effects { alloc } {
         let en: U64 = bytes.u32b(ref d, bo + k * 4);
         let t: U64 = if version == 0 { bytes.u8(ref d, en) } else { bytes.u16b(ref d, en) };
         let ultima: U64 = if version == 0 { bytes.u8(ref d, en + 1) } else { bytes.u16b(ref d, en + 2) };
-        let filas = ultima + 1;
+        // Un fichero estropeado puede contar patrones que no están: se queda en una fila vacía lo que no cabe.
+        let ocupa = (ultima + 1) * t * (if version == 0 { 3 } else { 4 });
+        let cabe = en > 0 and en < d.len() and ocupa <= d.len() - en and m.celdas.len() < 20000000;
+        let filas = if cabe { ultima + 1 } else { 1 };
         let base = modulo.patron(mut m, filas);
+        let t = if cabe { t } else { 0 };
         for i in 0..filas * t {
             let c = i % t;
             let z = base + (i / t * canales + c) * 5;
