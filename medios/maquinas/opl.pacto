@@ -249,22 +249,30 @@ fn tic(o: mut Opl) -> F32 {
         let voz: U32 = v;
         let a: U64 = v * 2;
         let b: U64 = a + 1;
-        anda_volumen(mut o, voz, a);
-        anda_volumen(mut o, voz, b);
-        let vuelve = o.une[v] >> 1 & 7;
-        let tuerce = if vuelve == 0 { 0 } else { (o.ondas[a].ahora + o.ondas[a].antes) >> (9 - vuelve) };
-        let uno = suena(ref o, a, voz, tuerce);
-        o.ondas[a].antes = o.ondas[a].ahora;
-        o.ondas[a].ahora = uno;
-        let juntas = o.une[v] & 1 == 1;
-        let dos = suena(ref o, b, voz, if juntas { 0 } else { uno });
-        let mut sale = if juntas { uno + dos } else { dos };
-        // El bombo: solo se oye su segunda onda, y el doble.
-        if golpea and v == 6 { sale = dos * 2; }
-        o.ve[v] = sale.to_f32() / 8192.0;
-        suma += sale;
-        anda_fase(mut o, voz, a);
-        anda_fase(mut o, voz, b);
+        // Una voz apagada del todo no se calcula: al pulsarla empieza de cero. Las dos últimas siguen girando, que de su
+        // fase sacan el ruido los platillos.
+        let apagada = o.ondas[a].parte == 3 and o.ondas[b].parte == 3 and o.ondas[a].calla == 1023 and o.ondas[b].calla == 1023 and (o.ondas[a].ahora | o.ondas[a].antes) == 0;
+        if apagada {
+            o.ve[v] = 0.0;
+            if v >= 7 { anda_fase(mut o, voz, a); anda_fase(mut o, voz, b); }
+        } else {
+            anda_volumen(mut o, voz, a);
+            anda_volumen(mut o, voz, b);
+            let vuelve = o.une[v] >> 1 & 7;
+            let tuerce = if vuelve == 0 { 0 } else { (o.ondas[a].ahora + o.ondas[a].antes) >> (9 - vuelve) };
+            let uno = suena(ref o, a, voz, tuerce);
+            o.ondas[a].antes = o.ondas[a].ahora;
+            o.ondas[a].ahora = uno;
+            let juntas = o.une[v] & 1 == 1;
+            let dos = suena(ref o, b, voz, if juntas { 0 } else { uno });
+            let mut sale = if juntas { uno + dos } else { dos };
+            // El bombo: solo se oye su segunda onda, y el doble.
+            if golpea and v == 6 { sale = dos * 2; }
+            o.ve[v] = sale.to_f32() / 8192.0;
+            suma += sale;
+            anda_fase(mut o, voz, a);
+            anda_fase(mut o, voz, b);
+        }
     }
     suma.to_f32()
 }

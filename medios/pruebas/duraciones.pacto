@@ -1,6 +1,7 @@
 module medios.pruebas.duraciones level 1
 
 use medios.musica.cancion
+use medios.musica.fichero
 
 // Calcula cuánto dura cada canción de una lista, como hace el reproductor al abrir la colección. Sirve para ver si
 // alguna lo hace caer: lee nombres de fichero (dentro de --root) hasta una línea vacía.
@@ -13,7 +14,7 @@ fn main(c: Key[Console], disco: Key[FsRead]) -> Result[(), Text] effects { par, 
             sigue = false;
         } else {
             c.print("va " + nombre);
-            match disco.read_bytes(nombre.copy()) {
+            match fichero.lee(ref disco, ref nombre) {
                 Ok(d) => { c.print("dura " + cancion.segundos(ref d, 0).to_text()); },
                 Err(e) => { c.print("no se lee"); let _e = e; },
             }

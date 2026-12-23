@@ -52,16 +52,34 @@ fn lee2(b: mut St, d: U32) -> U32 {
 
 fn lee4(b: mut St, d: U32) -> U32 { let a = lee2(mut b, d); a * 65536 + lee2(mut b, d +% 2) }
 
-fn pon1(b: mut St, d: U32, v: U32) { b.t += 4; bus_st.pon(mut b, d, v & 255); }
-
-fn pon2(b: mut St, d: U32, v: U32) {
+fn pon1(b: mut St, d: U32, v: U32) {
     b.t += 4;
+    let q: U64 = d & 16777215;
+    // Los chips del Amiga cogen siempre dos bytes: ven el mismo repetido.
+    if b.amiga.len() > 0 and q >= b.ram.len() { bus_st.pon_amiga(mut b, d, (v & 255) * 257); return (); }
+    bus_st.pon(mut b, d, v & 255);
+}
+
+/// Escribe dos bytes.
+pub fn pon2(b: mut St, d: U32, v: U32) {
+    b.t += 4;
+    let q: U64 = d & 16777215;
+    if b.amiga.len() > 0 and q >= b.ram.len() { bus_st.pon_amiga(mut b, d, v); return (); }
     bus_st.pon(mut b, d, (v >> 8) & 255);
     bus_st.pon(mut b, d +% 1, v & 255);
 }
 
 /// Escribe cuatro bytes.
 pub fn pon4(b: mut St, d: U32, v: U32) { pon2(mut b, d, v >> 16); pon2(mut b, d +% 2, v & 65535); }
+
+/// Cuatro bytes de la memoria, sin que pase el tiempo.
+pub fn mira4(b: ref St, d: U32) -> U32 {
+    let q: U64 = d & 16777215;
+    if q + 3 >= b.ram.len() { return 0; }
+    let mut x: U32 = 0;
+    for i in 0..4 { x = x << 8 | b.ram[q + i]; }
+    x
+}
 
 fn lee_t(b: mut St, d: U32, t: U32) -> U32 {
     if t == 1 { return lee1(mut b, d); }
@@ -88,9 +106,11 @@ fn mascara(t: U32) -> U32 { if t == 1 { 255 } else { if t == 2 { 65535 } else { 
 
 fn signo(t: U32) -> U32 { if t == 1 { 128 } else { if t == 2 { 32768 } else { 2147483648 } } }
 
-fn mete4(c: mut Cpu, b: mut St, v: U32) { c.r[15] = c.r[15] -% 4; pon4(mut b, c.r[15], v); }
+/// Mete cuatro bytes en la pila.
+pub fn mete4(c: mut Cpu, b: mut St, v: U32) { c.r[15] = c.r[15] -% 4; pon4(mut b, c.r[15], v); }
 
-fn saca4(c: mut Cpu, b: mut St) -> U32 { let x = lee4(mut b, c.r[15]); c.r[15] = c.r[15] +% 4; x }
+/// Saca cuatro bytes de la pila.
+pub fn saca4(c: mut Cpu, b: mut St) -> U32 { let x = lee4(mut b, c.r[15]); c.r[15] = c.r[15] +% 4; x }
 
 /// Los avisos y el modo, juntos.
 pub fn estado(c: ref Cpu) -> U32 {

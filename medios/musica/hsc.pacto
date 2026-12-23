@@ -1,0 +1,191 @@
+module medios.musica.hsc level 1
+
+use medios.bytes
+use medios.maquinas.opl
+
+// Los HSC de HSC AdLib Composer, muy usados en las presentaciones y los juegos de PC: nueve canales sobre el chip AdLib.
+//
+// El fichero no lleva ninguna marca: 128 instrumentos de 12 bytes, una lista de 51 compases y los compases, de 64 filas con
+// una nota y un efecto por canal.
+
+pub type Canal {
+    ins: U64,
+    /// La nota puesta en el chip, sin la octava.
+    paso: I32,
+    /// Lo que se ha desviado con los efectos 1x y 2x desde la última nota.
+    desvio: I32,
+    /// Lo último escrito en B0: la octava, la tecla y lo alto de la nota.
+    alto: U32,
+}
+
+pub type Hsc {
+    d: List[U8],
+    canales: List[Canal],
+    orden: U64,
+    fila: U64,
+    velocidad: U32,
+    falta: U32,
+    /// Lo que queda de la entrada poco a poco, o 0.
+    entra: U32,
+    /// Las tres últimas voces son percusión.
+    percusion: Bool,
+    tambores: U32,
+    visto: List[Bool],
+    fin: Bool,
+}
+
+/// Dónde empieza la lista de compases.
+fn lista() -> U64 { 1536 }
+
+/// ¿Parece un HSC? Sin marca, solo se sabe por el tamaño y porque la lista de compases tiene sentido.
+pub fn es(d: ref List[U8]) -> Bool {
+    if d.len() < 2739 or d.len() > 61000 { return false; }
+    let sobra = (d.len() - 1587) % 1152;
+    if sobra > 1 { return false; }
+    let hay = (d.len() - 1587) / 1152;
+    let mut i: U64 = 0;
+    while i < 51 and d[lista() + i] < 128 {
+        if d[lista() + i] >= hay and i < hay { return false; }
+        i += 1;
+    }
+    i > 0
+}
+
+/// Los pasos por segundo: los del reloj del PC.
+pub fn ritmo() -> F64 { 18.2065 }
+
+/// Preparado para tocar desde el principio.
+pub fn monta(d: ref List[U8], o: mut opl.Opl) -> Hsc effects { alloc } {
+    let mut canales: List[Canal] = [];
+    for i in 0..9 { let _i = i; canales.push(Canal { ins: 0, paso: 0, desvio: 0, alto: 0 }); }
+    let mut visto: List[Bool] = [];
+    for i in 0..51 * 64 { let _i = i; visto.push(false); }
+    let mut h = Hsc { d: d.copy(), canales: canales, orden: 0, fila: 0, velocidad: 2, falta: 1, entra: 0, percusion: false, tambores: 0, visto: visto, fin: false };
+    for i in 0..9 { instrumento(mut h, i, i, mut o); }
+    h
+}
+
+/// Un byte de un instrumento.
+fn dato(h: ref Hsc, ins: U64, k: U64) -> U32 { bytes.u8(ref h.d, (ins & 127) * 12 + k) }
+
+/// El volumen que trae el instrumento: el bit 6 estropea el 7 en el fichero, y aquí se arregla.
+fn fuerza(h: ref Hsc, ins: U64, k: U64) -> U32 {
+    let x = dato(ref h, ins, k);
+    x ^ ((x & 64) << 1)
+}
+
+/// Pone el volumen de las dos ondas: de 0, lo más fuerte, a 63.
+fn volumen(h: ref Hsc, i: U64, segunda: U32, primera: U32, o: mut opl.Opl) requires i < 9 "hay nueve canales" requires h.canales.len() == 9 "hay nueve canales" {
+    let ins = h.canales[i].ins;
+    let voz: U32 = i;
+    let s = opl.sitio(voz);
+    opl.escribe(mut o, 67 + s, segunda | (fuerza(ref h, ins, 2) & 192));
+    // La primera onda solo se oye tal cual si las dos se suman; si no, da el timbre y no se toca.
+    opl.escribe(mut o, 64 + s, if dato(ref h, ins, 8) & 1 != 0 { primera | (fuerza(ref h, ins, 3) & 192) } else { fuerza(ref h, ins, 3) });
+}
+
+fn instrumento(h: mut Hsc, i: U64, ins: U64, o: mut opl.Opl) requires i < 9 "hay nueve canales" requires h.canales.len() == 9 "hay nueve canales" {
+    h.canales[i].ins = ins & 127;
+    let voz: U32 = i;
+    let s = opl.sitio(voz);
+    opl.escribe(mut o, 176 + voz, 0);
+    opl.escribe(mut o, 192 + voz, dato(ref h, ins, 8));
+    let regs: Array[U32, 8] = [35, 32, 99, 96, 131, 128, 227, 224];
+    let datos: Array[U64, 8] = [0, 1, 4, 5, 6, 7, 9, 10];
+    for k in 0..8 { opl.escribe(mut o, regs[k] + s, dato(ref h, ins, datos[k])); }
+    volumen(ref h, i, fuerza(ref h, ins, 2) & 63, fuerza(ref h, ins, 3) & 63, mut o);
+}
+
+fn pon_nota(h: mut Hsc, i: U64, o: mut opl.Opl) requires i < 9 "hay nueve canales" requires h.canales.len() == 9 "hay nueve canales" {
+    let voz: U32 = i;
+    let f: U32 = h.canales[i].paso & 1023;
+    let alto = (h.canales[i].alto & 252) | (f >> 8);
+    h.canales[i].alto = alto;
+    opl.escribe(mut o, 160 + voz, f & 255);
+    opl.escribe(mut o, 176 + voz, alto);
+}
+
+fn efecto(h: mut Hsc, i: U64, e: U32, nota: U32, o: mut opl.Opl) -> Bool requires i < 9 "hay nueve canales" requires h.canales.len() == 9 "hay nueve canales" {
+    let voz: U32 = i;
+    let s = opl.sitio(voz);
+    let x = e & 15;
+    let que = e >> 4;
+    let ins = h.canales[i].ins;
+    if que == 0 {
+        if x == 3 { h.entra = 31; }
+        if x == 5 { h.percusion = true; }
+        if x == 6 { h.percusion = false; }
+        return x == 1;
+    }
+    if que == 1 or que == 2 {
+        let cuanto: I32 = x;
+        let c = if que == 1 { cuanto } else { -cuanto };
+        h.canales[i].paso += c;
+        h.canales[i].desvio += c;
+        if nota == 0 { pon_nota(mut h, i, mut o); }
+    }
+    if que == 6 { opl.escribe(mut o, 192 + voz, (dato(ref h, ins, 8) & 1) | (x << 1)); }
+    if que == 10 or que == 12 { opl.escribe(mut o, 67 + s, (x << 2) | (fuerza(ref h, ins, 2) & 192)); }
+    if que == 11 or que == 12 and dato(ref h, ins, 8) & 1 != 0 { opl.escribe(mut o, 64 + s, (x << 2) | (fuerza(ref h, ins, 3) & 192)); }
+    if que == 13 { h.orden = x; return true; }
+    if que == 15 { h.velocidad = x + 1; }
+    false
+}
+
+fn toca(h: mut Hsc, i: U64, nota: U32, o: mut opl.Opl) requires i < 9 "hay nueve canales" requires h.canales.len() == 9 "hay nueve canales" requires nota > 0 "la nota cero no suena" {
+    let voz: U32 = i;
+    let n = nota - 1;
+    if n > 95 {
+        let alto = h.canales[i].alto & 223;
+        h.canales[i].alto = alto;
+        opl.escribe(mut o, 176 + voz, alto);
+        return ();
+    }
+    let pasos: Array[I32, 12] = [363, 385, 408, 432, 458, 485, 514, 544, 577, 611, 647, 686];
+    let afina: I32 = dato(ref h, h.canales[i].ins, 11) >> 4;
+    h.canales[i].paso = pasos[n % 12] + afina + h.canales[i].desvio;
+    let es_tambor = h.percusion and i > 5;
+    h.canales[i].alto = ((n / 12) << 2) | (if es_tambor { 0 } else { 32 });
+    opl.escribe(mut o, 176 + voz, 0);
+    pon_nota(mut h, i, mut o);
+    if es_tambor {
+        // Bombo, charles y platillo: se suelta y se vuelve a pulsar.
+        let cual: U32 = if i == 6 { 16 } else { if i == 7 { 1 } else { 2 } };
+        opl.escribe(mut o, 189, h.tambores & (255 ^ cual));
+        h.tambores = h.tambores | 32 | cual;
+        opl.escribe(mut o, 189, h.tambores);
+    }
+}
+
+/// Un paso de la canción. Da si ya ha acabado.
+pub fn paso(h: mut Hsc, o: mut opl.Opl) -> Bool requires h.canales.len() == 9 "hay nueve canales" requires h.visto.len() == 3264 "una marca por fila" {
+    if h.falta > 1 { h.falta -= 1; return h.fin; }
+    if h.entra > 0 { h.entra -= 1; }
+    let mut compas: U64 = bytes.u8(ref h.d, lista() + h.orden % 51);
+    if compas >= 178 { h.fin = true; h.orden = 0; h.fila = 0; compas = bytes.u8(ref h.d, lista()); }
+    if compas > 127 {
+        h.orden = (compas & 127) % 51;
+        h.fila = 0;
+        compas = bytes.u8(ref h.d, lista() + h.orden);
+    }
+    let aqui = (h.orden % 51) * 64 + h.fila % 64;
+    if h.visto[aqui] { h.fin = true; }
+    h.visto[aqui] = true;
+    let mut corta = false;
+    for i in 0..9 {
+        let p = 1587 + compas * 1152 + (h.fila % 64) * 18 + i * 2;
+        let nota: U32 = bytes.u8(ref h.d, p);
+        let e: U32 = bytes.u8(ref h.d, p + 1);
+        if nota > 127 { instrumento(mut h, i, e, mut o); } else {
+            if nota > 0 { h.canales[i].desvio = 0; }
+            if efecto(mut h, i, e, nota, mut o) { corta = true; }
+            if h.entra > 0 { let v = h.entra * 2; volumen(ref h, i, v, v, mut o); }
+            if nota > 0 { toca(mut h, i, nota, mut o); }
+        }
+    }
+    h.falta = h.velocidad;
+    h.fila += 1;
+    // El salto lleva al compás que sigue al que dice.
+    if corta or h.fila > 63 { h.fila = 0; h.orden += 1; if h.orden > 50 { h.orden = 0; h.fin = true; } }
+    h.fin
+}

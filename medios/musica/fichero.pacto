@@ -1,8 +1,10 @@
 module medios.musica.fichero level 1
 
+use medios.musica.deli
 use medios.musica.tfmx
 
-// Lee una canción del disco. Casi todas son un fichero; las TFMX son dos, la partitura y sus muestras.
+// Lee una canción del disco. Casi todas son un fichero; las TFMX son dos, la partitura y sus muestras, y algunas
+// de Amiga con programa traen los instrumentos en una carpeta aparte.
 
 /// Lo que hay detrás del primer punto de un nombre.
 pub fn sin_principio(nombre: ref Text) -> Text effects { alloc } {
@@ -26,11 +28,35 @@ fn de_muestras(ruta: ref Text) -> Text effects { alloc } {
     t
 }
 
+/// El programa con los instrumentos que nombra, si los tiene al lado, en la carpeta "instr".
+fn con_instrumentos(leer: ref Key[FsRead], ruta: ref Text, d: List[U8]) -> List[U8] effects { alloc, fs.read } {
+    let mut carpeta = "";
+    let partes = ruta.split("/");
+    for i in 0..partes.len() { if i + 1 < partes.len() { carpeta = carpeta + partes[i] + "/"; } }
+    carpeta = carpeta + "instr";
+    match leer.list(carpeta.copy()) {
+        Err(_) => d,
+        Ok(l) => {
+            let mut suyos: List[Text] = [];
+            for n in l { if suyos.len() < 60 and deli.nombra(ref d, ref n) { suyos.push(n.copy()); } }
+            if suyos.len() == 0 { return d; }
+            let mut t = deli.empieza(suyos.len() + 1);
+            deli.mete(mut t, ref "", ref d);
+            for n in suyos {
+                let datos: List[U8] = match leer.read_bytes(carpeta + "/" + n) { Ok(x) => x, Err(_) => [], };
+                deli.mete(mut t, ref n, ref datos);
+            }
+            t
+        },
+    }
+}
+
 /// Los bytes de una canción, con todo lo que le haga falta para sonar.
 pub fn lee(leer: ref Key[FsRead], ruta: ref Text) -> Result[List[U8], Text] effects { alloc, fs.read } {
     match leer.read_bytes(ruta) {
         Err(e) => Err(e.to_text()),
         Ok(d) => {
+            if deli.es_programa(ref d) { return Ok(con_instrumentos(ref leer, ref ruta, d)); }
             if not tfmx.es_partitura(ref d) { return Ok(d); }
             let otra = de_muestras(ref ruta);
             match leer.read_bytes(otra.copy()) {

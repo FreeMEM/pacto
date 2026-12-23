@@ -40,8 +40,13 @@ fn sitio(a: ref Adpcm, k: U64) -> U64 requires k < 31 "dos registros" {
 
 fn hasta(a: ref Adpcm) -> U64 { sitio(ref a, 11) + (if a.r[8] & 3 == 0 { 8 } else { 64 }) }
 
-/// Escribe en uno de sus registros, de 7 a 12 (hexadecimal).
+/// Escribe en uno de sus registros: el 4, que elige los avisos, y de 7 a 12 (hexadecimal).
 pub fn escribe(a: mut Adpcm, reg: U32, v: U8) {
+    if reg == 4 {
+        // Con el bit 7 borra los avisos; sin él, tapa los que no se quieren.
+        if v & 128 != 0 { a.fin = false; } else { a.r[4] = v; }
+        return ();
+    }
     if reg < 7 or reg > 18 { return (); }
     a.r[reg] = v;
     if reg == 7 {
@@ -68,8 +73,12 @@ fn arranca(a: mut Adpcm) {
     a.salto = 127;
 }
 
-/// Lo que contesta el chip: listo para otro byte, y si ha llegado al final.
-pub fn estado(a: ref Adpcm) -> U8 { if a.fin { 30 } else { 14 } }
+/// Lo que contesta el chip: listo para otro byte (8), si ha llegado al final (16) y si alguno de los dos avisa (128).
+pub fn estado(a: ref Adpcm) -> U8 {
+    let e: U8 = if a.fin { 30 } else { 14 };
+    let tapa: U8 = a.r[4] & 24;
+    if e & 24 & (255 ^ tapa) != 0 { e | 128 } else { e }
+}
 
 fn tic(a: mut Adpcm) {
     let ritmo: Array[I32, 8] = [57, 57, 57, 57, 77, 102, 128, 153];

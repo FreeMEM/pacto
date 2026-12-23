@@ -1,0 +1,290 @@
+module medios.musica.cmf level 1
+
+use medios.bytes
+use medios.maquinas.opl
+use medios.mates
+
+// Los CMF de Creative, los que traía la primera Sound Blaster: notas como las de un MIDI y sus propios instrumentos para el
+// chip AdLib. Nueve voces, o seis y cinco de percusión.
+
+pub type Voz {
+    /// El canal que la usa y la nota que toca. -1 si está libre.
+    canal: I32,
+    nota: I32,
+    /// El instrumento que tiene puesto. -1 si ninguno.
+    ins: I32,
+    /// Cuándo se usó por última vez.
+    turno: U64,
+    alto: U32,
+}
+
+pub type Cmf {
+    d: List[U8],
+    /// Dónde empiezan los instrumentos y cuántos hay.
+    instrumentos: U64,
+    cuantos: U64,
+    musica: U64,
+    p: U64,
+    orden: U32,
+    /// Los segundos de cada paso del fichero.
+    tic: F64,
+    espera: F64,
+    voces: List[Voz],
+    programa: List[U64],
+    rueda: List[I32],
+    /// Lo que sube todo, en 128 partes de semitono.
+    sube: List[I32],
+    percusion: Bool,
+    /// Lo escrito en BD.
+    tambores: U32,
+    turno: U64,
+    fin: Bool,
+}
+
+/// ¿Es un CMF?
+pub fn es(d: ref List[U8]) -> Bool effects { alloc } { d.len() > 40 and bytes.pone(ref d, 0, ref "CTMF") }
+
+/// El título, el autor o la nota: 0, 1 y 2.
+pub fn dice(d: ref List[U8], que: U32) -> Text effects { alloc } {
+    let p: U64 = bytes.u16(ref d, 14 + que * 2);
+    if p == 0 { return ""; }
+    let t = bytes.texto(ref d, p, 200);
+    t.trim().copy()
+}
+
+/// Preparada para tocar desde el principio.
+pub fn monta(d: ref List[U8]) -> Cmf effects { alloc } {
+    let mut voces: List[Voz] = [];
+    for i in 0..9 { let _i = i; voces.push(Voz { canal: -1, nota: 0, ins: -1, turno: 0, alto: 0 }); }
+    let mut programa: List[U64] = [];
+    let mut rueda: List[I32] = [];
+    let mut sube: List[I32] = [];
+    for i in 0..16 { programa.push(i); rueda.push(8192); sube.push(0); }
+    let ritmo: U32 = bytes.u16(ref d, 12);
+    let musica: U64 = bytes.u16(ref d, 8);
+    let cuantos: U64 = if bytes.u16(ref d, 4) > 256 { bytes.u16(ref d, 36) } else { bytes.u8(ref d, 36) };
+    let mut c = Cmf {
+        d: d.copy(), instrumentos: bytes.u16(ref d, 6), cuantos: cuantos, musica: musica, p: musica, orden: 0,
+        tic: 1.0 / (if ritmo < 10 { 10.0 } else { ritmo.to_f64() }), espera: 0.0, voces: voces, programa: programa, rueda: rueda, sube: sube,
+        percusion: false, tambores: 0, turno: 0, fin: false,
+    };
+    c.espera = cuanto_falta(mut c);
+    c
+}
+
+/// Lo que hay que esperar hasta la orden siguiente, en segundos.
+fn cuanto_falta(c: mut Cmf) -> F64 {
+    let mut n: U32 = 0;
+    let mut k = 0;
+    let mut sigue = true;
+    while sigue and k < 4 {
+        let b: U32 = bytes.u8(ref c.d, c.p);
+        c.p += 1;
+        n = (n << 7) | (b & 127);
+        k += 1;
+        sigue = b > 127;
+    }
+    n.to_f64() * c.tic
+}
+
+fn lee(c: mut Cmf) -> U32 {
+    let x: U32 = bytes.u8(ref c.d, c.p);
+    c.p += 1;
+    x
+}
+
+/// Un byte de un instrumento.
+fn dato(c: ref Cmf, ins: U64, k: U64) -> U32 {
+    let i = if c.cuantos > 0 { ins % c.cuantos } else { 0 };
+    bytes.u8(ref c.d, c.instrumentos + i * 16 + k)
+}
+
+/// Pone en una onda del chip (desde el registro `s`) la primera onda (0) o la segunda (1) de un instrumento.
+fn onda(c: ref Cmf, ins: U64, cual: U64, s: U32, o: mut opl.Opl) {
+    let regs: Array[U32, 5] = [32, 64, 96, 128, 224];
+    for k in 0..5 { opl.escribe(mut o, regs[k] + s, dato(ref c, ins, k * 2 + cual)); }
+}
+
+/// Lo que baja el volumen según lo fuerte que se pulsa.
+fn volumen(fuerza: U32) -> U32 {
+    // La raíz de la fuerza por dieciséis, sin decimales.
+    let quiero = fuerza * 16;
+    let mut r: U32 = 0;
+    while (r + 1) * (r + 1) <= quiero { r += 1; }
+    if r > 37 { 0 } else { 37 - r }
+}
+
+/// El paso y la octava de una nota de un canal, como van en los registros A0 y B0.
+fn tono(c: ref Cmf, canal: U64, nota: I32) -> U32 requires canal < 16 "hay dieciséis canales" requires c.rueda.len() == 16 "uno por canal" requires c.sube.len() == 16 "uno por canal" {
+    let n: I32 = nota;
+    let mut octava: I32 = n / 12;
+    if octava > 1 { octava -= 1; }
+    if octava > 7 { octava = 7; }
+    let fino = n.to_f64() + (c.rueda[canal] - 8192).to_f64() / 8192.0 + c.sube[canal].to_f64() / 128.0;
+    let hz = 440.0 * mates.dos_a((fino - 69.0) / 12.0);
+    let mut f = mates.redondea(hz * mates.dos_a(20.0 - octava.to_f64()) / 49715.9);
+    if f > 1023 { f = 1023; }
+    let paso: U32 = f;
+    let b: U32 = octava;
+    (b << 10) | paso
+}
+
+fn suelta(c: mut Cmf, canal: U64, nota: I32, o: mut opl.Opl) requires canal < 16 "hay dieciséis canales" requires c.voces.len() == 9 "hay nueve voces" {
+    if canal > 10 and c.percusion {
+        let cual = tambor(canal);
+        c.tambores = c.tambores & (255 ^ cual);
+        opl.escribe(mut o, 189, c.tambores);
+        return ();
+    }
+    let quien: I32 = canal;
+    let mut hecho = false;
+    for i in 0..9 {
+        if not hecho and c.voces[i].canal == quien and c.voces[i].nota == nota {
+            c.voces[i].canal = -1;
+            c.voces[i].alto = c.voces[i].alto & 31;
+            opl.escribe(mut o, 176 + i, c.voces[i].alto);
+            hecho = true;
+        }
+    }
+}
+
+/// El bit de cada tambor en BD: del canal 11 al 15, bombo, caja, timbal, platillo y charles.
+fn tambor(canal: U64) -> U32 { if canal < 11 or canal > 15 { 0 } else { 16 >> (canal - 11) } }
+
+fn golpea(c: mut Cmf, canal: U64, nota: I32, fuerza: U32, o: mut opl.Opl) requires canal > 10 "los cinco últimos" requires canal < 16 "los cinco últimos" requires c.programa.len() == 16 "uno por canal" requires c.rueda.len() == 16 "uno por canal" requires c.sube.len() == 16 "uno por canal" {
+    let k = canal - 11;
+    let voces: Array[U32, 5] = [6, 7, 8, 8, 7];
+    // Dónde cae la onda de cada tambor en los registros 20, 40, 60, 80 y E0.
+    let sitios: Array[U32, 5] = [16, 20, 18, 21, 17];
+    let ins = c.programa[canal];
+    onda(ref c, ins, 0, sitios[k], mut o);
+    let baja = volumen(fuerza);
+    if k == 0 {
+        onda(ref c, ins, 1, 19, mut o);
+        opl.escribe(mut o, 198, dato(ref c, ins, 10));
+        opl.escribe(mut o, 83, (dato(ref c, ins, 3) & 192) | baja);
+    } else {
+        opl.escribe(mut o, 64 + sitios[k], (dato(ref c, ins, 2) & 192) | baja);
+    }
+    let f = tono(ref c, canal, nota);
+    opl.escribe(mut o, 160 + voces[k], f & 255);
+    opl.escribe(mut o, 176 + voces[k], f >> 8);
+    let cual = tambor(canal);
+    opl.escribe(mut o, 189, c.tambores & (255 ^ cual));
+    c.tambores = c.tambores | 32 | cual;
+    opl.escribe(mut o, 189, c.tambores);
+}
+
+fn pulsa(c: mut Cmf, canal: U64, nota: I32, fuerza: U32, o: mut opl.Opl) requires canal < 16 "hay dieciséis canales" requires c.voces.len() == 9 "hay nueve voces" requires c.programa.len() == 16 "uno por canal" requires c.rueda.len() == 16 "uno por canal" requires c.sube.len() == 16 "uno por canal" {
+    let ins = c.programa[canal];
+    let cual: I32 = ins & 255;
+    let hay: U64 = if c.percusion { 6 } else { 9 };
+    // Una libre que ya tenga el instrumento; si no, cualquiera libre; si no, la que lleva más tiempo sonando.
+    let mut v: U64 = 0;
+    let mut nota_mejor: U64 = 0;
+    for i in 0..9 {
+        if i < hay {
+            let libre = c.voces[i].canal < 0;
+            let vale: U64 = (if libre { if c.voces[i].ins == cual { 3 } else { 2 } } else { 1 });
+            if vale > nota_mejor or vale == nota_mejor and c.voces[i].turno < c.voces[v].turno { nota_mejor = vale; v = i; }
+        }
+    }
+    let voz: U32 = v;
+    let s = opl.sitio(voz);
+    opl.escribe(mut o, 176 + voz, c.voces[v].alto & 31);
+    if c.voces[v].ins != cual {
+        onda(ref c, ins, 0, s, mut o);
+        onda(ref c, ins, 1, s + 3, mut o);
+        opl.escribe(mut o, 192 + voz, dato(ref c, ins, 10));
+    }
+    opl.escribe(mut o, 67 + s, (dato(ref c, ins, 3) & 192) | volumen(fuerza));
+    c.turno += 1;
+    let f = tono(ref c, canal, nota);
+    let quien: I32 = canal;
+    c.voces[v] = Voz { canal: quien, nota: nota, ins: cual, turno: c.turno, alto: (f >> 8) | 32 };
+    opl.escribe(mut o, 160 + voz, f & 255);
+    opl.escribe(mut o, 176 + voz, (f >> 8) | 32);
+}
+
+/// Vuelve a afinar lo que suena en un canal, sin soltarlo.
+fn reafina(c: mut Cmf, canal: U64, o: mut opl.Opl) requires canal < 16 "hay dieciséis canales" requires c.voces.len() == 9 "hay nueve voces" requires c.rueda.len() == 16 "uno por canal" requires c.sube.len() == 16 "uno por canal" {
+    let quien: I32 = canal;
+    for i in 0..9 {
+        if c.voces[i].canal == quien {
+            let f = tono(ref c, canal, c.voces[i].nota);
+            c.voces[i].alto = (f >> 8) | 32;
+            opl.escribe(mut o, 160 + i, f & 255);
+            opl.escribe(mut o, 176 + i, c.voces[i].alto);
+        }
+    }
+}
+
+fn mando(c: mut Cmf, canal: U64, que: U32, x: U32, o: mut opl.Opl) requires canal < 16 "hay dieciséis canales" requires c.voces.len() == 9 "hay nueve voces" requires c.rueda.len() == 16 "uno por canal" requires c.sube.len() == 16 "uno por canal" {
+    if que == 99 { c.tambores = (c.tambores & 63) | ((x & 3) << 6); opl.escribe(mut o, 189, c.tambores); }
+    if que == 103 {
+        c.percusion = x != 0;
+        c.tambores = (c.tambores & 192) | (if c.percusion { 32 } else { 0 });
+        // Las tres voces de la percusión cambian de manos: se callan y olvidan su instrumento.
+        for i in 6..9 {
+            c.voces[i].canal = -1;
+            c.voces[i].ins = -1;
+            c.voces[i].alto = 0;
+            opl.escribe(mut o, 176 + i, 0);
+        }
+        opl.escribe(mut o, 189, c.tambores);
+    }
+    if que == 104 or que == 105 {
+        let cuanto: I32 = x;
+        c.sube[canal] = if que == 104 { cuanto } else { -cuanto };
+        reafina(mut c, canal, mut o);
+    }
+    if que == 123 or que == 120 {
+        let quien: I32 = canal;
+        for i in 0..9 { if c.voces[i].canal == quien { let n = c.voces[i].nota; suelta(mut c, canal, n, mut o); } }
+    }
+}
+
+fn acaba(c: mut Cmf, o: mut opl.Opl) requires c.voces.len() == 9 "hay nueve voces" {
+    for i in 0..9 { c.voces[i].canal = -1; opl.escribe(mut o, 176 + i, c.voces[i].alto & 31); }
+    c.p = c.musica;
+    c.orden = 0;
+    c.fin = true;
+}
+
+/// Hace una orden. Da si ya ha acabado.
+pub fn paso(c: mut Cmf, o: mut opl.Opl) -> Bool requires c.voces.len() == 9 "hay nueve voces" requires c.programa.len() == 16 "uno por canal" requires c.rueda.len() == 16 "uno por canal" requires c.sube.len() == 16 "uno por canal" {
+    if c.p >= c.d.len() {
+        acaba(mut c, mut o);
+        c.espera = cuanto_falta(mut c) + 0.5;
+        return true;
+    }
+    if c.d[c.p] > 127 { c.orden = lee(mut c); }
+    let canal: U64 = c.orden & 15;
+    let que = c.orden >> 4;
+    if que == 8 { let n: I32 = lee(mut c); let _f = lee(mut c); suelta(mut c, canal, n & 127, mut o); }
+    if que == 9 {
+        let n: I32 = lee(mut c);
+        let f = lee(mut c) & 127;
+        if f == 0 { suelta(mut c, canal, n & 127, mut o); } else {
+            if canal > 10 and c.percusion { golpea(mut c, canal, n & 127, f, mut o); } else { pulsa(mut c, canal, n & 127, f, mut o); }
+        }
+    }
+    if que == 10 { c.p += 2; }
+    if que == 11 { let m = lee(mut c); let x = lee(mut c); mando(mut c, canal, m, x, mut o); }
+    if que == 12 { let x: U64 = lee(mut c); c.programa[canal] = x & 127; }
+    if que == 13 { c.p += 1; }
+    if que == 14 {
+        let a: I32 = lee(mut c) & 127;
+        let b: I32 = lee(mut c) & 127;
+        c.rueda[canal] = b * 128 + a;
+        reafina(mut c, canal, mut o);
+    }
+    if c.orden == 240 or c.orden == 247 { while c.p < c.d.len() and c.d[c.p] < 128 { c.p += 1; } if bytes.u8(ref c.d, c.p) == 247 { c.p += 1; } }
+    if c.orden == 252 or c.orden == 255 or que < 8 {
+        acaba(mut c, mut o);
+        c.espera = cuanto_falta(mut c) + 0.5;
+        return true;
+    }
+    c.espera = cuanto_falta(mut c);
+    c.fin
+}

@@ -40,6 +40,8 @@ pub type Bus {
     por_linea: U64,
     /// Los POKEY de un Atari: ninguno, uno, o dos si es estéreo.
     pokeys: List[Pokey],
+    /// En qué ciclo pidió el segundo chip la interrupción que no se puede apagar.
+    pide_nmi: U64,
     /// Un Atari espera a que acabe la línea.
     espera: Bool,
 }
@@ -76,7 +78,7 @@ pub fn nuevo(s: Sid, ntsc: Bool) -> Bus effects { alloc } {
     Bus {
         ram: ram, rom: rom, es: es, puerto: 55, sid: s, cia: [nueva_cia(), nueva_cia()], linea: 311, v_aviso: 0, v_deja: 0, v_proxima: 0,
         suceso: 0, lineas: if ntsc { 263 } else { 312 }, por_linea: if ntsc { 65 } else { 63 },
-        pokeys: [], espera: false,
+        pokeys: [], pide_nmi: 0, espera: false,
     }
 }
 
@@ -148,6 +150,8 @@ fn cuenta(c: ref Cia, k: U64, t: U64) -> U32 {
     if k == 1 and c.mando[1] & 64 != 0 { return c.queda[1]; }
     if c.fin[k] <= t { return c.carga[k]; }
     let x = c.fin[k] - t;
+    // Al arrancar y al dar la vuelta enseña unos ciclos el valor de partida.
+    if x > c.carga[k] and x <= c.carga[k] + 3 { return c.carga[k]; }
     if x > 65535 { 65535 } else { x }
 }
 
@@ -191,12 +195,12 @@ pub fn lee(b: mut Bus, a: U32, t: U64) -> U8 {
     b.ram[a & 65535]
 }
 
-/// Pone el reloj `k` en marcha o lo para, según sus mandos.
+/// Pone el reloj `k` en marcha o lo para, según sus mandos. Tarda dos ciclos en empezar a contar, y otro si se recarga.
 fn arranca(c: mut Cia, k: U64, v: U32, t: U64) {
     if c.mando[k] & 1 == 1 { c.queda[k] = cuenta(ref c, k, t); }
     if v & 16 != 0 { c.queda[k] = c.carga[k]; }
     c.mando[k] = v & 239;
-    if v & 1 == 1 { let q: U64 = c.queda[k]; c.fin[k] = t + q + 1; }
+    if v & 1 == 1 { let q: U64 = c.queda[k]; c.fin[k] = t + q + (if v & 16 != 0 { 3 } else { 2 }); }
 }
 
 fn siguiente(b: mut Bus, t: U64) {
@@ -274,6 +278,7 @@ pub fn sucede(b: mut Bus, t: U64) {
             let m = b.cia[i].mando[k];
             if m & 1 == 1 and not (k == 1 and m & 64 != 0) and b.cia[i].fin[k] <= t {
                 let mut veces: U32 = 1;
+                if i == 1 { b.pide_nmi = b.cia[1].fin[k]; }
                 let cada: U64 = b.cia[i].carga[k] + 1;
                 if m & 8 != 0 {
                     b.cia[i].mando[k] = m & 254;

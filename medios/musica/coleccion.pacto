@@ -2,6 +2,7 @@ module medios.musica.coleccion level 1
 
 use medios.musica.cancion
 use medios.musica.fichero
+use medios.musica.vueltas.{Dura}
 use bibliotecas.sqlite
 use bibliotecas.sqlite.{Dato, Db, Fallo}
 
@@ -42,6 +43,11 @@ pub fn abrir(leer: ref Key[FsRead], escribir: ref Key[FsWrite]) -> Result[Db, Fa
     sqlite.ejecutar(ref db, ref "create table if not exists canciones (ruta text primary key, titulo text not null, autor text not null, formato text not null, maquina text not null, canciones integer not null, segundos integer not null, favorita integer not null default 0, veces integer not null default 0)", ref nada)?;
     sqlite.ejecutar(ref db, ref "create table if not exists ajustes (clave text primary key, valor text not null)", ref nada)?;
     sqlite.ejecutar(ref db, ref "create table if not exists en_lista (lista text not null, ruta text not null, orden integer not null, primary key (lista, ruta))", ref nada)?;
+    // Lo fuerte que suena cada canción, en cien millonésimas de energía: medirlo cuesta, y solo se hace una vez.
+    sqlite.ejecutar(ref db, ref "create table if not exists fuerza (ruta text not null, cual integer not null, energia integer not null, primary key (ruta, cual))", ref nada)?;
+    // Los números de las canciones de un KSS: hay que escucharlo entero para saberlos.
+    sqlite.ejecutar(ref db, ref "create table if not exists duran (ruta text not null, cual integer not null, ms integer not null, baja integer not null, primary key (ruta, cual))", ref nada)?;
+    sqlite.ejecutar(ref db, ref "create table if not exists numeros (ruta text primary key, lista text not null)", ref nada)?;
     Ok(db)
 }
 
@@ -94,6 +100,7 @@ pub fn apunta(leer: ref Key[FsRead], db: ref Db, ruta: ref Text) -> Result[Bool,
                     let segundos = cancion.segundos(ref d, c.cual);
                     let v = [Dato.Texto(ruta.copy()), Dato.Texto(titulo), Dato.Texto(autor), Dato.Texto(c.formato.copy()), Dato.Texto(maquina), Dato.Entero(c.canciones), Dato.Entero(segundos)];
                     sqlite.ejecutar(ref db, ref "insert or ignore into canciones (ruta, titulo, autor, formato, maquina, canciones, segundos) values (?, ?, ?, ?, ?, ?, ?)", ref v)?;
+                    if c.numeros.len() > 0 { apunta_numeros(ref db, ref ruta, ref c.numeros)?; }
                     Ok(true)
                 },
             }
@@ -224,5 +231,72 @@ pub fn una(db: ref Db, ruta: ref Text) -> Result[List[Ficha], Fallo] effects { e
 pub fn nuevas(leer: ref Key[FsRead], sabidas: ref List[Text]) -> List[Text] effects { alloc, fs.read } {
     let mut l: List[Text] = [];
     for r in recorre(ref leer) { if not sabidas.contains(r) and not r.starts_with("coleccion.db") { l.push(r.copy()); } }
+    l
+}
+
+/// Apunta la energía de una canción de un fichero.
+pub fn apunta_fuerza(db: ref Db, ruta: ref Text, cual: U64, energia: F64) -> Result[(), Fallo] effects { extern, alloc, fs.read, fs.write } {
+    let v = [Dato.Texto(ruta.copy()), Dato.Entero(cual), Dato.Entero((energia * 100000000.0).to_i64())];
+    sqlite.ejecutar(ref db, ref "insert or replace into fuerza values (?, ?, ?)", ref v)
+}
+
+/// La energía que se apuntó, si se midió.
+pub fn fuerza(db: ref Db, ruta: ref Text, cual: U64) -> Option[F64] effects { extern, alloc, fs.read, fs.write } {
+    let v = [Dato.Texto(ruta.copy()), Dato.Entero(cual)];
+    match sqlite.consultar(ref db, ref "select energia from fuerza where ruta = ? and cual = ?", ref v) {
+        Ok(l) => if l.len() == 0 { None } else { match l[0][0] { Dato.Entero(n) => Some(n.to_f64() / 100000000.0), _ => None, } },
+        Err(_) => None,
+    }
+}
+
+/// Apunta lo que dura una canción que no lo decía. Si es la primera de su fichero, se ve también en la lista.
+pub fn apunta_dura(db: ref Db, ruta: ref Text, cual: U64, d: ref Dura, primera: Bool) -> Result[(), Fallo] effects { extern, alloc, fs.read, fs.write } {
+    let baja: I64 = if d.baja { 1 } else { 0 };
+    let v = [Dato.Texto(ruta.copy()), Dato.Entero(cual), Dato.Entero(d.ms), Dato.Entero(baja)];
+    sqlite.ejecutar(ref db, ref "insert or replace into duran values (?, ?, ?, ?)", ref v)?;
+    if primera {
+        let w = [Dato.Entero(d.ms / 1000), Dato.Texto(ruta.copy())];
+        sqlite.ejecutar(ref db, ref "update canciones set segundos = ? where ruta = ?", ref w)?;
+    }
+    Ok(())
+}
+
+/// Lo que se apuntó que dura, si se miró.
+pub fn dura(db: ref Db, ruta: ref Text, cual: U64) -> Option[Dura] effects { extern, alloc, fs.read, fs.write } {
+    let v = [Dato.Texto(ruta.copy()), Dato.Entero(cual)];
+    match sqlite.consultar(ref db, ref "select ms, baja from duran where ruta = ? and cual = ?", ref v) {
+        Ok(l) => if l.len() == 0 { None } else { Some(Dura { ms: entero(ref l[0][0]), baja: entero(ref l[0][1]) != 0 }) },
+        Err(_) => None,
+    }
+}
+
+/// Corrige cuántas canciones trae un fichero, si la colección se hizo cuando se contaban peor.
+pub fn corrige_canciones(db: ref Db, ruta: ref Text, cuantas: U64) -> Result[(), Fallo] effects { extern, alloc, fs.read, fs.write } {
+    let v = [Dato.Entero(cuantas), Dato.Texto(ruta.copy())];
+    sqlite.ejecutar(ref db, ref "update canciones set canciones = ? where ruta = ?", ref v)
+}
+
+/// Apunta los números de las canciones de un fichero.
+pub fn apunta_numeros(db: ref Db, ruta: ref Text, numeros: ref List[U64]) -> Result[(), Fallo] effects { extern, alloc, fs.read, fs.write } {
+    let mut t = "";
+    for n in numeros { t = t + n.to_text() + " "; }
+    let v = [Dato.Texto(ruta.copy()), Dato.Texto(t)];
+    sqlite.ejecutar(ref db, ref "insert or replace into numeros values (?, ?)", ref v)
+}
+
+/// Los números que se apuntaron, o ninguno.
+pub fn numeros(db: ref Db, ruta: ref Text) -> List[U64] effects { extern, alloc, fs.read, fs.write } {
+    let v = [Dato.Texto(ruta.copy())];
+    let mut l: List[U64] = [];
+    match sqlite.consultar(ref db, ref "select lista from numeros where ruta = ?", ref v) {
+        Ok(f) => {
+            let todos = if f.len() > 0 { texto(ref f[0][0]) } else { "" };
+            for t in todos.split(" ") {
+                let n: I64 = t.parse_int().unwrap_or(-1);
+                if n >= 0 { l.push(n); }
+            }
+        },
+        Err(_) => {},
+    }
     l
 }

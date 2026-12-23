@@ -9,7 +9,8 @@ use medios.ventana.estilo
 //
 // Escribir busca. Intro toca la elegida, el espacio para y sigue, y las flechas mueven la lista y saltan diez segundos. Con
 // Mayús, las flechas cambian de canción dentro del fichero; con Control, de fichero y de volumen. Control+F marca como
-// favorita, Control+S pone al azar, Control+R repite, F11 llena la pantalla y Control+Q sale.
+// favorita, Control+S pone al azar, Control+R repite, Control+G quita o pone que todas suenen igual de fuerte, F11 llena la
+// pantalla y Control+Q sale.
 
 fn main(leer: Key[FsRead], escribir: Key[FsWrite], tiempo: Key[Clock]) -> Result[(), Text] effects { par, extern, alloc, clock.read, fs.read, fs.write } {
     let db = retro.abre_coleccion(ref leer, ref escribir)?;
@@ -19,20 +20,31 @@ fn main(leer: Key[FsRead], escribir: Key[FsWrite], tiempo: Key[Clock]) -> Result
     let mut a = retro.nueva(ref leer, ref db, sdl.ahora());
     retro.pon_volumen(mut a, ref s, 0.85);
     let mut l = lienzo.nuevo(1120, 720);
+    let mut quieto = false;
+    let mut se_veia = false;
     while not a.acaba {
+        // Sin nada que mover en la ventana, se espera a que pase algo.
+        let visible = sdl.se_ve(ref v);
+        let mut cambia = not quieto or visible and not se_veia;
+        se_veia = visible;
         let m = sdl.tamano(ref v);
-        if m[0] != l.an or m[1] != l.al { if m[0] > 0 and m[1] > 0 { l = lienzo.nuevo(m[0], m[1]); } }
+        if m[0] != l.an or m[1] != l.al { if m[0] > 0 and m[1] > 0 { l = lienzo.nuevo(m[0], m[1]); cambia = true; } }
+        let mut espera: I32 = if quieto and not cambia { 100 } else { if visible { 0 } else { 15 } };
         let mut hay = true;
         while hay {
-            match sdl.evento(ref v, 0) {
-                Some(e) => { retro.atiende(mut a, e, mut t, ref leer, ref s, ref db, ref v, l.an, l.al); },
+            match sdl.evento(ref v, espera) {
+                Some(e) => { retro.atiende(mut a, e, mut t, ref leer, ref s, ref db, ref v, l.an, l.al); cambia = true; },
                 None => { hay = false; },
             }
+            espera = 0;
         }
         retro.alimenta(mut a, ref leer, ref s, ref db);
         retro.mira(mut a, ref leer, ref db);
-        retro.pinta(mut l, mut t, ref a, sdl.pendientes(ref s));
-        let _e = sdl.ensenar(ref v, ref l.px, l.an, l.al);
+        if visible and cambia {
+            retro.pinta(mut l, mut t, ref a, sdl.pendientes(ref s));
+            let _e = sdl.ensenar(ref v, ref l.px, l.an, l.al);
+        }
+        quieto = a.faltan.len() == 0 and not (a.en_marcha and a.sonando.len() > 0);
     }
     Ok(())
 }

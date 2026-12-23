@@ -2,6 +2,7 @@ module medios.musica.tocador level 1
 
 use medios.musica.cancion
 use medios.musica.cancion.{Cancion}
+use medios.musica.vueltas
 
 // Toca una canción: lleva la cuenta del tiempo, salta a donde se le pida, no deja que el sonido se pase de fuerte y
 // guarda la onda de cada canal para dibujarla.
@@ -19,6 +20,8 @@ pub type Tocador {
     salida: U32,
     pos: U64,
     dura: U64,
+    /// Da vueltas: los últimos segundos se va yendo.
+    baja: Bool,
     /// Adónde está saltando, si `pos` aún no ha llegado.
     meta: U64,
     canales: U64,
@@ -28,6 +31,9 @@ pub type Tocador {
     callado: U64,
     /// Lo que baja el volumen para no pasarse.
     freno: F32,
+    /// Lo que se sube o se baja para que todas las canciones suenen igual de fuerte, y adónde va: se acerca poco a poco.
+    ganancia: F32,
+    pide: F32,
     borrador: List[F32],
     trozo: List[F32],
 }
@@ -40,14 +46,20 @@ fn ceros(n: U64) -> List[F32] effects { alloc } {
 
 /// Abre una canción para tocarla. `cual` elige entre las del fichero; `segundos` es lo que dura, o 0 para averiguarlo.
 pub fn nuevo(datos: List[U8], cual: U64, segundos: U64, salida: U32) -> Option[Tocador] effects { par, extern, alloc } {
-    match cancion.abre(ref datos, cual, salida) {
+    let nada: List[U64] = [];
+    nuevo_con(datos, cual, segundos, salida, ref nada)
+}
+
+/// Lo mismo, con los `numeros` que dio la canción la otra vez.
+pub fn nuevo_con(datos: List[U8], cual: U64, segundos: U64, salida: U32, numeros: ref List[U64]) -> Option[Tocador] effects { par, extern, alloc } {
+    match cancion.abre_con(ref datos, cual, salida, ref numeros) {
         None => None,
         Some(c) => {
             let s = if segundos > 0 { segundos } else { cancion.segundos(ref datos, c.cual) };
             let n = cancion.canales(ref c);
             Some(Tocador {
-                c: c, datos: datos, salida: salida, pos: 0, dura: s * salida, meta: 0, canales: n, trazas: ceros(n * recuerda()), puntos: 0,
-                callado: 0, freno: 1.0, borrador: ceros(8192), trozo: ceros(16),
+                c: c, datos: datos, salida: salida, pos: 0, dura: s * salida, baja: false, meta: 0, canales: n, trazas: ceros(n * recuerda()), puntos: 0,
+                callado: 0, freno: 1.0, ganancia: 1.0, pide: 1.0, borrador: ceros(8192), trozo: ceros(16),
             })
         },
     }
@@ -57,6 +69,7 @@ pub fn nuevo(datos: List[U8], cual: U64, segundos: U64, salida: U32) -> Option[T
 pub fn toca(t: mut Tocador, fuera: mut List[I16], n: U64) effects { extern, alloc } {
     let sigue_abajo: F32 = 0.99997;
     let mut hecho: U64 = 0;
+    if t.pos == 0 { t.ganancia = t.pide; }
     while hecho < n {
         cancion.rellena(mut t.c, mut t.trozo, cada());
         let k = t.puntos % recuerda();
@@ -67,8 +80,16 @@ pub fn toca(t: mut Tocador, fuera: mut List[I16], n: U64) effects { extern, allo
         if pico < 12.0 { t.callado += cada(); } else { t.callado = 0; }
         // Baja de golpe y vuelve despacio.
         t.freno = 1.0 - (1.0 - t.freno) * sigue_abajo;
-        if pico * t.freno > 31000.0 { t.freno = 31000.0 / pico; }
-        for i in 0..cada() * 2 { fuera.push((t.trozo[i] * t.freno).to_i64()); }
+        t.ganancia += (t.pide - t.ganancia) * 0.002;
+        let suena = pico * t.ganancia;
+        if suena * t.freno > 31000.0 { t.freno = 31000.0 / suena; }
+        let mut g = t.freno * t.ganancia;
+        if t.baja {
+            let queda = if t.dura > t.pos + hecho { t.dura - t.pos - hecho } else { 0 };
+            let tramo: F32 = (vueltas.bajada() * t.salida.to_f64()).to_f32();
+            if queda.to_f32() < tramo { g = g * (queda.to_f32() / tramo); }
+        }
+        for i in 0..cada() * 2 { fuera.push((t.trozo[i] * g).to_i64()); }
         hecho += cada();
     }
     t.pos += hecho;
@@ -78,7 +99,7 @@ pub fn toca(t: mut Tocador, fuera: mut List[I16], n: U64) effects { extern, allo
 /// Pide saltar a ese instante. Se llega llamando a `camina`.
 pub fn salta(t: mut Tocador, a: U64) effects { par, extern, alloc } {
     if a < t.pos {
-        match cancion.abre(ref t.datos, t.c.cual, t.salida) {
+        match cancion.abre_con(ref t.datos, t.c.cual, t.salida, ref t.c.numeros) {
             Some(c) => { t.c = c; },
             None => {},
         }
@@ -96,6 +117,13 @@ pub fn camina(t: mut Tocador) -> Bool effects { extern, alloc } {
     cancion.avanza(mut t.c, mut t.borrador, n);
     t.pos += n;
     t.pos >= t.meta
+}
+
+/// Lo que dura, en milésimas, cuando se averigua después de abrirla, y si al final hay que ir bajando el volumen.
+pub fn pon_dura(t: mut Tocador, ms: U64, baja: Bool) {
+    let salida: U64 = t.salida;
+    t.dura = ms * salida / 1000;
+    t.baja = baja;
 }
 
 /// Se ha acabado: ha pasado su tiempo, ha vuelto al principio o lleva cuatro segundos en silencio.

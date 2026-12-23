@@ -35,6 +35,8 @@ pub type Pokey {
     ve: Array[F32, 4],
     media: F32,
     bajo: F32,
+    /// Deja pasar el tiempo sin hacer el sonido.
+    sordo: Bool,
 }
 
 /// Un POKEY en silencio. `reloj` son sus ciclos por segundo.
@@ -51,7 +53,7 @@ pub fn nuevo(reloj: F64, salida: U32) -> Pokey effects { alloc } {
     Pokey {
         f: [0, 0, 0, 0], c: [0, 0, 0, 0], mando: 0, fin: [28, 28, 28, 28], cada: [28, 28, 28, 28], nivel: [0, 0, 0, 0], filtro: [0, 0], ruido9: r9,
         ruido17: r17, parado: false, deja: 0, aviso: 0, t: 0, suma: 0.0, resto: paso, paso: paso, corte: paso.to_i64(), desde: 0, sale: sale, n: 0,
-        ve: [0.0, 0.0, 0.0, 0.0], media: 0.0, bajo: 0.0,
+        ve: [0.0, 0.0, 0.0, 0.0], media: 0.0, bajo: 0.0, sordo: false,
     }
 }
 
@@ -112,6 +114,8 @@ fn volumen(p: ref Pokey, k: U64) -> U32 {
 
 /// Hace sonar el chip hasta el ciclo `hasta`.
 pub fn avanza(p: mut Pokey, hasta: U64) {
+    // Sordo, solo hacen falta los relojes que avisan.
+    if p.sordo and p.deja & 7 == 0 { p.t = hasta; return (); }
     while p.t < hasta {
         let mut s = hasta;
         if p.corte < s { s = p.corte; }

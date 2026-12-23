@@ -6,6 +6,7 @@ use medios.maquinas.bus_st.{St}
 use medios.maquinas.m68000
 use medios.maquinas.m68000.{Cpu}
 use medios.musica.ice
+use medios.musica.resumen
 
 // La música de los Atari ST: los ficheros SNDH llevan el programa original del juego o de la demo, que se ejecuta en un
 // 68000 con su chip YM2149, sus relojes y el sonido por memoria de los STE.
@@ -234,4 +235,39 @@ pub fn rellena(m: mut Maquina, sale: mut List[F32], n: U64) requires sale.len() 
         m.bus.n = sobra;
         hecho += quiero;
     }
+}
+
+/// Sigue el programa sin sonido hasta justo antes de la próxima llamada a la música, y da una huella de los registros del
+/// chip.
+pub fn sigue(m: mut Maquina) -> U64 {
+    m.bus.sordo = true;
+    m.bus.n = 0;
+    let mut meta: U64 = m.proxima.to_i64();
+    if meta <= m.bus.t { meta = m.bus.t + m.cada.to_i64(); }
+    corre(mut m, meta);
+    let mut h = notas(ref m);
+    for i in 8..12 { let v: U64 = m.bus.ay.r[i]; h = resumen.suma(h, v); }
+    h
+}
+
+/// Una huella sin los volúmenes, que con las muestras y los trucos de reloj cambian a cada rato: los tonos y qué suena.
+pub fn notas(m: ref Maquina) -> U64 {
+    let mut h = resumen.vacia();
+    for i in 0..8 { let v: U64 = m.bus.ay.r[i]; h = resumen.suma(h, v); }
+    if m.bus.dma { for i in 2307..2312 { let v: U64 = m.bus.es[i]; h = resumen.suma(h, v); } }
+    h
+}
+
+/// Los segundos que lleva.
+pub fn va_por(m: ref Maquina) -> F64 { m.bus.t.to_f64() / bus_st.reloj() }
+
+/// La huella más basta: solo las notas, sin sus temblores.
+pub fn gruesas(m: ref Maquina) -> U64 {
+    let mut h = resumen.vacia();
+    for i in 0..3 {
+        let alto: U64 = m.bus.ay.r[i * 2 + 1] & 15;
+        let bajo: U64 = m.bus.ay.r[i * 2];
+        h = resumen.suma(h, resumen.gruesa(alto << 8 | bajo));
+    }
+    h
 }

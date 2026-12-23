@@ -11,8 +11,12 @@ use medios.ventana.estilo.{Letras, fondo, panel, claro, medio, tenue, realce, am
 use medios.musica.coleccion
 use medios.musica.coleccion.{Ficha}
 use medios.musica.fichero
+use medios.musica.sonoridad
+use medios.musica.sonoridad.{Medidor}
 use medios.musica.tocador
 use medios.musica.tocador.{Tocador}
+use medios.musica.vueltas
+use medios.musica.vueltas.{Buscador}
 
 // El reproductor de música de ordenadores de 8 y 16 bits. Se lanza con la carpeta de la música: --root ~/Música/retro
 //
@@ -41,6 +45,9 @@ fn alto_lista(t: mut Letras, nombres: ref List[Text]) -> I32 effects { extern, a
 }
 
 /// Todo lo que sabe el reproductor.
+/// La canción que suena, tocada aparte y deprisa para saber lo fuerte que es.
+type Medida { t: Tocador, m: Medidor, gastado: U64 }
+
 pub type App {
     fichas: List[Ficha],
     /// Las pestañas: su nombre y lo que buscan.
@@ -62,6 +69,14 @@ pub type App {
     en_marcha: Bool,
     al_azar: Bool,
     repite: Bool,
+    /// Que todas las canciones suenen igual de fuerte. `energia` es la de la que suena, o 0 si no se sabe.
+    iguala: Bool,
+    energia: F64,
+    mide: List[Medida],
+    /// Se abrió el fichero sin pedir ninguna canción de dentro.
+    es_la_primera: Bool,
+    /// Quien averigua cuánto dura la que suena, si no lo dice.
+    vueltas: List[Buscador],
     volumen: F32,
     /// Lo que queda por apuntar en la colección.
     faltan: List[Text],
@@ -116,6 +131,9 @@ fn pon(a: mut App, leer: ref Key[FsRead], s: ref Sonido, db: ref Db, ruta: ref T
     let _v = sdl.vaciar(ref s);
     a.sonando = [];
     a.actual = [];
+    a.mide = [];
+    a.vueltas = [];
+    a.energia = 0.0;
     a.aviso = "";
     let mut ficha: List[Ficha] = [];
     match coleccion.una(ref db, ref ruta) {
@@ -126,10 +144,31 @@ fn pon(a: mut App, leer: ref Key[FsRead], s: ref Sonido, db: ref Db, ruta: ref T
     match fichero.lee(ref leer, ref ruta) {
         Err(e) => { a.aviso = ruta + ": " + e; },
         Ok(d) => {
-            match tocador.nuevo(d, cual, if cual == 999 { ficha[0].segundos } else { 0 }, 48000) {
+            let otra_vez = d.copy();
+            let numeros = coleccion.numeros(ref db, ref ruta);
+            match tocador.nuevo_con(d, cual, if cual == 999 { ficha[0].segundos } else { 0 }, 48000, ref numeros) {
                 None => { a.aviso = "no sé tocar " + ruta; },
                 Some(t) => {
+                    let esta = t.c.cual;
+                    let salen = t.c.numeros.copy();
+                    if numeros.len() == 0 and salen.len() > 0 { let _n = coleccion.apunta_numeros(ref db, ref ruta, ref salen); }
+                    let cuantas = t.c.canciones;
+                    if cuantas != ficha[0].canciones {
+                        let _c = coleccion.corrige_canciones(ref db, ref ruta, cuantas);
+                        for i in 0..a.fichas.len() { if a.fichas[i].ruta == ruta { a.fichas[i].canciones = cuantas; } }
+                        ficha[0].canciones = cuantas;
+                    }
                     a.sonando.push(t);
+                    a.es_la_primera = cual == 999;
+                    match coleccion.dura(ref db, ref ruta, esta) {
+                        Some(x) => { if x.ms > 0 { tocador.pon_dura(mut a.sonando[0], x.ms, x.baja); } },
+                        None => { if a.sonando[0].dura == 0 { match vueltas.nuevo(ref otra_vez, esta, ref salen) { Some(b) => { a.vueltas.push(b); }, None => {}, } } },
+                    }
+                    match coleccion.fuerza(ref db, ref ruta, esta) {
+                        Some(e) => { a.energia = e; },
+                        None => { match tocador.nuevo_con(otra_vez, esta, 0, 48000, ref salen) { Some(o) => { a.mide.push(Medida { t: o, m: sonoridad.nuevo(), gastado: 0 }); }, None => {}, } },
+                    }
+                    pon_ganancia(mut a);
                     a.actual = ficha;
                     let _m = sdl.sonar(ref s, a.en_marcha);
                     let _e = coleccion.escuchada(ref db, ref ruta);
@@ -150,6 +189,55 @@ fn toca_elegida(a: mut App, leer: ref Key[FsRead], s: ref Sonido, db: ref Db) ef
     a.en_marcha = true;
     let ruta = a.cola[a.va].copy();
     pon(mut a, ref leer, ref s, ref db, ref ruta, 999);
+}
+
+fn pon_ganancia(a: mut App) {
+    if a.sonando.len() > 0 { a.sonando[0].pide = if a.iguala { sonoridad.ganancia(a.energia) } else { 1.0 }; }
+}
+
+fn cambia_iguala(a: mut App, db: ref Db) effects { extern, alloc, fs.read, fs.write } {
+    a.iguala = not a.iguala;
+    pon_ganancia(mut a);
+    let como = if a.iguala { "si" } else { "no" };
+    let _g = coleccion.guarda(ref db, ref "iguala", ref como);
+}
+
+/// Sigue midiendo la canción que suena, como mucho `ms` milisegundos.
+fn sigue_midiendo(a: mut App, db: ref Db, ms: U64) effects { extern, alloc, clock.read, fs.read, fs.write } {
+    let t0 = sdl.ahora();
+    let mut acaba = false;
+    let mut van: U64 = 0;
+    while not acaba and van < ms {
+        let mut son: List[I16] = [];
+        tocador.toca(mut a.mide[0].t, mut son, 2048);
+        sonoridad.escucha(mut a.mide[0].m, ref son);
+        acaba = tocador.acabada(ref a.mide[0].t) or sonoridad.segundos(ref a.mide[0].m) >= 40;
+        van = sdl.ahora() - t0;
+    }
+    a.mide[0].gastado += van;
+    // Con menos de cinco segundos, la entrada de la canción engaña.
+    if acaba or sonoridad.segundos(ref a.mide[0].m) >= 5 { a.energia = sonoridad.energia(ref a.mide[0].m); pon_ganancia(mut a); }
+    if acaba {
+        let ruta = a.actual[0].ruta.copy();
+        let _f = coleccion.apunta_fuerza(ref db, ref ruta, a.sonando[0].c.cual, a.energia);
+        a.mide = [];
+    }
+}
+
+/// Sigue averiguando cuánto dura la que suena, unas milésimas cada vez.
+fn sigue_buscando(a: mut App, db: ref Db) effects { extern, alloc, clock.read, fs.read, fs.write } {
+    let t0 = sdl.ahora();
+    let mut acaba = false;
+    while not acaba and sdl.ahora() - t0 < 2 { acaba = vueltas.camina(mut a.vueltas[0], 10); }
+    if not acaba { return (); }
+    let d = vueltas.dura(ref a.vueltas[0]);
+    a.vueltas = [];
+    if d.ms > 0 { tocador.pon_dura(mut a.sonando[0], d.ms, d.baja); }
+    let ruta = a.actual[0].ruta.copy();
+    let cual = a.sonando[0].c.cual;
+    let primera = a.es_la_primera;
+    let _d = coleccion.apunta_dura(ref db, ref ruta, cual, ref d, primera);
+    if primera { for i in 0..a.fichas.len() { if a.fichas[i].ruta == ruta { a.fichas[i].segundos = d.ms / 1000; } } }
 }
 
 fn otra(a: mut App, leer: ref Key[FsRead], s: ref Sonido, db: ref Db, adelante: Bool) effects { par, extern, alloc, fs.read, fs.write } {
@@ -405,7 +493,7 @@ fn pinta_ondas(l: mut Lienzo, t: ref Tocador, atras: U64, color: U32, x: I32, y:
     }
 }
 
-// Los botones del pie, por su centro: anterior, marcha, siguiente, al azar, repetir y favorita.
+// Los botones del pie, por su centro: anterior, marcha, siguiente, al azar, repetir, favorita e igualar el volumen.
 fn boton_x(i: I32, an: I32) -> I32 {
     let c = ancho_lista() + (an - ancho_lista()) / 2;
     if i == 0 { return c - 58; }
@@ -413,6 +501,7 @@ fn boton_x(i: I32, an: I32) -> I32 {
     if i == 2 { return c + 58; }
     if i == 3 { return c - 116; }
     if i == 4 { return c + 116; }
+    if i == 6 { return c + 170; }
     ancho_lista() + 34
 }
 
@@ -462,6 +551,10 @@ fn pinta_pie(l: mut Lienzo, t: mut Letras, a: ref App, pendientes: U64) effects 
     lienzo.caja(mut l, b2 + 7, y - 6, 2, 12, claro());
     let _c = lienzo.escribe(mut l, mut t.normal, boton_x(3, l.an) - 22, y + 5, 60, ref "al azar", if a.al_azar { ambar() } else { medio() });
     let _d = lienzo.escribe(mut l, mut t.normal, boton_x(4, l.an) - 22, y + 5, 60, ref "repetir", if a.repite { ambar() } else { medio() });
+    // En una ventana estrecha no cabe; queda Control+G.
+    if boton_x(6, l.an) + 30 < l.an - 134 {
+        let _i = lienzo.escribe(mut l, mut t.normal, boton_x(6, l.an) - 22, y + 5, 60, ref "igualar", if a.iguala { ambar() } else { medio() });
+    }
     pinta_corazon(mut l, x0 + 26, y - 8, if a.actual.len() > 0 and a.actual[0].favorita { ambar() } else { tenue() });
     // El volumen.
     let vx = l.an - 134;
@@ -486,7 +579,7 @@ pub fn pinta(l: mut Lienzo, t: mut Letras, a: ref App, pendientes: U64) effects 
         if a.sonando[0].c.canciones > 1 {
             debajo = debajo + "   ·   " + (a.sonando[0].c.cual + 1).to_text() + " de " + a.sonando[0].c.canciones.to_text() + "  " + a.sonando[0].c.titulo;
         }
-        let f = lienzo.escribe(mut l, mut t.negrita, x, 74, 60, ref a.actual[0].formato, color);
+        let f = lienzo.escribe(mut l, mut t.negrita, x, 74, 120, ref a.actual[0].formato, color);
         let _d = lienzo.escribe(mut l, mut t.normal, f + 12, 74, an - (f - x) - 12, ref debajo, medio());
         if tocador_salta(ref a) {
             let _s = lienzo.escribe(mut l, mut t.normal, x, 112, an, ref "Buscando el sitio…", medio());
@@ -576,6 +669,7 @@ fn pulsa(a: mut App, k: Tecla, mayus: Bool, control: Bool, leer: ref Key[FsRead]
                 }
                 if c == "s" { a.al_azar = not a.al_azar; }
                 if c == "r" { a.repite = not a.repite; }
+                if c == "g" { cambia_iguala(mut a, ref db); }
                 if c == "q" { a.acaba = true; }
             } else {
                 a.busca = a.busca + c;
@@ -636,6 +730,7 @@ fn clic(a: mut App, t: mut Letras, x: I32, y: I32, veces: I32, an: I32, al: I32,
         if cerca(x, boton_x(2, an), 22) { otra(mut a, ref leer, ref s, ref db, true); }
         if cerca(x, boton_x(3, an), 28) { a.al_azar = not a.al_azar; }
         if cerca(x, boton_x(4, an), 28) { a.repite = not a.repite; }
+        if cerca(x, boton_x(6, an), 28) { cambia_iguala(mut a, ref db); }
         if cerca(x, boton_x(5, an), 20) { marca(mut a, ref db); }
     }
 }
@@ -678,6 +773,13 @@ pub fn atiende(a: mut App, e: Evento, t: mut Letras, leer: ref Key[FsRead], s: r
 /// Llena la cola del sonido y pasa a la siguiente cuando acaba una.
 pub fn alimenta(a: mut App, leer: ref Key[FsRead], s: ref Sonido, db: ref Db) effects { par, extern, alloc, clock.read, fs.read, fs.write } {
     if a.sonando.len() == 0 or not a.en_marcha { return (); }
+    if a.mide.len() > 0 {
+        // Antes de empezar se le da hasta un cuarto de segundo; si no basta, acaba mientras suena.
+        let empieza = a.sonando[0].pos == 0;
+        sigue_midiendo(mut a, ref db, if empieza { 20 } else { 2 });
+        if empieza and a.mide.len() > 0 and a.mide[0].gastado < 250 { return (); }
+    }
+    if a.vueltas.len() > 0 { sigue_buscando(mut a, ref db); }
     if tocador_salta(ref a) {
         // Trabaja un rato y deja pintar.
         let t0 = sdl.ahora();
@@ -723,9 +825,10 @@ pub fn abre_coleccion(leer: ref Key[FsRead], escribir: ref Key[FsWrite]) -> Resu
 pub fn nueva(leer: ref Key[FsRead], db: ref Db, azar: U64) -> App effects { extern, alloc, fs.read, fs.write } {
     let mut a = App {
         fichas: [], nombres: [], listas: [], pestana: 0, busca: "", pregunta: false, todas: false, nombre: "", elegida: 0, primera: 0, cola: [], va: 0, sonando: [], actual: [],
-        en_marcha: true, al_azar: false, repite: false, volumen: 0.85, faltan: [], aviso: "", azar: azar +% 88172645463325252,
+        en_marcha: true, al_azar: false, repite: false, iguala: true, energia: 0.0, mide: [], es_la_primera: false, vueltas: [], volumen: 0.85, faltan: [], aviso: "", azar: azar +% 88172645463325252,
         completa: false, raton_x: 0, raton_y: 0, arrastra: 0, acaba: false,
     };
+    match coleccion.ajuste(ref db, ref "iguala") { Ok(v) => { a.iguala = v != "no"; }, Err(_) => {}, }
     pon_pestanas(mut a, ref db);
     refresca(mut a, ref db);
     let sabidas = match coleccion.apuntadas(ref db) { Ok(l) => l, Err(_) => [] };

@@ -13,6 +13,7 @@ use medios.maquinas.scc
 use medios.maquinas.scc.{Scc}
 use medios.maquinas.z80
 use medios.maquinas.z80.{Cpu, Bus}
+use medios.musica.resumen
 
 // Ficheros KSS: el programa de música original de un juego de MSX, que se ejecuta tal cual en un Z80 con el chip de
 // sonido del ordenador (PSG), el SCC de los cartuchos de Konami y las ampliaciones FM-PAC y MSX-AUDIO.
@@ -42,6 +43,8 @@ pub type Kss {
     /// La memoria que hay debajo de cada ventana mientras se ve un trozo.
     debajo: List[U8],
     puesto: Array[Bool, 2],
+    /// Sigue el programa sin hacer el sonido.
+    sordo: Bool,
 }
 
 /// ¿Es un KSS de MSX? Los de consola llevan otro chip y no se tocan aquí.
@@ -60,74 +63,110 @@ fn dice(d: ref List[U8]) -> U64 {
 }
 
 /// Los números que de verdad son canciones. Un KSS suele traer también los efectos de sonido del juego, y muchos números
-/// vacíos, y no dice cuál es cuál: se prueban todos sin hacer el sonido, y valen los que siguen tocando un rato después.
+/// vacíos o repetidos, y no dice cuál es cuál: se escuchan todos un rato, a poca calidad, y valen los que son música.
 pub fn canciones(d: ref List[U8]) -> List[U64] effects { alloc, par } {
     let total = dice(ref d);
-    let mut valen: List[U64] = [];
-    for i in 0..total { let _i = i; valen.push(0); }
+    let mut huellas: List[U64] = [];
+    for i in 0..total { let _i = i; huellas.push(1); }
     if total > 1 {
-        par for i in 0..total with mut valen {
-            valen[i] = if sigue_sonando(ref d, i) { 1 } else { 0 };
+        par for i in 0..total with mut huellas {
+            huellas[i] = escucha(ref d, i);
         }
     }
+    let mut distintas: List[U64] = [];
+    for i in 0..total {
+        let mut nueva = huellas[i] > 1;
+        for k in distintas { if huellas[k] == huellas[i] { nueva = false; } }
+        if nueva { distintas.push(i); }
+    }
+    // Lo que más cuesta, una vez por cada una distinta: hay ficheros con la misma en todos los números.
+    let mut efectos: List[Bool] = [];
+    for k in distintas { let _k = k; efectos.push(false); }
+    let cuantas = distintas.len();
+    par for i in 0..cuantas with mut efectos {
+        efectos[i] = es_efecto(ref d, distintas[i]);
+    }
     let mut salen: List[U64] = [];
-    for i in 0..total { if valen[i] == 1 { salen.push(i); } }
+    for i in 0..cuantas { if efectos[i] { huellas[distintas[i]] = 1; } else { salen.push(distintas[i]); } }
+    // Sin ninguna, la primera que suene algo.
+    if salen.len() == 0 { for i in 0..total { if salen.len() == 0 and huellas[i] == 1 { salen.push(i); } } }
     if salen.len() == 0 { salen.push(0); }
     salen
 }
 
-/// ¿Sigue tocando a los ocho segundos?
-fn sigue_sonando(d: ref List[U8], cual: U64) -> Bool effects { alloc } {
-    let mut m = monta(ref d, cual, 48000);
-    let _antes = a_oscuras(mut m, 420);
-    a_oscuras(mut m, 90) > 4
+/// Escucha diez segundos de un número. Da 0 si no suena, 1 si es un efecto o un pitido, y si es música, su huella: la misma
+/// para dos números que suenan igual.
+fn escucha(d: ref List[U8], cual: U64) -> U64 effects { alloc } {
+    let mut m = monta(ref d, cual, 8000);
+    let mut huella: U64 = 14695981039346656037;
+    let mut algo = false;
+    let mut suenan: U64 = 0;
+    let mut cambios: U64 = 0;
+    let mut antes: U64 = 0;
+    let mut s: List[F32] = [];
+    for i in 0..1600 { let _i = i; s.push(0.0); }
+    // Trozos de una décima de segundo: lo fuerte que suena y las veces que la onda cruza su centro, que es el tono.
+    for t in 0..100 {
+        for i in 0..1600 { s[i] = 0.0; }
+        // De cada tres trozos se hace el sonido de uno: basta para saber si hay música, y cuesta la tercera parte.
+        m.sordo = t % 3 != 0;
+        rellena(mut m, mut s, 800);
+        // Cuatro segundos sin un ruido: es un número vacío.
+        if t == 40 and not algo { return 0; }
+        if not m.sordo {
+            let mut alto: F32 = s[0];
+            let mut bajo: F32 = s[0];
+            for i in 0..800 { let x = s[i * 2]; if x > alto { alto = x; } if x < bajo { bajo = x; } }
+            let centro = (alto + bajo) / 2.0;
+            let mut cruces: U64 = 0;
+            let mut arriba = false;
+            for i in 0..800 { let x = s[i * 2]; if (x > centro) != arriba { arriba = not arriba; cruces += 1; } }
+            let suena = alto - bajo > 60.0;
+            if suena { algo = true; }
+            huella = (huella ^ (if suena { cruces + 1 } else { 0 })) *% 1099511628211;
+            if t >= 50 {
+                if suena { suenan += 1; }
+                // Un tono fijo da siempre los mismos cruces, uno arriba o abajo.
+                let distinto = if cruces > antes { cruces - antes } else { antes - cruces };
+                if suena and distinto > 2 { cambios += 1; }
+            }
+            antes = cruces;
+        }
+        // Medio segundo callado a los seis segundos: era un efecto.
+        if t == 60 and suenan == 0 { return if algo { 1 } else { 0 }; }
+    }
+    if suenan >= 5 and cambios >= 2 { huella | 2 } else { if algo { 1 } else { 0 } }
 }
 
-/// Mueve el programa sin hacer el sonido. Devuelve cuántas veces ha escrito algo que suena en un chip.
-fn a_oscuras(m: mut Kss, cuadros: U64) -> U64 {
-    let hasta = m.cpu.t + cuadros * m.cuadro;
-    let mut toques: U64 = 0;
-    while m.cpu.t < hasta {
-        if m.cpu.pc == 65535 {
-            if m.cpu.t < m.proxima { m.cpu.t = m.proxima; }
-            llama(mut m);
-        } else {
-            z80.paso(mut m.cpu, mut m.bus);
-        }
-        if m.bus.en_cola > 0 {
-            for k in 0..m.bus.en_cola {
-                let a = m.bus.cola[k & 3] >> 8;
-                if (a >= 39040 and a < 39055) or (a >= 47264 and a < 47279) { toques += 1; }
-                cartucho(mut m, a, m.bus.cola[k & 3] & 255);
-            }
-            m.bus.en_cola = 0;
-        }
-        if m.bus.hay {
-            m.bus.hay = false;
-            let p = m.bus.puerto & 255;
-            let v = m.bus.valor;
-            if p == 160 { m.bus.elegido = v & 15; }
-            if p == 161 {
-                let r = m.bus.elegido & 15;
-                // Los volúmenes a cero y los tonos que no cambian no son música.
-                if m.bus.ay[r] != v and r != 7 and v != 0 { toques += 1; }
-                m.bus.ay[r] = v;
-            }
-            if p == 124 or p == 192 { m.elige[p >> 7] = v; }
-            if p == 125 and m.elige[0] >> 4 == 2 and v & 16 != 0 { toques += 1; }
-            if p == 193 and m.elige[1] >> 4 == 11 and v & 32 != 0 { toques += 1; }
-            if p == 254 and m.largo == 16384 { cambia(mut m, 0, v); }
-        }
+/// ¿Es un efecto del juego, como una alarma, y no una canción? Lo es si a los veinte segundos repite lo mismo cada cuatro o menos.
+fn es_efecto(d: ref List[U8], cual: U64) -> Bool effects { alloc } {
+    let mut m = monta(ref d, cual, 8000);
+    let ritmo: U64 = 3579545 / m.cuadro;
+    let mut nada: List[F32] = [];
+    for i in 0..2 { let _i = i; nada.push(0.0); }
+    let mut h: List[U64] = [];
+    for i in 0..ritmo * 32 { let _i = i; h.push(sigue(mut m, mut nada)); }
+    let cola = ritmo * 12;
+    let n = h.len();
+    // Si no cambia nada es que se ha acabado: una canción corta.
+    let mut quieta = true;
+    for j in n - cola..n { if h[j] != h[n - 1] { quieta = false; } }
+    if quieta { return false; }
+    for p in 2..ritmo * 4 {
+        let mut igual = true;
+        let mut j = n - cola;
+        while igual and j < n { if h[j] != h[j - p] { igual = false; } j += 1; }
+        if igual { return true; }
     }
-    toques
+    false
 }
 
 /// Toca llamar a la música.
 fn llama(m: mut Kss) {
     m.proxima += m.cuadro;
-    m.cpu.sp = 62334;
-    m.bus.ram[62334] = 255;
-    m.bus.ram[62335] = 255;
+    m.cpu.sp = 62318;
+    m.bus.ram[62318] = 255;
+    m.bus.ram[62319] = 255;
     m.cpu.pc = m.toca;
     if m.muestras.len() > 0 { m.bus.estado = adpcm.estado(ref m.muestras[0]); }
 }
@@ -158,9 +197,10 @@ pub fn monta(d: ref List[U8], cual: U64, salida: U32) -> Kss effects { alloc } {
     let mut c = z80.nueva();
     c.r[7] = cual & 255;
     // Al volver de cada llamada, el procesador cae en FFFF y espera.
-    c.sp = 62334;
+    // La pila queda por debajo de F37D, que es la puerta del disco: hay programas que la tapan con un RET.
+    c.sp = 62318;
     // Hay programas que entran a media rutina y sacan de más: encima también está la salida.
-    for i in 0..16 { b.ram[62334 + i] = 255; }
+    for i in 0..16 { b.ram[62318 + i] = 255; }
     c.pc = bytes.u16(ref d, 8);
     let lleva: U32 = bytes.u8(ref d, 15);
     let mut pac: List[Opll] = [];
@@ -175,7 +215,7 @@ pub fn monta(d: ref List[U8], cual: U64, salida: U32) -> Kss effects { alloc } {
         cpu: c, bus: b, ay: ay.nuevo(reloj / 2.0, salida, true, 0), scc: scc.nuevo(reloj, salida), pac: pac, audio: audio, muestras: muestras, elige: [0, 0],
         proxima: cuadro, cuadro: cuadro,
         toca: bytes.u16(ref d, 10), meta: 0.0, paso: reloj / salida.to_f64(), bancos: bancos, largo: largo, primero: bytes.u8(ref d, 12),
-        cuantos: cuantos, debajo: debajo, puesto: [false, false],
+        cuantos: cuantos, debajo: debajo, puesto: [false, false], sordo: false,
     }
 }
 
@@ -207,6 +247,7 @@ fn cartucho(m: mut Kss, a: U32, v: U8) {
 }
 
 fn chips(m: mut Kss, sale: mut List[F32], desde: U64, n: U64) requires sale.len() >= (desde + n) * 2 "dos números por instante" {
+    if m.sordo { return (); }
     ay.suena(mut m.ay, mut sale, desde, n, 9000.0);
     scc.suena(mut m.scc, mut sale, desde, n, 5600.0);
     if m.pac.len() > 0 { opl.mezcla(mut m.pac[0].chip, mut sale, desde, n, 0.7); }
@@ -227,6 +268,11 @@ pub fn rellena(m: mut Kss, sale: mut List[F32], n: U64) requires sale.len() >= n
                 if m.cpu.t < m.proxima { m.cpu.t = if m.proxima < hasta { m.proxima } else { hasta }; }
                 if m.cpu.t >= m.proxima { llama(mut m); }
             } else {
+                // Los que no vuelven se duermen hasta que la pantalla los despierte.
+                if m.cpu.parado {
+                    if m.cpu.t < m.proxima { m.cpu.t = if m.proxima < hasta { m.proxima } else { hasta }; }
+                    if m.cpu.t >= m.proxima { m.proxima += m.cuadro; z80.interrumpe(mut m.cpu, mut m.bus); }
+                }
                 z80.paso(mut m.cpu, mut m.bus);
             }
             if m.bus.en_cola > 0 {
@@ -268,4 +314,37 @@ pub fn rellena(m: mut Kss, sale: mut List[F32], n: U64) requires sale.len() >= n
         }
     }
     if n > hecho { chips(mut m, mut sale, hecho, n - hecho); }
+}
+
+/// Sigue el programa sin sonido hasta justo antes de la próxima llamada a la música, y da una huella de las notas que suenan.
+pub fn sigue(m: mut Kss, nada: mut List[F32]) -> U64 requires nada.len() >= 2 "un instante" {
+    m.sordo = true;
+    m.paso = m.proxima.to_f64() - m.meta;
+    if m.paso < 1.0 { m.paso = m.cuadro.to_f64(); }
+    rellena(mut m, mut nada, 1);
+    let mut h = resumen.vacia();
+    for i in 0..11 { if i != 6 { let v: U64 = m.bus.ay[i]; h = resumen.suma(h, v); } }
+    for i in 0..5 { let v: U64 = m.scc.periodo[i] << 4 | m.scc.volumen[i]; h = resumen.suma(h, v); }
+    let quienes: U64 = m.scc.suenan;
+    h = resumen.suma(h, quienes);
+    for p in m.pac { for i in 0..9 { let v: U64 = p.bajo[i] | p.alto[i] << 8 | p.que[i] << 16; h = resumen.suma(h, v); } }
+    for o in m.audio { for i in 0..9 { let v: U64 = o.bajo[i] | o.alto[i] << 8; h = resumen.suma(h, v); } }
+    h
+}
+
+/// Los segundos que lleva.
+pub fn va_por(m: ref Kss) -> F64 { m.cpu.t.to_f64() / 3579545.0 }
+
+/// La huella más basta: solo las notas de cada chip, sin sus temblores.
+pub fn gruesas(m: ref Kss) -> U64 {
+    let mut h = resumen.vacia();
+    for i in 0..3 {
+        let alto: U64 = m.bus.ay[i * 2 + 1] & 15;
+        let bajo: U64 = m.bus.ay[i * 2];
+        h = resumen.suma(h, resumen.gruesa(alto << 8 | bajo));
+    }
+    for i in 0..5 { h = resumen.suma(h, resumen.gruesa(m.scc.periodo[i])); }
+    for p in m.pac { for i in 0..9 { let v: U64 = ((p.alto[i] & 1) << 8 | p.bajo[i]) << (p.alto[i] >> 1 & 7); h = resumen.suma(h, resumen.gruesa(v)); } }
+    for o in m.audio { for i in 0..9 { let v: U64 = ((o.alto[i] & 3) << 8 | o.bajo[i]) << (o.alto[i] >> 2 & 7); h = resumen.suma(h, resumen.gruesa(v)); } }
+    h
 }

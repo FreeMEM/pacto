@@ -1,7 +1,10 @@
 module medios.maquinas.bus_st level 1
 
+use medios.maquinas.amiga
+use medios.maquinas.amiga.{Amiga}
 use medios.maquinas.ay
 use medios.maquinas.ay.{Ay}
+use medios.maquinas.paula
 
 // Lo que rodea al procesador en un Atari ST: memoria, el chip de sonido YM2149, los cuatro relojes del MFP y el sonido por
 // memoria de los STE. Cada acceso a memoria son cuatro ciclos, que se cuentan aquí.
@@ -33,6 +36,10 @@ pub type St {
     quedan: U32,
     dma_va: F64,
     dma_fin: F64,
+    /// Deja pasar el tiempo sin hacer el sonido.
+    sordo: Bool,
+    /// Si no está vacía, la máquina es un Amiga y no un ST: la misma memoria y el mismo procesador, con otros chips.
+    amiga: List[Amiga],
 }
 
 /// Los ciclos por segundo del procesador.
@@ -54,8 +61,17 @@ pub fn nuevo(salida: U32) -> St effects { alloc } {
     let dura = reloj() / (salida.to_f64() * 4.0);
     St {
         ram: ram, t: 0, ay: ay.nuevo(2005312.0, salida * 4, true, 0), elegido: 0, sale: sale, n: 0, corte: dura, dura: dura, mfp: mfp, es: es,
-        fin: [0.0, 0.0, 0.0, 0.0], cada: [0.0, 0.0, 0.0, 0.0], suceso: 1.0e18, dma: false, quedan: 0, dma_va: 0.0, dma_fin: 0.0,
+        fin: [0.0, 0.0, 0.0, 0.0], cada: [0.0, 0.0, 0.0, 0.0], suceso: 1.0e18, dma: false, quedan: 0, dma_va: 0.0, dma_fin: 0.0, sordo: false, amiga: [],
     }
+}
+
+/// Un Amiga con dos megas, en silencio.
+pub fn nuevo_amiga(salida: U32) -> St effects { alloc } {
+    let mut b = nuevo(salida);
+    b.dura = amiga.reloj() / (salida.to_f64() * 4.0);
+    b.corte = b.dura;
+    b.amiga.push(amiga.nuevo());
+    b
 }
 
 /// Hace sonar los chips hasta el ciclo de ahora.
@@ -63,13 +79,59 @@ pub fn suena(b: mut St) {
     let t = b.t.to_f64();
     if b.corte > t { return (); }
     let k: U64 = ((t - b.corte) / b.dura).to_i64() + 1;
+    if b.amiga.len() > 0 { suena_amiga(mut b, k); return (); }
     let hay = b.sale.len() / 2;
     let n = if b.n + k > hay { hay - b.n } else { k };
     for i in b.n * 2..(b.n + n) * 2 { b.sale[i] = 0.0; }
-    ay.suena(mut b.ay, mut b.sale, b.n, n, 9000.0);
+    if not b.sordo { ay.suena(mut b.ay, mut b.sale, b.n, n, 9000.0); }
+    // El sonido por memoria avisa cuando acaba, así que se sigue siempre.
     if b.dma { dma(mut b, n); }
-    b.n += n;
+    if not b.sordo { b.n += n; }
     b.corte += k.to_f64() * b.dura;
+}
+
+/// Hace sonar a Paula `k` instantes.
+fn suena_amiga(b: mut St, k: U64) requires b.amiga.len() > 0 "es un Amiga" {
+    let hay = b.sale.len() / 2;
+    let n = if b.n + k > hay { hay - b.n } else { k };
+    let salida = amiga.reloj() / b.dura;
+    for i in b.n * 2..(b.n + n) * 2 { b.sale[i] = 0.0; }
+    for v in 0..b.amiga[0].voces.len() {
+        let izquierda = v == 0 or v == 3;
+        if b.sordo { paula.salta(mut b.amiga[0].voces[v], k.to_f64(), salida); } else {
+            paula.mezcla(mut b.amiga[0].voces[v], ref b.ram, mut b.sale, b.n, n, if izquierda { 1.0 } else { 0.4 }, if izquierda { 0.4 } else { 1.0 }, salida);
+        }
+    }
+    amiga.mira(mut b.amiga[0]);
+    if not b.sordo { b.n += n; }
+    b.corte += k.to_f64() * b.dura;
+}
+
+/// Una palabra para los chips del Amiga, o un byte repetido en sus dos mitades. `dir` es la dirección tal cual.
+pub fn pon_amiga(b: mut St, dir: U32, v: U32) requires b.amiga.len() > 0 "es un Amiga" {
+    let q = dir & 16777215;
+    if q >= 14675968 and q < 14680064 {
+        let r = q & 510;
+        if r == 150 or r >= 160 and r < 224 { suena(mut b); }
+        amiga.escribe(mut b.amiga[0], r, v & 65535);
+    }
+    let t = b.t;
+    if q >> 12 == 3069 { amiga.escribe_cia(mut b.amiga[0], 0, q >> 8 & 15, v & 255, t); }
+    if q >> 12 == 3070 { amiga.escribe_cia(mut b.amiga[0], 1, q >> 8 & 15, v & 255, t); }
+}
+
+/// Lo mismo, si la máquina es un Amiga; si no, nada.
+pub fn pon_chip(b: mut St, dir: U32, v: U32) { if b.amiga.len() > 0 { pon_amiga(mut b, dir, v); } }
+
+fn lee_amiga(b: ref St, q: U32) -> U32 requires b.amiga.len() > 0 "es un Amiga" {
+    if q >= 14675968 and q < 14680064 {
+        let x = amiga.lee(ref b.amiga[0], q & 510, b.t);
+        return if q & 1 == 0 { x >> 8 } else { x & 255 };
+    }
+    if q >> 12 == 3069 { return amiga.lee_cia(ref b.amiga[0], 0, q >> 8 & 15, b.t); }
+    if q >> 12 == 3070 { return amiga.lee_cia(ref b.amiga[0], 1, q >> 8 & 15, b.t); }
+    // El primer CIA: ningún botón pulsado.
+    if q >> 16 == 191 { 255 } else { 0 }
 }
 
 /// El sonido por memoria del STE.
@@ -216,6 +278,7 @@ fn pon_mfp(b: mut St, r: U64, v: U32) requires r < 64 "registros del MFP" {
 pub fn lee(b: ref St, dir: U32) -> U32 {
     let q: U64 = dir & 16777215;
     if q < b.ram.len() { return b.ram[q]; }
+    if b.amiga.len() > 0 { return lee_amiga(ref b, dir & 16777215); }
     if q >= 16746496 and q < 16746752 { return if q & 3 == 0 { b.ay.r[b.elegido & 15] } else { 255 }; }
     if q >= 16775680 and q < 16775744 { return lee_mfp(ref b, q - 16775680); }
     if q >= 16744448 and q < 16748544 {
@@ -234,6 +297,7 @@ pub fn lee(b: ref St, dir: U32) -> U32 {
 pub fn pon(b: mut St, dir: U32, v: U32) {
     let q: U64 = dir & 16777215;
     if q < b.ram.len() { b.ram[q] = v & 255; return (); }
+    if b.amiga.len() > 0 { return (); }
     if q >= 16746496 and q < 16746752 {
         if q & 3 == 0 { b.elegido = v & 255; }
         if q & 3 == 2 and b.elegido < 14 {

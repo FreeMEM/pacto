@@ -6,6 +6,7 @@ use medios.maquinas.bus65.{Bus}
 use medios.maquinas.mos6502
 use medios.maquinas.mos6502.{Cpu}
 use medios.maquinas.pokey
+use medios.musica.resumen
 
 // Los ficheros SAP de los Atari de 8 bits: unas líneas de texto con cómo se llama a la música y, detrás, el programa
 // original del juego, que se ejecuta en un 6502 con sus chips POKEY.
@@ -248,4 +249,29 @@ pub fn rellena(m: mut Maquina, sale: mut List[F32], n: U64) requires sale.len() 
         }
         hecho += quiero;
     }
+}
+
+/// Sigue el programa sin sonido hasta justo antes de la próxima llamada a la música, y da una huella de lo que suena.
+pub fn sigue(m: mut Maquina) -> U64 {
+    for k in 0..m.bus.pokeys.len() { m.bus.pokeys[k].sordo = true; m.bus.pokeys[k].n = 0; }
+    let mut meta = m.proxima;
+    if meta <= m.cpu.t { meta = m.cpu.t + m.cuadro; }
+    corre(mut m, meta);
+    let mut h = resumen.vacia();
+    for p in m.bus.pokeys {
+        for i in 0..4 { let v: U64 = p.f[i] | p.c[i] << 8; h = resumen.suma(h, v); }
+        let mando: U64 = p.mando;
+        h = resumen.suma(h, mando);
+    }
+    h
+}
+
+/// Los segundos que lleva.
+pub fn va_por(m: ref Maquina) -> F64 { m.cpu.t.to_f64() / 1773447.0 }
+
+/// La huella más basta: solo las notas, sin sus temblores.
+pub fn gruesas(m: ref Maquina) -> U64 {
+    let mut h = resumen.vacia();
+    for p in m.bus.pokeys { for i in 0..4 { h = resumen.suma(h, resumen.gruesa(p.f[i])); } }
+    h
 }

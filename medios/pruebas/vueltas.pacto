@@ -1,0 +1,31 @@
+module medios.pruebas.vueltas level 1
+
+use medios.musica.fichero
+use bibliotecas.sdl
+use medios.musica.vueltas
+
+// Averigua cuánto duran las canciones que no lo dicen. Lee nombres de fichero (dentro de --root) hasta una línea vacía y
+// escribe, por cada uno, las milésimas que dura, si da vueltas y lo que ha tardado en saberlo.
+
+fn main(c: Key[Console], disco: Key[FsRead]) effects { par, extern, console.print, console.read, clock.read, fs.read, alloc } {
+    let mut nombre = c.read_line().unwrap_or("");
+    let ninguno: List[U64] = [];
+    while not nombre.is_empty() {
+        let t0 = sdl.ahora();
+        match fichero.lee(ref disco, ref nombre) {
+            Err(_) => { c.print(nombre + "|no se lee"); },
+            Ok(d) => {
+                match vueltas.nuevo(ref d, 999, ref ninguno) {
+                    None => { c.print(nombre + "|no se sigue"); },
+                    Some(x) => {
+                        let mut b = x;
+                        while not vueltas.camina(mut b, 500) {}
+                        let r = vueltas.dura(ref b);
+                        c.print(nombre + "|" + r.ms.to_text() + "|" + (if r.baja { "vuelta" } else { "fin" }) + "|" + (sdl.ahora() - t0).to_text());
+                    },
+                }
+            },
+        }
+        nombre = c.read_line().unwrap_or("");
+    }
+}

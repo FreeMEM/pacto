@@ -1,0 +1,412 @@
+module medios.maquinas.amigaos level 1
+
+use medios.maquinas.amiga
+use medios.maquinas.amigasonido
+use medios.maquinas.amigasonido.{Pedidos}
+use medios.maquinas.bus_st
+use medios.maquinas.bus_st.{St}
+use medios.maquinas.m68000
+use medios.maquinas.m68000.{Cpu}
+
+// Lo justo del sistema de un Amiga para los programas que se lo piden: reservar memoria, abrir bibliotecas y atender las
+// interrupciones y los relojes. Las rutinas no están escritas en ningún sitio: cuando el procesador llega a la dirección
+// de una, se hace aquí lo que toca y se vuelve.
+
+/// Un programa a medias: con multitarea, cada uno guarda su procesador mientras corre otro.
+pub type Tarea {
+    /// Su ficha, en la memoria.
+    ficha: U32,
+    cpu: Cpu,
+    /// Los avisos que espera, o 0.
+    espera: U32,
+    viva: Bool,
+}
+
+/// Un fichero de los que venían con el programa, y por dónde se va leyendo.
+pub type Fichero {
+    nombre: List[U8],
+    datos: List[U8],
+    va: U64,
+}
+
+pub type Sistema {
+    /// La primera es la que llama a la música; las demás las crea ella.
+    tareas: List[Tarea],
+    actual: U64,
+    /// La última señal repartida.
+    senal: U32,
+    /// Por dónde va la memoria que se reparte.
+    libre: U32,
+    /// La rutina y el dato de cada aviso: del 0 al 15, los de los chips; 16 y 17, los relojes del primer CIA; 18 y 19, los del segundo.
+    rutina: Array[U32, 20],
+    dato: Array[U32, 20],
+    /// La música ha dicho que se ha acabado.
+    acabada: Bool,
+    /// Lo que se le ha pedido al dispositivo de sonido.
+    sonido: Pedidos,
+    ficheros: List[Fichero],
+}
+
+/// Dónde están las cosas en la memoria.
+fn exec() -> U32 { 12288 }
+
+fn otras() -> U32 { 16384 }
+
+fn cia_a() -> U32 { 18432 }
+
+fn cia_b() -> U32 { 19456 }
+
+/// Lo que comparten la música y el reproductor para el que se hizo.
+pub fn mesa() -> U32 { 20480 }
+
+fn puertas() -> U32 { 21504 }
+/// La biblioteca del disco.
+fn disco() -> U32 { 10240 }
+
+/// Los dispositivos: el de sonido y el temporizador.
+fn altavoz() -> U32 { 23552 }
+
+fn plazos() -> U32 { 23808 }
+
+fn avisos() -> U32 { 24576 }
+
+/// ¿Es una dirección de las que se atienden aquí?
+pub fn es_suya(pc: U32) -> Bool { pc >= 8192 and pc < 28672 }
+
+/// Prepara el sistema en una memoria con el programa ya cargado, que acaba en `libre`.
+pub fn nuevo(b: mut St, libre: U32) -> Sistema effects { alloc } {
+    m68000.pon4(mut b, 4, exec());
+    // Una pantalla europea, 50 veces por segundo.
+    m68000.pon2(mut b, exec() + 530, 12850);
+    m68000.pon4(mut b, exec() + 568, 709379);
+    m68000.pon2(mut b, otras() + 206, 1024);
+    for i in 14..48 { let q: U32 = i * 4; m68000.pon4(mut b, mesa() + q, puertas() + q); }
+    m68000.pon4(mut b, mesa() + 4, disco());
+    // Donde se van componiendo las rutas.
+    m68000.pon4(mut b, mesa() + 32, mesa() + 512);
+    m68000.pon2(mut b, mesa() + 46, 64);
+    m68000.pon2(mut b, mesa() + 48, 64);
+    m68000.pon2(mut b, mesa() + 50, 64);
+    for i in 1..7 {
+        // Guarda los registros, se para aquí para que se diga a quién llamar, lo llama y vuelve.
+        let q: U32 = avisos() + i * 32;
+        m68000.pon4(mut b, q, 1223163902);
+        m68000.pon4(mut b, q + 4, 1316048533);
+        m68000.pon4(mut b, q + 8, 1289715711);
+        m68000.pon4(mut b, q + 12, 1316179569);
+        // Y una rutina que no hace nada.
+        m68000.pon4(mut b, q + 16, 1316310641);
+        let v: U32 = 96 + i * 4;
+        m68000.pon4(mut b, v, q);
+    }
+    if b.amiga.len() > 0 { b.amiga[0].deja = 24616; }
+    let mut tareas: List[Tarea] = [];
+    tareas.push(Tarea { ficha: otras() + 512, cpu: m68000.nuevo(), espera: 0, viva: true });
+    Sistema {
+        tareas: tareas, actual: 0, senal: 0, libre: libre + 15 & 4294967280, rutina: [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0], dato: [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0],
+        acabada: false, sonido: amigasonido.nuevos(), ficheros: [],
+    }
+}
+
+fn reserva(s: mut Sistema, b: ref St, n: U32) -> U32 {
+    let cabe = b.ram.len();
+    let fin: U64 = s.libre;
+    let quiere: U64 = n;
+    if fin + quiere + 32 > cabe { return 0; }
+    let q = s.libre;
+    s.libre += n + 23 & 4294967288;
+    q
+}
+
+/// Deja la tarea que corre y sigue con la número `k`.
+pub fn cambia(c: mut Cpu, s: mut Sistema, k: U64) {
+    if k >= s.tareas.len() or s.actual >= s.tareas.len() or k == s.actual { return (); }
+    let a = s.actual;
+    s.tareas[a].cpu = c.copy();
+    c = s.tareas[k].cpu.copy();
+    s.actual = k;
+}
+
+/// Una tarea que pueda correr, a partir de la `de`; o la que ya está, si no hay otra.
+pub fn lista(s: ref Sistema, b: ref St, de: U64) -> U64 {
+    for k in de..s.tareas.len() {
+        if k != s.actual and s.tareas[k].viva {
+            let e = s.tareas[k].espera;
+            if e == 0 or m68000.mira4(ref b, s.tareas[k].ficha +% 26) & e != 0 { return k; }
+        }
+    }
+    s.actual
+}
+
+fn crea(b: mut St, s: mut Sistema, ficha: U32, empieza: U32, acaba: U32) effects { alloc } {
+    if s.tareas.len() > 15 { return (); }
+    let mut c = m68000.nuevo();
+    c.sistema = false;
+    c.tapa = 0;
+    c.pc = empieza;
+    c.r[15] = m68000.mira4(ref b, ficha +% 54);
+    m68000.mete4(mut c, mut b, if acaba == 0 { exec() - 288 } else { acaba });
+    c.r[14] = exec();
+    s.tareas.push(Tarea { ficha: ficha, cpu: c, espera: 0, viva: true });
+}
+
+/// ¿El nombre que hay en `d` empieza por "ciaa" o por "ciab"? Da 1 o 2, o 0 si es otro.
+fn que_cia(b: ref St, d: U32) -> U32 {
+    let x = m68000.mira4(ref b, d);
+    if x == 1667850593 { 1 } else { if x == 1667850594 { 2 } else { 0 } }
+}
+
+/// Las rutinas del disco, por su número. Solo existen los ficheros que venían con el programa, y solo se leen.
+fn llama_disco(c: ref Cpu, b: mut St, s: mut Sistema, n: U32) -> U32 effects { alloc } {
+    let d1 = c.r[1];
+    if n == 30 {
+        // El nombre, sin las carpetas que lleve delante.
+        let mut nombre: List[U8] = [];
+        let mut i: U32 = 0;
+        while i < 256 {
+            let x = bus_st.lee(ref b, d1 +% i);
+            if x == 0 { i = 256; } else { if x == 47 or x == 58 { nombre = []; } else { nombre.push(x & 255); } i += 1; }
+        }
+        for k in 0..s.ficheros.len() {
+            let mut es = s.ficheros[k].nombre.len() == nombre.len() and nombre.len() > 0;
+            if es { for j in 0..nombre.len() { if s.ficheros[k].nombre[j] != nombre[j] { es = false; } } }
+            if es { s.ficheros[k].va = 0; return (k & 255) * 4 + 4; }
+        }
+        return 0;
+    }
+    // Cerrar, soltar y elegir carpeta: siempre va bien.
+    if n == 36 or n == 90 or n == 126 { return 4; }
+    if n == 84 { return if s.ficheros.len() > 0 { 4 } else { 0 }; }
+    if n == 132 { return 205; }
+    if d1 < 4 or d1 & 3 != 0 { return 4294967295; }
+    let k: U64 = d1 / 4 - 1;
+    if k >= s.ficheros.len() { return 4294967295; }
+    let va: U64 = s.ficheros[k].va;
+    let hay = s.ficheros[k].datos.len();
+    if n == 42 {
+        let quiere: U64 = c.r[3];
+        let da = if va + quiere > hay { hay - va } else { quiere };
+        let a = c.r[2];
+        for i in 0..da { let x: U32 = s.ficheros[k].datos[va + i]; bus_st.pon(mut b, a +% (i & 4294967295), x); }
+        s.ficheros[k].va = va + da;
+        return da & 4294967295;
+    }
+    if n == 66 {
+        // Desde el principio, desde donde va o desde el final.
+        let desde: U64 = if c.r[3] == 4294967295 { 0 } else { if c.r[3] == 0 { va } else { hay } };
+        let salta = c.r[2];
+        let q: U64 = if salta < 2147483648 { desde + salta } else { let atras: U64 = 0 -% salta; if atras > desde { 0 } else { desde - atras } };
+        s.ficheros[k].va = if q > hay { hay } else { q };
+        return va & 4294967295;
+    }
+    0
+}
+
+/// Las rutinas de exec, por su número.
+fn llama_exec(c: mut Cpu, b: mut St, s: mut Sistema, n: U32) -> U32 effects { alloc } requires s.sonido.colas.len() == 4 "hay cuatro voces" {
+    let d0 = c.r[0];
+    let a1 = c.r[9];
+    // Memoria.
+    if n == 198 or n == 684 { return reserva(mut s, ref b, d0); }
+    if n == 204 { return a1; }
+    if n == 216 { return 1000000; }
+    if n == 624 or n == 630 {
+        let mut i: U32 = 0;
+        while i < d0 and i < 2097152 { let x = bus_st.lee(ref b, c.r[8] +% i); bus_st.pon(mut b, a1 +% i, x); i += 1; }
+        return 0;
+    }
+    // Bibliotecas, recursos, tareas y señales.
+    // "dos.": la biblioteca del disco.
+    if n == 552 or n == 408 { return if m68000.mira4(ref b, a1) == 1685025582 { disco() } else { otras() }; }
+    if n == 498 { let k = que_cia(ref b, a1); return if k == 1 { cia_a() } else { if k == 2 { cia_b() } else { otras() } }; }
+    if n == 294 { return if a1 == 0 and s.actual < s.tareas.len() { s.tareas[s.actual].ficha } else { otras() + 512 }; }
+    if n == 324 { amigasonido.senala(mut b, a1, d0); }
+    if n == 282 { crea(mut b, mut s, a1, c.r[10], c.r[11]); }
+    if n == 330 { s.senal = s.senal % 12 + 1; return 16 + s.senal; }
+    // Listas y buzones.
+    let a0 = c.r[8];
+    if n == 234 { amigasonido.mete(mut b, a1, if c.r[10] == 0 { a0 } else { c.r[10] }); }
+    if n == 240 { amigasonido.mete(mut b, a1, a0); }
+    if n == 246 { amigasonido.al_final(mut b, a0, a1); }
+    if n == 252 { amigasonido.quita(mut b, a1); }
+    if n == 258 { let x = amigasonido.primero(ref b, a0); if x != 0 { amigasonido.quita(mut b, x); } return x; }
+    if n == 354 { amigasonido.vacia_lista(mut b, a1 +% 20); }
+    if n == 366 { amigasonido.echa(mut b, a0, a1); }
+    if n == 378 { let q = m68000.mira4(ref b, a1 +% 14); amigasonido.echa(mut b, q, a1); }
+    if n == 372 {
+        if m68000.mira4(ref b, a0 +% 20) == 0 { return 0; }
+        let x = amigasonido.primero(ref b, a0 +% 20);
+        if x != 0 { amigasonido.quita(mut b, x); }
+        return x;
+    }
+    if n == 384 { return amigasonido.primero(ref b, a0 +% 20); }
+    // Dispositivos.
+    if n == 444 {
+        if m68000.mira4(ref b, a0) == 1635083369 { amigasonido.abre(mut s.sonido, mut b, a1, altavoz()); } else { m68000.pon4(mut b, a1 +% 20, plazos()); }
+        return 0;
+    }
+    if n == 456 or n == 462 {
+        bus_st.pon(mut b, a1 +% 30, if n == 456 { 1 } else { 0 });
+        if m68000.mira4(ref b, a1 +% 20) == altavoz() { amigasonido.pide(mut s.sonido, mut b, a1); }
+        if m68000.mira4(ref b, a1 +% 20) == plazos() { amigasonido.pide_plazo(mut s.sonido, mut b, a1); }
+        return 0;
+    }
+    if n == 468 { return if amigasonido.pendiente(ref s.sonido, a1) { 0 } else { a1 }; }
+    if n == 474 { if bus_st.lee(ref b, a1 +% 8) == 7 { amigasonido.quita(mut b, a1); bus_st.pon(mut b, a1 +% 8, 5); } return 0; }
+    // Interrupciones.
+    if n == 162 or n == 168 {
+        if d0 > 15 { return 0; }
+        let k: U64 = d0;
+        let antes = s.dato[k];
+        s.rutina[k] = if a1 == 0 { 0 } else { m68000.mira4(ref b, a1 +% 18) };
+        s.dato[k] = if a1 == 0 { 0 } else { m68000.mira4(ref b, a1 +% 14) };
+        return antes;
+    }
+    if n == 174 and d0 < 16 { let k: U64 = d0; s.rutina[k] = 0; }
+    0
+}
+
+/// Las de un CIA. `cual` es 0 para el primero y 1 para el segundo.
+fn llama_cia(c: ref Cpu, b: mut St, s: mut Sistema, n: U32, cual: U64) -> U32 requires cual < 2 "hay dos" {
+    let d0 = c.r[0];
+    let a1 = c.r[9];
+    if b.amiga.len() == 0 { return 0; }
+    // En la máquina, el segundo va delante.
+    let q = 1 - cual;
+    if n == 6 and d0 < 2 {
+        let k: U64 = 16 + cual * 2 + d0;
+        if k < 20 { s.rutina[k] = m68000.mira4(ref b, a1 +% 18); s.dato[k] = m68000.mira4(ref b, a1 +% 14); }
+        b.amiga[0].deja_cia[q] = b.amiga[0].deja_cia[q] | 1 << d0;
+    }
+    if n == 12 and d0 < 2 {
+        let k: U64 = 16 + cual * 2 + d0;
+        if k < 20 { s.rutina[k] = 0; }
+        b.amiga[0].deja_cia[q] = b.amiga[0].deja_cia[q] & ~(1 << d0);
+    }
+    if n == 18 {
+        let antes = b.amiga[0].deja_cia[q];
+        b.amiga[0].deja_cia[q] = if d0 & 128 != 0 { antes | (d0 & 31) } else { antes & ~(d0 & 31) };
+        return antes;
+    }
+    0
+}
+
+/// Busca quién atiende una interrupción de nivel `nivel` y se lo pone delante al procesador.
+fn reparte(c: mut Cpu, b: mut St, s: mut Sistema, nivel: U32) requires b.amiga.len() > 0 "es un Amiga" {
+    let mut cual: U64 = 20;
+    if nivel == 4 {
+        let hay = b.amiga[0].deja & b.amiga[0].avisa;
+        for i in 0..4 { if cual == 20 and hay & 128 << i != 0 { cual = 7 + i; } }
+        // Si nadie lo atiende, se quita aquí.
+        if cual < 20 { if s.rutina[cual] == 0 { let bit: U32 = 1 << cual; b.amiga[0].avisa = b.amiga[0].avisa & ~bit; } }
+        c.r[1] = hay & 1920;
+    }
+    if nivel == 3 { cual = 5; b.amiga[0].avisa = b.amiga[0].avisa & ~112; }
+    if nivel == 6 or nivel == 2 {
+        let q: U64 = if nivel == 6 { 0 } else { 1 };
+        let hay = b.amiga[0].avisa_cia[q] & b.amiga[0].deja_cia[q];
+        cual = if hay & 1 != 0 { 0 } else { 1 };
+        // Los dos a la vez: el otro vuelve a pedir turno.
+        b.amiga[0].avisa_cia[q] = b.amiga[0].avisa_cia[q] & ~(if cual == 0 { 1 } else { 2 });
+        if hay & 3 == 3 { b.amiga[0].avisa = b.amiga[0].avisa | (if nivel == 6 { 8192 } else { 8 }); }
+        cual += if nivel == 6 { 18 } else { 16 };
+    }
+    let mut rutina: U32 = 0;
+    if cual < 20 { rutina = s.rutina[cual]; c.r[9] = s.dato[cual]; }
+    c.r[13] = if rutina == 0 { avisos() + nivel * 32 + 16 } else { rutina };
+    c.r[8] = 14675968;
+    c.r[14] = exec();
+}
+
+/// La tarea que corre se queda esperando: sigue otra si puede y, si no, pasa el tiempo.
+fn cede(c: mut Cpu, b: mut St, s: mut Sistema) -> Bool {
+    let k = lista(ref s, ref b, 0);
+    if k == s.actual { b.t += 200; } else { b.t += 60; cambia(mut c, mut s, k); }
+    true
+}
+
+/// El procesador ha llegado a una de estas direcciones. Da si la ha atendido.
+pub fn atrapa(c: mut Cpu, b: mut St, s: mut Sistema) -> Bool effects { alloc } requires b.amiga.len() > 0 "es un Amiga" requires s.sonido.colas.len() == 4 "hay cuatro voces" {
+    let pc = c.pc;
+    if pc >= avisos() {
+        if pc & 31 != 4 { return false; }
+        reparte(mut c, mut b, mut s, (pc - avisos()) / 32);
+        c.pc = pc + 2;
+        b.t += 4;
+        return true;
+    }
+    // Llamar a un trozo de programa en modo maestro: vuelve por su cuenta.
+    if pc == exec() - 30 {
+        let vuelve = m68000.saca4(mut c, mut b);
+        let e = m68000.estado(ref c);
+        m68000.mete4(mut c, mut b, vuelve);
+        c.r[15] = c.r[15] -% 2;
+        m68000.pon2(mut b, c.r[15], e);
+        c.pc = c.r[13];
+        return true;
+    }
+    // Esperar un mensaje, o a que acabe una petición: mientras no llegue, el tiempo pasa y se vuelve a mirar.
+    let yo = s.actual;
+    if (pc == exec() - 384 or pc == exec() - 474) and yo < s.tareas.len() {
+        let q = c.r[8] +% 20;
+        let falta = if pc == exec() - 384 { m68000.mira4(ref b, q) != 0 and amigasonido.primero(ref b, q) == 0 } else { amigasonido.pendiente(ref s.sonido, c.r[9]) };
+        s.tareas[yo].espera = 0;
+        if falta {
+            // Lo que se espera es el aviso del buzón; si ya había llegado uno, era de antes.
+            let buzon = if pc == exec() - 384 { c.r[8] } else { m68000.mira4(ref b, c.r[9] +% 14) };
+            let aviso: U32 = 1 << (bus_st.lee(ref b, buzon +% 15) & 31);
+            let ficha = s.tareas[yo].ficha;
+            let tiene = m68000.mira4(ref b, ficha +% 26);
+            m68000.pon4(mut b, ficha +% 26, tiene & ~aviso);
+            s.tareas[yo].espera = aviso;
+            return cede(mut c, mut b, mut s);
+        }
+    }
+    // Esperar un aviso.
+    if pc == exec() - 318 and yo < s.tareas.len() {
+        let ficha = s.tareas[yo].ficha;
+        let tiene = m68000.mira4(ref b, ficha +% 26);
+        let pide = c.r[0];
+        if tiene & pide == 0 and s.tareas.len() > 1 { s.tareas[yo].espera = pide; return cede(mut c, mut b, mut s); }
+        s.tareas[yo].espera = 0;
+        m68000.pon4(mut b, ficha +% 26, tiene & ~pide);
+        c.r[0] = tiene & pide;
+        c.pc = m68000.saca4(mut c, mut b);
+        b.t += 100;
+        return true;
+    }
+    // Una tarea se acaba, ella misma u otra.
+    if pc == exec() - 288 {
+        let cual = c.r[9];
+        for k in 1..s.tareas.len() { if s.tareas[k].ficha == cual or cual == 0 and k == yo { s.tareas[k].viva = false; } }
+        if yo > 0 and yo < s.tareas.len() { if not s.tareas[yo].viva { cambia(mut c, mut s, 0); return true; } }
+    }
+    let mut da: U32 = 0;
+    if pc > disco() - 256 and pc < disco() { da = llama_disco(ref c, mut b, mut s, disco() - pc); }
+    if pc >= disco() and pc < exec() { da = llama_exec(mut c, mut b, mut s, exec() - pc); }
+    if pc > otras() and pc < cia_a() { da = llama_cia(ref c, mut b, mut s, cia_a() - pc, 0); }
+    if pc > cia_a() and pc < cia_b() { da = llama_cia(ref c, mut b, mut s, cia_b() - pc, 1); }
+    if pc > altavoz() - 64 and pc < altavoz() {
+        let m = c.r[9];
+        if pc == altavoz() - 30 { amigasonido.pide(mut s.sonido, mut b, m); }
+        if pc == altavoz() - 36 { amigasonido.retira(mut s.sonido, mut b, m); }
+    }
+    if pc > plazos() - 64 and pc < plazos() {
+        let m = c.r[9];
+        if pc == plazos() - 30 { amigasonido.pide_plazo(mut s.sonido, mut b, m); }
+        if pc == plazos() - 36 { amigasonido.retira_plazo(mut s.sonido, mut b, m); }
+    }
+    if pc >= puertas() and pc < puertas() + 256 {
+        let que = pc - puertas();
+        // No hay más ficheros que este.
+        if que == 60 { da = 1; }
+        if que == 92 { s.acabada = true; }
+        if que == 104 { b.t += 4000; }
+    }
+    c.r[0] = da;
+    c.z = da == 0;
+    c.n = false;
+    c.pc = m68000.saca4(mut c, mut b);
+    b.t += 40;
+    true
+}

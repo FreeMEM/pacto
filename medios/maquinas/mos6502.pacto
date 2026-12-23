@@ -98,7 +98,21 @@ fn direcciona(c: mut Cpu, b: mut Bus, m: U8) {
         122 => { c.dir = sigue(mut c, mut b); },
         120 => { let a = sigue(mut c, mut b); c.dir = (a + c.x) & 255; },
         121 => { let a = sigue(mut c, mut b); c.dir = (a + c.y) & 255; },
-        119 => { let a = sigue(mut c, mut b); let h = sigue(mut c, mut b); c.dir = a | (h << 8); },
+        119 => {
+            if c.pc >= 56320 and c.pc < 57344 {
+                // El programa corre dentro de un chip, donde cada byte vale según el ciclo en que se lee. Es un JMP en DC04: el
+                // destino sale de los relojes, y así compensa lo que haya tardado en entrar la interrupción.
+                let t = c.t - c.ciclos[c.ultima];
+                let a: U32 = bus65.lee(mut b, c.pc, t + 1);
+                let h: U32 = bus65.lee(mut b, c.pc + 1, t + 2);
+                c.pc = (c.pc + 2) & 65535;
+                c.dir = a | (h << 8);
+            } else {
+                let a = sigue(mut c, mut b);
+                let h = sigue(mut c, mut b);
+                c.dir = a | (h << 8);
+            }
+        },
         117 => { let a = sigue(mut c, mut b); let h = sigue(mut c, mut b); let x = c.x; indexa(mut c, a | (h << 8), x); },
         118 => { let a = sigue(mut c, mut b); let h = sigue(mut c, mut b); let y = c.y; indexa(mut c, a | (h << 8), y); },
         88 => { let a = sigue(mut c, mut b); c.dir = lee_cero(ref b, a + c.x); },
@@ -113,7 +127,9 @@ fn direcciona(c: mut Cpu, b: mut Bus, m: U8) {
             c.dir = bajo | (alto << 8);
         },
         114 => { let d = sigue(mut c, mut b); c.dir = (c.pc + (d ^ 128) + 65408) & 65535; },
-        _ => {},
+        // Las órdenes de un byte también leen el siguiente, y lo tiran. Solo se nota si el programa corre dentro de un chip:
+        // hay músicas que acaban su interrupción con un RTI en DD0C, y esa lectura de DD0D la da por atendida.
+        _ => { if c.pc >= 56320 and c.pc < 57344 { let _v = bus65.lee(mut b, c.pc, c.t); } },
     }
 }
 
@@ -189,7 +205,8 @@ fn entra(c: mut Cpu, b: mut Bus, v: U32, p: U32) {
 /// Atiende las interrupciones pendientes. Devuelve si ha entrado en una.
 pub fn interrumpe(c: mut Cpu, b: mut Bus) -> Bool {
     let n = bus65.nmi(ref b);
-    if n and not c.nmi {
+    // El procesador mira la línea en el penúltimo ciclo de cada orden: si se ha movido después, espera a la siguiente.
+    if n and not c.nmi and c.t >= b.pide_nmi + 2 {
         c.nmi = true;
         let p = estado(ref c);
         entra(mut c, mut b, 65530, p);

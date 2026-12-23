@@ -45,6 +45,8 @@ pub type Sid {
     n: U64,
     /// Lo último de cada voz, para dibujarla.
     ve: Array[F32, 3],
+    /// Deja pasar el tiempo sin hacer el sonido.
+    sordo: Bool,
 }
 
 /// La tabla de una mezcla de ondas (3 sierra y triángulo, 5 pulso y triángulo, 6 pulso y sierra, 7 las tres).
@@ -104,7 +106,7 @@ pub fn nuevo(es_8580: Bool, reloj: F64, salida: U32) -> Sid effects { alloc } {
         es_8580: es_8580, r: [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0], acu: [0, 0, 0],
         sube: [0, 0, 0], ruido: [8388600, 8388600, 8388600], env: [0, 0, 0], fase: [2, 2, 2], reloj_env: [0, 0, 0], reloj_exp: [0, 0, 0],
         parada: [1, 1, 1], onda: [0, 0, 0], mezclas: t, paso_bajo: 0.0, paso_banda: 0.0, paso_alto: 0.0, corte: 0.0, amortigua: 1.0,
-        ext_bajo: 0.0, ext_media: 0.0, t: 0, suma: 0.0, sumados: 0.0, resto: 0.0, paso: reloj / salida.to_f64(), sale: sale, n: 0,
+        ext_bajo: 0.0, ext_media: 0.0, t: 0, suma: 0.0, sumados: 0.0, resto: 0.0, paso: reloj / salida.to_f64(), sale: sale, sordo: false, n: 0,
         ve: [0.0, 0.0, 0.0],
     };
     pon_filtro(mut s, reloj);
@@ -219,6 +221,7 @@ fn mueve_env(s: mut Sid, i: U64, base: U64) {
 
 /// Avanza hasta el ciclo `hasta` y deja en `sale` los instantes que vayan saliendo.
 pub fn avanza(s: mut Sid, hasta: U64) {
+    if s.sordo { s.t = hasta; return (); }
     let cero: F32 = if s.es_8580 { 2048.0 } else { 896.0 };
     let continua: F32 = if s.es_8580 { 0.0 } else { 0.5 };
     let mezclador: F32 = if s.es_8580 { 0.3 } else { -0.0556 };
