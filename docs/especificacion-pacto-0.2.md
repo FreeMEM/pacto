@@ -416,7 +416,7 @@ error[E0201] 'print' sobre una llave Console usa el efecto 'console.print', que 
 | E0501–E0505 | Uso tras mover, entregar un préstamo, devolver un préstamo, mover dentro de un bucle, prestar con `mut` algo que también se lee o se recorre (o que tiene una vista viva) |
 | E0506–E0508 | Copia escondida (guardar una vista, o sacar algo de una lista o de un préstamo), vista de un temporal, región sin declarar |
 | E0601 | `match` incompleto |
-| E0701–E0708 | Número de argumentos, campos, tipo desconocido, `?` mal usado, falta el retorno, tipos incompatibles, desplazar tantos bits como tiene el tipo |
+| E0701–E0709 | Número de argumentos, campos, tipo desconocido, `?` mal usado, falta el retorno, tipos incompatibles, desplazar tantos bits como tiene el tipo, cambiar el signo de un entero sin signo |
 | E0801 | `main` mal formado |
 | E0901 | Tipo que no se puede saber (una lista vacía sin tipo, `Array.fill` sin el tipo escrito) |
 | E1101–E1106 | Módulos: no se encuentra, su nombre no es su ruta, algo que no es `pub`, ciclo, `main` fuera del archivo de entrada, nombre local que tapa un módulo |
