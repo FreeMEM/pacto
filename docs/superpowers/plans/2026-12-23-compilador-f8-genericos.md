@@ -42,7 +42,9 @@ La sesión que hace los programas de medios la necesita más que los tamaños: s
 - [x] `fn f[T: Ord]` y `fn f[T: Copy + Ord]`; E1405 en la llamada.
 - [x] Pruebas: `oro/genericos/orden.pacto` y `oro/genericos-mal/{e1405_orden,e0001_tamano_y}.pacto`.
 
-## F8.3c: `T: Num`
+## F8.3c: `T: Num` (hecha)
 
-- [ ] Que el intérprete sepa qué es cada `T` en cada llamada (hoy no, y no vería un desbordamiento).
-- [ ] `+`, `-`, `*`, `/` y los literales dentro de la genérica.
+- [x] El intérprete sabe qué copia ejecuta (`tipado::copias`), y ve el desbordamiento con el rango de su tipo.
+- [x] `+`, `-`, `*`, `/`, comparaciones y literales de 0 a 127 dentro de la genérica; E1406 en la llamada.
+- [x] `old(...)` de un `T` que se copia.
+- [x] Pruebas: `oro/genericos/numeros*.pacto` y `oro/genericos-mal/e1406_numeros.pacto`.

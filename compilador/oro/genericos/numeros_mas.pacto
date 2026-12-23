@@ -1,0 +1,60 @@
+module numeros_mas level 1
+
+type Nota = U64 where value <= 5 + 5
+
+/// Una genérica sin Num en medio: no llama a ninguna que lo pida.
+fn elige[A](c: Bool, a: A, b: A) -> A { if c { a } else { b } }
+
+/// No es genérica: sus cuentas siguen siendo de U64.
+fn doble(n: U64) -> U64 { n * 2 }
+
+fn sube[T: Num](x: mut T, cuanto: T)
+    requires cuanto + 1 > 1 "hay que subir algo"
+    ensures x == old(x) + cuanto
+{
+    x += cuanto;
+}
+
+fn tabla[T: Num](l: mut List[T], por: T) effects { par } {
+    par for i in 0..l.len() with mut l {
+        l[i] = l[i] * por + 1;
+    }
+}
+
+fn potencia[T: Num](base: T, n: U64) -> T {
+    let mut r: T = 1;
+    let mut i = 0;
+    while i < doble(n) / 2 {
+        r = r * base;
+        i += 1;
+    }
+    elige(n > 100, 0, r)
+}
+
+fn signo[T: Num](x: T) -> Text {
+    match x < 0 { true => "menos", false => if x == 0 { "cero" } else { "más" } }
+}
+
+fn main(out: Key[Console]) effects { console.print, alloc, par } {
+    let mut a: U8 = 250;
+    sube(mut a, 5);
+    out.print(a);
+    let mut f = (0.1).to_f32();
+    sube(mut f, (0.2).to_f32());
+    out.print(f);
+    let mut l: List[I32] = [1, -2, 3];
+    tabla(mut l, 10);
+    out.print(l[1]);
+    let mut d = [0.5, 1.5];
+    tabla(mut d, 3.0);
+    out.print(d[1]);
+    out.print(potencia(2, 62));
+    out.print(potencia((1.1).to_f32(), 5));
+    out.print(potencia(1.1, 5));
+    out.print(signo(-0.5));
+    out.print(signo(0));
+    let n = Nota(7);
+    out.print(n);
+    let mut c: List[U8] = [20, 26];
+    tabla(mut c, 10);
+}

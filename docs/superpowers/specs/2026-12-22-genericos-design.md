@@ -1,6 +1,6 @@
 # Genéricos de usuario: diseño (F8)
 
-Fecha: 2026-12-22. Estado: F8.1 hecha, F8.2 en las funciones, y de F8.3, `T: Copy` y `T: Ord`; el resto, propuesto. Sale del commit `e6231a7` de F7.1 (`2026-12-22-bibliotecas-externas-design.md`), así que su PR va apilado sobre el de F7.1.
+Fecha: 2026-12-22. Estado: F8.1 hecha, F8.2 en las funciones, y F8.3 (`T: Copy`, `T: Ord` y `T: Num`); el resto, propuesto. Sale del commit `e6231a7` de F7.1 (`2026-12-22-bibliotecas-externas-design.md`), así que su PR va apilado sobre el de F7.1.
 
 Hoy solo son genéricos los tipos del sistema: `List`, `Array`, `Option`, `Result`. Un programa que necesita una cola de sonidos y otra de imágenes escribe la cola dos veces. Fases, cada una en su rama y su PR:
 
@@ -93,9 +93,19 @@ fn ordena[T: Copy + Ord](l: mut List[T]) { … if l[i] > l[m] { … } }
 - Con decimales, `NaN` no es mayor ni menor que nada: una lista que lo lleve no queda ordenada. Es lo que ya pasa sin genéricos.
 - No se comparan listas ni registros con un `T` dentro (E1402).
 
-### Por qué no `T: Num`
+### `T: Num` (F8.3, tercera condición)
 
-Sumar un `T` necesita saber su tipo para avisar del desbordamiento (R0003) y para redondear a `F32`. Lo compilado lo sabe, porque cada copia tiene el suyo. El intérprete no: sumaría dos `U8` hasta 300 sin decir nada, y `pacto run` y `pacto build` darían resultados distintos. Antes hay que llevar al intérprete lo que es cada `T` en cada llamada. El camino corto: ya pide al tipado el tipo de las operaciones de bits (`tipado::tipos_de_operaciones`), aunque por posición, y en una genérica la misma posición tiene un tipo en cada copia.
+```
+fn suma[T: Num](l: ref List[T]) -> T { let mut s: T = 0; for i in 0..l.len() { s += l[i]; } s }
+```
+
+- `Num` pide un entero, `F32` o `F64` (E1406 en la llamada). Implica `Copy` y `Ord`. Un refinado no vale: una suma podría no cumplir su condición.
+- Da `+`, `-`, `*`, `/` y las comparaciones entre dos `T`. No da `%`, las de bits, las que dan la vuelta ni el signo menos (E1402): no existen en todos los números.
+- Un literal entero de 0 a 127 vale como `T`, porque cabe en todos. Otro número, o uno con decimales, se recibe como parámetro (E0707). `let mut s = 0` sin tipo sigue siendo `I64`: se escribe `let mut s: T = 0`.
+- `/` es la división de cada tipo: con enteros quita los decimales y entre cero para (R0005); con decimales da `inf`.
+- El desbordamiento (R0003) se comprueba en cada operación con el rango de su tipo, también en `pacto run`.
+
+**Cómo sabe el intérprete qué es `T`.** Si el programa tiene alguna función `T: Num`, lo tipa antes de empezar y guarda, por cada copia (`suma[U8]`), el tipo de cada cuenta, qué literales son decimales y a qué copia llama cada llamada (`tipado::copias`). Al llamar, la copia de quien llama dice cuál es la siguiente. Un programa sin `Num` no paga nada.
 
 ### Errores nuevos
 
@@ -106,6 +116,7 @@ Sumar un `T` necesita saber su tipo para avisar del desbordamiento (R0003) y par
 | E1403 | Copias sin fin |
 | E1404 | Un tipo que no se copia donde se pide `T: Copy` |
 | E1405 | Un tipo que no se ordena donde se pide `T: Ord` |
+| E1406 | Un tipo que no es un número donde se pide `T: Num` |
 
 Un número equivocado de argumentos de tipo sigue siendo E0702, como en `List`.
 

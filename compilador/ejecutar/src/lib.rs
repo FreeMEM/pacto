@@ -4,7 +4,7 @@
 pub mod llaves;
 pub mod valores;
 
-use pacto_comprobar::tipado::IntT;
+use pacto_comprobar::tipado::{Copia, IntT};
 use pacto_comprobar::tipos::{metodo_llave, rango};
 use pacto_sintaxis::ast::*;
 use pacto_sintaxis::{fmt_expr, py, Diag, Pos};
@@ -83,6 +83,10 @@ pub struct Interprete<'p> {
     hasta: Option<Instant>,
     /// Ver `tipo_op`.
     tipos_op: Option<HashMap<Pos, IntT>>,
+    /// Con alguna función `T: Num` (F8), qué copia es cada función de `fn_stack`: sin saber qué es `T` no se vería un
+    /// desbordamiento. `None` si el programa no las tiene.
+    copias: Option<Result<HashMap<String, Rc<Copia>>, Vec<Diag>>>,
+    copia: Vec<Option<Rc<Copia>>>,
 }
 
 /// Los bits bajos de `v` que caben en `t`, leídos como un `t`.
@@ -132,6 +136,9 @@ impl<'p> Interprete<'p> {
             limite,
             hasta: limite.map(|s| Instant::now() + Duration::from_secs_f64(s.max(0.0))),
             tipos_op: None,
+            copias: prog.items.iter().any(|i| matches!(i, Item::Fn(f) if !f.numeros.is_empty()))
+                .then(|| pacto_comprobar::tipado::tipar(prog).map(|t| pacto_comprobar::tipado::copias(&t))),
+            copia: vec![],
         }
     }
 
@@ -199,6 +206,11 @@ impl<'p> Interprete<'p> {
         m.get(&pos).copied().unwrap_or(pacto_comprobar::tipado::I64)
     }
 
+    /// La copia de la genérica que se ejecuta, si lo es.
+    fn en_copia(&self) -> Option<&Copia> {
+        self.copia.last()?.as_deref().filter(|c| c.generica)
+    }
+
     fn check_int(&mut self, v: i128, pos: Pos, typename: Option<&str>) -> R<i128> {
         let (lo, hi) = typename.and_then(rango).unwrap_or((i64::MIN as i128, u64::MAX as i128));
         if !(lo <= v && v <= hi) {
@@ -231,7 +243,11 @@ impl<'p> Interprete<'p> {
             self.check_value(Some(&r.base.nombre), v, pos)?;
             let mut env = vec![Marco::default()];
             env[0].vars.insert("value".into(), Lugar::Celda(celda(v.clone())));
-            if !self.eval(&r.pred, &mut env)?.verdad() {
+            let c = self.copias.as_ref().and_then(|c| c.as_ref().ok()?.get("").cloned());
+            self.copia.push(c);
+            let cumple = self.eval(&r.pred, &mut env)?.verdad();
+            self.copia.pop();
+            if !cumple {
                 return Err(self.trap("R0006", "tipo_refinado", format!("el valor {} no cumple la condición de {name}", show_inner(v)), pos));
             }
         }
@@ -244,6 +260,10 @@ impl<'p> Interprete<'p> {
         let Some(main) = self.fns.get("main").copied() else {
             return Err(Diag::nuevo("E0801", "main", "el programa no tiene fn main", Pos::default()));
         };
+        // Sin los tipos no se sabría con qué números se llama a cada `T: Num`: lo mismo que diría `pacto build`.
+        if let Some(Err(e)) = &self.copias && let Some(d) = e.first() {
+            return Err(d.clone());
+        }
         let mut args = Vec::new();
         for p in &main.params {
             let kind = p.tipo.args[0].nombre.clone();
@@ -276,6 +296,12 @@ impl<'p> Interprete<'p> {
             args.insert(p.nombre.clone(), json!({"modo": p.modo.as_str(), "valor": self.label(&v)}));
         }
         self.emit("llamada", vec![("fn", json!(f.nombre)), ("desde", json!(caller)), ("args", Value::Object(args))]);
+        if let Some(Ok(todas)) = &self.copias {
+            // A quién se llama lo dice la copia de quien llama; las que no son genéricas se llaman por su nombre.
+            let n = self.copia.last().and_then(|c| c.as_ref()?.llamadas.get(&pos)).filter(|_| !f.tipos.is_empty()).unwrap_or(&f.nombre);
+            let c = todas.get(n).cloned();
+            self.copia.push(c);
+        }
         self.fn_stack.push(f.nombre.clone());
         let mut env = vec![Marco::default()];
         // `N: Size` (F8): el largo del Array que lo lleva.
@@ -342,6 +368,7 @@ impl<'p> Interprete<'p> {
             }
         }
         self.fn_stack.pop();
+        self.copia.pop();
         let l = self.label(&v);
         self.emit("retorno", vec![("fn", json!(f.nombre)), ("valor", json!(l))]);
         Ok(v)
@@ -586,7 +613,10 @@ impl<'p> Interprete<'p> {
 
     fn eval_k(&mut self, e: &Expr, env: &mut Vec<Marco>) -> R<Valor> {
         match &e.k {
-            ExprK::Int(n) => Ok(Valor::Int(*n)),
+            ExprK::Int(n) => Ok(match self.en_copia().and_then(|c| c.decimales.get(&e.pos)) {
+                Some(f32_) => Valor::Float(*n as f64, *f32_),
+                None => Valor::Int(*n),
+            }),
             ExprK::Float(x) => Ok(Valor::Float(*x, false)),
             ExprK::Str(s) => Ok(Valor::Str(s.clone())),
             ExprK::Bool(b) => Ok(Valor::Bool(*b)),
@@ -843,6 +873,8 @@ impl<'p> Interprete<'p> {
             };
             return Ok(Valor::Int(da_la_vuelta(r, t)));
         }
+        // En una copia de una genérica, el rango de cada cuenta es el de su tipo, como en lo compilado.
+        let tipo = self.en_copia().and_then(|c| c.cuentas.get(&pos)).map(|t| t.nombre());
         if (op == "/" || op == "%") && y == 0 {
             return Err(self.trap("R0005", "division_por_cero", "división por cero".into(), pos));
         }
@@ -870,8 +902,8 @@ impl<'p> Interprete<'p> {
             }
         };
         match r {
-            Ok(v) => Ok(Valor::Int(self.check_int(v, pos, None)?)),
-            Err(texto) => Err(self.desborde(texto, pos, None)),
+            Ok(v) => Ok(Valor::Int(self.check_int(v, pos, tipo.as_deref())?)),
+            Err(texto) => Err(self.desborde(texto, pos, tipo.as_deref())),
         }
     }
 

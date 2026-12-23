@@ -84,6 +84,9 @@ fn linea_resumen(it: &pacto_sintaxis::ast::Funcion, nombre: &str) {
     };
     // Los parámetros de tipo de una genérica (F8).
     let tipos: Vec<String> = it.tipos.iter().map(|(n, _)| {
+        if it.numeros.contains(n) {
+            return format!("{n}: Num");
+        }
         let c: Vec<&str> = [("Copy", &it.se_copian), ("Ord", &it.se_ordenan), ("Size", &it.tamanos)].iter()
             .filter(|(_, v)| v.contains(n)).map(|(c, _)| *c).collect();
         if c.is_empty() { n.clone() } else { format!("{n}: {}", c.join(" + ")) }

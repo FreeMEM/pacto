@@ -1,0 +1,55 @@
+module numeros level 1
+
+type Par[A, B] { primero: A, segundo: B }
+
+fn suma[T: Num](l: ref List[T]) -> T {
+    let mut s: T = 0;
+    for i in 0..l.len() {
+        s += l[i];
+    }
+    s
+}
+
+/// Un número se copia y se ordena sin pedirlo aparte.
+fn entre[T: Num](x: T, bajo: T, alto: T) -> T
+    requires bajo <= alto "el mínimo no puede pasar del máximo"
+    ensures result >= bajo and result <= alto
+{
+    if x < bajo { bajo } else { if x > alto { alto } else { x } }
+}
+
+/// Llama a otra con su mismo T, y con literales.
+fn media[T: Num](l: ref List[T], cuantos: T) -> T { suma(ref l) / cuantos }
+
+fn factorial[T: Num](n: T) -> T { if n <= 1 { 1 } else { n * factorial(n - 1) } }
+
+fn escala[T: Num, N: Size](a: mut Array[T, N], por: T) {
+    for i in 0..N {
+        a[i] = a[i] * por + 1 - 1;
+    }
+}
+
+fn producto[T: Num](p: ref Par[T, T]) -> T { p.primero * p.segundo }
+
+fn main(out: Key[Console]) effects { console.print, alloc } {
+    let a: List[U8] = [100, 50, 7];
+    out.print(suma(ref a));
+    let f = [0.1, 0.2, 0.3];
+    out.print(suma(ref f));
+    let g = [(0.1).to_f32(), (0.2).to_f32(), (0.3).to_f32()];
+    out.print(suma(ref g));
+    out.print(media(ref g, (3.0).to_f32()));
+    out.print(media(ref f, 3.0));
+    out.print(media(ref a, 2));
+    out.print(entre(300, 0, 255));
+    out.print(entre(-1.5, -1.0, 1.0));
+    out.print(factorial(20));
+    out.print(factorial(5.0));
+    let mut v: Array[F32, 3] = [(0.5).to_f32(), (1.5).to_f32(), (2.5).to_f32()];
+    escala(mut v, (0.1).to_f32());
+    out.print(v[2]);
+    let p = Par { primero: 6, segundo: 7 };
+    out.print(producto(ref p));
+    let cero: F64 = 0.0;
+    out.print(media(ref f, cero));
+}

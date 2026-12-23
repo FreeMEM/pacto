@@ -172,6 +172,8 @@ pub struct Funcion {
     pub se_copian: Vec<String>,
     /// Los que piden un tipo que se ordena, con `<` y `==`: `fn f[T: Ord](...)`, `fn f[T: Copy + Ord](...)`.
     pub se_ordenan: Vec<String>,
+    /// Los que son un número: `fn f[T: Num](...)`. Están también en los dos de arriba.
+    pub numeros: Vec<String>,
     /// Y los que no son un tipo sino el tamaño de un `Array`: `fn f[N: Size](a: ref Array[U8, N])`.
     pub tamanos: Vec<String>,
     pub ret: Tipo,

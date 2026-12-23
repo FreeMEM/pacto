@@ -108,6 +108,8 @@ pub(crate) struct Comprobador<'a> {
     pub se_copian: &'a [String],
     /// Los que se ordenan (`T: Ord`).
     pub se_ordenan: &'a [String],
+    /// Los que son un número (`T: Num`).
+    pub numeros: &'a [String],
     /// Los que son un tamaño (`N: Size`).
     pub tamanos: &'a [String],
     pub ctx: Option<FnCtx>,
@@ -136,6 +138,7 @@ impl<'a> Comprobador<'a> {
             descartados: HashSet::new(),
             se_copian: &[],
             se_ordenan: &[],
+            numeros: &[],
             tamanos: &[],
             ctx: None,
             uids: 0,
@@ -242,10 +245,12 @@ impl<'a> Comprobador<'a> {
                 Item::Fn(f) => {
                     self.se_copian = &f.se_copian;
                     self.se_ordenan = &f.se_ordenan;
+                    self.numeros = &f.numeros;
                     self.tamanos = &f.tamanos;
                     self.check_fn(f);
                     self.se_copian = &[];
                     self.se_ordenan = &[];
+                    self.numeros = &[];
                     self.tamanos = &[];
                 }
                 Item::Externa(x) => self.check_externa(x),
@@ -388,7 +393,8 @@ impl<'a> Comprobador<'a> {
         }
         let (be, ba) = (self.base_of(exp).unwrap(), self.base_of(act).unwrap());
         if es_intlit(act) {
-            return es_entero(&be.name);
+            // Un literal entero vale para un `T: Num` si es pequeño: lo mira `literales`.
+            return es_entero(&be.name) || self.es_num(exp);
         }
         if es_floatlit(act) {
             return es_flotante(&be.name) || be.name == "FloatLit";

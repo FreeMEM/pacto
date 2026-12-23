@@ -10,7 +10,7 @@ fn elem(t: &T) -> T {
     t.as_ref().and_then(|x| x.args.first().cloned()).flatten()
 }
 
-fn bool_t() -> T {
+pub(crate) fn bool_t() -> T {
     Some(ty("Bool"))
 }
 
@@ -112,7 +112,9 @@ impl<'a> Comprobador<'a> {
                     self.err("E0204", "old_fuera_de_contrato", "old(...) solo se usa en ensures", e.pos);
                 }
                 let t = self.expr(expr, false, false);
-                self.pide_param(&t, "old(...)", e.pos);
+                if self.tiene_param_sin_copia(&t) {
+                    self.pide_param(&t, "old(...)", e.pos);
+                }
                 // Guardar al entrar algo que no se copia solo es copiarlo entero: reserva memoria.
                 if t.is_some() && !self.is_copy(&t) {
                     self.need_effect("alloc", e.pos, "old(...) de algo que no se copia solo (usa old(x.len()) o un campo que se copie)");
@@ -366,6 +368,9 @@ impl<'a> Comprobador<'a> {
             return bool_t();
         }
         // Dos valores de un mismo `T: Ord` se comparan; el resto de tipos se mira debajo.
+        if self.es_num(&lt) || self.es_num(&rt) {
+            return self.x_bin_num(op, (izq, &lt), (der, &rt), pos);
+        }
         let comparable = ["==", "!=", "<", "<=", ">", ">="].contains(&op) && self.es_ordenable(&lt) && self.es_ordenable(&rt);
         if comparable {
         } else if self.pide_param(&lt, &format!("'{op}'"), izq.pos) || self.pide_param(&rt, &format!("'{op}'"), der.pos) {
@@ -674,6 +679,7 @@ impl<'a> Comprobador<'a> {
             self.check_solucion(&f.tipos, &sol, pos);
             self.check_se_copian(f, &sol, pos);
             self.check_se_ordenan(f, &sol, pos);
+            self.check_numeros(f, &sol, pos);
             self.check_cierre_generico(f, &sol, pos);
             return sustituir(&Some(from_node(&f.ret)), &f.tipos, &sol);
         }

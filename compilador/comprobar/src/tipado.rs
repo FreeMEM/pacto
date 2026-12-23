@@ -544,6 +544,49 @@ impl TFuncion {
     }
 }
 
+/// Lo que el intérprete necesita saber de una copia de una función genérica con `T: Num` (F8), por posición.
+#[derive(Default)]
+pub struct Copia {
+    pub generica: bool,
+    /// Con qué entero se hace cada cuenta.
+    pub cuentas: std::collections::HashMap<Pos, IntT>,
+    /// Los literales que son decimales, y si son `F32`.
+    pub decimales: std::collections::HashMap<Pos, bool>,
+    /// A qué copia llama cada llamada.
+    pub llamadas: std::collections::HashMap<Pos, String>,
+}
+
+/// Las copias de cada función por su nombre (`suma[U8]`), y en `""` lo de las condiciones de los refinados.
+pub fn copias(p: &TPrograma) -> std::collections::HashMap<String, std::rc::Rc<Copia>> {
+    fn mira(p: &TPrograma, e: &TExpr, c: &mut Copia) {
+        match &e.k {
+            TK::Arit(..) => if let TN::Int(t) = p.base(&e.ty) {
+                c.cuentas.insert(e.pos, t);
+            },
+            TK::Float(_) => {
+                c.decimales.insert(e.pos, p.base(&e.ty) == TN::Float(32));
+            }
+            TK::Llamada(n, _) => {
+                c.llamadas.insert(e.pos, n.clone());
+            }
+            _ => {}
+        }
+        e.hijos(&mut |h| mira(p, h, c));
+    }
+    let mut m = std::collections::HashMap::new();
+    for f in &p.funciones {
+        let mut c = Copia { generica: f.nombre.contains('['), ..Copia::default() };
+        f.cada_expr(&mut |e| mira(p, e, &mut c));
+        m.insert(f.nombre.clone(), std::rc::Rc::new(c));
+    }
+    let mut c = Copia::default();
+    for r in &p.refinados {
+        mira(p, &r.pred, &mut c);
+    }
+    m.insert(String::new(), std::rc::Rc::new(c));
+    m
+}
+
 /// El tipo con el que se hace cada operación que lo necesita para dar su resultado (las que dan la vuelta y las
 /// de bits), por la posición de su operador. El intérprete, que no lleva tipos, lo consulta aquí.
 pub fn tipos_de_operaciones(p: &TPrograma) -> std::collections::HashMap<Pos, IntT> {
@@ -1034,6 +1077,8 @@ impl<'p> Tipador<'p> {
             ExprK::Int(v) => {
                 let ty = match esp.map(|t| self.base(t)) {
                     Some(TN::Int(i)) => TN::Int(i),
+                    // Un literal en una genérica con `T: Num`, en su copia para decimales.
+                    Some(TN::Float(b)) => return self.mk(TK::Float(*v as f64), TN::Float(b), pos),
                     _ => TN::Int(I64),
                 };
                 self.mk(TK::Int(*v), ty, pos)
