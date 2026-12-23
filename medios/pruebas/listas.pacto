@@ -1,0 +1,65 @@
+module medios.pruebas.listas level 1
+
+use bibliotecas.sdl
+use bibliotecas.sdl.{Evento, Tecla, Sonido}
+use bibliotecas.sqlite.{Db}
+use medios.ventana.lienzo
+use medios.ventana.retro
+use medios.ventana.retro.{App}
+use medios.ventana.estilo
+use medios.ventana.estilo.{Letras}
+
+// Prueba las listas propias como lo haría una persona, a teclazos, en una carpeta con al menos tres canciones. Deja una
+// foto de la ventana en foto.bmp. Con SDL_VIDEODRIVER=dummy y SDL_AUDIODRIVER=dummy ni se ve ni se oye.
+
+fn tecla(a: mut App, k: Tecla, mayus: Bool, control: Bool, t: mut Letras, leer: ref Key[FsRead], s: ref Sonido, db: ref Db, v: ref sdl.Ventana) effects { par, extern, alloc, fs.read, fs.write } {
+    retro.atiende(mut a, Evento.Pulsa(k, mayus, control), mut t, ref leer, ref s, ref db, ref v, 1120, 720);
+}
+
+fn que_hay(a: ref App) -> Text effects { alloc } {
+    let mut r = a.nombres[a.pestana] + ":";
+    for f in a.fichas { r = r + " " + f.ruta; }
+    r + " | elegida " + a.elegida.to_text()
+}
+
+fn main(c: Key[Console], leer: Key[FsRead], escribir: Key[FsWrite], tiempo: Key[Clock]) -> Result[(), Text] effects { par, extern, console.print, alloc, clock.read, fs.read, fs.write } {
+    let db = retro.abre_coleccion(ref leer, ref escribir)?;
+    let v = sdl.abrir_ventana(ref "Prueba", 1120, 720)?;
+    let s = sdl.abrir_sonido(48000, 2)?;
+    let mut t = estilo.abre_letras()?;
+    let mut a = retro.nueva(ref leer, ref db, 1);
+    while a.faltan.len() > 0 { retro.mira(mut a, ref leer, ref db); }
+    tecla(mut a, Tecla.Borrar, false, false, mut t, ref leer, ref s, ref db, ref v);
+    c.print(que_hay(ref a));
+    // Todas las que se ven, a "mía 1".
+    tecla(mut a, Tecla.Letra("l"), true, true, mut t, ref leer, ref s, ref db, ref v);
+    for x in ["m", "í", "a", "x"] { tecla(mut a, Tecla.Letra(x.copy()), false, false, mut t, ref leer, ref s, ref db, ref v); }
+    tecla(mut a, Tecla.Borrar, false, false, mut t, ref leer, ref s, ref db, ref v);
+    tecla(mut a, Tecla.Espacio, false, false, mut t, ref leer, ref s, ref db, ref v);
+    tecla(mut a, Tecla.Letra("1"), false, false, mut t, ref leer, ref s, ref db, ref v);
+    tecla(mut a, Tecla.Intro, false, false, mut t, ref leer, ref s, ref db, ref v);
+    // Y otra vez la primera: no se repite.
+    tecla(mut a, Tecla.Letra("l"), false, true, mut t, ref leer, ref s, ref db, ref v);
+    c.print("propone: " + a.nombre);
+    tecla(mut a, Tecla.Intro, false, false, mut t, ref leer, ref s, ref db, ref v);
+    // A su pestaña: detrás de "todo" y "favoritas".
+    tecla(mut a, Tecla.Tabulador, false, false, mut t, ref leer, ref s, ref db, ref v);
+    tecla(mut a, Tecla.Tabulador, false, false, mut t, ref leer, ref s, ref db, ref v);
+    c.print(que_hay(ref a));
+    tecla(mut a, Tecla.Abajo, true, true, mut t, ref leer, ref s, ref db, ref v);
+    c.print(que_hay(ref a));
+    tecla(mut a, Tecla.Suprimir, false, false, mut t, ref leer, ref s, ref db, ref v);
+    c.print(que_hay(ref a));
+    tecla(mut a, Tecla.Intro, false, false, mut t, ref leer, ref s, ref db, ref v);
+    tecla(mut a, Tecla.Letra("l"), false, true, mut t, ref leer, ref s, ref db, ref v);
+    let mut l = lienzo.nuevo(1120, 720);
+    retro.pinta(mut l, mut t, ref a, 0);
+    tecla(mut a, Tecla.Escape, false, false, mut t, ref leer, ref s, ref db, ref v);
+    // Al quitar la última, la lista desaparece y se vuelve a "todo".
+    while a.pestana == 2 and a.nombres[2].starts_with("·") { tecla(mut a, Tecla.Suprimir, false, false, mut t, ref leer, ref s, ref db, ref v); }
+    c.print(que_hay(ref a));
+    match escribir.write_bytes("foto.bmp", lienzo.foto(ref l)) {
+        Ok(_) => Ok(()),
+        Err(e) => Err(e.to_text()),
+    }
+}

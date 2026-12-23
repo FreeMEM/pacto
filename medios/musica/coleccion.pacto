@@ -117,7 +117,7 @@ fn ficha(f: ref List[Dato]) -> Ficha effects { alloc } {
 }
 
 /// Las canciones que tienen todas las palabras de `busca` en el título, el autor, la ruta o el formato. `lista` es "" (todas),
-/// "*" (favoritas), "maquina:x" o el nombre de una lista.
+/// "*" (favoritas), "maquina:x" o "lista:x".
 pub fn busca(db: ref Db, lista: ref Text, que: ref Text) -> Result[List[Ficha], Fallo] effects { extern, alloc, fs.read, fs.write } {
     let mut sql = "select c.ruta, c.titulo, c.autor, c.formato, c.maquina, c.canciones, c.segundos, c.favorita from canciones c";
     let mut v: List[Dato] = [];
@@ -130,7 +130,7 @@ pub fn busca(db: ref Db, lista: ref Text, que: ref Text) -> Result[List[Ficha], 
             v.push(Dato.Texto(lista.copy()));
         } else {
             if lista == "" { sql = sql + " where 1"; } else {
-                sql = sql + " join en_lista e on e.ruta = c.ruta where e.lista = ?";
+                sql = sql + " join en_lista e on e.ruta = c.ruta where 'lista:' || e.lista = ?";
                 v.push(Dato.Texto(lista.copy()));
                 orden = " order by e.orden";
             }
@@ -156,6 +156,34 @@ pub fn maquinas(db: ref Db) -> Result[List[Text], Fallo] effects { extern, alloc
     let mut l: List[Text] = [];
     for f in sqlite.consultar(ref db, ref "select distinct maquina from canciones where maquina <> '' order by 1", ref nada)? { l.push(texto(ref f[0])); }
     Ok(l)
+}
+
+/// Los nombres de las listas propias, en orden. Una lista existe mientras tenga alguna canción.
+pub fn listas(db: ref Db) -> Result[List[Text], Fallo] effects { extern, alloc, fs.read, fs.write } {
+    let nada: List[Dato] = [];
+    let mut l: List[Text] = [];
+    for f in sqlite.consultar(ref db, ref "select distinct lista from en_lista order by lista collate nocase", ref nada)? { l.push(texto(ref f[0])); }
+    Ok(l)
+}
+
+/// Pone una canción al final de una lista. Si ya estaba, la deja donde está.
+pub fn mete(db: ref Db, lista: ref Text, ruta: ref Text) -> Result[(), Fallo] effects { extern, alloc, fs.read, fs.write } {
+    let v = [Dato.Texto(lista.copy()), Dato.Texto(ruta.copy()), Dato.Texto(lista.copy())];
+    sqlite.ejecutar(ref db, ref "insert or ignore into en_lista select ?, ?, coalesce(max(orden), 0) + 1 from en_lista where lista = ?", ref v)
+}
+
+/// Quita una canción de una lista. El fichero no se toca.
+pub fn saca(db: ref Db, lista: ref Text, ruta: ref Text) -> Result[(), Fallo] effects { extern, alloc, fs.read, fs.write } {
+    let v = [Dato.Texto(lista.copy()), Dato.Texto(ruta.copy())];
+    sqlite.ejecutar(ref db, ref "delete from en_lista where lista = ? and ruta = ?", ref v)
+}
+
+/// Cambia de sitio dos canciones de una lista.
+pub fn intercambia(db: ref Db, lista: ref Text, una: ref Text, otra: ref Text) -> Result[(), Fallo] effects { extern, alloc, fs.read, fs.write } {
+    let v = [
+        Dato.Texto(una.copy()), Dato.Texto(otra.copy()), Dato.Texto(lista.copy()), Dato.Texto(una.copy()), Dato.Texto(otra.copy()), Dato.Texto(lista.copy()),
+    ];
+    sqlite.ejecutar(ref db, ref "update en_lista set orden = (select sum(e.orden) from en_lista e where e.ruta in (?, ?) and e.lista = ?) - orden where ruta in (?, ?) and lista = ?", ref v)
 }
 
 /// Marca una canción como favorita, o deja de hacerlo.
