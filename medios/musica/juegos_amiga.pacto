@@ -42,6 +42,8 @@ pub type Puertas {
     limpia: Option[U32],
     /// Cada cuántos pasos del reloj del CIA se toca. Cero, 50 veces por segundo.
     pasos: U32,
+    /// Al acabar de tocar salta a la interrupción de pantalla que hubiera antes: tiene que haber una que vuelva.
+    cede: Bool,
 }
 
 pub type Maquina {
@@ -68,6 +70,9 @@ fn vuelta() -> U32 { 258048 }
 
 /// Donde hay un RTE.
 fn nada() -> U32 { 256 }
+
+/// Donde hay un RTS.
+fn vuelve() -> U32 { 260 }
 
 /// Los programas guardados como los del sistema llevan una cabecera de 32 bytes.
 fn con_cabecera(d: ref List[U8]) -> Bool { bytes.u32b(ref d, 0) == 1011 and bytes.u32b(ref d, 8) == 1 and bytes.u32b(ref d, 24) == 1001 }
@@ -103,7 +108,7 @@ fn busca(d: ref List[U8], de: U64, n: U64, que: U32) -> Option[U64] {
 fn vacias(formato: Text, empieza: U64, toca: U64) -> Puertas {
     let e: U32 = empieza & 1048575;
     let t: U32 = toca & 1048575;
-    Puertas { formato: formato, titulo: "", autor: "", prepara: None, con: 0, empieza: e, base: 0, paso: 1, lejos: 0, numero: None, toca: Some(t), aviso: None, canciones: 1, en: sitio(), corto: false, limpia: None, pasos: 0 }
+    Puertas { formato: formato, titulo: "", autor: "", prepara: None, con: 0, empieza: e, base: 0, paso: 1, lejos: 0, numero: None, toca: Some(t), aviso: None, canciones: 1, en: sitio(), corto: false, limpia: None, pasos: 0, cede: false }
 }
 
 /// Las filas de una tabla que acaba donde empieza lo primero a lo que apunta. Cada fila lleva cuatro sitios, de `t` bytes,
@@ -421,6 +426,32 @@ fn delta(d: ref List[U8]) -> Option[Puertas] {
     Some(vacias("Delta Music 2", 508, 956))
 }
 
+/// SidMon, el primero. Cada canción se guardaba con su programa: una rutina prepara, otra se instala en la interrupción de la
+/// pantalla, otra se quita y la cuarta toca, una detrás de otra. A veces llevan delante un trozo que las usa.
+fn sidmon(d: ref List[U8]) -> Option[Puertas] {
+    let mut a: U64 = 0;
+    while a < 128 and (w(ref d, a) != 16890 or l(ref d, a + 4) != 3521707988 or w(ref d, a + 8) != 17402) { a += 2; }
+    if a >= 128 { return None; }
+    // Dónde empieza cada rutina: detrás de cada RTS.
+    let mut tras: Array[U64, 3] = [0, 0, 0];
+    let mut n: U64 = 0;
+    let mut i = a;
+    while n < 3 and i < a + 512 {
+        i += 2;
+        if w(ref d, i) == 20085 { tras[n] = i + 2; n += 1; }
+    }
+    if n < 1 { return None; }
+    if w(ref d, tras[0]) == 18663 { return Some(vacias("SidMon", a, tras[0])); }
+    if n < 3 or w(ref d, tras[2]) != 18663 { return None; }
+    let mut p = vacias("SidMon", tras[0], tras[2]);
+    p.prepara = Some(a & 65535);
+    // La que se instala mira si ya lo está, y eso puede haber quedado escrito en el fichero.
+    let marca: U32 = lleva(ref d, tras[0] + 2) & 1048575;
+    p.limpia = Some(marca + 3);
+    p.cede = true;
+    Some(p)
+}
+
 /// Por dónde se entra, si se conoce el programa.
 pub fn puertas(d: ref List[U8]) -> Option[Puertas] effects { alloc } {
     if d.len() < 512 or d.len() > 1048576 { return None; }
@@ -436,6 +467,7 @@ pub fn puertas(d: ref List[U8]) -> Option[Puertas] effects { alloc } {
     if p.is_none() { p = barrett(ref d); }
     if p.is_none() { p = mark(ref d); }
     if p.is_none() { p = delta(ref d); }
+    if p.is_none() { p = sidmon(ref d); }
     p
 }
 
@@ -501,6 +533,7 @@ pub fn vacia(salida: U32) -> Maquina effects { alloc } requires salida > 0 "inst
     for v in 2..64 { let q: U32 = v * 4; m68000.pon4(mut b, q, nada()); }
     m68000.pon4(mut b, vuelta(), 1625161216);
     m68000.pon4(mut b, nada(), 1316179569);
+    m68000.pon4(mut b, vuelve(), 1316310645);
     // Las llamadas al sistema no hacen nada: todas las que hay antes de 3000 vuelven con un cero.
     m68000.pon4(mut b, 4, 12288);
     for i in 0..680 { let q: U32 = 12288 - (i + 1) * 6; m68000.pon4(mut b, q, 1879068277); }
@@ -517,6 +550,7 @@ pub fn monta(d: ref List[U8], p: ref Puertas, cual: U64, salida: U32) -> Maquina
         Some(a) => m68000.pon4(mut m.bus, 112, p.en + a),
         None => {},
     }
+    if p.cede { m68000.pon4(mut m.bus, 108, vuelve()); }
     match p.limpia { Some(a) => bus_st.pon(mut m.bus, p.en + a, 0), None => {}, }
     if m.bus.amiga.len() == 0 { return m; }
     match p.prepara { Some(a) => espera(mut m, p.en + a, p.con), None => {}, }
