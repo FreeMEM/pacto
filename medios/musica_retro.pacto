@@ -22,14 +22,18 @@ fn main(leer: Key[FsRead], escribir: Key[FsWrite], tiempo: Key[Clock]) -> Result
     let mut l = lienzo.nuevo(1120, 720);
     let mut quieto = false;
     let mut se_veia = false;
+    let mut cambia = true;
+    let mut pintado: U64 = 0;
     while not a.acaba {
         // Sin nada que mover en la ventana, se espera a que pase algo.
         let visible = sdl.se_ve(ref v);
-        let mut cambia = not quieto or visible and not se_veia;
+        if not quieto or visible and not se_veia { cambia = true; }
         se_veia = visible;
         let m = sdl.tamano(ref v);
         if m[0] != l.an or m[1] != l.al { if m[0] > 0 and m[1] > 0 { l = lienzo.nuevo(m[0], m[1]); cambia = true; } }
-        let mut espera: I32 = if quieto and not cambia { 100 } else { if visible { 0 } else { 15 } };
+        // Sesenta cuadros por segundo como mucho.
+        let van = sdl.ahora() - pintado;
+        let mut espera: I32 = if quieto and not cambia { 100 } else { if visible and van < 16 { 16 - van } else { if visible { 0 } else { 15 } } };
         let mut hay = true;
         while hay {
             match sdl.evento(ref v, espera) {
@@ -40,7 +44,9 @@ fn main(leer: Key[FsRead], escribir: Key[FsWrite], tiempo: Key[Clock]) -> Result
         }
         retro.alimenta(mut a, ref leer, ref s, ref db);
         retro.mira(mut a, ref leer, ref db);
-        if visible and cambia {
+        if visible and cambia and sdl.ahora() - pintado >= 16 {
+            pintado = sdl.ahora();
+            cambia = false;
             retro.pinta(mut l, mut t, ref a, sdl.pendientes(ref s));
             let _e = sdl.ensenar(ref v, ref l.px, l.an, l.al);
         }
