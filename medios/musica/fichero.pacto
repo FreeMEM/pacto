@@ -1,10 +1,11 @@
 module medios.musica.fichero level 1
 
 use medios.musica.deli
+use medios.musica.joseph
 use medios.musica.tfmx
 
-// Lee una canción del disco. Casi todas son un fichero; las TFMX son dos, la partitura y sus muestras, y algunas
-// de Amiga con programa traen los instrumentos en una carpeta aparte.
+// Lee una canción del disco. Casi todas son un fichero; las TFMX y las de Richard Joseph son dos, la partitura y sus
+// muestras, y algunas de Amiga con programa traen los instrumentos en una carpeta aparte.
 
 /// Lo que hay detrás del primer punto de un nombre.
 pub fn sin_principio(nombre: ref Text) -> Text effects { alloc } {
@@ -24,6 +25,23 @@ fn de_muestras(ruta: ref Text) -> Text effects { alloc } {
     let partes = ruta.split("/");
     for i in 0..partes.len() {
         if i + 1 < partes.len() { t = t + partes[i] + "/"; } else { let n = partes[i].copy(); t = t + "smpl." + sin_principio(ref n); }
+    }
+    t
+}
+
+/// Las muestras de una partitura de Richard Joseph: `nombre.ins` para `nombre.sng`, y `SMP.nombre` para `RJP.nombre`.
+fn de_joseph(ruta: ref Text) -> Text effects { alloc } {
+    let mut t = "";
+    let partes = ruta.split("/");
+    for i in 0..partes.len() {
+        if i + 1 < partes.len() { t = t + partes[i] + "/"; } else {
+            let n = partes[i].copy();
+            if n.starts_with("RJP.") { return t + "SMP." + sin_principio(ref n); }
+            if n.starts_with("rjp.") { return t + "smp." + sin_principio(ref n); }
+            let trozos = n.split(".");
+            for k in 0..trozos.len() { if k + 1 < trozos.len() { t = t + trozos[k] + "."; } }
+            t = t + (if trozos[trozos.len() - 1] == "SNG" { "INS" } else { "ins" });
+        }
     }
     t
 }
@@ -57,11 +75,12 @@ pub fn lee(leer: ref Key[FsRead], ruta: ref Text) -> Result[List[U8], Text] effe
         Err(e) => Err(e.to_text()),
         Ok(d) => {
             if deli.es_programa(ref d) { return Ok(con_instrumentos(ref leer, ref ruta, d)); }
-            if not tfmx.es_partitura(ref d) { return Ok(d); }
-            let otra = de_muestras(ref ruta);
+            let suya = joseph.es_partitura(ref d);
+            if not suya and not tfmx.es_partitura(ref d) { return Ok(d); }
+            let otra = if suya { de_joseph(ref ruta) } else { de_muestras(ref ruta) };
             match leer.read_bytes(otra.copy()) {
                 Err(_) => Err("faltan sus muestras, " + otra),
-                Ok(m) => Ok(tfmx.junta(ref d, ref m)),
+                Ok(m) => Ok(if suya { joseph.junta(ref d, ref m) } else { tfmx.junta(ref d, ref m) }),
             }
         },
     }
