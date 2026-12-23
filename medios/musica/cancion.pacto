@@ -16,6 +16,7 @@ use medios.musica.zx
 use medios.musica.kss
 use medios.musica.ym
 use medios.musica.pt
+use medios.musica.stc
 use medios.musica.c64
 use medios.musica.sap
 use medios.musica.midi
@@ -46,6 +47,7 @@ pub type Cancion {
     con_kss: List[kss.Kss],
     con_ym: List[ym.Grabacion],
     con_pt: List[pt.Tocada],
+    con_stc: List[stc.Tocada],
     con_c64: List[c64.Maquina],
     con_sap: List[sap.Maquina],
     con_midi: List[midi.Partitura],
@@ -58,7 +60,7 @@ pub type Cancion {
 
 fn vacia(formato: Text, titulo: Text) -> Cancion {
     Cancion {
-        formato: formato, titulo: titulo, autor: "", nota: "", canciones: 1, cual: 0, fuerza: 1.0, modulo: [], con_xm: [], con_it: [], con_zx: [], con_kss: [], con_ym: [], con_pt: [], con_c64: [], con_sap: [], con_midi: [], con_adlib: [], con_tfmx: [], con_ahx: [], con_fc: [], con_sndh: [],
+        formato: formato, titulo: titulo, autor: "", nota: "", canciones: 1, cual: 0, fuerza: 1.0, modulo: [], con_xm: [], con_it: [], con_zx: [], con_kss: [], con_ym: [], con_pt: [], con_stc: [], con_c64: [], con_sap: [], con_midi: [], con_adlib: [], con_tfmx: [], con_ahx: [], con_fc: [], con_sndh: [],
     }
 }
 
@@ -83,6 +85,20 @@ fn de_pt(p: pt.Tocada) -> Cancion effects { alloc } {
     let mut c = vacia(if p.clase == 3 { "PT3" } else { if p.clase == 2 { "PT2" } else { "STP" } }, p.titulo.copy());
     c.autor = p.autor.copy();
     c.con_pt.push(p);
+    c
+}
+
+fn lee_stc(d: ref List[U8]) -> U32 {
+    if stc.es_stc(ref d) { return 1; }
+    if stc.es_pt1(ref d) { return 2; }
+    if stc.es_asc(ref d) { return 3; }
+    0
+}
+
+fn abre_stc(d: ref List[U8], clase: U32, salida: U32) -> Cancion effects { alloc } {
+    let p = stc.leer(ref d, clase, salida);
+    let mut c = vacia(if clase == 1 { "STC" } else { if clase == 2 { "PT1" } else { "ASC" } }, p.titulo.copy());
+    c.con_stc.push(p);
     c
 }
 
@@ -261,6 +277,8 @@ pub fn abre(d: ref List[U8], cual: U64, salida: U32) -> Option[Cancion] effects 
         Some(p) => { return Some(de_pt(p)); },
         None => {},
     }
+    let viejo = lee_stc(ref d);
+    if viejo > 0 { return Some(abre_stc(ref d, viejo, salida)); }
     match lee_modulo(ref d) {
         None => None,
         Some(x) => Some(de_modulo(x, salida)),
@@ -281,6 +299,7 @@ pub fn rellena(c: mut Cancion, sale: mut List[F32], n: U64) effects { extern, al
     if c.con_midi.len() > 0 { midi.rellena(mut c.con_midi[0], mut sale, n); }
     if c.con_sap.len() > 0 { sap.rellena(mut c.con_sap[0], mut sale, n); }
     if c.con_pt.len() > 0 { pt.rellena(mut c.con_pt[0], mut sale, n); }
+    if c.con_stc.len() > 0 { stc.rellena(mut c.con_stc[0], mut sale, n); }
     if c.con_ym.len() > 0 { ym.rellena(mut c.con_ym[0], mut sale, n); }
     if c.con_kss.len() > 0 { kss.rellena(mut c.con_kss[0], mut sale, n); }
     if c.con_zx.len() > 0 { zx.rellena(mut c.con_zx[0], mut sale, n); }
@@ -322,6 +341,7 @@ pub fn asoma(c: ref Cancion, sale: mut List[F32], donde: U64) effects { extern }
     for m in c.con_c64 { for i in 0..3 { sale[donde + i] = m.bus.sid.ve[i]; } }
     for p in c.con_midi { for i in 0..cuantos { sale[donde + i] = sinte.asoma(ref p.s, p.canales[i]) * 4.0; } }
     for m in c.con_sap { for i in 0..cuantos { sale[donde + i] = m.bus.pokeys[i / 4].ve[i % 4]; } }
+    for p in c.con_stc { for i in 0..3 { sale[donde + i] = p.ay.ve[i]; } }
     for p in c.con_pt { for i in 0..3 { sale[donde + i] = p.ay.ve[i]; } }
     for g in c.con_ym { for i in 0..3 { sale[donde + i] = g.ay.ve[i]; } }
     for m in c.con_kss {
@@ -344,6 +364,7 @@ pub fn acabada(c: ref Cancion) -> Bool {
     for a in c.con_fc { if a.acabada { return true; } }
     for a in c.con_ahx { if a.acabada { return true; } }
     for a in c.con_adlib { if a.acabada { return true; } }
+    for p in c.con_stc { if p.acabada { return true; } }
     for p in c.con_pt { if p.acabada { return true; } }
     for g in c.con_ym { if g.acabada { return true; } }
     false
@@ -354,6 +375,7 @@ pub fn avanza(c: mut Cancion, borrador: mut List[F32], n: U64) effects { extern,
     if c.con_xm.len() > 0 { let _a = motor_xm.avanza(ref c.modulo[0], mut c.con_xm[0], n); return (); }
     if c.con_it.len() > 0 { let _b = motor_it.avanza(ref c.modulo[0], mut c.con_it[0], n); return (); }
     if c.con_midi.len() > 0 { midi.avanza(mut c.con_midi[0], n); return (); }
+    if c.con_stc.len() > 0 { let _d = stc.avanza(mut c.con_stc[0], n); return (); }
     if c.con_pt.len() > 0 { let _c = pt.avanza(mut c.con_pt[0], n); return (); }
     rellena(mut c, mut borrador, n);
 }
@@ -381,6 +403,7 @@ pub fn segundos(d: ref List[U8], cual: U64) -> U64 effects { par, extern, alloc 
             let mut n: U64 = 0;
             if c.con_xm.len() > 0 { n = motor_xm.avanza(ref c.modulo[0], mut c.con_xm[0], tope); }
             if c.con_it.len() > 0 { n = motor_it.avanza(ref c.modulo[0], mut c.con_it[0], tope); }
+            if c.con_stc.len() > 0 { n = stc.avanza(mut c.con_stc[0], tope); }
             if c.con_pt.len() > 0 { n = pt.avanza(mut c.con_pt[0], tope); }
             if c.con_tfmx.len() > 0 { n = tfmx.dura(mut c.con_tfmx[0], tope); if n >= tope { n = 0; } }
             if c.con_fc.len() > 0 { n = fc.dura(mut c.con_fc[0], tope); if n >= tope { n = 0; } }
