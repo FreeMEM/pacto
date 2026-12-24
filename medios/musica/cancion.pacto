@@ -6,6 +6,8 @@ use medios.musica.masi
 use medios.musica.mod
 use medios.musica.parientes
 use medios.musica.rarezas
+use medios.musica.desorden
+use medios.musica.liquido
 use medios.musica.stm
 use medios.musica.mtm
 use medios.musica.okt
@@ -209,7 +211,9 @@ fn de_modulo(m: Modulo, cual: U64, salida: U32, numeros: ref List[U64]) -> Canci
     c.nota = m.texto.copy();
     // Las canciones de Imperium Galactica están grabadas muy flojas.
     c.fuerza = if m.formato == "XMF" and m.mezcla > 48 { 1.05 } else { 0.35 };
-    if m.formato == "S3M" or m.formato == "IT" or m.formato == "STM" or m.formato == "PTM" or m.formato == "DMF" or m.formato == "MDL" or m.formato == "IMF" or m.formato == "AMS" or m.formato == "AMF" or m.formato == "GDM" or m.formato == "DSM" or m.formato == "CBA" or m.formato == "C67" or m.formato == "MASI" {
+    // En Liquid Tracker, la muestra y el canal suenan enteros a la mitad de su tope.
+    if m.formato == "LIQ" { c.fuerza = 1.4; }
+    if m.formato == "S3M" or m.formato == "IT" or m.formato == "PLM" or m.formato == "667" or m.formato == "RTM" or m.formato == "LIQ" or m.formato == "STM" or m.formato == "PTM" or m.formato == "DMF" or m.formato == "MDL" or m.formato == "IMF" or m.formato == "AMS" or m.formato == "AMF" or m.formato == "GDM" or m.formato == "DSM" or m.formato == "CBA" or m.formato == "C67" or m.formato == "MASI" {
         let valen = if numeros.len() > 0 { numeros.copy() } else { motor_it.canciones(ref m) };
         let k = if cual < valen.len() { cual } else { 0 };
         let mut e = motor_it.nuevo(ref m, salida);
@@ -384,6 +388,11 @@ fn lee_modulo(d: ref List[U8]) -> Option[Modulo] effects { alloc } {
     if mtm.es_669(ref d) { return mtm.leer_669(ref d); }
     if parientes.es(ref d) { return parientes.leer(ref d); }
     if rarezas.es_cba(ref d) { return rarezas.leer_cba(ref d); }
+    if liquido.es_liq(ref d) { return liquido.leer_liq(ref d); }
+    if liquido.es_no(ref d) { return liquido.leer_no(ref d); }
+    if desorden.es_plm(ref d) { return desorden.leer_plm(ref d); }
+    if desorden.es_667(ref d) { return desorden.leer_667(ref d); }
+    if desorden.es_rtm(ref d) { return desorden.leer_rtm(ref d); }
     if mod.es(ref d) { return mod.leer(ref d); }
     if rarezas.es_xmf(ref d) { return rarezas.leer_xmf(ref d); }
     if rarezas.es_c67(ref d) { return rarezas.leer_c67(ref d); }
