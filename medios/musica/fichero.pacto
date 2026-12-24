@@ -4,6 +4,7 @@ use medios.musica.deli
 use medios.musica.eup
 use medios.musica.fmp
 use medios.musica.joseph
+use medios.musica.fst
 use medios.musica.mbm
 use medios.musica.mdx
 use medios.musica.quartet
@@ -170,6 +171,11 @@ pub fn lee(leer: ref Key[FsRead], ruta: ref Text) -> Result[List[U8], Text] effe
                 let otra = suyo(ref leer, ref ruta, fmp.muestras(ref d, true));
                 if una.len() == 0 and otra.len() == 0 { return Ok(d); }
                 return Ok(fmp.junta(ref d, ref una, ref otra));
+            }
+            if fst.es_partitura(ref d) {
+                let una = suyo(ref leer, ref ruta, fst.muestras(ref d, false));
+                let otra = suyo(ref leer, ref ruta, fst.muestras(ref d, true));
+                return Ok(fst.junta(ref d, ref una, ref otra));
             }
             if mbm.es_partitura(ref d) {
                 let una = suyo(ref leer, ref ruta, mbm.muestras(ref d));

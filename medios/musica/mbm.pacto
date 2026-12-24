@@ -133,13 +133,14 @@ fn trozo(d: ref List[U8], de: U64, cuantos: U64) -> List[U8] effects { alloc } {
     r
 }
 
-fn letrero(d: ref List[U8]) -> Text effects { alloc } {
+/// Un letrero de `cuantos` bytes.
+pub fn letrero(d: ref List[U8], de: U64, cuantos: U64) -> Text effects { alloc } requires d.len() >= de + cuantos "el letrero cabe" {
     let mut b: List[U8] = [];
     // Muchos separan el título del autor con una ristra de espacios: se queda en una raya.
     let mut huecos: U64 = 0;
-    for i in 0..40 {
-        let c = d[de_titulo() + i];
-        if c == 32 { huecos += 1; }
+    for i in 0..cuantos {
+        let c = d[de + i];
+        if c < 33 { huecos += 1; }
         if c > 32 and c < 127 {
             if huecos > 0 and b.len() > 0 { b.push(32); if huecos > 2 { b.push(45); b.push(32); } }
             huecos = 0;
@@ -167,7 +168,7 @@ pub fn monta(todo: ref List[U8], salida: U32) -> Option[Mbm] effects { alloc } r
     let mbk = trozo(ref todo, ini + largo, 32824);
     let mut c: List[Canal] = [];
     for i in 0..9 { let _i = i; c.push(canal()); }
-    let titulo = letrero(ref d);
+    let titulo = letrero(ref d, de_titulo(), 40);
     let mut m = adpcm.nuevo(salida);
     // Las muestras van detrás de la lista de dónde empieza y acaba cada una.
     let mut i: U64 = 56;
@@ -500,16 +501,22 @@ fn mueve(x: mut Mbm, k: U64) {
     }
 }
 
-fn muestra(x: mut Mbm) {
+/// La velocidad a la que el MSX-AUDIO toca una muestra para dar una nota, de 1 a 60.
+pub fn tono_de_muestra(n: I64) -> I64 {
     let tonos: Array[I64, 60] = [
         1314, 1386, 1466, 1554, 1651, 1747, 1851, 1963, 2075, 2204, 2340, 2476, 2621, 2773, 2941, 3117, 3302, 3494, 3711, 3927, 4159, 4408, 4672, 4945, 5242, 5546, 5883, 6235, 6596, 6989,
         7422, 7862, 8311, 8816, 9345, 9898, 10492, 11101, 11766, 12463, 13193, 13986, 14836, 15718, 16631, 17633, 18699, 19789, 20976, 22194, 23532, 24927, 26394, 27973, 29672, 31435, 33264, 35268, 37400, 39588,
     ];
+    let q: U64 = if n < 1 { 0 } else { if n > 60 { 59 } else { n - 1 } };
+    tonos[q]
+}
+
+fn muestra(x: mut Mbm) {
     let n = x.fila[9];
     if n > 0 and n < 61 {
-        let q: U64 = n - 1;
-        a_muestras(mut x, 17, tonos[q] / 256);
-        a_muestras(mut x, 16, tonos[q]);
+        let t = tono_de_muestra(n);
+        a_muestras(mut x, 17, t / 256);
+        a_muestras(mut x, 16, t);
     }
     if x.fila[10] > 0 { let v = x.fila[10] * 2 + 1; a_muestras(mut x, 18, v); }
     let cual = x.fila[11] / 16;
@@ -570,7 +577,7 @@ pub fn rellena(x: mut Mbm, sale: mut List[F32], n: U64) requires sale.len() >= n
             sale[i * 2] += a * 0.7 + p * 0.4;
             sale[i * 2 + 1] += a * 0.4 + p * 0.7;
         }
-        adpcm.mezcla(mut x.muestras, mut sale, hecho, k, 9000.0);
+        adpcm.mezcla_a(mut x.muestras, mut sale, hecho, k, 5718.0, 3267.0);
         ay.suena(mut x.ay, mut sale, hecho, k, 9000.0);
         hecho += k;
     }
