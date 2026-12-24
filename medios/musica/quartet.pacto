@@ -90,6 +90,27 @@ pub fn junta(partitura: ref List[U8], muestras: ref List[U8]) -> List[U8] effect
     t
 }
 
+/// ¿Son varias canciones con sus voces en un solo fichero? Así van dentro de los SC68.
+pub fn es_caja(d: ref List[U8]) -> Bool effects { alloc } {
+    let n = bytes.u32b(ref d, 8);
+    bytes.pone(ref d, 0, ref "QUAR") and not es(ref d) and n > 0 and n < 200 and bytes.u32b(ref d, 4) >= 12 + n * 4
+}
+
+/// Saca de la caja una canción y sus voces, juntas como las pide `monta`.
+pub fn saca(d: ref List[U8], cual: U64) -> List[U8] effects { alloc } {
+    let n: U64 = bytes.u32b(ref d, 8);
+    let k = if cual < n { cual } else { 0 };
+    let voces: U64 = bytes.u32b(ref d, 4);
+    let primera: U64 = bytes.u32b(ref d, 12);
+    let de: U64 = bytes.u32b(ref d, 12 + k * 4);
+    let hasta: U64 = if k + 1 < n { bytes.u32b(ref d, 16 + k * 4) } else { d.len() };
+    let mut partitura: List[U8] = [];
+    let mut muestras: List[U8] = [];
+    for i in de..hasta { if i < d.len() { partitura.push(d[i]); } }
+    for i in voces..primera { if i < d.len() { muestras.push(d[i]); } }
+    junta(ref partitura, ref muestras)
+}
+
 /// Prepara la canción para sonar a `salida` instantes por segundo.
 pub fn monta(d: ref List[U8], salida: U32) -> Option[Quartet] effects { alloc } {
     let mut largo: U64 = bytes.u32b(ref d, 8);
