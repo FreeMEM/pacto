@@ -75,6 +75,7 @@ use medios.musica.sidmon2
 use medios.musica.infogrames
 use medios.musica.loriciel
 use medios.musica.doda
+use medios.musica.suntronic
 use medios.musica.beepola
 use medios.musica.aon
 use medios.musica.japones
@@ -1139,6 +1140,19 @@ fn abre_juego(d: ref List[U8], cual: U64, salida: U32, numeros: ref List[U64]) -
     }
 }
 
+fn abre_suntronic(d: ref List[U8], salida: U32) -> Option[Cancion] effects { alloc } requires salida > 0 "instantes por segundo" {
+    match suntronic.monta(ref d) {
+        None => None,
+        Some(h) => {
+            let mut c = vacia("SunTronic", "");
+            let e: U64 = h.empieza;
+            let p = juegos_amiga.sabidas("SunTronic", h.en, e, 0);
+            c.con_juego.push(juegos_amiga.monta(ref h.programa, ref p, 0, salida));
+            Some(c)
+        },
+    }
+}
+
 fn abre_deli(d: ref List[U8], cual: U64, salida: U32, numeros: ref List[U64]) -> Option[Cancion] effects { alloc } requires salida > 0 "instantes por segundo" {
     let valen = if numeros.len() > 0 { numeros.copy() } else { deli.canciones(ref d) };
     if valen.len() == 0 { return None; }
@@ -1236,6 +1250,7 @@ pub fn abre_con(d: ref List[U8], cual: U64, salida: U32, numeros: ref List[U64])
     if infogrames.es(ref d) { return abre_infogrames(ref d, salida); }
     if loriciel.es(ref d) { return abre_loriciel(ref d, salida); }
     if doda.es(ref d) { return abre_doda(ref d, cual, salida); }
+    if suntronic.es(ref d) { return abre_suntronic(ref d, salida); }
     if beepola.es(ref d) { return abre_beepola(ref d, salida); }
     if aon.es(ref d) { return abre_aon(ref d, salida); }
     if s98.es(ref d) { return abre_s98(ref d, salida); }
@@ -1624,7 +1639,7 @@ pub fn avanza(c: mut Cancion, borrador: mut List[F32], n: U64) effects { extern,
 /// Los segundos que dura, o 0 si no se puede saber: un SID es un programa y no lo dice.
 pub fn segundos(d: ref List[U8], cual: U64) -> U64 effects { par, extern, alloc } {
     if c64.es(ref d) { return 0; }
-    if kss.es(ref d) or sam.es(ref d) or juegos_amiga.es(ref d) or deli.es(ref d) or doda.es(ref d) { return 0; }
+    if kss.es(ref d) or sam.es(ref d) or juegos_amiga.es(ref d) or deli.es(ref d) or doda.es(ref d) or suntronic.es(ref d) { return 0; }
     if zx.es(ref d) { return zx.segundos(ref d, cual); }
     if sap.es(ref d) {
         let f = sap.ficha(ref d);
