@@ -1,0 +1,420 @@
+module medios.musica.masi level 1
+
+use medios.bytes
+use medios.mates
+use medios.musica.modulo
+use medios.musica.modulo.{Modulo}
+
+// La música de los juegos de PC de Epic MegaGames (Jazz Jackrabbit, One Must Fall, Epic Pinball…), en PSM, el formato de su programa
+// MASI. Hay dos: el primero (el de Silverball) y el que lo sustituyó, hecho de trozos con nombre, que puede llevar muchas canciones con
+// los mismos patrones y muestras. El juego Sinaria usa el segundo con cambios. La forma de los ficheros es la que describe libopenmpt.
+
+fn es_viejo(d: ref List[U8]) -> Bool effects { alloc } {
+    bytes.pone(ref d, 0, ref "PSM") and bytes.u8(ref d, 3) == 254 and bytes.u8(ref d, 63) == 26 and bytes.u8(ref d, 66) == 0
+}
+
+fn es_nuevo(d: ref List[U8]) -> Bool effects { alloc } { bytes.pone(ref d, 0, ref "PSM ") and bytes.pone(ref d, 8, ref "FILE") }
+
+/// ¿Es un PSM de Epic? Hay otro PSM, de Spectrum, que no tiene nada que ver.
+pub fn es(d: ref List[U8]) -> Bool effects { alloc } { es_nuevo(ref d) or es_viejo(ref d) }
+
+/// Dónde empiezan los trozos con ese nombre que hay entre `desde` y `hasta`.
+fn trozos(d: ref List[U8], nombre: ref Text, desde: U64, hasta: U64) -> List[U64] effects { alloc } {
+    let fin = if hasta > d.len() { d.len() } else { hasta };
+    let mut hay: List[U64] = [];
+    let mut p = desde;
+    while p + 8 <= fin {
+        if bytes.pone(ref d, p, ref nombre) { hay.push(p + 8); }
+        p += 8 + bytes.u32(ref d, p + 4);
+    }
+    hay
+}
+
+/// Dónde acaba el trozo que empieza en `p`.
+fn fin_de(d: ref List[U8], p: U64) -> U64 requires p >= 4 "el largo va delante" {
+    let f: U64 = p + bytes.u32(ref d, p - 4);
+    if f > d.len() { d.len() } else { f }
+}
+
+/// Cuántas canciones trae.
+pub fn canciones(d: ref List[U8]) -> U64 effects { alloc } {
+    if es_viejo(ref d) { return 1; }
+    trozos(ref d, ref "SONG", 12, d.len()).len()
+}
+
+/// Un número escrito con cifras, hasta donde dejen de serlo.
+fn numero(d: ref List[U8], p: U64, n: U64) -> U64 {
+    let mut x: U64 = 0;
+    for i in 0..n {
+        let c: U64 = bytes.u8(ref d, p + i);
+        if c < 48 or c > 57 { return x; }
+        x = x * 10 + c - 48;
+    }
+    x
+}
+
+/// Los patrones se llaman "P0", "P13"… o, en Sinaria, "PATT0".
+fn con_patt(d: ref List[U8], p: U64) -> Bool effects { alloc } { bytes.pone(ref d, p, ref "PATT") }
+
+fn nombre_de(d: ref List[U8], p: U64) -> U64 effects { alloc } { if con_patt(ref d, p) { numero(ref d, p + 4, 4) } else { numero(ref d, p + 1, 3) } }
+
+/// Lee la canción que se pida, desde 0.
+pub fn leer(d: ref List[U8], cual: U64) -> Option[Modulo] effects { alloc } { if es_viejo(ref d) { leer_viejo(ref d) } else { leer_nuevo(ref d, cual) } }
+
+fn vacio(titulo: Text, canales: U64) -> Modulo effects { alloc } {
+    let mut m = modulo.en_blanco(ref "MASI", titulo, canales);
+    m.viejo = true;
+    m.compat_g = true;
+    m.enteros = true;
+    m
+}
+
+fn pon_pan(m: mut Modulo, c: U64, tipo: U32, pan: U32) {
+    if c >= m.canales { return (); }
+    if tipo == 0 { m.pan[c] = pan ^ 128; }
+    if tipo == 2 { m.pan[c] = 512; }
+    if tipo == 4 { m.pan[c] = 128; }
+}
+
+fn leer_nuevo(d: ref List[U8], cual: U64) -> Option[Modulo] effects { alloc } {
+    let suenan = trozos(ref d, ref "SONG", 12, d.len());
+    if cual >= suenan.len() { return None; }
+    // Los patrones son de todas, así que mandan los canales de la que más tenga.
+    let mut canales: U64 = 0;
+    for s in suenan {
+        let n: U64 = bytes.u8(ref d, s + 10);
+        if bytes.u8(ref d, s + 9) != 1 { return None; }
+        if n > canales { canales = n; }
+    }
+    if canales == 0 or canales > 64 { return None; }
+    let mut titulo = "";
+    let nombres = trozos(ref d, ref "TITL", 12, d.len());
+    if nombres.len() > 0 { titulo = bytes.texto(ref d, nombres[0], fin_de(ref d, nombres[0]) - nombres[0]); }
+    let mut m = vacio(titulo, canales);
+    for c in 0..canales { m.pan[c] = 128; }
+    let suya = suenan[cual];
+    if suenan.len() > 1 { m.texto = bytes.texto(ref d, suya, 9) + "\n"; }
+    let acaba = fin_de(ref d, suya);
+    let mut sinaria = false;
+    let mut piden: List[U64] = [];
+    let ordenes = trozos(ref d, ref "OPLH", suya + 11, acaba);
+    if ordenes.len() == 0 { return None; }
+    let fin = fin_de(ref d, ordenes[0]);
+    let mut p = ordenes[0] + 2;
+    let mut va: U64 = 0;
+    let mut primero: U64 = 0;
+    let mut vuelve: U64 = 0;
+    while p < fin and d[p] != 0 {
+        let que = d[p];
+        p += 1;
+        let x = bytes.u8(ref d, p);
+        let y = bytes.u8(ref d, p + 1);
+        let mut ocupa: U64 = 0;
+        if que == 1 {
+            if piden.len() == 0 { primero = va; }
+            if con_patt(ref d, p) { sinaria = true; }
+            piden.push(nombre_de(ref d, p));
+            ocupa = if con_patt(ref d, p) { 8 } else { 4 };
+        }
+        if que == 2 { ocupa = 4; }
+        if que == 3 or que == 4 { vuelve = bytes.u16(ref d, p); ocupa = if que == 3 { 3 } else { 2 }; }
+        if que == 5 { if y > 0 { pon_pan(mut m, x, y, 0); } ocupa = 2; }
+        if que == 6 { ocupa = 1; }
+        if que == 7 { if x > 0 { m.velocidad = x; } ocupa = 1; }
+        if que == 8 { if x >= 32 { m.tempo = x; } ocupa = 1; }
+        if que == 12 { ocupa = 6; }
+        if que == 13 { pon_pan(mut m, x, bytes.u8(ref d, p + 2), y); ocupa = 3; }
+        if que == 14 { if x < m.canales { m.vol_canal[x] = y / 4 + 1; } ocupa = 2; }
+        // De cualquier otra cosa no se sabe cuánto ocupa.
+        if ocupa == 0 { return None; }
+        p += ocupa;
+        va += 1;
+    }
+    if vuelve > primero and vuelve - primero < piden.len() { m.vuelta = vuelve - primero; }
+    let sitios = trozos(ref d, ref "PPAN", suya + 11, acaba);
+    if sitios.len() > 0 { for c in 0..canales { pon_pan(mut m, c, bytes.u8(ref d, sitios[0] + c * 2), bytes.u8(ref d, sitios[0] + c * 2 + 1)); } }
+
+    muestras_nuevas(mut m, ref d, sinaria);
+
+    // Los patrones llevan su número, y no siempre van en orden.
+    let mut donde: List[U64] = [];
+    for b in trozos(ref d, ref "PBOD", 12, d.len()) {
+        let acaba_p = fin_de(ref d, b);
+        if acaba_p >= b + 10 {
+            let k = nombre_de(ref d, b + 4);
+            while donde.len() <= k { donde.push(65534); }
+            if m.patrones.len() < 1000 { donde[k] = m.patrones.len(); patron_nuevo(mut m, ref d, b + (if con_patt(ref d, b + 4) { 12 } else { 8 }), acaba_p, sinaria); }
+        }
+    }
+    for o in piden { m.ordenes.push(if o == 255 { 65535 } else { if o < donde.len() { donde[o] } else { 65534 } }); }
+    if m.patrones.len() == 0 or m.ordenes.len() == 0 { return None; }
+    Some(m)
+}
+
+fn muestras_nuevas(m: mut Modulo, d: ref List[U8], sinaria: Bool) effects { alloc } {
+    let fichas = trozos(ref d, ref "DSMP", 12, d.len());
+    let mut hay: List[U64] = [];
+    for q in fichas {
+        let n: U64 = bytes.u16(ref d, q + (if sinaria { 56 } else { 52 }));
+        if n < 255 {
+            while hay.len() <= n { hay.push(0); }
+            hay[n] = q;
+        }
+    }
+    for q in hay {
+        // La ficha de Sinaria va unos bytes más allá.
+        let r = if sinaria { q + 4 } else { q };
+        let mut mu = modulo.muestra(if q > 0 { bytes.texto(ref d, r + 13, 33) } else { "" }, if q > 0 { (bytes.u8(ref d, q + (if sinaria { 73 } else { 68 })) & 127) / 2 + (bytes.u8(ref d, q + (if sinaria { 73 } else { 68 })) & 1) } else { 0 });
+        let mut datos: List[I16] = [];
+        let mut bi: U64 = 0;
+        let mut bf: U64 = 0;
+        if q > 0 {
+            mu.velocidad = bytes.u16(ref d, q + (if sinaria { 78 } else { 73 }));
+            let dentro = fin_de(ref d, q);
+            let pide: U64 = bytes.u32(ref d, r + 54);
+            let cabe = if dentro > q + 96 { dentro - q - 96 } else { 0 };
+            datos = modulo.de_8(ref d, q + 96, if pide < cabe { pide } else { cabe }, true);
+            acumula(mut datos);
+            if bytes.u8(ref d, q) & 128 != 0 {
+                bi = bytes.u32(ref d, r + 58);
+                bf = bytes.u32(ref d, r + 62);
+                if bf > 0 and not sinaria { bf += 1; }
+                if bf > datos.len() { bf = datos.len(); }
+            }
+        }
+        modulo.anade(mut m, mu, ref datos, bi, if bf > bi { bf - bi } else { 0 }, false);
+    }
+}
+
+/// Cada valor va escrito como lo que cambia desde el anterior.
+fn acumula(datos: mut List[I16]) {
+    let mut va: I32 = 0;
+    for i in 0..datos.len() { let x: I32 = datos[i]; va = (((va + x) & 65535) ^ 32768) - 32768; datos[i] = va; }
+}
+
+fn patron_nuevo(m: mut Modulo, d: ref List[U8], de: U64, fin: U64, sinaria: Bool) effects { alloc } {
+    let filas: U64 = bytes.u16(ref d, de);
+    let canales = m.canales;
+    let vale = filas > 0 and filas <= 256;
+    let base = modulo.patron(mut m, if vale { filas } else { 64 });
+    if not vale { return (); }
+    let mut p = de + 2;
+    let mut fila: U64 = 0;
+    while fila < filas and p + 2 <= fin {
+        let n: U64 = bytes.u16(ref d, p);
+        let sigue = p + (if n < 2 { 2 } else { n });
+        let acaba = if sigue < fin { sigue } else { fin };
+        p += 2;
+        while p + 3 <= acaba {
+            let que = d[p];
+            let suyo: U64 = d[p + 1];
+            let z = base + (fila * canales + (if suyo < canales { suyo } else { canales - 1 })) * 5;
+            p += 2;
+            if que & 128 != 0 {
+                let nota = bytes.u8(ref d, p);
+                if sinaria {
+                    if nota > 0 and nota < 85 { m.celdas[z] = nota + 36; }
+                } else {
+                    if nota == 255 { m.celdas[z] = 254; }
+                    if nota < 128 { let t: U32 = nota & 15; m.celdas[z] = if nota < 112 { t + 12 * (nota >> 4) + 13 } else { 0 }; }
+                }
+                p += 1;
+            }
+            if que & 64 != 0 { let i = bytes.u8(ref d, p); m.celdas[z + 1] = if i < 255 { i + 1 } else { 0 }; p += 1; }
+            if que & 32 != 0 { let v = bytes.u8(ref d, p); m.celdas[z + 2] = (if v > 127 { 64 } else { v / 2 + v % 2 }) + 1; p += 1; }
+            if que & 16 != 0 {
+                let e: U32 = bytes.u8(ref d, p);
+                let mut x: U32 = bytes.u8(ref d, p + 1);
+                p += 2;
+                // El salto en la muestra lleva tres bytes: vale el de en medio.
+                if e == 41 { x = bytes.u8(ref d, p); p += 2; }
+                if e == 51 { p += 1; }
+                let par = de_nuevo(e, x, sinaria);
+                m.celdas[z + 3] = par >> 8;
+                m.celdas[z + 4] = par & 255;
+            }
+        }
+        p = sigue;
+        fila += 1;
+    }
+}
+
+/// Lo que se desliza el tono: MASI cuenta en cuartos de lo de Scream Tracker, salvo en Sinaria.
+fn cuartos(x: U32, sinaria: Bool) -> U32 { if sinaria { x } else { if x < 4 { x | 240 } else { x >> 2 } } }
+
+/// Los efectos del formato nuevo. Da la letra de Scream Tracker por 256, más su valor.
+fn de_nuevo(e: U32, x: U32, sinaria: Bool) -> U32 {
+    let bajo = x & 15;
+    if e == 1 { return 1024 + (if sinaria { bajo << 4 } else { (x & 30) << 3 }) + 15; }
+    if e == 2 { return 1024 + (if sinaria { bajo << 4 } else { (x << 3) & 240 }); }
+    if e == 3 { return 1024 + (240 | (if sinaria { x } else { x >> 1 })); }
+    if e == 4 { return 1024 + (if sinaria { bajo } else { if x < 2 { x | 240 } else { (x >> 1) & 15 } }); }
+    if e == 11 { return 1536 + (240 | cuartos(x, sinaria)); }
+    if e == 12 { return 1536 + cuartos(x, sinaria); }
+    if e == 13 { return 1280 + (240 | cuartos(x, sinaria)); }
+    if e == 14 { return 1280 + cuartos(x, sinaria); }
+    if e == 15 { return 1792 + (if sinaria { x } else { x >> 2 }); }
+    if e == 16 { return 3072 + (x & 240); }
+    if e == 17 { return 4864 + 16 + (x & 1); }
+    if e == 18 { return 3072 + (x >> 4); }
+    if e == 19 { return 4864 + x; }
+    if e == 21 { return 2048 + x; }
+    if e == 22 { return 4864 + 48 + bajo; }
+    if e == 23 { return 2816 + (240 | x); }
+    if e == 24 { return 2816 + x; }
+    if e == 31 { return 4608 + x; }
+    if e == 32 { return 4864 + 64 + bajo; }
+    if e == 41 { return 3840 + x; }
+    if e == 42 { return 4352 + x; }
+    if e == 43 { return 4864 + 192 + bajo; }
+    if e == 44 { return 4864 + 208 + bajo; }
+    if e == 51 { return 512 + x / 2; }
+    // El fin de patrón no mira la fila que pida.
+    if e == 52 { return 768; }
+    if e == 53 { return 4864 + 176 + bajo; }
+    if e == 54 { return 4864 + 224 + bajo; }
+    if e == 61 { return 256 + x; }
+    if e == 62 { return 5120 + x; }
+    if e == 71 { return 2560 + x; }
+    if e == 72 { return 4864 + 32 + bajo; }
+    if e == 73 { return 4864 + 128 + bajo; }
+    0
+}
+
+fn leer_viejo(d: ref List[U8]) -> Option[Modulo] effects { alloc } {
+    let a: U64 = bytes.u16(ref d, 78);
+    let b: U64 = bytes.u16(ref d, 80);
+    let canales = if a > b { a } else { b };
+    if canales == 0 or canales > 32 { return None; }
+    let mut m = vacio(bytes.texto(ref d, 4, 59), canales);
+    let vel: I32 = bytes.u8(ref d, 67);
+    let tempo: I32 = bytes.u8(ref d, 68);
+    if vel > 0 { m.velocidad = vel; }
+    if tempo >= 32 { m.tempo = tempo; }
+    let sitios: U64 = bytes.u32(ref d, 86);
+    for c in 0..canales { let x: I32 = 15 - (bytes.u8(ref d, sitios + c) & 15); m.pan[c] = (x * 256 + 8) / 15; }
+
+    let fichas: U64 = bytes.u32(ref d, 94);
+    let mut hay: List[U64] = [];
+    for i in 0..bytes.u16(ref d, 76) {
+        let q = fichas + i * 64;
+        let n: U64 = bytes.u16(ref d, q + 45);
+        if n > 0 and n < 256 and q + 64 <= d.len() {
+            while hay.len() < n { hay.push(0); }
+            if hay[n - 1] == 0 { hay[n - 1] = q; }
+        }
+    }
+    for q in hay { muestra_vieja(mut m, ref d, q); }
+
+    let np: U64 = bytes.u16(ref d, 74);
+    let mut p: U64 = bytes.u32(ref d, 90);
+    let mut hechos: U64 = 0;
+    while hechos < np and hechos < 256 and p + 4 <= d.len() {
+        let n: U64 = bytes.u16(ref d, p);
+        patron_viejo(mut m, ref d, p, if p + n < d.len() { p + n } else { d.len() });
+        // Cada uno ocupa un múltiplo de 16.
+        p += if n < 4 { 4 } else { (n + 15) / 16 * 16 };
+        hechos += 1;
+    }
+    let lista: U64 = bytes.u32(ref d, 82);
+    for i in 0..bytes.u16(ref d, 72) { let o: U64 = bytes.u8(ref d, lista + i); m.ordenes.push(if o < hechos { o } else { 65535 }); }
+    if hechos == 0 or m.ordenes.len() == 0 { return None; }
+    Some(m)
+}
+
+fn muestra_vieja(m: mut Modulo, d: ref List[U8], q: U64) effects { alloc } {
+    let v: I32 = bytes.u8(ref d, q + 61);
+    let mut mu = modulo.muestra(if q > 0 { bytes.texto(ref d, q + 13, 24) } else { "" }, if q == 0 { 0 } else { if v > 64 { 64 } else { v } });
+    let mut datos: List[I16] = [];
+    let mut bi: U64 = 0;
+    let mut bf: U64 = 0;
+    let que = if q > 0 { bytes.u8(ref d, q + 47) } else { 0 };
+    if q > 0 {
+        // La afinación se suma a la frecuencia: abajo, dieciseisavos con signo; arriba, semitonos desde 7.
+        let cruda: I32 = bytes.u8(ref d, q + 60);
+        let fino = (cruda ^ 8) - 120;
+        let hz: U32 = bytes.u16(ref d, q + 62);
+        let x = mates.redondea(hz.to_f64() * mates.dos_a(fino.to_f64() / 192.0));
+        mu.velocidad = x;
+        let largo: U64 = bytes.u32(ref d, q + 48);
+        let de: U64 = bytes.u32(ref d, q + 37);
+        let sin_signo = que & 8 != 0;
+        datos = if que & 4 != 0 { modulo.de_16(ref d, de, largo / 2, false, not sin_signo) } else { modulo.de_8(ref d, de, largo, not sin_signo) };
+        if not sin_signo and (que & 16 != 0 or que & 127 == 0) { acumula(mut datos); }
+        if que & 128 != 0 {
+            bi = bytes.u32(ref d, q + 52);
+            bf = bytes.u32(ref d, q + 56);
+            if bf > datos.len() { bf = datos.len(); }
+        }
+    }
+    modulo.anade(mut m, mu, ref datos, bi, if bf > bi { bf - bi } else { 0 }, que & 32 != 0);
+}
+
+fn patron_viejo(m: mut Modulo, d: ref List[U8], de: U64, fin: U64) effects { alloc } {
+    let filas: U64 = bytes.u8(ref d, de + 2);
+    let canales = m.canales;
+    let base = modulo.patron(mut m, if filas > 0 { filas } else { 64 });
+    let mut p = de + 4;
+    let mut fila: U64 = 0;
+    while fila < filas and p < fin {
+        let que = d[p];
+        p += 1;
+        if que == 0 { fila += 1; } else {
+            let suyo: U64 = que & 31;
+            let z = base + (fila * canales + (if suyo < canales { suyo } else { canales - 1 })) * 5;
+            if que & 128 != 0 {
+                let nota = bytes.u8(ref d, p);
+                if nota > 0 and nota < 84 { m.celdas[z] = nota + 36; }
+                m.celdas[z + 1] = bytes.u8(ref d, p + 1);
+                p += 2;
+            }
+            if que & 64 != 0 { let v = bytes.u8(ref d, p); m.celdas[z + 2] = (if v > 64 { 64 } else { v }) + 1; p += 1; }
+            if que & 32 != 0 {
+                let e: U32 = bytes.u8(ref d, p);
+                let mut x: U32 = bytes.u8(ref d, p + 1);
+                p += 2;
+                if e == 40 { x = bytes.u8(ref d, p); p += 2; }
+                let par = de_viejo(e, x);
+                m.celdas[z + 3] = par >> 8;
+                m.celdas[z + 4] = par & 255;
+            }
+        }
+    }
+}
+
+/// Lo mismo con los del primer formato.
+fn de_viejo(e: U32, x: U32) -> U32 {
+    let bajo = x & 15;
+    if e == 1 { return 1024 + (bajo << 4) + 15; }
+    if e == 2 { return 1024 + (bajo << 4); }
+    if e == 3 { return 1024 + (240 | x); }
+    if e == 4 { return 1024 + bajo; }
+    if e == 10 { return 1536 + (240 | x); }
+    if e == 11 { return 1536 + x; }
+    if e == 12 { return 1280 + (240 | x); }
+    if e == 13 { return 1280 + x; }
+    if e == 14 { return 1792 + x; }
+    if e == 15 { return 4864 + 16 + bajo; }
+    if e == 16 { return 3072 + (bajo << 4); }
+    if e == 17 { return 3072 + bajo; }
+    if e == 20 { return 2048 + x; }
+    if e == 21 { return 4864 + 48 + bajo; }
+    if e == 22 { return 2816 + (bajo << 4); }
+    if e == 23 { return 2816 + bajo; }
+    if e == 30 { return 4608 + x; }
+    if e == 31 { return 4864 + 64 + bajo; }
+    if e == 40 { return 3840 + x; }
+    if e == 41 { return 4352 + bajo; }
+    if e == 42 { return 4864 + (192 | x); }
+    if e == 43 { return 4864 + 208 + bajo; }
+    if e == 50 { return 512 + x; }
+    if e == 51 { return 768 + x; }
+    if e == 52 { return 4864 + 176 + bajo; }
+    if e == 53 { return 4864 + 224 + bajo; }
+    if e == 60 { return 256 + x; }
+    if e == 61 { return 5120 + x; }
+    if e == 70 { return 2560 + x; }
+    if e == 71 { return 4864 + 32 + bajo; }
+    if e == 72 { return 4864 + 128 + bajo; }
+    0
+}

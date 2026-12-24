@@ -225,7 +225,7 @@ pub fn leer_dsm(d: ref List[U8]) -> Option[Modulo] effects { alloc } {
             let mut datos = if grande { modulo.de_16(ref d, q + 64, largo, false, f & 2 != 0) } else { modulo.de_8(ref d, q + 64, largo, f & 2 != 0 or f & 64 != 0) };
             if f & 64 != 0 {
                 let mut va: I32 = 0;
-                for i in 0..datos.len() { let x: I32 = datos[i]; va = ((va + x) ^ 32768 & 65535) - 32768; datos[i] = va; }
+                for i in 0..datos.len() { let x: I32 = datos[i]; va = (((va + x) & 65535) ^ 32768) - 32768; datos[i] = va; }
             }
             modulo.anade(mut m, mu, ref datos, bi, if f & 1 != 0 and bf > bi { bf - bi } else { 0 }, false);
         }

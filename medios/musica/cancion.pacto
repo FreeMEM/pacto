@@ -2,6 +2,7 @@ module medios.musica.cancion level 1
 
 use medios.maquinas.led
 use medios.maquinas.led.{Led}
+use medios.musica.masi
 use medios.musica.mod
 use medios.musica.parientes
 use medios.musica.stm
@@ -154,7 +155,7 @@ fn de_modulo(m: Modulo, cual: U64, salida: U32, numeros: ref List[U64]) -> Canci
     let mut c = vacia(m.formato.copy(), m.titulo.copy());
     c.nota = m.texto.copy();
     c.fuerza = 0.35;
-    if m.formato == "S3M" or m.formato == "IT" or m.formato == "STM" or m.formato == "PTM" or m.formato == "DMF" or m.formato == "MDL" or m.formato == "IMF" or m.formato == "AMS" or m.formato == "AMF" or m.formato == "GDM" or m.formato == "DSM" {
+    if m.formato == "S3M" or m.formato == "IT" or m.formato == "STM" or m.formato == "PTM" or m.formato == "DMF" or m.formato == "MDL" or m.formato == "IMF" or m.formato == "AMS" or m.formato == "AMF" or m.formato == "GDM" or m.formato == "DSM" or m.formato == "MASI" {
         let valen = if numeros.len() > 0 { numeros.copy() } else { motor_it.canciones(ref m) };
         let k = if cual < valen.len() { cual } else { 0 };
         let mut e = motor_it.nuevo(ref m, salida);
@@ -175,6 +176,23 @@ fn de_modulo(m: Modulo, cual: U64, salida: U32, numeros: ref List[U64]) -> Canci
     }
     c.modulo.push(m);
     c
+}
+
+/// Las canciones de un PSM de Epic comparten patrones y muestras, pero cada una lleva su lista: se lee solo la que se pide.
+fn abre_masi(d: ref List[U8], cual: U64, salida: U32) -> Option[Cancion] effects { alloc } {
+    let hay = masi.canciones(ref d);
+    let k = if cual < hay { cual } else { 0 };
+    match masi.leer(ref d, k) {
+        None => None,
+        Some(m) => {
+            let desde: List[U64] = [0];
+            let mut c = de_modulo(m, 0, salida, ref desde);
+            c.numeros = [];
+            c.canciones = hay;
+            c.cual = k;
+            Some(c)
+        },
+    }
 }
 
 fn de_ym(g: ym.Grabacion) -> Cancion effects { alloc } {
@@ -861,6 +879,7 @@ pub fn abre_con(d: ref List[U8], cual: U64, salida: U32, numeros: ref List[U64])
     if soundsmith.es(ref d) { return abre_ss(ref d, salida); }
     if archimedes.es(ref d) { return abre_arq(ref d, cual, salida); }
     if graoumf.es(ref d) { return abre_gra(ref d, salida); }
+    if masi.es(ref d) { return abre_masi(ref d, cual, salida); }
     if mugician.es(ref d) { return abre_mug(ref d, cual, salida, ref numeros); }
     if puma.es(ref d) { return abre_puma(ref d, salida); }
     if fc.es(ref d) { return abre_fc(ref d, salida); }
