@@ -213,6 +213,22 @@ pub fn monta_suelto(x: ref List[U8], e: ref Encargo, salida: U32) -> Maquina eff
     m
 }
 
+/// Prepara un programa que vivía en `en`, con sus dos puertas contadas desde ahí: la que empieza la canción y la que se llama en
+/// cada cuadro.
+pub fn monta_en(x: ref List[U8], en: U32, empieza: U32, toca: U32, a6: U32, cual: U32, salida: U32) -> Maquina effects { alloc } {
+    let mut b = bus_st.nuevo(salida);
+    let sitio: U64 = en;
+    for i in 0..x.len() { if sitio + i < b.ram.len() { b.ram[sitio + i] = x[i]; } }
+    prepara(mut b);
+    let mut m = Maquina { cpu: m68000.nuevo(), bus: b, proxima: 0.0, cada: bus_st.reloj() / 50.0, ocioso: false, toca: en + toca, pila: 2064320, sistema: false, fondo_i: 0.0, fondo_d: 0.0 };
+    m.cpu.r[0] = cual;
+    m.cpu.r[14] = a6;
+    llama(mut m, en + empieza);
+    espera(mut m);
+    m.proxima = m.bus.t.to_f64();
+    m
+}
+
 /// Una llamada al sistema con el número y lo demás en la pila, detrás de lo que mete la excepción.
 fn llamada(m: mut Maquina) {
     let p = m.cpu.r[15];
