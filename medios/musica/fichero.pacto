@@ -4,6 +4,7 @@ use medios.musica.deli
 use medios.musica.eup
 use medios.musica.fmp
 use medios.musica.hipc
+use medios.musica.hipst
 use medios.musica.joseph
 use medios.musica.fst
 use medios.musica.mbm
@@ -196,8 +197,13 @@ pub fn lee(leer: ref Key[FsRead], ruta: ref Text) -> Result[List[U8], Text] effe
                 let otra = ruta.copy() + ".W";
                 return match leer.read_bytes(otra.copy()) { Err(_) => Err("faltan sus muestras, " + otra), Ok(m) => Ok(soundsmith.junta(ref d, ref m)), };
             }
+            if hipst.sin_golpes(ref d) {
+                // Sin ellas le falta la percusión, pero lo demás suena.
+                let una = suyo(ref leer, ref ruta, "smp.set".bytes());
+                return if una.len() == 0 { Ok(d) } else { Ok(hipst.junta(ref d, ref una)) };
+            }
             let suya = joseph.es_partitura(ref d);
-            if hipc.es(ref d) or not suya and not tfmx.es_partitura(ref d) { return Ok(d); }
+            if hipc.es(ref d) or hipst.es(ref d) or not suya and not tfmx.es_partitura(ref d) { return Ok(d); }
             let otra = if suya { de_joseph(ref ruta) } else { de_muestras(ref ruta) };
             match leer.read_bytes(otra.copy()) {
                 Err(_) => Err("faltan sus muestras, " + otra),
