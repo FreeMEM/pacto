@@ -1,0 +1,18 @@
+module e0401_mut_prestado level 1
+type Punto { nombre: Text, x: I64 }
+fn f(q: ref Punto) -> I64 { let mut p = ref q; p.x = 7; q.x }
+fn g(l: ref List[I64]) -> U64 effects { alloc } { let mut m = ref l; m.push(3); l.len() }
+fn main(c: Key[Console]) effects { console.print, alloc } {
+    let o = Some(Punto { nombre: "a", x: 1 });
+    match o { Some(q) => { let mut p = q; p.x = 2; c.print(q.x); }, None => {}, }
+    match o { Some(q) => c.print(q.x), None => {}, }
+    let r = Punto { nombre: "b", x: 5 };
+    let mut s = ref r;
+    s.x = 6;
+    c.print(r.x);
+    c.print(f(ref r));
+    c.print(r.x);
+    let l = [1, 2];
+    c.print(g(ref l));
+    c.print(l.len());
+}

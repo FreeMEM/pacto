@@ -15,7 +15,7 @@ pub fn analizar(fuente: &str) -> R<Programa> {
 /// Analiza un fichero de un programa de varios: sus posiciones llevan su número.
 pub fn analizar_fichero(fuente: &str, fichero: u16) -> R<Programa> {
     let (toks, docs) = tokenize_fichero(fuente, fichero)?;
-    Parser { t: toks, i: 0, docs, no_record: false, olds: 0, empezada: None }.programa()
+    Parser { t: toks, i: 0, docs, no_record: false, olds: 0, empezada: None, mutables: None }.programa()
 }
 
 struct Parser {
@@ -26,6 +26,8 @@ struct Parser {
     olds: u32,
     /// El bloque con el que empieza la sentencia, ya leído: `unary` sigue desde él.
     empezada: Option<Expr>,
+    /// Dentro del patrón de un `let … else`, lo ligado con `mut`.
+    mutables: Option<Vec<(String, Pos)>>,
 }
 
 /// De menos a más fuerte. Los de bits van por encima de las comparaciones: `a & b == c` es `(a & b) == c`.
@@ -507,8 +509,19 @@ impl Parser {
     // --- bloques y sentencias ---
     fn block(&mut self) -> R<Bloque> {
         let pos = self.expect_p("{")?;
+        let b = self.sentencias(pos)?;
+        self.expect_p("}")?;
+        Ok(b)
+    }
+
+    /// Lo que queda de un bloque, hasta su `}` (que no se come).
+    fn sentencias(&mut self, pos: Pos) -> R<Bloque> {
         let (mut stmts, mut cola) = (Vec::new(), None);
         while !self.at_p("}") {
+            if self.saca_variante() {
+                cola = Some(Box::new(self.saca()?));
+                break;
+            }
             let s = self.stmt()?;
             if let Stmt::Expr { expr, semi: false, .. } = &s {
                 if self.at_p("}") {
@@ -523,8 +536,41 @@ impl Parser {
             }
             stmts.push(s);
         }
-        self.expect_p("}")?;
         Ok(Bloque { stmts, cola, pos })
+    }
+
+    /// `let Some(` o `let Color.`.
+    fn saca_variante(&self) -> bool {
+        self.at_kw("let") && matches!(self.peek(1).tk, Tk::Ident(_)) && (self.peek(2).tk == Tk::P("(")
+            || (self.peek(2).tk == Tk::P(".") && !(matches!(self.peek(3).tk, Tk::Ident(_)) && self.peek(4).tk == Tk::P("{"))))
+    }
+
+    /// `let Some(x) = valor else { return; };`: lo que sigue en el bloque es el brazo de esa variante, y lo del `else`,
+    /// el de las demás. Así vale lo mismo que en un `match`.
+    fn saca(&mut self) -> R<Expr> {
+        let pos = self.expect_kw("let")?;
+        let fuera = self.mutables.replace(Vec::new());
+        let ppos = self.cur().pos;
+        let patron = self.patron();
+        let mutables = std::mem::replace(&mut self.mutables, fuera).unwrap_or_default();
+        let patron = patron?;
+        self.expect_p("=")?;
+        let subj = Box::new(self.expr(false)?);
+        let epos = self.expect_kw("else")?;
+        let otro = self.block()?;
+        if !bloque_sale(&otro) {
+            return Err(sintaxis("el else de un let no deja seguir: acaba con return, break o continue", epos));
+        }
+        self.expect_p(";")?;
+        let mut resto = self.sentencias(pos)?;
+        let copias = mutables.into_iter().map(|(n, pos)| Stmt::Let { nombre: n.clone(), mutable: true, ann: None, valor: Expr { k: ExprK::Var(n), pos }, pos });
+        resto.stmts.splice(0..0, copias);
+        let bloque = |b: Bloque| Expr { pos: b.pos, k: ExprK::Block(b) };
+        let brazos = vec![
+            Brazo { patron, cuerpo: bloque(resto), pos: ppos },
+            Brazo { patron: Patron { k: PatronK::Wild, pos: epos }, cuerpo: bloque(otro), pos: epos },
+        ];
+        Ok(Expr { k: ExprK::Match { subj, brazos }, pos })
     }
 
     /// Detrás de `let`: `Par {` o `texto.Par {`.
@@ -897,6 +943,11 @@ impl Parser {
                 }
                 _ => Err(self.fallo_esperado("INT")),
             };
+        }
+        if self.mutables.is_some() && self.eat_kw("mut").is_some() {
+            let (n, pos) = self.ident("un nombre")?;
+            self.mutables.as_mut().unwrap().push((n.clone(), pos));
+            return Ok(Patron { k: PatronK::Bind(n), pos });
         }
         let mut nombre = self.ident("un patrón")?.0;
         if nombre == "_" {

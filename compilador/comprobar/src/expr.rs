@@ -149,7 +149,7 @@ impl<'a> Comprobador<'a> {
                 }
                 Some(ty_args("List", vec![el]))
             }
-            ExprK::Block(b) => self.block(b, consume, false).0,
+            ExprK::Block(b) => self.block(b, consume, returning).0,
             ExprK::Unsafe { cuerpo, .. } => {
                 self.unsafe_fuera(e.pos);
                 let antes = std::mem::replace(&mut self.ctx().en_unsafe, true);
@@ -295,6 +295,7 @@ impl<'a> Comprobador<'a> {
                 let mut v = self.nueva_var(var, false, Modo::Own, el);
                 if let Some(o) = vista {
                     v.vista = true;
+                    v.puntero = true;
                     v.origenes = o;
                 }
                 self.declare(v);
@@ -330,6 +331,7 @@ impl<'a> Comprobador<'a> {
                         for (v, c) in self.ctx().scopes.last_mut().unwrap().values_mut().zip(copia) {
                             if !c {
                                 v.vista = true;
+                                v.puntero = true;
                                 v.origenes = o.clone();
                             }
                         }

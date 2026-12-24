@@ -58,15 +58,40 @@ impl<'a> Comprobador<'a> {
                     self.err("E0701", "aridad",
                              format!("la variante '{nombre}' tiene {} valor(es) y el patrón {}", fields.len(), subs.len()), p.pos);
                 }
+                let suyo = match enumeracion.as_deref() {
+                    Some(en) => en,
+                    None if nombre == "Some" || nombre == "None" => "Option",
+                    None => "Result",
+                };
+                if t.as_ref().is_some_and(|x| x.name != suyo) {
+                    self.patron_ajeno(&format!("la variante '{nombre}' es de {suyo}"), t, p.pos);
+                }
                 for (sp, ft) in subs.iter().zip(&fields) {
                     self.pattern(sp, ft);
                 }
             }
-            PatronK::Lit(_) => {
-                self.pide_param(t, "comparar con un literal", p.pos);
+            PatronK::Lit(l) => {
+                let vale = |n: &str| match l {
+                    Lit::Int(_) => es_entero(n) || n == "IntLit",
+                    Lit::Str(_) => n == "Text",
+                    Lit::Bool(_) => n == "Bool",
+                };
+                if !self.pide_param(t, "comparar con un literal", p.pos) && self.base_of(t).is_some_and(|x| !vale(&x.name)) {
+                    let que = match l {
+                        Lit::Int(_) => "el patrón es un número entero",
+                        Lit::Str(_) => "el patrón es un texto",
+                        Lit::Bool(_) => "el patrón es un Bool",
+                    };
+                    self.patron_ajeno(que, t, p.pos);
+                }
             }
             PatronK::Wild => {}
         }
+    }
+
+    /// E0707: el patrón es de otro tipo que lo que se mira.
+    fn patron_ajeno(&mut self, que: &str, t: &T, pos: Pos) {
+        self.err("E0707", "tipos_incompatibles", format!("{que}, y lo que se mira es {}", rep(t)), pos);
     }
 
     /// Los casos que faltan (vacío si el conjunto de patrones es exhaustivo).
