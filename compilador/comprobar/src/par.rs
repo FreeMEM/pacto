@@ -4,7 +4,7 @@
 //! - E1202: una lista de `with mut` solo se usa como `lista[i]`, con la `i` del bucle, o `lista.len()`; y el bucle
 //!   recorre un rango `a..b`.
 //! - E1203: sin efectos de fuera (lo comprueba `need_effect` mientras `FnCtx::par` está puesto).
-//! - E1204: sin salir del bucle (`return` ni `?`).
+//! - E1204: sin salir del bucle (`return`, `break` ni `?`); `continue` pasa a la vuelta siguiente, y vale.
 //!
 //! Es una pasada sobre el árbol: sabe qué nombres son de dentro del cuerpo y cuáles de fuera.
 
@@ -18,6 +18,8 @@ struct Reglas<'a> {
     con: HashSet<&'a str>,
     locales: Vec<HashSet<String>>,
     errores: Vec<(&'static str, &'static str, String, Pos, Vec<Arreglo>)>,
+    /// Los bucles abiertos dentro del cuerpo: de esos sí se sale con `break`.
+    bucles: u32,
     /// Los nombres de fuera que se leen, con su primera posición.
     fuera: Vec<(String, Pos)>,
 }
@@ -114,6 +116,11 @@ impl Reglas<'_> {
                     self.e1204("return", *pos);
                     if let Some(v) = valor {
                         self.expr(v);
+                    }
+                }
+                Stmt::Sale { sigue, pos } => {
+                    if !sigue && self.bucles == 0 {
+                        self.e1204("break", *pos);
                     }
                 }
                 Stmt::Expr { expr, .. } => self.expr(expr),
@@ -227,7 +234,9 @@ impl Reglas<'_> {
             }
             ExprK::While { cond, cuerpo } => {
                 self.expr(cond);
+                self.bucles += 1;
                 self.bloque(cuerpo);
+                self.bucles -= 1;
             }
             ExprK::For { var, inicio, fin, cuerpo, .. } => {
                 self.expr(inicio);
@@ -236,7 +245,9 @@ impl Reglas<'_> {
                 }
                 self.locales.push(HashSet::new());
                 self.declarar(var);
+                self.bucles += 1;
                 self.bloque(cuerpo);
+                self.bucles -= 1;
                 self.locales.pop();
             }
         }
@@ -259,7 +270,7 @@ impl Comprobador<'_> {
             self.err_con("E1202", "par_indice", "par for recorre un rango a..b, para saber qué posición es de cada vuelta", pos,
                          vec![Arreglo::nuevo("usar_rango", "recorre 0..lista.len() y lee lista[i]")]);
         }
-        let mut r = Reglas { var, con: con.iter().map(|c| c.0.as_str()).collect(), locales: vec![], errores: vec![], fuera: vec![] };
+        let mut r = Reglas { var, con: con.iter().map(|c| c.0.as_str()).collect(), locales: vec![], errores: vec![], bucles: 0, fuera: vec![] };
         r.bloque(cuerpo);
         let fuera = std::mem::take(&mut r.fuera);
         for (k, (n, npos)) in con.iter().enumerate() {

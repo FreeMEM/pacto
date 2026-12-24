@@ -1,0 +1,41 @@
+module bucles level 1
+
+// Un recurso abierto en una vuelta se cierra también al salir con `break`, `continue` o `return`.
+extern "C" lib "prueba" {
+    type Caja drop caja_cierra;
+    fn caja_abre(v: I32) -> Option[Caja] effects { alloc };
+    fn caja_valor(c: ref Caja) -> I32;
+    fn caja_cierra(c: Caja) -> I32;
+    fn cajas_abiertas() -> I32;
+}
+
+fn abre(v: I32) -> Option[Caja] effects { extern, alloc } { unsafe "nulo si v es negativo" { caja_abre(v) } }
+
+fn valor(c: ref Caja) -> I32 effects { extern } { unsafe "la caja está abierta mientras se presta" { caja_valor(ref c) } }
+
+fn abiertas() -> I32 effects { extern } { unsafe "solo lee un contador" { cajas_abiertas() } }
+
+/// La primera que vale `v`, entregada desde dentro del bucle.
+fn busca(v: I32) -> Option[Caja] effects { extern, alloc } {
+    for i in 0..9 {
+        let mut o = abre(i);
+        match o.take() {
+            None => { continue; },
+            Some(c) => { if valor(ref c) == v { return Some(c); } },
+        }
+    }
+    None
+}
+
+fn main(c: Key[Console]) effects { extern, console.print, alloc } {
+    let fija = abre(50);
+    for i in 0..9 {
+        let suya = abre(i);
+        if i < 3 { continue; }
+        if i == 5 { c.print("en la quinta: " + abiertas().to_text()); break; }
+    }
+    c.print("al salir: " + abiertas().to_text());
+    match busca(4) { Some(x) => c.print(valor(ref x)), None => c.print("nada"), }
+    c.print("al final: " + abiertas().to_text());
+    match fija { Some(x) => c.print(valor(ref x)), None => {}, }
+}

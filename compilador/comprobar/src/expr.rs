@@ -240,6 +240,7 @@ impl<'a> Comprobador<'a> {
                 if abierto(&t1) { fundir(&t1, &t2) } else if t1.is_some() { t1 } else { t2 }
             }
             ExprK::While { cond, cuerpo } => {
+                self.abre_bucle();
                 let ct = self.expr(cond, false, false);
                 self.expect_type(&bool_t(), &ct, cond.pos, "la condición de while");
                 self.loop_body(cuerpo);
@@ -302,6 +303,7 @@ impl<'a> Comprobador<'a> {
                 }
                 let antes = self.ctx().par;
                 self.ctx().par = antes || par.is_some();
+                self.abre_bucle();
                 self.loop_body(cuerpo);
                 self.ctx().par = antes;
                 if recorrida.is_some() {
@@ -342,7 +344,10 @@ impl<'a> Comprobador<'a> {
                     if abierto(&t_out) {
                         t_out = fundir(&t_out, &t);
                     }
-                    results.push(self.ctx().moved.clone());
+                    // De un brazo que sale con `return`, `break` o `continue` no se llega a lo de detrás.
+                    if !b.cuerpo.sale() || e.sale() {
+                        results.push(self.ctx().moved.clone());
+                    }
                 }
                 self.ctx().moved = if results.is_empty() { start } else { results.into_iter().flatten().collect() };
                 self.exhaustive(brazos, e.pos);

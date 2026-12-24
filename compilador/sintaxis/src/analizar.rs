@@ -586,6 +586,12 @@ impl Parser {
             self.expect_p(";")?;
             return Ok(Stmt::Return { valor, pos });
         }
+        for (palabra, sigue) in [("break", false), ("continue", true)] {
+            if self.eat_kw(palabra).is_some() {
+                self.expect_p(";")?;
+                return Ok(Stmt::Sale { sigue, pos });
+            }
+        }
         if self.eat_kw("while").is_some() {
             let cond = Box::new(self.expr(true)?);
             let cuerpo = self.block()?;

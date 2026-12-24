@@ -5,7 +5,7 @@ use std::collections::HashMap;
 
 pub const KEYWORDS: &[&str] = &[
     "module", "level", "pub", "type", "enum", "fn", "let", "mut", "ref", "if", "else", "match", "for", "in", "while",
-    "return", "effects", "requires", "ensures", "where", "true", "false", "unsafe", "region", "trait", "impl", "use",
+    "break", "continue", "return", "effects", "requires", "ensures", "where", "true", "false", "unsafe", "region", "trait", "impl", "use",
     "old", "result", "value", "and", "or", "not",
 ];
 

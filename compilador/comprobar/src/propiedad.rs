@@ -288,26 +288,48 @@ impl<'a> Comprobador<'a> {
             }
             return;
         }
-        let c = self.ctx();
-        if c.loop_depth > 0 && c.loop_outer.last().is_some_and(|o| o.contains(&v.uid)) {
-            self.err_con("E0504", "mover_en_bucle",
-                         format!("'{}' se entregaría en cada vuelta del bucle; tras la primera ya no existe", v.name), pos,
-                         vec![Arreglo::nuevo("prestar", format!("pasa 'ref {}'", v.name))]);
-        }
+        // Lo que un `for` recorre no se entrega dentro, aunque sea la última vuelta: su variable aún lo mira.
+        if self.ctx().recorridas.contains(&v.uid) {
+            self.en_cada_vuelta(v, pos);
+        } else if let Some(b) = self.ctx().bucles.last_mut()
+            && b.fuera.contains(&v.uid) {
+                b.entregadas.push((v.clone(), pos));
+            }
         self.ctx().moved.insert(v.uid);
     }
 
+    fn en_cada_vuelta(&mut self, v: &Var, pos: Pos) {
+        self.err_con("E0504", "mover_en_bucle",
+                     format!("'{}' se entregaría en cada vuelta del bucle; tras la primera ya no existe", v.name), pos,
+                     vec![Arreglo::nuevo("prestar", format!("pasa 'ref {}'", v.name))]);
+    }
+
+    pub(crate) fn abre_bucle(&mut self) {
+        let c = self.ctx();
+        let fuera = c.scopes.iter().flat_map(|s| s.values().map(|v| v.uid)).collect();
+        c.bucles.push(crate::Bucle { fuera, entregadas: vec![], salen: vec![], siguen: vec![] });
+    }
+
+    /// Comprueba el cuerpo del bucle que abrió `abre_bucle`. Entregar algo de fuera solo es un error si después puede
+    /// venir otra vuelta: con un `break` o un `return` detrás, no se repite.
     pub(crate) fn loop_body(&mut self, body: &Bloque) {
+        let antes = self.ctx().moved.clone();
+        let (_, sale) = self.block(body, true, false);
         let c = self.ctx();
-        c.loop_depth += 1;
-        let outer: HashSet<u64> = c.scopes.iter().flat_map(|s| s.values().map(|v| v.uid)).collect();
-        c.loop_outer.push(outer);
-        let before = c.moved.clone();
-        self.block(body, true, false);
-        let c = self.ctx();
-        c.moved.extend(before);
-        c.loop_outer.pop();
-        c.loop_depth -= 1;
+        let b = c.bucles.pop().expect("bucle abierto");
+        let mut repite: HashSet<u64> = b.siguen.into_iter().flatten().collect();
+        if !sale {
+            repite.extend(&c.moved);
+        }
+        c.moved = antes.union(&repite).copied().chain(b.salen.into_iter().flatten()).collect();
+        for (v, pos) in b.entregadas {
+            if repite.contains(&v.uid) {
+                self.en_cada_vuelta(&v, pos);
+            } else if let Some(f) = self.ctx().bucles.last_mut()
+                && f.fuera.contains(&v.uid) {
+                    f.entregadas.push((v, pos));
+                }
+        }
     }
 
     pub(crate) fn check_arg(&mut self, a: &Arg, pmode: Modo, ptype: &T, what: &str) -> T {

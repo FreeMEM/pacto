@@ -1,0 +1,24 @@
+module hilos level 1
+
+// En un `par for`, `continue` pasa a la vuelta siguiente, y un bucle de dentro sí puede salir con `break`.
+
+fn divisor(n: ref List[U64], sale: mut List[U64]) effects { par } requires sale.len() == n.len() "uno por número" {
+    par for i in 0..n.len() with mut sale {
+        let x = n[i];
+        sale[i] = 0;
+        if x < 4 { continue; }
+        let mut d: U64 = 2;
+        while d * d <= x {
+            if x % d == 0 { sale[i] = d; break; }
+            d += 1;
+        }
+    }
+}
+
+fn main(c: Key[Console]) effects { console.print, alloc, par } {
+    let n: List[U64] = [1, 4, 15, 17, 91, 97, 221];
+    let mut s: List[U64] = [];
+    for _i in 0..n.len() { s.push(9); }
+    divisor(ref n, mut s);
+    for x in s { c.print(x); }
+}

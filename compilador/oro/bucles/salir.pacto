@@ -1,0 +1,115 @@
+module salir level 1
+
+// `break` y `continue` en cada clase de bucle, con textos y listas vivos que hay que liberar al saltar.
+
+fn primero(l: ref List[Text], busca: ref Text) -> I64 effects { alloc } {
+    let mut donde = 0 - 1;
+    let mut i = 0;
+    for t in l {
+        let copia = t.copy() + "!";
+        if copia == busca + "!" { donde = i; break; }
+        i += 1;
+    }
+    donde
+}
+
+fn pares(hasta: I64) -> List[I64] effects { alloc } {
+    let mut l: List[I64] = [];
+    for i in 0..hasta {
+        let nota = "n" + i.to_text();
+        if i % 2 == 1 { continue; }
+        if nota == "n8" { break; }
+        l.push(i);
+    }
+    l
+}
+
+/// Devuelve algo de fuera desde dentro de un bucle: no hay otra vuelta.
+fn crece(hasta: U64) -> Text effects { alloc } {
+    let mut t = "";
+    let mut i = 0;
+    while true {
+        if t.len() >= hasta { return t; }
+        i += 1;
+        if i % 3 == 0 { continue; }
+        t = t + i.to_text();
+    }
+    "nunca"
+}
+
+fn gasta(t: Text) -> U64 { t.len() }
+
+/// Entrega algo de fuera y sale: tampoco se repite.
+fn entrega(l: ref List[I64]) -> U64 {
+    let caja = "una caja";
+    let mut n: U64 = 0;
+    for x in l {
+        if x > 2 {
+            n = gasta(caja);
+            break;
+        }
+    }
+    n
+}
+
+/// La misma variable se entrega y se vuelve a llenar en cada vuelta.
+fn rellena() -> U64 effects { alloc } {
+    let mut t = "a";
+    let mut n: U64 = 0;
+    for i in 0..4 {
+        n += gasta(t);
+        t = "b" + i.to_text();
+        if n > 4 { break; }
+    }
+    n + t.len()
+}
+
+/// El bucle cambia la lista que recorre, así que cada vuelta tiene su copia.
+fn cambia() -> U64 effects { alloc } {
+    let mut l = ["uno", "dos", "tres", "cuatro"];
+    let mut n: U64 = 0;
+    for i in 0..l.len() {
+        let t = l[i].copy();
+        if t == "dos" { continue; }
+        if t == "cuatro" { break; }
+        l[i] = t + "s";
+        n += l[i].len();
+    }
+    n
+}
+
+fn main(c: Key[Console]) effects { console.print, alloc } {
+    let l = ["pera", "manzana", "uva"];
+    c.print(primero(ref l, ref "manzana"));
+    c.print(primero(ref l, ref "kiwi"));
+    for p in pares(20) { c.print(p); }
+    let nums = [1, 2, 3, 4];
+    c.print(crece(6));
+    c.print(entrega(ref nums));
+    c.print(rellena());
+    c.print(cambia());
+    // Uno dentro de otro: cada `break` sale solo del suyo.
+    let mut vueltas = 0;
+    for i in 0..5 {
+        if i == 3 { break; }
+        let mut j = 0;
+        while j < 10 {
+            j += 1;
+            if j < 3 { continue; }
+            if j > i + 3 { break; }
+            vueltas += 1;
+        }
+    }
+    c.print(vueltas);
+    // En un `match`, y con la salida como único camino de una rama.
+    let quizas = [Some("a"), Some("bb"), None, Some("ccc")];
+    let mut junto = "";
+    for q in quizas {
+        let t = match q { Some(x) => x.copy(), None => { break; }, };
+        junto = junto + t;
+    }
+    c.print(junto);
+    for k in 0..3 {
+        if k == 1 { continue; } else { c.print(k); }
+    }
+}

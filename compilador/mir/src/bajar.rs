@@ -27,6 +27,16 @@ struct B<'p> {
     ret: LocalId,
     salida: BloqueId,
     olds: HashMap<u32, LocalId>,
+    bucles: Vec<Bucle>,
+}
+
+/// Un bucle abierto: a dónde van su `break` y su `continue`, y lo que había abierto antes, que no se libera al salir.
+struct Bucle {
+    fuera: BloqueId,
+    /// El bloque que pasa a la vuelta siguiente; se hace si hay algún `continue`.
+    sigue: Option<BloqueId>,
+    ambitos: usize,
+    temps: usize,
 }
 
 fn rango_contiene(a: IntT, b: IntT) -> bool {
@@ -119,13 +129,34 @@ impl<'p> B<'p> {
 
     /// Libera todo lo vivo (temporales y ámbitos abiertos) y salta a la salida: un `return` o un `?`.
     fn salir(&mut self) {
-        let mut vivos: Vec<LocalId> = self.temps.iter().flatten().copied().collect();
-        vivos.extend(self.ambitos.iter().flatten().copied());
+        let s = self.salida;
+        self.salta_a(s, 0, 0);
+    }
+
+    /// Libera los temporales y los ámbitos abiertos desde esos números y salta a un bloque.
+    fn salta_a(&mut self, a: BloqueId, temps: usize, ambitos: usize) {
+        let mut vivos: Vec<LocalId> = self.temps[temps..].iter().flatten().copied().collect();
+        vivos.extend(self.ambitos[ambitos..].iter().flatten().copied());
         for l in vivos.into_iter().rev() {
             self.emit(Instr::LiberaSi(l));
         }
-        let s = self.salida;
-        self.terminar(Fin::Salta(s));
+        self.terminar(Fin::Salta(a));
+    }
+
+    /// `break`, o `continue` si `sigue`.
+    fn sale(&mut self, sigue: bool) {
+        let b = self.bucles.last().expect("dentro de un bucle (E0710)");
+        let (fuera, hecho, temps, ambitos) = (b.fuera, b.sigue, b.temps, b.ambitos);
+        let a = match (sigue, hecho) {
+            (false, _) => fuera,
+            (true, Some(s)) => s,
+            (true, None) => {
+                let s = self.nuevo_bloque();
+                self.bucles.last_mut().unwrap().sigue = Some(s);
+                s
+            }
+        };
+        self.salta_a(a, temps, ambitos);
     }
 
     // --- expresiones ---
@@ -489,7 +520,7 @@ impl<'p> B<'p> {
                 self.cerrar_temps();
                 self.f.bloques[self.cur].fin = Fin::Si(co, dentro, fuera);
                 self.cur = dentro;
-                self.cuerpo_bucle(cuerpo);
+                self.cuerpo_bucle(cuerpo, fuera, None);
                 self.f.bloques[self.cur].fin = Fin::Salta(cab);
                 self.cur = fuera;
                 Op::Const(Const::Unit)
@@ -506,7 +537,7 @@ impl<'p> B<'p> {
                 let c = self.guardar(Valor::Cmp("<", Op::Lugar(Lugar::de(*v)), bo, TN::Int(t)), TN::Bool);
                 self.f.bloques[self.cur].fin = Fin::Si(c, dentro, fuera);
                 self.cur = dentro;
-                self.cuerpo_bucle(cuerpo);
+                self.cuerpo_bucle(cuerpo, fuera, None);
                 let uno = Op::Const(Const::Int(1, t));
                 self.emit(Instr::Asigna(Lugar::de(*v), Valor::Arit("+", Op::Lugar(Lugar::de(*v)), uno, t)));
                 self.f.bloques[self.cur].fin = Fin::Salta(cab);
@@ -540,10 +571,8 @@ impl<'p> B<'p> {
                 } else {
                     self.emit(Instr::Asigna(Lugar::de(*var), Valor::Direccion(elem)));
                 }
-                self.cuerpo_bucle(cuerpo);
-                if *copia && self.libera(&vt) {
-                    self.emit(Instr::LiberaSi(*var));
-                }
+                let suya = (*copia && self.libera(&vt)).then_some(*var);
+                self.cuerpo_bucle(cuerpo, fuera, suya);
                 let uno = Op::Const(Const::Int(1, U64));
                 self.emit(Instr::Asigna(il.clone(), Valor::Arit("+", i, uno, U64)));
                 self.f.bloques[self.cur].fin = Fin::Salta(cab);
@@ -872,11 +901,19 @@ impl<'p> B<'p> {
     // --- sentencias y bloques ---
 
     /// El cuerpo de un bucle: los temporales de su cola (si la tiene) se liberan en cada vuelta, no al acabar el
-    /// bucle.
-    fn cuerpo_bucle(&mut self, b: &TBloque) {
+    /// bucle. `suya` es la copia del elemento de esa vuelta, si hay que liberarla. Acaba donde empieza el paso a la
+    /// vuelta siguiente.
+    fn cuerpo_bucle(&mut self, b: &TBloque, fuera: BloqueId, suya: Option<LocalId>) {
+        self.bucles.push(Bucle { fuera, sigue: None, ambitos: self.ambitos.len(), temps: self.temps.len() });
+        self.ambitos.push(suya.into_iter().collect());
         self.abrir_temps();
         self.bloque(b);
         self.cerrar_temps();
+        self.cerrar_ambito();
+        if let Some(s) = self.bucles.pop().unwrap().sigue {
+            self.f.bloques[self.cur].fin = Fin::Salta(s);
+            self.cur = s;
+        }
     }
 
     fn bloque(&mut self, b: &TBloque) -> Op {
@@ -976,6 +1013,7 @@ impl<'p> B<'p> {
                 self.emit(Instr::Asigna(Lugar::de(self.ret), Valor::Usa(o)));
                 self.salir();
             }
+            TStmt::Sale(sigue) => self.sale(*sigue),
             TStmt::Expr(e) => {
                 self.op(e);
             }
@@ -1064,6 +1102,7 @@ fn nuevo<'p>(prog: &'p TPrograma, nombre: String, locales: &[pacto_comprobar::ti
         cur: 0,
         ambitos: vec![],
         temps: vec![],
+        bucles: vec![],
         es_temp: vec![],
         ret: 0,
         salida: 0,

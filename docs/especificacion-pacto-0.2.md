@@ -34,7 +34,7 @@ El código fuente es UTF-8. Las palabras clave están en inglés; los nombres, l
 | --- | --- |
 | Estructura | `module`, `level`, `use`, `pub`, `type`, `enum`, `fn` |
 | Variables y préstamos | `let`, `mut`, `ref` |
-| Control | `if`, `else`, `match`, `for`, `in`, `while`, `return` |
+| Control | `if`, `else`, `match`, `for`, `in`, `while`, `break`, `continue`, `return` |
 | Efectos y contratos | `effects`, `requires`, `ensures`, `where`, `old`, `result`, `value` |
 | Valores | `true`, `false` |
 | Código de fuera | `unsafe`; y solo en su sitio, `extern`, `lib` y `drop` |
@@ -142,13 +142,13 @@ fn apply_discount(price: U64, discount: Percent) -> U64
 }
 ```
 
-- **Todo es expresión** salvo `let`, la asignación y `return`. `if` y `match` devuelven valor: `let label = if n < 10 { "0" + n.to_text() } else { n.to_text() };`
+- **Todo es expresión** salvo `let`, la asignación, `return`, `break` y `continue`. `if` y `match` devuelven valor: `let label = if n < 10 { "0" + n.to_text() } else { n.to_text() };`
 - **Variables.** `let x = ...` no cambia nunca; `let mut x = ...` puede reasignarse con `=` o con una operación delante: `+=`, `-=`, `*=`, `+%=`, `-%=`, `*%=`, `&=`, `|=`, `^=`, `<<=` y `>>=`.
 - **Bits.** `&`, `|`, `^`, `~`, `<<` y `>>`, solo entre enteros. `>>` conserva el signo en los tipos con signo. `<<` pierde los bits que se salen. Desplazar menos de 0 bits, o tantos como tiene el tipo o más, para el programa (R0013). Van por encima de las comparaciones: `a & 8 == 8` es `(a & 8) == 8`.
 - **Aritmética que da la vuelta.** `+%`, `-%` y `*%` no fallan al pasarse: se quedan con los bits que caben en el tipo. En un `U8`, `200 +% 100` es 44. Con `+`, `-` y `*`, pasarse sigue siendo un fallo (R0003).
 - **Quedarse con los bits bajos.** `let b: U8 = x & 255;` no lleva comprobación de rango: el compilador ve que siempre cabe.
 - **Bucles en varios núcleos.** `par for i in 0..n with mut lista { }` (ver "Hilos").
-- **Bucles.** `for i in 0..n { }` recorre un rango sin incluir `n`; `for x in lista { }` la recorre sin consumirla; `while cond { }`.
+- **Bucles.** `for i in 0..n { }` recorre un rango sin incluir `n`; `for x in lista { }` la recorre sin consumirla; `while cond { }`. `break;` sale del bucle más cercano y `continue;` pasa a su vuelta siguiente; fuera de un bucle son un error (E0710). Entregar dentro algo de fuera es un error si después puede venir otra vuelta (E0504); con un `break` o un `return` detrás, no: `while true { if t.len() > 9 { return t; } … }`.
 - **match exhaustivo.** Debe cubrir todas las variantes, también las anidadas, o terminar en `_ =>`. Si falta alguna, el compilador dice cuál (E0601).
 - **Errores como valores.** `?` tras un `Result` u `Option` devuelve el error al que llamó; solo se usa en funciones que devuelven ese tipo (E0705).
 - **Comparaciones sin encadenar.** `a < b < c` no compila: se escribe `a < b and b < c`.
@@ -258,7 +258,7 @@ Da siempre lo mismo que un `for`, solo que antes. Lo aseguran cuatro reglas dent
 - **Lo de fuera solo se lee** (E1201).
 - **Una lista de `with mut` solo se usa como `lista[i]`**, con la `i` del bucle, o `lista.len()` (E1202). Tampoco a través de una vista guardada antes.
 - **Sin más efectos que `alloc` y `par`** (E1203): nada de consola ni de disco.
-- **Sin salir del bucle**: ni `return` ni `?` (E1204).
+- **Sin salir del bucle**: ni `return`, ni `break`, ni `?` (E1204). `continue` sí: solo acaba esa vuelta. Y de un bucle de dentro se sale con `break`.
 
 Usar varios núcleos es el efecto `par`, sin llave, como `alloc`. Si fallan varias vueltas, el programa para con el fallo de la primera. `PACTO_HILOS` dice cuántos hilos usar; si no, tantos como núcleos. `pacto run` y WASM hacen las vueltas en orden. Un `par for` dentro de otro no abre más hilos. `par` y `with` solo son palabras clave en ese sitio.
 
@@ -420,7 +420,7 @@ error[E0201] 'print' sobre una llave Console usa el efecto 'console.print', que 
 | E0501–E0505 | Uso tras mover, entregar un préstamo, devolver un préstamo, mover dentro de un bucle, prestar con `mut` algo que también se lee o se recorre (o que tiene una vista viva) |
 | E0506–E0508 | Copia escondida (guardar una vista, o sacar algo de una lista o de un préstamo), vista de un temporal, región sin declarar |
 | E0601 | `match` incompleto |
-| E0701–E0709 | Número de argumentos, campos, tipo desconocido, `?` mal usado, falta el retorno, tipos incompatibles, desplazar tantos bits como tiene el tipo, cambiar el signo de un entero sin signo |
+| E0701–E0710 | Número de argumentos, campos, tipo desconocido, `?` mal usado, falta el retorno, tipos incompatibles, desplazar tantos bits como tiene el tipo, cambiar el signo de un entero sin signo, `break` o `continue` fuera de un bucle |
 | E0801 | `main` mal formado |
 | E0901 | Tipo que no se puede saber (una lista vacía sin tipo, `Array.fill` sin el tipo escrito) |
 | E1101–E1106 | Módulos: no se encuentra, su nombre no es su ruta, algo que no es `pub`, ciclo, `main` fuera del archivo de entrada, nombre local que tapa un módulo |
@@ -533,6 +533,7 @@ stmt       = "let" [ "mut" ] IDENT [ ":" type ] "=" expr ";"
            | "let" path "{" [ opened { "," opened } [ "," ] ] "}" "=" expr ";"   (* abre un registro *)
            | place ( "=" | "+=" | "-=" | "*=" | "+%=" | "-%=" | "*%=" | "&=" | "|=" | "^=" | "<<=" | ">>=" ) expr ";"
            | "return" [ expr ] ";"
+           | "break" ";" | "continue" ";"
            | "while" expr block
            | "for" IDENT "in" expr [ ".." expr ] block
            | expr ";" | if | match | block ;
