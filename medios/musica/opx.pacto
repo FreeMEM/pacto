@@ -68,11 +68,12 @@ pub fn es(d: ref List[U8]) -> Bool {
     if d[125] == 26 {
         if d[53] != 13 or d[108] != 13 or d[123] != 13 { return false; }
     } else {
-        for i in 122..126 { if d[i] != 32 { return false; } }
+        // La cabecera antigua, sin renglones: todo espacios.
+        for i in 109..126 { if d[i] != 32 { return false; } }
     }
     if d[134] > 1 or (d[133] & 222) != 0 { return false; }
     let n: U64 = bytes.u16(ref d, 128);
-    if n > 16384 or n + 159 > d.len() + 64 { return false; }
+    if n < 12 or n > 16384 or n + 159 > d.len() + 64 { return false; }
     for i in 0..12 { let p: U64 = bytes.u16(ref d, 135 + i * 2); if p > n { return false; } }
     true
 }
