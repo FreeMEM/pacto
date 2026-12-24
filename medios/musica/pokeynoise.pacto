@@ -1,0 +1,118 @@
+module medios.musica.pokeynoise level 1
+
+use medios.bytes
+
+// PokeyNoise: músicas de juegos de Atari de 8 bits que en su día se oían en un Amiga que imitaba al Atari. Cada una es un
+// programa de Atari que prepara la música y se apunta en el sistema para que la llame en cada cuadro. Al lado, en el icono
+// (`.info`), van el título, el autor, cuántas canciones trae y los cuadros que dura cada una. Aquí se junta todo en un SAP.
+
+/// ¿Es uno de esos programas? Empieza por su dirección de arranque, y se apunta y vuelve por las puertas del sistema.
+pub fn es_programa(d: ref List[U8]) -> Bool {
+    if d.len() < 20 or d.len() > 65536 { return false; }
+    if bytes.u16(ref d, 0) != 65535 or bytes.u16(ref d, 2) != 736 or bytes.u16(ref d, 4) != 737 { return false; }
+    let mut apunta = false;
+    let mut vuelve = false;
+    for i in 12..d.len() - 2 {
+        if d[i + 2] == 228 and (d[i] == 76 or d[i] == 32) {
+            if d[i + 1] == 92 { apunta = true; }
+            if d[i + 1] == 95 or d[i + 1] == 98 { vuelve = true; }
+        }
+    }
+    apunta and vuelve
+}
+
+/// ¿Es un SAP hecho aquí?
+pub fn es(d: ref List[U8]) -> Bool effects { alloc } { bytes.pone(ref d, 0, ref "SAP") and bytes.pone(ref d, 4, ref "POKEYNOISE") }
+
+/// Lo que dice la ficha de una cosa: lo que va detrás de `clave=`, hasta el cero.
+fn dice(ficha: ref List[U8], clave: ref Text) -> List[U8] effects { alloc } {
+    let mut r: List[U8] = [];
+    let largo = clave.byte_len();
+    for i in 0..ficha.len() {
+        if r.len() == 0 and bytes.pone(ref ficha, i, ref clave) {
+            let mut sigue = true;
+            for k in i + largo..ficha.len() {
+                if ficha[k] < 32 { sigue = false; }
+                if sigue { r.push(ficha[k]); }
+            }
+        }
+    }
+    r
+}
+
+fn mete(l: mut List[U8], t: ref Text) effects { alloc } { for x in t.bytes() { l.push(x); } }
+
+/// Una línea de la cabecera, si hay algo que decir. Las comillas se quitan, que cierran el texto.
+fn linea(l: mut List[U8], clave: ref Text, valor: ref List[U8]) effects { alloc } {
+    if valor.len() == 0 or valor.len() > 200 { return (); }
+    mete(mut l, ref clave);
+    mete(mut l, ref " \"");
+    for x in valor { if x != 34 { l.push(x); } }
+    mete(mut l, ref "\"\n");
+}
+
+/// El programa y su ficha, como un SAP. La ficha puede venir vacía.
+pub fn junta(d: ref List[U8], ficha: ref List[U8]) -> List[U8] effects { alloc } {
+    let mut l = "SAP\nPOKEYNOISE\n".bytes();
+    let autor = dice(ref ficha, ref "CREATOR=");
+    if autor.len() > 0 and autor[0] != 63 { linea(mut l, ref "AUTHOR", ref autor); }
+    let nombre = dice(ref ficha, ref "NAME=");
+    linea(mut l, ref "NAME", ref nombre);
+    let de = dice(ref ficha, ref "COPYRIGHT=");
+    if not bytes.pone(ref de, 0, ref "None") { linea(mut l, ref "DATE", ref de); }
+    let mut cuantas: U64 = 0;
+    for x in dice(ref ficha, ref "SONGS=") { if x >= 48 and x < 58 and cuantas < 100 { cuantas = cuantas * 10 + x - 48; } }
+    if cuantas == 0 or cuantas > 99 { cuantas = 1; }
+    let mandos = "SONGS " + cuantas.to_text() + "\nTYPE B\nINIT E470\nPLAYER E48D\n";
+    mete(mut l, ref mandos);
+    // Los cuadros de cada canción, en hexadecimal; NONE si no acaba nunca.
+    let mut v: U64 = 0;
+    let mut vale = true;
+    let tiempos = dice(ref ficha, ref "TIME=");
+    for i in 0..tiempos.len() + 1 {
+        let x: U64 = if i < tiempos.len() { tiempos[i] } else { 44 };
+        if x == 44 {
+            if tiempos.len() > 0 {
+                let s = v / 50;
+                let linea = if vale and v > 0 { "TIME " + (s / 60).to_text() + ":" + (s % 60).to_text() } else { "TIME 0" };
+                mete(mut l, ref linea);
+                mete(mut l, ref "\n");
+            }
+            v = 0;
+            vale = true;
+        } else {
+            let n: U64 = if x >= 48 and x < 58 { x - 48 } else if x >= 65 and x < 71 { x - 55 } else { 16 };
+            if n > 15 { vale = false; } else { v = (v * 16 + n) & 0xffff; }
+        }
+    }
+    // En vez del sistema del Atari, que tiene dueño, lo justo. E45C: apuntarse. E45F y E462: contar el cuadro y volver.
+    let sistema: Array[U8, 59] = [
+        255, 255, 92, 228, 144, 228,
+        // E45C: JMP E47A, JMP E481, JMP E481, y relleno hasta E470
+        76, 122, 228, 76, 129, 228, 76, 129, 228, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+        // E470, el arranque: PHA, LDA #3, STA D20F, PLA, JMP al programa
+        72, 169, 3, 141, 15, 210, 104, 76, d[6], d[7],
+        // E47A: STY E48E, STX E48F, RTS
+        140, 142, 228, 142, 143, 228, 96,
+        // E481: INC 14, BNE, INC 13, RTS, y relleno
+        230, 20, 208, 2, 230, 19, 96, 0, 0, 0, 0, 0,
+        // E48D: JMP a lo apuntado, que al principio es el RTS de E490
+        76, 144, 228, 96,
+    ];
+    for x in sistema { l.push(x); }
+    // Un RTS en 90BD: la fanfarria de Behind Jaggi Lines llama ahí al acabar, a un trozo del juego que no viene.
+    let vuelta: Array[U8, 5] = [189, 144, 189, 144, 96];
+    for x in vuelta { l.push(x); }
+    let mut salta: U64 = 0;
+    for i in 8..d.len() {
+        // LDA D01F mira las teclas de la consola. Dos canciones de Whistler's Brother solo suenan con "Option" pulsada, que
+        // es como si estuviera siempre en el Amiga: se cambia por LDA #0 y NOP.
+        if salta == 0 and i + 2 < d.len() and d[i] == 173 and d[i + 1] == 31 and d[i + 2] == 208 {
+            l.push(169);
+            l.push(0);
+            l.push(234);
+            salta = 2;
+        } else if salta > 0 { salta -= 1; } else { l.push(d[i]); }
+    }
+    l
+}

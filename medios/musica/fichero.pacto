@@ -13,6 +13,7 @@ use medios.musica.mbm
 use medios.musica.maxtrax
 use medios.musica.mdx
 use medios.musica.midi
+use medios.musica.pokeynoise
 use medios.musica.quartet
 use medios.musica.soundsmith
 use medios.musica.tfmx
@@ -278,6 +279,11 @@ pub fn lee(leer: ref Key[FsRead], ruta: ref Text) -> Result[List[U8], Text] effe
                 let otra = de_infogrames(ref leer, ref ruta);
                 if otra == "" { return Err("faltan sus instrumentos, que van en un .ins"); }
                 return match leer.read_bytes(otra.copy()) { Err(_) => Err("faltan sus instrumentos, " + otra), Ok(m) => Ok(infogrames.junta(ref d, ref m)), };
+            }
+            if pokeynoise.es_programa(ref d) {
+                // El icono del Amiga, que lleva la ficha. Sin él suena igual, pero sin título ni las demás canciones.
+                let ficha: List[U8] = match leer.read_bytes(ruta + ".info") { Err(_) => [], Ok(m) => m, };
+                return Ok(pokeynoise.junta(ref d, ref ficha));
             }
             if midi.es(ref d) {
                 let suyo = de_loriciel(ref leer, ref ruta);
