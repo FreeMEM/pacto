@@ -8,6 +8,7 @@ use medios.musica.hipst
 use medios.musica.joseph
 use medios.musica.fst
 use medios.musica.mbm
+use medios.musica.maxtrax
 use medios.musica.mdx
 use medios.musica.quartet
 use medios.musica.soundsmith
@@ -129,6 +130,37 @@ fn de_quartet(leer: ref Key[FsRead], ruta: ref Text) -> Text effects { alloc, fs
     }
 }
 
+/// Los instrumentos de una partitura de MaxTrax que viene sin ellos: están en otro fichero de su carpeta que empieza por la
+/// misma palabra, y mejor si no trae más que eso.
+fn de_maxtrax(leer: ref Key[FsRead], ruta: ref Text) -> List[U8] effects { alloc, fs.read } {
+    let mut carpeta = "";
+    let partes = ruta.split("/");
+    for i in 0..partes.len() { if i + 1 < partes.len() { carpeta = carpeta + partes[i] + "/"; } }
+    let mio = partes[partes.len() - 1].copy();
+    let palabra = mio.split(" ")[0].copy();
+    let mut r: List[U8] = [];
+    let mut menos: U64 = 1000;
+    match leer.list(if carpeta == "" { "." } else { carpeta.copy() }) {
+        Err(_) => {},
+        Ok(l) => {
+            for n in l {
+                if n != mio and n.starts_with(palabra) and menos > 0 {
+                    match leer.read_bytes(carpeta + n) {
+                        Err(_) => {},
+                        Ok(d) => {
+                            if maxtrax.es(ref d) and maxtrax.instrumentos(ref d) > 0 {
+                                let k = maxtrax.canciones(ref d);
+                                if k < menos { menos = k; r = d; }
+                            }
+                        },
+                    }
+                }
+            }
+        },
+    }
+    r
+}
+
 /// Lo que hay en el fichero de la misma carpeta que se llama así, sin mirar mayúsculas; vacío si no está.
 fn suyo(leer: ref Key[FsRead], ruta: ref Text, quiero: List[U8]) -> List[U8] effects { alloc, fs.read } {
     if quiero.len() == 0 { return []; }
@@ -196,6 +228,11 @@ pub fn lee(leer: ref Key[FsRead], ruta: ref Text) -> Result[List[U8], Text] effe
             if soundsmith.es_partitura(ref d) {
                 let otra = ruta.copy() + ".W";
                 return match leer.read_bytes(otra.copy()) { Err(_) => Err("faltan sus muestras, " + otra), Ok(m) => Ok(soundsmith.junta(ref d, ref m)), };
+            }
+            if maxtrax.es(ref d) {
+                if maxtrax.instrumentos(ref d) > 0 or maxtrax.canciones(ref d) == 0 { return Ok(d); }
+                let otro = de_maxtrax(ref leer, ref ruta);
+                return if otro.len() == 0 { Err("faltan sus instrumentos, que van en otro fichero") } else { Ok(maxtrax.junta(ref d, ref otro)) };
             }
             if hipst.sin_golpes(ref d) {
                 // Sin ellas le falta la percusión, pero lo demás suena.

@@ -1,0 +1,541 @@
+module medios.musica.maxtrax level 1
+
+use medios.bytes
+use medios.maquinas.paula
+use medios.mates
+
+// MaxTrax, de Talin y Joe Pearce: la música de Dune II, Kyrandia, Dark Seed, SimAnt o Might and Magic III en Amiga. Por
+// dentro es casi un MIDI: dieciséis canales con sucesos sueltos en milésimas, que se reparten las cuatro voces, e
+// instrumentos con una copia de la muestra por octava. Algunas partituras vienen sin instrumentos, en otro fichero.
+// Sale de leer cómo lo cuenta el programa de ScummVM.
+
+/// Un instrumento. La muestra de cada octava es el doble de larga que la de la anterior.
+type Tono {
+    hay: Bool,
+    afina: I64, volumen: I64, octavas: U64,
+    datos: U64, ataque: U64, total: U64,
+    /// Dónde están las fases del volumen, y cuántas son al empezar y al soltar.
+    fases: U64, suben: I64, bajan: I64,
+}
+
+type Canal {
+    tono: U64, volumen: I64,
+    dobla: I64, tira: I64, margen: I64,
+    temblor: I64, temblor_dura: I64, resbala_dura: I64,
+    parametro: I64, ultima: I64,
+    derecha: Bool, resbala: Bool, pedal: Bool, sola: Bool,
+    cambia: Bool,
+}
+
+type Voz {
+    chip: paula.Voz,
+    /// 0, libre; 1, por callar; 2, apagándose; 3, soltada; 4, mantenida; 5, subiendo; 6, recién puesta.
+    como: I64,
+    canal: U64, tono: U64,
+    base: I64, nota: I64, otra: I64, octava: U64,
+    fuerza: I64, volumen: I64, da: I64, periodo: I64,
+    fase: I64, quedan: I64, falta: I64, sube: I64,
+    /// Lo que falta para soltarla, o menos de cero.
+    para: I64,
+    va: I64, resbala: Bool, sujeta: Bool, una_vez: Bool, cede: I64,
+}
+
+pub type Maxtrax {
+    d: List[U8],
+    tonos: List[Tono],
+    canales: List[Canal],
+    voces: List[Voz],
+    /// Los sucesos de la canción, de seis octetos.
+    sucesos: U64, cuantos: U64, va: U64, toca: I64,
+    tiempo: I64, paso: I64,
+    ritmo: I64, ritmo_sube: I64, ritmo_dura: I64, ritmo_va: I64,
+    /// Las repeticiones abiertas, una dentro de otra: desde dónde y cuántas quedan.
+    repite: Array[U64, 4], veces: Array[I64, 4], abiertas: U64,
+    onda: I64, con_fuerza: Bool,
+    led: Bool,
+    salida: F64, falta: F64,
+    acabada: Bool,
+}
+
+type Tema { sitio: U64, sucesos: U64 }
+
+type Partes { temas: List[Tema], ondas: U64 }
+
+fn doble(d: ref List[U8], i: U64) -> I64 { let x: I64 = bytes.u16b(ref d, i); x }
+
+fn cuatro(d: ref List[U8], i: U64) -> U64 { let x: U64 = bytes.u32b(ref d, i); x }
+
+/// Si es una partitura de MaxTrax o un fichero con sus instrumentos.
+pub fn es(d: ref List[U8]) -> Bool effects { alloc } {
+    d.len() > 12 and bytes.pone(ref d, 0, ref "MXTX") and doble(ref d, 4) > 0 and doble(ref d, 4) < 1024
+}
+
+/// Las canciones, y dónde empiezan los instrumentos. Los juegos guardaban también golpes sueltos: si hay algo que dure más de un
+/// segundo, solo cuenta eso.
+fn partes(d: ref List[U8]) -> Partes effects { alloc } {
+    let mut largas: List[Tema] = [];
+    let mut cortas: List[Tema] = [];
+    let segundo = doble(ref d, 4) * 16 / 5;
+    let mut p: U64 = if doble(ref d, 6) > 32767 { 264 } else { 8 };
+    let n: U64 = doble(ref d, p);
+    p += 2;
+    for i in 0..n {
+        let _i = i;
+        if p + 4 <= d.len() {
+            let m = cuatro(ref d, p);
+            p += 4;
+            let mut suena = false;
+            let mut va: I64 = 0;
+            let mut acaba: I64 = 0;
+            if m * 6 <= d.len() {
+                for k in 0..m {
+                    let q = p + k * 6;
+                    va += doble(ref d, q + 2);
+                    if va > acaba { acaba = va; }
+                    if q < d.len() and bytes.u8(ref d, q) < 128 {
+                        suena = true;
+                        if va + doble(ref d, q + 4) > acaba { acaba = va + doble(ref d, q + 4); }
+                    }
+                }
+            }
+            if suena { if acaba > segundo { largas.push(Tema { sitio: p, sucesos: m }); } else { cortas.push(Tema { sitio: p, sucesos: m }); } }
+            p += m * 6;
+        }
+    }
+    Partes { temas: if largas.len() > 0 { largas } else { cortas }, ondas: p }
+}
+
+/// Cuántas canciones trae.
+pub fn canciones(d: ref List[U8]) -> U64 effects { alloc } { let p = partes(ref d); p.temas.len() }
+
+/// Cuántos instrumentos trae.
+pub fn instrumentos(d: ref List[U8]) -> U64 effects { alloc } { let p = partes(ref d); doble(ref d, p.ondas) }
+
+/// La partitura con los instrumentos de otro fichero.
+pub fn junta(d: ref List[U8], otro: ref List[U8]) -> List[U8] effects { alloc } {
+    let a = partes(ref d);
+    let b = partes(ref otro);
+    let mut r: List[U8] = [];
+    for i in 0..a.ondas { r.push(bytes.u8(ref d, i)); }
+    for i in b.ondas..otro.len() { r.push(otro[i]); }
+    r
+}
+
+fn tono_vacio() -> Tono { Tono { hay: false, afina: 0, volumen: 0, octavas: 1, datos: 0, ataque: 0, total: 0, fases: 0, suben: 0, bajan: 0 } }
+
+fn lee_tonos(d: ref List[U8], ondas: U64) -> List[Tono] effects { alloc } {
+    let mut r: List[Tono] = [];
+    for i in 0..64 { let _i = i; r.push(tono_vacio()); }
+    let n = doble(ref d, ondas);
+    let mut p = ondas + 2;
+    for i in 0..n {
+        let _i = i;
+        if p + 20 <= d.len() {
+            let cual: U64 = doble(ref d, p);
+            let mut t = tono_vacio();
+            t.afina = doble(ref d, p + 2);
+            if t.afina > 32767 { t.afina -= 65536; }
+            t.volumen = doble(ref d, p + 4);
+            t.octavas = doble(ref d, p + 6);
+            t.ataque = cuatro(ref d, p + 8);
+            t.total = t.ataque + cuatro(ref d, p + 12);
+            t.suben = doble(ref d, p + 16);
+            t.bajan = doble(ref d, p + 18);
+            t.fases = p + 20;
+            let fases: U64 = t.suben + t.bajan;
+            t.datos = t.fases + fases * 4;
+            t.hay = t.total > 1 and t.octavas > 0 and t.octavas < 9 and t.datos < d.len() and t.total <= d.len();
+            if t.hay {
+                p = t.datos + t.total * ((1 << t.octavas) - 1);
+                if cual < 64 { r[cual] = t; }
+            } else { p = t.datos; }
+        }
+    }
+    r
+}
+
+fn canal_nuevo(i: U64) -> Canal {
+    Canal {
+        tono: i, volumen: 128, dobla: 8192, tira: 0, margen: 24, temblor: 0, temblor_dura: 1000, resbala_dura: 500, parametro: 0, ultima: 255,
+        derecha: i % 2 == 1, resbala: false, pedal: false, sola: false, cambia: true,
+    }
+}
+
+/// Lo que corre el tiempo en cada cuadro, en doscientos cincuenta y seisavos de paso.
+fn paso_de(ritmo: I64) -> I64 { (ritmo & 65520) * 256 / 250 }
+
+/// Prepara una de las canciones, o nada si no tiene notas o instrumentos.
+pub fn monta(d: ref List[U8], cual: U64, salida: U32) -> Option[Maxtrax] effects { alloc } requires salida > 0 "instantes por segundo" {
+    if not es(ref d) { return None; }
+    let p = partes(ref d);
+    if p.temas.len() == 0 or doble(ref d, p.ondas) == 0 { return None; }
+    let k = if cual < p.temas.len() { cual } else { 0 };
+    let ritmo = doble(ref d, 4) * 16;
+    let modo = doble(ref d, 6);
+    let mut x = Maxtrax {
+        d: d.copy(), tonos: lee_tonos(ref d, p.ondas), canales: [], voces: [], sucesos: p.temas[k].sitio, cuantos: p.temas[k].sucesos, va: 0,
+        toca: doble(ref d, p.temas[k].sitio + 2), tiempo: 0, paso: paso_de(ritmo), ritmo: ritmo, ritmo_sube: 0, ritmo_dura: 0, ritmo_va: 0,
+        repite: [0, 0, 0, 0], veces: [0, 0, 0, 0], abiertas: 0, onda: 0, con_fuerza: modo & 2 != 0, led: modo & 1 != 0, salida: salida.to_f64(), falta: 0.0, acabada: false,
+    };
+    for i in 0..16 { x.canales.push(canal_nuevo(i)); }
+    for i in 0..4 {
+        let _i = i;
+        x.voces.push(Voz {
+            chip: paula.nueva(), como: 0, canal: 0, tono: 0, base: 0, nota: 0, otra: 0, octava: 0, fuerza: 0, volumen: 0, da: 0, periodo: 0, fase: -1, quedan: 0,
+            falta: 0, sube: 0, para: -1, va: 0, resbala: false, sujeta: false, una_vez: false, cede: 0,
+        });
+    }
+    Some(x)
+}
+
+fn calla(x: mut Maxtrax, i: U64) requires i < x.voces.len() "hay esa voz" {
+    paula.apaga(mut x.voces[i].chip);
+    x.voces[i].chip.volumen = 0;
+    x.voces[i].como = 0;
+    x.voces[i].fase = -1;
+    x.voces[i].sujeta = false;
+    x.voces[i].resbala = false;
+    x.voces[i].para = -1;
+    x.voces[i].una_vez = false;
+    x.voces[i].da = 0;
+    x.voces[i].cede = 0;
+}
+
+/// La altura de una nota: el logaritmo de su periodo, con dieciséis cifras de decimales.
+fn altura(nota: I64, afina: I64, octava: I64) -> I64 { 654711 + 245760 - (nota * 16384 + afina * 2048 / 3) / 3 - octava * 65536 }
+
+/// El periodo de la voz con todo lo que la mueve, o cero si no se puede dar.
+fn periodo_de(x: ref Maxtrax, i: U64) -> I64 requires i < x.voces.len() "hay esa voz" {
+    let c = x.voces[i].canal;
+    if c >= x.canales.len() { return 0; }
+    let mut tira = x.canales[c].tira;
+    if x.voces[i].resbala and x.canales[c].resbala_dura > 0 { tira += (x.voces[i].otra - x.voces[i].nota) * x.voces[i].va / x.canales[c].resbala_dura; }
+    if x.canales[c].temblor > 0 and x.canales[c].temblor_dura > 0 {
+        let f = (x.onda / x.canales[c].temblor_dura) & 255;
+        tira += mates.redondea(mates.seno(f.to_f64() * mates.pi() / 128.0) * x.canales[c].temblor.to_f64());
+    }
+    let a = x.voces[i].base + tira * 64 / 3;
+    if a < 456509 or a > 1048576 { return 0; }
+    mates.redondea(mates.dos_a(a.to_f64() / 65536.0))
+}
+
+/// Qué voz se lleva una nota: de su lado, si no está ocupado; y ahí, la más apagada de las dos.
+fn elige(x: mut Maxtrax, derecha: Bool) -> U64 requires x.voces.len() == 4 "cuatro voces" {
+    let izq = if x.voces[0].como < x.voces[3].como { x.voces[0].como } else { x.voces[3].como };
+    let der = if x.voces[1].como < x.voces[2].como { x.voces[1].como } else { x.voces[2].como };
+    let mia = if derecha { der } else { izq };
+    let suya = if derecha { izq } else { der };
+    let mut v: U64 = if derecha { 1 } else { 0 };
+    if mia > 3 and suya <= 3 { v = v ^ 1; }
+    let otra = v ^ 3;
+    let una = x.voces[v].como * 256 + x.voces[v].da + x.voces[v].cede;
+    if una > x.voces[otra].como * 256 + x.voces[otra].da {
+        x.voces[v].cede = 0;
+        x.voces[otra].cede = 1;
+        return otra;
+    }
+    v
+}
+
+/// Toca una nota. Devuelve la voz, o cuatro si no suena.
+fn toca(x: mut Maxtrax, c: U64, nota: I64, fuerza: I64) -> U64 requires c < x.canales.len() "hay ese canal" {
+    let t = x.canales[c].tono;
+    if fuerza == 0 or t >= x.tonos.len() { return 4; }
+    if not x.tonos[t].hay { return 4; }
+    let mut v: U64 = 4;
+    if x.canales[c].sola { for i in 0..4 { if x.voces[i].como > 0 and x.voces[i].canal == c { v = i; } } }
+    if v < 4 and x.voces[v].como >= 4 and x.canales[c].resbala {
+        // Una sola voz que va de una nota a otra sin volver a empezar.
+        if x.voces[v].resbala { x.voces[v].nota = x.voces[v].otra; }
+        x.voces[v].base = altura(x.voces[v].nota, x.tonos[t].afina, x.voces[v].octava);
+        x.voces[v].fuerza = if x.con_fuerza { fuerza + 1 } else { 128 };
+        x.voces[v].va = 0;
+        x.voces[v].resbala = true;
+        x.voces[v].otra = nota;
+        x.canales[c].ultima = nota;
+        return v;
+    }
+    if v == 4 { let derecha = x.canales[c].derecha; v = elige(mut x, derecha); }
+    if x.voces[v].como > 0 { calla(mut x, v); }
+    x.voces[v].resbala = false;
+    x.voces[v].sujeta = false;
+    x.voces[v].canal = c;
+    x.voces[v].tono = t;
+    x.voces[v].nota = nota;
+    let justa = altura(nota, x.tonos[t].afina, 0);
+    let mut octava: I64 = 0;
+    if justa > 589175 { octava = (justa + 65535 - 589175) >> 16; }
+    let hay: I64 = x.tonos[t].octavas;
+    if octava > hay - 1 { octava = hay - 1; }
+    x.voces[v].octava = octava;
+    x.voces[v].base = justa - octava * 65536;
+    if x.canales[c].resbala {
+        let antes = x.canales[c].ultima;
+        if x.canales[c].sola and antes < 128 and antes != nota {
+            x.voces[v].va = 0;
+            x.voces[v].nota = antes;
+            x.voces[v].otra = nota;
+            x.voces[v].resbala = true;
+            x.voces[v].base = altura(antes, x.tonos[t].afina, octava);
+        }
+        x.canales[c].ultima = nota;
+    }
+    x.voces[v].periodo = periodo_de(ref x, v);
+    x.voces[v].como = 6;
+    x.voces[v].fuerza = if x.con_fuerza { fuerza + 1 } else { 128 };
+    x.voces[v].volumen = 0;
+    // El Amiga lee de dos en dos.
+    let o: U64 = octava;
+    let a = x.tonos[t].datos + x.tonos[t].total * ((1 << o) - 1);
+    let ataque = x.tonos[t].ataque << o;
+    let sigue = (x.tonos[t].total - x.tonos[t].ataque) << o;
+    x.voces[v].chip.vueltas = 0;
+    if ataque > 1 {
+        x.voces[v].chip.luego = a;
+        x.voces[v].chip.luego_largo = ataque / 2 * 2;
+        paula.enciende(mut x.voces[v].chip);
+    }
+    x.voces[v].chip.luego = a + ataque / 2 * 2;
+    x.voces[v].chip.luego_largo = sigue / 2 * 2;
+    if ataque < 2 { paula.enciende(mut x.voces[v].chip); }
+    x.voces[v].una_vez = sigue < 2;
+    x.voces[v].chip.periodo = if x.voces[v].periodo > 0 { x.voces[v].periodo } else { 1000 };
+    v
+}
+
+/// Suelta las voces de un canal, o las deja sujetas si pisa el pedal.
+fn suelta(x: mut Maxtrax, c: U64) requires c < x.canales.len() "hay ese canal" {
+    for i in 0..x.voces.len() {
+        if x.voces[i].como > 0 and x.voces[i].canal == c { if x.canales[c].pedal { x.voces[i].sujeta = true; } else { x.voces[i].como = 3; } }
+    }
+}
+
+/// Los mandos del canal, que son los de MIDI.
+fn manda(x: mut Maxtrax, c: U64, que: I64, v: I64) requires c < x.canales.len() "hay ese canal" {
+    if que == 1 { x.canales[c].temblor = v * 256; }
+    if que == 33 { x.canales[c].temblor = (x.canales[c].temblor & 65280) | (v * 2 & 255); }
+    if que == 5 { x.canales[c].resbala_dura = v * 128; }
+    if que == 37 { x.canales[c].resbala_dura = (x.canales[c].resbala_dura & 16256) | v; }
+    if que == 16 { x.canales[c].temblor_dura = v * 128; }
+    if que == 48 { x.canales[c].temblor_dura = (x.canales[c].temblor_dura & 16256) | v; }
+    if que == 6 and x.canales[c].parametro == 0 {
+        x.canales[c].margen = if v > 24 { 24 } else { v };
+        estira(mut x, c);
+    }
+    if que == 7 { x.canales[c].volumen = if v == 0 { 0 } else { v + 1 }; x.canales[c].cambia = true; }
+    if que == 10 { x.canales[c].derecha = v > 64 or (v == 64 and c % 2 == 1); }
+    if que == 64 {
+        x.canales[c].pedal = v & 64 != 0;
+        if v & 64 == 0 {
+            for i in 0..x.voces.len() { if x.voces[i].sujeta and x.voces[i].canal == c { x.voces[i].sujeta = false; x.voces[i].como = 3; } }
+        }
+    }
+    if que == 65 { x.canales[c].resbala = v & 64 != 0; }
+    if que == 81 { x.led = v > 64 or (v == 64 and x.led); }
+    if que == 100 { x.canales[c].parametro = (x.canales[c].parametro & 65280) | v; }
+    if que == 101 { x.canales[c].parametro = (x.canales[c].parametro & 255) | (v * 256); }
+    if que == 121 {
+        let nuevo = canal_nuevo(c);
+        x.canales[c] = Canal {
+            tono: x.canales[c].tono, volumen: 128, dobla: nuevo.dobla, tira: 0, margen: 24, temblor: 0, temblor_dura: 1000, resbala_dura: 500,
+            parametro: x.canales[c].parametro, ultima: x.canales[c].ultima, derecha: nuevo.derecha, resbala: false, pedal: x.canales[c].pedal,
+            sola: x.canales[c].sola, cambia: true,
+        };
+    }
+    if que == 126 { x.canales[c].sola = true; }
+    if que == 127 { x.canales[c].sola = false; }
+    if que == 126 or que == 127 or que == 123 { suelta(mut x, c); }
+    if que == 120 { for i in 0..x.voces.len() { if x.voces[i].como > 0 and x.voces[i].canal == c { calla(mut x, i); } } }
+}
+
+/// Pone lo que tira la palanca de tono, según su margen en semitonos.
+fn estira(x: mut Maxtrax, c: U64) requires c < x.canales.len() "hay ese canal" {
+    x.canales[c].tira = (x.canales[c].margen * x.canales[c].dobla >> 5) - x.canales[c].margen * 256;
+    x.canales[c].cambia = true;
+}
+
+/// Los sucesos que tocan en este cuadro.
+fn lee(x: mut Maxtrax) requires x.voces.len() == 4 "cuatro voces" {
+    let ya = x.tiempo >> 8;
+    let mut n = 0;
+    while x.toca <= ya {
+        let p = x.sucesos + x.va * 6;
+        let orden: I64 = if x.va < x.cuantos and p + 6 <= x.d.len() and n < 5000 { bytes.u8(ref x.d, p) } else { 255 };
+        let dato: I64 = bytes.u8(ref x.d, p + 1);
+        let c: U64 = dato & 15;
+        let v = doble(ref x.d, p + 4);
+        let alto = v >> 8;
+        n += 1;
+        if orden == 255 {
+            // Se acabó: vuelta a empezar.
+            x.acabada = true;
+            x.va = 0;
+            x.tiempo = 0;
+            x.abiertas = 0;
+            x.toca = doble(ref x.d, x.sucesos + 2);
+            return ();
+        }
+        if orden < 128 {
+            let i = toca(mut x, c, orden, (dato & 240) >> 1);
+            if i < 4 { let t = (x.toca - ya + v) * 256; x.voces[i].para = if t < 0 { 0 } else { t }; }
+        }
+        if orden == 128 {
+            if x.paso >> 8 > v { x.ritmo = dato * 16; x.paso = paso_de(dato * 16); x.ritmo_dura = 0; } else {
+                x.ritmo_sube = dato * 16 - x.ritmo;
+                x.ritmo_dura = v * 256;
+                x.ritmo_va = 0;
+            }
+        }
+        if orden == 192 { x.canales[c].tono = v & 63; }
+        if orden == 224 { x.canales[c].dobla = ((v & 32512) >> 1) | (v & 127); estira(mut x, c); }
+        if orden == 176 { manda(mut x, c, alto, v & 255); }
+        if orden == 160 and alto == 2 and x.abiertas < 4 {
+            x.repite[x.abiertas] = x.va;
+            x.veces[x.abiertas] = v & 255;
+            x.abiertas += 1;
+        }
+        if orden == 160 and alto == 3 and x.abiertas > 0 {
+            let u = x.abiertas - 1;
+            if x.veces[u] > 0 { x.veces[u] -= 1; x.va = x.repite[u]; } else { x.abiertas = u; }
+        }
+        x.va += 1;
+        x.toca += doble(ref x.d, x.sucesos + x.va * 6 + 2);
+    }
+}
+
+/// Lo que cambia el volumen en cada cuadro para llegar a tiempo.
+fn reparte(cambio: I64, dura: I64) -> I64 { if dura * 50 <= 1000 { cambio } else { 1000 * cambio / (dura * 50) } }
+
+/// Empieza una fase del volumen de la voz.
+fn fase(x: mut Maxtrax, i: U64, cual: I64) requires i < x.voces.len() "hay esa voz" {
+    let t = x.voces[i].tono;
+    if t >= x.tonos.len() { return (); }
+    let k: U64 = cual;
+    let p = x.tonos[t].fases + k * 4;
+    let dura = doble(ref x.d, p);
+    x.voces[i].fase = cual;
+    x.voces[i].falta = dura * 256;
+    x.voces[i].sube = reparte(doble(ref x.d, p + 2) - x.voces[i].volumen, dura);
+}
+
+/// El volumen y el tono de una voz en un cuadro.
+fn mueve(x: mut Maxtrax, i: U64) requires i < x.voces.len() "hay esa voz" {
+    let c = x.voces[i].canal;
+    let t = x.voces[i].tono;
+    let como = x.voces[i].como;
+    if como == 0 or c >= x.canales.len() or t >= x.tonos.len() { return (); }
+    if como == 1 { calla(mut x, i); return (); }
+    if como == 4 {
+        if x.voces[i].una_vez and not x.voces[i].chip.suena { x.voces[i].una_vez = false; x.voces[i].para = 0; }
+        if not x.canales[c].cambia and not x.voces[i].resbala and x.canales[c].temblor == 0 { return (); }
+    }
+    if como == 6 {
+        if x.tonos[t].suben > 0 {
+            x.voces[i].como = 5;
+            x.voces[i].quedan = x.tonos[t].suben;
+            fase(mut x, i, 0);
+        } else {
+            x.voces[i].como = 4;
+            x.voces[i].volumen = x.tonos[t].volumen;
+        }
+    }
+    if como == 3 {
+        x.voces[i].para = -1;
+        if x.tonos[t].bajan > 0 {
+            x.voces[i].como = 2;
+            x.voces[i].quedan = x.tonos[t].bajan;
+            let k = x.tonos[t].suben;
+            fase(mut x, i, k);
+        } else {
+            x.voces[i].como = 1;
+            x.voces[i].da = 0;
+            x.voces[i].fase = -1;
+        }
+    }
+    if x.voces[i].fase >= 0 {
+        if x.voces[i].falta > 5120 {
+            let v = x.voces[i].volumen + x.voces[i].sube;
+            x.voces[i].volumen = if v < 0 { 0 } else { if v > 32768 { 32768 } else { v } };
+            x.voces[i].falta -= 5120;
+        } else {
+            let k: U64 = x.voces[i].fase;
+            x.voces[i].volumen = doble(ref x.d, x.tonos[t].fases + k * 4 + 2);
+            x.voces[i].quedan -= 1;
+            if x.voces[i].quedan > 0 { let f = x.voces[i].fase + 1; fase(mut x, i, f); } else {
+                x.voces[i].fase = -1;
+                if x.voces[i].como == 2 { x.voces[i].como = 1; x.voces[i].da = 0; } else { x.voces[i].como = 4; }
+            }
+        }
+    }
+    if x.voces[i].como >= 2 {
+        let mut v = if x.voces[i].fuerza < 128 { x.voces[i].fuerza * 64 >> 7 } else { 64 };
+        if x.voces[i].volumen < 32768 { v = v * x.voces[i].volumen >> 15; }
+        if x.canales[c].volumen < 128 { v = v * x.canales[c].volumen >> 7; }
+        x.voces[i].da = if v > 64 { 64 } else { v };
+        if x.voces[i].resbala {
+            x.voces[i].va += 5120;
+            if x.voces[i].va >> 8 >= x.canales[c].resbala_dura {
+                x.voces[i].resbala = false;
+                x.voces[i].nota = x.voces[i].otra;
+                x.voces[i].base = altura(x.voces[i].nota, x.tonos[t].afina, x.voces[i].octava);
+            }
+            x.voces[i].periodo = periodo_de(ref x, i);
+        } else { if x.canales[c].cambia or x.canales[c].temblor > 0 { x.voces[i].periodo = periodo_de(ref x, i); } }
+    }
+    let p = x.voces[i].periodo;
+    x.voces[i].chip.periodo = if p > 0 { p } else { 1000 };
+    x.voces[i].chip.volumen = if p > 0 { x.voces[i].da } else { 0 };
+}
+
+/// Lo que hace el programa en cada cuadro.
+fn cuadro(x: mut Maxtrax) requires x.voces.len() == 4 "cuatro voces" {
+    x.tiempo += x.paso;
+    for i in 0..4 {
+        if x.voces[i].para >= 0 {
+            x.voces[i].para -= x.paso;
+            if x.voces[i].para <= 0 {
+                x.voces[i].para = -1;
+                let c = x.voces[i].canal;
+                if x.voces[i].como > 3 and c < x.canales.len() { if x.canales[c].pedal { x.voces[i].sujeta = true; } else { x.voces[i].como = 3; } }
+            }
+        }
+    }
+    lee(mut x);
+    if x.ritmo_dura > 0 {
+        x.ritmo_va += x.paso;
+        let mut r = x.ritmo + x.ritmo_sube;
+        if x.ritmo_va < x.ritmo_dura { r = x.ritmo + x.ritmo_va * x.ritmo_sube / x.ritmo_dura; } else { x.ritmo = r; x.ritmo_dura = 0; }
+        if r < 16 { r = 16; }
+        x.paso = paso_de(r);
+    }
+    for i in 0..4 { mueve(mut x, i); }
+    for i in 0..x.canales.len() { x.canales[i].cambia = false; }
+    x.onda += 5120;
+    x.falta += x.salida / 50.0;
+}
+
+/// Llena `n` instantes en estéreo.
+pub fn rellena(x: mut Maxtrax, sale: mut List[F32], n: U64) requires sale.len() >= n * 2 "dos números por instante" requires x.voces.len() == 4 "cuatro voces" {
+    let mut hecho: U64 = 0;
+    while hecho < n {
+        while x.falta < 1.0 { cuadro(mut x); }
+        let mut k: U64 = x.falta.to_i64();
+        if k > n - hecho { k = n - hecho; }
+        x.falta -= k.to_f64();
+        for i in 0..x.voces.len() {
+            let izquierda = i == 0 or i > 2;
+            paula.mezcla(mut x.voces[i].chip, ref x.d, mut sale, hecho, k, if izquierda { 1.0 } else { 0.4 }, if izquierda { 0.4 } else { 1.0 }, x.salida);
+        }
+        hecho += k;
+    }
+}
+
+/// Los instantes que dura, o `tope` si no acaba antes.
+pub fn dura(x: mut Maxtrax, tope: U64) -> U64 requires x.voces.len() == 4 "cuatro voces" {
+    let mut n = 0.0;
+    while not x.acabada and n < tope.to_f64() { x.falta = 0.0; cuadro(mut x); n += x.falta; }
+    n.to_i64()
+}
+
+/// Lo que da ahora mismo una voz, para dibujarla.
+pub fn ve(x: ref Maxtrax, i: U64) -> F32 { if i < x.voces.len() { x.voces[i].chip.ve } else { 0.0 } }
