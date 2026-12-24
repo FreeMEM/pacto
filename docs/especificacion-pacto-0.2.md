@@ -44,7 +44,7 @@ El código fuente es UTF-8. Las palabras clave están en inglés; los nombres, l
 
 - **Nombres.** Valores y funciones en `snake_case`; tipos y variantes en `PascalCase`. El formato canónico lo impondrá `pacto fmt` (aún no existe en el prototipo).
 - **Enteros.** `42`, `1_000_000`, `0xFF`. Un literal no tiene tipo fijo hasta que se usa.
-- **Texto.** Entre comillas dobles, con `\n`, `\t`, `\"` y `\\`.
+- **Texto.** Entre comillas dobles, con `\n`, `\r`, `\t`, `\0`, `\"` y `\\`. Otra letra tras la barra es E0001.
 - **Comentarios.** `//` hasta el final de la línea.
 - **Unidad.** `()` es el valor vacío, lo que devuelve una función sin resultado.
 

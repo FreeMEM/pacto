@@ -188,8 +188,19 @@ pub fn tokenize_fichero(src: &str, fichero: u16) -> Result<(Vec<Token>, HashMap<
                     match s.get(j + 1) {
                         Some('n') => buf.push('\n'),
                         Some('t') => buf.push('\t'),
-                        Some(e) => buf.push(*e),
-                        None => {}
+                        Some('r') => buf.push('\r'),
+                        Some('0') => buf.push('\0'),
+                        Some(e @ ('"' | '\\')) => buf.push(*e),
+                        // Cambiarla por la letra a secas escondería la errata.
+                        otra => {
+                            let que = match otra {
+                                Some(e) if !e.is_control() => format!("'\\{e}' no quiere decir nada en un texto"),
+                                _ => "una barra '\\' al final de la línea no quiere decir nada en un texto".to_string(),
+                            };
+                            return Err(Diag::nuevo("E0001", "sintaxis", que, Pos { linea: line, columna: col + (j - i) as u32, fichero }).con(vec![
+                                Arreglo::nuevo("escapar_barra", "valen \\n, \\r, \\t, \\0, \\\" y \\\\: para una barra de verdad, escribe dos"),
+                            ]));
+                        }
                     }
                     j += 2;
                     continue;

@@ -1,0 +1,42 @@
+module compilador.oro.nativo.reserva level 1
+
+// `unwrap_or` con lo de reserva sacado de una variable, un campo, un texto recién hecho o un bloque.
+
+type F { ruta: Text, n: U64 }
+
+fn quiza(si: Bool) -> Option[Text] effects { alloc } { if si { Some("algo " + "que reserva memoria") } else { None } }
+
+fn lista(si: Bool) -> Option[List[Text]] effects { alloc } { if si { Some(["uno " + "largo", "dos"]) } else { None } }
+
+fn variable(si: Bool) -> Text effects { alloc } {
+    let otro = "el de " + "reserva";
+    quiza(si).unwrap_or(otro)
+}
+
+fn campo(si: Bool) -> Text effects { alloc } {
+    let f = F { ruta: "la ruta " + "del campo", n: 1 };
+    quiza(si).unwrap_or(f.ruta)
+}
+
+fn temporal(si: Bool) -> Text effects { alloc } { quiza(si).unwrap_or("un " + "temporal") }
+
+fn bloque(si: Bool, x: ref Text) -> Text effects { alloc } { quiza(si).unwrap_or(if si { x.copy() } else { "nada " + "de nada" }) }
+
+fn de_lista(si: Bool) -> U64 effects { alloc } {
+    let otra = ["tres " + "largo"];
+    lista(si).unwrap_or(otra).len()
+}
+
+fn main(c: Key[Console]) effects { console.print, alloc } {
+    let mut otra_vez = "se vuelve " + "a llenar";
+    for si in [true, false] {
+        c.print(variable(si));
+        c.print(campo(si));
+        c.print(temporal(si));
+        c.print(bloque(si, ref otra_vez));
+        c.print(de_lista(si));
+        let v = quiza(si).unwrap_or(otra_vez);
+        c.print(v);
+        otra_vez = "otra " + "vez";
+    }
+}

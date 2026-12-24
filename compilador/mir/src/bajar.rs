@@ -698,6 +698,8 @@ impl<'p> B<'p> {
                         }
                         Op::Lugar(xl)
                     }
+                    // Una variable que se entrega: pasa a un temporal, que se libera si no hace falta.
+                    o if self.libera(ty) => self.guardar(Valor::Usa(o), ty.clone()),
                     o => o,
                 };
                 let r = self.temp(ty.clone());
