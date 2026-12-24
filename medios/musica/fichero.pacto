@@ -1,6 +1,7 @@
 module medios.musica.fichero level 1
 
 use medios.musica.deli
+use medios.musica.eup
 use medios.musica.fmp
 use medios.musica.joseph
 use medios.musica.mdx
@@ -168,6 +169,11 @@ pub fn lee(leer: ref Key[FsRead], ruta: ref Text) -> Result[List[U8], Text] effe
                 let otra = suyo(ref leer, ref ruta, fmp.muestras(ref d, true));
                 if una.len() == 0 and otra.len() == 0 { return Ok(d); }
                 return Ok(fmp.junta(ref d, ref una, ref otra));
+            }
+            if eup.es_partitura(ref d) {
+                let una = suyo(ref leer, ref ruta, eup.instrumentos(ref d, false));
+                let otra = suyo(ref leer, ref ruta, eup.instrumentos(ref d, true));
+                return Ok(eup.junta(ref d, ref una, ref otra));
             }
             if quartet.es_partitura(ref d) {
                 let otra = de_quartet(ref leer, ref ruta);
