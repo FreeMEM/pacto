@@ -2,6 +2,7 @@ module medios.musica.juegos_amiga level 1
 
 use medios.bytes
 use medios.maquinas.amiga
+use medios.musica.sndh.{Encargo}
 use medios.maquinas.amigaos
 use medios.maquinas.amigasonido
 use medios.maquinas.amigaos.{Sistema}
@@ -62,6 +63,8 @@ pub type Maquina {
     so: List[Sistema],
     /// Se está esperando a que acabe una llamada: las otras tareas no corren si no hacen falta.
     apurada: Bool,
+    /// Dónde empieza la pila.
+    pila: U32,
 }
 
 /// Dónde se pone el programa en la memoria.
@@ -561,7 +564,7 @@ fn llama(m: mut Maquina, donde: U32) {
     m68000.pon_estado(mut m.cpu, if m.so.len() > 0 { 8192 } else { 8960 });
     if m.so.len() > 0 { m.cpu.r[13] = amigaos.mesa(); }
     // Por encima quedan unos ceros, para quien busque allí lo que se le pide.
-    m.cpu.r[15] = 262144 - 64;
+    m.cpu.r[15] = m.pila;
     m68000.pon4(mut m.bus, m.cpu.r[15], vuelta());
     m.cpu.pc = donde;
     m.cpu.quieto = false;
@@ -598,7 +601,7 @@ pub fn vacia(salida: U32) -> Maquina effects { alloc } requires salida > 0 "inst
     // Las llamadas al sistema no hacen nada: todas las que hay antes de 3000 vuelven con un cero.
     m68000.pon4(mut b, 4, 12288);
     for i in 0..680 { let q: U32 = 12288 - (i + 1) * 6; m68000.pon4(mut b, q, 1879068277); }
-    let mut m = Maquina { cpu: m68000.nuevo(), bus: b, toca: 0, proxima: 0.0, cada: amiga.reloj() / 50.0, hasta: 0.0, ocioso: false, so: [], apurada: false };
+    let mut m = Maquina { cpu: m68000.nuevo(), bus: b, toca: 0, proxima: 0.0, cada: amiga.reloj() / 50.0, hasta: 0.0, ocioso: false, so: [], apurada: false, pila: 262144 - 64 };
     m.cpu.sistema = false;
     m
 }
@@ -622,6 +625,24 @@ pub fn monta(d: ref List[U8], p: ref Puertas, cual: U64, salida: U32) -> Maquina
     if p.aviso.is_some() { bus_st.pon_amiga(mut m.bus, 14676122, 51072); }
     espera_con(mut m, p.en + p.empieza + p.lejos * k, p.base + p.paso * k, if p.en_d1 { k } else { 0 });
     match p.toca { Some(a) => { m.toca = p.en + a; m.proxima = m.bus.t.to_f64() + 1.0; }, None => {}, }
+    m
+}
+
+/// Prepara un programa suelto, de los que van en los SC68.
+pub fn monta_suelto(x: ref List[U8], e: ref Encargo, salida: U32) -> Maquina effects { alloc } requires salida > 0 "instantes por segundo" requires e.veces > 0.0 "veces por segundo" {
+    let mut m = vacia(salida);
+    let sitio: U64 = e.sitio;
+    for i in 0..x.len() { if sitio + i < m.bus.ram.len() { m.bus.ram[sitio + i] = x[i]; } }
+    m.pila = 2097088;
+    m.cada = amiga.reloj() / e.veces;
+    if m.bus.amiga.len() == 0 { return m; }
+    if e.modo == 1 { m.cpu.r[8] = e.sitio; espera_con(mut m, e.sitio, 1, 0); }
+    m.cpu.r[2] = x.len();
+    m.cpu.r[8] = e.sitio;
+    let k = if e.modo == 2 and e.pista > 0 { e.pista - 1 } else { e.pista };
+    espera_con(mut m, if e.modo == 1 { e.sitio + 8 } else { e.sitio }, k, 0);
+    m.toca = e.sitio + e.toca;
+    m.proxima = m.bus.t.to_f64() + 1.0;
     m
 }
 

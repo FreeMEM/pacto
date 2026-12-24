@@ -30,6 +30,11 @@ pub type Maquina {
     proxima: F64,
     cada: F64,
     ocioso: Bool,
+    /// Dónde se llama en cada vuelta, y dónde empieza la pila.
+    toca: U32,
+    pila: U32,
+    /// Si se atienden las llamadas al sistema, que piden algunas músicas de los SC68.
+    sistema: Bool,
     /// Para quitar el escalón fijo del chip, que solo da voltajes por encima de cero.
     fondo_i: F32,
     fondo_d: F32,
@@ -134,11 +139,116 @@ pub fn ficha(d: ref List[U8]) -> Ficha effects { alloc } {
 /// Llama a una rutina: al volver, el procesador queda ocioso.
 fn llama(m: mut Maquina, donde: U32) {
     m68000.pon_estado(mut m.cpu, 8960);
-    m.cpu.r[15] = 61440 - 4;
+    m.cpu.r[15] = m.pila - 4;
     m68000.pon4(mut m.bus, m.cpu.r[15], vuelta());
     m.cpu.pc = donde;
     m.cpu.quieto = false;
     m.ocioso = false;
+}
+
+/// Deja la memoria como la encuentra un programa recién cargado.
+fn prepara(b: mut St) {
+    // Todos los vectores llevan a un RTE, y 0x1000 es donde se espera.
+    for v in 2..256 { let q: U32 = v * 4; m68000.pon4(mut b, q, 4112); }
+    m68000.pon4(mut b, vuelta(), 1625161216);
+    m68000.pon4(mut b, 4112, 1316179569);
+    // Lo que el sistema deja apuntado: 2 MB, y que es un STE.
+    m68000.pon4(mut b, 1070, 2097152);
+    m68000.pon4(mut b, 1078, 2064384);
+    b.mfp[17] = 0;
+    b.mfp[23] = 72;
+}
+
+/// Corre hasta que vuelva la rutina llamada. El arranque puede tardar: algunos preparan sus tablas.
+fn espera(m: mut Maquina) {
+    let tope = m.bus.t + 400000000;
+    while not m.ocioso and m.bus.t < tope {
+        let hasta = m.bus.t + 20000;
+        corre(mut m, hasta);
+        m.bus.n = 0;
+    }
+}
+
+/// Cómo se llama a un programa suelto, sin las etiquetas de SNDH.
+pub type Encargo {
+    /// Dónde se carga, qué canción se le pide y cuántas veces por segundo se llama.
+    sitio: U32, pista: U32, veces: F64,
+    ste: Bool,
+    /// Los pasos del arranque: 0, se llama al principio; 1, se prepara al principio y se elige canción ocho bytes más
+    /// allá; 2, se cuentan las canciones desde cero y `toca` dice dónde está lo de cada vuelta.
+    modo: U64,
+    /// Lo que hay del principio a lo que se llama en cada vuelta.
+    toca: U32,
+}
+
+/// Prepara un programa suelto para el 68000.
+pub fn monta_suelto(x: ref List[U8], e: ref Encargo, salida: U32) -> Maquina effects { alloc } requires e.veces > 0.0 "veces por segundo" {
+    let mut b = bus_st.nuevo(salida);
+    let sitio: U64 = e.sitio;
+    for i in 0..x.len() { if sitio + i < b.ram.len() { b.ram[sitio + i] = x[i]; } }
+    prepara(mut b);
+    // La familia de Zound Dragger lee aquí el volumen general, de 0 a 16.
+    m68000.pon2(mut b, 1050, 16);
+    // La llamada 14 al sistema: la atiende `llamada`, y para correr lo que le pasan (Supexec) guarda los registros.
+    m68000.pon4(mut b, 184, 4160);
+    m68000.pon4(mut b, 4176, 1223163902);
+    m68000.pon4(mut b, 4180, 544145476);
+    m68000.pon4(mut b, 4184, 1318079711);
+    m68000.pon4(mut b, 4188, 2147438195);
+    let cada = bus_st.reloj() / e.veces;
+    let mut m = Maquina { cpu: m68000.nuevo(), bus: b, proxima: 0.0, cada: cada, ocioso: false, toca: e.sitio + e.toca, pila: 2064320, sistema: true, fondo_i: 0.0, fondo_d: 0.0 };
+    if e.modo == 1 {
+        m.cpu.r[0] = 1;
+        m.cpu.r[8] = e.sitio;
+        llama(mut m, e.sitio);
+        espera(mut m);
+    }
+    m.cpu.r[0] = if e.modo == 2 { (if e.pista > 0 { e.pista - 1 } else { 0 }) } else { e.pista };
+    m.cpu.r[1] = if e.ste or e.modo == 1 { 0 } else { 1 };
+    m.cpu.r[2] = x.len();
+    m.cpu.r[8] = e.sitio;
+    llama(mut m, if e.modo == 1 { e.sitio + 8 } else { e.sitio });
+    espera(mut m);
+    m.proxima = m.bus.t.to_f64();
+    m
+}
+
+/// Una llamada al sistema con el número y lo demás en la pila, detrás de lo que mete la excepción.
+fn llamada(m: mut Maquina) {
+    let p = m.cpu.r[15];
+    let cual = m68000.mira4(ref m.bus, p +% 4) & 65535;
+    m.cpu.pc = 4112;
+    if cual == 38 { m.cpu.pc = 4176; }
+    // Quien pide las tablas del teclado o de los puertos recibe un sitio vacío.
+    if cual == 34 or cual == 14 { m.cpu.r[0] = 5120; }
+    if cual == 31 {
+        // Poner un reloj: cuál, cómo cuenta, desde cuánto y a quién avisa.
+        let a = m68000.mira4(ref m.bus, p +% 8);
+        let b = m68000.mira4(ref m.bus, p +% 12);
+        let c = m68000.mira4(ref m.bus, p +% 16);
+        let r = a >> 16 & 3;
+        let modo = a & 255;
+        let dato = b >> 16 & 255;
+        let avisa = (b & 65535) << 16 | c >> 16;
+        let base_mfp: U32 = 16775680;
+        let numero: Array[U32, 4] = [13, 8, 5, 4];
+        let bit: Array[U32, 4] = [32, 1, 32, 16];
+        let mando: Array[U32, 4] = [25, 27, 29, 29];
+        let cuenta: Array[U32, 4] = [31, 33, 35, 37];
+        let queda: U32 = if r == 2 { m.bus.mfp[29] & 15 } else { if r == 3 { m.bus.mfp[29] & 240 } else { 0 } };
+        let pone = if r == 2 { (modo & 7) << 4 } else { modo & 15 };
+        bus_st.pon(mut m.bus, base_mfp + mando[r], queda);
+        bus_st.pon(mut m.bus, base_mfp + cuenta[r], dato);
+        let v = (m.bus.mfp[23] & 240 | numero[r]) * 4;
+        m68000.pon4(mut m.bus, v, avisa);
+        let grupo: U32 = if r < 2 { 7 } else { 9 };
+        let i: U64 = grupo;
+        let da = m.bus.mfp[i] | bit[r];
+        bus_st.pon(mut m.bus, base_mfp + grupo, da);
+        let deja = m.bus.mfp[i + 12] | bit[r];
+        bus_st.pon(mut m.bus, base_mfp + grupo + 12, deja);
+        bus_st.pon(mut m.bus, base_mfp + mando[r], queda | pone);
+    }
 }
 
 /// Prepara una canción.
@@ -150,26 +260,12 @@ pub fn monta(d: ref List[U8], cual: U64, salida: U32) -> Option[Maquina] effects
             let mut b = bus_st.nuevo(salida);
             let sitio: U64 = base();
             for i in 0..x.len() { if sitio + i < b.ram.len() { b.ram[sitio + i] = x[i]; } }
-            // Todos los vectores llevan a un RTE, y 0x1000 es donde se espera.
-            for v in 2..256 { let q: U32 = v * 4; m68000.pon4(mut b, q, 4112); }
-            m68000.pon4(mut b, vuelta(), 1625161216);
-            m68000.pon4(mut b, 4112, 1316179569);
-            // Lo que el sistema deja apuntado: 2 MB, y que es un STE.
-            m68000.pon4(mut b, 1070, 2097152);
-            m68000.pon4(mut b, 1078, 2064384);
-            b.mfp[17] = 0;
-            b.mfp[23] = 72;
+            prepara(mut b);
             let cada = bus_st.reloj() / f.veces.to_f64();
-            let mut m = Maquina { cpu: m68000.nuevo(), bus: b, proxima: 0.0, cada: cada, ocioso: false, fondo_i: 0.0, fondo_d: 0.0 };
+            let mut m = Maquina { cpu: m68000.nuevo(), bus: b, proxima: 0.0, cada: cada, ocioso: false, toca: base() + 8, pila: 61440, sistema: false, fondo_i: 0.0, fondo_d: 0.0 };
             m.cpu.r[0] = cual + 1;
             llama(mut m, base());
-            // El arranque puede tardar: algunos preparan sus tablas.
-            let tope = m.bus.t + 400000000;
-            while not m.ocioso and m.bus.t < tope {
-                let hasta = m.bus.t + 20000;
-                corre(mut m, hasta);
-                m.bus.n = 0;
-            }
+            espera(mut m);
             m.proxima = m.bus.t.to_f64();
             Some(m)
         },
@@ -185,7 +281,8 @@ fn corre(m: mut Maquina, hasta: U64) {
         if m.proxima > 0.0 and t >= m.proxima and m.ocioso {
             m.proxima += m.cada;
             if m.proxima < t { m.proxima = t + m.cada; }
-            llama(mut m, base() + 8);
+            let toca = m.toca;
+            llama(mut m, toca);
         }
         if m.cpu.tapa < 6 {
             let v = bus_st.atiende(mut m.bus);
@@ -203,6 +300,7 @@ fn corre(m: mut Maquina, hasta: U64) {
             let nuevo: U64 = s.to_i64() + 1;
             m.bus.t = if nuevo > m.bus.t { nuevo } else { m.bus.t + 4 };
         } else {
+            if m.sistema and m.cpu.pc == 4160 { llamada(mut m); }
             m68000.paso(mut m.cpu, mut m.bus);
         }
     }

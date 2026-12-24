@@ -90,6 +90,7 @@ use medios.musica.quadra
 use medios.musica.dss
 use medios.musica.ftm
 use medios.musica.sndh
+use medios.musica.sc68
 use bibliotecas.sinte
 
 // La puerta común a todos los formatos: abrir una canción, sin saber de qué clase es, y pedirle sonido.
@@ -1017,6 +1018,34 @@ fn abre_sndh(d: ref List[U8], cual: U64, salida: U32) -> Option[Cancion] effects
     }
 }
 
+/// Un disco SC68: la canción pedida es un programa, o un fichero de otro formato metido dentro.
+fn abre_sc68(d: ref List[U8], cual: U64, salida: U32) -> Option[Cancion] effects { extern, alloc, par } {
+    let f = sc68.lee(ref d);
+    let hay = f.pistas.len();
+    if hay == 0 { return None; }
+    let elegida = if cual < hay { cual } else { f.primera };
+    let mut c = vacia("SC68", "");
+    let mut bien = true;
+    if sc68.son_datos(ref f.pistas[elegida]) {
+        let x = sc68.datos(ref d, ref f.pistas[elegida]);
+        let dentro: U64 = f.pistas[elegida].numero - 1;
+        match abre(ref x, dentro, salida) { None => { bien = false; }, Some(q) => { c = q; }, }
+    } else {
+        let mut x = sc68.datos(ref d, ref f.pistas[elegida]);
+        let e = sc68.encargo(mut x, ref f.pistas[elegida]);
+        if sc68.es_amiga(ref f.pistas[elegida]) { c.con_juego.push(juegos_amiga.monta_suelto(ref x, ref e, salida)); } else { c.con_sndh.push(sndh.monta_suelto(ref x, ref e, salida)); }
+    }
+    if not bien { return None; }
+    let p = ref f.pistas[elegida];
+    c.titulo = if f.titulo.is_empty() { p.titulo.copy() } else { f.titulo.copy() };
+    c.autor = p.autor.copy();
+    c.nota = if p.titulo == c.titulo { "" } else { p.titulo.copy() };
+    if not p.original.is_empty() and p.original != p.autor { c.nota = if c.nota.is_empty() { p.original.copy() } else { c.nota + "\n" + p.original }; }
+    c.canciones = hay;
+    c.cual = elegida;
+    Some(c)
+}
+
 /// Abre una canción a partir de los bytes de su fichero. `cual` elige entre las que traiga, desde 0; si no la hay, suena
 /// la que el fichero ponga primera.
 pub fn abre(d: ref List[U8], cual: U64, salida: U32) -> Option[Cancion] effects { extern, alloc, par } {
@@ -1029,6 +1058,7 @@ pub fn abre_con(d: ref List[U8], cual: U64, salida: U32, numeros: ref List[U64])
     if c64.es(ref d) { return Some(abre_c64(ref d, cual, salida)); }
     if sap.es(ref d) { return abre_sap(ref d, cual, salida); }
     if sndh.es(ref d) { return abre_sndh(ref d, cual, salida); }
+    if sc68.es(ref d) { return abre_sc68(ref d, cual, salida); }
     if tfmx.es(ref d) { return Some(abre_tfmx(ref d, cual, salida)); }
     if bp.es(ref d) { return abre_bp(ref d, salida); }
     if ftm.es(ref d) { return abre_ftm(ref d, salida); }
@@ -1393,6 +1423,13 @@ pub fn segundos(d: ref List[U8], cual: U64) -> U64 effects { par, extern, alloc 
     if sndh.es(ref d) {
         let f = sndh.ficha(ref d);
         return if cual < f.duran.len() { f.duran[cual] } else { 0 };
+    }
+    if sc68.es(ref d) {
+        let f = sc68.lee(ref d);
+        if cual >= f.pistas.len() { return 0; }
+        if f.pistas[cual].segundos > 0 or not sc68.son_datos(ref f.pistas[cual]) { return f.pistas[cual].segundos; }
+        let x = sc68.datos(ref d, ref f.pistas[cual]);
+        return segundos(ref x, f.pistas[cual].numero - 1);
     }
     let frecuencia: U64 = 48000;
     match abre(ref d, cual, 48000) {

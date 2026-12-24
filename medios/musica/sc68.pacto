@@ -1,0 +1,144 @@
+module medios.musica.sc68 level 1
+
+use medios.bytes
+use medios.musica.sndh.{Encargo}
+
+// SC68: discos con varias canciones de Atari ST, cada una con el programa que la toca, como en SNDH. Algunas solo traen
+// los datos y dicen el nombre del programa: esas se tocan cuando son de un formato que ya se conoce o cuando el programa
+// que falta solo servía para llamar a lo que hay dentro.
+
+/// Una de las canciones del disco.
+pub type Pista {
+    titulo: Text, autor: Text, original: Text,
+    /// El programa que pide, sin nombre si lo lleva dentro.
+    pide: Text,
+    /// Sus bytes: dónde empiezan y cuántos son.
+    de: U64, largo: U64,
+    numero: U32, sitio: U32, veces: U32, segundos: U64, ordenador: U32,
+}
+
+/// Lo que cuenta el fichero, con las canciones que se pueden tocar.
+pub type Disco { titulo: Text, primera: U64, pistas: List[Pista], hay: U64 }
+
+/// ¿Es un SC68?
+pub fn es(d: ref List[U8]) -> Bool effects { alloc } { d.len() > 72 and bytes.pone(ref d, 0, ref "SC68 Music-file") and bytes.pone(ref d, 56, ref "SC68") }
+
+fn vacia() -> Pista {
+    Pista { titulo: "", autor: "", original: "", pide: "", de: 0, largo: 0, numero: 0, sitio: 0, veces: 0, segundos: 0, ordenador: 0 }
+}
+
+fn rotulo(d: ref List[U8], i: U64, n: U64) -> Text effects { alloc } {
+    let mut k: U64 = 0;
+    while k < n and k < 200 and i + k < d.len() and d[i + k] != 0 { k += 1; }
+    let t = bytes.texto(ref d, i, k);
+    t.trim().copy()
+}
+
+/// Los formatos que el reproductor toca por su cuenta aunque el disco nombre otro programa.
+fn conocido(n: ref Text) -> Bool {
+    n == "FC13_14" or n == "SNDH_ICE" or n == "SOUNDFX" or n == "JAMCRACKERPRO" or n == "PUMA" or n == "SIDMON2" or n == "TCBTRACKER" or n == "DMU"
+}
+
+/// Si la canción son datos de otro formato, que se abren como un fichero suelto.
+pub fn son_datos(p: ref Pista) -> Bool { conocido(ref p.pide) }
+
+/// Si lo que hay son datos sueltos, sin el programa que los toca.
+fn sin_programa(d: ref List[U8], i: U64) -> Bool effects { alloc } {
+    bytes.pone(ref d, i, ref "TFMX") or bytes.pone(ref d, i, ref "COSO") or bytes.pone(ref d, i, ref "MS25") or bytes.pone(ref d, i, ref "YMST")
+}
+
+fn se_toca(p: ref Pista) -> Bool {
+    if p.largo < 12 { return false; }
+    if conocido(ref p.pide) { return true; }
+    p.pide.is_empty() or p.pide == "MON" or p.pide == "DWAGA"
+}
+
+fn guarda(f: mut Disco, d: ref List[U8], p: Pista) effects { alloc } {
+    f.hay += 1;
+    let mut q = p;
+    if q.numero == 0 { q.numero = f.hay; }
+    if se_toca(ref q) and not sin_programa(ref d, q.de) { f.pistas.push(q); }
+}
+
+/// Lee el disco. Lo que una canción no dice lo hereda de la anterior.
+pub fn lee(d: ref List[U8]) -> Disco effects { alloc } {
+    let mut f = Disco { titulo: "", primera: 0, pistas: [], hay: 0 };
+    let mut p = vacia();
+    let mut dentro = false;
+    // El programa se hereda con los datos, si la canción no trae otros.
+    let mut suyo = false;
+    let mut i: U64 = 64;
+    let mut quedan = 4000;
+    while i + 8 <= d.len() and quedan > 0 {
+        quedan -= 1;
+        let n: U64 = bytes.u32(ref d, i + 4);
+        let v = i + 8;
+        let mut cabe = n;
+        if v + cabe > d.len() { cabe = d.len() - v; }
+        if bytes.pone(ref d, i, ref "SCEF") { quedan = 0; }
+        if bytes.pone(ref d, i, ref "SCMU") {
+            if dentro {
+                let mut otra = vacia();
+                otra.autor = p.autor.copy();
+                otra.original = p.original.copy();
+                otra.de = p.de;
+                otra.largo = p.largo;
+                otra.pide = p.pide.copy();
+                guarda(mut f, ref d, p.copy());
+                p = otra;
+            }
+            dentro = true;
+            suyo = false;
+        }
+        if bytes.pone(ref d, i, ref "SCFN") { f.titulo = rotulo(ref d, v, cabe); }
+        if bytes.pone(ref d, i, ref "SCDF") { f.primera = bytes.u32(ref d, v); }
+        if bytes.pone(ref d, i, ref "SCMN") { p.titulo = rotulo(ref d, v, cabe); }
+        if bytes.pone(ref d, i, ref "SCAN") { p.autor = rotulo(ref d, v, cabe); }
+        if bytes.pone(ref d, i, ref "SCCN") { p.original = rotulo(ref d, v, cabe); }
+        if bytes.pone(ref d, i, ref "SCRE") { let r = rotulo(ref d, v, cabe); p.pide = r.to_upper(); suyo = true; }
+        if bytes.pone(ref d, i, ref "SCD0") { p.numero = bytes.u32(ref d, v); }
+        if bytes.pone(ref d, i, ref "SCAT") { p.sitio = bytes.u32(ref d, v); }
+        if bytes.pone(ref d, i, ref "SCFQ") { p.veces = bytes.u32(ref d, v); }
+        if bytes.pone(ref d, i, ref "SCTI") { p.segundos = bytes.u32(ref d, v); }
+        if bytes.pone(ref d, i, ref "SCFR") { let q: U64 = bytes.u32(ref d, v); p.segundos = q / (if p.veces == 0 { 50 } else { p.veces }); }
+        if bytes.pone(ref d, i, ref "SCTY") { p.ordenador = bytes.u32(ref d, v); }
+        if bytes.pone(ref d, i, ref "SCDA") { p.de = v; p.largo = cabe; if not suyo { p.pide = ""; } }
+        i = v + n;
+    }
+    if dentro { guarda(mut f, ref d, p); }
+    if f.primera >= f.pistas.len() { f.primera = 0; }
+    f
+}
+
+/// Los bytes de una canción.
+pub fn datos(d: ref List[U8], p: ref Pista) -> List[U8] effects { alloc } {
+    let mut r: List[U8] = [];
+    for i in p.de..p.de + p.largo { if i < d.len() { r.push(d[i]); } }
+    r
+}
+
+/// Si la canción es de Amiga.
+pub fn es_amiga(p: ref Pista) -> Bool { p.ordenador & 4 != 0 }
+
+/// Cómo se llama al programa de una canción, que está en `x`.
+pub fn encargo(x: mut List[U8], p: ref Pista) -> Encargo {
+    let mut modo: U64 = 0;
+    let mut toca: U32 = 8;
+    if p.pide == "MON" { modo = 1; toca = 4; }
+    if p.pide == "DWAGA" {
+        // Las de David Whittaker se arrancan por el principio; lo de cada vuelta está en uno de tres sitios.
+        modo = 2;
+        toca = 14;
+        if bytes.u16b(ref x, 0) != 18663 {
+            toca = 266;
+            let marca: U64 = bytes.u16b(ref x, 10);
+            if bytes.u16b(ref x, 8) == 18987 {
+                if marca != 1028 { toca = 218; }
+                if marca < x.len() { if x[marca] == 255 { x[marca] = 0; } }
+            }
+        }
+    }
+    let sitio = if p.sitio < 16384 or p.sitio > 1048576 { 32768 } else { p.sitio };
+    let v = if p.veces == 0 or p.veces > 4000 { 50 } else { p.veces };
+    Encargo { sitio: sitio, pista: p.numero, veces: v.to_f64(), ste: p.ordenador & 2 != 0, modo: modo, toca: toca }
+}
