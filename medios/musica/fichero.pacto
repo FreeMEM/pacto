@@ -5,6 +5,7 @@ use medios.musica.eup
 use medios.musica.fmp
 use medios.musica.hipc
 use medios.musica.hipst
+use medios.musica.infogrames
 use medios.musica.joseph
 use medios.musica.fst
 use medios.musica.mbm
@@ -161,6 +162,32 @@ fn de_maxtrax(leer: ref Key[FsRead], ruta: ref Text) -> List[U8] effects { alloc
     r
 }
 
+/// Los instrumentos de una partitura de Infogrames, entre lo que hay en su carpeta: el `.ins` que se llama igual o, si no, el
+/// que más se le parezca por el principio, porque varias partituras comparten los suyos (`gobliins21.dum`, `gobliins2.ins`).
+fn de_infogrames(leer: ref Key[FsRead], ruta: ref Text) -> Text effects { alloc, fs.read } {
+    let mut carpeta = "";
+    let partes = ruta.split("/");
+    for i in 0..partes.len() { if i + 1 < partes.len() { carpeta = carpeta + partes[i] + "/"; } }
+    let base = minusculas(ref partes[partes.len() - 1]);
+    let mut r = "";
+    let mut mejor: U64 = 0;
+    match leer.list(if carpeta == "" { "." } else { carpeta.copy() }) {
+        Err(_) => {},
+        Ok(l) => {
+            for n in l {
+                let suyo = minusculas(ref n);
+                if acaba(ref suyo, ref ".ins") {
+                    let largo = suyo.len() - 4;
+                    let mut igual = largo > mejor and largo < base.len();
+                    for i in 0..largo { if igual { igual = suyo[i] == base[i]; } }
+                    if igual { mejor = largo; r = carpeta + n; }
+                }
+            }
+        },
+    }
+    r
+}
+
 /// Lo que hay en el fichero de la misma carpeta que se llama así, sin mirar mayúsculas; vacío si no está.
 fn suyo(leer: ref Key[FsRead], ruta: ref Text, quiero: List[U8]) -> List[U8] effects { alloc, fs.read } {
     if quiero.len() == 0 { return []; }
@@ -224,6 +251,11 @@ pub fn lee(leer: ref Key[FsRead], ruta: ref Text) -> Result[List[U8], Text] effe
             if quartet.es_partitura(ref d) {
                 let otra = de_quartet(ref leer, ref ruta);
                 return match leer.read_bytes(otra.copy()) { Err(_) => Err("faltan sus muestras, " + otra), Ok(m) => Ok(quartet.junta(ref d, ref m)), };
+            }
+            if infogrames.es_partitura(ref d) {
+                let otra = de_infogrames(ref leer, ref ruta);
+                if otra == "" { return Err("faltan sus instrumentos, que van en un .ins"); }
+                return match leer.read_bytes(otra.copy()) { Err(_) => Err("faltan sus instrumentos, " + otra), Ok(m) => Ok(infogrames.junta(ref d, ref m)), };
             }
             if soundsmith.es_partitura(ref d) {
                 let otra = ruta.copy() + ".W";
