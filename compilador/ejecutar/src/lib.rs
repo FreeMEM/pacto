@@ -10,7 +10,7 @@ use pacto_sintaxis::ast::*;
 use pacto_sintaxis::{fmt_expr, py, Diag, Pos};
 use serde_json::{json, Map, Value};
 use std::cell::RefCell;
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::io::{BufRead, Write};
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
@@ -83,6 +83,8 @@ pub struct Interprete<'p> {
     hasta: Option<Instant>,
     /// Ver `tipo_op`.
     tipos_op: Option<HashMap<Pos, IntT>>,
+    /// Los literales que son `F32`, tipados la primera vez que hace falta.
+    literales_f32: Option<HashSet<Pos>>,
     /// Con alguna función `T: Num` (F8), qué copia es cada función de `fn_stack`: sin saber qué es `T` no se vería un
     /// desbordamiento. `None` si el programa no las tiene.
     copias: Option<Result<HashMap<String, Rc<Copia>>, Vec<Diag>>>,
@@ -136,6 +138,7 @@ impl<'p> Interprete<'p> {
             limite,
             hasta: limite.map(|s| Instant::now() + Duration::from_secs_f64(s.max(0.0))),
             tipos_op: None,
+            literales_f32: None,
             copias: prog.items.iter().any(|i| matches!(i, Item::Fn(f) if !f.numeros.is_empty()))
                 .then(|| pacto_comprobar::tipado::tipar(prog).map(|t| pacto_comprobar::tipado::copias(&t))),
             copia: vec![],
@@ -204,6 +207,13 @@ impl<'p> Interprete<'p> {
             pacto_comprobar::tipado::tipar(prog).map(|t| pacto_comprobar::tipado::tipos_de_operaciones(&t)).unwrap_or_default()
         });
         m.get(&pos).copied().unwrap_or(pacto_comprobar::tipado::I64)
+    }
+
+    fn es_f32(&mut self, pos: Pos) -> bool {
+        let prog = self.prog;
+        self.literales_f32.get_or_insert_with(|| {
+            pacto_comprobar::tipado::tipar(prog).map(|t| pacto_comprobar::tipado::literales_f32(&t)).unwrap_or_default()
+        }).contains(&pos)
     }
 
     /// La copia de la genérica que se ejecuta, si lo es.
@@ -617,7 +627,7 @@ impl<'p> Interprete<'p> {
                 Some(f32_) => Valor::Float(*n as f64, *f32_),
                 None => Valor::Int(*n),
             }),
-            ExprK::Float(x) => Ok(Valor::Float(*x, false)),
+            ExprK::Float(x) => Ok(if self.es_f32(e.pos) { Valor::Float(*x as f32 as f64, true) } else { Valor::Float(*x, false) }),
             ExprK::Str(s) => Ok(Valor::Str(s.clone())),
             ExprK::Bool(b) => Ok(Valor::Bool(*b)),
             ExprK::Unit => Ok(Valor::Unit),

@@ -587,6 +587,24 @@ pub fn copias(p: &TPrograma) -> std::collections::HashMap<String, std::rc::Rc<Co
     m
 }
 
+/// Los literales con decimales que son `F32`, para que el intérprete los redondee.
+pub fn literales_f32(p: &TPrograma) -> std::collections::HashSet<Pos> {
+    fn mira(p: &TPrograma, e: &TExpr, m: &mut std::collections::HashSet<Pos>) {
+        if matches!(e.k, TK::Float(_)) && p.base(&e.ty) == TN::Float(32) {
+            m.insert(e.pos);
+        }
+        e.hijos(&mut |h| mira(p, h, m));
+    }
+    let mut m = std::collections::HashSet::new();
+    for f in &p.funciones {
+        f.cada_expr(&mut |e| mira(p, e, &mut m));
+    }
+    for r in &p.refinados {
+        mira(p, &r.pred, &mut m);
+    }
+    m
+}
+
 /// El tipo con el que se hace cada operación que lo necesita para dar su resultado (las que dan la vuelta y las
 /// de bits), por la posición de su operador. El intérprete, que no lleva tipos, lo consulta aquí.
 pub fn tipos_de_operaciones(p: &TPrograma) -> std::collections::HashMap<Pos, IntT> {
@@ -669,8 +687,15 @@ fn es_literal(e: &Expr) -> bool {
         ExprK::Int(_) | ExprK::Float(_) => true,
         ExprK::Unary { op: "-" | "~", expr } => es_literal(expr),
         ExprK::Bin { op, izq, der } => ARIT.contains(&op.as_str()) && es_literal(izq) && es_literal(der),
+        ExprK::Block(b) => bloque_literal(b),
+        ExprK::If { then, els: Some(els), .. } => bloque_literal(then) && bloque_literal(els),
+        ExprK::Match { brazos, .. } => brazos.iter().all(|b| es_literal(&b.cuerpo)),
         _ => false,
     }
+}
+
+fn bloque_literal(b: &Bloque) -> bool {
+    b.stmts.is_empty() && b.cola.as_ref().is_some_and(|c| es_literal(c))
 }
 
 /// La variable de la que cuelga un lugar (`a.b[i]` → `a`).
@@ -1005,6 +1030,16 @@ impl<'p> Tipador<'p> {
         e
     }
 
+    /// El tipo de un `if` o un `match` con una rama literal y otra de tipo `t`: un entero sigue siendo `I64` si cabe.
+    fn junto_a_literal(&self, t: &TN) -> Option<TN> {
+        match self.base(t) {
+            TN::Never => None,
+            TN::Int(i) if IntT::comun(I64, i).bits < 128 => Some(TN::Int(I64)),
+            b @ (TN::Int(_) | TN::Float(_)) => Some(b),
+            _ => Some(t.clone()),
+        }
+    }
+
     /// El tipo entero de una cuenta y sus dos lados, con los literales tomando el tipo del otro lado.
     fn lados(&mut self, izq: &Expr, der: &Expr, esp: Option<&TN>) -> (TExpr, TExpr) {
         let esp_int = esp.map(|t| self.base(t)).filter(|t| matches!(t, TN::Int(_) | TN::Float(_)));
@@ -1249,16 +1284,26 @@ impl<'p> Tipador<'p> {
             ExprK::Method { recv, nombre, args } => self.metodo(recv, nombre, args, esp, pos),
             ExprK::If { cond, then, els } => {
                 let c = self.expr(cond, Some(&TN::Bool), false, false);
-                let mut t = self.bloque(then, esp, consume, returning);
                 let Some(els) = els else {
+                    let t = self.bloque(then, esp, consume, returning);
                     return self.mk(TK::Si(caja(c), t, None), TN::Unit, pos);
                 };
-                let esp2 = if esp.is_some() { esp.cloned() } else if t.ty != TN::Never { Some(t.ty.clone()) } else { None };
-                let mut eb = self.bloque(els, esp2.as_ref(), consume, returning);
+                let (mut t, mut eb);
+                if esp.is_none() && bloque_literal(then) && !bloque_literal(els) {
+                    // Los literales toman el tipo de la otra rama, también si van en la primera.
+                    eb = self.bloque(els, None, consume, returning);
+                    let ty = self.junto_a_literal(&eb.ty);
+                    t = self.bloque(then, ty.as_ref(), consume, returning);
+                } else {
+                    t = self.bloque(then, esp, consume, returning);
+                    let esp2 = if esp.is_some() { esp.cloned() } else if t.ty != TN::Never { Some(t.ty.clone()) } else { None };
+                    eb = self.bloque(els, esp2.as_ref(), consume, returning);
+                }
                 // Con dos enteros distintos manda el que cabe a los dos: `if c { un_u8 } else { -1 }` en un I32 es I32.
                 let ty = match (&t.ty, &eb.ty) {
                     (TN::Never, _) => eb.ty.clone(),
-                    (TN::Int(a), TN::Int(b)) => TN::Int(IntT::comun(*a, *b)),
+                    // 128 bits solo existe por dentro: si no hay un tipo para los dos, el de la primera, comprobado.
+                    (TN::Int(a), TN::Int(b)) if IntT::comun(*a, *b).bits < 128 => TN::Int(IntT::comun(*a, *b)),
                     _ => t.ty.clone(),
                 };
                 if let Some(c1) = t.cola.take() {
@@ -1315,8 +1360,18 @@ impl<'p> Tipador<'p> {
                 // Un temporal recién hecho (una llamada o un constructor): lo ligado se saca de él.
                 let mueve = de_unsafe || matches!(s.k, TK::Llamada(..) | TK::Metodo { .. } | TK::Llave { .. } | TK::Variante(..));
                 let mut ty: Option<TN> = esp.cloned();
-                let mut out = Vec::new();
-                for b in brazos {
+                let mut out: Vec<_> = brazos.iter().map(|_| None).collect();
+                // Como en un `if`: si el primero es un literal, antes van los que dicen el tipo.
+                let ultimos = esp.is_none() && brazos.first().is_some_and(|b| es_literal(&b.cuerpo)) && !brazos.iter().all(|b| es_literal(&b.cuerpo));
+                let mut orden: Vec<usize> = (0..brazos.len()).collect();
+                if ultimos {
+                    orden.sort_by_key(|i| es_literal(&brazos[*i].cuerpo));
+                }
+                for i in orden {
+                    let b = &brazos[i];
+                    if ultimos && es_literal(&b.cuerpo) {
+                        ty = ty.as_ref().and_then(|t| self.junto_a_literal(t));
+                    }
                     self.ambitos.push(HashMap::new());
                     let p = self.patron(&b.patron, &s.ty, copia || mueve);
                     let x = self.expr(&b.cuerpo, ty.as_ref(), consume, returning);
@@ -1324,10 +1379,10 @@ impl<'p> Tipador<'p> {
                     if ty.is_none() && x.ty != TN::Never {
                         ty = Some(x.ty.clone());
                     }
-                    out.push((p, x));
+                    out[i] = Some((p, x));
                 }
                 let ty = ty.unwrap_or(TN::Never);
-                let out = out.into_iter().map(|(p, x)| {
+                let out = out.into_iter().flatten().map(|(p, x)| {
                     let xp = x.pos;
                     (p, self.coercer(x, &ty, xp))
                 }).collect();

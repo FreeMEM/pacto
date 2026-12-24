@@ -272,3 +272,19 @@ fn bytes_ida_y_vuelta() {
     }
     std::fs::remove_dir_all(&base).ok();
 }
+
+/// Dos ramas con enteros sin un tipo para los dos (`I64` y `U64`): lo compilado para, no escribe otro número.
+#[test]
+fn ramas_sin_tipo_comun() {
+    let d = Path::new(env!("CARGO_TARGET_TMPDIR")).join("ramas");
+    std::fs::create_dir_all(&d).unwrap();
+    for (nombre, rama) in [("si", "if n > 1 { g } else { n }"), ("segun", "match n { 1 => n, _ => g }"), ("al_reves", "if n < 1 { n } else { g }")] {
+        let (p, bin) = (d.join(format!("{nombre}.pacto")), d.join(nombre));
+        std::fs::write(&p, format!("module x level 1\nfn main(out: Key[Console]) effects {{ console.print }} {{\n    let n = 2;\n    let g: U64 = 18000000000000000000;\n    out.print({rama});\n}}\n")).unwrap();
+        let o = Command::new(env!("CARGO_BIN_EXE_pacto")).arg("build").arg(&p).arg("-o").arg(&bin).env("PACTO_RT", biblioteca()).output().unwrap();
+        assert!(o.status.success(), "{}", String::from_utf8_lossy(&o.stderr));
+        let o = Command::new(&bin).output().unwrap();
+        let (so, se) = (String::from_utf8_lossy(&o.stdout), String::from_utf8_lossy(&o.stderr));
+        assert!(so == "18000000000000000000\n" || (so.is_empty() && se.contains("R0003")), "{nombre}: {so}{se}");
+    }
+}
