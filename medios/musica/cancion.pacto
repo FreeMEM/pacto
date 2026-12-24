@@ -106,6 +106,7 @@ use medios.musica.magicsynth
 use medios.musica.magicsynth25
 use medios.musica.musicmon
 use medios.musica.magicsynth30
+use medios.musica.tao_hubbard
 use medios.musica.soundsmith
 use medios.musica.archimedes
 use medios.musica.graoumf
@@ -202,6 +203,7 @@ pub type Cancion {
     con_magico25: List[magicsynth25.Magico],
     con_mon: List[musicmon.Mon],
     con_magico30: List[magicsynth30.Magico],
+    con_mmmo: List[tao_hubbard.Mmmo],
     con_ss: List[soundsmith.Sonido],
     con_arq: List[archimedes.Sonido],
     con_gra: List[graoumf.Sonido],
@@ -214,7 +216,7 @@ pub type Cancion {
 
 fn vacia(formato: Text, titulo: Text) -> Cancion {
     Cancion {
-        formato: formato, titulo: titulo, autor: "", nota: "", canciones: 1, numeros: [], cual: 0, fuerza: 1.0, led: led.nuevo(), modulo: [], con_xm: [], con_it: [], con_zx: [], con_kss: [], con_sam: [], con_ym: [], con_pt: [], con_stc: [], con_fxm: [], con_sqt: [], con_ftc: [], con_gtr: [], con_psm: [], con_c64: [], con_sap: [], con_midi: [], con_adlib: [], con_tfmx: [], con_ahx: [], con_fc: [], con_bp: [], con_puma: [], con_jam: [], con_quadra: [], con_dss: [], con_mug: [], con_sid2: [], con_info: [], con_lori: [], con_fpl: [], con_med: [], con_funk: [], con_amc: [], con_beep: [], con_aon: [], con_syph: [], con_mdx: [], con_s98: [], con_mgs: [], con_bgm: [], con_opx: [], con_hipc: [], con_arkos: [], con_maxtrax: [], con_hipst: [], con_fst: [], con_mbm: [], con_eup: [], con_fmp: [], con_tfe: [], con_starkos: [], con_pmd: [], con_sonic: [], con_syn: [], con_fab: [], con_ctrl: [], con_jos: [], con_fol: [], con_synt: [], con_is: [], con_is1: [], con_voo: [], con_delta: [], con_ml: [], con_q4: [], con_ssd: [], con_magico: [], con_magico25: [], con_mon: [], con_magico30: [], con_ss: [], con_arq: [], con_gra: [], con_ftm: [], con_sndh: [], con_juego: [],
+        formato: formato, titulo: titulo, autor: "", nota: "", canciones: 1, numeros: [], cual: 0, fuerza: 1.0, led: led.nuevo(), modulo: [], con_xm: [], con_it: [], con_zx: [], con_kss: [], con_sam: [], con_ym: [], con_pt: [], con_stc: [], con_fxm: [], con_sqt: [], con_ftc: [], con_gtr: [], con_psm: [], con_c64: [], con_sap: [], con_midi: [], con_adlib: [], con_tfmx: [], con_ahx: [], con_fc: [], con_bp: [], con_puma: [], con_jam: [], con_quadra: [], con_dss: [], con_mug: [], con_sid2: [], con_info: [], con_lori: [], con_fpl: [], con_med: [], con_funk: [], con_amc: [], con_beep: [], con_aon: [], con_syph: [], con_mdx: [], con_s98: [], con_mgs: [], con_bgm: [], con_opx: [], con_hipc: [], con_arkos: [], con_maxtrax: [], con_hipst: [], con_fst: [], con_mbm: [], con_eup: [], con_fmp: [], con_tfe: [], con_starkos: [], con_pmd: [], con_sonic: [], con_syn: [], con_fab: [], con_ctrl: [], con_jos: [], con_fol: [], con_synt: [], con_is: [], con_is1: [], con_voo: [], con_delta: [], con_ml: [], con_q4: [], con_ssd: [], con_magico: [], con_magico25: [], con_mon: [], con_magico30: [], con_mmmo: [], con_ss: [], con_arq: [], con_gra: [], con_ftm: [], con_sndh: [], con_juego: [],
     }
 }
 
@@ -727,6 +729,22 @@ fn abre_magico30(d: ref List[U8], salida: U32) -> Option[Cancion] effects { allo
             let mut c = vacia("Magic Synth", titulo.trim().copy());
             c.autor = autor.trim().copy();
             c.con_magico30.push(j);
+            Some(c)
+        },
+    }
+}
+
+fn abre_mmmo(d: ref List[U8], cual: U64, salida: U32) -> Option[Cancion] effects { alloc } {
+    let hay = tao_hubbard.cuantas(ref d);
+    match tao_hubbard.monta(ref d, cual, salida) {
+        None => None,
+        Some(j) => {
+            let mut c = vacia("Tao Hubbard", tao_hubbard.titulo(ref d));
+            c.autor = tao_hubbard.autor(ref d);
+            c.fuerza = 0.7;
+            c.canciones = hay;
+            c.cual = if cual < hay { cual } else { 0 };
+            c.con_mmmo.push(j);
             Some(c)
         },
     }
@@ -1354,9 +1372,13 @@ fn abre_sc68(d: ref List[U8], cual: U64, salida: U32) -> Option[Cancion] effects
     let elegida = if cual < hay { cual } else { f.primera };
     let mut c = vacia("SC68", "");
     let mut bien = true;
+    let mut mas: U64 = 1;
     if sc68.son_datos(ref f.pistas[elegida]) {
         let x = sc68.datos(ref d, ref f.pistas[elegida]);
-        let dentro: U64 = f.pistas[elegida].numero - 1;
+        // Los de Tao traen más canciones de las que dice el disco.
+        let suelto = hay == 1 and tao_hubbard.es(ref x);
+        if suelto { mas = tao_hubbard.cuantas(ref x); }
+        let dentro: U64 = if suelto and cual < mas { cual } else { f.pistas[elegida].numero - 1 };
         match abre(ref x, dentro, salida) { None => { bien = false; }, Some(q) => { c = q; }, }
     } else {
         let mut x = sc68.datos(ref d, ref f.pistas[elegida]);
@@ -1371,8 +1393,8 @@ fn abre_sc68(d: ref List[U8], cual: U64, salida: U32) -> Option[Cancion] effects
     c.autor = p.autor.copy();
     c.nota = if p.titulo == c.titulo { "" } else { p.titulo.copy() };
     if not p.original.is_empty() and p.original != p.autor { c.nota = if c.nota.is_empty() { p.original.copy() } else { c.nota + "\n" + p.original }; }
-    c.canciones = hay;
-    c.cual = elegida;
+    c.cual = if mas > 1 { c.cual } else { elegida };
+    c.canciones = if mas > 1 { mas } else { hay };
     Some(c)
 }
 
@@ -1443,6 +1465,7 @@ pub fn abre_con(d: ref List[U8], cual: U64, salida: U32, numeros: ref List[U64])
     if magicsynth25.es(ref d) { return abre_magico25(ref d, salida); }
     if musicmon.es(ref d) { return abre_mon(ref d, salida); }
     if magicsynth30.es(ref d) { return abre_magico30(ref d, salida); }
+    if tao_hubbard.es(ref d) { return abre_mmmo(ref d, cual, salida); }
     if soundsmith.es(ref d) { return abre_ss(ref d, salida); }
     if archimedes.es(ref d) { return abre_arq(ref d, cual, salida); }
     if graoumf.es(ref d) { return abre_gra(ref d, salida); }
@@ -1543,6 +1566,7 @@ pub fn rellena(c: mut Cancion, sale: mut List[F32], n: U64) effects { extern, al
     if c.con_magico25.len() > 0 { magicsynth25.rellena(mut c.con_magico25[0], mut sale, n); }
     if c.con_mon.len() > 0 { musicmon.rellena(mut c.con_mon[0], mut sale, n); }
     if c.con_magico30.len() > 0 { magicsynth30.rellena(mut c.con_magico30[0], mut sale, n); }
+    if c.con_mmmo.len() > 0 { tao_hubbard.rellena(mut c.con_mmmo[0], mut sale, n); }
     if c.con_fmp.len() > 0 { fmp.rellena(mut c.con_fmp[0], mut sale, n); }
     if c.con_tfe.len() > 0 { tfe.rellena(mut c.con_tfe[0], mut sale, n); }
     if c.con_starkos.len() > 0 { starkos.rellena(mut c.con_starkos[0], mut sale, n); }
@@ -1626,6 +1650,7 @@ pub fn canales(c: ref Cancion) -> U64 {
     if c.con_magico25.len() > 0 { return 3; }
     if c.con_mon.len() > 0 { return 3; }
     if c.con_magico30.len() > 0 { return 3; }
+    if c.con_mmmo.len() > 0 { return 3; }
     if c.con_fmp.len() > 0 { return fmp.voces(ref c.con_fmp[0]); }
     if c.con_tfe.len() > 0 { return 6; }
     if c.con_starkos.len() > 0 { return 3; }
@@ -1693,6 +1718,7 @@ pub fn asoma(c: ref Cancion, sale: mut List[F32], donde: U64) effects { extern }
     for a in c.con_magico25 { for i in 0..cuantos { sale[donde + i] = magicsynth25.ve(ref a, i); } }
     for a in c.con_mon { for i in 0..cuantos { sale[donde + i] = musicmon.ve(ref a, i); } }
     for a in c.con_magico30 { for i in 0..cuantos { sale[donde + i] = magicsynth30.ve(ref a, i); } }
+    for a in c.con_mmmo { for i in 0..cuantos { sale[donde + i] = tao_hubbard.ve(ref a, i); } }
     for a in c.con_fmp { for i in 0..cuantos { sale[donde + i] = fmp.ve(ref a, i); } }
     for a in c.con_tfe { for i in 0..cuantos { sale[donde + i] = tfe.ve(ref a, i); } }
     for a in c.con_starkos { for i in 0..cuantos { sale[donde + i] = starkos.ve(ref a, i); } }
@@ -1778,6 +1804,7 @@ pub fn acabada(c: ref Cancion) -> Bool {
     for a in c.con_magico25 { if a.acabada { return true; } }
     for a in c.con_mon { if a.acabada { return true; } }
     for a in c.con_magico30 { if a.acabada { return true; } }
+    for a in c.con_mmmo { if a.acabada { return true; } }
     for a in c.con_fmp { if a.acabada { return true; } }
     for a in c.con_tfe { if a.acabada { return true; } }
     for a in c.con_starkos { if a.acabada { return true; } }
@@ -1902,6 +1929,7 @@ pub fn segundos(d: ref List[U8], cual: U64) -> U64 effects { par, extern, alloc 
             if c.con_magico25.len() > 0 { n = magicsynth25.dura(mut c.con_magico25[0], tope); if n >= tope { n = 0; } }
             if c.con_mon.len() > 0 { n = musicmon.dura(mut c.con_mon[0], tope); if n >= tope { n = 0; } }
             if c.con_magico30.len() > 0 { n = magicsynth30.dura(mut c.con_magico30[0], tope); if n >= tope { n = 0; } }
+            if c.con_mmmo.len() > 0 { n = tao_hubbard.dura(mut c.con_mmmo[0], tope); if n >= tope { n = 0; } }
             if c.con_fmp.len() > 0 { n = fmp.dura(mut c.con_fmp[0], tope); if n >= tope { n = 0; } }
             if c.con_tfe.len() > 0 { n = tfe.dura(mut c.con_tfe[0], tope); if n >= tope { n = 0; } }
             if c.con_starkos.len() > 0 { n = starkos.dura(mut c.con_starkos[0], tope); if n >= tope { n = 0; } }

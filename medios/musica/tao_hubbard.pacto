@@ -1,0 +1,621 @@
+module medios.musica.tao_hubbard level 1
+
+use medios.bytes
+use medios.maquinas.ay
+use medios.maquinas.ay.{Ay}
+
+// Las canciones de Rob Hubbard para Commodore 64 que Tao, de Cream, pasó al Atari ST con voces de SID.
+//
+// Un fichero de estos ("MMMO") trae varias canciones, con las notas de Hubbard casi tal cual: cada voz recorre una lista
+// de dibujos, y un dibujo son bytes de nota, instrumento, duración y órdenes. Los arpegios van en una tabla del programa.
+// Una voz sin ruido no pone su volumen en el chip: un reloj del Atari por voz lo sube y lo baja a la velocidad de su
+// tono, y de ahí sale el sonido del SID. Los sitios del fichero se cuentan desde la dirección 393216.
+
+type Voz {
+    /// Los bits de la mezcla que son de esta voz: 1 su tono, 8 su ruido.
+    mascara: U32,
+    /// La lista de dibujos y por dónde va; por dónde va el dibujo.
+    lista: U64, sitio: U64, en: U64,
+    cuenta: I32, dura: I32, ligada: Bool,
+    nota: I32, sube: I32, vol: I32, tono: I32,
+    /// Se turna, alterna ruido, resbala, y cambia de nota (0 no, 1 baja, 2 sube).
+    turno: Bool, alterna: Bool, resbala: Bool, lleva: U32, salto: I32,
+    corrido: I32, corre: I32, espera: I32,
+    /// La envolvente: si va, la del instrumento, por dónde va, lo que tarda y su último volumen.
+    env: Bool, env_ini: U64, env_en: U64, env_tarda: I32, env_cuenta: I32, env_vol: I32,
+    /// El trémolo del tono: 64 va, 128 a media velocidad, 32 subiendo.
+    vibra: U32, honda: I32, vibra_paso: I32, vibra_pos: I32, vibra_tarda: I32, vibra_cuenta: I32, vibrando: Bool,
+    /// El arpegio y su segunda lista, en `macros`.
+    arp: U64, arp_en: U64, arp_tarda: I32, arp_cuenta: I32,
+    otro: U64, otro_en: U64, otro_tarda: I32, otro_cuenta: I32, otro_fijo: Bool,
+    rasgos: U32,
+    sopla: Bool, ruido: I32, barre: Bool, barrido: I32,
+    apaga: Bool, apaga_tarda: I32, apaga_cuenta: I32,
+    golpea: Bool, golpe: U64, golpe_en: U64,
+    vueltas: U32,
+    /// El reloj: si corre, los ciclos de cada cuenta, los instantes que le faltan y si ahora suena.
+    corre_reloj: Bool, ciclos: F64, queda: F64, alto: Bool, fuerza: U8,
+}
+
+pub type Mmmo {
+    d: List[U8],
+    base: U64,
+    dibujos: U64, instrumentos: U64,
+    macros: List[U8], donde: List[U64], tonos: List[I32],
+    ay: Ay,
+    voces: List[Voz],
+    prisa: I32, compas: I32, trans: I32,
+    /// El ruido que se pidió, el que suena, lo que está cerrado y la mezcla que se manda.
+    ruido: I32, ruido_sale: I32, cerrado: U32, mezcla: U32,
+    /// Los pasos dados, de 0 a 3: algún instrumento sube una octava dos de cada cuatro.
+    pasos: U32,
+    salida: F64, falta: F64,
+    /// Los cuatro trozos de un instante: con los relojes corriendo, uno entero sería un paso demasiado largo.
+    cuartos: List[F32],
+    /// Si la canción ha mandado callar, y si ya ha sonado entera.
+    parada: Bool, acabada: Bool,
+}
+
+/// Un sitio del fichero, que se guarda contado desde 393216. Lo que no cabe da un sitio más allá del final.
+fn sitio(d: ref List[U8], base: U64, i: U64) -> U64 {
+    let q: U64 = bytes.u32b(ref d, base + i);
+    if q < 393216 or q > 393216 + 1000000 { d.len() } else { q - 393216 + base }
+}
+
+/// ¿Es una canción de estas?
+pub fn es(d: ref List[U8]) -> Bool effects { alloc } {
+    if d.len() < 1100 or not bytes.pone(ref d, 0, ref "MMMO") { return false; }
+    let base: U64 = bytes.u16b(ref d, 4);
+    base >= 20 and base < 400 and bytes.u32b(ref d, 6) == 393216 and cuantas(ref d) > 0
+}
+
+/// Cuántas canciones trae.
+pub fn cuantas(d: ref List[U8]) -> U64 {
+    let n: U64 = bytes.u16b(ref d, 14);
+    if n > 64 { 0 } else { n }
+}
+
+/// El título y el autor, seguidos de un cero cada uno.
+fn letrero(d: ref List[U8], cual: U64) -> Text effects { alloc } {
+    let mut i: U64 = 20;
+    for _k in 0..cual { while i < d.len() and i < 400 and d[i] != 0 { i += 1; } i += 1; }
+    let mut n: U64 = 0;
+    while n < 64 and i + n < d.len() and d[i + n] != 0 { n += 1; }
+    bytes.texto(ref d, i, n)
+}
+
+/// El título de la canción.
+pub fn titulo(d: ref List[U8]) -> Text effects { alloc } { letrero(ref d, 0) }
+
+/// Su autor.
+pub fn autor(d: ref List[U8]) -> Text effects { alloc } { letrero(ref d, 1) }
+
+/// Añade los bytes de un texto en hexadecimal.
+fn hexa(r: mut List[U8], t: ref Text) effects { alloc } {
+    let mut alto: U8 = 0;
+    let mut medio = false;
+    for b in t.bytes() {
+        let k: U8 = if b >= 97 { b - 87 } else { b - 48 };
+        if medio { r.push(alto * 16 + k); } else { alto = k; }
+        medio = not medio;
+    }
+}
+
+/// Los arpegios del programa: primero los de la segunda lista. 143 vuelve al principio y 142 se queda en el último.
+fn arpegios() -> List[U8] effects { alloc } {
+    let mut r: List[U8] = [];
+    hexa(mut r, ref "010c0c00ff01f4f4f4ff010cf400ff00000005070000050c00000511000005160000051b0000052001303030ff01131313ff012e2e2eff01161616ff01141414ff00b3fcb3fc0000000000");
+    hexa(mut r, ref "00fffefdfcfbfaf9f88e00d5d5e1e1d6d6e2e2d7d7e3e3d8d8e4e4d9d9e5e5dadae6e6dbdbe7e7dcdce8e8dddde9e9dedeeaeadfdfebebe0e0ecece1e1edede2e2eeeee3e3efefe4e4f0f0");
+    hexa(mut r, ref "e5e5f1f1e6e6f2f2e7e7f3f3e8e8f4f4e9e9f5f5eaeaf6f6ebebf7f7ececf8f8ededf9f9eeeefafaefeffbfbf0f0fcfcf1f1fdfdf2f2fefef3f3fffff4f40000f5f50101f6f60202f7f703");
+    hexa(mut r, ref "03f8f80404f9f90505fafa0606fbfb0707fcfc0808fdfd0909fefe0a0affff0b0b00000c0c01010d0d02020e0e03030f0f0404101005051111060612120707131308081414090915150a0a");
+    hexa(mut r, ref "16160b0b17170c0c18180d0d19190e0e1a1a0f0f1b1b10101c1c11111d1d12121e1e13131f1f1414202015152121161622221717232318182424191925251a1a26261b1b27271c1c28281d");
+    hexa(mut r, ref "1d29291e1e2a2a1f1f2b2b20202c2c21212d2d22222e2e23232f2f24243030252531312626323227278f00fc00f9008f00fb00f7008f00fd00f8008f00fd00f9008f00fb00f8008f00fc00");
+    hexa(mut r, ref "f7008f0000fcf78f0000fdf98f0000fcf78f00000cf48f00feff008e0000fffefd8e0000fcf8f4f0ece8e48e000003070c8f000005090c8f0000fc03088f000005090c8f0000070c078f00");
+    hexa(mut r, ref "fc00f9008f00fc00f9008f00fd00f9008f00fd00f8008f00fb00f9008f00fb00f8008f00fa00f7008f00fc00f7008f00fb00f8008f00fd00fa008f0100188f0100188f0100078f010c048f");
+    hexa(mut r, ref "0109058f0108058f0100008f00000000008e0100048f0cffff000100038fff000100078f0cff0100058f0cff0000000c8f0000070c108f000003070c8f00000c000c8f0000000c8f000004");
+    hexa(mut r, ref "8f0000038f0000038f00f4f2eceeece7e4e08e010000000c8f0100018f0100028f0100038f0100048f0100058f0100068f0100078f0100088f0100098f01000b8f01000c8f0100008f0100");
+    hexa(mut r, ref "0a8f01000d8f01000e8f01000f8f0100ff8f0100fe8f0100fd8f0100fc8f0100fb8f0100fa8f0100f98f0100f88f0100f78f0100f68f0100f58f0100f48f0100f38f0100f28f0100f18f01");
+    hexa(mut r, ref "00f08f01000c000d000e000f0010001100120013001400150016001700180019001a001b001c001d001e001f0020002100220023002400250026002700280029002a002b00280029002a00");
+    hexa(mut r, ref "2b002c002d002e002f00308e0100f400f300f200f100f000ef00ee00ed00ec00eb00ea00e900e800e700e600e500e400e300e200e100e000df00de00dd00dc00db00da00d900d800d700d6");
+    hexa(mut r, ref "00d500d400d300d200d100d08e01000c000c000cff0bfe0afd09fc08fb07fa06f905f804f703f602f501f400f3fff2fef1fdf0fceffbeefaedf9ecf8ebf7eaf6e9f5e8f4e7f3e6f2e5f1e4");
+    hexa(mut r, ref "f0e3efe2eee1ede0ecdfebdeeadde9dce8dbe7dae68e0100000000000000000000000000000000ff0bfe0afd09fc08fb07fa06f905f804f703f602f501f400f3fff2fef1fdf0fceffbeefa");
+    hexa(mut r, ref "edf9ecf8ebf7eaf6e9f5e8f4e7f3e6f2e5f1e4f0e3efe2eee1ede0ecdfebdeeadde9dce8dbe7dae68e01000000000000000000000000000000000000000000000000ff0bfe0afd09fc08fb");
+    hexa(mut r, ref "07fa06f905f804f703f602f501f400f3fff2fef1fdf0fceffbeefaedf9ecf8ebf7eaf6e9f5e8f4e7f3e6f2e5f1e4f0e3efe2eee1ede0ecdfebdeeadde9dce8dbe7dae68e01000000000000");
+    hexa(mut r, ref "0000000000000c000d000e000f0010001100120013001400150016001700180019001a001b001c001d001e001f0020002100220023002400250026002700280029002a002b00280029002a");
+    hexa(mut r, ref "002b002c002d002e002f00308e010000000c8f0000001818008f010000000000000000000000000000000000000000000000ff0bfe0afd09fc08fb07fa06f905f804f703f602f501f400f3");
+    hexa(mut r, ref "fff2fef1fdf0fceffbeefaedf9ecf8ebf7eaf6e9f5e8f4e7f3e6f2e5f1e4f0e3efe2eee1ede0ecdfebdeeadde9dce8dbe7dae68e000102030405060708090a0b0c0d0e0f10111213141516");
+    hexa(mut r, ref "1718191a1b1c1d1e1f202122232425262728292a2b2c2d2e2f303132333435363738393a3b3c3d3e8f");
+    r
+}
+
+fn nueva(mascara: U32, lista: U64, macro_fijo: U64) -> Voz {
+    Voz {
+        mascara: mascara, lista: lista, sitio: 0, en: 0, cuenta: 1, dura: 32, ligada: false, nota: 0, sube: 0, vol: 0, tono: 0,
+        turno: false, alterna: false, resbala: false, lleva: 0, salto: 0, corrido: 0, corre: 0, espera: 0,
+        env: false, env_ini: 0, env_en: 0, env_tarda: 0, env_cuenta: 0, env_vol: 0,
+        vibra: 0, honda: 1, vibra_paso: 1, vibra_pos: 0, vibra_tarda: 0, vibra_cuenta: 0, vibrando: false,
+        arp: macro_fijo, arp_en: macro_fijo, arp_tarda: 0, arp_cuenta: 0, otro: 11, otro_en: 11, otro_tarda: 0, otro_cuenta: 0, otro_fijo: false,
+        rasgos: 0, sopla: false, ruido: 0, barre: false, barrido: 48, apaga: false, apaga_tarda: 0, apaga_cuenta: 0,
+        golpea: false, golpe: 0, golpe_en: 0, vueltas: 0,
+        corre_reloj: false, ciclos: 0.0, queda: 0.0, alto: false, fuerza: 0,
+    }
+}
+
+/// Prepara la canción `cual`, desde 0.
+pub fn monta(d: ref List[U8], cual: U64, salida: U32) -> Option[Mmmo] effects { alloc } {
+    if not es(ref d) { return None; }
+    let base: U64 = bytes.u16b(ref d, 4);
+    let c = if cual < cuantas(ref d) { cual } else { 0 };
+    let trio = sitio(ref d, base, sitio(ref d, base, 24) - base + c * 4);
+    if trio >= d.len() { return None; }
+    let donde: List[U64] = [
+        613, 619, 627, 633, 639, 645, 651, 657, 663, 669, 673, 677, 681, 685, 479, 485, 745, 701, 705, 709, 713, 717,
+        721, 725, 729, 733, 749, 737, 741, 753, 757, 761, 745, 765, 769, 773, 777, 781, 785, 789, 793, 797, 813, 801,
+        805, 817, 821, 825, 829, 913, 989, 1073, 1167, 585, 589, 593, 597, 601, 605, 609, 1269, 1364, 525, 531, 537,
+        543, 549, 555, 561, 567, 573, 579, 495, 501, 507, 513, 519, 1370, 1377, 1478, 474, 418, 424, 430, 436, 442,
+        448, 454, 459, 464, 469, 86, 71,
+    ];
+    let tonos: List[I32] = [
+        3822, 3607, 3405, 3214, 3033, 2863, 2702, 2551, 2407, 2272, 2145, 2024, 1911, 1803, 1702, 1607, 1516, 1431,
+        1351, 1275, 1203, 1136, 1072, 1012, 955, 901, 851, 803, 758, 715, 675, 637, 601, 568, 536, 506, 477, 450, 425,
+        401, 379, 357, 337, 318, 300, 284, 268, 253, 238, 225, 212, 200, 189, 178, 168, 159, 150, 142, 134, 126, 119,
+        112, 106, 100, 94, 89, 84, 79, 75, 71, 67, 63, 59, 56, 53, 50, 47, 44, 42, 39, 37, 35, 33, 31, 29, 28, 26, 25,
+        23, 22, 21, 19, 18, 17, 16, 15,
+    ];
+    let mut voces: List[Voz] = [];
+    for k in 0..3 {
+        let mut mascara: U32 = 9;
+        mascara = mascara << k;
+        let mut v = nueva(mascara, sitio(ref d, base, trio - base + k * 4), donde[0]);
+        let salta = bytes.u8(ref d, v.lista) == 128;
+        if salta { v.sube = bytes.u8(ref d, v.lista + 1); }
+        v.sitio = if salta { 3 } else { 1 };
+        voces.push(v);
+    }
+    // El programa arranca con lo que las voces tenían cuando se guardó, y alguna canción cuenta con ello.
+    voces[0].nota = 46;
+    voces[1].nota = 64;
+    voces[1].dura = 2;
+    voces[1].vibra_tarda = 1;
+    voces[1].sopla = true;
+    voces[1].rasgos = 4;
+    voces[2].nota = 28;
+    voces[2].honda = 3;
+    voces[2].vibra_pos = 2;
+    voces[2].vibra_tarda = 6;
+    voces[1].ruido = 25;
+    voces[2].ruido = 25;
+    let mut cuartos: List[F32] = [];
+    for _k in 0..8 { cuartos.push(0.0); }
+    let mut x = Mmmo {
+        d: d.copy(), base: base, dibujos: sitio(ref d, base, 20) - base, instrumentos: sitio(ref d, base, 16) - base,
+        macros: arpegios(), donde: donde, tonos: tonos, ay: ay.nuevo(2005312.0, salida * 4, true, 0), voces: voces,
+        prisa: bytes.u8(ref d, base + 1008 + c), compas: 1, trans: 244,
+        ruido: 47, ruido_sale: 47, cerrado: 42, mezcla: 63, pasos: 0, salida: salida.to_f64(), falta: 0.0, cuartos: cuartos, parada: false, acabada: false,
+    };
+    for k in 0..3 {
+        let n: U64 = bytes.u8(ref x.d, x.voces[k].lista + x.voces[k].sitio - 1);
+        x.voces[k].en = sitio(ref x.d, x.base, x.dibujos + n * 4);
+    }
+    Some(x)
+}
+
+fn b(d: ref List[U8], i: U64) -> I32 { if i < d.len() { d[i] } else { 0 } }
+
+/// Con qué signo queda un byte.
+fn signo(q: I32) -> I32 { if q > 127 { q - 256 } else { q } }
+
+/// El siguiente byte del dibujo.
+fn coge(x: mut Mmmo, c: U64) -> I32 requires c < 3 "hay tres voces" {
+    let q = b(ref x.d, x.voces[c].en);
+    x.voces[c].en += 1;
+    q
+}
+
+/// Abre el tono, el ruido o los dos de una voz, y cierra lo demás suyo.
+fn abre(x: mut Mmmo, c: U64, abierto: U32) requires c < 3 "hay tres voces" {
+    let m = x.voces[c].mascara;
+    x.cerrado = (x.cerrado & (63 ^ m)) | (m & (63 ^ abierto));
+}
+
+/// Pasa al dibujo siguiente de la lista.
+fn sigue_lista(x: mut Mmmo, c: U64) requires c < 3 "hay tres voces" {
+    let mut quedan = 64;
+    while quedan > 0 {
+        quedan -= 1;
+        let i = x.voces[c].lista + x.voces[c].sitio;
+        x.voces[c].sitio += 1;
+        let q = b(ref x.d, i);
+        let mut dibujo = q;
+        let mut hay = true;
+        if q == 128 or q == 254 or q == 253 {
+            if q == 128 { x.voces[c].sube = b(ref x.d, i + 1); }
+            if q == 254 { x.parada = true; return (); }
+            x.voces[c].sitio += 1;
+            hay = false;
+        }
+        if q == 255 {
+            x.voces[c].vueltas += 1;
+            let p = x.voces[c].lista;
+            dibujo = b(ref x.d, p);
+            x.voces[c].sitio = 1;
+            if dibujo == 128 { x.voces[c].sube = b(ref x.d, p + 1); dibujo = b(ref x.d, p + 2); x.voces[c].sitio = 3; }
+        }
+        if hay {
+            let n: U64 = dibujo;
+            x.voces[c].en = sitio(ref x.d, x.base, x.dibujos + n * 4);
+            return ();
+        }
+    }
+    x.parada = true;
+}
+
+/// Pone el arpegio `q` de un instrumento.
+fn pon_arpegio(x: mut Mmmo, c: U64, q: I32) requires c < 3 "hay tres voces" {
+    let mut k: U64 = q;
+    if k >= 128 {
+        let fijo = k >= 144;
+        let sitios: Array[U64, 11] = [1, 6, 11, 11, 11, 41, 46, 51, 56, 61, 66];
+        let n = k & 15;
+        let p = if fijo { if n < 6 { sitios[5 + n] } else { 41 } } else { if n < 5 { sitios[n] } else { 11 } };
+        x.voces[c].otro_fijo = fijo;
+        x.voces[c].otro = p;
+        x.voces[c].otro_en = p;
+        x.voces[c].otro_tarda = b(ref x.macros, p - 1);
+        x.voces[c].otro_cuenta = x.voces[c].otro_tarda;
+        k = 0;
+    }
+    let p = if k < x.donde.len() { x.donde[k] } else { x.donde[0] };
+    x.voces[c].arp = p;
+    x.voces[c].arp_en = p;
+    x.voces[c].arp_tarda = b(ref x.macros, p - 1);
+    x.voces[c].arp_cuenta = x.voces[c].arp_tarda;
+}
+
+/// Los rasgos del instrumento que se vuelven a poner con cada nota: caída del tono, ruido alterno y golpes.
+fn rasgos(v: mut Voz) {
+    let r = v.rasgos;
+    if r & 1 != 0 { v.corrido = 0; v.resbala = true; v.corre = 72; v.espera = 1; }
+    if r & 2 != 0 { v.alterna = true; v.nota = 16; }
+    if r & 28 != 0 { v.golpea = true; }
+    if r & 4 != 0 { v.golpe = 0; }
+    if r & 8 != 0 { v.golpe = 7; }
+    if r & 16 != 0 { v.golpe = 18; }
+    if r & 28 != 0 { v.golpe_en = v.golpe; }
+}
+
+/// Pone un instrumento.
+fn instrumento(x: mut Mmmo, c: U64, n: U64) requires c < 3 "hay tres voces" {
+    let p = sitio(ref x.d, x.base, x.instrumentos + n * 4);
+    if p < 6 { return (); }
+    x.voces[c].env_ini = p;
+    x.voces[c].vibra_cuenta = b(ref x.d, p - 2);
+    x.voces[c].vibra_tarda = b(ref x.d, p - 2);
+    x.voces[c].vibra_pos = b(ref x.d, p - 3);
+    x.voces[c].honda = b(ref x.d, p - 3);
+    x.voces[c].vibra_paso = b(ref x.d, p - 4);
+    x.voces[c].env_tarda = b(ref x.d, p - 1);
+    let r: U32 = b(ref x.d, p - 6);
+    x.voces[c].rasgos = r;
+    let q = b(ref x.d, p - 5);
+    pon_arpegio(mut x, c, q);
+    rasgos(mut x.voces[c]);
+}
+
+/// Acaba de leer: la voz espera a la nota siguiente.
+fn cierra(v: mut Voz) {
+    v.cuenta = v.dura;
+    v.vibra_cuenta = v.vibra_tarda;
+    if not v.ligada { v.vibrando = false; }
+    rasgos(mut v);
+    v.arp_cuenta = v.arp_tarda;
+    v.apaga_cuenta = v.apaga_tarda;
+    v.barrido = 48;
+    if not v.ligada { v.arp_en = v.arp; }
+}
+
+/// Empieza una nota.
+fn ataca(x: mut Mmmo, c: U64) requires c < 3 "hay tres voces" {
+    x.voces[c].ruido = x.ruido;
+    abre(mut x, c, 7);
+    x.voces[c].sopla = false;
+    if not x.voces[c].ligada {
+        x.voces[c].otro_en = x.voces[c].otro;
+        x.voces[c].otro_cuenta = x.voces[c].otro_tarda;
+        x.voces[c].env_en = x.voces[c].env_ini;
+    }
+    let q = b(ref x.d, x.voces[c].env_en);
+    x.voces[c].env_vol = q;
+    x.voces[c].vol = q;
+    x.voces[c].env_cuenta = x.voces[c].env_tarda;
+    x.voces[c].env = true;
+    cierra(mut x.voces[c]);
+}
+
+/// Una orden del dibujo. Devuelve si la voz ya ha acabado de leer.
+fn ordena(x: mut Mmmo, c: U64, q: I32) -> Bool requires c < 3 "hay tres voces" {
+    if q == 128 {
+        if not x.voces[c].ligada { x.voces[c].vol = 0; x.voces[c].apaga = false; }
+        cierra(mut x.voces[c]);
+        return true;
+    }
+    if q == 129 { x.voces[c].vibra = 0; }
+    if q == 130 { x.voces[c].vibra = 64; x.ruido = 25; }
+    if q == 131 { x.voces[c].vibra = 192; }
+    if q == 132 {
+        x.voces[c].corrido = 0;
+        x.voces[c].resbala = true;
+        let a = coge(mut x, c);
+        x.voces[c].corre = a;
+        let e = coge(mut x, c);
+        x.voces[c].espera = e;
+    }
+    if q == 133 or q == 134 {
+        // La subida se queda puesta aunque después venga una bajada.
+        if q == 134 or x.voces[c].lleva == 0 { x.voces[c].lleva = if q == 134 { 2 } else { 1 }; }
+        let a = coge(mut x, c);
+        x.voces[c].salto = a;
+    }
+    if q == 135 { sigue_lista(mut x, c); }
+    if q == 136 { x.voces[c].en += 3; }
+    if q == 137 { let a = coge(mut x, c); x.trans = a; }
+    if q == 138 { abre(mut x, c, 7); x.voces[c].sopla = false; }
+    if q == 139 or q == 143 { abre(mut x, c, 56); x.voces[c].sopla = true; }
+    if q == 140 { abre(mut x, c, 63); x.voces[c].sopla = true; }
+    if q == 141 { x.voces[c].alterna = true; }
+    if q == 142 { x.voces[c].ligada = true; }
+    if q == 143 { x.voces[c].barre = true; x.voces[c].barrido = 64; }
+    if q == 144 {
+        x.voces[c].apaga = true;
+        let a = coge(mut x, c);
+        x.voces[c].apaga_tarda = a;
+        x.voces[c].apaga_cuenta = a;
+        cierra(mut x.voces[c]);
+        return true;
+    }
+    false
+}
+
+/// Lee lo que toca en una voz.
+fn lee(x: mut Mmmo, c: U64) requires c < 3 "hay tres voces" {
+    x.voces[c].cuenta = (x.voces[c].cuenta - 1) & 255;
+    if x.voces[c].cuenta != 0 {
+        let s = x.voces[c].salto;
+        if x.voces[c].lleva == 1 { x.voces[c].nota = (x.voces[c].nota - s) & 255; }
+        if x.voces[c].lleva == 2 { x.voces[c].nota = (x.voces[c].nota + s) & 255; }
+        return ();
+    }
+    x.voces[c].ligada = false;
+    x.voces[c].turno = false;
+    x.voces[c].alterna = false;
+    x.voces[c].resbala = false;
+    x.voces[c].lleva = 0;
+    x.voces[c].env = false;
+    let mut quedan = 1000;
+    while quedan > 0 {
+        quedan -= 1;
+        if x.parada { return (); }
+        let q = coge(mut x, c);
+        if q < 128 {
+            x.voces[c].apaga = false;
+            x.voces[c].nota = q;
+            if x.voces[c].sopla { x.ruido = q; }
+            ataca(mut x, c);
+            return ();
+        }
+        if q < 184 { if ordena(mut x, c, q) { return (); } }
+        if q >= 184 and q < 192 { x.prisa = q - 183; }
+        if q >= 192 and q < 224 {
+            let n: U64 = q - 192;
+            instrumento(mut x, c, n);
+            if x.voces[c].rasgos & 2 != 0 { x.voces[c].en += 1; x.voces[c].nota = 16; ataca(mut x, c); return (); }
+        }
+        if q >= 224 { x.voces[c].dura = q - 223; }
+    }
+    x.parada = true;
+}
+
+/// Un golpe: una lista de tono, ruido o los dos, con la altura del ruido.
+fn golpea(x: mut Mmmo, c: U64) requires c < 3 "hay tres voces" {
+    let golpes: Array[I32, 36] = [
+        1, 47, 1, 47, 3, 47, 255, 1, 47, 1, 47, 1, 32, 1, 40, 1, 47, 255, 1, 47, 2, 47, 2, 47, 2, 47, 3, 47, 3, 47, 3, 47, 3, 47, 255, 0,
+    ];
+    x.voces[c].golpe_en += 2;
+    let i = x.voces[c].golpe_en;
+    if i >= 35 { x.voces[c].golpea = false; return (); }
+    let q = golpes[i];
+    if q == 255 { x.voces[c].golpea = false; }
+    if q == 1 { abre(mut x, c, 56); x.voces[c].sopla = true; x.ruido = golpes[i + 1]; }
+    if q == 2 { abre(mut x, c, 63); x.voces[c].sopla = true; x.ruido = golpes[i + 1]; }
+    if q == 3 { abre(mut x, c, 7); x.voces[c].sopla = false; x.ruido = x.voces[c].ruido; }
+}
+
+/// La nota que sale, con sus arpegios. Da la posición en la tabla de tonos.
+fn afina(x: mut Mmmo, c: U64) -> I32 requires c < 3 "hay tres voces" {
+    let mut n = x.voces[c].nota + x.trans + x.voces[c].sube;
+    x.voces[c].arp_cuenta -= 1;
+    if x.voces[c].arp_cuenta < 0 {
+        x.voces[c].arp_cuenta = x.voces[c].arp_tarda;
+        let mut p = x.voces[c].arp_en;
+        let mut q = b(ref x.macros, p);
+        if q == 143 { p = x.voces[c].arp; q = b(ref x.macros, p); }
+        if q == 142 and p > 0 { p -= 1; q = b(ref x.macros, p); }
+        x.voces[c].arp_en = p + 1;
+        n += q;
+    }
+    let r = x.voces[c].rasgos;
+    if r & 64 != 0 and x.pasos & 2 != 0 { n += 12; }
+    if r & 128 != 0 {
+        let p = x.voces[c].otro_en;
+        x.voces[c].otro_cuenta = (x.voces[c].otro_cuenta - 1) & 255;
+        let toca = x.voces[c].otro_cuenta == 0;
+        let mas = b(ref x.macros, p + 1) != 255;
+        if x.voces[c].otro_fijo {
+            n = b(ref x.macros, p);
+            if toca and mas { x.voces[c].otro_en = p + 1; }
+        } else {
+            if toca {
+                x.voces[c].otro_cuenta = x.voces[c].otro_tarda;
+                if mas { n += b(ref x.macros, p); x.voces[c].otro_en = p + 1; }
+            }
+        }
+    }
+    if r & 32 != 0 and x.voces[c].nota != 1 { x.voces[c].nota = (x.voces[c].nota - 1) & 255; n -= 1; }
+    n & 127
+}
+
+/// Lo que el trémolo mueve el tono de la nota `n`.
+fn tiembla(v: mut Voz, n: I32) -> I32 {
+    if v.vibra & 64 == 0 { return 0; }
+    if not v.vibrando {
+        v.vibra_cuenta -= 1;
+        if v.vibra_cuenta >= 0 { return 0; }
+        v.vibra_cuenta = 255;
+        v.vibrando = true;
+    }
+    let tope = (v.honda * 2) & 255;
+    if v.vibra & 128 == 0 or not v.turno {
+        let mut p = v.vibra_pos;
+        if v.vibra & 32 != 0 {
+            p = (p + v.vibra_paso) & 255;
+            if p >= tope { v.vibra = v.vibra & 223; p = tope; }
+        } else {
+            p -= v.vibra_paso;
+            if p < 0 { v.vibra = v.vibra | 32; p = 0; }
+        }
+        v.vibra_pos = p;
+    }
+    let mut mueve = v.vibra_pos - tope / 2;
+    let mut alto = n * 2;
+    while alto < 96 { mueve *= 2; alto += 24; }
+    mueve
+}
+
+/// Lo que hace una voz en un paso.
+fn mueve(x: mut Mmmo, c: U64) requires c < 3 "hay tres voces" {
+    if x.voces[c].golpea { golpea(mut x, c); }
+    if x.voces[c].env {
+        x.voces[c].env_cuenta -= 1;
+        if x.voces[c].env_cuenta < 0 {
+            x.voces[c].env_cuenta = x.voces[c].env_tarda;
+            let q = b(ref x.d, x.voces[c].env_en + 1);
+            if q != 255 { x.voces[c].env_en += 1; x.voces[c].env_vol = q; }
+        }
+        x.voces[c].vol = x.voces[c].env_vol;
+    }
+    let n = afina(mut x, c);
+    let k: U64 = n;
+    let mut tono = if k < x.tonos.len() { x.tonos[k] } else { 0 };
+    tono += tiembla(mut x.voces[c], n);
+    x.voces[c].turno = not x.voces[c].turno;
+    if x.voces[c].resbala {
+        if x.voces[c].espera == 1 {
+            x.voces[c].corrido = (x.voces[c].corrido + signo(x.voces[c].corre)) & 65535;
+            tono += x.voces[c].corrido;
+        } else { x.voces[c].espera = (x.voces[c].espera - 1) & 255; }
+    }
+    let mut cierra_voz = x.cerrado;
+    if x.voces[c].turno and x.voces[c].alterna { x.ruido_sale = x.ruido ^ 8; cierra_voz = 7; }
+    if x.voces[c].barre {
+        x.voces[c].barrido += 2;
+        if x.voces[c].barrido >= 64 { x.voces[c].barre = false; }
+        x.ruido = x.voces[c].barrido;
+    }
+    let m = x.voces[c].mascara;
+    x.mezcla = (x.mezcla & (255 ^ m)) | (cierra_voz & m);
+    if x.voces[c].apaga {
+        x.voces[c].apaga_cuenta -= 1;
+        if x.voces[c].apaga_cuenta < 0 {
+            x.voces[c].apaga_cuenta = x.voces[c].apaga_tarda;
+            if x.voces[c].vol == 0 { x.voces[c].apaga = false; } else { x.voces[c].vol -= 1; }
+        }
+    }
+    x.voces[c].tono = tono & 65535;
+}
+
+/// Pone el reloj de una voz a la velocidad de su tono, o lo para.
+fn pon_reloj(v: mut Voz) {
+    let p = v.tono & 4095;
+    v.fuerza = v.vol & 31;
+    if p <= 16 { v.corre_reloj = false; return (); }
+    let topes: Array[I32, 7] = [104, 261, 418, 1306, 1672, 2613, 3823];
+    let partes: Array[I32, 8] = [4, 10, 16, 50, 64, 100, 200, 200];
+    let mut k: U64 = 0;
+    while k < 7 and p >= topes[k] { k += 1; }
+    let n = ((160822 / partes[k] * p + 8192) >> 14) & 255;
+    v.ciclos = (if n == 0 { 256 } else { n }).to_f64() * partes[k].to_f64();
+}
+
+/// Uno de los 50 pasos por segundo.
+fn paso(x: mut Mmmo) {
+    x.falta += x.salida / 50.0;
+    x.pasos = (x.pasos + 1) & 3;
+    if x.parada {
+        x.acabada = true;
+        for c in 0..3 { x.voces[c].corre_reloj = false; ay.escribe(mut x.ay, 8 + c, 0); }
+        return ();
+    }
+    x.ruido_sale = x.ruido;
+    x.compas = (x.compas - 1) & 255;
+    if x.compas == 0 {
+        for c in 0..3 { lee(mut x, c); }
+        x.compas = x.prisa;
+    }
+    for c in 0..3 {
+        mueve(mut x, c);
+        ay.escribe(mut x.ay, c * 2, x.voces[c].tono & 255);
+        ay.escribe(mut x.ay, c * 2 + 1, (x.voces[c].tono >> 8) & 15);
+    }
+    ay.escribe(mut x.ay, 6, x.ruido_sale & 31);
+    ay.escribe(mut x.ay, 7, x.mezcla & 63);
+    for c in 0..3 {
+        let iba = x.voces[c].corre_reloj;
+        let suyo: U32 = 8;
+        if x.mezcla & (suyo << c) == 0 {
+            // Con ruido, el volumen va derecho al chip, un punto más bajo.
+            x.voces[c].corre_reloj = false;
+            let q = x.voces[c].vol - 1;
+            ay.escribe(mut x.ay, 8 + c, if q < 0 { 0 } else { q & 31 });
+        } else {
+            x.voces[c].corre_reloj = true;
+            pon_reloj(mut x.voces[c]);
+            if x.voces[c].corre_reloj and not iba { x.voces[c].queda = x.voces[c].ciclos * x.salida * 4.0 / 2457600.0; }
+        }
+    }
+    if x.voces[0].vueltas > 0 and x.voces[1].vueltas > 0 and x.voces[2].vueltas > 0 { x.acabada = true; }
+}
+
+/// Un cuarto de instante de los relojes, que suben y bajan el volumen.
+fn relojes(x: mut Mmmo) {
+    for c in 0..3 {
+        if x.voces[c].corre_reloj {
+            x.voces[c].queda -= 1.0;
+            while x.voces[c].queda <= 0.0 {
+                x.voces[c].queda += x.voces[c].ciclos * x.salida * 4.0 / 2457600.0;
+                x.voces[c].alto = not x.voces[c].alto;
+                ay.escribe(mut x.ay, 8 + c, if x.voces[c].alto { x.voces[c].fuerza } else { 0 });
+            }
+        }
+    }
+}
+
+/// Suma `n` instantes de música a `sale`.
+pub fn rellena(x: mut Mmmo, sale: mut List[F32], n: U64) requires sale.len() >= n * 2 "dos números por instante" {
+    for i in 0..n {
+        while x.falta < 1.0 { paso(mut x); }
+        x.falta -= 1.0;
+        for k in 0..8 { x.cuartos[k] = 0.0; }
+        for k in 0..4 { relojes(mut x); ay.suena(mut x.ay, mut x.cuartos, k, 1, 3000.0); }
+        for k in 0..8 { sale[i * 2 + (k & 1)] += x.cuartos[k]; }
+    }
+}
+
+/// Lo último que sonó en un canal, de 0 a 1.
+pub fn ve(x: ref Mmmo, i: U64) -> F32 { if i < 3 { x.ay.ve[i] } else { 0.0 } }
+
+/// Los instantes que dura, o `tope` si no acaba antes. La deja en su final.
+pub fn dura(x: mut Mmmo, tope: U64) -> U64 {
+    let mut n = 0.0;
+    while not x.acabada and n < tope.to_f64() { x.falta = 0.0; paso(mut x); n += x.falta; }
+    n.to_i64()
+}
