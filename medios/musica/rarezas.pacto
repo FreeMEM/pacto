@@ -1,0 +1,305 @@
+module medios.musica.rarezas level 1
+
+use medios.bytes
+use medios.musica.modulo
+use medios.musica.modulo.{Modulo}
+use medios.musica.pecera
+
+// Formatos de PC que usó muy poca gente: el CBA de Chuck Biscuits, el XMF de Astroidea (el de los juegos Imperium Galactica) y el C67
+// de Composer 670, que junta cuatro voces de muestras con las nueve del chip AdLib. La forma de los ficheros es la que describe
+// libopenmpt.
+
+/// Cada valor va escrito como lo que cambia desde el anterior.
+fn acumula(datos: mut List[I16]) {
+    let mut va: I32 = 0;
+    for i in 0..datos.len() { let x: I32 = datos[i]; va = (((va + x) & 65535) ^ 32768) - 32768; datos[i] = va; }
+}
+
+/// ¿Es un CBA?
+pub fn es_cba(d: ref List[U8]) -> Bool effects { alloc } {
+    let n = bytes.u8(ref d, 39);
+    bytes.pone(ref d, 0, ref "CBA") and bytes.u8(ref d, 3) == 249 and bytes.u8(ref d, 36) == 26 and n > 0 and n <= 32 and bytes.u8(ref d, 43) > 0 and bytes.u8(ref d, 44) >= 32
+}
+
+/// Lee un CBA.
+pub fn leer_cba(d: ref List[U8]) -> Option[Modulo] effects { alloc } {
+    let canales: U64 = bytes.u8(ref d, 39);
+    let np: U64 = bytes.u8(ref d, 40) + 1;
+    let ns: U64 = bytes.u8(ref d, 42);
+    let mut m = pecera.comun(ref "CBA", bytes.texto(ref d, 4, 32), canales, true);
+    m.es_s3m = true;
+    m.velocidad = bytes.u8(ref d, 43);
+    m.tempo = bytes.u8(ref d, 44);
+    for c in 0..canales { let x: I32 = bytes.u8(ref d, 45 + c); m.pan[c] = if x < 128 { x * 2 } else { 256 }; }
+    for i in 0..bytes.u8(ref d, 41) { let o: U32 = bytes.u8(ref d, 77 + i); m.ordenes.push(if o < np { o } else { if o == 254 { 65534 } else { 65535 } }); }
+    let mut p = 332 + ns * 48;
+    for k in 0..np {
+        let _k = k;
+        let base = modulo.patron(mut m, 64);
+        for i in 0..64 * canales {
+            let z = base + i * 5;
+            m.celdas[z + 1] = bytes.u8(ref d, p);
+            let nota = bytes.u8(ref d, p + 1);
+            if nota == 255 { m.celdas[z] = 254; }
+            if nota > 0 and nota <= 96 { m.celdas[z] = nota + 12; }
+            let v = bytes.u8(ref d, p + 2);
+            m.celdas[z + 2] = if v > 65 { 65 } else { v };
+            pecera.pon(mut m, z, de_cba(bytes.u8(ref d, p + 3), bytes.u8(ref d, p + 4)));
+            p += 5;
+        }
+    }
+    for i in 0..ns {
+        let q = 332 + i * 48;
+        let v: I32 = bytes.u8(ref d, q + 33);
+        let mut mu = modulo.muestra(bytes.texto(ref d, q, 32), if v > 64 { 64 } else { v });
+        mu.velocidad = bytes.u16(ref d, q + 34);
+        let n: U64 = bytes.u32(ref d, q + 36);
+        let bi: U64 = bytes.u32(ref d, q + 40);
+        let bf: U64 = bytes.u32(ref d, q + 44);
+        let mut datos = modulo.de_8(ref d, p, n, true);
+        acumula(mut datos);
+        modulo.anade(mut m, mu, ref datos, bi, if bytes.u8(ref d, q + 32) & 8 != 0 and bf > bi { bf - bi } else { 0 }, false);
+        p += n;
+    }
+    m.texto = m.texto + bytes.texto(ref d, p, bytes.u16(ref d, 37));
+    Some(m)
+}
+
+/// Los de un MOD, con uno de más, y los E1x a EFx con número propio.
+fn de_cba(e: U32, x: U32) -> U32 {
+    if e == 24 { return 4352 + x; }
+    if e >= 1 and e <= 14 { return pecera.a_letra(e - 1, x); }
+    if e >= 16 and e <= 30 { return pecera.a_letra(14, ((e - 15) << 4) + (if x > 15 { 15 } else { x })); }
+    if e == 31 { return 256 + x; }
+    if e == 32 { return 5120 + x; }
+    0
+}
+
+/// ¿Es un XMF de Astroidea? No lleva firma: hay que mirar que cuadren sus 256 muestras.
+pub fn es_xmf(d: ref List[U8]) -> Bool {
+    let tipo = bytes.u8(ref d, 0);
+    if tipo < 2 or tipo > 4 or d.len() < 4356 or bytes.u8(ref d, 4353) > 31 { return false; }
+    let mut hay = false;
+    for i in 0..256 {
+        let q = 1 + i * 16;
+        let bi = tres(ref d, q);
+        let bf = tres(ref d, q + 3);
+        let ini = tres(ref d, q + 6);
+        let fin = tres(ref d, q + 9);
+        let f = bytes.u8(ref d, q + 13);
+        let hz = bytes.u16(ref d, q + 14);
+        if f & 227 != 0 or f & 24 == 16 or ini > fin or bi > bf { return false; }
+        let n = fin - ini;
+        if n > 0 {
+            hay = true;
+            if tipo == 2 { if hz >= 32768 { return false; } } else { if hz < 100 { return false; } }
+        }
+        if f & 4 != 0 and n % 2 != 0 or f & 8 != 0 and bf == 0 or bi > n { return false; }
+        if bf != 0 and (bf >= n or bi >= bf) { return false; }
+    }
+    hay
+}
+
+fn tres(d: ref List[U8], q: U64) -> U64 {
+    let alto: U64 = bytes.u8(ref d, q + 2);
+    let bajo: U64 = bytes.u16(ref d, q);
+    alto * 65536 + bajo
+}
+
+/// Un volumen de 0 a 255 en la escala de 0 a 64.
+fn a_64(x: U32) -> U32 { (x + 2) / 4 }
+
+/// Un efecto de XMF, como los de un MOD.
+fn de_xmf(e: U32, x: U32, tipo: U8) -> U32 {
+    if e == 11 { return 2816 + (if x < 255 { x + 1 } else { x }); }
+    if e == 12 { return 3072 + (if tipo == 4 and x % 4 == 0 { x / 4 } else { a_64(x) }); }
+    if e == 15 and tipo != 4 and x == 32 { return 34 * 256; }
+    // El sitio, como un 8xx: así cabe en la columna del volumen y deja libre la del efecto.
+    if e == 16 { return 2048 + (x & 15) * 17; }
+    if e == 17 { return 3584 + 144 + (x & 15); }
+    if e > 17 { return 0; }
+    e * 256 + x
+}
+
+/// Lee un XMF.
+pub fn leer_xmf(d: ref List[U8]) -> Option[Modulo] effects { alloc } {
+    let tipo = bytes.u8(ref d, 0);
+    let canales: U64 = bytes.u8(ref d, 4353) + 1;
+    let np: U64 = bytes.u8(ref d, 4354) + 1;
+    let mut m = modulo.en_blanco(ref "XMF", "", canales);
+    // Cada muestra dice sus hercios: los periodos salen de la cuenta, no de la tabla de ProTracker.
+    m.exacto = 1;
+    if tipo == 3 { m.mezcla = 144; }
+    let mut fin = false;
+    for i in 0..256 {
+        let o: U32 = bytes.u8(ref d, 4097 + i);
+        if o >= np { fin = true; }
+        if not fin { m.ordenes.push(o); }
+    }
+    if m.ordenes.len() == 0 { return None; }
+    for c in 0..canales { let x: I32 = bytes.u8(ref d, 4355 + c) & 15; m.pan[c] = (x * 17 * 256 + 127) / 255; }
+    let mut p = 4355 + canales;
+    if p + np * canales * 384 > d.len() { return None; }
+    for k in 0..np { let _k = k; let _b = modulo.patron(mut m, 64); }
+    let mut sobran: List[U64] = [];
+    for c in 0..canales {
+        // Como en UltraTracker, antes del tipo 4 el deslizamiento hacia una nota sigue solo hasta que viene otra.
+        let mut va = false;
+        for k in 0..np {
+            for f in 0..64 {
+                let q = p + ((k * 64 + f) * canales + c) * 6;
+                let z = m.patrones[k].inicio + (f * canales + c) * 5;
+                let nota = d[q];
+                if nota > 0 and nota <= 77 { m.celdas[z] = nota + 24; }
+                m.celdas[z + 1] = d[q + 1];
+                let mut a = de_xmf(d[q + 2], d[q + 5], tipo);
+                let b = de_xmf(d[q + 3], d[q + 4], tipo);
+                let hacia = a >> 8 == 3 or b >> 8 == 3;
+                if nota > 0 or hacia { va = hacia and tipo < 4; }
+                let dos = modulo.junta(a, b);
+                let mut vol = dos.columna;
+                a = dos.efecto;
+                if dos.fuera > 0 { sobran.push(k); sobran.push(f); sobran.push(dos.fuera); }
+                if va and not hacia {
+                    if a == 0 { a = 3 * 256; } else { let v = modulo.columna(a); if vol == 0 and v > 0 { vol = v; a = 3 * 256; } }
+                }
+                m.celdas[z + 2] = vol & 255;
+                m.celdas[z + 3] = a >> 8;
+                m.celdas[z + 4] = a & 255;
+            }
+        }
+    }
+    modulo.coloca(mut m, ref sobran);
+    p += np * canales * 384;
+    let mut hay: U64 = 0;
+    for i in 0..256 { if tres(ref d, 10 + i * 16) > tres(ref d, 7 + i * 16) { hay = i + 1; } }
+    for i in 0..hay {
+        let q = 1 + i * 16;
+        let n = tres(ref d, q + 9) - tres(ref d, q + 6);
+        let f = bytes.u8(ref d, q + 13);
+        let v: I32 = a_64(bytes.u8(ref d, q + 12));
+        let mut mu = modulo.muestra("", v);
+        let hz: I32 = if tipo == 2 { 8363 } else { bytes.u16(ref d, q + 14) };
+        modulo.afina(mut mu, hz, 0);
+        let datos = if f & 4 != 0 { modulo.de_16(ref d, p, n / 2, false, true) } else { modulo.de_8(ref d, p, n, true) };
+        p += n;
+        let bi = tres(ref d, q) + 1;
+        let bf = tres(ref d, q + 3) + 1;
+        modulo.anade(mut m, mu, ref datos, bi, if f & 8 != 0 and bf > bi { bf - bi } else { 0 }, f & 16 != 0);
+    }
+    m.texto = "";
+    Some(m)
+}
+
+/// ¿Es un C67 de Composer 670? Tampoco lleva firma.
+pub fn es_c67(d: ref List[U8]) -> Bool {
+    let vel = bytes.u8(ref d, 0);
+    if vel < 1 or vel > 15 or d.len() < 2978 { return false; }
+    for i in 0..256 { let o = bytes.u8(ref d, 1698 + i); if o >= 128 and o != 255 { return false; } }
+    let mut suena = false;
+    for i in 0..32 {
+        let q = 418 + i * 16;
+        let n = bytes.u32(ref d, q + 4);
+        let bi = bytes.u32(ref d, q + 8);
+        let bf = bytes.u32(ref d, q + 12);
+        let o = 1346 + i * 11;
+        if bytes.u8(ref d, 14 + i * 13) != 0 or bytes.u8(ref d, 942 + i * 13) != 0 or bytes.u32(ref d, q) != 0 or n > 1048575 { return false; }
+        if bytes.u8(ref d, o) & 240 != 0 or bytes.u8(ref d, o + 5) & 252 != 0 or bytes.u8(ref d, o + 10) & 252 != 0 { return false; }
+        if n > 0 and bf < 1048575 and (bf > n or bi > bf) { return false; }
+        if n > 0 { suena = true; }
+        for j in 0..11 { if bytes.u8(ref d, o + j) != 0 { suena = true; } }
+    }
+    for i in 0..128 {
+        let en: U64 = bytes.u32(ref d, 1954 + i * 4);
+        let n: U64 = bytes.u32(ref d, 2466 + i * 4);
+        if en > 16777215 or n < 3 or n > 4096 or 2978 + en + n > d.len() { return false; }
+    }
+    suena
+}
+
+/// Lo que suena cada volumen de 0 a 15 en el chip, que cuenta de otra manera.
+fn vol_c67(v: U8, chip: Bool) -> U8 {
+    let t: Array[U8, 16] = [8, 16, 24, 32, 40, 44, 48, 52, 54, 56, 58, 60, 61, 62, 63, 64];
+    let x = v & 15;
+    if chip { t[x] + 1 } else { 5 + x * 4 }
+}
+
+/// Lee un C67: los cuatro primeros canales son de muestras, y los otros nueve, del chip.
+pub fn leer_c67(d: ref List[U8]) -> Option[Modulo] effects { alloc } {
+    let canales: U64 = 13;
+    let mut m = pecera.comun(ref "C67", "", canales, true);
+    m.es_s3m = true;
+    m.velocidad = bytes.u8(ref d, 0);
+    m.tempo = 143;
+    for c in 0..canales {
+        m.pan[c] = if c > 3 { 128 } else { if c % 2 == 1 { 192 } else { 64 } };
+        m.voz_opl.push(if c > 3 { c - 4 } else { 0 });
+    }
+    let mut fin = false;
+    for i in 0..256 { let o: U32 = bytes.u8(ref d, 1698 + i); if o == 255 { fin = true; } if not fin { m.ordenes.push(o); } }
+    if m.ordenes.len() == 0 { return None; }
+    let vuelve: U64 = bytes.u8(ref d, 1);
+    if vuelve < m.ordenes.len() { m.vuelta = vuelve; }
+    // Las muestras van detrás de los patrones, sin decir dónde: el último dice dónde acaban.
+    let mut p: U64 = 0;
+    for k in 0..128 {
+        let en: U64 = 2978 + bytes.u32(ref d, 1954 + k * 4);
+        let acaba = en + bytes.u32(ref d, 2466 + k * 4);
+        p = acaba;
+        patron_c67(mut m, ref d, en, acaba);
+    }
+    for i in 0..32 {
+        let q = 418 + i * 16;
+        let n: U64 = bytes.u32(ref d, q + 4);
+        let bi: U64 = bytes.u32(ref d, q + 8);
+        let bf: U64 = bytes.u32(ref d, q + 12);
+        let mut mu = modulo.muestra(bytes.texto(ref d, 2 + i * 13, 12), 64);
+        mu.velocidad = 8287;
+        let datos = modulo.de_8(ref d, p, n, false);
+        p += n;
+        modulo.anade(mut m, mu, ref datos, bi, if bf <= n and bf > bi { bf - bi } else { 0 }, false);
+        let nada: Array[U8, 12] = [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0];
+        m.adlib.push(nada);
+    }
+    let mut muda: List[I16] = [];
+    for i in 0..64 { let _i = i; muda.push(0); }
+    // El chip mezcla los dos osciladores por parejas; aquí van uno detrás de otro.
+    let sitio: Array[U64, 11] = [1, 6, 2, 7, 3, 8, 4, 9, 5, 10, 0];
+    for i in 0..32 {
+        let mut chip: Array[U8, 12] = [1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0];
+        for j in 0..11 { chip[j + 1] = bytes.u8(ref d, 1346 + i * 11 + sitio[j]); }
+        modulo.anade(mut m, modulo.muestra(bytes.texto(ref d, 930 + i * 13, 12), 64), ref muda, 0, 64, false);
+        m.adlib.push(chip);
+    }
+    Some(m)
+}
+
+fn patron_c67(m: mut Modulo, d: ref List[U8], de: U64, fin: U64) effects { alloc } {
+    let base = modulo.patron(mut m, 64);
+    let mut q = de;
+    let mut fila: U64 = 0;
+    while fila < 64 and q < fin {
+        let que = d[q];
+        let x = bytes.u8(ref d, q + 1);
+        q += 2;
+        let mut sabe = false;
+        if que <= 12 {
+            sabe = true;
+            let z = base + (fila * 13 + que) * 5;
+            let y = bytes.u8(ref d, q);
+            let chip = que >= 4;
+            let alta = (x >> 4 & 7) * 12 + (x & 15);
+            m.celdas[z] = 1 + alta + (if chip { 12 } else { 36 });
+            m.celdas[z + 1] = (y >> 4) + ((x & 128) >> 3) + (if chip { 33 } else { 1 });
+            m.celdas[z + 2] = vol_c67(y, chip);
+            q += 1;
+        }
+        if que >= 32 and que <= 44 { sabe = true; m.celdas[base + (fila * 13 + que - 32) * 5 + 2] = vol_c67(x, que >= 36); }
+        if que == 64 { sabe = true; fila += x; }
+        if not sabe {
+            // El patrón acaba en la fila de antes.
+            if fila > 0 { m.celdas[base + (fila - 1) * 65 + 3] = 3; }
+            return ();
+        }
+    }
+}

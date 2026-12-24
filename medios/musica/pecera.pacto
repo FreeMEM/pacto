@@ -10,7 +10,7 @@ use medios.musica.modulo.{Modulo}
 
 /// Los efectos de un MOD, y los de más: 16, volumen de todo; 17, repetir la nota; 18, vibrato fino. Da la letra por 256, más el valor.
 /// Desde 65536, es un volumen para su columna.
-fn a_letra(e: U32, x: U32) -> U32 {
+pub fn a_letra(e: U32, x: U32) -> U32 {
     let alto = x >> 4;
     let bajo = x & 15;
     if e == 0 { return if x > 0 { 2560 + x } else { 0 }; }
@@ -50,13 +50,13 @@ fn a_letra(e: U32, x: U32) -> U32 {
 }
 
 /// Pone un efecto en una celda: los volúmenes van a su columna, y mandan sobre el que hubiera.
-fn pon(m: mut Modulo, z: U64, par: U32) {
+pub fn pon(m: mut Modulo, z: U64, par: U32) {
     if par >= 65536 { m.celdas[z + 2] = (par & 127) + 1; return (); }
     if par > 0 { m.celdas[z + 3] = par >> 8; m.celdas[z + 4] = par & 255; }
 }
 
 /// Lo que tienen en común los tres. GDM y DSM llevan los periodos enteros de Scream Tracker.
-fn comun(formato: ref Text, titulo: Text, canales: U64, enteros: Bool) -> Modulo effects { alloc } {
+pub fn comun(formato: ref Text, titulo: Text, canales: U64, enteros: Bool) -> Modulo effects { alloc } {
     let mut m = modulo.en_blanco(ref formato, titulo, canales);
     m.viejo = true;
     m.enteros = enteros;
