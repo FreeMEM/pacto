@@ -1,0 +1,79 @@
+module medios.musica.tcb level 1
+
+use medios.bytes
+use medios.musica.modulo
+use medios.musica.modulo.{Modulo}
+
+// Lee los de TCB Tracker, del Atari ST: cuatro voces, 16 instrumentos y dos octetos por celda. Las reglas son las que
+// describe OpenMPT.
+
+/// ¿Es de TCB Tracker? La primera versión acaba la firma en admiración.
+pub fn es(d: ref List[U8]) -> Bool effects { alloc } {
+    if d.len() < 500 { return false; }
+    if not bytes.pone(ref d, 0, ref "AN COOL.") and not bytes.pone(ref d, 0, ref "AN COOL!") { return false; }
+    bytes.u32b(ref d, 8) > 0 and bytes.u32b(ref d, 8) <= 128 and bytes.u8(ref d, 12) <= 15 and bytes.u8(ref d, 142) <= 127
+}
+
+/// Lee un TCB.
+pub fn leer(d: ref List[U8]) -> Option[Modulo] effects { alloc } {
+    if not es(ref d) { return None; }
+    let nueva = bytes.pone(ref d, 7, ref ".");
+    let patrones: U64 = bytes.u32b(ref d, 8);
+    // Las notas van como en un Amiga europeo o, si no, unos tres semitonos y medio más agudas.
+    let amiga = nueva and bytes.u16b(ref d, 144) > 0;
+    let nombres: U64 = if nueva { 146 } else { 144 };
+    let valores = nombres + 128;
+    let celdas = if nueva { valores + 32 } else { valores };
+    let datos = celdas + patrones * 512;
+    if datos + 196 > d.len() { return None; }
+    let mut m = modulo.en_blanco(ref "TCB Tracker", "", 4);
+    m.es_mod = true;
+    m.sin_tope = true;
+    for c in 0..4 { m.pan[c] = if c == 1 or c == 2 { 192 } else { 64 }; }
+    let lento: I32 = bytes.u8(ref d, 12);
+    m.velocidad = 16 - lento;
+    let n: U64 = bytes.u8(ref d, 142);
+    for i in 0..(if n == 0 { 1 } else { n }) {
+        let o: U32 = bytes.u8(ref d, 14 + i);
+        if o < patrones { m.ordenes.push(o); }
+    }
+    if m.ordenes.len() == 0 { return None; }
+    let guarda = nueva and bytes.u16b(ref d, valores + 22) == 2;
+    for q in 0..patrones {
+        let base = modulo.patron(mut m, 64);
+        for i in 0..256 {
+            let p = celdas + q * 512 + i * 2;
+            let z = base + i * 5;
+            let nota = bytes.u8(ref d, p);
+            let e = bytes.u8(ref d, p + 1);
+            if nota >= 16 and nota < 60 and nota & 15 < 12 {
+                m.celdas[z] = 25 + (nota >> 4) * 12 + (nota & 15) + (if amiga { 0 } else { 3 });
+                m.celdas[z + 1] = (e >> 4) + 1;
+            }
+            let k: U64 = e & 15;
+            if k == 13 { m.celdas[z + 3] = 13; }
+            if k == 11 { m.celdas[z + 3] = if guarda { 72 } else { 70 }; }
+            if k == 12 { m.celdas[z + 3] = if guarda { 73 } else { 71 }; }
+            if nueva and k > 0 and k < 11 {
+                let v = bytes.i16b(ref d, valores + k * 2);
+                let cuanto = ((if v < 0 { -v } else { v }) + 16) / 32;
+                if cuanto > 0 {
+                    m.celdas[z + 3] = if v < 0 { 1 } else { 2 };
+                    m.celdas[z + 4] = if cuanto > 255 { 255 } else { cuanto };
+                }
+            }
+        }
+    }
+    for i in 0..16 {
+        let v: I32 = bytes.u8(ref d, datos + 4 + i * 4);
+        let atras: U64 = bytes.u16b(ref d, datos + 6 + i * 4);
+        let desde: U64 = bytes.u32b(ref d, datos + 68 + i * 8);
+        let largo: U64 = bytes.u32b(ref d, datos + 72 + i * 8);
+        let mut mu = modulo.muestra(bytes.texto(ref d, nombres + i * 8, 8), if v > 126 { 64 } else { v / 2 });
+        modulo.afina(mut mu, 8363, if amiga { 0 } else { 80 });
+        let sonido = modulo.de_8(ref d, datos + desde, if largo > 1 { largo } else { 0 }, false);
+        let bucle = if atras > 0 and atras < largo { atras } else { 0 };
+        modulo.anade(mut m, mu, ref sonido, largo - bucle, bucle, false);
+    }
+    Some(m)
+}

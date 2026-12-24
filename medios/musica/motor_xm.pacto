@@ -151,6 +151,8 @@ pub fn periodos() -> List[I32] effects { alloc } {
 /// El periodo de una nota (0 es la más grave; 48, el do central) con su afinación en 1/128 de semitono.
 fn periodo_de(m: ref Modulo, tabla: ref List[I32], nota: I32, fino: I32) -> I32 {
     if m.hercios > 0 { return 4000000 - mates.redondea(33452.0 * mates.dos_a((nota - 48).to_f64() / 12.0)); }
+    // Con afinación y sin tope, cada octava es la mitad de la más grave, sin redondear.
+    if m.es_mod and m.sin_tope and fino != 0 and nota >= 36 and nota < 84 { return (tabla[(fino / 16 + 8) * 36 + nota % 12] * 4) >> (nota / 12 - 3); }
     if (m.es_mod or (m.es_med and fino == 0)) and nota >= 36 and nota < 72 { return tabla[(fino / 16 + 8) * 36 + nota - 36] * 4; }
     // Los que bajan una octava más doblan la tabla.
     if m.sin_tope and nota >= 24 and nota < 36 { return tabla[(fino / 16 + 8) * 36 + nota - 24] * 8; }
@@ -355,6 +357,11 @@ fn al_empezar(m: ref Modulo, c: mut Canal, v: mut Voz) {
     if c.efecto == 8 { c.pan = if x == 255 { 256 } else { x }; }
     if c.efecto == 12 { c.vol = limita(x, 0, 64); }
     if c.efecto >= 50 and c.efecto < 66 and c.c_nota == 0 and c.muestra > 0 and v.activa { voces.empieza(mut v, ref m.muestras[c.muestra - 1], lejos(ref c)); }
+    // TCB Tracker para la muestra y la sigue donde quedó, o apunta por dónde va y vuelve allí.
+    if c.efecto == 70 { v.activa = false; }
+    if c.efecto == 71 { v.activa = v.pos < v.fin; }
+    if c.efecto == 72 { let va: I32 = v.pos >> 32; c.m_salto = va; }
+    if c.efecto == 73 and v.activa { let a: U64 = c.m_salto; if a << 32 < v.fin { v.pos = a << 32; } }
     if c.efecto == 14 {
         let e = x >> 4;
         let z = x & 15;
