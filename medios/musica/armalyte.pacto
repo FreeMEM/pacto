@@ -1,0 +1,265 @@
+module medios.musica.armalyte level 1
+
+use medios.bytes
+use medios.maquinas.ay
+use medios.maquinas.ay.{Ay}
+
+// La música de "Armalyte" de Atari ST (Justin Scharvona).
+//
+// Cuatro señas al principio: por dónde empieza cada voz, los patrones, los instrumentos y las listas de arpegio. Cada voz
+// lleva su propia lista de patrones y los recorre a su ritmo, cinco pasos por fila. Un instrumento es un arpegio, un vibrato
+// y una lista de volúmenes que también abre el ruido o cierra el tono. Va a 50 pasos por segundo.
+
+type Voz {
+    lista: U64, sigue: U64, va: U64, sube: U32,
+    dura: U32, nota: U32, callada: Bool,
+    // Las listas de volumen y de arpegio: dónde empiezan, por dónde van y cada cuánto avanzan.
+    vols: U64, va_vol: U64, cada_vol: U32, cuenta_vol: U32,
+    arpegio: U64, va_arp: U64, cada_arp: U32, cuenta_arp: U32,
+    // El vibrato, que se mueve un paso sí y otro no.
+    veloz: U32, hondo: U32, vaiven: U32, subiendo: Bool, toca: Bool, empezada: Bool,
+    acabada: Bool,
+}
+
+pub type Armalyte {
+    d: List[U8],
+    base: U64, patrones: U64, instrumentos: U64, arpegios: U64,
+    v: List[Voz], cuenta: U32,
+    ay: Ay,
+    salida: F64, falta: F64,
+}
+
+/// El periodo de una nota.
+fn periodo(n: U32) -> U32 {
+    let t: Array[U32, 96] = [
+        3822, 3607, 3405, 3214, 3033, 2863, 2702, 2551, 2407, 2272, 2145, 2024, 1911, 1803, 1702, 1607,
+        1516, 1431, 1351, 1275, 1203, 1136, 1072, 1012, 955, 901, 851, 803, 758, 715, 675, 637,
+        601, 568, 536, 506, 477, 450, 425, 401, 379, 357, 337, 318, 300, 284, 268, 253,
+        238, 225, 212, 200, 189, 178, 168, 159, 150, 142, 134, 126, 119, 112, 106, 100,
+        94, 89, 84, 79, 75, 71, 67, 63, 59, 56, 53, 50, 47, 44, 42, 39,
+        37, 35, 33, 31, 29, 28, 26, 25, 23, 22, 21, 19, 18, 17, 16, 15,
+    ];
+    if n < 96 { t[n] } else { 0 }
+}
+
+/// Dónde empiezan los datos; 0 si no son estos.
+fn datos(d: ref List[U8]) -> U64 {
+    let a: U64 = bytes.u32b(ref d, 0);
+    if a != 1498239828 { return 0; }
+    let mut p: U64 = 0;
+    for k in 0..24 {
+        let v: U64 = bytes.u32b(ref d, 4 + k * 8);
+        if v == 2147506529 and p == 0 { p = bytes.u32b(ref d, 8 + k * 8); }
+    }
+    let voces: U64 = bytes.u16b(ref d, p);
+    let pat: U64 = bytes.u16b(ref d, p + 2);
+    let ins: U64 = bytes.u16b(ref d, p + 4);
+    let arp: U64 = bytes.u16b(ref d, p + 6);
+    let marca: U64 = bytes.u16b(ref d, p + 8);
+    let uno: U64 = bytes.u16b(ref d, p + 10);
+    let pri: U64 = bytes.u16b(ref d, p + voces);
+    let bien = p > 0 and marca == 65535 and arp == 10 and uno > arp and ins > uno and voces > ins and pat > voces and pri == voces + 6
+        and p + pat + 2 < d.len();
+    if bien { p } else { 0 }
+}
+
+/// ¿Es una canción de "Armalyte"?
+pub fn es(d: ref List[U8]) -> Bool { datos(ref d) > 0 }
+
+/// Prepara la canción.
+pub fn monta(d: ref List[U8], salida: U32) -> Option[Armalyte] effects { alloc } {
+    let p = datos(ref d);
+    if p == 0 { return None; }
+    let voces: U64 = bytes.u16b(ref d, p);
+    let pat: U64 = bytes.u16b(ref d, p + 2);
+    let ins: U64 = bytes.u16b(ref d, p + 4);
+    let arp: U64 = bytes.u16b(ref d, p + 6);
+    let mut x = Armalyte {
+        d: d.copy(), base: p, patrones: p + pat, instrumentos: p + ins, arpegios: p + arp, v: [], cuenta: 5,
+        ay: ay.nuevo(2005312.0, salida, true, 0), salida: salida.to_f64(), falta: 0.0,
+    };
+    for c in 0..3 {
+        let q: U64 = bytes.u16b(ref d, p + voces + c * 2);
+        x.v.push(Voz {
+            lista: p + q, sigue: 0, va: 0, sube: 0, dura: 0, nota: 0, callada: false,
+            vols: 0, va_vol: 0, cada_vol: 0, cuenta_vol: 0, arpegio: 0, va_arp: 0, cada_arp: 0, cuenta_arp: 0,
+            veloz: 0, hondo: 0, vaiven: 0, subiendo: false, toca: false, empezada: false, acabada: false,
+        });
+        patron(mut x, c);
+    }
+    Some(x)
+}
+
+/// Pasa al patrón siguiente de la lista de una voz, con lo que sube.
+fn patron(x: mut Armalyte, c: U64) {
+    let l = x.v[c].lista;
+    let mut a: U32 = bytes.u8(ref x.d, l + x.v[c].sigue);
+    x.v[c].sigue += 1;
+    if a == 255 {
+        x.v[c].acabada = true;
+        x.v[c].sigue = 1;
+        a = bytes.u8(ref x.d, l);
+    }
+    if a > 127 {
+        x.v[c].sube = a & 127;
+        a = bytes.u8(ref x.d, l + x.v[c].sigue);
+        x.v[c].sigue += 1;
+    }
+    let n: U64 = a & 127;
+    let q: U64 = bytes.u16b(ref x.d, x.patrones + n * 2);
+    x.v[c].va = x.base + q;
+}
+
+fn instrumento(x: mut Armalyte, c: U64, n: U64) {
+    let q: U64 = bytes.u16b(ref x.d, x.instrumentos + n * 2);
+    let i = x.base + q;
+    let a: U64 = bytes.u8(ref x.d, i);
+    x.v[c].cada_vol = bytes.u8(ref x.d, i + 1);
+    x.v[c].cuenta_vol = x.v[c].cada_vol;
+    x.v[c].veloz = bytes.u8(ref x.d, i + 2);
+    x.v[c].hondo = bytes.u8(ref x.d, i + 3);
+    x.v[c].vaiven = x.v[c].hondo;
+    x.v[c].vols = i + 4;
+    x.v[c].va_vol = i + 4;
+    let r: U64 = bytes.u16b(ref x.d, x.arpegios + (a & 127) * 2);
+    let l = x.base + r;
+    x.v[c].cada_arp = bytes.u8(ref x.d, l);
+    x.v[c].cuenta_arp = x.v[c].cada_arp;
+    x.v[c].arpegio = l + 1;
+    x.v[c].va_arp = l + 1;
+}
+
+/// Una fila de una voz.
+fn lee(x: mut Armalyte, c: U64) {
+    if x.v[c].dura > 0 { x.v[c].dura -= 1; return (); }
+    x.v[c].callada = false;
+    let mut a: U32 = bytes.u8(ref x.d, x.v[c].va);
+    let mut vueltas: U32 = 0;
+    while a == 255 and vueltas < 200 {
+        patron(mut x, c);
+        a = bytes.u8(ref x.d, x.v[c].va);
+        vueltas += 1;
+    }
+    let q = x.v[c].va;
+    x.v[c].dura = a & 31;
+    if a > 127 {
+        let i: U64 = bytes.u8(ref x.d, q + 1);
+        instrumento(mut x, c, i & 31);
+        x.v[c].nota = bytes.u8(ref x.d, q + 2);
+        x.v[c].va = q + 3;
+    } else {
+        if (a & 64) > 0 {
+            x.v[c].nota = 0;
+            x.v[c].callada = true;
+            x.v[c].va = q + 1;
+        } else {
+            x.v[c].nota = bytes.u8(ref x.d, q + 1);
+            x.v[c].va = q + 2;
+        }
+    }
+    x.v[c].empezada = true;
+    // Ligada con la anterior: las listas siguen por donde iban.
+    if (a & 32) > 0 { return (); }
+    x.v[c].cuenta_vol = x.v[c].cada_vol;
+    x.v[c].cuenta_arp = x.v[c].cada_arp;
+    x.v[c].va_arp = x.v[c].arpegio;
+    x.v[c].va_vol = x.v[c].vols;
+}
+
+/// Una cuenta de un byte que baja; dice si ha llegado a cero.
+fn baja(n: mut U32) -> Bool {
+    n = (n + 255) & 255;
+    n == 0
+}
+
+/// Lo que se suma al periodo por el vibrato.
+fn vibrato(v: mut Voz) -> U32 {
+    if not v.empezada { return 0; }
+    if v.toca {
+        if v.subiendo {
+            v.vaiven = (v.vaiven + v.veloz) & 255;
+            if v.vaiven >= v.hondo { v.subiendo = false; v.vaiven = v.hondo; }
+        } else {
+            if v.vaiven < v.veloz { v.subiendo = true; v.vaiven = 0; } else { v.vaiven -= v.veloz; }
+        }
+    }
+    (v.vaiven + 65536 - v.hondo / 2) & 65535
+}
+
+/// Lo que cambia una voz en cada paso. Devuelve su volumen, con los bits que abren el ruido y cierran el tono.
+fn voz(x: mut Armalyte, c: U64) -> U32 {
+    if baja(mut x.v[c].cuenta_arp) {
+        x.v[c].cuenta_arp = x.v[c].cada_arp;
+        let a: U32 = bytes.u8(ref x.d, x.v[c].va_arp);
+        if a == 255 { x.v[c].va_arp = x.v[c].arpegio; }
+        // El programa lee el paso y apunta ya al siguiente, que es el que suena después.
+        x.v[c].va_arp += 1;
+        suena(mut x, c, 1);
+    } else { suena(mut x, c, 0); }
+    x.v[c].toca = not x.v[c].toca;
+    if x.v[c].callada { return 0; }
+    if baja(mut x.v[c].cuenta_vol) {
+        x.v[c].cuenta_vol = x.v[c].cada_vol;
+        let a: U32 = bytes.u8(ref x.d, x.v[c].va_vol + 1);
+        if a < 255 { x.v[c].va_vol += 1; }
+    }
+    if x.v[c].vols == 0 { 0 } else { bytes.u8(ref x.d, x.v[c].va_vol) }
+}
+
+/// Manda el tono de una voz, con el arpegio de hace `atras` pasos.
+fn suena(x: mut Armalyte, c: U64, atras: U64) {
+    let mut a: U32 = 0;
+    if x.v[c].arpegio > 0 { a = bytes.u8(ref x.d, x.v[c].va_arp - atras); }
+    let n = (a + x.v[c].nota + x.v[c].sube + 244) & 255;
+    let p = (periodo(if n > 127 { 0 } else { n }) + vibrato(mut x.v[c])) & 65535;
+    let r: U32 = c * 2;
+    ay.escribe(mut x.ay, r, p & 255);
+    ay.escribe(mut x.ay, r + 1, (p >> 8) & 15);
+}
+
+/// Un paso de la música.
+fn paso(x: mut Armalyte) {
+    x.falta += x.salida / 50.0;
+    x.cuenta -= 1;
+    if x.cuenta == 0 {
+        for c in 0..3 { lee(mut x, c); }
+        x.cuenta = 5;
+    }
+    let mut mezcla: U32 = 56;
+    for c in 0..3 {
+        let v = voz(mut x, c);
+        let k: U32 = c;
+        let tono: U32 = 1 << k;
+        let ruido: U32 = 8 << k;
+        if v > 127 { mezcla = mezcla & (255 - ruido); }
+        if (v & 64) > 0 { mezcla = mezcla | tono; }
+        ay.escribe(mut x.ay, 8 + k, v & 31);
+    }
+    ay.escribe(mut x.ay, 7, mezcla);
+}
+
+/// Toca `n` instantes en `sale`, izquierda y derecha, de -32768 a 32767.
+pub fn rellena(x: mut Armalyte, sale: mut List[F32], n: U64) requires sale.len() >= n * 2 "dos números por instante" {
+    let mut hecho: U64 = 0;
+    while hecho < n {
+        while x.falta < 1.0 { paso(mut x); }
+        let mut k: U64 = x.falta.to_i64();
+        if k > n - hecho { k = n - hecho; }
+        x.falta -= k.to_f64();
+        ay.suena(mut x.ay, mut sale, hecho, k, 12000.0);
+        hecho += k;
+    }
+}
+
+/// Si las tres voces han dado ya la vuelta.
+pub fn acabada(x: ref Armalyte) -> Bool { x.v[0].acabada and x.v[1].acabada and x.v[2].acabada }
+
+/// Lo último que sonó en un canal, de 0 a 1.
+pub fn ve(x: ref Armalyte, i: U64) -> F32 { if i < 3 { x.ay.ve[i] } else { 0.0 } }
+
+/// Los instantes que dura, o `tope` si no acaba antes. La deja en su final.
+pub fn dura(x: mut Armalyte, tope: U64) -> U64 {
+    let mut n = 0.0;
+    while not acabada(ref x) and n < tope.to_f64() { x.falta = 0.0; paso(mut x); n += x.falta; }
+    n.to_i64()
+}
