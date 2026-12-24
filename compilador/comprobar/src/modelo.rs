@@ -64,6 +64,7 @@ fn walk<'a>(b: &'a Bloque, out: &mut Vec<Nodo<'a>>) {
                     walk_e(v, out);
                 }
             }
+            Stmt::Sale { .. } => {}
             Stmt::Expr { expr, .. } => walk_e(expr, out),
         }
     }

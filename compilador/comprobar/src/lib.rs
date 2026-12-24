@@ -37,14 +37,25 @@ pub(crate) struct Var {
     pub origenes: Vec<u64>,
 }
 
+/// Un bucle mientras se comprueba su cuerpo.
+pub(crate) struct Bucle {
+    /// Las variables declaradas antes de él.
+    pub fuera: HashSet<u64>,
+    /// De esas, las que se entregan dentro: es un error si después puede venir otra vuelta (E0504).
+    pub entregadas: Vec<(Var, Pos)>,
+    /// Lo que estaba entregado en cada `break` y en cada `continue`.
+    pub salen: Vec<HashSet<u64>>,
+    pub siguen: Vec<HashSet<u64>>,
+}
+
 pub(crate) struct FnCtx {
     pub nombre: String,
     pub declared: HashSet<String>,
     pub used: HashSet<String>,
     pub scopes: Vec<HashMap<String, Var>>,
     pub moved: HashSet<u64>,
-    pub loop_depth: u32,
-    pub loop_outer: Vec<HashSet<u64>>,
+    /// Los bucles abiertos, del de fuera al de dentro.
+    pub bucles: Vec<Bucle>,
     /// Variables que un `for` está recorriendo: no se cambian dentro del bucle (E0505).
     pub recorridas: Vec<u64>,
     pub in_contract: bool,
@@ -70,8 +81,7 @@ impl FnCtx {
             used: HashSet::new(),
             scopes: vec![HashMap::new()],
             moved: HashSet::new(),
-            loop_depth: 0,
-            loop_outer: vec![],
+            bucles: vec![],
             recorridas: vec![],
             in_contract: false,
             ret,
@@ -594,6 +604,7 @@ impl<'a> Comprobador<'a> {
         let mut t = None;
         if let Some(c) = &b.cola {
             t = self.expr(c, consume, ret_ctx);
+            div |= c.sale();
         }
         self.pop();
         (t, div)
@@ -670,10 +681,23 @@ impl<'a> Comprobador<'a> {
                 }
                 true
             }
+            Stmt::Sale { sigue, pos } => {
+                let c = self.ctx();
+                let entregado = c.moved.clone();
+                match c.bucles.last_mut() {
+                    Some(b) if *sigue => b.siguen.push(entregado),
+                    Some(b) => b.salen.push(entregado),
+                    None => {
+                        let que = if *sigue { "continue" } else { "break" };
+                        self.err("E0710", "fuera_de_bucle", format!("{que} solo vale dentro de un while o un for"), *pos);
+                    }
+                }
+                true
+            }
             Stmt::Expr { expr, .. } => {
                 self.descarta(expr);
                 self.expr(expr, true, false);
-                false
+                expr.sale()
             }
         }
     }

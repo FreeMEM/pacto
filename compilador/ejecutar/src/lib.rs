@@ -23,10 +23,12 @@ fn celda(v: Valor) -> Cell {
     Rc::new(RefCell::new(v))
 }
 
-/// Por qué se corta la evaluación: un fallo (que acaba el programa) o un `return`.
+/// Por qué se corta la evaluación: un fallo (que acaba el programa), un `return`, un `break` o un `continue`.
 pub enum Ctl {
     Trap(Diag),
     Ret(Valor),
+    Sale,
+    Sigue,
 }
 
 type R<T> = Result<T, Ctl>;
@@ -288,7 +290,7 @@ impl<'p> Interprete<'p> {
             Ok(Valor::Enum(e)) if e.enumeracion == "Result" && e.variante == "Err" => Ok((1, Some(show(&e.vals[0])))),
             Ok(_) => Ok((0, None)),
             Err(Ctl::Trap(d)) => Err(d),
-            Err(Ctl::Ret(_)) => unreachable!("call recoge los return"),
+            Err(_) => unreachable!("call recoge los return, y los bucles sus break"),
         }
     }
 
@@ -577,6 +579,7 @@ impl<'p> Interprete<'p> {
                 };
                 return Err(Ctl::Ret(v));
             }
+            Stmt::Sale { sigue, .. } => return Err(if *sigue { Ctl::Sigue } else { Ctl::Sale }),
             Stmt::Expr { expr, .. } => {
                 self.eval(expr, env)?;
             }
@@ -722,7 +725,10 @@ impl<'p> Interprete<'p> {
             ExprK::While { cond, cuerpo } => {
                 while self.eval(cond, env)?.verdad() {
                     self.plazo(e.pos)?;
-                    self.eval_block(cuerpo, env)?;
+                    let r = self.eval_block(cuerpo, env);
+                    if !Self::otra_vuelta(r)? {
+                        break;
+                    }
                 }
                 Ok(Valor::Unit)
             }
@@ -741,7 +747,9 @@ impl<'p> Interprete<'p> {
                 };
                 for x in seq {
                     self.plazo(e.pos)?;
-                    self.vuelta(var, x, cuerpo, env)?;
+                    if !self.vuelta(var, x, cuerpo, env)? {
+                        break;
+                    }
                 }
                 Ok(Valor::Unit)
             }
@@ -769,19 +777,30 @@ impl<'p> Interprete<'p> {
         let mut x = a;
         while x < b {
             self.plazo(pos)?;
-            self.vuelta(var, Valor::Int(x), cuerpo, env)?;
+            if !self.vuelta(var, Valor::Int(x), cuerpo, env)? {
+                break;
+            }
             x += 1;
         }
         Ok(Valor::Unit)
     }
 
-    fn vuelta(&mut self, var: &str, x: Valor, cuerpo: &Bloque, env: &mut Vec<Marco>) -> R<()> {
+    /// Si tras el cuerpo de un bucle toca otra vuelta: no, si ha salido con `break`.
+    fn otra_vuelta(r: R<Valor>) -> R<bool> {
+        match r {
+            Ok(_) | Err(Ctl::Sigue) => Ok(true),
+            Err(Ctl::Sale) => Ok(false),
+            Err(c) => Err(c),
+        }
+    }
+
+    fn vuelta(&mut self, var: &str, x: Valor, cuerpo: &Bloque, env: &mut Vec<Marco>) -> R<bool> {
         let mut m = Marco::default();
         m.vars.insert(var.into(), Lugar::Celda(celda(x)));
         env.push(m);
         let r = self.eval_block(cuerpo, env);
         env.pop();
-        r.map(|_| ())
+        Self::otra_vuelta(r)
     }
 
     fn encaja(p: &Patron, v: &Valor, binds: &mut Vec<(String, Valor)>) -> bool {

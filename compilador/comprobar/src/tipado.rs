@@ -255,6 +255,8 @@ pub enum TStmt {
     Let(usize, TExpr),
     Asigna(TExpr, TExpr, Pos),
     Devuelve(Option<TExpr>, Pos),
+    /// `break`, o `continue` si es verdad.
+    Sale(bool),
     Expr(TExpr),
 }
 
@@ -404,6 +406,7 @@ impl TExpr {
                             f(v);
                         }
                     }
+                    TStmt::Sale(_) => {}
                 }
             }
             if let Some(c) = &b.cola {
@@ -467,6 +470,7 @@ impl TExpr {
                             f(v);
                         }
                     }
+                    TStmt::Sale(_) => {}
                 }
             }
             if let Some(c) = &mut b.cola {
@@ -734,6 +738,7 @@ fn muta(e: &Expr, n: &str) -> bool {
             Stmt::Let { valor, .. } | Stmt::Abre { valor, .. } => muta(valor, n),
             Stmt::Assign { destino, valor, .. } => raiz(destino) == Some(n) || muta(destino, n) || muta(valor, n),
             Stmt::Return { valor, .. } => valor.as_ref().is_some_and(|v| muta(v, n)),
+            Stmt::Sale { .. } => false,
             Stmt::Expr { expr, .. } => muta(expr, n),
         }) || b.cola.as_ref().is_some_and(|c| muta(c, n))
     };
@@ -1705,7 +1710,7 @@ impl<'p> Tipador<'p> {
         for s in &b.stmts {
             let t = self.stmt(s);
             diverge = match &t {
-                TStmt::Devuelve(..) => true,
+                TStmt::Devuelve(..) | TStmt::Sale(_) => true,
                 TStmt::Expr(e) => e.ty == TN::Never,
                 _ => false,
             };
@@ -1782,6 +1787,7 @@ impl<'p> Tipador<'p> {
                 });
                 TStmt::Devuelve(v, *pos)
             }
+            Stmt::Sale { sigue, .. } => TStmt::Sale(*sigue),
             Stmt::Expr { expr, .. } => TStmt::Expr(self.expr(expr, None, true, false)),
         }
     }

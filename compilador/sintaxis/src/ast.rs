@@ -253,13 +253,36 @@ pub enum Stmt {
     Abre { tipo: String, campos: Vec<CampoAbierto>, valor: Expr, pos: Pos },
     Assign { destino: Expr, valor: Expr, pos: Pos },
     Return { valor: Option<Expr>, pos: Pos },
+    /// `break;`, o `continue;` si `sigue`.
+    Sale { sigue: bool, pos: Pos },
     Expr { expr: Expr, semi: bool, pos: Pos },
+}
+
+/// Si de un bloque no se llega nunca al final: sale con `return`, `break` o `continue` por todos los caminos.
+pub fn bloque_sale(b: &Bloque) -> bool {
+    b.stmts.iter().any(|s| match s {
+        Stmt::Return { .. } | Stmt::Sale { .. } => true,
+        Stmt::Expr { expr, .. } => expr.sale(),
+        _ => false,
+    }) || b.cola.as_ref().is_some_and(|c| c.sale())
+}
+
+impl Expr {
+    /// Como `bloque_sale`, para un `if`, un `match` o un bloque.
+    pub fn sale(&self) -> bool {
+        match &self.k {
+            ExprK::If { then, els: Some(e), .. } => bloque_sale(then) && bloque_sale(e),
+            ExprK::Match { brazos, .. } => !brazos.is_empty() && brazos.iter().all(|b| b.cuerpo.sale()),
+            ExprK::Block(b) | ExprK::Unsafe { cuerpo: b, .. } => bloque_sale(b),
+            _ => false,
+        }
+    }
 }
 
 impl Stmt {
     pub fn pos(&self) -> Pos {
         match self {
-            Stmt::Let { pos, .. } | Stmt::Abre { pos, .. } | Stmt::Assign { pos, .. } | Stmt::Return { pos, .. } | Stmt::Expr { pos, .. } => *pos,
+            Stmt::Let { pos, .. } | Stmt::Abre { pos, .. } | Stmt::Assign { pos, .. } | Stmt::Return { pos, .. } | Stmt::Sale { pos, .. } | Stmt::Expr { pos, .. } => *pos,
         }
     }
 }

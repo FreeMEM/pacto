@@ -382,6 +382,7 @@ impl Resolver<'_> {
                         self.expr(v);
                     }
                 }
+                Stmt::Sale { .. } => {}
                 Stmt::Expr { expr, .. } => self.expr(expr),
             }
         }
