@@ -1,0 +1,666 @@
+module medios.musica.hipc level 1
+
+use medios.bytes
+use medios.maquinas.paula
+
+// Las canciones de Amiga de Jochen Hippel: las comprimidas (COSO) y las de siete voces. Las que llevan su programa las
+// toca juegos_amiga.
+// La forma sale de la descripción de Amberstar y de leer el reproductor NostalgicPlayer. Tres programas con listas de
+// órdenes van a la vez en cada voz: el de las notas, el del timbre (qué muestra, y saltos de tono) y el del volumen.
+
+type Voz {
+    chip: paula.Voz,
+    /// La muestra vuelve a su trozo de repetir al cuadro siguiente.
+    pendiente: Bool, otra: U64, otra_largo: U64,
+    // Por dónde va en la lista de posiciones, y dentro del trozo de notas
+    sitio: I64, notas: U64, acaba: U64, busca: Bool,
+    traslada: I64, cambia: I64, nota: I64, dato: I64, antes: I64, cuenta: I64, espera: I64,
+    // El timbre
+    timbre: U64, t_va: U64, salto: I64, pausa: I64, muestra: I64,
+    // El volumen
+    dibujo: U64, d_va: U64, volumen: I64, d_cuenta: I64, d_cada: I64, d_pausa: I64,
+    // El vibrato y el deslizamiento de tono
+    v_baja: Bool, v_salta: Bool, v_paso: I64, v_hondo: I64, v_va: I64, v_espera: I64, cae: I64,
+    // El paseo por dentro de una muestra
+    pasea: Bool, p_muestra: U64, p_fin: I64, p_desde: I64, p_largo: I64, p_paso: I64, p_cuenta: I64, p_cada: I64, p_va: Bool, p_acabado: Bool,
+    /// La parte del volumen, de 100, y lo que tiembla.
+    parte: I64, tiembla: I64, tiembla_ya: I64,
+}
+
+type Muestra { desde: U64, largo: U64, repite: U64, r_largo: U64 }
+
+/// Una de las canciones del fichero.
+type Tema { primera: I64, ultima: I64, ritmo: I64 }
+
+pub type Hipc {
+    d: List[U8],
+    voces: List[Voz],
+    muestras: List[Muestra],
+    prieta: Bool,
+    // Dónde empieza cada cosa, y cuántas hay
+    timbres: U64, n_timbres: U64, dibujos: U64, n_dibujos: U64, trozos: U64, n_trozos: U64, por_trozo: U64, sitios: U64, n_sitios: U64,
+    nada: U64,
+    tema: Tema,
+    /// Cómo es el programa: cambió con los años.
+    calla: Bool, manda: Bool, respeta: Bool, apaga: Bool, cambiados: Bool, vibra: U64, resbala: U64, nuevo: Bool, chambers: Bool,
+    ritmo: I64, cuenta: I64, azar: I64,
+    vistos: List[Bool],
+    veces: F64, salida: F64, falta: F64,
+    dio_vuelta: Bool,
+}
+
+fn octeto(d: ref List[U8], i: U64) -> I64 { let x: I64 = bytes.u8(ref d, i); x }
+
+fn doble(d: ref List[U8], i: U64) -> U64 { let x: U64 = bytes.u16b(ref d, i); x }
+
+fn cuatro(d: ref List[U8], i: U64) -> U64 { let x: U64 = bytes.u32b(ref d, i); x }
+
+fn con_signo(v: I64) -> I64 { if v > 127 { v - 256 } else { v } }
+
+fn vacio(d: ref List[U8], i: U64, n: U64) -> Bool { for k in i..i + n { if bytes.u8(ref d, k) != 0 { return false; } } i + n <= d.len() }
+
+/// Dónde acaba la lista de canciones si son siete voces.
+fn tras_temas(d: ref List[U8], prieta: Bool) -> U64 {
+    if prieta { return cuatro(ref d, 20) + doble(ref d, 48) * 8; }
+    32 + (doble(ref d, 4) + doble(ref d, 6) + 2) * 64 + (doble(ref d, 8) + 1) * doble(ref d, 12) + (doble(ref d, 10) + 1) * 28 + doble(ref d, 16) * 8
+}
+
+fn son_siete(d: ref List[U8], prieta: Bool) -> Bool {
+    let i = tras_temas(ref d, prieta);
+    if not vacio(ref d, i, 8) { return false; }
+    if prieta { return cuatro(ref d, 24) == i + 8; }
+    let a = octeto(ref d, i + 8);
+    a > 31 and a < 128
+}
+
+/// Las de siete voces que llevan delante su programa, sin él; las demás, tal cual. Nada si no es de estas.
+pub fn sin_programa(d: ref List[U8]) -> Option[List[U8]] effects { alloc } {
+    if es(ref d) { return Some(d.copy()); }
+    if d.len() < 96 or d[0] != 96 { return None; }
+    let mut i: U64 = 0;
+    let tope = if d.len() > 65536 { 65536 } else { d.len() - 4 };
+    while i < tope and not (d[i] == 84 and d[i + 1] == 70 and d[i + 2] == 77 and d[i + 3] == 88) { i += 2; }
+    if i >= tope { return None; }
+    let mut r: List[U8] = [];
+    for k in i..d.len() { r.push(d[k]); }
+    if es(ref r) { Some(r) } else { None }
+}
+
+/// Si es una canción de Hippel sin programa y de Amiga: las de Atari ST no llevan muestras.
+pub fn es(d: ref List[U8]) -> Bool effects { alloc } {
+    if d.len() < 96 { return false; }
+    if bytes.pone(ref d, 0, ref "COSO") {
+        if not bytes.pone(ref d, 32, ref "TFMX") or doble(ref d, 48) == 0 or doble(ref d, 50) == 0 or doble(ref d, 52) != 0 { return false; }
+        for i in 1..8 { let a = cuatro(ref d, i * 4); if a < 32 or a >= d.len() { return false; } }
+        return not vacio(ref d, cuatro(ref d, 24) + doble(ref d, 50) * 4, 4);
+    }
+    bytes.pone(ref d, 0, ref "TFMX") and d[4] != 32 and doble(ref d, 18) > 0 and doble(ref d, 16) > 0 and son_siete(ref d, false)
+}
+
+fn temas(d: ref List[U8]) -> List[Tema] effects { alloc } {
+    let prieta = d[0] == 67;
+    let siete = son_siete(ref d, prieta);
+    let n = doble(ref d, if prieta { 48 } else { 16 });
+    let cada: U64 = if siete { 8 } else { 6 };
+    let de = if prieta { cuatro(ref d, 20) } else { tras_temas(ref d, false) - n * 8 };
+    let mut r: List[Tema] = [];
+    for i in 0..n {
+        let a: I64 = doble(ref d, de + i * cada);
+        let b: I64 = doble(ref d, de + i * cada + 2);
+        let c: I64 = doble(ref d, de + i * cada + cada - 2);
+        if c > 0 and a <= b and r.len() < 128 { r.push(Tema { primera: a, ultima: b + 1, ritmo: c }); }
+    }
+    r
+}
+
+/// Cuántas canciones trae.
+pub fn canciones(d: ref List[U8]) -> U64 effects { alloc } { let t = temas(ref d); t.len() }
+
+fn voz(nada: U64) -> Voz {
+    Voz {
+        chip: paula.nueva(), pendiente: false, otra: 0, otra_largo: 0, sitio: 0, notas: 0, acaba: 0, busca: true, traslada: 0, cambia: 0, nota: 0, dato: 0, antes: 0,
+        cuenta: 0, espera: 0, timbre: nada, t_va: nada, salto: 0, pausa: 0, muestra: 255, dibujo: nada, d_va: nada, volumen: 0, d_cuenta: 1, d_cada: 1,
+        d_pausa: 0, v_baja: true, v_salta: false, v_paso: 0, v_hondo: 0, v_va: 0, v_espera: 0, cae: 0, pasea: false, p_muestra: 0, p_fin: 0, p_desde: 0,
+        p_largo: 0, p_paso: 0, p_cuenta: 0, p_cada: 0, p_va: false, p_acabado: false, parte: 100, tiembla: 0, tiembla_ya: 0,
+    }
+}
+
+/// Prepara una de las canciones, o nada si no es de estas.
+pub fn monta(d: ref List[U8], cual: U64, salida: U32) -> Option[Hipc] effects { alloc } requires salida > 0 "instantes por segundo" {
+    if not es(ref d) { return None; }
+    let t = temas(ref d);
+    if t.len() == 0 { return None; }
+    let elegido = if cual < t.len() { cual } else { 0 };
+    let prieta = d[0] == 67;
+    let siete = son_siete(ref d, prieta);
+    let cab: U64 = if prieta { 36 } else { 4 };
+    let n1 = doble(ref d, cab) + 1;
+    let n2 = doble(ref d, cab + 2) + 1;
+    let n3 = doble(ref d, cab + 4) + 1;
+    let n4 = doble(ref d, cab + 6) + 1;
+    let por = doble(ref d, cab + 8);
+    let mut a1: U64 = 32;
+    let mut a2 = a1 + n1 * 64;
+    let mut a3 = a2 + n2 * 64;
+    let mut a4 = a3 + n3 * por;
+    let mut fichas = tras_temas(ref d, prieta) + 8;
+    if prieta {
+        a1 = cuatro(ref d, 4);
+        a2 = cuatro(ref d, 8);
+        a3 = cuatro(ref d, 12);
+        a4 = cuatro(ref d, 16);
+        fichas = cuatro(ref d, 24);
+    }
+    let cuantas = doble(ref d, cab + 14);
+    let sonido = if prieta { cuatro(ref d, 28) } else { fichas + cuantas * 30 };
+    let mut muestras: List[Muestra] = [];
+    for i in 0..cuantas {
+        let f = if prieta { fichas + i * 10 } else { fichas + i * 30 + 18 };
+        let desde = sonido + cuatro(ref d, f);
+        let mut largo = doble(ref d, f + 4) * 2;
+        if desde > d.len() { largo = 0; } else { if desde + largo > d.len() { largo = d.len() - desde; } }
+        let q = if prieta { f + 6 } else { f + 8 };
+        let mut de = doble(ref d, q) & 65534;
+        let mut r = doble(ref d, q + 2) * 2;
+        if de > largo { de = largo; }
+        if de + r > largo { r = largo - de; }
+        if r <= 2 { r = 0; }
+        muestras.push(Muestra { desde: desde, largo: largo, repite: desde + de, r_largo: r });
+    }
+    // Lo que suena cuando se pide un timbre que no hay.
+    let mut todo = d.copy();
+    let nada = todo.len();
+    todo.push(1);
+    for i in 0..6 { let _i = i; todo.push(0); }
+    todo.push(225);
+    // Las versiones viejas del programa se conocen por sus canciones: la suma de su cabecera.
+    let mut suma: U64 = octeto(ref d, 47);
+    for i in 1..8 { suma += cuatro(ref d, i * 4); }
+    let viejas = [22660, 22670, 18845, 30015, 22469, 3549];
+    let medias = [16948, 18337, 13704];
+    let casi = [18548, 13928, 8764, 17244, 11397, 14496, 14394, 13578, 6524];
+    let mut v = 0;
+    if prieta and not siete {
+        for k in viejas { if k == suma { v = 1; } }
+        for k in medias { if k == suma { v = 2; } }
+        for k in casi { if k == suma { v = 3; } }
+    }
+    let mut x = Hipc {
+        d: todo, voces: [], muestras: muestras, prieta: prieta, timbres: a1, n_timbres: n1, dibujos: a2, n_dibujos: n2, trozos: a3, n_trozos: n3, por_trozo: por,
+        sitios: a4, n_sitios: n4, nada: nada, tema: t[elegido].copy(), calla: v == 1, manda: v == 0 and not siete, respeta: v != 1, apaga: v == 0, cambiados: v == 3,
+        vibra: if v == 1 or v == 2 { 1 } else { if v == 3 { 2 } else { 3 } }, resbala: if v == 0 { 2 } else { 1 }, nuevo: v == 0 or v == 3, chambers: v == 1,
+        ritmo: t[elegido].ritmo, cuenta: 1, azar: 0, vistos: [], veces: 50.0, salida: salida.to_f64(), falta: 0.0, dio_vuelta: false,
+    };
+    for i in 0..n4 { let _i = i; x.vistos.push(false); }
+    let voces: U64 = if siete { 7 } else { 4 };
+    for i in 0..voces {
+        let _i = i;
+        let mut w = voz(nada);
+        w.sitio = x.tema.primera;
+        x.voces.push(w);
+    }
+    // Con todas las voces ya puestas, que las posiciones se cuentan por ellas.
+    if not siete { for i in 0..voces { va_a(mut x, i); x.voces[i].sitio += 1; } }
+    if siete { let r = octeto(ref x.d, a4 + 2); pon_veces(mut x, con_signo(r)); }
+    Some(x)
+}
+
+fn pon_veces(x: mut Hipc, t: I64) { x.veces = 3546895.0 / ((t + 256) * 14318).to_f64() * 50.0; }
+
+/// El byte `k` de lo que le toca a la voz en la posición por la que va.
+fn casilla(x: ref Hipc, i: U64, k: U64) -> I64 requires i < x.voces.len() "hay esa voz" {
+    let cada: U64 = if x.voces.len() == 7 { 4 } else { 3 };
+    let s: U64 = if x.voces[i].sitio < 0 { 0 } else { x.voces[i].sitio };
+    if s >= x.n_sitios { return 0; }
+    octeto(ref x.d, x.sitios + (s * x.voces.len() + i) * cada + k)
+}
+
+/// Coge el trozo de notas de la posición.
+fn va_a(x: mut Hipc, i: U64) requires i < x.voces.len() "hay esa voz" {
+    let n: U64 = casilla(ref x, i, 0);
+    let a = if x.prieta { doble(ref x.d, x.trozos + n * 2) } else { x.trozos + n * x.por_trozo };
+    let hay = n < x.n_trozos;
+    x.voces[i].notas = if hay { a } else { x.d.len() };
+    x.voces[i].acaba = if hay { a + x.por_trozo } else { x.d.len() };
+    x.voces[i].traslada = con_signo(casilla(ref x, i, 1));
+    x.voces[i].cambia = con_signo(casilla(ref x, i, 2));
+    x.voces[i].busca = false;
+}
+
+fn al_principio(x: mut Hipc, i: U64) requires i < x.voces.len() "hay esa voz" {
+    x.dio_vuelta = true;
+    x.voces[i].sitio = x.tema.primera;
+}
+
+/// Pasa a la posición siguiente.
+fn sigue(x: mut Hipc, i: U64) requires i < x.voces.len() "hay esa voz" {
+    if x.voces[i].sitio >= x.tema.ultima { if i == 0 { al_principio(mut x, i); } else { x.voces[i].sitio = x.tema.primera; } }
+    let antes = x.voces[i].cambia;
+    va_a(mut x, i);
+    if x.voces.len() == 7 {
+        let o = casilla(ref x, i, 3);
+        let v = o & 15;
+        if o >> 4 == 8 { al_principio(mut x, i); va_a(mut x, i); }
+        if o >> 4 == 13 {
+            // El ritmo viene en la casilla de la voz siguiente.
+            let j: U64 = if i == 6 { 0 } else { i + 1 };
+            if i == 6 { x.voces[0].sitio += 1; }
+            let r = casilla(ref x, j, 3);
+            if i == 6 { x.voces[0].sitio -= 1; }
+            pon_veces(mut x, con_signo(r));
+        }
+        if o >> 4 == 14 { x.ritmo = v; }
+        if o >> 4 == 15 { x.voces[i].parte = if v == 0 { 64 } else { (16 - v) * 6 }; }
+    } else {
+        let o = casilla(ref x, i, 2);
+        let v = o & 15;
+        if x.manda and o > 127 {
+            x.voces[i].cambia = antes;
+            if o >> 4 == 15 { x.voces[i].parte = if v == 0 { 100 } else { (16 - v) * 6 }; }
+            if o >> 4 == 8 { al_principio(mut x, i); va_a(mut x, i); }
+            if o >> 4 == 14 { x.ritmo = v; }
+        }
+    }
+    if i == 0 {
+        let s: U64 = if x.voces[0].sitio < 0 { 0 } else { x.voces[0].sitio };
+        if s < x.vistos.len() { if x.vistos[s] { x.dio_vuelta = true; } x.vistos[s] = true; }
+    }
+    x.voces[i].sitio += 1;
+}
+
+/// Un dibujo de volumen, que trae su timbre y su vibrato.
+fn dibuja(x: mut Hipc, i: U64) requires i < x.voces.len() "hay esa voz" {
+    if x.calla { paula.apaga(mut x.voces[i].chip); }
+    let mut n = (x.voces[i].dato & 31) + x.voces[i].cambia & 255;
+    let cuantos: I64 = x.n_dibujos;
+    if n >= cuantos { n = 0; }
+    let k: U64 = n;
+    let a = if x.prieta { doble(ref x.d, x.dibujos + k * 2) } else { x.dibujos + k * 64 };
+    let cada = octeto(ref x.d, a);
+    x.voces[i].dibujo = a;
+    x.voces[i].d_va = a + 5;
+    x.voces[i].d_cada = cada;
+    x.voces[i].d_cuenta = cada;
+    x.voces[i].d_pausa = 0;
+    x.voces[i].v_baja = true;
+    x.voces[i].v_salta = false;
+    x.voces[i].v_paso = octeto(ref x.d, a + 2);
+    x.voces[i].v_hondo = octeto(ref x.d, a + 3);
+    x.voces[i].v_va = x.voces[i].v_hondo;
+    x.voces[i].v_espera = octeto(ref x.d, a + 4);
+    let mut t = octeto(ref x.d, a + 1);
+    if x.respeta and t == 128 { return (); }
+    if (x.voces[i].dato & 64) != 0 { t = x.voces[i].antes; }
+    toma_timbre(mut x, i, t);
+    x.voces[i].pausa = 0;
+}
+
+fn toma_timbre(x: mut Hipc, i: U64, t: I64) requires i < x.voces.len() "hay esa voz" {
+    let k: U64 = t;
+    let mut a = x.nada;
+    if k < x.n_timbres { a = if x.prieta { doble(ref x.d, x.timbres + k * 2) } else { x.timbres + k * 64 }; }
+    x.voces[i].timbre = a;
+    x.voces[i].t_va = a;
+}
+
+/// Un paso de las notas, tal como van en el fichero sin comprimir: dos bytes por paso.
+fn lee_suelta(x: mut Hipc, i: U64) requires i < x.voces.len() "hay esa voz" {
+    let mut fin = x.voces[i].busca or x.voces[i].notas >= x.voces[i].acaba;
+    if not fin { fin = (octeto(ref x.d, x.voces[i].notas) & 127) == 1; }
+    if fin { sigue(mut x, i); }
+    let p = x.voces[i].notas;
+    let v = octeto(ref x.d, p);
+    if (v & 127) != 0 {
+        x.voces[i].cae = 0;
+        x.voces[i].nota = v & 127;
+        let primero = p + x.por_trozo == x.voces[i].acaba;
+        x.voces[i].antes = octeto(ref x.d, if primero { x.voces[i].acaba - 1 } else { p - 1 });
+        x.voces[i].dato = octeto(ref x.d, p + 1);
+        if v < 128 { dibuja(mut x, i); }
+    }
+    x.voces[i].notas = p + 2;
+}
+
+/// Un paso de las notas comprimidas.
+fn lee_prieta(x: mut Hipc, i: U64) requires i < x.voces.len() "hay esa voz" {
+    x.voces[i].cuenta -= 1;
+    if x.voces[i].cuenta >= 0 { return (); }
+    x.voces[i].cuenta = x.voces[i].espera;
+    let mut n = 0;
+    while n < 300 {
+        n += 1;
+        let p = x.voces[i].notas;
+        let v = if x.voces[i].busca or p >= x.nada { 255 } else { octeto(ref x.d, p) };
+        if v == 255 { sigue(mut x, i); } else {
+            if v >= 253 {
+                x.voces[i].espera = con_signo(octeto(ref x.d, p + 1));
+                x.voces[i].cuenta = x.voces[i].espera;
+                x.voces[i].notas = p + 2;
+                if v == 253 { return (); }
+            } else {
+                x.voces[i].nota = v;
+                x.voces[i].dato = octeto(ref x.d, p + 1);
+                x.voces[i].notas = p + 2;
+                if (x.voces[i].dato & 224) != 0 { x.voces[i].antes = octeto(ref x.d, p + 2); x.voces[i].notas = p + 3; }
+                x.voces[i].cae = 0;
+                if v < 128 { dibuja(mut x, i); }
+                return ();
+            }
+        }
+    }
+}
+
+/// Pone una muestra. Con `corta` empieza ya; si no, cuando acabe la vuelta que está dando la de antes.
+fn suena(x: mut Hipc, i: U64, m: I64, corta: Bool) requires i < x.voces.len() "hay esa voz" {
+    let k: U64 = m;
+    x.voces[i].pasea = false;
+    if k >= x.muestras.len() { paula.apaga(mut x.voces[i].chip); return (); }
+    let q = x.muestras[k].copy();
+    x.voces[i].chip.luego = q.desde;
+    x.voces[i].chip.luego_largo = q.largo;
+    if corta or not x.voces[i].chip.suena { paula.enciende(mut x.voces[i].chip); }
+    if corta {
+        x.voces[i].chip.luego = q.repite;
+        x.voces[i].chip.luego_largo = q.r_largo;
+    } else {
+        x.voces[i].pendiente = true;
+        x.voces[i].otra = q.repite;
+        x.voces[i].otra_largo = q.r_largo;
+    }
+}
+
+fn otra_vez(x: mut Hipc, i: U64) requires i < x.voces.len() "hay esa voz" { let a = x.voces[i].dibujo; x.voces[i].d_va = if a == x.nada { a } else { a + 5 }; x.voces[i].d_cuenta = 1; }
+
+/// Un trozo de los que hay dentro de una muestra con su propio índice.
+fn de_dentro(x: mut Hipc, i: U64, m: I64, cual: I64) requires i < x.voces.len() "hay esa voz" {
+    let k: U64 = m;
+    x.voces[i].pasea = false;
+    if k >= x.muestras.len() { paula.apaga(mut x.voces[i].chip); return (); }
+    let a = x.muestras[k].desde;
+    let fin = a + x.muestras[k].largo;
+    let de = a + 8 + doble(ref x.d, a + 4) * 24 + doble(ref x.d, a + 6) * 4;
+    let f = a + 8 + cual * 24;
+    let uno = de + (cuatro(ref x.d, f) & 16777214);
+    let mut dos = de + (cuatro(ref x.d, f + 4) & 16777214);
+    if dos > fin { dos = fin; }
+    if uno >= dos { paula.apaga(mut x.voces[i].chip); return (); }
+    x.voces[i].chip.luego = uno;
+    x.voces[i].chip.luego_largo = dos - uno;
+    paula.enciende(mut x.voces[i].chip);
+    x.voces[i].chip.luego_largo = 0;
+}
+
+/// Una orden del timbre. Dice si hay que seguir leyendo.
+fn ordena(x: mut Hipc, i: U64, o: I64) -> Bool requires i < x.voces.len() "hay esa voz" {
+    let p = x.voces[i].t_va;
+    let a = octeto(ref x.d, p + 1);
+    if o == 226 {
+        x.voces[i].tiembla = 0;
+        x.voces[i].muestra = 255;
+        suena(mut x, i, a, true);
+        otra_vez(mut x, i);
+        x.voces[i].t_va = p + 2;
+        return true;
+    }
+    if o == 227 {
+        x.voces[i].v_paso = a;
+        x.voces[i].v_hondo = octeto(ref x.d, p + 2);
+        x.voces[i].t_va = p + 3;
+        return true;
+    }
+    if o == 228 { suena(mut x, i, a, false); x.voces[i].t_va = p + 2; return true; }
+    if o == 229 and x.nuevo {
+        paula.apaga(mut x.voces[i].chip);
+        x.voces[i].tiembla = 0;
+        let k: U64 = a;
+        x.voces[i].p_muestra = k;
+        x.voces[i].p_fin = if k < x.muestras.len() { let t: I64 = x.muestras[k].largo; t } else { 0 };
+        let q: I64 = doble(ref x.d, p + 2);
+        x.voces[i].p_desde = if q == 65535 { x.voces[i].p_fin / 2 } else { q };
+        lee_paseo(mut x, i, p + 4);
+        x.voces[i].pasea = true;
+        otra_vez(mut x, i);
+        x.voces[i].t_va = p + 9;
+        return true;
+    }
+    if o == 229 and not x.chambers {
+        // En los de Dragonflight, el sonido empieza a mitad.
+        suena(mut x, i, a, true);
+        let k: U64 = a;
+        if k < x.muestras.len() {
+            let r = x.muestras[k].r_largo;
+            let lejos = octeto(ref x.d, p + 2) * r;
+            if lejos < r { x.voces[i].chip.desde += lejos; x.voces[i].chip.largo = r - lejos; }
+        }
+        otra_vez(mut x, i);
+        x.voces[i].t_va = p + 3;
+        return true;
+    }
+    if o == 230 and x.nuevo { lee_paseo(mut x, i, p + 1); x.voces[i].t_va = p + 6; return true; }
+    if o == 231 {
+        if x.chambers { toma_timbre(mut x, i, a); return true; }
+        if x.voces[i].muestra != a { x.voces[i].muestra = a; suena(mut x, i, a, true); }
+        otra_vez(mut x, i);
+        x.voces[i].pasea = false;
+        x.voces[i].t_va = p + 2;
+        return true;
+    }
+    if o == 233 and not x.chambers {
+        x.voces[i].tiembla = 0;
+        x.voces[i].muestra = 255;
+        let k = octeto(ref x.d, p + 2);
+        de_dentro(mut x, i, a, k);
+        otra_vez(mut x, i);
+        x.voces[i].t_va = p + 3;
+        return true;
+    }
+    if o == 234 and x.apaga { x.voces[i].tiembla = a; x.voces[i].tiembla_ya = 0; x.voces[i].t_va = p + 2; return true; }
+    false
+}
+
+fn lee_paseo(x: mut Hipc, i: U64, p: U64) requires i < x.voces.len() "hay esa voz" {
+    x.voces[i].p_largo = doble(ref x.d, p);
+    x.voces[i].p_paso = bytes.i16b(ref x.d, p + 2);
+    x.voces[i].p_cada = con_signo(octeto(ref x.d, p + 4));
+    x.voces[i].p_cuenta = 0;
+    x.voces[i].p_va = false;
+    x.voces[i].p_acabado = false;
+}
+
+/// Un cuadro del timbre.
+fn timbra(x: mut Hipc, i: U64) requires i < x.voces.len() "hay esa voz" {
+    let mut n = 0;
+    while n < 100 {
+        n += 1;
+        if x.voces[i].pausa > 0 { x.voces[i].pausa -= 1; return (); }
+        let mut o = octeto(ref x.d, x.voces[i].t_va);
+        if o == 225 { return (); }
+        if o == 224 {
+            let a: U64 = octeto(ref x.d, x.voces[i].t_va + 1) & 63;
+            x.voces[i].t_va = x.voces[i].timbre + a;
+            o = octeto(ref x.d, x.voces[i].t_va);
+            if o == 225 { return (); }
+        }
+        if x.cambiados { if o == 229 { o = 226; } if o == 230 { o = 228; } }
+        if o == 232 {
+            x.voces[i].pausa = octeto(ref x.d, x.voces[i].t_va + 1);
+            x.voces[i].t_va += 2;
+        } else {
+            if o != 224 { if not ordena(mut x, i, o) { x.voces[i].salto = octeto(ref x.d, x.voces[i].t_va); x.voces[i].t_va += 1; return (); } }
+        }
+    }
+}
+
+/// Pasea por dentro de la muestra.
+fn paseo(x: mut Hipc, i: U64) requires i < x.voces.len() "hay esa voz" {
+    if not x.voces[i].pasea or x.voces[i].p_acabado { return (); }
+    x.voces[i].p_cuenta -= 1;
+    if x.voces[i].p_cuenta >= 0 { return (); }
+    x.voces[i].p_cuenta = x.voces[i].p_cada;
+    if x.voces[i].p_va {
+        let a = x.voces[i].p_desde + x.voces[i].p_paso;
+        if a < 0 or (a + x.voces[i].p_largo) * 2 > x.voces[i].p_fin { x.voces[i].p_acabado = true; } else { x.voces[i].p_desde = a; }
+    } else { x.voces[i].p_va = true; }
+    let k = x.voces[i].p_muestra;
+    if k >= x.muestras.len() { return (); }
+    let mut de: U64 = x.voces[i].p_desde * 2;
+    let hay = x.muestras[k].largo;
+    if de > hay { de = hay; }
+    let mut n: U64 = x.voces[i].p_largo * 2;
+    if n == 0 or de + n > hay { n = hay - de; }
+    x.voces[i].chip.luego = x.muestras[k].desde + de;
+    x.voces[i].chip.luego_largo = n;
+    if not x.voces[i].chip.suena and n > 1 { paula.enciende(mut x.voces[i].chip); }
+}
+
+/// Un cuadro del volumen.
+fn sube_y_baja(x: mut Hipc, i: U64) requires i < x.voces.len() "hay esa voz" {
+    let mut n = 0;
+    while n < 100 {
+        n += 1;
+        if x.voces[i].d_pausa > 0 { x.voces[i].d_pausa -= 1; return (); }
+        x.voces[i].d_cuenta = x.voces[i].d_cuenta - 1 & 255;
+        if x.voces[i].d_cuenta != 0 { return (); }
+        x.voces[i].d_cuenta = x.voces[i].d_cada;
+        let mut o = octeto(ref x.d, x.voces[i].d_va);
+        let mut k = 0;
+        while o == 224 and k < 8 {
+            let a: U64 = octeto(ref x.d, x.voces[i].d_va + 1) & 63;
+            x.voces[i].d_va = x.voces[i].dibujo + a;
+            o = octeto(ref x.d, x.voces[i].d_va);
+            k += 1;
+        }
+        if o == 232 { x.voces[i].d_pausa = octeto(ref x.d, x.voces[i].d_va + 1); x.voces[i].d_va += 2; } else {
+            if o == 225 or o == 224 { return (); }
+            x.voces[i].volumen = o;
+            x.voces[i].d_va += 1;
+            return ();
+        }
+    }
+}
+
+/// El vibrato, según la versión del programa.
+fn vibra(x: mut Hipc, i: U64, nota: I64, periodo: I64) -> I64 requires i < x.voces.len() "hay esa voz" {
+    let salta = x.voces[i].v_salta;
+    if x.vibra == 1 { x.voces[i].v_salta = not salta; }
+    if x.voces[i].v_espera > 0 { x.voces[i].v_espera -= 1; return periodo; }
+    let mut paso = x.voces[i].v_paso;
+    let hondo = x.voces[i].v_hondo;
+    let tope = if x.vibra == 3 { hondo } else { hondo * 2 };
+    let mut mueve = true;
+    if x.vibra < 3 and paso > 127 {
+        paso = paso & 127;
+        if x.vibra == 1 { mueve = not salta; } else { x.voces[i].v_salta = not salta; mueve = salta; }
+    }
+    if mueve {
+        let mut v = x.voces[i].v_va;
+        if x.voces[i].v_baja { v -= paso; if v < 0 { x.voces[i].v_baja = false; v = 0; } } else {
+            v += paso;
+            if v > tope or v == tope and x.vibra == 1 { x.voces[i].v_baja = true; v = tope; }
+        }
+        x.voces[i].v_va = v & 255;
+    }
+    if x.vibra == 3 { return periodo + ((x.voces[i].v_va - (hondo >> 1)) * periodo >> 10); }
+    let mut v = x.voces[i].v_va - hondo;
+    if x.vibra == 2 { return periodo + v; }
+    let mut k = nota * 2 + 160;
+    while k < 256 { v += v; k += 24; }
+    periodo + v
+}
+
+fn resbala(x: mut Hipc, i: U64, periodo: I64) -> I64 requires i < x.voces.len() "hay esa voz" {
+    if (x.voces[i].dato & 32) == 0 { return periodo; }
+    let v = con_signo(x.voces[i].antes);
+    x.voces[i].cae += if v < 0 { 0 - v } else { v };
+    let c = x.voces[i].cae;
+    let cuanto = if x.resbala == 1 { c >> 5 } else { c * periodo >> 10 };
+    if v < 0 { periodo + cuanto } else { periodo - cuanto }
+}
+
+fn periodo_de(n: I64) -> I64 {
+    let t: Array[I64, 12] = [1712, 1616, 1524, 1440, 1356, 1280, 1208, 1140, 1076, 1016, 960, 906];
+    let k: U64 = if n > 71 { 71 } else { if n < 0 { 0 } else { n } };
+    let o = k / 12;
+    let p = t[k % 12];
+    if o == 5 { return p * 2; }
+    if o == 4 { return 113; }
+    p >> o
+}
+
+fn efectos(x: mut Hipc, i: U64) requires i < x.voces.len() "hay esa voz" {
+    if x.voces[i].pendiente {
+        x.voces[i].pendiente = false;
+        x.voces[i].chip.luego = x.voces[i].otra;
+        x.voces[i].chip.luego_largo = x.voces[i].otra_largo;
+    }
+    timbra(mut x, i);
+    paseo(mut x, i);
+    sube_y_baja(mut x, i);
+    let mut n = x.voces[i].salto;
+    if n < 128 { n += x.voces[i].nota + x.voces[i].traslada; }
+    n = n & 127;
+    let base = periodo_de(n);
+    let uno = vibra(mut x, i, n, base);
+    let dos = resbala(mut x, i, uno);
+    x.voces[i].chip.periodo = if dos < 1 { 113 } else { if dos > 65535 { 65535 } else { dos } };
+    let mut v = x.voces[i].volumen;
+    if x.apaga {
+        let mut parte = x.voces[i].parte;
+        let t = x.voces[i].tiembla;
+        if t != 0 {
+            if x.voces[i].tiembla_ya == 0 {
+                x.voces[i].tiembla = 0;
+                let a = x.azar + 18323 & 65535;
+                x.azar = (a >> 6 | a << 10) & 65535 ^ a;
+                x.voces[i].tiembla_ya = t * (x.azar & 255) / 255;
+            }
+            parte -= x.voces[i].tiembla_ya;
+            if parte < 0 { parte = 0; }
+        }
+        v = parte * v / 100;
+    }
+    x.voces[i].chip.volumen = if v > 64 { 64 } else { v };
+}
+
+/// Lo que hace el programa en cada cuadro.
+fn cuadro(x: mut Hipc) {
+    x.cuenta -= 1;
+    if x.cuenta <= 0 {
+        x.cuenta = if x.ritmo < 1 { 1 } else { x.ritmo };
+        for i in 0..x.voces.len() { if x.prieta { lee_prieta(mut x, i); } else { lee_suelta(mut x, i); } }
+    }
+    for i in 0..x.voces.len() { efectos(mut x, i); }
+    x.falta += x.salida / x.veces;
+}
+
+/// Llena `n` instantes en estéreo.
+pub fn rellena(x: mut Hipc, sale: mut List[F32], n: U64) requires sale.len() >= n * 2 "dos números por instante" {
+    let mut hecho: U64 = 0;
+    while hecho < n {
+        while x.falta < 1.0 { cuadro(mut x); }
+        let mut k: U64 = x.falta.to_i64();
+        if k > n - hecho { k = n - hecho; }
+        x.falta -= k.to_f64();
+        for i in 0..x.voces.len() {
+            let izquierda = i == 0 or i > 2;
+            paula.mezcla(mut x.voces[i].chip, ref x.d, mut sale, hecho, k, if izquierda { 1.0 } else { 0.4 }, if izquierda { 0.4 } else { 1.0 }, x.salida);
+        }
+        hecho += k;
+    }
+}
+
+/// Los instantes que dura, o `tope` si no acaba antes.
+pub fn dura(x: mut Hipc, tope: U64) -> U64 {
+    let mut n = 0.0;
+    while not x.dio_vuelta and n < tope.to_f64() { x.falta = 0.0; cuadro(mut x); n += x.falta; }
+    n.to_i64()
+}
+
+/// Si ya ha dado la vuelta.
+pub fn acabada(x: ref Hipc) -> Bool { x.dio_vuelta }
+
+/// Cuántas voces lleva.
+pub fn voces(x: ref Hipc) -> U64 { x.voces.len() }
+
+/// Lo que da ahora mismo una voz, para dibujarla.
+pub fn ve(x: ref Hipc, i: U64) -> F32 { if i < x.voces.len() { x.voces[i].chip.ve } else { 0.0 } }
