@@ -835,8 +835,8 @@ impl<'a> Comprobador<'a> {
         // Reservar memoria (0.2): lo que hace un texto o una lista nuevos.
         let reserva = match nombre {
             "push" | "lines" | "split" | "to_upper" | "to_text" | "con_cero" | "bytes" | "utf8" => true,
-            // Copiar un Array es copiarlo en la pila.
-            "copy" => !self.is_copy(&rt) && bt.as_ref().is_none_or(|b| b.name != "Array"),
+            // Copiar un Array, o un registro sin textos ni listas, es copiarlo en la pila.
+            "copy" => !self.cabe_en_la_pila(&rt, &mut Vec::new()),
             _ => false,
         };
         if reserva {

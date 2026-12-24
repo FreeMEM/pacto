@@ -100,3 +100,21 @@ fn old_de_una_lista_es_e0202() {
     let bien = "module t\nfn g(l: mut List[U64])\n    ensures l.len() == old(l.len())\n{\n    l[0] = 3;\n}\n";
     assert!(codigos(bien).is_empty(), "{:?}", codigos(bien));
 }
+
+#[test]
+fn copiar_un_registro_de_numeros_no_reserva() {
+    let con = |campo: &str| format!("module prueba\n\ntype D {{\n    n: Array[U8, 4],\n    {campo},\n}}\n\ntype R {{\n    d: D,\n    o: Option[U64],\n}}\n\nfn f(r: ref R) -> R {{\n    r.copy()\n}}\n\nfn main() {{}}\n");
+    assert_eq!(codigos(&con("x: F32")), Vec::<String>::new());
+    assert_eq!(codigos(&con("x: Text")), vec!["E0201"]);
+    assert_eq!(codigos(&con("x: List[U8]")), vec!["E0201"]);
+}
+
+/// En un registro genérico cuentan los tipos con los que se usa, no el nombre de sus parámetros.
+#[test]
+fn copiar_un_registro_generico_mira_sus_tipos() {
+    let con = |cond: &str, de: &str| format!("module prueba\n\ntype Caja[T] {{\n    dentro: T,\n}}\n\nfn f[T{cond}](c: ref Caja[{de}], x: T) -> T {{\n    let d = c.copy();\n    x\n}}\n\nfn main() {{}}\n");
+    assert_eq!(codigos(&con(": Copy", "T")), Vec::<String>::new());
+    assert_eq!(codigos(&con(": Copy", "U64")), Vec::<String>::new());
+    assert_eq!(codigos(&con(": Copy", "Text")), vec!["E0201"]);
+    assert_eq!(codigos(&con("", "Caja[Text]")), vec!["E0201"]);
+}
