@@ -263,11 +263,10 @@ fn toca(m: ref Modulo, tabla: ref List[I32], c: mut Canal, v: mut Voz) {
             if c.dato > 0 { c.m_salto = c.dato; }
             desde = c.m_salto * 256;
         }
-        if c.efecto >= 50 and c.efecto < 66 { desde = lejos(ref c); }
         let mu = ref m.muestras[c.muestra - 1];
         // En ProTracker, empezar más allá del final deja solo el bucle; en FastTracker, silencio.
         if desde >= mu.largo and m.es_med { desde = 0; }
-        if desde >= mu.largo and not m.es_mod and not (c.efecto >= 50 and mu.bucle > 0) {
+        if desde >= mu.largo and not m.es_mod {
             v.activa = false;
         } else {
             voces.empieza(mut v, ref mu, desde);
@@ -289,9 +288,6 @@ fn toca(m: ref Modulo, tabla: ref List[I32], c: mut Canal, v: mut Voz) {
         reinicia(mut c);
     }
 }
-
-/// Graoumf Tracker empieza la muestra en cualquiera de 4096 sitios: los cuatro bits de más van en el número de la orden.
-fn lejos(c: ref Canal) -> I32 { (c.efecto - 50) * 65536 + c.dato * 256 }
 
 /// Suelta la nota: si no hay curva de volumen que la acabe, se corta.
 fn suelta(m: ref Modulo, c: mut Canal) {
@@ -356,7 +352,6 @@ fn al_empezar(m: ref Modulo, c: mut Canal, v: mut Voz) {
     }
     if c.efecto == 8 { c.pan = if x == 255 { 256 } else { x }; }
     if c.efecto == 12 { c.vol = limita(x, 0, 64); }
-    if c.efecto >= 50 and c.efecto < 66 and c.c_nota == 0 and c.muestra > 0 and v.activa { voces.empieza(mut v, ref m.muestras[c.muestra - 1], lejos(ref c)); }
     // TCB Tracker para la muestra y la sigue donde quedó, o apunta por dónde va y vuelve allí.
     if c.efecto == 70 { v.activa = false; }
     if c.efecto == 71 { v.activa = v.pos < v.fin; }
