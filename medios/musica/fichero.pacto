@@ -1,6 +1,7 @@
 module medios.musica.fichero level 1
 
 use medios.musica.deli
+use medios.musica.fmp
 use medios.musica.joseph
 use medios.musica.mdx
 use medios.musica.quartet
@@ -123,6 +124,15 @@ fn de_quartet(leer: ref Key[FsRead], ruta: ref Text) -> Text effects { alloc, fs
     }
 }
 
+/// Lo que hay en el fichero de la misma carpeta que se llama así, sin mirar mayúsculas; vacío si no está.
+fn suyo(leer: ref Key[FsRead], ruta: ref Text, quiero: List[U8]) -> List[U8] effects { alloc, fs.read } {
+    if quiero.len() == 0 { return []; }
+    match de_mdx(ref leer, ref ruta, ref quiero) {
+        None => [],
+        Some(n) => match leer.read_bytes(n) { Err(_) => [], Ok(m) => m, },
+    }
+}
+
 /// Las muestras que nombra una canción de X68000, entre lo que hay en su carpeta. Las mayúsculas dan igual.
 fn de_mdx(leer: ref Key[FsRead], ruta: ref Text, quiero: ref List[U8]) -> Option[Text] effects { alloc, fs.read } {
     let mut carpeta = "";
@@ -151,6 +161,13 @@ pub fn lee(leer: ref Key[FsRead], ruta: ref Text) -> Result[List[U8], Text] effe
                     None => Ok(d),
                     Some(otra) => match leer.read_bytes(otra) { Err(_) => Ok(d), Ok(m) => Ok(mdx.junta(ref d, ref m)), },
                 };
+            }
+            if fmp.es_partitura(ref d) {
+                // Puede pedir dos ficheros de muestras; sin ellos suena lo demás.
+                let una = suyo(ref leer, ref ruta, fmp.muestras(ref d, false));
+                let otra = suyo(ref leer, ref ruta, fmp.muestras(ref d, true));
+                if una.len() == 0 and otra.len() == 0 { return Ok(d); }
+                return Ok(fmp.junta(ref d, ref una, ref otra));
             }
             if quartet.es_partitura(ref d) {
                 let otra = de_quartet(ref leer, ref ruta);
