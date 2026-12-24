@@ -48,6 +48,7 @@ use medios.musica.s98
 use medios.musica.eup
 use medios.musica.mbm
 use medios.musica.fst
+use medios.musica.mgs
 use medios.musica.fmp
 use medios.musica.pmd
 use medios.musica.sam
@@ -139,6 +140,7 @@ pub type Cancion {
     con_eup: List[eup.Eup],
     con_mbm: List[mbm.Mbm],
     con_fst: List[fst.Fst],
+    con_mgs: List[mgs.Mgs],
     con_fmp: List[fmp.Fmp],
     con_pmd: List[pmd.Pmd],
     con_sonic: List[sonic.Sonic],
@@ -166,7 +168,7 @@ pub type Cancion {
 
 fn vacia(formato: Text, titulo: Text) -> Cancion {
     Cancion {
-        formato: formato, titulo: titulo, autor: "", nota: "", canciones: 1, numeros: [], cual: 0, fuerza: 1.0, led: led.nuevo(), modulo: [], con_xm: [], con_it: [], con_zx: [], con_kss: [], con_sam: [], con_ym: [], con_pt: [], con_stc: [], con_fxm: [], con_sqt: [], con_ftc: [], con_gtr: [], con_psm: [], con_c64: [], con_sap: [], con_midi: [], con_adlib: [], con_tfmx: [], con_ahx: [], con_fc: [], con_bp: [], con_puma: [], con_jam: [], con_quadra: [], con_dss: [], con_mug: [], con_sid2: [], con_aon: [], con_syph: [], con_mdx: [], con_s98: [], con_fst: [], con_mbm: [], con_eup: [], con_fmp: [], con_pmd: [], con_sonic: [], con_syn: [], con_fab: [], con_ctrl: [], con_jos: [], con_fol: [], con_synt: [], con_is: [], con_is1: [], con_voo: [], con_delta: [], con_ml: [], con_q4: [], con_ss: [], con_arq: [], con_gra: [], con_ftm: [], con_sndh: [], con_juego: [],
+        formato: formato, titulo: titulo, autor: "", nota: "", canciones: 1, numeros: [], cual: 0, fuerza: 1.0, led: led.nuevo(), modulo: [], con_xm: [], con_it: [], con_zx: [], con_kss: [], con_sam: [], con_ym: [], con_pt: [], con_stc: [], con_fxm: [], con_sqt: [], con_ftc: [], con_gtr: [], con_psm: [], con_c64: [], con_sap: [], con_midi: [], con_adlib: [], con_tfmx: [], con_ahx: [], con_fc: [], con_bp: [], con_puma: [], con_jam: [], con_quadra: [], con_dss: [], con_mug: [], con_sid2: [], con_aon: [], con_syph: [], con_mdx: [], con_s98: [], con_mgs: [], con_fst: [], con_mbm: [], con_eup: [], con_fmp: [], con_pmd: [], con_sonic: [], con_syn: [], con_fab: [], con_ctrl: [], con_jos: [], con_fol: [], con_synt: [], con_is: [], con_is1: [], con_voo: [], con_delta: [], con_ml: [], con_q4: [], con_ss: [], con_arq: [], con_gra: [], con_ftm: [], con_sndh: [], con_juego: [],
     }
 }
 
@@ -810,6 +812,19 @@ fn abre_s98(d: ref List[U8], salida: U32) -> Option[Cancion] effects { alloc } {
 }
 
 /// Una canción de PMD.
+fn abre_mgs(d: ref List[U8], salida: U32) -> Option[Cancion] effects { alloc } {
+    match mgs.monta(ref d, salida) {
+        None => None,
+        Some(j) => {
+            let mut c = vacia("MGSDRV", j.titulo.copy());
+            c.nota = j.nota.copy();
+            c.fuerza = 0.9;
+            c.con_mgs.push(j);
+            Some(c)
+        },
+    }
+}
+
 fn abre_fst(d: ref List[U8], salida: U32) -> Option[Cancion] effects { alloc } {
     match fst.monta(ref d, salida) {
         None => None,
@@ -998,6 +1013,7 @@ pub fn abre_con(d: ref List[U8], cual: U64, salida: U32, numeros: ref List[U64])
     if eup.es(ref d) { return abre_eup(ref d, salida); }
     if mbm.es(ref d) { return abre_mbm(ref d, salida); }
     if fst.es(ref d) { return abre_fst(ref d, salida); }
+    if mgs.es(ref d) { return abre_mgs(ref d, salida); }
     if mdx.es(ref d) { return abre_mdx(ref d, salida); }
     if symmod.es(ref d) { return abre_syph(ref d, salida); }
     if sonic.es(ref d) { return abre_sonic(ref d, cual, salida, ref numeros); }
@@ -1092,6 +1108,7 @@ pub fn rellena(c: mut Cancion, sale: mut List[F32], n: U64) effects { extern, al
     if c.con_eup.len() > 0 { eup.rellena(mut c.con_eup[0], mut sale, n); }
     if c.con_mbm.len() > 0 { mbm.rellena(mut c.con_mbm[0], mut sale, n); }
     if c.con_fst.len() > 0 { fst.rellena(mut c.con_fst[0], mut sale, n); }
+    if c.con_mgs.len() > 0 { mgs.rellena(mut c.con_mgs[0], mut sale, n); }
     if c.con_fmp.len() > 0 { fmp.rellena(mut c.con_fmp[0], mut sale, n); }
     if c.con_pmd.len() > 0 { pmd.rellena(mut c.con_pmd[0], mut sale, n); }
     if c.con_mdx.len() > 0 { mdx.rellena(mut c.con_mdx[0], mut sale, n); }
@@ -1158,6 +1175,7 @@ pub fn canales(c: ref Cancion) -> U64 {
     if c.con_eup.len() > 0 { return 14; }
     if c.con_mbm.len() > 0 { return 10; }
     if c.con_fst.len() > 0 { return 10; }
+    if c.con_mgs.len() > 0 { return 17; }
     if c.con_fmp.len() > 0 { return fmp.voces(ref c.con_fmp[0]); }
     if c.con_pmd.len() > 0 { return pmd.voces(ref c.con_pmd[0]); }
     if c.con_mdx.len() > 0 { return c.con_mdx[0].cuantas; }
@@ -1204,6 +1222,7 @@ pub fn asoma(c: ref Cancion, sale: mut List[F32], donde: U64) effects { extern }
     for a in c.con_eup { for i in 0..cuantos { sale[donde + i] = eup.ve(ref a, i); } }
     for a in c.con_mbm { for i in 0..cuantos { sale[donde + i] = mbm.ve(ref a, i); } }
     for a in c.con_fst { for i in 0..cuantos { sale[donde + i] = fst.ve(ref a, i); } }
+    for a in c.con_mgs { for i in 0..cuantos { sale[donde + i] = mgs.ve(ref a, i); } }
     for a in c.con_fmp { for i in 0..cuantos { sale[donde + i] = fmp.ve(ref a, i); } }
     for a in c.con_pmd { for i in 0..cuantos { sale[donde + i] = pmd.ve(ref a, i); } }
     for a in c.con_mdx { for i in 0..cuantos { sale[donde + i] = mdx.ve(ref a, i); } }
@@ -1268,6 +1287,7 @@ pub fn acabada(c: ref Cancion) -> Bool {
     for a in c.con_eup { if a.acabada { return true; } }
     for a in c.con_mbm { if a.acabada { return true; } }
     for a in c.con_fst { if a.acabada { return true; } }
+    for a in c.con_mgs { if a.acabada { return true; } }
     for a in c.con_fmp { if a.acabada { return true; } }
     for a in c.con_pmd { if a.acabada { return true; } }
     for a in c.con_mdx { if a.acabada { return true; } }
@@ -1362,6 +1382,7 @@ pub fn segundos(d: ref List[U8], cual: U64) -> U64 effects { par, extern, alloc 
             if c.con_eup.len() > 0 { n = eup.dura(mut c.con_eup[0], tope); if n >= tope { n = 0; } }
             if c.con_mbm.len() > 0 { n = mbm.dura(mut c.con_mbm[0], tope); if n >= tope { n = 0; } }
             if c.con_fst.len() > 0 { n = fst.dura(mut c.con_fst[0], tope); if n >= tope { n = 0; } }
+            if c.con_mgs.len() > 0 { n = mgs.dura(mut c.con_mgs[0], tope); if n >= tope { n = 0; } }
             if c.con_fmp.len() > 0 { n = fmp.dura(mut c.con_fmp[0], tope); if n >= tope { n = 0; } }
             if c.con_pmd.len() > 0 { n = pmd.dura(mut c.con_pmd[0], tope); if n >= tope { n = 0; } }
             if c.con_mdx.len() > 0 { n = mdx.dura(mut c.con_mdx[0], tope); if n >= tope { n = 0; } }
