@@ -8,9 +8,11 @@ use medios.musica.hipst
 use medios.musica.infogrames
 use medios.musica.joseph
 use medios.musica.fst
+use medios.musica.loriciel
 use medios.musica.mbm
 use medios.musica.maxtrax
 use medios.musica.mdx
+use medios.musica.midi
 use medios.musica.quartet
 use medios.musica.soundsmith
 use medios.musica.tfmx
@@ -162,6 +164,26 @@ fn de_maxtrax(leer: ref Key[FsRead], ruta: ref Text) -> List[U8] effects { alloc
     r
 }
 
+/// El banco de instrumentos de un MIDI de Loriciel, si lo tiene al lado: `SMPL.nombre` para `MIDI.nombre` y `nombre.BSP` para
+/// `nombre.MID`. Vacío si no, que es lo normal: casi todos los MIDI van solos.
+fn de_loriciel(leer: ref Key[FsRead], ruta: ref Text) -> List[U8] effects { alloc, fs.read } {
+    let mut t = "";
+    let partes = ruta.split("/");
+    for i in 0..partes.len() {
+        if i + 1 < partes.len() { t = t + partes[i] + "/"; } else {
+            let n = partes[i].copy();
+            if n.starts_with("MIDI.") { t = t + "SMPL." + sin_principio(ref n); } else if n.starts_with("midi.") { t = t + "smpl." + sin_principio(ref n); } else {
+                let trozos = n.split(".");
+                let fin = trozos[trozos.len() - 1].copy();
+                if fin != "MID" and fin != "mid" { return []; }
+                for k in 0..trozos.len() { if k + 1 < trozos.len() { t = t + trozos[k] + "."; } }
+                t = t + (if fin == "MID" { "BSP" } else { "bsp" });
+            }
+        }
+    }
+    match leer.read_bytes(t) { Err(_) => [], Ok(m) => if loriciel.es_banco(ref m) { m } else { [] }, }
+}
+
 /// Los instrumentos de una partitura de Infogrames, entre lo que hay en su carpeta: el `.ins` que se llama igual o, si no, el
 /// que más se le parezca por el principio, porque varias partituras comparten los suyos (`gobliins21.dum`, `gobliins2.ins`).
 fn de_infogrames(leer: ref Key[FsRead], ruta: ref Text) -> Text effects { alloc, fs.read } {
@@ -256,6 +278,10 @@ pub fn lee(leer: ref Key[FsRead], ruta: ref Text) -> Result[List[U8], Text] effe
                 let otra = de_infogrames(ref leer, ref ruta);
                 if otra == "" { return Err("faltan sus instrumentos, que van en un .ins"); }
                 return match leer.read_bytes(otra.copy()) { Err(_) => Err("faltan sus instrumentos, " + otra), Ok(m) => Ok(infogrames.junta(ref d, ref m)), };
+            }
+            if midi.es(ref d) {
+                let suyo = de_loriciel(ref leer, ref ruta);
+                return if suyo.len() == 0 { Ok(d) } else { Ok(loriciel.junta(ref d, ref suyo)) };
             }
             if soundsmith.es_partitura(ref d) {
                 let otra = ruta.copy() + ".W";

@@ -1,0 +1,280 @@
+module medios.musica.loriciel level 1
+
+use medios.bytes
+use medios.maquinas.paula
+use medios.maquinas.paula.{Voz}
+
+// Los últimos juegos de Loriciel (Entity, Bumpy's Arcade Fantasy, Cartoons), en Amiga y Atari ST: la partitura es un MIDI
+// corriente, pero los instrumentos son muestras suyas, en un banco aparte. Como MIDI a secas sonaría con otros que no son.
+// Cada instrumento reparte el teclado en zonas, y cada zona tiene su muestra y la nota a la que se grabó.
+
+pub type Pista {
+    p: U64,
+    fin: U64,
+    /// Lo que falta para lo siguiente, en partes de negra.
+    falta: I64,
+    empezada: Bool,
+    acabada: Bool,
+    /// La última orden, por si la siguiente no la repite.
+    orden: U32,
+}
+
+pub type Nota {
+    chip: Voz,
+    /// El canal que la usa, o 16 si está libre.
+    canal: U64,
+    nota: U32,
+}
+
+pub type Loriciel {
+    d: List[U8],
+    /// Dónde está el banco de instrumentos.
+    banco: U64,
+    /// Partes de cada negra.
+    partes: U64,
+    pistas: List[Pista],
+    voces: List[Nota],
+    /// El instrumento de cada canal y la última voz que cogió, o 4 si ninguna.
+    instrumento: List[U64],
+    ultima: List[U64],
+    /// Instantes entre dos golpes de reloj; cada golpe son cuatro partes.
+    golpe: F64,
+    salida: F64,
+    falta: F64,
+    acabada: Bool,
+}
+
+/// ¿Es un banco de instrumentos?
+pub fn es_banco(d: ref List[U8]) -> Bool effects { alloc } { d.len() > 520 and bytes.pone(ref d, 0, ref "BNKS") }
+
+/// La partitura y su banco, juntos.
+pub fn junta(partitura: ref List[U8], banco: ref List[U8]) -> List[U8] effects { alloc } {
+    let mut l = "LORICIEL".bytes();
+    for i in 0..4 { l.push((partitura.len() >> (24 - i * 8)) & 255); }
+    for x in partitura { l.push(x); }
+    for x in banco { l.push(x); }
+    l
+}
+
+/// ¿Es una partitura con su banco?
+pub fn es(d: ref List[U8]) -> Bool effects { alloc } { bytes.pone(ref d, 0, ref "LORICIEL") }
+
+/// Prepara la canción.
+pub fn monta(d: ref List[U8], salida: U32) -> Option[Loriciel] effects { alloc } {
+    if not es(ref d) or not bytes.pone(ref d, 12, ref "MThd") { return None; }
+    let banco: U64 = 12 + bytes.u32b(ref d, 8);
+    if not bytes.pone(ref d, banco, ref "BNKS") { return None; }
+    let cuantas: U64 = bytes.u16b(ref d, 22);
+    let partes: U64 = bytes.u16b(ref d, 24);
+    let mut x = Loriciel {
+        d: d.copy(), banco: banco, partes: if partes == 0 or partes > 32767 { 192 } else { partes }, pistas: [], voces: [], instrumento: [], ultima: [],
+        golpe: 0.0, salida: salida.to_f64(), falta: 0.0, acabada: false,
+    };
+    let mut p: U64 = 20 + bytes.u32b(ref d, 16);
+    for _i in 0..cuantas {
+        if p + 8 <= banco and bytes.pone(ref d, p, ref "MTrk") {
+            let largo: U64 = bytes.u32b(ref d, p + 4);
+            let fin = if p + 8 + largo > banco { banco } else { p + 8 + largo };
+            x.pistas.push(Pista { p: p + 8, fin: fin, falta: 0, empezada: false, acabada: false, orden: 0 });
+            p = fin;
+        }
+    }
+    if x.pistas.len() == 0 { return None; }
+    for _i in 0..4 { x.voces.push(Nota { chip: paula.nueva(), canal: 16, nota: 0 }); }
+    for _i in 0..16 { x.instrumento.push(0); x.ultima.push(4); }
+    al_principio(mut x);
+    Some(x)
+}
+
+/// Todo como al empezar.
+fn al_principio(x: mut Loriciel) {
+    let mut p: U64 = 20 + bytes.u32b(ref x.d, 16);
+    for i in 0..x.pistas.len() {
+        x.pistas[i].p = p + 8;
+        x.pistas[i].falta = 0;
+        x.pistas[i].empezada = false;
+        x.pistas[i].acabada = false;
+        x.pistas[i].orden = 0;
+        p = x.pistas[i].fin;
+    }
+    for i in 0..x.voces.len() { paula.apaga(mut x.voces[i].chip); x.voces[i].canal = 16; }
+    for i in 0..x.instrumento.len() { x.instrumento[i] = 0; }
+    for i in 0..x.ultima.len() { x.ultima[i] = 4; }
+    tempo(mut x, 500000);
+}
+
+/// Pone el reloj. El programa cuenta en enteros, así que el compás no es exacto, y aquí tampoco.
+fn tempo(x: mut Loriciel, micros: U64) {
+    let cien = micros / 100;
+    if cien == 0 { return (); }
+    let mut veces = x.partes * 10000 / cien / 4;
+    if veces == 0 { veces = 1; }
+    if veces > 2000 { veces = 2000; }
+    let cuenta = 716000 / veces;
+    x.golpe = x.salida * cuenta.to_f64() / 709379.0;
+}
+
+/// Un número de los de MIDI, de siete en siete bits.
+fn largo(x: mut Loriciel, i: U64) -> U64 requires i < x.pistas.len() "una pista" {
+    let mut v: U64 = 0;
+    for _k in 0..4 {
+        let b: U64 = bytes.u8(ref x.d, x.pistas[i].p);
+        x.pistas[i].p += 1;
+        v = (v << 7) | (b & 127);
+        if b < 128 { return v; }
+    }
+    v
+}
+
+/// El periodo de una nota, contada desde la nota a la que se grabó la muestra.
+fn periodo(n: I32) -> I32 {
+    let l: Array[I32, 60] = [
+        1991, 1882, 1772, 1678, 1584, 1491, 1408, 1329, 1254, 1184, 1117, 1055, 995, 940, 887, 837, 790, 746, 704, 664, 627, 592, 559, 527,
+        498, 470, 443, 419, 395, 373, 352, 332, 314, 296, 279, 264, 249, 235, 222, 209, 198, 186, 176, 166, 157, 148, 140, 132, 124, 117,
+        111, 105, 99, 93, 88, 83, 78, 74, 70, 66,
+    ];
+    let k = n + 29;
+    if k < 0 { l[0] } else if k < 60 { l[k] } else { l[59] }
+}
+
+/// El volumen de una pulsación.
+fn volumen(fuerza: I32) -> I32 {
+    let k = fuerza / 2;
+    2 * (if k < 16 { k } else if k < 32 { 16 + (k - 16) / 2 } else { 24 + (k - 32) / 4 })
+}
+
+fn pulsa(x: mut Loriciel, canal: U64, nota: U32, fuerza: I32) requires canal < x.ultima.len() "un canal" requires canal < x.instrumento.len() "un canal" {
+    // La primera voz libre; si no la hay, la última de las que ya usa el canal; y si no, la primera.
+    let mut v: U64 = 0;
+    let mut libre = false;
+    for i in 0..x.voces.len() {
+        if not libre {
+            if x.voces[i].canal == 16 { v = i; libre = true; } else if x.voces[i].canal == canal { v = i; }
+        }
+    }
+    x.ultima[canal] = v;
+    let ficha = x.banco + bytes.u32b(ref x.d, x.banco + 8 + x.instrumento[canal] * 4);
+    let zonas: U64 = bytes.u16b(ref x.d, ficha);
+    if zonas == 0 or v >= x.voces.len() { return (); }
+    let mut z = ficha + 2;
+    let mut k: U64 = 1;
+    while k < zonas and nota > bytes.u8(ref x.d, z + 6) { z += 8; k += 1; }
+    // Lo que apunta a otro sitio está puesto en negativo.
+    let lejos: U64 = (0 -% bytes.u32b(ref x.d, z)) & 0xffffffff;
+    let muestra = x.banco + lejos;
+    let raiz: I32 = bytes.u8(ref x.d, z + 4);
+    let suya: I32 = nota;
+    x.voces[v].canal = canal;
+    x.voces[v].nota = nota;
+    x.voces[v].chip.periodo = periodo(suya - raiz);
+    x.voces[v].chip.volumen = volumen(fuerza);
+    // Si la voz era de otra nota que aún suena, el chip no se entera de la muestra nueva: sigue la de antes, a otro tono.
+    if not libre and x.voces[v].chip.suena { return (); }
+    let menos: U64 = (0 -% bytes.u32b(ref x.d, muestra)) & 0xffffffff;
+    x.voces[v].chip.luego = x.banco + menos;
+    x.voces[v].chip.luego_largo = bytes.u32b(ref x.d, muestra + 4) & 0xfffe;
+    paula.enciende(mut x.voces[v].chip);
+    // Las muestras suenan una sola vez.
+    x.voces[v].chip.luego_largo = 0;
+}
+
+fn suelta(x: mut Loriciel, canal: U64, nota: U32) requires canal < x.ultima.len() "un canal" {
+    let v = x.ultima[canal];
+    if v >= x.voces.len() { return (); }
+    if x.voces[v].canal != canal or x.voces[v].nota != nota { return (); }
+    x.voces[v].canal = 16;
+    x.ultima[canal] = 4;
+    paula.apaga(mut x.voces[v].chip);
+}
+
+/// Lo siguiente que manda una pista.
+fn orden(x: mut Loriciel, i: U64) requires i < x.pistas.len() "una pista" {
+    let mut o: U32 = bytes.u8(ref x.d, x.pistas[i].p);
+    if o < 128 { o = x.pistas[i].orden; } else { x.pistas[i].p += 1; }
+    if o < 128 { x.pistas[i].acabada = true; return (); }
+    if o < 240 {
+        x.pistas[i].orden = o;
+        let canal: U64 = o & 15;
+        let a: U32 = bytes.u8(ref x.d, x.pistas[i].p) & 127;
+        let b: I32 = bytes.u8(ref x.d, x.pistas[i].p + 1) & 127;
+        let que = o >> 4;
+        x.pistas[i].p += if que == 12 or que == 13 { 1 } else { 2 };
+        if canal >= x.ultima.len() or canal >= x.instrumento.len() { return (); }
+        if que == 9 and b > 0 { pulsa(mut x, canal, a, b); }
+        if que == 8 or que == 9 and b == 0 { suelta(mut x, canal, a); }
+        if que == 12 { x.instrumento[canal] = a; }
+        return ();
+    }
+    if o == 255 {
+        let cual: U32 = bytes.u8(ref x.d, x.pistas[i].p);
+        x.pistas[i].p += 1;
+        let n = largo(mut x, i);
+        let p = x.pistas[i].p;
+        if cual == 47 { x.pistas[i].acabada = true; }
+        if cual == 81 and n == 3 { let t: U64 = bytes.u32b(ref x.d, p) >> 8; tempo(mut x, t); }
+        x.pistas[i].p = p + n;
+    } else {
+        let n = largo(mut x, i);
+        x.pistas[i].p += n;
+    }
+}
+
+/// Un golpe de reloj.
+fn paso(x: mut Loriciel) {
+    let mut quedan = false;
+    for i in 0..x.pistas.len() { if not x.pistas[i].acabada { quedan = true; } }
+    if not quedan { x.acabada = true; al_principio(mut x); }
+    for i in 0..x.pistas.len() {
+        if not x.pistas[i].acabada {
+            let mut toca = true;
+            if x.pistas[i].empezada {
+                x.pistas[i].falta -= 4;
+                toca = x.pistas[i].falta <= 0;
+            } else {
+                x.pistas[i].empezada = true;
+                let n: I64 = largo(mut x, i);
+                x.pistas[i].falta = n;
+                toca = n == 0;
+            }
+            while toca and not x.pistas[i].acabada {
+                orden(mut x, i);
+                if x.pistas[i].p >= x.pistas[i].fin { x.pistas[i].acabada = true; }
+                if not x.pistas[i].acabada {
+                    let n: I64 = largo(mut x, i);
+                    x.pistas[i].falta += n;
+                    toca = n == 0;
+                }
+            }
+        }
+    }
+    x.falta += x.golpe;
+}
+
+/// Suma `n` instantes de música a `sale`.
+pub fn rellena(x: mut Loriciel, sale: mut List[F32], n: U64) requires sale.len() >= n * 2 "dos números por instante" {
+    let mut hecho: U64 = 0;
+    while hecho < n {
+        while x.falta < 1.0 { paso(mut x); }
+        let mut k: U64 = x.falta.to_i64();
+        if k > n - hecho { k = n - hecho; }
+        x.falta -= k.to_f64();
+        for i in 0..x.voces.len() {
+            let izquierda = i == 0 or i == 3;
+            paula.mezcla(mut x.voces[i].chip, ref x.d, mut sale, hecho, k, if izquierda { 1.0 } else { 0.4 }, if izquierda { 0.4 } else { 1.0 }, x.salida);
+        }
+        hecho += k;
+    }
+}
+
+/// Los instantes que dura, o `tope` si no acaba antes. La deja en su final.
+pub fn dura(x: mut Loriciel, tope: U64) -> U64 {
+    let mut n = 0.0;
+    while not x.acabada and n < tope.to_f64() { x.falta = 0.0; paso(mut x); n += x.falta; }
+    n.to_i64()
+}
+
+/// Si ha llegado ya al final.
+pub fn acabada(x: ref Loriciel) -> Bool { x.acabada }
+
+/// Lo que da ahora mismo una voz, para dibujarla.
+pub fn ve(x: ref Loriciel, i: U64) -> F32 { if i < x.voces.len() { x.voces[i].chip.ve } else { 0.0 } }
