@@ -1,5 +1,5 @@
-//! Los reproductores de `medios/` y las bibliotecas de `bibliotecas/` pasan el comprobador sin un solo aviso. Compilarlos
-//! pide SDL3, FFmpeg y demás, así que aquí no se hace.
+//! Las bibliotecas de `bibliotecas/` pasan el comprobador sin un solo aviso. Compilarlas pide SDL3, FFmpeg y demás, así
+//! que aquí no se hace: las usan los repositorios de Chipnotik y Retinotik.
 
 use std::path::{Path, PathBuf};
 use std::process::Command;
@@ -16,12 +16,11 @@ fn ficheros(d: &Path, sale: &mut Vec<PathBuf>) {
 }
 
 #[test]
-fn medios_y_bibliotecas_pasan_el_comprobador() {
+fn las_bibliotecas_pasan_el_comprobador() {
     let raiz = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..").canonicalize().unwrap();
     let mut todos = Vec::new();
-    ficheros(&raiz.join("medios"), &mut todos);
     ficheros(&raiz.join("bibliotecas"), &mut todos);
-    assert!(todos.len() > 30, "faltan ficheros: hay {}", todos.len());
+    assert!(todos.len() >= 6, "faltan ficheros: hay {}", todos.len());
     todos.sort();
     let mut mal = String::new();
     for f in todos {
