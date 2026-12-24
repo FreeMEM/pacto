@@ -1,0 +1,35 @@
+module propio.fichas level 1
+
+// Escribe las fichas de cada fichero que se le diga: es lo que lee la prueba que compara este léxico con el de Rust.
+
+use propio.lexico
+use propio.lexico.{Clase}
+
+fn inicial(c: Clase) -> Text {
+    match c {
+        Clase.Entero => "entero",
+        Clase.Decimal => "decimal",
+        Clase.Texto => "texto",
+        Clase.Nombre => "nombre",
+        Clase.Region => "region",
+        Clase.Clave => "clave",
+        Clase.Signo => "signo",
+        Clase.Fin => "fin",
+    }
+}
+
+fn main(args: List[Text], out: Key[Console], disco: Key[FsRead]) -> Result[(), IoError] effects { alloc, console.print, fs.read } {
+    for ruta in args {
+        out.print(f"= {ruta}");
+        let fuente = disco.read_text(ruta)?;
+        let bytes = fuente.bytes();
+        match lexico.lee(ref fuente) {
+            Ok(l) => {
+                for x in l.fichas { out.print(f"{x.linea} {x.columna} {inicial(x.clase)} {x.texto.bytes()}"); }
+                for x in l.comentarios { out.print(f"{x.linea} {x.columna} comentario {lexico.trozo_de(ref bytes, x.desde, x.hasta)}"); }
+            },
+            Err(e) => out.print(f"{e.linea} {e.columna} error {e.codigo} {e.mensaje} | {e.arreglo}"),
+        }
+    }
+    Ok(())
+}

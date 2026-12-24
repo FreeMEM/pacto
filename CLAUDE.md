@@ -73,6 +73,12 @@ bancos/medir.sh                          # Pacto contra C, C afinado y Rust; esc
 - `bancos/`: cuatro pruebas (csv, ordenar, palabras, mandel) en Pacto, C, C afinado y Rust. Tras F3.4, con las comprobaciones que no demuestra, Pacto queda en 0,69× (csv), 1,08× (ordenar), 1,04× (palabras) y 0,99× (mandel) de `clang -O2` con el mismo algoritmo: media 0,94× (cifras en `bancos/RESULTADOS.md`).
 - F4 (hecha): sin Python en el repositorio. `pacto build --target wasm32-wasip1` da un `.wasm` de WASI (la libc de WASI, de `rustup target add wasm32-wasip1`, `/usr/share/wasi-sysroot` o `PACTO_WASI_SYSROOT`); `wasm_da_lo_mismo` lo prueba con el WASI de node (`pacto/tests/wasi.mjs`; node de `PATH`, de nvm o `PACTO_NODE`). El runtime habla con lo compilado en longitudes de 64 bits también en WASM, y allí recorre las rutas nombre a nombre: el WASI de node sigue enlaces que salen de la carpeta aunque se le pida `O_NOFOLLOW`. El patio corre `pacto` compilado a `wasm32-wasip1` con un WASI propio en el worker; las tareas del repositorio están en el crate `tareas` (`cargo tareas …`, alias en `compilador/.cargo/config.toml`). Plan en `docs/superpowers/plans/2026-12-21-compilador-f4-sin-python.md`.
 
+## Pacto en Pacto (`propio/`)
+
+El compilador escrito en Pacto, pieza a pieza (decidido el 2026-12-24): primero lo que necesita `pacto fmt` (léxico, analizador y formato), después el comprobador, hasta que se compile a sí mismo. Cada pieza tiene que dar lo mismo que la de Rust en todos los `.pacto` del repositorio: `compilador/pacto/tests/propio.rs`.
+
+- `lexico.pacto` (hecho): fichas con su posición y sus bytes, y los comentarios aparte. `fichas.pacto` las escribe, para la prueba. Al cambiar `sintaxis/src/lexico.rs` hay que cambiarlo también aquí. Las letras de fuera del ASCII que valen en un nombre son las latinas, griegas y cirílicas; en Rust, las de cualquier alfabeto.
+
 ## El resto del repositorio
 
 - `ejemplos/` (6 que funcionan; `saludo.pacto` lee por teclado), `fallos/` (19 que ponen a prueba las reglas), `datos/` (datos de ejemplo).
