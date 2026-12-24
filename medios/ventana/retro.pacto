@@ -1,6 +1,7 @@
 module medios.ventana.retro level 1
 
 use bibliotecas.sdl
+use bibliotecas.mando.{Orden, Pieza, Estado}
 use bibliotecas.sdl.{Evento, Tecla, Sonido}
 use bibliotecas.sqlite
 use bibliotecas.sqlite.{Db, Dato, Fallo}
@@ -609,6 +610,35 @@ fn sin_ultima(t: ref Text) -> Text effects { alloc } {
 }
 
 fn filas_que_caben(al: I32, arriba: I32) -> U64 { mayor(1, (al - arriba - 28) / alto_fila()) }
+
+/// Lo que suena, para contarlo al escritorio. `pendientes` son los instantes que aún no han salido por los altavoces.
+pub fn pieza(a: ref App, pendientes: U64) -> Pieza effects { alloc } {
+    let volumen = a.volumen.to_f64();
+    if a.sonando.len() == 0 or a.actual.len() == 0 { return Pieza { estado: Estado.Nada, titulo: "", autor: "", dura: 0.0, va: 0.0, volumen: volumen }; }
+    let pos = a.sonando[0].meta;
+    Pieza {
+        estado: if a.en_marcha { Estado.Suena } else { Estado.EnPausa },
+        titulo: a.actual[0].titulo.copy(), autor: a.actual[0].autor.copy(), dura: a.sonando[0].dura.to_f64() / 48000.0,
+        va: (if pos > pendientes { pos - pendientes } else { 0 }).to_f64() / 48000.0, volumen: volumen,
+    }
+}
+
+/// Hace lo que piden desde las teclas multimedia, los auriculares o la barra del escritorio.
+pub fn obedece(a: mut App, o: Orden, leer: ref Key[FsRead], s: ref Sonido, db: ref Db) effects { par, extern, alloc, fs.read, fs.write } {
+    let hay = a.sonando.len() > 0;
+    match o {
+        Orden.Cambia => { if hay { marcha(mut a, ref s); } else { toca_elegida(mut a, ref leer, ref s, ref db); } },
+        Orden.Sigue => { if hay { if not a.en_marcha { marcha(mut a, ref s); } } else { toca_elegida(mut a, ref leer, ref s, ref db); } },
+        Orden.Para => { if hay and a.en_marcha { marcha(mut a, ref s); } },
+        Orden.Acaba => { if hay { if a.en_marcha { marcha(mut a, ref s); } salta_a(mut a, ref s, 0); } },
+        Orden.Siguiente => { otra(mut a, ref leer, ref s, ref db, true); },
+        Orden.Anterior => { otra(mut a, ref leer, ref s, ref db, false); },
+        Orden.Mueve(x) => { salto(mut a, ref s, (if x > 86400.0 { 86400.0 } else { if x < -86400.0 { -86400.0 } else { x } }).to_i64()); },
+        Orden.Ve(x) => { if x < 86400.0 { salta_a(mut a, ref s, (x * 48000.0).to_i64()); } },
+        Orden.Volumen(v) => { pon_volumen(mut a, ref s, v.to_f32()); },
+        Orden.Sal => { a.acaba = true; },
+    }
+}
 
 /// Cambia el volumen, de 0 a 1.
 pub fn pon_volumen(a: mut App, s: ref Sonido, v: F32) effects { extern } {
