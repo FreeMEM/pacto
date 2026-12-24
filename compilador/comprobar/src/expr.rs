@@ -1,6 +1,6 @@
 //! Comprobación de expresiones: tipos, efectos, llaves y movimientos (`x_*` del prototipo).
 
-use crate::generico::{sustituir, Solucion};
+use crate::generico::{abierto, fijar_dentro, fundir, sustituir, Solucion};
 use crate::tipos::*;
 use crate::Comprobador;
 use pacto_sintaxis::ast::*;
@@ -131,12 +131,21 @@ impl<'a> Comprobador<'a> {
                         self.key_hidden(i.pos);
                     }
                 }
+                // El primero dice el tipo; lo que calle (`None`, `0.5`) lo dice otro o el sitio al que va la lista.
                 let mut el = ts.iter().find(|t| t.is_some()).cloned().flatten();
+                for t in &ts {
+                    if abierto(&el) && self.compatible(t, &el) {
+                        el = fundir(&el, t);
+                    }
+                }
+                for (i, t) in items.iter().zip(&ts) {
+                    if !self.compatible(&el, t) && !self.compatible(t, &el) && !self.mismo(&el, t) {
+                        self.err("E0707", "tipos_incompatibles",
+                                 format!("los elementos de una lista son del mismo tipo, y aquí hay {} y {}", rep(&fijar_dentro(el.clone())), rep(&fijar_dentro(t.clone()))), i.pos);
+                    }
+                }
                 if es_intlit(&el) {
                     el = Some(ty("I64"));
-                }
-                if es_floatlit(&el) {
-                    el = Some(ty("F64"));
                 }
                 Some(ty_args("List", vec![el]))
             }
@@ -169,7 +178,7 @@ impl<'a> Comprobador<'a> {
             ExprK::Bin { op, izq, der } => self.x_bin(op, izq, der, e.pos),
             ExprK::Field { base, nombre } => self.x_field(base, nombre, e.pos),
             ExprK::Index { base, idx } => {
-                let bt = self.expr(base, false, false);
+                let bt = fijar_dentro(self.expr(base, false, false));
                 let it = self.expr(idx, false, false);
                 self.expect_type(&Some(ty("U64")), &it, idx.pos, "el índice");
                 if matches!(&bt, Some(x) if x.name != "List" && x.name != "Array") {
@@ -184,7 +193,7 @@ impl<'a> Comprobador<'a> {
                 if !es_or(&ret) {
                     self.err("E0705", "interrogacion", "'?' solo se usa en funciones que devuelven Option o Result", e.pos);
                 }
-                let t = self.expr(x, true, false);
+                let t = fijar_dentro(self.expr(x, true, false));
                 match &t {
                     Some(tt) if es_or(&tt.name) => {
                         if tt.name != ret && es_or(&ret) {
@@ -221,7 +230,7 @@ impl<'a> Comprobador<'a> {
                         let pos = b.cola.as_ref().map_or(b.pos, |c| c.pos);
                         self.check_rama(&t1, &t2, pos);
                     }
-                if t1.is_some() { t1 } else { t2 }
+                if abierto(&t1) { fundir(&t1, &t2) } else if t1.is_some() { t1 } else { t2 }
             }
             ExprK::While { cond, cuerpo } => {
                 let ct = self.expr(cond, false, false);
@@ -243,7 +252,7 @@ impl<'a> Comprobador<'a> {
                     }
                     self.reglas_par(var, con, fin.is_some(), cuerpo, e.pos);
                 }
-                let st = self.expr(inicio, false, false);
+                let st = fijar_dentro(self.expr(inicio, false, false));
                 let el;
                 if let Some(f) = fin {
                     let et = self.expr(f, false, false);
@@ -296,7 +305,7 @@ impl<'a> Comprobador<'a> {
             }
             ExprK::Match { subj, brazos } => {
                 // El valor de un `unsafe` es de quien lo mira, como el de una llamada.
-                let st = self.expr(subj, matches!(subj.k, ExprK::Unsafe { .. }), false);
+                let st = fijar_dentro(self.expr(subj, matches!(subj.k, ExprK::Unsafe { .. }), false));
                 let subj_origenes = (Self::root_var(subj).is_some() || self.vista_de(subj).is_some()).then(|| self.origenes_de(subj));
                 let start = self.ctx().moved.clone();
                 let mut results = Vec::new();
@@ -319,9 +328,12 @@ impl<'a> Comprobador<'a> {
                     let t = self.expr(&b.cuerpo, consume, returning);
                     self.pop();
                     if t_out.is_none() {
-                        t_out = t;
+                        t_out = t.clone();
                     } else if consume && !self.descartados.contains(&e.pos) {
                         self.check_rama(&t_out, &t, b.cuerpo.pos);
+                    }
+                    if abierto(&t_out) {
+                        t_out = fundir(&t_out, &t);
                     }
                     results.push(self.ctx().moved.clone());
                 }
@@ -359,8 +371,8 @@ impl<'a> Comprobador<'a> {
     }
 
     fn x_bin(&mut self, op: &str, izq: &Expr, der: &Expr, pos: Pos) -> T {
-        let lt = self.expr(izq, false, false);
-        let rt = self.expr(der, false, false);
+        let lt = fijar_dentro(self.expr(izq, false, false));
+        let rt = fijar_dentro(self.expr(der, false, false));
         if op == "and" || op == "or" {
             let w = format!("'{op}'");
             self.expect_type(&bool_t(), &lt, izq.pos, &w);
@@ -623,9 +635,6 @@ impl<'a> Comprobador<'a> {
             if es_intlit(&t) {
                 t = Some(ty("I64"));
             }
-            if es_floatlit(&t) {
-                t = Some(ty("F64"));
-            }
             if Self::has_key(&t) {
                 self.key_hidden(args[0].pos);
             }
@@ -752,7 +761,7 @@ impl<'a> Comprobador<'a> {
             && let Some(t) = self.estatico_c(b, nombre, args, pos) {
                 return t;
             }
-        let rt = self.expr(recv, false, false);
+        let rt = fijar_dentro(self.expr(recv, false, false));
         let bt = self.base_of(&rt);
         if nombre == "con_cero" && !self.hay_extern(pos) {
             self.err("E1303", "puntero_escapa", "con_cero solo se usa en un módulo con un bloque extern", pos);
