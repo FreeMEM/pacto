@@ -1,0 +1,229 @@
+module medios.musica.s98 level 1
+
+use medios.bytes
+use medios.maquinas.ay
+use medios.maquinas.opl
+use medios.maquinas.opll
+use medios.maquinas.opm
+use medios.maquinas.opn
+use medios.musica.japones
+
+// S98: la grabación de todo lo que un programa escribía en los chips de sonido, con sus esperas. Así se guarda sobre todo la
+// música de los PC-88 y PC-98 de NEC, y la del X1 de Sharp.
+
+pub type S98 {
+    d: List[U8],
+    pos: U64,
+    ini: U64,
+    vuelve: U64,
+    /// Lo que dura una espera, en instantes de salida.
+    pulso: F64,
+    falta: F64,
+    /// De cada chip del fichero, su clase (1 AY, 2 OPN, 3 OPM, 4 OPLL, 5 OPL2) y cuál es de los suyos.
+    clase: List[U32],
+    cual: List[U64],
+    ays: List[ay.Ay],
+    opns: List[opn.Opn],
+    opms: List[opm.Opm],
+    oplls: List[opll.Opll],
+    opls: List[opl.Opl],
+    acabada: Bool,
+    titulo: Text,
+    autor: Text,
+    nota: Text,
+}
+
+/// ¿Es un S98 de los que se entienden? La tercera versión y las dos primeras; ninguno comprimido.
+pub fn es(d: ref List[U8]) -> Bool {
+    if d.len() < 64 or d[0] != 83 or d[1] != 57 or d[2] != 56 { return false; }
+    if d[3] < 48 or d[3] > 51 { return false; }
+    let sitio: U64 = bytes.u32(ref d, 20);
+    bytes.u32(ref d, 12) == 0 and sitio >= 32 and sitio < d.len()
+}
+
+/// Los textos del principio: título, juego, autor y año. Los viejos solo llevan un título.
+fn fichas(d: ref List[U8]) -> List[Text] effects { alloc } {
+    let mut r: List[Text] = ["", "", "", ""];
+    let sitio: U64 = bytes.u32(ref d, 16);
+    if sitio < 32 or sitio >= d.len() { return r; }
+    let mut b: List[U8] = [];
+    let mut i = sitio;
+    while i < d.len() and d[i] != 0 and i < sitio + 4000 { b.push(d[i]); i += 1; }
+    let nuevas = b.len() > 5 and b[0] == 91 and b[1] == 83 and b[2] == 57 and b[3] == 56 and b[4] == 93;
+    if not nuevas { r[0] = japones.texto(ref b); return r; }
+    let en_utf8 = b.len() > 8 and b[5] == 239 and b[6] == 187 and b[7] == 191;
+    let mut linea: List[U8] = [];
+    for k in (if en_utf8 { 8 } else { 5 })..b.len() + 1 {
+        let c: U32 = if k < b.len() { b[k] } else { 10 };
+        if c == 10 or c == 13 {
+            let t = if en_utf8 { linea.utf8().unwrap_or("").copy() } else { japones.texto(ref linea) };
+            let partes = t.split("=");
+            if partes.len() > 1 {
+                let que = partes[0].trim().to_upper();
+                let mut valor = partes[1].copy();
+                for q in 2..partes.len() { valor = valor + "=" + partes[q]; }
+                let nombres: List[Text] = ["TITLE", "GAME", "ARTIST", "YEAR"];
+                for q in 0..4 { if que == nombres[q] { r[q] = valor.trim().copy(); } }
+            }
+            linea = [];
+        } else { linea.push(c); }
+    }
+    r
+}
+
+/// Lo pone todo en su sitio para empezar a sonar.
+pub fn monta(d: ref List[U8], salida: U32) -> Option[S98] effects { alloc } requires salida > 0 "instantes por segundo" {
+    if not es(ref d) { return None; }
+    let num: U32 = bytes.u32(ref d, 4);
+    let den: U32 = bytes.u32(ref d, 8);
+    let ini: U64 = bytes.u32(ref d, 20);
+    let vuelve: U64 = bytes.u32(ref d, 24);
+    let mut x = S98 {
+        d: d.copy(), pos: ini, ini: ini, vuelve: if vuelve >= ini and vuelve < d.len() { vuelve } else { 0 },
+        pulso: (if num == 0 { 10.0 } else { num.to_f64() }) / (if den == 0 { 1000.0 } else { den.to_f64() }) * salida.to_f64(), falta: 0.0, clase: [], cual: [], ays: [], opns: [],
+        opms: [], oplls: [], opls: [], acabada: false, titulo: "", autor: "", nota: "",
+    };
+    if x.pulso < 0.01 or x.pulso > 100000000.0 { return None; }
+    let cuantos: U64 = if d[3] == 51 { bytes.u32(ref d, 28) } else { 0 };
+    if d[3] == 50 {
+        // En la segunda versión la lista acaba con un chip de clase cero.
+        let mut i: U64 = 32;
+        while i + 16 <= ini and bytes.u32(ref d, i) != 0 and x.clase.len() < 4 { chip(mut x, ref d, i, salida); i += 16; }
+    }
+    for k in 0..(if cuantos > 4 { 4 } else { cuantos }) { chip(mut x, ref d, 32 + k * 16, salida); }
+    // Sin decirlo, es el chip de los PC-98.
+    if x.clase.len() == 0 { x.clase.push(2); x.cual.push(0); x.opns.push(opn.nuevo(7987200.0, true, salida)); }
+    if x.ays.len() + x.opns.len() + x.opms.len() + x.oplls.len() + x.opls.len() == 0 { return None; }
+    let f = fichas(ref d);
+    x.titulo = if f[0] == "" { f[1].copy() } else { f[0].copy() };
+    x.autor = f[2].copy();
+    x.nota = if f[0] == "" { f[3].copy() } else { if f[3] == "" { f[1].copy() } else { f[1] + "\n" + f[3] } };
+    Some(x)
+}
+
+/// Un chip de la lista.
+fn chip(x: mut S98, d: ref List[U8], i: U64, salida: U32) effects { alloc } requires salida > 0 "instantes por segundo" {
+    let que: U32 = bytes.u32(ref d, i);
+    let lee: U32 = bytes.u32(ref d, i + 4);
+    let reloj = if lee < 100000 or lee > 40000000 { 0.0 } else { lee.to_f64() };
+    if que == 1 or que == 15 {
+        x.clase.push(1);
+        x.cual.push(x.ays.len());
+        // Al primero el reloj le llega el doble de rápido, y lo parte.
+        let r = if reloj == 0.0 { 4000000.0 } else { reloj };
+        x.ays.push(ay.nuevo(if que == 1 { r / 2.0 } else { r }, salida, que == 1, 0));
+        return ();
+    }
+    if que == 2 or que == 3 or que == 4 {
+        x.clase.push(2);
+        x.cual.push(x.opns.len());
+        x.opns.push(opn.nuevo(if reloj == 0.0 { if que == 2 { 3993600.0 } else { 7987200.0 } } else { reloj }, que != 2, salida));
+        return ();
+    }
+    if que == 5 {
+        x.clase.push(3);
+        x.cual.push(x.opms.len());
+        let mut m = opm.nuevo(salida);
+        if reloj > 0.0 { m.paso = reloj / 64.0 / salida.to_f64(); }
+        x.opms.push(m);
+        return ();
+    }
+    if que == 6 { x.clase.push(4); x.cual.push(x.oplls.len()); x.oplls.push(opll.nuevo(salida)); return (); }
+    if que == 7 or que == 8 { x.clase.push(5); x.cual.push(x.opls.len()); x.opls.push(opl.nuevo(salida)); return (); }
+    x.clase.push(0);
+    x.cual.push(0);
+}
+
+fn escribe(x: mut S98, k: U64, puerto: U32, r: U32, v: U32) {
+    if k >= x.clase.len() { return (); }
+    let q = x.cual[k];
+    let que = x.clase[k];
+    if que == 1 { ay.escribe(mut x.ays[q], r, v); }
+    if que == 2 { opn.escribe(mut x.opns[q], puerto, r, v); }
+    if que == 3 { opm.escribe(mut x.opms[q], r, v); }
+    if que == 4 { opll.escribe(mut x.oplls[q], r, v); }
+    if que == 5 { opl.escribe(mut x.opls[q], r, v); }
+}
+
+/// Lee hasta la siguiente espera, y devuelve cuántos pulsos hay que esperar. Con `calla`, no escribe nada.
+fn sigue(x: mut S98, calla: Bool) -> U32 {
+    // Una vuelta sin esperas no acabaría nunca.
+    let mut vueltas: U32 = 0;
+    while true {
+        if x.pos >= x.d.len() or x.d[x.pos] == 253 {
+            x.acabada = true;
+            vueltas += 1;
+            if x.vuelve == 0 or vueltas > 1 { x.pos = x.d.len(); return 50; }
+            x.pos = x.vuelve;
+        } else {
+            let c: U32 = x.d[x.pos];
+            if c == 255 { x.pos += 1; return 1; }
+            if c == 254 {
+                // El número va de siete en siete bits, lo bajo delante.
+                let mut n: U32 = 0;
+                let mut corre: U32 = 0;
+                let mut mas = true;
+                x.pos += 1;
+                while mas {
+                    let b: U32 = bytes.u8(ref x.d, x.pos);
+                    x.pos += 1;
+                    if corre < 21 { n = n | (b & 127) << corre; }
+                    corre += 7;
+                    mas = b & 128 != 0 and x.pos < x.d.len();
+                }
+                return n + 2;
+            }
+            if not calla and x.pos + 2 < x.d.len() {
+                let r: U32 = x.d[x.pos + 1];
+                let v: U32 = x.d[x.pos + 2];
+                escribe(mut x, c >> 1, c & 1, r, v);
+            }
+            x.pos += 3;
+        }
+    }
+    1
+}
+
+/// Los siguientes `n` instantes, en estéreo.
+pub fn rellena(x: mut S98, sale: mut List[F32], n: U64) requires sale.len() >= n * 2 "dos números por instante" {
+    for i in 0..n * 2 { sale[i] = 0.0.to_f32(); }
+    let uno = 1.0.to_f32();
+    let mut hecho: U64 = 0;
+    while hecho < n {
+        while x.falta < 1.0 { let p = sigue(mut x, false); x.falta += p.to_f64() * x.pulso; }
+        let mut k: U64 = if x.falta > 1000000.0 { 1000000 } else { x.falta.to_i64() };
+        if k > n - hecho { k = n - hecho; }
+        x.falta -= k.to_f64();
+        for q in 0..x.ays.len() { ay.suena(mut x.ays[q], mut sale, hecho, k, 15600.0.to_f32()); }
+        for q in 0..x.opns.len() { opn.mezcla(mut x.opns[q], mut sale, hecho, k, uno); }
+        for q in 0..x.opms.len() { opm.mezcla(mut x.opms[q], mut sale, hecho, k, uno); }
+        for q in 0..x.oplls.len() { opl.mezcla(mut x.oplls[q].chip, mut sale, hecho, k, uno); }
+        for q in 0..x.opls.len() { opl.mezcla(mut x.opls[q], mut sale, hecho, k, uno); }
+        hecho += k;
+    }
+}
+
+/// Cuántos instantes dura, sin pasar de `tope`.
+pub fn dura(x: mut S98, tope: U64) -> U64 {
+    let mut n = 0.0;
+    while not x.acabada and n < tope.to_f64() { let p = sigue(mut x, true); if not x.acabada { n += p.to_f64() * x.pulso; } }
+    n.to_i64()
+}
+
+/// Cuántas voces se pueden dibujar.
+pub fn voces(x: ref S98) -> U64 {
+    let mut n = x.ays.len() * 3 + x.opms.len() * 8 + (x.oplls.len() + x.opls.len()) * 9;
+    for o in x.opns { n += opn.voces(ref o); }
+    if n > 32 { 32 } else { n }
+}
+
+/// Lo que da ahora mismo una voz, para dibujarla.
+pub fn ve(x: ref S98, i: U64) -> F32 {
+    let mut k = i;
+    for o in x.opns { let c = opn.voces(ref o); if k < c { return opn.ve(ref o, k); } k -= c; }
+    for o in x.opms { if k < 8 { return o.ve[k]; } k -= 8; }
+    for o in x.ays { if k < 3 { return o.ve[k]; } k -= 3; }
+    for o in x.oplls { if k < 9 { return o.chip.ve[k]; } k -= 9; }
+    for o in x.opls { if k < 9 { return o.ve[k]; } k -= 9; }
+    0.0.to_f32()
+}
