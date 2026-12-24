@@ -756,3 +756,56 @@ pub fn avanza(m: ref Modulo, e: mut Estado, tope: U64) -> U64 {
     }
     hecho
 }
+
+/// Prepara la canción que empieza en ese sitio de la lista. Volver a uno de antes cuenta como acabar.
+pub fn empieza_en(m: ref Modulo, e: mut Estado, orden: U64) {
+    if orden >= m.ordenes.len() { return (); }
+    e.orden = orden;
+    for i in 0..orden * 256 { e.visto[i] = true; }
+}
+
+/// ¿Hay alguna nota en ese sitio de la lista?
+fn con_notas(m: ref Modulo, orden: U64) -> Bool {
+    let p = ref m.patrones[m.ordenes[orden]];
+    for i in 0..p.filas * m.canales { if m.celdas[p.inicio + i * 5] > 0 and m.celdas[p.inicio + i * 5 + 1] > 0 { return true; } }
+    false
+}
+
+/// Dónde empieza cada canción de la lista. La música de un juego solía ir entera en un módulo, y cada pieza vuelve sobre sí misma o se
+/// para: lo que queda sin oír desde el principio es de otra. No cuenta lo que desemboca más adelante en algo ya oído, ni lo que no
+/// llega a un segundo.
+pub fn canciones(m: ref Modulo) -> List[U64] effects { alloc } {
+    let frecuencia: U64 = 8000;
+    let tope = frecuencia * 1800;
+    let sitios = m.ordenes.len();
+    let mut son: List[U64] = [0];
+    let mut oido: List[Bool] = [];
+    let mut e = nuevo(ref m, 8000);
+    // Una que no se repite nunca no deja saber qué falta por oír.
+    if avanza(ref m, mut e, tope) >= tope { return son; }
+    for o in 0..sitios { oido.push(pasa_por(ref e, o)); }
+    for o in 1..sitios {
+        if not oido[o] and son.len() < 99 {
+            let mut otra = nuevo(ref m, 8000);
+            empieza_en(ref m, mut otra, o);
+            let dura = avanza(ref m, mut otra, tope);
+            let mut vale = dura >= frecuencia;
+            let mut notas = false;
+            for k in o..sitios {
+                if pasa_por(ref otra, k) {
+                    if oido[k] { vale = false; }
+                    if con_notas(ref m, k) { notas = true; }
+                    oido[k] = true;
+                }
+            }
+            if vale and notas { son.push(o); }
+        }
+    }
+    son
+}
+
+/// ¿Se ha tocado alguna fila de ese sitio?
+fn pasa_por(e: ref Estado, orden: U64) -> Bool {
+    for f in 0..256 { if e.visto[orden * 256 + f] { return true; } }
+    false
+}

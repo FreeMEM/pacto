@@ -150,11 +150,29 @@ fn vacia(formato: Text, titulo: Text) -> Cancion {
     }
 }
 
-fn de_modulo(m: Modulo, salida: U32) -> Cancion effects { alloc } {
+fn de_modulo(m: Modulo, cual: U64, salida: U32, numeros: ref List[U64]) -> Cancion effects { alloc } {
     let mut c = vacia(m.formato.copy(), m.titulo.copy());
     c.nota = m.texto.copy();
     c.fuerza = 0.35;
-    if m.formato == "S3M" or m.formato == "IT" or m.formato == "STM" or m.formato == "PTM" or m.formato == "DMF" or m.formato == "MDL" or m.formato == "IMF" or m.formato == "AMS" or m.formato == "AMF" or m.formato == "GDM" or m.formato == "DSM" { c.con_it.push(motor_it.nuevo(ref m, salida)); } else { c.con_xm.push(motor_xm.nuevo(ref m, salida)); }
+    if m.formato == "S3M" or m.formato == "IT" or m.formato == "STM" or m.formato == "PTM" or m.formato == "DMF" or m.formato == "MDL" or m.formato == "IMF" or m.formato == "AMS" or m.formato == "AMF" or m.formato == "GDM" or m.formato == "DSM" {
+        let valen = if numeros.len() > 0 { numeros.copy() } else { motor_it.canciones(ref m) };
+        let k = if cual < valen.len() { cual } else { 0 };
+        let mut e = motor_it.nuevo(ref m, salida);
+        motor_it.empieza_en(ref m, mut e, valen[k]);
+        c.canciones = valen.len();
+        c.cual = k;
+        c.numeros = valen;
+        c.con_it.push(e);
+    } else {
+        let valen = if numeros.len() > 0 { numeros.copy() } else { motor_xm.canciones(ref m) };
+        let k = if cual < valen.len() { cual } else { 0 };
+        let mut e = motor_xm.nuevo(ref m, salida);
+        motor_xm.empieza_en(ref m, mut e, valen[k]);
+        c.canciones = valen.len();
+        c.cual = k;
+        c.numeros = valen;
+        c.con_xm.push(e);
+    }
     c.modulo.push(m);
     c
 }
@@ -878,7 +896,7 @@ pub fn abre_con(d: ref List[U8], cual: U64, salida: U32, numeros: ref List[U64])
     match lee_modulo(ref d) {
         // El HSC no lleva ninguna marca: solo se prueba cuando no es nada más.
         None => if hsc.es(ref d) { Some(abre_adlib(ref d, cual, salida)) } else { None },
-        Some(x) => Some(de_modulo(x, salida)),
+        Some(x) => Some(de_modulo(x, cual, salida, ref numeros)),
     }
 }
 
