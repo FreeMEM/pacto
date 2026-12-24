@@ -52,6 +52,7 @@ use medios.musica.mgs
 use medios.musica.bgm
 use medios.musica.opx
 use medios.musica.hipc
+use medios.musica.arkos
 use medios.musica.maxtrax
 use medios.musica.hipst
 use medios.musica.fmp
@@ -152,6 +153,7 @@ pub type Cancion {
     con_bgm: List[bgm.Bgm],
     con_opx: List[opx.Opx],
     con_hipc: List[hipc.Hipc],
+    con_arkos: List[arkos.Arkos],
     con_maxtrax: List[maxtrax.Maxtrax],
     con_hipst: List[hipst.Hipst],
     con_fmp: List[fmp.Fmp],
@@ -183,7 +185,7 @@ pub type Cancion {
 
 fn vacia(formato: Text, titulo: Text) -> Cancion {
     Cancion {
-        formato: formato, titulo: titulo, autor: "", nota: "", canciones: 1, numeros: [], cual: 0, fuerza: 1.0, led: led.nuevo(), modulo: [], con_xm: [], con_it: [], con_zx: [], con_kss: [], con_sam: [], con_ym: [], con_pt: [], con_stc: [], con_fxm: [], con_sqt: [], con_ftc: [], con_gtr: [], con_psm: [], con_c64: [], con_sap: [], con_midi: [], con_adlib: [], con_tfmx: [], con_ahx: [], con_fc: [], con_bp: [], con_puma: [], con_jam: [], con_quadra: [], con_dss: [], con_mug: [], con_sid2: [], con_aon: [], con_syph: [], con_mdx: [], con_s98: [], con_mgs: [], con_bgm: [], con_opx: [], con_hipc: [], con_maxtrax: [], con_hipst: [], con_fst: [], con_mbm: [], con_eup: [], con_fmp: [], con_tfe: [], con_starkos: [], con_pmd: [], con_sonic: [], con_syn: [], con_fab: [], con_ctrl: [], con_jos: [], con_fol: [], con_synt: [], con_is: [], con_is1: [], con_voo: [], con_delta: [], con_ml: [], con_q4: [], con_ss: [], con_arq: [], con_gra: [], con_ftm: [], con_sndh: [], con_juego: [],
+        formato: formato, titulo: titulo, autor: "", nota: "", canciones: 1, numeros: [], cual: 0, fuerza: 1.0, led: led.nuevo(), modulo: [], con_xm: [], con_it: [], con_zx: [], con_kss: [], con_sam: [], con_ym: [], con_pt: [], con_stc: [], con_fxm: [], con_sqt: [], con_ftc: [], con_gtr: [], con_psm: [], con_c64: [], con_sap: [], con_midi: [], con_adlib: [], con_tfmx: [], con_ahx: [], con_fc: [], con_bp: [], con_puma: [], con_jam: [], con_quadra: [], con_dss: [], con_mug: [], con_sid2: [], con_aon: [], con_syph: [], con_mdx: [], con_s98: [], con_mgs: [], con_bgm: [], con_opx: [], con_hipc: [], con_arkos: [], con_maxtrax: [], con_hipst: [], con_fst: [], con_mbm: [], con_eup: [], con_fmp: [], con_tfe: [], con_starkos: [], con_pmd: [], con_sonic: [], con_syn: [], con_fab: [], con_ctrl: [], con_jos: [], con_fol: [], con_synt: [], con_is: [], con_is1: [], con_voo: [], con_delta: [], con_ml: [], con_q4: [], con_ss: [], con_arq: [], con_gra: [], con_ftm: [], con_sndh: [], con_juego: [],
     }
 }
 
@@ -852,6 +854,21 @@ fn abre_bgm(d: ref List[U8], salida: U32) -> Option[Cancion] effects { alloc } {
     }
 }
 
+fn abre_arkos(d: ref List[U8], cual: U64, salida: U32) -> Option[Cancion] effects { alloc } {
+    match arkos.monta(ref d, cual, salida) {
+        None => None,
+        Some(j) => {
+            let mut c = vacia("Arkos Tracker", if j.titulo == "New song" { "" } else { j.titulo.copy() });
+            if j.autor != "Unknown" { c.autor = j.autor.copy(); }
+            c.nota = j.nota.copy();
+            c.canciones = j.canciones;
+            c.cual = if cual < j.canciones { cual } else { 0 };
+            c.con_arkos.push(j);
+            Some(c)
+        },
+    }
+}
+
 fn abre_hipc(d: ref List[U8], cual: U64, salida: U32) -> Option[Cancion] effects { alloc } {
     let hay = hipc.canciones(ref d);
     let k = if cual < hay { cual } else { 0 };
@@ -1161,6 +1178,7 @@ pub fn abre_con(d: ref List[U8], cual: U64, salida: U32, numeros: ref List[U64])
     if fmp.es(ref d) { return abre_fmp(ref d, salida); }
     if tfe.es(ref d) { return abre_tfe(ref d, salida); }
     if starkos.es(ref d) { return abre_starkos(ref d, salida); }
+    if arkos.es(ref d) { return abre_arkos(ref d, cual, salida); }
     if pmd.es(ref d) { return abre_pmd(ref d, salida); }
     if eup.es(ref d) { return abre_eup(ref d, salida); }
     if mbm.es(ref d) { return abre_mbm(ref d, salida); }
@@ -1267,6 +1285,7 @@ pub fn rellena(c: mut Cancion, sale: mut List[F32], n: U64) effects { extern, al
     if c.con_bgm.len() > 0 { bgm.rellena(mut c.con_bgm[0], mut sale, n); }
     if c.con_opx.len() > 0 { opx.rellena(mut c.con_opx[0], mut sale, n); }
     if c.con_hipc.len() > 0 { hipc.rellena(mut c.con_hipc[0], mut sale, n); }
+    if c.con_arkos.len() > 0 { arkos.rellena(mut c.con_arkos[0], mut sale, n); }
     if c.con_maxtrax.len() > 0 { maxtrax.rellena(mut c.con_maxtrax[0], mut sale, n); }
     if c.con_hipst.len() > 0 { hipst.rellena(mut c.con_hipst[0], mut sale, n); }
     if c.con_fmp.len() > 0 { fmp.rellena(mut c.con_fmp[0], mut sale, n); }
@@ -1341,6 +1360,7 @@ pub fn canales(c: ref Cancion) -> U64 {
     if c.con_bgm.len() > 0 { return 17; }
     if c.con_opx.len() > 0 { return 12; }
     if c.con_hipc.len() > 0 { return hipc.voces(ref c.con_hipc[0]); }
+    if c.con_arkos.len() > 0 { return arkos.voces(ref c.con_arkos[0]); }
     if c.con_maxtrax.len() > 0 { return 4; }
     if c.con_hipst.len() > 0 { return 3; }
     if c.con_fmp.len() > 0 { return fmp.voces(ref c.con_fmp[0]); }
@@ -1395,6 +1415,7 @@ pub fn asoma(c: ref Cancion, sale: mut List[F32], donde: U64) effects { extern }
     for a in c.con_bgm { for i in 0..cuantos { sale[donde + i] = bgm.ve(ref a, i); } }
     for a in c.con_opx { for i in 0..cuantos { sale[donde + i] = opx.ve(ref a, i); } }
     for a in c.con_hipc { for i in 0..cuantos { sale[donde + i] = hipc.ve(ref a, i); } }
+    for a in c.con_arkos { for i in 0..cuantos { sale[donde + i] = arkos.ve(ref a, i); } }
     for a in c.con_maxtrax { for i in 0..cuantos { sale[donde + i] = maxtrax.ve(ref a, i); } }
     for a in c.con_hipst { for i in 0..cuantos { sale[donde + i] = hipst.ve(ref a, i); } }
     for a in c.con_fmp { for i in 0..cuantos { sale[donde + i] = fmp.ve(ref a, i); } }
@@ -1467,6 +1488,7 @@ pub fn acabada(c: ref Cancion) -> Bool {
     for a in c.con_bgm { if a.acabada { return true; } }
     for a in c.con_opx { if a.acabada { return true; } }
     for a in c.con_hipc { if hipc.acabada(ref a) { return true; } }
+    for a in c.con_arkos { if arkos.acabada(ref a) { return true; } }
     for a in c.con_maxtrax { if a.acabada { return true; } }
     for a in c.con_hipst { if a.acabada { return true; } }
     for a in c.con_fmp { if a.acabada { return true; } }
@@ -1576,6 +1598,7 @@ pub fn segundos(d: ref List[U8], cual: U64) -> U64 effects { par, extern, alloc 
             if c.con_bgm.len() > 0 { n = bgm.dura(mut c.con_bgm[0], tope); if n >= tope { n = 0; } }
             if c.con_opx.len() > 0 { n = opx.dura(mut c.con_opx[0], tope); if n >= tope { n = 0; } }
             if c.con_hipc.len() > 0 { n = hipc.dura(mut c.con_hipc[0], tope); if n >= tope { n = 0; } }
+            if c.con_arkos.len() > 0 { n = arkos.dura(mut c.con_arkos[0], tope); if n >= tope { n = 0; } }
             if c.con_maxtrax.len() > 0 { n = maxtrax.dura(mut c.con_maxtrax[0], tope); if n >= tope { n = 0; } }
             if c.con_hipst.len() > 0 { n = hipst.dura(mut c.con_hipst[0], tope); if n >= tope { n = 0; } }
             if c.con_fmp.len() > 0 { n = fmp.dura(mut c.con_fmp[0], tope); if n >= tope { n = 0; } }

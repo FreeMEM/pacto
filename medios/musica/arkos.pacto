@@ -1,0 +1,1131 @@
+module medios.musica.arkos level 1
+
+use medios.bytes
+use medios.deflate
+use medios.maquinas.ay
+use medios.mates
+use medios.xml
+
+// Arkos Tracker 2 y 3: el programa con el que se sigue haciendo música para Amstrad CPC, MSX, Spectrum y Atari ST, de
+// Julien Névo (Targhan). Es el sucesor de Starkos.
+//
+// El fichero es un XML dentro de un ZIP. Una canción lleva uno o varios chips AY, de tres voces cada uno, y puede traer
+// varias canciones. Un instrumento dice, cuadro a cuadro, el volumen, el ruido y cómo se junta el tono con la envolvente
+// del chip; también los hay de muestras. Los periodos y los efectos se calculan como los calcula su autor (sus fuentes,
+// con licencia MIT, se han leído como documentación).
+//
+// Un sonido puede llevar además una voz "SID": el volumen sube y baja muy deprisa a un ritmo propio.
+
+type Paso {
+    /// 0 nada, 1 tono, 2 envolvente a partir del tono, 3 tono a partir de la envolvente, 4 cada uno por su lado, 5 envolvente.
+    liga: I32,
+    volumen: I32,
+    ruido: I32,
+    /// Periodo fijo (0, el de la nota), semitonos y afinado; primero los del tono y luego los de la envolvente.
+    periodo: Array[I32, 2],
+    semitonos: Array[I32, 2],
+    afina: Array[I32, 2],
+    razon: I32,
+    forma: I32,
+    reinicia: Bool,
+    sid: Bool,
+    sid_reparto: I32,
+    sid_bajo: I32,
+    sid_razon: I32,
+    sid_semitonos: I32,
+    sid_afina: I32,
+}
+
+type Instrumento {
+    de_muestra: Bool,
+    velocidad: I32,
+    reinicia: Bool,
+    en_bucle: Bool,
+    desde: I32,
+    fin: I32,
+    pasos: List[Paso],
+    datos: List[U8],
+    gana: F32,
+    nota: I32,
+}
+
+/// Una lista de semitonos o de afinados que se va recorriendo.
+type Tabla {
+    velocidad: I32,
+    desde: I32,
+    fin: I32,
+    salta: I32,
+    valores: List[I32],
+}
+
+type Efecto {
+    clase: I32,
+    valor: I32,
+}
+
+/// Una fila escrita de una pista. En las de velocidad y de avisos solo vale `valor`.
+type Fila {
+    linea: I64,
+    nota: I32,
+    instrumento: I32,
+    valor: I32,
+    efectos: U64,
+    cuantos: U64,
+}
+
+type Pista {
+    numero: I64,
+    desde: U64,
+    hasta: U64,
+}
+
+type Posicion {
+    alto: I64,
+    velocidad: U64,
+    avisos: U64,
+}
+
+type Voz {
+    base: I32,
+    nota: I32,
+    /// Afinado y su paso, con ocho bits de decimales y dando la vuelta a los 24.
+    tono: U32,
+    resbala: U32,
+    /// Lo que va hacia otra nota: si va, si sube el periodo, de dónde sale, adónde llega y con qué se queda.
+    va: Bool,
+    va_sube: Bool,
+    va_de: U32,
+    va_a: U32,
+    va_final: U32,
+    volumen: I32,
+    volumen_va: I32,
+    instrumento: I32,
+    linea: I32,
+    tic: I32,
+    fuerza_velocidad: I32,
+    /// Si los semitonos son los escritos en la fila, y no los de una tabla.
+    escritos: Bool,
+    acorde: Array[I32, 4],
+    acorde_fin: I32,
+    /// Los semitonos y los afinados: qué tabla, por dónde va, su cuenta y su velocidad si está forzada (-1 si no).
+    tabla: Array[I32, 2],
+    paso: Array[I32, 2],
+    cuenta: Array[I32, 2],
+    forzada: Array[I32, 2],
+    estrena: Bool,
+    /// Lo que sale hacia el chip.
+    sale_volumen: I32,
+    sale_ruido: I32,
+    con_tono: Bool,
+    periodo: I32,
+    periodo_env: I32,
+    forma: I32,
+    reinicia: Bool,
+    /// La muestra: cuál (-1, ninguna), si suena, si la mandó un aviso, por dónde va y cuánto avanza.
+    muestra: I32,
+    suena: Bool,
+    de_aviso: Bool,
+    lugar: F64,
+    avanza: F64,
+    muestra_volumen: I32,
+    /// La voz SID: sus dos tramos, los que esperan al ciclo siguiente, y lo que lleva del suyo.
+    sid: Bool,
+    sid_alto: Bool,
+    sid_tramo: Array[I32, 2],
+    sid_nuevo: Array[I32, 2],
+    sid_bajo: I32,
+    sid_lleva: F64,
+}
+
+type Chip {
+    ay: ay.Ay,
+    reloj: F64,
+    referencia: F64,
+    /// A cuántos valores por segundo se tocan las muestras.
+    ritmo: F64,
+    /// La forma de la envolvente que tiene puesta, o -1.
+    forma: I32,
+}
+
+pub type Arkos {
+    titulo: Text,
+    autor: Text,
+    nota: Text,
+    canciones: U64,
+    instrumentos: List[Instrumento],
+    /// Las tablas de semitonos y las de afinado, cada una en el sitio de su número.
+    acordes: List[Tabla],
+    afinados: List[Tabla],
+    efectos: List[Efecto],
+    filas: List[Fila],
+    pistas: List[Pista],
+    posiciones: List[Posicion],
+    /// Por posición y voz, su pista (el número en `pistas`, o el final si no hay) y los semitonos que se le suman.
+    toca: List[U64],
+    sube: List[I32],
+    bucle: U64,
+    chips: List[Chip],
+    voces: List[Voz],
+    voz_avisos: U64,
+    sid_hz: F64,
+    sid_minimo: I32,
+    sid_maximo: I32,
+    salida: F64,
+    cuadro: F64,
+    falta: F64,
+    velocidad: I32,
+    tic: I32,
+    posicion: U64,
+    linea: I64,
+    empezada: Bool,
+    acabada: Bool,
+}
+
+fn paso_vacio() -> Paso {
+    Paso {
+        liga: 0, volumen: 0, ruido: 0, periodo: [0, 0], semitonos: [0, 0], afina: [0, 0], razon: 4, forma: 8, reinicia: false, sid: false,
+        sid_reparto: 50, sid_bajo: 0, sid_razon: 2, sid_semitonos: 0, sid_afina: 0,
+    }
+}
+
+fn instrumento_vacio() -> Instrumento {
+    Instrumento { de_muestra: false, velocidad: 0, reinicia: false, en_bucle: true, desde: 0, fin: 0, pasos: [], datos: [], gana: 1.0, nota: 72 }
+}
+
+fn tabla_vacia() -> Tabla { Tabla { velocidad: 0, desde: 0, fin: 0, salta: 0, valores: [] } }
+
+fn tope(v: I64, menos: I64, mas: I64) -> I32 requires menos >= -1000000 "cabe" requires mas <= 1000000 "cabe" requires menos <= mas "el menor delante" {
+    if v < menos { menos } else if v > mas { mas } else { v }
+}
+
+/// El valor de una letra de Base64, o 64 si no lo es.
+fn sesenta(v: U8) -> U32 {
+    if v >= 65 and v <= 90 { v - 65 } else if v >= 97 and v <= 122 { v - 71 } else if v >= 48 and v <= 57 { v + 4 } else if v == 43 { 62 } else if v == 47 { 63 } else { 64 }
+}
+
+fn base64(d: ref List[U8]) -> List[U8] effects { alloc } {
+    let mut r: List[U8] = [];
+    let mut junta: U32 = 0;
+    let mut hay: U32 = 0;
+    for v in d {
+        let k = sesenta(v);
+        if k < 64 {
+            junta = ((junta << 6) | k) & 65535;
+            hay += 6;
+            if hay >= 8 { hay -= 8; r.push((junta >> hay) & 255); }
+        }
+    }
+    r
+}
+
+/// Un número en hexadecimal, tras la almohadilla.
+fn hexadecimal(d: ref List[U8]) -> I32 {
+    let mut r: I32 = 0;
+    for v in d {
+        let k: I32 = if v >= 48 and v <= 57 { v - 48 } else if v >= 97 and v <= 102 { v - 87 } else if v >= 65 and v <= 70 { v - 55 } else { 16 };
+        if k < 16 { r = (r << 4 | k) & 4095; }
+    }
+    r
+}
+
+/// Los efectos, por su nombre: van en el orden en que se numeran aquí. El 0 es ninguno.
+fn efecto(a: ref xml.Arbol, n: U64) -> I32 effects { alloc } {
+    let nombres = [
+        "volume", "volumeIn", "volumeOut", "pitchUp", "pitchDown", "pitchGlide", "pitchTable", "arpeggioTable", "arpeggio3Notes",
+        "arpeggio4Notes", "reset", "forceInstrumentSpeed", "forceArpeggioSpeed", "forcePitchTableSpeed", "fastPitchUp", "fastPitchDown", "legato",
+    ];
+    let mut r: I32 = 0;
+    for i in 0..nombres.len() { if r == 0 and xml.pone(ref a, n, ref nombres[i]) { r = i + 1; } }
+    r
+}
+
+/// En Arkos 2 el valor va siempre con tres cifras, y cada efecto usa las primeras.
+fn recorta(clase: I32, v: I32) -> I32 {
+    if clase == 1 or clase == 11 { v >> 8 } else if (clase >= 2 and clase <= 6) or clase == 10 or clase == 15 or clase == 16 { v } else { v >> 4 }
+}
+
+fn liga(a: ref xml.Arbol, n: U64) -> I32 effects { alloc } {
+    let k = xml.hijo(ref a, n, ref "link");
+    if xml.pone(ref a, k, ref "softOnly") or xml.pone(ref a, k, ref "softwareOnly") { return 1; }
+    if xml.pone(ref a, k, ref "softToHard") or xml.pone(ref a, k, ref "softwareToHardware") { return 2; }
+    if xml.pone(ref a, k, ref "hardToSoft") or xml.pone(ref a, k, ref "hardwareToSoftware") { return 3; }
+    if xml.pone(ref a, k, ref "softAndHard") or xml.pone(ref a, k, ref "softwareAndHardware") { return 4; }
+    if xml.pone(ref a, k, ref "hardOnly") or xml.pone(ref a, k, ref "hardwareOnly") { return 5; }
+    0
+}
+
+/// Deja sitio en la lista para el instrumento `n`.
+fn guarda(l: mut List[Instrumento], n: I64, i: Instrumento) effects { alloc } {
+    if n < 0 or n > 1000 { return (); }
+    while l.len() <= n { l.push(instrumento_vacio()); }
+    l[n] = i;
+}
+
+fn guarda_tabla(l: mut List[Tabla], n: I64, t: Tabla) effects { alloc } {
+    if n < 0 or n > 1000 { return (); }
+    while l.len() <= n { l.push(tabla_vacia()); }
+    l[n] = t;
+}
+
+fn instrumentos_2(a: ref xml.Arbol, l: mut List[Instrumento]) effects { alloc } {
+    for n in xml.hijos(ref a, xml.hijo(ref a, 0, ref "fmInstruments"), ref "fmInstrument") {
+        let mut i = instrumento_vacio();
+        i.velocidad = tope(xml.entero(ref a, n, ref "speed", 0), 0, 255);
+        i.reinicia = xml.cierto(ref a, n, ref "isRetrig");
+        i.en_bucle = xml.cierto(ref a, n, ref "isLooping");
+        i.desde = tope(xml.entero(ref a, n, ref "loopStartIndex", 0), 0, 100000);
+        i.fin = tope(xml.entero(ref a, n, ref "endIndex", 0), 0, 100000);
+        for c in xml.hijos(ref a, n, ref "fmInstrumentCell") {
+            let mut p = paso_vacio();
+            p.liga = liga(ref a, c);
+            p.volumen = tope(xml.entero(ref a, c, ref "volume", 0), 0, 15);
+            p.ruido = tope(xml.entero(ref a, c, ref "noise", 0), 0, 31);
+            p.periodo[0] = tope(xml.entero(ref a, c, ref "softwarePeriod", 0), 0, 4095);
+            p.semitonos[0] = tope(xml.entero(ref a, c, ref "softwareArpeggio", 0), -127, 127);
+            p.afina[0] = tope(xml.entero(ref a, c, ref "softwarePitch", 0), -65535, 65535);
+            p.periodo[1] = tope(xml.entero(ref a, c, ref "hardwarePeriod", 0), 0, 65535);
+            p.semitonos[1] = tope(xml.entero(ref a, c, ref "hardwareArpeggio", 0), -127, 127);
+            p.afina[1] = tope(xml.entero(ref a, c, ref "hardwarePitch", 0), -65535, 65535);
+            p.razon = tope(xml.entero(ref a, c, ref "ratio", 4), 0, 7);
+            p.forma = tope(xml.entero(ref a, c, ref "hardwareCurve", 8), 0, 15);
+            p.reinicia = xml.cierto(ref a, c, ref "isRetrig");
+            i.pasos.push(p);
+        }
+        guarda(mut l, xml.entero(ref a, n, ref "number", -1), i);
+    }
+    for n in xml.hijos(ref a, xml.hijo(ref a, 0, ref "sampleInstruments"), ref "sampleInstrument") {
+        let letras = xml.crudo(ref a, xml.hijo(ref a, n, ref "sampleData8bitsUnsignedBase64"));
+        let mut i = de_muestra(ref a, n, base64(ref letras));
+        i.gana = xml.decimal(ref a, n, ref "volumeRatio", 1.0).to_f32();
+        guarda(mut l, xml.entero(ref a, n, ref "number", -1), i);
+    }
+}
+
+fn de_muestra(a: ref xml.Arbol, n: U64, datos: List[U8]) -> Instrumento effects { alloc } {
+    let mut i = instrumento_vacio();
+    i.de_muestra = true;
+    i.en_bucle = xml.cierto(ref a, n, ref "isLooping");
+    i.desde = tope(xml.entero(ref a, n, ref "loopStartIndex", 0), 0, 1000000);
+    i.fin = tope(xml.entero(ref a, n, ref "endIndex", 0), 0, 1000000);
+    let largo: I64 = datos.len();
+    let ultimo = tope(largo - 1, 0, 1000000);
+    if i.fin >= datos.len() { i.fin = ultimo; }
+    if i.desde > i.fin { i.desde = i.fin; }
+    i.datos = datos;
+    i
+}
+
+/// Las partes de un sonido de Arkos 3 que pueden dar vueltas por su cuenta: desde qué paso y hasta cuál, o -1.
+type Vueltas {
+    desde: Array[I32, 16],
+    hasta: Array[I32, 16],
+}
+
+/// El paso del que se saca una parte: pasado su final, se vuelve a su principio.
+fn paso_de(v: ref Vueltas, parte: U64, i: I32) -> I32 requires parte < 16 "hay dieciséis partes" {
+    let desde = v.desde[parte];
+    let hasta = v.hasta[parte];
+    if desde < 0 or hasta < desde or i <= hasta { return i; }
+    desde + (i - desde) % (hasta - desde + 1)
+}
+
+fn instrumentos_3(a: ref xml.Arbol, l: mut List[Instrumento]) effects { alloc } {
+    let partes = [
+        "soundType", "envelope", "noise", "primaryPeriod", "primaryArpeggioNoteInOctave", "primaryArpeggioOctave", "primaryPitch",
+        "secondaryPeriod", "secondaryArpeggioNoteInOctave", "secondaryArpeggioOctave", "secondaryPitch", "sidIsActivated",
+        "sidBalancePercent", "sidLowShelfVolume", "sidArpeggio", "sidPitch",
+    ];
+    // El segundo nombre es el que llevan los datos cuando no es el mismo.
+    let datos = [
+        "link", "volume", "noise", "primaryPeriod", "primaryArpeggioNoteInOctave", "primaryArpeggioOctave", "primaryPitch",
+        "secondaryPeriod", "secondaryArpeggioNoteInOctave", "secondaryArpeggioOctave", "secondaryPitch", "sidIsActivated",
+        "sidCycleBalancePercent", "sidLowShelfVolume", "sidArpeggio", "sidPitch",
+    ];
+    let mut numero: I64 = 0;
+    for n in xml.hijos(ref a, xml.hijo(ref a, 0, ref "instruments"), ref "instrument") {
+        if xml.pone(ref a, xml.hijo(ref a, n, ref "type"), ref "sample") {
+            let letras = xml.crudo(ref a, xml.hijo(ref a, n, ref "sampleUnsigned8BitsBase64"));
+            let mut i = de_muestra(ref a, n, base64(ref letras));
+            i.gana = xml.decimal(ref a, n, ref "amplificationRatio", 1.0).to_f32();
+            i.nota = tope(xml.entero(ref a, n, ref "digiNote", 72), 0, 127);
+            guarda(mut l, numero, i);
+        } else {
+            let mut i = instrumento_vacio();
+            i.velocidad = tope(xml.entero(ref a, n, ref "speed", 0), 0, 255);
+            i.reinicia = xml.cierto(ref a, n, ref "isRetrig");
+            i.en_bucle = xml.cierto(ref a, n, ref "isLooping");
+            i.desde = tope(xml.entero(ref a, n, ref "loopStartIndex", 0), 0, 100000);
+            i.fin = tope(xml.entero(ref a, n, ref "endIndex", 0), 0, 100000);
+            let mut v = Vueltas {
+                desde: [-1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1], hasta: [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0],
+            };
+            for e in xml.hijos(ref a, n, ref "autoSpread") {
+                if xml.cierto(ref a, e, ref "isLooping") {
+                    let que = xml.hijo(ref a, e, ref "psgSection");
+                    for k in 0..16 {
+                        if xml.pone(ref a, que, ref partes[k]) {
+                            v.desde[k] = tope(xml.entero(ref a, e, ref "loopStartIndex", 0), 0, 100000);
+                            v.hasta[k] = tope(xml.entero(ref a, e, ref "endIndex", 0), 0, 100000);
+                        }
+                    }
+                }
+            }
+            let mut numeros: List[U32] = [];
+            for k in 0..16 { numeros.push(xml.numero(ref a, ref datos[k])); }
+            let celdas = xml.hijos(ref a, xml.hijo(ref a, n, ref "cells"), ref "cell");
+            for q in 0..celdas.len() {
+                let mut p = paso_vacio();
+                // Cada parte, del paso que le toque.
+                let mut x: Array[I64, 16] = [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 50, 0, 0, 0];
+                let mut de: Array[U64, 16] = [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0];
+                for k in 0..16 {
+                    let cual = paso_de(ref v, k, tope(q, 0, 1000000));
+                    de[k] = if cual < celdas.len() { celdas[cual] } else { celdas[q] };
+                    x[k] = xml.dato(ref a, de[k], numeros[k], x[k]);
+                }
+                p.liga = liga(ref a, de[0]);
+                p.volumen = tope(x[1], 0, 15);
+                p.razon = tope(xml.entero(ref a, de[1], ref "ratio", 4), 0, 7);
+                p.forma = tope(xml.entero(ref a, de[1], ref "hardwareEnvelope", 8), 0, 15);
+                p.reinicia = xml.cierto(ref a, de[1], ref "isRetrig");
+                p.ruido = tope(x[2], 0, 31);
+                // Lo primero es del tono, salvo en los sonidos que parten de la envolvente.
+                let uno: U64 = if p.liga == 3 or p.liga == 5 { 1 } else { 0 };
+                p.periodo[uno] = tope(x[3], 0, 65535);
+                p.semitonos[uno] = tope(x[4], -127, 127) + tope(x[5], -10, 10) * 12;
+                p.afina[uno] = tope(x[6], -65535, 65535);
+                p.periodo[1 - uno] = tope(x[7], 0, 65535);
+                p.semitonos[1 - uno] = tope(x[8], -127, 127) + tope(x[9], -10, 10) * 12;
+                p.afina[1 - uno] = tope(x[10], -65535, 65535);
+                p.sid = xml.cierto(ref a, de[11], ref "sidIsActivated");
+                p.sid_razon = tope(xml.entero(ref a, de[11], ref "sidRatio", 2), 0, 7);
+                p.sid_reparto = tope(x[12], 0, 100);
+                p.sid_bajo = tope(x[13], 0, 15);
+                p.sid_semitonos = tope(x[14], -127, 127);
+                p.sid_afina = tope(x[15], -65535, 65535);
+                i.pasos.push(p);
+            }
+            guarda(mut l, numero, i);
+        }
+        numero += 1;
+    }
+}
+
+fn tablas_2(a: ref xml.Arbol, l: mut List[Tabla], donde: ref Text, cada: ref Text) effects { alloc } {
+    for n in xml.hijos(ref a, xml.hijo(ref a, 0, ref donde), ref cada) {
+        let mut t = lee_tabla(ref a, n);
+        for c in xml.hijos(ref a, n, ref "arpeggioCell") {
+            t.valores.push(tope(xml.entero(ref a, c, ref "octave", 0) * 12 + xml.entero(ref a, c, ref "note", 0), -127, 127));
+        }
+        for c in xml.hijos(ref a, n, ref "value") { t.valores.push(tope(xml.vale(ref a, c, 0), -65535, 65535)); }
+        guarda_tabla(mut l, xml.entero(ref a, n, ref "index", -1), t);
+    }
+}
+
+fn lee_tabla(a: ref xml.Arbol, n: U64) -> Tabla effects { alloc } {
+    let mut t = tabla_vacia();
+    t.velocidad = tope(xml.entero(ref a, n, ref "speed", 0), 0, 255);
+    t.salta = tope(xml.entero(ref a, n, ref "shift", 0), 0, 255);
+    t.desde = tope(xml.entero(ref a, n, ref "loopStartIndex", 0), 0, 100000) + t.salta;
+    t.fin = tope(xml.entero(ref a, n, ref "endIndex", 0), 0, 100000) + t.salta;
+    if t.desde > t.fin { t.desde = t.fin; }
+    t
+}
+
+fn tablas_3(a: ref xml.Arbol, l: mut List[Tabla], donde: ref Text) effects { alloc } {
+    let mut k: I64 = 0;
+    for n in xml.hijos(ref a, xml.hijo(ref a, 0, ref donde), ref "expression") {
+        let mut t = lee_tabla(ref a, n);
+        for c in xml.hijos(ref a, xml.hijo(ref a, n, ref "values"), ref "value") { t.valores.push(tope(xml.vale(ref a, c, 0), -65535, 65535)); }
+        guarda_tabla(mut l, k, t);
+        k += 1;
+    }
+}
+
+/// Las pistas de un grupo. Dice en qué sitio de `pistas` empiezan.
+fn lee_pistas(x: mut Arkos, a: ref xml.Arbol, s: U64, donde: ref Text, cada: ref Text, celda: ref Text, de_2: Bool) -> U64 effects { alloc } {
+    let inicio = x.pistas.len();
+    let linea = xml.numero(ref a, ref "index");
+    let nota = xml.numero(ref a, ref "note");
+    let instrumento = xml.numero(ref a, ref "instrument");
+    let valor = xml.numero(ref a, ref "value");
+    let de_efecto = if de_2 { "effectAndValue" } else { "effect" };
+    let de_numero = if de_2 { "number" } else { "index" };
+    let q_efecto = xml.numero(ref a, ref de_efecto);
+    for n in xml.hijos(ref a, xml.hijo(ref a, s, ref donde), ref cada) {
+        let desde = x.filas.len();
+        for c in xml.hijos(ref a, n, ref celda) {
+            let mut f = Fila {
+                linea: xml.dato(ref a, c, linea, 0), nota: tope(xml.dato(ref a, c, nota, -1), -1, 127),
+                instrumento: tope(xml.dato(ref a, c, instrumento, -1), -1, 1000), valor: tope(xml.dato(ref a, c, valor, 0), 0, 65535),
+                efectos: x.efectos.len(), cuantos: 0,
+            };
+            let fin = xml.tras(ref a, c);
+            let mut e = xml.busca(ref a, c, c + 1, q_efecto);
+            while e < fin and f.cuantos < 8 {
+                let mut clase: I32 = 0;
+                let mut v: I32 = 0;
+                if de_2 {
+                    clase = efecto(ref a, xml.hijo(ref a, e, ref "effect"));
+                    let letras = xml.crudo(ref a, xml.hijo(ref a, e, ref "hexValue"));
+                    v = recorta(clase, hexadecimal(ref letras));
+                } else {
+                    clase = efecto(ref a, xml.hijo(ref a, e, ref "name"));
+                    v = tope(xml.entero(ref a, e, ref "logicalValue", 0), 0, 4095);
+                }
+                if clase > 0 { x.efectos.push(Efecto { clase: clase, valor: v }); f.cuantos += 1; }
+                e = xml.busca(ref a, c, xml.tras(ref a, e), q_efecto);
+            }
+            // En Arkos 2 una nota que se alcanza resbalando no estrena instrumento, aunque lo ponga.
+            if de_2 {
+                for k in 0..f.cuantos { if x.efectos[f.efectos + k].clase == 6 { f.instrumento = -1; } }
+            }
+            x.filas.push(f);
+        }
+        let hasta = x.filas.len();
+        x.pistas.push(Pista { numero: xml.entero(ref a, n, ref de_numero, -1), desde: desde, hasta: hasta });
+    }
+    inicio
+}
+
+/// La pista con ese número entre las de un grupo, o el final de la lista.
+fn pista(x: ref Arkos, desde: U64, hasta: U64, numero: I64) -> U64 {
+    // Casi siempre está en su sitio.
+    if numero >= 0 and desde + numero < hasta { if x.pistas[desde + numero].numero == numero { return desde + numero; } }
+    for i in desde..hasta { if x.pistas[i].numero == numero { return i; } }
+    x.pistas.len()
+}
+
+fn voz_nueva() -> Voz {
+    Voz {
+        base: 0, nota: 0, tono: 0, resbala: 0, va: false, va_sube: false, va_de: 0, va_a: 0, va_final: 0, volumen: 3840, volumen_va: 0, instrumento: -1,
+        linea: 0, tic: 0, fuerza_velocidad: -1, escritos: false, acorde: [0, 0, 0, 0], acorde_fin: 0, tabla: [-1, -1], paso: [0, 0], cuenta: [0, 0],
+        forzada: [-1, -1], estrena: false, sale_volumen: 0, sale_ruido: 0, con_tono: false, periodo: 0, periodo_env: 0, forma: 8, reinicia: false,
+        muestra: -1, suena: false, de_aviso: false, lugar: 0.0, avanza: 0.0, muestra_volumen: 0, sid: false, sid_alto: false, sid_tramo: [0, 0],
+        sid_nuevo: [0, 0], sid_bajo: 0, sid_lleva: 0.0,
+    }
+}
+
+/// El reparto de las tres voces entre los dos lados: la primera letra va a la izquierda y la última a la derecha.
+fn reparte(c: mut ay.Ay, letras: ref List[U8]) {
+    if letras.len() != 3 { return (); }
+    for i in 0..3 {
+        let k: I32 = letras[i];
+        if k >= 65 and k <= 67 {
+            c.izq[k - 65] = if i == 0 { 1.0 } else if i == 1 { 0.7 } else { 0.4 };
+            c.der[k - 65] = if i == 0 { 0.4 } else if i == 1 { 0.7 } else { 1.0 };
+        }
+    }
+}
+
+fn chip(a: ref xml.Arbol, n: U64, hz: ref Text, la: ref Text, muestras: ref Text, salida: U32) -> Chip effects { alloc } {
+    let reloj: F64 = tope(xml.entero(ref a, n, ref hz, 1000000) / 10, 10000, 800000).to_f64() * 10.0;
+    let mut c = Chip {
+        ay: ay.nuevo(reloj, salida, xml.pone(ref a, xml.hijo(ref a, n, ref "type"), ref "ym"), 1), reloj: reloj,
+        referencia: xml.decimal(ref a, n, ref la, 440.0), ritmo: tope(xml.entero(ref a, n, ref muestras, 11025), 1000, 100000).to_f64(), forma: -1,
+    };
+    if c.referencia < 100.0 or c.referencia > 1000.0 { c.referencia = 440.0; }
+    let letras = xml.crudo(ref a, xml.hijo(ref a, n, ref "mixingOutput"));
+    reparte(mut c.ay, ref letras);
+    c
+}
+
+/// El principio del fichero en claro, o el fichero entero. También los hay sin comprimir.
+fn claro(d: ref List[U8], tope: U64) -> List[U8] effects { alloc } {
+    if bytes.u32(ref d, 0) == 67324752 { return deflate.primero(ref d, tope); }
+    let mut r: List[U8] = [];
+    if bytes.pone(ref d, 0, ref "<?xml") { for v in d { if r.len() < tope { r.push(v); } } }
+    r
+}
+
+/// ¿Es una canción de Arkos Tracker 2 o 3?
+pub fn es(d: ref List[U8]) -> Bool effects { alloc } {
+    let cabeza = claro(ref d, 600);
+    for i in 0..cabeza.len() {
+        // Arkos 2 lo escribe con mayúsculas y Arkos 3 sin ellas.
+        if cabeza[i] == 114 and (bytes.pone(ref cabeza, i, ref "rkosTrackerSong") or bytes.pone(ref cabeza, i, ref "rkostracker")) { return true; }
+    }
+    false
+}
+
+/// Prepara una de las canciones del fichero.
+pub fn monta(d: ref List[U8], cual: U64, salida: U32) -> Option[Arkos] effects { alloc } {
+    if not es(ref d) { return None; }
+    let a = xml.lee(claro(ref d, 64000000));
+    let subs = xml.hijos(ref a, xml.hijo(ref a, 0, ref "subsongs"), ref "subsong");
+    if subs.len() == 0 { return None; }
+    let s = subs[if cual < subs.len() { cual } else { 0 }];
+    let de_2 = xml.hijo(ref a, 0, ref "fmInstruments") < xml.cuantos(ref a);
+    let mut x = Arkos {
+        titulo: xml.texto(ref a, 0, ref "title"), autor: xml.texto(ref a, 0, ref "author"), nota: xml.texto(ref a, 0, ref "comment"),
+        canciones: subs.len(), instrumentos: [], acordes: [], afinados: [], efectos: [], filas: [], pistas: [], posiciones: [], toca: [], sube: [],
+        bucle: 0, chips: [], voces: [], voz_avisos: tope(xml.entero(ref a, s, ref "digiChannel", 0), 0, 1000), sid_hz: 15600.0, sid_minimo: 2,
+        sid_maximo: 255, salida: salida.to_f64(), cuadro: 0.0, falta: 0.0, velocidad: tope(xml.entero(ref a, s, ref "initialSpeed", 6), 1, 255),
+        tic: 0, posicion: 0, linea: 0, empezada: false, acabada: false,
+    };
+    let de_hz = if de_2 { "replayFrequency" } else { "replayFrequencyHz" };
+    let hz = xml.decimal(ref a, s, ref de_hz, 50.0);
+    x.cuadro = salida.to_f64() / (if hz < 10.0 or hz > 1000.0 { 50.0 } else { hz });
+    if de_2 {
+        instrumentos_2(ref a, mut x.instrumentos);
+        tablas_2(ref a, mut x.acordes, ref "arpeggios", ref "arpeggio");
+        tablas_2(ref a, mut x.afinados, ref "pitchs", ref "pitch");
+        for n in xml.hijos(ref a, s, ref "psgMetadata") {
+            if x.chips.len() < 8 { x.chips.push(chip(ref a, n, ref "psgFrequency", ref "referenceFrequency", ref "samplePlayerFrequency", salida)); }
+        }
+    } else {
+        instrumentos_3(ref a, mut x.instrumentos);
+        tablas_3(ref a, mut x.acordes, ref "arpeggios");
+        tablas_3(ref a, mut x.afinados, ref "pitches");
+        for n in xml.hijos(ref a, xml.hijo(ref a, s, ref "psgs"), ref "psg") {
+            if x.chips.len() < 8 { x.chips.push(chip(ref a, n, ref "frequencyHz", ref "referenceFrequencyHz", ref "samplePlayerFrequencyHz", salida)); }
+        }
+    }
+    if x.chips.len() == 0 { return None; }
+    for _i in 0..x.chips.len() * 3 { x.voces.push(voz_nueva()); }
+    let p = lee_pistas(mut x, ref a, s, ref "tracks", ref "track", ref "cell", de_2);
+    let de_velocidad = if de_2 { "speedCell" } else { "cell" };
+    let de_aviso = if de_2 { "eventCell" } else { "cell" };
+    let v = lee_pistas(mut x, ref a, s, ref "speedTracks", ref "speedTrack", ref de_velocidad, de_2);
+    let e = lee_pistas(mut x, ref a, s, ref "eventTracks", ref "eventTrack", ref de_aviso, de_2);
+    let ultima = x.pistas.len();
+    let voces = x.voces.len();
+    let patrones = xml.hijos(ref a, xml.hijo(ref a, s, ref "patterns"), ref "pattern");
+    let de_fin = if de_2 { "endIndex" } else { "endPosition" };
+    let de_bucle = if de_2 { "loopStartIndex" } else { "loopStartPosition" };
+    let fin = xml.entero(ref a, s, ref de_fin, 0);
+    x.bucle = tope(xml.entero(ref a, s, ref de_bucle, 0), 0, 100000);
+    if de_2 {
+        // En Arkos 2 cada posición trae lo suyo.
+        for n in patrones {
+            if x.posiciones.len() <= fin {
+                let vel = pista(ref x, v, e, xml.entero(ref a, n, ref "speedTrackNumber", -1));
+                let avi = pista(ref x, e, ultima, xml.entero(ref a, n, ref "eventTrackNumber", -1));
+                x.posiciones.push(Posicion { alto: tope(xml.entero(ref a, n, ref "height", 64), 1, 128), velocidad: vel, avisos: avi });
+                let celdas = xml.hijos(ref a, n, ref "patternCell");
+                for c in 0..voces {
+                    let hay = c < celdas.len();
+                    let toca = if hay { pista(ref x, p, v, xml.entero(ref a, celdas[c], ref "trackNumber", -1)) } else { ultima };
+                    x.toca.push(toca);
+                    x.sube.push(if hay { tope(xml.entero(ref a, celdas[c], ref "transposition", 0), -127, 127) } else { 0 });
+                }
+            }
+        }
+    } else {
+        for n in xml.hijos(ref a, xml.hijo(ref a, s, ref "positions"), ref "position") {
+            if x.posiciones.len() <= fin {
+                let k = xml.entero(ref a, n, ref "patternIndex", 0);
+                let q = if k >= 0 and k < patrones.len() { patrones[k] } else { xml.cuantos(ref a) };
+                let vel = pista(ref x, v, e, xml.entero(ref a, xml.hijo(ref a, q, ref "speedTrackIndex"), ref "trackIndex", -1));
+                let avi = pista(ref x, e, ultima, xml.entero(ref a, xml.hijo(ref a, q, ref "eventTrackIndex"), ref "trackIndex", -1));
+                x.posiciones.push(Posicion { alto: tope(xml.entero(ref a, n, ref "height", 64), 1, 128), velocidad: vel, avisos: avi });
+                let celdas = xml.hijos(ref a, q, ref "trackIndexes");
+                let primera = x.sube.len();
+                for c in 0..voces {
+                    let toca = if c < celdas.len() { pista(ref x, p, v, xml.entero(ref a, celdas[c], ref "trackIndex", -1)) } else { ultima };
+                    x.toca.push(toca);
+                    x.sube.push(0);
+                }
+                for t in xml.hijos(ref a, xml.hijo(ref a, n, ref "transpositions"), ref "transposition") {
+                    let c = xml.entero(ref a, t, ref "channel", -1);
+                    if c >= 0 and c < voces { x.sube[primera + c] = tope(xml.entero(ref a, t, ref "value", 0), -127, 127); }
+                }
+            }
+        }
+    }
+    if x.posiciones.len() == 0 { return None; }
+    if x.bucle >= x.posiciones.len() { x.bucle = 0; }
+    Some(x)
+}
+
+/// Lo que tarda el chip en dar media vuelta de esa nota, contado en sus pasos.
+fn periodo(reloj: F64, referencia: F64, nota: I32) -> I32 requires referencia > 0.0 "una afinación" {
+    let n = if nota < 0 { 0 } else if nota > 127 { 127 } else { nota };
+    let p = mates.redondea(reloj / 8.0 / (referencia * mates.dos_a((n - 45).to_f64() / 12.0)));
+    tope(p, 0, 65535)
+}
+
+/// Lo que se corre la afinación de una muestra con cada nota: 440 en la 72.
+fn hercios(referencia: F64, nota: I32) -> F64 { referencia * mates.dos_a((nota - 72).to_f64() / 12.0) }
+
+/// Un número de 16 bits, con signo.
+fn con_signo(v: U32) -> I32 { let k: I32 = v & 65535; (k ^ 32768) - 32768 }
+
+/// La fila de una pista en esa línea, o el final.
+fn fila(x: ref Arkos, p: U64, linea: I64) -> U64 {
+    if p < x.pistas.len() {
+        for i in x.pistas[p].desde..x.pistas[p].hasta { if x.filas[i].linea == linea { return i; } }
+    }
+    x.filas.len()
+}
+
+/// Quita los efectos que Arkos no hace caso: los repetidos, los que van delante de un "reset" y los que se pisan.
+fn sirve(x: ref Arkos, f: U64, cual: U64) -> Bool {
+    let con_nota = x.filas[f].nota >= 0;
+    let con_instrumento = x.filas[f].instrumento >= 0;
+    let clase = x.efectos[x.filas[f].efectos + cual].clase;
+    let valor = x.efectos[x.filas[f].efectos + cual].valor;
+    // Las familias: 1 volumen, 2 su cuesta, 3 afinado, 4 su tabla, 5 semitonos, 6 a 9 cada uno la suya.
+    let familias: Array[I32, 18] = [0, 1, 2, 2, 3, 3, 3, 4, 5, 5, 5, 6, 7, 8, 9, 3, 3, 10];
+    let mia = familias[clase];
+    let mut tras_reset = false;
+    for k in 0..x.filas[f].cuantos {
+        let otro = x.efectos[x.filas[f].efectos + k].clase;
+        if k < cual {
+            if familias[otro] == mia { return false; }
+            if otro == 11 { tras_reset = true; }
+            if mia == 1 and familias[otro] == 2 { return false; }
+            if mia == 5 and otro == 13 { return false; }
+            if mia == 4 and otro == 14 { return false; }
+        }
+        if k > cual and otro == 11 and mia != 6 { return false; }
+    }
+    if tras_reset {
+        if mia == 1 { return false; }
+        if clase == 6 { return false; }
+        if valor == 0 and mia != 10 { return false; }
+    }
+    if mia == 3 and con_nota {
+        if con_instrumento and (clase == 6 or valor == 0) { return false; }
+        if clase == 6 and valor == 0 { return false; }
+    }
+    true
+}
+
+fn al_principio(v: mut Voz, cual: U64) requires cual < 2 "semitonos o afinado" { v.paso[cual] = 0; v.cuenta[cual] = 0; }
+
+fn sin_acorde(v: mut Voz) {
+    for i in 0..4 { v.acorde[i] = 0; }
+    v.acorde_fin = 0;
+    al_principio(mut v, 0);
+}
+
+/// Lee una fila escrita y la deja puesta en su voz.
+fn escrita(x: mut Arkos, c: U64, f: U64) requires c < x.voces.len() "una voz" requires f < x.filas.len() "una fila" {
+    let cuantos = x.filas[f].cuantos;
+    let primero = x.filas[f].efectos;
+    let mut valen: Array[Bool, 8] = [false, false, false, false, false, false, false, false];
+    let mut resbala: I32 = -1;
+    for k in 0..cuantos {
+        if k < 8 {
+            valen[k] = sirve(ref x, f, k);
+            if valen[k] and x.efectos[primero + k].clase == 6 { resbala = x.efectos[primero + k].valor; }
+        }
+    }
+    let nota = x.filas[f].nota;
+    let instrumento = x.filas[f].instrumento;
+    let reloj = x.chips[c / 3].reloj;
+    let referencia = x.chips[c / 3].referencia;
+    let sube = x.sube[x.posicion * x.voces.len() + c];
+    if resbala >= 0 { x.voces[c].resbala = resbala; x.voces[c].va = true; }
+    if nota >= 0 {
+        x.voces[c].estrena = true;
+        let n = nota + sube;
+        if resbala >= 0 {
+            let con_muestra = x.voces[c].muestra >= 0 and not x.voces[c].de_aviso;
+            let base = x.voces[c].base;
+            // En las muestras van al revés, porque en ellas se cuenta en hercios.
+            let meta: U32 = if con_muestra { hercios(referencia, base).to_i64() } else { periodo(reloj, referencia, n) };
+            let sale: U32 = if con_muestra { hercios(referencia, n).to_i64() } else { periodo(reloj, referencia, base) };
+            x.voces[c].va_final = (meta -% sale) & 65535;
+            x.voces[c].va_a = meta & 65535;
+            x.voces[c].va_de = sale & 65535;
+            x.voces[c].va_sube = meta >= (sale + (x.voces[c].tono >> 8)) & 65535;
+        } else {
+            x.voces[c].base = n;
+            x.voces[c].tono = 0;
+            x.voces[c].resbala = 0;
+            x.voces[c].va = false;
+            if instrumento >= 0 {
+                x.voces[c].volumen_va = 0;
+                for q in 0..2 { x.voces[c].forzada[q] = -1; }
+                al_principio(mut x.voces[c], 0);
+                al_principio(mut x.voces[c], 1);
+                x.voces[c].linea = 0;
+                x.voces[c].tic = 0;
+                x.voces[c].instrumento = instrumento;
+                let mut de_muestra = false;
+                if instrumento < x.instrumentos.len() { de_muestra = x.instrumentos[instrumento].de_muestra; }
+                if de_muestra {
+                    // Una muestra que mandó un aviso no se corta.
+                    if not (x.voces[c].de_aviso and x.voces[c].suena) {
+                        x.voces[c].muestra = instrumento;
+                        x.voces[c].suena = true;
+                        x.voces[c].de_aviso = false;
+                        x.voces[c].lugar = 0.0;
+                    }
+                    x.voces[c].sale_ruido = 0;
+                    x.voces[c].con_tono = false;
+                    x.voces[c].sale_volumen = 0;
+                } else {
+                    x.voces[c].fuerza_velocidad = -1;
+                }
+            }
+        }
+    }
+    for k in 0..cuantos { if k < 8 { if valen[k] { let e = x.efectos[primero + k].valor; aplica(mut x.voces[c], x.efectos[primero + k].clase, e); } } }
+}
+
+fn aplica(v: mut Voz, clase: I32, valor: I32) requires valor >= 0 "sin signo" requires valor <= 4095 "tres cifras" {
+    let u: U32 = valor;
+    if clase == 1 { v.volumen = (valor & 15) << 8; v.volumen_va = 0; }
+    if clase == 2 { v.volumen_va = valor; }
+    if clase == 3 { v.volumen_va = -valor; }
+    // Hacia el agudo, el periodo baja.
+    if clase == 4 { v.resbala = (0 -% u) & 16777215; v.va = false; }
+    if clase == 5 { v.resbala = u; v.va = false; }
+    if clase == 15 { v.resbala = (0 -% (u << 4)) & 16777215; v.va = false; }
+    if clase == 16 { v.resbala = u << 4; v.va = false; }
+    if clase == 7 { v.tabla[1] = valor; al_principio(mut v, 1); v.forzada[1] = -1; }
+    if clase == 8 { v.escritos = false; v.tabla[0] = valor; al_principio(mut v, 0); v.forzada[0] = -1; }
+    if clase == 9 or clase == 10 {
+        sin_acorde(mut v);
+        v.escritos = true;
+        v.forzada[0] = -1;
+        if clase == 9 {
+            v.acorde[1] = (valor >> 4) & 15;
+            v.acorde[2] = valor & 15;
+            v.acorde_fin = 2;
+        } else {
+            v.acorde[1] = (valor >> 8) & 15;
+            v.acorde[2] = (valor >> 4) & 15;
+            v.acorde[3] = valor & 15;
+            v.acorde_fin = 3;
+        }
+    }
+    if clase == 11 {
+        v.volumen = (15 - (valor & 15)) << 8;
+        v.volumen_va = 0;
+        v.resbala = 0;
+        sin_acorde(mut v);
+        v.escritos = false;
+        for i in 0..2 { v.tabla[i] = 0; }
+        al_principio(mut v, 1);
+    }
+    if clase == 12 { v.fuerza_velocidad = valor; }
+    if clase == 13 { v.forzada[0] = valor; }
+    if clase == 14 { v.forzada[1] = valor; }
+}
+
+/// Lo que toca ahora de una tabla, y avanza por ella.
+fn de_tabla(v: mut Voz, cual: U64, l: ref List[Tabla]) -> I32 requires cual < 2 "semitonos o afinado" {
+    let mut desde: I32 = 0;
+    let mut fin: I32 = 0;
+    let mut velocidad: I32 = 0;
+    let k = v.tabla[cual];
+    let escrita = cual == 0 and v.escritos;
+    let hay = not escrita and k >= 0 and k < l.len();
+    if escrita { fin = v.acorde_fin; }
+    if hay { desde = l[k].desde; fin = l[k].fin; velocidad = l[k].velocidad; }
+    if v.forzada[cual] >= 0 { velocidad = v.forzada[cual]; }
+    if v.paso[cual] > fin { v.paso[cual] = 0; }
+    let p = v.paso[cual];
+    let mut r: I32 = 0;
+    if escrita { r = v.acorde[p & 3]; }
+    if hay { if p >= l[k].salta and p - l[k].salta < l[k].valores.len() { r = l[k].valores[p - l[k].salta]; } }
+    v.cuenta[cual] += 1;
+    if v.cuenta[cual] > velocidad {
+        v.cuenta[cual] = 0;
+        v.paso[cual] = if p + 1 > fin { desde } else { p + 1 };
+    }
+    r
+}
+
+/// Lo que se mueve solo en cada cuadro: el camino hacia una nota, el resbalón y la cuesta del volumen.
+fn mueve(v: mut Voz) {
+    if v.va {
+        v.tono = (if v.va_sube { v.tono + v.resbala } else { v.tono -% v.resbala }) & 16777215;
+        let ahora = (v.va_de + (v.tono >> 8)) & 65535;
+        if ahora == v.va_a or (v.va_a > ahora) != v.va_sube {
+            v.tono = v.va_final << 8;
+            v.va = false;
+            v.resbala = 0;
+        }
+    }
+    else { v.tono = (v.tono + v.resbala) & 16777215; }
+    v.volumen += v.volumen_va;
+    if v.volumen < 0 { v.volumen = 0; }
+    if v.volumen >= 4096 { v.volumen = 3840; }
+}
+
+/// Reparte los dos tramos de una voz SID: con 50 van iguales.
+fn tramos(x: ref Arkos, reloj: F64, p: ref Paso, periodo: I32) -> Array[I32, 2] {
+    let mut k = periodo >> p.sid_razon;
+    if p.sid_razon > 0 { if (periodo >> (p.sid_razon - 1)) & 1 != 0 { k += 1; } }
+    if p.sid_semitonos != 0 and k > 0 {
+        k = tope((reloj / 16.0 / (reloj / 16.0 / k.to_f64() * mates.dos_a(p.sid_semitonos.to_f64() / 12.0))).to_i64(), 0, 65535);
+    }
+    k -= p.sid_afina;
+    if k < 0 { k = 0; }
+    if k > 65535 { k = 65535; }
+    let uno = k / 2;
+    let dos = k - uno;
+    let parte = p.sid_reparto.to_f64() * 2.0 / 100.0;
+    let menor = if parte < 2.0 - parte { parte } else { 2.0 - parte };
+    let mut mueve: I32 = tope(uno - (uno.to_f64() * menor).to_i64(), 0, 65535);
+    if uno - mueve < x.sid_minimo { mueve -= x.sid_minimo; }
+    let a = if p.sid_reparto <= 50 { uno + mueve } else { uno - mueve };
+    let b = if p.sid_reparto <= 50 { dos - mueve } else { dos + mueve };
+    let r: Array[I32, 2] = [if a > x.sid_maximo { x.sid_maximo } else { a }, if b > x.sid_maximo { x.sid_maximo } else { b }];
+    r
+}
+
+/// Un cuadro de una voz: deja calculado lo que va al chip.
+fn voz(x: mut Arkos, c: U64) requires c < x.voces.len() "una voz" {
+    let semitonos = de_tabla(mut x.voces[c], 0, ref x.acordes);
+    let mut nota = (x.voces[c].base + semitonos) % 128;
+    if nota < 0 { nota += 128; }
+    x.voces[c].nota = nota;
+    mueve(mut x.voces[c]);
+    let afinado = de_tabla(mut x.voces[c], 1, ref x.afinados);
+    let i = x.voces[c].instrumento;
+    let reloj = x.chips[c / 3].reloj;
+    let referencia = x.chips[c / 3].referencia;
+    let corre = con_signo(x.voces[c].tono >> 8);
+    let hay = i >= 0 and i < x.instrumentos.len();
+    if hay {
+        if x.instrumentos[i].de_muestra {
+            if not x.voces[c].de_aviso {
+                x.voces[c].avanza = x.chips[c / 3].ritmo * (hercios(referencia, nota) - corre.to_f64()) / referencia / x.salida;
+                x.voces[c].muestra_volumen = x.voces[c].volumen >> 8;
+            }
+            return ();
+        }
+    }
+    if not x.voces[c].de_aviso { x.voces[c].suena = false; x.voces[c].muestra = -1; }
+    let mut p = paso_vacio();
+    let linea = x.voces[c].linea;
+    let mut reinicia = false;
+    let mut velocidad: I32 = 0;
+    if hay {
+        if linea < x.instrumentos[i].pasos.len() { p = copia(ref x.instrumentos[i].pasos[linea]); }
+        reinicia = x.voces[c].estrena and x.voces[c].tic == 0 and x.instrumentos[i].reinicia;
+        velocidad = x.instrumentos[i].velocidad;
+    }
+    x.voces[c].estrena = false;
+    x.voces[c].sale_ruido = p.ruido;
+    x.voces[c].con_tono = p.liga > 0 and p.liga < 5;
+    x.voces[c].sid = p.sid;
+    if p.liga > 1 {
+        x.voces[c].sale_volumen = 16;
+        x.voces[c].forma = p.forma;
+        x.voces[c].reinicia = reinicia or (p.reinicia and x.voces[c].tic == 0);
+    } else {
+        let v = p.volumen - 15 + (x.voces[c].volumen >> 8);
+        x.voces[c].sale_volumen = if v > 0 { v } else { 0 };
+    }
+    if p.liga == 1 or p.liga == 2 or p.liga == 4 or (p.liga == 0 and p.sid) {
+        if p.periodo[0] > 0 {
+            x.voces[c].periodo = p.periodo[0];
+        } else {
+            let mut n = (nota + p.semitonos[0]) % 128;
+            if n < 0 { n += 128; }
+            x.voces[c].periodo = periodo(reloj, referencia, n) + corre - afinado - p.afina[0];
+        }
+    }
+    if p.liga == 2 {
+        let t = x.voces[c].periodo;
+        let mut e = t >> p.razon;
+        if p.razon > 0 { if (t >> (p.razon - 1)) & 1 != 0 { e += 1; } }
+        x.voces[c].periodo_env = e - p.afina[1];
+    }
+    if p.liga >= 3 {
+        if p.periodo[1] > 0 {
+            x.voces[c].periodo_env = p.periodo[1];
+        } else {
+            x.voces[c].periodo_env = periodo(reloj, referencia, nota + p.semitonos[1]) + corre - afinado - p.afina[1];
+        }
+        if p.liga == 3 { x.voces[c].periodo = (x.voces[c].periodo_env *% (1 << p.razon)) - p.afina[0]; }
+    }
+    x.voces[c].periodo = x.voces[c].periodo & 4095;
+    x.voces[c].periodo_env = x.voces[c].periodo_env & 65535;
+    if p.sid {
+        let t = if p.liga == 3 or p.liga == 5 { x.voces[c].periodo_env } else { x.voces[c].periodo };
+        x.voces[c].sid_nuevo = tramos(ref x, reloj, ref p, t);
+        x.voces[c].sid_bajo = p.sid_bajo;
+    }
+    if x.voces[c].fuerza_velocidad >= 0 { velocidad = x.voces[c].fuerza_velocidad; }
+    x.voces[c].tic += 1;
+    if x.voces[c].tic > velocidad {
+        x.voces[c].tic = 0;
+        x.voces[c].linea += 1;
+        if hay {
+            if x.voces[c].linea > x.instrumentos[i].fin {
+                x.voces[c].linea = 0;
+                if x.instrumentos[i].en_bucle { x.voces[c].linea = x.instrumentos[i].desde; } else { x.voces[c].instrumento = -1; }
+            }
+        } else {
+            x.voces[c].linea = 0;
+        }
+    }
+}
+
+fn copia(p: ref Paso) -> Paso {
+    Paso {
+        liga: p.liga, volumen: p.volumen, ruido: p.ruido, periodo: p.periodo.copy(), semitonos: p.semitonos.copy(), afina: p.afina.copy(),
+        razon: p.razon, forma: p.forma, reinicia: p.reinicia, sid: p.sid, sid_reparto: p.sid_reparto, sid_bajo: p.sid_bajo, sid_razon: p.sid_razon,
+        sid_semitonos: p.sid_semitonos, sid_afina: p.sid_afina,
+    }
+}
+
+/// Pasa a la línea siguiente, y a la posición siguiente si se acaba.
+fn avanza(x: mut Arkos) {
+    if not x.empezada { x.empezada = true; return (); }
+    x.linea += 1;
+    if x.linea >= x.posiciones[x.posicion].alto {
+        x.linea = 0;
+        x.posicion += 1;
+        if x.posicion >= x.posiciones.len() { x.posicion = x.bucle; x.acabada = true; }
+    }
+}
+
+/// Lee la línea que toca: la velocidad, las notas y los avisos.
+fn linea(x: mut Arkos) {
+    let q = x.linea;
+    let v = fila(ref x, x.posiciones[x.posicion].velocidad, q);
+    if v < x.filas.len() { if x.filas[v].valor > 0 { x.velocidad = tope(x.filas[v].valor, 1, 255); } }
+    let voces = x.voces.len();
+    for c in 0..voces {
+        let f = fila(ref x, x.toca[x.posicion * voces + c], q);
+        if f < x.filas.len() { escrita(mut x, c, f); }
+    }
+    let a = fila(ref x, x.posiciones[x.posicion].avisos, q);
+    let c = x.voz_avisos;
+    if a < x.filas.len() and c < voces {
+        // Un aviso con el número de una muestra la toca, entera y a su volumen.
+        let k = x.filas[a].valor;
+        let mut vale = false;
+        if k > 0 and k < x.instrumentos.len() { vale = x.instrumentos[k].de_muestra; }
+        if vale {
+            x.voces[c].muestra = k;
+            x.voces[c].suena = true;
+            x.voces[c].de_aviso = true;
+            x.voces[c].lugar = 0.0;
+            x.voces[c].avanza = x.chips[c / 3].ritmo * hercios(1.0, x.instrumentos[k].nota) / x.salida;
+            x.voces[c].muestra_volumen = 15;
+        }
+    }
+}
+
+/// Un cuadro entero: mueve la canción y escribe en los chips.
+fn cuadro(x: mut Arkos) {
+    if x.tic <= 0 { avanza(mut x); linea(mut x); x.tic = x.velocidad; }
+    x.tic -= 1;
+    for k in 0..x.chips.len() {
+        let mut mezcla: U32 = 63;
+        let mut forma: I32 = -1;
+        let mut reinicia = false;
+        for c in 0..3 {
+            let i = k * 3 + c;
+            voz(mut x, i);
+            let b = x.voces[i].periodo;
+            let r: U32 = c * 2;
+            ay.escribe(mut x.chips[k].ay, r, b & 255);
+            ay.escribe(mut x.chips[k].ay, r + 1, b >> 8);
+            ay.escribe(mut x.chips[k].ay, 8 + c, x.voces[i].sale_volumen);
+            if x.voces[i].sale_ruido > 0 {
+                ay.escribe(mut x.chips[k].ay, 6, x.voces[i].sale_ruido);
+                mezcla = mezcla & ~(8 << c);
+            }
+            if x.voces[i].con_tono { mezcla = mezcla & ~(1 << c); }
+            if x.voces[i].sale_volumen == 16 {
+                let e = x.voces[i].periodo_env;
+                ay.escribe(mut x.chips[k].ay, 11, e & 255);
+                ay.escribe(mut x.chips[k].ay, 12, e >> 8);
+                forma = x.voces[i].forma;
+                reinicia = x.voces[i].reinicia;
+            }
+        }
+        ay.escribe(mut x.chips[k].ay, 7, mezcla & 63);
+        if forma >= 0 and (reinicia or forma != x.chips[k].forma) {
+            ay.escribe(mut x.chips[k].ay, 13, forma);
+            x.chips[k].forma = forma;
+        }
+    }
+    x.falta += x.cuadro;
+}
+
+/// Avanza un instante las muestras y las voces SID de un chip.
+fn aparte(x: mut Arkos, k: U64) requires k < x.chips.len() "un chip" {
+    for c in 0..3 {
+        let v = k * 3 + c;
+        let mut fijo: F32 = -1.0;
+        let m = x.voces[v].muestra;
+        if x.voces[v].suena and m >= 0 {
+            let q: I64 = x.voces[v].lugar.to_i64();
+            let largo = x.instrumentos[m].datos.len();
+            if q >= 0 and q < largo {
+                let b: I32 = x.instrumentos[m].datos[q];
+                let gana = x.instrumentos[m].gana;
+                let mut y = ((b - 128).to_f32() * gana).to_i64() + 128;
+                if y < 0 { y = 0; }
+                if y > 255 { y = 255; }
+                let nivel = (y * x.voces[v].muestra_volumen / 15) >> 4;
+                fijo = x.chips[k].ay.niveles[if nivel > 0 { nivel * 2 + 1 } else { 0 }];
+            }
+            x.voces[v].lugar += x.voces[v].avanza;
+            if x.voces[v].lugar < 0.0 or x.voces[v].lugar >= (x.instrumentos[m].fin + 1).to_f64() {
+                x.voces[v].lugar = x.instrumentos[m].desde.to_f64();
+                if not x.instrumentos[m].en_bucle or x.voces[v].de_aviso { x.voces[v].suena = false; x.voces[v].de_aviso = false; }
+            }
+        }
+        x.chips[k].ay.fijo[c] = fijo;
+        if x.voces[v].sid {
+            // Los tramos se cuentan de 64 en 64 pulsos del chip, y el programa solo puede cambiar el volumen a su ritmo.
+            let ritmo = x.chips[k].reloj / x.sid_hz;
+            let mut dura = mates.redondea(x.voces[v].sid_tramo[if x.voces[v].sid_alto { 0 } else { 1 }].to_f64() * 64.0 / ritmo).to_f64() * ritmo;
+            x.voces[v].sid_lleva += x.chips[k].reloj / x.salida;
+            let mut vueltas: U32 = 0;
+            while x.voces[v].sid_lleva >= dura and vueltas < 8 {
+                x.voces[v].sid_lleva -= dura;
+                x.voces[v].sid_alto = not x.voces[v].sid_alto;
+                if x.voces[v].sid_alto { x.voces[v].sid_tramo = x.voces[v].sid_nuevo.copy(); }
+                dura = mates.redondea(x.voces[v].sid_tramo[if x.voces[v].sid_alto { 0 } else { 1 }].to_f64() * 64.0 / ritmo).to_f64() * ritmo;
+                vueltas += 1;
+            }
+            if vueltas == 8 { x.voces[v].sid_lleva = 0.0; }
+            ay.escribe(mut x.chips[k].ay, 8 + c, if x.voces[v].sid_alto { x.voces[v].sale_volumen } else { x.voces[v].sid_bajo });
+        }
+    }
+}
+
+/// Suma `n` instantes de música a `sale` (izquierda y derecha alternadas).
+pub fn rellena(x: mut Arkos, sale: mut List[F32], n: U64) requires sale.len() >= n * 2 "dos números por instante" {
+    let mut hecho: U64 = 0;
+    // Con varios chips, menos de cada uno.
+    let fuerza: F32 = 24000.0 / (1 + x.chips.len()).to_f32();
+    while hecho < n {
+        while x.falta < 1.0 { cuadro(mut x); }
+        let mut k: U64 = x.falta.to_i64();
+        if k > n - hecho { k = n - hecho; }
+        x.falta -= k.to_f64();
+        for p in 0..x.chips.len() {
+            let mut suelto = false;
+            for c in 0..3 { if x.voces[p * 3 + c].suena or x.voces[p * 3 + c].sid or x.chips[p].ay.fijo[c] >= 0.0 { suelto = true; } }
+            if suelto {
+                for i in 0..k { aparte(mut x, p); ay.suena(mut x.chips[p].ay, mut sale, hecho + i, 1, fuerza); }
+            } else {
+                ay.suena(mut x.chips[p].ay, mut sale, hecho, k, fuerza);
+            }
+        }
+        hecho += k;
+    }
+}
+
+/// Los instantes que dura, o `tope` si no acaba antes.
+pub fn dura(x: mut Arkos, tope: U64) -> U64 {
+    let mut n = 0.0;
+    while not x.acabada and n < tope.to_f64() { x.falta = 0.0; cuadro(mut x); n += x.falta; }
+    // El último cuadro ya es de la vuelta.
+    if x.acabada { n -= x.cuadro; }
+    n.to_i64()
+}
+
+/// Si ha dado ya una vuelta.
+pub fn acabada(x: ref Arkos) -> Bool { x.acabada }
+
+/// Cuántas voces tiene.
+pub fn voces(x: ref Arkos) -> U64 { x.voces.len() }
+
+/// Lo que da ahora mismo una voz, para dibujarla.
+pub fn ve(x: ref Arkos, i: U64) -> F32 { if i < x.voces.len() { x.chips[i / 3].ay.ve[i % 3] } else { 0.0 } }
