@@ -722,6 +722,21 @@ fn bloque_calla(b: &Bloque) -> u8 {
     if b.stmts.is_empty() { b.cola.as_ref().map_or(0, |c| calla(c)) } else { 0 }
 }
 
+/// ¿Toma su tipo del otro lado de una cuenta? Un literal, o uno desplazado (`1 << n`: cuántos bits no pone el tipo).
+fn toma_tipo(e: &Expr) -> bool {
+    match &e.k {
+        ExprK::Unary { op: "-" | "~", expr } => toma_tipo(expr),
+        ExprK::Bin { op, izq, .. } if op == "<<" || op == ">>" => toma_tipo(izq),
+        ExprK::Bin { op, izq, der } => ARIT.contains(&op.as_str()) && toma_tipo(izq) && toma_tipo(der),
+        _ => es_literal(e),
+    }
+}
+
+/// ¿Pone el tipo de la cuenta el lado derecho? Así `(1 << n) + x` se hace en el tipo de `x`, como `x + (1 << n)`.
+fn manda_derecho(izq: &Expr, der: &Expr) -> bool {
+    es_literal(izq) && !es_literal(der) || toma_tipo(izq) && !toma_tipo(der)
+}
+
 /// La variable de la que cuelga un lugar (`a.b[i]` → `a`).
 fn raiz(e: &Expr) -> Option<&str> {
     match &e.k {
@@ -1068,7 +1083,7 @@ impl<'p> Tipador<'p> {
     /// El tipo entero de una cuenta y sus dos lados, con los literales tomando el tipo del otro lado.
     fn lados(&mut self, izq: &Expr, der: &Expr, esp: Option<&TN>) -> (TExpr, TExpr) {
         let esp_int = esp.map(|t| self.base(t)).filter(|t| matches!(t, TN::Int(_) | TN::Float(_)));
-        if es_literal(izq) && !es_literal(der) {
+        if manda_derecho(izq, der) {
             let d = self.expr(der, esp_int.as_ref(), false, false);
             let bd = self.base(&d.ty);
             let i = self.expr(izq, Some(&bd), false, false);
@@ -1462,7 +1477,7 @@ impl<'p> Tipador<'p> {
         if op == "+" && (ba == TN::Text || bb == TN::Text) {
             return self.mk(TK::Concat(caja(a), caja(b)), TN::Text, pos);
         }
-        let ty = if es_literal(izq) && !es_literal(der) { bb } else { ba };
+        let ty = if manda_derecho(izq, der) { bb } else { ba };
         let a = self.coercer(a, &ty, izq.pos);
         let b = self.coercer(b, &ty, der.pos);
         let o = ARIT.into_iter().find(|o| *o == op).unwrap_or("+");
@@ -1618,9 +1633,17 @@ impl<'p> Tipador<'p> {
             let ret = metodo_llave(kind, nombre).map(|m| self.tn_de_ty(&Some(m.2))).unwrap_or(TN::Desconocido);
             let mut v = Vec::new();
             for a in args {
-                let bytes = TN::List(Box::new(TN::Int(IntT { con_signo: false, bits: 8 })));
-                let x = self.expr(&a.expr, (nombre == "write_bytes" && v.len() == 1).then_some(&bytes), false, false);
-                let x = if nombre == "print" || (nombre == "write_bytes" && v.len() == 1) || self.base(&x.ty) == TN::Text {
+                if nombre == "write_bytes" && v.len() == 1 {
+                    // La memoria de la lista se escribe tal cual: sus elementos tienen que ser bytes.
+                    let u8 = TN::Int(IntT { con_signo: false, bits: 8 });
+                    let bytes = TN::List(Box::new(u8.clone()));
+                    let x = self.expr(&a.expr, Some(&bytes), false, false);
+                    let son_bytes = matches!(self.base(&x.ty), TN::List(el) if self.base(&el) == u8);
+                    v.push(if son_bytes { x } else { self.coercer(x, &bytes, a.pos) });
+                    continue;
+                }
+                let x = self.expr(&a.expr, None, false, false);
+                let x = if nombre == "print" || self.base(&x.ty) == TN::Text {
                     x
                 } else {
                     let p = x.pos;

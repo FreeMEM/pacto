@@ -288,3 +288,25 @@ fn ramas_sin_tipo_comun() {
         assert!(so == "18000000000000000000\n" || (so.is_empty() && se.contains("R0003")), "{nombre}: {so}{se}");
     }
 }
+
+/// Lo compilado escribe la memoria de la lista tal cual: una que no es de bytes no compila (E0901). Una sin tipo
+/// escrito es de I64, y `[3, 7, 9]` acababa en el disco como 3, 0, 0.
+#[test]
+fn write_bytes_pide_bytes() {
+    let d = Path::new(env!("CARGO_TARGET_TMPDIR")).join("write_bytes");
+    std::fs::create_dir_all(&d).unwrap();
+    for (nombre, tipo, bien) in [("sin_tipo", "", false), ("bytes", ": List[U8]", true), ("refinado", ": List[Byte]", true)] {
+        let p = d.join(format!("{nombre}.pacto"));
+        std::fs::write(&p, format!("module x level 1\ntype Byte = U8 where value < 100\nfn main(w: Key[FsWrite]) effects {{ fs.write, alloc }} {{\n    let l{tipo} = [3, 7, 9];\n    let r = w.write_bytes(\"s.bin\", l);\n}}\n")).unwrap();
+        let bin = d.join(nombre);
+        let o = Command::new(env!("CARGO_BIN_EXE_pacto")).arg("build").arg(&p).arg("-o").arg(&bin).env("PACTO_RT", biblioteca()).output().unwrap();
+        let e = String::from_utf8_lossy(&o.stderr);
+        assert_eq!(o.status.success(), bien, "{nombre}: {e}");
+        if bien {
+            assert!(Command::new(&bin).arg("--root").arg(&d).status().unwrap().success());
+            assert_eq!(std::fs::read(d.join("s.bin")).unwrap(), [3, 7, 9], "{nombre}");
+        } else {
+            assert!(e.contains("E0901"), "{nombre}: {e}");
+        }
+    }
+}

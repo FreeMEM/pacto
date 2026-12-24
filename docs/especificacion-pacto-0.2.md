@@ -145,7 +145,7 @@ fn apply_discount(price: U64, discount: Percent) -> U64
 
 - **Todo es expresión** salvo `let`, la asignación, `return`, `break` y `continue`. `if` y `match` devuelven valor: `let label = if n < 10 { "0" + n.to_text() } else { n.to_text() };`
 - **Variables.** `let x = ...` no cambia nunca; `let mut x = ...` puede reasignarse con `=` o con una operación delante: `+=`, `-=`, `*=`, `+%=`, `-%=`, `*%=`, `&=`, `|=`, `^=`, `<<=` y `>>=`.
-- **Bits.** `&`, `|`, `^`, `~`, `<<` y `>>`, solo entre enteros. `>>` conserva el signo en los tipos con signo. `<<` pierde los bits que se salen. Desplazar menos de 0 bits, o tantos como tiene el tipo o más, para el programa (R0013). Van por encima de las comparaciones: `a & 8 == 8` es `(a & 8) == 8`.
+- **Bits.** `&`, `|`, `^`, `~`, `<<` y `>>`, solo entre enteros. `>>` conserva el signo en los tipos con signo. `<<` pierde los bits que se salen. Desplazar menos de 0 bits, o tantos como tiene el tipo o más, para el programa (R0013). Un literal desplazado toma el tipo del otro lado de la cuenta: en `(1 << n) + x`, el de `x`. Van por encima de las comparaciones: `a & 8 == 8` es `(a & 8) == 8`.
 - **Aritmética que da la vuelta.** `+%`, `-%` y `*%` no fallan al pasarse: se quedan con los bits que caben en el tipo. En un `U8`, `200 +% 100` es 44. Con `+`, `-` y `*`, pasarse sigue siendo un fallo (R0003).
 - **Quedarse con los bits bajos.** `let b: U8 = x & 255;` no lleva comprobación de rango: el compilador ve que siempre cabe.
 - **Bucles en varios núcleos.** `par for i in 0..n with mut lista { }` (ver "Hilos").
@@ -238,7 +238,7 @@ extern "C" lib "sqlite3" {
 - **Textos.** `t.byte_len()` da los bytes (`len()` cuenta caracteres). `t.con_cero()` da una copia acabada en cero, o `None` si ya lleva uno dentro. `Text.de_c(p)` y `Text.de_c_n(p, n)` copian lo que hay en C y dan `None` si es nulo o no es UTF-8.
 - **`llave.ruta_c(nombre)`**, en `Key[FsRead]` y `Key[FsWrite]` y solo en `unsafe`, da la ruta real de un fichero de la carpeta de la llave, para una biblioteca que abre los ficheros por su cuenta. Rechaza lo que sale de la carpeta; la biblioteca tiene que abrir sin seguir enlaces.
 - **`pacto.toml`**, en la raíz del proyecto, dice de cada biblioteca su nivel (`"c"`), su `motivo`, cómo se encuentra (`pkg-config`, `version`), su `cabecera` y los `trozos` en C que se compilan con el programa.
-- **Las declaraciones se comparan con la cabecera** al compilar (E1304). `pacto enlazar sqlite3 sqlite3_step …` escribe el bloque a partir de ella.
+- **Las declaraciones se comparan con la cabecera** al compilar (E1304). Un texto, una lista o un `Array` prestados con `ref` solo van a un puntero a `const`. `pacto enlazar sqlite3 sqlite3_step …` escribe el bloque a partir de ella.
 - `pacto run` compila el programa y lo ejecuta. `pacto traza`, el estudio y el patio no lo ejecutan, y para WASM no compila (E1306).
 
 `o.take()`, en cualquier `mut Option[T]`, saca lo que hay sin copiarlo y deja `None`.

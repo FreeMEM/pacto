@@ -1018,6 +1018,22 @@ impl<'p> Interprete<'p> {
             a.push(self.eval(&x.expr, env)?);
         }
         if let Valor::Key(k) = &r {
+            if n == "write_bytes"
+                && let (Some(x), Some(Valor::List(l))) = (args.get(1), a.get(1))
+            {
+                // Las listas no llevan el tipo de sus elementos: que sean bytes se mira aquí, antes de tocar el disco.
+                let malo = l.borrow().iter().enumerate().find_map(|(i, v)| match v {
+                    Valor::Int(n) if !(0..=255).contains(n) => Some((i, *n)),
+                    _ => None,
+                });
+                if let Some((i, v)) = malo {
+                    let donde = match &x.expr.k {
+                        ExprK::List(es) => es.get(i).map_or(x.pos, |e| e.pos),
+                        _ => x.pos,
+                    };
+                    return Err(self.desborde(v.to_string(), donde, Some("U8")));
+                }
+            }
             let res = self.key_method(k, n, &a, pos)?;
             let f = self.fn_actual();
             if n == "restrict" {
