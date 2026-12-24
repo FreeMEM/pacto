@@ -511,6 +511,37 @@ fn sidmon(d: ref List[U8]) -> Option[Puertas] {
     Some(p)
 }
 
+/// Sound Master, el de Rackney's Island y Future Shock: tres saltos, y lo que prepara acaba tocando el filtro de agudos.
+fn sound_master(d: ref List[U8]) -> Option[Puertas] {
+    for i in 0..3 { if w(ref d, i * 4) != 24576 or w(ref d, i * 4 + 2) == 0 or w(ref d, i * 4 + 2) > 4096 { return None; } }
+    let a = lleva(ref d, 2);
+    match busca(ref d, a, 30, 18426) {
+        None => { return None; },
+        Some(x) => { match busca(ref d, x, 1024, 20085) {
+            None => { return None; },
+            Some(r) => { if l(ref d, if l(ref d, r - 6) == 394002432 { r - 10 } else { r - 4 }) != 12574721 { return None; } },
+        } },
+    }
+    let mut p = vacias("Sound Master", 0, lleva(ref d, 6));
+    if w(ref d, a + 6) == 5952 or w(ref d, a + 4) == 5952 {
+        // Aquí no se dice qué canción, sino que se enciendan la música y los efectos.
+        p.base = 31;
+    } else if w(ref d, a) == 15360 {
+        // Las canciones van en una lista, de tres octetos cada una, que acaba en 0, 0, 1.
+        match busca(ref d, a, 30, 18426) {
+            Some(x) => { match busca(ref d, x, 256, 30208) {
+                Some(j) => {
+                    let mut t: U64 = inicio(ref d) + lleva(ref d, x + 2) + w(ref d, j - 2) + 3;
+                    while p.canciones < 8 and (bytes.u16(ref d, t) != 0 or bytes.u8(ref d, t + 2) != 1) { p.canciones += 1; t += 3; }
+                },
+                None => {},
+            } },
+            None => {},
+        }
+    } else if w(ref d, a + 40) == 18944 { p.canciones = 2; }
+    Some(p)
+}
+
 /// Por dónde se entra, si se conoce el programa.
 pub fn puertas(d: ref List[U8]) -> Option[Puertas] effects { alloc } {
     if d.len() < 512 or d.len() > 1048576 { return None; }
@@ -530,6 +561,7 @@ pub fn puertas(d: ref List[U8]) -> Option[Puertas] effects { alloc } {
     if p.is_none() { p = fred(ref d); }
     if p.is_none() { p = ensamblador(ref d); }
     if p.is_none() { p = activision(ref d); }
+    if p.is_none() { p = sound_master(ref d); }
     p
 }
 
@@ -623,6 +655,8 @@ pub fn monta(d: ref List[U8], p: ref Puertas, cual: U64, salida: U32) -> Maquina
     match p.numero { Some(a) => { if p.corto { bus_st.pon(mut m.bus, p.en + a, k + 1); } else { m68000.pon2(mut m.bus, p.en + a, k + 1); } }, None => {}, }
     // Los que avisan por su cuenta lo piden; los demás esperan que alguien lo haya pedido por ellos.
     if p.aviso.is_some() { bus_st.pon_amiga(mut m.bus, 14676122, 51072); }
+    // Alguno quiere saber dónde está él mismo.
+    m.cpu.r[8] = p.en;
     espera_con(mut m, p.en + p.empieza + p.lejos * k, p.base + p.paso * k, if p.en_d1 { k } else { 0 });
     match p.toca { Some(a) => { m.toca = p.en + a; m.proxima = m.bus.t.to_f64() + 1.0; }, None => {}, }
     m
