@@ -37,7 +37,7 @@ fn rotulo(d: ref List[U8], i: U64, n: U64) -> Text effects { alloc } {
 
 /// Los formatos que el reproductor toca por su cuenta aunque el disco nombre otro programa.
 fn conocido(n: ref Text) -> Bool {
-    n == "FC13_14" or n == "SNDH_ICE" or n == "SOUNDFX" or n == "JAMCRACKERPRO" or n == "PUMA" or n == "SIDMON2" or n == "TCBTRACKER" or n == "DMU" or n == "SIDMON1" or n == "FRED" or n == "MUSMON2" or n == "BLIPBLOP" or n == "PSGTRACKERV2" or n == "SYNTHIV" or n == "XBIOSSOUND" or n == "PAGE" or n == "DELTAMUSIC1" or n == "DELTAMUSIC2" or n == "QUARTET" or n == "SSD1" or n == "TAO_MS211" or n == "TAO_MS25" or n == "TAO_TSD" or n == "HPN-JAM" or de_hippel(ref n)
+    n == "FC13_14" or n == "SNDH_ICE" or n == "SOUNDFX" or n == "JAMCRACKERPRO" or n == "PUMA" or n == "SIDMON2" or n == "TCBTRACKER" or n == "DMU" or n == "SIDMON1" or n == "FRED" or n == "MUSMON2" or n == "BLIPBLOP" or n == "PSGTRACKERV2" or n == "SYNTHIV" or n == "XBIOSSOUND" or n == "PAGE" or n == "GEMX" or n == "TFMX_ST" or n == "DELTAMUSIC1" or n == "DELTAMUSIC2" or n == "QUARTET" or n == "SSD1" or n == "TAO_MS211" or n == "TAO_MS25" or n == "TAO_TSD" or n == "HPN-JAM" or de_hippel(ref n)
 }
 
 /// Las de Jochen Hippel, que piden uno de sus programas de Atari ST.
@@ -47,7 +47,7 @@ fn de_hippel(n: ref Text) -> Bool { n == "MCODER" or n == "COSOTFMX" or n == "TF
 pub fn son_datos(p: ref Pista) -> Bool { conocido(ref p.pide) }
 
 /// Los que se leen con su envoltorio "YMST", que dice dónde está cada cosa.
-fn con_ymst(n: ref Text) -> Bool { n == "XBIOSSOUND" or n == "PAGE" }
+fn con_ymst(n: ref Text) -> Bool { n == "XBIOSSOUND" or n == "PAGE" or n == "GEMX" }
 
 /// Los que vienen en un "YMST".
 fn envuelto(n: ref Text) -> Bool { n == "BLIPBLOP" or n == "SYNTHIV" or con_ymst(ref n) }
@@ -72,7 +72,7 @@ fn guarda(f: mut Disco, d: ref List[U8], p: Pista) effects { alloc } {
         if hipst.es(ref x) { f.pistas.push(q); }
         return ();
     }
-    if se_toca(ref q) and (q.pide == "TAO_MS25" or envuelto(ref q.pide) or not sin_programa(ref d, q.de)) { f.pistas.push(q); }
+    if se_toca(ref q) and (q.pide == "TAO_MS25" or q.pide == "TFMX_ST" or envuelto(ref q.pide) or not sin_programa(ref d, q.de)) { f.pistas.push(q); }
 }
 
 /// Lee el disco. Lo que una canción no dice lo hereda de la anterior.
@@ -114,7 +114,11 @@ pub fn lee(d: ref List[U8]) -> Disco effects { alloc } {
         if bytes.pone(ref d, i, ref "SCD0") { p.numero = bytes.u32(ref d, v); }
         if bytes.pone(ref d, i, ref "SCAT") { p.sitio = bytes.u32(ref d, v); }
         if bytes.pone(ref d, i, ref "SCFQ") { p.veces = bytes.u32(ref d, v); }
-        if bytes.pone(ref d, i, ref "SCTI") { p.segundos = bytes.u32(ref d, v); }
+        if bytes.pone(ref d, i, ref "SCTI") {
+            // Las que no acaban nunca llevan aquí un número enorme: se miden como si no dijera nada.
+            let q: U64 = bytes.u32(ref d, v);
+            p.segundos = if q > 86400 { 0 } else { q };
+        }
         if bytes.pone(ref d, i, ref "SCFR") { let q: U64 = bytes.u32(ref d, v); p.segundos = q / (if p.veces == 0 { 50 } else { p.veces }); }
         if bytes.pone(ref d, i, ref "SCTY") { p.ordenador = bytes.u32(ref d, v); }
         if bytes.pone(ref d, i, ref "SCDA") { p.de = v; p.largo = cabe; if not suyo { p.pide = ""; } }
@@ -141,6 +145,8 @@ fn sin_ymst(d: ref List[U8], i: U64, largo: U64) -> U64 {
 /// Los bytes de una canción.
 pub fn datos(d: ref List[U8], p: ref Pista) -> List[U8] effects { alloc } {
     let mut r: List[U8] = [];
+    // Las de TFMX no dicen que son para el chip del Atari: se les pone delante una marca.
+    if p.pide == "TFMX_ST" { let marca: Array[U8, 4] = [84, 70, 83, 84]; for i in 0..4 { r.push(marca[i]); } }
     let desde = p.de + if bytes.pone(ref d, p.de, ref "YMST") and not con_ymst(ref p.pide) { sin_ymst(ref d, p.de, p.largo) } else { 0 };
     for i in desde..p.de + p.largo { if i < d.len() { r.push(d[i]); } }
     // Algunas llevan cambiadas las primeras letras, que el programa no mira.
