@@ -45,6 +45,7 @@ use medios.musica.psm
 use medios.musica.st11
 use medios.musica.c64
 use medios.musica.s98
+use medios.musica.pmd
 use medios.musica.sam
 use medios.musica.sap
 use medios.musica.midi
@@ -131,6 +132,7 @@ pub type Cancion {
     con_syph: List[symphonie.Symphonie],
     con_mdx: List[mdx.Mdx],
     con_s98: List[s98.S98],
+    con_pmd: List[pmd.Pmd],
     con_sonic: List[sonic.Sonic],
     con_syn: List[synthesis.Synthesis],
     con_fab: List[fabrica.Fabrica],
@@ -156,7 +158,7 @@ pub type Cancion {
 
 fn vacia(formato: Text, titulo: Text) -> Cancion {
     Cancion {
-        formato: formato, titulo: titulo, autor: "", nota: "", canciones: 1, numeros: [], cual: 0, fuerza: 1.0, led: led.nuevo(), modulo: [], con_xm: [], con_it: [], con_zx: [], con_kss: [], con_sam: [], con_ym: [], con_pt: [], con_stc: [], con_fxm: [], con_sqt: [], con_ftc: [], con_gtr: [], con_psm: [], con_c64: [], con_sap: [], con_midi: [], con_adlib: [], con_tfmx: [], con_ahx: [], con_fc: [], con_bp: [], con_puma: [], con_jam: [], con_quadra: [], con_dss: [], con_mug: [], con_sid2: [], con_aon: [], con_syph: [], con_mdx: [], con_s98: [], con_sonic: [], con_syn: [], con_fab: [], con_ctrl: [], con_jos: [], con_fol: [], con_synt: [], con_is: [], con_is1: [], con_voo: [], con_delta: [], con_ml: [], con_q4: [], con_ss: [], con_arq: [], con_gra: [], con_ftm: [], con_sndh: [], con_juego: [],
+        formato: formato, titulo: titulo, autor: "", nota: "", canciones: 1, numeros: [], cual: 0, fuerza: 1.0, led: led.nuevo(), modulo: [], con_xm: [], con_it: [], con_zx: [], con_kss: [], con_sam: [], con_ym: [], con_pt: [], con_stc: [], con_fxm: [], con_sqt: [], con_ftc: [], con_gtr: [], con_psm: [], con_c64: [], con_sap: [], con_midi: [], con_adlib: [], con_tfmx: [], con_ahx: [], con_fc: [], con_bp: [], con_puma: [], con_jam: [], con_quadra: [], con_dss: [], con_mug: [], con_sid2: [], con_aon: [], con_syph: [], con_mdx: [], con_s98: [], con_pmd: [], con_sonic: [], con_syn: [], con_fab: [], con_ctrl: [], con_jos: [], con_fol: [], con_synt: [], con_is: [], con_is1: [], con_voo: [], con_delta: [], con_ml: [], con_q4: [], con_ss: [], con_arq: [], con_gra: [], con_ftm: [], con_sndh: [], con_juego: [],
     }
 }
 
@@ -799,6 +801,21 @@ fn abre_s98(d: ref List[U8], salida: U32) -> Option[Cancion] effects { alloc } {
     }
 }
 
+/// Una canción de PMD.
+fn abre_pmd(d: ref List[U8], salida: U32) -> Option[Cancion] effects { alloc } {
+    match pmd.monta(ref d, salida) {
+        None => None,
+        Some(j) => {
+            let mut c = vacia("PMD", j.titulo.copy());
+            c.autor = j.autor.copy();
+            c.nota = j.nota.copy();
+            c.fuerza = 0.7;
+            c.con_pmd.push(j);
+            Some(c)
+        },
+    }
+}
+
 fn abre_syph(d: ref List[U8], salida: U32) -> Option[Cancion] effects { alloc } {
     match symphonie.monta(ref d, salida) {
         None => None,
@@ -917,6 +934,7 @@ pub fn abre_con(d: ref List[U8], cual: U64, salida: U32, numeros: ref List[U64])
     if sidmon2.es(ref d) { return abre_sid2(ref d, salida); }
     if aon.es(ref d) { return abre_aon(ref d, salida); }
     if s98.es(ref d) { return abre_s98(ref d, salida); }
+    if pmd.es(ref d) { return abre_pmd(ref d, salida); }
     if mdx.es(ref d) { return abre_mdx(ref d, salida); }
     if symmod.es(ref d) { return abre_syph(ref d, salida); }
     if sonic.es(ref d) { return abre_sonic(ref d, cual, salida, ref numeros); }
@@ -1008,6 +1026,7 @@ pub fn rellena(c: mut Cancion, sale: mut List[F32], n: U64) effects { extern, al
     if c.con_sid2.len() > 0 { sidmon2.rellena(mut c.con_sid2[0], mut sale, n); }
     if c.con_aon.len() > 0 { aon.rellena(mut c.con_aon[0], mut sale, n); }
     if c.con_s98.len() > 0 { s98.rellena(mut c.con_s98[0], mut sale, n); }
+    if c.con_pmd.len() > 0 { pmd.rellena(mut c.con_pmd[0], mut sale, n); }
     if c.con_mdx.len() > 0 { mdx.rellena(mut c.con_mdx[0], mut sale, n); }
     if c.con_syph.len() > 0 { symphonie.rellena(mut c.con_syph[0], mut sale, n); }
     if c.con_sonic.len() > 0 { sonic.rellena(mut c.con_sonic[0], mut sale, n); }
@@ -1069,6 +1088,7 @@ pub fn canales(c: ref Cancion) -> U64 {
     if c.con_mug.len() > 0 { return c.con_mug[0].voces.len(); }
     if c.con_aon.len() > 0 { return c.con_aon[0].voces.len(); }
     if c.con_s98.len() > 0 { return s98.voces(ref c.con_s98[0]); }
+    if c.con_pmd.len() > 0 { return pmd.voces(ref c.con_pmd[0]); }
     if c.con_mdx.len() > 0 { return c.con_mdx[0].cuantas; }
     if c.con_syph.len() > 0 { return if c.con_syph[0].voces.len() > 32 { 32 } else { c.con_syph[0].voces.len() }; }
     if c.con_sonic.len() > 0 { return 4; }
@@ -1110,6 +1130,7 @@ pub fn asoma(c: ref Cancion, sale: mut List[F32], donde: U64) effects { extern }
     for a in c.con_mug { for i in 0..a.voces.len() { sale[donde + i] = a.voces[i].chip.ve; } }
     for a in c.con_aon { for i in 0..a.voces.len() { sale[donde + i] = a.voces[i].chip.ve; } }
     for a in c.con_s98 { for i in 0..cuantos { sale[donde + i] = s98.ve(ref a, i); } }
+    for a in c.con_pmd { for i in 0..cuantos { sale[donde + i] = pmd.ve(ref a, i); } }
     for a in c.con_mdx { for i in 0..cuantos { sale[donde + i] = mdx.ve(ref a, i); } }
     for a in c.con_syph { for i in 0..cuantos { sale[donde + i] = symphonie.ve(ref a, i); } }
     for a in c.con_sonic { for i in 0..4 { sale[donde + i] = a.voces[i].chip.ve; } }
@@ -1169,6 +1190,7 @@ pub fn acabada(c: ref Cancion) -> Bool {
     for a in c.con_sid2 { if a.acabada { return true; } }
     for a in c.con_aon { if a.acabada { return true; } }
     for a in c.con_s98 { if a.acabada { return true; } }
+    for a in c.con_pmd { if a.acabada { return true; } }
     for a in c.con_mdx { if a.acabada { return true; } }
     for a in c.con_syph { if a.acabada { return true; } }
     for a in c.con_sonic { if a.acabada { return true; } }
@@ -1258,6 +1280,7 @@ pub fn segundos(d: ref List[U8], cual: U64) -> U64 effects { par, extern, alloc 
             if c.con_sid2.len() > 0 { n = sidmon2.dura(mut c.con_sid2[0], tope); if n >= tope { n = 0; } }
             if c.con_aon.len() > 0 { n = aon.dura(mut c.con_aon[0], tope); if n >= tope { n = 0; } }
             if c.con_s98.len() > 0 { n = s98.dura(mut c.con_s98[0], tope); if n >= tope { n = 0; } }
+            if c.con_pmd.len() > 0 { n = pmd.dura(mut c.con_pmd[0], tope); if n >= tope { n = 0; } }
             if c.con_mdx.len() > 0 { n = mdx.dura(mut c.con_mdx[0], tope); if n >= tope { n = 0; } }
             if c.con_syph.len() > 0 { n = symphonie.dura(mut c.con_syph[0], tope); if n >= tope { n = 0; } }
             if c.con_sonic.len() > 0 { n = sonic.dura(mut c.con_sonic[0], tope); if n >= tope { n = 0; } }
