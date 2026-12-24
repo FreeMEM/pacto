@@ -1,0 +1,79 @@
+module flotante.listas level 1
+
+// Un número con decimales dentro de una lista, un `Some` o un `Ok` toma el tipo del sitio al que va, o el de los que
+// lo acompañan: 0.1 en F32 no es el 0.1 de F64, y se nota al pasarlo a F64.
+
+type Punto { x: F32, l: List[F32], o: Option[F32] }
+
+fn x() -> F32 { 0.3 }
+
+fn suma(l: ref List[F32]) -> F32 {
+    let mut s: F32 = 0.0;
+    for v in l { s += v; }
+    s
+}
+
+fn quiza(si: Bool) -> Option[F32] { if si { Some(0.1) } else { None } }
+
+fn lista(n: U64) -> Result[List[F32], Text] effects { alloc } {
+    match n {
+        0 => Ok([]),
+        1 => Ok([0.1]),
+        2 => Ok([0.1, x()]),
+        _ => Err("muchos"),
+    }
+}
+
+fn primero[T: Copy](l: ref List[T]) -> T requires l.len() > 0 { l[0] }
+
+fn main(c: Key[Console]) effects { console.print, alloc } {
+    let a: List[F32] = [0.1, 0.2];
+    c.print(a[0].to_f64());
+    c.print(suma(ref a).to_f64());
+    let mut p = Punto { x: 0.1, l: [0.1, 0.7], o: Some(0.1) };
+    c.print(p.l[1].to_f64());
+    p.l = [0.1];
+    p.o = Some(0.7);
+    c.print(p.l[0].to_f64());
+    c.print(p.o.unwrap_or(0.0).to_f64());
+    c.print(quiza(true).unwrap_or(0.0).to_f64());
+    c.print(quiza(false).unwrap_or(0.1).to_f64());
+    for n in 0..4 {
+        match lista(n) {
+            Ok(l) => { for v in l { c.print(v.to_f64()); } },
+            Err(e) => { c.print(e); },
+        }
+    }
+    // Lo dice otro elemento, esté donde esté.
+    let b = [0.1, x()];
+    c.print(b[0].to_f64());
+    let d = [x(), 0.1];
+    c.print(d[1].to_f64());
+    // Lo dice la otra rama.
+    let e = if a.len() == 2 { [0.1] } else { a.copy() };
+    c.print(e[0].to_f64());
+    let f = match a.len() { 2 => Some(0.1), _ => quiza(true), };
+    c.print(f.unwrap_or(0.0).to_f64());
+    let g = if a.len() == 2 { 0.1 } else { x() };
+    c.print(g.to_f64());
+    // Listas de listas, y un decimal que se añade.
+    let mut h: List[List[F32]] = [[0.1], [0.2, x()]];
+    h.push([0.7]);
+    for l in h { c.print(suma(ref l).to_f64()); }
+    // Un `None` o un `[]` delante tampoco dicen nada: lo dicen los demás.
+    let j = [None, Some(0.1), Some(x())];
+    c.print(j[1].unwrap_or(0.0).to_f64());
+    let k = [[], ["dentro"]];
+    c.print(k[1][0]);
+    let m = if a.len() == 2 { None } else { Some(3) };
+    c.print(m.unwrap_or(5));
+    // Sin nada que lo diga, F64.
+    let i = [0.1, 0.2];
+    c.print(i[0]);
+    c.print(primero(ref i));
+    c.print(primero(ref a).to_f64());
+    for v in [0.1] { c.print(v); }
+    c.print([0.1, 0.2][1]);
+    match Some(0.1) { Some(v) => { c.print(v); }, None => {}, }
+    c.print([0.5, 1.5].len());
+}

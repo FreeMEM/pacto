@@ -24,7 +24,7 @@ fn es_lit(t: &Ty) -> bool {
 }
 
 /// Junta lo que se sabe de un mismo tipo por dos sitios: `Option[?]` y `Option[U64]` son `Option[U64]`.
-fn fundir(a: &T, b: &T) -> T {
+pub(crate) fn fundir(a: &T, b: &T) -> T {
     let (Some(x), Some(y)) = (a, b) else { return a.clone().or_else(|| b.clone()) };
     if es_lit(x) {
         return b.clone();
@@ -43,6 +43,16 @@ pub(crate) fn fijar(t: T) -> T {
         "FloatLit" => ty("F64"),
         _ => ty_args(&t.name.clone(), t.args.into_iter().map(fijar).collect()),
     })
+}
+
+/// Como `fijar`, pero deja un número suelto como está: `[0.5]` es `List[F64]` y `0.5` sigue sin tipo.
+pub(crate) fn fijar_dentro(t: T) -> T {
+    if t.as_ref().is_some_and(es_lit) { t } else { fijar(t) }
+}
+
+/// ¿Le falta algo a este tipo, también dentro: un decimal que aún no es F32 ni F64, o lo que lleva un `None` o un `[]`?
+pub(crate) fn abierto(t: &T) -> bool {
+    t.as_ref().is_some_and(|x| x.name == "FloatLit" || x.args.iter().any(|a| a.is_none() || abierto(a)))
 }
 
 /// Pone en `t` lo que se sabe de cada parámetro; lo que no se sabe queda como desconocido.
@@ -366,7 +376,7 @@ impl<'a> Comprobador<'a> {
             if act.as_ref().is_some_and(|x| x.name == "FloatLit") {
                 a.push(Arreglo::nuevo("convertir", "añade .to_f32() al número"));
             }
-            self.err_con("E0707", "tipos_incompatibles", format!("{what}: se esperaba {} y llega {}", rep(&quiere), rep(act)), pos, a);
+            self.err_con("E0707", "tipos_incompatibles", format!("{what}: se esperaba {} y llega {}", rep(&quiere), rep(&fijar_dentro(act.clone()))), pos, a);
         }
     }
 

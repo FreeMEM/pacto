@@ -698,6 +698,26 @@ fn bloque_literal(b: &Bloque) -> bool {
     b.stmts.is_empty() && b.cola.as_ref().is_some_and(|c| es_literal(c))
 }
 
+/// Lo que una expresión calla de su tipo: 0, nada; 1, es de literales (`0.5`, `[0.5]`, `Some(0.5)`) y otro puede decir si
+/// es F32; 2, le falta (`None`, `[]`). Entre varias que dan el mismo tipo, lo dice la que menos calla.
+fn calla(e: &Expr) -> u8 {
+    match &e.k {
+        ExprK::Var(n) if n == "None" => 2,
+        ExprK::List(v) => v.iter().map(calla).min().unwrap_or(2),
+        ExprK::Call { callee, args } if matches!(&callee.k, ExprK::Var(n) if matches!(n.as_str(), "Some" | "Ok" | "Err")) => {
+            args.iter().map(|a| calla(&a.expr)).max().unwrap_or(0)
+        }
+        ExprK::Block(b) => bloque_calla(b),
+        ExprK::If { then, els: Some(els), .. } => bloque_calla(then).min(bloque_calla(els)),
+        ExprK::Match { brazos, .. } => brazos.iter().map(|b| calla(&b.cuerpo)).min().unwrap_or(0),
+        _ => es_literal(e) as u8,
+    }
+}
+
+fn bloque_calla(b: &Bloque) -> u8 {
+    if b.stmts.is_empty() { b.cola.as_ref().map_or(0, |c| calla(c)) } else { 0 }
+}
+
 /// La variable de la que cuelga un lugar (`a.b[i]` → `a`).
 fn raiz(e: &Expr) -> Option<&str> {
     match &e.k {
@@ -1175,8 +1195,18 @@ impl<'p> Tipador<'p> {
                     Some(TN::List(a)) => (**a).clone(),
                     _ => arr.as_ref().map(|(a, _)| a.clone()).unwrap_or(TN::Desconocido),
                 };
+                // Sin un sitio que lo diga, el tipo lo dice el que menos calla: `[0.5, un_f32]`, `[None, Some(3)]`.
+                let dice = if el == TN::Desconocido { (0..items.len()).min_by_key(|i| calla(&items[*i])).filter(|i| *i > 0) } else { None };
+                let mut hecho = dice.map(|i| self.expr(&items[i], None, true, false));
+                if let Some(t) = hecho.as_ref().and_then(|x| self.junto_a_literal(&x.ty)) {
+                    el = t;
+                }
                 let mut v = Vec::new();
-                for it in items {
+                for (i, it) in items.iter().enumerate() {
+                    if dice == Some(i) && let Some(x) = hecho.take() {
+                        v.push(self.coercer(x, &el.clone(), it.pos));
+                        continue;
+                    }
                     let x = self.expr(it, if el == TN::Desconocido { None } else { Some(&el) }, true, false);
                     if el == TN::Desconocido {
                         el = x.ty.clone();
@@ -1289,7 +1319,7 @@ impl<'p> Tipador<'p> {
                     return self.mk(TK::Si(caja(c), t, None), TN::Unit, pos);
                 };
                 let (mut t, mut eb);
-                if esp.is_none() && bloque_literal(then) && !bloque_literal(els) {
+                if esp.is_none() && bloque_calla(then) > bloque_calla(els) {
                     // Los literales toman el tipo de la otra rama, también si van en la primera.
                     eb = self.bloque(els, None, consume, returning);
                     let ty = self.junto_a_literal(&eb.ty);
@@ -1362,14 +1392,15 @@ impl<'p> Tipador<'p> {
                 let mut ty: Option<TN> = esp.cloned();
                 let mut out: Vec<_> = brazos.iter().map(|_| None).collect();
                 // Como en un `if`: si el primero es un literal, antes van los que dicen el tipo.
-                let ultimos = esp.is_none() && brazos.first().is_some_and(|b| es_literal(&b.cuerpo)) && !brazos.iter().all(|b| es_literal(&b.cuerpo));
+                let menos = brazos.iter().map(|b| calla(&b.cuerpo)).min().unwrap_or(0);
+                let ultimos = esp.is_none() && brazos.first().is_some_and(|b| calla(&b.cuerpo) > menos);
                 let mut orden: Vec<usize> = (0..brazos.len()).collect();
                 if ultimos {
-                    orden.sort_by_key(|i| es_literal(&brazos[*i].cuerpo));
+                    orden.sort_by_key(|i| calla(&brazos[*i].cuerpo));
                 }
                 for i in orden {
                     let b = &brazos[i];
-                    if ultimos && es_literal(&b.cuerpo) {
+                    if ultimos && calla(&b.cuerpo) > menos {
                         ty = ty.as_ref().and_then(|t| self.junto_a_literal(t));
                     }
                     self.ambitos.push(HashMap::new());

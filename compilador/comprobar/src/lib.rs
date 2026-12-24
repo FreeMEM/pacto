@@ -438,7 +438,7 @@ impl<'a> Comprobador<'a> {
 
     pub(crate) fn expect_type(&mut self, exp: &T, act: &T, pos: Pos, what: &str) {
         if !self.compatible(exp, act) {
-            self.err("E0707", "tipos_incompatibles", format!("{what}: se esperaba {} y llega {}", rep(exp), rep(act)), pos);
+            self.err("E0707", "tipos_incompatibles", format!("{what}: se esperaba {} y llega {}", rep(exp), rep(&generico::fijar_dentro(act.clone()))), pos);
         }
     }
 
