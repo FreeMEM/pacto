@@ -267,8 +267,9 @@ impl<'p> Interprete<'p> {
     }
 
     // --- ejecución ---
-    /// Ejecuta `main`: (código de salida, error de `main` si devolvió `Err`) o el fallo que lo paró.
-    pub fn ejecutar_main(&mut self, negar: &[String]) -> Final {
+    /// Ejecuta `main` con las opciones escritas detrás del programa: (código de salida, error de `main` si devolvió
+    /// `Err`) o el fallo que lo paró.
+    pub fn ejecutar_main(&mut self, negar: &[String], opciones: &[String]) -> Final {
         let Some(main) = self.fns.get("main").copied() else {
             return Err(Diag::nuevo("E0801", "main", "el programa no tiene fn main", Pos::default()));
         };
@@ -278,6 +279,11 @@ impl<'p> Interprete<'p> {
         }
         let mut args = Vec::new();
         for p in &main.params {
+            if p.es_opciones() {
+                let l = opciones.iter().map(|o| Valor::Str(o.as_str().into())).collect();
+                args.push(Lugar::Celda(celda(lista(l))));
+                continue;
+            }
             let kind = p.tipo.args[0].nombre.clone();
             if negar.contains(&kind) {
                 let mut d = Diag::nuevo("R0007", "llave_denegada", format!("el sistema no concede la llave {kind}"), p.pos);

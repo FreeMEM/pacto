@@ -146,6 +146,8 @@ declare void @pacto_trampa_recursion(ptr, i64, i64, i32, i32, ptr, i64) #0
 declare void @pacto_error_main(ptr) #1
 declare void @pacto_salir(i32) #1
 declare i32 @pacto_arranque(i32, ptr, ptr, i64, ptr, i64)
+declare void @pacto_opciones(ptr)
+declare void @pacto_sin_opciones()
 declare void @pacto_par(ptr, ptr, i64, i64)
 declare void @pacto_fichero(i32, ptr, i64, ptr, i64)
 declare i32 @pacto_negada(ptr, i64)
@@ -254,8 +256,19 @@ fn entrada(g: &mut Gen, m: &Mir, fuente: &str, archivo: &str, otros: &[(String, 
         return format!("define i32 @main(i32 %argc, ptr %argv) {{\nentry:\n{}{}}}\n", c.entrada, c.s);
     };
     let mut args = Vec::new();
+    if !tf.locales[..tf.params.len()].iter().any(|l| matches!(l.ty, TN::List(_))) {
+        c.i("call void @pacto_sin_opciones()");
+    }
     for (i, l) in tf.locales[..tf.params.len()].iter().enumerate() {
-        let TN::Key(kind) = &l.ty else { continue };
+        let TN::Key(kind) = &l.ty else {
+            // Lo que se escribe detrás del programa: `args: List[Text]`.
+            let p = c.alloca("%vec");
+            c.i(format!("call void @pacto_opciones(ptr {p})"));
+            let v = c.t();
+            c.i(format!("{v} = load %vec, ptr {p}"));
+            args.push(format!("%vec {v}"));
+            continue;
+        };
         let k = g.cad_args(kind);
         let n = c.t();
         c.i(format!("{n} = call i32 @pacto_negada({k})"));

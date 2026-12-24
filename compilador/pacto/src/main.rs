@@ -15,7 +15,7 @@ use std::process::ExitCode;
 
 pub const USO: &str = "Uso:
   pacto check   programa.pacto [--json]
-  pacto run     programa.pacto [--json] [--root CARPETA] [--deny LLAVE ...] [--limite SEGUNDOS]
+  pacto run     programa.pacto [--json] [--root CARPETA] [--deny LLAVE ...] [--limite SEGUNDOS] [[--] OPCIONES DEL PROGRAMA]
   pacto resumen programa.pacto
   pacto explica programa.pacto
   pacto modelo  programa.pacto [--comprobaciones]
@@ -112,8 +112,11 @@ fn resumen(f: &Frente) -> u8 {
         _ => None,
     }).collect();
     if let Some(main) = fns.iter().find(|f| f.nombre == "main") {
-        let keys: Vec<&str> = main.params.iter().filter(|p| !p.tipo.args.is_empty()).map(|p| p.tipo.args[0].nombre.as_str()).collect();
+        let keys: Vec<&str> = main.params.iter().filter(|p| !p.tipo.args.is_empty() && !p.es_opciones()).map(|p| p.tipo.args[0].nombre.as_str()).collect();
         println!("llaves que pide al sistema: {}", if keys.is_empty() { "ninguna".into() } else { keys.join(", ") });
+        if main.params.iter().any(|p| p.es_opciones()) {
+            println!("recibe lo que se escriba detrás del programa");
+        }
     }
     if f.ficheros.len() == 1 {
         for it in fns {
@@ -144,10 +147,10 @@ fn resumen(f: &Frente) -> u8 {
 const LIMITE_TRAZA: f64 = 10.0;
 
 /// Ejecuta `main` con la salida y la entrada dadas: eventos, código y diagnóstico de fallo si lo hubo.
-fn ejecutar(prog: &Programa, raiz: &str, negar: &[String], limite: Option<f64>, salida: Box<dyn Write + '_>,
+fn ejecutar(prog: &Programa, raiz: &str, negar: &[String], opciones: &[String], limite: Option<f64>, salida: Box<dyn Write + '_>,
             entrada: Box<dyn BufRead + '_>) -> (Vec<Value>, pacto_ejecutar::Final) {
     let mut it = Interprete::nuevo(prog, Path::new(raiz), salida, entrada, limite);
-    let r = it.ejecutar_main(negar);
+    let r = it.ejecutar_main(negar, opciones);
     (std::mem::take(&mut it.eventos), r)
 }
 
@@ -168,7 +171,7 @@ fn traza(path: &str, f: &Frente, raiz: &str, negar: &[String], entrada: String, 
     } else if !correr {
         Value::Null
     } else {
-        let (ev, r) = ejecutar(prog, raiz, negar, Some(limite), Box::new(&mut out), Box::new(std::io::Cursor::new(entrada.into_bytes())));
+        let (ev, r) = ejecutar(prog, raiz, negar, &[], Some(limite), Box::new(&mut out), Box::new(std::io::Cursor::new(entrada.into_bytes())));
         eventos = ev;
         match r {
             Ok((c, err)) => {
@@ -230,7 +233,6 @@ fn principal() -> ExitCode {
         return ExitCode::from(2);
     }
     let (cmd, path) = (argv[0].as_str(), argv[1].as_str());
-    let como_json = argv.iter().any(|a| a == "--json");
     let fuente = match std::fs::read_to_string(path) {
         Ok(s) => s,
         Err(e) => {
@@ -260,9 +262,17 @@ fn principal() -> ExitCode {
                 negar.extend(argv.get(i + 1).cloned());
                 i += 2;
             }
+            "--" if cmd == "run" => {
+                i += 1;
+                break;
+            }
+            // Lo primero que `run` no conoce ya es del programa.
+            o if cmd == "run" && o != "--json" => break,
             _ => i += 1,
         }
     }
+    let opciones = argv.get(i..).unwrap_or_default();
+    let como_json = argv[..i.min(argv.len())].iter().any(|a| a == "--json");
     let f = frente(path, fuente);
     if cmd == "traza" {
         let mut entrada = String::new();
@@ -318,15 +328,20 @@ fn principal() -> ExitCode {
         salida::informe(&f.ficheros, &[], &f.avisos, false, None);
     }
     let prog = f.prog.as_ref().unwrap();
+    let recibe = prog.items.iter().any(|i| matches!(i, pacto_sintaxis::ast::Item::Fn(f) if f.nombre == "main" && f.params.iter().any(|p| p.es_opciones())));
+    if !recibe && let Some(o) = opciones.first() {
+        eprintln!("este programa no recibe opciones, y sobra '{o}'");
+        return ExitCode::from(2);
+    }
     if construir::con_extern(prog) {
         if como_json {
             eprintln!("{path} usa código de fuera: se compila para ejecutarlo, y así 'run' no da --json");
             return ExitCode::from(2);
         }
-        return ExitCode::from(construir::compilar_y_ejecutar(&f, path, &raiz, &negar, limite));
+        return ExitCode::from(construir::compilar_y_ejecutar(&f, path, &raiz, &negar, limite, opciones));
     }
     let stdin = std::io::stdin();
-    let (_, r) = ejecutar(prog, &raiz, &negar, limite, Box::new(std::io::stdout()), Box::new(stdin.lock()));
+    let (_, r) = ejecutar(prog, &raiz, &negar, opciones, limite, Box::new(std::io::stdout()), Box::new(stdin.lock()));
     match r {
         Err(d) => {
             if como_json {

@@ -369,6 +369,7 @@ fn main(out: Key[Console]) effects { alloc, console.print } {
 La firma de `main` es el manifiesto del programa:
 
 - **Solo recibe llaves** (E0801). Cada parámetro de `main` es un `Key[...]`, y esa lista es exactamente lo que el programa pide al sistema.
+- **Y, si quiere, lo que se escribe detrás del programa**, en un `args: List[Text]`: `programa --root datos uno dos` da `["uno", "dos"]`. Lo primero que no sea `--root` ni `--deny` ya es del programa, y con `--` delante, también eso. No es una llave: una ruta en `args` solo se abre con la llave de disco que toque. Un programa que no pide `args` no arranca si sobra algo.
 - **Devuelve `()` o `Result[(), E]`.** Si devuelve `Err`, el programa termina con código 1 y muestra el error.
 - **El sistema puede negarse.** Si no concede una llave, el programa no arranca (R0007). Con `pacto run` o el ejecutable de `pacto build` se simula con `--deny FsRead`.
 
