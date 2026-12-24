@@ -286,7 +286,7 @@ pub fn modelo(p: &Programa) -> Value {
             t
         }).collect();
     let llaves: Vec<Value> = fns.get(&"main".to_string())
-        .map(|m| m.params.iter().filter(|p| !p.tipo.args.is_empty()).map(|p| json!(p.tipo.args[0].nombre)).collect())
+        .map(|m| m.params.iter().filter(|p| !p.tipo.args.is_empty() && !p.es_opciones()).map(|p| json!(p.tipo.args[0].nombre)).collect())
         .unwrap_or_default();
     for f in &mut funciones {
         let e = explain(f);
@@ -298,6 +298,9 @@ pub fn modelo(p: &Programa) -> Value {
     m.insert("funciones".into(), Value::Array(funciones.into_iter().map(Value::Object).collect()));
     m.insert("tipos".into(), Value::Array(tipos));
     m.insert("llaves_pedidas".into(), Value::Array(llaves));
+    if fns.get(&"main".to_string()).is_some_and(|m| m.params.iter().any(|p| p.es_opciones())) {
+        m.insert("opciones".into(), json!(true));
+    }
     Value::Object(m)
 }
 

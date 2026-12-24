@@ -258,6 +258,13 @@ pub enum Stmt {
     Expr { expr: Expr, semi: bool, pos: Pos },
 }
 
+impl Param {
+    /// En `main`, el parámetro que recibe lo que se escribe detrás del programa: un `List[Text]`.
+    pub fn es_opciones(&self) -> bool {
+        self.modo == Modo::Own && self.tipo.nombre == "List" && self.tipo.args.first().is_some_and(|a| a.nombre == "Text")
+    }
+}
+
 /// Si de un bloque no se llega nunca al final: sale con `return`, `break` o `continue` por todos los caminos.
 pub fn bloque_sale(b: &Bloque) -> bool {
     b.stmts.iter().any(|s| match s {

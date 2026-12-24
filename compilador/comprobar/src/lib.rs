@@ -355,8 +355,16 @@ impl<'a> Comprobador<'a> {
         if let Some((_, pos)) = main.tipos.first() {
             self.err("E0801", "main", "main no lleva parámetros de tipo", *pos);
         }
+        let mut opciones = false;
         for p in &main.params {
-            if p.tipo.nombre != "Key" {
+            if p.es_opciones() {
+                if opciones {
+                    self.err("E0801", "main", "main recibe una sola lista de opciones", p.pos);
+                }
+                opciones = true;
+            } else if p.tipo.nombre == "List" {
+                self.err("E0801", "main", "lo que se escribe detrás del programa llega a main como args: List[Text]", p.pos);
+            } else if p.tipo.nombre != "Key" {
                 self.err("E0801", "main", "main solo recibe llaves: cada parámetro debe ser Key[...]", p.pos);
             }
         }

@@ -119,7 +119,7 @@ pub fn con_extern(p: &pacto_sintaxis::ast::Programa) -> bool {
 
 /// En WASM no hay procesos: no se puede compilar ni lanzar nada.
 #[cfg(target_family = "wasm")]
-pub fn compilar_y_ejecutar(_: &Frente, path: &str, _: &str, _: &[String], _: Option<f64>) -> u8 {
+pub fn compilar_y_ejecutar(_: &Frente, path: &str, _: &str, _: &[String], _: Option<f64>, _: &[String]) -> u8 {
     eprintln!("{path} usa código de fuera y aquí no se puede compilar");
     2
 }
@@ -127,7 +127,7 @@ pub fn compilar_y_ejecutar(_: &Frente, path: &str, _: &str, _: &[String], _: Opt
 /// `pacto run` de un programa con código de fuera: lo compila a un temporal y lo ejecuta. Con `limite`, lo para a
 /// esos segundos con R0010, como el intérprete (sin la línea, que aquí no se sabe).
 #[cfg(not(target_family = "wasm"))]
-pub fn compilar_y_ejecutar(f: &Frente, path: &str, raiz: &str, negar: &[String], limite: Option<f64>) -> u8 {
+pub fn compilar_y_ejecutar(f: &Frente, path: &str, raiz: &str, negar: &[String], limite: Option<f64>, opciones: &[String]) -> u8 {
     let dir = std::env::temp_dir().join(format!("pacto-run-{}", std::process::id()));
     // La carpeta es nueva y solo de este usuario: nadie puede cambiar el programa entre compilarlo y lanzarlo.
     use std::os::unix::fs::DirBuilderExt;
@@ -136,19 +136,20 @@ pub fn compilar_y_ejecutar(f: &Frente, path: &str, raiz: &str, negar: &[String],
         return 2;
     }
     let bin = dir.join("programa");
-    let r = compilar(f, path, &bin, Destino::nativo(), false).map_or_else(|c| c, |()| lanzar(&bin, raiz, negar, limite));
+    let r = compilar(f, path, &bin, Destino::nativo(), false).map_or_else(|c| c, |()| lanzar(&bin, raiz, negar, limite, opciones));
     let _ = std::fs::remove_file(&bin);
     let _ = std::fs::remove_dir(&dir);
     r
 }
 
 #[cfg(not(target_family = "wasm"))]
-fn lanzar(bin: &Path, raiz: &str, negar: &[String], limite: Option<f64>) -> u8 {
+fn lanzar(bin: &Path, raiz: &str, negar: &[String], limite: Option<f64>, opciones: &[String]) -> u8 {
     let mut c = Command::new(bin);
     c.args(["--root", raiz]);
     for n in negar {
         c.args(["--deny", n]);
     }
+    c.arg("--").args(opciones);
     let mut h = match c.spawn() {
         Ok(h) => h,
         Err(e) => {
