@@ -66,10 +66,15 @@ pub fn tokenize_fichero(src: &str, fichero: u16) -> Result<(Vec<Token>, HashMap<
     let n = s.len();
     let (mut toks, mut docs) = (Vec::new(), HashMap::new());
     let (mut i, mut line, mut col) = (0usize, 1u32, 1u32);
+    // Los `f"…"` abiertos: cuántas llaves hay abiertas dentro de su `{ }`, y dónde empezó.
+    let mut efes: Vec<(u32, Pos)> = Vec::new();
     let starts = |i: usize, p: &str| p.chars().enumerate().all(|(k, c)| s.get(i + k) == Some(&c));
     while i < n {
         let c = s[i];
         if c == '\n' {
+            if let Some((_, pos)) = efes.last() {
+                return Err(sin_cerrar(*pos));
+            }
             i += 1;
             line += 1;
             col = 1;
@@ -150,6 +155,14 @@ pub fn tokenize_fichero(src: &str, fichero: u16) -> Result<(Vec<Token>, HashMap<
                 j += 1;
             }
             let word: String = s[i..j].iter().collect();
+            if word == "f" && s.get(j) == Some(&'"') {
+                toks.push(Token { tk: Tk::P(ABRE_F), pos });
+                i = j + 1;
+                col += 2;
+                efes.push((0, pos));
+                texto_f(&s, &mut i, &mut col, pos, line, &mut toks, &mut efes)?;
+                continue;
+            }
             let tk = match KEYWORDS.iter().find(|k| **k == word) {
                 Some(k) => Tk::Kw(k),
                 None => Tk::Ident(word),
@@ -173,45 +186,25 @@ pub fn tokenize_fichero(src: &str, fichero: u16) -> Result<(Vec<Token>, HashMap<
             return Err(Diag::nuevo("E0001", "sintaxis", "una región se escribe con un apóstrofo y un nombre: 'a", pos));
         }
         if c == '"' {
-            let mut j = i + 1;
-            let mut buf = String::new();
-            loop {
-                if j >= n || s[j] == '\n' {
-                    return Err(Diag::nuevo("E0001", "sintaxis", "texto sin cerrar", pos)
-                        .con(vec![Arreglo::nuevo("cerrar_texto", "añade la comilla de cierre")]));
-                }
-                let ch = s[j];
-                if ch == '"' {
-                    break;
-                }
-                if ch == '\\' {
-                    match s.get(j + 1) {
-                        Some('n') => buf.push('\n'),
-                        Some('t') => buf.push('\t'),
-                        Some('r') => buf.push('\r'),
-                        Some('0') => buf.push('\0'),
-                        Some(e @ ('"' | '\\')) => buf.push(*e),
-                        // Cambiarla por la letra a secas escondería la errata.
-                        otra => {
-                            let que = match otra {
-                                Some(e) if !e.is_control() => format!("'\\{e}' no quiere decir nada en un texto"),
-                                _ => "una barra '\\' al final de la línea no quiere decir nada en un texto".to_string(),
-                            };
-                            return Err(Diag::nuevo("E0001", "sintaxis", que, Pos { linea: line, columna: col + (j - i) as u32, fichero }).con(vec![
-                                Arreglo::nuevo("escapar_barra", "valen \\n, \\r, \\t, \\0, \\\" y \\\\: para una barra de verdad, escribe dos"),
-                            ]));
-                        }
-                    }
-                    j += 2;
-                    continue;
-                }
-                buf.push(ch);
-                j += 1;
-            }
+            let (buf, j) = trozo(&s, i + 1, false, pos, (i, pos))?;
             toks.push(Token { tk: Tk::Str(buf), pos });
             col += (j + 1 - i) as u32;
             i = j + 1;
             continue;
+        }
+        // Dentro de las llaves de un `f"…"`, las que abren y cierran bloques se cuentan: la que sobra devuelve al texto.
+        if let Some(f) = efes.last_mut() {
+            if c == '{' {
+                f.0 += 1;
+            } else if c == '}' && f.0 > 0 {
+                f.0 -= 1;
+            } else if c == '}' {
+                let fpos = f.1;
+                i += 1;
+                col += 1;
+                texto_f(&s, &mut i, &mut col, fpos, line, &mut toks, &mut efes)?;
+                continue;
+            }
         }
         match PUNCT.iter().find(|p| starts(i, p)) {
             Some(p) => {
@@ -224,8 +217,85 @@ pub fn tokenize_fichero(src: &str, fichero: u16) -> Result<(Vec<Token>, HashMap<
             }
         }
     }
+    if let Some((_, pos)) = efes.last() {
+        return Err(sin_cerrar(*pos));
+    }
     toks.push(Token { tk: Tk::Eof, pos: Pos { linea: line, columna: col, fichero } });
     Ok((toks, docs))
+}
+
+/// `f"hola {nombre}"` son estos tokens: `ABRE_F`, el texto "hola ", los de la expresión, el texto "" y `CIERRA_F`.
+pub const ABRE_F: &str = "f\"";
+pub const CIERRA_F: &str = "\"";
+
+fn sin_cerrar(pos: Pos) -> Diag {
+    Diag::nuevo("E0001", "sintaxis", "texto sin cerrar", pos).con(vec![Arreglo::nuevo("cerrar_texto", "añade la comilla de cierre")])
+}
+
+/// Un trozo de texto desde `j` hasta su comilla o, si es de un `f"…"`, hasta su `{`: lo que dice y dónde acaba. `inicio`
+/// es dónde empieza el texto; `desde`, un sitio de esa línea y su posición, para las de los errores.
+fn trozo(s: &[char], mut j: usize, es_f: bool, inicio: Pos, desde: (usize, Pos)) -> Result<(String, usize), Diag> {
+    let mut buf = String::new();
+    let en = |j: usize| Pos { columna: desde.1.columna + (j - desde.0) as u32, ..desde.1 };
+    loop {
+        if j >= s.len() || s[j] == '\n' {
+            return Err(sin_cerrar(inicio));
+        }
+        let ch = s[j];
+        if ch == '"' {
+            return Ok((buf, j));
+        }
+        if es_f && (ch == '{' || ch == '}') {
+            if s.get(j + 1) == Some(&ch) {
+                buf.push(ch);
+                j += 2;
+                continue;
+            }
+            if ch == '{' {
+                return Ok((buf, j));
+            }
+            return Err(Diag::nuevo("E0001", "sintaxis", "esta '}' no cierra nada", en(j))
+                .con(vec![Arreglo::nuevo("escapar_llave", "para escribir una llave en un texto con f, ponla dos veces: '}}'")]));
+        }
+        if ch == '\\' {
+            match s.get(j + 1) {
+                Some('n') => buf.push('\n'),
+                Some('t') => buf.push('\t'),
+                Some('r') => buf.push('\r'),
+                Some('0') => buf.push('\0'),
+                Some(e @ ('"' | '\\')) => buf.push(*e),
+                // Cambiarla por la letra a secas escondería la errata.
+                otra => {
+                    let que = match otra {
+                        Some(e) if !e.is_control() => format!("'\\{e}' no quiere decir nada en un texto"),
+                        _ => "una barra '\\' al final de la línea no quiere decir nada en un texto".to_string(),
+                    };
+                    return Err(Diag::nuevo("E0001", "sintaxis", que, en(j)).con(vec![
+                        Arreglo::nuevo("escapar_barra", "valen \\n, \\r, \\t, \\0, \\\" y \\\\: para una barra de verdad, escribe dos"),
+                    ]));
+                }
+            }
+            j += 2;
+            continue;
+        }
+        buf.push(ch);
+        j += 1;
+    }
+}
+
+/// Sigue un `f"…"` desde `i`: su trozo de texto y, si acaba ahí, su cierre; si no, se queda detrás de la `{`.
+fn texto_f(s: &[char], i: &mut usize, col: &mut u32, inicio: Pos, linea: u32, toks: &mut Vec<Token>, efes: &mut Vec<(u32, Pos)>) -> Result<(), Diag> {
+    let pos = Pos { linea, columna: *col, fichero: inicio.fichero };
+    let (buf, j) = trozo(s, *i, true, inicio, (*i, pos))?;
+    toks.push(Token { tk: Tk::Str(buf), pos });
+    *col += (j - *i) as u32;
+    if s[j] == '"' {
+        toks.push(Token { tk: Tk::P(CIERRA_F), pos: Pos { columna: *col, ..pos } });
+        efes.pop();
+    }
+    *i = j + 1;
+    *col += 1;
+    Ok(())
 }
 
 /// Un literal entero. Python no tiene límite; aquí, uno más allá de i128 es un error de sintaxis.

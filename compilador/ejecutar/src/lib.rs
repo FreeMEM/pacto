@@ -481,6 +481,10 @@ impl<'p> Interprete<'p> {
     fn place(&mut self, e: &Expr, env: &mut Vec<Marco>) -> R<Lugar> {
         match &e.k {
             ExprK::Var(n) => self.lookup(env, n, e.pos),
+            // `Color.Rojo` es un valor, no un campo de algo.
+            ExprK::Field { base, .. } if matches!(&base.k, ExprK::Var(b) if self.enums.contains(b) && !Self::sombreado(env, b)) => {
+                Ok(Lugar::Celda(celda(self.eval(e, env)?)))
+            }
             ExprK::Field { base, nombre } => Ok(Lugar::Campo(Box::new(self.place(base, env)?), nombre.clone())),
             ExprK::Index { base, idx } => {
                 let b = self.place(base, env)?;
@@ -1039,7 +1043,7 @@ impl<'p> Interprete<'p> {
             _ => 0,
         };
         Ok(match n {
-            "to_text" => Valor::Str(show(&r)),
+            "to_text" | EN_TEXTO => Valor::Str(show(&r)),
             "copy" => r.copia(),
             "len" => Valor::Int(largo(&r)),
             "byte_len" => Valor::Int(texto(&r).len() as i128),

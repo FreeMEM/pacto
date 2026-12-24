@@ -1647,7 +1647,7 @@ impl<'p> Tipador<'p> {
             "contains" => (Some(if br == TN::Text { TN::Text } else { el.clone() }), TN::Bool),
             "split" => (Some(TN::Text), lista(TN::Text)),
             "lines" => (None, lista(TN::Text)),
-            "trim" | "to_upper" | "to_text" => (None, TN::Text),
+            "trim" | "to_upper" | "to_text" | EN_TEXTO => (None, TN::Text),
             "copy" => (None, r.ty.clone()),
             "starts_with" => (Some(TN::Text), TN::Bool),
             "parse_int" => (None, opt(TN::Int(I64))),
@@ -1672,7 +1672,10 @@ impl<'p> Tipador<'p> {
             };
             v.push(x);
         }
-        if nombre == "to_text" {
+        if nombre == EN_TEXTO && br == TN::Text {
+            return r;
+        }
+        if nombre == "to_text" || nombre == EN_TEXTO {
             return self.mk(TK::ATexto(caja(r)), TN::Text, pos);
         }
         if nombre == "copy" {

@@ -1,0 +1,33 @@
+module valores level 1
+
+// `f"…{expresión}…"`: valores dentro de un texto.
+
+type Punto { x: I64, y: F64 }
+enum Color { Rojo, Otro(nombre: Text) }
+
+fn saluda(nombre: ref Text, veces: U64) -> Text effects { alloc } {
+    f"hola {nombre}, {veces} {if veces == 1 { "vez" } else { "veces" }}"
+}
+
+fn dame(n: I64) -> Text effects { alloc } { f"<{n}>" }
+
+fn main(c: Key[Console]) effects { console.print, alloc } {
+    let nombre = "Ana" + "bel";
+    c.print(saluda(ref nombre, 1));
+    c.print(saluda(ref nombre, 3));
+    // El texto se lee, no se entrega; y de un temporal no queda nada sin liberar.
+    c.print(f"{nombre}{nombre.len()}{dame(4)}{dame(5)}");
+    let p = Punto { x: 0 - 3, y: 2.5 };
+    c.print(f"x={p.x} y={p.y} {p.y > 1.0} {true}");
+    c.print(f"{p} {Color.Rojo} {Color.Otro("gris")} {[1, 2]} {Some("a")}");
+    // Llaves de verdad, escapes, uno dentro de otro, y un texto sin nada dentro.
+    c.print(f"{{\"n\": {p.x}}}\t\\ñ{f"[{p.x + 1}]"}€");
+    c.print(f"nada");
+    c.print(f"");
+    c.print(f"{nombre}");
+    let l = ["a", "b"];
+    let mut s = "";
+    for i in 0..l.len() { s = f"{s}{i}:{l[i]} "; }
+    c.print(f"{s.trim()}|{Punto { x: 1, y: 1.0 }.x}");
+    c.print("sin f, {nombre} es lo que se lee");
+}
