@@ -1,0 +1,87 @@
+module saca level 1
+
+// `let Some(x) = valor else { … };`: saca lo de dentro o se va.
+
+enum Orden {
+    Mueve(x: I64, y: I64),
+    Di(t: Text),
+    Para,
+}
+
+type Punto { nombre: Text, x: I64 }
+
+fn numero(t: ref Text) -> Result[I64, Text] effects { alloc } {
+    let Some(n) = t.trim().parse_int() else {
+        return Err("no es un número: " + t);
+    };
+    Ok(n)
+}
+
+fn suma(a: ref Text, b: ref Text) -> Result[I64, Text] effects { alloc } {
+    let x = numero(ref a)?;
+    let Ok(y) = numero(ref b) else { return Err("el segundo no vale"); };
+    Ok(x + y)
+}
+
+/// Lo sacado de lo que devuelve una llamada es de uno: se puede cambiar y devolver.
+fn ultimo(l: mut List[Text]) -> Text effects { alloc } {
+    let Some(mut t) = l.pop() else { return "vacía"; };
+    t = t + "!";
+    t
+}
+
+/// Lo sacado de un lugar es un préstamo, como en un `match`.
+fn largo(o: ref Option[Punto]) -> U64 {
+    let Some(p) = o else { return 0; };
+    p.nombre.len()
+}
+
+fn di(o: ref Orden) -> Text effects { alloc } {
+    let Orden.Mueve(x, _) = o else {
+        let Orden.Di(t) = o else { return "para"; };
+        return t.copy();
+    };
+    let Orden.Mueve(_, y) = o else { return "nunca"; };
+    x.to_text() + "," + y.to_text()
+}
+
+/// En un bucle, con `continue` y `break`; y sin valor al final.
+fn junta(l: mut List[Option[Text]]) -> Text effects { alloc } {
+    let mut s = "";
+    while true {
+        let Some(mut o) = l.pop() else { break; };
+        let Some(t) = o.take() else { continue; };
+        if t == "fin" { return s + "|fin"; }
+        s = s + t;
+    }
+    s
+}
+
+fn main(c: Key[Console]) effects { console.print, alloc } {
+    match suma(ref " 4", ref "5 ") { Ok(n) => c.print(n), Err(e) => c.print(e), }
+    match suma(ref "x", ref "5") { Ok(n) => c.print(n), Err(e) => c.print(e), }
+    match suma(ref "4", ref "") { Ok(n) => c.print(n), Err(e) => c.print(e), }
+    let mut l = ["uno", "dos" + " y medio"];
+    c.print(ultimo(mut l));
+    c.print(ultimo(mut l));
+    c.print(ultimo(mut l));
+    let p = Some(Punto { nombre: "aquí", x: 1 });
+    let nada: Option[Punto] = None;
+    c.print(largo(ref p));
+    c.print(largo(ref nada));
+    for o in [Orden.Mueve(3, 4), Orden.Di("hola"), Orden.Para] { c.print(di(ref o)); }
+    let mut m = [Some("c"), None, Some("b"), Some("a")];
+    c.print(junta(mut m));
+    let mut f = [Some("z"), Some("fin"), Some("y")];
+    c.print(junta(mut f));
+    c.print(f.len());
+    let Some(x) = "12".parse_int() else { return; };
+    c.print(x);
+    // De un texto prestado se saca una vista; con `mut`, una variable que empieza siendo esa vista.
+    let o = Some("a");
+    let Some(mut v) = o else { return; };
+    v = v + "b";
+    c.print(v);
+    let Some(y) = "doce".parse_int() else { c.print("y se va"); return; };
+    c.print(y);
+}

@@ -1,0 +1,19 @@
+module prestado level 1
+type Punto { nombre: Text, x: I64 }
+fn el['a](o: ref['a] Option[Punto], otro: ref['a] Punto) -> ref['a] Punto {
+    let Some(p) = o else { return otro; };
+    return p;
+}
+fn main(c: Key[Console]) effects { console.print, alloc } {
+    let o = Some(Punto { nombre: "a", x: 1 });
+    let q = Punto { nombre: "b", x: 5 };
+    let r = el(ref o, ref q);
+    c.print(r.nombre);
+    let nada: Option[Punto] = None;
+    let s = el(ref nada, ref q);
+    c.print(s.nombre);
+    let mut trozos = "a b c".split(" ");
+    let u = trozos.pop();
+    c.print(trozos.len());
+    for t in trozos { let mut w = t; w = w + "."; c.print(w); }
+}

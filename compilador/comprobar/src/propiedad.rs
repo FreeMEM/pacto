@@ -112,6 +112,17 @@ impl<'a> Comprobador<'a> {
         }
     }
 
+    /// Si guardar la vista `e`, de tipo `t`, es guardar una dirección (ver `Var::puntero`).
+    pub(crate) fn es_puntero(&self, e: &Expr, t: &T) -> bool {
+        let texto = self.base_of(t).is_some_and(|b| b.name == "Text");
+        !texto && match &e.k {
+            ExprK::Ref(_) => true,
+            ExprK::Var(n) => self.lookup(n).is_some_and(|v| v.puntero),
+            ExprK::Call { .. } => true,
+            _ => false,
+        }
+    }
+
     /// El cuerpo de una función que devuelve con región: su cola se devuelve prestada.
     pub(crate) fn bloque_prestado(&mut self, b: &Bloque) -> (T, bool) {
         self.push();
@@ -122,6 +133,7 @@ impl<'a> Comprobador<'a> {
             }
         }
         let t = b.cola.as_ref().and_then(|c| self.devolver_prestado(c));
+        div |= b.cola.as_ref().is_some_and(|c| c.sale());
         self.pop();
         (t, div)
     }
@@ -142,7 +154,7 @@ impl<'a> Comprobador<'a> {
         // de `if` o `match` daría un valor, no un lugar.
         let ret = Some(self.ctx().ret.clone());
         let texto = self.base_of(&ret).is_some_and(|b| b.name == "Text");
-        if !texto && matches!(e.k, ExprK::If { .. } | ExprK::Match { .. } | ExprK::Block(_)) {
+        if !texto && !e.sale() && matches!(e.k, ExprK::If { .. } | ExprK::Match { .. } | ExprK::Block(_)) {
             self.err_con("E0503", "prestamo_devuelto", "un préstamo se devuelve con 'return' en cada rama, no como valor de un if o un match", e.pos,
                          vec![Arreglo::nuevo("devolver_en_cada_rama", "escribe 'return ...;' dentro de cada rama")]);
             return t;

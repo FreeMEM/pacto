@@ -33,6 +33,9 @@ pub(crate) struct Var {
     /// Una vista (o un préstamo guardado): no se guarda sin `.copy()`, y mientras siga en su ámbito sus orígenes no
     /// cambian (E0505).
     pub vista: bool,
+    /// Una vista que es la dirección de algo prestado: por ella solo se lee. Una de texto, o la lista que da `split`, es
+    /// un valor propio, y cambiarla no toca lo que mira.
+    pub puntero: bool,
     /// Las variables de las que cuelga, también a través de otras vistas.
     pub origenes: Vec<u64>,
 }
@@ -177,7 +180,7 @@ impl<'a> Comprobador<'a> {
 
     pub(crate) fn nueva_var(&mut self, name: &str, mutable: bool, mode: Modo, ty: T) -> Var {
         self.uids += 1;
-        Var { name: name.into(), mutable, mode, ty, uid: self.uids, vista: false, origenes: vec![] }
+        Var { name: name.into(), mutable, mode, ty, uid: self.uids, vista: false, puntero: false, origenes: vec![] }
     }
 
     // --- declaración ---
@@ -650,6 +653,11 @@ impl<'a> Comprobador<'a> {
                 let mut v = self.nueva_var(nombre, *mutable, Modo::Own, ty_var);
                 if let Some(o) = vista {
                     v.vista = true;
+                    v.puntero = self.es_puntero(valor, &v.ty);
+                    if v.puntero && *mutable {
+                        self.err_con("E0401", "asignacion_inmutable", format!("'{nombre}' mira algo prestado, y por ahí solo se lee: no puede ser mut"), *pos,
+                                     vec![Arreglo::nuevo("copiar", "guarda una copia con .copy() y cámbiala")]);
+                    }
                     v.origenes = o;
                 }
                 self.declare(v);
