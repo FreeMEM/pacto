@@ -169,7 +169,8 @@ pub enum TipoC {
     Flotante(u32),
     Bool,
     Void,
-    Puntero(Box<TipoC>),
+    /// A qué apunta, y si C promete no escribir ahí (`const`).
+    Puntero(Box<TipoC>, bool),
     /// Estructuras por valor y lo demás que no cruza (su nombre).
     Otro(String),
 }
@@ -260,11 +261,12 @@ fn retorno(q: &str) -> &str {
 }
 
 fn tipo_c(t: &str, alias: &HashMap<&str, &str>) -> TipoC {
-    fn mira(t: &str, alias: &HashMap<&str, &str>, saltos: u32) -> TipoC {
-        let mut t = t.trim();
+    // El tipo, y si es `const`.
+    fn mira(t: &str, alias: &HashMap<&str, &str>, saltos: u32) -> (TipoC, bool) {
+        let (mut t, mut fijo) = (t.trim(), false);
         // Una función o un vector como argumento son un puntero.
         if t.contains("(*") || t.contains("(^") || t.ends_with(']') || t.ends_with(')') {
-            return TipoC::Puntero(Box::new(TipoC::Otro(t.into())));
+            return (TipoC::Puntero(Box::new(TipoC::Otro(t.into())), false), false);
         }
         loop {
             let antes = t;
@@ -272,11 +274,15 @@ fn tipo_c(t: &str, alias: &HashMap<&str, &str>) -> TipoC {
                 if let Some(r) = t.strip_suffix(q)
                     && r.ends_with(['*', ' '])
                 {
+                    fijo |= q == "const";
                     t = r.trim_end();
                 }
                 if let Some(r) = t.strip_prefix(q)
                     && r.starts_with(' ')
+                    // En `const char *`, lo fijo es el `char`: lo mira la vuelta de dentro.
+                    && !(q == "const" && t.ends_with('*'))
                 {
+                    fijo |= q == "const";
                     t = r.trim_start();
                 }
             }
@@ -285,10 +291,11 @@ fn tipo_c(t: &str, alias: &HashMap<&str, &str>) -> TipoC {
             }
         }
         if let Some(r) = t.strip_suffix('*') {
-            return TipoC::Puntero(Box::new(mira(r, alias, saltos)));
+            let (a, escribe_no) = mira(r, alias, saltos);
+            return (TipoC::Puntero(Box::new(a), escribe_no), fijo);
         }
         let ent = |bits, con_signo| TipoC::Entero { bits, con_signo };
-        match t {
+        let tipo = match t {
             "void" => TipoC::Void,
             "_Bool" | "bool" => TipoC::Bool,
             "float" => TipoC::Flotante(32),
@@ -305,12 +312,17 @@ fn tipo_c(t: &str, alias: &HashMap<&str, &str>) -> TipoC {
             "unsigned long" | "unsigned long long" => ent(64, false),
             t if t.starts_with("enum ") => TipoC::Enum,
             t => match alias.get(t) {
-                Some(d) if *d != t && saltos < 32 => mira(d, alias, saltos + 1),
+                Some(d) if *d != t && saltos < 32 => {
+                    let (d, f) = mira(d, alias, saltos + 1);
+                    fijo |= f;
+                    d
+                }
                 _ => TipoC::Otro(t.into()),
             },
-        }
+        };
+        (tipo, fijo)
     }
-    mira(t, alias, 0)
+    mira(t, alias, 0).0
 }
 
 /// Cómo se escribe en Pacto un tipo de C, para el arreglo y para `pacto enlazar`.
@@ -321,7 +333,7 @@ pub fn en_pacto(t: &TipoC) -> String {
         TipoC::Flotante(b) => format!("F{b}"),
         TipoC::Bool => "Bool".into(),
         TipoC::Void => "()".into(),
-        TipoC::Puntero(a) => match &**a {
+        TipoC::Puntero(a, _) => match &**a {
             TipoC::Otro(_) | TipoC::Void | TipoC::Enum | TipoC::Bool => "CPtr[()]".into(),
             // Los textos de C.
             TipoC::Entero { bits: 8, .. } => "CPtr[U8]".into(),
@@ -335,11 +347,11 @@ pub fn en_pacto(t: &TipoC) -> String {
 fn coincide(modo: Modo, t: &TN, c: &TipoC) -> bool {
     let apunta = |t: &TN, c: &TipoC| match c {
         // A `void *` va cualquier cosa.
-        TipoC::Puntero(a) => **a == TipoC::Void || matches!((t, &**a), (TN::Int(i), TipoC::Entero { bits: 8, .. }) if i.bits == 8) || coincide(Modo::Own, t, a),
+        TipoC::Puntero(a, _) => **a == TipoC::Void || matches!((t, &**a), (TN::Int(i), TipoC::Entero { bits: 8, .. }) if i.bits == 8) || coincide(Modo::Own, t, a),
         _ => false,
     };
     match (modo, t) {
-        (Modo::Own | Modo::Ref, TN::Recurso(_)) => matches!(c, TipoC::Puntero(a) if !matches!(**a, TipoC::Puntero(_))),
+        (Modo::Own | Modo::Ref, TN::Recurso(_)) => matches!(c, TipoC::Puntero(a, _) if !matches!(**a, TipoC::Puntero(..))),
         (Modo::Own, TN::Opt(a)) => coincide(Modo::Own, a, c),
         (Modo::Own, TN::Int(i)) => match c {
             TipoC::Entero { bits, con_signo } => *bits == i.bits as u32 && *con_signo == i.con_signo,
@@ -351,7 +363,7 @@ fn coincide(modo: Modo, t: &TN, c: &TipoC) -> bool {
         (Modo::Own, TN::Unit) => *c == TipoC::Void,
         (Modo::Own, TN::CPtr(a)) => match (&**a, c) {
             // CPtr[()] es `void *`, o un puntero a algo que Pacto no sabe leer.
-            (TN::Unit, TipoC::Puntero(_)) => true,
+            (TN::Unit, TipoC::Puntero(..)) => true,
             (a, c) => apunta(a, c),
         },
         (_, TN::Text) => apunta(&TN::Int(IntT { bits: 8, con_signo: false }), c),
@@ -359,6 +371,12 @@ fn coincide(modo: Modo, t: &TN, c: &TipoC) -> bool {
         (Modo::Mut, t) => apunta(t, c),
         _ => false,
     }
+}
+
+/// ¿Se presta para leer algo en lo que C puede escribir? Pacto cuenta con que un `ref` no cambia, y un texto literal
+/// está en memoria de solo lectura. Un recurso solo lo toca C: ahí no importa.
+fn c_escribe_en_ref(modo: Modo, t: &TN, c: &TipoC) -> bool {
+    modo == Modo::Ref && matches!(t, TN::Text | TN::List(_) | TN::Array(..)) && matches!(c, TipoC::Puntero(_, false))
 }
 
 fn comprobar_cabecera(suyas: &[&TExterna], recursos: &[&TRecurso], cabeceras: &[String], trozos: &[PathBuf], cflags: &[String], base: &Path) -> Result<(), Cabecera> {
@@ -395,6 +413,9 @@ fn comprobar_cabecera(suyas: &[&TExterna], recursos: &[&TRecurso], cabeceras: &[
         for (k, ((m, t), (_, c))) in x.params.iter().zip(&f.params).enumerate() {
             if !coincide(*m, t, c) {
                 mal.push(e(format!("el argumento {} de '{}' es {} aquí y no coincide con C", k + 1, x.simbolo, t.nombre())).con(arreglo()));
+            } else if c_escribe_en_ref(*m, t, c) {
+                mal.push(e(format!("el argumento {} de '{}' se presta con ref y C puede escribir en él: su puntero no es const", k + 1, x.simbolo))
+                    .con(vec![Arreglo::nuevo("prestar_mut", format!("en C es {}; si escribe, pásale un mut Array o una mut List; si solo lee, envuélvela en un trozo en C que reciba const", f.escrito))]));
             }
         }
         if !coincide(Modo::Own, &x.ret, &f.ret) {

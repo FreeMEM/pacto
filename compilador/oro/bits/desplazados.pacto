@@ -1,0 +1,21 @@
+module oro.bits.desplazados level 1
+
+// Un literal desplazado toma el tipo del otro lado, esté a la izquierda o a la derecha.
+fn suma(x: U8, n: U8) -> U8 { (1 << n) +% x }
+fn suma_al_reves(x: U8, n: U8) -> U8 { x +% (1 << n) }
+fn anidado(x: U8, n: U8) -> U8 { ((1 << n) | 1) *% x }
+fn invertido(x: U16, n: U64) -> U16 { ~(1 << n) & x }
+fn mayor(x: U8, n: U8) -> Bool { (1 << n) > x }
+// Con todos los bits de un U8: la máscara no se sale por el camino.
+fn mascara(x: U8, n: U8) -> U8 { x & ((1 << n) - 1) }
+fn suelto(n: U8) -> I64 { 1 << n }
+
+fn main(c: Key[Console]) effects { console.print } {
+    c.print(suma(200, 7));
+    c.print(suma_al_reves(200, 7));
+    c.print(anidado(7, 6));
+    c.print(invertido(65535, 15));
+    c.print(mayor(127, 7));
+    c.print(mascara(200, 8));
+    c.print(suelto(40));
+}
