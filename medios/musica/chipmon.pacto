@@ -1,0 +1,349 @@
+module medios.musica.chipmon level 1
+
+use medios.bytes
+use medios.maquinas.ay
+use medios.maquinas.ay.{Ay}
+
+// ChipMon 2, el programa de música de Atari ST del grupo SyNeRgY.
+//
+// Cada instrumento es una lista con un paso por cincuentavo de segundo: volumen, semitonos, desafine y una marca que dice
+// qué suena (tono, ruido, envolvente). En las voces B y C, un reloj del Atari puede además subir y bajar el volumen a la
+// velocidad de la nota, y así suenan como las del Commodore 64.
+
+type Voz {
+    nota: U64,
+    /// La curva de volumen, de 0 a 15.
+    curva: U32,
+    va: U64, vuelve: U64, fin: U64,
+    /// El adorno: 0 nada, 1 vibrato, 2 desafine por cuatro, 3 deslizamiento.
+    adorno: U32,
+    vib: U64, vib_prisa: U64, vib_hondo: U32,
+    falta: U32, quita: U32, sigue: U32, luego_vib: Bool,
+    corre: Bool, ciclos: F64, queda: F64, alto: Bool, fuerza: U32,
+}
+
+pub type ChipMon {
+    d: List[U8],
+    orden: U64, orden_vuelve: U64, orden_fin: U64, patrones: U64, instrumentos: U64,
+    fila: U64, prisa: U32, espera: U32,
+    v: List[Voz],
+    ruido: U32, env: U32, forma: U32, mezcla: U32,
+    ay: Ay,
+    cuartos: List[F32],
+    salida: F64, falta: F64,
+    acabada: Bool,
+}
+
+/// ¿Es una canción de ChipMon 2?
+pub fn es(d: ref List[U8]) -> Bool {
+    if d.len() < 64 { return false; }
+    let a: U64 = bytes.u32b(ref d, 0);
+    let b: U64 = bytes.u32b(ref d, 4);
+    let c: U64 = bytes.u32b(ref d, 8);
+    let e: U64 = bytes.u32b(ref d, 16);
+    let f: U64 = bytes.u32b(ref d, 20);
+    if a < 28 or b <= a or c <= b or c + 8 > d.len() or e < a or f <= a or f > b or e > f { return false; }
+    let np: U64 = bytes.u8(ref d, 25);
+    let ni: U64 = bytes.u8(ref d, 26);
+    let p1: U64 = bytes.u32b(ref d, b);
+    let i1: U64 = bytes.u32b(ref d, c);
+    let i2: U64 = bytes.u32b(ref d, c + 4);
+    np > 0 and ni > 0 and p1 == np * 4 and i1 == 8 + ni * 4 and i2 == 8 + ni * 8
+}
+
+/// Lo que el autor escribió en la canción.
+pub fn nota(d: ref List[U8]) -> Text effects { alloc } {
+    let a: U64 = bytes.u32b(ref d, 0);
+    let t = bytes.texto(ref d, 28, if a > 28 and a < 540 { a - 28 } else { 0 });
+    t.trim().copy()
+}
+
+/// Prepara la canción.
+pub fn monta(d: ref List[U8], salida: U32) -> Option[ChipMon] effects { alloc } {
+    if not es(ref d) { return None; }
+    let prisa: U32 = bytes.u8(ref d, 24);
+    let mut x = ChipMon {
+        d: d.copy(),
+        orden: bytes.u32b(ref d, 0), orden_vuelve: bytes.u32b(ref d, 16), orden_fin: bytes.u32b(ref d, 20),
+        patrones: bytes.u32b(ref d, 4), instrumentos: bytes.u32b(ref d, 8),
+        fila: 0, prisa: (prisa + 1) & 255, espera: 1, v: [], ruido: 0, env: 0, forma: 0, mezcla: 63,
+        ay: ay.nuevo(2005312.0, salida * 4, true, 0), cuartos: [], salida: salida.to_f64(), falta: 0.0, acabada: false,
+    };
+    for _i in 0..8 { x.cuartos.push(0.0); }
+    // Hasta la primera nota, cada voz toca un instrumento mudo, que va al final de los datos.
+    let mudo = x.d.len();
+    let calla: Array[U8, 7] = [0, 0, 0, 255, 0, 0, 255];
+    for i in 0..7 { x.d.push(calla[i]); }
+    for _c in 0..3 {
+        x.v.push(Voz {
+            nota: 0, curva: 0, va: mudo, vuelve: mudo, fin: mudo, adorno: 0, vib: 0, vib_prisa: 0, vib_hondo: 0,
+            falta: 0, quita: 0, sigue: 102, luego_vib: false, corre: false, ciclos: 0.0, queda: 0.0, alto: false, fuerza: 0,
+        });
+    }
+    patron(mut x);
+    Some(x)
+}
+
+/// Pasa al patrón que toca.
+fn patron(x: mut ChipMon) {
+    if x.orden >= x.orden_fin { x.orden = x.orden_vuelve; x.acabada = true; }
+    let p: U64 = bytes.u8(ref x.d, x.orden);
+    x.orden += 1;
+    let q: U64 = bytes.u32b(ref x.d, x.patrones + p * 2);
+    x.fila = x.patrones + q;
+}
+
+/// El siguiente byte de la fila.
+fn toma(x: mut ChipMon) -> U32 {
+    let b: U32 = bytes.u8(ref x.d, x.fila);
+    x.fila += 1;
+    b
+}
+
+/// Una de las tres partes de un instrumento: dónde empieza, dónde vuelve y dónde acaba.
+fn parte(x: ref ChipMon, tabla: U64, i: U64) -> U64 {
+    let q: U64 = bytes.u32b(ref x.d, x.instrumentos + tabla + i);
+    x.instrumentos + q
+}
+
+fn vibrato(x: mut ChipMon, c: U64) {
+    x.v[c].vib_prisa = toma(mut x);
+    x.v[c].vib_hondo = toma(mut x) & 31;
+}
+
+/// Lee una fila: los volúmenes, las notas y una orden por voz.
+fn lee(x: mut ChipMon) {
+    let b: U32 = bytes.u8(ref x.d, x.fila);
+    if b > 127 { patron(mut x); }
+    for c in 0..3 { x.v[c].curva = (toma(mut x) / 4) & 15; }
+    for c in 0..3 {
+        let n = toma(mut x);
+        if n > 0 {
+            x.v[c].nota = n;
+            let i = toma(mut x);
+            let i1: U64 = bytes.u32b(ref x.d, x.instrumentos);
+            let i2: U64 = bytes.u32b(ref x.d, x.instrumentos + 4);
+            x.v[c].va = parte(ref x, 8, i);
+            x.v[c].vuelve = parte(ref x, i1, i);
+            x.v[c].fin = parte(ref x, i2, i);
+        }
+    }
+    for c in 0..3 {
+        let o = toma(mut x) / 2;
+        if o == 1 { x.v[c].adorno = 0; }
+        if o == 2 { x.v[c].adorno = 1; vibrato(mut x, c); }
+        if o == 4 { x.v[c].va = x.v[c].vuelve; }
+        if o == 5 { x.v[c].va = x.v[c].fin; x.v[c].vuelve = x.v[c].fin; }
+        if o == 6 { x.v[c].adorno = 2; }
+        if o == 7 {
+            x.v[c].adorno = 3;
+            let a = toma(mut x);
+            let b = toma(mut x);
+            x.v[c].quita = a << 8 | b;
+            let e = toma(mut x);
+            let f = toma(mut x);
+            x.v[c].falta = e << 8 | f;
+            x.v[c].sigue = toma(mut x);
+            x.v[c].luego_vib = toma(mut x) > 0;
+            if x.v[c].luego_vib { vibrato(mut x, c); }
+        }
+        if o == 8 {
+            x.v[c].adorno = 0;
+            x.prisa = toma(mut x);
+            x.espera = x.prisa;
+        }
+    }
+}
+
+/// El periodo de una nota, desde 1.
+fn periodo(n: U64) -> U32 {
+    let t: Array[U32, 97] = [
+        0, 3822, 3607, 3405, 3214, 3033, 2863, 2702, 2551, 2407, 2272, 2145, 2024, 1911, 1804, 1703,
+        1607, 1517, 1432, 1351, 1276, 1204, 1136, 1073, 1012, 956, 902, 851, 804, 758, 716, 676,
+        638, 602, 568, 536, 506, 478, 451, 426, 402, 379, 358, 338, 319, 301, 284, 268,
+        253, 239, 225, 213, 201, 190, 179, 169, 159, 150, 142, 134, 127, 119, 113, 106,
+        100, 95, 89, 84, 80, 75, 71, 67, 63, 60, 56, 53, 50, 47, 45, 42,
+        40, 38, 36, 34, 32, 30, 28, 27, 25, 24, 22, 21, 20, 19, 18, 17,
+        16,
+    ];
+    if n < 97 { t[n] } else { 0 }
+}
+
+/// La onda del vibrato, en 60 pasos.
+fn onda(i: U64) -> I32 {
+    let t: Array[I32, 16] = [0, 428, 852, 1266, 1666, 2048, 2408, 2741, 3044, 3314, 3547, 3742, 3896, 4006, 4074, 4096];
+    let k = i % 60;
+    let m = k % 30;
+    let y = if m < 16 { t[m] } else { t[30 - m] };
+    if k < 30 { y } else { 0 - y }
+}
+
+/// Suma el vibrato a un periodo.
+fn tiembla(v: mut Voz, p: U32) -> U32 {
+    let y = onda(v.vib / 2);
+    v.vib += v.vib_prisa;
+    if v.vib >= 120 { v.vib = 0; }
+    let q = y >> v.vib_hondo;
+    let s: I32 = p;
+    (s + q + 65536) & 65535
+}
+
+/// Lo que el adorno de la voz le hace al periodo.
+fn adorna(v: mut Voz, p: U32, desafine: I32) -> U32 {
+    let s: I32 = p;
+    if v.adorno == 1 { return tiembla(mut v, p); }
+    if v.adorno == 2 { return (s + desafine * 3 + 65536) & 65535; }
+    if v.adorno == 3 {
+        let q = (p + 65536 - v.falta) & 65535;
+        v.falta = (v.falta + 65536 - v.quita) & 65535;
+        let f = v.falta;
+        // El propio dato dice hasta cuándo sigue: es la condición de un salto del 68000.
+        let menos = f > 32767;
+        let mut sigue = true;
+        if v.sigue == 102 { sigue = f != 0; }
+        if v.sigue == 103 { sigue = f == 0; }
+        if v.sigue == 106 or v.sigue == 108 { sigue = not menos; }
+        if v.sigue == 107 or v.sigue == 109 { sigue = menos; }
+        if v.sigue == 110 { sigue = not menos and f != 0; }
+        if v.sigue == 111 { sigue = menos or f == 0; }
+        if not sigue { v.adorno = if v.luego_vib { 1 } else { 0 }; }
+        return if v.luego_vib { tiembla(mut v, q) } else { q };
+    }
+    p
+}
+
+fn pon(x: mut ChipMon, r: U32, v: U32) {
+    if r > 13 { return (); }
+    let m: Array[U32, 14] = [255, 15, 255, 15, 255, 15, 31, 63, 31, 31, 31, 255, 255, 15];
+    ay.escribe(mut x.ay, r, v & m[r]);
+}
+
+/// Pone el reloj de una voz a la velocidad de un periodo.
+fn pon_reloj(v: mut Voz, p: U64, salida: F64) {
+    let topes: Array[U64, 7] = [104, 261, 418, 1306, 1672, 2613, 3822];
+    let por: Array[U64, 7] = [40206, 16082, 10051, 3216, 2512, 1608, 804];
+    let partes: Array[U64, 7] = [4, 10, 16, 50, 64, 100, 200];
+    let mut k: U64 = 0;
+    while k < 7 and p >= topes[k] { k += 1; }
+    if p == 0 or k > 6 { v.ciclos = 0.0; return (); }
+    let n = ((p * por[k] + 8192) >> 14) & 255;
+    v.ciclos = ((if n == 0 { 256 } else { n }) * partes[k]).to_f64() * salida * 4.0 / 2457600.0;
+}
+
+/// Un paso del instrumento de una voz.
+fn suena(x: mut ChipMon, c: U64) {
+    if x.v[c].va >= x.v[c].fin { x.v[c].va = x.v[c].vuelve; }
+    let mut q = x.v[c].va;
+    let v0: U32 = bytes.u8(ref x.d, q);
+    let sube: U64 = bytes.u8(ref x.d, q + 1);
+    let desafine: I32 = bytes.i8(ref x.d, q + 2);
+    let marca: U32 = bytes.u8(ref x.d, q + 3);
+    q += 4;
+    let k = x.v[c].curva;
+    let mut nivel = (2 * k * (v0 & 15) + 15) / 30;
+    // La tabla del programa trae una errata aquí.
+    if k == 10 and v0 & 15 == 13 { nivel = 8; }
+    let vol = nivel | (v0 & 16);
+    let n = ((x.v[c].nota + sube) & 255) / 2;
+    let base: I32 = periodo(n);
+    let mut p = adorna(mut x.v[c], (base + desafine + 65536) & 65535, desafine);
+    let bt: U32 = if c == 0 { 1 } else { c * 2 };
+    let mut mas: U64 = 0;
+    if c > 0 and marca & 128 == 0 { mas = bytes.u8(ref x.d, q); q += 1; }
+    if marca & 64 == 0 { x.ruido = bytes.u8(ref x.d, q); q += 1; } else { x.mezcla = x.mezcla | (bt * 8); }
+    if marca & 32 != 0 { x.mezcla = x.mezcla | bt; }
+    let de_reloj = c > 0 and marca & 16 == 0;
+    if de_reloj {
+        let salida = x.salida;
+        let iba = x.v[c].corre;
+        pon_reloj(mut x.v[c], p + mas, salida);
+        if not iba { x.v[c].queda = x.v[c].ciclos; }
+        x.v[c].fuerza = vol;
+    }
+    x.v[c].corre = de_reloj;
+    let mut sin_tono = false;
+    if marca & 8 == 0 {
+        if marca & 4 == 0 { x.forma = bytes.u8(ref x.d, q); q += 1; }
+        if marca & 2 == 0 { x.env = p >> 4; } else {
+            x.env = bytes.u8(ref x.d, q);
+            let bajo: U32 = bytes.u8(ref x.d, q + 1);
+            x.env = x.env << 8 | bajo;
+            q += 2;
+        }
+        sin_tono = marca & 1 == 0;
+    } else { sin_tono = marca & 4 == 0; }
+    // Con el periodo a cero la voz se queda arriba: solo se oyen la envolvente o el reloj.
+    if sin_tono { x.mezcla = x.mezcla & (63 - bt); p = 0; }
+    x.v[c].va = q;
+    let r: U32 = c;
+    pon(mut x, r * 2, p & 255);
+    pon(mut x, r * 2 + 1, p >> 8);
+    if not de_reloj { pon(mut x, 8 + r, vol); }
+}
+
+/// Uno de los 50 pasos por segundo.
+fn paso(x: mut ChipMon) {
+    x.falta += x.salida / 50.0;
+    x.espera = (x.espera + 255) & 255;
+    if x.espera == 0 {
+        x.espera = x.prisa;
+        lee(mut x);
+    }
+    x.mezcla = 0;
+    let iba = x.forma;
+    // El programa mira primero el ruido de C, luego el de B y luego el de A: manda el último.
+    let mut soplo = x.ruido;
+    let mut hay = false;
+    for c in 0..3 {
+        let antes = x.ruido;
+        x.ruido = 255;
+        suena(mut x, c);
+        if x.ruido < 255 { if not hay { soplo = x.ruido; hay = true; } }
+        x.ruido = antes;
+    }
+    x.ruido = soplo;
+    if x.forma != iba { let f = x.forma; pon(mut x, 13, f); }
+    let m = x.mezcla;
+    let e = x.env;
+    pon(mut x, 6, soplo);
+    pon(mut x, 7, m);
+    pon(mut x, 11, e & 255);
+    pon(mut x, 12, (e >> 8) & 255);
+}
+
+/// Un cuarto de instante de los relojes, que suben y bajan el volumen.
+fn relojes(x: mut ChipMon) {
+    for c in 1..3 {
+        if x.v[c].corre and x.v[c].ciclos > 0.0 {
+            x.v[c].queda -= 1.0;
+            while x.v[c].queda <= 0.0 {
+                x.v[c].queda += x.v[c].ciclos;
+                x.v[c].alto = not x.v[c].alto;
+                let v = if x.v[c].alto { x.v[c].fuerza } else { 0 };
+                let r: U32 = c;
+                pon(mut x, 8 + r, v);
+            }
+        }
+    }
+}
+
+/// Suma `n` instantes de música a `sale`.
+pub fn rellena(x: mut ChipMon, sale: mut List[F32], n: U64) requires sale.len() >= n * 2 "dos números por instante" {
+    for i in 0..n {
+        while x.falta < 1.0 { paso(mut x); }
+        x.falta -= 1.0;
+        for k in 0..8 { x.cuartos[k] = 0.0; }
+        for k in 0..4 { relojes(mut x); ay.suena(mut x.ay, mut x.cuartos, k, 1, 3000.0); }
+        for k in 0..8 { sale[i * 2 + (k & 1)] += x.cuartos[k]; }
+    }
+}
+
+/// Lo último que sonó en un canal, de 0 a 1.
+pub fn ve(x: ref ChipMon, i: U64) -> F32 { if i < 3 { x.ay.ve[i] } else { 0.0 } }
+
+/// Los instantes que dura, o `tope` si no acaba antes. La deja en su final.
+pub fn dura(x: mut ChipMon, tope: U64) -> U64 {
+    let mut n = 0.0;
+    while not x.acabada and n < tope.to_f64() { x.falta = 0.0; paso(mut x); n += x.falta; }
+    n.to_i64()
+}
