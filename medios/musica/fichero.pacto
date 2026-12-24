@@ -2,6 +2,7 @@ module medios.musica.fichero level 1
 
 use medios.musica.deli
 use medios.musica.joseph
+use medios.musica.mdx
 use medios.musica.quartet
 use medios.musica.soundsmith
 use medios.musica.tfmx
@@ -122,12 +123,35 @@ fn de_quartet(leer: ref Key[FsRead], ruta: ref Text) -> Text effects { alloc, fs
     }
 }
 
+/// Las muestras que nombra una canción de X68000, entre lo que hay en su carpeta. Las mayúsculas dan igual.
+fn de_mdx(leer: ref Key[FsRead], ruta: ref Text, quiero: ref List[U8]) -> Option[Text] effects { alloc, fs.read } {
+    let mut carpeta = "";
+    let partes = ruta.split("/");
+    for i in 0..partes.len() { if i + 1 < partes.len() { carpeta = carpeta + partes[i] + "/"; } }
+    match leer.list(if carpeta == "" { "." } else { carpeta.copy() }) {
+        Err(_) => None,
+        Ok(l) => {
+            for n in l { let suyo = minusculas(ref n); if iguales(ref suyo, ref quiero) { return Some(carpeta + n); } }
+            None
+        },
+    }
+}
+
 /// Los bytes de una canción, con todo lo que le haga falta para sonar.
 pub fn lee(leer: ref Key[FsRead], ruta: ref Text) -> Result[List[U8], Text] effects { alloc, fs.read } {
     match leer.read_bytes(ruta) {
         Err(e) => Err(e.to_text()),
         Ok(d) => {
             if deli.es_programa(ref d) { return Ok(con_instrumentos(ref leer, ref ruta, d)); }
+            if mdx.es_partitura(ref d) {
+                // Sin sus muestras le falta la percusión, pero lo demás suena.
+                let quiero = mdx.muestras(ref d);
+                if quiero.len() == 0 { return Ok(d); }
+                return match de_mdx(ref leer, ref ruta, ref quiero) {
+                    None => Ok(d),
+                    Some(otra) => match leer.read_bytes(otra) { Err(_) => Ok(d), Ok(m) => Ok(mdx.junta(ref d, ref m)), },
+                };
+            }
             if quartet.es_partitura(ref d) {
                 let otra = de_quartet(ref leer, ref ruta);
                 return match leer.read_bytes(otra.copy()) { Err(_) => Err("faltan sus muestras, " + otra), Ok(m) => Ok(quartet.junta(ref d, ref m)), };
