@@ -164,6 +164,13 @@ impl<'a> Comprobador<'a> {
                     }
                     return b;
                 }
+                // Sin signo, el menos solo valdría para el cero: el tipo del resultado es el de lo que se niega.
+                if let Some(x) = self.base_of(&t) && x.name.starts_with('U') && es_entero(&x.name) {
+                    let ancho = &x.name[1..];
+                    let con = match ancho { "8" => "I16", "16" => "I32", _ => "I64" };
+                    self.err_con("E0709", "negar_sin_signo", format!("un {} no tiene negativos: cambiarle el signo falla siempre, salvo si es cero", x.name), e.pos,
+                                 vec![Arreglo::nuevo("con_signo", &format!("guárdalo antes en un tipo con signo: let x: {con} = ...;"))]);
+                }
                 t
             }
             ExprK::Bin { op, izq, der } => self.x_bin(op, izq, der, e.pos),
