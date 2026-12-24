@@ -261,10 +261,11 @@ fn toca(m: ref Modulo, tabla: ref List[I32], c: mut Canal, v: mut Voz) {
             if c.dato > 0 { c.m_salto = c.dato; }
             desde = c.m_salto * 256;
         }
+        if c.efecto >= 50 and c.efecto < 66 { desde = lejos(ref c); }
         let mu = ref m.muestras[c.muestra - 1];
         // En ProTracker, empezar más allá del final deja solo el bucle; en FastTracker, silencio.
         if desde >= mu.largo and m.es_med { desde = 0; }
-        if desde >= mu.largo and not m.es_mod {
+        if desde >= mu.largo and not m.es_mod and not (c.efecto >= 50 and mu.bucle > 0) {
             v.activa = false;
         } else {
             voces.empieza(mut v, ref mu, desde);
@@ -286,6 +287,9 @@ fn toca(m: ref Modulo, tabla: ref List[I32], c: mut Canal, v: mut Voz) {
         reinicia(mut c);
     }
 }
+
+/// Graoumf Tracker empieza la muestra en cualquiera de 4096 sitios: los cuatro bits de más van en el número de la orden.
+fn lejos(c: ref Canal) -> I32 { (c.efecto - 50) * 65536 + c.dato * 256 }
 
 /// Suelta la nota: si no hay curva de volumen que la acabe, se corta.
 fn suelta(m: ref Modulo, c: mut Canal) {
@@ -350,6 +354,7 @@ fn al_empezar(m: ref Modulo, c: mut Canal, v: mut Voz) {
     }
     if c.efecto == 8 { c.pan = if x == 255 { 256 } else { x }; }
     if c.efecto == 12 { c.vol = limita(x, 0, 64); }
+    if c.efecto >= 50 and c.efecto < 66 and c.c_nota == 0 and c.muestra > 0 and v.activa { voces.empieza(mut v, ref m.muestras[c.muestra - 1], lejos(ref c)); }
     if c.efecto == 14 {
         let e = x >> 4;
         let z = x & 15;
@@ -388,11 +393,11 @@ fn al_empezar(m: ref Modulo, c: mut Canal, v: mut Voz) {
     if c.efecto == 33 {
         if x >> 4 == 1 {
             if x & 15 > 0 { c.m_xsube = x & 15; }
-            c.periodo = limita_periodo(ref m, c.periodo - c.m_xsube);
+            c.periodo = limita_periodo(ref m, c.periodo - c.m_xsube * (paso_de(ref m) / 4));
         }
         if x >> 4 == 2 {
             if x & 15 > 0 { c.m_xbaja = x & 15; }
-            c.periodo = limita_periodo(ref m, c.periodo + c.m_xbaja);
+            c.periodo = limita_periodo(ref m, c.periodo + c.m_xbaja * (paso_de(ref m) / 4));
         }
     }
     let _v = v.activa;
@@ -578,6 +583,7 @@ fn empieza_fila(m: ref Modulo, e: mut Estado) {
         if e.visto[k] { e.acabada = true; }
         e.visto[k] = true;
     }
+    let mut repetida = false;
     for i in 0..m.canales {
         let q = p.inicio + (e.fila * m.canales + i) * 5;
         e.canales[i].c_nota = m.celdas[q];
@@ -619,16 +625,21 @@ fn empieza_fila(m: ref Modulo, e: mut Estado) {
         if ef == 16 { e.global = limita(x, 0, 64); }
         if ef == 14 and x >> 4 == 14 { e.espera = x & 15; }
         if ef == 14 and x >> 4 == 6 {
+            let k = if m.bucle_comun { 0 } else { i };
             if x & 15 == 0 {
-                e.canales[i].bucle_fila = e.fila;
+                e.canales[k].bucle_fila = e.fila;
             } else {
-                if e.canales[i].bucle_veces == 0 {
-                    e.canales[i].bucle_veces = x & 15;
-                    e.vuelve_fila = e.canales[i].bucle_fila;
+              // Con la repetición común, dos canales que la piden en la misma fila cuentan por uno.
+              if not (m.bucle_comun and repetida) {
+                repetida = true;
+                if e.canales[k].bucle_veces == 0 {
+                    e.canales[k].bucle_veces = x & 15;
+                    e.vuelve_fila = e.canales[k].bucle_fila;
                 } else {
-                    e.canales[i].bucle_veces -= 1;
-                    if e.canales[i].bucle_veces > 0 { e.vuelve_fila = e.canales[i].bucle_fila; }
+                    e.canales[k].bucle_veces -= 1;
+                    if e.canales[k].bucle_veces > 0 { e.vuelve_fila = e.canales[k].bucle_fila; }
                 }
+              }
             }
         }
     }

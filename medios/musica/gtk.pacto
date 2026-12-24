@@ -1,0 +1,169 @@
+module medios.musica.gtk level 1
+
+use medios.bytes
+use medios.mates
+use medios.musica.modulo
+use medios.musica.modulo.{Modulo}
+
+// Lee los de Graoumf Tracker, del Atari Falcon: hasta 32 canales, con el volumen, el pan y el principio de la muestra en doce
+// bits. Las reglas son las que describe OpenMPT.
+
+/// ¿Es de Graoumf Tracker?
+pub fn es(d: ref List[U8]) -> Bool effects { alloc } {
+    if d.len() < 720 or not bytes.pone(ref d, 0, ref "GTK") { return false; }
+    let v = bytes.u8(ref d, 3);
+    let filas = bytes.u16b(ref d, 198);
+    let canales = bytes.u16b(ref d, 200);
+    let ordenes = bytes.u16b(ref d, 202);
+    v >= 1 and v <= 4 and bytes.u16b(ref d, 196) <= 255 and filas > 0 and filas <= 256 and canales > 0 and canales <= 32 and ordenes > 0 and ordenes <= 256
+}
+
+/// Lee un GTK.
+pub fn leer(d: ref List[U8]) -> Option[Modulo] effects { alloc } {
+    if not es(ref d) { return None; }
+    let version = bytes.u8(ref d, 3);
+    let nm: U64 = bytes.u16b(ref d, 196);
+    let filas: U64 = bytes.u16b(ref d, 198);
+    let canales: U64 = bytes.u16b(ref d, 200);
+    let ordenes: U64 = bytes.u16b(ref d, 202);
+    let ficha: U64 = if version == 1 { 48 } else { if version == 2 { 48 } else { 64 } };
+    let lista = 206 + nm * ficha;
+    let ancho: U64 = if version < 4 { 4 } else { 5 };
+    let trozo = filas * canales * ancho;
+    let mut m = modulo.en_blanco(ref "Graoumf Tracker", bytes.texto(ref d, 4, 32), canales);
+    m.exacto = 2;
+    m.sin_tope = true;
+    for c in 0..canales { m.pan[c] = if c % 4 == 1 or c % 4 == 2 { 192 } else { 64 }; }
+    let mut patrones: U64 = 0;
+    for i in 0..ordenes {
+        let o: U64 = bytes.u16b(ref d, lista + i * 2);
+        if o + 1 > patrones { patrones = o + 1; }
+    }
+    let celdas = lista + 512;
+    if celdas >= d.len() { return None; }
+    let caben = (d.len() - celdas) / trozo;
+    let datos = celdas + patrones * trozo;
+    if patrones > caben { patrones = caben; }
+    if patrones == 0 { return None; }
+    for i in 0..ordenes {
+        let o: U32 = bytes.u16b(ref d, lista + i * 2);
+        if o < patrones { m.ordenes.push(o); }
+    }
+    if m.ordenes.len() == 0 { return None; }
+    let vuelta: U64 = bytes.u16b(ref d, 204);
+    m.vuelta = if vuelta < m.ordenes.len() { vuelta } else { 0 };
+    let mut tempo: I32 = 125;
+    for q in 0..patrones {
+        let base = modulo.patron(mut m, filas);
+        for i in 0..filas * canales {
+            let p = celdas + q * trozo + i * ancho;
+            let z = base + i * 5;
+            let nota = bytes.u8(ref d, p);
+            if nota >= 24 and nota < 84 { m.celdas[z] = nota + 1; }
+            m.celdas[z + 1] = bytes.u8(ref d, p + 1);
+            let e: U32 = bytes.u8(ref d, p + 2);
+            let x: U32 = bytes.u8(ref d, p + 3);
+            if e == 15 and x >= 32 { tempo = x; }
+            let par = if e == 169 { fino(tempo, x) } else { efecto(e, x) };
+            m.celdas[z + 2] = par >> 16;
+            m.celdas[z + 3] = (par >> 8) & 255;
+            m.celdas[z + 4] = par & 255;
+            if ancho == 5 and bytes.u8(ref d, p + 4) > 0 {
+                let v: U32 = bytes.u8(ref d, p + 4);
+                m.celdas[z + 2] = 16 + (v + 1) / 4;
+            }
+        }
+    }
+    let mut p = datos;
+    for i in 0..nm {
+        let f = 206 + i * ficha;
+        let titulo = bytes.texto(ref d, f, if version == 1 { 32 } else { 28 });
+        let mut q = f + (if version == 1 { 32 } else { 28 });
+        let mut pan: I32 = -1;
+        if version >= 3 { pan = bytes.i16b(ref d, q + 14); q += 16; }
+        let mut dobles = false;
+        let mut hz: I32 = 8363;
+        if version >= 2 { dobles = bytes.u16b(ref d, q) == 2; hz = bytes.u16b(ref d, q + 2); q += 4; }
+        let largo: U64 = bytes.u32b(ref d, q);
+        let mut bi: U64 = bytes.u32b(ref d, q + 4);
+        let mut bl: U64 = bytes.u32b(ref d, q + 8);
+        let bucle = bi > 0 or bl > 2;
+        let v: I32 = bytes.u16b(ref d, q + 12);
+        let ajuste = bytes.i16b(ref d, q + 14);
+        let mut mu = modulo.muestra(titulo, if v > 256 { 64 } else { v / 4 });
+        if pan >= 0 { mu.pan = if pan > 4095 { 256 } else { pan * 256 / 4095 }; }
+        modulo.afina(mut mu, hz, if ajuste >= -8 and ajuste < 8 { ajuste * 16 } else { 0 });
+        let mut sonido: List[I16] = [];
+        if dobles { sonido = modulo.de_16(ref d, p, largo / 2, true, true); bi = bi / 2; bl = bl / 2; } else { sonido = modulo.de_8(ref d, p, largo, true); }
+        modulo.anade(mut m, mu, ref sonido, bi, if bucle { bl } else { 0 }, false);
+        p += largo;
+    }
+    m.texto = bytes.texto(ref d, 36, 160) + "\n" + m.texto;
+    Some(m)
+}
+
+/// El tempo afinado: suma o quita instantes al tic, contando a 49170 por segundo como el Falcon.
+fn fino(tempo: I32, x: U32) -> U32 {
+    let n: I32 = x;
+    let instantes = 122925.0 / tempo.to_f64() + (n * 2 - 256).to_f64();
+    let t = if instantes < 1.0 { 255 } else { mates.redondea(122925.0 / instantes) };
+    let u: U32 = if t > 255 { 255 } else { if t < 32 { 32 } else { t } };
+    34 * 256 + u
+}
+
+/// Un volumen en escala logarítmica, donde 256 es el doble, en la de 0 a 64.
+fn recto(x: U32) -> U32 {
+    if x == 0 { return 0; }
+    let v = mates.dos_a(x.to_f64() / 256.0) / 4.0;
+    if v > 64.0 { 64 } else { v.to_i64() }
+}
+
+/// Pasa una orden a las de FastTracker: el valor, por 256 la orden y por 65536 la columna de volumen.
+fn efecto(e: U32, x: U32) -> U32 {
+    let largo = (e & 15) * 256 + x;
+    let poco = if x > 15 { 15 } else { x };
+    let paso = if x > 14 { 14 } else { x };
+    match e >> 4 {
+        2 => { let v = largo / 4; return (16 + (if v > 64 { 64 } else { v })) * 65536; },
+        3 => { return (16 + recto(largo)) * 65536; },
+        4 => { return 8 * 256 + largo / 16; },
+        5 => { let v = (largo + 1) / 64; return 16 * 256 + (if v > 64 { 64 } else { v }); },
+        6 => { return 16 * 256 + recto(largo) / 4; },
+        7 => { return if e & 15 == 0 { 0 } else { 14 * 256 + 144 + (e & 15) }; },
+        8 => {
+            let v = (x + 3) / 4;
+            return (16 + (if v > 64 { 64 } else { v })) * 65536 + (if e & 15 == 0 { 0 } else { 14 * 256 + 144 + (e & 15) });
+        },
+        9 => { return (50 + (e & 15)) * 256 + x; },
+        _ => (),
+    }
+    if (e >= 1 and e <= 7) or e == 11 or e == 15 { return e * 256 + x; }
+    match e {
+        9 => 14 * 256 + 208 + poco,
+        10 => 20 * 256,
+        12 => if x < 3 { 14 * 256 + 64 + x } else { 0 },
+        13 => 43 * 256 + x,
+        14 => if x < 3 { 14 * 256 + 112 + x } else { 0 },
+        16 => x,
+        17 => 14 * 256 + 16 + paso,
+        18 => 14 * 256 + 32 + paso,
+        19 => 27 * 256 + x,
+        20 => 10 * 256 + paso * 16,
+        21 => 10 * 256 + paso,
+        24 => 5 * 256 + paso * 16,
+        25 => 5 * 256 + paso,
+        28 => 6 * 256 + paso * 16,
+        29 => 6 * 256 + paso,
+        164 => 14 * 256 + 160 + paso,
+        165 => 14 * 256 + 176 + paso,
+        168 => 44 * 256 + x,
+        170 => 14 * 256 + 224 + poco,
+        172 => 33 * 256 + 16 + poco,
+        173 => 33 * 256 + 32 + poco,
+        174 => 25 * 256 + paso / 2,
+        175 => 25 * 256 + paso / 2 * 16,
+        176 => 29 * 256 + x,
+        177 => 14 * 256 + 96 + poco,
+        _ => 0,
+    }
+}

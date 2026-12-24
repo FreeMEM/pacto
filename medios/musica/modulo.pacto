@@ -81,6 +81,8 @@ pub type Modulo {
     lineal: Bool,
     /// Si no es 0, el tono se desliza en hercios y no en periodos: cuántos cuartos de hercio por paso (669 y FAR).
     hercios: I32,
+    /// La repetición dentro de un patrón (E6x) es de toda la canción y no de cada canal, como en Octalyser.
+    bucle_comun: Bool,
     /// Si no es 0, los periodos salen de la cuenta y no de la tabla del Amiga (ULT y DBM); es lo que divide el vibrato.
     exacto: I32,
     /// Con `exacto`: las notas salen de las tablas de ProTracker. El `fino` de cada muestra dice cuál (las cuatro cifras de abajo, de 0 a 15)
@@ -131,7 +133,7 @@ pub fn en_blanco(formato: ref Text, titulo: Text, canales: U64) -> Modulo effect
     for c in 0..canales { pan.push(if c % 4 == 0 or c % 4 == 3 { 0 } else { 256 }); vol_canal.push(64); }
     Modulo {
         titulo: titulo, formato: formato.copy(), canales: canales, ordenes: [], vuelta: 0, patrones: [], celdas: [], instrumentos: [],
-        muestras: [], monton: [], velocidad: 6, tempo: 125, global: 128, mezcla: 48, pan: pan, vol_canal: vol_canal, lineal: false, hercios: 0, exacto: 0, por_tabla: false, eco: [], con_eco: [], tono_ya: false, sin_tope: false, es_med: false, tope: false,
+        muestras: [], monton: [], velocidad: 6, tempo: 125, global: 128, mezcla: 48, pan: pan, vol_canal: vol_canal, lineal: false, hercios: 0, bucle_comun: false, exacto: 0, por_tabla: false, eco: [], con_eco: [], tono_ya: false, sin_tope: false, es_med: false, tope: false,
         es_mod: false, con_led: false, led: false, es_s3m: false, enteros: false, con_instrumentos: false, viejo: false, modplug: false, digi: false, compat_g: false, tempos: [],
         rapidos: false, adlib: [], voz_opl: [], texto: "",
     }
