@@ -1,6 +1,7 @@
 module medios.musica.hipst level 1
 
 use medios.bytes
+use medios.mates
 use medios.maquinas.ay
 use medios.maquinas.ay.{Ay}
 use medios.musica.hipc
@@ -8,7 +9,7 @@ use medios.musica.hipc
 // Las canciones de Atari ST de Jochen Hippel que van sin su programa: comprimidas (COSO) o sueltas, para el chip YM2149.
 // Sale de leer su programa, que está dentro de sus canciones SNDH. Hubo dos: los datos que llevan MMME hacen el vibrato y
 // los deslizamientos en proporción a la nota, y los que llevan TFMX, a pasos fijos. Los últimos tocan percusiones grabadas por
-// la tercera voz, cambiándole el volumen seis mil veces por segundo.
+// la tercera voz, cambiándole el volumen seis mil veces por segundo. En "Ninja Remix" además siguen a la nota.
 // En cada voz van a la vez las notas, el timbre (saltos de tono, ruido y volumen automático del chip) y el volumen.
 
 type Voz {
@@ -34,6 +35,8 @@ pub type Hipst {
     prieta: Bool,
     /// Sus listas llevan números de cuatro octetos, y las órdenes de las percusiones son otras.
     ancha: Bool,
+    /// Las percusiones van más deprisa cuanto más aguda es la nota, y las lee a 10072 pasos por segundo.
+    afinada: Bool, golpe_paso: F64,
     /// Vibrato y deslizamientos en proporción a la nota.
     justa: Bool,
     timbres: U64, dibujos: U64, trozos: U64, por_trozo: U64, sitios: U64, nada: U64,
@@ -99,10 +102,14 @@ pub fn canciones(d: ref List[U8]) -> U64 effects { alloc } { let t = temas(ref d
 fn de_golpes(d: ref List[U8]) -> U64 {
     let a = cuatro(ref d, 24);
     let b = cuatro(ref d, 28);
+    if con_marca(ref d) { let c = b & 16777215; return if c > 0 and doble(ref d, c) == 256 and c + 256 < d.len() { c } else { 0 }; }
     if b + 256 < d.len() and tabla(ref d, b) { return b; }
     if a + 6 < d.len() and tabla(ref d, a + 6) { return a + 6; }
     0
 }
+
+/// Si es de "Ninja Remix": al abrir el disco se le pone un 255 delante del sitio de la tabla.
+fn con_marca(d: ref List[U8]) -> Bool { bytes.u8(ref d, 28) == 255 }
 
 fn tabla(d: ref List[U8], a: U64) -> Bool {
     a > 0 and doble(ref d, a) == 256 and cuatro(ref d, a + 252) > 256 and a + cuatro(ref d, a + 252) <= d.len()
@@ -165,7 +172,7 @@ pub fn monta(d: ref List[U8], cual: U64, salida: U32) -> Option[Hipst] effects {
     for i in 0..6 { let _i = i; todo.push(0); }
     todo.push(225);
     let mut x = Hipst {
-        d: todo, voces: [], chip: ay.nuevo(2005312.0, salida, true, 0), prieta: prieta, ancha: ancha, justa: d[if prieta { 32 } else { 0 }] == 77, timbres: a1, dibujos: a2,
+        d: todo, voces: [], chip: ay.nuevo(2005312.0, salida, true, 0), prieta: prieta, ancha: ancha, afinada: prieta and con_marca(ref d), golpe_paso: 6023.53, justa: d[if prieta { 32 } else { 0 }] == 77, timbres: a1, dibujos: a2,
         trozos: a3, por_trozo: por, sitios: a4, nada: nada, primera: t[elegido].primera, ultima: t[elegido].ultima,
         golpes: golpes, golpe: 0.0, golpe_fin: 0, ritmo: t[elegido].ritmo, cuenta: 1,
         ruido: 0, mezcla: 63, salida: salida.to_f64(), falta: 0.0, fondo: 0.0, acabada: false,
@@ -287,6 +294,13 @@ fn golpea(x: mut Hipst, cual: I64) {
     let k: U64 = cual;
     let a = x.golpes + doble(ref x.d, x.golpes + k * 8);
     x.golpe = a.to_f64();
+    if x.afinada {
+        // Cada una cuenta desde su sitio en la tabla, y acaba donde empieza la siguiente.
+        let b = x.golpes + doble(ref x.d, x.golpes + k * 8 + 8);
+        x.golpe += k.to_f64() * 8.0;
+        x.golpe_fin = if b < a or b + k * 8 > x.nada { x.nada } else { b + k * 8 };
+        return ();
+    }
     if x.ancha {
         // Acaba en un 255, y la voz sigue con lo suyo.
         x.golpe_fin = a;
@@ -310,7 +324,16 @@ fn timbra(x: mut Hipst, i: U64) -> Bool requires i < x.voces.len() "hay esa voz"
         if o < 224 or o > 237 { x.voces[i].salto = o; x.voces[i].t_va = p + 1; return true; }
         if o == 225 { if p > 0 { x.voces[i].salto = octeto(ref x.d, p - 1); } return true; }
         let mut pasa: U64 = 2;
-        if x.ancha and o == 234 { golpea(mut x, a); x.voces[i].t_va = p + 3; return false; }
+        if x.ancha and o == 234 {
+            golpea(mut x, a);
+            if x.afinada {
+                let b = octeto(ref x.d, p + 2);
+                let n = if b > 127 { b } else { b + x.voces[i].nota + x.voces[i].traslada };
+                x.golpe_paso = 10072.13 * mates.dos_a((n & 127).to_f64() / 12.0 - 6.0);
+            }
+            x.voces[i].t_va = p + 3;
+            return false;
+        }
         if x.ancha and o == 231 { x.golpe_fin = 0; x.voces[i].t_va = p + 1; } else {
             if o == 224 { let k: U64 = a; x.voces[i].t_va = x.voces[i].timbre + k; pasa = 0; }
             if o == 226 {
@@ -476,8 +499,8 @@ fn cuadro(x: mut Hipst) {
     }
     for i in 0..x.voces.len() { efectos(mut x, i); }
     let r = x.ruido;
-    let m = (if x.golpe_fin == 0 { x.mezcla } else { if x.ancha { x.mezcla | 36 } else { x.mezcla & 59 | 32 } }) | 192;
-    if x.golpe_fin > 0 and not x.ancha { manda(mut x, 4, 0); manda(mut x, 5, 0); }
+    let m = (if x.golpe_fin == 0 { x.mezcla } else { if x.ancha and not x.afinada { x.mezcla | 36 } else { x.mezcla & 59 | 32 } }) | 192;
+    if x.golpe_fin > 0 and (x.afinada or not x.ancha) { manda(mut x, 4, 0); manda(mut x, 5, 0); }
     manda(mut x, 6, r);
     manda(mut x, 7, m);
     x.falta += x.salida / 50.0;
@@ -485,7 +508,7 @@ fn cuadro(x: mut Hipst) {
 
 /// Pone el volumen que toca de la percusión, y dice cuántos instantes dura, hasta `n`.
 fn pega(x: mut Hipst, n: U64) -> U64 {
-    let paso = 6023.53 / x.salida;
+    let paso = x.golpe_paso / x.salida;
     let p: U64 = x.golpe.to_i64();
     if p >= x.golpe_fin {
         x.chip.fijo[2] = 0.0;
@@ -494,9 +517,12 @@ fn pega(x: mut Hipst, n: U64) -> U64 {
     }
     // De ocho cifras a los dieciséis volúmenes del chip, que no van a pasos iguales.
     let pasos: Array[U64, 16] = [0, 7, 9, 10, 11, 12, 12, 13, 13, 13, 14, 14, 14, 15, 15, 15];
-    let v: U64 = (octeto(ref x.d, p) + 128 & 255) >> 4;
+    let o = octeto(ref x.d, p);
+    // El 255 marcaba el final en otros programas, y aquí se queda en medio.
+    let v: U64 = (o + 128 & 255) >> 4;
+    let vol = if x.afinada and o == 255 { 8 } else { pasos[v] };
     // Las últimas dejan puesto un tono, tan agudo que no se oye, y se queda en la mitad.
-    x.chip.fijo[2] = x.chip.niveles[pasos[v] * 2 + 1] * (if x.ancha { 1.0 } else { 0.5 });
+    x.chip.fijo[2] = x.chip.niveles[vol * 2 + 1] * (if x.ancha and not x.afinada { 1.0 } else { 0.5 });
     let mut k: U64 = ((p.to_f64() + 1.0 - x.golpe) / paso).to_i64();
     k += 1;
     if k > n { k = n; }

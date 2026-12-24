@@ -41,7 +41,7 @@ fn conocido(n: ref Text) -> Bool {
 }
 
 /// Las de Jochen Hippel, que piden uno de sus programas de Atari ST.
-fn de_hippel(n: ref Text) -> Bool { n == "MCODER" or n == "COSOTFMX" or n == "TFMX" }
+fn de_hippel(n: ref Text) -> Bool { n == "MCODER" or n == "COSOTFMX" or n == "NINJATFMX" or n == "TFMX" }
 
 /// Si la canción son datos de otro formato, que se abren como un fichero suelto.
 pub fn son_datos(p: ref Pista) -> Bool { conocido(ref p.pide) }
@@ -149,8 +149,17 @@ pub fn datos(d: ref List[U8], p: ref Pista) -> List[U8] effects { alloc } {
     if p.pide == "TFMX_ST" { let marca: Array[U8, 4] = [84, 70, 83, 84]; for i in 0..4 { r.push(marca[i]); } }
     // Las de The Mind, tampoco.
     if p.pide == "AENIGMATICA" { let marca: Array[U8, 4] = [77, 73, 78, 68]; for i in 0..4 { r.push(marca[i]); } }
-    let desde = p.de + if bytes.pone(ref d, p.de, ref "YMST") and not con_ymst(ref p.pide) { sin_ymst(ref d, p.de, p.largo) } else { 0 };
+    let desde = p.de + if bytes.pone(ref d, p.de, ref "YMST") and not con_ymst(ref p.pide) { sin_ymst(ref d, p.de, p.largo) } else { if p.pide == "NINJATFMX" { 4 } else { 0 } };
     for i in desde..p.de + p.largo { if i < d.len() { r.push(d[i]); } }
+    // Las de "Ninja Remix" dicen antes dónde están sus percusiones. Se guarda en un hueco, con un 255 para saberlo.
+    if p.pide == "NINJATFMX" and r.len() > 64 {
+        let n: U64 = bytes.u32b(ref d, p.de);
+        let a = if n > 4 and n < 16777216 { n - 4 } else { 0 };
+        r[28] = 255;
+        r[29] = a >> 16;
+        r[30] = (a >> 8) & 255;
+        r[31] = a & 255;
+    }
     // Algunas llevan cambiadas las primeras letras, que el programa no mira.
     if p.pide == "MCODER" and r.len() > 64 and r[0] == 0 and r[2] == 83 and r[3] == 79 { r[0] = 67; r[1] = 79; }
     r
