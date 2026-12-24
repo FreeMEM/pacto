@@ -86,6 +86,16 @@ fn propiedad_sin_fugas() {
     }
 }
 
+/// `unwrap_or` se queda con uno de los dos valores y libera el otro, venga de donde venga.
+#[test]
+fn unwrap_or_sin_fugas() {
+    let programa = "compilador/oro/nativo/reserva.pacto";
+    let bin = compilar(programa);
+    let o = ejecutar(&bin, &[], b"", &[("PACTO_RT_CONTAR", "1")]);
+    let interprete = Command::new(env!("CARGO_BIN_EXE_pacto")).args(["run", programa]).current_dir(repo()).output().unwrap();
+    assert_eq!(String::from_utf8_lossy(&o.stdout), String::from_utf8_lossy(&interprete.stdout), "la salida compilada no es la del intérprete");
+    assert!(String::from_utf8_lossy(&o.stderr).starts_with("reservas vivas: 0\n"), "{}", String::from_utf8_lossy(&o.stderr));
+}
 
 /// Una lista prestada con `ref` no cambia mientras dura la llamada (F3.4): su cabecera (puntero y largo) se lee una
 /// vez al entrar. En el LLVM optimizado de `mezcla`, el bucle interior ya no relee la de `regs` ni la de `de`.
