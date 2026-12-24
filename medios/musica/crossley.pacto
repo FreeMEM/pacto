@@ -1,0 +1,480 @@
+module medios.musica.crossley level 1
+
+use medios.bytes
+use medios.maquinas.ay
+use medios.maquinas.ay.{Ay}
+
+// La música de "Hunt for Red October" (Neil Crossley) y "Space Gun" (4-Mat) de Atari ST.
+//
+// Los dos juegos llevan el mismo programa con pequeños cambios. Una canción es una lista de patrones de 64 filas y tres
+// voces; cada nota ocupa tres bytes y un byte con el bit alto son filas en silencio. Los instrumentos cambian el tono, el
+// ruido y el volumen con tres listas. Va a 50 pasos por segundo.
+//
+// Se respetan cuatro rarezas del programa: la voz C manda sobre el ruido de las otras, al empezar una nota el ruido sale de
+// la tabla de tonos, y saltar lleva a un patrón y no a una
+// posición de la lista, y un tono que baja por debajo de la tabla suena con lo último que se mandó al chip.
+
+type Voz {
+    va: U64,
+    espera: U32, nota: U32, periodo: U32, instrumento: U32, sube: U32,
+    // Dónde empieza cada lista del instrumento (0, no la hay) y por dónde va.
+    tonos: U64, ruidos: U64, vols: U64, va_tono: U64, va_ruido: U64, va_vol: U64,
+    arpegio: U32, con_arpegio: Bool,
+    resbala: U32, resbalando: Bool, abajo: Bool,
+    // El vibrato: lo hondo, lo que tarda cada mitad y lo que espera al empezar.
+    hondo: U32, cada: U32, tarda: U32, con_vibrato: Bool,
+    amplio: U32, vaiven: U32, resta: U32, cuenta_vib: U32, espera_vib: U32, esperando: Bool, vibrando: Bool,
+    cuenta_vol: U32,
+    // El volumen puesto a mano. En "Hunt" es un tope; en "Space Gun", manda sobre la lista.
+    volumen: U32, a_mano: Bool, de_lista: U32, puesto: U32,
+    ruido_fijo: Bool, dura_ruido: U32, queda_ruido: U32, cual_ruido: U32,
+    nota_ruido: U32, ruido: U32,
+}
+
+pub type Crossley {
+    d: List[U8],
+    // Dónde empiezan la canción, los instrumentos y aquello desde lo que cuentan sus señas.
+    song: U64, tabla: U64, base: U64,
+    pistola: Bool,
+    v: List[Voz],
+    fila: U32, puesto: U64, ritmo: U32, cuenta: U32, nueva: Bool, corta: Bool, salta: U32, saltados: List[U64],
+    // Lo que se va escribiendo para el chip, y lo que se le mandó en el paso anterior.
+    reg: Array[U32, 11], antes: Array[U32, 11],
+    ay: Ay,
+    salida: F64, falta: F64,
+    parada: Bool, acabada: Bool,
+}
+
+/// El periodo de una nota.
+fn periodo(n: U32) -> U32 {
+    let t: Array[U32, 96] = [
+        3823, 3608, 3405, 3214, 3034, 2863, 2703, 2551, 2408, 2273, 2145, 2025, 1911, 1804, 1703, 1607,
+        1517, 1432, 1351, 1276, 1204, 1136, 1073, 1012, 956, 902, 851, 804, 758, 716, 676, 638,
+        602, 568, 536, 506, 478, 451, 426, 402, 379, 358, 338, 319, 301, 284, 268, 253,
+        239, 225, 213, 201, 190, 179, 169, 159, 150, 142, 134, 127, 119, 113, 106, 100,
+        95, 89, 84, 80, 75, 71, 67, 63, 60, 56, 53, 50, 47, 45, 42, 40,
+        38, 36, 34, 32, 30, 28, 27, 25, 24, 22, 21, 20, 19, 18, 17, 16,
+    ];
+    if n < 96 { return t[n]; }
+    // Detrás está la tabla de ruidos.
+    if n < 144 { let k = (n - 96) * 2; (soplo(k) << 8) | soplo(k + 1) } else { 0 }
+}
+
+/// El periodo que lee el programa, que delante de la tabla tiene lo que va mandando al chip.
+fn lee_periodo(x: ref Crossley, n: U32) -> U32 {
+    if n < 32768 { return periodo(n); }
+    let k: U64 = 65536 - n;
+    if k == 3 { return x.antes[10] << 8; }
+    if k > 3 and k < 9 { let i = 16 - k * 2; return (x.antes[i] << 8) | x.antes[i + 1]; }
+    if k > 8 and k < 20 { let i: U32 = 19 - k; return (i << 8) | x.reg[i]; }
+    if x.pistola or k < 20 { 0 } else { de_voz(ref x.v[2], k - 20) }
+}
+
+/// Aún más atrás está cómo va la tercera voz.
+fn de_voz(v: ref Voz, k: U64) -> U32 {
+    let t: Array[U32, 17] = [
+        v.resta, v.ruido << 8, v.nota_ruido, v.cual_ruido << 8, v.queda_ruido, v.dura_ruido, v.volumen << 8, v.cuenta_vol, v.cuenta_vib,
+        v.cada, v.espera_vib, v.tarda, v.vaiven, v.amplio, v.hondo, v.resbala, v.arpegio << 8,
+    ];
+    if k < 17 { t[k] } else { 0 }
+}
+
+/// El ruido con el que empieza una nota: el byte que le toca de la tabla de tonos.
+fn de_paso(n: U32) -> U32 {
+    let p = periodo(n / 2);
+    if n % 2 == 0 { p >> 8 } else { p & 255 }
+}
+
+/// El ruido de una nota de la lista de ruidos.
+fn soplo(n: U32) -> U32 {
+    if n > 65343 { return de_paso(n - 65344); }
+    if n < 96 { 31 - n / 3 } else { 0 }
+}
+
+/// Cuánto se multiplica un resbalón según lo grave que sea la nota.
+fn crece(n: U32, pistola: Bool) -> U32 {
+    let octavas: U32 = if pistola { 5 } else { 3 };
+    if n / 12 < octavas { octavas - n / 12 } else { 0 }
+}
+
+/// Lo hondo que queda el vibrato en una nota.
+fn hondura(n: U32, h: U32) -> U32 {
+    if n < 12 { return h << 3; }
+    if n < 24 { return h << 2; }
+    if n < 36 { return h << 1; }
+    if n < 48 { return h; }
+    let t: Array[U32, 9] = [14, 14, 12, 12, 11, 11, 10, 10, 9];
+    if n < 57 { return if h < t[n - 48] { h } else { t[n - 48] }; }
+    if n < 60 { h >> 1 } else { h >> 2 }
+}
+
+/// El volumen del chip de uno de 0 a 63.
+fn nivel(v: U32, pistola: Bool) -> U32 {
+    if v > 63 { return 15; }
+    if pistola { return if v < 16 { v / 2 } else { if v < 32 { 8 + (v - 16) / 4 } else { 12 + (v - 32) / 8 } }; }
+    let t: Array[U32, 7] = [0, 1, 2, 4, 6, 7, 8];
+    if v < 56 { t[v / 8] } else { if v == 63 { 15 } else { v - 47 } }
+}
+
+/// Dónde está cada cosa.
+type Sitio { song: U64, tabla: U64, base: U64, pistola: Bool, bien: Bool }
+
+fn busca(d: ref List[U8]) -> Sitio {
+    let mal = Sitio { song: 0, tabla: 0, base: 0, pistola: false, bien: false };
+    let a: U64 = bytes.u32b(ref d, 0);
+    if a != 1498239828 { return mal; }
+    let mut p: U64 = 0;
+    for k in 0..24 {
+        let v: U64 = bytes.u32b(ref d, 4 + k * 8);
+        if v == 2147506529 and p == 0 { p = bytes.u32b(ref d, 8 + k * 8); }
+    }
+    if p == 0 or p + 200 > d.len() { return mal; }
+    let m: U64 = bytes.u16b(ref d, p);
+    let pistola = m == 24602;
+    let q = if pistola { p + 28 } else { p };
+    let largo: U64 = bytes.u32b(ref d, q);
+    let tabla = q + largo;
+    let song = q + 4;
+    // La cabecera lo repite dos veces: el primer patrón empieza tras la lista de patrones, y los instrumentos tras el último.
+    let primero: U64 = bytes.u16(ref d, song + 2);
+    let fin: U64 = bytes.u16(ref d, song + 4);
+    let pat: U64 = bytes.u16(ref d, song + 134);
+    let n: U64 = bytes.u8(ref d, song);
+    let bien = tabla + 4 <= d.len() and primero > 134 and primero % 2 == 0 and fin > primero and fin <= largo and largo <= fin + 8
+        and pat >= primero and pat < fin and n > 0 and n <= 128;
+    Sitio { song: song, tabla: tabla, base: if pistola { q } else { tabla }, pistola: pistola, bien: bien }
+}
+
+/// ¿Es una de estas canciones?
+pub fn es(d: ref List[U8]) -> Bool { let s = busca(ref d); s.bien }
+
+/// ¿Es de "Space Gun"?
+pub fn de_pistola(d: ref List[U8]) -> Bool { let s = busca(ref d); s.pistola }
+
+fn callada() -> Voz {
+    Voz {
+        va: 0, espera: 0, nota: 0, periodo: 0, instrumento: 0, sube: 0,
+        tonos: 0, ruidos: 0, vols: 0, va_tono: 0, va_ruido: 0, va_vol: 0,
+        arpegio: 0, con_arpegio: false, resbala: 0, resbalando: false, abajo: false,
+        hondo: 0, cada: 0, tarda: 0, con_vibrato: false,
+        amplio: 0, vaiven: 0, resta: 0, cuenta_vib: 0, espera_vib: 0, esperando: false, vibrando: false,
+        cuenta_vol: 0, volumen: 15, a_mano: false, de_lista: 0, puesto: 0,
+        ruido_fijo: false, dura_ruido: 0, queda_ruido: 0, cual_ruido: 0, nota_ruido: 0, ruido: 0,
+    }
+}
+
+/// Prepara la canción.
+pub fn monta(d: ref List[U8], salida: U32) -> Option[Crossley] effects { alloc } {
+    let s = busca(ref d);
+    if not s.bien { return None; }
+    let mut x = Crossley {
+        d: d.copy(), song: s.song, tabla: s.tabla, base: s.base, pistola: s.pistola, v: [],
+        fila: 0, puesto: 0, ritmo: 6, cuenta: 1, nueva: false, corta: false, salta: 65535, saltados: [],
+        reg: [0, 0, 0, 0, 0, 0, 0, if s.pistola { 248 } else { 255 }, 0, 0, 0], antes: [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0],
+        ay: ay.nuevo(2005312.0, salida, true, 0), salida: salida.to_f64(), falta: 0.0, parada: false, acabada: false,
+    };
+    for _c in 0..3 { x.v.push(callada()); }
+    let p: U64 = bytes.u8(ref x.d, s.song + 6);
+    patron(mut x, p);
+    Some(x)
+}
+
+/// Pone las tres voces al principio de un patrón.
+fn patron(x: mut Crossley, p: U64) {
+    let q: U64 = bytes.u16(ref x.d, x.song + 134 + p * 2);
+    let a = x.song + q;
+    let b: U64 = bytes.u16(ref x.d, a);
+    let c: U64 = bytes.u16(ref x.d, a + 2);
+    x.v[0].va = a + 4;
+    x.v[1].va = a + 4 + b;
+    x.v[2].va = a + 4 + c;
+    for i in 0..3 { x.v[i].espera = 0; }
+    x.fila = 0;
+}
+
+fn con_tono(x: mut Crossley, c: U32, si: Bool) { let b: U32 = 1 << c; x.reg[7] = if si { x.reg[7] & (255 - b) } else { x.reg[7] | b }; }
+
+fn con_ruido(x: mut Crossley, c: U32, si: Bool) { let b: U32 = 8 << c; x.reg[7] = if si { x.reg[7] & (255 - b) } else { x.reg[7] | b }; }
+
+/// Una seña de un instrumento; 0 si no la hay.
+fn sena(x: ref Crossley, i: U64) -> U64 {
+    let v: U64 = bytes.u32b(ref x.d, i);
+    if v == 0 { 0 } else { x.base + v }
+}
+
+fn instrumento(x: mut Crossley, c: U64, n: U64) {
+    let q: U64 = bytes.u32b(ref x.d, x.tabla + n * 4);
+    let i = x.base + q;
+    con_tono(mut x, c, false);
+    con_ruido(mut x, c, false);
+    let tonos = sena(ref x, i + 6);
+    let ruidos = sena(ref x, i + 10);
+    let vols = sena(ref x, i + 14);
+    if tonos > 0 { con_tono(mut x, c, true); }
+    if ruidos > 0 { con_ruido(mut x, c, true); }
+    let dura: U32 = bytes.u8(ref x.d, i + 2);
+    let cual: U32 = bytes.u8(ref x.d, i + 3);
+    let vib: U32 = bytes.u8(ref x.d, i + 4);
+    x.v[c].sube = bytes.u16b(ref x.d, i);
+    x.v[c].tonos = tonos;
+    x.v[c].ruidos = ruidos;
+    x.v[c].vols = vols;
+    x.v[c].ruido_fijo = ruidos == 0 and dura > 0;
+    if x.v[c].ruido_fijo {
+        x.v[c].dura_ruido = dura;
+        x.v[c].queda_ruido = dura;
+        x.v[c].cual_ruido = if x.pistola { soplo(cual) } else { cual };
+    }
+    x.v[c].con_vibrato = vib > 0;
+    x.v[c].esperando = vib > 0;
+    x.v[c].vibrando = false;
+    if vib > 0 {
+        x.v[c].hondo = vib >> 4;
+        x.v[c].cada = vib & 15;
+        x.v[c].cuenta_vib = vib & 15;
+        x.v[c].tarda = bytes.u8(ref x.d, i + 5);
+        x.v[c].espera_vib = x.v[c].tarda;
+    }
+}
+
+fn nota(x: mut Crossley, c: U64, n: U32) {
+    let m = (n + x.v[c].sube) & 65535;
+    x.v[c].nota = m;
+    x.v[c].nota_ruido = m;
+    x.v[c].periodo = lee_periodo(ref x, m);
+    x.v[c].ruido = de_paso(m);
+    if x.v[c].con_vibrato {
+        x.v[c].amplio = hondura(m, x.v[c].hondo);
+        x.v[c].vaiven = x.v[c].amplio;
+    }
+    x.v[c].va_tono = x.v[c].tonos;
+    x.v[c].va_ruido = x.v[c].ruidos;
+    x.v[c].va_vol = x.v[c].vols;
+    x.v[c].cuenta_vib = x.v[c].cada;
+    x.v[c].espera_vib = x.v[c].tarda;
+    x.v[c].esperando = x.v[c].con_vibrato;
+    x.v[c].vibrando = false;
+    x.v[c].queda_ruido = x.v[c].dura_ruido;
+    x.v[c].cuenta_vol = 0;
+    x.v[c].resta = 0;
+    x.v[c].puesto = 0;
+    if x.v[c].ruido_fijo { con_ruido(mut x, c, true); x.reg[6] = x.v[c].cual_ruido; }
+}
+
+/// Una fila de una voz.
+fn lee(x: mut Crossley, c: U64) {
+    if x.v[c].espera > 0 { x.v[c].espera -= 1; return (); }
+    let q = x.v[c].va;
+    let a: U32 = bytes.u8(ref x.d, q);
+    if a > 127 {
+        // Con cero filas que esperar, el original daba la vuelta a su cuenta y esperaba 65536.
+        x.v[c].espera = if a == 128 { 65535 } else { a - 129 };
+        x.v[c].va = q + 1;
+        return ();
+    }
+    let b: U32 = bytes.u8(ref x.d, q + 1);
+    let z: U32 = bytes.u8(ref x.d, q + 2);
+    let e = b & 15;
+    let n = a & 63;
+    x.v[c].con_arpegio = false;
+    x.v[c].resbalando = false;
+    x.v[c].abajo = false;
+    x.v[c].arpegio = 0;
+    x.v[c].a_mano = false;
+    if not x.pistola { x.v[c].volumen = 15; }
+    let i = (b >> 4) | ((a & 64) >> 2);
+    if i > 0 and i != x.v[c].instrumento {
+        x.v[c].instrumento = i;
+        instrumento(mut x, c, i - 1);
+    }
+    x.v[c].va = if x.pistola and e == 7 { q + 2 } else { q + 3 };
+    if e == 0 and z > 0 { x.v[c].arpegio = z; x.v[c].con_arpegio = true; }
+    if e == 1 or e == 2 {
+        // En "Hunt" la nota que sigue sonando sube dos veces lo del instrumento.
+        let m = if n < 63 { n + x.v[c].sube } else { if x.pistola { x.v[c].nota } else { x.v[c].nota + x.v[c].sube } };
+        x.v[c].resbala = (z << crece(m & 65535, x.pistola)) & 65535;
+        x.v[c].resbalando = true;
+        x.v[c].abajo = e == 2;
+    }
+    if e == 8 { x.parada = true; x.acabada = true; return (); }
+    if e == 11 { x.corta = true; x.salta = z; }
+    if e == 12 { x.v[c].volumen = nivel(z, x.pistola); x.v[c].a_mano = true; }
+    if e == 13 { x.corta = true; }
+    if e == 15 { x.ritmo = z; }
+    if n < 63 { nota(mut x, c, n); }
+}
+
+/// El valor que toca de una lista de notas; 128 si no cambia. Mueve la señal `va`.
+fn sigue(d: ref List[U8], lista: U64, va: mut U64) -> I32 {
+    let mut v: U32 = bytes.u8(ref d, va);
+    if v == 128 { return 128; }
+    if v == 129 {
+        let k: U64 = bytes.u8(ref d, va + 1);
+        va = lista + k;
+        v = bytes.u8(ref d, va);
+    }
+    va += 1;
+    if v > 127 { let s: I32 = v; s - 256 } else { v }
+}
+
+/// La nota `n` movida `m`; las que se salen por debajo quedan fuera de la tabla.
+fn mueve(n: U32, m: I32) -> U32 {
+    let a: I32 = n;
+    let b = a + m;
+    if b < 0 { b + 65536 } else { b & 65535 }
+}
+
+fn mueve_vibrato(v: mut Voz) {
+    if v.esperando {
+        if v.espera_vib == 0 { v.esperando = false; v.vibrando = true; } else { v.espera_vib -= 1; }
+    }
+}
+
+fn hace_vibrato(v: mut Voz) {
+    if not v.vibrando { return (); }
+    if v.cuenta_vib > 0 { v.cuenta_vib -= 1; return (); }
+    v.cuenta_vib = v.cada;
+    v.vaiven = v.vaiven ^ v.amplio;
+    v.resta = v.vaiven;
+}
+
+fn volumen(x: mut Crossley, c: U64) {
+    if x.v[c].vols == 0 { return (); }
+    let r: U32 = 8 + c;
+    if x.v[c].puesto == 0 {
+        if x.v[c].cuenta_vol > 0 { x.v[c].cuenta_vol -= 1; } else {
+            let q = x.v[c].va_vol;
+            let k: U32 = bytes.u8(ref x.d, q);
+            if k < 255 {
+                let w: U32 = bytes.u8(ref x.d, q + 1);
+                x.v[c].cuenta_vol = k;
+                x.v[c].va_vol = q + 2;
+                x.v[c].de_lista = w;
+                let tope = x.v[c].volumen;
+                pon(mut x, r, if not x.pistola and w > tope and w < 128 { tope } else { w });
+            }
+        }
+    }
+    if x.pistola and x.v[c].a_mano and x.v[c].de_lista > 0 {
+        let w = x.v[c].volumen;
+        pon(mut x, r, w);
+        x.v[c].puesto = if w == 0 { 1 } else { 0 };
+    }
+}
+
+/// Lo que cambia una voz en cada paso.
+fn voz(x: mut Crossley, c: U64) {
+    if not x.pistola or x.v[c].de_lista > 0 {
+        mueve_vibrato(mut x.v[c]);
+        if x.v[c].ruido_fijo {
+            if x.v[c].queda_ruido == 0 { con_ruido(mut x, c, false); } else { x.v[c].queda_ruido -= 1; }
+        }
+        if x.v[c].tonos > 0 {
+            let lista = x.v[c].tonos;
+            let mut va = x.v[c].va_tono;
+            let m = sigue(ref x.d, lista, mut va);
+            x.v[c].va_tono = va;
+            if m != 128 { x.v[c].nota = mueve(x.v[c].nota, m); let p = lee_periodo(ref x, x.v[c].nota); x.v[c].periodo = p; }
+        }
+        if x.v[c].ruidos > 0 {
+            let lista = x.v[c].ruidos;
+            let mut va = x.v[c].va_ruido;
+            let m = sigue(ref x.d, lista, mut va);
+            x.v[c].va_ruido = va;
+            if m != 128 { x.v[c].nota_ruido = mueve(x.v[c].nota_ruido, m); x.v[c].ruido = soplo(x.v[c].nota_ruido); }
+        }
+        hace_vibrato(mut x.v[c]);
+    }
+    volumen(mut x, c);
+    if x.v[c].resbalando and x.nueva {
+        let r = x.v[c].resbala;
+        let p = x.v[c].periodo;
+        x.v[c].periodo = (if x.v[c].abajo { p + r } else { p + 65536 - r }) & 65535;
+    }
+    if x.v[c].con_arpegio {
+        let a = x.v[c].arpegio;
+        x.v[c].arpegio = ((a << 4) | (a >> 4)) & 255;
+        let m = (x.v[c].nota + (x.v[c].arpegio & 15)) & 65535;
+        x.v[c].periodo = lee_periodo(ref x, m);
+    }
+    let p = (x.v[c].periodo + 65536 - x.v[c].resta) & 65535;
+    let r: U32 = c * 2;
+    pon(mut x, r, p & 255);
+    pon(mut x, r + 1, p >> 8);
+    x.reg[6] = if x.pistola and x.v[c].ruido_fijo { x.v[c].cual_ruido } else { x.v[c].ruido };
+}
+
+fn pon(x: mut Crossley, r: U32, v: U32) {
+    let m: Array[U32, 11] = [255, 15, 255, 15, 255, 15, 31, 63, 31, 31, 31];
+    if r < 11 { x.reg[r] = v; ay.escribe(mut x.ay, r, v & m[r]); }
+}
+
+/// Pasa a la posición siguiente de la lista.
+fn avanza(x: mut Crossley) {
+    let n: U64 = bytes.u8(ref x.d, x.song);
+    x.puesto += 1;
+    if x.puesto >= n { x.puesto = bytes.u8(ref x.d, x.song + 1); x.acabada = true; }
+    let p: U64 = bytes.u8(ref x.d, x.song + 6 + x.puesto);
+    patron(mut x, p);
+}
+
+fn filas(x: mut Crossley) effects { alloc } {
+    x.nueva = true;
+    x.cuenta = if x.ritmo == 0 { 65536 } else { x.ritmo };
+    for c in 0..3 { lee(mut x, c); }
+    if x.corta {
+        x.corta = false;
+        if x.salta < 65535 {
+            let p: U64 = x.salta;
+            x.salta = 65535;
+            let mut ya = false;
+            for s in x.saltados { if s == p { ya = true; } }
+            if ya { x.acabada = true; }
+            x.saltados.push(p);
+            if x.saltados.len() > 256 { x.saltados = []; }
+            patron(mut x, p);
+        } else { avanza(mut x); }
+        return ();
+    }
+    x.fila += 1;
+    if x.fila >= 64 { avanza(mut x); }
+}
+
+/// Un paso de la música.
+fn paso(x: mut Crossley) effects { alloc } {
+    x.falta += x.salida / 50.0;
+    if x.parada { return (); }
+    x.cuenta -= 1;
+    if x.cuenta == 0 { filas(mut x); }
+    for c in 0..3 { voz(mut x, c); }
+    x.nueva = false;
+    let r = x.reg[6];
+    let m = x.reg[7];
+    pon(mut x, 6, r);
+    pon(mut x, 7, m);
+    x.antes = x.reg.copy();
+    if x.parada { for c in 0..3 { let k: U32 = 8 + c; pon(mut x, k, 0); } }
+}
+
+/// Toca `n` instantes en `sale`, izquierda y derecha, de -32768 a 32767.
+pub fn rellena(x: mut Crossley, sale: mut List[F32], n: U64) effects { alloc } requires sale.len() >= n * 2 "dos números por instante" {
+    let mut hecho: U64 = 0;
+    while hecho < n {
+        while x.falta < 1.0 { paso(mut x); }
+        let mut k: U64 = x.falta.to_i64();
+        if k > n - hecho { k = n - hecho; }
+        x.falta -= k.to_f64();
+        ay.suena(mut x.ay, mut sale, hecho, k, 12000.0);
+        hecho += k;
+    }
+}
+
+/// Lo último que sonó en un canal, de 0 a 1.
+pub fn ve(x: ref Crossley, i: U64) -> F32 { if i < 3 { x.ay.ve[i] } else { 0.0 } }
+
+/// Los instantes que dura, o `tope` si no acaba antes. La deja en su final.
+pub fn dura(x: mut Crossley, tope: U64) -> U64 effects { alloc } {
+    let mut n = 0.0;
+    while not x.acabada and n < tope.to_f64() { x.falta = 0.0; paso(mut x); n += x.falta; }
+    n.to_i64()
+}

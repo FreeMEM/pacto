@@ -110,6 +110,7 @@ use medios.musica.tao_hubbard
 use medios.musica.soundsmith
 use medios.musica.archimedes
 use medios.musica.chipmon
+use medios.musica.crossley
 use medios.musica.dosound
 use medios.musica.graoumf
 use medios.musica.quadra
@@ -213,6 +214,7 @@ pub type Cancion {
     con_mmmo: List[tao_hubbard.Mmmo],
     con_elof: List[elof.Elof],
     con_psgt: List[psgtracker.Psgt],
+    con_cross: List[crossley.Crossley],
     con_chipmon: List[chipmon.ChipMon],
     con_stos: List[stos.Stos],
     con_tfst: List[tfmx_st.TfmxSt],
@@ -230,7 +232,7 @@ pub type Cancion {
 
 fn vacia(formato: Text, titulo: Text) -> Cancion {
     Cancion {
-        formato: formato, titulo: titulo, autor: "", nota: "", canciones: 1, numeros: [], cual: 0, fuerza: 1.0, led: led.nuevo(), modulo: [], con_xm: [], con_it: [], con_zx: [], con_kss: [], con_sam: [], con_ym: [], con_pt: [], con_stc: [], con_fxm: [], con_sqt: [], con_ftc: [], con_gtr: [], con_psm: [], con_c64: [], con_sap: [], con_midi: [], con_adlib: [], con_tfmx: [], con_ahx: [], con_fc: [], con_bp: [], con_puma: [], con_jam: [], con_quadra: [], con_dss: [], con_mug: [], con_sid2: [], con_info: [], con_lori: [], con_fpl: [], con_med: [], con_funk: [], con_amc: [], con_beep: [], con_aon: [], con_syph: [], con_mdx: [], con_s98: [], con_mgs: [], con_bgm: [], con_opx: [], con_hipc: [], con_arkos: [], con_maxtrax: [], con_hipst: [], con_fst: [], con_mbm: [], con_eup: [], con_fmp: [], con_tfe: [], con_starkos: [], con_pmd: [], con_sonic: [], con_syn: [], con_fab: [], con_ctrl: [], con_jos: [], con_fol: [], con_synt: [], con_is: [], con_is1: [], con_voo: [], con_delta: [], con_ml: [], con_q4: [], con_ssd: [], con_magico: [], con_magico25: [], con_mon: [], con_magico30: [], con_mmmo: [], con_elof: [], con_psgt: [], con_chipmon: [], con_stos: [], con_tfst: [], con_graft: [], con_dosound: [], con_ss: [], con_arq: [], con_gra: [], con_ftm: [], con_sndh: [], con_juego: [],
+        formato: formato, titulo: titulo, autor: "", nota: "", canciones: 1, numeros: [], cual: 0, fuerza: 1.0, led: led.nuevo(), modulo: [], con_xm: [], con_it: [], con_zx: [], con_kss: [], con_sam: [], con_ym: [], con_pt: [], con_stc: [], con_fxm: [], con_sqt: [], con_ftc: [], con_gtr: [], con_psm: [], con_c64: [], con_sap: [], con_midi: [], con_adlib: [], con_tfmx: [], con_ahx: [], con_fc: [], con_bp: [], con_puma: [], con_jam: [], con_quadra: [], con_dss: [], con_mug: [], con_sid2: [], con_info: [], con_lori: [], con_fpl: [], con_med: [], con_funk: [], con_amc: [], con_beep: [], con_aon: [], con_syph: [], con_mdx: [], con_s98: [], con_mgs: [], con_bgm: [], con_opx: [], con_hipc: [], con_arkos: [], con_maxtrax: [], con_hipst: [], con_fst: [], con_mbm: [], con_eup: [], con_fmp: [], con_tfe: [], con_starkos: [], con_pmd: [], con_sonic: [], con_syn: [], con_fab: [], con_ctrl: [], con_jos: [], con_fol: [], con_synt: [], con_is: [], con_is1: [], con_voo: [], con_delta: [], con_ml: [], con_q4: [], con_ssd: [], con_magico: [], con_magico25: [], con_mon: [], con_magico30: [], con_mmmo: [], con_elof: [], con_psgt: [], con_cross: [], con_chipmon: [], con_stos: [], con_tfst: [], con_graft: [], con_dosound: [], con_ss: [], con_arq: [], con_gra: [], con_ftm: [], con_sndh: [], con_juego: [],
     }
 }
 
@@ -765,6 +767,17 @@ fn abre_psgt(d: ref List[U8], salida: U32) -> Option[Cancion] effects { alloc } 
         Some(j) => {
             let mut c = vacia("PSG-Tracker", "");
             c.con_psgt.push(j);
+            Some(c)
+        },
+    }
+}
+
+fn abre_cross(d: ref List[U8], salida: U32) -> Option[Cancion] effects { alloc } {
+    match crossley.monta(ref d, salida) {
+        None => None,
+        Some(j) => {
+            let mut c = vacia(if crossley.de_pistola(ref d) { "4-Mat" } else { "N. Crossley" }, "");
+            c.con_cross.push(j);
             Some(c)
         },
     }
@@ -1579,6 +1592,7 @@ pub fn abre_con(d: ref List[U8], cual: U64, salida: U32, numeros: ref List[U64])
     if tao_hubbard.es(ref d) { return abre_mmmo(ref d, cual, salida); }
     if elof.es(ref d) { return abre_elof(ref d, salida); }
     if psgtracker.es(ref d) { return abre_psgt(ref d, salida); }
+    if crossley.es(ref d) { return abre_cross(ref d, salida); }
     if chipmon.es(ref d) { return abre_chipmon(ref d, salida); }
     if stos.es(ref d) { return abre_stos(ref d, cual, salida); }
     if tfmx_st.es(ref d) { return abre_tfst(ref d, cual, salida); }
@@ -1687,6 +1701,7 @@ pub fn rellena(c: mut Cancion, sale: mut List[F32], n: U64) effects { extern, al
     if c.con_mmmo.len() > 0 { tao_hubbard.rellena(mut c.con_mmmo[0], mut sale, n); }
     if c.con_elof.len() > 0 { elof.rellena(mut c.con_elof[0], mut sale, n); }
     if c.con_psgt.len() > 0 { psgtracker.rellena(mut c.con_psgt[0], mut sale, n); }
+    if c.con_cross.len() > 0 { crossley.rellena(mut c.con_cross[0], mut sale, n); }
     if c.con_chipmon.len() > 0 { chipmon.rellena(mut c.con_chipmon[0], mut sale, n); }
     if c.con_stos.len() > 0 { stos.rellena(mut c.con_stos[0], mut sale, n); }
     if c.con_tfst.len() > 0 { tfmx_st.rellena(mut c.con_tfst[0], mut sale, n); }
@@ -1778,6 +1793,7 @@ pub fn canales(c: ref Cancion) -> U64 {
     if c.con_mmmo.len() > 0 { return 3; }
     if c.con_elof.len() > 0 { return 4; }
     if c.con_psgt.len() > 0 { return 3; }
+    if c.con_cross.len() > 0 { return 3; }
     if c.con_chipmon.len() > 0 { return 3; }
     if c.con_stos.len() > 0 { return 3; }
     if c.con_tfst.len() > 0 { return 3; }
@@ -1853,6 +1869,7 @@ pub fn asoma(c: ref Cancion, sale: mut List[F32], donde: U64) effects { extern }
     for a in c.con_mmmo { for i in 0..cuantos { sale[donde + i] = tao_hubbard.ve(ref a, i); } }
     for a in c.con_elof { for i in 0..cuantos { sale[donde + i] = elof.ve(ref a, i); } }
     for a in c.con_psgt { for i in 0..cuantos { sale[donde + i] = psgtracker.ve(ref a, i); } }
+    for a in c.con_cross { for i in 0..cuantos { sale[donde + i] = crossley.ve(ref a, i); } }
     for a in c.con_chipmon { for i in 0..cuantos { sale[donde + i] = chipmon.ve(ref a, i); } }
     for a in c.con_stos { for i in 0..cuantos { sale[donde + i] = stos.ve(ref a, i); } }
     for a in c.con_tfst { for i in 0..cuantos { sale[donde + i] = tfmx_st.ve(ref a, i); } }
@@ -1946,6 +1963,7 @@ pub fn acabada(c: ref Cancion) -> Bool {
     for a in c.con_mmmo { if a.acabada { return true; } }
     for a in c.con_elof { if a.acabada { return true; } }
     for a in c.con_psgt { if a.acabada { return true; } }
+    for a in c.con_cross { if a.acabada { return true; } }
     for a in c.con_chipmon { if a.acabada { return true; } }
     for a in c.con_stos { if a.acabada { return true; } }
     for a in c.con_tfst { if a.acabada { return true; } }
@@ -2080,6 +2098,7 @@ pub fn segundos(d: ref List[U8], cual: U64) -> U64 effects { par, extern, alloc 
             if c.con_mmmo.len() > 0 { n = tao_hubbard.dura(mut c.con_mmmo[0], tope); if n >= tope { n = 0; } }
             if c.con_elof.len() > 0 { n = elof.dura(mut c.con_elof[0], tope); if n >= tope { n = 0; } }
             if c.con_psgt.len() > 0 { n = psgtracker.dura(mut c.con_psgt[0], tope); if n >= tope { n = 0; } }
+            if c.con_cross.len() > 0 { n = crossley.dura(mut c.con_cross[0], tope); if n >= tope { n = 0; } }
             if c.con_chipmon.len() > 0 { n = chipmon.dura(mut c.con_chipmon[0], tope); if n >= tope { n = 0; } }
             if c.con_stos.len() > 0 { n = stos.dura(mut c.con_stos[0], tope); if n >= tope { n = 0; } }
             if c.con_tfst.len() > 0 { n = tfmx_st.dura(mut c.con_tfst[0], tope); if n >= tope { n = 0; } }
