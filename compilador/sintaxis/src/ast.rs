@@ -265,6 +265,10 @@ impl Param {
     }
 }
 
+/// El método que escribe un valor dentro de un `f"…"`: un texto, tal cual; lo demás, como `to_text`. No se puede escribir
+/// en un programa.
+pub const EN_TEXTO: &str = "{}";
+
 /// Si de un bloque no se llega nunca al final: sale con `return`, `break` o `continue` por todos los caminos.
 pub fn bloque_sale(b: &Bloque) -> bool {
     b.stmts.iter().any(|s| match s {

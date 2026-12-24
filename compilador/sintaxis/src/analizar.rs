@@ -1,7 +1,7 @@
 //! Análisis sintáctico: tokens → árbol, con los mismos errores (E0001–E0003) que el prototipo.
 
 use crate::ast::*;
-use crate::lexico::{tokenize_fichero, Tk, Token, RESERVED_FUTURE};
+use crate::lexico::{ABRE_F, CIERRA_F, tokenize_fichero, Tk, Token, RESERVED_FUTURE};
 use crate::{Arreglo, Diag, Pos};
 use std::collections::HashMap;
 
@@ -797,8 +797,40 @@ impl Parser {
         }
     }
 
+    /// `f"hola {nombre}, {edad} años"`: vale lo mismo que `"hola " + nombre + ", " + edad.to_text() + " años"`.
+    fn texto_f(&mut self, pos: Pos) -> R<Expr> {
+        let mut todo: Option<Expr> = None;
+        loop {
+            let Tk::Str(s) = self.cur().tk.clone() else { return Err(self.fallo_esperado("}")) };
+            let tpos = self.cur().pos;
+            self.i += 1;
+            let suma = |todo: Option<Expr>, e: Expr| match todo {
+                Some(t) => Expr { k: ExprK::Bin { op: "+".into(), izq: Box::new(t), der: Box::new(e) }, pos },
+                None => e,
+            };
+            if todo.is_none() || !s.is_empty() {
+                todo = Some(suma(todo, Expr { k: ExprK::Str(s), pos: tpos }));
+            }
+            if self.eat_p(CIERRA_F).is_some() {
+                let mut t = todo.unwrap();
+                t.pos = pos;
+                return Ok(t);
+            }
+            if matches!(self.cur().tk, Tk::Str(_)) {
+                return Err(sintaxis("unas llaves vacías no dicen qué escribir", self.cur().pos)
+                    .con(vec![Arreglo::nuevo("escapar_llave", "para escribir una llave en un texto con f, ponla dos veces: '{{'")]));
+            }
+            let v = self.expr(false)?;
+            let vpos = v.pos;
+            todo = Some(suma(todo, Expr { k: ExprK::Method { recv: Box::new(v), nombre: EN_TEXTO.into(), args: vec![] }, pos: vpos }));
+        }
+    }
+
     fn primary(&mut self) -> R<Expr> {
         let pos = self.cur().pos;
+        if self.eat_p(ABRE_F).is_some() {
+            return self.texto_f(pos);
+        }
         let tk = self.cur().tk.clone();
         let simple = match &tk {
             Tk::Int(n) => Some(ExprK::Int(*n)),

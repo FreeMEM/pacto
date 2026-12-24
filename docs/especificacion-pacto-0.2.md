@@ -45,6 +45,7 @@ El código fuente es UTF-8. Las palabras clave están en inglés; los nombres, l
 - **Nombres.** Valores y funciones en `snake_case`; tipos y variantes en `PascalCase`. El formato canónico lo impondrá `pacto fmt` (aún no existe en el prototipo).
 - **Enteros.** `42`, `1_000_000`, `0xFF`. Un literal no tiene tipo fijo hasta que se usa.
 - **Texto.** Entre comillas dobles, con `\n`, `\r`, `\t`, `\0`, `\"` y `\\`. Otra letra tras la barra es E0001.
+- **Valores en un texto.** Con una `f` delante, lo que va entre llaves es una expresión: `f"hola {nombre}, {n + 1} veces"` vale lo mismo que `"hola " + nombre + ", " + (n + 1).to_text() + " veces"`, y también usa `alloc`. Un texto se lee, no se entrega. Una llave de verdad se escribe doble, `{{` y `}}`. Sin la `f`, las llaves de un texto son llaves.
 - **Comentarios.** `//` hasta el final de la línea.
 - **Unidad.** `()` es el valor vacío, lo que devuelve una función sin resultado.
 
@@ -557,7 +558,7 @@ unary      = ( "not" | "-" | "~" | "ref" ) unary | postfix ;      (* ref: en un 
 postfix    = primary { "(" args ")" | "." IDENT [ "(" args ")" ] | "[" expr "]" | "?" } ;
 args       = [ arg { "," arg } ] ;
 arg        = [ "ref" | "mut" ] expr ;
-primary    = INT | STRING | "true" | "false" | "(" ")" | "(" expr ")"
+primary    = INT | STRING | FSTRING | "true" | "false" | "(" ")" | "(" expr ")"
            | "[" [ expr { "," expr } ] "]"
            | IDENT "{" IDENT ":" expr { "," IDENT ":" expr } "}"   (* registro *)
            | IDENT | "result" | "value" | "old" "(" expr ")"
@@ -569,7 +570,7 @@ pattern    = "_" | INT | "-" INT | STRING | "true" | "false" | IDENT
            | [ IDENT "." ] IDENT [ "(" pattern { "," pattern } ")" ] ;
 ```
 
-`REGION` es un apóstrofo seguido de un nombre (`'a`). Un registro literal solo se reconoce cuando el nombre empieza por mayúscula y tras `{` viene `nombre:`. Dentro de la condición de `if`, `while`, `for` y `match` no se reconoce, para no confundirlo con el bloque.
+`FSTRING` es `f"…"` con expresiones entre llaves. `REGION` es un apóstrofo seguido de un nombre (`'a`). Un registro literal solo se reconoce cuando el nombre empieza por mayúscula y tras `{` viene `nombre:`. Dentro de la condición de `if`, `while`, `for` y `match` no se reconoce, para no confundirlo con el bloque.
 
 ## Programas de ejemplo
 

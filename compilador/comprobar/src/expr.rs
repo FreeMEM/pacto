@@ -34,7 +34,7 @@ fn metodo_valor(n: &str) -> Option<(Option<&'static [&'static str]>, usize, bool
         "split" => (Some(&["Text"]), 1, false),
         "lines" | "trim" | "to_upper" | "parse_int" => (Some(&["Text"]), 0, false),
         "starts_with" => (Some(&["Text"]), 1, false),
-        "to_text" | "copy" => (None, 0, false),
+        "to_text" | "copy" | EN_TEXTO => (None, 0, false),
         // `len` cuenta caracteres; esto, los bytes en UTF-8.
         "byte_len" => (Some(&["Text"]), 0, false),
         // Un texto en sus bytes de UTF-8, y al revés (None si no lo son).
@@ -64,7 +64,7 @@ fn ret_metodo(n: &str, r: &T, a: &[T]) -> T {
         "push" => Some(ty("()")),
         "pop" | "get" => Some(ty_args("Option", vec![elem(r)])),
         "split" | "lines" => Some(ty_args("List", vec![text_t()])),
-        "trim" | "to_upper" | "to_text" => text_t(),
+        "trim" | "to_upper" | "to_text" | EN_TEXTO => text_t(),
         "copy" | "take" => r.clone(),
         "parse_int" => Some(ty_args("Option", vec![Some(ty("I64"))])),
         "to_f64" => Some(ty("F64")),
@@ -787,11 +787,12 @@ impl<'a> Comprobador<'a> {
             _ => {}
         }
         // Lo que copia, compara o escribe un valor no vale para un `T` cualquiera; sobre un `T` suelto, nada.
-        if self.es_param(&rt) || matches!(nombre, "copy" | "get" | "unwrap_or" | "contains" | "to_text") {
+        if self.es_param(&rt) || matches!(nombre, "copy" | "get" | "unwrap_or" | "contains" | "to_text" | EN_TEXTO) {
             let suelto = self.es_param(&rt);
             // Copiar sí, si lo que hay dentro se copia (`T: Copy`).
             let copia = matches!(nombre, "copy" | "get" | "unwrap_or") && !self.tiene_param_sin_copia(&rt);
-            if !copia && self.pide_param(&rt, &format!("'{nombre}'"), pos) && suelto {
+            let que = if nombre == EN_TEXTO { "escribirlo en un texto".to_string() } else { format!("'{nombre}'") };
+            if !copia && self.pide_param(&rt, &que, pos) && suelto {
                 return None;
             }
         }
@@ -802,6 +803,10 @@ impl<'a> Comprobador<'a> {
         }
         if let Some(b) = &bt
             && b.name == "Key" {
+                if nombre == EN_TEXTO {
+                    self.err("E0707", "tipos_incompatibles", "una llave no se escribe en un texto", pos);
+                    return text_t();
+                }
                 let kind = b.args.first().cloned().flatten().map(|k| k.name);
                 let kd = kind.clone().unwrap_or("None".into());
                 let Some((eff, arity, ret)) = kind.as_deref().and_then(|k| metodo_llave(k, nombre)) else {
