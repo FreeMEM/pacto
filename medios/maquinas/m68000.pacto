@@ -57,6 +57,8 @@ fn pon1(b: mut St, d: U32, v: U32) {
     let q: U64 = d & 16777215;
     // Los chips del Amiga cogen siempre dos bytes: ven el mismo repetido.
     if b.amiga.len() > 0 and q >= b.ram.len() { bus_st.pon_amiga(mut b, d, (v & 255) * 257); return (); }
+    // En el Atari un byte suelto sale repetido, y el chip de sonido lo coge igual en su dirección par que en la impar.
+    if q >> 8 == 65416 and b.amiga.len() == 0 { bus_st.pon(mut b, d & 4294967294, v & 255); return (); }
     bus_st.pon(mut b, d, v & 255);
 }
 

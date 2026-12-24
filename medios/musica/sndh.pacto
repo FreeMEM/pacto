@@ -141,9 +141,27 @@ fn llama(m: mut Maquina, donde: U32) {
     m68000.pon_estado(mut m.cpu, 8960);
     m.cpu.r[15] = m.pila - 4;
     m68000.pon4(mut m.bus, m.cpu.r[15], vuelta());
+    // Hay programas hechos para una interrupción, que acaban en RTE: saca dos bytes de estado y cuatro de vuelta, que así también es
+    // la buena.
+    let pila: U64 = m.pila;
+    if pila + 1 < m.bus.ram.len() { m.bus.ram[pila] = 16; m.bus.ram[pila + 1] = 0; }
     m.cpu.pc = donde;
     m.cpu.quieto = false;
     m.ocioso = false;
+}
+
+/// Las etiquetas con las que la máquina dice qué es: un STE, con su sonido por memoria. Sin ellas hay canciones que se callan.
+fn es_ste(b: mut St) {
+    let t = b.t;
+    m68000.pon4(mut b, 1440, 1792);
+    m68000.pon4(mut b, 1792, 1598899016);
+    m68000.pon4(mut b, 1796, 65536);
+    m68000.pon4(mut b, 1800, 1599295044);
+    m68000.pon4(mut b, 1804, 3);
+    m68000.pon4(mut b, 1808, 0);
+    m68000.pon4(mut b, 1812, 0);
+    // Ya estaban puestas: no gastan tiempo.
+    b.t = t;
 }
 
 /// Deja la memoria como la encuentra un programa recién cargado.
@@ -187,6 +205,7 @@ pub fn monta_suelto(x: ref List[U8], e: ref Encargo, salida: U32) -> Maquina eff
     let sitio: U64 = e.sitio;
     for i in 0..x.len() { if sitio + i < b.ram.len() { b.ram[sitio + i] = x[i]; } }
     prepara(mut b);
+    es_ste(mut b);
     // La familia de Zound Dragger lee aquí el volumen general, de 0 a 16.
     m68000.pon2(mut b, 1050, 16);
     // La llamada 14 al sistema: la atiende `llamada`, y para correr lo que le pasan (Supexec) guarda los registros.
@@ -203,6 +222,7 @@ pub fn monta_suelto(x: ref List[U8], e: ref Encargo, salida: U32) -> Maquina eff
         llama(mut m, e.sitio);
         espera(mut m);
     }
+    enciende(mut m.bus, ref x, e.sitio);
     m.cpu.r[0] = if e.modo == 2 { (if e.pista > 0 { e.pista - 1 } else { 0 }) } else { e.pista };
     m.cpu.r[1] = if e.ste or e.modo == 1 { 0 } else { 1 };
     m.cpu.r[2] = x.len();
@@ -227,6 +247,27 @@ pub fn monta_en(x: ref List[U8], en: U32, empieza: U32, toca: U32, a6: U32, cual
     espera(mut m);
     m.proxima = m.bus.t.to_f64();
     m
+}
+
+/// El programa de Jonathan Dunn calla la música si una casilla suya, la 68, está a cero. La ponía el juego, y en "Rambo III" cae
+/// fuera de lo que trae el disco: se deja encendida.
+fn enciende(b: mut St, x: ref List[U8], sitio: U32) {
+    let mut i: U64 = 0;
+    let mut mira = false;
+    while i + 8 < x.len() and i < 4096 and not mira {
+        if bytes.u32b(ref x, i) == 1244528708 and bytes.u16b(ref x, i + 4) == 26112 { mira = true; }
+        i += 2;
+    }
+    if not mira { return (); }
+    let hasta = i;
+    for k in 0..hasta / 2 {
+        if bytes.u16b(ref x, k * 2) == 19962 {
+            let mas: U64 = bytes.u16b(ref x, k * 2 + 2);
+            let en = k * 2 + 70 + mas;
+            let s: U64 = sitio;
+            if mas < 32768 and en >= x.len() and s + en < b.ram.len() { b.ram[s + en] = 1; }
+        }
+    }
 }
 
 /// Una llamada al sistema con el número y lo demás en la pila, detrás de lo que mete la excepción.
@@ -277,6 +318,7 @@ pub fn monta(d: ref List[U8], cual: U64, salida: U32) -> Option[Maquina] effects
             let sitio: U64 = base();
             for i in 0..x.len() { if sitio + i < b.ram.len() { b.ram[sitio + i] = x[i]; } }
             prepara(mut b);
+            es_ste(mut b);
             let cada = bus_st.reloj() / f.veces.to_f64();
             let mut m = Maquina { cpu: m68000.nuevo(), bus: b, proxima: 0.0, cada: cada, ocioso: false, toca: base() + 8, pila: 61440, sistema: false, fondo_i: 0.0, fondo_d: 0.0 };
             m.cpu.r[0] = cual + 1;
@@ -293,7 +335,9 @@ fn corre(m: mut Maquina, hasta: U64) {
     while m.bus.t < hasta {
         let t = m.bus.t.to_f64();
         if t >= m.bus.suceso { bus_st.relojes(mut m.bus); }
-        m.ocioso = m.cpu.pc == vuelta();
+        // Hay quien mira por dónde va el sonido por memoria mientras lo prepara.
+        if m.bus.dma and t > m.bus.corte + 400.0 { bus_st.suena(mut m.bus); }
+        m.ocioso = m.cpu.pc & 16777215 == vuelta();
         if m.proxima > 0.0 and t >= m.proxima and m.ocioso {
             m.proxima += m.cada;
             if m.proxima < t { m.proxima = t + m.cada; }
@@ -304,7 +348,7 @@ fn corre(m: mut Maquina, hasta: U64) {
             let v = bus_st.atiende(mut m.bus);
             if v > 0 { let _a = m68000.interrumpe(mut m.cpu, mut m.bus, 6, v); }
         }
-        m.ocioso = m.cpu.pc == vuelta();
+        m.ocioso = m.cpu.pc & 16777215 == vuelta();
         // Ya sin llamada, no se calla ningún reloj.
         if m.ocioso and m.cpu.tapa > 3 { m.cpu.tapa = 3; }
         if m.ocioso or m.cpu.quieto {
