@@ -86,6 +86,27 @@ compilador/target/release/pacto build ejemplos/hola.pacto -o hola  # native exec
 `pacto build` targets x86-64, ARM64 and WebAssembly (WASI). `pacto resumen` lists the keys and signatures of a program,
 and `pacto explica` describes it in Spanish. All the commands are in [LEEME.md](LEEME.md).
 
+A program receives what is written after its name if `main` asks for it:
+
+```
+module greet
+
+fn main(args: List[Text], console: Key[Console]) effects { console.print, alloc } {
+    for name in args { console.print(f"hello, {name}"); }
+}
+```
+
+```sh
+compilador/target/release/pacto run greet.pacto Ada Grace
+```
+
+## Made with Pacto
+
+- [Chipnotik](https://github.com/FreeMEM/chipnotik) plays music from 8 and 16-bit computers. The song formats, the sound
+  chips and the processors are written in Pacto.
+- [Retinotik](https://github.com/FreeMEM/retinotik) is a video player on top of FFmpeg and libass.
+- The compiler itself, little by little: `propio/` already has the lexer, and a test compares it with the Rust one.
+
 ## Speed
 
 Four small programs, with every Pacto check on, against the same algorithm in C with `clang -O2`. Less than 1 means
@@ -106,6 +127,7 @@ C tuned by hand is still faster in three of the four. The figures, the machine a
 | Folder | What is there |
 |---|---|
 | `compilador/` | The compiler, in Rust: parser, checker, interpreter, LLVM backend and runtime, with their tests |
+| `propio/` | The compiler written in Pacto. So far, the lexer |
 | `ejemplos/`, `fallos/` | Programs that work, and programs that break each rule on purpose |
 | `bibliotecas/` | Layers over C libraries, such as SQLite |
 | `patio/`, `estudio/` | The browser playground and a visual view of a program |

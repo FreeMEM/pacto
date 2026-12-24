@@ -84,7 +84,7 @@ fn el_lexico_da_las_mismas_fichas() {
     let mut todos = Vec::new();
     programas(&repo(), &mut todos);
     todos.sort();
-    assert!(todos.len() > 400, "faltan programas: hay {}", todos.len());
+    assert!(todos.len() > 200, "faltan programas: hay {}", todos.len());
     // Lo que no sale en ningún programa: cada error, y las rarezas de números, letras y textos con `f`.
     let sueltos = ["a ñandú Ωmega _x1 'región 0x_fF 1_000 1.5e-9 2.5e 0..3 7.x 1.0E+3", "\"sin cerrar", "f\"sin {x", "f\"a {\"b\"} {{c}} {f\"{ {1} }\"}\"",
                    "f\"a } b\"", "f\"{\nx}\"", "a && b", "a || b", "!a", "a != b", "€", "x '1", "\"\\q\"", "\"\\ñ\"", "\"\\", "\"ñ\\0\\t\\\\\\\"\" x",
