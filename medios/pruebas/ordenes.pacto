@@ -1,0 +1,27 @@
+module medios.pruebas.ordenes level 1
+
+use medios.musica.zx
+use medios.maquinas.z80
+
+// Enseña lo que un fichero AY escribe en sus puertos: para averiguar por qué una canción suena mal.
+
+fn main(c: Key[Console], leer: Key[FsRead]) -> Result[(), Text] effects { console.print, console.read, fs.read, alloc } {
+    match leer.read_bytes(c.read_line().unwrap_or("")) {
+        Err(e) => Err(e.to_text()),
+        Ok(d) => {
+            let mut m = zx.monta(ref d, 0, 48000);
+            let mut n: U64 = 0;
+            while n < 400 and m.cpu.t < 40000000 {
+                let donde = m.cpu.pc; let o1 = z80.lee(ref m.bus, donde); let o2 = z80.lee(ref m.bus, donde + 1); let o4 = z80.lee(ref m.bus, donde + 3); if m.cpu.t < 300000 { c.print("O " + o1.to_text() + " " + o2.to_text() + " " + o4.to_text() + " " + donde.to_text() + " " + z80.par(ref m.cpu, 3).to_text() + " " + z80.par(ref m.cpu, 0).to_text() + " " + z80.par(ref m.cpu, 1).to_text() + " " + z80.par(ref m.cpu, 2).to_text()); }
+                z80.paso(mut m.cpu, mut m.bus);
+                if m.bus.hay {
+                    m.bus.hay = false;
+                    n += 1;
+                    c.print(m.cpu.t.to_text() + " " + donde.to_text() + " " + m.bus.puerto.to_text() + " " + m.bus.valor.to_text());
+                }
+                if m.cpu.t >= m.proxima { m.proxima += m.cuadro; z80.interrumpe(mut m.cpu, mut m.bus); }
+            }
+            Ok(())
+        },
+    }
+}

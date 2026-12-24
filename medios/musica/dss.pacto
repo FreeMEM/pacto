@@ -1,0 +1,464 @@
+module medios.musica.dss level 1
+
+use medios.bytes
+use medios.maquinas.paula
+
+// Digital Sound Studio, de GVP para el Amiga: cuatro voces de muestras, como un MOD, con treinta efectos propios, un volumen
+// general y dieciséis afinaciones. Las cuentas son las del programa que las tocaba, tal como lo desmontó Wanted Team.
+
+type Muestra {
+    desde: U64,
+    largo: U64,
+    vuelta: U64,
+    vuelta_largo: U64,
+    fino: U64,
+    volumen: I32,
+}
+
+pub type Voz {
+    chip: paula.Voz,
+    /// La casilla que suena: el periodo escrito, el efecto y su número.
+    escrito: I32,
+    hay: Bool,
+    efecto: U32,
+    dato: I32,
+    desde: U64,
+    largo: U64,
+    vuelta: U64,
+    vuelta_largo: U64,
+    fino: U64,
+    volumen: I32,
+    periodo: I32,
+    /// Adónde resbala, y cuánto en cada tic. Cero si ya ha llegado.
+    meta: I32,
+    baja: Bool,
+    corre: I32,
+    /// Al deslizar, y al resbalar hacia una nota, ir de semitono en semitono.
+    a_saltos: Bool,
+    a_saltos_meta: Bool,
+    /// Los octetos que se salta de la muestra.
+    salta: U64,
+    /// La fila a la que se vuelve, o -1, y las veces que quedan.
+    marca: I32,
+    veces: I32,
+}
+
+pub type Estudio {
+    d: List[U8],
+    /// Los nombres de las muestras, uno por línea.
+    nombres: Text,
+    muestras: List[Muestra],
+    ordenes: List[U64],
+    periodos: List[I32],
+    vistas: List[Bool],
+    orden: U64,
+    fila: I32,
+    /// El orden desde el que se pasa al siguiente, y la fila a la que se vuelve.
+    desde_orden: I32,
+    corta: Bool,
+    vuelve: Bool,
+    vuelve_a: I32,
+    cada: I32,
+    tic: I32,
+    tempo: I32,
+    /// Lo que se le quita al volumen de todas.
+    quita: I32,
+    /// El siguiente tic en que se repite una nota y la cuenta del arpegio. Son los mismos para las cuatro voces.
+    repite: I32,
+    arpegio: I32,
+    voces: List[Voz],
+    salida: F64,
+    falta: F64,
+    acabada: Bool,
+    /// El filtro del Amiga, encendido.
+    led: Bool,
+}
+
+/// ¿Es de Digital Sound Studio?
+pub fn es(d: ref List[U8]) -> Bool effects { alloc } {
+    let n: U64 = bytes.u16b(ref d, 1436);
+    bytes.pone(ref d, 0, ref "MMU2") and n > 0 and n <= 128 and d.len() > 2590
+}
+
+/// Los nombres de las muestras, uno por línea.
+fn nombres(d: ref List[U8]) -> Text effects { alloc } {
+    let mut t = "";
+    for i in 0..31 {
+        let s = bytes.texto(ref d, 10 + i * 46, 30);
+        if not s.is_empty() { t = if t.is_empty() { s } else { t + "\n" + s }; }
+    }
+    t
+}
+
+fn calla() -> Voz {
+    Voz {
+        chip: paula.nueva(), escrito: 0, hay: false, efecto: 0, dato: 0, desde: 0, largo: 0, vuelta: 0, vuelta_largo: 0, fino: 0,
+        volumen: 0, periodo: 0, meta: 0, baja: false, corre: 0, a_saltos: false, a_saltos_meta: false, salta: 0, marca: -1, veces: 0,
+    }
+}
+
+/// Cuatro octavas en cada una de las dieciséis afinaciones.
+fn tabla() -> List[I32] effects { alloc } {
+    [
+        1712, 1616, 1524, 1440, 1356, 1280, 1208, 1140, 1076, 1016, 960, 906, 856, 808, 762, 720, 678, 640, 604, 570, 538, 508, 480, 453,
+        428, 404, 381, 360, 339, 320, 302, 285, 269, 254, 240, 226, 214, 202, 190, 180, 170, 160, 151, 143, 135, 127, 120, 113,
+        1700, 1604, 1514, 1430, 1348, 1274, 1202, 1134, 1070, 1010, 954, 900, 850, 802, 757, 715, 674, 637, 601, 567, 535, 505, 477, 450,
+        425, 401, 379, 357, 337, 318, 300, 284, 268, 253, 239, 225, 213, 201, 189, 179, 169, 159, 150, 142, 134, 126, 119, 113,
+        1688, 1592, 1504, 1418, 1340, 1264, 1194, 1126, 1064, 1004, 948, 894, 844, 796, 752, 709, 670, 632, 597, 563, 532, 502, 474, 447,
+        422, 398, 376, 355, 335, 316, 298, 282, 266, 251, 237, 224, 211, 199, 188, 177, 167, 158, 149, 141, 133, 125, 118, 112,
+        1676, 1582, 1492, 1408, 1330, 1256, 1184, 1118, 1056, 996, 940, 888, 838, 791, 746, 704, 665, 628, 592, 559, 528, 498, 470, 444,
+        419, 395, 373, 352, 332, 314, 296, 280, 264, 249, 235, 222, 209, 198, 187, 176, 166, 157, 148, 140, 132, 125, 118, 111,
+        1664, 1570, 1482, 1398, 1320, 1246, 1176, 1110, 1048, 990, 934, 882, 832, 785, 741, 699, 660, 623, 588, 555, 524, 495, 467, 441,
+        416, 392, 370, 350, 330, 312, 294, 278, 262, 247, 233, 220, 208, 196, 185, 175, 165, 156, 147, 139, 131, 124, 117, 110,
+        1652, 1558, 1472, 1388, 1310, 1238, 1168, 1102, 1040, 982, 926, 874, 826, 779, 736, 694, 655, 619, 584, 551, 520, 491, 463, 437,
+        413, 390, 368, 347, 328, 309, 292, 276, 260, 245, 232, 219, 206, 195, 184, 174, 164, 155, 146, 138, 130, 123, 116, 109,
+        1640, 1548, 1460, 1378, 1302, 1228, 1160, 1094, 1032, 974, 920, 868, 820, 774, 730, 689, 651, 614, 580, 547, 516, 487, 460, 434,
+        410, 387, 365, 345, 325, 307, 290, 274, 258, 244, 230, 217, 205, 193, 183, 172, 163, 154, 145, 137, 129, 122, 115, 109,
+        1628, 1536, 1450, 1368, 1292, 1220, 1150, 1086, 1026, 968, 914, 862, 814, 768, 725, 684, 646, 610, 575, 543, 513, 484, 457, 431,
+        407, 384, 363, 342, 323, 305, 288, 272, 256, 242, 228, 216, 204, 192, 181, 171, 161, 152, 144, 136, 128, 121, 114, 108,
+        1814, 1712, 1616, 1524, 1440, 1356, 1280, 1208, 1140, 1076, 1016, 960, 907, 856, 808, 762, 720, 678, 640, 604, 570, 538, 508, 480,
+        453, 428, 404, 381, 360, 339, 320, 302, 285, 269, 254, 240, 226, 214, 202, 190, 180, 170, 160, 151, 143, 135, 127, 120,
+        1800, 1700, 1604, 1514, 1430, 1350, 1272, 1202, 1134, 1070, 1010, 954, 900, 850, 802, 757, 715, 675, 636, 601, 567, 535, 505, 477,
+        450, 425, 401, 379, 357, 337, 318, 300, 284, 268, 253, 238, 225, 212, 200, 189, 179, 169, 159, 150, 142, 134, 126, 119,
+        1788, 1688, 1592, 1504, 1418, 1340, 1264, 1194, 1126, 1064, 1004, 948, 894, 844, 796, 752, 709, 670, 632, 597, 563, 532, 502, 474,
+        447, 422, 398, 376, 355, 335, 316, 298, 282, 266, 251, 237, 223, 211, 199, 188, 177, 167, 158, 149, 141, 133, 125, 118,
+        1774, 1676, 1582, 1492, 1408, 1330, 1256, 1184, 1118, 1056, 996, 940, 887, 838, 791, 746, 704, 665, 628, 592, 559, 528, 498, 470,
+        444, 419, 395, 373, 352, 332, 314, 296, 280, 264, 249, 235, 222, 209, 198, 187, 176, 166, 157, 148, 140, 132, 125, 118,
+        1762, 1664, 1570, 1482, 1398, 1320, 1246, 1176, 1110, 1048, 988, 934, 881, 832, 785, 741, 699, 660, 623, 588, 555, 524, 494, 467,
+        441, 416, 392, 370, 350, 330, 312, 294, 278, 262, 247, 233, 220, 208, 196, 185, 175, 165, 156, 147, 139, 131, 123, 117,
+        1750, 1652, 1558, 1472, 1388, 1310, 1238, 1168, 1102, 1040, 982, 926, 875, 826, 779, 736, 694, 655, 619, 584, 551, 520, 491, 463,
+        437, 413, 390, 368, 347, 328, 309, 292, 276, 260, 245, 232, 219, 206, 195, 184, 174, 164, 155, 146, 138, 130, 123, 116,
+        1736, 1640, 1548, 1460, 1378, 1302, 1228, 1160, 1094, 1032, 974, 920, 868, 820, 774, 730, 689, 651, 614, 580, 547, 516, 487, 460,
+        434, 410, 387, 365, 345, 325, 307, 290, 274, 258, 244, 230, 217, 205, 193, 183, 172, 163, 154, 145, 137, 129, 122, 115,
+        1724, 1628, 1536, 1450, 1368, 1292, 1220, 1150, 1086, 1026, 968, 914, 862, 814, 768, 725, 684, 646, 610, 575, 543, 513, 484, 457,
+        431, 407, 384, 363, 342, 323, 305, 288, 272, 256, 242, 228, 216, 203, 192, 181, 171, 161, 152, 144, 136, 128, 121, 114,
+    ]
+}
+
+/// Prepara una canción para sonar a `salida` instantes por segundo.
+pub fn monta(d: ref List[U8], salida: U32) -> Option[Estudio] effects { alloc } {
+    let n: U64 = bytes.u16b(ref d, 1436);
+    let mut ordenes: List[U64] = [];
+    let mut vistas: List[Bool] = [];
+    let mut patrones: U64 = 0;
+    for i in 0..n {
+        let k: U64 = bytes.u8(ref d, 1438 + i);
+        ordenes.push(k);
+        vistas.push(false);
+        if k >= patrones { patrones = k + 1; }
+    }
+    let mut p = 1566 + patrones * 1024;
+    let mut muestras: List[Muestra] = [];
+    for i in 0..31 {
+        let a = 10 + i * 46 + 30;
+        let antes: U64 = bytes.u32b(ref d, a) / 2 * 2;
+        let palabras: U64 = bytes.u16b(ref d, a + 4);
+        let salto: U64 = bytes.u32b(ref d, a + 6);
+        let dice: U64 = bytes.u16b(ref d, a + 10);
+        let mas = if dice > 1 { dice * 2 } else { 0 };
+        let desde = p + antes;
+        let largo = if desde < d.len() { palabras * 2 } else { 0 };
+        muestras.push(Muestra {
+            desde: desde, largo: largo, vuelta: desde + salto, vuelta_largo: if desde + salto < d.len() { mas } else { 0 },
+            fino: bytes.u8(ref d, a + 12) & 15, volumen: bytes.u8(ref d, a + 13),
+        });
+        if palabras > 0 { p = desde + palabras * 2 + mas; }
+    }
+    let tempo: I32 = bytes.u8(ref d, 8);
+    let cada: I32 = bytes.u8(ref d, 9);
+    let mut e = Estudio {
+        d: d.copy(), nombres: nombres(ref d), muestras: muestras, ordenes: ordenes, periodos: tabla(), vistas: vistas, orden: 0,
+        fila: 0, desde_orden: 0, corta: false, vuelve: false, vuelve_a: 0, cada: if cada == 0 { 6 } else { cada }, tic: 0,
+        tempo: if tempo < 28 { 125 } else { tempo }, quita: 0, repite: 0, arpegio: 3, voces: [], salida: salida.to_f64(), falta: 0.0,
+        acabada: false, led: false,
+    };
+    e.tic = e.cada - 1;
+    e.vistas[0] = true;
+    for i in 0..4 { let _i = i; e.voces.push(calla()); }
+    Some(e)
+}
+
+/// El mismo periodo en la afinación de la voz. Uno que no está en la tabla se queda en la última nota.
+fn afina(e: ref Estudio, fino: U64, periodo: I32) -> I32 {
+    if fino == 0 { return periodo; }
+    let mut k: U64 = 0;
+    while k < 47 and e.periodos[k] != periodo { k += 1; }
+    e.periodos[fino * 48 + k]
+}
+
+/// La nota de la tabla a la que ha llegado un periodo.
+fn escalon(e: ref Estudio, fino: U64, periodo: I32) -> I32 {
+    let mut k: U64 = 0;
+    while k < 47 and periodo < e.periodos[fino * 48 + k] { k += 1; }
+    e.periodos[fino * 48 + k]
+}
+
+fn pon_volumen(e: mut Estudio, i: U64) requires i < e.voces.len() "hay cuatro voces" {
+    let v = e.voces[i].volumen - e.quita;
+    // El chip mira siete bits, y de 64 no pasa.
+    let siete = if v < 0 { 0 } else { v & 127 };
+    e.voces[i].chip.volumen = if siete > 64 { 64 } else { siete };
+}
+
+fn suma_volumen(e: mut Estudio, i: U64, cuanto: I32) requires i < e.voces.len() "hay cuatro voces" {
+    let v = e.voces[i].volumen + cuanto;
+    e.voces[i].volumen = if v > 64 { 64 } else { if v < 0 { 0 } else { v } };
+    pon_volumen(mut e, i);
+}
+
+fn suma_general(e: mut Estudio, cuanto: I32) {
+    let v = e.quita - cuanto;
+    e.quita = if v > 64 { 64 } else { if v < 0 { 0 } else { v } };
+    for i in 0..4 { pon_volumen(mut e, i); }
+}
+
+fn arranca(v: mut Voz) {
+    v.chip.luego = v.desde;
+    v.chip.luego_largo = v.largo;
+    if v.largo > 1 { paula.enciende(mut v.chip); } else { paula.apaga(mut v.chip); }
+}
+
+fn sigue_con(v: mut Voz) {
+    v.chip.luego = v.vuelta;
+    v.chip.luego_largo = v.vuelta_largo;
+}
+
+/// Desliza el periodo sin salirse de la tabla.
+fn desliza(e: mut Estudio, i: U64, cuanto: I32, a_saltos: Bool) requires i < e.voces.len() "hay cuatro voces" {
+    let fino = e.voces[i].fino;
+    let alto = e.periodos[fino * 48];
+    let bajo = e.periodos[fino * 48 + 47];
+    let p = e.voces[i].periodo + cuanto;
+    let queda = if cuanto < 0 and p < bajo { bajo } else { if cuanto > 0 and p > alto { alto } else { p } };
+    e.voces[i].periodo = queda;
+    e.voces[i].chip.periodo = if a_saltos { escalon(ref e, fino, queda) } else { queda };
+}
+
+fn resbala(e: mut Estudio, i: U64) requires i < e.voces.len() "hay cuatro voces" {
+    let meta = e.voces[i].meta;
+    if meta == 0 { return (); }
+    let baja = e.voces[i].baja;
+    let p = e.voces[i].periodo + (if baja { -e.voces[i].corre } else { e.voces[i].corre });
+    let llega = if baja { p <= meta } else { p >= meta };
+    e.voces[i].periodo = if llega { meta } else { p };
+    if llega { e.voces[i].meta = 0; }
+    let ahora = e.voces[i].periodo;
+    e.voces[i].chip.periodo = if e.voces[i].a_saltos_meta { escalon(ref e, e.voces[i].fino, ahora) } else { ahora };
+}
+
+/// Una casilla: cinco bits de muestra, once de periodo, el efecto y su número.
+fn celda(e: mut Estudio, i: U64, p: U64) requires i < e.voces.len() "hay cuatro voces" {
+    let dos: U32 = bytes.u16b(ref e.d, p);
+    let k: U64 = dos >> 11;
+    let nota: I32 = dos & 2047;
+    let efecto: U32 = bytes.u8(ref e.d, p + 2);
+    let dato: I32 = bytes.u8(ref e.d, p + 3);
+    e.voces[i].escrito = nota;
+    e.voces[i].hay = dos > 0;
+    e.voces[i].efecto = efecto;
+    e.voces[i].dato = dato;
+    if k > 0 {
+        e.voces[i].desde = e.muestras[k - 1].desde;
+        e.voces[i].largo = e.muestras[k - 1].largo;
+        e.voces[i].vuelta = e.muestras[k - 1].vuelta;
+        e.voces[i].vuelta_largo = e.muestras[k - 1].vuelta_largo;
+        e.voces[i].fino = e.muestras[k - 1].fino;
+        e.voces[i].volumen = e.muestras[k - 1].volumen;
+    }
+    if nota > 0 {
+        if efecto >= 27 and efecto <= 29 {
+            let meta = afina(ref e, e.voces[i].fino, nota);
+            e.voces[i].baja = meta < e.voces[i].periodo;
+            e.voces[i].meta = if meta == e.voces[i].periodo { 0 } else { meta };
+            pon_volumen(mut e, i);
+            return ();
+        }
+        paula.apaga(mut e.voces[i].chip);
+        if nota == 2047 { e.voces[i].chip.volumen = 0; return (); }
+        if efecto == 26 { e.voces[i].fino = dato & 15; }
+        if efecto == 23 { pon_volumen(mut e, i); return (); }
+        if efecto == 25 {
+            if dato > 0 { e.voces[i].salta = dato * 256; }
+            let s = e.voces[i].salta;
+            if s >= e.voces[i].largo { e.voces[i].largo = if e.voces[i].largo > 0 { 2 } else { 0 }; } else {
+                e.voces[i].largo -= s;
+                e.voces[i].desde += s;
+            }
+        }
+        arranca(mut e.voces[i]);
+        let suena = afina(ref e, e.voces[i].fino, nota);
+        e.voces[i].periodo = suena;
+        e.voces[i].chip.periodo = suena;
+    }
+    en_la_fila(mut e, i, nota > 0);
+}
+
+/// Los efectos que se hacen al leer la fila.
+fn en_la_fila(e: mut Estudio, i: U64, con_nota: Bool) requires i < e.voces.len() "hay cuatro voces" {
+    let efecto = e.voces[i].efecto;
+    let dato = e.voces[i].dato;
+    if efecto == 4 and dato <= 64 { e.quita = 64 - dato; }
+    if efecto == 12 { suma_volumen(mut e, i, dato); }
+    if efecto == 13 { suma_volumen(mut e, i, -dato); }
+    if efecto == 16 and dato > 0 { suma_general(mut e, dato); }
+    if efecto == 17 and dato > 0 { suma_general(mut e, -dato); }
+    if efecto == 3 { e.voces[i].volumen = dato; }
+    if con_nota or efecto == 3 { pon_volumen(mut e, i); }
+    if efecto == 5 and dato > 0 {
+        e.cada = dato;
+        e.repite = 0;
+        e.arpegio = 3;
+    }
+    if efecto == 6 {
+        // El número es el orden contado desde uno; sin él, se pasa al siguiente.
+        let hay: I32 = e.ordenes.len();
+        let este: I32 = e.orden;
+        if dato == 0 or dato == 255 { e.desde_orden = este; e.corta = true; } else {
+            if dato <= hay { e.desde_orden = dato - 2; e.corta = true; }
+        }
+    }
+    if efecto == 7 { e.led = dato != 0; }
+    if efecto == 8 and dato > 0 { desliza(mut e, i, -dato, false); }
+    if efecto == 9 and dato > 0 { desliza(mut e, i, dato, false); }
+    if efecto == 10 { e.voces[i].a_saltos = dato > 0; }
+    if efecto == 11 and dato >= 28 {
+        e.tempo = dato;
+        e.repite = 0;
+        e.arpegio = 3;
+    }
+    if efecto == 20 and dato == 0 { e.voces[i].marca = e.fila; }
+    if efecto == 21 { repite_filas(mut e, i, dato); }
+    if efecto == 30 { e.voces[i].a_saltos_meta = dato > 0; }
+}
+
+fn repite_filas(e: mut Estudio, i: U64, dato: I32) requires i < e.voces.len() "hay cuatro voces" {
+    if dato > 0 {
+        if e.voces[i].marca < 0 { return (); }
+        let queda = if e.voces[i].veces == 0 { dato } else { e.voces[i].veces - 1 };
+        e.voces[i].veces = queda;
+        if queda > 0 {
+            e.vuelve_a = e.voces[i].marca - 1;
+            e.vuelve = true;
+        }
+    }
+    e.voces[i].marca = -1;
+}
+
+fn lee_fila(e: mut Estudio) {
+    let este: I32 = e.orden;
+    e.desde_orden = este;
+    let fila: U64 = e.fila;
+    let p = 1566 + e.ordenes[e.orden] * 1024 + fila * 16;
+    for i in 0..4 { celda(mut e, i, p + i * 4); }
+    for i in 0..4 { if e.voces[i].efecto != 23 { sigue_con(mut e.voces[i]); } }
+    if e.vuelve { e.vuelve = false; e.fila = e.vuelve_a; }
+    e.fila += 1;
+    if e.fila >= 64 or e.corta {
+        e.corta = false;
+        e.fila = 0;
+        for i in 0..4 { e.voces[i].marca = -1; }
+        let sigue: U64 = e.desde_orden + 1;
+        e.orden = if sigue >= e.ordenes.len() { 0 } else { sigue };
+        if e.vistas[e.orden] { e.acabada = true; }
+        e.vistas[e.orden] = true;
+    }
+}
+
+/// Los efectos que siguen entre fila y fila.
+fn en_medio(e: mut Estudio, i: U64) requires i < e.voces.len() "hay cuatro voces" {
+    if e.voces[i].escrito == 2047 { return (); }
+    let efecto = e.voces[i].efecto;
+    let dato = e.voces[i].dato;
+    if efecto == 27 {
+        if dato > 0 { e.voces[i].corre = dato; }
+        resbala(mut e, i);
+        return ();
+    }
+    if dato == 0 { return (); }
+    if efecto == 0 { arpegia(mut e, i, dato); }
+    let a_saltos = e.voces[i].a_saltos;
+    if efecto == 1 { desliza(mut e, i, -dato, a_saltos); }
+    if efecto == 2 { desliza(mut e, i, dato, a_saltos); }
+    if efecto == 28 or efecto == 29 { resbala(mut e, i); }
+    if efecto == 14 or efecto == 28 { suma_volumen(mut e, i, dato); }
+    if efecto == 15 or efecto == 29 { suma_volumen(mut e, i, -dato); }
+    if efecto == 18 { suma_general(mut e, dato); }
+    if efecto == 19 { suma_general(mut e, -dato); }
+    if efecto == 22 and dato < e.cada {
+        if e.repite == 0 { e.repite = dato; }
+        if e.tic == e.repite {
+            e.repite += dato;
+            otra_vez(mut e.voces[i]);
+        }
+    }
+    if efecto == 23 and dato == e.tic and e.voces[i].hay {
+        if e.voces[i].escrito > 0 {
+            let suena = afina(ref e, e.voces[i].fino, e.voces[i].escrito);
+            e.voces[i].periodo = suena;
+            e.voces[i].chip.periodo = suena;
+        }
+        otra_vez(mut e.voces[i]);
+    }
+    if efecto == 24 and dato == e.tic {
+        e.voces[i].volumen = 0;
+        e.voces[i].chip.volumen = 0;
+    }
+}
+
+fn otra_vez(v: mut Voz) {
+    arranca(mut v);
+    sigue_con(mut v);
+}
+
+/// Busca la nota en la tabla y toca la que está unos semitonos más allá.
+fn arpegia(e: mut Estudio, i: U64, dato: I32) requires i < e.voces.len() "hay cuatro voces" {
+    let toca = e.arpegio - e.tic;
+    let p = e.voces[i].periodo;
+    if toca == 0 {
+        e.arpegio += 3;
+        e.voces[i].chip.periodo = p;
+        return ();
+    }
+    let mas: U64 = if toca == 1 { dato & 15 } else { dato >> 4 };
+    let fino = e.voces[i].fino;
+    let tope = e.periodos[fino * 48 + 47];
+    let mut k = fino * 48;
+    while k + mas < 767 and e.periodos[k + mas] != tope and e.periodos[k] != p { k += 1; }
+    e.voces[i].chip.periodo = e.periodos[k + mas];
+}
+
+fn paso(e: mut Estudio) {
+    // El reloj del Amiga cuenta pasos enteros.
+    let pasos: I32 = 1773447 / e.tempo;
+    e.falta += pasos.to_f64() / 709379.0 * e.salida;
+    e.tic += 1;
+    if e.tic >= e.cada {
+        e.tic = 0;
+        e.repite = 0;
+        e.arpegio = 3;
+        lee_fila(mut e);
+    } else { for i in 0..4 { en_medio(mut e, i); } }
+}
+
+/// Suma `n` instantes de música a `sale`.
+pub fn rellena(e: mut Estudio, sale: mut List[F32], n: U64) requires sale.len() >= n * 2 "dos números por instante" {
+    let mut hecho: U64 = 0;
+    while hecho < n {
+        while e.falta < 1.0 { paso(mut e); }
+        let mut k: U64 = e.falta.to_i64();
+        if k > n - hecho { k = n - hecho; }
+        e.falta -= k.to_f64();
+        for i in 0..4 {
+            let izquierda = i == 0 or i == 3;
+            paula.mezcla(mut e.voces[i].chip, ref e.d, mut sale, hecho, k, if izquierda { 1.0 } else { 0.4 }, if izquierda { 0.4 } else { 1.0 }, e.salida);
+        }
+        hecho += k;
+    }
+}
+
+/// Los instantes que dura, o `tope` si no acaba antes. La deja en su final.
+pub fn dura(e: mut Estudio, tope: U64) -> U64 {
+    let mut n = 0.0;
+    while not e.acabada and n < tope.to_f64() { e.falta = 0.0; paso(mut e); n += e.falta; }
+    n.to_i64()
+}

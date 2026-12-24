@@ -1,0 +1,493 @@
+module medios.musica.funk level 1
+
+use medios.bytes
+use medios.mates
+
+// Funktracker, de Jason Nunn, en PC. Como en el 669, un efecto sigue hasta que otro lo para; pero aquí hay dos a la vez en cada
+// canal, uno para la nota y otro para el volumen, y ninguno estorba al otro. Cada canal lleva además su propio eco. Lo que hace
+// cada efecto está sacado de la descripción de su autor y de cómo se porta su FunktrackerGOLD.
+
+pub type Muestra { datos: List[F32], bucle: I64, volumen: I64, lado: I64, forma: I64, ondas: I64, extra: I64 }
+
+pub type Canal {
+    muestra: U64, suena: Bool, pos: F64, hz: F64,
+    lado: I64, recta: Bool, salta: U64, onda: I64, onda_vol: I64, golpes: I64, prisa_arp: I64,
+    /// El efecto de la fila, para los que solo duran una.
+    orden: I64, dato: I64, cuenta: I64, dados: I64, guardada: U64,
+    /// El efecto de la nota.
+    orden_n: I64, dato_n: I64, cuenta_n: I64, vez_n: I64, nota: U64, periodo: I64, meta: I64, meta_hz: F64, vib: U64,
+    /// El efecto del volumen.
+    orden_v: I64, dato_v: I64, cuenta_v: I64, vez_v: I64, volumen: I64, real: I64, meta_v: I64, vib_v: U64,
+    /// El eco: lo que tarda, lo que se oye y lo que vuelve a entrar.
+    eco: List[F32], eco_i: U64, tarda: U64, se_oye: F32, vuelve: F32,
+    ve: F32,
+}
+
+pub type Funk {
+    celdas: List[U8],
+    ordenes: List[U64],
+    cortes: List[U64],
+    vuelve_a: U64,
+    muestras: List[Muestra],
+    canales: List[Canal],
+    orden: U64, fila: U64, tempo: I64, tic: I64, general: I64,
+    cuadro: F64, falta: F64, salida: F64, baja: F32,
+    parada: Bool,
+    acabada: Bool,
+}
+
+/// ¿Es uno?
+pub fn es(d: ref List[U8]) -> Bool effects { alloc } {
+    bytes.pone(ref d, 0, ref "Funk") and bytes.u32(ref d, 8) == d.len() and d.len() > 2449 and bytes.u8(ref d, 17) < 128
+}
+
+fn cifra(d: ref List[U8], i: U64) -> I64 { let x: I64 = bytes.u8(ref d, i); if x < 48 or x > 57 { -1 } else { x - 48 } }
+
+/// ¿Es del formato nuevo? Si no, lo que dice de la velocidad no vale.
+fn es_nuevo(d: ref List[U8]) -> Bool { bytes.u8(ref d, 12) == 70 and bytes.u8(ref d, 13) == 50 }
+
+/// Cuántos canales tiene. Los primeros no lo decían: son ocho.
+fn cuantos(d: ref List[U8]) -> U64 {
+    let b = bytes.u8(ref d, 13);
+    let x = cifra(ref d, 14);
+    let y = cifra(ref d, 15);
+    if bytes.u8(ref d, 12) != 70 or b != 50 and b != 107 and b != 118 or x < 0 or y < 0 { return 8; }
+    let n = x * 10 + y;
+    if n < 1 { 8 } else { if n > 32 { 32 } else { n } }
+}
+
+/// Los nombres de las muestras, donde el autor escribe lo que quiere.
+pub fn texto(d: ref List[U8]) -> Text effects { alloc } {
+    let mut t = "";
+    for i in 0..64 {
+        let n = bytes.texto(ref d, 401 + i * 32, 19);
+        if not n.trim().is_empty() { t = t + n + "\n"; }
+    }
+    t
+}
+
+fn canal(eco: U64) -> Canal effects { alloc } {
+    let mut e: List[F32] = [];
+    for _i in 0..eco { e.push(0.0); }
+    Canal {
+        muestra: 0, suena: false, pos: 0.0, hz: 0.0, lado: 128, recta: false, salta: 0, onda: 0, onda_vol: 0, golpes: 0, prisa_arp: 0,
+        orden: 15, dato: 0, cuenta: 0, dados: 0, guardada: 0, orden_n: 15, dato_n: 0, cuenta_n: 0, vez_n: 0, nota: 0, periodo: 0, meta: 0, meta_hz: 0.0, vib: 0,
+        orden_v: 15, dato_v: 0, cuenta_v: 0, vez_v: 0, volumen: 0, real: 0, meta_v: 0, vib_v: 0,
+        eco: e, eco_i: 0, tarda: 0, se_oye: 0.0, vuelve: 0.0, ve: 0.0,
+    }
+}
+
+/// Prepara una canción.
+pub fn monta(d: ref List[U8], salida: U32) -> Option[Funk] effects { alloc } requires salida > 0 "instantes por segundo" {
+    if not es(ref d) { return None; }
+    let n = cuantos(ref d);
+    let mut ordenes: List[U64] = [];
+    let mut np: U64 = 0;
+    let mut sigue = true;
+    for i in 0..256 {
+        let o: U64 = bytes.u8(ref d, 17 + i);
+        if o > 127 { sigue = false; }
+        if sigue { ordenes.push(o); if o >= np { np = o + 1; } }
+    }
+    let mut p: U64 = 2449 + np * n * 192;
+    if ordenes.len() == 0 or p > d.len() { return None; }
+    let mut cortes: List[U64] = [];
+    for i in 0..128 { let x: U64 = bytes.u8(ref d, 273 + i); cortes.push(if x > 63 { 63 } else { x }); }
+    let mut celdas: List[U8] = [];
+    for i in 2449..p { celdas.push(d[i]); }
+    let nuevo = es_nuevo(ref d);
+    let info: I64 = bytes.u8(ref d, 7);
+    let grande = nuevo and info & 1 == 1;
+    let mut ritmo: I64 = 125;
+    if nuevo { let x = info >> 1; ritmo = if x & 64 > 0 { 125 - (x & 63) } else { 125 + x }; }
+    let mut muestras: List[Muestra] = [];
+    for i in 0..64 {
+        let q = 401 + i * 32;
+        let largo: U64 = bytes.u32(ref d, q + 23);
+        let mut datos: List[F32] = [];
+        let mut k: U64 = 0;
+        while k < largo and p + k < d.len() {
+            if grande { if p + k * 2 < d.len() { datos.push(bytes.i16(ref d, p + k * 2).to_f32() / 256.0); } } else { datos.push(bytes.i8(ref d, p + k).to_f32()); }
+            k += 1;
+        }
+        p += if grande { largo * 2 } else { largo };
+        let b: I64 = bytes.u32(ref d, q + 19);
+        let hay: I64 = datos.len();
+        muestras.push(Muestra {
+            datos: datos, bucle: if b >= hay { -1 } else { b }, volumen: bytes.u8(ref d, q + 27), lado: bytes.u8(ref d, q + 28), forma: bytes.u8(ref d, q + 29),
+            ondas: bytes.u8(ref d, q + 30), extra: bytes.u8(ref d, q + 31),
+        });
+    }
+    let mut canales: List[Canal] = [];
+    let trecho: U64 = salida * 256 / 22050;
+    for _i in 0..n { canales.push(canal(trecho * 15 + 1)); }
+    let baja = if n <= 4 { 1.0 } else { if n <= 8 { 0.5 } else { 0.25 } };
+    Some(Funk {
+        celdas: celdas, ordenes: ordenes, cortes: cortes, vuelve_a: bytes.u8(ref d, 16), muestras: muestras, canales: canales,
+        orden: 0, fila: 0, tempo: 4, tic: 0, general: 255, cuadro: salida.to_f64() / (ritmo / 5 * 2).to_f64(), falta: 0.0, salida: salida.to_f64(), baja: baja.to_f32(),
+        parada: false, acabada: false,
+    })
+}
+
+fn periodo(nota: U64) -> I64 {
+    let t: Array[I64, 12] = [13696, 12928, 12192, 11520, 10848, 10240, 9664, 9120, 8608, 8128, 7680, 7248];
+    if nota > 59 { return 0; }
+    let baja: I64 = nota / 12;
+    t[nota % 12] >> baja
+}
+
+fn hz(p: I64) -> F64 { if p > 0 { (28636368 / p).to_f64() } else { 0.0 } }
+
+/// Lo que cambia el volumen en cada paso de un deslizamiento.
+fn escalon(x: I64) -> I64 {
+    let t: Array[I64, 16] = [1, 2, 3, 4, 5, 6, 7, 8, 10, 12, 16, 20, 24, 32, 48, 64];
+    let i: U64 = x & 15;
+    t[i]
+}
+
+/// Un vaivén, de -128 a 127, en el paso `i` de 64.
+fn onda(clase: I64, i: U64) -> I64 {
+    let x: I64 = i & 63;
+    if clase == 1 { return if x < 16 { -4 - x * 8 } else { if x < 48 { x * 8 - 252 } else { 507 - x * 8 } }; }
+    if clase == 2 { return if x < 32 { -128 } else { 127 }; }
+    if clase == 3 { return if x < 32 { -1 - x * 4 } else { 255 - x * 4 }; }
+    if clase == 4 { return (x / 4 * 73 + 41) * 37 & 255; }
+    mates.redondea(mates.seno((x.to_f64() + 0.5) * 3.141592653589793 / 32.0) * -128.0)
+}
+
+fn vaiven(clase: I64, dato: I64, i: U64) -> I64 { onda(clase, i) * ((dato & 15) + 1) >> 4 }
+
+/// Vuelve a empezar la muestra de un canal.
+fn pulsa(x: mut Funk, k: U64) {
+    let s = x.canales[k].muestra;
+    if x.muestras[s].datos.len() > 0 { x.canales[k].suena = true; x.canales[k].pos = 0.0; }
+}
+
+/// Toma de la muestra lo que no es sonido. Da su volumen.
+fn atributos(c: mut Canal, m: ref Muestra, s: U64) -> I64 {
+    c.muestra = s;
+    c.lado = m.lado;
+    c.recta = m.forma >> 4 > 0;
+    c.salta = m.forma & 15;
+    c.onda = m.ondas >> 4;
+    c.onda_vol = m.ondas & 15;
+    c.golpes = m.extra >> 4;
+    c.prisa_arp = m.extra & 15;
+    m.volumen
+}
+
+/// La nota de una fila. `clase` dice qué trae: 0, lo normal; 2, un efecto que lleva a la nota; 8, uno que lleva al volumen.
+fn lee_nota(x: mut Funk, k: U64, q: U64, clase: I64, para_n: Bool, para_v: Bool) {
+    let a: U64 = x.celdas[q];
+    let b: U64 = x.celdas[q + 1];
+    let nota = a >> 2;
+    let s = (a & 3) * 16 + (b >> 4);
+    let v = atributos(mut x.canales[k], ref x.muestras[s], s);
+    if nota != 61 { pulsa(mut x, k); }
+    if clase == 8 { x.canales[k].meta_v = v; } else { if nota != 62 { x.canales[k].volumen = v; x.canales[k].real = v; } }
+    if nota > 60 { return (); }
+    if para_n { x.canales[k].orden_n = 15; }
+    if para_v { x.canales[k].orden_v = 15; }
+    x.canales[k].nota = nota;
+    let p = periodo(nota);
+    if clase == 2 { x.canales[k].meta = p; x.canales[k].meta_hz = hz(p); return (); }
+    if clase == 8 { x.canales[k].real = x.canales[k].volumen; }
+    x.canales[k].periodo = p;
+    x.canales[k].hz = hz(p);
+}
+
+fn desliza(c: mut Canal, x: I64, sube: Bool) {
+    if c.recta {
+        c.hz += if sube { ((x + 1) * 8).to_f64() } else { -((x + 1) * 8).to_f64() };
+        if c.hz >= 63920.0 { c.hz = 63920.0; c.orden_n = 15; }
+        if c.hz <= 2090.0 { c.hz = 2090.0; c.orden_n = 15; }
+        return ();
+    }
+    c.periodo += if sube { -(x + 1) * 4 } else { (x + 1) * 4 };
+    if c.periodo <= 448 { c.periodo = 448; c.orden_n = 15; }
+    if c.periodo >= 13696 { c.periodo = 13696; c.orden_n = 15; }
+    c.hz = hz(c.periodo);
+}
+
+fn hacia_la_nota(c: mut Canal) {
+    let sube = if c.recta { c.hz < c.meta_hz } else { c.periodo > c.meta };
+    let ya = if c.recta { c.hz == c.meta_hz } else { c.periodo == c.meta };
+    if ya { c.orden_n = 15; return (); }
+    let dato = c.dato_n;
+    desliza(mut c, dato, sube);
+    let pasa = if c.recta { if sube { c.hz >= c.meta_hz } else { c.hz <= c.meta_hz } } else { if sube { c.periodo <= c.meta } else { c.periodo >= c.meta } };
+    if pasa { c.orden_n = 15; c.periodo = c.meta; c.hz = c.meta_hz; }
+}
+
+fn cambia_volumen(c: mut Canal, sube: Bool) {
+    c.volumen += if sube { escalon(c.dato_v) } else { -escalon(c.dato_v) };
+    if c.volumen > 255 { c.volumen = 255; c.orden_v = 15; }
+    if c.volumen < 0 { c.volumen = 0; c.orden_v = 15; }
+    c.real = c.volumen;
+}
+
+/// El vibrato de los efectos D, E y F: en los dos últimos la prisa cambia sola.
+fn vibra(c: mut Canal) {
+    let mut prisa = c.dato_n >> 4;
+    if c.orden_n > 3 {
+        let mas = c.orden_n == 4;
+        if mas and c.vez_n < 15 or not mas and c.vez_n > 0 {
+            if c.cuenta_n < prisa * 4 { c.cuenta_n += 1; } else { c.cuenta_n = 0; c.vez_n += if mas { 1 } else { -1 }; }
+        }
+        prisa = c.vez_n;
+    }
+    let p = c.periodo + vaiven(c.onda, c.dato_n, c.vib) * 2;
+    c.vib = (c.vib + (16 - (prisa & 15))) & 63;
+    c.hz = hz(if p <= 0 { 1 } else { p });
+}
+
+fn arpegia(c: mut Canal) {
+    if c.cuenta_n < c.prisa_arp { c.cuenta_n += 1; return (); }
+    c.cuenta_n = 0;
+    let mut n: I64 = c.nota;
+    if c.vez_n == 1 { n += c.dato_n >> 4; }
+    if c.vez_n == 2 { n += c.dato_n & 15; }
+    if n > 59 { n = c.nota; }
+    c.periodo = periodo(n);
+    c.hz = hz(c.periodo);
+    c.vez_n = if c.vez_n == 2 { 0 } else { c.vez_n + 1 };
+}
+
+/// El trémolo.
+fn tiembla(c: mut Canal) {
+    let r = c.volumen + vaiven(c.onda_vol, c.dato_v, c.vib_v);
+    c.vib_v = (c.vib_v + (16 - (c.dato_v >> 4))) & 63;
+    c.real = if r < 0 { 0 } else { if r > 255 { 255 } else { r } };
+}
+
+/// Baja el volumen y lo vuelve a subir, cada vez menos, como un eco.
+fn rebota(c: mut Canal) {
+    if c.cuenta_v < (c.dato_v >> 4) * 4 {
+        c.cuenta_v += 1;
+        c.volumen -= escalon(c.dato_v);
+        if c.volumen < 0 { c.volumen = 0; }
+    } else {
+        c.cuenta_v = 0;
+        c.vez_v -= ((0 - c.dato_v) & 240) >> 4;
+        if c.vez_v > 0 { c.volumen = c.vez_v; } else { c.orden_v = 15; c.volumen = 0; }
+    }
+    c.real = c.volumen;
+}
+
+/// Sube hasta arriba, espera y baja adonde estaba.
+fn ola(c: mut Canal) {
+    let y = c.dato_v & 15;
+    if c.vez_v == 1 {
+        if c.cuenta_v < 15 - y { c.cuenta_v += 1; } else { c.cuenta_v = 0; c.vez_v = 2; }
+        return ();
+    }
+    if c.vez_v == 2 {
+        c.volumen -= (escalon(y) >> 2) + 1;
+        if c.volumen <= c.meta_v { c.orden_v = 15; c.volumen = c.meta_v; }
+    } else {
+        c.volumen += escalon(y);
+        if c.volumen > 255 { c.volumen = 255; c.cuenta_v = 0; c.vez_v = 1; }
+    }
+    c.real = c.volumen;
+}
+
+/// Lo que hacen los efectos de un canal en cada tic.
+fn sigue(x: mut Funk, k: U64) {
+    let v = x.canales[k].orden_v;
+    if v >= 6 and v <= 8 {
+        if x.canales[k].cuenta_v < x.canales[k].dato_v >> 4 { x.canales[k].cuenta_v += 1; } else {
+            x.canales[k].cuenta_v = 0;
+            let ahora = x.canales[k].volumen;
+            let meta = x.canales[k].meta_v;
+            if v == 8 and ahora == meta { x.canales[k].orden_v = 15; } else {
+                let sube = v == 6 or v == 8 and ahora < meta;
+                cambia_volumen(mut x.canales[k], sube);
+                if v == 8 and (if sube { x.canales[k].volumen >= meta } else { x.canales[k].volumen <= meta }) {
+                    x.canales[k].orden_v = 15;
+                    x.canales[k].volumen = meta;
+                    x.canales[k].real = meta;
+                }
+            }
+        }
+    }
+    let n = x.canales[k].orden_n;
+    let dn = x.canales[k].dato_n;
+    if n == 0 or n == 1 { desliza(mut x.canales[k], dn, n == 0); }
+    if n == 2 { hacia_la_nota(mut x.canales[k]); }
+    if n >= 3 and n <= 5 { vibra(mut x.canales[k]); }
+    if n == 11 { arpegia(mut x.canales[k]); }
+    let w = x.canales[k].orden_v;
+    let y = x.canales[k].dato_v;
+    if w == 9 { rebota(mut x.canales[k]); }
+    if w == 10 {
+        tiembla(mut x.canales[k]);
+    }
+    if w == 14 {
+        if y == 14 or y == 15 {
+            let l = x.canales[k].lado + (if y == 15 { 1 } else { -1 });
+            if l < 0 or l > 255 { x.canales[k].orden_v = 15; } else { x.canales[k].lado = l; }
+        }
+        if y >> 4 == 1 {
+            if x.canales[k].cuenta_v < y & 15 { x.canales[k].cuenta_v += 1; } else { x.canales[k].orden_v = 15; x.canales[k].volumen = 0; x.canales[k].real = 0; }
+        }
+        if y >> 4 == 8 { ola(mut x.canales[k]); }
+    }
+    let d = x.canales[k].dato;
+    if x.canales[k].orden == 14 and d >> 4 == 2 {
+        if x.canales[k].cuenta < d & 15 { x.canales[k].cuenta += 1; } else {
+            x.canales[k].orden = 15;
+            let q = x.canales[k].guardada;
+            if x.celdas[q] < 252 { lee_nota(mut x, k, q, 0, true, true); }
+        }
+    }
+    if x.canales[k].orden == 14 and d >> 4 == 13 {
+        if x.canales[k].cuenta < d & 15 { x.canales[k].cuenta += 1; } else {
+            x.canales[k].cuenta = 0;
+            if x.canales[k].dados < x.canales[k].golpes {
+                x.canales[k].dados += 1;
+                pulsa(mut x, k);
+                let s = x.canales[k].muestra;
+                let _v = atributos(mut x.canales[k], ref x.muestras[s], s);
+            } else { x.canales[k].orden = 15; }
+        }
+    }
+}
+
+/// Lo que hace el efecto de una celda después de leer su nota.
+fn remata(c: mut Canal, o: I64, y: I64, hay: Bool, trecho: U64) {
+    let z = y >> 4;
+    if o == 9 { c.vez_v = c.volumen; }
+    if o == 12 { let salto: I64 = y << c.salta; c.pos = salto.to_f64(); }
+    if o == 13 { c.volumen = y; c.real = y; }
+    if o != 14 { return (); }
+    let w = y & 15;
+    if z == 0 {
+        if w < 5 { c.onda = w; }
+        if w >= 5 and w < 10 { c.onda_vol = w - 5; }
+        if w == 10 or w == 12 { c.orden_n = 15; }
+        if w == 11 or w == 12 { c.orden_v = 15; }
+        if w > 13 { c.orden_v = 14; c.dato_v = y; }
+    }
+    if z == 3 { c.prisa_arp = w; }
+    if z == 4 or z == 5 { desliza(mut c, w, z == 4); }
+    if z == 6 or z == 7 { cambia_volumen(mut c, z == 6); }
+    if z == 8 { c.vez_v = 0; c.meta_v = c.volumen; }
+    if z == 9 { c.vuelve = w.to_f32() / 16.0; }
+    if z == 11 { let t: U64 = w; c.tarda = t * trecho; }
+    if z == 12 { c.se_oye = w.to_f32() / 16.0; }
+    if z == 13 and hay { c.dados = 1; c.cuenta = 0; }
+    if z == 14 { c.lado = w * 16; }
+}
+
+/// Una celda. Con nota, primero se lee y luego hace su efecto; sin ella, solo el efecto.
+fn celda(x: mut Funk, k: U64, q: U64, trecho: U64) {
+    let hay = x.celdas[q] < 252;
+    let o: I64 = x.celdas[q + 1] & 15;
+    let y: I64 = x.celdas[q + 2];
+    let z = y >> 4;
+    x.canales[k].orden = o;
+    x.canales[k].dato = y;
+    let de_nota = o <= 5 or o == 11 or o == 14 and (z == 4 or z == 5);
+    let de_volumen = o >= 6 and o <= 10 or o == 13 or o == 14 and (z == 1 or z >= 6 and z <= 8);
+    if o == 14 and z == 2 { x.canales[k].cuenta = 0; x.canales[k].guardada = q; return (); }
+    if o == 12 and not hay { return (); }
+    if de_nota {
+        if o == 4 or o == 5 { x.canales[k].vez_n = if x.canales[k].orden_n == 3 { x.canales[k].dato_n >> 4 } else { if o == 4 { 0 } else { 15 } }; }
+        x.canales[k].orden_n = o;
+        x.canales[k].dato_n = y;
+        if o >= 3 { x.canales[k].cuenta_n = 0; }
+        if o == 11 { x.canales[k].vez_n = 1; }
+    }
+    if de_volumen { x.canales[k].orden_v = o; x.canales[k].dato_v = y; x.canales[k].cuenta_v = 0; }
+    if hay { lee_nota(mut x, k, q, if o == 2 or o == 8 { o } else { 0 }, not de_nota, not de_volumen); }
+    remata(mut x.canales[k], o, y, hay, trecho);
+    if o != 14 { return (); }
+    let w = y & 15;
+    if z == 10 {
+        let g = x.general + (if w > 7 { (w & 7) * 4 } else { -w * 4 });
+        x.general = if g < 0 { 0 } else { if g > 255 { 255 } else { g } };
+    }
+    if z == 15 { x.tempo = w; }
+}
+
+/// Un tic.
+fn paso(x: mut Funk) {
+    x.falta += x.cuadro;
+    if x.parada { return (); }
+    for k in 0..x.canales.len() { sigue(mut x, k); }
+    if x.tic < x.tempo { x.tic += 1; return (); }
+    x.tic = 0;
+    let o = x.ordenes[x.orden];
+    let n = x.canales.len();
+    let trecho: U64 = (x.salida * 256.0 / 22050.0).to_i64();
+    for k in 0..n { celda(mut x, k, (o * 64 + x.fila) * n * 3 + k * 3, trecho); }
+    if x.fila != x.cortes[o] { x.fila += 1; return (); }
+    x.fila = 0;
+    x.orden += 1;
+    if x.orden >= x.ordenes.len() {
+        x.acabada = true;
+        x.orden = 0;
+        if x.vuelve_a < x.ordenes.len() { x.orden = x.vuelve_a; } else { x.parada = true; for k in 0..n { x.canales[k].suena = false; } }
+    }
+}
+
+fn mezcla(c: mut Canal, m: ref Muestra, sale: mut List[F32], de: U64, n: U64, salida: F64, fuerza: F32) {
+    let largo = m.datos.len().to_f64();
+    let anda = c.hz / salida;
+    let v = c.real.to_f32() * fuerza;
+    let der = v * c.lado.to_f32() / 256.0;
+    let izq = v * (255 - c.lado).to_f32() / 256.0;
+    let con_eco = c.tarda > 0 and (c.se_oye > 0.0 or c.vuelve > 0.0);
+    let vuelta = c.eco.len();
+    for i in 0..n {
+        let mut s: F32 = 0.0;
+        if c.suena and c.pos >= largo {
+            if m.bucle < 0 or largo <= 0.0 { c.suena = false; } else {
+                let ini = m.bucle.to_f64();
+                let sobra = c.pos - largo;
+                let trozo = largo - ini;
+                c.pos = if sobra < trozo { ini + sobra } else { ini };
+            }
+        }
+        if c.suena {
+            let j: U64 = c.pos.to_i64();
+            let f = (c.pos - j.to_f64()).to_f32();
+            let otro: U64 = if j + 1 < m.datos.len() { j + 1 } else { if m.bucle >= 0 { m.bucle } else { j } };
+            s = m.datos[j] + (m.datos[otro] - m.datos[j]) * f;
+            c.pos += anda;
+        }
+        c.ve = s * v / 65536.0;
+        if con_eco {
+            let e = c.eco[(c.eco_i + vuelta - c.tarda) % vuelta];
+            c.eco[c.eco_i] = s + e * c.vuelve;
+            s += e * c.se_oye;
+        } else { c.eco[c.eco_i] = s; }
+        c.eco_i = if c.eco_i + 1 < vuelta { c.eco_i + 1 } else { 0 };
+        sale[(de + i) * 2] += s * izq;
+        sale[(de + i) * 2 + 1] += s * der;
+    }
+}
+
+/// Suma `n` instantes de sonido a `sale`.
+pub fn rellena(x: mut Funk, sale: mut List[F32], n: U64) requires sale.len() >= n * 2 "dos números por instante" {
+    let mut hecho: U64 = 0;
+    while hecho < n {
+        while x.falta < 1.0 { paso(mut x); }
+        let mut k: U64 = x.falta.to_i64();
+        if k > n - hecho { k = n - hecho; }
+        x.falta -= k.to_f64();
+        let fuerza = x.baja * (x.general + 1).to_f32() / 256.0;
+        for i in 0..x.canales.len() { let s = x.canales[i].muestra; mezcla(mut x.canales[i], ref x.muestras[s], mut sale, hecho, k, x.salida, fuerza); }
+        hecho += k;
+    }
+}
+
+/// Los instantes que dura, o `tope` si no acaba antes. La deja en su final.
+pub fn dura(x: mut Funk, tope: U64) -> U64 {
+    let mut n = 0.0;
+    while not x.acabada and n < tope.to_f64() { x.falta = 0.0; paso(mut x); n += x.falta; }
+    n.to_i64()
+}
+
+/// Lo que da ahora mismo un canal, para dibujarlo.
+pub fn ve(x: ref Funk, i: U64) -> F32 { if i < x.canales.len() { x.canales[i].ve } else { 0.0 } }

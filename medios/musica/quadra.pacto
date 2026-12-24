@@ -1,0 +1,414 @@
+module medios.musica.quadra level 1
+
+use medios.bytes
+use medios.maquinas.paula
+use medios.mates
+use medios.musica.motor_xm
+
+// Quadra Composer, del Amiga: un MOD con patrones de hasta 256 filas y 255 sonidos de hasta 128 KB. Los efectos se llaman igual,
+// pero no hacen lo mismo en los detalles: aquí se siguen los de la rutina que su autor daba con el programa.
+
+type Sonido {
+    desde: U64,
+    largo: U64,
+    volumen: I32,
+    fino: U64,
+    da_vueltas: Bool,
+    vuelta: U64,
+    vuelta_largo: U64,
+}
+
+type Patron {
+    /// Cero, si no está.
+    desde: U64,
+    filas: U64,
+}
+
+pub type Voz {
+    chip: paula.Voz,
+    efecto: U32,
+    dato: U32,
+    /// Por dónde empezará el sonido la próxima vez que se toque.
+    desde: U64,
+    largo: U64,
+    vuelta: U64,
+    vuelta_largo: U64,
+    arranca: Bool,
+    nota: U64,
+    fino: U64,
+    /// El de la nota; el chip lleva además el vibrato y el arpegio.
+    periodo: I32,
+    volumen: I32,
+    /// El tono al que se va, o cero.
+    meta: I32,
+    baja: Bool,
+    prisa: I32,
+    a_saltos: Bool,
+    vib_onda: U32,
+    vib: U32,
+    vib_va: U32,
+    trem_onda: U32,
+    trem: U32,
+    trem_va: U32,
+    salto: U64,
+    cuenta: U32,
+}
+
+pub type Quadra {
+    d: List[U8],
+    titulo: Text,
+    autor: Text,
+    nombres: Text,
+    sonidos: List[Sonido],
+    patrones: List[Patron],
+    ordenes: List[U64],
+    periodos: List[I32],
+    orden: U64,
+    fila: U64,
+    /// El orden y la fila a los que se salta al acabar esta.
+    salta: Option[U64],
+    en_fila: U64,
+    /// El bucle dentro de un patrón: su primera fila, cuántas vueltas faltan y si toca volver.
+    bucle: U64,
+    veces: U32,
+    vuelve: Bool,
+    tempo: U32,
+    cada: U32,
+    tic: U32,
+    espera: U32,
+    voces: List[Voz],
+    salida: F64,
+    falta: F64,
+    acabada: Bool,
+}
+
+/// ¿Es de Quadra Composer?
+pub fn es(d: ref List[U8]) -> Bool effects { alloc } {
+    bytes.pone(ref d, 0, ref "FORM") and bytes.pone(ref d, 8, ref "EMOD") and bytes.pone(ref d, 12, ref "EMIC") and bytes.u16b(ref d, 20) == 1
+}
+
+fn calla() -> Voz {
+    Voz {
+        chip: paula.nueva(), efecto: 0, dato: 0, desde: 0, largo: 0, vuelta: 0, vuelta_largo: 0, arranca: false, nota: 0, fino: 8, periodo: 0,
+        volumen: 0, meta: 0, baja: false, prisa: 0, a_saltos: false, vib_onda: 0, vib: 0, vib_va: 0, trem_onda: 0, trem: 0, trem_va: 0,
+        salto: 0, cuenta: 0,
+    }
+}
+
+/// Prepara una canción para sonar a `salida` instantes por segundo.
+pub fn monta(d: ref List[U8], salida: U32) -> Option[Quadra] effects { alloc } {
+    let mut datos = d.copy();
+    let mut sonidos: List[Sonido] = [];
+    for i in 0..256 { let _i = i; sonidos.push(Sonido { desde: 0, largo: 0, volumen: 0, fino: 8, da_vueltas: false, vuelta: 0, vuelta_largo: 0 }); }
+    let ns: U64 = bytes.u8(ref d, 63);
+    let mut nombres = "";
+    for i in 0..ns {
+        let p = 64 + i * 34;
+        let k: U64 = bytes.u8(ref d, p);
+        let nombre = bytes.texto(ref d, p + 4, 20);
+        if i < 64 and not nombre.is_empty() { nombres = if nombres.is_empty() { nombre } else { nombres + "\n" + nombre }; }
+        let desde: U64 = bytes.u32b(ref d, p + 30);
+        let mut largo: U64 = bytes.u16b(ref d, p + 2);
+        largo *= 2;
+        if desde == 0 or desde >= d.len() { largo = 0; } else { if desde + largo > d.len() { largo = d.len() - desde; } }
+        let mut vuelta: U64 = bytes.u16b(ref d, p + 26);
+        vuelta *= 2;
+        let mut n: U64 = bytes.u16b(ref d, p + 28);
+        n *= 2;
+        let da_vueltas = bytes.u8(ref d, p + 24) & 1 == 1;
+        // Con vueltas, el sonido acaba donde acaba la vuelta.
+        if da_vueltas { if vuelta >= largo { n = 0; largo = 0; } else { if vuelta + n > largo { n = largo - vuelta; } largo = vuelta + n; } }
+        let f: U64 = bytes.u8(ref d, p + 25);
+        sonidos[k] = Sonido { desde: desde, largo: largo, volumen: bytes.u8(ref d, p + 1), fino: (f + 8) & 15, da_vueltas: da_vueltas, vuelta: desde + vuelta, vuelta_largo: n };
+        // El primer par de octetos se calla: por ahí da vueltas lo que ya ha acabado.
+        if largo > 1 { datos[desde] = 0; datos[desde + 1] = 0; }
+    }
+    let mut patrones: List[Patron] = [];
+    for i in 0..256 { let _i = i; patrones.push(Patron { desde: 0, filas: 1 }); }
+    let mut p = 65 + ns * 34;
+    let np: U64 = bytes.u8(ref d, p);
+    p += 1;
+    for i in 0..np {
+        let _i = i;
+        let k: U64 = bytes.u8(ref d, p);
+        let filas: U64 = bytes.u8(ref d, p + 1);
+        let desde: U64 = bytes.u32b(ref d, p + 22);
+        patrones[k] = Patron { desde: if desde < d.len() { desde } else { 0 }, filas: filas + 1 };
+        p += 26;
+    }
+    // Lo que viene es el relleno que deja la cuenta par, si hace falta, y no siempre está.
+    let no: U64 = bytes.u8(ref d, p);
+    let mut ordenes: List[U64] = [];
+    for i in 0..no { if p + 1 + i < d.len() { ordenes.push(bytes.u8(ref d, p + 1 + i)); } }
+    if ordenes.len() == 0 { return None; }
+    let tempo = bytes.u8(ref d, 62);
+    let mut q = Quadra {
+        d: datos, titulo: bytes.texto(ref d, 22, 20), autor: bytes.texto(ref d, 42, 20), nombres: nombres, sonidos: sonidos, patrones: patrones,
+        ordenes: ordenes, periodos: motor_xm.periodos(), orden: 0, fila: 0, salta: None, en_fila: 0, bucle: 0, veces: 0, vuelve: false,
+        tempo: if tempo == 0 { 125 } else { tempo }, cada: 6, tic: 5, espera: 0, voces: [], salida: salida.to_f64(), falta: 0.0, acabada: false,
+    };
+    for i in 0..4 { let _i = i; q.voces.push(calla()); }
+    Some(q)
+}
+
+/// El periodo de una nota con la afinación de la voz.
+fn periodo_de(q: ref Quadra, i: U64, n: U64) -> I32 requires i < q.voces.len() "hay cuatro voces" {
+    let k = q.voces[i].fino * 36 + (if n > 35 { 35 } else { n });
+    if k < q.periodos.len() { q.periodos[k] } else { 113 }
+}
+
+fn limita(x: I32, bajo: I32, alto: I32) -> I32 { if x < bajo { bajo } else { if x > alto { alto } else { x } } }
+
+/// Las ondas del vibrato y del trémolo: seno, bajada y cuadrada.
+fn onda(cual: U32, va: U32) -> I32 {
+    let k: I32 = va / 2;
+    if cual == 1 { return if k == 0 { 32767 } else { 32768 - k * 1024 }; }
+    if cual == 2 { return if k < 32 { 32767 } else { -32767 }; }
+    let x = mates.seno(k.to_f64() * mates.pi() / 32.0) * 32767.0;
+    x.to_i64()
+}
+
+fn celda(q: mut Quadra, i: U64, p: U64) requires i < q.voces.len() "hay cuatro voces" {
+    let s: U64 = bytes.u8(ref q.d, p);
+    let n: U64 = bytes.u8(ref q.d, p + 1);
+    let e = bytes.u8(ref q.d, p + 2) & 15;
+    let x: U32 = bytes.u8(ref q.d, p + 3);
+    q.voces[i].efecto = e;
+    q.voces[i].dato = x;
+    if s > 0 and s < q.sonidos.len() {
+        let v = q.sonidos[s].volumen;
+        q.voces[i].volumen = if v > 64 { 64 } else { v };
+        q.voces[i].fino = q.sonidos[s].fino;
+        q.voces[i].desde = q.sonidos[s].desde;
+        q.voces[i].largo = q.sonidos[s].largo;
+        q.voces[i].vuelta = q.sonidos[s].vuelta;
+        q.voces[i].vuelta_largo = if q.sonidos[s].da_vueltas { q.sonidos[s].vuelta_largo } else { 0 };
+        q.voces[i].chip.volumen = q.voces[i].volumen;
+    }
+    if n < 128 {
+        q.voces[i].nota = n;
+        if e == 14 and x >> 4 == 5 { q.voces[i].fino = (x + 8) & 15; }
+        let periodo = periodo_de(ref q, i, n);
+        if e == 3 or e == 5 {
+            q.voces[i].meta = periodo;
+            q.voces[i].baja = periodo > q.voces[i].periodo;
+            return ();
+        }
+        q.voces[i].periodo = periodo;
+        if e == 14 and x >> 4 == 13 {
+            if x & 15 == 0 { toca(mut q, i); }
+            return ();
+        }
+        toca(mut q, i);
+    }
+    al_empezar(mut q, i);
+}
+
+/// Arranca el sonido que tenga puesto la voz, al acabar de mirar las cuatro.
+fn toca(q: mut Quadra, i: U64) requires i < q.voces.len() "hay cuatro voces" {
+    q.voces[i].arranca = true;
+    q.voces[i].chip.luego = q.voces[i].desde;
+    q.voces[i].chip.luego_largo = q.voces[i].largo;
+    q.voces[i].chip.periodo = q.voces[i].periodo;
+}
+
+/// Los efectos que se hacen una vez, con la nota.
+fn al_empezar(q: mut Quadra, i: U64) requires i < q.voces.len() "hay cuatro voces" {
+    let e = q.voces[i].efecto;
+    let x = q.voces[i].dato;
+    let y: I32 = x & 15;
+    if e == 0 and x > 0 { q.voces[i].chip.periodo = q.voces[i].periodo; }
+    if e == 9 {
+        if x > 0 { q.voces[i].salto = x; }
+        let n = q.voces[i].salto * 512;
+        if n < q.voces[i].largo {
+            q.voces[i].largo -= n;
+            q.voces[i].desde += n;
+            q.voces[i].chip.luego = q.voces[i].desde;
+        } else { q.voces[i].largo = 0; }
+        q.voces[i].chip.luego_largo = q.voces[i].largo;
+    }
+    if e == 11 { q.salta = Some(x); q.en_fila = 0; }
+    if e == 12 { q.voces[i].volumen = if x > 64 { 64 } else { x }; q.voces[i].chip.volumen = q.voces[i].volumen; }
+    if e == 13 { q.salta = Some(q.orden + 1); q.en_fila = x; }
+    if e == 15 { if x > 31 { q.tempo = x; } else { q.cada = if x == 0 { 1 } else { x }; } }
+    if e != 14 { return (); }
+    let que = x >> 4;
+    if que == 1 { q.voces[i].periodo -= y; }
+    if que == 2 { q.voces[i].periodo += y; }
+    if que == 1 or que == 2 { q.voces[i].periodo = limita(q.voces[i].periodo, 113, 856); q.voces[i].chip.periodo = q.voces[i].periodo; }
+    if que == 3 { q.voces[i].a_saltos = y > 0; }
+    if que == 4 { q.voces[i].vib_onda = x & 15; }
+    if que == 5 { q.voces[i].fino = (x + 8) & 15; }
+    if que == 6 {
+        if y == 0 { q.bucle = q.fila; } else {
+            if q.veces == 0 { q.veces = x & 15; q.vuelve = true; } else {
+                q.veces -= 1;
+                if q.veces > 0 { q.vuelve = true; }
+            }
+        }
+    }
+    if que == 7 { q.voces[i].trem_onda = x & 15; }
+    if que == 9 { q.voces[i].cuenta = 0; repite(mut q, i); }
+    if que == 10 or que == 11 {
+        q.voces[i].volumen = limita(q.voces[i].volumen + (if que == 10 { y } else { -y }), 0, 64);
+        q.voces[i].chip.volumen = q.voces[i].volumen;
+    }
+    if que == 12 { corta(mut q, i); }
+    if que == 13 and y == 0 { toca(mut q, i); }
+    if que == 14 { q.espera = x & 15; }
+}
+
+/// E9: vuelve a tocar la nota cada tantos tics.
+fn repite(q: mut Quadra, i: U64) requires i < q.voces.len() "hay cuatro voces" {
+    q.voces[i].cuenta += 1;
+    if q.voces[i].dato & 15 <= q.voces[i].cuenta { q.voces[i].cuenta = 0; toca(mut q, i); }
+}
+
+/// EC: calla al llegar a su tic.
+fn corta(q: mut Quadra, i: U64) requires i < q.voces.len() "hay cuatro voces" {
+    if q.voces[i].dato & 15 <= q.tic { q.voces[i].volumen = 0; q.voces[i].chip.volumen = 0; }
+}
+
+/// Los efectos que siguen en los tics de en medio.
+fn en_medio(q: mut Quadra, i: U64) requires i < q.voces.len() "hay cuatro voces" {
+    let e = q.voces[i].efecto;
+    let x = q.voces[i].dato;
+    let y: I32 = x;
+    if e == 0 and x > 0 {
+        let k = q.tic % 3;
+        let n = q.voces[i].nota + (if k == 1 { x >> 4 } else { x & 15 });
+        q.voces[i].chip.periodo = if k == 0 { q.voces[i].periodo } else { periodo_de(ref q, i, n) };
+    }
+    if e == 1 or e == 2 {
+        q.voces[i].periodo = limita(q.voces[i].periodo + (if e == 1 { -y } else { y }), 113, 856);
+        q.voces[i].chip.periodo = q.voces[i].periodo;
+    }
+    if e == 3 and x > 0 and q.voces[i].meta > 0 { q.voces[i].prisa = y; }
+    if e == 3 or e == 5 { hacia(mut q, i); }
+    if e == 4 { q.voces[i].vib = mezcla(q.voces[i].vib, x); }
+    if e == 4 or e == 6 {
+        let mano = q.voces[i].vib;
+        q.voces[i].vib_va = (q.voces[i].vib_va + (mano >> 3)) & 126;
+        let hondo: I32 = mano & 15;
+        let mas = (onda(q.voces[i].vib_onda, q.voces[i].vib_va) * hondo) >> 14;
+        q.voces[i].chip.periodo = limita(q.voces[i].periodo + mas, 113, 856);
+    }
+    if e == 7 {
+        q.voces[i].trem = mezcla(q.voces[i].trem, x);
+        let mano = q.voces[i].trem;
+        q.voces[i].trem_va = (q.voces[i].trem_va + (mano >> 3)) & 126;
+        let hondo: I32 = mano & 15;
+        let mas = (onda(q.voces[i].trem_onda, q.voces[i].trem_va) * hondo) >> 13;
+        q.voces[i].chip.volumen = limita(q.voces[i].volumen + mas, 0, 64);
+    }
+    if e == 5 or e == 6 or e == 10 {
+        let sube = y >> 4;
+        q.voces[i].volumen = limita(q.voces[i].volumen + (if sube > 0 { sube } else { -y }), 0, 64);
+        q.voces[i].chip.volumen = q.voces[i].volumen;
+    }
+    if e == 14 {
+        if x >> 4 == 9 { repite(mut q, i); }
+        if x >> 4 == 12 { corta(mut q, i); }
+        if x >> 4 == 13 and x & 15 == q.tic { toca(mut q, i); }
+    }
+}
+
+/// Lo que traiga un cero se queda como estaba.
+fn mezcla(antes: U32, x: U32) -> U32 { (if x >> 4 > 0 { x & 240 } else { antes & 240 }) + (if x & 15 > 0 { x & 15 } else { antes & 15 }) }
+
+/// Se acerca al tono que se pidió, y al llegar lo olvida.
+fn hacia(q: mut Quadra, i: U64) requires i < q.voces.len() "hay cuatro voces" {
+    let meta = q.voces[i].meta;
+    if meta == 0 { return (); }
+    q.voces[i].periodo += if q.voces[i].baja { q.voces[i].prisa } else { -q.voces[i].prisa };
+    let p = q.voces[i].periodo;
+    if q.voces[i].baja and meta <= p or not q.voces[i].baja and meta >= p {
+        q.voces[i].periodo = meta;
+        q.voces[i].chip.periodo = meta;
+        q.voces[i].meta = 0;
+        return ();
+    }
+    let mut suena = p;
+    if q.voces[i].a_saltos {
+        let mut n: U64 = 0;
+        while n < 35 and p < periodo_de(ref q, i, n) { n += 1; }
+        suena = periodo_de(ref q, i, n);
+    }
+    q.voces[i].chip.periodo = suena;
+}
+
+fn lee_fila(q: mut Quadra) {
+    q.salta = None;
+    q.vuelve = false;
+    if q.orden >= q.ordenes.len() { q.orden = 0; q.acabada = true; }
+    let k = q.ordenes[q.orden] & 255;
+    let filas = q.patrones[k].filas;
+    if q.fila >= filas { q.fila = filas - 1; }
+    let desde = q.patrones[k].desde;
+    for i in 0..4 {
+        if desde > 0 { celda(mut q, i, desde + q.fila * 16 + i * 4); } else { q.voces[i].efecto = 0; q.voces[i].dato = 0; }
+    }
+    match q.salta {
+        Some(o) => {
+            // Volver atrás es dar otra vuelta a la canción.
+            if o <= q.orden { q.acabada = true; }
+            q.orden = o;
+            q.fila = q.en_fila;
+        },
+        None => {
+            if q.vuelve and q.bucle < filas { q.fila = q.bucle; } else {
+                q.fila += 1;
+                if q.fila >= filas { q.fila = 0; q.orden += 1; }
+            }
+        },
+    }
+    q.en_fila = 0;
+}
+
+fn paso(q: mut Quadra) {
+    // El reloj del Amiga cuenta pasos enteros.
+    let pasos: U32 = 1776200 / (if q.tempo < 32 { 32 } else { q.tempo });
+    q.falta += pasos.to_f64() / 709379.0 * q.salida;
+    q.tic += 1;
+    if q.tic >= q.cada and q.espera == 0 {
+        q.tic = 0;
+        lee_fila(mut q);
+    } else {
+        if q.tic >= q.cada { q.espera -= 1; q.tic = 0; }
+        for i in 0..4 { en_medio(mut q, i); }
+    }
+    let mut alguna = false;
+    for i in 0..4 {
+        if q.voces[i].arranca {
+            alguna = true;
+            q.voces[i].arranca = false;
+            if q.voces[i].chip.luego_largo > 1 { paula.enciende(mut q.voces[i].chip); } else { paula.apaga(mut q.voces[i].chip); }
+        }
+    }
+    // Al arrancar una, a las cuatro se les dice qué viene después.
+    if alguna { for i in 0..4 { q.voces[i].chip.luego = q.voces[i].vuelta; q.voces[i].chip.luego_largo = q.voces[i].vuelta_largo; } }
+}
+
+/// Suma `n` instantes de música a `sale`.
+pub fn rellena(q: mut Quadra, sale: mut List[F32], n: U64) requires sale.len() >= n * 2 "dos números por instante" {
+    let mut hecho: U64 = 0;
+    while hecho < n {
+        while q.falta < 1.0 { paso(mut q); }
+        let mut k: U64 = q.falta.to_i64();
+        if k > n - hecho { k = n - hecho; }
+        q.falta -= k.to_f64();
+        for i in 0..4 {
+            let izquierda = i == 0 or i == 3;
+            paula.mezcla(mut q.voces[i].chip, ref q.d, mut sale, hecho, k, if izquierda { 1.0 } else { 0.4 }, if izquierda { 0.4 } else { 1.0 }, q.salida);
+        }
+        hecho += k;
+    }
+}
+
+/// Los instantes que dura, o `tope` si no acaba antes. La deja en su final.
+pub fn dura(q: mut Quadra, tope: U64) -> U64 {
+    let mut n = 0.0;
+    while not q.acabada and n < tope.to_f64() { q.falta = 0.0; paso(mut q); n += q.falta; }
+    n.to_i64()
+}

@@ -1,0 +1,223 @@
+module medios.musica.soundsmith level 1
+
+use medios.bytes
+use medios.maquinas.ensoniq
+
+// SoundSmith, de Apple IIGS: catorce pistas sobre el chip Ensoniq, cada una con una pareja de osciladores. La partitura va en un
+// fichero sin extensión y las muestras en otro, con el mismo nombre y `.W`; aquí se juntan. Las reglas son las que describe el
+// reproductor de Sean Kasun.
+
+type Pista {
+    /// Los dos osciladores.
+    par: ensoniq.Oscilador,
+    impar: ensoniq.Oscilador,
+    instrumento: U64,
+    nota: U32,
+    arpegio: U32,
+}
+
+pub type Sonido {
+    d: List[U8],
+    /// Dónde empieza la partitura y dónde el banco de muestras, lo que ocupa cada tabla y cuántos instrumentos hay.
+    banco: U64,
+    bloque: U64,
+    instrumentos: U64,
+    tonos: List[U32],
+    pistas: List[Pista],
+    lados: List[Bool],
+    lista: U64,
+    va: U64,
+    fila: U64,
+    tic: U32,
+    prisa: U32,
+    /// Los instantes del chip que faltan para el tic siguiente, y lo que va entre uno y otro de los de salida.
+    falta: F64,
+    fase: F64,
+    avanza: F64,
+    antes: List[F32],
+    ahora: List[F32],
+    acabada: Bool,
+}
+
+/// ¿Lleva la partitura y las muestras?
+pub fn es(d: ref List[U8]) -> Bool effects { alloc } { d.len() > 66000 and bytes.pone(ref d, 0, ref "SNDSMITH") }
+
+/// ¿Es solo la partitura?
+pub fn es_partitura(d: ref List[U8]) -> Bool effects { alloc } {
+    if d.len() < 3288 or not (bytes.pone(ref d, 0, ref "SONGOK") or bytes.pone(ref d, 0, ref "IAN9")) { return false; }
+    let b = bytes.u16(ref d, 6);
+    b > 0 and b % 896 == 0 and 600 + b * 3 <= d.len() and bytes.u8(ref d, 470) > 0
+}
+
+/// Junta la partitura con sus muestras.
+pub fn junta(partitura: ref List[U8], muestras: ref List[U8]) -> List[U8] effects { alloc } {
+    let mut t = "SNDSMITH".bytes();
+    let n = partitura.len();
+    for k in 0..4 { t.push((n >> (24 - k * 8)) & 255); }
+    for x in partitura { t.push(x); }
+    for x in muestras { t.push(x); }
+    t
+}
+
+/// Prepara la canción para sonar a `salida` instantes por segundo.
+pub fn monta(d: ref List[U8], salida: U32) -> Option[Sonido] effects { alloc } {
+    let largo: U64 = bytes.u32b(ref d, 8);
+    if largo < 3288 or largo > d.len() or 12 + largo + 65570 > d.len() { return None; }
+    let bloque: U64 = bytes.u16(ref d, 18);
+    if bloque < 896 or 600 + bloque * 3 > largo { return None; }
+    let mut lista: U64 = bytes.u8(ref d, 482);
+    if lista > 128 { lista = 128; }
+    if lista == 0 { return None; }
+    let mut instrumentos: U64 = bytes.u8(ref d, 12 + largo);
+    if instrumentos > 15 { instrumentos = 15; }
+    let mut pistas: List[Pista] = [];
+    let mut lados: List[Bool] = [];
+    for i in 0..14 {
+        pistas.push(Pista { par: ensoniq.nuevo(), impar: ensoniq.nuevo(), instrumento: 255, nota: 0, arpegio: 0 });
+        lados.push(600 + bloque * 3 + i * 2 + 2 <= largo and bytes.u16(ref d, 612 + bloque * 3 + i * 2) != 0);
+    }
+    let prisa = bytes.u16(ref d, 20);
+    Some(Sonido {
+        d: d.copy(), banco: 12 + largo, bloque: bloque, instrumentos: instrumentos, tonos: tonos(), pistas: pistas, lados: lados,
+        lista: lista, va: 0, fila: 0, tic: if prisa == 0 { 5 } else { prisa - 1 }, prisa: if prisa == 0 { 6 } else { prisa },
+        falta: 0.0, fase: 1.0, avanza: ensoniq.ritmo(31) / salida.to_f64(), antes: [0.0.to_f32(), 0.0.to_f32()], ahora: [0.0.to_f32(), 0.0.to_f32()], acabada: false,
+    })
+}
+
+fn tonos() -> List[U32] effects { alloc } {
+    [
+        0, 22, 23, 24, 26, 27, 29, 30, 32, 34, 36, 38, 41, 43, 46, 49, 51, 54,
+        58, 61, 65, 69, 73, 77, 82, 86, 92, 97, 103, 109, 115, 122, 129, 137, 145, 154,
+        163, 173, 183, 194, 206, 217, 230, 244, 258, 274, 290, 307, 326, 346, 367, 388, 411, 436,
+        462, 489, 518, 549, 582, 617, 653, 692, 733, 777, 823, 872, 924, 979, 1037, 1098, 1164, 1233,
+        1306, 1384, 1466, 1553, 1646, 1744, 1847, 1957, 2074, 2197, 2328, 2466, 2613, 2768, 2933, 3107, 3292, 3487,
+        3695, 3915, 4147, 4394, 4655, 4932, 5225, 5536, 5865, 6214, 6583, 6975, 7390, 7829, 8294, 8788, 9310, 9864,
+    ]
+}
+
+/// El tono de una nota con un instrumento. Algunos van una o más octavas por debajo.
+fn tono(s: ref Sonido, instrumento: U64, nota: U32) -> U32 {
+    let n: U64 = if nota > 107 { 107 } else { nota };
+    let baja = bytes.u16(ref s.d, s.banco + 65630 + s.instrumentos * 92 + instrumento * 2);
+    if n < s.tonos.len() { s.tonos[n] >> (if baja > 8 { 0 } else { baja }) } else { 0 }
+}
+
+fn afina(s: mut Sonido, i: U64, nota: U32) requires i < s.pistas.len() "la pista existe" {
+    let t = tono(ref s, s.pistas[i].instrumento, nota);
+    s.pistas[i].par.tono = t;
+    s.pistas[i].impar.tono = t;
+}
+
+/// El programa sube el volumen a una vez y media antes de dárselo al chip.
+fn fuerza(p: mut Pista, volumen: I32) {
+    let v: U32 = if volumen < 0 { 0 } else { if volumen > 127 { 127 } else { volumen } };
+    let x = ensoniq.fuerza(v + v / 2);
+    p.par.volumen = x;
+    p.impar.volumen = x;
+}
+
+/// Prepara un oscilador con la ficha que hay en `p`: la página, lo que mide y sus órdenes.
+fn enciende(o: mut ensoniq.Oscilador, d: ref List[U8], p: U64) {
+    ensoniq.tabla(mut o, bytes.u8(ref d, p + 1), bytes.u8(ref d, p + 2));
+    o.va = 0;
+    o.estaba_parado = true;
+    o.control = bytes.u8(ref d, p + 3) & 7;
+}
+
+fn celda(s: mut Sonido, i: U64, p: U64) requires i < s.pistas.len() "la pista existe" {
+    let nota = bytes.u8(ref s.d, p);
+    if nota >= 128 {
+        if nota == 128 { s.pistas[i].par.control = 1; s.pistas[i].impar.control = 1; }
+        if nota == 129 { s.fila = 63; }
+        return ();
+    }
+    let orden = bytes.u8(ref s.d, p + s.bloque);
+    let dato: I32 = bytes.u8(ref s.d, p + s.bloque * 2);
+    let que = orden & 15;
+    if nota > 0 and orden >> 4 > 0 { s.pistas[i].instrumento = (orden >> 4) - 1; }
+    let k = s.pistas[i].instrumento;
+    let mut volumen: I32 = if k < 15 { bytes.u16(ref s.d, 56 + k * 30) / 2 } else { 0 };
+    if que == 3 { volumen = dato / 2; }
+    if que == 5 { volumen = (if volumen > 127 { 127 } else { volumen }) + dato / 2; }
+    if que == 6 { volumen = (if volumen > 127 { 127 } else { volumen }) - dato / 2; }
+    if que == 15 and dato > 0 { s.prisa = dato; }
+    // Cada fila vuelve a la nota, y el arpegio dura lo que dure en la partitura.
+    if s.pistas[i].arpegio > 0 { let suya = s.pistas[i].nota; afina(mut s, i, suya); }
+    s.pistas[i].arpegio = if que == 0 { dato } else { 0 };
+    if nota == 0 {
+        if que == 3 or que == 5 or que == 6 { fuerza(mut s.pistas[i], volumen); }
+        return ();
+    }
+    s.pistas[i].nota = nota;
+    s.pistas[i].par.control = 1;
+    s.pistas[i].impar.control = 1;
+    if k >= s.instrumentos { return (); }
+    fuerza(mut s.pistas[i], volumen);
+    afina(mut s, i, nota);
+    let ficha = s.banco + 65570 + k * 92;
+    enciende(mut s.pistas[i].par, ref s.d, ficha);
+    enciende(mut s.pistas[i].impar, ref s.d, ficha + 6);
+}
+
+fn paso(s: mut Sonido) {
+    // Un oscilador mudo hace de reloj: da la vuelta a 256 muestras a 250 partes de 512 por instante.
+    s.falta += 524.288;
+    s.tic += 1;
+    if s.tic < s.prisa {
+        for i in 0..s.pistas.len() {
+            let a = s.pistas[i].arpegio;
+            if a > 0 {
+                let mut n = s.pistas[i].nota;
+                if s.tic % 3 > 0 { n += a >> 4; }
+                if s.tic % 3 == 2 { n += a & 15; }
+                afina(mut s, i, n);
+            }
+        }
+        return ();
+    }
+    s.tic = 0;
+    if s.va >= s.lista { s.va = 0; s.acabada = true; }
+    let patron: U64 = bytes.u8(ref s.d, 484 + s.va);
+    let en = patron * 896 + s.fila * 14;
+    if en + 14 <= s.bloque { for i in 0..s.pistas.len() { celda(mut s, i, 612 + en + i); } }
+    s.fila += 1;
+    if s.fila >= 64 { s.fila = 0; s.va += 1; }
+}
+
+/// Un instante del chip.
+fn instante(s: mut Sonido) {
+    while s.falta < 1.0 { paso(mut s); }
+    s.falta -= 1.0;
+    let mut izquierda: F32 = 0.0;
+    let mut derecha: F32 = 0.0;
+    for i in 0..s.pistas.len() {
+        ensoniq.pareja(mut s.pistas[i].par, mut s.pistas[i].impar, ref s.d, s.banco + 2);
+        let x = s.pistas[i].par.ve + s.pistas[i].impar.ve;
+        if i < s.lados.len() and s.lados[i] { derecha += x; izquierda += x * 0.4; } else { izquierda += x; derecha += x * 0.4; }
+    }
+    s.antes[0] = s.ahora[0];
+    s.antes[1] = s.ahora[1];
+    s.ahora[0] = izquierda;
+    s.ahora[1] = derecha;
+}
+
+/// Suma `n` instantes de música a `sale`.
+pub fn rellena(s: mut Sonido, sale: mut List[F32], n: U64) requires sale.len() >= n * 2 "dos números por instante" {
+    for j in 0..n {
+        while s.fase >= 1.0 { instante(mut s); s.fase -= 1.0; }
+        let f = s.fase.to_f32();
+        sale[j * 2] += s.antes[0] + (s.ahora[0] - s.antes[0]) * f;
+        sale[j * 2 + 1] += s.antes[1] + (s.ahora[1] - s.antes[1]) * f;
+        s.fase += s.avanza;
+    }
+}
+
+/// Lo que suena en una pista, para dibujarlo.
+pub fn ve(s: ref Sonido, i: U64) -> F32 { if i < s.pistas.len() { (s.pistas[i].par.ve + s.pistas[i].impar.ve) / 8192.0 } else { 0.0 } }
+
+/// Los instantes que dura, o `tope` si no acaba antes. La deja en su final.
+pub fn dura(s: mut Sonido, tope: U64) -> U64 {
+    let mut n = 0.0;
+    while not s.acabada and n < tope.to_f64() { s.falta = 0.0; paso(mut s); n += s.falta / s.avanza; }
+    n.to_i64()
+}

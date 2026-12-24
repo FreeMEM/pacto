@@ -1,0 +1,525 @@
+module medios.musica.voodoo level 1
+
+use medios.bytes
+use medios.maquinas.paula
+
+// Voodoo Supreme Synthesizer, de Amiga: cada voz es una lista de órdenes, con vueltas y llamadas. El sonido son ondas de 32
+// octetos que se suman, se cruzan o se van pareciendo a otra, y muestras que se tocan a trozos para que no duren menos al
+// subir la nota. Las reglas son las que describe NostalgicPlayer, de Thomas Neumann, comprobadas con el programa original.
+
+type Voz {
+    chip: paula.Voz,
+    /// Por dónde va su lista de órdenes, y a dónde tiene que volver.
+    va: U64,
+    pila: List[U64],
+    parada: Bool,
+    espera: I32,
+    sube: I32,
+    /// Qué no empieza de nuevo con cada nota.
+    sigue: I32,
+    nota: I32,
+    fuerza: I32,
+    /// El periodo y el volumen de este tic se oyen en el siguiente.
+    luego_nota: I32,
+    luego_fuerza: I32,
+    /// Las listas del volumen, del periodo y de la onda: dónde están, por dónde van y lo que esperan.
+    curva: U64,
+    curva_va: U64,
+    curva_espera: I32,
+    curva_suma: I32,
+    tono: U64,
+    tono_va: U64,
+    tono_espera: I32,
+    tono_que: I32,
+    onda: U64,
+    onda_va: U64,
+    onda_espera: I32,
+    desliza: I32,
+    desliza_cada: I32,
+    desliza_lleva: I32,
+    desliza_dura: I32,
+    /// Los dos sonidos, y cómo se juntan.
+    uno: U64,
+    otro: U64,
+    modo: I32,
+    corre: I32,
+    parte: I32,
+    empieza: I32,
+    mascara: I32,
+    prisa: I32,
+    hueco: U64,
+    vista: U64,
+    ha_vuelto: Bool,
+}
+
+pub type Voodoo {
+    d: List[U8],
+    /// Dónde está la tabla de la canción, y los huecos de detrás del fichero: dos por voz y uno de silencio.
+    tabla: U64,
+    huecos: U64,
+    voces: List[Voz],
+    salida: F64,
+    falta: F64,
+    acabada: Bool,
+}
+
+/// Dónde está la marca, que va al final del fichero. Cero si no la tiene.
+fn marca(d: ref List[U8]) -> U64 effects { alloc } {
+    if d.len() < 128 { return 0; }
+    for i in 8..65 { let a = d.len() - i; if bytes.pone(ref d, a, ref "VSS0") { return a; } }
+    0
+}
+
+/// ¿Es de Voodoo Supreme Synthesizer?
+pub fn es(d: ref List[U8]) -> Bool effects { alloc } { marca(ref d) > 0 }
+
+/// Lo que dice una tabla: un sitio contado desde el suyo, para delante o para atrás.
+fn sitio(d: ref List[U8], base: U64, a: U64) -> U64 {
+    let x: I64 = bytes.u32b(ref d, a);
+    let b: I64 = base;
+    let y = b + (if x >= 2147483648 { x - 4294967296 } else { x });
+    let fin: I64 = d.len();
+    if y < 0 or y >= fin { 0 } else { y }
+}
+
+/// Las canciones que tienen algo que tocar.
+pub fn canciones(d: ref List[U8]) -> List[U64] effects { alloc } {
+    let mut l: List[U64] = [];
+    let m = marca(ref d);
+    let n: U64 = bytes.u32b(ref d, m + 4);
+    if m == 0 or n > 14 { return l; }
+    for i in 0..n { if sitio(ref d, m, m + 8 + i * 4) > 0 { l.push(i); } }
+    l
+}
+
+fn vacia(va: U64, silencio: U64) -> Voz {
+    let mut c = paula.nueva();
+    c.luego = silencio;
+    c.luego_largo = 32;
+    c.periodo = 65535;
+    paula.enciende(mut c);
+    Voz {
+        chip: c, va: va, pila: [], parada: va == 0, espera: 1, sube: 0, sigue: 0, nota: 0, fuerza: 0, luego_nota: 0, luego_fuerza: 0, curva: 0,
+        curva_va: 0, curva_espera: 0, curva_suma: 0, tono: 0, tono_va: 0, tono_espera: 0, tono_que: 0, onda: 0, onda_va: 0, onda_espera: 0,
+        desliza: 0, desliza_cada: 0, desliza_lleva: 0, desliza_dura: 0, uno: 0, otro: 0, modo: 0, corre: 1, parte: 0, empieza: 0, mascara: 0,
+        prisa: 0, hueco: 0, vista: 0, ha_vuelto: false,
+    }
+}
+
+/// Prepara la canción `cual` para sonar a `salida` instantes por segundo.
+pub fn monta(d: ref List[U8], cual: U64, salida: U32) -> Option[Voodoo] effects { alloc } {
+    let m = marca(ref d);
+    if m == 0 or cual > 14 { return None; }
+    let tabla = sitio(ref d, m, m + 8 + cual * 4);
+    if tabla == 0 { return None; }
+    let mut s = Voodoo { d: d.copy(), tabla: tabla, huecos: d.len(), voces: [], salida: salida.to_f64(), falta: 0.0, acabada: false };
+    for i in 0..512 { let _i = i; s.d.push(0); }
+    for i in 0..4 {
+        let va = sitio(ref d, tabla, tabla + i * 4);
+        s.voces.push(vacia(va, s.huecos + 256));
+    }
+    Some(s)
+}
+
+fn periodo_de(nota: I32) -> I32 {
+    let p: Array[I32, 96] = [
+        32256, 30464, 28672, 27136, 25600, 24192, 22784, 21504, 20352, 19200, 18048, 17689, 16128, 15232, 14336, 13568, 12800, 12096, 11392, 10752, 10176, 9600,
+        9024, 8512, 8064, 7616, 7168, 6784, 6400, 6048, 5696, 5376, 5088, 4800, 4512, 4256, 4032, 3808, 3584, 3392, 3200, 3024, 2848, 2688,
+        2544, 2400, 2256, 2128, 2016, 1904, 1792, 1696, 1600, 1512, 1424, 1344, 1272, 1200, 1128, 1064, 1008, 952, 896, 848, 800, 756,
+        712, 672, 636, 600, 564, 532, 504, 476, 448, 424, 400, 378, 356, 336, 318, 300, 282, 266, 252, 238, 224, 212,
+        200, 189, 178, 168, 159, 150, 141, 133,
+    ];
+    let k: U64 = nota & 255;
+    if k < 96 { p[k] } else { p[95] }
+}
+
+fn dice(s: ref Voodoo, a: U64) -> I32 { bytes.u8(ref s.d, a) }
+
+fn octeto(x: I32) -> I32 { let y = x & 255; if y > 127 { y - 256 } else { y } }
+
+/// Coge el dato siguiente de la lista de órdenes.
+fn coge(s: mut Voodoo, i: U64) -> I32 requires i < s.voces.len() "hay cuatro voces" {
+    let x = dice(ref s, s.voces[i].va);
+    s.voces[i].va += 1;
+    x
+}
+
+/// Coge un número de la tabla y da su sitio.
+fn coge_sitio(s: mut Voodoo, i: U64) -> U64 requires i < s.voces.len() "hay cuatro voces" {
+    let k: U64 = coge(mut s, i);
+    sitio(ref s.d, s.tabla, s.tabla + k * 4)
+}
+
+/// Sigue la lista de órdenes hasta la nota siguiente.
+fn sigue_la_lista(s: mut Voodoo, i: U64) effects { alloc } requires i < s.voces.len() "hay cuatro voces" {
+    // Una lista estropeada podría no acabar nunca.
+    let mut pasos: U64 = 0;
+    while pasos < 5000 {
+        pasos += 1;
+        if s.voces[i].va == 0 or s.voces[i].va >= s.huecos or s.voces[i].pila.len() > 60 { s.voces[i].parada = true; return (); }
+        let o = coge(mut s, i);
+        if o < 128 {
+            s.voces[i].nota = periodo_de(o + s.voces[i].sube);
+            nota_nueva(mut s, i);
+            return ();
+        }
+        if o == 255 {
+            s.voces[i].fuerza = 0;
+            s.voces[i].curva_espera = 0;
+            s.voces[i].curva_suma = 0;
+            s.voces[i].luego_fuerza = 0;
+            s.voces[i].espera = coge(mut s, i);
+            return ();
+        }
+        if o == 137 { desliza(mut s, i); nota_nueva(mut s, i); return (); }
+        orden(mut s, i, o);
+    }
+    s.voces[i].parada = true;
+}
+
+fn orden(s: mut Voodoo, i: U64, o: I32) effects { alloc } requires i < s.voces.len() "hay cuatro voces" {
+    if o == 129 {
+        let a = coge_sitio(mut s, i);
+        let vuelve = s.voces[i].va;
+        s.voces[i].pila.push(vuelve);
+        s.voces[i].va = a;
+    }
+    if o == 130 { s.voces[i].va = saca(mut s, i); }
+    if o == 131 {
+        let n: U64 = coge(mut s, i);
+        s.voces[i].va += 1;
+        let aqui = s.voces[i].va;
+        s.voces[i].pila.push(aqui);
+        s.voces[i].pila.push(n);
+    }
+    if o == 132 {
+        let n = saca(mut s, i);
+        let a = saca(mut s, i);
+        if n != 1 {
+            s.voces[i].pila.push(a);
+            s.voces[i].pila.push(if n > 0 { n - 1 } else { 4294967295 });
+            s.voces[i].va = a;
+        }
+    }
+    if o == 133 { s.voces[i].uno = coge_sitio(mut s, i); s.voces[i].otro = coge_sitio(mut s, i); }
+    if o == 134 { s.voces[i].curva = coge_sitio(mut s, i); s.voces[i].curva_va = 0; s.voces[i].curva_espera = 1; }
+    if o == 135 { s.voces[i].tono = coge_sitio(mut s, i); s.voces[i].tono_va = 0; s.voces[i].tono_espera = 1; }
+    if o == 136 { otro_modo(mut s, i); }
+    if o == 138 { s.voces[i].sube = octeto(coge(mut s, i)); }
+    if o == 139 {
+        let antes = s.voces[i].va;
+        let a = coge_sitio(mut s, i);
+        s.voces[i].va = a;
+        if a < antes { s.voces[i].ha_vuelto = true; }
+    }
+    if o == 140 { s.voces[i].sigue = coge(mut s, i); }
+    if o == 141 { s.voces[i].mascara = coge(mut s, i); }
+}
+
+fn saca(s: mut Voodoo, i: U64) -> U64 requires i < s.voces.len() "hay cuatro voces" {
+    match s.voces[i].pila.pop() { Some(x) => x, None => 0 }
+}
+
+/// La lista de la onda, y cómo se juntan los dos sonidos: suma, cruce, parecido o muestra a trozos.
+fn otro_modo(s: mut Voodoo, i: U64) requires i < s.voces.len() "hay cuatro voces" {
+    s.voces[i].onda = coge_sitio(mut s, i);
+    s.voces[i].onda_va = 0;
+    s.voces[i].onda_espera = 1;
+    let antes = s.voces[i].modo;
+    let m = coge(mut s, i);
+    s.voces[i].modo = m;
+    if m & 32 > 0 { s.voces[i].chip.luego_largo = 128; return (); }
+    s.voces[i].parte = m & 31;
+    s.voces[i].empieza = m & 31;
+    if antes & 32 > 0 {
+        s.voces[i].chip.luego = s.huecos + i * 64;
+        s.voces[i].chip.luego_largo = 32;
+        s.voces[i].corre = 0;
+        s.voces[i].empieza = 0;
+    }
+}
+
+/// Va de una nota a otra en los tics que dure.
+fn desliza(s: mut Voodoo, i: U64) requires i < s.voces.len() "hay cuatro voces" {
+    let de = periodo_de(coge(mut s, i) + s.voces[i].sube);
+    let hasta = periodo_de(coge(mut s, i) + s.voces[i].sube);
+    let tics = dice(ref s, s.voces[i].va);
+    s.voces[i].nota = de;
+    let hueco = if hasta < de { de - hasta } else { hasta - de };
+    if hueco == 0 or tics == 0 { s.voces[i].desliza = 0; s.voces[i].desliza_dura = 1; return (); }
+    let mut cuanto = (hueco / tics) & 255;
+    if cuanto == 0 { cuanto = 1; }
+    s.voces[i].desliza = if hasta < de { cuanto | 128 } else { cuanto };
+    let cada = (tics / hueco) & 255;
+    s.voces[i].desliza_cada = if cada == 0 { 1 } else { cada };
+    s.voces[i].desliza_lleva = 1;
+    s.voces[i].desliza_dura = tics;
+}
+
+fn nota_nueva(s: mut Voodoo, i: U64) requires i < s.voces.len() "hay cuatro voces" {
+    s.voces[i].modo = s.voces[i].modo & 253;
+    s.voces[i].espera = coge(mut s, i);
+    let sigue = s.voces[i].sigue;
+    if sigue & 32 == 0 { s.voces[i].onda_va = 0; s.voces[i].onda_espera = 1; s.voces[i].parte = s.voces[i].empieza; }
+    if sigue & 128 == 0 { s.voces[i].curva_va = 0; s.voces[i].curva_espera = 1; }
+    if sigue & 64 == 0 { s.voces[i].tono_va = 0; s.voces[i].tono_espera = 1; }
+}
+
+/// Dónde sigue una lista en `a`, saltando mientras ponga `salta`. Con `todas`, vale cualquiera de 128 para arriba.
+fn salta(s: ref Voodoo, a: U64, va: U64, salta: I32, todas: Bool) -> U64 {
+    let mut k = va;
+    let mut n: U64 = 0;
+    while n < 256 {
+        let x = dice(ref s, a + k);
+        if x != salta and not (todas and x > 127) { return k; }
+        k = bytes.u8(ref s.d, a + k + 1);
+        n += 1;
+    }
+    k
+}
+
+fn curva(s: mut Voodoo, i: U64) requires i < s.voces.len() "hay cuatro voces" {
+    s.voces[i].curva_espera = (s.voces[i].curva_espera - 1) & 255;
+    let a = s.voces[i].curva;
+    if s.voces[i].curva_espera == 0 and a > 0 {
+        let k = salta(ref s, a, s.voces[i].curva_va, 136, false);
+        s.voces[i].curva_va = (k + 2) & 255;
+        let x = dice(ref s, a + k);
+        let y = dice(ref s, a + k + 1);
+        if y == 0 { s.voces[i].fuerza = x; s.voces[i].curva_espera = 1; return (); }
+        s.voces[i].curva_suma = x;
+        s.voces[i].curva_espera = y;
+    }
+    s.voces[i].fuerza = (s.voces[i].fuerza + s.voces[i].curva_suma) & 255;
+}
+
+/// Lo que la lista del periodo le hace a la nota en cada tic.
+fn tono(s: mut Voodoo, i: U64) requires i < s.voces.len() "hay cuatro voces" {
+    s.voces[i].tono_espera = (s.voces[i].tono_espera - 1) & 255;
+    let a = s.voces[i].tono;
+    if s.voces[i].tono_espera == 0 and a > 0 {
+        let k = salta(ref s, a, s.voces[i].tono_va, 255, false);
+        s.voces[i].tono_que = dice(ref s, a + k);
+        s.voces[i].tono_espera = dice(ref s, a + k + 1);
+        s.voces[i].tono_va = (k + 2) & 255;
+    }
+    // Entre medias, lo que resbala.
+    s.voces[i].desliza_dura = (s.voces[i].desliza_dura - 1) & 255;
+    if s.voces[i].desliza_dura == 0 { s.voces[i].desliza = 0; s.voces[i].desliza_lleva = 0; } else {
+        s.voces[i].desliza_lleva = (s.voces[i].desliza_lleva - 1) & 255;
+        if s.voces[i].desliza_lleva == 0 {
+            s.voces[i].desliza_lleva = s.voces[i].desliza_cada;
+            let x = s.voces[i].desliza;
+            s.voces[i].nota += if x < 127 { x } else { 0 - (x & 127) };
+        }
+    }
+    let q = s.voces[i].tono_que;
+    let mut p = s.voces[i].nota & 65535;
+    if q == 254 { p = p * 2; } else { if q == 127 { p = p / 2; } else { if q == 126 {
+        let n = s.voces[i].tono_espera;
+        s.voces[i].tono_espera = 1;
+        p = afina(p, n);
+    } else { p += if q < 126 { q } else { 0 - (q & 127) }; } } }
+    s.voces[i].nota = p & 65535;
+}
+
+/// Sube `n` semitonos, o los baja si pasa de 127.
+fn afina(p: I32, n: I32) -> I32 {
+    let f: Array[I32, 26] = [1, 1, 107, 101, 55, 49, 44, 37, 160, 127, 4, 3, 140, 99, 218, 146, 100, 63, 111, 66, 98, 55, 168, 89, 2, 1];
+    let baja = n > 127;
+    let mut k = n & 127;
+    let mut x = p;
+    if k >= 13 {
+        let octavas = (k / 12) & 7;
+        for o in 0..octavas { let _o = o; x = if baja { (x * 2) & 65535 } else { x / 2 }; }
+        k = k % 12;
+    }
+    let c: U64 = k * 2;
+    if c + 1 >= 26 { return x; }
+    // Al bajar se redondea para arriba.
+    if baja { (x * f[c] + f[c + 1] - 1) / f[c + 1] } else { x * f[c + 1] / f[c] }
+}
+
+/// Lee la lista de la onda cuando toca. Dice si hay que dibujar.
+fn lista_onda(s: mut Voodoo, i: U64) -> Bool requires i < s.voces.len() "hay cuatro voces" {
+    s.voces[i].onda_espera = (s.voces[i].onda_espera - 1) & 255;
+    if s.voces[i].onda_espera > 0 { return true; }
+    let a = s.voces[i].onda;
+    if a == 0 { return false; }
+    let modo = s.voces[i].modo;
+    let k = salta(ref s, a, s.voces[i].onda_va, 255, modo & 224 == 0);
+    if modo & 64 == 0 and modo & 128 == 0 and modo & 32 > 0 {
+        let lejos: U64 = bytes.u16b(ref s.d, a + k);
+        s.voces[i].uno = s.voces[i].otro + lejos;
+        s.voces[i].modo = modo & 253;
+        s.voces[i].onda_espera = dice(ref s, a + k + 2);
+        s.voces[i].onda_va = (k + 3) & 255;
+        return true;
+    }
+    s.voces[i].corre = dice(ref s, a + k);
+    if modo & 64 == 0 and modo & 128 > 0 {
+        s.voces[i].prisa = dice(ref s, a + k + 1);
+        s.voces[i].onda_espera = dice(ref s, a + k + 2);
+        s.voces[i].onda_va = (k + 3) & 255;
+    } else {
+        s.voces[i].onda_espera = dice(ref s, a + k + 1);
+        s.voces[i].onda_va = (k + 2) & 255;
+    }
+    true
+}
+
+/// La onda del tic siguiente.
+fn onda(s: mut Voodoo, i: U64) requires i < s.voces.len() "hay cuatro voces" {
+    if not lista_onda(mut s, i) { return (); }
+    let modo = s.voces[i].modo;
+    let cruza = modo & 64 > 0;
+    let parece = not cruza and modo & 128 > 0;
+    if not cruza and not parece and modo & 32 > 0 { a_trozos(mut s, i); return (); }
+    if not cruza and not parece { s.voces[i].parte = (s.voces[i].parte + s.voces[i].corre) & 31; }
+    let vieja = s.huecos + i * 64 + s.voces[i].hueco * 32;
+    s.voces[i].chip.luego = vieja;
+    s.voces[i].hueco = 1 - s.voces[i].hueco;
+    let nueva = s.huecos + i * 64 + s.voces[i].hueco * 32;
+    let uno = s.voces[i].uno;
+    let otro = s.voces[i].otro;
+    if uno == 0 or otro == 0 { return (); }
+    let corre = s.voces[i].corre;
+    if (cruza and corre > 127) or (parece and corre == 128) {
+        for k in 0..32 { pon(mut s, nueva + k, dice(ref s, uno + k)); }
+        return ();
+    }
+    let parte = s.voces[i].parte;
+    if not cruza and not parece {
+        let m = s.voces[i].mascara;
+        let desde: U64 = parte;
+        for k in 0..32 {
+            let x: I32 = bytes.i8(ref s.d, uno + k);
+            let y: I32 = bytes.i8(ref s.d, otro + ((desde + k) & 31));
+            let z = octeto((x + y) >> 1);
+            pon(mut s, nueva + k, if z < 0 { 0 - ((0 - z) | m) } else { z | m });
+        }
+        return ();
+    }
+    // Solo cambia el trozo que va de `parte` a `hasta`, que puede dar la vuelta.
+    let mut hasta = (corre & 31) + parte;
+    let mut dentro = false;
+    if hasta & 32 > 0 { dentro = true; hasta = hasta & 31; }
+    let a = if parece and corre & 192 == 64 { uno } else { otro };
+    for k in 0..32 {
+        let ahora: I32 = k;
+        if ahora == parte { dentro = not dentro; }
+        if ahora == hasta { dentro = not dentro; }
+        let mut x = dice(ref s, vieja + k);
+        if dentro {
+            let y = dice(ref s, a + k);
+            x = if cruza { x ^ (y & s.voces[i].mascara) } else { acerca(x, y, s.voces[i].prisa) };
+        }
+        pon(mut s, nueva + k, x);
+    }
+    if cruza or corre & 192 != 192 { s.voces[i].parte = (corre + parte) & 31; }
+}
+
+/// Acerca una muestra a otra, como mucho `prisa`.
+fn acerca(x: I32, y: I32, prisa: I32) -> I32 {
+    let a = (x + 128) & 255;
+    let b = (y + 128) & 255;
+    let hueco = if b < a { a - b } else { b - a };
+    if prisa >= hueco { return y; }
+    if b < a { x - prisa } else { x + prisa }
+}
+
+fn pon(s: mut Voodoo, a: U64, x: I32) { if a < s.d.len() { s.d[a] = x & 255; } }
+
+/// Cuánto se avanza en la muestra por cada trozo de 128 octetos: con la nota, o siempre 128.
+fn a_trozos(s: mut Voodoo, i: U64) requires i < s.voces.len() "hay cuatro voces" {
+    let mut avanza = 128;
+    if s.voces[i].modo & 1 > 0 {
+        let base = periodo_de(s.voces[i].mascara);
+        avanza = ((s.voces[i].nota & 65535) * 128 / base) & 65535;
+    }
+    s.voces[i].corre = avanza >> 8;
+    s.voces[i].empieza = avanza & 255;
+}
+
+/// El chip acaba de empezar un trozo: hay que ponerle el siguiente.
+fn otro_trozo(s: mut Voodoo, i: U64) requires i < s.voces.len() "hay cuatro voces" {
+    if s.voces[i].modo & 32 == 0 { return (); }
+    let silencio = s.huecos + 256;
+    let ahora = s.voces[i].uno;
+    let avanza: U64 = s.voces[i].corre * 256 + s.voces[i].empieza;
+    let otro = s.voces[i].otro;
+    let largo: U64 = if otro >= 2 { bytes.u16b(ref s.d, otro - 2) } else { 0 };
+    if s.voces[i].modo & 2 > 0 or otro + largo < ahora + avanza {
+        s.voces[i].modo = s.voces[i].modo | 2;
+        s.voces[i].uno = silencio;
+        s.voces[i].chip.luego = silencio;
+    } else {
+        s.voces[i].uno = ahora + avanza;
+        s.voces[i].chip.luego = ahora;
+    }
+}
+
+fn paso(s: mut Voodoo) effects { alloc } {
+    s.falta += s.salida / 50.0;
+    let mut vueltas: U64 = 0;
+    for i in 0..4 {
+        if not s.voces[i].parada {
+            s.voces[i].espera = (s.voces[i].espera - 1) & 255;
+            if s.voces[i].espera == 0 { sigue_la_lista(mut s, i); }
+        }
+        if s.voces[i].parada or s.voces[i].ha_vuelto { vueltas += 1; }
+        if s.voces[i].parada { s.voces[i].chip.volumen = 0; } else {
+            curva(mut s, i);
+            tono(mut s, i);
+            let p = s.voces[i].luego_nota;
+            s.voces[i].chip.periodo = if p == 0 { 65535 } else { p };
+            let v = s.voces[i].luego_fuerza & 127;
+            s.voces[i].chip.volumen = if v > 64 { 64 } else { v };
+            s.voces[i].luego_nota = s.voces[i].nota;
+            s.voces[i].luego_fuerza = s.voces[i].fuerza;
+            onda(mut s, i);
+        }
+    }
+    if vueltas == 4 { s.acabada = true; }
+}
+
+/// Mezcla una voz parando en cada trozo nuevo, para ponerle el que sigue.
+fn mezcla(s: mut Voodoo, sale: mut List[F32], i: U64, donde: U64, n: U64)
+    requires i < s.voces.len() "hay cuatro voces"
+    requires sale.len() >= (donde + n) * 2 "dos números por instante"
+{
+    let p = s.voces[i].chip.periodo;
+    let avanza = 3546895.0 / (if p < 100 { 100 } else { p }).to_f64() / s.salida;
+    let izquierda = i == 0 or i == 3;
+    let mut hecho: U64 = 0;
+    while hecho < n {
+        let queda = (s.voces[i].chip.largo.to_f64() - s.voces[i].chip.pos) / avanza;
+        let mut k: U64 = if queda <= 0.0 { 1 } else { queda.to_i64() + 1 };
+        if k > n - hecho { k = n - hecho; }
+        let izq: F32 = if izquierda { 1.0 } else { 0.4 };
+        let der: F32 = if izquierda { 0.4 } else { 1.0 };
+        paula.mezcla_a(mut s.voces[i].chip, ref s.d, mut sale, donde + hecho, k, izq, der, avanza);
+        if s.voces[i].chip.vueltas != s.voces[i].vista { s.voces[i].vista = s.voces[i].chip.vueltas; otro_trozo(mut s, i); }
+        hecho += k;
+    }
+}
+
+/// Suma `n` instantes de música a `sale`.
+pub fn rellena(s: mut Voodoo, sale: mut List[F32], n: U64) effects { alloc } requires sale.len() >= n * 2 "dos números por instante" {
+    let mut hecho: U64 = 0;
+    while hecho < n {
+        while s.falta < 1.0 { paso(mut s); }
+        let mut k: U64 = s.falta.to_i64();
+        if k > n - hecho { k = n - hecho; }
+        s.falta -= k.to_f64();
+        for i in 0..4 { mezcla(mut s, mut sale, i, hecho, k); }
+        hecho += k;
+    }
+}
+
+/// Los instantes que dura, o `tope` si no acaba antes. La deja en su final.
+pub fn dura(s: mut Voodoo, tope: U64) -> U64 effects { alloc } {
+    let mut n = 0.0;
+    while not s.acabada and n < tope.to_f64() { s.falta = 0.0; paso(mut s); n += s.falta; }
+    n.to_i64()
+}

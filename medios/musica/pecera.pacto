@@ -1,0 +1,547 @@
+module medios.musica.pecera level 1
+
+use medios.bytes
+use medios.musica.modulo
+use medios.musica.modulo.{Modulo}
+
+// Los programas de música del PC que salieron detrás de Scream Tracker 3 y guardan casi lo mismo que él: PolyTracker (PTM), la
+// biblioteca General DigiMusic (GDM), Digital Sound Interface Kit (DSM) y la biblioteca DSMI (AMF). Sus efectos son los de un MOD con alguno más: aquí
+// se pasan a las letras de S3M.
+
+/// Los efectos de un MOD, y los de más: 16, volumen de todo; 17, repetir la nota; 18, vibrato fino. Da la letra por 256, más el valor.
+/// Desde 65536, es un volumen para su columna.
+pub fn a_letra(e: U32, x: U32) -> U32 {
+    let alto = x >> 4;
+    let bajo = x & 15;
+    if e == 0 { return if x > 0 { 2560 + x } else { 0 }; }
+    if e == 1 { return 1536 + x; }
+    if e == 2 { return 1280 + x; }
+    if e == 3 { return 1792 + x; }
+    if e == 4 { return 2048 + x; }
+    if e == 5 { return 3072 + x; }
+    if e == 6 { return 2816 + x; }
+    if e == 7 { return 4608 + x; }
+    if e == 8 { return 6144 + x; }
+    if e == 9 { return 3840 + x; }
+    // Si dice subir y bajar a la vez, sube.
+    if e == 10 { return 1024 + (if alto > 0 { alto << 4 } else { bajo }); }
+    if e == 11 { return 512 + x; }
+    if e == 12 { return 65536 + (if x > 64 { 64 } else { x }); }
+    if e == 13 { return 768 + alto * 10 + bajo; }
+    if e == 15 { return if x < 32 { 256 + x } else { 5120 + x }; }
+    if e == 16 { return 5632 + x; }
+    if e == 17 { return 4352 + x; }
+    if e == 18 { return 5376 + x; }
+    if e != 14 { return 0; }
+    // E1x a EEx.
+    if alto == 1 { return 1536 + 240 + bajo; }
+    if alto == 2 { return 1280 + 240 + bajo; }
+    if alto == 3 { return 4864 + 16 + bajo; }
+    if alto == 4 { return 4864 + 48 + bajo; }
+    if alto == 5 { return 4864 + 32 + bajo; }
+    if alto == 6 { return 4864 + 176 + bajo; }
+    if alto == 7 { return 4864 + 64 + bajo; }
+    if alto == 8 { return 4864 + 128 + bajo; }
+    if alto == 9 { return 4352 + bajo; }
+    if alto == 10 { return 1024 + bajo * 16 + 15; }
+    if alto == 11 { return 1024 + 240 + bajo; }
+    if alto >= 12 and alto < 15 { return 4864 + x; }
+    0
+}
+
+/// Pone un efecto en una celda: los volúmenes van a su columna, y mandan sobre el que hubiera.
+pub fn pon(m: mut Modulo, z: U64, par: U32) {
+    if par >= 65536 { m.celdas[z + 2] = (par & 127) + 1; return (); }
+    if par > 0 { m.celdas[z + 3] = par >> 8; m.celdas[z + 4] = par & 255; }
+}
+
+/// Lo que tienen en común los tres. GDM y DSM llevan los periodos enteros de Scream Tracker.
+pub fn comun(formato: ref Text, titulo: Text, canales: U64, enteros: Bool) -> Modulo effects { alloc } {
+    let mut m = modulo.en_blanco(ref formato, titulo, canales);
+    m.viejo = true;
+    m.enteros = enteros;
+    m
+}
+
+/// ¿Es de PolyTracker?
+pub fn es_ptm(d: ref List[U8]) -> Bool effects { alloc } { bytes.pone(ref d, 44, ref "PTMF") and bytes.u8(ref d, 28) == 26 }
+
+/// Los datos de la muestra `i` de un PTM. Cada octeto es la diferencia con el anterior, también en las de 16 bits.
+fn datos_ptm(d: ref List[U8], i: U64) -> List[I16] effects { alloc } {
+    let q = 608 + i * 80;
+    let f = bytes.u8(ref d, q);
+    let grande = f & 16 != 0;
+    let en: U64 = bytes.u32(ref d, q + 18);
+    let mut n: U64 = if f & 3 == 1 { bytes.u32(ref d, q + 22) } else { 0 };
+    if grande { n = n / 2; }
+    let mut datos: List[I16] = [];
+    let mut va: U32 = 0;
+    let mut i: U64 = 0;
+    while i < n and en + i < d.len() {
+        if grande {
+            let uno = (va + bytes.u8(ref d, en + i * 2)) & 255;
+            va = (uno + bytes.u8(ref d, en + i * 2 + 1)) & 255;
+            let x: I32 = va << 8 | uno;
+            datos.push((x ^ 32768) - 32768);
+        } else {
+            va = (va + bytes.u8(ref d, en + i)) & 255;
+            let x: I32 = va;
+            datos.push(((x ^ 128) - 128) * 256);
+        }
+        i += 1;
+    }
+    datos
+}
+
+/// Lee un PTM.
+pub fn leer_ptm(d: ref List[U8]) -> Option[Modulo] effects { alloc } {
+    let no: U64 = bytes.u16(ref d, 32);
+    let ns: U64 = bytes.u16(ref d, 34);
+    let np: U64 = bytes.u16(ref d, 36);
+    let canales: U64 = bytes.u16(ref d, 38);
+    if no == 0 or no > 256 or ns > 255 or np == 0 or np > 128 or canales == 0 or canales > 32 { return None; }
+    let mut m = comun(ref "PTM", bytes.texto(ref d, 0, 28), canales, false);
+    for c in 0..canales { let x: I32 = bytes.u8(ref d, 64 + c) & 15; m.pan[c] = x * 16 + 4; }
+    for i in 0..no { let o: U32 = bytes.u8(ref d, 96 + i); m.ordenes.push(if o < np { o } else { if o == 254 { 65534 } else { 65535 } }); }
+    for i in 0..ns {
+        let q = 608 + i * 80;
+        let f = bytes.u8(ref d, q);
+        let mut mu = modulo.muestra(bytes.texto(ref d, q + 48, 28), bytes.u8(ref d, q + 13));
+        if mu.volumen > 64 { mu.volumen = 64; }
+        mu.velocidad = bytes.u16(ref d, q + 14) * 2;
+        let mut bi: U64 = bytes.u32(ref d, q + 26);
+        let mut bf: U64 = bytes.u32(ref d, q + 30);
+        // El bucle acaba donde dice, y no uno antes como en libopenmpt: así miden 32, 64 o 112, y es lo que PolyTracker mandaba a la
+        // tarjeta (va en la cabecera, detrás).
+        let grande = f & 16 != 0;
+        if grande { bi = bi / 2; bf = bf / 2; }
+        let datos = datos_ptm(ref d, i);
+        modulo.anade(mut m, mu, ref datos, bi, if f & 4 != 0 and bf > bi { bf - bi } else { 0 }, f & 8 != 0);
+    }
+    // Las muestras que alguien toca del revés tienen una copia ya vuelta; aquí, cuál es la de cada una.
+    let mut vueltas: List[U32] = [];
+    for i in 0..256 { let _i = i; vueltas.push(0); }
+    let mut ultimas: Array[U32, 32] = [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0];
+    for k in 0..np {
+        let base = modulo.patron(mut m, 64);
+        let mut q: U64 = bytes.u16(ref d, 352 + k * 2) * 16;
+        let mut fila: U64 = if q == 0 { 64 } else { 0 };
+        while fila < 64 and q < d.len() {
+            let que = d[q];
+            q += 1;
+            if que == 0 { fila += 1; } else {
+                let c: U64 = que & 31;
+                let z = base + (fila * canales + c) * 5;
+                if que & 32 != 0 {
+                    let nota = bytes.u8(ref d, q);
+                    if c < canales {
+                        if nota == 254 { m.celdas[z] = 254; }
+                        if nota > 0 and nota <= 120 { m.celdas[z] = nota; }
+                        m.celdas[z + 1] = bytes.u8(ref d, q + 1);
+                        if m.celdas[z + 1] > 0 { ultimas[c] = bytes.u8(ref d, q + 1); }
+                    }
+                    q += 2;
+                }
+                if que & 64 != 0 {
+                    let mut e: U32 = bytes.u8(ref d, q);
+                    let mut x: U32 = bytes.u8(ref d, q + 1);
+                    // De 0 a 127, y otra vez desde 136.
+                    if e == 8 { x = (if x >= 136 { x & 127 } else { if x > 127 { 0 } else { x } }) * 255 / 127; }
+                    if e == 14 and x >> 4 == 8 { e = 8; x = (x & 15) * 17; }
+                    if e == 16 { x = (if x > 64 { 64 } else { x }) * 2; }
+                    // Los saltos van en octetos: en las de 16 bits son la mitad.
+                    let cual = ultimas[c];
+                    let doble = (e == 9 or e == 23) and cual > 0 and cual <= ns and bytes.u8(ref d, 528 + cual * 80) & 16 != 0;
+                    if e == 23 and c < canales and cual > 0 {
+                        let otra = del_reves(mut m, ref d, mut vueltas, cual);
+                        if otra > 0 { m.celdas[z + 1] = otra & 255; e = 9; }
+                    }
+                    // Las subidas y bajadas finas van como en S3M.
+                    if c < canales { pon(mut m, z, if e == 10 { 1024 + x } else { if doble and e == 9 { 6912 + x } else { a_letra(e, x) } }); }
+                    q += 2;
+                }
+                if que & 128 != 0 {
+                    let v = bytes.u8(ref d, q);
+                    if c < canales { m.celdas[z + 2] = (if v > 64 { 64 } else { v }) + 1; }
+                    q += 1;
+                }
+            }
+        }
+    }
+    Some(m)
+}
+
+/// La copia vuelta de una muestra, que se hace la primera vez que se pide. Da 0 si no la hay.
+fn del_reves(m: mut Modulo, d: ref List[U8], vueltas: mut List[U32], cual: U32) -> U32 effects { alloc } {
+    let i: U64 = cual;
+    if i == 0 or i > m.muestras.len() or i >= vueltas.len() { return 0; }
+    if vueltas[i] > 0 { return vueltas[i]; }
+    if m.muestras.len() >= 255 { return 0; }
+    let mut datos: List[I16] = [];
+    let recta = datos_ptm(ref d, i - 1);
+    let n = recta.len();
+    for j in 0..n { datos.push(recta[n - 1 - j]); }
+    let mut mu = modulo.muestra("", m.muestras[i - 1].volumen);
+    mu.velocidad = m.muestras[i - 1].velocidad;
+    modulo.anade(mut m, mu, ref datos, 0, 0, false);
+    vueltas[i] = m.muestras.len() & 255;
+    vueltas[i]
+}
+
+/// ¿Es de Digital Sound Interface Kit?
+pub fn es_dsm(d: ref List[U8]) -> Bool effects { alloc } { bytes.pone(ref d, 0, ref "RIFF") and bytes.pone(ref d, 8, ref "DSMF") }
+
+/// Lee un DSM.
+pub fn leer_dsm(d: ref List[U8]) -> Option[Modulo] effects { alloc } {
+    if not bytes.pone(ref d, 12, ref "SONG") { return None; }
+    let s: U64 = 20;
+    let no: U64 = bytes.u16(ref d, s + 36);
+    let canales: U64 = bytes.u16(ref d, s + 42);
+    let np: U64 = bytes.u16(ref d, s + 40);
+    if no == 0 or no > 128 or canales == 0 or canales > 16 or np > 255 { return None; }
+    let mut m = comun(ref "DSM", bytes.texto(ref d, s, 28), canales, true);
+    let gv: I32 = bytes.u8(ref d, s + 44);
+    m.global = (if gv > 64 { 64 } else { gv }) * 2;
+    let vel: I32 = bytes.u8(ref d, s + 46);
+    let tempo: I32 = bytes.u8(ref d, s + 47);
+    if vel > 0 { m.velocidad = vel; }
+    if tempo > 32 { m.tempo = tempo; }
+    for c in 0..canales { let x: I32 = bytes.u8(ref d, s + 48 + c); m.pan[c] = if x <= 128 { x * 2 } else { 128 }; }
+    let mut hechos: U64 = 0;
+    let mut p = s + bytes.u32(ref d, 16);
+    while p + 8 <= d.len() {
+        let n: U64 = bytes.u32(ref d, p + 4);
+        let q = p + 8;
+        if bytes.pone(ref d, p, ref "INST") and m.muestras.len() < 255 {
+            let f = bytes.u16(ref d, q + 13);
+            let mut mu = modulo.muestra(bytes.texto(ref d, q + 36, 28), bytes.u8(ref d, q + 15));
+            if mu.volumen > 64 { mu.volumen = 64; }
+            mu.velocidad = bytes.u16(ref d, q + 32);
+            let mut largo: U64 = bytes.u32(ref d, q + 16);
+            let mut bi: U64 = bytes.u32(ref d, q + 20);
+            let mut bf: U64 = bytes.u32(ref d, q + 24);
+            let grande = f & 4 != 0;
+            if grande { largo = largo / 2; bi = bi / 2; bf = bf / 2; }
+            let mut datos = if grande { modulo.de_16(ref d, q + 64, largo, false, f & 2 != 0) } else { modulo.de_8(ref d, q + 64, largo, f & 2 != 0 or f & 64 != 0) };
+            if f & 64 != 0 {
+                let mut va: I32 = 0;
+                for i in 0..datos.len() { let x: I32 = datos[i]; va = (((va + x) & 65535) ^ 32768) - 32768; datos[i] = va; }
+            }
+            modulo.anade(mut m, mu, ref datos, bi, if f & 1 != 0 and bf > bi { bf - bi } else { 0 }, false);
+        }
+        if bytes.pone(ref d, p, ref "PATT") and hechos < 256 { patron_dsm(mut m, ref d, q + 2, q + n); hechos += 1; }
+        p = q + n;
+    }
+    if hechos == 0 { return None; }
+    for i in 0..no { let o: U32 = bytes.u8(ref d, s + 64 + i); m.ordenes.push(if o < hechos { o } else { if o == 254 { 65534 } else { 65535 } }); }
+    Some(m)
+}
+
+fn patron_dsm(m: mut Modulo, d: ref List[U8], de: U64, fin: U64) effects { alloc } {
+    let canales = m.canales;
+    let base = modulo.patron(mut m, 64);
+    let mut q = de;
+    let mut fila: U64 = 0;
+    while fila < 64 and q < fin and q < d.len() {
+        let que = d[q];
+        q += 1;
+        if que == 0 { fila += 1; } else {
+            let c: U64 = que & 15;
+            let vale = c < canales;
+            let z = base + (fila * canales + c) * 5;
+            if que & 128 != 0 { let nota = bytes.u8(ref d, q); if vale and nota > 0 and nota <= 108 { m.celdas[z] = nota + 12; } q += 1; }
+            if que & 64 != 0 { if vale { m.celdas[z + 1] = bytes.u8(ref d, q); } q += 1; }
+            if que & 32 != 0 { let v = bytes.u8(ref d, q); if vale { m.celdas[z + 2] = (if v > 64 { 64 } else { v }) + 1; } q += 1; }
+            if que & 16 != 0 {
+                let mut e: U32 = bytes.u8(ref d, q);
+                let mut x: U32 = bytes.u8(ref d, q + 1);
+                q += 2;
+                if e == 8 {
+                    // Lo que de verdad pide va en la primera cifra.
+                    let que8 = x >> 4;
+                    let y = x & 15;
+                    if que8 == 0 { x = y * 17; }
+                    if que8 == 1 { e = 10; x = y << 4; }
+                    if que8 == 2 { e = 14; x = 160 + y; }
+                    if que8 == 3 { e = 14; x = 16 + y; }
+                    if que8 == 4 { e = 14; x = 32 + y; }
+                    if que8 > 4 { e = 99; }
+                } else {
+                    if e == 17 or e == 18 { e = e & 15; } else { if e > 16 { e = if e >> 4 == 2 { 9 } else { 99 }; } }
+                }
+                if vale and e < 99 { pon(mut m, z, a_letra(e, x)); }
+            }
+        }
+    }
+}
+
+/// ¿Es de General DigiMusic?
+pub fn es_gdm(d: ref List[U8]) -> Bool effects { alloc } { bytes.pone(ref d, 0, ref "GDM") and bytes.u8(ref d, 3) == 254 and bytes.pone(ref d, 71, ref "GMFS") }
+
+/// Lee un GDM. Casi todos salen de convertir un MOD, un S3M u otro, y dicen de cuál.
+pub fn leer_gdm(d: ref List[U8]) -> Option[Modulo] effects { alloc } {
+    let mut canales: U64 = 0;
+    for c in 0..32 { if bytes.u8(ref d, 81 + c) != 255 { canales = c + 1; } }
+    let no: U64 = bytes.u8(ref d, 122) + 1;
+    let np: U64 = bytes.u8(ref d, 127) + 1;
+    let ns: U64 = bytes.u8(ref d, 136) + 1;
+    if canales == 0 { return None; }
+    let origen = bytes.u16(ref d, 116);
+    // El que viene de un MOD se toca como un MOD, con sus efectos y sus notas una octava más abajo.
+    let de_mod = origen == 1;
+    let mut m = if de_mod { modulo.en_blanco(ref "GDM de un MOD", bytes.texto(ref d, 4, 32), canales) } else { comun(ref "GDM", bytes.texto(ref d, 4, 32), canales, true) };
+    m.es_s3m = origen == 3;
+    m.es_mod = de_mod;
+    m.con_instrumentos = de_mod;
+    let gv: I32 = bytes.u8(ref d, 113);
+    m.global = (if gv > 64 { 64 } else { gv }) * 2;
+    let vel: I32 = bytes.u8(ref d, 114);
+    let tempo: I32 = bytes.u8(ref d, 115);
+    if vel > 0 { m.velocidad = vel; }
+    if tempo > 32 { m.tempo = tempo; }
+    for c in 0..canales { let x: I32 = bytes.u8(ref d, 81 + c); m.pan[c] = if x < 16 { x * 16 + 8 } else { 128 }; }
+    let lista: U64 = bytes.u32(ref d, 118);
+    for i in 0..no { let o: U32 = bytes.u8(ref d, lista + i); m.ordenes.push(if o < np { o } else { if o == 254 { 65534 } else { 65535 } }); }
+    let fichas: U64 = bytes.u32(ref d, 128);
+    let mut p: U64 = bytes.u32(ref d, 132);
+    for i in 0..ns {
+        let q = fichas + i * 62;
+        let f = bytes.u8(ref d, q + 57);
+        let v: I32 = bytes.u8(ref d, q + 60);
+        let mut mu = modulo.muestra(bytes.texto(ref d, q, 32), if f & 4 != 0 and v < 64 { v } else { 64 });
+        mu.velocidad = bytes.u16(ref d, q + 58);
+        if de_mod { let hz: I32 = bytes.u16(ref d, q + 58); modulo.afina(mut mu, hz, 0); }
+        if f & 8 != 0 { let x: I32 = bytes.u8(ref d, q + 61); if x < 16 { mu.pan = x * 16 + 8; } }
+        let bruto: U64 = bytes.u32(ref d, q + 45);
+        let grande = f & 2 != 0;
+        let n = if grande { bruto / 2 } else { bruto };
+        let mut bi: U64 = bytes.u32(ref d, q + 49);
+        let mut bf: U64 = bytes.u32(ref d, q + 53);
+        if bf > 0 { bf -= 1; }
+        if grande { bi = bi / 2; bf = bf / 2; }
+        let datos = if grande { modulo.de_16(ref d, p, n, false, false) } else { modulo.de_8(ref d, p, n, false) };
+        modulo.anade(mut m, mu, ref datos, bi, if f & 1 != 0 and bf > bi { bf - bi } else { 0 }, false);
+        p += bruto;
+    }
+    p = bytes.u32(ref d, 123);
+    for k in 0..np {
+        let _k = k;
+        let base = modulo.patron(mut m, 64);
+        let fin: U64 = p + bytes.u16(ref d, p);
+        let mut q = p + 2;
+        let mut fila: U64 = 0;
+        while fila < 64 and q < fin and q < d.len() {
+            let que = d[q];
+            q += 1;
+            if que == 0 { fila += 1; } else {
+                let c: U64 = que & 31;
+                let vale = c < canales;
+                let z = base + (fila * canales + c) * 5;
+                if que & 32 != 0 {
+                    let nota = bytes.u8(ref d, q);
+                    if vale and nota > 0 {
+                        let n = (nota & 127) - (if nota & 127 > 0 { 1 } else { 0 });
+                        if n & 15 < 12 and n >> 4 < 9 {
+                            let tecla = (n >> 4) * 12 + (n & 15) + 13;
+                            m.celdas[z] = if de_mod and tecla > 12 { tecla - 12 } else { tecla };
+                            // Fuera de las tres octavas del Amiga no hay topes.
+                            if tecla < 49 or tecla > 84 { m.sin_tope = de_mod; }
+                        }
+                    }
+                    if vale { m.celdas[z + 1] = bytes.u8(ref d, q + 1); }
+                    q += 2;
+                }
+                let mut sigue = que & 64 != 0;
+                while sigue and q < d.len() {
+                    let e = bytes.u8(ref d, q);
+                    if de_mod {
+                        let par = gdm_a_mod(e & 31, bytes.u8(ref d, q + 1));
+                        if vale and par > 0 { m.celdas[z + 3] = par >> 8; m.celdas[z + 4] = par & 255; }
+                    } else {
+                        let par = de_gdm(e & 31, bytes.u8(ref d, q + 1));
+                        if vale and par > 0 { pon(mut m, z, par); }
+                    }
+                    sigue = e & 32 != 0;
+                    q += 2;
+                }
+            }
+        }
+        p = fin;
+    }
+    Some(m)
+}
+
+/// Los efectos de General DigiMusic, a los de un MOD.
+fn gdm_a_mod(e: U32, x: U32) -> U32 {
+    if e == 13 { return 3328 + (x / 10 % 10 * 16) + x % 10; }
+    if e >= 1 and e <= 15 and e != 8 { return e * 256 + x; }
+    if e == 16 { return x; }
+    if e == 31 { return 3840 + x; }
+    0
+}
+
+/// Los efectos de General DigiMusic, a letras.
+fn de_gdm(e: U32, x: U32) -> U32 {
+    if e >= 1 and e <= 7 { return a_letra(e, x); }
+    // Tremor.
+    if e == 8 { return 2304 + x; }
+    if e == 9 { return a_letra(9, x); }
+    if e == 10 { return 1024 + x; }
+    if e == 11 or e == 12 or e == 14 { return a_letra(e, x); }
+    if e == 13 { return 768 + x; }
+    if e == 15 { return 256 + x; }
+    if e == 16 { return a_letra(0, x); }
+    if e == 18 { return 4352 + x; }
+    if e == 19 { return 5632 + x; }
+    if e == 20 { return 5376 + x; }
+    if e == 30 { return if x >> 4 == 0 { 0 } else { 4864 + x }; }
+    if e == 31 { return 5120 + x; }
+    0
+}
+
+/// ¿Es de DSMI?
+pub fn es_amf(d: ref List[U8]) -> Bool effects { alloc } {
+    let v = bytes.u8(ref d, 3);
+    bytes.pone(ref d, 0, ref "AMF") and v >= 8 and v <= 14
+}
+
+/// Lee un AMF de DSMI. No hay patrones: cada posición dice qué pista lleva cada canal, y una pista es una lista de sucesos.
+pub fn leer_amf(d: ref List[U8]) -> Option[Modulo] effects { alloc } {
+    let version = bytes.u8(ref d, 3);
+    let ns: U64 = bytes.u8(ref d, 36);
+    let no: U64 = bytes.u8(ref d, 37);
+    let nt: U64 = bytes.u16(ref d, 38);
+    let mut p: U64 = 40;
+    let mut canales: U64 = 4;
+    if version >= 9 { canales = bytes.u8(ref d, 40); p = 41; }
+    if canales == 0 or canales > 32 or no == 0 { return None; }
+    let mut m = comun(ref "AMF", bytes.texto(ref d, 4, 32), canales, true);
+    if version >= 11 {
+        let hay: U64 = if version >= 12 { 32 } else { 16 };
+        for c in 0..canales { if c < hay { m.pan[c] = pan_amf(bytes.u8(ref d, p + c)); } }
+        p += hay;
+    } else {
+        // Antes de llevar pan, los canales pares de la tarjeta iban a la izquierda y los impares a la derecha. La tabla dice a cuál va cada pista.
+        for c in 0..canales {
+            let va: U64 = if version >= 9 and c < 16 { bytes.u8(ref d, p + c) } else { c };
+            m.pan[c] = if va % 2 == 1 { 192 } else { 64 };
+        }
+        if version >= 9 { p += 16; }
+    }
+    if version >= 13 {
+        let tempo: I32 = bytes.u8(ref d, p);
+        let vel: I32 = bytes.u8(ref d, p + 1);
+        if tempo > 32 { m.tempo = tempo; }
+        if vel > 0 { m.velocidad = vel; }
+        p += 2;
+    }
+    let posiciones = p;
+    let ancho: U64 = canales * 2 + (if version >= 14 { 2 } else { 0 });
+    p += no * ancho;
+    let fichas = p;
+    let larga = version >= 10;
+    let por_ficha: U64 = if larga { 65 } else { 59 };
+    let mapa = fichas + ns * por_ficha;
+    // Dónde empieza cada pista.
+    let mut pistas: List[U64] = [];
+    let mut cuantas: U64 = 0;
+    for i in 0..nt { let k: U64 = bytes.u16(ref d, mapa + i * 2); if k > cuantas { cuantas = k; } }
+    p = mapa + nt * 2;
+    for i in 0..cuantas {
+        let _i = i;
+        pistas.push(p);
+        let n: U64 = bytes.u16(ref d, p);
+        p += 3 + n * 3;
+    }
+    for i in 0..ns {
+        let q = fichas + i * por_ficha;
+        let v: I32 = bytes.u8(ref d, q + (if larga { 56 } else { 54 }));
+        let mut mu = modulo.muestra(bytes.texto(ref d, q + 1, 32), if v > 64 { 64 } else { v });
+        mu.velocidad = bytes.u16(ref d, q + (if larga { 54 } else { 52 }));
+        let mut n: U64 = if larga { bytes.u32(ref d, q + 50) } else { bytes.u16(ref d, q + 50) };
+        if bytes.u8(ref d, q) == 0 { n = 0; }
+        let bi: U64 = if larga { bytes.u32(ref d, q + 57) } else { bytes.u16(ref d, q + 55) };
+        let bf: U64 = if larga { bytes.u32(ref d, q + 61) } else { bytes.u16(ref d, q + 57) };
+        let datos = modulo.de_8(ref d, p, n, false);
+        modulo.anade(mut m, mu, ref datos, bi, if bf > bi + 2 { bf - bi } else { 0 }, false);
+        p += n;
+    }
+    for o in 0..no {
+        let q = posiciones + o * ancho;
+        let mut filas: U64 = if version >= 14 { bytes.u16(ref d, q) } else { 64 };
+        if filas == 0 or filas > 256 { filas = 64; }
+        let base = modulo.patron(mut m, filas);
+        m.ordenes.push(o & 65535);
+        for c in 0..canales {
+            let k: U64 = bytes.u16(ref d, q + (if version >= 14 { 2 } else { 0 }) + c * 2);
+            let cual: U64 = if k > 0 and k <= nt { bytes.u16(ref d, mapa + k * 2 - 2) } else { 0 };
+            if cual > 0 and cual <= pistas.len() { pista_amf(mut m, ref d, pistas[cual - 1], base, c, filas); }
+        }
+    }
+    Some(m)
+}
+
+/// El pan de DSMI, de -64 a 64; 100 es sonido envolvente, que aquí va al centro.
+fn pan_amf(x: I32) -> I32 {
+    if x == 100 { return 128; }
+    let y = ((x ^ 128) - 128 + 64) * 2;
+    if y < 0 { 0 } else { if y > 256 { 256 } else { y } }
+}
+
+/// Pone una pista en su canal.
+fn pista_amf(m: mut Modulo, d: ref List[U8], de: U64, base: U64, c: U64, filas: U64) {
+    let n: U64 = bytes.u16(ref d, de);
+    for i in 0..n {
+        let q = de + 3 + i * 3;
+        let fila: U64 = bytes.u8(ref d, q);
+        let que: U32 = bytes.u8(ref d, q + 1);
+        let x: U32 = bytes.u8(ref d, q + 2);
+        if fila < filas {
+            let z = base + (fila * m.canales + c) * 5;
+            if que < 127 {
+                if que < 120 { m.celdas[z] = (que & 127) + 1; }
+                if x <= 64 { m.celdas[z + 2] = (x & 127) + 1; }
+            }
+            // La fila es igual que otra de más arriba (o de más abajo).
+            if que == 127 {
+                let otra = fila + x + (if x > 127 { 65280 } else { 0 }) & 65535;
+                if otra < filas {
+                    let y = base + (otra * m.canales + c) * 5;
+                    for j in 0..5 { m.celdas[z + j] = m.celdas[y + j]; }
+                }
+            }
+            if que == 128 { m.celdas[z + 1] = (x + 1) & 255; }
+            if que > 128 { let par = de_amf(que, x); if par > 0 { pon(mut m, z, par); } }
+        }
+    }
+}
+
+/// Los efectos de DSMI, a letras. Los que deslizan llevan signo.
+fn de_amf(e: U32, x: U32) -> U32 {
+    let atras = x > 127;
+    let y = if atras { 256 - x } else { x };
+    let poco = if y > 15 { 15 } else { y };
+    if e == 129 { return 256 + x; }
+    if e == 130 { return 1024 + (if atras { poco } else { poco * 16 }); }
+    if e == 131 { return 65536 + (if x > 64 { 64 } else { x }); }
+    if e == 132 { return if atras { 1536 + y } else { 1280 + y }; }
+    if e == 134 { return 1792 + x; }
+    if e == 135 { return 2304 + x; }
+    if e == 136 { return 2560 + x; }
+    if e == 137 { return 2048 + x; }
+    if e == 138 { return 3072 + (if atras { poco } else { poco * 16 }); }
+    if e == 139 { return 2816 + (if atras { poco } else { poco * 16 }); }
+    if e == 140 { return 768 + x; }
+    if e == 141 { return 512 + x; }
+    if e == 143 { return 4352 + (x & 15); }
+    if e == 144 { return 3840 + x; }
+    // Los mismos deslizamientos, una sola vez por fila, y los cuatro veces más finos.
+    if e == 145 { return 1024 + (if atras { 240 + poco } else { poco * 16 + 15 }); }
+    if e == 146 { return (if atras { 1536 } else { 1280 }) + 240 + poco; }
+    if e == 147 { return 4864 + 208 + (x & 15); }
+    if e == 148 { return 4864 + 192 + (x & 15); }
+    if e == 149 { return 5120 + x; }
+    if e == 150 { return (if atras { 1536 } else { 1280 }) + 224 + poco; }
+    if e == 151 { let p: I32 = x; let k = pan_amf(p); return 6144 + (if k > 255 { 255 } else { k }); }
+    0
+}

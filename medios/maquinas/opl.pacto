@@ -1,0 +1,309 @@
+module medios.maquinas.opl level 1
+
+use medios.mates
+
+// El chip OPL2 (YM3812) de las tarjetas AdLib y Sound Blaster: nueve voces, cada una con dos ondas en las que la primera
+// tuerce a la segunda. Trabaja en logaritmos, como el de verdad, para no tener que multiplicar.
+// En el modo de percusión, las tres últimas voces se vuelven cinco tambores: bombo, platillos (dos), caja y timbal.
+
+/// Una de las dos ondas de una voz.
+pub type Onda {
+    /// Lo escrito: 20, 40, 60, 80 y E0.
+    r: Array[U32, 5],
+    fase: U32,
+    /// Lo que se calla, de 0 a 1023, y en qué parte de la nota está: 0 sube, 1 baja, 2 aguanta, 3 se apaga.
+    calla: I32,
+    parte: U32,
+    ahora: I32,
+    antes: I32,
+}
+
+pub type Opl {
+    ondas: List[Onda],
+    /// Quién tiene pulsada cada onda: 1 la tecla de su voz, 2 la percusión.
+    tecla: Array[U32, 18],
+    /// El ruido de los platillos y la caja.
+    ruido: U32,
+    /// Lo escrito en A0, B0 y C0 de cada voz, y en BD.
+    bajo: Array[U32, 9],
+    alto: Array[U32, 9],
+    une: Array[U32, 9],
+    hondo: U32,
+    seno: List[I32],
+    potencia: List[I32],
+    t: U32,
+    trem: I32,
+    trem_pos: I32,
+    /// El instante anterior y el de ahora, y por dónde va entre los dos.
+    viejo: F32,
+    nuevo: F32,
+    entre: F64,
+    paso: F64,
+    /// Lo que suena en cada voz, para dibujarlo.
+    ve: Array[F32, 9],
+}
+
+/// Un chip en silencio.
+pub fn nuevo(salida: U32) -> Opl effects { alloc } requires salida > 0 "instantes por segundo" {
+    let mut ondas: List[Onda] = [];
+    for i in 0..18 { let _i = i; ondas.push(Onda { r: [0, 0, 0, 0, 0], fase: 0, calla: 1023, parte: 3, ahora: 0, antes: 0 }); }
+    let mut seno: List[I32] = [];
+    let mut potencia: List[I32] = [];
+    for i in 0..256 {
+        let x = i.to_f64();
+        seno.push(mates.redondea(0.0 - mates.log2(mates.seno((x + 0.5) * mates.pi() / 512.0)) * 256.0));
+        potencia.push(mates.redondea(mates.dos_a((255.0 - x) / 256.0) * 1024.0) * 2);
+    }
+    Opl {
+        ondas: ondas, tecla: [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0], ruido: 1, bajo: [0, 0, 0, 0, 0, 0, 0, 0, 0], alto: [0, 0, 0, 0, 0, 0, 0, 0, 0], une: [0, 0, 0, 0, 0, 0, 0, 0, 0], hondo: 0, seno: seno,
+        potencia: potencia, t: 0, trem: 0, trem_pos: 0, viejo: 0.0, nuevo: 0.0, entre: 0.0, paso: 49715.9 / salida.to_f64(),
+        ve: [0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0],
+    }
+}
+
+/// Dónde cae la primera onda de una voz en los registros 20 a 95 y E0. La segunda va tres más allá.
+pub fn sitio(voz: U32) -> U32 requires voz < 9 "hay nueve voces" { (voz / 3) * 8 + voz % 3 }
+
+/// Lo último escrito en el registro B0 de una voz: la octava, lo alto de la nota y si la tecla está pulsada.
+pub fn escrito(o: ref Opl, voz: U32) -> U32 requires voz < 9 "hay nueve voces" { o.alto[voz] }
+
+/// Escribe en un registro.
+pub fn escribe(o: mut Opl, reg: U32, x: U32) {
+    let v = x & 255;
+    if reg == 189 {
+        o.hondo = v;
+        // Bombo (las dos ondas de la voz 6), caja, timbal, platillo y charles.
+        let toca = if v & 32 != 0 { v } else { 0 };
+        tecla(mut o, 6, 12, 2, toca & 16 != 0);
+        tecla(mut o, 6, 13, 2, toca & 16 != 0);
+        tecla(mut o, 7, 15, 2, toca & 8 != 0);
+        tecla(mut o, 8, 16, 2, toca & 4 != 0);
+        tecla(mut o, 8, 17, 2, toca & 2 != 0);
+        tecla(mut o, 7, 14, 2, toca & 1 != 0);
+        return ();
+    }
+    if reg >= 160 and reg < 169 { o.bajo[reg - 160] = v; return (); }
+    if reg >= 192 and reg < 201 { o.une[reg - 192] = v; return (); }
+    if reg >= 176 and reg < 185 {
+        let k = reg - 176;
+        o.alto[k] = v;
+        for j in 0..2 { tecla(mut o, k, k * 2 + j, 1, v & 32 != 0); }
+        return ();
+    }
+    let cual = reg >> 5;
+    let n = reg & 31;
+    if n > 21 or n & 7 > 5 or cual == 0 or cual == 5 or cual == 6 { return (); }
+    // Cada grupo de ocho trae tres voces: primero sus tres primeras ondas, y luego las segundas.
+    let q = ((n >> 3) * 3 + n % 8 % 3) * 2 + (n & 7) / 3;
+    o.ondas[q].r[if cual == 7 { 4 } else { cual - 1 }] = v;
+}
+
+/// Pulsa o suelta una onda. Suena mientras la pulse la voz o la percusión.
+fn tecla(o: mut Opl, voz: U32, q: U32, quien: U32, baja: Bool) requires voz < 9 "hay nueve voces" requires q < 18 "hay dieciocho ondas" {
+    let antes = o.tecla[q];
+    let ahora = if baja { antes | quien } else { antes & (3 ^ quien) };
+    o.tecla[q] = ahora;
+    if antes == 0 and ahora != 0 {
+        o.ondas[q].parte = 0;
+        o.ondas[q].fase = 0;
+        if ritmo(ref o, voz, o.ondas[q].r[2] >> 4, o.ondas[q].r[0]) >= 60 { o.ondas[q].calla = 0; o.ondas[q].parte = 1; }
+    }
+    if antes != 0 and ahora == 0 { o.ondas[q].parte = 3; }
+}
+
+/// Lo deprisa que cambia el volumen: cuanto más aguda la nota, más.
+fn ritmo(o: ref Opl, voz: U32, r: U32, modo: U32) -> U32 requires voz < 9 "hay nueve voces" {
+    if r == 0 { return 0; }
+    let k = ((o.alto[voz] >> 2 & 7) << 1) | (o.alto[voz] >> 1 & 1);
+    let x = r * 4 + (if modo & 16 != 0 { k } else { k >> 2 });
+    if x > 63 { 63 } else { x }
+}
+
+/// Lo que cambia el volumen en este instante a un ritmo dado.
+fn cuanto(rit: U32, t: U32) -> I32 {
+    if rit < 4 { return 0; }
+    let s = rit >> 2;
+    let fino = rit & 3;
+    if s < 12 {
+        let cada: U32 = 11 - s;
+        if t & ((1 << cada) - 1) != 0 { return 0; }
+        // En ocho pasos, cuántos cuentan: cuatro, cinco, seis o siete.
+        let q = (t >> cada) & 7;
+        let cuentan: Array[U32, 4] = [170, 186, 238, 254];
+        return (cuentan[fino] >> q) & 1;
+    }
+    if s == 15 { return 8; }
+    let q = t & 7;
+    let doble: Array[U32, 4] = [0, 136, 170, 238];
+    let base: I32 = 1 << (s - 12);
+    if (doble[fino] >> q) & 1 == 1 { base * 2 } else { base }
+}
+
+fn anda_volumen(o: mut Opl, voz: U32, q: U64) requires voz < 9 "hay nueve voces" requires q < o.ondas.len() "hay dieciocho ondas" {
+    let modo = o.ondas[q].r[0];
+    let sube_baja = o.ondas[q].r[2];
+    let resto = o.ondas[q].r[3];
+    let parte = o.ondas[q].parte;
+    if parte == 0 {
+        let c = cuanto(ritmo(ref o, voz, sube_baja >> 4, modo), o.t);
+        if c > 0 {
+            let a = o.ondas[q].calla;
+            o.ondas[q].calla = a + (((-a - 1) * c) >> 4);
+        }
+        if o.ondas[q].calla <= 0 { o.ondas[q].calla = 0; o.ondas[q].parte = 1; }
+        return ();
+    }
+    let mut r = resto & 15;
+    if parte == 1 { r = sube_baja & 15; }
+    // Aguanta mientras la tecla siga pulsada, si el instrumento lo pide.
+    if parte == 2 and modo & 32 != 0 { return (); }
+    o.ondas[q].calla += cuanto(ritmo(ref o, voz, r, modo), o.t);
+    if o.ondas[q].calla > 1023 { o.ondas[q].calla = 1023; }
+    if parte == 1 {
+        let s: I32 = resto >> 4;
+        if o.ondas[q].calla >= (if s == 15 { 992 } else { s * 32 }) { o.ondas[q].parte = 2; }
+    }
+}
+
+/// El valor de una onda en su fase, torcida por `tuerce`.
+fn suena(o: ref Opl, q: U64, voz: U32, tuerce: I32) -> I32 requires voz < 9 "hay nueve voces" requires q < o.ondas.len() "hay dieciocho ondas" {
+    let f: I32 = (o.ondas[q].fase >> 9) & 1023;
+    suena_en(ref o, q, voz, f + tuerce)
+}
+
+/// El valor de una onda en la fase `f`.
+fn suena_en(o: ref Opl, q: U64, voz: U32, f: I32) -> I32 requires voz < 9 "hay nueve voces" requires q < o.ondas.len() "hay dieciocho ondas" {
+    let x = ref o.ondas[q];
+    if x.calla >= 1023 { return 0; }
+    // Las notas agudas suenan más flojas, si se pide.
+    let baja: Array[I32, 16] = [0, 32, 40, 45, 48, 51, 53, 55, 56, 58, 59, 60, 61, 62, 63, 64];
+    let nota = ((o.alto[voz] & 3) << 8) | o.bajo[voz];
+    let bloque: I32 = o.alto[voz] >> 2 & 7;
+    let mut k = baja[nota >> 6] * 4 - (8 - bloque) * 32;
+    if k < 0 { k = 0; }
+    let cual = x.r[1] >> 6;
+    let agudo = if cual == 0 { 0 } else { if cual == 1 { k >> 1 } else { if cual == 2 { k >> 2 } else { k } } };
+    let nivel: I32 = x.r[1] & 63;
+    let mut calla = (x.calla >> 1) + nivel * 4 + agudo;
+    if x.r[0] & 128 != 0 { calla += o.trem; }
+    if calla > 511 { return 0; }
+    let p = f & 1023;
+    let forma = x.r[4] & 3;
+    if forma == 1 and p >= 512 { return 0; }
+    if forma == 3 and p & 256 != 0 { return 0; }
+    let i = if p & 256 != 0 { 255 - (p & 255) } else { p & 255 };
+    let nivel_total = o.seno[i] + calla * 8;
+    if nivel_total > 4095 { return 0; }
+    let v = o.potencia[nivel_total & 255] >> (nivel_total >> 8);
+    if forma == 0 and p >= 512 { -v } else { v }
+}
+
+fn anda_fase(o: mut Opl, voz: U32, q: U64) requires voz < 9 "hay nueve voces" requires q < o.ondas.len() "hay dieciocho ondas" {
+    let mut nota: I32 = ((o.alto[voz] & 3) << 8) | o.bajo[voz];
+    let bloque = o.alto[voz] >> 2 & 7;
+    let modo = o.ondas[q].r[0];
+    if modo & 64 != 0 {
+        let pos = (o.t >> 10) & 7;
+        let mut d = (nota >> 7) & 7;
+        if pos & 3 == 0 { d = 0; } else { if pos & 1 == 1 { d = d >> 1; } }
+        if o.hondo & 64 == 0 { d = d >> 1; }
+        nota += if pos & 4 != 0 { -d } else { d };
+    }
+    let veces: Array[U32, 16] = [1, 2, 4, 6, 8, 10, 12, 14, 16, 18, 20, 20, 24, 24, 30, 30];
+    let base: U32 = if nota < 0 { 0 } else { nota };
+    o.ondas[q].fase = (o.ondas[q].fase + ((((base << bloque) >> 1) * veces[modo & 15]) >> 1)) & 524287;
+}
+
+/// Las voces 7 y 8 en el modo de percusión: charles, caja, timbal y platillo. Salen el doble de fuertes.
+fn tambores(o: mut Opl) -> I32 {
+    for q in 14..18 { anda_volumen(mut o, if q < 16 { 7 } else { 8 }, q); }
+    let h = o.ondas[14].fase >> 9;
+    let c = o.ondas[17].fase >> 9;
+    let mezcla = ((h >> 2 ^ h >> 7) | (h >> 3 ^ c >> 5) | (c >> 3 ^ c >> 5)) & 1;
+    let azar = o.ruido & 1;
+    let arriba: I32 = mezcla << 9;
+    let caja: I32 = (h >> 8 & 1) << 9 | ((h >> 8 & 1) ^ azar) << 8;
+    let charles = suena_en(ref o, 14, 7, arriba | (if mezcla ^ azar == 1 { 208 } else { 52 }));
+    let golpe = suena_en(ref o, 15, 7, caja);
+    let timbal = suena(ref o, 16, 8, 0);
+    let plato = suena_en(ref o, 17, 8, arriba | 128);
+    for q in 14..18 { anda_fase(mut o, if q < 16 { 7 } else { 8 }, q); }
+    o.ve[7] = (charles + golpe).to_f32() / 8192.0;
+    o.ve[8] = (timbal + plato).to_f32() / 8192.0;
+    (charles + golpe + timbal + plato) * 2
+}
+
+/// Un instante del chip.
+fn tic(o: mut Opl) -> F32 {
+    o.t = (o.t + 1) & 268435455;
+    if o.t & 63 == 0 {
+        o.trem_pos = (o.trem_pos + 1) % 210;
+        let x = if o.trem_pos < 105 { o.trem_pos } else { 210 - o.trem_pos };
+        o.trem = if o.hondo & 128 != 0 { x >> 2 } else { x >> 4 };
+    }
+    let mut suma: I32 = 0;
+    o.ruido = (o.ruido >> 1) | (((o.ruido >> 14 ^ o.ruido) & 1) << 22);
+    let golpea = o.hondo & 32 != 0;
+    if golpea { suma = tambores(mut o); }
+    for v in 0..(if golpea { 7 } else { 9 }) {
+        let voz: U32 = v;
+        let a: U64 = v * 2;
+        let b: U64 = a + 1;
+        // Una voz apagada del todo no se calcula: al pulsarla empieza de cero. Las dos últimas siguen girando, que de su
+        // fase sacan el ruido los platillos.
+        let apagada = o.ondas[a].parte == 3 and o.ondas[b].parte == 3 and o.ondas[a].calla == 1023 and o.ondas[b].calla == 1023 and (o.ondas[a].ahora | o.ondas[a].antes) == 0;
+        if apagada {
+            o.ve[v] = 0.0;
+            if v >= 7 { anda_fase(mut o, voz, a); anda_fase(mut o, voz, b); }
+        } else {
+            anda_volumen(mut o, voz, a);
+            anda_volumen(mut o, voz, b);
+            let vuelve = o.une[v] >> 1 & 7;
+            let tuerce = if vuelve == 0 { 0 } else { (o.ondas[a].ahora + o.ondas[a].antes) >> (9 - vuelve) };
+            let uno = suena(ref o, a, voz, tuerce);
+            o.ondas[a].antes = o.ondas[a].ahora;
+            o.ondas[a].ahora = uno;
+            let juntas = o.une[v] & 1 == 1;
+            let dos = suena(ref o, b, voz, if juntas { 0 } else { uno });
+            let mut sale = if juntas { uno + dos } else { dos };
+            // El bombo: solo se oye su segunda onda, y el doble.
+            if golpea and v == 6 { sale = dos * 2; }
+            o.ve[v] = sale.to_f32() / 8192.0;
+            suma += sale;
+            anda_fase(mut o, voz, a);
+            anda_fase(mut o, voz, b);
+        }
+    }
+    suma.to_f32()
+}
+
+/// El siguiente instante a la frecuencia de salida. Cada voz llega como mucho a 8168.
+pub fn da(o: mut Opl) -> F32 {
+    o.entre += o.paso;
+    while o.entre >= 1.0 {
+        o.entre -= 1.0;
+        o.viejo = o.nuevo;
+        o.nuevo = tic(mut o);
+    }
+    o.viejo + (o.nuevo - o.viejo) * o.entre.to_f32()
+}
+
+/// Suma `n` instantes a `sale`, iguales a los dos lados, desde el instante `donde`.
+pub fn mezcla(o: mut Opl, sale: mut List[F32], donde: U64, n: U64, fuerza: F32) requires sale.len() >= (donde + n) * 2 "dos números por instante" {
+    for i in donde..donde + n {
+        let x = da(mut o) * fuerza;
+        sale[i * 2] += x;
+        sale[i * 2 + 1] += x;
+    }
+}
+
+/// Lo que hay que escribir en A0 y B0 (sin la tecla) para que una voz suene a `hz`.
+pub fn tono(hz: F64) -> U32 {
+    let mut b: U32 = 0;
+    let mut n = hz * 1048576.0 / 49715.9;
+    while n >= 1023.5 and b < 7 { n = n / 2.0; b += 1; }
+    if n > 1023.0 { n = 1023.0; }
+    if n < 0.0 { n = 0.0; }
+    let x: U32 = mates.redondea(n);
+    (b << 10) | x
+}

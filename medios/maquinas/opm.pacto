@@ -1,0 +1,204 @@
+module medios.maquinas.opm level 1
+
+use medios.maquinas.fm4
+use medios.mates
+
+// El chip YM2151 (OPM) del Sharp X68000 y de muchas recreativas: ocho voces, cada una con cuatro ondas que se tuercen
+// unas a otras de ocho maneras (`fm4.pacto`). Lo que tiene este es la nota ya puesta en semitonos, el ruido y la onda lenta.
+
+pub type Opm {
+    ondas: List[fm4.Onda],
+    /// Lo escrito en 20 (unión y lados), 28 (nota), 30 (afinado) y 38 (vibrato) de cada voz.
+    une: Array[U32, 8],
+    nota: Array[U32, 8],
+    fino: Array[U32, 8],
+    vibra: Array[U32, 8],
+    ruido: U32,
+    azar: U32,
+    azar_va: U32,
+    azar_da: Bool,
+    lento: U32,
+    lento_para: Bool,
+    lento_va: U32,
+    lento_forma: U32,
+    hondo_vol: I32,
+    hondo_tono: I32,
+    tablas: fm4.Tablas,
+    /// Lo que avanza la fase en un instante, en la octava más aguda, por cada 64 partes de semitono.
+    pasos: List[U32],
+    t: U32,
+    tres: U32,
+    entre: F64,
+    paso: F64,
+    /// El instante anterior y el de ahora, a cada lado, y lo que recuerda el filtro de la salida.
+    viejo: Array[F32, 2],
+    nuevo: Array[F32, 2],
+    entro: Array[F32, 2],
+    /// Lo que suena en cada voz, para dibujarlo.
+    ve: Array[F32, 8],
+}
+
+/// Un chip en silencio. El del X68000 da 62.500 instantes por segundo.
+pub fn nuevo(salida: U32) -> Opm effects { alloc } requires salida > 0 "instantes por segundo" {
+    let mut pasos: List[U32] = [];
+    for i in 0..768 { pasos.push(mates.redondea(41568.0 * mates.dos_a(i.to_f64() / 768.0))); }
+    let z = 0.0.to_f32();
+    Opm {
+        ondas: fm4.ondas(), une: [192, 192, 192, 192, 192, 192, 192, 192], nota: [0, 0, 0, 0, 0, 0, 0, 0], fino: [0, 0, 0, 0, 0, 0, 0, 0], vibra: [0, 0, 0, 0, 0, 0, 0, 0],
+        ruido: 0, azar: 1, azar_va: 0, azar_da: false, lento: 0, lento_para: false, lento_va: 0,
+        lento_forma: 0, hondo_vol: 0, hondo_tono: 0, tablas: fm4.tablas(), pasos: pasos, t: 0, tres: 0, entre: 0.0, paso: 62500.0 / salida.to_f64(),
+        viejo: [z, z], nuevo: [z, z], entro: [z, z], ve: [z, z, z, z, z, z, z, z],
+    }
+}
+
+/// Escribe en un registro.
+pub fn escribe(o: mut Opm, reg: U32, x: U32) {
+    let v = x & 255;
+    if reg == 1 { o.lento_para = v & 2 != 0; return (); }
+    if reg == 8 { teclas(mut o, v); return (); }
+    if reg == 15 { o.ruido = v; return (); }
+    if reg == 24 { o.lento = v; return (); }
+    if reg == 25 {
+        let k: I32 = v & 127;
+        if v & 128 != 0 { o.hondo_tono = k; } else { o.hondo_vol = k; }
+        return ();
+    }
+    if reg == 27 { o.lento_forma = v & 3; return (); }
+    if reg < 32 or reg > 255 { return (); }
+    let voz: U64 = reg & 7;
+    if reg < 64 {
+        let cual = reg >> 3;
+        if cual == 4 { o.une[voz] = v; return (); }
+        if cual == 7 { o.vibra[voz] = v; } else { if cual == 5 { o.nota[voz] = v & 127; } else { o.fino[voz] = v >> 2; } }
+        for k in 0..4 { ajusta(mut o, voz + k * 8); }
+        return ();
+    }
+    let q: U64 = reg & 31;
+    o.ondas[q].r[(reg >> 5) - 2] = v;
+    ajusta(mut o, q);
+}
+
+/// Pulsa y suelta las ondas de una voz.
+fn teclas(o: mut Opm, v: U32) {
+    let voz: U64 = v & 7;
+    // El orden de los bits es el de las ondas, y no el de los registros.
+    let sitio: Array[U64, 4] = [0, 16, 8, 24];
+    for k in 0..4 {
+        let q = voz + sitio[k];
+        fm4.tecla(mut o.ondas[q], (v >> (3 + k)) & 1 == 1);
+    }
+}
+
+/// Lo que avanza la fase de una onda en un instante. `mueve` es lo que la aparta el vibrato, en partes de semitono.
+fn avanza(o: ref Opm, q: U64, mueve: I32) -> U32 requires q < o.ondas.len() "hay 32 ondas" {
+    let voz = q & 7;
+    let kc = o.nota[voz];
+    let modo = o.ondas[q].r[0];
+    // De cada cuatro notas del chip, una no existe.
+    let aparta: Array[I32, 4] = [0, 384, 500, 608];
+    let letra: I32 = (kc & 15) - (kc >> 2 & 3);
+    let fino: I32 = o.fino[voz];
+    let mut n = letra * 64 + fino + aparta[o.ondas[q].r[4] >> 6] + mueve;
+    let mut octava: I32 = kc >> 4;
+    while n < 0 { n += 768; octava -= 1; }
+    while n >= 768 { n -= 768; octava += 1; }
+    if octava < 0 { octava = 0; n = 0; }
+    if octava > 7 { octava = 7; n = 767; }
+    let mut p: I32 = o.pasos[n] >> (7 - octava);
+    p += fm4.desafina(kc >> 2, modo >> 4);
+    if p < 0 { p = 0; }
+    (p * fm4.veces(modo)) >> 1
+}
+
+/// Vuelve a calcular lo que depende de lo escrito.
+fn ajusta(o: mut Opm, q: U64) requires q < o.ondas.len() "hay 32 ondas" {
+    let p = avanza(ref o, q, 0);
+    o.ondas[q].paso = p;
+    let agudo = o.nota[q & 7] >> 2;
+    fm4.ritmos(mut o.ondas[q], agudo);
+}
+
+/// La última onda de la octava voz puede ser ruido.
+fn suena_ruido(o: ref Opm, baja: I32) -> I32 {
+    let x = ref o.ondas[31];
+    if x.calla > 896 { return 0; }
+    let calla = fm4.callada(ref x, baja);
+    let v = (1023 - calla) * 2;
+    if o.azar_da { -v } else { v }
+}
+
+/// La onda lenta, para el volumen (de 0 a 255) y para el tono (de -128 a 127).
+fn lenta(o: ref Opm) -> Array[I32, 2] {
+    let i: I32 = o.lento_va >> 22 & 255;
+    let mut a: I32 = 255 - i;
+    let mut p: I32 = i;
+    if o.lento_forma == 1 { a = if i >= 128 { 0 } else { 255 }; p = a ^ 128; }
+    if o.lento_forma == 2 { a = if i >= 128 { i * 2 & 255 } else { (255 - i) * 2 & 255 }; p = if i & 64 != 0 { a } else { 255 - a }; }
+    if o.lento_forma == 3 { a = o.azar >> 17 & 255; p = a; }
+    let r: Array[I32, 2] = [a, if p > 127 { p - 256 } else { p }];
+    r
+}
+
+/// Un instante del chip.
+fn tic(o: mut Opm) {
+    // El ruido y la onda lenta.
+    let cada = (o.ruido & 31) ^ 31;
+    for _i in 0..2 {
+        o.azar = ((o.azar & 1073741823) << 1) | (((o.azar >> 16 ^ o.azar >> 13) & 1) ^ 1);
+        if o.azar_va >= cada { o.azar_va = 0; o.azar_da = o.azar >> 17 & 1 == 1; } else { o.azar_va += 1; }
+    }
+    o.lento_va = (o.lento_va + ((16 | (o.lento & 15)) << (o.lento >> 4))) & 1073741823;
+    if o.lento_para { o.lento_va = 0; }
+    let l = lenta(ref o);
+    let baja = (l[0] * o.hondo_vol) >> 7;
+    let mueve = (l[1] * o.hondo_tono) >> 7;
+    // El volumen cambia una vez de cada tres.
+    o.tres += 1;
+    let toca = o.tres >= 3;
+    if toca { o.tres = 0; o.t = (o.t + 1) & 268435455; }
+    let mut izq: I32 = 0;
+    let mut der: I32 = 0;
+    for v in 0..8 {
+        let a: U64 = v;
+        let mut sale: I32 = 0;
+        if not fm4.muda(mut o.ondas, a) {
+            let sens = o.vibra[v] >> 4 & 7;
+            let con_vibrato = sens > 0 and o.hondo_tono > 0;
+            let m = if sens < 6 { mueve >> (6 - sens) } else { mueve * (if sens == 6 { 2 } else { 4 }) };
+            for k in 0..4 {
+                let q = a + k * 8;
+                let p = if con_vibrato { avanza(ref o, q, m) } else { o.ondas[q].paso };
+                let t = o.t;
+                fm4.anda(mut o.ondas[q], p, toca, t);
+            }
+            let am = o.vibra[v] & 3;
+            let menos = if am == 0 { 0 } else { baja << (am - 1) };
+            let ruido = v == 7 and o.ruido & 128 != 0;
+            let valor = if ruido { suena_ruido(ref o, menos) } else { 0 };
+            let une = o.une[v];
+            sale = fm4.voz(mut o.ondas, ref o.tablas, a, une, menos, ruido, valor);
+            if o.une[v] & 64 != 0 { izq += sale; }
+            if o.une[v] & 128 != 0 { der += sale; }
+        }
+        o.ve[v] = sale.to_f32() / 8192.0.to_f32();
+    }
+    // Lo que redondea la salida del ordenador: corta poco a poco desde unos 5.700 Hz.
+    let dan: Array[I32, 2] = [izq, der];
+    for k in 0..2 {
+        let x = dan[k].to_f32();
+        o.viejo[k] = o.nuevo[k];
+        o.nuevo[k] = (x + o.entro[k]) * 0.2265625.to_f32() + o.nuevo[k] * 0.546875.to_f32();
+        o.entro[k] = x;
+    }
+}
+
+/// Suma `n` instantes a `sale`, desde el instante `donde`. Cada onda llega como mucho a 8168.
+pub fn mezcla(o: mut Opm, sale: mut List[F32], donde: U64, n: U64, fuerza: F32) requires sale.len() >= (donde + n) * 2 "dos números por instante" {
+    for i in donde..donde + n {
+        o.entre += o.paso;
+        while o.entre >= 1.0 { o.entre -= 1.0; tic(mut o); }
+        let f = o.entre.to_f32();
+        sale[i * 2] += (o.viejo[0] + (o.nuevo[0] - o.viejo[0]) * f) * fuerza;
+        sale[i * 2 + 1] += (o.viejo[1] + (o.nuevo[1] - o.viejo[1]) * f) * fuerza;
+    }
+}

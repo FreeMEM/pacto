@@ -1,0 +1,325 @@
+module medios.musica.psgtracker level 1
+
+use medios.bytes
+use medios.maquinas.ay
+use medios.maquinas.ay.{Ay}
+
+// PSG-Tracker 2 de Atari ST, de V. Pellinen: el editor de las canciones de Crawdaddy.
+//
+// El fichero son las filas de cada voz, de dos bytes: la nota, y el volumen con el instrumento. Los instrumentos no van en
+// el fichero, son del programa: seis tambores, que solo puede tocar la primera voz, y maneras de tocar una nota.
+
+type Voz {
+    nota: I32, ins: I32, vol: I32,
+    /// Los pasos que lleva la nota.
+    va: I32,
+    /// Lo que se ha corrido el tono, lo que se corre en cada paso y hacia dónde: 1 hacia el agudo, 2 hacia el grave.
+    corre: I32, corre_paso: I32, corre_a: I32,
+}
+
+pub type Psgt {
+    d: List[U8],
+    /// Las filas de las tres voces.
+    filas: Array[U64, 3],
+    largo: U64, ultimo: U64, vuelve: U64,
+    puesto: U64, fila: U64, base: U64, prisa: U64, paso: U64,
+    voces: List[Voz],
+    tabla: List[U8], tambores: List[U8], cuestas: List[U8],
+    ay: Ay,
+    salida: F64, falta: F64,
+    acabada: Bool,
+}
+
+/// ¿Es una canción de PSG-Tracker 2?
+pub fn es(d: ref List[U8]) -> Bool {
+    if d.len() < 700 { return false; }
+    let a: U64 = bytes.u32b(ref d, 4);
+    let b: U64 = bytes.u32b(ref d, 8);
+    let c: U64 = bytes.u32b(ref d, 12);
+    let e: U64 = bytes.u32b(ref d, 16);
+    let orden: U64 = bytes.u32b(ref d, 0);
+    orden == 30 and a == 600 and a < b and b < c and c < e and e <= d.len() and (b - a) % 128 == 0 and b - a == c - b and e - c == c - b and d[32] > 0
+}
+
+/// Prepara la canción.
+pub fn monta(d: ref List[U8], salida: U32) -> Option[Psgt] effects { alloc } {
+    if not es(ref d) { return None; }
+    // Tres listas seguidas: el byte bajo del tono de cada nota, el alto y lo que dura la envolvente en los graves.
+    let tabla: List[U8] = [
+        0, 238, 24, 77, 142, 218, 47, 143, 247, 104, 225, 97, 233, 119, 12, 167, 71, 237, 152, 71, 252, 180, 112, 49,
+        244, 188, 134, 83, 36, 246, 204, 164, 126, 90, 56, 24, 250, 220, 195, 170, 146, 123, 102, 82, 63, 45, 28, 12,
+        253, 239, 225, 213, 201, 190, 179, 169, 159, 150, 142, 134, 127, 119, 113, 106, 100, 95, 89, 84, 80, 75, 71,
+        67, 63, 60, 56, 53, 50, 47, 45, 42, 40, 38, 36, 34, 32, 30, 28, 27, 25, 24, 22, 21, 20, 19, 18, 17, 16, 0, 14,
+        14, 13, 12, 11, 11, 10, 9, 9, 8, 8, 7, 7, 7, 6, 6, 5, 5, 5, 4, 4, 4, 4, 3, 3, 3, 3, 3, 2, 2, 2, 2, 2, 2, 2, 1,
+        1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+        0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 240, 227, 216, 203, 192,
+        180, 169, 160, 150, 142, 134, 126, 120, 113, 106, 100, 95, 89, 84, 80, 75, 71, 67, 63, 60, 56, 53, 50, 47, 45,
+        42, 40, 38, 36, 33, 32, 30, 28, 27, 25, 24, 22, 21, 20, 19, 18, 17, 16, 15, 14, 12, 11, 10, 10, 10, 9, 8, 8, 7,
+        7, 6, 6, 6, 5, 5, 5, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4,
+        4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4,
+    ];
+    // Seis tambores de diez pasos: ruido, tono (dos bytes), mezclador y lo que baja el volumen.
+    let tambores: List[U8] = [
+        11, 109, 0, 240, 0, 11, 114, 0, 240, 1, 11, 119, 0, 248, 2, 11, 124, 0, 248, 3, 11, 121, 5, 248, 15, 11, 0, 0,
+        248, 15, 11, 0, 0, 248, 15, 11, 0, 0, 248, 15, 11, 0, 0, 248, 15, 11, 0, 0, 248, 15, 12, 251, 4, 241, 1, 12,
+        163, 2, 248, 0, 12, 125, 2, 248, 0, 11, 83, 3, 241, 1, 11, 203, 2, 248, 1, 11, 246, 2, 248, 2, 11, 83, 3, 248,
+        2, 11, 179, 4, 248, 3, 11, 187, 3, 241, 15, 11, 83, 3, 241, 15, 11, 179, 4, 241, 2, 11, 203, 2, 248, 0, 11,
+        125, 2, 248, 0, 11, 179, 4, 241, 1, 15, 236, 5, 241, 2, 9, 48, 4, 241, 3, 11, 179, 4, 241, 4, 13, 0, 0, 248,
+        15, 11, 0, 0, 248, 15, 11, 0, 0, 248, 15, 5, 163, 0, 241, 0, 4, 22, 3, 241, 0, 3, 139, 0, 241, 1, 0, 3, 0, 241,
+        2, 0, 121, 0, 241, 3, 0, 0, 0, 248, 15, 0, 0, 0, 248, 15, 11, 0, 0, 248, 15, 11, 0, 0, 248, 15, 11, 0, 0, 248,
+        15, 11, 179, 4, 241, 2, 11, 244, 3, 248, 0, 11, 251, 4, 248, 0, 11, 3, 5, 248, 15, 11, 121, 5, 248, 15, 11, 0,
+        0, 248, 15, 11, 0, 0, 248, 15, 11, 0, 0, 248, 15, 11, 0, 0, 248, 15, 11, 0, 0, 248, 15, 11, 179, 4, 241, 2, 11,
+        203, 2, 248, 0, 11, 125, 2, 248, 0, 11, 163, 2, 240, 0, 11, 203, 2, 240, 1, 11, 246, 2, 240, 1, 11, 83, 3, 240,
+        2, 11, 0, 0, 248, 15, 11, 0, 0, 248, 15, 11, 0, 0, 248, 15,
+    ];
+    // Lo que se corre el tono en cada paso.
+    let cuestas: List[U8] = [
+        1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 3, 3, 3, 3, 3, 3, 3, 3, 3, 3, 3, 3,
+        4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 5, 5, 5, 5, 5, 5, 5, 5, 5, 5, 5, 5, 6, 6, 6, 6, 6, 6, 6, 6, 6, 6, 6, 6, 7,
+        7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 8, 8, 8, 8, 8, 8, 8, 8, 8, 8, 8,
+    ];
+    let mut voces: List[Voz] = [];
+    for _c in 0..3 { voces.push(Voz { nota: 0, ins: 0, vol: 0, va: 0, corre: 0, corre_paso: 0, corre_a: 0 }); }
+    let a: U64 = bytes.u32b(ref d, 4);
+    let b: U64 = bytes.u32b(ref d, 8);
+    let c: U64 = bytes.u32b(ref d, 12);
+    let prisa: U64 = bytes.u8(ref d, 32);
+    let mut chip = ay.nuevo(2005312.0, salida, true, 0);
+    ay.escribe(mut chip, 7, 56);
+    Some(Psgt {
+        d: d.copy(), filas: [a, b, c], largo: b - a, ultimo: bytes.u8(ref d, 30), vuelve: bytes.u8(ref d, 31),
+        puesto: 0, fila: 64, base: 0, prisa: prisa, paso: prisa, voces: voces, tabla: tabla, tambores: tambores, cuestas: cuestas,
+        ay: chip, salida: salida.to_f64(), falta: 0.0, acabada: false,
+    })
+}
+
+/// Un número de la tabla de tonos, 0 si la nota se sale.
+fn de_tabla(x: ref Psgt, i: I32) -> I32 {
+    if i < 0 { return 0; }
+    let k: U64 = i;
+    if k < x.tabla.len() { x.tabla[k] } else { 0 }
+}
+
+/// Pone el tono de una voz.
+fn afina(x: mut Psgt, c: U64, alto: I32, bajo: I32) requires c < 3 "hay tres voces" {
+    let t = (alto * 256 + bajo + x.voces[c].corre) & 65535;
+    ay.escribe(mut x.ay, c * 2 + 1, (t >> 8) & 15);
+    ay.escribe(mut x.ay, c * 2, t & 255);
+}
+
+/// Pone el tono que está `sube` notas más arriba y el volumen, `baja` puntos más bajo.
+fn suena(x: mut Psgt, c: U64, sube: I32, baja: I32) requires c < 3 "hay tres voces" {
+    let v = x.voces[c].vol - baja;
+    ay.escribe(mut x.ay, 8 + c, v & 31);
+    let n = x.voces[c].nota + sube;
+    let alto = de_tabla(ref x, n + 97);
+    let bajo = de_tabla(ref x, n);
+    afina(mut x, c, alto, bajo);
+}
+
+/// Lo mismo, con el tono corrido `d`. `justo` dice que, si no cabe en el byte bajo, se deja sin correr.
+fn tiembla(x: mut Psgt, c: U64, d: I32, justo: Bool) requires c < 3 "hay tres voces" {
+    let v = x.voces[c].vol;
+    ay.escribe(mut x.ay, 8 + c, v & 31);
+    let n = x.voces[c].nota;
+    let alto = de_tabla(ref x, n + 97);
+    let bajo = de_tabla(ref x, n);
+    let mut q = bajo + d;
+    // Al bajar, el original mira si se sale contando con signo.
+    if d < 0 and bajo > 127 and q < 128 { q = bajo; }
+    if d > 0 and justo and q > 255 { q = bajo; }
+    afina(mut x, c, alto, q & 255);
+}
+
+/// Un grave con la envolvente del chip: solo empieza una vez.
+fn grave(x: mut Psgt, c: U64, forma: U32) requires c < 3 "hay tres voces" {
+    if x.voces[c].va != 0 { return (); }
+    x.voces[c].va = 1;
+    let n = x.voces[c].nota;
+    let mut alto = 0;
+    let mut bajo = 0;
+    if forma == 14 { alto = de_tabla(ref x, n + 97); bajo = de_tabla(ref x, n); }
+    afina(mut x, c, alto, bajo);
+    let dura = de_tabla(ref x, n + 198);
+    ay.escribe(mut x.ay, 12, 0);
+    ay.escribe(mut x.ay, 13, forma);
+    ay.escribe(mut x.ay, 8 + c, 16);
+    ay.escribe(mut x.ay, 11, dura);
+}
+
+fn tambor(x: mut Psgt, cual: I32) {
+    let va = x.voces[0].va;
+    if va > 45 or va < 0 or cual < 0 { return (); }
+    let i: U64 = cual * 50 + va;
+    x.voces[0].va = va + 5;
+    if i + 5 > x.tambores.len() { return (); }
+    ay.escribe(mut x.ay, 6, x.tambores[i] & 31);
+    ay.escribe(mut x.ay, 0, x.tambores[i + 1]);
+    ay.escribe(mut x.ay, 1, x.tambores[i + 2] & 15);
+    ay.escribe(mut x.ay, 7, x.tambores[i + 3] & 63);
+    let quita: I32 = x.tambores[i + 4];
+    let v = x.voces[0].vol - quita;
+    ay.escribe(mut x.ay, 8, if v < 0 { 0 } else { v });
+}
+
+/// Un paso de una voz. Cada voz numera los instrumentos a su manera.
+fn mueve(x: mut Psgt, c: U64) requires c < 3 "hay tres voces" {
+    if x.voces[c].vol == 0 { ay.escribe(mut x.ay, 8 + c, 0); return (); }
+    let mut k = x.voces[c].ins;
+    if c == 0 {
+        if k < 6 { tambor(mut x, k); return (); }
+        ay.escribe(mut x.ay, 7, 56);
+        // Los de la primera voz, con los números de las otras dos.
+        k = if k == 6 { 15 } else { if k < 11 { k - 6 } else { if k < 13 { k + 10 } else { k - 6 } } };
+    } else {
+        if k == 11 { k = if c == 1 { 22 } else { 21 }; }
+        if k == 15 and c == 2 { return (); }
+    }
+    if k == 0 { grave(mut x, c, 12); return (); }
+    if k == 15 { grave(mut x, c, 14); return (); }
+    if k == 7 { suena(mut x, c, 0, 0); return (); }
+    let va = x.voces[c].va + 1;
+    let vol = x.voces[c].vol;
+    x.voces[c].va = va;
+    if k == 1 {
+        if va == 1 { suena(mut x, c, 2, 0); }
+        if va == 2 { suena(mut x, c, 12, 0); }
+        if va > 2 and va < 7 { suena(mut x, c, 0, va - 3); }
+        if va == 7 { suena(mut x, c, 0, 5); }
+        if va == 8 { x.voces[c].va = 7; suena(mut x, c, 0, vol); }
+    }
+    if k == 2 {
+        if va < 9 { suena(mut x, c, 1 - va, 0); } else { x.voces[c].va = 8; suena(mut x, c, 0, vol); }
+    }
+    if k == 3 or k == 4 {
+        // Acordes menor y mayor.
+        if va == 1 { suena(mut x, c, 0, 0); }
+        if va == 2 { suena(mut x, c, k, 0); }
+        if va == 3 { x.voces[c].va = 0; suena(mut x, c, 7, 1); }
+    }
+    if k == 5 or k == 6 {
+        if va < 3 { suena(mut x, c, 7, 0); }
+        if va == 3 or va == 4 { suena(mut x, c, k - 2, 0); }
+        if va == 5 { x.voces[c].va = 0; suena(mut x, c, 0, 0); }
+    }
+    if k == 8 {
+        if va == 1 or va == 4 { tiembla(mut x, c, -2, true); }
+        if va == 2 or va == 3 { tiembla(mut x, c, -4, true); }
+        if va == 5 { suena(mut x, c, 0, 0); }
+        if va == 6 or va == 8 { tiembla(mut x, c, 2, false); }
+        if va == 7 { tiembla(mut x, c, 4, true); }
+        if va == 9 { x.voces[c].va = 0; suena(mut x, c, 0, 0); }
+    }
+    if k == 9 {
+        if va < 10 { suena(mut x, c, 0, va - 1); } else { x.voces[c].va = 9; suena(mut x, c, 0, vol); }
+    }
+    if k == 10 {
+        if va == 1 { suena(mut x, c, 12, 0); }
+        if va == 2 { tiembla(mut x, c, -2, true); }
+        if va == 3 { tiembla(mut x, c, -3, true); }
+        if va == 4 { tiembla(mut x, c, -1, true); }
+        if va == 5 { tiembla(mut x, c, 1, false); }
+        if va == 6 { tiembla(mut x, c, 2, true); }
+        if va == 7 { tiembla(mut x, c, 4, true); }
+        if va == 8 { x.voces[c].va = 1; tiembla(mut x, c, 2, true); }
+    }
+    if k == 12 {
+        let sube = if va == 2 or va == 9 { 12 } else { 0 };
+        let bajas: Array[I32, 13] = [0, 0, 1, 1, 2, 2, 3, 3, 4, 4, 5, 5, 6];
+        if va >= 1 and va < 14 { let i: U64 = va - 1; suena(mut x, c, sube, bajas[i]); }
+        if va == 13 { x.voces[c].va = 12; }
+    }
+    if k == 21 {
+        if va < 3 { suena(mut x, c, va * 12 - 12, 0); }
+        if va == 3 { suena(mut x, c, 24, 1); }
+        if va > 3 and va < 7 { suena(mut x, c, va * 12 - 48, 2); }
+        if va == 6 { x.voces[c].va = 3; }
+    }
+    if k == 22 {
+        if va < 3 { suena(mut x, c, 36 - va * 12, 0); }
+        if va == 3 { suena(mut x, c, 0, 1); }
+        if va == 4 or va == 5 { suena(mut x, c, 0, 2); }
+        if va == 6 { x.voces[c].va = 5; suena(mut x, c, 0, 3); }
+    }
+}
+
+/// Pasa a la siguiente parte de la canción.
+fn parte(x: mut Psgt) {
+    x.fila = 0;
+    x.puesto += 1;
+    if x.puesto > x.ultimo + 1 { x.acabada = true; x.puesto = if x.vuelve <= x.ultimo { x.vuelve + 1 } else { 1 }; }
+    let i = 36 + x.puesto * 4;
+    x.base = bytes.u32b(ref x.d, i);
+}
+
+/// Lee una fila de una voz. Dice si corta la parte.
+fn lee(x: mut Psgt, c: U64) -> Bool requires c < 3 "hay tres voces" {
+    let i = x.base + x.fila * 2;
+    let mut nota: I32 = 0;
+    let mut q: I32 = 0;
+    if i + 1 < x.largo { nota = bytes.u8(ref x.d, x.filas[c] + i); q = bytes.u8(ref x.d, x.filas[c] + i + 1); }
+    let ins = q & 15;
+    if nota != 0 {
+        if c > 0 and (ins == 13 or ins == 14) {
+            let k: U64 = nota;
+            x.voces[c].corre_a = ins - 12;
+            x.voces[c].corre_paso = if k < x.cuestas.len() { x.cuestas[k] } else { 0 };
+        } else {
+            x.voces[c].corre = 0;
+            x.voces[c].ins = ins;
+            x.voces[c].va = 0;
+            if c == 2 and ins == 15 { return true; }
+            x.voces[c].nota = nota;
+        }
+    }
+    x.voces[c].vol = q >> 4;
+    false
+}
+
+fn avanza(x: mut Psgt) {
+    x.paso = 0;
+    // Una canción mal hecha podría cortar todas sus partes.
+    for _v in 0..300 {
+        for c in 0..3 { x.voces[c].corre_a = 0; }
+        if x.fila > 63 { parte(mut x); }
+        let mut corta = false;
+        for c in 0..3 { if lee(mut x, c) { corta = true; } }
+        if not corta { x.fila += 1; return (); }
+        x.fila = 64;
+    }
+}
+
+/// Uno de los 50 pasos por segundo.
+fn paso(x: mut Psgt) {
+    x.falta += x.salida / 50.0;
+    x.paso += 1;
+    if x.paso >= x.prisa { avanza(mut x); }
+    for c in 0..3 {
+        mueve(mut x, c);
+        if x.voces[c].corre_a == 1 { x.voces[c].corre -= x.voces[c].corre_paso; }
+        if x.voces[c].corre_a == 2 { x.voces[c].corre += x.voces[c].corre_paso; }
+    }
+}
+
+/// Suma `n` instantes de música a `sale`.
+pub fn rellena(x: mut Psgt, sale: mut List[F32], n: U64) requires sale.len() >= n * 2 "dos números por instante" {
+    let mut hecho: U64 = 0;
+    while hecho < n {
+        while x.falta < 1.0 { paso(mut x); }
+        let mut k: U64 = x.falta.to_i64();
+        if k > n - hecho { k = n - hecho; }
+        x.falta -= k.to_f64();
+        ay.suena(mut x.ay, mut sale, hecho, k, 12000.0);
+        hecho += k;
+    }
+}
+
+/// Lo último que sonó en un canal, de 0 a 1.
+pub fn ve(x: ref Psgt, i: U64) -> F32 { if i < 3 { x.ay.ve[i] } else { 0.0 } }
+
+/// Los instantes que dura, o `tope` si no acaba antes. La deja en su final.
+pub fn dura(x: mut Psgt, tope: U64) -> U64 {
+    let mut n = 0.0;
+    while not x.acabada and n < tope.to_f64() { x.falta = 0.0; paso(mut x); n += x.falta; }
+    n.to_i64()
+}

@@ -1,0 +1,269 @@
+module medios.musica.victracker level 1
+
+use medios.bytes
+use medios.maquinas.vic
+use medios.maquinas.vic.{Vic}
+
+// VIC-TRACKER 2, de Daniel Kahlin, para el Commodore VIC-20. El formato y lo que hace cada orden salen de su
+// documentación y de su programa, que publicó con licencia BSD: http://www.kahlin.net/daniel/victracker/
+//
+// El fichero es un trozo de la memoria del ordenador: dos bytes con su dirección y, detrás, las canciones, los arpegios,
+// los sonidos, cinco listas de patrones (tres voces, el ruido y el volumen) y los patrones, de 32 filas de dos bytes.
+//
+//   10 canciones: primera parte, última, a cuál vuelve y velocidad     706 largo de cada parte
+//   66 arpegios, y en 322 cómo va cada uno                            962 las cinco listas, de 256
+//  450 sonidos                                                       2242 patrones
+
+type Voz {
+    /// La fila que toca y la siguiente, que se lee antes: una nota ligada no deja que la anterior se corte.
+    nota: U32, orden: U32, otra_nota: U32, otra_orden: U32,
+    /// Lo que está sonando.
+    puesta: U32, hace: U32, efectiva: U32,
+    espera: U32, dura: U32,
+    /// Lo que se ha corrido el tono, en 256 partes.
+    corre: U32,
+    modo: U32, escalon: U32, sube: U32, cuenta: U32,
+    /// Dónde empieza su sonido.
+    sonido: U64,
+}
+
+pub type Victracker {
+    d: List[U8],
+    voces: List[Voz],
+    prisa: U32, paso: I32,
+    lugar: U64, fila: U32,
+    primero: U64, ultimo: U64, vuelve: U64,
+    chip: Vic,
+    /// Instantes por paso.
+    cada: F64, falta: F64,
+    acabada: Bool,
+}
+
+/// ¿Es una canción de VIC-TRACKER 2?
+pub fn es(d: ref List[U8]) -> Bool {
+    d.len() > 2242 and d.len() <= 2242 + 8192 and bytes.u32b(ref d, 0) == 3363889 and bytes.u8(ref d, 4) < 16 and d[6] < 11 and d[7] == 0
+}
+
+/// Las canciones que trae.
+pub fn cuantas(d: ref List[U8]) -> U64 {
+    let n: U64 = bytes.u8(ref d, 9);
+    if n == 0 { 1 } else { if n > 14 { 14 } else { n } }
+}
+
+/// El título. El autor va detrás, y el año.
+pub fn titulo(d: ref List[U8]) -> Text effects { alloc } { bytes.texto(ref d, 414, 16) }
+
+/// Quien la hizo.
+pub fn autor(d: ref List[U8]) -> Text effects { alloc } { bytes.texto(ref d, 430, 16) }
+
+/// Prepara una de sus canciones.
+pub fn monta(d: ref List[U8], cual: U64, salida: U32) -> Option[Victracker] effects { alloc } {
+    if not es(ref d) { return None; }
+    let k = 10 + 4 * (if cual < cuantas(ref d) { cual } else { 0 });
+    let prisa: U32 = bytes.u8(ref d, k + 3);
+    let primero: U64 = bytes.u8(ref d, k);
+    // Las que van a la velocidad de Estados Unidos se hicieron para el VIC de allí, que lleva otro reloj.
+    let modo: U32 = bytes.u8(ref d, 6);
+    let ntsc = modo > 4 and modo < 9;
+    let reloj = if ntsc { 1022727.0 } else { 1108405.0 };
+    let cuadro = if ntsc { 16963.0 } else { 22150.0 };
+    let veces: U32 = if modo == 0 or modo > 8 { 1 } else { (modo - 1) % 4 + 1 };
+    let mut voces: List[Voz] = [];
+    for _c in 0..5 {
+        voces.push(Voz {
+            nota: 0, orden: 0, otra_nota: 0, otra_orden: 0, puesta: 0, hace: 0, efectiva: 0, espera: 0, dura: 0, corre: 0, modo: 0, escalon: 0,
+            sube: 0, cuenta: 0, sonido: 450,
+        });
+    }
+    let mut x = Victracker {
+        d: d.copy(), voces: voces, prisa: prisa & 63, paso: 0, lugar: primero, fila: 0, primero: primero, ultimo: bytes.u8(ref d, k + 1),
+        vuelve: if prisa > 63 { bytes.u8(ref d, k + 2) } else { primero }, chip: vic.nuevo(reloj, salida),
+        cada: salida.to_f64() * cuadro / (reloj * veces.to_f64()), falta: 0.0, acabada: false,
+    };
+    for c in 0..5 { lee(mut x, c); }
+    avanza(mut x);
+    Some(x)
+}
+
+/// El número de una nota escrita como octava y nota. Las que no existen caen en las tablas que el programa tiene detrás.
+fn numera(n: U32) -> U32 {
+    if n < 16 { return 0; }
+    if n < 64 { let k = (n >> 4) * 12 - 12 + (n & 15) + 1; return if n & 15 < 12 { k } else { if n > 59 and n < 62 { k } else { 0 } }; }
+    if n < 80 { return if n < 66 { n - 27 } else { 0 }; }
+    if n < 96 { (n - 80) * 16 } else { tono(n - 96) }
+}
+
+/// El número que el chip necesita para cada nota.
+fn tono(n: U32) -> U32 {
+    let tabla: Array[U32, 49] = [
+        0, 135, 143, 147, 151, 159, 163, 167, 175, 179, 183, 187, 191, 195, 199, 201, 203, 207, 209, 212, 215, 217, 219, 221, 223, 225, 227, 228,
+        229, 231, 232, 233, 235, 236, 237, 238, 239, 240, 241, 200, 200, 200, 200, 200, 54, 55, 56, 57, 58,
+    ];
+    let i: U64 = n;
+    if i < 49 { tabla[i] } else { 0 }
+}
+
+/// Guarda la fila leída y lee la siguiente.
+fn lee(x: mut Victracker, c: U64) requires c < 5 "hay cinco voces" {
+    let patron: U64 = bytes.u8(ref x.d, 962 + c * 256 + x.lugar) & 127;
+    let fila: U64 = x.fila & 127;
+    let i = 2242 + patron * 64 + fila * 2;
+    let n: U32 = bytes.u8(ref x.d, i);
+    let o: U32 = bytes.u8(ref x.d, i + 1);
+    x.voces[c].nota = x.voces[c].otra_nota;
+    x.voces[c].orden = x.voces[c].otra_orden;
+    x.voces[c].otra_orden = o;
+    x.voces[c].otra_nota = if c > 2 or n == 128 { n } else { numera(n & 127) | (n & 128) };
+}
+
+/// Pasa a la fila siguiente.
+fn avanza(x: mut Victracker) {
+    let largo: U32 = bytes.u8(ref x.d, 706 + x.lugar);
+    if x.fila != largo { x.fila = (x.fila + 1) & 255; return (); }
+    x.fila = 0;
+    if x.lugar == x.ultimo { x.lugar = x.vuelve; x.acabada = true; } else { x.lugar = (x.lugar + 1) & 255; }
+}
+
+/// Corre el tono de una voz en `v` partes de ocho.
+fn corre(x: mut Victracker, c: U64, v: U32) requires c < 5 "hay cinco voces" {
+    x.voces[c].corre = if v > 127 { (x.voces[c].corre -% (256 - v) * 32) & 65535 } else { (x.voces[c].corre + v * 32) & 65535 };
+}
+
+/// Empieza la nota de una voz, si la hay.
+fn empieza(x: mut Victracker, c: U64) requires c < 5 "hay cinco voces" {
+    let o = x.voces[c].orden;
+    let n = x.voces[c].nota;
+    x.voces[c].hace = o;
+    if n == 0 { return (); }
+    let s = x.voces[c].sonido;
+    if n != 128 { x.voces[c].puesta = n; }
+    if n < 128 {
+        x.voces[c].espera = 0;
+        x.voces[c].modo = 0;
+        x.voces[c].escalon = 0;
+        x.voces[c].sube = 0;
+        x.voces[c].cuenta = 0;
+        x.voces[c].corre = 128;
+        let desvio: U32 = bytes.u8(ref x.d, s + 1);
+        corre(mut x, c, desvio);
+        let suyo: U32 = bytes.u8(ref x.d, s + 3);
+        if o >> 4 == 3 or suyo > 127 {
+            let k: U64 = (if o >> 4 == 3 { o } else { suyo }) & 15;
+            x.voces[c].sube = bytes.u8(ref x.d, 66 + k * 16);
+            x.voces[c].modo = bytes.u8(ref x.d, 322 + k * 2) >> 4;
+        }
+    }
+    let mut dura: U32 = 0;
+    if c < 4 and x.voces[c].otra_nota < 128 { dura = bytes.u8(ref x.d, s); }
+    x.voces[c].dura = if dura == 0 { x.prisa + 1 } else { dura };
+}
+
+/// Las órdenes de una fila.
+fn ordena(x: mut Victracker, c: U64) requires c < 5 "hay cinco voces" {
+    let o = x.voces[c].orden;
+    if c == 4 {
+        let v = x.voces[4].nota >> 4;
+        if v != 0 { x.prisa = v; }
+    } else {
+        if o >> 4 == 8 { let k: U64 = o & 15; x.voces[c].sonido = 450 + k * 8; }
+    }
+    empieza(mut x, c);
+    if o >> 4 == 13 { x.voces[c].espera = o & 15; }
+    if o >> 4 == 12 and c < 4 { x.voces[c].dura = o & 15; }
+}
+
+/// Lo que se le escribe al chip para una voz.
+fn numero(x: ref Victracker, c: U64) -> U32 requires c < 4 "cuatro voces suenan" {
+    let mut n = x.voces[c].efectiva;
+    let sube = x.voces[c].sube;
+    let modo = x.voces[c].modo;
+    let mut corrido = x.voces[c].corre >> 8;
+    if modo == 15 {
+        if c == 3 { return if n == 0 { 0 } else { ((n + sube + corrido) & 255) | 128 }; }
+        let f = tono((n + sube) & 255);
+        return if f == 0 { 0 } else { ((f + corrido) & 255) | 128 };
+    }
+    if n == 0 { return 0; }
+    if sube > 127 { corrido = 0; }
+    if sube != 0 and modo != 1 {
+        // Con el bit 6 es una nota; sin él, lo que se sube o se baja.
+        if sube & 64 != 0 { n = numera(sube & 63); } else { n = (n + (if sube & 32 != 0 { sube | 192 } else { sube & 63 })) & 255; }
+    }
+    let f = if c == 3 { n } else { tono(n) };
+    if f == 0 and c < 3 { return 0; }
+    ((f + corrido + (if modo == 1 { sube } else { 0 })) & 255) | 128
+}
+
+/// Mueve lo que cambia de una voz en cada paso: el tono y el arpegio.
+fn mueve(x: mut Victracker, c: U64) requires c < 5 "hay cinco voces" {
+    let o = x.voces[c].hace;
+    let s = x.voces[c].sonido;
+    let p = o & 15;
+    let que = o >> 4;
+    if que == 1 { x.voces[c].corre = (x.voces[c].corre + p * 128) & 65535; }
+    if que == 2 { x.voces[c].corre = (x.voces[c].corre -% p * 128) & 65535; }
+    if que == 5 { corre(mut x, c, p); }
+    if que == 6 { x.voces[c].corre = (x.voces[c].corre -% p * 32) & 65535; }
+    if que != 1 and que != 2 and que != 5 and que != 6 { let v: U32 = bytes.u8(ref x.d, s + 2); corre(mut x, c, v); }
+    let suyo: U32 = bytes.u8(ref x.d, s + 3);
+    if que != 3 and suyo < 128 { return (); }
+    let k: U64 = (if que == 3 { o } else { suyo }) & 15;
+    let cada: U32 = bytes.u8(ref x.d, 322 + k * 2) & 15;
+    if x.voces[c].cuenta != cada { x.voces[c].cuenta = (x.voces[c].cuenta + 1) & 255; return (); }
+    x.voces[c].cuenta = 0;
+    let vuelta: U32 = bytes.u8(ref x.d, 322 + k * 2 + 1);
+    x.voces[c].escalon = if x.voces[c].escalon == vuelta & 15 { vuelta >> 4 } else { (x.voces[c].escalon + 1) & 255 };
+    let e: U64 = x.voces[c].escalon;
+    x.voces[c].sube = bytes.u8(ref x.d, 66 + ((k * 16 + e) & 255));
+}
+
+/// Uno de los pasos: 50 o 60 por segundo, o hasta cuatro veces más.
+fn paso(x: mut Victracker) {
+    x.falta += x.cada;
+    x.paso -= 1;
+    if x.paso < 0 {
+        for q in 0..5 { let c = 4 - q; lee(mut x, c); ordena(mut x, c); }
+        x.paso = x.prisa;
+        avanza(mut x);
+    }
+    for q in 0..5 {
+        let c = 4 - q;
+        if x.voces[c].espera > 0 or x.voces[c].dura == 0 {
+            if x.voces[c].espera > 0 { x.voces[c].espera -= 1; }
+            x.voces[c].efectiva = 0;
+            x.voces[c].corre = 0;
+            x.voces[c].escalon = 0;
+            x.voces[c].sube = 0;
+            x.voces[c].cuenta = 0;
+        } else {
+            x.voces[c].dura -= 1;
+            x.voces[c].efectiva = x.voces[c].puesta & 127;
+        }
+        let v = if c == 4 { x.voces[4].efectiva & 15 } else { numero(ref x, c) };
+        vic.pon(mut x.chip, c, v);
+        mueve(mut x, c);
+    }
+}
+
+/// Suma `n` instantes de música a `sale`.
+pub fn rellena(x: mut Victracker, sale: mut List[F32], n: U64) requires sale.len() >= n * 2 "dos números por instante" {
+    let mut hecho: U64 = 0;
+    while hecho < n {
+        while x.falta < 1.0 { paso(mut x); }
+        let mut k: U64 = x.falta.to_i64();
+        if k > n - hecho { k = n - hecho; }
+        x.falta -= k.to_f64();
+        vic.suena(mut x.chip, mut sale, hecho, k, 7000.0);
+        hecho += k;
+    }
+}
+
+/// Lo último que sonó en un canal, de 0 a 1.
+pub fn ve(x: ref Victracker, i: U64) -> F32 { if i < 4 { x.chip.ve[i] } else { 0.0 } }
+
+/// Los instantes que dura, o `tope` si no acaba antes. La deja en su final.
+pub fn dura(x: mut Victracker, tope: U64) -> U64 {
+    let mut n = 0.0;
+    while not x.acabada and n < tope.to_f64() { x.falta = 0.0; paso(mut x); n += x.falta; }
+    n.to_i64()
+}

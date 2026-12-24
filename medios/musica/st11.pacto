@@ -1,0 +1,85 @@
+module medios.musica.st11 level 1
+
+use medios.bytes
+
+// Las canciones de Sound Tracker 1.1 sin compilar (ST11): lo que el programa guardaba mientras se escribía la canción,
+// con cada tabla entera en su sitio. Se pasan a STC, que es lo mismo apretado, y se tocan con `stc`.
+
+/// ¿Es un ST11? Va dentro de un envoltorio de los ficheros AY.
+pub fn es(d: ref List[U8]) -> Bool effects { alloc } { d.len() > 3640 and bytes.pone(ref d, 0, ref "ZXAYST11") }
+
+fn pon16(s: mut List[U8], i: U64, v: U64) { s[i] = (v & 255); s[i + 1] = ((v >> 8) & 255); }
+
+/// El número de una nota escrita con letra (1 es la, 7 es sol), sostenido (8) y octava (los tres bits de abajo).
+fn nota(v: U32) -> U32 {
+    let semi: Array[U32, 8] = [0, 9, 11, 0, 2, 4, 5, 7];
+    let n = (v & 7) * 12 + semi[(v >> 4) & 7] + ((v >> 3) & 1);
+    if n > 95 { 95 } else { n }
+}
+
+/// La canción como STC.
+pub fn a_stc(d: ref List[U8]) -> List[U8] effects { alloc } {
+    let mut s: List[U8] = [];
+    let muestras: U64 = 56;
+    let posiciones: U64 = 2006;
+    let adornos: U64 = 2519;
+    let patrones: U64 = 3065;
+    s.push(bytes.u8(ref d, 3063));
+    for _i in 0..26 { s.push(0); }
+    for n in 0..15 {
+        let de = muestras + n * 130;
+        s.push((n + 1));
+        for i in 0..32 {
+            let t = bytes.u16(ref d, de + 64 + i * 2);
+            let r = bytes.u8(ref d, de + 32 + i);
+            s.push((bytes.u8(ref d, de + i) & 15) | (((t >> 8) & 15) << 4));
+            s.push((r & 223) | (if t & 4096 != 0 { 32 } else { 0 }));
+            s.push((t & 255));
+        }
+        s.push(bytes.u8(ref d, de + 128));
+        s.push(bytes.u8(ref d, de + 129));
+    }
+    let p = s.len();
+    pon16(mut s, 1, p);
+    let ultima: U64 = bytes.u8(ref d, 2518);
+    s.push(bytes.u8(ref d, 2518));
+    for i in 0..(ultima + 1) * 2 { s.push(bytes.u8(ref d, posiciones + i)); }
+    let a = s.len();
+    pon16(mut s, 3, a);
+    for n in 0..17 {
+        s.push(n);
+        for i in 0..32 { s.push(bytes.u8(ref d, adornos + n * 32 + i)); }
+    }
+    let cuantos = (d.len() - patrones) / 576;
+    let lista = s.len();
+    pon16(mut s, 5, lista);
+    for n in 0..cuantos {
+        s.push((n + 1));
+        for _i in 0..6 { s.push(0); }
+    }
+    s.push(255);
+    let mut filas: U64 = bytes.u8(ref d, 3064);
+    if filas == 0 or filas > 64 { filas = 64; }
+    for n in 0..cuantos {
+        for c in 0..3 {
+            let donde = s.len();
+            pon16(mut s, lista + n * 7 + 1 + c * 2, donde);
+            s.push(161);
+            for f in 0..filas {
+                let q = patrones + n * 576 + f * 9 + c * 3;
+                let v = bytes.u8(ref d, q);
+                let x = bytes.u8(ref d, q + 1);
+                let y = bytes.u8(ref d, q + 2);
+                if x >> 4 != 0 { s.push(96 | (x >> 4)); }
+                let e = x & 15;
+                if e == 1 { s.push(130); }
+                if e > 2 and e < 15 { s.push(128 | e); s.push(y); }
+                if e == 15 { s.push(112 | (y & 15)); }
+                // La letra cero, con una octava, es un silencio.
+                if v == 0 { s.push(129); } else { if v < 16 or v > 127 { s.push(128); } else { s.push(nota(v)); } }
+            }
+            s.push(255);
+        }
+    }
+    s
+}

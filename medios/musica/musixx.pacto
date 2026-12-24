@@ -1,0 +1,251 @@
+module medios.musica.musixx level 1
+
+use medios.bytes
+use medios.maquinas.scc
+use medios.maquinas.scc.{Scc}
+
+// SCC-Musixx, de Tyfoon, para MSX con el chip SCC de Konami. No hay papel del formato: sale de leer la rutina que tocaba
+// estas canciones (M. Spoor) y el código de RoboPlay.
+//
+// El fichero son 48 ondas de 32 puntos con su nombre, el largo de la canción, cien posiciones y los patrones, de 64 filas
+// de 24 bytes: cuatro voces de cinco (tono, onda, volumen con orden y dato) y la quinta, que no lleva onda.
+
+type Voz {
+    /// El periodo que suena y el de la nota sin lo que tiembla.
+    tono: U32, suyo: U32,
+    onda: U64, vol: U32,
+    orden: U32,
+    /// Lo que se corre en cada paso, y en cuántos pasos se corre uno más.
+    corre: U32, resto: U32,
+    baja: U32, baja_resto: U32, hacia_abajo: Bool,
+    /// Lo que tiembla, y hacia dónde empieza y va ahora.
+    tiembla: U32, empieza: Bool, abajo: Bool,
+    /// Lo que se le suma o se le quita a cada nota.
+    sube: U32, agudo: Bool,
+}
+
+pub type Musixx {
+    d: List[U8],
+    voces: List[Voz],
+    prisa: U32, paso: U32, tercio: U32,
+    lugar: U64, fila: U64,
+    /// Las posiciones por las que ya ha pasado.
+    vistas: List[Bool],
+    chip: Scc,
+    salida: F64, falta: F64,
+    acabada: Bool,
+}
+
+/// ¿Es una canción de SCC-Musixx? No lleva marca: se miran los nombres de las ondas y las notas.
+pub fn es(d: ref List[U8]) -> Bool {
+    if d.len() < 3557 or d.len() > 160000 or d[1920] == 0 or d[1920] > 100 { return false; }
+    for i in 0..48 {
+        for k in 32..40 { let x = d[i * 40 + k]; if x != 0 and (x < 32 or x > 126) { return false; } }
+    }
+    let mut notas: U64 = 0;
+    let largo: U64 = d[1920];
+    for j in 0..largo {
+        let p: U64 = d[1921 + j];
+        if p > 99 { return false; }
+        for f in 0..64 {
+            let i = 2021 + p * 1536 + f * 24;
+            for c in 0..5 {
+                if bytes.u8(ref d, i + c * 5 + 1) > 15 { return false; }
+                if c < 4 and bytes.u8(ref d, i + c * 5 + 2) > 48 { return false; }
+                if bytes.u16(ref d, i + c * 5) > 0 { notas += 1; }
+            }
+        }
+    }
+    notas > 3
+}
+
+/// Los nombres de las ondas.
+pub fn nombres(d: ref List[U8]) -> Text effects { alloc } {
+    let mut t = "";
+    for i in 0..48 {
+        let n = bytes.texto(ref d, i * 40 + 32, 8);
+        if n.len() > 0 { if t.len() > 0 { t += " · "; } t += n; }
+    }
+    t
+}
+
+/// Prepara la canción.
+pub fn monta(d: ref List[U8], salida: U32) -> Option[Musixx] effects { alloc } {
+    if not es(ref d) { return None; }
+    let mut voces: List[Voz] = [];
+    for _c in 0..5 {
+        voces.push(Voz {
+            tono: 0, suyo: 0, onda: 0, vol: 0, orden: 0, corre: 0, resto: 0, baja: 0, baja_resto: 0, hacia_abajo: false, tiembla: 0, empieza: false,
+            abajo: false, sube: 0, agudo: false,
+        });
+    }
+    let mut vistas: List[Bool] = [];
+    for i in 0..100 { vistas.push(i == 0); }
+    let mut chip = scc.nuevo(3579545.0, salida);
+    scc.escribe(mut chip, 143, 31);
+    Some(Musixx {
+        d: d.copy(), voces: voces, prisa: 8, paso: 1, tercio: 1, lugar: 0, fila: 0, vistas: vistas, chip: chip, salida: salida.to_f64(), falta: 0.0,
+        acabada: false,
+    })
+}
+
+/// Empieza otra posición de la canción.
+fn va_a(x: mut Musixx, lugar: U64) {
+    let largo: U64 = bytes.u8(ref x.d, 1920);
+    let q = if lugar < largo { lugar } else { 0 };
+    if q < x.vistas.len() { if x.vistas[q] { x.acabada = true; } x.vistas[q] = true; }
+    x.lugar = q;
+    x.fila = 0;
+}
+
+fn mas(t: U32, v: U32) -> U32 { (t + v) & 65535 }
+
+fn menos(t: U32, v: U32) -> U32 { (t -% v) & 65535 }
+
+/// Cambia lo que se le suma a las notas de una voz. Lo que tuviera de antes se deshace.
+fn transporta(x: mut Musixx, c: U64, v: U32, agudo: Bool) requires c < 5 "hay cinco voces" {
+    let antes = x.voces[c].sube;
+    if x.voces[c].agudo { x.voces[c].tono = mas(x.voces[c].tono, antes); x.voces[c].suyo = mas(x.voces[c].suyo, antes); } else {
+        x.voces[c].tono = menos(x.voces[c].tono, antes);
+        x.voces[c].suyo = menos(x.voces[c].suyo, antes);
+    }
+    if agudo { x.voces[c].tono = menos(x.voces[c].tono, v); x.voces[c].suyo = menos(x.voces[c].suyo, v); } else {
+        x.voces[c].tono = mas(x.voces[c].tono, v);
+        x.voces[c].suyo = mas(x.voces[c].suyo, v);
+    }
+    x.voces[c].sube = v;
+    x.voces[c].agudo = agudo;
+}
+
+/// Pone las notas, los volúmenes y las ondas de una fila.
+fn notas(x: mut Musixx, i: U64) {
+    for c in 0..5 {
+        let k = i + c * 5;
+        let t: U32 = bytes.u16(ref x.d, k);
+        if t != 0 {
+            let v = x.voces[c].sube;
+            let n = if x.voces[c].agudo { menos(t, v) } else { mas(t, v) };
+            x.voces[c].tono = n;
+            x.voces[c].suyo = n;
+            x.voces[c].abajo = x.voces[c].empieza;
+        }
+        x.voces[c].vol = bytes.u8(ref x.d, k + (if c < 4 { 3 } else { 2 })) >> 4;
+        if c < 4 {
+            let o: U64 = bytes.u8(ref x.d, k + 2);
+            if o != 0 and o != x.voces[c].onda {
+                x.voces[c].onda = o;
+                let voz: U32 = c;
+                for p in 0..32 { let r: U32 = p; let q: U64 = p; scc.escribe(mut x.chip, voz * 32 + r, bytes.u8(ref x.d, o * 40 - 40 + q)); }
+            }
+        }
+    }
+}
+
+/// Hace las órdenes de una fila. Dice si alguna salta a otra posición.
+fn ordenes(x: mut Musixx, i: U64) -> Bool {
+    for c in 0..5 {
+        let k = i + c * 5 + (if c < 4 { 3 } else { 2 });
+        let o: U32 = bytes.u8(ref x.d, k) & 15;
+        let v: U32 = bytes.u8(ref x.d, k + 1);
+        x.voces[c].orden = 0;
+        if o == 15 { x.prisa = if v < 2 { 2 } else { v }; }
+        // Desde la primera fila no se salta: podría no acabar nunca.
+        if o == 11 and x.fila > 0 { va_a(mut x, v); return true; }
+        if o == 10 and x.fila > 0 { let q = x.lugar + 1; va_a(mut x, q); return true; }
+        if o == 7 { transporta(mut x, c, v, false); }
+        if o == 6 { transporta(mut x, c, v, true); }
+        if o == 5 {
+            x.voces[c].orden = 5;
+            x.voces[c].hacia_abajo = v > 15;
+            x.voces[c].baja = (v & 15) / x.prisa;
+            x.voces[c].baja_resto = (v & 15) % x.prisa;
+        }
+        if o == 4 or o == 3 {
+            x.voces[c].tiembla = v;
+            x.voces[c].empieza = o == 3;
+            x.voces[c].abajo = o == 3;
+            x.voces[c].tono = x.voces[c].suyo;
+        }
+        if o == 1 or o == 2 { x.voces[c].orden = o; x.voces[c].corre = v / x.prisa; x.voces[c].resto = v % x.prisa; }
+    }
+    false
+}
+
+fn fila(x: mut Musixx) {
+    // Un salto lee al momento la fila a la que va, y esa, al ser la primera, ya no salta.
+    let mut otra = true;
+    while otra {
+        let p: U64 = bytes.u8(ref x.d, 1921 + x.lugar);
+        let i = 2021 + p * 1536 + x.fila * 24;
+        notas(mut x, i);
+        otra = ordenes(mut x, i);
+    }
+    x.fila += 1;
+    if x.fila == 64 { let q = x.lugar + 1; va_a(mut x, q); }
+}
+
+/// Lo que se mueve una voz en cada paso.
+fn mueve(x: mut Musixx, c: U64) requires c < 5 "hay cinco voces" {
+    let o = x.voces[c].orden;
+    if o == 1 or o == 2 {
+        let mut v = x.voces[c].corre;
+        if x.voces[c].resto > 0 { x.voces[c].resto -= 1; v += 1; }
+        if o == 1 { x.voces[c].tono = menos(x.voces[c].tono, v); x.voces[c].suyo = menos(x.voces[c].suyo, v); } else {
+            x.voces[c].tono = mas(x.voces[c].tono, v);
+            x.voces[c].suyo = mas(x.voces[c].suyo, v);
+        }
+    }
+    if o == 5 {
+        let mut v = x.voces[c].baja;
+        if x.voces[c].baja_resto > 0 { x.voces[c].baja_resto -= 1; v += 1; }
+        let a = x.voces[c].vol;
+        if x.voces[c].hacia_abajo { x.voces[c].vol = if a > v { a - v } else { 0 }; } else { x.voces[c].vol = if a + v > 15 { 15 } else { a + v }; }
+    }
+}
+
+/// Uno de los 50 pasos por segundo.
+fn paso(x: mut Musixx) {
+    x.falta += x.salida / 50.0;
+    x.paso -= 1;
+    if x.paso == 0 { fila(mut x); x.paso = x.prisa; }
+    for c in 0..5 { mueve(mut x, c); }
+    x.tercio -= 1;
+    if x.tercio == 0 {
+        x.tercio = 3;
+        for c in 0..5 {
+            // Con el dato a cero también cambia de lado.
+            x.voces[c].abajo = not x.voces[c].abajo;
+            let v = x.voces[c].tiembla;
+            x.voces[c].tono = if x.voces[c].abajo { mas(x.voces[c].tono, v) } else { menos(x.voces[c].tono, v) };
+        }
+    }
+    for c in 0..5 {
+        let k: U32 = c;
+        scc.escribe(mut x.chip, 138 + k, x.voces[c].vol);
+        scc.escribe(mut x.chip, 128 + k * 2, x.voces[c].tono & 255);
+        scc.escribe(mut x.chip, 129 + k * 2, (x.voces[c].tono >> 8) & 15);
+    }
+}
+
+/// Suma `n` instantes de música a `sale`.
+pub fn rellena(x: mut Musixx, sale: mut List[F32], n: U64) requires sale.len() >= n * 2 "dos números por instante" {
+    let mut hecho: U64 = 0;
+    while hecho < n {
+        while x.falta < 1.0 { paso(mut x); }
+        let mut k: U64 = x.falta.to_i64();
+        if k > n - hecho { k = n - hecho; }
+        x.falta -= k.to_f64();
+        scc.suena(mut x.chip, mut sale, hecho, k, 5600.0);
+        hecho += k;
+    }
+}
+
+/// Lo último que sonó en un canal, de 0 a 1.
+pub fn ve(x: ref Musixx, i: U64) -> F32 { if i < 5 { x.chip.ve[i] } else { 0.0 } }
+
+/// Los instantes que dura, o `tope` si no acaba antes. La deja en su final.
+pub fn dura(x: mut Musixx, tope: U64) -> U64 {
+    let mut n = 0.0;
+    while not x.acabada and n < tope.to_f64() { x.falta = 0.0; paso(mut x); n += x.falta; }
+    n.to_i64()
+}

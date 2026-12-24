@@ -1,0 +1,840 @@
+module medios.musica.juegos_amiga level 1
+
+use medios.bytes
+use medios.maquinas.amiga
+use medios.musica.sndh.{Encargo}
+use medios.maquinas.amigaos
+use medios.maquinas.amigasonido
+use medios.maquinas.amigaos.{Sistema}
+use medios.maquinas.bus_st
+use medios.maquinas.bus_st.{St}
+use medios.maquinas.m68000
+use medios.maquinas.m68000.{Cpu}
+use medios.musica.resumen
+
+// La música de los juegos de Amiga que lleva dentro el programa que la toca, sacado del juego: se ejecuta en un 68000 con
+// Paula. Cada autor tenía el suyo, y lo único que hay que saber de él es por dónde se entra.
+
+/// Por dónde se entra en el programa de un autor. Las direcciones se cuentan desde el principio del programa.
+pub type Puertas {
+    formato: Text,
+    titulo: Text,
+    autor: Text,
+    /// Prepararlo todo, si hace falta: la dirección y lo que va en D0.
+    prepara: Option[U32],
+    con: U32,
+    /// Empezar una canción: con D0 = `base + canción * paso`, o saltando `lejos` por canción.
+    empieza: U32,
+    base: U32,
+    paso: U32,
+    lejos: U32,
+    /// Dónde se escribe el número de la canción, si se dice así.
+    numero: Option[U32],
+    /// Lo que hay que llamar 50 veces por segundo. Si no hay, se despierta solo con un reloj.
+    toca: Option[U32],
+    /// Lo que quiere que se llame cuando una voz coge otro trozo.
+    aviso: Option[U32],
+    canciones: U64,
+    /// Dónde se carga: los hay que solo valen en una dirección.
+    en: U32,
+    /// El número de la canción se escribe en un octeto, y no en dos.
+    corto: Bool,
+    /// El octeto que hay que poner a cero antes de empezar: hay ficheros sacados del juego con la música ya en marcha.
+    limpia: Option[U32],
+    /// Cada cuántos pasos del reloj del CIA se toca. Cero, 50 veces por segundo.
+    pasos: U32,
+    /// Al acabar de tocar salta a la interrupción de pantalla que hubiera antes: tiene que haber una que vuelva.
+    cede: Bool,
+    /// El número de la canción va también en D1.
+    en_d1: Bool,
+}
+
+pub type Maquina {
+    cpu: Cpu,
+    bus: St,
+    toca: U32,
+    /// El ciclo de la próxima llamada (0, no hay llamadas), y cada cuántos.
+    proxima: F64,
+    cada: F64,
+    /// Hasta dónde se siguió la última vez que se siguió sin sonido.
+    hasta: F64,
+    ocioso: Bool,
+    /// El sistema del Amiga, para los programas que se lo piden: uno o ninguno.
+    so: List[Sistema],
+    /// Se está esperando a que acabe una llamada: las otras tareas no corren si no hacen falta.
+    apurada: Bool,
+    /// Dónde empieza la pila.
+    pila: U32,
+}
+
+/// Dónde se pone el programa en la memoria.
+fn sitio() -> U32 { 262144 }
+
+/// Dónde se vuelve cuando acaba una llamada.
+fn vuelta() -> U32 { 258048 }
+
+/// Donde hay un RTE.
+fn nada() -> U32 { 256 }
+
+/// Donde hay un RTS.
+fn vuelve() -> U32 { 260 }
+
+/// Los programas guardados como los del sistema llevan una cabecera de 32 bytes.
+fn con_cabecera(d: ref List[U8]) -> Bool { bytes.u32b(ref d, 0) == 1011 and bytes.u32b(ref d, 8) == 1 and bytes.u32b(ref d, 24) == 1001 }
+
+fn inicio(d: ref List[U8]) -> U64 { if con_cabecera(ref d) { 32 } else { 0 } }
+
+/// Una palabra del programa.
+fn w(d: ref List[U8], i: U64) -> U32 { bytes.u16b(ref d, inicio(ref d) + i) }
+
+fn l(d: ref List[U8], i: U64) -> U32 { bytes.u32b(ref d, inicio(ref d) + i) }
+
+/// A dónde lleva un salto o un LEA relativo cuyo número está en `i`.
+fn lleva(d: ref List[U8], i: U64) -> U64 {
+    let x: U64 = w(ref d, i);
+    let y = if x > 32767 { i + x } else { i + x + 65536 };
+    if y >= 65536 { y - 65536 } else { 0 }
+}
+
+/// Lo mismo, si puede quedar antes del principio.
+fn lejos(d: ref List[U8], i: U64) -> U32 {
+    let x = w(ref d, i);
+    let aqui: U32 = i & 1048575;
+    if x > 32767 { aqui +% x -% 65536 } else { aqui +% x }
+}
+
+/// Dónde está la palabra `que` entre `de` y `de + n`.
+fn busca(d: ref List[U8], de: U64, n: U64, que: U32) -> Option[U64] {
+    let mut i = de;
+    while i < de + n { if w(ref d, i) == que { return Some(i); } i += 2; }
+    None
+}
+
+fn vacias(formato: Text, empieza: U64, toca: U64) -> Puertas {
+    let e: U32 = empieza & 1048575;
+    let t: U32 = toca & 1048575;
+    Puertas { formato: formato, titulo: "", autor: "", prepara: None, con: 0, empieza: e, base: 0, paso: 1, lejos: 0, numero: None, toca: Some(t), aviso: None, canciones: 1, en: sitio(), corto: false, limpia: None, pasos: 0, cede: false, en_d1: false }
+}
+
+/// Las de un programa que ya se conoce por otro lado.
+pub fn sabidas(formato: Text, en: U32, empieza: U64, toca: U64) -> Puertas {
+    let mut p = vacias(formato, empieza, toca);
+    p.en = en;
+    p
+}
+
+/// Las filas de una tabla que acaba donde empieza lo primero a lo que apunta. Cada fila lleva cuatro sitios, de `t` bytes,
+/// a partir de su byte `salta`; se cuentan desde `suma`.
+fn filas(d: ref List[U8], tabla: U64, largo: U64, salta: U64, t: U64, suma: U64) -> U64 {
+    let mut n: U64 = 0;
+    let mut fin: U64 = 16777215;
+    while n < 64 and tabla + (n + 1) * largo <= fin and inicio(ref d) + tabla + (n + 1) * largo <= d.len() {
+        for k in 0..4 {
+            let q = tabla + n * largo + salta + k * t;
+            let x: U64 = suma + (if t == 2 { w(ref d, q) } else { l(ref d, q) });
+            if x > tabla and x < fin { fin = x; }
+        }
+        if tabla + (n + 1) * largo <= fin { n += 1; } else { return if n == 0 { 1 } else { n }; }
+    }
+    if n == 0 { 1 } else { n }
+}
+
+fn rob_hubbard(d: ref List[U8]) -> Option[Puertas] {
+    for i in 0..4 { if w(ref d, i * 4) != 24576 { return None; } }
+    if w(ref d, 16) != 16890 and (w(ref d, 16) != 24576 or w(ref d, 20) != 16890) { return None; }
+    let mut p = vacias("Rob Hubbard", 4, 0);
+    p.autor = "Rob Hubbard";
+    let de = lleva(ref d, 6);
+    match busca(ref d, de, 160, 49404) {
+        Some(i) => { if w(ref d, i + 2) == 18 {
+            match busca(ref d, i, 16, 16875) { Some(j) => { p.canciones = filas(ref d, w(ref d, j + 2), 18, 2, 4, 0); }, None => {}, }
+        } },
+        None => {},
+    }
+    Some(p)
+}
+
+fn whittaker(d: ref List[U8]) -> Option[Puertas] {
+    let mut p = vacias("David Whittaker", 0, 0);
+    p.autor = "David Whittaker";
+    let mut toca: U64 = 0;
+    // Desde dónde cuenta sus direcciones: puede ser desde antes del principio.
+    let mut base: U32 = 0;
+    let mut fija = false;
+    let de = lleva(ref d, 6);
+    if w(ref d, 0) == 18663 and w(ref d, 2) == 61950 and w(ref d, 4) == 24832 {
+        // Una fila de rutinas que guardan los registros y llaman a la de verdad: la segunda que los guarda todos es la que toca.
+        let mut i: U64 = 14;
+        while w(ref d, i) == 18663 and w(ref d, i + 4) == 24832 and i < 200 {
+            if w(ref d, i + 2) == 61950 and toca == 0 { toca = i; }
+            i += 14;
+        }
+    } else {
+        // Puede empezar apagando el filtro o cogiendo el número de otro sitio.
+        let uno = w(ref d, 0);
+        if uno != 18426 and uno != 28672 and uno != 2297 and uno != 8239 and uno != 12348 { return None; }
+        let mut k: U64 = 0;
+        while k < 16 and w(ref d, k) != 18426 { if w(ref d, k) == 28672 or w(ref d, k) == 12348 { fija = true; } k += 2; }
+        if k >= 16 or w(ref d, k + 4) != 24832 and w(ref d, k + 4) != 45116 { return None; }
+        base = lejos(ref d, k + 2);
+        // De las rutinas que empiezan mirando una marca, la que toca es la última.
+        for j in 4..2048 {
+            let i = j * 2;
+            if w(ref d, i) == 18426 and lejos(ref d, i + 2) == base and w(ref d, i + 4) == 18987 and w(ref d, i + 8) >> 8 == 103 { toca = i; }
+        }
+    }
+    if toca == 0 { return None; }
+    p.toca = Some(toca & 65535);
+    // "Si ya está preparado, nada": TST.B marca, BNE, y más adelante ST marca.
+    for i in 0..4096 {
+        if w(ref d, i * 2) == 18987 and w(ref d, i * 2 + 4) >> 8 == 102 {
+            let marca = w(ref d, i * 2 + 2);
+            for k in 4..80 { if w(ref d, (i + k) * 2) == 20715 and w(ref d, (i + k) * 2 + 2) == marca and p.limpia.is_none() { p.limpia = Some((base +% marca) & 65535); } }
+        }
+    }
+    // La tabla de canciones: diez bytes por cada una.
+    match busca(ref d, if w(ref d, 0) == 18663 { de } else { 0 }, 192, 49404) {
+        Some(i) => { if w(ref d, i + 2) == 10 and not fija and (w(ref d, 0) != 18663 or w(ref d, de) != 28672) {
+            match busca(ref d, i, 12, 16890) { Some(j) => { p.canciones = filas(ref d, lleva(ref d, j + 2), 10, 2, 2, 0); }, None => {}, }
+        } },
+        None => {},
+    }
+    Some(p)
+}
+
+fn daglish(d: ref List[U8]) -> Option[Puertas] {
+    if w(ref d, 0) != 24576 or w(ref d, 4) != 24576 or w(ref d, 10) != 24576 or w(ref d, 14) != 16890 and w(ref d, 14) != 24576 { return None; }
+    let mut p = vacias("Ben Daglish", 0, 4);
+    p.autor = "Ben Daglish";
+    let de = lleva(ref d, 2);
+    let mut i = de;
+    while i < de + 160 and p.canciones == 1 {
+        if w(ref d, i) == 53312 and w(ref d, i + 2) == 53312 and w(ref d, i + 4) == 53312 and w(ref d, i + 6) == 16890 {
+            let t = lleva(ref d, i + 8);
+            p.canciones = filas(ref d, t, 8, 0, 2, t);
+            i = de + 160;
+        }
+        i += 2;
+    }
+    Some(p)
+}
+
+fn maniacs(d: ref List[U8]) -> Option[Puertas] {
+    if w(ref d, 0) != 20218 or w(ref d, 4) != 20218 or w(ref d, 8) != 20218 or w(ref d, lleva(ref d, 10)) != 19450 { return None; }
+    let mut p = vacias("Maniacs of Noise", 8, 4);
+    p.autor = "Maniacs of Noise";
+    p.prepara = Some(0);
+    p.base = 1;
+    let de = lleva(ref d, 10);
+    match busca(ref d, de, 48, 45101) {
+        Some(i) => { let q: U64 = lleva(ref d, de + 2) + w(ref d, i + 2); p.canciones = bytes.u8(ref d, q); },
+        None => {},
+    }
+    if p.canciones == 0 or p.canciones > 64 { p.canciones = 1; }
+    Some(p)
+}
+
+fn cooksey(d: ref List[U8]) -> Option[Puertas] {
+    if w(ref d, 0) != 53312 or w(ref d, 2) != 53312 or w(ref d, 4) != 20219 { return None; }
+    let nuevo = w(ref d, 6) == 6;
+    let mut p = vacias("Mark Cooksey", 0, 0);
+    p.autor = "Mark Cooksey";
+    if nuevo { p.prepara = Some(0); p.con = 4294967295; }
+    p.base = 1;
+    p.paso = 65536;
+    // Las canciones y los efectos van en dos tablas seguidas, con 16 bytes por cada uno.
+    let a = lleva(ref d, if nuevo { 18 } else { 14 });
+    let b = lleva(ref d, if nuevo { 22 } else { 18 });
+    match busca(ref d, a, 24, 17402) {
+        Some(i) => { match busca(ref d, b, 24, 17402) {
+            Some(j) => { let x = lleva(ref d, i + 2); let y = lleva(ref d, j + 2); if y > x and y - x < 1024 { p.canciones = (y - x) / 16; } },
+            None => {},
+        } },
+        None => {},
+    }
+    if p.canciones == 0 { p.canciones = 1; }
+    Some(p)
+}
+
+/// El título y el autor de los que llevan una ficha: sus sitios son los números `i` e `i + 1` de la lista.
+fn rotula(p: mut Puertas, d: ref List[U8], i: U64) effects { alloc } {
+    let t = bytes.texto(ref d, 32 + l(ref d, 12 + i * 4), 60);
+    p.titulo = t.trim().copy();
+    let a = bytes.texto(ref d, 32 + l(ref d, 16 + i * 4), 60);
+    p.autor = a.trim().copy();
+}
+
+/// Los que alguien preparó con una ficha delante: MOVEQ #-1,D0, RTS, ocho letras y una lista de sitios.
+fn con_ficha(d: ref List[U8]) -> Option[Puertas] effects { alloc } {
+    if not con_cabecera(ref d) or l(ref d, 0) != 1895779957 { return None; }
+    if bytes.pone(ref d, 36, ref "S.PHIPPS") {
+        let mut p = vacias("Core Design", l(ref d, 20), l(ref d, 12));
+        p.aviso = Some(l(ref d, 16));
+        rotula(mut p, ref d, 7);
+        // La lista mezcla canciones y efectos: las canciones van delante y empiezan por cero.
+        match busca(ref d, l(ref d, 20), 32, 16889) {
+            Some(i) => {
+                let t: U64 = l(ref d, i + 2);
+                let mut n: U64 = 0;
+                while n < 64 and n < l(ref d, 28) and w(ref d, t + n * 8) == 0 { n += 1; }
+                p.canciones = if n == 0 { 1 } else { n };
+            },
+            None => {},
+        }
+        return Some(p);
+    }
+    if bytes.pone(ref d, 36, ref "FREDGRAY") {
+        let mut p = vacias("Fred Gray", l(ref d, 16), l(ref d, 12));
+        rotula(mut p, ref d, 3);
+        p.canciones = l(ref d, 20);
+        if p.canciones == 0 or p.canciones > 64 { p.canciones = 1; }
+        return Some(p);
+    }
+    if bytes.pone(ref d, 36, ref "UNCLEART") {
+        let mut p = vacias("Dave Lowe", l(ref d, 12), l(ref d, 16));
+        rotula(mut p, ref d, 9);
+        p.numero = Some(l(ref d, 24));
+        // Unos pocos traen aparte lo que coloca los instrumentos.
+        if l(ref d, 40) > 0 { p.prepara = Some(l(ref d, 40)); }
+        // Cada canción son cuatro sitios del programa: la tabla acaba en la primera fila que no los tiene.
+        let t: U64 = l(ref d, 44);
+        let mut n: U64 = 0;
+        let mut vale = true;
+        while vale and n < 64 {
+            for k in 0..4 { let x: U64 = l(ref d, t + n * 16 + k * 4); if x <= t or x >= d.len() or x & 1 == 1 { vale = false; } }
+            if vale { n += 1; }
+        }
+        p.canciones = if n == 0 { 1 } else { n };
+        return Some(p);
+    }
+    if bytes.pone(ref d, 40, ref "RON_KLAREN_SOUNDMODULE") {
+        // Tras los saltos van las canciones: MOVE #n,D0 y un salto, ocho bytes cada una.
+        let mut i: U64 = 32;
+        while i < 256 and l(ref d, i) != 809238529 { i += 2; }
+        if i >= 256 { return None; }
+        let mut p = vacias("Ron Klaren", i, 0);
+        p.autor = "Ron Klaren";
+        // Lo que pone el reloj en marcha empieza parando los avisos y mandando callar al CIA.
+        let mut r: U64 = 32;
+        while r < 4096 and (l(ref d, r) != 872169472 or l(ref d, r + 8) != 335282176 or l(ref d, r + 12) != 12574208) { r += 2; }
+        if r >= 4096 { return None; }
+        p.prepara = Some((r - 4) & 65535);
+        p.lejos = 8;
+        p.toca = None;
+        // Los hay retocados para que los llame otro: lo que atendía al reloj acaba como una llamada cualquiera.
+        let mut avisa = false;
+        for k in 16..d.len() / 2 { if bytes.u16b(ref d, k * 2) == 20083 { avisa = true; } }
+        if not avisa and w(ref d, r - 4) == 24832 and l(ref d, r + 64) == 120 {
+            let antes: U32 = lleva(ref d, r - 2) & 65535;
+            p.prepara = Some(antes);
+            p.toca = Some(l(ref d, r + 60) & 65535);
+            p.pasos = (w(ref d, r + 26) & 255) << 8 | w(ref d, r + 18) & 255;
+        }
+        let mut n: U64 = 0;
+        while n < 64 and w(ref d, i + n * 8) == 12348 and w(ref d, i + n * 8 + 4) == 24576 { n += 1; }
+        p.canciones = n;
+        return Some(p);
+    }
+    None
+}
+
+/// ¿Cabe el programa en esa dirección? Justo antes de los 256 KB está lo que necesita esta máquina.
+fn cabe(d: ref List[U8], en: U32) -> Bool { en <= 786432 and (en >= sitio() or d.len() + en <= 257024) }
+
+/// Adónde salta un `bra` corto o largo.
+fn salto(d: ref List[U8], i: U64) -> U64 {
+    let x: U64 = w(ref d, i) & 255;
+    if x == 0 { lleva(ref d, i + 2) } else { i + 2 + x }
+}
+
+/// Jochen Hippel. Las canciones van en un trozo aparte que empieza por TFMX, y allí dice cuántas hay.
+fn hippel(d: ref List[U8]) -> Option[Puertas] {
+    if w(ref d, 0) >> 8 != 96 { return None; }
+    let toca: U64 = if w(ref d, 0) & 255 == 0 { 4 } else { 2 };
+    if w(ref d, toca) >> 8 != 96 or salto(ref d, toca) > 1024 or w(ref d, 0) & 128 > 0 or w(ref d, toca) & 128 > 0 { return None; }
+    let mut i = salto(ref d, toca);
+    while i < 16384 and l(ref d, i) != 1413893464 { i += 2; }
+    if i >= 16384 or w(ref d, i + 12) != 64 { return None; }
+    let mut p = vacias("Jochen Hippel", 0, toca);
+    p.autor = "Jochen Hippel";
+    p.base = 1;
+    p.canciones = w(ref d, i + 16);
+    // "¿Ya está preparado?"
+    for k in 32..80 {
+        if w(ref d, k * 2) == 16890 and w(ref d, k * 2 + 4) == 19024 { let q: U32 = lleva(ref d, k * 2 + 2) & 1048575; p.limpia = Some(q + 1); }
+    }
+    if p.canciones == 0 or p.canciones > 64 { p.canciones = 1; }
+    Some(p)
+}
+
+/// Wally Beben. Su programa solo vale en una dirección, y mira un octeto, que va en el 18, para saber qué canción se quiere:
+/// de ahí se saca la dirección.
+fn beben(d: ref List[U8]) -> Option[Puertas] {
+    if w(ref d, 0) != 24576 or l(ref d, 4) != 1223163902 or w(ref d, 8) != 24832 or l(ref d, 12) != 1289715711 { return None; }
+    let mut p = vacias("Wally Beben", 0, 4);
+    p.autor = "Wally Beben";
+    match busca(ref d, 20, 40, 4153) {
+        Some(i) => { let donde = l(ref d, i + 2); if donde < 18 { return None; } p.en = donde - 18; },
+        None => { return None; },
+    }
+    if not cabe(ref d, p.en) { return None; }
+    p.numero = Some(18);
+    p.corto = true;
+    match busca(ref d, 24, 96, 8764) { Some(i) => { if w(ref d, i + 6) == 45568 { p.canciones = w(ref d, i + 4); } }, None => {}, }
+    if p.canciones == 0 or p.canciones > 64 { p.canciones = 1; }
+    Some(p)
+}
+
+/// Jonathan Dunn y los demás de Special FX y Ocean. También va en una dirección fija.
+fn special_fx(d: ref List[U8]) -> Option[Puertas] {
+    for i in 0..4 { if w(ref d, i * 4) != 24576 or w(ref d, i * 4 + 2) > 4096 { return None; } }
+    let largo = w(ref d, 16) == 24576;
+    let calla = lleva(ref d, 6);
+    if l(ref d, calla) != (if largo { 1223131328 } else { 1223131616 }) { return None; }
+    let mut p = vacias("Special FX", if largo { 16 } else { 8 }, if largo { 24 } else { 12 });
+    p.autor = "Jonathan Dunn";
+    p.prepara = Some(0);
+    p.base = 1;
+    let de = lleva(ref d, if largo { 18 } else { 10 });
+    // La primera dirección que nombra dice dónde vive: está entre los primeros octetos del programa.
+    let primera = if largo { l(ref d, calla + 8) } else { l(ref d, de + 10) };
+    p.en = if w(ref d, 2) == 382 { primera -% 34 } else { primera & 4294967040 };
+    for i in 0..24 {
+        let x = w(ref d, de + i * 2);
+        if p.canciones == 1 and (x == 3136 or x == 45180) { p.canciones = w(ref d, de + i * 2 + 2); }
+    }
+    if p.canciones == 0 or p.canciones > 128 { p.canciones = 1; }
+    if not cabe(ref d, p.en) { return None; }
+    Some(p)
+}
+
+fn barrett(d: ref List[U8]) -> Option[Puertas] {
+    for i in 0..4 { if w(ref d, i * 4) != 24576 { return None; } }
+    let toca = lleva(ref d, 10);
+    if w(ref d, lleva(ref d, 6)) != 18938 or w(ref d, toca) != 18938 { return None; }
+    let mut p = vacias("Steve Barrett", 4, 8);
+    p.autor = "Steve Barrett";
+    p.prepara = Some(0);
+    p.base = 1;
+    for i in 0..32 { if w(ref d, toca + i * 2) >> 8 == 114 and w(ref d, toca + i * 2 + 2) == 45568 { p.canciones = w(ref d, toca + i * 2) & 127; } }
+    if p.canciones == 0 { p.canciones = 1; }
+    Some(p)
+}
+
+/// The Mark II: una sola puerta, que prepara si se le da un número negativo y toca si se le da cero.
+fn mark(d: ref List[U8]) -> Option[Puertas] {
+    if l(ref d, 0) != 1223098608 or w(ref d, 4) != 16890 { return None; }
+    // Hay una versión más vieja que se toca de otra manera.
+    if w(ref d, 16) == 3072 { return None; }
+    let mut p = vacias("The Mark II", 0, 0);
+    p.base = 255;
+    Some(p)
+}
+
+/// Delta Music 2. No es de un juego, sino un programa de hacer música, pero guardaba cada canción con el que la toca, siempre el
+/// mismo: se entra derecho a sus dos rutinas, que la de fuera a veces falta.
+fn delta(d: ref List[U8]) -> Option[Puertas] {
+    if w(ref d, 4) != 18944 or l(ref d, 6) != 1728054196 or l(ref d, 956) != 1223163902 or l(ref d, 3014) != 776359500 { return None; }
+    Some(vacias("Delta Music 2", 508, 956))
+}
+
+/// Fred, de Frederic Hahn y Julien Clermonte: cuatro saltos, y el primero empieza mirando cuántas canciones hay.
+fn fred(d: ref List[U8]) -> Option[Puertas] {
+    for i in 0..4 { if w(ref d, i * 4) != 20218 { return None; } }
+    let mut a = lleva(ref d, 2);
+    // Alguno borra antes un octeto de la memoria.
+    if l(ref d, a) == 1110966273 { a += 4; }
+    if w(ref d, a) != 4666 or w(ref d, a + 4) != 45057 { return None; }
+    let mut p = vacias("Fred", 0, 4);
+    p.canciones = bytes.u8(ref d, inicio(ref d) + lleva(ref d, a + 2));
+    p.canciones = if p.canciones < 64 { p.canciones + 1 } else { 1 };
+    Some(p)
+}
+
+/// Music Assembler, el del C64 llevado al Amiga: tres saltos y lo que toca, con sitio para diez canciones.
+fn ensamblador(d: ref List[U8]) -> Option[Puertas] {
+    for i in 0..3 { if w(ref d, i * 4) != 24576 { return None; } }
+    if l(ref d, 12) != 1223114750 or w(ref d, 16) != 19962 { return None; }
+    let mut p = vacias("Music Assembler", 0, 12);
+    p.canciones = 10;
+    Some(p)
+}
+
+/// Activision Pro, el de Martin Walker. La canción se dice en D1.
+fn activision(d: ref List[U8]) -> Option[Puertas] {
+    let mut a: U64 = 0;
+    let mut dicho = false;
+    if w(ref d, 0) == 24576 and w(ref d, 20) == 24576 and w(ref d, 24) == 24576 and l(ref d, lleva(ref d, 26)) == 1223163134 {
+        // En los últimos se apunta el número, y lo empieza quien toca.
+        dicho = true;
+        a = lleva(ref d, 26);
+    } else {
+        while a < 1024 and (l(ref d, a) != 1223163134 or l(ref d, a + 4) != 3913379840) { a += 2; }
+        if a >= 1024 { return None; }
+    }
+    let mut t: U64 = 0;
+    for i in 0..32 { if t == 0 and w(ref d, a + i * 2) == 16890 { t = lleva(ref d, a + i * 2 + 2); } }
+    let mut toca = a + 8;
+    while toca < a + 400 and (w(ref d, toca) != 20085 or l(ref d, toca + 2) != 1223163134) { toca += 2; }
+    if t == 0 or not dicho and toca >= a + 400 { return None; }
+    let mut p = vacias("Activision Pro", if dicho { 20 } else { a }, if dicho { 24 } else { toca + 2 });
+    p.autor = "Martin Walker";
+    p.en_d1 = true;
+    // Las canciones van delante de las listas, con 16 bytes por cada una.
+    let mut i = a;
+    while i < a + 2048 {
+        if w(ref d, i) == 31232 and w(ref d, i + 6) == 18938 {
+            let b = lleva(ref d, i + 8);
+            if b > t and b - t <= 1024 { p.canciones = (b - t) / 16; i = a + 2048; }
+        }
+        i += 2;
+    }
+    Some(p)
+}
+
+/// SidMon, el primero. Cada canción se guardaba con su programa: una rutina prepara, otra se instala en la interrupción de la
+/// pantalla, otra se quita y la cuarta toca, una detrás de otra. A veces llevan delante un trozo que las usa.
+fn sidmon(d: ref List[U8]) -> Option[Puertas] {
+    let mut a: U64 = 0;
+    while a < 128 and (w(ref d, a) != 16890 or l(ref d, a + 4) != 3521707988 or w(ref d, a + 8) != 17402) { a += 2; }
+    if a >= 128 { return None; }
+    // Dónde empieza cada rutina: detrás de cada RTS.
+    let mut tras: Array[U64, 3] = [0, 0, 0];
+    let mut n: U64 = 0;
+    let mut i = a;
+    while n < 3 and i < a + 512 {
+        i += 2;
+        if w(ref d, i) == 20085 { tras[n] = i + 2; n += 1; }
+    }
+    if n < 1 { return None; }
+    if w(ref d, tras[0]) == 18663 { return Some(vacias("SidMon", a, tras[0])); }
+    if n < 3 or w(ref d, tras[2]) != 18663 { return None; }
+    let mut p = vacias("SidMon", tras[0], tras[2]);
+    p.prepara = Some(a & 65535);
+    // La que se instala mira si ya lo está, y eso puede haber quedado escrito en el fichero.
+    let marca: U32 = lleva(ref d, tras[0] + 2) & 1048575;
+    p.limpia = Some(marca + 3);
+    p.cede = true;
+    Some(p)
+}
+
+/// Sound Master, el de Rackney's Island y Future Shock: tres saltos, y lo que prepara acaba tocando el filtro de agudos.
+fn sound_master(d: ref List[U8]) -> Option[Puertas] {
+    for i in 0..3 { if w(ref d, i * 4) != 24576 or w(ref d, i * 4 + 2) == 0 or w(ref d, i * 4 + 2) > 4096 { return None; } }
+    let a = lleva(ref d, 2);
+    match busca(ref d, a, 30, 18426) {
+        None => { return None; },
+        Some(x) => { match busca(ref d, x, 1024, 20085) {
+            None => { return None; },
+            Some(r) => { if l(ref d, if l(ref d, r - 6) == 394002432 { r - 10 } else { r - 4 }) != 12574721 { return None; } },
+        } },
+    }
+    let mut p = vacias("Sound Master", 0, lleva(ref d, 6));
+    if w(ref d, a + 6) == 5952 or w(ref d, a + 4) == 5952 {
+        // Aquí no se dice qué canción, sino que se enciendan la música y los efectos.
+        p.base = 31;
+    } else if w(ref d, a) == 15360 {
+        // Las canciones van en una lista, de tres octetos cada una, que acaba en 0, 0, 1.
+        match busca(ref d, a, 30, 18426) {
+            Some(x) => { match busca(ref d, x, 256, 30208) {
+                Some(j) => {
+                    let mut t: U64 = inicio(ref d) + lleva(ref d, x + 2) + w(ref d, j - 2) + 3;
+                    while p.canciones < 8 and (bytes.u16(ref d, t) != 0 or bytes.u8(ref d, t + 2) != 1) { p.canciones += 1; t += 3; }
+                },
+                None => {},
+            } },
+            None => {},
+        }
+    } else if w(ref d, a + 40) == 18944 { p.canciones = 2; }
+    Some(p)
+}
+
+/// Por dónde se entra, si se conoce el programa.
+pub fn puertas(d: ref List[U8]) -> Option[Puertas] effects { alloc } {
+    if d.len() < 512 or d.len() > 1048576 { return None; }
+    let mut p = con_ficha(ref d);
+    if p.is_none() { p = rob_hubbard(ref d); }
+    if p.is_none() { p = whittaker(ref d); }
+    if p.is_none() { p = daglish(ref d); }
+    if p.is_none() { p = maniacs(ref d); }
+    if p.is_none() { p = cooksey(ref d); }
+    if p.is_none() { p = hippel(ref d); }
+    if p.is_none() { p = beben(ref d); }
+    if p.is_none() { p = special_fx(ref d); }
+    if p.is_none() { p = barrett(ref d); }
+    if p.is_none() { p = mark(ref d); }
+    if p.is_none() { p = delta(ref d); }
+    if p.is_none() { p = sidmon(ref d); }
+    if p.is_none() { p = fred(ref d); }
+    if p.is_none() { p = ensamblador(ref d); }
+    if p.is_none() { p = activision(ref d); }
+    if p.is_none() { p = sound_master(ref d); }
+    p
+}
+
+/// ¿Es uno de estos?
+pub fn es(d: ref List[U8]) -> Bool effects { alloc } { puertas(ref d).is_some() }
+
+/// Copia el programa a la memoria y ajusta las direcciones que lleve escritas.
+fn carga(b: mut St, d: ref List[U8], en: U32) {
+    let de = inicio(ref d);
+    let n: U64 = if de > 0 { bytes.u32b(ref d, 28) * 4 } else { d.len() };
+    let a: U64 = en;
+    for i in 0..n { if a + i < b.ram.len() { b.ram[a + i] = bytes.u8(ref d, de + i); } }
+    if de == 0 { return (); }
+    let mut p = de + n;
+    if bytes.u32b(ref d, p) != 1004 { return (); }
+    p += 4;
+    let mut cuantas: U32 = bytes.u32b(ref d, p);
+    while cuantas > 0 and p < d.len() {
+        p += 8;
+        while cuantas > 0 and p < d.len() {
+            let q = bytes.u32b(ref d, p);
+            if q < 1048576 { let x = m68000.mira4(ref b, sitio() + q); m68000.pon4(mut b, sitio() + q, x +% sitio()); }
+            p += 4;
+            cuantas -= 1;
+        }
+        cuantas = bytes.u32b(ref d, p);
+    }
+}
+
+/// Llama a una rutina: al volver, el procesador queda ocioso.
+fn llama(m: mut Maquina, donde: U32) {
+    m68000.pon_estado(mut m.cpu, if m.so.len() > 0 { 8192 } else { 8960 });
+    if m.so.len() > 0 { m.cpu.r[13] = amigaos.mesa(); }
+    // Por encima quedan unos ceros, para quien busque allí lo que se le pide.
+    m.cpu.r[15] = m.pila;
+    m68000.pon4(mut m.bus, m.cpu.r[15], vuelta());
+    m.cpu.pc = donde;
+    m.cpu.quieto = false;
+    m.ocioso = false;
+}
+
+/// Llama a una rutina y espera a que vuelva, como mucho unos segundos.
+pub fn espera(m: mut Maquina, donde: U32, d0: U32) effects { alloc } requires m.bus.amiga.len() > 0 "es un Amiga" { espera_con(mut m, donde, d0, 0); }
+
+fn espera_con(m: mut Maquina, donde: U32, d0: U32, d1: U32) effects { alloc } requires m.bus.amiga.len() > 0 "es un Amiga" {
+    for i in 0..m.so.len() { amigaos.cambia(mut m.cpu, mut m.so[i], 0); }
+    m.apurada = true;
+    m.cpu.r[0] = d0;
+    m.cpu.r[1] = d1;
+    m.cpu.r[14] = 14675968;
+    llama(mut m, donde);
+    let tope = m.bus.t + 40000000;
+    while not m.ocioso and m.bus.t < tope {
+        let hasta = m.bus.t + 5000;
+        corre(mut m, hasta);
+        m.bus.n = 0;
+    }
+    m.apurada = false;
+}
+
+/// Una máquina sin programa, con todo lo que puede llamar puesto a no hacer nada.
+pub fn vacia(salida: U32) -> Maquina effects { alloc } requires salida > 0 "instantes por segundo" {
+    let mut b = bus_st.nuevo_amiga(salida);
+    // Hay músicas que dejan una voz dando vueltas por el principio de la memoria: que lo de ahí apenas suene.
+    for v in 2..64 { let q: U32 = v * 4; m68000.pon4(mut b, q, nada()); }
+    m68000.pon4(mut b, vuelta(), 1625161216);
+    m68000.pon4(mut b, nada(), 1316179569);
+    m68000.pon4(mut b, vuelve(), 1316310645);
+    // Las llamadas al sistema no hacen nada: todas las que hay antes de 3000 vuelven con un cero.
+    m68000.pon4(mut b, 4, 12288);
+    for i in 0..680 { let q: U32 = 12288 - (i + 1) * 6; m68000.pon4(mut b, q, 1879068277); }
+    let mut m = Maquina { cpu: m68000.nuevo(), bus: b, toca: 0, proxima: 0.0, cada: amiga.reloj() / 50.0, hasta: 0.0, ocioso: false, so: [], apurada: false, pila: 262144 - 64 };
+    m.cpu.sistema = false;
+    m
+}
+
+/// Prepara una canción.
+pub fn monta(d: ref List[U8], p: ref Puertas, cual: U64, salida: U32) -> Maquina effects { alloc } requires salida > 0 "instantes por segundo" {
+    let mut m = vacia(salida);
+    carga(mut m.bus, ref d, p.en);
+    match p.aviso {
+        Some(a) => m68000.pon4(mut m.bus, 112, p.en + a),
+        None => {},
+    }
+    if p.cede { m68000.pon4(mut m.bus, 108, vuelve()); }
+    match p.limpia { Some(a) => bus_st.pon(mut m.bus, p.en + a, 0), None => {}, }
+    if m.bus.amiga.len() == 0 { return m; }
+    match p.prepara { Some(a) => espera(mut m, p.en + a, p.con), None => {}, }
+    if p.pasos > 0 { m.cada = p.pasos.to_f64() * 10.0; }
+    let k: U32 = cual & 255;
+    match p.numero { Some(a) => { if p.corto { bus_st.pon(mut m.bus, p.en + a, k + 1); } else { m68000.pon2(mut m.bus, p.en + a, k + 1); } }, None => {}, }
+    // Los que avisan por su cuenta lo piden; los demás esperan que alguien lo haya pedido por ellos.
+    if p.aviso.is_some() { bus_st.pon_amiga(mut m.bus, 14676122, 51072); }
+    // Alguno quiere saber dónde está él mismo.
+    m.cpu.r[8] = p.en;
+    espera_con(mut m, p.en + p.empieza + p.lejos * k, p.base + p.paso * k, if p.en_d1 { k } else { 0 });
+    match p.toca { Some(a) => { m.toca = p.en + a; m.proxima = m.bus.t.to_f64() + 1.0; }, None => {}, }
+    m
+}
+
+/// Prepara un programa suelto, de los que van en los SC68.
+pub fn monta_suelto(x: ref List[U8], e: ref Encargo, salida: U32) -> Maquina effects { alloc } requires salida > 0 "instantes por segundo" requires e.veces > 0.0 "veces por segundo" {
+    let mut m = vacia(salida);
+    let sitio: U64 = e.sitio;
+    for i in 0..x.len() { if sitio + i < m.bus.ram.len() { m.bus.ram[sitio + i] = x[i]; } }
+    m.pila = 2097088;
+    m.cada = amiga.reloj() / e.veces;
+    if m.bus.amiga.len() == 0 { return m; }
+    if e.modo == 1 { m.cpu.r[8] = e.sitio; espera_con(mut m, e.sitio, 1, 0); }
+    m.cpu.r[2] = x.len();
+    m.cpu.r[8] = e.sitio;
+    let k = if e.modo == 2 and e.pista > 0 { e.pista - 1 } else { e.pista };
+    espera_con(mut m, if e.modo == 1 { e.sitio + 8 } else { e.sitio }, k, 0);
+    m.toca = e.sitio + e.toca;
+    m.proxima = m.bus.t.to_f64() + 1.0;
+    m
+}
+
+/// ¿Hay algo que no sea silencio en ese trozo? Hay ficheros a los que les faltan los instrumentos.
+fn hay_onda(b: ref St, de: U64, largo: U64) -> Bool {
+    let mut i = de;
+    while i < de + largo and i < b.ram.len() { if b.ram[i] != 0 { return true; } i += 1; }
+    false
+}
+
+/// Las canciones que se oyen: las tablas traen también silencios, que servían para callar la música.
+pub fn suenan(d: ref List[U8], p: ref Puertas) -> List[U64] effects { alloc } {
+    let mut valen: List[U64] = [];
+    for k in 0..p.canciones {
+        let mut m = monta(ref d, ref p, k, 8000);
+        if se_oye(mut m) { valen.push(k); }
+    }
+    valen
+}
+
+/// ¿Se oye algo en los primeros segundos?
+pub fn se_oye(m: mut Maquina) -> Bool effects { alloc } {
+    let mut oida = false;
+    let mut i: U64 = 0;
+    while i < 200 and not oida and m.bus.amiga.len() > 0 {
+        let _h = sigue(mut m);
+        for v in m.bus.amiga[0].voces { if v.suena and v.volumen > 0 and (hay_onda(ref m.bus, v.desde, v.largo) or hay_onda(ref m.bus, v.luego, v.luego_largo)) { oida = true; } }
+        i += 1;
+    }
+    oida
+}
+
+/// Elige qué tarea corre: la que llama a la música manda, y las demás aprovechan cuando no tiene nada que hacer.
+fn turnos(m: mut Maquina, t: F64) {
+    if m.so.len() == 0 { return (); }
+    if m.so[0].tareas.len() < 2 { return (); }
+    if m.so[0].actual == 0 {
+        if m.ocioso { let k = amigaos.lista(ref m.so[0], ref m.bus, 1); amigaos.cambia(mut m.cpu, mut m.so[0], k); }
+    } else {
+        if m.proxima > 0.0 and t >= m.proxima and m.so[0].tareas[0].cpu.pc == vuelta() { amigaos.cambia(mut m.cpu, mut m.so[0], 0); }
+    }
+    m.ocioso = m.cpu.pc == vuelta();
+}
+
+/// Corre hasta el ciclo `hasta`.
+fn corre(m: mut Maquina, hasta: U64) effects { alloc } requires m.bus.amiga.len() > 0 "es un Amiga" {
+    let mut mirar: U64 = 0;
+    while m.bus.t < hasta {
+        let t = m.bus.t.to_f64();
+        // De vez en cuando se mira si alguna voz ha cogido otro trozo.
+        if m.bus.t >= mirar {
+            bus_st.suena(mut m.bus);
+            mirar = m.bus.t + 400;
+            amiga.relojes(mut m.bus.amiga[0], t);
+            for i in 0..m.so.len() { if m.so[i].sonido.colas.len() == 4 { amigasonido.mira(mut m.so[i].sonido, mut m.bus); } }
+        }
+        m.ocioso = m.cpu.pc == vuelta();
+        if m.so.len() > 0 and not m.apurada and m.cpu.tapa == 0 { turnos(mut m, t); }
+        if m.proxima > 0.0 and t >= m.proxima and m.ocioso {
+            m.proxima += m.cada;
+            if m.proxima < t { m.proxima = t + m.cada; }
+            // Hay quien espera que la dirección de los chips esté puesta.
+            m.cpu.r[14] = 14675968;
+            m.cpu.r[0] = 0;
+            let a = m.toca;
+            llama(mut m, a);
+        }
+        let nivel = amiga.atiende(mut m.bus.amiga[0], m.cpu.tapa);
+        // El reloj de DeliTracker lo cambia la música cuando quiere.
+        if m.so.len() > 0 and m.toca > 0 {
+            let x = m68000.mira4(ref m.bus, amigaos.mesa() + 54) >> 16;
+            m.cada = if x < 512 { amiga.reloj() / 50.0 } else { x.to_f64() * 10.0 };
+        }
+        if nivel > 0 {
+            let vector = 24 + nivel;
+            if m68000.mira4(ref m.bus, vector * 4) == nada() {
+                // Nadie lo atiende: se quita.
+                amiga.calla(mut m.bus.amiga[0], nivel);
+            } else { let _a = m68000.interrumpe(mut m.cpu, mut m.bus, nivel, vector); }
+        }
+        m.ocioso = m.cpu.pc == vuelta();
+        if m.ocioso and m.cpu.tapa > 3 { m.cpu.tapa = 3; }
+        if m.ocioso or m.cpu.quieto {
+            let mut s = hasta;
+            if mirar < s { s = mirar; }
+            if m.ocioso and m.proxima > 0.0 { let q: U64 = m.proxima.to_i64() + 1; if q < s { s = q; } }
+            m.bus.t = if s > m.bus.t { s } else { m.bus.t + 4 };
+        } else {
+            let mut suya = false;
+            if m.so.len() > 0 { if amigaos.es_suya(m.cpu.pc) and m.so[0].sonido.colas.len() == 4 { suya = amigaos.atrapa(mut m.cpu, mut m.bus, mut m.so[0]); } }
+            if not suya { m68000.paso(mut m.cpu, mut m.bus); }
+        }
+    }
+    bus_st.suena(mut m.bus);
+}
+
+/// Los instantes por segundo que da.
+pub fn salida(m: ref Maquina) -> F64 { amiga.reloj() / (m.bus.dura * 4.0) }
+
+/// Suma `n` instantes de sonido a `sale`.
+pub fn rellena(m: mut Maquina, sale: mut List[F32], n: U64) effects { alloc } requires sale.len() >= n * 2 "cada instante lleva dos números" requires m.bus.amiga.len() > 0 "es un Amiga" {
+    let mut hecho: U64 = 0;
+    while hecho < n {
+        let quiero = if n - hecho > 1024 { 1024 } else { n - hecho };
+        while m.bus.n < quiero * 4 {
+            let faltan = (quiero * 4 - m.bus.n).to_f64() * m.bus.dura;
+            let hasta: U64 = m.bus.t + faltan.to_i64() + 1;
+            corre(mut m, hasta);
+        }
+        for i in 0..quiero {
+            for k in 0..4 {
+                sale[(hecho + i) * 2] += m.bus.sale[(i * 4 + k) * 2] * 0.25;
+                sale[(hecho + i) * 2 + 1] += m.bus.sale[(i * 4 + k) * 2 + 1] * 0.25;
+            }
+        }
+        let sobra = m.bus.n - quiero * 4;
+        for i in 0..sobra * 2 { m.bus.sale[i] = m.bus.sale[quiero * 8 + i]; }
+        m.bus.n = sobra;
+        hecho += quiero;
+    }
+}
+
+/// Sigue el programa sin sonido durante un cincuentavo de segundo, y da una huella de lo que suena.
+pub fn sigue(m: mut Maquina) -> U64 effects { alloc } requires m.bus.amiga.len() > 0 "es un Amiga" {
+    m.bus.sordo = true;
+    m.bus.n = 0;
+    if m.hasta == 0.0 { m.hasta = m.bus.t.to_f64(); }
+    m.hasta += m.cada;
+    if m.proxima > 0.0 { m.hasta = m.proxima; }
+    let mut meta: U64 = m.hasta.to_i64();
+    if meta <= m.bus.t { meta = m.bus.t + m.cada.to_i64(); }
+    corre(mut m, meta);
+    let mut h = resumen.vacia();
+    for v in m.bus.amiga[0].voces {
+        let p: U64 = if v.suena { v.periodo } else { 0 };
+        let f: U64 = if v.suena { v.volumen } else { 0 };
+        h = resumen.suma(h, p << 8 | f);
+        h = resumen.suma(h, if v.suena { v.luego } else { 0 });
+    }
+    h
+}
+
+/// La huella más basta: solo las notas, sin sus temblores ni su volumen.
+pub fn gruesas(m: ref Maquina) -> U64 requires m.bus.amiga.len() > 0 "es un Amiga" {
+    let mut h = resumen.vacia();
+    for v in m.bus.amiga[0].voces { let p: U64 = if v.suena and v.volumen > 0 { v.periodo } else { 0 }; h = resumen.suma(h, resumen.gruesa(p)); }
+    h
+}
+
+/// Los segundos que lleva.
+pub fn va_por(m: ref Maquina) -> F64 { m.bus.t.to_f64() / amiga.reloj() }
+
+/// ¿Ha dicho la música que se ha acabado?
+pub fn acabada(m: ref Maquina) -> Bool { if m.so.len() > 0 { m.so[0].acabada } else { false } }

@@ -1,0 +1,176 @@
+module medios.maquinas.amiga level 1
+
+use medios.maquinas.paula
+use medios.maquinas.paula.{Voz}
+
+// Los chips de un Amiga que tocan la música, vistos como los ve un programa: los registros de sonido de Paula, sus avisos y
+// los relojes de los dos CIA. La memoria la pone el bus.
+
+pub type Amiga {
+    voces: List[Voz],
+    /// Dónde empieza el trozo de cada voz y cuántas palabras tiene, según lo escrito.
+    lc: Array[U32, 4],
+    len: Array[U32, 4],
+    /// Las vueltas que se le habían visto a cada voz.
+    vistas: Array[U64, 4],
+    dma: U32,
+    /// Qué avisos interrumpen y cuáles esperan.
+    deja: U32,
+    avisa: U32,
+    /// Los relojes A y B del segundo CIA y, detrás, los del primero: su cuenta, su mando y el ciclo en el que llegan a cero
+    /// (0, parados).
+    cuenta: Array[U32, 4],
+    mando: Array[U32, 4],
+    fin: Array[F64, 4],
+    /// Los relojes que pueden avisar y los que han avisado, de cada uno de los dos.
+    deja_cia: Array[U32, 2],
+    avisa_cia: Array[U32, 2],
+    /// El ciclo en el que empieza la próxima pantalla.
+    pantalla: F64,
+    /// El filtro de lo agudo, que va con la luz: encendido.
+    led: Bool,
+}
+
+/// Los ciclos por segundo del procesador.
+pub fn reloj() -> F64 { 7093790.0 }
+
+/// Recién encendido, con el sistema en marcha.
+/// Una voz de la que aún no se ha dicho nada da vueltas por una sola palabra callada. Con el largo a cero serían 128 KB, y lo que
+/// se le mandara después tendría que esperar a que acabara.
+pub fn nuevo() -> Amiga effects { alloc } {
+    let mut voces: List[Voz] = [];
+    for i in 0..4 { let _i = i; voces.push(paula.nueva()); }
+    Amiga {
+        voces: voces, lc: [0, 0, 0, 0], len: [1, 1, 1, 1], vistas: [0, 0, 0, 0], dma: 512, deja: 24576, avisa: 0, cuenta: [65535, 65535, 65535, 65535],
+        mando: [0, 0, 0, 0], fin: [0.0, 0.0, 0.0, 0.0], deja_cia: [0, 0], avisa_cia: [0, 0], pantalla: 0.0, led: false,
+    }
+}
+
+/// Los registros de poner y quitar bits: el bit 15 dice cuál de las dos.
+fn cambia(x: U32, v: U32) -> U32 { if v & 32768 != 0 { x | (v & 32767) } else { x & ~(v & 32767) & 32767 } }
+
+/// Escribe una palabra en el registro `r` de los chips.
+pub fn escribe(a: mut Amiga, r: U32, v: U32) requires a.voces.len() == 4 "hay cuatro voces" {
+    if r == 154 { a.deja = cambia(a.deja, v); return (); }
+    if r == 156 { a.avisa = cambia(a.avisa, v); return (); }
+    if r == 150 {
+        let antes = a.dma;
+        a.dma = cambia(antes, v);
+        for i in 0..4 {
+            let bit: U32 = 1 << i;
+            if antes & bit == 0 and a.dma & bit != 0 {
+                pon_luego(mut a, i);
+                paula.enciende(mut a.voces[i]);
+                // Al arrancar ya ha cogido el trozo: avisa de que se le puede poner el siguiente.
+                a.avisa = a.avisa | 128 << i;
+            }
+            if antes & bit != 0 and a.dma & bit == 0 { paula.apaga(mut a.voces[i]); }
+        }
+        return ();
+    }
+    if r < 160 or r > 223 { return (); }
+    let i: U64 = (r - 160) / 16;
+    let que = r & 14;
+    if que == 0 { a.lc[i] = (a.lc[i] & 65535) | (v & 31) << 16; pon_luego(mut a, i); }
+    if que == 2 { a.lc[i] = (a.lc[i] & 2031616) | (v & 65534); pon_luego(mut a, i); }
+    if que == 4 { a.len[i] = v; pon_luego(mut a, i); }
+    if que == 6 { a.voces[i].periodo = v; }
+    // Un dato puesto a mano, con la voz parada: se lo queda y pide otro enseguida. Hay quien lo usa para esperar.
+    if que == 10 and a.dma & 1 << i == 0 { a.avisa = a.avisa | 128 << i; }
+    if que == 8 { a.voces[i].volumen = if v & 64 != 0 { 64 } else { v & 63 }; }
+}
+
+fn pon_luego(a: mut Amiga, i: U64) requires i < 4 "hay cuatro voces" requires a.voces.len() == 4 "hay cuatro voces" {
+    a.voces[i].luego = a.lc[i];
+    let n: U64 = a.len[i];
+    a.voces[i].luego_largo = if n == 0 { 131072 } else { n * 2 };
+}
+
+/// Apunta los avisos de las voces que han cogido otro trozo.
+pub fn mira(a: mut Amiga) requires a.voces.len() == 4 "hay cuatro voces" {
+    for i in 0..4 {
+        if a.voces[i].vueltas != a.vistas[i] {
+            a.vistas[i] = a.voces[i].vueltas;
+            a.avisa = a.avisa | 128 << i;
+        }
+    }
+}
+
+/// Una palabra de los registros que se pueden leer. `t` son los ciclos que lleva la máquina.
+pub fn lee(a: ref Amiga, r: U32, t: U64) -> U32 {
+    if r == 2 { return a.dma; }
+    if r == 28 { return a.deja; }
+    if r == 30 { return a.avisa; }
+    // Por dónde va la pantalla: hay quien espera a que baje.
+    let linea: U32 = t / 454 % 313;
+    if r == 4 { return linea >> 8; }
+    if r == 6 { return (linea & 255) << 8 | (t % 454 / 2 & 255); }
+    0
+}
+
+/// Los ciclos que tarda en llegar a cero un reloj. Cuenta uno de cada diez.
+fn tarda(a: ref Amiga, k: U64) -> F64 requires k < 4 "hay cuatro relojes" { (if a.cuenta[k] == 0 { 65536 } else { a.cuenta[k] }).to_f64() * 10.0 }
+
+/// Escribe en el registro `r` de un CIA: `cual` es 0 para el segundo y 1 para el primero.
+pub fn escribe_cia(a: mut Amiga, cual: U64, r: U32, v: U32, t: U64) requires cual < 2 "hay dos" {
+    if r >= 4 and r < 8 {
+        let k: U64 = cual * 2 + (r - 4) / 2;
+        a.cuenta[k] = if r & 1 == 0 { (a.cuenta[k] & 65280) | v } else { (a.cuenta[k] & 255) | v << 8 };
+        // Con el reloj parado y de una sola vez, escribir la parte alta lo pone en marcha.
+        if r & 1 == 1 and a.mando[k] & 8 != 0 { a.mando[k] = a.mando[k] | 1; a.fin[k] = t.to_f64() + tarda(ref a, k); }
+    }
+    if r == 0 and cual == 1 { a.led = v & 2 == 0; }
+    if r == 13 { a.deja_cia[cual] = if v & 128 != 0 { a.deja_cia[cual] | (v & 31) } else { a.deja_cia[cual] & ~(v & 31) & 31 }; }
+    if r == 14 or r == 15 {
+        let k: U64 = cual * 2 + r - 14;
+        let andaba = a.mando[k] & 1 != 0;
+        a.mando[k] = v & 239;
+        if v & 1 == 0 { a.fin[k] = 0.0; } else { if not andaba or v & 16 != 0 { a.fin[k] = t.to_f64() + tarda(ref a, k); } }
+    }
+}
+
+/// Lee un registro de un CIA.
+pub fn lee_cia(a: ref Amiga, cual: U64, r: U32, t: U64) -> U32 requires cual < 2 "hay dos" {
+    if r >= 4 and r < 8 {
+        let k: U64 = cual * 2 + (r - 4) / 2;
+        let x: U32 = if a.fin[k] > 0.0 { ((a.fin[k] - t.to_f64()) / 10.0).to_i64() & 65535 } else { a.cuenta[k] };
+        return if r & 1 == 0 { x & 255 } else { x >> 8 };
+    }
+    if r == 0 and cual == 1 and a.led { return 253; }
+    if r == 13 { return a.avisa_cia[cual]; }
+    if r == 14 or r == 15 { return a.mando[cual * 2 + r - 14]; }
+    255
+}
+
+/// Los relojes que han llegado a cero dejan su aviso, y cada pantalla el suyo.
+pub fn relojes(a: mut Amiga, t: F64) {
+    if t >= a.pantalla { a.pantalla += reloj() / 50.0; if a.pantalla < t { a.pantalla = t; } a.avisa = a.avisa | 32; }
+    for k in 0..4 {
+        if a.fin[k] > 0.0 and a.fin[k] <= t {
+            let c = k / 2;
+            let bit: U32 = 1 << k % 2;
+            let linea: U32 = if c == 0 { 8192 } else { 8 };
+            if a.mando[k] & 8 != 0 { a.fin[k] = 0.0; a.mando[k] = a.mando[k] & 254; } else {
+                a.fin[k] += tarda(ref a, k);
+                if a.fin[k] <= t { a.fin[k] = t + tarda(ref a, k); }
+            }
+            // Leer los avisos los borra: si el de antes ya se atendió, no queda.
+            a.avisa_cia[c] = bit | (if a.avisa & linea != 0 { a.avisa_cia[c] & 3 } else { 0 });
+            if a.deja_cia[c] & bit != 0 { a.avisa_cia[c] = a.avisa_cia[c] | 128; a.avisa = a.avisa | linea; }
+        }
+    }
+}
+
+/// El nivel de la interrupción que espera, o 0. Quita el aviso de los relojes, que se borra al leerlo.
+pub fn atiende(a: mut Amiga, tapa: U32) -> U32 {
+    if a.deja & 16384 == 0 { return 0; }
+    let hay = a.deja & a.avisa;
+    if hay & 8192 != 0 and tapa < 6 { a.avisa = a.avisa & ~8192; return 6; }
+    if hay & 1920 != 0 and tapa < 4 { return 4; }
+    if hay & 112 != 0 and tapa < 3 { return 3; }
+    if hay & 8 != 0 and tapa < 2 { a.avisa = a.avisa & ~8; return 2; }
+    0
+}
+
+/// Quita los avisos de un nivel, si nadie los atiende.
+pub fn calla(a: mut Amiga, nivel: U32) { a.avisa = a.avisa & ~(if nivel == 4 { 1920 } else { if nivel == 3 { 112 } else { 0 } }); }

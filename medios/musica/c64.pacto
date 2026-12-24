@@ -1,0 +1,208 @@
+module medios.musica.c64 level 1
+
+use medios.bytes
+use medios.maquinas.bus65
+use medios.maquinas.bus65.{Bus}
+use medios.maquinas.mos6502
+use medios.maquinas.mos6502.{Cpu}
+use medios.maquinas.sid
+use medios.musica.resumen
+
+// Ficheros SID: el programa de música de un juego o una demo de Commodore 64, que corre en su 6510 con su chip.
+
+pub type Maquina {
+    cpu: Cpu,
+    bus: Bus,
+    /// Se le llama a la música cada tanto (PSID) o va sola con sus interrupciones (RSID).
+    toca: U32,
+    con_reloj: Bool,
+    proxima: U64,
+    cuadro: U64,
+    /// El programa ha terminado lo suyo y espera.
+    ocioso: Bool,
+    /// Ha movido la pila a mano: ya no se sabe cuándo termina, así que se le deja correr.
+    suelto: Bool,
+    reloj: F64,
+    /// El tono que tenía cada voz al pulsarse su última nota, y si sigue pulsada.
+    nota: Array[U32, 3],
+    pulsada: Array[U32, 3],
+}
+
+pub type Ficha {
+    titulo: Text,
+    autor: Text,
+    nota: Text,
+    formato: Text,
+    canciones: U64,
+    primera: U64,
+}
+
+/// ¿Es un fichero SID?
+pub fn es(d: ref List[U8]) -> Bool effects { alloc } {
+    if d.len() < 126 { return false; }
+    let f = bytes.texto(ref d, 0, 4);
+    f == "PSID" or f == "RSID"
+}
+
+/// Lo que dice el fichero de sí mismo.
+pub fn ficha(d: ref List[U8]) -> Ficha effects { alloc } {
+    let n: U64 = bytes.u16b(ref d, 14);
+    let p: U64 = bytes.u16b(ref d, 16);
+    Ficha {
+        titulo: bytes.texto(ref d, 22, 32), autor: bytes.texto(ref d, 54, 32), nota: bytes.texto(ref d, 86, 32), formato: bytes.texto(ref d, 0, 4),
+        canciones: if n == 0 { 1 } else { n }, primera: if p > 0 { p - 1 } else { 0 },
+    }
+}
+
+/// Qué bancos de memoria hacen falta para que se vea una dirección.
+fn bancos(a: U32) -> U32 { if a < 40960 { 55 } else { if a < 53248 { 54 } else { if a >= 57344 { 53 } else { 52 } } } }
+
+/// Llama a una rutina: al volver, la pila queda como al principio.
+fn llama(m: mut Maquina, donde: U32) {
+    m.cpu.sp = 255;
+    mos6502.mete(mut m.cpu, mut m.bus, 0);
+    mos6502.mete(mut m.cpu, mut m.bus, 0);
+    m.cpu.pc = donde;
+    m.ocioso = false;
+}
+
+/// Monta la máquina con una de las canciones.
+pub fn monta(d: ref List[U8], cual: U64, salida: U32) -> Maquina effects { alloc } {
+    let version = bytes.u16b(ref d, 4);
+    let datos: U64 = bytes.u16b(ref d, 6);
+    let mut carga: U32 = bytes.u16b(ref d, 8);
+    let mut desde = datos;
+    if carga == 0 { carga = bytes.u16(ref d, datos); desde = datos + 2; }
+    let mut inicio: U32 = bytes.u16b(ref d, 10);
+    if inicio == 0 { inicio = carga; }
+    let marcas = if version > 1 { bytes.u16b(ref d, 118) } else { 0 };
+    let ntsc = (marcas >> 2) & 3 == 2;
+    let reloj = if ntsc { 1022727.0 } else { 985248.0 };
+    let real = bytes.u8(ref d, 0) == 82;
+    let mut b = bus65.nuevo(sid.nuevo((marcas >> 4) & 3 == 2, reloj, salida), ntsc);
+    let mut i: U64 = carga;
+    for k in desde..d.len() { if i < 65536 { b.ram[i] = d[k]; i += 1; } }
+    let velocidades: U64 = bytes.u32b(ref d, 18);
+    let bit: U64 = if cual > 31 { 31 } else { cual };
+    let toca = if real { 0 } else { bytes.u16b(ref d, 12) };
+    // Como lo deja el ordenador al encenderse: el reloj, a 60 veces por segundo, y el volumen subido.
+    bus65.pon(mut b, 53265, 27, 0);
+    bus65.pon(mut b, 53266, 55, 0);
+    let vuelta: U32 = if ntsc { 17095 } else { 16421 };
+    bus65.pon(mut b, 56324, vuelta & 255, 0);
+    bus65.pon(mut b, 56325, vuelta >> 8, 0);
+    if toca == 0 { bus65.pon(mut b, 56333, 129, 0); }
+    bus65.pon(mut b, 56334, 17, 0);
+    bus65.pon(mut b, 54296, 15, 0);
+    b.puerto = if real { 55 } else { bancos(inicio) };
+    let cuadro = b.lineas * b.por_linea;
+    let mut m = Maquina {
+        cpu: mos6502.nueva(), bus: b, toca: toca, con_reloj: (velocidades >> bit) & 1 == 1, proxima: cuadro, cuadro: cuadro, ocioso: false, suelto: false,
+        reloj: reloj, nota: [0, 0, 0], pulsada: [0, 0, 0],
+    };
+    m.cpu.a = cual;
+    m.cpu.tapa = toca != 0;
+    llama(mut m, inicio);
+    m
+}
+
+/// Corre hasta el ciclo `hasta`.
+pub fn corre(m: mut Maquina, hasta: U64) {
+    while m.cpu.t < hasta {
+        if m.cpu.t >= m.bus.suceso { bus65.sucede(mut m.bus, m.cpu.t); }
+        if m.toca != 0 and m.ocioso and m.cpu.t >= m.proxima {
+            let reloj: U64 = m.bus.cia[0].carga[0] + 1;
+            let cada = if m.con_reloj and reloj > 500 { reloj } else { m.cuadro };
+            m.proxima += cada;
+            if m.proxima < m.cpu.t { m.proxima = m.cpu.t + cada; }
+            m.bus.puerto = bancos(m.toca);
+            m.cpu.tapa = true;
+            let toca = m.toca;
+            llama(mut m, toca);
+        }
+        if (m.toca == 0 or bus65.nmi(ref m.bus)) and mos6502.interrumpe(mut m.cpu, mut m.bus) { m.ocioso = false; }
+        if not bus65.nmi(ref m.bus) { m.cpu.nmi = false; }
+        if m.ocioso or m.cpu.colgado {
+            let mut t = hasta;
+            if m.bus.suceso < t { t = m.bus.suceso; }
+            if m.toca != 0 and m.proxima < t { t = m.proxima; }
+            // Con una interrupción a punto de entrar no se salta nada.
+            m.cpu.t = if t > m.cpu.t and (m.cpu.nmi or not bus65.nmi(ref m.bus)) { t } else { m.cpu.t + 1 };
+        } else {
+            let antes = m.cpu.sp;
+            mos6502.paso(mut m.cpu, mut m.bus);
+            if m.cpu.ultima == 154 and m.toca == 0 { m.suelto = true; }
+            if not m.suelto and (m.cpu.ultima == 96 or m.cpu.ultima == 64) {
+                if m.cpu.sp == 255 or m.cpu.sp < 16 and antes > 240 { m.ocioso = true; m.cpu.sp = 255; }
+            }
+        }
+    }
+}
+
+/// Suma `n` instantes de sonido a `sale`, igual en los dos lados.
+pub fn rellena(m: mut Maquina, sale: mut List[F32], n: U64) requires sale.len() >= n * 2 "cada instante lleva dos números" {
+    let mut hecho: U64 = 0;
+    while hecho < n {
+        let quiero = if n - hecho > 4096 { 4096 } else { n - hecho };
+        while m.bus.sid.n < quiero {
+            let faltan: U64 = quiero - m.bus.sid.n;
+            let hasta: U64 = (faltan.to_f64() * m.bus.sid.paso).to_i64();
+            let meta = m.bus.sid.t + hasta + 1;
+            corre(mut m, meta);
+            sid.avanza(mut m.bus.sid, meta);
+        }
+        for i in 0..quiero {
+            let x = m.bus.sid.sale[i] * 11000.0;
+            sale[(hecho + i) * 2] += x;
+            sale[(hecho + i) * 2 + 1] += x;
+        }
+        // Lo que haya salido de más se queda para la próxima.
+        let sobra = m.bus.sid.n - quiero;
+        for i in 0..sobra { m.bus.sid.sale[i] = m.bus.sid.sale[quiero + i]; }
+        m.bus.sid.n = sobra;
+        hecho += quiero;
+    }
+}
+
+/// Sigue el programa sin sonido hasta justo antes de la próxima llamada a la música, y da una huella de las notas que
+/// suenan: el tono y la onda de cada voz, y el volumen. Lo demás, como el ancho de la onda, no siempre vuelve a su sitio.
+pub fn sigue(m: mut Maquina) -> U64 {
+    m.bus.sid.sordo = true;
+    let mut meta = m.proxima;
+    if m.toca == 0 {
+        // Va sola: se mira al ritmo de su reloj, o de la pantalla.
+        let reloj: U64 = m.bus.cia[0].carga[0] + 1;
+        meta = m.cpu.t + (if reloj > 4000 { reloj } else { m.cuadro });
+    }
+    if meta <= m.cpu.t { meta = m.cpu.t + m.cuadro; }
+    corre(mut m, meta);
+    let mut h = resumen.vacia();
+    for i in 0..3 {
+        let b = i * 7;
+        let tono = m.bus.sid.r[b] | m.bus.sid.r[b + 1] << 8;
+        let tecla = m.bus.sid.r[b + 4] & 1;
+        if tecla == 1 and m.pulsada[i] == 0 { m.nota[i] = tono; }
+        m.pulsada[i] = tecla;
+        let x: U64 = tono | m.bus.sid.r[b + 4] << 16;
+        h = resumen.suma(h, x);
+    }
+    let v: U64 = m.bus.sid.r[24] & 15;
+    resumen.suma(h, v)
+}
+
+/// Una huella que no nota los temblores del tono: la última nota pulsada en cada voz, y si sigue pulsada.
+pub fn notas(m: ref Maquina) -> U64 {
+    let mut h = resumen.vacia();
+    for i in 0..3 { let x: U64 = m.nota[i] | m.pulsada[i] << 16; h = resumen.suma(h, x); }
+    h
+}
+
+/// Los segundos que lleva.
+pub fn va_por(m: ref Maquina) -> F64 { m.cpu.t.to_f64() / m.reloj }
+
+/// La huella más basta: solo las notas, sin sus temblores.
+pub fn gruesas(m: ref Maquina) -> U64 {
+    let mut h = resumen.vacia();
+    for i in 0..3 { h = resumen.suma(h, resumen.gruesa(m.nota[i])); }
+    h
+}

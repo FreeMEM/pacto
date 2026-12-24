@@ -1,0 +1,146 @@
+module medios.maquinas.ay level 1
+
+// El chip de sonido AY-3-8910 y su gemelo YM2149: Spectrum 128, Amstrad CPC, MSX y Atari ST.
+//
+// Tres tonos cuadrados, un ruido y una envolvente. Avanza de ocho en ocho pulsos de su reloj, y cada instante de
+// salida es la media de los que caben en él.
+
+pub type Ay {
+    r: Array[U8, 16],
+    /// Lo que falta para que cada tono cambie, y si está arriba.
+    cuenta: Array[U32, 3],
+    alto: Array[U32, 3],
+    ruido_cuenta: U32,
+    ruido: U32,
+    env_cuenta: U32,
+    /// El paso de la envolvente, de 0 a 31, y hacia dónde va: 1 sube, -1 baja, 0 quieta.
+    env: I32,
+    env_va: I32,
+    niveles: Array[F32, 32],
+    /// Cuánto va de cada canal a cada lado.
+    izq: Array[F32, 3],
+    der: Array[F32, 3],
+    /// Pasos del chip por instante de salida.
+    pasos: F64,
+    resto: F64,
+    /// Un valor fijo que sale por un canal en vez de su tono (de 0 a 1), o -1: así tocan muestras los Atari ST.
+    fijo: Array[F32, 3],
+    /// Lo último que sonó en cada canal, para dibujarlo.
+    ve: Array[F32, 3],
+    /// Quita la parte continua: el chip solo da valores positivos.
+    media_i: F32,
+    media_d: F32,
+}
+
+/// Cómo se reparten los canales: 0 en el centro, 1 A izquierda y C derecha (ABC), 2 con B y C cambiados (ACB).
+pub fn nuevo(reloj: F64, salida: U32, es_ym: Bool, reparto: I32) -> Ay {
+    let ym: Array[F32, 32] = [
+        0.0, 0.0, 0.004654, 0.007721, 0.010956, 0.013962, 0.016999, 0.020020, 0.024369, 0.029694, 0.035065, 0.040391, 0.048539, 0.058335,
+        0.068055, 0.077775, 0.092515, 0.111086, 0.129747, 0.148486, 0.176669, 0.211551, 0.246387, 0.281102, 0.333730, 0.400427, 0.467384,
+        0.534432, 0.635172, 0.758007, 0.879927, 1.0,
+    ];
+    let ay: Array[F32, 32] = [
+        0.0, 0.0, 0.009995, 0.009995, 0.014450, 0.014450, 0.021057, 0.021057, 0.030701, 0.030701, 0.045548, 0.045548, 0.064500, 0.064500,
+        0.107362, 0.107362, 0.126589, 0.126589, 0.204990, 0.204990, 0.292210, 0.292210, 0.372838, 0.372838, 0.492531, 0.492531, 0.635325,
+        0.635325, 0.805585, 0.805585, 1.0, 1.0,
+    ];
+    let mut a = Ay {
+        r: [0, 0, 0, 0, 0, 0, 0, 255, 0, 0, 0, 0, 0, 0, 0, 0], cuenta: [0, 0, 0], alto: [0, 0, 0], ruido_cuenta: 0, ruido: 1, env_cuenta: 0,
+        env: 0, env_va: 0, niveles: if es_ym { ym } else { ay }, izq: [0.7, 0.7, 0.7], der: [0.7, 0.7, 0.7],
+        pasos: reloj / 8.0 / salida.to_f64(), resto: 0.0, fijo: [-1.0, -1.0, -1.0], ve: [0.0, 0.0, 0.0], media_i: 0.0, media_d: 0.0,
+    };
+    if reparto > 0 {
+        a.izq[0] = 1.0;
+        a.der[0] = 0.4;
+        let medio: U64 = if reparto == 1 { 1 } else { 2 };
+        a.izq[3 - medio] = 0.4;
+        a.der[3 - medio] = 1.0;
+    }
+    a
+}
+
+/// Escribe un registro.
+pub fn escribe(a: mut Ay, r: U32, v: U8) {
+    if r > 15 { return (); }
+    a.r[r] = v;
+    if r == 13 {
+        a.env_cuenta = 0;
+        if v & 4 != 0 { a.env = 0; a.env_va = 1; } else { a.env = 31; a.env_va = -1; }
+    }
+}
+
+/// Al llegar al final de la envolvente: seguir, volver, dar la vuelta o quedarse.
+fn vuelta(a: mut Ay) {
+    let f = a.r[13] & 15;
+    if f < 8 { a.env = 0; a.env_va = 0; return (); }
+    if f & 1 != 0 {
+        // Se queda: arriba o abajo según acabe el ciclo y la vuelta.
+        let arriba = (f & 4 != 0) != (f & 2 != 0);
+        a.env = if arriba { 31 } else { 0 };
+        a.env_va = 0;
+        return ();
+    }
+    if f & 2 != 0 { a.env_va = -a.env_va; }
+    a.env = if a.env_va > 0 { 0 } else { 31 };
+}
+
+fn periodo(a: ref Ay, c: U64) -> U32 requires c < 3 "hay tres canales" {
+    let alto: U32 = a.r[c * 2 + 1] & 15;
+    let p = (alto << 8) | a.r[c * 2];
+    if p == 0 { 1 } else { p }
+}
+
+/// Suma `n` instantes a `sale` (izquierda y derecha alternadas), desde el instante `desde`. `fuerza` es lo que vale un
+/// canal al máximo.
+pub fn suena(a: mut Ay, sale: mut List[F32], desde: U64, n: U64, fuerza: F32) {
+    let p: Array[U32, 3] = [periodo(ref a, 0), periodo(ref a, 1), periodo(ref a, 2)];
+    let mut pr: U32 = (a.r[6] & 31) * 2;
+    if pr == 0 { pr = 2; }
+    let alto: U32 = a.r[12];
+    let mut pe = (alto << 8) | a.r[11];
+    if pe == 0 { pe = 1; }
+    let mezcla: U32 = a.r[7];
+    for i in 0..n {
+        a.resto += a.pasos;
+        let k = a.resto.to_i64();
+        a.resto -= k.to_f64();
+        let mut suma: Array[F32, 3] = [0.0, 0.0, 0.0];
+        for q in 0..k {
+            a.ruido_cuenta += 1;
+            if a.ruido_cuenta >= pr {
+                a.ruido_cuenta = 0;
+                a.ruido = (a.ruido >> 1) | (((a.ruido ^ (a.ruido >> 3)) & 1) << 16);
+            }
+            if a.env_va != 0 {
+                a.env_cuenta += 1;
+                if a.env_cuenta >= pe {
+                    a.env_cuenta = 0;
+                    a.env += a.env_va;
+                    if a.env > 31 or a.env < 0 { vuelta(mut a); }
+                }
+            }
+            for c in 0..3 {
+                a.cuenta[c] += 1;
+                if a.cuenta[c] >= p[c] { a.cuenta[c] = 0; a.alto[c] = a.alto[c] ^ 1; }
+                let tono = a.alto[c] | (mezcla >> c) & 1;
+                let ruido = a.ruido & 1 | (mezcla >> (c + 3)) & 1;
+                if tono & ruido != 0 {
+                    let v = a.r[8 + c];
+                    let e: U64 = if v & 16 != 0 { a.env } else { if v & 15 == 0 { 0 } else { (v & 15) * 2 + 1 } };
+                    suma[c] += a.niveles[e & 31];
+                }
+            }
+            let _q = q;
+        }
+        if k > 0 {
+            let f = 1.0.to_f32() / k.to_f32();
+            for c in 0..3 { a.ve[c] = if a.fijo[c] >= 0.0 { a.fijo[c] } else { suma[c] * f }; }
+        }
+        let x = a.ve[0] * a.izq[0] + a.ve[1] * a.izq[1] + a.ve[2] * a.izq[2];
+        let y = a.ve[0] * a.der[0] + a.ve[1] * a.der[1] + a.ve[2] * a.der[2];
+        a.media_i += (x - a.media_i) * 0.0005;
+        a.media_d += (y - a.media_d) * 0.0005;
+        sale[(desde + i) * 2] += (x - a.media_i) * fuerza;
+        sale[(desde + i) * 2 + 1] += (y - a.media_d) * fuerza;
+    }
+}

@@ -1,0 +1,164 @@
+module medios.musica.mtm level 1
+
+use medios.bytes
+use medios.musica.modulo
+use medios.musica.modulo.{Modulo}
+
+// Lee los MTM de MultiTracker y los 669 de Composer 669, dos rastreadores de los primeros PC con tarjeta de sonido.
+
+/// ¿Es un MTM?
+pub fn es(d: ref List[U8]) -> Bool effects { alloc } {
+    d.len() > 194 and bytes.pone(ref d, 0, ref "MTM") and d[3] < 32 and d[33] > 0 and d[33] <= 32 and d[27] < 128
+}
+
+/// ¿Es un 669?
+pub fn es_669(d: ref List[U8]) -> Bool effects { alloc } {
+    if d.len() < 497 or not (bytes.pone(ref d, 0, ref "if") or bytes.pone(ref d, 0, ref "JN")) { return false; }
+    if d[110] > 64 or d[111] > 128 or d[112] > 127 { return false; }
+    for i in 0..128 {
+        if d[113 + i] >= 128 and d[113 + i] < 254 or d[241 + i] > 15 or d[369 + i] > 63 { return false; }
+    }
+    true
+}
+
+/// Lee un MTM.
+pub fn leer(d: ref List[U8]) -> Option[Modulo] effects { alloc } {
+    if not es(ref d) { return None; }
+    let canales: U64 = d[33];
+    let mut m = modulo.en_blanco(ref "MTM", bytes.texto(ref d, 4, 20), canales);
+    for c in 0..canales { let p: I32 = d[34 + c] & 15; m.pan[c] = p * 16 + 8; }
+    let pistas: U64 = bytes.u16(ref d, 24);
+    let ultimo: U64 = bytes.u8(ref d, 26);
+    let np = ultimo + 1;
+    let ns: U64 = d[30];
+    let mut filas: U64 = d[32];
+    if filas == 0 or filas > 64 { filas = 64; }
+    let mut p = 66 + ns * 37;
+    let ultima: U64 = bytes.u8(ref d, 27);
+    for i in 0..ultima + 1 { let o: U32 = bytes.u8(ref d, p + i); m.ordenes.push(if o < np { o } else { 0 }); }
+    p += 128;
+    let lista = p + pistas * 192;
+    for k in 0..np {
+        let base = modulo.patron(mut m, filas);
+        for c in 0..canales {
+            let t: U64 = bytes.u16(ref d, lista + (k * 32 + c) * 2);
+            if t > 0 and t <= pistas {
+                for f in 0..filas {
+                    let q = p + (t - 1) * 192 + f * 3;
+                    let a = bytes.u8(ref d, q);
+                    let b = bytes.u8(ref d, q + 1);
+                    let z = base + (f * canales + c) * 5;
+                    if a & 252 != 0 { m.celdas[z] = (a >> 2) + 25; }
+                    m.celdas[z + 1] = ((a & 3) << 4) | (b >> 4);
+                    let mut ef = b & 15;
+                    let mut x = bytes.u8(ref d, q + 2);
+                    if ef == 10 { x = if x & 240 != 0 { x & 240 } else { x & 15 }; }
+                    // MultiTracker no tiene el efecto 8; el pan va en E8x.
+                    if ef == 8 { ef = 0; x = 0; }
+                    if ef == 14 and x >> 4 == 8 { ef = 8; x = (x & 15) * 17; }
+                    m.celdas[z + 3] = ef;
+                    m.celdas[z + 4] = x;
+                }
+            }
+        }
+    }
+    let nota: U64 = bytes.u16(ref d, 28);
+    let mut en = lista + np * 64 + nota;
+    for i in 0..ns {
+        let q = 66 + i * 37;
+        let v: I32 = bytes.u8(ref d, q + 35);
+        let mut mu = modulo.muestra(bytes.texto(ref d, q, 22), if v > 64 { 64 } else { v });
+        let f: I32 = bytes.u8(ref d, q + 34) & 15;
+        mu.fino = ((f ^ 8) - 8) * 16;
+        let n: U64 = bytes.u32(ref d, q + 22);
+        let mut bi: U64 = bytes.u32(ref d, q + 26);
+        let mut bf: U64 = bytes.u32(ref d, q + 30);
+        let grande = bytes.u8(ref d, q + 36) & 1 != 0;
+        let datos = if grande { modulo.de_16(ref d, en, n / 2, false, false) } else { modulo.de_8(ref d, en, n, false) };
+        if grande { bi = bi / 2; bf = bf / 2; }
+        en += n;
+        modulo.anade(mut m, mu, ref datos, bi, if bf > bi + 2 { bf - bi } else { 0 }, false);
+    }
+    Some(m)
+}
+
+/// Lee un 669.
+pub fn leer_669(d: ref List[U8]) -> Option[Modulo] effects { alloc } {
+    if not es_669(ref d) { return None; }
+    let mut m = modulo.en_blanco(ref "669", bytes.texto(ref d, 2, 36), 8);
+    for c in 0..8 { m.pan[c] = if c % 2 == 0 { 48 } else { 208 }; }
+    m.hercios = 80;
+    m.tempo = 78;
+    m.velocidad = 4;
+    let ns: U64 = d[110];
+    let np: U64 = d[111];
+    let mut fin = false;
+    for i in 0..128 {
+        let o: U32 = d[113 + i];
+        if o == 255 { fin = true; }
+        if o < np and not fin { m.ordenes.push(o); }
+    }
+    if m.ordenes.len() == 0 { return None; }
+    let vuelta: U64 = d[112];
+    m.vuelta = if vuelta < m.ordenes.len() { vuelta } else { 0 };
+    let mut en: U64 = 497 + ns * 25;
+    for k in 0..np {
+        let base = modulo.patron(mut m, 64);
+        let mut sigue: Array[U8, 8] = [255, 255, 255, 255, 255, 255, 255, 255];
+        let ultima: U64 = d[369 + k];
+        for f in 0..64 {
+            for c in 0..8 {
+                let q = en + (f * 8 + c) * 3;
+                let z = base + (f * 8 + c) * 5;
+                let a = bytes.u8(ref d, q);
+                let b = bytes.u8(ref d, q + 1);
+                let x = bytes.u8(ref d, q + 2);
+                if a < 254 {
+                    m.celdas[z] = (a >> 2) + 25;
+                    m.celdas[z + 1] = (((a & 3) << 4) | (b >> 4)) + 1;
+                    sigue[c] = 255;
+                }
+                if a < 255 { let w: U32 = b & 15; m.celdas[z + 2] = (w * 64 + 8) / 15 + 16; }
+                if x != 255 { sigue[c] = x; }
+                let e = sigue[c];
+                if e != 255 {
+                    let y = e & 15;
+                    let g = e >> 4;
+                    if g == 0 { m.celdas[z + 3] = 1; m.celdas[z + 4] = y; }
+                    if g == 1 { m.celdas[z + 3] = 2; m.celdas[z + 4] = y; }
+                    if g == 2 { m.celdas[z + 3] = 3; m.celdas[z + 4] = y; }
+                    if g == 3 { m.celdas[z + 3] = 35; m.celdas[z + 4] = y; }
+                    if g == 4 { m.celdas[z + 3] = 4; m.celdas[z + 4] = 16 * 8 + y; }
+                    if g == 5 and y > 0 { m.celdas[z + 3] = 15; m.celdas[z + 4] = y; }
+                    // El ajuste y la velocidad son cosa de una sola fila.
+                    if g == 3 or g == 5 { sigue[c] = 255; }
+                }
+            }
+        }
+        // La velocidad con la que empieza y la fila en la que acaba van aparte: se ponen en un canal libre.
+        pon_libre(mut m.celdas, base, 15, d[241 + k]);
+        if ultima < 63 { pon_libre(mut m.celdas, base + ultima * 40, 13, 0); }
+        en += 1536;
+    }
+    for i in 0..ns {
+        let q = 497 + i * 25;
+        let mut mu = modulo.muestra(bytes.texto(ref d, q, 13), 64);
+        mu.velocidad = 8363;
+        let n: U64 = bytes.u32(ref d, q + 13);
+        let bi: U64 = bytes.u32(ref d, q + 17);
+        let bf: U64 = bytes.u32(ref d, q + 21);
+        let datos = modulo.de_8(ref d, en, n, false);
+        en += n;
+        modulo.anade(mut m, mu, ref datos, bi, if bf <= n and bf > bi { bf - bi } else { 0 }, false);
+    }
+    Some(m)
+}
+
+/// Pone un efecto en el primer canal de la fila que no tenga ninguno; si no hay, en el último.
+fn pon_libre(celdas: mut List[U8], fila: U64, efecto: U8, dato: U8) {
+    let mut c: U64 = 0;
+    while c < 7 and celdas[fila + c * 5 + 3] != 0 { c += 1; }
+    if efecto == 15 and dato == 0 { return (); }
+    celdas[fila + c * 5 + 3] = efecto;
+    celdas[fila + c * 5 + 4] = dato;
+}

@@ -1,0 +1,28 @@
+module medios.pruebas.canciones level 1
+
+use medios.musica.cancion
+use medios.musica.fichero
+
+// Dice cuántas canciones trae cada fichero de una lista y cuánto dura cada una: lee nombres (dentro de --root) hasta una línea vacía.
+
+fn main(c: Key[Console], disco: Key[FsRead]) -> Result[(), Text] effects { par, extern, console.print, console.read, fs.read, alloc } {
+    let mut sigue = true;
+    while sigue {
+        let nombre = c.read_line().unwrap_or("");
+        if nombre.is_empty() {
+            sigue = false;
+        } else {
+            match fichero.lee(ref disco, ref nombre) {
+                Ok(d) => {
+                    let mut hay: U64 = 0;
+                    match cancion.abre(ref d, 0, 48000) { None => {}, Some(s) => { hay = s.canciones; }, }
+                    let mut dicho = hay.to_text() + ":";
+                    for k in 0..hay { dicho = dicho + " " + cancion.segundos(ref d, k).to_text(); }
+                    c.print(dicho + " | " + nombre);
+                },
+                Err(e) => { c.print("no se lee"); let _e = e; },
+            }
+        }
+    }
+    Ok(())
+}

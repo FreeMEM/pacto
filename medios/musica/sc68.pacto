@@ -1,0 +1,192 @@
+module medios.musica.sc68 level 1
+
+use medios.bytes
+use medios.musica.hipst
+use medios.musica.sndh.{Encargo}
+
+// SC68: discos con varias canciones de Atari ST, cada una con el programa que la toca, como en SNDH. Algunas solo traen
+// los datos y dicen el nombre del programa: esas se tocan cuando son de un formato que ya se conoce o cuando el programa
+// que falta solo servía para llamar a lo que hay dentro.
+
+/// Una de las canciones del disco.
+pub type Pista {
+    titulo: Text, autor: Text, original: Text,
+    /// El programa que pide, sin nombre si lo lleva dentro.
+    pide: Text,
+    /// Sus bytes: dónde empiezan y cuántos son.
+    de: U64, largo: U64,
+    numero: U32, sitio: U32, veces: U32, segundos: U64, ordenador: U32,
+}
+
+/// Lo que cuenta el fichero, con las canciones que se pueden tocar.
+pub type Disco { titulo: Text, primera: U64, pistas: List[Pista], hay: U64 }
+
+/// ¿Es un SC68?
+pub fn es(d: ref List[U8]) -> Bool effects { alloc } { d.len() > 72 and bytes.pone(ref d, 0, ref "SC68 Music-file") and bytes.pone(ref d, 56, ref "SC68") }
+
+fn vacia() -> Pista {
+    Pista { titulo: "", autor: "", original: "", pide: "", de: 0, largo: 0, numero: 0, sitio: 0, veces: 0, segundos: 0, ordenador: 0 }
+}
+
+fn rotulo(d: ref List[U8], i: U64, n: U64) -> Text effects { alloc } {
+    let mut k: U64 = 0;
+    while k < n and k < 200 and i + k < d.len() and d[i + k] != 0 { k += 1; }
+    let t = bytes.texto(ref d, i, k);
+    t.trim().copy()
+}
+
+/// Los formatos que el reproductor toca por su cuenta aunque el disco nombre otro programa.
+fn conocido(n: ref Text) -> Bool {
+    n == "FC13_14" or n == "SNDH_ICE" or n == "SOUNDFX" or n == "JAMCRACKERPRO" or n == "PUMA" or n == "SIDMON2" or n == "TCBTRACKER" or n == "DMU" or n == "SIDMON1" or n == "FRED" or n == "MUSMON2" or n == "BLIPBLOP" or n == "AENIGMATICA" or n == "CHIPMON2" or n == "PSGTRACKERV2" or n == "SYNTHIV" or n == "XBIOSSOUND" or n == "PAGE" or n == "STOS" or n == "HUNTFORREDOCT" or n == "SPACEGUN" or n == "ARMALYTE" or n == "LASTNINJAIII" or n == "GEMX" or n == "TFMX_ST" or n == "DELTAMUSIC1" or n == "DELTAMUSIC2" or n == "QUARTET" or n == "SSD1" or n == "TAO_MS211" or n == "TAO_MS25" or n == "TAO_TSD" or n == "HPN-JAM" or de_hippel(ref n)
+}
+
+/// Las de Jochen Hippel, que piden uno de sus programas de Atari ST.
+fn de_hippel(n: ref Text) -> Bool { n == "MCODER" or n == "COSOTFMX" or n == "NINJATFMX" or n == "TFMX" }
+
+/// Si la canción son datos de otro formato, que se abren como un fichero suelto.
+pub fn son_datos(p: ref Pista) -> Bool { conocido(ref p.pide) }
+
+/// Los que se leen con su envoltorio "YMST", que dice dónde está cada cosa.
+fn con_ymst(n: ref Text) -> Bool { n == "XBIOSSOUND" or n == "PAGE" or n == "STOS" or n == "HUNTFORREDOCT" or n == "SPACEGUN" or n == "ARMALYTE" or n == "LASTNINJAIII" or n == "GEMX" }
+
+/// Los que vienen en un "YMST".
+fn envuelto(n: ref Text) -> Bool { n == "BLIPBLOP" or n == "AENIGMATICA" or n == "SYNTHIV" or con_ymst(ref n) }
+
+/// Si lo que hay son datos sueltos, sin el programa que los toca.
+fn sin_programa(d: ref List[U8], i: U64) -> Bool effects { alloc } {
+    bytes.pone(ref d, i, ref "TFMX") or bytes.pone(ref d, i, ref "COSO") or bytes.pone(ref d, i, ref "MS25") or bytes.pone(ref d, i, ref "YMST")
+}
+
+fn se_toca(p: ref Pista) -> Bool {
+    if p.largo < 12 { return false; }
+    if conocido(ref p.pide) { return true; }
+    p.pide.is_empty() or p.pide == "MON" or p.pide == "DWAGA"
+}
+
+fn guarda(f: mut Disco, d: ref List[U8], p: Pista) effects { alloc } {
+    f.hay += 1;
+    let mut q = p;
+    if q.numero == 0 { q.numero = f.hay; }
+    if de_hippel(ref q.pide) {
+        let x = datos(ref d, ref q);
+        if hipst.es(ref x) { f.pistas.push(q); }
+        return ();
+    }
+    if se_toca(ref q) and (q.pide == "TAO_MS25" or q.pide == "TFMX_ST" or envuelto(ref q.pide) or not sin_programa(ref d, q.de)) { f.pistas.push(q); }
+}
+
+/// Lee el disco. Lo que una canción no dice lo hereda de la anterior.
+pub fn lee(d: ref List[U8]) -> Disco effects { alloc } {
+    let mut f = Disco { titulo: "", primera: 0, pistas: [], hay: 0 };
+    let mut p = vacia();
+    let mut dentro = false;
+    // El programa se hereda con los datos, si la canción no trae otros.
+    let mut suyo = false;
+    let mut i: U64 = 64;
+    let mut quedan = 4000;
+    while i + 8 <= d.len() and quedan > 0 {
+        quedan -= 1;
+        let n: U64 = bytes.u32(ref d, i + 4);
+        let v = i + 8;
+        let mut cabe = n;
+        if v + cabe > d.len() { cabe = d.len() - v; }
+        if bytes.pone(ref d, i, ref "SCEF") { quedan = 0; }
+        if bytes.pone(ref d, i, ref "SCMU") {
+            if dentro {
+                let mut otra = vacia();
+                otra.autor = p.autor.copy();
+                otra.original = p.original.copy();
+                otra.de = p.de;
+                otra.largo = p.largo;
+                otra.pide = p.pide.copy();
+                guarda(mut f, ref d, p.copy());
+                p = otra;
+            }
+            dentro = true;
+            suyo = false;
+        }
+        if bytes.pone(ref d, i, ref "SCFN") { f.titulo = rotulo(ref d, v, cabe); }
+        if bytes.pone(ref d, i, ref "SCDF") { f.primera = bytes.u32(ref d, v); }
+        if bytes.pone(ref d, i, ref "SCMN") { p.titulo = rotulo(ref d, v, cabe); }
+        if bytes.pone(ref d, i, ref "SCAN") { p.autor = rotulo(ref d, v, cabe); }
+        if bytes.pone(ref d, i, ref "SCCN") { p.original = rotulo(ref d, v, cabe); }
+        if bytes.pone(ref d, i, ref "SCRE") { let r = rotulo(ref d, v, cabe); p.pide = r.to_upper(); suyo = true; }
+        if bytes.pone(ref d, i, ref "SCD0") { p.numero = bytes.u32(ref d, v); }
+        if bytes.pone(ref d, i, ref "SCAT") { p.sitio = bytes.u32(ref d, v); }
+        if bytes.pone(ref d, i, ref "SCFQ") { p.veces = bytes.u32(ref d, v); }
+        if bytes.pone(ref d, i, ref "SCTI") {
+            // Las que no acaban nunca llevan aquí un número enorme: se miden como si no dijera nada.
+            let q: U64 = bytes.u32(ref d, v);
+            p.segundos = if q > 86400 { 0 } else { q };
+        }
+        if bytes.pone(ref d, i, ref "SCFR") { let q: U64 = bytes.u32(ref d, v); p.segundos = q / (if p.veces == 0 { 50 } else { p.veces }); }
+        if bytes.pone(ref d, i, ref "SCTY") { p.ordenador = bytes.u32(ref d, v); }
+        if bytes.pone(ref d, i, ref "SCDA") { p.de = v; p.largo = cabe; if not suyo { p.pide = ""; } }
+        i = v + n;
+    }
+    if dentro { guarda(mut f, ref d, p); }
+    if f.primera >= f.pistas.len() { f.primera = 0; }
+    f
+}
+
+/// Lo que ocupa la cabecera de un "YMST", el envoltorio de otro reproductor: una lista de marcas de ocho bytes. La que
+/// acaba en "Ya" dice dónde está la canción.
+fn sin_ymst(d: ref List[U8], i: U64, largo: U64) -> U64 {
+    for k in 0..32 {
+        let v = i + 4 + k * 8;
+        if bytes.u32b(ref d, v) == 2147506529 {
+            let en: U64 = bytes.u32b(ref d, v + 4);
+            return if en < largo { en } else { 0 };
+        }
+    }
+    0
+}
+
+/// Los bytes de una canción.
+pub fn datos(d: ref List[U8], p: ref Pista) -> List[U8] effects { alloc } {
+    let mut r: List[U8] = [];
+    // Las de TFMX no dicen que son para el chip del Atari: se les pone delante una marca.
+    if p.pide == "TFMX_ST" { let marca: Array[U8, 4] = [84, 70, 83, 84]; for i in 0..4 { r.push(marca[i]); } }
+    // Las de The Mind, tampoco.
+    if p.pide == "AENIGMATICA" { let marca: Array[U8, 4] = [77, 73, 78, 68]; for i in 0..4 { r.push(marca[i]); } }
+    let desde = p.de + if bytes.pone(ref d, p.de, ref "YMST") and not con_ymst(ref p.pide) { sin_ymst(ref d, p.de, p.largo) } else { if p.pide == "NINJATFMX" { 4 } else { 0 } };
+    for i in desde..p.de + p.largo { if i < d.len() { r.push(d[i]); } }
+    // Las de "Ninja Remix" dicen antes dónde están sus percusiones. Se guarda en un hueco, con un 255 para saberlo.
+    if p.pide == "NINJATFMX" and r.len() > 64 {
+        let n: U64 = bytes.u32b(ref d, p.de);
+        let a = if n > 4 and n < 16777216 { n - 4 } else { 0 };
+        r[28] = 255;
+        r[29] = a >> 16;
+        r[30] = (a >> 8) & 255;
+        r[31] = a & 255;
+    }
+    // Algunas llevan cambiadas las primeras letras, que el programa no mira.
+    if p.pide == "MCODER" and r.len() > 64 and r[0] == 0 and r[2] == 83 and r[3] == 79 { r[0] = 67; r[1] = 79; }
+    r
+}
+
+/// Si la canción es de Amiga.
+pub fn es_amiga(p: ref Pista) -> Bool { p.ordenador & 4 != 0 }
+
+/// Cómo se llama al programa de una canción, que está en `x`.
+pub fn encargo(x: mut List[U8], p: ref Pista) -> Encargo {
+    let mut modo: U64 = 0;
+    let mut toca: U32 = 8;
+    if p.pide == "MON" { modo = 1; toca = 4; }
+    if p.pide == "DWAGA" {
+        // Las de David Whittaker se arrancan por el principio; lo de cada vuelta está en uno de tres sitios.
+        modo = 2;
+        toca = 14;
+        if bytes.u16b(ref x, 0) != 18663 {
+            toca = 266;
+            let marca: U64 = bytes.u16b(ref x, 10);
+            if bytes.u16b(ref x, 8) == 18987 {
+                if marca != 1028 { toca = 218; }
+                if marca < x.len() { if x[marca] == 255 { x[marca] = 0; } }
+            }
+        }
+    }
+    let sitio = if p.sitio < 16384 or p.sitio > 1048576 { 32768 } else { p.sitio };
+    let v = if p.veces == 0 or p.veces > 4000 { 50 } else { p.veces };
+    Encargo { sitio: sitio, pista: p.numero, veces: v.to_f64(), ste: p.ordenador & 2 != 0, modo: modo, toca: toca }
+}

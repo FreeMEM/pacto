@@ -1,0 +1,254 @@
+module medios.xml level 1
+
+use medios.bytes
+
+// Lee XML: lo justo para ficheros de datos. Se salta los comentarios, las cabeceras y los atributos.
+//
+// El árbol es una lista de nodos en el orden del fichero. Los hijos de un nodo van detrás de él, y cada nodo dice dónde
+// acaba lo suyo: así se salta de un hermano al siguiente sin recorrerlo. Los nombres se apuntan una vez y luego son un número.
+
+type Nodo {
+    nombre: U32,
+    /// Lo que pone dentro: solo vale en los que no tienen hijos.
+    desde: U32,
+    hasta: U32,
+    /// El primer nodo que ya no es suyo.
+    fin: U32,
+}
+
+/// Un nombre, por el sitio en que salió la primera vez, y el siguiente que cayó en su mismo cajón.
+type Nombre {
+    desde: U64,
+    largo: U64,
+    sigue: I32,
+}
+
+pub type Arbol {
+    d: List[U8],
+    nodos: List[Nodo],
+    nombres: List[Nombre],
+    cajones: List[I32],
+}
+
+/// Un nombre que no está en el fichero.
+fn ninguno() -> U32 { 4294967295 }
+
+fn mezcla(h: U32, b: U8) -> U32 { (h ^ b) *% 16777619 }
+
+/// El número de un nombre, que se apunta si es nuevo.
+fn apunta(a: mut Arbol, desde: U64, largo: U64) -> U32 effects { alloc } {
+    let mut h: U32 = 2166136261;
+    for i in 0..largo { h = mezcla(h, a.d[desde + i]); }
+    let cajon: U64 = h & 1023;
+    let mut k = a.cajones[cajon];
+    while k >= 0 {
+        let mut igual = a.nombres[k].largo == largo;
+        let otro = a.nombres[k].desde;
+        let mut i: U64 = 0;
+        while igual and i < largo { igual = a.d[otro + i] == a.d[desde + i]; i += 1; }
+        if igual { return k; }
+        k = a.nombres[k].sigue;
+    }
+    let n: U32 = a.nombres.len();
+    let antes = a.cajones[cajon];
+    a.nombres.push(Nombre { desde: desde, largo: largo, sigue: antes });
+    a.cajones[cajon] = n;
+    n
+}
+
+/// Lee un fichero entero. Lo que esté mal cerrado se cierra al final.
+pub fn lee(d: List[U8]) -> Arbol effects { alloc } {
+    let n = d.len();
+    let mut a = Arbol { d: d, nodos: [], nombres: [], cajones: [] };
+    for _i in 0..1024 { a.cajones.push(0 - 1); }
+    let mut abiertos: List[U32] = [];
+    let mut i: U64 = 0;
+    // El tope es por los números de 32 bits.
+    while i < n and n < 1000000000 {
+        if a.d[i] != 60 {
+            i += 1;
+        } else {
+            let que = bytes.u8(ref a.d, i + 1);
+            if que == 47 {
+                match abiertos.pop() {
+                    Some(k) => { a.nodos[k].hasta = i; a.nodos[k].fin = a.nodos.len(); },
+                    None => {},
+                }
+                while i < n and a.d[i] != 62 { i += 1; }
+            } else if que == 33 and bytes.u8(ref a.d, i + 2) == 45 {
+                i += 4;
+                while i < n and not (a.d[i] == 62 and a.d[i - 1] == 45 and a.d[i - 2] == 45) { i += 1; }
+            } else if que == 33 or que == 63 {
+                while i < n and a.d[i] != 62 { i += 1; }
+            } else {
+                // El nombre, sin lo que lleve delante de los dos puntos.
+                let mut p = i + 1;
+                let mut e = p;
+                while e < n and a.d[e] > 32 and a.d[e] != 62 and a.d[e] != 47 {
+                    if a.d[e] == 58 { p = e + 1; }
+                    e += 1;
+                }
+                let nombre = apunta(mut a, p, e - p);
+                // Hasta el '>', que dentro de unas comillas no cuenta.
+                let mut comillas: U8 = 0;
+                while e < n and (comillas != 0 or a.d[e] != 62) {
+                    let v = a.d[e];
+                    if comillas == 0 and (v == 34 or v == 39) { comillas = v; } else if v == comillas { comillas = 0; }
+                    e += 1;
+                }
+                let k: U32 = a.nodos.len();
+                a.nodos.push(Nodo { nombre: nombre, desde: e + 1, hasta: e + 1, fin: k + 1 });
+                if e < n and a.d[e - 1] != 47 { abiertos.push(k); }
+                i = e;
+            }
+        }
+    }
+    for k in abiertos { a.nodos[k].hasta = a.nodos[k].desde; a.nodos[k].fin = a.nodos.len(); }
+    a
+}
+
+/// El número de un nombre, para buscarlo muchas veces.
+pub fn numero(a: ref Arbol, t: ref Text) -> U32 effects { alloc } {
+    let b = t.bytes();
+    let mut h: U32 = 2166136261;
+    for v in b { h = mezcla(h, v); }
+    let cajon: U64 = h & 1023;
+    let mut k = a.cajones[cajon];
+    while k >= 0 {
+        let mut igual = a.nombres[k].largo == b.len();
+        let desde = a.nombres[k].desde;
+        let mut i: U64 = 0;
+        while igual and i < b.len() { igual = a.d[desde + i] == b[i]; i += 1; }
+        if igual { return k; }
+        k = a.nombres[k].sigue;
+    }
+    ninguno()
+}
+
+/// Cuántos nodos hay. El 0 es la raíz.
+pub fn cuantos(a: ref Arbol) -> U64 { a.nodos.len() }
+
+/// El primer hijo de `n` que se llama así, desde el nodo `desde`, o el final de `n` si no hay más. Para recorrerlos se
+/// empieza en `n + 1` y se sigue en `tras` del que dé.
+pub fn busca(a: ref Arbol, n: U64, desde: U64, nombre: U32) -> U64 {
+    if n >= a.nodos.len() { return n; }
+    let fin: U64 = a.nodos[n].fin;
+    let mut i = desde;
+    while i < fin and a.nodos[i].nombre != nombre { i = a.nodos[i].fin; }
+    if i < fin { i } else { fin }
+}
+
+/// Dónde acaba lo de un nodo.
+pub fn tras(a: ref Arbol, n: U64) -> U64 { if n < a.nodos.len() { a.nodos[n].fin } else { n } }
+
+/// Los hijos de `n` que se llaman así.
+pub fn hijos(a: ref Arbol, n: U64, nombre: ref Text) -> List[U64] effects { alloc } {
+    let mut r: List[U64] = [];
+    let q = numero(ref a, ref nombre);
+    let fin = tras(ref a, n);
+    let mut i = busca(ref a, n, n + 1, q);
+    while i < fin { r.push(i); i = busca(ref a, n, tras(ref a, i), q); }
+    r
+}
+
+/// El hijo que se llama así, o un nodo que no existe.
+pub fn hijo(a: ref Arbol, n: U64, nombre: ref Text) -> U64 effects { alloc } {
+    let i = busca(ref a, n, n + 1, numero(ref a, ref nombre));
+    if i < tras(ref a, n) { i } else { a.nodos.len() }
+}
+
+/// El número entero que pone en un nodo, o `falta`. Lee también los que llevan decimales, sin ellos.
+pub fn vale(a: ref Arbol, n: U64, falta: I64) -> I64 {
+    if n >= a.nodos.len() { return falta; }
+    let mut i: U64 = a.nodos[n].desde;
+    let fin: U64 = a.nodos[n].hasta;
+    while i < fin and a.d[i] <= 32 { i += 1; }
+    let menos = i < fin and a.d[i] == 45;
+    if menos { i += 1; }
+    let mut v: I64 = 0;
+    let mut hay = false;
+    while i < fin and a.d[i] >= 48 and a.d[i] <= 57 and v < 1000000000000000 {
+        let c: I64 = a.d[i];
+        v = v * 10 + c - 48;
+        hay = true;
+        i += 1;
+    }
+    if not hay { falta } else if menos { 0 - v } else { v }
+}
+
+/// El entero del hijo que se llama así, dado su número.
+pub fn dato(a: ref Arbol, n: U64, nombre: U32, falta: I64) -> I64 {
+    let i = busca(ref a, n, n + 1, nombre);
+    if i < tras(ref a, n) { vale(ref a, i, falta) } else { falta }
+}
+
+/// Igual, por su nombre.
+pub fn entero(a: ref Arbol, n: U64, nombre: ref Text, falta: I64) -> I64 effects { alloc } { vale(ref a, hijo(ref a, n, ref nombre), falta) }
+
+/// Un hijo con decimales.
+pub fn decimal(a: ref Arbol, n: U64, nombre: ref Text, falta: F64) -> F64 effects { alloc } {
+    let k = hijo(ref a, n, ref nombre);
+    if k >= a.nodos.len() { return falta; }
+    let entera = vale(ref a, k, 0);
+    let mut i: U64 = a.nodos[k].desde;
+    let fin: U64 = a.nodos[k].hasta;
+    let mut menos = false;
+    while i < fin and a.d[i] != 46 { if a.d[i] == 45 { menos = true; } i += 1; }
+    let mut r = entera.to_f64();
+    let mut peso = if menos { 0.0 - 0.1 } else { 0.1 };
+    i += 1;
+    while i < fin and a.d[i] >= 48 and a.d[i] <= 57 {
+        let c: I64 = a.d[i];
+        r += peso * (c - 48).to_f64();
+        peso = peso / 10.0;
+        i += 1;
+    }
+    r
+}
+
+/// ¿Pone esto el nodo?
+pub fn pone(a: ref Arbol, n: U64, t: ref Text) -> Bool effects { alloc } {
+    if n >= a.nodos.len() { return false; }
+    let desde: U64 = a.nodos[n].desde;
+    let hasta: U64 = a.nodos[n].hasta;
+    let b = t.bytes();
+    if hasta < desde or hasta - desde != b.len() { return false; }
+    for i in 0..b.len() { if a.d[desde + i] != b[i] { return false; } }
+    true
+}
+
+/// Si el hijo que se llama así pone `true`.
+pub fn cierto(a: ref Arbol, n: U64, nombre: ref Text) -> Bool effects { alloc } { pone(ref a, hijo(ref a, n, ref nombre), ref "true") }
+
+/// Los bytes de un nodo, tal cual.
+pub fn crudo(a: ref Arbol, n: U64) -> List[U8] effects { alloc } {
+    let mut r: List[U8] = [];
+    if n >= a.nodos.len() { return r; }
+    let desde: U64 = a.nodos[n].desde;
+    let hasta: U64 = a.nodos[n].hasta;
+    for i in desde..hasta { r.push(a.d[i]); }
+    r
+}
+
+/// Lo que pone el hijo que se llama así, con los signos en claro.
+pub fn texto(a: ref Arbol, n: U64, nombre: ref Text) -> Text effects { alloc } {
+    let b = crudo(ref a, hijo(ref a, n, ref nombre));
+    let mut r: List[U8] = [];
+    let mut i: U64 = 0;
+    while i < b.len() {
+        let mut v = b[i];
+        let mut salta: U64 = 1;
+        if v == 38 {
+            if bytes.pone(ref b, i, ref "&amp;") { salta = 5; }
+            if bytes.pone(ref b, i, ref "&lt;") { v = 60; salta = 4; }
+            if bytes.pone(ref b, i, ref "&gt;") { v = 62; salta = 4; }
+            if bytes.pone(ref b, i, ref "&quot;") { v = 34; salta = 6; }
+            if bytes.pone(ref b, i, ref "&apos;") { v = 39; salta = 6; }
+            if bytes.pone(ref b, i, ref "&#10;") { v = 10; salta = 5; }
+            if bytes.pone(ref b, i, ref "&#13;") { v = 32; salta = 5; }
+        }
+        r.push(v);
+        i += salta;
+    }
+    r.utf8().unwrap_or("")
+}

@@ -1,0 +1,293 @@
+module medios.musica.dsym level 1
+
+use medios.bytes
+use medios.musica.dmf
+use medios.musica.modulo
+use medios.musica.modulo.{Modulo}
+
+// Lee los módulos de Digital Symphony, del Acorn Archimedes: de uno a ocho canales, efectos con doce bits de valor y las muestras
+// comprimidas de varias maneras. Las reglas son las que describe OpenMPT.
+
+/// ¿Es de Digital Symphony?
+pub fn es(d: ref List[U8]) -> Bool {
+    if d.len() < 90 { return false; }
+    let marca: Array[U8, 8] = [2, 1, 19, 19, 20, 18, 1, 11];
+    for i in 0..8 { if d[i] != marca[i] { return false; } }
+    d[8] <= 1 and d[9] >= 1 and d[9] <= 8 and bytes.u16(ref d, 10) <= 4096 and bytes.u16(ref d, 12) <= 4096
+}
+
+fn u24(d: ref List[U8], p: U64) -> U64 {
+    let bajo: U64 = bytes.u16(ref d, p);
+    let alto: U64 = bytes.u8(ref d, p + 2);
+    bajo + alto * 65536
+}
+
+/// `n` bits, el primero el de menos peso.
+fn bits(d: ref List[U8], t: mut dmf.Bits, n: U64) -> U32 {
+    let mut r: U32 = 0;
+    for k in 0..n { r = r | dmf.bit(ref d, mut t) << (k & 31); }
+    r
+}
+
+/// Lo leído desde `de` ocupa siempre un múltiplo de cuatro.
+fn cuadra(t: ref dmf.Bits, de: U64) -> U64 {
+    let hasta = if t.b > 0 { t.p + 1 } else { t.p };
+    de + (hasta - de + 3) / 4 * 4
+}
+
+/// Lo que se saca de un trozo comprimido y dónde acaba.
+type Trozo { datos: List[U8], fin: U64 }
+
+/// LZW de 9 a 13 bits: el 256 vacía el diccionario y el 257 acaba.
+fn lzw(d: ref List[U8], de: U64, n: U64) -> Trozo effects { alloc } {
+    let mut t = dmf.Bits { p: de, b: 0, fin: d.len() };
+    let mut sale: List[U8] = [];
+    let mut antes: List[U32] = [];
+    let mut valor: List[U8] = [];
+    for i in 0..8192 { antes.push(8192); valor.push(if i < 256 { i } else { 0 }); }
+    let mut ancho: U64 = 9;
+    let mut previo: U32 = 0;
+    let mut hay: U32 = 257;
+    let mut sigue = true;
+    while sigue {
+        let codigo = bits(ref d, mut t, ancho);
+        if codigo == 257 or codigo > hay or sale.len() >= n or t.p >= d.len() { sigue = false; }
+        if sigue and codigo == 256 { ancho = 9; previo = 0; hay = 257; }
+        if sigue and codigo != 256 {
+            let mut c = if codigo < hay { codigo } else { previo };
+            let mut pila: List[U8] = [];
+            while c < 8192 { pila.push(valor[c]); c = antes[c]; }
+            let primero = pila[pila.len() - 1];
+            for k in 0..pila.len() { sale.push(pila[pila.len() - 1 - k]); }
+            // Un código que aún no está es el anterior con su primer octeto detrás.
+            if codigo == hay { sale.push(primero); }
+            if hay < 8192 {
+                if sale.len() < n {
+                    valor[hay] = primero;
+                    antes[hay] = previo;
+                    hay += 1;
+                    if hay != 8192 and hay == 1 << ancho { ancho += 1; }
+                    previo = codigo;
+                }
+            } else { previo = codigo; }
+        }
+    }
+    let fin = cuadra(ref t, de);
+    Trozo { datos: sale, fin: fin }
+}
+
+/// Las diferencias con el valor anterior, con más bits cuanto mayores.
+fn diferencias(d: ref List[U8], en: U64, n: U64) -> Trozo effects { alloc } {
+    let aguante: U32 = if bytes.u8(ref d, en) == 0 { 1 } else { bytes.u8(ref d, en) };
+    let de = en + 1;
+    let mut t = dmf.Bits { p: de, b: 0, fin: d.len() };
+    let mut quedan = aguante;
+    let mut ancho: U64 = 8;
+    let mut va = bits(ref d, mut t, 8);
+    let mut sale: List[U8] = [va];
+    let mut sigue = true;
+    while sigue and sale.len() < n and t.p < d.len() {
+        let x = bits(ref d, mut t, ancho);
+        if x == 0 {
+            if ancho >= 9 { sigue = false; } else { ancho += 1; quedan = aguante; }
+        } else {
+            va = (if x & 1 == 1 { va + 256 - (x >> 1) } else { va + (x >> 1) }) & 255;
+            sale.push(va);
+            if x >> (ancho - 1) != 0 { quedan = aguante; } else {
+                quedan -= 1;
+                if quedan == 0 { if ancho > 1 { ancho -= 1; } quedan = aguante; }
+            }
+        }
+    }
+    let fin = cuadra(ref t, de);
+    Trozo { datos: sale, fin: fin }
+}
+
+/// `n` octetos que pueden ir comprimidos: lo dice el primero.
+fn trozo(d: ref List[U8], p: U64, n: U64) -> Trozo effects { alloc } {
+    if bytes.u8(ref d, p) == 1 { return lzw(ref d, p + 1, n); }
+    let mut sale: List[U8] = [];
+    let mut i = p + 1;
+    while i < d.len() and sale.len() < n { sale.push(d[i]); i += 1; }
+    Trozo { datos: sale, fin: p + 1 + n }
+}
+
+/// Un valor de la ley mu, que guarda en ocho bits lo que ocupaba catorce.
+fn de_mu(x: U32) -> I16 {
+    let u = x ^ 255;
+    let k: I32 = (((u & 15) << 3) + 132) << ((u >> 4) & 7);
+    if u & 128 != 0 { 132 - k } else { k - 132 }
+}
+
+/// Un efecto y lo que lo acompaña en la columna de volumen: la columna por 65536, el efecto por 256 y su valor.
+fn efecto(e: U32, x: U32) -> U32 {
+    let bajo = x & 255;
+    let alto = x >> 8;
+    let abajo = e >= 32;
+    // Tocar o resbalar, con el volumen subiendo o bajando a la vez.
+    if e <= 2 or (e >= 32 and e <= 34) {
+        let col: U32 = if alto == 0 { 0 } else { if abajo { 96 + alto } else { 112 + alto } };
+        return col * 65536 + (e & 15) * 256 + bajo;
+    }
+    if e >= 3 and e <= 7 { return e * 256 + bajo; }
+    if e == 9 { return 9 * 256 + (if x > 511 { 255 } else { x / 2 }); }
+    if e == 10 or e == 42 {
+        if x < 255 { return 10 * 256 + bajo; }
+        let col: U32 = if bajo >> 4 > 0 { 112 + (bajo >> 4) } else { 96 + (bajo & 15) };
+        return col * 65536 + 14 * 256 + (if abajo { 32 } else { 16 }) + alto;
+    }
+    if e == 11 { return 11 * 256 + (if x > 255 { 255 } else { x }); }
+    if e == 12 { return 12 * 256 + bajo; }
+    if e == 13 { return 43 * 256 + (if bajo > 63 { 0 } else { bajo }); }
+    if e == 15 { return 44 * 256 + (if x > 255 { 255 } else { x }); }
+    if e == 19 or e == 20 or e == 21 or e == 23 { return 14 * 256 + ((e & 15) << 4) + (x & 15); }
+    if e == 22 or e == 25 or e == 28 or e == 29 or e == 30 { return 14 * 256 + ((e & 15) << 4) + (if x > 15 { 15 } else { x }); }
+    if e == 17 or e == 18 or e == 26 or e == 27 {
+        if bajo == 0 { return 14 * 256 + (if e >= 26 { 176 } else { 160 }) + alto; }
+        let col: U32 = if alto == 0 { 0 } else { if e >= 26 { 128 + alto } else { 144 + alto } };
+        return col * 65536 + 14 * 256 + (if e == 17 or e == 26 { 16 } else { 32 }) + (x & 15);
+    }
+    if e == 47 and x > 0 {
+        let t = (if x < 4 { 8 } else { x + 4 }) / 8;
+        return 34 * 256 + (if t > 255 { 255 } else { t });
+    }
+    if e == 48 {
+        let sitios: Array[U32, 8] = [0, 0, 43, 86, 128, 170, 212, 255];
+        if x & 7 > 0 { return 8 * 256 + sitios[x & 7]; }
+        let y = x >> 4;
+        if y < 128 { return 8 * 256 + y + 128; }
+        if y > 128 { return 8 * 256 + 255 - y; }
+    }
+    0
+}
+
+/// Lee uno de Digital Symphony.
+pub fn leer(d: ref List[U8]) -> Option[Modulo] effects { alloc } {
+    if not es(ref d) { return None; }
+    let canales: U64 = d[9];
+    let ordenes: U64 = bytes.u16(ref d, 10);
+    let pistas: U64 = bytes.u16(ref d, 12);
+    let nota = u24(ref d, 14);
+    if ordenes == 0 { return None; }
+    let mut p: U64 = 17;
+    let mut nombres: List[U64] = [];
+    let mut largos: List[U64] = [];
+    for i in 0..63 {
+        let _i = i;
+        let n: U64 = bytes.u8(ref d, p);
+        nombres.push(n);
+        p += 1;
+        if n < 128 { largos.push(u24(ref d, p) * 2); p += 3; } else { largos.push(0); }
+    }
+    let n: U64 = bytes.u8(ref d, p);
+    let mut m = modulo.en_blanco(ref "Digital Symphony", bytes.texto(ref d, p + 1, n), canales);
+    for c in 0..canales { m.pan[c] = if c % 4 == 1 or c % 4 == 2 { 64 } else { 192 }; }
+    m.es_mod = true;
+    m.sin_tope = true;
+    p += 1 + n;
+    // Qué efectos deja usar la canción, un bit por cada uno.
+    let vale = p;
+    p += 8;
+    let lista = trozo(ref d, p, ordenes * canales * 2);
+    if lista.datos.len() < ordenes * canales * 2 { return None; }
+    p = lista.fin;
+    let mut celdas: List[U8] = [];
+    let mut hechas: U64 = 0;
+    // Las pistas van de dos mil en dos mil.
+    while hechas < pistas {
+        let k = if pistas - hechas > 2000 { 2000 } else { pistas - hechas };
+        let t = trozo(ref d, p, k * 256);
+        if t.datos.len() < k * 256 { return None; }
+        p = t.fin;
+        let mut i: U64 = 0;
+        while i < k * 256 { celdas.push(t.datos[i]); i += 1; }
+        hechas += k;
+    }
+    for o in 0..ordenes {
+        m.ordenes.push(o);
+        let base = modulo.patron(mut m, 64);
+        for c in 0..canales {
+            let pista: U64 = bytes.u16(ref lista.datos, (o * canales + c) * 2);
+            if pista < pistas {
+                for f in 0..64 {
+                    let q = pista * 256 + f * 4;
+                    let z = base + (f * canales + c) * 5;
+                    let a: U32 = celdas[q];
+                    let b: U32 = celdas[q + 1];
+                    let e: U32 = celdas[q + 2];
+                    let g: U32 = celdas[q + 3];
+                    if a & 63 > 0 { m.celdas[z] = (a & 63) + 36; }
+                    m.celdas[z + 1] = (a >> 6) | ((b & 15) << 2);
+                    let cual = (b >> 6) | ((e & 15) << 2);
+                    if bytes.u8(ref d, vale + (cual >> 3)) >> (cual & 7) & 1 == 1 {
+                        let par = efecto(cual, (e >> 4) | (g << 4));
+                        m.celdas[z + 2] = par >> 16;
+                        m.celdas[z + 3] = (par >> 8) & 255;
+                        m.celdas[z + 4] = par & 255;
+                    }
+                }
+            }
+        }
+    }
+    let mut todo: U64 = 0;
+    for i in 0..63 {
+        let nombre = nombres[i] & 63;
+        let titulo = bytes.texto(ref d, p, nombre);
+        p += nombre;
+        let nada: List[I16] = [];
+        if nombres[i] >= 128 {
+            modulo.anade(mut m, modulo.muestra(titulo, 0), ref nada, 0, 0, false);
+        } else {
+            let bi = u24(ref d, p) * 2;
+            let bl = u24(ref d, p + 3) * 2;
+            let v: I32 = bytes.u8(ref d, p + 6);
+            let fino: I32 = bytes.u8(ref d, p + 7) & 15;
+            let mut mu = modulo.muestra(titulo, if v > 64 { 64 } else { v });
+            mu.fino = ((fino ^ 8) - 8) * 16;
+            p += 8;
+            let mut datos: List[I16] = [];
+            let largo = largos[i];
+            if largo > 0 {
+                // El ordenador más grande de la casa tenía 16 MB.
+                todo += largo;
+                if todo > 16777216 { return None; }
+                let clase = bytes.u8(ref d, p);
+                p += 1;
+                if clase > 5 { return None; }
+                if clase == 0 {
+                    let mut k: U64 = 0;
+                    while k < largo and p + k < d.len() {
+                        let x: U32 = d[p + k];
+                        datos.push(de_mu(((x & 1) << 7) | ((x ^ 255) >> 1)));
+                        k += 1;
+                    }
+                    p += largo;
+                }
+                if clase == 1 {
+                    let t = lzw(ref d, p, largo);
+                    let mut va: U32 = 0;
+                    for x in t.datos {
+                        va = va + x & 255;
+                        if datos.len() < largo { let y: I32 = va; datos.push(((y ^ 128) - 128) * 256); }
+                    }
+                    p = t.fin;
+                }
+                if clase == 2 { datos = modulo.de_8(ref d, p, largo, true); p += largo; }
+                if clase == 3 { datos = modulo.de_16(ref d, p, largo, false, true); p += largo * 2; }
+                if clase >= 4 {
+                    let t = diferencias(ref d, p, largo);
+                    if clase == 4 { datos = modulo.de_8(ref t.datos, 0, largo, false); } else {
+                        for x in t.datos { let y: U32 = x; datos.push(de_mu(if y > 127 { y ^ 127 } else { y })); }
+                    }
+                    p = t.fin;
+                }
+            }
+            modulo.anade(mut m, mu, ref datos, bi, if bl > 2 { bl } else { 0 }, false);
+        }
+    }
+    if nota > 0 {
+        let t = trozo(ref d, p, if nota > 8000 { 8000 } else { nota });
+        m.texto = bytes.texto(ref t.datos, 0, t.datos.len()) + "\n" + m.texto;
+    }
+    Some(m)
+}

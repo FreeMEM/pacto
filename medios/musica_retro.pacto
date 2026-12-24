@@ -1,0 +1,77 @@
+module medios.musica_retro level 1
+
+use bibliotecas.mando
+use bibliotecas.sdl
+use medios.ventana.lienzo
+use medios.ventana.retro
+use medios.ventana.estilo
+
+// El reproductor de música de ordenadores de 8 y 16 bits. Se lanza con la carpeta de la música: --root ~/Música/retro
+//
+// Escribir busca. Intro toca la elegida, el espacio para y sigue, y las flechas mueven la lista y saltan diez segundos. Con
+// Mayús, las flechas cambian de canción dentro del fichero; con Control, de fichero y de volumen. Control+F marca como
+// favorita, Control+S pone al azar, Control+R repite, Control+G quita o pone que todas suenen igual de fuerte, F11 llena la
+// pantalla y Control+Q sale.
+
+fn main(leer: Key[FsRead], escribir: Key[FsWrite], tiempo: Key[Clock]) -> Result[(), Text] effects { par, extern, alloc, clock.read, fs.read, fs.write } {
+    let db = retro.abre_coleccion(ref leer, ref escribir)?;
+    let v = sdl.abrir_ventana(ref "Música retro", 1120, 720)?;
+    let s = sdl.abrir_sonido(48000, 2)?;
+    let mut t = estilo.abre_letras()?;
+    let mut a = retro.nueva(ref leer, ref db, sdl.ahora());
+    retro.pon_volumen(mut a, ref s, 0.85);
+    let mut l = lienzo.nuevo(1120, 720);
+    // Sin escritorio que escuche, se queda vacío.
+    let escritorio = mando.abrir(ref "musica_retro", ref "Música retro");
+    let mut contado: U64 = 0;
+    let mut quieto = false;
+    let mut se_veia = false;
+    let mut cambia = true;
+    let mut pintado: U64 = 0;
+    while not a.acaba {
+        // Sin nada que mover en la ventana, se espera a que pase algo.
+        let visible = sdl.se_ve(ref v);
+        if not quieto or visible and not se_veia { cambia = true; }
+        se_veia = visible;
+        let m = sdl.tamano(ref v);
+        if m[0] != l.an or m[1] != l.al { if m[0] > 0 and m[1] > 0 { l = lienzo.nuevo(m[0], m[1]); cambia = true; } }
+        // Sesenta cuadros por segundo como mucho.
+        let van = sdl.ahora() - pintado;
+        let mut espera: I32 = if quieto and not cambia { 100 } else { if visible and van < 16 { 16 - van } else { if visible { 0 } else { 15 } } };
+        let mut hay = true;
+        while hay {
+            match sdl.evento(ref v, espera) {
+                Some(e) => { retro.atiende(mut a, e, mut t, ref leer, ref s, ref db, ref v, l.an, l.al); cambia = true; },
+                None => { hay = false; },
+            }
+            espera = 0;
+        }
+        match escritorio {
+            Some(m) => {
+                let mut pide = true;
+                while pide {
+                    match mando.orden(ref m) {
+                        Some(o) => { retro.obedece(mut a, o, ref leer, ref s, ref db); cambia = true; contado = 0; },
+                        None => { pide = false; },
+                    }
+                }
+                if sdl.ahora() - contado >= 200 {
+                    contado = sdl.ahora();
+                    let p = retro.pieza(ref a, sdl.pendientes(ref s));
+                    mando.cuenta(ref m, ref p);
+                }
+            },
+            None => {},
+        }
+        retro.alimenta(mut a, ref leer, ref s, ref db);
+        retro.mira(mut a, ref leer, ref db);
+        if visible and cambia and sdl.ahora() - pintado >= 16 {
+            pintado = sdl.ahora();
+            cambia = false;
+            retro.pinta(mut l, mut t, ref a, sdl.pendientes(ref s));
+            let _e = sdl.ensenar(ref v, ref l.px, l.an, l.al);
+        }
+        quieto = a.faltan.len() == 0 and not (a.en_marcha and a.sonando.len() > 0);
+    }
+    Ok(())
+}

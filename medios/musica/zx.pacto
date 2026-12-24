@@ -1,0 +1,182 @@
+module medios.musica.zx level 1
+
+use medios.bytes
+use medios.maquinas.ay
+use medios.maquinas.ay.{Ay}
+use medios.maquinas.z80
+use medios.maquinas.z80.{Cpu, Bus}
+
+// Ficheros AY (ZXAYEMUL): el programa de música original de un juego de Spectrum o de Amstrad, que se ejecuta tal cual
+// en un Z80 con su chip de sonido.
+
+pub type Maquina {
+    cpu: Cpu,
+    bus: Bus,
+    ay: Ay,
+    /// Pulsos del procesador por segundo y por interrupción.
+    reloj: U64,
+    cuadro: U64,
+    proxima: U64,
+    salida: U32,
+    /// El pulso en el que acaba el último instante hecho.
+    meta: F64,
+    /// El altavoz del Spectrum: si está fuera, desde cuándo, y cuánto lo ha estado en este instante.
+    pito: Bool,
+    pito_desde: U64,
+    pito_suma: U64,
+    pito_media: F32,
+    /// Lo pone el programa al usar los puertos del Amstrad.
+    amstrad: Bool,
+    /// El último dato puesto en el puerto A del Amstrad, a la espera de la orden.
+    dato: U8,
+}
+
+pub type Cancion {
+    titulo: Text,
+    autor: Text,
+    nota: Text,
+    canciones: U64,
+    primera: U64,
+}
+
+/// ¿Es un fichero AY de los que llevan el programa dentro?
+pub fn es(d: ref List[U8]) -> Bool effects { alloc } { d.len() > 20 and bytes.texto(ref d, 0, 8) == "ZXAYEMUL" }
+
+/// Sigue un puntero relativo: dos bytes con signo, contados desde donde están.
+fn puntero(d: ref List[U8], i: U64) -> U64 {
+    let x: U64 = bytes.u16b(ref d, i);
+    if x == 0 { return 0; }
+    (i + x + (if x > 32767 { 4294901760 } else { 0 })) & 4294967295
+}
+
+/// Lo que dice el fichero de sí mismo.
+pub fn ficha(d: ref List[U8], cual: U64) -> Cancion effects { alloc } {
+    let tabla = puntero(ref d, 18);
+    let ultima: U64 = bytes.u8(ref d, 16);
+    Cancion {
+        titulo: bytes.texto(ref d, puntero(ref d, tabla + cual * 4), 120), autor: bytes.texto(ref d, puntero(ref d, 12), 120),
+        nota: bytes.texto(ref d, puntero(ref d, 14), 200), canciones: ultima + 1, primera: bytes.u8(ref d, 17),
+    }
+}
+
+/// Monta la máquina con una de las canciones del fichero, lista para sonar.
+pub fn monta(d: ref List[U8], cual: U64, salida: U32) -> Maquina effects { alloc } {
+    let mut b = z80.bus();
+    let mut c = z80.nueva();
+    for i in 0..256 { b.ram[i] = 201; }
+    for i in 256..16384 { b.ram[i] = 255; }
+    b.ram[56] = 251;
+    let datos = puntero(ref d, puntero(ref d, 18) + cual * 4 + 2);
+    let puntos = puntero(ref d, datos + 10);
+    let mut bloque = puntero(ref d, datos + 12);
+    let mut inicio: U32 = bytes.u16b(ref d, puntos + 2);
+    let cada: U32 = bytes.u16b(ref d, puntos + 4);
+    if inicio == 0 { inicio = bytes.u16b(ref d, bloque); }
+    let mut quedan: U64 = 64;
+    while quedan > 0 and bytes.u16b(ref d, bloque) != 0 {
+        let a: U64 = bytes.u16b(ref d, bloque);
+        let mut n: U64 = bytes.u16b(ref d, bloque + 2);
+        let de = puntero(ref d, bloque + 4);
+        if a + n > 65536 { n = 65536 - a; }
+        if de + n > d.len() { n = if de < d.len() { d.len() - de } else { 0 }; }
+        for i in 0..n { b.ram[a + i] = d[de + i]; }
+        bloque += 6;
+        quedan -= 1;
+    }
+    // El programa que hace de sistema: llama al inicio y, en cada interrupción, a la música.
+    let im2: Array[U8, 10] = [243, 205, inicio & 255, (inicio >> 8) & 255, 237, 94, 251, 118, 24, 250];
+    let im1: Array[U8, 13] = [243, 205, inicio & 255, (inicio >> 8) & 255, 237, 86, 251, 118, 205, cada & 255, (cada >> 8) & 255, 24, 247];
+    if cada == 0 { for i in 0..10 { b.ram[i] = im2[i]; } } else { for i in 0..13 { b.ram[i] = im1[i]; } }
+    let par: U32 = bytes.u16b(ref d, datos + 8);
+    for i in 0..4 { z80.pon_par(mut c, i, par); }
+    c.otros = c.r.copy();
+    c.ix = par;
+    c.iy = par;
+    c.i = 3;
+    c.sp = bytes.u16b(ref d, puntos);
+    Maquina {
+        cpu: c, bus: b, ay: ay.nuevo(1773400.0, salida, false, 1), reloj: 3546900, cuadro: 70908, proxima: 70908, salida: salida,
+        meta: 0.0, pito: false, pito_desde: 0, pito_suma: 0, pito_media: 0.0, amstrad: false, dato: 0,
+    }
+}
+
+/// Atiende lo que el programa ha escrito en un puerto. Devuelve si cambia lo que suena en el chip.
+fn puerto(m: mut Maquina) -> Bool {
+    let p = m.bus.puerto;
+    let v = m.bus.valor;
+    let alto = p >> 8;
+    // Amstrad: el dato va al puerto F4 y la orden (elegir o escribir) al F6.
+    if not m.amstrad and alto == 246 and v & 192 == 192 and p & 255 != 254 and p & 255 != 253 {
+        m.amstrad = true;
+        m.reloj = 4000000;
+        m.cuadro = 80000;
+        m.proxima = m.cpu.t + 80000;
+        m.ay.pasos = 125000.0 / m.salida.to_f64();
+    }
+    if alto == 244 and p & 255 != 253 { m.dato = v; return false; }
+    if m.amstrad and alto == 246 {
+        if v & 192 == 192 { m.bus.elegido = m.dato & 15; }
+        return v & 192 == 128;
+    }
+    if m.amstrad { return false; }
+    if p & 1 == 0 {
+        // El altavoz: el bit 4 del puerto FE.
+        let nuevo = v & 16 != 0;
+        if m.pito and not nuevo { m.pito_suma += m.cpu.t - m.pito_desde; }
+        if nuevo and not m.pito { m.pito_desde = m.cpu.t; }
+        m.pito = nuevo;
+        return false;
+    }
+    if p & 49154 == 49152 { m.bus.elegido = v & 15; return false; }
+    if p & 49154 == 32768 { m.dato = v; return true; }
+    false
+}
+
+/// Suma `n` instantes de sonido a `sale`, estéreo.
+pub fn rellena(m: mut Maquina, sale: mut List[F32], n: U64) requires sale.len() >= n * 2 "cada instante lleva dos números" {
+    let mascara: Array[U8, 16] = [255, 15, 255, 15, 255, 15, 31, 255, 31, 31, 31, 255, 255, 15, 255, 255];
+    let salida: U64 = m.salida;
+    let mut hecho: U64 = 0;
+    for i in 0..n {
+        m.meta += m.reloj.to_f64() / salida.to_f64();
+        let hasta: U64 = m.meta.to_i64();
+        let desde = m.cpu.t;
+        if m.pito { m.pito_desde = desde; }
+        m.pito_suma = 0;
+        while m.cpu.t < hasta {
+            z80.paso(mut m.cpu, mut m.bus);
+            if m.bus.hay {
+                m.bus.hay = false;
+                if puerto(mut m) {
+                    // El chip suena como estaba hasta este instante, y cambia desde aquí.
+                    if i > hecho { ay.suena(mut m.ay, mut sale, hecho, i - hecho, 12000.0); hecho = i; }
+                    let r = m.bus.elegido & 15;
+                    let v = m.dato & mascara[r];
+                    m.bus.ay[r] = v;
+                    ay.escribe(mut m.ay, r, v);
+                }
+            }
+            if m.cpu.t >= m.proxima {
+                m.proxima += m.cuadro;
+                z80.interrumpe(mut m.cpu, mut m.bus);
+            }
+        }
+        if m.pito { m.pito_suma += m.cpu.t - m.pito_desde; m.pito_desde = m.cpu.t; }
+        let largo = m.cpu.t - desde;
+        if largo > 0 {
+            let x = m.pito_suma.to_f32() / largo.to_f32();
+            m.pito_media += (x - m.pito_media) * 0.0005;
+            let y = (x - m.pito_media) * 9000.0;
+            sale[i * 2] += y;
+            sale[i * 2 + 1] += y;
+        }
+    }
+    if n > hecho { ay.suena(mut m.ay, mut sale, hecho, n - hecho, 12000.0); }
+}
+
+/// Los segundos que dice el fichero que dura una canción, o 0 si no lo dice.
+pub fn segundos(d: ref List[U8], cual: U64) -> U64 {
+    let datos = puntero(ref d, puntero(ref d, 18) + cual * 4 + 2);
+    let cuadros = bytes.u16b(ref d, datos + 4) + bytes.u16b(ref d, datos + 6);
+    cuadros / 50
+}

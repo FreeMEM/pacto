@@ -1,0 +1,2291 @@
+module medios.musica.cancion level 1
+
+use medios.maquinas.led
+use medios.maquinas.led.{Led}
+use medios.musica.masi
+use medios.musica.mod
+use medios.musica.parientes
+use medios.musica.rarezas
+use medios.musica.desorden
+use medios.musica.liquido
+use medios.musica.stm
+use medios.musica.mtm
+use medios.musica.okt
+use medios.musica.dsym
+use medios.musica.tcb
+use medios.musica.primos
+use medios.musica.far
+use medios.musica.ult
+use medios.musica.dbm
+use medios.musica.deli
+use medios.musica.dtm
+use medios.musica.med
+use medios.musica.xm
+use medios.musica.s3m
+use medios.musica.it
+use medios.musica.modulo.{Modulo}
+use medios.musica.voces
+use medios.musica.motor_xm
+use medios.musica.pecera
+use medios.musica.dmf
+use medios.musica.mdl
+use medios.musica.imf
+use medios.musica.ams
+use medios.musica.motor_it
+use medios.musica.zx
+use medios.musica.hsc
+use medios.musica.juegos_amiga
+use medios.musica.kss
+use medios.musica.ym
+use medios.musica.pt
+use medios.musica.stc
+use medios.musica.fxm
+use medios.musica.sqt
+use medios.musica.ftc
+use medios.musica.gtr
+use medios.musica.psm
+use medios.musica.st11
+use medios.musica.c64
+use medios.musica.s98
+use medios.musica.eup
+use medios.musica.mbm
+use medios.musica.fst
+use medios.musica.mgs
+use medios.musica.bgm
+use medios.musica.opx
+use medios.musica.hipc
+use medios.musica.arkos
+use medios.musica.maxtrax
+use medios.musica.hipst
+use medios.musica.fmp
+use medios.musica.tfe
+use medios.musica.starkos
+use medios.musica.pmd
+use medios.musica.sam
+use medios.musica.pokeynoise
+use medios.musica.sap
+use medios.musica.midi
+use medios.musica.adlib
+use medios.musica.tfmx
+use medios.musica.ahx
+use medios.musica.fc
+use medios.musica.bp
+use medios.musica.puma
+use medios.musica.jam
+use medios.musica.mugician
+use medios.musica.sidmon2
+use medios.musica.infogrames
+use medios.musica.loriciel
+use medios.musica.fplayer
+use medios.musica.medley
+use medios.musica.funk
+use medios.musica.amcomp
+use medios.musica.doda
+use medios.musica.suntronic
+use medios.musica.beepola
+use medios.musica.aon
+use medios.musica.japones
+use medios.musica.mdx
+use medios.musica.symmod
+use medios.musica.symphonie
+use medios.musica.sonic
+use medios.musica.synthesis
+use medios.musica.fabrica
+use medios.musica.sctrl
+use medios.musica.joseph
+use medios.musica.follin
+use medios.musica.syntracker
+use medios.musica.instereo
+use medios.musica.instereo1
+use medios.musica.voodoo
+use medios.musica.delta
+use medios.musica.musicline
+use medios.musica.quartet
+use medios.musica.ssd
+use medios.musica.magicsynth
+use medios.musica.magicsynth25
+use medios.musica.musicmon
+use medios.musica.magicsynth30
+use medios.musica.tao_hubbard
+use medios.musica.soundsmith
+use medios.musica.archimedes
+use medios.musica.armalyte
+use medios.musica.chipmon
+use medios.musica.crossley
+use medios.musica.cybertracker
+use medios.musica.dosound
+use medios.musica.graoumf
+use medios.musica.quadra
+use medios.musica.dss
+use medios.musica.elof
+use medios.musica.ftm
+use medios.musica.graftgold
+use medios.musica.musixx
+use medios.musica.psgtracker
+use medios.musica.sndh
+use medios.musica.sc68
+use medios.musica.scharvona
+use medios.musica.stos
+use medios.musica.tfmx_st
+use medios.musica.victracker
+use bibliotecas.sinte
+
+// La puerta común a todos los formatos: abrir una canción, sin saber de qué clase es, y pedirle sonido.
+
+/// Una canción abierta. De cada lista de motores hay uno como mucho: el que la toca.
+pub type Cancion {
+    formato: Text,
+    titulo: Text,
+    autor: Text,
+    nota: Text,
+    /// Cuántas canciones trae el fichero y cuál de ellas es esta, desde 0.
+    canciones: U64,
+    /// Los números que el fichero da a sus canciones, si hubo que escucharlo para saberlos (KSS). Quien los guarde se ahorra repetirlo.
+    numeros: List[U64],
+    cual: U64,
+    /// Lo que hay que multiplicar para que todos los formatos suenen parecido de fuerte.
+    fuerza: F32,
+    /// El filtro de lo agudo del Amiga.
+    led: Led,
+    modulo: List[Modulo],
+    con_xm: List[motor_xm.Estado],
+    con_it: List[motor_it.Estado],
+    con_zx: List[zx.Maquina],
+    con_kss: List[kss.Kss],
+    con_sam: List[sam.Sam],
+    con_ym: List[ym.Grabacion],
+    con_pt: List[pt.Tocada],
+    con_stc: List[stc.Tocada],
+    con_fxm: List[fxm.Tocada],
+    con_sqt: List[sqt.Tocada],
+    con_ftc: List[ftc.Tocada],
+    con_gtr: List[gtr.Tocada],
+    con_psm: List[psm.Tocada],
+    con_c64: List[c64.Maquina],
+    con_sap: List[sap.Maquina],
+    con_midi: List[midi.Partitura],
+    con_adlib: List[adlib.Tocada],
+    con_tfmx: List[tfmx.Tfmx],
+    con_ahx: List[ahx.Ahx],
+    con_fc: List[fc.Fc],
+    con_bp: List[bp.Bp],
+    con_puma: List[puma.Puma],
+    con_jam: List[jam.Jam],
+    con_mug: List[mugician.Mug],
+    con_sid2: List[sidmon2.Sid2],
+    con_info: List[infogrames.Infogrames],
+    con_lori: List[loriciel.Loriciel],
+    con_fpl: List[fplayer.Future],
+    con_med: List[medley.Medley],
+    con_funk: List[funk.Funk],
+    con_amc: List[amcomp.Compuesta],
+    con_beep: List[beepola.Beepola],
+    con_aon: List[aon.Aon],
+    con_syph: List[symphonie.Symphonie],
+    con_mdx: List[mdx.Mdx],
+    con_s98: List[s98.S98],
+    con_eup: List[eup.Eup],
+    con_mbm: List[mbm.Mbm],
+    con_fst: List[fst.Fst],
+    con_mgs: List[mgs.Mgs],
+    con_bgm: List[bgm.Bgm],
+    con_opx: List[opx.Opx],
+    con_hipc: List[hipc.Hipc],
+    con_arkos: List[arkos.Arkos],
+    con_maxtrax: List[maxtrax.Maxtrax],
+    con_hipst: List[hipst.Hipst],
+    con_fmp: List[fmp.Fmp],
+    con_tfe: List[tfe.Tfe],
+    con_starkos: List[starkos.Starkos],
+    con_pmd: List[pmd.Pmd],
+    con_sonic: List[sonic.Sonic],
+    con_syn: List[synthesis.Synthesis],
+    con_fab: List[fabrica.Fabrica],
+    con_ctrl: List[sctrl.Control],
+    con_jos: List[joseph.Joseph],
+    con_fol: List[follin.Follin],
+    con_synt: List[syntracker.SynTracker],
+    con_is: List[instereo.InStereo],
+    con_is1: List[instereo1.InStereo1],
+    con_voo: List[voodoo.Voodoo],
+    con_delta: List[delta.Delta],
+    con_ml: List[musicline.Musicline],
+    con_q4: List[quartet.Quartet],
+    con_ssd: List[ssd.Ssd],
+    con_magico: List[magicsynth.Magico],
+    con_magico25: List[magicsynth25.Magico],
+    con_mon: List[musicmon.Mon],
+    con_magico30: List[magicsynth30.Magico],
+    con_mmmo: List[tao_hubbard.Mmmo],
+    con_elof: List[elof.Elof],
+    con_psgt: List[psgtracker.Psgt],
+    con_cyber: List[cybertracker.Cyber],
+    con_msxx: List[musixx.Musixx],
+    con_vict: List[victracker.Victracker],
+    con_schar: List[scharvona.Scharvona],
+    con_arma: List[armalyte.Armalyte],
+    con_cross: List[crossley.Crossley],
+    con_chipmon: List[chipmon.ChipMon],
+    con_stos: List[stos.Stos],
+    con_tfst: List[tfmx_st.TfmxSt],
+    con_graft: List[graftgold.Graftgold],
+    con_dosound: List[dosound.DoSound],
+    con_ss: List[soundsmith.Sonido],
+    con_arq: List[archimedes.Sonido],
+    con_gra: List[graoumf.Sonido],
+    con_quadra: List[quadra.Quadra],
+    con_dss: List[dss.Estudio],
+    con_ftm: List[ftm.Ftm],
+    con_sndh: List[sndh.Maquina],
+    con_juego: List[juegos_amiga.Maquina],
+}
+
+fn vacia(formato: Text, titulo: Text) -> Cancion {
+    Cancion {
+        formato: formato, titulo: titulo, autor: "", nota: "", canciones: 1, numeros: [], cual: 0, fuerza: 1.0, led: led.nuevo(), modulo: [], con_xm: [], con_it: [], con_zx: [], con_kss: [], con_sam: [], con_ym: [], con_pt: [], con_stc: [], con_fxm: [], con_sqt: [], con_ftc: [], con_gtr: [], con_psm: [], con_c64: [], con_sap: [], con_midi: [], con_adlib: [], con_tfmx: [], con_ahx: [], con_fc: [], con_bp: [], con_puma: [], con_jam: [], con_quadra: [], con_dss: [], con_mug: [], con_sid2: [], con_info: [], con_lori: [], con_fpl: [], con_med: [], con_funk: [], con_amc: [], con_beep: [], con_aon: [], con_syph: [], con_mdx: [], con_s98: [], con_mgs: [], con_bgm: [], con_opx: [], con_hipc: [], con_arkos: [], con_maxtrax: [], con_hipst: [], con_fst: [], con_mbm: [], con_eup: [], con_fmp: [], con_tfe: [], con_starkos: [], con_pmd: [], con_sonic: [], con_syn: [], con_fab: [], con_ctrl: [], con_jos: [], con_fol: [], con_synt: [], con_is: [], con_is1: [], con_voo: [], con_delta: [], con_ml: [], con_q4: [], con_ssd: [], con_magico: [], con_magico25: [], con_mon: [], con_magico30: [], con_mmmo: [], con_elof: [], con_psgt: [], con_cyber: [], con_msxx: [], con_vict: [], con_schar: [], con_arma: [], con_cross: [], con_chipmon: [], con_stos: [], con_tfst: [], con_graft: [], con_dosound: [], con_ss: [], con_arq: [], con_gra: [], con_ftm: [], con_sndh: [], con_juego: [],
+    }
+}
+
+fn de_modulo(m: Modulo, cual: U64, salida: U32, numeros: ref List[U64]) -> Cancion effects { alloc } {
+    let mut c = vacia(m.formato.copy(), m.titulo.copy());
+    c.nota = m.texto.copy();
+    // Las canciones de Imperium Galactica están grabadas muy flojas.
+    c.fuerza = if m.formato == "XMF" and m.mezcla > 48 { 1.05 } else { 0.35 };
+    // En Liquid Tracker, la muestra y el canal suenan enteros a la mitad de su tope.
+    if m.formato == "LIQ" { c.fuerza = 1.4; }
+    if m.formato == "S3M" or m.formato == "IT" or m.formato == "PLM" or m.formato == "667" or m.formato == "RTM" or m.formato == "LIQ" or m.formato == "STM" or m.formato == "PTM" or m.formato == "DMF" or m.formato == "MDL" or m.formato == "IMF" or m.formato == "AMS" or m.formato == "AMF" or m.formato == "GDM" or m.formato == "DSM" or m.formato == "CBA" or m.formato == "C67" or m.formato == "MASI" {
+        let valen = if numeros.len() > 0 { numeros.copy() } else { motor_it.canciones(ref m) };
+        let k = if cual < valen.len() { cual } else { 0 };
+        let mut e = motor_it.nuevo(ref m, salida);
+        motor_it.empieza_en(ref m, mut e, valen[k]);
+        c.canciones = valen.len();
+        c.cual = k;
+        c.numeros = valen;
+        c.con_it.push(e);
+    } else {
+        let valen = if numeros.len() > 0 { numeros.copy() } else { motor_xm.canciones(ref m) };
+        let k = if cual < valen.len() { cual } else { 0 };
+        let mut e = motor_xm.nuevo(ref m, salida);
+        motor_xm.empieza_en(ref m, mut e, valen[k]);
+        c.canciones = valen.len();
+        c.cual = k;
+        c.numeros = valen;
+        c.con_xm.push(e);
+    }
+    c.modulo.push(m);
+    c
+}
+
+/// Las canciones de un PSM de Epic comparten patrones y muestras, pero cada una lleva su lista: se lee solo la que se pide.
+fn abre_masi(d: ref List[U8], cual: U64, salida: U32) -> Option[Cancion] effects { alloc } {
+    let hay = masi.canciones(ref d);
+    let k = if cual < hay { cual } else { 0 };
+    match masi.leer(ref d, k) {
+        None => None,
+        Some(m) => {
+            let desde: List[U64] = [0];
+            let mut c = de_modulo(m, 0, salida, ref desde);
+            c.numeros = [];
+            c.canciones = hay;
+            c.cual = k;
+            Some(c)
+        },
+    }
+}
+
+fn de_ym(g: ym.Grabacion) -> Cancion effects { alloc } {
+    let mut c = vacia(g.formato.copy(), g.titulo.copy());
+    c.autor = g.autor.copy();
+    c.nota = g.nota.copy();
+    c.con_ym.push(g);
+    c
+}
+
+fn de_pt(p: pt.Tocada) -> Cancion effects { alloc } {
+    let mut c = vacia(if p.clase == 3 { "PT3" } else { if p.clase == 2 { "PT2" } else { "STP" } }, p.titulo.copy());
+    c.autor = p.autor.copy();
+    c.con_pt.push(p);
+    c
+}
+
+fn lee_stc(d: ref List[U8]) -> U32 {
+    if stc.es_stc(ref d) { return 1; }
+    if stc.es_pt1(ref d) { return 2; }
+    if stc.es_asc(ref d) { return 3; }
+    if stc.es_psc(ref d) { return 4; }
+    0
+}
+
+fn abre_stc(d: ref List[U8], clase: U32, salida: U32) -> Cancion effects { alloc } {
+    let p = stc.leer(ref d, clase, salida);
+    let mut c = vacia(if clase == 1 { "STC" } else { if clase == 2 { "PT1" } else { if clase == 3 { "ASC" } else { "PSC" } } }, p.titulo.copy());
+    c.autor = p.autor.copy();
+    c.con_stc.push(p);
+    c
+}
+
+fn abre_fxm(d: ref List[U8], salida: U32) -> Cancion effects { alloc } {
+    let mut c = vacia("FXM", "");
+    c.con_fxm.push(fxm.leer(ref d, salida));
+    c
+}
+
+fn abre_ftc(d: ref List[U8], salida: U32) -> Cancion effects { alloc } {
+    let p = ftc.leer(ref d, salida);
+    let mut c = vacia("FTC", p.titulo.copy());
+    c.con_ftc.push(p);
+    c
+}
+
+fn abre_gtr(d: ref List[U8], salida: U32) -> Cancion effects { alloc } {
+    let p = gtr.leer(ref d, salida);
+    let mut c = vacia("GTR", p.titulo.copy());
+    c.con_gtr.push(p);
+    c
+}
+
+fn abre_sqt(d: ref List[U8], salida: U32) -> Cancion effects { alloc } {
+    let mut c = vacia("SQT", "");
+    c.con_sqt.push(sqt.leer(ref d, salida));
+    c
+}
+
+fn abre_psm(d: ref List[U8], salida: U32) -> Cancion effects { alloc } {
+    let mut c = vacia("PSM", "");
+    c.con_psm.push(psm.leer(ref d, salida));
+    c
+}
+
+fn lee_pt(d: ref List[U8], salida: U32) -> Option[pt.Tocada] effects { alloc } {
+    if pt.es_pt3(ref d) { return pt.leer(ref d, 3, salida); }
+    if pt.es_stp(ref d) { return pt.leer(ref d, 1, salida); }
+    if pt.es_pt2(ref d) { return pt.leer(ref d, 2, salida); }
+    None
+}
+
+fn lee_ym(d: ref List[U8], salida: U32) -> Option[ym.Grabacion] effects { alloc } {
+    if ym.es(ref d) { return ym.leer(ref d, salida); }
+    if ym.es_vtx(ref d) { return ym.leer_vtx(ref d, salida); }
+    None
+}
+
+fn abre_zx(d: ref List[U8], cual: U64, salida: U32) -> Cancion effects { alloc } {
+    let primera = zx.ficha(ref d, 0);
+    let elegida = if cual < primera.canciones { cual } else { 0 };
+    let zx.Cancion { titulo, autor, nota, canciones, primera: _ } = zx.ficha(ref d, elegida);
+    let mut c = vacia("AY", titulo);
+    c.canciones = canciones;
+    c.cual = elegida;
+    c.autor = autor;
+    c.nota = nota;
+    c.con_zx.push(zx.monta(ref d, elegida, salida));
+    c
+}
+
+fn abre_kss(d: ref List[U8], cual: U64, salida: U32, numeros: ref List[U64]) -> Cancion effects { alloc, par } {
+    let mut c = vacia("KSS", "");
+    let valen = if numeros.len() > 0 { numeros.copy() } else { kss.canciones(ref d) };
+    c.canciones = valen.len();
+    c.cual = if cual < valen.len() { cual } else { 0 };
+    c.con_kss.push(kss.monta(ref d, valen[c.cual], salida));
+    c.numeros = valen;
+    c
+}
+
+fn abre_sam(d: ref List[U8], cual: U64, salida: U32) -> Cancion effects { alloc } {
+    let mut c = vacia(sam.formato(ref d), "");
+    c.canciones = sam.canciones(ref d);
+    c.cual = if cual < c.canciones { cual } else { 0 };
+    c.con_sam.push(sam.monta(ref d, c.cual, salida));
+    c
+}
+
+fn lee_modulo(d: ref List[U8]) -> Option[Modulo] effects { alloc } {
+    if xm.es(ref d) { return xm.leer(ref d); }
+    if s3m.es(ref d) { return s3m.leer(ref d); }
+    if it.es(ref d) { return it.leer(ref d); }
+    if stm.es(ref d) { return stm.leer(ref d); }
+    if mtm.es(ref d) { return mtm.leer(ref d); }
+    if med.es(ref d) { return med.leer(ref d); }
+    if primos.es_digi(ref d) { return primos.leer_digi(ref d); }
+    if primos.es_sfx(ref d) { return primos.leer_sfx(ref d); }
+    if dtm.es(ref d) { return dtm.leer(ref d); }
+    if primos.es_st26(ref d) { return primos.leer_st26(ref d); }
+    if dbm.es(ref d) { return dbm.leer(ref d); }
+    if ult.es(ref d) { return ult.leer(ref d); }
+    if far.es(ref d) { return far.leer(ref d); }
+    if dmf.es(ref d) { return dmf.leer(ref d); }
+    if mdl.es(ref d) { return mdl.leer(ref d); }
+    if imf.es(ref d) { return imf.leer(ref d); }
+    if ams.es(ref d) { return ams.leer(ref d); }
+    if pecera.es_amf(ref d) { return pecera.leer_amf(ref d); }
+    if pecera.es_ptm(ref d) { return pecera.leer_ptm(ref d); }
+    if pecera.es_gdm(ref d) { return pecera.leer_gdm(ref d); }
+    if pecera.es_dsm(ref d) { return pecera.leer_dsm(ref d); }
+    if okt.es(ref d) { return okt.leer(ref d); }
+    if dsym.es(ref d) { return dsym.leer(ref d); }
+    if tcb.es(ref d) { return tcb.leer(ref d); }
+    if mtm.es_669(ref d) { return mtm.leer_669(ref d); }
+    if parientes.es(ref d) { return parientes.leer(ref d); }
+    if rarezas.es_cba(ref d) { return rarezas.leer_cba(ref d); }
+    if liquido.es_liq(ref d) { return liquido.leer_liq(ref d); }
+    if liquido.es_no(ref d) { return liquido.leer_no(ref d); }
+    if desorden.es_plm(ref d) { return desorden.leer_plm(ref d); }
+    if desorden.es_667(ref d) { return desorden.leer_667(ref d); }
+    if desorden.es_rtm(ref d) { return desorden.leer_rtm(ref d); }
+    if mod.es(ref d) { return mod.leer(ref d); }
+    if rarezas.es_xmf(ref d) { return rarezas.leer_xmf(ref d); }
+    if rarezas.es_c67(ref d) { return rarezas.leer_c67(ref d); }
+    if primos.es_gmc(ref d) { return primos.leer_gmc(ref d); }
+    None
+}
+
+fn abre_c64(d: ref List[U8], cual: U64, salida: U32) -> Cancion effects { alloc } {
+    let c64.Ficha { titulo, autor, nota, formato, canciones, primera } = c64.ficha(ref d);
+    let elegida = if cual < canciones { cual } else { primera };
+    let mut c = vacia(formato, titulo);
+    c.autor = autor;
+    c.nota = nota;
+    c.canciones = canciones;
+    c.cual = elegida;
+    c.con_c64.push(c64.monta(ref d, elegida, salida));
+    c
+}
+
+fn abre_midi(d: ref List[U8], salida: U32) -> Option[Cancion] effects { extern, alloc } {
+    match midi.leer(ref d, salida) {
+        None => None,
+        Some(p) => {
+            let mut c = vacia("MIDI", p.titulo.copy());
+            c.nota = p.nota.copy();
+            c.con_midi.push(p);
+            Some(c)
+        },
+    }
+}
+
+fn abre_sap(d: ref List[U8], cual: U64, salida: U32) -> Option[Cancion] effects { alloc } {
+    let f = sap.ficha(ref d);
+    let elegida = if cual < f.canciones { cual } else { f.primera };
+    match sap.monta(ref d, elegida, salida) {
+        None => None,
+        Some(m) => {
+            let mut c = vacia(if pokeynoise.es(ref d) { "PokeyNoise" } else { "SAP" }, f.titulo.copy());
+            c.autor = f.autor.copy();
+            c.nota = f.nota.copy();
+            c.canciones = f.canciones;
+            c.cual = elegida;
+            c.con_sap.push(m);
+            Some(c)
+        },
+    }
+}
+
+fn abre_adlib(d: ref List[U8], cual: U64, salida: U32) -> Cancion effects { alloc } {
+    let mut c = vacia(adlib.formato(ref d), adlib.dice(ref d, 0));
+    c.autor = adlib.dice(ref d, 1);
+    c.nota = adlib.dice(ref d, 2);
+    c.canciones = adlib.canciones(ref d);
+    c.cual = if cual < c.canciones { cual } else { 0 };
+    c.fuerza = 1.2;
+    c.con_adlib.push(adlib.monta(ref d, c.cual, salida));
+    c
+}
+
+fn abre_tfmx(d: ref List[U8], cual: U64, salida: U32) -> Cancion effects { alloc } {
+    let hay = tfmx.canciones(ref d);
+    let mut c = vacia("TFMX", "");
+    c.fuerza = 0.55;
+    c.nota = tfmx.nota(ref d);
+    c.canciones = hay.len();
+    c.cual = if cual < hay.len() { cual } else { 0 };
+    let sitio = if c.cual < hay.len() { hay[c.cual] } else { 0 };
+    c.con_tfmx.push(tfmx.monta(ref d, sitio, salida));
+    c
+}
+
+fn abre_fc(d: ref List[U8], salida: U32) -> Option[Cancion] effects { alloc } {
+    match fc.monta(ref d, salida) {
+        None => None,
+        Some(f) => {
+            let mut c = vacia("FC", "");
+            c.fuerza = 0.22;
+            c.con_fc.push(f);
+            Some(c)
+        },
+    }
+}
+
+fn abre_ftm(d: ref List[U8], salida: U32) -> Option[Cancion] effects { alloc } {
+    match ftm.monta(ref d, salida) {
+        None => None,
+        Some(f) => {
+            let mut c = vacia("Face The Music", f.titulo.copy());
+            c.autor = f.autor.copy();
+            c.fuerza = 0.16;
+            c.con_ftm.push(f);
+            Some(c)
+        },
+    }
+}
+
+fn abre_quadra(d: ref List[U8], salida: U32) -> Option[Cancion] effects { alloc } {
+    match quadra.monta(ref d, salida) {
+        None => None,
+        Some(q) => {
+            let mut c = vacia("Quadra Composer", q.titulo.copy());
+            c.autor = q.autor.copy();
+            c.nota = q.nombres.copy();
+            c.fuerza = 0.22;
+            c.con_quadra.push(q);
+            Some(c)
+        },
+    }
+}
+
+fn abre_dss(d: ref List[U8], salida: U32) -> Option[Cancion] effects { alloc } {
+    match dss.monta(ref d, salida) {
+        None => None,
+        Some(e) => {
+            let mut c = vacia("Digital Sound Studio", "");
+            c.nota = e.nombres.copy();
+            c.fuerza = 0.22;
+            c.con_dss.push(e);
+            Some(c)
+        },
+    }
+}
+
+fn abre_mug(d: ref List[U8], cual: U64, salida: U32, numeros: ref List[U64]) -> Option[Cancion] effects { alloc } {
+    let valen = if numeros.len() > 0 { numeros.copy() } else { mugician.canciones(ref d) };
+    if valen.len() == 0 { return None; }
+    let k = if cual < valen.len() { cual } else { 0 };
+    let mut c = vacia(if mugician.de_siete(ref d) { "Digital Mugician 2" } else { "Digital Mugician" }, mugician.titulo(ref d, valen[k]));
+    c.canciones = valen.len();
+    c.cual = k;
+    c.fuerza = 0.22;
+    c.con_mug.push(mugician.monta(ref d, valen[k], salida));
+    c.numeros = valen;
+    Some(c)
+}
+
+fn abre_jam(d: ref List[U8], salida: U32) -> Option[Cancion] effects { alloc } {
+    match jam.monta(ref d, salida) {
+        None => None,
+        Some(j) => {
+            let mut c = vacia("JamCracker", "");
+            c.nota = jam.nombres(ref d);
+            c.fuerza = 0.22;
+            c.con_jam.push(j);
+            Some(c)
+        },
+    }
+}
+
+fn abre_sonic(d: ref List[U8], cual: U64, salida: U32, numeros: ref List[U64]) -> Option[Cancion] effects { alloc } {
+    let valen = if numeros.len() > 0 { numeros.copy() } else { sonic.canciones(ref d) };
+    if valen.len() == 0 { return None; }
+    let k = if cual < valen.len() { cual } else { 0 };
+    match sonic.monta(ref d, valen[k], salida) {
+        None => None,
+        Some(j) => {
+            let mut c = vacia("Sonic Arranger", "");
+            c.nota = sonic.nombres(ref d);
+            c.canciones = valen.len();
+            c.cual = k;
+            c.fuerza = 0.22;
+            c.con_sonic.push(j);
+            c.numeros = valen;
+            Some(c)
+        },
+    }
+}
+
+fn abre_syn(d: ref List[U8], cual: U64, salida: U32, numeros: ref List[U64]) -> Option[Cancion] effects { alloc } {
+    let valen = if numeros.len() > 0 { numeros.copy() } else { synthesis.canciones(ref d) };
+    if valen.len() == 0 { return None; }
+    let k = if cual < valen.len() { cual } else { 0 };
+    match synthesis.monta(ref d, valen[k], salida) {
+        None => None,
+        Some(j) => {
+            let mut c = vacia("Synthesis", j.titulo.copy());
+            c.canciones = valen.len();
+            c.cual = k;
+            c.fuerza = 0.22;
+            c.con_syn.push(j);
+            c.numeros = valen;
+            Some(c)
+        },
+    }
+}
+
+fn abre_fab(d: ref List[U8], cual: U64, salida: U32, numeros: ref List[U64]) -> Option[Cancion] effects { alloc } {
+    let valen = if numeros.len() > 0 { numeros.copy() } else { fabrica.canciones(ref d) };
+    if valen.len() == 0 { return None; }
+    let k = if cual < valen.len() { cual } else { 0 };
+    match fabrica.monta(ref d, valen[k], salida) {
+        None => None,
+        Some(j) => {
+            let mut c = vacia("Soundfactory", "");
+            c.canciones = valen.len();
+            c.cual = k;
+            c.fuerza = 0.22;
+            c.con_fab.push(j);
+            c.numeros = valen;
+            Some(c)
+        },
+    }
+}
+
+fn abre_ss(d: ref List[U8], salida: U32) -> Option[Cancion] effects { alloc } {
+    match soundsmith.monta(ref d, salida) {
+        None => None,
+        Some(j) => {
+            let mut c = vacia("SoundSmith", "");
+            c.fuerza = 0.22;
+            c.con_ss.push(j);
+            Some(c)
+        },
+    }
+}
+
+fn abre_arq(d: ref List[U8], cual: U64, salida: U32) -> Option[Cancion] effects { alloc } {
+    match archimedes.monta(ref d, salida) {
+        None => None,
+        Some(nueva) => {
+            let mut j = nueva;
+            let valen = archimedes.canciones(mut j);
+            let k = if cual < valen.len() { cual } else { 0 };
+            archimedes.pon(mut j, valen[k]);
+            let n = archimedes.nombres(ref j);
+            let mut c = vacia(archimedes.programa(ref j), n[0].copy());
+            c.autor = n[1].copy();
+            c.fuerza = 0.22;
+            c.canciones = valen.len();
+            c.cual = k;
+            c.con_arq.push(j);
+            Some(c)
+        },
+    }
+}
+
+fn abre_gra(d: ref List[U8], salida: U32) -> Option[Cancion] effects { alloc } {
+    match graoumf.monta(ref d, salida) {
+        None => None,
+        Some(j) => {
+            let n = graoumf.nombres(ref j);
+            let mut c = vacia(n[0].copy(), n[1].copy());
+            c.nota = n[2].copy();
+            c.fuerza = 0.8;
+            c.con_gra.push(j);
+            Some(c)
+        },
+    }
+}
+
+fn abre_q4(d: ref List[U8], salida: U32) -> Option[Cancion] effects { alloc } {
+    match quartet.monta(ref d, salida) {
+        None => None,
+        Some(j) => {
+            let mut c = vacia("Quartet", j.titulo.copy());
+            c.fuerza = 0.22;
+            c.con_q4.push(j);
+            Some(c)
+        },
+    }
+}
+
+fn abre_ssd(d: ref List[U8], cual: U64, salida: U32) -> Option[Cancion] effects { alloc } {
+    let hay = ssd.cuantas(ref d);
+    match ssd.monta(ref d, cual, salida) {
+        None => None,
+        Some(j) => {
+            let mut c = vacia("SidSound", "");
+            c.fuerza = 0.7;
+            c.canciones = hay;
+            c.cual = if cual < hay { cual } else { 0 };
+            c.con_ssd.push(j);
+            Some(c)
+        },
+    }
+}
+
+fn abre_magico(d: ref List[U8], salida: U32) -> Option[Cancion] effects { alloc } {
+    match magicsynth.monta(ref d, salida) {
+        None => None,
+        Some(j) => {
+            let mut c = vacia("Magic Synth", "");
+            c.fuerza = 0.7;
+            c.con_magico.push(j);
+            Some(c)
+        },
+    }
+}
+
+fn abre_mon(d: ref List[U8], salida: U32) -> Option[Cancion] effects { alloc } {
+    match musicmon.monta(ref d, salida) {
+        None => None,
+        Some(j) => {
+            let mut c = vacia("MusicMon 2", "");
+            c.fuerza = 0.7;
+            c.con_mon.push(j);
+            Some(c)
+        },
+    }
+}
+
+fn abre_magico25(d: ref List[U8], salida: U32) -> Option[Cancion] effects { alloc } {
+    match magicsynth25.monta(ref d, salida) {
+        None => None,
+        Some(j) => {
+            let mut c = vacia("Magic Synth", "");
+            c.fuerza = 0.7;
+            c.con_magico25.push(j);
+            Some(c)
+        },
+    }
+}
+
+fn abre_magico30(d: ref List[U8], salida: U32) -> Option[Cancion] effects { alloc } {
+    match magicsynth30.monta(ref d, salida) {
+        None => None,
+        Some(j) => {
+            let titulo = magicsynth30.titulo(ref d);
+            let autor = magicsynth30.autor(ref d);
+            let mut c = vacia("Magic Synth", titulo.trim().copy());
+            c.autor = autor.trim().copy();
+            c.con_magico30.push(j);
+            Some(c)
+        },
+    }
+}
+
+fn abre_elof(d: ref List[U8], salida: U32) -> Option[Cancion] effects { alloc } {
+    match elof.monta(ref d, salida) {
+        None => None,
+        Some(j) => {
+            let mut c = vacia("BlipBlop", "");
+            c.con_elof.push(j);
+            Some(c)
+        },
+    }
+}
+
+fn abre_psgt(d: ref List[U8], salida: U32) -> Option[Cancion] effects { alloc } {
+    match psgtracker.monta(ref d, salida) {
+        None => None,
+        Some(j) => {
+            let mut c = vacia("PSG-Tracker", "");
+            c.con_psgt.push(j);
+            Some(c)
+        },
+    }
+}
+
+fn abre_cyber(d: ref List[U8], cual: U64, salida: U32) -> Option[Cancion] effects { alloc } {
+    match cybertracker.monta(ref d, cual, salida) {
+        None => None,
+        Some(j) => {
+            let mut c = vacia("CyberTracker", "");
+            c.nota = cybertracker.nombres(ref j);
+            c.canciones = cybertracker.cuantas(ref j);
+            c.cual = if cual < c.canciones { cual } else { 0 };
+            c.con_cyber.push(j);
+            Some(c)
+        },
+    }
+}
+
+fn abre_msxx(d: ref List[U8], salida: U32) -> Option[Cancion] effects { alloc } {
+    match musixx.monta(ref d, salida) {
+        None => None,
+        Some(j) => {
+            let mut c = vacia("SCC-Musixx", "");
+            c.nota = musixx.nombres(ref d);
+            c.con_msxx.push(j);
+            Some(c)
+        },
+    }
+}
+
+fn abre_vict(d: ref List[U8], cual: U64, salida: U32) -> Option[Cancion] effects { alloc } {
+    let hay = victracker.cuantas(ref d);
+    match victracker.monta(ref d, cual, salida) {
+        None => None,
+        Some(j) => {
+            let mut c = vacia("VIC-Tracker", victracker.titulo(ref d));
+            c.autor = victracker.autor(ref d);
+            c.canciones = hay;
+            c.cual = if cual < hay { cual } else { 0 };
+            c.con_vict.push(j);
+            Some(c)
+        },
+    }
+}
+
+fn abre_schar(d: ref List[U8], salida: U32) -> Option[Cancion] effects { alloc } {
+    match scharvona.monta(ref d, salida) {
+        None => None,
+        Some(j) => {
+            let mut c = vacia("J. Scharvona", "");
+            c.con_schar.push(j);
+            Some(c)
+        },
+    }
+}
+
+fn abre_arma(d: ref List[U8], salida: U32) -> Option[Cancion] effects { alloc } {
+    match armalyte.monta(ref d, salida) {
+        None => None,
+        Some(j) => {
+            let mut c = vacia("J. Scharvona", "");
+            c.con_arma.push(j);
+            Some(c)
+        },
+    }
+}
+
+fn abre_cross(d: ref List[U8], salida: U32) -> Option[Cancion] effects { alloc } {
+    match crossley.monta(ref d, salida) {
+        None => None,
+        Some(j) => {
+            let mut c = vacia(if crossley.de_pistola(ref d) { "4-Mat" } else { "N. Crossley" }, "");
+            c.con_cross.push(j);
+            Some(c)
+        },
+    }
+}
+
+fn abre_chipmon(d: ref List[U8], salida: U32) -> Option[Cancion] effects { alloc } {
+    match chipmon.monta(ref d, salida) {
+        None => None,
+        Some(j) => {
+            let mut c = vacia("ChipMon 2", "");
+            c.nota = chipmon.nota(ref d);
+            c.fuerza = 0.7;
+            c.con_chipmon.push(j);
+            Some(c)
+        },
+    }
+}
+
+fn abre_stos(d: ref List[U8], cual: U64, salida: U32) -> Option[Cancion] effects { alloc } {
+    let hay = stos.cuantas(ref d);
+    match stos.monta(ref d, cual, salida) {
+        None => None,
+        Some(j) => {
+            let mut c = vacia("STOS", "");
+            c.canciones = hay;
+            c.cual = if cual < hay { cual } else { 0 };
+            c.nota = stos.nombre(ref d, c.cual);
+            c.con_stos.push(j);
+            Some(c)
+        },
+    }
+}
+
+fn abre_tfst(d: ref List[U8], cual: U64, salida: U32) -> Option[Cancion] effects { alloc } {
+    let hay = tfmx_st.cuantas(ref d);
+    match tfmx_st.monta(ref d, cual, salida) {
+        None => None,
+        Some(j) => {
+            let mut c = vacia("TFMX Atari", "");
+            c.canciones = hay;
+            c.cual = if cual < hay { cual } else { 0 };
+            c.con_tfst.push(j);
+            Some(c)
+        },
+    }
+}
+
+fn abre_graft(d: ref List[U8], cual: U64, salida: U32) -> Option[Cancion] effects { alloc } {
+    let hay = graftgold.cuantas(ref d);
+    match graftgold.monta(ref d, cual, salida) {
+        None => None,
+        Some(j) => {
+            let mut c = vacia("Graftgold", "");
+            c.canciones = hay;
+            c.cual = if cual < hay { cual } else { 0 };
+            c.con_graft.push(j);
+            Some(c)
+        },
+    }
+}
+
+fn abre_dosound(d: ref List[U8], cual: U64, salida: U32) -> Option[Cancion] effects { alloc } {
+    let hay = dosound.cuantas(ref d);
+    match dosound.monta(ref d, cual, salida) {
+        None => None,
+        Some(j) => {
+            let mut c = vacia("DoSound", "");
+            c.canciones = hay;
+            c.cual = if cual < hay { cual } else { 0 };
+            c.con_dosound.push(j);
+            Some(c)
+        },
+    }
+}
+
+fn abre_mmmo(d: ref List[U8], cual: U64, salida: U32) -> Option[Cancion] effects { alloc } {
+    let hay = tao_hubbard.cuantas(ref d);
+    match tao_hubbard.monta(ref d, cual, salida) {
+        None => None,
+        Some(j) => {
+            let mut c = vacia("Tao Hubbard", tao_hubbard.titulo(ref d));
+            c.autor = tao_hubbard.autor(ref d);
+            c.fuerza = 0.7;
+            c.canciones = hay;
+            c.cual = if cual < hay { cual } else { 0 };
+            c.con_mmmo.push(j);
+            Some(c)
+        },
+    }
+}
+
+fn abre_delta(d: ref List[U8], salida: U32) -> Option[Cancion] effects { alloc } {
+    match delta.monta(ref d, salida) {
+        None => None,
+        Some(j) => {
+            let mut c = vacia("Delta Music 1", "");
+            c.fuerza = 0.22;
+            c.con_delta.push(j);
+            Some(c)
+        },
+    }
+}
+
+fn abre_synt(d: ref List[U8], salida: U32) -> Option[Cancion] effects { alloc } {
+    match syntracker.monta(ref d, salida) {
+        None => None,
+        Some(j) => {
+            let mut c = vacia("SynTracker", "");
+            c.fuerza = 0.22;
+            c.con_synt.push(j);
+            Some(c)
+        },
+    }
+}
+
+fn abre_ml(d: ref List[U8], cual: U64, salida: U32) -> Option[Cancion] effects { alloc } {
+    let valen = musicline.canciones(ref d);
+    if valen.len() == 0 { return None; }
+    let k = if cual < valen.len() { cual } else { 0 };
+    match musicline.monta(ref d, valen[k], salida) {
+        None => None,
+        Some(j) => {
+            let mut c = vacia("Musicline Editor", musicline.dato(ref j, 0));
+            c.canciones = valen.len();
+            c.cual = k;
+            c.fuerza = if j.voces.len() > 4 { 0.13 } else { 0.22 };
+            c.autor = musicline.dato(ref j, 1);
+            c.con_ml.push(j);
+            Some(c)
+        },
+    }
+}
+
+fn abre_voo(d: ref List[U8], cual: U64, salida: U32) -> Option[Cancion] effects { alloc } {
+    let valen = voodoo.canciones(ref d);
+    if valen.len() == 0 { return None; }
+    let k = if cual < valen.len() { cual } else { 0 };
+    match voodoo.monta(ref d, valen[k], salida) {
+        None => None,
+        Some(j) => {
+            let mut c = vacia("Voodoo Supreme Synthesizer", "");
+            c.canciones = valen.len();
+            c.cual = k;
+            c.fuerza = 0.22;
+            c.con_voo.push(j);
+            Some(c)
+        },
+    }
+}
+
+fn abre_is1(d: ref List[U8], cual: U64, salida: U32) -> Option[Cancion] effects { alloc } {
+    let valen = instereo1.canciones(ref d);
+    if valen.len() == 0 { return None; }
+    let k = if cual < valen.len() { cual } else { 0 };
+    match instereo1.monta(ref d, valen[k], salida) {
+        None => None,
+        Some(j) => {
+            let mut c = vacia("InStereo!", instereo1.titulo(ref d));
+            c.canciones = valen.len();
+            c.cual = k;
+            c.fuerza = 0.22;
+            c.con_is1.push(j);
+            Some(c)
+        },
+    }
+}
+
+fn abre_is(d: ref List[U8], cual: U64, salida: U32) -> Option[Cancion] effects { alloc } {
+    let valen = instereo.canciones(ref d);
+    if valen.len() == 0 { return None; }
+    let k = if cual < valen.len() { cual } else { 0 };
+    match instereo.monta(ref d, valen[k], salida) {
+        None => None,
+        Some(j) => {
+            let mut c = vacia("InStereo! 2.0", "");
+            c.canciones = valen.len();
+            c.cual = k;
+            c.fuerza = 0.22;
+            c.con_is.push(j);
+            Some(c)
+        },
+    }
+}
+
+fn abre_fol(d: ref List[U8], cual: U64, salida: U32) -> Option[Cancion] effects { alloc } {
+    let valen = follin.canciones(ref d);
+    if valen.len() == 0 { return None; }
+    let k = if cual < valen.len() { cual } else { 0 };
+    match follin.monta(ref d, valen[k], salida) {
+        None => None,
+        Some(j) => {
+            let mut c = vacia("Follin Player II", "");
+            c.canciones = valen.len();
+            c.cual = k;
+            c.fuerza = 0.22;
+            c.con_fol.push(j);
+            Some(c)
+        },
+    }
+}
+
+fn abre_jos(d: ref List[U8], cual: U64, salida: U32) -> Option[Cancion] effects { alloc } {
+    let valen = joseph.canciones(ref d);
+    if valen.len() == 0 { return None; }
+    let k = if cual < valen.len() { cual } else { 0 };
+    match joseph.monta(ref d, valen[k], salida) {
+        None => None,
+        Some(j) => {
+            let mut c = vacia("Richard Joseph", "");
+            c.canciones = valen.len();
+            c.cual = k;
+            c.fuerza = 0.22;
+            c.con_jos.push(j);
+            Some(c)
+        },
+    }
+}
+
+fn abre_ctrl(d: ref List[U8], cual: U64, salida: U32) -> Option[Cancion] effects { alloc } {
+    let hay = sctrl.cuantas(ref d);
+    let k = if cual < hay { cual } else { 0 };
+    match sctrl.monta(ref d, k, salida) {
+        None => None,
+        Some(j) => {
+            let mut c = vacia("Sound Control", j.titulo.copy());
+            c.canciones = hay;
+            c.cual = k;
+            c.fuerza = 0.22;
+            c.con_ctrl.push(j);
+            Some(c)
+        },
+    }
+}
+
+fn abre_aon(d: ref List[U8], salida: U32) -> Option[Cancion] effects { alloc } {
+    match aon.monta(ref d, salida) {
+        None => None,
+        Some(j) => {
+            let mut c = vacia("Art of Noise", aon.titulo(ref d));
+            c.autor = aon.autor(ref d);
+            c.nota = aon.nombres(ref d);
+            c.fuerza = if j.voces.len() == 8 { 0.13 } else { 0.22 };
+            c.con_aon.push(j);
+            Some(c)
+        },
+    }
+}
+
+fn abre_beepola(d: ref List[U8], salida: U32) -> Option[Cancion] effects { alloc } {
+    match beepola.monta(ref d, salida) {
+        None => None,
+        Some(j) => {
+            let titulo = beepola.dice(ref d, ref "Title=");
+            let mut c = vacia("Beepola", titulo.trim().copy());
+            let autor = beepola.dice(ref d, ref "Author=");
+            c.autor = autor.trim().copy();
+            c.nota = "para la rutina de " + beepola.rutina(ref d);
+            c.con_beep.push(j);
+            Some(c)
+        },
+    }
+}
+
+fn abre_funk(d: ref List[U8], salida: U32) -> Option[Cancion] effects { alloc } requires salida > 0 "instantes por segundo" {
+    match funk.monta(ref d, salida) {
+        None => None,
+        Some(j) => {
+            let mut c = vacia("Funktracker", "");
+            c.nota = funk.texto(ref d);
+            c.fuerza = 0.8;
+            c.con_funk.push(j);
+            Some(c)
+        },
+    }
+}
+
+fn abre_medley(d: ref List[U8], cual: U64, salida: U32) -> Option[Cancion] effects { alloc } requires salida > 0 "instantes por segundo" {
+    let hay = medley.canciones(ref d);
+    let elegida = if cual < hay { cual } else { 0 };
+    match medley.monta(ref d, elegida, salida) {
+        None => None,
+        Some(j) => {
+            let mut c = vacia("Medley", "");
+            c.canciones = hay;
+            c.cual = elegida;
+            c.fuerza = 0.5;
+            c.con_med.push(j);
+            Some(c)
+        },
+    }
+}
+
+fn abre_amcomp(d: ref List[U8], salida: U32) -> Option[Cancion] effects { alloc } requires salida > 0 "instantes por segundo" {
+    match amcomp.monta(ref d, salida) {
+        None => None,
+        Some(j) => {
+            let mut c = vacia("AM Composer", "");
+            c.fuerza = 0.5;
+            c.con_amc.push(j);
+            Some(c)
+        },
+    }
+}
+
+fn abre_fplayer(d: ref List[U8], cual: U64, salida: U32) -> Option[Cancion] effects { alloc } requires salida > 0 "instantes por segundo" {
+    let hay = fplayer.canciones(ref d);
+    let elegida = if cual < hay { cual } else { 0 };
+    match fplayer.monta(ref d, elegida, salida) {
+        None => None,
+        Some(j) => {
+            let mut c = vacia("Future Player", fplayer.rotulo(ref d, 0));
+            c.autor = fplayer.rotulo(ref d, 1);
+            c.nota = fplayer.rotulo(ref d, 2);
+            c.canciones = hay;
+            c.cual = elegida;
+            c.fuerza = 0.5;
+            c.con_fpl.push(j);
+            Some(c)
+        },
+    }
+}
+
+fn abre_loriciel(d: ref List[U8], salida: U32) -> Option[Cancion] effects { alloc } {
+    match loriciel.monta(ref d, salida) {
+        None => None,
+        Some(j) => {
+            let mut c = vacia("Loriciel", "");
+            c.fuerza = 0.5;
+            c.con_lori.push(j);
+            Some(c)
+        },
+    }
+}
+
+fn abre_infogrames(d: ref List[U8], salida: U32) -> Option[Cancion] effects { alloc } {
+    match infogrames.monta(ref d, salida) {
+        None => None,
+        Some(j) => {
+            let mut c = vacia("Infogrames", "");
+            c.fuerza = 0.22;
+            c.con_info.push(j);
+            Some(c)
+        },
+    }
+}
+
+fn abre_sid2(d: ref List[U8], salida: U32) -> Option[Cancion] effects { alloc } {
+    match sidmon2.monta(ref d, salida) {
+        None => None,
+        Some(j) => {
+            let mut c = vacia("SidMon II", "");
+            c.nota = sidmon2.nombres(ref d);
+            c.fuerza = 0.22;
+            c.con_sid2.push(j);
+            Some(c)
+        },
+    }
+}
+
+fn abre_mdx(d: ref List[U8], salida: U32) -> Option[Cancion] effects { alloc } {
+    match mdx.monta(ref d, salida) {
+        None => None,
+        Some(j) => {
+            let t = mdx.titulo(ref d);
+            let mut c = vacia("MDX", japones.texto(ref t));
+            c.fuerza = 0.8;
+            c.con_mdx.push(j);
+            Some(c)
+        },
+    }
+}
+
+fn abre_s98(d: ref List[U8], salida: U32) -> Option[Cancion] effects { alloc } {
+    match s98.monta(ref d, salida) {
+        None => None,
+        Some(j) => {
+            let mut c = vacia("S98", j.titulo.copy());
+            c.autor = j.autor.copy();
+            c.nota = j.nota.copy();
+            c.fuerza = 0.7;
+            c.con_s98.push(j);
+            Some(c)
+        },
+    }
+}
+
+/// Una canción de PMD.
+fn abre_mgs(d: ref List[U8], salida: U32) -> Option[Cancion] effects { alloc } {
+    match mgs.monta(ref d, salida) {
+        None => None,
+        Some(j) => {
+            let mut c = vacia("MGSDRV", j.titulo.copy());
+            c.nota = j.nota.copy();
+            c.fuerza = 0.9;
+            c.con_mgs.push(j);
+            Some(c)
+        },
+    }
+}
+
+fn abre_bgm(d: ref List[U8], salida: U32) -> Option[Cancion] effects { alloc } {
+    match bgm.monta(ref d, salida) {
+        None => None,
+        Some(j) => {
+            let mut c = vacia("MuSICA", "");
+            c.fuerza = 0.9;
+            c.con_bgm.push(j);
+            Some(c)
+        },
+    }
+}
+
+fn abre_arkos(d: ref List[U8], cual: U64, salida: U32) -> Option[Cancion] effects { alloc } {
+    match arkos.monta(ref d, cual, salida) {
+        None => None,
+        Some(j) => {
+            let mut c = vacia("Arkos Tracker", if j.titulo == "New song" { "" } else { j.titulo.copy() });
+            if j.autor != "Unknown" { c.autor = j.autor.copy(); }
+            c.nota = j.nota.copy();
+            c.canciones = j.canciones;
+            c.cual = if cual < j.canciones { cual } else { 0 };
+            c.con_arkos.push(j);
+            Some(c)
+        },
+    }
+}
+
+fn abre_hipc(d: ref List[U8], cual: U64, salida: U32) -> Option[Cancion] effects { alloc } {
+    let hay = hipc.canciones(ref d);
+    let k = if cual < hay { cual } else { 0 };
+    match hipc.monta(ref d, k, salida) {
+        None => None,
+        Some(j) => {
+            let mut c = vacia("Jochen Hippel", "");
+            c.canciones = hay;
+            c.cual = k;
+            c.fuerza = 0.22;
+            c.con_hipc.push(j);
+            Some(c)
+        },
+    }
+}
+
+fn abre_maxtrax(d: ref List[U8], cual: U64, salida: U32) -> Option[Cancion] effects { alloc } {
+    let hay = maxtrax.canciones(ref d);
+    let k = if cual < hay { cual } else { 0 };
+    match maxtrax.monta(ref d, k, salida) {
+        None => None,
+        Some(j) => {
+            let mut c = vacia("MaxTrax", "");
+            c.canciones = hay;
+            c.cual = k;
+            c.fuerza = 0.6;
+            c.con_maxtrax.push(j);
+            Some(c)
+        },
+    }
+}
+
+fn abre_hipst(d: ref List[U8], cual: U64, salida: U32) -> Option[Cancion] effects { alloc } {
+    let hay = hipst.canciones(ref d);
+    let k = if cual < hay { cual } else { 0 };
+    match hipst.monta(ref d, k, salida) {
+        None => None,
+        Some(j) => {
+            let mut c = vacia("Jochen Hippel ST", "");
+            c.canciones = hay;
+            c.cual = k;
+            c.fuerza = 1.0;
+            c.con_hipst.push(j);
+            Some(c)
+        },
+    }
+}
+
+fn abre_opx(d: ref List[U8], salida: U32) -> Option[Cancion] effects { alloc } {
+    match opx.monta(ref d, salida) {
+        None => None,
+        Some(j) => {
+            let mut c = vacia("OPLLdriver", "");
+            c.fuerza = 0.9;
+            c.titulo = j.titulo.copy();
+            c.nota = j.nota.copy();
+            c.con_opx.push(j);
+            Some(c)
+        },
+    }
+}
+
+fn abre_fst(d: ref List[U8], salida: U32) -> Option[Cancion] effects { alloc } {
+    match fst.monta(ref d, salida) {
+        None => None,
+        Some(j) => {
+            let mut c = vacia("FAC SoundTracker", j.titulo.copy());
+            c.autor = j.autor.copy();
+            c.fuerza = 0.9;
+            c.con_fst.push(j);
+            Some(c)
+        },
+    }
+}
+
+fn abre_mbm(d: ref List[U8], salida: U32) -> Option[Cancion] effects { alloc } {
+    match mbm.monta(ref d, salida) {
+        None => None,
+        Some(j) => {
+            let mut c = vacia("MoonBlaster", j.titulo.copy());
+            c.fuerza = 0.9;
+            c.con_mbm.push(j);
+            Some(c)
+        },
+    }
+}
+
+fn abre_eup(d: ref List[U8], salida: U32) -> Option[Cancion] effects { alloc } {
+    match eup.monta(ref d, salida) {
+        None => None,
+        Some(j) => {
+            let mut c = vacia("Euphony", j.titulo.copy());
+            c.autor = j.autor.copy();
+            c.fuerza = 0.6;
+            c.con_eup.push(j);
+            Some(c)
+        },
+    }
+}
+
+fn abre_fmp(d: ref List[U8], salida: U32) -> Option[Cancion] effects { alloc } {
+    match fmp.monta(ref d, salida) {
+        None => None,
+        Some(j) => {
+            let mut c = vacia("FMP", j.titulo.copy());
+            c.nota = j.nota.copy();
+            c.fuerza = 0.7;
+            c.con_fmp.push(j);
+            Some(c)
+        },
+    }
+}
+
+fn abre_tfe(d: ref List[U8], salida: U32) -> Option[Cancion] effects { alloc } {
+    match tfe.monta(ref d, salida) {
+        None => None,
+        Some(j) => {
+            let mut c = vacia("TFM Music Maker", j.titulo.copy());
+            c.autor = j.autor.copy();
+            c.nota = j.nota.copy();
+            c.fuerza = 0.35;
+            c.con_tfe.push(j);
+            Some(c)
+        },
+    }
+}
+
+fn abre_starkos(d: ref List[U8], salida: U32) -> Option[Cancion] effects { alloc } {
+    match starkos.monta(ref d, salida) {
+        None => None,
+        Some(j) => {
+            let mut c = vacia("Starkos", "");
+            c.autor = j.autor.copy();
+            c.nota = j.nota.copy();
+            c.fuerza = 1.0;
+            c.con_starkos.push(j);
+            Some(c)
+        },
+    }
+}
+
+fn abre_pmd(d: ref List[U8], salida: U32) -> Option[Cancion] effects { alloc } {
+    match pmd.monta(ref d, salida) {
+        None => None,
+        Some(j) => {
+            let mut c = vacia("PMD", j.titulo.copy());
+            c.autor = j.autor.copy();
+            c.nota = j.nota.copy();
+            c.fuerza = 0.7;
+            c.con_pmd.push(j);
+            Some(c)
+        },
+    }
+}
+
+fn abre_syph(d: ref List[U8], salida: U32) -> Option[Cancion] effects { alloc } {
+    match symphonie.monta(ref d, salida) {
+        None => None,
+        Some(j) => {
+            let mut c = vacia("Symphonie", "");
+            c.nota = symphonie.nombres(ref j);
+            c.fuerza = if j.voces.len() > 16 { 4000.0 } else { 4500.0 };
+            c.con_syph.push(j);
+            Some(c)
+        },
+    }
+}
+
+fn abre_puma(d: ref List[U8], salida: U32) -> Option[Cancion] effects { alloc } {
+    match puma.monta(ref d, salida) {
+        None => None,
+        Some(f) => {
+            let mut c = vacia("Pumatracker", f.titulo.copy());
+            c.fuerza = 0.22;
+            c.con_puma.push(f);
+            Some(c)
+        },
+    }
+}
+
+fn abre_bp(d: ref List[U8], salida: U32) -> Option[Cancion] effects { alloc } {
+    match bp.monta(ref d, salida) {
+        None => None,
+        Some(f) => {
+            let mut c = vacia("SoundMon", f.titulo.copy());
+            c.fuerza = 0.22;
+            c.con_bp.push(f);
+            Some(c)
+        },
+    }
+}
+
+fn abre_ahx(d: ref List[U8], cual: U64, salida: U32) -> Cancion effects { alloc } {
+    let hay = ahx.canciones(ref d);
+    let elegida = if cual < hay { cual } else { 0 };
+    let a = ahx.monta(ref d, elegida, salida);
+    let mut c = vacia("AHX", a.titulo.copy());
+    c.fuerza = 0.22;
+    c.nota = a.nota.copy();
+    c.canciones = hay;
+    c.cual = elegida;
+    c.con_ahx.push(a);
+    c
+}
+
+fn abre_juego(d: ref List[U8], cual: U64, salida: U32, numeros: ref List[U64]) -> Option[Cancion] effects { alloc } {
+    match juegos_amiga.puertas(ref d) {
+        None => None,
+        Some(p) => {
+            let mut c = vacia(p.formato.copy(), p.titulo.copy());
+            c.autor = p.autor.copy();
+            let valen = if numeros.len() > 0 { numeros.copy() } else { juegos_amiga.suenan(ref d, ref p) };
+            // Los que no se oyen son bancos de efectos o programas a medias.
+            if valen.len() == 0 { return None; }
+            c.canciones = valen.len();
+            c.cual = if cual < valen.len() { cual } else { 0 };
+            c.con_juego.push(juegos_amiga.monta(ref d, ref p, valen[c.cual], salida));
+            c.numeros = valen;
+            Some(c)
+        },
+    }
+}
+
+fn abre_suntronic(d: ref List[U8], salida: U32) -> Option[Cancion] effects { alloc } requires salida > 0 "instantes por segundo" {
+    match suntronic.monta(ref d) {
+        None => None,
+        Some(h) => {
+            let mut c = vacia("SunTronic", "");
+            let e: U64 = h.empieza;
+            let p = juegos_amiga.sabidas("SunTronic", h.en, e, 0);
+            c.con_juego.push(juegos_amiga.monta(ref h.programa, ref p, 0, salida));
+            Some(c)
+        },
+    }
+}
+
+fn abre_deli(d: ref List[U8], cual: U64, salida: U32, numeros: ref List[U64]) -> Option[Cancion] effects { alloc } requires salida > 0 "instantes por segundo" {
+    let valen = if numeros.len() > 0 { numeros.copy() } else { deli.canciones(ref d) };
+    if valen.len() == 0 { return None; }
+    let mut c = vacia("DeliTracker", "");
+    c.canciones = valen.len();
+    c.cual = if cual < valen.len() { cual } else { 0 };
+    match deli.monta(ref d, valen[c.cual], salida) {
+        None => None,
+        Some(m) => { c.con_juego.push(m); c.numeros = valen; Some(c) },
+    }
+}
+
+fn abre_sndh(d: ref List[U8], cual: U64, salida: U32) -> Option[Cancion] effects { alloc } {
+    let f = sndh.ficha(ref d);
+    let elegida = if cual < f.canciones { cual } else { f.primera };
+    match sndh.monta(ref d, elegida, salida) {
+        None => None,
+        Some(m) => {
+            let mut c = vacia("SNDH", f.titulo.copy());
+            c.autor = f.autor.copy();
+            c.nota = f.nota.copy();
+            c.canciones = f.canciones;
+            c.cual = elegida;
+            c.con_sndh.push(m);
+            Some(c)
+        },
+    }
+}
+
+fn abre_doda(d: ref List[U8], cual: U64, salida: U32) -> Option[Cancion] effects { alloc } {
+    match doda.puertas(ref d) {
+        None => None,
+        Some(p) => {
+            let mut c = vacia("Special FX ST", "");
+            c.canciones = p.canciones;
+            c.cual = if cual < p.canciones { cual } else { 0 };
+            c.con_sndh.push(doda.monta(ref d, ref p, c.cual, salida));
+            Some(c)
+        },
+    }
+}
+
+/// Un disco SC68: la canción pedida es un programa, o un fichero de otro formato metido dentro.
+fn abre_sc68(d: ref List[U8], cual: U64, salida: U32) -> Option[Cancion] effects { extern, alloc, par } {
+    let f = sc68.lee(ref d);
+    let hay = f.pistas.len();
+    if hay == 0 { return None; }
+    let elegida = if cual < hay { cual } else { f.primera };
+    let mut c = vacia("SC68", "");
+    let mut bien = true;
+    let mut mas: U64 = 1;
+    if sc68.son_datos(ref f.pistas[elegida]) {
+        let x = sc68.datos(ref d, ref f.pistas[elegida]);
+        // Los de Tao traen más canciones de las que dice el disco.
+        let suelto = hay == 1 and tao_hubbard.es(ref x);
+        if suelto { mas = tao_hubbard.cuantas(ref x); }
+        let dentro: U64 = if suelto and cual < mas { cual } else { f.pistas[elegida].numero - 1 };
+        match abre(ref x, dentro, salida) { None => { bien = false; }, Some(q) => { c = q; }, }
+    } else {
+        let mut x = sc68.datos(ref d, ref f.pistas[elegida]);
+        let e = sc68.encargo(mut x, ref f.pistas[elegida]);
+        if sc68.es_amiga(ref f.pistas[elegida]) { c.con_juego.push(juegos_amiga.monta_suelto(ref x, ref e, salida)); } else { c.con_sndh.push(sndh.monta_suelto(ref x, ref e, salida)); }
+    }
+    if not bien { return None; }
+    if c.con_ssd.len() > 0 { ssd.a_ritmo(mut c.con_ssd[0], f.pistas[elegida].veces); }
+    if c.con_magico.len() > 0 { magicsynth.a_ritmo(mut c.con_magico[0], f.pistas[elegida].veces); }
+    let de_banco = c.nota.copy();
+    let p = ref f.pistas[elegida];
+    c.titulo = if f.titulo.is_empty() { p.titulo.copy() } else { f.titulo.copy() };
+    c.autor = p.autor.copy();
+    c.nota = if p.titulo == c.titulo { "" } else { p.titulo.copy() };
+    if not p.original.is_empty() and p.original != p.autor { c.nota = if c.nota.is_empty() { p.original.copy() } else { c.nota + "\n" + p.original }; }
+    if cual > 0 and elegida != f.primera {
+        // Una canción suelta del disco va con su nombre, si lo tiene.
+        if c.con_stos.len() > 0 and not de_banco.is_empty() { c.titulo = de_banco; } else { if not p.titulo.is_empty() { c.titulo = p.titulo.copy(); } }
+    }
+    c.cual = if mas > 1 { c.cual } else { elegida };
+    c.canciones = if mas > 1 { mas } else { hay };
+    Some(c)
+}
+
+/// Abre una canción a partir de los bytes de su fichero. `cual` elige entre las que traiga, desde 0; si no la hay, suena
+/// la que el fichero ponga primera.
+pub fn abre(d: ref List[U8], cual: U64, salida: U32) -> Option[Cancion] effects { extern, alloc, par } {
+    let nada: List[U64] = [];
+    abre_con(ref d, cual, salida, ref nada)
+}
+
+/// Lo mismo, con los `numeros` que dio la otra vez.
+pub fn abre_con(d: ref List[U8], cual: U64, salida: U32, numeros: ref List[U64]) -> Option[Cancion] effects { extern, alloc, par } {
+    if c64.es(ref d) { return Some(abre_c64(ref d, cual, salida)); }
+    if sap.es(ref d) { return abre_sap(ref d, cual, salida); }
+    if sndh.es(ref d) { return abre_sndh(ref d, cual, salida); }
+    if sc68.es(ref d) { return abre_sc68(ref d, cual, salida); }
+    if maxtrax.es(ref d) { return abre_maxtrax(ref d, cual, salida); }
+    match hipc.sin_programa(ref d) { Some(h) => { return abre_hipc(ref h, cual, salida); }, None => {}, }
+    if hipst.es(ref d) { return abre_hipst(ref d, cual, salida); }
+    match hipst.sin_programa(ref d) { Some(x) => { return abre_hipst(ref x, cual, salida); }, None => {}, }
+    if tfmx.es(ref d) { return Some(abre_tfmx(ref d, cual, salida)); }
+    if bp.es(ref d) { return abre_bp(ref d, salida); }
+    if ftm.es(ref d) { return abre_ftm(ref d, salida); }
+    if quadra.es(ref d) { return abre_quadra(ref d, salida); }
+    if dss.es(ref d) { return abre_dss(ref d, salida); }
+    if jam.es(ref d) { return abre_jam(ref d, salida); }
+    if sidmon2.es(ref d) { return abre_sid2(ref d, salida); }
+    if infogrames.es(ref d) { return abre_infogrames(ref d, salida); }
+    if loriciel.es(ref d) { return abre_loriciel(ref d, salida); }
+    if medley.es(ref d) { return abre_medley(ref d, cual, salida); }
+    if funk.es(ref d) { return abre_funk(ref d, salida); }
+    if amcomp.es(ref d) { return abre_amcomp(ref d, salida); }
+    if fplayer.es(ref d) { return abre_fplayer(ref d, cual, salida); }
+    if doda.es(ref d) { return abre_doda(ref d, cual, salida); }
+    if suntronic.es(ref d) { return abre_suntronic(ref d, salida); }
+    if beepola.es(ref d) { return abre_beepola(ref d, salida); }
+    if aon.es(ref d) { return abre_aon(ref d, salida); }
+    if s98.es(ref d) { return abre_s98(ref d, salida); }
+    if fmp.es(ref d) { return abre_fmp(ref d, salida); }
+    if tfe.es(ref d) { return abre_tfe(ref d, salida); }
+    if starkos.es(ref d) { return abre_starkos(ref d, salida); }
+    if arkos.es(ref d) { return abre_arkos(ref d, cual, salida); }
+    if pmd.es(ref d) { return abre_pmd(ref d, salida); }
+    if eup.es(ref d) { return abre_eup(ref d, salida); }
+    if mbm.es(ref d) { return abre_mbm(ref d, salida); }
+    if fst.es(ref d) { return abre_fst(ref d, salida); }
+    if mgs.es(ref d) { return abre_mgs(ref d, salida); }
+    if bgm.es(ref d) { return abre_bgm(ref d, salida); }
+    if opx.es(ref d) { return abre_opx(ref d, salida); }
+    if mdx.es(ref d) { return abre_mdx(ref d, salida); }
+    if symmod.es(ref d) { return abre_syph(ref d, salida); }
+    if sonic.es(ref d) { return abre_sonic(ref d, cual, salida, ref numeros); }
+    if synthesis.es(ref d) { return abre_syn(ref d, cual, salida, ref numeros); }
+    if fabrica.es(ref d) { return abre_fab(ref d, cual, salida, ref numeros); }
+    if sctrl.es(ref d) { return abre_ctrl(ref d, cual, salida); }
+    if joseph.es(ref d) { return abre_jos(ref d, cual, salida); }
+    if follin.es(ref d) { return abre_fol(ref d, cual, salida); }
+    if syntracker.es(ref d) { return abre_synt(ref d, salida); }
+    if instereo.es(ref d) { return abre_is(ref d, cual, salida); }
+    if instereo1.es(ref d) { return abre_is1(ref d, cual, salida); }
+    if voodoo.es(ref d) { return abre_voo(ref d, cual, salida); }
+    if delta.es(ref d) { return abre_delta(ref d, salida); }
+    if musicline.es(ref d) { return abre_ml(ref d, cual, salida); }
+    if quartet.es(ref d) { return abre_q4(ref d, salida); }
+    if quartet.es_caja(ref d) { let x = quartet.saca(ref d, cual); return abre_q4(ref x, salida); }
+    if ssd.es(ref d) { return abre_ssd(ref d, cual, salida); }
+    if magicsynth.es(ref d) { return abre_magico(ref d, salida); }
+    if magicsynth25.es(ref d) { return abre_magico25(ref d, salida); }
+    if musicmon.es(ref d) { return abre_mon(ref d, salida); }
+    if magicsynth30.es(ref d) { return abre_magico30(ref d, salida); }
+    if tao_hubbard.es(ref d) { return abre_mmmo(ref d, cual, salida); }
+    if elof.es(ref d) { return abre_elof(ref d, salida); }
+    if psgtracker.es(ref d) { return abre_psgt(ref d, salida); }
+    if cybertracker.es(ref d) { return abre_cyber(ref d, cual, salida); }
+    if musixx.es(ref d) { return abre_msxx(ref d, salida); }
+    if victracker.es(ref d) { return abre_vict(ref d, cual, salida); }
+    if scharvona.es(ref d) { return abre_schar(ref d, salida); }
+    if armalyte.es(ref d) { return abre_arma(ref d, salida); }
+    if crossley.es(ref d) { return abre_cross(ref d, salida); }
+    if chipmon.es(ref d) { return abre_chipmon(ref d, salida); }
+    if stos.es(ref d) { return abre_stos(ref d, cual, salida); }
+    if tfmx_st.es(ref d) { return abre_tfst(ref d, cual, salida); }
+    if graftgold.es(ref d) { return abre_graft(ref d, cual, salida); }
+    if dosound.es(ref d) { return abre_dosound(ref d, cual, salida); }
+    if soundsmith.es(ref d) { return abre_ss(ref d, salida); }
+    if archimedes.es(ref d) { return abre_arq(ref d, cual, salida); }
+    if graoumf.es(ref d) { return abre_gra(ref d, salida); }
+    if masi.es(ref d) { return abre_masi(ref d, cual, salida); }
+    if mugician.es(ref d) { return abre_mug(ref d, cual, salida, ref numeros); }
+    if puma.es(ref d) { return abre_puma(ref d, salida); }
+    if fc.es(ref d) { return abre_fc(ref d, salida); }
+    if ahx.es(ref d) { return Some(abre_ahx(ref d, cual, salida)); }
+    if adlib.es(ref d) { return Some(abre_adlib(ref d, cual, salida)); }
+    if midi.es(ref d) { return abre_midi(ref d, salida); }
+    if deli.es(ref d) { return abre_deli(ref d, cual, salida, ref numeros); }
+    if juegos_amiga.es(ref d) { return abre_juego(ref d, cual, salida, ref numeros); }
+    if fxm.es(ref d) { return Some(abre_fxm(ref d, salida)); }
+    if zx.es(ref d) { return Some(abre_zx(ref d, cual, salida)); }
+    if sam.es(ref d) { return Some(abre_sam(ref d, cual, salida)); }
+    if kss.es(ref d) { return Some(abre_kss(ref d, cual, salida, ref numeros)); }
+    match lee_ym(ref d, salida) {
+        Some(g) => { return Some(de_ym(g)); },
+        None => {},
+    }
+    match lee_pt(ref d, salida) {
+        Some(p) => { return Some(de_pt(p)); },
+        None => {},
+    }
+    if psm.es(ref d) { return Some(abre_psm(ref d, salida)); }
+    if gtr.es(ref d) { return Some(abre_gtr(ref d, salida)); }
+    if st11.es(ref d) {
+        let como_stc = st11.a_stc(ref d);
+        let mut c = abre_stc(ref como_stc, 1, salida);
+        c.formato = "ST11";
+        return Some(c);
+    }
+    if ftc.es(ref d) { return Some(abre_ftc(ref d, salida)); }
+    if sqt.es(ref d) { return Some(abre_sqt(ref d, salida)); }
+    let viejo = lee_stc(ref d);
+    if viejo > 0 { return Some(abre_stc(ref d, viejo, salida)); }
+    match lee_modulo(ref d) {
+        // El HSC no lleva ninguna marca: solo se prueba cuando no es nada más.
+        None => if hsc.es(ref d) { Some(abre_adlib(ref d, cual, salida)) } else { None },
+        Some(x) => Some(de_modulo(x, cual, salida, ref numeros)),
+    }
+}
+
+/// Los instantes por segundo, si la canción tiene encendido el filtro del Amiga. Cero, si no.
+fn con_filtro(c: ref Cancion) -> F64 {
+    if c.con_xm.len() > 0 { return if c.con_xm[0].led { c.con_xm[0].salida.to_f64() } else { 0.0 }; }
+    if c.con_juego.len() > 0 { return if c.con_juego[0].bus.amiga[0].led { juegos_amiga.salida(ref c.con_juego[0]) } else { 0.0 }; }
+    if c.con_amc.len() > 0 { return if c.con_amc[0].filtro { c.con_amc[0].salida } else { 0.0 }; }
+    if c.con_aon.len() > 0 { return if c.con_aon[0].led { c.con_aon[0].salida } else { 0.0 }; }
+    if c.con_maxtrax.len() > 0 { return if c.con_maxtrax[0].led { c.con_maxtrax[0].salida } else { 0.0 }; }
+    if c.con_sonic.len() > 0 { return if c.con_sonic[0].led { c.con_sonic[0].salida } else { 0.0 }; }
+    if c.con_dss.len() > 0 { return if c.con_dss[0].led { c.con_dss[0].salida } else { 0.0 }; }
+    if c.con_fab.len() > 0 { return if c.con_fab[0].led { c.con_fab[0].salida } else { 0.0 }; }
+    if c.con_syn.len() > 0 { return if c.con_syn[0].led { c.con_syn[0].salida } else { 0.0 }; }
+    if c.con_synt.len() > 0 { return if c.con_synt[0].led { c.con_synt[0].salida } else { 0.0 }; }
+    if c.con_is.len() > 0 { return if c.con_is[0].led { c.con_is[0].salida } else { 0.0 }; }
+    if c.con_is1.len() > 0 { return if c.con_is1[0].led { c.con_is1[0].salida } else { 0.0 }; }
+    if c.con_delta.len() > 0 { return if c.con_delta[0].led { c.con_delta[0].salida } else { 0.0 }; }
+    if c.con_ml.len() > 0 { return if c.con_ml[0].led { c.con_ml[0].salida } else { 0.0 }; }
+    0.0
+}
+
+/// Deja en `sale` los `n` instantes siguientes, estéreo, entre -32768 y 32767 salvo picos.
+pub fn rellena(c: mut Cancion, sale: mut List[F32], n: U64) effects { extern, alloc } requires sale.len() >= n * 2 "cada instante lleva dos números" {
+    for i in 0..n * 2 { sale[i] = 0.0; }
+    if c.con_xm.len() > 0 { motor_xm.rellena(ref c.modulo[0], mut c.con_xm[0], mut sale, n); }
+    if c.con_it.len() > 0 { motor_it.rellena(ref c.modulo[0], mut c.con_it[0], mut sale, n); }
+    if c.con_c64.len() > 0 { c64.rellena(mut c.con_c64[0], mut sale, n); }
+    if c.con_tfmx.len() > 0 { tfmx.rellena(mut c.con_tfmx[0], mut sale, n); }
+    if c.con_juego.len() > 0 { juegos_amiga.rellena(mut c.con_juego[0], mut sale, n); }
+    if c.con_sndh.len() > 0 { sndh.rellena(mut c.con_sndh[0], mut sale, n); }
+    if c.con_fc.len() > 0 { fc.rellena(mut c.con_fc[0], mut sale, n); }
+    if c.con_bp.len() > 0 { bp.rellena(mut c.con_bp[0], mut sale, n); }
+    if c.con_puma.len() > 0 { puma.rellena(mut c.con_puma[0], mut sale, n); }
+    if c.con_jam.len() > 0 { jam.rellena(mut c.con_jam[0], mut sale, n); }
+    if c.con_sid2.len() > 0 { sidmon2.rellena(mut c.con_sid2[0], mut sale, n); }
+    if c.con_info.len() > 0 { infogrames.rellena(mut c.con_info[0], mut sale, n); }
+    if c.con_lori.len() > 0 { loriciel.rellena(mut c.con_lori[0], mut sale, n); }
+    if c.con_fpl.len() > 0 { fplayer.rellena(mut c.con_fpl[0], mut sale, n); }
+    if c.con_med.len() > 0 { medley.rellena(mut c.con_med[0], mut sale, n); }
+    if c.con_funk.len() > 0 { funk.rellena(mut c.con_funk[0], mut sale, n); }
+    if c.con_amc.len() > 0 { amcomp.rellena(mut c.con_amc[0], mut sale, n); }
+    if c.con_beep.len() > 0 { beepola.rellena(mut c.con_beep[0], mut sale, n); }
+    if c.con_aon.len() > 0 { aon.rellena(mut c.con_aon[0], mut sale, n); }
+    if c.con_s98.len() > 0 { s98.rellena(mut c.con_s98[0], mut sale, n); }
+    if c.con_eup.len() > 0 { eup.rellena(mut c.con_eup[0], mut sale, n); }
+    if c.con_mbm.len() > 0 { mbm.rellena(mut c.con_mbm[0], mut sale, n); }
+    if c.con_fst.len() > 0 { fst.rellena(mut c.con_fst[0], mut sale, n); }
+    if c.con_mgs.len() > 0 { mgs.rellena(mut c.con_mgs[0], mut sale, n); }
+    if c.con_bgm.len() > 0 { bgm.rellena(mut c.con_bgm[0], mut sale, n); }
+    if c.con_opx.len() > 0 { opx.rellena(mut c.con_opx[0], mut sale, n); }
+    if c.con_hipc.len() > 0 { hipc.rellena(mut c.con_hipc[0], mut sale, n); }
+    if c.con_arkos.len() > 0 { arkos.rellena(mut c.con_arkos[0], mut sale, n); }
+    if c.con_maxtrax.len() > 0 { maxtrax.rellena(mut c.con_maxtrax[0], mut sale, n); }
+    if c.con_hipst.len() > 0 { hipst.rellena(mut c.con_hipst[0], mut sale, n); }
+    if c.con_ssd.len() > 0 { ssd.rellena(mut c.con_ssd[0], mut sale, n); }
+    if c.con_magico.len() > 0 { magicsynth.rellena(mut c.con_magico[0], mut sale, n); }
+    if c.con_magico25.len() > 0 { magicsynth25.rellena(mut c.con_magico25[0], mut sale, n); }
+    if c.con_mon.len() > 0 { musicmon.rellena(mut c.con_mon[0], mut sale, n); }
+    if c.con_magico30.len() > 0 { magicsynth30.rellena(mut c.con_magico30[0], mut sale, n); }
+    if c.con_mmmo.len() > 0 { tao_hubbard.rellena(mut c.con_mmmo[0], mut sale, n); }
+    if c.con_elof.len() > 0 { elof.rellena(mut c.con_elof[0], mut sale, n); }
+    if c.con_psgt.len() > 0 { psgtracker.rellena(mut c.con_psgt[0], mut sale, n); }
+    if c.con_cyber.len() > 0 { cybertracker.rellena(mut c.con_cyber[0], mut sale, n); }
+    if c.con_msxx.len() > 0 { musixx.rellena(mut c.con_msxx[0], mut sale, n); }
+    if c.con_vict.len() > 0 { victracker.rellena(mut c.con_vict[0], mut sale, n); }
+    if c.con_schar.len() > 0 { scharvona.rellena(mut c.con_schar[0], mut sale, n); }
+    if c.con_arma.len() > 0 { armalyte.rellena(mut c.con_arma[0], mut sale, n); }
+    if c.con_cross.len() > 0 { crossley.rellena(mut c.con_cross[0], mut sale, n); }
+    if c.con_chipmon.len() > 0 { chipmon.rellena(mut c.con_chipmon[0], mut sale, n); }
+    if c.con_stos.len() > 0 { stos.rellena(mut c.con_stos[0], mut sale, n); }
+    if c.con_tfst.len() > 0 { tfmx_st.rellena(mut c.con_tfst[0], mut sale, n); }
+    if c.con_graft.len() > 0 { graftgold.rellena(mut c.con_graft[0], mut sale, n); }
+    if c.con_dosound.len() > 0 { dosound.rellena(mut c.con_dosound[0], mut sale, n); }
+    if c.con_fmp.len() > 0 { fmp.rellena(mut c.con_fmp[0], mut sale, n); }
+    if c.con_tfe.len() > 0 { tfe.rellena(mut c.con_tfe[0], mut sale, n); }
+    if c.con_starkos.len() > 0 { starkos.rellena(mut c.con_starkos[0], mut sale, n); }
+    if c.con_pmd.len() > 0 { pmd.rellena(mut c.con_pmd[0], mut sale, n); }
+    if c.con_mdx.len() > 0 { mdx.rellena(mut c.con_mdx[0], mut sale, n); }
+    if c.con_syph.len() > 0 { symphonie.rellena(mut c.con_syph[0], mut sale, n); }
+    if c.con_sonic.len() > 0 { sonic.rellena(mut c.con_sonic[0], mut sale, n); }
+    if c.con_syn.len() > 0 { synthesis.rellena(mut c.con_syn[0], mut sale, n); }
+    if c.con_fab.len() > 0 { fabrica.rellena(mut c.con_fab[0], mut sale, n); }
+    if c.con_ctrl.len() > 0 { sctrl.rellena(mut c.con_ctrl[0], mut sale, n); }
+    if c.con_jos.len() > 0 { joseph.rellena(mut c.con_jos[0], mut sale, n); }
+    if c.con_fol.len() > 0 { follin.rellena(mut c.con_fol[0], mut sale, n); }
+    if c.con_synt.len() > 0 { syntracker.rellena(mut c.con_synt[0], mut sale, n); }
+    if c.con_is.len() > 0 { instereo.rellena(mut c.con_is[0], mut sale, n); }
+    if c.con_is1.len() > 0 { instereo1.rellena(mut c.con_is1[0], mut sale, n); }
+    if c.con_voo.len() > 0 { voodoo.rellena(mut c.con_voo[0], mut sale, n); }
+    if c.con_delta.len() > 0 { delta.rellena(mut c.con_delta[0], mut sale, n); }
+    if c.con_ml.len() > 0 { musicline.rellena(mut c.con_ml[0], mut sale, n); }
+    if c.con_q4.len() > 0 { quartet.rellena(mut c.con_q4[0], mut sale, n); }
+    if c.con_ss.len() > 0 { soundsmith.rellena(mut c.con_ss[0], mut sale, n); }
+    if c.con_arq.len() > 0 { archimedes.rellena(mut c.con_arq[0], mut sale, n); }
+    if c.con_gra.len() > 0 { graoumf.rellena(mut c.con_gra[0], mut sale, n); }
+    if c.con_mug.len() > 0 { mugician.rellena(mut c.con_mug[0], mut sale, n); }
+    if c.con_quadra.len() > 0 { quadra.rellena(mut c.con_quadra[0], mut sale, n); }
+    if c.con_dss.len() > 0 { dss.rellena(mut c.con_dss[0], mut sale, n); }
+    if c.con_ftm.len() > 0 { ftm.rellena(mut c.con_ftm[0], mut sale, n); }
+    if c.con_ahx.len() > 0 { ahx.rellena(mut c.con_ahx[0], mut sale, n); }
+    if c.con_adlib.len() > 0 { adlib.rellena(mut c.con_adlib[0], mut sale, n); }
+    if c.con_midi.len() > 0 { midi.rellena(mut c.con_midi[0], mut sale, n); }
+    if c.con_sap.len() > 0 { sap.rellena(mut c.con_sap[0], mut sale, n); }
+    if c.con_pt.len() > 0 { pt.rellena(mut c.con_pt[0], mut sale, n); }
+    if c.con_stc.len() > 0 { stc.rellena(mut c.con_stc[0], mut sale, n); }
+    if c.con_fxm.len() > 0 { fxm.rellena(mut c.con_fxm[0], mut sale, n); }
+    if c.con_sqt.len() > 0 { sqt.rellena(mut c.con_sqt[0], mut sale, n); }
+    if c.con_ftc.len() > 0 { ftc.rellena(mut c.con_ftc[0], mut sale, n); }
+    if c.con_gtr.len() > 0 { gtr.rellena(mut c.con_gtr[0], mut sale, n); }
+    if c.con_psm.len() > 0 { psm.rellena(mut c.con_psm[0], mut sale, n); }
+    if c.con_ym.len() > 0 { ym.rellena(mut c.con_ym[0], mut sale, n); }
+    if c.con_sam.len() > 0 { sam.rellena(mut c.con_sam[0], mut sale, n); }
+    if c.con_kss.len() > 0 { kss.rellena(mut c.con_kss[0], mut sale, n); }
+    if c.con_zx.len() > 0 { zx.rellena(mut c.con_zx[0], mut sale, n); }
+    let filtro = con_filtro(ref c);
+    led.pasa(mut c.led, mut sale, n, filtro);
+    for i in 0..n * 2 { sale[i] = sale[i] * c.fuerza; }
+}
+
+/// Para compararse con libopenmpt: cuenta los tics enteros, reparte los canales del todo y baja la fuerza.
+pub fn imita(c: mut Cancion) {
+    if c.con_xm.len() > 0 { c.con_xm[0].recorta = true; c.con_xm[0].ancho = 1.0; c.fuerza = 0.12; }
+    if c.con_it.len() > 0 { c.con_it[0].recorta = true; c.con_it[0].ancho = 1.0; c.fuerza = 0.12; }
+}
+
+/// Cuántos canales tiene para dibujar.
+pub fn canales(c: ref Cancion) -> U64 {
+    if c.modulo.len() > 0 { return c.modulo[0].canales; }
+    if c.con_sap.len() > 0 { return c.con_sap[0].bus.pokeys.len() * 4; }
+    if c.con_midi.len() > 0 { return c.con_midi[0].canales.len(); }
+    if c.con_adlib.len() > 0 { return 9; }
+    if c.con_sam.len() > 0 { return 6; }
+    if c.con_kss.len() > 0 { return if c.con_kss[0].pac.len() + c.con_kss[0].audio.len() > 0 { 12 } else { 8 }; }
+    if c.con_juego.len() > 0 or c.con_ahx.len() > 0 or c.con_fc.len() > 0 or c.con_bp.len() > 0 or c.con_puma.len() > 0 or c.con_jam.len() > 0 or c.con_sid2.len() > 0 or c.con_info.len() > 0 or c.con_quadra.len() > 0 or c.con_dss.len() > 0 { return 4; }
+    if c.con_juego.len() > 0 or c.con_ahx.len() > 0 or c.con_fc.len() > 0 or c.con_bp.len() > 0 or c.con_puma.len() > 0 or c.con_jam.len() > 0 or c.con_sid2.len() > 0 or c.con_lori.len() > 0 or c.con_fpl.len() > 0 or c.con_med.len() > 0 or c.con_amc.len() > 0 or c.con_quadra.len() > 0 or c.con_dss.len() > 0 { return 4; }
+    if c.con_beep.len() > 0 { return 2; }
+    if c.con_ftm.len() > 0 { return 8; }
+    if c.con_mug.len() > 0 { return c.con_mug[0].voces.len(); }
+    if c.con_aon.len() > 0 { return c.con_aon[0].voces.len(); }
+    if c.con_s98.len() > 0 { return s98.voces(ref c.con_s98[0]); }
+    if c.con_eup.len() > 0 { return 14; }
+    if c.con_mbm.len() > 0 { return 10; }
+    if c.con_funk.len() > 0 { return c.con_funk[0].canales.len(); }
+    if c.con_fst.len() > 0 { return 10; }
+    if c.con_mgs.len() > 0 { return 17; }
+    if c.con_bgm.len() > 0 { return 17; }
+    if c.con_opx.len() > 0 { return 12; }
+    if c.con_hipc.len() > 0 { return hipc.voces(ref c.con_hipc[0]); }
+    if c.con_arkos.len() > 0 { return arkos.voces(ref c.con_arkos[0]); }
+    if c.con_maxtrax.len() > 0 { return 4; }
+    if c.con_hipst.len() > 0 { return 3; }
+    if c.con_ssd.len() > 0 { return 3; }
+    if c.con_magico.len() > 0 { return 3; }
+    if c.con_magico25.len() > 0 { return 3; }
+    if c.con_mon.len() > 0 { return 3; }
+    if c.con_magico30.len() > 0 { return 3; }
+    if c.con_mmmo.len() > 0 { return 3; }
+    if c.con_elof.len() > 0 { return 4; }
+    if c.con_psgt.len() > 0 { return 3; }
+    if c.con_cyber.len() > 0 { return 3; }
+    if c.con_msxx.len() > 0 { return 5; }
+    if c.con_vict.len() > 0 { return 4; }
+    if c.con_schar.len() > 0 { return 3; }
+    if c.con_arma.len() > 0 { return 3; }
+    if c.con_cross.len() > 0 { return 3; }
+    if c.con_chipmon.len() > 0 { return 3; }
+    if c.con_stos.len() > 0 { return 3; }
+    if c.con_tfst.len() > 0 { return 3; }
+    if c.con_graft.len() > 0 { return 3; }
+    if c.con_dosound.len() > 0 { return 3; }
+    if c.con_fmp.len() > 0 { return fmp.voces(ref c.con_fmp[0]); }
+    if c.con_tfe.len() > 0 { return 6; }
+    if c.con_starkos.len() > 0 { return 3; }
+    if c.con_pmd.len() > 0 { return pmd.voces(ref c.con_pmd[0]); }
+    if c.con_mdx.len() > 0 { return c.con_mdx[0].cuantas; }
+    if c.con_syph.len() > 0 { return if c.con_syph[0].voces.len() > 32 { 32 } else { c.con_syph[0].voces.len() }; }
+    if c.con_sonic.len() > 0 { return 4; }
+    if c.con_syn.len() > 0 { return 4; }
+    if c.con_fab.len() > 0 { return 4; }
+    if c.con_ctrl.len() > 0 { return 4; }
+    if c.con_jos.len() > 0 { return 4; }
+    if c.con_fol.len() > 0 { return 4; }
+    if c.con_synt.len() > 0 { return 4; }
+    if c.con_is.len() > 0 { return 4; }
+    if c.con_is1.len() > 0 { return 4; }
+    if c.con_voo.len() > 0 { return 4; }
+    if c.con_delta.len() > 0 { return 4; }
+    if c.con_ml.len() > 0 { return c.con_ml[0].voces.len(); }
+    if c.con_q4.len() > 0 { return c.con_q4[0].voces.len(); }
+    if c.con_ss.len() > 0 { return c.con_ss[0].pistas.len(); }
+    if c.con_arq.len() > 0 { return c.con_arq[0].voces.len(); }
+    if c.con_gra.len() > 0 { return graoumf.pistas(ref c.con_gra[0]); }
+    if c.con_tfmx.len() > 0 { return if c.con_tfmx[0].muchas { 8 } else { 4 }; }
+    3
+}
+
+/// Lo que suena ahora mismo en cada canal, más o menos entre -1 y 1: para dibujar su onda. Lo suma en `sale`, desde `donde`.
+pub fn asoma(c: ref Cancion, sale: mut List[F32], donde: U64) effects { extern } requires donde + canales(ref c) <= sale.len() "hace falta un número por canal" {
+    let cuantos = canales(ref c);
+    for i in 0..cuantos { sale[donde + i] = 0.0; }
+    for e in c.con_xm { for i in 0..cuantos { sale[donde + i] = voces.asoma(ref e.voces[i], ref c.modulo[0].monton); } }
+    for e in c.con_it {
+        for n in e.notas { if n.canal < cuantos { sale[donde + n.canal] += voces.asoma(ref n.voz, ref c.modulo[0].monton); } }
+        for o in e.chip { for i in 0..cuantos { if i < c.modulo[0].voz_opl.len() { sale[donde + i] += o.ve[c.modulo[0].voz_opl[i]]; } } }
+    }
+    for t in c.con_tfmx { for i in 0..cuantos { if i < t.voces.len() { sale[donde + i] = t.voces[i].chip.ve; } } }
+    for m in c.con_juego { for a in m.bus.amiga { for i in 0..4 { sale[donde + i] = a.voces[i].ve; } } }
+    for m in c.con_sndh { for i in 0..3 { sale[donde + i] = m.bus.ay.ve[i]; } }
+    for a in c.con_ftm { for i in 0..8 { sale[donde + i] = a.voces[i].chip.ve; } }
+    for a in c.con_puma { for i in 0..4 { sale[donde + i] = a.voces[i].chip.ve; } }
+    for a in c.con_jam { for i in 0..4 { sale[donde + i] = a.voces[i].chip.ve; } }
+    for a in c.con_sid2 { for i in 0..4 { sale[donde + i] = a.voces[i].chip.ve; } }
+    for a in c.con_info { for i in 0..4 { sale[donde + i] = a.voces[i].chip.ve; } }
+    for a in c.con_lori { for i in 0..4 { sale[donde + i] = a.voces[i].chip.ve; } }
+    for a in c.con_fpl { for i in 0..4 { sale[donde + i] = a.canales[i].chip.ve; } }
+    for a in c.con_med { for i in 0..4 { sale[donde + i] = a.partes[i].chip.ve; } }
+    for a in c.con_funk { for i in 0..cuantos { sale[donde + i] = funk.ve(ref a, i); } }
+    for a in c.con_amc { for i in 0..4 { sale[donde + i] = a.voces[i].chip.ve; } }
+    for a in c.con_beep { for i in 0..2 { sale[donde + i] = beepola.ve(ref a, i); } }
+    for a in c.con_mug { for i in 0..a.voces.len() { sale[donde + i] = a.voces[i].chip.ve; } }
+    for a in c.con_aon { for i in 0..a.voces.len() { sale[donde + i] = a.voces[i].chip.ve; } }
+    for a in c.con_s98 { for i in 0..cuantos { sale[donde + i] = s98.ve(ref a, i); } }
+    for a in c.con_eup { for i in 0..cuantos { sale[donde + i] = eup.ve(ref a, i); } }
+    for a in c.con_mbm { for i in 0..cuantos { sale[donde + i] = mbm.ve(ref a, i); } }
+    for a in c.con_fst { for i in 0..cuantos { sale[donde + i] = fst.ve(ref a, i); } }
+    for a in c.con_mgs { for i in 0..cuantos { sale[donde + i] = mgs.ve(ref a, i); } }
+    for a in c.con_bgm { for i in 0..cuantos { sale[donde + i] = bgm.ve(ref a, i); } }
+    for a in c.con_opx { for i in 0..cuantos { sale[donde + i] = opx.ve(ref a, i); } }
+    for a in c.con_hipc { for i in 0..cuantos { sale[donde + i] = hipc.ve(ref a, i); } }
+    for a in c.con_arkos { for i in 0..cuantos { sale[donde + i] = arkos.ve(ref a, i); } }
+    for a in c.con_maxtrax { for i in 0..cuantos { sale[donde + i] = maxtrax.ve(ref a, i); } }
+    for a in c.con_hipst { for i in 0..cuantos { sale[donde + i] = hipst.ve(ref a, i); } }
+    for a in c.con_ssd { for i in 0..cuantos { sale[donde + i] = ssd.ve(ref a, i); } }
+    for a in c.con_magico { for i in 0..cuantos { sale[donde + i] = magicsynth.ve(ref a, i); } }
+    for a in c.con_magico25 { for i in 0..cuantos { sale[donde + i] = magicsynth25.ve(ref a, i); } }
+    for a in c.con_mon { for i in 0..cuantos { sale[donde + i] = musicmon.ve(ref a, i); } }
+    for a in c.con_magico30 { for i in 0..cuantos { sale[donde + i] = magicsynth30.ve(ref a, i); } }
+    for a in c.con_mmmo { for i in 0..cuantos { sale[donde + i] = tao_hubbard.ve(ref a, i); } }
+    for a in c.con_elof { for i in 0..cuantos { sale[donde + i] = elof.ve(ref a, i); } }
+    for a in c.con_psgt { for i in 0..cuantos { sale[donde + i] = psgtracker.ve(ref a, i); } }
+    for a in c.con_cyber { for i in 0..cuantos { sale[donde + i] = cybertracker.ve(ref a, i); } }
+    for a in c.con_msxx { for i in 0..cuantos { sale[donde + i] = musixx.ve(ref a, i); } }
+    for a in c.con_vict { for i in 0..cuantos { sale[donde + i] = victracker.ve(ref a, i); } }
+    for a in c.con_schar { for i in 0..cuantos { sale[donde + i] = scharvona.ve(ref a, i); } }
+    for a in c.con_arma { for i in 0..cuantos { sale[donde + i] = armalyte.ve(ref a, i); } }
+    for a in c.con_cross { for i in 0..cuantos { sale[donde + i] = crossley.ve(ref a, i); } }
+    for a in c.con_chipmon { for i in 0..cuantos { sale[donde + i] = chipmon.ve(ref a, i); } }
+    for a in c.con_stos { for i in 0..cuantos { sale[donde + i] = stos.ve(ref a, i); } }
+    for a in c.con_tfst { for i in 0..cuantos { sale[donde + i] = tfmx_st.ve(ref a, i); } }
+    for a in c.con_graft { for i in 0..cuantos { sale[donde + i] = graftgold.ve(ref a, i); } }
+    for a in c.con_dosound { for i in 0..cuantos { sale[donde + i] = dosound.ve(ref a, i); } }
+    for a in c.con_fmp { for i in 0..cuantos { sale[donde + i] = fmp.ve(ref a, i); } }
+    for a in c.con_tfe { for i in 0..cuantos { sale[donde + i] = tfe.ve(ref a, i); } }
+    for a in c.con_starkos { for i in 0..cuantos { sale[donde + i] = starkos.ve(ref a, i); } }
+    for a in c.con_pmd { for i in 0..cuantos { sale[donde + i] = pmd.ve(ref a, i); } }
+    for a in c.con_mdx { for i in 0..cuantos { sale[donde + i] = mdx.ve(ref a, i); } }
+    for a in c.con_syph { for i in 0..cuantos { sale[donde + i] = symphonie.ve(ref a, i); } }
+    for a in c.con_sonic { for i in 0..4 { sale[donde + i] = a.voces[i].chip.ve; } }
+    for a in c.con_syn { for i in 0..4 { sale[donde + i] = a.voces[i].chip.ve; } }
+    for a in c.con_fab { for i in 0..4 { sale[donde + i] = a.voces[i].chip.ve; } }
+    for a in c.con_ctrl { for i in 0..4 { sale[donde + i] = a.voces[i].chip.ve; } }
+    for a in c.con_jos { for i in 0..4 { sale[donde + i] = a.voces[i].chip.ve; } }
+    for a in c.con_fol { for i in 0..4 { sale[donde + i] = a.voces[i].chip.ve; } }
+    for a in c.con_synt { for i in 0..4 { sale[donde + i] = a.voces[i].chip.ve; } }
+    for a in c.con_is { for i in 0..4 { sale[donde + i] = a.voces[i].chip.ve; } }
+    for a in c.con_is1 { for i in 0..4 { sale[donde + i] = a.voces[i].chip.ve; } }
+    for a in c.con_voo { for i in 0..4 { sale[donde + i] = a.voces[i].chip.ve; } }
+    for a in c.con_delta { for i in 0..4 { sale[donde + i] = a.voces[i].chip.ve; } }
+    for a in c.con_ml { for i in 0..a.voces.len() { sale[donde + i] = a.voces[i].chip.ve; } }
+    for a in c.con_q4 { for i in 0..a.voces.len() { sale[donde + i] = a.voces[i].chip.ve; } }
+    for a in c.con_ss { for i in 0..a.pistas.len() { sale[donde + i] = soundsmith.ve(ref a, i); } }
+    for a in c.con_arq { for i in 0..a.voces.len() { sale[donde + i] = archimedes.ve(ref a, i); } }
+    for g in c.con_gra { for i in 0..graoumf.pistas(ref g) { sale[donde + i] = graoumf.ve(ref g, i); } }
+    for a in c.con_quadra { for i in 0..4 { sale[donde + i] = a.voces[i].chip.ve; } }
+    for a in c.con_dss { for i in 0..4 { sale[donde + i] = a.voces[i].chip.ve; } }
+    for a in c.con_fc { for i in 0..4 { sale[donde + i] = a.voces[i].chip.ve; } }
+    for a in c.con_bp { for i in 0..4 { sale[donde + i] = a.voces[i].chip.ve; } }
+    for a in c.con_ahx { for i in 0..4 { sale[donde + i] = a.voces[i].ve; } }
+    for a in c.con_adlib { for i in 0..9 { sale[donde + i] = a.chip.ve[i]; } }
+    for m in c.con_c64 { for i in 0..3 { sale[donde + i] = m.bus.sid.ve[i]; } }
+    for p in c.con_midi { for i in 0..cuantos { sale[donde + i] = sinte.asoma(ref p.s, p.canales[i]) * 4.0; } }
+    for m in c.con_sap { for i in 0..cuantos { sale[donde + i] = m.bus.pokeys[i / 4].ve[i % 4]; } }
+    for p in c.con_stc { for i in 0..3 { sale[donde + i] = p.ay.ve[i]; } }
+    for p in c.con_fxm { for i in 0..3 { sale[donde + i] = p.ay.ve[i]; } }
+    for p in c.con_sqt { for i in 0..3 { sale[donde + i] = p.ay.ve[i]; } }
+    for p in c.con_ftc { for i in 0..3 { sale[donde + i] = p.ay.ve[i]; } }
+    for p in c.con_gtr { for i in 0..3 { sale[donde + i] = p.ay.ve[i]; } }
+    for p in c.con_psm { for i in 0..3 { sale[donde + i] = p.ay.ve[i]; } }
+    for p in c.con_pt { for i in 0..3 { sale[donde + i] = p.ay.ve[i]; } }
+    for g in c.con_ym { for i in 0..3 { sale[donde + i] = g.ay.ve[i]; } }
+    for m in c.con_kss {
+        for i in 0..3 { sale[donde + i] = m.ay.ve[i]; }
+        if cuantos == 8 { for i in 0..5 { sale[donde + 3 + i] = m.scc.ve[i]; } }
+        if cuantos == 12 {
+            for p in m.pac { for i in 0..9 { sale[donde + 3 + i] += p.chip.ve[i]; } }
+            for p in m.audio { for i in 0..9 { sale[donde + 3 + i] += p.ve[i]; } }
+            for p in m.muestras { sale[donde + 11] += p.ve; }
+        }
+    }
+    for m in c.con_sam { for i in 0..6 { sale[donde + i] = m.chip.ve[i]; } }
+    for m in c.con_zx { for i in 0..3 { sale[donde + i] = m.ay.ve[i]; } }
+}
+
+/// Ya ha llegado al final, o ha vuelto a un sitio por el que había pasado. Las que son un programa no lo saben.
+pub fn acabada(c: ref Cancion) -> Bool {
+    for e in c.con_xm { if e.acabada { return true; } }
+    for e in c.con_it { if e.acabada { return true; } }
+    for t in c.con_tfmx { if t.acabada { return true; } }
+    for a in c.con_ftm { if a.acabada { return true; } }
+    for a in c.con_puma { if a.acabada { return true; } }
+    for a in c.con_jam { if a.acabada { return true; } }
+    for a in c.con_sid2 { if a.acabada { return true; } }
+    for a in c.con_info { if a.acabada { return true; } }
+    for a in c.con_lori { if a.acabada { return true; } }
+    for a in c.con_fpl { if a.acabada { return true; } }
+    for a in c.con_med { if a.acabada { return true; } }
+    for a in c.con_funk { if a.acabada { return true; } }
+    for a in c.con_amc { if a.acabada { return true; } }
+    for a in c.con_beep { if a.acabada { return true; } }
+    for a in c.con_aon { if a.acabada { return true; } }
+    for a in c.con_s98 { if a.acabada { return true; } }
+    for a in c.con_eup { if a.acabada { return true; } }
+    for a in c.con_mbm { if a.acabada { return true; } }
+    for a in c.con_fst { if a.acabada { return true; } }
+    for a in c.con_mgs { if a.acabada { return true; } }
+    for a in c.con_bgm { if a.acabada { return true; } }
+    for a in c.con_opx { if a.acabada { return true; } }
+    for a in c.con_hipc { if hipc.acabada(ref a) { return true; } }
+    for a in c.con_arkos { if arkos.acabada(ref a) { return true; } }
+    for a in c.con_maxtrax { if a.acabada { return true; } }
+    for a in c.con_hipst { if a.acabada { return true; } }
+    for a in c.con_ssd { if a.acabada { return true; } }
+    for a in c.con_magico { if a.acabada { return true; } }
+    for a in c.con_magico25 { if a.acabada { return true; } }
+    for a in c.con_mon { if a.acabada { return true; } }
+    for a in c.con_magico30 { if a.acabada { return true; } }
+    for a in c.con_mmmo { if a.acabada { return true; } }
+    for a in c.con_elof { if a.acabada { return true; } }
+    for a in c.con_psgt { if a.acabada { return true; } }
+    for a in c.con_cyber { if a.acabada { return true; } }
+    for a in c.con_msxx { if a.acabada { return true; } }
+    for a in c.con_vict { if a.acabada { return true; } }
+    for a in c.con_schar { if scharvona.acabada(ref a) { return true; } }
+    for a in c.con_arma { if armalyte.acabada(ref a) { return true; } }
+    for a in c.con_cross { if a.acabada { return true; } }
+    for a in c.con_chipmon { if a.acabada { return true; } }
+    for a in c.con_stos { if a.acabada { return true; } }
+    for a in c.con_tfst { if a.acabada { return true; } }
+    for a in c.con_graft { if a.acabada { return true; } }
+    for a in c.con_dosound { if a.acabada { return true; } }
+    for a in c.con_fmp { if a.acabada { return true; } }
+    for a in c.con_tfe { if a.acabada { return true; } }
+    for a in c.con_starkos { if a.acabada { return true; } }
+    for a in c.con_pmd { if a.acabada { return true; } }
+    for a in c.con_mdx { if a.acabada { return true; } }
+    for a in c.con_syph { if a.acabada { return true; } }
+    for a in c.con_sonic { if a.acabada { return true; } }
+    for a in c.con_syn { if a.acabada { return true; } }
+    for a in c.con_fab { if a.acabada { return true; } }
+    for a in c.con_ctrl { if a.acabada { return true; } }
+    for a in c.con_jos { if a.acabada { return true; } }
+    for a in c.con_fol { if a.acabada { return true; } }
+    for a in c.con_synt { if a.acabada { return true; } }
+    for a in c.con_is { if a.acabada { return true; } }
+    for a in c.con_is1 { if a.acabada { return true; } }
+    for a in c.con_voo { if a.acabada { return true; } }
+    for a in c.con_delta { if a.acabada { return true; } }
+    for a in c.con_ml { if a.acabada { return true; } }
+    for a in c.con_q4 { if a.acabada { return true; } }
+    for a in c.con_ss { if a.acabada { return true; } }
+    for a in c.con_arq { if a.acabada { return true; } }
+    for g in c.con_gra { if g.acabada { return true; } }
+    for a in c.con_mug { if a.acabada { return true; } }
+    for a in c.con_quadra { if a.acabada { return true; } }
+    for a in c.con_dss { if a.acabada { return true; } }
+    for a in c.con_fc { if a.acabada { return true; } }
+    for a in c.con_bp { if a.acabada { return true; } }
+    for a in c.con_ahx { if a.acabada { return true; } }
+    for a in c.con_adlib { if a.acabada { return true; } }
+    for p in c.con_stc { if p.acabada { return true; } }
+    for p in c.con_fxm { if p.acabada { return true; } }
+    for p in c.con_sqt { if p.acabada { return true; } }
+    for p in c.con_ftc { if p.acabada { return true; } }
+    for p in c.con_gtr { if p.acabada { return true; } }
+    for p in c.con_psm { if p.acabada { return true; } }
+    for p in c.con_pt { if p.acabada { return true; } }
+    for g in c.con_ym { if g.acabada { return true; } }
+    false
+}
+
+/// Avanza `n` instantes, sin guardar el sonido. `borrador` es sitio para trabajar: dos números por instante.
+pub fn avanza(c: mut Cancion, borrador: mut List[F32], n: U64) effects { extern, alloc } requires borrador.len() >= n * 2 "cada instante lleva dos números" {
+    if c.con_xm.len() > 0 { let _a = motor_xm.avanza(ref c.modulo[0], mut c.con_xm[0], n); return (); }
+    if c.con_it.len() > 0 { let _b = motor_it.avanza(ref c.modulo[0], mut c.con_it[0], n); return (); }
+    if c.con_midi.len() > 0 { midi.avanza(mut c.con_midi[0], n); return (); }
+    if c.con_stc.len() > 0 { let _d = stc.avanza(mut c.con_stc[0], n); return (); }
+    if c.con_fxm.len() > 0 { let _f = fxm.avanza(mut c.con_fxm[0], n); return (); }
+    if c.con_sqt.len() > 0 { let _s = sqt.avanza(mut c.con_sqt[0], n); return (); }
+    if c.con_ftc.len() > 0 { let _s = ftc.avanza(mut c.con_ftc[0], n); return (); }
+    if c.con_gtr.len() > 0 { let _s = gtr.avanza(mut c.con_gtr[0], n); return (); }
+    if c.con_psm.len() > 0 { let _s = psm.avanza(mut c.con_psm[0], n); return (); }
+    if c.con_pt.len() > 0 { let _c = pt.avanza(mut c.con_pt[0], n); return (); }
+    rellena(mut c, mut borrador, n);
+}
+
+/// Los segundos que dura, o 0 si no se puede saber: un SID es un programa y no lo dice.
+pub fn segundos(d: ref List[U8], cual: U64) -> U64 effects { par, extern, alloc } {
+    if c64.es(ref d) { return 0; }
+    if kss.es(ref d) or sam.es(ref d) or juegos_amiga.es(ref d) or deli.es(ref d) or doda.es(ref d) or suntronic.es(ref d) { return 0; }
+    if zx.es(ref d) { return zx.segundos(ref d, cual); }
+    if sap.es(ref d) {
+        let f = sap.ficha(ref d);
+        return if cual < f.duran.len() { f.duran[cual] } else { 0 };
+    }
+    if sndh.es(ref d) {
+        let f = sndh.ficha(ref d);
+        return if cual < f.duran.len() { f.duran[cual] } else { 0 };
+    }
+    if sc68.es(ref d) {
+        let f = sc68.lee(ref d);
+        if cual >= f.pistas.len() { return 0; }
+        // En los discos de BlipBlop está medida con la velocidad que pone el programa, no con la de la canción.
+        let medida = f.pistas[cual].segundos > 0 and f.pistas[cual].pide != "BLIPBLOP" and f.pistas[cual].pide != "CHIPMON2";
+        if medida or not sc68.son_datos(ref f.pistas[cual]) { return f.pistas[cual].segundos; }
+        let x = sc68.datos(ref d, ref f.pistas[cual]);
+        let n = segundos(ref x, f.pistas[cual].numero - 1);
+        let veces: U64 = f.pistas[cual].veces;
+        return if (ssd.es(ref x) or magicsynth.es(ref x)) and veces >= 10 and veces <= 1000 { n * 50 / veces } else { n };
+    }
+    let frecuencia: U64 = 48000;
+    match abre(ref d, cual, 48000) {
+        None => 0,
+        Some(abierta) => {
+            let mut c = abierta;
+            // Más de media hora es que da vueltas sin repetirse.
+            let tope = frecuencia * 1800;
+            let mut n: U64 = 0;
+            if c.con_xm.len() > 0 { n = motor_xm.avanza(ref c.modulo[0], mut c.con_xm[0], tope); }
+            if c.con_it.len() > 0 { n = motor_it.avanza(ref c.modulo[0], mut c.con_it[0], tope); }
+            if c.con_stc.len() > 0 { n = stc.avanza(mut c.con_stc[0], tope); }
+            if c.con_fxm.len() > 0 { n = fxm.avanza(mut c.con_fxm[0], tope); }
+            if c.con_sqt.len() > 0 { n = sqt.avanza(mut c.con_sqt[0], tope); }
+            if c.con_ftc.len() > 0 { n = ftc.avanza(mut c.con_ftc[0], tope); }
+            if c.con_gtr.len() > 0 { n = gtr.avanza(mut c.con_gtr[0], tope); }
+            if c.con_psm.len() > 0 { n = psm.avanza(mut c.con_psm[0], tope); }
+            if c.con_pt.len() > 0 { n = pt.avanza(mut c.con_pt[0], tope); }
+            if c.con_tfmx.len() > 0 { n = tfmx.dura(mut c.con_tfmx[0], tope); if n >= tope { n = 0; } }
+            if c.con_fc.len() > 0 { n = fc.dura(mut c.con_fc[0], tope); if n >= tope { n = 0; } }
+            if c.con_ftm.len() > 0 { n = ftm.dura(mut c.con_ftm[0], tope); if n >= tope { n = 0; } }
+            if c.con_puma.len() > 0 { n = puma.dura(mut c.con_puma[0], tope); if n >= tope { n = 0; } }
+            if c.con_jam.len() > 0 { n = jam.dura(mut c.con_jam[0], tope); if n >= tope { n = 0; } }
+            if c.con_sid2.len() > 0 { n = sidmon2.dura(mut c.con_sid2[0], tope); if n >= tope { n = 0; } }
+            if c.con_info.len() > 0 { n = infogrames.dura(mut c.con_info[0], tope); if n >= tope { n = 0; } }
+            if c.con_lori.len() > 0 { n = loriciel.dura(mut c.con_lori[0], tope); if n >= tope { n = 0; } }
+            if c.con_fpl.len() > 0 { n = fplayer.dura(mut c.con_fpl[0], tope); if n >= tope { n = 0; } }
+            if c.con_med.len() > 0 { n = medley.dura(mut c.con_med[0], tope); if n >= tope { n = 0; } }
+            if c.con_funk.len() > 0 { n = funk.dura(mut c.con_funk[0], tope); if n >= tope { n = 0; } }
+            if c.con_amc.len() > 0 { n = amcomp.dura(mut c.con_amc[0], tope); if n >= tope { n = 0; } }
+            if c.con_beep.len() > 0 { n = beepola.dura(mut c.con_beep[0], frecuencia, tope); if n >= tope { n = 0; } }
+            if c.con_aon.len() > 0 { n = aon.dura(mut c.con_aon[0], tope); if n >= tope { n = 0; } }
+            if c.con_s98.len() > 0 { n = s98.dura(mut c.con_s98[0], tope); if n >= tope { n = 0; } }
+            if c.con_eup.len() > 0 { n = eup.dura(mut c.con_eup[0], tope); if n >= tope { n = 0; } }
+            if c.con_mbm.len() > 0 { n = mbm.dura(mut c.con_mbm[0], tope); if n >= tope { n = 0; } }
+            if c.con_fst.len() > 0 { n = fst.dura(mut c.con_fst[0], tope); if n >= tope { n = 0; } }
+            if c.con_mgs.len() > 0 { n = mgs.dura(mut c.con_mgs[0], tope); if n >= tope { n = 0; } }
+            if c.con_bgm.len() > 0 { n = bgm.dura(mut c.con_bgm[0], tope); if n >= tope { n = 0; } }
+            if c.con_opx.len() > 0 { n = opx.dura(mut c.con_opx[0], tope); if n >= tope { n = 0; } }
+            if c.con_hipc.len() > 0 { n = hipc.dura(mut c.con_hipc[0], tope); if n >= tope { n = 0; } }
+            if c.con_arkos.len() > 0 { n = arkos.dura(mut c.con_arkos[0], tope); if n >= tope { n = 0; } }
+            if c.con_maxtrax.len() > 0 { n = maxtrax.dura(mut c.con_maxtrax[0], tope); if n >= tope { n = 0; } }
+            if c.con_hipst.len() > 0 { n = hipst.dura(mut c.con_hipst[0], tope); if n >= tope { n = 0; } }
+            if c.con_ssd.len() > 0 { n = ssd.dura(mut c.con_ssd[0], tope); if n >= tope { n = 0; } }
+            if c.con_magico.len() > 0 { n = magicsynth.dura(mut c.con_magico[0], tope); if n >= tope { n = 0; } }
+            if c.con_magico25.len() > 0 { n = magicsynth25.dura(mut c.con_magico25[0], tope); if n >= tope { n = 0; } }
+            if c.con_mon.len() > 0 { n = musicmon.dura(mut c.con_mon[0], tope); if n >= tope { n = 0; } }
+            if c.con_magico30.len() > 0 { n = magicsynth30.dura(mut c.con_magico30[0], tope); if n >= tope { n = 0; } }
+            if c.con_mmmo.len() > 0 { n = tao_hubbard.dura(mut c.con_mmmo[0], tope); if n >= tope { n = 0; } }
+            if c.con_elof.len() > 0 { n = elof.dura(mut c.con_elof[0], tope); if n >= tope { n = 0; } }
+            if c.con_psgt.len() > 0 { n = psgtracker.dura(mut c.con_psgt[0], tope); if n >= tope { n = 0; } }
+            if c.con_cyber.len() > 0 { n = cybertracker.dura(mut c.con_cyber[0], tope); if n >= tope { n = 0; } }
+            if c.con_msxx.len() > 0 { n = musixx.dura(mut c.con_msxx[0], tope); if n >= tope { n = 0; } }
+            if c.con_vict.len() > 0 { n = victracker.dura(mut c.con_vict[0], tope); if n >= tope { n = 0; } }
+            if c.con_schar.len() > 0 { n = scharvona.dura(mut c.con_schar[0], tope); if n >= tope { n = 0; } }
+            if c.con_arma.len() > 0 { n = armalyte.dura(mut c.con_arma[0], tope); if n >= tope { n = 0; } }
+            if c.con_cross.len() > 0 { n = crossley.dura(mut c.con_cross[0], tope); if n >= tope { n = 0; } }
+            if c.con_chipmon.len() > 0 { n = chipmon.dura(mut c.con_chipmon[0], tope); if n >= tope { n = 0; } }
+            if c.con_stos.len() > 0 { n = stos.dura(mut c.con_stos[0], tope); if n >= tope { n = 0; } }
+            if c.con_tfst.len() > 0 { n = tfmx_st.dura(mut c.con_tfst[0], tope); if n >= tope { n = 0; } }
+            if c.con_graft.len() > 0 { n = graftgold.dura(mut c.con_graft[0], tope); if n >= tope { n = 0; } }
+            if c.con_dosound.len() > 0 { n = dosound.dura(mut c.con_dosound[0], tope); if n >= tope { n = 0; } }
+            if c.con_fmp.len() > 0 { n = fmp.dura(mut c.con_fmp[0], tope); if n >= tope { n = 0; } }
+            if c.con_tfe.len() > 0 { n = tfe.dura(mut c.con_tfe[0], tope); if n >= tope { n = 0; } }
+            if c.con_starkos.len() > 0 { n = starkos.dura(mut c.con_starkos[0], tope); if n >= tope { n = 0; } }
+            if c.con_pmd.len() > 0 { n = pmd.dura(mut c.con_pmd[0], tope); if n >= tope { n = 0; } }
+            if c.con_mdx.len() > 0 { n = mdx.dura(mut c.con_mdx[0], tope); if n >= tope { n = 0; } }
+            if c.con_syph.len() > 0 { n = symphonie.dura(mut c.con_syph[0], tope); if n >= tope { n = 0; } }
+            if c.con_sonic.len() > 0 { n = sonic.dura(mut c.con_sonic[0], tope); if n >= tope { n = 0; } }
+            if c.con_syn.len() > 0 { n = synthesis.dura(mut c.con_syn[0], tope); if n >= tope { n = 0; } }
+            if c.con_fab.len() > 0 { n = fabrica.dura(mut c.con_fab[0], tope); if n >= tope { n = 0; } }
+            if c.con_ctrl.len() > 0 { n = sctrl.dura(mut c.con_ctrl[0], tope); if n >= tope { n = 0; } }
+            if c.con_jos.len() > 0 { n = joseph.dura(mut c.con_jos[0], tope); if n >= tope { n = 0; } }
+            if c.con_fol.len() > 0 { n = follin.dura(mut c.con_fol[0], tope); if n >= tope { n = 0; } }
+            if c.con_synt.len() > 0 { n = syntracker.dura(mut c.con_synt[0], tope); if n >= tope { n = 0; } }
+            if c.con_is.len() > 0 { n = instereo.dura(mut c.con_is[0], tope); if n >= tope { n = 0; } }
+            if c.con_is1.len() > 0 { n = instereo1.dura(mut c.con_is1[0], tope); if n >= tope { n = 0; } }
+            if c.con_voo.len() > 0 { n = voodoo.dura(mut c.con_voo[0], tope); if n >= tope { n = 0; } }
+            if c.con_delta.len() > 0 { n = delta.dura(mut c.con_delta[0], tope); if n >= tope { n = 0; } }
+            if c.con_ml.len() > 0 { n = musicline.dura(mut c.con_ml[0], tope); if n >= tope { n = 0; } }
+            if c.con_q4.len() > 0 { n = quartet.dura(mut c.con_q4[0], tope); if n >= tope { n = 0; } }
+            if c.con_ss.len() > 0 { n = soundsmith.dura(mut c.con_ss[0], tope); if n >= tope { n = 0; } }
+            if c.con_arq.len() > 0 { n = archimedes.dura(mut c.con_arq[0], tope); if n >= tope { n = 0; } }
+            if c.con_gra.len() > 0 { n = graoumf.dura(mut c.con_gra[0], tope); if n >= tope { n = 0; } }
+            if c.con_mug.len() > 0 { n = mugician.dura(mut c.con_mug[0], tope); if n >= tope { n = 0; } }
+            if c.con_quadra.len() > 0 { n = quadra.dura(mut c.con_quadra[0], tope); if n >= tope { n = 0; } }
+            if c.con_dss.len() > 0 { n = dss.dura(mut c.con_dss[0], tope); if n >= tope { n = 0; } }
+            if c.con_bp.len() > 0 { n = bp.dura(mut c.con_bp[0], tope); if n >= tope { n = 0; } }
+            if c.con_ahx.len() > 0 { n = ahx.dura(mut c.con_ahx[0], tope); if n >= tope { n = 0; } }
+            if c.con_adlib.len() > 0 { n = adlib.dura(mut c.con_adlib[0], tope); if n >= tope { n = 0; } }
+            if c.con_midi.len() > 0 { n = c.con_midi[0].dura; }
+            if c.con_ym.len() > 0 { n = ym.dura(ref c.con_ym[0]); }
+            n / frecuencia
+        },
+    }
+}
+
+/// ¿Ha dicho el programa de la canción que se ha acabado? Pocos lo dicen.
+pub fn se_acaba(c: ref Cancion) -> Bool {
+    if c.con_juego.len() > 0 { juegos_amiga.acabada(ref c.con_juego[0]) } else { false }
+}
+
+/// ¿Se puede seguir el programa de la canción sin hacer su sonido?
+pub fn se_sigue(c: ref Cancion) -> Bool { c.con_c64.len() > 0 or c.con_kss.len() > 0 or c.con_juego.len() > 0 or c.con_sam.len() > 0 or c.con_sndh.len() > 0 or c.con_sap.len() > 0 }
+
+/// Sigue el programa hasta la próxima llamada a su música, sin sonido, y da una huella de las notas que suenan.
+pub fn sigue(c: mut Cancion, nada: mut List[F32]) -> U64 effects { alloc } requires nada.len() >= 2 "un instante" {
+    if c.con_c64.len() > 0 { return c64.sigue(mut c.con_c64[0]); }
+    if c.con_sam.len() > 0 { return sam.sigue(mut c.con_sam[0], mut nada); }
+    if c.con_kss.len() > 0 { return kss.sigue(mut c.con_kss[0], mut nada); }
+    if c.con_juego.len() > 0 { return juegos_amiga.sigue(mut c.con_juego[0]); }
+    if c.con_sndh.len() > 0 { return sndh.sigue(mut c.con_sndh[0]); }
+    if c.con_sap.len() > 0 { return sap.sigue(mut c.con_sap[0]); }
+    0
+}
+
+/// La huella de las últimas notas pulsadas, si se distinguen del tono.
+pub fn notas(c: ref Cancion) -> U64 {
+    if c.con_c64.len() > 0 { return c64.notas(ref c.con_c64[0]); }
+    if c.con_sndh.len() > 0 { return sndh.notas(ref c.con_sndh[0]); }
+    0
+}
+
+/// La huella más basta: solo las notas, sin sus temblores.
+pub fn gruesas(c: ref Cancion) -> U64 {
+    if c.con_c64.len() > 0 { return c64.gruesas(ref c.con_c64[0]); }
+    if c.con_sam.len() > 0 { return sam.gruesas(ref c.con_sam[0]); }
+    if c.con_kss.len() > 0 { return kss.gruesas(ref c.con_kss[0]); }
+    if c.con_juego.len() > 0 { return juegos_amiga.gruesas(ref c.con_juego[0]); }
+    if c.con_sndh.len() > 0 { return sndh.gruesas(ref c.con_sndh[0]); }
+    if c.con_sap.len() > 0 { return sap.gruesas(ref c.con_sap[0]); }
+    0
+}
+
+/// Los segundos que lleva el programa que se sigue.
+pub fn va_por(c: ref Cancion) -> F64 {
+    if c.con_c64.len() > 0 { return c64.va_por(ref c.con_c64[0]); }
+    if c.con_sam.len() > 0 { return sam.va_por(ref c.con_sam[0]); }
+    if c.con_kss.len() > 0 { return kss.va_por(ref c.con_kss[0]); }
+    if c.con_juego.len() > 0 { return juegos_amiga.va_por(ref c.con_juego[0]); }
+    if c.con_sndh.len() > 0 { return sndh.va_por(ref c.con_sndh[0]); }
+    if c.con_sap.len() > 0 { return sap.va_por(ref c.con_sap[0]); }
+    0.0
+}

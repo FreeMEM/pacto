@@ -1,0 +1,129 @@
+module medios.musica.suntronic level 1
+
+use medios.bytes
+
+// SunTronic: música de los cracktros de TSM en Amiga. El fichero es el trozo de memoria con el programa que toca y la canción ya
+// colocada en su sitio, sin decir cuál era. Se averigua comparando dónde cree que están las ondas de los instrumentos con dónde
+// están, y se pone la canción al principio, que a veces se sacó ya empezada.
+
+pub type Hecho {
+    /// El programa con lo que le falta, y dónde hay que cargarlo.
+    programa: List[U8], en: U32,
+    /// Lo que se llama para empezar, que no hace nada: ya está preparado.
+    empieza: U32,
+}
+
+fn w(d: ref List[U8], i: U64) -> U64 { bytes.u16b(ref d, i) }
+fn l(d: ref List[U8], i: U64) -> U32 { bytes.u32b(ref d, i) }
+
+fn pon2(d: mut List[U8], i: U64, v: U64) { if i + 1 < d.len() { d[i] = v >> 8 & 255; d[i + 1] = v & 255; } }
+fn pon4(d: mut List[U8], i: U64, v: U32) { let a: U64 = v >> 16; let b: U64 = v & 65535; pon2(mut d, i, a); pon2(mut d, i + 2, b); }
+
+/// Dónde guarda la marca de que la música está parada: 16, 24 o 1984 octetos más allá de sus variables.
+fn marca(d: ref List[U8]) -> U64 {
+    if l(ref d, 0) != 1223163902 or w(ref d, 4) != 19962 or w(ref d, 8) != 18990 { return 0; }
+    let t = w(ref d, 10);
+    if t == 16 or t == 24 or t == 1984 { t } else { 0 }
+}
+
+/// ¿Es uno?
+pub fn es(d: ref List[U8]) -> Bool effects { alloc } { monta(ref d).is_some() }
+
+/// La primera orden `que` desde `i`, antes de `hasta`.
+fn busca(d: ref List[U8], de: U64, hasta: U64, que: U64) -> U64 {
+    let mut i = de;
+    while i < hasta { if w(ref d, i) == que { return i; } i += 2; }
+    0
+}
+
+/// Lo deja listo para llamar a su primer octeto en cada cuadro.
+pub fn monta(d: ref List[U8]) -> Option[Hecho] effects { alloc } {
+    let t = marca(ref d);
+    if t == 0 or d.len() < 1024 or d.len() > 262144 { return None; }
+    // Sus variables, a veces contadas desde antes del principio.
+    let a = w(ref d, 6) + 6;
+    let resta: U64 = if a >= 32768 { 65536 } else { 0 };
+    if a + t < resta or a + t + 40 - resta > d.len() { return None; }
+    let v = a + t - resta;
+    let mut x = d.copy();
+    if x.len() & 1 == 1 { x.push(0); }
+    let empieza: U64 = x.len();
+    x.push(78);
+    x.push(117);
+    let voces: U64 = x.len();
+    for i in 0..1216 { let _i = i; x.push(0); }
+    let mut en: U32 = 262144;
+    let mut ancho: U64 = 304;
+    let mut mudado: U32 = 0;
+    if t < 1984 {
+        if resta > 0 { return None; }
+        let p = busca(ref d, 12, 256, 17390);
+        let q = busca(ref d, p + 4, 2048, 17902);
+        let r = busca(ref d, q + 2, 2048, 17902);
+        let s = busca(ref d, r + 2, 2048, 17902);
+        if p == 0 or q == 0 or r == 0 or s == 0 { return None; }
+        let lista = v - t + w(ref d, p + 2);
+        let ondas = v - t + w(ref d, r + 2);
+        let tras = v - t + w(ref d, s + 2);
+        let fila: U64 = if t == 24 or bytes.u8(ref d, lista + 16) > 0 { 20 } else { 16 };
+        if t == 16 { ancho = if fila == 20 { 104 } else { 98 }; }
+        let mut fin = lista;
+        while fin < d.len() and l(ref d, fin) != 0 and l(ref d, fin) != 4294967295 { fin += fila; }
+        if fin >= d.len() or tras <= ondas or tras > d.len() { return None; }
+        let mut menor = l(ref d, ondas);
+        if t == 24 {
+            // Detrás de la canción van los temblores de siempre, y la primera onda es lo que sigue.
+            while fin < d.len() and (l(ref d, fin) != 132618 or w(ref d, fin + 4) != 3860) { fin += 1; }
+            while fin < d.len() and bytes.u8(ref d, fin) != 127 { fin += 1; }
+            if fin >= d.len() { return None; }
+            fin += 1;
+        } else {
+            // La onda que va antes en la memoria es la que sigue a la canción.
+            fin += 4;
+            let mut i = ondas + 4;
+            while i < tras {
+                let o = l(ref d, i);
+                if o < menor and o +% 256 >= menor { menor = o; i += 4; } else { i += 2; }
+            }
+        }
+        let f: U32 = fin;
+        if menor < f or menor > 1048576 { return None; }
+        en = menor - f;
+        if en > 524288 or en & 1 == 1 { return None; }
+        if en < 8192 {
+            // Vivía al principio de la memoria, donde el Amiga tiene sus cosas: se muda.
+            mudado = 262144 - en;
+            let n: U32 = d.len();
+            let mut i = ondas;
+            while i + 4 <= tras {
+                let o = l(ref d, i);
+                if o >= en and o < en + n { pon4(mut x, i, o + mudado); i += 4; } else { i += 2; }
+            }
+            i = lista;
+            while l(ref d, i) != 0 and l(ref d, i) != 4294967295 and i < d.len() {
+                for k in 0..4 { let o = l(ref d, i + k * 4); if o >= en and o < en + n { pon4(mut x, i + k * 4, o + mudado); } }
+                i += fila;
+            }
+            en = 262144;
+        }
+    }
+    // El compás a punto de cambiar, en la última de sus dieciséis filas y antes de la primera posición.
+    let c = if t == 16 { v } else { v - 4 };
+    let prisa = bytes.u8(ref d, c + 2);
+    if prisa == 0 { return None; }
+    x[c] = prisa - 1;
+    x[c + 1] = 15;
+    let donde = if t == 16 { v + 4 } else { v + 6 };
+    pon2(mut x, donde, 65535);
+    let sitio: U32 = voces;
+    pon4(mut x, donde + 2, en + sitio);
+    if t == 1984 {
+        // Este cuenta la lista de posiciones desde sus variables.
+        let mias: U32 = v;
+        if l(ref d, v + 20) > 262144 or mias < 1984 - 1024 { return None; }
+        pon4(mut x, v + 16, en + mias - 1984 + l(ref d, v + 20));
+    }
+    for k in 0..4 { x[voces + k * ancho + 20] = 255; }
+    let e: U32 = empieza;
+    Some(Hecho { programa: x, en: en, empieza: e })
+}

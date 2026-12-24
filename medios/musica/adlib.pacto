@@ -1,0 +1,114 @@
+module medios.musica.adlib level 1
+
+use medios.bytes
+use medios.maquinas.opl
+use medios.musica.cmf
+use medios.musica.d00
+use medios.musica.hsc
+use medios.musica.opl_crudo
+use medios.musica.rad
+
+// Las canciones escritas para el chip AdLib y nada más: su ritmo y su sonido.
+
+/// Una canción abierta: hay una de las cinco clases.
+pub type Tocada {
+    chip: opl.Opl,
+    con_d00: List[d00.D00],
+    con_rad: List[rad.Rad],
+    con_hsc: List[hsc.Hsc],
+    con_crudo: List[opl_crudo.Crudo],
+    con_cmf: List[cmf.Cmf],
+    ritmo: F64,
+    salida: F64,
+    queda: F64,
+    acabada: Bool,
+}
+
+/// ¿Es un D00, un RAD, un RAW de RdosPlay o un CMF? Los HSC no llevan marca: se miran aparte, cuando no es nada más.
+pub fn es(d: ref List[U8]) -> Bool effects { alloc } { d00.es(ref d) or rad.es(ref d) or opl_crudo.es(ref d) or cmf.es(ref d) }
+
+/// Cómo se llama su formato.
+pub fn formato(d: ref List[U8]) -> Text effects { alloc } {
+    if d00.es(ref d) { return "D00"; }
+    if rad.es(ref d) { return "RAD"; }
+    if opl_crudo.es(ref d) { return "RAW"; }
+    if cmf.es(ref d) { "CMF" } else { "HSC" }
+}
+
+/// La abre por la canción `cual`, desde 0.
+pub fn monta(d: ref List[U8], cual: U64, salida: U32) -> Tocada effects { alloc } requires salida > 0 "instantes por segundo" {
+    let mut o = opl.nuevo(salida);
+    // Deja usar las cuatro formas de onda.
+    opl.escribe(mut o, 1, 32);
+    let mut t = Tocada { chip: o, con_d00: [], con_rad: [], con_hsc: [], con_crudo: [], con_cmf: [], ritmo: 50.0, salida: salida.to_f64(), queda: 0.0, acabada: false };
+    if d00.es(ref d) {
+        t.ritmo = d00.ritmo(ref d);
+        t.con_d00.push(d00.monta(ref d, cual));
+        return t;
+    }
+    if rad.es(ref d) {
+        t.ritmo = rad.ritmo(ref d);
+        t.con_rad.push(rad.monta(ref d));
+        return t;
+    }
+    if opl_crudo.es(ref d) { t.con_crudo.push(opl_crudo.monta(ref d)); return t; }
+    if cmf.es(ref d) {
+        let c = cmf.monta(ref d);
+        t.queda = c.espera * t.salida;
+        t.con_cmf.push(c);
+        return t;
+    }
+    t.ritmo = hsc.ritmo();
+    let h = hsc.monta(ref d, mut t.chip);
+    t.con_hsc.push(h);
+    t
+}
+
+/// Da un paso y apunta los instantes hasta el siguiente.
+fn paso(t: mut Tocada) -> F64 {
+    let mut fin = false;
+    let mut segundos = 1.0 / t.ritmo;
+    if t.con_d00.len() > 0 { fin = d00.paso(mut t.con_d00[0], mut t.chip); }
+    if t.con_rad.len() > 0 { fin = rad.paso(mut t.con_rad[0], mut t.chip); }
+    if t.con_hsc.len() > 0 { fin = hsc.paso(mut t.con_hsc[0], mut t.chip); }
+    if t.con_crudo.len() > 0 { fin = opl_crudo.paso(mut t.con_crudo[0], mut t.chip); segundos = t.con_crudo[0].espera; }
+    if t.con_cmf.len() > 0 { fin = cmf.paso(mut t.con_cmf[0], mut t.chip); segundos = t.con_cmf[0].espera; }
+    if fin { t.acabada = true; }
+    let n = segundos * t.salida;
+    t.queda += n;
+    n
+}
+
+/// Suma `n` instantes de música a `sale`.
+pub fn rellena(t: mut Tocada, sale: mut List[F32], n: U64) requires sale.len() >= n * 2 "dos números por instante" {
+    for i in 0..n {
+        while t.queda < 1.0 { let _n = paso(mut t); }
+        t.queda -= 1.0;
+        let x = opl.da(mut t.chip);
+        sale[i * 2] += x;
+        sale[i * 2 + 1] += x;
+    }
+}
+
+/// Los instantes que dura, o `tope` si no acaba antes. La deja en su final.
+pub fn dura(t: mut Tocada, tope: U64) -> U64 {
+    let mut n = 0.0;
+    while not t.acabada and n < tope.to_f64() { n += paso(mut t); }
+    n.to_i64()
+}
+
+/// Cuántas canciones trae el fichero.
+pub fn canciones(d: ref List[U8]) -> U64 { if d00.es(ref d) { d00.canciones(ref d) } else { 1 } }
+
+/// El título, el autor o la nota: 0, 1 y 2.
+pub fn dice(d: ref List[U8], que: U32) -> Text effects { alloc } {
+    if d00.es(ref d) {
+        if que > 1 { return ""; }
+        let t = bytes.texto(ref d, if que == 0 { 11 } else { 43 }, 32);
+        return t.trim().copy();
+    }
+    if cmf.es(ref d) { return cmf.dice(ref d, que); }
+    if que != 2 { return ""; }
+    if rad.es(ref d) { return rad.nota(ref d); }
+    if opl_crudo.es(ref d) { opl_crudo.nota(ref d) } else { "" }
+}

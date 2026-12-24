@@ -1,0 +1,1063 @@
+module medios.musica.motor_it level 1
+
+use medios.maquinas.opl
+use medios.mates
+use medios.musica.modulo
+use medios.musica.modulo.{Modulo, Envolvente}
+use medios.musica.voces
+use medios.musica.voces.{Voz}
+
+// Toca S3M e IT, como Scream Tracker 3 e Impulse Tracker 2.
+//
+// El tono de cada nota se lleva en valores por segundo. Los deslizamientos se cuentan en cuartos: con la escala lineal,
+// 768 por octava; con la del Amiga, en periodos.
+
+/// Una nota sonando. Las primeras son las de cada canal; las demás, notas anteriores que siguen por detrás.
+pub type Nota {
+    voz: Voz,
+    canal: U64,
+    ins: U32,
+    muestra: U32,
+    /// La nota escrita en la partitura (1 a 120), para saber si se repite.
+    tecla: I32,
+    hz: F64,
+    vol: I32,
+    vol_canal: I32,
+    pan: I32,
+    suelta: Bool,
+    apaga: Bool,
+    queda: I32,
+    ev: I32,
+    ep: I32,
+    et: I32,
+    con_v: Bool,
+    con_p: Bool,
+    con_t: Bool,
+    av_pos: I32,
+    av_amp: I32,
+    corte: I32,
+    reson: I32,
+    nna: I32,
+    /// Acaba de empezar: el chip AdLib tiene que soltar la tecla y volver a pulsarla.
+    pulsa: Bool,
+}
+
+/// Lo que está haciendo un canal de la partitura.
+pub type Canal {
+    ins: U32,
+    vol_canal: I32,
+    pan: I32,
+    destino: F64,
+    c_nota: I32,
+    c_ins: U32,
+    c_vol: I32,
+    efecto: I32,
+    dato: I32,
+    // Lo que cambia solo durante un tic: cuartos de tono, semitonos, volumen y lado.
+    d_tono: I32,
+    arpegio: I32,
+    d_vol: I32,
+    d_pan: I32,
+    calla: Bool,
+    // Los últimos valores de cada efecto.
+    m_todos: I32,
+    m_vol: I32,
+    m_tono: I32,
+    m_g: I32,
+    m_vib_v: I32,
+    m_vib_p: I32,
+    m_arp: I32,
+    m_tremor: I32,
+    m_vcanal: I32,
+    m_salto: I32,
+    m_alto: I32,
+    /// Dónde empezó la última nota con salto: en Scream Tracker, las que van sin instrumento empiezan ahí también.
+    m_previo: U64,
+    m_pan: I32,
+    m_q: I32,
+    m_tre_v: I32,
+    m_tre_p: I32,
+    m_s: I32,
+    m_tempo: I32,
+    m_global: I32,
+    m_y: I32,
+    m_cvol: I32,
+    vib_fina: Bool,
+    vib_pos: I32,
+    vib_onda: I32,
+    tre_pos: I32,
+    tre_onda: I32,
+    pan_pos: I32,
+    pan_onda: I32,
+    cuenta_q: I32,
+    tremor: I32,
+    bucle_fila: U64,
+    bucle_veces: I32,
+}
+
+/// Una canción sonando.
+pub type Estado {
+    canales: List[Canal],
+    notas: List[Nota],
+    orden: U64,
+    fila: U64,
+    tic: I32,
+    velocidad: I32,
+    tempo: I32,
+    global: I32,
+    espera: I32,
+    espera_tics: I32,
+    salta_orden: I64,
+    salta_fila: I64,
+    vuelve_fila: I64,
+    visto: List[Bool],
+    acabada: Bool,
+    quedan: U64,
+    resto: F64,
+    recorta: Bool,
+    salida: U32,
+    ancho: F32,
+    seno: List[I32],
+    /// El chip AdLib, si la canción lo usa.
+    chip: List[opl.Opl],
+}
+
+fn calla() -> Nota {
+    Nota {
+        voz: voces.muda(), canal: 0, ins: 0, muestra: 0, tecla: 0, hz: 0.0, vol: 0, vol_canal: 64, pan: 128, suelta: false, apaga: false,
+        queda: 65536, ev: 0, ep: 0, et: 0, con_v: false, con_p: false, con_t: false, av_pos: 0, av_amp: 0, corte: 127, reson: 0, nna: 0, pulsa: false,
+    }
+}
+
+/// Preparada para tocar desde el principio a `salida` instantes por segundo.
+pub fn nuevo(m: ref Modulo, salida: U32) -> Estado effects { alloc } {
+    let mut canales: List[Canal] = [];
+    let mut notas: List[Nota] = [];
+    for c in 0..m.canales {
+        canales.push(Canal {
+            ins: 0, vol_canal: m.vol_canal[c], pan: m.pan[c], destino: 0.0, c_nota: 0, c_ins: 0, c_vol: 0, efecto: 0, dato: 0,
+            d_tono: 0, arpegio: 0, d_vol: 0, d_pan: 0, calla: false, m_todos: 0, m_vol: 0, m_tono: 0, m_g: 0, m_vib_v: 0, m_vib_p: 0,
+            m_arp: 0, m_tremor: 0, m_vcanal: 0, m_salto: 0, m_alto: 0, m_previo: 0, m_pan: 0, m_q: 0, m_tre_v: 0, m_tre_p: 0, m_s: 0, m_tempo: 0,
+            m_global: 0, m_y: 0, m_cvol: 0, vib_fina: false, vib_pos: 0, vib_onda: 0, tre_pos: 0, tre_onda: 0, pan_pos: 0, pan_onda: 0,
+            cuenta_q: 0, tremor: 0, bucle_fila: 0, bucle_veces: 0,
+        });
+    }
+    let detras: U64 = if m.con_instrumentos { 64 } else { 0 };
+    for i in 0..m.canales + detras {
+        let mut n = calla();
+        n.canal = i;
+        notas.push(n);
+    }
+    let mut visto: List[Bool] = [];
+    for i in 0..m.ordenes.len() * 256 { visto.push(false); let _i = i; }
+    let mut seno: List[I32] = [];
+    for i in 0..256 { seno.push(mates.redondea(mates.seno(i.to_f64() * mates.pi() / 128.0) * 64.0)); }
+    let mut e = Estado {
+        canales: canales, notas: notas, orden: 0, fila: 0, tic: 0, velocidad: m.velocidad, tempo: m.tempo, global: m.global, espera: 0,
+        espera_tics: 0, salta_orden: -1, salta_fila: -1, vuelve_fila: -1, visto: visto, acabada: false, quedan: 0, resto: 0.0,
+        recorta: false, salida: salida, ancho: 0.6, seno: seno, chip: [],
+    };
+    if m.adlib.len() > 0 {
+        let mut o = opl.nuevo(salida);
+        opl.escribe(mut o, 1, 32);
+        e.chip.push(o);
+    }
+    asienta(ref m, mut e);
+    e
+}
+
+fn limita(x: I32, a: I32, b: I32) -> I32 {
+    if x < a { return a; }
+    if x > b { b } else { x }
+}
+
+/// Los valores por segundo de una nota (0 a 119; 60 es el do central).
+fn hz_de(m: ref Modulo, nota: I32, central: U32) -> F64 {
+    if m.enteros {
+        // Scream Tracker saca un periodo entero de su tabla.
+        let t: Array[I32, 12] = [1712, 1616, 1524, 1440, 1356, 1280, 1208, 1140, 1076, 1016, 960, 907];
+        let n = if nota < 12 { 0 } else { nota - 12 };
+        let c: I64 = if central == 0 { 8363 } else { central };
+        let grave: I64 = (8363 * 16 * t[n % 12]) >> (n / 12);
+        let p = grave / c;
+        if p <= 0 { return 0.0; }
+        return 14317456.0 / p.to_f64();
+    }
+    if m.modplug or m.digi {
+        // ModPlug saca la nota de la tabla de Scream Tracker aunque luego deslice en línea recta; en los MDL, igual.
+        let t: Array[I32, 12] = [1712, 1616, 1524, 1440, 1356, 1280, 1208, 1140, 1076, 1016, 960, 907];
+        let n = if nota < 0 { 0 } else { nota };
+        // En los MDL la nota se guarda como si la muestra fuera a 16726, y así desliza igual en todas; afina pone lo que falta.
+        let suya: I64 = if m.digi { 16726 } else { central };
+        return suya.to_f64() * 1712.0 / t[n % 12].to_f64() * mates.dos_a((n / 12 - 5).to_f64());
+    }
+    central.to_f64() * mates.dos_a((nota - 60).to_f64() / 12.0)
+}
+
+/// Sube (o baja) un tono en cuartos.
+fn mueve(m: ref Modulo, hz: F64, cuanto: I32) -> F64 {
+    if hz <= 0.0 or cuanto == 0 { return hz; }
+    if m.lineal { return hz * mates.dos_a(cuanto.to_f64() / 768.0); }
+    let mut p = 14317456.0 / hz;
+    if m.enteros { p = mates.redondea(p).to_f64(); }
+    p -= cuanto.to_f64();
+    if p < 1.0 { return if m.es_s3m { 0.0 } else { 14317456.0 }; }
+    14317456.0 / p
+}
+
+/// Una onda como las de Impulse Tracker: solo el seno y el azar bajan de cero.
+fn onda_it(seno: ref List[I32], clase: I32, pos: I32) -> I32 {
+    let p = pos & 255;
+    if clase & 3 == 1 { return 64 - (p + 1) / 2; }
+    if clase & 3 == 2 { return if p < 128 { 64 } else { 0 }; }
+    onda(ref seno, clase, pos)
+}
+
+/// Una onda de vibrato: de -64 a 64. `pos` va de 0 a 255.
+fn onda(seno: ref List[I32], clase: I32, pos: I32) -> I32 {
+    let p = pos & 255;
+    let c = clase & 3;
+    if c == 0 { return seno[p]; }
+    if c == 1 { return if p < 128 { -p / 2 } else { (256 - p) / 2 }; }
+    if c == 2 { return if p < 128 { 64 } else { -64 }; }
+    // Al azar: basta con que lo parezca.
+    ((p * 73 + 41) * 37 & 127) - 64
+}
+
+/// La nota se suelta: acaba el sostén y, según sus curvas, empieza a apagarse.
+fn suelta(m: ref Modulo, n: mut Nota) {
+    if n.suelta or n.muestra == 0 { return (); }
+    n.suelta = true;
+    voces.suelta(mut n.voz, ref m.muestras[n.muestra - 1]);
+    if m.con_instrumentos and n.ins > 0 {
+        let e = ref m.instrumentos[n.ins - 1].volumen;
+        if m.digi or not n.con_v or e.bucle_fin >= 0 { n.apaga = true; }
+    }
+}
+
+/// Lo que hace la nota vieja cuando llega otra a su canal: 0 se corta, 1 sigue, 2 se suelta, 3 se apaga.
+fn haz_nna(m: ref Modulo, n: mut Nota, que: I32) {
+    if que == 0 { n.voz.activa = false; }
+    if que == 2 { suelta(ref m, mut n); }
+    if que == 3 { n.apaga = true; }
+}
+
+/// Qué hacer con una nota del canal `i` si la que llega la repite; -1 si no la repite.
+fn repetida(m: ref Modulo, x: ref Nota, i: U64, tecla: I32, muestra: U32, ins: U32) -> I32 {
+    if not x.voz.activa or x.canal != i or x.ins == 0 or x.ins != ins { return -1; }
+    let de = ref m.instrumentos[x.ins - 1];
+    if de.dct == 0 or de.dct == 1 and x.tecla != tecla or de.dct == 2 and x.muestra != muestra { return -1; }
+    if de.dca == 0 { 0 } else { de.dca + 1 }
+}
+
+/// Pasa la nota del canal `i` a un sitio libre por detrás, y trata las repetidas.
+fn aparta(m: ref Modulo, e: mut Estado, i: U64, tecla: I32, muestra: U32, ins: U32) {
+    if not m.con_instrumentos { return (); }
+    // Las repetidas en este canal, según diga el instrumento de cada una.
+    let mut k: U64 = m.canales;
+    while k < e.notas.len() + 1 {
+        // La última vuelta mira la nota que aún está delante.
+        let q = if k == e.notas.len() { i } else { k };
+        let que = repetida(ref m, ref e.notas[q], i, tecla, muestra, ins);
+        if que >= 0 { haz_nna(ref m, mut e.notas[q], que); }
+        k += 1;
+    }
+    if not e.notas[i].voz.activa or e.notas[i].nna == 0 { return (); }
+    // Un sitio libre o, si no hay, el que suene más flojo.
+    let mut sitio: U64 = m.canales;
+    let mut flojo: F32 = 1.0e9;
+    for j in m.canales..e.notas.len() {
+        let x = ref e.notas[j].voz;
+        let v = if x.activa { x.a_izq.abs() + x.a_der.abs() } else { -1.0 };
+        if v < flojo { flojo = v; sitio = j; }
+    }
+    e.notas[sitio] = e.notas[i].copy();
+    let que = e.notas[i].nna;
+    haz_nna(ref m, mut e.notas[sitio], que);
+    e.notas[i].voz.activa = false;
+}
+
+/// Pone en la nota lo que dice su instrumento: curvas, filtro y apagado.
+fn estrena(m: ref Modulo, n: mut Nota, nuevas: Bool) {
+    n.suelta = false;
+    n.apaga = false;
+    n.queda = 65536;
+    n.av_pos = 0;
+    n.av_amp = 0;
+    if not m.con_instrumentos or n.ins == 0 { return (); }
+    let i = ref m.instrumentos[n.ins - 1];
+    n.con_v = i.volumen.activa;
+    n.con_p = i.pan.activa;
+    n.con_t = i.tono.activa;
+    if nuevas or not i.volumen.lleva { n.ev = 0; }
+    if nuevas or not i.pan.lleva { n.ep = 0; }
+    if nuevas or not i.tono.lleva { n.et = 0; }
+    n.nna = i.nna;
+}
+
+fn desliza_a_nota(c: ref Canal) -> Bool {
+    c.efecto == 7 or c.efecto == 12 or c.c_vol >= 194 and c.c_vol <= 203
+}
+
+fn afina_nota(x: U32) -> F64 {
+    let v = (x & 255).to_f64() / 192.0;
+    if x & 128 != 0 { v - 256.0 / 192.0 } else { v }
+}
+
+/// Desde qué valor empieza la muestra `s`: el principio, o donde diga el efecto de la fila.
+fn salto(m: ref Modulo, c: mut Canal, s: U32) -> U64 requires s > 0 "hay muestra" {
+    let mut desde: U64 = if m.es_s3m or (m.enteros and m.formato != "MASI") or m.formato == "PTM" { c.m_previo } else { 0 };
+    if salta(ref c) {
+        if c.dato > 0 { c.m_salto = c.dato; }
+        // El 27 es el mismo salto que la O, de 128 en 128; del 28 al 30, la O con 65536, 131072 y 196608 más.
+        desde = c.m_salto * (if c.efecto == 27 { 128 } else { 256 }) + c.m_alto * 65536;
+        if c.efecto >= 28 { desde = c.dato * 256 + (c.efecto - 27) * 65536; }
+        if m.muestras[s - 1].dobla { desde = desde / 2; }
+        if desde >= m.muestras[s - 1].largo and m.muestras[s - 1].bucle == 0 and not m.es_s3m {
+            desde = if m.viejo and m.muestras[s - 1].largo > 0 { m.muestras[s - 1].largo - 1 } else { 0 };
+        }
+    }
+    desde
+}
+
+fn salta(c: ref Canal) -> Bool { c.efecto == 15 or (c.efecto >= 27 and c.efecto <= 30) }
+
+/// Una nota nueva en su canal, desde el principio.
+fn empieza_nota(m: ref Modulo, n: mut Nota, c: mut Canal, i: U64, nota: I32, s: U32, iv: U32, hz: F64, otra: Bool)
+    requires s > 0 "hay muestra"
+{
+    n.canal = i;
+    n.pulsa = true;
+    n.ins = iv;
+    n.muestra = s;
+    n.tecla = nota;
+    // El 31 afina la nota, en dieciseisavos de semitono y con signo.
+    n.hz = if c.efecto == 31 { hz * mates.dos_a(afina_nota(c.dato)) } else { hz };
+    c.destino = n.hz;
+    let desde = salto(ref m, mut c, s);
+    c.m_previo = desde;
+    voces.empieza_sostenida(mut n.voz, ref m.muestras[s - 1], desde);
+    estrena(ref m, mut n, otra);
+    // En los IMF el filtro se queda como estaba en el canal.
+    if m.formato != "IMF" { n.corte = 127; n.reson = 0; }
+    // ModPlug empieza en lo más hondo de la onda.
+    if c.vib_onda < 4 { c.vib_pos = if m.modplug and not m.viejo { 64 } else { 0 }; }
+    if c.tre_onda < 4 { c.tre_pos = 0; }
+    n.pan = c.pan;
+    if m.con_instrumentos and iv > 0 {
+        let x = ref m.instrumentos[iv - 1];
+        if x.corte >= 0 { n.corte = x.corte; }
+        if x.resonancia >= 0 { n.reson = x.resonancia; }
+        if x.pan_fija >= 0 { n.pan = x.pan_fija; }
+    }
+    if m.muestras[s - 1].pan >= 0 { n.pan = m.muestras[s - 1].pan; }
+    if m.con_instrumentos and iv > 0 and n.pan <= 256 {
+        let x = ref m.instrumentos[iv - 1];
+        n.pan = limita(n.pan + (nota - 1 - x.pan_centro) * x.pan_por_nota / 2, 0, 256);
+    }
+    // En los IMF, el sitio de la muestra vale solo para esa nota.
+    if m.formato != "IMF" { c.pan = n.pan; }
+}
+
+/// La nota y el instrumento de la fila.
+fn toca(m: ref Modulo, e: mut Estado, i: U64) {
+    let nota = e.canales[i].c_nota;
+    let ci = e.canales[i].c_ins;
+    if ci > 0 { e.canales[i].ins = ci; e.canales[i].m_previo = 0; }
+    let ins = e.canales[i].ins;
+    // Qué muestra y a qué tono.
+    let mut s: U32 = 0;
+    let mut real = nota - 1;
+    let mut iv: U32 = 0;
+    if m.con_instrumentos {
+        if ins > 0 and ins <= m.instrumentos.len() {
+            iv = ins;
+            let x = ref m.instrumentos[ins - 1];
+            let t = if nota >= 1 and nota <= 120 { nota } else { e.notas[i].tecla };
+            if t >= 1 and t <= 120 {
+                let k: U64 = t - 1;
+                s = x.muestra[k];
+                real = x.nota[k];
+            }
+        }
+    } else {
+        s = ins;
+    }
+    if s > m.muestras.len() { s = 0; }
+
+    if nota == 254 { e.notas[i].voz.activa = false; e.notas[i].vol = 0; }
+    if nota == 255 { if m.es_s3m { e.notas[i].voz.activa = false; } else { suelta(ref m, mut e.notas[i]); } }
+    if nota == 253 { e.notas[i].apaga = true; }
+
+    if nota >= 1 and nota <= 120 and s > 0 {
+        let hz = hz_de(ref m, real, m.muestras[s - 1].velocidad);
+        let desliza = desliza_a_nota(ref e.canales[i]) and e.notas[i].voz.activa and e.notas[i].hz > 0.0;
+        if desliza {
+            e.canales[i].destino = hz;
+            // En X-Tracker, saltar sin nota sigue con el sonido desde otro sitio.
+            if m.formato == "DMF" and salta(ref e.canales[i]) {
+                let desde = salto(ref m, mut e.canales[i], s);
+                voces.empieza_sostenida(mut e.notas[i].voz, ref m.muestras[s - 1], desde);
+            }
+            if ci > 0 and s != e.notas[i].muestra {
+                // Otro instrumento a mitad de camino: cambia el sonido, no el tono.
+                e.notas[i].muestra = s;
+                e.notas[i].ins = iv;
+                voces.empieza_sostenida(mut e.notas[i].voz, ref m.muestras[s - 1], 0);
+                estrena(ref m, mut e.notas[i], true);
+            } else {
+                if ci > 0 and e.notas[i].suelta {
+                    // Vuelve a estar pulsada; las curvas siguen por donde iban, salvo con el Gxx compatible.
+                    let ev = e.notas[i].ev;
+                    let ep = e.notas[i].ep;
+                    let et = e.notas[i].et;
+                    estrena(ref m, mut e.notas[i], true);
+                    if not m.compat_g { e.notas[i].ev = ev; e.notas[i].ep = ep; e.notas[i].et = et; }
+                }
+            }
+        } else {
+            aparta(ref m, mut e, i, nota, s, iv);
+            let otra = e.notas[i].ins != iv or not e.notas[i].voz.activa;
+            empieza_nota(ref m, mut e.notas[i], mut e.canales[i], i, nota, s, iv, hz, otra);
+        }
+    }
+    if ci > 0 and s > 0 { e.notas[i].vol = m.muestras[s - 1].volumen; }
+}
+
+/// Un deslizamiento de volumen Dxy: da el volumen nuevo. `primero` es el primer tic de la fila.
+fn baja_vol(vol: I32, x: I32, primero: Bool, rapidos: Bool, tope: I32) -> I32 {
+    let a = x >> 4;
+    let b = x & 15;
+    let normal = not primero or rapidos;
+    if a == 15 and b == 15 { return if primero { limita(vol + 15, 0, tope) } else { vol }; }
+    if b == 15 and a > 0 { return if primero { limita(vol + a, 0, tope) } else { vol }; }
+    if a == 15 and b > 0 { return if primero { limita(vol - b, 0, tope) } else { vol }; }
+    // Con 15 a un solo lado, baja o sube también en el primer tic.
+    if not normal and not (tope == 64 and (x == 15 or x == 240)) { return vol; }
+    if a > 0 and b == 0 { return limita(vol + a, 0, tope); }
+    if a == 0 or rapidos or b > 0 and tope == 65 { return limita(vol - b, 0, tope); }
+    vol
+}
+
+fn vibra(m: ref Modulo, c: mut Canal, seno: ref List[I32], primero: Bool) {
+    // Con los efectos de antes, el doble de hondo.
+    let hondo = if c.vib_fina { c.m_vib_p } else { c.m_vib_p * 4 };
+    if not m.es_s3m and not m.modplug and not m.digi {
+        // Impulse Tracker avanza antes de mirar la onda, y empieza subiendo.
+        // Orpheus no avanza en el primer tic.
+        if not primero or not (m.viejo or m.formato == "IMF") { c.vib_pos = (c.vib_pos + c.m_vib_v * 4) & 255; }
+        let o = onda_it(ref seno, c.vib_onda, c.vib_pos);
+        c.d_tono += if m.viejo { -o * hondo / 32 } else { o * hondo / 64 };
+        return ();
+    }
+    let o = onda(ref seno, c.vib_onda, c.vib_pos);
+    c.d_tono -= if m.viejo { o * hondo / 32 } else { o * hondo / 64 };
+    // Los efectos de antes no avanzan en el primer tic de la fila.
+    if primero and m.viejo { return (); }
+    c.vib_pos = (c.vib_pos + c.m_vib_v * 4) & 255;
+}
+
+fn hacia_la_nota(m: ref Modulo, c: mut Canal, n: mut Nota, paso: I32) {
+    if c.destino <= 0.0 or n.hz <= 0.0 { return (); }
+    if n.hz < c.destino {
+        n.hz = mueve(ref m, n.hz, paso * 4);
+        if n.hz > c.destino or n.hz <= 0.0 { n.hz = c.destino; }
+    } else {
+        n.hz = mueve(ref m, n.hz, -paso * 4);
+        if n.hz < c.destino { n.hz = c.destino; }
+    }
+}
+
+/// Si el valor es cero, el último que se usó. Scream Tracker tiene una sola memoria para casi todos los efectos.
+fn recuerda(m: ref Modulo, c: ref Canal, propio: I32) -> I32 {
+    if c.dato > 0 { return c.dato; }
+    if m.es_s3m { c.m_todos } else { propio }
+}
+
+fn repite(m: ref Modulo, c: mut Canal, n: mut Nota) {
+    let cambio = c.m_q >> 4;
+    let mut x = n.vol;
+    if cambio >= 1 and cambio <= 5 { x -= 1 << (cambio - 1); }
+    if cambio == 6 { x = x * 2 / 3; }
+    if cambio == 7 { x = x / 2; }
+    if cambio >= 9 and cambio <= 13 { x += 1 << (cambio - 9); }
+    if cambio == 14 { x = x * 3 / 2; }
+    if cambio == 15 { x = x * 2; }
+    n.vol = limita(x, 0, 64);
+    if n.muestra > 0 and n.voz.activa { n.pulsa = true; voces.empieza_sostenida(mut n.voz, ref m.muestras[n.muestra - 1], 0); }
+}
+
+/// Los efectos de un canal en un tic.
+fn efectos(m: ref Modulo, c: mut Canal, n: mut Nota, seno: ref List[I32], tic: I32) {
+    let primero = tic == 0;
+    let ef = c.efecto;
+    if primero and c.dato > 0 and ef > 0 { c.m_todos = c.dato; }
+
+    // La columna de volumen.
+    let v = c.c_vol - 1;
+    if primero {
+        if v >= 0 and v <= 64 { n.vol = v; }
+        if v >= 128 and v <= 192 { c.pan = (v - 128) * 4; n.pan = c.pan; }
+        if v >= 65 and v <= 104 and (v - 65) % 10 > 0 { c.m_cvol = (v - 65) % 10; }
+        if m.digi {
+            // Digitrakker se acuerda del último deslizamiento, vaya donde vaya.
+            if v >= 65 and v <= 74 { c.m_vol = (v - 65) * 16 + 15; }
+            if v >= 75 and v <= 84 { c.m_vol = 165 + v; }
+            if v >= 85 and v <= 94 { c.m_vol = (v - 85) * 16; }
+            if v >= 95 and v <= 104 { c.m_vol = v - 95; }
+            if v >= 213 and v <= 218 { c.m_vol = (v - 203) * 16; }
+            if v >= 219 and v <= 224 { c.m_vol = v - 209; }
+        }
+        if v >= 65 and v <= 74 { n.vol = limita(n.vol + c.m_cvol, 0, 64); }
+        if v >= 75 and v <= 84 { n.vol = limita(n.vol - c.m_cvol, 0, 64); }
+        if v >= 105 and v <= 124 and (v - 105) % 10 > 0 { c.m_tono = (v - 105) % 10 * 4; }
+        if v >= 193 and v <= 202 {
+            let t: Array[I32, 10] = [0, 1, 4, 8, 16, 32, 64, 96, 128, 255];
+            if v > 193 { if m.compat_g { c.m_g = t[v - 193]; } else { c.m_g = t[v - 193]; c.m_tono = c.m_g; } }
+        }
+        if v >= 203 and v <= 212 and v > 203 { if m.modplug { c.m_vib_v = v - 203; } else { c.m_vib_p = v - 203; c.vib_fina = false; } }
+    } else {
+        if v >= 85 and v <= 94 { n.vol = limita(n.vol + c.m_cvol, 0, 64); }
+        if v >= 95 and v <= 104 { n.vol = limita(n.vol - c.m_cvol, 0, 64); }
+        if v >= 105 and v <= 114 { n.hz = mueve(ref m, n.hz, -c.m_tono * 4); }
+        if v >= 115 and v <= 124 { n.hz = mueve(ref m, n.hz, c.m_tono * 4); }
+        if v >= 193 and v <= 202 { let g = if m.compat_g { c.m_g } else { c.m_tono }; hacia_la_nota(ref m, mut c, mut n, g); }
+    }
+    if v >= 203 and v <= 212 { vibra(ref m, mut c, ref seno, primero); }
+
+    // La resonancia que Orpheus escribe junto al corte.
+    if v >= 227 and v <= 242 and primero { n.reson = (v - 227) * 8; }
+    // Los deslizamientos que Digitrakker escribe junto a otro efecto y no caben en la columna de IT.
+    if v >= 213 and v <= 225 { n.vol = baja_vol(n.vol, c.m_vol, primero, m.rapidos, 64); }
+    // D, K y L: volumen.
+    if ef == 4 or ef == 11 or ef == 12 {
+        if primero { c.m_vol = recuerda(ref m, ref c, c.m_vol); }
+        n.vol = baja_vol(n.vol, c.m_vol, primero, m.rapidos, 64);
+    }
+    // E y F: tono.
+    if ef == 5 or ef == 6 {
+        if primero { c.m_tono = recuerda(ref m, ref c, c.m_tono); if not m.compat_g and not m.es_s3m { c.m_g = c.m_tono; } }
+        let x = c.m_tono;
+        let lado: I32 = if ef == 6 { 1 } else { -1 };
+        if x >= 240 {
+            if primero { n.hz = mueve(ref m, n.hz, lado * (x & 15) * 4); }
+        } else {
+            if x >= 224 {
+                if primero { n.hz = mueve(ref m, n.hz, lado * (x & 15)); }
+            } else {
+                if not primero { n.hz = mueve(ref m, n.hz, lado * x * 4); }
+            }
+        }
+        if n.hz <= 0.0 { n.voz.activa = false; }
+    }
+    if ef == 7 and primero {
+        if m.es_s3m or m.compat_g { if c.dato > 0 { c.m_g = c.dato; } } else { c.m_tono = recuerda(ref m, ref c, c.m_tono); c.m_g = c.m_tono; }
+    }
+    if (ef == 7 or ef == 12) and not primero { let g = c.m_g; hacia_la_nota(ref m, mut c, mut n, g); }
+    if ef == 8 or ef == 21 {
+        if primero {
+            if c.dato >> 4 > 0 { c.m_vib_v = c.dato >> 4; }
+            if c.dato & 15 > 0 { c.m_vib_p = c.dato & 15; }
+            c.vib_fina = ef == 21;
+        }
+    }
+    if ef == 8 or ef == 21 or ef == 11 { vibra(ref m, mut c, ref seno, primero); }
+    if ef == 9 {
+        if primero { c.m_tremor = recuerda(ref m, ref c, c.m_tremor); }
+        let mut on = c.m_tremor >> 4;
+        let mut off = c.m_tremor & 15;
+        if m.viejo and not m.digi { on += 1; off += 1; }
+        if on == 0 { on = 1; }
+        if off == 0 { off = 1; }
+        c.calla = c.tremor % (on + off) >= on;
+        c.tremor += 1;
+    }
+    if ef == 10 {
+        if primero { c.m_arp = recuerda(ref m, ref c, c.m_arp); }
+        let k = tic % 3;
+        c.arpegio = if k == 1 { c.m_arp >> 4 } else { if k == 2 { c.m_arp & 15 } else { 0 } };
+    }
+    if ef == 13 and primero and c.dato <= 64 { c.vol_canal = c.dato; }
+    if ef == 14 {
+        if primero { c.m_vcanal = recuerda(ref m, ref c, c.m_vcanal); }
+        c.vol_canal = baja_vol(c.vol_canal, c.m_vcanal, primero, false, 64);
+    }
+    if ef == 15 and primero and c.dato > 0 { c.m_salto = c.dato; }
+    if ef == 16 {
+        if primero { c.m_pan = recuerda(ref m, ref c, c.m_pan); }
+        if n.pan <= 256 {
+            // Px0 va a la izquierda y P0x a la derecha: es el mismo reparto que el volumen, al revés.
+            n.pan = 256 - baja_vol(256 - n.pan, 0, primero, false, 256);
+            let a = c.m_pan >> 4;
+            let b = c.m_pan & 15;
+            let mut d: I32 = 0;
+            if b == 15 and a > 0 { if primero { d = -a; } } else {
+                if a == 15 and b > 0 { if primero { d = b; } } else { if not primero { d = if a > 0 { -a } else { b }; } }
+            }
+            n.pan = limita(n.pan + d * 4, 0, 256);
+            c.pan = n.pan;
+        }
+    }
+    if ef == 17 {
+        if primero {
+            c.m_q = recuerda(ref m, ref c, c.m_q);
+        }
+        let cada = if c.m_q & 15 == 0 { 1 } else { c.m_q & 15 };
+        if primero and c.c_nota >= 1 and c.c_nota <= 120 {
+            c.cuenta_q = cada;
+        } else {
+            c.cuenta_q -= 1;
+            if c.cuenta_q <= 0 { c.cuenta_q = cada; repite(ref m, mut c, mut n); }
+        }
+    }
+    if ef == 18 {
+        if primero {
+            let x = recuerda(ref m, ref c, 0);
+            if x >> 4 > 0 { c.m_tre_v = x >> 4; }
+            if x & 15 > 0 { c.m_tre_p = x & 15; }
+        }
+        c.d_vol = onda(ref seno, c.tre_onda, c.tre_pos) * c.m_tre_p / 32;
+        if not primero or not m.viejo { c.tre_pos = (c.tre_pos + c.m_tre_v * 4) & 255; }
+    }
+    if ef == 24 and primero {
+        if m.es_s3m {
+            if c.dato <= 128 { c.pan = c.dato * 2; }
+            if c.dato == 164 { c.pan = 512; }
+        } else {
+            c.pan = if c.dato == 255 { 256 } else { c.dato };
+        }
+        n.pan = c.pan;
+    }
+    if ef == 25 {
+        if primero {
+            if c.dato >> 4 > 0 { c.m_y = (c.m_y & 15) | (c.dato & 240); }
+            if c.dato & 15 > 0 { c.m_y = (c.m_y & 240) | (c.dato & 15); }
+        }
+        c.d_pan = onda(ref seno, c.pan_onda, c.pan_pos) * (c.m_y & 15) / 8;
+        c.pan_pos = (c.pan_pos + (c.m_y >> 4)) & 255;
+    }
+    if ef == 26 and primero {
+        // El filtro, con las órdenes de fábrica: Z00 a Z7F el corte, y Z80 a Z8F la resonancia.
+        if c.dato < 128 { n.corte = c.dato; } else { if c.dato < 144 { n.reson = (c.dato - 128) * 8; } }
+    }
+    // El 32 suelta la nota en ese tic.
+    if ef == 32 and tic == c.dato { suelta(ref m, mut n); }
+    if ef == 19 {
+        if primero { c.m_s = recuerda(ref m, ref c, c.m_s); }
+        let a = c.m_s >> 4;
+        let b = c.m_s & 15;
+        if primero {
+            if a == 3 { c.vib_onda = b & 7; }
+            if a == 4 { c.tre_onda = b & 7; }
+            if a == 5 { c.pan_onda = b & 7; }
+            if a == 7 {
+                if b >= 3 and b <= 6 { n.nna = b - 3; }
+                if b == 7 { n.con_v = false; }
+                if b == 8 { n.con_v = true; }
+                if b == 9 { n.con_p = false; }
+                if b == 10 { n.con_p = true; }
+                if b == 11 { n.con_t = false; }
+                if b == 12 { n.con_t = true; }
+            }
+            if a == 8 { c.pan = b * 17; n.pan = c.pan; }
+            if a == 9 and b == 1 { c.pan = 512; n.pan = 512; }
+            if a == 9 and b == 14 { n.voz.atras = false; }
+            if a == 9 and b == 15 { n.voz.gira = m.formato == "AMS"; voces.del_reves(mut n.voz); }
+            if a == 10 { c.m_alto = b; }
+        }
+        // En Scream Tracker, SC0 no hace nada.
+        if a == 12 and tic == (if b == 0 and not m.digi { 1 } else { b }) and not (m.es_s3m and b == 0) {
+            if m.es_s3m or m.digi { n.vol = 0; } else { n.voz.activa = false; }
+        }
+    }
+}
+
+/// Un paso de una curva de IT: da la nueva posición.
+fn anda(x: ref Envolvente, pos: I32, suelta: Bool) -> I32 {
+    let n: I32 = x.x.len() & 255;
+    let mut p = pos + 1;
+    if x.espera_fin >= 0 and not suelta {
+        if p > x.x[x.espera_fin] { p = x.x[x.espera_ini]; }
+        return p;
+    }
+    if x.bucle_fin >= 0 {
+        if p > x.x[x.bucle_fin] { p = x.x[x.bucle_ini]; }
+        return p;
+    }
+    if p > x.x[n - 1] { p = x.x[n - 1]; }
+    p
+}
+
+/// Con todo lo anterior, a qué velocidad y a qué volumen suena una nota en este tic.
+fn afina(m: ref Modulo, n: mut Nota, c: ref Canal, delante: Bool, seno: ref List[I32], global: I32, salida: U32, ancho: F32) {
+    if not n.voz.activa or n.muestra == 0 { return (); }
+    let mu = ref m.muestras[n.muestra - 1];
+    if delante { n.vol_canal = c.vol_canal; }
+    let mut hz = n.hz;
+    let mut vol = n.vol;
+    let mut pan = n.pan;
+    if delante {
+        vol = limita(vol + c.d_vol, 0, 64);
+        if c.calla { vol = 0; }
+        if pan <= 256 { pan = limita(pan + c.d_pan, 0, 256); }
+        if c.arpegio > 0 { hz = hz * mates.dos_a(c.arpegio.to_f64() / 12.0); }
+        hz = mueve(ref m, hz, c.d_tono);
+    }
+    let mut f = vol.to_f32() * n.vol_canal.to_f32() * mu.global.to_f32() * global.to_f32() / 33554432.0;
+    let mut mueve_corte: I32 = 256;
+    if m.con_instrumentos and n.ins > 0 {
+        let i = ref m.instrumentos[n.ins - 1];
+        f = f * i.global.to_f32() / 128.0;
+        if i.volumen.activa {
+            if n.con_v {
+                f = f * modulo.valor_fino(ref i.volumen, n.ev) / 64.0;
+                let ultimo = i.volumen.x[i.volumen.x.len() - 1];
+                let quieta = i.volumen.bucle_fin < 0 and (i.volumen.espera_fin < 0 or n.suelta);
+                if quieta and n.ev >= ultimo {
+                    if i.volumen.y[i.volumen.y.len() - 1] == 0 { n.voz.activa = false; } else {
+                        // En los de Velvet Studio, solo si ya se soltó.
+                        if not m.digi and (n.suelta or m.formato != "AMS") { n.apaga = true; }
+                    }
+                }
+                n.ev = anda(ref i.volumen, n.ev, n.suelta);
+            }
+        }
+        if i.pan.activa and n.con_p and pan <= 256 {
+            let lado = if pan > 128 { 256 - pan } else { pan };
+            pan = limita(pan + (modulo.valor_fino(ref i.pan, n.ep) * lado.to_f32() / 32.0).to_i64(), 0, 256);
+            n.ep = anda(ref i.pan, n.ep, n.suelta);
+        }
+        if i.tono.activa and n.con_t {
+            let y = modulo.valor_fino(ref i.tono, n.et);
+            if m.formato == "AMS" {
+                // libopenmpt lo cuenta en dieciseisavos de semitono; de verdad es más fino.
+                hz = hz * mates.dos_a(if ancho > 0.9 { ((y.to_f64() / 32.0 + 100.64).to_i64() - 100).to_f64() / 192.0 } else { y.to_f64() / 6144.0 });
+            } else { if i.tono_filtra { mueve_corte = (y * 8.0).to_i64(); } else { hz = hz * mates.dos_a(y.to_f64() / (if m.digi { 64.0 } else { 24.0 })); } }
+            n.et = anda(ref i.tono, n.et, n.suelta);
+        }
+        if m.digi and n.apaga { n.queda = limita(n.queda - i.apaga, 0, 65536); }
+        f = f * n.queda.to_f32() / 65536.0;
+        if n.apaga {
+            if not m.digi { n.queda = limita(n.queda - i.apaga, 0, 65536); }
+            if n.queda == 0 { n.voz.activa = false; }
+        }
+        if m.formato == "IMF" and (n.corte < 127 or mueve_corte < 256 or n.reson > 0) {
+            // El filtro de Orpheus va de 125 a 8000 hercios.
+            voces.filtro_en(mut n.voz, 125.0 * mates.dos_a((n.corte * (mueve_corte + 256)).to_f64() * 6.0 / 65024.0), n.reson, salida);
+        } else { voces.filtro(mut n.voz, n.corte, mueve_corte, n.reson, salida); }
+    }
+    if mu.vib[1] > 0 {
+        let entra = if m.digi { limita(mu.vib[2], 10, 255) * 4 } else { if m.modplug { mu.vib[2] * 2 } else { mu.vib[2] } };
+        n.av_amp = limita(n.av_amp + entra, 0, mu.vib[1] * 256);
+        // El de ModPlug empieza bajando, salvo la rampa.
+        let lado: I32 = if mu.vib[3] == 1 { 1 } else { -1 };
+        if m.digi { n.av_pos = (n.av_pos + mu.vib[0]) & 255; }
+        let o = if m.modplug or m.digi { onda(ref seno, mu.vib[3], n.av_pos) * lado } else { onda_it(ref seno, mu.vib[3], n.av_pos) };
+        if not m.digi { n.av_pos = (n.av_pos + mu.vib[0]) & 255; }
+        // El de Digitrakker es cuatro veces menos hondo.
+        let cuanto = if m.digi { (o * n.av_amp).to_f64() / 1024.0 } else { (o * (n.av_amp / 256)).to_f64() };
+        hz = hz * mates.dos_a(cuanto / 64.0 / 768.0);
+    }
+    if m.digi { hz = hz * mu.velocidad.to_f64() / 16726.0; }
+    // Al compararse con libopenmpt, hercios enteros, como los suyos.
+    if ancho > 0.9 { let entera: I64 = hz.to_i64(); hz = entera.to_f64(); }
+    voces.velocidad(mut n.voz, hz, salida);
+    f = f * m.mezcla.to_f32() / 64.0;
+    if pan > 256 {
+        // El sonido envolvente: un lado, al revés que el otro.
+        n.voz.a_izq = f * 0.5;
+        n.voz.a_der = -f * 0.5;
+    } else {
+        let p = (pan - 128).to_f32() / 128.0 * ancho;
+        n.voz.a_izq = f * (1.0 - p) * 0.5;
+        n.voz.a_der = f * (1.0 + p) * 0.5;
+    }
+}
+
+/// Salta los órdenes marcados y vuelve al principio al acabar.
+fn asienta(m: ref Modulo, e: mut Estado) {
+    let mut vueltas: U64 = 0;
+    while vueltas <= m.ordenes.len() * 2 {
+        vueltas += 1;
+        if e.orden >= m.ordenes.len() {
+            e.orden = m.vuelta;
+            e.acabada = true;
+        } else {
+            let o = m.ordenes[e.orden];
+            if o == 65535 {
+                e.orden = m.ordenes.len();
+            } else {
+                if o == 65534 { e.orden += 1; } else { return (); }
+            }
+        }
+    }
+    // No hay ninguno que suene: se queda en el primero.
+    if e.orden >= m.ordenes.len() { e.orden = 0; }
+    e.acabada = true;
+}
+
+/// Lee la fila y lo que vale para toda la canción.
+fn empieza_fila(m: ref Modulo, e: mut Estado) {
+    let o = m.ordenes[e.orden];
+    if o >= m.patrones.len() { e.acabada = true; return (); }
+    let p = ref m.patrones[o];
+    if e.fila >= p.filas { e.fila = 0; }
+    if e.fila < 256 {
+        let k = e.orden * 256 + e.fila;
+        if e.visto[k] { e.acabada = true; }
+        e.visto[k] = true;
+    }
+    for i in 0..m.canales {
+        let q = p.inicio + (e.fila * m.canales + i) * 5;
+        e.canales[i].c_nota = m.celdas[q];
+        e.canales[i].c_ins = m.celdas[q + 1];
+        e.canales[i].c_vol = m.celdas[q + 2];
+        e.canales[i].efecto = m.celdas[q + 3];
+        e.canales[i].dato = m.celdas[q + 4];
+        if e.canales[i].efecto != 9 { e.canales[i].tremor = 0; }
+        let x = e.canales[i].dato;
+        if e.canales[i].efecto == 1 and x > 0 {
+            // Scream Tracker 2 junta en un valor la velocidad y el tempo.
+            if m.tempos.len() > 0 { if x > 15 { e.velocidad = x >> 4; e.tempo = x; } } else { e.velocidad = x; }
+        }
+        if e.canales[i].efecto == 2 { e.salta_orden = x; if e.salta_fila < 0 { e.salta_fila = 0; } }
+        if e.canales[i].efecto == 3 { e.salta_fila = x; if e.salta_orden < 0 { e.salta_orden = e.orden + 1; } }
+        if e.canales[i].efecto == 20 {
+            if x > 0 { e.canales[i].m_tempo = x; }
+            if e.canales[i].m_tempo >= 32 { e.tempo = e.canales[i].m_tempo; }
+        }
+        if e.canales[i].efecto == 22 { let g = if m.es_s3m { x * 2 } else { x }; if g <= 128 { e.global = g; } }
+        if e.canales[i].efecto == 19 {
+            let s = if x > 0 { x } else { if m.es_s3m { e.canales[i].m_todos } else { e.canales[i].m_s } };
+            if s >> 4 == 14 and e.espera == 0 { e.espera = s & 15; }
+            if s >> 4 == 6 and not m.es_s3m { e.espera_tics += s & 15; }
+            if s >> 4 == 11 {
+                if s & 15 == 0 {
+                    e.canales[i].bucle_fila = e.fila;
+                } else {
+                    if e.canales[i].bucle_veces == 0 {
+                        e.canales[i].bucle_veces = s & 15;
+                        e.vuelve_fila = e.canales[i].bucle_fila;
+                    } else {
+                        e.canales[i].bucle_veces -= 1;
+                        if e.canales[i].bucle_veces > 0 { e.vuelve_fila = e.canales[i].bucle_fila; } else { e.canales[i].bucle_fila = e.fila + 1; }
+                    }
+                }
+            }
+        }
+    }
+}
+
+/// Cuántos tics espera la nota de un canal (SDx).
+fn retraso(m: ref Modulo, c: ref Canal) -> I32 {
+    if c.efecto != 19 { return 0; }
+    let s = if c.dato > 0 { c.dato } else { if m.es_s3m { c.m_todos } else { c.m_s } };
+    if s >> 4 != 13 { return 0; }
+    if s & 15 == 0 { 1 } else { s & 15 }
+}
+
+fn avanza_fila(m: ref Modulo, e: mut Estado) {
+    if e.vuelve_fila >= 0 {
+        let mut f: U64 = e.vuelve_fila;
+        let hasta = e.fila;
+        e.fila = f;
+        while f <= hasta and f < 256 { e.visto[e.orden * 256 + f] = false; f += 1; }
+        e.vuelve_fila = -1;
+        e.salta_orden = -1;
+        e.salta_fila = -1;
+        return ();
+    }
+    let mut nuevo = false;
+    let o = m.ordenes[e.orden];
+    if e.salta_orden >= 0 {
+        e.orden = e.salta_orden;
+        e.fila = if e.salta_fila > 0 { e.salta_fila } else { 0 };
+        nuevo = true;
+    } else {
+        e.fila += 1;
+        if o >= m.patrones.len() { e.fila = 0; e.orden += 1; nuevo = true; } else {
+            if e.fila >= m.patrones[o].filas { e.fila = 0; e.orden += 1; nuevo = true; }
+        }
+    }
+    e.salta_orden = -1;
+    e.salta_fila = -1;
+    if nuevo {
+        for i in 0..m.canales { e.canales[i].bucle_fila = 0; e.canales[i].bucle_veces = 0; }
+        asienta(ref m, mut e);
+    }
+}
+
+/// Deshace lo que duraba solo un tic.
+fn limpia(c: mut Canal) {
+    c.d_tono = 0;
+    c.d_vol = 0;
+    c.d_pan = 0;
+    c.arpegio = 0;
+    c.calla = false;
+}
+
+/// Con un volumen de 0 a 63, lo que hay que escribir en el registro 40 de una onda.
+fn nivel_opl(vol: I32, r: U32) -> U32 {
+    if vol >= 63 { return r; }
+    let v = if vol > 0 { vol + 1 } else { 0 };
+    let bajo: I32 = r & 63;
+    let suyo = 63 - bajo;
+    let x: U32 = 63 - suyo * v / 64;
+    (r & 192) | x
+}
+
+/// Lleva al chip AdLib lo que toca este tic la nota del canal `i`.
+fn al_chip(m: ref Modulo, n: mut Nota, c: ref Canal, i: U64, o: mut opl.Opl, global: I32) requires i < m.voz_opl.len() "cada canal tiene su voz" {
+    let voz = m.voz_opl[i];
+    if voz > 8 or n.muestra == 0 or n.muestra > m.adlib.len() { return (); }
+    let ins = ref m.adlib[n.muestra - 1];
+    if ins[0] == 0 { return (); }
+    if not n.voz.activa { opl.escribe(mut o, 176 + voz, opl.escrito(ref o, voz) & 31); return (); }
+    let s = opl.sitio(voz);
+    if n.pulsa {
+        n.pulsa = false;
+        opl.escribe(mut o, 176 + voz, opl.escrito(ref o, voz) & 31);
+        let donde: Array[U32, 11] = [32, 35, 64, 67, 96, 99, 128, 131, 224, 227, 0];
+        for k in 0..10 { opl.escribe(mut o, donde[k] + s, ins[k + 1]); }
+        opl.escribe(mut o, 192 + voz, ins[11]);
+    }
+    let mut vol = if c.calla { 0 } else { limita(n.vol + c.d_vol, 0, 64) };
+    vol = vol * n.vol_canal * global * 63 / 524288;
+    if ins[11] & 1 == 1 { opl.escribe(mut o, 64 + s, nivel_opl(vol, ins[3])); }
+    opl.escribe(mut o, 67 + s, nivel_opl(vol, ins[4]));
+    let mut hz = n.hz;
+    if c.arpegio > 0 { hz = hz * mates.dos_a(c.arpegio.to_f64() / 12.0); }
+    hz = mueve(ref m, hz, c.d_tono);
+    let t = opl.tono(hz * 261.625 / 8363.0);
+    opl.escribe(mut o, 160 + voz, t & 255);
+    opl.escribe(mut o, 176 + voz, 32 | (t >> 8));
+}
+
+/// Hace un tic: la partitura, los efectos y el tono y el volumen de cada nota.
+fn tic(m: ref Modulo, e: mut Estado) {
+    if e.tic == 0 { empieza_fila(ref m, mut e); }
+    // Con SEx la fila se repite entera, pero sus notas no.
+    let t = e.tic % e.velocidad;
+    for i in 0..m.canales {
+        limpia(mut e.canales[i]);
+        let r = retraso(ref m, ref e.canales[i]);
+        if e.tic == r { toca(ref m, mut e, i); }
+        // Una nota que espera trae su volumen consigo.
+        if r > 0 {
+            if e.tic == r { efectos(ref m, mut e.canales[i], mut e.notas[i], ref e.seno, 0); }
+        } else {
+            efectos(ref m, mut e.canales[i], mut e.notas[i], ref e.seno, t);
+        }
+        if e.canales[i].efecto == 20 and t > 0 {
+            let x = e.canales[i].m_tempo;
+            if x < 16 { e.tempo = limita(e.tempo - x, 32, 255); } else { if x < 32 { e.tempo = limita(e.tempo + (x & 15), 32, 255); } }
+        }
+        if e.canales[i].efecto == 23 {
+            if t == 0 { e.canales[i].m_global = recuerda(ref m, ref e.canales[i], e.canales[i].m_global); }
+            let g = e.canales[i].m_global;
+            let paso: I32 = if m.es_s3m { 2 } else { 1 };
+            e.global = baja_vol(e.global / paso, g, t == 0, false, 128 / paso) * paso;
+        }
+    }
+    let g = e.global;
+    for i in 0..e.notas.len() {
+        let k = e.notas[i].canal;
+        if k < m.canales { afina(ref m, mut e.notas[i], ref e.canales[k], i < m.canales, ref e.seno, g, e.salida, e.ancho); }
+    }
+    for i in 0..m.canales {
+        if e.chip.len() > 0 and i < m.voz_opl.len() { al_chip(ref m, mut e.notas[i], ref e.canales[i], i, mut e.chip[0], g); }
+    }
+    e.tic += 1;
+    if e.tic >= e.velocidad * (1 + e.espera) + e.espera_tics {
+        e.tic = 0;
+        e.espera = 0;
+        e.espera_tics = 0;
+        avanza_fila(ref m, mut e);
+    }
+    let dura = e.salida.to_f64() * 2.5 / (if m.tempos.len() > 0 { m.tempos[e.tempo & 255] } else { e.tempo.to_f64() }) + e.resto;
+    e.quedan = dura.to_i64();
+    e.resto = if e.recorta { 0.0 } else { dura - e.quedan.to_f64() };
+}
+
+/// Suma `n` instantes de música a `sale` (izquierda y derecha alternadas).
+pub fn rellena(m: ref Modulo, e: mut Estado, sale: mut List[F32], n: U64)
+    requires sale.len() >= n * 2 "hacen falta dos valores por instante"
+{
+    let mut hecho: U64 = 0;
+    while hecho < n {
+        if e.quedan == 0 { tic(ref m, mut e); }
+        let k = if e.quedan < n - hecho { e.quedan } else { n - hecho };
+        for i in 0..e.notas.len() { voces.mezcla(mut e.notas[i].voz, ref m.monton, mut sale, hecho, k, 0.02); }
+        if e.chip.len() > 0 { opl.mezcla(mut e.chip[0], mut sale, hecho, k, 1.7); }
+        hecho += k;
+        e.quedan -= k;
+    }
+}
+
+/// Avanza sin sonar. Da los instantes que ha andado hasta acabar la canción, o `tope`.
+pub fn avanza(m: ref Modulo, e: mut Estado, tope: U64) -> U64 {
+    let mut hecho: U64 = 0;
+    while hecho < tope and not e.acabada {
+        if e.quedan == 0 { tic(ref m, mut e); }
+        let k = if e.quedan < tope - hecho { e.quedan } else { tope - hecho };
+        for i in 0..e.notas.len() { voces.salta(mut e.notas[i].voz, k); }
+        hecho += k;
+        e.quedan -= k;
+    }
+    hecho
+}
+
+/// Prepara la canción que empieza en ese sitio de la lista. Volver a uno de antes cuenta como acabar.
+pub fn empieza_en(m: ref Modulo, e: mut Estado, orden: U64) {
+    if orden >= m.ordenes.len() { return (); }
+    e.orden = orden;
+    for i in 0..orden * 256 { e.visto[i] = true; }
+}
+
+/// ¿Hay alguna nota en ese sitio de la lista?
+fn con_notas(m: ref Modulo, orden: U64) -> Bool {
+    let o = m.ordenes[orden];
+    if o >= m.patrones.len() { return false; }
+    let p = ref m.patrones[o];
+    for i in 0..p.filas * m.canales { if m.celdas[p.inicio + i * 5] > 0 and m.celdas[p.inicio + i * 5 + 1] > 0 { return true; } }
+    false
+}
+
+/// Dónde empieza cada canción de la lista. La música de un juego solía ir entera en un módulo, y cada pieza vuelve sobre sí misma o se
+/// para: lo que queda sin oír desde el principio es de otra. No cuenta lo que desemboca más adelante en algo ya oído, ni lo que no
+/// llega a un segundo.
+pub fn canciones(m: ref Modulo) -> List[U64] effects { alloc } {
+    let frecuencia: U64 = 8000;
+    let tope = frecuencia * 1800;
+    let sitios = m.ordenes.len();
+    let mut son: List[U64] = [0];
+    let mut oido: List[Bool] = [];
+    let mut e = nuevo(ref m, 8000);
+    // Una que no se repite nunca no deja saber qué falta por oír.
+    if avanza(ref m, mut e, tope) >= tope { return son; }
+    for o in 0..sitios { oido.push(pasa_por(ref e, o)); }
+    for o in 1..sitios {
+        if not oido[o] and son.len() < 99 and m.ordenes[o] < m.patrones.len() {
+            let mut otra = nuevo(ref m, 8000);
+            empieza_en(ref m, mut otra, o);
+            let dura = avanza(ref m, mut otra, tope);
+            let mut vale = dura >= frecuencia;
+            let mut notas = false;
+            for k in o..sitios {
+                if pasa_por(ref otra, k) {
+                    if oido[k] { vale = false; }
+                    if con_notas(ref m, k) { notas = true; }
+                    oido[k] = true;
+                }
+            }
+            if vale and notas { son.push(o); }
+        }
+    }
+    son
+}
+
+/// ¿Se ha tocado alguna fila de ese sitio?
+fn pasa_por(e: ref Estado, orden: U64) -> Bool {
+    for f in 0..256 { if e.visto[orden * 256 + f] { return true; } }
+    false
+}

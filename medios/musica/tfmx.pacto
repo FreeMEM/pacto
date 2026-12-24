@@ -1,0 +1,655 @@
+module medios.musica.tfmx level 1
+
+use medios.bytes
+use medios.maquinas.paula
+
+// TFMX, el formato de Chris Huelsbeck para el Amiga (Turrican, Apidya, Jim Power…). La partitura, `mdat`, y las muestras,
+// `smpl`, van en dos ficheros; aquí llegan juntos en un TFHD. Tres programas dentro de otro: la lista de pistas elige los
+// compases, los compases tocan notas y cada nota arranca una macro, que maneja una voz del chip paso a paso.
+// Falta el sintetizador de ondas de las macros 22 a 29 (en hexadecimal), que usan unas pocas canciones.
+
+pub type Voz {
+    chip: paula.Voz,
+    macro: U64,
+    paso: U64,
+    espera: U32,
+    corre: Bool,
+    /// Cuántas veces tiene que acabar la muestra para seguir.
+    falta: U64,
+    vuelta: I32,
+    vuelve_macro: U64,
+    vuelve_paso: U64,
+    pulsada: Bool,
+    sin_pausa: Bool,
+    nota: U32,
+    antes: U32,
+    fuerza: I32,
+    fino: I32,
+    volumen: I32,
+    /// La muestra: la que se acaba de poner y por dónde va su principio cuando se mueve.
+    desde: I64,
+    largo: I64,
+    suma: I64,
+    suma_queda: I32,
+    suma_cada: I32,
+    destino: I32,
+    periodo: I32,
+    /// Vibrato.
+    vib_cada: I32,
+    vib_queda: I32,
+    vib_paso: I32,
+    vib_va: I32,
+    /// Deslizamiento.
+    des_ritmo: I32,
+    des_cada: I32,
+    des_queda: I32,
+    des_va: I32,
+    /// Volumen que cambia solo.
+    env_cada: I32,
+    env_queda: I32,
+    env_paso: I32,
+    env_fin: I32,
+    efectos: I32,
+}
+
+pub type Pista {
+    compas: U32,
+    desde: U64,
+    paso: U64,
+    espera: U32,
+    vuelta: I32,
+    transporta: U32,
+    vuelve: U64,
+    vuelve_paso: U64,
+}
+
+pub type Tfmx {
+    d: List[U8],
+    muestras: List[U8],
+    pasos: U64,
+    compases: U64,
+    macros: U64,
+    primero: U64,
+    ultimo: U64,
+    va: U64,
+    /// Cada cuántos pasos se lee una fila, y lo que falta.
+    cada: U32,
+    queda: U32,
+    /// Los pasos por segundo.
+    ritmo: F64,
+    vuelta: I32,
+    muchas: Bool,
+    general: I32,
+    fade_va: I32,
+    fade_a: I32,
+    fade_cada: I32,
+    fade_queda: I32,
+    voces: List[Voz],
+    pistas: List[Pista],
+    salida: F64,
+    falta: F64,
+    parada: Bool,
+    acabada: Bool,
+}
+
+/// ¿Es un TFMX, con sus muestras o sin ellas?
+pub fn es(d: ref List[U8]) -> Bool effects { alloc } { bytes.pone(ref d, 0, ref "TFHD") or es_partitura(ref d) }
+
+/// ¿Es solo la partitura, el fichero `mdat`?
+pub fn es_partitura(d: ref List[U8]) -> Bool effects { alloc } { bytes.pone(ref d, 0, ref "TFMX") or bytes.pone(ref d, 0, ref "tfmx") }
+
+/// Junta la partitura y las muestras en un solo fichero, un TFHD.
+pub fn junta(partitura: ref List[U8], muestras: ref List[U8]) -> List[U8] effects { alloc } {
+    let mut l: List[U8] = [84, 70, 72, 68];
+    pon32(mut l, 18);
+    l.push(0);
+    l.push(0);
+    pon32(mut l, partitura.len() & 4294967295);
+    pon32(mut l, muestras.len() & 4294967295);
+    for x in partitura { l.push(x); }
+    for x in muestras { l.push(x); }
+    l
+}
+
+fn pon32(l: mut List[U8], x: U32) effects { alloc } { for i in 0..4 { l.push((x >> (24 - i * 8)) & 255); } }
+
+fn trozo(d: ref List[U8], a: U64, n: U64) -> List[U8] effects { alloc } {
+    let mut l: List[U8] = [];
+    let mut i = a;
+    while i < a + n and i < d.len() { l.push(d[i]); i += 1; }
+    l
+}
+
+/// Dónde empiezan la partitura y las muestras, y lo que ocupan.
+fn partes(d: ref List[U8]) -> Array[U64, 4] effects { alloc } {
+    if es_partitura(ref d) {
+        let todo: Array[U64, 4] = [0, d.len(), d.len(), 0];
+        return todo;
+    }
+    let h: U64 = bytes.u32b(ref d, 4);
+    let a: U64 = bytes.u32b(ref d, 10);
+    let b: U64 = bytes.u32b(ref d, 14);
+    let l: Array[U64, 4] = [h, a, h + a, b];
+    l
+}
+
+/// Las canciones que de verdad trae: hay sitio para 32, y los que sobran están a cero o repetidos.
+pub fn canciones(d: ref List[U8]) -> List[U64] effects { alloc } {
+    let p = partes(ref d);
+    let mut l: List[U64] = [];
+    let mut visto: List[U32] = [];
+    for i in 0..32 {
+        let a = bytes.u16b(ref d, p[0] + 256 + i * 2);
+        let b = bytes.u16b(ref d, p[0] + 320 + i * 2);
+        let k = a * 65536 + b;
+        let mut ya = false;
+        for v in visto { if v == k { ya = true; } }
+        // Una fila suelta es un silencio o un efecto.
+        if not ya and a <= b and a < 511 and b < 1024 and (a < b or i == 0) { l.push(i); visto.push(k); }
+    }
+    if l.len() == 0 { l.push(0); }
+    l
+}
+
+/// Lo que el autor escribió en la cabecera.
+pub fn nota(d: ref List[U8]) -> Text effects { alloc } {
+    let p = partes(ref d);
+    let mut t = "";
+    for i in 0..6 {
+        let l = bytes.texto(ref d, p[0] + 16 + i * 40, 40);
+        if l.trim() != "" { t = t + l + "\n"; }
+    }
+    t
+}
+
+fn calla() -> Voz {
+    Voz {
+        chip: paula.nueva(), macro: 0, paso: 0, espera: 0, corre: false, falta: 0, vuelta: -1, vuelve_macro: 0, vuelve_paso: 0, pulsada: false,
+        sin_pausa: false, nota: 0, antes: 0, fuerza: 0, fino: 0, volumen: 0, desde: 0, largo: 0, suma: 0, suma_queda: 0, suma_cada: 0,
+        destino: 0, periodo: 0, vib_cada: 0, vib_queda: 0, vib_paso: 0, vib_va: 0, des_ritmo: 0, des_cada: 0, des_queda: 0, des_va: 0,
+        env_cada: 0, env_queda: 0, env_paso: 0, env_fin: 0, efectos: 0,
+    }
+}
+
+/// Preparada para tocar la canción del sitio `cual`, de 0 a 31.
+pub fn monta(d: ref List[U8], cual: U64, salida: U32) -> Tfmx effects { alloc } {
+    let p = partes(ref d);
+    let m = trozo(ref d, p[0], p[1]);
+    let mut pistas: List[Pista] = [];
+    let mut voces: List[Voz] = [];
+    for i in 0..8 {
+        let _i = i;
+        pistas.push(Pista { compas: 255, desde: 0, paso: 0, espera: 0, vuelta: -1, transporta: 0, vuelve: 0, vuelve_paso: 0 });
+        voces.push(calla());
+    }
+    let a: U64 = bytes.u32b(ref m, 464);
+    let b: U64 = bytes.u32b(ref m, 468);
+    let c: U64 = bytes.u32b(ref m, 472);
+    let pedido = bytes.u16b(ref m, 384 + cual * 2);
+    // Más de 511 pulsos no los pide ninguna canción sana: serían miles de pasos por segundo.
+    let tempo = if pedido > 511 { 125 } else { pedido };
+    let primero: U64 = bytes.u16b(ref m, 256 + cual * 2);
+    let mut t = Tfmx {
+        d: m, muestras: trozo(ref d, p[2], p[3]), pasos: if a == 0 { 2048 } else { a }, compases: if a == 0 { 1024 } else { b },
+        macros: if a == 0 { 1536 } else { c }, primero: primero, ultimo: 0, va: primero, cada: if tempo > 15 { 0 } else { tempo }, queda: 0,
+        ritmo: if tempo > 15 { tempo.to_f64() * 0.4 } else { 50.0 }, vuelta: -1, muchas: false, general: 64, fade_va: 0, fade_a: 64,
+        fade_cada: 0, fade_queda: 0, voces: voces, pistas: pistas, salida: salida.to_f64(), falta: 0.0, parada: false, acabada: false,
+    };
+    t.ultimo = bytes.u16b(ref t.d, 320 + cual * 2);
+    fila(mut t);
+    t
+}
+
+/// Lee la línea de la lista de pistas que toca, y cumple sus órdenes.
+fn fila(t: mut Tfmx) {
+    let mut vueltas: U64 = 0;
+    while vueltas < 1024 {
+        vueltas += 1;
+        let q = t.pasos + t.va * 16;
+        if bytes.u16b(ref t.d, q) != 61438 {
+            for i in 0..8 {
+                let x = bytes.u16b(ref t.d, q + i * 2);
+                let n = x >> 8;
+                if i < t.pistas.len() {
+                    if n != 128 { t.pistas[i].compas = n; }
+                    t.pistas[i].transporta = x & 255;
+                    if n < 128 {
+                        t.pistas[i].desde = bytes.u32b(ref t.d, t.compases + n * 4);
+                        t.pistas[i].paso = 0;
+                        t.pistas[i].espera = 0;
+                        t.pistas[i].vuelta = -1;
+                    }
+                }
+            }
+            return ();
+        }
+        let que = bytes.u16b(ref t.d, q + 2);
+        let a = bytes.u16b(ref t.d, q + 4);
+        let b = bytes.u16b(ref t.d, q + 6);
+        if que == 0 or que > 4 { if que == 0 { t.parada = true; t.acabada = true; return (); } }
+        let mut sigue = true;
+        if que == 1 {
+            if t.vuelta == 0 { t.vuelta = -1; } else {
+                if t.vuelta < 0 {
+                    t.vuelta = b;
+                    // Cero veces, o una cuenta de las de FF00, es para siempre.
+                    if b == 0 or b >= 32768 { t.acabada = true; t.vuelta = -1; }
+                }
+                if t.vuelta > 0 { t.vuelta -= 1; }
+                t.va = a;
+                sigue = false;
+            }
+        }
+        if que == 2 {
+            t.cada = a;
+            t.queda = a;
+            if b & 61952 == 0 and b & 511 > 15 { t.ritmo = (b & 511).to_f64() * 0.4; }
+        }
+        if que == 3 { t.muchas = true; }
+        if que == 4 { fade(mut t, a & 255, b & 255); }
+        if sigue { t.va += 1; }
+    }
+    t.parada = true;
+    t.acabada = true;
+}
+
+fn fade(t: mut Tfmx, cada: I32, a: I32) {
+    t.fade_a = a;
+    t.fade_cada = cada;
+    t.fade_queda = cada;
+    if cada == 0 { t.general = a; }
+    t.fade_va = if a > t.general { 1 } else { if a < t.general { -1 } else { 0 } };
+}
+
+fn ent(x: U32) -> I32 { x }
+
+fn periodo_de(n: U32) -> I32 {
+    let tabla: Array[I32, 48] = [
+        1710, 1614, 1524, 1438, 1357, 1281, 1209, 1141, 1077, 1017, 960, 908,
+        856, 810, 764, 720, 680, 642, 606, 571, 539, 509, 480, 454,
+        428, 404, 381, 360, 340, 320, 303, 286, 270, 254, 240, 227,
+        214, 202, 191, 180, 170, 160, 151, 143, 135, 127, 120, 113,
+    ];
+    // Las octavas de más arriba repiten la última.
+    let mut k = n & 63;
+    while k > 47 { k -= 12; }
+    tabla[k]
+}
+
+/// Una orden de un compás o de una macro para una voz: una nota, un deslizamiento o un efecto.
+fn manda(t: mut Tfmx, b0: U32, b1: U32, b2: U32, b3: U32) {
+    let k: U64 = if t.muchas { b2 & 7 } else { b2 & 3 };
+    if k >= t.voces.len() { return (); }
+    let con_signo: I32 = if b3 > 127 { ent(b3) - 256 } else { ent(b3) };
+    let mac: U64 = bytes.u32b(ref t.d, t.macros + b1 * 4);
+    let des = t.voces[k].des_ritmo;
+    let nota_v = t.voces[k].nota;
+    if b0 < 192 {
+        t.voces[k].fino = con_signo;
+        t.voces[k].fuerza = b2 >> 4;
+        t.voces[k].antes = nota_v;
+        t.voces[k].nota = b0;
+        t.voces[k].macro = mac;
+        t.voces[k].paso = 0;
+        t.voces[k].espera = 0;
+        t.voces[k].falta = 0;
+        t.voces[k].efectos = 0;
+        t.voces[k].sin_pausa = false;
+        t.voces[k].pulsada = true;
+        t.voces[k].vuelta = -1;
+        t.voces[k].corre = true;
+        return ();
+    }
+    if b0 < 240 {
+        t.voces[k].des_cada = b1;
+        t.voces[k].des_queda = 1;
+        if des == 0 { t.voces[k].des_va = t.voces[k].destino; }
+        t.voces[k].des_ritmo = b3;
+        t.voces[k].nota = b0 & 63;
+        t.voces[k].destino = periodo_de(b0);
+        return ();
+    }
+    if b0 == 247 {
+        t.voces[k].env_paso = b1;
+        t.voces[k].env_cada = (b2 >> 4) + 1;
+        t.voces[k].env_queda = (b2 >> 4) + 1;
+        t.voces[k].env_fin = b3;
+    }
+    if b0 == 246 {
+        t.voces[k].vib_cada = b1 & 254;
+        t.voces[k].vib_queda = b1 >> 1;
+        t.voces[k].vib_paso = con_signo;
+        t.voces[k].vib_va = 0;
+    }
+    if b0 == 245 { t.voces[k].pulsada = false; }
+}
+
+/// Anda la pista `i`. Da si la lista ha pasado de línea, y hay que volver a empezar con todas.
+fn pista(t: mut Tfmx, i: U64) -> Bool requires i < t.pistas.len() "hay ocho pistas" {
+    if t.pistas[i].compas == 254 {
+        t.pistas[i].compas = 255;
+        let k = t.pistas[i].transporta & 7;
+        if k < t.voces.len() { t.voces[k].corre = false; paula.apaga(mut t.voces[k].chip); }
+        return false;
+    }
+    if t.pistas[i].compas >= 144 { return false; }
+    if t.pistas[i].espera > 0 { t.pistas[i].espera -= 1; return false; }
+    let mut vueltas: U64 = 0;
+    while vueltas < 4096 {
+        vueltas += 1;
+        let q = t.pistas[i].desde + t.pistas[i].paso * 4;
+        let b0: U32 = bytes.u8(ref t.d, q);
+        let b1: U32 = bytes.u8(ref t.d, q + 1);
+        let b2: U32 = bytes.u8(ref t.d, q + 2);
+        let b3: U32 = bytes.u8(ref t.d, q + 3);
+        let w = b2 * 256 + b3;
+        t.pistas[i].paso += 1;
+        if b0 < 240 {
+            let espera = b0 & 192 == 128;
+            let mut n = (b0 + t.pistas[i].transporta) & 63;
+            if b0 >= 192 { n = n | 192; }
+            manda(mut t, n, b1, b2, if espera { 0 } else { b3 });
+            if espera { t.pistas[i].espera = b3; return false; }
+        } else {
+            let que = b0 & 15;
+            if que == 0 {
+                t.pistas[i].compas = 255;
+                if t.va == t.ultimo { t.va = t.primero; t.acabada = true; } else { t.va += 1; }
+                fila(mut t);
+                return true;
+            }
+            if que == 1 {
+                let v = t.pistas[i].vuelta;
+                if v == 0 { t.pistas[i].vuelta = -1; } else {
+                    // Con cero veces da vueltas para siempre.
+                    if v < 0 { t.pistas[i].vuelta = if b1 == 0 { 1000000 } else { ent(b1) - 1 }; } else { t.pistas[i].vuelta = v - 1; }
+                    t.pistas[i].paso = w;
+                }
+            }
+            if que == 8 { t.pistas[i].vuelve = t.pistas[i].desde; t.pistas[i].vuelve_paso = t.pistas[i].paso; }
+            if que == 2 or que == 8 {
+                t.pistas[i].desde = bytes.u32b(ref t.d, t.compases + b1 * 4);
+                t.pistas[i].paso = w;
+            }
+            if que == 9 { t.pistas[i].desde = t.pistas[i].vuelve; t.pistas[i].paso = t.pistas[i].vuelve_paso; }
+            if que == 3 { t.pistas[i].espera = b1; return false; }
+            if que == 4 or que == 14 { t.pistas[i].compas = 255; return false; }
+            if que == 5 or que == 6 or que == 7 { manda(mut t, b0, b1, b2, b3); }
+            if que == 10 { fade(mut t, b1, b3); }
+            if que == 11 {
+                let k = b2 & 7;
+                if k < t.pistas.len() {
+                    t.pistas[k].compas = b1;
+                    t.pistas[k].desde = bytes.u32b(ref t.d, t.compases + b1 * 4);
+                    t.pistas[k].transporta = b3;
+                    t.pistas[k].paso = 0;
+                    t.pistas[k].espera = 0;
+                    t.pistas[k].vuelta = -1;
+                }
+            }
+        }
+    }
+    // Tantas órdenes sin esperar solo las tiene una partitura estropeada: se acabó la canción.
+    t.pistas[i].compas = 255;
+    t.parada = true;
+    t.acabada = true;
+    false
+}
+
+/// Lleva a la voz del chip la muestra que tiene puesta la macro.
+fn pon_muestra(v: mut Voz) {
+    v.chip.luego = if v.desde < 0 { 0 } else { v.desde };
+    v.chip.luego_largo = if v.largo <= 0 { 0 } else { v.largo * 2 };
+}
+
+fn pon_periodo(v: mut Voz, p: I32) {
+    v.destino = p;
+    if v.des_ritmo == 0 { v.periodo = p; }
+}
+
+/// Anda la macro de la voz `k` hasta que tenga que esperar.
+fn macro_de(t: mut Tfmx, k: U64) requires k < t.voces.len() "hay ocho voces" {
+    if not t.voces[k].corre { return (); }
+    if t.voces[k].falta > 0 {
+        if t.voces[k].chip.vueltas < t.voces[k].falta { return (); }
+        t.voces[k].falta = 0;
+    }
+    if t.voces[k].espera > 0 { t.voces[k].espera -= 1; return (); }
+    let mut vueltas: U64 = 0;
+    while vueltas < 512 {
+        vueltas += 1;
+        let q = t.voces[k].macro + t.voces[k].paso * 4;
+        let que: U32 = bytes.u8(ref t.d, q);
+        let b1: U32 = bytes.u8(ref t.d, q + 1);
+        let b2: U32 = bytes.u8(ref t.d, q + 2);
+        let b3: U32 = bytes.u8(ref t.d, q + 3);
+        let w = b2 * 256 + b3;
+        let corto: I64 = bytes.i16b(ref t.d, q + 2);
+        let largo: I64 = b1 * 65536 + w;
+        let con_signo = bytes.i8(ref t.d, q + 3);
+        t.voces[k].paso += 1;
+        if que == 0 or que == 10 {
+            t.voces[k].env_cada = 0;
+            t.voces[k].vib_cada = 0;
+            t.voces[k].des_ritmo = 0;
+            t.voces[k].suma_cada = 0;
+            t.voces[k].suma_queda = 0;
+        }
+        if que == 0 or que == 19 {
+            paula.apaga(mut t.voces[k].chip);
+            if b1 != 0 { t.voces[k].sin_pausa = true; }
+        }
+        if que == 1 {
+            t.voces[k].efectos = if b1 > 127 { -1 } else { ent(b1) };
+            pon_muestra(mut t.voces[k]);
+            paula.enciende(mut t.voces[k].chip);
+        }
+        if que == 2 { t.voces[k].suma_cada = 0; t.voces[k].suma_queda = 0; t.voces[k].desde = largo; pon_muestra(mut t.voces[k]); }
+        if que == 3 { t.voces[k].largo = w; pon_muestra(mut t.voces[k]); }
+        if que == 4 { t.voces[k].espera = w; return (); }
+        if que == 26 {
+            t.voces[k].falta = w + 1;
+            t.voces[k].chip.vueltas = 0;
+            return ();
+        }
+        if que == 28 and t.voces[k].nota > b1 { t.voces[k].paso = w; }
+        if que == 29 and t.voces[k].volumen > ent(b1) { t.voces[k].paso = w; }
+        if que == 5 or que == 16 and t.voces[k].pulsada {
+            let v = t.voces[k].vuelta;
+            if v == 0 { t.voces[k].vuelta = -1; } else {
+                if v < 0 { t.voces[k].vuelta = if b1 == 0 { 1000000 } else { ent(b1) - 1 }; } else { t.voces[k].vuelta = v - 1; }
+                t.voces[k].paso = w;
+            }
+        }
+        if que == 7 { t.voces[k].corre = false; return (); }
+        if que == 13 { t.voces[k].volumen = tope(t.voces[k].fuerza * 3 + con_signo); }
+        if que == 14 { t.voces[k].volumen = tope(b3); }
+        if que == 33 {
+            let n = t.voces[k].nota;
+            let f: U32 = t.voces[k].fuerza;
+            manda(mut t, n, b1, b2 | (f << 4), b3);
+        }
+        if que == 8 or que == 9 or que == 31 {
+            let base = if que == 8 { t.voces[k].nota } else { if que == 9 { 0 } else { t.voces[k].antes } };
+            let p = periodo_de(base + b1) * (256 + t.voces[k].fino + con_signo) / 256;
+            pon_periodo(mut t.voces[k], p);
+            if t.voces[k].sin_pausa { t.voces[k].sin_pausa = false; } else { return (); }
+        }
+        if que == 23 { pon_periodo(mut t.voces[k], w); }
+        if que == 11 {
+            t.voces[k].des_cada = b1;
+            t.voces[k].des_queda = 1;
+            if t.voces[k].des_ritmo == 0 { t.voces[k].des_va = t.voces[k].destino; }
+            t.voces[k].des_ritmo = corto;
+        }
+        if que == 12 {
+            t.voces[k].vib_cada = b1;
+            t.voces[k].vib_queda = b1 >> 1;
+            t.voces[k].vib_paso = con_signo;
+            if t.voces[k].des_ritmo == 0 { t.voces[k].periodo = t.voces[k].destino; t.voces[k].vib_va = 0; }
+        }
+        if que == 15 {
+            t.voces[k].env_cada = b2;
+            t.voces[k].env_queda = b2;
+            t.voces[k].env_fin = b3;
+            t.voces[k].env_paso = b1;
+        }
+        if que == 20 and t.voces[k].pulsada {
+            let v = t.voces[k].vuelta;
+            if v == 0 { t.voces[k].vuelta = -1; } else {
+                // Cero es esperar lo que haga falta.
+                if v < 0 { t.voces[k].vuelta = if b3 == 0 { 1000000 } else { ent(b3) - 1 }; } else { t.voces[k].vuelta = v - 1; }
+                t.voces[k].paso -= 1;
+                return ();
+            }
+        }
+        if que == 17 {
+            t.voces[k].suma_cada = b1;
+            t.voces[k].suma_queda = b1;
+            t.voces[k].suma = corto;
+            t.voces[k].desde += corto;
+            pon_muestra(mut t.voces[k]);
+        }
+        if que == 18 { t.voces[k].largo += corto; pon_muestra(mut t.voces[k]); }
+        if que == 24 {
+            t.voces[k].desde += w & 65534;
+            t.voces[k].largo -= w >> 1;
+            pon_muestra(mut t.voces[k]);
+        }
+        if que == 25 {
+            // Una vez y ya está: después, el silencio del principio de las muestras.
+            t.voces[k].suma_cada = 0;
+            t.voces[k].suma_queda = 0;
+            t.voces[k].desde = 0;
+            t.voces[k].largo = 1;
+            pon_muestra(mut t.voces[k]);
+        }
+        if que == 21 { t.voces[k].vuelve_macro = t.voces[k].macro; t.voces[k].vuelve_paso = t.voces[k].paso; }
+        if que == 6 or que == 21 {
+            t.voces[k].macro = bytes.u32b(ref t.d, t.macros + b1 * 4);
+            t.voces[k].paso = w;
+            t.voces[k].vuelta = -1;
+        }
+        if que == 22 { t.voces[k].macro = t.voces[k].vuelve_macro; t.voces[k].paso = t.voces[k].vuelve_paso; }
+    }
+    t.voces[k].corre = false;
+}
+
+fn tope(x: I32) -> I32 {
+    if x < 0 { return 0; }
+    if x > 64 { 64 } else { x }
+}
+
+/// Los efectos que siguen solos: mover la muestra, vibrar, deslizar y cambiar el volumen.
+fn efectos(v: mut Voz) {
+    if v.efectos < 0 { return (); }
+    if v.efectos == 0 { v.efectos = 1; return (); }
+    if v.suma_queda > 0 {
+        v.desde += v.suma;
+        pon_muestra(mut v);
+        v.suma_queda -= 1;
+        if v.suma_queda == 0 { v.suma = -v.suma; v.suma_queda = v.suma_cada; }
+    }
+    if v.vib_cada > 0 {
+        v.vib_va += v.vib_paso;
+        if v.des_ritmo == 0 { v.periodo = (v.destino * (2048 + v.vib_va)) >> 11; }
+        v.vib_queda -= 1;
+        if v.vib_queda <= 0 { v.vib_queda = v.vib_cada; v.vib_paso = -v.vib_paso; }
+    }
+    if v.des_ritmo != 0 {
+        v.des_queda -= 1;
+        if v.des_queda <= 0 {
+            v.des_queda = v.des_cada;
+            let mut a = v.des_va;
+            if a > v.destino {
+                a = (a * (256 - v.des_ritmo) - 128) >> 8;
+                if a <= v.destino { v.des_ritmo = 0; }
+            } else {
+                a = (a * (256 + v.des_ritmo)) >> 8;
+                if a >= v.destino { v.des_ritmo = 0; }
+            }
+            if v.des_ritmo == 0 { a = v.destino; }
+            if a < 1 { a = 1; }
+            if a > 65535 { a = 65535; }
+            v.des_va = a;
+            v.periodo = a;
+        }
+    }
+    if v.env_cada > 0 {
+        if v.env_queda > 0 { v.env_queda -= 1; } else {
+            v.env_queda = v.env_cada;
+            if v.volumen > v.env_fin {
+                v.volumen -= v.env_paso;
+                if v.volumen <= v.env_fin { v.env_cada = 0; }
+            } else {
+                v.volumen += v.env_paso;
+                if v.volumen >= v.env_fin { v.env_cada = 0; }
+            }
+            if v.env_cada == 0 { v.volumen = tope(v.env_fin); }
+        }
+    }
+}
+
+fn paso(t: mut Tfmx) {
+    for k in 0..t.voces.len() {
+        macro_de(mut t, k);
+        efectos(mut t.voces[k]);
+    }
+    if t.fade_va != 0 {
+        t.fade_queda -= 1;
+        if t.fade_queda <= 0 {
+            t.fade_queda = t.fade_cada;
+            t.general += t.fade_va;
+            if t.general == t.fade_a { t.fade_va = 0; }
+        }
+    }
+    let g = t.general;
+    for k in 0..t.voces.len() {
+        t.voces[k].chip.periodo = t.voces[k].periodo;
+        t.voces[k].chip.volumen = tope(t.voces[k].volumen * g / 64);
+    }
+    if not t.parada {
+        if t.queda > 0 { t.queda -= 1; } else {
+            t.queda = t.cada;
+            let mut i: U64 = 0;
+            let mut vueltas: U64 = 0;
+            while i < t.pistas.len() and vueltas < 256 and not t.parada {
+                vueltas += 1;
+                if pista(mut t, i) { i = 0; } else { i += 1; }
+            }
+            if vueltas == 256 { t.parada = true; t.acabada = true; }
+        }
+    }
+    t.falta += t.salida / t.ritmo;
+}
+
+/// Suma `n` instantes de música a `sale`.
+pub fn rellena(t: mut Tfmx, sale: mut List[F32], n: U64) requires sale.len() >= n * 2 "dos números por instante" {
+    let mut hecho: U64 = 0;
+    while hecho < n {
+        while t.falta < 1.0 { paso(mut t); }
+        let mut k: U64 = t.falta.to_i64();
+        if k > n - hecho { k = n - hecho; }
+        t.falta -= k.to_f64();
+        for i in 0..t.voces.len() {
+            // Las voces de más salen por la cuarta del chip, a la izquierda.
+            let izq: F32 = if i == 1 or i == 2 { 0.4 } else { 1.0 };
+            let der: F32 = if i == 1 or i == 2 { 1.0 } else { 0.4 };
+            paula.mezcla(mut t.voces[i].chip, ref t.muestras, mut sale, hecho, k, izq, der, t.salida);
+        }
+        hecho += k;
+    }
+}
+
+/// Los instantes que dura, o `tope` si no acaba antes. La deja en su final.
+pub fn dura(t: mut Tfmx, tope: U64) -> U64 {
+    let mut n = 0.0;
+    while not t.acabada and n < tope.to_f64() {
+        paso(mut t);
+        let pasa = t.falta;
+        t.falta = 0.0;
+        n += pasa;
+        for i in 0..t.voces.len() { paula.salta(mut t.voces[i].chip, pasa, t.salida); }
+    }
+    n.to_i64()
+}

@@ -1,0 +1,158 @@
+module medios.musica.amcomp level 1
+
+use medios.bytes
+use medios.maquinas.paula
+use medios.maquinas.paula.{Voz}
+
+// AM Composer 1.2, de Marc Hawlitzeck, para Amiga: la música de Krymini y Magic Jumper. Cada voz lleva dos listas, una de notas y
+// otra de efectos, y cada cosa dice en qué paso va.
+
+pub type Linea {
+    chip: Voz,
+    /// Por dónde van las notas y los efectos, y dónde empezaban.
+    notas: U64, efectos: U64, notas0: U64, efectos0: U64,
+    /// El instrumento que acaba de empezar, para ponerle luego lo que se repite; 0, ninguno.
+    nuevo: U64,
+    periodo: I64,
+    /// Lo que baja el periodo cada vez, las veces que quedan más una, cada cuántos cuadros y lo que falta.
+    baja: I64, veces: I64, cada: I64, falta: I64,
+    /// El arpegio: ocho periodos en `lista`, cuadros que le quedan y por dónde va.
+    lista: U64, quedan: I64, va: U64,
+}
+
+pub type Compuesta {
+    m: List[U8],
+    voces: List[Linea],
+    pasos: I64, paso: I64, golpe: I64,
+    cuadro: F64, salida: F64, falta: F64,
+    filtro: Bool,
+    acabada: Bool,
+}
+
+fn w(m: ref List[U8], i: U64) -> I64 { bytes.u16b(ref m, i) }
+
+/// ¿Es una?
+pub fn es(d: ref List[U8]) -> Bool effects { alloc } { bytes.pone(ref d, 0, ref "AMC V1.2 REPLAY!") and bytes.u8(ref d, 57) > 0 and d.len() > 72 }
+
+/// Prepara la canción.
+pub fn monta(d: ref List[U8], salida: U32) -> Option[Compuesta] effects { alloc } requires salida > 0 "instantes por segundo" {
+    if not es(ref d) { return None; }
+    let reloj: I64 = bytes.u8(ref d, 57);
+    let mut x = Compuesta {
+        m: d.copy(), voces: [], pasos: w(ref d, 16), paso: 0, golpe: 0, cuadro: (reloj * 256).to_f64() / 709379.0 * salida.to_f64(), salida: salida.to_f64(), falta: 0.0,
+        filtro: false, acabada: false,
+    };
+    for i in 0..4 {
+        let a: U64 = bytes.u32b(ref d, 24 + i * 4);
+        let b: U64 = bytes.u32b(ref d, 40 + i * 4);
+        x.voces.push(Linea {
+            chip: paula.nueva(), notas: a, efectos: b, notas0: a, efectos0: b, nuevo: 0, periodo: 0, baja: 0, veces: 0, cada: 0, falta: 0, lista: 0, quedan: 0, va: 0,
+        });
+    }
+    Some(x)
+}
+
+fn volumen(v: I64) -> I32 { let x = v & 127; if x > 64 { 64 } else { x } }
+
+/// Lo que se mueve en cada cuadro: el resbalón, el arpegio y lo que se repite de la muestra.
+fn mueve(m: ref List[U8], v: mut Linea) {
+    if v.veces > 0 {
+        v.veces -= 1;
+        if v.veces > 0 {
+            v.falta = (v.falta + 255) & 255;
+            if v.falta == 0 { v.falta = v.cada; v.periodo = (v.periodo - v.baja) & 65535; v.chip.periodo = v.periodo; }
+        }
+    }
+    if v.quedan > 0 {
+        v.quedan -= 1;
+        v.chip.periodo = w(ref m, v.lista + v.va * 2);
+        v.va = (v.va + 1) & 7;
+    }
+    if v.nuevo > 0 {
+        v.chip.luego = bytes.u32b(ref m, v.nuevo + 6);
+        v.chip.luego_largo = trozo(w(ref m, v.nuevo + 10));
+        v.nuevo = 0;
+    }
+}
+
+fn trozo(largo: I64) -> U64 { (if largo == 0 { 65536 } else { largo }) * 2 }
+
+/// La nota y el efecto de este paso, si los hay.
+fn lee(m: ref List[U8], v: mut Linea, paso: I64, habia: Bool) -> Bool {
+    let mut led = habia;
+    let n = v.notas;
+    if n + 6 <= m.len() and w(ref m, n) == paso {
+        v.quedan = 0;
+        v.veces = 0;
+        let cual: U64 = bytes.u8(ref m, n + 2);
+        let i = (cual + 255) & 255;
+        let q = 72 + i * 16;
+        v.chip.luego = bytes.u32b(ref m, q);
+        v.chip.luego_largo = trozo(w(ref m, q + 4));
+        v.chip.volumen = volumen(bytes.u8(ref m, n + 3));
+        v.chip.periodo = w(ref m, n + 4);
+        paula.enciende(mut v.chip);
+        v.nuevo = q;
+        v.notas = n + 6;
+    }
+    let e = v.efectos;
+    if e + 3 <= m.len() and w(ref m, e) == paso {
+        let que = bytes.u8(ref m, e + 2);
+        let mut largo: U64 = 3;
+        if que == 1 { v.chip.periodo = w(ref m, e + 4); largo = 6; }
+        if que == 2 {
+            v.quedan = 0;
+            v.cada = bytes.u8(ref m, e + 3);
+            v.falta = v.cada;
+            v.baja = w(ref m, e + 4);
+            v.veces = w(ref m, e + 6);
+            v.periodo = w(ref m, e + 8);
+            largo = 10;
+        }
+        if que == 3 { v.chip.volumen = volumen(w(ref m, e + 4)); largo = 6; }
+        if que == 4 { v.veces = 0; v.quedan = bytes.u8(ref m, e + 3); v.lista = e + 4; v.va = 1; largo = 20; }
+        if que == 7 { led = bytes.u8(ref m, e + 3) > 0; largo = 4; }
+        v.efectos = e + largo;
+    }
+    led
+}
+
+/// Un cuadro.
+fn paso(x: mut Compuesta) {
+    for i in 0..x.voces.len() { mueve(ref x.m, mut x.voces[i]); }
+    x.golpe += 1;
+    if x.golpe == 4 {
+        x.golpe = 0;
+        x.paso += 1;
+        if x.paso >= x.pasos {
+            x.acabada = true;
+            x.paso = 0;
+            for i in 0..x.voces.len() { let a = x.voces[i].notas0; let b = x.voces[i].efectos0; x.voces[i].notas = a; x.voces[i].efectos = b; }
+        }
+        for i in 0..x.voces.len() { x.filtro = lee(ref x.m, mut x.voces[i], x.paso, x.filtro); }
+    }
+    x.falta += x.cuadro;
+}
+
+/// Suma `n` instantes de sonido a `sale`.
+pub fn rellena(x: mut Compuesta, sale: mut List[F32], n: U64) requires sale.len() >= n * 2 "dos números por instante" {
+    let mut hecho: U64 = 0;
+    while hecho < n {
+        while x.falta < 1.0 { paso(mut x); }
+        let mut k: U64 = x.falta.to_i64();
+        if k > n - hecho { k = n - hecho; }
+        x.falta -= k.to_f64();
+        for i in 0..x.voces.len() {
+            let izquierda = i == 0 or i == 3;
+            paula.mezcla(mut x.voces[i].chip, ref x.m, mut sale, hecho, k, if izquierda { 1.0 } else { 0.4 }, if izquierda { 0.4 } else { 1.0 }, x.salida);
+        }
+        hecho += k;
+    }
+}
+
+/// Los instantes que dura, o `tope` si no acaba antes. La deja en su final.
+pub fn dura(x: mut Compuesta, tope: U64) -> U64 {
+    let mut n = 0.0;
+    while not x.acabada and n < tope.to_f64() { x.falta = 0.0; paso(mut x); n += x.falta; }
+    n.to_i64()
+}

@@ -1,0 +1,551 @@
+module medios.musica.musicmon level 1
+
+use medios.bytes
+use medios.maquinas.ay
+use medios.maquinas.ay.{Ay}
+
+// MusicMon 2, de Atari ST. Tres voces del chip de sonido, con arpegios, vibraciones, trémolos, deslizamientos y la
+// envolvente del chip usada como nota; la primera voz puede tocar muestras.
+//
+// El fichero empieza por dónde están la lista de posiciones, la de instrumentos y la de cuántas veces se repite cada
+// posición. Se le llama 200 veces por segundo: una de cada cuatro avanza la canción, y las demás solo mueven los
+// instrumentos que lo piden.
+
+type Golpe { de: U64, largo: U64, va: F64, paso: F64, salta: U64, curva: U64, suena: Bool }
+
+pub type Mon {
+    d: List[U8],
+    ay: Ay,
+    /// 48 casillas por voz: las de `CASILLAS`, abajo.
+    v: Array[I32, 144],
+    /// Lo que se va a escribir en el chip.
+    r: Array[I32, 13],
+    forma: I32,
+    posiciones: U64, instrumentos: U64, veces: U64, muestras: U64,
+    puesto: U64, repite: U64, prisa: U64, cuenta: U64, cuarto: U64,
+    espera: Array[I32, 3],
+    sitio: Array[U64, 3],
+    golpe: Golpe,
+    falta: F64, cada: F64, salida: F64,
+    acabada: Bool,
+}
+
+// CASILLAS de una voz: 0 instrumento, 1 muestra elegida (más uno), 4 cuenta y 5 valor del volumen, 6 por dónde va, 7 vueltas
+// que le quedan, 8 periodo y 10, 12 y 14 los del arpegio, 16 el que suena, 18 cuál del arpegio, 19 su cuenta, 20 sus vueltas, 21 lo que
+// se ha apagado, 22 ruido, 23 lo que dura, 24 a 26 trémolo, 27, 28 y 30 vibración, 32, 34 y 36 deslizamiento, 37 a 41 los
+// del ruido, 42 envolvente, 43 lo que dura, 44 toca una muestra, 45 y 46 cada cuánto se mueve.
+
+fn tonos() -> Array[I32, 85] {
+    let t: Array[I32, 85] = [3820, 3610, 3406, 3210, 3035, 2865, 2700, 2552, 2410, 2272, 2146, 2024, 1911, 1804, 1703, 1607, 1517, 1432, 1351, 1276, 1204, 1136, 1073,
+     1012, 956, 902, 851, 804, 758, 716, 676, 638, 602, 568, 536, 506, 478, 451, 426, 402, 379, 358, 338, 319, 301, 284, 268, 253, 239, 225, 213,
+     201, 190, 179, 169, 159, 150, 142, 134, 127, 119, 113, 106, 100, 95, 89, 84, 80, 75, 71, 67, 63, 59, 57, 53, 50, 48, 45, 42, 40, 38, 35, 33, 32, 29];
+    t
+}
+
+/// Los que casan con la envolvente del chip.
+fn redondos() -> Array[I32, 85] {
+    let t: Array[I32, 85] = [3840, 3584, 3456, 3200, 3072, 2816, 2688, 2560, 2432, 2304, 2176, 2048, 1920, 1792, 1728, 1600, 1536, 1408, 1344, 1280, 1216, 1152, 1088,
+     1024, 960, 896, 864, 800, 768, 704, 672, 640, 608, 576, 544, 512, 480, 448, 432, 400, 384, 352, 336, 320, 304, 288, 272, 256, 240, 224, 216,
+     200, 192, 176, 168, 160, 152, 144, 136, 128, 120, 112, 108, 100, 96, 88, 84, 80, 76, 72, 68, 64, 60, 56, 54, 50, 48, 44, 42, 40, 38, 36, 34, 32, 30];
+    t
+}
+
+fn b(d: ref List[U8], i: U64) -> I32 { let x: I32 = bytes.u8(ref d, i); x }
+
+fn w(d: ref List[U8], i: U64) -> I32 { let x: I32 = bytes.u16b(ref d, i); x }
+
+/// Un número de ocho bits con su signo.
+fn corto(x: I32) -> I32 { let y = x & 255; if y > 127 { y - 256 } else { y } }
+
+/// ¿Es una canción de MusicMon 2? No tiene marca: se mira que las listas casen.
+pub fn es(d: ref List[U8]) -> Bool {
+    let p: U64 = bytes.u32b(ref d, 0);
+    let i: U64 = bytes.u32b(ref d, 4);
+    let v: U64 = bytes.u32b(ref d, 8);
+    if p < 16 or v <= p or i <= v or i + 2 > d.len() or (v - p) % 4 != 0 or i - v > (v - p) / 4 + 2 { return false; }
+    let n = (v - p) / 4;
+    if v + n >= d.len() or n > 256 { return false; }
+    if d[v + n] != 255 or d[12] & 63 == 0 { return false; }
+    for k in 0..n {
+        let s: U64 = bytes.u16b(ref d, p + k * 4);
+        if s < 13 or s >= p or d[v + k] == 255 or d[v + k] == 0 { return false; }
+    }
+    true
+}
+
+/// Prepara la canción.
+pub fn monta(d: ref List[U8], salida: U32) -> Option[Mon] effects { alloc } requires salida > 0 "instantes por segundo" {
+    if not es(ref d) { return None; }
+    let v: Array[I32, 144] = [
+        0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+        0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+        0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+    ];
+    let cabeza: U64 = d[12];
+    let mut x = Mon {
+        d: d.copy(), ay: ay.nuevo(2005312.0, salida, true, 0), v: v, r: [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0], forma: 0,
+        posiciones: bytes.u32b(ref d, 0), instrumentos: bytes.u32b(ref d, 4), veces: bytes.u32b(ref d, 8),
+        muestras: if cabeza & 128 != 0 { bytes.u32b(ref d, 14) } else { 0 },
+        puesto: 0, repite: 0, prisa: cabeza & 63, cuenta: 0, cuarto: 0, espera: [0, 0, 0], sitio: [0, 0, 0],
+        golpe: Golpe { de: 0, largo: 0, va: 0.0, paso: 0.0, salta: 1, curva: 0, suena: false },
+        falta: 0.0, cada: salida.to_f64() / 200.0, salida: salida.to_f64(), acabada: false,
+    };
+    empieza(mut x);
+    Some(x)
+}
+
+/// Pone las tres voces al principio de la posición, que ya se ha elegido.
+fn coloca(x: mut Mon) {
+    for c in 0..3 { x.espera[c] = 0; }
+    let p = x.posiciones + x.puesto * 4;
+    let uno: U64 = bytes.u16b(ref x.d, p);
+    let dos: U64 = bytes.u8(ref x.d, p + 2);
+    let tres: U64 = bytes.u8(ref x.d, p + 3);
+    x.sitio[0] = uno;
+    x.sitio[1] = uno + dos;
+    x.sitio[2] = uno + dos + tres;
+}
+
+fn empieza(x: mut Mon) {
+    if b(ref x.d, x.veces + x.puesto) == 255 { x.puesto = 0; x.acabada = true; }
+    x.repite = bytes.u8(ref x.d, x.veces + x.puesto);
+    coloca(mut x);
+}
+
+fn siguiente(x: mut Mon) {
+    if x.repite > 1 { x.repite -= 1; coloca(mut x); return (); }
+    x.puesto += 1;
+    empieza(mut x);
+}
+
+/// La canción avanza un paso, si le toca.
+fn avanza(x: mut Mon) {
+    if x.cuenta > 0 { x.cuenta -= 1; return (); }
+    x.cuenta = x.prisa;
+    for c in 0..3 {
+        x.espera[c] -= 1;
+        if x.espera[c] < 0 { voz(mut x, c); }
+    }
+}
+
+fn voz(x: mut Mon, c: U64) requires c < 3 "hay tres voces" {
+    let o = c * 48;
+    let mut quedan = 200;
+    while quedan > 0 {
+        quedan -= 1;
+        let e: U64 = bytes.u8(ref x.d, x.sitio[c]);
+        if e == 127 {
+            siguiente(mut x);
+        } else {
+            x.sitio[c] += 1;
+            if e >= 128 {
+                x.espera[c] = b(ref x.d, x.sitio[c] - 1) & 127;
+                quedan = 0;
+            } else {
+                if e >= 64 { instrumento(mut x, o, e & 63); } else {
+                    x.espera[c] = 0;
+                    if x.v[o + 44] != 0 { golpea(mut x, o, e); } else { nota(mut x, c, e); }
+                    if b(ref x.d, x.sitio[c]) < 128 { quedan = 0; }
+                }
+            }
+        }
+    }
+}
+
+fn instrumento(x: mut Mon, o: U64, n: U64) requires o < 97 "una voz" {
+    if n < 50 {
+        x.v[o + 44] = 0;
+        x.v[o] = w(ref x.d, x.instrumentos + n * 2);
+        if o == 0 { x.golpe.suena = false; x.ay.fijo[0] = 0.0 - 1.0; }
+        return ();
+    }
+    x.v[o + 44] = 1;
+    x.v[o + 1] = n - 49;
+}
+
+/// Una muestra empieza a sonar por la primera voz.
+fn golpea(x: mut Mon, o: U64, n: U64) requires o < 97 "una voz" {
+    x.v[o + 46] = 3;
+    x.r[7] = x.r[7] | 9;
+    let cual: U64 = x.v[o + 1] - 1;
+    let p = x.muestras + cual * 8;
+    let cuentas: Array[U32, 26] = [204, 192, 181, 171, 162, 61, 144, 136, 128, 121, 114, 108, 102, 96, 91, 86, 81, 76, 72, 68, 64, 61, 57, 54, 51, 48];
+    if x.muestras == 0 or n >= 26 or bytes.u32b(ref x.d, p) > 1048576 { x.golpe.suena = false; return (); }
+    let ritmo = 2457600.0 / ((if n == 5 { 10 } else { 4 }) * cuentas[n]).to_f64();
+    x.golpe = Golpe {
+        de: bytes.u32b(ref x.d, p), largo: bytes.u16b(ref x.d, p + 4), va: 0.0, paso: ritmo / x.salida,
+        salta: if b(ref x.d, p + 7) & 128 != 0 { 2 } else { 1 }, curva: bytes.u8(ref x.d, p + 6), suena: true,
+    };
+}
+
+/// El volumen del chip que da un valor de la muestra. Cada muestra dice cuál de las cuatro curvas usa.
+fn volumen(curva: U64, m: I32) -> U64 {
+    if curva == 2 { let k: U64 = m >> 4; return k & 15; }
+    let suave: Array[I32, 15] = [1, 4, 7, 14, 20, 32, 48, 64, 80, 109, 127, 153, 175, 207, 223];
+    let viva: Array[I32, 15] = [1, 3, 4, 5, 7, 10, 14, 20, 28, 39, 55, 77, 109, 153, 217];
+    let llana: Array[I32, 15] = [9, 18, 27, 36, 45, 55, 65, 76, 88, 101, 116, 133, 153, 178, 211];
+    let mut n: U64 = 0;
+    for i in 0..15 {
+        let desde = if curva == 1 { viva[i] } else { if curva == 3 { llana[i] } else { suave[i] } };
+        if m >= desde { n = i + 1; }
+    }
+    n
+}
+
+/// Lo que da la muestra ahora, y un instante más.
+fn muestrea(x: mut Mon) {
+    let k: U64 = x.golpe.va.to_i64();
+    let i = k * x.golpe.salta;
+    let fin = i >= x.golpe.largo;
+    let m = if fin { 128 } else { b(ref x.d, x.golpe.de + i) };
+    x.ay.fijo[0] = x.ay.niveles[volumen(x.golpe.curva, m) * 2 + 1];
+    x.golpe.va += x.golpe.paso;
+    if fin { x.golpe.suena = false; }
+}
+
+/// Quita (`apaga`) o pone un bit del mezclador: el tono o el ruido de una voz.
+fn calla(x: mut Mon, cual: U64, apaga: Bool) {
+    let uno: I32 = 1 << (cual & 7);
+    x.r[7] = if apaga { x.r[7] | uno } else { x.r[7] & (255 ^ uno) };
+}
+
+/// Tono y ruido como dice el instrumento.
+fn mezcla(x: mut Mon, c: U64, f: I32) {
+    if f & 2 != 0 { calla(mut x, c + 3, false); }
+    if f & 1 != 0 { calla(mut x, c, false); }
+}
+
+fn nota(x: mut Mon, c: U64, n: U64) requires c < 3 "hay tres voces" {
+    let o = c * 48;
+    let ins: U64 = x.v[o];
+    if ins == 0 { return (); }
+    let mut i: Array[I32, 33] = [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0];
+    for k in 0..33 { i[k] = b(ref x.d, ins + k); }
+    let env = i[27] == 128;
+    let ritmos: Array[I32, 4] = [3, 1, 0, 0];
+    let ritmo: U64 = i[18] >> 6;
+    x.v[o + 46] = ritmos[ritmo & 3];
+    for k in 4..8 { x.v[o + k] = 0; }
+    for k in 18..22 { x.v[o + k] = 0; }
+    x.v[o + 22] = 255;
+    let mut ruido = i[25] & 128 != 0;
+    if not ruido {
+        x.v[o + 23] = i[20];
+        calla(mut x, c, true);
+        calla(mut x, c + 3, true);
+        if i[0] & 1 != 0 { calla(mut x, c, false); }
+        if i[0] & 2 != 0 { calla(mut x, c + 3, false); ruido = true; }
+    }
+    let nn: I32 = n;
+    if ruido and i[1] != 255 {
+        if i[0] & 4 != 0 { x.v[o + 22] = i[1]; } else {
+            let q = corto((((62 - nn) & 255) >> 1) + i[1] - 15);
+            x.v[o + 22] = if q < 0 { 0 } else { if q > 31 { 31 } else { q } };
+        }
+        x.v[o + 38] = i[26];
+        x.v[o + 37] = 0;
+        x.v[o + 41] = i[22];
+        if i[22] != 0 {
+            x.v[o + 39] = i[24];
+            let clase = i[7] >> 4;
+            if clase == 3 { x.v[o + 40] = i[22] * 2; } else {
+                let q = if i[23] == 0 { 3 } else { 1 };
+                x.v[o + 40] = if clase == 1 { 0 - q } else { q };
+            }
+        }
+    }
+    let clase = i[7] & 3;
+    if not env {
+        x.v[o + 7] = i[12] >> 4;
+        x.v[o + 24] = 0 - 1;
+        if i[9] != 0 {
+            x.v[o + 25] = i[10];
+            let q = if clase == 3 { i[9] } else { if i[8] == 0 { 2 } else { 1 } };
+            x.v[o + 24] = corto(0 - q);
+            x.v[o + 26] = if clase == 1 { 0 - q } else { q };
+        }
+    }
+    x.v[o + 28] = i[11];
+    if i[11] != 0 {
+        x.v[o + 27] = i[13];
+        let cv = i[7] >> 2 & 3;
+        x.v[o + 30] = if cv == 3 { i[11] * 2 } else { if cv == 1 { 0 - i[2] - 1 } else { i[2] + 1 } };
+    }
+    let lejos = i[14] * 256 + i[15];
+    if lejos == 0 { x.v[o + 36] = 99; } else {
+        x.v[o + 36] = i[17];
+        x.v[o + 32] = 0;
+        x.v[o + 34] = i[16] + 1;
+        if i[0] & 64 == 0 { x.v[o + 34] = 0 - i[16] - 1; x.v[o + 32] = lejos; }
+    }
+    let mut alto = nn;
+    let t = if env { redondos() } else { tonos() };
+    if env {
+        if i[28] & 32 != 0 { x.v[o + 42] = i[31]; } else {
+            let mut q = corto(nn + i[30]);
+            while q < 0 { q += 12; }
+            while q >= 37 { q -= 12; }
+            let hondas: Array[I32, 38] = [120, 112, 108, 100, 96, 88, 84, 80, 76, 72, 68, 64, 60, 56, 54, 50, 48, 44, 42, 40, 38, 36, 34, 32, 30, 28, 27, 25, 24, 22, 21, 20, 19, 18, 17, 16, 15, 0];
+            let k: U64 = q;
+            x.v[o + 42] = if i[28] & 2 != 0 { hondas[k] } else { hondas[k] * 2 };
+        }
+    }
+    if i[0] & 32 == 0 { alto += 12; }
+    let a: U64 = if alto > 84 { 84 } else { alto };
+    x.v[o + 8] = if env and i[29] != 0 { ((2048 - i[29]) * t[a]) >> 11 } else { t[a] };
+    x.v[o + 10] = 255;
+    if i[3] != 255 {
+        x.v[o + 20] = i[19];
+        let mut k: U64 = 0;
+        while k < 3 {
+            if i[3 + k] > 127 { x.v[o + 10 + k * 2] = 255; k = 9; } else {
+                let q: U64 = i[3 + k];
+                x.v[o + 10 + k * 2] = t[if a + q > 84 { a } else { a + q }];
+                k += 1;
+            }
+        }
+        if i[0] & 128 != 0 { x.v[o + 18] = 2; }
+    }
+    if env { empieza_env(mut x, c, ref i); }
+}
+
+/// La nota lleva la envolvente del chip.
+fn empieza_env(x: mut Mon, c: U64, i: ref Array[I32, 33]) requires c < 3 "hay tres voces" {
+    let o = c * 48;
+    let clase = i[7] & 3;
+    x.v[o + 24] = i[9];
+    if i[9] != 0 {
+        x.v[o + 25] = i[10];
+        let q = if clase == 3 { i[9] * 2 } else { if i[8] == 0 { 2 } else { 1 } };
+        x.v[o + 26] = if clase == 1 { 0 - q } else { q };
+    }
+    x.r[8 + c] = 16;
+    x.v[o + 43] = i[32];
+    let formas: Array[I32, 4] = [8, 12, 10, 14];
+    let k: U64 = i[28] & 3;
+    let forma = formas[k];
+    if i[28] & 192 != 0 or x.forma != forma {
+        ay.escribe(mut x.ay, 11, x.r[11] & 255);
+        ay.escribe(mut x.ay, 13, forma);
+        x.forma = forma;
+    }
+}
+
+/// Un valor que va y viene, o vuelve a empezar: 2 rebota y las demás clases saltan al otro lado.
+fn oscila(va: I32, paso: mut I32, tope: I32, clase: I32) -> I32 {
+    let q = va + paso;
+    if q > tope {
+        if clase == 2 { paso = 0 - paso; return tope; }
+        return 0;
+    }
+    if q < 0 {
+        if clase == 2 { paso = 0 - paso; return 0; }
+        return tope;
+    }
+    q
+}
+
+/// El trémolo.
+fn tiembla(x: mut Mon, o: U64, i: U64) requires o < 97 "una voz" {
+    x.v[o + 25] = b(ref x.d, i + 8);
+    let hondo = b(ref x.d, i + 9);
+    let clase = b(ref x.d, i + 7) & 3;
+    let mut q = x.v[o + 24] + x.v[o + 26];
+    if q < 0 {
+        if clase == 2 { x.v[o + 26] = 0 - x.v[o + 26]; q = 0 - q; } else { q = hondo; }
+    }
+    if q > hondo {
+        if clase == 2 { x.v[o + 26] = 0 - x.v[o + 26]; q += x.v[o + 26] * 2; } else { q = 0; }
+    }
+    x.v[o + 24] = q;
+}
+
+/// La línea del volumen: un paso más, o vuelta a empezar más flojo.
+fn dibuja(x: mut Mon, c: U64, i: U64) requires c < 3 "hay tres voces" {
+    let o = c * 48;
+    if x.v[o + 4] > 0 { x.v[o + 4] -= 1; return (); }
+    x.v[o + 4] = b(ref x.d, i + 21);
+    let f = b(ref x.d, i);
+    let suelto = b(ref x.d, i + 25) & 128 != 0;
+    let mut quedan = 40;
+    while quedan > 0 {
+        quedan -= 1;
+        let va: U64 = x.v[o + 6];
+        let q = b(ref x.d, i + 27 + va);
+        if q < 128 {
+            if suelto {
+                calla(mut x, c, q >= 16 and q & 16 == 0);
+                calla(mut x, c + 3, q >= 16 and q & 16 != 0);
+            }
+            x.v[o + 5] = q & 15;
+            x.v[o + 6] = (x.v[o + 6] + 1) & 255;
+            quedan = 0;
+        } else {
+            if x.v[o + 7] == 0 { x.v[o + 22] = 255; quedan = 0; } else {
+                x.v[o + 7] -= 1;
+                x.v[o + 21] += b(ref x.d, i + 12) & 15;
+                x.v[o + 6] = 0;
+                if not suelto { x.v[o + 23] = b(ref x.d, i + 20); mezcla(mut x, c, f); }
+                x.v[o + 32] = if f & 64 == 0 { w(ref x.d, i + 14) } else { 0 };
+                x.v[o + 37] = 0;
+                x.v[o + 20] = b(ref x.d, i + 19);
+                x.v[o + 19] = 0;
+            }
+        }
+    }
+}
+
+/// El arpegio, la vibración y el deslizamiento dan el tono.
+fn afina(x: mut Mon, c: U64, i: U64) requires c < 3 "hay tres voces" {
+    let o = c * 48;
+    let honda = b(ref x.d, i + 11);
+    if honda != 0 {
+        if x.v[o + 27] > 0 { x.v[o + 27] -= 1; } else {
+            let clase = b(ref x.d, i + 7) >> 2 & 3;
+            x.v[o + 27] = if clase == 3 { b(ref x.d, i + 2) } else { 0 };
+            let mut paso = x.v[o + 30];
+            let q = oscila(x.v[o + 28], mut paso, honda * 2, clase);
+            x.v[o + 28] = q;
+            x.v[o + 30] = paso;
+        }
+    }
+    if x.v[o + 19] > 0 { x.v[o + 19] -= 1; } else {
+        x.v[o + 19] = b(ref x.d, i + 6);
+        let mut k: U64 = x.v[o + 18];
+        x.v[o + 16] = x.v[o + 8 + k];
+        let vueltas = b(ref x.d, i + 19) != 0;
+        if vueltas and k != 0 { x.v[o + 20] = (x.v[o + 20] - 1) & 255; }
+        if vueltas and x.v[o + 20] == 0 { k = 0; } else {
+            k = (k + 2) & 7;
+            if x.v[o + 8 + k] == 255 { k = 0; }
+        }
+        x.v[o + 18] = k;
+    }
+    let mut p = x.v[o + 16];
+    if x.v[o + 36] == 0 or x.v[o + 36] > 127 { if b(ref x.d, i) & 8 != 0 { p += x.v[o + 32]; } else { p -= x.v[o + 32]; } }
+    p += x.v[o + 28] - honda;
+    if p < 0 { p = 0; }
+    if p > 4095 { p = 4095; }
+    x.r[c * 2] = p & 255;
+    x.r[c * 2 + 1] = p >> 8;
+    let lejos = w(ref x.d, i + 14);
+    if lejos != 0 {
+        if x.v[o + 36] > 0 { x.v[o + 36] -= 1; } else {
+            let q = x.v[o + 32] + x.v[o + 34];
+            x.v[o + 32] = if q < 0 { 0 } else { if q > lejos { lejos } else { q } };
+        }
+    }
+}
+
+/// El ruido. Devuelve si la voz se queda aquí.
+fn sopla(x: mut Mon, c: U64, i: U64) requires c < 3 "hay tres voces" {
+    let o = c * 48;
+    let mezclado = b(ref x.d, i + 25);
+    if mezclado & 128 == 0 and b(ref x.d, i + 20) != 0 {
+        if x.v[o + 23] > 0 { x.v[o + 23] -= 1; } else {
+            if mezclado & 64 != 0 { x.v[o + 23] = 255; calla(mut x, c, true); } else {
+                x.v[o + 23] = 0;
+                calla(mut x, c + 3, true);
+                return ();
+            }
+        }
+    }
+    if x.v[o + 22] == 255 { return (); }
+    let honda = b(ref x.d, i + 22);
+    if honda != 0 {
+        if x.v[o + 39] > 1 { x.v[o + 39] -= 1; } else {
+            x.v[o + 39] = b(ref x.d, i + 23);
+            let mut paso = x.v[o + 40];
+            let q = oscila(x.v[o + 41], mut paso, honda * 2, b(ref x.d, i + 7) >> 4);
+            x.v[o + 41] = q;
+            x.v[o + 40] = paso;
+        }
+    }
+    let mut q = x.v[o + 22] + x.v[o + 41] - honda;
+    if b(ref x.d, i) & 16 != 0 { q += x.v[o + 37]; } else { q -= x.v[o + 37]; }
+    x.r[6] = if q < 0 { 0 } else { if q > 31 { 31 } else { q } };
+    let tope = b(ref x.d, i + 18) & 63;
+    if tope != 0 {
+        if x.v[o + 38] > 0 { x.v[o + 38] -= 1; } else {
+            let k = (mezclado & 63) + x.v[o + 37] + 1;
+            x.v[o + 37] = if k > tope { tope } else { k };
+        }
+    }
+}
+
+/// Un instrumento se mueve.
+fn mueve(x: mut Mon, c: U64) requires c < 3 "hay tres voces" {
+    let o = c * 48;
+    let i: U64 = x.v[o];
+    if x.v[o + 44] != 0 or i == 0 { return (); }
+    let hondo = b(ref x.d, i + 9);
+    if b(ref x.d, i + 27) != 128 {
+        if hondo != 0 { if x.v[o + 25] > 1 { x.v[o + 25] -= 1; } else { tiembla(mut x, o, i); } }
+        dibuja(mut x, c, i);
+        let mut q = x.v[o + 5] - x.v[o + 21];
+        if x.v[o + 24] > 0 { q -= x.v[o + 24]; }
+        x.r[8 + c] = if q < 0 { 0 } else { q };
+    }
+    afina(mut x, c, i);
+    sopla(mut x, c, i);
+    if x.r[8 + c] == 16 {
+        if b(ref x.d, i + 32) != 0 {
+            if x.v[o + 43] > 0 { x.v[o + 43] -= 1; } else { x.r[8 + c] = 0; return (); }
+        }
+        if hondo != 0 {
+            if x.v[o + 25] > 1 { x.v[o + 25] -= 1; } else {
+                x.v[o + 25] = b(ref x.d, i + 8);
+                let mut paso = x.v[o + 26];
+                let q = oscila(x.v[o + 24], mut paso, hondo * 2, b(ref x.d, i + 7) & 3);
+                x.v[o + 24] = q;
+                x.v[o + 26] = paso;
+            }
+        }
+        x.r[11] = (x.v[o + 42] + x.v[o + 24] - hondo) & 255;
+    }
+}
+
+/// Una de las 200 llamadas por segundo.
+fn paso(x: mut Mon) {
+    let entera = x.cuarto == 0;
+    x.cuarto = if entera { 3 } else { x.cuarto - 1 };
+    if entera {
+        for c in 0..3 { x.v[c * 48 + 45] = x.v[c * 48 + 46]; }
+        avanza(mut x);
+    }
+    let mut hay = entera;
+    for c in 0..3 {
+        let o = c * 48;
+        if entera { mueve(mut x, c); } else {
+            if x.v[o + 45] > 0 { x.v[o + 45] -= 1; } else { x.v[o + 45] = x.v[o + 46]; mueve(mut x, c); hay = true; }
+        }
+    }
+    if hay {
+        for k in 0..13 { if k != 8 or x.v[44] == 0 { ay.escribe(mut x.ay, k, x.r[k] & 255); } }
+    }
+    x.falta += x.cada;
+}
+
+/// Suma `n` instantes de música a `sale`.
+pub fn rellena(x: mut Mon, sale: mut List[F32], n: U64) requires sale.len() >= n * 2 "dos números por instante" {
+    let mut hecho: U64 = 0;
+    while hecho < n {
+        while x.falta < 1.0 { paso(mut x); }
+        let mut k: U64 = x.falta.to_i64();
+        if k > n - hecho { k = n - hecho; }
+        if x.golpe.suena { k = 1; muestrea(mut x); }
+        x.falta -= k.to_f64();
+        ay.suena(mut x.ay, mut sale, hecho, k, 12000.0);
+        hecho += k;
+    }
+}
+
+/// Lo último que sonó en un canal, de 0 a 1.
+pub fn ve(x: ref Mon, i: U64) -> F32 { if i < 3 { x.ay.ve[i] } else { 0.0 } }
+
+/// Los instantes que dura, o `tope` si no acaba antes. La deja en su final.
+pub fn dura(x: mut Mon, tope: U64) -> U64 {
+    let mut n = 0.0;
+    while not x.acabada and n < tope.to_f64() { x.falta = 0.0; paso(mut x); n += x.falta; }
+    n.to_i64()
+}

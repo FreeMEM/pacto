@@ -1,0 +1,61 @@
+module medios.musica.eco level 1
+
+// El eco de Digi Booster Pro: lo que entra vuelve al cabo de un rato, más flojo, y puede cambiar de lado en cada vuelta.
+
+/// Un eco en marcha.
+pub type Eco {
+    /// Lo que está dando vueltas, izquierda y derecha alternadas; vacío si no hay eco.
+    vueltas: List[F32],
+    pos: U64,
+    /// Lo que han tocado los canales con eco en este trozo.
+    entra: List[F32],
+    mezcla: F32,
+    /// Cuánto entra y cuánto vuelve, por su lado y por el contrario.
+    entra_igual: F32,
+    entra_cruza: F32,
+    vuelve_igual: F32,
+    vuelve_cruza: F32,
+}
+
+/// Cuántos instantes se hacen de una vez como mucho.
+pub fn trozo() -> U64 { 1024 }
+
+/// Prepara un eco con el retardo (de dos en dos milésimas), la realimentación, la mezcla y el cruce, de 0 a 255.
+pub fn nuevo(que: ref List[U32], salida: U32) -> Eco effects { alloc } {
+    let mut e = Eco { vueltas: [], pos: 0, entra: [], mezcla: 0.0, entra_igual: 0.0, entra_cruza: 0.0, vuelve_igual: 0.0, vuelve_cruza: 0.0 };
+    if que.len() < 4 { return e; }
+    let mut n: U64 = que[0] * salida / 500;
+    if n == 0 { n = 1; }
+    for i in 0..n * 2 { let _i = i; e.vueltas.push(0.0); }
+    for i in 0..trozo() * 2 { let _i = i; e.entra.push(0.0); }
+    let vuelve = que[1].to_f32() / 256.0;
+    let cruza = que[3].to_f32() / 256.0;
+    e.mezcla = que[2].to_f32() / 256.0;
+    e.entra_igual = (1.0 - cruza) * (1.0 - vuelve);
+    e.entra_cruza = cruza * (1.0 - vuelve);
+    // El programa da la vuelta al signo en lo que vuelve por su lado.
+    e.vuelve_igual = (cruza - 1.0) * vuelve;
+    e.vuelve_cruza = cruza * vuelve;
+    e
+}
+
+/// Pasa por el eco los `n` instantes que han entrado, los suma a la salida desde `desde` y deja la entrada vacía.
+pub fn pasa(e: mut Eco, sale: mut List[F32], desde: U64, n: U64) {
+    let mut pos = e.pos;
+    let largo = e.vueltas.len();
+    for i in 0..n {
+        let l = e.entra[i * 2];
+        let r = e.entra[i * 2 + 1];
+        let dl = e.vueltas[pos];
+        let dr = e.vueltas[pos + 1];
+        e.vueltas[pos] = l * e.entra_igual + r * e.entra_cruza + dl * e.vuelve_igual + dr * e.vuelve_cruza;
+        e.vueltas[pos + 1] = r * e.entra_igual + l * e.entra_cruza + dr * e.vuelve_igual + dl * e.vuelve_cruza;
+        sale[(desde + i) * 2] += l * (1.0 - e.mezcla) + dl * e.mezcla;
+        sale[(desde + i) * 2 + 1] += r * (1.0 - e.mezcla) + dr * e.mezcla;
+        e.entra[i * 2] = 0.0;
+        e.entra[i * 2 + 1] = 0.0;
+        pos += 2;
+        if pos >= largo { pos = 0; }
+    }
+    e.pos = pos;
+}
