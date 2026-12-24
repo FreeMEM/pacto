@@ -1,5 +1,6 @@
 module medios.musica.coleccion level 1
 
+use medios.llano
 use medios.musica.cancion
 use medios.musica.fichero
 use medios.musica.vueltas.{Dura}
@@ -143,16 +144,20 @@ pub fn busca(db: ref Db, lista: ref Text, que: ref Text) -> Result[List[Ficha], 
             }
         }
     }
-    for p in que.split(" ") {
-        if p != "" {
-            sql = sql + " and instr(lower(c.titulo || ' ' || c.autor || ' ' || c.ruta || ' ' || c.formato), lower(?)) > 0";
-            v.push(Dato.Texto(p.copy()));
-        }
-    }
     let todo = sql + orden;
+    let buscado = llano.llano(ref que);
+    let palabras = buscado.split(" ");
     let mut l: List[Ficha] = [];
     for f in sqlite.consultar(ref db, ref todo, ref v)? {
-        l.push(ficha(ref f));
+        let x = ficha(ref f);
+        let mut vale = true;
+        if que != "" {
+            // Las palabras se miran aquí, y no en SQLite, porque a él "Música" y "musica" no le parecen iguales.
+            let junto = x.titulo + " " + x.autor + " " + x.ruta + " " + x.formato;
+            let donde = llano.llano(ref junto);
+            for p in palabras { if not donde.contains(p) { vale = false; } }
+        }
+        if vale { l.push(x); }
     }
     Ok(l)
 }
