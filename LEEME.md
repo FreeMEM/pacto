@@ -1,5 +1,7 @@
 # Pacto
 
+*[Read it in English](README.md) · [Pruébalo en el navegador](https://freemem.github.io/pacto/)*
+
 Un lenguaje que escribe una IA y revisa una persona: la persona lee el *qué* (firma, efectos, llaves, contratos) y la máquina demuestra el *cómo*. La especificación vigente es [la 0.2](docs/especificacion-pacto-0.2.md).
 
 El compilador está en Rust, en `compilador/`. Compila a ejecutables de x86-64 y ARM64 y a WebAssembly con WASI, con LLVM a través de `clang`.
@@ -47,6 +49,7 @@ cargo tareas estudio   # estudio/datos.json y estudio/index.html
 - `patio/`: patio de juegos. El compilador, compilado a WebAssembly (`pacto.wasm`), corre en el navegador con un disco en memoria. Para probarlo en local, sirve la carpeta con cualquier servidor web y abre su dirección.
 - `estudio/`: Pacto Estudio, la interfaz visual (`index.html` se genera desde `plantilla.html` y `datos.json`).
 - `bancos/`: Pacto contra C y Rust (`bancos/medir.sh`).
+- `bibliotecas/`: capas sobre bibliotecas de C, como SQLite.
 - `docs/`: especificaciones y arquitectura.
 
 ## Licencia
