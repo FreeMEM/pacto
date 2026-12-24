@@ -37,7 +37,7 @@ fn rotulo(d: ref List[U8], i: U64, n: U64) -> Text effects { alloc } {
 
 /// Los formatos que el reproductor toca por su cuenta aunque el disco nombre otro programa.
 fn conocido(n: ref Text) -> Bool {
-    n == "FC13_14" or n == "SNDH_ICE" or n == "SOUNDFX" or n == "JAMCRACKERPRO" or n == "PUMA" or n == "SIDMON2" or n == "TCBTRACKER" or n == "DMU" or n == "SIDMON1" or n == "FRED" or n == "MUSMON2" or n == "BLIPBLOP" or n == "PSGTRACKERV2" or n == "SYNTHIV" or n == "XBIOSSOUND" or n == "DELTAMUSIC1" or n == "DELTAMUSIC2" or n == "QUARTET" or n == "SSD1" or n == "TAO_MS211" or n == "TAO_MS25" or n == "TAO_TSD" or n == "HPN-JAM" or de_hippel(ref n)
+    n == "FC13_14" or n == "SNDH_ICE" or n == "SOUNDFX" or n == "JAMCRACKERPRO" or n == "PUMA" or n == "SIDMON2" or n == "TCBTRACKER" or n == "DMU" or n == "SIDMON1" or n == "FRED" or n == "MUSMON2" or n == "BLIPBLOP" or n == "PSGTRACKERV2" or n == "SYNTHIV" or n == "XBIOSSOUND" or n == "PAGE" or n == "DELTAMUSIC1" or n == "DELTAMUSIC2" or n == "QUARTET" or n == "SSD1" or n == "TAO_MS211" or n == "TAO_MS25" or n == "TAO_TSD" or n == "HPN-JAM" or de_hippel(ref n)
 }
 
 /// Las de Jochen Hippel, que piden uno de sus programas de Atari ST.
@@ -46,8 +46,11 @@ fn de_hippel(n: ref Text) -> Bool { n == "MCODER" or n == "COSOTFMX" or n == "TF
 /// Si la canción son datos de otro formato, que se abren como un fichero suelto.
 pub fn son_datos(p: ref Pista) -> Bool { conocido(ref p.pide) }
 
+/// Los que se leen con su envoltorio "YMST", que dice dónde está cada cosa.
+fn con_ymst(n: ref Text) -> Bool { n == "XBIOSSOUND" or n == "PAGE" }
+
 /// Los que vienen en un "YMST".
-fn envuelto(n: ref Text) -> Bool { n == "BLIPBLOP" or n == "SYNTHIV" or n == "XBIOSSOUND" }
+fn envuelto(n: ref Text) -> Bool { n == "BLIPBLOP" or n == "SYNTHIV" or con_ymst(ref n) }
 
 /// Si lo que hay son datos sueltos, sin el programa que los toca.
 fn sin_programa(d: ref List[U8], i: U64) -> Bool effects { alloc } {
@@ -138,7 +141,7 @@ fn sin_ymst(d: ref List[U8], i: U64, largo: U64) -> U64 {
 /// Los bytes de una canción.
 pub fn datos(d: ref List[U8], p: ref Pista) -> List[U8] effects { alloc } {
     let mut r: List[U8] = [];
-    let desde = p.de + if bytes.pone(ref d, p.de, ref "YMST") and p.pide != "XBIOSSOUND" { sin_ymst(ref d, p.de, p.largo) } else { 0 };
+    let desde = p.de + if bytes.pone(ref d, p.de, ref "YMST") and not con_ymst(ref p.pide) { sin_ymst(ref d, p.de, p.largo) } else { 0 };
     for i in desde..p.de + p.largo { if i < d.len() { r.push(d[i]); } }
     // Algunas llevan cambiadas las primeras letras, que el programa no mira.
     if p.pide == "MCODER" and r.len() > 64 and r[0] == 0 and r[2] == 83 and r[3] == 79 { r[0] = 67; r[1] = 79; }
