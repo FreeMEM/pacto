@@ -4,6 +4,7 @@ use medios.musica.deli
 use medios.musica.eup
 use medios.musica.fmp
 use medios.musica.joseph
+use medios.musica.mbm
 use medios.musica.mdx
 use medios.musica.quartet
 use medios.musica.soundsmith
@@ -169,6 +170,11 @@ pub fn lee(leer: ref Key[FsRead], ruta: ref Text) -> Result[List[U8], Text] effe
                 let otra = suyo(ref leer, ref ruta, fmp.muestras(ref d, true));
                 if una.len() == 0 and otra.len() == 0 { return Ok(d); }
                 return Ok(fmp.junta(ref d, ref una, ref otra));
+            }
+            if mbm.es_partitura(ref d) {
+                let una = suyo(ref leer, ref ruta, mbm.muestras(ref d));
+                // En las colecciones, el nombre avisa de las que van a cincuenta cuadros por segundo.
+                return Ok(mbm.junta(ref d, ref una, ruta.contains("50Hz")));
             }
             if eup.es_partitura(ref d) {
                 let una = suyo(ref leer, ref ruta, eup.instrumentos(ref d, false));
