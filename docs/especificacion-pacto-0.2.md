@@ -119,7 +119,7 @@ type Percent = U32 where value <= 100
 - **Elementos de una lista.** Todos del mismo tipo: `[1, "x"]` es E0707.
 - **Desbordamiento comprobado.** Un entero que se sale del rango de su tipo detiene el programa con el error R0003; nunca da la vuelta en silencio.
 - **Refinados.** La condición tras `where` es pura y usa `value`. Se comprueba al construir el valor y al pasarlo por una frontera con tipo (parámetro, `let` anotado, campo, retorno); si falla, R0006.
-- **Un tipo no se contiene a sí mismo** (E0711), ni por medio de otro o de un `Option`: no tendría tamaño. Un árbol guarda sus ramas en una lista: `enum Cuenta { Numero(n: I64), Suma(partes: List[Cuenta]) }`.
+- **Un tipo no se contiene a sí mismo** (E0711), ni por medio de otro o de un `Option`: no tendría tamaño. Tampoco se define consigo mismo (`type U = U where …`), ni por medio de otro o de una lista. Un árbol guarda sus ramas en una lista: `enum Cuenta { Numero(n: I64), Suma(partes: List[Cuenta]) }`.
 - **Genéricos.** Con corchetes: `List[Expense]`, `Result[(), IoError]`. Un programa define los suyos con parámetros tras el nombre: `type Par[A, B] { primero: A, segundo: B }`, `enum Arbol[T] { … }`, `fn junta[A, B](a: A, b: B) -> Par[B, A] { … }` (en una función, detrás de las regiones: `fn f['a, T]`).
   - Al llamar o al construir no se escriben: se deducen de los valores y, si no basta, del tipo que se espera (`let c: Cola[F32] = vacia();`).
   - Un `T` se mueve, se presta y se guarda; no se copia, ni se compara, ni se opera, ni se escribe (E1402). La función se comprueba una vez, donde se define.
