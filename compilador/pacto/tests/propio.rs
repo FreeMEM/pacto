@@ -942,3 +942,91 @@ fn el_toml_se_lee_igual() {
     assert!(mal.is_empty(), "{} distintos:\n{}", mal.len(), mal.iter().take(30).cloned().collect::<Vec<_>>().join("\n"));
     assert!(buenos * 20 > todos.len(), "solo {buenos} de {} están bien", todos.len());
 }
+
+/// Los enteros con los que cuenta el intérprete de Pacto (un signo y 64 bits) hacen lo mismo que los de 128 bits de Rust,
+/// y escriben igual el número que no cabe.
+#[test]
+fn los_enteros_cuentan_igual() {
+    const TIPOS: [(u32, bool); 9] = [(8, false), (16, false), (32, false), (64, false), (8, true), (16, true), (32, true), (64, true), (64, false)];
+    let limites = |t: usize| -> (i128, i128) {
+        let (bits, signo) = TIPOS[t];
+        match t {
+            8 => (i64::MIN as i128, u64::MAX as i128),
+            _ if signo => (-(1 << (bits - 1)), (1 << (bits - 1)) - 1),
+            _ => (0, (1 << bits) - 1),
+        }
+    };
+    let vuelta = |v: i128, t: usize| {
+        let (bits, signo) = TIPOS[t];
+        let suyos = v & ((1i128 << bits) - 1);
+        if signo && suyos >> (bits - 1) == 1 { suyos - (1i128 << bits) } else { suyos }
+    };
+    let mut azar = al_azar();
+    // Números cerca de las potencias de dos, que es donde se pasan, y otros cualesquiera; siempre dentro de su tipo.
+    let numero = |azar: &mut dyn FnMut(usize) -> usize, t: usize| -> i128 {
+        let (lo, hi) = limites(t);
+        loop {
+            let n = if azar(4) == 0 { azar(usize::MAX) as i128 >> azar(64) } else { (1i128 << azar(65)) + azar(5) as i128 - 2 };
+            let n = if azar(3) == 0 { -n } else { n };
+            if lo <= n && n <= hi {
+                return n;
+            }
+        }
+    };
+    let (mut lineas, mut esperado) = (Vec::new(), Vec::new());
+    for t in 0..9 {
+        lineas.push(format!("rango {t} 0"));
+        esperado.push(format!("{}..{}", limites(t).0, limites(t).1));
+    }
+    for (l, e) in [("7", "7"), ("+7", "7"), ("-0", "0"), ("-000", "0"), ("1_000", "1000"), ("1__0", "no"), ("_1", "no"), ("1_", "no"), ("-", "no"), ("+-1", "no"),
+                   ("-+1", "no"), ("0x1", "no"), ("", "no"), ("\u{a0}5\u{1c}", "5"), ("018446744073709551615", "18446744073709551615"),
+                   ("0018446744073709551616", "fuera 18446744073709551616"), ("-9223372036854775809", "fuera -9223372036854775809"),
+                   ("-9223372036854775808", "-9223372036854775808"), ("-0099999999999999999999999999999999999999999", "fuera -99999999999999999999999999999999999999999")] {
+        lineas.push(format!("lee 8 {l}"));
+        esperado.push(e.into());
+    }
+    for _ in 0..40_000 {
+        let op = ["+", "-", "*", "/", "%", "+%", "-%", "*%", "&", "|", "^", "<<", ">>", "~", "<"][azar(15)];
+        let t = azar(if matches!(op, "+" | "-" | "*" | "/" | "%" | "<") { 9 } else { 8 });
+        let de = if matches!(op, "+" | "-" | "*" | "/" | "%" | "<") { 8 } else { t };
+        let x = numero(&mut azar, de);
+        let y = if matches!(op, "<<" | ">>") { azar(70) as i128 - 3 } else { numero(&mut azar, de) };
+        let y = if matches!(op, "/" | "%") && y == 0 { 1 } else if op == "<" && azar(4) == 0 { x } else { y };
+        let exacto = |menos: bool, m: u128| {
+            let (lo, hi) = limites(t);
+            let cabe = if menos { m <= lo.unsigned_abs() } else { m <= hi as u128 };
+            format!("{}{}{m}", if cabe { "" } else { "fuera " }, if menos && m != 0 { "-" } else { "" })
+        };
+        let de_i = |v: i128| exacto(v < 0, v.unsigned_abs());
+        lineas.push(format!("{op} {t} {x} {y}"));
+        esperado.push(match op {
+            "+" => de_i(x + y),
+            "-" => de_i(x - y),
+            "*" => exacto((x < 0) != (y < 0), x.unsigned_abs() * y.unsigned_abs()),
+            "/" => de_i(x / y),
+            "%" => de_i(x % y),
+            "+%" => vuelta(x + y, t).to_string(),
+            "-%" => vuelta(x - y, t).to_string(),
+            "*%" => vuelta(x.wrapping_mul(y), t).to_string(),
+            "&" => vuelta(x & y, t).to_string(),
+            "|" => vuelta(x | y, t).to_string(),
+            "^" => vuelta(x ^ y, t).to_string(),
+            "~" => vuelta(!x, t).to_string(),
+            "<" => format!("{} {}", x < y, x == y),
+            _ if !(0..TIPOS[t].0 as i128).contains(&y) => "de más".into(),
+            "<<" => vuelta(x << y, t).to_string(),
+            _ => vuelta(x >> y, t).to_string(),
+        });
+    }
+    let (d, bin) = compila("cuentas");
+    let ruta = d.join("cuentas.txt");
+    std::fs::write(&ruta, lineas.join("\n")).unwrap();
+    let o = Command::new(&bin).arg(ruta.strip_prefix(repo()).unwrap()).current_dir(repo()).output().unwrap();
+    assert!(o.status.success(), "{}", String::from_utf8_lossy(&o.stderr));
+    let sale = String::from_utf8(o.stdout).unwrap();
+    let suyas: Vec<&str> = sale.lines().collect();
+    assert_eq!(suyas.len(), lineas.len());
+    let mal: Vec<String> = (0..lineas.len()).filter(|i| suyas[*i] != esperado[*i])
+        .map(|i| format!("{}: pacto {:?}, rust {:?}", lineas[i], suyas[i], esperado[i])).collect();
+    assert!(mal.is_empty(), "{} distintas:\n{}", mal.len(), mal.iter().take(30).cloned().collect::<Vec<_>>().join("\n"));
+}

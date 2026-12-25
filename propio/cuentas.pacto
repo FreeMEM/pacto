@@ -1,0 +1,43 @@
+module propio.cuentas level 1
+
+// Hace las cuentas de un fichero, una por línea: `op tipo x y`. Es lo que lee la prueba que compara propio/enteros.pacto con los
+// enteros de 128 bits de Rust.
+
+use propio.con_tipos
+use propio.enteros
+
+fn dice(r: ref Result[enteros.Entero, Text]) -> Text effects { alloc } {
+    match r { Ok(x) => enteros.escribe(ref x), Err(t) => f"fuera {t}" }
+}
+
+fn hace(linea: ref Text) -> Text effects { alloc } {
+    let partes = linea.split(" ");
+    if partes[0] == "lee" {
+        return match enteros.lee(ref partes[2], enteros.cualquiera()) { Some(r) => dice(ref r), None => "no" };
+    }
+    let Some(t) = partes[1].parse_int() else { return "?"; };
+    let tipo: U32 = t;
+    let Some(Ok(x)) = enteros.lee(ref partes[2], enteros.cualquiera()) else { return "?"; };
+    if partes[0] == "~" {
+        let da = enteros.al_reves(ref x, tipo);
+        return enteros.escribe(ref da);
+    }
+    if partes[0] == "rango" { return enteros.rango(tipo); }
+    let Some(Ok(y)) = enteros.lee(ref partes[3], enteros.cualquiera()) else { return "?"; };
+    if partes[0] == "<" { return f"{enteros.menor(ref x, ref y)} {enteros.igual(ref x, ref y)}"; }
+    let signos = con_tipos.cuentas();
+    for k in 0..signos.len() {
+        if signos[k] != partes[0] { continue; }
+        if k > 10 and not enteros.se_desplaza(ref y, tipo) { return "de más"; }
+        let da = enteros.cuenta(k, ref x, ref y, tipo);
+        return dice(ref da);
+    }
+    "?"
+}
+
+fn main(args: List[Text], out: Key[Console], disco: Key[FsRead]) effects { alloc, console.print, fs.read } {
+    match disco.read_text(args[0]) {
+        Ok(t) => { for l in t.split("\n") { out.print(hace(ref l)); } },
+        Err(_) => out.print("no puedo leerlo"),
+    }
+}
