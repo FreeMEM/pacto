@@ -18,6 +18,10 @@ fn text_t() -> T {
     Some(ty("Text"))
 }
 
+fn unit_t() -> T {
+    Some(ty("()"))
+}
+
 /// Métodos de los valores: (tipos de receptor o None si vale cualquiera, aridad, muta el receptor).
 fn metodo_valor(n: &str) -> Option<(Option<&'static [&'static str]>, usize, bool)> {
     const LT: &[&str] = &["List", "Text"];
@@ -181,6 +185,10 @@ impl<'a> Comprobador<'a> {
                     }
                     return b;
                 }
+                if let Some(x) = self.base_of(&t) && !es_numero(&x.name) {
+                    self.err("E0707", "tipos_incompatibles", format!("'-' necesita un número y llega {x}"), expr.pos);
+                    return None;
+                }
                 // Sin signo, el menos solo valdría para el cero: el tipo del resultado es el de lo que se niega.
                 if let Some(x) = self.base_of(&t) && x.name.starts_with('U') && es_entero(&x.name) {
                     let ancho = &x.name[1..];
@@ -254,6 +262,9 @@ impl<'a> Comprobador<'a> {
                         let pos = b.cola.as_ref().map_or(b.pos, |c| c.pos);
                         self.check_rama(&t1, &t2, pos);
                     }
+                if els.is_none() {
+                    return self.sin_else(e, then, t1, d1);
+                }
                 if abierto(&t1) { fundir(&t1, &t2) } else if t1.is_some() { t1 } else { t2 }
             }
             ExprK::While { cond, cuerpo } => {
@@ -526,6 +537,21 @@ impl<'a> Comprobador<'a> {
         for c in colas {
             self.descarta(c);
         }
+    }
+
+    /// Lo que da un `if` sin `else`: nada, porque si no se cumple no hay de dónde sacarlo. Es un error que su rama dé algo
+    /// y ese valor se use.
+    fn sin_else(&mut self, e: &Expr, then: &Bloque, t: T, sale: bool) -> T {
+        if t.is_none() && !sale {
+            return None;
+        }
+        if t.is_some() && t != unit_t() && !self.descartados.contains(&e.pos) {
+            let pos = then.cola.as_ref().map_or(then.pos, |c| c.pos);
+            self.err_con("E0707", "tipos_incompatibles", format!("un 'if' sin 'else' no da ningún valor, y aquí se usa el de su rama, {}", rep(&t)), pos,
+                         vec![Arreglo::nuevo("poner_else", "añade un else que dé el valor cuando no se cumple la condición")]);
+            return None;
+        }
+        unit_t()
     }
 
     /// Las ramas de un `if` o un `match` cuyo valor se usa dan el mismo tipo (o uno que vale por el otro).

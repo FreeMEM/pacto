@@ -842,6 +842,10 @@ fn unaria(c: mut Comprobador, n: U32) -> U32 effects { alloc } {
         }
         return b;
     }
+    if b != 0 and not es_numero(ref c, tipos.nombre(ref c.t, b)) {
+        mal(mut c, "E0707", f"'-' necesita un número y llega {tipos.escribe(ref c.t, b)}", donde);
+        return 0;
+    }
     // Sin signo, el menos solo valdría para el cero: el tipo del resultado es el de lo que se niega.
     if b != 0 and tipos.es_entero(ref c.t, tipos.nombre(ref c.t, b)) {
         let como = texto(ref c, tipos.nombre(ref c.t, b));
@@ -1065,7 +1069,28 @@ fn si(c: mut Comprobador, n: U32, consume: Bool, vuelve: Bool) -> U32 effects { 
         let donde = ficha(ref c, if cola == 0 { otro } else { cola });
         mira_rama(mut c, t1, t2, donde);
     }
+    if otro == 0 { return sin_else(mut c, n, t1, sale_uno); }
     if tipos.abierto(ref c.t, t1) { tipos.funde(mut c.t, t1, t2) } else if t1 != 0 { t1 } else { t2 }
+}
+
+/// Lo que da un `if` sin `else`: nada, porque si no se cumple no hay de dónde sacarlo. Es un error que su rama dé algo y
+/// ese valor se use.
+fn sin_else(c: mut Comprobador, n: U32, t: U32, se_va: Bool) -> U32 effects { alloc } {
+    if t == 0 and not se_va { return 0; }
+    if t != 0 and t != c.t.b.unidad and not c.se_tira[ficha(ref c, n)] {
+        let uno = hijo(ref c, n, 1);
+        let cola = vale(ref c, uno);
+        let donde = ficha(ref c, if cola == 0 { uno } else { cola });
+        mal_con(
+            mut c,
+            "E0707",
+            f"un 'if' sin 'else' no da ningún valor, y aquí se usa el de su rama, {tipos.escribe(ref c.t, t)}",
+            donde,
+            arregla("poner_else", "añade un else que dé el valor cuando no se cumple la condición"),
+        );
+        return 0;
+    }
+    c.t.b.unidad
 }
 
 /// Las ramas de un `if` o un `match` cuyo valor se usa dan el mismo tipo, o uno que vale por el otro.
