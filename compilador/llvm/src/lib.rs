@@ -134,6 +134,8 @@ declare void @pacto_print_flotante(double, i32)
 declare void @pacto_print_bool(i32)
 declare void @pacto_a_errores(i32)
 declare i32 @pacto_read_line(ptr)
+declare i32 @pacto_restrict_run(i32, ptr, i32, i32, ptr, i64)
+declare i32 @pacto_run(i32, ptr, ptr, ptr, ptr, ptr)
 declare i64 @pacto_now_ms()
 declare i32 @pacto_restrict(i32, ptr, i32, i32, ptr, i64)
 declare i32 @pacto_read_text(i32, ptr, ptr, ptr)
@@ -279,7 +281,7 @@ fn entrada(g: &mut Gen, m: &Mir, fuente: &str, archivo: &str, otros: &[(String, 
         c.i(format!("br i1 {b}, label %{no}, label %{si}"));
         c.etiqueta(&no);
         let co = g.cad_args("R0007");
-        let msg = g.cad_args(&format!("el sistema no concede la llave {kind}"));
+        let msg = g.cad_args(&pacto_comprobar::tipos::no_concedida(kind));
         let fm = g.cad_args("main");
         c.i(format!("call void @pacto_trampa_fija({co}, {msg}, i32 {}, i32 {}, {fm})", linea(&l.pos), l.pos.columna));
         c.i("unreachable");

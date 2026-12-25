@@ -28,6 +28,8 @@ pub struct EnumV {
 pub struct KeyV {
     pub kind: String,
     pub root: PathBuf,
+    /// El único programa que lanza una llave `Run` limitada.
+    pub solo: Option<String>,
 }
 
 #[derive(Debug, Clone)]

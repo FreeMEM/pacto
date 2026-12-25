@@ -16,11 +16,11 @@ use std::process::ExitCode;
 
 pub const USO: &str = "Uso:
   pacto check   programa.pacto [--json]
-  pacto run     programa.pacto [--json] [--root CARPETA] [--deny LLAVE ...] [--limite SEGUNDOS] [[--] OPCIONES DEL PROGRAMA]
+  pacto run     programa.pacto [--json] [--root CARPETA] [--deny LLAVE ...] [--allow Run] [--limite SEGUNDOS] [[--] OPCIONES DEL PROGRAMA]
   pacto resumen programa.pacto
   pacto explica programa.pacto
   pacto modelo  programa.pacto [--comprobaciones]
-  pacto traza   programa.pacto [--root CARPETA] [--deny LLAVE ...] [--stdin] [--limite SEGUNDOS] [--sin-ejecutar]
+  pacto traza   programa.pacto [--root CARPETA] [--deny LLAVE ...] [--allow Run] [--stdin] [--limite SEGUNDOS] [--sin-ejecutar]
   pacto build   programa.pacto [-o SALIDA] [--target x86_64|aarch64|wasm32-wasip1] [--emit-llvm]
   pacto fmt     [--root CARPETA] [--check | --ver] RUTA ...
   pacto enlazar BIBLIOTECA [--cabecera FICHERO.h ...] FUNCIÓN ...
@@ -248,7 +248,7 @@ fn principal() -> ExitCode {
             return ExitCode::from(1);
         }
     };
-    let (mut raiz, mut negar, mut limite) = (".".to_string(), Vec::new(), None);
+    let (mut raiz, mut negar, mut conceder, mut limite) = (".".to_string(), Vec::new(), Vec::new(), None);
     let mut i = 2;
     while i < argv.len() {
         match argv[i].as_str() {
@@ -270,6 +270,10 @@ fn principal() -> ExitCode {
                 negar.extend(argv.get(i + 1).cloned());
                 i += 2;
             }
+            "--allow" => {
+                conceder.extend(argv.get(i + 1).cloned());
+                i += 2;
+            }
             "--" if cmd == "run" => {
                 i += 1;
                 break;
@@ -278,6 +282,10 @@ fn principal() -> ExitCode {
             o if cmd == "run" && o != "--json" => break,
             _ => i += 1,
         }
+    }
+    // Lanzar programas se concede a propósito, y en WASM no se puede.
+    if cfg!(target_family = "wasm") || !conceder.iter().any(|k| k == "Run") {
+        negar.push("Run".into());
     }
     let opciones = argv.get(i..).unwrap_or_default();
     let como_json = argv[..i.min(argv.len())].iter().any(|a| a == "--json");

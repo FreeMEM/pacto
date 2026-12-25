@@ -74,8 +74,9 @@ pub fn rep(t: &T) -> String {
 }
 
 pub const INT_TYPES: [&str; 8] = ["U8", "U16", "U32", "U64", "I8", "I16", "I32", "I64"];
-pub const KEY_KINDS: [&str; 4] = ["Console", "FsRead", "FsWrite", "Clock"];
-pub const KNOWN_EFFECTS: [&str; 8] = ["alloc", "console.print", "console.read", "fs.read", "fs.write", "clock.read", "par", "extern"];
+pub const KEY_KINDS: [&str; 5] = ["Console", "FsRead", "FsWrite", "Clock", "Run"];
+pub const KNOWN_EFFECTS: [&str; 9] =
+    ["alloc", "console.print", "console.read", "fs.read", "fs.write", "clock.read", "process.run", "par", "extern"];
 
 pub fn es_entero(n: &str) -> bool {
     INT_TYPES.contains(&n)
@@ -90,7 +91,7 @@ pub fn es_builtin(n: &str) -> bool {
 }
 
 pub fn es_nombre_reservado(n: &str) -> bool {
-    es_builtin(n) || es_llave_kind(n) || ["IoError", "Some", "None", "Ok", "Err"].contains(&n)
+    es_builtin(n) || es_llave_kind(n) || ["IoError", "RunError", "Some", "None", "Ok", "Err"].contains(&n)
 }
 
 /// Rango de cada tipo entero.
@@ -129,21 +130,40 @@ pub fn metodo_llave(kind: &str, metodo: &str) -> Option<(Option<&'static str>, u
         ("FsRead", "ruta_c") => (Some("fs.read"), 1, res(ty("Text"), ty("IoError"))),
         ("FsWrite", "ruta_c") => (Some("fs.write"), 1, res(ty("Text"), ty("IoError"))),
         ("Clock", "now_ms") => (Some("clock.read"), 0, ty("U64")),
+        // Lanza un programa, espera a que acabe y da lo que ha escrito. Otro código que no sea 0 es un error.
+        ("Run", "run") => (Some("process.run"), 2, res(ty("Text"), ty("RunError"))),
+        ("Run", "restrict") => (None, 1, ty_args("Key", vec![Some(ty("Run"))])),
         _ => return None,
     })
 }
 
-/// Enumeraciones del preludio: IoError.
 /// Las variantes de una enumeración: nombre y campos (nombre y tipo).
 pub type Variantes = Vec<(String, Vec<(String, T)>)>;
 
+/// Por qué no arranca un programa al que el sistema no le da una llave. `Run` hay que concederla: lo que se lanza no está
+/// limitado a la carpeta de las llaves de disco.
+pub fn no_concedida(kind: &str) -> String {
+    let como = if kind == "Run" { ": lo que se lanza tiene todos tus permisos, así que se pide con --allow Run" } else { "" };
+    format!("el sistema no concede la llave {kind}{como}")
+}
+
+/// Las enumeraciones del preludio: IoError y RunError.
 pub fn preludio() -> Vec<(String, Variantes)> {
+    let texto = |n: &str| (n.to_string(), Some(ty("Text")));
     vec![(
         "IoError".into(),
         vec![
             ("NotFound".into(), vec![]),
             ("Denied".into(), vec![]),
-            ("Invalid".into(), vec![("reason".into(), Some(ty("Text")))]),
+            ("Invalid".into(), vec![texto("reason")]),
+        ],
+    ), (
+        "RunError".into(),
+        vec![
+            ("NotFound".into(), vec![]),
+            ("Denied".into(), vec![]),
+            ("Invalid".into(), vec![texto("reason")]),
+            ("Failed".into(), vec![("code".into(), Some(ty("U8"))), texto("out"), texto("err")]),
         ],
     )]
 }

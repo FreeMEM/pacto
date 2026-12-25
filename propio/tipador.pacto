@@ -218,7 +218,7 @@ fn concreto(t: mut Tipador, k: U32, de: U32) -> U32 effects { alloc } {
 }
 
 fn es_enumeracion(t: ref Tipador, nombre: U32) -> Bool {
-    nombre == t.c.t.s.ioerror or base.es_forma(ref t.c, nombre, Forma.Enumeracion)
+    tipos.es_error(ref t.c.t, nombre) or base.es_forma(ref t.c, nombre, Forma.Enumeracion)
 }
 
 /// La variante de un tipo ya concreto que se llama así.
@@ -239,7 +239,7 @@ fn variante(t: mut Tipador, k: U32, nombre: ref Text) -> Suya effects { alloc } 
     Suya { cual: 0, tipos: nada }
 }
 
-/// Los nombres de las variantes de una enumeración del programa o de `IoError`; ninguno, si no lo es.
+/// Los nombres de las variantes de una enumeración del programa o del sistema; ninguno, si no lo es.
 pub fn variantes(t: ref Tipador, k: U32) -> List[U32] effects { alloc } {
     let mut da: List[U32] = [];
     let Some(e) = base.enumerado(ref t.c, tipos.nombre(ref t.c.t, k)) else { return da; };
@@ -1014,6 +1014,12 @@ fn de_llave(t: mut Tipador, n: U32, r: U32, br: U32, m: ref Text, como: U32) -> 
             todos.push(if base_de(mut t, el) == u8 { x } else { lleva(mut t, x, bytes, donde) });
             continue;
         }
+        if m == "run" and k == 1 {
+            let lista = t.c.t.s.lista;
+            let textos = base.uno(mut t.c, lista, texto);
+            todos.push(expresion(mut t, xs[k], textos, false));
+            continue;
+        }
         let x = expresion(mut t, xs[k], 0, false);
         let suya = t.nodos[x].ficha;
         let tal_cual = m == "print" or m == "print_error" or base_de(mut t, de_tipo(ref t, x)) == texto;
@@ -1490,9 +1496,10 @@ pub fn lo_que_lleva(t: mut Tipador, k: U32) -> List[U32] effects { alloc } {
 fn copias(t: mut Tipador) effects { alloc } {
     let mut vistos: List[Bool] = [];
     let mut faltan: List[U32] = [];
-    let ioerror = t.c.t.s.ioerror;
-    let suyo = tipos.solo(mut t.c.t, ioerror);
-    t.enums.push(suyo);
+    for e in [t.c.t.s.ioerror, t.c.t.s.runerror] {
+        let suyo = tipos.solo(mut t.c.t, e);
+        t.enums.push(suyo);
+    }
     for n in t.c.cosas.copy() {
         let que = forma(ref t.c, n);
         if que != Forma.Registro and que != Forma.Enumeracion or not base.params_de(ref t.c, n).is_empty() { continue; }

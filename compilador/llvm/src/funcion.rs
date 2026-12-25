@@ -561,8 +561,9 @@ impl F<'_, '_> {
     }
 
     /// Construye en memoria un `Result[T, IoError]` a partir del código de pacto-rt (0 Ok, 1 NotFound, 2 Denied,
-    /// 3 Invalid con su mensaje en `err`) y lo carga.
-    fn resultado_io(&mut self, dest: &TN, codigo: &str, ok: Option<(&str, &str)>, err: &str) -> String {
+    /// 3 Invalid con su mensaje en `err`) y lo carga. Con `acaba`, un `Result[Text, RunError]`: 4 es Failed, con el código
+    /// ahí, lo que escribió en `ok` y lo que dijo en `err`.
+    fn resultado_io(&mut self, dest: &TN, codigo: &str, ok: Option<(&str, &str)>, err: &str, acaba: Option<&str>) -> String {
         let et = self.g.ty(dest);
         let p = self.c.alloca(&et);
         self.c.i(format!("store {et} zeroinitializer, ptr {p}"));
@@ -579,7 +580,7 @@ impl F<'_, '_> {
         self.c.i(format!("br label %{fin}"));
         self.c.etiqueta(&mal);
         self.c.i(format!("store i32 1, ptr {p}"));
-        let io = TN::Enum("IoError".into());
+        let io = TN::Enum(if acaba.is_some() { "RunError" } else { "IoError" }.into());
         let ep = self.g.carga(&mut self.c, dest, &p, 1, 0);
         let vs = self.g.variantes(&io);
         let idx = |n: &str| vs.iter().position(|(v, _)| v == n).expect("variante de IoError");
@@ -605,6 +606,21 @@ impl F<'_, '_> {
         self.c.i(format!("store %vec {m}, ptr {mp}"));
         self.c.i(format!("br label %{no}"));
         self.c.etiqueta(&no);
+        if let (Some(n), Some((_, o))) = (acaba, ok) {
+            let mal = idx("Failed");
+            let es_mal = self.c.op("icmp eq", "i32", codigo, "4");
+            let (si, no) = (self.c.l(), self.c.l());
+            self.c.i(format!("br i1 {es_mal}, label %{si}, label %{no}"));
+            self.c.etiqueta(&si);
+            self.c.i(format!("store i32 {mal}, ptr {ep}"));
+            for (k, (ty, v)) in [("i8", n), ("%vec", o), ("%vec", err)].into_iter().enumerate() {
+                let d = self.g.carga(&mut self.c, &io, &ep, mal, k);
+                let x = self.c.load(ty, v);
+                self.c.i(format!("store {ty} {x}, ptr {d}"));
+            }
+            self.c.i(format!("br label %{no}"));
+            self.c.etiqueta(&no);
+        }
         self.c.i(format!("br label %{fin}"));
         self.c.etiqueta(&fin);
         self.c.load(&et, &p)
@@ -866,7 +882,8 @@ impl F<'_, '_> {
                 let pr = self.ptr_op(&ops[1]);
                 let pa = self.pos_args(pos);
                 let r = self.c.t();
-                self.c.i(format!("{r} = call i32 @pacto_restrict(i32 {fd}, ptr {pr}, {pa})"));
+                let f = if matches!(&recv_t, TN::Key(k) if k == "Run") { "pacto_restrict_run" } else { "pacto_restrict" };
+                self.c.i(format!("{r} = call i32 @{f}(i32 {fd}, ptr {pr}, {pa})"));
                 r
             }
             "llave.read_text" | "llave.read_bytes" | "llave.list" => {
@@ -882,7 +899,18 @@ impl F<'_, '_> {
                 };
                 let r = self.c.t();
                 self.c.i(format!("{r} = call i32 @{f}(i32 {fd}, ptr {pr}, ptr {o}, ptr {e})"));
-                self.resultado_io(dest, &r, Some(("%vec", &o)), &e)
+                self.resultado_io(dest, &r, Some(("%vec", &o)), &e, None)
+            }
+            "llave.run" => {
+                let k = self.op(&ops[0]);
+                let (pr, pa) = (self.ptr_op(&ops[1]), self.ptr_op(&ops[2]));
+                let (o, e, n) = (self.c.alloca("%vec"), self.c.alloca("%vec"), self.c.alloca("i8"));
+                self.c.i(format!("store %vec zeroinitializer, ptr {o}"));
+                self.c.i(format!("store %vec zeroinitializer, ptr {e}"));
+                self.c.i(format!("store i8 0, ptr {n}"));
+                let r = self.c.t();
+                self.c.i(format!("{r} = call i32 @pacto_run(i32 {k}, ptr {pr}, ptr {pa}, ptr {o}, ptr {e}, ptr {n})"));
+                self.resultado_io(dest, &r, Some(("%vec", &o)), &e, Some(&n))
             }
             "llave.ruta_c" => {
                 let fd = self.op(&ops[0]);
@@ -892,7 +920,7 @@ impl F<'_, '_> {
                 self.c.i(format!("store %vec zeroinitializer, ptr {e}"));
                 let r = self.c.t();
                 self.c.i(format!("{r} = call i32 @pacto_ruta_c(i32 {fd}, ptr {pr}, ptr {o}, ptr {e})"));
-                self.resultado_io(dest, &r, Some(("%vec", &o)), &e)
+                self.resultado_io(dest, &r, Some(("%vec", &o)), &e, None)
             }
             // Un texto y una lista de bytes son lo mismo en memoria: puntero, largo y capacidad.
             "llave.write_text" | "llave.write_bytes" => {
@@ -902,7 +930,7 @@ impl F<'_, '_> {
                 self.c.i(format!("store %vec zeroinitializer, ptr {e}"));
                 let r = self.c.t();
                 self.c.i(format!("{r} = call i32 @pacto_write_text(i32 {fd}, ptr {pr}, ptr {pc}, ptr {e})"));
-                self.resultado_io(dest, &r, None, &e)
+                self.resultado_io(dest, &r, None, &e, None)
             }
             _ => panic!("operación desconocida {n}"),
         }

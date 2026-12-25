@@ -1,0 +1,39 @@
+module lanza
+
+// Lanzar otros programas: lo que escriben, cómo acaban y las llaves limitadas a uno.
+
+fn cuenta(out: ref Key[Console], r: Result[Text, RunError]) effects { alloc, console.print } {
+    match r {
+        Ok(t) => out.print(f"bien: {t.trim()}"),
+        Err(e) => match e {
+            RunError.NotFound => out.print("no está"),
+            RunError.Denied => out.print("la llave no llega"),
+            RunError.Invalid(reason) => out.print(f"no vale: {reason}"),
+            RunError.Failed(code, o, e) => out.print(f"mal, {code}: [{o.trim()}] [{e.trim()}]"),
+        },
+    }
+}
+
+fn saluda(sh: Key[Run]) -> Result[Text, RunError] effects { alloc, process.run } {
+    let t = sh.run("sh", ["-c", "printf '%s|' \"$@\"", "sh", "uno", "dos tres", "ñ $HOME"])?;
+    Ok(t + "fin")
+}
+
+fn main(out: Key[Console], programas: Key[Run]) -> Result[(), RunError] effects { alloc, console.print, process.run } {
+    cuenta(ref out, programas.run("echo", ["hola"]));
+    cuenta(ref out, programas.run("true", []));
+    cuenta(ref out, programas.run("no-hay-tal-programa", []));
+    cuenta(ref out, programas.run("", []));
+    cuenta(ref out, programas.run("sh", ["-c", "echo a; echo b >&2; exit 7"]));
+    cuenta(ref out, programas.run("sh", ["-c", "kill -9 $$"]));
+    cuenta(ref out, programas.run("sh", ["-c", "printf '\\377'"]));
+    cuenta(ref out, programas.run("cat", []));
+    let sh = programas.restrict("sh");
+    cuenta(ref out, sh.run("echo", ["no"]));
+    let otra = sh.restrict("sh");
+    cuenta(ref out, otra.run("sh", ["-c", "echo sí"]));
+    out.print(saluda(sh)?);
+    let mal = programas.run("false", [])?;
+    out.print(mal);
+    Ok(())
+}
