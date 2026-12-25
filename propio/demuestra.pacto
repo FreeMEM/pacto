@@ -457,7 +457,17 @@ fn poda(e: mut Estado, vivas_en: ref List[U64], desde: U64, ancho: U64, s: mut M
 fn poda_lado(e: ref Estado, l: ref Lado, bits: ref List[U64], s: mut Marcas) -> Lado effects { alloc } {
     if l.nunca { return imposible(); }
     let todos = hechos.junta(ref l.hechos, ref e.hechos);
-    let todas = suma_cotas(ref l.cotas, ref e.cotas);
+    let mut todas = suma_cotas(ref l.cotas, ref e.cotas);
+    // Las cotas de una copia que muere pasan a lo vivo que vale lo mismo: en `i >= 0 and i < 9` se compara una de `i`.
+    for h in todos {
+        let x = hechos.de(h);
+        let y = hechos.a(h);
+        if (x | y) & 1 == 1 or hechos.esta(ref bits, x >> 1) or not hechos.esta(ref bits, y >> 1) { continue; }
+        if not hechos.dice(ref todos, x, y) or not hechos.dice(ref todos, y, x) { continue; }
+        let Some(suyas) = busca(ref todas, x >> 1) else { continue; };
+        let juntas = match busca(ref todas, y >> 1) { Some(c) => cotas.cruza(ref c, ref suyas), None => suyas };
+        pon(mut todas, y >> 1, juntas);
+    }
     Lado { nunca: false, hechos: hechos.cierra(ref todos, ref bits, mut s), cotas: solo_vivas(ref todas, ref bits) }
 }
 
