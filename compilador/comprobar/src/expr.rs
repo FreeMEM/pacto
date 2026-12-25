@@ -93,7 +93,8 @@ impl<'a> Comprobador<'a> {
 
     fn expr_k(&mut self, e: &Expr, consume: bool, returning: bool) -> T {
         match &e.k {
-            ExprK::Int(_) => Some(intlit()),
+            // El que no cabe en I64 ya dice su tipo.
+            ExprK::Int(n) => Some(if *n > i64::MAX as i128 { ty("U64") } else { intlit() }),
             ExprK::Float(_) => Some(floatlit()),
             ExprK::Str(_) => text_t(),
             ExprK::Bool(_) => bool_t(),
@@ -163,6 +164,7 @@ impl<'a> Comprobador<'a> {
                 self.ctx().en_unsafe = antes;
                 t
             }
+            ExprK::Unary { op: "-", expr } if es_el_menor(expr) => Some(intlit()),
             ExprK::Unary { op, expr } => {
                 let t = self.expr(expr, false, false);
                 if self.pide_param(&t, &format!("'{op}'"), expr.pos) {
@@ -973,4 +975,9 @@ impl<'a> Comprobador<'a> {
         }
         ret_metodo(nombre, &bt, &ats)
     }
+}
+
+/// ¿Es 9223372036854775808? Con un menos delante es el menor `I64`, y sin él ya no cabe.
+pub(crate) fn es_el_menor(e: &Expr) -> bool {
+    matches!(e.k, ExprK::Int(n) if n == 1 << 63)
 }

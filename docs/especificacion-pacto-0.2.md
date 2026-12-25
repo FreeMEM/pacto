@@ -43,7 +43,7 @@ El código fuente es UTF-8. Las palabras clave están en inglés; los nombres, l
 - **Regiones.** Un apóstrofo y un nombre: `'a`, `'datos`. Solo van en la firma de una función.
 
 - **Nombres.** Valores y funciones en `snake_case`; tipos y variantes en `PascalCase`. `pacto fmt` escribe un programa de su única forma (véase "Formato").
-- **Enteros.** `42`, `1_000_000`, `0xFF`. Un literal no tiene tipo fijo hasta que se usa.
+- **Enteros.** `42`, `1_000_000`, `0xFF`. Un literal no tiene tipo fijo hasta que se usa. Si nada lo dice, `I64`, o `U64` si no cabe; uno mayor que el mayor `U64` es un error de sintaxis (E0001). Al compararlo con algo de un tipo en el que no cabe, conserva el suyo: `x < 300` vale con `x: U8`.
 - **Texto.** Entre comillas dobles, con `\n`, `\r`, `\t`, `\0`, `\"` y `\\`. Otra letra tras la barra es E0001.
 - **Valores en un texto.** Con una `f` delante, lo que va entre llaves es una expresión: `f"hola {nombre}, {n + 1} veces"` vale lo mismo que `"hola " + nombre + ", " + (n + 1).to_text() + " veces"`, y también usa `alloc`. Un texto se lee, no se entrega. Una llave de verdad se escribe doble, `{{` y `}}`. Sin la `f`, las llaves de un texto son llaves.
 - **Comentarios.** `//` hasta el final de la línea.

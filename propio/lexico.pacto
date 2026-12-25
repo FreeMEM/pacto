@@ -276,15 +276,15 @@ fn cifras(b: ref List[U8], desde: U64, rayas: Bool) -> U64 {
     i
 }
 
-/// Si un entero, sin sus '_', cabe en 127 bits: es lo que cabe en el compilador.
+/// Si un entero, sin sus '_', no pasa del mayor `U64`.
 fn cabe(cifras: ref Text, hexadecimal: Bool) -> Bool effects { alloc } {
     let b = cifras.bytes();
     let mut i: U64 = 0;
     while i < b.len() and b[i] == 48 { i += 1; }
     let largo = b.len() - i;
-    if hexadecimal { return b.len() > 0 and (largo < 32 or (largo == 32 and b[i] < 56)); }
-    if largo != 39 { return largo < 39; }
-    trozo_de(ref b, i, b.len()) <= "170141183460469231731687303715884105727"
+    if hexadecimal { return b.len() > 0 and largo <= 16; }
+    if largo != 20 { return largo < 20; }
+    trozo_de(ref b, i, b.len()) <= "18446744073709551615"
 }
 
 fn no_cabe(l: ref Lector, cifras: ref Text) -> Fallo effects { alloc } {

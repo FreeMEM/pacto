@@ -498,6 +498,19 @@ fn poda(e: &mut Estado, vivos: &HashSet<LocalId>) {
                 let c = lado.cotas.entry(*x).or_insert(*iv);
                 *c = (c.0.max(iv.0), c.1.min(iv.1));
             }
+            // Las cotas de una copia que muere pasan a lo vivo que vale lo mismo: en `i >= 0 and i < 9` se compara una de `i`.
+            let dice = |a, b| {
+                lado.hechos.contains(&Hecho { a, b, estricto: false }) && !lado.hechos.contains(&Hecho { a, b, estricto: true })
+            };
+            let pasan: Vec<(LocalId, Iv)> = lado.hechos.iter().filter_map(|h| match (h.a, h.b) {
+                (Termino::Local(x), Termino::Local(y)) if !vivos.contains(&x) && vivos.contains(&y) && dice(h.a, h.b) && dice(h.b, h.a) =>
+                    lado.cotas.get(&x).map(|iv| (y, *iv)),
+                _ => None,
+            }).collect();
+            for (y, iv) in pasan {
+                let c = lado.cotas.entry(y).or_insert(iv);
+                *c = (c.0.max(iv.0), c.1.min(iv.1));
+            }
         }
     }
     let vivo = |t: &Termino| match t {

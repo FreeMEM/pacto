@@ -7,6 +7,7 @@ module propio.expresiones level 1
 
 use propio.analizador
 use propio.analizador.{Forma}
+use propio.callado
 use propio.casos
 use propio.en_paralelo
 use propio.escrito
@@ -621,7 +622,12 @@ pub fn expresion(c: mut Comprobador, n: U32, consume: Bool, vuelve: Bool) -> U32
 fn da(c: mut Comprobador, n: U32, consume: Bool, vuelve: Bool) -> U32 effects { alloc } {
     let f = ficha(ref c, n);
     match forma(ref c, n) {
-        Forma.Entero => c.t.b.entero,
+        // El que no cabe en I64 ya dice su tipo.
+        Forma.Entero => if analizador.es_grande(ref c.l.fichas[ficha(ref c, n)].texto) {
+            c.t.b.u64
+        } else {
+            c.t.b.entero
+        },
         Forma.Decimal => c.t.b.decimal,
         Forma.Texto => c.t.b.texto,
         Forma.Logico => c.t.b.logico,
@@ -820,6 +826,7 @@ fn unaria(c: mut Comprobador, n: U32) -> U32 effects { alloc } {
     let f = ficha(ref c, n);
     let op = c.l.fichas[f].texto.copy();
     let x = hijo(ref c, n, 0);
+    if op == "-" and callado.es_el_menor(ref c, x) { return c.t.b.entero; }
     let donde = ficha(ref c, x);
     let t = mira(mut c, x);
     if pide_param(mut c, t, f"'{op}'", donde) { return 0; }

@@ -65,7 +65,7 @@ fn f(o: mut Option[Text]) -> Text effects { alloc } { match o.take() { Some(t) =
 fn f(n: U64) -> U64 { let mut k = n; while true { k += 1; if k > 10 { return k; } } k }
 fn f(l: ref List[U64], n: U64) -> U64 requires n < l.len() ensures result == l[old(n)] { l[n] }
 fn f['a](x: ref['a] List[U64]) -> ref['a] U64 { ref x[0] }⏎fn g(l: ref List[U64]) -> U64 { l[f(ref l)] + f(ref l) }
-fn f(x: U64, y: I64) -> Bool { x < 18446744073709551616 and y > -9223372036854775809 }⏎fn g(x: U64, y: I64) -> Bool { x > y and x > -1 }
+fn f(x: U64, y: I64) -> Bool { x < 18446744073709551615 and y > -9223372036854775808 }⏎fn g(x: U64, y: I64) -> Bool { x > y and x > -1 }
 fn f['a](x: ref['a] List[Option[Text]]) -> ref['a] Option[Text] { ref x[0] }⏎fn g(l: List[Option[Text]]) -> U64 { match f(ref l) { Some(t) => t.len(), None => 0 } }
 fn f['a](x: ref['a] List[Option[Text]]) -> ref['a] Option[Text] { ref x[0] }⏎fn g(l: List[Option[Text]]) -> Text effects { alloc } { let Some(t) = f(ref l) else { return "no"; }; t.copy() }
 fn f(t: Text) -> Text effects { alloc } { return { t }; }⏎fn g(t: Text) -> Text effects { alloc } { { t } }
@@ -73,3 +73,4 @@ fn f(t: Text) -> Text effects { alloc } { return if t == "a" { t } else { "b" };
 fn f(n: U64) -> U64 effects { alloc } { let mut s: U64 = 0; for i in 0..n { let t = i.to_text(); if i == 3 { continue; } if i == 5 { continue; } if t == "9" { break; } if t == "10" { break; } s += t.len(); } s }
 fn f(l: mut List[U64], m: ref List[U64]) effects { alloc, par } { par for i in 0..l.len() with mut l { let mut k: U64 = 0; while k < 5 { let _a: U8 = 1; let b = k + 1; k = b; } for j in 0..k { let _c: U8 = 2; let d = j; k += d; } for x in m { let _e: U8 = 3; let g = x; k += g; } l[i] = k; } }
 type P { a: Text, n: U64 }⏎fn f(l: mut List[U64], p: ref P) effects { alloc, par } { par for i in 0..l.len() with mut l { let P { a: _a, n } = p.copy(); let o = Some(n); if let_no(n) { let _z: U8 = 1; let y = n; l[i] = y; } else { let _w: U8 = 1; let v = i; l[i] = v; } match o { Some(q) => { let _u: U8 = 1; let r = q; l[i] += r; }, None => {}, } } }⏎fn let_no(n: U64) -> Bool { n > 1 }
+fn f(a: U8, b: U64, c: I8) -> Bool { a < 300 or 300 > a or a == -1 or b > -1 or c < 128 or c < -128 or -129 < c or a < 255 or a > -0 }⏎fn g() -> U64 { let x = 18446744073709551615; let y = [0xffffffffffffffff, 1]; x - y[0] + 9223372036854775808 }⏎fn h() -> Bool { 3 < 4 and -1 < 18446744073709551615 and -9223372036854775808 < 3 }⏎fn i() -> I64 { let x = -9223372036854775808; x }⏎fn main() {}
