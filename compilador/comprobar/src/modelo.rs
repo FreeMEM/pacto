@@ -184,7 +184,7 @@ fn fn_model(f: &Funcion, fns: &Orden<String, &Funcion>) -> Map<String, Value> {
             ExprK::Method { recv, nombre, .. } => {
                 if let ExprK::Var(r) = &recv.k
                     && let Some(k) = keys.get(r)
-                        && nombre != "restrict" {
+                        && nombre != "restrict" && nombre != EN_TEXTO {
                             let eff = metodo_llave(k, nombre).and_then(|m| m.0);
                             uses.insert((r.clone(), nombre.clone()),
                                         json!({"variable": r, "llave": k, "metodo": nombre, "efecto": eff, "linea": e.pos.linea}));

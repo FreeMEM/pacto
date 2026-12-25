@@ -1,6 +1,6 @@
 module propio.orden level 1
 
-// La orden `pacto` en Pacto: `check`, `resumen` y `build`, que dicen y hacen lo mismo que las de Rust (compilador/pacto/src/main.rs y
+// La orden `pacto` en Pacto: `check`, `resumen`, `explica`, `modelo` y `build`, que dicen y hacen lo mismo que las de Rust (compilador/pacto/src/main.rs y
 // construir.rs). Lo que se compila le llega a clang por la entrada, así que no quedan ficheros por medio.
 //
 // La lanza `pacto` (compilador/pacto/src/propio.rs) con las llaves de toda la máquina (`--root /`), para que valga cualquier
@@ -17,7 +17,9 @@ use propio.genera
 use propio.informe
 use propio.informe.{Informe}
 use propio.lexico
+use propio.modelo
 use propio.modulos
+use propio.modulos.{Programa}
 use propio.resumen
 use propio.tipador
 
@@ -37,7 +39,7 @@ type Escrito {
 }
 
 fn uso() -> Text {
-    "Uso:\n  pacto check programa.pacto [--json]\n  pacto resumen programa.pacto\n  pacto build programa.pacto [-o SALIDA] [--target x86_64|aarch64|wasm32-wasip1] [--emit-llvm]"
+    "Uso:\n  pacto check programa.pacto [--json]\n  pacto resumen programa.pacto\n  pacto explica programa.pacto\n  pacto modelo programa.pacto [--comprobaciones]\n  pacto build programa.pacto [-o SALIDA] [--target x86_64|aarch64|wasm32-wasip1] [--emit-llvm]"
 }
 
 /// Lo que dice una variable de entorno, si está.
@@ -100,13 +102,70 @@ fn check(
     };
     let bien = i.errores.is_empty();
     if args.contains("--json") {
-        for l in informe.en_json(ref i) { out.print(l); }
+        out.print(informe.en_json(ref i));
         return if bien { 0 } else { 1 };
     }
     dice_en(ref out, ref i);
     if not bien { return 1; }
     let n = i.avisos.len();
     out.print_error(if n > 0 { f"{ruta}: correcto ({n} aviso(s))" } else { f"{ruta}: correcto" });
+    0
+}
+
+/// Un programa leído, con sus módulos, y lo que hay que decir de él.
+type Abierto {
+    p: Programa,
+    i: Informe,
+}
+
+/// Lee un programa. Si no se puede o está mal escrito, lo dice y no da nada.
+fn abre(
+    ruta: ref Text,
+    en: ref Text,
+    out: ref Key[Console],
+    leer: ref Key[FsRead],
+) -> Option[Abierto] effects { alloc, console.print, fs.read } {
+    let Some(fuente) = modulos.lee(ref en, ref ruta, ref leer) else {
+        out.print_error(f"no puedo leer {ruta}");
+        return None;
+    };
+    let p = modulos.carga(ref ruta, ref fuente, ref en, ref leer);
+    let mut i = Informe { rutas: p.rutas.copy(), fuentes: p.fuentes.copy(), errores: [], avisos: [] };
+    for e in p.errores { i.errores.push(informe.de_mal(ref e)); }
+    if not i.errores.is_empty() {
+        dice_en(ref out, ref i);
+        return None;
+    }
+    Some(Abierto { p: p, i: i })
+}
+
+/// `explica` y `modelo`.
+fn cuenta(
+    args: ref List[Text],
+    en: ref Text,
+    out: ref Key[Console],
+    leer: ref Key[FsRead],
+) -> U8 effects { alloc, console.print, fs.read } {
+    if args.len() < 2 {
+        out.print_error(uso());
+        return 2;
+    }
+    let Some(a) = abre(ref args[1], ref en, ref out, ref leer) else { return 1; };
+    let Abierto { p, i } = a;
+    let mut suyos: List[Text] = [];
+    for m in p.modulos { suyos.push(m.nombre.copy()); }
+    let nivel = modulos.nivel(ref p);
+    let con_doc = p.con_doc.copy();
+    let docs = p.docs.copy();
+    let mut c = comprobador.comprueba(p);
+    let m = modelo.de(mut c, ref i, ref suyos, nivel, ref con_doc, ref docs);
+    if args[0] == "explica" {
+        for l in modelo.en_frases(ref m) { out.print(l); }
+        return 0;
+    }
+    // Las comprobaciones salen de compilarlo, y con errores no se compila.
+    let con = if args.contains("--comprobaciones") and c.errores.is_empty() { modelo.comprobaciones(c) } else { None };
+    out.print(modelo.en_json(ref m, ref con));
     0
 }
 
@@ -120,18 +179,8 @@ fn resume(
         out.print_error(uso());
         return 2;
     }
-    let ruta = ref args[1];
-    let Some(fuente) = modulos.lee(ref en, ref ruta, ref leer) else {
-        out.print_error(f"no puedo leer {ruta}");
-        return 1;
-    };
-    let p = modulos.carga(ref ruta, ref fuente, ref en, ref leer);
-    let mut i = Informe { rutas: p.rutas.copy(), fuentes: p.fuentes.copy(), errores: [], avisos: [] };
-    for e in p.errores { i.errores.push(informe.de_mal(ref e)); }
-    if not i.errores.is_empty() {
-        dice_en(ref out, ref i);
-        return 1;
-    }
+    let Some(a) = abre(ref args[1], ref en, ref out, ref leer) else { return 1; };
+    let Abierto { p, i } = a;
     let mut suyos: List[Text] = [];
     for m in p.modulos { suyos.push(m.nombre.copy()); }
     let nivel = modulos.nivel(ref p);
@@ -188,19 +237,11 @@ fn escribe(
     lanza: ref Key[Run],
 ) -> Result[Escrito, U8] effects { alloc, console.print, fs.read, process.run } {
     let ruta = ref q.programa;
-    let Some(fuente) = modulos.lee(ref q.en, ref ruta, ref leer) else {
-        out.print_error(f"no puedo leer {ruta}");
-        return Err(1);
-    };
-    let p = modulos.carga(ref ruta, ref fuente, ref q.en, ref leer);
-    let rutas = p.rutas.copy();
-    let fuentes = p.fuentes.copy();
-    let mut i = Informe { rutas: rutas.copy(), fuentes: fuentes.copy(), errores: [], avisos: [] };
-    for e in p.errores { i.errores.push(informe.de_mal(ref e)); }
-    if not i.errores.is_empty() {
-        dice_en(ref out, ref i);
-        return Err(1);
-    }
+    let Some(a) = abre(ref ruta, ref q.en, ref out, ref leer) else { return Err(1); };
+    let Abierto { p, i } = a;
+    let mut i = i;
+    let rutas = i.rutas.copy();
+    let fuentes = i.fuentes.copy();
     let raiz = modulos.raiz_de(ref ruta, ref p.modulos[0].nombre);
     let raiz = modulos.desde(ref q.en, ref raiz);
     let c = comprobador.comprueba(p);
@@ -402,6 +443,8 @@ fn main(
     match cual {
         "check" => check(ref args, ref en, ref out, ref leer),
         "resumen" => resume(ref args, ref en, ref out, ref leer),
+        "explica" => cuenta(ref args, ref en, ref out, ref leer),
+        "modelo" => cuenta(ref args, ref en, ref out, ref leer),
         "build" => build(ref args, ref en, ref out, ref leer, ref escribir, ref programas),
         _ => {
             out.print_error(uso());

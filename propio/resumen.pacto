@@ -72,10 +72,11 @@ pub fn huella(fuente: ref Text) -> Text effects { alloc } {
     sha256.huella(ref b)
 }
 
-fn escrito(c: ref Comprobador, n: U32) -> Text effects { alloc } { c.l.fichas[ficha(ref c, n)].texto.copy() }
+/// Lo que pone en la ficha de un nodo.
+pub fn escrito(c: ref Comprobador, n: U32) -> Text effects { alloc } { c.l.fichas[ficha(ref c, n)].texto.copy() }
 
 /// Un tipo, como está escrito.
-fn tipo(c: ref Comprobador, n: U32) -> Text effects { alloc } {
+pub fn tipo(c: ref Comprobador, n: U32) -> Text effects { alloc } {
     let f = ficha(ref c, n);
     let nombres: U64 = c.l.arbol.nodos[n].dato;
     let mut da = if nombres == 0 { "()" }
@@ -87,14 +88,14 @@ fn tipo(c: ref Comprobador, n: U32) -> Text effects { alloc } {
 }
 
 /// El tipo que devuelve, sin su préstamo.
-fn devuelve(c: ref Comprobador, n: U32) -> Text effects { alloc } {
+pub fn devuelve(c: ref Comprobador, n: U32) -> Text effects { alloc } {
     let da = hijo(ref c, n, 3);
     if da == 0 { return "()"; }
     if forma(ref c, da) == Forma.Prestado { tipo(ref c, hijo(ref c, da, 1)) } else { tipo(ref c, da) }
 }
 
 /// Si es el parámetro de `main` con lo que se escribe detrás del programa.
-fn es_opciones(c: ref Comprobador, p: U32) -> Bool effects { alloc } {
+pub fn es_opciones(c: ref Comprobador, p: U32) -> Bool effects { alloc } {
     let t = hijo(ref c, p, 1);
     c.l.arbol.nodos[p].dato == analizador.modo_propio()
         and escrito(ref c, t) == "List"

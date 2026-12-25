@@ -251,7 +251,7 @@ fn main() -> ExitCode {
 
 fn principal() -> ExitCode {
     let argv: Vec<String> = std::env::args().skip(1).collect();
-    if propio::pedido() && argv.first().is_some_and(|a| a == "check" || a == "build" || a == "resumen") {
+    if propio::pedido() && argv.first().is_some_and(|a| ["check", "build", "resumen", "explica", "modelo"].contains(&a.as_str())) {
         return propio::lanza(&argv);
     }
     if argv.first().is_some_and(|a| a == "build") {
@@ -352,6 +352,7 @@ fn principal() -> ExitCode {
         }
         if cmd == "modelo"
             && argv.iter().any(|a| a == "--comprobaciones")
+            && f.errores.is_empty()
             && let Ok(tipado) = pacto_comprobar::tipado::tipar(prog)
             && let Some(o) = m.as_object_mut()
         {

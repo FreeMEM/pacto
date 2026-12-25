@@ -1,0 +1,725 @@
+module propio.modelo level 1
+
+// Lo que hace un programa, para personas: sus llaves, sus efectos, sus contratos y la explicación de cada función. Lo dan
+// `pacto modelo`, en JSON, y `pacto explica`, en frases. Es compilador/comprobar/src/modelo.rs, y las comprobaciones que quedan,
+// compilador/pacto/src/main.rs: al cambiar uno hay que cambiar el otro.
+
+use propio.analizador
+use propio.analizador.{Forma}
+use propio.baja
+use propio.base
+use propio.base.{Comprobador, cuantos, ficha, forma, hijo}
+use propio.demuestra
+use propio.escrito
+use propio.expresiones
+use propio.informe.{Informe}
+use propio.json
+use propio.json.{Json}
+use propio.lexico
+use propio.mir.{Hace}
+use propio.resumen
+use propio.tipador
+use propio.tipos
+
+/// Un parámetro.
+type Param {
+    nombre: Text,
+    modo: Text,
+    tipo: Text,
+}
+
+/// Una condición de un contrato. Sin frase, es "".
+type Condicion {
+    codigo: Text,
+    frase: Text,
+    con_frase: Bool,
+}
+
+/// `let a = de.restrict(carpeta);`.
+type Limite {
+    de: Text,
+    a: Text,
+    llave: Text,
+    carpeta: Text,
+    linea: U64,
+}
+
+/// Un método de una llave. Si no existe, el efecto es "".
+type Uso {
+    variable: Text,
+    llave: Text,
+    metodo: Text,
+    efecto: Text,
+    linea: U64,
+}
+
+/// Lo que se da a un parámetro. `llave` es "" si no lo es.
+type Dado {
+    parametro: Text,
+    modo: Text,
+    expresion: Text,
+    llave: Text,
+}
+
+type Llamada {
+    a: Text,
+    args: List[Dado],
+    linea: U64,
+}
+
+type Motivo {
+    dice: Text,
+    linea: U64,
+}
+
+type Funcion {
+    nombre: Text,
+    publica: Bool,
+    doc: Text,
+    linea: U64,
+    params: List[Param],
+    devuelve: Text,
+    efectos: List[Text],
+    pide: List[Condicion],
+    asegura: List[Condicion],
+    limites: List[Limite],
+    usos: List[Uso],
+    llamadas: List[Llamada],
+    /// Los parámetros de tipo, y los que son un tamaño, un número, se ordenan o se copian.
+    de_tipo: List[Text],
+    tamanos: List[Text],
+    numeros: List[Text],
+    se_ordenan: List[Text],
+    se_copian: List[Text],
+    inseguros: List[Motivo],
+}
+
+type Tipo {
+    nombre: Text,
+    clase: Text,
+    de_tipo: List[Text],
+}
+
+type Modulo {
+    nombre: Text,
+    ruta: Text,
+    huella: Text,
+}
+
+/// Una comprobación que se hace al ejecutar.
+type Queda {
+    funcion: Text,
+    tipo: Text,
+    linea: U64,
+    columna: U64,
+}
+
+/// Las comprobaciones de un programa: cuántas sobran y cuáles quedan.
+pub type Comprobaciones {
+    quitadas: U64,
+    quedan: List[Queda],
+}
+
+/// Lo que se cuenta de un programa.
+pub type Modelo {
+    nombre: Text,
+    nivel: Text,
+    funciones: List[Funcion],
+    tipos: List[Tipo],
+    llaves: List[Text],
+    opciones: Bool,
+    /// Solo si hay más de uno.
+    modulos: List[Modulo],
+}
+
+/// Las variables que guardan una llave, y cuál.
+type Llaves {
+    variables: List[Text],
+    suyas: List[Text],
+}
+
+/// La llave que guarda una variable, o "". Vale lo último que se dijo de ella.
+fn llave_de(l: ref Llaves, variable: ref Text) -> Text effects { alloc } {
+    let mut k = l.variables.len();
+    while k > 0 {
+        k -= 1;
+        if l.variables[k] == variable { return l.suyas[k].copy(); }
+    }
+    ""
+}
+
+/// Un nodo y todo lo que lleva dentro, en el orden en que está escrito.
+fn recorre(c: ref Comprobador, n: U32, da: mut List[U32]) effects { alloc } {
+    if n == 0 { return; }
+    da.push(n);
+    for k in 0..cuantos(ref c, n) { recorre(ref c, hijo(ref c, n, k), mut da); }
+}
+
+fn linea(c: ref Comprobador, n: U32) -> U64 { c.l.fichas[ficha(ref c, n)].linea }
+
+/// Lo que pone en la ficha que guarda el dato de un nodo.
+fn del_dato(c: ref Comprobador, n: U32) -> Text effects { alloc } { c.l.fichas[c.l.arbol.nodos[n].dato].texto.copy() }
+
+fn modo(c: ref Comprobador, n: U32) -> Text {
+    let suyo = c.l.arbol.nodos[n].dato;
+    if suyo == analizador.modo_ref() { "ref" } else if suyo == analizador.modo_mut() { "mut" } else { "own" }
+}
+
+/// La función que se llama así, o 0. Si hay dos, la última.
+fn funcion_de(c: ref Comprobador, suyas: ref List[U32], nombre: ref Text) -> U32 {
+    let mut da: U32 = 0;
+    for n in suyas { if c.l.fichas[ficha(ref c, hijo(ref c, n, 0))].texto == nombre { da = n; } }
+    da
+}
+
+/// Un método que se llama en una variable: el nodo de la variable, o 0.
+fn de_una_variable(c: ref Comprobador, n: U32) -> U32 {
+    if n == 0 or forma(ref c, n) != Forma.Metodo { return 0; }
+    let suya = hijo(ref c, n, 0);
+    if forma(ref c, suya) == Forma.Variable { suya } else { 0 }
+}
+
+/// Lo que se da en una llamada a `otra`.
+fn dados(c: ref Comprobador, n: U32, otra: U32, llaves: ref Llaves) -> List[Dado] effects { alloc } {
+    let mut da: List[Dado] = [];
+    let params = hijo(ref c, otra, 2);
+    for k in 1..cuantos(ref c, n) {
+        if k > cuantos(ref c, params) { break; }
+        let arg = hijo(ref c, n, k);
+        let vale = hijo(ref c, arg, 0);
+        let mut llave = "";
+        if forma(ref c, vale) == Forma.Variable {
+            let suya = resumen.escrito(ref c, vale);
+            llave = llave_de(ref llaves, ref suya);
+        }
+        da.push(Dado {
+            parametro: resumen.escrito(ref c, hijo(ref c, params, k - 1)),
+            modo: modo(ref c, arg),
+            expresion: escrito.expresion(ref c.l, vale, 0),
+            llave: llave,
+        });
+    }
+    da
+}
+
+/// Si dos llamadas pasan lo mismo: la misma función, con los mismos modos y las llaves en los mismos sitios.
+fn es_igual(a: ref Llamada, b: ref Llamada) -> Bool {
+    if a.a != b.a or a.args.len() != b.args.len() { return false; }
+    for k in 0..a.args.len() {
+        let x = ref a.args[k];
+        let y = ref b.args[k];
+        if x.parametro != y.parametro or x.modo != y.modo or (x.llave == "") != (y.llave == "") { return false; }
+    }
+    true
+}
+
+fn condiciones(c: ref Comprobador, lista: U32, que: Forma) -> List[Condicion] effects { alloc } {
+    let mut da: List[Condicion] = [];
+    for k in 0..cuantos(ref c, lista) {
+        let n = hijo(ref c, lista, k);
+        if forma(ref c, n) != que { continue; }
+        let frase = hijo(ref c, n, 1);
+        da.push(Condicion {
+            codigo: escrito.expresion(ref c.l, hijo(ref c, n, 0), 0),
+            frase: if frase == 0 { "" } else { resumen.escrito(ref c, frase) },
+            con_frase: frase != 0,
+        });
+    }
+    da
+}
+
+fn funcion(c: mut Comprobador, n: U32, suyas: ref List[U32], doc: Text) -> Funcion effects { alloc } {
+    let mut llaves = Llaves { variables: [], suyas: [] };
+    let mut params: List[Param] = [];
+    let lista = hijo(ref c, n, 2);
+    for k in 0..cuantos(ref c, lista) {
+        let p = hijo(ref c, lista, k);
+        let t = hijo(ref c, p, 1);
+        params.push(Param { nombre: resumen.escrito(ref c, p), modo: modo(ref c, p), tipo: resumen.tipo(ref c, t) });
+        if resumen.escrito(ref c, t) == "Key" and cuantos(ref c, t) > 0 {
+            llaves.variables.push(resumen.escrito(ref c, p));
+            llaves.suyas.push(resumen.escrito(ref c, hijo(ref c, t, 0)));
+        }
+    }
+    let mut nodos: List[U32] = [];
+    recorre(ref c, hijo(ref c, n, 6), mut nodos);
+    // Primero, todas las llaves limitadas; después, lo que se hace con cada una.
+    let mut limites: List[Limite] = [];
+    for x in nodos {
+        if forma(ref c, x) != Forma.Let { continue; }
+        let vale = hijo(ref c, x, 2);
+        let suya = de_una_variable(ref c, vale);
+        if suya == 0 or del_dato(ref c, vale) != "restrict" { continue; }
+        let de = resumen.escrito(ref c, suya);
+        let llave = llave_de(ref llaves, ref de);
+        if llave == "" { continue; }
+        let a = resumen.escrito(ref c, hijo(ref c, x, 0));
+        llaves.variables.push(a.copy());
+        llaves.suyas.push(llave.copy());
+        let mut carpeta = "?";
+        if cuantos(ref c, vale) > 1 {
+            let suya = hijo(ref c, hijo(ref c, vale, 1), 0);
+            carpeta = if forma(ref c, suya) == Forma.Texto {
+                del_dato(ref c, suya)
+            } else {
+                escrito.expresion(ref c.l, suya, 0)
+            };
+        }
+        limites.push(Limite { de: de, a: a, llave: llave, carpeta: carpeta, linea: linea(ref c, x) });
+    }
+    let mut usos: List[Uso] = [];
+    let mut llamadas: List[Llamada] = [];
+    let mut inseguros: List[Motivo] = [];
+    for x in nodos {
+        let que = forma(ref c, x);
+        if que == Forma.Inseguro {
+            inseguros.push(Motivo { dice: resumen.escrito(ref c, hijo(ref c, x, 0)), linea: linea(ref c, x) });
+        }
+        let suya = de_una_variable(ref c, x);
+        if suya != 0 {
+            let variable = resumen.escrito(ref c, suya);
+            let llave = llave_de(ref llaves, ref variable);
+            let metodo = del_dato(ref c, x);
+            if llave == "" or metodo == "restrict" { continue; }
+            let efecto = match expresiones.metodo_de_llave(
+                mut c,
+                ref llave,
+                ref metodo,
+            ) { Some(m) => m.efecto.copy(), None => "" };
+            let uso = Uso { variable: variable, llave: llave, metodo: metodo, efecto: efecto, linea: linea(ref c, x) };
+            // Uno por método: en el sitio del primero, lo que dice el último.
+            let mut esta = false;
+            for k in 0..usos.len() {
+                if not esta and usos[k].variable == uso.variable and usos[k].metodo == uso.metodo {
+                    usos[k] = uso.copy();
+                    esta = true;
+                }
+            }
+            if not esta { usos.push(uso); }
+        }
+        if que == Forma.Llamada and forma(ref c, hijo(ref c, x, 0)) == Forma.Variable {
+            let a = resumen.escrito(ref c, hijo(ref c, x, 0));
+            let otra = funcion_de(ref c, ref suyas, ref a);
+            if otra == 0 { continue; }
+            let suya = Llamada { a: a, args: dados(ref c, x, otra, ref llaves), linea: linea(ref c, x) };
+            let mut esta = false;
+            for y in llamadas { if es_igual(ref y, ref suya) { esta = true; } }
+            if not esta { llamadas.push(suya); }
+        }
+    }
+    let mut efectos: List[Text] = [];
+    let lista = hijo(ref c, n, 4);
+    for k in 0..cuantos(ref c, lista) {
+        let e = hijo(ref c, lista, k);
+        efectos.push(base.con_puntos(ref c, ficha(ref c, e), c.l.arbol.nodos[e].dato));
+    }
+    let mut f = Funcion {
+        nombre: resumen.escrito(ref c, hijo(ref c, n, 0)),
+        publica: c.l.arbol.nodos[n].dato == 1,
+        doc: doc,
+        linea: linea(ref c, n),
+        params: params,
+        devuelve: resumen.devuelve(ref c, n),
+        efectos: efectos,
+        pide: condiciones(ref c, hijo(ref c, n, 5), Forma.Requiere),
+        asegura: condiciones(ref c, hijo(ref c, n, 5), Forma.Asegura),
+        limites: limites,
+        usos: usos,
+        llamadas: llamadas,
+        de_tipo: [],
+        tamanos: [],
+        numeros: [],
+        se_ordenan: [],
+        se_copian: [],
+        inseguros: inseguros,
+    };
+    let lista = hijo(ref c, n, 1);
+    for k in 0..cuantos(ref c, lista) {
+        let t = hijo(ref c, lista, k);
+        if forma(ref c, t) != Forma.ParamTipo { continue; }
+        let suyo = resumen.escrito(ref c, t);
+        for j in 0..cuantos(ref c, t) {
+            let pide = resumen.escrito(ref c, hijo(ref c, t, j));
+            // Un número también se copia y se ordena.
+            if pide == "Num" { f.numeros.push(suyo.copy()); }
+            if pide == "Ord" or pide == "Num" { f.se_ordenan.push(suyo.copy()); }
+            if pide == "Copy" or pide == "Num" { f.se_copian.push(suyo.copy()); }
+            if pide == "Size" { f.tamanos.push(suyo.copy()); }
+        }
+        f.de_tipo.push(suyo);
+    }
+    f
+}
+
+/// Lo que se cuenta de un programa sin errores de sintaxis ni de módulos. `modulos`: sus nombres, el de entrada primero.
+/// `con_doc` y `docs`: las fichas de las funciones que dicen para qué sirven, y lo que dicen.
+pub fn de(
+    c: mut Comprobador,
+    i: ref Informe,
+    modulos: ref List[Text],
+    nivel: Text,
+    con_doc: ref List[U32],
+    docs: ref List[Text],
+) -> Modelo effects { alloc } {
+    let mut m = Modelo {
+        nombre: modulos[0].copy(),
+        nivel: nivel,
+        funciones: [],
+        tipos: [],
+        llaves: [],
+        opciones: false,
+        modulos: [],
+    };
+    let cosas = c.cosas.copy();
+    let mut suyas: List[U32] = [];
+    for n in cosas { if forma(ref c, n) == Forma.Funcion and hijo(ref c, n, 6) != 0 { suyas.push(n); } }
+    let mut vistas: List[Text] = [];
+    for x in suyas {
+        let nombre = resumen.escrito(ref c, hijo(ref c, x, 0));
+        if vistas.contains(nombre) { continue; }
+        let n = funcion_de(ref c, ref suyas, ref nombre);
+        vistas.push(nombre);
+        let mut doc = "";
+        for k in 0..con_doc.len() { if con_doc[k] == ficha(ref c, n) { doc = docs[k].copy(); } }
+        m.funciones.push(funcion(mut c, n, ref suyas, doc));
+    }
+    for n in cosas {
+        let clase = match forma(ref c, n) {
+            Forma.Registro => "record",
+            Forma.Refinado => "refined",
+            Forma.Enumeracion => "enum",
+            Forma.Recurso => "resource",
+            _ => "",
+        };
+        if clase == "" { continue; }
+        let con_tipos = clase == "record" or clase == "enum";
+        let mut t = Tipo { nombre: resumen.escrito(ref c, hijo(ref c, n, 0)), clase: clase, de_tipo: [] };
+        if con_tipos {
+            let lista = hijo(ref c, n, 1);
+            for k in 0..cuantos(ref c, lista) { t.de_tipo.push(resumen.escrito(ref c, hijo(ref c, lista, k))); }
+        }
+        m.tipos.push(t);
+    }
+    let entrada = funcion_de(ref c, ref suyas, ref "main");
+    if entrada != 0 {
+        let params = hijo(ref c, entrada, 2);
+        for k in 0..cuantos(ref c, params) {
+            let p = hijo(ref c, params, k);
+            let t = hijo(ref c, p, 1);
+            if resumen.es_opciones(ref c, p) {
+                m.opciones = true;
+            } else if cuantos(ref c, t) > 0 {
+                m.llaves.push(resumen.escrito(ref c, hijo(ref c, t, 0)));
+            }
+        }
+    }
+    if modulos.len() > 1 {
+        for k in 0..modulos.len() {
+            m.modulos.push(Modulo {
+                nombre: modulos[k].copy(),
+                ruta: i.rutas[k].copy(),
+                huella: resumen.huella(ref i.fuentes[k]),
+            });
+        }
+    }
+    m
+}
+
+/// Cuántas comprobaciones quita `pacto build` y cuáles quedan. `None` si no se puede compilar.
+pub fn comprobaciones(c: Comprobador) -> Option[Comprobaciones] effects { alloc } {
+    let t = tipador.tipa(c);
+    if not t.c.errores.is_empty() { return None; }
+    let mut m = baja.baja(t);
+    let mut da = Comprobaciones { quitadas: 0, quedan: [] };
+    da.quitadas = demuestra.demuestra(mut m);
+    for f in m.funciones {
+        let suyo = base.texto(ref m.t.c, tipos.nombre(ref m.t.c.t, f.cual));
+        let nombre = if f.de_un_tipo { "refinado." + suyo } else { suyo };
+        for k in f.bloques..f.hasta_bloque {
+            for j in m.bloques[k].desde..m.bloques[k].hasta {
+                let p = ref m.pasos[j];
+                let tipo = match p.hace {
+                    Hace.MiraCuenta => "desbordamiento",
+                    Hace.MiraCero => "division_por_cero",
+                    Hace.MiraDesplaza => "desplazamiento",
+                    Hace.MiraIndice => "indice",
+                    Hace.MiraRango => "rango",
+                    Hace.MiraRefinado => "refinado",
+                    Hace.MiraRequiere => "requires",
+                    Hace.MiraAsegura => "ensures",
+                    Hace.MiraHondo => "recursion",
+                    Hace.MiraAEntero => "desbordamiento",
+                    _ => "",
+                };
+                if tipo == "" { continue; }
+                let en = ref m.t.c.l.fichas[if tipo == "recursion" { f.ficha } else { p.ficha }];
+                da.quedan.push(Queda { funcion: nombre.copy(), tipo: tipo, linea: en.linea, columna: en.columna });
+            }
+        }
+    }
+    Some(da)
+}
+
+// --- en frases ---
+
+fn de_llave(k: ref Text) -> Text effects { alloc } {
+    match k {
+        "Console" => "la consola",
+        "FsRead" => "lectura de disco",
+        "FsWrite" => "escritura en disco",
+        "Clock" => "el reloj",
+        "Run" => "lanzar programas",
+        _ => k.copy(),
+    }
+}
+
+fn de_efecto(e: ref Text) -> Text effects { alloc } {
+    match e {
+        "alloc" => "reservar memoria",
+        "console.print" => "escribir en pantalla",
+        "console.read" => "leer del teclado",
+        "fs.read" => "leer archivos",
+        "fs.write" => "escribir archivos",
+        "clock.read" => "consultar el reloj",
+        "process.run" => "lanzar otros programas",
+        "par" => "usar varios núcleos",
+        "extern" => "llamar a código de fuera que Pacto no comprueba",
+        _ => e.copy(),
+    }
+}
+
+/// `a, b y c`.
+fn juntos(l: ref List[Text]) -> Text effects { alloc } {
+    let mut da = "";
+    for k in 0..l.len() { da += (if k == 0 { "" } else if k + 1 == l.len() { " y " } else { ", " }) + l[k]; }
+    da
+}
+
+/// Lo que hace una función, en frases.
+fn explica(f: ref Funcion) -> List[Text] effects { alloc } {
+    let mut da: List[Text] = [];
+    if f.doc != "" { da.push(f.doc.copy()); }
+    if not f.params.is_empty() {
+        let mut dice: List[Text] = [];
+        for p in f.params {
+            if p.tipo.starts_with("Key[") {
+                let b = p.tipo.bytes();
+                let suya = lexico.trozo_de(ref b, 4, b.len() - 1);
+                dice.push(f"{p.nombre}, una llave de {de_llave(ref suya)}");
+            } else {
+                let como = match p.modo {
+                    "own" => "se le entrega",
+                    "ref" => "prestado para leer",
+                    _ => "prestado para modificar",
+                };
+                dice.push(f"{p.nombre} ({p.tipo}, {como})");
+            }
+        }
+        da.push(f"Recibe {juntos(ref dice)}.");
+    }
+    if f.devuelve != "()" { da.push(f"Devuelve {f.devuelve}."); }
+    if f.efectos.is_empty() {
+        da.push("Es pura: no toca pantalla, teclado, disco ni reloj.");
+    } else {
+        let mut dice: List[Text] = [];
+        for e in f.efectos { dice.push(de_efecto(ref e)); }
+        da.push(f"Puede {juntos(ref dice)}.");
+    }
+    for l in f.limites { da.push(f"Limita su llave de {de_llave(ref l.llave)} a la carpeta {l.carpeta}/."); }
+    if not f.llamadas.is_empty() {
+        // Por orden, y cada una una vez.
+        let mut usa: List[Text] = [];
+        for l in f.llamadas {
+            if usa.contains(l.a) { continue; }
+            usa.push(l.a.copy());
+            let mut k = usa.len() - 1;
+            while k > 0 and va_antes(ref l.a, ref usa[k - 1]) {
+                usa[k] = usa[k - 1].copy();
+                k -= 1;
+            }
+            usa[k] = l.a.copy();
+        }
+        da.push(f"Usa {juntos(ref usa)}.");
+    }
+    for x in f.pide { da.push(f"Exige: {if x.frase == "" { x.codigo } else { x.frase }}."); }
+    for x in f.asegura { da.push(f"Garantiza: {if x.frase == "" { x.codigo } else { x.frase }}."); }
+    da
+}
+
+/// Si un texto va antes que otro, byte a byte.
+fn va_antes(a: ref Text, b: ref Text) -> Bool effects { alloc } {
+    let x = a.bytes();
+    let y = b.bytes();
+    for k in 0..x.len() {
+        if k >= y.len() { return false; }
+        if x[k] != y[k] { return x[k] < y[k]; }
+    }
+    x.len() < y.len()
+}
+
+/// Un programa en frases, por líneas.
+pub fn en_frases(m: ref Modelo) -> List[Text] effects { alloc } {
+    let mut da = [f"Módulo {m.nombre} (nivel {m.nivel})."];
+    if not m.llaves.is_empty() {
+        let mut dice: List[Text] = [];
+        for k in m.llaves { dice.push(de_llave(ref k)); }
+        da.push(f"Pide al sistema: {juntos(ref dice)}.");
+    }
+    for f in m.funciones {
+        da.push("");
+        da.push(f.nombre.copy());
+        for l in explica(ref f) { da.push("  " + l); }
+    }
+    da
+}
+
+// --- en JSON ---
+
+fn condiciones_en_json(j: mut Json, clave: Text, l: ref List[Condicion]) effects { alloc } {
+    json.abre(mut j, clave, "[");
+    for x in l {
+        json.abre(mut j, "", "{");
+        json.texto(mut j, "codigo", ref x.codigo);
+        if x.con_frase { json.texto(mut j, "frase", ref x.frase); } else { json.quiza(mut j, "frase", ref ""); }
+        json.cierra(mut j, "}");
+    }
+    json.cierra(mut j, "]");
+}
+
+fn si_hay(j: mut Json, clave: Text, l: ref List[Text]) effects { alloc } {
+    if not l.is_empty() { json.textos(mut j, clave, ref l); }
+}
+
+fn funcion_en_json(j: mut Json, f: ref Funcion) effects { alloc } {
+    json.abre(mut j, "", "{");
+    json.texto(mut j, "nombre", ref f.nombre);
+    json.logico(mut j, "pub", f.publica);
+    json.texto(mut j, "doc", ref f.doc);
+    json.numero(mut j, "linea", f.linea);
+    json.abre(mut j, "parametros", "[");
+    for p in f.params {
+        json.abre(mut j, "", "{");
+        json.texto(mut j, "nombre", ref p.nombre);
+        json.texto(mut j, "modo", ref p.modo);
+        json.texto(mut j, "tipo", ref p.tipo);
+        json.cierra(mut j, "}");
+    }
+    json.cierra(mut j, "]");
+    json.texto(mut j, "devuelve", ref f.devuelve);
+    json.textos(mut j, "efectos", ref f.efectos);
+    json.logico(mut j, "pura", f.efectos.is_empty());
+    condiciones_en_json(mut j, "requires", ref f.pide);
+    condiciones_en_json(mut j, "ensures", ref f.asegura);
+    json.abre(mut j, "restricciones", "[");
+    for l in f.limites {
+        json.abre(mut j, "", "{");
+        json.texto(mut j, "de", ref l.de);
+        json.texto(mut j, "a", ref l.a);
+        json.texto(mut j, "llave", ref l.llave);
+        json.texto(mut j, "carpeta", ref l.carpeta);
+        json.numero(mut j, "linea", l.linea);
+        json.cierra(mut j, "}");
+    }
+    json.cierra(mut j, "]");
+    json.abre(mut j, "usos_de_llave", "[");
+    for u in f.usos {
+        json.abre(mut j, "", "{");
+        json.texto(mut j, "variable", ref u.variable);
+        json.texto(mut j, "llave", ref u.llave);
+        json.texto(mut j, "metodo", ref u.metodo);
+        json.quiza(mut j, "efecto", ref u.efecto);
+        json.numero(mut j, "linea", u.linea);
+        json.cierra(mut j, "}");
+    }
+    json.cierra(mut j, "]");
+    json.abre(mut j, "llamadas", "[");
+    for l in f.llamadas {
+        json.abre(mut j, "", "{");
+        json.texto(mut j, "fn", ref l.a);
+        json.abre(mut j, "args", "[");
+        for a in l.args {
+            json.abre(mut j, "", "{");
+            json.texto(mut j, "parametro", ref a.parametro);
+            json.texto(mut j, "modo", ref a.modo);
+            json.texto(mut j, "expresion", ref a.expresion);
+            json.logico(mut j, "llave", a.llave != "");
+            json.quiza(mut j, "tipo_llave", ref a.llave);
+            json.cierra(mut j, "}");
+        }
+        json.cierra(mut j, "]");
+        json.numero(mut j, "linea", l.linea);
+        json.cierra(mut j, "}");
+    }
+    json.cierra(mut j, "]");
+    si_hay(mut j, "parametros_de_tipo", ref f.de_tipo);
+    si_hay(mut j, "parametros_de_tamano", ref f.tamanos);
+    si_hay(mut j, "parametros_numericos", ref f.numeros);
+    si_hay(mut j, "parametros_que_se_ordenan", ref f.se_ordenan);
+    si_hay(mut j, "parametros_que_se_copian", ref f.se_copian);
+    if not f.inseguros.is_empty() {
+        json.abre(mut j, "unsafe", "[");
+        for x in f.inseguros {
+            json.abre(mut j, "", "{");
+            json.texto(mut j, "motivo", ref x.dice);
+            json.numero(mut j, "linea", x.linea);
+            json.cierra(mut j, "}");
+        }
+        json.cierra(mut j, "]");
+    }
+    let dice = explica(ref f);
+    json.textos(mut j, "explicacion", ref dice);
+    json.cierra(mut j, "}");
+}
+
+/// Un programa en JSON, con sus comprobaciones si se piden.
+pub fn en_json(m: ref Modelo, con: ref Option[Comprobaciones]) -> Text effects { alloc } {
+    let mut j = json.nuevo(2);
+    json.abre(mut j, "", "{");
+    json.texto(mut j, "modulo", ref m.nombre);
+    json.tal_cual(mut j, "nivel", ref m.nivel);
+    json.abre(mut j, "funciones", "[");
+    for f in m.funciones { funcion_en_json(mut j, ref f); }
+    json.cierra(mut j, "]");
+    json.abre(mut j, "tipos", "[");
+    for t in m.tipos {
+        json.abre(mut j, "", "{");
+        json.texto(mut j, "nombre", ref t.nombre);
+        json.texto(mut j, "clase", ref t.clase);
+        si_hay(mut j, "parametros_de_tipo", ref t.de_tipo);
+        json.cierra(mut j, "}");
+    }
+    json.cierra(mut j, "]");
+    json.textos(mut j, "llaves_pedidas", ref m.llaves);
+    if m.opciones { json.logico(mut j, "opciones", true); }
+    if not m.modulos.is_empty() {
+        json.abre(mut j, "modulos", "[");
+        for x in m.modulos {
+            json.abre(mut j, "", "{");
+            json.texto(mut j, "modulo", ref x.nombre);
+            json.texto(mut j, "ruta", ref x.ruta);
+            json.texto(mut j, "sha256", ref x.huella);
+            json.cierra(mut j, "}");
+        }
+        json.cierra(mut j, "]");
+    }
+    match con {
+        Some(x) => {
+            json.abre(mut j, "comprobaciones", "{");
+            json.numero(mut j, "quitadas", x.quitadas);
+            json.abre(mut j, "quedan", "[");
+            for q in x.quedan {
+                json.abre(mut j, "", "{");
+                json.texto(mut j, "funcion", ref q.funcion);
+                json.texto(mut j, "tipo", ref q.tipo);
+                json.numero(mut j, "linea", q.linea);
+                json.numero(mut j, "columna", q.columna);
+                json.cierra(mut j, "}");
+            }
+            json.cierra(mut j, "]");
+            json.cierra(mut j, "}");
+        },
+        None => {},
+    }
+    json.cierra(mut j, "}");
+    j.da
+}

@@ -671,7 +671,7 @@ fn a_la_vez(todos: &[String], mira: impl Fn(&str) + Sync) {
     });
 }
 
-/// `check`, `resumen` y `build` de `propio/orden.pacto` contra los de `pacto`: lo que dicen, su código y lo que hace lo compilado.
+/// `check`, `resumen`, `explica`, `modelo` y `build` de `propio/orden.pacto` contra los de `pacto`: lo que dicen, su código y lo que hace lo compilado.
 #[test]
 fn la_orden_hace_lo_mismo() {
     let (_, bin) = compila("orden");
@@ -700,7 +700,7 @@ fn la_orden_hace_lo_mismo() {
             assert_eq!(suya(a), de_rust(a), "{a:?}");
         }
     });
-    // El resumen: los programas del repositorio, y la huella de textos con letras raras y de todos los largos cerca de un bloque.
+    // El resumen, el modelo y la explicación: los programas del repositorio, y la huella de textos con letras raras y de todos los largos cerca de un bloque.
     let raros = Path::new(env!("CARGO_TARGET_TMPDIR")).join("huellas");
     std::fs::create_dir_all(&raros).unwrap();
     std::fs::write(raros.join("todas.pacto"), (0..70).map(|k| format!("use m{k}.{{f{k}}}\n")).fold(String::from("module todas\n"), |a, b| a + &b)
@@ -714,7 +714,11 @@ fn la_orden_hace_lo_mismo() {
     let mut todos = [en("ejemplos"), en("fallos"), en("bibliotecas"), en("propio"), en("compilador/oro/genericos"), en("compilador/oro/modulos"),
         en("compilador/oro/modulos-mal"), en("compilador/oro/externo"), en("compilador/oro/vistas"), en("compilador/oro/flotante")].concat();
     todos.push(raros);
+    let modelo = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/arbol/modelo.pacto").to_str().unwrap().to_string();
+    todos.push(modelo);
+    todos.extend([en("compilador/oro/textos-mal"), en("compilador/oro/par"), en("compilador/oro/bits")].concat());
     a_la_vez(&todos, |r| {
+        for a in [&["explica", r][..], &["modelo", r, "--comprobaciones"]] { assert_eq!(suya(a), de_rust(a), "{a:?}"); }
         let x = suya(&["resumen", r]);
         assert_eq!(x, de_rust(&["resumen", r]), "{r}");
         assert!(!r.ends_with("todas.pacto") || x.1.matches("sha256").count() == 71, "{x:?}");

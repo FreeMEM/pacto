@@ -6,6 +6,8 @@ module propio.informe level 1
 use propio.base
 use propio.base.{Comprobador, Dicho}
 use propio.comprobador
+use propio.json
+use propio.json.{Json}
 use propio.lexico
 use propio.lexico.{Arreglo}
 use propio.modulos
@@ -224,87 +226,43 @@ pub fn en_texto(i: ref Informe) -> List[Text] effects { alloc } {
 
 // --- en JSON ---
 
-/// Un texto como se escribe en JSON, con sus comillas.
-fn cadena(t: ref Text) -> Text effects { alloc } {
-    let cifras = "0123456789abcdef".bytes();
-    let mut da: List[U8] = [34];
-    for c in t.bytes() {
-        let corto: U8 = match c {
-            34 => 34,
-            92 => 92,
-            8 => 98,
-            9 => 116,
-            10 => 110,
-            12 => 102,
-            13 => 114,
-            _ => 0,
-        };
-        if corto != 0 {
-            da.push(92);
-            da.push(corto);
-        } else if c < 32 {
-            for x in "\\u00".bytes() { da.push(x); }
-            da.push(cifras[c >> 4]);
-            da.push(cifras[c & 15]);
-        } else {
-            da.push(c);
-        }
-    }
-    da.push(34);
-    da.utf8().unwrap_or("")
-}
-
-fn nota_en_json(i: ref Informe, n: ref Nota, que: Text, ultima: Bool, da: mut List[Text]) effects { alloc } {
-    da.push("    {");
-    da.push(f"      \"codigo\": {cadena(ref n.codigo)},");
-    da.push(f"      \"gravedad\": {cadena(ref que)},");
+fn nota_en_json(i: ref Informe, n: ref Nota, que: Text, j: mut Json) effects { alloc } {
+    json.abre(mut j, "", "{");
+    json.texto(mut j, "codigo", ref n.codigo);
+    json.texto(mut j, "gravedad", ref que);
     let suyo = tipo(ref n);
-    da.push(f"      \"tipo\": {cadena(ref suyo)},");
-    da.push(f"      \"mensaje\": {cadena(ref n.mensaje)},");
-    da.push("      \"donde\": {");
-    da.push(f"        \"archivo\": {cadena(ref i.rutas[n.fichero])},");
-    da.push(f"        \"linea\": {n.linea},");
-    if n.funcion == "" {
-        da.push(f"        \"columna\": {n.columna}");
-    } else {
-        da.push(f"        \"columna\": {n.columna},");
-        da.push(f"        \"funcion\": {cadena(ref n.funcion)}");
-    }
-    if n.arreglos.is_empty() {
-        da.push("      }");
-    } else {
-        da.push("      },");
-        da.push("      \"arreglos\": [");
-        for k in 0..n.arreglos.len() {
-            let a = ref n.arreglos[k];
-            da.push("        {");
-            da.push(f"          \"accion\": {cadena(ref a.accion)},");
-            if a.riesgo == "" {
-                da.push(f"          \"descripcion\": {cadena(ref a.descripcion)}");
-            } else {
-                da.push(f"          \"descripcion\": {cadena(ref a.descripcion)},");
-                da.push(f"          \"riesgo\": {cadena(ref a.riesgo)}");
-            }
-            da.push(if k + 1 == n.arreglos.len() { "        }" } else { "        }," });
+    json.texto(mut j, "tipo", ref suyo);
+    json.texto(mut j, "mensaje", ref n.mensaje);
+    json.abre(mut j, "donde", "{");
+    json.texto(mut j, "archivo", ref i.rutas[n.fichero]);
+    json.numero(mut j, "linea", n.linea);
+    json.numero(mut j, "columna", n.columna);
+    if n.funcion != "" { json.texto(mut j, "funcion", ref n.funcion); }
+    json.cierra(mut j, "}");
+    if not n.arreglos.is_empty() {
+        json.abre(mut j, "arreglos", "[");
+        for a in n.arreglos {
+            json.abre(mut j, "", "{");
+            json.texto(mut j, "accion", ref a.accion);
+            json.texto(mut j, "descripcion", ref a.descripcion);
+            if a.riesgo != "" { json.texto(mut j, "riesgo", ref a.riesgo); }
+            json.cierra(mut j, "}");
         }
-        da.push("      ]");
+        json.cierra(mut j, "]");
     }
-    da.push(if ultima { "    }" } else { "    }," });
+    json.cierra(mut j, "}");
 }
 
-/// El informe en JSON, por líneas.
-pub fn en_json(i: ref Informe) -> List[Text] effects { alloc } {
-    let errores = i.errores.len();
-    let todas = errores + i.avisos.len();
-    let mut da = ["{", f"  \"archivo\": {cadena(ref i.rutas[0])},", f"  \"ok\": {errores == 0},"];
-    if todas == 0 {
-        da.push("  \"diagnosticos\": []");
-    } else {
-        da.push("  \"diagnosticos\": [");
-        for k in 0..errores { nota_en_json(ref i, ref i.errores[k], "error", k + 1 == todas, mut da); }
-        for k in 0..i.avisos.len() { nota_en_json(ref i, ref i.avisos[k], "aviso", errores + k + 1 == todas, mut da); }
-        da.push("  ]");
-    }
-    da.push("}");
-    da
+/// El informe en JSON.
+pub fn en_json(i: ref Informe) -> Text effects { alloc } {
+    let mut j = json.nuevo(2);
+    json.abre(mut j, "", "{");
+    json.texto(mut j, "archivo", ref i.rutas[0]);
+    json.logico(mut j, "ok", i.errores.is_empty());
+    json.abre(mut j, "diagnosticos", "[");
+    for n in i.errores { nota_en_json(ref i, ref n, "error", mut j); }
+    for n in i.avisos { nota_en_json(ref i, ref n, "aviso", mut j); }
+    json.cierra(mut j, "]");
+    json.cierra(mut j, "}");
+    j.da
 }
