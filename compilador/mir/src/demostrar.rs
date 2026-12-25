@@ -246,7 +246,8 @@ fn aritmetica(op: &str, a: Iv, b: Iv) -> Option<Iv> {
     match op {
         "+" => Some((a.0.checked_add(b.0)?, a.1.checked_add(b.1)?)),
         "-" => Some((a.0.checked_sub(b.1)?, a.1.checked_sub(b.0)?)),
-        "*" => esquinas(&|x, y| x.checked_mul(y)),
+        // Si se pasa de 128 bits se queda en el borde: ya no cabe en ningún tipo de los que se siguen.
+        "*" => esquinas(&|x, y| Some(x.saturating_mul(y))),
         // Con el divisor de un solo signo, la división truncada es monótona en cada operando.
         "/" if b.0 > 0 || b.1 < 0 => esquinas(&|x, y| x.checked_div(y)),
         "%" if b.0 > 0 || b.1 < 0 => {
@@ -455,9 +456,15 @@ fn poda(e: &mut Estado, vivos: &HashSet<LocalId>) {
         if v(&t) {
             return t;
         }
+        // Si hay varios, siempre el mismo: una tabla no tiene orden y la compilación cambiaría de una vez a otra.
         cl.iter()
-            .find(|h| h.a == t && !h.estricto && v(&h.b) && cl.contains(&Hecho { a: h.b, b: t, estricto: false }))
-            .map_or(t, |h| h.b)
+            .filter(|h| h.a == t && !h.estricto && v(&h.b) && cl.contains(&Hecho { a: h.b, b: t, estricto: false }))
+            .map(|h| h.b)
+            .min_by_key(|t| match t {
+                Termino::Local(x) => (*x, false),
+                Termino::Largo(x) => (*x, true),
+            })
+            .unwrap_or(t)
     };
     let canon_op = |o: Operando| match o {
         Operando::T(t) => Operando::T(canon(t)),
