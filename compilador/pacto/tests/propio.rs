@@ -669,3 +669,83 @@ fn check_cuenta_lo_mismo() {
     assert!(!sale(&["--json", "fallos/f01_efecto_no_declarado.pacto"]).0);
     assert!(!sale(&["no_existe.pacto"]).0);
 }
+
+/// Lo que dice la biblioteca de Rust de un TOML, un valor por línea y por orden; o "mal".
+fn en_toml(fuente: &str) -> Vec<String> {
+    fn en_una(t: &str) -> String { t.replace('\\', "\\\\").replace('\n', "\\n").replace('\r', "\\r") }
+    fn dice(v: &toml::Value, donde: String, da: &mut Vec<String>) {
+        let que = match v {
+            toml::Value::Table(t) => {
+                t.iter().for_each(|(k, v)| dice(v, format!("{donde}.{}", en_una(k)), da));
+                "tabla".into()
+            }
+            toml::Value::Array(l) => {
+                l.iter().enumerate().for_each(|(k, v)| dice(v, format!("{donde}[{k}]"), da));
+                "lista".into()
+            }
+            toml::Value::String(t) => format!("texto {}", en_una(t)),
+            toml::Value::Integer(_) => "entero".into(),
+            toml::Value::Float(_) => "decimal".into(),
+            toml::Value::Boolean(_) => "logico".into(),
+            toml::Value::Datetime(_) => "fecha".into(),
+        };
+        da.push(format!("{donde} {que}"));
+    }
+    let mut da = Vec::new();
+    match fuente.parse::<toml::Table>() {
+        Ok(t) => dice(&toml::Value::Table(t), String::new(), &mut da),
+        Err(_) => da.push("mal".into()),
+    }
+    da.sort();
+    da
+}
+
+#[test]
+fn el_toml_se_lee_igual() {
+    let hechos: Vec<String> = include_str!("arbol/toml.txt").lines().filter(|l| !l.is_empty())
+        .map(|l| l.replace('⏎', "\n").replace('␍', "\r").replace('␀', "\u{1}")).collect();
+    let mut todos = hechos.clone();
+    for r in ["pacto.toml", "compilador/oro/externo/pacto.toml", "compilador/pacto/Cargo.toml", "compilador/Cargo.toml", "compilador/Cargo.lock"] {
+        todos.push(std::fs::read_to_string(repo().join(r)).unwrap());
+    }
+    // Estropeados: letras quitadas, repetidas y cambiadas por otras que dicen algo en TOML, y trozos de otros.
+    let mut azar = al_azar();
+    let letras: Vec<char> = "\"'[]{}=.,#\n\r\t \\_-+:0123456789aeinftuxzTZñ\u{1}".chars().collect();
+    for _ in 0..cuantos_estropeados() * 4 {
+        let mut v: Vec<char> = hechos[azar(hechos.len())].chars().collect();
+        for _ in 0..1 + azar(3) {
+            let i = azar(v.len() + 1);
+            match azar(5) {
+                0 if i < v.len() => { v.remove(i); }
+                1 if i < v.len() => v[i] = letras[azar(letras.len())],
+                2 if i < v.len() => v.insert(i, v[i]),
+                3 => v.extend(std::iter::once('\n').chain(hechos[azar(hechos.len())].chars())),
+                _ => v.insert(i, letras[azar(letras.len())]),
+            }
+        }
+        todos.push(v.into_iter().collect());
+    }
+    let (d, bin) = compila("tomles");
+    let rutas: Vec<String> = todos.iter().enumerate().map(|(i, t)| {
+        let p = d.join(format!("suelto{i}.toml"));
+        std::fs::write(&p, t).unwrap();
+        p.strip_prefix(repo()).unwrap().to_str().unwrap().to_string()
+    }).collect();
+    let sale: String = rutas.chunks(1000).map(|v| {
+        let o = Command::new(&bin).args(v).current_dir(repo()).output().unwrap();
+        assert!(o.status.success(), "{}", String::from_utf8_lossy(&o.stderr));
+        String::from_utf8(o.stdout).unwrap()
+    }).collect();
+    let suyas: Vec<&str> = sale.strip_prefix("= ").unwrap().split("\n= ").collect();
+    assert_eq!(suyas.len(), todos.len());
+    let mut buenos = 0;
+    let mal: Vec<String> = todos.iter().zip(suyas).filter_map(|(t, suya)| {
+        let mut v: Vec<String> = suya.trim_end_matches('\n').split('\n').skip(1).map(|l| if l.starts_with("mal ") { "mal".into() } else { l.to_string() }).collect();
+        v.sort();
+        let de_rust = en_toml(t);
+        buenos += (de_rust != ["mal"]) as usize;
+        (v != de_rust).then(|| format!("{t:?}:\n  pacto {:?}\n  rust  {:?}", v.iter().take(6).collect::<Vec<_>>(), de_rust.iter().take(6).collect::<Vec<_>>()))
+    }).collect();
+    assert!(mal.is_empty(), "{} distintos:\n{}", mal.len(), mal.iter().take(30).cloned().collect::<Vec<_>>().join("\n"));
+    assert!(buenos * 20 > todos.len(), "solo {buenos} de {} están bien", todos.len());
+}

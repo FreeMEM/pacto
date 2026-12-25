@@ -1,0 +1,571 @@
+module propio.toml level 1
+
+// Lee TOML (la versión 1.1), que es como se escribe pacto.toml. Vale lo mismo que para la biblioteca `toml` de Rust, que es
+// con lo que lo lee compilador/pacto/src/biblioteca.rs. De los números y las fechas solo mira que estén bien escritos.
+
+use propio.decimal
+use propio.lexico
+
+/// Qué es un valor.
+pub enum Clase { Tabla, Lista, Texto, Entero, Decimal, Logico, Fecha }
+
+/// Un valor. `clave` es su nombre en la tabla que lo tiene; `texto`, lo que dice, si no es una tabla ni una lista.
+pub type Nodo {
+    clave: Text,
+    clase: Clase,
+    texto: Text,
+    hijos: List[U32],
+    /// Una tabla que nadie ha abierto todavía: está porque va delante de otra (`[a.b]` hace `a`).
+    implicita: Bool,
+    /// Una tabla hecha con puntos en una clave (`a.b = 1`), que ya no se puede abrir con `[a]`.
+    punteada: Bool,
+    /// Una tabla escrita entre llaves, a la que ya no se añade nada.
+    en_linea: Bool,
+    /// Una lista de tablas de las de `[[a]]`.
+    de_tablas: Bool,
+}
+
+/// El documento: el nodo 0 es la tabla que lo lleva todo.
+pub type Documento {
+    nodos: List[Nodo],
+}
+
+/// Por qué no se entiende, y en qué línea.
+pub type Fallo {
+    mensaje: Text,
+    linea: U64,
+}
+
+/// Lo que hay con ese nombre en una tabla.
+pub fn en(d: ref Documento, tabla: U32, clave: ref Text) -> Option[U32] {
+    for h in d.nodos[tabla].hijos { if d.nodos[h].clave == clave { return Some(h); } }
+    None
+}
+
+type Lector {
+    b: List[U8],
+    i: U64,
+    nodos: List[Nodo],
+}
+
+/// Hasta dónde se pueden meter unas cosas en otras.
+fn tope() -> U64 { 80 }
+
+// --- letras ---
+
+fn byte(l: ref Lector, i: U64) -> U8 { if i < l.b.len() { l.b[i] } else { 0 } }
+
+fn acaba(l: ref Lector) -> Bool { l.i >= l.b.len() }
+
+fn es_cifra(c: U8) -> Bool { c >= 48 and c <= 57 }
+
+fn es_hexadecimal(c: U8) -> Bool { es_cifra(c) or c >= 97 and c <= 102 or c >= 65 and c <= 70 }
+
+/// Si vale en una clave sin comillas.
+fn es_de_clave(c: U8) -> Bool { es_cifra(c) or c >= 97 and c <= 122 or c >= 65 and c <= 90 or c == 95 or c == 45 }
+
+/// Si no vale ni en un comentario ni en un texto. El tabulador sí vale.
+fn es_de_control(c: U8) -> Bool { c < 32 and c != 9 or c == 127 }
+
+fn mal(l: ref Lector, mensaje: Text) -> Fallo {
+    let mut linea: U64 = 1;
+    for k in 0..l.i { if k < l.b.len() and l.b[k] == 10 { linea += 1; } }
+    Fallo { mensaje: mensaje, linea: linea }
+}
+
+// --- espacios ---
+
+fn blancos(l: mut Lector) { while byte(ref l, l.i) == 32 or byte(ref l, l.i) == 9 { l.i += 1; } }
+
+/// Lo que ocupa el salto de línea que hay en `i`, o 0.
+fn salto(l: ref Lector, i: U64) -> U64 {
+    if byte(ref l, i) == 10 { return 1; }
+    if byte(ref l, i) == 13 and byte(ref l, i + 1) == 10 { 2 } else { 0 }
+}
+
+fn comentario(l: mut Lector) -> Result[(), Fallo] {
+    if byte(ref l, l.i) != 35 { return Ok(()); }
+    while not acaba(ref l) and salto(ref l, l.i) == 0 {
+        if es_de_control(l.b[l.i]) { return Err(mal(ref l, "hay una letra que no se ve en un comentario")); }
+        l.i += 1;
+    }
+    Ok(())
+}
+
+/// Espacios, saltos y comentarios.
+fn huecos(l: mut Lector) -> Result[(), Fallo] {
+    while true {
+        blancos(mut l);
+        comentario(mut l)?;
+        let n = salto(ref l, l.i);
+        if n == 0 { return Ok(()); }
+        l.i += n;
+    }
+    Ok(())
+}
+
+/// Lo que queda de una línea en la que ya no puede haber nada.
+fn fin_de_linea(l: mut Lector) -> Result[(), Fallo] {
+    blancos(mut l);
+    comentario(mut l)?;
+    if acaba(ref l) { return Ok(()); }
+    let n = salto(ref l, l.i);
+    if n == 0 { return Err(mal(ref l, "sobra algo al final de la línea")); }
+    l.i += n;
+    Ok(())
+}
+
+// --- textos ---
+
+/// Pone una letra por su número. `false` si no hay ninguna con ese.
+fn pon_letra(t: mut List[U8], n: U64) -> Bool effects { alloc } {
+    if n < 128 {
+        t.push(n);
+    } else if n < 2048 {
+        t.push(192 | n >> 6);
+        t.push(128 | n & 63);
+    } else if n < 65536 {
+        if n >= 55296 and n < 57344 { return false; }
+        t.push(224 | n >> 12);
+        t.push(128 | n >> 6 & 63);
+        t.push(128 | n & 63);
+    } else if n < 1114112 {
+        t.push(240 | n >> 18);
+        t.push(128 | n >> 12 & 63);
+        t.push(128 | n >> 6 & 63);
+        t.push(128 | n & 63);
+    } else {
+        return false;
+    }
+    true
+}
+
+/// Lo que vale una cifra, en cualquier base hasta 16.
+fn vale(c: U8) -> U64 {
+    if es_cifra(c) { return c - 48; }
+    if c >= 97 { c - 87 } else { c - 55 }
+}
+
+/// Lo que hay detrás de una barra, que ya está leída.
+fn escape(l: mut Lector, t: mut List[U8]) -> Result[(), Fallo] effects { alloc } {
+    let c = byte(ref l, l.i);
+    l.i += 1;
+    let corto: U8 = match c {
+        34 => 34,
+        92 => 92,
+        98 => 8,
+        101 => 27,
+        102 => 12,
+        110 => 10,
+        114 => 13,
+        116 => 9,
+        _ => 0,
+    };
+    if corto != 0 {
+        t.push(corto);
+        return Ok(());
+    }
+    let cifras: U64 = match c {
+        120 => 2,
+        117 => 4,
+        85 => 8,
+        _ => 0,
+    };
+    if cifras == 0 {
+        return Err(mal(ref l, "detrás de una barra solo valen b, e, f, n, r, t, x, u, U, una comilla u otra barra"));
+    }
+    let mut n: U64 = 0;
+    for _k in 0..cifras {
+        let x = byte(ref l, l.i);
+        if not es_hexadecimal(x) { return Err(mal(ref l, f"aquí van {cifras} cifras hexadecimales")); }
+        n = n * 16 + vale(x);
+        l.i += 1;
+    }
+    if not pon_letra(mut t, n) { return Err(mal(ref l, "no hay ninguna letra con ese número")); }
+    Ok(())
+}
+
+/// Una barra al final de una línea quita el salto y los espacios que siguen. Da si lo era.
+fn une_lineas(l: mut Lector) -> Bool {
+    let mut j = l.i;
+    while byte(ref l, j) == 32 or byte(ref l, j) == 9 { j += 1; }
+    if salto(ref l, j) == 0 { return false; }
+    while byte(ref l, j) == 32 or byte(ref l, j) == 9 or salto(ref l, j) > 0 { j += 1; }
+    l.i = j;
+    true
+}
+
+/// Un texto entre comillas `con`: dobles (34), con escapes, o simples (39), tal cual. De varias líneas si son tres y se puede.
+fn entre_comillas(l: mut Lector, con: U8, varias: Bool) -> Result[Text, Fallo] effects { alloc } {
+    let largo = byte(ref l, l.i + 1) == con and byte(ref l, l.i + 2) == con;
+    if largo and not varias { return Err(mal(ref l, "una clave va en una sola línea")); }
+    l.i += if largo { 3 } else { 1 };
+    if largo { l.i += salto(ref l, l.i); }
+    let mut t: List[U8] = [];
+    while true {
+        if acaba(ref l) { return Err(mal(ref l, "texto sin cerrar")); }
+        let c = l.b[l.i];
+        if c == con {
+            if not largo {
+                l.i += 1;
+                break;
+            }
+            let mut n: U64 = 0;
+            while n < 5 and byte(ref l, l.i + n) == con { n += 1; }
+            l.i += n;
+            // Las tres últimas cierran; hasta dos más son del texto.
+            for _k in 0..if n < 3 { n } else { n - 3 } { t.push(con); }
+            if n >= 3 { break; }
+            continue;
+        }
+        if c == 92 and con == 34 {
+            l.i += 1;
+            if largo and une_lineas(mut l) { continue; }
+            escape(mut l, mut t)?;
+            continue;
+        }
+        let n = salto(ref l, l.i);
+        if n > 0 {
+            if not largo { return Err(mal(ref l, "texto sin cerrar")); }
+            for k in 0..n { t.push(l.b[l.i + k]); }
+            l.i += n;
+            continue;
+        }
+        if es_de_control(c) { return Err(mal(ref l, "hay una letra que no se ve en un texto")); }
+        t.push(c);
+        l.i += 1;
+    }
+    match t.utf8() { Some(x) => Ok(x.copy()), None => Err(mal(ref l, "el texto no es UTF-8")) }
+}
+
+// --- números y fechas ---
+
+/// Cifras de una base desde `i`, con `_` entre dos. Da dónde acaban, o `i` si no hay o están mal.
+fn cifras(t: ref List[U8], i: U64, base: U64) -> U64 {
+    let mut j = i;
+    while j < t.len() {
+        if t[j] == 95 {
+            if j == i or j + 1 >= t.len() or not es_hexadecimal(t[j + 1]) or vale(t[j + 1]) >= base { return i; }
+        } else if not es_hexadecimal(t[j]) or vale(t[j]) >= base {
+            return j;
+        }
+        j += 1;
+    }
+    j
+}
+
+/// Si un entero cabe en 64 bits con signo.
+fn cabe(t: ref List[U8], desde: U64, base: U64, resta: Bool) -> Bool {
+    let tope: U64 = if resta { 9223372036854775808 } else { 9223372036854775807 };
+    let mut n: U64 = 0;
+    for k in desde..t.len() {
+        if t[k] == 95 { continue; }
+        let c = vale(t[k]);
+        if n > (tope - c) / base { return false; }
+        n = n * base + c;
+    }
+    true
+}
+
+/// Justo dos cifras en `i`, y lo que valen; 100 si no.
+fn dos(t: ref List[U8], i: U64) -> U64 {
+    if i + 2 > t.len() or not es_cifra(t[i]) or not es_cifra(t[i + 1]) or i + 2 < t.len() and es_cifra(t[i + 2]) {
+        return 100;
+    }
+    vale(t[i]) * 10 + vale(t[i + 1])
+}
+
+fn hay(t: ref List[U8], i: U64, c: U8) -> Bool { i < t.len() and t[i] == c }
+
+fn dias(ano: U64, mes: U64) -> U64 {
+    if mes == 2 { return if ano % 4 == 0 and (ano % 100 != 0 or ano % 400 == 0) { 29 } else { 28 }; }
+    if mes == 4 or mes == 6 or mes == 9 or mes == 11 { 30 } else { 31 }
+}
+
+/// Si todo el texto es una fecha, una hora o las dos.
+fn es_fecha(t: ref List[U8]) -> Bool {
+    let mut i: U64 = 0;
+    let con_dia = t.len() >= 10 and t[4] == 45;
+    if con_dia {
+        for k in 0..4 { if not es_cifra(t[k]) { return false; } }
+        let ano = vale(t[0]) * 1000 + vale(t[1]) * 100 + vale(t[2]) * 10 + vale(t[3]);
+        let mes = dos(ref t, 5);
+        let dia = dos(ref t, 8);
+        if mes < 1 or mes > 12 or t[7] != 45 or dia < 1 or dia > dias(ano, mes) { return false; }
+        if t.len() == 10 { return true; }
+        if t[10] != 84 and t[10] != 116 and t[10] != 32 { return false; }
+        i = 11;
+    }
+    if dos(ref t, i) > 23 or not hay(ref t, i + 2, 58) or dos(ref t, i + 3) > 59 { return false; }
+    i += 5;
+    if hay(ref t, i, 58) {
+        if dos(ref t, i + 1) > 60 { return false; }
+        i += 3;
+        if hay(ref t, i, 46) {
+            let desde = i + 1;
+            i = desde;
+            while i < t.len() and es_cifra(t[i]) { i += 1; }
+            if i == desde { return false; }
+        }
+    }
+    if i == t.len() { return true; }
+    if not con_dia { return false; }
+    if t[i] == 90 or t[i] == 122 { return i + 1 == t.len(); }
+    (t[i] == 43 or t[i] == 45)
+        and dos(ref t, i + 1) <= 23
+        and hay(ref t, i + 3, 58)
+        and dos(ref t, i + 4) <= 59
+        and i + 6 == t.len()
+}
+
+/// Lo que es un valor sin comillas, si es algo.
+fn clase_de(t: ref List[U8], como: ref Text) -> Option[Clase] effects { alloc } {
+    if como == "true" or como == "false" { return Some(Clase.Logico); }
+    let con_signo = hay(ref t, 0, 43) or hay(ref t, 0, 45);
+    let i: U64 = if con_signo { 1 } else { 0 };
+    if como == "inf"
+            or como == "nan"
+            or con_signo and (como == "+inf" or como == "-inf" or como == "+nan" or como == "-nan") {
+        return Some(Clase.Decimal);
+    }
+    if hay(ref t, 0, 48) and t.len() > 2 {
+        let base: U64 = match t[1] {
+            120 => 16,
+            111 => 8,
+            98 => 2,
+            _ => 0,
+        };
+        if base > 0 {
+            return if cifras(ref t, 2, base) == t.len() and cabe(ref t, 2, base, false) {
+                Some(Clase.Entero)
+            } else {
+                None
+            };
+        }
+    }
+    if es_fecha(ref t) { return Some(Clase.Fecha); }
+    let mut j = cifras(ref t, i, 10);
+    if j == i or t[i] == 48 and j > i + 1 { return None; }
+    if j == t.len() { return if cabe(ref t, i, 10, hay(ref t, 0, 45)) { Some(Clase.Entero) } else { None }; }
+    if t[j] == 46 {
+        let desde = j + 1;
+        j = cifras(ref t, desde, 10);
+        if j == desde { return None; }
+    }
+    if hay(ref t, j, 101) or hay(ref t, j, 69) {
+        j += 1;
+        if hay(ref t, j, 43) or hay(ref t, j, 45) { j += 1; }
+        let desde = j;
+        j = cifras(ref t, desde, 10);
+        if j == desde { return None; }
+    }
+    if j < t.len() { return None; }
+    // Sin el signo, que es el bit de más arriba.
+    if decimal.en_bits(ref como, false) << 1 == decimal.infinito() << 1 { None } else { Some(Clase.Decimal) }
+}
+
+fn es_de_suelto(c: U8) -> Bool { es_de_clave(c) or c == 43 or c == 46 or c == 58 }
+
+/// Un valor sin comillas: un número, una fecha, `true` o `false`.
+fn suelto(l: mut Lector) -> Result[U32, Fallo] effects { alloc } {
+    let desde = l.i;
+    while es_de_suelto(byte(ref l, l.i)) { l.i += 1; }
+    if l.i == desde { return Err(mal(ref l, "falta un valor")); }
+    // Entre el día y la hora puede haber un espacio.
+    if l.i == desde + 10 and l.b[desde + 4] == 45 and byte(ref l, l.i) == 32 and es_cifra(byte(ref l, l.i + 1)) {
+        l.i += 1;
+        while es_de_suelto(byte(ref l, l.i)) { l.i += 1; }
+    }
+    let como = lexico.trozo_de(ref l.b, desde, l.i);
+    let b = como.bytes();
+    let Some(c) = clase_de(ref b, ref como) else { return Err(mal(ref l, f"no entiendo el valor {como}")); };
+    Ok(nodo(mut l, c, como))
+}
+
+// --- tablas ---
+
+fn nodo(l: mut Lector, clase: Clase, texto: Text) -> U32 effects { alloc } {
+    let n: U32 = l.nodos.len();
+    l.nodos.push(Nodo {
+        clave: "",
+        clase: clase,
+        texto: texto,
+        hijos: [],
+        implicita: false,
+        punteada: false,
+        en_linea: false,
+        de_tablas: false,
+    });
+    n
+}
+
+/// Lo que hay con ese nombre en una tabla, o 0.
+fn hijo(l: ref Lector, tabla: U32, clave: ref Text) -> U32 {
+    for h in l.nodos[tabla].hijos { if l.nodos[h].clave == clave { return h; } }
+    0
+}
+
+fn cuelga(l: mut Lector, tabla: U32, clave: Text, n: U32) effects { alloc } {
+    l.nodos[n].clave = clave;
+    l.nodos[tabla].hijos.push(n);
+}
+
+/// Una clave: sus nombres, que van separados por puntos.
+fn clave(l: mut Lector) -> Result[List[Text], Fallo] effects { alloc } {
+    let mut da: List[Text] = [];
+    while true {
+        blancos(mut l);
+        let c = byte(ref l, l.i);
+        if c == 34 or c == 39 {
+            let t = entre_comillas(mut l, c, false)?;
+            da.push(t);
+        } else {
+            let desde = l.i;
+            while es_de_clave(byte(ref l, l.i)) { l.i += 1; }
+            if l.i == desde { return Err(mal(ref l, "falta una clave")); }
+            da.push(lexico.trozo_de(ref l.b, desde, l.i));
+        }
+        blancos(mut l);
+        if byte(ref l, l.i) != 46 { break; }
+        l.i += 1;
+    }
+    if da.len() > tope() { return Err(mal(ref l, "la clave tiene demasiados puntos")); }
+    Ok(da)
+}
+
+/// La tabla que lleva lo último de una clave, haciendo las que falten. `puntos`: la clave es de un valor, no de una cabecera.
+/// `dentro`: está entre llaves.
+fn baja(
+    l: mut Lector,
+    desde: U32,
+    camino: ref List[Text],
+    puntos: Bool,
+    dentro: Bool,
+) -> Result[U32, Fallo] effects { alloc } {
+    let mut t = desde;
+    for k in 0..camino.len() - 1 {
+        let como = ref camino[k];
+        let h = hijo(ref l, t, ref como);
+        if h == 0 {
+            let n = nodo(mut l, Clase.Tabla, "");
+            l.nodos[n].implicita = true;
+            l.nodos[n].punteada = puntos;
+            l.nodos[n].en_linea = dentro;
+            cuelga(mut l, t, como.copy(), n);
+            t = n;
+            continue;
+        }
+        if l.nodos[h].de_tablas {
+            t = l.nodos[h].hijos[l.nodos[h].hijos.len() - 1];
+        } else if l.nodos[h].clase == Clase.Tabla and (dentro or not l.nodos[h].en_linea) {
+            t = h;
+        } else {
+            return Err(mal(ref l, f"a '{como}' no se le puede añadir nada"));
+        }
+        if puntos and not l.nodos[t].implicita { return Err(mal(ref l, f"'{como}' ya está")); }
+    }
+    Ok(t)
+}
+
+/// `clave = valor`, en una tabla.
+fn pareja(l: mut Lector, tabla: U32, dentro: Bool, hondo: U64) -> Result[(), Fallo] effects { alloc } {
+    let camino = clave(mut l)?;
+    // Entre llaves se puede cambiar de línea a los dos lados del `=`.
+    if dentro { huecos(mut l)?; }
+    if byte(ref l, l.i) != 61 { return Err(mal(ref l, "falta '=' detrás de la clave")); }
+    l.i += 1;
+    if dentro { huecos(mut l)?; } else { blancos(mut l); }
+    let v = valor(mut l, hondo)?;
+    let t = baja(mut l, tabla, ref camino, true, dentro)?;
+    let como = ref camino[camino.len() - 1];
+    // Con puntos se llega a una tabla hecha con puntos, y sin ellos, a la que está abierta.
+    if hijo(ref l, t, ref como) != 0 or camino.len() > 1 and not l.nodos[t].punteada {
+        return Err(mal(ref l, f"'{como}' ya está"));
+    }
+    cuelga(mut l, t, como.copy(), v);
+    Ok(())
+}
+
+fn valor(l: mut Lector, hondo: U64) -> Result[U32, Fallo] effects { alloc } {
+    if hondo > tope() { return Err(mal(ref l, "hay demasiadas listas y tablas unas dentro de otras")); }
+    let c = byte(ref l, l.i);
+    if c == 34 or c == 39 {
+        let t = entre_comillas(mut l, c, true)?;
+        return Ok(nodo(mut l, Clase.Texto, t));
+    }
+    if c != 91 and c != 123 { return suelto(mut l); }
+    let es_lista = c == 91;
+    let cierra: U8 = if es_lista { 93 } else { 125 };
+    let n = nodo(mut l, if es_lista { Clase.Lista } else { Clase.Tabla }, "");
+    l.i += 1;
+    while true {
+        huecos(mut l)?;
+        if byte(ref l, l.i) == cierra { break; }
+        if es_lista {
+            let v = valor(mut l, hondo + 1)?;
+            l.nodos[n].hijos.push(v);
+        } else {
+            pareja(mut l, n, true, hondo + 1)?;
+        }
+        huecos(mut l)?;
+        if byte(ref l, l.i) == cierra { break; }
+        if byte(ref l, l.i) != 44 {
+            return Err(mal(ref l, if es_lista { "falta ',' o ']'" } else { "falta ',' o '}'" }));
+        }
+        l.i += 1;
+    }
+    l.i += 1;
+    l.nodos[n].en_linea = true;
+    Ok(n)
+}
+
+/// `[a.b]` o `[[a.b]]`: da la tabla que queda abierta.
+fn cabecera(l: mut Lector) -> Result[U32, Fallo] effects { alloc } {
+    let doble = byte(ref l, l.i + 1) == 91;
+    l.i += if doble { 2 } else { 1 };
+    let camino = clave(mut l)?;
+    if byte(ref l, l.i) != 93 or doble and byte(ref l, l.i + 1) != 93 {
+        return Err(mal(ref l, "falta cerrar los corchetes"));
+    }
+    l.i += if doble { 2 } else { 1 };
+    let t = baja(mut l, 0, ref camino, false, false)?;
+    let como = ref camino[camino.len() - 1];
+    let ya = hijo(ref l, t, ref como);
+    if not doble {
+        if ya == 0 {
+            let n = nodo(mut l, Clase.Tabla, "");
+            cuelga(mut l, t, como.copy(), n);
+            return Ok(n);
+        }
+        if not l.nodos[ya].implicita or l.nodos[ya].punteada { return Err(mal(ref l, f"'{como}' ya está")); }
+        l.nodos[ya].implicita = false;
+        return Ok(ya);
+    }
+    if ya != 0 and not l.nodos[ya].de_tablas {
+        return Err(mal(ref l, f"'{como}' ya está, y no es una lista de tablas"));
+    }
+    let mut lista = ya;
+    if ya == 0 {
+        lista = nodo(mut l, Clase.Lista, "");
+        l.nodos[lista].de_tablas = true;
+        cuelga(mut l, t, como.copy(), lista);
+    }
+    let n = nodo(mut l, Clase.Tabla, "");
+    l.nodos[lista].hijos.push(n);
+    Ok(n)
+}
+
+/// Lee un documento.
+pub fn lee(t: ref Text) -> Result[Documento, Fallo] effects { alloc } {
+    let mut l = Lector { b: t.bytes(), i: 0, nodos: [] };
+    // La marca que algunos editores ponen delante.
+    if byte(ref l, 0) == 239 and byte(ref l, 1) == 187 and byte(ref l, 2) == 191 { l.i = 3; }
+    let mut abierta = nodo(mut l, Clase.Tabla, "");
+    while true {
+        huecos(mut l)?;
+        if acaba(ref l) { break; }
+        if l.b[l.i] == 91 { abierta = cabecera(mut l)?; } else { pareja(mut l, abierta, false, 1)?; }
+        fin_de_linea(mut l)?;
+    }
+    Ok(Documento { nodos: l.nodos })
+}
