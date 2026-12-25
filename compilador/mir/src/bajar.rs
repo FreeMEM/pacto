@@ -1049,8 +1049,8 @@ impl<'p> B<'p> {
                 self.check(Check::Requires { f: crate::nombre_visible(&tf.nombre).to_string(), cond: o, frase: c.frase.clone(), pos: c.pos });
                 self.cerrar_temps();
             }
-            for (id, e) in &tf.olds {
-                let l = self.local(format!("_old{id}"), e.ty.clone(), ClaseMir::Valor, false);
+            for (k, (id, e)) in tf.olds.iter().enumerate() {
+                let l = self.local(format!("_old{k}"), e.ty.clone(), ClaseMir::Valor, false);
                 let o = self.op(e);
                 let o = self.propio_op(o, &e.ty);
                 self.emit(Instr::Asigna(Lugar::de(l), Valor::Usa(o)));

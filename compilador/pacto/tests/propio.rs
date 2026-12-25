@@ -2,6 +2,7 @@
 //! repositorio, también en los que están mal a propósito.
 
 mod arbol;
+mod pasos;
 mod tipado;
 
 use pacto_sintaxis::modulos::cargar;
@@ -535,4 +536,43 @@ fn el_tipador_da_los_mismos_tipos() {
     let mudos: Vec<&String> = salen[todos..todos + hechos].iter().filter(|(_, _, suya)| suya.trim().is_empty()).map(|x| &x.1).collect();
     println!("{} dicen algo", salen.iter().filter(|x| !x.2.trim().is_empty()).count());
     assert!(mudos.is_empty(), "no pasan el comprobador:\n{mudos:?}");
+}
+
+/// Lo que tiene que escribir `propio/pasos.pacto` de un programa. Nada, si no se puede compilar.
+fn pasos_de(ruta: &str, fuente: &str) -> String {
+    let leer = |r: &str| std::fs::read_to_string(repo().join(r)).map_err(|e| e.to_string());
+    let Some(p) = cargar(ruta, fuente.to_string(), &leer).prog else { return String::new() };
+    if !pacto_comprobar::comprobar(&p, "").0.is_empty() {
+        return String::new();
+    }
+    pacto_comprobar::tipado::tipar(&p).map(|t| pasos::programa(&pacto_mir::bajar(&t))).unwrap_or_default()
+}
+
+/// Una línea de `propio/pasos.pacto` con los números con decimales, que salen como están escritos, por su valor.
+fn decimales_por_su_valor(l: &str) -> String {
+    if !l.contains("decimal:") {
+        return l.into();
+    }
+    l.split(' ').map(|x| {
+        let v: Vec<&str> = x.split(':').collect();
+        match v[..] {
+            ["decimal", n, "F32"] => format!("decimal:{}:F32", n.parse::<f32>().unwrap()),
+            ["decimal", n, "F64"] => format!("decimal:{}:F64", n.parse::<f64>().unwrap()),
+            _ => x.into(),
+        }
+    }).collect::<Vec<_>>().join(" ")
+}
+
+#[test]
+fn la_bajada_da_los_mismos_pasos() {
+    let mut sueltos: Vec<String> = include_str!("arbol/tipos.txt").lines().chain(include_str!("arbol/pasos.txt").lines())
+        .map(|l| format!("module m\n{}\n", l.replace('⏎', "\n"))).collect();
+    sueltos.extend(estropeados(&sueltos, cuantos_estropeados()));
+    sueltos.extend(estropeados(&cortos(), cuantos_estropeados()));
+    let salen = pasa("pasos", &sueltos);
+    let mal: Vec<String> = salen.iter().filter_map(|(ruta, fuente, suya)| {
+        distinta(ruta, fuente, &suya.lines().map(decimales_por_su_valor).collect::<Vec<_>>(), &pasos_de(ruta, fuente))
+    }).collect();
+    println!("{} dicen algo", salen.iter().filter(|x| !x.2.trim().is_empty()).count());
+    assert!(mal.is_empty(), "{} distintos:\n{}", mal.len(), mal.iter().take(30).cloned().collect::<Vec<_>>().join("\n"));
 }

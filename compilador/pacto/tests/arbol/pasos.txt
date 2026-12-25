@@ -1,0 +1,75 @@
+fn f(x: ref U8) -> U8 { x }
+fn f(x: U64) -> U64 effects { alloc } { let mut l = [[1], [2]]; let a: List[U64] = [x]; l.push(a); l[0][0] + l.len() }
+fn f(a: Option[Text], b: Text) -> Text effects { alloc } { a.unwrap_or(b) }
+fn f(a: Option[Text]) -> Text effects { alloc } { a.unwrap_or("nada" + "x") }
+fn f(a: Option[U8], b: U8) -> U8 { a.unwrap_or(b) }
+fn f(l: List[Text], i: U64) -> Option[Text] effects { alloc } { l.get(i) }
+fn f(l: ref List[U8], i: U64) -> Option[U8] { l.get(i) }
+fn f(a: Array[U8, 3], i: U64) -> Bool { a[i] == 1 or a.is_empty() or a.len() == 3 }
+type P { a: Text, b: List[Text], c: U8 }⏎fn f(p: P) -> Text effects { alloc } { p.a }⏎fn g(p: P) -> List[Text] effects { alloc } { let x = p.b; x }
+type P { a: Text, b: List[Text] }⏎type Q { p: P, t: Text, n: U8 }⏎fn f(q: Q) -> Text effects { alloc } { let x = q.p.a; x }
+type P { a: Text, b: List[Text], c: U8 }⏎fn f(p: P) -> U64 effects { alloc } { let P { a, mut b, c: _ } = p; b.push(a); b.len() }
+type P { a: Text, b: List[Text], c: U8 }⏎fn f(p: P) -> U64 effects { alloc } { let P { a: _, b, c } = p; b.len() + c }
+fn f(l: mut List[Text], t: Text) effects { alloc } { l[0] = t; l[1] = "a" + "b"; }
+fn f(t: Text) -> Text effects { alloc } { let mut x = t; x = x + "a"; x = "b"; x }
+fn f(t: mut Text) effects { alloc } { t = t + "a"; }
+fn f(n: U64) -> U64 { let mut k = 0; let mut s: U64 = 0; while k < n { k += 1; if k == 3 { continue; } if k > 9 { break; } s += k; } s }
+fn f(l: List[Text]) -> U64 effects { alloc } { let mut n: U64 = 0; for x in l { let y = x + "a"; if y == "ba" { continue; } let z = y + "b"; if z.len() > 4 { break; } n += z.len(); } n }
+fn f(l: ref List[Text]) -> Text effects { alloc } { for i in 0..l.len() { let t = l[i].copy(); if t == "a" { return t; } } "no" }
+fn f(l: List[Text]) -> U64 effects { alloc } { let mut n: U64 = 0; for x in l { let mut l = 2; l += x.len(); n += l; } n }
+type P { l: List[U8], n: U64 }⏎fn f(p: ref P) -> U64 effects { alloc } { let mut n: U64 = 0; for x in p.l { let mut p: U64 = x; p += 1; if p == 7 { continue; } n += p; } for x in [1, 2, 3] { n += x; } n }
+fn f(l: List[List[Text]]) -> U64 effects { alloc } { let mut n: U64 = 0; for a in l { for b in a { if b == "x" { break; } n += 1; } } n }
+fn f(x: Result[Text, U8]) -> Result[Text, U8] effects { alloc } { let y = x?; Ok(y + "a") }
+fn f(x: Option[List[Text]]) -> Option[U64] effects { alloc } { let y = x?; Some(y.len()) }
+fn g() -> Result[U64, Text] effects { alloc } { Err("no" + "a") }⏎fn f(t: Text) -> Result[U64, Text] effects { alloc } { let a = t + "b"; let n = g()?; Ok(n + a.len()) }
+fn f(x: Option[Text]) -> Text effects { alloc } { match x { Some(t) => t.copy(), None => "nada" } }
+fn g(n: U8) -> Option[Text] effects { alloc } { if n > 1 { Some("a" + "b") } else { None } }⏎fn f(n: U8) -> Text effects { alloc } { match g(n) { Some(t) => t, None => "nada" } }⏎fn h(n: U8) -> Text effects { alloc } { let Some(t) = g(n) else { return "x"; }; t }
+enum E { A(a: Text, b: List[Text]), B(n: U8), C }⏎fn g(n: U8) -> E effects { alloc } { if n > 1 { E.A("a" + "b", ["c"]) } else { E.B(n) } }⏎fn f(n: U8) -> U64 effects { alloc } { match g(n) { E.A(a, _) => a.len(), E.B(3) => 1, E.B(k) => k, _ => 0 } }
+enum E { A(a: Option[Text], b: Text), C }⏎fn g() -> E effects { alloc } { E.A(Some("x" + "y"), "z") }⏎fn f() -> Text effects { alloc } { match g() { E.A(Some(t), _) => t, E.A(None, b) => b, E.A(_, b) => b, E.C => "c" } }
+fn f(t: Text) -> U8 { match t { "a" => 1, "b" => 2, _ => 3 } }
+fn f(b: Bool) -> U8 { match b { true => 1, false => 2 } }
+fn f(n: I8) -> U8 { match n { -1 => 1, 0 => 2, x => if x > 5 { 3 } else { 4 } } }
+fn f(n: U64) -> Text effects { alloc } { if n == 1 { "uno" } else if n == 2 { "dos" + "s" } else { n.to_text() } }
+fn f(a: Text, b: Bool) -> Text effects { alloc } { let x = if b { a } else { "no" }; x + "z" }
+fn f(a: ref Text, b: Bool) -> Text effects { alloc } { let x = if b { a.copy() } else { "no" }; x }
+fn f(n: U64) -> U64 requires n > 0 "n es positivo" requires n < 100 ensures result >= n "crece" ensures result > old(n) { n + 1 }
+fn f(l: mut List[Text]) effects { alloc } requires l.len() > 0 ensures l.len() == old(l.len()) + 1 "una más" { l.push("a"); }
+fn f(l: List[Text], t: Text) -> List[Text] effects { alloc } ensures result.len() == old(l.len()) + old(t.len()) { l }
+type Por = U8 where value <= 100⏎type Medio = Por where value <= 50⏎fn f(n: U64) -> Medio { let m: Medio = n; m }⏎fn g(m: Medio) -> U64 { f(m) + 1 }
+type Por = U8 where value <= 100⏎fn g(m: Por, n: U8) -> U8 { m }⏎fn f(n: U64) -> U8 { g(n, n) }⏎fn h() -> Por { 200 }
+type Nom = Text where value.len() > 0⏎fn f(t: Text) -> Nom effects { alloc } { t }⏎fn g(t: Nom) -> Text effects { alloc } { t + "a" }
+fn f() -> I64 { -9223372036854775808 }⏎fn g() -> I8 { -128 }⏎fn h() -> F32 { -1.5 }⏎fn i(x: F64) -> F64 { -x }⏎fn j(x: I16) -> I16 { -x }⏎fn k() -> I32 { -0 }
+fn f(a: I8, b: I8) -> I8 { a / b + a % b - a * b }⏎fn g(a: U8, b: U8) -> U8 { a / b + a % b - a * b }⏎fn h(a: U8, b: U8) -> U8 { a +% b -% a *% b }
+fn f(a: U32, b: U32) -> U32 { ((a << b) >> 1) & ~a | b ^ a }
+fn f(a: U8, b: U64) -> U64 { a + b }⏎fn g(a: U8, b: I64) -> I64 { a - b }⏎fn h(a: U32, b: I32) -> Bool { a < b }
+fn f(a: F32, b: F64) -> F64 { a.to_f64() * b + b.to_f64() }⏎fn g(a: U8) -> F32 { a.to_f32() }⏎fn h(a: F64) -> I64 { a.sqrt().abs().to_i64() }
+fn f(a: Bool, b: Bool, t: Text) -> Bool effects { alloc } { a and t + "a" == "ba" or not b }
+fn f(l: mut List[U64], n: U64) effects { alloc, par } { par for i in 0..n with mut l { l[i] = i * n; } }
+fn f(l: mut List[U64], m: ref List[U64], t: Text) effects { alloc, par } { par for i in 0..l.len() with mut l { let k = m[i]; let mut s: U64 = 0; for j in 0..k { s += j + t.len(); } for x in m { s += x; } if s > 3 { let z = s; l[i] = z; } else { let w = s + 1; l[i] = w; } } par for i in 0..m.len() with mut l { l[i] = 1; } }
+type P { a: U8, b: U8 }⏎fn f(l: mut List[U8], p: P, o: Option[U8]) effects { par, alloc } { par for i in 0..l.len() with mut l { let q = p.copy(); let P { a, b } = q; l[i] = match o { Some(x) => x, None => a + b }; } }
+fn f['a](x: ref['a] Text) -> ref['a] Text { x }⏎fn g(t: Text) -> U64 { f(ref t).len() }
+type P { a: U8, t: Text }⏎fn f['a](x: ref['a] List[P]) -> ref['a] P { return ref x[0]; }⏎fn g['a](x: ref['a] List[P]) -> ref['a] P { ref x[1] }⏎fn h(l: List[P]) -> U8 { let p = f(ref l); p.a + g(ref l).a }
+type P { a: U8, t: Text }⏎fn f(l: List[P]) -> U64 effects { alloc } { let p = ref l[0]; let t = p.t.copy(); p.a + t.len() }
+fn g(l: List[Text]) -> List[Text] { l }⏎fn f() -> Text effects { alloc } { g(["a", "b"])[1].copy() }⏎fn h() -> U64 effects { alloc } { g(["a"]).len() + g([])[0].len() }
+type P { a: U8, t: Text }⏎fn g() -> P effects { alloc } { P { t: "a" + "b", a: 3 } }⏎fn f() -> Text effects { alloc } { g().t }⏎fn h() -> U8 effects { alloc } { g().a }
+fn f(n: U64) -> U64 { let a = { let b = n + 1; b * 2 }; a }⏎fn g(t: Text) -> Text effects { alloc } { let a = { let b = t + "x"; b }; a }
+type P { a: U8, t: Text }⏎fn g() -> P effects { alloc } { P { t: "a", a: 3 } }⏎fn f() -> Text effects { alloc } { let a = { let p = g(); p.t }; a }
+fn f(n: U64) -> U64 { if n == 0 { return 1; } n * f(n - 1) }⏎fn g(n: U64) { if n == 0 { return; } g(n - 1); }
+fn f(t: Text) -> U64 effects { alloc } { let mut n: U64 = 0; for x in t.trim().split(",") { n += x.len(); } n }⏎fn g(t: Text) -> U64 effects { alloc } { let mut n: U64 = 0; for l in t.lines() { if l.contains("a") { n += 1; } } n }
+fn f(t: Text) -> Bool { let a: Option[U64] = None; a.is_some() or a.is_none() }⏎fn g(r: Result[U8, Text]) -> Bool { r.is_ok() or r.is_err() }
+fn f() -> Array[U8, 3] { Array.fill(0) }⏎fn g() -> Array[U8, 2] { let mut a: Array[U8, 2] = [1, 2]; a[0] = a[1]; for i in 0..a.len() { a[i] = 1; } a }⏎fn h(a: Array[U8, 4]) -> U64 { let mut n: U64 = 0; for x in a { n += x; } n }
+type C[T] { x: T, n: U64 }⏎fn f[T](x: T) -> C[T] { C { x: x, n: 1 } }⏎fn g[T](c: C[T]) -> T { c.x }⏎fn h() -> Text effects { alloc } { g(f("a" + "b")) }⏎fn i(n: U8) -> U8 { g(f(n)) }
+fn main(out: Key[Console], disco: Key[FsRead]) -> Result[(), IoError] effects { console.print, fs.read, alloc } { let t = disco.read_text("a" + "b")?; out.print(f"hay {t.len()} de {t} y {1 + 2}"); out.print(3); Ok(()) }
+fn f(l: mut List[Text]) -> Option[Text] effects { alloc } { let x = l.pop(); let _y = l.pop(); x }⏎fn g(l: mut List[Text]) effects { alloc } { l.pop(); l.push(l[0].copy()); }
+fn f(o: mut Option[Text]) -> Text effects { alloc } { match o.take() { Some(t) => t, None => "" } }
+fn f(n: U64) -> U64 { let mut k = n; while true { k += 1; if k > 10 { return k; } } k }
+fn f(l: ref List[U64], n: U64) -> U64 requires n < l.len() ensures result == l[old(n)] { l[n] }
+fn f['a](x: ref['a] List[U64]) -> ref['a] U64 { ref x[0] }⏎fn g(l: ref List[U64]) -> U64 { l[f(ref l)] + f(ref l) }
+fn f(x: U64, y: I64) -> Bool { x < 18446744073709551616 and y > -9223372036854775809 }⏎fn g(x: U64, y: I64) -> Bool { x > y and x > -1 }
+fn f['a](x: ref['a] List[Option[Text]]) -> ref['a] Option[Text] { ref x[0] }⏎fn g(l: List[Option[Text]]) -> U64 { match f(ref l) { Some(t) => t.len(), None => 0 } }
+fn f['a](x: ref['a] List[Option[Text]]) -> ref['a] Option[Text] { ref x[0] }⏎fn g(l: List[Option[Text]]) -> Text effects { alloc } { let Some(t) = f(ref l) else { return "no"; }; t.copy() }
+fn f(t: Text) -> Text effects { alloc } { return { t }; }⏎fn g(t: Text) -> Text effects { alloc } { { t } }
+fn f(t: Text) -> Text effects { alloc } { return if t == "a" { t } else { "b" }; }
+fn f(n: U64) -> U64 effects { alloc } { let mut s: U64 = 0; for i in 0..n { let t = i.to_text(); if i == 3 { continue; } if i == 5 { continue; } if t == "9" { break; } if t == "10" { break; } s += t.len(); } s }
+fn f(l: mut List[U64], m: ref List[U64]) effects { alloc, par } { par for i in 0..l.len() with mut l { let mut k: U64 = 0; while k < 5 { let _a: U8 = 1; let b = k + 1; k = b; } for j in 0..k { let _c: U8 = 2; let d = j; k += d; } for x in m { let _e: U8 = 3; let g = x; k += g; } l[i] = k; } }
+type P { a: Text, n: U64 }⏎fn f(l: mut List[U64], p: ref P) effects { alloc, par } { par for i in 0..l.len() with mut l { let P { a: _a, n } = p.copy(); let o = Some(n); if let_no(n) { let _z: U8 = 1; let y = n; l[i] = y; } else { let _w: U8 = 1; let v = i; l[i] = v; } match o { Some(q) => { let _u: U8 = 1; let r = q; l[i] += r; }, None => {}, } } }⏎fn let_no(n: U64) -> Bool { n > 1 }

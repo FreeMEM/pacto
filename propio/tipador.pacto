@@ -64,7 +64,8 @@ type Suya {
 
 // --- el árbol ---
 
-fn pon(t: mut Tipador, que: Que, tipo: U32, f: U32, dato: U32, hijos: List[U32]) -> U32 effects { alloc } {
+/// Añade un nodo.
+pub fn pon(t: mut Tipador, que: Que, tipo: U32, f: U32, dato: U32, hijos: List[U32]) -> U32 effects { alloc } {
     let primero = t.hijos.len();
     for x in hijos { t.hijos.push(x); }
     t.nodos.push(Nodo { que: que, tipo: tipo, ficha: f, dato: dato, otro: 0, primero: primero, cuantos: hijos.len() });
@@ -114,7 +115,8 @@ fn dentro(t: ref Tipador, k: U32, nombre: U32, j: U64) -> U32 {
     if k == 0 or tipos.nombre(ref t.c.t, k) != nombre { 0 } else { tipos.arg(ref t.c.t, k, j) }
 }
 
-fn es(t: ref Tipador, k: U32, nombre: U32) -> Bool { k != 0 and tipos.nombre(ref t.c.t, k) == nombre }
+/// Si un tipo se llama así, lleve lo que lleve.
+pub fn es(t: ref Tipador, k: U32, nombre: U32) -> Bool { k != 0 and tipos.nombre(ref t.c.t, k) == nombre }
 
 /// Lo que hay debajo de un tipo con condición; los demás, tal cual.
 pub fn base_de(t: mut Tipador, k: U32) -> U32 effects { alloc } { base.base_de(mut t.c, k) }
@@ -123,11 +125,29 @@ fn es_refinado(t: ref Tipador, k: U32) -> Bool {
     k != 0 and base.es_forma(ref t.c, tipos.nombre(ref t.c.t, k), Forma.Refinado)
 }
 
-fn es_entero(t: ref Tipador, k: U32) -> Bool {
+/// Si es un entero, también los de 128 bits.
+pub fn es_entero(t: ref Tipador, k: U32) -> Bool {
     k != 0 and (k == t.i128 or tipos.es_entero(ref t.c.t, tipos.nombre(ref t.c.t, k)))
 }
 
-fn es_decimal(t: ref Tipador, k: U32) -> Bool { k != 0 and tipos.es_decimal(ref t.c.t, tipos.nombre(ref t.c.t, k)) }
+/// Si es F32 o F64.
+pub fn es_decimal(t: ref Tipador, k: U32) -> Bool { k != 0 and tipos.es_decimal(ref t.c.t, tipos.nombre(ref t.c.t, k)) }
+
+/// Si es un recurso de una biblioteca de C.
+pub fn es_recurso(t: ref Tipador, k: U32) -> Bool {
+    k != 0 and base.es_forma(ref t.c, tipos.nombre(ref t.c.t, k), Forma.Recurso)
+}
+
+/// Lo que hay justo debajo de un tipo con condición.
+pub fn debajo(t: ref Tipador, k: U32) -> Option[U32] {
+    for r in t.refinados { if tipos.es_solo(ref t.c.t, k, r.nombre) { return Some(r.base); } }
+    None
+}
+
+/// Si la función que dice este tipo es de una biblioteca de C.
+pub fn es_de_fuera(t: ref Tipador, cual: U32) -> Bool {
+    hijo(ref t.c, base.declarada(ref t.c, tipos.nombre(ref t.c.t, cual)), 6) == 0
+}
 
 /// Si un valor de este tipo se copia al usarlo.
 pub fn es_copia(t: mut Tipador, k: U32) -> Bool effects { alloc } { k == t.nunca or base.se_copia(mut t.c, k) }
@@ -139,14 +159,14 @@ fn tipo_en(t: mut Tipador, n: U32) -> U32 effects { alloc } {
 }
 
 /// Cuál es un entero entre los del sistema: los cuatro primeros no llevan signo, y cada uno tiene el doble que el anterior.
-fn sitio(t: ref Tipador, k: U32) -> U64 {
+pub fn sitio(t: ref Tipador, k: U32) -> U64 {
     let n = tipos.nombre(ref t.c.t, k);
     for j in 0..t.c.t.s.enteros.len() { if t.c.t.s.enteros[j] == n { return j; } }
     7
 }
 
 /// El tipo más estrecho en el que caben dos enteros.
-fn comun(t: mut Tipador, a: U32, b: U32) -> U32 effects { alloc } {
+pub fn comun(t: mut Tipador, a: U32, b: U32) -> U32 effects { alloc } {
     if a == b { return a; }
     if a == t.i128 or b == t.i128 { return t.i128; }
     let x = sitio(ref t, a);
@@ -1208,7 +1228,7 @@ fn bloque(t: mut Tipador, n: U32, esp: U32, consume: Bool) -> U32 effects { allo
 }
 
 /// Si es una llamada a una función que devuelve una dirección.
-fn da_direccion(t: mut Tipador, x: U32) -> Bool effects { alloc } {
+pub fn da_direccion(t: mut Tipador, x: U32) -> Bool effects { alloc } {
     if t.nodos[x].que != Que.Llamada { return false; }
     let fun = base.declarada(ref t.c, tipos.nombre(ref t.c.t, t.nodos[x].dato));
     let presta = forma(ref t.c, hijo(ref t.c, fun, 3)) == Forma.Prestado;
@@ -1354,7 +1374,12 @@ fn contratos(t: mut Tipador, n: U32, cual: Forma) -> List[Contrato] effects { al
         let suya = expresion(mut t, cond, logico, false);
         let mut texto = if frase == 0 { "" } else { t.c.l.fichas[ficha(ref t.c, frase)].texto.copy() };
         if texto == "" { texto = escrito.expresion(ref t.c.l, cond, 0); }
-        da.push(Contrato { n: suya, texto: texto });
+        da.push(Contrato {
+            n: suya,
+            texto: texto,
+            ficha: ficha(ref t.c, cond),
+            frase: if frase == 0 { 0 } else { ficha(ref t.c, frase) },
+        });
     }
     da
 }
@@ -1409,6 +1434,8 @@ fn funcion(t: mut Tipador, n: U32, cual: U32) effects { alloc } {
     t.funciones.push(Funcion {
         cual: cual,
         nodo: n,
+        par: 0,
+        params: cuantos(ref t.c, recibe),
         da: da,
         presta: presta,
         ficha: en,
@@ -1434,8 +1461,8 @@ fn anota(t: ref Tipador, k: U32, vistos: mut List[Bool], faltan: mut List[U32]) 
     if hay > 0 and suyo { faltan.push(k); }
 }
 
-/// Los tipos de lo que lleva un registro o una enumeración.
-fn lo_que_lleva(t: mut Tipador, k: U32) -> List[U32] effects { alloc } {
+/// Los tipos de lo que lleva un registro o una enumeración; ninguno, si no lo es.
+pub fn lo_que_lleva(t: mut Tipador, k: U32) -> List[U32] effects { alloc } {
     let n = tipos.nombre(ref t.c.t, k);
     let mut da: List[U32] = [];
     if base.es_forma(ref t.c, n, Forma.Registro) {

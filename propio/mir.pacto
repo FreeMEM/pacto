@@ -1,0 +1,217 @@
+module propio.mir level 1
+
+// Un programa en pasos sencillos: cada función es una lista de bloques, y un bloque, una lista de pasos con una salida al
+// final. Lo que se entrega y lo que se suelta es un paso, y cada comprobación, otro, para poder quitar las que sobran. Es
+// compilador/mir/src/lib.rs.
+//
+// Las variables, los bloques, los pasos y los operandos de todas las funciones van seguidos, cada cosa en su lista; una
+// función dice dónde empiezan y acaban los suyos.
+
+use propio.tipador.{Tipador}
+
+/// Qué es un operando. `de`, `dato` y `otro` se explican donde se usan.
+pub enum Es {
+    /// Los tres siguientes son lugares, y salen de otro, `de`. `dato`: la variable.
+    Variable,
+    /// `dato`: qué campo.
+    Campo,
+    /// `dato`: el operando con el índice.
+    Indice,
+    /// Lo que lleva una variante. `dato`: cuál, y `otro`: qué campo.
+    Carga,
+    /// `dato`: su número, un sitio de `textos`.
+    Entero,
+    Decimal,
+    /// `dato`: 1 si es verdad.
+    Logico,
+    Unidad,
+    /// Un `CPtr` nulo.
+    Nulo,
+}
+
+/// Lo que se lee, o donde se escribe.
+pub type Operando {
+    es: Es,
+    tipo: U32,
+    de: U32,
+    dato: U32,
+    otro: U32,
+}
+
+/// De dónde sale una variable.
+pub enum Origen {
+    /// Está escrita en el programa.
+    Escrita,
+    /// Guarda un valor intermedio, que se suelta al acabar la sentencia.
+    Temporal,
+    /// Guarda la dirección que ha dado una llamada.
+    Direccion,
+    /// Lo que valía algo al entrar (`old`). `nombre`: cuál.
+    Vieja,
+    /// Lo que devuelve la función.
+    Devuelta,
+}
+
+pub type Variable {
+    origen: Origen,
+    nombre: U32,
+    tipo: U32,
+    /// Si lo que guarda es la dirección del valor: leerla es leer lo que hay allí.
+    es_direccion: Bool,
+    /// Ella misma, como operando.
+    operando: U32,
+}
+
+/// Lo que hace un paso. Los que calculan algo lo dejan en `en`. Entre corchetes, sus argumentos.
+pub enum Hace {
+    /// Se ha quitado.
+    Nada,
+    /// Lo que vale [a].
+    Usa,
+    /// [a, b] entre números de `tipo`, sin comprobar. `dato`: cuál de `con_tipos.cuentas()`.
+    Cuenta,
+    /// [a, b], de `tipo`. `dato`: cuál de `con_tipos.comparaciones()`.
+    Compara,
+    No,
+    /// `-a` entre decimales.
+    Niega,
+    /// De un entero de tipo `de` a uno de `tipo`.
+    Convierte,
+    /// A un decimal de `tipo`.
+    ADecimal,
+    /// De un decimal a I64.
+    AEntero,
+    /// `dato`: la ficha que lo lleva.
+    Texto,
+    Junta,
+    /// Una lista o un Array con esos elementos, de `tipo`.
+    Lista,
+    /// Un Array con todos iguales a [a].
+    Rellena,
+    /// De `tipo`, con todos sus campos.
+    Registro,
+    /// De `tipo`. `dato`: qué variante.
+    Variante,
+    /// `dato`: qué función.
+    Llama,
+    /// Lo mismo, una de una biblioteca de C.
+    LlamaFuera,
+    /// Reparte las vueltas [desde, hasta] entre los hilos. `dato` y `otro`: de qué función es el cuerpo, y cuál de los suyos.
+    Reparte,
+    /// Un método de una llave, de un valor y de un decimal. `dato`: su nombre.
+    Llave,
+    Metodo,
+    DeDecimal,
+    /// Copia a fondo un lugar.
+    Copia,
+    /// La dirección de un lugar, para una variable que las guarda.
+    Direccion,
+    /// Un texto prestado, que nadie suelta.
+    Vista,
+    /// Qué variante hay en un lugar.
+    Etiqueta,
+    /// El texto de un valor.
+    Muestra,
+
+    /// Apunta si la variable `en` tiene algo que soltar. `dato`: 1 si es así.
+    Marca,
+    /// Suelta la variable `en` si está marcada, y le quita la marca.
+    SueltaSi,
+    /// Suelta lo que hay en el lugar `en`.
+    Suelta,
+
+    /// Que [a, b] no se pase de `tipo`. `dato`: la cuenta.
+    MiraCuenta,
+    /// Que [a] no sea 0.
+    MiraCero,
+    /// Que [a] sea menos que los bits de `tipo`.
+    MiraDesplaza,
+    /// Que el índice esté en la lista: [lista, índice].
+    MiraIndice,
+    /// Que [a], de tipo `de`, quepa en `tipo`. `dato`: la función que lo dice si falla, o 0 si es esta.
+    MiraRango,
+    /// Que cumpla la condición de `tipo`. `dato`: lo mismo.
+    MiraRefinado,
+    /// Que se cumpla el contrato [condición]. `dato`: la ficha de su frase, o 0.
+    MiraRequiere,
+    /// Lo mismo, [condición, lo que se devuelve].
+    MiraAsegura,
+    /// Que no haya ya demasiadas llamadas anidadas. `dato`: a qué función se llama.
+    MiraHondo,
+    /// Que un decimal quepa en I64.
+    MiraAEntero,
+}
+
+pub type Paso {
+    hace: Hace,
+    en: U32,
+    tipo: U32,
+    de: U32,
+    dato: U32,
+    otro: U32,
+    ficha: U32,
+    /// Sus argumentos son `args[primero..primero + cuantos]`.
+    primero: U32,
+    cuantos: U32,
+}
+
+/// Un argumento. `modo`: cómo se pasa, en una llamada.
+pub type Arg {
+    n: U32,
+    modo: U32,
+}
+
+/// Cómo acaba un bloque.
+pub enum Fin {
+    /// Aquí no se llega.
+    Nunca,
+    /// Va a `a`.
+    Salta,
+    /// Si `mira`, a `a`; si no, a `b`.
+    Si,
+    /// Si la etiqueta `mira` es `cual`, a `a`; si no, a `b`.
+    Segun,
+    /// Devuelve `mira`.
+    Devuelve,
+}
+
+pub type Bloque {
+    /// Sus pasos son `pasos[desde..hasta]`.
+    desde: U32,
+    hasta: U32,
+    fin: Fin,
+    mira: U32,
+    cual: U32,
+    a: U32,
+    b: U32,
+}
+
+pub type Funcion {
+    /// El tipo que dice cuál es, o el tipo cuya condición mira.
+    cual: U32,
+    par: U32,
+    de_un_tipo: Bool,
+    /// Si lleva la cuenta de las llamadas anidadas.
+    cuenta: Bool,
+    ficha: U32,
+    /// Lo que da, y la variable donde lo deja.
+    da: U32,
+    en: U32,
+    /// Sus variables, las primeras de ellas los parámetros, y sus bloques; se entra por el primero.
+    params: U32,
+    variables: U32,
+    hasta_variable: U32,
+    bloques: U32,
+    hasta_bloque: U32,
+}
+
+pub type Mir {
+    t: Tipador,
+    funciones: List[Funcion],
+    variables: List[Variable],
+    bloques: List[Bloque],
+    pasos: List[Paso],
+    args: List[Arg],
+    operandos: List[Operando],
+    textos: List[Text],
+}
