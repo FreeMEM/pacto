@@ -390,7 +390,8 @@ impl<'a> Comprobador<'a> {
     }
 
     /// `c.valor = v` y `l[i] = v` donde el sitio es de un genérico o lleva un `T`: tiene que ser justo su tipo.
-    pub(crate) fn check_destino_generico(&mut self, destino: &Expr, valor: &Expr, act: &T) {
+    /// Si no es de esos, `false`, y no mira nada.
+    pub(crate) fn check_destino_generico(&mut self, destino: &Expr, valor: &Expr, act: &T) -> bool {
         /// El tipo de un lugar, y si se llega a él por un registro genérico.
         fn lugar(c: &Comprobador, e: &Expr) -> Option<(T, bool)> {
             match &e.k {
@@ -410,15 +411,16 @@ impl<'a> Comprobador<'a> {
                 _ => None,
             }
         }
-        let Some((t, generico)) = lugar(self, destino) else { return };
+        let Some((t, generico)) = lugar(self, destino) else { return false };
         if !generico && !self.tiene_param(&t) {
-            return;
+            return false;
         }
         if self.mismo(&t, act) {
             self.literales(valor, &t, true);
         } else {
             self.err("E0707", "tipos_incompatibles", format!("'{}': se esperaba {} y llega {}", pacto_sintaxis::fmt_expr(destino), rep(&t), rep(act)), valor.pos);
         }
+        true
     }
 
     /// Lo que no puede ser `T`: una llave (se guardaría) ni un puntero crudo de C (se escaparía).

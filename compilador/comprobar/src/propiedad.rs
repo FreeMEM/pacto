@@ -27,16 +27,16 @@ impl<'a> Comprobador<'a> {
         e.pos
     }
 
-    /// Comprueba un destino. Da lo que cambian o entregan sus índices.
-    pub(crate) fn assign_target(&mut self, target: &Expr, pos: Pos) -> Vec<u64> {
+    /// Comprueba un destino. Da lo que cambian o entregan sus índices, y su tipo.
+    pub(crate) fn assign_target(&mut self, target: &Expr, pos: Pos) -> (Vec<u64>, T) {
         let Some(rv) = Self::root_var(target) else {
             self.err("E0001", "sintaxis", "destino de asignación no válido", pos);
-            return vec![];
+            return (vec![], None);
         };
         let rpos = Self::root_pos(target);
         let Some(v) = self.lookup(rv) else {
             self.err("E0101", "nombre_no_definido", format!("'{rv}' no está definido"), rpos);
-            return vec![];
+            return (vec![], None);
         };
         if !v.mutable {
             let fix = if v.mode == Modo::Own {
@@ -50,23 +50,24 @@ impl<'a> Comprobador<'a> {
         let n = self.ctx().cambiadas.len();
         if !matches!(target.k, ExprK::Var(_)) {
             self.check_not_moved(&v, rpos);
-            self.indices(target);
         }
-        self.ctx().cambiadas.split_off(n)
+        let t = self.sitio(target);
+        (self.ctx().cambiadas.split_off(n), t)
     }
 
-    /// Los índices de un destino, de dentro afuera.
-    fn indices(&mut self, e: &Expr) {
+    /// El tipo de un destino. Sus índices se comprueban de dentro afuera.
+    fn sitio(&mut self, e: &Expr) -> T {
         match &e.k {
-            ExprK::Field { base, .. } => self.indices(base),
-            ExprK::Index { base, idx } => {
-                self.indices(base);
-                let n = self.ctx().miradas.len();
-                self.mira(base);
-                self.expr(idx, false, false);
-                self.ctx().miradas.truncate(n);
+            ExprK::Var(n) => self.lookup(n)?.ty,
+            ExprK::Field { base, nombre } => {
+                let t = self.sitio(base);
+                self.campo_de(&t, nombre, e.pos)
             }
-            _ => {}
+            ExprK::Index { base, idx } => {
+                let t = self.sitio(base);
+                self.elemento_de(base, &t, idx, e.pos)
+            }
+            _ => None,
         }
     }
 

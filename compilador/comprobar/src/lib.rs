@@ -649,6 +649,8 @@ impl<'a> Comprobador<'a> {
             t = self.expr(c, consume, ret_ctx);
             self.apunta_lo_que_mira(c);
             div |= c.sale();
+        } else if !div {
+            t = Some(ty("()"));
         }
         self.pop();
         (t, div)
@@ -663,7 +665,7 @@ impl<'a> Comprobador<'a> {
                 let es_array = ann.as_ref().is_some_and(|a| a.nombre == "Array");
                 let t = match &valor.k {
                     // Un Array se escribe con una lista de exactamente N elementos: vive en la pila, sin alloc.
-                    ExprK::List(items) if es_array => self.literal_array(items, ann.as_ref().unwrap(), valor.pos),
+                    ExprK::List(items) if es_array => self.literal_array(items, &from_node(ann.as_ref().unwrap()), valor.pos),
                     ExprK::Method { recv, nombre: m, .. } if !es_array && m == "fill" && matches!(&recv.k, ExprK::Var(b) if b == "Array") => {
                         self.err("E0901", "tipo_sin_resolver", format!("Array.fill necesita el tipo escrito: let {nombre}: Array[U64, 8] = Array.fill(0);"), valor.pos);
                         self.expr(valor, false, false)
@@ -701,8 +703,11 @@ impl<'a> Comprobador<'a> {
                 false
             }
             Stmt::Assign { destino, valor, pos } => {
-                let cambian = self.assign_target(destino, *pos);
-                let t = self.expr(valor, true, false);
+                let (cambian, sitio) = self.assign_target(destino, *pos);
+                let t = match (&valor.k, &sitio) {
+                    (ExprK::List(items), Some(a)) if a.name == "Array" => self.literal_array(items, a, valor.pos),
+                    _ => self.expr(valor, true, false),
+                };
                 // El valor se calcula antes que los índices del destino.
                 if !self.is_copy(&t) {
                     let mira = self.lo_que_mira(valor);
@@ -718,8 +723,9 @@ impl<'a> Comprobador<'a> {
                         self.literales(valor, &v.ty, false);
                         self.ctx().moved.remove(&v.uid);
                     }
-                if !matches!(destino.k, ExprK::Var(_)) {
-                    self.check_destino_generico(destino, valor, &t);
+                if !matches!(destino.k, ExprK::Var(_)) && !self.check_destino_generico(destino, valor, &t) {
+                    self.expect_type(&sitio, &t, valor.pos, &format!("'{}'", pacto_sintaxis::fmt_expr(destino)));
+                    self.literales(valor, &sitio, false);
                 }
                 false
             }

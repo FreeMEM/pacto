@@ -307,7 +307,7 @@ impl Gen<'_> {
             }
             TN::Opt(_) | TN::Res(..) | TN::Enum(_) => {
                 let prefijo = match t {
-                    TN::Enum(n) => format!("{n}."),
+                    TN::Enum(n) => format!("{}.", pacto_comprobar::tipado::sin_tipos(n)),
                     _ => String::new(),
                 };
                 self.por_variante(c, t, "%v", |g, c, v, nombre, campos| {
