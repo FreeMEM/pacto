@@ -1,0 +1,216 @@
+module propio.resumen level 1
+
+// `pacto resumen`: las llaves que pide un programa, y la firma y los efectos de cada función. Con varios módulos, cada uno con
+// su huella. Es lo mismo que `resumen` en compilador/pacto/src/main.rs: al cambiar uno hay que cambiar el otro.
+
+use propio.analizador
+use propio.analizador.{Forma}
+use propio.base
+use propio.base.{Comprobador, cuantos, ficha, forma, hijo}
+use propio.decimal
+use propio.informe.{Informe}
+use propio.lexico
+use propio.lexico.{Clase}
+use propio.sha256
+
+/// Un texto entre comillas, con lo que no se ve escrito con su número.
+fn entre_comillas(t: ref Text, da: mut List[U8]) effects { alloc } {
+    let cifras = "0123456789abcdef".bytes();
+    da.push(34);
+    for c in t.bytes() {
+        let corto: U8 = match c {
+            34 => 34,
+            92 => 92,
+            0 => 48,
+            9 => 116,
+            10 => 110,
+            13 => 114,
+            _ => 0,
+        };
+        if corto != 0 {
+            da.push(92);
+            da.push(corto);
+        } else if c < 32 or c == 127 {
+            for x in "\\u{".bytes() { da.push(x); }
+            if c > 15 { da.push(cifras[c >> 4]); }
+            da.push(cifras[c & 15]);
+            da.push(125);
+        } else {
+            da.push(c);
+        }
+    }
+    da.push(34);
+}
+
+/// La huella de un módulo: la de sus fichas, así que no cambia al darle formato ni al tocar sus comentarios. Un número vale
+/// por lo que vale, no por cómo está escrito.
+pub fn huella(fuente: ref Text) -> Text effects { alloc } {
+    let mut b: List[U8] = [];
+    let Ok(l) = lexico.lee(ref fuente) else { return ""; };
+    for f in l.fichas {
+        let clase = match f.clase {
+            Clase.Entero => "Int(",
+            Clase.Decimal => "Float(",
+            Clase.Texto => "Str(",
+            Clase.Nombre => "Ident(",
+            Clase.Region => "Region(",
+            Clase.Clave => "Kw(",
+            Clase.Signo => "P(",
+            Clase.Fin => "Eof",
+        };
+        for x in clase.bytes() { b.push(x); }
+        if f.clase == Clase.Entero {
+            for x in analizador.en_decimal(ref f.texto).bytes() { b.push(x); }
+        } else if f.clase == Clase.Decimal {
+            for x in decimal.en_bits(ref f.texto, false).to_text().bytes() { b.push(x); }
+        } else if f.clase != Clase.Fin {
+            entre_comillas(ref f.texto, mut b);
+        }
+        if f.clase != Clase.Fin { b.push(41); }
+        b.push(10);
+    }
+    sha256.huella(ref b)
+}
+
+fn escrito(c: ref Comprobador, n: U32) -> Text effects { alloc } { c.l.fichas[ficha(ref c, n)].texto.copy() }
+
+/// Un tipo, como está escrito.
+fn tipo(c: ref Comprobador, n: U32) -> Text effects { alloc } {
+    let f = ficha(ref c, n);
+    let nombres: U64 = c.l.arbol.nodos[n].dato;
+    let mut da = if nombres == 0 { "()" }
+        else if c.l.fichas[f].clase == Clase.Entero { analizador.en_decimal(ref c.l.fichas[f].texto) }
+        else { base.con_puntos(ref c, f, nombres) };
+    for k in 0..cuantos(ref c, n) { da += (if k == 0 { "[" } else { ", " }) + tipo(ref c, hijo(ref c, n, k)); }
+    if cuantos(ref c, n) > 0 { da += "]"; }
+    da
+}
+
+/// El tipo que devuelve, sin su préstamo.
+fn devuelve(c: ref Comprobador, n: U32) -> Text effects { alloc } {
+    let da = hijo(ref c, n, 3);
+    if da == 0 { return "()"; }
+    if forma(ref c, da) == Forma.Prestado { tipo(ref c, hijo(ref c, da, 1)) } else { tipo(ref c, da) }
+}
+
+/// Si es el parámetro de `main` con lo que se escribe detrás del programa.
+fn es_opciones(c: ref Comprobador, p: U32) -> Bool effects { alloc } {
+    let t = hijo(ref c, p, 1);
+    c.l.arbol.nodos[p].dato == analizador.modo_propio()
+        and escrito(ref c, t) == "List"
+        and cuantos(ref c, t) > 0
+        and escrito(ref c, hijo(ref c, t, 0)) == "Text"
+}
+
+/// Los motivos de los `unsafe` que hay en un nodo, en orden, con su línea.
+fn motivos(c: ref Comprobador, n: U32, da: mut List[Text]) effects { alloc } {
+    if n == 0 { return; }
+    if forma(ref c, n) == Forma.Inseguro {
+        da.push(f"    unsafe (línea {c.l.fichas[ficha(ref c, n)].linea}): {escrito(ref c, hijo(ref c, n, 0))}");
+    }
+    for k in 0..cuantos(ref c, n) { motivos(ref c, hijo(ref c, n, k), mut da); }
+}
+
+/// Los parámetros de tipo de una función, con lo que piden.
+fn de_tipo(c: ref Comprobador, n: U32) -> Text effects { alloc } {
+    let lista = hijo(ref c, n, 1);
+    let mut da = "";
+    for k in 0..cuantos(ref c, lista) {
+        let t = hijo(ref c, lista, k);
+        if forma(ref c, t) != Forma.ParamTipo { continue; }
+        let mut pide: List[Text] = [];
+        for j in 0..cuantos(ref c, t) { pide.push(escrito(ref c, hijo(ref c, t, j))); }
+        let mut dice = "";
+        if pide.contains("Num") {
+            dice = "Num";
+        } else {
+            for x in ["Copy", "Ord", "Size"] {
+                if pide.contains(x) { dice += if dice == "" { x.copy() } else { " + " + x }; }
+            }
+        }
+        da += f"{if da == "" { "" } else { ", " }}{escrito(ref c, t)}{if dice == "" { "" } else { ": " }}{dice}";
+    }
+    if da == "" { da } else { f"[{da}]" }
+}
+
+/// Una función, en una línea, y otra por cada `unsafe`.
+fn funcion(c: ref Comprobador, n: U32, nombre: ref Text, da: mut List[Text]) effects { alloc } {
+    let mut params = "";
+    let suyos = hijo(ref c, n, 2);
+    for k in 0..cuantos(ref c, suyos) {
+        let p = hijo(ref c, suyos, k);
+        let modo = c.l.arbol.nodos[p].dato;
+        let como = if modo == analizador.modo_ref() { "ref " }
+            else if modo == analizador.modo_mut() { "mut " }
+            else { "" };
+        params += f"{if k == 0 { "" } else { ", " }}{escrito(ref c, p)}: {como}{tipo(ref c, hijo(ref c, p, 1))}";
+    }
+    let mut efectos = "";
+    let lista = hijo(ref c, n, 4);
+    for k in 0..cuantos(ref c, lista) {
+        let e = hijo(ref c, lista, k);
+        efectos += f"{if k == 0 { "" } else { ", " }}{base.con_puntos(ref c, ficha(ref c, e), c.l.arbol.nodos[e].dato)}";
+    }
+    let mut pide: U64 = 0;
+    let mut asegura: U64 = 0;
+    let contratos = hijo(ref c, n, 5);
+    for k in 0..cuantos(ref c, contratos) {
+        if forma(ref c, hijo(ref c, contratos, k)) == Forma.Requiere { pide += 1; } else { asegura += 1; }
+    }
+    let publica = if c.l.arbol.nodos[n].dato == 1 { "pub " } else { "" };
+    let suma = if pide + asegura == 0 { "" } else { f" · {pide} requires, {asegura} ensures" };
+    let hace = if efectos == "" { "pura" } else { efectos };
+    da.push(f"  {publica}fn {nombre}{de_tipo(ref c, n)}({params}) -> {devuelve(ref c, n)}  · efectos: {hace}{suma}");
+    motivos(ref c, hijo(ref c, n, 6), mut da);
+}
+
+/// El nombre de una función dentro de su módulo, si es de ese. El de entrada no lo lleva delante.
+fn corto(nombre: ref Text, modulo: ref Text, de_entrada: Bool) -> Option[Text] effects { alloc } {
+    if de_entrada { return if nombre.contains(".") { None } else { Some(nombre.copy()) }; }
+    if not nombre.starts_with(modulo + ".") { return None; }
+    let b = nombre.bytes();
+    let suyo = lexico.trozo_de(ref b, modulo.byte_len() + 1, b.len());
+    if suyo.contains(".") { None } else { Some(suyo) }
+}
+
+/// El resumen de un programa sin errores de sintaxis ni de módulos, por líneas. `modulos`: sus nombres, el de entrada primero.
+pub fn de(
+    c: ref Comprobador,
+    i: ref Informe,
+    modulos: ref List[Text],
+    nivel: ref Text,
+) -> List[Text] effects { alloc } {
+    let mut da = [f"módulo {modulos[0]} · nivel {nivel}"];
+    let mut suyas: List[U32] = [];
+    for n in c.cosas { if forma(ref c, n) == Forma.Funcion and hijo(ref c, n, 6) != 0 { suyas.push(n); } }
+    for n in suyas {
+        if escrito(ref c, hijo(ref c, n, 0)) != "main" { continue; }
+        let mut llaves = "";
+        let mut opciones = false;
+        let params = hijo(ref c, n, 2);
+        for k in 0..cuantos(ref c, params) {
+            let p = hijo(ref c, params, k);
+            let t = hijo(ref c, p, 1);
+            if es_opciones(ref c, p) {
+                opciones = true;
+            } else if cuantos(ref c, t) > 0 {
+                llaves += f"{if llaves == "" { "" } else { ", " }}{escrito(ref c, hijo(ref c, t, 0))}";
+            }
+        }
+        da.push(f"llaves que pide al sistema: {if llaves == "" { "ninguna" } else { llaves }}");
+        if opciones { da.push("recibe lo que se escriba detrás del programa"); }
+        break;
+    }
+    for k in 0..modulos.len() {
+        if k > 0 { da.push(f"módulo {modulos[k]} · {i.rutas[k]}"); }
+        if modulos.len() > 1 { da.push(f"  sha256 {huella(ref i.fuentes[k])}"); }
+        for n in suyas {
+            let nombre = escrito(ref c, hijo(ref c, n, 0));
+            match corto(ref nombre, ref modulos[k], k == 0) {
+                Some(x) => funcion(ref c, n, ref x, mut da),
+                None => {},
+            }
+        }
+    }
+    da
+}

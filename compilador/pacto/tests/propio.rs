@@ -661,7 +661,17 @@ fn check_cuenta_lo_mismo() {
     assert!(mal.is_empty(), "{} distintos:\n{}", mal.len(), mal.iter().take(30).cloned().collect::<Vec<_>>().join("\n"));
 }
 
-/// `check` y `build` de `propio/orden.pacto` contra los de `pacto`: lo que dicen, su código y lo que hace lo compilado.
+/// Mira cada programa de la lista, repartidos en ocho hilos.
+fn a_la_vez(todos: &[String], mira: impl Fn(&str) + Sync) {
+    let van = std::sync::atomic::AtomicUsize::new(0);
+    std::thread::scope(|s| {
+        for _ in 0..8 {
+            s.spawn(|| while let Some(r) = todos.get(van.fetch_add(1, std::sync::atomic::Ordering::Relaxed)) { mira(r) });
+        }
+    });
+}
+
+/// `check`, `resumen` y `build` de `propio/orden.pacto` contra los de `pacto`: lo que dicen, su código y lo que hace lo compilado.
 #[test]
 fn la_orden_hace_lo_mismo() {
     let (_, bin) = compila("orden");
@@ -685,11 +695,30 @@ fn la_orden_hace_lo_mismo() {
         v.sort();
         v
     };
-    for r in [en("fallos"), en("ejemplos"), en("compilador/oro/modulos-mal")].concat() {
-        for a in [&["check", &r][..], &["check", &r, "--json"]] {
+    a_la_vez(&[en("fallos"), en("ejemplos"), en("compilador/oro/modulos-mal")].concat(), |r| {
+        for a in [&["check", r][..], &["check", r, "--json"]] {
             assert_eq!(suya(a), de_rust(a), "{a:?}");
         }
+    });
+    // El resumen: los programas del repositorio, y la huella de textos con letras raras y de todos los largos cerca de un bloque.
+    let raros = Path::new(env!("CARGO_TARGET_TMPDIR")).join("huellas");
+    std::fs::create_dir_all(&raros).unwrap();
+    std::fs::write(raros.join("todas.pacto"), (0..70).map(|k| format!("use m{k}.{{f{k}}}\n")).fold(String::from("module todas\n"), |a, b| a + &b)
+        + "fn main() -> () {}\n").unwrap();
+    for k in 0..70 {
+        let raro = ["\u{ad}\u{301}ñ", "\u{1}\u{7f}\u{1f}", "\u{85}\u{2028}", "\\t\\n\\\"\\\\", "日本🙂"][k % 5];
+        std::fs::write(raros.join(format!("m{k}.pacto")), format!("module m{k}\n/// Vale.\npub fn f{k}() -> F64 {{\n    let _t = \"{}{raro}\";\n    \
+            let _n = 0xff_ff;\n    {k}.50e-{k}\n}}\n", "x".repeat(k))).unwrap();
     }
+    let raros = raros.join("todas.pacto").to_str().unwrap().to_string();
+    let mut todos = [en("ejemplos"), en("fallos"), en("bibliotecas"), en("propio"), en("compilador/oro/genericos"), en("compilador/oro/modulos"),
+        en("compilador/oro/modulos-mal"), en("compilador/oro/externo"), en("compilador/oro/vistas"), en("compilador/oro/flotante")].concat();
+    todos.push(raros);
+    a_la_vez(&todos, |r| {
+        let x = suya(&["resumen", r]);
+        assert_eq!(x, de_rust(&["resumen", r]), "{r}");
+        assert!(!r.ends_with("todas.pacto") || x.1.matches("sha256").count() == 71, "{x:?}");
+    });
     bibliotecas_de_c(&bin);
     // Lo compilado, y lo que no se puede compilar.
     let tmp = Path::new(env!("CARGO_TARGET_TMPDIR")).join("orden");
@@ -697,23 +726,16 @@ fn la_orden_hace_lo_mismo() {
     let todos: Vec<String> = [en("ejemplos"), en("compilador/oro/modulos"), en("compilador/oro/salida"), en("compilador/oro/salida-mal"), en("compilador/oro/textos"),
         en("compilador/oro/externo"), en("compilador/oro/externo-mal")].concat();
     let hechos = std::sync::atomic::AtomicUsize::new(0);
-    std::thread::scope(|s| {
-        for trozo in todos.chunks(todos.len().div_ceil(8)) {
-            let (suya, de_rust, sale, tmp, hechos) = (&suya, &de_rust, &sale, &tmp, &hechos);
-            s.spawn(move || {
-                for r in trozo {
-                    let nombre = tmp.join(r.replace('/', "_"));
-                    let (uno, otro) = (nombre.with_extension("suyo"), nombre.with_extension("rust"));
-                    let x = suya(&["build", r, "-o", uno.to_str().unwrap()]);
-                    assert_eq!(x, de_rust(&["build", r, "-o", otro.to_str().unwrap()]), "{r}");
-                    // El de SQLite guarda su base de datos donde se le lanza.
-                    if x.0 != Some(0) || r.contains("sqlite") { continue; }
-                    let corre = |b: &Path| sale(Command::new(b).stdin(std::process::Stdio::null()));
-                    assert_eq!(corre(&uno), corre(&otro), "{r}");
-                    hechos.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
-                }
-            });
-        }
+    a_la_vez(&todos, |r| {
+        let nombre = tmp.join(r.replace('/', "_"));
+        let (uno, otro) = (nombre.with_extension("suyo"), nombre.with_extension("rust"));
+        let x = suya(&["build", r, "-o", uno.to_str().unwrap()]);
+        assert_eq!(x, de_rust(&["build", r, "-o", otro.to_str().unwrap()]), "{r}");
+        // El de SQLite guarda su base de datos donde se le lanza.
+        if x.0 != Some(0) || r.contains("sqlite") { return; }
+        let corre = |b: &Path| sale(Command::new(b).stdin(std::process::Stdio::null()));
+        assert_eq!(corre(&uno), corre(&otro), "{r}");
+        hechos.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
     });
     assert!(hechos.into_inner() > 10);
     // El LLVM de los otros destinos.

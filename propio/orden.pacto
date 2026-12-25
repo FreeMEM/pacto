@@ -1,6 +1,6 @@
 module propio.orden level 1
 
-// La orden `pacto` en Pacto: `check` y `build`, que dicen y hacen lo mismo que las de Rust (compilador/pacto/src/main.rs y
+// La orden `pacto` en Pacto: `check`, `resumen` y `build`, que dicen y hacen lo mismo que las de Rust (compilador/pacto/src/main.rs y
 // construir.rs). Lo que se compila le llega a clang por la entrada, así que no quedan ficheros por medio.
 //
 // La lanza `pacto` (compilador/pacto/src/propio.rs) con las llaves de toda la máquina (`--root /`), para que valga cualquier
@@ -18,6 +18,7 @@ use propio.informe
 use propio.informe.{Informe}
 use propio.lexico
 use propio.modulos
+use propio.resumen
 use propio.tipador
 
 /// Lo que se pide a `build`.
@@ -36,7 +37,7 @@ type Escrito {
 }
 
 fn uso() -> Text {
-    "Uso:\n  pacto check programa.pacto [--json]\n  pacto build programa.pacto [-o SALIDA] [--target x86_64|aarch64|wasm32-wasip1] [--emit-llvm]"
+    "Uso:\n  pacto check programa.pacto [--json]\n  pacto resumen programa.pacto\n  pacto build programa.pacto [-o SALIDA] [--target x86_64|aarch64|wasm32-wasip1] [--emit-llvm]"
 }
 
 /// Lo que dice una variable de entorno, si está.
@@ -107,6 +108,36 @@ fn check(
     let n = i.avisos.len();
     out.print_error(if n > 0 { f"{ruta}: correcto ({n} aviso(s))" } else { f"{ruta}: correcto" });
     0
+}
+
+fn resume(
+    args: ref List[Text],
+    en: ref Text,
+    out: ref Key[Console],
+    leer: ref Key[FsRead],
+) -> U8 effects { alloc, console.print, fs.read } {
+    if args.len() < 2 {
+        out.print_error(uso());
+        return 2;
+    }
+    let ruta = ref args[1];
+    let Some(fuente) = modulos.lee(ref en, ref ruta, ref leer) else {
+        out.print_error(f"no puedo leer {ruta}");
+        return 1;
+    };
+    let p = modulos.carga(ref ruta, ref fuente, ref en, ref leer);
+    let mut i = Informe { rutas: p.rutas.copy(), fuentes: p.fuentes.copy(), errores: [], avisos: [] };
+    for e in p.errores { i.errores.push(informe.de_mal(ref e)); }
+    if not i.errores.is_empty() {
+        dice_en(ref out, ref i);
+        return 1;
+    }
+    let mut suyos: List[Text] = [];
+    for m in p.modulos { suyos.push(m.nombre.copy()); }
+    let nivel = modulos.nivel(ref p);
+    let c = comprobador.comprueba(p);
+    for l in resumen.de(ref c, ref i, ref suyos, ref nivel) { out.print(l); }
+    if c.errores.is_empty() { 0 } else { 1 }
 }
 
 /// Lee las opciones de `build`. `Err`: lo que está mal.
@@ -370,6 +401,7 @@ fn main(
     let cual = if args.is_empty() { "" } else { args[0].copy() };
     match cual {
         "check" => check(ref args, ref en, ref out, ref leer),
+        "resumen" => resume(ref args, ref en, ref out, ref leer),
         "build" => build(ref args, ref en, ref out, ref leer, ref escribir, ref programas),
         _ => {
             out.print_error(uso());

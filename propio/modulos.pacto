@@ -151,6 +151,12 @@ pub fn declaraciones(l: ref Leido, raiz: U32, da: mut List[U32]) effects { alloc
     }
 }
 
+/// El nivel de comprobación que pide el fichero de entrada.
+pub fn nivel(p: ref Programa) -> Text effects { alloc } {
+    let n = analizador.hijo(ref p.l.arbol, p.modulos[0].raiz, 1);
+    if n == 0 { "1" } else { analizador.en_decimal(ref p.l.fichas[p.l.arbol.nodos[n].ficha].texto) }
+}
+
 /// El módulo que se llama así, si ya se ha leído.
 fn busca(p: ref Programa, nombre: ref Text) -> Option[U64] {
     for k in 0..p.modulos.len() { if p.modulos[k].nombre == nombre { return Some(k); } }

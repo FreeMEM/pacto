@@ -54,6 +54,23 @@ pub fn frente(path: &str, fuente: String) -> Frente {
     }
 }
 
+/// Un texto entre comillas, con las letras de control escritas con su número.
+fn entre_comillas(s: &str) -> String {
+    let mut da = String::from("\"");
+    for c in s.chars() {
+        match c {
+            '"' | '\\' => da.extend(['\\', c]),
+            '\0' => da += "\\0",
+            '\t' => da += "\\t",
+            '\n' => da += "\\n",
+            '\r' => da += "\\r",
+            c if c < ' ' || c == '\x7f' => da += &format!("\\u{{{:x}}}", c as u32),
+            c => da.push(c),
+        }
+    }
+    da + "\""
+}
+
 /// El hash de contenido de un módulo: SHA-256 de sus tokens, así que no cambia al reformatearlo ni al tocar sus
 /// comentarios. En hexadecimal.
 pub fn huella(fuente: &str) -> String {
@@ -61,9 +78,20 @@ pub fn huella(fuente: &str) -> String {
     let mut h = Sha256::new();
     if let Ok((toks, _)) = pacto_sintaxis::lexico::tokenize(fuente) {
         for t in toks {
-            // Un decimal, por su valor: así no cambia el hash de lo que ya había.
-            let t = if let pacto_sintaxis::lexico::Tk::Float(x, _) = t.tk { format!("Float({x:?})\n") } else { format!("{:?}\n", t.tk) };
+            use pacto_sintaxis::lexico::Tk;
+            // Cada uno con su clase y lo que vale; un decimal, por sus bits. Lo mismo, en propio/resumen.pacto.
+            let t = match &t.tk {
+                Tk::Int(n) => format!("Int({n})"),
+                Tk::Float(x, _) => format!("Float({})", x.to_bits()),
+                Tk::Str(s) => format!("Str({})", entre_comillas(s)),
+                Tk::Ident(s) => format!("Ident({})", entre_comillas(s)),
+                Tk::Region(s) => format!("Region({})", entre_comillas(s)),
+                Tk::Kw(s) => format!("Kw({})", entre_comillas(s)),
+                Tk::P(s) => format!("P({})", entre_comillas(s)),
+                Tk::Eof => "Eof".into(),
+            };
             h.update(t.as_bytes());
+            h.update(b"\n");
         }
     }
     h.finalize().iter().map(|b| format!("{b:02x}")).collect()
@@ -223,7 +251,7 @@ fn main() -> ExitCode {
 
 fn principal() -> ExitCode {
     let argv: Vec<String> = std::env::args().skip(1).collect();
-    if propio::pedido() && argv.first().is_some_and(|a| a == "check" || a == "build") {
+    if propio::pedido() && argv.first().is_some_and(|a| a == "check" || a == "build" || a == "resumen") {
         return propio::lanza(&argv);
     }
     if argv.first().is_some_and(|a| a == "build") {
