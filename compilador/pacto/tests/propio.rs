@@ -172,9 +172,9 @@ fn al_azar() -> impl FnMut(usize) -> usize {
     }
 }
 
-/// Programas estropeados: a los cortos del repositorio se les quita, repite, cambia o corta alguna ficha, siempre igual.
-fn estropeados(cuantos: usize) -> Vec<String> {
-    let trozos: Vec<Vec<String>> = cortos().iter().filter_map(|t| en_trozos(t)).collect();
+/// Programas estropeados: a los que se den se les quita, repite, cambia o corta alguna ficha, siempre igual.
+fn estropeados(buenos: &[String], cuantos: usize) -> Vec<String> {
+    let trozos: Vec<Vec<String>> = buenos.iter().filter_map(|t| en_trozos(t)).collect();
     let mut azar = al_azar();
     (0..cuantos).map(|_| {
         let mut t = trozos[azar(trozos.len())].clone();
@@ -220,7 +220,7 @@ fn raros() -> Vec<String> {
     let mut v: Vec<String> = include_str!("arbol/sueltos.txt").lines().filter(|l| !l.is_empty()).map(|l| {
         if l.starts_with("module") { l.replace('⏎', "\n") } else { format!("module m\nfn f() {{ {l} }}\n") }
     }).collect();
-    v.extend(estropeados(cuantos_estropeados()));
+    v.extend(estropeados(&cortos(), cuantos_estropeados()));
     v
 }
 
@@ -419,4 +419,43 @@ fn pacto_fmt() {
     assert!(fmt(&["--chek", "a.pacto"]).1.starts_with("no conozco la opción --chek"));
     assert_eq!(fmt(&["no_esta"]).2, Some(1));
     assert_eq!(fmt(&["target"]).0, "target/d.pacto\n");
+}
+
+/// Los errores de las declaraciones, como los escribe `propio/errores.pacto`: lo que ya comprueba el de Pacto.
+fn de_las_declaraciones(fuente: &str) -> String {
+    let p = match pacto_sintaxis::analizar(fuente) {
+        Ok(p) => p,
+        Err(_) => return arbol::arbol(fuente),
+    };
+    use pacto_sintaxis::ast::Item;
+    let externas: Vec<&str> = p.items.iter().filter(|i| matches!(i, Item::Externa(_))).map(Item::nombre).collect();
+    let suyas: Vec<&str> = p.items.iter().filter(|i| matches!(i, Item::Fn(_))).map(Item::nombre).collect();
+    pacto_comprobar::comprobar(&p, "").0.iter().filter(|e| match e.funcion.as_deref() {
+        None => true,
+        // Las funciones y las condiciones de los tipos aún no se miran.
+        Some(f) => externas.contains(&f) && !suyas.contains(&f),
+    }).map(|e| {
+        let arreglo = e.arreglos.first().map(|a| a.descripcion.as_str()).unwrap_or("");
+        format!("{}:{} {} [{}] {} | {arreglo}\n", e.pos.linea, e.pos.columna, e.codigo, e.funcion.as_deref().unwrap_or(""), e.mensaje)
+    }).collect()
+}
+
+#[test]
+fn el_comprobador_ve_lo_mismo_en_las_declaraciones() {
+    let mut sueltos: Vec<String> = include_str!("arbol/declaraciones.txt").lines()
+        .map(|l| format!("module m\n{}\n", l.replace('⏎', "\n"))).collect();
+    let hechos = sueltos.len();
+    sueltos.extend(estropeados(&sueltos, cuantos_estropeados()));
+    sueltos.extend(raros());
+    let salen = pasa("errores", &sueltos);
+    let todos = salen.len() - sueltos.len();
+    // Los módulos de un programa aún no se juntan.
+    let mal: Vec<String> = salen.iter().filter(|(_, fuente, _)| !fuente.lines().any(|l| l.trim_start().starts_with("use "))).filter_map(|(ruta, fuente, suya)| {
+        let suya: Vec<String> = suya.lines().map(String::from).collect();
+        distinta(ruta, fuente, &suya, &de_las_declaraciones(fuente))
+    }).collect();
+    assert!(mal.is_empty(), "{} distintos:\n{}", mal.len(), mal.iter().take(30).cloned().collect::<Vec<_>>().join("\n"));
+    // Que cada programa hecho a mano diga algo, menos los que están bien a propósito.
+    let mudos = salen[todos..todos + hechos].iter().filter(|(_, _, suya)| suya.trim().is_empty()).count();
+    assert!(mudos <= 1, "{mudos} no dicen nada");
 }

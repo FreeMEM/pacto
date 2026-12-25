@@ -1,0 +1,56 @@
+module propio.nombres level 1
+
+// Los nombres de un programa, cada uno con su número: comparar dos nombres es comparar dos números, y lo que se sabe de cada
+// uno va en una lista.
+
+pub type Nombres {
+    textos: List[Text],
+    /// Por el resumen de cada texto, su número más 1, o 0 si está libre. Siempre hay el doble de sitios que de nombres.
+    sitios: List[U32],
+}
+
+/// Una tabla vacía.
+pub fn nuevos() -> Nombres effects { alloc } {
+    let mut sitios: List[U32] = [];
+    for _k in 0..256 { sitios.push(0); }
+    Nombres { textos: [], sitios: sitios }
+}
+
+/// El resumen FNV-1a de unos bytes.
+fn resume(b: ref List[U8]) -> U64 {
+    let mut h: U64 = 14695981039346656037;
+    for c in b { h = (h ^ c) *% 1099511628211; }
+    h
+}
+
+/// El sitio de un texto: el suyo, o el primero libre donde le toca.
+fn sitio(n: ref Nombres, t: ref Text) -> U64 effects { alloc } {
+    let b = t.bytes();
+    let hay = n.sitios.len();
+    let mut i = resume(ref b) % hay;
+    while n.sitios[i] != 0 and n.textos[n.sitios[i] - 1] != t { i = (i + 1) % hay; }
+    i
+}
+
+/// El número de un nombre. Si es nuevo, le da el siguiente.
+pub fn numero(n: mut Nombres, t: ref Text) -> U32 effects { alloc } {
+    let i = sitio(ref n, ref t);
+    if n.sitios[i] != 0 { return n.sitios[i] - 1; }
+    n.textos.push(t.copy());
+    let suyo = n.textos.len();
+    n.sitios[i] = suyo;
+    if suyo * 2 > n.sitios.len() {
+        // Se queda pequeña: se vuelve a repartir en una del doble.
+        let hay = n.sitios.len() * 2;
+        n.sitios = [];
+        for _k in 0..hay { n.sitios.push(0); }
+        for k in 0..n.textos.len() {
+            let j = sitio(ref n, ref n.textos[k]);
+            n.sitios[j] = k + 1;
+        }
+    }
+    suyo - 1
+}
+
+/// Un nombre, por su número.
+pub fn texto(n: ref Nombres, k: U32) -> Text effects { alloc } { n.textos[k].copy() }

@@ -1,0 +1,30 @@
+module propio.errores level 1
+
+// Escribe lo que está mal en cada fichero que se le diga: es lo que lee la prueba que compara este comprobador con el de Rust.
+
+use propio.analizador
+use propio.comprobador
+use propio.nombres
+
+fn main(
+    args: List[Text],
+    out: Key[Console],
+    disco: Key[FsRead],
+) -> Result[(), IoError] effects { alloc, console.print, fs.read } {
+    for ruta in args {
+        out.print(f"= {ruta}");
+        let fuente = disco.read_text(ruta)?;
+        match analizador.analiza(ref fuente) {
+            Ok(l) => {
+                let c = comprobador.comprueba(l);
+                for e in c.errores {
+                    let f = ref c.l.fichas[e.ficha];
+                    let en = if e.funcion == 0 { "" } else { nombres.texto(ref c.t.nombres, e.funcion - 1) };
+                    out.print(f"{f.linea}:{f.columna} {e.codigo} [{en}] {e.mensaje} | {e.arreglo}");
+                }
+            },
+            Err(e) => out.print(f"{e.linea}:{e.columna} error {e.codigo} {e.mensaje} | {e.arreglo}"),
+        }
+    }
+    Ok(())
+}
