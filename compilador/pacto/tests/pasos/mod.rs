@@ -7,6 +7,22 @@ pub fn programa(m: &Mir) -> String {
     m.funciones.iter().map(funcion).collect()
 }
 
+/// Lo mismo, las comprobaciones que quedan tras quitar las que sobran.
+pub fn quedan(m: &mut Mir) -> String {
+    let mut s = format!("quitadas {}\n", demostrar(m).quitadas);
+    for f in &m.funciones {
+        for (i, b) in f.bloques.iter().enumerate() {
+            for ins in &b.instr {
+                if let Instr::Check(c) = ins {
+                    let (que, args) = mira(c);
+                    s += &format!("queda b{i} {que}{}\n", args.iter().map(|a| format!(" {a}")).collect::<String>());
+                }
+            }
+        }
+    }
+    s
+}
+
 fn sitio(p: &Pos) -> String {
     format!("@{}:{}:{}", p.fichero, p.linea, p.columna)
 }

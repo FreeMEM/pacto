@@ -1,13 +1,14 @@
 module propio.pasos level 1
 
-// Escribe los pasos de cada programa que se le diga (`propio.mir`): es lo que lee la prueba que compara esta bajada con la de
-// Rust. De un programa que no se puede compilar no dice nada.
+// Escribe los pasos de cada programa que se le diga (`propio.mir`) y las comprobaciones que quedan tras quitar las que sobran
+// (`propio.demuestra`): es lo que lee la prueba que los compara con los de Rust. De un programa que no se puede compilar no dice nada.
 
 use propio.analizador
 use propio.baja
 use propio.base
 use propio.comprobador
 use propio.con_tipos
+use propio.demuestra
 use propio.mir.{Es, Fin, Funcion, Hace, Mir, Origen, Paso}
 use propio.modulos
 use propio.nombres
@@ -148,6 +149,16 @@ fn funcion(m: ref Mir, f: ref Funcion, out: ref Key[Console]) effects { alloc, c
     }
 }
 
+/// Las comprobaciones que quedan en una función.
+fn quedan(m: ref Mir, f: ref Funcion, out: ref Key[Console]) effects { alloc, console.print } {
+    for k in f.bloques..f.hasta_bloque {
+        for j in m.bloques[k].desde..m.bloques[k].hasta {
+            let p = ref m.pasos[j];
+            if p.en == 0 and p.hace != Hace.Nada { out.print(f"queda b{k - f.bloques} {paso(ref m, ref f, ref p)}"); }
+        }
+    }
+}
+
 fn main(
     args: List[Text],
     out: Key[Console],
@@ -162,8 +173,10 @@ fn main(
         if not c.errores.is_empty() { continue; }
         let t = tipador.tipa(c);
         if not t.c.errores.is_empty() { continue; }
-        let m = baja.baja(t);
+        let mut m = baja.baja(t);
         for f in m.funciones { funcion(ref m, ref f, ref out); }
+        out.print(f"quitadas {demuestra.demuestra(mut m)}");
+        for f in m.funciones { quedan(ref m, ref f, ref out); }
     }
     Ok(())
 }

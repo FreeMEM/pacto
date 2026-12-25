@@ -545,7 +545,10 @@ fn pasos_de(ruta: &str, fuente: &str) -> String {
     if !pacto_comprobar::comprobar(&p, "").0.is_empty() {
         return String::new();
     }
-    pacto_comprobar::tipado::tipar(&p).map(|t| pasos::programa(&pacto_mir::bajar(&t))).unwrap_or_default()
+    pacto_comprobar::tipado::tipar(&p).map(|t| {
+        let mut m = pacto_mir::bajar(&t);
+        pasos::programa(&m) + &pasos::quedan(&mut m)
+    }).unwrap_or_default()
 }
 
 /// Una línea de `propio/pasos.pacto` con los números con decimales, que salen como están escritos, por su valor.
@@ -565,7 +568,7 @@ fn decimales_por_su_valor(l: &str) -> String {
 
 #[test]
 fn la_bajada_da_los_mismos_pasos() {
-    let mut sueltos: Vec<String> = include_str!("arbol/tipos.txt").lines().chain(include_str!("arbol/pasos.txt").lines())
+    let mut sueltos: Vec<String> = include_str!("arbol/tipos.txt").lines().chain(include_str!("arbol/pasos.txt").lines()).chain(include_str!("arbol/demuestra.txt").lines())
         .map(|l| format!("module m\n{}\n", l.replace('⏎', "\n"))).collect();
     sueltos.extend(estropeados(&sueltos, cuantos_estropeados()));
     sueltos.extend(estropeados(&cortos(), cuantos_estropeados()));

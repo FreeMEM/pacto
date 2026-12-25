@@ -1,0 +1,201 @@
+module propio.hechos level 1
+
+// Lo que se sabe entre dos cosas: `a < b` o `a <= b`. Una cosa es un número: una variable por 2, o eso más 1 si es el largo de
+// la lista que guarda. Cada hecho es otro número, con `a`, `b` y un 1 si es estricto, y van en una lista en orden, uno por
+// pareja: así se buscan deprisa y dos listas iguales dicen lo mismo.
+
+/// Para recorrer los hechos: por cada cosa, en qué recorrido se llegó a ella y si por algún `<`.
+pub type Marcas {
+    visto: List[U64],
+    turno: U64,
+}
+
+/// Para cosas menores que `hasta`.
+pub fn marcas(hasta: U64) -> Marcas effects { alloc } {
+    let mut da = Marcas { visto: [], turno: 0 };
+    for _k in 0..hasta { da.visto.push(0); }
+    da
+}
+
+/// `a < b` si es estricto; si no, `a <= b`.
+pub fn hecho(a: U32, b: U32, estricto: Bool) -> U64 {
+    let uno: U64 = a;
+    let otro: U64 = b;
+    (uno << 33) | (otro << 1) | (if estricto { 1 } else { 0 })
+}
+
+fn de(h: U64) -> U32 { h >> 33 }
+
+fn a(h: U64) -> U32 { (h >> 1) & 4294967295 }
+
+/// El sitio del primero que no es menor que `h`.
+fn sitio(hs: ref List[U64], h: U64) -> U64 {
+    let mut desde: U64 = 0;
+    let mut hasta = hs.len();
+    while desde < hasta {
+        let medio = desde + (hasta - desde) / 2;
+        if hs[medio] < h { desde = medio + 1; } else { hasta = medio; }
+    }
+    desde
+}
+
+/// Mete un hecho: el estricto vale por el que no lo es.
+pub fn mete(hs: mut List[U64], h: U64) effects { alloc } {
+    let k = sitio(ref hs, h & ~1);
+    if k < hs.len() and hs[k] | 1 == h | 1 {
+        hs[k] = hs[k] | h;
+        return;
+    }
+    hs.push(h);
+    let mut j = hs.len() - 1;
+    while j > k {
+        hs[j] = hs[j - 1];
+        j -= 1;
+    }
+    hs[k] = h;
+}
+
+/// Si se sabe `a <= b` y no `a < b`.
+pub fn dice(hs: ref List[U64], a: U32, b: U32) -> Bool {
+    let h = hecho(a, b, false);
+    let k = sitio(ref hs, h);
+    k < hs.len() and hs[k] == h
+}
+
+/// Los de dos listas.
+pub fn junta(x: ref List[U64], y: ref List[U64]) -> List[U64] effects { alloc } {
+    let mut da: List[U64] = [];
+    let mut i: U64 = 0;
+    let mut j: U64 = 0;
+    while i < x.len() or j < y.len() {
+        if j == y.len() or (i < x.len() and x[i] | 1 < y[j] | 1) {
+            da.push(x[i]);
+            i += 1;
+        } else if i == x.len() or y[j] | 1 < x[i] | 1 {
+            da.push(y[j]);
+            j += 1;
+        } else {
+            da.push(x[i] | y[j]);
+            i += 1;
+            j += 1;
+        }
+    }
+    da
+}
+
+/// Quita los que nombran a `t`.
+pub fn olvida(hs: mut List[U64], t: U32) {
+    let mut quedan: U64 = 0;
+    for k in 0..hs.len() {
+        let h = hs[k];
+        if de(h) == t or a(h) == t { continue; }
+        hs[quedan] = h;
+        quedan += 1;
+    }
+    while hs.len() > quedan { let _fuera = hs.pop(); }
+}
+
+/// A dónde se llega desde `t` siguiendo los hechos. Hasta el siguiente recorrido, `llega` dice cómo.
+pub fn alcanza(hs: ref List[U64], t: U32, m: mut Marcas) -> List[U32] effects { alloc } {
+    m.turno += 1;
+    let mut da: List[U32] = [];
+    let mut pila = [hecho(0, t, false)];
+    while true {
+        let Some(p) = pila.pop() else { break; };
+        let u = a(p);
+        let mut k = sitio(ref hs, hecho(u, 0, false));
+        while k < hs.len() and de(hs[k]) == u {
+            let b = a(hs[k]);
+            let estricto = (p | hs[k]) & 1;
+            k += 1;
+            let ya = m.visto[b];
+            let nuevo = ya >> 1 != m.turno;
+            if not nuevo and ya & 1 >= estricto { continue; }
+            m.visto[b] = (m.turno << 1) | estricto;
+            if nuevo { da.push(b); }
+            pila.push(hecho(0, b, estricto == 1));
+        }
+    }
+    da
+}
+
+/// Si el último recorrido llegó a `t`: 0 si no, 1 si se sabe `<=` y 2 si se sabe `<`.
+pub fn llega(m: ref Marcas, t: U32) -> U32 {
+    let ya = m.visto[t];
+    if ya >> 1 != m.turno { 0 } else { (ya & 1) + 1 }
+}
+
+/// Si se sabe `x < y`.
+pub fn menor(hs: ref List[U64], x: U32, y: U32, m: mut Marcas) -> Bool effects { alloc } {
+    let _hasta = alcanza(ref hs, x, mut m);
+    llega(ref m, y) == 2
+}
+
+/// Si se sabe `x <= y`.
+pub fn menor_o_igual(hs: ref List[U64], x: U32, y: U32, m: mut Marcas) -> Bool effects { alloc } {
+    if x == y { return true; }
+    let _hasta = alcanza(ref hs, x, mut m);
+    llega(ref m, y) > 0
+}
+
+/// Pone en orden lo que hay en una lista desde un sitio.
+fn ordena(l: mut List[U64], desde: U64) {
+    let hay = l.len() - desde;
+    let mut salto = hay / 2;
+    while salto > 0 {
+        for k in salto..hay {
+            let x = l[desde + k];
+            let mut j = k;
+            while j >= salto and l[desde + j - salto] > x {
+                l[desde + j] = l[desde + j - salto];
+                j -= salto;
+            }
+            l[desde + j] = x;
+        }
+        salto = salto / 2;
+    }
+}
+
+/// Si la variable `x` está entre los bits.
+pub fn esta(bits: ref List[U64], x: U32) -> Bool { (bits[x >> 6] >> (x & 63)) & 1 == 1 }
+
+fn vale(vivas: ref List[U64], t: U32) -> Bool { vivas.is_empty() or esta(ref vivas, t >> 1) }
+
+/// Todos los hechos que se deducen encadenando los de una lista, entre las variables que dicen los bits de `vivas`; si no
+/// hay ninguno, entre todas.
+pub fn cierra(hs: ref List[U64], vivas: ref List[U64], m: mut Marcas) -> List[U64] effects { alloc } {
+    let mut da: List[U64] = [];
+    let mut k: U64 = 0;
+    while k < hs.len() {
+        let t = de(hs[k]);
+        while k < hs.len() and de(hs[k]) == t { k += 1; }
+        if not vale(ref vivas, t) { continue; }
+        let desde = da.len();
+        for b in alcanza(ref hs, t, mut m) {
+            if b != t and vale(ref vivas, b) { da.push(hecho(t, b, llega(ref m, b) == 2)); }
+        }
+        ordena(mut da, desde);
+    }
+    da
+}
+
+/// Lo que se sabe en las dos listas, también encadenando. Si solo una lo sabe estricto, queda sin serlo.
+pub fn comunes(x: ref List[U64], y: ref List[U64], m: mut Marcas) -> List[U64] effects { alloc } {
+    let todas: List[U64] = [];
+    let uno = cierra(ref x, ref todas, mut m);
+    let otro = cierra(ref y, ref todas, mut m);
+    let mut da: List[U64] = [];
+    let mut j: U64 = 0;
+    for h in uno {
+        while j < otro.len() and otro[j] | 1 < h | 1 { j += 1; }
+        if j < otro.len() and otro[j] | 1 == h | 1 { da.push(h & otro[j]); }
+    }
+    da
+}
+
+/// Si dos listas dicen lo mismo.
+pub fn iguales(x: ref List[U64], y: ref List[U64]) -> Bool {
+    if x.len() != y.len() { return false; }
+    for k in 0..x.len() { if x[k] != y[k] { return false; } }
+    true
+}
