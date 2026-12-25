@@ -1,0 +1,91 @@
+fn f(x: U8) -> I64 { if x > 1 { 2 } else { x } }
+fn f(x: U8, y: I8, z: U64, w: I64) -> Bool { x < y and z < w and y < w and x < z and z > y and w == x }
+type Edad = U8 where value < 130⏎fn f(x: U8) -> Edad { Edad(x) }⏎fn g(a: Edad) -> U8 { a + 1 }⏎fn h(a: Edad) -> I64 { let b: I64 = a; b }⏎fn i() -> Edad { 7 }
+type Edad = U8 where value < 130⏎type P { e: Edad, n: U32 }⏎fn f(x: I64) -> P { P { n: x, e: x } }
+fn f(n: U32, x: U8) -> U8 { (1 << n) + x }⏎fn g(x: U8) -> U8 { ~x & 3 }⏎fn h(x: I16) -> I16 { ~x - -x }⏎fn i(x: U64) -> U64 { ~x }
+fn f(x: F32) -> F32 { x * 0.5 + 1.0 }⏎fn g(a: Bool, x: F32) -> F32 { if a { 0.5 } else { x } }⏎fn h(a: Bool, x: F32) -> Bool { let y = if a { 0.5 } else { x }; y > 1.0 }
+fn f(a: Bool) -> Option[U8] { if a { None } else { Some(3) } }⏎fn g(a: Bool) -> U64 effects { alloc } { let x = if a { [] } else { [1, 2] }; x.len() }
+fn f(a: Bool, y: U8) -> Bool effects { alloc } { let x = [None, Some(y)]; let z = [0.5, 1.5]; let w = if a { None } else { Some(y) }; x.len() > 1 and z.len() > 1 and w.is_some() }
+fn f(x: Option[U8]) -> I64 { match x { None => -1, Some(n) => n } }⏎fn g(x: Option[U8]) -> U64 { match x { None => 0, Some(n) => n } }
+fn f(x: Option[U8]) -> Bool { let y = match x { None => 0, Some(n) => n }; y > 3 }
+type P { a: Text, b: List[U8] }⏎fn f(p: P) -> Text { p.a }⏎fn g(p: ref P) -> Text effects { alloc } { p.a.copy() }⏎fn h(p: P) -> U64 { let P { a, mut b, } = p; let _c = b.pop(); a.len() + b.len() }
+type P { a: Text, b: List[U8] }⏎fn f(p: P) -> U64 { let P { a: q, b: _ } = p; q.len() }
+type Par[A, B] { a: A, b: B }⏎fn f(x: U8) -> Par[U8, Option[Text]] { Par { b: None, a: x } }⏎fn g() -> I64 { let p = Par { a: 1, b: "x" }; p.a }
+type Par[A, B] { a: A, b: B }⏎fn da[A, B](a: A, b: B) -> Par[A, B] { Par { a: a, b: b } }⏎fn otra[B, A](p: Par[A, B]) -> Par[B, A] { let Par { a, b } = p; da(b, a) }⏎fn g(x: U8) -> U8 { let p = otra(da(1, x)); p.a }
+enum Arbol[T] { Hoja(v: T), Nada }⏎fn f(x: U8) -> Arbol[U8] { Arbol.Hoja(x) }⏎fn g() -> Arbol[Text] { Arbol.Nada }⏎fn h(a: Arbol[I32]) -> I32 { match a { Arbol.Hoja(v) => v, Arbol.Nada => 0 } }
+enum Arbol[T] { Hoja(v: T), Nada }⏎fn vacio[T](a: ref Arbol[T]) -> Bool { match a { Arbol.Hoja(_) => false, Arbol.Nada => true } }⏎fn f() -> Bool { let a = Arbol.Hoja(3); vacio(ref a) }
+fn suma[T: Num](a: T, b: T) -> T { a + b }⏎fn f(x: U8) -> U8 { suma(x, 3) }⏎fn g(x: F32) -> F32 { suma(x, x) }⏎fn h() -> F64 { suma(1.5, 2.5) }
+fn largo[N: Size](a: ref Array[U8, N]) -> U64 { N + a.len() }⏎fn f() -> U64 { let a: Array[U8, 4] = [1, 2, 3, 4]; let b: Array[U8, 9] = Array.fill(0); largo(ref a) + largo(ref b) }
+fn f['a](x: ref['a] Text, b: Bool) -> ref['a] Text { if b { return x; } match b { true => x, false => x } }
+type P { a: Text, l: List[U8] }⏎fn f['a](p: ref['a] P) -> ref['a] Text { ref p.a }⏎fn g['a](p: ref['a] P) -> ref['a] List[U8] { ref p.l }⏎fn h(p: ref P) -> U64 { let l = g(ref p); let t = f(ref p); l.len() + t.len() }
+type P { a: Text }⏎fn f(l: ref List[P]) -> Text effects { alloc } { let p = ref l[0]; let q = p; q.a.copy() }
+fn f(l: List[Text]) -> List[Text] effects { alloc } { let mut m: List[Text] = []; for x in l { m.push(x.copy()); } m }
+fn f(l: ref List[U8]) -> U64 effects { alloc } { let mut n: U64 = 0; for x in l { let mut l = [x]; l.push(3); n += l.len(); } n }⏎fn g(l: mut List[Option[U8]]) { match l[0] { Some(n) => { l[0] = Some(n + 1); }, None => {}, } }
+fn f(a: U8, b: U32) -> U64 { let mut s: U64 = 0; for i in 0..b { s += i; } for i in a..b { s += i; } for i in -3..3 { if i > 0 { s += 1; } } s }
+fn f(l: mut List[U64]) effects { par } { let n = l.len(); par for i in 0..n with mut l { l[i] = i * 2; } }
+fn f(x: mut U64) -> U64 requires x > 0 "algo" requires x < 9 ensures x == old(x) + 1 ensures result == old(x) { let y = x; x += 1; y }
+fn f(x: ref Text, n: U8) -> U64 requires not x.is_empty() and n >= 1 ensures result >= n and result == result { x.len() + n }
+fn f(c: ref Key[Console], n: U8) effects { console.print, alloc } { c.print(n); c.print(f"{n} {"a"} {[n]}"); }
+fn f(k: ref Key[FsWrite], l: ref List[U8], n: U8) -> Bool effects { fs.write } { k.write_bytes("a", l).is_ok() }
+fn f(k: ref Key[FsRead]) -> Result[Text, IoError] effects { fs.read, alloc } { let t = k.read_text("x")?; Ok(t) }⏎fn g(e: IoError) -> Bool { match e { IoError.NotFound => true, _ => false } }
+fn f(t: ref Text) -> I64 effects { alloc } { let l = t.split(","); let mut s = 0; for x in l { s += x.parse_int().unwrap_or(0); } s }
+fn f(n: I64) -> Text { match n { -3 => "a", 0x10 => "b", _ => "c" } }⏎fn g(t: ref Text) -> Bool { match t { "ñ" => true, _ => false } }⏎fn h(b: Bool) -> U8 { match b { true => 1, false => 2 } }
+fn f(n: U64) -> U64 { let mut i = n; while true { i -= 1; if i < 3 { break; } if i == 7 { continue; } } i }
+fn f() -> Bool { let x = None; true }
+fn f() -> U64 effects { alloc } { let x = []; x.len() }
+fn f() -> Bool { let x = Ok(3); x.is_ok() }
+fn f[T](x: Option[T]) -> Bool { x.is_some() }⏎fn g() -> Bool { f(None) }
+fn f() -> Bool effects { alloc } { let a: Array[U8, 3] = Array.fill(3); let b = [Some(1), None]; a.len() > b.len() }
+type Par[A] { a: List[A] }⏎fn f() -> Bool effects { alloc } { let p = Par { a: [] }; p.a.is_empty() }
+type Caja[T] { x: T, l: List[Caja[Option[T]]] }⏎fn f(c: ref Caja[U8]) -> U8 { c.x }
+fn f[T](x: T, n: U64) -> U64 { if n == 0 { 0 } else { f(Some(x), n - 1) } }⏎fn g() -> U64 { f(1, 3) }
+type Par[A, B] { a: A, b: B }⏎type Dos { p: Par[U8, Par[Text, Bool]] }⏎fn f(d: ref Dos) -> Bool { d.p.b.b }
+type Uno[T] { otro: List[Dos[T]] }⏎type Dos[T] { otro: List[Uno[T]], v: T }⏎fn f(u: ref Uno[U8]) -> U8 { u.otro[0].v }
+fn f(x: List[U8]) -> U64 { x.len() }⏎fn g() -> U64 effects { alloc } { f([1, 2]) + f([]) }
+type Edad = U8 where value < 130⏎fn f(x: ref List[Edad]) -> U64 { x.len() }⏎fn g(x: ref List[U8]) -> U64 { f(ref x) }
+type Edad = U8 where value < 130⏎fn f(x: List[U8]) -> List[Edad] { x }
+type Edad = U8 where value < 130⏎fn f(x: ref Edad) -> U8 { x }⏎fn g(x: U8) -> U8 { f(ref x) }
+type Edad = U8 where value < 130⏎fn f(l: ref List[U8], e: Edad) -> U8 { l[e] }⏎fn g(l: ref List[U8], n: I8) -> U8 { l[n] }⏎fn h(l: ref List[U8], n: I8) -> Bool { l.get(n).is_some() }
+fn f(x: F64) -> F64 { x.sqrt() + x.abs() }⏎fn g(x: F32, n: U8) -> F32 { x.sqrt() + n.to_f32() }⏎fn h(x: F64) -> I64 { x.to_i64() }
+fn f(x: Option[Text]) -> Text effects { alloc } { let Some(t) = x else { return "nada"; }; t.copy() }⏎fn g(x: mut Option[Text]) -> Text { x.take().unwrap_or("") }
+fn f(a: Bool, x: U8, y: I8) -> I16 { if a { x } else { y } }⏎fn g(a: Bool, x: U64, y: I64) -> Bool { let z = if a { x } else { y }; z > 3 }
+fn f(x: U8) -> U8 { return x + 1; }⏎fn g(x: U8) -> U8 { if x > 3 { return 1; } else { return x; } }⏎fn h(x: U8) -> U8 { let y = if x > 3 { return 1; } else { x }; y }
+fn f() -> List[F32] effects { alloc } { [0.5, 1.5] }⏎fn g(x: F32) -> List[F32] effects { alloc } { let l = [0.5, x]; l }⏎fn h(x: U8) -> List[I64] effects { alloc } { let l = [1, x]; l }
+fn f(x: U8, y: U8) -> U8 { x +% y *% 3 -% 1 }⏎fn g(x: U16) -> U16 { x >> 3 | x << 2 ^ 0xFF }
+fn f(x: F32) -> F32 { ({ 0.5 }) * x }⏎fn g(a: Bool, x: F32) -> F32 { (if a { 0.5 } else { 1.5 }) * x }⏎fn h(a: Bool, x: F32) -> F32 { (match a { true => 0.5, false => 1.5 }) * x }
+fn dos[T](a: List[T], b: List[T]) -> U64 { a.len() + b.len() }⏎fn f(l: List[U8]) -> U64 { dos([], l) }⏎fn g(l: List[Option[U8]]) -> U64 effects { alloc } { dos([None], l) }
+type Par[A] { a: A, b: A }⏎fn dos[T](a: Par[T], b: Par[T]) -> T { let Par { a: x, b: _ } = a; let Par { a: _, b: _ } = b; x }⏎fn f(p: Par[U8]) -> Bool { let x = dos(Par { a: 1, b: 2 }, p); x > 3 }
+enum Arbol[T] { Hoja(v: T), Nada }⏎fn dos[T](a: Arbol[T], b: Arbol[T]) -> Bool { match a { Arbol.Hoja(_) => true, Arbol.Nada => match b { Arbol.Nada => true, _ => false }, } }⏎fn f(a: Arbol[U8]) -> Bool { dos(Arbol.Hoja(3), a) }⏎fn g(a: Arbol[U8]) -> Bool { dos(Arbol.Nada, a) }
+fn uno[T](a: T) -> T { a }⏎fn f(a: Bool, x: U64) -> Bool { let y = if a { uno(3) } else { x }; y > 1 }⏎fn g(a: Bool, x: U64) -> Bool { let y = if a { 3 } else { x }; y > 1 }
+fn f(a: Bool, y: Option[F32]) -> Bool { let x = if a { Some(0.5) } else { y }; x.is_some() }
+fn f(a: Bool, y: Option[F32]) -> U64 effects { alloc } { let x = [Some(0.5), if a { None } else { y }]; x.len() }⏎fn g(c: Bool, y: Option[F32]) -> U64 effects { alloc } { let x = [match c { true => None, false => Some(0.5) }, y]; x.len() }
+fn f(n: U32, x: I8) -> I8 { -(1 << n) + x }⏎fn g(n: U32, x: I8) -> I8 { ~(1 << n) & x }
+fn toca(o: mut Option[U8]) { o = None; }⏎fn f(o: mut Option[U8]) -> U8 { match o { Some(n) => { toca(mut o); n }, None => 0 } }⏎fn g(o: mut Option[U8]) -> U8 { match o { Some(n) => { let _x = o.take(); n }, None => 0 } }⏎fn h(l: mut List[Option[U8]]) -> U8 { match l[0] { Some(n) => { let _x = l.pop(); n }, None => 0 } }
+fn dos[T](a: T, b: T) -> Bool { true }⏎fn f(l: mut List[U8]) -> Bool { dos(None, l.pop()) }
+fn l[N: Size](a: Array[U8, N]) -> U64 { a.len() }⏎fn f() -> U64 { l(Array.fill(0)) }
+type Prob = F64 where value < 1.5⏎fn f(a: Bool, p: Prob) -> Bool { let x = if a { 0.5 } else { p }; x > 0.1 }⏎fn g(p: Prob) -> F64 { p }⏎fn h(x: F64) -> Prob { x }⏎fn i(p: Prob) -> F64 { p * p + 0.5 }
+fn nada[T]() -> Option[T] { None }⏎fn f() -> Bool { let x = nada(); x.is_some() }⏎fn g() -> Option[U8] { nada() }
+fn f() -> Bool { let x = None; let y: Option[U8] = x; y.is_some() }⏎fn g() effects { alloc } { let mut l = []; l[0] = 3; }
+fn f[T](x: T, n: U64) -> U64 { if n == 0 { 0 } else { f(Some(x), n - 1) } }⏎fn g[T](x: T, n: U64) -> U64 { if n == 0 { 0 } else { g(Some(x), n - 1) } }⏎fn h() -> U64 { f(1, 3) + g(1, 3) }
+fn uno[T](a: T, b: U8) -> U8 { b }⏎fn f(x: U8) -> U8 { uno({ return x; }, 3) }
+fn dos[T](a: T, b: T) -> Bool { true }⏎fn f() -> Bool { dos(Ok(1), Err("a")) }
+type Corta = List[U8] where value.len() < 9⏎fn cuantos[T](l: ref List[T]) -> U64 { l.len() }⏎fn f(l: ref Corta) -> U64 { cuantos(ref l) }
+fn mas[T: Num](a: T, b: T) -> T { a + b }⏎fn f(x: U8) -> Bool { let y = mas(3, x); y > 1 }⏎fn uno[T: Num](a: T) -> T { a * 2 + 1 }⏎fn g(x: F32) -> F32 { uno(x) }⏎fn h(x: U8) -> U8 { uno(x) }
+type Prob = F64 where value < 1.5⏎fn f(a: Bool, p: Prob) -> Bool { let x = match a { true => 0.5, false => p }; x > 0.1 }⏎fn g(p: Prob) -> F64 { -p }
+fn g() -> U64 effects { alloc } { let mut l = []; l.push(3); l.len() }
+type Edad = U8 where value < 130⏎fn f(e: Edad) -> U8 { ~e }⏎fn g(e: Edad) -> U8 { e << e }⏎fn h(e: Edad) -> U8 { e + 1 >> 1 }
+type P { x: U8 }⏎enum Color { Rojo, Azul }⏎fn f(Color: P) -> U8 { Color.x }⏎fn g() -> Color { Color.Rojo }
+fn uno[T](a: Option[Option[T]]) -> Bool { a.is_some() }⏎fn f() -> Bool { uno(Some(Some(1))) }
+fn uno[T](a: Result[Option[T], Text]) -> Bool { a.is_ok() }⏎fn f() -> Bool { uno(Ok(Some(1))) }
+fn f(x: Option[Text], y: Text) -> Text { x.unwrap_or(y) }
+type Byte = U8 where value < 200⏎fn f(k: ref Key[FsWrite], l: ref List[Byte]) -> Bool effects { fs.write } { k.write_bytes("a", l).is_ok() }
+fn f(c: ref Key[Console]) -> U64 effects { console.read, alloc } { match c.read_line() { Some(t) => t.len(), None => 0 } }⏎fn g(x: Text) -> Text { match Some(x) { Some(t) => t, None => "" } }
+fn f(r: Result[U8, Text]) -> U64 { match r { Ok(n) => 0, Err(m) => m.len() } }⏎fn g(r: Result[U8, U64]) -> Bool { let x = match r { Ok(n) => 0, Err(m) => m }; x > 2 }
+fn f(o: Option[U8]) -> U8 { let x = match o { None => { return 1; }, Some(n) => n }; x }⏎fn g(o: Option[U8]) -> U8 { let y = if o.is_none() { return 1; } else { 3 }; y }
+fn f(b: Bool) -> U8 { if b { match b { true => { return 1; }, false => { return 2; } } } 3 }
+fn f(b: Bool) -> U8 { if b { if b { return 1; } else { return 2; } } 3 }⏎fn g(b: Bool) -> U8 { while b { if b { break; } else { continue; } } 3 }
+fn f(x: U8) -> U8 { if x > 1 { let x = "a"; let _y = x.len(); } for x in 0..3 { let _z = x; } match Some("b") { Some(x) => { let _w = x.len(); }, None => {}, } x }
+fn f['a](x: ref['a] List[U8], y: ref['a] List[U8], b: Bool) -> ref['a] List[U8] { if b { return x; } y }
+type P { l: List[U8] }⏎fn f['a](p: ref['a] P) -> ref['a] List[U8] { let l = ref p.l; l }
+fn f['a](x: ref['a] Text, b: Bool) -> ref['a] Text { match b { true => { x }, false => if b { x } else { x } } }
+fn f(b: Bool) -> U8 { if b { if b { return 1; } else { return 2; }; } 3 }

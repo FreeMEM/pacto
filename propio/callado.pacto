@@ -1,0 +1,151 @@
+module propio.callado level 1
+
+// Lo que una expresión dice de su tipo sin mirar nada más, y si cambia una variable. Va sobre el árbol llano.
+
+use propio.analizador
+use propio.analizador.{Forma}
+use propio.base.{Comprobador, cuantos, ficha, forma, hijo, texto}
+use propio.con_tipos
+use propio.genericos
+use propio.llano
+use propio.propiedad
+
+/// El texto de la ficha de un nodo.
+fn escrito(c: ref Comprobador, n: U32) -> Text effects { alloc } { c.l.fichas[ficha(ref c, n)].texto.copy() }
+
+fn es_cuenta(op: ref Text) -> Bool effects { alloc } { con_tipos.cuentas().contains(op) }
+
+/// Si no hay más que una expresión en un bloque, esa; si no, 0.
+fn solo_vale(c: ref Comprobador, n: U32) -> U32 { if cuantos(ref c, n) == 1 { genericos.vale(ref c, n) } else { 0 } }
+
+/// Si es un número escrito, o una cuenta solo de ellos. Toma su tipo del otro lado o del sitio donde va.
+pub fn es_literal(c: ref Comprobador, n: U32) -> Bool effects { alloc } {
+    match forma(ref c, n) {
+        Forma.Entero => true,
+        Forma.Decimal => true,
+        Forma.Unario => es_literal(ref c, hijo(ref c, n, 0)),
+        Forma.Binario => {
+            let op = llano.signo(ref c.l, n);
+            es_cuenta(ref op) and es_literal(ref c, hijo(ref c, n, 0)) and es_literal(ref c, hijo(ref c, n, 1))
+        },
+        Forma.Bloque => es_literal(ref c, solo_vale(ref c, n)),
+        Forma.Si => es_literal(ref c, hijo(ref c, n, 1)) and es_literal(ref c, hijo(ref c, n, 2)),
+        Forma.Segun => {
+            for k in 1..cuantos(ref c, n) {
+                if not es_literal(ref c, hijo(ref c, hijo(ref c, n, k), 1)) { return false; }
+            }
+            true
+        },
+        _ => false,
+    }
+}
+
+/// Si no fija su tipo: un literal, `None`, una lista vacía o algo hecho solo de ellos. Se mira después que los demás, cuando
+/// ya se sabe qué se espera.
+pub fn es_debil(c: ref Comprobador, n: U32) -> Bool effects { alloc } {
+    let de_variable = cuantos(ref c, n) > 0 and forma(ref c, hijo(ref c, n, 0)) == Forma.Variable;
+    match forma(ref c, n) {
+        Forma.Variable => escrito(ref c, n) == "None",
+        Forma.Elementos => son_debiles(ref c, n, 0),
+        Forma.RegistroDado => son_debiles(ref c, n, 1),
+        Forma.Llamada => son_debiles(ref c, n, 1),
+        // `Arbol.Hoja(3)` y `Arbol.Vacio`: lo que cuelga de un nombre de tipo.
+        Forma.Metodo => de_variable and cuantos(ref c, n) > 1 and son_debiles(ref c, n, 1),
+        Forma.Miembro => de_variable,
+        _ => es_literal(ref c, n),
+    }
+}
+
+fn son_debiles(c: ref Comprobador, n: U32, desde: U64) -> Bool effects { alloc } {
+    for k in desde..cuantos(ref c, n) {
+        let x = hijo(ref c, n, k);
+        let lleva_dentro = forma(ref c, x) == Forma.Argumento or forma(ref c, x) == Forma.CampoDado;
+        if not es_debil(ref c, if lleva_dentro { hijo(ref c, x, 0) } else { x }) { return false; }
+    }
+    true
+}
+
+/// Lo que calla de su tipo: 0, nada; 1, es de literales (`0.5`, `Some(0.5)`) y otro puede decir si es F32; 2, le falta
+/// (`None`, `[]`). Entre varias que dan el mismo tipo, lo dice la que menos calla.
+pub fn calla(c: ref Comprobador, n: U32) -> U64 effects { alloc } {
+    match forma(ref c, n) {
+        Forma.Variable => if escrito(ref c, n) == "None" { 2 } else { 0 },
+        Forma.Elementos => {
+            let mut da: U64 = 2;
+            for k in 0..cuantos(ref c, n) {
+                let suyo = calla(ref c, hijo(ref c, n, k));
+                if k == 0 or suyo < da { da = suyo; }
+            }
+            da
+        },
+        Forma.Llamada => {
+            let quien = hijo(ref c, n, 0);
+            let envuelve = forma(ref c, quien) == Forma.Variable
+                and ["Some", "Ok", "Err"].contains(escrito(ref c, quien));
+            let mut da: U64 = 0;
+            if not envuelve { return 0; }
+            for k in 1..cuantos(ref c, n) {
+                let suyo = calla(ref c, hijo(ref c, hijo(ref c, n, k), 0));
+                if suyo > da { da = suyo; }
+            }
+            da
+        },
+        Forma.Bloque => {
+            let x = solo_vale(ref c, n);
+            if x == 0 { 0 } else { calla(ref c, x) }
+        },
+        Forma.Si => {
+            if hijo(ref c, n, 2) == 0 { return 0; }
+            let una = calla(ref c, hijo(ref c, n, 1));
+            let otra = calla(ref c, hijo(ref c, n, 2));
+            if una < otra { una } else { otra }
+        },
+        Forma.Segun => {
+            let mut da: U64 = 0;
+            for k in 1..cuantos(ref c, n) {
+                let suyo = calla(ref c, hijo(ref c, hijo(ref c, n, k), 1));
+                if k == 1 or suyo < da { da = suyo; }
+            }
+            da
+        },
+        _ => if es_literal(ref c, n) { 1 } else { 0 },
+    }
+}
+
+/// Si toma su tipo del otro lado de una cuenta: un literal, o uno desplazado (`1 << n`).
+fn toma_tipo(c: ref Comprobador, n: U32) -> Bool effects { alloc } {
+    if forma(ref c, n) == Forma.Unario { return toma_tipo(ref c, hijo(ref c, n, 0)); }
+    if forma(ref c, n) != Forma.Binario { return es_literal(ref c, n); }
+    let op = llano.signo(ref c.l, n);
+    let izq = hijo(ref c, n, 0);
+    if op == "<<" or op == ">>" { return toma_tipo(ref c, izq); }
+    es_cuenta(ref op) and toma_tipo(ref c, izq) and toma_tipo(ref c, hijo(ref c, n, 1))
+}
+
+/// Si pone el tipo de la cuenta el lado derecho. Así `(1 << n) + x` se hace en el tipo de `x`, como `x + (1 << n)`.
+pub fn manda_derecho(c: ref Comprobador, izq: U32, der: U32) -> Bool effects { alloc } {
+    es_literal(ref c, izq) and not es_literal(ref c, der) or toma_tipo(ref c, izq) and not toma_tipo(ref c, der)
+}
+
+/// Si un lugar cuelga de la variable que se llama así.
+fn cuelga(c: ref Comprobador, n: U32, nombre: ref Text) -> Bool effects { alloc } {
+    let r = propiedad.raiz(ref c, n);
+    r != 0 and escrito(ref c, r) == nombre
+}
+
+/// Si algo de este código cambia la variable que se llama así: asignar, `push`, `pop`, `take` o prestarla con `mut`.
+pub fn cambia(c: ref Comprobador, n: U32, nombre: ref Text) -> Bool effects { alloc } {
+    let suya = match forma(ref c, n) {
+        Forma.Asigna => cuelga(ref c, hijo(ref c, n, 0), ref nombre),
+        Forma.Argumento => c.l.arbol.nodos[n].dato == analizador.modo_mut()
+            and cuelga(ref c, hijo(ref c, n, 0), ref nombre),
+        Forma.Metodo => {
+            let m = ref c.l.fichas[c.l.arbol.nodos[n].dato].texto;
+            ["push", "pop", "take"].contains(m) and cuelga(ref c, hijo(ref c, n, 0), ref nombre)
+        },
+        _ => false,
+    };
+    if suya { return true; }
+    for k in 0..cuantos(ref c, n) { if cambia(ref c, hijo(ref c, n, k), ref nombre) { return true; } }
+    false
+}

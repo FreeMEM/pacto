@@ -2,6 +2,7 @@
 //! repositorio, también en los que están mal a propósito.
 
 mod arbol;
+mod tipado;
 
 use pacto_sintaxis::modulos::cargar;
 use pacto_sintaxis::lexico::{Tk, tokenize};
@@ -492,4 +493,46 @@ fn el_comprobador_ve_los_mismos_errores() {
     // Que cada programa hecho a mano diga algo, menos los que están bien a propósito.
     let mudos = salen[todos..todos + hechos].iter().filter(|(_, _, suya)| suya.trim().is_empty()).count();
     assert!(mudos <= 1, "{mudos} no dicen nada");
+}
+
+/// Lo que tiene que escribir `propio/tipado.pacto` de un programa: su árbol con tipos o, si no se pueden saber, el error.
+/// Nada, si el comprobador no lo da por bueno.
+fn tipado_de(ruta: &str, fuente: &str) -> String {
+    let leer = |r: &str| std::fs::read_to_string(repo().join(r)).map_err(|e| e.to_string());
+    let Some(p) = cargar(ruta, fuente.to_string(), &leer).prog else { return String::new() };
+    if !pacto_comprobar::comprobar(&p, "").0.is_empty() {
+        return String::new();
+    }
+    match pacto_comprobar::tipado::tipar(&p) {
+        Ok(t) => tipado::programa(&t),
+        Err(errores) => errores.iter().map(|e| {
+            let arreglo = e.arreglos.first().map(|a| a.descripcion.as_str()).unwrap_or("");
+            format!("{}:{}:{} {} {} | {arreglo}\n", e.pos.fichero, e.pos.linea, e.pos.columna, e.codigo, e.mensaje)
+        }).collect(),
+    }
+}
+
+/// Las líneas de los registros y las enumeraciones, por orden alfabético: cada uno apunta las copias en el suyo.
+fn tipos_en_orden(mut v: Vec<String>) -> Vec<String> {
+    let hasta = v.iter().take_while(|l| l.starts_with("0 registro ") || l.starts_with("0 enum ")).count();
+    v[..hasta].sort();
+    v
+}
+
+#[test]
+fn el_tipador_da_los_mismos_tipos() {
+    let mut sueltos: Vec<String> = include_str!("arbol/tipos.txt").lines().map(|l| format!("module m\n{}\n", l.replace('⏎', "\n"))).collect();
+    let hechos = sueltos.len();
+    sueltos.extend(estropeados(&sueltos, cuantos_estropeados()));
+    sueltos.extend(estropeados(&cortos(), cuantos_estropeados()));
+    let salen = pasa("tipado", &sueltos);
+    let todos = salen.len() - sueltos.len();
+    let mal: Vec<String> = salen.iter().filter_map(|(ruta, fuente, suya)| {
+        distinta(ruta, fuente, &tipos_en_orden(suya.lines().map(numero_por_su_valor).collect()), &tipos_en_orden(tipado_de(ruta, fuente).lines().map(String::from).collect()).join("\n"))
+    }).collect();
+    assert!(mal.is_empty(), "{} distintos:\n{}", mal.len(), mal.iter().take(30).cloned().collect::<Vec<_>>().join("\n"));
+    // Todo lo que está hecho a mano pasa el comprobador.
+    let mudos: Vec<&String> = salen[todos..todos + hechos].iter().filter(|(_, _, suya)| suya.trim().is_empty()).map(|x| &x.1).collect();
+    println!("{} dicen algo", salen.iter().filter(|x| !x.2.trim().is_empty()).count());
+    assert!(mudos.is_empty(), "no pasan el comprobador:\n{mudos:?}");
 }
