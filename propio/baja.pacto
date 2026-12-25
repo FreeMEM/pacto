@@ -419,6 +419,18 @@ fn hazlo_propio(b: mut Baja, x: U32, k: U32) -> U32 effects { alloc } {
     da
 }
 
+/// Lo que vale un bloque o un brazo. No puede estar en algo que se suelta al cerrarlo, y una variable que se entrega ahí pasa
+/// a un temporal, sin copiarla.
+fn cola(b: mut Baja, n: U32) -> U32 effects { alloc } {
+    let x = operando(mut b, n);
+    if not es_lugar(ref b, x) { return x; }
+    let muere = es_del_bloque(ref b, b.m.variables[raiz(ref b, x)].operando);
+    if not muere and not se_entrega(ref b, n) { return x; }
+    if not es_variable(ref b, x) { return copia(mut b, x, tipo(ref b, n)); }
+    marca_si(mut b, x, false);
+    guarda_lo_de(mut b, x, tipo(ref b, n))
+}
+
 /// Lo de un `let`: ya es propio, menos un lugar que solo se mira.
 fn para_let(b: mut Baja, x: U32, n: U32, k: U32) -> U32 effects { alloc } {
     if se_entrega(ref b, n) { x } else { hazlo_propio(mut b, x, k) }
@@ -743,7 +755,8 @@ fn llamada(b: mut Baja, n: U32) -> U32 effects { alloc } {
     da
 }
 
-/// Lo que vale una rama, a donde va lo que vale el `if` o el `match` entero.
+/// Lo que vale una rama, a donde va lo que vale el `if` o el `match` entero. Si solo se va a mirar, también es una copia: lo que
+/// se usa detrás podría cambiar la variable de la que sale.
 fn deja_rama(b: mut Baja, da: U32, x: U32, k: U32, suyo: U32) effects { alloc } {
     if da == 0 or suyo == b.m.t.nunca { return; }
     let y = hazlo_propio(mut b, x, k);
@@ -791,7 +804,7 @@ fn segun(b: mut Baja, n: U32) -> U32 effects { alloc } {
             saca_lo_ligado(mut b, suyo, x, tipo(ref b, de));
             marca_si(mut b, x, false);
         }
-        let y = operando(mut b, cuerpo);
+        let y = cola(mut b, cuerpo);
         deja_rama(mut b, da, y, k, tipo(ref b, cuerpo));
         cierra_bloque(mut b);
         salta(mut b, fin, no);
@@ -1126,24 +1139,7 @@ fn bloque(b: mut Baja, n: U32) -> U32 effects { alloc } {
     let hay = cuantos(ref b, n);
     let con_valor = dato(ref b, n) == 1;
     for k in 0..(if con_valor { hay - 1 } else { hay }) { sentencia(mut b, hijo(ref b, n, k)); }
-    let mut x = b.unidad;
-    if con_valor {
-        let ultima = hijo(ref b, n, hay - 1);
-        x = operando(mut b, ultima);
-        // Lo que sale del bloque no puede estar en algo que se suelta al cerrarlo.
-        if es_lugar(ref b, x) {
-            let v = b.m.variables[raiz(ref b, x)].operando;
-            if es_del_bloque(ref b, v) {
-                if es_variable(ref b, x) {
-                    marca(mut b, v, false);
-                    quita(mut b, v);
-                    x = guarda_lo_de(mut b, x, tipo(ref b, ultima));
-                } else {
-                    x = copia(mut b, x, tipo(ref b, ultima));
-                }
-            }
-        }
-    }
+    let x = if con_valor { cola(mut b, hijo(ref b, n, hay - 1)) } else { b.unidad };
     cierra_bloque(mut b);
     x
 }
@@ -1152,13 +1148,6 @@ fn bloque(b: mut Baja, n: U32) -> U32 effects { alloc } {
 fn es_del_bloque(b: ref Baja, v: U32) -> Bool {
     for k in b.abiertos[b.abiertos.len() - 1]..b.propias.len() { if b.propias[k] == v { return true; } }
     false
-}
-
-/// La quita de las que se sueltan.
-fn quita(b: mut Baja, v: U32) effects { alloc } {
-    let mut quedan: List[U32] = [];
-    for x in b.propias { if x != v { quedan.push(x); } }
-    b.propias = quedan;
 }
 
 fn sentencia(b: mut Baja, n: U32) effects { alloc } {
