@@ -277,6 +277,11 @@ type Resuelve {
     locales: List[U32],
     /// Los parámetros de tipo de lo que se mira: no son de ningún módulo.
     tipos: List[U32],
+    /// Los tipos del fichero de entrada, que conservan su nombre corto. Un parámetro de tipo de un módulo que se llame igual
+    /// no es ese tipo: lleva delante lo que hay en `aparte`.
+    de_entrada: List[U32],
+    apartados: List[U32],
+    aparte: Text,
 }
 
 /// Lo que hay en la posición de un nombre, o 0.
@@ -350,6 +355,12 @@ fn completa(r: mut Resuelve, m: U32, f: U32) effects { alloc } {
     r.p.l.fichas[f].texto = suyo;
 }
 
+/// Escribe en su ficha el otro nombre de un parámetro de tipo que se llama como un tipo del fichero de entrada.
+fn aparta(r: mut Resuelve, f: U32) effects { alloc } {
+    let suyo = r.aparte + "." + r.p.l.fichas[f].texto;
+    r.p.l.fichas[f].texto = suyo;
+}
+
 /// Se declara una variable con el nombre que hay en `f`.
 fn declara(r: mut Resuelve, f: U32, donde: U32) effects { alloc } {
     let x = nombre(mut r, f);
@@ -365,7 +376,9 @@ fn olvida(r: mut Resuelve, hasta: U64) { while r.locales.len() > hasta { let _fu
 /// Un nombre de tipo, de `partes` nombres desde `f`: `T` o `texto.T`. Con más, o ninguno, no es de ningún módulo.
 fn nombre_de_tipo(r: mut Resuelve, f: U32, partes: U64, donde: U32) effects { alloc } {
     let x = nombre(mut r, f);
-    if partes == 1 {
+    if partes == 1 and r.apartados.contains(x) {
+        aparta(mut r, f);
+    } else if partes == 1 {
         let m = en(ref r.vistos, x);
         if m != 0 and not r.tipos.contains(x) { completa(mut r, m, f); }
     } else if partes == 2 {
@@ -432,6 +445,9 @@ fn funcion(r: mut Resuelve, n: U32) effects { alloc } {
 fn declaracion(r: mut Resuelve, n: U32) effects { alloc } {
     r.tipos = [];
     r.locales = [];
+    r.apartados = [];
+    let modulo = r.p.modulos[r.cual].nombre.copy();
+    r.aparte = modulo + "." + nombre_escrito(ref r.p.l, n);
     let que = forma(ref r, n);
     if que == Forma.Recurso { return; }
     if que == Forma.Funcion or que == Forma.Registro or que == Forma.Enumeracion {
@@ -446,8 +462,13 @@ fn declaracion(r: mut Resuelve, n: U32) effects { alloc } {
                 if r.p.l.fichas[ficha(ref r, hijo(ref r, x, j))].texto == "Size" { tamano = true; }
             }
             r.tipos.push(como);
+            let choca = r.cual > 0 and r.de_entrada.contains(como);
+            if choca {
+                r.apartados.push(como);
+                aparta(mut r, f);
+            }
             // Un tamaño es un número: también se usa como una variable.
-            if tamano { r.locales.push(como); }
+            if tamano and not choca { r.locales.push(como); }
         }
     }
     let dentro = hijo(ref r, n, 2);
@@ -539,7 +560,9 @@ fn expresion(r: mut Resuelve, n: U32) effects { alloc } {
         Forma.Variable => {
             let x = nombre(mut r, f);
             let m = en(ref r.vistos, x);
-            if m != 0 and not r.locales.contains(x) { completa(mut r, m, f); }
+            if r.locales.contains(x) { return; }
+            // Un tamaño se usa como una variable.
+            if r.apartados.contains(x) { aparta(mut r, f); } else if m != 0 { completa(mut r, m, f); }
         },
         // `texto.f(x)` es una llamada a `ejemplos.util.texto.f`.
         Forma.Metodo => {
@@ -646,6 +669,9 @@ fn junta(p: Programa) -> Programa effects { alloc } {
         alias: [],
         locales: [],
         tipos: [],
+        de_entrada: [],
+        apartados: [],
+        aparte: "",
     };
     let mut cosas: List[List[U32]] = [];
     for k in 0..r.p.modulos.len() {
@@ -655,6 +681,7 @@ fn junta(p: Programa) -> Programa effects { alloc } {
         for n in suyas {
             let f = ficha(ref r, hijo(ref r, n, 0));
             let x = nombre(mut r, f);
+            if k == 0 and forma(ref r, n) != Forma.Funcion { r.de_entrada.push(x); }
             pon(mut tabla, x, if r.p.l.arbol.nodos[n].dato == 1 { 2 } else { 1 });
         }
         r.tablas.push(tabla);
@@ -673,6 +700,18 @@ fn junta(p: Programa) -> Programa effects { alloc } {
             completa(mut r, k + 1, f);
         }
     }
-    let Resuelve { p, n: _, tablas: _, cual: _, vistos: _, alias: _, locales: _, tipos: _ } = r;
+    let Resuelve {
+        p,
+        n: _,
+        tablas: _,
+        cual: _,
+        vistos: _,
+        alias: _,
+        locales: _,
+        tipos: _,
+        de_entrada: _,
+        apartados: _,
+        aparte: _,
+    } = r;
     p
 }
