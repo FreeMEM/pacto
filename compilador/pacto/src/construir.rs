@@ -7,7 +7,7 @@ use std::path::{Path, PathBuf};
 use std::process::{Command, ExitCode};
 
 /// Dónde está `libpacto_rt.a` para este destino: `PACTO_RT`, o el primero de `candidatos` que exista, o None.
-fn biblioteca(destino: Destino) -> Option<PathBuf> {
+pub fn biblioteca(destino: Destino) -> Option<PathBuf> {
     if let Some(p) = std::env::var_os("PACTO_RT") {
         return Some(PathBuf::from(p));
     }

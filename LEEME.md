@@ -38,7 +38,7 @@ Ejecuta los ejemplos desde esta carpeta, por ejemplo: `compilador/target/release
 
 - [Chipnotik](https://github.com/FreeMEM/chipnotik) toca música de ordenadores de 8 y 16 bits. Los formatos, los chips de sonido y los procesadores están escritos en Pacto.
 - [Retinotik](https://github.com/FreeMEM/retinotik) es un reproductor de vídeo sobre FFmpeg y libass.
-- El propio compilador, poco a poco: `propio/` ya tiene el léxico y el analizador, que unas pruebas comparan con los de Rust, y `pacto fmt`.
+- El propio compilador: el de `propio/` comprueba y compila programas, también a sí mismo, y unas pruebas comparan cada paso con el de Rust. Sigue necesitando `clang` y la pequeña biblioteca de ejecución en Rust.
 
 ## Tareas del repositorio
 
@@ -48,6 +48,7 @@ Desde `compilador/`:
 cargo tareas probar    # todas las pruebas: cargo test y el patio en Chrome sin ventana
 cargo tareas patio     # patio/index.html y patio/pacto.wasm
 cargo tareas fmt       # pacto y, a su lado, pacto-fmt
+cargo tareas propio    # y pacto-orden: con PACTO_PROPIO=1, check y build los hace el compilador escrito en Pacto
 cargo tareas estudio   # estudio/datos.json y estudio/index.html
 ```
 
@@ -56,7 +57,7 @@ cargo tareas estudio   # estudio/datos.json y estudio/index.html
 ## Contenido
 
 - `compilador/`: el compilador (sintaxis, comprobador, intérprete, MIR, LLVM y la biblioteca de ejecución) y sus pruebas. `compilador/oro/casos/` guarda lo que respondía el prototipo en Python a cada programa: el compilador sigue dando lo mismo.
-- `propio/`: el compilador escrito en Pacto. De momento, el léxico, el analizador y `pacto fmt`.
+- `propio/`: el compilador escrito en Pacto. Comprueba y compila programas, y también a sí mismo.
 - `ejemplos/`: programas que funcionan. `fallos/`: programas que ponen a prueba las reglas.
 - `patio/`: patio de juegos. El compilador, compilado a WebAssembly (`pacto.wasm`), corre en el navegador con un disco en memoria. Para probarlo en local, sirve la carpeta con cualquier servidor web y abre su dirección.
 - `estudio/`: Pacto Estudio, la interfaz visual (`index.html` se genera desde `plantilla.html` y `datos.json`).

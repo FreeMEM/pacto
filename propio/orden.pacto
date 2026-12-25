@@ -2,6 +2,9 @@ module propio.orden level 1
 
 // La orden `pacto` en Pacto: `check` y `build`, que dicen y hacen lo mismo que las de Rust (compilador/pacto/src/main.rs y
 // construir.rs). Lo que se compila le llega a clang por la entrada, así que no quedan ficheros por medio.
+//
+// La lanza `pacto` (compilador/pacto/src/propio.rs) con las llaves de toda la máquina (`--root /`), para que valga cualquier
+// ruta, y con `--en CARPETA` delante: la carpeta desde la que se escriben. Sin `--en`, las rutas son desde su carpeta.
 
 use propio.arranque.{Destino}
 use propio.baja
@@ -19,6 +22,7 @@ use propio.tipador
 
 /// Lo que se pide a `build`.
 type Pedido {
+    en: Text,
     programa: Text,
     salida: Text,
     destino: Destino,
@@ -80,6 +84,7 @@ fn dice_en(out: ref Key[Console], i: ref Informe) effects { alloc, console.print
 
 fn check(
     args: ref List[Text],
+    en: ref Text,
     out: ref Key[Console],
     leer: ref Key[FsRead],
 ) -> U8 effects { alloc, console.print, fs.read } {
@@ -88,7 +93,7 @@ fn check(
         return 2;
     }
     let ruta = ref args[1];
-    let Some(i) = informe.de_programa(ref ruta, ref leer) else {
+    let Some(i) = informe.de_programa(ref ruta, ref en, ref leer) else {
         out.print_error(f"no puedo leer {ruta}");
         return 1;
     };
@@ -105,7 +110,7 @@ fn check(
 }
 
 /// Lee las opciones de `build`. `Err`: lo que está mal.
-fn pide(args: ref List[Text], p: ref Key[Run]) -> Result[Pedido, Text] effects { alloc, process.run } {
+fn pide(args: ref List[Text], en: ref Text, p: ref Key[Run]) -> Result[Pedido, Text] effects { alloc, process.run } {
     if args.len() < 2 { return Err(uso()); }
     let mut salida = "";
     let mut destino = nativo(ref p);
@@ -121,8 +126,13 @@ fn pide(args: ref List[Text], p: ref Key[Run]) -> Result[Pedido, Text] effects {
             "--target" => {
                 match suyo {
                     "x86_64" => { destino = Destino.X86; },
+                    "x86-64" => { destino = Destino.X86; },
                     "aarch64" => { destino = Destino.Arm; },
+                    "arm64" => { destino = Destino.Arm; },
                     "wasm32-wasip1" => { destino = Destino.Wasm; },
+                    "wasm32" => { destino = Destino.Wasm; },
+                    "wasm" => { destino = Destino.Wasm; },
+                    "wasi" => { destino = Destino.Wasm; },
                     _ => { return Err(f"destino desconocido '{suyo}': usa x86_64, aarch64 o wasm32-wasip1"); },
                 }
                 i += 1;
@@ -136,7 +146,7 @@ fn pide(args: ref List[Text], p: ref Key[Run]) -> Result[Pedido, Text] effects {
         let sin = sin_extension(ref args[1]);
         salida = if solo_llvm { sin + ".ll" } else { sin };
     }
-    Ok(Pedido { programa: args[1].copy(), salida: salida, destino: destino, solo_llvm: solo_llvm })
+    Ok(Pedido { en: en.copy(), programa: args[1].copy(), salida: salida, destino: destino, solo_llvm: solo_llvm })
 }
 
 /// Un programa ya comprobado, escrito para LLVM. `Err`: el código con el que se acaba, con el fallo ya dicho.
@@ -147,11 +157,11 @@ fn escribe(
     lanza: ref Key[Run],
 ) -> Result[Escrito, U8] effects { alloc, console.print, fs.read, process.run } {
     let ruta = ref q.programa;
-    let Some(fuente) = modulos.lee(ref ruta, ref leer) else {
+    let Some(fuente) = modulos.lee(ref q.en, ref ruta, ref leer) else {
         out.print_error(f"no puedo leer {ruta}");
         return Err(1);
     };
-    let p = modulos.carga(ref ruta, ref fuente, ref leer);
+    let p = modulos.carga(ref ruta, ref fuente, ref q.en, ref leer);
     let rutas = p.rutas.copy();
     let fuentes = p.fuentes.copy();
     let mut i = Informe { rutas: rutas.copy(), fuentes: fuentes.copy(), errores: [], avisos: [] };
@@ -161,6 +171,7 @@ fn escribe(
         return Err(1);
     }
     let raiz = modulos.raiz_de(ref ruta, ref p.modulos[0].nombre);
+    let raiz = modulos.desde(ref q.en, ref raiz);
     let c = comprobador.comprueba(p);
     for e in c.errores { i.errores.push(informe.de_dicho(ref c, ref e)); }
     for e in c.avisos { i.avisos.push(informe.de_dicho(ref c, ref e)); }
@@ -260,7 +271,14 @@ fn enlaza(
         return 2;
     }
     let Some(rt) = del_entorno(ref p, "PACTO_RT") else {
-        out.print_error(f"no encuentro libpacto_rt.a para {triple(d)}: indica su ruta en PACTO_RT");
+        let para = match d {
+            Destino.Wasm => " --target wasm32-wasip1",
+            Destino.Arm => if d == nativo(ref p) { "" } else { " --target aarch64-unknown-linux-gnu" },
+            Destino.X86 => if d == nativo(ref p) { "" } else { " --target x86_64-unknown-linux-gnu" },
+        };
+        out.print_error(
+            f"no encuentro libpacto_rt.a para {triple(d)}: constrúyela con 'cargo build --release -p pacto-rt{para}' (o indica su ruta en PACTO_RT)",
+        );
         return 2;
     };
     let mas = match para(d, ref p) {
@@ -279,9 +297,9 @@ fn enlaza(
         "-",
         "-x",
         "none",
-        rt,
+        modulos.desde(ref q.en, ref rt),
         "-o",
-        q.salida.copy(),
+        modulos.desde(ref q.en, ref q.salida),
     ];
     for x in mas { args.push(x.copy()); }
     let suyos = del_entorno(ref p, "PACTO_CLANG").unwrap_or("");
@@ -308,12 +326,13 @@ fn enlaza(
 
 fn build(
     args: ref List[Text],
+    en: ref Text,
     out: ref Key[Console],
     leer: ref Key[FsRead],
     escribir: ref Key[FsWrite],
     p: ref Key[Run],
 ) -> U8 effects { alloc, console.print, fs.read, fs.write, process.run } {
-    let q = match pide(ref args, ref p) {
+    let q = match pide(ref args, ref en, ref p) {
         Ok(q) => q,
         Err(e) => {
             out.print_error(e);
@@ -326,7 +345,7 @@ fn build(
     };
     if not q.solo_llvm { return enlaza(ref q, e, ref out, ref p); }
     let Escrito { ll, enlace: _ } = e;
-    match escribir.write_text(q.salida.copy(), ll) {
+    match escribir.write_text(modulos.para_llave(ref en, ref q.salida), ll) {
         Ok(_) => 0,
         Err(e) => {
             out.print_error(f"no puedo escribir {q.salida}: {e}");
@@ -342,10 +361,16 @@ fn main(
     escribir: Key[FsWrite],
     programas: Key[Run],
 ) -> U8 effects { alloc, console.print, fs.read, fs.write, process.run } {
+    let mut en = "";
+    let mut suyos: List[Text] = [];
+    for k in 0..args.len() {
+        if args[0] == "--en" and k < 2 { if k == 1 { en = args[1].copy(); } } else { suyos.push(args[k].copy()); }
+    }
+    let args = suyos;
     let cual = if args.is_empty() { "" } else { args[0].copy() };
     match cual {
-        "check" => check(ref args, ref out, ref leer),
-        "build" => build(ref args, ref out, ref leer, ref escribir, ref programas),
+        "check" => check(ref args, ref en, ref out, ref leer),
+        "build" => build(ref args, ref en, ref out, ref leer, ref escribir, ref programas),
         _ => {
             out.print_error(uso());
             2

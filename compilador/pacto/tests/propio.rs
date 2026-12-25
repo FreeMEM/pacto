@@ -669,13 +669,13 @@ fn la_orden_hace_lo_mismo() {
         let o = c.env("PACTO_RT", biblioteca()).current_dir(repo()).output().unwrap();
         (o.status.code(), String::from_utf8_lossy(&o.stdout).into_owned(), String::from_utf8_lossy(&o.stderr).into_owned())
     };
-    let suya = |a: &[&str]| sale(Command::new(&bin).args(["--allow", "Run"]).args(a));
+    let suya = |a: &[&str]| sale(Command::new(env!("CARGO_BIN_EXE_pacto")).env("PACTO_PROPIO", "1").env("PACTO_ORDEN", &bin).args(a));
     let de_rust = |a: &[&str]| sale(Command::new(env!("CARGO_BIN_EXE_pacto")).args(a));
     let con_uso = |a: &[&str]| {
         let (x, y) = (suya(a), de_rust(a));
         assert_eq!((x.0, x.2.lines().next().unwrap_or_default()), (y.0, y.2.lines().next().unwrap_or_default()), "{a:?}");
     };
-    for a in [&[][..], &["check"], &["build"], &["nada", "x"], &["build", "ejemplos/hola.pacto", "-x"], &["build", "ejemplos/hola.pacto", "--target", "ppc"]] {
+    for a in [&[][..], &["check"], &["build"], &["nada", "x"], &["build", "ejemplos/hola.pacto", "-x"], &["build", "ejemplos/hola.pacto", "--target", "ppc"], &["build", "ejemplos/hola.pacto", "--target"]] {
         con_uso(a);
     }
     assert_eq!(suya(&["check", "no_existe.pacto"]), (Some(1), String::new(), "no puedo leer no_existe.pacto\n".into()));
@@ -738,7 +738,7 @@ fn bibliotecas_de_c(orden: &Path) {
         (o.status.code(), String::from_utf8_lossy(&o.stdout).into_owned(), String::from_utf8_lossy(&o.stderr).into_owned())
     };
     let las_dos = |r: &str| {
-        let x = construye(Command::new(orden).args(["--allow", "Run"]), r);
+        let x = construye(Command::new(env!("CARGO_BIN_EXE_pacto")).env("PACTO_PROPIO", "1").env("PACTO_ORDEN", orden), r);
         assert_eq!(x, construye(&mut Command::new(env!("CARGO_BIN_EXE_pacto")), r), "{r}: {:?}", std::fs::read_to_string(d.join("pacto.toml")));
         x
     };

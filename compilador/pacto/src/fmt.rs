@@ -5,10 +5,14 @@ use std::io::ErrorKind;
 use std::path::PathBuf;
 use std::process::{Command, ExitCode};
 
+/// Un programa construido al lado de este binario, o donde diga la variable.
+pub fn al_lado(nombre: &str, variable: &str) -> Option<PathBuf> {
+    std::env::var_os(variable).map(PathBuf::from)
+        .or_else(|| Some(std::env::current_exe().ok()?.with_file_name(format!("{nombre}{}", std::env::consts::EXE_SUFFIX))))
+}
+
 pub fn fmt(opciones: &[String]) -> ExitCode {
-    let programa = std::env::var_os("PACTO_FMT").map(PathBuf::from)
-        .or_else(|| Some(std::env::current_exe().ok()?.with_file_name(format!("pacto-fmt{}", std::env::consts::EXE_SUFFIX))));
-    let Some(programa) = programa else {
+    let Some(programa) = al_lado("pacto-fmt", "PACTO_FMT") else {
         eprintln!("no sé dónde está pacto-fmt: dilo con PACTO_FMT");
         return ExitCode::from(1);
     };

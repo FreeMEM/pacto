@@ -4,6 +4,7 @@ mod biblioteca;
 mod construir;
 mod enlazar;
 mod fmt;
+mod propio;
 mod salida;
 
 use pacto_sintaxis::modulos::{cargar, Fichero};
@@ -222,6 +223,9 @@ fn main() -> ExitCode {
 
 fn principal() -> ExitCode {
     let argv: Vec<String> = std::env::args().skip(1).collect();
+    if propio::pedido() && argv.first().is_some_and(|a| a == "check" || a == "build") {
+        return propio::lanza(&argv);
+    }
     if argv.first().is_some_and(|a| a == "build") {
         return construir::build(&argv);
     }

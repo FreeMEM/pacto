@@ -58,10 +58,10 @@ pub fn de_dicho(c: ref Comprobador, d: ref Dicho) -> Nota effects { alloc } {
     }
 }
 
-/// Lee un programa, con los módulos que use, y dice lo que está mal. `None` si no se puede leer.
-pub fn de_programa(ruta: ref Text, disco: ref Key[FsRead]) -> Option[Informe] effects { alloc, fs.read } {
-    let Some(fuente) = modulos.lee(ref ruta, ref disco) else { return None; };
-    let p = modulos.carga(ref ruta, ref fuente, ref disco);
+/// Lee un programa, con los módulos que use, y dice lo que está mal. `en`: la carpeta desde la que se escribe `ruta`. `None` si no se puede leer.
+pub fn de_programa(ruta: ref Text, en: ref Text, disco: ref Key[FsRead]) -> Option[Informe] effects { alloc, fs.read } {
+    let Some(fuente) = modulos.lee(ref en, ref ruta, ref disco) else { return None; };
+    let p = modulos.carga(ref ruta, ref fuente, ref en, ref disco);
     let mut i = Informe { rutas: p.rutas.copy(), fuentes: p.fuentes.copy(), errores: [], avisos: [] };
     if not p.errores.is_empty() {
         for e in p.errores { i.errores.push(de_mal(ref e)); }
