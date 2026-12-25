@@ -7,6 +7,7 @@ use propio.base
 use propio.comprobador
 use propio.con_tipos
 use propio.con_tipos.{Clase, Contrato, Local, Que}
+use propio.lexico
 use propio.modulos
 use propio.nombres
 use propio.tipador
@@ -202,7 +203,9 @@ fn main(
         let c = comprobador.comprueba(p);
         if not c.errores.is_empty() { continue; }
         let mut t = tipador.tipa(c);
-        for e in t.c.errores { out.print(f"{sitio(ref t, e.ficha)} {e.codigo} {e.mensaje} | {e.arreglo}"); }
+        for e in t.c.errores {
+            out.print(f"{sitio(ref t, e.ficha)} {e.codigo} {e.mensaje}{lexico.en_linea(ref e.arreglos)}");
+        }
         if not t.c.errores.is_empty() { continue; }
         for l in programa(mut t) { out.print(l); }
     }

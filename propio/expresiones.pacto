@@ -82,6 +82,7 @@ use propio.genericos.{
     vale,
     vale_por,
 }
+use propio.lexico.{Arreglo, arregla, con_riesgo}
 
 /// Si el nodo es un nombre que no es de ninguna variable: el de un tipo.
 fn es_nombre(c: mut Comprobador, n: U32) -> Bool effects { alloc } {
@@ -160,7 +161,7 @@ fn devuelve_prestado(c: mut Comprobador, n: U32) -> U32 effects { alloc } {
             "E0503",
             "un préstamo se devuelve con 'return' en cada rama, no como valor de un if o un match",
             f,
-            "escribe 'return ...;' dentro de cada rama",
+            arregla("devolver_en_cada_rama", "escribe 'return ...;' dentro de cada rama"),
         );
         return t;
     }
@@ -176,7 +177,10 @@ fn devuelve_prestado(c: mut Comprobador, n: U32) -> U32 effects { alloc } {
             "E0503",
             f"lo que se devuelve tiene que colgar de un parámetro de la región '{r}",
             donde,
-            f"devuelve 'ref' de un parámetro 'ref['{r}]', o recibe éste con esa región",
+            arregla(
+                "prestar_de_la_region",
+                f"devuelve 'ref' de un parámetro 'ref['{r}]', o recibe éste con esa región",
+            ),
         );
     }
     t
@@ -311,7 +315,7 @@ fn guarda(c: mut Comprobador, n: U32) effects { alloc } {
             "E0401",
             f"'{como}' mira algo prestado, y por ahí solo se lee: no puede ser mut",
             f,
-            "guarda una copia con .copy() y cámbiala",
+            arregla("copiar", "guarda una copia con .copy() y cámbiala"),
         );
     }
     declara(mut c, nombre, cambia, 0, t);
@@ -339,7 +343,7 @@ fn array_escrito(c: mut Comprobador, n: U32, pide: U32) -> U32 effects { alloc }
             "E0707",
             f"el tamaño {como} cambia en cada llamada: no se puede escribir la lista",
             f,
-            "usa Array.fill(v)",
+            arregla("rellenar", "usa Array.fill(v)"),
         );
         return pide;
     }
@@ -420,7 +424,7 @@ fn abre_registro(c: mut Comprobador, n: U32) effects { alloc } {
                 "E0704",
                 f"al abrir '{como}' faltan campos: {faltan}",
                 f,
-                f"si no hacen falta, escribe {resto}",
+                arregla("descartar", f"si no hacen falta, escribe {resto}"),
             );
         }
     }
@@ -512,10 +516,10 @@ fn indice(c: mut Comprobador, de: U32, i: U32) -> U32 effects { alloc } {
 /// E0401: se le da un valor a algo que no es mutable.
 fn no_cambia(c: mut Comprobador, v: U32, f: U32) effects { alloc } {
     let como = texto(ref c, c.d.vars[v].nombre);
-    let arreglo = if c.d.vars[v].modo == analizador.modo_propio() {
-        f"declara 'let mut {como}'"
+    let arreglo: List[Arreglo] = if c.d.vars[v].modo == analizador.modo_propio() {
+        arregla("declarar_mut", f"declara 'let mut {como}'")
     } else {
-        f"recibe '{como}' como 'mut' en lugar de 'ref'"
+        arregla("pedir_mut", f"recibe '{como}' como 'mut' en lugar de 'ref'")
     };
     mal_con(mut c, "E0401", f"'{como}' no es mutable", f, arreglo);
 }
@@ -663,7 +667,7 @@ fn da(c: mut Comprobador, n: U32, consume: Bool, vuelve: Bool) -> U32 effects { 
                     "E1301",
                     "unsafe solo vale en un módulo con un bloque extern: es la capa que habla con C",
                     f,
-                    "llévalo al módulo que declara la biblioteca",
+                    arregla("mover", "llévalo al módulo que declara la biblioteca"),
                 );
             }
             let antes = c.d.en_unsafe;
@@ -763,7 +767,7 @@ fn llave_fabricada(c: mut Comprobador, f: U32) effects { alloc } {
         "E0301",
         "las llaves no se fabrican: solo existen las que el sistema entrega a main",
         f,
-        "añade un parámetro Key[...] a main y pásala hasta aquí",
+        arregla("recibir_llave", "añade un parámetro Key[...] a main y pásala hasta aquí"),
     );
 }
 
@@ -841,7 +845,7 @@ fn unaria(c: mut Comprobador, n: U32) -> U32 effects { alloc } {
                 "E0709",
                 f"un {como} no tiene negativos: cambiarle el signo falla siempre, salvo si es cero",
                 f,
-                f"guárdalo antes en un tipo con signo: let x: {ancho} = ...;",
+                arregla("con_signo", f"guárdalo antes en un tipo con signo: let x: {ancho} = ...;"),
             );
         }
     }
@@ -899,7 +903,7 @@ fn binaria(c: mut Comprobador, n: U32) -> U32 effects { alloc } {
                 "E0707",
                 "solo se suma Text con Text; usa .to_text() para convertir",
                 f,
-                "añade .to_text() al número",
+                arregla("convertir", "añade .to_text() al número"),
             );
         }
         return text;
@@ -922,7 +926,7 @@ fn binaria(c: mut Comprobador, n: U32) -> U32 effects { alloc } {
                     "E0708",
                     f"un {como} tiene {bits} bits: desplazarlo {cuanto} siempre falla",
                     f,
-                    "guárdalo antes en un tipo más ancho: let x: U32 = ...;",
+                    arregla("ensanchar", "guárdalo antes en un tipo más ancho: let x: U32 = ...;"),
                 );
             }
         }
@@ -961,7 +965,7 @@ fn con_decimales(c: mut Comprobador, op: ref Text, l: U32, r: U32, f: U32) -> U3
             "E0707",
             "no se mezclan enteros y números con decimales: convierte con .to_f64()",
             f,
-            "añade .to_f64() al entero",
+            arregla("convertir", "añade .to_f64() al entero"),
         );
     } else if es_decimal(ref c, l) and es_decimal(ref c, r) and l != suelto and r != suelto and l != r {
         mal(mut c, "E0707", "no se mezclan F32 y F64: convierte con .to_f64() o .to_f32()", f);
@@ -1587,7 +1591,7 @@ fn argumento(c: mut Comprobador, arg: U32, modo: U32, que: ref Text, antes: U64)
             "E0403",
             f"{que} se pasa {quiere}: la llamada debe decir lo mismo que la firma",
             f,
-            f"escribe el argumento {quiere}",
+            arregla("ajustar_llamada", f"escribe el argumento {quiere}"),
         );
     }
     if suyo == propio { return expresion(mut c, x, modo == propio, false); }
@@ -1599,7 +1603,7 @@ fn argumento(c: mut Comprobador, arg: U32, modo: U32, que: ref Text, antes: U64)
                 "E0403",
                 "solo se presta una variable o una parte de ella",
                 f,
-                "guárdalo antes en una variable: let t = …;",
+                arregla("guardar_en_variable", "guárdalo antes en una variable: let t = …;"),
             );
         }
         return mira(mut c, x);
@@ -1614,7 +1618,7 @@ fn argumento(c: mut Comprobador, arg: U32, modo: U32, que: ref Text, antes: U64)
             "E0402",
             f"'{como}' no es mutable: no se puede prestar con 'mut'",
             f,
-            f"declara 'let mut {como}'",
+            arregla("declarar_mut", f"declara 'let mut {como}'"),
         );
     }
     propiedad.mira_si_cambia_hasta(mut c, v, x, f, antes);
@@ -1629,7 +1633,7 @@ fn pide_unsafe(c: mut Comprobador, que: Text, f: U32) effects { alloc } {
         "E1301",
         f"{que} no la comprueba nadie: solo vale dentro de unsafe \"motivo\" {{ }}",
         f,
-        "escribe unsafe \"por qué es correcto\" { ... }",
+        con_riesgo("envolver", "escribe unsafe \"por qué es correcto\" { ... }", "pide_revision"),
     );
 }
 
@@ -1873,7 +1877,7 @@ fn recurso_copiado(c: mut Comprobador, t: U32, m: ref Text, f: U32) effects { al
         "E0506",
         f"'{m}' copiaría {tipos.escribe(ref c.t, t)}, y un recurso de fuera no se copia",
         f,
-        "préstalo con ref o mut, o entrégalo",
+        arregla("prestar", "préstalo con ref o mut, o entrégalo"),
     );
 }
 
@@ -1929,7 +1933,7 @@ fn metodo(c: mut Comprobador, n: U32) -> U32 effects { alloc } {
                 "E0507",
                 f"'{m}' da trozos del texto sin copiarlo, y este texto es temporal: se liberaría con los trozos vivos",
                 donde,
-                "guarda el texto en una variable antes de partirlo: let t = ...;",
+                arregla("guardar_en_variable", "guarda el texto en una variable antes de partirlo: let t = ...;"),
             );
         }
     }
@@ -1973,7 +1977,7 @@ fn metodo(c: mut Comprobador, n: U32) -> U32 effects { alloc } {
                     "E0401",
                     f"'{m}' modifica '{como}', que no es mutable",
                     f,
-                    f"declara 'let mut {como}' o recíbelo con 'mut'",
+                    arregla("declarar_mut", f"declara 'let mut {como}' o recíbelo con 'mut'"),
                 );
             }
             mira_si_cambia(mut c, v, de, f);

@@ -32,6 +32,7 @@ use propio.base.{
     texto,
     tipo_en,
 }
+use propio.lexico.{arregla}
 
 /// Los tipos en los que una declaración puede usar los suyos: los de sus campos, o los de su firma.
 fn tipos_de(c: mut Comprobador, n: U32) -> List[U32] effects { alloc } {
@@ -87,7 +88,7 @@ pub fn mira_params(c: mut Comprobador, n: U32) effects { alloc } {
                 "E1401",
                 f"'{como}' ya es un tipo: el parámetro necesita otro nombre",
                 f,
-                "usa una letra, como T",
+                arregla("renombrar", "usa una letra, como T"),
             );
         } else if not usado and es_tamano {
             mal_con(
@@ -95,7 +96,7 @@ pub fn mira_params(c: mut Comprobador, n: U32) effects { alloc } {
                 "E1401",
                 f"el tamaño '{como}' no es el de ningún parámetro Array de '{quien}': no se sabría cuánto vale",
                 f,
-                f"recibe un Array con ese tamaño: a: ref Array[U8, {como}]",
+                arregla("recibir_array", f"recibe un Array con ese tamaño: a: ref Array[U8, {como}]"),
             );
         } else if not usado {
             let en = if es_fn { "la firma" } else { "ningún campo" };
@@ -104,7 +105,7 @@ pub fn mira_params(c: mut Comprobador, n: U32) effects { alloc } {
                 "E1401",
                 f"el parámetro de tipo '{como}' no se usa en {en} de '{quien}'",
                 f,
-                f"borra '{como}'",
+                arregla("quitar", f"borra '{como}'"),
             );
         }
         vistos.push(x);
@@ -237,7 +238,7 @@ pub fn mira_sin_fin(c: mut Comprobador) effects { alloc } {
                 "E0711",
                 f"'{como}' se define consigo mismo: no se sabe qué tipo es",
                 f,
-                "pon detrás de '=' un tipo que ya exista, como U64",
+                arregla("otra_base", "pon detrás de '=' un tipo que ya exista, como U64"),
             );
             dichos.push(x);
             continue;
@@ -268,7 +269,7 @@ pub fn mira_sin_fin(c: mut Comprobador) effects { alloc } {
                 "E0711",
                 f"'{como}' se contiene a sí mismo{por}: no se acabaría nunca",
                 f,
-                f"guárdalo en una lista, que va aparte: List[{entero}]",
+                arregla("usar_lista", f"guárdalo en una lista, que va aparte: List[{entero}]"),
             );
             for y in b.camino { dichos.push(y); }
             break;
@@ -319,7 +320,10 @@ fn no_cruza(c: mut Comprobador, t: U32, modo: U32, f: U32) effects { alloc } {
         "E1302",
         f"'{m}{como}' no puede pasar a C",
         f,
-        "usa números, Bool, CPtr, un recurso, ref Text, o ref/mut de una lista de números; lo demás, en un trozo en C",
+        arregla(
+            "usar_tipo_de_c",
+            "usa números, Bool, CPtr, un recurso, ref Text, o ref/mut de una lista de números; lo demás, en un trozo en C",
+        ),
     );
 }
 

@@ -3,6 +3,9 @@
 
 mod arbol;
 mod pasos;
+#[allow(dead_code)]
+#[path = "../src/salida.rs"]
+mod salida;
 mod tipado;
 
 use pacto_sintaxis::modulos::cargar;
@@ -45,8 +48,7 @@ fn fichas(fuente: &str) -> String {
     let toks = match tokenize(fuente) {
         Ok((t, _)) => t,
         Err(e) => {
-            let arreglo = e.arreglos.first().map(|a| a.descripcion.as_str()).unwrap_or("");
-            return format!("{} {} error {} {} | {arreglo}\n", e.pos.linea, e.pos.columna, e.codigo, e.mensaje);
+            return format!("{} {} error {} {}{}\n", e.pos.linea, e.pos.columna, e.codigo, e.mensaje, arbol::arreglos(&e));
         }
     };
     let mut s = String::new();
@@ -433,8 +435,7 @@ fn errores(ruta: &str, fuente: &str) -> String {
         None => (c.errores, vec![]),
     };
     errores.iter().chain(&avisos).map(|e| {
-        let arreglo = e.arreglos.first().map(|a| a.descripcion.as_str()).unwrap_or("");
-        format!("{}:{}:{} {} [{}] {} | {arreglo}\n", e.pos.fichero, e.pos.linea, e.pos.columna, e.codigo, e.funcion.as_deref().unwrap_or(""), e.mensaje)
+        format!("{}:{}:{} {} [{}] {}{}\n", e.pos.fichero, e.pos.linea, e.pos.columna, e.codigo, e.funcion.as_deref().unwrap_or(""), e.mensaje, arbol::arreglos(e))
     }).collect()
 }
 
@@ -507,8 +508,7 @@ fn tipado_de(ruta: &str, fuente: &str) -> String {
     match pacto_comprobar::tipado::tipar(&p) {
         Ok(t) => tipado::programa(&t),
         Err(errores) => errores.iter().map(|e| {
-            let arreglo = e.arreglos.first().map(|a| a.descripcion.as_str()).unwrap_or("");
-            format!("{}:{}:{} {} {} | {arreglo}\n", e.pos.fichero, e.pos.linea, e.pos.columna, e.codigo, e.mensaje)
+            format!("{}:{}:{} {} {}{}\n", e.pos.fichero, e.pos.linea, e.pos.columna, e.codigo, e.mensaje, arbol::arreglos(e))
         }).collect(),
     }
 }
@@ -629,4 +629,123 @@ fn el_generador_escribe_el_mismo_llvm() {
     }).collect();
     println!("{} dicen algo", salen.iter().filter(|x| !x.2.trim().is_empty()).count());
     assert!(mal.is_empty(), "{} distintos:\n{}", mal.len(), mal.iter().take(30).cloned().collect::<Vec<_>>().join("\n"));
+}
+
+/// Lo que dice `pacto check` de un programa, en texto y en JSON.
+fn informes(ruta: &str, fuente: &str) -> String {
+    let leer = |r: &str| std::fs::read_to_string(repo().join(r)).map_err(|e| e.to_string());
+    let c = cargar(ruta, fuente.to_string(), &leer);
+    let (errores, avisos) = match &c.prog {
+        Some(p) => pacto_comprobar::comprobar(p, ""),
+        None => (c.errores, vec![]),
+    };
+    format!("{}{}\n", salida::en_texto(&c.ficheros, &errores, &avisos), salida::en_json(&c.ficheros, &errores, &avisos, None))
+}
+
+#[test]
+fn check_cuenta_lo_mismo() {
+    let mut sueltos: Vec<String> = [include_str!("arbol/declaraciones.txt"), include_str!("arbol/firmas.txt"), include_str!("arbol/expresiones.txt"),
+        include_str!("arbol/propiedad.txt"), include_str!("arbol/casos.txt"), include_str!("arbol/orden.txt"), include_str!("arbol/informe.txt")]
+        .iter().flat_map(|t| t.lines()).map(|l| format!("module m\n{}\n", l.replace('⏎', "\n"))).collect();
+    // Saltos de línea y letras que no se ven, delante y dentro de la línea que se enseña.
+    for raro in ["\r\n", "\r", "\u{b}", "\u{c}", "\u{1c}", "\u{1e}", "\u{85}", "\u{2028}", "\u{2029}", "\u{7f}", "\u{1}", "\u{8}", "\t", "ñ", "\u{e2}", "\u{2020}", "\\", "\u{a0}", "\u{ad}", "\u{1680}", "\u{200b}", "\u{202f}", "\u{2064}", "\u{2065}", "\u{3000}", "\u{feff}", "\u{1f600}"] {
+        sueltos.push(format!("module m\n// a{raro}b\nfn f() {{ x }}\n"));
+        sueltos.push(format!("module m\nfn f() -> Text {{ let a = \"{raro}\"; x }}\n"));
+        sueltos.push(format!("module m\nfn f() {{ x }} // {raro}"));
+        sueltos.push(format!("module m\nfn f() {{ {raro} }}\n"));
+    }
+    sueltos.extend(raros());
+    let mal: Vec<String> = pasa("informes", &sueltos).iter().filter_map(|(ruta, fuente, suya)| {
+        distinta(ruta, fuente, &suya.trim_end().split('\n').map(String::from).collect::<Vec<_>>(), &informes(ruta, fuente))
+    }).collect();
+    assert!(mal.is_empty(), "{} distintos:\n{}", mal.len(), mal.iter().take(30).cloned().collect::<Vec<_>>().join("\n"));
+    // La orden: bien, mal, y sin fichero.
+    let (_, bin) = compila("check");
+    let sale = |a: &[&str]| {
+        let o = Command::new(&bin).args(a).current_dir(repo()).output().unwrap();
+        (o.status.success(), String::from_utf8(o.stdout).unwrap(), String::from_utf8(o.stderr).unwrap())
+    };
+    assert_eq!(sale(&["ejemplos/hola.pacto"]), (true, "ejemplos/hola.pacto: correcto\n".into(), String::new()));
+    assert!(!sale(&["--json", "fallos/f01_efecto_no_declarado.pacto"]).0);
+    assert!(!sale(&["no_existe.pacto"]).0);
+}
+
+/// Lo que dice la biblioteca de Rust de un TOML, un valor por línea y por orden; o "mal".
+fn en_toml(fuente: &str) -> Vec<String> {
+    fn en_una(t: &str) -> String { t.replace('\\', "\\\\").replace('\n', "\\n").replace('\r', "\\r") }
+    fn dice(v: &toml::Value, donde: String, da: &mut Vec<String>) {
+        let que = match v {
+            toml::Value::Table(t) => {
+                t.iter().for_each(|(k, v)| dice(v, format!("{donde}.{}", en_una(k)), da));
+                "tabla".into()
+            }
+            toml::Value::Array(l) => {
+                l.iter().enumerate().for_each(|(k, v)| dice(v, format!("{donde}[{k}]"), da));
+                "lista".into()
+            }
+            toml::Value::String(t) => format!("texto {}", en_una(t)),
+            toml::Value::Integer(_) => "entero".into(),
+            toml::Value::Float(_) => "decimal".into(),
+            toml::Value::Boolean(_) => "logico".into(),
+            toml::Value::Datetime(_) => "fecha".into(),
+        };
+        da.push(format!("{donde} {que}"));
+    }
+    let mut da = Vec::new();
+    match fuente.parse::<toml::Table>() {
+        Ok(t) => dice(&toml::Value::Table(t), String::new(), &mut da),
+        Err(_) => da.push("mal".into()),
+    }
+    da.sort();
+    da
+}
+
+#[test]
+fn el_toml_se_lee_igual() {
+    let hechos: Vec<String> = include_str!("arbol/toml.txt").lines().filter(|l| !l.is_empty())
+        .map(|l| l.replace('⏎', "\n").replace('␍', "\r").replace('␀', "\u{1}")).collect();
+    let mut todos = hechos.clone();
+    for r in ["pacto.toml", "compilador/oro/externo/pacto.toml", "compilador/pacto/Cargo.toml", "compilador/Cargo.toml", "compilador/Cargo.lock"] {
+        todos.push(std::fs::read_to_string(repo().join(r)).unwrap());
+    }
+    // Estropeados: letras quitadas, repetidas y cambiadas por otras que dicen algo en TOML, y trozos de otros.
+    let mut azar = al_azar();
+    let letras: Vec<char> = "\"'[]{}=.,#\n\r\t \\_-+:0123456789aeinftuxzTZñ\u{1}".chars().collect();
+    for _ in 0..cuantos_estropeados() * 4 {
+        let mut v: Vec<char> = hechos[azar(hechos.len())].chars().collect();
+        for _ in 0..1 + azar(3) {
+            let i = azar(v.len() + 1);
+            match azar(5) {
+                0 if i < v.len() => { v.remove(i); }
+                1 if i < v.len() => v[i] = letras[azar(letras.len())],
+                2 if i < v.len() => v.insert(i, v[i]),
+                3 => v.extend(std::iter::once('\n').chain(hechos[azar(hechos.len())].chars())),
+                _ => v.insert(i, letras[azar(letras.len())]),
+            }
+        }
+        todos.push(v.into_iter().collect());
+    }
+    let (d, bin) = compila("tomles");
+    let rutas: Vec<String> = todos.iter().enumerate().map(|(i, t)| {
+        let p = d.join(format!("suelto{i}.toml"));
+        std::fs::write(&p, t).unwrap();
+        p.strip_prefix(repo()).unwrap().to_str().unwrap().to_string()
+    }).collect();
+    let sale: String = rutas.chunks(1000).map(|v| {
+        let o = Command::new(&bin).args(v).current_dir(repo()).output().unwrap();
+        assert!(o.status.success(), "{}", String::from_utf8_lossy(&o.stderr));
+        String::from_utf8(o.stdout).unwrap()
+    }).collect();
+    let suyas: Vec<&str> = sale.strip_prefix("= ").unwrap().split("\n= ").collect();
+    assert_eq!(suyas.len(), todos.len());
+    let mut buenos = 0;
+    let mal: Vec<String> = todos.iter().zip(suyas).filter_map(|(t, suya)| {
+        let mut v: Vec<String> = suya.trim_end_matches('\n').split('\n').skip(1).map(|l| if l.starts_with("mal ") { "mal".into() } else { l.to_string() }).collect();
+        v.sort();
+        let de_rust = en_toml(t);
+        buenos += (de_rust != ["mal"]) as usize;
+        (v != de_rust).then(|| format!("{t:?}:\n  pacto {:?}\n  rust  {:?}", v.iter().take(6).collect::<Vec<_>>(), de_rust.iter().take(6).collect::<Vec<_>>()))
+    }).collect();
+    assert!(mal.is_empty(), "{} distintos:\n{}", mal.len(), mal.iter().take(30).cloned().collect::<Vec<_>>().join("\n"));
+    assert!(buenos * 20 > todos.len(), "solo {buenos} de {} están bien", todos.len());
 }

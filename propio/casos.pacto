@@ -4,6 +4,7 @@ module propio.casos level 1
 
 use propio.analizador.{Forma}
 use propio.base.{Comprobador, con_puntos, cuantos, enumerado, ficha, forma, hijo, mal_con, texto}
+use propio.lexico.{Arreglo, arregla}
 use propio.nombres
 
 /// Una variante y cuántas cosas lleva.
@@ -140,11 +141,15 @@ pub fn mira_casos(c: mut Comprobador, n: U32) effects { alloc } {
             "E0601",
             "este match no cubre todos los valores: añade un caso '_ =>'",
             f,
-            "añade '_ => ...' al final",
+            arregla("anadir_caso", "añade '_ => ...' al final"),
         );
         return;
     }
     let mut lista = "";
-    for x in que_faltan { lista = if lista == "" { x.copy() } else { lista + ", " + x }; }
-    mal_con(mut c, "E0601", f"faltan casos en el match: {lista}", f, f"añade un caso para {que_faltan[0]}");
+    let mut arreglos: List[Arreglo] = [];
+    for x in que_faltan {
+        lista = if lista == "" { x.copy() } else { lista + ", " + x };
+        arreglos.push(Arreglo { accion: "anadir_caso", descripcion: f"añade un caso para {x}", riesgo: "" });
+    }
+    mal_con(mut c, "E0601", f"faltan casos en el match: {lista}", f, arreglos);
 }

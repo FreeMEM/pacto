@@ -1,17 +1,21 @@
 //! El árbol de un programa, un nodo por línea, como lo escribe `propio/arbol.pacto`: cuánto de hondo está, su sitio y qué es.
 
 use pacto_sintaxis::ast::*;
-use pacto_sintaxis::{Pos, analizar, fmt_tipo};
+use pacto_sintaxis::{Diag, Pos, analizar, fmt_tipo};
 
 struct Vuelca(String);
+
+/// Los arreglos de un error, como los escribe `propio/lexico.pacto` en una línea.
+pub fn arreglos(e: &Diag) -> String {
+    e.arreglos.iter().map(|a| format!(" | {}: {} ({})", a.accion, a.descripcion, a.riesgo.as_deref().unwrap_or(""))).collect()
+}
 
 /// Lo que tiene que escribir `propio/arbol.pacto` de un programa, o su error.
 pub fn arbol(fuente: &str) -> String {
     let p = match analizar(fuente) {
         Ok(p) => p,
         Err(e) => {
-            let arreglo = e.arreglos.first().map(|a| a.descripcion.as_str()).unwrap_or("");
-            return format!("{}:{} error {} {} | {arreglo}\n", e.pos.linea, e.pos.columna, e.codigo, e.mensaje);
+            return format!("{}:{} error {} {}{}\n", e.pos.linea, e.pos.columna, e.codigo, e.mensaje, arreglos(&e));
         }
     };
     let mut v = Vuelca(String::new());

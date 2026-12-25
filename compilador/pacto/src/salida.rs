@@ -1,4 +1,4 @@
-//! Cómo salen los diagnósticos y el JSON, igual que en `pacto/__main__.py`.
+//! Cómo salen los diagnósticos y el JSON. Al cambiarlo hay que cambiar `propio/informe.pacto`.
 
 use pacto_sintaxis::modulos::Fichero;
 use pacto_sintaxis::{py, Diag};
@@ -70,27 +70,36 @@ pub fn texto(d: &Diag, ficheros: &[Fichero], gravedad: &str) -> String {
     s
 }
 
-/// `report` del prototipo: en JSON a la salida, o en texto (ordenado por posición) a la salida de errores.
+/// Los errores y los avisos en un JSON.
+pub fn en_json(ficheros: &[Fichero], errores: &[Diag], avisos: &[Diag], extra: Option<Map<String, Value>>) -> String {
+    let mut diags: Vec<Value> = errores.iter().map(|e| diag_json(e, ficheros, "error")).collect();
+    diags.extend(avisos.iter().map(|w| diag_json(w, ficheros, "aviso")));
+    let mut out = Map::new();
+    out.insert("archivo".into(), json!(ficheros.first().map(|f| f.ruta.as_str()).unwrap_or_default()));
+    out.insert("ok".into(), json!(errores.is_empty()));
+    out.insert("diagnosticos".into(), Value::Array(diags));
+    if let Some(x) = extra {
+        out.extend(x);
+    }
+    json_con_sangria(&Value::Object(out), 2)
+}
+
+/// Los errores y los avisos en texto, cada lista ordenada por posición.
+pub fn en_texto(ficheros: &[Fichero], errores: &[Diag], avisos: &[Diag]) -> String {
+    let mut s = String::new();
+    for (lista, gravedad) in [(errores, "error"), (avisos, "aviso")] {
+        let mut v: Vec<&Diag> = lista.iter().collect();
+        v.sort_by_key(|d| (d.pos.fichero, d.pos.linea, d.pos.columna));
+        s.extend(v.into_iter().map(|d| texto(d, ficheros, gravedad)));
+    }
+    s
+}
+
+/// `report` del prototipo: en JSON a la salida, o en texto a la salida de errores.
 pub fn informe(ficheros: &[Fichero], errores: &[Diag], avisos: &[Diag], como_json: bool, extra: Option<Map<String, Value>>) {
-    let archivo = ficheros.first().map(|f| f.ruta.as_str()).unwrap_or_default();
     if como_json {
-        let mut diags: Vec<Value> = errores.iter().map(|e| diag_json(e, ficheros, "error")).collect();
-        diags.extend(avisos.iter().map(|w| diag_json(w, ficheros, "aviso")));
-        let mut out = Map::new();
-        out.insert("archivo".into(), json!(archivo));
-        out.insert("ok".into(), json!(errores.is_empty()));
-        out.insert("diagnosticos".into(), Value::Array(diags));
-        if let Some(x) = extra {
-            out.extend(x);
-        }
-        println!("{}", json_con_sangria(&Value::Object(out), 2));
+        println!("{}", en_json(ficheros, errores, avisos, extra));
     } else {
-        for (lista, gravedad) in [(errores, "error"), (avisos, "aviso")] {
-            let mut v: Vec<&Diag> = lista.iter().collect();
-            v.sort_by_key(|d| (d.pos.fichero, d.pos.linea, d.pos.columna));
-            for d in v {
-                eprint!("{}", texto(d, ficheros, gravedad));
-            }
-        }
+        eprint!("{}", en_texto(ficheros, errores, avisos));
     }
 }

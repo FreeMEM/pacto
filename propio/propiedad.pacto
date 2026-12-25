@@ -28,6 +28,7 @@ use propio.base.{
     se_copia,
     texto,
 }
+use propio.lexico.{Arreglo, arregla}
 use propio.tipos
 
 // --- las variables ---
@@ -224,7 +225,7 @@ fn con_vista_viva(c: mut Comprobador, v: U32, f: U32) -> Bool effects { alloc } 
         "E0505",
         f"'{vista}' es una vista de '{como}' y sigue viva: '{como}' no puede cambiar ni entregarse mientras tanto",
         f,
-        f"guarda '{vista}' con .copy() si tiene que sobrevivir a '{como}'",
+        arregla("copiar", f"guarda '{vista}' con .copy() si tiene que sobrevivir a '{como}'"),
     );
     true
 }
@@ -246,7 +247,7 @@ pub fn mira_si_cambia_hasta(c: mut Comprobador, v: U32, lugar: U32, f: U32, hay:
             "E0505",
             f"'{como}' se está recorriendo con for: no se puede cambiar dentro del bucle",
             f,
-            "guarda los cambios en otra variable y aplícalos al salir del bucle",
+            arregla("cambiar_despues", "guarda los cambios en otra variable y aplícalos al salir del bucle"),
         );
         return;
     }
@@ -350,7 +351,7 @@ pub fn cambia_a_medias(c: mut Comprobador, v: U32, f: U32) effects { alloc } {
         "E0505",
         f"'{como}' se usa en otra parte de esta misma expresión, que aún no ha acabado: no puede cambiar ni entregarse en medio",
         f,
-        f"guarda antes en una variable lo que cambia o entrega '{como}'",
+        arregla("separar", f"guarda antes en una variable lo que cambia o entrega '{como}'"),
     );
 }
 
@@ -361,7 +362,7 @@ pub fn vista_guardada(c: mut Comprobador, f: U32) effects { alloc } {
         "E0506",
         "esto es una vista o un préstamo de otra cosa (sin copia): para guardarlo hace falta una copia propia",
         f,
-        "escribe .copy() detrás para guardar una copia propia",
+        arregla("copiar", "escribe .copy() detrás para guardar una copia propia"),
     );
 }
 
@@ -376,7 +377,7 @@ pub fn mira_si_esta(c: mut Comprobador, v: U32, f: U32) effects { alloc } {
         "E0501",
         f"'{como}' ya se entregó (se movió) antes y no se puede volver a usar",
         f,
-        f"pasa 'ref {como}' en la llamada anterior si solo había que leerlo",
+        arregla("prestar", f"pasa 'ref {como}' en la llamada anterior si solo había que leerlo"),
     );
 }
 
@@ -402,7 +403,7 @@ pub fn mueve(c: mut Comprobador, v: U32, f: U32, vuelve: Bool) effects { alloc }
             "E0502",
             f"'{como}' es un préstamo ({m}): no se puede entregar; pásalo como '{m} {como}'",
             f,
-            f"usa '{m} {como}'",
+            arregla("pasar_prestado", f"usa '{m} {como}'"),
         );
         return;
     }
@@ -433,7 +434,7 @@ fn en_cada_vuelta(c: mut Comprobador, v: U32, f: U32) effects { alloc } {
         "E0504",
         f"'{como}' se entregaría en cada vuelta del bucle; tras la primera ya no existe",
         f,
-        f"pasa 'ref {como}'",
+        arregla("prestar", f"pasa 'ref {como}'"),
     );
 }
 
@@ -463,13 +464,13 @@ pub fn mueve_lugar(c: mut Comprobador, n: U32) effects { alloc } {
 fn copia_escondida(c: mut Comprobador, n: U32, porque: Text) effects { alloc } {
     let como = escrito.expresion(ref c.l, n, 0);
     let f = ficha(ref c, n);
-    mal_con(
-        mut c,
-        "E0506",
-        f"leer '{como}' aquí lo copiaría sin decirlo: {porque}",
-        f,
-        f"guárdalo prestado con 'let x = ref {como};' si solo hay que leerlo",
-    );
+    let mut arreglos = arregla("prestar", f"guárdalo prestado con 'let x = ref {como};' si solo hay que leerlo");
+    arreglos.push(Arreglo {
+        accion: "copiar",
+        descripcion: f"escribe '{como}.copy()' si hace falta una copia propia",
+        riesgo: "",
+    });
+    mal_con(mut c, "E0506", f"leer '{como}' aquí lo copiaría sin decirlo: {porque}", f, arreglos);
 }
 
 // --- los argumentos ---
@@ -529,7 +530,7 @@ pub fn mira_argumentos(c: mut Comprobador, n: U32, como: ref Text) effects { all
                 "E0505",
                 f"'{suya}' se presta con 'mut' y va también en otro argumento: '{como}' vería cambiar lo que lee",
                 f,
-                f"pasa en otra variable lo que '{como}' necesite leer de '{suya}'",
+                arregla("separar_argumentos", f"pasa en otra variable lo que '{como}' necesite leer de '{suya}'"),
             );
             break;
         }

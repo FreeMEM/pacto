@@ -36,6 +36,7 @@ use propio.base.{
     tipo_en,
     valen,
 }
+use propio.lexico.{Arreglo, arregla, con_riesgo}
 
 /// Si es, entero, un parámetro de tipo de la función que se comprueba.
 pub fn es_param(c: ref Comprobador, t: U32) -> Bool {
@@ -72,7 +73,7 @@ pub fn pide_param(c: mut Comprobador, t: U32, que: Text, f: U32) -> Bool effects
         "E1402",
         f"{que} no vale para cualquier tipo, y aquí llega {como}: un parámetro de tipo solo se mueve, se presta y se guarda",
         f,
-        "haz esa operación fuera de la función genérica, donde se sabe el tipo",
+        arregla("sacar_fuera", "haz esa operación fuera de la función genérica, donde se sabe el tipo"),
     );
     true
 }
@@ -249,7 +250,7 @@ fn literal_num(c: mut Comprobador, n: U32) effects { alloc } {
                 "E0707",
                 f"{escrito(ref v)} no cabe en todos los números: aquí solo valen los literales de 0 a 127",
                 f,
-                "recíbelo como un parámetro de tipo T",
+                arregla("parametro", "recíbelo como un parámetro de tipo T"),
             );
         },
     }
@@ -273,7 +274,7 @@ pub fn cuenta_num(c: mut Comprobador, n: U32, op: ref Text, izq: U32, der: U32) 
             "E1402",
             f"'{op}' no vale para todos los números, y aquí llega {como}",
             f,
-            "escribe la función para un tipo de entero concreto",
+            arregla("tipo_concreto", "escribe la función para un tipo de entero concreto"),
         );
         return sale;
     }
@@ -385,7 +386,11 @@ pub fn espera_generico(
         literales(mut c, valor, quiere, es_t);
         return;
     }
-    let arreglo = if llega == c.t.b.decimal { "añade .to_f32() al número" } else { "" };
+    let arreglo: List[Arreglo] = if llega == c.t.b.decimal {
+        arregla("convertir", "añade .to_f32() al número")
+    } else {
+        []
+    };
     let fijo = tipos.fija_dentro(mut c.t, llega);
     mal_con(
         mut c,
@@ -559,10 +564,10 @@ pub fn mira_condiciones(
         let t = lo_que_vale(ref params, ref son, p);
         if se_copia(mut c, t) or numeros.contains(p) { continue; }
         let como = tipos.escribe(ref c.t, t);
-        let arreglo = if es_param(ref c, t) {
-            f"escribe '{como}: Copy' en la firma de la función que llama"
+        let arreglo: List[Arreglo] = if es_param(ref c, t) {
+            arregla("pedir_copia", f"escribe '{como}: Copy' en la firma de la función que llama")
         } else {
-            "dale un número, un Bool o una enumeración sin datos"
+            arregla("otro_tipo", "dale un número, un Bool o una enumeración sin datos")
         };
         mal_con(
             mut c,
@@ -576,10 +581,10 @@ pub fn mira_condiciones(
         let t = lo_que_vale(ref params, ref son, p);
         if se_ordena(mut c, t) or numeros.contains(p) { continue; }
         let como = tipos.escribe(ref c.t, t);
-        let arreglo = if es_param(ref c, t) {
-            f"escribe '{como}: Ord' en la firma de la función que llama"
+        let arreglo: List[Arreglo] = if es_param(ref c, t) {
+            arregla("pedir_orden", f"escribe '{como}: Ord' en la firma de la función que llama")
         } else {
-            "dale un número o un Text"
+            arregla("otro_tipo", "dale un número o un Text")
         };
         mal_con(
             mut c,
@@ -594,12 +599,15 @@ pub fn mira_condiciones(
         if t == 0 or es_numero(ref c, tipos.nombre(ref c.t, t)) or es_num(ref c, t) { continue; }
         let como = tipos.escribe(ref c.t, t);
         let b = base_de(mut c, t);
-        let arreglo = if es_param(ref c, t) {
-            f"escribe '{como}: Num' en la firma de la función que llama"
+        let arreglo: List[Arreglo] = if es_param(ref c, t) {
+            arregla("pedir_numero", f"escribe '{como}: Num' en la firma de la función que llama")
         } else if es_numero(ref c, tipos.nombre(ref c.t, b)) {
-            f"dale un {tipos.escribe(ref c.t, b)}: al operar con un {como} el resultado podría no cumplir su condición"
+            arregla(
+                "usar_base",
+                f"dale un {tipos.escribe(ref c.t, b)}: al operar con un {como} el resultado podría no cumplir su condición",
+            )
         } else {
-            "dale un número"
+            arregla("otro_tipo", "dale un número")
         };
         mal_con(mut c, "E1406", f"'{quien}' pide un {texto(ref c, p)} que sea un número, y {como} no vale", f, arreglo);
     }
@@ -635,7 +643,7 @@ pub fn mira_cierre(c: mut Comprobador, fun: U32, params: ref List[U32], son: ref
                 "E0201",
                 f"'{quien}' recibe {como} y puede cerrarlo, que es llamar a código de fuera, y no declara 'extern'",
                 f,
-                f"añade extern a los effects de '{quien}'",
+                con_riesgo("declarar_efecto", f"añade extern a los effects de '{quien}'", "pide_revision"),
             );
         }
     }

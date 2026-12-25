@@ -28,10 +28,32 @@ pub type Comentario {
     hasta: U64,
 }
 
+/// Cómo se arregla algo que está mal. `accion` lo dice en una palabra, para un programa, y `riesgo`, si lo puede hacer solo.
+pub type Arreglo {
+    accion: Text,
+    descripcion: Text,
+    riesgo: Text,
+}
+
+/// Un solo arreglo, sin riesgo.
+pub fn arregla(accion: Text, descripcion: Text) -> List[Arreglo] effects { alloc } { con_riesgo(accion, descripcion, "") }
+
+/// Un solo arreglo, y su riesgo.
+pub fn con_riesgo(accion: Text, descripcion: Text, riesgo: Text) -> List[Arreglo] effects { alloc } {
+    [Arreglo { accion: accion, descripcion: descripcion, riesgo: riesgo }]
+}
+
+/// Los arreglos en una línea, para las pruebas.
+pub fn en_linea(arreglos: ref List[Arreglo]) -> Text effects { alloc } {
+    let mut t = "";
+    for a in arreglos { t += f" | {a.accion}: {a.descripcion} ({a.riesgo})"; }
+    t
+}
+
 pub type Fallo {
     codigo: Text,
     mensaje: Text,
-    arreglo: Text,
+    arreglos: List[Arreglo],
     linea: U64,
     columna: U64,
 }
@@ -132,12 +154,32 @@ fn fin_de_nombre(b: ref List[U8], desde: U64) -> U64 {
     i
 }
 
-fn fallo(codigo: Text, mensaje: Text, arreglo: Text, linea: U64, columna: U64) -> Fallo {
-    Fallo { codigo: codigo, mensaje: mensaje, arreglo: arreglo, linea: linea, columna: columna }
+fn fallo(codigo: Text, mensaje: Text, arreglos: List[Arreglo], linea: U64, columna: U64) -> Fallo {
+    Fallo { codigo: codigo, mensaje: mensaje, arreglos: arreglos, linea: linea, columna: columna }
 }
 
-fn sin_cerrar(linea: U64, columna: U64) -> Fallo {
-    fallo("E0001", "texto sin cerrar", "añade la comilla de cierre", linea, columna)
+/// La letra que ocupa desde `i` hasta `fin`, para enseñarla: la que no se ve sale con su número.
+fn a_la_vista(b: ref List[U8], i: U64, fin: U64) -> Text effects { alloc } {
+    if b[i] == 92 { return "\\\\"; }
+    let mut n: U64 = b[i];
+    if fin - i == 2 { n = n & 31; } else if fin - i == 3 { n = n & 15; } else if fin - i == 4 { n = n & 7; }
+    for k in i + 1..fin { n = n << 6 | b[k] & 63; }
+    let no_se_ve = n < 32 or n >= 127 and n <= 160 or n == 173 or n == 5760 or n >= 8192 and n <= 8207
+        or n >= 8232 and n <= 8239 or n >= 8287 and n <= 8292 or n == 12288 or n == 65279;
+    if not no_se_ve { return trozo_de(ref b, i, fin); }
+    let cifras = "0123456789abcdef".bytes();
+    let mut da = if n < 256 { "\\x".bytes() } else { "\\u".bytes() };
+    if n >= 256 {
+        da.push(cifras[n >> 12]);
+        da.push(cifras[n >> 8 & 15]);
+    }
+    da.push(cifras[n >> 4 & 15]);
+    da.push(cifras[n & 15]);
+    da.utf8().unwrap_or("")
+}
+
+fn sin_cerrar(linea: U64, columna: U64) -> Fallo effects { alloc } {
+    fallo("E0001", "texto sin cerrar", arregla("cerrar_texto", "añade la comilla de cierre"), linea, columna)
 }
 
 /// Pasa por delante de lo que hay hasta el byte `hasta`, contando sus letras.
@@ -166,12 +208,12 @@ fn trozo(l: ref Lector, desde: U64, es_f: Bool, linea: U64, columna: U64) -> Res
         let sigue = byte(ref l.b, j + 1);
         let aqui = l.columna + (desde - l.i) + letras;
         if c == 34 or (es_f and c == 123 and sigue != 123) {
-            let Some(s) = t.utf8() else { return Err(fallo("E0001", "el texto no es UTF-8", "", linea, columna)); };
+            let Some(s) = t.utf8() else { return Err(fallo("E0001", "el texto no es UTF-8", [], linea, columna)); };
             return Ok(Trozo { texto: s, hasta: j });
         }
         if es_f and c == 125 and sigue != 125 {
             return Err(fallo("E0001", "esta '}' no cierra nada",
-                             "para escribir una llave en un texto con f, ponla dos veces: '}}'", l.linea, aqui));
+                             arregla("escapar_llave", "para escribir una llave en un texto con f, ponla dos veces: '}}'"), l.linea, aqui));
         }
         if es_f and (c == 123 or c == 125) {
             t.push(c);
@@ -190,7 +232,7 @@ fn trozo(l: ref Lector, desde: U64, es_f: Bool, linea: U64, columna: U64) -> Res
                     mensaje = f"'{trozo_de(ref l.b, j, fin)}' no quiere decir nada en un texto";
                 }
                 return Err(fallo("E0001", mensaje,
-                                 "valen \\n, \\r, \\t, \\0, \\\" y \\\\: para una barra de verdad, escribe dos", l.linea, aqui));
+                                 arregla("escapar_barra", "valen \\n, \\r, \\t, \\0, \\\" y \\\\: para una barra de verdad, escribe dos"), l.linea, aqui));
             }
             t.push(vale);
             j += 2;
@@ -246,7 +288,7 @@ fn cabe(cifras: ref Text, hexadecimal: Bool) -> Bool effects { alloc } {
 }
 
 fn no_cabe(l: ref Lector, cifras: ref Text) -> Fallo effects { alloc } {
-    fallo("E0001", f"número no válido o demasiado grande: {cifras}", "", l.linea, l.columna)
+    fallo("E0001", f"número no válido o demasiado grande: {cifras}", [], l.linea, l.columna)
 }
 
 fn numero(l: mut Lector) -> Result[(), Fallo] effects { alloc } {
@@ -276,7 +318,7 @@ fn numero(l: mut Lector) -> Result[(), Fallo] effects { alloc } {
     }
     let t = sin_rayas(ref l.b, i, j);
     if decimal.en_bits(ref t, false) == decimal.infinito() {
-        return Err(fallo("E0001", f"número demasiado grande: {t}", "", l.linea, l.columna));
+        return Err(fallo("E0001", f"número demasiado grande: {t}", [], l.linea, l.columna));
     }
     apunta(mut l, Clase.Decimal, t, j);
     Ok(())
@@ -320,7 +362,7 @@ pub fn lee(fuente: ref Text) -> Result[Lexico, Fallo] effects { alloc } {
             else if c == 33 and sigue != 61 { "not" } else { "" };
         if palabra != "" {
             let signo = trozo_de(ref l.b, i, if c == 33 { i + 1 } else { i + 2 });
-            return Err(fallo("E0004", f"Pacto escribe '{palabra}' en lugar de '{signo}'", f"cambia '{signo}' por '{palabra}'",
+            return Err(fallo("E0004", f"Pacto escribe '{palabra}' en lugar de '{signo}'", arregla("usar_palabra", f"cambia '{signo}' por '{palabra}'"),
                              l.linea, l.columna));
         }
         if es_cifra(c) { numero(mut l)?; continue; }
@@ -340,7 +382,7 @@ pub fn lee(fuente: ref Text) -> Result[Lexico, Fallo] effects { alloc } {
         if c == 39 {
             let j = fin_de_nombre(ref l.b, i + 1);
             if letra(ref l.b, i + 1) == 0 {
-                return Err(fallo("E0001", "una región se escribe con un apóstrofo y un nombre: 'a", "", l.linea, l.columna));
+                return Err(fallo("E0001", "una región se escribe con un apóstrofo y un nombre: 'a", [], l.linea, l.columna));
             }
             let nombre = trozo_de(ref l.b, i + 1, j);
             apunta(mut l, Clase.Region, nombre, j);
@@ -359,7 +401,7 @@ pub fn lee(fuente: ref Text) -> Result[Lexico, Fallo] effects { alloc } {
                 avanza(mut l, i + 1);
                 if l.efes[efes - 1].fichas == l.da.fichas.len() {
                     return Err(fallo("E0001", "unas llaves vacías no dicen qué escribir",
-                                     "para escribir una llave en un texto con f, ponla dos veces: '{{'", l.linea, l.columna));
+                                     arregla("escapar_llave", "para escribir una llave en un texto con f, ponla dos veces: '{{'"), l.linea, l.columna));
                 }
                 sigue_f(mut l)?;
                 continue;
@@ -373,7 +415,7 @@ pub fn lee(fuente: ref Text) -> Result[Lexico, Fallo] effects { alloc } {
         if largo == 0 {
             let mut fin = i + 1;
             while byte(ref l.b, fin) >= 128 and byte(ref l.b, fin) <= 191 { fin += 1; }
-            return Err(fallo("E0001", f"carácter inesperado '{trozo_de(ref l.b, i, fin)}'", "", l.linea, l.columna));
+            return Err(fallo("E0001", f"carácter inesperado '{a_la_vista(ref l.b, i, fin)}'", [], l.linea, l.columna));
         }
         let signo = trozo_de(ref l.b, i, i + largo);
         apunta(mut l, Clase.Signo, signo, i + largo);

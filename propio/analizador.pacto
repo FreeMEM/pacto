@@ -7,7 +7,7 @@ module propio.analizador level 1
 // porque `pacto fmt` los tiene que volver a escribir. El de Rust los convierte al leerlos.
 
 use propio.lexico
-use propio.lexico.{Clase, Comentario, Fallo, Ficha}
+use propio.lexico.{Arreglo, Clase, Comentario, Fallo, Ficha, arregla}
 
 /// Qué es un nodo, y sus hijos en orden. Con `?`, uno que puede faltar: entonces es el nodo 0. `dato` se explica donde se usa.
 pub enum Forma {
@@ -290,18 +290,18 @@ fn como_se_ve(f: ref Ficha) -> Text effects { alloc } {
     }
 }
 
-fn fallo_en(p: ref Analizador, i: U64, codigo: Text, mensaje: Text, arreglo: Text) -> Fallo {
-    Fallo { codigo: codigo, mensaje: mensaje, arreglo: arreglo, linea: p.f[i].linea, columna: p.f[i].columna }
+fn fallo_en(p: ref Analizador, i: U64, codigo: Text, mensaje: Text, arreglos: List[Arreglo]) -> Fallo {
+    Fallo { codigo: codigo, mensaje: mensaje, arreglos: arreglos, linea: p.f[i].linea, columna: p.f[i].columna }
 }
 
-fn sintaxis(p: ref Analizador, i: U64, mensaje: Text) -> Fallo { fallo_en(ref p, i, "E0001", mensaje, "") }
+fn sintaxis(p: ref Analizador, i: U64, mensaje: Text) -> Fallo { fallo_en(ref p, i, "E0001", mensaje, []) }
 
 fn esperaba(p: ref Analizador, que: Text) -> Fallo effects { alloc } {
     sintaxis(ref p, p.i, f"se esperaba {entre_comillas(ref que)} y hay {como_se_ve(ref p.f[p.i])}")
 }
 
 fn reservada(p: ref Analizador, i: U64, detras: Text) -> Fallo effects { alloc } {
-    fallo_en(ref p, i, "E0002", f"'{p.f[i].texto}' está reservada{detras}", "")
+    fallo_en(ref p, i, "E0002", f"'{p.f[i].texto}' está reservada{detras}", [])
 }
 
 // --- las fichas ---
@@ -419,7 +419,7 @@ fn programa(p: mut Analizador) -> Result[(), Fallo] effects { alloc } {
         if p.f[p.i].clase != Clase.Entero { return Err(esperaba(ref p, "un nivel (0 a 3)")); }
         let nivel = en_decimal(ref p.f[p.i].texto);
         if not ["0", "1", "2", "3"].contains(nivel) {
-            return Err(fallo_en(ref p, 0, "E0003", "el nivel de verificación va de 0 a 3", ""));
+            return Err(fallo_en(ref p, 0, "E0003", "el nivel de verificación va de 0 a 3", []));
         }
         hoja(mut p, Forma.Entero, 0);
     } else {
@@ -494,7 +494,7 @@ fn externo(p: mut Analizador) -> Result[(), Fallo] effects { alloc } {
     while not hay(ref p, "}") {
         if hay(ref p, "pub") {
             return Err(fallo_en(ref p, p.i, "E0001", "lo de un bloque extern no es pub: se usa desde una función de este módulo",
-                                "quita 'pub' y escribe una función pub que lo envuelva"));
+                                arregla("quitar_pub", "quita 'pub' y escribe una función pub que lo envuelva")));
         }
         if hay(ref p, "type") {
             let recurso = p.pila.len();
@@ -788,7 +788,7 @@ fn bloque(p: mut Analizador) -> Result[(), Fallo] effects { alloc } {
             Forma.Para => true,
             _ => false,
         };
-        if not acaba { return Err(fallo_en(ref p, p.i, "E0001", "falta ';' al final de la sentencia", "añade ';'")); }
+        if not acaba { return Err(fallo_en(ref p, p.i, "E0001", "falta ';' al final de la sentencia", arregla("anadir_punto_y_coma", "añade ';'"))); }
     }
     exige(mut p, "}")?;
     cierra(mut p, Forma.Bloque, ficha, vale, base);
@@ -1121,9 +1121,9 @@ fn primaria(p: mut Analizador) -> Result[(), Fallo] effects { alloc } {
     if come(mut p, "unsafe") {
         if p.f[p.i].clase != Clase.Texto {
             return Err(fallo_en(ref p, ficha, "E1307", "unsafe lleva un motivo: unsafe \"por qué es correcto\" { }",
-                                "escribe por qué la llamada es correcta"));
+                                arregla("escribir_motivo", "escribe por qué la llamada es correcta")));
         }
-        if p.f[p.i].texto.trim().is_empty() { return Err(fallo_en(ref p, ficha, "E1307", "el motivo de unsafe está vacío", "")); }
+        if p.f[p.i].texto.trim().is_empty() { return Err(fallo_en(ref p, ficha, "E1307", "el motivo de unsafe está vacío", [])); }
         hoja(mut p, Forma.Texto, 0);
         bloque(mut p)?;
         cierra(mut p, Forma.Inseguro, ficha, 0, base);

@@ -33,6 +33,7 @@ use propio.base.{
 use propio.declaraciones
 use propio.expresiones
 use propio.genericos
+use propio.lexico.{arregla}
 use propio.modulos
 use propio.modulos.{Programa}
 use propio.nombres
@@ -74,7 +75,7 @@ fn mira_region(c: mut Comprobador, n: U32, r: U32, f: U32) effects { alloc } {
         "E0508",
         f"la región '{como} no está declarada en '{quien}'",
         f,
-        f"escribe fn {quien}['{como}](...)",
+        arregla("declarar_region", f"escribe fn {quien}['{como}](...)"),
     );
 }
 
@@ -93,7 +94,10 @@ fn mira_firma(c: mut Comprobador, n: U32, sin_doc: Bool) effects { alloc } {
             "E0304",
             f"'{quien}' no puede devolver una llave: las llaves solo bajan, de main a quien las usa",
             f,
-            "pasa la llave como parámetro a la función que la usa; si hay que limitarla, usa restrict allí",
+            arregla(
+                "pasar_como_parametro",
+                "pasa la llave como parámetro a la función que la usa; si hay que limitarla, usa restrict allí",
+            ),
         );
     }
     let suyos = hijo(ref c, n, 2);
@@ -142,7 +146,7 @@ fn mira_firma(c: mut Comprobador, n: U32, sin_doc: Bool) effects { alloc } {
             "W0301",
             f"'{quien}' es pública y no dice para qué sirve: añade un comentario /// encima",
             f,
-            "añade /// con una frase sobre qué hace",
+            arregla("documentar", "añade /// con una frase sobre qué hace"),
         );
     }
     let cuerpo = hijo(ref c, n, 6);
@@ -176,7 +180,7 @@ fn mira_usados(c: mut Comprobador, n: U32) effects { alloc } {
             "W0201",
             f"'{quien}' declara '{como}' pero no lo usa: quítalo para pedir menos permisos",
             f,
-            f"borra '{como}' de effects",
+            arregla("quitar_efecto", f"borra '{como}' de effects"),
         );
     }
 }
@@ -243,7 +247,7 @@ fn del_preludio(c: mut Comprobador) effects { alloc } {
 
 /// Lo que está mal en un programa que se ha leído bien.
 pub fn comprueba(p: Programa) -> Comprobador effects { alloc } {
-    let Programa { l, modulos: suyos, rutas: _, con_doc, errores: _ } = p;
+    let Programa { l, modulos: suyos, rutas: _, fuentes: _, con_doc, errores: _ } = p;
     let mut tipo_de: List[U32] = [];
     for _k in 0..l.arbol.nodos.len() { tipo_de.push(0); }
     let mut se_tira: List[Bool] = [];

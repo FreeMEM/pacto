@@ -1,0 +1,57 @@
+module propio.tomles level 1
+
+// Escribe lo que hay en cada fichero TOML que se le diga, un valor por línea: es lo que lee la prueba que compara
+// propio/toml.pacto con la biblioteca de Rust.
+
+use propio.modulos
+use propio.toml
+use propio.toml.{Clase, Documento}
+
+/// Los saltos de línea de un texto, a la vista.
+fn en_una(t: ref Text) -> Text effects { alloc } {
+    let mut da: List[U8] = [];
+    for c in t.bytes() {
+        if c == 10 or c == 13 or c == 92 {
+            da.push(92);
+            da.push(if c == 10 { 110 } else if c == 13 { 114 } else { 92 });
+        } else {
+            da.push(c);
+        }
+    }
+    da.utf8().unwrap_or("")
+}
+
+fn dice(d: ref Documento, n: U32, donde: ref Text, out: ref Key[Console]) effects { alloc, console.print } {
+    let x = ref d.nodos[n];
+    match x.clase {
+        Clase.Tabla => {
+            out.print(f"{donde} tabla");
+            for h in x.hijos {
+                let suyo = f"{donde}.{en_una(ref d.nodos[h].clave)}";
+                dice(ref d, h, ref suyo, ref out);
+            }
+        },
+        Clase.Lista => {
+            out.print(f"{donde} lista");
+            for k in 0..x.hijos.len() {
+                let suyo = f"{donde}[{k}]";
+                dice(ref d, x.hijos[k], ref suyo, ref out);
+            }
+        },
+        Clase.Texto => out.print(f"{donde} texto {en_una(ref x.texto)}"),
+        Clase.Entero => out.print(f"{donde} entero"),
+        Clase.Decimal => out.print(f"{donde} decimal"),
+        Clase.Logico => out.print(f"{donde} logico"),
+        Clase.Fecha => out.print(f"{donde} fecha"),
+    }
+}
+
+fn main(args: List[Text], out: Key[Console], disco: Key[FsRead]) effects { alloc, console.print, fs.read } {
+    for ruta in args {
+        out.print(f"= {ruta}");
+        let Some(t) = modulos.lee(ref ruta, ref disco) else { continue; };
+        match toml.lee(
+            ref t,
+        ) { Ok(d) => dice(ref d, 0, ref "", ref out), Err(e) => out.print(f"mal {e.linea}: {e.mensaje}") }
+    }
+}

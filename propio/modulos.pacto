@@ -7,7 +7,7 @@ module propio.modulos level 1
 use propio.analizador
 use propio.analizador.{Arbol, Forma, Leido, Nodo}
 use propio.lexico
-use propio.lexico.{Fallo}
+use propio.lexico.{Arreglo, Fallo, arregla, con_riesgo}
 use propio.llano
 use propio.nombres
 use propio.nombres.{Nombres}
@@ -32,6 +32,8 @@ pub type Programa {
     modulos: List[Modulo],
     /// De dónde se leyó cada fichero.
     rutas: List[Text],
+    /// Lo que pone en cada fichero.
+    fuentes: List[Text],
     /// Las fichas de las funciones que tienen escrito para qué sirven.
     con_doc: List[U32],
     errores: List[Mal],
@@ -50,10 +52,17 @@ fn en_ruta(l: ref Leido, n: U32) -> Text effects { alloc } {
     puntos(ref l, nodo.ficha, nodo.dato)
 }
 
-fn pon_error(p: mut Programa, fichero: U64, f: U32, codigo: Text, mensaje: Text, arreglo: Text) effects { alloc } {
+fn pon_error(
+    p: mut Programa,
+    fichero: U64,
+    f: U32,
+    codigo: Text,
+    mensaje: Text,
+    arreglos: List[Arreglo],
+) effects { alloc } {
     let linea = p.l.fichas[f].linea;
     let columna = p.l.fichas[f].columna;
-    let fallo = Fallo { codigo: codigo, mensaje: mensaje, arreglo: arreglo, linea: linea, columna: columna };
+    let fallo = Fallo { codigo: codigo, mensaje: mensaje, arreglos: arreglos, linea: linea, columna: columna };
     p.errores.push(Mal { fichero: fichero, fallo: fallo });
 }
 
@@ -147,6 +156,11 @@ fn busca(p: ref Programa, nombre: ref Text) -> Option[U64] {
     None
 }
 
+/// Lo que hay en un fichero, tal cual: `read_text` cambiaría los saltos de línea. `None` si no se puede leer o no es texto.
+pub fn lee(ruta: ref Text, leer: ref Key[FsRead]) -> Option[Text] effects { alloc, fs.read } {
+    match leer.read_bytes(ruta.copy()) { Ok(b) => b.utf8(), Err(_) => None }
+}
+
 /// Lee los módulos que usa `i`, y los que usen ellos. `camino`: los que se están leyendo, para ver los ciclos.
 fn sigue(
     p: mut Programa,
@@ -172,18 +186,19 @@ fn sigue(
                     f,
                     "E1104",
                     f"ciclo entre módulos: {ciclo}{nombre}",
-                    "mueve lo que comparten a un módulo que usen los dos",
+                    arregla("romper_ciclo", "mueve lo que comparten a un módulo que usen los dos"),
                 );
             }
             continue;
         }
         let ruta = ruta_en(ref raiz, ref nombre);
-        let Ok(fuente) = leer.read_text(ruta) else {
-            pon_error(mut p, i, f, "E1101", f"no encuentro el módulo {nombre}: busqué {ruta}", "");
+        let Some(fuente) = lee(ref ruta, ref leer) else {
+            pon_error(mut p, i, f, "E1101", f"no encuentro el módulo {nombre}: busqué {ruta}", []);
             continue;
         };
         let suyo = p.rutas.len();
         p.rutas.push(ruta.copy());
+        p.fuentes.push(fuente.copy());
         match analizador.analiza(ref fuente) {
             Err(e) => p.errores.push(Mal { fichero: suyo, fallo: e }),
             Ok(l) => {
@@ -193,7 +208,7 @@ fn sigue(
                     let fallo = Fallo {
                         codigo: "E1102",
                         mensaje: f"{ruta} dice ser el módulo {dice}, pero por su ruta es {nombre}",
-                        arreglo: f"cambia la cabecera a 'module {nombre}'",
+                        arreglos: arregla("renombrar_modulo", f"cambia la cabecera a 'module {nombre}'"),
                         linea: cabecera.linea,
                         columna: cabecera.columna,
                     };
@@ -230,7 +245,7 @@ fn entra(
             f,
             "E1105",
             f"el módulo {nombre} tiene fn main: solo puede tenerla el fichero de entrada",
-            "cambia el nombre de main o quítala",
+            arregla("renombrar_funcion", "cambia el nombre de main o quítala"),
         );
         break;
     }
@@ -248,7 +263,14 @@ fn nombre_escrito(l: ref Leido, n: U32) -> Text effects { alloc } {
 pub fn carga(entrada: ref Text, fuente: ref Text, leer: ref Key[FsRead]) -> Programa effects { alloc, fs.read } {
     let nada = Nodo { forma: Forma.Nada, ficha: 0, dato: 0, primero: 0, cuantos: 0 };
     let vacio = Leido { fichas: [], comentarios: [], arbol: Arbol { nodos: [nada], hijos: [], raiz: 0 } };
-    let mut p = Programa { l: vacio, modulos: [], rutas: [entrada.copy()], con_doc: [], errores: [] };
+    let mut p = Programa {
+        l: vacio,
+        modulos: [],
+        rutas: [entrada.copy()],
+        fuentes: [fuente.copy()],
+        con_doc: [],
+        errores: [],
+    };
     match analizador.analiza(ref fuente) {
         Err(e) => { p.errores.push(Mal { fichero: 0, fallo: e }); },
         Ok(l) => suma(mut p, l, ref fuente),
@@ -307,9 +329,9 @@ fn hijo(r: ref Resuelve, n: U32, k: U64) -> U32 { analizador.hijo(ref r.p.l.arbo
 /// El número del nombre que hay en una ficha.
 fn nombre(r: mut Resuelve, f: U32) -> U32 effects { alloc } { nombres.numero(mut r.n, ref r.p.l.fichas[f].texto) }
 
-fn mal(r: mut Resuelve, codigo: Text, mensaje: Text, f: U32, arreglo: Text) effects { alloc } {
+fn mal(r: mut Resuelve, codigo: Text, mensaje: Text, f: U32, arreglos: List[Arreglo]) effects { alloc } {
     let cual = r.cual;
-    pon_error(mut r.p, cual, f, codigo, mensaje, arreglo);
+    pon_error(mut r.p, cual, f, codigo, mensaje, arreglos);
 }
 
 fn tapado(r: mut Resuelve, como: Text, f: U32) effects { alloc } {
@@ -318,7 +340,7 @@ fn tapado(r: mut Resuelve, como: Text, f: U32) effects { alloc } {
         "E1106",
         f"'{como}' ya es el nombre de un módulo o de algo traído con use",
         f,
-        f"usa otro nombre en lugar de '{como}'",
+        arregla("renombrar", f"usa otro nombre en lugar de '{como}'"),
     );
 }
 
@@ -331,14 +353,14 @@ fn se_puede(r: mut Resuelve, m: U32, f: U32, donde: U32) -> Bool effects { alloc
     let como = r.p.l.fichas[f].texto.copy();
     let modulo = r.p.modulos[k].nombre.copy();
     if hay == 0 {
-        mal(mut r, "E0101", f"'{como}' no está en el módulo {modulo}", donde, "");
+        mal(mut r, "E0101", f"'{como}' no está en el módulo {modulo}", donde, []);
     } else {
         mal(
             mut r,
             "E1103",
             f"'{como}' no es pub en el módulo {modulo}",
             donde,
-            f"pon 'pub' delante de '{como}' en {modulo}",
+            con_riesgo("hacer_publico", f"pon 'pub' delante de '{como}' en {modulo}", "pide_revision"),
         );
     }
     false
