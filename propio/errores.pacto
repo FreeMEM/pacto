@@ -6,13 +6,14 @@ module propio.errores level 1
 use propio.base
 use propio.base.{Comprobador, Dicho}
 use propio.comprobador
+use propio.lexico
 use propio.modulos
 use propio.nombres
 
 fn dice(c: ref Comprobador, e: ref Dicho) -> Text effects { alloc } {
     let f = ref c.l.fichas[e.ficha];
     let en = if e.funcion == 0 { "" } else { nombres.texto(ref c.t.nombres, e.funcion - 1) };
-    f"{base.fichero(ref c, e.ficha)}:{f.linea}:{f.columna} {e.codigo} [{en}] {e.mensaje} | {e.arreglo}"
+    f"{base.fichero(ref c, e.ficha)}:{f.linea}:{f.columna} {e.codigo} [{en}] {e.mensaje}{lexico.en_linea(ref e.arreglos)}"
 }
 
 fn main(
@@ -26,7 +27,7 @@ fn main(
         let p = modulos.carga(ref ruta, ref fuente, ref disco);
         for e in p.errores {
             out.print(
-                f"{e.fichero}:{e.fallo.linea}:{e.fallo.columna} {e.fallo.codigo} [] {e.fallo.mensaje} | {e.fallo.arreglo}",
+                f"{e.fichero}:{e.fallo.linea}:{e.fallo.columna} {e.fallo.codigo} [] {e.fallo.mensaje}{lexico.en_linea(ref e.fallo.arreglos)}",
             );
         }
         if not p.errores.is_empty() { continue; }

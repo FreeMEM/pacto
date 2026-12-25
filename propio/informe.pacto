@@ -1,0 +1,307 @@
+module propio.informe level 1
+
+// Cómo se cuenta lo que está mal en un programa: en texto, para una persona, o en JSON, para otro programa. Hace lo mismo
+// que compilador/pacto/src/salida.rs: al cambiar uno hay que cambiar el otro.
+
+use propio.base
+use propio.base.{Comprobador, Dicho}
+use propio.comprobador
+use propio.lexico
+use propio.lexico.{Arreglo}
+use propio.modulos
+use propio.modulos.{Mal}
+use propio.nombres
+
+/// Algo que está mal, con su sitio. `funcion` es "" si está fuera de todas; `fichero`, el número del suyo.
+pub type Nota {
+    codigo: Text,
+    mensaje: Text,
+    arreglos: List[Arreglo],
+    funcion: Text,
+    fichero: U64,
+    linea: U64,
+    columna: U64,
+}
+
+/// Todo lo que hay que decir de un programa, en el orden en que se vio. De cada fichero, dónde está y lo que pone.
+pub type Informe {
+    rutas: List[Text],
+    fuentes: List[Text],
+    errores: List[Nota],
+    avisos: List[Nota],
+}
+
+/// Un error al leer los ficheros.
+pub fn de_mal(m: ref Mal) -> Nota effects { alloc } {
+    Nota {
+        codigo: m.fallo.codigo.copy(),
+        mensaje: m.fallo.mensaje.copy(),
+        arreglos: m.fallo.arreglos.copy(),
+        funcion: "",
+        fichero: m.fichero,
+        linea: m.fallo.linea,
+        columna: m.fallo.columna,
+    }
+}
+
+/// Un error o un aviso del comprobador.
+pub fn de_dicho(c: ref Comprobador, d: ref Dicho) -> Nota effects { alloc } {
+    let f = ref c.l.fichas[d.ficha];
+    Nota {
+        codigo: d.codigo.copy(),
+        mensaje: d.mensaje.copy(),
+        arreglos: d.arreglos.copy(),
+        funcion: if d.funcion == 0 { "" } else { nombres.texto(ref c.t.nombres, d.funcion - 1) },
+        fichero: base.fichero(ref c, d.ficha),
+        linea: f.linea,
+        columna: f.columna,
+    }
+}
+
+/// Lee un programa, con los módulos que use, y dice lo que está mal. `None` si no se puede leer.
+pub fn de_programa(ruta: ref Text, disco: ref Key[FsRead]) -> Option[Informe] effects { alloc, fs.read } {
+    let Some(fuente) = modulos.lee(ref ruta, ref disco) else { return None; };
+    let p = modulos.carga(ref ruta, ref fuente, ref disco);
+    let mut i = Informe { rutas: p.rutas.copy(), fuentes: p.fuentes.copy(), errores: [], avisos: [] };
+    if not p.errores.is_empty() {
+        for e in p.errores { i.errores.push(de_mal(ref e)); }
+        return Some(i);
+    }
+    let c = comprobador.comprueba(p);
+    for e in c.errores { i.errores.push(de_dicho(ref c, ref e)); }
+    for e in c.avisos { i.avisos.push(de_dicho(ref c, ref e)); }
+    Some(i)
+}
+
+/// Qué clase de error es, en una palabra. Dos códigos valen para dos cosas, que se distinguen por lo que dicen.
+fn tipo(n: ref Nota) -> Text {
+    let codigo = ref n.codigo;
+    if codigo == "E0301" and not n.mensaje.starts_with("las llaves") { return "nombre_reservado"; }
+    if codigo == "E1301" and n.mensaje.starts_with("unsafe ") { return "unsafe_sin_extern"; }
+    if codigo == "E0001" { return "sintaxis"; }
+    if codigo == "E0002" { return "palabra_reservada"; }
+    if codigo == "E0003" { return "nivel"; }
+    if codigo == "E0004" { return "simbolo_por_palabra"; }
+    if codigo == "E0101" { return "nombre_no_definido"; }
+    if codigo == "E0102" { return "nombre_duplicado"; }
+    if codigo == "E0201" { return "efecto_no_declarado"; }
+    if codigo == "E0202" { return "efecto_en_contrato"; }
+    if codigo == "E0203" { return "efecto_desconocido"; }
+    if codigo == "E0204" { return "old_fuera_de_contrato"; }
+    if codigo == "E0301" { return "llave_fabricada"; }
+    if codigo == "E0302" { return "llave_guardada"; }
+    if codigo == "E0303" { return "llave_mutable"; }
+    if codigo == "E0304" { return "llave_devuelta"; }
+    if codigo == "E0401" { return "asignacion_inmutable"; }
+    if codigo == "E0402" { return "prestamo_mut"; }
+    if codigo == "E0403" { return "modo_de_paso"; }
+    if codigo == "E0501" { return "uso_tras_mover"; }
+    if codigo == "E0502" { return "mover_prestamo"; }
+    if codigo == "E0503" { return "prestamo_devuelto"; }
+    if codigo == "E0504" { return "mover_en_bucle"; }
+    if codigo == "E0505" { return "prestamo_solapado"; }
+    if codigo == "E0506" { return "copia_escondida"; }
+    if codigo == "E0507" { return "vista_de_temporal"; }
+    if codigo == "E0508" { return "region_desconocida"; }
+    if codigo == "E0601" { return "match_incompleto"; }
+    if codigo == "E0701" { return "aridad"; }
+    if codigo == "E0702" { return "tipo_desconocido"; }
+    if codigo == "E0704" { return "campos"; }
+    if codigo == "E0705" { return "interrogacion"; }
+    if codigo == "E0706" { return "falta_retorno"; }
+    if codigo == "E0707" { return "tipos_incompatibles"; }
+    if codigo == "E0708" { return "desplazamiento_fuera"; }
+    if codigo == "E0709" { return "negar_sin_signo"; }
+    if codigo == "E0710" { return "fuera_de_bucle"; }
+    if codigo == "E0711" { return "tipo_sin_fin"; }
+    if codigo == "E0801" { return "main"; }
+    if codigo == "E0901" { return "tipo_sin_resolver"; }
+    if codigo == "E1101" { return "modulo_no_encontrado"; }
+    if codigo == "E1102" { return "modulo_mal_nombrado"; }
+    if codigo == "E1103" { return "no_publico"; }
+    if codigo == "E1104" { return "ciclo_modulos"; }
+    if codigo == "E1105" { return "main_en_modulo"; }
+    if codigo == "E1106" { return "nombre_tapado"; }
+    if codigo == "E1201" { return "par_cambia_fuera"; }
+    if codigo == "E1202" { return "par_indice"; }
+    if codigo == "E1203" { return "par_efecto"; }
+    if codigo == "E1204" { return "par_sale"; }
+    if codigo == "E1301" { return "falta_unsafe"; }
+    if codigo == "E1302" { return "tipo_no_cruza"; }
+    if codigo == "E1303" { return "puntero_escapa"; }
+    if codigo == "E1307" { return "unsafe_sin_motivo"; }
+    if codigo == "E1401" { return "parametro_de_tipo"; }
+    if codigo == "E1402" { return "operacion_de_parametro"; }
+    if codigo == "E1403" { return "copias_sin_fin"; }
+    if codigo == "E1404" { return "tipo_que_no_se_copia"; }
+    if codigo == "E1405" { return "tipo_que_no_se_ordena"; }
+    if codigo == "E1406" { return "tipo_que_no_es_numero"; }
+    if codigo == "W0201" { return "efecto_sin_usar"; }
+    if codigo == "W0301" { return "falta_documentacion"; }
+    ""
+}
+
+// --- en texto ---
+
+/// Si en `i` acaba una línea, cuántos bytes ocupa lo que la acaba: también los saltos raros, como en Python.
+fn salto(b: ref List[U8], i: U64) -> U64 {
+    let c = b[i];
+    if c == 13 and i + 1 < b.len() and b[i + 1] == 10 { return 2; }
+    if c >= 10 and c <= 13 or c >= 28 and c <= 30 { return 1; }
+    if c == 194 and b[i + 1] == 133 { return 2; }
+    if c == 226 and b[i + 1] == 128 and (b[i + 2] == 168 or b[i + 2] == 169) { return 3; }
+    0
+}
+
+/// La línea `cual` de un fichero, contando desde 1.
+fn linea(fuente: ref Text, cual: U64) -> Option[Text] effects { alloc } {
+    let b = fuente.bytes();
+    let mut empieza: U64 = 0;
+    let mut van: U64 = 1;
+    let mut i: U64 = 0;
+    while i < b.len() {
+        let salta = salto(ref b, i);
+        if salta == 0 {
+            i += 1;
+            continue;
+        }
+        if van == cual { return Some(lexico.trozo_de(ref b, empieza, i)); }
+        i += salta;
+        empieza = i;
+        van += 1;
+    }
+    if van == cual and empieza < b.len() { Some(lexico.trozo_de(ref b, empieza, i)) } else { None }
+}
+
+/// Una nota en texto, con su línea y un `^` debajo de la columna. `que`: error o aviso.
+fn escribe(i: ref Informe, n: ref Nota, que: Text, da: mut List[Text]) effects { alloc } {
+    let en = if n.funcion == "" { "" } else { f" (en {n.funcion})" };
+    da.push(f"{que}[{n.codigo}] {n.mensaje}");
+    da.push(f"  --> {i.rutas[n.fichero]}:{n.linea}:{n.columna}{en}");
+    match linea(ref i.fuentes[n.fichero], n.linea) {
+        Some(l) => {
+            let mut hueco = "";
+            for _k in 1..n.columna { hueco += " "; }
+            da.push(f"   | {l}");
+            da.push(f"   | {hueco}^");
+        },
+        None => {},
+    }
+    for a in n.arreglos { da.push(f"  arreglo: {a.descripcion}"); }
+}
+
+fn va_antes(a: ref Nota, b: ref Nota) -> Bool {
+    if a.fichero != b.fichero { return a.fichero < b.fichero; }
+    if a.linea != b.linea { return a.linea < b.linea; }
+    a.columna < b.columna
+}
+
+/// Las notas por su sitio; las del mismo sitio, como estaban.
+fn por_sitio(notas: ref List[Nota]) -> List[U64] effects { alloc } {
+    let mut da: List[U64] = [];
+    for k in 0..notas.len() {
+        da.push(k);
+        let mut j = k;
+        while j > 0 and va_antes(ref notas[k], ref notas[da[j - 1]]) {
+            da[j] = da[j - 1];
+            j -= 1;
+        }
+        da[j] = k;
+    }
+    da
+}
+
+/// El informe en texto, por líneas: primero los errores.
+pub fn en_texto(i: ref Informe) -> List[Text] effects { alloc } {
+    let mut da: List[Text] = [];
+    for k in por_sitio(ref i.errores) { escribe(ref i, ref i.errores[k], "error", mut da); }
+    for k in por_sitio(ref i.avisos) { escribe(ref i, ref i.avisos[k], "aviso", mut da); }
+    da
+}
+
+// --- en JSON ---
+
+/// Un texto como se escribe en JSON, con sus comillas.
+fn cadena(t: ref Text) -> Text effects { alloc } {
+    let cifras = "0123456789abcdef".bytes();
+    let mut da: List[U8] = [34];
+    for c in t.bytes() {
+        let corto: U8 = match c {
+            34 => 34,
+            92 => 92,
+            8 => 98,
+            9 => 116,
+            10 => 110,
+            12 => 102,
+            13 => 114,
+            _ => 0,
+        };
+        if corto != 0 {
+            da.push(92);
+            da.push(corto);
+        } else if c < 32 {
+            for x in "\\u00".bytes() { da.push(x); }
+            da.push(cifras[c >> 4]);
+            da.push(cifras[c & 15]);
+        } else {
+            da.push(c);
+        }
+    }
+    da.push(34);
+    da.utf8().unwrap_or("")
+}
+
+fn nota_en_json(i: ref Informe, n: ref Nota, que: Text, ultima: Bool, da: mut List[Text]) effects { alloc } {
+    da.push("    {");
+    da.push(f"      \"codigo\": {cadena(ref n.codigo)},");
+    da.push(f"      \"gravedad\": {cadena(ref que)},");
+    let suyo = tipo(ref n);
+    da.push(f"      \"tipo\": {cadena(ref suyo)},");
+    da.push(f"      \"mensaje\": {cadena(ref n.mensaje)},");
+    da.push("      \"donde\": {");
+    da.push(f"        \"archivo\": {cadena(ref i.rutas[n.fichero])},");
+    da.push(f"        \"linea\": {n.linea},");
+    if n.funcion == "" {
+        da.push(f"        \"columna\": {n.columna}");
+    } else {
+        da.push(f"        \"columna\": {n.columna},");
+        da.push(f"        \"funcion\": {cadena(ref n.funcion)}");
+    }
+    if n.arreglos.is_empty() {
+        da.push("      }");
+    } else {
+        da.push("      },");
+        da.push("      \"arreglos\": [");
+        for k in 0..n.arreglos.len() {
+            let a = ref n.arreglos[k];
+            da.push("        {");
+            da.push(f"          \"accion\": {cadena(ref a.accion)},");
+            if a.riesgo == "" {
+                da.push(f"          \"descripcion\": {cadena(ref a.descripcion)}");
+            } else {
+                da.push(f"          \"descripcion\": {cadena(ref a.descripcion)},");
+                da.push(f"          \"riesgo\": {cadena(ref a.riesgo)}");
+            }
+            da.push(if k + 1 == n.arreglos.len() { "        }" } else { "        }," });
+        }
+        da.push("      ]");
+    }
+    da.push(if ultima { "    }" } else { "    }," });
+}
+
+/// El informe en JSON, por líneas.
+pub fn en_json(i: ref Informe) -> List[Text] effects { alloc } {
+    let errores = i.errores.len();
+    let todas = errores + i.avisos.len();
+    let mut da = ["{", f"  \"archivo\": {cadena(ref i.rutas[0])},", f"  \"ok\": {errores == 0},"];
+    if todas == 0 {
+        da.push("  \"diagnosticos\": []");
+    } else {
+        da.push("  \"diagnosticos\": [");
+        for k in 0..errores { nota_en_json(ref i, ref i.errores[k], "error", k + 1 == todas, mut da); }
+        for k in 0..i.avisos.len() { nota_en_json(ref i, ref i.avisos[k], "aviso", errores + k + 1 == todas, mut da); }
+        da.push("  ]");
+    }
+    da.push("}");
+    da
+}

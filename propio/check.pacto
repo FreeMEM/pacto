@@ -1,0 +1,28 @@
+module propio.check level 1
+
+// `pacto check` en Pacto: lee cada programa, con los módulos que use, y dice lo que está mal. Todavía no lo lanza la orden
+// `pacto`: un programa de Pacto no escribe en la salida de errores ni elige con qué código acaba.
+
+use propio.informe
+
+fn main(
+    args: List[Text],
+    out: Key[Console],
+    disco: Key[FsRead],
+) -> Result[(), Text] effects { alloc, console.print, fs.read } {
+    let mut en_json = false;
+    let mut rutas: List[Text] = [];
+    for a in args { if a == "--json" { en_json = true; } else { rutas.push(a.copy()); } }
+    if rutas.is_empty() { return Err("Uso: pacto check [--json] programa.pacto ..."); }
+    let mut mal: U64 = 0;
+    for ruta in rutas {
+        let Some(i) = informe.de_programa(ref ruta, ref disco) else { return Err(f"no puedo leer {ruta}"); };
+        if not i.errores.is_empty() { mal += 1; }
+        let dice = if en_json { informe.en_json(ref i) } else { informe.en_texto(ref i) };
+        for l in dice { out.print(l); }
+        if en_json or not i.errores.is_empty() { continue; }
+        let n = i.avisos.len();
+        out.print(if n > 0 { f"{ruta}: correcto ({n} aviso(s))" } else { f"{ruta}: correcto" });
+    }
+    if mal > 0 { Err(f"{mal} con errores") } else { Ok(()) }
+}

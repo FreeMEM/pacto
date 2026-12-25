@@ -6,6 +6,7 @@ module propio.base level 1
 use propio.analizador
 use propio.analizador.{Forma, Leido}
 use propio.lexico
+use propio.lexico.{Arreglo, arregla, con_riesgo}
 use propio.nombres
 use propio.tipos
 use propio.tipos.{Tipos}
@@ -14,7 +15,7 @@ use propio.tipos.{Tipos}
 pub type Dicho {
     codigo: Text,
     mensaje: Text,
-    arreglo: Text,
+    arreglos: List[Arreglo],
     funcion: U32,
     ficha: U32,
 }
@@ -220,19 +221,19 @@ pub fn tipo_en(c: mut Comprobador, n: U32) -> U32 effects { alloc } {
 
 /// Apunta un error sin arreglo.
 pub fn mal(c: mut Comprobador, codigo: Text, mensaje: Text, f: U32) effects { alloc } {
-    mal_con(mut c, codigo, mensaje, f, "");
+    mal_con(mut c, codigo, mensaje, f, []);
 }
 
 /// Apunta un error y cómo se arregla.
-pub fn mal_con(c: mut Comprobador, codigo: Text, mensaje: Text, f: U32, arreglo: Text) effects { alloc } {
+pub fn mal_con(c: mut Comprobador, codigo: Text, mensaje: Text, f: U32, arreglos: List[Arreglo]) effects { alloc } {
     let funcion = c.d.funcion;
-    c.errores.push(Dicho { codigo: codigo, mensaje: mensaje, arreglo: arreglo, funcion: funcion, ficha: f });
+    c.errores.push(Dicho { codigo: codigo, mensaje: mensaje, arreglos: arreglos, funcion: funcion, ficha: f });
 }
 
 /// Apunta un aviso.
-pub fn aviso(c: mut Comprobador, codigo: Text, mensaje: Text, f: U32, arreglo: Text) effects { alloc } {
+pub fn aviso(c: mut Comprobador, codigo: Text, mensaje: Text, f: U32, arreglos: List[Arreglo]) effects { alloc } {
     let funcion = c.d.funcion;
-    c.avisos.push(Dicho { codigo: codigo, mensaje: mensaje, arreglo: arreglo, funcion: funcion, ficha: f });
+    c.avisos.push(Dicho { codigo: codigo, mensaje: mensaje, arreglos: arreglos, funcion: funcion, ficha: f });
 }
 
 /// La declaración que se queda con un nombre, o 0.
@@ -382,7 +383,7 @@ pub fn mira_tipo(c: mut Comprobador, t: U32, f: U32, guardado: Bool, dentro: Boo
                 "E0302",
                 "una llave no puede guardarse en un registro ni en una enumeración: pásala como parámetro",
                 f,
-                "recibe la llave como parámetro de la función que la usa",
+                arregla("pasar_como_parametro", "recibe la llave como parámetro de la función que la usa"),
             );
         }
         if args != 1 or not tipos.es_llave(ref c.t, tipos.nombre(ref c.t, tipos.arg(ref c.t, t, 0))) {
@@ -447,7 +448,7 @@ pub fn mira_array(c: mut Comprobador, t: U32, f: U32, guardado: Bool) effects { 
             "E0702",
             f"un Array solo lleva tipos que se copian solos (números, Bool), y {como} no se copia",
             f,
-            "usa List[...], que vive en el montón (pide alloc)",
+            arregla("usar_lista", "usa List[...], que vive en el montón (pide alloc)"),
         );
     }
 }
@@ -459,7 +460,7 @@ pub fn llave_escondida(c: mut Comprobador, f: U32) effects { alloc } {
         "E0302",
         "una llave no puede ir dentro de una lista, un Option ni un Result: pásala sola, como parámetro",
         f,
-        "pasa cada llave como un parámetro propio",
+        arregla("pasar_como_parametro", "pasa cada llave como un parámetro propio"),
     );
 }
 
@@ -484,7 +485,13 @@ pub fn mira_cptr(c: mut Comprobador, t: U32, f: U32, dentro: Bool) effects { all
 
 /// E1303: un puntero de C que sale de donde se puede usar.
 pub fn puntero_escapa(c: mut Comprobador, que: Text, f: U32) effects { alloc } {
-    mal_con(mut c, "E1303", que, f, "copia lo que apunta a un valor de Pacto (Text.de_c) y usa ese valor");
+    mal_con(
+        mut c,
+        "E1303",
+        que,
+        f,
+        arregla("copiar", "copia lo que apunta a un valor de Pacto (Text.de_c) y usa ese valor"),
+    );
 }
 
 /// El tipo que devuelve una función, sin su préstamo.
@@ -536,19 +543,19 @@ pub fn pide_efecto(c: mut Comprobador, efecto: ref Text, f: U32, porque: Text) e
             "E1203",
             f"dentro de par for, {porque} usa el efecto '{efecto}': las vueltas van a la vez y en cualquier orden",
             f,
-            "guarda lo de cada vuelta en una lista de 'with mut' y haz esto tras el bucle",
+            arregla("sacar_del_bucle", "guarda lo de cada vuelta en una lista de 'with mut' y haz esto tras el bucle"),
         );
         return;
     }
     if c.d.efectos.contains(e) { return; }
     let quien = texto(ref c, c.d.funcion - 1);
-    mal_con(
-        mut c,
-        "E0201",
-        f"{porque} usa el efecto '{efecto}', que '{quien}' no declara",
-        f,
+    let mut arreglos = con_riesgo(
+        "declarar_efecto",
         f"añade '{efecto}' a effects {{...}} de '{quien}'",
+        "pide_revision",
     );
+    arreglos.push(Arreglo { accion: "quitar_llamada", descripcion: "quita la llamada", riesgo: "ninguno" });
+    mal_con(mut c, "E0201", f"{porque} usa el efecto '{efecto}', que '{quien}' no declara", f, arreglos);
 }
 
 /// Si en un tipo hay una llave.

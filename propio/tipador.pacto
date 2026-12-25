@@ -16,6 +16,7 @@ use propio.con_tipos.{Clase, Contrato, Funcion, Local, Nodo, Que, Refinado}
 use propio.escrito
 use propio.expresiones
 use propio.genericos
+use propio.lexico.{arregla}
 use propio.llano
 use propio.nombres
 use propio.propiedad
@@ -260,7 +261,7 @@ pub fn de_la_variante(t: mut Tipador, k: U32, v: U64) -> List[U32] effects { all
 /// E0901, una vez en cada sitio.
 fn sin_tipo(t: mut Tipador, f: U32, mensaje: Text) effects { alloc } {
     for e in t.c.errores { if e.ficha == f { return; } }
-    base.mal_con(mut t.c, "E0901", mensaje, f, "escribe el tipo: let nombre: Tipo = ...");
+    base.mal_con(mut t.c, "E0901", mensaje, f, arregla("anotar_tipo", "escribe el tipo: let nombre: Tipo = ..."));
 }
 
 fn declara(t: mut Tipador, nombre: U32, tipo: U32, cambia: Bool, clase: Clase, f: U32) -> U32 effects { alloc } {
@@ -342,7 +343,7 @@ pub fn sin_fin(t: mut Tipador, k: U32, cuantas: U64, f: U32) -> Bool effects { a
         "E1403",
         f"'{como}' se usa a sí mismo con un tipo cada vez mayor: harían falta infinitas copias",
         f,
-        "úsalo dentro con los mismos parámetros con los que se declara",
+        arregla("mismo_tipo", "úsalo dentro con los mismos parámetros con los que se declara"),
     );
     true
 }

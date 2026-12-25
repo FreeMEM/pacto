@@ -3,6 +3,9 @@
 
 mod arbol;
 mod pasos;
+#[allow(dead_code)]
+#[path = "../src/salida.rs"]
+mod salida;
 mod tipado;
 
 use pacto_sintaxis::modulos::cargar;
@@ -45,8 +48,7 @@ fn fichas(fuente: &str) -> String {
     let toks = match tokenize(fuente) {
         Ok((t, _)) => t,
         Err(e) => {
-            let arreglo = e.arreglos.first().map(|a| a.descripcion.as_str()).unwrap_or("");
-            return format!("{} {} error {} {} | {arreglo}\n", e.pos.linea, e.pos.columna, e.codigo, e.mensaje);
+            return format!("{} {} error {} {}{}\n", e.pos.linea, e.pos.columna, e.codigo, e.mensaje, arbol::arreglos(&e));
         }
     };
     let mut s = String::new();
@@ -433,8 +435,7 @@ fn errores(ruta: &str, fuente: &str) -> String {
         None => (c.errores, vec![]),
     };
     errores.iter().chain(&avisos).map(|e| {
-        let arreglo = e.arreglos.first().map(|a| a.descripcion.as_str()).unwrap_or("");
-        format!("{}:{}:{} {} [{}] {} | {arreglo}\n", e.pos.fichero, e.pos.linea, e.pos.columna, e.codigo, e.funcion.as_deref().unwrap_or(""), e.mensaje)
+        format!("{}:{}:{} {} [{}] {}{}\n", e.pos.fichero, e.pos.linea, e.pos.columna, e.codigo, e.funcion.as_deref().unwrap_or(""), e.mensaje, arbol::arreglos(e))
     }).collect()
 }
 
@@ -507,8 +508,7 @@ fn tipado_de(ruta: &str, fuente: &str) -> String {
     match pacto_comprobar::tipado::tipar(&p) {
         Ok(t) => tipado::programa(&t),
         Err(errores) => errores.iter().map(|e| {
-            let arreglo = e.arreglos.first().map(|a| a.descripcion.as_str()).unwrap_or("");
-            format!("{}:{}:{} {} {} | {arreglo}\n", e.pos.fichero, e.pos.linea, e.pos.columna, e.codigo, e.mensaje)
+            format!("{}:{}:{} {} {}{}\n", e.pos.fichero, e.pos.linea, e.pos.columna, e.codigo, e.mensaje, arbol::arreglos(e))
         }).collect(),
     }
 }
@@ -629,4 +629,43 @@ fn el_generador_escribe_el_mismo_llvm() {
     }).collect();
     println!("{} dicen algo", salen.iter().filter(|x| !x.2.trim().is_empty()).count());
     assert!(mal.is_empty(), "{} distintos:\n{}", mal.len(), mal.iter().take(30).cloned().collect::<Vec<_>>().join("\n"));
+}
+
+/// Lo que dice `pacto check` de un programa, en texto y en JSON.
+fn informes(ruta: &str, fuente: &str) -> String {
+    let leer = |r: &str| std::fs::read_to_string(repo().join(r)).map_err(|e| e.to_string());
+    let c = cargar(ruta, fuente.to_string(), &leer);
+    let (errores, avisos) = match &c.prog {
+        Some(p) => pacto_comprobar::comprobar(p, ""),
+        None => (c.errores, vec![]),
+    };
+    format!("{}{}\n", salida::en_texto(&c.ficheros, &errores, &avisos), salida::en_json(&c.ficheros, &errores, &avisos, None))
+}
+
+#[test]
+fn check_cuenta_lo_mismo() {
+    let mut sueltos: Vec<String> = [include_str!("arbol/declaraciones.txt"), include_str!("arbol/firmas.txt"), include_str!("arbol/expresiones.txt"),
+        include_str!("arbol/propiedad.txt"), include_str!("arbol/casos.txt"), include_str!("arbol/orden.txt"), include_str!("arbol/informe.txt")]
+        .iter().flat_map(|t| t.lines()).map(|l| format!("module m\n{}\n", l.replace('⏎', "\n"))).collect();
+    // Saltos de línea y letras que no se ven, delante y dentro de la línea que se enseña.
+    for raro in ["\r\n", "\r", "\u{b}", "\u{c}", "\u{1c}", "\u{1e}", "\u{85}", "\u{2028}", "\u{2029}", "\u{7f}", "\u{1}", "\u{8}", "\t", "ñ", "\u{e2}", "\u{2020}", "\\", "\u{a0}", "\u{ad}", "\u{1680}", "\u{200b}", "\u{202f}", "\u{2064}", "\u{2065}", "\u{3000}", "\u{feff}", "\u{1f600}"] {
+        sueltos.push(format!("module m\n// a{raro}b\nfn f() {{ x }}\n"));
+        sueltos.push(format!("module m\nfn f() -> Text {{ let a = \"{raro}\"; x }}\n"));
+        sueltos.push(format!("module m\nfn f() {{ x }} // {raro}"));
+        sueltos.push(format!("module m\nfn f() {{ {raro} }}\n"));
+    }
+    sueltos.extend(raros());
+    let mal: Vec<String> = pasa("informes", &sueltos).iter().filter_map(|(ruta, fuente, suya)| {
+        distinta(ruta, fuente, &suya.trim_end().split('\n').map(String::from).collect::<Vec<_>>(), &informes(ruta, fuente))
+    }).collect();
+    assert!(mal.is_empty(), "{} distintos:\n{}", mal.len(), mal.iter().take(30).cloned().collect::<Vec<_>>().join("\n"));
+    // La orden: bien, mal, y sin fichero.
+    let (_, bin) = compila("check");
+    let sale = |a: &[&str]| {
+        let o = Command::new(&bin).args(a).current_dir(repo()).output().unwrap();
+        (o.status.success(), String::from_utf8(o.stdout).unwrap(), String::from_utf8(o.stderr).unwrap())
+    };
+    assert_eq!(sale(&["ejemplos/hola.pacto"]), (true, "ejemplos/hola.pacto: correcto\n".into(), String::new()));
+    assert!(!sale(&["--json", "fallos/f01_efecto_no_declarado.pacto"]).0);
+    assert!(!sale(&["no_existe.pacto"]).0);
 }

@@ -1,0 +1,20 @@
+module propio.informes level 1
+
+// Escribe lo que `pacto check` dice de cada programa que se le diga, en texto y en JSON: es lo que lee la prueba que lo
+// compara con el de Rust.
+
+use propio.informe
+
+fn main(
+    args: List[Text],
+    out: Key[Console],
+    disco: Key[FsRead],
+) -> Result[(), Text] effects { alloc, console.print, fs.read } {
+    for ruta in args {
+        out.print(f"= {ruta}");
+        let Some(i) = informe.de_programa(ref ruta, ref disco) else { return Err(f"no puedo leer {ruta}"); };
+        for l in informe.en_texto(ref i) { out.print(l); }
+        for l in informe.en_json(ref i) { out.print(l); }
+    }
+    Ok(())
+}
