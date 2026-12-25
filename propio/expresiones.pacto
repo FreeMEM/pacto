@@ -101,7 +101,7 @@ fn sale(c: ref Comprobador, n: U32) -> Bool { analizador.sale(ref c.l.arbol, n) 
 pub fn bloque(c: mut Comprobador, n: U32, consume: Bool, vuelve: Bool) -> U32 effects { alloc } {
     abre(mut c);
     let cola = vale(ref c, n);
-    let mut t: U32 = 0;
+    let mut t = if cola == 0 and not sale(ref c, n) { c.t.b.unidad } else { 0 };
     for k in 0..cuantos(ref c, n) {
         let x = hijo(ref c, n, k);
         if x == cola {
@@ -449,6 +449,7 @@ fn asigna(c: mut Comprobador, n: U32) effects { alloc } {
     let valor = hijo(ref c, n, 1);
     let r = raiz(ref c, destino);
     let mut cambian: List[U32] = [];
+    let mut suyo: U32 = 0;
     if r == 0 {
         mal(mut c, "E0001", "destino de asignación no válido", f);
     } else {
@@ -461,12 +462,13 @@ fn asigna(c: mut Comprobador, n: U32) effects { alloc } {
                 mira_si_cambia(mut c, v, destino, f);
                 let antes = c.d.cambiadas.len();
                 if forma(ref c, destino) != Forma.Variable { mira_si_esta(mut c, v, donde); }
-                indices(mut c, destino);
+                suyo = sitio(mut c, destino);
                 while c.d.cambiadas.len() > antes { cambian.push(c.d.cambiadas.pop().unwrap_or(0)); }
             },
         }
     }
-    let t = expresion(mut c, valor, true, false);
+    let es_array = forma(ref c, valor) == Forma.Elementos and suyo != 0 and tipos.nombre(ref c.t, suyo) == c.t.s.array;
+    let t = if es_array { array_escrito(mut c, valor, suyo) } else { expresion(mut c, valor, true, false) };
     // El valor se calcula antes que los índices del destino.
     if not cambian.is_empty() and not se_copia(mut c, t) {
         let mirado = propiedad.lo_que_mira(mut c, valor);
@@ -483,12 +485,14 @@ fn asigna(c: mut Comprobador, n: U32) effects { alloc } {
     puede_cerrar(mut c, t, f);
     let donde = ficha(ref c, valor);
     if forma(ref c, destino) != Forma.Variable {
-        destino_generico(mut c, destino, valor, t);
+        if destino_generico(mut c, destino, valor, t) { return; }
+        let como = escrito.expresion(ref c.l, destino, 0);
+        espera(mut c, suyo, t, donde, f"'{como}'");
+        literales(mut c, valor, suyo, false);
         return;
     }
     let x = nombre_de(mut c, destino);
     let Some(v) = busca(ref c, x) else { return; };
-    let suyo = c.d.vars[v].tipo;
     espera(mut c, suyo, t, donde, f"'{texto(ref c, x)}'");
     literales(mut c, valor, suyo, false);
     // Vuelve a tener algo.
@@ -497,12 +501,35 @@ fn asigna(c: mut Comprobador, n: U32) effects { alloc } {
     c.d.idas = idas;
 }
 
-/// Los índices de un destino, de dentro afuera.
-fn indices(c: mut Comprobador, n: U32) effects { alloc } {
-    if forma(ref c, n) != Forma.Miembro and forma(ref c, n) != Forma.Indice { return; }
+/// El tipo de un destino. Sus índices se comprueban de dentro afuera.
+fn sitio(c: mut Comprobador, n: U32) -> U32 effects { alloc } {
+    let que = forma(ref c, n);
+    if que == Forma.Variable {
+        let x = nombre_de(mut c, n);
+        let Some(v) = busca(ref c, x) else { return 0; };
+        return c.d.vars[v].tipo;
+    }
+    if que != Forma.Miembro and que != Forma.Indice { return 0; }
     let de = hijo(ref c, n, 0);
-    indices(mut c, de);
-    if forma(ref c, n) == Forma.Indice { let _tipo = indice(mut c, de, hijo(ref c, n, 1)); }
+    let t = sitio(mut c, de);
+    if que == Forma.Indice { elemento_de(mut c, n, t) } else { campo_de(mut c, n, t) }
+}
+
+/// El tipo de `de[i]`, con `de` de tipo `b`.
+fn elemento_de(c: mut Comprobador, n: U32, b: U32) -> U32 effects { alloc } {
+    let f = ficha(ref c, n);
+    let de = hijo(ref c, n, 0);
+    let i = hijo(ref c, n, 1);
+    let it = indice(mut c, de, i);
+    let donde = ficha(ref c, i);
+    let entero = c.t.b.u64;
+    espera(mut c, entero, it, donde, "el índice");
+    if b != 0 and not es_lista(ref c, b) {
+        let como = tipos.escribe(ref c.t, b);
+        mal(mut c, "E0707", f"solo las listas se indexan con [ ] y esto es {como}", f);
+        return 0;
+    }
+    elemento(ref c, b)
 }
 
 /// El tipo de un índice de `de`, que ya está calculado.
@@ -571,12 +598,13 @@ fn campo(c: mut Comprobador, b: U32, nombre: U32) -> Option[U32] effects { alloc
 }
 
 /// `c.valor = v` y `l[i] = v` donde el sitio es de un genérico o lleva un `T`: tiene que ser justo su tipo.
-fn destino_generico(c: mut Comprobador, destino: U32, valor: U32, llega: U32) effects { alloc } {
+/// Si no es de esos, `false`, y no mira nada.
+fn destino_generico(c: mut Comprobador, destino: U32, valor: U32, llega: U32) -> Bool effects { alloc } {
     let l = lugar(mut c, destino);
-    if not l.hay or (not l.generico and not tiene_param(ref c, l.tipo)) { return; }
+    if not l.hay or (not l.generico and not tiene_param(ref c, l.tipo)) { return false; }
     if genericos.mismo(ref c, l.tipo, llega) {
         literales(mut c, valor, l.tipo, true);
-        return;
+        return true;
     }
     let como = escrito.expresion(ref c.l, destino, 0);
     let f = ficha(ref c, valor);
@@ -586,6 +614,7 @@ fn destino_generico(c: mut Comprobador, destino: U32, valor: U32, llega: U32) ef
         f"'{como}': se esperaba {tipos.escribe(ref c.t, l.tipo)} y llega {tipos.escribe(ref c.t, llega)}",
         f,
     );
+    true
 }
 
 // --- expresiones ---
@@ -687,20 +716,9 @@ fn da(c: mut Comprobador, n: U32, consume: Bool, vuelve: Bool) -> U32 effects { 
         Forma.Binario => binaria(mut c, n),
         Forma.Miembro => miembro(mut c, n),
         Forma.Indice => {
-            let de = hijo(ref c, n, 0);
-            let i = hijo(ref c, n, 1);
-            let suyo = mira(mut c, de);
+            let suyo = mira(mut c, hijo(ref c, n, 0));
             let b = tipos.fija_dentro(mut c.t, suyo);
-            let it = indice(mut c, de, i);
-            let donde = ficha(ref c, i);
-            let entero = c.t.b.u64;
-            espera(mut c, entero, it, donde, "el índice");
-            if b != 0 and not es_lista(ref c, b) {
-                let como = tipos.escribe(ref c.t, b);
-                mal(mut c, "E0707", f"solo las listas se indexan con [ ] y esto es {como}", f);
-                return 0;
-            }
-            elemento(ref c, b)
+            elemento_de(mut c, n, b)
         },
         Forma.Intenta => intenta(mut c, n),
         Forma.RegistroDado => registro_dado(mut c, n),
@@ -987,14 +1005,22 @@ fn con_decimales(c: mut Comprobador, op: ref Text, l: U32, r: U32, f: U32) -> U3
 }
 
 fn miembro(c: mut Comprobador, n: U32) -> U32 effects { alloc } {
-    let f = ficha(ref c, n);
     let de = hijo(ref c, n, 0);
-    let x = nombre_del_dato(mut c, n);
     if es_nombre(mut c, de) {
         let en = nombre_de(mut c, de);
-        if enumerado(ref c, en).is_some() { return construye(mut c, en, x, n, false); }
+        if enumerado(ref c, en).is_some() {
+            let x = nombre_del_dato(mut c, n);
+            return construye(mut c, en, x, n, false);
+        }
     }
     let t = mira(mut c, de);
+    campo_de(mut c, n, t)
+}
+
+/// El tipo de `de.campo`, con `de` de tipo `t`.
+fn campo_de(c: mut Comprobador, n: U32, t: U32) -> U32 effects { alloc } {
+    let f = ficha(ref c, n);
+    let x = nombre_del_dato(mut c, n);
     let b = base_de(mut c, t);
     if b == 0 { return 0; }
     let como = tipos.escribe(ref c.t, b);
@@ -1064,7 +1090,7 @@ fn si(c: mut Comprobador, n: U32, consume: Bool, vuelve: Bool) -> U32 effects { 
     } else if sale_otro or not sale_uno {
         propiedad.une(mut c.d.idas, ref tras_uno);
     }
-    if otro != 0 and consume and not c.se_tira[f] and not sale(ref c, uno) and not sale(ref c, otro) {
+    if otro != 0 and not c.se_tira[f] and not sale(ref c, uno) and not sale(ref c, otro) {
         let cola = vale(ref c, otro);
         let donde = ficha(ref c, if cola == 0 { otro } else { cola });
         mira_rama(mut c, t1, t2, donde);
@@ -1141,7 +1167,7 @@ fn segun(c: mut Comprobador, n: U32, consume: Bool, vuelve: Bool) -> U32 effects
         }
         if da == 0 {
             da = t;
-        } else if consume and not c.se_tira[f] {
+        } else if not c.se_tira[f] {
             let donde = ficha(ref c, x);
             mira_rama(mut c, da, t, donde);
         }
