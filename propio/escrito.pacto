@@ -1,10 +1,11 @@
 module propio.escrito level 1
 
 // Una expresión de un árbol llano, otra vez en texto y en una línea, para citarla en un mensaje. Es
-// compilador/sintaxis/src/formato.rs. Un número con decimales sale como está escrito.
+// compilador/sintaxis/src/formato.rs.
 
 use propio.analizador
 use propio.analizador.{Forma, Leido}
+use propio.decimal
 use propio.llano
 
 fn fuerza(op: ref Text) -> U64 {
@@ -66,7 +67,10 @@ pub fn expresion(l: ref Leido, n: U32, fuera: U64) -> Text effects { alloc } {
             let como = suya(ref l, n);
             analizador.en_decimal(ref como)
         },
-        Forma.Decimal => suya(ref l, n),
+        Forma.Decimal => {
+            let como = suya(ref l, n);
+            decimal.corto(ref como)
+        },
         Forma.Logico => suya(ref l, n),
         Forma.Variable => suya(ref l, n),
         Forma.Texto => {

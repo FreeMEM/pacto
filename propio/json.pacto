@@ -1,0 +1,110 @@
+module propio.json level 1
+
+// Escribe JSON, un valor por línea y con sangría, como `json_con_sangria` en compilador/pacto/src/salida.rs. Se va diciendo
+// lo que hay, en orden; dentro de un `{` cada cosa lleva su clave, y dentro de un `[` la clave es "".
+
+/// Lo escrito hasta ahora.
+pub type Json {
+    da: Text,
+    hondo: U64,
+    /// Si no hay nada aún en lo último que se abrió.
+    vacio: Bool,
+    /// Cuántos espacios se mete lo de dentro.
+    sangria: U64,
+}
+
+/// Uno sin nada.
+pub fn nuevo(sangria: U64) -> Json { Json { da: "", hondo: 0, vacio: true, sangria: sangria } }
+
+/// Un texto como se escribe en JSON, con sus comillas.
+pub fn cadena(t: ref Text) -> Text effects { alloc } {
+    let cifras = "0123456789abcdef".bytes();
+    let mut da: List[U8] = [34];
+    for c in t.bytes() {
+        let corto: U8 = match c {
+            34 => 34,
+            92 => 92,
+            8 => 98,
+            9 => 116,
+            10 => 110,
+            12 => 102,
+            13 => 114,
+            _ => 0,
+        };
+        if corto != 0 {
+            da.push(92);
+            da.push(corto);
+        } else if c < 32 {
+            for x in "\\u00".bytes() { da.push(x); }
+            da.push(cifras[c >> 4]);
+            da.push(cifras[c & 15]);
+        } else {
+            da.push(c);
+        }
+    }
+    da.push(34);
+    da.utf8().unwrap_or("")
+}
+
+fn linea(j: mut Json) effects { alloc } {
+    j.da += "\n";
+    for _k in 0..j.hondo * j.sangria { j.da += " "; }
+}
+
+/// Un valor que ya está escrito en JSON.
+pub fn tal_cual(j: mut Json, clave: Text, que: ref Text) effects { alloc } {
+    if j.hondo > 0 {
+        if not j.vacio { j.da += ","; }
+        linea(mut j);
+    }
+    if clave != "" { j.da += cadena(ref clave) + ": "; }
+    j.da += que;
+    j.vacio = false;
+}
+
+/// Empieza un `{` o un `[`.
+pub fn abre(j: mut Json, clave: Text, con: Text) effects { alloc } {
+    tal_cual(mut j, clave, ref con);
+    j.hondo += 1;
+    j.vacio = true;
+}
+
+/// Acaba lo último que se abrió, con su `}` o su `]`.
+pub fn cierra(j: mut Json, con: Text) effects { alloc }
+    requires j.hondo > 0
+{
+    j.hondo -= 1;
+    if not j.vacio { linea(mut j); }
+    j.da += con;
+    j.vacio = false;
+}
+
+/// Un texto.
+pub fn texto(j: mut Json, clave: Text, t: ref Text) effects { alloc } {
+    let suyo = cadena(ref t);
+    tal_cual(mut j, clave, ref suyo);
+}
+
+/// Un número.
+pub fn numero(j: mut Json, clave: Text, n: U64) effects { alloc } {
+    let suyo = n.to_text();
+    tal_cual(mut j, clave, ref suyo);
+}
+
+/// `true` o `false`.
+pub fn logico(j: mut Json, clave: Text, si: Bool) effects { alloc } {
+    let suyo = si.to_text();
+    tal_cual(mut j, clave, ref suyo);
+}
+
+/// Un texto, o `null` si no hay.
+pub fn quiza(j: mut Json, clave: Text, t: ref Text) effects { alloc } {
+    if t == "" { tal_cual(mut j, clave, ref "null"); } else { texto(mut j, clave, ref t); }
+}
+
+/// Una lista de textos.
+pub fn textos(j: mut Json, clave: Text, l: ref List[Text]) effects { alloc } {
+    abre(mut j, clave, "[");
+    for t in l { texto(mut j, "", ref t); }
+    cierra(mut j, "]");
+}

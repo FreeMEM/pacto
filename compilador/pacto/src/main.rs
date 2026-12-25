@@ -10,6 +10,7 @@ mod salida;
 use pacto_sintaxis::modulos::{cargar, Fichero};
 use pacto_sintaxis::{ast::Programa, Diag};
 use pacto_ejecutar::Interprete;
+use pacto_llvm::Destino;
 use serde_json::{json, Value};
 use std::io::{BufRead, Read, Write};
 use std::path::Path;
@@ -54,6 +55,23 @@ pub fn frente(path: &str, fuente: String) -> Frente {
     }
 }
 
+/// Un texto entre comillas, con las letras de control escritas con su número.
+fn entre_comillas(s: &str) -> String {
+    let mut da = String::from("\"");
+    for c in s.chars() {
+        match c {
+            '"' | '\\' => da.extend(['\\', c]),
+            '\0' => da += "\\0",
+            '\t' => da += "\\t",
+            '\n' => da += "\\n",
+            '\r' => da += "\\r",
+            c if c < ' ' || c == '\x7f' => da += &format!("\\u{{{:x}}}", c as u32),
+            c => da.push(c),
+        }
+    }
+    da + "\""
+}
+
 /// El hash de contenido de un módulo: SHA-256 de sus tokens, así que no cambia al reformatearlo ni al tocar sus
 /// comentarios. En hexadecimal.
 pub fn huella(fuente: &str) -> String {
@@ -61,9 +79,20 @@ pub fn huella(fuente: &str) -> String {
     let mut h = Sha256::new();
     if let Ok((toks, _)) = pacto_sintaxis::lexico::tokenize(fuente) {
         for t in toks {
-            // Un decimal, por su valor: así no cambia el hash de lo que ya había.
-            let t = if let pacto_sintaxis::lexico::Tk::Float(x, _) = t.tk { format!("Float({x:?})\n") } else { format!("{:?}\n", t.tk) };
+            use pacto_sintaxis::lexico::Tk;
+            // Cada uno con su clase y lo que vale; un decimal, por sus bits. Lo mismo, en propio/resumen.pacto.
+            let t = match &t.tk {
+                Tk::Int(n) => format!("Int({n})"),
+                Tk::Float(x, _) => format!("Float({})", x.to_bits()),
+                Tk::Str(s) => format!("Str({})", entre_comillas(s)),
+                Tk::Ident(s) => format!("Ident({})", entre_comillas(s)),
+                Tk::Region(s) => format!("Region({})", entre_comillas(s)),
+                Tk::Kw(s) => format!("Kw({})", entre_comillas(s)),
+                Tk::P(s) => format!("P({})", entre_comillas(s)),
+                Tk::Eof => "Eof".into(),
+            };
             h.update(t.as_bytes());
+            h.update(b"\n");
         }
     }
     h.finalize().iter().map(|b| format!("{b:02x}")).collect()
@@ -208,6 +237,63 @@ fn comprobaciones(tipado: &pacto_comprobar::tipado::TPrograma) -> Value {
     json!({"quitadas": inf.quitadas, "quedan": quedan})
 }
 
+/// Cómo se lanza un programa: su carpeta, las llaves que no se le dan, su plazo y lo que se escribió detrás para él.
+pub struct Lanzamiento {
+    pub raiz: String,
+    pub negar: Vec<String>,
+    pub limite: Option<f64>,
+    pub opciones: Vec<String>,
+    pub como_json: bool,
+}
+
+/// Lee lo que va detrás de `pacto ORDEN programa.pacto`. `Err`: lo que está mal.
+pub fn lanzamiento(argv: &[String]) -> Result<Lanzamiento, &'static str> {
+    let cmd = argv[0].as_str();
+    let (mut raiz, mut negar, mut conceder, mut limite) = (".".to_string(), Vec::new(), Vec::new(), None);
+    let mut i = 2;
+    while i < argv.len() {
+        match argv[i].as_str() {
+            "--root" => {
+                raiz = argv.get(i + 1).cloned().unwrap_or_default();
+                i += 2;
+            }
+            "--limite" => {
+                match argv.get(i + 1).and_then(|s| s.trim().parse::<f64>().ok()) {
+                    Some(l) => limite = Some(l),
+                    None => return Err("--limite pide un número de segundos"),
+                }
+                i += 2;
+            }
+            "--deny" => {
+                negar.extend(argv.get(i + 1).cloned());
+                i += 2;
+            }
+            "--allow" => {
+                conceder.extend(argv.get(i + 1).cloned());
+                i += 2;
+            }
+            "--" if cmd == "run" => {
+                i += 1;
+                break;
+            }
+            // Lo primero que `run` no conoce ya es del programa.
+            o if cmd == "run" && o != "--json" => break,
+            _ => i += 1,
+        }
+    }
+    // Lanzar programas se concede a propósito, y en WASM no se puede.
+    if cfg!(target_family = "wasm") || !conceder.iter().any(|k| k == "Run") {
+        negar.push("Run".into());
+    }
+    Ok(Lanzamiento {
+        raiz,
+        negar,
+        limite,
+        opciones: argv.get(i..).unwrap_or_default().to_vec(),
+        como_json: argv[..i.min(argv.len())].iter().any(|a| a == "--json"),
+    })
+}
+
 #[cfg(not(target_family = "wasm"))]
 fn main() -> ExitCode {
     // Pila grande: la recursión de Pacto llega a 2000 llamadas anidadas antes de cortar con R0009.
@@ -223,8 +309,11 @@ fn main() -> ExitCode {
 
 fn principal() -> ExitCode {
     let argv: Vec<String> = std::env::args().skip(1).collect();
-    if propio::pedido() && argv.first().is_some_and(|a| a == "check" || a == "build") {
+    if propio::pedido() && argv.first().is_some_and(|a| ["check", "build", "resumen", "explica", "modelo", "enlazar"].contains(&a.as_str())) {
         return propio::lanza(&argv);
+    }
+    if propio::pedido() && argv.len() > 1 && argv[0] == "run" {
+        return propio::ejecuta(&argv);
     }
     if argv.first().is_some_and(|a| a == "build") {
         return construir::build(&argv);
@@ -252,47 +341,15 @@ fn principal() -> ExitCode {
             return ExitCode::from(1);
         }
     };
-    let (mut raiz, mut negar, mut conceder, mut limite) = (".".to_string(), Vec::new(), Vec::new(), None);
-    let mut i = 2;
-    while i < argv.len() {
-        match argv[i].as_str() {
-            "--root" => {
-                raiz = argv.get(i + 1).cloned().unwrap_or_default();
-                i += 2;
-            }
-            "--limite" => {
-                match argv.get(i + 1).and_then(|s| s.trim().parse::<f64>().ok()) {
-                    Some(l) => limite = Some(l),
-                    None => {
-                        eprintln!("--limite pide un número de segundos");
-                        return ExitCode::from(2);
-                    }
-                }
-                i += 2;
-            }
-            "--deny" => {
-                negar.extend(argv.get(i + 1).cloned());
-                i += 2;
-            }
-            "--allow" => {
-                conceder.extend(argv.get(i + 1).cloned());
-                i += 2;
-            }
-            "--" if cmd == "run" => {
-                i += 1;
-                break;
-            }
-            // Lo primero que `run` no conoce ya es del programa.
-            o if cmd == "run" && o != "--json" => break,
-            _ => i += 1,
+    let como = match lanzamiento(&argv) {
+        Ok(l) => l,
+        Err(e) => {
+            eprintln!("{e}");
+            return ExitCode::from(2);
         }
-    }
-    // Lanzar programas se concede a propósito, y en WASM no se puede.
-    if cfg!(target_family = "wasm") || !conceder.iter().any(|k| k == "Run") {
-        negar.push("Run".into());
-    }
-    let opciones = argv.get(i..).unwrap_or_default();
-    let como_json = argv[..i.min(argv.len())].iter().any(|a| a == "--json");
+    };
+    let Lanzamiento { raiz, negar, opciones, .. } = &como;
+    let (limite, como_json) = (como.limite, como.como_json);
     let f = frente(path, fuente);
     if cmd == "traza" {
         let mut entrada = String::new();
@@ -304,7 +361,7 @@ fn principal() -> ExitCode {
             eprintln!("{path} usa código de fuera y la traza no lo sabe seguir: usa 'pacto run', o 'pacto traza --sin-ejecutar'");
             return ExitCode::from(2);
         }
-        let v = traza(path, &f, &raiz, &negar, entrada, limite.unwrap_or(LIMITE_TRAZA), correr);
+        let v = traza(path, &f, raiz, negar, entrada, limite.unwrap_or(LIMITE_TRAZA), correr);
         println!("{}", salida::json_con_sangria(&v, 1));
         return ExitCode::from(if f.prog.is_none() { 1 } else { 0 });
     }
@@ -324,6 +381,7 @@ fn principal() -> ExitCode {
         }
         if cmd == "modelo"
             && argv.iter().any(|a| a == "--comprobaciones")
+            && f.errores.is_empty()
             && let Ok(tipado) = pacto_comprobar::tipado::tipar(prog)
             && let Some(o) = m.as_object_mut()
         {
@@ -358,10 +416,10 @@ fn principal() -> ExitCode {
             eprintln!("{path} usa código de fuera: se compila para ejecutarlo, y así 'run' no da --json");
             return ExitCode::from(2);
         }
-        return ExitCode::from(construir::compilar_y_ejecutar(&f, path, &raiz, &negar, limite, opciones));
+        return ExitCode::from(construir::compilar_y_ejecutar(|bin| construir::compilar(&f, path, bin, Destino::nativo(), false), &como));
     }
     let stdin = std::io::stdin();
-    let (_, r) = ejecutar(prog, &raiz, &negar, opciones, limite, true, Box::new(std::io::stdout()), Box::new(stdin.lock()));
+    let (_, r) = ejecutar(prog, raiz, negar, opciones, limite, true, Box::new(std::io::stdout()), Box::new(stdin.lock()));
     match r {
         Err(d) => {
             if como_json {

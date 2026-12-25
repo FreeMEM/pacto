@@ -1,0 +1,47 @@
+module modelo level 2
+
+/// Una edad
+/// de verdad.
+type Edad = U8 where value < 150
+type Par[A, B] { a: A, b: B }
+enum Arbol[T] { Hoja, Rama(vale: T) }
+
+/// Con "comillas", una \ y un	tabulador.
+pub fn cuenta[T: Copy + Ord, N: Size](l: ref Array[T, N], x: T) -> U64 { let mut n: U64 = 0; for y in l { if y < x { n += 1; } } n }
+
+fn suma[T: Num](a: T, b: T) -> T { a + b }
+
+// Esto no es de la siguiente.
+
+fn mitad(x: F64) -> F64
+    requires x > 1.50 and x < 1.0e20 "más de \"uno\" y medio"
+{ x * 0.5000 + 0.1000000000000000055511151231257827 + 1.0e-7 }
+
+fn menos(x: F64) -> F64 requires x > 1.50 and x > 0.0 requires x < 1.0e20 "" ensures result < 5.0e-324 or result >= 123456789012345680.0 { x }
+
+fn lee(c: ref Key[Console], d: Key[FsRead], sitio: Text) -> Result[Text, IoError] effects { alloc, console.print, fs.read } {
+    let uno = d.restrict("uno");
+    let dos = uno.restrict(sitio + "/a");
+    c.print("a");
+    let t = dos.read_text("a")?;
+    c.print(t);
+    let l = dos.list(".")?;
+    for x in l { c.print(x); c.print_error(f"{x} {t.len()}"); }
+    Ok(t)
+}
+
+fn saluda(c: ref Key[Console], n: U64, t: mut Text) effects { alloc, console.print } { c.print(n); t += "x"; }
+
+/// La de entrada.
+fn main(args: List[Text], c: Key[Console], d: Key[FsRead]) effects { alloc, console.print, fs.read } {
+    let mut t = "";
+    saluda(ref c, 1, mut t);
+    saluda(ref c, 1 + 2 * 3, mut t);
+    let e: Edad = args.len();
+    let l: Array[U64, 3] = [1, 2, e];
+    c.print(cuenta(ref l, 2) + suma(1, l[args.len()]) / args.len());
+    c.print(mitad(menos(2.0)));
+    let p = Par { a: 1, b: "b" };
+    c.print(p.b);
+    match lee(ref c, d, "sitio") { Ok(x) => c.print(x), Err(_) => {} }
+}
