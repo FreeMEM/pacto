@@ -1,0 +1,1168 @@
+module propio.formato level 1
+
+// El formato de Pacto, escrito en Pacto: vuelve a escribir un programa siempre de la misma forma. Solo cambia los espacios, los
+// saltos de línea y la coma que puede ir detrás de lo último de una lista.
+//
+// Va en dos pasos. El primero recorre el árbol y deja una lista de piezas: trozos del fuente, sitios donde se puede saltar de
+// línea y grupos. El segundo (`coloca`) decide cada grupo: si cabe en la línea, va seguido; si no, salta en todos sus sitios.
+//
+// Las reglas:
+// - Líneas de 120 letras y sangría de 4.
+// - Un bloque va en una línea si cabe, lleva una sola cosa y dentro no hay más de un bloque. Si se parte, se parten todos los
+//   de su `if`.
+//   de su `if`. El de una función con contratos se parte siempre. Una escalera de valores (`if a { 1 } else if b { 2 } else { 3 }`) salta antes delante de cada `else`.
+// - Un `match` va en una línea si cabe y tiene uno o dos casos sin bloques.
+// - Los campos de un `type` van uno por línea; las variantes de un `enum`, también, salvo que quepan y ninguna lleve nada.
+// - Lo que no cabe entre paréntesis, corchetes o llaves va uno por línea, con coma detrás del último. Una lista de números o
+//   de textos llena las líneas.
+// - Una cuenta que no cabe salta delante de cada signo de los que menos unen.
+// - Se respeta una línea en blanco entre sentencias, campos, casos y declaraciones, y no dos. Una declaración de varias líneas
+//   la lleva siempre delante y detrás.
+// - Un comentario se queda donde estaba: detrás de lo que tenía delante en su línea, o en la suya.
+
+use propio.analizador
+use propio.analizador.{Arbol, Forma, Leido}
+use propio.lexico
+use propio.lexico.{Clase, Comentario, Fallo, Ficha}
+
+/// Las letras que caben en una línea.
+fn ancho_de_linea() -> U64 { 120 }
+
+enum Que {
+    /// Un trozo del fuente, de `desde` a `hasta`.
+    Trozo,
+    /// La letra `desde`: las llaves de un f"…", que no son fichas.
+    Letra,
+    Espacio,
+    /// Un sitio donde saltar: un espacio si su grupo va seguido. `hasta`: 1 si detrás va una línea en blanco.
+    Linea,
+    /// Lo mismo, y si su grupo va seguido, nada.
+    Pegada,
+    /// Entre lo de una lista que llena las líneas: salta solo si lo siguiente no cabe.
+    Relleno,
+    /// Delante de un `else`: salta solo si su grupo se queda en escalera.
+    Peldano,
+    /// Salta siempre.
+    Dura,
+    /// Entre dos declaraciones: además, deja una línea en blanco si alguna de las dos tiene varias.
+    Entre,
+    /// Donde empieza una declaración, detrás de sus comentarios.
+    Empieza,
+    /// La coma detrás de lo último, si su grupo salta.
+    Coma,
+    /// Abre un grupo. `desde`: la pieza que lo cierra. `hasta`: 1 si salta siempre, 2 más si es un bloque y 4 más si puede ser
+    /// una escalera.
+    Abre,
+    Cierra,
+    Mete,
+    Saca,
+    /// Un comentario, de `desde` a `hasta`, detrás de algo.
+    Comenta,
+    /// Uno que va en su línea. `blanca`: si detrás va una en blanco.
+    Aparte,
+}
+
+type Pieza {
+    que: Que,
+    desde: U64,
+    hasta: U64,
+    blanca: Bool,
+}
+
+type Escritor {
+    f: List[Ficha],
+    c: List[Comentario],
+    a: Arbol,
+    /// Cuántos bloques hay unos dentro de otros en cada nodo.
+    fondo: List[U32],
+    piezas: List[Pieza],
+    /// La ficha que toca escribir, y el comentario.
+    i: U64,
+    ci: U64,
+    /// La línea de la última ficha escrita: un comentario de esa línea va detrás de ella.
+    linea: U64,
+    /// La línea de lo último escrito, contando los comentarios.
+    vista: U64,
+    /// Dentro de un f"…", donde no se puede saltar.
+    seguido: Bool,
+}
+
+// --- las piezas ---
+
+fn pieza(e: mut Escritor, que: Que) effects { alloc } {
+    e.piezas.push(Pieza { que: que, desde: 0, hasta: 0, blanca: false });
+}
+
+fn espacio(e: mut Escritor) effects { alloc } { pieza(mut e, Que.Espacio); }
+
+/// Si el comentario que toca va delante de la ficha que toca.
+fn hay_comentario(e: ref Escritor) -> Bool { e.ci < e.c.len() and e.c[e.ci].desde < e.f[e.i].desde }
+
+/// Si entre lo último escrito y lo que toca hay una línea en blanco.
+fn hay_blanca(e: ref Escritor) -> Bool {
+    let toca = if hay_comentario(ref e) { e.c[e.ci].linea } else { e.f[e.i].linea };
+    toca > e.vista + 1
+}
+
+/// El comentario que toca, detrás de algo.
+fn comenta(e: mut Escritor) effects { alloc } {
+    let c = e.c[e.ci].copy();
+    let p = Pieza { que: Que.Comenta, desde: c.desde, hasta: c.hasta, blanca: false };
+    e.vista = c.linea;
+    e.piezas.push(p);
+    e.ci += 1;
+}
+
+/// Los comentarios que siguen en la línea de la última ficha.
+fn comenta_detras(e: mut Escritor) effects { alloc } {
+    while hay_comentario(ref e) and e.c[e.ci].linea == e.linea { comenta(mut e); }
+}
+
+/// El comentario que toca, en su línea.
+fn aparte(e: mut Escritor) effects { alloc } {
+    let c = e.c[e.ci].copy();
+    let p = Pieza { que: Que.Aparte, desde: c.desde, hasta: c.hasta, blanca: false };
+    e.vista = c.linea;
+    e.ci += 1;
+    e.piezas.push(p);
+    let blanca = hay_blanca(ref e);
+    let k = e.piezas.len() - 1;
+    e.piezas[k].blanca = blanca;
+}
+
+fn salto(e: mut Escritor, que: Que, blanca: Bool) effects { alloc } {
+    if e.seguido {
+        if que != Que.Pegada { espacio(mut e); }
+        return ();
+    }
+    comenta_detras(mut e);
+    let con = blanca and hay_blanca(ref e);
+    e.piezas.push(Pieza { que: que, desde: 0, hasta: 0, blanca: con });
+}
+
+fn abre(e: mut Escritor, siempre: Bool, bloque: Bool) -> U64 effects { alloc } {
+    if e.seguido { return 0; }
+    let como: U64 = (if siempre { 1 } else { 0 }) + (if bloque { 2 } else { 0 });
+    e.piezas.push(Pieza { que: Que.Abre, desde: 0, hasta: como, blanca: false });
+    e.piezas.len() - 1
+}
+
+fn cierra(e: mut Escritor, grupo: U64) effects { alloc } {
+    if e.seguido { return (); }
+    let fin = e.piezas.len();
+    e.piezas[grupo].desde = fin;
+    pieza(mut e, Que.Cierra);
+}
+
+// --- las fichas ---
+
+fn toca(e: ref Escritor, v: Text) -> Bool {
+    let c = e.f[e.i].clase;
+    (c == Clase.Signo or c == Clase.Clave) and e.f[e.i].texto == v
+}
+
+/// Pasa por delante de la ficha que toca.
+fn pasa(e: mut Escritor) {
+    let linea = e.f[e.i].linea;
+    // Los comentarios que se han quedado sin escribir van detrás de ella, como si no estuviera.
+    if not hay_comentario(ref e) {
+        e.linea = linea;
+        e.vista = linea;
+    }
+    e.i += 1;
+}
+
+/// Escribe la ficha que toca, y delante, sus comentarios.
+fn pon(e: mut Escritor) effects { alloc } {
+    // Un comentario delante de uno de estos se entiende mejor detrás.
+    let espera = toca(ref e, ",") or toca(ref e, ";") or toca(ref e, "{") or toca(ref e, "else");
+    if not espera {
+        comenta_detras(mut e);
+        while hay_comentario(ref e) { aparte(mut e); }
+    }
+    let p = Pieza { que: Que.Trozo, desde: e.f[e.i].desde, hasta: e.f[e.i].hasta, blanca: false };
+    e.piezas.push(p);
+    pasa(mut e);
+}
+
+fn pon_y_espacio(e: mut Escritor) effects { alloc } {
+    pon(mut e);
+    espacio(mut e);
+}
+
+/// Los comentarios que quedan delante del cierre que toca, cada uno en su línea.
+fn comenta_dentro(e: mut Escritor) effects { alloc } {
+    comenta_detras(mut e);
+    while hay_comentario(ref e) {
+        salto(mut e, Que.Dura, true);
+        aparte(mut e);
+    }
+}
+
+/// Detrás de lo último de una lista: la coma, si la hay, no cuenta.
+fn ultima_coma(e: mut Escritor) effects { alloc } {
+    if toca(ref e, ",") { pasa(mut e); }
+    if not e.seguido { pieza(mut e, Que.Coma); }
+}
+
+// --- el árbol ---
+
+fn hijo(e: ref Escritor, n: U32, k: U64) -> U32 { analizador.hijo(ref e.a, n, k) }
+
+fn cuantos(e: ref Escritor, n: U32) -> U64 { e.a.nodos[n].cuantos }
+
+fn forma(e: ref Escritor, n: U32) -> Forma { e.a.nodos[n].forma }
+
+fn dato(e: ref Escritor, n: U32) -> U64 { e.a.nodos[n].dato }
+
+/// Cuántos bloques hay unos dentro de otros en cada nodo.
+fn mide_fondos(a: ref Arbol) -> List[U32] effects { alloc } {
+    let mut fondo: List[U32] = [];
+    for n in 0..a.nodos.len() {
+        let mut mas: U32 = 0;
+        for k in 0..a.nodos[n].cuantos {
+            let suyo = fondo[analizador.hijo(ref a, n, k)];
+            if suyo > mas { mas = suyo; }
+        }
+        let es = a.nodos[n].forma == Forma.Bloque or a.nodos[n].forma == Forma.Segun;
+        fondo.push(if es { mas + 1 } else { mas });
+    }
+    fondo
+}
+
+/// Si un bloque salta aunque quepa.
+fn bloque_salta(e: ref Escritor, n: U32) -> Bool { cuantos(ref e, n) > 1 or e.fondo[n] > 2 }
+
+fn segun_salta(e: ref Escritor, n: U32) -> Bool { cuantos(ref e, n) > 3 or e.fondo[n] > 1 }
+
+/// `a.b.c`: tantos nombres, con sus puntos.
+fn nombres(e: mut Escritor, cuantos: U64) effects { alloc } {
+    for _k in 1..cuantos * 2 { pon(mut e); }
+}
+
+fn tipo(e: mut Escritor, n: U32) effects { alloc } {
+    let k = dato(ref e, n);
+    if k == 0 {
+        pon(mut e);
+        pon(mut e);
+        return ();
+    }
+    nombres(mut e, k);
+    if cuantos(ref e, n) == 0 { return (); }
+    pon(mut e);
+    for j in 0..cuantos(ref e, n) {
+        if j > 0 { pon_y_espacio(mut e); }
+        tipo(mut e, hijo(ref e, n, j));
+    }
+    pon(mut e);
+}
+
+/// Lo que hay en una lista, entre su apertura (que ya está) y su cierre, que escribe. `separa`: si seguido lleva espacios
+/// por dentro. `blancas`: si guarda las líneas en blanco.
+fn lista(e: mut Escritor, n: U32, primero: U64, siempre: Bool, separa: Bool, blancas: Bool) effects { alloc } {
+    let hasta = cuantos(ref e, n);
+    if primero >= hasta and not hay_comentario(ref e) {
+        pon(mut e);
+        return ();
+    }
+    let orilla = if separa { Que.Linea } else { Que.Pegada };
+    let g = abre(mut e, siempre, false);
+    pieza(mut e, Que.Mete);
+    let llena = forma(ref e, n) == Forma.Elementos and son_literales(ref e, n);
+    if primero < hasta { salto(mut e, orilla, false); }
+    for k in primero..hasta {
+        cosa(mut e, hijo(ref e, n, k));
+        if k + 1 < hasta {
+            pon(mut e);
+            salto(mut e, if llena { Que.Relleno } else { Que.Linea }, blancas);
+        } else {
+            ultima_coma(mut e);
+        }
+    }
+    comenta_dentro(mut e);
+    pieza(mut e, Que.Saca);
+    salto(mut e, orilla, false);
+    pon(mut e);
+    cierra(mut e, g);
+}
+
+/// Si una lista lleva solo números, textos y cosas así, sin cuentas.
+fn son_literales(e: ref Escritor, n: U32) -> Bool {
+    for k in 0..cuantos(ref e, n) {
+        let mut x = hijo(ref e, n, k);
+        if forma(ref e, x) == Forma.Unario { x = hijo(ref e, x, 0); }
+        let f = forma(ref e, x);
+        if f != Forma.Entero and f != Forma.Decimal and f != Forma.Texto and f != Forma.Logico { return false; }
+    }
+    true
+}
+
+// --- bloques y sentencias ---
+
+/// Un bloque, dentro del grupo de quien lo lleva.
+fn cuerpo(e: mut Escritor, n: U32) effects { alloc } {
+    pon(mut e);
+    let hasta = cuantos(ref e, n);
+    if hasta == 0 and not hay_comentario(ref e) {
+        pon(mut e);
+        return ();
+    }
+    pieza(mut e, Que.Mete);
+    for k in 0..hasta {
+        salto(mut e, Que.Linea, k > 0);
+        sentencia(mut e, hijo(ref e, n, k));
+    }
+    comenta_dentro(mut e);
+    pieza(mut e, Que.Saca);
+    salto(mut e, Que.Linea, false);
+    pon(mut e);
+}
+
+fn bloque(e: mut Escritor, n: U32) effects { alloc } {
+    let g = abre(mut e, bloque_salta(ref e, n), true);
+    cuerpo(mut e, n);
+    cierra(mut e, g);
+}
+
+fn sentencia(e: mut Escritor, n: U32) effects { alloc } {
+    match forma(ref e, n) {
+        Forma.Let => {
+            pon_y_espacio(mut e);
+            if dato(ref e, n) == 1 { pon_y_espacio(mut e); }
+            pon(mut e);
+            if hijo(ref e, n, 1) != 0 {
+                pon_y_espacio(mut e);
+                tipo(mut e, hijo(ref e, n, 1));
+            }
+            espacio(mut e);
+            pon_y_espacio(mut e);
+            expresion(mut e, hijo(ref e, n, 2));
+            pon(mut e);
+        },
+        Forma.Abre => {
+            pon_y_espacio(mut e);
+            nombres(mut e, dato(ref e, hijo(ref e, n, 0)));
+            espacio(mut e);
+            pon(mut e);
+            lista(mut e, hijo(ref e, n, 1), 0, false, true, false);
+            espacio(mut e);
+            pon_y_espacio(mut e);
+            expresion(mut e, hijo(ref e, n, 2));
+            pon(mut e);
+        },
+        Forma.Saca => {
+            pon_y_espacio(mut e);
+            patron(mut e, hijo(ref e, n, 0));
+            espacio(mut e);
+            pon_y_espacio(mut e);
+            expresion(mut e, hijo(ref e, n, 1));
+            espacio(mut e);
+            pon_y_espacio(mut e);
+            bloque(mut e, hijo(ref e, n, 2));
+            pon(mut e);
+        },
+        Forma.Asigna => {
+            expresion(mut e, hijo(ref e, n, 0));
+            espacio(mut e);
+            pon_y_espacio(mut e);
+            expresion(mut e, hijo(ref e, n, 1));
+            pon(mut e);
+        },
+        Forma.Retorna => {
+            pon(mut e);
+            if hijo(ref e, n, 0) != 0 {
+                espacio(mut e);
+                expresion(mut e, hijo(ref e, n, 0));
+            }
+            pon(mut e);
+        },
+        Forma.Suelta => {
+            expresion(mut e, hijo(ref e, n, 0));
+            if dato(ref e, n) == 1 { pon(mut e); }
+        },
+        // `break;` y `continue;`.
+        _ => {
+            pon(mut e);
+            pon(mut e);
+        },
+    }
+}
+
+// --- expresiones ---
+
+fn expresion(e: mut Escritor, n: U32) effects { alloc } { escribe(mut e, n, false); }
+
+/// Lo que se mira en un `if`, un `while` o un `match`: si salta, entra el doble, para que no se confunda con el bloque.
+fn condicion(e: mut Escritor, n: U32) effects { alloc } { escribe(mut e, n, true); }
+
+/// Una cuenta, con todos sus signos que unen lo mismo a la misma altura.
+fn cuenta(e: mut Escritor, n: U32, doble: Bool) effects { alloc } {
+    let une = analizador.fuerza(ref e.f[e.a.nodos[n].ficha]);
+    let mut suyos: List[U32] = [];
+    let mut x = n;
+    while forma(ref e, x) == Forma.Binario and analizador.fuerza(ref e.f[e.a.nodos[x].ficha]) == une {
+        suyos.push(hijo(ref e, x, 1));
+        x = hijo(ref e, x, 0);
+    }
+    let g = abre(mut e, false, false);
+    expresion(mut e, x);
+    pieza(mut e, Que.Mete);
+    if doble { pieza(mut e, Que.Mete); }
+    for k in 0..suyos.len() {
+        salto(mut e, Que.Linea, false);
+        pon_y_espacio(mut e);
+        expresion(mut e, suyos[suyos.len() - 1 - k]);
+    }
+    if doble { pieza(mut e, Que.Saca); }
+    pieza(mut e, Que.Saca);
+    cierra(mut e, g);
+}
+
+/// Los argumentos de una llamada, detrás de su '('. Si hay uno solo y ya sabe saltar por dentro, va pegado.
+fn argumentos(e: mut Escritor, n: U32) effects { alloc } {
+    if cuantos(ref e, n) == 2 and not hay_comentario(ref e) {
+        let solo = hijo(ref e, n, 1);
+        let pegado = match forma(ref e, hijo(ref e, solo, 0)) {
+            Forma.Llamada => true,
+            Forma.Metodo => true,
+            Forma.RegistroDado => true,
+            Forma.Elementos => true,
+            Forma.Si => true,
+            Forma.Segun => true,
+            Forma.Bloque => true,
+            _ => false,
+        };
+        if pegado {
+            cosa(mut e, solo);
+            if toca(ref e, ",") { pasa(mut e); }
+            pon(mut e);
+            return ();
+        }
+    }
+    lista(mut e, n, 1, false, false, false);
+}
+
+/// Si algún bloque de un `if` salta aunque quepa.
+fn si_salta(e: ref Escritor, n: U32) -> Bool {
+    let otro = hijo(ref e, n, 2);
+    if bloque_salta(ref e, hijo(ref e, n, 1)) { return true; }
+    if otro == 0 { return false; }
+    if forma(ref e, otro) == Forma.Si { si_salta(ref e, otro) } else { bloque_salta(ref e, otro) }
+}
+
+/// Si un `if` puede ser una escalera: lleva algún `else if`, y cada bloque es solo un valor.
+fn es_escalera(e: ref Escritor, n: U32) -> Bool {
+    let mut x = n;
+    let mut peldanos: U64 = 0;
+    while x != 0 {
+        let es_si = forma(ref e, x) == Forma.Si;
+        let b = if es_si { hijo(ref e, x, 1) } else { x };
+        if cuantos(ref e, b) != 1 or dato(ref e, b) != 1 { return false; }
+        peldanos += 1;
+        x = if es_si { hijo(ref e, x, 2) } else { 0 };
+    }
+    peldanos > 2 and not si_salta(ref e, n)
+}
+
+fn si(e: mut Escritor, n: U32) effects { alloc } {
+    pon_y_espacio(mut e);
+    condicion(mut e, hijo(ref e, n, 0));
+    espacio(mut e);
+    let g = abre(mut e, si_salta(ref e, n), true);
+    if not e.seguido and es_escalera(ref e, n) { e.piezas[g].hasta += 4; }
+    cuerpo(mut e, hijo(ref e, n, 1));
+    let mut otro = hijo(ref e, n, 2);
+    while otro != 0 {
+        // Un comentario delante del `else` se queda dentro de su bloque: aquí no se escribe ninguno.
+        pieza(mut e, if e.seguido { Que.Espacio } else { Que.Peldano });
+        pon_y_espacio(mut e);
+        if forma(ref e, otro) == Forma.Si {
+            pon_y_espacio(mut e);
+            condicion(mut e, hijo(ref e, otro, 0));
+            espacio(mut e);
+            cuerpo(mut e, hijo(ref e, otro, 1));
+            otro = hijo(ref e, otro, 2);
+        } else {
+            cuerpo(mut e, otro);
+            otro = 0;
+        }
+    }
+    cierra(mut e, g);
+}
+
+/// `for x in lista { }` y `par for i in a..b with mut l { }`.
+fn para(e: mut Escritor, n: U32) effects { alloc } {
+    if not toca(ref e, "for") { pon_y_espacio(mut e); }
+    pon_y_espacio(mut e);
+    pon_y_espacio(mut e);
+    pon_y_espacio(mut e);
+    condicion(mut e, hijo(ref e, n, 0));
+    if hijo(ref e, n, 1) != 0 {
+        pon(mut e);
+        condicion(mut e, hijo(ref e, n, 1));
+    }
+    espacio(mut e);
+    let escribe = hijo(ref e, n, 3);
+    if escribe != 0 and cuantos(ref e, escribe) > 0 {
+        pon_y_espacio(mut e);
+        pon_y_espacio(mut e);
+        pon(mut e);
+        for _k in 1..cuantos(ref e, escribe) {
+            pon_y_espacio(mut e);
+            pon(mut e);
+        }
+        espacio(mut e);
+    }
+    bloque(mut e, hijo(ref e, n, 2));
+}
+
+fn escribe(e: mut Escritor, n: U32, doble: Bool) effects { alloc } {
+    match forma(ref e, n) {
+        Forma.TextoF => {
+            let antes = e.seguido;
+            e.seguido = true;
+            pon(mut e);
+            for k in 0..cuantos(ref e, n) {
+                if k % 2 == 0 { pon(mut e); } else {
+                    e.piezas.push(Pieza { que: Que.Letra, desde: 123, hasta: 0, blanca: false });
+                    // Dos llaves juntas serían una llave escrita.
+                    if toca(ref e, "{") { espacio(mut e); }
+                    expresion(mut e, hijo(ref e, n, k));
+                    e.piezas.push(Pieza { que: Que.Letra, desde: 125, hasta: 0, blanca: false });
+                }
+            }
+            pon(mut e);
+            e.seguido = antes;
+        },
+        Forma.Unidad => {
+            pon(mut e);
+            pon(mut e);
+        },
+        Forma.Parentesis => {
+            pon(mut e);
+            expresion(mut e, hijo(ref e, n, 0));
+            pon(mut e);
+        },
+        Forma.Viejo => {
+            pon(mut e);
+            pon(mut e);
+            expresion(mut e, hijo(ref e, n, 0));
+            pon(mut e);
+        },
+        Forma.Presta => {
+            pon_y_espacio(mut e);
+            expresion(mut e, hijo(ref e, n, 0));
+        },
+        Forma.Unario => {
+            let es_palabra = toca(ref e, "not");
+            pon(mut e);
+            if es_palabra { espacio(mut e); }
+            expresion(mut e, hijo(ref e, n, 0));
+        },
+        Forma.Elementos => {
+            pon(mut e);
+            lista(mut e, n, 0, false, false, false);
+        },
+        Forma.Inseguro => {
+            pon_y_espacio(mut e);
+            pon_y_espacio(mut e);
+            bloque(mut e, hijo(ref e, n, 1));
+        },
+        Forma.Bloque => bloque(mut e, n),
+        Forma.Binario => cuenta(mut e, n, doble),
+        Forma.Miembro => {
+            expresion(mut e, hijo(ref e, n, 0));
+            pon(mut e);
+            pon(mut e);
+        },
+        Forma.Indice => {
+            expresion(mut e, hijo(ref e, n, 0));
+            pon(mut e);
+            expresion(mut e, hijo(ref e, n, 1));
+            pon(mut e);
+        },
+        Forma.Intenta => {
+            expresion(mut e, hijo(ref e, n, 0));
+            pon(mut e);
+        },
+        Forma.RegistroDado => {
+            nombres(mut e, dato(ref e, hijo(ref e, n, 0)));
+            espacio(mut e);
+            pon(mut e);
+            lista(mut e, n, 1, false, true, false);
+        },
+        Forma.Llamada => {
+            expresion(mut e, hijo(ref e, n, 0));
+            pon(mut e);
+            argumentos(mut e, n);
+        },
+        Forma.Metodo => {
+            expresion(mut e, hijo(ref e, n, 0));
+            pon(mut e);
+            pon(mut e);
+            pon(mut e);
+            argumentos(mut e, n);
+        },
+        Forma.Si => si(mut e, n),
+        Forma.Segun => {
+            pon_y_espacio(mut e);
+            condicion(mut e, hijo(ref e, n, 0));
+            espacio(mut e);
+            pon(mut e);
+            lista(mut e, n, 1, segun_salta(ref e, n), true, true);
+        },
+        Forma.Mientras => {
+            pon_y_espacio(mut e);
+            condicion(mut e, hijo(ref e, n, 0));
+            espacio(mut e);
+            bloque(mut e, hijo(ref e, n, 1));
+        },
+        Forma.Para => para(mut e, n),
+        _ => pon(mut e),
+    }
+}
+
+fn patron(e: mut Escritor, n: U32) effects { alloc } {
+    match forma(ref e, n) {
+        Forma.PatronNombre => {
+            if dato(ref e, n) == 1 { pon_y_espacio(mut e); }
+            pon(mut e);
+        },
+        Forma.PatronEntero => {
+            if dato(ref e, n) == 1 { pon(mut e); }
+            pon(mut e);
+        },
+        Forma.PatronVariante => {
+            nombres(mut e, dato(ref e, n));
+            if not toca(ref e, "(") { return (); }
+            pon(mut e);
+            lista(mut e, n, 0, false, false, false);
+        },
+        _ => pon(mut e),
+    }
+}
+
+/// Lo que va entre comas en alguna lista.
+fn cosa(e: mut Escritor, n: U32) effects { alloc } {
+    match forma(ref e, n) {
+        Forma.Argumento => {
+            if dato(ref e, n) != 0 { pon_y_espacio(mut e); }
+            expresion(mut e, hijo(ref e, n, 0));
+        },
+        Forma.CampoDado => {
+            pon(mut e);
+            pon_y_espacio(mut e);
+            expresion(mut e, hijo(ref e, n, 0));
+        },
+        Forma.CampoAbierto => {
+            // `mut x`, `x: y` o `x: mut y`.
+            if toca(ref e, "mut") { pon_y_espacio(mut e); }
+            pon(mut e);
+            if hijo(ref e, n, 0) != 0 {
+                pon_y_espacio(mut e);
+                if dato(ref e, n) == 1 { pon_y_espacio(mut e); }
+                pon(mut e);
+            }
+        },
+        Forma.Brazo => {
+            patron(mut e, hijo(ref e, n, 0));
+            espacio(mut e);
+            pon_y_espacio(mut e);
+            expresion(mut e, hijo(ref e, n, 1));
+        },
+        Forma.Campo => {
+            pon(mut e);
+            pon_y_espacio(mut e);
+            tipo(mut e, hijo(ref e, n, 0));
+        },
+        Forma.Variante => {
+            pon(mut e);
+            if not toca(ref e, "(") { return (); }
+            pon(mut e);
+            lista(mut e, n, 0, false, false, false);
+        },
+        Forma.Param => {
+            pon(mut e);
+            pon_y_espacio(mut e);
+            if dato(ref e, n) != 0 {
+                pon(mut e);
+                if hijo(ref e, n, 0) != 0 { for _k in 0..3 { pon(mut e); } }
+                espacio(mut e);
+            }
+            tipo(mut e, hijo(ref e, n, 1));
+        },
+        Forma.Ruta => nombres(mut e, dato(ref e, n)),
+        Forma.PatronNombre => patron(mut e, n),
+        Forma.PatronEntero => patron(mut e, n),
+        Forma.PatronVariante => patron(mut e, n),
+        _ => expresion(mut e, n),
+    }
+}
+
+// --- declaraciones ---
+
+/// `[A, B]` tras el nombre de un tipo, o las regiones y los tipos de una función.
+fn entre_corchetes(e: mut Escritor, n: U32) effects { alloc } {
+    if n == 0 { return (); }
+    pon(mut e);
+    for k in 0..cuantos(ref e, n) {
+        let x = hijo(ref e, n, k);
+        if k > 0 { pon_y_espacio(mut e); }
+        pon(mut e);
+        // Sus condiciones: `T: Copy + Ord`.
+        if forma(ref e, x) != Forma.ParamTipo { continue; }
+        for j in 0..cuantos(ref e, x) {
+            if j > 0 { espacio(mut e); }
+            pon_y_espacio(mut e);
+            pon(mut e);
+        }
+    }
+    pon(mut e);
+}
+
+fn funcion(e: mut Escritor, n: U32) effects { alloc } {
+    if dato(ref e, n) == 1 { pon_y_espacio(mut e); }
+    pon_y_espacio(mut e);
+    pon(mut e);
+    entre_corchetes(mut e, hijo(ref e, n, 1));
+    pon(mut e);
+    lista(mut e, hijo(ref e, n, 2), 0, false, false, false);
+    let devuelve = hijo(ref e, n, 3);
+    if devuelve != 0 {
+        espacio(mut e);
+        pon_y_espacio(mut e);
+        if forma(ref e, devuelve) == Forma.Prestado {
+            for _k in 0..4 { pon(mut e); }
+            espacio(mut e);
+            tipo(mut e, hijo(ref e, devuelve, 1));
+        } else {
+            tipo(mut e, devuelve);
+        }
+    }
+    let efectos = hijo(ref e, n, 4);
+    if efectos != 0 {
+        espacio(mut e);
+        pon_y_espacio(mut e);
+        pon(mut e);
+        lista(mut e, efectos, 0, false, true, false);
+    }
+    let contratos = hijo(ref e, n, 5);
+    let hay = cuantos(ref e, contratos);
+    pieza(mut e, Que.Mete);
+    for k in 0..hay {
+        let x = hijo(ref e, contratos, k);
+        salto(mut e, Que.Dura, false);
+        pon_y_espacio(mut e);
+        expresion(mut e, hijo(ref e, x, 0));
+        if hijo(ref e, x, 1) != 0 {
+            espacio(mut e);
+            pon(mut e);
+        }
+    }
+    pieza(mut e, Que.Saca);
+    if hijo(ref e, n, 6) == 0 {
+        pon(mut e);
+        return ();
+    }
+    if hay == 0 {
+        espacio(mut e);
+        bloque(mut e, hijo(ref e, n, 6));
+        return ();
+    }
+    salto(mut e, Que.Dura, false);
+    let g = abre(mut e, true, true);
+    cuerpo(mut e, hijo(ref e, n, 6));
+    cierra(mut e, g);
+}
+
+fn externo(e: mut Escritor, n: U32) effects { alloc } {
+    for _k in 0..4 { pon_y_espacio(mut e); }
+    pon(mut e);
+    let dentro = hijo(ref e, n, 1);
+    pieza(mut e, Que.Mete);
+    for k in 0..cuantos(ref e, dentro) {
+        salto(mut e, Que.Dura, k > 0);
+        let x = hijo(ref e, dentro, k);
+        if forma(ref e, x) == Forma.Funcion { funcion(mut e, x); } else {
+            for _k in 0..3 { pon_y_espacio(mut e); }
+            pon(mut e);
+            pon(mut e);
+        }
+    }
+    let vacio = cuantos(ref e, dentro) == 0 and not hay_comentario(ref e);
+    comenta_dentro(mut e);
+    pieza(mut e, Que.Saca);
+    if not vacio { salto(mut e, Que.Dura, false); }
+    pon(mut e);
+}
+
+fn declaracion(e: mut Escritor, n: U32) effects { alloc } {
+    // Sus comentarios no cuentan para saber si tiene varias líneas.
+    comenta_detras(mut e);
+    while hay_comentario(ref e) { aparte(mut e); }
+    pieza(mut e, Que.Empieza);
+    match forma(ref e, n) {
+        Forma.Funcion => funcion(mut e, n),
+        Forma.Externo => externo(mut e, n),
+        Forma.Refinado => {
+            if dato(ref e, n) == 1 { pon_y_espacio(mut e); }
+            for _k in 0..3 { pon_y_espacio(mut e); }
+            tipo(mut e, hijo(ref e, n, 1));
+            espacio(mut e);
+            pon_y_espacio(mut e);
+            expresion(mut e, hijo(ref e, n, 2));
+        },
+        // Un registro o una enumeración.
+        _ => {
+            if dato(ref e, n) == 1 { pon_y_espacio(mut e); }
+            pon_y_espacio(mut e);
+            pon(mut e);
+            entre_corchetes(mut e, hijo(ref e, n, 1));
+            espacio(mut e);
+            pon(mut e);
+            let dentro = hijo(ref e, n, 2);
+            let mut siempre = forma(ref e, n) == Forma.Registro;
+            for k in 0..cuantos(ref e, dentro) { if cuantos(ref e, hijo(ref e, dentro, k)) > 0 { siempre = true; } }
+            lista(mut e, dentro, 0, siempre, true, true);
+        },
+    }
+}
+
+fn programa(e: mut Escritor) effects { alloc } {
+    let raiz = e.a.raiz;
+    pon_y_espacio(mut e);
+    nombres(mut e, dato(ref e, hijo(ref e, raiz, 0)));
+    if hijo(ref e, raiz, 1) != 0 {
+        espacio(mut e);
+        pon_y_espacio(mut e);
+        pon(mut e);
+    }
+    let usos = hijo(ref e, raiz, 2);
+    for k in 0..cuantos(ref e, usos) {
+        // Detrás de `module` va siempre una línea en blanco.
+        salto(mut e, Que.Dura, true);
+        if k == 0 { siempre_blanca(mut e); }
+        let x = hijo(ref e, usos, k);
+        pon_y_espacio(mut e);
+        nombres(mut e, dato(ref e, hijo(ref e, x, 0)));
+        if hijo(ref e, x, 1) != 0 {
+            pon(mut e);
+            pon(mut e);
+            lista(mut e, hijo(ref e, x, 1), 0, false, false, false);
+        }
+    }
+    let suyas = hijo(ref e, raiz, 3);
+    for k in 0..cuantos(ref e, suyas) {
+        salto(mut e, Que.Entre, true);
+        if k == 0 { siempre_blanca(mut e); }
+        declaracion(mut e, hijo(ref e, suyas, k));
+    }
+    comenta_detras(mut e);
+    while hay_comentario(ref e) {
+        salto(mut e, Que.Dura, true);
+        aparte(mut e);
+    }
+}
+
+fn siempre_blanca(e: mut Escritor) {
+    let k = e.piezas.len() - 1;
+    e.piezas[k].blanca = true;
+}
+
+// --- dónde se salta ---
+
+type Hoja {
+    b: List[U8],
+    piezas: List[Pieza],
+    /// Lo que ocupan seguidas las piezas que hay antes de cada una, y cuántas no pueden ir seguidas.
+    ocupa: List[U64],
+    duras: List[U64],
+    sale: List[U8],
+    columna: U64,
+    sangria: U64,
+    /// Lo que entra de más una línea partida por un comentario donde no se suele saltar.
+    demas: U64,
+    /// Un espacio que se escribe solo si detrás va algo en la misma línea.
+    espacio: Bool,
+    /// Detrás de un comentario hay que saltar, y quizá dejar una línea en blanco.
+    salta: Bool,
+    blanca: Bool,
+    /// Cuántas líneas van, y en cuál acabó el último grupo que se partió: el bloque que le sigue salta también.
+    van: U64,
+    partida: U64,
+}
+
+enum Modo {
+    /// En una línea.
+    Seguido,
+    /// Salta en todos sus sitios.
+    Salta,
+    /// Salta solo delante de cada `else`.
+    Escalera,
+}
+
+/// Una línea en blanco que se decide al final: `en`, el byte de lo escrito donde iría.
+type Hueco {
+    en: U64,
+    blanca: Bool,
+    varias: Bool,
+}
+
+/// Las letras de un trozo.
+fn letras(b: ref List[U8], desde: U64, hasta: U64) -> U64 {
+    let mut n: U64 = 0;
+    for i in desde..hasta { if b[i] < 128 or b[i] > 191 { n += 1; } }
+    n
+}
+
+fn ocupa(b: ref List[U8], p: ref Pieza) -> U64 {
+    match p.que {
+        Que.Trozo => letras(ref b, p.desde, p.hasta),
+        Que.Letra => 1,
+        Que.Espacio => 1,
+        Que.Linea => 1,
+        Que.Relleno => 1,
+        Que.Peldano => 1,
+        _ => 0,
+    }
+}
+
+fn es_dura(p: ref Pieza) -> Bool {
+    match p.que {
+        Que.Dura => true,
+        Que.Comenta => true,
+        Que.Aparte => true,
+        Que.Abre => p.hasta % 2 == 1,
+        _ => false,
+    }
+}
+
+fn nueva_linea(h: mut Hoja, blanca: Bool) effects { alloc } {
+    h.sale.push(10);
+    h.van += 1;
+    if blanca { h.sale.push(10); }
+    h.columna = 0;
+    h.espacio = false;
+    h.salta = false;
+}
+
+/// Lo que va delante de algo que se escribe: el salto que debe un comentario, la sangría o un espacio.
+fn prepara(h: mut Hoja) effects { alloc } {
+    if h.salta {
+        let blanca = h.blanca;
+        nueva_linea(mut h, blanca);
+    }
+    if h.columna == 0 {
+        for _k in 0..h.sangria * 4 + h.demas { h.sale.push(32); }
+        h.columna = h.sangria * 4 + h.demas;
+    } else if h.espacio {
+        h.sale.push(32);
+        h.columna += 1;
+    }
+    h.espacio = false;
+}
+
+fn copia(h: mut Hoja, desde: U64, hasta: U64) effects { alloc } {
+    prepara(mut h);
+    for i in desde..hasta { h.sale.push(h.b[i]); }
+    h.columna += letras(ref h.b, desde, hasta);
+}
+
+/// La columna en la que caería lo siguiente que se escriba.
+fn donde(h: ref Hoja) -> U64 {
+    if h.columna == 0 { h.sangria * 4 + h.demas } else if h.espacio { h.columna + 1 } else { h.columna }
+}
+
+/// Si desde la pieza `i` hasta la `fin` va seguido, y detrás lo que haya antes del siguiente salto.
+fn cabe(h: ref Hoja, i: U64, fin: U64) -> Bool {
+    if h.duras[fin] != h.duras[i] { return false; }
+    let mut hasta = donde(ref h) + h.ocupa[fin] - h.ocupa[i];
+    let mut k = fin;
+    // Cuántos grupos se han abierto por el camino.
+    let mut dentro: U64 = 0;
+    while k < h.piezas.len() and hasta <= ancho_de_linea() {
+        match h.piezas[k].que {
+            Que.Abre => {
+                // Un bloque puede saltar en cuanto se abre: basta con su llave.
+                if h.piezas[k].hasta > 1 { return hasta + 1 <= ancho_de_linea(); }
+                if h.piezas[k].hasta == 1 { return true; }
+                dentro += 1;
+            },
+            Que.Cierra => { if dentro > 0 { dentro -= 1; } },
+            Que.Linea => { if dentro == 0 { return true; } },
+            Que.Pegada => { if dentro == 0 { return true; } },
+            Que.Relleno => { if dentro == 0 { return true; } },
+            Que.Coma => { if dentro == 0 { hasta += 1; } },
+            Que.Dura => { return true; },
+            Que.Entre => { return true; },
+            Que.Comenta => { return true; },
+            Que.Aparte => { return true; },
+            _ => {},
+        }
+        hasta += h.ocupa[k + 1] - h.ocupa[k];
+        k += 1;
+    }
+    hasta <= ancho_de_linea()
+}
+
+/// Si lo que hay detrás del Relleno `i`, con su coma, cabe en lo que queda de línea.
+fn cabe_el_siguiente(h: ref Hoja, i: U64) -> Bool {
+    let mut k = i + 1;
+    while k < h.piezas.len() {
+        let que = h.piezas[k].que;
+        if que == Que.Aparte { return false; }
+        if que == Que.Relleno or que == Que.Pegada or que == Que.Comenta { break; }
+        k += 1;
+    }
+    h.columna + 1 + h.ocupa[k] - h.ocupa[i + 1] < ancho_de_linea()
+}
+
+/// Si cada peldaño del grupo que abre la pieza `i` cabe en su línea.
+fn cabe_en_escalera(h: ref Hoja, i: U64, fin: U64) -> Bool {
+    if h.duras[fin] != h.duras[i] or h.partida == h.van { return false; }
+    let mut desde = i;
+    let mut empieza = donde(ref h);
+    let mut dentro: U64 = 0;
+    for k in i + 1..fin {
+        let que = h.piezas[k].que;
+        if que == Que.Abre { dentro += 1; }
+        if que == Que.Cierra { dentro -= 1; }
+        if que != Que.Peldano or dentro > 0 { continue; }
+        if empieza + h.ocupa[k] - h.ocupa[desde] > ancho_de_linea() { return false; }
+        desde = k + 1;
+        empieza = (h.sangria + 1) * 4;
+    }
+    // Detrás va, al menos, un ';' o una coma.
+    empieza + h.ocupa[fin] - h.ocupa[desde] < ancho_de_linea()
+}
+
+/// Cómo va el grupo que abre la pieza `i`, si el que lo lleva salta.
+fn modo_de(h: ref Hoja, i: U64) -> Modo {
+    let p = ref h.piezas[i];
+    if (p.hasta < 2 or h.partida != h.van) and cabe(ref h, i, p.desde) { Modo.Seguido }
+        else if p.hasta >= 4 and cabe_en_escalera(ref h, i, p.desde) { Modo.Escalera } else { Modo.Salta }
+}
+
+fn coloca(b: List[U8], piezas: List[Pieza]) -> List[U8] effects { alloc } {
+    let mut ocupan: List[U64] = [0];
+    let mut duras: List[U64] = [0];
+    for k in 0..piezas.len() {
+        ocupan.push(ocupan[k] + ocupa(ref b, ref piezas[k]));
+        duras.push(duras[k] + (if es_dura(ref piezas[k]) { 1 } else { 0 }));
+    }
+    let mut h = Hoja {
+        b: b, piezas: piezas, ocupa: ocupan, duras: duras, sale: [], columna: 0, sangria: 0, demas: 0, espacio: false,
+        salta: false, blanca: false, van: 1, partida: 0
+    };
+    // Cómo va cada grupo abierto; fuera de todos se salta.
+    let mut modos: List[Modo] = [Modo.Salta];
+    let mut huecos: List[Hueco] = [];
+    let mut empieza: U64 = 0;
+    for i in 0..h.piezas.len() {
+        let Pieza { que, desde, hasta, blanca } = h.piezas[i].copy();
+        let modo = modos[modos.len() - 1];
+        let salta = modo == Modo.Salta;
+        match que {
+            Que.Trozo => copia(mut h, desde, hasta),
+            Que.Letra => {
+                prepara(mut h);
+                h.sale.push(desde);
+                h.columna += 1;
+            },
+            Que.Espacio => { h.espacio = true; },
+            Que.Coma => { if salta { h.sale.push(44); h.columna += 1; } },
+            Que.Mete => { h.sangria += 1; },
+            Que.Saca => { h.sangria -= 1; },
+            Que.Abre => modos.push(if salta { modo_de(ref h, i) } else { Modo.Seguido }),
+            Que.Cierra => {
+                if modo != Modo.Seguido { h.partida = h.van; }
+                let _suyo = modos.pop();
+            },
+            Que.Peldano => {
+                if modo == Modo.Escalera {
+                    h.sangria += 1;
+                    nueva_linea(mut h, false);
+                    prepara(mut h);
+                    h.sangria -= 1;
+                } else { h.espacio = true; }
+            },
+            Que.Empieza => { empieza = h.sale.len(); },
+            Que.Comenta => {
+                h.espacio = true;
+                copia(mut h, desde, hasta);
+                h.salta = true;
+                h.blanca = false;
+                h.demas = 4;
+            },
+            Que.Aparte => {
+                // Detrás de otro comentario, el salto ya se debe.
+                if h.columna > 0 and not h.salta {
+                    h.demas = 4;
+                    nueva_linea(mut h, false);
+                }
+                copia(mut h, desde, hasta);
+                h.salta = true;
+                h.blanca = blanca and h.demas == 0;
+            },
+            // Los sitios donde se puede saltar.
+            _ => {
+                let ahora = if que == Que.Relleno { salta and not cabe_el_siguiente(ref h, i) } else { salta };
+                if que == Que.Entre {
+                    if huecos.len() > 0 { cuenta_lineas(ref h, mut huecos, empieza); }
+                    huecos.push(Hueco { en: h.sale.len() + 1, blanca: blanca, varias: false });
+                }
+                if ahora or h.salta {
+                    h.demas = 0;
+                    nueva_linea(mut h, blanca and que != Que.Entre);
+                } else if que != Que.Pegada {
+                    h.espacio = true;
+                }
+            },
+        }
+    }
+    if huecos.len() > 0 { cuenta_lineas(ref h, mut huecos, empieza); }
+    h.sale.push(10);
+    con_huecos(ref h.sale, ref huecos)
+}
+
+/// Apunta si la declaración que acaba aquí, detrás del último hueco, tiene varias líneas.
+fn cuenta_lineas(h: ref Hoja, huecos: mut List[Hueco], empieza: U64) {
+    let k = huecos.len() - 1;
+    for i in empieza..h.sale.len() { if h.sale[i] == 10 { huecos[k].varias = true; } }
+}
+
+/// Lo escrito, con las líneas en blanco que faltan entre declaraciones.
+fn con_huecos(sale: ref List[U8], huecos: ref List[Hueco]) -> List[U8] effects { alloc } {
+    let mut da: List[U8] = [];
+    let mut k: U64 = 0;
+    for i in 0..sale.len() {
+        if k < huecos.len() and huecos[k].en == i {
+            if huecos[k].blanca or huecos[k].varias or (k > 0 and huecos[k - 1].varias) { da.push(10); }
+            k += 1;
+        }
+        da.push(sale[i]);
+    }
+    da
+}
+
+/// Quita los espacios del final de los comentarios.
+fn recorta(b: ref List[U8], c: mut List[Comentario]) {
+    for k in 0..c.len() {
+        while b[c[k].hasta - 1] == 32 or b[c[k].hasta - 1] == 9 or b[c[k].hasta - 1] == 13 { c[k].hasta -= 1; }
+    }
+}
+
+/// Un programa, escrito de su única forma.
+pub fn da_forma(fuente: ref Text) -> Result[Text, Fallo] effects { alloc } {
+    let Leido { fichas, mut comentarios, arbol } = analizador.analiza(ref fuente)?;
+    let b = fuente.bytes();
+    recorta(ref b, mut comentarios);
+    let fondo = mide_fondos(ref arbol);
+    let mut e = Escritor {
+        f: fichas, c: comentarios, a: arbol, fondo: fondo, piezas: [], i: 0, ci: 0, linea: 0, vista: 0, seguido: false
+    };
+    programa(mut e);
+    let Escritor { f: _, c: _, a: _, fondo: _, piezas, i: _, ci: _, linea: _, vista: _, seguido: _ } = e;
+    let Some(t) = coloca(b, piezas).utf8() else { return Ok(fuente.copy()); };
+    Ok(t)
+}

@@ -1,0 +1,109 @@
+// De qué va.
+module casos.formato level 1
+
+use casos.a
+use casos.b.{Uno, Dos}
+
+// Un comentario suelto.
+
+/// Un registro va siempre en varias líneas.
+pub type Punto {
+    x: I64,
+    y: I64,
+}
+
+enum Color { Rojo, Verde, Azul }
+
+enum Forma {
+    Nada,
+    Circulo(centro: Punto, radio: I64),
+}
+
+type Edad = U8 where value < 150
+
+type Par[A, B] {
+    a: A,
+    b: B,
+}
+
+extern "C" lib "m" {
+    type Cosa drop suelta;
+    fn suelta(c: Cosa); // la cierra
+
+    fn seno(x: F64) -> F64 effects {};
+}
+
+fn uno() -> I64 { 1 }
+fn dos() -> I64 { 2 }
+fn corta(l: ref List[I64], i: U64) -> I64 { if i < l.len() { l[i] } else { 0 } }
+
+fn con_contratos['a, T: Copy + Ord](l: ref['a] List[T], n: U64) -> ref['a] T
+    requires n < l.len() "existe"
+    ensures n >= 0
+{
+    ref l[n]
+}
+
+fn no_cabe_su_cabecera(
+    primero: ref List[I64],
+    segundo: mut List[I64],
+    tercero: Text,
+    cuarto: Bool,
+) -> Result[(), Fallo] effects { alloc } {
+    Ok(())
+}
+
+fn main(c: Key[Console]) effects { console.print, alloc } {
+    let mut x: I64 = -1; // detrás
+    let n = 0xFF_FF + (2 * 3) - 1_000;
+
+    // en su línea
+    if x < 0 { x = 0; }
+    if x == 1 {
+        x += 1;
+        return;
+    }
+    if x == 2 { c.print("dos"); } else { c.print("otro"); }
+    for i in 0..n { while not (x > 3) { x += 1; } }
+    for i in 0..n {
+        while x < 3 { if x == 1 { x += 1; } }
+    }
+    par for i in 0..n with mut a, b { a[i] = b[i]; }
+    let t = match x { 0 => "cero", _ => "más" };
+    match x {
+        0 => "cero",
+        1 => "uno",
+        _ => {
+            c.print("x");
+            "más"
+        },
+    }
+    let que = if x == 1 { "el primero" }
+        else if x == 2 { "el segundo" }
+        else if x == 3 { "el tercero" }
+        else { "otro" };
+    let Punto { x: a, mut y } = Punto { x: 1, y: 2 };
+    let Some(z) = l.pop() else { return; };
+    let lista = [
+        1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28, 29, 30,
+        31, 32,
+    ];
+    let puntos = [Punto { x: 1000000, y: 2000000 }, Punto { x: 3000000, y: 4000000 }, Punto { x: 5000000, y: 6000000 }];
+    if n > 1000000 and x < 2000000 or n > 3000000 and x < 4000000 or n > 5000000 and x < 6000000 or n == 7000000 {
+        x = 1;
+    }
+    l.push(Punto {
+        x: una_cuenta_muy_larga(1000000, 2000000),
+        y: otra_cuenta_muy_larga(3000000, 4000000, 5000000, 6000000),
+    });
+    manda("un texto bastante largo que ocupa mucho", "otro texto bastante largo que también ocupa", mut x, ref n);
+    f(
+        a, // el primero
+        b,
+    );
+    c.print(f"{x + 1} y {f(ref n)} y { { x }}");
+    unsafe "es correcto" { seno(1.5); }
+    {}
+    // al final
+}
+// después de todo

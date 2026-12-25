@@ -3,6 +3,7 @@
 mod biblioteca;
 mod construir;
 mod enlazar;
+mod fmt;
 mod salida;
 
 use pacto_sintaxis::modulos::{cargar, Fichero};
@@ -21,6 +22,7 @@ pub const USO: &str = "Uso:
   pacto modelo  programa.pacto [--comprobaciones]
   pacto traza   programa.pacto [--root CARPETA] [--deny LLAVE ...] [--stdin] [--limite SEGUNDOS] [--sin-ejecutar]
   pacto build   programa.pacto [-o SALIDA] [--target x86_64|aarch64|wasm32-wasip1] [--emit-llvm]
+  pacto fmt     [--root CARPETA] [--check | --ver] RUTA ...
   pacto enlazar BIBLIOTECA [--cabecera FICHERO.h ...] FUNCIÓN ...
   pacto --version
 
@@ -222,6 +224,9 @@ fn principal() -> ExitCode {
     }
     if argv.first().is_some_and(|a| a == "enlazar") {
         return enlazar::enlazar(&argv);
+    }
+    if argv.first().is_some_and(|a| a == "fmt") {
+        return fmt::fmt(&argv[1..]);
     }
     if argv.first().is_some_and(|a| a == "--version") {
         println!("pacto {} (Pacto 0.2)", env!("CARGO_PKG_VERSION"));

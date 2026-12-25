@@ -42,7 +42,7 @@ El código fuente es UTF-8. Las palabras clave están en inglés; los nombres, l
 
 - **Regiones.** Un apóstrofo y un nombre: `'a`, `'datos`. Solo van en la firma de una función.
 
-- **Nombres.** Valores y funciones en `snake_case`; tipos y variantes en `PascalCase`. El formato canónico lo impondrá `pacto fmt` (aún no existe en el prototipo).
+- **Nombres.** Valores y funciones en `snake_case`; tipos y variantes en `PascalCase`. `pacto fmt` escribe un programa de su única forma (véase "Formato").
 - **Enteros.** `42`, `1_000_000`, `0xFF`. Un literal no tiene tipo fijo hasta que se usa.
 - **Texto.** Entre comillas dobles, con `\n`, `\r`, `\t`, `\0`, `\"` y `\\`. Otra letra tras la barra es E0001.
 - **Valores en un texto.** Con una `f` delante, lo que va entre llaves es una expresión: `f"hola {nombre}, {n + 1} veces"` vale lo mismo que `"hola " + nombre + ", " + (n + 1).to_text() + " veces"`, y también usa `alloc`. Un texto se lee, no se entrega. Una llave de verdad se escribe doble, `{{` y `}}`. Sin la `f`, las llaves de un texto son llaves.
@@ -438,6 +438,22 @@ error[E0201] 'print' sobre una llave Console usa el efecto 'console.print', que 
 
 Códigos de salida de `pacto run`: 0 bien, 1 error al compilar o `main` devolvió `Err`, 3 fallo en ejecución.
 
+## Formato
+
+`pacto fmt` reescribe un programa siempre de la misma forma, esté como esté escrito. Solo cambia espacios, saltos de línea y la coma de detrás de lo último de una lista. Está escrito en Pacto (`propio/formato.pacto`).
+
+- **Medidas.** Líneas de 120 letras y sangría de 4 espacios. Un texto que no cabe se queda entero.
+- **Bloques.** Un bloque va en una línea si cabe, lleva una sola cosa y dentro no hay más de un bloque. Si se parte, se parten todos los de su `if`. El cuerpo de una función con contratos se parte siempre, y cada contrato va en su línea.
+- **Escaleras.** Un `if` con `else if` que solo da valores y no cabe salta delante de cada `else`.
+- **`match`.** En una línea si cabe y tiene uno o dos casos sin bloques; si no, un caso por línea.
+- **Tipos.** Los campos de un `type`, uno por línea. Las variantes de un `enum`, también, salvo que quepan y ninguna lleve nada.
+- **Listas.** Lo que no cabe entre paréntesis, corchetes o llaves va uno por línea, con coma detrás del último. Una lista de números o de textos llena las líneas. Si una llamada lleva un solo argumento y ese ya se parte por dentro, va pegado a su paréntesis.
+- **Cuentas.** La que no cabe salta delante de cada signo de los que menos unen.
+- **Líneas en blanco.** Se respeta una entre sentencias, campos, casos y declaraciones, y no dos. Una declaración de varias líneas la lleva siempre delante y detrás, y `module`, detrás.
+- **Comentarios.** Se quedan donde estaban: detrás de lo que tenían delante en su línea, o en la suya. Su texto no se toca.
+
+`pacto fmt RUTA ...` acepta ficheros `.pacto` y carpetas (sin entrar en `target`, `node_modules` ni en lo oculto) y dice cuáles ha cambiado. Con `--check` no escribe: dice cuáles cambiarían y acaba con 1 si hay alguno. Con `--ver` enseña cómo quedarían. Un programa con un error de sintaxis no se toca. Solo llega a lo que hay bajo su carpeta, la actual o la de `--root`.
+
 ## Pacto para personas
 
 Pacto lo escribe sobre todo un agente, pero lo revisa y lo dirige una persona. Por eso el lenguaje y sus herramientas están pensados para que la persona entienda qué hace un programa sin leer su código línea a línea: qué llaves pide, qué promete y qué ha pasado al ejecutarlo.
@@ -703,7 +719,6 @@ Límites conocidos:
 - **Genéricos con tres condiciones, `Copy`, `Ord` y `Num`.** No se puede poner una condición o un tamaño (`N: Size`) en un `type`. Tampoco hay rasgos ni paquetes: los módulos de un programa están en su carpeta.
 - **El patio de juegos** solo tiene un archivo.
 - **Niveles 2 y 3** se aceptan pero funcionan como el 1.
-- **Sin `pacto fmt`.** El formato canónico está por hacer.
 - **Un fallo en ejecución** termina el programa sin liberar lo que tenía reservado.
 
 ## Preguntas abiertas
