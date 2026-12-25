@@ -492,18 +492,19 @@ pub unsafe extern "C" fn pacto_restrict_run(k: i32, cual: *const Texto, linea: u
 /// `codigo` y lo que dice en `err`.
 ///
 /// # Safety
-/// Punteros válidos; `args` es una `List[Text]`.
+/// Punteros válidos; `args` es una `List[Text]`. `entrada` es nulo si el programa no recibe nada.
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn pacto_run(k: i32, cual: *const Texto, args: *const Lista, out: *mut Texto, err: *mut Texto, codigo: *mut u8) -> i32 {
+pub unsafe extern "C" fn pacto_run(k: i32, cual: *const Texto, args: *const Lista, entrada: *const Texto, out: *mut Texto, err: *mut Texto, codigo: *mut u8) -> i32 {
     let cual = unsafe { (*cual).como_str() };
     if !vale_para(k, cual) {
         return DENIED;
     }
     let l = unsafe { &*args };
     let args: Vec<String> = (0..l.len as usize).map(|i| unsafe { (*(l.ptr as *const Texto).add(i)).como_str() }.to_string()).collect();
+    let entrada = unsafe { entrada.as_ref() }.map(|t| unsafe { t.como_str() });
     let raiz = RAIZ.get().cloned().unwrap_or_else(|| ".".into());
     let raiz = std::fs::canonicalize(&raiz).unwrap_or(raiz);
-    match proceso::lanza(cual, &args, &raiz) {
+    match proceso::lanza(cual, &args, entrada, &raiz) {
         Fin::Bien(s) => {
             unsafe { out.write(Texto::de(s.as_bytes())) };
             OK

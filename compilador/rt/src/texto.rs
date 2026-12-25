@@ -111,10 +111,10 @@ pub unsafe extern "C" fn pacto_texto_concat(out: *mut Texto, a: *const Texto, b:
     unsafe { out.write(r) };
 }
 
-/// Añade bytes al final de un texto propio (para escribir valores compuestos).
+/// Añade bytes al final de un texto, sin rehacerlo si caben. Si es una vista (`cap` 0), pasa a ser propio.
 ///
 /// # Safety
-/// `t` es un texto propio; `p` apunta a `n` bytes UTF-8.
+/// `t` es válido; `p` apunta a `n` bytes UTF-8, que pueden ser suyos.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn pacto_texto_empuja(t: *mut Texto, p: *const u8, n: u64) {
     if n == 0 {
@@ -128,19 +128,22 @@ pub unsafe extern "C" fn pacto_texto_empuja(t: *mut Texto, p: *const u8, n: u64)
             if t.len > 0 {
                 std::ptr::copy_nonoverlapping(t.ptr, q, t.len as usize);
             }
+            // Antes de soltar lo de antes: `p` puede ser un trozo suyo.
+            std::ptr::copy_nonoverlapping(p, q.add(t.len as usize), n as usize);
             if t.cap > 0 {
                 pacto_libera(t.ptr);
             }
         }
         t.ptr = q;
         t.cap = cap;
+    } else {
+        unsafe { std::ptr::copy_nonoverlapping(p, t.ptr.add(t.len as usize), n as usize) };
     }
-    unsafe { std::ptr::copy_nonoverlapping(p, t.ptr.add(t.len as usize), n as usize) };
     t.len += n;
 }
 
 /// # Safety
-/// `t` es un texto propio y `s` un texto válido distinto.
+/// Textos válidos; `s` puede ser el mismo, o una vista de él.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn pacto_texto_empuja_t(t: *mut Texto, s: *const Texto) {
     let s = unsafe { *s };

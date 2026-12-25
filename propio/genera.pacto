@@ -879,6 +879,12 @@ fn metodo(g: mut Gen, x: mut Escribe, p: ref Paso, k: U32) -> Text effects { all
             let n = vale(mut g, mut x, otro);
             texto_o_nada(mut g, mut x, f"pacto_texto_de_c_n(ptr {v}, i64 {n}", k)
         },
+        "empuja" => {
+            let en = apunta(mut g, mut x, o);
+            let que = apunta(mut g, mut x, otro);
+            linea(mut x.c, f"call void @pacto_texto_empuja_t(ptr {en}, ptr {que})");
+            "0"
+        },
         "push" => mete(mut g, mut x, o, otro, moldes.arg(ref g, t, 0)),
         "pop" => saca(mut g, mut x, o, moldes.arg(ref g, t, 0), k),
         "take" => {
@@ -1072,17 +1078,19 @@ fn de_llave(g: mut Gen, x: mut Escribe, p: ref Paso, k: U32) -> Text effects { a
         let r = da(mut x.c, f"call i32 @pacto_write_text(i32 {carpeta}, ptr {ruta}, ptr {que_escribe}, ptr {mal})");
         return resultado(mut g, mut x, k, ref r, ref "", ref mal, ref "");
     }
-    let opciones = if como == "run" { apunta(mut g, mut x, arg(ref g, ref p, 2)) } else { "" };
+    let lanza = como == "run" or como == "run_with";
+    let opciones = if lanza { apunta(mut g, mut x, arg(ref g, ref p, 2)) } else { "" };
+    let entrada = if como == "run_with" { apunta(mut g, mut x, arg(ref g, ref p, 3)) } else { "null" };
     let o = reserva(mut x.c, ref "%vec");
     let mal = reserva(mut x.c, ref "%vec");
-    let codigo = if como == "run" { reserva(mut x.c, ref "i8") } else { "" };
+    let codigo = if lanza { reserva(mut x.c, ref "i8") } else { "" };
     linea(mut x.c, f"store %vec zeroinitializer, ptr {o}");
     linea(mut x.c, f"store %vec zeroinitializer, ptr {mal}");
-    if como == "run" {
+    if lanza {
         linea(mut x.c, f"store i8 0, ptr {codigo}");
         let r = da(
             mut x.c,
-            f"call i32 @pacto_run(i32 {carpeta}, ptr {ruta}, ptr {opciones}, ptr {o}, ptr {mal}, ptr {codigo})",
+            f"call i32 @pacto_run(i32 {carpeta}, ptr {ruta}, ptr {opciones}, ptr {entrada}, ptr {o}, ptr {mal}, ptr {codigo})",
         );
         return resultado(mut g, mut x, k, ref r, ref o, ref mal, ref codigo);
     }

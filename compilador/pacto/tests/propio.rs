@@ -659,15 +659,70 @@ fn check_cuenta_lo_mismo() {
         distinta(ruta, fuente, &suya.trim_end().split('\n').map(String::from).collect::<Vec<_>>(), &informes(ruta, fuente))
     }).collect();
     assert!(mal.is_empty(), "{} distintos:\n{}", mal.len(), mal.iter().take(30).cloned().collect::<Vec<_>>().join("\n"));
-    // La orden: bien, mal, y sin fichero.
-    let (_, bin) = compila("check");
-    let sale = |a: &[&str]| {
-        let o = Command::new(&bin).args(a).current_dir(repo()).output().unwrap();
-        (o.status.success(), String::from_utf8(o.stdout).unwrap(), String::from_utf8(o.stderr).unwrap())
+}
+
+/// `check` y `build` de `propio/orden.pacto` contra los de `pacto`: lo que dicen, su código y lo que hace lo compilado.
+#[test]
+fn la_orden_hace_lo_mismo() {
+    let (_, bin) = compila("orden");
+    let sale = |c: &mut Command| {
+        let o = c.env("PACTO_RT", biblioteca()).current_dir(repo()).output().unwrap();
+        (o.status.code(), String::from_utf8_lossy(&o.stdout).into_owned(), String::from_utf8_lossy(&o.stderr).into_owned())
     };
-    assert_eq!(sale(&["ejemplos/hola.pacto"]), (true, "ejemplos/hola.pacto: correcto\n".into(), String::new()));
-    assert!(!sale(&["--json", "fallos/f01_efecto_no_declarado.pacto"]).0);
-    assert!(!sale(&["no_existe.pacto"]).0);
+    let suya = |a: &[&str]| sale(Command::new(&bin).args(["--allow", "Run"]).args(a));
+    let de_rust = |a: &[&str]| sale(Command::new(env!("CARGO_BIN_EXE_pacto")).args(a));
+    let con_uso = |a: &[&str]| {
+        let (x, y) = (suya(a), de_rust(a));
+        assert_eq!((x.0, x.2.lines().next().unwrap_or_default()), (y.0, y.2.lines().next().unwrap_or_default()), "{a:?}");
+    };
+    for a in [&[][..], &["check"], &["build"], &["nada", "x"], &["build", "ejemplos/hola.pacto", "-x"], &["build", "ejemplos/hola.pacto", "--target", "ppc"]] {
+        con_uso(a);
+    }
+    assert_eq!(suya(&["check", "no_existe.pacto"]), (Some(1), String::new(), "no puedo leer no_existe.pacto\n".into()));
+    let en = |d: &str| {
+        let mut v: Vec<String> = std::fs::read_dir(repo().join(d)).unwrap().map(|e| format!("{d}/{}", e.unwrap().file_name().to_str().unwrap()))
+            .filter(|r| r.ends_with(".pacto")).collect();
+        v.sort();
+        v
+    };
+    for r in [en("fallos"), en("ejemplos"), en("compilador/oro/modulos-mal")].concat() {
+        for a in [&["check", &r][..], &["check", &r, "--json"]] {
+            assert_eq!(suya(a), de_rust(a), "{a:?}");
+        }
+    }
+    // Lo compilado, y lo que no se puede compilar. Los que usan bibliotecas de C, todavía no.
+    let tmp = Path::new(env!("CARGO_TARGET_TMPDIR")).join("orden");
+    std::fs::create_dir_all(&tmp).unwrap();
+    let todos: Vec<String> = [en("ejemplos"), en("compilador/oro/modulos"), en("compilador/oro/salida"), en("compilador/oro/salida-mal"), en("compilador/oro/textos")].concat()
+        .into_iter().filter(|r| !r.contains("sqlite")).collect();
+    let hechos = std::sync::atomic::AtomicUsize::new(0);
+    std::thread::scope(|s| {
+        for trozo in todos.chunks(todos.len().div_ceil(8)) {
+            let (suya, de_rust, sale, tmp, hechos) = (&suya, &de_rust, &sale, &tmp, &hechos);
+            s.spawn(move || {
+                for r in trozo {
+                    let nombre = tmp.join(r.replace('/', "_"));
+                    let (uno, otro) = (nombre.with_extension("suyo"), nombre.with_extension("rust"));
+                    let x = suya(&["build", r, "-o", uno.to_str().unwrap()]);
+                    assert_eq!(x, de_rust(&["build", r, "-o", otro.to_str().unwrap()]), "{r}");
+                    if x.0 != Some(0) { continue; }
+                    let corre = |b: &Path| sale(Command::new(b).stdin(std::process::Stdio::null()));
+                    assert_eq!(corre(&uno), corre(&otro), "{r}");
+                    hechos.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+                }
+            });
+        }
+    });
+    assert!(hechos.into_inner() > 10);
+    // El LLVM de los otros destinos.
+    for destino in ["x86_64", "aarch64", "wasm32-wasip1"] {
+        let hace = |f: &dyn Fn(&[&str]) -> (Option<i32>, String, String), n: &str| {
+            let ruta = format!("compilador/target/tmp/orden/{destino}-{n}.ll");
+            assert_eq!(f(&["build", "ejemplos/gastos.pacto", "--target", destino, "--emit-llvm", "-o", &ruta]).0, Some(0), "{destino}");
+            std::fs::read_to_string(repo().join(ruta)).unwrap()
+        };
+        assert!(hace(&suya, "suyo") == hace(&de_rust, "rust"), "{destino}: distinto LLVM");
+    }
 }
 
 /// Lo que dice la biblioteca de Rust de un TOML, un valor por línea y por orden; o "mal".

@@ -1,7 +1,8 @@
 //! Lanzar otro programa, para la llave `Key[Run]`: lo mismo interpretado (`ejecutar`) que compilado (`rt`).
 
+use std::io::Write;
 use std::path::Path;
-use std::process::{Command, Stdio};
+use std::process::{Child, Command, Output, Stdio};
 
 /// Cómo acabó un programa lanzado.
 pub enum Fin {
@@ -15,10 +16,12 @@ pub enum Fin {
 }
 
 /// Lanza `programa` en `carpeta` y espera a que acabe. Sin `/` en el nombre se busca en `PATH`; con ella, es una ruta desde
-/// `carpeta`. No lee nada del teclado.
-pub fn lanza(programa: &str, args: &[String], carpeta: &Path) -> Fin {
+/// `carpeta`. Por su entrada le llega `entrada`, o nada: no lee del teclado.
+pub fn lanza(programa: &str, args: &[String], entrada: Option<&str>, carpeta: &Path) -> Fin {
     let cual = if programa.contains('/') { carpeta.join(programa) } else { programa.into() };
-    let r = Command::new(cual).args(args).current_dir(carpeta).stdin(Stdio::null()).output();
+    let mut c = Command::new(cual);
+    c.args(args).current_dir(carpeta).stdin(if entrada.is_some() { Stdio::piped() } else { Stdio::null() });
+    let r = c.stdout(Stdio::piped()).stderr(Stdio::piped()).spawn().and_then(|h| espera(h, entrada));
     let o = match r {
         Ok(o) => o,
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Fin::NoEsta,
@@ -33,6 +36,35 @@ pub fn lanza(programa: &str, args: &[String], carpeta: &Path) -> Fin {
     let texto = |b: &[u8]| String::from_utf8_lossy(b).into_owned();
     Fin::Mal(codigo(&o.status), texto(&o.stdout), texto(&o.stderr))
 }
+
+/// Le da lo suyo por la entrada mientras se lee lo que escribe: si no, los dos podrían quedarse esperando.
+fn espera(mut h: Child, entrada: Option<&str>) -> std::io::Result<Output> {
+    let suya = h.stdin.take();
+    std::thread::scope(|s| {
+        if let (Some(mut e), Some(t)) = (suya, entrada) {
+            s.spawn(move || {
+                calla_sigpipe();
+                // Si acaba sin leerlo todo, no pasa nada: lo que cuenta es cómo acaba.
+                let _ = e.write_all(t.as_bytes());
+            });
+        }
+        h.wait_with_output()
+    })
+}
+
+/// En lo compilado, escribir a un programa que ya no lee mataría a quien escribe. Solo en este hilo, que acaba enseguida.
+#[cfg(unix)]
+fn calla_sigpipe() {
+    unsafe {
+        let mut s: libc::sigset_t = std::mem::zeroed();
+        libc::sigemptyset(&mut s);
+        libc::sigaddset(&mut s, libc::SIGPIPE);
+        libc::pthread_sigmask(libc::SIG_BLOCK, &s, std::ptr::null_mut());
+    }
+}
+
+#[cfg(not(unix))]
+fn calla_sigpipe() {}
 
 #[cfg(unix)]
 fn codigo(s: &std::process::ExitStatus) -> u8 {

@@ -45,6 +45,15 @@ fn rango_contiene(a: IntT, b: IntT) -> bool {
     alo <= blo && bhi <= ahi
 }
 
+/// Si dos expresiones son la misma variable, o el mismo campo de la misma.
+fn mismo_sitio(a: &TExpr, b: &TExpr) -> bool {
+    match (&a.k, &b.k) {
+        (TK::Local(x, _), TK::Local(y, _)) => x == y,
+        (TK::Campo(x, i), TK::Campo(y, j)) => i == j && mismo_sitio(x, y),
+        _ => false,
+    }
+}
+
 impl<'p> B<'p> {
     fn libera(&self, t: &TN) -> bool {
         necesita_liberar(self.prog, t)
@@ -979,6 +988,13 @@ impl<'p> B<'p> {
                         self.ambitos.last_mut().unwrap().push(*id);
                     }
                 }
+            }
+            // `s = s + x`, que es también `s += x`: se añade al final del mismo texto, sin rehacerlo.
+            TStmt::Asigna(d, TExpr { k: TK::Concat(a, x), .. }, pos) if d.ty == TN::Text && mismo_sitio(d, a) => {
+                let l = self.lugar(d);
+                let x = self.op(x);
+                let t = self.temp(TN::Unit);
+                self.emit(Instr::Asigna(Lugar::de(t), Valor::Intr("m.empuja".into(), vec![Op::Lugar(l), x], *pos)));
             }
             TStmt::Asigna(d, v, _) => {
                 let o = self.tomar(v);

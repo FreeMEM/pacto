@@ -175,6 +175,7 @@ Todo contacto con el exterior necesita dos cosas: una llave que el programa reci
 | `Key[FsWrite]` | `write_bytes(ruta, bytes)` | `fs.write` | `Result[(), IoError]` |
 | `Key[Clock]` | `now_ms()` | `clock.read` | `U64` |
 | `Key[Run]` | `run(programa, opciones)` | `process.run` | `Result[Text, RunError]` |
+| `Key[Run]` | `run_with(programa, opciones, entrada)` | `process.run` | `Result[Text, RunError]` |
 | `Key[FsRead]`, `Key[FsWrite]` | `restrict(subcarpeta)` | ninguno | Una llave más limitada |
 | `Key[Run]` | `restrict(programa)` | ninguno | Una llave que solo lanza ese programa |
 
@@ -203,7 +204,7 @@ En PactoOS cada `Key` será una llave del kernel, comprobada otra vez en ejecuci
 
 ### Lanzar programas: `Key[Run]`
 
-`run("clang", ["-O2", "a.c"])` lanza un programa, espera a que acabe y da lo que ha escrito en su salida. Las opciones le llegan tal cual: no hay ninguna shell por medio. Un nombre sin `/` se busca en `PATH`; con ella, es una ruta desde la carpeta de `--root`, que es también donde trabaja el programa. No lee del teclado.
+`run("clang", ["-O2", "a.c"])` lanza un programa, espera a que acabe y da lo que ha escrito en su salida. Las opciones le llegan tal cual: no hay ninguna shell por medio. Un nombre sin `/` se busca en `PATH`; con ella, es una ruta desde la carpeta de `--root`, que es también donde trabaja el programa. No lee del teclado: con `run_with` lee por su entrada el texto que se le da, y con `run`, nada.
 
 - **Acabar mal es un error.** Con un código distinto de 0 da `Err(RunError.Failed(code, out, err))`, con lo que escribió en la salida y en la de errores; si lo mató una señal, `code` es 128 más la señal. Los demás casos son `NotFound`, `Denied` (la llave es de otro programa) e `Invalid(reason)` (no se pudo lanzar, o lo que escribió no es UTF-8).
 - **Se limita a un programa.** `programas.restrict("clang")` da una llave que solo lanza `clang`. Pedirle otro a esa llave con `restrict` detiene el programa (R0007).
@@ -227,6 +228,7 @@ fn etiqueta(n: U64) -> Text effects { alloc } {
 }
 ```
 
+- **`s += x` no rehace el texto:** añade `x` al final del mismo, y solo reserva cuando no cabe, el doble cada vez. Vale también para `s = s + x`, con `s` una variable o un campo. Escribir un texto a trozos en un bucle cuesta lo que ocupa.
 - **Reservan:** una lista con elementos (`[1, 2]`), `push`, `+` entre textos, `to_text`, `to_upper`, `bytes`, `utf8`, `.copy()` de algo que lleva dentro un texto, una lista o una variante con datos (copiar un `Array` o un registro de números no reserva), `lines` y `split` (la lista de trozos), los métodos de llave que dan un texto o una lista nuevos (`read_text`, `read_bytes`, `list`, `read_line`), y convertir en texto, para una llave, lo que no es un número, un `Bool` ni un texto.
 - **No reservan:** `[]`, mover, prestar, leer, construir registros y variantes, `pop`, `len`, `contains`, `trim`, `Array` y escribir con `print` un número, un `Bool` o un texto.
 - Un contrato no puede reservar (E0202), como no puede tener ningún otro efecto. Eso incluye `old(x)` de algo que no se copia solo, que lo copiaría entero al entrar: se escribe `old(l.len())` o el campo que haga falta.

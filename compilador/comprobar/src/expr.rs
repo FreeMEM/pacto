@@ -863,7 +863,7 @@ impl<'a> Comprobador<'a> {
                 if nombre == "ruta_c" {
                     self.pide_unsafe("sacar una ruta de su llave", pos);
                 }
-                if matches!(nombre, "read_text" | "read_bytes" | "list" | "read_line" | "ruta_c" | "run") {
+                if matches!(nombre, "read_text" | "read_bytes" | "list" | "read_line" | "ruta_c" | "run" | "run_with") {
                     self.need_effect("alloc", pos, &format!("'{nombre}' (da un texto o una lista nuevos)"));
                 }
                 if args.len() != arity {
@@ -883,10 +883,10 @@ impl<'a> Comprobador<'a> {
                         }
                         continue;
                     }
-                    if nombre == "run" && i == 1 {
+                    if matches!(nombre, "run" | "run_with") && i == 1 {
                         let textos = Some(ty_args("List", vec![Some(ty("Text"))]));
                         if t.is_some() && !self.compatible(&textos, &t) {
-                            self.err("E0707", "tipos_incompatibles", format!("'run' recibe las opciones en una List[Text] y llega {}", rep(&t)), a.pos);
+                            self.err("E0707", "tipos_incompatibles", format!("'{nombre}' recibe las opciones en una List[Text] y llega {}", rep(&t)), a.pos);
                         }
                         continue;
                     }
