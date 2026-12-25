@@ -1,13 +1,14 @@
 module propio.expresiones level 1
 
 // Lo de dentro de una función: el tipo de cada expresión, los nombres, los efectos y las llaves. Es
-// compilador/comprobar/src/expr.rs, patrones.rs y lo que hay de sentencias en lib.rs. Aún no mira los
-// casos que faltan en un `match` ni qué toca cada vuelta de un `par for`.
+// compilador/comprobar/src/expr.rs, patrones.rs y lo que hay de sentencias en lib.rs.
 //
 // En todas, `consume` dice si el valor se lo queda alguien, y `vuelve`, si es lo que devuelve la función.
 
 use propio.analizador
 use propio.analizador.{Forma}
+use propio.casos
+use propio.en_paralelo
 use propio.escrito
 use propio.llano
 use propio.nombres
@@ -1036,6 +1037,7 @@ fn segun(c: mut Comprobador, n: U32, consume: Bool, vuelve: Bool) -> U32 effects
         if tipos.abierto(ref c.t, da) { da = tipos.funde(mut c.t, da, t); }
     }
     c.d.idas = if sigue { despues } else { antes };
+    casos.mira_casos(mut c, n);
     da
 }
 
@@ -1070,17 +1072,7 @@ fn para(c: mut Comprobador, n: U32) -> U32 effects { alloc } {
                 },
             }
         }
-        for k in 0..cuantos(ref c, con) {
-            let x = hijo(ref c, con, k);
-            let nombre = nombre_de(mut c, x);
-            for j in 0..k {
-                let otro = hijo(ref c, con, j);
-                if nombre_de(mut c, otro) != nombre { continue; }
-                let donde = ficha(ref c, x);
-                mal(mut c, "E0102", f"'{texto(ref c, nombre)}' está dos veces en with mut", donde);
-                break;
-            }
-        }
+        en_paralelo.mira_reglas(mut c, n);
     }
     let st = mira(mut c, inicio);
     let st = tipos.fija_dentro(mut c.t, st);

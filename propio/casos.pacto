@@ -1,0 +1,150 @@
+module propio.casos level 1
+
+// E0601: los casos que le faltan a un `match`. Es la segunda mitad de compilador/comprobar/src/patrones.rs.
+
+use propio.analizador.{Forma}
+use propio.base.{Comprobador, con_puntos, cuantos, enumerado, ficha, forma, hijo, mal_con, texto}
+use propio.nombres
+
+/// Una variante y cuántas cosas lleva.
+type Caso {
+    nombre: Text,
+    lleva: U64,
+}
+
+/// Si un patrón vale para todo.
+fn para_todo(c: ref Comprobador, p: U32) -> Bool {
+    forma(ref c, p) == Forma.PatronComodin or forma(ref c, p) == Forma.PatronNombre
+}
+
+/// El nombre de la variante de un patrón.
+fn variante(c: ref Comprobador, p: U32) -> Text effects { alloc } {
+    let partes: U64 = c.l.arbol.nodos[p].dato;
+    c.l.fichas[ficha(ref c, p) + (partes - 1) * 2].texto.copy()
+}
+
+/// Un caso escrito, con los paréntesis que haya que cerrar.
+fn escribe(delante: ref Text, caso: Text, abiertos: U64) -> Text effects { alloc } {
+    let mut da = delante + caso;
+    for _k in 0..abiertos { da = da + ")"; }
+    da
+}
+
+/// Las variantes entre las que eligen unos patrones: las de su enumeración, `Some` y `None` u `Ok` y `Err`. Nada, si no
+/// se sabe. `como`: lo que se escribe delante de cada una.
+fn entre_cuales(c: mut Comprobador, pats: ref List[U32], como: mut Text) -> Option[List[Caso]] effects { alloc } {
+    let mut da: List[Caso] = [];
+    for p in pats {
+        let partes: U64 = c.l.arbol.nodos[p].dato;
+        if partes == 1 { continue; }
+        let en = con_puntos(ref c, ficha(ref c, p), partes - 1);
+        let x = nombres.numero(mut c.t.nombres, ref en);
+        let Some(e) = enumerado(ref c, x) else { break; };
+        como = en + ".";
+        for v in c.enumerados[e].variantes { da.push(Caso { nombre: texto(ref c, v.nombre), lleva: v.tipos.len() }); }
+        return Some(da);
+    }
+    let mut opcion = false;
+    let mut resultado = false;
+    for p in pats {
+        let v = variante(ref c, p);
+        if v == "Some" or v == "None" { opcion = true; }
+        if v == "Ok" or v == "Err" { resultado = true; }
+    }
+    if opcion {
+        da.push(Caso { nombre: "Some", lleva: 1 });
+        da.push(Caso { nombre: "None", lleva: 0 });
+    } else if resultado {
+        da.push(Caso { nombre: "Ok", lleva: 1 });
+        da.push(Caso { nombre: "Err", lleva: 1 });
+    } else {
+        return None;
+    }
+    Some(da)
+}
+
+/// Apunta los casos que no cubren unos patrones. Se escriben detrás de `delante`, que deja sin cerrar `abiertos` paréntesis.
+fn faltan(
+    c: mut Comprobador,
+    pats: ref List[U32],
+    delante: ref Text,
+    abiertos: U64,
+    da: mut List[Text],
+) effects { alloc } {
+    let mut con_variante: List[U32] = [];
+    let mut literales: U64 = 0;
+    let mut logicos: List[Text] = [];
+    for p in pats {
+        if para_todo(ref c, p) { return; }
+        match forma(ref c, p) {
+            Forma.PatronVariante => con_variante.push(p),
+            Forma.PatronLogico => {
+                literales += 1;
+                logicos.push(c.l.fichas[ficha(ref c, p)].texto.copy());
+            },
+            _ => { literales += 1; },
+        }
+    }
+    if con_variante.is_empty() {
+        if literales > 0 and logicos.len() == literales {
+            for v in ["true", "false"] {
+                if not logicos.contains(v) { da.push(escribe(ref delante, v.copy(), abiertos)); }
+            }
+        } else {
+            da.push(escribe(ref delante, "_", abiertos));
+        }
+        return;
+    }
+    let mut como = "";
+    let Some(todos) = entre_cuales(mut c, ref con_variante, mut como) else {
+        da.push(escribe(ref delante, "_", abiertos));
+        return;
+    };
+    for caso in todos {
+        let mut hay = false;
+        let mut cubierto = caso.lleva == 0;
+        let mut primeros: List[U32] = [];
+        for p in con_variante {
+            if variante(ref c, p) != caso.nombre { continue; }
+            hay = true;
+            let mut todo = true;
+            for k in 0..cuantos(ref c, p) { if not para_todo(ref c, hijo(ref c, p, k)) { todo = false; } }
+            if todo { cubierto = true; } else { primeros.push(hijo(ref c, p, 0)); }
+        }
+        let suyo = como + caso.nombre;
+        if not hay {
+            da.push(escribe(ref delante, suyo, abiertos));
+            continue;
+        }
+        if cubierto { continue; }
+        if caso.lleva == 1 {
+            let dentro = delante + suyo + "(";
+            faltan(mut c, ref primeros, ref dentro, abiertos + 1, mut da);
+        } else {
+            da.push(escribe(ref delante, suyo + "(...)", abiertos));
+        }
+    }
+}
+
+/// E0601: un `match` cubre todos los valores.
+pub fn mira_casos(c: mut Comprobador, n: U32) effects { alloc } {
+    let mut pats: List[U32] = [];
+    for k in 1..cuantos(ref c, n) { pats.push(hijo(ref c, hijo(ref c, n, k), 0)); }
+    let mut que_faltan: List[Text] = [];
+    faltan(mut c, ref pats, ref "", 0, mut que_faltan);
+    if que_faltan.is_empty() { return; }
+    let f = ficha(ref c, n);
+    if que_faltan[0] == "_" {
+        mal_con(
+            mut c,
+            "E0601",
+            "este match no cubre todos los valores: añade un caso '_ =>'",
+            f,
+            "añade '_ => ...' al final",
+        );
+        return;
+    }
+    let mut lista = "";
+    for x in que_faltan { lista = if lista == "" { x.copy() } else { lista + ", " + x }; }
+    mal_con(mut c, "E0601", f"faltan casos en el match: {lista}", f, f"añade un caso para {que_faltan[0]}");
+}

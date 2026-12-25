@@ -1,0 +1,337 @@
+module propio.en_paralelo level 1
+
+// Las reglas de `par for`, que hacen que repartir las vueltas entre hilos dé lo mismo que un `for`. Es
+// compilador/comprobar/src/par.rs:
+//
+// - E1201: lo de fuera solo se lee.
+// - E1202: una lista de `with mut` solo se usa como `lista[i]`, con la `i` del bucle, o `lista.len()`; y el bucle recorre
+//   un rango `a..b`.
+// - E1204: sin salir del bucle (`return`, `break` ni `?`); `continue` pasa a la vuelta siguiente, y vale.
+//
+// La E1203, sin efectos de fuera, la mira `base.pide_efecto`. Es una pasada sobre el árbol, antes de mirar el cuerpo: sabe
+// qué nombres son de dentro de él y cuáles de fuera.
+
+use propio.analizador
+use propio.analizador.{Forma}
+use propio.base.{Comprobador, Dicho, cuantos, ficha, forma, hijo, mal, mal_con, nombre_de, nombre_del_dato, texto}
+use propio.propiedad
+
+type Reglas {
+    /// La variable del bucle y las listas de `with mut`.
+    var: U32,
+    con: List[U32],
+    /// Los nombres de dentro que se ven.
+    locales: List[U32],
+    /// Cuántos bucles hay abiertos dentro del cuerpo: de esos sí se sale con `break`.
+    bucles: U64,
+    /// Los nombres de fuera que se leen, y la ficha del primero de cada uno.
+    fuera: List[U32],
+    fichas: List[U32],
+    errores: List[Dicho],
+}
+
+fn apunta(c: ref Comprobador, r: mut Reglas, codigo: Text, mensaje: Text, f: U32, arreglo: Text) effects { alloc } {
+    r.errores.push(Dicho { codigo: codigo, mensaje: mensaje, arreglo: arreglo, funcion: c.d.funcion, ficha: f });
+}
+
+fn no_se_sale(c: ref Comprobador, r: mut Reglas, que: Text, f: U32) effects { alloc } {
+    apunta(
+        ref c,
+        mut r,
+        "E1204",
+        f"dentro de par for no se puede salir del bucle con {que}",
+        f,
+        "guarda lo que pase en la lista de esa vuelta y míralo tras el bucle",
+    );
+}
+
+fn otra_posicion(c: ref Comprobador, r: mut Reglas, x: U32, f: U32) effects { alloc } {
+    let como = texto(ref c, x);
+    let v = texto(ref c, r.var);
+    apunta(
+        ref c,
+        mut r,
+        "E1202",
+        f"dentro de par for, '{como}' solo se usa como {como}[{v}] o {como}.len(): otra posición puede ser de otra vuelta",
+        f,
+        f"usa {como}[{v}]",
+    );
+}
+
+/// Si un nombre no es del cuerpo ni la variable del bucle.
+fn de_fuera(r: ref Reglas, x: U32) -> Bool { x != r.var and not r.locales.contains(x) }
+
+/// Si el nodo es una lista de `with mut`.
+fn es_con(c: mut Comprobador, r: ref Reglas, n: U32) -> Bool effects { alloc } {
+    if forma(ref c, n) != Forma.Variable { return false; }
+    let x = nombre_de(mut c, n);
+    r.con.contains(x) and de_fuera(ref r, x)
+}
+
+/// `lista[i]` con la `i` del bucle.
+fn es_su_elemento(c: mut Comprobador, r: ref Reglas, n: U32) -> Bool effects { alloc } {
+    if forma(ref c, n) != Forma.Indice { return false; }
+    let i = hijo(ref c, n, 1);
+    if forma(ref c, i) != Forma.Variable or nombre_de(mut c, i) != r.var or r.locales.contains(r.var) { return false; }
+    let de = hijo(ref c, n, 0);
+    es_con(mut c, ref r, de)
+}
+
+/// Lo que cambia un lugar: asignar, `push`, `pop`, `take` o prestar con `mut`.
+fn cambia(c: mut Comprobador, r: mut Reglas, n: U32, f: U32) effects { alloc } {
+    // También una parte de su elemento: `lista[i].campo`, `lista[i][k]`.
+    let mut parte = n;
+    while forma(ref c, parte) == Forma.Miembro or forma(ref c, parte) == Forma.Indice {
+        if es_su_elemento(mut c, ref r, parte) { return; }
+        parte = hijo(ref c, parte, 0);
+    }
+    if forma(ref c, parte) != Forma.Variable { return; }
+    let x = nombre_de(mut c, parte);
+    if not de_fuera(ref r, x) { return; }
+    if r.con.contains(x) {
+        otra_posicion(ref c, mut r, x, f);
+        return;
+    }
+    apunta(
+        ref c,
+        mut r,
+        "E1201",
+        f"dentro de par for, '{texto(ref c, x)}' es de fuera y solo se puede leer: las vueltas van a la vez",
+        f,
+        f"escribe el resultado de cada vuelta en una lista de 'with mut', en su posición [{texto(ref c, r.var)}]",
+    );
+}
+
+/// Los nombres que se han declarado desde que había `hasta` dejan de verse.
+fn olvida(r: mut Reglas, hasta: U64) { while r.locales.len() > hasta { let _fuera = r.locales.pop(); } }
+
+fn bloque(c: mut Comprobador, r: mut Reglas, n: U32) effects { alloc } {
+    let antes = r.locales.len();
+    for k in 0..cuantos(ref c, n) {
+        let s = hijo(ref c, n, k);
+        let f = ficha(ref c, s);
+        match forma(ref c, s) {
+            Forma.Let => {
+                let valor = hijo(ref c, s, 2);
+                mira(mut c, mut r, valor);
+                let x = hijo(ref c, s, 0);
+                r.locales.push(nombre_de(mut c, x));
+            },
+            Forma.Abre => {
+                let valor = hijo(ref c, s, 2);
+                mira(mut c, mut r, valor);
+                let campos = hijo(ref c, s, 1);
+                for j in 0..cuantos(ref c, campos) {
+                    let campo = hijo(ref c, campos, j);
+                    let otro = hijo(ref c, campo, 0);
+                    let suya = if otro == 0 { campo } else { otro };
+                    r.locales.push(nombre_de(mut c, suya));
+                }
+            },
+            Forma.Asigna => {
+                let destino = hijo(ref c, s, 0);
+                cambia(mut c, mut r, destino, f);
+                lugar(mut c, mut r, destino);
+                let valor = hijo(ref c, s, 1);
+                mira(mut c, mut r, valor);
+            },
+            Forma.Retorna => {
+                no_se_sale(ref c, mut r, "return", f);
+                let valor = hijo(ref c, s, 0);
+                mira(mut c, mut r, valor);
+            },
+            Forma.Rompe => { if r.bucles == 0 { no_se_sale(ref c, mut r, "break", f); } },
+            Forma.Continua => {},
+            Forma.Suelta => {
+                let x = hijo(ref c, s, 0);
+                mira(mut c, mut r, x);
+            },
+            _ => mira(mut c, mut r, s),
+        }
+    }
+    olvida(mut r, antes);
+}
+
+/// El destino de un cambio: lo que se lee dentro (los índices) y, si es de una lista de `with mut`, que sea su elemento.
+fn lugar(c: mut Comprobador, r: mut Reglas, n: U32) effects { alloc } {
+    let de = if cuantos(ref c, n) == 0 { 0 } else { hijo(ref c, n, 0) };
+    match forma(ref c, n) {
+        Forma.Variable => {},
+        Forma.Miembro => lugar(mut c, mut r, de),
+        Forma.Indice => {
+            if not es_su_elemento(mut c, ref r, n) { lugar(mut c, mut r, de); }
+            let i = hijo(ref c, n, 1);
+            mira(mut c, mut r, i);
+        },
+        _ => mira(mut c, mut r, n),
+    }
+}
+
+/// Las variables que declara un patrón.
+fn patron(c: mut Comprobador, r: mut Reglas, p: U32) effects { alloc } {
+    if forma(ref c, p) == Forma.PatronNombre { r.locales.push(nombre_de(mut c, p)); }
+    if forma(ref c, p) != Forma.PatronVariante { return; }
+    for k in 0..cuantos(ref c, p) {
+        let x = hijo(ref c, p, k);
+        patron(mut c, mut r, x);
+    }
+}
+
+/// Los argumentos de una llamada o de un método.
+fn argumentos(c: mut Comprobador, r: mut Reglas, n: U32) effects { alloc } {
+    for k in 1..cuantos(ref c, n) {
+        let arg = hijo(ref c, n, k);
+        let x = hijo(ref c, arg, 0);
+        if c.l.arbol.nodos[arg].dato == analizador.modo_mut() {
+            let f = ficha(ref c, arg);
+            cambia(mut c, mut r, x, f);
+            lugar(mut c, mut r, x);
+        } else {
+            mira(mut c, mut r, x);
+        }
+    }
+}
+
+/// Una expresión. El nodo 0 es que no hay.
+fn mira(c: mut Comprobador, r: mut Reglas, n: U32) effects { alloc } {
+    let f = ficha(ref c, n);
+    match forma(ref c, n) {
+        Forma.Variable => {
+            let x = nombre_de(mut c, n);
+            if es_con(mut c, ref r, n) {
+                otra_posicion(ref c, mut r, x, f);
+            } else if de_fuera(ref r, x) and not r.fuera.contains(x) {
+                r.fuera.push(x);
+                r.fichas.push(f);
+            }
+        },
+        Forma.Indice => {
+            let de = hijo(ref c, n, 0);
+            let i = hijo(ref c, n, 1);
+            if not es_su_elemento(mut c, ref r, n) { mira(mut c, mut r, de); }
+            mira(mut c, mut r, i);
+        },
+        Forma.Metodo => {
+            let de = hijo(ref c, n, 0);
+            let m = c.l.fichas[c.l.arbol.nodos[n].dato].texto.copy();
+            if m == "push" or m == "pop" or m == "take" {
+                cambia(mut c, mut r, de, f);
+                lugar(mut c, mut r, de);
+            } else if m != "len" or cuantos(ref c, n) > 1 or not es_con(mut c, ref r, de) {
+                mira(mut c, mut r, de);
+            }
+            argumentos(mut c, mut r, n);
+        },
+        Forma.Llamada => {
+            let quien = hijo(ref c, n, 0);
+            mira(mut c, mut r, quien);
+            argumentos(mut c, mut r, n);
+        },
+        Forma.Intenta => {
+            no_se_sale(ref c, mut r, "?", f);
+            let x = hijo(ref c, n, 0);
+            mira(mut c, mut r, x);
+        },
+        Forma.Bloque => bloque(mut c, mut r, n),
+        Forma.Inseguro => {
+            let dentro = hijo(ref c, n, 1);
+            bloque(mut c, mut r, dentro);
+        },
+        Forma.RegistroDado => {
+            for k in 1..cuantos(ref c, n) {
+                let x = hijo(ref c, hijo(ref c, n, k), 0);
+                mira(mut c, mut r, x);
+            }
+        },
+        Forma.Segun => {
+            let quien = hijo(ref c, n, 0);
+            mira(mut c, mut r, quien);
+            for k in 1..cuantos(ref c, n) {
+                let brazo = hijo(ref c, n, k);
+                let antes = r.locales.len();
+                let p = hijo(ref c, brazo, 0);
+                patron(mut c, mut r, p);
+                let x = hijo(ref c, brazo, 1);
+                mira(mut c, mut r, x);
+                olvida(mut r, antes);
+            }
+        },
+        Forma.Mientras => {
+            let x = hijo(ref c, n, 0);
+            mira(mut c, mut r, x);
+            let dentro = hijo(ref c, n, 1);
+            r.bucles += 1;
+            bloque(mut c, mut r, dentro);
+            r.bucles -= 1;
+        },
+        Forma.Para => {
+            let inicio = hijo(ref c, n, 0);
+            mira(mut c, mut r, inicio);
+            let fin = hijo(ref c, n, 1);
+            mira(mut c, mut r, fin);
+            let antes = r.locales.len();
+            r.locales.push(nombre_del_dato(mut c, n));
+            let dentro = hijo(ref c, n, 2);
+            r.bucles += 1;
+            bloque(mut c, mut r, dentro);
+            r.bucles -= 1;
+            olvida(mut r, antes);
+        },
+        // Las demás solo llevan otras: `a + b`, `a.b`, `[a, b]`, `if`…
+        _ => {
+            for k in 0..cuantos(ref c, n) {
+                let x = hijo(ref c, n, k);
+                mira(mut c, mut r, x);
+            }
+        },
+    }
+}
+
+/// Las reglas sobre un `par for`. Sus listas ya se sabe que existen o se ha dicho que no.
+pub fn mira_reglas(c: mut Comprobador, n: U32) effects { alloc } {
+    let f = ficha(ref c, n);
+    if hijo(ref c, n, 1) == 0 {
+        mal_con(
+            mut c,
+            "E1202",
+            "par for recorre un rango a..b, para saber qué posición es de cada vuelta",
+            f,
+            "recorre 0..lista.len() y lee lista[i]",
+        );
+    }
+    let lista = hijo(ref c, n, 3);
+    let mut con: List[U32] = [];
+    for k in 0..cuantos(ref c, lista) {
+        let x = hijo(ref c, lista, k);
+        con.push(nombre_de(mut c, x));
+    }
+    let var = nombre_del_dato(mut c, n);
+    let mut r = Reglas { var: var, con: con, locales: [], bucles: 0, fuera: [], fichas: [], errores: [] };
+    let dentro = hijo(ref c, n, 2);
+    bloque(mut c, mut r, dentro);
+    for k in 0..r.con.len() {
+        let como = texto(ref c, r.con[k]);
+        let donde = ficha(ref c, hijo(ref c, lista, k));
+        for j in 0..k {
+            if r.con[j] != r.con[k] { continue; }
+            mal(mut c, "E0102", f"'{como}' está dos veces en with mut", donde);
+            break;
+        }
+        // Una vista de la lista leería, por otro nombre, lo que escribe otra vuelta.
+        let Some(v) = propiedad.busca(ref c, r.con[k]) else { continue; };
+        for j in 0..r.fuera.len() {
+            let Some(w) = propiedad.busca(ref c, r.fuera[j]) else { continue; };
+            if not c.d.vars[w].origenes.contains(v) { continue; }
+            let suya = texto(ref c, r.fuera[j]);
+            mal_con(
+                mut c,
+                "E1202",
+                f"dentro de par for, '{suya}' mira dentro de '{como}', que cambian las otras vueltas",
+                r.fichas[j],
+                f"guarda una copia de '{suya}' antes del bucle, con .copy()",
+            );
+        }
+    }
+    let Reglas { var: _, con: _, locales: _, bucles: _, fuera: _, fichas: _, errores } = r;
+    for e in errores { c.errores.push(e.copy()); }
+}

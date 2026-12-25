@@ -421,10 +421,6 @@ fn pacto_fmt() {
     assert_eq!(fmt(&["target"]).0, "target/d.pacto\n");
 }
 
-/// Las reglas que el comprobador de Pacto aún no mira: los casos que faltan en un `match` y qué
-/// toca cada vuelta de un `par for`.
-const FALTAN: &[&str] = &["E0601", "E1201", "E1202", "E1204"];
-
 /// Los errores y los avisos de un programa, como los escribe `propio/errores.pacto`.
 fn errores(fuente: &str) -> String {
     let p = match pacto_sintaxis::analizar(fuente) {
@@ -442,15 +438,10 @@ fn trae_modulos(fuente: &str) -> bool {
     fuente.lines().any(|l| l.trim_start().starts_with("use "))
 }
 
-/// Sin los errores de las reglas que faltan.
-fn sin_lo_que_falta(s: &str) -> Vec<String> {
-    s.lines().filter(|l| !l.split(' ').nth(1).is_some_and(|c| FALTAN.contains(&c))).map(String::from).collect()
-}
-
 #[test]
 fn el_comprobador_ve_los_mismos_errores() {
     let mut sueltos: Vec<String> = include_str!("arbol/declaraciones.txt").lines().chain(include_str!("arbol/firmas.txt").lines())
-        .chain(include_str!("arbol/expresiones.txt").lines()).chain(include_str!("arbol/propiedad.txt").lines()).map(|l| format!("module m\n{}\n", l.replace('⏎', "\n"))).collect();
+        .chain(include_str!("arbol/expresiones.txt").lines()).chain(include_str!("arbol/propiedad.txt").lines()).chain(include_str!("arbol/casos.txt").lines()).map(|l| format!("module m\n{}\n", l.replace('⏎', "\n"))).collect();
     let hechos = sueltos.len();
     sueltos.extend(estropeados(&sueltos, cuantos_estropeados()));
     let enteros: Vec<String> = cortos().into_iter().filter(|t| !trae_modulos(t)).collect();
@@ -460,7 +451,7 @@ fn el_comprobador_ve_los_mismos_errores() {
     let todos = salen.len() - sueltos.len();
     // Los módulos de un programa aún no se juntan.
     let mal: Vec<String> = salen.iter().filter(|(_, fuente, _)| !trae_modulos(fuente)).filter_map(|(ruta, fuente, suya)| {
-        distinta(ruta, fuente, &sin_lo_que_falta(suya), &sin_lo_que_falta(&errores(fuente)).join("\n"))
+        distinta(ruta, fuente, &suya.lines().map(String::from).collect::<Vec<_>>(), &errores(fuente))
     }).collect();
     assert!(mal.is_empty(), "{} distintos:\n{}", mal.len(), mal.iter().take(30).cloned().collect::<Vec<_>>().join("\n"));
     // Que cada programa hecho a mano diga algo, menos los que están bien a propósito.
