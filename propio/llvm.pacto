@@ -1,0 +1,37 @@
+module propio.llvm level 1
+
+// Escribe los programas que se le digan como los recibe LLVM. Es lo que compara la prueba con el compilador de Rust
+// (compilador/pacto/tests/propio.rs).
+
+use propio.arranque.{Destino}
+use propio.baja
+use propio.comprobador
+use propio.demuestra
+use propio.genera
+use propio.modulos
+use propio.tipador
+
+fn main(
+    args: List[Text],
+    out: Key[Console],
+    disco: Key[FsRead],
+) -> Result[(), IoError] effects { alloc, console.print, fs.read } {
+    for ruta in args {
+        out.print(f"= {ruta}");
+        let fuente = disco.read_text(ruta)?;
+        let p = modulos.carga(ref ruta, ref fuente, ref disco);
+        if not p.errores.is_empty() { continue; }
+        let rutas = p.rutas.copy();
+        let mut fuentes = [fuente.copy()];
+        for k in 1..rutas.len() { fuentes.push(disco.read_text(rutas[k])?); }
+        let c = comprobador.comprueba(p);
+        if not c.errores.is_empty() { continue; }
+        let t = tipador.tipa(c);
+        if not t.c.errores.is_empty() { continue; }
+        let mut m = baja.baja(t);
+        let _quitadas = demuestra.demuestra(mut m);
+        let sale = genera.genera(m, ref rutas, ref fuentes, Destino.X86);
+        for l in sale { for t in l { out.print(t); } }
+    }
+    Ok(())
+}

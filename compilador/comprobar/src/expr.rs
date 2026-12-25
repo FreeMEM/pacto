@@ -429,6 +429,10 @@ impl<'a> Comprobador<'a> {
         if ["==", "!=", "<", "<=", ">", ">="].contains(&op) {
             if lt.is_some() && rt.is_some() && !(self.compatible(&lt, &rt) || self.compatible(&rt, &lt)) {
                 self.err("E0707", "tipos_incompatibles", format!("no se puede comparar {} con {}", rep(&lt), rep(&rt)), pos);
+            } else if op != "==" && op != "!=" {
+                if let Some(t) = [&lt, &rt].into_iter().find(|t| !self.tiene_orden(t)) {
+                    self.err("E0707", "tipos_incompatibles", format!("{} no se ordena: '{op}' compara números, Bool, textos y listas de ellos", rep(t)), pos);
+                }
             }
             return bool_t();
         }
@@ -937,13 +941,23 @@ impl<'a> Comprobador<'a> {
         if nombre == "push" && !ats.is_empty() && Self::has_key(&ats[0]) {
             self.key_hidden(args[0].pos);
         }
-        if nombre == "push" && !ats.is_empty()
-            && let Some(b) = &bt
-                && !b.args.is_empty() {
-                    let el = b.args[0].clone();
-                    self.expect_type(&el, &ats[0], args[0].pos, "el elemento");
-                    self.literales(&args[0].expr, &el, false);
-                }
+        if let (Some(at), Some(b)) = (ats.first(), &bt) {
+            let el = b.args.first().cloned();
+            let (espera, que) = match nombre {
+                "push" => (el, "el elemento"),
+                "contains" if b.name == "Text" => (Some(text_t()), "lo que se busca"),
+                "contains" => (el, "lo que se busca"),
+                "split" => (Some(text_t()), "lo que separa"),
+                "starts_with" => (Some(text_t()), "el principio"),
+                "get" => (Some(Some(ty("U64"))), "el índice"),
+                "unwrap_or" => (el, "lo que vale si no hay"),
+                _ => (None, ""),
+            };
+            if let Some(t) = espera {
+                self.expect_type(&t, at, args[0].pos, que);
+                self.literales(&args[0].expr, &t, false);
+            }
+        }
         ret_metodo(nombre, &bt, &ats)
     }
 }

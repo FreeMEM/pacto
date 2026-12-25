@@ -95,6 +95,16 @@ pub fn se_ordena(c: mut Comprobador, t: U32) -> Bool effects { alloc } {
     es_numero(ref c, n) or n == c.t.s.texto or (tipos.cuantos(ref c.t, b) == 0 and c.d.se_ordenan.contains(n))
 }
 
+/// Si se sabe cuál de dos valores de un tipo va antes: lo que se ordena, `Bool` y las listas y los `Array` de eso.
+pub fn tiene_orden(c: mut Comprobador, t: U32) -> Bool effects { alloc } {
+    if se_ordena(mut c, t) { return true; }
+    let b = base_de(mut c, t);
+    let n = tipos.nombre(ref c.t, b);
+    if n == c.t.s.logico { return true; }
+    if n != c.t.s.lista and n != c.t.s.array { return false; }
+    tiene_orden(mut c, tipos.arg(ref c.t, b, 0))
+}
+
 // --- qué vale por qué ---
 
 /// El mismo tipo: dentro de un genérico no se convierte nada. Un número sin tipo vale por cualquier entero, y uno con

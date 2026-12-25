@@ -1,0 +1,53 @@
+type P { a: U8, b: F32, c: Option[I16] }⏎fn f(a: Array[U8, 3], b: Array[U8, 3], p: ref P, q: ref P) -> Bool { p == q and a.len() == 3 }
+fn f(a: Array[U8, 3], b: Array[U8, 3]) -> Bool { a == b }
+fn f() -> F64 { 0.1 + 1.5e-9 + 1.0e308 + 5.0e-324 + 2.4e-324 + 2.5e-324 + 1.0e-400 }
+fn f() -> F64 { 9007199254740993.0 + 9007199254740992.99999999999999999999 + 9007199254740995.0 + 0.0 }
+fn f() -> F64 { 2.2250738585072011e-308 + 2.2250738585072014e-308 + 1.7976931348623157e308 + 1.7976931348623158e308 + 17976931348623157.9e292 }
+fn f() -> F64 { 1.7976931348623159e308 }
+fn f() -> F32 { 0.1 + 16777217.0 + 16777219.0 + 3.4028235e38 + 3.4028236e38 + 1.0e39 + 1.4e-45 + 0.7e-45 + 0.71e-45 + 1.1754943e-38 + 1.17549429e-38 }
+fn f() -> F32 { 1.00000017881393432617187499 + 1.00000017881393432617187501 + 1.0e-50 }
+fn f(x: F64, y: F32) -> Bool { x > -0.0 and y < -0.5 and -x == -1.0e10 }
+fn f(x: F64, y: F32) -> Bool { let a = x == x; let b = y != y; x <= 1.0 and y >= 2.0 or a and not b }
+fn f(x: F64, y: F32, z: I8, w: U8) -> F64 { x.sqrt() + y.to_f64().abs() + z.to_f64() + w.to_f64() + x.to_f32().to_f64() + z.to_f32().sqrt().to_f64() }
+fn f(x: F64, y: F32) -> I64 { x.to_i64() + y.to_i64() }
+fn f(x: List[F32], y: ref List[F64], z: Option[F64]) -> Text effects { alloc } { x.to_text() + y.to_text() + z.to_text() }
+fn f(a: ref List[F64], b: ref List[F64], c: ref List[List[I8]], d: ref List[List[I8]]) -> Bool { a < b and c >= d and a == b and c != d }
+fn f(a: Text, b: ref Text) -> Bool { a < b or a >= b or a == b or a != b }
+fn f(a: ref List[Text], b: ref List[Text], x: ref Text) -> Bool { a <= b and a.contains(x) and not b.is_empty() }
+fn f(a: Bool, b: Bool) -> Bool { a == b or a != b }
+fn f(a: (), b: ()) -> Bool { a == b }
+fn f(a: U8, b: I64, c: U64, d: I16) -> I64 { a << 2; b >> a; c >> d; d << c; ~b }
+fn f(a: U8, b: I8, c: U16, d: I64) -> Bool { a +% 1 == 2 and b *% b == 1 and c -% c == 0 and d % -1 == 0 and c / 3 > 1 and b / -1 < b }
+fn f(a: U64, b: I64) -> I64 { let c: I64 = a; let d: U8 = b; let e: I32 = a; c + d + e }
+type Pos = U32 where value > 0⏎type Mas = Pos where value > 9⏎fn f(a: List[Mas], b: Array[Pos, 2], c: Option[Mas]) -> Mas effects { alloc } { let x: Mas = b[0]; let _y = a.to_text() + c.to_text(); x }
+enum E { A, B(x: Text, y: I8), C(z: List[E]) }⏎fn f(a: ref E, b: ref E) -> Bool effects { alloc } { let c = a.copy(); c == b and a.to_text() == "" }
+enum E { A, B, C }⏎fn f(a: E, b: List[E]) -> E effects { alloc } { match a { E.A => E.B, E.B => { let _x = b.to_text(); E.C }, _ => b[0] } }
+fn f(a: ref List[Array[I8, 2]], b: ref List[Array[I8, 2]], c: Option[Array[F32, 1]]) -> Bool { a < b and a[0] >= b[0] and c == None and a.contains(b[1]) }
+type R { a: Text, b: List[Text], c: U8 }⏎fn f(r: mut R, s: R) -> Text effects { alloc } { r.b.push("x"); r.a = s.a.copy(); let x = r.b.pop(); let R { a, b, c: _ } = s; a + b.to_text() + x.to_text() }
+fn f(a: List[U8], t: Text) -> Option[Text] effects { alloc } { let b = t.bytes(); if b == a { a.utf8() } else { b.utf8() } }
+fn f(t: ref Text) -> U64 effects { alloc } { t.lines().len() + t.split(",").len() + t.trim().len() + t.to_upper().byte_len() + t.parse_int().unwrap_or(0) }
+fn f(t: Text) -> Bool { t.starts_with("a") and t.contains("ñ\"\\\n") and t.len() > 2 }
+fn f(k: ref Key[FsRead], w: ref Key[FsWrite], c: ref Key[Console], r: ref Key[Clock]) -> Result[Text, IoError] effects { alloc, fs.read, fs.write, console.read, console.print, clock.read } { let t = k.read_text("a")?; w.write_text("b", t)?; w.write_bytes("c", [1])?; let l = c.read_line(); c.print(l); c.print(r.now_ms()); c.print(1.5); c.print(true); c.print([1]); let b = k.read_bytes("d")?; let s = k.restrict("e"); s.read_text("f") }
+fn main(args: List[Text], c: Key[Console], k: ref Key[FsRead], w: mut Key[FsWrite]) -> Result[(), Text] effects { alloc, console.print } { c.print(args); Err("x") }
+fn main(k: Key[Clock]) {}
+fn main(c: Key[Console]) {}
+fn main() -> Result[U8, IoError] effects { alloc } { Err(IoError.Invalid("x")) }
+fn f(l: mut List[U64], n: I8) effects { par } { par for i in 0..n with mut l { l[i] = 1; } }
+fn f(l: mut List[U64], o: ref List[U64], n: U64) effects { par } { par for i in 0..n with mut l { l[i] = o[i]; } par for j in 1..n with mut l { l[j] = n; } }
+fn f(l: mut List[Text], n: U32) effects { par, alloc } { par for i in 0..n with mut l { let t = i.to_text(); l[i] = t + "x"; } }
+fn f['a](l: ref['a] List[Text], n: U64) -> ref['a] Text requires n < l.len() { ref l[n] }⏎fn g['a](l: ref['a] List[List[U8]], n: U64) -> ref['a] List[U8] { ref l[n] }⏎fn h(l: ref List[List[U8]], t: ref List[Text]) -> U64 { let x = g(ref l, 0); x.len() + f(ref t, 1).len() }
+fn f[T](a: List[T], b: T) -> List[T] effects { alloc } { let mut c = a; c.push(b); c }⏎fn g() -> Text effects { alloc } { f([1], 2).to_text() + f(["a"], "b").to_text() + f([1.5], 2.5).to_text() }
+fn f[T: Ord](a: T, b: T) -> Bool { a < b }⏎fn g() -> Bool effects { alloc } { f("a", "b") and f(1, 2) and f(1.5, 2.5) }
+type Par[A, B] { a: A, b: B }⏎fn f(p: Par[U8, List[Text]], q: Par[Par[Bool, F32], ()]) -> Text effects { alloc } { p.to_text() + q.to_text() }
+fn f[N: Size](a: ref Array[U8, N]) -> U64 { let mut s: U64 = 0; for x in a { s += x; } s }⏎fn g() -> U64 { let a: Array[U8, 3] = [1, 2, 3]; let b: Array[U8, 200] = Array.fill(7); f(ref a) + f(ref b) }
+fn f(a: ref List[Array[I16, 2]], i: U8, j: I8) -> I16 { a[i][j] }
+fn f(n: U64) -> U64 requires n > 0 "tiene que haber" ensures result > n "más" { n + 1 }
+fn f(l: mut List[U8]) -> U64 effects { alloc } ensures l.len() == old(l.len()) + 1 { l.push(1); l.len() }
+fn f(a: Option[Option[Text]], b: Result[Option[U8], Text]) -> Text effects { alloc } { a.to_text() + b.to_text() }
+extern "C" lib "c" { type Caja drop cierra; fn abre(t: ref Text, n: U8, m: I16, b: Bool, x: F32) -> Option[Caja] effects { alloc }; fn abre_ya(p: CPtr[U8]) -> Caja; fn cierra(c: Caja) -> I32; fn mira(c: ref Caja, l: mut List[U8], a: ref Array[I32, 4]) -> U8; fn cambia(c: mut Caja, o: mut Option[Caja], n: mut I32); }⏎fn f(c: Caja) effects { extern } {}
+extern "C" lib "c" { type Caja drop cierra; fn abre(t: ref Text, n: U8, m: I16, b: Bool, x: F32) -> Option[Caja]; fn mira(c: ref Caja, l: mut List[U8]) -> U8; fn cambia(c: mut Caja, o: mut Option[Caja], n: mut I32); fn malloc(n: U64) -> CPtr[U8]; }⏎fn f(t: ref Text, l: mut List[U8]) -> U8 effects { extern } { unsafe "porque sí" { let mut o = abre(ref t, 1, -2, true, 1.5); let Some(c) = abre(ref t, 1, 2, false, 2.5) else { return 0; }; let mut n: I32 = 0; mira(ref c, mut l) } }
+extern "C" lib "c" { type Caja drop cierra; type Otra drop suelta; fn suelta(o: Otra) -> I8; fn abre(n: Option[Caja]) -> Caja effects { }; fn quiza(p: CPtr[U8], q: CPtr[()]) -> Option[Caja]; fn cambia(c: mut Caja, o: mut Option[Caja], n: mut I32, l: mut List[U16], a: ref Array[U8, 4]) -> Bool; fn mira(c: ref Caja, t: ref Text) -> CPtr[U8]; fn nada(x: F32, y: F64, z: I64); }⏎fn f(l: mut List[U16], t: ref Text) -> Option[Text] effects { extern, alloc } { unsafe "porque sí" { let a: Array[U8, 4] = Array.fill(0); let mut c = abre(None); let p = mira(ref c, ref t); let mut o = quiza(p, CPtr.nulo()); let mut n: I32 = 0; if cambia(mut c, mut o, mut n, mut l, ref a) { nada(1.5, 2.5, n); } let q = mira(ref c, ref t); if q.es_nulo() { return t.con_cero(); } let x = Text.de_c_n(q, 3); Text.de_c(q) } }
+extern "C" lib "c" { type Caja drop cierra; fn abre(n: Option[Caja]) -> Caja; fn quiza() -> Option[Caja]; fn cambia(c: mut Caja, o: mut Option[Caja], n: mut I32, l: mut List[U16], a: ref Array[U8, 4]) -> Bool; fn nada(x: F32, y: F64, z: I64); }⏎fn f(l: mut List[U16]) effects { extern, alloc } { unsafe "porque sí" { let a: Array[U8, 4] = Array.fill(0); let mut c = abre(quiza()); let mut o = quiza(); let mut n: I32 = 0; if cambia(mut c, mut o, mut n, mut l, ref a) { nada(1.5, 2.5, n); } } }
+extern "C" lib "c" { fn mira(t: ref Text) -> CPtr[U8]; fn free(p: CPtr[U8]); }⏎fn f(t: ref Text) -> Option[Text] effects { extern, alloc } { unsafe "porque sí" { let q = mira(ref t); if q.es_nulo() { return t.con_cero(); } let x = Text.de_c_n(q, 3); let y = Text.de_c(q); free(q); if x == y { x } else { y } } }
+type W { a: Array[I8, 3], u: () }⏎fn f(v: ref W, w: ref W) -> Text effects { alloc } { if v == w { v.to_text() } else { v.a.to_text() } }
+fn f(a: ref List[()], b: Option[()], c: ref List[Array[U8, 2]]) -> Text effects { alloc } { if a == a and b == None { a.to_text() } else { c.to_text() + b.to_text() } }

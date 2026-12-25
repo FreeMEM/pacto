@@ -1,0 +1,77 @@
+module propio.arranque level 1
+
+// Lo que lleva todo programa compilado: lo que se usa de pacto-rt, cómo se suelta la memoria y para qué máquina es. Es
+// compilador/llvm/src/lib.rs.
+
+/// Para qué se compila: Linux en dos procesadores, o WebAssembly con WASI.
+pub enum Destino { X86, Arm, Wasm }
+
+/// Las primeras líneas, que dicen para qué máquina es.
+pub fn maquina(d: Destino) -> List[Text] effects { alloc } {
+    let como = match d {
+        Destino.X86 => "e-m:e-p270:32:32-p271:32:32-p272:64:64-i64:64-i128:128-f80:128-n8:16:32:64-S128",
+        Destino.Arm => "e-m:e-i8:8:32-i16:16:32-i64:64-i128:128-n32:64-S128-Fn32",
+        Destino.Wasm => "e-m:e-p:32:32-p10:8:8-p20:8:8-i64:64-i128:128-n32:64-S128-ni:1:10:20",
+    };
+    let cual = match d {
+        Destino.X86 => "x86_64-unknown-linux-gnu",
+        Destino.Arm => "aarch64-unknown-linux-gnu",
+        Destino.Wasm => "wasm32-unknown-wasip1",
+    };
+    [f"target datalayout = \"{como}\"", f"target triple = \"{cual}\""]
+}
+
+/// Lo que se usa de pacto-rt y de LLVM.
+pub fn declaraciones() -> List[Text] effects { alloc } {
+    [
+        "", "%vec = type { ptr, i64, i64 }", "", "declare ptr @pacto_reserva(i64)", "declare void @pacto_libera(ptr)",
+        "declare void @free(ptr)", "@pacto_vivas = external global i64", "declare void @pacto_lista_crece(ptr, i64)",
+        "declare void @pacto_texto_lit(ptr, ptr, i64)", "declare void @pacto_texto_copia(ptr, ptr)",
+        "declare void @pacto_texto_concat(ptr, ptr, ptr)", "declare void @pacto_texto_empuja(ptr, ptr, i64)",
+        "declare void @pacto_texto_empuja_t(ptr, ptr)", "declare void @pacto_texto_empuja_entero(ptr, i64, i32)",
+        "declare void @pacto_texto_empuja_flotante(ptr, double, i32)", "declare double @llvm.sqrt.f64(double)",
+        "declare float @llvm.sqrt.f32(float)", "declare double @llvm.fabs.f64(double)",
+        "declare float @llvm.fabs.f32(float)", "declare i64 @pacto_texto_len_chars(ptr)",
+        "declare i32 @pacto_texto_cmp(ptr, ptr)", "declare i32 @pacto_texto_contains(ptr, ptr)",
+        "declare i32 @pacto_texto_starts_with(ptr, ptr)", "declare void @pacto_texto_trim(ptr, ptr)",
+        "declare void @pacto_texto_upper(ptr, ptr)",
+        "declare void @pacto_texto_split(ptr, ptr, ptr, i32, i32, ptr, i64)",
+        "declare void @pacto_texto_lines(ptr, ptr)",
+        "declare i32 @pacto_texto_parse_int(ptr, ptr, i32, i32, ptr, i64)", "declare void @pacto_print(ptr)",
+        "declare void @pacto_print_entero(i64, i32)", "declare void @pacto_print_flotante(double, i32)",
+        "declare void @pacto_print_bool(i32)", "declare i32 @pacto_read_line(ptr)", "declare i64 @pacto_now_ms()",
+        "declare i32 @pacto_restrict(i32, ptr, i32, i32, ptr, i64)",
+        "declare i32 @pacto_read_text(i32, ptr, ptr, ptr)", "declare i32 @pacto_read_bytes(i32, ptr, ptr, ptr)",
+        "declare i32 @pacto_write_text(i32, ptr, ptr, ptr)", "declare i32 @pacto_list(i32, ptr, ptr, ptr)",
+        "declare void @pacto_trampa(ptr, i64, ptr, i32, i32, ptr, i64) #0",
+        "declare void @pacto_trampa_fija(ptr, i64, ptr, i64, i32, i32, ptr, i64) #0",
+        "declare void @pacto_trampa_desborde(i64, i64, i32, i32, i32, i32, ptr, i64) #0",
+        "declare void @pacto_trampa_recursion(ptr, i64, i64, i32, i32, ptr, i64) #0",
+        "declare void @pacto_error_main(ptr) #1", "declare void @pacto_salir(i32) #1",
+        "declare i32 @pacto_arranque(i32, ptr, ptr, i64, ptr, i64)", "declare void @pacto_opciones(ptr)",
+        "declare void @pacto_sin_opciones()", "declare void @pacto_par(ptr, ptr, i64, i64)",
+        "declare void @pacto_fichero(i32, ptr, i64, ptr, i64)", "declare i32 @pacto_negada(ptr, i64)",
+        "declare i32 @pacto_texto_con_cero(ptr, ptr)", "declare i32 @pacto_texto_de_c(ptr, ptr)",
+        "declare void @pacto_texto_bytes(ptr, ptr)", "declare i32 @pacto_bytes_utf8(ptr, ptr)",
+        "declare i32 @pacto_texto_de_c_n(ptr, i64, ptr)", "declare i32 @pacto_ruta_c(i32, ptr, ptr, ptr)",
+        "@pacto.cero = private constant i64 0", "", "", "attributes #0 = { cold noreturn nounwind }",
+        "attributes #1 = { noreturn nounwind }",
+    ]
+}
+
+/// Cómo se suelta la memoria. Con `par for`, cada hilo lleva su cuenta de llamadas anidadas, y la de lo reservado la lleva
+/// pacto-rt.
+pub fn suelta(con_hilos: Bool) -> List[Text] effects { alloc } {
+    if con_hilos {
+        return [
+            "@pacto.prof = internal thread_local global i64 0",
+            "define internal void @pacto.suelta(ptr %d) alwaysinline {", "  call void @pacto_libera(ptr %d)",
+            "  ret void", "}",
+        ];
+    }
+    [
+        "@pacto.prof = internal global i64 0", "define internal void @pacto.suelta(ptr %d) alwaysinline {",
+        "  %v = load i64, ptr @pacto_vivas", "  %v1 = sub i64 %v, 1", "  store i64 %v1, ptr @pacto_vivas",
+        "  call void @free(ptr %d)", "  ret void", "}",
+    ]
+}

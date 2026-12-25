@@ -86,7 +86,8 @@ El compilador escrito en Pacto, pieza a pieza (decidido el 2026-12-24): primero 
 - `tipador.pacto` (hecho): el tipo de cada expresión, las conversiones y qué lecturas entregan, copian o miran, como `compilador/comprobar/src/tipado.rs` (al cambiar uno hay que cambiar el otro). `tipa(c: Comprobador) -> Tipador`: el árbol es una lista de nodos (`con_tipos.pacto` dice qué es cada uno) y una copia de un genérico es un tipo con sus argumentos; `callado.pacto` dice qué expresiones no fijan su tipo. `tipado.pacto` lo escribe para la prueba (`el_tipador_da_los_mismos_tipos`), que lo compara con el de Rust (`pacto/tests/tipado/`) en todos los programas, en `arbol/tipos.txt` y en variantes al azar.
 - `baja.pacto` (hecho): los pasos de cada función, como `compilador/mir/src/bajar.rs` (al cambiar uno hay que cambiar el otro). `baja(t: Tipador) -> Mir`; `mir.pacto` dice qué es cada cosa: variables, bloques, pasos y operandos van seguidos en listas de todo el programa, y un operando es un número. `reparto.pacto` saca antes a otra función el cuerpo de cada `par for` (`mir/src/par.rs`). `pasos.pacto` los escribe para la prueba (`la_bajada_da_los_mismos_pasos`), que los compara con los de Rust (`pacto/tests/pasos/`) en todos los programas, en `arbol/tipos.txt`, en `arbol/pasos.txt` y en variantes al azar.
 - `demuestra.pacto` (hecho): quita las comprobaciones que nunca fallan, como `compilador/mir/src/demostrar.rs` (al cambiar uno hay que cambiar el otro). `demuestra(m: mut Mir) -> U64` deja en `Hace.Nada` las que sobran y dice cuántas eran. `cotas.pacto` lleva entre qué números está un entero (de menos a más 2^64; más allá, infinito) y `hechos.pacto`, qué variable o largo de lista es menor que otro. Lo compara la misma prueba que los pasos, con sus casos en `arbol/demuestra.txt`. Lo que se sabe del segundo lado de un `and` solo en números (`i >= 0 and i < 9`) se pierde, en los dos.
-- Falta LLVM.
+- `genera.pacto` (hecho): el programa escrito para LLVM, como `compilador/llvm/src` (al cambiar uno hay que cambiar el otro). `genera(m: Mir, rutas, fuentes, destino)` da sus líneas. `moldes.pacto` lleva los tipos de LLVM, lo que ocupan y los textos fijos (`Gen`, el programa que se escribe); `cuerpo.pacto`, el cuerpo de una función; `ayudantes.pacto`, las funciones que hay una por tipo (mostrar, soltar, copiar, comparar); `fuera.pacto`, la frontera con C; `arranque.pacto`, lo fijo de cada destino; `decimal.pacto`, un número con decimales en sus bits, exacto. `llvm.pacto` lo escribe para la prueba (`el_generador_escribe_el_mismo_llvm`), que lo compara byte a byte con el de Rust para x86-64, en todos los programas, en `arbol/*.txt` (los suyos, en `arbol/llvm.txt`), con decimales al azar y en variantes al azar. Lo que genera de `llvm.pacto`, compilado con `clang`, vuelve a dar lo mismo: Pacto se compila a sí mismo.
+- Falta la orden `pacto build` en Pacto: los avisos y errores como los escribe `pacto`, `pacto.toml` y las cabeceras de C (E1304), y llamar a `clang`, que pide lanzar programas.
 
 ## El resto del repositorio
 
@@ -118,7 +119,7 @@ Límites conocidos del compilador: el patio, un archivo; niveles 2 y 3 se compor
 
 ## Siguientes pasos posibles
 
-1. LLVM en Pacto (`propio/`), hasta que Pacto se compile a sí mismo; luego, un servidor web pequeño (red y muchos a la vez), para AliadaOS.
+1. La orden `pacto` entera en Pacto (`propio/`): `check` y `build`; luego, un servidor web pequeño (red y muchos a la vez), para AliadaOS.
 2. Preparar el Show HN (el patio ya está en https://freemem.github.io/pacto/).
 3. Desarrollo visual en el estudio: crear funciones como fichas, arrastrar llaves, contratos como frases.
 4. Rasgos y genéricos de usuario, o pruebas por propiedades (nivel 2).

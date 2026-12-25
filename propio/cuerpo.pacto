@@ -1,0 +1,129 @@
+module propio.cuerpo level 1
+
+// El cuerpo de una función de LLVM mientras se escribe. Es compilador/llvm/src/cuerpo.rs.
+
+/// `entrada`: lo que va delante, con todo lo que se reserva en la pila, para que no crezca dentro de un bucle. `n`: cuántos
+/// nombres se han dado.
+pub type Cuerpo {
+    sale: List[Text],
+    entrada: List[Text],
+    n: U64,
+}
+
+/// Uno vacío.
+pub fn nuevo() -> Cuerpo { Cuerpo { sale: [], entrada: [], n: 0 } }
+
+/// Escribe una instrucción.
+pub fn linea(c: mut Cuerpo, t: Text) effects { alloc } { c.sale.push("  " + t); }
+
+fn nombre(c: mut Cuerpo) -> Text effects { alloc } {
+    c.n += 1;
+    f"%v{c.n}"
+}
+
+/// Un valor nuevo: lo que da esa instrucción.
+pub fn da(c: mut Cuerpo, que: Text) -> Text effects { alloc } {
+    let r = nombre(mut c);
+    linea(mut c, f"{r} = {que}");
+    r
+}
+
+/// Una etiqueta nueva.
+pub fn etiqueta(c: mut Cuerpo) -> Text effects { alloc } {
+    c.n += 1;
+    f"l{c.n}"
+}
+
+/// Aquí empieza el bloque de una etiqueta.
+pub fn pon(c: mut Cuerpo, l: ref Text) effects { alloc } { c.sale.push(l + ":"); }
+
+/// Un sitio en la pila.
+pub fn reserva(c: mut Cuerpo, ty: ref Text) -> Text effects { alloc } {
+    let r = nombre(mut c);
+    c.entrada.push(f"  {r} = alloca {ty}");
+    r
+}
+
+/// Un sitio en la pila, a cero.
+pub fn a_cero(c: mut Cuerpo, ty: ref Text) -> Text effects { alloc } {
+    let r = reserva(mut c, ref ty);
+    linea(mut c, f"store {ty} zeroinitializer, ptr {r}");
+    r
+}
+
+/// Lo que hay en una dirección.
+pub fn lee(c: mut Cuerpo, ty: ref Text, p: ref Text) -> Text effects { alloc } { da(mut c, f"load {ty}, ptr {p}") }
+
+/// La parte `k` de la cabecera de una lista o un texto: sus datos, su largo o lo que tiene reservado.
+pub fn parte(c: mut Cuerpo, p: ref Text, k: U64) -> Text effects { alloc } {
+    da(mut c, f"getelementptr %vec, ptr {p}, i32 0, i32 {k}")
+}
+
+/// El largo de una lista.
+pub fn largo(c: mut Cuerpo, p: ref Text) -> Text effects { alloc } {
+    let d = parte(mut c, ref p, 1);
+    lee(mut c, ref "i64", ref d)
+}
+
+/// La dirección de sus datos.
+pub fn datos(c: mut Cuerpo, p: ref Text) -> Text effects { alloc } {
+    let d = parte(mut c, ref p, 0);
+    lee(mut c, ref "ptr", ref d)
+}
+
+/// Sigue en otro bloque.
+pub fn salta(c: mut Cuerpo, l: ref Text) effects { alloc } { linea(mut c, f"br label %{l}"); }
+
+/// Si `x`, a `si`; si no, a `no`.
+pub fn elige(c: mut Cuerpo, x: ref Text, si: ref Text, no: ref Text) effects { alloc } {
+    linea(mut c, f"br i1 {x}, label %{si}, label %{no}");
+}
+
+/// Un `for` sobre los elementos de una lista: la dirección del que toca, y cuál es.
+pub type Bucle {
+    elemento: Text,
+    cual: Text,
+    cuenta: Text,
+    cabeza: Text,
+    fin: Text,
+}
+
+/// Lo que se escriba hasta cerrarlo se hace con cada elemento, que es de tipo `ty`.
+pub fn abre_bucle(c: mut Cuerpo, lista: ref Text, ty: ref Text) -> Bucle effects { alloc } {
+    let hay = largo(mut c, ref lista);
+    let suyos = datos(mut c, ref lista);
+    let cuenta = reserva(mut c, ref "i64");
+    linea(mut c, f"store i64 0, ptr {cuenta}");
+    let cabeza = etiqueta(mut c);
+    let dentro = etiqueta(mut c);
+    let fin = etiqueta(mut c);
+    salta(mut c, ref cabeza);
+    pon(mut c, ref cabeza);
+    let cual = lee(mut c, ref "i64", ref cuenta);
+    let sigue = da(mut c, f"icmp ult i64 {cual}, {hay}");
+    elige(mut c, ref sigue, ref dentro, ref fin);
+    pon(mut c, ref dentro);
+    let elemento = da(mut c, f"getelementptr {ty}, ptr {suyos}, i64 {cual}");
+    Bucle { elemento: elemento, cual: cual, cuenta: cuenta, cabeza: cabeza, fin: fin }
+}
+
+/// Vuelve a por el siguiente elemento.
+pub fn cierra_bucle(c: mut Cuerpo, b: ref Bucle) effects { alloc } {
+    let otro = da(mut c, f"add i64 {b.cual}, 1");
+    linea(mut c, f"store i64 {otro}, ptr {b.cuenta}");
+    salta(mut c, ref b.cabeza);
+    pon(mut c, ref b.fin);
+}
+
+/// Una lista llena: sus datos están en `p` y son `hay`.
+pub fn cabecera(c: mut Cuerpo, p: ref Text, hay: ref Text) -> Text effects { alloc } {
+    let una = da(mut c, f"insertvalue %vec undef, ptr {p}, 0");
+    let dos = da(mut c, f"insertvalue %vec {una}, i64 {hay}, 1");
+    da(mut c, f"insertvalue %vec {dos}, i64 {hay}, 2")
+}
+
+/// -1, 0 o 1, según si es menor y si es mayor.
+pub fn segun(c: mut Cuerpo, menor: ref Text, mayor: ref Text) -> Text effects { alloc } {
+    let r = da(mut c, f"select i1 {mayor}, i32 1, i32 0");
+    da(mut c, f"select i1 {menor}, i32 -1, i32 {r}")
+}

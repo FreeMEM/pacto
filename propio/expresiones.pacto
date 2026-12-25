@@ -75,6 +75,7 @@ use propio.genericos.{
     no_pasa,
     pide_param,
     se_ordena,
+    tiene_orden,
     sin_saber,
     tiene_param,
     tiene_param_sin_copia,
@@ -878,6 +879,12 @@ fn binaria(c: mut Comprobador, n: U32) -> U32 effects { alloc } {
     if compara {
         if not vale_por(mut c, l, r) and not vale_por(mut c, r, l) {
             mal(mut c, "E0707", f"no se puede comparar {tipos.escribe(ref c.t, l)} con {tipos.escribe(ref c.t, r)}", f);
+        } else if op != "==" and op != "!=" {
+            let izquierdo = not tiene_orden(mut c, l);
+            if izquierdo or not tiene_orden(mut c, r) {
+                let como = tipos.escribe(ref c.t, if izquierdo { l } else { r });
+                mal(mut c, "E0707", f"{como} no se ordena: '{op}' compara números, Bool, textos y listas de ellos", f);
+            }
         }
         return logico;
     }
@@ -1988,11 +1995,33 @@ fn metodo(c: mut Comprobador, n: U32) -> U32 effects { alloc } {
         let arg = hijo(ref c, n, 1);
         let donde = ficha(ref c, arg);
         if lleva_llave(ref c, primero) { llave_escondida(mut c, donde); }
-        if b != 0 and tipos.cuantos(ref c.t, b) > 0 {
-            let el = elemento(ref c, b);
-            let x = hijo(ref c, arg, 0);
-            espera(mut c, el, primero, donde, "el elemento");
-            literales(mut c, x, el, false);
+    }
+    if hay > 0 and b != 0 {
+        let arg = hijo(ref c, n, 1);
+        let donde = ficha(ref c, arg);
+        let x = hijo(ref c, arg, 0);
+        let el = if tipos.cuantos(ref c.t, b) > 0 { elemento(ref c, b) } else { 0 };
+        let text = c.t.b.texto;
+        let suyo = match m {
+            "push" => el,
+            "contains" => if es_texto { text } else { el },
+            "split" => text,
+            "starts_with" => text,
+            "get" => c.t.b.u64,
+            "unwrap_or" => el,
+            _ => 0,
+        };
+        let que = match m {
+            "push" => "el elemento",
+            "contains" => "lo que se busca",
+            "split" => "lo que separa",
+            "starts_with" => "el principio",
+            "get" => "el índice",
+            _ => "lo que vale si no hay",
+        };
+        if suyo != 0 {
+            espera(mut c, suyo, primero, donde, que);
+            literales(mut c, x, suyo, false);
         }
     }
     lo_que_da(mut c, ref m, b, primero)
