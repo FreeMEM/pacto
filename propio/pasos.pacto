@@ -1,0 +1,182 @@
+module propio.pasos level 1
+
+// Escribe los pasos de cada programa que se le diga (`propio.mir`) y las comprobaciones que quedan tras quitar las que sobran
+// (`propio.demuestra`): es lo que lee la prueba que los compara con los de Rust. De un programa que no se puede compilar no dice nada.
+
+use propio.analizador
+use propio.baja
+use propio.base
+use propio.comprobador
+use propio.con_tipos
+use propio.demuestra
+use propio.mir.{Es, Fin, Funcion, Hace, Mir, Origen, Paso}
+use propio.modulos
+use propio.nombres
+use propio.tipador
+use propio.tipos
+
+fn sitio(m: ref Mir, f: U32) -> Text effects { alloc } {
+    f"@{base.fichero(ref m.t.c, f)}:{m.t.c.l.fichas[f].linea}:{m.t.c.l.fichas[f].columna}"
+}
+
+fn tipo(m: ref Mir, k: U32) -> Text effects { alloc } { tipador.escribe(ref m.t, k) }
+
+/// El nombre de una función, o de uno de sus `par for`.
+fn cual(m: ref Mir, k: U32, par: U32) -> Text effects { alloc } {
+    if par == 0 { tipo(ref m, k) } else { f"{tipo(ref m, k)}#par{par - 1}" }
+}
+
+/// Un operando. Las variables van por su número en la función.
+fn operando(m: ref Mir, f: ref Funcion, x: U32) -> Text effects { alloc } {
+    let o = ref m.operandos[x];
+    match o.es {
+        Es.Variable => f"%{o.dato - f.variables}",
+        Es.Campo => f"{operando(ref m, ref f, o.de)}.{o.dato}",
+        Es.Indice => f"{operando(ref m, ref f, o.de)}[{operando(ref m, ref f, o.dato)}]",
+        Es.Carga => f"{operando(ref m, ref f, o.de)}/{o.dato}/{o.otro}",
+        Es.Entero => f"{m.textos[o.dato]}:{tipo(ref m, o.tipo)}",
+        Es.Decimal => f"decimal:{m.textos[o.dato]}:{tipo(ref m, o.tipo)}",
+        Es.Logico => if o.dato == 1 { "true" } else { "false" },
+        Es.Unidad => "()",
+        Es.Nulo => f"nulo:{tipo(ref m, o.tipo)}",
+    }
+}
+
+fn metodo(m: ref Mir, p: ref Paso) -> Text effects { alloc } {
+    f"{base.texto(ref m.t.c, p.dato)} {sitio(ref m, p.ficha)}"
+}
+
+/// La función en la que se dice un fallo, si no es la que se ejecuta.
+fn en(m: ref Mir, p: ref Paso) -> Text effects { alloc } { if p.dato == 0 { "" } else { f" en {tipo(ref m, p.dato)}" } }
+
+fn frase(m: ref Mir, p: ref Paso) -> Text effects { alloc } {
+    if p.dato == 0 { "sin frase" } else { m.t.c.l.fichas[p.dato].texto.bytes().to_text() }
+}
+
+/// Lo que hace un paso, sin sus argumentos.
+fn dice(m: ref Mir, p: ref Paso) -> Text effects { alloc } {
+    let f = sitio(ref m, p.ficha);
+    let t = tipo(ref m, p.tipo);
+    match p.hace {
+        Hace.Nada => "nada",
+        Hace.Usa => "usa",
+        Hace.Cuenta => f"cuenta {con_tipos.cuentas()[p.dato]} {t}",
+        Hace.Compara => f"compara {con_tipos.comparaciones()[p.dato]} {t}",
+        Hace.No => "no",
+        Hace.Niega => f"niega {t}",
+        Hace.Convierte => f"convierte {tipo(ref m, p.de)} {t}",
+        Hace.ADecimal => f"a_decimal {t}",
+        Hace.AEntero => "a_entero",
+        Hace.Texto => f"texto {m.t.c.l.fichas[p.dato].texto.bytes()}",
+        Hace.Junta => "junta",
+        Hace.Lista => f"lista {t}",
+        Hace.Rellena => "rellena",
+        Hace.Registro => f"registro {t}",
+        Hace.Variante => f"variante {t} {p.dato}",
+        Hace.Llama => f"llama {tipo(ref m, p.dato)}",
+        Hace.LlamaFuera => f"llama_fuera {tipo(ref m, p.dato)} {f}",
+        Hace.Reparte => f"reparte {cual(ref m, p.dato, p.otro)}",
+        Hace.Llave => f"llave {metodo(ref m, ref p)}",
+        Hace.Metodo => f"metodo {metodo(ref m, ref p)}",
+        Hace.DeDecimal => f"de_decimal {metodo(ref m, ref p)}",
+        Hace.Copia => "copia",
+        Hace.Direccion => "direccion",
+        Hace.Vista => "vista",
+        Hace.Etiqueta => "etiqueta",
+        Hace.Muestra => "muestra",
+        Hace.Marca => f"marca {p.dato}",
+        Hace.SueltaSi => "suelta_si",
+        Hace.Suelta => "suelta",
+        Hace.MiraCuenta => f"mira_cuenta {con_tipos.cuentas()[p.dato]} {t} {f}",
+        Hace.MiraCero => f"mira_cero {f}",
+        Hace.MiraDesplaza => f"mira_desplaza {t} {f}",
+        Hace.MiraIndice => f"mira_indice {f}",
+        Hace.MiraRango => f"mira_rango {tipo(ref m, p.de)} {t} {f}{en(ref m, ref p)}",
+        Hace.MiraRefinado => f"mira_refinado {t} {f}{en(ref m, ref p)}",
+        Hace.MiraRequiere => f"mira_requiere {f} {frase(ref m, ref p)}",
+        Hace.MiraAsegura => f"mira_asegura {f} {frase(ref m, ref p)}",
+        Hace.MiraHondo => f"mira_hondo {base.texto(ref m.t.c, tipos.nombre(ref m.t.c.t, p.dato))} {f}",
+        Hace.MiraAEntero => f"mira_a_entero {f}",
+    }
+}
+
+fn paso(m: ref Mir, f: ref Funcion, p: ref Paso) -> Text effects { alloc } {
+    let mut da = if p.en == 0 { "" } else { operando(ref m, ref f, p.en) + " = " };
+    da = da + dice(ref m, ref p);
+    for k in p.primero..p.primero + p.cuantos {
+        let modo = m.args[k].modo;
+        let como = if modo == analizador.modo_ref() { " ref" }
+            else if modo == analizador.modo_mut() { " mut" }
+            else { "" };
+        da = da + como + " " + operando(ref m, ref f, m.args[k].n);
+    }
+    da
+}
+
+fn funcion(m: ref Mir, f: ref Funcion, out: ref Key[Console]) effects { alloc, console.print } {
+    let suyo = if f.de_un_tipo {
+        f"refinado.{tipo(ref m, f.cual)} @0:0:0"
+    } else {
+        f"{cual(ref m, f.cual, f.par)} {sitio(ref m, f.ficha)}"
+    };
+    out.print(f"fn {suyo} {f.params} -> {tipo(ref m, f.da)} {f.cuenta}");
+    for v in f.variables..f.hasta_variable {
+        let suya = ref m.variables[v];
+        let como = match suya.origen {
+            Origen.Escrita => nombres.texto(ref m.t.c.t.nombres, suya.nombre),
+            Origen.Temporal => "(temporal)",
+            Origen.Direccion => "(direccion)",
+            Origen.Vieja => f"(vieja {suya.nombre})",
+            Origen.Devuelta => "(devuelta)",
+        };
+        out.print(
+            f"  %{v - f.variables} {como} {tipo(ref m, suya.tipo)} {if suya.es_direccion { "direccion" } else { "valor" }}",
+        );
+    }
+    for k in f.bloques..f.hasta_bloque {
+        let b = ref m.bloques[k];
+        out.print(f"  b{k - f.bloques}:");
+        for j in b.desde..b.hasta { out.print("    " + paso(ref m, ref f, ref m.pasos[j])); }
+        let x = operando(ref m, ref f, if b.mira == 0 { 1 } else { b.mira });
+        let base_es = f.bloques;
+        out.print(match b.fin {
+            Fin.Nunca => "    nunca",
+            Fin.Salta => f"    salta b{b.a - base_es}",
+            Fin.Si => f"    si {x} b{b.a - base_es} b{b.b - base_es}",
+            Fin.Segun => f"    segun {x} {b.cual}: b{b.a - base_es} b{b.b - base_es}",
+            Fin.Devuelve => f"    devuelve {x}",
+        });
+    }
+}
+
+/// Las comprobaciones que quedan en una función.
+fn quedan(m: ref Mir, f: ref Funcion, out: ref Key[Console]) effects { alloc, console.print } {
+    for k in f.bloques..f.hasta_bloque {
+        for j in m.bloques[k].desde..m.bloques[k].hasta {
+            let p = ref m.pasos[j];
+            if p.en == 0 and p.hace != Hace.Nada { out.print(f"queda b{k - f.bloques} {paso(ref m, ref f, ref p)}"); }
+        }
+    }
+}
+
+fn main(
+    args: List[Text],
+    out: Key[Console],
+    disco: Key[FsRead],
+) -> Result[(), IoError] effects { alloc, console.print, fs.read } {
+    for ruta in args {
+        out.print(f"= {ruta}");
+        let fuente = disco.read_text(ruta)?;
+        let p = modulos.carga(ref ruta, ref fuente, ref disco);
+        if not p.errores.is_empty() { continue; }
+        let c = comprobador.comprueba(p);
+        if not c.errores.is_empty() { continue; }
+        let t = tipador.tipa(c);
+        if not t.c.errores.is_empty() { continue; }
+        let mut m = baja.baja(t);
+        for f in m.funciones { funcion(ref m, ref f, ref out); }
+        out.print(f"quitadas {demuestra.demuestra(mut m)}");
+        for f in m.funciones { quedan(ref m, ref f, ref out); }
+    }
+    Ok(())
+}

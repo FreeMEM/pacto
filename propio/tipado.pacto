@@ -64,6 +64,8 @@ fn dice(t: ref Tipador, n: U32) -> Text effects { alloc } {
         Que.ParaRango => f"para_rango {d}",
         Que.ParRango => f"par_rango {d}",
         Que.Con => f"con {d}",
+        // La pone `propio.reparto`, después.
+        Que.Reparte => "reparte",
         Que.ParaLista => f"para_lista {d} {otro}",
         Que.EnTexto => "en_texto",
         Que.Rellena => "rellena",
@@ -152,7 +154,8 @@ fn programa(t: mut Tipador) -> List[Text] effects { alloc } {
         let campos = base.campos_de(ref t.c, base.declarada(ref t.c, tipos.nombre(ref t.c.t, k)));
         for c in 0..campos.len() {
             let suyo_es = tipador.tipo_del_campo(mut t, k, c);
-            da = f"{da} {base.texto(ref t.c, base.nombre_de(mut t.c, campos[c]))}: {escribe(ref t, suyo_es)}";
+            let campo = base.nombre_de(mut t.c, campos[c]);
+            da = f"{da} {base.texto(ref t.c, campo)}: {escribe(ref t, suyo_es)}";
         }
         s.push(da);
     }

@@ -125,7 +125,13 @@ impl<'a> Comprobador<'a> {
                 if !items.is_empty() {
                     self.need_effect("alloc", e.pos, "una lista con elementos");
                 }
-                let ts: Vec<T> = items.iter().map(|i| self.expr(i, true, false)).collect();
+                let n = self.ctx().miradas.len();
+                let ts: Vec<T> = items.iter().map(|i| {
+                    let t = self.expr(i, true, false);
+                    self.mira_valor(i, &t);
+                    t
+                }).collect();
+                self.ctx().miradas.truncate(n);
                 for (i, t) in items.iter().zip(&ts) {
                     if Self::has_key(t) {
                         self.key_hidden(i.pos);
@@ -186,7 +192,10 @@ impl<'a> Comprobador<'a> {
             ExprK::Field { base, nombre } => self.x_field(base, nombre, e.pos),
             ExprK::Index { base, idx } => {
                 let bt = fijar_dentro(self.expr(base, false, false));
+                let n = self.ctx().miradas.len();
+                self.mira(base);
                 let it = self.expr(idx, false, false);
+                self.ctx().miradas.truncate(n);
                 self.expect_type(&Some(ty("U64")), &it, idx.pos, "el índice");
                 if matches!(&bt, Some(x) if x.name != "List" && x.name != "Array") {
                     self.err("E0707", "tipos_incompatibles", format!("solo las listas se indexan con [ ] y esto es {}", rep(&bt)), e.pos);
@@ -288,9 +297,22 @@ impl<'a> Comprobador<'a> {
                     }
                     el = elem(&st);
                 }
-                let recorrida = if fin.is_none() { Self::root_var(inicio).and_then(|n| self.lookup(n)).map(|v| v.uid) } else { None };
+                let suelta = Self::root_var(inicio).is_none() && self.vista_de(inicio).is_none();
+                let recorridas = if fin.is_some() {
+                    vec![]
+                } else if suelta {
+                    self.lo_que_mira(inicio)
+                } else {
+                    Self::root_var(inicio).and_then(|n| self.lookup(n)).map(|v| v.uid).into_iter().collect()
+                };
                 // La variable de un `for` sobre una lista es un préstamo de cada elemento (si no se copia solo).
-                let vista = if fin.is_none() && !self.is_copy(&el) { Some(self.origenes_de(inicio)) } else { None };
+                let vista = if fin.is_some() || self.is_copy(&el) {
+                    None
+                } else if suelta {
+                    Some(recorridas.clone())
+                } else {
+                    Some(self.origenes_de(inicio))
+                };
                 self.push();
                 let mut v = self.nueva_var(var, false, Modo::Own, el);
                 if let Some(o) = vista {
@@ -299,24 +321,22 @@ impl<'a> Comprobador<'a> {
                     v.origenes = o;
                 }
                 self.declare(v);
-                if let Some(uid) = recorrida {
-                    self.ctx().recorridas.push(uid);
-                }
+                let n = self.ctx().recorridas.len();
+                self.ctx().recorridas.extend(recorridas);
                 let antes = self.ctx().par;
                 self.ctx().par = antes || par.is_some();
                 self.abre_bucle();
                 self.loop_body(cuerpo);
                 self.ctx().par = antes;
-                if recorrida.is_some() {
-                    self.ctx().recorridas.pop();
-                }
+                self.ctx().recorridas.truncate(n);
                 self.pop();
                 Some(ty("()"))
             }
             ExprK::Match { subj, brazos } => {
                 // El valor de un `unsafe` es de quien lo mira, como el de una llamada.
                 let st = fijar_dentro(self.expr(subj, matches!(subj.k, ExprK::Unsafe { .. }), false));
-                let subj_origenes = (Self::root_var(subj).is_some() || self.vista_de(subj).is_some()).then(|| self.origenes_de(subj));
+                let subj_origenes = (Self::root_var(subj).is_some() || self.vista_de(subj).is_some()).then(|| self.origenes_de(subj))
+                    .or_else(|| Some(self.lo_que_mira(subj)).filter(|o| !o.is_empty() && !matches!(subj.k, ExprK::Unsafe { .. })));
                 let start = self.ctx().moved.clone();
                 let mut results = Vec::new();
                 let mut t_out = None;
@@ -337,6 +357,7 @@ impl<'a> Comprobador<'a> {
                         }
                     }
                     let t = self.expr(&b.cuerpo, consume, returning);
+                    self.apunta_lo_que_mira(&b.cuerpo);
                     self.pop();
                     if t_out.is_none() {
                         t_out = t.clone();
@@ -386,7 +407,10 @@ impl<'a> Comprobador<'a> {
 
     fn x_bin(&mut self, op: &str, izq: &Expr, der: &Expr, pos: Pos) -> T {
         let lt = fijar_dentro(self.expr(izq, false, false));
+        let n = self.ctx().miradas.len();
+        self.mira_valor(izq, &lt);
         let rt = fijar_dentro(self.expr(der, false, false));
+        self.ctx().miradas.truncate(n);
         if op == "and" || op == "or" {
             let w = format!("'{op}'");
             self.expect_type(&bool_t(), &lt, izq.pos, &w);
@@ -516,6 +540,7 @@ impl<'a> Comprobador<'a> {
         let params = self.params_de(nombre);
         let mut sol = Solucion::new();
         let mut llegan: Vec<(&str, T, T, &Expr)> = Vec::new();
+        let n = self.ctx().miradas.len();
         for (fname, fe, _) in campos {
             // Un campo Array se escribe como en un `let`: una lista de N elementos o `Array.fill(v)`.
             let ann = rec.campos.iter().find(|c| &c.nombre == fname).map(|c| &c.tipo).filter(|t| t.nombre == "Array");
@@ -523,6 +548,7 @@ impl<'a> Comprobador<'a> {
                 (ExprK::List(items), Some(a)) => self.literal_array(items, a, fe.pos),
                 _ => self.expr(fe, true, false),
             };
+            self.mira_valor(fe, &t);
             match want.iter().find(|(n, _)| n == fname) {
                 None => self.err("E0704", "campos", format!("'{nombre}' no tiene el campo '{fname}'"), fe.pos),
                 Some((_, wt)) if !params.is_empty() => {
@@ -539,6 +565,7 @@ impl<'a> Comprobador<'a> {
             }
             got.push(fname.clone());
         }
+        self.ctx().miradas.truncate(n);
         let missing: Vec<&str> = want.iter().filter(|(n, _)| !got.contains(n)).map(|(n, _)| n.as_str()).collect();
         if !missing.is_empty() {
             self.err("E0704", "campos", format!("faltan campos en '{nombre}': {}", missing.join(", ")), pos);
@@ -601,11 +628,13 @@ impl<'a> Comprobador<'a> {
                 let params = self.params_de(enumeracion);
                 let mut sol = Solucion::new();
                 let mut llegan = Vec::new();
+                let n = self.ctx().miradas.len();
                 for ((fname, ft), a) in fields.iter().zip(args) {
                     if a.modo != Modo::Own {
                         self.err("E0403", "modo_de_paso", "los constructores reciben valores, sin ref ni mut", a.pos);
                     }
                     let t = self.expr(&a.expr, true, false);
+                    self.mira_valor(&a.expr, &t);
                     if params.is_empty() {
                         self.expect_type(ft, &t, a.pos, &format!("el campo '{fname}'"));
                         self.literales(&a.expr, ft, false);
@@ -614,6 +643,7 @@ impl<'a> Comprobador<'a> {
                         llegan.push((fname, ft, t, a));
                     }
                 }
+                self.ctx().miradas.truncate(n);
                 for (fname, ft, t, a) in llegan {
                     self.expect_generico(ft, &t, &a.expr, params, &sol, a.pos, &format!("el campo '{fname}'"));
                 }
@@ -686,17 +716,19 @@ impl<'a> Comprobador<'a> {
         if args.len() != f.params.len() {
             self.err("E0701", "aridad", format!("'{name}' recibe {} argumento(s) y le llegan {}", f.params.len(), args.len()), pos);
         }
+        let n = self.ctx().miradas.len();
         if !f.tipos.is_empty() {
             let mut sol = Solucion::new();
             let mut llegan = Vec::new();
             for (a, p) in args.iter().zip(&f.params) {
                 let pt = Some(from_node(&p.tipo));
-                let t = self.check_arg(a, p.modo, &None, &format!("'{}'", p.nombre));
+                let t = self.check_arg(a, p.modo, &None, &format!("'{}'", p.nombre), n);
                 self.casar(&pt, &t, &f.tipos, &mut sol);
                 llegan.push((pt, t, a, &p.nombre));
             }
-            for (pt, t, a, n) in llegan {
-                self.expect_generico(&pt, &t, &a.expr, &f.tipos, &sol, a.pos, &format!("'{n}'"));
+            self.ctx().miradas.truncate(n);
+            for (pt, t, a, p) in llegan {
+                self.expect_generico(&pt, &t, &a.expr, &f.tipos, &sol, a.pos, &format!("'{p}'"));
             }
             self.check_disjoint(name, args);
             self.check_solucion(&f.tipos, &sol, pos);
@@ -707,8 +739,9 @@ impl<'a> Comprobador<'a> {
             return sustituir(&Some(from_node(&f.ret)), &f.tipos, &sol);
         }
         for (a, p) in args.iter().zip(&f.params) {
-            self.check_arg(a, p.modo, &Some(from_node(&p.tipo)), &format!("'{}'", p.nombre));
+            self.check_arg(a, p.modo, &Some(from_node(&p.tipo)), &format!("'{}'", p.nombre), n);
         }
+        self.ctx().miradas.truncate(n);
         self.check_disjoint(name, args);
         Some(from_node(&f.ret))
     }
@@ -826,11 +859,13 @@ impl<'a> Comprobador<'a> {
                 if args.len() != arity {
                     self.err("E0701", "aridad", format!("'{nombre}' recibe {arity} argumento(s)"), pos);
                 }
+                let n = self.ctx().miradas.len();
                 for (i, a) in args.iter().enumerate() {
                     if a.modo != Modo::Own {
                         self.err("E0403", "modo_de_paso", "los métodos de las llaves reciben valores", a.pos);
                     }
                     let t = self.expr(&a.expr, false, false);
+                    self.mira_valor(&a.expr, &t);
                     if nombre == "write_bytes" && i == 1 {
                         let bytes = Some(ty_args("List", vec![Some(ty("U8"))]));
                         if t.is_some() && !self.compatible(&bytes, &t) {
@@ -851,6 +886,7 @@ impl<'a> Comprobador<'a> {
                         self.need_effect("alloc", a.pos, "convertir en texto lo que no es un número");
                     }
                 }
+                self.ctx().miradas.truncate(n);
                 return Some(ret);
             }
         // Reservar memoria (0.2): lo que hace un texto o una lista nuevos.
@@ -886,8 +922,10 @@ impl<'a> Comprobador<'a> {
                     self.err_con("E0401", "asignacion_inmutable", format!("'{nombre}' modifica '{}', que no es mutable", v.name), pos,
                                  vec![Arreglo::nuevo("declarar_mut", format!("declara 'let mut {}' o recíbelo con 'mut'", v.name))]);
                 }
-                self.check_not_iterated(&v, pos);
+                self.check_not_iterated(&v, recv, pos);
             }
+        let n = self.ctx().miradas.len();
+        if mutates { self.mira(recv) } else { self.mira_valor(recv, &rt) }
         let mut ats = Vec::new();
         for a in args {
             if a.modo != Modo::Own {
@@ -895,6 +933,7 @@ impl<'a> Comprobador<'a> {
             }
             ats.push(self.expr(&a.expr, mutates, false));
         }
+        self.ctx().miradas.truncate(n);
         if nombre == "push" && !ats.is_empty() && Self::has_key(&ats[0]) {
             self.key_hidden(args[0].pos);
         }

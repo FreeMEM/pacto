@@ -1,0 +1,191 @@
+module propio.cotas level 1
+
+// Entre qué dos números está un entero. Los números van de menos a más 2 elevado a 64, y lo que se pasa de ahí es infinito:
+// no cabe en ningún tipo de los que se siguen, así que da igual cuánto valga.
+
+/// `signo`: -2 es menos infinito y 2, infinito, con `m` a 0. Con 1 y -1, `m` es lo que mide; el 0 lleva un 1.
+pub type Num {
+    signo: I64,
+    m: U64,
+}
+
+/// Desde `de` hasta `a`, los dos incluidos.
+pub type Cotas {
+    de: Num,
+    a: Num,
+}
+
+fn tope() -> U64 { 18446744073709551615 }
+
+/// Un número de ese signo que mide `m`.
+pub fn num(signo: I64, m: U64) -> Num { Num { signo: if m == 0 { 1 } else { signo }, m: m } }
+
+/// Un número sin signo.
+pub fn natural(m: U64) -> Num { Num { signo: 1, m: m } }
+
+fn infinito(signo: I64) -> Num { Num { signo: if signo < 0 { -2 } else { 2 }, m: 0 } }
+
+fn es_infinito(x: ref Num) -> Bool { x.signo == 2 or x.signo == -2 }
+
+/// Las cotas de lo que no se sabe.
+pub fn todo() -> Cotas { Cotas { de: infinito(-1), a: infinito(1) } }
+
+/// Si `x < y`.
+pub fn menor(x: ref Num, y: ref Num) -> Bool {
+    if x.signo != y.signo { x.signo < y.signo } else if x.signo < 0 { x.m > y.m } else { x.m < y.m }
+}
+
+/// Si dos números son el mismo.
+pub fn igual(x: ref Num, y: ref Num) -> Bool { x.signo == y.signo and x.m == y.m }
+
+/// Si dos cotas son las mismas.
+pub fn iguales(x: ref Cotas, y: ref Cotas) -> Bool { igual(ref x.de, ref y.de) and igual(ref x.a, ref y.a) }
+
+/// Si un número es menor que 0.
+pub fn es_negativo(x: ref Num) -> Bool { x.signo < 0 }
+
+fn el_menor(x: ref Num, y: ref Num) -> Num { if menor(ref y, ref x) { y.copy() } else { x.copy() } }
+
+fn el_mayor(x: ref Num, y: ref Num) -> Num { if menor(ref x, ref y) { y.copy() } else { x.copy() } }
+
+fn negado(x: ref Num) -> Num { if x.signo == 1 and x.m == 0 { x.copy() } else { Num { signo: 0 - x.signo, m: x.m } } }
+
+/// `x + y`.
+pub fn suma(x: ref Num, y: ref Num) -> Num {
+    if es_infinito(ref x) { return x.copy(); }
+    if es_infinito(ref y) { return y.copy(); }
+    if x.signo == y.signo { if x.m > tope() - y.m { infinito(x.signo) } else { Num { signo: x.signo, m: x.m + y.m } } }
+        else if x.m >= y.m { num(x.signo, x.m - y.m) }
+        else { num(y.signo, y.m - x.m) }
+}
+
+/// `x - y`.
+pub fn resta(x: ref Num, y: ref Num) -> Num {
+    let otro = negado(ref y);
+    suma(ref x, ref otro)
+}
+
+/// Un número escrito en decimal.
+pub fn lee(texto: ref Text) -> Num effects { alloc } {
+    let mut signo: I64 = 1;
+    let mut m: U64 = 0;
+    for b in texto.bytes() {
+        if b == 45 {
+            signo = -1;
+            continue;
+        }
+        let cifra: U64 = b - 48;
+        if m > (tope() - cifra) / 10 { return infinito(signo); }
+        m = m * 10 + cifra;
+    }
+    num(signo, m)
+}
+
+/// Si unas cotas están dentro de otras.
+pub fn cabe(x: ref Cotas, en: ref Cotas) -> Bool { not menor(ref x.de, ref en.de) and not menor(ref en.a, ref x.a) }
+
+/// Lo que está en las dos, aunque no haya nada.
+pub fn cruza(x: ref Cotas, y: ref Cotas) -> Cotas {
+    Cotas { de: el_mayor(ref x.de, ref y.de), a: el_menor(ref x.a, ref y.a) }
+}
+
+/// Lo que está en las dos, si hay algo.
+pub fn corta(x: ref Cotas, y: ref Cotas) -> Option[Cotas] {
+    let da = cruza(ref x, ref y);
+    if menor(ref da.a, ref da.de) { None } else { Some(da) }
+}
+
+/// Lo que va de unas a otras.
+pub fn abarca(x: ref Cotas, y: ref Cotas) -> Cotas {
+    Cotas { de: el_menor(ref x.de, ref y.de), a: el_mayor(ref x.a, ref y.a) }
+}
+
+fn veces(x: ref Num, y: ref Num) -> Num {
+    if x.m == 0 or y.m == 0 { return natural(0); }
+    let signo: I64 = if x.signo == y.signo { 1 } else { -1 };
+    if x.m > tope() / y.m { infinito(signo) } else { Num { signo: signo, m: x.m * y.m } }
+}
+
+/// La división tira los decimales.
+fn entre(x: ref Num, y: ref Num) -> Num { num(if x.signo == y.signo { 1 } else { -1 }, x.m / y.m) }
+
+/// `x >> cuanto`: hacia abajo, también los negativos.
+fn baja(x: ref Num, cuanto: U64) -> Num {
+    if x.signo > 0 { natural(x.m >> cuanto) } else { num(-1, ((x.m - 1) >> cuanto) + 1) }
+}
+
+/// Desde el menor hasta el mayor de cuatro.
+fn esquinas(p: Num, q: Num, r: Num, s: Num) -> Cotas {
+    let uno = Cotas { de: el_menor(ref p, ref q), a: el_mayor(ref p, ref q) };
+    let otro = Cotas { de: el_menor(ref r, ref s), a: el_mayor(ref r, ref s) };
+    abarca(ref uno, ref otro)
+}
+
+fn productos(x: ref Cotas, y: ref Cotas) -> Cotas {
+    esquinas(veces(ref x.de, ref y.de), veces(ref x.de, ref y.a), veces(ref x.a, ref y.de), veces(ref x.a, ref y.a))
+}
+
+fn cocientes(x: ref Cotas, y: ref Cotas) -> Cotas {
+    esquinas(entre(ref x.de, ref y.de), entre(ref x.de, ref y.a), entre(ref x.a, ref y.de), entre(ref x.a, ref y.a))
+}
+
+/// Lo que queda al dividir: no llega al divisor, no se pasa de `x` y lleva su signo.
+fn restos(x: ref Cotas, y: ref Cotas) -> Cotas {
+    let mayor = natural((if y.de.m > y.a.m { y.de.m } else { y.a.m }) - 1);
+    let abajo = negado(ref mayor);
+    let cero = natural(0);
+    if not es_negativo(ref x.de) { Cotas { de: cero, a: el_menor(ref mayor, ref x.a) } }
+        else if not menor(ref cero, ref x.a) { Cotas { de: el_mayor(ref abajo, ref x.de), a: cero } }
+        else { Cotas { de: abajo, a: mayor } }
+}
+
+/// Cuánto se desplaza: su comprobación, que va antes, ya lo deja entre 0 y 63.
+fn cuanto(x: ref Num) -> U64 { if x.signo < 0 { 0 } else if x.signo == 2 or x.m > 63 { 63 } else { x.m } }
+
+/// Los bits de un número, todos a 1 desde el más alto.
+fn unos(m: U64) -> U64 {
+    let mut da = m;
+    let mut k: U64 = 1;
+    while k < 64 {
+        da = da | (da >> k);
+        k *= 2;
+    }
+    da
+}
+
+/// Entre qué números está `x op y`, sin recortarlo a su tipo, si se sabe. `op`: cuál de `con_tipos.cuentas()`, sin las que
+/// dan la vuelta.
+pub fn cuenta(op: U32, x: ref Cotas, y: ref Cotas) -> Option[Cotas] {
+    let x_es = not es_negativo(ref x.de);
+    let y_es = not es_negativo(ref y.de);
+    // Con el divisor de un solo signo, la división crece o baja con cada lado.
+    let divide = (y_es and y.de.m > 0) or es_negativo(ref y.a);
+    match op {
+        0 => Some(Cotas { de: suma(ref x.de, ref y.de), a: suma(ref x.a, ref y.a) }),
+        1 => Some(Cotas { de: resta(ref x.de, ref y.a), a: resta(ref x.a, ref y.de) }),
+        2 => Some(productos(ref x, ref y)),
+        3 => if divide { Some(cocientes(ref x, ref y)) } else { None },
+        4 => if divide { Some(restos(ref x, ref y)) } else { None },
+        8 => {
+            if x_es and y_es { Some(Cotas { de: natural(0), a: el_menor(ref x.a, ref y.a) }) }
+                else if y_es { Some(Cotas { de: natural(0), a: y.a.copy() }) }
+                else if x_es { Some(Cotas { de: natural(0), a: x.a.copy() }) }
+                else { None }
+        },
+        11 => {
+            let dos = Cotas { de: natural(1 << cuanto(ref y.de)), a: natural(1 << cuanto(ref y.a)) };
+            Some(productos(ref x, ref dos))
+        },
+        12 => {
+            let uno = cuanto(ref y.de);
+            let otro = cuanto(ref y.a);
+            Some(esquinas(baja(ref x.de, uno), baja(ref x.de, otro), baja(ref x.a, uno), baja(ref x.a, otro)))
+        },
+        _ => {
+            // `|` y `^`. Sin signo, no salen más bits que los del mayor de los dos.
+            if (op != 9 and op != 10) or not x_es or not y_es { return None; }
+            let techo = natural(unos(if x.a.m > y.a.m { x.a.m } else { y.a.m }));
+            Some(Cotas { de: if op == 9 { el_mayor(ref x.de, ref y.de) } else { natural(0) }, a: techo })
+        },
+    }
+}

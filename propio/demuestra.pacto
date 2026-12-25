@@ -1,0 +1,1188 @@
+module propio.demuestra level 1
+
+// Quita las comprobaciones que nunca fallan. Es compilador/mir/src/demostrar.rs.
+//
+// Recorre los bloques de cada función hacia delante y sigue entre qué números está cada variable entera (`propio.cotas`) y
+// qué variable o largo de lista es menor que otro (`propio.hechos`): lo dicen las comparaciones, `len()`, las copias y las
+// sumas. Una comprobación que eso demuestra se quita.
+//
+// Ante la duda, la comprobación se queda. De lo que no se sabe vale todo su tipo, los enteros de 128 bits no se siguen, y si
+// el análisis no acaba la función se deja como estaba.
+
+use propio.analizador
+use propio.base
+use propio.con_tipos.{Clase, Que}
+use propio.cotas
+use propio.cotas.{Cotas, Num}
+use propio.hechos
+use propio.hechos.{Marcas, hecho}
+use propio.mir.{Es, Fin, Funcion, Hace, Mir, Paso}
+use propio.nombres
+use propio.tipador
+use propio.tipos
+
+/// Entre qué números está la variable `x`.
+type Suya {
+    x: U32,
+    son: Cotas,
+}
+
+/// Lo que se sabe si una condición vale una cosa. `nunca`: no puede valerla.
+type Lado {
+    nunca: Bool,
+    hechos: List[U64],
+    cotas: List[Suya],
+}
+
+/// Lo que se sabe si la variable `x` es verdad y si no.
+type Condicion {
+    x: U32,
+    si: Lado,
+    no: Lado,
+}
+
+/// La variable `x` guarda esa cuenta: otra igual vale lo mismo. `a` y `b` son variables, como en los hechos, o números: un
+/// sitio de los textos, a partir de `desde_numeros()`.
+type Guarda {
+    x: U32,
+    op: U32,
+    a: U32,
+    b: U32,
+}
+
+/// Lo que se sabe en un punto de la función. Cada lista va en orden de variable. De la que no está en `cotas`, su tipo.
+type Estado {
+    cotas: List[Suya],
+    hechos: List[U64],
+    condiciones: List[Condicion],
+    guardan: List[Guarda],
+    /// Aquí no se llega.
+    muerto: Bool,
+}
+
+/// Lo que hace falta saber de un tipo.
+type DeTipo {
+    /// El que hay debajo de sus condiciones.
+    base: U32,
+    es_entero: Bool,
+    /// Los bits y las cotas de un entero que se sigue; si no, 0 bits.
+    bits: U64,
+    son: Cotas,
+    /// De un Array, su tamaño más 1.
+    tamano: U64,
+}
+
+type Analisis {
+    tipos: List[DeTipo],
+    /// Por cada texto que es un número entero, cuánto vale.
+    numeros: List[Num],
+    /// Las cotas que dice la condición de un tipo. `x`: el tipo.
+    refinados: List[Suya],
+    len: U32,
+    en_rango: U32,
+    /// De la función que se mira: su primera variable, cuántas tiene, cuáles son parámetros `ref` y dónde empiezan sus bloques.
+    variables: U32,
+    hay: U32,
+    prestadas: List[Bool],
+    bloques: U32,
+}
+
+/// Las veces que puede cambiar la entrada de un bloque antes de ensanchar sus cotas.
+fn antes_de_ensanchar() -> U64 { 3 }
+
+/// Las vueltas que se dan antes de dejar una función como estaba.
+fn vueltas() -> U64 { 100000 }
+
+fn desde_numeros() -> U32 { 2147483648 }
+
+fn nada() -> Estado { Estado { cotas: [], hechos: [], condiciones: [], guardan: [], muerto: false } }
+
+fn sin_saber() -> Lado { Lado { nunca: false, hechos: [], cotas: [] } }
+
+fn imposible() -> Lado { Lado { nunca: true, hechos: [], cotas: [] } }
+
+// --- los tipos ---
+
+fn de_tipo(m: mut Mir, k: U32) -> DeTipo effects { alloc } {
+    let debajo = tipador.base_de(mut m.t, k);
+    let mut da = DeTipo { base: debajo, es_entero: false, bits: 0, son: cotas.todo(), tamano: 0 };
+    if tipador.es(ref m.t, debajo, m.t.c.t.s.array) {
+        let como = tipador.escribe(ref m.t, tipos.arg(ref m.t.c.t, debajo, 1));
+        // En un genérico, el tamaño puede ser un nombre.
+        if base.es_un_tamano(ref como) { da.tamano = cotas.lee(ref como).m + 1; }
+    }
+    if not tipador.es_entero(ref m.t, debajo) { return da; }
+    da.es_entero = true;
+    if debajo == m.t.i128 { return da; }
+    // Los cuatro primeros no llevan signo, y cada uno tiene el doble de bits que el anterior.
+    let sitio = tipador.sitio(ref m.t, debajo);
+    let bits: U64 = 8 << (sitio % 4);
+    let mitad: U64 = 1 << (bits - 1);
+    da.bits = bits;
+    da.son = if sitio < 4 {
+        Cotas { de: cotas.natural(0), a: cotas.natural(mitad - 1 + mitad) }
+    } else {
+        Cotas { de: cotas.num(-1, mitad), a: cotas.natural(mitad - 1) }
+    };
+    da
+}
+
+/// Sin las conversiones de fuera.
+fn sin_convertir(m: ref Mir, n: U32) -> U32 {
+    let mut da = n;
+    while m.t.nodos[da].que == Que.Convierte { da = tipador.suyo(ref m.t, da, 0); }
+    da
+}
+
+/// Las cotas que dice una condición que solo compara `value`, la variable 0, con números, con `and`. Si dice otra cosa, nada.
+fn de_condicion(m: ref Mir, n: U32, son: Cotas) -> Option[Cotas] effects { alloc } {
+    let x = ref m.t.nodos[n];
+    if x.que != Que.Y and x.que != Que.Compara { return None; }
+    let una = tipador.suyo(ref m.t, n, 0);
+    let otra = tipador.suyo(ref m.t, n, 1);
+    if x.que == Que.Y {
+        let Some(suyas) = de_condicion(ref m, una, son) else { return None; };
+        return de_condicion(ref m, otra, suyas);
+    }
+    let una = sin_convertir(ref m, una);
+    let otra = sin_convertir(ref m, otra);
+    let es_suya = m.t.nodos[una].que == Que.Local;
+    let numero = if es_suya { otra } else { una };
+    if m.t.nodos[if es_suya { una } else { otra }].que != Que.Local or m.t.nodos[numero].que != Que.Entero {
+        return None;
+    }
+    let k = cotas.lee(ref m.t.textos[m.t.nodos[numero].dato]);
+    let uno = cotas.natural(1);
+    let mut dice = cotas.todo();
+    // `==`, `!=`, `<`, `<=`, `>` y `>=`; con el número delante, al revés.
+    let op = if es_suya or x.dato < 2 { x.dato } else if x.dato < 4 { x.dato + 2 } else { x.dato - 2 };
+    match op {
+        0 => { dice = Cotas { de: k.copy(), a: k }; },
+        2 => { dice.a = cotas.resta(ref k, ref uno); },
+        3 => { dice.a = k; },
+        4 => { dice.de = cotas.suma(ref k, ref uno); },
+        5 => { dice.de = k; },
+        _ => { return None; },
+    }
+    cotas.corta(ref son, ref dice)
+}
+
+fn analisis(m: mut Mir) -> Analisis effects { alloc } {
+    let mut a = Analisis {
+        tipos: [],
+        numeros: [],
+        refinados: [],
+        len: nombres.numero(mut m.t.c.t.nombres, ref "len"),
+        en_rango: nombres.numero(mut m.t.c.t.nombres, ref "en_rango"),
+        variables: 0,
+        hay: 0,
+        prestadas: [],
+        bloques: 0,
+    };
+    // Mirar un tipo puede hacer otro.
+    let mut k: U32 = 0;
+    while k < m.t.c.t.tipos.len() {
+        a.tipos.push(de_tipo(mut m, k));
+        k += 1;
+    }
+    for _t in m.textos { a.numeros.push(cotas.natural(0)); }
+    for o in m.operandos { if o.es == Es.Entero { a.numeros[o.dato] = cotas.lee(ref m.textos[o.dato]); } }
+    for k in 0..m.t.refinados.len() {
+        let suyo = tipos.solo(mut m.t.c.t, m.t.refinados[k].nombre);
+        if suyo >= a.tipos.len() or a.tipos[suyo].bits == 0 { continue; }
+        match de_condicion(ref m, m.t.refinados[k].pred, a.tipos[suyo].son.copy()) {
+            Some(son) => a.refinados.push(Suya { x: suyo, son: son }),
+            None => {},
+        }
+    }
+    a
+}
+
+/// Lo que dice la condición de un tipo.
+fn de_refinado(a: ref Analisis, k: U32) -> Option[Cotas] {
+    for r in a.refinados { if r.x == k { return Some(r.son.copy()); } }
+    None
+}
+
+/// Las cotas de un entero que se sigue.
+fn limites(a: ref Analisis, k: U32) -> Option[Cotas] {
+    if a.tipos[k].bits == 0 { None } else { Some(a.tipos[k].son.copy()) }
+}
+
+fn su_tipo(m: ref Mir, a: ref Analisis, x: U32) -> U32 { m.variables[a.variables + x].tipo }
+
+// --- listas en orden de variable ---
+
+/// El sitio de `x`, o del primero que va detrás.
+fn sitio(l: ref List[Suya], x: U32) -> U64 {
+    let mut desde: U64 = 0;
+    let mut hasta = l.len();
+    while desde < hasta {
+        let medio = desde + (hasta - desde) / 2;
+        if l[medio].x < x { desde = medio + 1; } else { hasta = medio; }
+    }
+    desde
+}
+
+fn busca(l: ref List[Suya], x: U32) -> Option[Cotas] {
+    let k = sitio(ref l, x);
+    if k < l.len() and l[k].x == x { Some(l[k].son.copy()) } else { None }
+}
+
+fn quita(l: mut List[Suya], x: U32) {
+    let mut k = sitio(ref l, x);
+    if k == l.len() or l[k].x != x { return; }
+    while k + 1 < l.len() {
+        let otra = l[k + 1].copy();
+        l[k] = otra;
+        k += 1;
+    }
+    let _fuera = l.pop();
+}
+
+fn pon(l: mut List[Suya], x: U32, son: Cotas) effects { alloc } {
+    let k = sitio(ref l, x);
+    if k < l.len() and l[k].x == x {
+        l[k].son = son;
+        return;
+    }
+    let nueva = Suya { x: x, son: son };
+    l.push(nueva.copy());
+    let mut j = l.len() - 1;
+    while j > k {
+        let otra = l[j - 1].copy();
+        l[j] = otra;
+        j -= 1;
+    }
+    l[k] = nueva;
+}
+
+/// Las de dos listas: de la que está en las dos, lo que dicen a la vez.
+fn suma_cotas(p: ref List[Suya], q: ref List[Suya]) -> List[Suya] effects { alloc } {
+    let mut da: List[Suya] = [];
+    let mut i: U64 = 0;
+    let mut j: U64 = 0;
+    while i < p.len() or j < q.len() {
+        if j == q.len() or (i < p.len() and p[i].x < q[j].x) {
+            da.push(p[i].copy());
+            i += 1;
+        } else if i == p.len() or q[j].x < p[i].x {
+            da.push(q[j].copy());
+            j += 1;
+        } else {
+            da.push(Suya { x: p[i].x, son: cotas.cruza(ref p[i].son, ref q[j].son) });
+            i += 1;
+            j += 1;
+        }
+    }
+    da
+}
+
+/// Las que están en las dos listas, y lo que abarcan entre las dos.
+fn cotas_comunes(p: ref List[Suya], q: ref List[Suya]) -> List[Suya] effects { alloc } {
+    let mut da: List[Suya] = [];
+    let mut j: U64 = 0;
+    for s in p {
+        while j < q.len() and q[j].x < s.x { j += 1; }
+        if j < q.len() and q[j].x == s.x { da.push(Suya { x: s.x, son: cotas.abarca(ref s.son, ref q[j].son) }); }
+    }
+    da
+}
+
+fn cotas_iguales(p: ref List[Suya], q: ref List[Suya]) -> Bool {
+    if p.len() != q.len() { return false; }
+    for k in 0..p.len() { if p[k].x != q[k].x or not cotas.iguales(ref p[k].son, ref q[k].son) { return false; } }
+    true
+}
+
+fn solo_vivas(l: ref List[Suya], vivas: ref List[U64]) -> List[Suya] effects { alloc } {
+    let mut da: List[Suya] = [];
+    for s in l { if hechos.esta(ref vivas, s.x) { da.push(s.copy()); } }
+    da
+}
+
+/// El sitio de la condición de `x`, si la hay.
+fn condicion_de(e: ref Estado, x: U32) -> Option[U64] {
+    for k in 0..e.condiciones.len() { if e.condiciones[k].x == x { return Some(k); } }
+    None
+}
+
+/// Si dos números o variables de una cuenta son lo mismo.
+fn mismo(m: ref Mir, p: U32, q: U32) -> Bool {
+    p == q
+        or (p >= desde_numeros()
+            and q >= desde_numeros()
+            and m.textos[p - desde_numeros()] == m.textos[q - desde_numeros()])
+}
+
+// --- qué variables se van a leer ---
+
+fn apunta(bits: mut List[U64], desde: U64, x: U32) {
+    let k = desde + (x >> 6);
+    bits[k] = bits[k] | (1 << (x & 63));
+}
+
+/// Las que lee un operando.
+fn lee(m: ref Mir, a: ref Analisis, o: U32, bits: mut List[U64], desde: U64) {
+    let suyo = ref m.operandos[o];
+    match suyo.es {
+        Es.Variable => apunta(mut bits, desde, suyo.dato - a.variables),
+        Es.Campo => lee(ref m, ref a, suyo.de, mut bits, desde),
+        Es.Carga => lee(ref m, ref a, suyo.de, mut bits, desde),
+        Es.Indice => {
+            lee(ref m, ref a, suyo.de, mut bits, desde);
+            lee(ref m, ref a, suyo.dato, mut bits, desde);
+        },
+        _ => {},
+    }
+}
+
+/// Lo que se lee antes de un paso, sabiendo lo que se lee después.
+fn lee_paso(m: ref Mir, a: ref Analisis, p: ref Paso, bits: mut List[U64]) {
+    if p.en != 0 {
+        let en = ref m.operandos[p.en];
+        let suelta = p.hace == Hace.Marca or p.hace == Hace.SueltaSi or p.hace == Hace.Suelta;
+        if suelta or en.es != Es.Variable {
+            lee(ref m, ref a, p.en, mut bits, 0);
+        } else {
+            let x = en.dato - a.variables;
+            bits[x >> 6] = bits[x >> 6] & ~(1 << (x & 63));
+        }
+    }
+    for k in p.primero..p.primero + p.cuantos { lee(ref m, ref a, m.args[k].n, mut bits, 0); }
+}
+
+/// Las variables vivas al entrar en cada bloque: las que algo leerá antes de que valgan otra cosa. Son bits, `ancho` números
+/// por bloque.
+fn vivas(m: ref Mir, a: ref Analisis, f: ref Funcion, ancho: U64) -> List[U64] effects { alloc } {
+    let cuantos: U64 = f.hasta_bloque - f.bloques;
+    let mut da: List[U64] = [];
+    for _k in 0..cuantos * ancho { da.push(0); }
+    let mut bits: List[U64] = [];
+    for _k in 0..ancho { bits.push(0); }
+    let mut cambia = true;
+    while cambia {
+        cambia = false;
+        let mut k = cuantos;
+        while k > 0 {
+            k -= 1;
+            let b = ref m.bloques[f.bloques + k];
+            let va_a_una = b.fin == Fin.Salta or b.fin == Fin.Si or b.fin == Fin.Segun;
+            let va_a_otra = b.fin == Fin.Si or b.fin == Fin.Segun;
+            for j in 0..ancho {
+                let mut suyos: U64 = 0;
+                if va_a_una { suyos = da[(b.a - f.bloques) * ancho + j]; }
+                if va_a_otra { suyos = suyos | da[(b.b - f.bloques) * ancho + j]; }
+                bits[j] = suyos;
+            }
+            if b.mira != 0 { lee(ref m, ref a, b.mira, mut bits, 0); }
+            let mut j = b.hasta;
+            while j > b.desde {
+                j -= 1;
+                lee_paso(ref m, ref a, ref m.pasos[j], mut bits);
+            }
+            for j in 0..ancho {
+                if da[k * ancho + j] != bits[j] {
+                    da[k * ancho + j] = bits[j];
+                    cambia = true;
+                }
+            }
+        }
+    }
+    da
+}
+
+// --- olvidar ---
+
+/// La variable viva que vale lo mismo que `t`, si `t` no lo está; si no hay ninguna, `t`. Si hay varias, la primera.
+fn viva_igual(e: ref Estado, t: U32, bits: ref List[U64], s: mut Marcas) -> U32 effects { alloc } {
+    if t >= desde_numeros() or hechos.esta(ref bits, t >> 1) { return t; }
+    let mut iguales: List[U32] = [];
+    for b in hechos.alcanza(ref e.hechos, t, mut s) {
+        if b != t and hechos.llega(ref s, b) == 1 and hechos.esta(ref bits, b >> 1) { iguales.push(b); }
+    }
+    let mut da = t;
+    for b in iguales {
+        if da != t and da < b { continue; }
+        let _hasta = hechos.alcanza(ref e.hechos, b, mut s);
+        if hechos.llega(ref s, t) == 1 { da = b; }
+    }
+    da
+}
+
+fn vive(bits: ref List[U64], t: U32) -> Bool { t >= desde_numeros() or hechos.esta(ref bits, t >> 1) }
+
+/// Deja solo lo que nombra variables vivas, tras encadenar los hechos para no perder lo que pasaba por las otras.
+fn poda(e: mut Estado, vivas_en: ref List[U64], desde: U64, ancho: U64, s: mut Marcas) effects { alloc } {
+    let mut bits: List[U64] = [];
+    for k in desde..desde + ancho { bits.push(vivas_en[k]); }
+    // Lo que ya no vive y entra en una cuenta se cambia por algo vivo que valga lo mismo.
+    for k in 0..e.guardan.len() {
+        let una = viva_igual(ref e, e.guardan[k].a, ref bits, mut s);
+        let otra = viva_igual(ref e, e.guardan[k].b, ref bits, mut s);
+        e.guardan[k].a = una;
+        e.guardan[k].b = otra;
+    }
+    // Una variable que guarda una cuenta de cosas vivas sigue sirviendo de nombre para esa cuenta. Se repite porque una cuenta
+    // puede usar otra: `izq + t`, con `t = 2 * ancho`.
+    let mut cambia = true;
+    while cambia {
+        cambia = false;
+        for g in e.guardan {
+            if hechos.esta(ref bits, g.x) or not vive(ref bits, g.a) or not vive(ref bits, g.b) { continue; }
+            apunta(mut bits, 0, g.x);
+            cambia = true;
+        }
+    }
+    let mut quedan: List[Condicion] = [];
+    for c in e.condiciones {
+        if not hechos.esta(ref bits, c.x) { continue; }
+        // Lo que ya se sabía vale también cuando valga cada condición.
+        let si = poda_lado(ref e, ref c.si, ref bits, mut s);
+        let no = poda_lado(ref e, ref c.no, ref bits, mut s);
+        quedan.push(Condicion { x: c.x, si: si, no: no });
+    }
+    e.condiciones = quedan;
+    let suyos = hechos.cierra(ref e.hechos, ref bits, mut s);
+    e.hechos = suyos;
+    let suyas = solo_vivas(ref e.cotas, ref bits);
+    e.cotas = suyas;
+    let mut guardan: List[Guarda] = [];
+    for g in e.guardan {
+        if hechos.esta(ref bits, g.x) and vive(ref bits, g.a) and vive(ref bits, g.b) { guardan.push(g.copy()); }
+    }
+    e.guardan = guardan;
+}
+
+fn poda_lado(e: ref Estado, l: ref Lado, bits: ref List[U64], s: mut Marcas) -> Lado effects { alloc } {
+    if l.nunca { return imposible(); }
+    let todos = hechos.junta(ref l.hechos, ref e.hechos);
+    let todas = suma_cotas(ref l.cotas, ref e.cotas);
+    Lado { nunca: false, hechos: hechos.cierra(ref todos, ref bits, mut s), cotas: solo_vivas(ref todas, ref bits) }
+}
+
+/// Olvida todo lo que nombra a `t`, que puede ser el largo de una lista.
+fn olvida(e: mut Estado, t: U32) effects { alloc } {
+    let es_largo = t & 1 == 1;
+    let x = t >> 1;
+    hechos.olvida(mut e.hechos, t);
+    let mut hay = false;
+    for g in e.guardan { if g.a == t or g.b == t or (g.x == x and not es_largo) { hay = true; } }
+    if hay {
+        let mut guardan: List[Guarda] = [];
+        for g in e.guardan { if g.a != t and g.b != t and (g.x != x or es_largo) { guardan.push(g.copy()); } }
+        e.guardan = guardan;
+    }
+    if not es_largo {
+        quita(mut e.cotas, x);
+        if condicion_de(ref e, x).is_some() {
+            let mut quedan: List[Condicion] = [];
+            for c in e.condiciones { if c.x != x { quedan.push(c.copy()); } }
+            e.condiciones = quedan;
+        }
+    }
+    for k in 0..e.condiciones.len() {
+        olvida_lado(mut e.condiciones[k].si, t);
+        olvida_lado(mut e.condiciones[k].no, t);
+    }
+}
+
+fn olvida_lado(l: mut Lado, t: U32) {
+    hechos.olvida(mut l.hechos, t);
+    if t & 1 == 0 { quita(mut l.cotas, t >> 1); }
+}
+
+// --- lo que se sabe ---
+
+/// La variable de un operando, como en los hechos, si es una entera.
+fn cosa(m: ref Mir, a: ref Analisis, o: U32) -> Option[U32] {
+    if m.operandos[o].es == Es.Variable { Some((m.operandos[o].dato - a.variables) * 2) } else { None }
+}
+
+/// La variable de la que sale un lugar.
+fn raiz(m: ref Mir, a: ref Analisis, o: U32) -> Option[U32] {
+    let suyo = ref m.operandos[o];
+    match suyo.es {
+        Es.Variable => Some(suyo.dato - a.variables),
+        Es.Campo => raiz(ref m, ref a, suyo.de),
+        Es.Indice => raiz(ref m, ref a, suyo.de),
+        Es.Carga => raiz(ref m, ref a, suyo.de),
+        _ => None,
+    }
+}
+
+fn de_variable(m: ref Mir, a: ref Analisis, e: ref Estado, x: U32) -> Option[Cotas] {
+    let suyas = busca(ref e.cotas, x);
+    if suyas.is_some() { suyas } else { limites(ref a, su_tipo(ref m, ref a, x)) }
+}
+
+/// Lo que puede valer un operando.
+fn vale(m: ref Mir, a: ref Analisis, e: ref Estado, o: U32) -> Option[Cotas] {
+    let suyo = ref m.operandos[o];
+    match suyo.es {
+        Es.Variable => de_variable(ref m, ref a, ref e, suyo.dato - a.variables),
+        Es.Entero => {
+            if a.tipos[suyo.tipo].bits == 0 { return None; }
+            let k = ref a.numeros[suyo.dato];
+            Some(Cotas { de: k.copy(), a: k.copy() })
+        },
+        Es.Decimal => None,
+        Es.Logico => None,
+        Es.Unidad => None,
+        Es.Nulo => None,
+        _ => limites(ref a, suyo.tipo),
+    }
+}
+
+/// `x` pasa a estar entre esas cotas, recortadas a su tipo. Si no se sabe nada, vale todo su tipo.
+fn fija(m: ref Mir, a: ref Analisis, e: mut Estado, x: U32, son: Option[Cotas]) effects { alloc } {
+    let suyas = recorta(ref m, ref a, x, son);
+    match suyas { Some(c) => pon(mut e.cotas, x, c.copy()), None => quita(mut e.cotas, x) }
+}
+
+/// Lo que hay que apuntar de `x`: nada si es todo su tipo.
+fn recorta(m: ref Mir, a: ref Analisis, x: U32, son: Option[Cotas]) -> Option[Cotas] {
+    let Some(suyas) = son else { return None; };
+    let Some(todas) = limites(ref a, su_tipo(ref m, ref a, x)) else { return None; };
+    let Some(da) = cotas.corta(ref suyas, ref todas) else { return None; };
+    if cotas.iguales(ref da, ref todas) { None } else { Some(da) }
+}
+
+/// Suma a lo que se sabe lo que dice una condición, también de las variables que valen lo mismo.
+fn aplica(m: ref Mir, a: ref Analisis, e: mut Estado, l: ref Lado) effects { alloc } {
+    if l.nunca {
+        e.muerto = true;
+        return;
+    }
+    let todos = hechos.junta(ref e.hechos, ref l.hechos);
+    e.hechos = todos;
+    for c in l.cotas {
+        let mut iguales = [c.x];
+        for y in 0..a.hay {
+            if y != c.x and hechos.dice(ref e.hechos, c.x * 2, y * 2) and hechos.dice(ref e.hechos, y * 2, c.x * 2) {
+                iguales.push(y);
+            }
+        }
+        for y in iguales {
+            let Some(suyas) = de_variable(ref m, ref a, ref e, y) else { continue; };
+            let quedan = cotas.corta(ref suyas, ref c.son);
+            if quedan.is_none() { e.muerto = true; } else { fija(ref m, ref a, mut e, y, quedan); }
+        }
+    }
+}
+
+/// Apunta en `l` que `x` está también entre esas cotas.
+fn acota(l: mut Lado, x: U32, son: Cotas) effects { alloc } {
+    let nuevas = match busca(ref l.cotas, x) { Some(c) => cotas.cruza(ref c, ref son), None => son };
+    pon(mut l.cotas, x, nuevas);
+}
+
+/// Apunta en `l` que `p < q`, si es estricto, o `p <= q`.
+fn compara(m: ref Mir, a: ref Analisis, e: ref Estado, l: mut Lado, p: U32, q: U32, estricto: Bool) effects { alloc } {
+    let cp = cosa(ref m, ref a, p);
+    let cq = cosa(ref m, ref a, q);
+    let uno = cotas.natural(if estricto { 1 } else { 0 });
+    match cp {
+        Some(x) => {
+            match cq {
+                Some(y) => hechos.mete(mut l.hechos, hecho(x, y, estricto)),
+                None => {},
+            }
+            match vale(ref m, ref a, ref e, q) {
+                Some(c) => acota(mut l, x >> 1, Cotas { de: cotas.todo().de, a: cotas.resta(ref c.a, ref uno) }),
+                None => {},
+            }
+        },
+        None => {},
+    }
+    match cq {
+        Some(y) => match vale(ref m, ref a, ref e, p) {
+            Some(c) => acota(mut l, y >> 1, Cotas { de: cotas.suma(ref c.de, ref uno), a: cotas.todo().a }),
+            None => {},
+        },
+        None => {},
+    }
+}
+
+/// Lo que se sabe si `p op q` es verdad y si no. `op`: cuál de `con_tipos.comparaciones()`.
+fn comparacion(m: ref Mir, a: ref Analisis, e: ref Estado, op: U32, p: U32, q: U32) -> Condicion effects { alloc } {
+    let mut si = sin_saber();
+    let mut no = sin_saber();
+    match op {
+        0 => {
+            compara(ref m, ref a, ref e, mut si, p, q, false);
+            compara(ref m, ref a, ref e, mut si, q, p, false);
+        },
+        1 => {
+            compara(ref m, ref a, ref e, mut no, p, q, false);
+            compara(ref m, ref a, ref e, mut no, q, p, false);
+        },
+        2 => {
+            compara(ref m, ref a, ref e, mut si, p, q, true);
+            compara(ref m, ref a, ref e, mut no, q, p, false);
+        },
+        3 => {
+            compara(ref m, ref a, ref e, mut si, p, q, false);
+            compara(ref m, ref a, ref e, mut no, q, p, true);
+        },
+        4 => {
+            compara(ref m, ref a, ref e, mut si, q, p, true);
+            compara(ref m, ref a, ref e, mut no, p, q, false);
+        },
+        _ => {
+            compara(ref m, ref a, ref e, mut si, q, p, false);
+            compara(ref m, ref a, ref e, mut no, p, q, true);
+        },
+    }
+    Condicion { x: 0, si: si, no: no }
+}
+
+// --- los pasos ---
+
+/// Un lado de una cuenta, si es una variable entera o un número.
+fn de_cuenta(m: ref Mir, a: ref Analisis, o: U32) -> Option[U32] {
+    if m.operandos[o].es == Es.Entero { Some(desde_numeros() + m.operandos[o].dato) } else { cosa(ref m, ref a, o) }
+}
+
+/// Las variables que guardan la cuenta `op` de `p` y `q`, o de algo que vale lo mismo.
+fn que_guardan(m: ref Mir, e: ref Estado, op: U32, p: U32, q: U32, s: mut Marcas) -> List[U32] effects { alloc } {
+    let mut da: List[U32] = [];
+    for g in e.guardan {
+        if g.op == op and valen_igual(ref m, ref e, g.a, p, mut s) and valen_igual(ref m, ref e, g.b, q, mut s) {
+            da.push(g.x);
+        }
+    }
+    da
+}
+
+fn valen_igual(m: ref Mir, e: ref Estado, p: U32, q: U32, s: mut Marcas) -> Bool effects { alloc } {
+    if p >= desde_numeros() or q >= desde_numeros() { return mismo(ref m, p, q); }
+    hechos.menor_o_igual(ref e.hechos, p, q, mut s) and hechos.menor_o_igual(ref e.hechos, q, p, mut s)
+}
+
+/// Si lo menos que vale algo es 0 o más, y si es 1 o más.
+fn al_menos(son: ref Option[Cotas], cuanto: U64) -> Bool {
+    let k = cotas.natural(cuanto);
+    match son { Some(c) => not cotas.menor(ref c.de, ref k), None => false }
+}
+
+/// Lo que da una cuenta entre enteros.
+fn cotas_de_cuenta(a: ref Analisis, op: U32, p: ref Option[Cotas], q: ref Option[Cotas], tipo: U32) -> Option[Cotas] {
+    let Some(todas) = limites(ref a, tipo) else { return None; };
+    let mut da: Option[Cotas] = None;
+    // Las que dan la vuelta se miran como las otras.
+    let como: U32 = if op >= 5 and op <= 7 { op - 5 } else { op };
+    match p {
+        Some(x) => { da = match q { Some(y) => cotas.cuenta(como, ref x, ref y), None => tapa(op, ref x) }; },
+        None => match q {
+            Some(y) => { da = tapa(op, ref y); },
+            None => {},
+        },
+    }
+    let Some(son) = da else { return None; };
+    // Si una de las que dan la vuelta o pierden bits puede pasarse, no se sabe nada. Las demás, si se pasaran, ya habrían
+    // parado en su comprobación, que va antes.
+    if (como != op or op == 11) and not cotas.cabe(ref son, ref todas) { return None; }
+    cotas.corta(ref son, ref todas)
+}
+
+/// `x & 15` está entre 0 y 15 aunque de `x` no se sepa nada.
+fn tapa(op: U32, k: ref Cotas) -> Option[Cotas] {
+    if op == 8 and not cotas.es_negativo(ref k.de) { Some(Cotas { de: cotas.natural(0), a: k.a.copy() }) } else { None }
+}
+
+/// Lo que se sabe después de un paso.
+fn paso(m: ref Mir, a: ref Analisis, e: mut Estado, p: ref Paso, s: mut Marcas) effects { alloc } {
+    if p.en == 0 {
+        tras_mirar(ref m, ref a, mut e, ref p);
+        return;
+    }
+    if p.hace == Hace.Marca or p.hace == Hace.SueltaSi or p.hace == Hace.Suelta { return; }
+    // A una parte de algo solo se le da un valor ya calculado.
+    let Some(suya) = cosa(ref m, ref a, p.en) else { return; };
+    let x = suya >> 1;
+    let largo = suya + 1;
+    let hay = p.cuantos > 0;
+    let uno = if hay { m.args[p.primero].n } else { 0 };
+    let otro = if p.cuantos > 1 { m.args[p.primero + 1].n } else { 0 };
+    let mut nuevos: List[U64] = [];
+    let mut condicion: Option[Condicion] = None;
+    let mut guarda: Option[Guarda] = None;
+    let mut son: Option[Cotas] = None;
+    if p.hace == Hace.Usa or p.hace == Hace.Convierte {
+        son = vale(ref m, ref a, ref e, uno);
+        match cosa(ref m, ref a, uno) {
+            Some(y) => {
+                nuevos = [hecho(suya, y, false), hecho(y, suya, false)];
+                match condicion_de(ref e, y >> 1) {
+                    Some(k) => { condicion = Some(e.condiciones[k].copy()); },
+                    None => {},
+                }
+            },
+            None => {},
+        }
+        if p.hace == Hace.Usa and m.operandos[uno].es == Es.Logico {
+            let es_verdad = m.operandos[uno].dato == 1;
+            condicion = Some(Condicion {
+                x: x,
+                si: if es_verdad { sin_saber() } else { imposible() },
+                no: if es_verdad { imposible() } else { sin_saber() },
+            });
+        }
+        if p.hace == Hace.Convierte { son = en_su_tipo(ref a, p.tipo, son); }
+    } else if p.hace == Hace.No {
+        match cosa(ref m, ref a, uno) {
+            Some(y) => match condicion_de(ref e, y >> 1) {
+                Some(k) => {
+                    let c = ref e.condiciones[k];
+                    condicion = Some(Condicion { x: x, si: c.no.copy(), no: c.si.copy() });
+                },
+                None => {},
+            },
+            None => {},
+        }
+    } else if p.hace == Hace.Compara and a.tipos[p.tipo].es_entero {
+        condicion = Some(comparacion(ref m, ref a, ref e, p.dato, uno, otro));
+    } else if p.hace == Hace.Cuenta and a.tipos[p.tipo].es_entero {
+        match de_cuenta(ref m, ref a, uno) {
+            Some(q) => match de_cuenta(ref m, ref a, otro) {
+                Some(r) => {
+                    for y in que_guardan(ref m, ref e, p.dato, q, r, mut s) {
+                        if y == x { continue; }
+                        nuevos.push(hecho(suya, y * 2, false));
+                        nuevos.push(hecho(y * 2, suya, false));
+                    }
+                    if q != suya and r != suya { guarda = Some(Guarda { x: x, op: p.dato, a: q, b: r }); }
+                },
+                None => {},
+            },
+            None => {},
+        }
+        let de_uno = vale(ref m, ref a, ref e, uno);
+        let de_otro = vale(ref m, ref a, ref e, otro);
+        // Una suma no baja de ninguno de sus lados si el otro no es negativo; una resta no sube del primero.
+        match cosa(ref m, ref a, uno) {
+            Some(q) => {
+                if p.dato == 0 and al_menos(ref de_otro, 0) { nuevos.push(hecho(q, suya, al_menos(ref de_otro, 1))); }
+                if p.dato == 1 and al_menos(ref de_otro, 0) { nuevos.push(hecho(suya, q, al_menos(ref de_otro, 1))); }
+            },
+            None => {},
+        }
+        match cosa(ref m, ref a, otro) {
+            Some(r) => {
+                if p.dato == 0 and al_menos(ref de_uno, 0) { nuevos.push(hecho(r, suya, al_menos(ref de_uno, 1))); }
+            },
+            None => {},
+        }
+        son = cotas_de_cuenta(ref a, p.dato, ref de_uno, ref de_otro, p.tipo);
+    } else if p.hace == Hace.Metodo and p.dato == a.len {
+        match cosa(ref m, ref a, uno) {
+            Some(l) => { nuevos = [hecho(suya, l + 1, false), hecho(l + 1, suya, false)]; },
+            None => {},
+        }
+        son = Some(Cotas { de: cotas.natural(0), a: cotas.natural(9223372036854775807) });
+    } else if (p.hace == Hace.Metodo and p.dato != a.en_rango) or p.hace == Hace.Llave or p.hace == Hace.DeDecimal {
+        // Puede cambiar el largo de las listas que recibe.
+        for k in p.primero..p.primero + p.cuantos {
+            match raiz(ref m, ref a, m.args[k].n) {
+                Some(l) => { if l >= a.prestadas.len() or not a.prestadas[l] { olvida(mut e, l * 2 + 1); } },
+                None => {},
+            }
+        }
+    } else if p.hace == Hace.Llama or p.hace == Hace.LlamaFuera or p.hace == Hace.Reparte {
+        for k in p.primero..p.primero + p.cuantos {
+            if m.args[k].modo != analizador.modo_mut() { continue; }
+            match raiz(ref m, ref a, m.args[k].n) {
+                Some(l) => {
+                    olvida(mut e, l * 2);
+                    olvida(mut e, l * 2 + 1);
+                },
+                None => {},
+            }
+        }
+    }
+    olvida(mut e, suya);
+    olvida(mut e, largo);
+    fija(ref m, ref a, mut e, x, son);
+    // Lo que nombra lo que valía antes `x` ya no vale.
+    let mismo_x = hecho(suya, suya, false);
+    for h in nuevos { if h | 1 != mismo_x | 1 { hechos.mete(mut e.hechos, h); } }
+    match guarda {
+        Some(g) => e.guardan.push(g.copy()),
+        None => {},
+    }
+    match condicion {
+        Some(c) => e.condiciones.push(Condicion { x: x, si: c.si.copy(), no: c.no.copy() }),
+        None => { return; },
+    }
+    let k = e.condiciones.len() - 1;
+    olvida_lado(mut e.condiciones[k].si, suya);
+    olvida_lado(mut e.condiciones[k].no, suya);
+}
+
+fn en_su_tipo(a: ref Analisis, k: U32, son: Option[Cotas]) -> Option[Cotas] {
+    let Some(c) = son else { return None; };
+    let Some(todas) = limites(ref a, k) else { return None; };
+    cotas.corta(ref c, ref todas)
+}
+
+/// Lo que se sabe después de una comprobación que no ha parado el programa.
+fn tras_mirar(m: ref Mir, a: ref Analisis, e: mut Estado, p: ref Paso) effects { alloc } {
+    if p.cuantos == 0 { return; }
+    let uno = m.args[p.primero].n;
+    if p.hace == Hace.MiraIndice {
+        let Some(l) = cosa(ref m, ref a, uno) else { return; };
+        match cosa(ref m, ref a, m.args[p.primero + 1].n) {
+            Some(i) => hechos.mete(mut e.hechos, hecho(i, l + 1, true)),
+            None => {},
+        }
+        return;
+    }
+    let Some(suya) = cosa(ref m, ref a, uno) else { return; };
+    let x = suya >> 1;
+    if p.hace == Hace.MiraRequiere or p.hace == Hace.MiraAsegura {
+        let Some(k) = condicion_de(ref e, x) else { return; };
+        let l = e.condiciones[k].si.copy();
+        aplica(ref m, ref a, mut e, ref l);
+    } else if p.hace == Hace.MiraRefinado {
+        let Some(dice) = de_refinado(ref a, p.tipo) else { return; };
+        let mut son = Some(dice.copy());
+        match de_variable(ref m, ref a, ref e, x) {
+            Some(c) => {
+                let las_dos = cotas.corta(ref c, ref dice);
+                if las_dos.is_some() { son = las_dos; }
+            },
+            None => {},
+        }
+        fija(ref m, ref a, mut e, x, son);
+    } else if p.hace == Hace.MiraRango {
+        let son = en_su_tipo(ref a, p.tipo, de_variable(ref m, ref a, ref e, x));
+        fija(ref m, ref a, mut e, x, son);
+    }
+}
+
+// --- lo que nunca falla ---
+
+/// Si una comprobación no puede fallar con lo que se sabe.
+fn sobra(m: ref Mir, a: ref Analisis, e: ref Estado, p: ref Paso, s: mut Marcas) -> Bool effects { alloc } {
+    if p.cuantos == 0 { return false; }
+    let uno = m.args[p.primero].n;
+    match p.hace {
+        Hace.MiraCuenta => sobra_cuenta(ref m, ref a, ref e, ref p, mut s),
+        Hace.MiraIndice => sobra_indice(ref m, ref a, ref e, uno, m.args[p.primero + 1].n, mut s),
+        Hace.MiraDesplaza => {
+            let Some(b) = vale(ref m, ref a, ref e, uno) else { return false; };
+            let tope = Cotas { de: cotas.natural(0), a: cotas.natural(a.tipos[p.tipo].bits - 1) };
+            cotas.cabe(ref b, ref tope)
+        },
+        Hace.MiraCero => {
+            let Some(b) = vale(ref m, ref a, ref e, uno) else { return false; };
+            let cero = cotas.natural(0);
+            cotas.menor(ref cero, ref b.de) or cotas.es_negativo(ref b.a)
+        },
+        Hace.MiraRango => {
+            if a.tipos[p.de].bits == 0 { return false; }
+            let Some(todas) = limites(ref a, p.tipo) else { return false; };
+            let Some(son) = vale(ref m, ref a, ref e, uno) else { return false; };
+            cotas.cabe(ref son, ref todas)
+        },
+        _ => false,
+    }
+}
+
+fn sobra_cuenta(m: ref Mir, a: ref Analisis, e: ref Estado, p: ref Paso, s: mut Marcas) -> Bool effects { alloc } {
+    let Some(todas) = limites(ref a, p.tipo) else { return false; };
+    let uno = m.args[p.primero].n;
+    let otro = m.args[p.primero + 1].n;
+    let de_uno = vale(ref m, ref a, ref e, uno);
+    let de_otro = vale(ref m, ref a, ref e, otro);
+    let Some(x) = de_uno else { return false; };
+    let Some(y) = de_otro else { return false; };
+    match cotas.cuenta(p.dato, ref x, ref y) {
+        Some(son) => { if cotas.cabe(ref son, ref todas) { return true; } },
+        None => {},
+    }
+    if p.dato == 0 {
+        // `x + 1` con `x < y`, si `y` es del mismo tipo o un largo que cabe en él: no se pasa.
+        return (es_uno(ref y) and tiene_mayor(ref m, ref a, ref e, uno, p.tipo, mut s))
+            or (es_uno(ref x) and tiene_mayor(ref m, ref a, ref e, otro, p.tipo, mut s));
+    }
+    // Sin signo, `x - y` con `y <= x`.
+    if p.dato != 1 or cotas.es_negativo(ref todas.de) { return false; }
+    let Some(q) = cosa(ref m, ref a, uno) else { return false; };
+    let Some(r) = cosa(ref m, ref a, otro) else { return false; };
+    hechos.menor_o_igual(ref e.hechos, r, q, mut s)
+}
+
+/// Si es 0 o 1.
+fn es_uno(son: ref Cotas) -> Bool {
+    let hasta = Cotas { de: cotas.natural(0), a: cotas.natural(1) };
+    cotas.cabe(ref son, ref hasta)
+}
+
+/// Si se sabe que hay algo mayor que `o` que cabe en ese tipo.
+fn tiene_mayor(m: ref Mir, a: ref Analisis, e: ref Estado, o: U32, tipo: U32, s: mut Marcas) -> Bool effects { alloc } {
+    let Some(x) = cosa(ref m, ref a, o) else { return false; };
+    let mayor_largo = cotas.natural(9223372036854775807);
+    let cabe_un_largo = not cotas.menor(ref a.tipos[tipo].son.a, ref mayor_largo);
+    for t in hechos.alcanza(ref e.hechos, x, mut s) {
+        if hechos.llega(ref s, t) < 2 { continue; }
+        if t & 1 == 1 {
+            if cabe_un_largo { return true; }
+        } else if a.tipos[su_tipo(ref m, ref a, t >> 1)].base == a.tipos[tipo].base {
+            return true;
+        }
+    }
+    false
+}
+
+fn sobra_indice(m: ref Mir, a: ref Analisis, e: ref Estado, l: U32, i: U32, s: mut Marcas) -> Bool effects { alloc } {
+    let Some(son) = vale(ref m, ref a, ref e, i) else { return false; };
+    if cotas.es_negativo(ref son.de) { return false; }
+    let suya = cosa(ref m, ref a, i);
+    let tamano = a.tipos[m.operandos[l].tipo].tamano;
+    if tamano > 0 {
+        // El largo de un Array es un número: cabe por sus cotas, o es menor que algo que no se pasa de él (`i < a.len()`).
+        let cuantos = cotas.natural(tamano - 1);
+        if cotas.menor(ref son.a, ref cuantos) { return true; }
+        let Some(x) = suya else { return false; };
+        let _hasta = hechos.alcanza(ref e.hechos, x, mut s);
+        for c in e.cotas {
+            if hechos.llega(ref s, c.x * 2) == 2 and not cotas.menor(ref cuantos, ref c.son.a) { return true; }
+        }
+        return false;
+    }
+    let Some(lista) = cosa(ref m, ref a, l) else { return false; };
+    let largo = lista + 1;
+    match suya {
+        Some(x) => hechos.menor(ref e.hechos, x, largo, mut s),
+        None => {
+            if m.operandos[i].es != Es.Entero { return false; }
+            // Un número: hay alguna variable mayor que él que no se pasa del largo.
+            for c in e.cotas {
+                if cotas.menor(ref son.a, ref c.son.de) and hechos.menor_o_igual(ref e.hechos, c.x * 2, largo, mut s) {
+                    return true;
+                }
+            }
+            false
+        },
+    }
+}
+
+// --- los caminos ---
+
+/// Lo que se sabe en los dos caminos a la vez.
+fn une(m: ref Mir, p: ref Estado, q: ref Estado, s: mut Marcas) -> Estado effects { alloc } {
+    if p.muerto { return q.copy(); }
+    if q.muerto { return p.copy(); }
+    let mut da = nada();
+    da.cotas = cotas_comunes(ref p.cotas, ref q.cotas);
+    da.hechos = hechos.comunes(ref p.hechos, ref q.hechos, mut s);
+    for g in p.guardan {
+        for h in q.guardan {
+            if h.x == g.x and h.op == g.op and mismo(ref m, h.a, g.a) and mismo(ref m, h.b, g.b) {
+                da.guardan.push(g.copy());
+            }
+        }
+    }
+    for c in p.condiciones { da.condiciones.push(une_condicion(ref p, ref q, c.x, mut s)); }
+    for c in q.condiciones {
+        if condicion_de(ref p, c.x).is_none() { da.condiciones.push(une_condicion(ref p, ref q, c.x, mut s)); }
+    }
+    da
+}
+
+fn une_condicion(p: ref Estado, q: ref Estado, x: U32, s: mut Marcas) -> Condicion effects { alloc } {
+    let una = con_lo_suyo(ref p, x);
+    let otra = con_lo_suyo(ref q, x);
+    Condicion { x: x, si: une_lados(ref una.si, ref otra.si, mut s), no: une_lados(ref una.no, ref otra.no, mut s) }
+}
+
+/// Una condición, con lo que ya se sabía en su camino.
+fn con_lo_suyo(e: ref Estado, x: U32) -> Condicion effects { alloc } {
+    match condicion_de(ref e, x) {
+        Some(k) => {
+            let c = ref e.condiciones[k];
+            Condicion { x: x, si: amplia(ref c.si, ref e), no: amplia(ref c.no, ref e) }
+        },
+        None => {
+            let l = Lado { nunca: false, hechos: e.hechos.copy(), cotas: e.cotas.copy() };
+            Condicion { x: x, si: l.copy(), no: l }
+        },
+    }
+}
+
+fn amplia(l: ref Lado, e: ref Estado) -> Lado effects { alloc } {
+    if l.nunca { return imposible(); }
+    Lado { nunca: false, hechos: hechos.junta(ref l.hechos, ref e.hechos), cotas: suma_cotas(ref l.cotas, ref e.cotas) }
+}
+
+fn une_lados(p: ref Lado, q: ref Lado, s: mut Marcas) -> Lado effects { alloc } {
+    if p.nunca { return q.copy(); }
+    if q.nunca { return p.copy(); }
+    Lado {
+        nunca: false,
+        hechos: hechos.comunes(ref p.hechos, ref q.hechos, mut s),
+        cotas: cotas_comunes(ref p.cotas, ref q.cotas),
+    }
+}
+
+/// Tras varias vueltas, el lado que sigue creciendo salta al borde del tipo.
+fn ensancha(m: ref Mir, a: ref Analisis, viejo: ref Estado, nuevo: mut Estado) effects { alloc } {
+    for k in 0..nuevo.condiciones.len() {
+        nuevo.condiciones[k].si.cotas = [];
+        nuevo.condiciones[k].no.cotas = [];
+    }
+    let mut quedan: List[Suya] = [];
+    for c in nuevo.cotas {
+        let Some(todas) = limites(ref a, su_tipo(ref m, ref a, c.x)) else { continue; };
+        let Some(antes) = busca(ref viejo.cotas, c.x) else { continue; };
+        let de = if cotas.menor(ref c.son.de, ref antes.de) { todas.de.copy() } else { c.son.de.copy() };
+        let hasta = if cotas.menor(ref antes.a, ref c.son.a) { todas.a.copy() } else { c.son.a.copy() };
+        match recorta(ref m, ref a, c.x, Some(Cotas { de: de, a: hasta })) {
+            Some(son) => quedan.push(Suya { x: c.x, son: son }),
+            None => {},
+        }
+    }
+    nuevo.cotas = quedan;
+}
+
+fn lados_iguales(p: ref Lado, q: ref Lado) -> Bool {
+    p.nunca == q.nunca and hechos.iguales(ref p.hechos, ref q.hechos) and cotas_iguales(ref p.cotas, ref q.cotas)
+}
+
+fn iguales(m: ref Mir, p: ref Estado, q: ref Estado) -> Bool {
+    if p.muerto != q.muerto or p.condiciones.len() != q.condiciones.len() or p.guardan.len() != q.guardan.len() {
+        return false;
+    }
+    if not hechos.iguales(ref p.hechos, ref q.hechos) or not cotas_iguales(ref p.cotas, ref q.cotas) { return false; }
+    for g in p.guardan {
+        let mut esta = false;
+        for h in q.guardan {
+            if h.x == g.x and h.op == g.op and mismo(ref m, h.a, g.a) and mismo(ref m, h.b, g.b) { esta = true; }
+        }
+        if not esta { return false; }
+    }
+    for c in p.condiciones {
+        let Some(k) = condicion_de(ref q, c.x) else { return false; };
+        let otra = ref q.condiciones[k];
+        if not lados_iguales(ref c.si, ref otra.si) or not lados_iguales(ref c.no, ref otra.no) { return false; }
+    }
+    true
+}
+
+/// Un bloque al que se va, con lo que se sabe al llegar.
+type Va {
+    a: U32,
+    e: Estado,
+}
+
+/// A dónde se va al acabar un bloque.
+fn siguientes(m: ref Mir, a: ref Analisis, k: U32, e: ref Estado) -> List[Va] effects { alloc } {
+    let b = ref m.bloques[k];
+    if b.fin == Fin.Nunca or b.fin == Fin.Devuelve { return []; }
+    if b.fin == Fin.Salta { return [Va { a: b.a, e: e.copy() }]; }
+    if b.fin == Fin.Si and m.operandos[b.mira].es == Es.Logico {
+        return [Va { a: if m.operandos[b.mira].dato == 1 { b.a } else { b.b }, e: e.copy() }];
+    }
+    let mut una = Va { a: b.a, e: e.copy() };
+    let mut otra = Va { a: b.b, e: e.copy() };
+    if b.fin == Fin.Si {
+        match cosa(ref m, ref a, b.mira) {
+            Some(x) => match condicion_de(ref e, x >> 1) {
+                Some(j) => {
+                    aplica(ref m, ref a, mut una.e, ref e.condiciones[j].si);
+                    aplica(ref m, ref a, mut otra.e, ref e.condiciones[j].no);
+                },
+                None => {},
+            },
+            None => {},
+        }
+    }
+    [una, otra]
+}
+
+/// Las comprobaciones de una función que nunca fallan.
+fn de_funcion(m: ref Mir, a: ref Analisis, f: ref Funcion) -> List[U32] effects { alloc } {
+    let ancho: U64 = (a.hay + 63) / 64;
+    let viven = vivas(ref m, ref a, ref f, ancho);
+    let cosas: U64 = a.hay;
+    let mut s = hechos.marcas(cosas * 2);
+    let mut entradas: List[Estado] = [];
+    let mut llega: List[Bool] = [];
+    let mut cambios: List[U64] = [];
+    for _k in f.bloques..f.hasta_bloque {
+        entradas.push(nada());
+        llega.push(false);
+        cambios.push(0);
+    }
+    // Un parámetro de un tipo con condición ya se comprobó en la llamada.
+    let mut inicio = nada();
+    for x in 0..f.params {
+        let son = de_refinado(ref a, su_tipo(ref m, ref a, x));
+        if son.is_some() { fija(ref m, ref a, mut inicio, x, son); }
+    }
+    entradas[0] = inicio;
+    llega[0] = true;
+    let mut pendientes: List[U32] = [0];
+    let mut van: U64 = 0;
+    while true {
+        let Some(k) = pendientes.pop() else { break; };
+        van += 1;
+        if van > vueltas() { return []; }
+        let mut e = entradas[k].copy();
+        if e.muerto { continue; }
+        let b = ref m.bloques[f.bloques + k];
+        for j in b.desde..b.hasta { paso(ref m, ref a, mut e, ref m.pasos[j], mut s); }
+        for va in siguientes(ref m, ref a, f.bloques + k, ref e) {
+            let otro: U64 = va.a - f.bloques;
+            let mut nueva = va.e.copy();
+            poda(mut nueva, ref viven, otro * ancho, ancho, mut s);
+            if llega[otro] {
+                nueva = une(ref m, ref entradas[otro], ref nueva, mut s);
+                if iguales(ref m, ref entradas[otro], ref nueva) { continue; }
+            }
+            cambios[otro] += 1;
+            if cambios[otro] > antes_de_ensanchar() and llega[otro] {
+                ensancha(ref m, ref a, ref entradas[otro], mut nueva);
+                if iguales(ref m, ref entradas[otro], ref nueva) { continue; }
+            }
+            entradas[otro] = nueva;
+            llega[otro] = true;
+            if not pendientes.contains(otro) { pendientes.push(otro); }
+        }
+    }
+    let mut da: List[U32] = [];
+    for k in 0..entradas.len() {
+        if not llega[k] or entradas[k].muerto { continue; }
+        let mut e = entradas[k].copy();
+        let b = ref m.bloques[f.bloques + k];
+        for j in b.desde..b.hasta {
+            if sobra(ref m, ref a, ref e, ref m.pasos[j], mut s) { da.push(j); }
+            paso(ref m, ref a, mut e, ref m.pasos[j], mut s);
+        }
+    }
+    da
+}
+
+/// Quita de un programa las comprobaciones que nunca fallan, y dice cuántas eran.
+pub fn demuestra(m: mut Mir) -> U64 effects { alloc } {
+    let mut a = analisis(mut m);
+    let mut quitadas: U64 = 0;
+    let condiciones = m.t.refinados.len();
+    for k in 0..m.funciones.len() {
+        let f = m.funciones[k].copy();
+        a.variables = f.variables;
+        a.hay = f.hasta_variable - f.variables;
+        a.bloques = f.bloques;
+        a.prestadas = [];
+        // Un parámetro `ref` no cambia mientras dura la función.
+        if k >= condiciones {
+            for x in 0..f.params { a.prestadas.push(m.t.funciones[k - condiciones].locales[x].clase == Clase.Ref); }
+        }
+        let sobran = de_funcion(ref m, ref a, ref f);
+        for j in sobran { m.pasos[j].hace = Hace.Nada; }
+        quitadas += sobran.len();
+    }
+    quitadas
+}

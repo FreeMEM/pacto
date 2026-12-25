@@ -1,0 +1,1389 @@
+module propio.baja level 1
+
+// Del árbol con tipos a los pasos de `propio.mir`. Es compilador/mir/src/bajar.rs.
+//
+// Cada variable propia que hay que soltar lleva una marca: se pone al darle valor, se quita al entregarla, y al acabar su
+// bloque se suelta si sigue puesta. Los valores intermedios van a temporales con la misma regla, y los que nadie se queda se
+// sueltan al acabar la sentencia. Leer una variable de un tipo que se copia la carga enseguida: una llamada con `mut` podría
+// cambiarla después.
+
+use propio.analizador
+use propio.base
+use propio.con_tipos
+use propio.con_tipos.{Clase, Contrato, Que}
+use propio.mir.{Arg, Bloque, Es, Fin, Funcion, Hace, Mir, Operando, Origen, Paso, Variable}
+use propio.nombres
+use propio.reparto
+use propio.tipador
+use propio.tipador.{Tipador}
+use propio.tipos
+
+/// Un bucle abierto: a dónde van su `break` y su `continue`, y lo que había antes, que no se suelta al salir.
+type Bucle {
+    fuera: U32,
+    /// El bloque que pasa a la vuelta siguiente, o 0: se hace si hay algún `continue`.
+    sigue: U32,
+    propias: U64,
+    temporales: U64,
+}
+
+type Baja {
+    m: Mir,
+    /// El bloque que se escribe, y el que sale de la función.
+    esta: U32,
+    salida: U32,
+    /// La primera variable de la función, y donde deja lo que devuelve.
+    base: U32,
+    da: U32,
+    /// Las variables propias que hay que soltar, y dónde empieza cada bloque abierto en ellas.
+    propias: List[U32],
+    abiertos: List[U64],
+    /// Lo mismo con los temporales y las sentencias.
+    temporales: List[U32],
+    sentencias: List[U64],
+    viejos: List[U32],
+    bucles: List[Bucle],
+    /// Por cada tipo: 1 si no hay que soltar nada al tirarlo, 2 si sí, 0 si no se ha mirado.
+    se_suelta: List[U32],
+    i32: U32,
+    unidad: U32,
+}
+
+// --- los tipos ---
+
+fn base_de(b: mut Baja, k: U32) -> U32 effects { alloc } { tipador.base_de(mut b.m.t, k) }
+
+fn se_copia(b: mut Baja, k: U32) -> Bool effects { alloc } { tipador.es_copia(mut b.m.t, k) }
+
+/// Si hay que soltar algo al tirar un valor de este tipo.
+fn suelta(b: mut Baja, k: U32) -> Bool effects { alloc } {
+    while b.se_suelta.len() <= k { b.se_suelta.push(0); }
+    if b.se_suelta[k] == 0 { b.se_suelta[k] = if suelta_algo(mut b, k) { 2 } else { 1 }; }
+    b.se_suelta[k] == 2
+}
+
+fn suelta_algo(b: mut Baja, k: U32) -> Bool effects { alloc } {
+    let k = base_de(mut b, k);
+    if k == 0 { return false; }
+    let n = tipos.nombre(ref b.m.t.c.t, k);
+    let s = b.m.t.c.t.s.copy();
+    if n == s.texto or n == s.lista { return true; }
+    let mut lleva: List[U32] = [];
+    if n == s.opcion or n == s.resultado {
+        lleva = base.valen(ref b.m.t.c, k);
+    } else {
+        lleva = tipador.lo_que_lleva(mut b.m.t, k);
+    }
+    for x in lleva { if suelta(mut b, x) { return true; } }
+    tipador.es_recurso(ref b.m.t, k)
+}
+
+/// El entero que hay debajo de un tipo; si no lo es, el de 128 bits.
+fn entero_de(b: mut Baja, k: U32) -> U32 effects { alloc } {
+    let suyo = base_de(mut b, k);
+    if tipador.es_entero(ref b.m.t, suyo) { suyo } else { b.m.t.i128 }
+}
+
+// --- los operandos ---
+
+fn pon(b: mut Baja, es: Es, tipo: U32, de: U32, dato: U32, otro: U32) -> U32 effects { alloc } {
+    b.m.operandos.push(Operando { es: es, tipo: tipo, de: de, dato: dato, otro: otro });
+    b.m.operandos.len() - 1
+}
+
+fn logico(b: mut Baja, vale: Bool) -> U32 effects { alloc } {
+    let tipo = b.m.t.c.t.b.logico;
+    pon(mut b, Es.Logico, tipo, 0, if vale { 1 } else { 0 }, 0)
+}
+
+fn numero(b: mut Baja, es: Es, tipo: U32, como: Text) -> U32 effects { alloc } {
+    b.m.textos.push(como);
+    let cual = b.m.textos.len() - 1;
+    pon(mut b, es, tipo, 0, cual, 0)
+}
+
+fn entero(b: mut Baja, tipo: U32, vale: U64) -> U32 effects { alloc } { numero(mut b, Es.Entero, tipo, vale.to_text()) }
+
+/// Una parte de un lugar.
+fn campo(b: mut Baja, de: U32, cual: U32) -> U32 effects { alloc } {
+    let r = base_de(mut b, tipo_de(ref b, de));
+    let suyo = tipador.tipo_del_campo(mut b.m.t, r, cual);
+    pon(mut b, Es.Campo, suyo, de, cual, 0)
+}
+
+fn elemento(b: mut Baja, de: U32, i: U32) -> U32 effects { alloc } {
+    let l = base_de(mut b, tipo_de(ref b, de));
+    let suyo = tipos.arg(ref b.m.t.c.t, l, 0);
+    pon(mut b, Es.Indice, suyo, de, i, 0)
+}
+
+fn carga(b: mut Baja, de: U32, variante: U32, cual: U32) -> U32 effects { alloc } {
+    let k = base_de(mut b, tipo_de(ref b, de));
+    let n = tipos.nombre(ref b.m.t.c.t, k);
+    let suyo = if n == b.m.t.c.t.s.opcion { tipos.arg(ref b.m.t.c.t, k, 0) }
+        else if n == b.m.t.c.t.s.resultado { tipos.arg(ref b.m.t.c.t, k, variante) }
+        else { tipador.de_la_variante(mut b.m.t, k, variante)[cual] };
+    pon(mut b, Es.Carga, suyo, de, variante, cual)
+}
+
+fn tipo_de(b: ref Baja, x: U32) -> U32 { b.m.operandos[x].tipo }
+
+/// Si es un lugar, y no un número escrito.
+fn es_lugar(b: ref Baja, x: U32) -> Bool {
+    match b.m.operandos[x].es {
+        Es.Variable => true,
+        Es.Campo => true,
+        Es.Indice => true,
+        Es.Carga => true,
+        _ => false,
+    }
+}
+
+/// Si es una variable entera, no una parte.
+fn es_variable(b: ref Baja, x: U32) -> Bool { b.m.operandos[x].es == Es.Variable }
+
+/// Si es un temporal entero.
+fn es_temporal(b: ref Baja, x: U32) -> Bool {
+    es_variable(ref b, x) and b.m.variables[b.m.operandos[x].dato].origen == Origen.Temporal
+}
+
+/// La variable de la que sale un lugar.
+fn raiz(b: ref Baja, x: U32) -> U32 {
+    let mut da = x;
+    while not es_variable(ref b, da) { da = b.m.operandos[da].de; }
+    b.m.operandos[da].dato
+}
+
+// --- las variables ---
+
+fn variable(b: mut Baja, origen: Origen, nombre: U32, tipo: U32, es_direccion: Bool) -> U32 effects { alloc } {
+    let suya = b.m.variables.len();
+    let x = pon(mut b, Es.Variable, tipo, 0, suya, 0);
+    b.m.variables.push(Variable {
+        origen: origen,
+        nombre: nombre,
+        tipo: tipo,
+        es_direccion: es_direccion,
+        operando: x,
+    });
+    x
+}
+
+/// La variable número `v` de la función, como operando.
+fn suya(b: ref Baja, v: U32) -> U32 { b.m.variables[b.base + v].operando }
+
+fn es_direccion(b: ref Baja, x: U32) -> Bool { b.m.variables[b.m.operandos[x].dato].es_direccion }
+
+fn temporal(b: mut Baja, tipo: U32) -> U32 effects { alloc } {
+    let x = variable(mut b, Origen.Temporal, 0, tipo, false);
+    if suelta(mut b, tipo) { b.temporales.push(x); }
+    x
+}
+
+// --- los pasos y los bloques ---
+
+fn paso(hace: Hace, tipo: U32, dato: U32, f: U32) -> Paso {
+    Paso { hace: hace, en: 0, tipo: tipo, de: 0, dato: dato, otro: 0, ficha: f, primero: 0, cuantos: 0 }
+}
+
+/// Un argumento que se entrega o solo se lee.
+fn vale(x: U32) -> Arg { Arg { n: x, modo: analizador.modo_propio() } }
+
+/// Escribe un paso, con lo que deja en `en`.
+fn escribe(b: mut Baja, en: U32, p: Paso, args: List[Arg]) effects { alloc } {
+    let mut p = p;
+    p.en = en;
+    p.primero = b.m.args.len();
+    p.cuantos = args.len();
+    for a in args { b.m.args.push(a.copy()); }
+    b.m.pasos.push(p);
+}
+
+/// Escribe una comprobación, que no deja nada.
+fn mira(b: mut Baja, p: Paso, args: List[Arg]) effects { alloc } { escribe(mut b, 0, p, args); }
+
+/// Deja en un lugar lo que vale un operando.
+fn asigna(b: mut Baja, en: U32, x: U32) effects { alloc } { escribe(mut b, en, paso(Hace.Usa, 0, 0, 0), [vale(x)]); }
+
+fn marca(b: mut Baja, x: U32, tiene: Bool) effects { alloc } {
+    escribe(mut b, x, paso(Hace.Marca, 0, if tiene { 1 } else { 0 }, 0), []);
+}
+
+/// La marca, si es de un tipo que hay que soltar.
+fn marca_si(b: mut Baja, x: U32, tiene: Bool) effects { alloc } {
+    if suelta(mut b, tipo_de(ref b, x)) { marca(mut b, x, tiene); }
+}
+
+fn suelta_si(b: mut Baja, x: U32) effects { alloc } { escribe(mut b, x, paso(Hace.SueltaSi, 0, 0, 0), []); }
+
+/// Guarda un valor nuevo en un temporal.
+fn guarda(b: mut Baja, tipo: U32, p: Paso, args: List[Arg]) -> U32 effects { alloc } {
+    let x = temporal(mut b, tipo);
+    escribe(mut b, x, p, args);
+    marca_si(mut b, x, true);
+    x
+}
+
+/// Guarda lo que vale un operando.
+fn guarda_lo_de(b: mut Baja, x: U32, tipo: U32) -> U32 effects { alloc } {
+    guarda(mut b, tipo, paso(Hace.Usa, 0, 0, 0), [vale(x)])
+}
+
+fn copia(b: mut Baja, x: U32, tipo: U32) -> U32 effects { alloc } {
+    guarda(mut b, tipo, paso(Hace.Copia, 0, 0, 0), [vale(x)])
+}
+
+/// Deja en `en` una parte de algo que no es suyo: tal cual si se copia sola y, si no, copiada a fondo.
+fn deja_copia(b: mut Baja, en: U32, x: U32, tipo: U32) effects { alloc } {
+    let como = if se_copia(mut b, tipo) { Hace.Usa } else { Hace.Copia };
+    escribe(mut b, en, paso(como, 0, 0, 0), [vale(x)]);
+}
+
+fn deja_direccion(b: mut Baja, en: U32, x: U32) effects { alloc } {
+    escribe(mut b, en, paso(Hace.Direccion, 0, 0, 0), [vale(x)]);
+}
+
+/// Guarda la etiqueta de un lugar.
+fn etiqueta(b: mut Baja, x: U32) -> U32 effects { alloc } {
+    let i32 = b.i32;
+    guarda(mut b, i32, paso(Hace.Etiqueta, 0, 0, 0), [vale(x)])
+}
+
+fn compara(b: mut Baja, signo: U32, tipo: U32, x: U32, y: U32) -> U32 effects { alloc } {
+    let logico = b.m.t.c.t.b.logico;
+    guarda(mut b, logico, paso(Hace.Compara, tipo, signo, 0), [vale(x), vale(y)])
+}
+
+fn igual() -> U32 { 0 }
+
+fn menor() -> U32 { 2 }
+
+fn bloque_nuevo(b: mut Baja) -> U32 effects { alloc } {
+    b.m.bloques.push(Bloque { desde: 0, hasta: 0, fin: Fin.Nunca, mira: 0, cual: 0, a: 0, b: 0 });
+    b.m.bloques.len() - 1
+}
+
+/// Se pone a escribir un bloque.
+fn entra(b: mut Baja, a: U32) {
+    b.esta = a;
+    b.m.bloques[a].desde = b.m.pasos.len();
+}
+
+/// Acaba el bloque que se escribe y se pone con otro.
+fn acaba(b: mut Baja, fin: Fin, x: U32, cual: U32, si: U32, no: U32, sigue: U32) {
+    cierra(mut b, fin, x, cual, si, no);
+    entra(mut b, sigue);
+}
+
+fn cierra(b: mut Baja, fin: Fin, x: U32, cual: U32, si: U32, no: U32) {
+    let esta = b.esta;
+    b.m.bloques[esta].hasta = b.m.pasos.len();
+    b.m.bloques[esta].fin = fin;
+    b.m.bloques[esta].mira = x;
+    b.m.bloques[esta].cual = cual;
+    b.m.bloques[esta].a = si;
+    b.m.bloques[esta].b = no;
+}
+
+fn salta(b: mut Baja, a: U32, sigue: U32) { acaba(mut b, Fin.Salta, 0, 0, a, 0, sigue); }
+
+// --- lo que hay que soltar ---
+
+/// Suelta lo que hay en una lista de variables desde un sitio, de la última a la primera.
+fn suelta_desde(b: mut Baja, cuales: ref List[U32], desde: U64) effects { alloc } {
+    let mut k = cuales.len();
+    while k > desde {
+        k -= 1;
+        suelta_si(mut b, cuales[k]);
+    }
+}
+
+fn abre_sentencia(b: mut Baja) effects { alloc } { b.sentencias.push(b.temporales.len()); }
+
+fn cierra_sentencia(b: mut Baja) effects { alloc } {
+    let desde = b.sentencias.pop().unwrap_or(0);
+    let suyos = b.temporales.copy();
+    suelta_desde(mut b, ref suyos, desde);
+    while b.temporales.len() > desde { let _fuera = b.temporales.pop(); }
+}
+
+fn abre_bloque(b: mut Baja) effects { alloc } { b.abiertos.push(b.propias.len()); }
+
+fn cierra_bloque(b: mut Baja) effects { alloc } {
+    let desde = b.abiertos.pop().unwrap_or(0);
+    let suyas = b.propias.copy();
+    suelta_desde(mut b, ref suyas, desde);
+    while b.propias.len() > desde { let _fuera = b.propias.pop(); }
+}
+
+/// Suelta los temporales y las variables que hay desde esos sitios, salta a un bloque y sigue en uno al que nadie llega.
+fn sale_a(b: mut Baja, a: U32, temporales: U64, propias: U64) effects { alloc } {
+    let suyas = b.propias.copy();
+    suelta_desde(mut b, ref suyas, propias);
+    let suyos = b.temporales.copy();
+    suelta_desde(mut b, ref suyos, temporales);
+    let sigue = bloque_nuevo(mut b);
+    salta(mut b, a, sigue);
+}
+
+/// Un `return` o un `?`: suelta todo lo que está vivo.
+fn sale(b: mut Baja) effects { alloc } {
+    let salida = b.salida;
+    sale_a(mut b, salida, 0, 0);
+}
+
+/// `break` o `continue`.
+fn sale_del_bucle(b: mut Baja, sigue: Bool) effects { alloc } {
+    let k = b.bucles.len() - 1;
+    if sigue and b.bucles[k].sigue == 0 {
+        let nuevo = bloque_nuevo(mut b);
+        b.bucles[k].sigue = nuevo;
+    }
+    let a = if sigue { b.bucles[k].sigue } else { b.bucles[k].fuera };
+    let temporales = b.bucles[k].temporales;
+    let propias = b.bucles[k].propias;
+    sale_a(mut b, a, temporales, propias);
+}
+
+// --- los nodos del árbol ---
+
+fn que(b: ref Baja, n: U32) -> Que { b.m.t.nodos[n].que }
+
+fn dato(b: ref Baja, n: U32) -> U32 { b.m.t.nodos[n].dato }
+
+fn tipo(b: ref Baja, n: U32) -> U32 { b.m.t.nodos[n].tipo }
+
+fn hijo(b: ref Baja, n: U32, k: U64) -> U32 { tipador.suyo(ref b.m.t, n, k) }
+
+fn cuantos(b: ref Baja, n: U32) -> U64 { b.m.t.nodos[n].cuantos }
+
+/// Si es una variable que se entrega.
+fn se_entrega(b: ref Baja, n: U32) -> Bool { que(ref b, n) == Que.Local and b.m.t.nodos[n].otro == 1 }
+
+/// Si es de los tipos que no dejan nada: `()` y lo que no termina.
+fn no_deja_nada(b: ref Baja, k: U32) -> Bool { k == b.m.t.c.t.b.unidad or k == b.m.t.nunca }
+
+// --- las expresiones ---
+
+/// El lugar de una expresión: una variable con sus campos e índices, comprobando cada índice, o un temporal con su valor.
+fn lugar(b: mut Baja, n: U32) -> U32 effects { alloc } {
+    match que(ref b, n) {
+        Que.Local => suya(ref b, dato(ref b, n)),
+        Que.Campo => {
+            let l = lugar(mut b, hijo(ref b, n, 0));
+            campo(mut b, l, dato(ref b, n))
+        },
+        Que.Indice => {
+            let l = lugar(mut b, hijo(ref b, n, 0));
+            let i = hijo(ref b, n, 1);
+            let mut x = operando(mut b, i);
+            if es_lugar(ref b, x) and not es_temporal(ref b, x) { x = guarda_lo_de(mut b, x, tipo(ref b, i)); }
+            mira(mut b, paso(Hace.MiraIndice, 0, 0, b.m.t.nodos[n].ficha), [vale(l), vale(x)]);
+            elemento(mut b, l, x)
+        },
+        _ => {
+            let x = operando(mut b, n);
+            if es_lugar(ref b, x) { return x; }
+            let da = temporal(mut b, tipo(ref b, n));
+            asigna(mut b, da, x);
+            da
+        },
+    }
+}
+
+/// Lo que ya se ha calculado pasa a ser de otro: el temporal deja de soltarse.
+fn entrega(b: mut Baja, x: U32) effects { alloc } { if es_temporal(ref b, x) { marca_si(mut b, x, false); } }
+
+/// Un valor propio: se entrega o se copia, según dice el árbol.
+fn toma(b: mut Baja, n: U32) -> U32 effects { alloc } {
+    let x = operando(mut b, n);
+    if es_variable(ref b, x) and (es_temporal(ref b, x) or se_entrega(ref b, n)) { marca_si(mut b, x, false); }
+    x
+}
+
+/// Un valor propio también cuando la expresión solo mira algo de fuera, como lo que vale un `if`: entonces, una copia.
+fn propio(b: mut Baja, n: U32) -> U32 effects { alloc } {
+    let x = toma(mut b, n);
+    let k = tipo(ref b, n);
+    if se_copia(mut b, k) or se_entrega(ref b, n) or not es_lugar(ref b, x) or es_temporal(ref b, x) { return x; }
+    let da = copia(mut b, x, k);
+    entrega(mut b, da);
+    da
+}
+
+/// Lo mismo, de algo ya calculado.
+fn hazlo_propio(b: mut Baja, x: U32, k: U32) -> U32 effects { alloc } {
+    if se_copia(mut b, k) { return x; }
+    let da = if es_lugar(ref b, x) and not es_temporal(ref b, x) { copia(mut b, x, k) } else { x };
+    entrega(mut b, da);
+    da
+}
+
+/// Lo que vale un bloque o un brazo. No puede estar en algo que se suelta al cerrarlo, y una variable que se entrega ahí pasa
+/// a un temporal, sin copiarla.
+fn cola(b: mut Baja, n: U32) -> U32 effects { alloc } {
+    let x = operando(mut b, n);
+    if not es_lugar(ref b, x) { return x; }
+    let muere = es_del_bloque(ref b, b.m.variables[raiz(ref b, x)].operando);
+    if not muere and not se_entrega(ref b, n) { return x; }
+    if not es_variable(ref b, x) { return copia(mut b, x, tipo(ref b, n)); }
+    marca_si(mut b, x, false);
+    guarda_lo_de(mut b, x, tipo(ref b, n))
+}
+
+/// Lo de un `let`: ya es propio, menos un lugar que solo se mira.
+fn para_let(b: mut Baja, x: U32, n: U32, k: U32) -> U32 effects { alloc } {
+    if se_entrega(ref b, n) { x } else { hazlo_propio(mut b, x, k) }
+}
+
+/// Si un número escrito no pasa de otro del mismo signo.
+fn no_pasa(a: ref Text, tope: ref Text) -> Bool { a.len() < tope.len() or (a.len() == tope.len() and a <= tope) }
+
+/// Si un número escrito cabe en un tipo entero.
+fn cabe(b: ref Baja, como: ref Text, k: U32) -> Bool effects { alloc } {
+    if k == b.m.t.i128 { return true; }
+    let mayores = [
+        "255", "65535", "4294967295", "18446744073709551615", "127", "32767", "2147483647", "9223372036854775807",
+    ];
+    let menores = ["-", "-", "-", "-", "-128", "-32768", "-2147483648", "-9223372036854775808"];
+    let cual = tipador.sitio(ref b.m.t, k);
+    if como.starts_with("-") { no_pasa(ref como, ref menores[cual]) } else { no_pasa(ref como, ref mayores[cual]) }
+}
+
+/// Lo que vale una expresión, para usarlo enseguida.
+fn operando(b: mut Baja, n: U32) -> U32 effects { alloc } {
+    let k = tipo(ref b, n);
+    let f = b.m.t.nodos[n].ficha;
+    let d = dato(ref b, n);
+    let texto = b.m.t.c.t.b.texto;
+    let logico_es = b.m.t.c.t.b.logico;
+    match que(ref b, n) {
+        Que.Entero => literal(mut b, b.m.t.textos[d].copy(), k, f),
+        Que.Decimal => {
+            let suyo = base_de(mut b, k);
+            numero(mut b, Es.Decimal, suyo, b.m.t.textos[d].copy())
+        },
+        Que.Texto => guarda(mut b, texto, paso(Hace.Texto, 0, d, 0), []),
+        Que.Logico => logico(mut b, d == 1),
+        Que.Unidad => b.unidad,
+        Que.Nulo => pon(mut b, Es.Nulo, k, 0, 0, 0),
+        Que.Local => {
+            let x = suya(ref b, d);
+            if b.m.t.nodos[n].otro == 2 { return copia(mut b, x, k); }
+            if se_copia(mut b, k) { guarda_lo_de(mut b, x, k) } else { x }
+        },
+        Que.Viejo => b.viejos[d],
+        Que.Rellena => {
+            let x = operando(mut b, hijo(ref b, n, 0));
+            guarda(mut b, k, paso(Hace.Rellena, 0, 0, 0), [vale(x)])
+        },
+        Que.Lista => {
+            let suyo = tipos.arg(ref b.m.t.c.t, k, 0);
+            let args = tomados(mut b, n);
+            guarda(mut b, k, paso(Hace.Lista, suyo, 0, 0), args)
+        },
+        Que.Bloque => bloque(mut b, n),
+        Que.No => {
+            let x = operando(mut b, hijo(ref b, n, 0));
+            guarda(mut b, logico_es, paso(Hace.No, 0, 0, 0), [vale(x)])
+        },
+        Que.Neg => niega(mut b, n),
+        Que.Cuenta => cuenta(mut b, n),
+        Que.Compara => {
+            let suyo = base_de(mut b, tipo(ref b, hijo(ref b, n, 0)));
+            let x = operando(mut b, hijo(ref b, n, 0));
+            let y = operando(mut b, hijo(ref b, n, 1));
+            compara(mut b, d, suyo, x, y)
+        },
+        Que.Y => corta(mut b, n, true),
+        Que.O => corta(mut b, n, false),
+        Que.Junta => {
+            let x = operando(mut b, hijo(ref b, n, 0));
+            let y = operando(mut b, hijo(ref b, n, 1));
+            guarda(mut b, texto, paso(Hace.Junta, 0, 0, 0), [vale(x), vale(y)])
+        },
+        Que.Campo => lee_parte(mut b, n),
+        Que.Indice => lee_parte(mut b, n),
+        Que.Copia => {
+            let l = lugar(mut b, hijo(ref b, n, 0));
+            copia(mut b, l, k)
+        },
+        Que.Mueve => {
+            let l = lugar(mut b, hijo(ref b, n, 0));
+            let x = guarda_lo_de(mut b, l, k);
+            deshace(mut b, l);
+            x
+        },
+        // Lo que devuelve, prestado, una función con región que no da un texto.
+        Que.Presta => {
+            let l = lugar(mut b, hijo(ref b, n, 0));
+            let x = variable(mut b, Origen.Direccion, 0, k, true);
+            deja_direccion(mut b, x, l);
+            x
+        },
+        Que.Vista => {
+            let l = lugar(mut b, hijo(ref b, n, 0));
+            guarda(mut b, k, paso(Hace.Vista, 0, 0, 0), [vale(l)])
+        },
+        Que.Convierte => {
+            let de = hijo(ref b, n, 0);
+            let x = operando(mut b, de);
+            convierte(mut b, x, tipo(ref b, de), k, f, 0)
+        },
+        Que.Intenta => intenta(mut b, n),
+        Que.Registro => registro(mut b, n),
+        Que.Variante => {
+            let args = tomados(mut b, n);
+            guarda(mut b, k, paso(Hace.Variante, k, d, 0), args)
+        },
+        Que.Llamada => llamada(mut b, n),
+        Que.Reparte => {
+            let mut args: List[Arg] = [];
+            for j in 0..cuantos(ref b, n) {
+                let x = hijo(ref b, hijo(ref b, n, j), 0);
+                let modo = dato(ref b, hijo(ref b, n, j));
+                if modo != analizador.modo_propio() {
+                    args.push(Arg { n: lugar(mut b, x), modo: modo });
+                    continue;
+                }
+                let y = operando(mut b, x);
+                args.push(vale(guarda_lo_de(mut b, y, tipo(ref b, x))));
+            }
+            let esta = b.m.funciones.len() - 1;
+            let mut p = paso(Hace.Reparte, 0, b.m.funciones[esta].cual, 0);
+            p.otro = d;
+            guarda(mut b, k, p, args)
+        },
+        Que.Llave => {
+            let mut args: List[Arg] = [];
+            for j in 0..cuantos(ref b, n) { args.push(vale(operando(mut b, hijo(ref b, n, j)))); }
+            guarda(mut b, k, paso(Hace.Llave, 0, d, f), args)
+        },
+        Que.Metodo => metodo(mut b, n),
+        Que.EnTexto => {
+            let x = operando(mut b, hijo(ref b, n, 0));
+            guarda(mut b, texto, paso(Hace.Muestra, 0, 0, 0), [vale(x)])
+        },
+        Que.Si => si(mut b, n),
+        Que.Segun => segun(mut b, n),
+        Que.Mientras => mientras(mut b, n),
+        Que.ParaRango => para_rango(mut b, n),
+        Que.ParaLista => para_lista(mut b, n),
+        _ => b.unidad,
+    }
+}
+
+/// Un entero escrito. Si no cabe en su tipo, lo dice al ejecutarse.
+fn literal(b: mut Baja, como: Text, k: U32, f: U32) -> U32 effects { alloc } {
+    let suyo = entero_de(mut b, k);
+    if not cabe(ref b, ref como, suyo) {
+        let i128 = b.m.t.i128;
+        let x = numero(mut b, Es.Entero, i128, como.copy());
+        let mut p = paso(Hace.MiraRango, suyo, 0, f);
+        p.de = i128;
+        mira(mut b, p, [vale(x)]);
+    }
+    numero(mut b, Es.Entero, suyo, como)
+}
+
+/// Los valores de una lista de expresiones, que se entregan.
+fn tomados(b: mut Baja, n: U32) -> List[Arg] effects { alloc } {
+    let mut da: List[Arg] = [];
+    for k in 0..cuantos(ref b, n) { da.push(vale(toma(mut b, hijo(ref b, n, k)))); }
+    da
+}
+
+fn lee_parte(b: mut Baja, n: U32) -> U32 effects { alloc } {
+    let l = lugar(mut b, n);
+    let k = tipo(ref b, n);
+    if se_copia(mut b, k) { guarda_lo_de(mut b, l, k) } else { l }
+}
+
+fn niega(b: mut Baja, n: U32) -> U32 effects { alloc } {
+    let k = tipo(ref b, n);
+    let f = b.m.t.nodos[n].ficha;
+    let de = hijo(ref b, n, 0);
+    let suyo = base_de(mut b, k);
+    // Un número escrito es una constante: `-9223372036854775808` cabe en I64 aunque sin el signo no quepa.
+    if que(ref b, de) == Que.Decimal { return numero(mut b, Es.Decimal, suyo, "-" + b.m.t.textos[dato(ref b, de)]); }
+    if que(ref b, de) == Que.Entero {
+        let como = b.m.t.textos[dato(ref b, de)].copy();
+        return literal(mut b, if como == "0" { como } else { "-" + como }, k, f);
+    }
+    if tipador.es_decimal(ref b.m.t, suyo) {
+        let x = operando(mut b, de);
+        return guarda(mut b, k, paso(Hace.Niega, suyo, 0, 0), [vale(x)]);
+    }
+    let suyo = entero_de(mut b, k);
+    let x = operando(mut b, de);
+    let cero = entero(mut b, suyo, 0);
+    mira(mut b, paso(Hace.MiraCuenta, suyo, 1, f), [vale(cero), vale(x)]);
+    guarda(mut b, k, paso(Hace.Cuenta, suyo, 1, 0), [vale(cero), vale(x)])
+}
+
+fn cuenta(b: mut Baja, n: U32) -> U32 effects { alloc } {
+    let d = dato(ref b, n);
+    let f = b.m.t.nodos[n].ficha;
+    let mut suyo = base_de(mut b, tipo(ref b, n));
+    let x = operando(mut b, hijo(ref b, n, 0));
+    let y = operando(mut b, hijo(ref b, n, 1));
+    if not tipador.es_decimal(ref b.m.t, suyo) {
+        suyo = entero_de(mut b, suyo);
+        let op = con_tipos.cuentas()[d].copy();
+        if op == "/" or op == "%" { mira(mut b, paso(Hace.MiraCero, 0, 0, f), [vale(y)]); }
+        let con_signo = suyo == b.m.t.i128 or tipador.sitio(ref b.m.t, suyo) > 3;
+        if op == "+" or op == "-" or op == "*" or (op == "/" and con_signo) {
+            mira(mut b, paso(Hace.MiraCuenta, suyo, d, f), [vale(x), vale(y)]);
+        }
+        if op == "<<" or op == ">>" { mira(mut b, paso(Hace.MiraDesplaza, suyo, 0, f), [vale(y)]); }
+    }
+    guarda(mut b, suyo, paso(Hace.Cuenta, suyo, d, 0), [vale(x), vale(y)])
+}
+
+/// `and` y `or`: el segundo lado solo se mira si hace falta.
+fn corta(b: mut Baja, n: U32, es_y: Bool) -> U32 effects { alloc } {
+    let logico_es = b.m.t.c.t.b.logico;
+    let da = temporal(mut b, logico_es);
+    let x = operando(mut b, hijo(ref b, n, 0));
+    let sigue = bloque_nuevo(mut b);
+    let corto = bloque_nuevo(mut b);
+    let fin = bloque_nuevo(mut b);
+    acaba(mut b, Fin.Si, x, 0, if es_y { sigue } else { corto }, if es_y { corto } else { sigue }, sigue);
+    abre_sentencia(mut b);
+    let y = operando(mut b, hijo(ref b, n, 1));
+    asigna(mut b, da, y);
+    cierra_sentencia(mut b);
+    salta(mut b, fin, corto);
+    let ya = logico(mut b, not es_y);
+    asigna(mut b, da, ya);
+    salta(mut b, fin, fin);
+    da
+}
+
+/// Lleva un número a otro tipo de entero o a uno con condición, comprobándolo. `en`: la función que lo dice si falla.
+fn convierte(b: mut Baja, x: U32, de: U32, a: U32, f: U32, en: U32) -> U32 effects { alloc } {
+    let mut da = x;
+    let bd = base_de(mut b, de);
+    let ba = base_de(mut b, a);
+    if bd != ba and tipador.es_entero(ref b.m.t, bd) and tipador.es_entero(ref b.m.t, ba) {
+        if tipador.comun(mut b.m.t, bd, ba) != ba {
+            let mut p = paso(Hace.MiraRango, ba, en, f);
+            p.de = bd;
+            mira(mut b, p, [vale(da)]);
+        }
+        let mut p = paso(Hace.Convierte, ba, 0, 0);
+        p.de = bd;
+        da = guarda(mut b, ba, p, [vale(da)]);
+    }
+    if de != a { mira_condicion(mut b, da, a, f, en); }
+    da
+}
+
+/// Comprueba la condición de un tipo, y antes, la del que tenga debajo.
+fn mira_condicion(b: mut Baja, x: U32, a: U32, f: U32, en: U32) effects { alloc } {
+    let Some(debajo) = tipador.debajo(ref b.m.t, a) else { return; };
+    mira_condicion(mut b, x, debajo, f, en);
+    mira(mut b, paso(Hace.MiraRefinado, a, en, f), [vale(x)]);
+}
+
+/// `x?`.
+fn intenta(b: mut Baja, n: U32) -> U32 effects { alloc } {
+    let de = hijo(ref b, n, 0);
+    let k = tipo(ref b, de);
+    let mut x = toma(mut b, de);
+    if es_temporal(ref b, x) { marca_si(mut b, x, true); } else { x = guarda_lo_de(mut b, x, k); }
+    let es_opcion = tipador.es(ref b.m.t, k, b.m.t.c.t.s.opcion);
+    let vale_en: U32 = if es_opcion { 1 } else { 0 };
+    let cual = etiqueta(mut b, x);
+    let bien = bloque_nuevo(mut b);
+    let mal = bloque_nuevo(mut b);
+    acaba(mut b, Fin.Segun, cual, vale_en, bien, mal, mal);
+    let da = b.da;
+    let mut args: List[Arg] = [];
+    if not es_opcion { args.push(vale(carga(mut b, x, 1, 0))); }
+    let suyo = tipo_de(ref b, da);
+    escribe(mut b, da, paso(Hace.Variante, suyo, if es_opcion { 0 } else { 1 }, 0), args);
+    marca_si(mut b, x, false);
+    sale(mut b);
+    entra(mut b, bien);
+    let dentro = carga(mut b, x, vale_en, 0);
+    let y = guarda_lo_de(mut b, dentro, tipo(ref b, n));
+    marca_si(mut b, x, false);
+    y
+}
+
+fn registro(b: mut Baja, n: U32) -> U32 effects { alloc } {
+    let k = tipo(ref b, n);
+    let mut args: List[Arg] = [];
+    for _p in 0..cuantos(ref b, n) { args.push(vale(b.unidad)); }
+    for j in 0..cuantos(ref b, n) {
+        let parte = hijo(ref b, n, j);
+        let x = toma(mut b, hijo(ref b, parte, 0));
+        args[dato(ref b, parte)] = vale(x);
+    }
+    guarda(mut b, k, paso(Hace.Registro, k, 0, 0), args)
+}
+
+fn llamada(b: mut Baja, n: U32) -> U32 effects { alloc } {
+    let k = tipo(ref b, n);
+    let f = b.m.t.nodos[n].ficha;
+    let cual = dato(ref b, n);
+    let es_de_fuera = tipador.es_de_fuera(ref b.m.t, cual);
+    // Como el intérprete: los argumentos, luego R0009 y luego, ya "dentro" de la función, la comprobación de cada uno.
+    let mut args: List[Arg] = [];
+    for j in 0..cuantos(ref b, n) {
+        let arg = hijo(ref b, n, j);
+        let modo = dato(ref b, arg);
+        let x = hijo(ref b, arg, 0);
+        if modo != analizador.modo_propio() {
+            args.push(Arg { n: lugar(mut b, x), modo: modo });
+            continue;
+        }
+        let luego = not es_de_fuera and que(ref b, x) == Que.Convierte;
+        args.push(vale(toma(mut b, if luego { hijo(ref b, x, 0) } else { x })));
+    }
+    if es_de_fuera { return guarda(mut b, k, paso(Hace.LlamaFuera, 0, cual, f), args); }
+    mira(mut b, paso(Hace.MiraHondo, 0, cual, f), []);
+    for j in 0..cuantos(ref b, n) {
+        let x = hijo(ref b, hijo(ref b, n, j), 0);
+        if args[j].modo != analizador.modo_propio() or que(ref b, x) != Que.Convierte { continue; }
+        let de = tipo(ref b, hijo(ref b, x, 0));
+        let suya_es = b.m.t.nodos[x].ficha;
+        args[j] = vale(convierte(mut b, args[j].n, de, tipo(ref b, x), suya_es, cual));
+    }
+    let p = paso(Hace.Llama, 0, cual, 0);
+    if not tipador.da_direccion(mut b.m.t, n) { return guarda(mut b, k, p, args); }
+    let da = variable(mut b, Origen.Direccion, 0, k, true);
+    escribe(mut b, da, p, args);
+    da
+}
+
+/// Lo que vale una rama, a donde va lo que vale el `if` o el `match` entero. Si solo se va a mirar, también es una copia: lo que
+/// se usa detrás podría cambiar la variable de la que sale.
+fn deja_rama(b: mut Baja, da: U32, x: U32, k: U32, suyo: U32) effects { alloc } {
+    if da == 0 or suyo == b.m.t.nunca { return; }
+    let y = hazlo_propio(mut b, x, k);
+    asigna(mut b, da, y);
+    marca_si(mut b, da, true);
+}
+
+fn si(b: mut Baja, n: U32) -> U32 effects { alloc } {
+    let k = tipo(ref b, n);
+    let x = operando(mut b, hijo(ref b, n, 0));
+    let da = if no_deja_nada(ref b, k) { 0 } else { temporal(mut b, k) };
+    let bien = bloque_nuevo(mut b);
+    let mal = bloque_nuevo(mut b);
+    let fin = bloque_nuevo(mut b);
+    acaba(mut b, Fin.Si, x, 0, bien, mal, bien);
+    for j in 1..3 {
+        let rama = hijo(ref b, n, j);
+        if rama != 0 {
+            let y = bloque(mut b, rama);
+            deja_rama(mut b, da, y, k, tipo(ref b, rama));
+        }
+        salta(mut b, fin, if j == 1 { mal } else { fin });
+    }
+    if da == 0 { b.unidad } else { da }
+}
+
+fn segun(b: mut Baja, n: U32) -> U32 effects { alloc } {
+    let k = tipo(ref b, n);
+    let de = hijo(ref b, n, 0);
+    let x = lugar(mut b, de);
+    // Lo ligado se saca del temporal sin copiarlo; si al final no es un temporal, se copia.
+    let quiere_sacar = b.m.t.nodos[n].otro == 1;
+    let saca = quiere_sacar and es_temporal(ref b, x);
+    let copia_lo_ligado = dato(ref b, n) == 1 or (quiere_sacar and not saca);
+    let da = if no_deja_nada(ref b, k) { 0 } else { temporal(mut b, k) };
+    let fin = bloque_nuevo(mut b);
+    for j in 1..cuantos(ref b, n) {
+        let brazo = hijo(ref b, n, j);
+        let suyo = hijo(ref b, brazo, 0);
+        let cuerpo = hijo(ref b, brazo, 1);
+        let no = bloque_nuevo(mut b);
+        abre_bloque(mut b);
+        patron(mut b, suyo, x, tipo(ref b, de), no, copia_lo_ligado, saca);
+        if saca {
+            saca_lo_ligado(mut b, suyo, x, tipo(ref b, de));
+            marca_si(mut b, x, false);
+        }
+        let y = cola(mut b, cuerpo);
+        deja_rama(mut b, da, y, k, tipo(ref b, cuerpo));
+        cierra_bloque(mut b);
+        salta(mut b, fin, no);
+    }
+    acaba(mut b, Fin.Nunca, 0, 0, 0, 0, fin);
+    if da == 0 { b.unidad } else { da }
+}
+
+/// Mira si un lugar encaja en un patrón; si no, salta a `no`. Si encaja, sus variables quedan ligadas.
+fn patron(b: mut Baja, n: U32, x: U32, k: U32, no: U32, copia_lo_ligado: Bool, saca: Bool) effects { alloc } {
+    let d = dato(ref b, n);
+    match que(ref b, n) {
+        Que.PatronLiga => {
+            let v = suya(ref b, d);
+            if saca {
+                // La marca se pone en `saca_lo_ligado`, cuando ya ha encajado todo.
+                asigna(mut b, v, x);
+            } else if copia_lo_ligado {
+                deja_copia(mut b, v, x, k);
+                hazla_propia(mut b, v, k);
+            } else {
+                deja_direccion(mut b, v, x);
+            }
+        },
+        Que.PatronComodin => {},
+        Que.PatronVariante => {
+            let cual = etiqueta(mut b, x);
+            let bien = bloque_nuevo(mut b);
+            acaba(mut b, Fin.Segun, cual, d, bien, no, bien);
+            for j in 0..cuantos(ref b, n) {
+                let dentro = carga(mut b, x, d, j);
+                patron(mut b, hijo(ref b, n, j), dentro, tipo_de(ref b, dentro), no, copia_lo_ligado, saca);
+            }
+        },
+        _ => {
+            let suyo = base_de(mut b, k);
+            let texto = b.m.t.c.t.b.texto;
+            let c = match que(ref b, n) {
+                Que.PatronEntero => {
+                    let entero = entero_de(mut b, suyo);
+                    numero(mut b, Es.Entero, entero, b.m.t.textos[d].copy())
+                },
+                Que.PatronTexto => guarda(mut b, texto, paso(Hace.Texto, 0, d, 0), []),
+                _ => logico(mut b, d == 1),
+            };
+            let igual_es = compara(mut b, igual(), suyo, x, c);
+            let bien = bloque_nuevo(mut b);
+            acaba(mut b, Fin.Si, igual_es, 0, bien, no, bien);
+        },
+    }
+}
+
+/// Una variable que ya tiene un valor suyo: hay que soltarla al acabar su bloque.
+fn hazla_propia(b: mut Baja, v: U32, k: U32) effects { alloc } {
+    if not suelta(mut b, k) { return; }
+    marca(mut b, v, true);
+    b.propias.push(v);
+}
+
+/// Ha encajado un patrón que saca lo ligado de un temporal: lo ligado pasa a ser propio y lo demás se suelta ahí.
+fn saca_lo_ligado(b: mut Baja, n: U32, x: U32, k: U32) effects { alloc } {
+    match que(ref b, n) {
+        Que.PatronLiga => hazla_propia(mut b, suya(ref b, dato(ref b, n)), k),
+        Que.PatronVariante => {
+            for j in 0..cuantos(ref b, n) {
+                let dentro = carga(mut b, x, dato(ref b, n), j);
+                saca_lo_ligado(mut b, hijo(ref b, n, j), dentro, tipo_de(ref b, dentro));
+            }
+        },
+        _ => if suelta(mut b, k) { escribe(mut b, x, paso(Hace.Suelta, 0, 0, 0), []); },
+    }
+}
+
+/// Se ha sacado el campo `x` de su registro: los demás se sueltan ya, a cada nivel, y el registro no se suelta más.
+fn deshace(b: mut Baja, x: U32) effects { alloc } {
+    // De fuera adentro.
+    let mut camino: List[U32] = [];
+    let mut esta = x;
+    while not es_variable(ref b, esta) {
+        camino.push(esta);
+        esta = b.m.operandos[esta].de;
+    }
+    let mut j = camino.len();
+    while j > 0 {
+        j -= 1;
+        let de = b.m.operandos[camino[j]].de;
+        let cual = b.m.operandos[camino[j]].dato;
+        let r = base_de(mut b, tipo_de(ref b, de));
+        let campos = tipador.lo_que_lleva(mut b.m.t, r);
+        for c in 0..campos.len() {
+            if c == cual or not suelta(mut b, campos[c]) { continue; }
+            let otro = campo(mut b, de, c);
+            escribe(mut b, otro, paso(Hace.Suelta, 0, 0, 0), []);
+        }
+    }
+    marca_si(mut b, esta, false);
+}
+
+// --- los bucles ---
+
+/// El cuerpo de un bucle. `propia`: la copia del elemento de esa vuelta, si hay que soltarla, o 0. Acaba donde empieza el
+/// paso a la vuelta siguiente.
+fn cuerpo(b: mut Baja, n: U32, fuera: U32, propia: U32) effects { alloc } {
+    b.bucles.push(Bucle { fuera: fuera, sigue: 0, propias: b.propias.len(), temporales: b.temporales.len() });
+    abre_bloque(mut b);
+    if propia != 0 { b.propias.push(propia); }
+    abre_sentencia(mut b);
+    let _nada = bloque(mut b, n);
+    cierra_sentencia(mut b);
+    cierra_bloque(mut b);
+    let sigue = match b.bucles.pop() { Some(x) => x.sigue, None => 0 };
+    if sigue != 0 { salta(mut b, sigue, sigue); }
+}
+
+fn mientras(b: mut Baja, n: U32) -> U32 effects { alloc } {
+    let logico_es = b.m.t.c.t.b.logico;
+    let cabeza = bloque_nuevo(mut b);
+    let dentro = bloque_nuevo(mut b);
+    let fuera = bloque_nuevo(mut b);
+    salta(mut b, cabeza, cabeza);
+    abre_sentencia(mut b);
+    let x = operando(mut b, hijo(ref b, n, 0));
+    let x = guarda_lo_de(mut b, x, logico_es);
+    cierra_sentencia(mut b);
+    acaba(mut b, Fin.Si, x, 0, dentro, fuera, dentro);
+    cuerpo(mut b, hijo(ref b, n, 1), fuera, 0);
+    salta(mut b, cabeza, fuera);
+    b.unidad
+}
+
+/// Suma 1 a la variable de un bucle.
+fn avanza(b: mut Baja, x: U32, k: U32) effects { alloc } {
+    let uno = entero(mut b, k, 1);
+    escribe(mut b, x, paso(Hace.Cuenta, k, 0, 0), [vale(x), vale(uno)]);
+}
+
+fn para_rango(b: mut Baja, n: U32) -> U32 effects { alloc } {
+    let v = suya(ref b, dato(ref b, n));
+    let k = entero_de(mut b, tipo_de(ref b, v));
+    let desde = operando(mut b, hijo(ref b, n, 0));
+    let hasta = operando(mut b, hijo(ref b, n, 1));
+    let hasta = guarda_lo_de(mut b, hasta, k);
+    asigna(mut b, v, desde);
+    let cabeza = bloque_nuevo(mut b);
+    let dentro = bloque_nuevo(mut b);
+    let fuera = bloque_nuevo(mut b);
+    salta(mut b, cabeza, cabeza);
+    let queda = compara(mut b, menor(), k, v, hasta);
+    acaba(mut b, Fin.Si, queda, 0, dentro, fuera, dentro);
+    cuerpo(mut b, hijo(ref b, n, 2), fuera, 0);
+    avanza(mut b, v, k);
+    salta(mut b, cabeza, fuera);
+    b.unidad
+}
+
+fn para_lista(b: mut Baja, n: U32) -> U32 effects { alloc } {
+    let f = b.m.t.nodos[n].ficha;
+    let u64 = b.m.t.c.t.b.u64;
+    let copia_cada_uno = b.m.t.nodos[n].otro == 1;
+    let l = lugar(mut b, hijo(ref b, n, 0));
+    let cero = entero(mut b, u64, 0);
+    let i = guarda_lo_de(mut b, cero, u64);
+    // Si el cuerpo no cambia la lista, su largo se lee una vez, antes del bucle.
+    let fijo = if copia_cada_uno { 0 } else { largo(mut b, l, f) };
+    let cabeza = bloque_nuevo(mut b);
+    let dentro = bloque_nuevo(mut b);
+    let fuera = bloque_nuevo(mut b);
+    salta(mut b, cabeza, cabeza);
+    let hay = if copia_cada_uno { largo(mut b, l, f) } else { fijo };
+    let queda = compara(mut b, menor(), u64, i, hay);
+    acaba(mut b, Fin.Si, queda, 0, dentro, fuera, dentro);
+    let x = elemento(mut b, l, i);
+    let v = suya(ref b, dato(ref b, n));
+    let k = tipo_de(ref b, v);
+    let mut propia: U32 = 0;
+    if copia_cada_uno {
+        deja_copia(mut b, v, x, k);
+        marca_si(mut b, v, true);
+        if suelta(mut b, k) { propia = v; }
+    } else {
+        deja_direccion(mut b, v, x);
+    }
+    cuerpo(mut b, hijo(ref b, n, 1), fuera, propia);
+    avanza(mut b, i, u64);
+    salta(mut b, cabeza, fuera);
+    b.unidad
+}
+
+/// El tamaño de un Array, como operando, o 0 si no lo es.
+fn tamano(b: mut Baja, k: U32) -> U32 effects { alloc } {
+    let suyo = base_de(mut b, k);
+    if not tipador.es(ref b.m.t, suyo, b.m.t.c.t.s.array) { return 0; }
+    let u64 = b.m.t.c.t.b.u64;
+    let como = tipador.escribe(ref b.m.t, tipos.arg(ref b.m.t.c.t, suyo, 1));
+    numero(mut b, Es.Entero, u64, como)
+}
+
+/// El largo de una lista; el de un Array es su tamaño.
+fn largo(b: mut Baja, l: U32, f: U32) -> U32 effects { alloc } {
+    let fijo = tamano(mut b, tipo_de(ref b, l));
+    if fijo != 0 { return fijo; }
+    let u64 = b.m.t.c.t.b.u64;
+    let len = nombres.numero(mut b.m.t.c.t.nombres, ref "len");
+    guarda(mut b, u64, paso(Hace.Metodo, 0, len, f), [vale(l)])
+}
+
+// --- los métodos ---
+
+fn metodo(b: mut Baja, n: U32) -> U32 effects { alloc } {
+    let k = tipo(ref b, n);
+    let f = b.m.t.nodos[n].ficha;
+    let de = hijo(ref b, n, 0);
+    let suyo = tipo(ref b, de);
+    let m = base.texto(ref b.m.t.c, dato(ref b, n));
+    if m == "len" or m == "is_empty" {
+        let fijo = tamano(mut b, suyo);
+        if fijo != 0 { return if m == "len" { fijo } else { logico(mut b, false) }; }
+    }
+    match m {
+        "to_f64" => {
+            let f64 = b.m.t.c.t.b.f64;
+            a_decimal(mut b, de, f64)
+        },
+        "to_f32" => {
+            let f32 = b.m.t.c.t.b.f32;
+            a_decimal(mut b, de, f32)
+        },
+        "to_i64" => {
+            let x = operando(mut b, de);
+            let i64 = b.m.t.c.t.b.i64;
+            mira(mut b, paso(Hace.MiraAEntero, 0, 0, f), [vale(x)]);
+            guarda(mut b, i64, paso(Hace.AEntero, 0, 0, 0), [vale(x)])
+        },
+        "sqrt" => de_decimal(mut b, n),
+        "abs" => de_decimal(mut b, n),
+        "push" => {
+            let l = lugar(mut b, de);
+            let x = toma(mut b, hijo(ref b, n, 1));
+            let _nada = guarda(mut b, k, paso(Hace.Metodo, 0, dato(ref b, n), f), [vale(l), vale(x)]);
+            b.unidad
+        },
+        "is_some" => es_la(mut b, de, 1),
+        "is_none" => es_la(mut b, de, 0),
+        "is_ok" => es_la(mut b, de, 0),
+        "is_err" => es_la(mut b, de, 1),
+        "unwrap_or" => saca_o(mut b, n),
+        "get" => dame(mut b, n),
+        _ => {
+            let l = lugar(mut b, de);
+            let mut args = [vale(l)];
+            for j in 1..cuantos(ref b, n) { args.push(vale(operando(mut b, hijo(ref b, n, j)))); }
+            guarda(mut b, k, paso(Hace.Metodo, 0, dato(ref b, n), f), args)
+        },
+    }
+}
+
+fn a_decimal(b: mut Baja, de: U32, a: U32) -> U32 effects { alloc } {
+    let x = operando(mut b, de);
+    if base_de(mut b, tipo(ref b, de)) == a { return x; }
+    guarda(mut b, a, paso(Hace.ADecimal, a, 0, 0), [vale(x)])
+}
+
+fn de_decimal(b: mut Baja, n: U32) -> U32 effects { alloc } {
+    let x = operando(mut b, hijo(ref b, n, 0));
+    guarda(mut b, tipo(ref b, n), paso(Hace.DeDecimal, 0, dato(ref b, n), b.m.t.nodos[n].ficha), [vale(x)])
+}
+
+/// Si lo que hay es esa variante.
+fn es_la(b: mut Baja, de: U32, cual: U64) -> U32 effects { alloc } {
+    let l = lugar(mut b, de);
+    let x = etiqueta(mut b, l);
+    let i32 = b.i32;
+    let y = entero(mut b, i32, cual);
+    compara(mut b, igual(), i32, x, y)
+}
+
+/// `x.unwrap_or(y)`.
+fn saca_o(b: mut Baja, n: U32) -> U32 effects { alloc } {
+    let k = tipo(ref b, n);
+    let l = lugar(mut b, hijo(ref b, n, 0));
+    let mut x = toma(mut b, hijo(ref b, n, 1));
+    if es_temporal(ref b, x) {
+        marca_si(mut b, x, true);
+    } else if suelta(mut b, k) {
+        // Una variable que se entrega pasa a un temporal, que se suelta si no hace falta.
+        x = guarda_lo_de(mut b, x, k);
+    }
+    let da = temporal(mut b, k);
+    let cual = etiqueta(mut b, l);
+    let bien = bloque_nuevo(mut b);
+    let mal = bloque_nuevo(mut b);
+    let fin = bloque_nuevo(mut b);
+    acaba(mut b, Fin.Segun, cual, 1, bien, mal, bien);
+    let dentro = carga(mut b, l, 1, 0);
+    deja_copia(mut b, da, dentro, k);
+    salta(mut b, fin, mal);
+    asigna(mut b, da, x);
+    entrega(mut b, x);
+    salta(mut b, fin, fin);
+    marca_si(mut b, da, true);
+    da
+}
+
+/// `l.get(i)`.
+fn dame(b: mut Baja, n: U32) -> U32 effects { alloc } {
+    let k = tipo(ref b, n);
+    let f = b.m.t.nodos[n].ficha;
+    let logico_es = b.m.t.c.t.b.logico;
+    let l = lugar(mut b, hijo(ref b, n, 0));
+    let i = operando(mut b, hijo(ref b, n, 1));
+    let i = guarda_lo_de(mut b, i, tipo(ref b, hijo(ref b, n, 1)));
+    let en_rango = nombres.numero(mut b.m.t.c.t.nombres, ref "en_rango");
+    let esta = guarda(mut b, logico_es, paso(Hace.Metodo, 0, en_rango, f), [vale(l), vale(i)]);
+    let da = temporal(mut b, k);
+    let bien = bloque_nuevo(mut b);
+    let mal = bloque_nuevo(mut b);
+    let fin = bloque_nuevo(mut b);
+    acaba(mut b, Fin.Si, esta, 0, bien, mal, bien);
+    let x = elemento(mut b, l, i);
+    let suyo = tipos.arg(ref b.m.t.c.t, k, 0);
+    let y = if se_copia(mut b, suyo) { guarda_lo_de(mut b, x, suyo) } else { copia(mut b, x, suyo) };
+    entrega(mut b, y);
+    escribe(mut b, da, paso(Hace.Variante, k, 1, 0), [vale(y)]);
+    salta(mut b, fin, mal);
+    escribe(mut b, da, paso(Hace.Variante, k, 0, 0), []);
+    salta(mut b, fin, fin);
+    marca_si(mut b, da, true);
+    da
+}
+
+// --- las sentencias ---
+
+fn bloque(b: mut Baja, n: U32) -> U32 effects { alloc } {
+    abre_bloque(mut b);
+    let hay = cuantos(ref b, n);
+    let con_valor = dato(ref b, n) == 1;
+    for k in 0..(if con_valor { hay - 1 } else { hay }) { sentencia(mut b, hijo(ref b, n, k)); }
+    let x = if con_valor { cola(mut b, hijo(ref b, n, hay - 1)) } else { b.unidad };
+    cierra_bloque(mut b);
+    x
+}
+
+/// Si una variable se suelta al cerrar el último bloque abierto.
+fn es_del_bloque(b: ref Baja, v: U32) -> Bool {
+    for k in b.abiertos[b.abiertos.len() - 1]..b.propias.len() { if b.propias[k] == v { return true; } }
+    false
+}
+
+fn sentencia(b: mut Baja, n: U32) effects { alloc } {
+    abre_sentencia(mut b);
+    let d = dato(ref b, n);
+    match que(ref b, n) {
+        Que.Let => {
+            let v = suya(ref b, d);
+            let valor = hijo(ref b, n, 0);
+            if que(ref b, valor) == Que.Presta {
+                let l = lugar(mut b, hijo(ref b, valor, 0));
+                deja_direccion(mut b, v, l);
+            } else {
+                let k = tipo_de(ref b, v);
+                let x = toma(mut b, valor);
+                let x = para_let(mut b, x, valor, k);
+                asigna(mut b, v, x);
+                hazla_propia(mut b, v, k);
+            }
+        },
+        Que.Abre => {
+            let valor = hijo(ref b, n, 0);
+            let x = toma(mut b, valor);
+            let x = para_let(mut b, x, valor, tipo(ref b, valor));
+            entrega(mut b, x);
+            // Se van todos los campos: del registro no queda nada que soltar.
+            for k in 1..cuantos(ref b, n) {
+                let toma_es = hijo(ref b, n, k);
+                let v = suya(ref b, b.m.t.nodos[toma_es].otro);
+                let parte = campo(mut b, x, dato(ref b, toma_es));
+                asigna(mut b, v, parte);
+                hazla_propia(mut b, v, tipo_de(ref b, v));
+            }
+        },
+        Que.Asigna => {
+            let en = hijo(ref b, n, 0);
+            let k = tipo(ref b, en);
+            let x = toma(mut b, hijo(ref b, n, 1));
+            let l = lugar(mut b, en);
+            let entera = que(ref b, en) == Que.Local and not es_direccion(ref b, l);
+            if suelta(mut b, k) {
+                if entera { suelta_si(mut b, l); } else { escribe(mut b, l, paso(Hace.Suelta, 0, 0, 0), []); }
+            }
+            asigna(mut b, l, x);
+            if entera { marca_si(mut b, l, true); }
+        },
+        Que.Devuelve => {
+            let valor = hijo(ref b, n, 0);
+            let da = b.da;
+            if es_direccion(ref b, da) {
+                let x = operando(mut b, valor);
+                deja_direccion(mut b, da, x);
+            } else {
+                let x = if valor == 0 { b.unidad } else { propio(mut b, valor) };
+                asigna(mut b, da, x);
+            }
+            sale(mut b);
+        },
+        Que.Sale => sale_del_bucle(mut b, d == 1),
+        _ => { let _nada = operando(mut b, hijo(ref b, n, 0)); },
+    }
+    cierra_sentencia(mut b);
+}
+
+// --- las funciones ---
+
+/// Empieza una función: sus variables, donde deja lo que da, y sus dos primeros bloques, la entrada y la salida.
+fn empieza(b: mut Baja, f: Funcion, locales: ref List[con_tipos.Local], da_direccion: Bool) effects { alloc } {
+    let mut f = f;
+    f.variables = b.m.variables.len();
+    f.bloques = b.m.bloques.len();
+    b.base = f.variables;
+    b.propias = [];
+    b.abiertos = [];
+    b.temporales = [];
+    b.sentencias = [];
+    b.viejos = [];
+    b.bucles = [];
+    for l in locales { let _v = variable(mut b, Origen.Escrita, l.nombre, l.tipo, l.clase != Clase.Propia); }
+    let da = f.da;
+    b.da = variable(mut b, Origen.Devuelta, 0, da, da_direccion);
+    f.en = b.m.operandos[b.da].dato;
+    b.m.funciones.push(f);
+    let entrada = bloque_nuevo(mut b);
+    b.salida = bloque_nuevo(mut b);
+    entra(mut b, entrada);
+}
+
+/// La acaba: el bloque que se escribe es el último.
+fn termina(b: mut Baja, x: U32) {
+    cierra(mut b, Fin.Devuelve, x, 0, 0, 0);
+    let k = b.m.funciones.len() - 1;
+    b.m.funciones[k].hasta_variable = b.m.variables.len();
+    b.m.funciones[k].hasta_bloque = b.m.bloques.len();
+}
+
+/// Los contratos de una función, al entrar o al salir.
+fn contratos(b: mut Baja, suyos: ref List[Contrato], hace: Hace) effects { alloc } {
+    for c in suyos {
+        abre_sentencia(mut b);
+        let x = operando(mut b, c.n);
+        let mut args = [vale(x)];
+        if hace == Hace.MiraAsegura { args.push(vale(b.da)); }
+        mira(mut b, paso(hace, 0, c.frase, c.ficha), args);
+        cierra_sentencia(mut b);
+    }
+}
+
+fn funcion(b: mut Baja, k: U64) effects { alloc } {
+    let f = b.m.t.funciones[k].copy();
+    let da_direccion = f.presta and base_de(mut b, f.da) != b.m.t.c.t.b.texto;
+    let suya_es = if f.par == 0 { b.m.t.c.l.arbol.nodos[f.nodo].ficha } else { f.ficha };
+    empieza(mut b, vacia(f.cual, f.par, f.da, f.params, suya_es), ref f.locales, da_direccion);
+    abre_sentencia(mut b);
+    // Los parámetros propios se sueltan en la salida, después de mirar los `ensures`.
+    let mut params: List[U32] = [];
+    for v in 0..f.params {
+        let x = suya(ref b, v);
+        if es_direccion(ref b, x) or not suelta(mut b, tipo_de(ref b, x)) { continue; }
+        marca(mut b, x, true);
+        params.push(x);
+    }
+    let con_contratos = b.m.t.c.con_contratos;
+    if con_contratos {
+        contratos(mut b, ref f.requiere, Hace.MiraRequiere);
+        // Siempre de tipos que se copian solos: no hay que soltarlos.
+        for j in 0..f.viejos.len() {
+            let n = f.viejos[j];
+            let k = tipo(ref b, n);
+            let v = variable(mut b, Origen.Vieja, j, k, false);
+            let x = operando(mut b, n);
+            asigna(mut b, v, x);
+            b.viejos.push(v);
+        }
+    }
+    let x = bloque(mut b, f.cuerpo);
+    let da = b.da;
+    if tipo(ref b, f.cuerpo) != b.m.t.nunca {
+        if da_direccion {
+            deja_direccion(mut b, da, x);
+        } else {
+            let x = hazlo_propio(mut b, x, f.da);
+            asigna(mut b, da, x);
+        }
+    }
+    cierra_sentencia(mut b);
+    let salida = b.salida;
+    salta(mut b, salida, salida);
+    abre_sentencia(mut b);
+    if con_contratos and f.resultado != 0 {
+        deja_direccion(mut b, suya(ref b, f.resultado - 1), da);
+        contratos(mut b, ref f.asegura, Hace.MiraAsegura);
+    }
+    cierra_sentencia(mut b);
+    suelta_desde(mut b, ref params, 0);
+    termina(mut b, if f.da == b.m.t.c.t.b.unidad { b.unidad } else { da });
+}
+
+fn vacia(cual: U32, par: U32, da: U32, params: U32, f: U32) -> Funcion {
+    Funcion {
+        cual: cual,
+        par: par,
+        de_un_tipo: false,
+        cuenta: par == 0,
+        ficha: f,
+        da: da,
+        en: 0,
+        params: params,
+        variables: 0,
+        hasta_variable: 0,
+        bloques: 0,
+        hasta_bloque: 0,
+    }
+}
+
+/// La función que mira la condición de un tipo.
+fn condicion(b: mut Baja, k: U64) effects { alloc } {
+    let r = b.m.t.refinados[k].copy();
+    let logico_es = b.m.t.c.t.b.logico;
+    let suyo = tipos.solo(mut b.m.t.c.t, r.nombre);
+    let mut f = vacia(suyo, 0, logico_es, 1, 0);
+    f.de_un_tipo = true;
+    f.cuenta = false;
+    empieza(mut b, f, ref r.locales, false);
+    abre_sentencia(mut b);
+    let x = operando(mut b, r.pred);
+    let da = b.da;
+    asigna(mut b, da, x);
+    cierra_sentencia(mut b);
+    let salida = b.salida;
+    salta(mut b, salida, salida);
+    termina(mut b, da);
+}
+
+/// Un programa con tipos, en pasos.
+pub fn baja(t: Tipador) -> Mir effects { alloc } {
+    let mut t = t;
+    reparto.reparte(mut t);
+    let i32 = nombres.numero(mut t.c.t.nombres, ref "I32");
+    let i32 = tipos.solo(mut t.c.t, i32);
+    let unidad = t.c.t.b.unidad;
+    let nada = Operando { es: Es.Unidad, tipo: 0, de: 0, dato: 0, otro: 0 };
+    let sin = Operando { es: Es.Unidad, tipo: unidad, de: 0, dato: 0, otro: 0 };
+    let ningun_bloque = Bloque { desde: 0, hasta: 0, fin: Fin.Nunca, mira: 0, cual: 0, a: 0, b: 0 };
+    let mut b = Baja {
+        m: Mir {
+            t: t,
+            funciones: [],
+            variables: [],
+            bloques: [ningun_bloque],
+            pasos: [],
+            args: [],
+            operandos: [nada, sin],
+            textos: [],
+        },
+        esta: 0,
+        salida: 0,
+        base: 0,
+        da: 0,
+        propias: [],
+        abiertos: [],
+        temporales: [],
+        sentencias: [],
+        viejos: [],
+        bucles: [],
+        se_suelta: [],
+        i32: i32,
+        unidad: 1,
+    };
+    for k in 0..b.m.t.refinados.len() { condicion(mut b, k); }
+    for k in 0..b.m.t.funciones.len() { funcion(mut b, k); }
+    b.m
+}

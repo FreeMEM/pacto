@@ -220,6 +220,40 @@ impl<'p> B<'p> {
         }
     }
 
+    /// Lo que vale un bloque o un brazo. No puede estar en algo que se libera al cerrarlo, y una variable que se
+    /// entrega ahí pasa a un temporal, sin copiarla.
+    fn cola(&mut self, e: &TExpr) -> Op {
+        let o = self.op(e);
+        let Op::Lugar(l) = &o else { return o };
+        let muere = self.ambitos.last().unwrap().contains(&l.local);
+        if !muere && !matches!(e.k, TK::Local(_, Uso::Mueve)) {
+            return o;
+        }
+        if !l.proy.is_empty() {
+            let l = l.clone();
+            return self.guardar(Valor::Copia(l), e.ty.clone());
+        }
+        if self.libera(&e.ty) {
+            let l = l.local;
+            self.emit(Instr::Bandera(l, false));
+        }
+        self.guardar(Valor::Usa(o), e.ty.clone())
+    }
+
+    /// Lo que vale una rama, a donde va lo que vale el `if` o el `match` entero. Si solo se va a mirar, también es una
+    /// copia: lo que se usa detrás podría cambiar la variable de la que sale (`oro/vistas/mirar.pacto`).
+    fn deja_rama(&mut self, r: Option<LocalId>, o: Op, ty: &TN, rama: &TN) {
+        let Some(r) = r else { return };
+        if *rama == TN::Never {
+            return;
+        }
+        let o = self.propio_op(o, ty);
+        self.emit(Instr::Asigna(Lugar::de(r), Valor::Usa(o)));
+        if self.libera(ty) {
+            self.emit(Instr::Bandera(r, true));
+        }
+    }
+
     fn tomar_temp(&mut self, o: &Op) {
         if let Op::Lugar(l) = o
             && l.proy.is_empty()
@@ -450,21 +484,14 @@ impl<'p> B<'p> {
             }
             TK::Si(c, t, els) => {
                 let co = self.op(c);
-                let valor = !matches!(ty, TN::Unit | TN::Never);
-                let r = valor.then(|| self.temp(ty.clone()));
+                let r = (!matches!(ty, TN::Unit | TN::Never)).then(|| self.temp(ty.clone()));
                 let (bt, be, fin) = (self.nuevo_bloque(), self.nuevo_bloque(), self.nuevo_bloque());
                 self.f.bloques[self.cur].fin = Fin::Si(co, bt, be);
                 for (b, rama) in [(bt, Some(t)), (be, els.as_ref())] {
                     self.cur = b;
                     if let Some(rama) = rama {
                         let o = self.bloque(rama);
-                        if let (Some(r), false) = (r, rama.ty == TN::Never) {
-                            let o = self.propio_op(o, &ty);
-                            self.emit(Instr::Asigna(Lugar::de(r), Valor::Usa(o)));
-                            if self.libera(&ty) {
-                                self.emit(Instr::Bandera(r, true));
-                            }
-                        }
+                        self.deja_rama(r, o, &ty, &rama.ty);
                     }
                     self.f.bloques[self.cur].fin = Fin::Salta(fin);
                 }
@@ -481,8 +508,7 @@ impl<'p> B<'p> {
                 // declaró lo ligado como propio).
                 let mueve_de_verdad = *mueve && sl.proy.is_empty() && self.es_temp[sl.local];
                 let copia = *copia || (*mueve && !mueve_de_verdad);
-                let valor = !matches!(ty, TN::Unit | TN::Never);
-                let r = valor.then(|| self.temp(ty.clone()));
+                let r = (!matches!(ty, TN::Unit | TN::Never)).then(|| self.temp(ty.clone()));
                 let fin = self.nuevo_bloque();
                 for (p, cuerpo) in brazos {
                     let no = self.nuevo_bloque();
@@ -491,14 +517,8 @@ impl<'p> B<'p> {
                     if mueve_de_verdad {
                         self.sacar_ligados(p, &sl, &st);
                     }
-                    let o = self.op(cuerpo);
-                    if let (Some(r), false) = (r, cuerpo.ty == TN::Never) {
-                        let o = self.propio_op(o, &ty);
-                        self.emit(Instr::Asigna(Lugar::de(r), Valor::Usa(o)));
-                        if self.libera(&ty) {
-                            self.emit(Instr::Bandera(r, true));
-                        }
-                    }
+                    let o = self.cola(cuerpo);
+                    self.deja_rama(r, o, &ty, &cuerpo.ty);
                     self.cerrar_ambito();
                     self.f.bloques[self.cur].fin = Fin::Salta(fin);
                     self.cur = no;
@@ -922,25 +942,7 @@ impl<'p> B<'p> {
             self.stmt(s);
         }
         let o = match &b.cola {
-            Some(c) => {
-                let o = self.op(c);
-                // Lo que sale del bloque no puede apuntar a algo que se libera al cerrarlo.
-                match &o {
-                    Op::Lugar(l) if self.ambitos.last().unwrap().contains(&l.local) => {
-                        if l.proy.is_empty() {
-                            self.emit(Instr::Bandera(l.local, false));
-                            let local = l.local;
-                            self.ambitos.last_mut().unwrap().retain(|x| *x != local);
-                            let ty = c.ty.clone();
-                            self.guardar(Valor::Usa(o), ty)
-                        } else {
-                            let ty = c.ty.clone();
-                            self.guardar(Valor::Copia(l.clone()), ty)
-                        }
-                    }
-                    _ => o,
-                }
-            }
+            Some(c) => self.cola(c),
             None => Op::Const(Const::Unit),
         };
         self.cerrar_ambito();
@@ -1049,8 +1051,8 @@ impl<'p> B<'p> {
                 self.check(Check::Requires { f: crate::nombre_visible(&tf.nombre).to_string(), cond: o, frase: c.frase.clone(), pos: c.pos });
                 self.cerrar_temps();
             }
-            for (id, e) in &tf.olds {
-                let l = self.local(format!("_old{id}"), e.ty.clone(), ClaseMir::Valor, false);
+            for (k, (id, e)) in tf.olds.iter().enumerate() {
+                let l = self.local(format!("_old{k}"), e.ty.clone(), ClaseMir::Valor, false);
                 let o = self.op(e);
                 let o = self.propio_op(o, &e.ty);
                 self.emit(Instr::Asigna(Lugar::de(l), Valor::Usa(o)));

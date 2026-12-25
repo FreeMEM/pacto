@@ -1,0 +1,172 @@
+module propio.reparto level 1
+
+// `par for`: el cuerpo de cada uno pasa a ser otra función, que hace las vueltas `[desde, hasta)` y recibe prestado lo que usa
+// de fuera (con `mut`, si es una lista de `with mut`). Los hilos la llaman cada uno con su trozo. Es
+// compilador/mir/src/par.rs.
+
+use propio.analizador
+use propio.con_tipos.{Clase, Funcion, Local, Que}
+use propio.nombres
+use propio.tipador
+use propio.tipador.{Tipador, pon, suyo}
+
+/// Apunta los nodos que nombran una variable en un patrón.
+fn en_patron(t: ref Tipador, n: U32, da: mut List[U32]) effects { alloc } {
+    if t.nodos[n].que == Que.PatronLiga { da.push(n); }
+    for k in 0..t.nodos[n].cuantos { en_patron(ref t, suyo(ref t, n, k), mut da); }
+}
+
+/// Los que declaran las sentencias de un bloque, sin entrar en ellas.
+fn en_bloque(t: ref Tipador, n: U32, da: mut List[U32]) effects { alloc } {
+    if n == 0 { return; }
+    for k in 0..t.nodos[n].cuantos {
+        let s = suyo(ref t, n, k);
+        if t.nodos[s].que == Que.Let { da.push(s); }
+        if t.nodos[s].que == Que.Abre { for j in 1..t.nodos[s].cuantos { da.push(suyo(ref t, s, j)); } }
+    }
+}
+
+/// Todos los nodos de una expresión que nombran una variable, en el orden en que se numeran en la función nueva.
+fn nombran(t: ref Tipador, n: U32, da: mut List[U32]) effects { alloc } {
+    if n == 0 { return; }
+    let que = t.nodos[n].que;
+    if que == Que.Local or que == Que.ParaRango or que == Que.ParaLista { da.push(n); }
+    match que {
+        Que.Segun => {
+            for k in 1..t.nodos[n].cuantos { en_patron(ref t, suyo(ref t, suyo(ref t, n, k), 0), mut da); }
+        },
+        Que.Bloque => en_bloque(ref t, n, mut da),
+        Que.Si => {
+            en_bloque(ref t, suyo(ref t, n, 1), mut da);
+            en_bloque(ref t, suyo(ref t, n, 2), mut da);
+        },
+        Que.Mientras => en_bloque(ref t, suyo(ref t, n, 1), mut da),
+        Que.ParaRango => en_bloque(ref t, suyo(ref t, n, 2), mut da),
+        Que.ParaLista => en_bloque(ref t, suyo(ref t, n, 1), mut da),
+        _ => {},
+    }
+    for k in 0..t.nodos[n].cuantos { dentro(ref t, n, k, mut da); }
+}
+
+/// El hijo `k` de un nodo: los bloques de un `if` o un bucle ya están apuntados, y se entra en lo que llevan.
+fn dentro(t: ref Tipador, n: U32, k: U64, da: mut List[U32]) effects { alloc } {
+    let que = t.nodos[n].que;
+    let x = suyo(ref t, n, k);
+    let es_bloque = match que {
+        Que.Si => k > 0,
+        Que.Mientras => k == 1,
+        Que.ParaRango => k == 2,
+        Que.ParaLista => k == 1,
+        _ => false,
+    };
+    if es_bloque and x != 0 {
+        for j in 0..t.nodos[x].cuantos { nombran(ref t, suyo(ref t, x, j), mut da); }
+    } else {
+        nombran(ref t, x, mut da);
+    }
+}
+
+/// Lee una variable.
+fn lee(t: mut Tipador, v: U32, tipo: U32, f: U32) -> U32 effects { alloc } { pon(mut t, Que.Local, tipo, f, v, []) }
+
+/// El `par for` del nodo `n`, que está en la función `cual` y es su cuerpo número `k`.
+fn saca(t: mut Tipador, cual: U64, n: U32, k: U32) effects { alloc } {
+    let f = t.nodos[n].ficha;
+    let var = t.nodos[n].dato;
+    let tipo = t.funciones[cual].locales[var].tipo;
+    let cuerpo = suyo(ref t, n, 2);
+    let mut usos: List[U32] = [];
+    nombran(ref t, cuerpo, mut usos);
+    // Las variables se numeran al declararlas: las de antes que la del bucle son de fuera; las demás, del cuerpo.
+    let mut fuera: List[U32] = [];
+    for v in 0..var {
+        for u in usos {
+            if t.nodos[u].dato == v and t.nodos[u].que == Que.Local and not fuera.contains(v) { fuera.push(v); }
+        }
+    }
+    let desde = nombres.numero(mut t.c.t.nombres, ref "_desde");
+    let hasta = nombres.numero(mut t.c.t.nombres, ref "_hasta");
+    let mut nuevas: List[Local] = [];
+    for limite in [desde, hasta] {
+        nuevas.push(Local { nombre: limite, tipo: tipo, cambia: false, clase: Clase.Propia, ficha: f });
+    }
+    // Por cada variable de la función, su número en la nueva más 1.
+    let mut pasa: List[U32] = [];
+    for _v in 0..t.funciones[cual].locales.len() { pasa.push(0); }
+    let mut args: List[U32] = [];
+    for j in 0..2 {
+        let x = suyo(ref t, n, j);
+        args.push(pon(mut t, Que.Argumento, tipo, f, analizador.modo_propio(), [x]));
+    }
+    for v in fuera {
+        let mut con = false;
+        for j in 3..t.nodos[n].cuantos { if t.nodos[suyo(ref t, n, j)].dato == v { con = true; } }
+        let mut suya = t.funciones[cual].locales[v].copy();
+        suya.clase = if con { Clase.Mut } else { Clase.Ref };
+        let suyo_es = suya.tipo;
+        nuevas.push(suya);
+        pasa[v] = nuevas.len();
+        let x = lee(mut t, v, suyo_es, f);
+        args.push(pon(
+            mut t,
+            Que.Argumento,
+            suyo_es,
+            f,
+            if con { analizador.modo_mut() } else { analizador.modo_ref() },
+            [x],
+        ));
+    }
+    nuevas.push(t.funciones[cual].locales[var].copy());
+    pasa[var] = nuevas.len();
+    for u in usos {
+        let abierta = t.nodos[u].que == Que.Toma;
+        let v = if abierta { t.nodos[u].otro } else { t.nodos[u].dato };
+        if pasa[v] == 0 {
+            nuevas.push(t.funciones[cual].locales[v].copy());
+            pasa[v] = nuevas.len();
+        }
+        if abierta { t.nodos[u].otro = pasa[v] - 1; } else { t.nodos[u].dato = pasa[v] - 1; }
+    }
+    let unidad = t.c.t.b.unidad;
+    let a = lee(mut t, 0, tipo, f);
+    let b = lee(mut t, 1, tipo, f);
+    let bucle = pon(mut t, Que.ParaRango, unidad, f, pasa[var] - 1, [a, b, cuerpo]);
+    let suelta = pon(mut t, Que.Suelta, unidad, f, 0, [bucle]);
+    let todo = pon(mut t, Que.Bloque, unidad, f, 0, [suelta]);
+    t.funciones.push(Funcion {
+        cual: t.funciones[cual].cual,
+        nodo: t.funciones[cual].nodo,
+        par: k,
+        params: args.len(),
+        da: unidad,
+        presta: false,
+        ficha: f,
+        locales: nuevas,
+        requiere: [],
+        asegura: [],
+        viejos: [],
+        resultado: 0,
+        cuerpo: todo,
+    });
+    let llama = pon(mut t, Que.Reparte, unidad, f, k, args);
+    t.nodos[n] = t.nodos[llama].copy();
+}
+
+/// Los `par for` que hay en una expresión, de dentro afuera.
+fn busca(t: mut Tipador, cual: U64, n: U32, hechos: mut U32) effects { alloc } {
+    if n == 0 { return; }
+    for k in 0..t.nodos[n].cuantos { busca(mut t, cual, suyo(ref t, n, k), mut hechos); }
+    if t.nodos[n].que != Que.ParRango { return; }
+    hechos += 1;
+    saca(mut t, cual, n, hechos);
+}
+
+/// Deja el programa sin `par for`: cada uno es un Reparte a su función nueva, que va detrás de todas.
+pub fn reparte(t: mut Tipador) effects { alloc } {
+    let hay = t.funciones.len();
+    for cual in 0..hay {
+        let mut hechos: U32 = 0;
+        let cuerpo = t.funciones[cual].cuerpo;
+        busca(mut t, cual, cuerpo, mut hechos);
+    }
+}

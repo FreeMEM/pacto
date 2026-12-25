@@ -11,6 +11,8 @@ use propio.base.{
     Bucle,
     Comprobador,
     Entrega,
+    Mira,
+    Mirada,
     Var,
     base_de,
     cuantos,
@@ -227,8 +229,16 @@ fn con_vista_viva(c: mut Comprobador, v: U32, f: U32) -> Bool effects { alloc } 
     true
 }
 
-/// E0505: tampoco cambia lo que un `for` recorre.
-pub fn mira_si_cambia(c: mut Comprobador, v: U32, f: U32) effects { alloc } {
+/// E0505: tampoco cambia lo que un `for` recorre, ni lo que mira otra parte de la misma expresión.
+/// `lugar`: lo que cambia de `v`.
+pub fn mira_si_cambia(c: mut Comprobador, v: U32, lugar: U32, f: U32) effects { alloc } {
+    let hay = c.d.miradas.len();
+    mira_si_cambia_hasta(mut c, v, lugar, f, hay);
+}
+
+/// Lo mismo, sin mirar más que las primeras `hay` miradas.
+pub fn mira_si_cambia_hasta(c: mut Comprobador, v: U32, lugar: U32, f: U32, hay: U64) effects { alloc } {
+    c.d.cambiadas.push(v);
     if c.d.recorridas.contains(v) {
         let como = suyo(ref c, v);
         mal_con(
@@ -240,7 +250,108 @@ pub fn mira_si_cambia(c: mut Comprobador, v: U32, f: U32) effects { alloc } {
         );
         return;
     }
-    let _mal = con_vista_viva(mut c, v, f);
+    if con_vista_viva(mut c, v, f) { return; }
+    for k in 0..hay {
+        if c.d.miradas[k].var != v { continue; }
+        let suyo = c.d.miradas[k].lugar;
+        if suyo != 0 and separados(mut c, suyo, lugar) { continue; }
+        cambia_a_medias(mut c, v, f);
+        return;
+    }
+}
+
+// --- el orden de una expresión ---
+//
+// Las partes de una expresión se calculan en orden, y lo que da una puede ser un sitio de una variable que se lee al final:
+// hasta entonces, las demás no pueden cambiar ni entregar esa variable.
+
+/// Las variables que mira el valor de una expresión ya comprobada. Ninguna, si es suyo.
+pub fn lo_que_mira(c: mut Comprobador, n: U32) -> List[U32] effects { alloc } {
+    match forma(ref c, n) {
+        Forma.Variable => match desde_su_raiz(mut c, n) { Some(o) => o, None => [] },
+        Forma.Miembro => lo_que_mira(mut c, hijo(ref c, n, 0)),
+        Forma.Indice => lo_que_mira(mut c, hijo(ref c, n, 0)),
+        Forma.Metodo => {
+            if da_vista(ref c.l.fichas[c.l.arbol.nodos[n].dato].texto) {
+                lo_que_mira(mut c, hijo(ref c, n, 0))
+            } else {
+                []
+            }
+        },
+        Forma.Llamada => {
+            let mut da: List[U32] = [];
+            if vista_de(mut c, n).is_none() { return da; }
+            for k in 1..cuantos(ref c, n) {
+                let suyo = lo_que_mira(mut c, hijo(ref c, hijo(ref c, n, k), 0));
+                une(mut da, ref suyo);
+            }
+            da
+        },
+        Forma.Bloque => apuntado(ref c, n),
+        Forma.Inseguro => apuntado(ref c, hijo(ref c, n, 1)),
+        Forma.Si => {
+            let mut da = apuntado(ref c, hijo(ref c, n, 1));
+            let otro = apuntado(ref c, hijo(ref c, n, 2));
+            une(mut da, ref otro);
+            da
+        },
+        Forma.Segun => {
+            let mut da: List[U32] = [];
+            for k in 1..cuantos(ref c, n) {
+                let suyo = apuntado(ref c, hijo(ref c, n, k));
+                une(mut da, ref suyo);
+            }
+            da
+        },
+        _ => [],
+    }
+}
+
+fn apuntado(c: ref Comprobador, n: U32) -> List[U32] effects { alloc } {
+    for m in c.d.miran { if m.nodo == n { return m.vars.copy(); } }
+    []
+}
+
+/// Antes de cerrar un bloque o un brazo: lo que mira su valor, `x`, de lo que sigue viéndose fuera.
+pub fn apunta_lo_que_mira(c: mut Comprobador, n: U32, x: U32) effects { alloc } {
+    let mut quedan: List[U32] = [];
+    for v in lo_que_mira(mut c, x) {
+        let mut es_suya = false;
+        for k in del_bloque(ref c)..c.d.vivas.len() { if c.d.vivas[k] == v { es_suya = true; } }
+        if not es_suya { quedan.push(v); }
+    }
+    if not quedan.is_empty() { c.d.miran.push(Mira { nodo: n, vars: quedan }); }
+}
+
+/// Una parte de una expresión ya está calculada: lo que mira no cambia hasta que se quite de las miradas.
+pub fn se_mira(c: mut Comprobador, n: U32) effects { alloc } {
+    let suya = la_de(mut c, n);
+    for v in lo_que_mira(mut c, n) {
+        let es_suya = match suya { Some(w) => w == v, None => false };
+        c.d.miradas.push(Mirada { var: v, lugar: if es_suya { n } else { 0 } });
+    }
+}
+
+/// Lo mismo, de un valor de tipo `t`: el de uno que se copia solo ya está leído.
+pub fn se_mira_valor(c: mut Comprobador, n: U32, t: U32) effects { alloc } {
+    if not se_copia(mut c, t) { se_mira(mut c, n); }
+}
+
+/// La expresión ha acabado: deja las miradas que había antes de ella.
+pub fn deja_de_mirar(c: mut Comprobador, antes: U64) {
+    while c.d.miradas.len() > antes { let _fuera = c.d.miradas.pop(); }
+}
+
+/// E0505: una variable cambia o se entrega antes de que acabe una expresión que la mira.
+pub fn cambia_a_medias(c: mut Comprobador, v: U32, f: U32) effects { alloc } {
+    let como = suyo(ref c, v);
+    mal_con(
+        mut c,
+        "E0505",
+        f"'{como}' se usa en otra parte de esta misma expresión, que aún no ha acabado: no puede cambiar ni entregarse en medio",
+        f,
+        f"guarda antes en una variable lo que cambia o entrega '{como}'",
+    );
 }
 
 /// E0506: una vista no se guarda sin copiarla.
@@ -297,7 +408,15 @@ pub fn mueve(c: mut Comprobador, v: U32, f: U32, vuelve: Bool) effects { alloc }
     }
     // Lo que un `for` recorre no se entrega dentro, aunque sea la última vuelta: su variable aún lo mira.
     if c.d.recorridas.contains(v) { en_cada_vuelta(mut c, v, f); } else { apunta_entrega(mut c, v, f); }
-    if not c.d.idas.contains(v) { c.d.idas.push(v); }
+    c.d.cambiadas.push(v);
+    if c.d.idas.contains(v) { return; }
+    c.d.idas.push(v);
+    for m in c.d.miradas.copy() {
+        if m.var == v {
+            cambia_a_medias(mut c, v, f);
+            return;
+        }
+    }
 }
 
 /// Si la variable es de fuera del último bucle, puede que otra vuelta la vuelva a entregar.
@@ -390,6 +509,11 @@ pub fn mira_argumentos(c: mut Comprobador, n: U32, como: ref Text) effects { all
     for j in 0..raices.len() {
         if raices[j] == 0 { continue; }
         let arg = hijo(ref c, n, j + 1);
+        // Lo que se entrega ya se ha dicho al entregarlo.
+        if c.l.arbol.nodos[arg].dato == analizador.modo_propio()
+                and ya_dicho(ref c, ficha(ref c, hijo(ref c, arg, 0))) {
+            continue;
+        }
         for i in 0..j {
             if raices[i] != raices[j] { continue; }
             let otro = hijo(ref c, n, i + 1);
@@ -410,6 +534,11 @@ pub fn mira_argumentos(c: mut Comprobador, n: U32, como: ref Text) effects { all
             break;
         }
     }
+}
+
+fn ya_dicho(c: ref Comprobador, f: U32) -> Bool {
+    for e in c.errores { if e.ficha == f and e.codigo == "E0505" { return true; } }
+    false
 }
 
 // --- los bucles ---

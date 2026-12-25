@@ -1,0 +1,45 @@
+module entregar level 1
+
+// Lo que vale una función, un bloque, un `if` o un `match` se entrega sin copiarlo, aunque sea un parámetro.
+
+fn tal_cual(l: List[U64]) -> List[U64] { l }
+
+fn elige(a: Text, b: Text, la_primera: Bool) -> Text { if la_primera { a } else { b } }
+
+fn o_nada(t: Option[Text]) -> Text { match t { Some(x) => elige("vacío", "algo", x.is_empty()), None => "nada" } }
+
+fn quizas(n: U64) -> Option[Text] effects { alloc } { if n > 1 { Some(n.to_text() + " cosas") } else { None } }
+
+fn saca(n: U64) -> Text effects { alloc } { match quizas(n) { Some(t) => t, None => "ninguna" } }
+
+fn segun(t: Text, n: U64) -> Text {
+    let u = match n {
+        0 => "cero",
+        1 => t,
+        _ => { { t } },
+    };
+    u
+}
+
+/// En un bucle se entrega en la vuelta en la que se sale.
+fn busca(t: Text, l: ref List[U64]) -> Text {
+    for x in l {
+        if x > 2 { return if x == 3 { t } else { "otro" }; }
+    }
+    "no está"
+}
+
+fn main(out: Key[Console]) effects { console.print, alloc } {
+    let l = tal_cual([1, 2, 3]);
+    out.print(l.len());
+    out.print(elige("uno" + "!", "dos" + "!", true));
+    out.print(elige("uno" + "!", "dos" + "!", false));
+    out.print(o_nada(Some("a")));
+    out.print(o_nada(None));
+    out.print(saca(1));
+    out.print(saca(2));
+    for n in 0..3 { out.print(segun("t" + "u", n)); }
+    let uno: List[U64] = [1];
+    out.print(busca("tres" + "!", ref l));
+    out.print(busca("tres" + "!", ref uno));
+}
