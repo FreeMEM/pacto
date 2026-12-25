@@ -7,7 +7,15 @@ extern "C" lib "systemd" {
     type MandoC drop pacto_mando_cierra;
     fn pacto_mando_abre(corto: ref Text, programa: ref Text) -> Option[MandoC] effects { alloc };
     fn pacto_mando_orden(m: ref MandoC, v: mut Array[F64, 1]) -> I32 effects { alloc };
-    fn pacto_mando_pon(m: ref MandoC, estado: I32, titulo: ref Text, autor: ref Text, dura: F64, va: F64, volumen: F64) effects { alloc };
+    fn pacto_mando_pon(
+        m: ref MandoC,
+        estado: I32,
+        titulo: ref Text,
+        autor: ref Text,
+        dura: F64,
+        va: F64,
+        volumen: F64,
+    ) effects { alloc };
 }
 
 /// La conexión con el escritorio. Se cierra sola.
@@ -77,12 +85,18 @@ pub fn orden(m: ref Mando) -> Option[Orden] effects { extern, alloc } {
 
 /// Cuenta lo que suena. Se puede llamar a menudo: solo avisa de lo que ha cambiado.
 pub fn cuenta(m: ref Mando, p: ref Pieza) effects { extern, alloc } {
-    let estado = match p.estado { Estado.Nada => 0, Estado.Suena => 1, Estado.EnPausa => 2 };
+    let estado = match p.estado {
+        Estado.Nada => 0,
+        Estado.Suena => 1,
+        Estado.EnPausa => 2,
+    };
     match p.titulo.con_cero() {
         None => (),
         Some(t) => match p.autor.con_cero() {
             None => (),
-            Some(a) => unsafe "los dos textos acaban en cero, y se copian" { pacto_mando_pon(ref m.m, estado, ref t, ref a, p.dura, p.va, p.volumen) },
+            Some(a) => unsafe "los dos textos acaban en cero, y se copian" {
+                pacto_mando_pon(ref m.m, estado, ref t, ref a, p.dura, p.va, p.volumen)
+            },
         },
     }
 }

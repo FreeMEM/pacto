@@ -129,8 +129,10 @@ pub enum Forma {
 
 /// El modo de un parámetro o de un argumento que se entrega.
 pub fn modo_propio() -> U32 { 0 }
+
 /// El de uno que se presta para leer.
 pub fn modo_ref() -> U32 { 1 }
+
 /// El de uno que se presta para cambiarlo.
 pub fn modo_mut() -> U32 { 2 }
 
@@ -173,9 +175,7 @@ type Analizador {
 }
 
 /// El hijo `k` de un nodo.
-pub fn hijo(a: ref Arbol, n: U32, k: U64) -> U32 {
-    a.hijos[a.nodos[n].primero + k]
-}
+pub fn hijo(a: ref Arbol, n: U32, k: U64) -> U32 { a.hijos[a.nodos[n].primero + k] }
 
 /// Qué es un nodo.
 pub fn forma(a: ref Arbol, n: U32) -> Forma { a.nodos[n].forma }
@@ -245,8 +245,15 @@ pub fn en_decimal(escrito: ref Text) -> Text effects { alloc } {
 /// Si una letra se ve al escribirla. No, las de control ni los espacios que no son el espacio.
 fn se_ve(c: U64) -> Bool {
     if c < 160 { return c >= 32 and (c < 127); }
-    c != 160 and c != 173 and c != 5760 and not (c >= 8192 and c <= 8207) and not (c >= 8232 and c <= 8239) and c != 8287
-        and not (c >= 8288 and c <= 8292) and c != 12288 and c != 65279
+    c != 160
+        and c != 173
+        and c != 5760
+        and not (c >= 8192 and c <= 8207)
+        and not (c >= 8232 and c <= 8239)
+        and c != 8287
+        and not (c >= 8288 and c <= 8292)
+        and c != 12288
+        and c != 65279
 }
 
 /// Un texto entre comillas simples, con lo que no se ve escrito con una barra; o entre dobles, si lleva simples y no dobles.
@@ -261,7 +268,11 @@ pub fn entre_comillas(t: ref Text) -> Text effects { alloc } {
         let largo: U64 = if c < 128 { 1 } else if c < 224 { 2 } else if c < 240 { 3 } else { 4 };
         let mut n: U64 = if c < 128 { c } else if c < 224 { c - 192 } else if c < 240 { c - 224 } else { c - 240 };
         for k in 1..largo { n = n * 64 + b[i + k] % 64; }
-        let corta: U8 = if c == 92 or c == comilla { c } else if c == 10 { 110 } else if c == 13 { 114 } else if c == 9 { 116 } else { 0 };
+        let corta: U8 = if c == 92 or c == comilla { c }
+            else if c == 10 { 110 }
+            else if c == 13 { 114 }
+            else if c == 9 { 116 }
+            else { 0 };
         if corta > 0 {
             s.push(92);
             s.push(corta);
@@ -284,7 +295,10 @@ fn como_se_ve(f: ref Ficha) -> Text effects { alloc } {
     match f.clase {
         Clase.Entero => en_decimal(ref f.texto),
         Clase.Decimal => f.texto.copy(),
-        Clase.Region => { let con = "'" + f.texto; entre_comillas(ref con) },
+        Clase.Region => {
+            let con = "'" + f.texto;
+            entre_comillas(ref con)
+        },
         Clase.Fin => "'fin del archivo'",
         _ => entre_comillas(ref f.texto),
     }
@@ -307,9 +321,7 @@ fn reservada(p: ref Analizador, i: U64, detras: Text) -> Fallo effects { alloc }
 // --- las fichas ---
 
 /// La clase de la ficha que está `k` más allá.
-fn clase(p: ref Analizador, k: U64) -> Clase {
-    if p.i + k < p.f.len() { p.f[p.i + k].clase } else { Clase.Fin }
-}
+fn clase(p: ref Analizador, k: U64) -> Clase { if p.i + k < p.f.len() { p.f[p.i + k].clase } else { Clase.Fin } }
 
 /// Si la ficha que está `k` más allá es la palabra clave o el signo `v`.
 fn hay_en(p: ref Analizador, k: U64, v: Text) -> Bool {
@@ -336,7 +348,12 @@ fn come(p: mut Analizador, v: Text) -> Bool {
 }
 
 fn exige(p: mut Analizador, v: Text) -> Result[(), Fallo] effects { alloc } {
-    if hay_este(ref p, ref v) { p.i += 1; Ok(()) } else { Err(esperaba(ref p, v)) }
+    if hay_este(ref p, ref v) {
+        p.i += 1;
+        Ok(())
+    } else {
+        Err(esperaba(ref p, v))
+    }
 }
 
 fn es_reservada(p: ref Analizador) -> Bool {
@@ -433,7 +450,11 @@ fn programa(p: mut Analizador) -> Result[(), Fallo] effects { alloc } {
     let primera = p.i;
     while p.f[p.i].clase != Clase.Fin {
         // `extern` solo es palabra clave aquí, delante de un texto.
-        if hay_palabra(ref p, "extern") and clase(ref p, 1) == Clase.Texto { externo(mut p)?; } else { declaracion(mut p)?; }
+        if hay_palabra(ref p, "extern") and clase(ref p, 1) == Clase.Texto {
+            externo(mut p)?;
+        } else {
+            declaracion(mut p)?;
+        }
     }
     cierra(mut p, Forma.Lista, primera, 0, base);
     cierra(mut p, Forma.Programa, 0, 0, 0);
@@ -449,7 +470,9 @@ fn uso(p: mut Analizador) -> Result[(), Fallo] effects { alloc } {
     let mut nombres: U64 = 1;
     let mut elige = false;
     while not elige and come(mut p, ".") {
-        if hay(ref p, "{") { elige = true; } else {
+        if hay(ref p, "{") {
+            elige = true;
+        } else {
             let _otro = salta_nombre(mut p, "un nombre")?;
             nombres += 1;
         }
@@ -474,7 +497,12 @@ fn uso(p: mut Analizador) -> Result[(), Fallo] effects { alloc } {
 }
 
 fn palabra(p: mut Analizador, v: Text) -> Result[(), Fallo] effects { alloc } {
-    if p.f[p.i].clase == Clase.Nombre and p.f[p.i].texto == v { p.i += 1; Ok(()) } else { Err(esperaba(ref p, v)) }
+    if p.f[p.i].clase == Clase.Nombre and p.f[p.i].texto == v {
+        p.i += 1;
+        Ok(())
+    } else {
+        Err(esperaba(ref p, v))
+    }
 }
 
 /// `extern "C" lib "nombre" { type X drop f; fn g(…) -> T effects { }; }`.
@@ -493,8 +521,13 @@ fn externo(p: mut Analizador) -> Result[(), Fallo] effects { alloc } {
     exige(mut p, "{")?;
     while not hay(ref p, "}") {
         if hay(ref p, "pub") {
-            return Err(fallo_en(ref p, p.i, "E0001", "lo de un bloque extern no es pub: se usa desde una función de este módulo",
-                                arregla("quitar_pub", "quita 'pub' y escribe una función pub que lo envuelva")));
+            return Err(fallo_en(
+                ref p,
+                p.i,
+                "E0001",
+                "lo de un bloque extern no es pub: se usa desde una función de este módulo",
+                arregla("quitar_pub", "quita 'pub' y escribe una función pub que lo envuelva"),
+            ));
         }
         if hay(ref p, "type") {
             let recurso = p.pila.len();
@@ -511,8 +544,11 @@ fn externo(p: mut Analizador) -> Result[(), Fallo] effects { alloc } {
         let fn_ficha = p.i;
         firma(mut p)?;
         if p.pila[funcion + 1] != 0 or p.arbol.nodos[p.pila[funcion + 5]].cuantos > 0 {
-            return Err(sintaxis(ref p, fn_ficha,
-                                "una función de extern no lleva contratos, regiones ni parámetros de tipo: van en la que la envuelve"));
+            return Err(sintaxis(
+                ref p,
+                fn_ficha,
+                "una función de extern no lleva contratos, regiones ni parámetros de tipo: van en la que la envuelve",
+            ));
         }
         exige(mut p, ";")?;
         falta(mut p);
@@ -550,10 +586,16 @@ fn tipo(p: mut Analizador) -> Result[(), Fallo] effects { alloc } {
         return Ok(());
     }
     // El tamaño de un `Array[T, N]`.
-    if p.f[p.i].clase == Clase.Entero { hoja(mut p, Forma.Tipo, 1); return Ok(()); }
+    if p.f[p.i].clase == Clase.Entero {
+        hoja(mut p, Forma.Tipo, 1);
+        return Ok(());
+    }
     let _primero = salta_nombre(mut p, "un tipo")?;
     let mut nombres: U64 = 1;
-    while hay(ref p, ".") and clase(ref p, 1) == Clase.Nombre { p.i += 2; nombres += 1; }
+    while hay(ref p, ".") and clase(ref p, 1) == Clase.Nombre {
+        p.i += 2;
+        nombres += 1;
+    }
     if come(mut p, "[") {
         tipo(mut p)?;
         while come(mut p, ",") { tipo(mut p)?; }
@@ -570,7 +612,9 @@ fn condiciones(p: mut Analizador) -> Result[(), Fallo] effects { alloc } {
         let c = salta_nombre(mut p, "una condición")?;
         let mal = if p.f[c].texto == "Size" {
             if otra or hay(ref p, "+") { "'Size' va solo: un tamaño no es un tipo" } else { "" }
-        } else if ["Copy", "Ord", "Num"].contains(p.f[c].texto) { "" } else {
+        } else if ["Copy", "Ord", "Num"].contains(p.f[c].texto) {
+            ""
+        } else {
             f"no hay ninguna condición '{p.f[c].texto}': son 'Copy' (se copia), 'Ord' (se ordena), 'Num' (es un número) y 'Size' (es un tamaño)"
         };
         if mal != "" { return Err(sintaxis(ref p, c, mal)); }
@@ -617,7 +661,9 @@ fn firma(p: mut Analizador) -> Result[(), Fallo] effects { alloc } {
         // Las regiones y, detrás, los parámetros de tipo.
         let mut tipos = false;
         while true {
-            if not tipos and p.f[p.i].clase != Clase.Nombre { una_region(mut p)?; } else {
+            if not tipos and p.f[p.i].clase != Clase.Nombre {
+                una_region(mut p)?;
+            } else {
                 let base = p.pila.len();
                 let ficha = salta_nombre(mut p, "un parámetro de tipo")?;
                 if come(mut p, ":") { condiciones(mut p)?; }
@@ -700,11 +746,18 @@ fn campos(p: mut Analizador, cierre: Text) -> Result[(), Fallo] effects { alloc 
 fn parametros_de_tipo(p: mut Analizador) -> Result[(), Fallo] effects { alloc } {
     let base = p.pila.len();
     let abre = p.i;
-    if not come(mut p, "[") { falta(mut p); return Ok(()); }
+    if not come(mut p, "[") {
+        falta(mut p);
+        return Ok(());
+    }
     while true {
         nombre(mut p, "un parámetro de tipo")?;
         if hay(ref p, ":") {
-            return Err(sintaxis(ref p, p.i, "las condiciones ('T: Copy', 'T: Ord', 'T: Num', 'N: Size') van en las funciones, no en los tipos"));
+            return Err(sintaxis(
+                ref p,
+                p.i,
+                "las condiciones ('T: Copy', 'T: Ord', 'T: Num', 'N: Size') van en las funciones, no en los tipos",
+            ));
         }
         if not come(mut p, ",") { break; }
     }
@@ -773,11 +826,17 @@ fn bloque(p: mut Analizador) -> Result[(), Fallo] effects { alloc } {
     let mut vale: U64 = 0;
     exige(mut p, "{")?;
     while not hay(ref p, "}") {
-        if hay_saca(ref p) { saca(mut p)?; continue; }
+        if hay_saca(ref p) {
+            saca(mut p)?;
+            continue;
+        }
         sentencia(mut p)?;
         let n = ultimo(ref p);
         if forma(ref p.arbol, n) != Forma.Suelta or p.arbol.nodos[n].dato == 1 { continue; }
-        if hay(ref p, "}") { vale = 1; break; }
+        if hay(ref p, "}") {
+            vale = 1;
+            break;
+        }
         // Sin ';' solo vale lo que acaba en un bloque.
         let acaba = match forma(ref p.arbol, sin_parentesis(ref p.arbol, hijo(ref p.arbol, n, 0))) {
             Forma.Si => true,
@@ -788,7 +847,15 @@ fn bloque(p: mut Analizador) -> Result[(), Fallo] effects { alloc } {
             Forma.Para => true,
             _ => false,
         };
-        if not acaba { return Err(fallo_en(ref p, p.i, "E0001", "falta ';' al final de la sentencia", arregla("anadir_punto_y_coma", "añade ';'"))); }
+        if not acaba {
+            return Err(fallo_en(
+                ref p,
+                p.i,
+                "E0001",
+                "falta ';' al final de la sentencia",
+                arregla("anadir_punto_y_coma", "añade ';'"),
+            ));
+        }
     }
     exige(mut p, "}")?;
     cierra(mut p, Forma.Bloque, ficha, vale, base);
@@ -898,8 +965,18 @@ fn para(p: mut Analizador, es_par: Bool) -> Result[(), Fallo] effects { alloc } 
 fn es_asignacion(p: ref Analizador) -> Bool {
     if clase(ref p, 0) != Clase.Signo { return false; }
     let t = ref p.f[p.i].texto;
-    t == "=" or t == "+=" or t == "-=" or t == "*=" or t == "+%=" or t == "-%=" or t == "*%=" or t == "&=" or t == "|=" or t == "^="
-        or t == "<<=" or t == ">>="
+    t == "="
+        or t == "+="
+        or t == "-="
+        or t == "*="
+        or t == "+%="
+        or t == "-%="
+        or t == "*%="
+        or t == "&="
+        or t == "|="
+        or t == "^="
+        or t == "<<="
+        or t == ">>="
 }
 
 fn sentencia(p: mut Analizador) -> Result[(), Fallo] effects { alloc } {
@@ -942,7 +1019,11 @@ fn sentencia(p: mut Analizador) -> Result[(), Fallo] effects { alloc } {
         p.sin_registro = false;
         primaria(mut p)?;
         p.sin_registro = guardado;
-        if hay(ref p, "[") or hay(ref p, "(") or hay(ref p, "-") or hay(ref p, "~") { sigue = false; } else { p.empezada = true; }
+        if hay(ref p, "[") or hay(ref p, "(") or hay(ref p, "-") or hay(ref p, "~") {
+            sigue = false;
+        } else {
+            p.empezada = true;
+        }
     }
     if sigue { expresion(mut p, false)?; }
     if es_asignacion(ref p) {
@@ -956,7 +1037,9 @@ fn sentencia(p: mut Analizador) -> Result[(), Fallo] effects { alloc } {
             Forma.Indice => true,
             _ => false,
         };
-        if not vale { return Err(sintaxis(ref p, signo, "solo se puede asignar a una variable, un campo o una posición")); }
+        if not vale {
+            return Err(sintaxis(ref p, signo, "solo se puede asignar a una variable, un campo o una posición"));
+        }
         cierra(mut p, Forma.Asigna, ficha, signo, base);
         return Ok(());
     }
@@ -1085,15 +1168,30 @@ fn primaria(p: mut Analizador) -> Result[(), Fallo] effects { alloc } {
     let base = p.pila.len();
     let ficha = p.i;
     match p.f[p.i].clase {
-        Clase.Entero => { hoja(mut p, Forma.Entero, 0); return Ok(()); },
-        Clase.Decimal => { hoja(mut p, Forma.Decimal, 0); return Ok(()); },
-        Clase.Texto => { hoja(mut p, Forma.Texto, 0); return Ok(()); },
+        Clase.Entero => {
+            hoja(mut p, Forma.Entero, 0);
+            return Ok(());
+        },
+        Clase.Decimal => {
+            hoja(mut p, Forma.Decimal, 0);
+            return Ok(());
+        },
+        Clase.Texto => {
+            hoja(mut p, Forma.Texto, 0);
+            return Ok(());
+        },
         Clase.Nombre => { return con_nombre(mut p); },
         _ => {},
     }
     if come(mut p, "f\"") { return texto_f(mut p, ficha); }
-    if hay(ref p, "true") or hay(ref p, "false") { hoja(mut p, Forma.Logico, 0); return Ok(()); }
-    if hay(ref p, "result") or hay(ref p, "value") { hoja(mut p, Forma.Variable, 0); return Ok(()); }
+    if hay(ref p, "true") or hay(ref p, "false") {
+        hoja(mut p, Forma.Logico, 0);
+        return Ok(());
+    }
+    if hay(ref p, "result") or hay(ref p, "value") {
+        hoja(mut p, Forma.Variable, 0);
+        return Ok(());
+    }
     if come(mut p, "old") {
         exige(mut p, "(")?;
         expresion(mut p, false)?;
@@ -1102,7 +1200,10 @@ fn primaria(p: mut Analizador) -> Result[(), Fallo] effects { alloc } {
         return Ok(());
     }
     if come(mut p, "(") {
-        if come(mut p, ")") { cierra(mut p, Forma.Unidad, ficha, 0, base); return Ok(()); }
+        if come(mut p, ")") {
+            cierra(mut p, Forma.Unidad, ficha, 0, base);
+            return Ok(());
+        }
         expresion(mut p, false)?;
         exige(mut p, ")")?;
         cierra(mut p, Forma.Parentesis, ficha, 0, base);
@@ -1120,10 +1221,17 @@ fn primaria(p: mut Analizador) -> Result[(), Fallo] effects { alloc } {
     if hay(ref p, "{") { return bloque(mut p); }
     if come(mut p, "unsafe") {
         if p.f[p.i].clase != Clase.Texto {
-            return Err(fallo_en(ref p, ficha, "E1307", "unsafe lleva un motivo: unsafe \"por qué es correcto\" { }",
-                                arregla("escribir_motivo", "escribe por qué la llamada es correcta")));
+            return Err(fallo_en(
+                ref p,
+                ficha,
+                "E1307",
+                "unsafe lleva un motivo: unsafe \"por qué es correcto\" { }",
+                arregla("escribir_motivo", "escribe por qué la llamada es correcta"),
+            ));
         }
-        if p.f[p.i].texto.trim().is_empty() { return Err(fallo_en(ref p, ficha, "E1307", "el motivo de unsafe está vacío", [])); }
+        if p.f[p.i].texto.trim().is_empty() {
+            return Err(fallo_en(ref p, ficha, "E1307", "el motivo de unsafe está vacío", []));
+        }
         hoja(mut p, Forma.Texto, 0);
         bloque(mut p)?;
         cierra(mut p, Forma.Inseguro, ficha, 0, base);
@@ -1172,9 +1280,14 @@ fn abre_campos(p: ref Analizador, k: U64) -> Bool {
 fn con_nombre(p: mut Analizador) -> Result[(), Fallo] effects { alloc } {
     let base = p.pila.len();
     let ficha = p.i;
-    let nombres: U64 = if p.sin_registro { 0 } else if hay_en(ref p, 1, ".") and mayuscula(ref p, 2) and abre_campos(ref p, 3) { 2 }
-        else if mayuscula(ref p, 0) and abre_campos(ref p, 1) { 1 } else { 0 };
-    if nombres == 0 { hoja(mut p, Forma.Variable, 0); return Ok(()); }
+    let nombres: U64 = if p.sin_registro { 0 }
+        else if hay_en(ref p, 1, ".") and mayuscula(ref p, 2) and abre_campos(ref p, 3) { 2 }
+        else if mayuscula(ref p, 0) and abre_campos(ref p, 1) { 1 }
+        else { 0 };
+    if nombres == 0 {
+        hoja(mut p, Forma.Variable, 0);
+        return Ok(());
+    }
     cierra(mut p, Forma.Ruta, ficha, nombres, base);
     p.i += nombres * 2;
     while not hay(ref p, "}") {
@@ -1194,9 +1307,18 @@ fn patron(p: mut Analizador) -> Result[(), Fallo] effects { alloc } {
     let base = p.pila.len();
     let ficha = p.i;
     let c = p.f[p.i].clase;
-    if c == Clase.Entero { hoja(mut p, Forma.PatronEntero, 0); return Ok(()); }
-    if c == Clase.Texto { hoja(mut p, Forma.PatronTexto, 0); return Ok(()); }
-    if hay(ref p, "true") or hay(ref p, "false") { hoja(mut p, Forma.PatronLogico, 0); return Ok(()); }
+    if c == Clase.Entero {
+        hoja(mut p, Forma.PatronEntero, 0);
+        return Ok(());
+    }
+    if c == Clase.Texto {
+        hoja(mut p, Forma.PatronTexto, 0);
+        return Ok(());
+    }
+    if hay(ref p, "true") or hay(ref p, "false") {
+        hoja(mut p, Forma.PatronLogico, 0);
+        return Ok(());
+    }
     if come(mut p, "-") {
         if p.f[p.i].clase != Clase.Entero { return Err(esperaba(ref p, "INT")); }
         p.i += 1;
@@ -1209,13 +1331,19 @@ fn patron(p: mut Analizador) -> Result[(), Fallo] effects { alloc } {
         return Ok(());
     }
     let _primero = salta_nombre(mut p, "un patrón")?;
-    if p.f[ficha].texto == "_" { cierra(mut p, Forma.PatronComodin, ficha, 0, base); return Ok(()); }
+    if p.f[ficha].texto == "_" {
+        cierra(mut p, Forma.PatronComodin, ficha, 0, base);
+        return Ok(());
+    }
     let mut nombres: U64 = 1;
     while come(mut p, ".") {
         let _otro = salta_nombre(mut p, "una variante")?;
         nombres += 1;
     }
-    if nombres == 1 and not p.f[ficha].mayuscula { cierra(mut p, Forma.PatronNombre, ficha, 0, base); return Ok(()); }
+    if nombres == 1 and not p.f[ficha].mayuscula {
+        cierra(mut p, Forma.PatronNombre, ficha, 0, base);
+        return Ok(());
+    }
     if come(mut p, "(") {
         while not hay(ref p, ")") {
             patron(mut p)?;
@@ -1232,7 +1360,13 @@ pub fn analiza(fuente: ref Text) -> Result[Leido, Fallo] effects { alloc } {
     let leido = lexico.lee(ref fuente)?;
     let lexico.Lexico { fichas, comentarios } = leido;
     let mut p = Analizador {
-        f: fichas, i: 0, pila: [], arbol: Arbol { nodos: [], hijos: [], raiz: 0 }, sin_registro: false, empezada: false, en_saca: false
+        f: fichas,
+        i: 0,
+        pila: [],
+        arbol: Arbol { nodos: [], hijos: [], raiz: 0 },
+        sin_registro: false,
+        empezada: false,
+        en_saca: false,
     };
     cierra(mut p, Forma.Nada, 0, 0, 0);
     let _nada = p.pila.pop();
