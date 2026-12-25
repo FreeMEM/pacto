@@ -1,0 +1,536 @@
+module propio.base level 1
+
+// Lo que comparten las partes del comprobador: lo que se sabe del programa, su árbol (el de `propio.llano`), los errores y
+// los tipos escritos.
+
+use propio.analizador
+use propio.analizador.{Forma, Leido}
+use propio.lexico
+use propio.nombres
+use propio.tipos
+use propio.tipos.{Tipos}
+
+/// Algo que está mal. `funcion`: el nombre de donde está, más 1; 0 si está fuera de todas. `ficha`: dónde.
+pub type Dicho {
+    codigo: Text,
+    mensaje: Text,
+    arreglo: Text,
+    funcion: U32,
+    ficha: U32,
+}
+
+/// Una variable. `modo`: cómo se recibe, si es un parámetro.
+pub type Var {
+    nombre: U32,
+    cambia: Bool,
+    modo: U32,
+    tipo: U32,
+}
+
+/// Una variante de una enumeración: los nombres y los tipos de lo que lleva.
+pub type Variante {
+    nombre: U32,
+    campos: List[U32],
+    tipos: List[U32],
+}
+
+/// Una enumeración del programa, o `IoError`.
+pub type Enumerado {
+    nombre: U32,
+    variantes: List[Variante],
+}
+
+/// Lo que se sabe de lo que se está comprobando.
+pub type Donde {
+    funcion: U32,
+    /// Sus parámetros de tipo, y cuáles son un tamaño (`N: Size`) o se copian solos.
+    params: List[U32],
+    tamanos: List[U32],
+    se_copian: List[U32],
+    se_ordenan: List[U32],
+    numeros: List[U32],
+    /// Los efectos que declara y los que se han usado.
+    efectos: List[U32],
+    usados: List[U32],
+    /// El tipo que devuelve, y si es un préstamo de una región.
+    da: U32,
+    prestado: Bool,
+    /// Dentro de un contrato, de un `par for` o de un `unsafe`, y de cuántos bucles.
+    en_contrato: Bool,
+    en_par: Bool,
+    en_unsafe: Bool,
+    bucles: U64,
+    /// Todas las variables que ha habido; las que se ven, de la más vieja a la última, y dónde empieza cada bloque en ellas.
+    vars: List[Var],
+    vivas: List[U32],
+    bloques: List[U64],
+}
+
+/// Lo que se sabe de un programa mientras se comprueba.
+pub type Comprobador {
+    l: Leido,
+    t: Tipos,
+    errores: List[Dicho],
+    avisos: List[Dicho],
+    /// Las declaraciones, en orden; lo de un bloque extern, una a una.
+    cosas: List[U32],
+    /// Por cada nombre, la declaración que se queda con él, o 0.
+    decl: List[U32],
+    /// Por cada nodo, el tipo que está escrito en él, o 0 si no se ha mirado.
+    tipo_de: List[U32],
+    /// Si el fichero tiene un bloque extern con algo.
+    con_extern: Bool,
+    /// Los tipos con condición que se definen consigo mismos (E0711): no se mira qué hay debajo de ellos.
+    circulares: List[U32],
+    enumerados: List[Enumerado],
+    /// Por cada ficha, si es la de un `if` o un `match` cuyo valor se tira: sus ramas pueden dar tipos distintos.
+    se_tira: List[Bool],
+    d: Donde,
+}
+
+/// El hijo `k` de un nodo.
+pub fn hijo(c: ref Comprobador, n: U32, k: U64) -> U32 { analizador.hijo(ref c.l.arbol, n, k) }
+
+/// Cuántos hijos tiene.
+pub fn cuantos(c: ref Comprobador, n: U32) -> U64 { c.l.arbol.nodos[n].cuantos }
+
+/// Qué es un nodo.
+pub fn forma(c: ref Comprobador, n: U32) -> Forma { c.l.arbol.nodos[n].forma }
+
+/// La ficha de un nodo.
+pub fn ficha(c: ref Comprobador, n: U32) -> U32 { c.l.arbol.nodos[n].ficha }
+
+/// El número del nombre que hay en una ficha.
+pub fn nombre_en(c: mut Comprobador, f: U32) -> U32 effects { alloc } {
+    nombres.numero(mut c.t.nombres, ref c.l.fichas[f].texto)
+}
+
+/// El que hay en la ficha que dice el `dato` de un nodo.
+pub fn nombre_del_dato(c: mut Comprobador, n: U32) -> U32 effects { alloc } {
+    let f = c.l.arbol.nodos[n].dato;
+    nombre_en(mut c, f)
+}
+
+/// El de un nodo cuya ficha es su nombre.
+pub fn nombre_de(c: mut Comprobador, n: U32) -> U32 effects { alloc } {
+    let f = ficha(ref c, n);
+    nombre_en(mut c, f)
+}
+
+/// El de una declaración.
+pub fn nombre(c: mut Comprobador, n: U32) -> U32 effects { alloc } {
+    let suyo = hijo(ref c, n, 0);
+    nombre_de(mut c, suyo)
+}
+
+/// Un nombre, escrito.
+pub fn texto(c: ref Comprobador, n: U32) -> Text effects { alloc } { nombres.texto(ref c.t.nombres, n) }
+
+/// `a.b.c`: tantos nombres seguidos desde una ficha, con sus puntos.
+pub fn con_puntos(c: ref Comprobador, f: U32, cuantos: U64) -> Text effects { alloc } {
+    let mut da = c.l.fichas[f].texto.copy();
+    for k in 1..cuantos { da = da + "." + c.l.fichas[f + k * 2].texto; }
+    da
+}
+
+/// El tipo que hay escrito en un nodo.
+pub fn tipo_en(c: mut Comprobador, n: U32) -> U32 effects { alloc } {
+    if n == 0 {
+        let unidad = c.t.s.unidad;
+        return tipos.solo(mut c.t, unidad);
+    }
+    if c.tipo_de[n] != 0 { return c.tipo_de[n]; }
+    let f = ficha(ref c, n);
+    let nombres_suyos: U64 = c.l.arbol.nodos[n].dato;
+    let como = if nombres_suyos == 0 { "()" }
+        else if c.l.fichas[f].clase == lexico.Clase.Entero { analizador.en_decimal(ref c.l.fichas[f].texto) }
+        else { con_puntos(ref c, f, nombres_suyos) };
+    let nombre = nombres.numero(mut c.t.nombres, ref como);
+    let mut args: List[U32] = [];
+    for k in 0..cuantos(ref c, n) {
+        let x = hijo(ref c, n, k);
+        args.push(tipo_en(mut c, x));
+    }
+    let t = tipos.tipo(mut c.t, nombre, ref args);
+    c.tipo_de[n] = t;
+    t
+}
+
+/// Apunta un error sin arreglo.
+pub fn mal(c: mut Comprobador, codigo: Text, mensaje: Text, f: U32) effects { alloc } {
+    mal_con(mut c, codigo, mensaje, f, "");
+}
+
+/// Apunta un error y cómo se arregla.
+pub fn mal_con(c: mut Comprobador, codigo: Text, mensaje: Text, f: U32, arreglo: Text) effects { alloc } {
+    let funcion = c.d.funcion;
+    c.errores.push(Dicho { codigo: codigo, mensaje: mensaje, arreglo: arreglo, funcion: funcion, ficha: f });
+}
+
+/// Apunta un aviso.
+pub fn aviso(c: mut Comprobador, codigo: Text, mensaje: Text, f: U32, arreglo: Text) effects { alloc } {
+    let funcion = c.d.funcion;
+    c.avisos.push(Dicho { codigo: codigo, mensaje: mensaje, arreglo: arreglo, funcion: funcion, ficha: f });
+}
+
+/// La declaración que se queda con un nombre, o 0.
+pub fn declarada(c: ref Comprobador, nombre: U32) -> U32 {
+    let k: U64 = nombre;
+    if k < c.decl.len() { c.decl[k] } else { 0 }
+}
+
+/// Si un nombre es de una declaración de esa clase.
+pub fn es_forma(c: ref Comprobador, nombre: U32, f: Forma) -> Bool {
+    let n = declarada(ref c, nombre);
+    n != 0 and forma(ref c, n) == f
+}
+
+/// Si es un tipo del programa: un registro, una enumeración, uno con condición o un recurso.
+pub fn es_tipo(c: ref Comprobador, nombre: U32) -> Bool {
+    let n = declarada(ref c, nombre);
+    nombre == c.t.s.ioerror or n != 0 and forma(ref c, n) != Forma.Funcion
+}
+
+/// La lista de sus parámetros de tipo, o 0. Las regiones de una función también van en ella.
+pub fn lista_de_params(c: ref Comprobador, n: U32) -> U32 {
+    match forma(ref c, n) {
+        Forma.Registro => hijo(ref c, n, 1),
+        Forma.Enumeracion => hijo(ref c, n, 1),
+        Forma.Funcion => hijo(ref c, n, 1),
+        _ => 0,
+    }
+}
+
+/// Los nodos de los parámetros de tipo de una declaración.
+pub fn params_de(c: ref Comprobador, n: U32) -> List[U32] effects { alloc } {
+    let mut da: List[U32] = [];
+    let lista = lista_de_params(ref c, n);
+    for k in 0..cuantos(ref c, lista) {
+        let p = hijo(ref c, lista, k);
+        if forma(ref c, p) != Forma.Region { da.push(p); }
+    }
+    da
+}
+
+/// Los nodos de los campos de un registro, o de todas las variantes de una enumeración.
+pub fn campos_de(c: ref Comprobador, n: U32) -> List[U32] effects { alloc } {
+    let dentro = hijo(ref c, n, 2);
+    let mut da: List[U32] = [];
+    for k in 0..cuantos(ref c, dentro) {
+        let x = hijo(ref c, dentro, k);
+        if forma(ref c, x) == Forma.Campo {
+            da.push(x);
+        } else {
+            for j in 0..cuantos(ref c, x) { da.push(hijo(ref c, x, j)); }
+        }
+    }
+    da
+}
+
+/// Sin comprobar ninguna declaración.
+pub fn fuera() -> Donde {
+    Donde {
+        funcion: 0,
+        params: [],
+        tamanos: [],
+        se_copian: [],
+        se_ordenan: [],
+        numeros: [],
+        efectos: [],
+        usados: [],
+        da: 0,
+        prestado: false,
+        en_contrato: false,
+        en_par: false,
+        en_unsafe: false,
+        bucles: 0,
+        vars: [],
+        vivas: [],
+        bloques: [],
+    }
+}
+
+/// Se pone a comprobar la declaración `n`: apunta sus parámetros de tipo y sus condiciones.
+pub fn entra(c: mut Comprobador, n: U32) effects { alloc } {
+    let mut d = fuera();
+    for p in params_de(ref c, n) {
+        let suyo = nombre_de(mut c, p);
+        d.params.push(suyo);
+        for k in 0..cuantos(ref c, p) {
+            let condicion = ref c.l.fichas[ficha(ref c, hijo(ref c, p, k))].texto;
+            if condicion == "Size" { d.tamanos.push(suyo); }
+            // Un número también se copia y se ordena.
+            if condicion == "Copy" or condicion == "Num" { d.se_copian.push(suyo); }
+            if condicion == "Ord" or condicion == "Num" { d.se_ordenan.push(suyo); }
+            if condicion == "Num" { d.numeros.push(suyo); }
+        }
+    }
+    c.d = d;
+}
+
+/// Si es un número escrito mayor que 0, de los que caben en un U64.
+pub fn es_un_tamano(t: ref Text) -> Bool effects { alloc } {
+    let b = t.bytes();
+    for x in b { if x < 48 or x > 57 { return false; } }
+    t != "0" and (b.len() < 20 or (b.len() == 20 and t <= "18446744073709551615"))
+}
+
+/// Si un valor de este tipo se copia solo.
+pub fn se_copia(c: mut Comprobador, t: U32) -> Bool effects { alloc } {
+    if t == 0 { return true; }
+    let n = tipos.nombre(ref c.t, t);
+    let args = tipos.cuantos(ref c.t, t);
+    if args == 0 and c.d.se_copian.contains(n) { return true; }
+    if tipos.es_entero(ref c.t, n) or tipos.es_decimal(ref c.t, n) { return true; }
+    if n == c.t.s.logico or n == c.t.s.unidad or n == c.t.s.cptr { return true; }
+    if args == 0 and (n == c.t.s.entero or n == c.t.s.decimal) { return true; }
+    if es_forma(ref c, n, Forma.Refinado) and not c.circulares.contains(n) {
+        let base = hijo(ref c, declarada(ref c, n), 1);
+        let suya = tipo_en(mut c, base);
+        return se_copia(mut c, suya);
+    }
+    if es_forma(ref c, n, Forma.Enumeracion) { return campos_de(ref c, declarada(ref c, n)).is_empty(); }
+    if n == c.t.s.opcion or n == c.t.s.resultado {
+        for k in 0..args {
+            let a = tipos.arg(ref c.t, t, k);
+            if not se_copia(mut c, a) { return false; }
+        }
+        return true;
+    }
+    false
+}
+
+/// Un tipo escrito en la ficha `f`. `guardado`: en un campo. `dentro`: es un argumento de otro.
+pub fn mira_tipo(c: mut Comprobador, t: U32, f: U32, guardado: Bool, dentro: Bool) effects { alloc } {
+    let n = tipos.nombre(ref c.t, t);
+    let args = tipos.cuantos(ref c.t, t);
+    if n == c.t.s.llave {
+        if dentro and not guardado { llave_escondida(mut c, f); }
+        if guardado {
+            mal_con(
+                mut c,
+                "E0302",
+                "una llave no puede guardarse en un registro ni en una enumeración: pásala como parámetro",
+                f,
+                "recibe la llave como parámetro de la función que la usa",
+            );
+        }
+        if args != 1 or not tipos.es_llave(ref c.t, tipos.nombre(ref c.t, tipos.arg(ref c.t, t, 0))) {
+            mal(mut c, "E0702", "Key necesita un tipo de llave: Clock, Console, FsRead, FsWrite", f);
+        }
+        return ();
+    }
+    let como = texto(ref c, n);
+    if tipos.es_llave(ref c.t, n) {
+        mal(mut c, "E0702", f"'{como}' solo se usa dentro de Key[...]", f);
+        return ();
+    }
+    if n == c.t.s.cptr {
+        mira_cptr(mut c, t, f, guardado or dentro);
+        return ();
+    }
+    if n == c.t.s.array {
+        mira_array(mut c, t, f, guardado);
+        return ();
+    }
+    if c.d.params.contains(n) {
+        if args > 0 {
+            mal(mut c, "E0702", f"'{como}' es un parámetro de tipo: no lleva corchetes", f);
+        } else if c.d.tamanos.contains(n) {
+            mal(mut c, "E0702", f"'{como}' es un tamaño, no un tipo: va en Array[..., {como}]", f);
+        }
+        return ();
+    }
+    if not tipos.es_del_sistema(ref c.t, n) and not es_tipo(ref c, n) {
+        mal(mut c, "E0702", f"tipo desconocido '{como}'", f);
+    }
+    let lleva = if n == c.t.s.lista or n == c.t.s.opcion { 1 }
+        else if n == c.t.s.resultado { 2 }
+        else if es_tipo(ref c, n) { params_de(ref c, declarada(ref c, n)).len() }
+        else { 0 };
+    if args != lleva { mal(mut c, "E0702", f"'{como}' lleva {lleva} argumento(s) de tipo", f); }
+    for k in 0..args {
+        let a = tipos.arg(ref c.t, t, k);
+        mira_tipo(mut c, a, f, guardado, true);
+    }
+}
+
+/// `Array[T, N]`: N es un número escrito mayor que 0, o un parámetro que es un tamaño, y T, un tipo que se copia solo.
+pub fn mira_array(c: mut Comprobador, t: U32, f: U32, guardado: Bool) effects { alloc } {
+    let mut bien = tipos.cuantos(ref c.t, t) == 2;
+    if bien {
+        let tam = tipos.arg(ref c.t, t, 1);
+        let suyo = tipos.nombre(ref c.t, tam);
+        bien = tipos.cuantos(ref c.t, tam) == 0
+            and (c.d.tamanos.contains(suyo) or es_un_tamano(ref c.t.nombres.textos[suyo]));
+    }
+    if not bien {
+        mal(mut c, "E0702", "Array lleva un tipo y un tamaño, un número mayor que 0: Array[U64, 16]", f);
+        return ();
+    }
+    let de = tipos.arg(ref c.t, t, 0);
+    mira_tipo(mut c, de, f, guardado, true);
+    if not se_copia(mut c, de) {
+        let como = texto(ref c, tipos.nombre(ref c.t, de));
+        mal_con(
+            mut c,
+            "E0702",
+            f"un Array solo lleva tipos que se copian solos (números, Bool), y {como} no se copia",
+            f,
+            "usa List[...], que vive en el montón (pide alloc)",
+        );
+    }
+}
+
+/// Las llaves solo bajan por la pila: no van dentro de otra cosa.
+pub fn llave_escondida(c: mut Comprobador, f: U32) effects { alloc } {
+    mal_con(
+        mut c,
+        "E0302",
+        "una llave no puede ir dentro de una lista, un Option ni un Result: pásala sola, como parámetro",
+        f,
+        "pasa cada llave como un parámetro propio",
+    );
+}
+
+/// Dónde puede escribirse `CPtr[T]`, y qué lleva.
+pub fn mira_cptr(c: mut Comprobador, t: U32, f: U32, dentro: Bool) effects { alloc } {
+    if not c.con_extern {
+        puntero_escapa(mut c, "CPtr solo se usa en un módulo con un bloque extern", f);
+    } else if dentro {
+        puntero_escapa(mut c, "un CPtr no se guarda en un registro, una lista, un Option ni un Result", f);
+    }
+    if tipos.cuantos(ref c.t, t) == 1 {
+        let a = tipos.arg(ref c.t, t, 0);
+        let n = tipos.nombre(ref c.t, a);
+        if n == c.t.s.unidad or tipos.es_entero(ref c.t, n) or tipos.es_decimal(ref c.t, n) { return (); }
+        if n == c.t.s.cptr {
+            mira_cptr(mut c, a, f, false);
+            return ();
+        }
+    }
+    mal(mut c, "E0702", "CPtr lleva un número, () (void) u otro CPtr: CPtr[U8]", f);
+}
+
+/// E1303: un puntero de C que sale de donde se puede usar.
+pub fn puntero_escapa(c: mut Comprobador, que: Text, f: U32) effects { alloc } {
+    mal_con(mut c, "E1303", que, f, "copia lo que apunta a un valor de Pacto (Text.de_c) y usa ese valor");
+}
+
+/// El tipo que devuelve una función, sin su préstamo.
+pub fn devuelve(c: mut Comprobador, n: U32) -> U32 effects { alloc } {
+    let mut x = hijo(ref c, n, 3);
+    if forma(ref c, x) == Forma.Prestado { x = hijo(ref c, x, 1); }
+    tipo_en(mut c, x)
+}
+
+/// Si un valor de este tipo es un recurso de C, o lleva uno. `vistos`: los nombres por los que ya se ha pasado.
+pub fn lleva_recurso(c: mut Comprobador, t: U32, vistos: mut List[U32]) -> Bool effects { alloc } {
+    if t == 0 { return false; }
+    let n = tipos.nombre(ref c.t, t);
+    if es_forma(ref c, n, Forma.Recurso) { return true; }
+    for k in 0..tipos.cuantos(ref c.t, t) {
+        let a = tipos.arg(ref c.t, t, k);
+        if lleva_recurso(mut c, a, mut vistos) { return true; }
+    }
+    if vistos.contains(n) { return false; }
+    vistos.push(n);
+    if not es_forma(ref c, n, Forma.Registro) and not es_forma(ref c, n, Forma.Enumeracion) { return false; }
+    for campo in campos_de(ref c, declarada(ref c, n)) {
+        let x = hijo(ref c, campo, 0);
+        let suyo = tipo_en(mut c, x);
+        if lleva_recurso(mut c, suyo, mut vistos) { return true; }
+    }
+    false
+}
+
+/// Tirar un valor de este tipo llama a la función que cierra el recurso: pide `extern`.
+pub fn puede_cerrar(c: mut Comprobador, t: U32, f: U32) effects { alloc } {
+    let mut vistos: List[U32] = [];
+    if not c.con_extern or not lleva_recurso(mut c, t, mut vistos) { return (); }
+    let como = tipos.escribe(ref c.t, t);
+    pide_efecto(mut c, ref "extern", f, f"cerrar {como}");
+}
+
+/// Lo que se hace usa un efecto. E0201 si la función no lo declara, E0202 en un contrato y E1203 en un `par for`.
+pub fn pide_efecto(c: mut Comprobador, efecto: ref Text, f: U32, porque: Text) effects { alloc } {
+    if c.d.en_contrato {
+        mal(mut c, "E0202", f"un contrato debe ser puro y {porque} tiene el efecto '{efecto}'", f);
+        return;
+    }
+    let e = nombres.numero(mut c.t.nombres, ref efecto);
+    if not c.d.usados.contains(e) { c.d.usados.push(e); }
+    if c.d.en_par and efecto != "alloc" and efecto != "par" {
+        mal_con(
+            mut c,
+            "E1203",
+            f"dentro de par for, {porque} usa el efecto '{efecto}': las vueltas van a la vez y en cualquier orden",
+            f,
+            "guarda lo de cada vuelta en una lista de 'with mut' y haz esto tras el bucle",
+        );
+        return;
+    }
+    if c.d.efectos.contains(e) { return; }
+    let quien = texto(ref c, c.d.funcion - 1);
+    mal_con(
+        mut c,
+        "E0201",
+        f"{porque} usa el efecto '{efecto}', que '{quien}' no declara",
+        f,
+        f"añade '{efecto}' a effects {{...}} de '{quien}'",
+    );
+}
+
+/// Si en un tipo hay una llave.
+pub fn lleva_llave(c: ref Comprobador, t: U32) -> Bool {
+    if t == 0 { return false; }
+    if tipos.nombre(ref c.t, t) == c.t.s.llave { return true; }
+    for k in 0..tipos.cuantos(ref c.t, t) { if lleva_llave(ref c, tipos.arg(ref c.t, t, k)) { return true; } }
+    false
+}
+
+/// Un tipo con un argumento: `List[Text]`.
+pub fn uno(c: mut Comprobador, nombre: U32, a: U32) -> U32 effects { alloc } {
+    let args = [a];
+    tipos.tipo(mut c.t, nombre, ref args)
+}
+
+/// Y con dos: `Result[Text, IoError]`.
+pub fn dos(c: mut Comprobador, nombre: U32, a: U32, b: U32) -> U32 effects { alloc } {
+    let args = [a, b];
+    tipos.tipo(mut c.t, nombre, ref args)
+}
+
+/// Lo que hay debajo de un tipo con condición; los demás, tal cual.
+pub fn base_de(c: mut Comprobador, t: U32) -> U32 effects { alloc } {
+    let mut da = t;
+    while da != 0 {
+        let n = tipos.nombre(ref c.t, da);
+        if not es_forma(ref c, n, Forma.Refinado) or c.circulares.contains(n) { return da; }
+        let base = hijo(ref c, declarada(ref c, n), 1);
+        da = tipo_en(mut c, base);
+    }
+    0
+}
+
+/// La enumeración que se llama así: su sitio en `enumerados`.
+pub fn enumerado(c: ref Comprobador, nombre: U32) -> Option[U64] {
+    for k in 0..c.enumerados.len() { if c.enumerados[k].nombre == nombre { return Some(k); } }
+    None
+}
+
+/// Los nombres de los parámetros de tipo de un registro o una enumeración.
+pub fn params_del_tipo(c: mut Comprobador, nombre: U32) -> List[U32] effects { alloc } {
+    let mut da: List[U32] = [];
+    if not es_forma(ref c, nombre, Forma.Registro) and not es_forma(ref c, nombre, Forma.Enumeracion) { return da; }
+    for p in params_de(ref c, declarada(ref c, nombre)) { da.push(nombre_de(mut c, p)); }
+    da
+}
+
+/// Los argumentos de un tipo: lo que valen los parámetros de su declaración.
+pub fn valen(c: ref Comprobador, t: U32) -> List[U32] effects { alloc } {
+    let mut da: List[U32] = [];
+    if t == 0 { return da; }
+    for k in 0..tipos.cuantos(ref c.t, t) { da.push(tipos.arg(ref c.t, t, k)); }
+    da
+}

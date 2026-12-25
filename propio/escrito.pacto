@@ -1,0 +1,107 @@
+module propio.escrito level 1
+
+// Una expresión de un árbol llano, otra vez en texto y en una línea, para citarla en un mensaje. Es
+// compilador/sintaxis/src/formato.rs. Un número con decimales sale como está escrito.
+
+use propio.analizador
+use propio.analizador.{Forma, Leido}
+use propio.llano
+
+fn fuerza(op: ref Text) -> U64 {
+    match op {
+        "or" => 1,
+        "and" => 2,
+        "==" => 3,
+        "!=" => 3,
+        "<" => 3,
+        "<=" => 3,
+        ">" => 3,
+        ">=" => 3,
+        "|" => 4,
+        "^" => 5,
+        "&" => 6,
+        "<<" => 7,
+        ">>" => 7,
+        "+" => 8,
+        "-" => 8,
+        "+%" => 8,
+        "-%" => 8,
+        _ => 9,
+    }
+}
+
+fn suya(l: ref Leido, n: U32) -> Text effects { alloc } { l.fichas[l.arbol.nodos[n].ficha].texto.copy() }
+
+fn hijo(l: ref Leido, n: U32, k: U64, fuera: U64) -> Text effects { alloc } {
+    expresion(ref l, analizador.hijo(ref l.arbol, n, k), fuera)
+}
+
+/// Los hijos desde el `desde`, separados por comas.
+fn varios(l: ref Leido, n: U32, desde: U64) -> Text effects { alloc } {
+    let mut da = "";
+    for k in desde..l.arbol.nodos[n].cuantos {
+        let x = analizador.hijo(ref l.arbol, n, k);
+        if k > desde { da = da + ", "; }
+        da = da
+            + match l.arbol.nodos[x].forma {
+                Forma.Argumento => {
+                    let modo = l.arbol.nodos[x].dato;
+                    let como = if modo == analizador.modo_ref() { "ref " }
+                        else if modo == analizador.modo_mut() { "mut " }
+                        else { "" };
+                    como + hijo(ref l, x, 0, 0)
+                },
+                Forma.CampoDado => f"{suya(ref l, x)}: {hijo(ref l, x, 0, 0)}",
+                _ => expresion(ref l, x, 0),
+            };
+    }
+    da
+}
+
+/// La expresión `n`. `fuera`: la fuerza de lo que la rodea; con menos, va entre paréntesis.
+pub fn expresion(l: ref Leido, n: U32, fuera: U64) -> Text effects { alloc } {
+    let dato: U64 = l.arbol.nodos[n].dato;
+    match l.arbol.nodos[n].forma {
+        Forma.Entero => {
+            let como = suya(ref l, n);
+            analizador.en_decimal(ref como)
+        },
+        Forma.Decimal => suya(ref l, n),
+        Forma.Logico => suya(ref l, n),
+        Forma.Variable => suya(ref l, n),
+        Forma.Texto => {
+            let mut b: List[U8] = [34];
+            for x in l.fichas[dato].texto.bytes() {
+                if x == 34 or x == 92 { b.push(92); }
+                b.push(x);
+            }
+            b.push(34);
+            b.utf8().unwrap_or("")
+        },
+        Forma.Unidad => "()",
+        Forma.Viejo => f"old({hijo(ref l, n, 0, 0)})",
+        Forma.Presta => f"ref {hijo(ref l, n, 0, 0)}",
+        Forma.Binario => {
+            let op = llano.signo(ref l, n);
+            let p = fuerza(ref op);
+            let da = f"{hijo(ref l, n, 0, p)} {op} {hijo(ref l, n, 1, p + 1)}";
+            if p < fuera { f"({da})" } else { da }
+        },
+        Forma.Unario => {
+            let op = suya(ref l, n);
+            (if op == "not" { "not " } else { op }) + hijo(ref l, n, 0, 10)
+        },
+        Forma.Miembro => f"{hijo(ref l, n, 0, 11)}.{l.fichas[dato].texto}",
+        Forma.Indice => f"{hijo(ref l, n, 0, 11)}[{hijo(ref l, n, 1, 0)}]",
+        Forma.Llamada => f"{hijo(ref l, n, 0, 11)}({varios(ref l, n, 1)})",
+        Forma.EnTexto => hijo(ref l, n, 0, 11),
+        Forma.Metodo => f"{hijo(ref l, n, 0, 11)}.{l.fichas[dato].texto}({varios(ref l, n, 1)})",
+        Forma.Intenta => f"{hijo(ref l, n, 0, 11)}?",
+        Forma.Elementos => f"[{varios(ref l, n, 0)}]",
+        Forma.RegistroDado => {
+            let r = analizador.hijo(ref l.arbol, n, 0);
+            f"{suya(ref l, r)} {{ {varios(ref l, n, 1)} }}"
+        },
+        _ => "…",
+    }
+}
