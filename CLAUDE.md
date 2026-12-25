@@ -47,6 +47,7 @@ cd compilador && cargo build --release   # deja target/release/pacto (y libpacto
 cd compilador && cargo test              # paridad con los oros del prototipo, compilados y pruebas propias
 cd compilador && cargo tareas probar     # todo: cargo test y el patio en Chrome sin ventana; deben pasar
 cd compilador && cargo tareas patio      # regenera patio/index.html y patio/pacto.wasm
+cd compilador && cargo tareas fmt        # deja target/release/pacto-fmt, que lanza pacto fmt
 cd compilador && cargo tareas estudio    # regenera estudio/datos.json y estudio/index.html
 pacto build programa.pacto [-o SALIDA] [--target x86_64|aarch64|wasm32-wasip1] [--emit-llvm]
 bancos/medir.sh                          # Pacto contra C, C afinado y Rust; escribe bancos/RESULTADOS.md
@@ -80,7 +81,8 @@ El compilador escrito en Pacto, pieza a pieza (decidido el 2026-12-24): primero 
 - `lexico.pacto` (hecho): fichas con su posición y sus bytes, y los comentarios aparte. `fichas.pacto` las escribe, para la prueba. Al cambiar `sintaxis/src/lexico.rs` hay que cambiarlo también aquí. Las letras de fuera del ASCII que valen en un nombre son las latinas, griegas y cirílicas; en Rust, las de cualquier alfabeto.
 - `analizador.pacto` (hecho): `analiza(ref fuente) -> Result[Leido, Fallo]`, con los mismos errores que `sintaxis/src/analizar.rs` (al cambiar uno hay que cambiar el otro). El árbol es una lista plana: un `Nodo` lleva su `forma`, su ficha y dónde están sus hijos en `Arbol.hijos`; el 0 es "no hay". Guarda lo escrito (paréntesis, `x += 1`, `let … else`, `f"…"`), que el de Rust convierte al leer, porque el formato lo necesita. Cada función deja su nodo en `pila` y `cierra` junta los que hay desde `base` como hijos de otro. `arbol.pacto` lo escribe, ya convertido, para la prueba, que lo compara con el de Rust (`pacto/tests/arbol/`) en todos los programas, en `sueltos.txt` y en 2000 programas estropeados al azar, siempre los mismos (`PACTO_ESTROPEADOS=20000` para más). Diferencia conocida: en un error, un número con decimales sale como está escrito.
 - `formato.pacto` (hecho): `da_forma(ref fuente) -> Result[Text, Fallo]`, un programa escrito de su única forma; las reglas están en su cabecera. El árbol se convierte en piezas (trozos del fuente, sitios donde saltar, grupos) y `coloca` decide qué grupos saltan a 120 columnas. Solo mueve espacios, saltos y la coma detrás de lo último: las fichas se escriben en orden, copiadas del fuente. `formas.pacto` lo escribe, para la prueba (`el_formato_solo_mueve_los_espacios`): mismas fichas y comentarios, la segunda vez no cambia nada, y un programa en una línea o con cada ficha en la suya sale igual. `pacto/tests/formato/antes.txt` y `despues.txt` pasan por todas las reglas: al cambiar una hay que cambiarlos.
-- Falta la orden `pacto fmt`.
+- `fmt.pacto` (hecho): la orden `pacto fmt [--check | --ver] RUTA ...`. La lanza `compilador/pacto/src/fmt.rs`, que busca `pacto-fmt` al lado de `pacto` (o en `PACTO_FMT`); lo construye `cargo tareas fmt`, y hay que repetirlo al cambiar `propio/`. No se empotra en `pacto` para interpretarlo porque tardaría segundos. Los programas del repositorio no están pasados por él: lo decide Francisco.
+- Falta el comprobador.
 
 ## El resto del repositorio
 
@@ -108,11 +110,11 @@ El compilador escrito en Pacto, pieza a pieza (decidido el 2026-12-24): primero 
   - Paquetes (decidido el 2026-12-16): .deb, AppImage y pacman (.pkg.tar.zst) en GitHub Releases, sin repositorios apt/AUR; Flatpak aplazado (el aislamiento impide lanzar claude, la shell, ssh y git). Los compila `.github/workflows/release.yml` al subir una etiqueta `vX.Y.Z` (versión en `app/Cargo.toml` y `app/escritorio/tauri.conf.json`): Ubuntu 22.04 por la glibc y `makepkg` en Arch. `app/escritorio/empaquetar/` lleva el servicio de usuario, `preparar.sh` (compila el binario `pacto` y lo deja en `empaquetar/pacto/bin/`) y `renombrar-deb.sh`. Instalado, PactoCode lee de `/usr/share/pactocode` (`main.rs`, `instalado()`), abre las consolas en la carpeta personal (`Estado::carpeta_propia`) y abre los `.pacto` sueltos con el binario que trae (`PACTOCODE_PACTO`). Dentro de este repositorio (lo reconoce por `compilador/pacto/Cargo.toml`) usa `compilador/target/release/pacto`. shiva (CachyOS) es la máquina que lo usa instalado.
   - Temas: claro, oscuro verde y oscuro amarillo (selector en la barra de arriba, `localStorage` de cada PactoCode), para distinguir los de shiva y pegaso abiertos a la vez.
 
-Límites conocidos del compilador: el patio, un archivo; niveles 2 y 3 se comportan como el 1; sin `pacto fmt`.
+Límites conocidos del compilador: el patio, un archivo; niveles 2 y 3 se comportan como el 1.
 
 ## Siguientes pasos posibles
 
-1. `pacto fmt` escrito en Pacto (`propio/`): falta la orden. Después, el comprobador, hasta que Pacto se compile a sí mismo; luego, un servidor web pequeño (red y muchos a la vez), para AliadaOS.
+1. El comprobador en Pacto (`propio/`), hasta que Pacto se compile a sí mismo; luego, un servidor web pequeño (red y muchos a la vez), para AliadaOS.
 2. Preparar el Show HN (el patio ya está en https://freemem.github.io/pacto/).
 3. Desarrollo visual en el estudio: crear funciones como fichas, arrastrar llaves, contratos como frases.
 4. Rasgos y genéricos de usuario, o pruebas por propiedades (nivel 2).

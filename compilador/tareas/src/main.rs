@@ -3,6 +3,7 @@
 //! ```text
 //! cargo tareas probar    # todas las pruebas: cargo test y el patio en Chrome
 //! cargo tareas patio     # patio/index.html y patio/pacto.wasm (el compilador en el navegador)
+//! cargo tareas fmt       # target/release/pacto y, a su lado, pacto-fmt (propio/fmt.pacto)
 //! cargo tareas estudio   # estudio/datos.json y estudio/index.html
 //! ```
 
@@ -47,13 +48,23 @@ pub fn node() -> Option<PathBuf> {
     vs.pop().map(|(_, p)| p)
 }
 
-const USO: &str = "Uso: cargo tareas probar | patio | estudio";
+/// Construye `pacto` y, con él, `pacto-fmt` a su lado: es lo que lanza `pacto fmt`.
+fn fmt() -> Result<(), String> {
+    cargo(&["build", "--release", "-q"])?;
+    let hechos = base().join("compilador/target/release");
+    let ok = Command::new(hechos.join("pacto")).args(["build", "propio/fmt.pacto", "-o"]).arg(hechos.join("pacto-fmt"))
+        .current_dir(base()).status().map_err(|e| format!("no puedo lanzar pacto: {e}"))?.success();
+    if ok { Ok(()) } else { Err("no se pudo construir propio/fmt.pacto".into()) }
+}
+
+const USO: &str = "Uso: cargo tareas probar | patio | fmt | estudio";
 
 fn main() -> ExitCode {
     let args: Vec<String> = std::env::args().skip(1).collect();
     let r = match args.first().map(String::as_str) {
         Some("probar") => probar::probar(),
         Some("patio") => patio::construir(),
+        Some("fmt") => fmt(),
         Some("estudio") => estudio::construir(),
         _ => {
             eprintln!("{USO}");

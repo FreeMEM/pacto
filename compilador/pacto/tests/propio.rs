@@ -76,15 +76,21 @@ fn por_su_valor(l: &str) -> String {
     format!("{linea} {col} {clase} {:?}", n.as_bytes())
 }
 
-/// Compila `propio/<cual>.pacto` y lo pasa por todos los programas del repositorio y por los `sueltos`. Da lo que ha
-/// escrito de cada uno, con su ruta y su fuente.
-fn pasa(cual: &str, sueltos: &[String]) -> Vec<(String, String, String)> {
+/// Compila `propio/<cual>.pacto`. Da su carpeta, para lo que escriba la prueba, y el ejecutable.
+fn compila(cual: &str) -> (PathBuf, PathBuf) {
     let d = Path::new(env!("CARGO_TARGET_TMPDIR")).join(format!("propio-{cual}"));
     std::fs::create_dir_all(&d).unwrap();
     let bin = d.join("programa");
     let o = Command::new(env!("CARGO_BIN_EXE_pacto")).args(["build", &format!("propio/{cual}.pacto"), "-o", bin.to_str().unwrap()])
         .env("PACTO_RT", biblioteca()).current_dir(repo()).output().unwrap();
     assert!(o.status.success() && o.stderr.is_empty(), "{}", String::from_utf8_lossy(&o.stderr));
+    (d, bin)
+}
+
+/// Compila `propio/<cual>.pacto` y lo pasa por todos los programas del repositorio y por los `sueltos`. Da lo que ha
+/// escrito de cada uno, con su ruta y su fuente.
+fn pasa(cual: &str, sueltos: &[String]) -> Vec<(String, String, String)> {
+    let (d, bin) = compila(cual);
     let mut todos = Vec::new();
     programas(&repo(), &mut todos);
     todos.sort();
@@ -356,4 +362,61 @@ fn el_formato_solo_mueve_los_espacios() {
     }
     mal.sort_by_key(String::len);
     assert!(mal.is_empty(), "{} mal:\n{}", mal.len(), mal.iter().take(4).map(String::as_str).collect::<Vec<_>>().join("\n----\n"));
+}
+
+#[test]
+fn pacto_fmt() {
+    let (d, bin) = compila("fmt");
+    let d = d.join("programas");
+    let _ = std::fs::remove_dir_all(&d);
+    let pon = |ruta: &str, t: &str| {
+        std::fs::create_dir_all(d.join(ruta).parent().unwrap()).unwrap();
+        std::fs::write(d.join(ruta), t).unwrap();
+    };
+    let lee = |ruta: &str| std::fs::read_to_string(d.join(ruta)).unwrap();
+    let (feo, bonito) = ("module a\nfn f()->U8{1}", "module a\n\nfn f() -> U8 { 1 }\n");
+    for r in ["a.pacto", "dentro/b.pacto", "dentro/mas/c.pacto", "target/d.pacto", ".oculta/e.pacto", "otra/fuera.pacto"] {
+        pon(r, feo);
+    }
+    pon("dentro/bonito.pacto", bonito);
+    pon("dentro/nota.txt", feo);
+    // Lo que se escribe, lo que dice si falla y cómo acaba.
+    let fmt = |ops: &[&str]| {
+        let o = Command::new(env!("CARGO_BIN_EXE_pacto")).arg("fmt").args(ops).env("PACTO_FMT", &bin).current_dir(&d).output().unwrap();
+        (String::from_utf8(o.stdout).unwrap(), String::from_utf8(o.stderr).unwrap(), o.status.code())
+    };
+    let de = |a: &str, b: &str, c: i32| (a.to_string(), b.to_string(), Some(c));
+
+    // Ni --check ni --ver escriben.
+    assert_eq!(fmt(&["--check", "a.pacto", "dentro"]),
+               de("a.pacto\ndentro/b.pacto\ndentro/mas/c.pacto\n", "3 de 4 no tienen su formato: pacto fmt se lo pone\n", 1));
+    assert_eq!(fmt(&["--ver", "a.pacto"]), de(bonito, "", 0));
+    assert_eq!(lee("a.pacto"), feo);
+    // Escribe lo que cambia, y la segunda vez no hay nada que cambiar.
+    assert_eq!(fmt(&["a.pacto", "dentro"]), de("a.pacto\ndentro/b.pacto\ndentro/mas/c.pacto\n", "", 0));
+    assert_eq!((lee("a.pacto").as_str(), lee("dentro/mas/c.pacto").as_str(), lee("dentro/nota.txt").as_str()), (bonito, bonito, feo));
+    assert_eq!(fmt(&["a.pacto", "dentro"]), de("", "", 0));
+    assert_eq!(fmt(&["--check", "a.pacto", "dentro"]), de("", "", 0));
+    // De toda la carpeta, ni `target` ni lo oculto.
+    assert_eq!(fmt(&["."]), de("otra/fuera.pacto\n", "", 0));
+    assert_eq!((lee("target/d.pacto").as_str(), lee(".oculta/e.pacto").as_str()), (feo, feo));
+    // Uno que no se puede leer no se toca, y los demás sí.
+    pon("a.pacto", feo);
+    pon("mal.pacto", "module m\nfn f( { }");
+    assert_eq!(fmt(&["mal.pacto", "a.pacto"]),
+               de("mal.pacto:2:7: error[E0001] se esperaba 'un parámetro' y hay '{'\na.pacto\n", "no se ha podido con 1\n", 1));
+    assert_eq!((lee("mal.pacto").as_str(), lee("a.pacto").as_str()), ("module m\nfn f( { }", bonito));
+    // De su carpeta no se sale.
+    pon("otra/fuera.pacto", feo);
+    for r in ["../otra/fuera.pacto", d.join("otra/fuera.pacto").to_str().unwrap()] {
+        let (sale, _, codigo) = fmt(&["--root", "dentro", r]);
+        assert!(codigo == Some(1) && sale.starts_with("no puedo leer"), "{sale}");
+    }
+    assert_eq!(lee("otra/fuera.pacto"), feo);
+    assert_eq!(fmt(&["--root", "otra", "fuera.pacto"]), de("fuera.pacto\n", "", 0));
+    // Lo que se pide mal.
+    assert!(fmt(&[]).1.starts_with("Uso: pacto fmt"));
+    assert!(fmt(&["--chek", "a.pacto"]).1.starts_with("no conozco la opción --chek"));
+    assert_eq!(fmt(&["no_esta"]).2, Some(1));
+    assert_eq!(fmt(&["target"]).0, "target/d.pacto\n");
 }

@@ -1,0 +1,105 @@
+module propio.fmt level 1
+
+// `pacto fmt`: escribe programas de su única forma (propio/formato.pacto). Lo lanza el binario `pacto`, que lo busca a su
+// lado con el nombre `pacto-fmt`; lo construye `cargo tareas fmt`.
+
+use propio.formato
+
+fn uso() -> Text {
+    "Uso: pacto fmt [--root CARPETA] [--check | --ver] RUTA ...\n\nReescribe cada programa con su formato. Una ruta es un fichero .pacto o una carpeta, con lo que haya dentro.\n\n  --check  no escribe nada: dice cuáles cambiarían, y falla si hay alguno\n  --ver    no escribe nada: enseña cómo quedarían\n  --root   la carpeta de la que cuelgan las rutas (por defecto, esta); de ella no se sale"
+}
+
+/// Qué se hace con lo que cambia.
+enum Hace { Escribe, Comprueba, Ensena }
+
+/// Las carpetas donde no hay programas de una persona.
+fn se_salta(nombre: ref Text) -> Bool {
+    nombre.starts_with(".") or nombre == "target" or nombre == "node_modules"
+}
+
+/// Si su nombre acaba en `.pacto`.
+fn es_programa(nombre: ref Text) -> Bool effects { alloc } {
+    let b = nombre.bytes();
+    let fin = ".pacto".bytes();
+    if b.len() <= fin.len() { return false; }
+    for k in 0..fin.len() { if b[b.len() - fin.len() + k] != fin[k] { return false; } }
+    true
+}
+
+/// Los programas que hay bajo una carpeta, por orden. `false` si no es una carpeta que se pueda leer.
+fn recorre(leer: ref Key[FsRead], carpeta: ref Text, hondo: U64, da: mut List[Text]) -> Bool effects { alloc, fs.read } {
+    let Ok(dentro) = leer.list(carpeta.copy()) else { return false; };
+    for nombre in dentro {
+        if se_salta(ref nombre) { continue; }
+        let ruta = if carpeta == "." { nombre.copy() } else { f"{carpeta}/{nombre}" };
+        // Lo que no es un programa ni una carpeta no se puede listar, y se deja. El tope es por los enlaces que dan vueltas.
+        if es_programa(ref nombre) { da.push(ruta); } else if hondo < 40 { let _es = recorre(ref leer, ref ruta, hondo + 1, mut da); }
+    }
+    true
+}
+
+/// Un programa. Da si cambia, o por qué no se ha podido.
+fn uno(leer: ref Key[FsRead], escribir: ref Key[FsWrite], c: ref Key[Console], ruta: ref Text, hace: Hace) -> Result[Bool, Text]
+    effects { alloc, fs.read, fs.write, console.print }
+{
+    let fuente = match leer.read_text(ruta.copy()) {
+        Ok(t) => t,
+        Err(e) => { return Err(f"no puedo leer {ruta}: {e}"); },
+    };
+    let nuevo = match formato.da_forma(ref fuente) {
+        Ok(t) => t,
+        Err(e) => { return Err(f"{ruta}:{e.linea}:{e.columna}: error[{e.codigo}] {e.mensaje}"); },
+    };
+    // Lo escrito se tiene que poder leer y salir igual: si no, el fallo es de aquí, y el programa no se toca.
+    let bien = match formato.da_forma(ref nuevo) {
+        Ok(t) => t == nuevo,
+        Err(_) => false,
+    };
+    if not bien { return Err(f"{ruta}: fallo de pacto fmt; el programa se queda como estaba"); }
+    let cambia = nuevo != fuente;
+    match hace {
+        Hace.Ensena => c.print(nuevo.trim()),
+        Hace.Comprueba => { if cambia { c.print(ruta); } },
+        Hace.Escribe => {
+            if cambia {
+                match escribir.write_text(ruta.copy(), nuevo) {
+                    Ok(_) => c.print(ruta),
+                    Err(e) => { return Err(f"no puedo escribir {ruta}: {e}"); },
+                }
+            }
+        },
+    }
+    Ok(cambia)
+}
+
+fn main(args: List[Text], c: Key[Console], leer: Key[FsRead], escribir: Key[FsWrite]) -> Result[(), Text]
+    effects { alloc, fs.read, fs.write, console.print }
+{
+    let mut hace = Hace.Escribe;
+    let mut rutas: List[Text] = [];
+    let mut mal: U64 = 0;
+    for a in args {
+        if a == "--check" { hace = Hace.Comprueba; continue; }
+        if a == "--ver" { hace = Hace.Ensena; continue; }
+        if a.starts_with("-") { return Err(f"no conozco la opción {a}\n{uso()}"); }
+        if es_programa(ref a) { rutas.push(a.copy()); continue; }
+        if not recorre(ref leer, ref a, 0, mut rutas) {
+            c.print(f"{a} no es un programa (.pacto) ni una carpeta que pueda leer");
+            mal += 1;
+        }
+    }
+    if rutas.len() == 0 and mal == 0 { return Err(if args.len() == 0 { uso() } else { "ahí no hay ningún programa" }); }
+    let mut cambian: U64 = 0;
+    for ruta in rutas {
+        match uno(ref leer, ref escribir, ref c, ref ruta, hace) {
+            Ok(si) => { if si { cambian += 1; } },
+            Err(e) => {
+                c.print(e);
+                mal += 1;
+            },
+        }
+    }
+    if mal > 0 { return Err(f"no se ha podido con {mal}"); }
+    if hace == Hace.Comprueba and cambian > 0 { return Err(f"{cambian} de {rutas.len()} no tienen su formato: pacto fmt se lo pone"); }
+    Ok(())
+}
