@@ -8,6 +8,7 @@ pub mod modelo;
 mod par;
 mod patrones;
 mod propiedad;
+mod sin_fin;
 pub mod tipado;
 pub mod tipos;
 
@@ -252,6 +253,7 @@ impl<'a> Comprobador<'a> {
                 Item::Fn(_) | Item::Externa(_) | Item::Recurso(_) => {}
             }
         }
+        self.check_sin_fin();
         for it in &prog.items {
             self.tipos = it.tipos();
             match it {

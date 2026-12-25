@@ -105,7 +105,8 @@ compilador/target/release/pacto run greet.pacto Ada Grace
 - [Chipnotik](https://github.com/FreeMEM/chipnotik) plays music from 8 and 16-bit computers. The song formats, the sound
   chips and the processors are written in Pacto.
 - [Retinotik](https://github.com/FreeMEM/retinotik) is a video player on top of FFmpeg and libass.
-- The compiler itself, little by little: `propio/` already has the lexer, and a test compares it with the Rust one.
+- The compiler itself, little by little: `propio/` already has the lexer and the
+  parser, and tests compare them with the Rust ones.
 
 ## Speed
 
@@ -127,7 +128,7 @@ C tuned by hand is still faster in three of the four. The figures, the machine a
 | Folder | What is there |
 |---|---|
 | `compilador/` | The compiler, in Rust: parser, checker, interpreter, LLVM backend and runtime, with their tests |
-| `propio/` | The compiler written in Pacto. So far, the lexer |
+| `propio/` | The compiler written in Pacto. So far, the lexer and the parser |
 | `ejemplos/`, `fallos/` | Programs that work, and programs that break each rule on purpose |
 | `bibliotecas/` | Layers over C libraries, such as SQLite |
 | `patio/`, `estudio/` | The browser playground and a visual view of a program |

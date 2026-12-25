@@ -816,10 +816,6 @@ impl Parser {
                 t.pos = pos;
                 return Ok(t);
             }
-            if matches!(self.cur().tk, Tk::Str(_)) {
-                return Err(sintaxis("unas llaves vacías no dicen qué escribir", self.cur().pos)
-                    .con(vec![Arreglo::nuevo("escapar_llave", "para escribir una llave en un texto con f, ponla dos veces: '{{'")]));
-            }
             let v = self.expr(false)?;
             let vpos = v.pos;
             todo = Some(suma(todo, Expr { k: ExprK::Method { recv: Box::new(v), nombre: EN_TEXTO.into(), args: vec![] }, pos: vpos }));
