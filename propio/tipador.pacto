@@ -1,0 +1,1547 @@
+module propio.tipador level 1
+
+// El tipo de cada expresión de un programa que ya se ha comprobado: el de cada literal, que toma el del sitio donde va, las
+// conversiones entre números, y qué lecturas entregan, copian o solo miran. Lo que no se puede deducir es E0901. Es
+// compilador/comprobar/src/tipado.rs desde `Tipador`.
+//
+// En todas, `esp` es el tipo que se espera (0 si no se sabe) y `consume`, si el valor se lo queda alguien.
+
+use propio.analizador
+use propio.analizador.{Forma}
+use propio.base
+use propio.base.{Comprobador, Dicho, cuantos, ficha, forma, hijo, nombre_de}
+use propio.callado
+use propio.con_tipos
+use propio.con_tipos.{Clase, Contrato, Funcion, Local, Nodo, Que, Refinado}
+use propio.escrito
+use propio.expresiones
+use propio.genericos
+use propio.llano
+use propio.nombres
+use propio.propiedad
+use propio.tipos
+
+pub type Tipador {
+    c: Comprobador,
+    nodos: List[Nodo],
+    hijos: List[U32],
+    /// Los números, en decimal.
+    textos: List[Text],
+    /// El tipo de lo que no termina, y el de los enteros de 128 bits, que solo valen para comparar.
+    nunca: U32,
+    i128: U32,
+    /// Lo que es cada parámetro de tipo en la copia que se está haciendo.
+    params: List[U32],
+    valen: List[U32],
+    /// Las copias de funciones pedidas, por orden.
+    pedidas: List[U32],
+    /// La función que se mira: sus variables, las que se ven, lo que devuelve y sus `old(…)`.
+    locales: List[Local],
+    vivas: List[U32],
+    da: U32,
+    presta: Bool,
+    viejos: List[U32],
+
+    funciones: List[Funcion],
+    refinados: List[Refinado],
+    /// Los registros y las enumeraciones que se usan, cada uno con sus tipos ya concretos: los que no son genéricos, por
+    /// orden, y detrás las copias.
+    registros: List[U32],
+    enums: List[U32],
+}
+
+/// Los dos lados de una cuenta.
+type Lados {
+    izq: U32,
+    der: U32,
+}
+
+/// Qué variante es, y los tipos de lo que lleva.
+type Suya {
+    cual: U32,
+    tipos: List[U32],
+}
+
+// --- el árbol ---
+
+fn pon(t: mut Tipador, que: Que, tipo: U32, f: U32, dato: U32, hijos: List[U32]) -> U32 effects { alloc } {
+    let primero = t.hijos.len();
+    for x in hijos { t.hijos.push(x); }
+    t.nodos.push(Nodo { que: que, tipo: tipo, ficha: f, dato: dato, otro: 0, primero: primero, cuantos: hijos.len() });
+    t.nodos.len() - 1
+}
+
+/// El hijo `k` de un nodo.
+pub fn suyo(t: ref Tipador, n: U32, k: U64) -> U32 { t.hijos[t.nodos[n].primero + k] }
+
+fn de_tipo(t: ref Tipador, n: U32) -> U32 { t.nodos[n].tipo }
+
+/// Lo que no se sabe qué es: el error ya se dice.
+fn sin_saber(t: mut Tipador, f: U32) -> U32 effects { alloc } { pon(mut t, Que.Unidad, 0, f, 0, []) }
+
+/// Un número, por su texto.
+fn numero(t: mut Tipador, que: Que, tipo: U32, f: U32, como: Text) -> U32 effects { alloc } {
+    t.textos.push(como);
+    let cual = t.textos.len() - 1;
+    pon(mut t, que, tipo, f, cual, [])
+}
+
+// --- los tipos ---
+
+/// Si a un tipo le falta algo. De un Array, solo su elemento: el tamaño que falta lo dice quien lo recibe.
+pub fn abierto(t: ref Tipador, k: U32) -> Bool {
+    if k == 0 { return true; }
+    let es_array = tipos.nombre(ref t.c.t, k) == t.c.t.s.array;
+    for j in 0..tipos.cuantos(ref t.c.t, k) {
+        if es_array and j == 1 { continue; }
+        if abierto(ref t, tipos.arg(ref t.c.t, k, j)) { return true; }
+    }
+    false
+}
+
+/// Un tipo como se dice en los mensajes.
+pub fn escribe(t: ref Tipador, k: U32) -> Text effects { alloc } {
+    if k == 0 { return "?"; }
+    let n = tipos.nombre(ref t.c.t, k);
+    let mut da = nombres.texto(ref t.c.t.nombres, n);
+    let hay = tipos.cuantos(ref t.c.t, k);
+    for j in 0..hay { da = da + (if j == 0 { "[" } else { ", " }) + escribe(ref t, tipos.arg(ref t.c.t, k, j)); }
+    if hay == 0 { da } else { da + "]" }
+}
+
+/// El argumento `j` de un tipo, si se llama así; si no, 0.
+fn dentro(t: ref Tipador, k: U32, nombre: U32, j: U64) -> U32 {
+    if k == 0 or tipos.nombre(ref t.c.t, k) != nombre { 0 } else { tipos.arg(ref t.c.t, k, j) }
+}
+
+fn es(t: ref Tipador, k: U32, nombre: U32) -> Bool { k != 0 and tipos.nombre(ref t.c.t, k) == nombre }
+
+/// Lo que hay debajo de un tipo con condición; los demás, tal cual.
+pub fn base_de(t: mut Tipador, k: U32) -> U32 effects { alloc } { base.base_de(mut t.c, k) }
+
+fn es_refinado(t: ref Tipador, k: U32) -> Bool {
+    k != 0 and base.es_forma(ref t.c, tipos.nombre(ref t.c.t, k), Forma.Refinado)
+}
+
+fn es_entero(t: ref Tipador, k: U32) -> Bool {
+    k != 0 and (k == t.i128 or tipos.es_entero(ref t.c.t, tipos.nombre(ref t.c.t, k)))
+}
+
+fn es_decimal(t: ref Tipador, k: U32) -> Bool { k != 0 and tipos.es_decimal(ref t.c.t, tipos.nombre(ref t.c.t, k)) }
+
+/// Si un valor de este tipo se copia al usarlo.
+pub fn es_copia(t: mut Tipador, k: U32) -> Bool effects { alloc } { k == t.nunca or base.se_copia(mut t.c, k) }
+
+/// El tipo que hay escrito en un nodo, en la copia que se está haciendo.
+fn tipo_en(t: mut Tipador, n: U32) -> U32 effects { alloc } {
+    let k = base.tipo_en(mut t.c, n);
+    if t.params.is_empty() { k } else { tipos.sustituye(mut t.c.t, k, ref t.params, ref t.valen) }
+}
+
+/// Cuál es un entero entre los del sistema: los cuatro primeros no llevan signo, y cada uno tiene el doble que el anterior.
+fn sitio(t: ref Tipador, k: U32) -> U64 {
+    let n = tipos.nombre(ref t.c.t, k);
+    for j in 0..t.c.t.s.enteros.len() { if t.c.t.s.enteros[j] == n { return j; } }
+    7
+}
+
+/// El tipo más estrecho en el que caben dos enteros.
+fn comun(t: mut Tipador, a: U32, b: U32) -> U32 effects { alloc } {
+    if a == b { return a; }
+    if a == t.i128 or b == t.i128 { return t.i128; }
+    let x = sitio(ref t, a);
+    let y = sitio(ref t, b);
+    let menor = if x < y { x } else { y };
+    let mayor = if x < y { y } else { x };
+    let mut suyo = mayor;
+    // Con signo y sin él: hace falta el doble que el que no lo lleva.
+    if menor < 4 and mayor >= 4 {
+        if menor == 3 { return t.i128; }
+        if menor + 5 > mayor { suyo = menor + 5; }
+    }
+    let n = t.c.t.s.enteros[suyo];
+    tipos.solo(mut t.c.t, n)
+}
+
+/// El tipo de un `if` o un `match` con una rama literal y otra de este: un entero sigue siendo I64 si cabe. 0 si no lo dice.
+fn junto_a_literal(t: mut Tipador, k: U32) -> U32 effects { alloc } {
+    let b = base_de(mut t, k);
+    let i64 = t.c.t.b.i64;
+    if es_entero(ref t, b) { return if comun(mut t, i64, b) == t.i128 { b } else { i64 }; }
+    if es_decimal(ref t, b) { b } else { k }
+}
+
+/// El nodo del campo que se llama así, y cuál es: su sitio más 1, o 0.
+fn campo(t: mut Tipador, registro: U32, nombre: U32) -> U32 effects { alloc } {
+    let campos = base.campos_de(ref t.c, base.declarada(ref t.c, registro));
+    for k in 0..campos.len() { if nombre_de(mut t.c, campos[k]) == nombre { return k + 1; } }
+    0
+}
+
+/// El tipo del campo `cual` de un registro ya concreto.
+pub fn tipo_del_campo(t: mut Tipador, registro: U32, cual: U64) -> U32 effects { alloc } {
+    let n = tipos.nombre(ref t.c.t, registro);
+    let campos = base.campos_de(ref t.c, base.declarada(ref t.c, n));
+    let suyo = hijo(ref t.c, campos[cual], 0);
+    let k = base.tipo_en(mut t.c, suyo);
+    concreto(mut t, k, registro)
+}
+
+/// Un tipo escrito en la declaración de otro, con lo que valen en este sus parámetros.
+fn concreto(t: mut Tipador, k: U32, de: U32) -> U32 effects { alloc } {
+    if tipos.cuantos(ref t.c.t, de) == 0 { return k; }
+    let n = tipos.nombre(ref t.c.t, de);
+    let params = base.params_del_tipo(mut t.c, n);
+    let valen = base.valen(ref t.c, de);
+    tipos.sustituye(mut t.c.t, k, ref params, ref valen)
+}
+
+fn es_enumeracion(t: ref Tipador, nombre: U32) -> Bool {
+    nombre == t.c.t.s.ioerror or base.es_forma(ref t.c, nombre, Forma.Enumeracion)
+}
+
+/// La variante de un tipo ya concreto que se llama así.
+fn variante(t: mut Tipador, k: U32, nombre: ref Text) -> Suya effects { alloc } {
+    let nada: List[U32] = [];
+    if es(ref t, k, t.c.t.s.opcion) {
+        let da = [tipos.arg(ref t.c.t, k, 0)];
+        return if nombre == "Some" { Suya { cual: 1, tipos: da } } else { Suya { cual: 0, tipos: nada } };
+    }
+    if es(ref t, k, t.c.t.s.resultado) {
+        let cual: U64 = if nombre == "Ok" { 0 } else { 1 };
+        return Suya { cual: cual, tipos: [tipos.arg(ref t.c.t, k, cual)] };
+    }
+    if k == 0 { return Suya { cual: 0, tipos: nada }; }
+    let x = nombres.numero(mut t.c.t.nombres, ref nombre);
+    let suyas = variantes(ref t, k);
+    for v in 0..suyas.len() { if suyas[v] == x { return Suya { cual: v, tipos: de_la_variante(mut t, k, v) }; } }
+    Suya { cual: 0, tipos: nada }
+}
+
+/// Los nombres de las variantes de una enumeración del programa o de `IoError`; ninguno, si no lo es.
+pub fn variantes(t: ref Tipador, k: U32) -> List[U32] effects { alloc } {
+    let mut da: List[U32] = [];
+    let Some(e) = base.enumerado(ref t.c, tipos.nombre(ref t.c.t, k)) else { return da; };
+    for v in t.c.enumerados[e].variantes { da.push(v.nombre); }
+    da
+}
+
+/// Los tipos de lo que lleva la variante `v` de una enumeración ya concreta.
+pub fn de_la_variante(t: mut Tipador, k: U32, v: U64) -> List[U32] effects { alloc } {
+    let mut da: List[U32] = [];
+    let Some(e) = base.enumerado(ref t.c, tipos.nombre(ref t.c.t, k)) else { return da; };
+    let suyos = t.c.enumerados[e].variantes[v].tipos.copy();
+    for x in suyos { da.push(concreto(mut t, x, k)); }
+    da
+}
+
+// --- las variables y los errores ---
+
+/// E0901, una vez en cada sitio.
+fn sin_tipo(t: mut Tipador, f: U32, mensaje: Text) effects { alloc } {
+    for e in t.c.errores { if e.ficha == f { return; } }
+    base.mal_con(mut t.c, "E0901", mensaje, f, "escribe el tipo: let nombre: Tipo = ...");
+}
+
+fn declara(t: mut Tipador, nombre: U32, tipo: U32, cambia: Bool, clase: Clase, f: U32) -> U32 effects { alloc } {
+    t.locales.push(Local { nombre: nombre, tipo: tipo, cambia: cambia, clase: clase, ficha: f });
+    let suya = t.locales.len() - 1;
+    t.vivas.push(suya);
+    suya
+}
+
+/// La variable que se ve con un nombre, más 1; 0 si no hay.
+fn busca(t: ref Tipador, nombre: U32) -> U32 {
+    let mut k = t.vivas.len();
+    while k > 0 {
+        k -= 1;
+        if t.locales[t.vivas[k]].nombre == nombre { return t.vivas[k] + 1; }
+    }
+    0
+}
+
+fn olvida(t: mut Tipador, hasta: U64) { while t.vivas.len() > hasta { let _fuera = t.vivas.pop(); } }
+
+/// Lleva un valor a otro tipo: si es el mismo, tal cual; un entero de otra anchura o uno con condición, comprobándolo.
+fn lleva(t: mut Tipador, x: U32, a: U32, f: U32) -> U32 effects { alloc } {
+    let de = de_tipo(ref t, x);
+    if de == a or de == t.nunca or a == 0 { return x; }
+    let ba = base_de(mut t, a);
+    let bd = base_de(mut t, de);
+    let enteros = es_entero(ref t, ba) and es_entero(ref t, bd);
+    let convierte = es_refinado(ref t, a) or es_refinado(ref t, de) or enteros;
+    if convierte and (es_entero(ref t, ba) or ba == bd) { return pon(mut t, Que.Convierte, a, f, 0, [x]); }
+    if not abierto(ref t, de) and ba != bd {
+        let uno = escribe(ref t, de);
+        let otro = escribe(ref t, a);
+        sin_tipo(mut t, f, f"no sé convertir {uno} en {otro} sin copiarlo entero: usa el mismo tipo");
+    }
+    x
+}
+
+/// E0901 si se presta algo de otro tipo que el que se pide.
+fn mismo_prestado(t: mut Tipador, x: U32, pide: U32, f: U32) effects { alloc } {
+    let suyo = de_tipo(ref t, x);
+    if base_de(mut t, suyo) == base_de(mut t, pide) { return; }
+    let uno = escribe(ref t, suyo);
+    let otro = escribe(ref t, pide);
+    sin_tipo(mut t, f, f"no puedo prestar {uno} donde se pide {otro}: usa el mismo tipo");
+}
+
+// --- los genéricos ---
+
+/// Tope de las copias: una función que se llama a sí misma con un tipo cada vez mayor no acabaría.
+fn hondo(t: ref Tipador, k: U32) -> U64 {
+    if k == 0 { return 0; }
+    let mut da: U64 = 0;
+    for j in 0..tipos.cuantos(ref t.c.t, k) {
+        let suyo = hondo(ref t, tipos.arg(ref t.c.t, k, j)) + 1;
+        if suyo > da { da = suyo; }
+    }
+    da
+}
+
+/// Cuántas letras tiene un tipo escrito, sin seguir al pasar de `tope`.
+fn largo(t: ref Tipador, k: U32, tope: U64) -> U64 {
+    if k == 0 { return 1; }
+    let mut da = t.c.t.nombres.textos[tipos.nombre(ref t.c.t, k)].len();
+    for j in 0..tipos.cuantos(ref t.c.t, k) {
+        if da > tope { return da; }
+        da += 2 + largo(ref t, tipos.arg(ref t.c.t, k, j), tope - da);
+    }
+    da
+}
+
+/// E1403 si una copia más ya son demasiadas.
+pub fn sin_fin(t: mut Tipador, k: U32, cuantas: U64, f: U32) -> Bool effects { alloc } {
+    if cuantas < 4096 and hondo(ref t, k) <= 64 and largo(ref t, k, 65536) <= 65536 { return false; }
+    for e in t.c.errores { if e.codigo == "E1403" { return true; } }
+    let como = nombres.texto(ref t.c.t.nombres, tipos.nombre(ref t.c.t, k));
+    base.mal_con(
+        mut t.c,
+        "E1403",
+        f"'{como}' se usa a sí mismo con un tipo cada vez mayor: harían falta infinitas copias",
+        f,
+        "úsalo dentro con los mismos parámetros con los que se declara",
+    );
+    true
+}
+
+/// Apunta en `son` lo que dice un valor de tipo `llega` de los parámetros que hay en `pide`.
+fn casa(t: mut Tipador, pide: U32, llega: U32, params: ref List[U32], son: mut List[U32]) effects { alloc } {
+    if pide == 0 or llega == t.nunca { return; }
+    let n = tipos.nombre(ref t.c.t, pide);
+    if tipos.cuantos(ref t.c.t, pide) == 0 {
+        for j in 0..params.len() { if params[j] == n and abierto(ref t, son[j]) { son[j] = llega; } }
+        return;
+    }
+    let b = base_de(mut t, llega);
+    if not es(ref t, b, n) { return; }
+    for j in 0..tipos.cuantos(ref t.c.t, pide) {
+        let x = tipos.arg(ref t.c.t, pide, j);
+        let y = tipos.arg(ref t.c.t, b, j);
+        casa(mut t, x, y, ref params, mut son);
+    }
+}
+
+/// Los valores que van a los sitios de un genérico, deduciendo sus parámetros: primero los que dicen su tipo; luego lo que
+/// se espera (`esp`, que casa con `sale`), y al final los literales y los vacíos. `f`: dónde falla una conversión; 0, en el
+/// propio valor.
+fn valores(
+    t: mut Tipador,
+    xs: ref List[U32],
+    modos: ref List[U32],
+    piden: ref List[U32],
+    params: ref List[U32],
+    son: mut List[U32],
+    sale: U32,
+    esp: U32,
+    f: U32,
+) -> List[U32] effects { alloc } {
+    let mut da: List[U32] = [];
+    for _k in 0..xs.len() { da.push(0); }
+    for debiles in [false, true] {
+        if debiles and esp != 0 { casa(mut t, sale, esp, ref params, mut son); }
+        for k in 0..xs.len() {
+            if callado.es_debil(ref t.c, xs[k]) != debiles { continue; }
+            let propio = modos[k] == analizador.modo_propio();
+            let quiere = tipos.sustituye(mut t.c.t, piden[k], ref params, ref son);
+            let x = expresion(mut t, xs[k], if propio { quiere } else { 0 }, propio);
+            casa(mut t, piden[k], de_tipo(ref t, x), ref params, mut son);
+            da[k] = x;
+        }
+    }
+    for k in 0..xs.len() {
+        let quiere = tipos.sustituye(mut t.c.t, piden[k], ref params, ref son);
+        let suya = t.nodos[da[k]].ficha;
+        if modos[k] == analizador.modo_propio() {
+            da[k] = lleva(mut t, da[k], quiere, if f == 0 { suya } else { f });
+        } else {
+            mismo_prestado(mut t, da[k], quiere, suya);
+        }
+    }
+    da
+}
+
+/// Un tipo con sus propios parámetros, como `Par[A, B]`.
+fn con_params(t: mut Tipador, nombre: U32, params: ref List[U32]) -> U32 effects { alloc } {
+    let mut suyos: List[U32] = [];
+    for p in params { suyos.push(tipos.solo(mut t.c.t, p)); }
+    tipos.tipo(mut t.c.t, nombre, ref suyos)
+}
+
+// --- las expresiones ---
+
+/// Una expresión. E0901 si no se sabe del todo de qué tipo es.
+fn expresion(t: mut Tipador, n: U32, esp: U32, consume: Bool) -> U32 effects { alloc } {
+    let mut x = segun_forma(mut t, n, esp, consume);
+    let f = ficha(ref t.c, n);
+    let suyo = de_tipo(ref t, x);
+    let que = t.nodos[x].que;
+    if consume and que == Que.Campo and not es_copia(mut t, suyo) {
+        // El comprobador solo deja pasar un campo que cuelga de algo propio: se entrega.
+        x = pon(mut t, Que.Mueve, suyo, f, 0, [x]);
+    }
+    if abierto(ref t, suyo) {
+        let como = escribe(ref t, suyo);
+        sin_tipo(mut t, f, f"no sé de qué tipo es esta expresión ({como}): anótalo");
+    }
+    x
+}
+
+fn segun_forma(t: mut Tipador, n: U32, esp: U32, consume: Bool) -> U32 effects { alloc } {
+    let f = ficha(ref t.c, n);
+    let logico = t.c.t.b.logico;
+    let texto = t.c.t.b.texto;
+    match forma(ref t.c, n) {
+        Forma.Entero => {
+            let b = base_de(mut t, esp);
+            // Un literal en una genérica con `T: Num`, en su copia para decimales.
+            if es_decimal(ref t, b) {
+                return numero(mut t, Que.Decimal, b, f, analizador.en_decimal(ref t.c.l.fichas[f].texto));
+            }
+            let suyo = if es_entero(ref t, b) { b } else { t.c.t.b.i64 };
+            numero(mut t, Que.Entero, suyo, f, analizador.en_decimal(ref t.c.l.fichas[f].texto))
+        },
+        Forma.Decimal => {
+            let b = base_de(mut t, esp);
+            let suyo = if es_decimal(ref t, b) { b } else { t.c.t.b.f64 };
+            numero(mut t, Que.Decimal, suyo, f, t.c.l.fichas[f].texto.copy())
+        },
+        Forma.Texto => {
+            let cual = t.c.l.arbol.nodos[n].dato;
+            pon(mut t, Que.Texto, texto, f, cual, [])
+        },
+        Forma.Logico => {
+            let vale: U32 = if t.c.l.fichas[f].texto == "true" { 1 } else { 0 };
+            pon(mut t, Que.Logico, logico, f, vale, [])
+        },
+        Forma.Unidad => {
+            let unidad = t.c.t.b.unidad;
+            pon(mut t, Que.Unidad, unidad, f, 0, [])
+        },
+        Forma.Variable => variable(mut t, n, esp, consume),
+        Forma.Presta => {
+            let de = hijo(ref t.c, n, 0);
+            let x = expresion(mut t, de, 0, false);
+            let suyo = de_tipo(ref t, x);
+            pon(mut t, Que.Presta, suyo, f, 0, [x])
+        },
+        Forma.Viejo => {
+            let de = hijo(ref t.c, n, 0);
+            let x = expresion(mut t, de, 0, false);
+            let suyo = de_tipo(ref t, x);
+            t.viejos.push(x);
+            let cual = t.viejos.len() - 1;
+            pon(mut t, Que.Viejo, suyo, f, cual, [])
+        },
+        Forma.Elementos => elementos(mut t, n, esp),
+        Forma.Bloque => bloque(mut t, n, esp, consume),
+        Forma.Inseguro => {
+            let dentro = hijo(ref t.c, n, 1);
+            let x = bloque(mut t, dentro, esp, consume);
+            t.nodos[x].ficha = f;
+            x
+        },
+        Forma.Unario => unario(mut t, n, esp),
+        Forma.Binario => binario(mut t, n, esp),
+        Forma.Miembro => miembro(mut t, n, esp),
+        Forma.Indice => {
+            let de = hijo(ref t.c, n, 0);
+            let i = hijo(ref t.c, n, 1);
+            let x = expresion(mut t, de, 0, false);
+            // El índice conserva su tipo: uno negativo cae fuera de la lista.
+            let u64 = t.c.t.b.u64;
+            let y = expresion(mut t, i, u64, false);
+            let y = a_su_base(mut t, y, ficha(ref t.c, i));
+            let b = base_de(mut t, de_tipo(ref t, x));
+            let suyo = elemento(ref t, b);
+            pon(mut t, Que.Indice, suyo, f, 0, [x, y])
+        },
+        Forma.Intenta => {
+            let de = hijo(ref t.c, n, 0);
+            let x = expresion(mut t, de, 0, true);
+            let k = de_tipo(ref t, x);
+            let vale = es(ref t, k, t.c.t.s.opcion) or es(ref t, k, t.c.t.s.resultado);
+            let suyo = if vale { tipos.arg(ref t.c.t, k, 0) } else { 0 };
+            pon(mut t, Que.Intenta, suyo, f, 0, [x])
+        },
+        Forma.RegistroDado => registro(mut t, n, esp),
+        Forma.Llamada => llamada(mut t, n, esp),
+        Forma.Metodo => metodo(mut t, n, esp),
+        Forma.EnTexto => {
+            let de = hijo(ref t.c, n, 0);
+            let x = expresion(mut t, de, 0, false);
+            if base_de(mut t, de_tipo(ref t, x)) == texto { x } else { pon(mut t, Que.EnTexto, texto, f, 0, [x]) }
+        },
+        Forma.Si => si(mut t, n, esp, consume),
+        Forma.Mientras => {
+            let cond = hijo(ref t.c, n, 0);
+            let dentro = hijo(ref t.c, n, 1);
+            let x = expresion(mut t, cond, logico, false);
+            let y = bloque(mut t, dentro, 0, true);
+            let unidad = t.c.t.b.unidad;
+            pon(mut t, Que.Mientras, unidad, f, 0, [x, y])
+        },
+        Forma.Para => para(mut t, n),
+        Forma.Segun => segun(mut t, n, esp, consume),
+        _ => sin_saber(mut t, f),
+    }
+}
+
+/// Un número en el tipo que tiene debajo del suyo.
+fn a_su_base(t: mut Tipador, x: U32, f: U32) -> U32 effects { alloc } {
+    let suyo = de_tipo(ref t, x);
+    let b = base_de(mut t, suyo);
+    lleva(mut t, x, b, f)
+}
+
+/// Lo que hay en una lista o en un Array; 0 si no lo es.
+fn elemento(t: ref Tipador, k: U32) -> U32 {
+    if es(ref t, k, t.c.t.s.lista) or es(ref t, k, t.c.t.s.array) { tipos.arg(ref t.c.t, k, 0) } else { 0 }
+}
+
+fn variable(t: mut Tipador, n: U32, esp: U32, consume: Bool) -> U32 effects { alloc } {
+    let f = ficha(ref t.c, n);
+    let x = nombre_de(mut t.c, n);
+    let v = busca(ref t, x);
+    if v != 0 {
+        let suya = v - 1;
+        let suyo = t.locales[suya].tipo;
+        let da = pon(mut t, Que.Local, suyo, f, suya, []);
+        if consume and not es_copia(mut t, suyo) {
+            t.nodos[da].otro = if t.locales[suya].clase == Clase.Propia { 1 } else { 2 };
+        }
+        return da;
+    }
+    if t.c.l.fichas[f].texto == "None" {
+        let opcion = t.c.t.s.opcion;
+        let lleva_dentro = dentro(ref t, esp, opcion, 0);
+        let suyo = base.uno(mut t.c, opcion, lleva_dentro);
+        return pon(mut t, Que.Variante, suyo, f, 0, []);
+    }
+    for k in 0..t.params.len() {
+        // Un tamaño (`N: Size`) es su número.
+        if t.params[k] == x {
+            let u64 = t.c.t.b.u64;
+            let como = escribe(ref t, t.valen[k]);
+            return numero(mut t, Que.Entero, u64, f, como);
+        }
+    }
+    sin_saber(mut t, f)
+}
+
+fn elementos(t: mut Tipador, n: U32, esp: U32) -> U32 effects { alloc } {
+    let f = ficha(ref t.c, n);
+    let hay = cuantos(ref t.c, n);
+    let b = base_de(mut t, esp);
+    let en_array = es(ref t, b, t.c.t.s.array);
+    let mut suyo = if en_array { tipos.arg(ref t.c.t, b, 0) } else { dentro(ref t, esp, t.c.t.s.lista, 0) };
+    // Sin un sitio que lo diga, el tipo lo dice el que menos calla: `[0.5, un_f32]`, `[None, Some(3)]`.
+    let mut dice: U64 = 0;
+    let mut hecho: U32 = 0;
+    if suyo == 0 {
+        for k in 1..hay {
+            if callado.calla(ref t.c, hijo(ref t.c, n, k)) < callado.calla(ref t.c, hijo(ref t.c, n, dice)) {
+                dice = k;
+            }
+        }
+        if dice > 0 {
+            let x = hijo(ref t.c, n, dice);
+            hecho = expresion(mut t, x, 0, true);
+            suyo = junto_a_literal(mut t, de_tipo(ref t, hecho));
+        }
+    }
+    let mut da: List[U32] = [];
+    for k in 0..hay {
+        let it = hijo(ref t.c, n, k);
+        let x = if hecho != 0 and k == dice { hecho } else { expresion(mut t, it, suyo, true) };
+        if suyo == 0 { suyo = de_tipo(ref t, x); }
+        let donde = ficha(ref t.c, it);
+        da.push(lleva(mut t, x, suyo, donde));
+    }
+    let lista = t.c.t.s.lista;
+    let todo = if en_array { b } else { base.uno(mut t.c, lista, suyo) };
+    pon(mut t, Que.Lista, todo, f, 0, da)
+}
+
+fn unario(t: mut Tipador, n: U32, esp: U32) -> U32 effects { alloc } {
+    let f = ficha(ref t.c, n);
+    let de = hijo(ref t.c, n, 0);
+    let op = t.c.l.fichas[f].texto.copy();
+    if op == "not" {
+        let logico = t.c.t.b.logico;
+        let x = expresion(mut t, de, logico, false);
+        return pon(mut t, Que.No, logico, f, 0, [x]);
+    }
+    let b = base_de(mut t, esp);
+    let x = expresion(mut t, de, b, false);
+    let x = a_su_base(mut t, x, f);
+    let suyo = base_de(mut t, de_tipo(ref t, x));
+    if op != "~" { return pon(mut t, Que.Neg, suyo, f, 0, [x]); }
+    // `~x` es `x ^ todos los bits`.
+    let mut unos = "-1";
+    if es_entero(ref t, suyo) and suyo != t.i128 {
+        let cual = sitio(ref t, suyo);
+        if cual < 4 { unos = ["255", "65535", "4294967295", "18446744073709551615"][cual].copy(); }
+    }
+    let u = numero(mut t, Que.Entero, suyo, f, unos);
+    pon(mut t, Que.Cuenta, suyo, f, 10, [x, u])
+}
+
+/// Los dos lados de una cuenta, con los literales tomando el tipo del otro.
+fn lados(t: mut Tipador, izq: U32, der: U32, esp: U32) -> Lados effects { alloc } {
+    let quiere = base_de(mut t, esp);
+    if callado.manda_derecho(ref t.c, izq, der) {
+        let d = expresion(mut t, der, quiere, false);
+        let suyo = base_de(mut t, de_tipo(ref t, d));
+        let i = expresion(mut t, izq, suyo, false);
+        return Lados { izq: i, der: d };
+    }
+    let i = expresion(mut t, izq, if callado.es_literal(ref t.c, izq) { quiere } else { 0 }, false);
+    let suyo = base_de(mut t, de_tipo(ref t, i));
+    let d = expresion(mut t, der, suyo, false);
+    Lados { izq: i, der: d }
+}
+
+/// El sitio de un signo en una lista de ellos, más 1; 0 si no está.
+fn sitio_del_signo(signos: List[Text], op: ref Text) -> U32 {
+    for k in 0..signos.len() { if signos[k] == op { return k + 1; } }
+    0
+}
+
+fn binario(t: mut Tipador, n: U32, esp: U32) -> U32 effects { alloc } {
+    let f = ficha(ref t.c, n);
+    let op = llano.signo(ref t.c.l, n);
+    let izq = hijo(ref t.c, n, 0);
+    let der = hijo(ref t.c, n, 1);
+    let en_izq = ficha(ref t.c, izq);
+    let en_der = ficha(ref t.c, der);
+    let logico = t.c.t.b.logico;
+    if op == "and" or op == "or" {
+        let a = expresion(mut t, izq, logico, false);
+        let b = expresion(mut t, der, logico, false);
+        return pon(mut t, if op == "and" { Que.Y } else { Que.O }, logico, f, 0, [a, b]);
+    }
+    let compara = sitio_del_signo(con_tipos.comparaciones(), ref op);
+    if compara > 0 {
+        let Lados { izq: a, der: b } = lados(mut t, izq, der, 0);
+        let ba = base_de(mut t, de_tipo(ref t, a));
+        let bb = base_de(mut t, de_tipo(ref t, b));
+        let los_dos = if es_entero(ref t, ba) and es_entero(ref t, bb) { comun(mut t, ba, bb) } else { ba };
+        let a = lleva(mut t, a, los_dos, en_izq);
+        let b = lleva(mut t, b, los_dos, en_der);
+        return pon(mut t, Que.Compara, logico, f, compara - 1, [a, b]);
+    }
+    let cual = sitio_del_signo(con_tipos.cuentas(), ref op) - 1;
+    if op == "<<" or op == ">>" {
+        // El tipo lo pone lo que se desplaza; cuántos bits conserva el suyo.
+        let b = base_de(mut t, esp);
+        let quiere = if es_entero(ref t, b) and callado.es_literal(ref t.c, izq) { b } else { 0 };
+        let x = expresion(mut t, izq, quiere, false);
+        let x = a_su_base(mut t, x, en_izq);
+        let suyo = base_de(mut t, de_tipo(ref t, x));
+        let y = expresion(mut t, der, 0, false);
+        let y = a_su_base(mut t, y, en_der);
+        return pon(mut t, Que.Cuenta, suyo, f, cual, [x, y]);
+    }
+    let Lados { izq: a, der: b } = lados(mut t, izq, der, esp);
+    let ba = base_de(mut t, de_tipo(ref t, a));
+    let texto = t.c.t.b.texto;
+    if op == "+" and ba == texto { return pon(mut t, Que.Junta, texto, f, 0, [a, b]); }
+    let bb = base_de(mut t, de_tipo(ref t, b));
+    let suyo = if callado.manda_derecho(ref t.c, izq, der) { bb } else { ba };
+    let a = lleva(mut t, a, suyo, en_izq);
+    let b = lleva(mut t, b, suyo, en_der);
+    pon(mut t, Que.Cuenta, suyo, f, cual, [a, b])
+}
+
+/// El nombre de la enumeración que hay en un nodo, o 0. El 0 es `Key`, que no lo es.
+fn enumeracion_en(t: mut Tipador, n: U32) -> U32 effects { alloc } {
+    if forma(ref t.c, n) != Forma.Variable { return 0; }
+    let x = nombre_de(mut t.c, n);
+    if es_enumeracion(ref t, x) and busca(ref t, x) == 0 { x } else { 0 }
+}
+
+fn miembro(t: mut Tipador, n: U32, esp: U32) -> U32 effects { alloc } {
+    let f = ficha(ref t.c, n);
+    let de = hijo(ref t.c, n, 0);
+    let en = enumeracion_en(mut t, de);
+    if en != 0 { return constructor(mut t, n, en, esp); }
+    let x = expresion(mut t, de, 0, false);
+    let r = base_de(mut t, de_tipo(ref t, x));
+    if r == 0 or not base.es_forma(ref t.c, tipos.nombre(ref t.c.t, r), Forma.Registro) { return sin_saber(mut t, f); }
+    let nombre = base.nombre_del_dato(mut t.c, n);
+    let cual = campo(mut t, tipos.nombre(ref t.c.t, r), nombre) - 1;
+    let suyo = tipo_del_campo(mut t, r, cual);
+    pon(mut t, Que.Campo, suyo, f, cual, [x])
+}
+
+fn registro(t: mut Tipador, n: U32, esp: U32) -> U32 effects { alloc } {
+    let f = ficha(ref t.c, n);
+    let r = genericos.ruta(mut t.c, hijo(ref t.c, n, 0));
+    let campos = base.campos_de(ref t.c, base.declarada(ref t.c, r));
+    let params = base.params_del_tipo(mut t.c, r);
+    let sale = con_params(mut t, r, ref params);
+    let mut xs: List[U32] = [];
+    let mut modos: List[U32] = [];
+    let mut cuales: List[U32] = [];
+    let mut piden: List[U32] = [];
+    for k in 1..cuantos(ref t.c, n) {
+        let dado = hijo(ref t.c, n, k);
+        let nombre = nombre_de(mut t.c, dado);
+        let cual = campo(mut t, r, nombre) - 1;
+        let puesto = hijo(ref t.c, campos[cual], 0);
+        xs.push(hijo(ref t.c, dado, 0));
+        modos.push(analizador.modo_propio());
+        cuales.push(cual);
+        piden.push(base.tipo_en(mut t.c, puesto));
+    }
+    let mut son = genericos.sin_saber(ref params);
+    let suyos = if params.is_empty() {
+        seguidos(mut t, ref xs, ref piden, 0)
+    } else {
+        valores(mut t, ref xs, ref modos, ref piden, ref params, mut son, sale, esp, 0)
+    };
+    let mut partes: List[U32] = [];
+    for k in 0..suyos.len() {
+        let k_tipo = de_tipo(ref t, suyos[k]);
+        let suya = t.nodos[suyos[k]].ficha;
+        partes.push(pon(mut t, Que.Parte, k_tipo, suya, cuales[k], [suyos[k]]));
+    }
+    let suyo = tipos.tipo(mut t.c.t, r, ref son);
+    pon(mut t, Que.Registro, suyo, f, 0, partes)
+}
+
+/// Valores que van a sitios de tipos que se saben, uno detrás de otro. `f`: dónde falla una conversión; 0, donde el valor.
+fn seguidos(t: mut Tipador, xs: ref List[U32], piden: ref List[U32], f: U32) -> List[U32] effects { alloc } {
+    let mut da: List[U32] = [];
+    for k in 0..xs.len() {
+        let x = expresion(mut t, xs[k], piden[k], true);
+        let donde = if f == 0 { ficha(ref t.c, xs[k]) } else { f };
+        da.push(lleva(mut t, x, piden[k], donde));
+    }
+    da
+}
+
+/// Los valores que hay en los argumentos de una llamada o de un método, o en `E.Variante`, que no tiene.
+fn argumentos(t: ref Tipador, n: U32) -> List[U32] effects { alloc } {
+    let mut da: List[U32] = [];
+    for k in 1..cuantos(ref t.c, n) { da.push(hijo(ref t.c, hijo(ref t.c, n, k), 0)); }
+    da
+}
+
+/// `E.Variante`, con lo que lleve: `n` es el nodo que la nombra o, si es `(E.Variante)(x)`, la llamada.
+fn constructor(t: mut Tipador, n: U32, en: U32, esp: U32) -> U32 effects { alloc } {
+    let f = ficha(ref t.c, n);
+    let nombra = if forma(ref t.c, n) == Forma.Llamada { hijo(ref t.c, n, 0) } else { n };
+    let nombre = t.c.l.fichas[t.c.l.arbol.nodos[nombra].dato].texto.copy();
+    let params = base.params_del_tipo(mut t.c, en);
+    let sale = con_params(mut t, en, ref params);
+    // Con sus propios parámetros, los tipos salen como están escritos.
+    let Suya { cual, tipos: piden } = variante(mut t, sale, ref nombre);
+    let xs = argumentos(ref t, n);
+    let mut son = genericos.sin_saber(ref params);
+    let mut modos: List[U32] = [];
+    for _x in xs { modos.push(analizador.modo_propio()); }
+    let suyos = if params.is_empty() {
+        seguidos(mut t, ref xs, ref piden, f)
+    } else {
+        valores(mut t, ref xs, ref modos, ref piden, ref params, mut son, sale, esp, f)
+    };
+    let suyo = tipos.tipo(mut t.c.t, en, ref son);
+    pon(mut t, Que.Variante, suyo, f, cual, suyos)
+}
+
+fn llamada(t: mut Tipador, n: U32, esp: U32) -> U32 effects { alloc } {
+    let f = ficha(ref t.c, n);
+    let quien = hijo(ref t.c, n, 0);
+    if forma(ref t.c, quien) == Forma.Miembro {
+        let en = enumeracion_en(mut t, hijo(ref t.c, quien, 0));
+        if en != 0 { return constructor(mut t, n, en, esp); }
+    }
+    if forma(ref t.c, quien) != Forma.Variable { return sin_saber(mut t, f); }
+    let nombre = nombre_de(mut t.c, quien);
+    let como = base.texto(ref t.c, nombre);
+    let xs = argumentos(ref t, n);
+    if como == "Some" or como == "Ok" or como == "Err" {
+        let donde = ficha(ref t.c, hijo(ref t.c, n, 1));
+        let de = if como == "Some" { t.c.t.s.opcion } else { t.c.t.s.resultado };
+        let lado: U64 = if como == "Err" { 1 } else { 0 };
+        let mut suyos = if es(ref t, esp, de) { base.valen(ref t.c, esp) }
+            else if como == "Some" { [0] }
+            else { [0, 0] };
+        if como == "Some" and abierto(ref t, suyos[0]) { suyos[0] = 0; }
+        let x = expresion(mut t, xs[0], suyos[lado], true);
+        if suyos[lado] == 0 { suyos[lado] = de_tipo(ref t, x); }
+        let x = lleva(mut t, x, suyos[lado], donde);
+        let suyo = tipos.tipo(mut t.c.t, de, ref suyos);
+        return pon(mut t, Que.Variante, suyo, f, if como == "Ok" { 0 } else { 1 }, [x]);
+    }
+    let fun = base.declarada(ref t.c, nombre);
+    if fun == 0 { return sin_saber(mut t, f); }
+    if forma(ref t.c, fun) == Forma.Refinado {
+        let debajo = base.tipo_en(mut t.c, hijo(ref t.c, fun, 1));
+        let x = expresion(mut t, xs[0], debajo, true);
+        let suyo = tipos.solo(mut t.c.t, nombre);
+        return lleva(mut t, x, suyo, f);
+    }
+    if forma(ref t.c, fun) != Forma.Funcion { return sin_saber(mut t, f); }
+    let recibe = hijo(ref t.c, fun, 2);
+    let mut modos: List[U32] = [];
+    let mut piden: List[U32] = [];
+    for k in 0..cuantos(ref t.c, recibe) {
+        let p = hijo(ref t.c, recibe, k);
+        modos.push(t.c.l.arbol.nodos[p].dato);
+        let puesto = hijo(ref t.c, p, 1);
+        piden.push(base.tipo_en(mut t.c, puesto));
+    }
+    let da = base.devuelve(mut t.c, fun);
+    let params = genericos.params_de_fn(mut t.c, fun);
+    let mut son = genericos.sin_saber(ref params);
+    let mut suyos: List[U32] = [];
+    if params.is_empty() {
+        for k in 0..xs.len() {
+            let propio = modos[k] == analizador.modo_propio();
+            let x = expresion(mut t, xs[k], if propio { piden[k] } else { 0 }, propio);
+            let donde = ficha(ref t.c, hijo(ref t.c, n, k + 1));
+            if propio {
+                suyos.push(lleva(mut t, x, piden[k], f));
+            } else {
+                mismo_prestado(mut t, x, piden[k], donde);
+                suyos.push(x);
+            }
+        }
+    } else {
+        suyos = valores(mut t, ref xs, ref modos, ref piden, ref params, mut son, da, esp, f);
+        for k in 0..params.len() {
+            if not abierto(ref t, son[k]) { continue; }
+            let p = base.texto(ref t.c, params[k]);
+            sin_tipo(mut t, f, f"no sé qué es '{p}' en esta llamada a '{como}': anótalo");
+        }
+    }
+    let mut args: List[U32] = [];
+    for k in 0..suyos.len() {
+        let suyo = de_tipo(ref t, suyos[k]);
+        let suya = t.nodos[suyos[k]].ficha;
+        args.push(pon(mut t, Que.Argumento, suyo, suya, modos[k], [suyos[k]]));
+    }
+    let cual = tipos.tipo(mut t.c.t, nombre, ref son);
+    if not params.is_empty() { pide_copia(mut t, cual, f); }
+    let da = tipos.sustituye(mut t.c.t, da, ref params, ref son);
+    pon(mut t, Que.Llamada, da, f, cual, args)
+}
+
+/// Pide una copia de una función genérica, si es la primera vez.
+fn pide_copia(t: mut Tipador, cual: U32, f: U32) effects { alloc } {
+    if abierto(ref t, cual) or t.pedidas.contains(cual) { return; }
+    let hay = t.pedidas.len();
+    if not sin_fin(mut t, cual, hay, f) { t.pedidas.push(cual); }
+}
+
+fn metodo(t: mut Tipador, n: U32, esp: U32) -> U32 effects { alloc } {
+    let f = ficha(ref t.c, n);
+    let de = hijo(ref t.c, n, 0);
+    let m = t.c.l.fichas[t.c.l.arbol.nodos[n].dato].texto.copy();
+    let como = base.nombre_del_dato(mut t.c, n);
+    let xs = argumentos(ref t, n);
+    let en = enumeracion_en(mut t, de);
+    if en != 0 { return constructor(mut t, n, en, esp); }
+    if forma(ref t.c, de) == Forma.Variable and busca(ref t, nombre_de(mut t.c, de)) == 0 {
+        let suyo = nombre_de(mut t.c, de);
+        let b = base_de(mut t, esp);
+        if m == "fill" and suyo == t.c.t.s.array {
+            if not es(ref t, b, suyo) {
+                sin_tipo(mut t, f, "Array.fill necesita el tipo escrito: let a: Array[U64, 8] = Array.fill(0);");
+                return sin_saber(mut t, f);
+            }
+            let el = tipos.arg(ref t.c.t, b, 0);
+            let x = expresion(mut t, xs[0], el, true);
+            let donde = ficha(ref t.c, hijo(ref t.c, n, 1));
+            let x = lleva(mut t, x, el, donde);
+            return pon(mut t, Que.Rellena, b, f, 0, [x]);
+        }
+        if m == "nulo" and suyo == t.c.t.s.cptr {
+            let da = if es(ref t, b, suyo) { b } else { base.uno(mut t.c, suyo, 0) };
+            return pon(mut t, Que.Nulo, da, f, 0, []);
+        }
+        if suyo == t.c.t.s.texto and (m == "de_c" or m == "de_c_n") {
+            let mut todos = [expresion(mut t, xs[0], 0, false)];
+            if xs.len() > 1 {
+                let u64 = t.c.t.b.u64;
+                let x = expresion(mut t, xs[1], u64, false);
+                let donde = ficha(ref t.c, hijo(ref t.c, n, 2));
+                todos.push(lleva(mut t, x, u64, donde));
+            }
+            let opcion = t.c.t.s.opcion;
+            let texto = t.c.t.b.texto;
+            let da = base.uno(mut t.c, opcion, texto);
+            return pon(mut t, Que.Metodo, da, f, como, todos);
+        }
+    }
+    let r = expresion(mut t, de, 0, false);
+    let br = base_de(mut t, de_tipo(ref t, r));
+    if es(ref t, br, t.c.t.s.llave) { return de_llave(mut t, n, r, br, ref m, como); }
+    let b = t.c.t.b.copy();
+    if m == "to_text" { return pon(mut t, Que.EnTexto, b.texto, f, 0, [r]); }
+    if m == "copy" {
+        let suyo = de_tipo(ref t, r);
+        return pon(mut t, Que.Copia, suyo, f, 0, [r]);
+    }
+    let en_lista = es(ref t, br, t.c.t.s.lista);
+    let el = if en_lista or es(ref t, br, t.c.t.s.opcion) or es(ref t, br, t.c.t.s.resultado) {
+        tipos.arg(ref t.c.t, br, 0)
+    } else {
+        0
+    };
+    let de_texto = br == b.texto;
+    let recibe = match m {
+        "push" => el,
+        "unwrap_or" => el,
+        "contains" => if de_texto { b.texto } else { el },
+        "get" => b.u64,
+        "split" => b.texto,
+        "starts_with" => b.texto,
+        _ => 0,
+    };
+    let da = lo_que_da(mut t, ref m, br, el);
+    let mut todos = [r];
+    for k in 0..xs.len() {
+        let x = expresion(mut t, xs[k], recibe, m == "push" or m == "unwrap_or");
+        let donde = ficha(ref t.c, hijo(ref t.c, n, k + 1));
+        todos.push(if m == "get" { a_su_base(mut t, x, donde) } else { lleva(mut t, x, recibe, donde) });
+    }
+    pon(mut t, Que.Metodo, da, f, como, todos)
+}
+
+/// El tipo de lo que da un método de un valor de tipo `br`, que lleva dentro `el`.
+fn lo_que_da(t: mut Tipador, m: ref Text, br: U32, el: U32) -> U32 effects { alloc } {
+    let b = t.c.t.b.copy();
+    let opcion = t.c.t.s.opcion;
+    let lista = t.c.t.s.lista;
+    match m {
+        "len" => b.u64,
+        "byte_len" => b.u64,
+        "con_cero" => base.uno(mut t.c, opcion, b.texto),
+        "utf8" => base.uno(mut t.c, opcion, b.texto),
+        "bytes" => base.uno(mut t.c, lista, b.u8),
+        "push" => b.unidad,
+        "pop" => base.uno(mut t.c, opcion, el),
+        "get" => base.uno(mut t.c, opcion, el),
+        "take" => br,
+        "split" => base.uno(mut t.c, lista, b.texto),
+        "lines" => base.uno(mut t.c, lista, b.texto),
+        "trim" => b.texto,
+        "to_upper" => b.texto,
+        "parse_int" => base.uno(mut t.c, opcion, b.i64),
+        "to_f64" => b.f64,
+        "to_f32" => b.f32,
+        "to_i64" => b.i64,
+        "sqrt" => if es_decimal(ref t, br) { br } else { b.f64 },
+        "abs" => if es_decimal(ref t, br) { br } else { b.f64 },
+        "unwrap_or" => el,
+        _ => {
+            let preguntas = ["es_nulo", "is_empty", "is_some", "is_none", "is_ok", "is_err", "contains", "starts_with"];
+            if preguntas.contains(m) { b.logico } else { 0 }
+        },
+    }
+}
+
+/// Un método de una llave, que ya está mirada en `r`.
+fn de_llave(t: mut Tipador, n: U32, r: U32, br: U32, m: ref Text, como: U32) -> U32 effects { alloc } {
+    let f = ficha(ref t.c, n);
+    let clase = base.texto(ref t.c, tipos.nombre(ref t.c.t, tipos.arg(ref t.c.t, br, 0)));
+    let da = match expresiones.metodo_de_llave(mut t.c, ref clase, ref m) { Some(s) => s.da, None => 0 };
+    let texto = t.c.t.b.texto;
+    let mut todos = [r];
+    let xs = argumentos(ref t, n);
+    for k in 0..xs.len() {
+        if m == "write_bytes" and k == 1 {
+            // La memoria de la lista se escribe tal cual: sus elementos tienen que ser bytes.
+            let lista = t.c.t.s.lista;
+            let u8 = t.c.t.b.u8;
+            let bytes = base.uno(mut t.c, lista, u8);
+            let x = expresion(mut t, xs[k], bytes, false);
+            let el = dentro(ref t, base_de(mut t, de_tipo(ref t, x)), lista, 0);
+            let donde = ficha(ref t.c, hijo(ref t.c, n, k + 1));
+            todos.push(if base_de(mut t, el) == u8 { x } else { lleva(mut t, x, bytes, donde) });
+            continue;
+        }
+        let x = expresion(mut t, xs[k], 0, false);
+        let suya = t.nodos[x].ficha;
+        let tal_cual = m == "print" or base_de(mut t, de_tipo(ref t, x)) == texto;
+        todos.push(if tal_cual { x } else { pon(mut t, Que.EnTexto, texto, suya, 0, [x]) });
+    }
+    pon(mut t, Que.Llave, da, f, como, todos)
+}
+
+/// Cambia lo que vale un bloque, que es su último hijo.
+fn cambia_lo_que_vale(t: mut Tipador, bloque: U32, x: U32) {
+    let ultimo = t.nodos[bloque].primero + t.nodos[bloque].cuantos - 1;
+    t.hijos[ultimo] = x;
+}
+
+/// Lo que vale un bloque, o 0.
+fn vale(t: ref Tipador, bloque: U32) -> U32 {
+    if t.nodos[bloque].dato == 0 { 0 } else { suyo(ref t, bloque, t.nodos[bloque].cuantos - 1) }
+}
+
+fn si(t: mut Tipador, n: U32, esp: U32, consume: Bool) -> U32 effects { alloc } {
+    let f = ficha(ref t.c, n);
+    let cond = hijo(ref t.c, n, 0);
+    let una = hijo(ref t.c, n, 1);
+    let otra = hijo(ref t.c, n, 2);
+    let logico = t.c.t.b.logico;
+    let unidad = t.c.t.b.unidad;
+    let c = expresion(mut t, cond, logico, false);
+    if otra == 0 {
+        let a = bloque(mut t, una, esp, consume);
+        return pon(mut t, Que.Si, unidad, f, 0, [c, a, 0]);
+    }
+    let mut a: U32 = 0;
+    let mut b: U32 = 0;
+    if esp == 0 and callado.calla(ref t.c, una) > callado.calla(ref t.c, otra) {
+        // Los literales toman el tipo de la otra rama, también si van en la primera.
+        b = bloque(mut t, otra, 0, consume);
+        let suyo = junto_a_literal(mut t, de_tipo(ref t, b));
+        a = bloque(mut t, una, suyo, consume);
+    } else {
+        a = bloque(mut t, una, esp, consume);
+        let suyo = de_tipo(ref t, a);
+        b = bloque(mut t, otra, if esp != 0 { esp } else { suyo }, consume);
+    }
+    // Con dos enteros distintos manda el que cabe a los dos: `if c { un_u8 } else { -1 }` en un I32 es I32.
+    let ta = de_tipo(ref t, a);
+    let tb = de_tipo(ref t, b);
+    let mut suyo = if ta == t.nunca { tb } else { ta };
+    if es_entero(ref t, ta) and es_entero(ref t, tb) {
+        // Si no hay un tipo para los dos, el de la primera, comprobado.
+        let los_dos = comun(mut t, ta, tb);
+        if los_dos != t.i128 { suyo = los_dos; }
+    }
+    if vale(ref t, a) != 0 {
+        let x = lleva(mut t, vale(ref t, a), suyo, ficha(ref t.c, una));
+        cambia_lo_que_vale(mut t, a, x);
+        if de_tipo(ref t, x) != t.nunca { t.nodos[a].tipo = de_tipo(ref t, x); }
+    }
+    if vale(ref t, b) != 0 {
+        let x = lleva(mut t, vale(ref t, b), suyo, ficha(ref t.c, otra));
+        cambia_lo_que_vale(mut t, b, x);
+    }
+    pon(mut t, Que.Si, suyo, f, 0, [c, a, b])
+}
+
+fn para(t: mut Tipador, n: U32) -> U32 effects { alloc } {
+    let f = ficha(ref t.c, n);
+    let inicio = hijo(ref t.c, n, 0);
+    let fin = hijo(ref t.c, n, 1);
+    let dentro_de = hijo(ref t.c, n, 2);
+    let lista = hijo(ref t.c, n, 3);
+    let nombre = base.nombre_del_dato(mut t.c, n);
+    let unidad = t.c.t.b.unidad;
+    let antes = t.vivas.len();
+    if fin == 0 {
+        let l = expresion(mut t, inicio, 0, false);
+        let el = elemento(ref t, base_de(mut t, de_tipo(ref t, l)));
+        let r = propiedad.raiz(ref t.c, inicio);
+        let copia = r != 0 and callado.cambia(ref t.c, dentro_de, ref t.c.l.fichas[ficha(ref t.c, r)].texto);
+        let v = declara(mut t, nombre, el, false, if copia { Clase.Propia } else { Clase.Vista }, f);
+        let b = bloque(mut t, dentro_de, 0, true);
+        olvida(mut t, antes);
+        let da = pon(mut t, Que.ParaLista, unidad, f, v, [l, b]);
+        if copia { t.nodos[da].otro = 1; }
+        return da;
+    }
+    let mut con: List[U32] = [];
+    for k in 0..cuantos(ref t.c, lista) {
+        let x = hijo(ref t.c, lista, k);
+        let v = busca(ref t, nombre_de(mut t.c, x));
+        let donde = ficha(ref t.c, x);
+        if v != 0 { con.push(pon(mut t, Que.Con, 0, donde, v - 1, [])); }
+    }
+    let Lados { izq: a, der: b } = lados(mut t, inicio, fin, 0);
+    let suyo = base_de(mut t, de_tipo(ref t, a));
+    let a = lleva(mut t, a, suyo, ficha(ref t.c, inicio));
+    let b = lleva(mut t, b, suyo, ficha(ref t.c, fin));
+    let v = declara(mut t, nombre, suyo, false, Clase.Propia, f);
+    let mut todos = [a, b, bloque(mut t, dentro_de, 0, true)];
+    olvida(mut t, antes);
+    for x in con { todos.push(x); }
+    pon(mut t, if lista == 0 { Que.ParaRango } else { Que.ParRango }, unidad, f, v, todos)
+}
+
+fn segun(t: mut Tipador, n: U32, esp: U32, consume: Bool) -> U32 effects { alloc } {
+    let f = ficha(ref t.c, n);
+    let quien = hijo(ref t.c, n, 0);
+    let inseguro = forma(ref t.c, quien) == Forma.Inseguro;
+    let x = expresion(mut t, quien, 0, inseguro);
+    let hay = cuantos(ref t.c, n);
+    let r = propiedad.raiz(ref t.c, quien);
+    let mut copia = false;
+    let mut menos: U64 = 0;
+    for k in 1..hay {
+        let suyo = hijo(ref t.c, hijo(ref t.c, n, k), 1);
+        if r != 0 and callado.cambia(ref t.c, suyo, ref t.c.l.fichas[ficha(ref t.c, r)].texto) { copia = true; }
+        let calla = callado.calla(ref t.c, suyo);
+        if k == 1 or calla < menos { menos = calla; }
+    }
+    // Un temporal recién hecho: lo ligado se saca de él.
+    let que = t.nodos[x].que;
+    let saca = inseguro or que == Que.Llamada or que == Que.Metodo or que == Que.Llave or que == Que.Variante;
+    let mut suyo = esp;
+    // Como en un `if`: si el primero es un literal, antes van los que dicen el tipo.
+    let ultimos = esp == 0 and hay > 1 and callado.calla(ref t.c, hijo(ref t.c, hijo(ref t.c, n, 1), 1)) > menos;
+    let mut patrones: List[U32] = [];
+    let mut valores_de: List[U32] = [];
+    for _k in 0..hay {
+        patrones.push(0);
+        valores_de.push(0);
+    }
+    let mirado = de_tipo(ref t, x);
+    for vuelta in 0..(if ultimos { 3 } else { 1 }) {
+        for k in 1..hay {
+            let brazo = hijo(ref t.c, n, k);
+            let cuerpo = hijo(ref t.c, brazo, 1);
+            if ultimos {
+                let calla = callado.calla(ref t.c, cuerpo);
+                if calla != vuelta { continue; }
+                if calla > menos and suyo != 0 { suyo = junto_a_literal(mut t, suyo); }
+            }
+            let antes = t.vivas.len();
+            patrones[k] = patron(mut t, hijo(ref t.c, brazo, 0), mirado, copia or saca);
+            let y = expresion(mut t, cuerpo, suyo, consume);
+            olvida(mut t, antes);
+            if suyo == 0 and de_tipo(ref t, y) != t.nunca { suyo = de_tipo(ref t, y); }
+            valores_de[k] = y;
+        }
+    }
+    if suyo == 0 { suyo = t.nunca; }
+    let mut todos = [x];
+    for k in 1..hay {
+        let suya = t.nodos[valores_de[k]].ficha;
+        let y = lleva(mut t, valores_de[k], suyo, suya);
+        todos.push(pon(mut t, Que.Brazo, suyo, suya, 0, [patrones[k], y]));
+    }
+    let da = pon(mut t, Que.Segun, suyo, f, if copia { 1 } else { 0 }, todos);
+    if saca { t.nodos[da].otro = 1; }
+    da
+}
+
+fn patron(t: mut Tipador, n: U32, k: U32, copia: Bool) -> U32 effects { alloc } {
+    let f = ficha(ref t.c, n);
+    match forma(ref t.c, n) {
+        Forma.PatronNombre => {
+            let x = nombre_de(mut t.c, n);
+            let v = declara(mut t, x, k, false, if copia { Clase.Propia } else { Clase.Vista }, f);
+            pon(mut t, Que.PatronLiga, k, f, v, [])
+        },
+        Forma.PatronEntero => {
+            let negativo = t.c.l.arbol.nodos[n].dato == 1;
+            let suya = if negativo { f + 1 } else { f };
+            let como = analizador.en_decimal(ref t.c.l.fichas[suya].texto);
+            numero(mut t, Que.PatronEntero, k, f, if negativo { "-" + como } else { como })
+        },
+        Forma.PatronTexto => pon(mut t, Que.PatronTexto, k, f, f, []),
+        Forma.PatronLogico => {
+            let vale: U32 = if t.c.l.fichas[f].texto == "true" { 1 } else { 0 };
+            pon(mut t, Que.PatronLogico, k, f, vale, [])
+        },
+        Forma.PatronVariante => {
+            let nombres_suyos: U64 = t.c.l.arbol.nodos[n].dato;
+            let nombre = t.c.l.fichas[f + (nombres_suyos - 1) * 2].texto.copy();
+            let b = base_de(mut t, k);
+            let Suya { cual, tipos: lleva_dentro } = variante(mut t, b, ref nombre);
+            let mut subs: List[U32] = [];
+            for j in 0..cuantos(ref t.c, n) {
+                if j >= lleva_dentro.len() { break; }
+                subs.push(patron(mut t, hijo(ref t.c, n, j), lleva_dentro[j], copia));
+            }
+            pon(mut t, Que.PatronVariante, k, f, cual, subs)
+        },
+        _ => pon(mut t, Que.PatronComodin, k, f, 0, []),
+    }
+}
+
+// --- las sentencias ---
+
+fn bloque(t: mut Tipador, n: U32, esp: U32, consume: Bool) -> U32 effects { alloc } {
+    let f = ficha(ref t.c, n);
+    let antes = t.vivas.len();
+    let cola = genericos.vale(ref t.c, n);
+    let hay = cuantos(ref t.c, n) - (if cola == 0 { 0 } else { 1 });
+    let mut todos: List[U32] = [];
+    let mut suyo = t.c.t.b.unidad;
+    for k in 0..hay {
+        let s = sentencia(mut t, hijo(ref t.c, n, k));
+        let que = t.nodos[s].que;
+        let acaba = que == Que.Devuelve or que == Que.Sale or (que == Que.Suelta and de_tipo(ref t, s) == t.nunca);
+        suyo = if acaba { t.nunca } else { t.c.t.b.unidad };
+        todos.push(s);
+    }
+    if cola != 0 {
+        let x = expresion(mut t, cola, esp, consume);
+        suyo = de_tipo(ref t, x);
+        todos.push(x);
+    }
+    olvida(mut t, antes);
+    pon(mut t, Que.Bloque, suyo, f, if cola == 0 { 0 } else { 1 }, todos)
+}
+
+/// Si es una llamada a una función que devuelve una dirección.
+fn da_direccion(t: mut Tipador, x: U32) -> Bool effects { alloc } {
+    if t.nodos[x].que != Que.Llamada { return false; }
+    let fun = base.declarada(ref t.c, tipos.nombre(ref t.c.t, t.nodos[x].dato));
+    let presta = forma(ref t.c, hijo(ref t.c, fun, 3)) == Forma.Prestado;
+    presta and base_de(mut t, de_tipo(ref t, x)) != t.c.t.b.texto
+}
+
+fn sentencia(t: mut Tipador, n: U32) -> U32 effects { alloc } {
+    let f = ficha(ref t.c, n);
+    match forma(ref t.c, n) {
+        Forma.Let => {
+            let puesto = hijo(ref t.c, n, 1);
+            let valor = hijo(ref t.c, n, 2);
+            let anotado = if puesto == 0 { 0 } else { tipo_en(mut t, puesto) };
+            let mut x = expresion(mut t, valor, anotado, true);
+            if anotado != 0 { x = lleva(mut t, x, anotado, f); }
+            let suyo = if anotado == 0 { de_tipo(ref t, x) } else { anotado };
+            // Guardar un préstamo es guardar su dirección: el de otra variable, o el que devuelve una función con región.
+            let que = t.nodos[x].que;
+            let de_vista = que == Que.Local and t.nodos[x].otro == 2;
+            if de_vista { t.nodos[x].otro = 0; }
+            if de_vista or da_direccion(mut t, x) {
+                let suya = t.nodos[x].ficha;
+                let k = de_tipo(ref t, x);
+                x = pon(mut t, Que.Presta, k, suya, 0, [x]);
+            }
+            let clase = if t.nodos[x].que == Que.Presta { Clase.Vista } else { Clase.Propia };
+            let nombre = nombre_de(mut t.c, hijo(ref t.c, n, 0));
+            let cambia = t.c.l.arbol.nodos[n].dato == 1;
+            let v = declara(mut t, nombre, suyo, cambia, clase, f);
+            pon(mut t, Que.Let, suyo, f, v, [x])
+        },
+        Forma.Abre => abre(mut t, n),
+        Forma.Asigna => {
+            let destino = hijo(ref t.c, n, 0);
+            let valor = hijo(ref t.c, n, 1);
+            let d = expresion(mut t, destino, 0, false);
+            let suyo = de_tipo(ref t, d);
+            let x = expresion(mut t, valor, suyo, true);
+            let x = lleva(mut t, x, suyo, f);
+            pon(mut t, Que.Asigna, suyo, f, 0, [d, x])
+        },
+        Forma.Retorna => {
+            let valor = hijo(ref t.c, n, 0);
+            if valor == 0 { return pon(mut t, Que.Devuelve, 0, f, 0, [0]); }
+            let da = t.da;
+            let presta = t.presta;
+            let x = expresion(mut t, valor, da, not presta);
+            let suya = t.nodos[x].ficha;
+            let mut x = lleva(mut t, x, da, suya);
+            if presta { x = prestado(mut t, x); }
+            pon(mut t, Que.Devuelve, da, f, 0, [x])
+        },
+        Forma.Rompe => pon(mut t, Que.Sale, 0, f, 0, []),
+        Forma.Continua => pon(mut t, Que.Sale, 0, f, 1, []),
+        _ => {
+            let x = expresion(mut t, hijo(ref t.c, n, 0), 0, true);
+            let suyo = de_tipo(ref t, x);
+            pon(mut t, Que.Suelta, suyo, f, 0, [x])
+        },
+    }
+}
+
+/// `let Par { a, mut b, c: _ } = p;`.
+fn abre(t: mut Tipador, n: U32) -> U32 effects { alloc } {
+    let f = ficha(ref t.c, n);
+    let campos = hijo(ref t.c, n, 1);
+    let valor = hijo(ref t.c, n, 2);
+    let x = expresion(mut t, valor, 0, true);
+    let r = base_de(mut t, de_tipo(ref t, x));
+    if r == 0 or not base.es_forma(ref t.c, tipos.nombre(ref t.c.t, r), Forma.Registro) {
+        let como = base.texto(ref t.c, genericos.ruta(mut t.c, hijo(ref t.c, n, 0)));
+        sin_tipo(mut t, ficha(ref t.c, valor), f"no se puede saber qué {como} se abre aquí");
+        return pon(mut t, Que.Suelta, de_tipo(ref t, x), f, 0, [x]);
+    }
+    let mut todos = [x];
+    for k in 0..cuantos(ref t.c, campos) {
+        let abierto_en = hijo(ref t.c, campos, k);
+        let como = nombre_de(mut t.c, abierto_en);
+        let cual = campo(mut t, tipos.nombre(ref t.c.t, r), como);
+        if cual == 0 { continue; }
+        // `_` no se puede nombrar: su valor muere al acabar el bloque, como el de una variable sin usar.
+        let otro = hijo(ref t.c, abierto_en, 0);
+        let nombre = nombre_de(mut t.c, if otro == 0 { abierto_en } else { otro });
+        let suyo = tipo_del_campo(mut t, r, cual - 1);
+        let cambia = t.c.l.arbol.nodos[abierto_en].dato == 1;
+        let suya = ficha(ref t.c, abierto_en);
+        let v = declara(mut t, nombre, suyo, cambia, Clase.Propia, suya);
+        let toma = pon(mut t, Que.Toma, suyo, suya, cual - 1, []);
+        t.nodos[toma].otro = v;
+        todos.push(toma);
+    }
+    pon(mut t, Que.Abre, r, f, 0, todos)
+}
+
+/// Lo que devuelve una función con región. Un texto prestado es una vista, también por cada rama; lo demás, una dirección.
+fn prestado(t: mut Tipador, x: U32) -> U32 effects { alloc } {
+    let da = t.da;
+    let texto = base_de(mut t, da) == t.c.t.b.texto;
+    let que = t.nodos[x].que;
+    let suyo_tipo = de_tipo(ref t, x);
+    let suya = t.nodos[x].ficha;
+    if que == Que.Local { return pon(mut t, if texto { Que.Vista } else { Que.Presta }, suyo_tipo, suya, 0, [x]); }
+    if not texto { return x; }
+    match que {
+        Que.Presta => { t.nodos[x].que = Que.Vista; },
+        Que.Bloque => presta_lo_que_vale(mut t, x),
+        Que.Si => {
+            for k in 1..3 {
+                let rama = suyo(ref t, x, k);
+                if rama != 0 { presta_lo_que_vale(mut t, rama); }
+            }
+        },
+        Que.Segun => {
+            for k in 1..t.nodos[x].cuantos {
+                let brazo = suyo(ref t, x, k);
+                let y = prestado(mut t, suyo(ref t, brazo, 1));
+                let donde = t.nodos[brazo].primero + 1;
+                t.hijos[donde] = y;
+            }
+        },
+        _ => {},
+    }
+    x
+}
+
+fn presta_lo_que_vale(t: mut Tipador, bloque: U32) effects { alloc } {
+    if vale(ref t, bloque) == 0 { return; }
+    let x = prestado(mut t, vale(ref t, bloque));
+    cambia_lo_que_vale(mut t, bloque, x);
+}
+
+// --- las funciones ---
+
+fn contratos(t: mut Tipador, n: U32, cual: Forma) -> List[Contrato] effects { alloc } {
+    let suyos = hijo(ref t.c, n, 5);
+    let mut da: List[Contrato] = [];
+    for k in 0..cuantos(ref t.c, suyos) {
+        let x = hijo(ref t.c, suyos, k);
+        if forma(ref t.c, x) != cual { continue; }
+        let cond = hijo(ref t.c, x, 0);
+        let frase = hijo(ref t.c, x, 1);
+        let logico = t.c.t.b.logico;
+        let suya = expresion(mut t, cond, logico, false);
+        let mut texto = if frase == 0 { "" } else { t.c.l.fichas[ficha(ref t.c, frase)].texto.copy() };
+        if texto == "" { texto = escrito.expresion(ref t.c.l, cond, 0); }
+        da.push(Contrato { n: suya, texto: texto });
+    }
+    da
+}
+
+/// La función que se declara en `n`; `cual` dice qué copia es.
+fn funcion(t: mut Tipador, n: U32, cual: U32) effects { alloc } {
+    t.params = genericos.params_de_fn(mut t.c, n);
+    t.valen = base.valen(ref t.c, cual);
+    t.locales = [];
+    t.vivas = [];
+    t.viejos = [];
+    let f = ficha(ref t.c, n);
+    let escrito_da = base.devuelve(mut t.c, n);
+    t.da = tipos.sustituye(mut t.c.t, escrito_da, ref t.params, ref t.valen);
+    t.presta = false;
+    let recibe = hijo(ref t.c, n, 2);
+    for k in 0..cuantos(ref t.c, recibe) {
+        let p = hijo(ref t.c, recibe, k);
+        let suyo = tipo_en(mut t, hijo(ref t.c, p, 1));
+        let modo = t.c.l.arbol.nodos[p].dato;
+        let es_mut = modo == analizador.modo_mut();
+        let clase = if es_mut { Clase.Mut } else if modo == analizador.modo_ref() { Clase.Ref } else { Clase.Propia };
+        let nombre = nombre_de(mut t.c, p);
+        let _v = declara(mut t, nombre, suyo, es_mut, clase, ficha(ref t.c, p));
+    }
+    let requiere = contratos(mut t, n, Forma.Requiere);
+    let mut resultado: U32 = 0;
+    let mut asegura: List[Contrato] = [];
+    let suyos = hijo(ref t.c, n, 5);
+    let mut hay = false;
+    for k in 0..cuantos(ref t.c, suyos) { if forma(ref t.c, hijo(ref t.c, suyos, k)) == Forma.Asegura { hay = true; } }
+    if hay {
+        let antes = t.vivas.len();
+        let da = t.da;
+        let nombre = nombres.numero(mut t.c.t.nombres, ref "result");
+        resultado = declara(mut t, nombre, da, false, Clase.Vista, f) + 1;
+        asegura = contratos(mut t, n, Forma.Asegura);
+        olvida(mut t, antes);
+    }
+    let dentro_de = hijo(ref t.c, n, 6);
+    let cola = genericos.vale(ref t.c, dentro_de);
+    let en = if cola == 0 { f } else { ficha(ref t.c, cola) };
+    t.presta = forma(ref t.c, hijo(ref t.c, n, 3)) == Forma.Prestado;
+    let da = t.da;
+    let presta = t.presta;
+    let cuerpo = bloque(mut t, dentro_de, da, not presta);
+    if cola != 0 {
+        let x = lleva(mut t, vale(ref t, cuerpo), da, en);
+        cambia_lo_que_vale(mut t, cuerpo, x);
+        if presta { presta_lo_que_vale(mut t, cuerpo); }
+    }
+    t.funciones.push(Funcion {
+        cual: cual,
+        nodo: n,
+        da: da,
+        presta: presta,
+        ficha: en,
+        locales: t.locales.copy(),
+        requiere: requiere,
+        asegura: asegura,
+        viejos: t.viejos.copy(),
+        resultado: resultado,
+        cuerpo: cuerpo,
+    });
+}
+
+/// Apunta en `faltan` los registros y las enumeraciones que son copias y salen en un tipo, si no se habían visto.
+fn anota(t: ref Tipador, k: U32, vistos: mut List[Bool], faltan: mut List[U32]) effects { alloc } {
+    if k == 0 { return; }
+    while vistos.len() <= k { vistos.push(false); }
+    if vistos[k] { return; }
+    vistos[k] = true;
+    let hay = tipos.cuantos(ref t.c.t, k);
+    for j in 0..hay { anota(ref t, tipos.arg(ref t.c.t, k, j), mut vistos, mut faltan); }
+    let n = tipos.nombre(ref t.c.t, k);
+    let suyo = base.es_forma(ref t.c, n, Forma.Registro) or base.es_forma(ref t.c, n, Forma.Enumeracion);
+    if hay > 0 and suyo { faltan.push(k); }
+}
+
+/// Los tipos de lo que lleva un registro o una enumeración.
+fn lo_que_lleva(t: mut Tipador, k: U32) -> List[U32] effects { alloc } {
+    let n = tipos.nombre(ref t.c.t, k);
+    let mut da: List[U32] = [];
+    if base.es_forma(ref t.c, n, Forma.Registro) {
+        let hay = base.campos_de(ref t.c, base.declarada(ref t.c, n)).len();
+        for c in 0..hay { da.push(tipo_del_campo(mut t, k, c)); }
+        return da;
+    }
+    let hay = variantes(ref t, k).len();
+    for v in 0..hay { for x in de_la_variante(mut t, k, v) { da.push(x); } }
+    da
+}
+
+/// Los registros y las enumeraciones del programa, y las copias que se usan de los genéricos. Mirar lo que lleva una copia
+/// puede traer otras.
+fn copias(t: mut Tipador) effects { alloc } {
+    let mut vistos: List[Bool] = [];
+    let mut faltan: List[U32] = [];
+    let ioerror = t.c.t.s.ioerror;
+    let suyo = tipos.solo(mut t.c.t, ioerror);
+    t.enums.push(suyo);
+    for n in t.c.cosas.copy() {
+        let que = forma(ref t.c, n);
+        if que != Forma.Registro and que != Forma.Enumeracion or not base.params_de(ref t.c, n).is_empty() { continue; }
+        let nombre = base.nombre(mut t.c, n);
+        let k = tipos.solo(mut t.c.t, nombre);
+        if que == Forma.Registro { t.registros.push(k); } else { t.enums.push(k); }
+        for x in lo_que_lleva(mut t, k) { anota(ref t, x, mut vistos, mut faltan); }
+    }
+    for x in t.nodos { anota(ref t, x.tipo, mut vistos, mut faltan); }
+    for r in t.refinados { anota(ref t, r.base, mut vistos, mut faltan); }
+    for f in t.funciones {
+        anota(ref t, f.da, mut vistos, mut faltan);
+        for v in f.locales { anota(ref t, v.tipo, mut vistos, mut faltan); }
+    }
+    let mut hechas: U64 = 0;
+    while not faltan.is_empty() {
+        let esta = faltan;
+        faltan = [];
+        for k in esta {
+            let n = tipos.nombre(ref t.c.t, k);
+            let suya = ficha(ref t.c, base.declarada(ref t.c, n));
+            if sin_fin(mut t, k, hechas, suya) { return; }
+            hechas += 1;
+            if base.es_forma(ref t.c, n, Forma.Registro) { t.registros.push(k); } else { t.enums.push(k); }
+            for x in lo_que_lleva(mut t, k) { anota(ref t, x, mut vistos, mut faltan); }
+        }
+    }
+}
+
+/// Los tipos de un programa que el comprobador ha dado por bueno. Si no se pueden saber, `c.errores` lo dice.
+pub fn tipa(c: Comprobador) -> Tipador effects { alloc } {
+    let nada = Nodo { que: Que.Nada, tipo: 0, ficha: 0, dato: 0, otro: 0, primero: 0, cuantos: 0 };
+    let mut t = Tipador {
+        c: c,
+        nodos: [nada],
+        hijos: [],
+        textos: [],
+        nunca: 0,
+        i128: 0,
+        params: [],
+        valen: [],
+        pedidas: [],
+        locales: [],
+        vivas: [],
+        da: 0,
+        presta: false,
+        viejos: [],
+        funciones: [],
+        refinados: [],
+        registros: [],
+        enums: [],
+    };
+    let nunca = nombres.numero(mut t.c.t.nombres, ref "!");
+    t.nunca = tipos.solo(mut t.c.t, nunca);
+    let i128 = nombres.numero(mut t.c.t.nombres, ref "I128");
+    t.i128 = tipos.solo(mut t.c.t, i128);
+    let cosas = t.c.cosas.copy();
+    for n in cosas {
+        if forma(ref t.c, n) != Forma.Refinado { continue; }
+        t.locales = [];
+        t.vivas = [];
+        let debajo = tipo_en(mut t, hijo(ref t.c, n, 1));
+        let suyo_es = nombres.numero(mut t.c.t.nombres, ref "value");
+        let _v = declara(mut t, suyo_es, debajo, false, Clase.Vista, ficha(ref t.c, n));
+        let logico = t.c.t.b.logico;
+        let pred = expresion(mut t, hijo(ref t.c, n, 2), logico, false);
+        let nombre = base.nombre(mut t.c, n);
+        t.refinados.push(Refinado { nombre: nombre, base: debajo, pred: pred, locales: t.locales.copy() });
+    }
+    for n in cosas {
+        if forma(ref t.c, n) != Forma.Funcion or hijo(ref t.c, n, 6) == 0 or not base.params_de(ref t.c, n).is_empty() {
+            continue;
+        }
+        let nombre = base.nombre(mut t.c, n);
+        let cual = tipos.solo(mut t.c.t, nombre);
+        funcion(mut t, n, cual);
+    }
+    // Las copias de las genéricas, que al mirarlas pueden pedir otras.
+    let mut hechas: U64 = 0;
+    while hechas < t.pedidas.len() {
+        let cual = t.pedidas[hechas];
+        hechas += 1;
+        funcion(mut t, base.declarada(ref t.c, tipos.nombre(ref t.c.t, cual)), cual);
+    }
+    t.params = [];
+    t.valen = [];
+    if t.c.errores.is_empty() { copias(mut t); }
+    t
+}

@@ -1,0 +1,207 @@
+module propio.tipado level 1
+
+// Escribe el árbol con tipos de cada programa que se le diga, un nodo por línea, o lo que está mal: es lo que lee la prueba
+// que compara este tipado con el de Rust. De un programa que el comprobador no da por bueno no dice nada.
+
+use propio.base
+use propio.comprobador
+use propio.con_tipos
+use propio.con_tipos.{Clase, Contrato, Local, Que}
+use propio.modulos
+use propio.nombres
+use propio.tipador
+use propio.tipador.{Tipador, escribe, suyo}
+use propio.tipos
+
+/// El sitio de una ficha: el fichero, la línea y la columna.
+fn sitio(t: ref Tipador, f: U32) -> Text effects { alloc } {
+    f"{base.fichero(ref t.c, f)}:{t.c.l.fichas[f].linea}:{t.c.l.fichas[f].columna}"
+}
+
+fn modo(m: U32) -> Text { if m == 1 { "ref" } else if m == 2 { "mut" } else { "own" } }
+
+/// Lo que dice un nodo además de su tipo.
+fn dice(t: ref Tipador, n: U32) -> Text effects { alloc } {
+    let d = t.nodos[n].dato;
+    let otro = t.nodos[n].otro;
+    match t.nodos[n].que {
+        Que.Nada => "nada",
+        Que.Entero => f"entero {t.textos[d]}",
+        Que.Decimal => f"decimal #{t.textos[d]}#",
+        Que.Texto => f"texto {t.c.l.fichas[d].texto.bytes()}",
+        Que.Logico => f"logico {d}",
+        Que.Unidad => "unidad",
+        Que.Local => f"local {d} {otro}",
+        Que.Viejo => f"viejo {d}",
+        Que.Lista => "lista",
+        Que.Bloque => "bloque",
+        Que.No => "no",
+        Que.Neg => "neg",
+        Que.Cuenta => f"cuenta {con_tipos.cuentas()[d]}",
+        Que.Compara => f"compara {con_tipos.comparaciones()[d]}",
+        Que.Y => "y",
+        Que.O => "o",
+        Que.Junta => "junta",
+        Que.Campo => f"campo {d}",
+        Que.Indice => "indice",
+        Que.Copia => "copia",
+        Que.Mueve => "mueve",
+        Que.Presta => "presta",
+        Que.Vista => "vista",
+        Que.Convierte => "convierte",
+        Que.Intenta => "intenta",
+        Que.Registro => "registro",
+        Que.Parte => f"parte {d}",
+        Que.Variante => f"variante {d}",
+        Que.Llamada => f"llamada {escribe(ref t, d)}",
+        Que.Argumento => f"argumento {modo(d)}",
+        Que.Llave => f"llave {base.texto(ref t.c, d)}",
+        Que.Metodo => f"metodo {base.texto(ref t.c, d)}",
+        Que.Si => "si",
+        Que.Segun => f"segun {d} {otro}",
+        Que.Brazo => "brazo",
+        Que.Mientras => "mientras",
+        Que.ParaRango => f"para_rango {d}",
+        Que.ParRango => f"par_rango {d}",
+        Que.Con => f"con {d}",
+        Que.ParaLista => f"para_lista {d} {otro}",
+        Que.EnTexto => "en_texto",
+        Que.Rellena => "rellena",
+        Que.Nulo => "nulo",
+        Que.Abre => "abre",
+        Que.Toma => f"toma {d} {otro}",
+        Que.Let => f"let {d}",
+        Que.Asigna => "asigna",
+        Que.Devuelve => "devuelve",
+        Que.Sale => if d == 1 { "continue" } else { "break" },
+        Que.Suelta => "suelta",
+        Que.PatronComodin => "comodin",
+        Que.PatronLiga => f"liga {d}",
+        Que.PatronEntero => f"es entero {t.textos[d]}",
+        Que.PatronTexto => f"es texto {t.c.l.fichas[d].texto.bytes()}",
+        Que.PatronLogico => f"es logico {d}",
+        Que.PatronVariante => f"es variante {d}",
+    }
+}
+
+/// Un nodo y, debajo, sus hijos. De lo que no es una expresión no se dice el tipo, y su sitio, solo si se usa.
+fn nodo(s: mut List[Text], t: ref Tipador, prof: U64, n: U32, es_bloque: Bool) effects { alloc } {
+    if n == 0 { return; }
+    let que = t.nodos[n].que;
+    let su_sitio = sitio(ref t, t.nodos[n].ficha);
+    let su_tipo = escribe(ref t, t.nodos[n].tipo);
+    s.push(match que {
+        Que.Parte => f"{prof} {dice(ref t, n)}",
+        Que.Argumento => f"{prof} {dice(ref t, n)}",
+        Que.Brazo => f"{prof} {dice(ref t, n)}",
+        Que.Con => f"{prof} {dice(ref t, n)}",
+        Que.Abre => f"{prof} {dice(ref t, n)}",
+        Que.Toma => f"{prof} {dice(ref t, n)}",
+        Que.Let => f"{prof} {dice(ref t, n)}",
+        Que.Sale => f"{prof} {dice(ref t, n)}",
+        Que.Suelta => f"{prof} {dice(ref t, n)}",
+        Que.PatronComodin => f"{prof} {dice(ref t, n)}",
+        Que.PatronLiga => f"{prof} {dice(ref t, n)}",
+        Que.PatronEntero => f"{prof} {dice(ref t, n)}",
+        Que.PatronTexto => f"{prof} {dice(ref t, n)}",
+        Que.PatronLogico => f"{prof} {dice(ref t, n)}",
+        Que.PatronVariante => f"{prof} {dice(ref t, n)}",
+        Que.Asigna => f"{prof} {su_sitio} {dice(ref t, n)}",
+        Que.Devuelve => f"{prof} {su_sitio} {dice(ref t, n)}",
+        _ => if es_bloque { f"{prof} bloque {su_tipo}" } else { f"{prof} {su_sitio} {su_tipo} {dice(ref t, n)}" },
+    });
+    for k in 0..t.nodos[n].cuantos {
+        let en_bloque = match que {
+            Que.Si => k > 0,
+            Que.Mientras => k == 1,
+            Que.ParaRango => k == 2,
+            Que.ParRango => k == 2,
+            Que.ParaLista => k == 1,
+            _ => false,
+        };
+        // Lo que vale un bloque se distingue de una sentencia suelta en que no la lleva.
+        nodo(mut s, ref t, prof + 1, suyo(ref t, n, k), en_bloque);
+    }
+}
+
+fn variables(s: mut List[Text], t: ref Tipador, locales: ref List[Local]) effects { alloc } {
+    for v in locales {
+        let clase = match v.clase {
+            Clase.Propia => "propia",
+            Clase.Ref => "ref",
+            Clase.Mut => "mut",
+            Clase.Vista => "vista",
+        };
+        let como = nombres.texto(ref t.c.t.nombres, v.nombre);
+        s.push(f"1 {sitio(ref t, v.ficha)} variable {como}: {escribe(ref t, v.tipo)} {v.cambia} {clase}");
+    }
+}
+
+fn contratos(s: mut List[Text], t: ref Tipador, que: Text, suyos: ref List[Contrato]) effects { alloc } {
+    for x in suyos {
+        s.push(f"1 {que} {x.texto.bytes()}");
+        nodo(mut s, ref t, 2, x.n, false);
+    }
+}
+
+/// Todo lo que se sabe de un programa.
+fn programa(t: mut Tipador) -> List[Text] effects { alloc } {
+    let mut s: List[Text] = [];
+    for k in t.registros.copy() {
+        let mut da = f"0 registro {escribe(ref t, k)}";
+        let campos = base.campos_de(ref t.c, base.declarada(ref t.c, tipos.nombre(ref t.c.t, k)));
+        for c in 0..campos.len() {
+            let suyo_es = tipador.tipo_del_campo(mut t, k, c);
+            da = f"{da} {base.texto(ref t.c, base.nombre_de(mut t.c, campos[c]))}: {escribe(ref t, suyo_es)}";
+        }
+        s.push(da);
+    }
+    for k in t.enums.copy() {
+        let mut da = f"0 enum {escribe(ref t, k)}";
+        let suyas = tipador.variantes(ref t, k);
+        for v in 0..suyas.len() {
+            da = f"{da} {base.texto(ref t.c, suyas[v])}";
+            for x in tipador.de_la_variante(mut t, k, v) { da = f"{da} ({escribe(ref t, x)})"; }
+        }
+        s.push(da);
+    }
+    for r in t.refinados {
+        s.push(f"0 refinado {base.texto(ref t.c, r.nombre)} {escribe(ref t, r.base)}");
+        variables(mut s, ref t, ref r.locales);
+        nodo(mut s, ref t, 1, r.pred, false);
+    }
+    for f in t.funciones {
+        let presta = if f.presta { " presta" } else { "" };
+        let en = f"{sitio(ref t, t.c.l.arbol.nodos[f.nodo].ficha)} {sitio(ref t, f.ficha)}";
+        s.push(f"0 {en} fn {escribe(ref t, f.cual)} -> {escribe(ref t, f.da)}{presta} {f.resultado}");
+        variables(mut s, ref t, ref f.locales);
+        contratos(mut s, ref t, "requiere", ref f.requiere);
+        contratos(mut s, ref t, "asegura", ref f.asegura);
+        for v in f.viejos {
+            s.push("1 viejo");
+            nodo(mut s, ref t, 2, v, false);
+        }
+        nodo(mut s, ref t, 1, f.cuerpo, true);
+    }
+    s
+}
+
+fn main(
+    args: List[Text],
+    out: Key[Console],
+    disco: Key[FsRead],
+) -> Result[(), IoError] effects { alloc, console.print, fs.read } {
+    for ruta in args {
+        out.print(f"= {ruta}");
+        let fuente = disco.read_text(ruta)?;
+        let p = modulos.carga(ref ruta, ref fuente, ref disco);
+        if not p.errores.is_empty() { continue; }
+        let c = comprobador.comprueba(p);
+        if not c.errores.is_empty() { continue; }
+        let mut t = tipador.tipa(c);
+        for e in t.c.errores { out.print(f"{sitio(ref t, e.ficha)} {e.codigo} {e.mensaje} | {e.arreglo}"); }
+        if not t.c.errores.is_empty() { continue; }
+        for l in programa(mut t) { out.print(l); }
+    }
+    Ok(())
+}

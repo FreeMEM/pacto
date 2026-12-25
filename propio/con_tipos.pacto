@@ -1,0 +1,184 @@
+module propio.con_tipos level 1
+
+// El árbol de un programa con el tipo de cada expresión, cada nombre con su variable y cada llamada con su función: lo que
+// recibe quien lo compila. Es lo que hay al principio de compilador/comprobar/src/tipado.rs.
+//
+// Los nodos van seguidos en una lista, como en `propio.analizador`. Los tipos son los números de `propio.tipos`; una copia
+// de un genérico es un tipo con sus argumentos (`Par[U64, Text]`), y la de una función, también (`junta[U64, Text]`).
+
+/// Qué es un nodo, y sus hijos en orden. `dato` y `otro` se explican donde se usan.
+pub enum Que {
+    Nada,
+
+    /// `dato`: su número en decimal, un sitio de `textos`.
+    Entero,
+    /// Lo mismo, como está escrito.
+    Decimal,
+    /// `dato`: la ficha que lleva el texto.
+    Texto,
+    /// `dato`: 1 si es verdad.
+    Logico,
+    Unidad,
+    /// `dato`: la variable. `otro`: 0 si solo se mira, 1 si se entrega (y deja de valer) y 2 si se copia a fondo.
+    Local,
+    /// Lo que valía al entrar. `dato`: cuál de `viejos`.
+    Viejo,
+    Lista,
+    /// `dato`: 1 si el último hijo es lo que vale. Los demás son sentencias.
+    Bloque,
+    No,
+    Neg,
+    /// `dato`: cuál de `cuentas()`.
+    Cuenta,
+    /// `dato`: cuál de `comparaciones()`. Los dos lados son del mismo tipo.
+    Compara,
+    Y,
+    O,
+    Junta,
+    /// `dato`: qué campo.
+    Campo,
+    Indice,
+    /// Copia a fondo una parte de algo, para entregarla.
+    Copia,
+    /// Saca un campo de un registro propio: el registro queda deshecho.
+    Mueve,
+    /// La dirección de un lugar.
+    Presta,
+    /// Un texto prestado que se devuelve: una vista.
+    Vista,
+    /// Al tipo del nodo, comprobándolo.
+    Convierte,
+    /// `x?`.
+    Intenta,
+    /// Una Parte por campo, en el orden en que están escritos.
+    Registro,
+    /// `dato`: qué campo. Su valor.
+    Parte,
+    /// `dato`: qué variante; de `Option`, 0 es `None`, y de `Result`, 0 es `Ok`.
+    Variante,
+    /// `dato`: el tipo que dice qué función es. Un Argumento por parámetro.
+    Llamada,
+    /// `dato`: el modo.
+    Argumento,
+    /// `dato`: el nombre del método. La llave y lo que recibe.
+    Llave,
+    /// `dato`: su nombre. De quién es y lo que recibe.
+    Metodo,
+    /// Condición, Bloque, Bloque?.
+    Si,
+    /// Lo que se mira y un Brazo por caso. `dato`: 1 si lo que se liga es una copia. `otro`: 1 si se saca de lo que se mira.
+    Segun,
+    /// Patrón, expresión.
+    Brazo,
+    Mientras,
+    /// `dato`: la variable. Desde, hasta, Bloque.
+    ParaRango,
+    /// Lo mismo, y un Con por lista de `with mut`.
+    ParRango,
+    /// `dato`: la variable.
+    Con,
+    /// `dato`: la variable. `otro`: 1 si cada elemento se copia. Lista, Bloque.
+    ParaLista,
+    /// El texto de un valor.
+    EnTexto,
+    /// `Array.fill(v)`.
+    Rellena,
+    /// `CPtr.nulo()`.
+    Nulo,
+
+    /// Lo que se abre y un Toma por campo.
+    Abre,
+    /// `dato`: el campo. `otro`: la variable que se lo queda.
+    Toma,
+    /// `dato`: la variable.
+    Let,
+    Asigna,
+    /// El valor?.
+    Devuelve,
+    /// `dato`: 1 si es `continue`.
+    Sale,
+    /// Una expresión como sentencia.
+    Suelta,
+
+    PatronComodin,
+    /// `dato`: la variable.
+    PatronLiga,
+    /// `dato`: como en Entero, Texto y Logico.
+    PatronEntero,
+    PatronTexto,
+    PatronLogico,
+    /// `dato`: qué variante. Un patrón por cada cosa que lleva.
+    PatronVariante,
+}
+
+/// Un nodo. Sus hijos son `hijos[primero..primero + cuantos]`; uno que falta es el 0.
+pub type Nodo {
+    que: Que,
+    tipo: U32,
+    ficha: U32,
+    dato: U32,
+    otro: U32,
+    primero: U32,
+    cuantos: U32,
+}
+
+/// De quién es lo que hay en una variable.
+pub enum Clase {
+    /// Suyo: se libera al acabar su bloque.
+    Propia,
+    /// Un parámetro `ref` y uno `mut`.
+    Ref,
+    Mut,
+    /// De otra: no se libera.
+    Vista,
+}
+
+pub type Local {
+    nombre: U32,
+    tipo: U32,
+    cambia: Bool,
+    clase: Clase,
+    ficha: U32,
+}
+
+/// Una condición de `requires` o de `ensures`, y lo que dice al fallar.
+pub type Contrato {
+    n: U32,
+    texto: Text,
+}
+
+pub type Funcion {
+    /// El tipo que dice cuál es, y su declaración.
+    cual: U32,
+    nodo: U32,
+    da: U32,
+    /// Si devuelve algo prestado: un texto, como vista; lo demás, su dirección.
+    presta: Bool,
+    /// Dónde se comprueba lo que devuelve.
+    ficha: U32,
+    /// Los parámetros van primero.
+    locales: List[Local],
+    requiere: List[Contrato],
+    asegura: List[Contrato],
+    /// Los `old(…)`, en orden.
+    viejos: List[U32],
+    /// La variable `result` de los `ensures`, más 1. 0 si no hay.
+    resultado: U32,
+    cuerpo: U32,
+}
+
+/// Un tipo con condición.
+pub type Refinado {
+    nombre: U32,
+    base: U32,
+    pred: U32,
+    locales: List[Local],
+}
+
+/// Las operaciones entre enteros. `+%`, `-%` y `*%` dan la vuelta al pasarse; las de bits no se pasan nunca.
+pub fn cuentas() -> List[Text] effects { alloc } {
+    ["+", "-", "*", "/", "%", "+%", "-%", "*%", "&", "|", "^", "<<", ">>"]
+}
+
+/// Las comparaciones.
+pub fn comparaciones() -> List[Text] effects { alloc } { ["==", "!=", "<", "<=", ">", ">="] }
