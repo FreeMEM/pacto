@@ -441,7 +441,9 @@ fn segun_forma(t: mut Tipador, n: U32, esp: U32, consume: Bool) -> U32 effects {
             if es_decimal(ref t, b) {
                 return numero(mut t, Que.Decimal, b, f, analizador.en_decimal(ref t.c.l.fichas[f].texto));
             }
-            let suyo = if es_entero(ref t, b) { b } else { t.c.t.b.i64 };
+            let suyo = if es_entero(ref t, b) { b }
+                else if analizador.es_grande(ref t.c.l.fichas[f].texto) { t.c.t.b.u64 }
+                else { t.c.t.b.i64 };
             numero(mut t, Que.Entero, suyo, f, analizador.en_decimal(ref t.c.l.fichas[f].texto))
         },
         Forma.Decimal => {
@@ -615,7 +617,8 @@ fn unario(t: mut Tipador, n: U32, esp: U32) -> U32 effects { alloc } {
         let x = expresion(mut t, de, logico, false);
         return pon(mut t, Que.No, logico, f, 0, [x]);
     }
-    let b = base_de(mut t, esp);
+    let mut b = base_de(mut t, esp);
+    if b == 0 and op == "-" and callado.es_el_menor(ref t.c, de) { b = t.c.t.b.i64; }
     let x = expresion(mut t, de, b, false);
     let x = a_su_base(mut t, x, f);
     let suyo = base_de(mut t, de_tipo(ref t, x));
@@ -628,6 +631,31 @@ fn unario(t: mut Tipador, n: U32, esp: U32) -> U32 effects { alloc } {
     }
     let u = numero(mut t, Que.Entero, suyo, f, unos);
     pon(mut t, Que.Cuenta, suyo, f, 10, [x, u])
+}
+
+/// Si un número escrito no pasa de otro del mismo signo.
+fn no_pasa(a: ref Text, tope: ref Text) -> Bool { a.len() < tope.len() or (a.len() == tope.len() and a <= tope) }
+
+/// Si un número escrito cabe en un tipo entero.
+pub fn cabe(t: ref Tipador, como: ref Text, k: U32) -> Bool effects { alloc } {
+    if k == t.i128 { return true; }
+    let mayores = [
+        "255", "65535", "4294967295", "18446744073709551615", "127", "32767", "2147483647", "9223372036854775807",
+    ];
+    let menores = ["-", "-", "-", "-", "-128", "-32768", "-2147483648", "-9223372036854775808"];
+    let cual = sitio(ref t, k);
+    if como.starts_with("-") { no_pasa(ref como, ref menores[cual]) } else { no_pasa(ref como, ref mayores[cual]) }
+}
+
+/// Si es un número escrito, con su menos o sin él, que se sale de un tipo entero.
+fn no_cabe(t: ref Tipador, n: U32, k: U32) -> Bool effects { alloc } {
+    if not es_entero(ref t, k) { return false; }
+    let menos = forma(ref t.c, n) == Forma.Unario and t.c.l.fichas[ficha(ref t.c, n)].texto == "-";
+    let suyo = if menos { hijo(ref t.c, n, 0) } else { n };
+    if forma(ref t.c, suyo) != Forma.Entero { return false; }
+    let como = analizador.en_decimal(ref t.c.l.fichas[ficha(ref t.c, suyo)].texto);
+    let entero = if menos and como != "0" { "-" + como } else { como };
+    not cabe(ref t, ref entero, k)
 }
 
 /// Los dos lados de una cuenta, con los literales tomando el tipo del otro.
@@ -666,9 +694,17 @@ fn binario(t: mut Tipador, n: U32, esp: U32) -> U32 effects { alloc } {
     }
     let compara = sitio_del_signo(con_tipos.comparaciones(), ref op);
     if compara > 0 {
-        let Lados { izq: a, der: b } = lados(mut t, izq, der, 0);
-        let ba = base_de(mut t, de_tipo(ref t, a));
-        let bb = base_de(mut t, de_tipo(ref t, b));
+        let Lados { izq: mut a, der: mut b } = lados(mut t, izq, der, 0);
+        let mut ba = base_de(mut t, de_tipo(ref t, a));
+        let mut bb = base_de(mut t, de_tipo(ref t, b));
+        // Un número escrito que no cabe en el tipo del otro lado conserva el suyo: `x < 300` con `x: U8`.
+        if no_cabe(ref t, der, ba) {
+            b = expresion(mut t, der, 0, false);
+            bb = base_de(mut t, de_tipo(ref t, b));
+        } else if no_cabe(ref t, izq, bb) {
+            a = expresion(mut t, izq, 0, false);
+            ba = base_de(mut t, de_tipo(ref t, a));
+        }
         let los_dos = if es_entero(ref t, ba) and es_entero(ref t, bb) { comun(mut t, ba, bb) } else { ba };
         let a = lleva(mut t, a, los_dos, en_izq);
         let b = lleva(mut t, b, los_dos, en_der);

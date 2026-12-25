@@ -5,6 +5,7 @@
 //! (que toma el del contexto), las conversiones entre anchuras de enteros y hacia los refinados (que el código
 //! compilado comprueba), y qué lecturas mueven, copian o solo miran. Lo que no se puede deducir es E0901.
 
+use crate::expr::es_el_menor;
 use crate::tipos::{metodo_llave, preludio, Ty, T};
 use pacto_sintaxis::ast::*;
 use pacto_sintaxis::{fmt_expr, Arreglo, Diag, Pos};
@@ -685,10 +686,28 @@ fn nombre_copia(base: &str, args: &[TN]) -> String {
     format!("{base}[{}]", a.join(", "))
 }
 
+/// ¿Es un número escrito, con su menos o sin él, que se sale de un tipo entero?
+fn no_cabe(e: &Expr, t: &TN) -> bool {
+    let TN::Int(t) = t else { return false };
+    let n = match &e.k {
+        ExprK::Int(n) => *n,
+        ExprK::Unary { op: "-", expr } => match &expr.k {
+            ExprK::Int(n) => -*n,
+            _ => return false,
+        },
+        _ => return false,
+    };
+    let (menor, mayor) = t.rango();
+    n < menor || n > mayor
+}
+
 /// ¿Es un literal entero (o una cuenta solo de literales)? Toma su tipo del otro lado o del contexto.
 fn es_literal(e: &Expr) -> bool {
     match &e.k {
-        ExprK::Int(_) | ExprK::Float(_) => true,
+        // El que no cabe en I64 es U64.
+        ExprK::Int(n) => *n <= i64::MAX as i128,
+        ExprK::Float(_) => true,
+        ExprK::Unary { op: "-", expr } if es_el_menor(expr) => true,
         ExprK::Unary { op: "-" | "~", expr } => es_literal(expr),
         ExprK::Bin { op, izq, der } => ARIT.contains(&op.as_str()) && es_literal(izq) && es_literal(der),
         ExprK::Block(b) => bloque_literal(b),
@@ -1154,6 +1173,7 @@ impl<'p> Tipador<'p> {
                     Some(TN::Int(i)) => TN::Int(i),
                     // Un literal en una genérica con `T: Num`, en su copia para decimales.
                     Some(TN::Float(b)) => return self.mk(TK::Float(*v as f64), TN::Float(b), pos),
+                    _ if *v > i64::MAX as i128 => TN::Int(IntT { bits: 64, con_signo: false }),
                     _ => TN::Int(I64),
                 };
                 self.mk(TK::Int(*v), ty, pos)
@@ -1250,7 +1270,7 @@ impl<'p> Tipador<'p> {
                     let x = self.expr(expr, Some(&TN::Bool), false, false);
                     return self.mk(TK::No(caja(x)), TN::Bool, pos);
                 }
-                let esp_int = esp.map(|t| self.base(t));
+                let esp_int = esp.map(|t| self.base(t)).or_else(|| (*op == "-" && es_el_menor(expr)).then_some(TN::Int(I64)));
                 let x = self.expr(expr, esp_int.as_ref(), false, false);
                 let ty = self.base(&x.ty);
                 let x = self.coercer(x, &ty, pos);
@@ -1451,7 +1471,13 @@ impl<'p> Tipador<'p> {
         }
         let cmp = ["==", "!=", "<", "<=", ">", ">="].iter().find(|o| **o == op).copied();
         if let Some(o) = cmp {
-            let (a, b) = self.lados(izq, der, None);
+            let (mut a, mut b) = self.lados(izq, der, None);
+            // Un número escrito que no cabe en el tipo del otro lado conserva el suyo: `x < 300` con `x: U8`.
+            if no_cabe(der, &self.base(&a.ty)) {
+                b = self.expr(der, None, false, false);
+            } else if no_cabe(izq, &self.base(&b.ty)) {
+                a = self.expr(izq, None, false, false);
+            }
             let (ba, bb) = (self.base(&a.ty), self.base(&b.ty));
             let comun = match (&ba, &bb) {
                 (TN::Int(x), TN::Int(y)) => TN::Int(IntT::comun(*x, *y)),

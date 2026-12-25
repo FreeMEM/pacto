@@ -472,7 +472,7 @@ impl<'a> Comprobador<'a> {
         let (be, ba) = (self.base_of(exp).unwrap(), self.base_of(act).unwrap());
         if es_intlit(act) {
             // Un literal entero vale para un `T: Num` si es pequeño: lo mira `literales`.
-            return es_entero(&be.name) || self.es_num(exp);
+            return es_entero(&be.name) || be.name == "IntLit" || self.es_num(exp);
         }
         if es_floatlit(act) {
             return es_flotante(&be.name) || be.name == "FloatLit";
