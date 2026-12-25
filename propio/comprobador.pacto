@@ -1,10 +1,10 @@
 module propio.comprobador level 1
 
 // El comprobador de Pacto, escrito en Pacto: las mismas reglas y los mismos errores, y en el mismo orden, que el de Rust
-// (compilador/comprobar/src). Lo comprueba compilador/pacto/tests/propio.rs. De momento, programas de un fichero.
+// (compilador/comprobar/src). Lo comprueba compilador/pacto/tests/propio.rs.
 
 use propio.analizador
-use propio.analizador.{Forma, Leido}
+use propio.analizador.{Forma}
 use propio.base.{
     Comprobador,
     Enumerado,
@@ -33,7 +33,8 @@ use propio.base.{
 use propio.declaraciones
 use propio.expresiones
 use propio.genericos
-use propio.llano
+use propio.modulos
+use propio.modulos.{Programa}
 use propio.nombres
 use propio.propiedad
 use propio.tipos
@@ -224,18 +225,6 @@ fn mira_predicado(c: mut Comprobador, n: U32) effects { alloc } {
     c.d = fuera();
 }
 
-/// Las fichas de las funciones que tienen escrito para qué sirven.
-fn docs(l: ref Leido, bytes: ref List[U8]) -> List[U32] effects { alloc } {
-    let mut da: List[U32] = [];
-    for n in l.arbol.nodos {
-        if n.forma != Forma.Funcion { continue; }
-        // La documentación va encima de `pub`, que va delante de `fn`.
-        let primera = if n.dato == 1 { n.ficha - 1 } else { n.ficha };
-        if analizador.doc(ref l, ref bytes, l.fichas[primera].linea) != "" { da.push(n.ficha); }
-    }
-    da
-}
-
 /// Las variantes de `IoError`, que ya trae el sistema.
 fn del_preludio(c: mut Comprobador) effects { alloc } {
     let mut suyas: List[Variante] = [];
@@ -252,25 +241,18 @@ fn del_preludio(c: mut Comprobador) effects { alloc } {
     c.enumerados.push(Enumerado { nombre: ioerror, variantes: suyas });
 }
 
-/// Lo que está mal en un programa que ya se ha leído. `fuente`: de donde se leyó.
-pub fn comprueba(l: Leido, fuente: ref Text) -> Comprobador effects { alloc } {
-    let bytes = fuente.bytes();
-    let doc_de = docs(ref l, ref bytes);
-    let l = llano.llano(l);
+/// Lo que está mal en un programa que se ha leído bien.
+pub fn comprueba(p: Programa) -> Comprobador effects { alloc } {
+    let Programa { l, modulos: suyos, rutas: _, con_doc, errores: _ } = p;
     let mut tipo_de: List[U32] = [];
     for _k in 0..l.arbol.nodos.len() { tipo_de.push(0); }
     let mut se_tira: List[Bool] = [];
     for _k in 0..l.fichas.len() { se_tira.push(false); }
     let mut cosas: List[U32] = [];
-    let suyas = analizador.hijo(ref l.arbol, l.arbol.raiz, 3);
-    for k in 0..l.arbol.nodos[suyas].cuantos {
-        let n = analizador.hijo(ref l.arbol, suyas, k);
-        if l.arbol.nodos[n].forma != Forma.Externo {
-            cosas.push(n);
-            continue;
-        }
-        let dentro = analizador.hijo(ref l.arbol, n, 1);
-        for j in 0..l.arbol.nodos[dentro].cuantos { cosas.push(analizador.hijo(ref l.arbol, dentro, j)); }
+    let mut empieza: List[U64] = [];
+    for m in suyos {
+        modulos.declaraciones(ref l, m.raiz, mut cosas);
+        empieza.push(m.empieza);
     }
     let mut c = Comprobador {
         l: l,
@@ -280,7 +262,8 @@ pub fn comprueba(l: Leido, fuente: ref Text) -> Comprobador effects { alloc } {
         cosas: cosas.copy(),
         decl: [],
         tipo_de: tipo_de,
-        con_extern: false,
+        empieza: empieza,
+        con_extern: [],
         circulares: [],
         enumerados: [],
         se_tira: se_tira,
@@ -315,7 +298,7 @@ pub fn comprueba(l: Leido, fuente: ref Text) -> Comprobador effects { alloc } {
         if hijo(ref c, n, 6) == 0 {
             declaraciones.mira_externa(mut c, n);
         } else {
-            let sin_doc = c.l.arbol.nodos[n].dato == 1 and not doc_de.contains(ficha(ref c, n));
+            let sin_doc = c.l.arbol.nodos[n].dato == 1 and not con_doc.contains(ficha(ref c, n));
             mira_firma(mut c, n, sin_doc);
         }
     }

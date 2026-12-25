@@ -3,6 +3,7 @@
 
 mod arbol;
 
+use pacto_sintaxis::modulos::cargar;
 use pacto_sintaxis::lexico::{Tk, tokenize};
 use std::path::{Path, PathBuf};
 use std::process::Command;
@@ -421,37 +422,71 @@ fn pacto_fmt() {
     assert_eq!(fmt(&["target"]).0, "target/d.pacto\n");
 }
 
-/// Los errores y los avisos de un programa, como los escribe `propio/errores.pacto`.
-fn errores(fuente: &str) -> String {
-    let p = match pacto_sintaxis::analizar(fuente) {
-        Ok(p) => p,
-        Err(_) => return arbol::arbol(fuente),
+/// Los errores y los avisos de un programa, que empieza en `ruta`, como los escribe `propio/errores.pacto`.
+fn errores(ruta: &str, fuente: &str) -> String {
+    let leer = |r: &str| std::fs::read_to_string(repo().join(r)).map_err(|e| e.to_string());
+    let c = cargar(ruta, fuente.to_string(), &leer);
+    let (errores, avisos) = match &c.prog {
+        Some(p) => pacto_comprobar::comprobar(p, ""),
+        None => (c.errores, vec![]),
     };
-    let (errores, avisos) = pacto_comprobar::comprobar(&p, "");
     errores.iter().chain(&avisos).map(|e| {
         let arreglo = e.arreglos.first().map(|a| a.descripcion.as_str()).unwrap_or("");
-        format!("{}:{} {} [{}] {} | {arreglo}\n", e.pos.linea, e.pos.columna, e.codigo, e.funcion.as_deref().unwrap_or(""), e.mensaje)
+        format!("{}:{}:{} {} [{}] {} | {arreglo}\n", e.pos.fichero, e.pos.linea, e.pos.columna, e.codigo, e.funcion.as_deref().unwrap_or(""), e.mensaje)
     }).collect()
 }
 
-fn trae_modulos(fuente: &str) -> bool {
-    fuente.lines().any(|l| l.trim_start().starts_with("use "))
+/// Los programas de `arbol/modulos.txt`, y otros en los que se estropea un módulo de los que usan. Deja los módulos donde
+/// los busca `propio/errores.pacto`.
+fn con_modulos() -> (Vec<String>, Vec<String>) {
+    let d = Path::new(env!("CARGO_TARGET_TMPDIR")).join("propio-errores");
+    let escribe = |ruta: &str, fuente: &str| {
+        let p = d.join(ruta);
+        std::fs::create_dir_all(p.parent().unwrap()).unwrap();
+        std::fs::write(p, fuente).unwrap();
+    };
+    let mut hechos = Vec::new();
+    let mut modulos = Vec::new();
+    for l in include_str!("arbol/modulos.txt").lines() {
+        let l = format!("{}\n", l.replace('⏎', "\n"));
+        match l.split_once(".pacto: ") {
+            Some((ruta, fuente)) if l.starts_with("mods/") => {
+                escribe(&format!("{ruta}.pacto"), fuente);
+                modulos.push((ruta.replace('/', "."), fuente.to_string()));
+            }
+            _ => hechos.push(l),
+        }
+    }
+    let parejas: Vec<(&String, &(String, String))> = hechos.iter()
+        .flat_map(|h| modulos.iter().filter(|m| h.contains(&format!("use {}\n", m.0))).map(move |m| (h, m))).collect();
+    let mut rotos = Vec::new();
+    for (h, (nombre, fuente)) in &parejas {
+        for malo in estropeados(std::slice::from_ref(fuente), cuantos_estropeados() / parejas.len()) {
+            let suyo = format!("mods.roto{}", rotos.len());
+            let ultimo = nombre.rsplit('.').next().unwrap();
+            let alias = suyo.rsplit('.').next().unwrap();
+            escribe(&format!("{}.pacto", suyo.replace('.', "/")), &malo.replacen(nombre.as_str(), &suyo, 1));
+            rotos.push(h.replace(nombre.as_str(), &suyo).replace(&format!(" {ultimo}."), &format!(" {alias}.")));
+        }
+    }
+    (hechos, rotos)
 }
 
 #[test]
 fn el_comprobador_ve_los_mismos_errores() {
     let mut sueltos: Vec<String> = include_str!("arbol/declaraciones.txt").lines().chain(include_str!("arbol/firmas.txt").lines())
         .chain(include_str!("arbol/expresiones.txt").lines()).chain(include_str!("arbol/propiedad.txt").lines()).chain(include_str!("arbol/casos.txt").lines()).map(|l| format!("module m\n{}\n", l.replace('⏎', "\n"))).collect();
+    let (hechos, rotos) = con_modulos();
+    sueltos.extend(hechos);
     let hechos = sueltos.len();
-    sueltos.extend(estropeados(&sueltos, cuantos_estropeados()));
-    let enteros: Vec<String> = cortos().into_iter().filter(|t| !trae_modulos(t)).collect();
-    sueltos.extend(estropeados(&enteros, cuantos_estropeados()));
+    sueltos.extend(rotos);
+    sueltos.extend(estropeados(&sueltos[..hechos], cuantos_estropeados()));
+    sueltos.extend(estropeados(&cortos(), cuantos_estropeados()));
     sueltos.extend(raros());
     let salen = pasa("errores", &sueltos);
     let todos = salen.len() - sueltos.len();
-    // Los módulos de un programa aún no se juntan.
-    let mal: Vec<String> = salen.iter().filter(|(_, fuente, _)| !trae_modulos(fuente)).filter_map(|(ruta, fuente, suya)| {
-        distinta(ruta, fuente, &suya.lines().map(String::from).collect::<Vec<_>>(), &errores(fuente))
+    let mal: Vec<String> = salen.iter().filter_map(|(ruta, fuente, suya)| {
+        distinta(ruta, fuente, &suya.lines().map(String::from).collect::<Vec<_>>(), &errores(ruta, fuente))
     }).collect();
     assert!(mal.is_empty(), "{} distintos:\n{}", mal.len(), mal.iter().take(30).cloned().collect::<Vec<_>>().join("\n"));
     // Que cada programa hecho a mano diga algo, menos los que están bien a propósito.

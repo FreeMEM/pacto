@@ -1,16 +1,18 @@
 module propio.errores level 1
 
-// Escribe lo que está mal en cada fichero que se le diga: es lo que lee la prueba que compara este comprobador con el de Rust.
+// Escribe lo que está mal en cada programa que se le diga: es lo que lee la prueba que compara este comprobador con el de
+// Rust.
 
-use propio.analizador
-use propio.comprobador
+use propio.base
 use propio.base.{Comprobador, Dicho}
+use propio.comprobador
+use propio.modulos
 use propio.nombres
 
 fn dice(c: ref Comprobador, e: ref Dicho) -> Text effects { alloc } {
     let f = ref c.l.fichas[e.ficha];
     let en = if e.funcion == 0 { "" } else { nombres.texto(ref c.t.nombres, e.funcion - 1) };
-    f"{f.linea}:{f.columna} {e.codigo} [{en}] {e.mensaje} | {e.arreglo}"
+    f"{base.fichero(ref c, e.ficha)}:{f.linea}:{f.columna} {e.codigo} [{en}] {e.mensaje} | {e.arreglo}"
 }
 
 fn main(
@@ -21,14 +23,16 @@ fn main(
     for ruta in args {
         out.print(f"= {ruta}");
         let fuente = disco.read_text(ruta)?;
-        match analizador.analiza(ref fuente) {
-            Ok(l) => {
-                let c = comprobador.comprueba(l, ref fuente);
-                for e in c.errores { out.print(dice(ref c, ref e)); }
-                for e in c.avisos { out.print(dice(ref c, ref e)); }
-            },
-            Err(e) => out.print(f"{e.linea}:{e.columna} error {e.codigo} {e.mensaje} | {e.arreglo}"),
+        let p = modulos.carga(ref ruta, ref fuente, ref disco);
+        for e in p.errores {
+            out.print(
+                f"{e.fichero}:{e.fallo.linea}:{e.fallo.columna} {e.fallo.codigo} [] {e.fallo.mensaje} | {e.fallo.arreglo}",
+            );
         }
+        if not p.errores.is_empty() { continue; }
+        let c = comprobador.comprueba(p);
+        for e in c.errores { out.print(dice(ref c, ref e)); }
+        for e in c.avisos { out.print(dice(ref c, ref e)); }
     }
     Ok(())
 }

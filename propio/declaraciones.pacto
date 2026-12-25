@@ -20,6 +20,7 @@ use propio.base.{
     es_forma,
     es_tipo,
     ficha,
+    fichero,
     forma,
     hijo,
     mal,
@@ -425,6 +426,8 @@ pub fn declara(c: mut Comprobador) effects { alloc } {
         while c.decl.len() <= k { c.decl.push(0); }
         c.decl[k] = n;
         if forma(ref c, n) == Forma.Enumeracion { apunta_variantes(mut c, n, x); }
-        if forma(ref c, n) == Forma.Recurso or (es_fn and hijo(ref c, n, 6) == 0) { c.con_extern = true; }
+        if forma(ref c, n) == Forma.Recurso or (es_fn and hijo(ref c, n, 6) == 0) {
+            c.con_extern.push(fichero(ref c, f));
+        }
     }
 }

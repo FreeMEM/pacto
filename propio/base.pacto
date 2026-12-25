@@ -108,8 +108,9 @@ pub type Comprobador {
     decl: List[U32],
     /// Por cada nodo, el tipo que está escrito en él, o 0 si no se ha mirado.
     tipo_de: List[U32],
-    /// Si el fichero tiene un bloque extern con algo.
-    con_extern: Bool,
+    /// La primera ficha de cada fichero, y los que tienen un bloque extern con algo.
+    empieza: List[U64],
+    con_extern: List[U64],
     /// Los tipos con condición que se definen consigo mismos (E0711): no se mira qué hay debajo de ellos.
     circulares: List[U32],
     enumerados: List[Enumerado],
@@ -117,6 +118,16 @@ pub type Comprobador {
     se_tira: List[Bool],
     d: Donde,
 }
+
+/// De qué fichero es una ficha.
+pub fn fichero(c: ref Comprobador, f: U32) -> U64 {
+    let mut k = c.empieza.len() - 1;
+    while c.empieza[k] > f { k -= 1; }
+    k
+}
+
+/// Si el fichero de una ficha habla con C.
+pub fn hay_extern(c: ref Comprobador, f: U32) -> Bool { c.con_extern.contains(fichero(ref c, f)) }
 
 /// El hijo `k` de un nodo.
 pub fn hijo(c: ref Comprobador, n: U32, k: U64) -> U32 { analizador.hijo(ref c.l.arbol, n, k) }
@@ -430,7 +441,7 @@ pub fn llave_escondida(c: mut Comprobador, f: U32) effects { alloc } {
 
 /// Dónde puede escribirse `CPtr[T]`, y qué lleva.
 pub fn mira_cptr(c: mut Comprobador, t: U32, f: U32, dentro: Bool) effects { alloc } {
-    if not c.con_extern {
+    if not hay_extern(ref c, f) {
         puntero_escapa(mut c, "CPtr solo se usa en un módulo con un bloque extern", f);
     } else if dentro {
         puntero_escapa(mut c, "un CPtr no se guarda en un registro, una lista, un Option ni un Result", f);
@@ -482,7 +493,7 @@ pub fn lleva_recurso(c: mut Comprobador, t: U32, vistos: mut List[U32]) -> Bool 
 /// Tirar un valor de este tipo llama a la función que cierra el recurso: pide `extern`.
 pub fn puede_cerrar(c: mut Comprobador, t: U32, f: U32) effects { alloc } {
     let mut vistos: List[U32] = [];
-    if not c.con_extern or not lleva_recurso(mut c, t, mut vistos) { return (); }
+    if c.con_extern.is_empty() or not lleva_recurso(mut c, t, mut vistos) { return (); }
     let como = tipos.escribe(ref c.t, t);
     pide_efecto(mut c, ref "extern", f, f"cerrar {como}");
 }

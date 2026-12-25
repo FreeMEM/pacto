@@ -610,7 +610,7 @@ fn da(c: mut Comprobador, n: U32, consume: Bool, vuelve: Bool) -> U32 effects { 
         Forma.Elementos => elementos(mut c, n),
         Forma.Bloque => bloque(mut c, n, consume, vuelve),
         Forma.Inseguro => {
-            if not c.con_extern {
+            if not base.hay_extern(ref c, f) {
                 mal_con(
                     mut c,
                     "E1301",
@@ -1556,7 +1556,9 @@ fn metodo_de_c(c: mut Comprobador, n: U32, tipo: U32, m: ref Text) -> Option[U32
     if not de_puntero and not de_texto { return None; }
     let lleva: U64 = if de_puntero { 0 } else if m == "de_c" { 1 } else { 2 };
     let como = texto(ref c, tipo);
-    if not c.con_extern { puntero_escapa(mut c, f"{como}.{m} solo se usa en un módulo con un bloque extern", f); }
+    if not base.hay_extern(ref c, f) {
+        puntero_escapa(mut c, f"{como}.{m} solo se usa en un módulo con un bloque extern", f);
+    }
     if hay != lleva { mal(mut c, "E0701", f"'{m}' recibe {lleva} argumento(s)", f); }
     let cptr = c.t.s.cptr;
     let puntero = uno(mut c, cptr, 0);
@@ -1812,7 +1814,7 @@ fn metodo(c: mut Comprobador, n: U32) -> U32 effects { alloc } {
     let r = mira(mut c, de);
     let r = tipos.fija_dentro(mut c.t, r);
     let b = base_de(mut c, r);
-    if m == "con_cero" and not c.con_extern {
+    if m == "con_cero" and not base.hay_extern(ref c, f) {
         mal(mut c, "E1303", "con_cero solo se usa en un módulo con un bloque extern", f);
     }
     // Estos copian lo que dan; `pop` lo saca, y si nadie se lo queda se cierra.
