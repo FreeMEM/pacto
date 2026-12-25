@@ -659,15 +659,139 @@ fn check_cuenta_lo_mismo() {
         distinta(ruta, fuente, &suya.trim_end().split('\n').map(String::from).collect::<Vec<_>>(), &informes(ruta, fuente))
     }).collect();
     assert!(mal.is_empty(), "{} distintos:\n{}", mal.len(), mal.iter().take(30).cloned().collect::<Vec<_>>().join("\n"));
-    // La orden: bien, mal, y sin fichero.
-    let (_, bin) = compila("check");
-    let sale = |a: &[&str]| {
-        let o = Command::new(&bin).args(a).current_dir(repo()).output().unwrap();
-        (o.status.success(), String::from_utf8(o.stdout).unwrap(), String::from_utf8(o.stderr).unwrap())
+}
+
+/// `check` y `build` de `propio/orden.pacto` contra los de `pacto`: lo que dicen, su código y lo que hace lo compilado.
+#[test]
+fn la_orden_hace_lo_mismo() {
+    let (_, bin) = compila("orden");
+    let sale = |c: &mut Command| {
+        let o = c.env("PACTO_RT", biblioteca()).current_dir(repo()).output().unwrap();
+        (o.status.code(), String::from_utf8_lossy(&o.stdout).into_owned(), String::from_utf8_lossy(&o.stderr).into_owned())
     };
-    assert_eq!(sale(&["ejemplos/hola.pacto"]), (true, "ejemplos/hola.pacto: correcto\n".into(), String::new()));
-    assert!(!sale(&["--json", "fallos/f01_efecto_no_declarado.pacto"]).0);
-    assert!(!sale(&["no_existe.pacto"]).0);
+    let suya = |a: &[&str]| sale(Command::new(env!("CARGO_BIN_EXE_pacto")).env("PACTO_PROPIO", "1").env("PACTO_ORDEN", &bin).args(a));
+    let de_rust = |a: &[&str]| sale(Command::new(env!("CARGO_BIN_EXE_pacto")).args(a));
+    let con_uso = |a: &[&str]| {
+        let (x, y) = (suya(a), de_rust(a));
+        assert_eq!((x.0, x.2.lines().next().unwrap_or_default()), (y.0, y.2.lines().next().unwrap_or_default()), "{a:?}");
+    };
+    for a in [&[][..], &["check"], &["build"], &["nada", "x"], &["build", "ejemplos/hola.pacto", "-x"], &["build", "ejemplos/hola.pacto", "--target", "ppc"], &["build", "ejemplos/hola.pacto", "--target"]] {
+        con_uso(a);
+    }
+    assert_eq!(suya(&["check", "no_existe.pacto"]), (Some(1), String::new(), "no puedo leer no_existe.pacto\n".into()));
+    let en = |d: &str| {
+        let mut v: Vec<String> = std::fs::read_dir(repo().join(d)).unwrap().map(|e| format!("{d}/{}", e.unwrap().file_name().to_str().unwrap()))
+            .filter(|r| r.ends_with(".pacto")).collect();
+        v.sort();
+        v
+    };
+    for r in [en("fallos"), en("ejemplos"), en("compilador/oro/modulos-mal")].concat() {
+        for a in [&["check", &r][..], &["check", &r, "--json"]] {
+            assert_eq!(suya(a), de_rust(a), "{a:?}");
+        }
+    }
+    bibliotecas_de_c(&bin);
+    // Lo compilado, y lo que no se puede compilar.
+    let tmp = Path::new(env!("CARGO_TARGET_TMPDIR")).join("orden");
+    std::fs::create_dir_all(&tmp).unwrap();
+    let todos: Vec<String> = [en("ejemplos"), en("compilador/oro/modulos"), en("compilador/oro/salida"), en("compilador/oro/salida-mal"), en("compilador/oro/textos"),
+        en("compilador/oro/externo"), en("compilador/oro/externo-mal")].concat();
+    let hechos = std::sync::atomic::AtomicUsize::new(0);
+    std::thread::scope(|s| {
+        for trozo in todos.chunks(todos.len().div_ceil(8)) {
+            let (suya, de_rust, sale, tmp, hechos) = (&suya, &de_rust, &sale, &tmp, &hechos);
+            s.spawn(move || {
+                for r in trozo {
+                    let nombre = tmp.join(r.replace('/', "_"));
+                    let (uno, otro) = (nombre.with_extension("suyo"), nombre.with_extension("rust"));
+                    let x = suya(&["build", r, "-o", uno.to_str().unwrap()]);
+                    assert_eq!(x, de_rust(&["build", r, "-o", otro.to_str().unwrap()]), "{r}");
+                    // El de SQLite guarda su base de datos donde se le lanza.
+                    if x.0 != Some(0) || r.contains("sqlite") { continue; }
+                    let corre = |b: &Path| sale(Command::new(b).stdin(std::process::Stdio::null()));
+                    assert_eq!(corre(&uno), corre(&otro), "{r}");
+                    hechos.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+                }
+            });
+        }
+    });
+    assert!(hechos.into_inner() > 10);
+    // El LLVM de los otros destinos.
+    for destino in ["x86_64", "aarch64", "wasm32-wasip1"] {
+        let hace = |f: &dyn Fn(&[&str]) -> (Option<i32>, String, String), n: &str| {
+            let ruta = format!("compilador/target/tmp/orden/{destino}-{n}.ll");
+            assert_eq!(f(&["build", "ejemplos/gastos.pacto", "--target", destino, "--emit-llvm", "-o", &ruta]).0, Some(0), "{destino}");
+            std::fs::read_to_string(repo().join(ruta)).unwrap()
+        };
+        assert!(hace(&suya, "suyo") == hace(&de_rust, "rust"), "{destino}: distinto LLVM");
+    }
+}
+
+/// Las bibliotecas de C de `propio/biblioteca.pacto` contra las de `biblioteca.rs`: lo que está mal en `pacto.toml` y cada tipo
+/// de Pacto contra cada tipo de C.
+fn bibliotecas_de_c(orden: &Path) {
+    // Fuera del repositorio, para que no haya un pacto.toml más arriba.
+    let d = std::env::temp_dir().join(format!("pacto-bibliotecas-{}", std::process::id()));
+    std::fs::create_dir_all(d.join("sub")).unwrap();
+    let construye = |c: &mut Command, r: &str| {
+        let o = c.args(["build", r, "-o", "sale"]).env("PACTO_RT", biblioteca()).current_dir(&d).output().unwrap();
+        (o.status.code(), String::from_utf8_lossy(&o.stdout).into_owned(), String::from_utf8_lossy(&o.stderr).into_owned())
+    };
+    let las_dos = |r: &str| {
+        let x = construye(Command::new(env!("CARGO_BIN_EXE_pacto")).env("PACTO_PROPIO", "1").env("PACTO_ORDEN", orden), r);
+        assert_eq!(x, construye(&mut Command::new(env!("CARGO_BIN_EXE_pacto")), r), "{r}: {:?}", std::fs::read_to_string(d.join("pacto.toml")));
+        x
+    };
+    std::fs::write(d.join("sub/x.pacto"), "module sub.x level 1\nextern \"C\" lib \"x\" { fn uno() -> I32; }\nfn main() -> () {}\n").unwrap();
+    std::fs::write(d.join("x.c"), "int uno(void) { return 1; }\n").unwrap();
+    assert!(las_dos("sub/x.pacto").2.contains("no hay pacto.toml"));
+    let bien = "nivel = 'c'\nmotivo = 'prueba'\n";
+    for (t, dice) in [
+        ("[otra]\n".into(), "no está en pacto.toml"), ("biblioteca = 1\n".into(), "no está en pacto.toml"),
+        ("[biblioteca]\nx = 1\n".into(), "no está en pacto.toml"), ("[biblioteca.x]\n".into(), "falta nivel"),
+        ("[biblioteca.x]\nnivel = 1\n".into(), "falta nivel"), ("[biblioteca.x]\nnivel = 'rust'\n".into(), "aún no se sabe"),
+        ("[biblioteca.x]\nnivel = 'c'\nmotivo = ' '\n".into(), "falta el motivo"),
+        (format!("[biblioteca.x]\n{bien}cabecera = 3\n"), "'cabecera' es un texto"), (format!("[biblioteca.x]\n{bien}pkg-config = ['a', 1]\n"), "'pkg-config' es"),
+        (format!("[biblioteca.x]\n{bien}trozos = 'no.c'\n"), "no existe el trozo"), (format!("[biblioteca.x]\n{bien}trozos = '/x.c'\n"), "de dentro"),
+        (format!("[biblioteca.x]\n{bien}trozos = 'x.h'\n"), "de dentro"), (format!("[biblioteca.x]\n{bien}trozos = '.c'\n"), "de dentro"),
+        (format!("[biblioteca.x]\n{bien}trozos = 'sub/../x.c'\n"), "de dentro"), (format!("[biblioteca.x]\n{bien}cabecera = 'no_esta.h'\n"), "clang no puede leer"),
+        (format!("[biblioteca.x]\n{bien}cabecera = 'a\"b.h'\n"), "no es el nombre de una cabecera"), (format!("[biblioteca.x]\n{bien}"), "no declara 'uno'"),
+        (format!("[biblioteca.x]\n{bien}pkg-config = '-x'\n"), "no es un paquete"), (format!("[biblioteca.x]\n{bien}pkg-config = 'no-hay-tal-cosa'\n"), "pkg-config"),
+        (format!("[biblioteca.x]\n{bien}pkg-config = 'x'\nversion = 3\n"), "version es un texto"), (format!("[biblioteca.x]\n{bien}trozos = './x.c'\n"), ""),
+    ] {
+        std::fs::write(d.join("pacto.toml"), &t).unwrap();
+        let x = las_dos("sub/x.pacto");
+        assert_eq!((x.0, x.2.contains(dice)), (Some(if dice.is_empty() { 0 } else { 1 }), true), "{t}: {x:?}");
+    }
+    // Una función por cada pareja, y se compara todo lo que dicen.
+    let de_c = ["int", "unsigned int", "char", "signed char", "unsigned char", "short", "unsigned short", "long", "unsigned long long", "float", "double",
+        "_Bool", "enum E", "En", "void *", "const void *", "char *", "const char *", "const char *const", "const unsigned char *", "int *restrict", "const int *",
+        "Nums", "volatile long *", "double *", "const double *", "struct S *", "const struct S *", "struct S **", "S", "struct S", "size_t", "const Id", "Id *",
+        "Fijo *", "Fijo", "Dos *", "void (*)(int)", "Llama", "int[4]", "const float[3]", "char **", "const char *const *", "long double", "void *const"];
+    let de_pacto = ["I8", "U8", "I16", "U16", "I32", "U32", "I64", "U64", "F32", "F64", "Bool", "CPtr[()]", "CPtr[U8]", "CPtr[I32]", "CPtr[F64]", "CPtr[CPtr[U8]]",
+        "R", "ref R", "Option[R]", "ref Text", "ref List[U8]", "mut List[I32]", "ref List[I32]", "ref Array[F64, 4]", "mut Array[F32, 3]", "mut I32", "mut U64", "mut U8"];
+    let mut h = String::from("#include <stddef.h>\n#include <stdint.h>\ntypedef struct S { int a; } S; enum E { UNO }; typedef enum { DOS } En;\n\
+        typedef int16_t Id; typedef const int Fijo; typedef struct S *Dos; typedef int *Nums; typedef int (*Llama)(const char *, ...);\n\
+        void cierra(struct S *);\nvoid mal1(int); void mal2(struct S *, int); int mal3(const char *, ...); void mal4(struct S **);\n");
+    let mut bloque = String::from("module x level 1\nextern \"C\" lib \"x\" {\n    type R drop cierra;\n    type A drop mal1;\n    type B drop mal2;\n    type C drop mal3;\n\
+        type D drop mal4;\n    type E drop no_esta;\n    fn mal3(a: ref Text) -> I32;\n    fn no_hay() -> ();\n    fn mal2(a: ref R) -> ();\n");
+    for (i, c) in de_c.iter().enumerate() {
+        let (tipo, cola) = match c.split_once('[') { Some((a, b)) => (a, format!("[{b}")), None => (*c, String::new()) };
+        for (j, p) in de_pacto.iter().enumerate() {
+            let da = !c.contains(['[', '(']) && !p.starts_with("ref ") && !p.starts_with("mut ");
+            let vuelve = if da { *c } else { "void" };
+            let param = if c.contains("(*)") { c.replace("(*)", "(*a)") } else { format!("{tipo} a{cola}") };
+            h += &format!("{vuelve} f{i}_{j}({param}, int);\n");
+            bloque += &format!("    fn f{i}_{j}(a: {p}, b: I32) -> {};\n", if da { p } else { "()" });
+        }
+    }
+    std::fs::write(d.join("x.h"), h).unwrap();
+    std::fs::write(d.join("x.pacto"), bloque + "}\nfn main() -> () {}\n").unwrap();
+    std::fs::write(d.join("pacto.toml"), format!("[biblioteca.x]\n{bien}cabecera = 'x.h'\n")).unwrap();
+    let x = las_dos("x.pacto");
+    let mal = x.2.matches("error[E1304]").count();
+    assert!(mal > 1000 && mal < 2 * de_c.len() * de_pacto.len(), "{mal}: {}", x.2.chars().take(600).collect::<String>());
+    std::fs::remove_dir_all(&d).unwrap();
 }
 
 /// Lo que dice la biblioteca de Rust de un TOML, un valor por línea y por orden; o "mal".

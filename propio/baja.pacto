@@ -1156,6 +1156,37 @@ fn es_del_bloque(b: ref Baja, v: U32) -> Bool {
     false
 }
 
+/// Si dos expresiones son la misma variable, o el mismo campo de la misma.
+fn mismo_sitio(b: ref Baja, x: U32, y: U32) -> Bool {
+    if que(ref b, x) != que(ref b, y) or dato(ref b, x) != dato(ref b, y) { return false; }
+    if que(ref b, x) == Que.Local { return true; }
+    que(ref b, x) == Que.Campo and mismo_sitio(ref b, hijo(ref b, x, 0), hijo(ref b, y, 0))
+}
+
+fn cambia(b: mut Baja, n: U32) effects { alloc } {
+    let en = hijo(ref b, n, 0);
+    let k = tipo(ref b, en);
+    let nuevo = hijo(ref b, n, 1);
+    if k == b.m.t.c.t.b.texto and que(ref b, nuevo) == Que.Junta and mismo_sitio(ref b, en, hijo(ref b, nuevo, 0)) {
+        // `s = s + x`, que es también `s += x`: se añade al final del mismo texto, sin rehacerlo.
+        let l = lugar(mut b, en);
+        let x = operando(mut b, hijo(ref b, nuevo, 1));
+        let empuja = nombres.numero(mut b.m.t.c.t.nombres, ref "empuja");
+        let unidad = b.m.t.c.t.b.unidad;
+        let f = b.m.t.nodos[n].ficha;
+        let _nada = guarda(mut b, unidad, paso(Hace.Metodo, 0, empuja, f), [vale(l), vale(x)]);
+        return;
+    }
+    let x = toma(mut b, nuevo);
+    let l = lugar(mut b, en);
+    let entera = que(ref b, en) == Que.Local and not es_direccion(ref b, l);
+    if suelta(mut b, k) {
+        if entera { suelta_si(mut b, l); } else { escribe(mut b, l, paso(Hace.Suelta, 0, 0, 0), []); }
+    }
+    asigna(mut b, l, x);
+    if entera { marca_si(mut b, l, true); }
+}
+
 fn sentencia(b: mut Baja, n: U32) effects { alloc } {
     abre_sentencia(mut b);
     let d = dato(ref b, n);
@@ -1188,18 +1219,7 @@ fn sentencia(b: mut Baja, n: U32) effects { alloc } {
                 hazla_propia(mut b, v, tipo_de(ref b, v));
             }
         },
-        Que.Asigna => {
-            let en = hijo(ref b, n, 0);
-            let k = tipo(ref b, en);
-            let x = toma(mut b, hijo(ref b, n, 1));
-            let l = lugar(mut b, en);
-            let entera = que(ref b, en) == Que.Local and not es_direccion(ref b, l);
-            if suelta(mut b, k) {
-                if entera { suelta_si(mut b, l); } else { escribe(mut b, l, paso(Hace.Suelta, 0, 0, 0), []); }
-            }
-            asigna(mut b, l, x);
-            if entera { marca_si(mut b, l, true); }
-        },
+        Que.Asigna => cambia(mut b, n),
         Que.Devuelve => {
             let valor = hijo(ref b, n, 0);
             let da = b.da;

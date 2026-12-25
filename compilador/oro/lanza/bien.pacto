@@ -18,4 +18,13 @@ fn main(out: Key[Console], p: Key[Run]) effects { alloc, console.print, process.
         }
         let _ = p.run("sh", ["-c", "echo x >&2; exit 1"]);
     }
+    // Por la entrada: más de lo que cabe en una tubería, y uno que acaba sin leerlo.
+    let mut t = "a";
+    for _k in 0..18 { t = t + t; }
+    match p.run_with("cat", [], t) {
+        Ok(vuelve) => out.print(vuelve.len()),
+        Err(e) => out.print(e),
+    }
+    out.print(p.run_with("true", [], t));
+    out.print(p.run_with("tr", ["a-z", "A-Z"], "hola"));
 }

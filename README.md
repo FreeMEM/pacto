@@ -87,7 +87,8 @@ compilador/target/release/pacto build ejemplos/hola.pacto -o hola  # native exec
 and `pacto explica` describes it in Spanish. All the commands are in [LEEME.md](LEEME.md).
 
 `pacto fmt` writes programs in their only format. It is written in Pacto, so it is built apart, with `cargo tareas fmt`
-in `compilador/`.
+in `compilador/`. `cargo tareas propio` also builds the compiler written in Pacto: with `PACTO_PROPIO=1`, `pacto check` and
+`pacto build` use it instead of the one in Rust.
 
 A program receives what is written after its name if `main` asks for it:
 
@@ -108,8 +109,8 @@ compilador/target/release/pacto run greet.pacto Ada Grace
 - [Chipnotik](https://github.com/FreeMEM/chipnotik) plays music from 8 and 16-bit computers. The song formats, the sound
   chips and the processors are written in Pacto.
 - [Retinotik](https://github.com/FreeMEM/retinotik) is a video player on top of FFmpeg and libass.
-- The compiler itself, little by little: `propio/` already has the lexer and the parser, which tests compare with the
-  Rust ones, and `pacto fmt`.
+- The compiler itself: the one in `propio/` checks and builds programs, itself included, and tests compare every step
+  with the Rust one. It still needs `clang` and the small run-time library in Rust.
 
 ## Speed
 
@@ -131,7 +132,7 @@ C tuned by hand is still faster in three of the four. The figures, the machine a
 | Folder | What is there |
 |---|---|
 | `compilador/` | The compiler, in Rust: parser, checker, interpreter, LLVM backend and runtime, with their tests |
-| `propio/` | The compiler written in Pacto. So far, the lexer, the parser and `pacto fmt` |
+| `propio/` | The compiler written in Pacto. It checks and builds programs, itself included |
 | `ejemplos/`, `fallos/` | Programs that work, and programs that break each rule on purpose |
 | `bibliotecas/` | Layers over C libraries, such as SQLite |
 | `patio/`, `estudio/` | The browser playground and a visual view of a program |

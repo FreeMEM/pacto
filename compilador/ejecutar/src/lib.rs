@@ -1208,7 +1208,7 @@ impl<'p> Interprete<'p> {
                 }
                 Ok(Valor::Key(Rc::new(KeyV { kind: k.kind.clone(), root: k.root.clone(), solo: Some(cual) })))
             }
-            "run" => {
+            "run" | "run_with" => {
                 let cual = texto(0);
                 let mal = |v: &str, vals: Vec<Valor>| err(enumv("RunError", v, vals));
                 if k.solo.as_ref().is_some_and(|s| *s != cual) {
@@ -1218,7 +1218,8 @@ impl<'p> Interprete<'p> {
                     Some(Valor::List(l)) => l.borrow().iter().map(show).collect(),
                     _ => vec![],
                 };
-                Ok(match proceso::lanza(&cual, &args, &k.root) {
+                let entrada = (name == "run_with").then(|| texto(2));
+                Ok(match proceso::lanza(&cual, &args, entrada.as_deref(), &k.root) {
                     Fin::Bien(s) => ok(Valor::Str(s)),
                     Fin::NoEsta => mal("NotFound", vec![]),
                     Fin::NoVale(m) => mal("Invalid", vec![Valor::Str(m)]),

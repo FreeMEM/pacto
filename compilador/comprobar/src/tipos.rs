@@ -132,6 +132,8 @@ pub fn metodo_llave(kind: &str, metodo: &str) -> Option<(Option<&'static str>, u
         ("Clock", "now_ms") => (Some("clock.read"), 0, ty("U64")),
         // Lanza un programa, espera a que acabe y da lo que ha escrito. Otro código que no sea 0 es un error.
         ("Run", "run") => (Some("process.run"), 2, res(ty("Text"), ty("RunError"))),
+        // Lo mismo, y el programa lee por su entrada el tercer texto.
+        ("Run", "run_with") => (Some("process.run"), 3, res(ty("Text"), ty("RunError"))),
         ("Run", "restrict") => (None, 1, ty_args("Key", vec![Some(ty("Run"))])),
         _ => return None,
     })

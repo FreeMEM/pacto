@@ -1,0 +1,54 @@
+module alarga
+
+// `s += x` añade al final del mismo texto: con uno propio, uno que mira otro, un campo, uno prestado y él mismo.
+
+type Hoja {
+    titulo: Text,
+    n: U64,
+}
+
+type Libro {
+    hoja: Hoja,
+}
+
+fn firma(t: mut Text) effects { alloc } {
+    t += "!";
+    t = t + "?";
+}
+
+fn main(out: Key[Console]) effects { alloc, console.print } {
+    let mut s = "";
+    s += "";
+    for i in 0..5 { s += f"{i},"; }
+    out.print(s);
+    s += s;
+    s = s + s;
+    out.print(s);
+    let trozo = s.trim().copy();
+    s += trozo;
+    s += s.trim();
+    out.print(s.len());
+    let linea = "  hola  ";
+    let mut corta = linea.trim().copy();
+    corta += " tú";
+    out.print(f"[{corta}] [{linea}]");
+    let mut fijo = "fijo";
+    let otro = fijo.copy();
+    fijo += " no";
+    out.print(f"{fijo} {otro}");
+    let mut l = Libro { hoja: Hoja { titulo: "uno", n: 1 } };
+    l.hoja.titulo += " y dos";
+    firma(mut l.hoja.titulo);
+    out.print(l);
+    let mut varios = ["a", "b"];
+    varios[1] += "c";
+    varios[0] = varios[1] + "d";
+    out.print(varios);
+    let mut mal = "x";
+    mal = "y" + mal;
+    mal = mal + "z" + mal;
+    out.print(mal);
+    let mut largo = "";
+    for _i in 0..200000 { largo += "una línea cualquiera\n"; }
+    out.print(largo.byte_len());
+}

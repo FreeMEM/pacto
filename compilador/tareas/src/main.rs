@@ -4,6 +4,7 @@
 //! cargo tareas probar    # todas las pruebas: cargo test y el patio en Chrome
 //! cargo tareas patio     # patio/index.html y patio/pacto.wasm (el compilador en el navegador)
 //! cargo tareas fmt       # target/release/pacto y, a su lado, pacto-fmt (propio/fmt.pacto)
+//! cargo tareas propio    # lo mismo, y pacto-orden (propio/orden.pacto): check y build con PACTO_PROPIO=1
 //! cargo tareas estudio   # estudio/datos.json y estudio/index.html
 //! ```
 
@@ -48,23 +49,29 @@ pub fn node() -> Option<PathBuf> {
     vs.pop().map(|(_, p)| p)
 }
 
-/// Construye `pacto` y, con él, `pacto-fmt` a su lado: es lo que lanza `pacto fmt`.
-fn fmt() -> Result<(), String> {
+/// Construye `pacto` y, con él, estos programas de `propio/` a su lado: `pacto-fmt` es lo que lanza `pacto fmt`.
+fn propio(cuales: &[&str]) -> Result<(), String> {
     cargo(&["build", "--release", "-q"])?;
     let hechos = base().join("compilador/target/release");
-    let ok = Command::new(hechos.join("pacto")).args(["build", "propio/fmt.pacto", "-o"]).arg(hechos.join("pacto-fmt"))
-        .current_dir(base()).status().map_err(|e| format!("no puedo lanzar pacto: {e}"))?.success();
-    if ok { Ok(()) } else { Err("no se pudo construir propio/fmt.pacto".into()) }
+    for x in cuales {
+        let ok = Command::new(hechos.join("pacto")).args(["build", &format!("propio/{x}.pacto"), "-o"]).arg(hechos.join(format!("pacto-{x}")))
+            .env_remove("PACTO_PROPIO").current_dir(base()).status().map_err(|e| format!("no puedo lanzar pacto: {e}"))?.success();
+        if !ok {
+            return Err(format!("no se pudo construir propio/{x}.pacto"));
+        }
+    }
+    Ok(())
 }
 
-const USO: &str = "Uso: cargo tareas probar | patio | fmt | estudio";
+const USO: &str = "Uso: cargo tareas probar | patio | fmt | propio | estudio";
 
 fn main() -> ExitCode {
     let args: Vec<String> = std::env::args().skip(1).collect();
     let r = match args.first().map(String::as_str) {
         Some("probar") => probar::probar(),
         Some("patio") => patio::construir(),
-        Some("fmt") => fmt(),
+        Some("fmt") => propio(&["fmt"]),
+        Some("propio") => propio(&["fmt", "orden"]),
         Some("estudio") => estudio::construir(),
         _ => {
             eprintln!("{USO}");

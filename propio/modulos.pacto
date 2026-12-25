@@ -70,7 +70,8 @@ fn pon_error(
 
 /// La raíz del proyecto: la carpeta del fichero de entrada menos tantas como tramos tenga el nombre de su módulo antes del
 /// último, si coinciden (`ejemplos/informe.pacto` con `module ejemplos.informe` da la de arriba).
-fn raiz_de(entrada: ref Text, modulo: ref Text) -> Text effects { alloc } {
+/// La carpeta del proyecto: la del fichero de entrada menos los tramos del nombre de su módulo.
+pub fn raiz_de(entrada: ref Text, modulo: ref Text) -> Text effects { alloc } {
     let b = entrada.bytes();
     let mut barra = b.len();
     while barra > 0 and b[barra - 1] != 47 { barra -= 1; }
@@ -156,9 +157,23 @@ fn busca(p: ref Programa, nombre: ref Text) -> Option[U64] {
     None
 }
 
+/// Una ruta escrita desde la carpeta `en`, para la máquina. Con `en` vacía, tal cual.
+pub fn desde(en: ref Text, ruta: ref Text) -> Text effects { alloc } {
+    if en == "" or ruta.starts_with("/") { ruta.copy() } else { en + "/" + ruta }
+}
+
+/// La misma, para una llave de toda la máquina (`--root /`), que no quiere la barra de delante.
+pub fn para_llave(en: ref Text, ruta: ref Text) -> Text effects { alloc } {
+    if en == "" { return ruta.copy(); }
+    let b = desde(ref en, ref ruta).bytes();
+    let mut i: U64 = 0;
+    while i < b.len() and b[i] == 47 { i += 1; }
+    lexico.trozo_de(ref b, i, b.len())
+}
+
 /// Lo que hay en un fichero, tal cual: `read_text` cambiaría los saltos de línea. `None` si no se puede leer o no es texto.
-pub fn lee(ruta: ref Text, leer: ref Key[FsRead]) -> Option[Text] effects { alloc, fs.read } {
-    match leer.read_bytes(ruta.copy()) { Ok(b) => b.utf8(), Err(_) => None }
+pub fn lee(en: ref Text, ruta: ref Text, leer: ref Key[FsRead]) -> Option[Text] effects { alloc, fs.read } {
+    match leer.read_bytes(para_llave(ref en, ref ruta)) { Ok(b) => b.utf8(), Err(_) => None }
 }
 
 /// Lee los módulos que usa `i`, y los que usen ellos. `camino`: los que se están leyendo, para ver los ciclos.
@@ -167,6 +182,7 @@ fn sigue(
     i: U64,
     camino: mut List[U64],
     raiz: ref Text,
+    en: ref Text,
     leer: ref Key[FsRead],
 ) effects { alloc, fs.read } {
     let usos = analizador.hijo(ref p.l.arbol, p.modulos[i].raiz, 2);
@@ -192,7 +208,7 @@ fn sigue(
             continue;
         }
         let ruta = ruta_en(ref raiz, ref nombre);
-        let Some(fuente) = lee(ref ruta, ref leer) else {
+        let Some(fuente) = lee(ref en, ref ruta, ref leer) else {
             pon_error(mut p, i, f, "E1101", f"no encuentro el módulo {nombre}: busqué {ruta}", []);
             continue;
         };
@@ -214,7 +230,7 @@ fn sigue(
                     };
                     p.errores.push(Mal { fichero: suyo, fallo: fallo });
                 } else {
-                    entra(mut p, l, ref fuente, suyo, mut camino, ref raiz, ref leer);
+                    entra(mut p, l, ref fuente, suyo, mut camino, ref raiz, ref en, ref leer);
                 }
             },
         }
@@ -229,6 +245,7 @@ fn entra(
     suyo: U64,
     camino: mut List[U64],
     raiz: ref Text,
+    en: ref Text,
     leer: ref Key[FsRead],
 ) effects { alloc, fs.read } {
     let j = p.modulos.len();
@@ -250,7 +267,7 @@ fn entra(
         break;
     }
     camino.push(j);
-    sigue(mut p, j, mut camino, ref raiz, ref leer);
+    sigue(mut p, j, mut camino, ref raiz, ref en, ref leer);
     let _hecho = camino.pop();
 }
 
@@ -260,7 +277,12 @@ fn nombre_escrito(l: ref Leido, n: U32) -> Text effects { alloc } {
 }
 
 /// Lee el programa que empieza en `entrada`, cuyo texto es `fuente`, y lo junta.
-pub fn carga(entrada: ref Text, fuente: ref Text, leer: ref Key[FsRead]) -> Programa effects { alloc, fs.read } {
+pub fn carga(
+    entrada: ref Text,
+    fuente: ref Text,
+    en: ref Text,
+    leer: ref Key[FsRead],
+) -> Programa effects { alloc, fs.read } {
     let nada = Nodo { forma: Forma.Nada, ficha: 0, dato: 0, primero: 0, cuantos: 0 };
     let vacio = Leido { fichas: [], comentarios: [], arbol: Arbol { nodos: [nada], hijos: [], raiz: 0 } };
     let mut p = Programa {
@@ -278,7 +300,7 @@ pub fn carga(entrada: ref Text, fuente: ref Text, leer: ref Key[FsRead]) -> Prog
     if not p.errores.is_empty() { return p; }
     let raiz = raiz_de(ref entrada, ref p.modulos[0].nombre);
     let mut camino: List[U64] = [0];
-    sigue(mut p, 0, mut camino, ref raiz, ref leer);
+    sigue(mut p, 0, mut camino, ref raiz, ref en, ref leer);
     if p.modulos.len() == 1 or not p.errores.is_empty() { return p; }
     junta(p)
 }

@@ -58,10 +58,10 @@ pub fn de_dicho(c: ref Comprobador, d: ref Dicho) -> Nota effects { alloc } {
     }
 }
 
-/// Lee un programa, con los módulos que use, y dice lo que está mal. `None` si no se puede leer.
-pub fn de_programa(ruta: ref Text, disco: ref Key[FsRead]) -> Option[Informe] effects { alloc, fs.read } {
-    let Some(fuente) = modulos.lee(ref ruta, ref disco) else { return None; };
-    let p = modulos.carga(ref ruta, ref fuente, ref disco);
+/// Lee un programa, con los módulos que use, y dice lo que está mal. `en`: la carpeta desde la que se escribe `ruta`. `None` si no se puede leer.
+pub fn de_programa(ruta: ref Text, en: ref Text, disco: ref Key[FsRead]) -> Option[Informe] effects { alloc, fs.read } {
+    let Some(fuente) = modulos.lee(ref en, ref ruta, ref disco) else { return None; };
+    let p = modulos.carga(ref ruta, ref fuente, ref en, ref disco);
     let mut i = Informe { rutas: p.rutas.copy(), fuentes: p.fuentes.copy(), errores: [], avisos: [] };
     if not p.errores.is_empty() {
         for e in p.errores { i.errores.push(de_mal(ref e)); }
@@ -129,6 +129,9 @@ fn tipo(n: ref Nota) -> Text {
     if codigo == "E1301" { return "falta_unsafe"; }
     if codigo == "E1302" { return "tipo_no_cruza"; }
     if codigo == "E1303" { return "puntero_escapa"; }
+    if codigo == "E1304" { return "no_coincide_con_c"; }
+    if codigo == "E1305" { return "biblioteca_no_encontrada"; }
+    if codigo == "E1306" { return "biblioteca_no_disponible"; }
     if codigo == "E1307" { return "unsafe_sin_motivo"; }
     if codigo == "E1401" { return "parametro_de_tipo"; }
     if codigo == "E1402" { return "operacion_de_parametro"; }

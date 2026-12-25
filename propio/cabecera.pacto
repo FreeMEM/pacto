@@ -1,0 +1,401 @@
+module propio.cabecera level 1
+
+// Las funciones que declaran unas cabeceras de C, leídas del árbol que escribe clang (`-ast-dump=json`). Es la mitad de
+// compilador/pacto/src/biblioteca.rs que solo sabe de C: al cambiar uno hay que cambiar el otro.
+//
+// El árbol de una biblioteca grande ocupa decenas de megas y de él solo hacen falta unos pocos nombres: se recorre una vez,
+// saltando lo demás sin guardarlo.
+
+use propio.lexico
+use propio.nombres
+use propio.nombres.{Nombres}
+
+/// Qué clase de tipo de C es. `Enum`: 32 bits, y su signo lo elige el compilador de C. `Otro`: lo que no cruza.
+pub enum De { Entero, Enum, Decimal, Logico, Nada, Puntero, Otro }
+
+/// Lo que de un tipo de C importa para llamarlo. `a`: a qué apunta un puntero; `fijo`, si C promete no escribir ahí.
+pub type TipoC {
+    de: De,
+    bits: U32,
+    con_signo: Bool,
+    a: U64,
+    fijo: Bool,
+    nombre: Text,
+}
+
+pub type ParamC {
+    nombre: Text,
+    tipo: U64,
+}
+
+/// Una función. `escrito`: sus tipos, como los escribe la cabecera; `variable`: si acaba en `...`.
+pub type FuncionC {
+    nombre: Text,
+    devuelve: U64,
+    params: List[ParamC],
+    variable: Bool,
+    escrito: Text,
+}
+
+/// Lo leído. Un tipo es su número en `tipos`.
+pub type Cabecera {
+    tipos: List[TipoC],
+    funciones: List[FuncionC],
+    /// Los `typedef`: el nombre `k` de `alias` es lo que dice `debajo[k]`.
+    alias: Nombres,
+    debajo: List[Text],
+}
+
+// --- el JSON ---
+
+type Cursor {
+    b: List[U8],
+    i: U64,
+}
+
+fn byte(c: ref Cursor) -> U8 { if c.i < c.b.len() { c.b[c.i] } else { 0 } }
+
+/// Si queda algo en la lista o el objeto en el que se está; si no, sale de él. Lo que queda está en el cursor.
+fn queda(c: mut Cursor) -> Bool {
+    while byte(ref c) == 32
+            or byte(ref c) == 10
+            or byte(ref c) == 13
+            or byte(ref c) == 9
+            or byte(ref c) == 44
+            or byte(ref c) == 58 {
+        c.i += 1;
+    }
+    let x = byte(ref c);
+    if x == 93 or x == 125 or x == 0 {
+        c.i += 1;
+        return false;
+    }
+    true
+}
+
+/// Pasa por encima de un texto, desde sus comillas.
+fn salta_texto(c: mut Cursor) {
+    c.i += 1;
+    while c.i < c.b.len() and c.b[c.i] != 34 { c.i += if c.b[c.i] == 92 { 2 } else { 1 }; }
+    c.i += 1;
+}
+
+/// Pasa por encima de un valor.
+fn salta(c: mut Cursor) {
+    let mut dentro: U64 = 0;
+    while c.i < c.b.len() {
+        let x = c.b[c.i];
+        if x == 34 {
+            salta_texto(mut c);
+        } else if x == 123 or x == 91 {
+            dentro += 1;
+            c.i += 1;
+            continue;
+        } else if x == 125 or x == 93 {
+            // El final de donde está el valor no es suyo.
+            if dentro == 0 { return (); }
+            dentro -= 1;
+            c.i += 1;
+        } else {
+            if dentro == 0 and x == 44 { return (); }
+            c.i += 1;
+            continue;
+        }
+        if dentro == 0 { return (); }
+    }
+}
+
+/// El texto que hay en el cursor; vacío si no es un texto.
+fn texto(c: mut Cursor) -> Text effects { alloc } {
+    if byte(ref c) != 34 {
+        salta(mut c);
+        return "";
+    }
+    let desde = c.i + 1;
+    salta_texto(mut c);
+    let hasta = if c.i - 1 < c.b.len() { c.i - 1 } else { c.b.len() };
+    let mut limpio: List[U8] = [];
+    let mut i = desde;
+    while i < hasta {
+        // Lo que clang escapa en un nombre o un tipo son comillas y barras.
+        if c.b[i] == 92 and i + 1 < hasta { i += 1; }
+        limpio.push(c.b[i]);
+        i += 1;
+    }
+    limpio.utf8().unwrap_or("?")
+}
+
+/// Una declaración del árbol. `tipo`: el que hay debajo de los `typedef`, si clang lo dice; `dentro`: dónde empieza lo suyo.
+type Hoja {
+    clase: Text,
+    nombre: Text,
+    tipo: Text,
+    escrito: Text,
+    variable: Bool,
+    dentro: U64,
+}
+
+fn hoja(c: mut Cursor) -> Hoja effects { alloc } {
+    let mut h = Hoja { clase: "", nombre: "", tipo: "", escrito: "", variable: false, dentro: 0 };
+    c.i += 1;
+    while queda(mut c) {
+        let clave = texto(mut c);
+        if not queda(mut c) { return h; }
+        match clave {
+            "kind" => { h.clase = texto(mut c); },
+            "name" => { h.nombre = texto(mut c); },
+            "variadic" => {
+                h.variable = byte(ref c) == 116;
+                salta(mut c);
+            },
+            "type" => {
+                c.i += 1;
+                while queda(mut c) {
+                    let cual = texto(mut c);
+                    if not queda(mut c) { return h; }
+                    match cual {
+                        "qualType" => { h.escrito = texto(mut c); },
+                        "desugaredQualType" => { h.tipo = texto(mut c); },
+                        _ => salta(mut c),
+                    }
+                }
+                if h.tipo == "" { h.tipo = h.escrito.copy(); }
+            },
+            "inner" => {
+                h.dentro = c.i;
+                salta(mut c);
+            },
+            _ => salta(mut c),
+        }
+    }
+    h
+}
+
+// --- los tipos ---
+
+/// Si acaba así.
+fn acaba(t: ref Text, en: ref Text) -> Bool effects { alloc } {
+    let b = t.bytes();
+    let f = en.bytes();
+    if b.len() < f.len() { return false; }
+    for k in 0..f.len() { if b[b.len() - f.len() + k] != f[k] { return false; } }
+    true
+}
+
+/// Sin los últimos `n` bytes.
+fn sin_final(t: ref Text, n: U64) -> Text effects { alloc } {
+    let b = t.bytes();
+    lexico.trozo_de(ref b, 0, b.len() - n)
+}
+
+/// Sin los primeros `n` bytes.
+fn sin_principio(t: ref Text, n: U64) -> Text effects { alloc } {
+    let b = t.bytes();
+    lexico.trozo_de(ref b, n, b.len())
+}
+
+fn nuevo(m: mut Cabecera, de: De, bits: U32, con_signo: Bool) -> U64 effects { alloc } {
+    m.tipos.push(TipoC { de: de, bits: bits, con_signo: con_signo, a: 0, fijo: false, nombre: "" });
+    m.tipos.len() - 1
+}
+
+fn otro(m: mut Cabecera, t: Text) -> U64 effects { alloc } {
+    let k = nuevo(mut m, De.Otro, 0, false);
+    m.tipos[k].nombre = t;
+    k
+}
+
+fn puntero(m: mut Cabecera, a: U64, fijo: Bool) -> U64 effects { alloc } {
+    let k = nuevo(mut m, De.Puntero, 0, false);
+    m.tipos[k].a = a;
+    m.tipos[k].fijo = fijo;
+    k
+}
+
+/// Un tipo leído, y si es `const`.
+type Visto {
+    tipo: U64,
+    fijo: Bool,
+}
+
+fn mira(m: mut Cabecera, escrito: ref Text, saltos: U64) -> Visto effects { alloc } {
+    let mut t = escrito.trim().copy();
+    let mut fijo = false;
+    // Una función o un vector como argumento son un puntero.
+    if t.contains("(*") or t.contains("(^") or acaba(ref t, ref "]") or acaba(ref t, ref ")") {
+        let a = otro(mut m, t);
+        return Visto { tipo: puntero(mut m, a, false), fijo: false };
+    }
+    let mut sigue = true;
+    while sigue {
+        sigue = false;
+        for q in ["const", "volatile", "restrict", "__restrict"] {
+            if acaba(ref t, ref q) {
+                let r = sin_final(ref t, q.byte_len());
+                if acaba(ref r, ref "*") or acaba(ref r, ref " ") {
+                    if q == "const" { fijo = true; }
+                    t = r.trim().copy();
+                    sigue = true;
+                }
+            }
+            // En `const char *`, lo fijo es el `char`: lo mira la llamada de dentro.
+            if t.starts_with(q) and not (q == "const" and acaba(ref t, ref "*")) {
+                let r = sin_principio(ref t, q.byte_len());
+                if r.starts_with(" ") {
+                    if q == "const" { fijo = true; }
+                    t = r.trim().copy();
+                    sigue = true;
+                }
+            }
+        }
+    }
+    if acaba(ref t, ref "*") {
+        let suyo = sin_final(ref t, 1);
+        let a = mira(mut m, ref suyo, saltos);
+        return Visto { tipo: puntero(mut m, a.tipo, a.fijo), fijo: fijo };
+    }
+    let tipo = match t {
+        "void" => nuevo(mut m, De.Nada, 0, false),
+        "_Bool" => nuevo(mut m, De.Logico, 0, false),
+        "bool" => nuevo(mut m, De.Logico, 0, false),
+        "float" => nuevo(mut m, De.Decimal, 32, false),
+        "double" => nuevo(mut m, De.Decimal, 64, false),
+        // `char` tiene signo en x86-64 y no en ARM64: como puntero da igual, y suelto vale cualquiera.
+        "char" => nuevo(mut m, De.Entero, 8, true),
+        "signed char" => nuevo(mut m, De.Entero, 8, true),
+        "unsigned char" => nuevo(mut m, De.Entero, 8, false),
+        "short" => nuevo(mut m, De.Entero, 16, true),
+        "unsigned short" => nuevo(mut m, De.Entero, 16, false),
+        "int" => nuevo(mut m, De.Entero, 32, true),
+        "unsigned int" => nuevo(mut m, De.Entero, 32, false),
+        // Linux de 64 bits: long son 64.
+        "long" => nuevo(mut m, De.Entero, 64, true),
+        "long long" => nuevo(mut m, De.Entero, 64, true),
+        "unsigned long" => nuevo(mut m, De.Entero, 64, false),
+        "unsigned long long" => nuevo(mut m, De.Entero, 64, false),
+        _ => {
+            if t.starts_with("enum ") {
+                nuevo(mut m, De.Enum, 0, false)
+            } else {
+                let k: U64 = nombres.numero(mut m.alias, ref t);
+                let d = if k < m.debajo.len() { m.debajo[k].copy() } else { "" };
+                if d != "" and d != t and saltos < 32 {
+                    let v = mira(mut m, ref d, saltos + 1);
+                    if v.fijo { fijo = true; }
+                    v.tipo
+                } else {
+                    otro(mut m, t)
+                }
+            }
+        },
+    };
+    Visto { tipo: tipo, fijo: fijo }
+}
+
+fn tipo_de(m: mut Cabecera, escrito: ref Text) -> U64 effects { alloc } { mira(mut m, ref escrito, 0).tipo }
+
+/// El tipo que devuelve, de `int (const char *, void (*)(int))`: lo de antes del paréntesis de los argumentos.
+fn retorno(q: ref Text) -> Text effects { alloc } {
+    let b = q.bytes();
+    let mut hondo: I64 = 0;
+    let mut i = b.len();
+    while i > 0 {
+        i -= 1;
+        if b[i] == 41 { hondo += 1; }
+        if b[i] == 40 {
+            hondo -= 1;
+            if hondo == 0 { return lexico.trozo_de(ref b, 0, i); }
+        }
+    }
+    q.copy()
+}
+
+/// Una función, con sus tipos aún como los escribe clang.
+type Cruda {
+    hoja: Hoja,
+    params: List[Hoja],
+}
+
+/// Lee el árbol de clang. De las funciones, solo las que se llaman como dice `quiero`; si una sale varias veces, vale la
+/// última.
+pub fn lee(arbol: ref Text, quiero: ref List[Text]) -> Cabecera effects { alloc } {
+    let mut m = Cabecera { tipos: [], funciones: [], alias: nombres.nuevos(), debajo: [] };
+    let mut crudas: List[Cruda] = [];
+    let mut c = Cursor { b: arbol.bytes(), i: 0 };
+    if not queda(mut c) { return m; }
+    let raiz = hoja(mut c);
+    if raiz.dentro == 0 { return m; }
+    c.i = raiz.dentro + 1;
+    while queda(mut c) {
+        let h = hoja(mut c);
+        if h.clase == "TypedefDecl" {
+            let k: U64 = nombres.numero(mut m.alias, ref h.nombre);
+            while m.debajo.len() <= k { m.debajo.push(""); }
+            m.debajo[k] = h.tipo.copy();
+            continue;
+        }
+        if h.clase != "FunctionDecl" or not quiero.contains(h.nombre) { continue; }
+        let mut params: List[Hoja] = [];
+        if h.dentro != 0 {
+            let sigue = c.i;
+            c.i = h.dentro + 1;
+            while queda(mut c) {
+                let p = hoja(mut c);
+                if p.clase == "ParmVarDecl" { params.push(p); }
+            }
+            c.i = sigue;
+        }
+        crudas.push(Cruda { hoja: h, params: params });
+    }
+    for x in crudas {
+        let mut params: List[ParamC] = [];
+        for k in 0..x.params.len() {
+            let p = ref x.params[k];
+            params.push(ParamC {
+                nombre: if p.nombre == "" { f"a{k}" } else { p.nombre.copy() },
+                tipo: tipo_de(mut m, ref p.tipo),
+            });
+        }
+        let suyo = retorno(ref x.hoja.escrito);
+        let f = FuncionC {
+            nombre: x.hoja.nombre.copy(),
+            devuelve: tipo_de(mut m, ref suyo),
+            params: params,
+            variable: x.hoja.variable,
+            escrito: x.hoja.escrito.copy(),
+        };
+        match cual(ref m, ref x.hoja.nombre) {
+            Some(k) => { m.funciones[k] = f; },
+            None => m.funciones.push(f),
+        }
+    }
+    m
+}
+
+/// El número de la función que se llama así.
+pub fn cual(m: ref Cabecera, nombre: ref Text) -> Option[U64] {
+    for k in 0..m.funciones.len() { if m.funciones[k].nombre == nombre { return Some(k); } }
+    None
+}
+
+/// Cómo se escribe en Pacto un tipo de C, para el arreglo.
+pub fn en_pacto(m: ref Cabecera, k: U64) -> Text effects { alloc } {
+    let t = ref m.tipos[k];
+    match t.de {
+        De.Entero => f"{if t.con_signo { "I" } else { "U" }}{t.bits}",
+        De.Enum => "I32",
+        De.Decimal => f"F{t.bits}",
+        De.Logico => "Bool",
+        De.Nada => "()",
+        De.Otro => f"<{t.nombre}>",
+        De.Puntero => {
+            let a = ref m.tipos[t.a];
+            match a.de {
+                De.Entero => if a.bits == 8 { "CPtr[U8]" } else { f"CPtr[{en_pacto(ref m, t.a)}]" },
+                De.Decimal => f"CPtr[{en_pacto(ref m, t.a)}]",
+                De.Puntero => f"CPtr[{en_pacto(ref m, t.a)}]",
+                _ => "CPtr[()]",
+            }
+        },
+    }
+}

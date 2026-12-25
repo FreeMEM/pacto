@@ -1,0 +1,379 @@
+module propio.orden level 1
+
+// La orden `pacto` en Pacto: `check` y `build`, que dicen y hacen lo mismo que las de Rust (compilador/pacto/src/main.rs y
+// construir.rs). Lo que se compila le llega a clang por la entrada, así que no quedan ficheros por medio.
+//
+// La lanza `pacto` (compilador/pacto/src/propio.rs) con las llaves de toda la máquina (`--root /`), para que valga cualquier
+// ruta, y con `--en CARPETA` delante: la carpeta desde la que se escriben. Sin `--en`, las rutas son desde su carpeta.
+
+use propio.arranque.{Destino}
+use propio.baja
+use propio.base
+use propio.biblioteca
+use propio.biblioteca.{Enlace}
+use propio.comprobador
+use propio.demuestra
+use propio.genera
+use propio.informe
+use propio.informe.{Informe}
+use propio.lexico
+use propio.modulos
+use propio.tipador
+
+/// Lo que se pide a `build`.
+type Pedido {
+    en: Text,
+    programa: Text,
+    salida: Text,
+    destino: Destino,
+    solo_llvm: Bool,
+}
+
+/// Un programa escrito para LLVM y lo que hay que enlazar con él.
+type Escrito {
+    ll: Text,
+    enlace: Enlace,
+}
+
+fn uso() -> Text {
+    "Uso:\n  pacto check programa.pacto [--json]\n  pacto build programa.pacto [-o SALIDA] [--target x86_64|aarch64|wasm32-wasip1] [--emit-llvm]"
+}
+
+/// Lo que dice una variable de entorno, si está.
+fn del_entorno(p: ref Key[Run], nombre: Text) -> Option[Text] effects { alloc, process.run } {
+    let r = p.run("printenv", [nombre]);
+    match r { Ok(t) => Some(t.trim().copy()), Err(_) => None }
+}
+
+fn nativo(p: ref Key[Run]) -> Destino effects { alloc, process.run } {
+    let r = p.run("uname", ["-m"]);
+    match r {
+        Ok(t) => if t.trim() == "aarch64" { Destino.Arm } else { Destino.X86 },
+        Err(_) => Destino.X86,
+    }
+}
+
+/// Como lo llama LLVM.
+fn triple(d: Destino) -> Text {
+    match d {
+        Destino.X86 => "x86_64-unknown-linux-gnu",
+        Destino.Arm => "aarch64-unknown-linux-gnu",
+        Destino.Wasm => "wasm32-unknown-wasip1",
+    }
+}
+
+/// La ruta de un programa sin su `.pacto`, o sin lo que lleve tras el último punto de su nombre.
+fn sin_extension(ruta: ref Text) -> Text effects { alloc } {
+    let b = ruta.bytes();
+    let mut hasta = b.len();
+    let mut i = b.len();
+    while i > 0 {
+        i -= 1;
+        if b[i] == 47 { break; }
+        if b[i] == 46 {
+            if i > 0 and b[i - 1] != 47 { hasta = i; }
+            break;
+        }
+    }
+    lexico.trozo_de(ref b, 0, hasta)
+}
+
+fn dice_en(out: ref Key[Console], i: ref Informe) effects { alloc, console.print } {
+    for l in informe.en_texto(ref i) { out.print_error(l); }
+}
+
+fn check(
+    args: ref List[Text],
+    en: ref Text,
+    out: ref Key[Console],
+    leer: ref Key[FsRead],
+) -> U8 effects { alloc, console.print, fs.read } {
+    if args.len() < 2 {
+        out.print_error(uso());
+        return 2;
+    }
+    let ruta = ref args[1];
+    let Some(i) = informe.de_programa(ref ruta, ref en, ref leer) else {
+        out.print_error(f"no puedo leer {ruta}");
+        return 1;
+    };
+    let bien = i.errores.is_empty();
+    if args.contains("--json") {
+        for l in informe.en_json(ref i) { out.print(l); }
+        return if bien { 0 } else { 1 };
+    }
+    dice_en(ref out, ref i);
+    if not bien { return 1; }
+    let n = i.avisos.len();
+    out.print_error(if n > 0 { f"{ruta}: correcto ({n} aviso(s))" } else { f"{ruta}: correcto" });
+    0
+}
+
+/// Lee las opciones de `build`. `Err`: lo que está mal.
+fn pide(args: ref List[Text], en: ref Text, p: ref Key[Run]) -> Result[Pedido, Text] effects { alloc, process.run } {
+    if args.len() < 2 { return Err(uso()); }
+    let mut salida = "";
+    let mut destino = nativo(ref p);
+    let mut solo_llvm = false;
+    let mut i: U64 = 2;
+    while i < args.len() {
+        let suyo = if i + 1 < args.len() { args[i + 1].copy() } else { "" };
+        match args[i] {
+            "-o" => {
+                salida = suyo;
+                i += 1;
+            },
+            "--target" => {
+                match suyo {
+                    "x86_64" => { destino = Destino.X86; },
+                    "x86-64" => { destino = Destino.X86; },
+                    "aarch64" => { destino = Destino.Arm; },
+                    "arm64" => { destino = Destino.Arm; },
+                    "wasm32-wasip1" => { destino = Destino.Wasm; },
+                    "wasm32" => { destino = Destino.Wasm; },
+                    "wasm" => { destino = Destino.Wasm; },
+                    "wasi" => { destino = Destino.Wasm; },
+                    _ => { return Err(f"destino desconocido '{suyo}': usa x86_64, aarch64 o wasm32-wasip1"); },
+                }
+                i += 1;
+            },
+            "--emit-llvm" => { solo_llvm = true; },
+            _ => { return Err(f"opción desconocida '{args[i]}'\n{uso()}"); },
+        }
+        i += 1;
+    }
+    if salida == "" {
+        let sin = sin_extension(ref args[1]);
+        salida = if solo_llvm { sin + ".ll" } else { sin };
+    }
+    Ok(Pedido { en: en.copy(), programa: args[1].copy(), salida: salida, destino: destino, solo_llvm: solo_llvm })
+}
+
+/// Un programa ya comprobado, escrito para LLVM. `Err`: el código con el que se acaba, con el fallo ya dicho.
+fn escribe(
+    q: ref Pedido,
+    out: ref Key[Console],
+    leer: ref Key[FsRead],
+    lanza: ref Key[Run],
+) -> Result[Escrito, U8] effects { alloc, console.print, fs.read, process.run } {
+    let ruta = ref q.programa;
+    let Some(fuente) = modulos.lee(ref q.en, ref ruta, ref leer) else {
+        out.print_error(f"no puedo leer {ruta}");
+        return Err(1);
+    };
+    let p = modulos.carga(ref ruta, ref fuente, ref q.en, ref leer);
+    let rutas = p.rutas.copy();
+    let fuentes = p.fuentes.copy();
+    let mut i = Informe { rutas: rutas.copy(), fuentes: fuentes.copy(), errores: [], avisos: [] };
+    for e in p.errores { i.errores.push(informe.de_mal(ref e)); }
+    if not i.errores.is_empty() {
+        dice_en(ref out, ref i);
+        return Err(1);
+    }
+    let raiz = modulos.raiz_de(ref ruta, ref p.modulos[0].nombre);
+    let raiz = modulos.desde(ref q.en, ref raiz);
+    let c = comprobador.comprueba(p);
+    for e in c.errores { i.errores.push(informe.de_dicho(ref c, ref e)); }
+    for e in c.avisos { i.avisos.push(informe.de_dicho(ref c, ref e)); }
+    dice_en(ref out, ref i);
+    if not i.errores.is_empty() { return Err(1); }
+    i.avisos = [];
+    let mut t = tipador.tipa(c);
+    let mut enlace = biblioteca.nada();
+    if t.c.errores.is_empty() {
+        let usadas = biblioteca.usadas(ref t.c);
+        if q.destino == Destino.Wasm and not usadas.is_empty() {
+            let que = f"'{usadas[0].lib}' es una biblioteca de C y no hay cómo enlazarla para wasm32-wasip1";
+            t.c.d = base.fuera();
+            base.mal(mut t.c, "E1306", que, usadas[0].ficha);
+        } else if not q.solo_llvm {
+            // Escribir para LLVM no enlaza nada: no hace falta tener las bibliotecas.
+            enlace = biblioteca.prepara(mut t.c, ref raiz, ref lanza);
+        }
+    }
+    for e in t.c.errores { i.errores.push(informe.de_dicho(ref t.c, ref e)); }
+    if not i.errores.is_empty() {
+        dice_en(ref out, ref i);
+        return Err(1);
+    }
+    let mut m = baja.baja(t);
+    let _quitadas = demuestra.demuestra(mut m);
+    let mut da = "";
+    for l in genera.genera(m, ref rutas, ref fuentes, q.destino) {
+        for x in l {
+            da += x;
+            da += "\n";
+        }
+    }
+    Ok(Escrito { ll: da, enlace: enlace })
+}
+
+/// Lo que pide clang de más para un destino. `Err`: lo que falta.
+fn para(d: Destino, p: ref Key[Run]) -> Result[List[Text], Text] effects { alloc, process.run } {
+    match d {
+        Destino.Wasm => {
+            // La libc va a mano y sin las bibliotecas de clang: las ayudas que pida LLVM las trae libpacto_rt.a.
+            let mut en: List[Text] = [];
+            match del_entorno(ref p, "PACTO_WASI_SYSROOT") {
+                Some(r) => { en = [r + "/lib/wasm32-wasip1", r + "/lib/wasm32-wasi", r]; },
+                None => {
+                    let r = "/usr/share/wasi-sysroot";
+                    en = [r + "/lib/wasm32-wasip1", r + "/lib/wasm32-wasi", r];
+                    let rust = p.run("rustc", ["--print", "target-libdir", "--target", "wasm32-wasip1"]);
+                    match rust {
+                        Ok(t) => en.push(f"{t.trim()}/self-contained"),
+                        Err(_) => {},
+                    }
+                },
+            }
+            for libc in en {
+                let inicio = libc + "/crt1-command.o";
+                let suya = libc + "/libc.a";
+                if biblioteca.existe(ref p, "-f", ref inicio) and biblioteca.existe(ref p, "-f", ref suya) {
+                    return Ok(["-nostdlib", "-Wl,-z,stack-size=8388608", "-Wl,--strip-debug", inicio, suya]);
+                }
+            }
+            Err(
+                "para compilar para wasm32-wasip1 falta la libc de WASI: 'rustup target add wasm32-wasip1', el paquete wasi-libc o PACTO_WASI_SYSROOT",
+            )
+        },
+        _ => {
+            if d == nativo(ref p) { return Ok([]); }
+            let es_arm = d == Destino.Arm;
+            let suyo = del_entorno(ref p, "PACTO_SYSROOT");
+            let propio = suyo.is_some();
+            let raiz = suyo.unwrap_or(if es_arm { "/usr/aarch64-linux-gnu" } else { "/usr/x86_64-linux-gnu" });
+            if not biblioteca.existe(ref p, "-d", ref raiz) {
+                let paquete = if es_arm {
+                    "gcc-aarch64-linux-gnu libc6-dev-arm64-cross"
+                } else {
+                    "gcc-x86-64-linux-gnu libc6-dev-amd64-cross"
+                };
+                return Err(
+                    f"para compilar para {triple(d)} falta su libc en {raiz}: instala {paquete} (o indica otra en PACTO_SYSROOT)",
+                );
+            }
+            Ok(if propio { [f"--sysroot={raiz}", "-fuse-ld=lld"] } else { ["-fuse-ld=lld"] })
+        },
+    }
+}
+
+/// Compila con clang lo escrito para LLVM y lo enlaza con la biblioteca de ejecución.
+fn enlaza(
+    q: ref Pedido,
+    e: Escrito,
+    out: ref Key[Console],
+    p: ref Key[Run],
+) -> U8 effects { alloc, console.print, process.run } {
+    let d = q.destino;
+    if p.run("clang", ["--version"]).is_err() {
+        out.print_error(f"pacto build necesita clang (con soporte para {triple(d)}): instálalo y vuelve a probar");
+        return 2;
+    }
+    let Some(rt) = del_entorno(ref p, "PACTO_RT") else {
+        let para = match d {
+            Destino.Wasm => " --target wasm32-wasip1",
+            Destino.Arm => if d == nativo(ref p) { "" } else { " --target aarch64-unknown-linux-gnu" },
+            Destino.X86 => if d == nativo(ref p) { "" } else { " --target x86_64-unknown-linux-gnu" },
+        };
+        out.print_error(
+            f"no encuentro libpacto_rt.a para {triple(d)}: constrúyela con 'cargo build --release -p pacto-rt{para}' (o indica su ruta en PACTO_RT)",
+        );
+        return 2;
+    };
+    let mas = match para(d, ref p) {
+        Ok(l) => l,
+        Err(e) => {
+            out.print_error(e);
+            return 2;
+        },
+    };
+    let mut args = [
+        "-O2",
+        f"--target={triple(d)}",
+        "-Wno-override-module",
+        "-x",
+        "ir",
+        "-",
+        "-x",
+        "none",
+        modulos.desde(ref q.en, ref rt),
+        "-o",
+        modulos.desde(ref q.en, ref q.salida),
+    ];
+    for x in mas { args.push(x.copy()); }
+    let suyos = del_entorno(ref p, "PACTO_CLANG").unwrap_or("");
+    for x in biblioteca.palabras(ref suyos) { args.push(x.copy()); }
+    // Lo de fuera: los trozos en C se compilan con el programa y las bibliotecas van al final.
+    let Escrito { ll, enlace } = e;
+    for x in enlace.cflags { args.push(x.copy()); }
+    for x in enlace.trozos { args.push(x.copy()); }
+    for x in enlace.libs { args.push(x.copy()); }
+    if d != Destino.Wasm { for x in ["-lm", "-ldl", "-lpthread"] { args.push(x.copy()); } }
+    let r = p.run_with("clang", args, ll);
+    match r {
+        Ok(_) => 0,
+        Err(RunError.Failed(_, _, dice)) => {
+            out.print_error(f"clang no pudo compilar {q.programa}:\n{dice}");
+            1
+        },
+        Err(e) => {
+            out.print_error(f"no puedo lanzar clang: {e}");
+            2
+        },
+    }
+}
+
+fn build(
+    args: ref List[Text],
+    en: ref Text,
+    out: ref Key[Console],
+    leer: ref Key[FsRead],
+    escribir: ref Key[FsWrite],
+    p: ref Key[Run],
+) -> U8 effects { alloc, console.print, fs.read, fs.write, process.run } {
+    let q = match pide(ref args, ref en, ref p) {
+        Ok(q) => q,
+        Err(e) => {
+            out.print_error(e);
+            return 2;
+        },
+    };
+    let e = match escribe(ref q, ref out, ref leer, ref p) {
+        Ok(t) => t,
+        Err(n) => { return n; },
+    };
+    if not q.solo_llvm { return enlaza(ref q, e, ref out, ref p); }
+    let Escrito { ll, enlace: _ } = e;
+    match escribir.write_text(modulos.para_llave(ref en, ref q.salida), ll) {
+        Ok(_) => 0,
+        Err(e) => {
+            out.print_error(f"no puedo escribir {q.salida}: {e}");
+            1
+        },
+    }
+}
+
+fn main(
+    args: List[Text],
+    out: Key[Console],
+    leer: Key[FsRead],
+    escribir: Key[FsWrite],
+    programas: Key[Run],
+) -> U8 effects { alloc, console.print, fs.read, fs.write, process.run } {
+    let mut en = "";
+    let mut suyos: List[Text] = [];
+    for k in 0..args.len() {
+        if args[0] == "--en" and k < 2 { if k == 1 { en = args[1].copy(); } } else { suyos.push(args[k].copy()); }
+    }
+    let args = suyos;
+    let cual = if args.is_empty() { "" } else { args[0].copy() };
+    match cual {
+        "check" => check(ref args, ref en, ref out, ref leer),
+        "build" => build(ref args, ref en, ref out, ref leer, ref escribir, ref programas),
+        _ => {
+            out.print_error(uso());
+            2
+        },
+    }
+}

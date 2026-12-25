@@ -1727,6 +1727,11 @@ pub fn metodo_de_llave(c: mut Comprobador, llave: ref Text, m: ref Text) -> Opti
         "FsWrite.write_bytes" => Some(DeLlave { efecto: "fs.write", aridad: 2, da: dos(mut c, res, unidad, ioerror) }),
         "FsRead.ruta_c" => Some(DeLlave { efecto: "fs.read", aridad: 1, da: dos(mut c, res, b, ioerror) }),
         "FsWrite.ruta_c" => Some(DeLlave { efecto: "fs.write", aridad: 1, da: dos(mut c, res, b, ioerror) }),
+        "Run.run_with" => {
+            let malo = c.t.s.runerror;
+            let malo = tipos.solo(mut c.t, malo);
+            Some(DeLlave { efecto: "process.run", aridad: 3, da: dos(mut c, res, b, malo) })
+        },
         "Run.run" => {
             let malo = c.t.s.runerror;
             let malo = tipos.solo(mut c.t, malo);
@@ -1758,7 +1763,13 @@ fn usa_llave(c: mut Comprobador, n: U32, b: U32, m: ref Text) -> U32 effects { a
     if s.efecto != "" { pide_efecto(mut c, ref s.efecto, f, f"'{m}' sobre una llave {como}"); }
     if m == "ruta_c" { pide_unsafe(mut c, "sacar una ruta de su llave", f); }
     // Lo que da un texto o una lista nuevos los reserva.
-    if m == "read_text" or m == "read_bytes" or m == "list" or m == "read_line" or m == "ruta_c" or m == "run" {
+    if m == "read_text"
+            or m == "read_bytes"
+            or m == "list"
+            or m == "read_line"
+            or m == "ruta_c"
+            or m == "run"
+            or m == "run_with" {
         pide_efecto(mut c, ref "alloc", f, f"'{m}' (da un texto o una lista nuevos)");
     }
     if cuantos(ref c, n) - 1 != s.aridad { mal(mut c, "E0701", f"'{m}' recibe {s.aridad} argumento(s)", f); }
@@ -1779,14 +1790,14 @@ fn usa_llave(c: mut Comprobador, n: U32, b: U32, m: ref Text) -> U32 effects { a
             }
             continue;
         }
-        if m == "run" and k == 2 {
+        if (m == "run" or m == "run_with") and k == 2 {
             let lista = c.t.s.lista;
             let textos = uno(mut c, lista, text);
             if not vale_por(mut c, textos, t) {
                 mal(
                     mut c,
                     "E0707",
-                    f"'run' recibe las opciones en una List[Text] y llega {tipos.escribe(ref c.t, t)}",
+                    f"'{m}' recibe las opciones en una List[Text] y llega {tipos.escribe(ref c.t, t)}",
                     donde,
                 );
             }

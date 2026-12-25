@@ -692,6 +692,11 @@ impl F<'_, '_> {
                 let (v, n) = (self.op(&ops[0]), self.op(&ops[1]));
                 self.texto_opt(&format!("pacto_texto_de_c_n(ptr {v}, i64 {n}"), dest)
             }
+            "m.empuja" => {
+                let (p, x) = (self.ptr_op(&ops[0]), self.ptr_op(&ops[1]));
+                self.c.i(format!("call void @pacto_texto_empuja_t(ptr {p}, ptr {x})"));
+                "0".into()
+            }
             "m.push" => {
                 let TN::List(el) = recv_t else { panic!("push sobre {recv_t:?}") };
                 let et = self.g.ty(&el);
@@ -901,16 +906,17 @@ impl F<'_, '_> {
                 self.c.i(format!("{r} = call i32 @{f}(i32 {fd}, ptr {pr}, ptr {o}, ptr {e})"));
                 self.resultado_io(dest, &r, Some(("%vec", &o)), &e, None)
             }
-            "llave.run" => {
+            "llave.run" | "llave.run_with" => {
                 let k = self.op(&ops[0]);
                 let (pr, pa) = (self.ptr_op(&ops[1]), self.ptr_op(&ops[2]));
-                let (o, e, n) = (self.c.alloca("%vec"), self.c.alloca("%vec"), self.c.alloca("i8"));
+                let pe = if n == "llave.run_with" { self.ptr_op(&ops[3]) } else { "null".into() };
+                let (o, e, cod) = (self.c.alloca("%vec"), self.c.alloca("%vec"), self.c.alloca("i8"));
                 self.c.i(format!("store %vec zeroinitializer, ptr {o}"));
                 self.c.i(format!("store %vec zeroinitializer, ptr {e}"));
-                self.c.i(format!("store i8 0, ptr {n}"));
+                self.c.i(format!("store i8 0, ptr {cod}"));
                 let r = self.c.t();
-                self.c.i(format!("{r} = call i32 @pacto_run(i32 {k}, ptr {pr}, ptr {pa}, ptr {o}, ptr {e}, ptr {n})"));
-                self.resultado_io(dest, &r, Some(("%vec", &o)), &e, Some(&n))
+                self.c.i(format!("{r} = call i32 @pacto_run(i32 {k}, ptr {pr}, ptr {pa}, ptr {pe}, ptr {o}, ptr {e}, ptr {cod})"));
+                self.resultado_io(dest, &r, Some(("%vec", &o)), &e, Some(&cod))
             }
             "llave.ruta_c" => {
                 let fd = self.op(&ops[0]);

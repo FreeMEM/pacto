@@ -1,0 +1,483 @@
+module propio.biblioteca level 1
+
+// Las bibliotecas de C de un programa: lo que dice `pacto.toml`, cómo se enlazan y si lo que declaran los bloques `extern` es
+// lo que hay en C. Hace lo mismo que compilador/pacto/src/biblioteca.rs: al cambiar uno hay que cambiar el otro. Lo que sabe
+// de C está en cabecera.pacto.
+
+use propio.analizador
+use propio.analizador.{Forma}
+use propio.base
+use propio.base.{Comprobador, cuantos, ficha, forma, hijo}
+use propio.cabecera
+use propio.cabecera.{Cabecera, De, FuncionC}
+use propio.lexico
+use propio.tipos
+use propio.toml
+use propio.toml.{Clase, Documento}
+
+/// Lo que hay que añadir a la orden de clang.
+pub type Enlace {
+    cflags: List[Text],
+    trozos: List[Text],
+    libs: List[Text],
+}
+
+/// Una biblioteca que se usa: dónde se nombra por primera vez, sus funciones y sus recursos.
+pub type Usada {
+    lib: Text,
+    ficha: U32,
+    funciones: List[U32],
+    recursos: List[U32],
+}
+
+/// Nada que enlazar.
+pub fn nada() -> Enlace { Enlace { cflags: [], trozos: [], libs: [] } }
+
+/// Las palabras de un texto, separadas por espacios o saltos de línea.
+pub fn palabras(t: ref Text) -> List[Text] effects { alloc } {
+    let mut da: List[Text] = [];
+    for l in t.lines() {
+        for x in l.split(" ") {
+            let x = x.trim();
+            if not x.is_empty() { da.push(x.copy()); }
+        }
+    }
+    da
+}
+
+/// Si hay un fichero (`-f`) o una carpeta (`-d`) en una ruta de la máquina.
+pub fn existe(p: ref Key[Run], que: Text, ruta: ref Text) -> Bool effects { alloc, process.run } {
+    p.run("test", [que, ruta.copy()]).is_ok()
+}
+
+/// Un nombre como lo llama C: sin su módulo delante.
+fn simbolo(t: ref Text) -> Text effects { alloc } {
+    let partes = t.split(".");
+    partes[partes.len() - 1].copy()
+}
+
+fn escrito(c: ref Comprobador, n: U32) -> Text effects { alloc } { c.l.fichas[ficha(ref c, n)].texto.copy() }
+
+/// Las bibliotecas que usa el programa, por orden: primero las de las funciones y luego las que solo tienen recursos.
+pub fn usadas(c: ref Comprobador) -> List[Usada] effects { alloc } {
+    // De qué bloque es cada cosa.
+    let mut bloque: List[U32] = [];
+    for _k in 0..c.l.arbol.nodos.len() { bloque.push(0); }
+    for n in 0..c.l.arbol.nodos.len() {
+        if forma(ref c, n) != Forma.Externo { continue; }
+        let dentro = hijo(ref c, n, 1);
+        for j in 0..cuantos(ref c, dentro) { bloque[hijo(ref c, dentro, j)] = n; }
+    }
+    let mut da: List[Usada] = [];
+    for con_recursos in [false, true] {
+        for n in c.cosas {
+            if bloque[n] == 0 or (forma(ref c, n) == Forma.Recurso) != con_recursos { continue; }
+            let lib = escrito(ref c, hijo(ref c, bloque[n], 0));
+            let mut k: U64 = 0;
+            while k < da.len() and da[k].lib != lib { k += 1; }
+            if k == da.len() { da.push(Usada { lib: lib, ficha: ficha(ref c, n), funciones: [], recursos: [] }); }
+            if con_recursos { da[k].recursos.push(n); } else { da[k].funciones.push(n); }
+        }
+    }
+    da
+}
+
+fn e1305(c: mut Comprobador, mensaje: Text, f: U32, arreglos: List[lexico.Arreglo]) effects { alloc } {
+    base.mal_con(mut c, "E1305", mensaje, f, arreglos);
+}
+
+/// Lee `pacto.toml`, busca cada biblioteca y compara las declaraciones con sus cabeceras. Lo que está mal queda en los errores
+/// del comprobador. `raiz`: la carpeta del proyecto.
+pub fn prepara(c: mut Comprobador, raiz: ref Text, p: ref Key[Run]) -> Enlace effects { alloc, process.run } {
+    let mut enlace = nada();
+    let libs = usadas(ref c);
+    if libs.is_empty() { return enlace; }
+    c.d = base.fuera();
+    let primera = libs[0].ficha;
+    let Some(carpeta) = con_toml(ref raiz, ref p) else {
+        let lib = ref libs[0].lib;
+        e1305(
+            mut c,
+            f"el programa usa la biblioteca '{lib}' y no hay pacto.toml en la raíz del proyecto",
+            primera,
+            lexico.arregla("crear_pacto_toml", f"crea pacto.toml con [biblioteca.{lib}]"),
+        );
+        return enlace;
+    };
+    let ruta = carpeta + "/pacto.toml";
+    let doc = match p.run("cat", [ruta.copy()]) {
+        Ok(t) => match toml.lee(ref t) {
+            Ok(d) => d,
+            Err(e) => {
+                e1305(mut c, f"no puedo leer {ruta}: línea {e.linea}: {e.mensaje}", primera, []);
+                return enlace;
+            },
+        },
+        Err(_) => {
+            e1305(mut c, f"no puedo leer {ruta}", primera, []);
+            return enlace;
+        },
+    };
+    for u in libs {
+        let suya = match tabla(ref doc, 0, "biblioteca") { Some(b) => tabla(ref doc, b, u.lib.copy()), None => None };
+        match suya {
+            Some(t) => match una(mut c, ref doc, t, ref carpeta, ref u, mut enlace, ref p) {
+                Ok(_) => {},
+                Err(m) => e1305(mut c, f"biblioteca '{u.lib}': {m}", u.ficha, []),
+            },
+            None => e1305(
+                mut c,
+                f"'{u.lib}' no está en pacto.toml",
+                u.ficha,
+                lexico.arregla(
+                    "declarar_biblioteca",
+                    f"añade [biblioteca.{u.lib}] con su nivel, su cabecera y su motivo",
+                ),
+            ),
+        }
+    }
+    enlace
+}
+
+/// La carpeta con `pacto.toml` más cercana, desde la del proyecto hacia arriba. La raíz de la máquina es "".
+fn con_toml(raiz: ref Text, p: ref Key[Run]) -> Option[Text] effects { alloc, process.run } {
+    let r = p.run("realpath", ["--", if raiz == "" { "." } else { raiz.copy() }]);
+    let mut en = match r {
+        Ok(t) => t.trim().copy(),
+        Err(_) => { return None; },
+    };
+    if en == "/" { en = ""; }
+    while true {
+        let suyo = en + "/pacto.toml";
+        if existe(ref p, "-f", ref suyo) { return Some(en); }
+        if en == "" { return None; }
+        let b = en.bytes();
+        let mut i = b.len();
+        while i > 0 and b[i - 1] != 47 { i -= 1; }
+        en = if i == 0 { "" } else { lexico.trozo_de(ref b, 0, i - 1) };
+    }
+    None
+}
+
+/// La tabla que se llama así dentro de otra.
+fn tabla(d: ref Documento, en: U32, clave: Text) -> Option[U32] {
+    match toml.en(ref d, en, ref clave) {
+        Some(k) => if d.nodos[k].clase == Clase.Tabla { Some(k) } else { None },
+        None => None,
+    }
+}
+
+/// Lo que dice una clave, si es un texto.
+fn un_texto(d: ref Documento, en: U32, clave: Text) -> Option[Text] effects { alloc } {
+    match toml.en(ref d, en, ref clave) {
+        Some(k) => if d.nodos[k].clase == Clase.Texto { Some(d.nodos[k].texto.copy()) } else { None },
+        None => None,
+    }
+}
+
+/// Un texto o una lista de textos.
+fn textos(d: ref Documento, en: U32, clave: Text) -> Result[List[Text], Text] effects { alloc } {
+    let Some(k) = toml.en(ref d, en, ref clave) else { return Ok([]); };
+    if d.nodos[k].clase == Clase.Texto { return Ok([d.nodos[k].texto.copy()]); }
+    let mut da: List[Text] = [];
+    let mut bien = d.nodos[k].clase == Clase.Lista;
+    if bien {
+        for h in d.nodos[k].hijos {
+            if d.nodos[h].clase != Clase.Texto { bien = false; }
+            da.push(d.nodos[h].texto.copy());
+        }
+    }
+    if bien { Ok(da) } else { Err(f"'{clave}' es un texto o una lista de textos") }
+}
+
+/// `pkg-config` con estas opciones: su salida en trozos.
+fn pkg_config(p: ref Key[Run], args: List[Text]) -> Result[List[Text], Text] effects { alloc, process.run } {
+    match p.run("pkg-config", args) {
+        Ok(t) => Ok(palabras(ref t)),
+        Err(RunError.Failed(_, _, dice)) => Err(dice.trim().copy()),
+        Err(e) => Err(f"no puedo lanzar pkg-config: {e}"),
+    }
+}
+
+/// Si es la ruta de un `.c` de dentro del proyecto.
+fn es_trozo(ruta: ref Text) -> Bool effects { alloc } {
+    if ruta.starts_with("/") { return false; }
+    let partes = ruta.split("/");
+    for x in partes { if x == ".." { return false; } }
+    let b = ruta.bytes();
+    let n = b.len();
+    n > 2 and b[n - 2] == 46 and b[n - 1] == 99 and b[n - 3] != 47
+}
+
+/// Una biblioteca. `Err`: por qué no se puede enlazar.
+fn una(
+    c: mut Comprobador,
+    d: ref Documento,
+    t: U32,
+    carpeta: ref Text,
+    u: ref Usada,
+    enlace: mut Enlace,
+    p: ref Key[Run],
+) -> Result[(), Text] effects { alloc, process.run } {
+    let Some(nivel) = un_texto(ref d, t, "nivel") else { return Err("falta nivel = \"c\""); };
+    if nivel != "c" { return Err(f"el nivel '{nivel}' aún no se sabe enlazar; de momento solo \"c\""); }
+    let motivo = un_texto(ref d, t, "motivo").unwrap_or("");
+    if motivo.trim().is_empty() { return Err("falta el motivo: por qué hace falta y por qué no hay algo más seguro"); }
+    let paquetes = textos(ref d, t, "pkg-config")?;
+    let cabeceras = textos(ref d, t, "cabecera")?;
+    let mut cflags: List[Text] = [];
+    if not paquetes.is_empty() {
+        let pide = un_texto(ref d, t, "version");
+        if pide.is_none() and toml.en(ref d, t, ref "version").is_some() {
+            return Err("version es un texto: \"3.45\"");
+        }
+        for q in paquetes {
+            // Un nombre que empezara por '-' sería una opción de pkg-config.
+            if q.starts_with("-") { return Err(f"'{q}' no es un paquete de pkg-config"); }
+            match pkg_config(ref p, ["--exists", "--print-errors", q.copy()]) {
+                Ok(_) => {},
+                Err(e) => { return Err(f"pkg-config no la encuentra: {e}"); },
+            }
+            match pide {
+                Some(v) => if pkg_config(ref p, [f"--atleast-version={v}", q.copy()]).is_err() {
+                    let hay = match p.run(
+                        "pkg-config",
+                        ["--modversion", q.copy()],
+                    ) { Ok(t) => t.trim().copy(), Err(_) => "" };
+                    return Err(f"hace falta '{q}' {v} o más nueva y está la {hay}");
+                },
+                None => {},
+            }
+            for x in pkg_config(ref p, ["--cflags", q.copy()])? { cflags.push(x.copy()); }
+            for x in pkg_config(ref p, ["--libs", q.copy()])? { enlace.libs.push(x.copy()); }
+        }
+    }
+    let mut suyos: List[Text] = [];
+    for x in textos(ref d, t, "trozos")? {
+        if not es_trozo(ref x) { return Err(f"el trozo '{x}' tiene que ser un .c de dentro del proyecto"); }
+        let ruta = carpeta + "/" + x;
+        if not existe(ref p, "-f", ref ruta) { return Err(f"no existe el trozo {ruta}"); }
+        suyos.push(ruta);
+    }
+    let m = match lee_cabeceras(ref c, ref u, ref cabeceras, ref suyos, ref cflags, ref carpeta, ref p) {
+        Ok(m) => m,
+        Err(e) => { return Err(f"clang no puede leer sus cabeceras:\n{e}"); },
+    };
+    for n in u.recursos { mira_cierre(mut c, ref m, n); }
+    for n in u.funciones { mira_funcion(mut c, ref m, n); }
+    for x in cflags { enlace.cflags.push(x.copy()); }
+    for x in suyos { enlace.trozos.push(x.copy()); }
+    Ok(())
+}
+
+/// Lo que declaran unas cabeceras y unos trozos de lo que usa el programa.
+fn lee_cabeceras(
+    c: ref Comprobador,
+    u: ref Usada,
+    cabeceras: ref List[Text],
+    trozos: ref List[Text],
+    cflags: ref List[Text],
+    carpeta: ref Text,
+    p: ref Key[Run],
+) -> Result[Cabecera, Text] effects { alloc, process.run } {
+    let mut fuente = "";
+    for x in cabeceras {
+        if x.contains("\"") or x.contains("\n") or x.contains(">") {
+            return Err(f"'{x}' no es el nombre de una cabecera");
+        }
+        fuente += f"#include \"{x}\"\n";
+    }
+    for x in trozos { fuente += f"#include \"{x}\"\n"; }
+    let mut args = ["-x", "c", "-std=gnu17", "-fsyntax-only", "-Xclang", "-ast-dump=json"];
+    for x in cflags { args.push(x.copy()); }
+    // La raíz de la máquina es "".
+    for x in ["-I", if carpeta == "" { "/" } else { carpeta.copy() }, "-"] { args.push(x.copy()); }
+    let mut quiero: List[Text] = [];
+    for n in u.funciones {
+        let como = escrito(ref c, hijo(ref c, n, 0));
+        quiero.push(simbolo(ref como));
+    }
+    for n in u.recursos {
+        let como = escrito(ref c, hijo(ref c, n, 1));
+        quiero.push(simbolo(ref como));
+    }
+    match p.run_with("clang", args, fuente) {
+        Ok(t) => Ok(cabecera.lee(ref t, ref quiero)),
+        Err(RunError.Failed(_, _, dice)) => Err(dice.trim().copy()),
+        Err(e) => Err(f"no puedo lanzar clang: {e}"),
+    }
+}
+
+// --- lo que dice Pacto contra lo que dice C ---
+
+fn no_coincide(c: mut Comprobador, mensaje: Text, n: U32, arreglos: List[lexico.Arreglo]) effects { alloc } {
+    let f = ficha(ref c, n);
+    base.mal_con(mut c, "E1304", mensaje, f, arreglos);
+}
+
+/// Si a lo que apunta un puntero de C (`x`) le vale un `t`.
+fn apunta(c: mut Comprobador, m: ref Cabecera, t: U32, x: U64) -> Bool effects { alloc } {
+    if m.tipos[x].de != De.Puntero { return false; }
+    let a = m.tipos[x].a;
+    // A `void *` va cualquier cosa.
+    if m.tipos[a].de == De.Nada { return true; }
+    // Los textos de C son de `char`, con signo o sin él.
+    if m.tipos[a].de == De.Entero and m.tipos[a].bits == 8 and bits_de(ref c, t) == 8 { return true; }
+    coincide(mut c, ref m, analizador.modo_propio(), t, a)
+}
+
+/// Los bits de un entero, o 0 si no lo es.
+fn bits_de(c: ref Comprobador, t: U32) -> U32 {
+    let bits: Array[U32, 8] = [8, 16, 32, 64, 8, 16, 32, 64];
+    for k in 0..8 { if tipos.es_solo(ref c.t, t, c.t.s.enteros[k]) { return bits[k]; } }
+    0
+}
+
+/// Si `t`, pasado de ese modo, es lo que espera C en `x`.
+fn coincide(c: mut Comprobador, m: ref Cabecera, modo: U32, t: U32, x: U64) -> Bool effects { alloc } {
+    if t == 0 { return false; }
+    let en = ref m.tipos[x];
+    let nombre = tipos.nombre(ref c.t, t);
+    let propio = modo == analizador.modo_propio();
+    let es_mut = modo == analizador.modo_mut();
+    if base.es_forma(ref c, nombre, Forma.Recurso) and not es_mut {
+        return en.de == De.Puntero and m.tipos[en.a].de != De.Puntero;
+    }
+    if nombre == c.t.s.texto {
+        let u8 = c.t.b.u8;
+        return apunta(mut c, ref m, u8, x);
+    }
+    if nombre == c.t.s.lista or nombre == c.t.s.array {
+        let a = tipos.arg(ref c.t, t, 0);
+        return apunta(mut c, ref m, a, x);
+    }
+    if es_mut { return apunta(mut c, ref m, t, x); }
+    if not propio { return false; }
+    if nombre == c.t.s.opcion {
+        let a = tipos.arg(ref c.t, t, 0);
+        return coincide(mut c, ref m, modo, a, x);
+    }
+    let bits = bits_de(ref c, t);
+    if bits != 0 {
+        let mut con_signo = false;
+        for k in 4..8 { if nombre == c.t.s.enteros[k] { con_signo = true; } }
+        return match en.de {
+            De.Entero => en.bits == bits and en.con_signo == con_signo,
+            De.Enum => bits == 32,
+            _ => false,
+        };
+    }
+    if t == c.t.b.f32 { return en.de == De.Decimal and en.bits == 32; }
+    if t == c.t.b.f64 { return en.de == De.Decimal and en.bits == 64; }
+    if t == c.t.b.logico { return en.de == De.Logico; }
+    if t == c.t.b.unidad { return en.de == De.Nada; }
+    if nombre == c.t.s.cptr {
+        let a = tipos.arg(ref c.t, t, 0);
+        // CPtr[()] es `void *`, o un puntero a algo que Pacto no sabe leer.
+        if a == c.t.b.unidad and en.de == De.Puntero { return true; }
+        return apunta(mut c, ref m, a, x);
+    }
+    false
+}
+
+/// Si se presta para leer algo en lo que C puede escribir. Pacto cuenta con que un `ref` no cambia, y un texto literal está en
+/// memoria de solo lectura. Un recurso solo lo toca C: ahí no importa.
+fn c_escribe_en_ref(c: ref Comprobador, m: ref Cabecera, modo: U32, t: U32, x: U64) -> Bool {
+    let n = tipos.nombre(ref c.t, t);
+    let datos = n == c.t.s.texto or n == c.t.s.lista or n == c.t.s.array;
+    modo == analizador.modo_ref() and datos and m.tipos[x].de == De.Puntero and not m.tipos[x].fijo
+}
+
+/// La función que cierra un recurso.
+fn mira_cierre(c: mut Comprobador, m: ref Cabecera, n: U32) effects { alloc } {
+    let nombre = escrito(ref c, hijo(ref c, n, 0));
+    let su_cierre = escrito(ref c, hijo(ref c, n, 1));
+    let cierra = simbolo(ref su_cierre);
+    let Some(k) = cabecera.cual(ref m, ref cierra) else {
+        no_coincide(mut c, f"la cabecera no declara '{cierra}', que cierra {nombre}", n, []);
+        return;
+    };
+    let f = ref m.funciones[k];
+    let mut bien = false;
+    if not f.variable and f.params.len() == 1 {
+        let en = ref m.tipos[f.params[0].tipo];
+        bien = en.de == De.Puntero and m.tipos[en.a].de != De.Puntero;
+    }
+    if not bien {
+        no_coincide(
+            mut c,
+            f"'{cierra}' no puede cerrar {nombre}: tiene que recibir solo su puntero, y en C es {f.escrito}",
+            n,
+            [],
+        );
+    }
+}
+
+/// Una función de C, escrita como se declara en Pacto.
+fn como_en_c(m: ref Cabecera, f: ref FuncionC) -> List[lexico.Arreglo] effects { alloc } {
+    let mut ps = "";
+    for p in f.params { ps += f"{if ps == "" { "" } else { ", " }}{p.nombre}: {cabecera.en_pacto(ref m, p.tipo)}"; }
+    let buena = f"fn {f.nombre}({ps}) -> {cabecera.en_pacto(ref m, f.devuelve)}";
+    lexico.arregla("declarar_como_c", f"en C es {f.escrito}; en Pacto, por ejemplo: {buena}")
+}
+
+fn mira_funcion(c: mut Comprobador, m: ref Cabecera, n: U32) effects { alloc } {
+    let nombre = escrito(ref c, hijo(ref c, n, 0));
+    let suyo = simbolo(ref nombre);
+    let Some(k) = cabecera.cual(ref m, ref suyo) else {
+        no_coincide(
+            mut c,
+            f"la cabecera no declara '{suyo}'",
+            n,
+            lexico.arregla("revisar_cabecera", "revisa el nombre, o añade la cabecera que la declara a pacto.toml"),
+        );
+        return;
+    };
+    let f = ref m.funciones[k];
+    if f.variable {
+        no_coincide(mut c, f"'{suyo}' recibe un número variable de argumentos: envuélvela en un trozo en C", n, []);
+        return;
+    }
+    let params = hijo(ref c, n, 2);
+    let hay = cuantos(ref c, params);
+    if f.params.len() != hay {
+        no_coincide(
+            mut c,
+            f"'{suyo}' recibe {f.params.len()} argumento(s) en C y {hay} aquí",
+            n,
+            como_en_c(ref m, ref f),
+        );
+        return;
+    }
+    for j in 0..hay {
+        let p = hijo(ref c, params, j);
+        let modo = c.l.arbol.nodos[p].dato;
+        let en = hijo(ref c, p, 1);
+        let t = base.tipo_en(mut c, en);
+        let x = f.params[j].tipo;
+        if not coincide(mut c, ref m, modo, t, x) {
+            let como = tipos.escribe(ref c.t, t);
+            no_coincide(
+                mut c,
+                f"el argumento {j + 1} de '{suyo}' es {como} aquí y no coincide con C",
+                n,
+                como_en_c(ref m, ref f),
+            );
+        } else if c_escribe_en_ref(ref c, ref m, modo, t, x) {
+            no_coincide(
+                mut c,
+                f"el argumento {j + 1} de '{suyo}' se presta con ref y C puede escribir en él: su puntero no es const",
+                n,
+                lexico.arregla(
+                    "prestar_mut",
+                    f"en C es {f.escrito}; si escribe, pásale un mut Array o una mut List; si solo lee, envuélvela en un trozo en C que reciba const",
+                ),
+            );
+        }
+    }
+    let da = base.devuelve(mut c, n);
+    if not coincide(mut c, ref m, analizador.modo_propio(), da, f.devuelve) {
+        let como = tipos.escribe(ref c.t, da);
+        no_coincide(mut c, f"'{suyo}' devuelve {como} aquí y no coincide con C", n, como_en_c(ref m, ref f));
+    }
+}
