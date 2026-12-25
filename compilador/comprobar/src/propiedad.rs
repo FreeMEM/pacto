@@ -65,9 +65,9 @@ impl<'a> Comprobador<'a> {
         self.check_vista_viva(v, pos)
     }
 
-    /// E0505: el origen de una vista que sigue en su ámbito no cambia ni se entrega.
+    /// E0505: el origen de una vista que sigue en su ámbito no cambia ni se entrega. Si hay varias, lo dice la primera.
     pub(crate) fn check_vista_viva(&mut self, v: &Var, pos: Pos) -> bool {
-        let vista = self.ctx().scopes.iter().flat_map(|s| s.values()).find(|w| w.vista && w.origenes.contains(&v.uid)).map(|w| w.name.clone());
+        let vista = self.ctx().scopes.iter().flat_map(|s| s.values()).filter(|w| w.vista && w.origenes.contains(&v.uid)).min_by_key(|w| w.uid).map(|w| w.name.clone());
         if let Some(w) = vista {
             self.err_con("E0505", "prestamo_solapado",
                          format!("'{w}' es una vista de '{}' y sigue viva: '{}' no puede cambiar ni entregarse mientras tanto", v.name, v.name), pos,
