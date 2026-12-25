@@ -4,7 +4,14 @@ module propio.errores level 1
 
 use propio.analizador
 use propio.comprobador
+use propio.comprobador.{Comprobador, Dicho}
 use propio.nombres
+
+fn dice(c: ref Comprobador, e: ref Dicho) -> Text effects { alloc } {
+    let f = ref c.l.fichas[e.ficha];
+    let en = if e.funcion == 0 { "" } else { nombres.texto(ref c.t.nombres, e.funcion - 1) };
+    f"{f.linea}:{f.columna} {e.codigo} [{en}] {e.mensaje} | {e.arreglo}"
+}
 
 fn main(
     args: List[Text],
@@ -16,12 +23,9 @@ fn main(
         let fuente = disco.read_text(ruta)?;
         match analizador.analiza(ref fuente) {
             Ok(l) => {
-                let c = comprobador.comprueba(l);
-                for e in c.errores {
-                    let f = ref c.l.fichas[e.ficha];
-                    let en = if e.funcion == 0 { "" } else { nombres.texto(ref c.t.nombres, e.funcion - 1) };
-                    out.print(f"{f.linea}:{f.columna} {e.codigo} [{en}] {e.mensaje} | {e.arreglo}");
-                }
+                let c = comprobador.comprueba(l, ref fuente);
+                for e in c.errores { out.print(dice(ref c, ref e)); }
+                for e in c.avisos { out.print(dice(ref c, ref e)); }
             },
             Err(e) => out.print(f"{e.linea}:{e.columna} error {e.codigo} {e.mensaje} | {e.arreglo}"),
         }

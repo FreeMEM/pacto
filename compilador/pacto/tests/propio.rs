@@ -421,28 +421,35 @@ fn pacto_fmt() {
     assert_eq!(fmt(&["target"]).0, "target/d.pacto\n");
 }
 
-/// Los errores de las declaraciones, como los escribe `propio/errores.pacto`: lo que ya comprueba el de Pacto.
+/// Los errores y avisos de las declaraciones y las firmas, como los escribe `propio/errores.pacto`: lo que ya comprueba el
+/// de Pacto. Para que el de Rust no diga más, se le quita lo de dentro de las funciones y las condiciones de los tipos.
 fn de_las_declaraciones(fuente: &str) -> String {
-    let p = match pacto_sintaxis::analizar(fuente) {
+    let mut p = match pacto_sintaxis::analizar(fuente) {
         Ok(p) => p,
         Err(_) => return arbol::arbol(fuente),
     };
-    use pacto_sintaxis::ast::Item;
-    let externas: Vec<&str> = p.items.iter().filter(|i| matches!(i, Item::Externa(_))).map(Item::nombre).collect();
-    let suyas: Vec<&str> = p.items.iter().filter(|i| matches!(i, Item::Fn(_))).map(Item::nombre).collect();
-    pacto_comprobar::comprobar(&p, "").0.iter().filter(|e| match e.funcion.as_deref() {
-        None => true,
-        // Las funciones y las condiciones de los tipos aún no se miran.
-        Some(f) => externas.contains(&f) && !suyas.contains(&f),
-    }).map(|e| {
+    use pacto_sintaxis::ast::{ExprK, Item};
+    for i in &mut p.items {
+        match i {
+            Item::Fn(f) => {
+                (f.requires, f.ensures) = (vec![], vec![]);
+                (f.cuerpo.stmts, f.cuerpo.cola) = (vec![], None);
+            }
+            Item::Refinado(r) => r.pred.k = ExprK::Bool(true),
+            _ => {}
+        }
+    }
+    let (errores, avisos) = pacto_comprobar::comprobar(&p, "");
+    // Lo que sale por no tener cuerpo: no devuelve nada (E0706) y no usa sus efectos (W0201).
+    errores.iter().chain(&avisos).filter(|e| !matches!(e.codigo, "E0706" | "W0201")).map(|e| {
         let arreglo = e.arreglos.first().map(|a| a.descripcion.as_str()).unwrap_or("");
         format!("{}:{} {} [{}] {} | {arreglo}\n", e.pos.linea, e.pos.columna, e.codigo, e.funcion.as_deref().unwrap_or(""), e.mensaje)
     }).collect()
 }
 
 #[test]
-fn el_comprobador_ve_lo_mismo_en_las_declaraciones() {
-    let mut sueltos: Vec<String> = include_str!("arbol/declaraciones.txt").lines()
+fn el_comprobador_ve_lo_mismo_en_las_declaraciones_y_las_firmas() {
+    let mut sueltos: Vec<String> = include_str!("arbol/declaraciones.txt").lines().chain(include_str!("arbol/firmas.txt").lines())
         .map(|l| format!("module m\n{}\n", l.replace('⏎', "\n"))).collect();
     let hechos = sueltos.len();
     sueltos.extend(estropeados(&sueltos, cuantos_estropeados()));

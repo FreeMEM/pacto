@@ -1239,3 +1239,21 @@ pub fn analiza(fuente: ref Text) -> Result[Leido, Fallo] effects { alloc } {
     let Analizador { f, i: _, pila: _, arbol, sin_registro: _, empezada: _, en_saca: _ } = p;
     Ok(Leido { fichas: f, comentarios: comentarios, arbol: arbol })
 }
+
+/// Lo escrito con `///` en las líneas de encima de la `linea`. `b`: los bytes del fuente.
+pub fn doc(l: ref Leido, b: ref List[U8], linea: U64) -> Text effects { alloc } {
+    let mut t = "";
+    let mut busca = linea;
+    let mut k = l.comentarios.len();
+    while k > 0 {
+        k -= 1;
+        let c = ref l.comentarios[k];
+        if c.linea >= busca { continue; }
+        let es_doc = c.hasta >= c.desde + 3 and b[c.desde + 2] == 47;
+        if c.linea + 1 != busca or not es_doc { return t; }
+        let escrito = lexico.trozo_de(ref b, c.desde + 3, c.hasta);
+        t = if busca == linea { escrito.trim().copy() } else { escrito.trim() + " " + t };
+        busca -= 1;
+    }
+    t
+}
