@@ -24,8 +24,8 @@ const WORD_OPS: &[(&str, &str)] = &[("&&", "and"), ("||", "or"), ("!", "not")];
 #[derive(Debug, Clone, PartialEq)]
 pub enum Tk {
     Int(i128),
-    /// Un número con decimales: `1.5`, `0.25`, `1.0e-9` (F3.2).
-    Float(f64),
+    /// Un número con decimales: `1.5`, `0.25`, `1.0e-9` (F3.2). Con él, cómo está escrito (sin los `_`).
+    Float(f64, String),
     Str(String),
     Ident(String),
     /// Una región: `'a` (F3.3).
@@ -46,7 +46,7 @@ impl Token {
     pub fn repr(&self) -> String {
         match &self.tk {
             Tk::Int(n) => n.to_string(),
-            Tk::Float(x) => format!("{x:?}"),
+            Tk::Float(_, escrito) => escrito.clone(),
             Tk::Str(s) | Tk::Ident(s) => crate::py::repr(s),
             Tk::Region(r) => crate::py::repr(&format!("'{r}")),
             Tk::Kw(s) | Tk::P(s) => crate::py::repr(s),
@@ -137,7 +137,7 @@ pub fn tokenize_fichero(src: &str, fichero: u16) -> Result<(Vec<Token>, HashMap<
                     if !x.is_finite() {
                         return Err(Diag::nuevo("E0001", "sintaxis", format!("número demasiado grande: {txt}"), pos));
                     }
-                    toks.push(Token { tk: Tk::Float(x), pos });
+                    toks.push(Token { tk: Tk::Float(x, txt), pos });
                     col += (j - i) as u32;
                     i = j;
                     continue;

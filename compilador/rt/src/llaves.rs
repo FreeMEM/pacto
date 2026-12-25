@@ -4,8 +4,11 @@
 //! hacia algo que aún no está) es el descriptor `NO_EXISTE`: todo lo de dentro da `NotFound`.
 
 use crate::{trampa, Lista, Texto};
+use pacto_sintaxis::proceso::{self, Fin};
 use std::io::{BufRead, Read, Write};
 use std::os::fd::{FromRawFd, OwnedFd};
+use std::path::PathBuf;
+use std::sync::{Mutex, OnceLock};
 
 pub const NO_EXISTE: i32 = -2;
 
@@ -14,6 +17,8 @@ pub const OK: i32 = 0;
 pub const NOT_FOUND: i32 = 1;
 pub const DENIED: i32 = 2;
 pub const INVALID: i32 = 3;
+/// Solo al lanzar un programa: acabó con un código que no es 0.
+pub const FAILED: i32 = 4;
 
 /// Con qué se abre una carpeta sin leerla (para `restrict` y la raíz). WASI no tiene `O_PATH`.
 #[cfg(not(target_os = "wasi"))]
@@ -453,4 +458,68 @@ fn ruta_real(fd: i32, ruta: &str) -> Result<String, Fallo> {
         Err(e) => return Err(e),
     }
     Ok(format!("{}/{nombre}", real.trim_end_matches('/')))
+}
+
+/// La carpeta de `--root`: donde trabajan los programas que se lanzan.
+pub(crate) static RAIZ: OnceLock<PathBuf> = OnceLock::new();
+
+/// Los programas a los que se han limitado llaves `Run`. Una llave es 0, y vale para todos, o el número de uno de estos, desde 1.
+static PROGRAMAS: Mutex<Vec<String>> = Mutex::new(Vec::new());
+
+fn vale_para(k: i32, cual: &str) -> bool {
+    k == 0 || PROGRAMAS.lock().unwrap_or_else(|e| e.into_inner()).get(k as usize - 1).is_some_and(|p| p == cual)
+}
+
+/// `restrict` de una llave `Run`: la que solo lanza ese programa.
+///
+/// # Safety
+/// `cual` válido; `f` apunta a `fl` bytes.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn pacto_restrict_run(k: i32, cual: *const Texto, linea: u32, col: u32, f: *const u8, fl: u64) -> i32 {
+    let cual = unsafe { (*cual).como_str() };
+    if !vale_para(k, cual) {
+        trampa::trampa("R0007", "restrict no puede dar otro programa que el de la llave", linea, col, unsafe { crate::cad(f, fl) });
+    }
+    let mut v = PROGRAMAS.lock().unwrap_or_else(|e| e.into_inner());
+    let i = v.iter().position(|p| p == cual).unwrap_or_else(|| {
+        v.push(cual.to_string());
+        v.len() - 1
+    });
+    i as i32 + 1
+}
+
+/// `run`: lanza un programa y espera a que acabe. Lo que escribe queda en `out`; si acaba mal, da 4 (`Failed`), con su código en
+/// `codigo` y lo que dice en `err`.
+///
+/// # Safety
+/// Punteros válidos; `args` es una `List[Text]`.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn pacto_run(k: i32, cual: *const Texto, args: *const Lista, out: *mut Texto, err: *mut Texto, codigo: *mut u8) -> i32 {
+    let cual = unsafe { (*cual).como_str() };
+    if !vale_para(k, cual) {
+        return DENIED;
+    }
+    let l = unsafe { &*args };
+    let args: Vec<String> = (0..l.len as usize).map(|i| unsafe { (*(l.ptr as *const Texto).add(i)).como_str() }.to_string()).collect();
+    let raiz = RAIZ.get().cloned().unwrap_or_else(|| ".".into());
+    let raiz = std::fs::canonicalize(&raiz).unwrap_or(raiz);
+    match proceso::lanza(cual, &args, &raiz) {
+        Fin::Bien(s) => {
+            unsafe { out.write(Texto::de(s.as_bytes())) };
+            OK
+        }
+        Fin::NoEsta => NOT_FOUND,
+        Fin::NoVale(m) => {
+            unsafe { err.write(Texto::de(m.as_bytes())) };
+            INVALID
+        }
+        Fin::Mal(n, o, e) => {
+            unsafe {
+                out.write(Texto::de(o.as_bytes()));
+                err.write(Texto::de(e.as_bytes()));
+                codigo.write(n);
+            }
+            FAILED
+        }
+    }
 }

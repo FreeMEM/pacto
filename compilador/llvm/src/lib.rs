@@ -132,7 +132,10 @@ declare void @pacto_print(ptr)
 declare void @pacto_print_entero(i64, i32)
 declare void @pacto_print_flotante(double, i32)
 declare void @pacto_print_bool(i32)
+declare void @pacto_a_errores(i32)
 declare i32 @pacto_read_line(ptr)
+declare i32 @pacto_restrict_run(i32, ptr, i32, i32, ptr, i64)
+declare i32 @pacto_run(i32, ptr, ptr, ptr, ptr, ptr)
 declare i64 @pacto_now_ms()
 declare i32 @pacto_restrict(i32, ptr, i32, i32, ptr, i64)
 declare i32 @pacto_read_text(i32, ptr, ptr, ptr)
@@ -278,7 +281,7 @@ fn entrada(g: &mut Gen, m: &Mir, fuente: &str, archivo: &str, otros: &[(String, 
         c.i(format!("br i1 {b}, label %{no}, label %{si}"));
         c.etiqueta(&no);
         let co = g.cad_args("R0007");
-        let msg = g.cad_args(&format!("el sistema no concede la llave {kind}"));
+        let msg = g.cad_args(&pacto_comprobar::tipos::no_concedida(kind));
         let fm = g.cad_args("main");
         c.i(format!("call void @pacto_trampa_fija({co}, {msg}, i32 {}, i32 {}, {fm})", linea(&l.pos), l.pos.columna));
         c.i("unreachable");
@@ -297,8 +300,10 @@ fn entrada(g: &mut Gen, m: &Mir, fuente: &str, archivo: &str, otros: &[(String, 
     let rt = g.ty(&fm.ret);
     let r = c.t();
     c.i(format!("{r} = call {rt} @\"p.main\"({})", args.join(", ")));
+    let mut de_result = None;
     if let TN::Res(_, e) = g.norm(&fm.ret) {
         let p = c.alloca(&rt);
+        de_result = Some(p.clone());
         c.i(format!("store {rt} {r}, ptr {p}"));
         let tag = c.t();
         c.i(format!("{tag} = load i32, ptr {p}"));
@@ -315,7 +320,24 @@ fn entrada(g: &mut Gen, m: &Mir, fuente: &str, archivo: &str, otros: &[(String, 
         c.i("unreachable");
         c.etiqueta(&bien);
     }
-    c.i("call void @pacto_salir(i32 0)");
+    // El código con el que acaba: el U8 que da, o 0.
+    let codigo = match g.norm(&fm.ret) {
+        TN::Int(_) => Some(r),
+        TN::Res(o, _) if matches!(g.norm(&o), TN::Int(_)) => {
+            let p = de_result.expect("se guardó");
+            let o = g.carga(&mut c, &fm.ret, &p, 0, 0);
+            let v = c.t();
+            c.i(format!("{v} = load i8, ptr {o}"));
+            Some(v)
+        }
+        _ => None,
+    };
+    let codigo = codigo.map_or("0".to_string(), |v| {
+        let x = c.t();
+        c.i(format!("{x} = zext i8 {v} to i32"));
+        x
+    });
+    c.i(format!("call void @pacto_salir(i32 {codigo})"));
     c.i("unreachable");
     format!("define i32 @main(i32 %argc, ptr %argv) {{\nentry:\n{}{}}}\n", c.entrada, c.s)
 }

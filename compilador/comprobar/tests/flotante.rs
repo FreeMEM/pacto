@@ -47,5 +47,5 @@ fn rango_sigue_siendo_rango() {
     assert_eq!(tk, vec![Tk::Int(0), Tk::P(".."), Tk::Int(3), Tk::Eof]);
     let (t, _) = tokenize("1.5e3 2.0e-2 7.x").unwrap();
     let tk: Vec<Tk> = t.into_iter().map(|t| t.tk).collect();
-    assert_eq!(tk, vec![Tk::Float(1500.0), Tk::Float(0.02), Tk::Int(7), Tk::P("."), Tk::Ident("x".into()), Tk::Eof]);
+    assert_eq!(tk, vec![Tk::Float(1500.0, "1.5e3".into()), Tk::Float(0.02, "2.0e-2".into()), Tk::Int(7), Tk::P("."), Tk::Ident("x".into()), Tk::Eof]);
 }

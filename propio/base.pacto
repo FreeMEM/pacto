@@ -57,7 +57,7 @@ pub type Variante {
     tipos: List[U32],
 }
 
-/// Una enumeración del programa, o `IoError`.
+/// Una enumeración del programa, o `IoError` o `RunError`.
 pub type Enumerado {
     nombre: U32,
     variantes: List[Variante],
@@ -251,7 +251,7 @@ pub fn es_forma(c: ref Comprobador, nombre: U32, f: Forma) -> Bool {
 /// Si es un tipo del programa: un registro, una enumeración, uno con condición o un recurso.
 pub fn es_tipo(c: ref Comprobador, nombre: U32) -> Bool {
     let n = declarada(ref c, nombre);
-    nombre == c.t.s.ioerror or n != 0 and forma(ref c, n) != Forma.Funcion
+    tipos.es_error(ref c.t, nombre) or n != 0 and forma(ref c, n) != Forma.Funcion
 }
 
 /// La lista de sus parámetros de tipo, o 0. Las regiones de una función también van en ella.
@@ -387,7 +387,7 @@ pub fn mira_tipo(c: mut Comprobador, t: U32, f: U32, guardado: Bool, dentro: Boo
             );
         }
         if args != 1 or not tipos.es_llave(ref c.t, tipos.nombre(ref c.t, tipos.arg(ref c.t, t, 0))) {
-            mal(mut c, "E0702", "Key necesita un tipo de llave: Clock, Console, FsRead, FsWrite", f);
+            mal(mut c, "E0702", "Key necesita un tipo de llave: Clock, Console, FsRead, FsWrite, Run", f);
         }
         return ();
     }

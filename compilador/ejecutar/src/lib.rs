@@ -5,7 +5,8 @@ pub mod llaves;
 pub mod valores;
 
 use pacto_comprobar::tipado::{Copia, IntT};
-use pacto_comprobar::tipos::{metodo_llave, rango};
+use pacto_sintaxis::proceso::{self, Fin};
+use pacto_comprobar::tipos::{metodo_llave, no_concedida, rango};
 use pacto_sintaxis::ast::*;
 use pacto_sintaxis::{fmt_expr, py, Diag, Pos};
 use serde_json::{json, Map, Value};
@@ -35,6 +36,15 @@ type R<T> = Result<T, Ctl>;
 
 /// Cómo acabó `main`: código de salida y, si devolvió `Err`, su texto; o el fallo que lo paró.
 pub type Final = Result<(i32, Option<String>), Diag>;
+
+/// Con qué código acaba un programa según lo que da `main`: su `U8`, si lo da, o 0.
+fn codigo(v: &Valor) -> i32 {
+    match v {
+        Valor::Int(n) => *n as i32,
+        Valor::Enum(e) if e.variante == "Ok" => e.vals.first().map_or(0, codigo),
+        _ => 0,
+    }
+}
 
 /// Un lugar donde se lee y se escribe: una variable, un campo o una posición de lista.
 #[derive(Clone)]
@@ -75,6 +85,8 @@ pub struct Interprete<'p> {
     enums: Vec<String>,
     contracts: bool,
     fn_stack: Vec<String>,
+    /// Si `print_error` va a la salida de errores de verdad. Si no, sale con lo demás, como en la traza.
+    pub errores_aparte: bool,
     pub eventos: Vec<Value>,
     max_events: usize,
     max_depth: usize,
@@ -105,7 +117,7 @@ const MAX_NIVELES_WASM: usize = 500;
 
 impl<'p> Interprete<'p> {
     pub fn nuevo(prog: &'p Programa, raiz: &Path, salida: Box<dyn Write + 'p>, entrada: Box<dyn BufRead + 'p>, limite: Option<f64>) -> Self {
-        let (mut fns, mut records, mut refined, mut enums) = (HashMap::new(), HashMap::new(), HashMap::new(), vec!["IoError".to_string()]);
+        let (mut fns, mut records, mut refined, mut enums) = (HashMap::new(), HashMap::new(), HashMap::new(), vec!["IoError".to_string(), "RunError".to_string()]);
         for it in &prog.items {
             match it {
                 Item::Fn(f) => {
@@ -134,6 +146,7 @@ impl<'p> Interprete<'p> {
             contracts: prog.nivel >= 1,
             fn_stack: vec![],
             eventos: vec![],
+            errores_aparte: false,
             max_events: 3000,
             max_depth: 2000,
             niveles: 0,
@@ -167,6 +180,8 @@ impl<'p> Interprete<'p> {
     fn key_label(&self, k: &KeyV) -> String {
         let donde = if k.kind == "Console" || k.kind == "Clock" {
             String::new()
+        } else if k.kind == "Run" {
+            k.solo.as_ref().map(|s| format!(": {s}")).unwrap_or_default()
         } else {
             let rel = llaves::relpath(&k.root, &self.root);
             format!(": {}", if rel == "." { "raíz".to_string() } else { format!("{rel}/") })
@@ -286,15 +301,15 @@ impl<'p> Interprete<'p> {
             }
             let kind = p.tipo.args[0].nombre.clone();
             if negar.contains(&kind) {
-                let mut d = Diag::nuevo("R0007", "llave_denegada", format!("el sistema no concede la llave {kind}"), p.pos);
+                let mut d = Diag::nuevo("R0007", "llave_denegada", no_concedida(&kind), p.pos);
                 d.funcion = Some("main".into());
                 return Err(d);
             }
-            args.push(Lugar::Celda(celda(Valor::Key(Rc::new(KeyV { kind, root: self.root.clone() })))));
+            args.push(Lugar::Celda(celda(Valor::Key(Rc::new(KeyV { kind, root: self.root.clone(), solo: None })))));
         }
         match self.call(main, args, main.pos) {
             Ok(Valor::Enum(e)) if e.enumeracion == "Result" && e.variante == "Err" => Ok((1, Some(show(&e.vals[0])))),
-            Ok(_) => Ok((0, None)),
+            Ok(v) => Ok((codigo(&v), None)),
             Err(Ctl::Trap(d)) => Err(d),
             Err(_) => unreachable!("call recoge los return, y los bucles sus break"),
         }
@@ -1165,7 +1180,12 @@ impl<'p> Interprete<'p> {
         };
         let io_err = |v: &str, vals: Vec<Valor>| err(enumv("IoError", v, vals));
         match name {
-            "print" => {
+            "print_error" if self.errores_aparte => {
+                let _ = self.salida.flush();
+                eprintln!("{}", show(&a[0]));
+                Ok(Valor::Unit)
+            }
+            "print" | "print_error" => {
                 let _ = writeln!(self.salida, "{}", show(&a[0]));
                 let _ = self.salida.flush();
                 Ok(Valor::Unit)
@@ -1181,9 +1201,33 @@ impl<'p> Interprete<'p> {
                 }
             }
             "now_ms" => Ok(Valor::Int(std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_millis() as i128).unwrap_or(0))),
+            "restrict" if k.kind == "Run" => {
+                let cual = texto(0);
+                if k.solo.as_ref().is_some_and(|s| *s != cual) {
+                    return Err(self.trap("R0007", "llave_ampliada", "restrict no puede dar otro programa que el de la llave".into(), pos));
+                }
+                Ok(Valor::Key(Rc::new(KeyV { kind: k.kind.clone(), root: k.root.clone(), solo: Some(cual) })))
+            }
+            "run" => {
+                let cual = texto(0);
+                let mal = |v: &str, vals: Vec<Valor>| err(enumv("RunError", v, vals));
+                if k.solo.as_ref().is_some_and(|s| *s != cual) {
+                    return Ok(mal("Denied", vec![]));
+                }
+                let args: Vec<String> = match a.get(1) {
+                    Some(Valor::List(l)) => l.borrow().iter().map(show).collect(),
+                    _ => vec![],
+                };
+                Ok(match proceso::lanza(&cual, &args, &k.root) {
+                    Fin::Bien(s) => ok(Valor::Str(s)),
+                    Fin::NoEsta => mal("NotFound", vec![]),
+                    Fin::NoVale(m) => mal("Invalid", vec![Valor::Str(m)]),
+                    Fin::Mal(n, o, e) => mal("Failed", vec![Valor::Int(n as i128), Valor::Str(o), Valor::Str(e)]),
+                })
+            }
             "restrict" => match llaves::resolve(&k.root, &texto(0)) {
                 None => Err(self.trap("R0007", "llave_ampliada", "restrict no puede salir de la carpeta de la llave".into(), pos)),
-                Some(sub) => Ok(Valor::Key(Rc::new(KeyV { kind: k.kind.clone(), root: sub }))),
+                Some(sub) => Ok(Valor::Key(Rc::new(KeyV { kind: k.kind.clone(), root: sub, solo: None }))),
             },
             _ => {
                 let Some(full) = llaves::resolve(&k.root, &texto(0)) else { return Ok(io_err("Denied", vec![])) };

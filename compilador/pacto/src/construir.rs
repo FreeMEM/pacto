@@ -1,5 +1,5 @@
 //! `pacto build`: comprueba, tipa, baja a la MIR, escribe LLVM IR y lo compila con `clang -O2` enlazando
-//! `libpacto_rt.a`. El ejecutable acepta `--root` y `--deny` como `pacto run`.
+//! `libpacto_rt.a`. El ejecutable acepta `--root`, `--deny` y `--allow` como `pacto run`.
 
 use crate::{biblioteca as bib, frente, salida, Frente};
 use pacto_llvm::Destino;
@@ -148,6 +148,9 @@ fn lanzar(bin: &Path, raiz: &str, negar: &[String], limite: Option<f64>, opcione
     c.args(["--root", raiz]);
     for n in negar {
         c.args(["--deny", n]);
+    }
+    if !negar.iter().any(|n| n == "Run") {
+        c.args(["--allow", "Run"]);
     }
     c.arg("--").args(opciones);
     let mut h = match c.spawn() {

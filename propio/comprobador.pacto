@@ -229,20 +229,25 @@ fn mira_predicado(c: mut Comprobador, n: U32) effects { alloc } {
     c.d = fuera();
 }
 
-/// Las variantes de `IoError`, que ya trae el sistema.
+fn variante(c: mut Comprobador, como: Text, sus_campos: List[Text], suyos: List[U32]) -> Variante effects { alloc } {
+    let mut campos: List[U32] = [];
+    for x in sus_campos { campos.push(nombres.numero(mut c.t.nombres, ref x)); }
+    Variante { nombre: nombres.numero(mut c.t.nombres, ref como), campos: campos, tipos: suyos }
+}
+
+/// Las enumeraciones que ya trae el sistema: `IoError` y `RunError`.
 fn del_preludio(c: mut Comprobador) effects { alloc } {
-    let mut suyas: List[Variante] = [];
-    for como in ["NotFound", "Denied", "Invalid"] {
-        let mut campos: List[U32] = [];
-        let mut suyos: List[U32] = [];
-        if como == "Invalid" {
-            campos.push(nombres.numero(mut c.t.nombres, ref "reason"));
-            suyos.push(c.t.b.texto);
-        }
-        suyas.push(Variante { nombre: nombres.numero(mut c.t.nombres, ref como), campos: campos, tipos: suyos });
+    let texto = c.t.b.texto;
+    let u8 = c.t.b.u8;
+    for e in [c.t.s.ioerror, c.t.s.runerror] {
+        let mut suyas = [
+            variante(mut c, "NotFound", [], []),
+            variante(mut c, "Denied", [], []),
+            variante(mut c, "Invalid", ["reason"], [texto]),
+        ];
+        if e == c.t.s.runerror { suyas.push(variante(mut c, "Failed", ["code", "out", "err"], [u8, texto, texto])); }
+        c.enumerados.push(Enumerado { nombre: e, variantes: suyas });
     }
-    let ioerror = c.t.s.ioerror;
-    c.enumerados.push(Enumerado { nombre: ioerror, variantes: suyas });
 }
 
 /// Lo que está mal en un programa que se ha leído bien.

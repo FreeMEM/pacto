@@ -153,7 +153,7 @@ fn apply_discount(price: U64, discount: Percent) -> U64
 - **Sacar o irse.** `let Some(x) = valor else { return; };` saca lo que lleva una variante (de `Option`, `Result` o una enumeración) y sigue; si es otra, hace lo del `else`, que tiene que acabar en `return`, `break` o `continue` (E0001). Vale lo mismo que un `match` con el resto del bloque en su brazo: de lo que devuelve una llamada, `x` es de uno; de una variable, un préstamo. `let Some(mut x)` deja cambiarla.
 - **Bucles.** `for i in 0..n { }` recorre un rango sin incluir `n`; `for x in lista { }` la recorre sin consumirla; `while cond { }`. `break;` sale del bucle más cercano y `continue;` pasa a su vuelta siguiente; fuera de un bucle son un error (E0710). Entregar dentro algo de fuera es un error si después puede venir otra vuelta (E0504); con un `break` o un `return` detrás, no: `while true { if t.len() > 9 { return t; } … }`.
 - **match exhaustivo.** Debe cubrir todas las variantes, también las anidadas, o terminar en `_ =>`. Si falta alguna, el compilador dice cuál (E0601).
-- **Errores como valores.** `?` tras un `Result` u `Option` devuelve el error al que llamó; solo se usa en funciones que devuelven ese tipo (E0705).
+- **Errores como valores.** `?` tras un `Result` u `Option` devuelve el error al que llamó; solo se usa en funciones que devuelven ese tipo, y con el mismo tipo de error (E0705).
 - **Comparaciones sin encadenar.** `a < b < c` no compila: se escribe `a < b and b < c`.
 - **Qué se ordena.** `<`, `<=`, `>` y `>=` valen entre números, `Bool`, textos y listas o `Array` de ellos, donde manda el primer elemento distinto; con lo demás es E0707. `==` y `!=` valen entre dos valores del mismo tipo.
 - **Lo que reciben los métodos** tiene su tipo: `l.contains(x)` y `o.unwrap_or(x)` piden uno de los de dentro; `t.contains(x)`, `split` y `starts_with`, un `Text`, y `l.get(i)`, un entero (E0707 si no).
@@ -166,6 +166,7 @@ Todo contacto con el exterior necesita dos cosas: una llave que el programa reci
 | Llave | Método | Efecto | Devuelve |
 | --- | --- | --- | --- |
 | `Key[Console]` | `print(valor)` | `console.print` | `()` |
+| `Key[Console]` | `print_error(valor)`, en la salida de errores | `console.print` | `()` |
 | `Key[Console]` | `read_line()` | `console.read` | `Option[Text]` |
 | `Key[FsRead]` | `read_text(ruta)` | `fs.read` | `Result[Text, IoError]` |
 | `Key[FsRead]` | `read_bytes(ruta)` | `fs.read` | `Result[List[U8], IoError]` |
@@ -173,7 +174,9 @@ Todo contacto con el exterior necesita dos cosas: una llave que el programa reci
 | `Key[FsWrite]` | `write_text(ruta, texto)` | `fs.write` | `Result[(), IoError]` |
 | `Key[FsWrite]` | `write_bytes(ruta, bytes)` | `fs.write` | `Result[(), IoError]` |
 | `Key[Clock]` | `now_ms()` | `clock.read` | `U64` |
+| `Key[Run]` | `run(programa, opciones)` | `process.run` | `Result[Text, RunError]` |
 | `Key[FsRead]`, `Key[FsWrite]` | `restrict(subcarpeta)` | ninguno | Una llave más limitada |
+| `Key[Run]` | `restrict(programa)` | ninguno | Una llave que solo lanza ese programa |
 
 Reglas:
 
@@ -197,6 +200,14 @@ fn main(out: Key[Console], disk: Key[FsRead]) -> Result[(), IoError]
 ```
 
 En PactoOS cada `Key` será una llave del kernel, comprobada otra vez en ejecución. En `pacto run` y en el ejecutable de `pacto build`, la llave está limitada a una carpeta (`--root`).
+
+### Lanzar programas: `Key[Run]`
+
+`run("clang", ["-O2", "a.c"])` lanza un programa, espera a que acabe y da lo que ha escrito en su salida. Las opciones le llegan tal cual: no hay ninguna shell por medio. Un nombre sin `/` se busca en `PATH`; con ella, es una ruta desde la carpeta de `--root`, que es también donde trabaja el programa. No lee del teclado.
+
+- **Acabar mal es un error.** Con un código distinto de 0 da `Err(RunError.Failed(code, out, err))`, con lo que escribió en la salida y en la de errores; si lo mató una señal, `code` es 128 más la señal. Los demás casos son `NotFound`, `Denied` (la llave es de otro programa) e `Invalid(reason)` (no se pudo lanzar, o lo que escribió no es UTF-8).
+- **Se limita a un programa.** `programas.restrict("clang")` da una llave que solo lanza `clang`. Pedirle otro a esa llave con `restrict` detiene el programa (R0007).
+- **El sistema no la concede si no se le pide.** Lo que se lanza tiene los permisos de quien lo lanza y no está limitado a la carpeta de las llaves de disco. Por eso un programa con `Key[Run]` no arranca (R0007) sin `--allow Run`, tanto con `pacto run` como compilado. En WASM no se puede.
 
 ### Reservar memoria: el efecto `alloc`
 
@@ -375,9 +386,9 @@ fn main(out: Key[Console]) effects { alloc, console.print } {
 La firma de `main` es el manifiesto del programa:
 
 - **Solo recibe llaves** (E0801). Cada parámetro de `main` es un `Key[...]`, y esa lista es exactamente lo que el programa pide al sistema.
-- **Y, si quiere, lo que se escribe detrás del programa**, en un `args: List[Text]`: `programa --root datos uno dos` da `["uno", "dos"]`. Lo primero que no sea `--root` ni `--deny` ya es del programa, y con `--` delante, también eso. No es una llave: una ruta en `args` solo se abre con la llave de disco que toque. Un programa que no pide `args` no arranca si sobra algo.
-- **Devuelve `()` o `Result[(), E]`.** Si devuelve `Err`, el programa termina con código 1 y muestra el error.
-- **El sistema puede negarse.** Si no concede una llave, el programa no arranca (R0007). Con `pacto run` o el ejecutable de `pacto build` se simula con `--deny FsRead`.
+- **Y, si quiere, lo que se escribe detrás del programa**, en un `args: List[Text]`: `programa --root datos uno dos` da `["uno", "dos"]`. Lo primero que no sea `--root`, `--deny` ni `--allow` ya es del programa, y con `--` delante, también eso. No es una llave: una ruta en `args` solo se abre con la llave de disco que toque. Un programa que no pide `args` no arranca si sobra algo.
+- **Devuelve `()`, `U8`, `Result[(), E]` o `Result[U8, E]`.** El `U8` es el código con el que acaba el programa; con `()` es 0. Si devuelve `Err`, el programa termina con código 1 y muestra el error.
+- **El sistema puede negarse.** Si no concede una llave, el programa no arranca (R0007). Con `pacto run` o el ejecutable de `pacto build` se simula con `--deny FsRead`. `Run` se niega siempre, salvo con `--allow Run`.
 
 `pacto resumen` muestra ese manifiesto y la firma de cada función, que es lo que una persona revisa:
 
@@ -696,7 +707,7 @@ El compilador está en Rust (`compilador/`). `pacto check`, `run`, `resumen`, `e
 
 ```
 pacto check   programa.pacto [--json]
-pacto run     programa.pacto [--json] [--root CARPETA] [--deny LLAVE]
+pacto run     programa.pacto [--json] [--root CARPETA] [--deny LLAVE] [--allow Run]
 pacto build   programa.pacto [-o SALIDA] [--target x86_64|aarch64|wasm32-wasip1] [--emit-llvm]
 pacto modelo  programa.pacto [--comprobaciones]
 ```

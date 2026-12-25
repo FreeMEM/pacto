@@ -28,6 +28,7 @@ pub type Sistema {
     entero: U32,
     decimal: U32,
     ioerror: U32,
+    runerror: U32,
     main: U32,
     /// U8, U16, U32, U64, I8, I16, I32 e I64.
     enteros: List[U32],
@@ -83,13 +84,17 @@ pub fn nuevos() -> Tipos effects { alloc } {
         entero: nombres.numero(mut n, ref "IntLit"),
         decimal: nombres.numero(mut n, ref "FloatLit"),
         ioerror: nombres.numero(mut n, ref "IoError"),
+        runerror: nombres.numero(mut n, ref "RunError"),
         main: nombres.numero(mut n, ref "main"),
         enteros: varios(mut n, ["U8", "U16", "U32", "U64", "I8", "I16", "I32", "I64"]),
         decimales: varios(mut n, ["F32", "F64"]),
-        llaves: varios(mut n, ["Console", "FsRead", "FsWrite", "Clock"]),
+        llaves: varios(mut n, ["Console", "FsRead", "FsWrite", "Clock", "Run"]),
         efectos: varios(
             mut n,
-            ["alloc", "clock.read", "console.print", "console.read", "extern", "fs.read", "fs.write", "par"],
+            [
+                "alloc", "clock.read", "console.print", "console.read", "extern", "fs.read", "fs.write", "par",
+                "process.run",
+            ],
         ),
         variantes: varios(mut n, ["Some", "None", "Ok", "Err"]),
     };
@@ -213,9 +218,12 @@ pub fn es_del_sistema(t: ref Tipos, n: U32) -> Bool {
         or n == s.llave
 }
 
+/// Si es una de las enumeraciones que trae el sistema: `IoError` o `RunError`.
+pub fn es_error(t: ref Tipos, n: U32) -> Bool { n == t.s.ioerror or n == t.s.runerror }
+
 /// Si un tipo del programa no se puede llamar así.
 pub fn es_reservado(t: ref Tipos, n: U32) -> Bool {
-    es_del_sistema(ref t, n) or es_llave(ref t, n) or n == t.s.ioerror or t.s.variantes.contains(n)
+    es_del_sistema(ref t, n) or es_llave(ref t, n) or es_error(ref t, n) or t.s.variantes.contains(n)
 }
 
 /// Un tipo como se dice en los mensajes.

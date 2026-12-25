@@ -12,6 +12,7 @@ fn key_name(k: &str) -> String {
         "FsRead" => "lectura de disco",
         "FsWrite" => "escritura en disco",
         "Clock" => "el reloj",
+        "Run" => "lanzar programas",
         _ => return k.into(),
     }
     .into()
@@ -25,6 +26,7 @@ fn effect_phrase(e: &str) -> String {
         "fs.read" => "leer archivos",
         "fs.write" => "escribir archivos",
         "clock.read" => "consultar el reloj",
+        "process.run" => "lanzar otros programas",
         "par" => "usar varios núcleos",
         "extern" => "llamar a código de fuera que Pacto no comprueba",
         _ => return e.into(),

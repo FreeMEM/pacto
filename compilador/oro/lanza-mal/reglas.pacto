@@ -1,0 +1,32 @@
+module reglas
+
+// Lo que no vale con una llave Run.
+
+fn sin_efecto(p: Key[Run]) -> Bool { p.run("ls", []).is_ok() }
+
+fn mal(p: Key[Run]) -> Result[Text, RunError] effects { alloc, process.run } {
+    let _a = p.run("ls");
+    let _b = p.run("ls", "-l");
+    let _c = p.run("ls", [1, 2]);
+    let _d = p.run(3, ["x"]);
+    let _e = p.read_text("x");
+    let mut l = ["x"];
+    let _f = p.run("ls", mut l);
+    p.run("ls", l)
+}
+
+fn otro(p: Key[Lanza], q: Run, r: RunError) effects { process.start } {}
+
+type RunError {
+    a: U8,
+}
+
+fn main(p: Key[Run]) -> Result[(), IoError] effects { alloc, process.run } {
+    let _t = p.run("ls", [])?;
+    match p.run("ls", []) {
+        Ok(_) => {},
+        Err(RunError.Failed(code, _, _)) => {},
+        Err(RunError.NotFound) => {},
+    }
+    Ok(())
+}

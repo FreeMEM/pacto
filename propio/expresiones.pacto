@@ -1021,6 +1021,16 @@ fn intenta(c: mut Comprobador, n: U32) -> U32 effects { alloc } {
             f,
         );
     }
+    // El error se devuelve tal cual: tiene que ser del mismo tipo.
+    if suyo == resultado and ret == resultado and tipos.cuantos(ref c.t, t) > 1 and tipos.cuantos(ref c.t, c.d.da) > 1 {
+        let llega = tipos.arg(ref c.t, t, 1);
+        let pide = tipos.arg(ref c.t, c.d.da, 1);
+        if pide != 0 and llega != 0 and not tipos.abierto(ref c.t, llega) and pide != llega {
+            let de = tipos.escribe(ref c.t, llega);
+            let otros = tipos.escribe(ref c.t, pide);
+            mal(mut c, "E0705", f"'?' devuelve un error {de}, y los de esta función son {otros}", f);
+        }
+    }
     elemento(ref c, t)
 }
 
@@ -1692,6 +1702,7 @@ pub fn metodo_de_llave(c: mut Comprobador, llave: ref Text, m: ref Text) -> Opti
     let clase = c.t.s.llave;
     match f"{llave}.{m}" {
         "Console.print" => Some(DeLlave { efecto: "console.print", aridad: 1, da: unidad }),
+        "Console.print_error" => Some(DeLlave { efecto: "console.print", aridad: 1, da: unidad }),
         "Console.read_line" => Some(DeLlave { efecto: "console.read", aridad: 0, da: uno(mut c, opcion, b) }),
         "FsRead.read_text" => Some(DeLlave { efecto: "fs.read", aridad: 1, da: dos(mut c, res, b, ioerror) }),
         "FsRead.list" => {
@@ -1716,6 +1727,16 @@ pub fn metodo_de_llave(c: mut Comprobador, llave: ref Text, m: ref Text) -> Opti
         "FsWrite.write_bytes" => Some(DeLlave { efecto: "fs.write", aridad: 2, da: dos(mut c, res, unidad, ioerror) }),
         "FsRead.ruta_c" => Some(DeLlave { efecto: "fs.read", aridad: 1, da: dos(mut c, res, b, ioerror) }),
         "FsWrite.ruta_c" => Some(DeLlave { efecto: "fs.write", aridad: 1, da: dos(mut c, res, b, ioerror) }),
+        "Run.run" => {
+            let malo = c.t.s.runerror;
+            let malo = tipos.solo(mut c.t, malo);
+            Some(DeLlave { efecto: "process.run", aridad: 2, da: dos(mut c, res, b, malo) })
+        },
+        "Run.restrict" => {
+            let k = nombres.numero(mut c.t.nombres, ref "Run");
+            let t = tipos.solo(mut c.t, k);
+            Some(DeLlave { efecto: "", aridad: 1, da: uno(mut c, clase, t) })
+        },
         "Clock.now_ms" => Some(DeLlave { efecto: "clock.read", aridad: 0, da: u64 }),
         _ => None,
     }
@@ -1737,7 +1758,7 @@ fn usa_llave(c: mut Comprobador, n: U32, b: U32, m: ref Text) -> U32 effects { a
     if s.efecto != "" { pide_efecto(mut c, ref s.efecto, f, f"'{m}' sobre una llave {como}"); }
     if m == "ruta_c" { pide_unsafe(mut c, "sacar una ruta de su llave", f); }
     // Lo que da un texto o una lista nuevos los reserva.
-    if m == "read_text" or m == "read_bytes" or m == "list" or m == "read_line" or m == "ruta_c" {
+    if m == "read_text" or m == "read_bytes" or m == "list" or m == "read_line" or m == "ruta_c" or m == "run" {
         pide_efecto(mut c, ref "alloc", f, f"'{m}' (da un texto o una lista nuevos)");
     }
     if cuantos(ref c, n) - 1 != s.aridad { mal(mut c, "E0701", f"'{m}' recibe {s.aridad} argumento(s)", f); }
@@ -1758,12 +1779,27 @@ fn usa_llave(c: mut Comprobador, n: U32, b: U32, m: ref Text) -> U32 effects { a
             }
             continue;
         }
+        if m == "run" and k == 2 {
+            let lista = c.t.s.lista;
+            let textos = uno(mut c, lista, text);
+            if not vale_por(mut c, textos, t) {
+                mal(
+                    mut c,
+                    "E0707",
+                    f"'run' recibe las opciones en una List[Text] y llega {tipos.escribe(ref c.t, t)}",
+                    donde,
+                );
+            }
+            continue;
+        }
         if pide_param(mut c, t, "convertir en texto", donde) { continue; }
         // Lo que no es un texto se convierte en uno; solo un número o un Bool se escriben sin reservar.
         let suyo = base_de(mut c, t);
         if suyo == 0 { continue; }
         let q = tipos.nombre(ref c.t, suyo);
-        if q == c.t.s.texto or (m == "print" and (es_numero(ref c, q) or q == c.t.s.logico)) { continue; }
+        if q == c.t.s.texto or ((m == "print" or m == "print_error") and (es_numero(ref c, q) or q == c.t.s.logico)) {
+            continue;
+        }
         pide_efecto(mut c, ref "alloc", donde, "convertir en texto lo que no es un número");
     }
     deja_de_mirar(mut c, antes);

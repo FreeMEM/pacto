@@ -215,6 +215,12 @@ impl<'a> Comprobador<'a> {
                         if tt.name != ret && es_or(&ret) {
                             self.err("E0705", "interrogacion", format!("'?' sobre {} dentro de una función que devuelve {ret}", tt.name), e.pos);
                         }
+                        // El error se devuelve tal cual: tiene que ser del mismo tipo.
+                        let suyo = self.ctx().ret.args.get(1).cloned().flatten();
+                        let llega = tt.args.get(1).cloned().flatten();
+                        if tt.name == ret && suyo.is_some() && llega.is_some() && !abierto(&llega) && suyo != llega {
+                            self.err("E0705", "interrogacion", format!("'?' devuelve un error {}, y los de esta función son {}", rep(&llega), rep(&suyo)), e.pos);
+                        }
                         tt.args.first().cloned().flatten()
                     }
                     _ => None,
@@ -857,7 +863,7 @@ impl<'a> Comprobador<'a> {
                 if nombre == "ruta_c" {
                     self.pide_unsafe("sacar una ruta de su llave", pos);
                 }
-                if matches!(nombre, "read_text" | "read_bytes" | "list" | "read_line" | "ruta_c") {
+                if matches!(nombre, "read_text" | "read_bytes" | "list" | "read_line" | "ruta_c" | "run") {
                     self.need_effect("alloc", pos, &format!("'{nombre}' (da un texto o una lista nuevos)"));
                 }
                 if args.len() != arity {
@@ -877,6 +883,13 @@ impl<'a> Comprobador<'a> {
                         }
                         continue;
                     }
+                    if nombre == "run" && i == 1 {
+                        let textos = Some(ty_args("List", vec![Some(ty("Text"))]));
+                        if t.is_some() && !self.compatible(&textos, &t) {
+                            self.err("E0707", "tipos_incompatibles", format!("'run' recibe las opciones en una List[Text] y llega {}", rep(&t)), a.pos);
+                        }
+                        continue;
+                    }
                     if self.pide_param(&t, "convertir en texto", a.pos) {
                         continue;
                     }
@@ -884,7 +897,7 @@ impl<'a> Comprobador<'a> {
                     let n = self.base_of(&t).map(|b| b.name);
                     let sin_reservar = match n.as_deref() {
                         None | Some("Text") => true,
-                        Some(n) => nombre == "print" && (crate::tipos::es_entero(n) || matches!(n, "F32" | "F64" | "Bool" | "IntLit" | "FloatLit")),
+                        Some(n) => matches!(nombre, "print" | "print_error") && (crate::tipos::es_entero(n) || matches!(n, "F32" | "F64" | "Bool" | "IntLit" | "FloatLit")),
                     };
                     if !sin_reservar {
                         self.need_effect("alloc", a.pos, "convertir en texto lo que no es un número");

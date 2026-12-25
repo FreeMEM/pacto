@@ -1642,8 +1642,13 @@ impl<'p> Tipador<'p> {
                     v.push(if son_bytes { x } else { self.coercer(x, &bytes, a.pos) });
                     continue;
                 }
+                if nombre == "run" && v.len() == 1 {
+                    let x = self.expr(&a.expr, Some(&TN::List(Box::new(TN::Text))), false, false);
+                    v.push(x);
+                    continue;
+                }
                 let x = self.expr(&a.expr, None, false, false);
-                let x = if nombre == "print" || self.base(&x.ty) == TN::Text {
+                let x = if matches!(nombre, "print" | "print_error") || self.base(&x.ty) == TN::Text {
                     x
                 } else {
                     let p = x.pos;

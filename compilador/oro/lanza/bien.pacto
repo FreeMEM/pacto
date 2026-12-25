@@ -1,0 +1,21 @@
+module bien
+
+// Todo lo que da o tira un `run` se suelta.
+
+fn largo(p: ref Key[Run], n: U64) -> Result[U64, RunError] effects { alloc, process.run } {
+    let mut args = ["-c", "echo \"$0\"; test \"$0\" != 2 && test \"$0\" != 3"];
+    args.push(n.to_text());
+    let t = p.run("sh", args)?;
+    Ok(t.len())
+}
+
+fn main(out: Key[Console], p: Key[Run]) effects { alloc, console.print, process.run } {
+    for n in 0..5 {
+        match largo(ref p, n) {
+            Ok(k) => out.print(k),
+            Err(RunError.Failed(code, texto, _)) => out.print(f"{code} {texto.trim()}"),
+            Err(_) => out.print("otro"),
+        }
+        let _ = p.run("sh", ["-c", "echo x >&2; exit 1"]);
+    }
+}

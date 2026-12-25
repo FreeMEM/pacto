@@ -1,5 +1,5 @@
-//! El arranque del ejecutable: `--root CARPETA` (por defecto `.`) y `--deny LLAVE`, como `pacto run`. Lo primero que no
-//! sea una de esas dos (o lo que siga a `--`) ya es del programa.
+//! El arranque del ejecutable: `--root CARPETA` (por defecto `.`), `--deny LLAVE` y `--allow Run`, como `pacto run`. Lo
+//! primero que no sea una de esas (o lo que siga a `--`) ya es del programa.
 
 use crate::{Lista, Texto, cad, trampa};
 use std::sync::OnceLock;
@@ -17,7 +17,7 @@ pub unsafe extern "C" fn pacto_arranque(argc: i32, argv: *const *const libc::c_c
     let args: Vec<String> = (0..argc.max(0) as usize)
         .map(|i| unsafe { std::ffi::CStr::from_ptr(*argv.add(i)) }.to_string_lossy().into_owned())
         .collect();
-    let (mut raiz, mut negar) = (".".to_string(), Vec::new());
+    let (mut raiz, mut negar, mut conceder) = (".".to_string(), Vec::new(), Vec::new());
     let mut i = 1;
     while i < args.len() {
         match args[i].as_str() {
@@ -27,6 +27,10 @@ pub unsafe extern "C" fn pacto_arranque(argc: i32, argv: *const *const libc::c_c
             }
             "--deny" => {
                 negar.extend(args.get(i + 1).cloned());
+                i += 2;
+            }
+            "--allow" => {
+                conceder.extend(args.get(i + 1).cloned());
                 i += 2;
             }
             "--" => {
@@ -39,7 +43,12 @@ pub unsafe extern "C" fn pacto_arranque(argc: i32, argv: *const *const libc::c_c
     let _ = OPCIONES.set(args.get(i..).unwrap_or_default().to_vec());
     let lineas = pacto_sintaxis::py::splitlines(unsafe { cad(fuente, fl) });
     let _ = trampa::FUENTE.set((unsafe { cad(archivo, al) }.to_string(), lineas));
+    // Lanzar programas se concede a propósito, y en WASM no se puede.
+    if cfg!(target_family = "wasm") || !conceder.iter().any(|k| k == "Run") {
+        negar.push("Run".to_string());
+    }
     let _ = NEGADAS.set(negar);
+    let _ = crate::llaves::RAIZ.set(raiz.clone().into());
     crate::abrir_carpeta(&raiz)
 }
 

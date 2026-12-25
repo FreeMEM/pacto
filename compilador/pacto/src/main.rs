@@ -16,11 +16,11 @@ use std::process::ExitCode;
 
 pub const USO: &str = "Uso:
   pacto check   programa.pacto [--json]
-  pacto run     programa.pacto [--json] [--root CARPETA] [--deny LLAVE ...] [--limite SEGUNDOS] [[--] OPCIONES DEL PROGRAMA]
+  pacto run     programa.pacto [--json] [--root CARPETA] [--deny LLAVE ...] [--allow Run] [--limite SEGUNDOS] [[--] OPCIONES DEL PROGRAMA]
   pacto resumen programa.pacto
   pacto explica programa.pacto
   pacto modelo  programa.pacto [--comprobaciones]
-  pacto traza   programa.pacto [--root CARPETA] [--deny LLAVE ...] [--stdin] [--limite SEGUNDOS] [--sin-ejecutar]
+  pacto traza   programa.pacto [--root CARPETA] [--deny LLAVE ...] [--allow Run] [--stdin] [--limite SEGUNDOS] [--sin-ejecutar]
   pacto build   programa.pacto [-o SALIDA] [--target x86_64|aarch64|wasm32-wasip1] [--emit-llvm]
   pacto fmt     [--root CARPETA] [--check | --ver] RUTA ...
   pacto enlazar BIBLIOTECA [--cabecera FICHERO.h ...] FUNCIÓN ...
@@ -60,7 +60,9 @@ pub fn huella(fuente: &str) -> String {
     let mut h = Sha256::new();
     if let Ok((toks, _)) = pacto_sintaxis::lexico::tokenize(fuente) {
         for t in toks {
-            h.update(format!("{:?}\n", t.tk).as_bytes());
+            // Un decimal, por su valor: así no cambia el hash de lo que ya había.
+            let t = if let pacto_sintaxis::lexico::Tk::Float(x, _) = t.tk { format!("Float({x:?})\n") } else { format!("{:?}\n", t.tk) };
+            h.update(t.as_bytes());
         }
     }
     h.finalize().iter().map(|b| format!("{b:02x}")).collect()
@@ -149,9 +151,10 @@ fn resumen(f: &Frente) -> u8 {
 const LIMITE_TRAZA: f64 = 10.0;
 
 /// Ejecuta `main` con la salida y la entrada dadas: eventos, código y diagnóstico de fallo si lo hubo.
-fn ejecutar(prog: &Programa, raiz: &str, negar: &[String], opciones: &[String], limite: Option<f64>, salida: Box<dyn Write + '_>,
+fn ejecutar(prog: &Programa, raiz: &str, negar: &[String], opciones: &[String], limite: Option<f64>, aparte: bool, salida: Box<dyn Write + '_>,
             entrada: Box<dyn BufRead + '_>) -> (Vec<Value>, pacto_ejecutar::Final) {
     let mut it = Interprete::nuevo(prog, Path::new(raiz), salida, entrada, limite);
+    it.errores_aparte = aparte;
     let r = it.ejecutar_main(negar, opciones);
     (std::mem::take(&mut it.eventos), r)
 }
@@ -173,7 +176,7 @@ fn traza(path: &str, f: &Frente, raiz: &str, negar: &[String], entrada: String, 
     } else if !correr {
         Value::Null
     } else {
-        let (ev, r) = ejecutar(prog, raiz, negar, &[], Some(limite), Box::new(&mut out), Box::new(std::io::Cursor::new(entrada.into_bytes())));
+        let (ev, r) = ejecutar(prog, raiz, negar, &[], Some(limite), false, Box::new(&mut out), Box::new(std::io::Cursor::new(entrada.into_bytes())));
         eventos = ev;
         match r {
             Ok((c, err)) => {
@@ -245,7 +248,7 @@ fn principal() -> ExitCode {
             return ExitCode::from(1);
         }
     };
-    let (mut raiz, mut negar, mut limite) = (".".to_string(), Vec::new(), None);
+    let (mut raiz, mut negar, mut conceder, mut limite) = (".".to_string(), Vec::new(), Vec::new(), None);
     let mut i = 2;
     while i < argv.len() {
         match argv[i].as_str() {
@@ -267,6 +270,10 @@ fn principal() -> ExitCode {
                 negar.extend(argv.get(i + 1).cloned());
                 i += 2;
             }
+            "--allow" => {
+                conceder.extend(argv.get(i + 1).cloned());
+                i += 2;
+            }
             "--" if cmd == "run" => {
                 i += 1;
                 break;
@@ -275,6 +282,10 @@ fn principal() -> ExitCode {
             o if cmd == "run" && o != "--json" => break,
             _ => i += 1,
         }
+    }
+    // Lanzar programas se concede a propósito, y en WASM no se puede.
+    if cfg!(target_family = "wasm") || !conceder.iter().any(|k| k == "Run") {
+        negar.push("Run".into());
     }
     let opciones = argv.get(i..).unwrap_or_default();
     let como_json = argv[..i.min(argv.len())].iter().any(|a| a == "--json");
@@ -346,7 +357,7 @@ fn principal() -> ExitCode {
         return ExitCode::from(construir::compilar_y_ejecutar(&f, path, &raiz, &negar, limite, opciones));
     }
     let stdin = std::io::stdin();
-    let (_, r) = ejecutar(prog, &raiz, &negar, opciones, limite, Box::new(std::io::stdout()), Box::new(stdin.lock()));
+    let (_, r) = ejecutar(prog, &raiz, &negar, opciones, limite, true, Box::new(std::io::stdout()), Box::new(stdin.lock()));
     match r {
         Err(d) => {
             if como_json {

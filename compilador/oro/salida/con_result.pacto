@@ -1,0 +1,17 @@
+module con_result
+
+enum Fallo { Vacio, Largo(n: U64) }
+
+fn mide(t: ref Text) -> Result[U8, Fallo] {
+    let n = t.len();
+    if n == 0 { return Err(Fallo.Vacio); }
+    if n > 200 { return Err(Fallo.Largo(n)); }
+    Ok(n)
+}
+
+fn main(args: List[Text], out: Key[Console]) -> Result[U8, Fallo] effects { console.print } {
+    if args.is_empty() { return Ok(7); }
+    let n = mide(ref args[0])?;
+    out.print(n);
+    Ok(n)
+}
