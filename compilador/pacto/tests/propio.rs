@@ -671,7 +671,7 @@ fn a_la_vez(todos: &[String], mira: impl Fn(&str) + Sync) {
     });
 }
 
-/// `check`, `resumen`, `explica`, `modelo`, `build` y `run` de `propio/orden.pacto` contra los de `pacto`: lo que dicen, su código y lo que hace lo compilado.
+/// `check`, `resumen`, `explica`, `modelo`, `enlazar`, `build` y `run` de `propio/orden.pacto` contra los de `pacto`: lo que dicen, su código y lo que hace lo compilado.
 #[test]
 fn la_orden_hace_lo_mismo() {
     let (_, bin) = compila("orden");
@@ -685,7 +685,7 @@ fn la_orden_hace_lo_mismo() {
         let (x, y) = (suya(a), de_rust(a));
         assert_eq!((x.0, x.2.lines().next().unwrap_or_default()), (y.0, y.2.lines().next().unwrap_or_default()), "{a:?}");
     };
-    for a in [&[][..], &["check"], &["build"], &["nada", "x"], &["build", "ejemplos/hola.pacto", "-x"], &["build", "ejemplos/hola.pacto", "--target", "ppc"], &["build", "ejemplos/hola.pacto", "--target"]] {
+    for a in [&[][..], &["check"], &["build"], &["nada", "x"], &["enlazar"], &["enlazar", "x"], &["build", "ejemplos/hola.pacto", "-x"], &["build", "ejemplos/hola.pacto", "--target", "ppc"], &["build", "ejemplos/hola.pacto", "--target"]] {
         con_uso(a);
     }
     assert_eq!(suya(&["check", "no_existe.pacto"]), (Some(1), String::new(), "no puedo leer no_existe.pacto\n".into()));
@@ -833,6 +833,33 @@ fn bibliotecas_de_c(orden: &Path) {
     let x = las_dos("x.pacto");
     let mal = x.2.matches("error[E1304]").count();
     assert!(mal > 1000 && mal < 2 * de_c.len() * de_pacto.len(), "{mal}: {}", x.2.chars().take(600).collect::<String>());
+    // `pacto enlazar`: cada tipo de C, nombres de argumento que no valen en Pacto, y lo que no se puede.
+    let mut h = std::fs::read_to_string(d.join("x.h")).unwrap();
+    h += "void raros(int match, int _fn, int __a, int _, int, int value, int U8, int region);\n";
+    std::fs::write(d.join("x.h"), h).unwrap();
+    std::fs::write(d.join("y.h"), "int en_y(int);\n").unwrap();
+    std::fs::write(d.join("mala.h"), "esto no es C\n").unwrap();
+    let todas: Vec<String> = (0..de_c.len()).map(|i| format!("f{i}_0")).collect();
+    let mut casos: Vec<Vec<&str>> = vec![["x"].into_iter().chain(todas.iter().map(String::as_str)).collect()];
+    casos.extend(["x raros mal1 mal2 mal3 mal4 cierra", "x no_esta raros", "x --cabecera y.h en_y f0_0", "x en_y --cabecera y.h --cabecera x.h cierra", "x --cabecera mala.h a",
+        "x --cabecera no_esta.h a", "otra a", "otra --cabecera y.h en_y", "-x --cabecera y.h en_y", "x cierra --cabecera", "zlib --cabecera zlib.h deflate zlibVersion gzopen"]
+        .map(|c| c.split(' ').collect()));
+    let enlaza = |en: &Path, c: &[&str]| {
+        let sale = |c: &mut Command, a: &[&str]| {
+            let o = c.arg("enlazar").args(a).current_dir(en).output().unwrap();
+            (o.status.code(), String::from_utf8_lossy(&o.stdout).into_owned(), String::from_utf8_lossy(&o.stderr).into_owned())
+        };
+        let x = sale(Command::new(env!("CARGO_BIN_EXE_pacto")).env("PACTO_PROPIO", "1").env("PACTO_ORDEN", orden), c);
+        // clang nombra el fichero desde la raíz de la máquina, que es donde lo lanza la orden en Pacto.
+        let x = (x.0, x.1, x.2.replace(&format!("{}/", en.display()), "./"));
+        assert_eq!(x, sale(&mut Command::new(env!("CARGO_BIN_EXE_pacto")), c), "{c:?}");
+        x
+    };
+    for c in &casos { enlaza(&d, c); }
+    assert_eq!(enlaza(&d, &casos[0]).1.matches("    fn ").count() + enlaza(&d, &casos[0]).1.matches("necesita un trozo").count(), de_c.len());
+    std::fs::remove_file(d.join("pacto.toml")).unwrap();
+    for c in &casos[1..4] { enlaza(&d, c); }
+    assert!(enlaza(&repo(), &["sqlite3", "sqlite3_open", "sqlite3_exec", "sqlite3_mprintf", "sqlite3_column_double"]).1.contains("fn sqlite3_open("));
     std::fs::remove_dir_all(&d).unwrap();
 }
 

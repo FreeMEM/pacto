@@ -1,6 +1,6 @@
 module propio.orden level 1
 
-// La orden `pacto` en Pacto: `check`, `resumen`, `explica`, `modelo` y `build`, que dicen y hacen lo mismo que las de Rust (compilador/pacto/src/main.rs y
+// La orden `pacto` en Pacto: `check`, `resumen`, `explica`, `modelo`, `enlazar` y `build`, que dicen y hacen lo mismo que las de Rust (compilador/pacto/src/main.rs y
 // construir.rs). Lo que se compila le llega a clang por la entrada, así que no quedan ficheros por medio.
 //
 // La lanza `pacto` (compilador/pacto/src/propio.rs) con las llaves de toda la máquina (`--root /`), para que valga cualquier
@@ -13,6 +13,7 @@ use propio.biblioteca
 use propio.biblioteca.{Enlace}
 use propio.comprobador
 use propio.demuestra
+use propio.enlazar
 use propio.genera
 use propio.informe
 use propio.informe.{Informe}
@@ -39,7 +40,7 @@ type Escrito {
 }
 
 fn uso() -> Text {
-    "Uso:\n  pacto check programa.pacto [--json]\n  pacto resumen programa.pacto\n  pacto explica programa.pacto\n  pacto modelo programa.pacto [--comprobaciones]\n  pacto build programa.pacto [-o SALIDA] [--target x86_64|aarch64|wasm32-wasip1] [--emit-llvm]"
+    "Uso:\n  pacto check programa.pacto [--json]\n  pacto resumen programa.pacto\n  pacto explica programa.pacto\n  pacto modelo programa.pacto [--comprobaciones]\n  pacto build programa.pacto [-o SALIDA] [--target x86_64|aarch64|wasm32-wasip1] [--emit-llvm]\n  pacto enlazar BIBLIOTECA [--cabecera FICHERO.h ...] FUNCIÓN ..."
 }
 
 /// Lo que dice una variable de entorno, si está.
@@ -445,6 +446,13 @@ fn main(
         "resumen" => resume(ref args, ref en, ref out, ref leer),
         "explica" => cuenta(ref args, ref en, ref out, ref leer),
         "modelo" => cuenta(ref args, ref en, ref out, ref leer),
+        "enlazar" => match enlazar.pide(ref args) {
+            Some(q) => enlazar.enlaza(ref q, ref en, ref out, ref programas),
+            None => {
+                out.print_error(uso());
+                2
+            },
+        },
         "build" => build(ref args, ref en, ref out, ref leer, ref escribir, ref programas),
         _ => {
             out.print_error(uso());

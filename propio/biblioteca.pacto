@@ -259,7 +259,16 @@ fn una(
         if not existe(ref p, "-f", ref ruta) { return Err(f"no existe el trozo {ruta}"); }
         suyos.push(ruta);
     }
-    let m = match lee_cabeceras(ref c, ref u, ref cabeceras, ref suyos, ref cflags, ref carpeta, ref p) {
+    let mut quiero: List[Text] = [];
+    for n in u.funciones {
+        let como = escrito(ref c, hijo(ref c, n, 0));
+        quiero.push(simbolo(ref como));
+    }
+    for n in u.recursos {
+        let como = escrito(ref c, hijo(ref c, n, 1));
+        quiero.push(simbolo(ref como));
+    }
+    let m = match lee_cabeceras(ref cabeceras, ref suyos, ref cflags, ref carpeta, ref quiero, ref p) {
         Ok(m) => m,
         Err(e) => { return Err(f"clang no puede leer sus cabeceras:\n{e}"); },
     };
@@ -270,14 +279,55 @@ fn una(
     Ok(())
 }
 
-/// Lo que declaran unas cabeceras y unos trozos de lo que usa el programa.
-fn lee_cabeceras(
-    c: ref Comprobador,
-    u: ref Usada,
+/// Lo que `pacto enlazar` sabe de una biblioteca: las opciones de clang y sus cabeceras.
+pub type Opciones {
+    cflags: List[Text],
+    cabeceras: List[Text],
+}
+
+/// Lo que dice de una biblioteca el `pacto.toml` más cercano a la carpeta `en`; si no está, lo que diga `pkg-config` de ese nombre.
+pub fn opciones(lib: ref Text, en: ref Text, p: ref Key[Run]) -> Result[Opciones, Text] effects { alloc, process.run } {
+    let mut da = Opciones { cflags: [], cabeceras: [] };
+    match con_toml(ref en, ref p) {
+        Some(carpeta) => {
+            let ruta = carpeta + "/pacto.toml";
+            let r = p.run("cat", [ruta.copy()]);
+            let Ok(t) = r else { return Err(f"no puedo leer {ruta}"); };
+            let d = match toml.lee(ref t) {
+                Ok(d) => d,
+                Err(e) => { return Err(f"no puedo leer {ruta}: línea {e.linea}: {e.mensaje}"); },
+            };
+            let suya = match tabla(ref d, 0, "biblioteca") { Some(b) => tabla(ref d, b, lib.copy()), None => None };
+            match suya {
+                Some(t) => {
+                    for q in textos(ref d, t, "pkg-config")? {
+                        if q.starts_with("-") { continue; }
+                        for x in pkg_config(ref p, ["--cflags", q.copy()])? { da.cflags.push(x.copy()); }
+                    }
+                    da.cabeceras = textos(ref d, t, "cabecera")?;
+                    return Ok(da);
+                },
+                None => {},
+            }
+        },
+        None => {},
+    }
+    if not lib.starts_with("-") {
+        match pkg_config(ref p, ["--cflags", lib.copy()]) {
+            Ok(l) => { da.cflags = l; },
+            Err(_) => {},
+        }
+    }
+    Ok(da)
+}
+
+/// Lo que declaran unas cabeceras y unos trozos de las funciones que se quieren.
+pub fn lee_cabeceras(
     cabeceras: ref List[Text],
     trozos: ref List[Text],
     cflags: ref List[Text],
     carpeta: ref Text,
+    quiero: ref List[Text],
     p: ref Key[Run],
 ) -> Result[Cabecera, Text] effects { alloc, process.run } {
     let mut fuente = "";
@@ -292,15 +342,6 @@ fn lee_cabeceras(
     for x in cflags { args.push(x.copy()); }
     // La raíz de la máquina es "".
     for x in ["-I", if carpeta == "" { "/" } else { carpeta.copy() }, "-"] { args.push(x.copy()); }
-    let mut quiero: List[Text] = [];
-    for n in u.funciones {
-        let como = escrito(ref c, hijo(ref c, n, 0));
-        quiero.push(simbolo(ref como));
-    }
-    for n in u.recursos {
-        let como = escrito(ref c, hijo(ref c, n, 1));
-        quiero.push(simbolo(ref como));
-    }
     match p.run_with("clang", args, fuente) {
         Ok(t) => Ok(cabecera.lee(ref t, ref quiero)),
         Err(RunError.Failed(_, _, dice)) => Err(dice.trim().copy()),
