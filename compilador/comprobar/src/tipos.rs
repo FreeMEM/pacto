@@ -74,9 +74,9 @@ pub fn rep(t: &T) -> String {
 }
 
 pub const INT_TYPES: [&str; 8] = ["U8", "U16", "U32", "U64", "I8", "I16", "I32", "I64"];
-pub const KEY_KINDS: [&str; 5] = ["Console", "FsRead", "FsWrite", "Clock", "Run"];
-pub const KNOWN_EFFECTS: [&str; 9] =
-    ["alloc", "console.print", "console.read", "fs.read", "fs.write", "clock.read", "process.run", "par", "extern"];
+pub const KEY_KINDS: [&str; 6] = ["Console", "FsRead", "FsWrite", "Clock", "Run", "Listen"];
+pub const KNOWN_EFFECTS: [&str; 10] =
+    ["alloc", "console.print", "console.read", "fs.read", "fs.write", "clock.read", "process.run", "net.listen", "par", "extern"];
 
 pub fn es_entero(n: &str) -> bool {
     INT_TYPES.contains(&n)
@@ -91,7 +91,7 @@ pub fn es_builtin(n: &str) -> bool {
 }
 
 pub fn es_nombre_reservado(n: &str) -> bool {
-    es_builtin(n) || es_llave_kind(n) || ["IoError", "RunError", "Some", "None", "Ok", "Err"].contains(&n)
+    es_builtin(n) || es_llave_kind(n) || ["IoError", "RunError", "NetError", "NetEvent", "Some", "None", "Ok", "Err"].contains(&n)
 }
 
 /// Rango de cada tipo entero.
@@ -135,23 +135,45 @@ pub fn metodo_llave(kind: &str, metodo: &str) -> Option<(Option<&'static str>, u
         // Lo mismo, y el programa lee por su entrada el tercer texto.
         ("Run", "run_with") => (Some("process.run"), 3, res(ty("Text"), ty("RunError"))),
         ("Run", "restrict") => (None, 1, ty_args("Key", vec![Some(ty("Run"))])),
+        // La red (F9): una conexión es un número que no se repite.
+        ("Listen", "listen") => (Some("net.listen"), 1, res(ty("()"), ty("NetError"))),
+        // Todo lo que ha pasado, o nada si en esos milisegundos no pasa nada.
+        ("Listen", "wait") => (Some("net.listen"), 1, ty_args("List", vec![Some(ty("NetEvent"))])),
+        ("Listen", "send") => (Some("net.listen"), 2, res(ty("()"), ty("NetError"))),
+        ("Listen", "close") => (Some("net.listen"), 1, ty("()")),
+        ("Listen", "restrict") => (None, 1, ty_args("Key", vec![Some(ty("Listen"))])),
         _ => return None,
     })
+}
+
+/// Lo que recibe un método de `Key[Listen]` en su argumento `i`: números y bytes. Los de las demás llaves reciben textos,
+/// salvo los que se miran aparte.
+pub fn recibe_llave(kind: &str, metodo: &str, i: usize) -> Option<Ty> {
+    match (kind, metodo, i) {
+        ("Listen", "send", 1) => Some(ty_args("List", vec![Some(ty("U8"))])),
+        ("Listen", ..) => Some(ty("U64")),
+        _ => None,
+    }
 }
 
 /// Las variantes de una enumeración: nombre y campos (nombre y tipo).
 pub type Variantes = Vec<(String, Vec<(String, T)>)>;
 
 /// Por qué no arranca un programa al que el sistema no le da una llave. `Run` hay que concederla: lo que se lanza no está
-/// limitado a la carpeta de las llaves de disco.
+/// limitado a la carpeta de las llaves de disco. `Listen`, también: la persona dice qué puerta se abre.
 pub fn no_concedida(kind: &str) -> String {
-    let como = if kind == "Run" { ": lo que se lanza tiene todos tus permisos, así que se pide con --allow Run" } else { "" };
+    let como = match kind {
+        "Run" => ": lo que se lanza tiene todos tus permisos, así que se pide con --allow Run",
+        "Listen" => ": abrir una puerta a la red se pide con --allow Listen=8080, o la que sea",
+        _ => "",
+    };
     format!("el sistema no concede la llave {kind}{como}")
 }
 
-/// Las enumeraciones del preludio: IoError y RunError.
+/// Las enumeraciones del preludio: IoError, RunError, NetError y NetEvent.
 pub fn preludio() -> Vec<(String, Variantes)> {
     let texto = |n: &str| (n.to_string(), Some(ty("Text")));
+    let con = || ("con".to_string(), Some(ty("U64")));
     vec![(
         "IoError".into(),
         vec![
@@ -166,6 +188,21 @@ pub fn preludio() -> Vec<(String, Variantes)> {
             ("Denied".into(), vec![]),
             ("Invalid".into(), vec![texto("reason")]),
             ("Failed".into(), vec![("code".into(), Some(ty("U8"))), texto("out"), texto("err")]),
+        ],
+    ), (
+        "NetError".into(),
+        vec![
+            ("InUse".into(), vec![]),
+            ("Denied".into(), vec![]),
+            ("Closed".into(), vec![]),
+            ("Invalid".into(), vec![texto("reason")]),
+        ],
+    ), (
+        "NetEvent".into(),
+        vec![
+            ("Open".into(), vec![con()]),
+            ("Data".into(), vec![con(), ("bytes".into(), Some(ty_args("List", vec![Some(ty("U8"))])))]),
+            ("Closed".into(), vec![con()]),
         ],
     )]
 }

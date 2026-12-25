@@ -1,4 +1,4 @@
-//! El arranque del ejecutable: `--root CARPETA` (por defecto `.`), `--deny LLAVE` y `--allow Run`, como `pacto run`. Lo
+//! El arranque del ejecutable: `--root CARPETA` (por defecto `.`), `--deny LLAVE` y `--allow LLAVE`, como `pacto run`. Lo
 //! primero que no sea una de esas (o lo que siga a `--`) ya es del programa.
 
 use crate::{Lista, Texto, cad, trampa};
@@ -46,6 +46,19 @@ pub unsafe extern "C" fn pacto_arranque(argc: i32, argv: *const *const libc::c_c
     // Lanzar programas se concede a propósito, y en WASM no se puede.
     if cfg!(target_family = "wasm") || !conceder.iter().any(|k| k == "Run") {
         negar.push("Run".to_string());
+    }
+    // Abrir puertas, también, y se dice cuáles.
+    match pacto_sintaxis::red::permisos(&conceder) {
+        Ok(v) => {
+            if cfg!(target_family = "wasm") || v.is_empty() {
+                negar.push("Listen".to_string());
+            }
+            crate::llaves::en_red(|r| r.permisos = v);
+        }
+        Err(e) => {
+            eprintln!("{e}");
+            std::process::exit(2);
+        }
     }
     let _ = NEGADAS.set(negar);
     let _ = crate::llaves::RAIZ.set(raiz.clone().into());

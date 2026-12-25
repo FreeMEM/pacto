@@ -5,6 +5,7 @@
 
 use crate::{trampa, Lista, Texto};
 use pacto_sintaxis::proceso::{self, Fin};
+use pacto_sintaxis::red::{self, EnMarcha, Suceso};
 use std::io::{BufRead, Read, Write};
 use std::os::fd::{FromRawFd, OwnedFd};
 use std::path::PathBuf;
@@ -19,6 +20,9 @@ pub const DENIED: i32 = 2;
 pub const INVALID: i32 = 3;
 /// Solo al lanzar un programa: acabó con un código que no es 0.
 pub const FAILED: i32 = 4;
+/// En la red, 1 es que la puerta está en uso, y 4, que la conexión se cerró.
+pub const IN_USE: i32 = 1;
+pub const CLOSED: i32 = 4;
 
 /// Con qué se abre una carpeta sin leerla (para `restrict` y la raíz). WASI no tiene `O_PATH`.
 #[cfg(not(target_os = "wasi"))]
@@ -523,4 +527,87 @@ pub unsafe extern "C" fn pacto_run(k: i32, cual: *const Texto, args: *const List
             FAILED
         }
     }
+}
+
+/// La red del programa. La llave `Listen` es el límite que da `red::limita`: 0 si abre cualquier puerta.
+static RED: Mutex<EnMarcha> = Mutex::new(EnMarcha::nueva());
+
+pub(crate) fn en_red<T>(f: impl FnOnce(&mut EnMarcha) -> T) -> T {
+    f(&mut RED.lock().unwrap_or_else(|e| e.into_inner()))
+}
+
+/// Un `NetEvent` como lo deja LLVM: qué es y sus campos, desde el byte 8.
+#[repr(C)]
+struct Evento {
+    cual: i32,
+    con: u64,
+    bytes: Lista,
+}
+
+fn dice_red(r: Result<(), red::Fallo>, err: *mut Texto) -> i32 {
+    match r {
+        Ok(()) => OK,
+        Err(red::Fallo::EnUso) => IN_USE,
+        Err(red::Fallo::Negada) => DENIED,
+        Err(red::Fallo::Cerrada) => CLOSED,
+        Err(red::Fallo::NoVale(m)) => {
+            unsafe { err.write(Texto::de(m.as_bytes())) };
+            INVALID
+        }
+    }
+}
+
+/// `restrict` de una llave `Listen`: la que solo abre esa puerta.
+///
+/// # Safety
+/// `f` apunta a `fl` bytes.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn pacto_restrict_listen(k: i32, puerta: u64, linea: u32, col: u32, f: *const u8, fl: u64) -> i32 {
+    match red::limita(k, puerta) {
+        Some(n) => n,
+        None => trampa::trampa("R0007", "restrict no puede dar otra puerta que la de la llave", linea, col, unsafe { crate::cad(f, fl) }),
+    }
+}
+
+/// # Safety
+/// `err` es válido para escribir.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn pacto_listen(k: i32, puerta: u64, err: *mut Texto) -> i32 {
+    dice_red(en_red(|r| r.escucha(k, puerta)), err)
+}
+
+/// # Safety
+/// `bytes` es una `List[U8]`; `err` es válido para escribir.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn pacto_send(con: u64, bytes: *const Texto, err: *mut Texto) -> i32 {
+    dice_red(en_red(|r| r.manda(con, unsafe { (*bytes).bytes() })), err)
+}
+
+#[unsafe(no_mangle)]
+pub extern "C" fn pacto_close(con: u64) {
+    en_red(|r| r.cierra(con));
+}
+
+/// Todo lo que ha pasado, en una `List[NetEvent]`.
+///
+/// # Safety
+/// `out` es válido para escribir.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn pacto_wait(ms: u64, out: *mut Lista) {
+    let v = en_red(|r| r.espera(ms));
+    if v.is_empty() {
+        return unsafe { out.write(Lista::VACIA) };
+    }
+    let n = v.len() as u64;
+    let p = crate::pacto_reserva(n * std::mem::size_of::<Evento>() as u64) as *mut Evento;
+    for (i, s) in v.into_iter().enumerate() {
+        let (cual, con, b) = match s {
+            Suceso::Abre(c) => (0, c, vec![]),
+            Suceso::Llega(c, b) => (1, c, b),
+            Suceso::Cierra(c) => (2, c, vec![]),
+        };
+        let t = Texto::de(&b);
+        unsafe { p.add(i).write(Evento { cual, con, bytes: Lista { ptr: t.ptr, len: t.len, cap: t.cap } }) };
+    }
+    unsafe { out.write(Lista { ptr: p as *mut u8, len: n, cap: n }) };
 }

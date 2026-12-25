@@ -1,0 +1,34 @@
+// Un eco que cuenta lo que pasa, y lo que contesta la llave cuando algo no puede ser. Se le dice la puerta; acaba al recibir "fin".
+module eco
+
+fn atiende(red: ref Key[Listen], c: ref Key[Console], e: ref NetEvent) -> Bool effects { net.listen, console.print, alloc } {
+    match e {
+        NetEvent.Open(con) => c.print(f"abre {con}"),
+        NetEvent.Data(con, bytes) => {
+            c.print(f"llegan {bytes.len()} a {con}");
+            c.print(red.send(con, bytes));
+            if bytes.len() == 3 { return false; }
+        },
+        NetEvent.Closed(con) => c.print(f"cierra {con}"),
+    }
+    true
+}
+
+fn main(args: List[Text], red: Key[Listen], c: Key[Console]) -> Result[(), NetError] effects { net.listen, console.print, alloc } {
+    let puerta = args[0].parse_int().unwrap_or(0);
+    c.print(red.listen(0));
+    c.print(red.listen(70000));
+    let una = red.restrict(puerta);
+    c.print(una.listen(1));
+    una.listen(puerta)?;
+    c.print(una.listen(puerta));
+    c.print(una.send(99, [1, 2]));
+    una.close(99);
+    let mut sigue = true;
+    while sigue {
+        for e in una.wait(1000) {
+            if not atiende(ref una, ref c, ref e) { sigue = false; }
+        }
+    }
+    Err(NetError.InUse)
+}

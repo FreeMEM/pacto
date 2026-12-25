@@ -562,7 +562,7 @@ impl F<'_, '_> {
 
     /// Construye en memoria un `Result[T, IoError]` a partir del código de pacto-rt (0 Ok, 1 NotFound, 2 Denied,
     /// 3 Invalid con su mensaje en `err`) y lo carga. Con `acaba`, un `Result[Text, RunError]`: 4 es Failed, con el código
-    /// ahí, lo que escribió en `ok` y lo que dijo en `err`.
+    /// ahí, lo que escribió en `ok` y lo que dijo en `err`. En un `Result[(), NetError]`, 1 es InUse y 4, Closed.
     fn resultado_io(&mut self, dest: &TN, codigo: &str, ok: Option<(&str, &str)>, err: &str, acaba: Option<&str>) -> String {
         let et = self.g.ty(dest);
         let p = self.c.alloca(&et);
@@ -580,11 +580,12 @@ impl F<'_, '_> {
         self.c.i(format!("br label %{fin}"));
         self.c.etiqueta(&mal);
         self.c.i(format!("store i32 1, ptr {p}"));
-        let io = TN::Enum(if acaba.is_some() { "RunError" } else { "IoError" }.into());
+        let TN::Res(_, io) = self.g.norm(dest) else { panic!("{dest:?} no es un Result") };
+        let de_red = *io == TN::Enum("NetError".into());
         let ep = self.g.carga(&mut self.c, dest, &p, 1, 0);
         let vs = self.g.variantes(&io);
-        let idx = |n: &str| vs.iter().position(|(v, _)| v == n).expect("variante de IoError");
-        let (nf, de, inv) = (idx("NotFound"), idx("Denied"), idx("Invalid"));
+        let idx = |n: &str| vs.iter().position(|(v, _)| v == n).expect("variante del preludio");
+        let (nf, de, inv) = (idx(if de_red { "InUse" } else { "NotFound" }), idx("Denied"), idx("Invalid"));
         let tag = self.c.t();
         self.c.i(format!("{tag} = sub i32 {codigo}, 1"));
         let t1 = self.c.t();
@@ -597,6 +598,12 @@ impl F<'_, '_> {
         self.c.i(format!("{s2} = select i1 {t1}, i32 {nf}, i32 {s1}"));
         let _ = tag;
         self.c.i(format!("store i32 {s2}, ptr {ep}"));
+        if de_red {
+            let t4 = self.c.op("icmp eq", "i32", codigo, "4");
+            let s4 = self.c.t();
+            self.c.i(format!("{s4} = select i1 {t4}, i32 {}, i32 {s2}", idx("Closed")));
+            self.c.i(format!("store i32 {s4}, ptr {ep}"));
+        }
         let es_inv = self.c.op("icmp eq", "i32", codigo, "3");
         let (si, no) = (self.c.l(), self.c.l());
         self.c.i(format!("br i1 {es_inv}, label %{si}, label %{no}"));
@@ -881,6 +888,38 @@ impl F<'_, '_> {
                 let r = self.c.t();
                 self.c.i(format!("{r} = call i64 @pacto_now_ms()"));
                 r
+            }
+            "llave.restrict" if matches!(&recv_t, TN::Key(k) if k == "Listen") => {
+                let (k, p) = (self.op(&ops[0]), self.op(&ops[1]));
+                let pa = self.pos_args(pos);
+                let r = self.c.t();
+                self.c.i(format!("{r} = call i32 @pacto_restrict_listen(i32 {k}, i64 {p}, {pa})"));
+                r
+            }
+            "llave.listen" | "llave.send" => {
+                let (k, x) = (self.op(&ops[0]), self.op(&ops[1]));
+                let e = self.c.alloca("%vec");
+                self.c.i(format!("store %vec zeroinitializer, ptr {e}"));
+                let llama = if n == "llave.send" {
+                    let b = self.ptr_op(&ops[2]);
+                    format!("@pacto_send(i64 {x}, ptr {b}, ptr {e})")
+                } else {
+                    format!("@pacto_listen(i32 {k}, i64 {x}, ptr {e})")
+                };
+                let r = self.c.t();
+                self.c.i(format!("{r} = call i32 {llama}"));
+                self.resultado_io(dest, &r, None, &e, None)
+            }
+            "llave.wait" => {
+                let ms = self.op(&ops[1]);
+                let o = self.c.alloca("%vec");
+                self.c.i(format!("call void @pacto_wait(i64 {ms}, ptr {o})"));
+                self.c.load("%vec", &o)
+            }
+            "llave.close" => {
+                let con = self.op(&ops[1]);
+                self.c.i(format!("call void @pacto_close(i64 {con})"));
+                "0".into()
             }
             "llave.restrict" => {
                 let fd = self.op(&ops[0]);

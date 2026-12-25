@@ -31,6 +31,8 @@ Se propone una llave nueva, `Key[Listen]`, que **el sistema no da si no se le di
 - `--allow Listen=0.0.0.0:8080`: esa puerta, desde cualquier sitio. Hay que escribirlo entero.
 - `--allow Listen`: cualquier puerta, solo desde esta máquina.
 
+Se puede repetir; de una misma puerta manda el último que la nombra.
+
 Sin ella, el programa no arranca (R0007), y el mensaje dice qué escribir.
 
 ## Lo que se añade al lenguaje
@@ -56,7 +58,7 @@ enum NetError {
     InUse,
     Denied,
     Closed,
-    Invalid(motivo: Text),
+    Invalid(reason: Text),
 }
 ```
 

@@ -65,6 +65,65 @@ pub fn permiso(escrito: &str) -> Option<Result<Permiso, String>> {
     Some(if p.puerta == Some(0) { Err("la puerta 0 no existe: van de 1 a 65535".into()) } else { Ok(p) })
 }
 
+/// Los permisos de esta llave entre todo lo que va detrás de cada `--allow`. Sin ninguno, no se concede.
+pub fn permisos(conceder: &[String]) -> Result<Vec<Permiso>, String> {
+    conceder.iter().filter_map(|k| permiso(k)).collect()
+}
+
+/// `restrict` de una llave: su límite es 0 si vale para todas las puertas, o la única que abre (-1, una que no existe).
+/// `None` si la llave no llega a tanto.
+pub fn limita(limite: i32, puerta: u64) -> Option<i32> {
+    let nuevo = u16::try_from(puerta).ok().filter(|p| *p > 0).map_or(-1, i32::from);
+    (limite == 0 || limite == nuevo).then_some(nuevo)
+}
+
+/// La red de un programa en marcha: lo que se le ha concedido y sus conexiones, que no hay hasta que escucha.
+#[derive(Default)]
+pub struct EnMarcha {
+    pub permisos: Vec<Permiso>,
+    red: Option<Red>,
+}
+
+impl EnMarcha {
+    pub const fn nueva() -> EnMarcha {
+        EnMarcha { permisos: vec![], red: None }
+    }
+
+    pub fn escucha(&mut self, limite: i32, puerta: u64) -> Result<(), Fallo> {
+        if self.red.is_none() {
+            self.red = Some(Red::nueva(Limites::default())?);
+        }
+        self.red.as_mut().map_or(Ok(()), |r| r.escucha(puerta, &self.permisos, limite))
+    }
+
+    pub fn manda(&mut self, con: u64, bytes: &[u8]) -> Result<(), Fallo> {
+        self.red.as_mut().map_or(Err(Fallo::Cerrada), |r| r.manda(con, bytes))
+    }
+
+    pub fn cierra(&mut self, con: u64) {
+        if let Some(r) = &mut self.red {
+            r.cierra(con);
+        }
+    }
+
+    pub fn espera(&mut self, ms: u64) -> Vec<Suceso> {
+        match &mut self.red {
+            Some(r) => r.espera(ms),
+            None => {
+                std::thread::sleep(std::time::Duration::from_millis(ms));
+                vec![]
+            }
+        }
+    }
+
+    /// Al acabar bien el programa.
+    pub fn acaba(&mut self) {
+        if let Some(mut r) = self.red.take() {
+            r.acaba();
+        }
+    }
+}
+
 #[cfg(target_os = "linux")]
 pub use linux::Red;
 
@@ -201,14 +260,15 @@ mod linux {
             unsafe { libc::epoll_ctl(self.epoll.as_raw_fd(), op, fd, &mut e) == 0 }
         }
 
-        /// Abre una puerta donde deja el permiso. `solo`: a la que se ha limitado la llave.
-        pub fn escucha(&mut self, puerta: u64, permiso: &Permiso, solo: Option<u16>) -> Result<(), Fallo> {
+        /// Abre una puerta donde deja el último permiso que habla de ella. `limite`: el de la llave, como lo da `limita`.
+        pub fn escucha(&mut self, puerta: u64, permisos: &[Permiso], limite: i32) -> Result<(), Fallo> {
             let Some(p) = u16::try_from(puerta).ok().filter(|p| *p > 0) else {
                 return Err(Fallo::NoVale(format!("la puerta {puerta} no existe: van de 1 a 65535")));
             };
-            if permiso.puerta.is_some_and(|q| q != p) || solo.is_some_and(|q| q != p) {
+            let deja = permisos.iter().rev().find(|x| x.puerta.is_none_or(|q| q == p));
+            let Some(permiso) = deja.filter(|_| limite == 0 || limite == i32::from(p)) else {
                 return Err(Fallo::Negada);
-            }
+            };
             let mut nuevas = vec![];
             for (k, ip) in permiso.en.iter().enumerate() {
                 match TcpListener::bind(SocketAddr::new(*ip, p)).and_then(|l| l.set_nonblocking(true).map(|()| l)) {
@@ -449,7 +509,7 @@ impl Red {
         Err(Fallo::NoVale("en este sistema aún no se puede escuchar en la red".into()))
     }
 
-    pub fn escucha(&mut self, _: u64, _: &Permiso, _: Option<u16>) -> Result<(), Fallo> {
+    pub fn escucha(&mut self, _: u64, _: &[Permiso], _: i32) -> Result<(), Fallo> {
         Err(Fallo::Negada)
     }
 

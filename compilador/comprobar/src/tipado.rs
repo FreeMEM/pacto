@@ -6,7 +6,7 @@
 //! compilado comprueba), y qué lecturas mueven, copian o solo miran. Lo que no se puede deducir es E0901.
 
 use crate::expr::es_el_menor;
-use crate::tipos::{metodo_llave, preludio, Ty, T};
+use crate::tipos::{metodo_llave, preludio, recibe_llave, Ty, T};
 use pacto_sintaxis::ast::*;
 use pacto_sintaxis::{fmt_expr, Arreglo, Diag, Pos};
 use std::cell::RefCell;
@@ -1659,7 +1659,13 @@ impl<'p> Tipador<'p> {
             let ret = metodo_llave(kind, nombre).map(|m| self.tn_de_ty(&Some(m.2))).unwrap_or(TN::Desconocido);
             let mut v = Vec::new();
             for a in args {
-                if nombre == "write_bytes" && v.len() == 1 {
+                let pide = recibe_llave(kind, nombre, v.len());
+                if let Some(Ty { name, .. }) = &pide && name == "U64" {
+                    let x = self.expr(&a.expr, Some(&TN::Int(U64)), false, false);
+                    v.push(self.coercer(x, &TN::Int(U64), a.pos));
+                    continue;
+                }
+                if (nombre == "write_bytes" || pide.is_some()) && v.len() == 1 {
                     // La memoria de la lista se escribe tal cual: sus elementos tienen que ser bytes.
                     let u8 = TN::Int(IntT { con_signo: false, bits: 8 });
                     let bytes = TN::List(Box::new(u8.clone()));

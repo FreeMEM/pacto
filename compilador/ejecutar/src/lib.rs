@@ -6,6 +6,7 @@ pub mod valores;
 
 use pacto_comprobar::tipado::{Copia, IntT};
 use pacto_sintaxis::proceso::{self, Fin};
+use pacto_sintaxis::red::{self, Fallo, Suceso};
 use pacto_comprobar::tipos::{metodo_llave, no_concedida, rango};
 use pacto_sintaxis::ast::*;
 use pacto_sintaxis::{fmt_expr, py, Diag, Pos};
@@ -87,6 +88,8 @@ pub struct Interprete<'p> {
     fn_stack: Vec<String>,
     /// Si `print_error` va a la salida de errores de verdad. Si no, sale con lo demás, como en la traza.
     pub errores_aparte: bool,
+    /// Las conexiones de `Key[Listen]`, y las puertas que se le han concedido.
+    pub red: red::EnMarcha,
     pub eventos: Vec<Value>,
     max_events: usize,
     max_depth: usize,
@@ -117,7 +120,7 @@ const MAX_NIVELES_WASM: usize = 500;
 
 impl<'p> Interprete<'p> {
     pub fn nuevo(prog: &'p Programa, raiz: &Path, salida: Box<dyn Write + 'p>, entrada: Box<dyn BufRead + 'p>, limite: Option<f64>) -> Self {
-        let (mut fns, mut records, mut refined, mut enums) = (HashMap::new(), HashMap::new(), HashMap::new(), vec!["IoError".to_string(), "RunError".to_string()]);
+        let (mut fns, mut records, mut refined, mut enums) = (HashMap::new(), HashMap::new(), HashMap::new(), ["IoError", "RunError", "NetError", "NetEvent"].map(String::from).to_vec());
         for it in &prog.items {
             match it {
                 Item::Fn(f) => {
@@ -147,6 +150,7 @@ impl<'p> Interprete<'p> {
             fn_stack: vec![],
             eventos: vec![],
             errores_aparte: false,
+            red: red::EnMarcha::nueva(),
             max_events: 3000,
             max_depth: 2000,
             niveles: 0,
@@ -182,6 +186,12 @@ impl<'p> Interprete<'p> {
             String::new()
         } else if k.kind == "Run" {
             k.solo.as_ref().map(|s| format!(": {s}")).unwrap_or_default()
+        } else if k.kind == "Listen" {
+            match k.puerta {
+                0 => String::new(),
+                -1 => ": ninguna".into(),
+                p => format!(": {p}"),
+            }
         } else {
             let rel = llaves::relpath(&k.root, &self.root);
             format!(": {}", if rel == "." { "raíz".to_string() } else { format!("{rel}/") })
@@ -305,9 +315,13 @@ impl<'p> Interprete<'p> {
                 d.funcion = Some("main".into());
                 return Err(d);
             }
-            args.push(Lugar::Celda(celda(Valor::Key(Rc::new(KeyV { kind, root: self.root.clone(), solo: None })))));
+            args.push(Lugar::Celda(celda(Valor::Key(Rc::new(KeyV { kind, root: self.root.clone(), solo: None, puerta: 0 })))));
         }
-        match self.call(main, args, main.pos) {
+        let r = self.call(main, args, main.pos);
+        if r.is_ok() {
+            self.red.acaba();
+        }
+        match r {
             Ok(Valor::Enum(e)) if e.enumeracion == "Result" && e.variante == "Err" => Ok((1, Some(show(&e.vals[0])))),
             Ok(v) => Ok((codigo(&v), None)),
             Err(Ctl::Trap(d)) => Err(d),
@@ -1031,8 +1045,13 @@ impl<'p> Interprete<'p> {
         };
         let r = self.get(&lugar)?;
         let mut a = Vec::new();
+        let de_red = matches!(&r, Valor::Key(k) if k.kind == "Listen");
         for x in args {
-            a.push(self.eval(&x.expr, env)?);
+            let v = self.eval(&x.expr, env)?;
+            if de_red {
+                self.vale_en_red(&v, x)?;
+            }
+            a.push(v);
         }
         if let Valor::Key(k) = &r {
             if n == "write_bytes"
@@ -1059,8 +1078,8 @@ impl<'p> Interprete<'p> {
                                               ("nueva", json!(nueva))]);
             } else {
                 let eff = metodo_llave(&k.kind, n).and_then(|m| m.0);
-                let detalle: Vec<String> = a.iter().map(|x| self.label(x)).collect();
-                let resultado = self.label(&res);
+                let detalle: Vec<String> = a.iter().map(|x| if de_red { en_red(x) } else { self.label(x) }).collect();
+                let resultado = if de_red { en_red(&res) } else { self.label(&res) };
                 self.emit("efecto", vec![("fn", f), ("efecto", json!(eff)), ("metodo", json!(n)), ("llave", json!(self.key_label(k))),
                                          ("variable", json!(fmt_expr(recv))), ("detalle", json!(detalle)), ("resultado", json!(resultado))]);
             }
@@ -1171,9 +1190,77 @@ impl<'p> Interprete<'p> {
     }
 
     // --- llaves ---
+    /// Lo que se le da a un método de `Key[Listen]` son números que caben en U64, y bytes.
+    fn vale_en_red(&mut self, v: &Valor, x: &Arg) -> R<()> {
+        let malo = match v {
+            Valor::Int(n) if !(0..=u64::MAX as i128).contains(n) => Some((*n, x.pos, "U64")),
+            Valor::List(l) => l.borrow().iter().enumerate().find_map(|(i, v)| match v {
+                Valor::Int(n) if !(0..=255).contains(n) => {
+                    let donde = match &x.expr.k {
+                        ExprK::List(es) => es.get(i).map_or(x.pos, |e| e.pos),
+                        _ => x.pos,
+                    };
+                    Some((*n, donde, "U8"))
+                }
+                _ => None,
+            }),
+            _ => None,
+        };
+        malo.map_or(Ok(()), |(n, donde, t)| Err(self.desborde(n.to_string(), donde, Some(t))))
+    }
+
+    fn red_method(&mut self, k: &KeyV, name: &str, a: &[Valor], pos: Pos) -> R<Valor> {
+        let n = match a.first() {
+            Some(Valor::Int(n)) => *n as u64,
+            _ => 0,
+        };
+        let dice = |r: Result<(), Fallo>| match r {
+            Ok(()) => ok(Valor::Unit),
+            Err(f) => err(match f {
+                Fallo::EnUso => enumv("NetError", "InUse", vec![]),
+                Fallo::Negada => enumv("NetError", "Denied", vec![]),
+                Fallo::Cerrada => enumv("NetError", "Closed", vec![]),
+                Fallo::NoVale(m) => enumv("NetError", "Invalid", vec![Valor::Str(m)]),
+            }),
+        };
+        Ok(match name {
+            "restrict" => match red::limita(k.puerta, n) {
+                None => return Err(self.trap("R0007", "llave_ampliada", "restrict no puede dar otra puerta que la de la llave".into(), pos)),
+                Some(puerta) => Valor::Key(Rc::new(KeyV { kind: k.kind.clone(), root: k.root.clone(), solo: None, puerta })),
+            },
+            "listen" => dice(self.red.escucha(k.puerta, n)),
+            "send" => {
+                let b: Vec<u8> = match a.get(1) {
+                    Some(Valor::List(l)) => l.borrow().iter().map(|x| if let Valor::Int(n) = x { *n as u8 } else { 0 }).collect(),
+                    _ => vec![],
+                };
+                dice(self.red.manda(n, &b))
+            }
+            "close" => {
+                self.red.cierra(n);
+                Valor::Unit
+            }
+            _ => {
+                // Con un plazo, no se espera más allá de él.
+                let queda = self.hasta.map(|h| h.saturating_duration_since(Instant::now()).as_millis() as u64 + 1);
+                let v = self.red.espera(queda.map_or(n, |q| q.min(n)));
+                self.plazo(pos)?;
+                let con = |n: u64| Valor::Int(n as i128);
+                lista(v.into_iter().map(|s| match s {
+                    Suceso::Abre(c) => enumv("NetEvent", "Open", vec![con(c)]),
+                    Suceso::Llega(c, b) => enumv("NetEvent", "Data", vec![con(c), lista(b.into_iter().map(|x| Valor::Int(x as i128)).collect())]),
+                    Suceso::Cierra(c) => enumv("NetEvent", "Closed", vec![con(c)]),
+                }).collect())
+            }
+        })
+    }
+
     fn key_method(&mut self, k: &KeyV, name: &str, a: &[Valor], pos: Pos) -> R<Valor> {
         if metodo_llave(&k.kind, name).is_none() {
             return Err(self.trap("R0007", "llave_sin_permiso", format!("una llave {} no permite {name}", k.kind), pos));
+        }
+        if k.kind == "Listen" {
+            return self.red_method(k, name, a, pos);
         }
         let texto = |i: usize| match a.get(i) {
             Some(Valor::Str(s)) => s.clone(),
@@ -1208,7 +1295,7 @@ impl<'p> Interprete<'p> {
                 if k.solo.as_ref().is_some_and(|s| *s != cual) {
                     return Err(self.trap("R0007", "llave_ampliada", "restrict no puede dar otro programa que el de la llave".into(), pos));
                 }
-                Ok(Valor::Key(Rc::new(KeyV { kind: k.kind.clone(), root: k.root.clone(), solo: Some(cual) })))
+                Ok(Valor::Key(Rc::new(KeyV { kind: k.kind.clone(), root: k.root.clone(), solo: Some(cual), puerta: 0 })))
             }
             "run" | "run_with" => {
                 let cual = texto(0);
@@ -1230,7 +1317,7 @@ impl<'p> Interprete<'p> {
             }
             "restrict" => match llaves::resolve(&k.root, &texto(0)) {
                 None => Err(self.trap("R0007", "llave_ampliada", "restrict no puede salir de la carpeta de la llave".into(), pos)),
-                Some(sub) => Ok(Valor::Key(Rc::new(KeyV { kind: k.kind.clone(), root: sub, solo: None }))),
+                Some(sub) => Ok(Valor::Key(Rc::new(KeyV { kind: k.kind.clone(), root: sub, solo: None, puerta: 0 }))),
             },
             _ => {
                 let Some(full) = llaves::resolve(&k.root, &texto(0)) else { return Ok(io_err("Denied", vec![])) };
@@ -1269,6 +1356,25 @@ impl<'p> Interprete<'p> {
                                      format!("el programa lleva más de {} s sin terminar; ¿un bucle que no acaba nunca?", fmt_g(l)), pos));
             }
         Ok(())
+    }
+}
+
+/// Lo que entra o sale por la red, para la traza: de los bytes, solo cuántos son.
+fn en_red(v: &Valor) -> String {
+    let uno = |v: &Valor| match v {
+        Valor::Enum(e) if e.enumeracion == "NetEvent" => {
+            let datos = match e.vals.get(1) {
+                Some(Valor::List(l)) => format!(", {} bytes", l.borrow().len()),
+                _ => String::new(),
+            };
+            format!("{}({}{datos})", e.variante, show(&e.vals[0]))
+        }
+        v => short(show_inner(v)),
+    };
+    match v {
+        Valor::List(l) if matches!(l.borrow().first(), Some(Valor::Enum(_))) => short(format!("[{}]", l.borrow().iter().take(100).map(uno).collect::<Vec<_>>().join(", "))),
+        Valor::List(l) if !l.borrow().is_empty() => format!("{} bytes", l.borrow().len()),
+        v => uno(v),
     }
 }
 

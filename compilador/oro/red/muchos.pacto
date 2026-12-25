@@ -1,0 +1,35 @@
+// Un eco para muchos a la vez: las respuestas se hacen en paralelo y se mandan juntas. Acaba al recibir "fin".
+module muchos
+
+type Vuelta { con: U64, bytes: List[U8] }
+
+fn al_reves(b: ref List[U8]) -> List[U8] effects { alloc } {
+    let mut r: List[U8] = [];
+    for i in 0..b.len() { r.push(b[b.len() - 1 - i]); }
+    r
+}
+
+fn main(args: List[Text], red: Key[Listen], c: Key[Console]) -> Result[(), NetError] effects { net.listen, console.print, alloc, par } {
+    red.listen(args[0].parse_int().unwrap_or(0))?;
+    let mut abiertas: U64 = 0;
+    let mut sigue = true;
+    while sigue {
+        let mut lote: List[Vuelta] = [];
+        for e in red.wait(1000) {
+            match e {
+                NetEvent.Open(_) => { abiertas += 1; },
+                NetEvent.Data(con, bytes) => {
+                    if bytes.len() == 3 { sigue = false; }
+                    lote.push(Vuelta { con: con, bytes: bytes.copy() });
+                },
+                NetEvent.Closed(_) => {},
+            }
+        }
+        par for i in 0..lote.len() with mut lote { lote[i].bytes = al_reves(ref lote[i].bytes); }
+        for v in lote {
+            match red.send(v.con, v.bytes) { Ok(_) => {}, Err(_) => c.print("uno no lee"), }
+        }
+    }
+    c.print(f"abiertas: {abiertas}");
+    Ok(())
+}

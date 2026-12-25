@@ -1,0 +1,53 @@
+--- stdout
+--- stderr
+error[E0301] 'NetEvent' es un nombre del sistema: no se puede redefinir (las llaves no se fabrican)
+  --> compilador/oro/red-mal/reglas.pacto:4:1
+   | enum NetEvent { Mio }
+   | ^
+error[E0201] 'listen' sobre una llave Listen usa el efecto 'net.listen', que 'sin_efecto' no declara
+  --> compilador/oro/red-mal/reglas.pacto:6:66 (en sin_efecto)
+   | fn sin_efecto(red: ref Key[Listen]) -> Result[(), NetError] { red.listen(80) }
+   |                                                                  ^
+  arreglo: añade 'net.listen' a effects {...} de 'sin_efecto'
+  arreglo: quita la llamada
+error[E0201] 'wait' (da un texto o una lista nuevos) usa el efecto 'alloc', que 'sin_reservar' no declara
+  --> compilador/oro/red-mal/reglas.pacto:8:74 (en sin_reservar)
+   | fn sin_reservar(red: ref Key[Listen]) -> U64 effects { net.listen } { red.wait(1).len() }
+   |                                                                          ^
+  arreglo: añade 'alloc' a effects {...} de 'sin_reservar'
+  arreglo: quita la llamada
+error[E0707] argumento de 'listen': se esperaba U64 y llega Text
+  --> compilador/oro/red-mal/reglas.pacto:11:25 (en mal)
+   |     let _a = red.listen("80");
+   |                         ^
+error[E0707] argumento de 'send': se esperaba List[U8] y llega Text
+  --> compilador/oro/red-mal/reglas.pacto:12:26 (en mal)
+   |     let _b = red.send(1, "hola");
+   |                          ^
+error[E0701] 'send' recibe 2 argumento(s)
+  --> compilador/oro/red-mal/reglas.pacto:13:17 (en mal)
+   |     let _c = red.send(1);
+   |                 ^
+error[E0403] los métodos de las llaves reciben valores
+  --> compilador/oro/red-mal/reglas.pacto:15:26 (en mal)
+   |     let _d = red.send(1, ref b);
+   |                          ^
+error[E0101] una llave Listen no tiene el método 'escucha'
+  --> compilador/oro/red-mal/reglas.pacto:16:8 (en mal)
+   |     red.escucha(80);
+   |        ^
+error[E0707] argumento de 'restrict': se esperaba U64 y llega Bool
+  --> compilador/oro/red-mal/reglas.pacto:17:27 (en mal)
+   |     let _e = red.restrict(true);
+   |                           ^
+error[E0707] '_f': se esperaba Text y llega List[NetEvent]
+  --> compilador/oro/red-mal/reglas.pacto:18:23 (en mal)
+   |     let _f: Text = red.wait(5);
+   |                       ^
+error[E0601] faltan casos en el match: NetEvent.Data
+  --> compilador/oro/red-mal/reglas.pacto:21:37 (en faltan)
+   | fn faltan(e: ref NetEvent) -> U64 { match e { NetEvent.Open(con) => con, NetEvent.Closed(con) => con, } }
+   |                                     ^
+  arreglo: añade un caso para NetEvent.Data
+--- código
+1

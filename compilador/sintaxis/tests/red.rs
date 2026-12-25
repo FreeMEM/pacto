@@ -18,7 +18,7 @@ fn abre(limites: Limites) -> (Red, u16) {
     loop {
         let p = TcpListener::bind("127.0.0.1:0").unwrap().local_addr().unwrap().port();
         let mut r = Red::nueva(limites.clone()).unwrap();
-        match r.escucha(p as u64, &deja("Listen"), None) {
+        match r.escucha(p as u64, &[deja("Listen")], 0) {
             Ok(()) => return (r, p),
             Err(Fallo::EnUso) if OTRA.fetch_add(1, Ordering::Relaxed) < 100 => {}
             Err(e) => panic!("{e:?}"),
@@ -53,11 +53,11 @@ fn lo_que_deja_el_sistema() {
     }
     let (mut r, p) = abre(Limites::default());
     let otra = if p == 65535 { 1025 } else { p as u64 + 1 };
-    assert_eq!(r.escucha(p as u64, &deja("Listen"), None), Err(Fallo::EnUso));
-    assert_eq!(r.escucha(otra, &deja(&format!("Listen={p}")), None), Err(Fallo::Negada));
-    assert_eq!(r.escucha(otra, &deja("Listen"), Some(p)), Err(Fallo::Negada));
+    assert_eq!(r.escucha(p as u64, &[deja("Listen")], 0), Err(Fallo::EnUso));
+    assert_eq!(r.escucha(otra, &[deja(&format!("Listen={p}"))], 0), Err(Fallo::Negada));
+    assert_eq!(r.escucha(otra, &[deja("Listen")], p as i32), Err(Fallo::Negada));
     for malo in [0, 65536, u64::MAX] {
-        assert!(matches!(r.escucha(malo, &deja("Listen"), None), Err(Fallo::NoVale(_))));
+        assert!(matches!(r.escucha(malo, &[deja("Listen")], 0), Err(Fallo::NoVale(_))));
     }
     // Desde esta máquina se entra por las dos direcciones, si hay IPv6.
     if TcpListener::bind("[::1]:0").is_ok() {
@@ -296,5 +296,5 @@ fn al_acabar() {
     r.acaba();
     assert_eq!(h.join().unwrap(), 8_000_000);
     let mut otra = Red::nueva(Limites::default()).unwrap();
-    otra.escucha(p as u64, &deja("Listen"), None).unwrap();
+    otra.escucha(p as u64, &[deja("Listen")], 0).unwrap();
 }

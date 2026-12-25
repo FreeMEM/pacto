@@ -144,14 +144,14 @@ pub fn compilar_y_ejecutar(compila: impl FnOnce(&Path) -> Result<(), u8>, como: 
 
 #[cfg(not(target_family = "wasm"))]
 fn lanzar(bin: &Path, como: &Lanzamiento) -> u8 {
-    let Lanzamiento { raiz, negar, limite, opciones, .. } = como;
+    let Lanzamiento { raiz, negar, conceder, limite, opciones, .. } = como;
     let mut c = Command::new(bin);
     c.args(["--root", raiz]);
     for n in negar {
         c.args(["--deny", n]);
     }
-    if !negar.iter().any(|n| n == "Run") {
-        c.args(["--allow", "Run"]);
+    for k in conceder {
+        c.args(["--allow", k]);
     }
     c.arg("--").args(opciones);
     let mut h = match c.spawn() {
