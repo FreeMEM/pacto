@@ -36,6 +36,7 @@ use propio.expresiones
 use propio.genericos
 use propio.llano
 use propio.nombres
+use propio.propiedad
 use propio.tipos
 
 /// E1303: un puntero de C no sale de su módulo.
@@ -96,6 +97,7 @@ fn mira_firma(c: mut Comprobador, n: U32, sin_doc: Bool) effects { alloc } {
         );
     }
     let suyos = hijo(ref c, n, 2);
+    let antes = c.errores.len();
     for k in 0..cuantos(ref c, suyos) {
         let p = hijo(ref c, suyos, k);
         let r = hijo(ref c, p, 0);
@@ -108,11 +110,12 @@ fn mira_firma(c: mut Comprobador, n: U32, sin_doc: Bool) effects { alloc } {
         mira_region(mut c, n, r, f);
     }
     c.d.da = da;
-    c.d.prestado = forma(ref c, da_en) == Forma.Prestado;
+    c.d.su_region = propiedad.region_que_da(mut c, n);
+    c.d.region_mal = c.errores.len() != antes;
     // Un tamaño se lee como un U64 que no cambia.
-    expresiones.abre(mut c);
+    propiedad.abre(mut c);
     let u64 = c.t.b.u64;
-    for x in c.d.tamanos.copy() { expresiones.declara(mut c, x, false, 0, u64); }
+    for x in c.d.tamanos.copy() { propiedad.declara(mut c, x, false, 0, u64); }
     let mut vistos: List[U32] = [];
     for k in 0..cuantos(ref c, suyos) {
         let p = hijo(ref c, suyos, k);
@@ -126,7 +129,10 @@ fn mira_firma(c: mut Comprobador, n: U32, sin_doc: Bool) effects { alloc } {
         // Un recurso que se recibe entero se cierra aquí, o se entrega a quien lo cierre.
         let modo = c.l.arbol.nodos[p].dato;
         if modo == analizador.modo_propio() { puede_cerrar(mut c, t, en); }
-        expresiones.declara(mut c, x, modo == analizador.modo_mut(), modo, t);
+        propiedad.declara(mut c, x, modo == analizador.modo_mut(), modo, t);
+        let r = hijo(ref c, p, 0);
+        let v: U32 = c.d.vars.len() - 1;
+        if r != 0 and propiedad.region_en(mut c, r) == c.d.su_region { c.d.de_la_region.push(v); }
     }
     mira_contratos(mut c, n, Forma.Requiere);
     mira_contratos(mut c, n, Forma.Asegura);
@@ -140,9 +146,8 @@ fn mira_firma(c: mut Comprobador, n: U32, sin_doc: Bool) effects { alloc } {
         );
     }
     let cuerpo = hijo(ref c, n, 6);
-    let propio = not c.d.prestado;
     let cola = genericos.vale(ref c, cuerpo);
-    let vale = expresiones.bloque(mut c, cuerpo, propio, propio);
+    let vale = expresiones.cuerpo(mut c, cuerpo);
     if cola != 0 {
         let donde = ficha(ref c, cola);
         genericos.espera(mut c, da, vale, donde, "valor devuelto");
@@ -182,14 +187,14 @@ fn mira_contratos(c: mut Comprobador, n: U32, cuales: Forma) effects { alloc } {
     for k in 0..cuantos(ref c, suyos) {
         let x = hijo(ref c, suyos, k);
         if forma(ref c, x) != cuales { continue; }
-        expresiones.abre(mut c);
+        propiedad.abre(mut c);
         if cuales == Forma.Asegura {
             let r = nombres.numero(mut c.t.nombres, ref "result");
             let da = c.d.da;
-            expresiones.declara(mut c, r, false, analizador.modo_ref(), da);
+            propiedad.declara(mut c, r, false, analizador.modo_ref(), da);
         }
         es_condicion(mut c, hijo(ref c, x, 0), "un contrato");
-        expresiones.cierra(mut c);
+        propiedad.cierra(mut c);
     }
     c.d.en_contrato = false;
 }
@@ -210,11 +215,11 @@ fn mira_predicado(c: mut Comprobador, n: U32) effects { alloc } {
     c.d.funcion = nombres.numero(mut c.t.nombres, ref como) + 1;
     c.d.da = c.t.b.unidad;
     c.d.en_contrato = true;
-    expresiones.abre(mut c);
+    propiedad.abre(mut c);
     let v = nombres.numero(mut c.t.nombres, ref "value");
     let y = hijo(ref c, n, 1);
     let debajo = tipo_en(mut c, y);
-    expresiones.declara(mut c, v, false, 0, debajo);
+    propiedad.declara(mut c, v, false, 0, debajo);
     let pred = hijo(ref c, n, 2);
     es_condicion(mut c, pred, "la condición del tipo");
     c.d = fuera();

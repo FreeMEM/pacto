@@ -25,6 +25,28 @@ pub type Var {
     cambia: Bool,
     modo: U32,
     tipo: U32,
+    /// Si es una vista o un préstamo guardado, y de esos, si es la dirección de algo, por la que solo se lee.
+    vista: Bool,
+    puntero: Bool,
+    /// Las variables de las que cuelga.
+    origenes: List[U32],
+}
+
+/// Una variable que se entrega, y dónde.
+pub type Entrega {
+    var: U32,
+    ficha: U32,
+}
+
+/// Un bucle mientras se mira su cuerpo.
+pub type Bucle {
+    /// Las variables desde esta son de dentro.
+    desde: U64,
+    /// Las de fuera que se entregan dentro: es un error si después puede venir otra vuelta (E0504).
+    entregadas: List[Entrega],
+    /// Lo que estaba entregado en algún `break` y en algún `continue`.
+    salen: List[U32],
+    siguen: List[U32],
 }
 
 /// Una variante de una enumeración: los nombres y los tipos de lo que lleva.
@@ -52,18 +74,26 @@ pub type Donde {
     /// Los efectos que declara y los que se han usado.
     efectos: List[U32],
     usados: List[U32],
-    /// El tipo que devuelve, y si es un préstamo de una región.
+    /// El tipo que devuelve.
     da: U32,
-    prestado: Bool,
-    /// Dentro de un contrato, de un `par for` o de un `unsafe`, y de cuántos bucles.
+    /// Si es un préstamo de una región, el nombre de ella más 1; si no, 0. Los parámetros que la llevan, y si está mal.
+    su_region: U32,
+    de_la_region: List[U32],
+    region_mal: Bool,
+    /// Si aquí vale `ref lugar`: en un `let` y al devolver con región.
+    vale_ref: Bool,
+    /// Dentro de un contrato, de un `par for` o de un `unsafe`, y los bucles abiertos.
     en_contrato: Bool,
     en_par: Bool,
     en_unsafe: Bool,
-    bucles: U64,
+    bucles: List[Bucle],
     /// Todas las variables que ha habido; las que se ven, de la más vieja a la última, y dónde empieza cada bloque en ellas.
     vars: List[Var],
     vivas: List[U32],
     bloques: List[U64],
+    /// Las que ya se han entregado, y las que un `for` está recorriendo.
+    idas: List[U32],
+    recorridas: List[U32],
 }
 
 /// Lo que se sabe de un programa mientras se comprueba.
@@ -239,14 +269,19 @@ pub fn fuera() -> Donde {
         efectos: [],
         usados: [],
         da: 0,
-        prestado: false,
+        su_region: 0,
+        de_la_region: [],
+        region_mal: false,
+        vale_ref: false,
         en_contrato: false,
         en_par: false,
         en_unsafe: false,
-        bucles: 0,
+        bucles: [],
         vars: [],
         vivas: [],
         bloques: [],
+        idas: [],
+        recorridas: [],
     }
 }
 

@@ -421,9 +421,9 @@ fn pacto_fmt() {
     assert_eq!(fmt(&["target"]).0, "target/d.pacto\n");
 }
 
-/// Las reglas que el comprobador de Pacto aún no mira: la propiedad y los préstamos, los casos que faltan en un `match` y qué
+/// Las reglas que el comprobador de Pacto aún no mira: los casos que faltan en un `match` y qué
 /// toca cada vuelta de un `par for`.
-const FALTAN: &[&str] = &["E0401", "E0402", "E0403", "E0501", "E0502", "E0503", "E0504", "E0505", "E0506", "E0507", "E0601", "E1201", "E1202", "E1204"];
+const FALTAN: &[&str] = &["E0601", "E1201", "E1202", "E1204"];
 
 /// Los errores y los avisos de un programa, como los escribe `propio/errores.pacto`.
 fn errores(fuente: &str) -> String {
@@ -450,7 +450,7 @@ fn sin_lo_que_falta(s: &str) -> Vec<String> {
 #[test]
 fn el_comprobador_ve_los_mismos_errores() {
     let mut sueltos: Vec<String> = include_str!("arbol/declaraciones.txt").lines().chain(include_str!("arbol/firmas.txt").lines())
-        .chain(include_str!("arbol/expresiones.txt").lines()).map(|l| format!("module m\n{}\n", l.replace('⏎', "\n"))).collect();
+        .chain(include_str!("arbol/expresiones.txt").lines()).chain(include_str!("arbol/propiedad.txt").lines()).map(|l| format!("module m\n{}\n", l.replace('⏎', "\n"))).collect();
     let hechos = sueltos.len();
     sueltos.extend(estropeados(&sueltos, cuantos_estropeados()));
     let enteros: Vec<String> = cortos().into_iter().filter(|t| !trae_modulos(t)).collect();
