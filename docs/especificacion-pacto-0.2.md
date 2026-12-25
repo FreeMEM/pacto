@@ -155,6 +155,8 @@ fn apply_discount(price: U64, discount: Percent) -> U64
 - **match exhaustivo.** Debe cubrir todas las variantes, también las anidadas, o terminar en `_ =>`. Si falta alguna, el compilador dice cuál (E0601).
 - **Errores como valores.** `?` tras un `Result` u `Option` devuelve el error al que llamó; solo se usa en funciones que devuelven ese tipo (E0705).
 - **Comparaciones sin encadenar.** `a < b < c` no compila: se escribe `a < b and b < c`.
+- **Qué se ordena.** `<`, `<=`, `>` y `>=` valen entre números, `Bool`, textos y listas o `Array` de ellos, donde manda el primer elemento distinto; con lo demás es E0707. `==` y `!=` valen entre dos valores del mismo tipo.
+- **Lo que reciben los métodos** tiene su tipo: `l.contains(x)` y `o.unwrap_or(x)` piden uno de los de dentro; `t.contains(x)`, `split` y `starts_with`, un `Text`, y `l.get(i)`, un entero (E0707 si no).
 - **Métodos del sistema.** `Text`: `len`, `is_empty`, `contains`, `split`, `lines`, `trim`, `to_upper`, `starts_with`, `parse_int`, `byte_len`, `bytes` (sus bytes en UTF-8, una `List[U8]`). `List`: `len`, `is_empty`, `push`, `pop`, `get`, `contains`; en `List[U8]`, `utf8` (un `Option[Text]`: `None` si no es UTF-8) ; e índice `lista[i]` comprobado (R0004). `Array`: `len`, `is_empty` e índice. `Option`: `is_some`, `is_none`, `unwrap_or`. `Result`: `is_ok`, `is_err`. Cualquier valor: `to_text` y `copy`.
 
 ## Efectos y llaves

@@ -226,6 +226,15 @@ impl<'a> Comprobador<'a> {
         self.base_of(t).is_none_or(|b| es_numero(&b.name) || es_lit(&b) || b.name == "Text" || (b.args.is_empty() && self.se_ordenan.contains(&b.name)))
     }
 
+    /// ¿Se sabe cuál de dos valores va antes? Lo que se ordena, `Bool` y las listas y los `Array` de eso.
+    pub(crate) fn tiene_orden(&self, t: &T) -> bool {
+        self.es_ordenable(t) || self.base_of(t).is_some_and(|b| match b.name.as_str() {
+            "Bool" => true,
+            "List" | "Array" => b.args.first().is_none_or(|a| self.tiene_orden(a)),
+            _ => false,
+        })
+    }
+
     /// E1405, en la llamada: `fn f[T: Ord]` solo recibe tipos que se ordenan.
     pub(crate) fn check_se_ordenan(&mut self, f: &Funcion, sol: &Solucion, pos: Pos) {
         for n in &f.se_ordenan {

@@ -541,13 +541,22 @@ impl Gen<'_> {
         r
     }
 
+    /// Dónde están las cabeceras de `%a` y `%b`, dos listas o dos Array, que se comparan igual.
+    fn cabeceras(c: &mut Cuerpo, t: &TN) -> (String, String) {
+        match t {
+            TN::Array(_, n) => (Self::cabecera(c, "%a", *n), Self::cabecera(c, "%b", *n)),
+            _ => ("%a".into(), "%b".into()),
+        }
+    }
+
     fn cuerpo_igual(&mut self, c: &mut Cuerpo, t: &TN) {
         match t {
-            TN::List(a) => {
+            TN::List(a) | TN::Array(a, _) => {
                 let et = self.ty(a);
-                let la = c.gep("%vec", "%a", "i32 0, i32 1");
+                let (pa, pb) = Self::cabeceras(c, t);
+                let la = c.gep("%vec", &pa, "i32 0, i32 1");
                 let la = c.load("i64", &la);
-                let lb = c.gep("%vec", "%b", "i32 0, i32 1");
+                let lb = c.gep("%vec", &pb, "i32 0, i32 1");
                 let lb = c.load("i64", &lb);
                 let mismo = c.op("icmp eq", "i64", &la, &lb);
                 let (sigue, no) = (c.l(), c.l());
@@ -555,11 +564,11 @@ impl Gen<'_> {
                 c.etiqueta(&no);
                 c.i("ret i1 false");
                 c.etiqueta(&sigue);
-                let db = c.gep("%vec", "%b", "i32 0, i32 0");
+                let db = c.gep("%vec", &pb, "i32 0, i32 0");
                 let db = c.load("ptr", &db);
                 let a = (**a).clone();
                 let et2 = et.clone();
-                c.bucle_lista("%a", &et, |c, ep, iv| {
+                c.bucle_lista(&pa, &et, |c, ep, iv| {
                     let eb = c.gep(&et2, &db, &format!("i64 {iv}"));
                     let r = self.igual(c, ep, &eb, &a);
                     let (bien, mal) = (c.l(), c.l());
@@ -645,21 +654,22 @@ impl Gen<'_> {
                 c.i(format!("{r} = call i32 @pacto_texto_cmp(ptr {a}, ptr {b})"));
                 return r;
             }
-            TN::List(_) => {}
+            TN::List(_) | TN::Array(..) => {}
             t => panic!("no sé ordenar {}", t.nombre()),
         }
         let nombre = format!("cmp.{}", t.nombre());
         let tt = t.clone();
         self.ayudante(&nombre, format!("i32 @\"{nombre}\"(ptr %a, ptr %b)"), |g, c| {
-            let TN::List(el) = &tt else { unreachable!() };
+            let (TN::List(el) | TN::Array(el, _)) = &tt else { unreachable!() };
             let et = g.ty(el);
-            let la = c.gep("%vec", "%a", "i32 0, i32 1");
+            let (pa, pb) = Self::cabeceras(c, &tt);
+            let la = c.gep("%vec", &pa, "i32 0, i32 1");
             let la = c.load("i64", &la);
-            let lb = c.gep("%vec", "%b", "i32 0, i32 1");
+            let lb = c.gep("%vec", &pb, "i32 0, i32 1");
             let lb = c.load("i64", &lb);
-            let da = c.gep("%vec", "%a", "i32 0, i32 0");
+            let da = c.gep("%vec", &pa, "i32 0, i32 0");
             let da = c.load("ptr", &da);
-            let db = c.gep("%vec", "%b", "i32 0, i32 0");
+            let db = c.gep("%vec", &pb, "i32 0, i32 0");
             let db = c.load("ptr", &db);
             let menor = c.op("icmp ult", "i64", &la, &lb);
             let n = c.t();
