@@ -87,8 +87,8 @@ compilador/target/release/pacto build ejemplos/hola.pacto -o hola  # native exec
 and `pacto explica` describes it in Spanish. All the commands are in [LEEME.md](LEEME.md).
 
 `pacto fmt` writes programs in their only format. It is written in Pacto, so it is built apart, with `cargo tareas fmt`
-in `compilador/`. `cargo tareas propio` also builds the compiler written in Pacto: with `PACTO_PROPIO=1`, every
-command but `pacto traza` uses it instead of the one in Rust.
+in `compilador/`. `cargo tareas propio` also builds the compiler written in Pacto: with `PACTO_PROPIO=1`, the
+commands use it instead of the one in Rust.
 
 A program receives what is written after its name if `main` asks for it:
 

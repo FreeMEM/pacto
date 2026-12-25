@@ -76,7 +76,7 @@ pub fn de_programa(ruta: ref Text, en: ref Text, disco: ref Key[FsRead]) -> Opti
 }
 
 /// Qué clase de error es, en una palabra. Dos códigos valen para dos cosas, que se distinguen por lo que dicen.
-fn tipo(n: ref Nota) -> Text {
+pub fn tipo(n: ref Nota) -> Text {
     let codigo = ref n.codigo;
     if codigo == "E0301" and not n.mensaje.starts_with("las llaves") { return "nombre_reservado"; }
     if codigo == "E1301" and n.mensaje.starts_with("unsafe ") { return "unsafe_sin_extern"; }
@@ -226,12 +226,12 @@ pub fn en_texto(i: ref Informe) -> List[Text] effects { alloc } {
 
 // --- en JSON ---
 
-fn nota_en_json(i: ref Informe, n: ref Nota, que: Text, j: mut Json) effects { alloc } {
+/// Lo que hay que decir de algo. `que`: su gravedad. `tipo`: el nombre de lo que pasa.
+pub fn nota_en_json(i: ref Informe, n: ref Nota, que: Text, tipo: Text, j: mut Json) effects { alloc } {
     json.abre(mut j, "", "{");
     json.texto(mut j, "codigo", ref n.codigo);
     json.texto(mut j, "gravedad", ref que);
-    let suyo = tipo(ref n);
-    json.texto(mut j, "tipo", ref suyo);
+    json.texto(mut j, "tipo", ref tipo);
     json.texto(mut j, "mensaje", ref n.mensaje);
     json.abre(mut j, "donde", "{");
     json.texto(mut j, "archivo", ref i.rutas[n.fichero]);
@@ -260,9 +260,14 @@ pub fn en_json(i: ref Informe) -> Text effects { alloc } {
     json.texto(mut j, "archivo", ref i.rutas[0]);
     json.logico(mut j, "ok", i.errores.is_empty());
     json.abre(mut j, "diagnosticos", "[");
-    for n in i.errores { nota_en_json(ref i, ref n, "error", mut j); }
-    for n in i.avisos { nota_en_json(ref i, ref n, "aviso", mut j); }
+    todas(ref i, mut j);
     json.cierra(mut j, "]");
     json.cierra(mut j, "}");
     j.da
+}
+
+/// Los errores y los avisos, dentro de una lista de un JSON.
+pub fn todas(i: ref Informe, j: mut Json) effects { alloc } {
+    for n in i.errores { nota_en_json(ref i, ref n, "error", tipo(ref n), mut j); }
+    for n in i.avisos { nota_en_json(ref i, ref n, "aviso", tipo(ref n), mut j); }
 }

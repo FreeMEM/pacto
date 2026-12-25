@@ -1,0 +1,237 @@
+module propio.llaves level 1
+
+// Lo que hacen las llaves de un programa que se interpreta: `key_method` en compilador/ejecutar/src/lib.rs. Cada una se hace con una
+// llave de verdad de quien interpreta, restringida a la misma carpeta, así que no llega a más sitios que lo compilado.
+
+use propio.enteros
+use propio.metodos
+use propio.metodos.{Mal}
+use propio.nombres
+use propio.nombres.{Nombres}
+use propio.traduce.{Met}
+use propio.valores
+use propio.valores.{Clase, Llave, Monton, Valor}
+
+/// Lo que ve el programa de fuera: las líneas que lee por la entrada y lo que ha escrito.
+pub type Mundo {
+    lineas: List[Text],
+    leidas: U64,
+    salida: Text,
+    /// La carpeta donde se lanzan los programas.
+    carpeta: Text,
+}
+
+/// Un mundo con esas líneas para leer y nada escrito.
+pub fn mundo(lineas: List[Text], carpeta: Text) -> Mundo {
+    Mundo { lineas: lineas, leidas: 0, salida: "", carpeta: carpeta }
+}
+
+/// El efecto de usar una llave.
+pub fn efecto(tipo: ref Text, cual: Met) -> Text {
+    match tipo {
+        "Console" => match cual { Met.LeeLinea => "console.read", _ => "console.print" },
+        "FsRead" => "fs.read",
+        "FsWrite" => "fs.write",
+        "Clock" => "clock.read",
+        _ => "process.run",
+    }
+}
+
+/// Cómo se nombra una llave: de qué es y hasta dónde llega.
+pub fn etiqueta(k: ref Llave) -> Text effects { alloc } {
+    let donde = match k.tipo {
+        "Console" => "",
+        "Clock" => "",
+        "Run" => match k.solo { Some(s) => ": " + s, None => "" },
+        _ => if k.raiz == "" { ": raíz" } else { f": {k.raiz}/" },
+    };
+    f"<llave {k.tipo}{donde}>"
+}
+
+/// La carpeta `ruta` de dentro de `raiz`, desde la de todo el programa. `None` si se sale.
+fn dentro(raiz: ref Text, ruta: ref Text) -> Option[Text] effects { alloc } {
+    if ruta.starts_with("/") { return None; }
+    let mut partes: List[Text] = [];
+    for p in ruta.split("/") {
+        if p == "" or p == "." { continue; }
+        if p == ".." { if partes.pop().is_none() { return None; } } else { partes.push(p.copy()); }
+    }
+    let mut da = raiz.copy();
+    for p in partes { da = if da == "" { p.copy() } else { da + "/" + p }; }
+    Some(da)
+}
+
+fn sin_permiso(mensaje: Text) -> Mal { Mal { codigo: "R0007", tipo: "llave_ampliada", mensaje: mensaje } }
+
+/// Una variante de una enumeración del lenguaje.
+fn fallo(m: mut Monton, n: mut Nombres, en: Text, cual: Text, lleva: List[Valor]) -> Valor effects { alloc } {
+    let suya = nombres.numero(mut n, ref en);
+    let como = nombres.numero(mut n, ref cual);
+    let v = valores.variante(mut m, suya, como, lleva);
+    valores.mal(mut m, v)
+}
+
+fn de_disco(m: mut Monton, n: mut Nombres, e: ref IoError) -> Valor effects { alloc } {
+    match e {
+        IoError.NotFound => fallo(mut m, mut n, "IoError", "NotFound", []),
+        IoError.Denied => fallo(mut m, mut n, "IoError", "Denied", []),
+        IoError.Invalid(t) => {
+            let suyo = valores.de_texto(mut m, t.copy());
+            fallo(mut m, mut n, "IoError", "Invalid", [suyo])
+        },
+    }
+}
+
+fn lee_linea(m: mut Monton, w: mut Mundo) -> Valor effects { alloc } {
+    if w.leidas == w.lineas.len() { return valores.nada(ref m); }
+    let t = valores.de_texto(mut m, w.lineas[w.leidas].copy());
+    w.leidas += 1;
+    valores.algo(mut m, t)
+}
+
+/// Lanza un programa en la carpeta del que se interpreta. Una `Key[Run]` lanza siempre en la suya: por eso entra antes en la otra.
+fn lanza(
+    m: mut Monton,
+    n: mut Nombres,
+    k: ref Llave,
+    a: ref List[Valor],
+    w: ref Mundo,
+    programas: ref Key[Run],
+) -> Valor effects { alloc, process.run } {
+    let cual = metodos.en_texto(ref m, ref a[0]);
+    let denegado = match k.solo { Some(s) => s != cual, None => false };
+    if denegado { return fallo(mut m, mut n, "RunError", "Denied", []); }
+    let mut args = ["-c", "cd \"$1\" && shift && exec \"$@\"", "sh", w.carpeta.copy(), cual];
+    for x in valores.dentro(ref m, ref a[1]) { args.push(metodos.en_texto(ref m, ref x)); }
+    let r = if a.len() > 2 {
+        let entrada = metodos.en_texto(ref m, ref a[2]);
+        programas.run_with("sh", args, entrada)
+    } else {
+        programas.run("sh", args)
+    };
+    match r {
+        Ok(t) => {
+            let suyo = valores.de_texto(mut m, t.copy());
+            valores.bien(mut m, suyo)
+        },
+        Err(RunError.Invalid(t)) => {
+            let suyo = valores.de_texto(mut m, t.copy());
+            fallo(mut m, mut n, "RunError", "Invalid", [suyo])
+        },
+        Err(RunError.Failed(codigo, dice, mal)) => {
+            // Es lo que dice sh cuando no encuentra el programa, o cuando no lo puede lanzar.
+            if codigo == 127 and mal.contains("exec: ") { return fallo(mut m, mut n, "RunError", "NotFound", []); }
+            if codigo == 126 and mal.contains("exec: ") {
+                let suyo = valores.de_texto(mut m, "Permission denied");
+                return fallo(mut m, mut n, "RunError", "Invalid", [suyo]);
+            }
+            let uno = valores.de_texto(mut m, dice.copy());
+            let otro = valores.de_texto(mut m, mal.copy());
+            fallo(mut m, mut n, "RunError", "Failed", [valores.natural(codigo), uno, otro])
+        },
+        Err(_) => fallo(mut m, mut n, "RunError", "NotFound", []),
+    }
+}
+
+fn restringe(
+    m: mut Monton,
+    k: ref Llave,
+    ruta: ref Text,
+    leer: ref Key[FsRead],
+) -> Result[Valor, Mal] effects { alloc, fs.read } {
+    if k.tipo == "Run" {
+        let otro = match k.solo { Some(s) => s != ruta, None => false };
+        if otro { return Err(sin_permiso("restrict no puede dar otro programa que el de la llave")); }
+        return Ok(valores.de_llave(mut m, Llave { tipo: "Run", raiz: "", solo: Some(ruta.copy()) }));
+    }
+    // Un enlace también puede sacar de la carpeta: eso lo sabe la llave de verdad.
+    let suya = leer.restrict(k.raiz);
+    let sale = match suya.list(ruta) { Err(IoError.Denied) => true, _ => false };
+    match dentro(ref k.raiz, ref ruta) {
+        Some(sub) => {
+            if not sale { return Ok(valores.de_llave(mut m, Llave { tipo: k.tipo.copy(), raiz: sub, solo: None })); }
+        },
+        None => {},
+    }
+    Err(sin_permiso("restrict no puede salir de la carpeta de la llave"))
+}
+
+/// Usa una llave. `a`: lo que recibe el método.
+pub fn usa(
+    m: mut Monton,
+    n: mut Nombres,
+    k: ref Llave,
+    cual: Met,
+    a: ref List[Valor],
+    w: mut Mundo,
+    leer: ref Key[FsRead],
+    escribir: ref Key[FsWrite],
+    programas: ref Key[Run],
+    reloj: ref Key[Clock],
+) -> Result[Valor, Mal] effects { alloc, fs.read, fs.write, process.run, clock.read } {
+    let ruta = if a.is_empty() { "" } else { metodos.en_texto(ref m, ref a[0]) };
+    match cual {
+        Met.Escribe => {
+            w.salida += valores.escribe(ref m, ref n, ref a[0]);
+            w.salida += "\n";
+            Ok(valores.unidad())
+        },
+        Met.EscribeError => {
+            w.salida += valores.escribe(ref m, ref n, ref a[0]);
+            w.salida += "\n";
+            Ok(valores.unidad())
+        },
+        Met.LeeLinea => Ok(lee_linea(mut m, mut w)),
+        Met.Ahora => Ok(valores.natural(reloj.now_ms())),
+        Met.Restringe => restringe(mut m, ref k, ref ruta, ref leer),
+        Met.Lanza => Ok(lanza(mut m, mut n, ref k, ref a, ref w, ref programas)),
+        Met.LanzaCon => Ok(lanza(mut m, mut n, ref k, ref a, ref w, ref programas)),
+        Met.LeeTexto => {
+            let suya = leer.restrict(k.raiz);
+            Ok(match suya.read_text(ruta) {
+                Ok(t) => {
+                    let v = valores.de_texto(mut m, t.copy());
+                    valores.bien(mut m, v)
+                },
+                Err(e) => de_disco(mut m, mut n, ref e),
+            })
+        },
+        Met.LeeBytes => {
+            let suya = leer.restrict(k.raiz);
+            Ok(match suya.read_bytes(ruta) {
+                Ok(b) => {
+                    let v = metodos.de_bytes(mut m, b.copy());
+                    valores.bien(mut m, v)
+                },
+                Err(e) => de_disco(mut m, mut n, ref e),
+            })
+        },
+        Met.Lista => {
+            let suya = leer.restrict(k.raiz);
+            Ok(match suya.list(ruta) {
+                Ok(l) => {
+                    let v = metodos.de_textos(mut m, l.copy());
+                    valores.bien(mut m, v)
+                },
+                Err(e) => de_disco(mut m, mut n, ref e),
+            })
+        },
+        Met.GuardaTexto => {
+            let suya = escribir.restrict(k.raiz);
+            let t = metodos.en_texto(ref m, ref a[1]);
+            Ok(match suya.write_text(
+                ruta,
+                t,
+            ) { Ok(_) => valores.bien(mut m, valores.unidad()), Err(e) => de_disco(mut m, mut n, ref e) })
+        },
+        Met.GuardaBytes => {
+            let suya = escribir.restrict(k.raiz);
+            let b = metodos.en_bytes(ref m, ref a[1]);
+            Ok(match suya.write_bytes(
+                ruta,
+                b,
+            ) { Ok(_) => valores.bien(mut m, valores.unidad()), Err(e) => de_disco(mut m, mut n, ref e) })
+        },
+        _ => Err(metodos.interno("ese método no es de una llave")),
+    }
+}

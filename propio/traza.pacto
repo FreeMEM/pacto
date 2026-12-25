@@ -1,0 +1,241 @@
+module propio.traza level 1
+
+// `pacto traza`: ejecuta un programa y cuenta en JSON lo que ha ido pasando, como `traza` en compilador/pacto/src/main.rs. Con
+// `--sin-ejecutar` solo lo comprueba.
+
+use propio.analizador.{Forma}
+use propio.base
+use propio.comprobador
+use propio.informe
+use propio.informe.{Informe, Nota}
+use propio.json
+use propio.llaves
+use propio.maquina
+use propio.maquina.{Como, Ejecutado}
+use propio.modelo
+use propio.modelo.{Comprobaciones}
+use propio.modulos
+use propio.nombres
+use propio.tipador
+use propio.traduce
+
+/// Lo que se pide.
+pub type Pedida {
+    programa: Text,
+    raiz: Text,
+    negar: List[Text],
+    limite: F64,
+    con_entrada: Bool,
+    ejecuta: Bool,
+}
+
+/// Un número de segundos: cifras, con decimales o sin ellos.
+fn segundos(t: ref Text) -> Option[F64] effects { alloc } {
+    let suyo = t.trim().copy();
+    let mut puntos: U64 = 0;
+    let mut cifras: U64 = 0;
+    for b in suyo.bytes() {
+        if b == 46 { puntos += 1; } else if b >= 48 and b <= 57 { cifras += 1; } else { return None; }
+    }
+    if puntos > 1 or cifras == 0 { return None; }
+    Some(traduce.en_f64(ref suyo))
+}
+
+/// Lee las opciones. `Err`: lo que está mal.
+pub fn pide(args: ref List[Text]) -> Result[Pedida, Text] effects { alloc } {
+    let mut q = Pedida {
+        programa: args[1].copy(),
+        raiz: ".",
+        negar: [],
+        limite: 10.0,
+        con_entrada: args.contains("--stdin"),
+        ejecuta: not args.contains("--sin-ejecutar"),
+    };
+    let mut lanza = false;
+    let mut i: U64 = 2;
+    while i < args.len() {
+        let hay = i + 1 < args.len();
+        let suyo = if hay { args[i + 1].copy() } else { "" };
+        match args[i] {
+            "--root" => {
+                q.raiz = suyo;
+                i += 1;
+            },
+            "--limite" => {
+                let Some(s) = segundos(ref suyo) else { return Err("--limite pide un número de segundos"); };
+                q.limite = s;
+                i += 1;
+            },
+            "--deny" => {
+                if hay { q.negar.push(suyo); }
+                i += 1;
+            },
+            "--allow" => {
+                if suyo == "Run" { lanza = true; }
+                i += 1;
+            },
+            _ => {},
+        }
+        i += 1;
+    }
+    // Lanzar programas se concede a propósito.
+    if not lanza { q.negar.push("Run"); }
+    Ok(q)
+}
+
+/// Todo lo que llega por la entrada, por líneas.
+fn entrada(out: ref Key[Console]) -> List[Text] effects { alloc, console.read } {
+    let mut da: List[Text] = [];
+    while true {
+        let Some(l) = out.read_line() else { break; };
+        da.push(l);
+    }
+    da
+}
+
+/// Hace lo que se pide y da el código con el que acaba la orden.
+pub fn traza(
+    q: Pedida,
+    en: ref Text,
+    out: ref Key[Console],
+    leer: ref Key[FsRead],
+    escribir: ref Key[FsWrite],
+    programas: ref Key[Run],
+    reloj: ref Key[Clock],
+) -> U8 effects { alloc, console.print, console.read, fs.read, fs.write, process.run, clock.read } {
+    let Some(fuente) = modulos.lee(ref en, ref q.programa, ref leer) else {
+        out.print_error(f"no puedo leer {q.programa}");
+        return 1;
+    };
+    let p = modulos.carga(ref q.programa, ref fuente, ref en, ref leer);
+    let mut i = Informe { rutas: p.rutas.copy(), fuentes: p.fuentes.copy(), errores: [], avisos: [] };
+    for e in p.errores { i.errores.push(informe.de_mal(ref e)); }
+    let sin_paro: Option[Paro] = None;
+    let lineas = if q.con_entrada { entrada(ref out) } else { [] };
+    let mut j = json.nuevo(1);
+    json.abre(mut j, "", "{");
+    json.texto(mut j, "archivo", ref q.programa);
+    json.texto(mut j, "fuente", ref fuente);
+    if not i.errores.is_empty() {
+        json.tal_cual(mut j, "modelo", ref "null");
+        json.abre(mut j, "eventos", "[");
+        json.cierra(mut j, "]");
+        json.texto(mut j, "salida", ref "");
+        cierra(mut j, ref i, ref sin_paro);
+        out.print(j.da);
+        return 1;
+    }
+    let suyos = [p.modulos[0].nombre.copy()];
+    let nivel = modulos.nivel(ref p);
+    let con_doc = p.con_doc.copy();
+    let docs = p.docs.copy();
+    let mut c = comprobador.comprueba(p);
+    for e in c.errores { i.errores.push(informe.de_dicho(ref c, ref e)); }
+    for e in c.avisos { i.avisos.push(informe.de_dicho(ref c, ref e)); }
+    let bien = i.errores.is_empty();
+    if bien and q.ejecuta {
+        for n in 0..c.l.arbol.nodos.len() {
+            if base.forma(ref c, n) == Forma.Externo {
+                out.print_error(
+                    f"{q.programa} usa código de fuera y la traza no lo sabe seguir: usa 'pacto run', o 'pacto traza --sin-ejecutar'",
+                );
+                return 2;
+            }
+        }
+    }
+    let m = modelo.de(mut c, ref i, ref suyos, nivel.copy(), ref con_doc, ref docs);
+    let sin_ellas: Option[Comprobaciones] = None;
+    modelo.pon(ref m, ref sin_ellas, "modelo", mut j);
+    json.abre(mut j, "eventos", "[");
+    if not bien or not q.ejecuta {
+        json.cierra(mut j, "]");
+        json.texto(mut j, "salida", ref "");
+        let codigo = if bien { "null" } else { "1" };
+        json.tal_cual(mut j, "codigo", ref codigo);
+        cierra(mut j, ref i, ref sin_paro);
+        out.print(j.da);
+        return 0;
+    }
+    let main = nombres.numero(mut c.t.nombres, ref "main");
+    if not base.es_forma(ref c, main, Forma.Funcion) {
+        json.cierra(mut j, "]");
+        json.texto(mut j, "salida", ref "");
+        json.numero(mut j, "codigo", 3);
+        let nota = Nota {
+            codigo: "E0801",
+            mensaje: "el programa no tiene fn main",
+            arreglos: [],
+            funcion: "",
+            fichero: 0,
+            linea: 0,
+            columna: 0,
+        };
+        let paro = Some(Paro { nota: nota, tipo: "main" });
+        cierra(mut j, ref i, ref paro);
+        out.print(j.da);
+        return 0;
+    }
+    let Pedida { programa: _, raiz, negar, limite, con_entrada: _, ejecuta: _ } = q;
+    let suya = modulos.para_llave(ref en, ref raiz);
+    let carpeta = modulos.desde(ref en, ref raiz);
+    let como = Como {
+        negar: negar,
+        limite: limite,
+        mundo: llaves.mundo(lineas, if carpeta == "" { "." } else { carpeta }),
+    };
+    let traducido = traduce.traduce(tipador.tipa(c), nivel != "0");
+    let suyo_leer = leer.restrict(suya);
+    let suyo_escribir = escribir.restrict(suya);
+    let Ejecutado {
+        p: hecho,
+        j: con_eventos,
+        fin,
+    } = maquina.ejecuta(traducido, como, j, ref suyo_leer, ref suyo_escribir, ref programas, ref reloj);
+    let mut j = con_eventos;
+    json.cierra(mut j, "]");
+    let mut salida = fin.salida.copy();
+    match fin.error {
+        Some(e) => { salida += f"main terminó con error: {e}\n"; },
+        None => {},
+    }
+    json.texto(mut j, "salida", ref salida);
+    json.numero(mut j, "codigo", fin.codigo);
+    match fin.fallo {
+        Some(f) => {
+            let donde = ref hecho.t.c.l.fichas[f.ficha];
+            let nota = Nota {
+                codigo: f.codigo.copy(),
+                mensaje: f.mensaje.copy(),
+                arreglos: f.arreglos.copy(),
+                funcion: f.funcion.copy(),
+                fichero: base.fichero(ref hecho.t.c, f.ficha),
+                linea: donde.linea,
+                columna: donde.columna,
+            };
+            let tipo = if f.tipo == "" { informe.tipo(ref nota) } else { f.tipo.copy() };
+            let paro = Some(Paro { nota: nota, tipo: tipo });
+            cierra(mut j, ref i, ref paro);
+        },
+        None => cierra(mut j, ref i, ref sin_paro),
+    }
+    out.print(j.da);
+    0
+}
+
+/// El fallo que paró el programa, y el nombre de lo que pasó.
+type Paro {
+    nota: Nota,
+    tipo: Text,
+}
+
+/// Lo que hay que decir, y se acaba.
+fn cierra(j: mut json.Json, i: ref Informe, paro: ref Option[Paro]) effects { alloc } {
+    json.abre(mut j, "diagnosticos", "[");
+    informe.todas(ref i, mut j);
+    match paro {
+        Some(p) => informe.nota_en_json(ref i, ref p.nota, "ejecucion", p.tipo.copy(), mut j),
+        None => {},
+    }
+    json.cierra(mut j, "]");
+    json.cierra(mut j, "}");
+}

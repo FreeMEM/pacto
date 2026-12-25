@@ -48,7 +48,7 @@ Desde `compilador/`:
 cargo tareas probar    # todas las pruebas: cargo test y el patio en Chrome sin ventana
 cargo tareas patio     # patio/index.html y patio/pacto.wasm
 cargo tareas fmt       # pacto y, a su lado, pacto-fmt
-cargo tareas propio    # y pacto-orden: con PACTO_PROPIO=1, casi todas las órdenes las hace el compilador escrito en Pacto
+cargo tareas propio    # y pacto-orden: con PACTO_PROPIO=1, las órdenes las hace el compilador escrito en Pacto
 cargo tareas estudio   # estudio/datos.json y estudio/index.html
 ```
 
