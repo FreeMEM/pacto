@@ -94,9 +94,12 @@ fn pasa(cual: &str, sueltos: &[String]) -> Vec<(String, String, String)> {
         std::fs::write(&p, t).unwrap();
         todos.push(p.strip_prefix(repo()).unwrap().to_str().unwrap().to_string());
     }
-    let o = Command::new(&bin).args(&todos).current_dir(repo()).output().unwrap();
-    assert!(o.status.success(), "{}", String::from_utf8_lossy(&o.stderr));
-    let sale = String::from_utf8(o.stdout).unwrap();
+    // De mil en mil: las rutas de todos no caben en una orden.
+    let sale: String = todos.chunks(1000).map(|v| {
+        let o = Command::new(&bin).args(v).current_dir(repo()).output().unwrap();
+        assert!(o.status.success(), "{}", String::from_utf8_lossy(&o.stderr));
+        String::from_utf8(o.stdout).unwrap()
+    }).collect();
     let suyas: Vec<&str> = sale.strip_prefix("= ").unwrap().split("\n= ").collect();
     assert_eq!(suyas.len(), todos.len());
     todos.into_iter().zip(suyas).map(|(ruta, suya)| {
@@ -143,23 +146,30 @@ fn numero_por_su_valor(l: &str) -> String {
     format!("{}#{n}#", v[0])
 }
 
-/// Programas estropeados: a los cortos del repositorio se les quita, repite, cambia o corta alguna ficha, siempre igual.
-fn estropeados(cuantos: usize) -> Vec<String> {
+/// Los programas cortos del repositorio.
+fn cortos() -> Vec<String> {
     let mut rutas = Vec::new();
     programas(&repo().join("compilador/oro"), &mut rutas);
     programas(&repo().join("ejemplos"), &mut rutas);
     rutas.sort();
-    let trozos: Vec<Vec<String>> = rutas.iter().filter_map(|r| {
-        let fuente = std::fs::read_to_string(repo().join(r)).unwrap();
-        (fuente.len() < 3000).then(|| en_trozos(&fuente))?
-    }).collect();
+    rutas.iter().map(|r| std::fs::read_to_string(repo().join(r)).unwrap()).filter(|t| t.len() < 3000).collect()
+}
+
+/// Números al azar menores que el que se pide, siempre los mismos.
+fn al_azar() -> impl FnMut(usize) -> usize {
     let mut semilla = 20261225u64;
-    let mut azar = |n: usize| {
+    move |n| {
         semilla ^= semilla << 13;
         semilla ^= semilla >> 7;
         semilla ^= semilla << 17;
         (semilla % n as u64) as usize
-    };
+    }
+}
+
+/// Programas estropeados: a los cortos del repositorio se les quita, repite, cambia o corta alguna ficha, siempre igual.
+fn estropeados(cuantos: usize) -> Vec<String> {
+    let trozos: Vec<Vec<String>> = cortos().iter().filter_map(|t| en_trozos(t)).collect();
+    let mut azar = al_azar();
     (0..cuantos).map(|_| {
         let mut t = trozos[azar(trozos.len())].clone();
         for _ in 0..1 + azar(2) {
@@ -199,16 +209,151 @@ fn en_trozos(fuente: &str) -> Option<Vec<String>> {
     Some(v)
 }
 
-#[test]
-fn el_analizador_da_el_mismo_arbol() {
-    // Lo que no sale en ningún programa. Lo que no empieza por `module` va dentro de una función.
-    let mut sueltos: Vec<String> = include_str!("arbol/sueltos.txt").lines().filter(|l| !l.is_empty()).map(|l| {
+/// Lo que no sale en ningún programa, y programas estropeados. Lo que no empieza por `module` va dentro de una función.
+fn raros() -> Vec<String> {
+    let mut v: Vec<String> = include_str!("arbol/sueltos.txt").lines().filter(|l| !l.is_empty()).map(|l| {
         if l.starts_with("module") { l.replace('⏎', "\n") } else { format!("module m\nfn f() {{ {l} }}\n") }
     }).collect();
-    sueltos.extend(estropeados(std::env::var("PACTO_ESTROPEADOS").map_or(2000, |n| n.parse().unwrap())));
+    v.extend(estropeados(cuantos_estropeados()));
+    v
+}
+
+fn cuantos_estropeados() -> usize {
+    std::env::var("PACTO_ESTROPEADOS").map_or(2000, |n| n.parse().unwrap())
+}
+
+#[test]
+fn el_analizador_da_el_mismo_arbol() {
+    let sueltos = raros();
     let mal: Vec<String> = pasa("arbol", &sueltos).iter().filter_map(|(ruta, fuente, suya)| {
         let suya: Vec<String> = suya.lines().map(numero_por_su_valor).collect();
         distinta(ruta, fuente, &suya, &arbol::arbol(fuente))
     }).collect();
     assert!(mal.is_empty(), "{} distintos:\n{}", mal.len(), mal.join("\n"));
+}
+
+/// Una ficha como está escrita y lo que hay detrás hasta la siguiente: espacios y comentarios.
+struct Escrita {
+    ficha: String,
+    hueco: String,
+    /// Dentro de un `f"…"` no se puede saltar de línea ni poner comentarios.
+    en_f: bool,
+}
+
+/// Las fichas de un programa que se puede leer, y lo que haya delante de la primera.
+fn escritas(fuente: &str) -> Option<(String, Vec<Escrita>)> {
+    let toks = tokenize(fuente).ok()?.0;
+    let empieza: Vec<usize> = {
+        let (mut linea, mut col, mut k, mut v) = (1, 1, 0, Vec::new());
+        for (i, c) in fuente.char_indices().chain([(fuente.len(), ' ')]) {
+            while k < toks.len() && (toks[k].pos.linea, toks[k].pos.columna) == (linea, col) {
+                v.push(i);
+                k += 1;
+            }
+            (linea, col) = if c == '\n' { (linea + 1, 1) } else { (linea, col + 1) };
+        }
+        v
+    };
+    let (mut v, mut efes) = (Vec::new(), 0);
+    for k in 0..toks.len() - 1 {
+        // Un comentario detrás de la última ficha también es suyo.
+        let t = &fuente[empieza[k]..if k + 2 < toks.len() { empieza[k + 1] } else { fuente.len() }];
+        let largo = match &toks[k].tk {
+            Tk::P("f\"") => { efes += 1; t.len() }
+            Tk::P("\"") => { efes -= 1; 1 }
+            // El trozo de texto de un f"…", con su llave si detrás va una expresión.
+            Tk::Str(_) if efes > 0 && !t.starts_with('"') => {
+                if matches!(toks[k + 1].tk, Tk::P("\"")) { t.len() } else { t.trim_end().len() }
+            }
+            Tk::Str(_) => {
+                let b = t.as_bytes();
+                let mut i = 1;
+                while b[i] != b'"' { i += if b[i] == b'\\' { 2 } else { 1 }; }
+                i + 1
+            }
+            _ => t.find(char::is_whitespace).unwrap_or(t.len()).min(t.find("//").unwrap_or(t.len())),
+        };
+        v.push(Escrita { ficha: t[..largo].into(), hueco: t[largo..].into(), en_f: efes > 0 });
+    }
+    Some((fuente[..empieza[0]].into(), v))
+}
+
+/// Lo que el formato no puede cambiar: las fichas como están escritas, sin la coma de detrás de lo último, y los comentarios.
+fn lo_escrito(fuente: &str) -> (Vec<String>, Vec<String>) {
+    let (delante, v) = escritas(fuente).unwrap();
+    let comentarios = std::iter::once(&delante).chain(v.iter().filter(|e| !e.en_f).map(|e| &e.hueco)).flat_map(|h| h.lines())
+        .map(str::trim).filter(|l| !l.is_empty()).map(String::from).collect();
+    let sobra = |k: usize| v[k].ficha == "," && v.get(k + 1).is_some_and(|e| matches!(e.ficha.as_str(), ")" | "]" | "}"));
+    let fichas = (0..v.len()).filter(|&k| !sobra(k)).map(|k| {
+        // En un f"…", lo que hay detrás de una expresión acaba en su llave; los espacios se pueden mover.
+        if v[k].en_f { v[k].ficha.clone() + v[k].hueco.trim() } else { v[k].ficha.clone() }
+    }).collect();
+    (fichas, comentarios)
+}
+
+/// Un programa con cada hueco entre fichas cambiado por lo que diga `hueco`, que recibe el que había.
+fn con_huecos(fuente: &str, mut hueco: impl FnMut(&str) -> String) -> Option<String> {
+    let (delante, v) = escritas(fuente)?;
+    Some(v.iter().fold(delante, |s, e| s + &e.ficha + &if e.en_f { e.hueco.clone() } else { hueco(&e.hueco) }))
+}
+
+/// Lo que da `propio/formas.pacto` de unos programas sueltos.
+fn formas(sueltos: &[String]) -> Vec<String> {
+    let v = pasa("formas", sueltos);
+    v.into_iter().map(|(_, _, suya)| suya.trim_end().to_string() + "\n").collect()
+}
+
+#[test]
+fn el_formato_solo_mueve_los_espacios() {
+    let mut azar = al_azar();
+    let mut todos = Vec::new();
+    programas(&repo(), &mut todos);
+    let mut entran: Vec<String> = todos.iter().map(|r| std::fs::read_to_string(repo().join(r)).unwrap()).collect();
+    // Uno que pasa por todas las reglas, con lo que tiene que salir.
+    entran.push(include_str!("formato/antes.txt").into());
+    entran.extend(raros());
+    // Con comentarios en cualquier sitio, en su línea o detrás de algo.
+    let cortos = cortos();
+    for k in 0..cuantos_estropeados() {
+        let t = &cortos[azar(cortos.len())];
+        let Some((_, v)) = escritas(t) else { continue };
+        let donde = [azar(v.len()), azar(v.len()), azar(v.len())];
+        let mut i = 0;
+        entran.extend(con_huecos(t, |h| {
+            i += 1;
+            if !donde.contains(&(i - 1)) { return h.into(); }
+            format!("{h}{}// c{k}.{i}{}", if azar(2) == 0 { " " } else { "\n" }, if azar(4) == 0 { "\n\n" } else { "\n" })
+        }));
+    }
+    // El mismo programa en una línea y con cada ficha en la suya: tiene que salir igual.
+    let parejas = entran.len();
+    for t in cortos.iter().filter(|t| pacto_sintaxis::analizar(t).is_ok()) {
+        if escritas(t).is_none_or(|(d, v)| d.contains("//") || v.iter().any(|e| !e.en_f && e.hueco.contains("//"))) { continue; }
+        entran.push(con_huecos(t, |_| " ".into()).unwrap());
+        entran.push(con_huecos(t, |_| "\n".into()).unwrap());
+    }
+    assert!(entran.len() > parejas + 100, "faltan parejas");
+
+    let salen = formas(&entran).split_off(todos.len());
+    assert_eq!(salen[todos.len()], include_str!("formato/despues.txt"));
+    let mut mal = Vec::new();
+    let mut bien = Vec::new();
+    for (entra, sale) in entran.iter().zip(&salen) {
+        if pacto_sintaxis::analizar(entra).is_err() {
+            if sale.trim_end() != arbol::arbol(entra).trim_end() { mal.push(format!("otro error: {sale}{entra}")); }
+        } else if pacto_sintaxis::analizar(sale).is_err() || lo_escrito(entra) != lo_escrito(sale) {
+            mal.push(format!("cambia algo: {entra}\n=>\n{sale}"));
+        } else {
+            bien.push(sale.clone());
+        }
+    }
+    for k in (parejas..entran.len()).step_by(2) {
+        if salen[k] != salen[k + 1] { mal.push(format!("dos formas:\n{}\n=>\n{}", salen[k], salen[k + 1])); }
+    }
+    assert!(bien.len() > todos.len(), "casi ninguno se puede leer");
+    for (antes, luego) in bien.iter().zip(&formas(&bien)[todos.len()..]) {
+        if antes != luego { mal.push(format!("la segunda vez cambia:\n{antes}\n=>\n{luego}")); }
+    }
+    mal.sort_by_key(String::len);
+    assert!(mal.is_empty(), "{} mal:\n{}", mal.len(), mal.iter().take(4).map(String::as_str).collect::<Vec<_>>().join("\n----\n"));
 }

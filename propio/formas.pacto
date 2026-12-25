@@ -1,0 +1,17 @@
+module propio.formas level 1
+
+// Escribe cada fichero que se le diga con su formato: es lo que lee la prueba.
+
+use propio.formato
+
+fn main(args: List[Text], out: Key[Console], disco: Key[FsRead]) -> Result[(), IoError] effects { alloc, console.print, fs.read } {
+    for ruta in args {
+        out.print(f"= {ruta}");
+        let fuente = disco.read_text(ruta)?;
+        match formato.da_forma(ref fuente) {
+            Ok(t) => out.print(t),
+            Err(e) => out.print(f"{e.linea}:{e.columna} error {e.codigo} {e.mensaje} | {e.arreglo}"),
+        }
+    }
+    Ok(())
+}
