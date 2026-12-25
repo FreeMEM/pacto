@@ -1,0 +1,460 @@
+module propio.moldes level 1
+
+// Los tipos de Pacto en LLVM y lo que ocupan, y los textos fijos del programa. Es la primera mitad de
+// compilador/llvm/src/tipos.rs.
+//
+// - `Text` y `List[T]`: `%vec = { ptr, i64 largo, i64 reservado }`.
+// - Registros: `%"r.Nombre" = { campos }`.
+// - `Option`, `Result` y enumeraciones: `%"e.Tipo" = { i32 etiqueta, [K x i64] }`. Cada variante lee lo que lleva como un
+//   registro con esos campos.
+// - `()` es `i8 0`; `Bool`, `i1`; una llave, `i32`: la carpeta, en las de disco.
+
+use propio.analizador.{Forma}
+use propio.base
+use propio.cotas
+use propio.cuerpo.{Cuerpo, da}
+use propio.lexico
+use propio.mir.{Mir}
+use propio.nombres
+use propio.nombres.{Nombres}
+use propio.tipador
+use propio.tipos
+
+pub enum De {
+    /// No se ha mirado.
+    Nada,
+    Entero,
+    Decimal,
+    Logico,
+    Unidad,
+    Texto,
+    Lista,
+    Array,
+    Llave,
+    /// Un recurso de C o un `CPtr`.
+    Puntero,
+    Registro,
+    Opcion,
+    Resultado,
+    Enumeracion,
+}
+
+/// Lo que se sabe de un tipo.
+pub type Molde {
+    de: De,
+    /// El mismo sin condiciones, tampoco en lo que lleva dentro.
+    norma: U32,
+    /// De un número.
+    bits: U64,
+    con_signo: Bool,
+    /// De un Array.
+    cuantos: U64,
+    /// Lo que ocupa y cómo se alinea, o 0 si no se ha mirado.
+    ocupa: U64,
+    alinea: U64,
+    /// Si hay que soltarlo: 0 si no se ha mirado, 1 si no y 2 si sí.
+    suelta: U32,
+    /// Como se llama en LLVM, o vacío.
+    ty: Text,
+}
+
+/// El programa que se está escribiendo.
+pub type Gen {
+    m: Mir,
+    /// Por el número de cada tipo.
+    moldes: List[Molde],
+    /// Los registros y las enumeraciones que hay que declarar, y las funciones de LLVM que se usan.
+    declara: List[Text],
+    intrinsecos: List[Text],
+    /// Las funciones de C que se llaman, y cómo se declara cada una.
+    de_fuera: List[Text],
+    como_son: List[Text],
+    /// Los textos fijos, y cómo se escriben.
+    fijos: Nombres,
+    globales: List[Text],
+    /// Los nombres de los ayudantes que ya están, y cómo son.
+    hechos: Nombres,
+    ayudantes: List[List[Text]],
+    /// Las funciones que devuelven una dirección.
+    dan_direccion: List[U32],
+}
+
+/// Un programa del que no se ha escrito nada.
+pub fn nuevo(m: Mir) -> Gen effects { alloc } {
+    Gen {
+        m: m,
+        moldes: [],
+        declara: [],
+        intrinsecos: [],
+        de_fuera: [],
+        como_son: [],
+        fijos: nombres.nuevos(),
+        globales: [],
+        hechos: nombres.nuevos(),
+        ayudantes: [],
+        dan_direccion: [],
+    }
+}
+
+/// Un tipo como se dice en los mensajes.
+pub fn nombre(g: ref Gen, k: U32) -> Text effects { alloc } { tipador.escribe(ref g.m.t, k) }
+
+/// El argumento `j` de un tipo.
+pub fn arg(g: ref Gen, k: U32, j: U64) -> U32 { tipos.arg(ref g.m.t.c.t, k, j) }
+
+/// Sin condiciones, a cualquier hondura.
+fn sin_condiciones(g: mut Gen, k: U32) -> U32 effects { alloc } {
+    let suyo = tipador.base_de(mut g.m.t, k);
+    if suyo == 0 or suyo == g.m.t.nunca { return g.m.t.c.t.b.unidad; }
+    let n = tipos.nombre(ref g.m.t.c.t, suyo);
+    let entra = {
+        let s = ref g.m.t.c.t.s;
+        n == s.lista or n == s.array or n == s.opcion or n == s.resultado
+    };
+    if not entra { return suyo; }
+    let hay = tipos.cuantos(ref g.m.t.c.t, suyo);
+    let mut args: List[U32] = [];
+    for j in 0..hay {
+        let a = arg(ref g, suyo, j);
+        // El segundo de un Array es su tamaño.
+        let limpio = if j == 1 and n == g.m.t.c.t.s.array { a } else { sin_condiciones(mut g, a) };
+        args.push(limpio);
+    }
+    tipos.tipo(mut g.m.t.c.t, n, ref args)
+}
+
+fn de_que(g: ref Gen, k: U32) -> De {
+    let s = ref g.m.t.c.t.s;
+    let n = tipos.nombre(ref g.m.t.c.t, k);
+    if tipador.es_entero(ref g.m.t, k) { De.Entero }
+        else if tipador.es_decimal(ref g.m.t, k) { De.Decimal }
+        else if n == s.logico { De.Logico }
+        else if n == s.unidad { De.Unidad }
+        else if n == s.texto { De.Texto }
+        else if n == s.lista { De.Lista }
+        else if n == s.array { De.Array }
+        else if n == s.llave { De.Llave }
+        else if n == s.opcion { De.Opcion }
+        else if n == s.resultado { De.Resultado }
+        else if n == s.cptr or tipador.es_recurso(ref g.m.t, k) { De.Puntero }
+        else if base.es_forma(ref g.m.t.c, n, Forma.Registro) { De.Registro }
+        else { De.Enumeracion }
+}
+
+/// El tipo sin condiciones, ya mirado: lo que hay en `moldes` de él es lo suyo.
+pub fn norma(g: mut Gen, k: U32) -> U32 effects { alloc } {
+    let sitio: U64 = k;
+    if sitio < g.moldes.len() and g.moldes[k].de != De.Nada { return g.moldes[k].norma; }
+    let suyo = sin_condiciones(mut g, k);
+    while g.moldes.len() <= sitio or g.moldes.len() <= suyo {
+        g.moldes.push(Molde {
+            de: De.Nada,
+            norma: 0,
+            bits: 0,
+            con_signo: false,
+            cuantos: 0,
+            ocupa: 0,
+            alinea: 0,
+            suelta: 0,
+            ty: "",
+        });
+    }
+    let que = de_que(ref g, suyo);
+    for x in [k, suyo] {
+        g.moldes[x].de = que;
+        g.moldes[x].norma = suyo;
+    }
+    if que == De.Entero {
+        let es_mayor = suyo == g.m.t.i128;
+        let cual = tipador.sitio(ref g.m.t, suyo);
+        g.moldes[suyo].bits = if es_mayor { 128 } else { 8 << (cual % 4) };
+        g.moldes[suyo].con_signo = es_mayor or cual >= 4;
+    } else if que == De.Decimal {
+        g.moldes[suyo].bits = if suyo == g.m.t.c.t.b.f32 { 32 } else { 64 };
+    } else if que == De.Array {
+        let como = nombre(ref g, arg(ref g, suyo, 1));
+        g.moldes[suyo].cuantos = cotas.lee(ref como).m;
+    }
+    suyo
+}
+
+/// Qué es un tipo.
+pub fn que(g: mut Gen, k: U32) -> De effects { alloc } {
+    let t = norma(mut g, k);
+    g.moldes[t].de
+}
+
+/// Los bits de un número.
+pub fn bits(g: mut Gen, k: U32) -> U64 effects { alloc } {
+    let t = norma(mut g, k);
+    g.moldes[t].bits
+}
+
+/// Si es un entero con signo.
+pub fn con_signo(g: mut Gen, k: U32) -> Bool effects { alloc } {
+    let t = norma(mut g, k);
+    g.moldes[t].con_signo
+}
+
+/// Cuántos hay en un Array.
+pub fn cuantos(g: mut Gen, k: U32) -> U64 effects { alloc } {
+    let t = norma(mut g, k);
+    g.moldes[t].cuantos
+}
+
+/// Lo que hay en una lista, un Array o un `Option`.
+pub fn dentro(g: mut Gen, k: U32) -> U32 effects { alloc } {
+    let t = norma(mut g, k);
+    arg(ref g, t, 0)
+}
+
+/// Los tipos de los campos de un registro.
+pub fn campos(g: mut Gen, k: U32) -> List[U32] effects { alloc } { tipador.lo_que_lleva(mut g.m.t, k) }
+
+/// Cuántas variantes tiene una enumeración, también `Option` y `Result`.
+pub fn variantes(g: mut Gen, k: U32) -> U64 effects { alloc } {
+    let t = norma(mut g, k);
+    if g.moldes[t].de != De.Enumeracion { return 2; }
+    tipador.variantes(ref g.m.t, t).len()
+}
+
+/// Cómo se llama una variante.
+pub fn nombre_de_variante(g: mut Gen, k: U32, v: U64) -> Text effects { alloc } {
+    let t = norma(mut g, k);
+    match g.moldes[t].de {
+        De.Opcion => if v == 0 { "None" } else { "Some" },
+        De.Resultado => if v == 0 { "Ok" } else { "Err" },
+        _ => base.texto(ref g.m.t.c, tipador.variantes(ref g.m.t, t)[v]),
+    }
+}
+
+/// Los tipos de lo que lleva una variante.
+pub fn lleva(g: mut Gen, k: U32, v: U64) -> List[U32] effects { alloc } {
+    let t = norma(mut g, k);
+    match g.moldes[t].de {
+        De.Opcion => if v == 0 { [] } else { [arg(ref g, t, 0)] },
+        De.Resultado => [arg(ref g, t, v)],
+        _ => tipador.de_la_variante(mut g.m.t, t, v),
+    }
+}
+
+/// Si hay que soltar algo al tirar un valor de este tipo.
+pub fn suelta(g: mut Gen, k: U32) -> Bool effects { alloc } {
+    let t = norma(mut g, k);
+    if g.moldes[t].suelta != 0 { return g.moldes[t].suelta == 2; }
+    let mut da = false;
+    match g.moldes[t].de {
+        De.Texto => { da = true; },
+        De.Lista => { da = true; },
+        De.Puntero => { da = tipador.es_recurso(ref g.m.t, t); },
+        De.Registro => {
+            for x in campos(mut g, t) { if suelta(mut g, x) { da = true; } }
+        },
+        De.Opcion => { da = suelta(mut g, arg(ref g, t, 0)); },
+        De.Resultado => {
+            da = suelta(mut g, arg(ref g, t, 0));
+            if suelta(mut g, arg(ref g, t, 1)) { da = true; }
+        },
+        De.Enumeracion => {
+            for v in 0..variantes(mut g, t) {
+                for x in lleva(mut g, t, v) { if suelta(mut g, x) { da = true; } }
+            }
+        },
+        _ => {},
+    }
+    g.moldes[t].suelta = if da { 2 } else { 1 };
+    da
+}
+
+// --- lo que ocupan ---
+
+fn redondea(n: U64, a: U64) -> U64 { (n + a - 1) / a * a }
+
+type Medida {
+    ocupa: U64,
+    alinea: U64,
+}
+
+fn de_varios(g: mut Gen, suyos: ref List[U32]) -> Medida effects { alloc } {
+    let mut da = Medida { ocupa: 0, alinea: 1 };
+    for x in suyos {
+        let una = mide(mut g, x);
+        da.ocupa = redondea(da.ocupa, una.alinea) + una.ocupa;
+        if una.alinea > da.alinea { da.alinea = una.alinea; }
+    }
+    da.ocupa = redondea(da.ocupa, da.alinea);
+    da
+}
+
+/// De cuántos números de 64 bits es el hueco para lo que lleva una enumeración.
+fn hueco(g: mut Gen, t: U32) -> U64 effects { alloc } {
+    let mut mayor: U64 = 0;
+    for v in 0..variantes(mut g, t) {
+        let suyos = lleva(mut g, t, v);
+        let una = de_varios(mut g, ref suyos).ocupa;
+        if una > mayor { mayor = una; }
+    }
+    (mayor + 7) / 8
+}
+
+/// Lo que ocupa un tipo y cómo se alinea, como lo hace LLVM en todos los destinos.
+fn mide(g: mut Gen, k: U32) -> Medida effects { alloc } {
+    let t = norma(mut g, k);
+    if g.moldes[t].alinea != 0 { return Medida { ocupa: g.moldes[t].ocupa, alinea: g.moldes[t].alinea }; }
+    let bytes = g.moldes[t].bits / 8;
+    let da = match g.moldes[t].de {
+        De.Entero => Medida { ocupa: bytes, alinea: bytes },
+        De.Decimal => Medida { ocupa: bytes, alinea: bytes },
+        De.Logico => Medida { ocupa: 1, alinea: 1 },
+        De.Unidad => Medida { ocupa: 1, alinea: 1 },
+        De.Texto => Medida { ocupa: 24, alinea: 8 },
+        De.Lista => Medida { ocupa: 24, alinea: 8 },
+        De.Llave => Medida { ocupa: 4, alinea: 4 },
+        De.Puntero => Medida { ocupa: 8, alinea: 8 },
+        De.Array => {
+            let uno = mide(mut g, arg(ref g, t, 0));
+            Medida { ocupa: uno.ocupa * g.moldes[t].cuantos, alinea: uno.alinea }
+        },
+        De.Registro => {
+            let suyos = campos(mut g, t);
+            de_varios(mut g, ref suyos)
+        },
+        _ => {
+            let hay = hueco(mut g, t);
+            if hay == 0 { Medida { ocupa: 4, alinea: 4 } } else { Medida { ocupa: 8 + 8 * hay, alinea: 8 } }
+        },
+    };
+    g.moldes[t].ocupa = da.ocupa;
+    g.moldes[t].alinea = da.alinea;
+    da
+}
+
+/// Los bytes que ocupa un tipo.
+pub fn ocupa(g: mut Gen, k: U32) -> U64 effects { alloc } { mide(mut g, k).ocupa }
+
+// --- cómo se llaman ---
+
+/// Unos tipos de LLVM, con comas.
+fn seguidos(g: mut Gen, suyos: ref List[U32]) -> Text effects { alloc } {
+    let mut da = "";
+    for k in 0..suyos.len() {
+        let uno = ty(mut g, suyos[k]);
+        da = da + (if k == 0 { "" } else { ", " }) + uno;
+    }
+    da
+}
+
+/// El tipo de LLVM. La primera vez, lo declara.
+pub fn ty(g: mut Gen, k: U32) -> Text effects { alloc } {
+    let t = norma(mut g, k);
+    if not g.moldes[t].ty.is_empty() { return g.moldes[t].ty.copy(); }
+    let como = match g.moldes[t].de {
+        De.Entero => f"i{g.moldes[t].bits}",
+        De.Decimal => if g.moldes[t].bits == 32 { "float" } else { "double" },
+        De.Logico => "i1",
+        De.Unidad => "i8",
+        De.Texto => "%vec",
+        De.Lista => "%vec",
+        De.Llave => "i32",
+        De.Puntero => "ptr",
+        De.Array => {
+            let uno = ty(mut g, arg(ref g, t, 0));
+            f"[{g.moldes[t].cuantos} x {uno}]"
+        },
+        De.Registro => f"%\"r.{nombre(ref g, t)}\"",
+        _ => f"%\"e.{nombre(ref g, t)}\"",
+    };
+    g.moldes[t].ty = como.copy();
+    if g.moldes[t].de == De.Registro {
+        let suyos = campos(mut g, t);
+        let dentro = seguidos(mut g, ref suyos);
+        g.declara.push(f"{como} = type {{ {dentro} }}");
+    } else if g.moldes[t].de == De.Opcion or g.moldes[t].de == De.Resultado or g.moldes[t].de == De.Enumeracion {
+        let hay = hueco(mut g, t);
+        let sigue = if hay == 0 { "" } else { f", [{hay} x i64]" };
+        g.declara.push(f"{como} = type {{ i32{sigue} }}");
+    }
+    como
+}
+
+/// La dirección del campo `j` de lo que lleva la variante `v` de la enumeración que hay en `p`.
+pub fn carga(g: mut Gen, c: mut Cuerpo, k: U32, p: ref Text, v: U64, j: U64) -> Text effects { alloc } {
+    let suyo = ty(mut g, k);
+    let hay = da(mut c, f"getelementptr {suyo}, ptr {p}, i32 0, i32 1");
+    let suyos = lleva(mut g, k, v);
+    let dentro = seguidos(mut g, ref suyos);
+    da(mut c, f"getelementptr {{ {dentro} }}, ptr {hay}, i32 0, i32 {j}")
+}
+
+/// La dirección del campo `j` del registro que hay en `p`.
+pub fn campo(g: mut Gen, c: mut Cuerpo, k: U32, p: ref Text, j: U64) -> Text effects { alloc } {
+    let suyo = ty(mut g, k);
+    da(mut c, f"getelementptr {suyo}, ptr {p}, i32 0, i32 {j}")
+}
+
+/// Un número entero en LLVM, que los lleva todos con signo.
+pub fn constante(g: mut Gen, como: ref Text, k: U32) -> Text effects { alloc } {
+    let t = norma(mut g, k);
+    let hay = g.moldes[t].bits;
+    if hay == 128 { return como.copy(); }
+    // Uno que no cabe se queda en sus últimos bits: el programa para antes de usarlo.
+    let mut vale: U64 = 0;
+    let mut negativo = false;
+    for b in como.bytes() { if b == 45 { negativo = true; } else { vale = vale *% 10 +% (b - 48); } }
+    if negativo { vale = 0 -% vale; }
+    let todos: U64 = 18446744073709551615 >> (64 - hay);
+    vale = vale & todos;
+    if vale >> (hay - 1) == 0 { f"{vale}" } else { f"-{(0 -% vale) & todos}" }
+}
+
+/// Un entero, pasado a 64 bits según su signo.
+pub fn a_i64(g: mut Gen, c: mut Cuerpo, v: ref Text, k: U32) -> Text effects { alloc } {
+    let t = norma(mut g, k);
+    let hay = g.moldes[t].bits;
+    if hay == 64 { return v.copy(); }
+    let como = if hay > 64 { "trunc" } else if g.moldes[t].con_signo { "sext" } else { "zext" };
+    da(mut c, f"{como} i{hay} {v} to i64")
+}
+
+// --- los textos fijos ---
+
+/// Un número de 64 bits en 16 cifras hexadecimales.
+pub fn en_hexadecimal(n: U64) -> Text effects { alloc } {
+    let mut da: List[U8] = [];
+    for k in 0..16 { da.push(cifra((n >> (60 - 4 * k)) & 15)); }
+    lexico.trozo_de(ref da, 0, 16)
+}
+
+pub type Fijo {
+    nombre: Text,
+    largo: U64,
+}
+
+fn cifra(b: U8) -> U8 { if b < 10 { b + 48 } else { b + 55 } }
+
+/// Un texto que va escrito en el programa. Dos iguales son el mismo.
+pub fn fijo(g: mut Gen, t: ref Text) -> Fijo effects { alloc } {
+    let hay = g.fijos.textos.len();
+    let k = nombres.numero(mut g.fijos, ref t);
+    let suyo = Fijo { nombre: f"@s.{k}", largo: t.byte_len() };
+    if k < hay { return suyo; }
+    let mut como: List[U8] = [];
+    for b in t.bytes() {
+        if b >= 32 and b < 127 and b != 34 and b != 92 {
+            como.push(b);
+        } else {
+            como.push(92);
+            como.push(cifra(b >> 4));
+            como.push(cifra(b & 15));
+        }
+    }
+    let escrito = lexico.trozo_de(ref como, 0, como.len());
+    g.globales.push(f"{suyo.nombre} = private unnamed_addr constant [{suyo.largo} x i8] c\"{escrito}\"");
+    suyo
+}
+
+/// Lo mismo, como los dos argumentos con los que se le da a pacto-rt.
+pub fn dos_fijos(g: mut Gen, t: ref Text) -> Text effects { alloc } {
+    let suyo = fijo(mut g, ref t);
+    f"ptr {suyo.nombre}, i64 {suyo.largo}"
+}

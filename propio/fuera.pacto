@@ -1,0 +1,100 @@
+module propio.fuera level 1
+
+// Cómo cruza cada tipo a una biblioteca de C. Es la primera mitad de compilador/llvm/src/externo.rs.
+//
+// Los números van como tales (los de menos de 32 bits, extendidos según su signo, como pide C), `Bool` como `_Bool`, un
+// recurso y un `CPtr` como su puntero, y `Option` de un recurso, como un puntero que puede ser nulo. `ref` y `mut` de un texto
+// o una lista pasan el puntero a sus datos.
+
+use propio.analizador
+use propio.analizador.{Forma}
+use propio.arranque
+use propio.base
+use propio.base.{cuantos, ficha, hijo}
+use propio.moldes
+use propio.moldes.{De, Gen, norma, que, ty}
+use propio.tipador
+use propio.tipos
+
+/// Si es un `Option` de un recurso.
+pub fn es_opcion(g: mut Gen, k: U32) -> Bool effects { alloc } {
+    let t = norma(mut g, k);
+    g.moldes[t].de == De.Opcion and tipador.es_recurso(ref g.m.t, moldes.arg(ref g, t, 0))
+}
+
+/// Si es un recurso, y no un `CPtr`.
+pub fn es_recurso(g: mut Gen, k: U32) -> Bool effects { alloc } {
+    let t = norma(mut g, k);
+    tipador.es_recurso(ref g.m.t, t)
+}
+
+/// Cómo se extiende un tipo pequeño, con un espacio detrás, o vacío.
+pub fn extiende(g: mut Gen, k: U32) -> Text effects { alloc } {
+    let t = norma(mut g, k);
+    let es_pequeno = g.moldes[t].de == De.Entero and g.moldes[t].bits < 32;
+    if g.moldes[t].de == De.Logico or es_pequeno and not g.moldes[t].con_signo { return "zeroext "; }
+    if es_pequeno { "signext " } else { "" }
+}
+
+/// Un tipo como lo ve C.
+pub fn tipo(g: mut Gen, k: U32) -> Text effects { alloc } {
+    if que(mut g, k) == De.Unidad { return "void"; }
+    if es_opcion(mut g, k) { "ptr" } else { ty(mut g, k) }
+}
+
+/// Cómo se llama en C una declaración: sin su módulo delante.
+pub fn simbolo(g: ref Gen, n: U32) -> Text effects { alloc } {
+    let partes = g.m.t.c.l.fichas[ficha(ref g.m.t.c, hijo(ref g.m.t.c, n, 0))].texto.split(".");
+    partes[partes.len() - 1].copy()
+}
+
+/// La declaración de una función de C, o 0.
+fn declarada(g: ref Gen, como: ref Text) -> U32 effects { alloc } {
+    for n in g.m.t.c.cosas {
+        if base.forma(ref g.m.t.c, n) != Forma.Funcion or hijo(ref g.m.t.c, n, 6) != 0 { continue; }
+        if simbolo(ref g, n) == como { return n; }
+    }
+    0
+}
+
+/// Lo que devuelve una función declarada.
+fn devuelve(g: mut Gen, n: U32) -> U32 effects { alloc } { base.devuelve(mut g.m.t.c, n) }
+
+/// Declara una función de C, una vez, aunque la usen dos módulos o ya la use pacto-rt.
+pub fn declara(g: mut Gen, como: ref Text) effects { alloc } {
+    if g.de_fuera.contains(como) { return; }
+    let suya = f"@{como}(";
+    for l in arranque.declaraciones() { if l.contains(suya) { return; } }
+    let n = declarada(ref g, ref como);
+    // De la que solo cierra un recurso no se sabe más.
+    let mut da = f"declare void @\"{como}\"(ptr)";
+    if n != 0 {
+        let k = devuelve(mut g, n);
+        let mut params = "";
+        let suyos = hijo(ref g.m.t.c, n, 2);
+        for j in 0..cuantos(ref g.m.t.c, suyos) {
+            let p = hijo(ref g.m.t.c, suyos, j);
+            let modo = g.m.t.c.l.arbol.nodos[p].dato;
+            let escrito = hijo(ref g.m.t.c, p, 1);
+            let t = base.tipo_en(mut g.m.t.c, escrito);
+            let entero = modo == analizador.modo_propio() or modo == analizador.modo_ref() and es_recurso(mut g, t);
+            let como = if entero { f"{tipo(mut g, t)} {extiende(mut g, t)}" } else { "ptr" };
+            let uno = como.trim().copy();
+            params = params + (if j == 0 { "" } else { ", " }) + uno;
+        }
+        da = f"declare {extiende(mut g, k)}{tipo(mut g, k)} @\"{como}\"({params})";
+    }
+    g.de_fuera.push(como.copy());
+    g.como_son.push(da);
+}
+
+/// La llamada que cierra un recurso, hasta su puntero.
+pub fn cierra(g: mut Gen, t: U32) -> Text effects { alloc } {
+    let n = base.declarada(ref g.m.t.c, tipos.nombre(ref g.m.t.c.t, t));
+    let como = g.m.t.c.l.fichas[ficha(ref g.m.t.c, hijo(ref g.m.t.c, n, 1))].texto.copy();
+    declara(mut g, ref como);
+    let suya = declarada(ref g, ref como);
+    if suya == 0 { return f"call void @\"{como}\""; }
+    let k = devuelve(mut g, suya);
+    f"call {extiende(mut g, k)}{tipo(mut g, k)} @\"{como}\""
+}

@@ -579,3 +579,54 @@ fn la_bajada_da_los_mismos_pasos() {
     println!("{} dicen algo", salen.iter().filter(|x| !x.2.trim().is_empty()).count());
     assert!(mal.is_empty(), "{} distintos:\n{}", mal.len(), mal.iter().take(30).cloned().collect::<Vec<_>>().join("\n"));
 }
+
+/// Un programa como lo escribe `pacto build --emit-llvm`; nada, si no se puede compilar.
+fn llvm_de(ruta: &str, fuente: &str) -> String {
+    let leer = |r: &str| std::fs::read_to_string(repo().join(r)).map_err(|e| e.to_string());
+    let c = cargar(ruta, fuente.to_string(), &leer);
+    let Some(p) = c.prog else { return String::new() };
+    if !pacto_comprobar::comprobar(&p, "").0.is_empty() {
+        return String::new();
+    }
+    let otros: Vec<(String, String)> = c.ficheros[1..].iter().map(|x| (x.ruta.clone(), x.fuente.clone())).collect();
+    pacto_comprobar::tipado::tipar(&p).map(|t| {
+        let mut m = pacto_mir::bajar(&t);
+        pacto_mir::demostrar(&mut m);
+        pacto_llvm::generar(&m, fuente, ruta, &otros, pacto_llvm::Destino::X86_64)
+    }).unwrap_or_default()
+}
+
+/// Un programa con números con decimales al azar, de todos los tamaños, y los que quedan justo entre dos.
+fn con_decimales() -> String {
+    let mut azar = al_azar();
+    let mut s = String::from("module m\n");
+    for (t, enteros, pasos, menor, mayor) in [("F64", 17, 53, -340, 306), ("F32", 9, 24, -60, 45)] {
+        for i in 0..1500 {
+            let cifras: String = (0..1 + azar(enteros + 3)).map(|_| (b'0' + azar(10) as u8) as char).collect();
+            let mut n = format!("{}.{cifras}e{}", azar(10), menor + azar((mayor - menor) as usize) as i32);
+            // Con un bit más de los que caben: a la misma distancia de los dos que tiene al lado, o casi.
+            if i % 3 == 0 {
+                let entero = (1u128 << pasos) + ((azar(1 << 20) as u128) << azar(pasos - 20)) * 2 + 1;
+                n = format!("{}.{}", entero, ["0", "00000000000000000000001", "5"][azar(3)]);
+            }
+            s += &format!("fn f{t}{i}() -> {t} {{ {}{n} }}\n", ["", "-"][azar(2)]);
+        }
+    }
+    s
+}
+
+#[test]
+fn el_generador_escribe_el_mismo_llvm() {
+    let mut sueltos: Vec<String> = [include_str!("arbol/tipos.txt"), include_str!("arbol/pasos.txt"), include_str!("arbol/demuestra.txt"), include_str!("arbol/llvm.txt")]
+        .iter().flat_map(|t| t.lines()).map(|l| format!("module m\n{}\n", l.replace('⏎', "\n"))).collect();
+    sueltos.extend(estropeados(&sueltos, cuantos_estropeados()));
+    sueltos.extend(estropeados(&cortos(), cuantos_estropeados()));
+    sueltos.push(con_decimales());
+    let salen = pasa("llvm", &sueltos);
+    let mal: Vec<String> = salen.iter().filter_map(|(ruta, fuente, suya)| {
+        // La última línea va en blanco, y se pierde al separar un programa del siguiente.
+        distinta(ruta, fuente, &suya.lines().map(String::from).collect::<Vec<_>>(), llvm_de(ruta, fuente).trim_end())
+    }).collect();
+    println!("{} dicen algo", salen.iter().filter(|x| !x.2.trim().is_empty()).count());
+    assert!(mal.is_empty(), "{} distintos:\n{}", mal.len(), mal.iter().take(30).cloned().collect::<Vec<_>>().join("\n"));
+}

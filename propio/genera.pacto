@@ -1,0 +1,1457 @@
+module propio.genera level 1
+
+// Un programa en pasos (`propio.mir`), escrito para LLVM. Es compilador/llvm/src (lib.rs, funcion.rs y checks.rs).
+//
+// Cada variable es un sitio en la pila, `%xN`, con su valor o con la dirección donde está; LLVM las pasa después a registros.
+// Las que hay que soltar llevan al lado una marca, `%fN`. Nada de esto deja comportamiento sin definir: lo que pueda fallar
+// se comprueba antes, y no se usa `nsw`, `nuw`, `inbounds` ni `fast-math`.
+
+use propio.analizador
+use propio.arranque
+use propio.arranque.{Destino}
+use propio.ayudantes
+use propio.ayudantes.{copia, empuja, muestra, muestra_dentro}
+use propio.base
+use propio.con_tipos
+use propio.con_tipos.{Clase}
+use propio.cuerpo
+use propio.cuerpo.{Cuerpo, a_cero, da, elige, etiqueta, lee, linea, pon, reserva, salta}
+use propio.decimal
+use propio.fuera
+use propio.mir.{Es, Fin, Funcion, Hace, Mir, Paso}
+use propio.moldes
+use propio.moldes.{De, Gen, a_i64, carga, constante, dos_fijos, fijo, nombre, norma, que, ty}
+use propio.tipador
+use propio.tipos
+
+/// La función que se escribe.
+type Escribe {
+    c: Cuerpo,
+    f: Funcion,
+    /// Cómo se llama en los fallos.
+    visible: Text,
+    /// Por variable, si su marca está ya reservada, y si es una lista prestada con `ref`: nadie la cambia mientras dura la
+    /// llamada, así que sus datos y su largo se leen una vez al entrar.
+    marcadas: List[Bool],
+    leidas: List[Bool],
+}
+
+/// Una función en LLVM.
+fn en_llvm(como: ref Text) -> Text effects { alloc } { f"@\"p.{como}\"" }
+
+fn tipo_de(g: ref Gen, o: U32) -> U32 { g.m.operandos[o].tipo }
+
+/// La variable de un operando, si es una entera, más 1; si no, 0.
+fn variable(g: ref Gen, x: ref Escribe, o: U32) -> U32 {
+    if g.m.operandos[o].es == Es.Variable { g.m.operandos[o].dato - x.f.variables + 1 } else { 0 }
+}
+
+// --- los operandos ---
+
+/// La dirección de un lugar.
+fn direccion(g: mut Gen, x: mut Escribe, o: U32) -> Text effects { alloc } {
+    let suyo = g.m.operandos[o].copy();
+    if suyo.es == Es.Variable {
+        let v = f"%x{suyo.dato - x.f.variables}";
+        return if g.m.variables[suyo.dato].es_direccion { lee(mut x.c, ref "ptr", ref v) } else { v };
+    }
+    let p = direccion(mut g, mut x, suyo.de);
+    let t = tipo_de(ref g, suyo.de);
+    if suyo.es == Es.Campo { return moldes.campo(mut g, mut x.c, t, ref p, suyo.dato); }
+    if suyo.es == Es.Carga { return carga(mut g, mut x.c, t, ref p, suyo.dato, suyo.otro); }
+    if que(mut g, t) == De.Array {
+        let como = ty(mut g, t);
+        let i = indice(mut g, mut x, suyo.dato);
+        return da(mut x.c, f"getelementptr {como}, ptr {p}, i64 0, i64 {i}");
+    }
+    let suyo_es = moldes.dentro(mut g, t);
+    let como = ty(mut g, suyo_es);
+    let v = variable(ref g, ref x, suyo.de);
+    let datos = if v > 0 and x.leidas[v - 1] { f"%h{v - 1}.d" } else { cuerpo.datos(mut x.c, ref p) };
+    let i = indice(mut g, mut x, suyo.dato);
+    da(mut x.c, f"getelementptr {como}, ptr {datos}, i64 {i}")
+}
+
+fn indice(g: mut Gen, x: mut Escribe, o: U32) -> Text effects { alloc } {
+    let i = vale(mut g, mut x, o);
+    a_i64(mut g, mut x.c, ref i, tipo_de(ref g, o))
+}
+
+/// Lo que vale un operando.
+fn vale(g: mut Gen, x: mut Escribe, o: U32) -> Text effects { alloc } {
+    let suyo = g.m.operandos[o].copy();
+    match suyo.es {
+        Es.Entero => {
+            let como = g.m.textos[suyo.dato].copy();
+            constante(mut g, ref como, suyo.tipo)
+        },
+        Es.Decimal => {
+            let como = g.m.textos[suyo.dato].copy();
+            let vale = decimal.en_bits(ref como, moldes.bits(mut g, suyo.tipo) == 32);
+            f"0x{moldes.en_hexadecimal(vale)}"
+        },
+        Es.Logico => if suyo.dato == 1 { "true" } else { "false" },
+        Es.Unidad => "0",
+        Es.Nulo => "null",
+        _ => {
+            let como = ty(mut g, suyo.tipo);
+            let p = direccion(mut g, mut x, o);
+            lee(mut x.c, ref como, ref p)
+        },
+    }
+}
+
+fn es_lugar(g: ref Gen, o: U32) -> Bool {
+    let es = g.m.operandos[o].es;
+    es == Es.Variable or es == Es.Campo or es == Es.Indice or es == Es.Carga
+}
+
+/// Dónde está un operando; si no es un lugar, se deja en la pila.
+fn apunta(g: mut Gen, x: mut Escribe, o: U32) -> Text effects { alloc } {
+    if es_lugar(ref g, o) { return direccion(mut g, mut x, o); }
+    let como = ty(mut g, tipo_de(ref g, o));
+    let v = vale(mut g, mut x, o);
+    let p = reserva(mut x.c, ref como);
+    linea(mut x.c, f"store {como} {v}, ptr {p}");
+    p
+}
+
+/// El operando `k` de un paso.
+fn arg(g: ref Gen, p: ref Paso, k: U32) -> U32 { g.m.args[p.primero + k].n }
+
+// --- los fallos ---
+
+/// Dónde está una ficha: su línea, que lleva delante el número del fichero, y su columna.
+fn sitio(g: ref Gen, f: U32) -> Text effects { alloc } {
+    let suya = ref g.m.t.c.l.fichas[f];
+    f"i32 {suya.linea | (base.fichero(ref g.m.t.c, f) << 20)}, i32 {suya.columna}"
+}
+
+/// La función en la que se dice un fallo: `en`, si no es esta.
+fn donde(g: mut Gen, x: ref Escribe, en: U32) -> Text effects { alloc } {
+    let como = if en == 0 { x.visible.copy() } else { nombre(ref g, en) };
+    if como.is_empty() { "ptr null, i64 0" } else { dos_fijos(mut g, ref como) }
+}
+
+/// Si no se cumple `bien`, lo que se escriba hasta `sigue` es lo que pasa. Da dónde sigue.
+fn si_no(x: mut Escribe, bien: ref Text) -> Text effects { alloc } {
+    let sigue_en = etiqueta(mut x.c);
+    let mal = etiqueta(mut x.c);
+    elige(mut x.c, ref bien, ref sigue_en, ref mal);
+    pon(mut x.c, ref mal);
+    sigue_en
+}
+
+fn sigue(x: mut Escribe, en: ref Text) effects { alloc } {
+    linea(mut x.c, "unreachable");
+    pon(mut x.c, ref en);
+}
+
+/// Para el programa con un mensaje que ya se sabe.
+fn para(g: mut Gen, x: mut Escribe, codigo: ref Text, mensaje: ref Text, f: U32) effects { alloc } {
+    let uno = dos_fijos(mut g, ref codigo);
+    let otro = dos_fijos(mut g, ref mensaje);
+    let en = donde(mut g, ref x, 0);
+    linea(mut x.c, f"call void @pacto_trampa_fija({uno}, {otro}, {sitio(ref g, f)}, {en})");
+}
+
+/// Para el programa con el mensaje que hay en `t`.
+fn para_con(g: mut Gen, x: mut Escribe, codigo: ref Text, t: ref Text, f: U32, en: U32) effects { alloc } {
+    let uno = dos_fijos(mut g, ref codigo);
+    let otro = donde(mut g, ref x, en);
+    linea(mut x.c, f"call void @pacto_trampa({uno}, ptr {t}, {sitio(ref g, f)}, {otro})");
+}
+
+fn empuja_entero(x: mut Escribe, t: ref Text, v: ref Text, sin_signo: Bool) effects { alloc } {
+    linea(mut x.c, f"call void @pacto_texto_empuja_entero(ptr {t}, i64 {v}, i32 {if sin_signo { 1 } else { 0 }})");
+}
+
+/// Un entero con 128 bits, donde cabe cualquier cuenta entre dos.
+fn a_i128(g: mut Gen, x: mut Escribe, v: Text, k: U32) -> Text effects { alloc } {
+    let bits = moldes.bits(mut g, k);
+    if bits == 128 { return v; }
+    da(mut x.c, f"{if moldes.con_signo(mut g, k) { "sext" } else { "zext" }} i{bits} {v} to i128")
+}
+
+/// Para el programa porque `v`, de 128 bits, no cabe en `k`.
+fn desborda(g: mut Gen, x: mut Escribe, v: ref Text, k: U32, f: U32, en: U32) effects { alloc } {
+    let abajo = da(mut x.c, f"trunc i128 {v} to i64");
+    let alto = da(mut x.c, f"lshr i128 {v}, 64");
+    let arriba = da(mut x.c, f"trunc i128 {alto} to i64");
+    let otro = donde(mut g, ref x, en);
+    let bits = moldes.bits(mut g, k);
+    let signo = if moldes.con_signo(mut g, k) { 1 } else { 0 };
+    linea(
+        mut x.c,
+        f"call void @pacto_trampa_desborde(i64 {abajo}, i64 {arriba}, i32 {bits}, i32 {signo}, {sitio(ref g, f)}, {otro})",
+    );
+}
+
+/// El menor de un entero de tantos bits.
+fn menor(bits: U64, signo: Bool) -> Text effects { alloc } {
+    let mitad: U64 = 1 << (bits - 1);
+    if signo { f"-{mitad}" } else { "0" }
+}
+
+fn mayor(bits: U64, signo: Bool) -> Text effects { alloc } {
+    let mitad: U64 = 1 << (bits - 1);
+    f"{if signo { mitad - 1 } else { mitad - 1 + mitad }}"
+}
+
+/// La frase de un contrato, detrás de dos puntos.
+fn frase(g: ref Gen, f: U32) -> Text effects { alloc } {
+    if f == 0 or g.m.t.c.l.fichas[f].texto.is_empty() { "" } else { f": {g.m.t.c.l.fichas[f].texto}" }
+}
+
+fn mira_cuenta(g: mut Gen, x: mut Escribe, p: ref Paso) effects { alloc } {
+    let como = ty(mut g, p.tipo);
+    let a = vale(mut g, mut x, arg(ref g, ref p, 0));
+    let b = vale(mut g, mut x, arg(ref g, ref p, 1));
+    let bits = moldes.bits(mut g, p.tipo);
+    let signo = moldes.con_signo(mut g, p.tipo);
+    let op = p.dato;
+    let mut bien = "";
+    if op == 3 {
+        // Solo se pasa el menor entre -1.
+        let es_menor = da(mut x.c, f"icmp eq {como} {a}, {menor(bits, signo)}");
+        let entre_uno = da(mut x.c, f"icmp eq {como} {b}, -1");
+        let las_dos = da(mut x.c, f"and i1 {es_menor}, {entre_uno}");
+        bien = da(mut x.c, f"xor i1 {las_dos}, true");
+    } else {
+        let cual = if op == 0 { "add" } else if op == 1 { "sub" } else { "mul" };
+        let suya = f"llvm.{if signo { "s" } else { "u" }}{cual}.with.overflow.{como}";
+        let declara = f"declare {{ {como}, i1 }} @{suya}({como}, {como})";
+        if not g.intrinsecos.contains(declara) { g.intrinsecos.push(declara); }
+        let r = da(mut x.c, f"call {{ {como}, i1 }} @{suya}({como} {a}, {como} {b})");
+        let se_pasa = da(mut x.c, f"extractvalue {{ {como}, i1 }} {r}, 1");
+        bien = da(mut x.c, f"xor i1 {se_pasa}, true");
+    }
+    let sigue_en = si_no(mut x, ref bien);
+    let uno = a_i128(mut g, mut x, a, p.tipo);
+    let otro = a_i128(mut g, mut x, b, p.tipo);
+    let exacto = match op {
+        0 => da(mut x.c, f"add i128 {uno}, {otro}"),
+        1 => da(mut x.c, f"sub i128 {uno}, {otro}"),
+        2 => da(mut x.c, f"mul i128 {uno}, {otro}"),
+        _ => da(mut x.c, f"sub i128 0, {uno}"),
+    };
+    desborda(mut g, mut x, ref exacto, p.tipo, p.ficha, 0);
+    sigue(mut x, ref sigue_en);
+}
+
+/// Si el índice `i`, de tipo `k`, está entre 0 y `hay`.
+fn en_rango(g: mut Gen, x: mut Escribe, i: ref Text, k: U32, hay: ref Text) -> Text effects { alloc } {
+    let largo = a_i64(mut g, mut x.c, ref i, k);
+    cabe(mut g, mut x, ref i, ref largo, k, ref hay)
+}
+
+fn cabe(g: mut Gen, x: mut Escribe, i: ref Text, largo: ref Text, k: U32, hay: ref Text) -> Text effects { alloc } {
+    let es_menor = da(mut x.c, f"icmp ult i64 {largo}, {hay}");
+    if not moldes.con_signo(mut g, k) { return es_menor; }
+    let como = ty(mut g, k);
+    let negativo = da(mut x.c, f"icmp slt {como} {i}, 0");
+    let no_lo_es = da(mut x.c, f"xor i1 {negativo}, true");
+    da(mut x.c, f"and i1 {no_lo_es}, {es_menor}")
+}
+
+/// El largo de la lista `o`, que está en `p`: el que se leyó al entrar, si es una prestada.
+fn largo_de(g: ref Gen, x: mut Escribe, o: U32, p: ref Text) -> Text effects { alloc } {
+    let v = variable(ref g, ref x, o);
+    if v > 0 and x.leidas[v - 1] { f"%h{v - 1}.l" } else { cuerpo.largo(mut x.c, ref p) }
+}
+
+fn mira_indice(g: mut Gen, x: mut Escribe, p: ref Paso) effects { alloc } {
+    let lista = arg(ref g, ref p, 0);
+    let o = arg(ref g, ref p, 1);
+    let k = tipo_de(ref g, o);
+    let de_lista = tipo_de(ref g, lista);
+    let sin_signo = not moldes.con_signo(mut g, k);
+    let codigo = "R0004";
+    if que(mut g, de_lista) == De.Array {
+        let hay = f"{moldes.cuantos(mut g, de_lista)}";
+        let i = vale(mut g, mut x, o);
+        let largo = a_i64(mut g, mut x.c, ref i, k);
+        let bien = cabe(mut g, mut x, ref i, ref largo, k, ref hay);
+        let sigue_en = si_no(mut x, ref bien);
+        let t = a_cero(mut x.c, ref "%vec");
+        empuja(mut g, mut x.c, ref t, ref "índice ");
+        empuja_entero(mut x, ref t, ref largo, sin_signo);
+        let fin = f" fuera de la lista de {hay} elementos";
+        empuja(mut g, mut x.c, ref t, ref fin);
+        para_con(mut g, mut x, ref codigo, ref t, p.ficha, 0);
+        sigue(mut x, ref sigue_en);
+        return;
+    }
+    let en = direccion(mut g, mut x, lista);
+    let i = vale(mut g, mut x, o);
+    let suyo = largo_de(ref g, mut x, lista, ref en);
+    let bien = en_rango(mut g, mut x, ref i, k, ref suyo);
+    let sigue_en = si_no(mut x, ref bien);
+    let hay = cuerpo.largo(mut x.c, ref en);
+    let largo = a_i64(mut g, mut x.c, ref i, k);
+    let t = a_cero(mut x.c, ref "%vec");
+    empuja(mut g, mut x.c, ref t, ref "índice ");
+    empuja_entero(mut x, ref t, ref largo, sin_signo);
+    empuja(mut g, mut x.c, ref t, ref " fuera de la lista de ");
+    empuja_entero(mut x, ref t, ref hay, true);
+    empuja(mut g, mut x.c, ref t, ref " elementos");
+    para_con(mut g, mut x, ref codigo, ref t, p.ficha, 0);
+    sigue(mut x, ref sigue_en);
+}
+
+/// Una comprobación: lo que tiene que pasar y, aparte, lo que dice si no pasa.
+fn mira(g: mut Gen, x: mut Escribe, p: ref Paso) effects { alloc } {
+    let uno = if p.cuantos == 0 { 0 } else { arg(ref g, ref p, 0) };
+    let k = tipo_de(ref g, uno);
+    let f = p.ficha;
+    match p.hace {
+        Hace.MiraCuenta => mira_cuenta(mut g, mut x, ref p),
+        Hace.MiraIndice => mira_indice(mut g, mut x, ref p),
+        Hace.MiraCero => {
+            let v = vale(mut g, mut x, uno);
+            let bien = da(mut x.c, f"icmp ne {ty(mut g, k)} {v}, 0");
+            let sigue_en = si_no(mut x, ref bien);
+            para(mut g, mut x, ref "R0005", ref "división por cero", f);
+            sigue(mut x, ref sigue_en);
+        },
+        Hace.MiraDesplaza => {
+            let v = vale(mut g, mut x, uno);
+            let bits = moldes.bits(mut g, p.tipo);
+            // Sin signo, uno negativo es enorme: basta una comparación.
+            let bien = da(mut x.c, f"icmp ult {ty(mut g, k)} {v}, {bits}");
+            let sigue_en = si_no(mut x, ref bien);
+            let largo = a_i64(mut g, mut x.c, ref v, k);
+            let t = a_cero(mut x.c, ref "%vec");
+            empuja(mut g, mut x.c, ref t, ref "no se puede desplazar ");
+            empuja_entero(mut x, ref t, ref largo, not moldes.con_signo(mut g, k));
+            let fin = f" bits un {nombre(ref g, p.tipo)}: tiene que ser de 0 a {bits - 1}";
+            empuja(mut g, mut x.c, ref t, ref fin);
+            para_con(mut g, mut x, ref "R0013", ref t, f, 0);
+            sigue(mut x, ref sigue_en);
+        },
+        Hace.MiraRango => {
+            let v = vale(mut g, mut x, uno);
+            let v = a_i128(mut g, mut x, v, p.de);
+            let bits = moldes.bits(mut g, p.tipo);
+            let signo = moldes.con_signo(mut g, p.tipo);
+            let por_abajo = da(mut x.c, f"icmp sge i128 {v}, {menor(bits, signo)}");
+            let por_arriba = da(mut x.c, f"icmp sle i128 {v}, {mayor(bits, signo)}");
+            let bien = da(mut x.c, f"and i1 {por_abajo}, {por_arriba}");
+            let sigue_en = si_no(mut x, ref bien);
+            desborda(mut g, mut x, ref v, p.tipo, f, p.dato);
+            sigue(mut x, ref sigue_en);
+        },
+        Hace.MiraRefinado => {
+            let como = ty(mut g, k);
+            let v = vale(mut g, mut x, uno);
+            let d = reserva(mut x.c, ref como);
+            linea(mut x.c, f"store {como} {v}, ptr {d}");
+            let suyo = nombre(ref g, p.tipo);
+            let bien = da(mut x.c, f"call i1 @\"p.refinado.{suyo}\"(ptr {d})");
+            let sigue_en = si_no(mut x, ref bien);
+            let t = a_cero(mut x.c, ref "%vec");
+            empuja(mut g, mut x.c, ref t, ref "el valor ");
+            muestra_dentro(mut g, mut x.c, ref t, ref d, k);
+            let fin = f" no cumple la condición de {suyo}";
+            empuja(mut g, mut x.c, ref t, ref fin);
+            para_con(mut g, mut x, ref "R0006", ref t, f, p.dato);
+            sigue(mut x, ref sigue_en);
+        },
+        Hace.MiraRequiere => {
+            let bien = vale(mut g, mut x, uno);
+            let dice = f"no se cumple 'requires' de '{x.visible}' al llamarla{frase(ref g, p.dato)}";
+            let sigue_en = si_no(mut x, ref bien);
+            para(mut g, mut x, ref "R0001", ref dice, f);
+            sigue(mut x, ref sigue_en);
+        },
+        Hace.MiraAsegura => {
+            let bien = vale(mut g, mut x, uno);
+            let que_da = arg(ref g, ref p, 1);
+            let d = apunta(mut g, mut x, que_da);
+            let sigue_en = si_no(mut x, ref bien);
+            let t = a_cero(mut x.c, ref "%vec");
+            let principio = f"'{x.visible}' devolvió ";
+            empuja(mut g, mut x.c, ref t, ref principio);
+            muestra_dentro(mut g, mut x.c, ref t, ref d, tipo_de(ref g, que_da));
+            let fin = f" y no cumple su 'ensures'{frase(ref g, p.dato)}";
+            empuja(mut g, mut x.c, ref t, ref fin);
+            para_con(mut g, mut x, ref "R0002", ref t, f, 0);
+            sigue(mut x, ref sigue_en);
+        },
+        Hace.MiraHondo => {
+            let van = lee(mut x.c, ref "i64", ref "@pacto.prof");
+            let bien = da(mut x.c, f"icmp ult i64 {van}, 2000");
+            let cual = base.texto(ref g.m.t.c, tipos.nombre(ref g.m.t.c.t, p.dato));
+            let suya = dos_fijos(mut g, ref cual);
+            let sigue_en = si_no(mut x, ref bien);
+            let en = donde(mut g, ref x, 0);
+            linea(mut x.c, f"call void @pacto_trampa_recursion({suya}, i64 {van}, {sitio(ref g, f)}, {en})");
+            sigue(mut x, ref sigue_en);
+        },
+        _ => {
+            // Truncado cabe en I64 si está entre -2^63 y 2^63; lo que no es un número no cumple ninguna de las dos.
+            let bits = moldes.bits(mut g, k);
+            let v = vale(mut g, mut x, uno);
+            let d = ayudantes.a_double(mut x.c, v, bits);
+            let por_abajo = da(mut x.c, f"fcmp oge double {d}, -9.223372036854775808e18");
+            let por_arriba = da(mut x.c, f"fcmp olt double {d}, 9.223372036854775808e18");
+            let bien = da(mut x.c, f"and i1 {por_abajo}, {por_arriba}");
+            let sigue_en = si_no(mut x, ref bien);
+            let t = a_cero(mut x.c, ref "%vec");
+            empuja(mut g, mut x.c, ref t, ref "el número ");
+            linea(mut x.c, f"call void @pacto_texto_empuja_flotante(ptr {t}, double {d}, i32 {bits})");
+            empuja(mut g, mut x.c, ref t, ref " no cabe en I64");
+            para_con(mut g, mut x, ref "R0003", ref t, f, 0);
+            sigue(mut x, ref sigue_en);
+        },
+    }
+}
+
+// --- las cuentas y las comparaciones ---
+
+fn cuenta(g: mut Gen, x: mut Escribe, p: ref Paso) -> Text effects { alloc } {
+    let como = ty(mut g, p.tipo);
+    let o = arg(ref g, ref p, 1);
+    let a = vale(mut g, mut x, arg(ref g, ref p, 0));
+    let b = vale(mut g, mut x, o);
+    if que(mut g, p.tipo) == De.Decimal {
+        let suya = ["fadd", "fsub", "fmul", "fdiv"][p.dato].copy();
+        return da(mut x.c, f"{suya} {como} {a}, {b}");
+    }
+    let signo = moldes.con_signo(mut g, p.tipo);
+    if p.dato == 4 {
+        if not signo { return da(mut x.c, f"urem {como} {a}, {b}"); }
+        // En LLVM, el menor entre -1 no está definido; aquí queda 0.
+        let entre_uno = da(mut x.c, f"icmp eq {como} {b}, -1");
+        let otro = da(mut x.c, f"select i1 {entre_uno}, {como} 1, {como} {b}");
+        let r = da(mut x.c, f"srem {como} {a}, {otro}");
+        return da(mut x.c, f"select i1 {entre_uno}, {como} 0, {como} {r}");
+    }
+    if p.dato >= 11 {
+        // Cuántos bits se desplaza ya está comprobado: cabe en cualquier tipo.
+        let bits = moldes.bits(mut g, p.tipo);
+        let suyos = moldes.bits(mut g, tipo_de(ref g, o));
+        let b = if suyos == bits {
+            b
+        } else {
+            da(mut x.c, f"{if suyos > bits { "trunc" } else { "zext" }} i{suyos} {b} to {como}")
+        };
+        let suya = if p.dato == 11 { "shl" } else if signo { "ashr" } else { "lshr" };
+        return da(mut x.c, f"{suya} {como} {a}, {b}");
+    }
+    let suya = match p.dato {
+        0 => "add",
+        1 => "sub",
+        2 => "mul",
+        3 => if signo { "sdiv" } else { "udiv" },
+        5 => "add",
+        6 => "sub",
+        7 => "mul",
+        8 => "and",
+        9 => "or",
+        _ => "xor",
+    };
+    da(mut x.c, f"{suya} {como} {a}, {b}")
+}
+
+/// Cómo se dice una comparación entre enteros.
+fn predicado(op: U32, signo: Bool) -> Text effects { alloc } {
+    if op == 0 { return "eq"; }
+    if op == 1 { return "ne"; }
+    let suya = ["lt", "le", "gt", "ge"][op - 2].copy();
+    if signo { "s" + suya } else { "u" + suya }
+}
+
+fn compara(g: mut Gen, x: mut Escribe, p: ref Paso) -> Text effects { alloc } {
+    let a = arg(ref g, ref p, 0);
+    let b = arg(ref g, ref p, 1);
+    let op = p.dato;
+    let de = que(mut g, p.tipo);
+    if de == De.Unidad { return if op == 0 or op == 3 or op == 5 { "true" } else { "false" }; }
+    if de == De.Entero or de == De.Decimal or de == De.Logico {
+        let como = ty(mut g, p.tipo);
+        let uno = vale(mut g, mut x, a);
+        let otro = vale(mut g, mut x, b);
+        // Con algo que no es un número, todas son falsas menos `!=`.
+        let suya = if de == De.Decimal {
+            "fcmp " + ["oeq", "une", "olt", "ole", "ogt", "oge"][op].copy()
+        } else {
+            "icmp " + predicado(op, moldes.con_signo(mut g, p.tipo))
+        };
+        return da(mut x.c, f"{suya} {como} {uno}, {otro}");
+    }
+    let uno = apunta(mut g, mut x, a);
+    let otro = apunta(mut g, mut x, b);
+    if op < 2 {
+        let r = ayudantes.igual(mut g, mut x.c, ref uno, ref otro, p.tipo);
+        return if op == 0 { r } else { da(mut x.c, f"xor i1 {r}, true") };
+    }
+    let r = ayudantes.orden(mut g, mut x.c, ref uno, ref otro, p.tipo);
+    da(mut x.c, f"icmp {predicado(op, true)} i32 {r}, 0")
+}
+
+fn a_decimal(g: mut Gen, x: mut Escribe, p: ref Paso) -> Text effects { alloc } {
+    let o = arg(ref g, ref p, 0);
+    let k = tipo_de(ref g, o);
+    let v = vale(mut g, mut x, o);
+    let de = ty(mut g, k);
+    let como = ty(mut g, p.tipo);
+    if de == como { return v; }
+    let suya = if que(mut g, k) == De.Entero { if moldes.con_signo(mut g, k) { "sitofp" } else { "uitofp" } }
+        else if moldes.bits(mut g, k) < moldes.bits(mut g, p.tipo) { "fpext" }
+        else { "fptrunc" };
+    da(mut x.c, f"{suya} {de} {v} to {como}")
+}
+
+// --- lo que se construye ---
+
+/// Mete una cosa detrás de otra en un valor de tipo `como`.
+fn mete_en(g: mut Gen, x: mut Escribe, p: ref Paso, como: ref Text, son: ref List[U32]) -> Text effects { alloc } {
+    let mut r = "undef";
+    for j in 0..p.cuantos {
+        let o = arg(ref g, ref p, j);
+        let v = vale(mut g, mut x, o);
+        let suyo = ty(mut g, if son.is_empty() { tipo_de(ref g, o) } else { son[j] });
+        r = da(mut x.c, f"insertvalue {como} {r}, {suyo} {v}, {j}");
+    }
+    r
+}
+
+fn lista(g: mut Gen, x: mut Escribe, p: ref Paso, k: U32) -> Text effects { alloc } {
+    if que(mut g, k) == De.Array {
+        let como = ty(mut g, k);
+        let nada: List[U32] = [];
+        return mete_en(mut g, mut x, ref p, ref como, ref nada);
+    }
+    if p.cuantos == 0 { return "zeroinitializer"; }
+    let como = ty(mut g, p.tipo);
+    let bytes = moldes.ocupa(mut g, p.tipo) * p.cuantos;
+    let datos = da(mut x.c, f"call ptr @pacto_reserva(i64 {bytes})");
+    for j in 0..p.cuantos {
+        let v = vale(mut g, mut x, arg(ref g, ref p, j));
+        let d = da(mut x.c, f"getelementptr {como}, ptr {datos}, i64 {j}");
+        linea(mut x.c, f"store {como} {v}, ptr {d}");
+    }
+    let hay = f"{p.cuantos}";
+    cuerpo.cabecera(mut x.c, ref datos, ref hay)
+}
+
+fn variante(g: mut Gen, x: mut Escribe, p: ref Paso) -> Text effects { alloc } {
+    let como = ty(mut g, p.tipo);
+    let en = a_cero(mut x.c, ref como);
+    linea(mut x.c, f"store i32 {p.dato}, ptr {en}");
+    let suyos = moldes.lleva(mut g, p.tipo, p.dato);
+    for j in 0..p.cuantos {
+        let v = vale(mut g, mut x, arg(ref g, ref p, j));
+        let d = carga(mut g, mut x.c, p.tipo, ref en, p.dato, j);
+        linea(mut x.c, f"store {ty(mut g, suyos[j])} {v}, ptr {d}");
+    }
+    lee(mut x.c, ref como, ref en)
+}
+
+fn llama(g: mut Gen, x: mut Escribe, p: ref Paso, k: U32) -> Text effects { alloc } {
+    let mut args = "";
+    for j in 0..p.cuantos {
+        let suyo = g.m.args[p.primero + j].copy();
+        let uno = if suyo.modo == analizador.modo_propio() {
+            let como = ty(mut g, tipo_de(ref g, suyo.n));
+            let v = vale(mut g, mut x, suyo.n);
+            f"{como} {v}"
+        } else {
+            "ptr " + direccion(mut g, mut x, suyo.n)
+        };
+        args = args + (if j == 0 { "" } else { ", " }) + uno;
+    }
+    let como = if g.dan_direccion.contains(p.dato) { "ptr" } else { ty(mut g, k) };
+    let suya = nombre(ref g, p.dato);
+    da(mut x.c, f"call {como} {en_llvm(ref suya)}({args})")
+}
+
+// --- los hilos ---
+
+/// `par for`: pacto-rt llama a la función del cuerpo por trozos, desde sus hilos, a través de otra que saca lo de fuera de
+/// donde se deja aquí.
+fn reparte(g: mut Gen, x: mut Escribe, p: ref Paso) -> Text effects { alloc } {
+    let suya = f"{nombre(ref g, p.dato)}#par{p.otro - 1}";
+    let k = tipo_de(ref g, arg(ref g, ref p, 0));
+    let como = ty(mut g, k);
+    let a = vale(mut g, mut x, arg(ref g, ref p, 0));
+    let b = vale(mut g, mut x, arg(ref g, ref p, 1));
+    let hay = da(mut x.c, f"icmp {if moldes.con_signo(mut g, k) { "slt" } else { "ult" }} {como} {a}, {b}");
+    let a = a_i64(mut g, mut x.c, ref a, k);
+    let b = a_i64(mut g, mut x.c, ref b, k);
+    let van = da(mut x.c, f"sub i64 {b}, {a}");
+    let vueltas = da(mut x.c, f"select i1 {hay}, i64 {van}, i64 0");
+    let sitio_de = f"[{p.cuantos} x i64]";
+    let en = reserva(mut x.c, ref sitio_de);
+    let hondo = lee(mut x.c, ref "i64", ref "@pacto.prof");
+    linea(mut x.c, f"store i64 {hondo}, ptr {en}");
+    let mut otra = [
+        f"define internal void @\"par.{suya}\"(ptr %e, i64 %d, i64 %h) {{",
+        "  %p = load i64, ptr %e",
+        "  store i64 %p, ptr @pacto.prof",
+    ];
+    let mut pasa = "";
+    for j in 2..p.cuantos {
+        let d = direccion(mut g, mut x, arg(ref g, ref p, j));
+        let sitio = da(mut x.c, f"getelementptr i64, ptr {en}, i64 {j}");
+        linea(mut x.c, f"store ptr {d}, ptr {sitio}");
+        otra.push(f"  %d{j} = getelementptr i64, ptr %e, i64 {j}");
+        otra.push(f"  %a{j} = load ptr, ptr %d{j}");
+        pasa = pasa + f", ptr %a{j}";
+    }
+    let corto = moldes.bits(mut g, k) < 64;
+    if corto {
+        otra.push(f"  %dt = trunc i64 %d to {como}");
+        otra.push(f"  %ht = trunc i64 %h to {como}");
+    }
+    let t = if corto { "t" } else { "" };
+    otra.push(f"  %r = call i8 {en_llvm(ref suya)}({como} %d{t}, {como} %h{t}{pasa})");
+    for l in ["  ret void", "}", ""] { otra.push(l.copy()); }
+    g.ayudantes.push(otra);
+    linea(mut x.c, f"call void @pacto_par(ptr @\"par.{suya}\", ptr {en}, i64 {a}, i64 {vueltas})");
+    "0"
+}
+
+// --- las bibliotecas de C ---
+
+/// Los datos de un texto, una lista o un Array. Lo vacío apunta a un cero y nunca a nulo, que en muchas bibliotecas quiere
+/// decir otra cosa.
+fn datos_para_c(g: mut Gen, x: mut Escribe, o: U32) -> Text effects { alloc } {
+    let p = direccion(mut g, mut x, o);
+    if que(mut g, tipo_de(ref g, o)) == De.Array { return p; }
+    let d = lee(mut x.c, ref "ptr", ref p);
+    let nulo = da(mut x.c, f"icmp eq ptr {d}, null");
+    da(mut x.c, f"select i1 {nulo}, ptr @pacto.cero, ptr {d}")
+}
+
+/// El `Option` de un recurso que hay en `p`, como un puntero que puede ser nulo.
+fn a_puntero(g: mut Gen, x: mut Escribe, k: U32, p: ref Text) -> Text effects { alloc } {
+    let cual = lee(mut x.c, ref "i32", ref p);
+    let hay = da(mut x.c, f"icmp eq i32 {cual}, 1");
+    let d = carga(mut g, mut x.c, k, ref p, 1, 0);
+    let v = lee(mut x.c, ref "ptr", ref d);
+    da(mut x.c, f"select i1 {hay}, ptr {v}, ptr null")
+}
+
+/// Y al revés: deja en `p` el `Option` de un puntero de C.
+fn de_puntero(g: mut Gen, x: mut Escribe, k: U32, v: ref Text, p: ref Text) effects { alloc } {
+    let hay = da(mut x.c, f"icmp ne ptr {v}, null");
+    let cual = da(mut x.c, f"zext i1 {hay} to i32");
+    linea(mut x.c, f"store {ty(mut g, k)} zeroinitializer, ptr {p}");
+    linea(mut x.c, f"store i32 {cual}, ptr {p}");
+    let d = carga(mut g, mut x.c, k, ref p, 1, 0);
+    linea(mut x.c, f"store ptr {v}, ptr {d}");
+}
+
+/// Para el programa si C da un nulo donde se declaró que no podía.
+fn no_es_nulo(g: mut Gen, x: mut Escribe, v: ref Text, como: ref Text, f: U32) effects { alloc } {
+    let nulo = da(mut x.c, f"icmp eq ptr {v}, null");
+    let mal = etiqueta(mut x.c);
+    let bien = etiqueta(mut x.c);
+    elige(mut x.c, ref nulo, ref mal, ref bien);
+    pon(mut x.c, ref mal);
+    let dice = f"'{como}' dio un puntero nulo donde se declaró que no podía; si puede, decláralo Option";
+    para(mut g, mut x, ref "R0011", ref dice, f);
+    sigue(mut x, ref bien);
+}
+
+/// Lo que C puede haber cambiado y se mira al volver: un recurso, o un `Option` que ha ido en un sitio aparte, `en`.
+type Vuelta {
+    o: U32,
+    en: Text,
+}
+
+fn argumento(g: mut Gen, x: mut Escribe, o: U32, modo: U32, vuelven: mut List[Vuelta]) -> Text effects { alloc } {
+    let k = tipo_de(ref g, o);
+    let es_opcion = fuera.es_opcion(mut g, k);
+    if modo == analizador.modo_propio() {
+        let v = if es_opcion {
+            let p = apunta(mut g, mut x, o);
+            a_puntero(mut g, mut x, k, ref p)
+        } else {
+            vale(mut g, mut x, o)
+        };
+        return f"{fuera.tipo(mut g, k)} {fuera.extiende(mut g, k)}{v}";
+    }
+    let de = que(mut g, k);
+    if de == De.Texto or de == De.Lista or de == De.Array { return "ptr " + datos_para_c(mut g, mut x, o); }
+    let p = direccion(mut g, mut x, o);
+    if fuera.es_recurso(mut g, k) {
+        if modo == analizador.modo_ref() { return "ptr " + lee(mut x.c, ref "ptr", ref p); }
+        vuelven.push(Vuelta { o: o, en: "" });
+    } else if es_opcion {
+        let v = a_puntero(mut g, mut x, k, ref p);
+        let en = reserva(mut x.c, ref "ptr");
+        linea(mut x.c, f"store ptr {v}, ptr {en}");
+        vuelven.push(Vuelta { o: o, en: en.copy() });
+        return "ptr " + en;
+    }
+    "ptr " + p
+}
+
+/// Una llamada a una función de C.
+fn llama_fuera(g: mut Gen, x: mut Escribe, p: ref Paso) -> Text effects { alloc } {
+    let n = base.declarada(ref g.m.t.c, tipos.nombre(ref g.m.t.c.t, p.dato));
+    let como = fuera.simbolo(ref g, n);
+    fuera.declara(mut g, ref como);
+    let mut vuelven: List[Vuelta] = [];
+    let mut args = "";
+    for j in 0..p.cuantos {
+        let suyo = g.m.args[p.primero + j].copy();
+        let uno = argumento(mut g, mut x, suyo.n, suyo.modo, mut vuelven);
+        args = args + (if j == 0 { "" } else { ", " }) + uno;
+    }
+    let k = base.devuelve(mut g.m.t.c, n);
+    let llamada = f"call {fuera.extiende(mut g, k)}{fuera.tipo(mut g, k)} @\"{como}\"({args})";
+    let mut r = "0";
+    if que(mut g, k) == De.Unidad { linea(mut x.c, llamada); } else { r = da(mut x.c, llamada); }
+    for v in vuelven {
+        let en = direccion(mut g, mut x, v.o);
+        if v.en.is_empty() {
+            let suyo = lee(mut x.c, ref "ptr", ref en);
+            no_es_nulo(mut g, mut x, ref suyo, ref como, p.ficha);
+        } else {
+            let suyo = lee(mut x.c, ref "ptr", ref v.en);
+            de_puntero(mut g, mut x, tipo_de(ref g, v.o), ref suyo, ref en);
+        }
+    }
+    if fuera.es_recurso(mut g, k) { no_es_nulo(mut g, mut x, ref r, ref como, p.ficha); }
+    if fuera.es_opcion(mut g, k) {
+        let suyo = ty(mut g, k);
+        let en = reserva(mut x.c, ref suyo);
+        de_puntero(mut g, mut x, k, ref r, ref en);
+        r = lee(mut x.c, ref suyo, ref en);
+    }
+    r
+}
+
+/// Lo que deja pacto-rt en un sitio nuevo de tipo `%vec`, al que se llama con esos argumentos.
+fn por_salida(x: mut Escribe, funcion: ref Text, args: Text) -> Text effects { alloc } {
+    let o = a_cero(mut x.c, ref "%vec");
+    linea(mut x.c, f"call void @{funcion}(ptr {o}, {args})");
+    lee(mut x.c, ref "%vec", ref o)
+}
+
+// --- los métodos ---
+
+/// Un `Option` de tipo `k` que está si `hay` es 1, con lo que hay en `de`.
+fn opcion(g: mut Gen, x: mut Escribe, k: U32, hay: ref Text, de: ref Text, suyo: ref Text) -> Text effects { alloc } {
+    let como = ty(mut g, k);
+    let o = a_cero(mut x.c, ref como);
+    linea(mut x.c, f"store i32 {hay}, ptr {o}");
+    let d = carga(mut g, mut x.c, k, ref o, 1, 0);
+    let v = lee(mut x.c, ref suyo, ref de);
+    linea(mut x.c, f"store {suyo} {v}, ptr {d}");
+    lee(mut x.c, ref como, ref o)
+}
+
+/// Un `Option[Text]` que rellena pacto-rt.
+fn texto_o_nada(g: mut Gen, x: mut Escribe, llamada: Text, k: U32) -> Text effects { alloc } {
+    let t = a_cero(mut x.c, ref "%vec");
+    let r = da(mut x.c, f"call i32 @{llamada}, ptr {t})");
+    opcion(mut g, mut x, k, ref r, ref t, ref "%vec")
+}
+
+/// El `Result[T, IoError]` que dice un código de pacto-rt: 0 si ha ido bien, y lo que ha pasado si no, con su mensaje en `mal`.
+/// `bien`: dónde está lo que da, o vacío.
+fn resultado(
+    g: mut Gen,
+    x: mut Escribe,
+    k: U32,
+    codigo: ref Text,
+    bien: ref Text,
+    mal: ref Text,
+) -> Text effects { alloc } {
+    let como = ty(mut g, k);
+    let o = a_cero(mut x.c, ref como);
+    let va_bien = etiqueta(mut x.c);
+    let va_mal = etiqueta(mut x.c);
+    let fin = etiqueta(mut x.c);
+    let es_bien = da(mut x.c, f"icmp eq i32 {codigo}, 0");
+    elige(mut x.c, ref es_bien, ref va_bien, ref va_mal);
+    pon(mut x.c, ref va_bien);
+    linea(mut x.c, f"store i32 0, ptr {o}");
+    if not bien.is_empty() {
+        let d = carga(mut g, mut x.c, k, ref o, 0, 0);
+        let v = lee(mut x.c, ref "%vec", ref bien);
+        linea(mut x.c, f"store %vec {v}, ptr {d}");
+    }
+    salta(mut x.c, ref fin);
+    pon(mut x.c, ref va_mal);
+    linea(mut x.c, f"store i32 1, ptr {o}");
+    let e = carga(mut g, mut x.c, k, ref o, 1, 0);
+    let suyo = norma(mut g, k);
+    let t = moldes.arg(ref g, suyo, 1);
+    let mut no_esta: U64 = 0;
+    let mut negado: U64 = 0;
+    let mut no_vale: U64 = 0;
+    for v in 0..moldes.variantes(mut g, t) {
+        let suyo = moldes.nombre_de_variante(mut g, t, v);
+        if suyo == "NotFound" { no_esta = v; }
+        if suyo == "Denied" { negado = v; }
+        if suyo == "Invalid" { no_vale = v; }
+    }
+    let _sobra = da(mut x.c, f"sub i32 {codigo}, 1");
+    let uno = da(mut x.c, f"icmp eq i32 {codigo}, 1");
+    let dos = da(mut x.c, f"icmp eq i32 {codigo}, 2");
+    let entre = da(mut x.c, f"select i1 {dos}, i32 {negado}, i32 {no_vale}");
+    let cual = da(mut x.c, f"select i1 {uno}, i32 {no_esta}, i32 {entre}");
+    linea(mut x.c, f"store i32 {cual}, ptr {e}");
+    let con_mensaje = da(mut x.c, f"icmp eq i32 {codigo}, 3");
+    let si = etiqueta(mut x.c);
+    let no = etiqueta(mut x.c);
+    elige(mut x.c, ref con_mensaje, ref si, ref no);
+    pon(mut x.c, ref si);
+    let d = carga(mut g, mut x.c, t, ref e, no_vale, 0);
+    let v = lee(mut x.c, ref "%vec", ref mal);
+    linea(mut x.c, f"store %vec {v}, ptr {d}");
+    salta(mut x.c, ref no);
+    pon(mut x.c, ref no);
+    salta(mut x.c, ref fin);
+    pon(mut x.c, ref fin);
+    lee(mut x.c, ref como, ref o)
+}
+
+/// Un método de un valor.
+fn metodo(g: mut Gen, x: mut Escribe, p: ref Paso, k: U32) -> Text effects { alloc } {
+    let o = arg(ref g, ref p, 0);
+    let otro = if p.cuantos > 1 { arg(ref g, ref p, 1) } else { 0 };
+    let t = norma(mut g, tipo_de(ref g, o));
+    let de = g.moldes[t].de;
+    let como = base.texto(ref g.m.t.c, p.dato);
+    match como {
+        "len" => largo(mut g, mut x, o, de),
+        "is_empty" => {
+            let hay = largo(mut g, mut x, o, de);
+            da(mut x.c, f"icmp eq i64 {hay}, 0")
+        },
+        "byte_len" => {
+            let d = apunta(mut g, mut x, o);
+            cuerpo.largo(mut x.c, ref d)
+        },
+        "es_nulo" => {
+            let v = vale(mut g, mut x, o);
+            da(mut x.c, f"icmp eq ptr {v}, null")
+        },
+        "con_cero" => {
+            let d = apunta(mut g, mut x, o);
+            texto_o_nada(mut g, mut x, f"pacto_texto_con_cero(ptr {d}", k)
+        },
+        // Una lista de bytes y un texto son lo mismo en memoria: basta con copiar, y mirar que sea UTF-8.
+        "bytes" => {
+            let d = apunta(mut g, mut x, o);
+            let en = reserva(mut x.c, ref "%vec");
+            linea(mut x.c, f"call void @pacto_texto_bytes(ptr {d}, ptr {en})");
+            lee(mut x.c, ref "%vec", ref en)
+        },
+        "utf8" => {
+            let d = apunta(mut g, mut x, o);
+            texto_o_nada(mut g, mut x, f"pacto_bytes_utf8(ptr {d}", k)
+        },
+        "de_c" => {
+            let v = vale(mut g, mut x, o);
+            texto_o_nada(mut g, mut x, f"pacto_texto_de_c(ptr {v}", k)
+        },
+        "de_c_n" => {
+            let v = vale(mut g, mut x, o);
+            let n = vale(mut g, mut x, otro);
+            texto_o_nada(mut g, mut x, f"pacto_texto_de_c_n(ptr {v}, i64 {n}", k)
+        },
+        "push" => mete(mut g, mut x, o, otro, moldes.arg(ref g, t, 0)),
+        "pop" => saca(mut g, mut x, o, moldes.arg(ref g, t, 0), k),
+        "take" => {
+            let suyo = ty(mut g, k);
+            let d = apunta(mut g, mut x, o);
+            let v = lee(mut x.c, ref suyo, ref d);
+            linea(mut x.c, f"store {suyo} zeroinitializer, ptr {d}");
+            v
+        },
+        "contains" => {
+            let d = apunta(mut g, mut x, o);
+            let e = apunta(mut g, mut x, otro);
+            if de == De.Texto {
+                let r = da(mut x.c, f"call i32 @pacto_texto_contains(ptr {d}, ptr {e})");
+                da(mut x.c, f"icmp ne i32 {r}, 0")
+            } else {
+                ayudantes.contiene(mut g, mut x.c, ref d, ref e, moldes.arg(ref g, t, 0))
+            }
+        },
+        "starts_with" => {
+            let d = apunta(mut g, mut x, o);
+            let e = apunta(mut g, mut x, otro);
+            let r = da(mut x.c, f"call i32 @pacto_texto_starts_with(ptr {d}, ptr {e})");
+            da(mut x.c, f"icmp ne i32 {r}, 0")
+        },
+        "trim" => {
+            let d = apunta(mut g, mut x, o);
+            por_salida(mut x, ref "pacto_texto_trim", f"ptr {d}")
+        },
+        "to_upper" => {
+            let d = apunta(mut g, mut x, o);
+            por_salida(mut x, ref "pacto_texto_upper", f"ptr {d}")
+        },
+        "lines" => {
+            let d = apunta(mut g, mut x, o);
+            por_salida(mut x, ref "pacto_texto_lines", f"ptr {d}")
+        },
+        "split" => {
+            let d = apunta(mut g, mut x, o);
+            let e = apunta(mut g, mut x, otro);
+            let en = donde(mut g, ref x, 0);
+            por_salida(mut x, ref "pacto_texto_split", f"ptr {d}, ptr {e}, {sitio(ref g, p.ficha)}, {en}")
+        },
+        "parse_int" => {
+            let d = apunta(mut g, mut x, o);
+            let en = donde(mut g, ref x, 0);
+            let v = reserva(mut x.c, ref "i64");
+            linea(mut x.c, f"store i64 0, ptr {v}");
+            let r = da(mut x.c, f"call i32 @pacto_texto_parse_int(ptr {d}, ptr {v}, {sitio(ref g, p.ficha)}, {en})");
+            opcion(mut g, mut x, k, ref r, ref v, ref "i64")
+        },
+        _ => {
+            // `en_rango`.
+            let d = apunta(mut g, mut x, o);
+            let i = vale(mut g, mut x, otro);
+            let hay = largo_de(ref g, mut x, o, ref d);
+            en_rango(mut g, mut x, ref i, tipo_de(ref g, otro), ref hay)
+        },
+    }
+}
+
+/// Cuántos hay en una lista, o cuántas letras en un texto.
+fn largo(g: mut Gen, x: mut Escribe, o: U32, de: De) -> Text effects { alloc } {
+    let d = apunta(mut g, mut x, o);
+    let v = variable(ref g, ref x, o);
+    if de == De.Texto and (v == 0 or not x.leidas[v - 1]) {
+        return da(mut x.c, f"call i64 @pacto_texto_len_chars(ptr {d})");
+    }
+    largo_de(ref g, mut x, o, ref d)
+}
+
+/// `l.push(v)`. `a`: de qué es la lista.
+fn mete(g: mut Gen, x: mut Escribe, l: U32, o: U32, a: U32) -> Text effects { alloc } {
+    let como = ty(mut g, a);
+    let bytes = moldes.ocupa(mut g, a);
+    let v = vale(mut g, mut x, o);
+    let d = apunta(mut g, mut x, l);
+    let en = cuerpo.parte(mut x.c, ref d, 1);
+    let hay = lee(mut x.c, ref "i64", ref en);
+    let r = cuerpo.parte(mut x.c, ref d, 2);
+    let reservado = lee(mut x.c, ref "i64", ref r);
+    let llena = da(mut x.c, f"icmp eq i64 {hay}, {reservado}");
+    let crece = etiqueta(mut x.c);
+    let cabe_ya = etiqueta(mut x.c);
+    elige(mut x.c, ref llena, ref crece, ref cabe_ya);
+    pon(mut x.c, ref crece);
+    linea(mut x.c, f"call void @pacto_lista_crece(ptr {d}, i64 {bytes})");
+    salta(mut x.c, ref cabe_ya);
+    pon(mut x.c, ref cabe_ya);
+    let datos = cuerpo.datos(mut x.c, ref d);
+    let e = da(mut x.c, f"getelementptr {como}, ptr {datos}, i64 {hay}");
+    linea(mut x.c, f"store {como} {v}, ptr {e}");
+    let mas = da(mut x.c, f"add i64 {hay}, 1");
+    linea(mut x.c, f"store i64 {mas}, ptr {en}");
+    "0"
+}
+
+/// `l.pop()`, que da un `Option` de tipo `k`.
+fn saca(g: mut Gen, x: mut Escribe, l: U32, a: U32, k: U32) -> Text effects { alloc } {
+    let como = ty(mut g, a);
+    let suyo = ty(mut g, k);
+    let r = a_cero(mut x.c, ref suyo);
+    let d = apunta(mut g, mut x, l);
+    let en = cuerpo.parte(mut x.c, ref d, 1);
+    let hay = lee(mut x.c, ref "i64", ref en);
+    let vacia = da(mut x.c, f"icmp eq i64 {hay}, 0");
+    let con_algo = etiqueta(mut x.c);
+    let fin = etiqueta(mut x.c);
+    elige(mut x.c, ref vacia, ref fin, ref con_algo);
+    pon(mut x.c, ref con_algo);
+    let menos = da(mut x.c, f"sub i64 {hay}, 1");
+    linea(mut x.c, f"store i64 {menos}, ptr {en}");
+    let datos = cuerpo.datos(mut x.c, ref d);
+    let e = da(mut x.c, f"getelementptr {como}, ptr {datos}, i64 {menos}");
+    let v = lee(mut x.c, ref como, ref e);
+    linea(mut x.c, f"store i32 1, ptr {r}");
+    let en_r = carga(mut g, mut x.c, k, ref r, 1, 0);
+    linea(mut x.c, f"store {como} {v}, ptr {en_r}");
+    salta(mut x.c, ref fin);
+    pon(mut x.c, ref fin);
+    lee(mut x.c, ref suyo, ref r)
+}
+
+/// `print` de un valor. Un número o un Bool se escriben sin reservar memoria.
+fn escribe(g: mut Gen, x: mut Escribe, o: U32) effects { alloc } {
+    let t = norma(mut g, tipo_de(ref g, o));
+    let bits = g.moldes[t].bits;
+    match g.moldes[t].de {
+        De.Entero => {
+            let v = vale(mut g, mut x, o);
+            let v = a_i64(mut g, mut x.c, ref v, t);
+            linea(mut x.c, f"call void @pacto_print_entero(i64 {v}, i32 {ayudantes.es_u64(ref g, t)})");
+        },
+        De.Decimal => {
+            let v = vale(mut g, mut x, o);
+            let d = ayudantes.a_double(mut x.c, v, bits);
+            linea(mut x.c, f"call void @pacto_print_flotante(double {d}, i32 {bits})");
+        },
+        De.Logico => {
+            let v = vale(mut g, mut x, o);
+            let r = da(mut x.c, f"zext i1 {v} to i32");
+            linea(mut x.c, f"call void @pacto_print_bool(i32 {r})");
+        },
+        De.Texto => {
+            let d = apunta(mut g, mut x, o);
+            linea(mut x.c, f"call void @pacto_print(ptr {d})");
+        },
+        _ => {
+            let d = apunta(mut g, mut x, o);
+            let en = a_cero(mut x.c, ref "%vec");
+            muestra(mut g, mut x.c, ref en, ref d, t);
+            linea(mut x.c, f"call void @pacto_print(ptr {en})");
+            let texto = g.m.t.c.t.b.texto;
+            ayudantes.suelta(mut g, mut x.c, ref en, texto);
+        },
+    }
+}
+
+/// Un método de una llave.
+fn de_llave(g: mut Gen, x: mut Escribe, p: ref Paso, k: U32) -> Text effects { alloc } {
+    let como = base.texto(ref g.m.t.c, p.dato);
+    if como == "print" {
+        escribe(mut g, mut x, arg(ref g, ref p, 1));
+        return "0";
+    }
+    if como == "now_ms" { return da(mut x.c, "call i64 @pacto_now_ms()"); }
+    if como == "read_line" {
+        let o = a_cero(mut x.c, ref "%vec");
+        let r = da(mut x.c, f"call i32 @pacto_read_line(ptr {o})");
+        return opcion(mut g, mut x, k, ref r, ref o, ref "%vec");
+    }
+    let carpeta = vale(mut g, mut x, arg(ref g, ref p, 0));
+    let ruta = apunta(mut g, mut x, arg(ref g, ref p, 1));
+    if como == "restrict" {
+        let en = donde(mut g, ref x, 0);
+        return da(mut x.c, f"call i32 @pacto_restrict(i32 {carpeta}, ptr {ruta}, {sitio(ref g, p.ficha)}, {en})");
+    }
+    if como == "write_text" or como == "write_bytes" {
+        // Un texto y una lista de bytes son lo mismo en memoria.
+        let que_escribe = apunta(mut g, mut x, arg(ref g, ref p, 2));
+        let mal = a_cero(mut x.c, ref "%vec");
+        let r = da(mut x.c, f"call i32 @pacto_write_text(i32 {carpeta}, ptr {ruta}, ptr {que_escribe}, ptr {mal})");
+        return resultado(mut g, mut x, k, ref r, ref "", ref mal);
+    }
+    let o = reserva(mut x.c, ref "%vec");
+    let mal = reserva(mut x.c, ref "%vec");
+    linea(mut x.c, f"store %vec zeroinitializer, ptr {o}");
+    linea(mut x.c, f"store %vec zeroinitializer, ptr {mal}");
+    let r = da(mut x.c, f"call i32 @pacto_{como}(i32 {carpeta}, ptr {ruta}, ptr {o}, ptr {mal})");
+    resultado(mut g, mut x, k, ref r, ref o, ref mal)
+}
+
+// --- los pasos ---
+
+/// Lo que calcula un paso. `k`: el tipo del sitio donde se deja.
+fn valor(g: mut Gen, x: mut Escribe, p: ref Paso, k: U32) -> Text effects { alloc } {
+    let uno = if p.cuantos == 0 { 0 } else { arg(ref g, ref p, 0) };
+    match p.hace {
+        Hace.Usa => vale(mut g, mut x, uno),
+        Hace.Cuenta => cuenta(mut g, mut x, ref p),
+        Hace.Compara => compara(mut g, mut x, ref p),
+        Hace.No => {
+            let v = vale(mut g, mut x, uno);
+            da(mut x.c, f"xor i1 {v}, true")
+        },
+        Hace.Niega => {
+            let v = vale(mut g, mut x, uno);
+            da(mut x.c, f"fneg {ty(mut g, p.tipo)} {v}")
+        },
+        Hace.Convierte => {
+            let v = vale(mut g, mut x, uno);
+            let de = moldes.bits(mut g, p.de);
+            let a = moldes.bits(mut g, p.tipo);
+            if de == a { return v; }
+            let como = if a < de { "trunc" } else if moldes.con_signo(mut g, p.de) { "sext" } else { "zext" };
+            da(mut x.c, f"{como} i{de} {v} to i{a}")
+        },
+        Hace.ADecimal => a_decimal(mut g, mut x, ref p),
+        Hace.AEntero => {
+            let como = ty(mut g, tipo_de(ref g, uno));
+            let v = vale(mut g, mut x, uno);
+            da(mut x.c, f"fptosi {como} {v} to i64")
+        },
+        Hace.Texto => {
+            // Un texto fijo no reserva nada: apunta a donde está escrito.
+            let t = g.m.t.c.l.fichas[p.dato].texto.copy();
+            let suyo = fijo(mut g, ref t);
+            if suyo.largo == 0 {
+                da(mut x.c, "select i1 true, %vec zeroinitializer, %vec zeroinitializer")
+            } else {
+                da(mut x.c, f"insertvalue %vec {{ ptr null, i64 {suyo.largo}, i64 0 }}, ptr {suyo.nombre}, 0")
+            }
+        },
+        Hace.Junta => {
+            let a = apunta(mut g, mut x, uno);
+            let b = apunta(mut g, mut x, arg(ref g, ref p, 1));
+            por_salida(mut x, ref "pacto_texto_concat", f"ptr {a}, ptr {b}")
+        },
+        Hace.Lista => lista(mut g, mut x, ref p, k),
+        Hace.Registro => {
+            let como = ty(mut g, p.tipo);
+            if p.cuantos == 0 { return "zeroinitializer"; }
+            let t = norma(mut g, p.tipo);
+            let suyos = moldes.campos(mut g, t);
+            mete_en(mut g, mut x, ref p, ref como, ref suyos)
+        },
+        Hace.Variante => variante(mut g, mut x, ref p),
+        Hace.Llama => llama(mut g, mut x, ref p, k),
+        Hace.LlamaFuera => llama_fuera(mut g, mut x, ref p),
+        Hace.Reparte => reparte(mut g, mut x, ref p),
+        Hace.Llave => de_llave(mut g, mut x, ref p, k),
+        Hace.Metodo => metodo(mut g, mut x, ref p, k),
+        Hace.DeDecimal => {
+            let v = vale(mut g, mut x, uno);
+            let como = ty(mut g, tipo_de(ref g, uno));
+            let cual = if base.texto(ref g.m.t.c, p.dato) == "sqrt" { "sqrt" } else { "fabs" };
+            da(mut x.c, f"call {como} @llvm.{cual}.f{moldes.bits(mut g, tipo_de(ref g, uno))}({como} {v})")
+        },
+        Hace.Copia => {
+            let d = direccion(mut g, mut x, uno);
+            copia(mut g, mut x.c, ref d, tipo_de(ref g, uno))
+        },
+        Hace.Direccion => direccion(mut g, mut x, uno),
+        Hace.Vista => {
+            let d = direccion(mut g, mut x, uno);
+            let v = lee(mut x.c, ref "%vec", ref d);
+            da(mut x.c, f"insertvalue %vec {v}, i64 0, 2")
+        },
+        Hace.Etiqueta => {
+            let d = direccion(mut g, mut x, uno);
+            lee(mut x.c, ref "i32", ref d)
+        },
+        _ => {
+            // El texto de un valor.
+            let d = apunta(mut g, mut x, uno);
+            let o = a_cero(mut x.c, ref "%vec");
+            muestra(mut g, mut x.c, ref o, ref d, tipo_de(ref g, uno));
+            lee(mut x.c, ref "%vec", ref o)
+        },
+    }
+}
+
+fn paso(g: mut Gen, x: mut Escribe, p: ref Paso) effects { alloc } {
+    if p.hace == Hace.Nada { return; }
+    if p.en == 0 {
+        mira(mut g, mut x, ref p);
+        return;
+    }
+    let k = tipo_de(ref g, p.en);
+    let v = variable(ref g, ref x, p.en);
+    if p.hace == Hace.Marca {
+        linea(mut x.c, f"store i1 {if p.dato == 1 { "true" } else { "false" }}, ptr %f{v - 1}");
+        return;
+    }
+    if p.hace == Hace.Suelta {
+        let d = direccion(mut g, mut x, p.en);
+        ayudantes.suelta(mut g, mut x.c, ref d, k);
+        return;
+    }
+    if p.hace == Hace.SueltaSi {
+        let marca = f"%f{v - 1}";
+        let tiene = lee(mut x.c, ref "i1", ref marca);
+        let si = etiqueta(mut x.c);
+        let fin = etiqueta(mut x.c);
+        elige(mut x.c, ref tiene, ref si, ref fin);
+        pon(mut x.c, ref si);
+        let d = direccion(mut g, mut x, p.en);
+        ayudantes.suelta(mut g, mut x.c, ref d, k);
+        linea(mut x.c, f"store i1 false, ptr {marca}");
+        salta(mut x.c, ref fin);
+        pon(mut x.c, ref fin);
+        return;
+    }
+    if p.hace == Hace.Rellena {
+        let uno = moldes.dentro(mut g, k);
+        let como = ty(mut g, uno);
+        let v = vale(mut g, mut x, arg(ref g, ref p, 0));
+        let d = direccion(mut g, mut x, p.en);
+        let todos = ayudantes.de_array(mut x.c, ref d, moldes.cuantos(mut g, k));
+        let b = cuerpo.abre_bucle(mut x.c, ref todos, ref como);
+        linea(mut x.c, f"store {como} {v}, ptr {b.elemento}");
+        cuerpo.cierra_bucle(mut x.c, ref b);
+        return;
+    }
+    let hecho = valor(mut g, mut x, ref p, k);
+    // Una variable que guarda una dirección, y una dirección que guardar.
+    if v > 0
+            and g.m.variables[x.f.variables + v - 1].es_direccion
+            and (p.hace == Hace.Direccion or p.hace == Hace.Llama) {
+        linea(mut x.c, f"store ptr {hecho}, ptr %x{v - 1}");
+        return;
+    }
+    let como = ty(mut g, k);
+    let d = direccion(mut g, mut x, p.en);
+    linea(mut x.c, f"store {como} {hecho}, ptr {d}");
+}
+
+fn acaba(g: mut Gen, x: mut Escribe, k: U32) effects { alloc } {
+    let b = g.m.bloques[k].copy();
+    let uno = b.a - (if b.fin == Fin.Nunca or b.fin == Fin.Devuelve { b.a } else { x.f.bloques });
+    let otro = if b.fin == Fin.Si or b.fin == Fin.Segun { b.b - x.f.bloques } else { 0 };
+    match b.fin {
+        Fin.Nunca => linea(mut x.c, "unreachable"),
+        Fin.Salta => linea(mut x.c, f"br label %b{uno}"),
+        Fin.Si => {
+            let v = vale(mut g, mut x, b.mira);
+            linea(mut x.c, f"br i1 {v}, label %b{uno}, label %b{otro}");
+        },
+        Fin.Segun => {
+            let v = vale(mut g, mut x, b.mira);
+            linea(mut x.c, f"switch i32 {v}, label %b{otro} [ i32 {b.cual}, label %b{uno} ]");
+        },
+        Fin.Devuelve => {
+            let es_direccion = da_direccion(ref g, ref x.f);
+            let como = if es_direccion { "ptr" } else { ty(mut g, x.f.da) };
+            let v = variable(ref g, ref x, b.mira);
+            let r = if es_direccion and v > 0 {
+                let en = f"%x{v - 1}";
+                lee(mut x.c, ref "ptr", ref en)
+            } else {
+                vale(mut g, mut x, b.mira)
+            };
+            if x.f.cuenta {
+                let van = lee(mut x.c, ref "i64", ref "@pacto.prof");
+                let menos = da(mut x.c, f"sub i64 {van}, 1");
+                linea(mut x.c, f"store i64 {menos}, ptr @pacto.prof");
+            }
+            linea(mut x.c, f"ret {como} {r}");
+        },
+    }
+}
+
+fn da_direccion(g: ref Gen, f: ref Funcion) -> Bool {
+    not f.de_un_tipo and f.par == 0 and g.dan_direccion.contains(f.cual)
+}
+
+/// Escribe una función. `cual`: cuál de las del tipador es, más 1, o 0 si es la condición de un tipo.
+fn funcion(g: mut Gen, f: ref Funcion, cual: U64) -> List[List[Text]] effects { alloc } {
+    let mut suya = nombre(ref g, f.cual);
+    if f.par > 0 { suya = f"{suya}#par{f.par - 1}"; }
+    let mut visible = "";
+    if f.de_un_tipo {
+        suya = "refinado." + suya;
+    } else {
+        visible = base.texto(ref g.m.t.c, tipos.nombre(ref g.m.t.c.t, f.cual));
+    }
+    let mut x = Escribe { c: cuerpo.nuevo(), f: f.copy(), visible: visible, marcadas: [], leidas: [] };
+    let mut params = "";
+    for v in f.variables..f.hasta_variable {
+        let j = v - f.variables;
+        let es_direccion = g.m.variables[v].es_direccion;
+        let k = g.m.variables[v].tipo;
+        let como = if es_direccion { "ptr" } else { ty(mut g, k) };
+        x.marcadas.push(false);
+        x.leidas.push(false);
+        x.c.entrada.push(f"  %x{j} = alloca {como}");
+        if j >= f.params { continue; }
+        // Dos direcciones que se reciben no son de lo mismo (E0505), y lo prestado con `ref` no se escribe.
+        let solo_lee = cual > 0 and g.m.t.funciones[cual - 1].locales[j].clase == Clase.Ref;
+        let atributo = if not es_direccion { "" } else if solo_lee { " noalias readonly" } else { " noalias" };
+        params = params + (if j == 0 { "" } else { ", " }) + f"{como}{atributo} %a{j}";
+        x.c.entrada.push(f"  store {como} %a{j}, ptr %x{j}");
+        if solo_lee and es_direccion and que(mut g, k) == De.Lista {
+            x.c.entrada.push(f"  %h{j}.d = load ptr, ptr %a{j}");
+            x.c.entrada.push(f"  %h{j}.lp = getelementptr %vec, ptr %a{j}, i32 0, i32 1");
+            x.c.entrada.push(f"  %h{j}.l = load i64, ptr %h{j}.lp");
+            x.leidas[j] = true;
+        }
+    }
+    for k in f.bloques..f.hasta_bloque {
+        for j in g.m.bloques[k].desde..g.m.bloques[k].hasta {
+            let hace = g.m.pasos[j].hace;
+            if hace != Hace.Marca and hace != Hace.SueltaSi { continue; }
+            let v = variable(ref g, ref x, g.m.pasos[j].en) - 1;
+            if x.marcadas[v] { continue; }
+            x.marcadas[v] = true;
+            x.c.entrada.push(f"  %f{v} = alloca i1");
+            x.c.entrada.push(f"  store i1 false, ptr %f{v}");
+        }
+    }
+    if f.cuenta {
+        x.c.entrada.push("  %prof = load i64, ptr @pacto.prof");
+        x.c.entrada.push("  %prof1 = add i64 %prof, 1");
+        x.c.entrada.push("  store i64 %prof1, ptr @pacto.prof");
+    }
+    for k in f.bloques..f.hasta_bloque {
+        x.c.sale.push(f"b{k - f.bloques}:");
+        for j in g.m.bloques[k].desde..g.m.bloques[k].hasta {
+            let p = g.m.pasos[j].copy();
+            paso(mut g, mut x, ref p);
+        }
+        acaba(mut g, mut x, k);
+    }
+    let da = if da_direccion(ref g, ref f) { "ptr" } else { ty(mut g, f.da) };
+    let cabeza = [f"define internal {da} {en_llvm(ref suya)}({params}) {{", "entry:"];
+    let Escribe { c, f: _, visible: _, marcadas: _, leidas: _ } = x;
+    let Cuerpo { sale, entrada, n: _ } = c;
+    [cabeza, entrada, ["  br label %b0"], sale, ["}", ""]]
+}
+
+// --- el programa ---
+
+/// La `main` de C: arranca pacto-rt, pide las llaves que hacen falta, llama a la de Pacto y sale con 0, o con 1 si dio `Err`.
+fn entra(g: mut Gen, rutas: ref List[Text], fuentes: ref List[Text], d: Destino) -> List[List[Text]] effects { alloc } {
+    let mut c = cuerpo.nuevo();
+    let fuente = dos_fijos(mut g, ref fuentes[0]);
+    let ruta = dos_fijos(mut g, ref rutas[0]);
+    let carpeta = da(mut c, f"call i32 @pacto_arranque(i32 %argc, ptr %argv, {fuente}, {ruta})");
+    for k in 1..rutas.len() {
+        let ruta = dos_fijos(mut g, ref rutas[k]);
+        let fuente = dos_fijos(mut g, ref fuentes[k]);
+        linea(mut c, f"call void @pacto_fichero(i32 {k}, {ruta}, {fuente})");
+    }
+    let mut suya = g.m.funciones.len();
+    for k in 0..g.m.funciones.len() {
+        let f = ref g.m.funciones[k];
+        if not f.de_un_tipo and f.par == 0 and tipos.nombre(ref g.m.t.c.t, f.cual) == g.m.t.c.t.s.main { suya = k; }
+    }
+    if suya == g.m.funciones.len() {
+        let uno = dos_fijos(mut g, ref "E0801");
+        let otro = dos_fijos(mut g, ref "el programa no tiene fn main");
+        linea(mut c, f"call void @pacto_trampa_fija({uno}, {otro}, i32 0, i32 0, ptr null, i64 0)");
+    } else {
+        llama_a_main(mut g, mut c, suya, ref carpeta);
+        linea(mut c, "call void @pacto_salir(i32 0)");
+    }
+    linea(mut c, "unreachable");
+    // La libc de WASI llama así a la `main` que recibe argumentos.
+    let como = if d == Destino.Wasm { "__main_argc_argv" } else { "main" };
+    let Cuerpo { sale, entrada, n: _ } = c;
+    [[f"define i32 @{como}(i32 %argc, ptr %argv) {{", "entry:"], entrada, sale, ["}"]]
+}
+
+fn llama_a_main(g: mut Gen, c: mut Cuerpo, k: U64, carpeta: ref Text) effects { alloc } {
+    let f = g.m.funciones[k].copy();
+    let locales = g.m.t.funciones[k - g.m.t.refinados.len()].locales.copy();
+    let mut con_opciones = false;
+    for j in 0..f.params { if que(mut g, locales[j].tipo) == De.Lista { con_opciones = true; } }
+    if not con_opciones { linea(mut c, "call void @pacto_sin_opciones()"); }
+    let mut args = "";
+    for j in 0..f.params {
+        let t = norma(mut g, locales[j].tipo);
+        let mut uno = "";
+        if g.moldes[t].de != De.Llave {
+            // Lo que se escribe detrás del programa.
+            let p = reserva(mut c, ref "%vec");
+            linea(mut c, f"call void @pacto_opciones(ptr {p})");
+            uno = "%vec " + lee(mut c, ref "%vec", ref p);
+        } else {
+            let suya = nombre(ref g, moldes.arg(ref g, t, 0));
+            let k = dos_fijos(mut g, ref suya);
+            let r = da(mut c, f"call i32 @pacto_negada({k})");
+            let negada = da(mut c, f"icmp ne i32 {r}, 0");
+            let no = etiqueta(mut c);
+            let si = etiqueta(mut c);
+            elige(mut c, ref negada, ref no, ref si);
+            pon(mut c, ref no);
+            let codigo = dos_fijos(mut g, ref "R0007");
+            let dice = f"el sistema no concede la llave {suya}";
+            let dice = dos_fijos(mut g, ref dice);
+            let en = dos_fijos(mut g, ref "main");
+            linea(mut c, f"call void @pacto_trampa_fija({codigo}, {dice}, {sitio(ref g, locales[j].ficha)}, {en})");
+            linea(mut c, "unreachable");
+            pon(mut c, ref si);
+            let v = if suya == "FsRead" or suya == "FsWrite" { carpeta.copy() } else { "0" };
+            if locales[j].clase == Clase.Ref or locales[j].clase == Clase.Mut {
+                let p = reserva(mut c, ref "i32");
+                linea(mut c, f"store i32 {v}, ptr {p}");
+                uno = f"ptr {p}";
+            } else {
+                uno = f"i32 {v}";
+            }
+        }
+        args = args + (if j == 0 { "" } else { ", " }) + uno;
+    }
+    let como = ty(mut g, f.da);
+    let r = da(mut c, f"call {como} @\"p.main\"({args})");
+    let t = norma(mut g, f.da);
+    if g.moldes[t].de != De.Resultado { return; }
+    let p = reserva(mut c, ref como);
+    linea(mut c, f"store {como} {r}, ptr {p}");
+    let cual = lee(mut c, ref "i32", ref p);
+    let es_mal = da(mut c, f"icmp eq i32 {cual}, 1");
+    let mal = etiqueta(mut c);
+    let bien = etiqueta(mut c);
+    elige(mut c, ref es_mal, ref mal, ref bien);
+    pon(mut c, ref mal);
+    let d = carga(mut g, mut c, t, ref p, 1, 0);
+    let en = a_cero(mut c, ref "%vec");
+    muestra(mut g, mut c, ref en, ref d, moldes.arg(ref g, t, 1));
+    linea(mut c, f"call void @pacto_error_main(ptr {en})");
+    linea(mut c, "unreachable");
+    pon(mut c, ref bien);
+}
+
+/// En orden, como las lleva el programa.
+fn ordenadas(l: ref List[Text]) -> List[Text] effects { alloc } {
+    let mut da: List[Text] = [];
+    for t in l {
+        da.push(t.copy());
+        let mut j = da.len() - 1;
+        while j > 0 and da[j - 1] > t {
+            let otra = da[j - 1].copy();
+            da[j] = otra;
+            j -= 1;
+        }
+        da[j] = t.copy();
+    }
+    da
+}
+
+/// Las declaraciones de C, por el nombre de cada función.
+fn las_de_fuera(g: ref Gen) -> List[Text] effects { alloc } {
+    let mut da: List[Text] = [];
+    for n in ordenadas(ref g.de_fuera) {
+        for k in 0..g.de_fuera.len() { if g.de_fuera[k] == n { da.push(g.como_son[k].copy()); } }
+    }
+    da
+}
+
+/// Escribe un programa, por líneas. De cada fichero, dónde está y su texto; el primero es el de entrada.
+pub fn genera(
+    m: Mir,
+    rutas: ref List[Text],
+    fuentes: ref List[Text],
+    d: Destino,
+) -> List[List[Text]] effects { alloc } {
+    let mut g = moldes.nuevo(m);
+    let mut con_hilos = false;
+    for k in 0..g.m.t.funciones.len() {
+        if g.m.t.funciones[k].par > 0 { con_hilos = true; }
+        if not g.m.t.funciones[k].presta or g.m.t.funciones[k].par > 0 { continue; }
+        let cual = g.m.t.funciones[k].cual;
+        let da = g.m.t.funciones[k].da;
+        // Si no es un texto, da su dirección.
+        if tipador.base_de(mut g.m.t, da) != g.m.t.c.t.b.texto { g.dan_direccion.push(cual); }
+    }
+    let mut funciones: List[List[Text]] = [];
+    let condiciones = g.m.t.refinados.len();
+    for k in 0..g.m.funciones.len() {
+        let f = g.m.funciones[k].copy();
+        for l in funcion(mut g, ref f, if k < condiciones { 0 } else { k - condiciones + 1 }) {
+            funciones.push(l.copy());
+        }
+    }
+    for l in entra(mut g, ref rutas, ref fuentes, d) { funciones.push(l.copy()); }
+    let mut todo = [[f"; Programa de Pacto compilado: {rutas[0]}"], arranque.maquina(d), arranque.declaraciones()];
+    todo.push(arranque.suelta(con_hilos and d != Destino.Wasm));
+    todo.push(ordenadas(ref g.declara));
+    todo.push(ordenadas(ref g.intrinsecos));
+    todo.push(las_de_fuera(ref g));
+    todo.push(g.globales.copy());
+    todo.push([""]);
+    for l in funciones { todo.push(l.copy()); }
+    for l in g.ayudantes { todo.push(l.copy()); }
+    todo
+}

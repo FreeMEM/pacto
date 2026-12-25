@@ -3,6 +3,8 @@ module propio.lexico level 1
 // El léxico de Pacto, escrito en Pacto: parte un programa en fichas y guarda sus comentarios. Da lo mismo que el de Rust
 // (compilador/sintaxis/src/lexico.rs), que lo comprueba en compilador/pacto/tests/propio.rs.
 
+use propio.decimal
+
 pub enum Clase { Entero, Decimal, Texto, Nombre, Region, Clave, Signo, Fin }
 
 /// Un trozo del programa con significado. `texto` es lo que vale: un texto, sin comillas y con sus escapes resueltos; un
@@ -273,6 +275,9 @@ fn numero(l: mut Lector) -> Result[(), Fallo] effects { alloc } {
         if es_cifra(byte(ref l.b, k)) { j = cifras(ref l.b, k, false); }
     }
     let t = sin_rayas(ref l.b, i, j);
+    if decimal.en_bits(ref t, false) == decimal.infinito() {
+        return Err(fallo("E0001", f"número demasiado grande: {t}", "", l.linea, l.columna));
+    }
     apunta(mut l, Clase.Decimal, t, j);
     Ok(())
 }

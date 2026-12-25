@@ -1,0 +1,198 @@
+module propio.decimal level 1
+
+// Un número con decimales, escrito, en los bits que lo guardan (IEEE 754), exacto: el más cercano, y entre dos a la misma
+// distancia, el par. Lo que se redondea depende de todas las cifras, así que se hace con números tan largos como haga falta.
+
+/// Un número entero sin límite: trozos de 32 bits, el menor primero y sin ceros al final.
+type Largo {
+    n: List[U32],
+}
+
+/// Multiplica y suma, las dos cosas con números de 32 bits.
+fn por_mas(a: mut Largo, por: U64, mas: U64) effects { alloc }
+    requires por <= 4294967295 and mas <= 4294967295
+{
+    let mut lleva = mas;
+    for k in 0..a.n.len() {
+        let vale: U64 = a.n[k];
+        let todo = vale * por + lleva;
+        a.n[k] = todo & 4294967295;
+        lleva = todo >> 32;
+    }
+    if lleva > 0 { a.n.push(lleva); }
+}
+
+fn bits(a: ref Largo) -> U64 {
+    if a.n.is_empty() { return 0; }
+    let hay = a.n.len();
+    let mut da = (hay - 1) * 32;
+    let mut alto = a.n[hay - 1];
+    while alto > 0 {
+        da += 1;
+        alto = alto >> 1;
+    }
+    da
+}
+
+/// Multiplica por 2 tantas veces.
+fn dobla(a: ref Largo, veces: U64) -> Largo effects { alloc } {
+    let mut da = Largo { n: [] };
+    if a.n.is_empty() { return da; }
+    for _k in 0..veces / 32 { da.n.push(0); }
+    for x in a.n { da.n.push(x); }
+    let quedan = veces % 32;
+    let mut lleva: U64 = 0;
+    for k in 0..da.n.len() {
+        let vale: U64 = da.n[k];
+        let todo = (vale << quedan) | lleva;
+        da.n[k] = todo & 4294967295;
+        lleva = todo >> 32;
+    }
+    if lleva > 0 { da.n.push(lleva); }
+    da
+}
+
+/// Menos de 0 si `a` es menor, 0 si son iguales y más si es mayor.
+fn compara(a: ref Largo, b: ref Largo) -> I64 {
+    if a.n.len() != b.n.len() { return if a.n.len() < b.n.len() { -1 } else { 1 }; }
+    let mut k = a.n.len();
+    while k > 0 {
+        k -= 1;
+        if a.n[k] != b.n[k] { return if a.n[k] < b.n[k] { -1 } else { 1 }; }
+    }
+    0
+}
+
+/// Quita `b`, que no es mayor.
+fn quita(a: mut Largo, b: ref Largo) {
+    let mut debe: U64 = 0;
+    for k in 0..a.n.len() {
+        let vale: U64 = a.n[k];
+        let menos: U64 = if k < b.n.len() { b.n[k] } else { 0 };
+        let queda = vale + 4294967296 - menos - debe;
+        a.n[k] = queda & 4294967295;
+        debe = 1 - (queda >> 32);
+    }
+    while not a.n.is_empty() and a.n[a.n.len() - 1] == 0 { let _cero = a.n.pop(); }
+}
+
+/// Lo que está escrito: sus cifras y por qué potencia de 10 va.
+type Escrito {
+    cifras: Largo,
+    diez: I64,
+    negativo: Bool,
+}
+
+fn lee(t: ref Text) -> Escrito effects { alloc } {
+    let mut da = Escrito { cifras: Largo { n: [] }, diez: 0, negativo: false };
+    let mut con_punto = false;
+    let mut con_e = false;
+    let mut e_negativa = false;
+    let mut e: I64 = 0;
+    for b in t.bytes() {
+        if b == 45 {
+            if con_e { e_negativa = true; } else { da.negativo = true; }
+        } else if b == 46 {
+            con_punto = true;
+        } else if b == 69 or b == 101 {
+            con_e = true;
+        } else if b < 48 or b > 57 {
+            continue;
+        } else if con_e {
+            // Más allá ya da igual: es 0 o infinito.
+            if e < 100000000 { e = e * 10 + (b - 48); }
+        } else {
+            por_mas(mut da.cifras, 10, b - 48);
+            if con_punto { da.diez -= 1; }
+        }
+    }
+    da.diez += if e_negativa { -e } else { e };
+    da
+}
+
+fn diez_a_la(n: I64) -> Largo effects { alloc } {
+    let mut da = Largo { n: [1] };
+    for _k in 0..n { por_mas(mut da, 10, 0); }
+    da
+}
+
+/// Los bits de lo que no cabe.
+pub fn infinito() -> U64 { 2047 << 52 }
+
+/// Los bits de un F64. `de_32`: los del F32 más cercano a él, puesto en un F64.
+pub fn en_bits(t: ref Text, de_32: Bool) -> U64 effects { alloc } {
+    let suyo = lee(ref t);
+    let signo: U64 = if suyo.negativo { 1 << 63 } else { 0 };
+    let vale = de_64(ref suyo);
+    signo | (if de_32 { recorta(vale) } else { vale })
+}
+
+/// El F64 más cercano, sin su signo.
+fn de_64(e: ref Escrito) -> U64 effects { alloc } {
+    if e.cifras.n.is_empty() { return 0; }
+    // De qué tamaño es, más o menos, en cifras: hay unas tres por cada diez bits.
+    let mut tamano: I64 = bits(ref e.cifras);
+    tamano = tamano * 3 / 10 + e.diez;
+    if tamano > 400 { return infinito(); }
+    if tamano < -400 { return 0; }
+    // Es `a / b`: se doblan hasta que da entre 1 y 2, y `dos` dice por qué potencia de 2 va.
+    let mut a = e.cifras.copy();
+    let mut b = Largo { n: [1] };
+    if e.diez > 0 { for _k in 0..e.diez { por_mas(mut a, 10, 0); } } else { b = diez_a_la(-e.diez); }
+    let de_a: I64 = bits(ref a);
+    let de_b: I64 = bits(ref b);
+    let mut dos = de_a - de_b;
+    if de_a < de_b { a = dobla(ref a, de_b - de_a); } else { b = dobla(ref b, de_a - de_b); }
+    if compara(ref a, ref b) < 0 {
+        a = dobla(ref a, 1);
+        dos -= 1;
+    }
+    // Los más pequeños tienen menos de 53 bits, y ninguno delante de los demás.
+    let hay = if dos >= -1022 { 53 } else { 53 + 1022 + dos };
+    if hay < 0 { return 0; }
+    let mut m: U64 = 0;
+    for _k in 0..hay {
+        m = m << 1;
+        if compara(ref a, ref b) >= 0 {
+            m += 1;
+            quita(mut a, ref b);
+        }
+        a = dobla(ref a, 1);
+    }
+    // Lo que queda, contra la mitad del último bit.
+    let mitad = compara(ref a, ref b);
+    if mitad > 0 or mitad == 0 and m & 1 == 1 { m += 1; }
+    if dos < -1022 { return m; }
+    if dos > 1023 { return infinito(); }
+    // Si al redondear sale un bit más, pasa al exponente, que está justo encima.
+    let exponente: U64 = dos + 1022;
+    (exponente << 52) + m
+}
+
+/// Un F64 sin signo, redondeado a los bits de un F32.
+fn recorta(vale: U64) -> U64 {
+    let mut dos: I64 = vale >> 52;
+    if dos == 2047 { return vale; }
+    dos -= 1023;
+    // Los más pequeños tienen menos de 24 bits.
+    let hay = if dos >= -126 { 24 } else { 24 + 126 + dos };
+    if hay < 0 { return 0; }
+    let sobran: U64 = 53 - hay;
+    let m = (vale & ((1 << 52) - 1)) | (1 << 52);
+    let resto = m & ((1 << sobran) - 1);
+    let mitad: U64 = 1 << (sobran - 1);
+    let mut suyo = m >> sobran;
+    if resto > mitad or resto == mitad and suyo & 1 == 1 { suyo += 1; }
+    if suyo == 0 { return 0; }
+    // El primer bit, otra vez en su sitio.
+    suyo = suyo << sobran;
+    let mut da = dos;
+    if suyo >> 53 == 1 {
+        suyo = suyo >> 1;
+        da += 1;
+    }
+    if da > 127 { return infinito(); }
+    let nuevo: U64 = da + 1022;
+    // Uno que no llega al primer bit (todos sus bits son 0) no puede darse: `m` lo lleva puesto.
+    if suyo >> 52 == 0 { 0 } else { (nuevo << 52) + suyo }
+}

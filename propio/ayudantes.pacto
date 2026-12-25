@@ -1,0 +1,552 @@
+module propio.ayudantes level 1
+
+// Las funciones que se escriben una vez por cada tipo que las necesita: `show.T` añade el texto de un valor a otro, `drop.T`
+// lo suelta, `copy.T` lo copia a fondo, `eq.T` dice si dos son iguales, `cmp.T` los ordena y `contiene.T` lo busca en una
+// lista. Es la segunda mitad de compilador/llvm/src/tipos.rs.
+
+use propio.base
+use propio.cuerpo
+use propio.cuerpo.{Cuerpo, a_cero, abre_bucle, cierra_bucle, da, elige, etiqueta, lee, linea, pon, reserva, salta}
+use propio.fuera
+use propio.moldes
+use propio.moldes.{De, Gen, a_i64, campo, campos, carga, dos_fijos, lleva, norma, que, ty}
+use propio.nombres
+use propio.tipos
+
+/// Si un ayudante no está escrito todavía. A partir de ahí, lo está.
+fn es_nuevo(g: mut Gen, como: ref Text) -> Bool effects { alloc } {
+    let hay = g.hechos.textos.len();
+    let k = nombres.numero(mut g.hechos, ref como);
+    k == hay
+}
+
+/// Guarda un ayudante ya escrito.
+pub fn acaba(g: mut Gen, como: Text, c: Cuerpo) effects { alloc } {
+    let mut todo = [f"define internal {como} {{", "entrada:"];
+    for l in c.entrada { todo.push(l.copy()); }
+    todo.push("  br label %cuerpo");
+    todo.push("cuerpo:");
+    for l in c.sale { todo.push(l.copy()); }
+    todo.push("}");
+    todo.push("");
+    g.ayudantes.push(todo);
+}
+
+/// Un Array visto como una lista que nadie suelta.
+pub fn de_array(c: mut Cuerpo, p: ref Text, hay: U64) -> Text effects { alloc } {
+    let da = reserva(mut c, ref "%vec");
+    let datos = cuerpo.parte(mut c, ref da, 0);
+    linea(mut c, f"store ptr {p}, ptr {datos}");
+    let largo = cuerpo.parte(mut c, ref da, 1);
+    linea(mut c, f"store i64 {hay}, ptr {largo}");
+    let reservado = cuerpo.parte(mut c, ref da, 2);
+    linea(mut c, f"store i64 0, ptr {reservado}");
+    da
+}
+
+/// Un bloque por cada variante de una enumeración: `son`, donde empiezan.
+type Casos {
+    son: List[Text],
+    otro: Text,
+    fin: Text,
+}
+
+fn abre_casos(g: mut Gen, c: mut Cuerpo, t: U32, p: ref Text) -> Casos effects { alloc } {
+    let cual = lee(mut c, ref "i32", ref p);
+    let fin = etiqueta(mut c);
+    let mut son: List[Text] = [];
+    let mut todos = "";
+    for v in 0..moldes.variantes(mut g, t) {
+        let l = etiqueta(mut c);
+        todos = todos + (if v == 0 { "" } else { " " }) + f"i32 {v}, label %{l}";
+        son.push(l);
+    }
+    let otro = etiqueta(mut c);
+    linea(mut c, f"switch i32 {cual}, label %{otro} [ {todos} ]");
+    Casos { son: son, otro: otro, fin: fin }
+}
+
+fn cierra_casos(c: mut Cuerpo, s: ref Casos) effects { alloc } {
+    pon(mut c, ref s.otro);
+    linea(mut c, "unreachable");
+    pon(mut c, ref s.fin);
+}
+
+// --- el texto de un valor ---
+
+/// Añade un texto fijo al que hay en `en`.
+pub fn empuja(g: mut Gen, c: mut Cuerpo, en: ref Text, t: ref Text) effects { alloc } {
+    if t.is_empty() { return; }
+    let suyo = dos_fijos(mut g, ref t);
+    linea(mut c, f"call void @pacto_texto_empuja(ptr {en}, {suyo})");
+}
+
+/// Añade al texto que hay en `en` el del valor que hay en `p`.
+pub fn muestra(g: mut Gen, c: mut Cuerpo, en: ref Text, p: ref Text, k: U32) effects { alloc } {
+    let t = norma(mut g, k);
+    let como = f"show.{moldes.nombre(ref g, t)}";
+    if es_nuevo(mut g, ref como) {
+        let mut otro = cuerpo.nuevo();
+        dentro_de_muestra(mut g, mut otro, t);
+        linea(mut otro, "ret void");
+        acaba(mut g, f"void @\"{como}\"(ptr %o, ptr %v)", otro);
+    }
+    linea(mut c, f"call void @\"{como}\"(ptr {en}, ptr {p})");
+}
+
+/// Lo mismo, dentro de otro valor: los textos van entre comillas.
+pub fn muestra_dentro(g: mut Gen, c: mut Cuerpo, en: ref Text, p: ref Text, k: U32) effects { alloc } {
+    if que(mut g, k) != De.Texto {
+        muestra(mut g, mut c, ref en, ref p, k);
+        return;
+    }
+    empuja(mut g, mut c, ref en, ref "\"");
+    linea(mut c, f"call void @pacto_texto_empuja_t(ptr {en}, ptr {p})");
+    empuja(mut g, mut c, ref en, ref "\"");
+}
+
+fn dentro_de_muestra(g: mut Gen, c: mut Cuerpo, t: U32) effects { alloc } {
+    let bits = g.moldes[t].bits;
+    match g.moldes[t].de {
+        De.Entero => {
+            let suyo = ty(mut g, t);
+            let v = lee(mut c, ref suyo, ref "%v");
+            let v = a_i64(mut g, mut c, ref v, t);
+            linea(mut c, f"call void @pacto_texto_empuja_entero(ptr %o, i64 {v}, i32 {es_u64(ref g, t)})");
+        },
+        De.Decimal => {
+            let suyo = ty(mut g, t);
+            let v = lee(mut c, ref suyo, ref "%v");
+            let d = a_double(mut c, v, bits);
+            linea(mut c, f"call void @pacto_texto_empuja_flotante(ptr %o, double {d}, i32 {bits})");
+        },
+        De.Logico => {
+            let v = lee(mut c, ref "i1", ref "%v");
+            let si = etiqueta(mut c);
+            let no = etiqueta(mut c);
+            let fin = etiqueta(mut c);
+            elige(mut c, ref v, ref si, ref no);
+            pon(mut c, ref si);
+            empuja(mut g, mut c, ref "%o", ref "true");
+            salta(mut c, ref fin);
+            pon(mut c, ref no);
+            empuja(mut g, mut c, ref "%o", ref "false");
+            salta(mut c, ref fin);
+            pon(mut c, ref fin);
+        },
+        De.Texto => linea(mut c, "call void @pacto_texto_empuja_t(ptr %o, ptr %v)"),
+        De.Unidad => empuja(mut g, mut c, ref "%o", ref "()"),
+        De.Llave => {
+            let como = f"<llave {moldes.nombre(ref g, moldes.arg(ref g, t, 0))}>";
+            empuja(mut g, mut c, ref "%o", ref como);
+        },
+        De.Puntero => {
+            let como = f"<{moldes.nombre(ref g, t)}>";
+            empuja(mut g, mut c, ref "%o", ref como);
+        },
+        De.Lista => muestra_lista(mut g, mut c, t, ref "%v"),
+        De.Array => {
+            let p = de_array(mut c, ref "%v", g.moldes[t].cuantos);
+            muestra_lista(mut g, mut c, t, ref p);
+        },
+        De.Registro => {
+            let n = tipos.nombre(ref g.m.t.c.t, t);
+            let suyos = base.campos_de(ref g.m.t.c, base.declarada(ref g.m.t.c, n));
+            let tipos_son = campos(mut g, t);
+            let como = f"{base.texto(ref g.m.t.c, n)} {{ ";
+            empuja(mut g, mut c, ref "%o", ref como);
+            for j in 0..suyos.len() {
+                let x = base.nombre_de(mut g.m.t.c, suyos[j]);
+                let como = f"{if j > 0 { ", " } else { "" }}{base.texto(ref g.m.t.c, x)}: ";
+                empuja(mut g, mut c, ref "%o", ref como);
+                let p = campo(mut g, mut c, t, ref "%v", j);
+                muestra_dentro(mut g, mut c, ref "%o", ref p, tipos_son[j]);
+            }
+            empuja(mut g, mut c, ref "%o", ref " }");
+        },
+        _ => {
+            let delante = if g.moldes[t].de == De.Enumeracion { moldes.nombre(ref g, t) + "." } else { "" };
+            let s = abre_casos(mut g, mut c, t, ref "%v");
+            for v in 0..s.son.len() {
+                pon(mut c, ref s.son[v]);
+                let como = delante + moldes.nombre_de_variante(mut g, t, v);
+                empuja(mut g, mut c, ref "%o", ref como);
+                let suyos = lleva(mut g, t, v);
+                if not suyos.is_empty() { empuja(mut g, mut c, ref "%o", ref "("); }
+                for j in 0..suyos.len() {
+                    if j > 0 { empuja(mut g, mut c, ref "%o", ref ", "); }
+                    let p = carga(mut g, mut c, t, ref "%v", v, j);
+                    muestra_dentro(mut g, mut c, ref "%o", ref p, suyos[j]);
+                }
+                if not suyos.is_empty() { empuja(mut g, mut c, ref "%o", ref ")"); }
+                salta(mut c, ref s.fin);
+            }
+            cierra_casos(mut c, ref s);
+        },
+    }
+}
+
+/// Los elementos de la lista que hay en `p`. `t`: de qué es, o el Array del que ha salido.
+fn muestra_lista(g: mut Gen, c: mut Cuerpo, t: U32, p: ref Text) effects { alloc } {
+    empuja(mut g, mut c, ref "%o", ref "[");
+    let a = moldes.arg(ref g, t, 0);
+    let suyo = ty(mut g, a);
+    let b = abre_bucle(mut c, ref p, ref suyo);
+    let primero = da(mut c, f"icmp eq i64 {b.cual}, 0");
+    let coma = etiqueta(mut c);
+    let sigue = etiqueta(mut c);
+    elige(mut c, ref primero, ref sigue, ref coma);
+    pon(mut c, ref coma);
+    empuja(mut g, mut c, ref "%o", ref ", ");
+    salta(mut c, ref sigue);
+    pon(mut c, ref sigue);
+    muestra_dentro(mut g, mut c, ref "%o", ref b.elemento, a);
+    cierra_bucle(mut c, ref b);
+    empuja(mut g, mut c, ref "%o", ref "]");
+}
+
+/// Si es un U64, que es el único que no cabe en 64 bits con signo.
+pub fn es_u64(g: ref Gen, t: U32) -> U32 { if g.moldes[t].bits == 64 and not g.moldes[t].con_signo { 1 } else { 0 } }
+
+/// Un decimal de tantos bits, a 64.
+pub fn a_double(c: mut Cuerpo, v: Text, bits: U64) -> Text effects { alloc } {
+    if bits == 64 { v } else { da(mut c, f"fpext float {v} to double") }
+}
+
+// --- soltar ---
+
+/// Suelta lo que hay en `p`, si es de un tipo que haya que soltar.
+pub fn suelta(g: mut Gen, c: mut Cuerpo, p: ref Text, k: U32) effects { alloc } {
+    if not moldes.suelta(mut g, k) { return; }
+    let t = norma(mut g, k);
+    let como = f"drop.{moldes.nombre(ref g, t)}";
+    if es_nuevo(mut g, ref como) {
+        let mut otro = cuerpo.nuevo();
+        dentro_de_suelta(mut g, mut otro, t);
+        linea(mut otro, "ret void");
+        acaba(mut g, f"void @\"{como}\"(ptr %v)", otro);
+    }
+    linea(mut c, f"call void @\"{como}\"(ptr {p})");
+}
+
+/// Suelta los datos `d` y sigue en `fin`.
+fn suelta_datos(c: mut Cuerpo, d: ref Text, fin: ref Text) effects { alloc } {
+    linea(mut c, f"call void @pacto.suelta(ptr {d})");
+    salta(mut c, ref fin);
+    pon(mut c, ref fin);
+}
+
+fn dentro_de_suelta(g: mut Gen, c: mut Cuerpo, t: U32) effects { alloc } {
+    match g.moldes[t].de {
+        De.Puntero => {
+            let como = fuera.cierra(mut g, t);
+            let p = lee(mut c, ref "ptr", ref "%v");
+            linea(mut c, f"{como}(ptr {p})");
+        },
+        De.Texto => {
+            // Sin nada reservado es una vista o un texto fijo.
+            let r = cuerpo.parte(mut c, ref "%v", 2);
+            let reservado = lee(mut c, ref "i64", ref r);
+            let es_suyo = da(mut c, f"icmp ne i64 {reservado}, 0");
+            let si = etiqueta(mut c);
+            let fin = etiqueta(mut c);
+            elige(mut c, ref es_suyo, ref si, ref fin);
+            pon(mut c, ref si);
+            let d = lee(mut c, ref "ptr", ref "%v");
+            suelta_datos(mut c, ref d, ref fin);
+        },
+        De.Lista => {
+            let a = moldes.arg(ref g, t, 0);
+            if moldes.suelta(mut g, a) {
+                let suyo = ty(mut g, a);
+                let b = abre_bucle(mut c, ref "%v", ref suyo);
+                suelta(mut g, mut c, ref b.elemento, a);
+                cierra_bucle(mut c, ref b);
+            }
+            // La que no tiene nada reservado no apunta a nada.
+            let d = lee(mut c, ref "ptr", ref "%v");
+            let nada = da(mut c, f"icmp eq ptr {d}, null");
+            let si = etiqueta(mut c);
+            let fin = etiqueta(mut c);
+            elige(mut c, ref nada, ref fin, ref si);
+            pon(mut c, ref si);
+            suelta_datos(mut c, ref d, ref fin);
+        },
+        De.Registro => {
+            let suyos = campos(mut g, t);
+            for j in 0..suyos.len() {
+                if not moldes.suelta(mut g, suyos[j]) { continue; }
+                let p = campo(mut g, mut c, t, ref "%v", j);
+                suelta(mut g, mut c, ref p, suyos[j]);
+            }
+        },
+        _ => {
+            let s = abre_casos(mut g, mut c, t, ref "%v");
+            for v in 0..s.son.len() {
+                pon(mut c, ref s.son[v]);
+                let suyos = lleva(mut g, t, v);
+                for j in 0..suyos.len() {
+                    if not moldes.suelta(mut g, suyos[j]) { continue; }
+                    let p = carga(mut g, mut c, t, ref "%v", v, j);
+                    suelta(mut g, mut c, ref p, suyos[j]);
+                }
+                salta(mut c, ref s.fin);
+            }
+            cierra_casos(mut c, ref s);
+        },
+    }
+}
+
+// --- copiar ---
+
+/// Una copia a fondo de lo que hay en `p`.
+pub fn copia(g: mut Gen, c: mut Cuerpo, p: ref Text, k: U32) -> Text effects { alloc } {
+    let suyo = ty(mut g, k);
+    if not moldes.suelta(mut g, k) { return lee(mut c, ref suyo, ref p); }
+    let t = norma(mut g, k);
+    let como = f"copy.{moldes.nombre(ref g, t)}";
+    if es_nuevo(mut g, ref como) {
+        let mut otro = cuerpo.nuevo();
+        let r = dentro_de_copia(mut g, mut otro, t);
+        linea(mut otro, f"ret {suyo} {r}");
+        acaba(mut g, f"{suyo} @\"{como}\"(ptr %v)", otro);
+    }
+    da(mut c, f"call {suyo} @\"{como}\"(ptr {p})")
+}
+
+fn dentro_de_copia(g: mut Gen, c: mut Cuerpo, t: U32) -> Text effects { alloc } {
+    let suyo = ty(mut g, t);
+    match g.moldes[t].de {
+        De.Texto => {
+            let o = reserva(mut c, ref suyo);
+            linea(mut c, f"call void @pacto_texto_copia(ptr {o}, ptr %v)");
+            lee(mut c, ref suyo, ref o)
+        },
+        De.Lista => {
+            let a = moldes.arg(ref g, t, 0);
+            let de_uno = ty(mut g, a);
+            let hay = cuerpo.largo(mut c, ref "%v");
+            let bytes = da(mut c, f"mul i64 {hay}, {moldes.ocupa(mut g, a)}");
+            let nuevo = da(mut c, f"call ptr @pacto_reserva(i64 {bytes})");
+            let b = abre_bucle(mut c, ref "%v", ref de_uno);
+            let v = copia(mut g, mut c, ref b.elemento, a);
+            let d = da(mut c, f"getelementptr {de_uno}, ptr {nuevo}, i64 {b.cual}");
+            linea(mut c, f"store {de_uno} {v}, ptr {d}");
+            cierra_bucle(mut c, ref b);
+            cuerpo.cabecera(mut c, ref nuevo, ref hay)
+        },
+        De.Registro => {
+            let o = reserva(mut c, ref suyo);
+            let suyos = campos(mut g, t);
+            for j in 0..suyos.len() {
+                let p = campo(mut g, mut c, t, ref "%v", j);
+                let v = copia(mut g, mut c, ref p, suyos[j]);
+                let d = campo(mut g, mut c, t, ref o, j);
+                let de_uno = ty(mut g, suyos[j]);
+                linea(mut c, f"store {de_uno} {v}, ptr {d}");
+            }
+            lee(mut c, ref suyo, ref o)
+        },
+        _ => {
+            let o = reserva(mut c, ref suyo);
+            let todo = lee(mut c, ref suyo, ref "%v");
+            linea(mut c, f"store {suyo} {todo}, ptr {o}");
+            let s = abre_casos(mut g, mut c, t, ref "%v");
+            for v in 0..s.son.len() {
+                pon(mut c, ref s.son[v]);
+                let suyos = lleva(mut g, t, v);
+                for j in 0..suyos.len() {
+                    if not moldes.suelta(mut g, suyos[j]) { continue; }
+                    let p = carga(mut g, mut c, t, ref "%v", v, j);
+                    let x = copia(mut g, mut c, ref p, suyos[j]);
+                    let d = carga(mut g, mut c, t, ref o, v, j);
+                    let de_uno = ty(mut g, suyos[j]);
+                    linea(mut c, f"store {de_uno} {x}, ptr {d}");
+                }
+                salta(mut c, ref s.fin);
+            }
+            cierra_casos(mut c, ref s);
+            lee(mut c, ref suyo, ref o)
+        },
+    }
+}
+
+// --- comparar ---
+
+/// Si son iguales los valores que hay en `a` y en `b`.
+pub fn igual(g: mut Gen, c: mut Cuerpo, a: ref Text, b: ref Text, k: U32) -> Text effects { alloc } {
+    let t = norma(mut g, k);
+    let de = g.moldes[t].de;
+    if de == De.Unidad { return "true"; }
+    if de == De.Texto {
+        let r = da(mut c, f"call i32 @pacto_texto_cmp(ptr {a}, ptr {b})");
+        return da(mut c, f"icmp eq i32 {r}, 0");
+    }
+    if de == De.Entero or de == De.Decimal or de == De.Logico or de == De.Llave or de == De.Puntero {
+        let suyo = ty(mut g, t);
+        let x = lee(mut c, ref suyo, ref a);
+        let y = lee(mut c, ref suyo, ref b);
+        return da(mut c, f"{if de == De.Decimal { "fcmp oeq" } else { "icmp eq" }} {suyo} {x}, {y}");
+    }
+    let como = f"eq.{moldes.nombre(ref g, t)}";
+    if es_nuevo(mut g, ref como) {
+        let mut otro = cuerpo.nuevo();
+        dentro_de_igual(mut g, mut otro, t);
+        linea(mut otro, "ret i1 true");
+        acaba(mut g, f"i1 @\"{como}\"(ptr %a, ptr %b)", otro);
+    }
+    da(mut c, f"call i1 @\"{como}\"(ptr {a}, ptr {b})")
+}
+
+/// Lo que se recorre de `p`, que es una lista o un Array.
+fn como_lista(g: ref Gen, c: mut Cuerpo, t: U32, p: Text) -> Text effects { alloc } {
+    if g.moldes[t].de == De.Array { de_array(mut c, ref p, g.moldes[t].cuantos) } else { p }
+}
+
+/// Si `x` no se cumple, son distintos.
+fn o_distintos(c: mut Cuerpo, x: ref Text) effects { alloc } {
+    let bien = etiqueta(mut c);
+    let mal = etiqueta(mut c);
+    elige(mut c, ref x, ref bien, ref mal);
+    pon(mut c, ref mal);
+    linea(mut c, "ret i1 false");
+    pon(mut c, ref bien);
+}
+
+fn dentro_de_igual(g: mut Gen, c: mut Cuerpo, t: U32) effects { alloc } {
+    if g.moldes[t].de == De.Lista or g.moldes[t].de == De.Array {
+        let a = moldes.arg(ref g, t, 0);
+        let suyo = ty(mut g, a);
+        let de_uno = como_lista(ref g, mut c, t, "%a");
+        let de_otro = como_lista(ref g, mut c, t, "%b");
+        let uno = cuerpo.largo(mut c, ref de_uno);
+        let otro = cuerpo.largo(mut c, ref de_otro);
+        let mismo = da(mut c, f"icmp eq i64 {uno}, {otro}");
+        o_distintos(mut c, ref mismo);
+        let datos = cuerpo.datos(mut c, ref de_otro);
+        let b = abre_bucle(mut c, ref de_uno, ref suyo);
+        let p = da(mut c, f"getelementptr {suyo}, ptr {datos}, i64 {b.cual}");
+        let r = igual(mut g, mut c, ref b.elemento, ref p, a);
+        o_distintos(mut c, ref r);
+        cierra_bucle(mut c, ref b);
+        return;
+    }
+    match g.moldes[t].de {
+        De.Registro => {
+            let suyos = campos(mut g, t);
+            for j in 0..suyos.len() {
+                let p = campo(mut g, mut c, t, ref "%a", j);
+                let q = campo(mut g, mut c, t, ref "%b", j);
+                let r = igual(mut g, mut c, ref p, ref q, suyos[j]);
+                o_distintos(mut c, ref r);
+            }
+        },
+        _ => {
+            let uno = lee(mut c, ref "i32", ref "%a");
+            let otro = lee(mut c, ref "i32", ref "%b");
+            let mismo = da(mut c, f"icmp eq i32 {uno}, {otro}");
+            o_distintos(mut c, ref mismo);
+            let s = abre_casos(mut g, mut c, t, ref "%a");
+            for v in 0..s.son.len() {
+                pon(mut c, ref s.son[v]);
+                let suyos = lleva(mut g, t, v);
+                for j in 0..suyos.len() {
+                    let p = carga(mut g, mut c, t, ref "%a", v, j);
+                    let q = carga(mut g, mut c, t, ref "%b", v, j);
+                    let r = igual(mut g, mut c, ref p, ref q, suyos[j]);
+                    o_distintos(mut c, ref r);
+                }
+                salta(mut c, ref s.fin);
+            }
+            cierra_casos(mut c, ref s);
+        },
+    }
+}
+
+/// El orden de los valores que hay en `a` y en `b`: -1, 0 o 1. Un decimal que no es un número no es menor ni mayor.
+pub fn orden(g: mut Gen, c: mut Cuerpo, a: ref Text, b: ref Text, k: U32) -> Text effects { alloc } {
+    let t = norma(mut g, k);
+    let de = g.moldes[t].de;
+    if de == De.Texto { return da(mut c, f"call i32 @pacto_texto_cmp(ptr {a}, ptr {b})"); }
+    if de != De.Lista and de != De.Array {
+        let suyo = ty(mut g, t);
+        let x = lee(mut c, ref suyo, ref a);
+        let y = lee(mut c, ref suyo, ref b);
+        let como = if de == De.Decimal { "fcmp o" } else if g.moldes[t].con_signo { "icmp s" } else { "icmp u" };
+        let menor = da(mut c, f"{como}lt {suyo} {x}, {y}");
+        let mayor = da(mut c, f"{como}gt {suyo} {x}, {y}");
+        return cuerpo.segun(mut c, ref menor, ref mayor);
+    }
+    let como = f"cmp.{moldes.nombre(ref g, t)}";
+    if es_nuevo(mut g, ref como) {
+        let mut otro = cuerpo.nuevo();
+        orden_de_lista(mut g, mut otro, t);
+        acaba(mut g, f"i32 @\"{como}\"(ptr %a, ptr %b)", otro);
+    }
+    da(mut c, f"call i32 @\"{como}\"(ptr {a}, ptr {b})")
+}
+
+/// El del primer elemento distinto, o el de sus largos.
+fn orden_de_lista(g: mut Gen, c: mut Cuerpo, t: U32) effects { alloc } {
+    let a = moldes.arg(ref g, t, 0);
+    let suyo = ty(mut g, a);
+    let una = como_lista(ref g, mut c, t, "%a");
+    let otra = como_lista(ref g, mut c, t, "%b");
+    let uno = cuerpo.largo(mut c, ref una);
+    let otro = cuerpo.largo(mut c, ref otra);
+    let de_uno = cuerpo.datos(mut c, ref una);
+    let de_otro = cuerpo.datos(mut c, ref otra);
+    let menor = da(mut c, f"icmp ult i64 {uno}, {otro}");
+    let hay = da(mut c, f"select i1 {menor}, i64 {uno}, i64 {otro}");
+    let cuenta = reserva(mut c, ref "i64");
+    linea(mut c, f"store i64 0, ptr {cuenta}");
+    let cabeza = etiqueta(mut c);
+    let dentro = etiqueta(mut c);
+    let fin = etiqueta(mut c);
+    salta(mut c, ref cabeza);
+    pon(mut c, ref cabeza);
+    let cual = lee(mut c, ref "i64", ref cuenta);
+    let sigue = da(mut c, f"icmp ult i64 {cual}, {hay}");
+    elige(mut c, ref sigue, ref dentro, ref fin);
+    pon(mut c, ref dentro);
+    let p = da(mut c, f"getelementptr {suyo}, ptr {de_uno}, i64 {cual}");
+    let q = da(mut c, f"getelementptr {suyo}, ptr {de_otro}, i64 {cual}");
+    let mismo = igual(mut g, mut c, ref p, ref q, a);
+    let iguales = etiqueta(mut c);
+    let distintos = etiqueta(mut c);
+    elige(mut c, ref mismo, ref iguales, ref distintos);
+    pon(mut c, ref distintos);
+    let r = orden(mut g, mut c, ref p, ref q, a);
+    linea(mut c, f"ret i32 {r}");
+    pon(mut c, ref iguales);
+    let siguiente = da(mut c, f"add i64 {cual}, 1");
+    linea(mut c, f"store i64 {siguiente}, ptr {cuenta}");
+    salta(mut c, ref cabeza);
+    pon(mut c, ref fin);
+    let menor = da(mut c, f"icmp ult i64 {uno}, {otro}");
+    let mayor = da(mut c, f"icmp ugt i64 {uno}, {otro}");
+    let r = cuerpo.segun(mut c, ref menor, ref mayor);
+    linea(mut c, f"ret i32 {r}");
+}
+
+/// Si el valor que hay en `x` está en la lista que hay en `l`, que es de `k`.
+pub fn contiene(g: mut Gen, c: mut Cuerpo, l: ref Text, x: ref Text, k: U32) -> Text effects { alloc } {
+    let t = norma(mut g, k);
+    let como = f"contiene.{moldes.nombre(ref g, t)}";
+    if es_nuevo(mut g, ref como) {
+        let mut otro = cuerpo.nuevo();
+        let suyo = ty(mut g, t);
+        let b = abre_bucle(mut otro, ref "%l", ref suyo);
+        let r = igual(mut g, mut otro, ref b.elemento, ref "%x", t);
+        let si = etiqueta(mut otro);
+        let no = etiqueta(mut otro);
+        elige(mut otro, ref r, ref si, ref no);
+        pon(mut otro, ref si);
+        linea(mut otro, "ret i1 true");
+        pon(mut otro, ref no);
+        cierra_bucle(mut otro, ref b);
+        linea(mut otro, "ret i1 false");
+        acaba(mut g, f"i1 @\"{como}\"(ptr %l, ptr %x)", otro);
+    }
+    da(mut c, f"call i1 @\"{como}\"(ptr {l}, ptr {x})")
+}
