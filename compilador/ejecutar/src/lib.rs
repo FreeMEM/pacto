@@ -40,7 +40,7 @@ pub type Final = Result<(i32, Option<String>), Diag>;
 /// Con qué código acaba un programa según lo que da `main`: su `U8`, si lo da, o 0.
 fn codigo(v: &Valor) -> i32 {
     match v {
-        Valor::Int(n) => *n as i32,
+        Valor::Int(n) => (*n & 255) as i32,
         Valor::Enum(e) if e.variante == "Ok" => e.vals.first().map_or(0, codigo),
         _ => 0,
     }
@@ -583,8 +583,10 @@ impl<'p> Interprete<'p> {
                 }
                 let l = self.place(destino, env)?;
                 // Lo que se guarda donde había un F32 es un F32 (los tipos no cambian al asignar).
-                if let (Valor::Float(x, false), Ok(Valor::Float(_, true))) = (&v, self.get(&l)) {
-                    v = Valor::Float(*x as f32 as f64, true);
+                if let Valor::Float(x, false) = v
+                    && let Valor::Float(_, true) = self.get(&l)?
+                {
+                    v = Valor::Float(x as f32 as f64, true);
                 }
                 self.set(&l, v)?;
                 let mut root = destino;

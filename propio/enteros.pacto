@@ -1,0 +1,200 @@
+module propio.enteros level 1
+
+// Los enteros de un programa que se interpreta, como en compilador/ejecutar/src/lib.rs. Allí tienen 128 bits; aquí, un signo y
+// lo que miden, que basta: van del menor I64 al mayor U64. Lo que se pasa se escribe exacto, para decirlo.
+
+/// `m` es lo que mide; el 0 no lleva menos.
+pub type Entero {
+    menos: Bool,
+    m: U64,
+}
+
+/// Un tipo es su sitio en `tipos()`; este es el de un número que no dice el suyo: del menor I64 al mayor U64.
+pub fn cualquiera() -> U32 { 8 }
+
+/// Los tipos enteros, con el sitio que tienen en `propio.tipos`.
+pub fn tipos() -> List[Text] effects { alloc } { ["U8", "U16", "U32", "U64", "I8", "I16", "I32", "I64"] }
+
+/// Cuántos bits tiene un tipo.
+pub fn bits(tipo: U32) -> U64 { if tipo == 8 { 64 } else { 8 << (tipo & 3) } }
+
+/// Un número con su signo.
+pub fn entero(menos: Bool, m: U64) -> Entero { Entero { menos: menos and m > 0, m: m } }
+
+/// Un número sin signo.
+pub fn natural(m: U64) -> Entero { Entero { menos: false, m: m } }
+
+/// El mayor de un tipo.
+fn mayor(tipo: U32) -> U64 {
+    let todos = 18446744073709551615 >> (64 - bits(tipo));
+    if tipo > 3 and tipo < 8 { todos >> 1 } else { todos }
+}
+
+/// Lo que mide el menor de un tipo.
+fn menor_de(tipo: U32) -> U64 { if tipo < 4 { 0 } else { 1 << (bits(tipo) - 1) } }
+
+/// Si un número cabe en un tipo.
+pub fn cabe(x: ref Entero, tipo: U32) -> Bool { x.m <= (if x.menos { menor_de(tipo) } else { mayor(tipo) }) }
+
+/// Un número en decimal.
+pub fn escribe(x: ref Entero) -> Text effects { alloc } { if x.menos { "-" + x.m.to_text() } else { x.m.to_text() } }
+
+/// De qué número a qué número va un tipo.
+pub fn rango(tipo: U32) -> Text effects { alloc } {
+    let de = entero(true, menor_de(tipo));
+    f"{escribe(ref de)}..{mayor(tipo)}"
+}
+
+/// Si dos números son el mismo.
+pub fn igual(x: ref Entero, y: ref Entero) -> Bool { x.menos == y.menos and x.m == y.m }
+
+/// Si `x < y`.
+pub fn menor(x: ref Entero, y: ref Entero) -> Bool {
+    if x.menos != y.menos { x.menos } else if x.menos { x.m > y.m } else { x.m < y.m }
+}
+
+/// Las cifras de un número, la de las unidades delante.
+fn cifras(m: U64) -> List[U64] effects { alloc } {
+    let mut da = [m % 10];
+    let mut queda = m / 10;
+    while queda > 0 {
+        da.push(queda % 10);
+        queda = queda / 10;
+    }
+    da
+}
+
+/// El número de unas cifras que aún pueden pasar de 9.
+fn de_cifras(menos: Bool, suyas: List[U64]) -> Text effects { alloc } {
+    let mut da: List[U8] = [];
+    let mut lleva: U64 = 0;
+    for c in suyas {
+        da.push(48 + (c + lleva) % 10);
+        lleva = (c + lleva) / 10;
+    }
+    while lleva > 0 {
+        da.push(48 + lleva % 10);
+        lleva = lleva / 10;
+    }
+    while da.len() > 1 and da[da.len() - 1] == 48 { let _cero = da.pop(); }
+    let mut texto: List[U8] = [];
+    if menos { texto.push(45); }
+    for k in 0..da.len() { texto.push(da[da.len() - 1 - k]); }
+    texto.utf8().unwrap_or("")
+}
+
+fn suma_larga(menos: Bool, x: U64, y: U64) -> Text effects { alloc } {
+    let mut da = cifras(x);
+    let otras = cifras(y);
+    for k in 0..otras.len() { if k < da.len() { da[k] = da[k] + otras[k]; } else { da.push(otras[k]); } }
+    de_cifras(menos, da)
+}
+
+fn producto_largo(menos: Bool, x: U64, y: U64) -> Text effects { alloc } {
+    let unas = cifras(x);
+    let otras = cifras(y);
+    let mut da: List[U64] = [];
+    for _k in 0..unas.len() + otras.len() { da.push(0); }
+    for i in 0..unas.len() { for j in 0..otras.len() { da[i + j] = da[i + j] + unas[i] * otras[j]; } }
+    de_cifras(menos, da)
+}
+
+/// `x`, si cabe en ese tipo; si no, escrito.
+pub fn en(x: Entero, tipo: U32) -> Result[Entero, Text] effects { alloc } {
+    if cabe(ref x, tipo) { Ok(x) } else { Err(escribe(ref x)) }
+}
+
+/// `-x`.
+pub fn negado(x: ref Entero) -> Entero { entero(not x.menos, x.m) }
+
+fn suma(x: ref Entero, y: ref Entero, tipo: U32) -> Result[Entero, Text] effects { alloc } {
+    if x.menos != y.menos {
+        return en(if x.m >= y.m { entero(x.menos, x.m - y.m) } else { entero(y.menos, y.m - x.m) }, tipo);
+    }
+    let m = x.m +% y.m;
+    if m < x.m { Err(suma_larga(x.menos, x.m, y.m)) } else { en(entero(x.menos, m), tipo) }
+}
+
+fn producto(x: ref Entero, y: ref Entero, tipo: U32) -> Result[Entero, Text] effects { alloc } {
+    let menos = x.menos != y.menos;
+    if y.m > 0 and x.m > 18446744073709551615 / y.m { return Err(producto_largo(menos, x.m, y.m)); }
+    en(entero(menos, x.m * y.m), tipo)
+}
+
+/// Los 64 bits de un número, los negativos en complemento a dos.
+fn en_bits(x: ref Entero) -> U64 { if x.menos { 0 -% x.m } else { x.m } }
+
+/// Los bits bajos que caben en un tipo, leídos como un número suyo.
+fn de_bits(todos: U64, tipo: U32) -> Entero {
+    let fuera = 64 - bits(tipo);
+    let suyos = (todos << fuera) >> fuera;
+    if suyos > mayor(tipo) { entero(true, (0 -% suyos) & (18446744073709551615 >> fuera)) } else { natural(suyos) }
+}
+
+/// `~x` en un tipo.
+pub fn al_reves(x: ref Entero, tipo: U32) -> Entero { de_bits(~en_bits(ref x), tipo) }
+
+/// Si se puede desplazar esos bits un número de ese tipo.
+pub fn se_desplaza(cuanto: ref Entero, tipo: U32) -> Bool { not cuanto.menos and cuanto.m < bits(tipo) }
+
+/// `x >> cuanto`: hacia abajo, también los negativos.
+fn baja(x: ref Entero, cuanto: U64) -> Entero {
+    if x.menos { entero(true, ((x.m - 1) >> cuanto) + 1) } else { natural(x.m >> cuanto) }
+}
+
+/// `x op y`, o el número que no cabe en `tipo`, escrito. `op`: cuál de `con_tipos.cuentas()`. Que no se divida por cero ni
+/// se desplace de más se mira antes.
+pub fn cuenta(op: U32, x: ref Entero, y: ref Entero, tipo: U32) -> Result[Entero, Text] effects { alloc } {
+    match op {
+        0 => suma(ref x, ref y, tipo),
+        1 => {
+            let otro = negado(ref y);
+            suma(ref x, ref otro, tipo)
+        },
+        2 => producto(ref x, ref y, tipo),
+        3 => en(entero(x.menos != y.menos, x.m / y.m), tipo),
+        4 => en(entero(x.menos, x.m % y.m), tipo),
+        5 => Ok(de_bits(en_bits(ref x) +% en_bits(ref y), tipo)),
+        6 => Ok(de_bits(en_bits(ref x) -% en_bits(ref y), tipo)),
+        7 => Ok(de_bits(en_bits(ref x) *% en_bits(ref y), tipo)),
+        8 => Ok(de_bits(en_bits(ref x) & en_bits(ref y), tipo)),
+        9 => Ok(de_bits(en_bits(ref x) | en_bits(ref y), tipo)),
+        10 => Ok(de_bits(en_bits(ref x) ^ en_bits(ref y), tipo)),
+        11 => Ok(de_bits(en_bits(ref x) << y.m, tipo)),
+        _ => {
+            let suyo = baja(ref x, y.m);
+            Ok(de_bits(en_bits(ref suyo), tipo))
+        },
+    }
+}
+
+/// Un número escrito en un texto, como lo lee `parse_int`: con espacios alrededor, un signo y `_` entre las cifras. `None` si
+/// no lo es; `Err`, si no cabe en `tipo`.
+pub fn lee(t: ref Text, tipo: U32) -> Option[Result[Entero, Text]] effects { alloc } {
+    let b = t.trim().bytes();
+    let mut k: U64 = 0;
+    let menos = b.len() > 0 and b[0] == 45;
+    if menos or (b.len() > 0 and b[0] == 43) { k = 1; }
+    if k == b.len() or b[k] == 95 or b[b.len() - 1] == 95 { return None; }
+    let mut suyas: List[U8] = [];
+    while k < b.len() {
+        let c = b[k];
+        if c == 95 {
+            if b[k - 1] == 95 { return None; }
+        } else {
+            if c < 48 or c > 57 { return None; }
+            if c != 48 or not suyas.is_empty() { suyas.push(c); }
+        }
+        k += 1;
+    }
+    let mut m: U64 = 0;
+    for c in suyas {
+        let cifra: U64 = c - 48;
+        if m > (18446744073709551615 - cifra) / 10 {
+            let escrito = suyas.utf8().unwrap_or("");
+            return Some(Err(if menos { "-" + escrito } else { escrito }));
+        }
+        m = m * 10 + cifra;
+    }
+    Some(en(entero(menos, m), tipo))
+}

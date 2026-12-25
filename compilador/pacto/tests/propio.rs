@@ -769,6 +769,103 @@ fn la_orden_hace_lo_mismo() {
     }
 }
 
+/// Programas que siguen valiendo casi siempre: a los que se den se les cambia algún número o algún signo por otro.
+fn cambiados(buenos: &[String], cuantos: usize) -> Vec<String> {
+    const SIGNOS: [&[&str]; 4] = [&["+", "-", "*", "/", "%"], &["<", "<=", ">", ">=", "==", "!="], &["and", "or"], &["true", "false"]];
+    let trozos: Vec<Vec<String>> = buenos.iter().filter_map(|t| en_trozos(t)).collect();
+    let mut azar = al_azar();
+    (0..cuantos).map(|_| {
+        let mut t = trozos[azar(trozos.len())].clone();
+        let mut faltan = 1 + azar(3);
+        for _ in 0..200 {
+            let i = azar(t.len());
+            let (solo, resto) = t[i].split_at(t[i].find(|c: char| c.is_whitespace()).unwrap_or(t[i].len()));
+            let otro = if !solo.is_empty() && solo.bytes().all(|c| c.is_ascii_digit()) {
+                ["0", "1", "2", "3", "7", "200", "255", "256", "70000", "9223372036854775807"][azar(10)]
+            } else if let Some(v) = SIGNOS.iter().find(|v| v.contains(&solo)) {
+                v[azar(v.len())]
+            } else {
+                continue;
+            };
+            t[i] = format!("{otro}{resto}");
+            faltan -= 1;
+            if faltan == 0 { break; }
+        }
+        t.concat()
+    }).collect()
+}
+
+/// `traza` interpreta en Pacto (`propio/maquina.pacto`) lo mismo que `pacto_ejecutar`: los eventos, lo que se escribe, con qué
+/// acaba y qué lo paró, en todos los programas del repositorio, en `arbol/traza.txt` y en programas cambiados al azar.
+#[test]
+fn la_traza_cuenta_lo_mismo() {
+    let (d, bin) = compila("orden");
+    let datos = d.join("datos");
+    let mut todos = Vec::new();
+    programas(&repo(), &mut todos);
+    let mut sueltos: Vec<String> = include_str!("arbol/traza.txt").lines().map(|l| format!("module m\n{}\n", l.replace('⏎', "\n"))).collect();
+    // Los que escriben en disco se dejarían ficheros unos a otros, y los que miran la hora no dicen dos veces lo mismo.
+    let cambiables: Vec<String> = cortos().into_iter().chain(sueltos.clone())
+        .filter(|t| t.contains("fn main") && ["FsWrite", "Clock", "extern"].iter().all(|x| !t.contains(x))).collect();
+    sueltos.extend(cambiados(&cambiables, cuantos_estropeados()));
+    sueltos.extend(estropeados(&cambiables, cuantos_estropeados() / 4));
+    for (i, t) in sueltos.iter().enumerate() {
+        let p = d.join(format!("traza{i}.pacto"));
+        std::fs::write(&p, t).unwrap();
+        todos.push(p.strip_prefix(repo()).unwrap().to_str().unwrap().to_string());
+    }
+    let sale = |c: &mut Command, raiz: &Path| {
+        // Cada uno en su carpeta, con lo mismo dentro: así no importa quién escriba antes.
+        std::fs::create_dir_all(raiz.join("datos")).unwrap();
+        for f in std::fs::read_dir(repo().join("datos")).unwrap().flatten().filter(|f| f.path().is_file()) {
+            std::fs::copy(f.path(), raiz.join("datos").join(f.file_name())).unwrap();
+        }
+        let mut h = c.arg("--root").arg(raiz).arg("--stdin").current_dir(repo())
+            .stdin(std::process::Stdio::piped()).stdout(std::process::Stdio::piped()).stderr(std::process::Stdio::piped()).spawn().unwrap();
+        // Si acaba sin leerlo, da igual.
+        let _ = std::io::Write::write_all(&mut h.stdin.take().unwrap(), "Ana\r\n12\nuna\rlínea\n\nfin".as_bytes());
+        let o = h.wait_with_output().unwrap();
+        std::fs::remove_dir_all(raiz).unwrap();
+        (o.status.code(), String::from_utf8_lossy(&o.stdout).into_owned(), String::from_utf8_lossy(&o.stderr).into_owned())
+    };
+    let (vale, mal) = (std::sync::atomic::AtomicUsize::new(0), std::sync::Mutex::new(Vec::new()));
+    let mira = |r: &str, mas: &[&str]| {
+        let suya = datos.join(r.replace('/', "_") + &mas.join("_"));
+        let x = sale(Command::new(env!("CARGO_BIN_EXE_pacto")).env("PACTO_PROPIO", "1").env("PACTO_ORDEN", &bin).args(["traza", r, "--limite", "0.6"]).args(mas), &suya);
+        let y = sale(Command::new(env!("CARGO_BIN_EXE_pacto")).args(["traza", r, "--limite", "0.6"]).args(mas), &suya);
+        // Al que se le acaba el tiempo se le acaba en cualquier sitio, y puede que solo al más lento de los dos.
+        if x.1.contains("R0010") || y.1.contains("R0010") { return; }
+        if x.1.contains("\"codigo\": 0,\n \"diag") || x.1.contains("\"codigo\": 3,\n \"diag") { vale.fetch_add(1, std::sync::atomic::Ordering::Relaxed); }
+        if x == y || std::fs::read_to_string(repo().join(r)).unwrap().contains("now_ms") && x.0 == y.0 { return; }
+        let i = x.1.lines().zip(y.1.lines()).position(|(a, b)| a != b);
+        let linea = |t: &str| i.and_then(|i| t.lines().nth(i).map(|l| l.chars().take(200).collect::<String>()));
+        mal.lock().unwrap().push(format!("{r} {mas:?}: pacto {:?} {:?} {:.300}, rust {:?} {:?} {:.300}", x.0, linea(&x.1), x.2, y.0, linea(&y.1), y.2));
+    };
+    a_la_vez(&todos, |r| {
+        mira(r, &[]);
+        // Las llaves que se niegan y las que hay que pedir, y solo comprobar.
+        if r.contains("oro/lanza") { mira(r, &["--allow", "Run"]); }
+        if r.starts_with("ejemplos") || r.contains("oro/extra") {
+            mira(r, &["--deny", "Console"]);
+            mira(r, &["--sin-ejecutar"]);
+        }
+    });
+    let mal = mal.into_inner().unwrap();
+    assert!(mal.is_empty(), "{} distintos:\n{}", mal.len(), mal.iter().take(30).cloned().collect::<Vec<_>>().join("\n"));
+    let vale = vale.into_inner();
+    println!("{vale} se han ejecutado de {}", todos.len());
+    assert!(vale > 300, "solo se han ejecutado {vale}");
+    let de = |a: &[&str]| {
+        let o = Command::new(env!("CARGO_BIN_EXE_pacto")).env("PACTO_PROPIO", "1").env("PACTO_ORDEN", &bin).args(a).current_dir(repo()).output().unwrap();
+        (o.status.code(), String::from_utf8_lossy(&o.stdout).into_owned(), String::from_utf8_lossy(&o.stderr).into_owned())
+    };
+    let x = de(&["traza", "fallos/f16_bucle_sin_fin.pacto", "--limite", "0.3"]);
+    assert!(x.0 == Some(0) && x.1.contains("el programa lleva más de 0.3 s sin terminar"), "{x:?}");
+    assert_eq!(de(&["traza", "ejemplos/hola.pacto", "--limite", "x"]), (Some(2), String::new(), "--limite pide un número de segundos\n".into()));
+    assert_eq!(de(&["traza", "no_existe.pacto"]).0, Some(1));
+    assert_eq!(de(&["traza"]).0, Some(2));
+}
+
 /// Las bibliotecas de C de `propio/biblioteca.pacto` contra las de `biblioteca.rs`: lo que está mal en `pacto.toml` y cada tipo
 /// de Pacto contra cada tipo de C.
 fn bibliotecas_de_c(orden: &Path) {
@@ -941,4 +1038,92 @@ fn el_toml_se_lee_igual() {
     }).collect();
     assert!(mal.is_empty(), "{} distintos:\n{}", mal.len(), mal.iter().take(30).cloned().collect::<Vec<_>>().join("\n"));
     assert!(buenos * 20 > todos.len(), "solo {buenos} de {} están bien", todos.len());
+}
+
+/// Los enteros con los que cuenta el intérprete de Pacto (un signo y 64 bits) hacen lo mismo que los de 128 bits de Rust,
+/// y escriben igual el número que no cabe.
+#[test]
+fn los_enteros_cuentan_igual() {
+    const TIPOS: [(u32, bool); 9] = [(8, false), (16, false), (32, false), (64, false), (8, true), (16, true), (32, true), (64, true), (64, false)];
+    let limites = |t: usize| -> (i128, i128) {
+        let (bits, signo) = TIPOS[t];
+        match t {
+            8 => (i64::MIN as i128, u64::MAX as i128),
+            _ if signo => (-(1 << (bits - 1)), (1 << (bits - 1)) - 1),
+            _ => (0, (1 << bits) - 1),
+        }
+    };
+    let vuelta = |v: i128, t: usize| {
+        let (bits, signo) = TIPOS[t];
+        let suyos = v & ((1i128 << bits) - 1);
+        if signo && suyos >> (bits - 1) == 1 { suyos - (1i128 << bits) } else { suyos }
+    };
+    let mut azar = al_azar();
+    // Números cerca de las potencias de dos, que es donde se pasan, y otros cualesquiera; siempre dentro de su tipo.
+    let numero = |azar: &mut dyn FnMut(usize) -> usize, t: usize| -> i128 {
+        let (lo, hi) = limites(t);
+        loop {
+            let n = if azar(4) == 0 { azar(usize::MAX) as i128 >> azar(64) } else { (1i128 << azar(65)) + azar(5) as i128 - 2 };
+            let n = if azar(3) == 0 { -n } else { n };
+            if lo <= n && n <= hi {
+                return n;
+            }
+        }
+    };
+    let (mut lineas, mut esperado) = (Vec::new(), Vec::new());
+    for t in 0..9 {
+        lineas.push(format!("rango {t} 0"));
+        esperado.push(format!("{}..{}", limites(t).0, limites(t).1));
+    }
+    for (l, e) in [("7", "7"), ("+7", "7"), ("-0", "0"), ("-000", "0"), ("1_000", "1000"), ("1__0", "no"), ("_1", "no"), ("1_", "no"), ("-", "no"), ("+-1", "no"),
+                   ("-+1", "no"), ("0x1", "no"), ("", "no"), ("\u{a0}5\u{1c}", "5"), ("018446744073709551615", "18446744073709551615"),
+                   ("0018446744073709551616", "fuera 18446744073709551616"), ("-9223372036854775809", "fuera -9223372036854775809"),
+                   ("-9223372036854775808", "-9223372036854775808"), ("-0099999999999999999999999999999999999999999", "fuera -99999999999999999999999999999999999999999")] {
+        lineas.push(format!("lee 8 {l}"));
+        esperado.push(e.into());
+    }
+    for _ in 0..40_000 {
+        let op = ["+", "-", "*", "/", "%", "+%", "-%", "*%", "&", "|", "^", "<<", ">>", "~", "<"][azar(15)];
+        let t = azar(if matches!(op, "+" | "-" | "*" | "/" | "%" | "<") { 9 } else { 8 });
+        let de = if matches!(op, "+" | "-" | "*" | "/" | "%" | "<") { 8 } else { t };
+        let x = numero(&mut azar, de);
+        let y = if matches!(op, "<<" | ">>") { azar(70) as i128 - 3 } else { numero(&mut azar, de) };
+        let y = if matches!(op, "/" | "%") && y == 0 { 1 } else if op == "<" && azar(4) == 0 { x } else { y };
+        let exacto = |menos: bool, m: u128| {
+            let (lo, hi) = limites(t);
+            let cabe = if menos { m <= lo.unsigned_abs() } else { m <= hi as u128 };
+            format!("{}{}{m}", if cabe { "" } else { "fuera " }, if menos && m != 0 { "-" } else { "" })
+        };
+        let de_i = |v: i128| exacto(v < 0, v.unsigned_abs());
+        lineas.push(format!("{op} {t} {x} {y}"));
+        esperado.push(match op {
+            "+" => de_i(x + y),
+            "-" => de_i(x - y),
+            "*" => exacto((x < 0) != (y < 0), x.unsigned_abs() * y.unsigned_abs()),
+            "/" => de_i(x / y),
+            "%" => de_i(x % y),
+            "+%" => vuelta(x + y, t).to_string(),
+            "-%" => vuelta(x - y, t).to_string(),
+            "*%" => vuelta(x.wrapping_mul(y), t).to_string(),
+            "&" => vuelta(x & y, t).to_string(),
+            "|" => vuelta(x | y, t).to_string(),
+            "^" => vuelta(x ^ y, t).to_string(),
+            "~" => vuelta(!x, t).to_string(),
+            "<" => format!("{} {}", x < y, x == y),
+            _ if !(0..TIPOS[t].0 as i128).contains(&y) => "de más".into(),
+            "<<" => vuelta(x << y, t).to_string(),
+            _ => vuelta(x >> y, t).to_string(),
+        });
+    }
+    let (d, bin) = compila("cuentas");
+    let ruta = d.join("cuentas.txt");
+    std::fs::write(&ruta, lineas.join("\n")).unwrap();
+    let o = Command::new(&bin).arg(ruta.strip_prefix(repo()).unwrap()).current_dir(repo()).output().unwrap();
+    assert!(o.status.success(), "{}", String::from_utf8_lossy(&o.stderr));
+    let sale = String::from_utf8(o.stdout).unwrap();
+    let suyas: Vec<&str> = sale.lines().collect();
+    assert_eq!(suyas.len(), lineas.len());
+    let mal: Vec<String> = (0..lineas.len()).filter(|i| suyas[*i] != esperado[*i])
+        .map(|i| format!("{}: pacto {:?}, rust {:?}", lineas[i], suyas[i], esperado[i])).collect();
+    assert!(mal.is_empty(), "{} distintas:\n{}", mal.len(), mal.iter().take(30).cloned().collect::<Vec<_>>().join("\n"));
 }

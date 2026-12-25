@@ -674,7 +674,13 @@ fn funcion_en_json(j: mut Json, f: ref Funcion) effects { alloc } {
 /// Un programa en JSON, con sus comprobaciones si se piden.
 pub fn en_json(m: ref Modelo, con: ref Option[Comprobaciones]) -> Text effects { alloc } {
     let mut j = json.nuevo(2);
-    json.abre(mut j, "", "{");
+    pon(ref m, ref con, "", mut j);
+    j.da
+}
+
+/// Lo mismo, dentro de otro JSON.
+pub fn pon(m: ref Modelo, con: ref Option[Comprobaciones], clave: Text, j: mut Json) effects { alloc } {
+    json.abre(mut j, clave, "{");
     json.texto(mut j, "modulo", ref m.nombre);
     json.tal_cual(mut j, "nivel", ref m.nivel);
     json.abre(mut j, "funciones", "[");
@@ -721,5 +727,4 @@ pub fn en_json(m: ref Modelo, con: ref Option[Comprobaciones]) -> Text effects {
         None => {},
     }
     json.cierra(mut j, "}");
-    j.da
 }

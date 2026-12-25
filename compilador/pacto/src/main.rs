@@ -309,7 +309,7 @@ fn main() -> ExitCode {
 
 fn principal() -> ExitCode {
     let argv: Vec<String> = std::env::args().skip(1).collect();
-    if propio::pedido() && argv.first().is_some_and(|a| ["check", "build", "resumen", "explica", "modelo", "enlazar"].contains(&a.as_str())) {
+    if propio::pedido() && argv.first().is_some_and(|a| ["check", "build", "resumen", "explica", "modelo", "enlazar", "traza"].contains(&a.as_str())) {
         return propio::lanza(&argv);
     }
     if propio::pedido() && argv.len() > 1 && argv[0] == "run" {
