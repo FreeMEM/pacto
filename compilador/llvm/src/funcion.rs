@@ -792,6 +792,12 @@ impl F<'_, '_> {
                 };
                 self.en_rango(&l, &p, &i, it)
             }
+            "llave.print_error" => {
+                self.c.i("call void @pacto_a_errores(i32 1)");
+                self.intrinseco("llave.print", ops, pos, dest);
+                self.c.i("call void @pacto_a_errores(i32 0)");
+                "0".into()
+            }
             "llave.print" => {
                 let t = self.tipo_op(&ops[1]);
                 // Un número o un Bool se escriben sin reservar memoria (F3.4).

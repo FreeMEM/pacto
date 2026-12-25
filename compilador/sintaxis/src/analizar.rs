@@ -832,7 +832,7 @@ impl Parser {
         let tk = self.cur().tk.clone();
         let simple = match &tk {
             Tk::Int(n) => Some(ExprK::Int(*n)),
-            Tk::Float(x) => Some(ExprK::Float(*x)),
+            Tk::Float(x, _) => Some(ExprK::Float(*x)),
             Tk::Str(s) => Some(ExprK::Str(s.clone())),
             Tk::Kw("true") => Some(ExprK::Bool(true)),
             Tk::Kw("false") => Some(ExprK::Bool(false)),

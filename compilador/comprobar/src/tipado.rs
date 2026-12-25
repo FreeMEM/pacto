@@ -1643,7 +1643,7 @@ impl<'p> Tipador<'p> {
                     continue;
                 }
                 let x = self.expr(&a.expr, None, false, false);
-                let x = if nombre == "print" || self.base(&x.ty) == TN::Text {
+                let x = if matches!(nombre, "print" | "print_error") || self.base(&x.ty) == TN::Text {
                     x
                 } else {
                     let p = x.pos;

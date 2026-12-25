@@ -36,6 +36,15 @@ type R<T> = Result<T, Ctl>;
 /// Cómo acabó `main`: código de salida y, si devolvió `Err`, su texto; o el fallo que lo paró.
 pub type Final = Result<(i32, Option<String>), Diag>;
 
+/// Con qué código acaba un programa según lo que da `main`: su `U8`, si lo da, o 0.
+fn codigo(v: &Valor) -> i32 {
+    match v {
+        Valor::Int(n) => *n as i32,
+        Valor::Enum(e) if e.variante == "Ok" => e.vals.first().map_or(0, codigo),
+        _ => 0,
+    }
+}
+
 /// Un lugar donde se lee y se escribe: una variable, un campo o una posición de lista.
 #[derive(Clone)]
 enum Lugar {
@@ -75,6 +84,8 @@ pub struct Interprete<'p> {
     enums: Vec<String>,
     contracts: bool,
     fn_stack: Vec<String>,
+    /// Si `print_error` va a la salida de errores de verdad. Si no, sale con lo demás, como en la traza.
+    pub errores_aparte: bool,
     pub eventos: Vec<Value>,
     max_events: usize,
     max_depth: usize,
@@ -134,6 +145,7 @@ impl<'p> Interprete<'p> {
             contracts: prog.nivel >= 1,
             fn_stack: vec![],
             eventos: vec![],
+            errores_aparte: false,
             max_events: 3000,
             max_depth: 2000,
             niveles: 0,
@@ -294,7 +306,7 @@ impl<'p> Interprete<'p> {
         }
         match self.call(main, args, main.pos) {
             Ok(Valor::Enum(e)) if e.enumeracion == "Result" && e.variante == "Err" => Ok((1, Some(show(&e.vals[0])))),
-            Ok(_) => Ok((0, None)),
+            Ok(v) => Ok((codigo(&v), None)),
             Err(Ctl::Trap(d)) => Err(d),
             Err(_) => unreachable!("call recoge los return, y los bucles sus break"),
         }
@@ -1165,7 +1177,12 @@ impl<'p> Interprete<'p> {
         };
         let io_err = |v: &str, vals: Vec<Valor>| err(enumv("IoError", v, vals));
         match name {
-            "print" => {
+            "print_error" if self.errores_aparte => {
+                let _ = self.salida.flush();
+                eprintln!("{}", show(&a[0]));
+                Ok(Valor::Unit)
+            }
+            "print" | "print_error" => {
                 let _ = writeln!(self.salida, "{}", show(&a[0]));
                 let _ = self.salida.flush();
                 Ok(Valor::Unit)

@@ -884,7 +884,7 @@ impl<'a> Comprobador<'a> {
                     let n = self.base_of(&t).map(|b| b.name);
                     let sin_reservar = match n.as_deref() {
                         None | Some("Text") => true,
-                        Some(n) => nombre == "print" && (crate::tipos::es_entero(n) || matches!(n, "F32" | "F64" | "Bool" | "IntLit" | "FloatLit")),
+                        Some(n) => matches!(nombre, "print" | "print_error") && (crate::tipos::es_entero(n) || matches!(n, "F32" | "F64" | "Bool" | "IntLit" | "FloatLit")),
                     };
                     if !sin_reservar {
                         self.need_effect("alloc", a.pos, "convertir en texto lo que no es un número");

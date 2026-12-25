@@ -55,7 +55,7 @@ fn fichas(fuente: &str) -> String {
     for t in toks {
         let (clase, texto) = match &t.tk {
             Tk::Int(n) => ("entero", n.to_string()),
-            Tk::Float(x) => ("decimal", x.to_string()),
+            Tk::Float(x, _) => ("decimal", x.to_string()),
             Tk::Str(x) => ("texto", x.clone()),
             Tk::Ident(x) => ("nombre", x.clone()),
             Tk::Region(x) => ("region", x.clone()),

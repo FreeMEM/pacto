@@ -60,7 +60,9 @@ pub fn huella(fuente: &str) -> String {
     let mut h = Sha256::new();
     if let Ok((toks, _)) = pacto_sintaxis::lexico::tokenize(fuente) {
         for t in toks {
-            h.update(format!("{:?}\n", t.tk).as_bytes());
+            // Un decimal, por su valor: así no cambia el hash de lo que ya había.
+            let t = if let pacto_sintaxis::lexico::Tk::Float(x, _) = t.tk { format!("Float({x:?})\n") } else { format!("{:?}\n", t.tk) };
+            h.update(t.as_bytes());
         }
     }
     h.finalize().iter().map(|b| format!("{b:02x}")).collect()
@@ -149,9 +151,10 @@ fn resumen(f: &Frente) -> u8 {
 const LIMITE_TRAZA: f64 = 10.0;
 
 /// Ejecuta `main` con la salida y la entrada dadas: eventos, código y diagnóstico de fallo si lo hubo.
-fn ejecutar(prog: &Programa, raiz: &str, negar: &[String], opciones: &[String], limite: Option<f64>, salida: Box<dyn Write + '_>,
+fn ejecutar(prog: &Programa, raiz: &str, negar: &[String], opciones: &[String], limite: Option<f64>, aparte: bool, salida: Box<dyn Write + '_>,
             entrada: Box<dyn BufRead + '_>) -> (Vec<Value>, pacto_ejecutar::Final) {
     let mut it = Interprete::nuevo(prog, Path::new(raiz), salida, entrada, limite);
+    it.errores_aparte = aparte;
     let r = it.ejecutar_main(negar, opciones);
     (std::mem::take(&mut it.eventos), r)
 }
@@ -173,7 +176,7 @@ fn traza(path: &str, f: &Frente, raiz: &str, negar: &[String], entrada: String, 
     } else if !correr {
         Value::Null
     } else {
-        let (ev, r) = ejecutar(prog, raiz, negar, &[], Some(limite), Box::new(&mut out), Box::new(std::io::Cursor::new(entrada.into_bytes())));
+        let (ev, r) = ejecutar(prog, raiz, negar, &[], Some(limite), false, Box::new(&mut out), Box::new(std::io::Cursor::new(entrada.into_bytes())));
         eventos = ev;
         match r {
             Ok((c, err)) => {
@@ -346,7 +349,7 @@ fn principal() -> ExitCode {
         return ExitCode::from(construir::compilar_y_ejecutar(&f, path, &raiz, &negar, limite, opciones));
     }
     let stdin = std::io::stdin();
-    let (_, r) = ejecutar(prog, &raiz, &negar, opciones, limite, Box::new(std::io::stdout()), Box::new(stdin.lock()));
+    let (_, r) = ejecutar(prog, &raiz, &negar, opciones, limite, true, Box::new(std::io::stdout()), Box::new(stdin.lock()));
     match r {
         Err(d) => {
             if como_json {

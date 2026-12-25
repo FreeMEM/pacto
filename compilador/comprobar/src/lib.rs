@@ -396,8 +396,10 @@ impl<'a> Comprobador<'a> {
                 self.err("E0801", "main", "main solo recibe llaves: cada parámetro debe ser Key[...]", p.pos);
             }
         }
-        if main.ret.nombre != "()" && main.ret.nombre != "Result" {
-            self.err("E0801", "main", "main devuelve () o Result[(), E]", main.pos);
+        // Un U8 es el código con el que acaba el programa.
+        let da = if main.ret.nombre == "Result" { main.ret.args.first().unwrap_or(&main.ret) } else { &main.ret };
+        if da.nombre != "()" && da.nombre != "U8" {
+            self.err("E0801", "main", "main devuelve (), U8, Result[(), E] o Result[U8, E]", main.pos);
         }
     }
 

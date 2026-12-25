@@ -1,16 +1,17 @@
 //! Trampas (fallos en ejecución, código 3) y la salida estándar con búfer.
 
 use crate::{cad, Texto};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Mutex, OnceLock};
 
 /// El búfer de la salida: fijo, para que escribir no reserve memoria (F3.4: un programa sin `alloc` no reserva).
 const TAM_SALIDA: usize = 1 << 16;
 static SALIDA: Mutex<([u8; TAM_SALIDA], usize)> = Mutex::new(([0; TAM_SALIDA], 0));
 
-/// Escribe todo `b` en la salida estándar, sin búfer de por medio.
-fn escribe_ya(mut b: &[u8]) {
+/// Escribe todo `b` en el descriptor `fd`, sin búfer de por medio.
+fn escribe_ya(fd: i32, mut b: &[u8]) {
     while !b.is_empty() {
-        let n = unsafe { libc::write(1, b.as_ptr() as *const libc::c_void, b.len()) };
+        let n = unsafe { libc::write(fd, b.as_ptr() as *const libc::c_void, b.len()) };
         if n <= 0 {
             if n < 0 && std::io::Error::last_os_error().kind() == std::io::ErrorKind::Interrupted {
                 continue;
@@ -43,16 +44,31 @@ pub unsafe extern "C" fn pacto_fichero(n: u32, ruta: *const u8, rl: u64, fuente:
     o[i] = (unsafe { cad(ruta, rl) }.to_string(), pacto_sintaxis::py::splitlines(unsafe { cad(fuente, fl) }));
 }
 
-/// Escribe en la salida estándar (con un búfer de 64 KiB).
+/// Si lo que se escribe va a la salida de errores.
+static A_ERRORES: AtomicBool = AtomicBool::new(false);
+
+/// `print_error`: lo que se escriba hasta la llamada con 0 va a la salida de errores, detrás de lo ya escrito.
+#[unsafe(no_mangle)]
+pub extern "C" fn pacto_a_errores(si: i32) {
+    if si != 0 {
+        vacia();
+    }
+    A_ERRORES.store(si != 0, Ordering::Relaxed);
+}
+
+/// Escribe en la salida estándar (con un búfer de 64 KiB), o en la de errores si toca, sin él.
 pub fn escribe(b: &[u8]) {
+    if A_ERRORES.load(Ordering::Relaxed) {
+        return escribe_ya(2, b);
+    }
     let mut s = SALIDA.lock().unwrap_or_else(|e| e.into_inner());
     let (buf, len) = &mut *s;
     if *len + b.len() > TAM_SALIDA {
-        escribe_ya(&buf[..*len]);
+        escribe_ya(1, &buf[..*len]);
         *len = 0;
     }
     if b.len() > TAM_SALIDA {
-        escribe_ya(b);
+        escribe_ya(1, b);
     } else {
         buf[*len..*len + b.len()].copy_from_slice(b);
         *len += b.len();
@@ -62,7 +78,7 @@ pub fn escribe(b: &[u8]) {
 pub fn vacia() {
     let mut s = SALIDA.lock().unwrap_or_else(|e| e.into_inner());
     let (buf, len) = &mut *s;
-    escribe_ya(&buf[..*len]);
+    escribe_ya(1, &buf[..*len]);
     *len = 0;
 }
 

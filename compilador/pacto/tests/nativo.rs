@@ -446,7 +446,7 @@ fn otro_destino_da_lo_mismo(destino: &str, rt: &Path, lanzar: impl Fn(&Path) -> 
         }
     }
     // Los decimales (F3.2), las vistas (F3.3), los arrays (F3.4), los módulos (F5) y los genéricos (F8), contra su `.esperado`: IEEE 754 sin `fast-math` da lo mismo en todos.
-    let mut flot: Vec<String> = ["flotante", "vistas", "arrays", "bits", "modulos", "par", "genericos", "abrir", "bucles", "saca", "textos"].iter()
+    let mut flot: Vec<String> = ["flotante", "vistas", "arrays", "bits", "modulos", "par", "genericos", "abrir", "bucles", "saca", "textos", "salida"].iter()
         .flat_map(|d| std::fs::read_dir(repo().join("compilador/oro").join(d)).unwrap())
         .map(|f| f.unwrap().path()).filter(|p| p.extension().is_some_and(|e| e == "pacto"))
         .map(|p| p.strip_prefix(repo()).unwrap().to_str().unwrap().to_string()).collect();

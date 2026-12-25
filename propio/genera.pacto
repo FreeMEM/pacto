@@ -1023,6 +1023,12 @@ fn de_llave(g: mut Gen, x: mut Escribe, p: ref Paso, k: U32) -> Text effects { a
         escribe(mut g, mut x, arg(ref g, ref p, 1));
         return "0";
     }
+    if como == "print_error" {
+        linea(mut x.c, "call void @pacto_a_errores(i32 1)");
+        escribe(mut g, mut x, arg(ref g, ref p, 1));
+        linea(mut x.c, "call void @pacto_a_errores(i32 0)");
+        return "0";
+    }
     if como == "now_ms" { return da(mut x.c, "call i64 @pacto_now_ms()"); }
     if como == "read_line" {
         let o = a_cero(mut x.c, ref "%vec");
@@ -1321,8 +1327,8 @@ fn entra(g: mut Gen, rutas: ref List[Text], fuentes: ref List[Text], d: Destino)
         let otro = dos_fijos(mut g, ref "el programa no tiene fn main");
         linea(mut c, f"call void @pacto_trampa_fija({uno}, {otro}, i32 0, i32 0, ptr null, i64 0)");
     } else {
-        llama_a_main(mut g, mut c, suya, ref carpeta);
-        linea(mut c, "call void @pacto_salir(i32 0)");
+        let codigo = llama_a_main(mut g, mut c, suya, ref carpeta);
+        linea(mut c, f"call void @pacto_salir(i32 {codigo})");
     }
     linea(mut c, "unreachable");
     // La libc de WASI llama así a la `main` que recibe argumentos.
@@ -1331,7 +1337,8 @@ fn entra(g: mut Gen, rutas: ref List[Text], fuentes: ref List[Text], d: Destino)
     [[f"define i32 @{como}(i32 %argc, ptr %argv) {{", "entry:"], entrada, sale, ["}"]]
 }
 
-fn llama_a_main(g: mut Gen, c: mut Cuerpo, k: U64, carpeta: ref Text) effects { alloc } {
+/// Llama a `main` con lo que pide. Da el código con el que acaba el programa: el `U8` que devuelve, o 0.
+fn llama_a_main(g: mut Gen, c: mut Cuerpo, k: U64, carpeta: ref Text) -> Text effects { alloc } {
     let f = g.m.funciones[k].copy();
     let locales = g.m.t.funciones[k - g.m.t.refinados.len()].locales.copy();
     let mut con_opciones = false;
@@ -1376,7 +1383,8 @@ fn llama_a_main(g: mut Gen, c: mut Cuerpo, k: U64, carpeta: ref Text) effects { 
     let como = ty(mut g, f.da);
     let r = da(mut c, f"call {como} @\"p.main\"({args})");
     let t = norma(mut g, f.da);
-    if g.moldes[t].de != De.Resultado { return; }
+    if g.moldes[t].de == De.Entero { return da(mut c, f"zext i8 {r} to i32"); }
+    if g.moldes[t].de != De.Resultado { return "0"; }
     let p = reserva(mut c, ref como);
     linea(mut c, f"store {como} {r}, ptr {p}");
     let cual = lee(mut c, ref "i32", ref p);
@@ -1391,6 +1399,10 @@ fn llama_a_main(g: mut Gen, c: mut Cuerpo, k: U64, carpeta: ref Text) effects { 
     linea(mut c, f"call void @pacto_error_main(ptr {en})");
     linea(mut c, "unreachable");
     pon(mut c, ref bien);
+    if que(mut g, moldes.arg(ref g, t, 0)) != De.Entero { return "0"; }
+    let d = carga(mut g, mut c, t, ref p, 0, 0);
+    let v = lee(mut c, ref "i8", ref d);
+    da(mut c, f"zext i8 {v} to i32")
 }
 
 /// En orden, como las lleva el programa.

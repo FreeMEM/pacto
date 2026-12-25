@@ -382,9 +382,13 @@ pub fn mira_main(c: mut Comprobador) effects { alloc } {
         }
     }
     let da = devuelve(mut c, n);
-    let da = tipos.nombre(ref c.t, da);
+    // Un U8 es el código con el que acaba el programa.
+    let es_result = tipos.nombre(ref c.t, da) == c.t.s.resultado and tipos.cuantos(ref c.t, da) > 0;
+    let da = if es_result { tipos.arg(ref c.t, da, 0) } else { da };
     let f = ficha(ref c, n);
-    if da != c.t.s.unidad and da != c.t.s.resultado { mal(mut c, "E0801", "main devuelve () o Result[(), E]", f); }
+    if da != c.t.b.unidad and da != c.t.b.u8 {
+        mal(mut c, "E0801", "main devuelve (), U8, Result[(), E] o Result[U8, E]", f);
+    }
 }
 
 fn apunta_variantes(c: mut Comprobador, n: U32, x: U32) effects { alloc } {

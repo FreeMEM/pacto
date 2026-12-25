@@ -1692,6 +1692,7 @@ pub fn metodo_de_llave(c: mut Comprobador, llave: ref Text, m: ref Text) -> Opti
     let clase = c.t.s.llave;
     match f"{llave}.{m}" {
         "Console.print" => Some(DeLlave { efecto: "console.print", aridad: 1, da: unidad }),
+        "Console.print_error" => Some(DeLlave { efecto: "console.print", aridad: 1, da: unidad }),
         "Console.read_line" => Some(DeLlave { efecto: "console.read", aridad: 0, da: uno(mut c, opcion, b) }),
         "FsRead.read_text" => Some(DeLlave { efecto: "fs.read", aridad: 1, da: dos(mut c, res, b, ioerror) }),
         "FsRead.list" => {
@@ -1763,7 +1764,9 @@ fn usa_llave(c: mut Comprobador, n: U32, b: U32, m: ref Text) -> U32 effects { a
         let suyo = base_de(mut c, t);
         if suyo == 0 { continue; }
         let q = tipos.nombre(ref c.t, suyo);
-        if q == c.t.s.texto or (m == "print" and (es_numero(ref c, q) or q == c.t.s.logico)) { continue; }
+        if q == c.t.s.texto or ((m == "print" or m == "print_error") and (es_numero(ref c, q) or q == c.t.s.logico)) {
+            continue;
+        }
         pide_efecto(mut c, ref "alloc", donde, "convertir en texto lo que no es un número");
     }
     deja_de_mirar(mut c, antes);

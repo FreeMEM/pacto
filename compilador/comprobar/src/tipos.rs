@@ -114,6 +114,8 @@ pub fn metodo_llave(kind: &str, metodo: &str) -> Option<(Option<&'static str>, u
     let res = |a: Ty, b: Ty| ty_args("Result", vec![Some(a), Some(b)]);
     Some(match (kind, metodo) {
         ("Console", "print") => (Some("console.print"), 1, ty("()")),
+        // Como print, en la salida de errores.
+        ("Console", "print_error") => (Some("console.print"), 1, ty("()")),
         ("Console", "read_line") => (Some("console.read"), 0, opt(ty("Text"))),
         ("FsRead", "read_text") => (Some("fs.read"), 1, res(ty("Text"), ty("IoError"))),
         ("FsRead", "list") => (Some("fs.read"), 1, res(ty_args("List", vec![Some(ty("Text"))]), ty("IoError"))),
