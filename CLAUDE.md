@@ -78,6 +78,8 @@ bancos/medir.sh                          # Pacto contra C, C afinado y Rust; esc
 El compilador escrito en Pacto, pieza a pieza (decidido el 2026-12-24): primero lo que necesita `pacto fmt` (léxico, analizador y formato), después el comprobador, hasta que se compile a sí mismo. Cada pieza tiene que dar lo mismo que la de Rust en todos los `.pacto` del repositorio: `compilador/pacto/tests/propio.rs`.
 
 - `lexico.pacto` (hecho): fichas con su posición y sus bytes, y los comentarios aparte. `fichas.pacto` las escribe, para la prueba. Al cambiar `sintaxis/src/lexico.rs` hay que cambiarlo también aquí. Las letras de fuera del ASCII que valen en un nombre son las latinas, griegas y cirílicas; en Rust, las de cualquier alfabeto.
+- `analizador.pacto` (hecho): `analiza(ref fuente) -> Result[Leido, Fallo]`, con los mismos errores que `sintaxis/src/analizar.rs` (al cambiar uno hay que cambiar el otro). El árbol es una lista plana: un `Nodo` lleva su `forma`, su ficha y dónde están sus hijos en `Arbol.hijos`; el 0 es "no hay". Guarda lo escrito (paréntesis, `x += 1`, `let … else`, `f"…"`), que el de Rust convierte al leer, porque el formato lo necesita. Cada función deja su nodo en `pila` y `cierra` junta los que hay desde `base` como hijos de otro. `arbol.pacto` lo escribe, ya convertido, para la prueba, que lo compara con el de Rust (`pacto/tests/arbol/`) en todos los programas, en `sueltos.txt` y en 2000 programas estropeados al azar, siempre los mismos (`PACTO_ESTROPEADOS=20000` para más). Diferencia conocida: en un error, un número con decimales sale como está escrito.
+- Falta el formato (`pacto fmt`).
 
 ## El resto del repositorio
 
@@ -109,7 +111,7 @@ Límites conocidos del compilador: el patio, un archivo; niveles 2 y 3 se compor
 
 ## Siguientes pasos posibles
 
-1. `pacto fmt` escrito en Pacto (`propio/`): falta el analizador y el formato. Después, el comprobador, hasta que Pacto se compile a sí mismo; luego, un servidor web pequeño (red y muchos a la vez), para AliadaOS.
+1. `pacto fmt` escrito en Pacto (`propio/`): falta el formato. Después, el comprobador, hasta que Pacto se compile a sí mismo; luego, un servidor web pequeño (red y muchos a la vez), para AliadaOS.
 2. Preparar el Show HN (el patio ya está en https://freemem.github.io/pacto/).
 3. Desarrollo visual en el estudio: crear funciones como fichas, arrastrar llaves, contratos como frases.
 4. Rasgos y genéricos de usuario, o pruebas por propiedades (nivel 2).

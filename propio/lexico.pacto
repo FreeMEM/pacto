@@ -6,10 +6,12 @@ module propio.lexico level 1
 pub enum Clase { Entero, Decimal, Texto, Nombre, Region, Clave, Signo, Fin }
 
 /// Un trozo del programa con significado. `texto` es lo que vale: un texto, sin comillas y con sus escapes resueltos; un
-/// número, sin los '_'. `desde` y `hasta`, sus bytes en el fuente.
+/// número, sin los '_'. `mayuscula`, si es un nombre que empieza por una (así se escriben los tipos). `desde` y `hasta`, sus
+/// bytes en el fuente.
 pub type Ficha {
     clase: Clase,
     texto: Text,
+    mayuscula: Bool,
     linea: U64,
     columna: U64,
     desde: U64,
@@ -37,9 +39,10 @@ pub type Lexico {
     comentarios: List[Comentario],
 }
 
-/// Un f"…" sin cerrar: cuántas llaves hay abiertas dentro de su { } y dónde empezó.
+/// Un f"…" sin cerrar: cuántas llaves hay abiertas dentro de su { }, cuántas fichas había al abrirla y dónde empezó.
 type Abierto {
     llaves: U64,
+    fichas: U64,
     linea: U64,
     columna: U64,
 }
@@ -102,6 +105,19 @@ fn letra(b: ref List[U8], i: U64) -> U64 {
     if suelta or (n >= 192 and n != 215 and n != 247 and n < 706) or (n >= 880 and n < 1328 and n != 894 and n != 1154) { 2 } else { 0 }
 }
 
+/// Si la letra que empieza en `i` es mayúscula. Del latino, hasta la 'ſ'; del griego y del cirílico, las del alfabeto.
+fn es_mayuscula(b: ref List[U8], i: U64) -> Bool {
+    let c: U64 = byte(ref b, i);
+    if c < 128 { return c >= 65 and c <= 90; }
+    if c < 194 or c > 223 { return false; }
+    let n = (c - 192) * 64 + byte(ref b, i + 1) % 64;
+    // Van por parejas, la mayúscula delante, salvo en dos tramos, donde cae en los impares.
+    let impares = (n >= 313 and n <= 328) or (n >= 377 and n <= 382);
+    if n >= 256 and n < 383 { return n != 312 and n != 329 and (n == 376 or (n % 2 == 1) == impares); }
+    (n >= 192 and n <= 222 and n != 215) or n == 902 or (n >= 904 and n <= 939 and n != 907 and n != 909 and n != 912 and n != 930)
+        or (n >= 1024 and n <= 1071)
+}
+
 /// Dónde acaba el nombre que empieza en `i`.
 fn fin_de_nombre(b: ref List[U8], desde: U64) -> U64 {
     let mut i = desde;
@@ -133,7 +149,8 @@ fn avanza(l: mut Lector, hasta: U64) {
 
 /// Apunta la ficha que va de donde está el lector hasta el byte `hasta`, y pasa por delante.
 fn apunta(l: mut Lector, clase: Clase, texto: Text, hasta: U64) effects { alloc } {
-    l.da.fichas.push(Ficha { clase: clase, texto: texto, linea: l.linea, columna: l.columna, desde: l.i, hasta: hasta });
+    let mayuscula = clase == Clase.Nombre and es_mayuscula(ref l.b, l.i);
+    l.da.fichas.push(Ficha { clase: clase, texto: texto, mayuscula: mayuscula, linea: l.linea, columna: l.columna, desde: l.i, hasta: hasta });
     avanza(mut l, hasta);
 }
 
@@ -196,6 +213,7 @@ fn sigue_f(l: mut Lector) -> Result[(), Fallo] effects { alloc } {
         let _cerrado = l.efes.pop();
     } else {
         avanza(mut l, hasta + 1);
+        l.efes[n].fichas = l.da.fichas.len();
     }
     Ok(())
 }
@@ -214,21 +232,38 @@ fn cifras(b: ref List[U8], desde: U64, rayas: Bool) -> U64 {
     i
 }
 
-fn numero(l: mut Lector) effects { alloc } {
+/// Si un entero, sin sus '_', cabe en 127 bits: es lo que cabe en el compilador.
+fn cabe(cifras: ref Text, hexadecimal: Bool) -> Bool effects { alloc } {
+    let b = cifras.bytes();
+    let mut i: U64 = 0;
+    while i < b.len() and b[i] == 48 { i += 1; }
+    let largo = b.len() - i;
+    if hexadecimal { return b.len() > 0 and (largo < 32 or (largo == 32 and b[i] < 56)); }
+    if largo != 39 { return largo < 39; }
+    trozo_de(ref b, i, b.len()) <= "170141183460469231731687303715884105727"
+}
+
+fn no_cabe(l: ref Lector, cifras: ref Text) -> Fallo effects { alloc } {
+    fallo("E0001", f"número no válido o demasiado grande: {cifras}", "", l.linea, l.columna)
+}
+
+fn numero(l: mut Lector) -> Result[(), Fallo] effects { alloc } {
     let i = l.i;
     if l.b[i] == 48 and byte(ref l.b, i + 1) == 120 {
         let mut j = i + 2;
         while es_hexadecimal(byte(ref l.b, j)) or byte(ref l.b, j) == 95 { j += 1; }
-        let t = sin_rayas(ref l.b, i, j);
-        apunta(mut l, Clase.Entero, t, j);
-        return;
+        let solas = sin_rayas(ref l.b, i + 2, j);
+        if not cabe(ref solas, true) { return Err(no_cabe(ref l, ref solas)); }
+        apunta(mut l, Clase.Entero, "0x" + solas, j);
+        return Ok(());
     }
     let mut j = cifras(ref l.b, i, true);
     // Un decimal lleva un punto y una cifra detrás: así `0..3` y `7.to_f64()` son enteros.
     if byte(ref l.b, j) != 46 or not es_cifra(byte(ref l.b, j + 1)) {
         let t = sin_rayas(ref l.b, i, j);
+        if not cabe(ref t, false) { return Err(no_cabe(ref l, ref t)); }
         apunta(mut l, Clase.Entero, t, j);
-        return;
+        return Ok(());
     }
     j = cifras(ref l.b, j + 1, true);
     let e = byte(ref l.b, j);
@@ -239,6 +274,7 @@ fn numero(l: mut Lector) effects { alloc } {
     }
     let t = sin_rayas(ref l.b, i, j);
     apunta(mut l, Clase.Decimal, t, j);
+    Ok(())
 }
 
 /// Si en `i` está escrito `t`.
@@ -282,11 +318,11 @@ pub fn lee(fuente: ref Text) -> Result[Lexico, Fallo] effects { alloc } {
             return Err(fallo("E0004", f"Pacto escribe '{palabra}' en lugar de '{signo}'", f"cambia '{signo}' por '{palabra}'",
                              l.linea, l.columna));
         }
-        if es_cifra(c) { numero(mut l); continue; }
+        if es_cifra(c) { numero(mut l)?; continue; }
         if letra(ref l.b, i) > 0 {
             let j = fin_de_nombre(ref l.b, i);
             if c == 102 and j == i + 1 and sigue == 34 {
-                l.efes.push(Abierto { llaves: 0, linea: l.linea, columna: l.columna });
+                l.efes.push(Abierto { llaves: 0, fichas: 0, linea: l.linea, columna: l.columna });
                 apunta(mut l, Clase.Signo, "f\"", i + 2);
                 sigue_f(mut l)?;
                 continue;
@@ -316,6 +352,10 @@ pub fn lee(fuente: ref Text) -> Result[Lexico, Fallo] effects { alloc } {
         if efes > 0 and c == 125 {
             if l.efes[efes - 1].llaves == 0 {
                 avanza(mut l, i + 1);
+                if l.efes[efes - 1].fichas == l.da.fichas.len() {
+                    return Err(fallo("E0001", "unas llaves vacías no dicen qué escribir",
+                                     "para escribir una llave en un texto con f, ponla dos veces: '{{'", l.linea, l.columna));
+                }
                 sigue_f(mut l)?;
                 continue;
             }

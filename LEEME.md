@@ -36,7 +36,7 @@ Ejecuta los ejemplos desde esta carpeta, por ejemplo: `compilador/target/release
 
 - [Chipnotik](https://github.com/FreeMEM/chipnotik) toca música de ordenadores de 8 y 16 bits. Los formatos, los chips de sonido y los procesadores están escritos en Pacto.
 - [Retinotik](https://github.com/FreeMEM/retinotik) es un reproductor de vídeo sobre FFmpeg y libass.
-- El propio compilador, poco a poco: `propio/` ya tiene el léxico, y una prueba lo compara con el de Rust.
+- El propio compilador, poco a poco: `propio/` ya tiene el léxico y el analizador, y unas pruebas los comparan con los de Rust.
 
 ## Tareas del repositorio
 
@@ -53,7 +53,7 @@ cargo tareas estudio   # estudio/datos.json y estudio/index.html
 ## Contenido
 
 - `compilador/`: el compilador (sintaxis, comprobador, intérprete, MIR, LLVM y la biblioteca de ejecución) y sus pruebas. `compilador/oro/casos/` guarda lo que respondía el prototipo en Python a cada programa: el compilador sigue dando lo mismo.
-- `propio/`: el compilador escrito en Pacto. De momento, el léxico.
+- `propio/`: el compilador escrito en Pacto. De momento, el léxico y el analizador.
 - `ejemplos/`: programas que funcionan. `fallos/`: programas que ponen a prueba las reglas.
 - `patio/`: patio de juegos. El compilador, compilado a WebAssembly (`pacto.wasm`), corre en el navegador con un disco en memoria. Para probarlo en local, sirve la carpeta con cualquier servidor web y abre su dirección.
 - `estudio/`: Pacto Estudio, la interfaz visual (`index.html` se genera desde `plantilla.html` y `datos.json`).

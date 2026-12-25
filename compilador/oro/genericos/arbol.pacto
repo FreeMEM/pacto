@@ -1,0 +1,23 @@
+module arbol level 1
+
+// Un tipo se puede contener a sí mismo dentro de una lista, que va aparte. Y un genérico, llevar otro igual.
+enum Cuenta { Numero(n: I64), Suma(partes: List[Cuenta]) }
+type Par[A, B] { primero: A, segundo: B }
+
+fn vale(c: ref Cuenta) -> I64 {
+    match c {
+        Cuenta.Numero(n) => n,
+        Cuenta.Suma(partes) => {
+            let mut s = 0;
+            for p in partes { s += vale(ref p); }
+            s
+        },
+    }
+}
+
+fn main(out: Key[Console]) effects { console.print, alloc } {
+    let c = Cuenta.Suma([Cuenta.Numero(1), Cuenta.Suma([Cuenta.Numero(20), Cuenta.Numero(300)]), Cuenta.Suma([])]);
+    out.print(vale(ref c));
+    let p = Par { primero: Par { primero: 1, segundo: "dos" }, segundo: c };
+    out.print(f"{p.primero.segundo} {vale(ref p.segundo)}");
+}

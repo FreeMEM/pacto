@@ -1,0 +1,458 @@
+module propio.arbol level 1
+
+// Escribe el árbol de cada fichero que se le diga, un nodo por línea y con lo que está escrito cambiado por lo que quiere
+// decir (`x += 1` por `x = x + 1`): es lo que lee la prueba que compara este analizador con el de Rust.
+
+use propio.lexico
+use propio.lexico.{Ficha}
+use propio.analizador
+use propio.analizador.{Arbol, Forma, Leido, hijo}
+
+fn palabra(l: ref Leido, i: U64) -> Text effects { alloc } { l.fichas[i].texto.copy() }
+
+/// Los nombres de una ruta de `cuantos`, unidos por puntos.
+fn nombres(l: ref Leido, ficha: U64, cuantos: U64) -> Text effects { alloc } {
+    let mut t = palabra(ref l, ficha);
+    for k in 1..cuantos { t = t + "." + l.fichas[ficha + k * 2].texto; }
+    t
+}
+
+fn ruta(l: ref Leido, n: U32) -> Text effects { alloc } { nombres(ref l, l.arbol.nodos[n].ficha, l.arbol.nodos[n].dato) }
+
+/// El nombre de un nodo que es un solo nombre.
+fn suyo(l: ref Leido, n: U32) -> Text effects { alloc } { palabra(ref l, l.arbol.nodos[n].ficha) }
+
+fn bytes(l: ref Leido, n: U32) -> Text effects { alloc } { l.fichas[l.arbol.nodos[n].ficha].texto.bytes().to_text() }
+
+fn modo(m: U64) -> Text { if m == 1 { "ref" } else if m == 2 { "mut" } else { "own" } }
+
+/// Apunta una línea, con el sitio de la ficha `i`.
+fn linea(s: mut List[Text], l: ref Leido, prof: U64, i: U64, que: Text) effects { alloc } {
+    s.push(f"{prof} {l.fichas[i].linea}:{l.fichas[i].columna} {que}");
+}
+
+/// Una línea y, debajo, todos los hijos del nodo, que son expresiones.
+fn con_hijos(s: mut List[Text], l: ref Leido, prof: U64, n: U32, que: Text) effects { alloc } {
+    linea(mut s, ref l, prof, l.arbol.nodos[n].ficha, que);
+    for k in 0..l.arbol.nodos[n].cuantos { expresion(mut s, ref l, prof + 1, hijo(ref l.arbol, n, k)); }
+}
+
+fn tipo(s: mut List[Text], l: ref Leido, prof: U64, n: U32) effects { alloc } {
+    let ficha: U64 = l.arbol.nodos[n].ficha;
+    let que = if l.arbol.nodos[n].dato == 0 { "()" } else if l.fichas[ficha].clase == lexico.Clase.Entero {
+        analizador.en_decimal(ref l.fichas[ficha].texto)
+    } else { ruta(ref l, n) };
+    linea(mut s, ref l, prof, ficha, f"tipo {que}");
+    for k in 0..l.arbol.nodos[n].cuantos { tipo(mut s, ref l, prof + 1, hijo(ref l.arbol, n, k)); }
+}
+
+fn patron(s: mut List[Text], l: ref Leido, prof: U64, n: U32) effects { alloc } {
+    let ficha: U64 = l.arbol.nodos[n].ficha;
+    let dato: U64 = l.arbol.nodos[n].dato;
+    let que = match l.arbol.nodos[n].forma {
+        Forma.PatronComodin => "comodin",
+        Forma.PatronNombre => f"liga {palabra(ref l, ficha)}",
+        Forma.PatronEntero => if dato == 1 { f"entero #-{palabra(ref l, ficha + 1)}#" } else { f"entero #{palabra(ref l, ficha)}#" },
+        Forma.PatronTexto => f"texto {bytes(ref l, n)}",
+        Forma.PatronLogico => f"logico {palabra(ref l, ficha)}",
+        _ => f"variante {ruta(ref l, n)}",
+    };
+    linea(mut s, ref l, prof, ficha, que);
+    for k in 0..l.arbol.nodos[n].cuantos { patron(mut s, ref l, prof + 1, hijo(ref l.arbol, n, k)); }
+}
+
+/// Los nombres ligados con `mut` en el patrón de un `let … else`: cada uno es un `let mut x = x;` delante del resto.
+fn copias(s: mut List[Text], l: ref Leido, prof: U64, n: U32) effects { alloc } {
+    let ficha: U64 = l.arbol.nodos[n].ficha;
+    if l.arbol.nodos[n].forma == Forma.PatronNombre and l.arbol.nodos[n].dato == 1 {
+        let x = palabra(ref l, ficha);
+        linea(mut s, ref l, prof, ficha, f"let mut {x}");
+        linea(mut s, ref l, prof + 1, ficha, f"variable {x}");
+    }
+    for k in 0..l.arbol.nodos[n].cuantos { copias(mut s, ref l, prof, hijo(ref l.arbol, n, k)); }
+}
+
+fn bloque(s: mut List[Text], l: ref Leido, prof: U64, n: U32) effects { alloc } {
+    if l.arbol.nodos[n].forma == Forma.Si {
+        // Un `else if`: un bloque que solo lleva ese `if`.
+        linea(mut s, ref l, prof, l.arbol.nodos[n].ficha, "bloque");
+        vale(mut s, ref l, prof + 1, n);
+        return;
+    }
+    linea(mut s, ref l, prof, l.arbol.nodos[n].ficha, "bloque");
+    resto(mut s, ref l, prof + 1, n, 0);
+}
+
+/// Lo que vale un bloque.
+fn vale(s: mut List[Text], l: ref Leido, prof: U64, n: U32) effects { alloc } {
+    s.push(f"{prof} vale");
+    expresion(mut s, ref l, prof + 1, n);
+}
+
+/// Las sentencias de un bloque desde la `desde`.
+fn resto(s: mut List[Text], l: ref Leido, prof: U64, n: U32, desde: U64) effects { alloc } {
+    let cuantos: U64 = l.arbol.nodos[n].cuantos;
+    for k in desde..cuantos {
+        let x = hijo(ref l.arbol, n, k);
+        if l.arbol.nodos[x].forma == Forma.Saca {
+            // Un `match` con dos brazos: lo que queda del bloque, y lo del `else`.
+            let ficha: U64 = l.arbol.nodos[x].ficha;
+            let otro: U64 = l.arbol.nodos[x].dato;
+            let suyo = hijo(ref l.arbol, x, 0);
+            s.push(f"{prof} vale");
+            linea(mut s, ref l, prof + 1, ficha, "segun");
+            expresion(mut s, ref l, prof + 2, hijo(ref l.arbol, x, 1));
+            linea(mut s, ref l, prof + 2, l.arbol.nodos[suyo].ficha, "brazo");
+            patron(mut s, ref l, prof + 3, suyo);
+            linea(mut s, ref l, prof + 3, ficha, "bloque");
+            copias(mut s, ref l, prof + 4, suyo);
+            resto(mut s, ref l, prof + 4, n, k + 1);
+            linea(mut s, ref l, prof + 2, otro, "brazo");
+            linea(mut s, ref l, prof + 3, otro, "comodin");
+            bloque(mut s, ref l, prof + 3, hijo(ref l.arbol, x, 2));
+            return;
+        }
+        if k + 1 == cuantos and l.arbol.nodos[n].dato == 1 { vale(mut s, ref l, prof, hijo(ref l.arbol, x, 0)); } else {
+            sentencia(mut s, ref l, prof, x);
+        }
+    }
+}
+
+fn sentencia(s: mut List[Text], l: ref Leido, prof: U64, n: U32) effects { alloc } {
+    let ficha: U64 = l.arbol.nodos[n].ficha;
+    let dato: U64 = l.arbol.nodos[n].dato;
+    match l.arbol.nodos[n].forma {
+        Forma.Let => {
+            linea(mut s, ref l, prof, ficha, f"let {if dato == 1 { "mut " } else { "" }}{suyo(ref l, hijo(ref l.arbol, n, 0))}");
+            let ann = hijo(ref l.arbol, n, 1);
+            if ann != 0 { tipo(mut s, ref l, prof + 1, ann); }
+            expresion(mut s, ref l, prof + 1, hijo(ref l.arbol, n, 2));
+        },
+        Forma.Abre => {
+            linea(mut s, ref l, prof, ficha, f"abre {ruta(ref l, hijo(ref l.arbol, n, 0))}");
+            let campos = hijo(ref l.arbol, n, 1);
+            for k in 0..l.arbol.nodos[campos].cuantos {
+                let c = hijo(ref l.arbol, campos, k);
+                let otro = hijo(ref l.arbol, c, 0);
+                let var = suyo(ref l, if otro == 0 { c } else { otro });
+                let cambia = if l.arbol.nodos[c].dato == 1 { "mut " } else { "" };
+                linea(mut s, ref l, prof + 1, l.arbol.nodos[c].ficha, f"campo {suyo(ref l, c)} {cambia}{var}");
+            }
+            expresion(mut s, ref l, prof + 1, hijo(ref l.arbol, n, 2));
+        },
+        Forma.Asigna => {
+            linea(mut s, ref l, prof, ficha, "asigna");
+            let destino = hijo(ref l.arbol, n, 0);
+            expresion(mut s, ref l, prof + 1, destino);
+            let signo = palabra(ref l, dato);
+            let mut p = prof + 1;
+            if signo != "=" {
+                // El signo sin su '='.
+                let b = signo.bytes();
+                linea(mut s, ref l, p, dato, f"binario {lexico.trozo_de(ref b, 0, b.len() - 1)}");
+                p += 1;
+                expresion(mut s, ref l, p, destino);
+            }
+            expresion(mut s, ref l, p, hijo(ref l.arbol, n, 1));
+        },
+        Forma.Retorna => {
+            linea(mut s, ref l, prof, ficha, "retorna");
+            let x = hijo(ref l.arbol, n, 0);
+            if x != 0 { expresion(mut s, ref l, prof + 1, x); }
+        },
+        Forma.Rompe => linea(mut s, ref l, prof, ficha, "rompe"),
+        Forma.Continua => linea(mut s, ref l, prof, ficha, "continua"),
+        _ => con_hijos(mut s, ref l, prof, n, f"suelta {dato}"),
+    }
+}
+
+/// Un `f"a{x}b"` es `"a" + x + "b"`, sin los trozos vacíos que no sean el primero.
+fn texto_f(s: mut List[Text], l: ref Leido, prof: U64, n: U32) effects { alloc } {
+    let ficha: U64 = l.arbol.nodos[n].ficha;
+    let mut partes: List[U32] = [];
+    for k in 0..l.arbol.nodos[n].cuantos {
+        let x = hijo(ref l.arbol, n, k);
+        if k == 0 or k % 2 == 1 or not l.fichas[l.arbol.nodos[x].ficha].texto.is_empty() { partes.push(x); }
+    }
+    let sumas = partes.len() - 1;
+    if sumas == 0 { linea(mut s, ref l, prof, ficha, f"texto {bytes(ref l, partes[0])}"); return; }
+    for k in 0..sumas { linea(mut s, ref l, prof + k, ficha, "binario +"); }
+    for k in 0..partes.len() {
+        let p = if k == 0 { prof + sumas } else { prof + sumas - k + 1 };
+        let x = analizador.sin_parentesis(ref l.arbol, partes[k]);
+        // Los trozos de texto están en los sitios pares, pero alguno se ha quitado: un texto del programa va entre fichas suyas.
+        if es_trozo(ref l, n, partes[k]) { expresion(mut s, ref l, p, x); } else {
+            linea(mut s, ref l, p, l.arbol.nodos[x].ficha, "metodo {}");
+            expresion(mut s, ref l, p + 1, x);
+        }
+    }
+}
+
+/// Si `x` es uno de los trozos de texto del `f"…"`, y no algo escrito entre llaves.
+fn es_trozo(l: ref Leido, n: U32, x: U32) -> Bool {
+    for k in 0..l.arbol.nodos[n].cuantos { if hijo(ref l.arbol, n, k) == x { return k % 2 == 0; } }
+    false
+}
+
+fn argumentos(s: mut List[Text], l: ref Leido, prof: U64, n: U32) effects { alloc } {
+    expresion(mut s, ref l, prof, hijo(ref l.arbol, n, 0));
+    for k in 1..l.arbol.nodos[n].cuantos {
+        let x = hijo(ref l.arbol, n, k);
+        con_hijos(mut s, ref l, prof, x, f"argumento {modo(l.arbol.nodos[x].dato)}");
+    }
+}
+
+fn expresion(s: mut List[Text], l: ref Leido, prof: U64, con: U32) effects { alloc } {
+    let n = analizador.sin_parentesis(ref l.arbol, con);
+    let ficha: U64 = l.arbol.nodos[n].ficha;
+    let dato: U64 = l.arbol.nodos[n].dato;
+    let cuantos: U64 = l.arbol.nodos[n].cuantos;
+    match l.arbol.nodos[n].forma {
+        Forma.Entero => linea(mut s, ref l, prof, ficha, f"entero #{palabra(ref l, ficha)}#"),
+        Forma.Decimal => linea(mut s, ref l, prof, ficha, f"decimal #{palabra(ref l, ficha)}#"),
+        Forma.Texto => linea(mut s, ref l, prof, ficha, f"texto {bytes(ref l, n)}"),
+        Forma.TextoF => texto_f(mut s, ref l, prof, n),
+        Forma.Logico => linea(mut s, ref l, prof, ficha, f"logico {palabra(ref l, ficha)}"),
+        Forma.Unidad => linea(mut s, ref l, prof, ficha, "unidad"),
+        Forma.Variable => linea(mut s, ref l, prof, ficha, f"variable {palabra(ref l, ficha)}"),
+        Forma.Viejo => con_hijos(mut s, ref l, prof, n, "viejo"),
+        Forma.Presta => con_hijos(mut s, ref l, prof, n, "presta"),
+        Forma.Elementos => con_hijos(mut s, ref l, prof, n, "elementos"),
+        Forma.Bloque => bloque(mut s, ref l, prof, n),
+        Forma.Inseguro => {
+            linea(mut s, ref l, prof, ficha, f"inseguro {bytes(ref l, hijo(ref l.arbol, n, 0))}");
+            bloque(mut s, ref l, prof + 1, hijo(ref l.arbol, n, 1));
+        },
+        Forma.Unario => con_hijos(mut s, ref l, prof, n, f"unario {palabra(ref l, ficha)}"),
+        Forma.Binario => con_hijos(mut s, ref l, prof, n, f"binario {palabra(ref l, ficha)}"),
+        Forma.Miembro => con_hijos(mut s, ref l, prof, n, f"miembro {palabra(ref l, dato)}"),
+        Forma.Indice => con_hijos(mut s, ref l, prof, n, "indice"),
+        Forma.Intenta => con_hijos(mut s, ref l, prof, n, "intenta"),
+        Forma.RegistroDado => {
+            linea(mut s, ref l, prof, ficha, f"registro {ruta(ref l, hijo(ref l.arbol, n, 0))}");
+            for k in 1..cuantos {
+                let x = hijo(ref l.arbol, n, k);
+                con_hijos(mut s, ref l, prof + 1, x, f"campo {suyo(ref l, x)}");
+            }
+        },
+        Forma.Llamada => { linea(mut s, ref l, prof, ficha, "llamada"); argumentos(mut s, ref l, prof + 1, n); },
+        Forma.Metodo => { linea(mut s, ref l, prof, ficha, f"metodo {palabra(ref l, dato)}"); argumentos(mut s, ref l, prof + 1, n); },
+        Forma.Si => {
+            linea(mut s, ref l, prof, ficha, "si");
+            expresion(mut s, ref l, prof + 1, hijo(ref l.arbol, n, 0));
+            bloque(mut s, ref l, prof + 1, hijo(ref l.arbol, n, 1));
+            let otro = hijo(ref l.arbol, n, 2);
+            if otro != 0 { bloque(mut s, ref l, prof + 1, otro); }
+        },
+        Forma.Segun => {
+            linea(mut s, ref l, prof, ficha, "segun");
+            expresion(mut s, ref l, prof + 1, hijo(ref l.arbol, n, 0));
+            for k in 1..cuantos {
+                let x = hijo(ref l.arbol, n, k);
+                linea(mut s, ref l, prof + 1, l.arbol.nodos[x].ficha, "brazo");
+                patron(mut s, ref l, prof + 2, hijo(ref l.arbol, x, 0));
+                expresion(mut s, ref l, prof + 2, hijo(ref l.arbol, x, 1));
+            }
+        },
+        Forma.Mientras => {
+            linea(mut s, ref l, prof, ficha, "mientras");
+            expresion(mut s, ref l, prof + 1, hijo(ref l.arbol, n, 0));
+            bloque(mut s, ref l, prof + 1, hijo(ref l.arbol, n, 1));
+        },
+        Forma.Para => {
+            linea(mut s, ref l, prof, ficha, f"para {palabra(ref l, dato)}");
+            expresion(mut s, ref l, prof + 1, hijo(ref l.arbol, n, 0));
+            let fin = hijo(ref l.arbol, n, 1);
+            if fin != 0 { expresion(mut s, ref l, prof + 1, fin); }
+            bloque(mut s, ref l, prof + 1, hijo(ref l.arbol, n, 2));
+            let con = hijo(ref l.arbol, n, 3);
+            if con != 0 {
+                s.push(f"{prof + 1} par");
+                lista_de_nombres(mut s, ref l, prof + 2, con, "con");
+            }
+        },
+        _ => s.push(f"{prof} ¿qué es esto?"),
+    }
+}
+
+/// Un nombre por línea; nada si la lista falta.
+fn lista_de_nombres(s: mut List[Text], l: ref Leido, prof: U64, n: U32, que: Text) effects { alloc } {
+    if n == 0 { return; }
+    for k in 0..l.arbol.nodos[n].cuantos {
+        let x = hijo(ref l.arbol, n, k);
+        linea(mut s, ref l, prof, l.arbol.nodos[x].ficha, f"{que} {suyo(ref l, x)}");
+    }
+}
+
+/// Las regiones, los parámetros de tipo y sus condiciones, cada cosa junta.
+fn corchetes(s: mut List[Text], l: ref Leido, prof: U64, n: U32) effects { alloc } {
+    if n == 0 { return; }
+    let a = ref l.arbol;
+    for f in [Forma.Region, Forma.ParamTipo] {
+        for k in 0..a.nodos[n].cuantos {
+            let x = hijo(ref a, n, k);
+            if a.nodos[x].forma == f {
+                linea(mut s, ref l, prof, a.nodos[x].ficha, f"{if f == Forma.Region { "region" } else { "param_tipo" }} {suyo(ref l, x)}");
+            }
+        }
+    }
+    for c in ["Copy", "Ord", "Num", "Size"] {
+        for k in 0..a.nodos[n].cuantos {
+            let x = hijo(ref a, n, k);
+            if a.nodos[x].forma != Forma.ParamTipo { continue; }
+            for j in 0..a.nodos[x].cuantos {
+                let suya = suyo(ref l, hijo(ref a, x, j));
+                // Un número se copia y se ordena.
+                if suya == c or (suya == "Num" and c != "Size") { s.push(f"{prof} {c} {suyo(ref l, x)}"); }
+            }
+        }
+    }
+}
+
+/// Lo escrito con `///` en las líneas de encima.
+fn doc(l: ref Leido, b: ref List[U8], linea: U64) -> Text effects { alloc } {
+    let mut t = "";
+    let mut busca = linea;
+    let mut k = l.comentarios.len();
+    while k > 0 {
+        k -= 1;
+        let c = ref l.comentarios[k];
+        if c.linea >= busca { continue; }
+        let es_doc = c.hasta >= c.desde + 3 and b[c.desde + 2] == 47;
+        if c.linea + 1 != busca or not es_doc { return t; }
+        let escrito = lexico.trozo_de(ref b, c.desde + 3, c.hasta);
+        t = if busca == linea { escrito.trim().copy() } else { escrito.trim() + " " + t };
+        busca -= 1;
+    }
+    t
+}
+
+fn funcion(s: mut List[Text], l: ref Leido, b: ref List[U8], prof: U64, n: U32, primera: U64) effects { alloc } {
+    let a = ref l.arbol;
+    let ficha: U64 = a.nodos[n].ficha;
+    linea(mut s, ref l, prof, ficha, f"fn {a.nodos[n].dato} {suyo(ref l, hijo(ref a, n, 0))}");
+    let p = prof + 1;
+    corchetes(mut s, ref l, p, hijo(ref a, n, 1));
+    let params = hijo(ref a, n, 2);
+    for k in 0..a.nodos[params].cuantos {
+        let x = hijo(ref a, params, k);
+        let r = hijo(ref a, x, 0);
+        let suya = if r == 0 { "-" } else { suyo(ref l, r) };
+        linea(mut s, ref l, p, a.nodos[x].ficha, f"param {suyo(ref l, x)} {modo(a.nodos[x].dato)} {suya}");
+        tipo(mut s, ref l, p + 1, hijo(ref a, x, 1));
+    }
+    let ret = hijo(ref a, n, 3);
+    if ret == 0 {
+        s.push(f"{p} da -");
+        linea(mut s, ref l, p + 1, ficha, "tipo ()");
+    } else if a.nodos[ret].forma == Forma.Prestado {
+        s.push(f"{p} da {suyo(ref l, hijo(ref a, ret, 0))}");
+        tipo(mut s, ref l, p + 1, hijo(ref a, ret, 1));
+    } else {
+        s.push(f"{p} da -");
+        tipo(mut s, ref l, p + 1, ret);
+    }
+    let efectos = hijo(ref a, n, 4);
+    if efectos != 0 {
+        for k in 0..a.nodos[efectos].cuantos {
+            let x = hijo(ref a, efectos, k);
+            linea(mut s, ref l, p, a.nodos[x].ficha, f"efecto {ruta(ref l, x)}");
+        }
+    }
+    let contratos = hijo(ref a, n, 5);
+    for f in [Forma.Requiere, Forma.Asegura] {
+        for k in 0..a.nodos[contratos].cuantos {
+            let x = hijo(ref a, contratos, k);
+            if a.nodos[x].forma != f { continue; }
+            let frase = hijo(ref a, x, 1);
+            let dice = if frase == 0 { "-" } else { bytes(ref l, frase) };
+            linea(mut s, ref l, p, a.nodos[x].ficha, f"{if f == Forma.Requiere { "requires" } else { "ensures" }} {dice}");
+            expresion(mut s, ref l, p + 1, hijo(ref a, x, 0));
+        }
+    }
+    let cuerpo = hijo(ref a, n, 6);
+    if cuerpo == 0 { linea(mut s, ref l, p, ficha, "bloque"); } else { bloque(mut s, ref l, p, cuerpo); }
+    s.push(f"{p} doc {doc(ref l, ref b, l.fichas[primera].linea).bytes()}");
+}
+
+fn campos(s: mut List[Text], l: ref Leido, prof: U64, n: U32) effects { alloc } {
+    for k in 0..l.arbol.nodos[n].cuantos {
+        let x = hijo(ref l.arbol, n, k);
+        linea(mut s, ref l, prof, l.arbol.nodos[x].ficha, f"campo {suyo(ref l, x)}");
+        tipo(mut s, ref l, prof + 1, hijo(ref l.arbol, x, 0));
+    }
+}
+
+fn declaracion(s: mut List[Text], l: ref Leido, b: ref List[U8], n: U32) effects { alloc } {
+    let a = ref l.arbol;
+    let ficha: U64 = a.nodos[n].ficha;
+    let publica = a.nodos[n].dato;
+    match a.nodos[n].forma {
+        Forma.Funcion => funcion(mut s, ref l, ref b, 1, n, if publica == 1 { ficha - 1 } else { ficha }),
+        Forma.Externo => {
+            let lib = bytes(ref l, hijo(ref a, n, 0));
+            let lista = hijo(ref a, n, 1);
+            for k in 0..a.nodos[lista].cuantos {
+                let x = hijo(ref a, lista, k);
+                if a.nodos[x].forma == Forma.Recurso {
+                    linea(mut s, ref l, 1, a.nodos[x].ficha, f"recurso {suyo(ref l, hijo(ref a, x, 0))} {suyo(ref l, hijo(ref a, x, 1))} {lib}");
+                } else {
+                    s.push(f"1 externa {lib}");
+                    funcion(mut s, ref l, ref b, 2, x, a.nodos[x].ficha);
+                }
+            }
+        },
+        Forma.Registro => {
+            linea(mut s, ref l, 1, ficha, f"type {publica} {suyo(ref l, hijo(ref a, n, 0))}");
+            lista_de_nombres(mut s, ref l, 2, hijo(ref a, n, 1), "param_tipo");
+            campos(mut s, ref l, 2, hijo(ref a, n, 2));
+        },
+        Forma.Refinado => {
+            linea(mut s, ref l, 1, ficha, f"refinado {publica} {suyo(ref l, hijo(ref a, n, 0))}");
+            tipo(mut s, ref l, 2, hijo(ref a, n, 1));
+            expresion(mut s, ref l, 2, hijo(ref a, n, 2));
+        },
+        _ => {
+            linea(mut s, ref l, 1, ficha, f"enum {publica} {suyo(ref l, hijo(ref a, n, 0))}");
+            lista_de_nombres(mut s, ref l, 2, hijo(ref a, n, 1), "param_tipo");
+            let lista = hijo(ref a, n, 2);
+            for k in 0..a.nodos[lista].cuantos {
+                let x = hijo(ref a, lista, k);
+                linea(mut s, ref l, 2, a.nodos[x].ficha, f"variante {suyo(ref l, x)}");
+                campos(mut s, ref l, 3, x);
+            }
+        },
+    }
+}
+
+/// El árbol entero, una línea por nodo: cuánto de hondo está, su sitio y qué es.
+fn vuelca(l: ref Leido, fuente: ref Text) -> List[Text] effects { alloc } {
+    let mut s: List[Text] = [];
+    let b = fuente.bytes();
+    let a = ref l.arbol;
+    let nivel = hijo(ref a, a.raiz, 1);
+    let cual = if nivel == 0 { "1" } else { suyo(ref l, nivel) };
+    linea(mut s, ref l, 0, 0, f"module {ruta(ref l, hijo(ref a, a.raiz, 0))} #{cual}#");
+    let usos = hijo(ref a, a.raiz, 2);
+    for k in 0..a.nodos[usos].cuantos {
+        let x = hijo(ref a, usos, k);
+        let elige = hijo(ref a, x, 1);
+        linea(mut s, ref l, 1, a.nodos[x].ficha, f"use {ruta(ref l, hijo(ref a, x, 0))}{if elige == 0 { "" } else { " elige" }}");
+        lista_de_nombres(mut s, ref l, 2, elige, "nombre");
+    }
+    let lista = hijo(ref a, a.raiz, 3);
+    for k in 0..a.nodos[lista].cuantos { declaracion(mut s, ref l, ref b, hijo(ref a, lista, k)); }
+    s
+}
+
+fn main(args: List[Text], out: Key[Console], disco: Key[FsRead]) -> Result[(), IoError] effects { alloc, console.print, fs.read } {
+    for ruta in args {
+        out.print(f"= {ruta}");
+        let fuente = disco.read_text(ruta)?;
+        match analizador.analiza(ref fuente) {
+            Ok(l) => { for x in vuelca(ref l, ref fuente) { out.print(x); } },
+            Err(e) => out.print(f"{e.linea}:{e.columna} error {e.codigo} {e.mensaje} | {e.arreglo}"),
+        }
+    }
+    Ok(())
+}

@@ -119,6 +119,7 @@ type Percent = U32 where value <= 100
 - **Elementos de una lista.** Todos del mismo tipo: `[1, "x"]` es E0707.
 - **Desbordamiento comprobado.** Un entero que se sale del rango de su tipo detiene el programa con el error R0003; nunca da la vuelta en silencio.
 - **Refinados.** La condición tras `where` es pura y usa `value`. Se comprueba al construir el valor y al pasarlo por una frontera con tipo (parámetro, `let` anotado, campo, retorno); si falla, R0006.
+- **Un tipo no se contiene a sí mismo** (E0711), ni por medio de otro o de un `Option`: no tendría tamaño. Un árbol guarda sus ramas en una lista: `enum Cuenta { Numero(n: I64), Suma(partes: List[Cuenta]) }`.
 - **Genéricos.** Con corchetes: `List[Expense]`, `Result[(), IoError]`. Un programa define los suyos con parámetros tras el nombre: `type Par[A, B] { primero: A, segundo: B }`, `enum Arbol[T] { … }`, `fn junta[A, B](a: A, b: B) -> Par[B, A] { … }` (en una función, detrás de las regiones: `fn f['a, T]`).
   - Al llamar o al construir no se escriben: se deducen de los valores y, si no basta, del tipo que se espera (`let c: Cola[F32] = vacia();`).
   - Un `T` se mueve, se presta y se guarda; no se copia, ni se compara, ni se opera, ni se escribe (E1402). La función se comprueba una vez, donde se define.
@@ -423,7 +424,7 @@ error[E0201] 'print' sobre una llave Console usa el efecto 'console.print', que 
 | E0501–E0505 | Uso tras mover, entregar un préstamo, devolver un préstamo, mover dentro de un bucle, prestar con `mut` algo que también se lee o se recorre (o que tiene una vista viva) |
 | E0506–E0508 | Copia escondida (guardar una vista, o sacar algo de una lista o de un préstamo), vista de un temporal, región sin declarar |
 | E0601 | `match` incompleto |
-| E0701–E0710 | Número de argumentos, campos, tipo desconocido, `?` mal usado, falta el retorno, tipos incompatibles, desplazar tantos bits como tiene el tipo, cambiar el signo de un entero sin signo, `break` o `continue` fuera de un bucle |
+| E0701–E0711 | Número de argumentos, campos, tipo desconocido, `?` mal usado, falta el retorno, tipos incompatibles, desplazar tantos bits como tiene el tipo, cambiar el signo de un entero sin signo, `break` o `continue` fuera de un bucle, un tipo que se contiene a sí mismo |
 | E0801 | `main` mal formado |
 | E0901 | Tipo que no se puede saber (una lista vacía sin tipo, `Array.fill` sin el tipo escrito) |
 | E1101–E1106 | Módulos: no se encuentra, su nombre no es su ruta, algo que no es `pub`, ciclo, `main` fuera del archivo de entrada, nombre local que tapa un módulo |

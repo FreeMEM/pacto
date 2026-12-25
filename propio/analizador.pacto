@@ -1,0 +1,1241 @@
+module propio.analizador level 1
+
+// El analizador de Pacto, escrito en Pacto: de las fichas al árbol, con los mismos errores que el de Rust
+// (compilador/sintaxis/src/analizar.rs). Lo comprueba compilador/pacto/tests/propio.rs.
+//
+// El árbol guarda lo que está escrito, no lo que quiere decir: los paréntesis, un `x += 1` o un `let … else` siguen ahí,
+// porque `pacto fmt` los tiene que volver a escribir. El de Rust los convierte al leerlos.
+
+use propio.lexico
+use propio.lexico.{Clase, Comentario, Fallo, Ficha}
+
+/// Qué es un nodo, y sus hijos en orden. Con `?`, uno que puede faltar: entonces es el nodo 0. `dato` se explica donde se usa.
+pub enum Forma {
+    Nada,
+    /// Varios nodos juntos.
+    Lista,
+    /// `a.b.c`. `dato`: cuántos nombres; van en las fichas alternas desde la suya.
+    Ruta,
+    Nombre,
+    /// Ruta, Entero? (el nivel), Lista de Uso, Lista de declaraciones.
+    Programa,
+    /// Ruta, Lista? de Nombre.
+    Uso,
+    /// Texto (la biblioteca), Lista de Funcion y Recurso.
+    Externo,
+    /// Nombre, Nombre (el que lo cierra).
+    Recurso,
+    /// `dato`: 1 si es pública. Nombre, Lista? de Region y ParamTipo, Lista de Param, Tipo o Prestado?, Lista? de Ruta (los
+    /// efectos), Lista de Requiere y Asegura, Bloque?.
+    Funcion,
+    Region,
+    /// Un Nombre por condición.
+    ParamTipo,
+    /// `dato`: el modo. Region?, Tipo.
+    Param,
+    /// Lo que devuelve un `-> ref['a] T`. Region, Tipo.
+    Prestado,
+    /// La condición y Texto? (su frase).
+    Requiere,
+    Asegura,
+    /// `dato`: 1 si es público. Nombre, Lista? de Nombre, Lista de Campo.
+    Registro,
+    /// `dato`: 1 si es público. Nombre, Tipo, la condición.
+    Refinado,
+    /// `dato`: 1 si es pública. Nombre, Lista? de Nombre, Lista de Variante.
+    Enumeracion,
+    /// Un Campo por cada cosa que lleva.
+    Variante,
+    /// Tipo.
+    Campo,
+    /// `dato`: cuántos nombres tiene, como en Ruta; 0 si es `()`. Un Tipo por argumento.
+    Tipo,
+
+    /// `dato`: 1 si el último hijo es lo que vale el bloque.
+    Bloque,
+    /// `dato`: 1 si lleva `mut`. Nombre, Tipo?, valor.
+    Let,
+    /// `let Par { … } = p;`. Ruta, Lista de CampoAbierto, valor.
+    Abre,
+    /// `dato`: 1 si lleva `mut`. Nombre? (si se queda con otro).
+    CampoAbierto,
+    /// `let Some(x) = v else { … };`. `dato`: la ficha del `else`. Patrón, valor, Bloque.
+    Saca,
+    /// `dato`: la ficha de su signo. Destino, valor.
+    Asigna,
+    /// El valor?.
+    Retorna,
+    Rompe,
+    Continua,
+    /// Una expresión como sentencia. `dato`: 1 si lleva `;`.
+    Suelta,
+
+    Entero,
+    Decimal,
+    Texto,
+    /// `f"…"`: Texto, expresión, Texto… Empieza y acaba por Texto, aunque esté vacío.
+    TextoF,
+    Logico,
+    Unidad,
+    Variable,
+    Parentesis,
+    Viejo,
+    /// `ref lugar`.
+    Presta,
+    Elementos,
+    /// Texto (el motivo), Bloque.
+    Inseguro,
+    Unario,
+    /// Su ficha es el signo.
+    Binario,
+    /// Su ficha es el punto. `dato`: la del nombre.
+    Miembro,
+    Indice,
+    /// `x?`. Su ficha es el `?`.
+    Intenta,
+    /// Ruta, y un CampoDado por campo.
+    RegistroDado,
+    /// Su valor.
+    CampoDado,
+    /// Su ficha es el '('. A quién se llama y un Argumento por cada uno.
+    Llamada,
+    /// Su ficha es el punto. `dato`: la del nombre. De quién es y un Argumento por cada uno.
+    Metodo,
+    /// `dato`: el modo.
+    Argumento,
+    /// Condición, Bloque, Bloque o Si?.
+    Si,
+    /// Lo que se mira y un Brazo por caso.
+    Segun,
+    /// Patrón, expresión.
+    Brazo,
+    /// Condición, Bloque.
+    Mientras,
+    /// `dato`: la ficha de su variable. Inicio, fin?, Bloque, Lista? de Nombre (si es `par for`: las de `with mut`).
+    Para,
+
+    PatronComodin,
+    /// `dato`: 1 si lleva `mut`.
+    PatronNombre,
+    /// `dato`: 1 si es negativo.
+    PatronEntero,
+    PatronTexto,
+    PatronLogico,
+    /// `dato`: cuántos nombres, como en Ruta. Un patrón por cada cosa que lleva.
+    PatronVariante,
+}
+
+/// El modo de un parámetro o de un argumento que se entrega.
+pub fn modo_propio() -> U32 { 0 }
+/// El de uno que se presta para leer.
+pub fn modo_ref() -> U32 { 1 }
+/// El de uno que se presta para cambiarlo.
+pub fn modo_mut() -> U32 { 2 }
+
+/// Sus hijos son `hijos[primero..primero + cuantos]` del árbol. `ficha`, la que el compilador cita al hablar de él.
+pub type Nodo {
+    forma: Forma,
+    ficha: U32,
+    dato: U32,
+    primero: U32,
+    cuantos: U32,
+}
+
+/// Los nodos van seguidos en una lista, y un hijo es su posición en ella: reservar es barato y recorrerlos también. Los
+/// hijos van siempre delante de su padre.
+pub type Arbol {
+    nodos: List[Nodo],
+    hijos: List[U32],
+    raiz: U32,
+}
+
+/// Lo que se ha leído de un fichero.
+pub type Leido {
+    fichas: List[Ficha],
+    comentarios: List[Comentario],
+    arbol: Arbol,
+}
+
+type Analizador {
+    f: List[Ficha],
+    i: U64,
+    /// Los nodos ya leídos que aún no tienen padre. Cada función deja el suyo encima.
+    pila: List[U32],
+    arbol: Arbol,
+    /// Detrás de `if`, `while`, `for` y `match`, `A { … }` no es un registro: la llave abre el bloque.
+    sin_registro: Bool,
+    /// El bloque con el que empieza la sentencia ya está en la pila: `unaria` sigue desde él.
+    empezada: Bool,
+    /// Dentro del patrón de un `let … else`, donde vale `mut`.
+    en_saca: Bool,
+}
+
+/// El hijo `k` de un nodo.
+pub fn hijo(a: ref Arbol, n: U32, k: U64) -> U32 {
+    a.hijos[a.nodos[n].primero + k]
+}
+
+/// Qué es un nodo.
+pub fn forma(a: ref Arbol, n: U32) -> Forma { a.nodos[n].forma }
+
+/// Lo que hay dentro de sus paréntesis, si lleva.
+pub fn sin_parentesis(a: ref Arbol, n: U32) -> U32 {
+    let mut x = n;
+    while a.nodos[x].forma == Forma.Parentesis { x = hijo(ref a, x, 0); }
+    x
+}
+
+/// Si nunca se llega a su final: sale con `return`, `break` o `continue` por todos los caminos.
+pub fn sale(a: ref Arbol, n: U32) -> Bool {
+    let cuantos: U64 = a.nodos[n].cuantos;
+    match a.nodos[n].forma {
+        Forma.Retorna => true,
+        Forma.Rompe => true,
+        Forma.Continua => true,
+        Forma.Suelta => sale(ref a, hijo(ref a, n, 0)),
+        Forma.Parentesis => sale(ref a, hijo(ref a, n, 0)),
+        Forma.Inseguro => sale(ref a, hijo(ref a, n, 1)),
+        Forma.Bloque => {
+            for k in 0..cuantos { if sale(ref a, hijo(ref a, n, k)) { return true; } }
+            false
+        },
+        Forma.Si => hijo(ref a, n, 2) != 0 and sale(ref a, hijo(ref a, n, 1)) and sale(ref a, hijo(ref a, n, 2)),
+        Forma.Segun => {
+            for k in 1..cuantos { if not sale(ref a, hijo(ref a, hijo(ref a, n, k), 1)) { return false; } }
+            cuantos > 1
+        },
+        _ => false,
+    }
+}
+
+// --- lo que se dice en los errores ---
+
+fn cifra_hexadecimal(n: U64) -> U8 { if n < 10 { 48 + n } else { 87 + n } }
+
+/// Lo que vale una cifra, también en hexadecimal.
+fn valor_de_cifra(c: U8) -> U64 { if c < 58 { c - 48 } else if c < 71 { c - 55 } else { c - 87 } }
+
+/// Un entero como está escrito (`0x1F`, `007`), en decimal.
+pub fn en_decimal(escrito: ref Text) -> Text effects { alloc } {
+    let b = escrito.bytes();
+    let hexadecimal = b.len() > 1 and b[1] == 120;
+    let base: U64 = if hexadecimal { 16 } else { 10 };
+    // Las cifras, la de las unidades delante.
+    let mut cifras: List[U64] = [];
+    for i in (if hexadecimal { 2 } else { 0 })..b.len() {
+        let mut lleva = valor_de_cifra(b[i]);
+        for k in 0..cifras.len() {
+            let n = cifras[k] * base + lleva;
+            cifras[k] = n % 10;
+            lleva = n / 10;
+        }
+        while lleva > 0 {
+            cifras.push(lleva % 10);
+            lleva = lleva / 10;
+        }
+    }
+    let mut t: List[U8] = [];
+    for k in 0..cifras.len() { t.push(48 + cifras[cifras.len() - 1 - k]); }
+    let Some(s) = t.utf8() else { return "0"; };
+    if s.is_empty() { "0" } else { s }
+}
+
+/// Si una letra se ve al escribirla. No, las de control ni los espacios que no son el espacio.
+fn se_ve(c: U64) -> Bool {
+    if c < 160 { return c >= 32 and (c < 127); }
+    c != 160 and c != 173 and c != 5760 and not (c >= 8192 and c <= 8207) and not (c >= 8232 and c <= 8239) and c != 8287
+        and not (c >= 8288 and c <= 8292) and c != 12288 and c != 65279
+}
+
+/// Un texto entre comillas simples, con lo que no se ve escrito con una barra; o entre dobles, si lleva simples y no dobles.
+pub fn entre_comillas(t: ref Text) -> Text effects { alloc } {
+    let b = t.bytes();
+    let comilla: U8 = if b.contains(39) and not b.contains(34) { 34 } else { 39 };
+    let mut s: List[U8] = [comilla];
+    let mut i: U64 = 0;
+    while i < b.len() {
+        let c = b[i];
+        // Cuántos bytes ocupa la letra, y su número.
+        let largo: U64 = if c < 128 { 1 } else if c < 224 { 2 } else if c < 240 { 3 } else { 4 };
+        let mut n: U64 = if c < 128 { c } else if c < 224 { c - 192 } else if c < 240 { c - 224 } else { c - 240 };
+        for k in 1..largo { n = n * 64 + b[i + k] % 64; }
+        let corta: U8 = if c == 92 or c == comilla { c } else if c == 10 { 110 } else if c == 13 { 114 } else if c == 9 { 116 } else { 0 };
+        if corta > 0 {
+            s.push(92);
+            s.push(corta);
+        } else if se_ve(n) {
+            for k in 0..largo { s.push(b[i + k]); }
+        } else {
+            let cifras: U64 = if n < 256 { 2 } else if n < 65536 { 4 } else { 8 };
+            s.push(92);
+            s.push(if cifras == 2 { 120 } else if cifras == 4 { 117 } else { 85 });
+            for k in 0..cifras { s.push(cifra_hexadecimal((n >> ((cifras - 1 - k) * 4)) & 15)); }
+        }
+        i += largo;
+    }
+    s.push(comilla);
+    let Some(da) = s.utf8() else { return "?"; };
+    da
+}
+
+fn como_se_ve(f: ref Ficha) -> Text effects { alloc } {
+    match f.clase {
+        Clase.Entero => en_decimal(ref f.texto),
+        Clase.Decimal => f.texto.copy(),
+        Clase.Region => { let con = "'" + f.texto; entre_comillas(ref con) },
+        Clase.Fin => "'fin del archivo'",
+        _ => entre_comillas(ref f.texto),
+    }
+}
+
+fn fallo_en(p: ref Analizador, i: U64, codigo: Text, mensaje: Text, arreglo: Text) -> Fallo {
+    Fallo { codigo: codigo, mensaje: mensaje, arreglo: arreglo, linea: p.f[i].linea, columna: p.f[i].columna }
+}
+
+fn sintaxis(p: ref Analizador, i: U64, mensaje: Text) -> Fallo { fallo_en(ref p, i, "E0001", mensaje, "") }
+
+fn esperaba(p: ref Analizador, que: Text) -> Fallo effects { alloc } {
+    sintaxis(ref p, p.i, f"se esperaba {entre_comillas(ref que)} y hay {como_se_ve(ref p.f[p.i])}")
+}
+
+fn reservada(p: ref Analizador, i: U64, detras: Text) -> Fallo effects { alloc } {
+    fallo_en(ref p, i, "E0002", f"'{p.f[i].texto}' está reservada{detras}", "")
+}
+
+// --- las fichas ---
+
+/// La clase de la ficha que está `k` más allá.
+fn clase(p: ref Analizador, k: U64) -> Clase {
+    if p.i + k < p.f.len() { p.f[p.i + k].clase } else { Clase.Fin }
+}
+
+/// Si la ficha que está `k` más allá es la palabra clave o el signo `v`.
+fn hay_en(p: ref Analizador, k: U64, v: Text) -> Bool {
+    let c = clase(ref p, k);
+    (c == Clase.Signo or c == Clase.Clave) and p.f[p.i + k].texto == v
+}
+
+fn hay(p: ref Analizador, v: Text) -> Bool { hay_en(ref p, 0, v) }
+
+/// Lo mismo, sin quedarse con `v`.
+fn hay_este(p: ref Analizador, v: ref Text) -> Bool {
+    let c = clase(ref p, 0);
+    (c == Clase.Signo or c == Clase.Clave) and p.f[p.i].texto == v
+}
+
+/// Si es el nombre `v`: una palabra que solo es clave en algún sitio.
+fn hay_palabra(p: ref Analizador, v: Text) -> Bool { p.f[p.i].clase == Clase.Nombre and p.f[p.i].texto == v }
+
+/// Pasa por delante de `v`, si está.
+fn come(p: mut Analizador, v: Text) -> Bool {
+    if not hay(ref p, v) { return false; }
+    p.i += 1;
+    true
+}
+
+fn exige(p: mut Analizador, v: Text) -> Result[(), Fallo] effects { alloc } {
+    if hay_este(ref p, ref v) { p.i += 1; Ok(()) } else { Err(esperaba(ref p, v)) }
+}
+
+fn es_reservada(p: ref Analizador) -> Bool {
+    hay(ref p, "unsafe") or hay(ref p, "region") or hay(ref p, "trait") or hay(ref p, "impl")
+}
+
+/// Pasa por delante de un nombre, y dice cuál es su ficha.
+fn salta_nombre(p: mut Analizador, que: Text) -> Result[U64, Fallo] effects { alloc } {
+    if es_reservada(ref p) { return Err(reservada(ref p, p.i, " para una versión futura de Pacto")); }
+    if p.f[p.i].clase != Clase.Nombre { return Err(esperaba(ref p, que)); }
+    p.i += 1;
+    Ok(p.i - 1)
+}
+
+// --- los nodos ---
+
+/// Hace un nodo con lo que hay en la pila desde `base` como hijos, y lo deja en su lugar.
+fn cierra(p: mut Analizador, forma: Forma, ficha: U64, dato: U64, base: U64) effects { alloc } {
+    let primero = p.arbol.hijos.len();
+    let cuantos = p.pila.len() - base;
+    for k in base..p.pila.len() { p.arbol.hijos.push(p.pila[k]); }
+    for _k in 0..cuantos { let _fuera = p.pila.pop(); }
+    p.pila.push(p.arbol.nodos.len());
+    p.arbol.nodos.push(Nodo { forma: forma, ficha: ficha, dato: dato, primero: primero, cuantos: cuantos });
+}
+
+/// Un nodo sin hijos, de la ficha en la que está; pasa por delante.
+fn hoja(p: mut Analizador, forma: Forma, dato: U64) effects { alloc } {
+    let ficha = p.i;
+    let base = p.pila.len();
+    cierra(mut p, forma, ficha, dato, base);
+    p.i += 1;
+}
+
+/// En el sitio de un hijo que falta.
+fn falta(p: mut Analizador) effects { alloc } { p.pila.push(0); }
+
+/// `a.b.c`: deja una Ruta.
+fn ruta(p: mut Analizador, que: Text, detras: Text) -> Result[(), Fallo] effects { alloc } {
+    let base = p.pila.len();
+    let ficha = salta_nombre(mut p, que)?;
+    let mut nombres: U64 = 1;
+    while come(mut p, ".") {
+        let _otro = salta_nombre(mut p, detras.copy())?;
+        nombres += 1;
+    }
+    cierra(mut p, Forma.Ruta, ficha, nombres, base);
+    Ok(())
+}
+
+fn nombre(p: mut Analizador, que: Text) -> Result[(), Fallo] effects { alloc } {
+    let base = p.pila.len();
+    let ficha = salta_nombre(mut p, que)?;
+    cierra(mut p, Forma.Nombre, ficha, 0, base);
+    Ok(())
+}
+
+fn texto(p: mut Analizador, que: Text) -> Result[(), Fallo] effects { alloc } {
+    if p.f[p.i].clase != Clase.Texto { return Err(esperaba(ref p, que)); }
+    hoja(mut p, Forma.Texto, 0);
+    Ok(())
+}
+
+fn una_region(p: mut Analizador) -> Result[(), Fallo] effects { alloc } {
+    if p.f[p.i].clase != Clase.Region { return Err(esperaba(ref p, "una región ('a)")); }
+    hoja(mut p, Forma.Region, 0);
+    Ok(())
+}
+
+fn modo(p: mut Analizador) -> U32 {
+    if come(mut p, "ref") { modo_ref() } else if come(mut p, "mut") { modo_mut() } else { modo_propio() }
+}
+
+// --- el programa ---
+
+fn programa(p: mut Analizador) -> Result[(), Fallo] effects { alloc } {
+    exige(mut p, "module")?;
+    ruta(mut p, "el nombre del módulo", "un nombre")?;
+    if come(mut p, "level") {
+        if p.f[p.i].clase != Clase.Entero { return Err(esperaba(ref p, "un nivel (0 a 3)")); }
+        let nivel = en_decimal(ref p.f[p.i].texto);
+        if not ["0", "1", "2", "3"].contains(nivel) {
+            return Err(fallo_en(ref p, 0, "E0003", "el nivel de verificación va de 0 a 3", ""));
+        }
+        hoja(mut p, Forma.Entero, 0);
+    } else {
+        falta(mut p);
+    }
+    let usos = p.pila.len();
+    let primero = p.i;
+    while hay(ref p, "use") { uso(mut p)?; }
+    cierra(mut p, Forma.Lista, primero, 0, usos);
+    let base = p.pila.len();
+    let primera = p.i;
+    while p.f[p.i].clase != Clase.Fin {
+        // `extern` solo es palabra clave aquí, delante de un texto.
+        if hay_palabra(ref p, "extern") and clase(ref p, 1) == Clase.Texto { externo(mut p)?; } else { declaracion(mut p)?; }
+    }
+    cierra(mut p, Forma.Lista, primera, 0, base);
+    cierra(mut p, Forma.Programa, 0, 0, 0);
+    Ok(())
+}
+
+/// `use a.b.c` o `use a.b.c.{x, Y}`.
+fn uso(p: mut Analizador) -> Result[(), Fallo] effects { alloc } {
+    let base = p.pila.len();
+    let ficha = p.i;
+    p.i += 1;
+    let primero = salta_nombre(mut p, "el nombre de un módulo")?;
+    let mut nombres: U64 = 1;
+    let mut elige = false;
+    while not elige and come(mut p, ".") {
+        if hay(ref p, "{") { elige = true; } else {
+            let _otro = salta_nombre(mut p, "un nombre")?;
+            nombres += 1;
+        }
+    }
+    let ruta_base = p.pila.len();
+    cierra(mut p, Forma.Ruta, primero, nombres, ruta_base);
+    if elige {
+        let lista = p.pila.len();
+        let abre = p.i;
+        p.i += 1;
+        while not hay(ref p, "}") {
+            nombre(mut p, "un nombre")?;
+            if not come(mut p, ",") { break; }
+        }
+        exige(mut p, "}")?;
+        cierra(mut p, Forma.Lista, abre, 0, lista);
+    } else {
+        falta(mut p);
+    }
+    cierra(mut p, Forma.Uso, ficha, 0, base);
+    Ok(())
+}
+
+fn palabra(p: mut Analizador, v: Text) -> Result[(), Fallo] effects { alloc } {
+    if p.f[p.i].clase == Clase.Nombre and p.f[p.i].texto == v { p.i += 1; Ok(()) } else { Err(esperaba(ref p, v)) }
+}
+
+/// `extern "C" lib "nombre" { type X drop f; fn g(…) -> T effects { }; }`.
+fn externo(p: mut Analizador) -> Result[(), Fallo] effects { alloc } {
+    let base = p.pila.len();
+    let ficha = p.i;
+    p.i += 1;
+    if p.f[p.i].texto != "C" {
+        return Err(sintaxis(ref p, p.i, f"extern solo entiende \"C\" y dice {entre_comillas(ref p.f[p.i].texto)}"));
+    }
+    p.i += 1;
+    palabra(mut p, "lib")?;
+    texto(mut p, "el nombre de la biblioteca")?;
+    let lista = p.pila.len();
+    let abre = p.i;
+    exige(mut p, "{")?;
+    while not hay(ref p, "}") {
+        if hay(ref p, "pub") {
+            return Err(fallo_en(ref p, p.i, "E0001", "lo de un bloque extern no es pub: se usa desde una función de este módulo",
+                                "quita 'pub' y escribe una función pub que lo envuelva"));
+        }
+        if hay(ref p, "type") {
+            let recurso = p.pila.len();
+            let tipo = p.i;
+            p.i += 1;
+            nombre(mut p, "el nombre del recurso")?;
+            palabra(mut p, "drop")?;
+            nombre(mut p, "la función que lo cierra")?;
+            exige(mut p, ";")?;
+            cierra(mut p, Forma.Recurso, tipo, 0, recurso);
+            continue;
+        }
+        let funcion = p.pila.len();
+        let fn_ficha = p.i;
+        firma(mut p)?;
+        if p.pila[funcion + 1] != 0 or p.arbol.nodos[p.pila[funcion + 5]].cuantos > 0 {
+            return Err(sintaxis(ref p, fn_ficha,
+                                "una función de extern no lleva contratos, regiones ni parámetros de tipo: van en la que la envuelve"));
+        }
+        exige(mut p, ";")?;
+        falta(mut p);
+        cierra(mut p, Forma.Funcion, fn_ficha, 0, funcion);
+    }
+    p.i += 1;
+    cierra(mut p, Forma.Lista, abre, 0, lista);
+    cierra(mut p, Forma.Externo, ficha, 0, base);
+    Ok(())
+}
+
+fn declaracion(p: mut Analizador) -> Result[(), Fallo] effects { alloc } {
+    let base = p.pila.len();
+    let publica: U64 = if come(mut p, "pub") { 1 } else { 0 };
+    let ficha = p.i;
+    if hay(ref p, "fn") {
+        firma(mut p)?;
+        bloque(mut p)?;
+        cierra(mut p, Forma.Funcion, ficha, publica, base);
+        return Ok(());
+    }
+    if hay(ref p, "type") { return tipo_nuevo(mut p, publica); }
+    if hay(ref p, "enum") { return enumeracion(mut p, publica); }
+    if es_reservada(ref p) { return Err(reservada(ref p, p.i, ": llegará en una versión posterior de Pacto")); }
+    let que = if clase(ref p, 0) == Clase.Fin { "None" } else { como_se_ve(ref p.f[p.i]) };
+    Err(sintaxis(ref p, p.i, f"se esperaba fn, type o enum y hay {que}"))
+}
+
+fn tipo(p: mut Analizador) -> Result[(), Fallo] effects { alloc } {
+    let base = p.pila.len();
+    let ficha = p.i;
+    if come(mut p, "(") {
+        exige(mut p, ")")?;
+        cierra(mut p, Forma.Tipo, ficha, 0, base);
+        return Ok(());
+    }
+    // El tamaño de un `Array[T, N]`.
+    if p.f[p.i].clase == Clase.Entero { hoja(mut p, Forma.Tipo, 1); return Ok(()); }
+    let _primero = salta_nombre(mut p, "un tipo")?;
+    let mut nombres: U64 = 1;
+    while hay(ref p, ".") and clase(ref p, 1) == Clase.Nombre { p.i += 2; nombres += 1; }
+    if come(mut p, "[") {
+        tipo(mut p)?;
+        while come(mut p, ",") { tipo(mut p)?; }
+        exige(mut p, "]")?;
+    }
+    cierra(mut p, Forma.Tipo, ficha, nombres, base);
+    Ok(())
+}
+
+/// Las condiciones de un parámetro de tipo, tras los dos puntos.
+fn condiciones(p: mut Analizador) -> Result[(), Fallo] effects { alloc } {
+    let mut otra = false;
+    while true {
+        let c = salta_nombre(mut p, "una condición")?;
+        let mal = if p.f[c].texto == "Size" {
+            if otra or hay(ref p, "+") { "'Size' va solo: un tamaño no es un tipo" } else { "" }
+        } else if ["Copy", "Ord", "Num"].contains(p.f[c].texto) { "" } else {
+            f"no hay ninguna condición '{p.f[c].texto}': son 'Copy' (se copia), 'Ord' (se ordena), 'Num' (es un número) y 'Size' (es un tamaño)"
+        };
+        if mal != "" { return Err(sintaxis(ref p, c, mal)); }
+        let base = p.pila.len();
+        cierra(mut p, Forma.Nombre, c, 0, base);
+        otra = true;
+        if not come(mut p, "+") { return Ok(()); }
+    }
+    Ok(())
+}
+
+/// Lo que hay entre un paréntesis de apertura y el suyo de cierre: parámetros separados por comas.
+fn parametros(p: mut Analizador) -> Result[(), Fallo] effects { alloc } {
+    let lista = p.pila.len();
+    let abre = p.i;
+    exige(mut p, "(")?;
+    while not hay(ref p, ")") {
+        let base = p.pila.len();
+        let ficha = salta_nombre(mut p, "un parámetro")?;
+        exige(mut p, ":")?;
+        let m = modo(mut p);
+        if m != modo_propio() and come(mut p, "[") {
+            una_region(mut p)?;
+            exige(mut p, "]")?;
+        } else {
+            falta(mut p);
+        }
+        tipo(mut p)?;
+        cierra(mut p, Forma.Param, ficha, m, base);
+        if not come(mut p, ",") { break; }
+    }
+    exige(mut p, ")")?;
+    cierra(mut p, Forma.Lista, abre, 0, lista);
+    Ok(())
+}
+
+/// La cabecera de una función: deja en la pila los hijos de una Funcion, menos el cuerpo.
+fn firma(p: mut Analizador) -> Result[(), Fallo] effects { alloc } {
+    exige(mut p, "fn")?;
+    nombre(mut p, "el nombre de la función")?;
+    let corchete = p.pila.len();
+    let abre = p.i;
+    if come(mut p, "[") {
+        // Las regiones y, detrás, los parámetros de tipo.
+        let mut tipos = false;
+        while true {
+            if not tipos and p.f[p.i].clase != Clase.Nombre { una_region(mut p)?; } else {
+                let base = p.pila.len();
+                let ficha = salta_nombre(mut p, "un parámetro de tipo")?;
+                if come(mut p, ":") { condiciones(mut p)?; }
+                cierra(mut p, Forma.ParamTipo, ficha, 0, base);
+                tipos = true;
+            }
+            if not come(mut p, ",") { break; }
+        }
+        exige(mut p, "]")?;
+        cierra(mut p, Forma.Lista, abre, 0, corchete);
+    } else {
+        falta(mut p);
+    }
+    parametros(mut p)?;
+    if come(mut p, "->") {
+        let base = p.pila.len();
+        let ficha = p.i;
+        if come(mut p, "ref") {
+            exige(mut p, "[")?;
+            una_region(mut p)?;
+            exige(mut p, "]")?;
+            tipo(mut p)?;
+            cierra(mut p, Forma.Prestado, ficha, 0, base);
+        } else {
+            tipo(mut p)?;
+        }
+    } else {
+        falta(mut p);
+    }
+    let efectos = p.pila.len();
+    if come(mut p, "effects") {
+        let llave = p.i;
+        exige(mut p, "{")?;
+        while not hay(ref p, "}") {
+            let base = p.pila.len();
+            let ficha = salta_nombre(mut p, "un efecto")?;
+            // `alloc` es un nombre solo; los demás, `grupo.accion`.
+            let mut nombres: U64 = 1;
+            if come(mut p, ".") {
+                let _accion = salta_nombre(mut p, "un nombre")?;
+                nombres = 2;
+            }
+            cierra(mut p, Forma.Ruta, ficha, nombres, base);
+            if not come(mut p, ",") { break; }
+        }
+        exige(mut p, "}")?;
+        cierra(mut p, Forma.Lista, llave, 0, efectos);
+    } else {
+        falta(mut p);
+    }
+    let contratos = p.pila.len();
+    let primero = p.i;
+    while hay(ref p, "requires") or hay(ref p, "ensures") {
+        let base = p.pila.len();
+        let ficha = p.i;
+        let f = if hay(ref p, "requires") { Forma.Requiere } else { Forma.Asegura };
+        p.i += 1;
+        expresion(mut p, false)?;
+        if p.f[p.i].clase == Clase.Texto { hoja(mut p, Forma.Texto, 0); } else { falta(mut p); }
+        cierra(mut p, f, ficha, 0, base);
+    }
+    cierra(mut p, Forma.Lista, primero, 0, contratos);
+    Ok(())
+}
+
+/// `campo: Tipo, …` hasta `cierre`, que se come. Deja un Campo por cada uno.
+fn campos(p: mut Analizador, cierre: Text) -> Result[(), Fallo] effects { alloc } {
+    while not hay_este(ref p, ref cierre) {
+        let base = p.pila.len();
+        let ficha = salta_nombre(mut p, "un campo")?;
+        exige(mut p, ":")?;
+        tipo(mut p)?;
+        cierra(mut p, Forma.Campo, ficha, 0, base);
+        if not come(mut p, ",") { break; }
+    }
+    exige(mut p, cierre)
+}
+
+/// `[A, B]` tras el nombre de un tipo o de una enumeración.
+fn parametros_de_tipo(p: mut Analizador) -> Result[(), Fallo] effects { alloc } {
+    let base = p.pila.len();
+    let abre = p.i;
+    if not come(mut p, "[") { falta(mut p); return Ok(()); }
+    while true {
+        nombre(mut p, "un parámetro de tipo")?;
+        if hay(ref p, ":") {
+            return Err(sintaxis(ref p, p.i, "las condiciones ('T: Copy', 'T: Ord', 'T: Num', 'N: Size') van en las funciones, no en los tipos"));
+        }
+        if not come(mut p, ",") { break; }
+    }
+    exige(mut p, "]")?;
+    cierra(mut p, Forma.Lista, abre, 0, base);
+    Ok(())
+}
+
+fn tipo_nuevo(p: mut Analizador, publica: U64) -> Result[(), Fallo] effects { alloc } {
+    let base = p.pila.len();
+    let ficha = p.i;
+    p.i += 1;
+    nombre(mut p, "el nombre del tipo")?;
+    let abre = p.i;
+    parametros_de_tipo(mut p)?;
+    if hay(ref p, "=") and p.pila[base + 1] != 0 {
+        return Err(sintaxis(ref p, abre + 1, "un tipo con condición (where) no lleva parámetros de tipo"));
+    }
+    if come(mut p, "=") {
+        let _sin_parametros = p.pila.pop();
+        tipo(mut p)?;
+        exige(mut p, "where")?;
+        expresion(mut p, false)?;
+        cierra(mut p, Forma.Refinado, ficha, publica, base);
+        return Ok(());
+    }
+    let lista = p.pila.len();
+    let llave = p.i;
+    exige(mut p, "{")?;
+    campos(mut p, "}")?;
+    cierra(mut p, Forma.Lista, llave, 0, lista);
+    cierra(mut p, Forma.Registro, ficha, publica, base);
+    Ok(())
+}
+
+fn enumeracion(p: mut Analizador, publica: U64) -> Result[(), Fallo] effects { alloc } {
+    let base = p.pila.len();
+    let ficha = p.i;
+    p.i += 1;
+    nombre(mut p, "el nombre de la enumeración")?;
+    parametros_de_tipo(mut p)?;
+    let lista = p.pila.len();
+    let llave = p.i;
+    exige(mut p, "{")?;
+    while not hay(ref p, "}") {
+        let variante = p.pila.len();
+        let suya = salta_nombre(mut p, "una variante")?;
+        if come(mut p, "(") { campos(mut p, ")")?; }
+        cierra(mut p, Forma.Variante, suya, 0, variante);
+        if not come(mut p, ",") { break; }
+    }
+    exige(mut p, "}")?;
+    cierra(mut p, Forma.Lista, llave, 0, lista);
+    cierra(mut p, Forma.Enumeracion, ficha, publica, base);
+    Ok(())
+}
+
+// --- bloques y sentencias ---
+
+/// El nodo que está encima de la pila.
+fn ultimo(p: ref Analizador) -> U32 { p.pila[p.pila.len() - 1] }
+
+fn bloque(p: mut Analizador) -> Result[(), Fallo] effects { alloc } {
+    let base = p.pila.len();
+    let ficha = p.i;
+    let mut vale: U64 = 0;
+    exige(mut p, "{")?;
+    while not hay(ref p, "}") {
+        if hay_saca(ref p) { saca(mut p)?; continue; }
+        sentencia(mut p)?;
+        let n = ultimo(ref p);
+        if forma(ref p.arbol, n) != Forma.Suelta or p.arbol.nodos[n].dato == 1 { continue; }
+        if hay(ref p, "}") { vale = 1; break; }
+        // Sin ';' solo vale lo que acaba en un bloque.
+        let acaba = match forma(ref p.arbol, sin_parentesis(ref p.arbol, hijo(ref p.arbol, n, 0))) {
+            Forma.Si => true,
+            Forma.Segun => true,
+            Forma.Bloque => true,
+            Forma.Inseguro => true,
+            Forma.Mientras => true,
+            Forma.Para => true,
+            _ => false,
+        };
+        if not acaba { return Err(fallo_en(ref p, p.i, "E0001", "falta ';' al final de la sentencia", "añade ';'")); }
+    }
+    exige(mut p, "}")?;
+    cierra(mut p, Forma.Bloque, ficha, vale, base);
+    Ok(())
+}
+
+/// `let Some(` o `let Color.`.
+fn hay_saca(p: ref Analizador) -> Bool {
+    if not hay(ref p, "let") or clase(ref p, 1) != Clase.Nombre { return false; }
+    hay_en(ref p, 2, "(") or (hay_en(ref p, 2, ".") and not (clase(ref p, 3) == Clase.Nombre and hay_en(ref p, 4, "{")))
+}
+
+/// `let Some(x) = valor else { return; };`.
+fn saca(p: mut Analizador) -> Result[(), Fallo] effects { alloc } {
+    let base = p.pila.len();
+    let ficha = p.i;
+    p.i += 1;
+    p.en_saca = true;
+    patron(mut p)?;
+    p.en_saca = false;
+    exige(mut p, "=")?;
+    expresion(mut p, false)?;
+    let otro = p.i;
+    exige(mut p, "else")?;
+    bloque(mut p)?;
+    if not sale(ref p.arbol, ultimo(ref p)) {
+        return Err(sintaxis(ref p, otro, "el else de un let no deja seguir: acaba con return, break o continue"));
+    }
+    exige(mut p, ";")?;
+    cierra(mut p, Forma.Saca, ficha, otro, base);
+    Ok(())
+}
+
+/// Detrás de `let`: `Par {` o `texto.Par {`.
+fn hay_registro(p: ref Analizador) -> Bool {
+    if clase(ref p, 1) != Clase.Nombre { return false; }
+    hay_en(ref p, 2, "{") or (hay_en(ref p, 2, ".") and clase(ref p, 3) == Clase.Nombre and hay_en(ref p, 4, "{"))
+}
+
+/// `let Par { primero, mut segundo, tercero: c, cuarto: _ } = valor;`.
+fn abre(p: mut Analizador) -> Result[(), Fallo] effects { alloc } {
+    let base = p.pila.len();
+    let ficha = p.i;
+    p.i += 1;
+    ruta(mut p, "un registro", "un registro")?;
+    let lista = p.pila.len();
+    let llave = p.i;
+    exige(mut p, "{")?;
+    while not hay(ref p, "}") {
+        let campo = p.pila.len();
+        let mut cambia: U64 = if come(mut p, "mut") { 1 } else { 0 };
+        let suya = salta_nombre(mut p, "un campo")?;
+        if cambia == 0 and come(mut p, ":") {
+            if come(mut p, "mut") { cambia = 1; }
+            nombre(mut p, "un nombre")?;
+        } else {
+            falta(mut p);
+        }
+        cierra(mut p, Forma.CampoAbierto, suya, cambia, campo);
+        if not come(mut p, ",") { break; }
+    }
+    exige(mut p, "}")?;
+    cierra(mut p, Forma.Lista, llave, 0, lista);
+    exige(mut p, "=")?;
+    expresion(mut p, false)?;
+    exige(mut p, ";")?;
+    cierra(mut p, Forma.Abre, ficha, 0, base);
+    Ok(())
+}
+
+/// Un bucle es una expresión que va suelta y sin `;`.
+fn cierra_bucle(p: mut Analizador, forma: Forma, ficha: U64, dato: U64, base: U64) effects { alloc } {
+    cierra(mut p, forma, ficha, dato, base);
+    cierra(mut p, Forma.Suelta, ficha, 0, base);
+}
+
+/// `for x in lista { }`, `for i in a..b { }` o `par for i in a..b with mut l { }`.
+fn para(p: mut Analizador, es_par: Bool) -> Result[(), Fallo] effects { alloc } {
+    let base = p.pila.len();
+    let ficha = p.i;
+    p.i += if es_par { 2 } else { 1 };
+    let variable = salta_nombre(mut p, "una variable")?;
+    exige(mut p, "in")?;
+    expresion(mut p, true)?;
+    if come(mut p, "..") { expresion(mut p, true)?; } else { falta(mut p); }
+    // Van escritas delante del bloque, y en el árbol detrás: esperan aquí.
+    let lista = p.pila.len();
+    let mut escribe: U32 = 0;
+    if es_par {
+        let con = p.i;
+        if hay_palabra(ref p, "with") {
+            p.i += 1;
+            exige(mut p, "mut")?;
+            nombre(mut p, "una lista")?;
+            while come(mut p, ",") { nombre(mut p, "una lista")?; }
+        }
+        cierra(mut p, Forma.Lista, con, 0, lista);
+        escribe = ultimo(ref p);
+        let _espera = p.pila.pop();
+    }
+    bloque(mut p)?;
+    p.pila.push(escribe);
+    cierra_bucle(mut p, Forma.Para, ficha, variable, base);
+    Ok(())
+}
+
+fn es_asignacion(p: ref Analizador) -> Bool {
+    if clase(ref p, 0) != Clase.Signo { return false; }
+    let t = ref p.f[p.i].texto;
+    t == "=" or t == "+=" or t == "-=" or t == "*=" or t == "+%=" or t == "-%=" or t == "*%=" or t == "&=" or t == "|=" or t == "^="
+        or t == "<<=" or t == ">>="
+}
+
+fn sentencia(p: mut Analizador) -> Result[(), Fallo] effects { alloc } {
+    let base = p.pila.len();
+    let ficha = p.i;
+    if hay(ref p, "let") {
+        if hay_registro(ref p) { return abre(mut p); }
+        p.i += 1;
+        let cambia: U64 = if come(mut p, "mut") { 1 } else { 0 };
+        nombre(mut p, "un nombre")?;
+        if come(mut p, ":") { tipo(mut p)?; } else { falta(mut p); }
+        exige(mut p, "=")?;
+        expresion(mut p, false)?;
+        exige(mut p, ";")?;
+        cierra(mut p, Forma.Let, ficha, cambia, base);
+        return Ok(());
+    }
+    if come(mut p, "return") {
+        if hay(ref p, ";") { falta(mut p); } else { expresion(mut p, false)?; }
+        exige(mut p, ";")?;
+        cierra(mut p, Forma.Retorna, ficha, 0, base);
+        return Ok(());
+    }
+    if hay(ref p, "break") or hay(ref p, "continue") {
+        hoja(mut p, if hay(ref p, "break") { Forma.Rompe } else { Forma.Continua }, 0);
+        return exige(mut p, ";");
+    }
+    if come(mut p, "while") {
+        expresion(mut p, true)?;
+        bloque(mut p)?;
+        cierra_bucle(mut p, Forma.Mientras, ficha, 0, base);
+        return Ok(());
+    }
+    if hay(ref p, "for") { return para(mut p, false); }
+    if hay_palabra(ref p, "par") and hay_en(ref p, 1, "for") { return para(mut p, true); }
+    // Una sentencia que empieza por un bloque acaba con él: un '[', un '(' o un '-' detrás empiezan otra.
+    let mut sigue = true;
+    if hay(ref p, "if") or hay(ref p, "match") or hay(ref p, "unsafe") or hay(ref p, "{") {
+        let guardado = p.sin_registro;
+        p.sin_registro = false;
+        primaria(mut p)?;
+        p.sin_registro = guardado;
+        if hay(ref p, "[") or hay(ref p, "(") or hay(ref p, "-") or hay(ref p, "~") { sigue = false; } else { p.empezada = true; }
+    }
+    if sigue { expresion(mut p, false)?; }
+    if es_asignacion(ref p) {
+        let signo = p.i;
+        p.i += 1;
+        expresion(mut p, false)?;
+        exige(mut p, ";")?;
+        let vale = match forma(ref p.arbol, sin_parentesis(ref p.arbol, p.pila[base])) {
+            Forma.Variable => true,
+            Forma.Miembro => true,
+            Forma.Indice => true,
+            _ => false,
+        };
+        if not vale { return Err(sintaxis(ref p, signo, "solo se puede asignar a una variable, un campo o una posición")); }
+        cierra(mut p, Forma.Asigna, ficha, signo, base);
+        return Ok(());
+    }
+    let cierre: U64 = if come(mut p, ";") { 1 } else { 0 };
+    cierra(mut p, Forma.Suelta, ficha, cierre, base);
+    Ok(())
+}
+
+// --- expresiones ---
+
+fn expresion(p: mut Analizador, sin_registro: Bool) -> Result[(), Fallo] effects { alloc } {
+    let guardado = p.sin_registro;
+    p.sin_registro = sin_registro;
+    binaria(mut p, 1)?;
+    p.sin_registro = guardado;
+    Ok(())
+}
+
+/// Cuánto une el signo en el que está, de menos a más; 0 si no es de los que van entre dos. Los de bits unen más que las
+/// comparaciones: `a & b == c` es `(a & b) == c`.
+pub fn fuerza(f: ref Ficha) -> U64 {
+    let t = ref f.texto;
+    if f.clase == Clase.Clave { return if t == "or" { 1 } else if t == "and" { 2 } else { 0 }; }
+    if f.clase != Clase.Signo { return 0; }
+    if t == "==" or t == "!=" or t == "<" or t == "<=" or t == ">" or t == ">=" { return 3; }
+    if t == "|" { return 4; }
+    if t == "^" { return 5; }
+    if t == "&" { return 6; }
+    if t == "<<" or t == ">>" { return 7; }
+    if t == "+" or t == "-" or t == "+%" or t == "-%" { return 8; }
+    if t == "*" or t == "/" or t == "%" or t == "*%" { return 9; }
+    0
+}
+
+/// Una cuenta con los signos que unen `minima` o más.
+fn binaria(p: mut Analizador, minima: U64) -> Result[(), Fallo] effects { alloc } {
+    unaria(mut p)?;
+    let base = p.pila.len() - 1;
+    while true {
+        let une = fuerza(ref p.f[p.i]);
+        if une < minima or une == 0 { return Ok(()); }
+        let signo = p.i;
+        p.i += 1;
+        binaria(mut p, une + 1)?;
+        cierra(mut p, Forma.Binario, signo, 0, base);
+        if une == 3 and fuerza(ref p.f[p.i]) == 3 {
+            return Err(sintaxis(ref p, p.i, "las comparaciones no se encadenan: usa 'and' entre ellas"));
+        }
+    }
+    Ok(())
+}
+
+fn unaria(p: mut Analizador) -> Result[(), Fallo] effects { alloc } {
+    if p.empezada {
+        p.empezada = false;
+        return detras(mut p);
+    }
+    let base = p.pila.len();
+    let ficha = p.i;
+    if hay(ref p, "not") or hay(ref p, "-") or hay(ref p, "~") or hay(ref p, "ref") {
+        let f = if hay(ref p, "ref") { Forma.Presta } else { Forma.Unario };
+        p.i += 1;
+        unaria(mut p)?;
+        cierra(mut p, f, ficha, 0, base);
+        return Ok(());
+    }
+    primaria(mut p)?;
+    detras(mut p)
+}
+
+/// Los argumentos de una llamada, detrás de su '('; se come el ')'.
+fn argumentos(p: mut Analizador) -> Result[(), Fallo] effects { alloc } {
+    while not hay(ref p, ")") {
+        let base = p.pila.len();
+        let ficha = p.i;
+        let m = modo(mut p);
+        expresion(mut p, false)?;
+        cierra(mut p, Forma.Argumento, ficha, m, base);
+        if not come(mut p, ",") { break; }
+    }
+    exige(mut p, ")")
+}
+
+/// Lo que va pegado detrás de una expresión, que está encima de la pila: `(…)`, `.x`, `.f(…)`, `[…]` y `?`.
+fn detras(p: mut Analizador) -> Result[(), Fallo] effects { alloc } {
+    let base = p.pila.len() - 1;
+    while true {
+        let ficha = p.i;
+        if come(mut p, "(") {
+            argumentos(mut p)?;
+            cierra(mut p, Forma.Llamada, ficha, 0, base);
+        } else if come(mut p, ".") {
+            let suyo = salta_nombre(mut p, "un campo o un método")?;
+            if come(mut p, "(") {
+                argumentos(mut p)?;
+                cierra(mut p, Forma.Metodo, ficha, suyo, base);
+            } else {
+                cierra(mut p, Forma.Miembro, ficha, suyo, base);
+            }
+        } else if come(mut p, "[") {
+            expresion(mut p, false)?;
+            exige(mut p, "]")?;
+            cierra(mut p, Forma.Indice, ficha, 0, base);
+        } else if come(mut p, "?") {
+            cierra(mut p, Forma.Intenta, ficha, 0, base);
+        } else {
+            return Ok(());
+        }
+    }
+    Ok(())
+}
+
+/// Un `f"…"`, detrás de su comilla.
+fn texto_f(p: mut Analizador, ficha: U64) -> Result[(), Fallo] effects { alloc } {
+    let base = p.pila.len();
+    while true {
+        texto(mut p, "}")?;
+        if come(mut p, "\"") { break; }
+        expresion(mut p, false)?;
+    }
+    cierra(mut p, Forma.TextoF, ficha, 0, base);
+    Ok(())
+}
+
+fn primaria(p: mut Analizador) -> Result[(), Fallo] effects { alloc } {
+    let base = p.pila.len();
+    let ficha = p.i;
+    match p.f[p.i].clase {
+        Clase.Entero => { hoja(mut p, Forma.Entero, 0); return Ok(()); },
+        Clase.Decimal => { hoja(mut p, Forma.Decimal, 0); return Ok(()); },
+        Clase.Texto => { hoja(mut p, Forma.Texto, 0); return Ok(()); },
+        Clase.Nombre => { return con_nombre(mut p); },
+        _ => {},
+    }
+    if come(mut p, "f\"") { return texto_f(mut p, ficha); }
+    if hay(ref p, "true") or hay(ref p, "false") { hoja(mut p, Forma.Logico, 0); return Ok(()); }
+    if hay(ref p, "result") or hay(ref p, "value") { hoja(mut p, Forma.Variable, 0); return Ok(()); }
+    if come(mut p, "old") {
+        exige(mut p, "(")?;
+        expresion(mut p, false)?;
+        exige(mut p, ")")?;
+        cierra(mut p, Forma.Viejo, ficha, 0, base);
+        return Ok(());
+    }
+    if come(mut p, "(") {
+        if come(mut p, ")") { cierra(mut p, Forma.Unidad, ficha, 0, base); return Ok(()); }
+        expresion(mut p, false)?;
+        exige(mut p, ")")?;
+        cierra(mut p, Forma.Parentesis, ficha, 0, base);
+        return Ok(());
+    }
+    if come(mut p, "[") {
+        while not hay(ref p, "]") {
+            expresion(mut p, false)?;
+            if not come(mut p, ",") { break; }
+        }
+        exige(mut p, "]")?;
+        cierra(mut p, Forma.Elementos, ficha, 0, base);
+        return Ok(());
+    }
+    if hay(ref p, "{") { return bloque(mut p); }
+    if come(mut p, "unsafe") {
+        if p.f[p.i].clase != Clase.Texto {
+            return Err(fallo_en(ref p, ficha, "E1307", "unsafe lleva un motivo: unsafe \"por qué es correcto\" { }",
+                                "escribe por qué la llamada es correcta"));
+        }
+        if p.f[p.i].texto.trim().is_empty() { return Err(fallo_en(ref p, ficha, "E1307", "el motivo de unsafe está vacío", "")); }
+        hoja(mut p, Forma.Texto, 0);
+        bloque(mut p)?;
+        cierra(mut p, Forma.Inseguro, ficha, 0, base);
+        return Ok(());
+    }
+    if come(mut p, "if") {
+        expresion(mut p, true)?;
+        bloque(mut p)?;
+        if come(mut p, "else") {
+            if hay(ref p, "if") { primaria(mut p)?; } else { bloque(mut p)?; }
+        } else {
+            falta(mut p);
+        }
+        cierra(mut p, Forma.Si, ficha, 0, base);
+        return Ok(());
+    }
+    if come(mut p, "match") {
+        expresion(mut p, true)?;
+        exige(mut p, "{")?;
+        while not hay(ref p, "}") {
+            let brazo = p.pila.len();
+            let suya = p.i;
+            patron(mut p)?;
+            exige(mut p, "=>")?;
+            expresion(mut p, false)?;
+            cierra(mut p, Forma.Brazo, suya, 0, brazo);
+            if not come(mut p, ",") { break; }
+        }
+        exige(mut p, "}")?;
+        cierra(mut p, Forma.Segun, ficha, 0, base);
+        return Ok(());
+    }
+    if es_reservada(ref p) { return Err(reservada(ref p, p.i, " para una versión futura de Pacto")); }
+    Err(sintaxis(ref p, p.i, f"se esperaba una expresión y hay {como_se_ve(ref p.f[p.i])}"))
+}
+
+/// Si la ficha que está `k` más allá es un nombre con mayúscula.
+fn mayuscula(p: ref Analizador, k: U64) -> Bool { p.i + k < p.f.len() and p.f[p.i + k].mayuscula }
+
+/// Si desde `k` hay `{ campo:`: lo que abre un registro.
+fn abre_campos(p: ref Analizador, k: U64) -> Bool {
+    hay_en(ref p, k, "{") and clase(ref p, k + 1) == Clase.Nombre and hay_en(ref p, k + 2, ":")
+}
+
+/// Una variable, o un registro: `Punto { x: 1 }`, `texto.Punto { x: 1 }`.
+fn con_nombre(p: mut Analizador) -> Result[(), Fallo] effects { alloc } {
+    let base = p.pila.len();
+    let ficha = p.i;
+    let nombres: U64 = if p.sin_registro { 0 } else if hay_en(ref p, 1, ".") and mayuscula(ref p, 2) and abre_campos(ref p, 3) { 2 }
+        else if mayuscula(ref p, 0) and abre_campos(ref p, 1) { 1 } else { 0 };
+    if nombres == 0 { hoja(mut p, Forma.Variable, 0); return Ok(()); }
+    cierra(mut p, Forma.Ruta, ficha, nombres, base);
+    p.i += nombres * 2;
+    while not hay(ref p, "}") {
+        let campo = p.pila.len();
+        let suya = salta_nombre(mut p, "un nombre")?;
+        exige(mut p, ":")?;
+        expresion(mut p, false)?;
+        cierra(mut p, Forma.CampoDado, suya, 0, campo);
+        if not come(mut p, ",") { break; }
+    }
+    exige(mut p, "}")?;
+    cierra(mut p, Forma.RegistroDado, ficha, 0, base);
+    Ok(())
+}
+
+fn patron(p: mut Analizador) -> Result[(), Fallo] effects { alloc } {
+    let base = p.pila.len();
+    let ficha = p.i;
+    let c = p.f[p.i].clase;
+    if c == Clase.Entero { hoja(mut p, Forma.PatronEntero, 0); return Ok(()); }
+    if c == Clase.Texto { hoja(mut p, Forma.PatronTexto, 0); return Ok(()); }
+    if hay(ref p, "true") or hay(ref p, "false") { hoja(mut p, Forma.PatronLogico, 0); return Ok(()); }
+    if come(mut p, "-") {
+        if p.f[p.i].clase != Clase.Entero { return Err(esperaba(ref p, "INT")); }
+        p.i += 1;
+        cierra(mut p, Forma.PatronEntero, ficha, 1, base);
+        return Ok(());
+    }
+    if p.en_saca and come(mut p, "mut") {
+        let suya = salta_nombre(mut p, "un nombre")?;
+        cierra(mut p, Forma.PatronNombre, suya, 1, base);
+        return Ok(());
+    }
+    let _primero = salta_nombre(mut p, "un patrón")?;
+    if p.f[ficha].texto == "_" { cierra(mut p, Forma.PatronComodin, ficha, 0, base); return Ok(()); }
+    let mut nombres: U64 = 1;
+    while come(mut p, ".") {
+        let _otro = salta_nombre(mut p, "una variante")?;
+        nombres += 1;
+    }
+    if nombres == 1 and not p.f[ficha].mayuscula { cierra(mut p, Forma.PatronNombre, ficha, 0, base); return Ok(()); }
+    if come(mut p, "(") {
+        while not hay(ref p, ")") {
+            patron(mut p)?;
+            if not come(mut p, ",") { break; }
+        }
+        exige(mut p, ")")?;
+    }
+    cierra(mut p, Forma.PatronVariante, ficha, nombres, base);
+    Ok(())
+}
+
+/// Lee un programa: sus fichas, sus comentarios y su árbol.
+pub fn analiza(fuente: ref Text) -> Result[Leido, Fallo] effects { alloc } {
+    let leido = lexico.lee(ref fuente)?;
+    let lexico.Lexico { fichas, comentarios } = leido;
+    let mut p = Analizador {
+        f: fichas, i: 0, pila: [], arbol: Arbol { nodos: [], hijos: [], raiz: 0 }, sin_registro: false, empezada: false, en_saca: false
+    };
+    cierra(mut p, Forma.Nada, 0, 0, 0);
+    let _nada = p.pila.pop();
+    programa(mut p)?;
+    p.arbol.raiz = ultimo(ref p);
+    let Analizador { f, i: _, pila: _, arbol, sin_registro: _, empezada: _, en_saca: _ } = p;
+    Ok(Leido { fichas: f, comentarios: comentarios, arbol: arbol })
+}

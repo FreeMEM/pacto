@@ -67,12 +67,12 @@ pub fn tokenize_fichero(src: &str, fichero: u16) -> Result<(Vec<Token>, HashMap<
     let (mut toks, mut docs) = (Vec::new(), HashMap::new());
     let (mut i, mut line, mut col) = (0usize, 1u32, 1u32);
     // Los `f"…"` abiertos: cuántas llaves hay abiertas dentro de su `{ }`, y dónde empezó.
-    let mut efes: Vec<(u32, Pos)> = Vec::new();
+    let mut efes: Vec<Abierto> = Vec::new();
     let starts = |i: usize, p: &str| p.chars().enumerate().all(|(k, c)| s.get(i + k) == Some(&c));
     while i < n {
         let c = s[i];
         if c == '\n' {
-            if let Some((_, pos)) = efes.last() {
+            if let Some(Abierto { inicio: pos, .. }) = efes.last() {
                 return Err(sin_cerrar(*pos));
             }
             i += 1;
@@ -159,7 +159,7 @@ pub fn tokenize_fichero(src: &str, fichero: u16) -> Result<(Vec<Token>, HashMap<
                 toks.push(Token { tk: Tk::P(ABRE_F), pos });
                 i = j + 1;
                 col += 2;
-                efes.push((0, pos));
+                efes.push(Abierto { llaves: 0, inicio: pos, desde: 0 });
                 texto_f(&s, &mut i, &mut col, pos, line, &mut toks, &mut efes)?;
                 continue;
             }
@@ -195,13 +195,17 @@ pub fn tokenize_fichero(src: &str, fichero: u16) -> Result<(Vec<Token>, HashMap<
         // Dentro de las llaves de un `f"…"`, las que abren y cierran bloques se cuentan: la que sobra devuelve al texto.
         if let Some(f) = efes.last_mut() {
             if c == '{' {
-                f.0 += 1;
-            } else if c == '}' && f.0 > 0 {
-                f.0 -= 1;
+                f.llaves += 1;
+            } else if c == '}' && f.llaves > 0 {
+                f.llaves -= 1;
             } else if c == '}' {
-                let fpos = f.1;
+                let fpos = f.inicio;
                 i += 1;
                 col += 1;
+                if f.desde == toks.len() {
+                    return Err(Diag::nuevo("E0001", "sintaxis", "unas llaves vacías no dicen qué escribir", Pos { columna: col, ..pos })
+                        .con(vec![Arreglo::nuevo("escapar_llave", "para escribir una llave en un texto con f, ponla dos veces: '{{'")]));
+                }
                 texto_f(&s, &mut i, &mut col, fpos, line, &mut toks, &mut efes)?;
                 continue;
             }
@@ -217,7 +221,7 @@ pub fn tokenize_fichero(src: &str, fichero: u16) -> Result<(Vec<Token>, HashMap<
             }
         }
     }
-    if let Some((_, pos)) = efes.last() {
+    if let Some(Abierto { inicio: pos, .. }) = efes.last() {
         return Err(sin_cerrar(*pos));
     }
     toks.push(Token { tk: Tk::Eof, pos: Pos { linea: line, columna: col, fichero } });
@@ -227,6 +231,13 @@ pub fn tokenize_fichero(src: &str, fichero: u16) -> Result<(Vec<Token>, HashMap<
 /// `f"hola {nombre}"` son estos tokens: `ABRE_F`, el texto "hola ", los de la expresión, el texto "" y `CIERRA_F`.
 pub const ABRE_F: &str = "f\"";
 pub const CIERRA_F: &str = "\"";
+
+/// Un `f"…"` a medias: las llaves abiertas dentro de su `{ }`, dónde empezó y cuántos tokens había al abrir esa `{`.
+struct Abierto {
+    llaves: u32,
+    inicio: Pos,
+    desde: usize,
+}
 
 fn sin_cerrar(pos: Pos) -> Diag {
     Diag::nuevo("E0001", "sintaxis", "texto sin cerrar", pos).con(vec![Arreglo::nuevo("cerrar_texto", "añade la comilla de cierre")])
@@ -284,7 +295,7 @@ fn trozo(s: &[char], mut j: usize, es_f: bool, inicio: Pos, desde: (usize, Pos))
 }
 
 /// Sigue un `f"…"` desde `i`: su trozo de texto y, si acaba ahí, su cierre; si no, se queda detrás de la `{`.
-fn texto_f(s: &[char], i: &mut usize, col: &mut u32, inicio: Pos, linea: u32, toks: &mut Vec<Token>, efes: &mut Vec<(u32, Pos)>) -> Result<(), Diag> {
+fn texto_f(s: &[char], i: &mut usize, col: &mut u32, inicio: Pos, linea: u32, toks: &mut Vec<Token>, efes: &mut Vec<Abierto>) -> Result<(), Diag> {
     let pos = Pos { linea, columna: *col, fichero: inicio.fichero };
     let (buf, j) = trozo(s, *i, true, inicio, (*i, pos))?;
     toks.push(Token { tk: Tk::Str(buf), pos });
@@ -292,6 +303,8 @@ fn texto_f(s: &[char], i: &mut usize, col: &mut u32, inicio: Pos, linea: u32, to
     if s[j] == '"' {
         toks.push(Token { tk: Tk::P(CIERRA_F), pos: Pos { columna: *col, ..pos } });
         efes.pop();
+    } else if let Some(f) = efes.last_mut() {
+        f.desde = toks.len();
     }
     *i = j + 1;
     *col += 1;
