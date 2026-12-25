@@ -1,0 +1,55 @@
+module orden level 1
+
+// Lo que sí puede cambiar mientras se calcula una expresión que ya ha mirado otra cosa.
+
+type R {
+    t: Text,
+    l: List[Text],
+    n: U64,
+}
+
+fn borra(a: mut List[Text]) -> Text effects { alloc } {
+    a = [];
+    a.push("otra" + "cosa");
+    "x"
+}
+
+fn cambia(t: mut Text) -> Text effects { alloc } {
+    t = "nuevo" + "largo";
+    "x"
+}
+
+fn sube(n: mut U64) -> U64 {
+    n += 1;
+    n
+}
+
+fn uno(a: List[Text]) -> Text {
+    let mut a = a;
+    match a[1] {
+        "b1" => {
+            a = [];
+            "uno"
+        },
+        _ => "dos",
+    }
+}
+
+fn main(out: Key[Console]) effects { console.print, alloc } {
+    let mut a = ["a" + "1", "b" + "1"];
+    // Una copia, un número y los dos lados de un `and`.
+    out.print(a[1].copy() + borra(mut a));
+    let mut n: U64 = 1;
+    out.print(n * 10 + sube(mut n));
+    out.print(a[0] == "otracosa" and borra(mut a) == "x");
+    // El valor se calcula antes de cambiar el destino.
+    a[0] = borra(mut a);
+    out.print(a);
+    // Un texto con valores copia cada uno al llegar a él.
+    out.print(f"{a[0]}{borra(mut a)}{a[0]}");
+    // Otro campo.
+    let mut r = R { t: "a" + "1", l: ["b" + "1"], n: 0 };
+    r.l.push(cambia(mut r.t));
+    out.print(r.t + r.l[sube(mut r.n)] + borra(mut r.l));
+    out.print(uno(["a" + "1", "b" + "1"]));
+}

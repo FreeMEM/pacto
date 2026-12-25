@@ -459,7 +459,10 @@ fn operando(b: mut Baja, n: U32) -> U32 effects { alloc } {
     let logico_es = b.m.t.c.t.b.logico;
     match que(ref b, n) {
         Que.Entero => literal(mut b, b.m.t.textos[d].copy(), k, f),
-        Que.Decimal => numero(mut b, Es.Decimal, base_de(mut b, k), b.m.t.textos[d].copy()),
+        Que.Decimal => {
+            let suyo = base_de(mut b, k);
+            numero(mut b, Es.Decimal, suyo, b.m.t.textos[d].copy())
+        },
         Que.Texto => guarda(mut b, texto, paso(Hace.Texto, 0, d, 0), []),
         Que.Logico => logico(mut b, d == 1),
         Que.Unidad => b.unidad,
@@ -843,7 +846,10 @@ fn patron(b: mut Baja, n: U32, x: U32, k: U32, no: U32, copia_lo_ligado: Bool, s
             let suyo = base_de(mut b, k);
             let texto = b.m.t.c.t.b.texto;
             let c = match que(ref b, n) {
-                Que.PatronEntero => numero(mut b, Es.Entero, entero_de(mut b, suyo), b.m.t.textos[d].copy()),
+                Que.PatronEntero => {
+                    let entero = entero_de(mut b, suyo);
+                    numero(mut b, Es.Entero, entero, b.m.t.textos[d].copy())
+                },
                 Que.PatronTexto => guarda(mut b, texto, paso(Hace.Texto, 0, d, 0), []),
                 _ => logico(mut b, d == 1),
             };

@@ -1,0 +1,57 @@
+module orden level 1
+
+// Lo que mira una parte de una expresión no cambia ni se entrega hasta que la expresión acaba.
+
+type R {
+    t: Text,
+    l: List[Text],
+}
+
+fn borra(a: mut List[Text]) -> Text effects { alloc } {
+    a = [];
+    a.push("otra" + "cosa");
+    "x"
+}
+
+fn cambia(t: mut Text) -> Text {
+    t = "nuevo";
+    "x"
+}
+
+fn junta(a: ref Text, b: Text) -> Text effects { alloc } { a.copy() + b }
+
+fn main(out: Key[Console]) effects { console.print, alloc } {
+    let mut a = ["a" + "1", "b" + "1"];
+    out.print(a[1] + borra(mut a));
+    out.print(junta(ref a[1], borra(mut a)));
+    a[1] = { a[1] } + borra(mut a);
+    for x in if a.len() > 1 { a } else { ["z"] } {
+        a = [];
+        out.print(x);
+    }
+    a.push(borra(mut a));
+    let mut m = [["a"], ["b"]];
+    m[1][{
+        m = [];
+        0
+    }] = "x";
+    let mut o = [Some("a"), None];
+    match if m.len() > 1 { o[0] } else { o[1] } {
+        Some(x) => {
+            o = [];
+            out.print(x);
+        },
+        None => {},
+    }
+    let mut t = "t" + "1";
+    out.print(junta(ref t, cambia(mut t)));
+    let mut r = R { t: "a", l: ["b"] };
+    out.print(r.t + cambia(mut r.t));
+    out.print(
+        t
+            + {
+                let u = t;
+                "z"
+            },
+    );
+}

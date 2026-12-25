@@ -477,7 +477,7 @@ fn con_modulos() -> (Vec<String>, Vec<String>) {
 #[test]
 fn el_comprobador_ve_los_mismos_errores() {
     let mut sueltos: Vec<String> = include_str!("arbol/declaraciones.txt").lines().chain(include_str!("arbol/firmas.txt").lines())
-        .chain(include_str!("arbol/expresiones.txt").lines()).chain(include_str!("arbol/propiedad.txt").lines()).chain(include_str!("arbol/casos.txt").lines()).map(|l| format!("module m\n{}\n", l.replace('⏎', "\n"))).collect();
+        .chain(include_str!("arbol/expresiones.txt").lines()).chain(include_str!("arbol/propiedad.txt").lines()).chain(include_str!("arbol/casos.txt").lines()).chain(include_str!("arbol/orden.txt").lines()).map(|l| format!("module m\n{}\n", l.replace('⏎', "\n"))).collect();
     let (hechos, rotos) = con_modulos();
     sueltos.extend(hechos);
     let hechos = sueltos.len();

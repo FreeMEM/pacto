@@ -887,7 +887,12 @@ fn metodo(t: mut Tipador, n: U32, esp: U32) -> U32 effects { alloc } {
     let xs = argumentos(ref t, n);
     let en = enumeracion_en(mut t, de);
     if en != 0 { return constructor(mut t, n, en, esp); }
-    if forma(ref t.c, de) == Forma.Variable and busca(ref t, nombre_de(mut t.c, de)) == 0 {
+    if forma(ref t.c, de) == Forma.Variable
+            and {
+                let x = nombre_de(mut t.c, de);
+                busca(ref t, x)
+            }
+                == 0 {
         let suyo = nombre_de(mut t.c, de);
         let b = base_de(mut t, esp);
         if m == "fill" and suyo == t.c.t.s.array {
@@ -1002,7 +1007,8 @@ fn de_llave(t: mut Tipador, n: U32, r: U32, br: U32, m: ref Text, como: U32) -> 
             let u8 = t.c.t.b.u8;
             let bytes = base.uno(mut t.c, lista, u8);
             let x = expresion(mut t, xs[k], bytes, false);
-            let el = dentro(ref t, base_de(mut t, de_tipo(ref t, x)), lista, 0);
+            let suyo = base_de(mut t, de_tipo(ref t, x));
+            let el = dentro(ref t, suyo, lista, 0);
             let donde = ficha(ref t.c, hijo(ref t.c, n, k + 1));
             todos.push(if base_de(mut t, el) == u8 { x } else { lleva(mut t, x, bytes, donde) });
             continue;
@@ -1082,7 +1088,8 @@ fn para(t: mut Tipador, n: U32) -> U32 effects { alloc } {
     let antes = t.vivas.len();
     if fin == 0 {
         let l = expresion(mut t, inicio, 0, false);
-        let el = elemento(ref t, base_de(mut t, de_tipo(ref t, l)));
+        let suyo = base_de(mut t, de_tipo(ref t, l));
+        let el = elemento(ref t, suyo);
         let r = propiedad.raiz(ref t.c, inicio);
         let copia = r != 0 and callado.cambia(ref t.c, dentro_de, ref t.c.l.fichas[ficha(ref t.c, r)].texto);
         let v = declara(mut t, nombre, el, false, if copia { Clase.Propia } else { Clase.Vista }, f);
@@ -1095,7 +1102,8 @@ fn para(t: mut Tipador, n: U32) -> U32 effects { alloc } {
     let mut con: List[U32] = [];
     for k in 0..cuantos(ref t.c, lista) {
         let x = hijo(ref t.c, lista, k);
-        let v = busca(ref t, nombre_de(mut t.c, x));
+        let nombre = nombre_de(mut t.c, x);
+        let v = busca(ref t, nombre);
         let donde = ficha(ref t.c, x);
         if v != 0 { con.push(pon(mut t, Que.Con, 0, donde, v - 1, [])); }
     }
@@ -1299,7 +1307,8 @@ fn abre(t: mut Tipador, n: U32) -> U32 effects { alloc } {
     let x = expresion(mut t, valor, 0, true);
     let r = base_de(mut t, de_tipo(ref t, x));
     if r == 0 or not base.es_forma(ref t.c, tipos.nombre(ref t.c.t, r), Forma.Registro) {
-        let como = base.texto(ref t.c, genericos.ruta(mut t.c, hijo(ref t.c, n, 0)));
+        let ruta = genericos.ruta(mut t.c, hijo(ref t.c, n, 0));
+        let como = base.texto(ref t.c, ruta);
         sin_tipo(mut t, ficha(ref t.c, valor), f"no se puede saber qué {como} se abre aquí");
         return pon(mut t, Que.Suelta, de_tipo(ref t, x), f, 0, [x]);
     }

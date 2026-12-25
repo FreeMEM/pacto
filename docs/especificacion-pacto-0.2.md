@@ -310,6 +310,7 @@ Cada valor tiene un único dueño y no hay recolector de basura. Las reglas son 
 - **Nada se entrega dentro de un bucle** (E0504) si se definió fuera: en la segunda vuelta ya no existiría.
 - **Un préstamo no se devuelve sin región** (E0503) **ni se entrega** (E0502). Para eso están los valores propios.
 - **Lo que se presta con `mut` no se presta a la vez de otra forma** (E0505). En una llamada, lo prestado con `mut` no va en ningún otro argumento, ni entero ni una parte: `crece(mut l, ref l)`, `mm(mut l, mut l)` y `dos(mut r, ref r.a)` no compilan. Dos `ref` de lo mismo sí, y dos campos distintos también, porque no se tocan: `sube(mut r.a[i], ref r.b)`. Y dentro de `for x in l`, que presta `l` para leerla, `l` no cambia: ni se asigna, ni `push`/`pop`, ni se presta con `mut`. Así una función nunca ve cambiar lo que lee por otro camino, y el compilador marca todos sus préstamos como que no se solapan (`noalias`), lo que le deja optimizar como en Fortran o en Rust. Dos posiciones de una lista cuentan como la misma: `cambia(mut l[i], mut l[j])` no compila.
+- **Lo que una expresión está mirando no cambia hasta que acaba** (E0505). Las partes de una expresión se calculan de izquierda a derecha, y mientras se calcula una, las anteriores siguen mirando lo suyo: en `a[1] + borra(mut a)`, `f(ref t, cambia(mut t))` o `junta(t, { t = "x"; … })`, ni `a` ni `t` se pueden cambiar ni entregar en medio. Se guarda antes en una variable: `let b = borra(mut a);`. Lo que se copia solo (un número, un `Bool`) ya está leído, y no cuenta; tampoco dos campos distintos (`r.lista.push(sigue(mut r.otro))`) ni lo que hay a los lados de un `and` o un `or`.
 - **Mutabilidad explícita** (E0401, E0402). Solo se asigna, se usa `push`/`pop` o se presta con `mut` lo declarado `let mut` o recibido como `mut`.
 
 ### Sin copias escondidas, vistas y regiones
@@ -421,7 +422,7 @@ error[E0201] 'print' sobre una llave Console usa el efecto 'console.print', que 
 | E0201–E0204 | Efecto no declarado (también `alloc`), efecto en un contrato, efecto desconocido, `old` fuera de `ensures` |
 | E0301–E0304 | Llave fabricada o nombre del sistema redefinido, llave guardada en un registro o escondida en una lista, `Option` o `Result`, llave mutable, llave devuelta |
 | E0401–E0403 | Asignar a algo inmutable, prestar con `mut` algo inmutable, modo de paso distinto de la firma |
-| E0501–E0505 | Uso tras mover, entregar un préstamo, devolver un préstamo, mover dentro de un bucle, prestar con `mut` algo que también se lee o se recorre (o que tiene una vista viva) |
+| E0501–E0505 | Uso tras mover, entregar un préstamo, devolver un préstamo, mover dentro de un bucle, prestar con `mut` algo que también se lee o se recorre (o que tiene una vista viva), cambiar o entregar algo que otra parte de la misma expresión está mirando |
 | E0506–E0508 | Copia escondida (guardar una vista, o sacar algo de una lista o de un préstamo), vista de un temporal, región sin declarar |
 | E0601 | `match` incompleto |
 | E0701–E0711 | Número de argumentos, campos, tipo desconocido, `?` mal usado, falta el retorno, tipos incompatibles, desplazar tantos bits como tiene el tipo, cambiar el signo de un entero sin signo, `break` o `continue` fuera de un bucle, un tipo que se contiene a sí mismo |

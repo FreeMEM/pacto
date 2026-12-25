@@ -62,6 +62,19 @@ pub type Enumerado {
     variantes: List[Variante],
 }
 
+/// Una variable que mira una parte de una expresión.
+pub type Mirada {
+    var: U32,
+    /// El trozo que mira: otro campo sí puede cambiar. Con 0, toda.
+    lugar: U32,
+}
+
+/// Lo que mira el valor de un bloque o de un brazo.
+pub type Mira {
+    nodo: U32,
+    vars: List[U32],
+}
+
 /// Lo que se sabe de lo que se está comprobando.
 pub type Donde {
     funcion: U32,
@@ -94,6 +107,12 @@ pub type Donde {
     /// Las que ya se han entregado, y las que un `for` está recorriendo.
     idas: List[U32],
     recorridas: List[U32],
+    /// Lo que miran las partes ya calculadas de una expresión mientras se calculan las demás, y las que se han cambiado o
+    /// entregado, en orden.
+    miradas: List[Mirada],
+    cambiadas: List[U32],
+    /// Fuera de un bloque ya no se ven sus variables: lo que mira su valor se apunta al cerrarlo.
+    miran: List[Mira],
 }
 
 /// Lo que se sabe de un programa mientras se comprueba.
@@ -295,6 +314,9 @@ pub fn fuera() -> Donde {
         bloques: [],
         idas: [],
         recorridas: [],
+        miradas: [],
+        cambiadas: [],
+        miran: [],
     }
 }
 

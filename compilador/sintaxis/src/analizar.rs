@@ -332,6 +332,7 @@ impl Parser {
                 } else {
                     let t = self.ident("un parámetro de tipo")?;
                     if self.eat_p(":").is_some() {
+                        let mut otra = false;
                         loop {
                             let (c, cpos) = self.ident("una condición")?;
                             match c.as_str() {
@@ -343,13 +344,14 @@ impl Parser {
                                     se_copian.push(t.0.clone());
                                     se_ordenan.push(t.0.clone());
                                 }
-                                "Size" if !self.at_p("+") && !se_copian.contains(&t.0) && !se_ordenan.contains(&t.0) => tamanos.push(t.0.clone()),
+                                "Size" if !otra && !self.at_p("+") => tamanos.push(t.0.clone()),
                                 "Size" => return Err(sintaxis("'Size' va solo: un tamaño no es un tipo", cpos)),
                                 _ => return Err(sintaxis(format!("no hay ninguna condición '{c}': son 'Copy' (se copia), 'Ord' (se ordena), 'Num' (es un número) y 'Size' (es un tamaño)"), cpos)),
                             }
                             if self.eat_p("+").is_none() {
                                 break;
                             }
+                            otra = true;
                         }
                     }
                     tipos.push(t);

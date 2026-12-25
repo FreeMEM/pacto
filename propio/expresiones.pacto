@@ -47,7 +47,19 @@ use propio.base.{
     valen,
 }
 use propio.propiedad
-use propio.propiedad.{abre, busca, cierra, declara, mira_si_cambia, mira_si_esta, mueve, raiz, vista_de}
+use propio.propiedad.{
+    abre,
+    busca,
+    cierra,
+    declara,
+    deja_de_mirar,
+    mira_si_cambia,
+    mira_si_esta,
+    mueve,
+    raiz,
+    se_mira_valor,
+    vista_de,
+}
 use propio.genericos
 use propio.genericos.{
     casa,
@@ -89,7 +101,12 @@ pub fn bloque(c: mut Comprobador, n: U32, consume: Bool, vuelve: Bool) -> U32 ef
     let mut t: U32 = 0;
     for k in 0..cuantos(ref c, n) {
         let x = hijo(ref c, n, k);
-        if x == cola { t = expresion(mut c, x, consume, vuelve); } else { sentencia(mut c, x); }
+        if x == cola {
+            t = expresion(mut c, x, consume, vuelve);
+            propiedad.apunta_lo_que_mira(mut c, n, x);
+        } else {
+            sentencia(mut c, x);
+        }
     }
     cierra(mut c);
     t
@@ -425,6 +442,7 @@ fn asigna(c: mut Comprobador, n: U32) effects { alloc } {
     let destino = hijo(ref c, n, 0);
     let valor = hijo(ref c, n, 1);
     let r = raiz(ref c, destino);
+    let mut cambian: List[U32] = [];
     if r == 0 {
         mal(mut c, "E0001", "destino de asignación no válido", f);
     } else {
@@ -434,16 +452,27 @@ fn asigna(c: mut Comprobador, n: U32) effects { alloc } {
             None => mal(mut c, "E0101", f"'{texto(ref c, x)}' no está definido", donde),
             Some(v) => {
                 if not c.d.vars[v].cambia { no_cambia(mut c, v, f); }
-                mira_si_cambia(mut c, v, f);
+                mira_si_cambia(mut c, v, destino, f);
+                let antes = c.d.cambiadas.len();
                 if forma(ref c, destino) != Forma.Variable { mira_si_esta(mut c, v, donde); }
-                if forma(ref c, destino) == Forma.Indice {
-                    let i = hijo(ref c, destino, 1);
-                    let _nada = mira(mut c, i);
-                }
+                indices(mut c, destino);
+                while c.d.cambiadas.len() > antes { cambian.push(c.d.cambiadas.pop().unwrap_or(0)); }
             },
         }
     }
     let t = expresion(mut c, valor, true, false);
+    // El valor se calcula antes que los índices del destino.
+    if not cambian.is_empty() and not se_copia(mut c, t) {
+        let mirado = propiedad.lo_que_mira(mut c, valor);
+        let mut k = cambian.len();
+        while k > 0 {
+            k -= 1;
+            if mirado.contains(cambian[k]) {
+                propiedad.cambia_a_medias(mut c, cambian[k], f);
+                break;
+            }
+        }
+    }
     // Lo que había en el destino se tira.
     puede_cerrar(mut c, t, f);
     let donde = ficha(ref c, valor);
@@ -460,6 +489,23 @@ fn asigna(c: mut Comprobador, n: U32) effects { alloc } {
     let mut idas: List[U32] = [];
     for w in c.d.idas { if w != v { idas.push(w); } }
     c.d.idas = idas;
+}
+
+/// Los índices de un destino, de dentro afuera.
+fn indices(c: mut Comprobador, n: U32) effects { alloc } {
+    if forma(ref c, n) != Forma.Miembro and forma(ref c, n) != Forma.Indice { return; }
+    let de = hijo(ref c, n, 0);
+    indices(mut c, de);
+    if forma(ref c, n) == Forma.Indice { let _tipo = indice(mut c, de, hijo(ref c, n, 1)); }
+}
+
+/// El tipo de un índice de `de`, que ya está calculado.
+fn indice(c: mut Comprobador, de: U32, i: U32) -> U32 effects { alloc } {
+    let antes = c.d.miradas.len();
+    propiedad.se_mira(mut c, de);
+    let t = mira(mut c, i);
+    deja_de_mirar(mut c, antes);
+    t
 }
 
 /// E0401: se le da un valor a algo que no es mutable.
@@ -634,7 +680,7 @@ fn da(c: mut Comprobador, n: U32, consume: Bool, vuelve: Bool) -> U32 effects { 
             let i = hijo(ref c, n, 1);
             let suyo = mira(mut c, de);
             let b = tipos.fija_dentro(mut c.t, suyo);
-            let it = mira(mut c, i);
+            let it = indice(mut c, de, i);
             let donde = ficha(ref c, i);
             let entero = c.t.b.u64;
             espera(mut c, entero, it, donde, "el índice");
@@ -724,10 +770,14 @@ fn elementos(c: mut Comprobador, n: U32) -> U32 effects { alloc } {
     let f = ficha(ref c, n);
     if cuantos(ref c, n) > 0 { pide_efecto(mut c, ref "alloc", f, "una lista con elementos"); }
     let mut ts: List[U32] = [];
+    let antes = c.d.miradas.len();
     for k in 0..cuantos(ref c, n) {
         let x = hijo(ref c, n, k);
-        ts.push(expresion(mut c, x, true, false));
+        let t = expresion(mut c, x, true, false);
+        se_mira_valor(mut c, x, t);
+        ts.push(t);
     }
+    deja_de_mirar(mut c, antes);
     for k in 0..ts.len() {
         if lleva_llave(ref c, ts[k]) {
             let donde = ficha(ref c, hijo(ref c, n, k));
@@ -806,7 +856,10 @@ fn binaria(c: mut Comprobador, n: U32) -> U32 effects { alloc } {
     let fd = ficha(ref c, der);
     let l = mira(mut c, izq);
     let l = tipos.fija_dentro(mut c.t, l);
+    let antes = c.d.miradas.len();
+    se_mira_valor(mut c, izq, l);
     let r = mira(mut c, der);
+    deja_de_mirar(mut c, antes);
     let r = tipos.fija_dentro(mut c.t, r);
     let logico = c.t.b.logico;
     if op == "and" or op == "or" {
@@ -1007,8 +1060,12 @@ fn segun(c: mut Comprobador, n: U32, consume: Bool, vuelve: Bool) -> U32 effects
     let lo_consume = forma(ref c, quien) == Forma.Inseguro;
     let suyo = expresion(mut c, quien, lo_consume, false);
     let suyo = tipos.fija_dentro(mut c.t, suyo);
-    let es_lugar = raiz(ref c, quien) != 0 or vista_de(mut c, quien).is_some();
-    let origenes = propiedad.origenes_de(mut c, quien);
+    let mut es_lugar = raiz(ref c, quien) != 0 or vista_de(mut c, quien).is_some();
+    let mut origenes = propiedad.origenes_de(mut c, quien);
+    if not es_lugar and not lo_consume {
+        origenes = propiedad.lo_que_mira(mut c, quien);
+        es_lugar = not origenes.is_empty();
+    }
     let antes = c.d.idas.copy();
     let mut despues: List[U32] = [];
     let mut sigue = false;
@@ -1023,6 +1080,7 @@ fn segun(c: mut Comprobador, n: U32, consume: Bool, vuelve: Bool) -> U32 effects
         // Lo ligado de un lugar es un préstamo de ese lugar; lo de un temporal se mueve.
         if es_lugar { for v in propiedad.del_bloque(ref c)..c.d.vivas.len() { presta(mut c, v, ref origenes); } }
         let t = expresion(mut c, x, consume, vuelve);
+        propiedad.apunta_lo_que_mira(mut c, brazo, x);
         cierra(mut c);
         if not sale(ref c, x) or sale(ref c, n) {
             propiedad.une(mut despues, ref c.d.idas);
@@ -1105,8 +1163,20 @@ fn para(c: mut Comprobador, n: U32) -> U32 effects { alloc } {
         let suelto = c.t.b.entero;
         el = if st != 0 and st != suelto { st } else if et != 0 and et != suelto { et } else { c.t.b.i64 };
     }
-    let recorrida = if fin == 0 { propiedad.la_de(mut c, inicio) } else { None };
-    let origenes = if fin == 0 { propiedad.origenes_de(mut c, inicio) } else { [] };
+    let mut recorridas: List[U32] = [];
+    let mut origenes: List[U32] = [];
+    if fin == 0 {
+        if raiz(ref c, inicio) == 0 and vista_de(mut c, inicio).is_none() {
+            recorridas = propiedad.lo_que_mira(mut c, inicio);
+            origenes = recorridas.copy();
+        } else {
+            match propiedad.la_de(mut c, inicio) {
+                Some(v) => recorridas.push(v),
+                None => {},
+            }
+            origenes = propiedad.origenes_de(mut c, inicio);
+        }
+    }
     abre(mut c);
     let var = nombre_del_dato(mut c, n);
     declara(mut c, var, false, 0, el);
@@ -1115,16 +1185,13 @@ fn para(c: mut Comprobador, n: U32) -> U32 effects { alloc } {
         let ultima = c.d.vivas.len() - 1;
         presta(mut c, ultima, ref origenes);
     }
-    match recorrida {
-        Some(v) => c.d.recorridas.push(v),
-        None => {},
-    }
+    for v in recorridas { c.d.recorridas.push(v); }
     let antes = c.d.en_par;
     c.d.en_par = antes or con != 0;
     propiedad.abre_bucle(mut c);
     vueltas(mut c, dentro);
     c.d.en_par = antes;
-    if recorrida.is_some() { let _fuera = c.d.recorridas.pop(); }
+    for _v in recorridas { let _fuera = c.d.recorridas.pop(); }
     cierra(mut c);
     c.t.b.unidad
 }
@@ -1263,6 +1330,7 @@ fn registro_dado(c: mut Comprobador, n: U32) -> U32 effects { alloc } {
     let mut son = sin_saber(ref params);
     let mut dados: List[U32] = [];
     let mut luego: List[Llega] = [];
+    let antes = c.d.miradas.len();
     for k in 1..cuantos(ref c, n) {
         let dado = hijo(ref c, n, k);
         let x = nombre_de(mut c, dado);
@@ -1283,6 +1351,7 @@ fn registro_dado(c: mut Comprobador, n: U32) -> U32 effects { alloc } {
         } else {
             expresion(mut c, valor, true, false)
         };
+        se_mira_valor(mut c, valor, t);
         if pide == 0 {
             mal(mut c, "E0704", f"'{como}' no tiene el campo '{texto(ref c, x)}'", donde);
         } else if params.is_empty() {
@@ -1295,6 +1364,7 @@ fn registro_dado(c: mut Comprobador, n: U32) -> U32 effects { alloc } {
         if dados.contains(x) { mal(mut c, "E0704", f"campo '{texto(ref c, x)}' repetido", donde); }
         dados.push(x);
     }
+    deja_de_mirar(mut c, antes);
     let mut faltan = "";
     for x in quieren {
         if not dados.contains(x) { faltan = faltan + (if faltan == "" { "" } else { ", " }) + texto(ref c, x); }
@@ -1333,6 +1403,7 @@ fn construye(c: mut Comprobador, en: U32, variante: U32, n: U32, con_args: Bool)
         let params = params_del_tipo(mut c, en);
         let mut son = sin_saber(ref params);
         let mut luego: List[Llega] = [];
+        let antes = c.d.miradas.len();
         for k in 0..v.tipos.len() {
             if k >= hay { break; }
             let arg = hijo(ref c, n, k + 1);
@@ -1341,6 +1412,7 @@ fn construye(c: mut Comprobador, en: U32, variante: U32, n: U32, con_args: Bool)
             let que = f"el campo '{texto(ref c, v.campos[k])}'";
             sin_modo(mut c, arg, "los constructores reciben valores, sin ref ni mut");
             let t = expresion(mut c, x, true, false);
+            se_mira_valor(mut c, x, t);
             if params.is_empty() {
                 espera(mut c, v.tipos[k], t, donde, que);
                 literales(mut c, x, v.tipos[k], false);
@@ -1349,6 +1421,7 @@ fn construye(c: mut Comprobador, en: U32, variante: U32, n: U32, con_args: Bool)
                 luego.push(Llega { pide: v.tipos[k], tipo: t, valor: x, ficha: donde, que: que });
             }
         }
+        deja_de_mirar(mut c, antes);
         for l in luego { espera_generico(mut c, l.pide, l.tipo, l.valor, ref params, ref son, l.ficha, l.que.copy()); }
         mira_solucion(mut c, ref params, ref son, f);
         return hecho(mut c, en, ref params, ref son);
@@ -1445,6 +1518,7 @@ fn llama(c: mut Comprobador, n: U32, fun: U32, como: Text) -> U32 effects { allo
     let params = genericos.params_de_fn(mut c, fun);
     let mut son = sin_saber(ref params);
     let mut luego: List[Llega] = [];
+    let antes = c.d.miradas.len();
     for k in 0..cuantos(ref c, suyos) {
         if k >= hay { break; }
         let p = hijo(ref c, suyos, k);
@@ -1455,7 +1529,12 @@ fn llama(c: mut Comprobador, n: U32, fun: U32, como: Text) -> U32 effects { allo
         let donde = ficha(ref c, arg);
         let que = f"'{c.l.fichas[ficha(ref c, p)].texto}'";
         let modo = modo_de(ref c, p);
-        let t = argumento(mut c, arg, modo, ref que);
+        let t = argumento(mut c, arg, modo, ref que, antes);
+        if modo_de(ref c, arg) == analizador.modo_propio() {
+            se_mira_valor(mut c, valor, t);
+        } else {
+            propiedad.se_mira(mut c, valor);
+        }
         if params.is_empty() {
             espera(mut c, pide, t, donde, que);
             literales(mut c, valor, pide, false);
@@ -1464,6 +1543,7 @@ fn llama(c: mut Comprobador, n: U32, fun: U32, como: Text) -> U32 effects { allo
             luego.push(Llega { pide: pide, tipo: t, valor: valor, ficha: donde, que: que });
         }
     }
+    deja_de_mirar(mut c, antes);
     let da = devuelve(mut c, fun);
     for l in luego { espera_generico(mut c, l.pide, l.tipo, l.valor, ref params, ref son, l.ficha, l.que.copy()); }
     propiedad.mira_argumentos(mut c, n, ref como);
@@ -1484,8 +1564,9 @@ fn sin_modo(c: mut Comprobador, arg: U32, mensaje: Text) effects { alloc } {
     mal(mut c, "E0403", mensaje, f);
 }
 
-/// Un argumento de una llamada, que dice el mismo modo que la firma.
-fn argumento(c: mut Comprobador, arg: U32, modo: U32, que: ref Text) -> U32 effects { alloc } {
+/// Un argumento de una llamada, que dice el mismo modo que la firma. `antes`: cuántas miradas había antes de ella; las de
+/// sus argumentos las compara `mira_argumentos`.
+fn argumento(c: mut Comprobador, arg: U32, modo: U32, que: ref Text, antes: U64) -> U32 effects { alloc } {
     let f = ficha(ref c, arg);
     let x = hijo(ref c, arg, 0);
     let suyo = modo_de(ref c, arg);
@@ -1529,7 +1610,7 @@ fn argumento(c: mut Comprobador, arg: U32, modo: U32, que: ref Text) -> U32 effe
             f"declara 'let mut {como}'",
         );
     }
-    mira_si_cambia(mut c, v, f);
+    propiedad.mira_si_cambia_hasta(mut c, v, x, f, antes);
     t
 }
 
@@ -1649,12 +1730,14 @@ fn usa_llave(c: mut Comprobador, n: U32, b: U32, m: ref Text) -> U32 effects { a
         pide_efecto(mut c, ref "alloc", f, f"'{m}' (da un texto o una lista nuevos)");
     }
     if cuantos(ref c, n) - 1 != s.aridad { mal(mut c, "E0701", f"'{m}' recibe {s.aridad} argumento(s)", f); }
+    let antes = c.d.miradas.len();
     for k in 1..cuantos(ref c, n) {
         let arg = hijo(ref c, n, k);
         let x = hijo(ref c, arg, 0);
         let donde = ficha(ref c, arg);
         sin_modo(mut c, arg, "los métodos de las llaves reciben valores");
         let t = mira(mut c, x);
+        se_mira_valor(mut c, x, t);
         if m == "write_bytes" and k == 2 {
             let lista = c.t.s.lista;
             let u8 = c.t.b.u8;
@@ -1672,6 +1755,7 @@ fn usa_llave(c: mut Comprobador, n: U32, b: U32, m: ref Text) -> U32 effects { a
         if q == c.t.s.texto or (m == "print" and (es_numero(ref c, q) or q == c.t.s.logico)) { continue; }
         pide_efecto(mut c, ref "alloc", donde, "convertir en texto lo que no es un número");
     }
+    deja_de_mirar(mut c, antes);
     s.da
 }
 
@@ -1885,11 +1969,13 @@ fn metodo(c: mut Comprobador, n: U32) -> U32 effects { alloc } {
                     f"declara 'let mut {como}' o recíbelo con 'mut'",
                 );
             }
-            mira_si_cambia(mut c, v, f);
+            mira_si_cambia(mut c, v, de, f);
         },
         None => {},
     }
     let mut primero: U32 = 0;
+    let antes = c.d.miradas.len();
+    if cambia { propiedad.se_mira(mut c, de); } else { se_mira_valor(mut c, de, r); }
     for k in 1..cuantos(ref c, n) {
         let arg = hijo(ref c, n, k);
         sin_modo(mut c, arg, "los métodos de los valores reciben valores");
@@ -1897,6 +1983,7 @@ fn metodo(c: mut Comprobador, n: U32) -> U32 effects { alloc } {
         let t = expresion(mut c, x, cambia, false);
         if k == 1 { primero = t; }
     }
+    deja_de_mirar(mut c, antes);
     if m == "push" and hay > 0 {
         let arg = hijo(ref c, n, 1);
         let donde = ficha(ref c, arg);

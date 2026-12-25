@@ -52,6 +52,13 @@ pub(crate) struct Bucle {
     pub siguen: Vec<HashSet<u64>>,
 }
 
+/// Una variable que mira una parte de una expresión.
+pub(crate) struct Mirada {
+    pub uid: u64,
+    /// Los pasos hasta el trozo que mira (`None`, un índice): otro campo sí puede cambiar. Vacío, toda.
+    pub pasos: Vec<Option<String>>,
+}
+
 pub(crate) struct FnCtx {
     pub nombre: String,
     pub declared: HashSet<String>,
@@ -62,6 +69,13 @@ pub(crate) struct FnCtx {
     pub bucles: Vec<Bucle>,
     /// Variables que un `for` está recorriendo: no se cambian dentro del bucle (E0505).
     pub recorridas: Vec<u64>,
+    /// Lo que miran las partes ya calculadas de una expresión mientras se calculan las demás (E0505).
+    pub miradas: Vec<Mirada>,
+    /// Las que se han cambiado o entregado, en orden.
+    pub cambiadas: Vec<u64>,
+    /// Lo que mira el valor de un bloque o de un brazo, por la posición de lo que lo da: fuera de él ya no se ven sus
+    /// variables.
+    pub miran: HashMap<Pos, Vec<u64>>,
     pub in_contract: bool,
     pub ret: Ty,
     /// `-> ref['a] T` (F3.3): los parámetros de esa región, de los que tiene que colgar lo devuelto.
@@ -87,6 +101,9 @@ impl FnCtx {
             moved: HashSet::new(),
             bucles: vec![],
             recorridas: vec![],
+            miradas: vec![],
+            cambiadas: vec![],
+            miran: HashMap::new(),
             in_contract: false,
             ret,
             ret_region: None,
@@ -628,6 +645,7 @@ impl<'a> Comprobador<'a> {
         let mut t = None;
         if let Some(c) = &b.cola {
             t = self.expr(c, consume, ret_ctx);
+            self.apunta_lo_que_mira(c);
             div |= c.sale();
         }
         self.pop();
@@ -681,8 +699,15 @@ impl<'a> Comprobador<'a> {
                 false
             }
             Stmt::Assign { destino, valor, pos } => {
-                self.assign_target(destino, *pos);
+                let cambian = self.assign_target(destino, *pos);
                 let t = self.expr(valor, true, false);
+                // El valor se calcula antes que los índices del destino.
+                if !self.is_copy(&t) {
+                    let mira = self.lo_que_mira(valor);
+                    if let Some(u) = cambian.into_iter().find(|u| mira.contains(u)) {
+                        self.cambia_a_medias(u, *pos);
+                    }
+                }
                 // Lo que había en el destino se tira.
                 self.puede_cerrar(&t, *pos);
                 if let ExprK::Var(n) = &destino.k

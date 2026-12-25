@@ -27,15 +27,16 @@ impl<'a> Comprobador<'a> {
         e.pos
     }
 
-    pub(crate) fn assign_target(&mut self, target: &Expr, pos: Pos) {
+    /// Comprueba un destino. Da lo que cambian o entregan sus índices.
+    pub(crate) fn assign_target(&mut self, target: &Expr, pos: Pos) -> Vec<u64> {
         let Some(rv) = Self::root_var(target) else {
             self.err("E0001", "sintaxis", "destino de asignación no válido", pos);
-            return;
+            return vec![];
         };
         let rpos = Self::root_pos(target);
         let Some(v) = self.lookup(rv) else {
             self.err("E0101", "nombre_no_definido", format!("'{rv}' no está definido"), rpos);
-            return;
+            return vec![];
         };
         if !v.mutable {
             let fix = if v.mode == Modo::Own {
@@ -45,24 +46,108 @@ impl<'a> Comprobador<'a> {
             };
             self.err_con("E0401", "asignacion_inmutable", format!("'{}' no es mutable", v.name), pos, vec![fix]);
         }
-        self.check_not_iterated(&v, pos);
+        self.check_not_iterated(&v, target, pos);
+        let n = self.ctx().cambiadas.len();
         if !matches!(target.k, ExprK::Var(_)) {
             self.check_not_moved(&v, rpos);
-            if let ExprK::Index { idx, .. } = &target.k {
+            self.indices(target);
+        }
+        self.ctx().cambiadas.split_off(n)
+    }
+
+    /// Los índices de un destino, de dentro afuera.
+    fn indices(&mut self, e: &Expr) {
+        match &e.k {
+            ExprK::Field { base, .. } => self.indices(base),
+            ExprK::Index { base, idx } => {
+                self.indices(base);
+                let n = self.ctx().miradas.len();
+                self.mira(base);
                 self.expr(idx, false, false);
+                self.ctx().miradas.truncate(n);
             }
+            _ => {}
         }
     }
 
+    // --- el orden de una expresión ---
+    //
+    // Las partes de una expresión se calculan en orden, y lo que da una puede ser un sitio de una variable que se lee al
+    // final: hasta entonces, las demás no pueden cambiar ni entregar esa variable.
+
+    /// Las variables que mira el valor de una expresión ya comprobada. Ninguna, si es suyo.
+    pub(crate) fn lo_que_mira(&self, e: &Expr) -> Vec<u64> {
+        let miran = &self.ctx.as_ref().expect("función").miran;
+        let cola = |b: &Bloque| b.cola.as_ref().and_then(|c| miran.get(&c.pos)).cloned().unwrap_or_default();
+        match &e.k {
+            ExprK::Var(n) => match self.lookup(n) {
+                Some(v) => std::iter::once(v.uid).chain(v.origenes).collect(),
+                None => vec![],
+            },
+            ExprK::Field { base, .. } | ExprK::Index { base, .. } => self.lo_que_mira(base),
+            ExprK::Method { recv, nombre, .. } if crate::expr::VISTAS.contains(&nombre.as_str()) => self.lo_que_mira(recv),
+            ExprK::Call { args, .. } if self.vista_de(e).is_some() => args.iter().flat_map(|a| self.lo_que_mira(&a.expr)).collect(),
+            ExprK::Block(b) | ExprK::Unsafe { cuerpo: b, .. } => cola(b),
+            ExprK::If { then, els, .. } => cola(then).into_iter().chain(els.iter().flat_map(cola)).collect(),
+            ExprK::Match { brazos, .. } => brazos.iter().filter_map(|b| miran.get(&b.cuerpo.pos)).flatten().copied().collect(),
+            _ => vec![],
+        }
+    }
+
+    /// Antes de cerrar un bloque o un brazo: lo que mira su valor, de lo que sigue viéndose fuera.
+    pub(crate) fn apunta_lo_que_mira(&mut self, e: &Expr) {
+        let mut mira = self.lo_que_mira(e);
+        let c = self.ctx();
+        let suyas: Vec<u64> = c.scopes.last().unwrap().values().map(|v| v.uid).collect();
+        mira.retain(|u| !suyas.contains(u));
+        if !mira.is_empty() {
+            c.miran.insert(e.pos, mira);
+        }
+    }
+
+    /// Una parte de una expresión ya está calculada: lo que mira no cambia hasta que se quite de `miradas`.
+    pub(crate) fn mira(&mut self, e: &Expr) {
+        let suya = Self::root_var(e).and_then(|n| self.lookup(n)).map(|v| v.uid);
+        for uid in self.lo_que_mira(e) {
+            let pasos = if Some(uid) == suya { Self::pasos(e).into_iter().map(|p| p.map(str::to_string)).collect() } else { vec![] };
+            self.ctx().miradas.push(crate::Mirada { uid, pasos });
+        }
+    }
+
+    /// Lo mismo, de un valor de tipo `t`: el de uno que se copia solo ya está leído.
+    pub(crate) fn mira_valor(&mut self, e: &Expr, t: &T) {
+        if !self.is_copy(t) {
+            self.mira(e);
+        }
+    }
+
+    pub(crate) fn cambia_a_medias(&mut self, uid: u64, pos: Pos) {
+        let Some(n) = self.ctx().scopes.iter().flat_map(|s| s.values()).find(|v| v.uid == uid).map(|v| v.name.clone()) else { return };
+        self.err_con("E0505", "prestamo_solapado",
+                     format!("'{n}' se usa en otra parte de esta misma expresión, que aún no ha acabado: no puede cambiar ni entregarse en medio"), pos,
+                     vec![Arreglo::nuevo("separar", format!("guarda antes en una variable lo que cambia o entrega '{n}'"))]);
+    }
+
     /// E0505: lo que un `for` recorre no cambia dentro del bucle, y el origen de una vista viva no cambia ni se
-    /// entrega. Devuelve si hubo error.
-    pub(crate) fn check_not_iterated(&mut self, v: &Var, pos: Pos) -> bool {
+    /// entrega; tampoco lo que mira otra parte de la misma expresión.
+    /// `lugar`: lo que cambia de `v`.
+    pub(crate) fn check_not_iterated(&mut self, v: &Var, lugar: &Expr, pos: Pos) {
+        let n = self.ctx().miradas.len();
+        self.check_cambia(v, lugar, pos, n);
+    }
+
+    /// Lo mismo, sin mirar más que las primeras `n` miradas.
+    fn check_cambia(&mut self, v: &Var, lugar: &Expr, pos: Pos, n: usize) {
+        self.ctx().cambiadas.push(v.uid);
         if self.ctx().recorridas.contains(&v.uid) {
             self.err_con("E0505", "prestamo_solapado", format!("'{}' se está recorriendo con for: no se puede cambiar dentro del bucle", v.name), pos,
                          vec![Arreglo::nuevo("cambiar_despues", "guarda los cambios en otra variable y aplícalos al salir del bucle")]);
-            return true;
+        } else if !self.check_vista_viva(v, pos) {
+            let suyos = Self::pasos(lugar);
+            if self.ctx().miradas[..n].iter().any(|m| m.uid == v.uid && !Self::van_aparte(m.pasos.iter().map(|p| p.as_deref()), &suyos)) {
+                self.cambia_a_medias(v.uid, pos);
+            }
         }
-        self.check_vista_viva(v, pos)
     }
 
     /// E0505: el origen de una vista que sigue en su ámbito no cambia ni se entrega. Si hay varias, lo dice la primera.
@@ -253,7 +338,11 @@ impl<'a> Comprobador<'a> {
     /// ¿Seguro que dos lugares de la misma variable no se tocan? Sí si en algún paso van a campos distintos, como
     /// `r.a[i]` y `r.b`. Dos índices pueden ser el mismo.
     fn separados(a: &Expr, b: &Expr) -> bool {
-        Self::pasos(a).iter().zip(Self::pasos(b)).any(|(x, y)| matches!((x, y), (Some(x), Some(y)) if *x != y))
+        Self::van_aparte(Self::pasos(a).into_iter(), &Self::pasos(b))
+    }
+
+    fn van_aparte<'x>(a: impl Iterator<Item = Option<&'x str>>, b: &[Option<&str>]) -> bool {
+        a.zip(b).any(|(x, y)| matches!((x, y), (Some(x), Some(y)) if x != *y))
     }
 
     /// E0505: lo prestado con `mut` no va en ningún otro argumento de la misma llamada (ni entero ni una parte).
@@ -261,6 +350,10 @@ impl<'a> Comprobador<'a> {
         let roots: Vec<Option<&str>> = args.iter().map(|a| Self::root_var(&a.expr)).collect();
         for (j, a) in args.iter().enumerate() {
             let Some(rj) = roots[j] else { continue };
+            // Lo que se entrega ya se ha dicho al entregarlo.
+            if a.modo == Modo::Own && self.errores.iter().any(|d| d.codigo == "E0505" && d.pos == a.expr.pos) {
+                continue;
+            }
             if (0..j).any(|i| roots[i] == Some(rj) && (args[i].modo == Modo::Mut || a.modo == Modo::Mut) && !Self::separados(&args[i].expr, &a.expr)) {
                 self.err_con("E0505", "prestamo_solapado",
                              format!("'{rj}' se presta con 'mut' y va también en otro argumento: '{name}' vería cambiar lo que lee"), a.pos,
@@ -307,7 +400,11 @@ impl<'a> Comprobador<'a> {
             && b.fuera.contains(&v.uid) {
                 b.entregadas.push((v.clone(), pos));
             }
-        self.ctx().moved.insert(v.uid);
+        let c = self.ctx();
+        c.cambiadas.push(v.uid);
+        if c.moved.insert(v.uid) && c.miradas.iter().any(|m| m.uid == v.uid) {
+            self.cambia_a_medias(v.uid, pos);
+        }
     }
 
     fn en_cada_vuelta(&mut self, v: &Var, pos: Pos) {
@@ -344,7 +441,8 @@ impl<'a> Comprobador<'a> {
         }
     }
 
-    pub(crate) fn check_arg(&mut self, a: &Arg, pmode: Modo, ptype: &T, what: &str) -> T {
+    /// `n`: cuántas miradas había antes de la llamada; las de sus argumentos las compara `check_disjoint`.
+    pub(crate) fn check_arg(&mut self, a: &Arg, pmode: Modo, ptype: &T, what: &str, n: usize) -> T {
         if a.modo != pmode {
             let want = match pmode {
                 Modo::Own => "sin ref ni mut",
@@ -374,7 +472,7 @@ impl<'a> Comprobador<'a> {
                                 self.err_con("E0402", "prestamo_mut", format!("'{}' no es mutable: no se puede prestar con 'mut'", v.name), a.pos,
                                              vec![Arreglo::nuevo("declarar_mut", format!("declara 'let mut {}'", v.name))]);
                             }
-                            self.check_not_iterated(&v, a.pos);
+                            self.check_cambia(&v, &a.expr, a.pos, n);
                         }
                 }
             }
@@ -383,6 +481,11 @@ impl<'a> Comprobador<'a> {
         }
         self.expect_type(ptype, &t, a.pos, what);
         self.literales(&a.expr, ptype, false);
+        if a.modo == Modo::Own {
+            self.mira_valor(&a.expr, &t);
+        } else {
+            self.mira(&a.expr);
+        }
         t
     }
 }
