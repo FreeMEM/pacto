@@ -1,0 +1,120 @@
+module propio.llano level 1
+
+// Cambia lo que está escrito por lo que quiere decir, que es lo que se comprueba y se compila: `x += 1` es `x = x + 1`, un
+// `let … else` es un `match` con el resto del bloque dentro, un `f"…"` es una suma, un `else if` es un bloque con ese `if`, y
+// los paréntesis sobran. Es lo que el analizador de Rust hace al leer (compilador/sintaxis/src/analizar.rs).
+//
+// En el árbol que sale, además:
+// - Bloque: si `dato` es 1, el último hijo es la expresión que vale, sin Suelta.
+// - Binario: `dato` es 0 si su ficha es el signo; 1 si es el signo con un `=` detrás, y 2 si es la suma de un `f"…"`.
+// - Texto: `dato` es la ficha que lleva el texto.
+// - EnTexto: lo que escribe un valor dentro de un `f"…"`.
+
+use propio.lexico
+use propio.analizador
+use propio.analizador.{Arbol, Forma, Leido, Nodo}
+
+fn pon(a: mut Arbol, forma: Forma, ficha: U32, dato: U32, hijos: List[U32]) -> U32 effects { alloc } {
+    let primero = a.hijos.len();
+    for x in hijos { a.hijos.push(x); }
+    a.nodos.push(Nodo { forma: forma, ficha: ficha, dato: dato, primero: primero, cuantos: hijos.len() });
+    a.nodos.len() - 1
+}
+
+/// Los nombres ligados con `mut` en el patrón de un `let … else`: cada uno es un `let mut x = x;` delante del resto.
+fn copias(l: ref Leido, a: mut Arbol, n: U32, sale: mut List[U32]) effects { alloc } {
+    let nodo = ref l.arbol.nodos[n];
+    if nodo.forma == Forma.PatronNombre and nodo.dato == 1 {
+        let nombre = pon(mut a, Forma.Nombre, nodo.ficha, 0, []);
+        let valor = pon(mut a, Forma.Variable, nodo.ficha, 0, []);
+        sale.push(pon(mut a, Forma.Let, nodo.ficha, 1, [nombre, 0, valor]));
+    }
+    for k in 0..nodo.cuantos { copias(ref l, mut a, analizador.hijo(ref l.arbol, n, k), mut sale); }
+}
+
+/// Las sentencias del bloque `n` desde la `desde`, detrás de las que ya haya en `suyas`.
+fn resto(l: ref Leido, a: mut Arbol, n: U32, ficha: U32, desde: U64, antes: List[U32]) -> U32 effects { alloc } {
+    let mut suyas = antes;
+    let cuantos: U64 = l.arbol.nodos[n].cuantos;
+    for k in desde..cuantos {
+        let x = analizador.hijo(ref l.arbol, n, k);
+        let nodo = ref l.arbol.nodos[x];
+        if nodo.forma == Forma.Saca {
+            let patron = analizador.hijo(ref l.arbol, x, 0);
+            let mira = pasa(ref l, mut a, analizador.hijo(ref l.arbol, x, 1));
+            let suyo = pasa(ref l, mut a, patron);
+            let mut dentro: List[U32] = [];
+            copias(ref l, mut a, patron, mut dentro);
+            let sigue = resto(ref l, mut a, n, nodo.ficha, k + 1, dentro);
+            let uno = pon(mut a, Forma.Brazo, l.arbol.nodos[patron].ficha, 0, [suyo, sigue]);
+            let comodin = pon(mut a, Forma.PatronComodin, nodo.dato, 0, []);
+            let si_no = pasa(ref l, mut a, analizador.hijo(ref l.arbol, x, 2));
+            let otro = pon(mut a, Forma.Brazo, nodo.dato, 0, [comodin, si_no]);
+            suyas.push(pon(mut a, Forma.Segun, nodo.ficha, 0, [mira, uno, otro]));
+            return pon(mut a, Forma.Bloque, ficha, 1, suyas);
+        }
+        let vale = k + 1 == cuantos and l.arbol.nodos[n].dato == 1;
+        suyas.push(pasa(ref l, mut a, if vale { analizador.hijo(ref l.arbol, x, 0) } else { x }));
+    }
+    pon(mut a, Forma.Bloque, ficha, l.arbol.nodos[n].dato, suyas)
+}
+
+/// Un `f"a{x}b"` es `"a" + x + "b"`, sin los trozos vacíos que no sean el primero.
+fn texto_f(l: ref Leido, a: mut Arbol, n: U32) -> U32 effects { alloc } {
+    let ficha = l.arbol.nodos[n].ficha;
+    let mut da: U32 = 0;
+    for k in 0..l.arbol.nodos[n].cuantos {
+        let x = analizador.hijo(ref l.arbol, n, k);
+        let suya = l.arbol.nodos[x].ficha;
+        if k > 0 and k % 2 == 0 and l.fichas[suya].texto.is_empty() { continue; }
+        let mut parte = pasa(ref l, mut a, x);
+        if k % 2 == 1 {
+            let donde = a.nodos[parte].ficha;
+            parte = pon(mut a, Forma.EnTexto, donde, 0, [parte]);
+        }
+        da = if k == 0 { parte } else { pon(mut a, Forma.Binario, ficha, 2, [da, parte]) };
+    }
+    // Si no tiene más que un trozo, es ese texto, donde empieza el `f"`.
+    if a.nodos[da].forma == Forma.Texto { a.nodos[da].ficha = ficha; }
+    da
+}
+
+fn pasa(l: ref Leido, a: mut Arbol, n: U32) -> U32 effects { alloc } {
+    if n == 0 { return 0; }
+    let nodo = ref l.arbol.nodos[n];
+    let ficha = nodo.ficha;
+    if nodo.forma == Forma.Parentesis { return pasa(ref l, mut a, analizador.hijo(ref l.arbol, n, 0)); }
+    if nodo.forma == Forma.TextoF { return texto_f(ref l, mut a, n); }
+    if nodo.forma == Forma.Texto { return pon(mut a, Forma.Texto, ficha, ficha, []); }
+    if nodo.forma == Forma.Bloque { return resto(ref l, mut a, n, ficha, 0, []); }
+    let mut hijos: List[U32] = [];
+    for k in 0..nodo.cuantos { hijos.push(pasa(ref l, mut a, analizador.hijo(ref l.arbol, n, k))); }
+    if nodo.forma == Forma.Si and hijos[2] != 0 {
+        let otro = hijos[2];
+        if a.nodos[otro].forma == Forma.Si {
+            let donde = a.nodos[otro].ficha;
+            hijos[2] = pon(mut a, Forma.Bloque, donde, 1, [otro]);
+        }
+    }
+    if nodo.forma == Forma.Asigna and l.fichas[nodo.dato].texto != "=" {
+        hijos[1] = pon(mut a, Forma.Binario, nodo.dato, 1, [hijos[0], hijos[1]]);
+    }
+    pon(mut a, nodo.forma, ficha, nodo.dato, hijos)
+}
+
+/// Un programa que ya se ha leído, con el árbol de lo que quiere decir.
+pub fn llano(l: Leido) -> Leido effects { alloc } {
+    let nada = Nodo { forma: Forma.Nada, ficha: 0, dato: 0, primero: 0, cuantos: 0 };
+    let mut a = Arbol { nodos: [nada], hijos: [], raiz: 0 };
+    a.raiz = pasa(ref l, mut a, l.arbol.raiz);
+    let Leido { fichas, comentarios, arbol: _ } = l;
+    Leido { fichas: fichas, comentarios: comentarios, arbol: a }
+}
+
+/// El signo de un Binario de un árbol llano.
+pub fn signo(l: ref Leido, n: U32) -> Text effects { alloc } {
+    let nodo = ref l.arbol.nodos[n];
+    if nodo.dato == 2 { return "+"; }
+    let b = l.fichas[nodo.ficha].texto.bytes();
+    lexico.trozo_de(ref b, 0, b.len() - nodo.dato)
+}

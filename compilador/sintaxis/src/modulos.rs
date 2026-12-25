@@ -156,13 +156,15 @@ fn tabla(m: &Programa, entrada: bool) -> Tabla {
 /// Junta los módulos (el 0 es el de entrada) en un programa.
 fn juntar(mods: Vec<Programa>) -> Result<Programa, Vec<Diag>> {
     let tablas: HashMap<String, Tabla> = mods.iter().enumerate().map(|(i, m)| (m.nombre.clone(), tabla(m, i == 0))).collect();
+    // Los tipos del fichero de entrada, que conservan su nombre corto.
+    let de_entrada: HashSet<String> = mods[0].items.iter().filter(|it| !matches!(it, Item::Fn(_) | Item::Externa(_))).map(|it| it.nombre().to_string()).collect();
     let mut errores = Vec::new();
     let mut items = Vec::new();
     let (nombre, nivel, pos) = (mods[0].nombre.clone(), mods[0].nivel, mods[0].pos);
     let mut usos0 = Vec::new();
     for (i, m) in mods.into_iter().enumerate() {
         let propia = &tablas[&m.nombre];
-        let mut r = Resolver { nombres: HashMap::new(), alias: HashMap::new(), tablas: &tablas, locales: vec![], tipos: vec![], errores: vec![] };
+        let mut r = Resolver { nombres: HashMap::new(), alias: HashMap::new(), tablas: &tablas, locales: vec![], tipos: vec![], apartados: HashMap::new(), errores: vec![] };
         for (corto, (completo, _)) in propia {
             r.nombres.insert(corto.clone(), completo.clone());
         }
@@ -196,6 +198,10 @@ fn juntar(mods: Vec<Programa>) -> Result<Programa, Vec<Diag>> {
             }
         }
         for mut it in m.items {
+            r.apartados.clear();
+            if i > 0 {
+                r.aparta(&mut it, &m.nombre, &de_entrada);
+            }
             r.item(&mut it);
             if i > 0 {
                 let completo = propia[it.nombre()].0.clone();
@@ -250,6 +256,8 @@ struct Resolver<'a> {
     locales: Vec<HashSet<String>>,
     /// Los parámetros de tipo de lo que se está mirando (F8): no son nombres de ningún módulo.
     tipos: Vec<String>,
+    /// Los que se llaman como un tipo del fichero de entrada, y el nombre que llevan en su lugar.
+    apartados: HashMap<String, String>,
     errores: Vec<Diag>,
 }
 
@@ -264,6 +272,32 @@ impl Resolver<'_> {
         }
         if let Some(s) = self.locales.last_mut() {
             s.insert(n.to_string());
+        }
+    }
+
+    /// Un parámetro de tipo de un módulo no es el tipo del fichero de entrada que se llame igual: lleva otro nombre.
+    fn aparta(&mut self, it: &mut Item, modulo: &str, de_entrada: &HashSet<String>) {
+        for (n, _) in it.tipos() {
+            if de_entrada.contains(n) {
+                self.apartados.insert(n.clone(), format!("{modulo}.{}.{n}", it.nombre()));
+            }
+        }
+        if self.apartados.is_empty() {
+            return;
+        }
+        let cambia = |n: &mut String| {
+            if let Some(otro) = self.apartados.get(n) {
+                *n = otro.clone();
+            }
+        };
+        match it {
+            Item::Fn(f) => {
+                f.tipos.iter_mut().for_each(|t| cambia(&mut t.0));
+                [&mut f.se_copian, &mut f.se_ordenan, &mut f.numeros, &mut f.tamanos].into_iter().flatten().for_each(cambia);
+            }
+            Item::Registro(r) => r.tipos.iter_mut().for_each(|t| cambia(&mut t.0)),
+            Item::Enum(e) => e.tipos.iter_mut().for_each(|t| cambia(&mut t.0)),
+            _ => {}
         }
     }
 
@@ -285,6 +319,10 @@ impl Resolver<'_> {
 
     /// Un nombre de tipo, de registro o de enumeración: `T` o `texto.T`.
     fn nombre_tipo(&mut self, n: &mut String, pos: Pos) {
+        if let Some(otro) = self.apartados.get(n) {
+            *n = otro.clone();
+            return;
+        }
         if self.tipos.contains(n) {
             return;
         }
@@ -422,6 +460,7 @@ impl Resolver<'_> {
         let pos = e.pos;
         // `texto.f(x)` → `ejemplos.util.texto.f(x)`.
         if let ExprK::Method { recv, nombre, args } = &mut e.k
+            && nombre != EN_TEXTO
             && let Some(a) = self.alias_de(recv)
         {
             let completo = self.de_modulo(&a, nombre, pos);
@@ -447,7 +486,12 @@ impl Resolver<'_> {
         match &mut e.k {
             ExprK::Int(_) | ExprK::Float(_) | ExprK::Str(_) | ExprK::Bool(_) | ExprK::Unit => {}
             ExprK::Var(n) => {
-                if !self.local(n)
+                // Un tamaño apartado se usa como variable con su otro nombre.
+                if let Some(otro) = self.apartados.get(n.as_str())
+                    && !self.local(n)
+                {
+                    *n = otro.clone();
+                } else if !self.local(n)
                     && let Some(c) = self.nombres.get(n.as_str())
                 {
                     *n = c.clone();

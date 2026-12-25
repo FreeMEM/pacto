@@ -148,7 +148,7 @@ impl<'a> Comprobador<'a> {
             return;
         }
         let clean: Vec<String> = missing.iter()
-            .map(|m| if m.ends_with("...)") { m.clone() } else { format!("{m}{}", ")".repeat(m.matches('(').count())) })
+            .map(|m| format!("{m}{}", ")".repeat(m.matches('(').count() - m.matches(')').count())))
             .collect();
         if clean == ["_"] {
             self.err_con("E0601", "match_incompleto", "este match no cubre todos los valores: añade un caso '_ =>'", pos,

@@ -1,0 +1,312 @@
+module propio.tipos level 1
+
+// Los tipos de un programa, cada uno con su número: dos iguales tienen el mismo. El 0 es "no se sabe". Y los nombres que ya
+// trae el sistema. Es lo que hay en compilador/comprobar/src/tipos.rs.
+
+use propio.nombres
+use propio.nombres.{Nombres}
+
+/// Sus argumentos son `args[primero..primero + cuantos]`.
+type Tipo {
+    nombre: U32,
+    primero: U32,
+    cuantos: U32,
+}
+
+/// Los números de los nombres del sistema.
+pub type Sistema {
+    llave: U32,
+    lista: U32,
+    array: U32,
+    opcion: U32,
+    resultado: U32,
+    texto: U32,
+    logico: U32,
+    unidad: U32,
+    cptr: U32,
+    /// Un número sin tipo fijo aún, sin decimales y con ellos.
+    entero: U32,
+    decimal: U32,
+    ioerror: U32,
+    main: U32,
+    /// U8, U16, U32, U64, I8, I16, I32 e I64.
+    enteros: List[U32],
+    decimales: List[U32],
+    llaves: List[U32],
+    efectos: List[U32],
+    variantes: List[U32],
+}
+
+/// Los números de los tipos que salen a menudo.
+pub type Basicos {
+    logico: U32,
+    texto: U32,
+    unidad: U32,
+    u8: U32,
+    u64: U32,
+    i64: U32,
+    f32: U32,
+    f64: U32,
+    entero: U32,
+    decimal: U32,
+}
+
+pub type Tipos {
+    nombres: Nombres,
+    s: Sistema,
+    b: Basicos,
+    tipos: List[Tipo],
+    args: List[U32],
+    /// Por el resumen de cada tipo, su número, o 0 si está libre.
+    sitios: List[U32],
+}
+
+fn varios(n: mut Nombres, textos: List[Text]) -> List[U32] effects { alloc } {
+    let mut da: List[U32] = [];
+    for t in textos { da.push(nombres.numero(mut n, ref t)); }
+    da
+}
+
+/// Los del sistema, y sin ningún tipo todavía.
+pub fn nuevos() -> Tipos effects { alloc } {
+    let mut n = nombres.nuevos();
+    let s = Sistema {
+        llave: nombres.numero(mut n, ref "Key"),
+        lista: nombres.numero(mut n, ref "List"),
+        array: nombres.numero(mut n, ref "Array"),
+        opcion: nombres.numero(mut n, ref "Option"),
+        resultado: nombres.numero(mut n, ref "Result"),
+        texto: nombres.numero(mut n, ref "Text"),
+        logico: nombres.numero(mut n, ref "Bool"),
+        unidad: nombres.numero(mut n, ref "()"),
+        cptr: nombres.numero(mut n, ref "CPtr"),
+        entero: nombres.numero(mut n, ref "IntLit"),
+        decimal: nombres.numero(mut n, ref "FloatLit"),
+        ioerror: nombres.numero(mut n, ref "IoError"),
+        main: nombres.numero(mut n, ref "main"),
+        enteros: varios(mut n, ["U8", "U16", "U32", "U64", "I8", "I16", "I32", "I64"]),
+        decimales: varios(mut n, ["F32", "F64"]),
+        llaves: varios(mut n, ["Console", "FsRead", "FsWrite", "Clock"]),
+        efectos: varios(
+            mut n,
+            ["alloc", "clock.read", "console.print", "console.read", "extern", "fs.read", "fs.write", "par"],
+        ),
+        variantes: varios(mut n, ["Some", "None", "Ok", "Err"]),
+    };
+    let mut sitios: List[U32] = [];
+    for _k in 0..256 { sitios.push(0); }
+    let nada = Basicos { logico: 0, texto: 0, unidad: 0, u8: 0, u64: 0, i64: 0, f32: 0, f64: 0, entero: 0, decimal: 0 };
+    let mut t = Tipos {
+        nombres: n,
+        s: s,
+        b: nada,
+        tipos: [Tipo { nombre: 0, primero: 0, cuantos: 0 }],
+        args: [],
+        sitios: sitios,
+    };
+    t.b = Basicos {
+        logico: de(mut t, "Bool"),
+        texto: de(mut t, "Text"),
+        unidad: de(mut t, "()"),
+        u8: de(mut t, "U8"),
+        u64: de(mut t, "U64"),
+        i64: de(mut t, "I64"),
+        f32: de(mut t, "F32"),
+        f64: de(mut t, "F64"),
+        entero: de(mut t, "IntLit"),
+        decimal: de(mut t, "FloatLit"),
+    };
+    t
+}
+
+fn de(t: mut Tipos, como: Text) -> U32 effects { alloc } {
+    let n = nombres.numero(mut t.nombres, ref como);
+    solo(mut t, n)
+}
+
+fn mezcla(h: U64, n: U64) -> U64 {
+    let x = (h ^ n) *% 11400714819323198485;
+    x ^ (x >> 29)
+}
+
+/// El sitio de un tipo: el suyo, o el primero libre donde le toca.
+fn sitio(t: ref Tipos, nombre: U32, args: ref List[U32]) -> U64 {
+    let hay = t.sitios.len();
+    let mut h = mezcla(1469598103, nombre);
+    for a in args { h = mezcla(h, a); }
+    let mut i = h % hay;
+    while t.sitios[i] != 0 and not es(ref t, t.sitios[i], nombre, ref args) { i = (i + 1) % hay; }
+    i
+}
+
+fn es(t: ref Tipos, k: U32, nombre: U32, args: ref List[U32]) -> Bool {
+    if t.tipos[k].nombre != nombre or t.tipos[k].cuantos != args.len() { return false; }
+    for j in 0..args.len() { if arg(ref t, k, j) != args[j] { return false; } }
+    true
+}
+
+/// El número de un tipo: su nombre y sus argumentos.
+pub fn tipo(t: mut Tipos, nombre: U32, args: ref List[U32]) -> U32 effects { alloc } {
+    let i = sitio(ref t, nombre, ref args);
+    if t.sitios[i] != 0 { return t.sitios[i]; }
+    let primero = t.args.len();
+    for a in args { t.args.push(a); }
+    let suyo = t.tipos.len();
+    t.tipos.push(Tipo { nombre: nombre, primero: primero, cuantos: args.len() });
+    t.sitios[i] = suyo;
+    if suyo * 2 > t.sitios.len() {
+        // Se queda pequeña: se vuelve a repartir en una del doble.
+        let hay = t.sitios.len() * 2;
+        t.sitios = [];
+        for _k in 0..hay { t.sitios.push(0); }
+        for k in 1..t.tipos.len() {
+            let mut suyos: List[U32] = [];
+            for j in 0..t.tipos[k].cuantos { suyos.push(arg(ref t, k, j)); }
+            let j = sitio(ref t, t.tipos[k].nombre, ref suyos);
+            t.sitios[j] = k;
+        }
+    }
+    suyo
+}
+
+/// Un tipo sin argumentos.
+pub fn solo(t: mut Tipos, nombre: U32) -> U32 effects { alloc } {
+    let sin: List[U32] = [];
+    tipo(mut t, nombre, ref sin)
+}
+
+/// El nombre de un tipo que se sabe.
+pub fn nombre(t: ref Tipos, k: U32) -> U32 { t.tipos[k].nombre }
+
+/// Cuántos argumentos lleva.
+pub fn cuantos(t: ref Tipos, k: U32) -> U64 { t.tipos[k].cuantos }
+
+/// Su argumento `j`.
+pub fn arg(t: ref Tipos, k: U32, j: U64) -> U32 { t.args[t.tipos[k].primero + j] }
+
+/// Si es un nombre solo, sin argumentos.
+pub fn es_solo(t: ref Tipos, k: U32, nombre: U32) -> Bool {
+    k != 0 and t.tipos[k].nombre == nombre and t.tipos[k].cuantos == 0
+}
+
+/// Si es el nombre de un tipo entero.
+pub fn es_entero(t: ref Tipos, nombre: U32) -> Bool { t.s.enteros.contains(nombre) }
+
+/// Si es el de un número con decimales.
+pub fn es_decimal(t: ref Tipos, nombre: U32) -> Bool { t.s.decimales.contains(nombre) }
+
+/// Si es el de lo que abre una llave, como `Console`.
+pub fn es_llave(t: ref Tipos, nombre: U32) -> Bool { t.s.llaves.contains(nombre) }
+
+/// Si es un tipo del sistema de los que se escriben solos.
+pub fn es_del_sistema(t: ref Tipos, n: U32) -> Bool {
+    let s = ref t.s;
+    es_entero(ref t, n)
+        or es_decimal(ref t, n)
+        or n == s.logico
+        or n == s.texto
+        or n == s.unidad
+        or n == s.lista
+        or n == s.array
+        or n == s.opcion
+        or n == s.resultado
+        or n == s.llave
+}
+
+/// Si un tipo del programa no se puede llamar así.
+pub fn es_reservado(t: ref Tipos, n: U32) -> Bool {
+    es_del_sistema(ref t, n) or es_llave(ref t, n) or n == t.s.ioerror or t.s.variantes.contains(n)
+}
+
+/// Un tipo como se dice en los mensajes.
+pub fn escribe(t: ref Tipos, k: U32) -> Text effects { alloc } {
+    if k == 0 { return "None"; }
+    if t.tipos[k].nombre == t.s.entero { return "un número entero"; }
+    if t.tipos[k].nombre == t.s.decimal { return "un número con decimales"; }
+    let mut da = nombres.texto(ref t.nombres, t.tipos[k].nombre);
+    if t.tipos[k].cuantos == 0 { return da; }
+    for j in 0..t.tipos[k].cuantos {
+        let a = arg(ref t, k, j);
+        da = da + (if j == 0 { "[" } else { ", " }) + (if a == 0 { "?" } else { escribe(ref t, a) });
+    }
+    da + "]"
+}
+
+/// Si un tipo es `n`, o lo lleva dentro.
+pub fn nombra(t: ref Tipos, k: U32, n: U32) -> Bool {
+    if k == 0 { return false; }
+    if es_solo(ref t, k, n) { return true; }
+    for j in 0..cuantos(ref t, k) { if nombra(ref t, arg(ref t, k, j), n) { return true; } }
+    false
+}
+
+/// Si es un número que aún no tiene tipo.
+pub fn es_literal(t: ref Tipos, k: U32) -> Bool { k != 0 and (k == t.b.entero or k == t.b.decimal) }
+
+/// Junta lo que se sabe de un mismo tipo por dos sitios: `Option[?]` y `Option[U64]` son `Option[U64]`.
+pub fn funde(t: mut Tipos, a: U32, b: U32) -> U32 effects { alloc } {
+    if a == 0 or b == 0 { return if a == 0 { b } else { a }; }
+    if es_literal(ref t, a) { return b; }
+    if nombre(ref t, a) != nombre(ref t, b) or cuantos(ref t, a) != cuantos(ref t, b) { return a; }
+    let mut args: List[U32] = [];
+    for k in 0..cuantos(ref t, a) {
+        let x = arg(ref t, a, k);
+        let y = arg(ref t, b, k);
+        args.push(funde(mut t, x, y));
+    }
+    let n = nombre(ref t, a);
+    tipo(mut t, n, ref args)
+}
+
+/// Los números sin tipo toman el de por defecto, también dentro de otro, como en `let x = 3;`.
+pub fn fija(t: mut Tipos, k: U32) -> U32 effects { alloc } {
+    if k == 0 { return 0; }
+    let n = nombre(ref t, k);
+    if n == t.s.entero { return t.b.i64; }
+    if n == t.s.decimal { return t.b.f64; }
+    let mut args: List[U32] = [];
+    for j in 0..cuantos(ref t, k) {
+        let a = arg(ref t, k, j);
+        args.push(fija(mut t, a));
+    }
+    tipo(mut t, n, ref args)
+}
+
+/// Como `fija`, pero deja un número suelto como está.
+pub fn fija_dentro(t: mut Tipos, k: U32) -> U32 effects { alloc } {
+    if es_literal(ref t, k) { k } else { fija(mut t, k) }
+}
+
+/// Si le falta algo, también dentro: un decimal que aún no es F32 ni F64, o lo que lleva un `None` o un `[]`.
+pub fn abierto(t: ref Tipos, k: U32) -> Bool {
+    if k == 0 { return false; }
+    if nombre(ref t, k) == t.s.decimal { return true; }
+    for j in 0..cuantos(ref t, k) {
+        let a = arg(ref t, k, j);
+        if a == 0 or abierto(ref t, a) { return true; }
+    }
+    false
+}
+
+/// El sitio de un parámetro de tipo, si es de `params`. Si está repetido, el último.
+pub fn sitio_de(params: ref List[U32], nombre: U32, hasta: U64) -> Option[U64] {
+    let mut da: Option[U64] = None;
+    for k in 0..params.len() { if k < hasta and params[k] == nombre { da = Some(k); } }
+    da
+}
+
+/// Un tipo con lo que se sabe de cada parámetro; lo que no se sabe queda en 0.
+pub fn sustituye(t: mut Tipos, k: U32, params: ref List[U32], valen: ref List[U32]) -> U32 effects { alloc } {
+    if k == 0 { return 0; }
+    let n = nombre(ref t, k);
+    if cuantos(ref t, k) == 0 {
+        if not params.contains(n) { return k; }
+        return match sitio_de(ref params, n, valen.len()) { Some(j) => valen[j], None => 0 };
+    }
+    let mut args: List[U32] = [];
+    for j in 0..cuantos(ref t, k) {
+        let a = arg(ref t, k, j);
+        args.push(sustituye(mut t, a, ref params, ref valen));
+    }
+    tipo(mut t, n, ref args)
+}

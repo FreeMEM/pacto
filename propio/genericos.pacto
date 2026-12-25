@@ -1,0 +1,642 @@
+module propio.genericos level 1
+
+// Los tipos cuando se usan: cuáles valen unos por otros, y qué es cada parámetro en una llamada o al construir un valor
+// genérico. Es compilador/comprobar/src/generico.rs.
+
+use propio.analizador
+use propio.analizador.{Forma}
+use propio.nombres
+use propio.tipos
+use propio.base.{
+    Comprobador,
+    base_de,
+    campos_de,
+    con_puntos,
+    cuantos,
+    declarada,
+    devuelve,
+    enumerado,
+    es_forma,
+    ficha,
+    forma,
+    hijo,
+    lleva_llave,
+    lleva_recurso,
+    llave_escondida,
+    mal,
+    mal_con,
+    nombre_de,
+    nombre_en,
+    params_de,
+    params_del_tipo,
+    pide_efecto,
+    puntero_escapa,
+    se_copia,
+    texto,
+    tipo_en,
+    valen,
+}
+
+/// Si es, entero, un parámetro de tipo de la función que se comprueba.
+pub fn es_param(c: ref Comprobador, t: U32) -> Bool {
+    if t == 0 or tipos.cuantos(ref c.t, t) > 0 { return false; }
+    let n = tipos.nombre(ref c.t, t);
+    c.d.params.contains(n) and not c.d.tamanos.contains(n)
+}
+
+/// Si lleva dentro alguno.
+pub fn tiene_param(c: ref Comprobador, t: U32) -> Bool {
+    if t == 0 or c.d.params.is_empty() { return false; }
+    if es_param(ref c, t) { return true; }
+    for k in 0..tipos.cuantos(ref c.t, t) { if tiene_param(ref c, tipos.arg(ref c.t, t, k)) { return true; } }
+    false
+}
+
+/// Si lleva dentro alguno del que no se sabe que se copie.
+pub fn tiene_param_sin_copia(c: mut Comprobador, t: U32) -> Bool effects { alloc } {
+    if t == 0 { return false; }
+    if es_param(ref c, t) and not se_copia(mut c, t) { return true; }
+    for k in 0..tipos.cuantos(ref c.t, t) {
+        let a = tipos.arg(ref c.t, t, k);
+        if tiene_param_sin_copia(mut c, a) { return true; }
+    }
+    false
+}
+
+/// E1402: de un `T` solo se sabe que se mueve, se presta y se guarda. Da si ha habido error.
+pub fn pide_param(c: mut Comprobador, t: U32, que: Text, f: U32) -> Bool effects { alloc } {
+    if not tiene_param(ref c, t) { return false; }
+    let como = tipos.escribe(ref c.t, t);
+    mal_con(
+        mut c,
+        "E1402",
+        f"{que} no vale para cualquier tipo, y aquí llega {como}: un parámetro de tipo solo se mueve, se presta y se guarda",
+        f,
+        "haz esa operación fuera de la función genérica, donde se sabe el tipo",
+    );
+    true
+}
+
+/// Si es un `T: Num`.
+pub fn es_num(c: ref Comprobador, t: U32) -> Bool {
+    t != 0 and tipos.cuantos(ref c.t, t) == 0 and c.d.numeros.contains(tipos.nombre(ref c.t, t))
+}
+
+/// Si es el nombre de un número, también de uno sin tipo.
+pub fn es_numero(c: ref Comprobador, n: U32) -> Bool {
+    tipos.es_entero(ref c.t, n) or tipos.es_decimal(ref c.t, n) or n == c.t.s.entero or n == c.t.s.decimal
+}
+
+/// Si se compara con `<`: los números, los textos y los `T: Ord`.
+pub fn se_ordena(c: mut Comprobador, t: U32) -> Bool effects { alloc } {
+    let b = base_de(mut c, t);
+    if b == 0 { return true; }
+    let n = tipos.nombre(ref c.t, b);
+    es_numero(ref c, n) or n == c.t.s.texto or (tipos.cuantos(ref c.t, b) == 0 and c.d.se_ordenan.contains(n))
+}
+
+// --- qué vale por qué ---
+
+/// El mismo tipo: dentro de un genérico no se convierte nada. Un número sin tipo vale por cualquier entero, y uno con
+/// decimales, solo por F64.
+pub fn mismo(c: ref Comprobador, a: U32, b: U32) -> Bool {
+    if a == 0 or b == 0 or a == b { return true; }
+    let na = tipos.nombre(ref c.t, a);
+    let nb = tipos.nombre(ref c.t, b);
+    if tipos.es_literal(ref c.t, a) { return vale_literal(ref c, a, nb); }
+    if tipos.es_literal(ref c.t, b) { return vale_literal(ref c, b, na); }
+    if na != nb or tipos.cuantos(ref c.t, a) != tipos.cuantos(ref c.t, b) { return false; }
+    for k in 0..tipos.cuantos(ref c.t, a) {
+        if not mismo(ref c, tipos.arg(ref c.t, a, k), tipos.arg(ref c.t, b, k)) { return false; }
+    }
+    true
+}
+
+fn vale_literal(c: ref Comprobador, l: U32, n: U32) -> Bool {
+    if n == tipos.nombre(ref c.t, l) { return true; }
+    if l == c.t.b.decimal { return n == tipos.nombre(ref c.t, c.t.b.f64); }
+    tipos.es_entero(ref c.t, n) or c.d.numeros.contains(n)
+}
+
+/// Si donde se espera `quiere` vale un `llega`.
+pub fn vale_por(c: mut Comprobador, quiere: U32, llega: U32) -> Bool effects { alloc } {
+    if quiere == 0 or llega == 0 { return true; }
+    let q = base_de(mut c, quiere);
+    let l = base_de(mut c, llega);
+    let nq = tipos.nombre(ref c.t, q);
+    let nl = tipos.nombre(ref c.t, l);
+    // Un literal entero vale para un `T: Num` si es pequeño: lo mira `literales`.
+    if llega == c.t.b.entero { return tipos.es_entero(ref c.t, nq) or es_num(ref c, quiere); }
+    if llega == c.t.b.decimal { return tipos.es_decimal(ref c.t, nq) or nq == c.t.s.decimal; }
+    if tipos.es_entero(ref c.t, nq) and tipos.es_entero(ref c.t, nl) { return true; }
+    if nq != nl { return false; }
+    if not params_del_tipo(mut c, nq).is_empty() { return mismo(ref c, q, l); }
+    let hay = tipos.cuantos(ref c.t, q);
+    let otros = tipos.cuantos(ref c.t, l);
+    for k in 0..(if hay < otros { hay } else { otros }) {
+        let x = tipos.arg(ref c.t, q, k);
+        let y = tipos.arg(ref c.t, l, k);
+        if not vale_por(mut c, x, y) { return false; }
+    }
+    true
+}
+
+/// E0707: llega un tipo que no vale donde se espera otro.
+pub fn espera(c: mut Comprobador, quiere: U32, llega: U32, f: U32, que: Text) effects { alloc } {
+    if vale_por(mut c, quiere, llega) { return; }
+    let fijo = tipos.fija_dentro(mut c.t, llega);
+    mal(
+        mut c,
+        "E0707",
+        f"{que}: se esperaba {tipos.escribe(ref c.t, quiere)} y llega {tipos.escribe(ref c.t, fijo)}",
+        f,
+    );
+}
+
+// --- los números escritos ---
+
+/// Un número entero escrito: sus cifras en decimal, y si lleva un menos delante.
+type Numero {
+    menos: Bool,
+    cifras: Text,
+}
+
+/// El que hay en una expresión, si es solo eso.
+fn numero(c: ref Comprobador, n: U32) -> Option[Numero] effects { alloc } {
+    if forma(ref c, n) == Forma.Entero {
+        return Some(Numero { menos: false, cifras: analizador.en_decimal(ref c.l.fichas[ficha(ref c, n)].texto) });
+    }
+    if forma(ref c, n) != Forma.Unario or c.l.fichas[ficha(ref c, n)].texto != "-" { return None; }
+    let x = hijo(ref c, n, 0);
+    if forma(ref c, x) != Forma.Entero { return None; }
+    let cifras = analizador.en_decimal(ref c.l.fichas[ficha(ref c, x)].texto);
+    Some(Numero { menos: cifras != "0", cifras: cifras })
+}
+
+fn escrito(n: ref Numero) -> Text effects { alloc } { if n.menos { "-" + n.cifras } else { n.cifras.copy() } }
+
+/// Si un número en decimal no pasa de otro.
+pub fn no_pasa(a: ref Text, b: ref Text) -> Bool {
+    a.byte_len() < b.byte_len() or (a.byte_len() == b.byte_len() and a <= b)
+}
+
+/// El mayor número de un tipo entero, y el menor sin su signo.
+fn mayor(tipo: ref Text) -> Text {
+    match tipo {
+        "U8" => "255",
+        "U16" => "65535",
+        "U32" => "4294967295",
+        "U64" => "18446744073709551615",
+        "I8" => "127",
+        "I16" => "32767",
+        "I32" => "2147483647",
+        _ => "9223372036854775807",
+    }
+}
+
+fn menor(tipo: ref Text) -> Text {
+    match tipo {
+        "I8" => "128",
+        "I16" => "32768",
+        "I32" => "2147483648",
+        "I64" => "9223372036854775808",
+        _ => "0",
+    }
+}
+
+/// Los literales enteros que acaban siendo un `T: Num` caben en cualquier número: de 0 a 127.
+fn literal_num(c: mut Comprobador, n: U32) effects { alloc } {
+    match forma(ref c, n) {
+        Forma.Binario => {
+            let izq = hijo(ref c, n, 0);
+            let der = hijo(ref c, n, 1);
+            literal_num(mut c, izq);
+            literal_num(mut c, der);
+        },
+        Forma.Si => {
+            let si = hijo(ref c, n, 1);
+            let no = hijo(ref c, n, 2);
+            literal_num(mut c, si);
+            if no != 0 { literal_num(mut c, no); }
+        },
+        Forma.Segun => {
+            for k in 1..cuantos(ref c, n) {
+                let x = hijo(ref c, hijo(ref c, n, k), 1);
+                literal_num(mut c, x);
+            }
+        },
+        Forma.Bloque => {
+            let x = vale(ref c, n);
+            if x != 0 { literal_num(mut c, x); }
+        },
+        _ => {
+            let Some(v) = numero(ref c, n) else { return; };
+            if not v.menos and no_pasa(ref v.cifras, ref "127") { return; }
+            let f = ficha(ref c, n);
+            for e in c.errores { if e.ficha == f { return; } }
+            mal_con(
+                mut c,
+                "E0707",
+                f"{escrito(ref v)} no cabe en todos los números: aquí solo valen los literales de 0 a 127",
+                f,
+                "recíbelo como un parámetro de tipo T",
+            );
+        },
+    }
+}
+
+/// La expresión que vale un bloque, o 0.
+pub fn vale(c: ref Comprobador, n: U32) -> U32 {
+    if c.l.arbol.nodos[n].dato == 1 { hijo(ref c, n, cuantos(ref c, n) - 1) } else { 0 }
+}
+
+/// Una cuenta o una comparación con un `T: Num`: el otro lado es el mismo `T` o un literal que cabe en todos.
+pub fn cuenta_num(c: mut Comprobador, n: U32, op: ref Text, izq: U32, der: U32) -> U32 effects { alloc } {
+    let f = ficha(ref c, n);
+    let num = if es_num(ref c, izq) { izq } else { der };
+    let compara = es_comparacion(ref op);
+    let sale = if compara { c.t.b.logico } else { num };
+    if not compara and not ["+", "-", "*", "/"].contains(op) {
+        let como = tipos.escribe(ref c.t, num);
+        mal_con(
+            mut c,
+            "E1402",
+            f"'{op}' no vale para todos los números, y aquí llega {como}",
+            f,
+            "escribe la función para un tipo de entero concreto",
+        );
+        return sale;
+    }
+    if not mismo(ref c, izq, der) {
+        let uno = tipos.escribe(ref c.t, izq);
+        let otro = tipos.escribe(ref c.t, der);
+        mal(mut c, "E0707", f"'{op}' entre {uno} y {otro}: dentro de una genérica no se convierte nada", f);
+        return sale;
+    }
+    let a = hijo(ref c, n, 0);
+    let b = hijo(ref c, n, 1);
+    literal_num(mut c, a);
+    literal_num(mut c, b);
+    sale
+}
+
+/// Si un signo compara.
+pub fn es_comparacion(op: ref Text) -> Bool {
+    op == "==" or op == "!=" or op == "<" or op == "<=" or op == ">" or op == ">="
+}
+
+// --- las llamadas ---
+
+/// Los nombres de los parámetros de tipo de una función.
+pub fn params_de_fn(c: mut Comprobador, n: U32) -> List[U32] effects { alloc } {
+    let mut da: List[U32] = [];
+    for p in params_de(ref c, n) { da.push(nombre_de(mut c, p)); }
+    da
+}
+
+/// Lo que se sabe de unos parámetros antes de mirar nada.
+pub fn sin_saber(params: ref List[U32]) -> List[U32] effects { alloc } {
+    let mut da: List[U32] = [];
+    for _k in 0..params.len() { da.push(0); }
+    da
+}
+
+/// Lo que vale un parámetro, o 0 si no se sabe.
+pub fn lo_que_vale(params: ref List[U32], son: ref List[U32], n: U32) -> U32 {
+    match tipos.sitio_de(ref params, n, son.len()) { Some(k) => son[k], None => 0 }
+}
+
+/// Apunta en `son` lo que dice de los parámetros un valor de tipo `llega` donde se pide `pide`.
+pub fn casa(c: mut Comprobador, pide: U32, llega: U32, params: ref List[U32], son: mut List[U32]) effects { alloc } {
+    if pide == 0 or llega == 0 { return; }
+    let n = tipos.nombre(ref c.t, pide);
+    if tipos.cuantos(ref c.t, pide) == 0 {
+        match tipos.sitio_de(ref params, n, params.len()) {
+            Some(k) => { son[k] = tipos.funde(mut c.t, son[k], llega); },
+            None => {},
+        }
+        return;
+    }
+    let b = if tipos.nombre(ref c.t, llega) == n { llega } else { base_de(mut c, llega) };
+    if b == 0 or tipos.nombre(ref c.t, b) != n { return; }
+    let hay = tipos.cuantos(ref c.t, pide);
+    let otros = tipos.cuantos(ref c.t, b);
+    for k in 0..(if hay < otros { hay } else { otros }) {
+        let x = tipos.arg(ref c.t, pide, k);
+        let y = tipos.arg(ref c.t, b, k);
+        casa(mut c, x, y, ref params, mut son);
+    }
+}
+
+fn encaja(
+    c: mut Comprobador,
+    pide: U32,
+    llega: U32,
+    params: ref List[U32],
+    son: ref List[U32],
+) -> Bool effects { alloc } {
+    if pide == 0 or llega == 0 { return true; }
+    let n = tipos.nombre(ref c.t, pide);
+    if tipos.cuantos(ref c.t, pide) == 0 {
+        if params.contains(n) { return mismo(ref c, lo_que_vale(ref params, ref son, n), llega); }
+        return vale_por(mut c, pide, llega);
+    }
+    let b = base_de(mut c, llega);
+    if tipos.nombre(ref c.t, b) != n { return false; }
+    let hay = tipos.cuantos(ref c.t, pide);
+    let otros = tipos.cuantos(ref c.t, b);
+    for k in 0..(if hay < otros { hay } else { otros }) {
+        let x = tipos.arg(ref c.t, pide, k);
+        let y = tipos.arg(ref c.t, b, k);
+        if not encaja(mut c, x, y, ref params, ref son) { return false; }
+    }
+    true
+}
+
+fn nombra_alguno(c: ref Comprobador, t: U32, params: ref List[U32]) -> Bool {
+    for p in params { if tipos.nombra(ref c.t, t, p) { return true; } }
+    false
+}
+
+/// Lo que llega a cada sitio de un genérico (un argumento o un campo), cuando ya se sabe qué es cada parámetro.
+pub fn espera_generico(
+    c: mut Comprobador,
+    pide: U32,
+    llega: U32,
+    valor: U32,
+    params: ref List[U32],
+    son: ref List[U32],
+    f: U32,
+    que: Text,
+) effects { alloc } {
+    let quiere = tipos.sustituye(mut c.t, pide, ref params, ref son);
+    if encaja(mut c, pide, llega, ref params, ref son) {
+        let es_t = nombra_alguno(ref c, pide, ref params);
+        literales(mut c, valor, quiere, es_t);
+        return;
+    }
+    let arreglo = if llega == c.t.b.decimal { "añade .to_f32() al número" } else { "" };
+    let fijo = tipos.fija_dentro(mut c.t, llega);
+    mal_con(
+        mut c,
+        "E0707",
+        f"{que}: se esperaba {tipos.escribe(ref c.t, quiere)} y llega {tipos.escribe(ref c.t, fijo)}",
+        f,
+        arreglo,
+    );
+}
+
+/// Los literales de dentro de un genérico recién hecho caben en su tipo. Fuera de un genérico lo mira el programa al
+/// ejecutarse, pero ahí el intérprete no sabe qué es `T`. `dentro`: `n` es ya un valor de tipo `T`.
+pub fn literales(c: mut Comprobador, n: U32, t: U32, dentro: Bool) effects { alloc } {
+    if t == 0 { return; }
+    if es_num(ref c, t) {
+        literal_num(mut c, n);
+        return;
+    }
+    let suyo = tipos.nombre(ref c.t, t);
+    match numero(ref c, n) {
+        Some(v) => {
+            if not dentro or not tipos.es_entero(ref c.t, suyo) { return; }
+            let como = texto(ref c, suyo);
+            let hasta = mayor(ref como);
+            let desde = menor(ref como);
+            if (if v.menos { no_pasa(ref v.cifras, ref desde) } else { no_pasa(ref v.cifras, ref hasta) }) { return; }
+            let signo = if desde == "0" { "" } else { "-" };
+            let f = ficha(ref c, n);
+            mal(mut c, "E0707", f"{escrito(ref v)} no cabe en {como} ({signo}{desde}..{hasta})", f);
+            return;
+        },
+        None => {},
+    }
+    // Cada parte, con el tipo que se escribió en su sitio y los parámetros que lleva.
+    let mut partes: List[U32] = [];
+    let mut piden: List[U32] = [];
+    let mut params = params_del_tipo(mut c, suyo);
+    let mut son = valen(ref c, t);
+    let que = forma(ref c, n);
+    if que == Forma.Elementos {
+        let el = if tipos.cuantos(ref c.t, t) == 0 { 0 } else { tipos.arg(ref c.t, t, 0) };
+        for k in 0..cuantos(ref c, n) {
+            let x = hijo(ref c, n, k);
+            literales(mut c, x, el, dentro);
+        }
+        return;
+    }
+    if que == Forma.RegistroDado {
+        let r = hijo(ref c, n, 0);
+        if ruta(mut c, r) != suyo or not es_forma(ref c, suyo, Forma.Registro) { return; }
+        for k in 1..cuantos(ref c, n) {
+            let dado = hijo(ref c, n, k);
+            let x = nombre_de(mut c, dado);
+            for campo in campos_de(ref c, declarada(ref c, suyo)) {
+                if nombre_de(mut c, campo) != x { continue; }
+                let y = hijo(ref c, campo, 0);
+                partes.push(hijo(ref c, dado, 0));
+                piden.push(tipo_en(mut c, y));
+                break;
+            }
+        }
+    } else if que == Forma.Metodo or que == Forma.Llamada {
+        let quien = hijo(ref c, n, 0);
+        let mut en = quien;
+        let mut variante = c.l.arbol.nodos[n].dato;
+        if que == Forma.Llamada {
+            if forma(ref c, quien) == Forma.Variable {
+                let como = nombre_de(mut c, quien);
+                if c.t.s.variantes.contains(como) and texto(ref c, como) != "None" {
+                    let k: U64 = if texto(ref c, como) == "Err" { 1 } else { 0 };
+                    if cuantos(ref c, n) < 2 or tipos.cuantos(ref c.t, t) <= k { return; }
+                    let x = hijo(ref c, hijo(ref c, n, 1), 0);
+                    let suya = tipos.arg(ref c.t, t, k);
+                    literales(mut c, x, suya, dentro);
+                    return;
+                }
+                if not es_forma(ref c, como, Forma.Funcion) { return; }
+                let f = declarada(ref c, como);
+                params = params_de_fn(mut c, f);
+                if params.is_empty() { return; }
+                son = sin_saber(ref params);
+                let da = devuelve(mut c, f);
+                casa(mut c, da, t, ref params, mut son);
+                let suyos = hijo(ref c, f, 2);
+                for k in 0..cuantos(ref c, suyos) {
+                    if k + 1 >= cuantos(ref c, n) { break; }
+                    partes.push(hijo(ref c, hijo(ref c, n, k + 1), 0));
+                    let y = hijo(ref c, hijo(ref c, suyos, k), 1);
+                    piden.push(tipo_en(mut c, y));
+                }
+            } else {
+                if forma(ref c, quien) != Forma.Miembro { return; }
+                en = hijo(ref c, quien, 0);
+                variante = c.l.arbol.nodos[quien].dato;
+            }
+        }
+        if partes.is_empty() and forma(ref c, en) == Forma.Variable and nombre_de(mut c, en) == suyo {
+            let v = nombre_en(mut c, variante);
+            match enumerado(ref c, suyo) {
+                Some(e) => {
+                    for x in c.enumerados[e].variantes {
+                        if x.nombre != v { continue; }
+                        for k in 0..x.tipos.len() {
+                            if k + 1 >= cuantos(ref c, n) { break; }
+                            partes.push(hijo(ref c, hijo(ref c, n, k + 1), 0));
+                            piden.push(x.tipos[k]);
+                        }
+                        break;
+                    }
+                },
+                None => {},
+            }
+        }
+    }
+    for k in 0..partes.len() {
+        let es_t = nombra_alguno(ref c, piden[k], ref params);
+        let suya = tipos.sustituye(mut c.t, piden[k], ref params, ref son);
+        literales(mut c, partes[k], suya, es_t);
+    }
+}
+
+/// El nombre que hay en un nodo Ruta.
+pub fn ruta(c: mut Comprobador, n: U32) -> U32 effects { alloc } {
+    let como = con_puntos(ref c, ficha(ref c, n), c.l.arbol.nodos[n].dato);
+    nombres.numero(mut c.t.nombres, ref como)
+}
+
+/// Lo que no puede ser `T`: una llave (se guardaría) ni un puntero crudo de C (se escaparía).
+pub fn mira_solucion(c: mut Comprobador, params: ref List[U32], son: ref List[U32], f: U32) effects { alloc } {
+    for p in params {
+        let t = lo_que_vale(ref params, ref son, p);
+        if lleva_llave(ref c, t) { llave_escondida(mut c, f); }
+        if lleva_puntero(ref c, t) {
+            puntero_escapa(mut c, "un CPtr no se guarda en un tipo genérico ni se da a una función genérica", f);
+        }
+    }
+}
+
+fn lleva_puntero(c: ref Comprobador, t: U32) -> Bool {
+    if t == 0 { return false; }
+    if tipos.nombre(ref c.t, t) == c.t.s.cptr { return true; }
+    for k in 0..tipos.cuantos(ref c.t, t) { if lleva_puntero(ref c, tipos.arg(ref c.t, t, k)) { return true; } }
+    false
+}
+
+/// Los parámetros de una función que piden una de esas condiciones, en orden.
+fn que_piden(c: mut Comprobador, n: U32, condicion: Text) -> List[U32] effects { alloc } {
+    let mut da: List[U32] = [];
+    for p in params_de(ref c, n) {
+        for k in 0..cuantos(ref c, p) {
+            if c.l.fichas[ficha(ref c, hijo(ref c, p, k))].texto == condicion {
+                da.push(nombre_de(mut c, p));
+                break;
+            }
+        }
+    }
+    da
+}
+
+/// E1404, E1405 y E1406: lo que se da a una función genérica cumple lo que pide de cada parámetro.
+pub fn mira_condiciones(
+    c: mut Comprobador,
+    fun: U32,
+    params: ref List[U32],
+    son: ref List[U32],
+    f: U32,
+) effects { alloc } {
+    let quien = nombre_de_fn(mut c, fun);
+    let numeros = que_piden(mut c, fun, "Num");
+    for p in que_piden(mut c, fun, "Copy") {
+        let t = lo_que_vale(ref params, ref son, p);
+        if se_copia(mut c, t) or numeros.contains(p) { continue; }
+        let como = tipos.escribe(ref c.t, t);
+        let arreglo = if es_param(ref c, t) {
+            f"escribe '{como}: Copy' en la firma de la función que llama"
+        } else {
+            "dale un número, un Bool o una enumeración sin datos"
+        };
+        mal_con(
+            mut c,
+            "E1404",
+            f"'{quien}' pide un {texto(ref c, p)} que se copie solo, y {como} no se copia",
+            f,
+            arreglo,
+        );
+    }
+    for p in que_piden(mut c, fun, "Ord") {
+        let t = lo_que_vale(ref params, ref son, p);
+        if se_ordena(mut c, t) or numeros.contains(p) { continue; }
+        let como = tipos.escribe(ref c.t, t);
+        let arreglo = if es_param(ref c, t) {
+            f"escribe '{como}: Ord' en la firma de la función que llama"
+        } else {
+            "dale un número o un Text"
+        };
+        mal_con(
+            mut c,
+            "E1405",
+            f"'{quien}' pide un {texto(ref c, p)} que se ordene, y {como} no se ordena",
+            f,
+            arreglo,
+        );
+    }
+    for p in numeros {
+        let t = lo_que_vale(ref params, ref son, p);
+        if t == 0 or es_numero(ref c, tipos.nombre(ref c.t, t)) or es_num(ref c, t) { continue; }
+        let como = tipos.escribe(ref c.t, t);
+        let b = base_de(mut c, t);
+        let arreglo = if es_param(ref c, t) {
+            f"escribe '{como}: Num' en la firma de la función que llama"
+        } else if es_numero(ref c, tipos.nombre(ref c.t, b)) {
+            f"dale un {tipos.escribe(ref c.t, b)}: al operar con un {como} el resultado podría no cumplir su condición"
+        } else {
+            "dale un número"
+        };
+        mal_con(mut c, "E1406", f"'{quien}' pide un {texto(ref c, p)} que sea un número, y {como} no vale", f, arreglo);
+    }
+}
+
+fn nombre_de_fn(c: mut Comprobador, fun: U32) -> Text effects { alloc } {
+    let suyo = hijo(ref c, fun, 0);
+    c.l.fichas[ficha(ref c, suyo)].texto.copy()
+}
+
+/// Una función genérica que se queda con un `T` puede tirarlo: si `T` lleva un recurso de fuera, eso llama a C y las dos
+/// funciones tienen que decirlo.
+pub fn mira_cierre(c: mut Comprobador, fun: U32, params: ref List[U32], son: ref List[U32], f: U32) effects { alloc } {
+    let quien = nombre_de_fn(mut c, fun);
+    let suyos = hijo(ref c, fun, 2);
+    for p in params {
+        let t = lo_que_vale(ref params, ref son, p);
+        let mut vistos: List[U32] = [];
+        if not lleva_recurso(mut c, t, mut vistos) { continue; }
+        let mut entero = false;
+        for k in 0..cuantos(ref c, suyos) {
+            let x = hijo(ref c, suyos, k);
+            let y = hijo(ref c, x, 1);
+            let pide = tipo_en(mut c, y);
+            if c.l.arbol.nodos[x].dato != analizador.modo_ref() and tipos.nombra(ref c.t, pide, p) { entero = true; }
+        }
+        if not entero { continue; }
+        let como = tipos.escribe(ref c.t, t);
+        pide_efecto(mut c, ref "extern", f, f"dar {como} a '{quien}', que puede cerrarlo,");
+        if not declara_efecto(ref c, fun, ref "extern") {
+            mal_con(
+                mut c,
+                "E0201",
+                f"'{quien}' recibe {como} y puede cerrarlo, que es llamar a código de fuera, y no declara 'extern'",
+                f,
+                f"añade extern a los effects de '{quien}'",
+            );
+        }
+    }
+}
+
+/// Si una función declara un efecto.
+pub fn declara_efecto(c: ref Comprobador, fun: U32, efecto: ref Text) -> Bool effects { alloc } {
+    let suyos = hijo(ref c, fun, 4);
+    for k in 0..cuantos(ref c, suyos) {
+        let x = hijo(ref c, suyos, k);
+        if con_puntos(ref c, ficha(ref c, x), c.l.arbol.nodos[x].dato) == efecto { return true; }
+    }
+    false
+}

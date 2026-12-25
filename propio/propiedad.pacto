@@ -1,0 +1,445 @@
+module propio.propiedad level 1
+
+// Quién tiene cada valor: mover, prestar, las vistas y lo que se entrega dentro de un bucle (E0401-E0403 y E0501-E0507).
+// Es compilador/comprobar/src/propiedad.rs. Una variable es su sitio en `Donde.vars`; una vista lleva las variables de las
+// que cuelga, también a través de otras vistas, y mientras se ve no cambian ni se entregan.
+
+use propio.analizador
+use propio.analizador.{Forma}
+use propio.escrito
+use propio.base.{
+    Bucle,
+    Comprobador,
+    Entrega,
+    Var,
+    base_de,
+    cuantos,
+    declarada,
+    es_forma,
+    ficha,
+    forma,
+    hijo,
+    mal,
+    mal_con,
+    nombre_de,
+    nombre_del_dato,
+    se_copia,
+    texto,
+}
+use propio.tipos
+
+// --- las variables ---
+
+/// Abre un bloque de variables.
+pub fn abre(c: mut Comprobador) effects { alloc } { c.d.bloques.push(c.d.vivas.len()); }
+
+/// Cierra el último: sus variables dejan de verse.
+pub fn cierra(c: mut Comprobador) {
+    let desde = c.d.bloques.pop().unwrap_or(0);
+    while c.d.vivas.len() > desde { let _fuera = c.d.vivas.pop(); }
+}
+
+/// Dónde empiezan, en las que se ven, las del último bloque.
+pub fn del_bloque(c: ref Comprobador) -> U64 {
+    let hay = c.d.bloques.len();
+    if hay == 0 { 0 } else { c.d.bloques[hay - 1] }
+}
+
+/// Declara una variable en el bloque de ahora. Si ya había otra con su nombre en él, deja de verse.
+pub fn declara(c: mut Comprobador, nombre: U32, cambia: Bool, modo: U32, tipo: U32) effects { alloc } {
+    let mut quedan = del_bloque(ref c);
+    for k in quedan..c.d.vivas.len() {
+        let v = c.d.vivas[k];
+        if c.d.vars[v].nombre == nombre { continue; }
+        c.d.vivas[quedan] = v;
+        quedan += 1;
+    }
+    while c.d.vivas.len() > quedan { let _fuera = c.d.vivas.pop(); }
+    c.d.vivas.push(c.d.vars.len());
+    c.d.vars.push(Var {
+        nombre: nombre,
+        cambia: cambia,
+        modo: modo,
+        tipo: tipo,
+        vista: false,
+        puntero: false,
+        origenes: [],
+    });
+}
+
+/// La última variable que se ve con un nombre: su sitio en `vars`.
+pub fn busca(c: ref Comprobador, nombre: U32) -> Option[U32] {
+    let mut k = c.d.vivas.len();
+    while k > 0 {
+        k -= 1;
+        let v = c.d.vivas[k];
+        if c.d.vars[v].nombre == nombre { return Some(v); }
+    }
+    None
+}
+
+/// La variable de la que cuelga un lugar (`a.b[i]` → `a`): su nodo, o 0.
+pub fn raiz(c: ref Comprobador, n: U32) -> U32 {
+    let mut x = n;
+    while forma(ref c, x) == Forma.Miembro or forma(ref c, x) == Forma.Indice { x = hijo(ref c, x, 0); }
+    if forma(ref c, x) == Forma.Variable { x } else { 0 }
+}
+
+/// Esa variable, si se ve.
+pub fn la_de(c: mut Comprobador, n: U32) -> Option[U32] effects { alloc } {
+    let r = raiz(ref c, n);
+    if r == 0 { return None; }
+    let x = nombre_de(mut c, r);
+    busca(ref c, x)
+}
+
+/// Cómo se llama.
+fn suyo(c: ref Comprobador, v: U32) -> Text effects { alloc } { texto(ref c, c.d.vars[v].nombre) }
+
+/// Añade a una lista lo que falte de otra.
+pub fn une(a: mut List[U32], b: ref List[U32]) effects { alloc } {
+    for x in b { if not a.contains(x) { a.push(x); } }
+}
+
+// --- las vistas ---
+
+/// Los métodos que dan trozos de un texto sin copiarlo.
+pub fn da_vista(m: ref Text) -> Bool { m == "lines" or m == "split" or m == "trim" }
+
+/// La variable de la que cuelga un lugar y todo de lo que cuelga ella.
+fn desde_su_raiz(c: mut Comprobador, n: U32) -> Option[List[U32]] effects { alloc } {
+    let Some(v) = la_de(mut c, n) else { return None; };
+    let mut da = [v];
+    for x in c.d.vars[v].origenes { da.push(x); }
+    Some(da)
+}
+
+/// Si una expresión es una vista o un préstamo, las variables de las que cuelga. Un literal no cuelga de nada: está en
+/// memoria estática.
+pub fn vista_de(c: mut Comprobador, n: U32) -> Option[List[U32]] effects { alloc } {
+    let nada: List[U32] = [];
+    match forma(ref c, n) {
+        Forma.Metodo => {
+            if not da_vista(ref c.l.fichas[c.l.arbol.nodos[n].dato].texto) { return None; }
+            let de = hijo(ref c, n, 0);
+            let ya = vista_de(mut c, de);
+            if ya.is_some() { return ya; }
+            if forma(ref c, de) == Forma.Texto { return Some(nada); }
+            desde_su_raiz(mut c, de)
+        },
+        Forma.Variable => {
+            let x = nombre_de(mut c, n);
+            let Some(v) = busca(ref c, x) else { return None; };
+            if c.d.vars[v].vista { Some(c.d.vars[v].origenes.copy()) } else { None }
+        },
+        Forma.Presta => {
+            let x = hijo(ref c, n, 0);
+            Some(origenes_de(mut c, x))
+        },
+        // Una función que devuelve con región: lo devuelto cuelga de los argumentos de esa región.
+        Forma.Llamada => {
+            let quien = hijo(ref c, n, 0);
+            if forma(ref c, quien) != Forma.Variable { return None; }
+            let x = nombre_de(mut c, quien);
+            if not es_forma(ref c, x, Forma.Funcion) { return None; }
+            let fun = declarada(ref c, x);
+            let r = region_que_da(mut c, fun);
+            if r == 0 { return None; }
+            let mut da = nada;
+            let suyos = hijo(ref c, fun, 2);
+            for k in 0..cuantos(ref c, suyos) {
+                if k + 1 >= cuantos(ref c, n) { break; }
+                let suya = hijo(ref c, hijo(ref c, suyos, k), 0);
+                if region_en(mut c, suya) != r { continue; }
+                let y = hijo(ref c, hijo(ref c, n, k + 1), 0);
+                let o = origenes_de(mut c, y);
+                une(mut da, ref o);
+            }
+            Some(da)
+        },
+        _ => None,
+    }
+}
+
+/// El nombre de la región que hay en un nodo, más 1; 0 si no hay.
+pub fn region_en(c: mut Comprobador, r: U32) -> U32 effects { alloc } {
+    if r == 0 { 0 } else { nombre_de(mut c, r) + 1 }
+}
+
+/// La de lo que devuelve una función, igual.
+pub fn region_que_da(c: mut Comprobador, fun: U32) -> U32 effects { alloc } {
+    let da = hijo(ref c, fun, 3);
+    if da == 0 or forma(ref c, da) != Forma.Prestado { return 0; }
+    let r = hijo(ref c, da, 0);
+    region_en(mut c, r)
+}
+
+/// Las variables de las que cuelga un lugar o una vista; ninguna, si es temporal.
+pub fn origenes_de(c: mut Comprobador, n: U32) -> List[U32] effects { alloc } {
+    let ya = vista_de(mut c, n);
+    let ya = if ya.is_some() { ya } else { desde_su_raiz(mut c, n) };
+    match ya { Some(o) => o.copy(), None => [] }
+}
+
+/// Si guardar una vista de tipo `t` es guardar la dirección de algo, por la que solo se lee. Una de texto es un valor propio.
+pub fn es_puntero(c: mut Comprobador, n: U32, t: U32) -> Bool effects { alloc } {
+    let b = base_de(mut c, t);
+    if b != 0 and tipos.nombre(ref c.t, b) == c.t.s.texto { return false; }
+    match forma(ref c, n) {
+        Forma.Presta => true,
+        Forma.Llamada => true,
+        Forma.Variable => {
+            let x = nombre_de(mut c, n);
+            match busca(ref c, x) { Some(v) => c.d.vars[v].puntero, None => false }
+        },
+        _ => false,
+    }
+}
+
+/// Apunta que una variable es una vista de otras.
+pub fn mira_a(c: mut Comprobador, v: U32, origenes: List[U32], puntero: Bool) {
+    c.d.vars[v].vista = true;
+    c.d.vars[v].puntero = puntero;
+    c.d.vars[v].origenes = origenes;
+}
+
+/// Si una variable se ve y es una vista.
+pub fn es_vista(c: ref Comprobador, v: U32) -> Bool { c.d.vars[v].vista and c.d.vivas.contains(v) }
+
+/// La primera vista que se ve y cuelga de una variable.
+fn quien_la_mira(c: ref Comprobador, v: U32) -> Option[U32] {
+    for w in c.d.vivas { if c.d.vars[w].vista and c.d.vars[w].origenes.contains(v) { return Some(w); } }
+    None
+}
+
+/// E0505: el origen de una vista que se ve no cambia ni se entrega. Devuelve si hubo error.
+fn con_vista_viva(c: mut Comprobador, v: U32, f: U32) -> Bool effects { alloc } {
+    let Some(w) = quien_la_mira(ref c, v) else { return false; };
+    let vista = suyo(ref c, w);
+    let como = suyo(ref c, v);
+    mal_con(
+        mut c,
+        "E0505",
+        f"'{vista}' es una vista de '{como}' y sigue viva: '{como}' no puede cambiar ni entregarse mientras tanto",
+        f,
+        f"guarda '{vista}' con .copy() si tiene que sobrevivir a '{como}'",
+    );
+    true
+}
+
+/// E0505: tampoco cambia lo que un `for` recorre.
+pub fn mira_si_cambia(c: mut Comprobador, v: U32, f: U32) effects { alloc } {
+    if c.d.recorridas.contains(v) {
+        let como = suyo(ref c, v);
+        mal_con(
+            mut c,
+            "E0505",
+            f"'{como}' se está recorriendo con for: no se puede cambiar dentro del bucle",
+            f,
+            "guarda los cambios en otra variable y aplícalos al salir del bucle",
+        );
+        return;
+    }
+    let _mal = con_vista_viva(mut c, v, f);
+}
+
+/// E0506: una vista no se guarda sin copiarla.
+pub fn vista_guardada(c: mut Comprobador, f: U32) effects { alloc } {
+    mal_con(
+        mut c,
+        "E0506",
+        "esto es una vista o un préstamo de otra cosa (sin copia): para guardarlo hace falta una copia propia",
+        f,
+        "escribe .copy() detrás para guardar una copia propia",
+    );
+}
+
+// --- mover ---
+
+/// E0501: lo que ya se entregó no se vuelve a usar.
+pub fn mira_si_esta(c: mut Comprobador, v: U32, f: U32) effects { alloc } {
+    if not c.d.idas.contains(v) { return; }
+    let como = suyo(ref c, v);
+    mal_con(
+        mut c,
+        "E0501",
+        f"'{como}' ya se entregó (se movió) antes y no se puede volver a usar",
+        f,
+        f"pasa 'ref {como}' en la llamada anterior si solo había que leerlo",
+    );
+}
+
+/// Entrega una variable, si no se copia sola.
+pub fn mueve(c: mut Comprobador, v: U32, f: U32, vuelve: Bool) effects { alloc } {
+    let t = c.d.vars[v].tipo;
+    if se_copia(mut c, t) { return; }
+    if c.d.vars[v].vista {
+        vista_guardada(mut c, f);
+        return;
+    }
+    if con_vista_viva(mut c, v, f) { return; }
+    let como = suyo(ref c, v);
+    let modo = c.d.vars[v].modo;
+    if modo != analizador.modo_propio() {
+        if vuelve {
+            mal(mut c, "E0503", f"'{como}' es un préstamo: no se puede devolver, solo usar dentro de la función", f);
+            return;
+        }
+        let m = if modo == analizador.modo_ref() { "ref" } else { "mut" };
+        mal_con(
+            mut c,
+            "E0502",
+            f"'{como}' es un préstamo ({m}): no se puede entregar; pásalo como '{m} {como}'",
+            f,
+            f"usa '{m} {como}'",
+        );
+        return;
+    }
+    // Lo que un `for` recorre no se entrega dentro, aunque sea la última vuelta: su variable aún lo mira.
+    if c.d.recorridas.contains(v) { en_cada_vuelta(mut c, v, f); } else { apunta_entrega(mut c, v, f); }
+    if not c.d.idas.contains(v) { c.d.idas.push(v); }
+}
+
+/// Si la variable es de fuera del último bucle, puede que otra vuelta la vuelva a entregar.
+fn apunta_entrega(c: mut Comprobador, v: U32, f: U32) effects { alloc } {
+    let hay = c.d.bucles.len();
+    if hay == 0 or v >= c.d.bucles[hay - 1].desde { return; }
+    c.d.bucles[hay - 1].entregadas.push(Entrega { var: v, ficha: f });
+}
+
+fn en_cada_vuelta(c: mut Comprobador, v: U32, f: U32) effects { alloc } {
+    let como = suyo(ref c, v);
+    mal_con(
+        mut c,
+        "E0504",
+        f"'{como}' se entregaría en cada vuelta del bucle; tras la primera ya no existe",
+        f,
+        f"pasa 'ref {como}'",
+    );
+}
+
+/// Un campo o un elemento que no se copia, donde se consume. Un campo de un registro propio se mueve; de una lista, un
+/// préstamo o una vista no se saca nada sin decirlo (E0506).
+pub fn mueve_lugar(c: mut Comprobador, n: U32) effects { alloc } {
+    let mut x = n;
+    let mut indice = false;
+    while forma(ref c, x) == Forma.Miembro or forma(ref c, x) == Forma.Indice {
+        if forma(ref c, x) == Forma.Indice { indice = true; }
+        x = hijo(ref c, x, 0);
+    }
+    let v = la_de(mut c, n);
+    if indice {
+        copia_escondida(mut c, n, "de una lista no se saca nada");
+        return;
+    }
+    let Some(v) = v else { return; };
+    let f = ficha(ref c, n);
+    if c.d.vars[v].modo != analizador.modo_propio() or c.d.vars[v].vista {
+        copia_escondida(mut c, n, f"'{suyo(ref c, v)}' es un préstamo: lo que tiene dentro no es tuyo");
+    } else {
+        mueve(mut c, v, f, false);
+    }
+}
+
+fn copia_escondida(c: mut Comprobador, n: U32, porque: Text) effects { alloc } {
+    let como = escrito.expresion(ref c.l, n, 0);
+    let f = ficha(ref c, n);
+    mal_con(
+        mut c,
+        "E0506",
+        f"leer '{como}' aquí lo copiaría sin decirlo: {porque}",
+        f,
+        f"guárdalo prestado con 'let x = ref {como};' si solo hay que leerlo",
+    );
+}
+
+// --- los argumentos ---
+
+/// Los pasos de un lugar, del último al primero: el nombre de cada campo, más 1, y un 0 por cada índice.
+fn pasos(c: mut Comprobador, n: U32) -> List[U32] effects { alloc } {
+    let mut da: List[U32] = [];
+    let mut x = n;
+    while forma(ref c, x) == Forma.Miembro or forma(ref c, x) == Forma.Indice {
+        da.push(if forma(ref c, x) == Forma.Miembro { nombre_del_dato(mut c, x) + 1 } else { 0 });
+        x = hijo(ref c, x, 0);
+    }
+    da
+}
+
+/// Si es seguro que dos lugares de la misma variable no se tocan: en algún paso van a campos distintos. Dos índices pueden
+/// ser el mismo.
+fn separados(c: mut Comprobador, a: U32, b: U32) -> Bool effects { alloc } {
+    let uno = pasos(mut c, a);
+    let otro = pasos(mut c, b);
+    for k in 0..uno.len() {
+        if k >= otro.len() { break; }
+        let x = uno[uno.len() - 1 - k];
+        let y = otro[otro.len() - 1 - k];
+        if x != 0 and y != 0 and x != y { return true; }
+    }
+    false
+}
+
+/// E0505: lo prestado con `mut` no va en ningún otro argumento de la misma llamada.
+pub fn mira_argumentos(c: mut Comprobador, n: U32, como: ref Text) effects { alloc } {
+    let mut raices: List[U32] = [];
+    for k in 1..cuantos(ref c, n) {
+        let r = raiz(ref c, hijo(ref c, hijo(ref c, n, k), 0));
+        raices.push(if r == 0 { 0 } else { nombre_de(mut c, r) + 1 });
+    }
+    for j in 0..raices.len() {
+        if raices[j] == 0 { continue; }
+        let arg = hijo(ref c, n, j + 1);
+        for i in 0..j {
+            if raices[i] != raices[j] { continue; }
+            let otro = hijo(ref c, n, i + 1);
+            let cambia: U32 = analizador.modo_mut();
+            if c.l.arbol.nodos[otro].dato != cambia and c.l.arbol.nodos[arg].dato != cambia { continue; }
+            let a = hijo(ref c, otro, 0);
+            let b = hijo(ref c, arg, 0);
+            if separados(mut c, a, b) { continue; }
+            let suya = texto(ref c, raices[j] - 1);
+            let f = ficha(ref c, arg);
+            mal_con(
+                mut c,
+                "E0505",
+                f"'{suya}' se presta con 'mut' y va también en otro argumento: '{como}' vería cambiar lo que lee",
+                f,
+                f"pasa en otra variable lo que '{como}' necesite leer de '{suya}'",
+            );
+            break;
+        }
+    }
+}
+
+// --- los bucles ---
+
+/// Empieza a mirar un bucle.
+pub fn abre_bucle(c: mut Comprobador) effects { alloc } {
+    c.d.bucles.push(Bucle { desde: c.d.vars.len(), entregadas: [], salen: [], siguen: [] });
+}
+
+/// Un `break` o un `continue`: lo que ya se había entregado al llegar a él.
+pub fn salta(c: mut Comprobador, sigue: Bool) effects { alloc } {
+    let k = c.d.bucles.len() - 1;
+    for v in c.d.idas.copy() { if sigue { c.d.bucles[k].siguen.push(v); } else { c.d.bucles[k].salen.push(v); } }
+}
+
+/// Acaba el bucle que abrió `abre_bucle`. `antes`: lo entregado al empezar su cuerpo; `sale`: si nunca se llega al final de
+/// él. Entregar algo de fuera solo es un error si después puede venir otra vuelta.
+pub fn cierra_bucle(c: mut Comprobador, antes: List[U32], sale: Bool) effects { alloc } {
+    let Some(b) = c.d.bucles.pop() else { return; };
+    let Bucle { desde: _, entregadas, salen, siguen: mut repite } = b;
+    if not sale { une(mut repite, ref c.d.idas); }
+    let mut idas = antes;
+    une(mut idas, ref repite);
+    une(mut idas, ref salen);
+    c.d.idas = idas;
+    for e in entregadas {
+        if repite.contains(e.var) {
+            en_cada_vuelta(mut c, e.var, e.ficha);
+        } else {
+            apunta_entrega(mut c, e.var, e.ficha);
+        }
+    }
+}

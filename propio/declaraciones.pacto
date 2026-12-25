@@ -1,0 +1,433 @@
+module propio.declaraciones level 1
+
+// Las reglas de lo que se declara en un programa: los nombres, los parámetros de tipo, los tipos que no se acaban nunca, los
+// bloques extern y `main`.
+
+use propio.analizador
+use propio.analizador.{Forma}
+use propio.nombres
+use propio.tipos
+use propio.tipos.{Tipos}
+use propio.base.{
+    Comprobador,
+    Enumerado,
+    Variante,
+    campos_de,
+    con_puntos,
+    cuantos,
+    declarada,
+    devuelve,
+    es_forma,
+    es_tipo,
+    ficha,
+    fichero,
+    forma,
+    hijo,
+    mal,
+    mal_con,
+    mira_tipo,
+    nombre,
+    nombre_de,
+    params_de,
+    texto,
+    tipo_en,
+}
+
+/// Los tipos en los que una declaración puede usar los suyos: los de sus campos, o los de su firma.
+fn tipos_de(c: mut Comprobador, n: U32) -> List[U32] effects { alloc } {
+    let mut da: List[U32] = [];
+    if forma(ref c, n) == Forma.Funcion {
+        let suyos = hijo(ref c, n, 2);
+        for k in 0..cuantos(ref c, suyos) {
+            let x = hijo(ref c, hijo(ref c, suyos, k), 1);
+            da.push(tipo_en(mut c, x));
+        }
+        let da_ella = devuelve(mut c, n);
+        da.push(da_ella);
+        return da;
+    }
+    for x in campos_de(ref c, n) {
+        let y = hijo(ref c, x, 0);
+        da.push(tipo_en(mut c, y));
+    }
+    da
+}
+
+/// E1401: un parámetro de tipo repetido, con el nombre de otro tipo o que no se usa.
+pub fn mira_params(c: mut Comprobador, n: U32) effects { alloc } {
+    let suyos = params_de(ref c, n);
+    if suyos.is_empty() { return (); }
+    let quien = nombre(mut c, n);
+    let quien = texto(ref c, quien);
+    let donde = tipos_de(mut c, n);
+    let es_fn = forma(ref c, n) == Forma.Funcion;
+    let mut vistos: List[U32] = [];
+    for p in suyos {
+        let x = nombre_de(mut c, p);
+        let como = texto(ref c, x);
+        let es_tamano = c.d.tamanos.contains(x);
+        let mut usado = false;
+        for k in 0..donde.len() {
+            // Un tamaño sale de un parámetro Array: lo que devuelve la función, que es lo último, no lo dice.
+            if es_tamano {
+                let t = donde[k];
+                if k + 1 < donde.len() and tipos.nombre(ref c.t, t) == c.t.s.array and tipos.cuantos(ref c.t, t) > 1 {
+                    if tipos.nombre(ref c.t, tipos.arg(ref c.t, t, 1)) == x { usado = true; }
+                }
+            } else if tipos.nombra(ref c.t, donde[k], x) {
+                usado = true;
+            }
+        }
+        let f = ficha(ref c, p);
+        if vistos.contains(x) {
+            mal(mut c, "E1401", f"el parámetro de tipo '{como}' está repetido", f);
+        } else if tipos.es_reservado(ref c.t, x) or es_tipo(ref c, x) {
+            mal_con(
+                mut c,
+                "E1401",
+                f"'{como}' ya es un tipo: el parámetro necesita otro nombre",
+                f,
+                "usa una letra, como T",
+            );
+        } else if not usado and es_tamano {
+            mal_con(
+                mut c,
+                "E1401",
+                f"el tamaño '{como}' no es el de ningún parámetro Array de '{quien}': no se sabría cuánto vale",
+                f,
+                f"recibe un Array con ese tamaño: a: ref Array[U8, {como}]",
+            );
+        } else if not usado {
+            let en = if es_fn { "la firma" } else { "ningún campo" };
+            mal_con(
+                mut c,
+                "E1401",
+                f"el parámetro de tipo '{como}' no se usa en {en} de '{quien}'",
+                f,
+                f"borra '{como}'",
+            );
+        }
+        vistos.push(x);
+    }
+}
+
+/// Un tipo con los parámetros cambiados por lo que valen.
+fn con(t: mut Tipos, k: U32, params: ref List[U32], valen: ref List[U32]) -> U32 effects { alloc } {
+    let n = tipos.nombre(ref t, k);
+    let hay = tipos.cuantos(ref t, k);
+    if hay == 0 {
+        // Si está repetido, vale el último.
+        let mut da = k;
+        for j in 0..params.len() { if j < valen.len() and params[j] == n { da = valen[j]; } }
+        return da;
+    }
+    let mut args: List[U32] = [];
+    for j in 0..hay {
+        let a = tipos.arg(ref t, k, j);
+        args.push(con(mut t, a, ref params, ref valen));
+    }
+    tipos.tipo(mut t, n, ref args)
+}
+
+/// Los nodos de una declaración que llevan un tipo dentro: sus campos, o ella misma si es un tipo con condición.
+fn con_tipo(c: ref Comprobador, n: U32) -> List[U32] effects { alloc } {
+    if forma(ref c, n) == Forma.Refinado { [n] } else { campos_de(ref c, n) }
+}
+
+/// El tipo que lleva uno de esos.
+fn tipo_del_campo(c: ref Comprobador, n: U32) -> U32 {
+    hijo(ref c, n, if forma(ref c, n) == Forma.Refinado { 1 } else { 0 })
+}
+
+/// Lo que se lleva andado buscando un tipo dentro de sí mismo: los nombres por los que se llega y los tipos ya mirados.
+type Busca {
+    raiz: U32,
+    camino: List[U32],
+    vistos: List[U32],
+}
+
+/// Si dentro de un tipo está el que se busca. `primeras`: la declaración de cada nombre, aunque sobre.
+fn vuelve(c: mut Comprobador, primeras: ref List[U32], t: U32, b: mut Busca) -> Bool effects { alloc } {
+    let n = tipos.nombre(ref c.t, t);
+    if n == b.raiz {
+        b.camino.push(n);
+        return true;
+    }
+    let args = tipos.cuantos(ref c.t, t);
+    if n == c.t.s.opcion or n == c.t.s.resultado {
+        for k in 0..args {
+            let a = tipos.arg(ref c.t, t, k);
+            if vuelve(mut c, ref primeras, a, mut b) { return true; }
+        }
+        return false;
+    }
+    let k: U64 = n;
+    let suya = if k < primeras.len() { primeras[k] } else { 0 };
+    // Un genérico que se pide a sí mismo cada vez más grande no acaba: de ese ya se avisa al mirarlo a él.
+    if suya == 0 or b.vistos.len() > 1000 or b.camino.len() > 64 or b.vistos.contains(t) { return false; }
+    b.vistos.push(t);
+    b.camino.push(n);
+    let mut params: List[U32] = [];
+    for p in params_de(ref c, suya) { params.push(nombre_de(mut c, p)); }
+    let mut valen: List[U32] = [];
+    for j in 0..args { valen.push(tipos.arg(ref c.t, t, j)); }
+    for x in con_tipo(ref c, suya) {
+        let y = tipo_del_campo(ref c, x);
+        let suyo = tipo_en(mut c, y);
+        let suyo = con(mut c.t, suyo, ref params, ref valen);
+        if vuelve(mut c, ref primeras, suyo, mut b) { return true; }
+    }
+    let _fuera = b.camino.pop();
+    false
+}
+
+/// Si por el tipo con condición `t` se llega al nombre `n`.
+fn llega(c: mut Comprobador, t: U32, n: U32, vistos: mut List[U32]) -> Bool effects { alloc } {
+    let suyo = tipos.nombre(ref c.t, t);
+    if suyo == n { return true; }
+    for k in 0..tipos.cuantos(ref c.t, t) {
+        let a = tipos.arg(ref c.t, t, k);
+        if llega(mut c, a, n, mut vistos) { return true; }
+    }
+    if not es_forma(ref c, suyo, Forma.Refinado) or vistos.contains(suyo) { return false; }
+    vistos.push(suyo);
+    let base = hijo(ref c, declarada(ref c, suyo), 1);
+    let debajo = tipo_en(mut c, base);
+    llega(mut c, debajo, n, mut vistos)
+}
+
+/// Apunta los tipos con condición que se definen consigo mismos.
+pub fn busca_circulares(c: mut Comprobador) effects { alloc } {
+    for n in c.cosas.copy() {
+        if forma(ref c, n) != Forma.Refinado { continue; }
+        let x = nombre(mut c, n);
+        if declarada(ref c, x) != n { continue; }
+        let base = hijo(ref c, n, 1);
+        let t = tipo_en(mut c, base);
+        let mut vistos: List[U32] = [];
+        if llega(mut c, t, x, mut vistos) { c.circulares.push(x); }
+    }
+}
+
+/// E0711: un tipo que se contiene a sí mismo no tiene tamaño. Con una lista por medio sí: sus elementos van aparte.
+pub fn mira_sin_fin(c: mut Comprobador) effects { alloc } {
+    let mut primeras: List[U32] = [];
+    let cosas = c.cosas.copy();
+    for n in cosas {
+        if forma(ref c, n) != Forma.Registro
+                and forma(ref c, n) != Forma.Enumeracion
+                and forma(ref c, n) != Forma.Refinado {
+            continue;
+        }
+        let x: U64 = nombre(mut c, n);
+        while primeras.len() <= x { primeras.push(0); }
+        if primeras[x] == 0 { primeras[x] = n; }
+    }
+    let mut dichos: List[U32] = [];
+    for n in cosas {
+        let x = nombre(mut c, n);
+        let k: U64 = x;
+        let suya = if k < primeras.len() { primeras[k] } else { 0 };
+        if suya == 0 or dichos.contains(x) { continue; }
+        if c.circulares.contains(x) {
+            let como = texto(ref c, x);
+            let f = ficha(ref c, n);
+            mal_con(
+                mut c,
+                "E0711",
+                f"'{como}' se define consigo mismo: no se sabe qué tipo es",
+                f,
+                "pon detrás de '=' un tipo que ya exista, como U64",
+            );
+            dichos.push(x);
+            continue;
+        }
+        for campo in con_tipo(ref c, suya) {
+            let y = tipo_del_campo(ref c, campo);
+            let t = tipo_en(mut c, y);
+            let mut b = Busca { raiz: x, camino: [x], vistos: [] };
+            if not vuelve(mut c, ref primeras, t, mut b) { continue; }
+            let como = texto(ref c, x);
+            let mut por = "";
+            if b.camino.len() > 2 {
+                for j in 0..b.camino.len() {
+                    por = por + (if j == 0 { " (" } else { " → " }) + texto(ref c, b.camino[j]);
+                }
+                por = por + ")";
+            }
+            let mut params: List[U32] = [];
+            for p in params_de(ref c, suya) {
+                let q = nombre_de(mut c, p);
+                params.push(tipos.solo(mut c.t, q));
+            }
+            let entero = tipos.tipo(mut c.t, x, ref params);
+            let f = ficha(ref c, campo);
+            let entero = tipos.escribe(ref c.t, entero);
+            mal_con(
+                mut c,
+                "E0711",
+                f"'{como}' se contiene a sí mismo{por}: no se acabaría nunca",
+                f,
+                f"guárdalo en una lista, que va aparte: List[{entero}]",
+            );
+            for y in b.camino { dichos.push(y); }
+            break;
+        }
+    }
+}
+
+/// E0203: los efectos que declara una función. Los apunta.
+pub fn mira_efectos(c: mut Comprobador, n: U32) effects { alloc } {
+    let suyos = hijo(ref c, n, 4);
+    for k in 0..cuantos(ref c, suyos) {
+        let x = hijo(ref c, suyos, k);
+        let f = ficha(ref c, x);
+        let como = con_puntos(ref c, f, c.l.arbol.nodos[x].dato);
+        let e = nombres.numero(mut c.t.nombres, ref como);
+        c.d.efectos.push(e);
+        if not c.t.s.efectos.contains(e) {
+            mal(
+                mut c,
+                "E0203",
+                f"efecto desconocido '{como}'; los efectos son: alloc, clock.read, console.print, console.read, extern, fs.read, fs.write, par",
+                f,
+            );
+        }
+    }
+}
+
+/// Si un tipo sabe pasar a C, o volver.
+fn cruza(c: ref Comprobador, t: U32, modo: U32) -> Bool {
+    let n = tipos.nombre(ref c.t, t);
+    let hay = tipos.cuantos(ref c.t, t) > 0;
+    let de = if hay { tipos.nombre(ref c.t, tipos.arg(ref c.t, t, 0)) } else { n };
+    let recurso = es_forma(ref c, n, Forma.Recurso);
+    let quiza = n == c.t.s.opcion and hay and es_forma(ref c, de, Forma.Recurso);
+    let simple = tipos.es_entero(ref c.t, n) or tipos.es_decimal(ref c.t, n) or n == c.t.s.logico or n == c.t.s.cptr;
+    let numeros = hay and (tipos.es_entero(ref c.t, de) or tipos.es_decimal(ref c.t, de));
+    let elementos = (n == c.t.s.lista or n == c.t.s.array) and numeros;
+    if modo == analizador.modo_ref() { return recurso or n == c.t.s.texto or elementos; }
+    simple or recurso or quiza or (modo == analizador.modo_mut() and elementos)
+}
+
+/// E1302: un tipo que no sabe pasar a C.
+fn no_cruza(c: mut Comprobador, t: U32, modo: U32, f: U32) effects { alloc } {
+    let m = if modo == analizador.modo_ref() { "ref " } else if modo == analizador.modo_mut() { "mut " } else { "" };
+    let como = tipos.escribe(ref c.t, t);
+    mal_con(
+        mut c,
+        "E1302",
+        f"'{m}{como}' no puede pasar a C",
+        f,
+        "usa números, Bool, CPtr, un recurso, ref Text, o ref/mut de una lista de números; lo demás, en un trozo en C",
+    );
+}
+
+/// Una función de un bloque extern.
+pub fn mira_externa(c: mut Comprobador, n: U32) effects { alloc } {
+    c.d.funcion = nombre(mut c, n) + 1;
+    mira_efectos(mut c, n);
+    let suyos = hijo(ref c, n, 2);
+    let mut vistos: List[U32] = [];
+    for k in 0..cuantos(ref c, suyos) {
+        let p = hijo(ref c, suyos, k);
+        let f = ficha(ref c, p);
+        let x = nombre_de(mut c, p);
+        if vistos.contains(x) { mal(mut c, "E0102", f"parámetro '{texto(ref c, x)}' repetido", f); }
+        vistos.push(x);
+        let y = hijo(ref c, p, 1);
+        let t = tipo_en(mut c, y);
+        mira_tipo(mut c, t, f, false, false);
+        let modo = c.l.arbol.nodos[p].dato;
+        if not cruza(ref c, t, modo) { no_cruza(mut c, t, modo, f); }
+    }
+    let da = devuelve(mut c, n);
+    let f = ficha(ref c, n);
+    mira_tipo(mut c, da, f, false, false);
+    if tipos.nombre(ref c.t, da) != c.t.s.unidad and not cruza(ref c, da, 0) { no_cruza(mut c, da, 0, f); }
+    c.d.funcion = 0;
+}
+
+/// E0801: lo que recibe y devuelve `main`.
+pub fn mira_main(c: mut Comprobador) effects { alloc } {
+    let n = declarada(ref c, c.t.s.main);
+    if n == 0 or forma(ref c, n) != Forma.Funcion { return (); }
+    let params = params_de(ref c, n);
+    if not params.is_empty() {
+        let f = ficha(ref c, params[0]);
+        mal(mut c, "E0801", "main no lleva parámetros de tipo", f);
+    }
+    let suyos = hijo(ref c, n, 2);
+    let mut opciones = false;
+    for k in 0..cuantos(ref c, suyos) {
+        let p = hijo(ref c, suyos, k);
+        let f = ficha(ref c, p);
+        let x = hijo(ref c, p, 1);
+        let t = tipo_en(mut c, x);
+        let es_lista = tipos.nombre(ref c.t, t) == c.t.s.lista;
+        let textos = es_lista
+            and tipos.cuantos(ref c.t, t) > 0
+            and tipos.nombre(ref c.t, tipos.arg(ref c.t, t, 0)) == c.t.s.texto;
+        if textos and c.l.arbol.nodos[p].dato == 0 {
+            if opciones { mal(mut c, "E0801", "main recibe una sola lista de opciones", f); }
+            opciones = true;
+        } else if es_lista {
+            mal(mut c, "E0801", "lo que se escribe detrás del programa llega a main como args: List[Text]", f);
+        } else if tipos.nombre(ref c.t, t) != c.t.s.llave {
+            mal(mut c, "E0801", "main solo recibe llaves: cada parámetro debe ser Key[...]", f);
+        }
+    }
+    let da = devuelve(mut c, n);
+    let da = tipos.nombre(ref c.t, da);
+    let f = ficha(ref c, n);
+    if da != c.t.s.unidad and da != c.t.s.resultado { mal(mut c, "E0801", "main devuelve () o Result[(), E]", f); }
+}
+
+fn apunta_variantes(c: mut Comprobador, n: U32, x: U32) effects { alloc } {
+    let dentro = hijo(ref c, n, 2);
+    let mut suyas: List[Variante] = [];
+    for k in 0..cuantos(ref c, dentro) {
+        let v = hijo(ref c, dentro, k);
+        let mut campos: List[U32] = [];
+        let mut suyos: List[U32] = [];
+        for j in 0..cuantos(ref c, v) {
+            let campo = hijo(ref c, v, j);
+            campos.push(nombre_de(mut c, campo));
+            let suyo = hijo(ref c, campo, 0);
+            suyos.push(tipo_en(mut c, suyo));
+        }
+        suyas.push(Variante { nombre: nombre_de(mut c, v), campos: campos, tipos: suyos });
+    }
+    c.enumerados.push(Enumerado { nombre: x, variantes: suyas });
+}
+
+/// Reparte los nombres: el primero que lo pide se lo queda.
+pub fn declara(c: mut Comprobador) effects { alloc } {
+    let cosas = c.cosas.copy();
+    for n in cosas {
+        let x = nombre(mut c, n);
+        let f = ficha(ref c, n);
+        let como = texto(ref c, x);
+        let es_fn = forma(ref c, n) == Forma.Funcion;
+        if (tipos.es_reservado(ref c.t, x) or x == c.t.s.cptr) and not es_fn {
+            mal(
+                mut c,
+                "E0301",
+                f"'{como}' es un nombre del sistema: no se puede redefinir (las llaves no se fabrican)",
+                f,
+            );
+            continue;
+        }
+        if declarada(ref c, x) != 0 or x == c.t.s.ioerror {
+            mal(mut c, "E0102", f"'{como}' ya está definido", f);
+            continue;
+        }
+        let k: U64 = x;
+        while c.decl.len() <= k { c.decl.push(0); }
+        c.decl[k] = n;
+        if forma(ref c, n) == Forma.Enumeracion { apunta_variantes(mut c, n, x); }
+        if forma(ref c, n) == Forma.Recurso or (es_fn and hijo(ref c, n, 6) == 0) {
+            c.con_extern.push(fichero(ref c, f));
+        }
+    }
+}

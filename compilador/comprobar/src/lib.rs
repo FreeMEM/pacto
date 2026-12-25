@@ -108,6 +108,8 @@ pub(crate) struct Comprobador<'a> {
     pub records: HashMap<String, &'a Registro>,
     pub enums: HashMap<String, Variantes>,
     pub refined: HashMap<String, &'a Refinado>,
+    /// De esos, los que se definen con ellos mismos (E0711).
+    pub circulares: HashSet<String>,
     pub fns: HashMap<String, &'a Funcion>,
     /// Los recursos y las funciones de los bloques `extern`, y los ficheros que tienen alguno (F7).
     pub recursos: HashSet<String>,
@@ -143,6 +145,7 @@ impl<'a> Comprobador<'a> {
             records: HashMap::new(),
             enums,
             refined: HashMap::new(),
+            circulares: HashSet::new(),
             fns: HashMap::new(),
             recursos: HashSet::new(),
             externas: HashSet::new(),
@@ -230,6 +233,7 @@ impl<'a> Comprobador<'a> {
                 }
             }
         }
+        self.busca_circulares();
         for it in &prog.items {
             self.check_params_tipo(it);
             self.tipos = it.tipos();
@@ -248,7 +252,9 @@ impl<'a> Comprobador<'a> {
                 }
                 Item::Refinado(r) => {
                     self.check_type_node(&r.base, r.pos, false, false);
-                    self.check_pure_expr(r);
+                    if !self.circulares.contains(&r.nombre) {
+                        self.check_pure_expr(r);
+                    }
                 }
                 Item::Fn(_) | Item::Externa(_) | Item::Recurso(_) => {}
             }
@@ -387,7 +393,7 @@ impl<'a> Comprobador<'a> {
         if es_intlit(t) || es_floatlit(t) || es_entero(&x.name) || es_flotante(&x.name) || x.name == "Bool" || x.name == "()" || x.name == "CPtr" {
             return true;
         }
-        if let Some(r) = self.refined.get(&x.name) {
+        if let Some(r) = self.debajo(&x.name) {
             return self.is_copy(&Some(from_node(&r.base)));
         }
         if let Some(vs) = self.enums.get(&x.name) {
@@ -424,10 +430,15 @@ impl<'a> Comprobador<'a> {
         cabe
     }
 
+    /// La definición de un tipo con condición, si no se define con él mismo.
+    fn debajo(&self, n: &str) -> Option<&'a Refinado> {
+        self.refined.get(n).copied().filter(|_| !self.circulares.contains(n))
+    }
+
     pub(crate) fn base_of(&self, t: &T) -> T {
         let mut t = t.clone();
         while let Some(x) = &t {
-            match self.refined.get(&x.name) {
+            match self.debajo(&x.name) {
                 Some(r) => t = Some(from_node(&r.base)),
                 None => break,
             }

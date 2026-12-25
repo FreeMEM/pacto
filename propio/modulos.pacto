@@ -1,0 +1,717 @@
+module propio.modulos level 1
+
+// Los programas de varios ficheros: sigue los `use` desde el de entrada, lee cada módulo una vez y lo junta todo en un solo
+// árbol. En él, lo que es de otro módulo lleva su nombre completo (`ejemplos.util.texto.dos_cifras`), escrito en su ficha, y
+// quien viene detrás no sabe de módulos. Es compilador/sintaxis/src/modulos.rs.
+
+use propio.analizador
+use propio.analizador.{Arbol, Forma, Leido, Nodo}
+use propio.lexico
+use propio.lexico.{Fallo}
+use propio.llano
+use propio.nombres
+use propio.nombres.{Nombres}
+
+/// Un módulo, dentro del árbol de todos: su nodo Programa y su primera ficha.
+pub type Modulo {
+    nombre: Text,
+    raiz: U32,
+    empieza: U64,
+}
+
+/// Lo que está mal, y en qué fichero.
+pub type Mal {
+    fichero: U64,
+    fallo: Fallo,
+}
+
+/// Un programa entero. Si hay errores no se puede comprobar: lo demás está a medias.
+pub type Programa {
+    l: Leido,
+    /// El primero es el de entrada.
+    modulos: List[Modulo],
+    /// De dónde se leyó cada fichero.
+    rutas: List[Text],
+    /// Las fichas de las funciones que tienen escrito para qué sirven.
+    con_doc: List[U32],
+    errores: List[Mal],
+}
+
+/// Los nombres que hay desde una ficha, con sus puntos.
+fn puntos(l: ref Leido, f: U64, cuantos: U64) -> Text effects { alloc } {
+    let mut da = l.fichas[f].texto.copy();
+    for k in 1..cuantos { da = da + "." + l.fichas[f + k * 2].texto; }
+    da
+}
+
+/// El nombre de módulo que hay en una Ruta.
+fn en_ruta(l: ref Leido, n: U32) -> Text effects { alloc } {
+    let nodo = ref l.arbol.nodos[n];
+    puntos(ref l, nodo.ficha, nodo.dato)
+}
+
+fn pon_error(p: mut Programa, fichero: U64, f: U32, codigo: Text, mensaje: Text, arreglo: Text) effects { alloc } {
+    let linea = p.l.fichas[f].linea;
+    let columna = p.l.fichas[f].columna;
+    let fallo = Fallo { codigo: codigo, mensaje: mensaje, arreglo: arreglo, linea: linea, columna: columna };
+    p.errores.push(Mal { fichero: fichero, fallo: fallo });
+}
+
+// --- leerlos ---
+
+/// La raíz del proyecto: la carpeta del fichero de entrada menos tantas como tramos tenga el nombre de su módulo antes del
+/// último, si coinciden (`ejemplos/informe.pacto` con `module ejemplos.informe` da la de arriba).
+fn raiz_de(entrada: ref Text, modulo: ref Text) -> Text effects { alloc } {
+    let b = entrada.bytes();
+    let mut barra = b.len();
+    while barra > 0 and b[barra - 1] != 47 { barra -= 1; }
+    if barra == 0 { return ""; }
+    let carpeta = lexico.trozo_de(ref b, 0, barra - 1);
+    if carpeta == "" { return ""; }
+    let partes = carpeta.split("/");
+    let tramos = modulo.split(".");
+    let previos = tramos.len() - 1;
+    if partes.len() < previos { return carpeta.copy(); }
+    let quedan = partes.len() - previos;
+    for k in 0..previos { if partes[quedan + k] != tramos[k] { return carpeta.copy(); } }
+    let mut da = "";
+    for k in 0..quedan { da = if k == 0 { partes[k].copy() } else { da + "/" + partes[k] }; }
+    da
+}
+
+fn ruta_en(raiz: ref Text, modulo: ref Text) -> Text effects { alloc } {
+    let mut da = raiz.copy();
+    for t in modulo.split(".") { da = if da == "" { t.copy() } else { da + "/" + t }; }
+    da + ".pacto"
+}
+
+/// Las fichas de las funciones que tienen escrito para qué sirven. `primera`: cuántas hay delante de las de este fichero.
+fn docs(l: ref Leido, fuente: ref Text, primera: U64, da: mut List[U32]) effects { alloc } {
+    let bytes = fuente.bytes();
+    for n in l.arbol.nodos {
+        if n.forma != Forma.Funcion { continue; }
+        // La documentación va encima de `pub`, que va delante de `fn`.
+        let arriba = if n.dato == 1 { n.ficha - 1 } else { n.ficha };
+        if analizador.doc(ref l, ref bytes, l.fichas[arriba].linea) != "" { da.push(primera + n.ficha); }
+    }
+}
+
+/// Pone un módulo ya leído detrás de los demás.
+fn suma(p: mut Programa, l: Leido, fuente: ref Text) effects { alloc } {
+    let empieza = p.l.fichas.len();
+    docs(ref l, ref fuente, empieza, mut p.con_doc);
+    let l = llano.llano(l);
+    let nombre = en_ruta(ref l, analizador.hijo(ref l.arbol, l.arbol.raiz, 0));
+    for f in l.fichas { p.l.fichas.push(f.copy()); }
+    // El nodo 0, que es que no hay, es el mismo en todos.
+    let nodos = p.l.arbol.nodos.len() - 1;
+    let hijos = p.l.arbol.hijos.len();
+    for x in l.arbol.hijos { p.l.arbol.hijos.push(if x == 0 { 0 } else { nodos + x }); }
+    for k in 1..l.arbol.nodos.len() {
+        let n = ref l.arbol.nodos[k];
+        let es_ficha = match n.forma {
+            Forma.Texto => true,
+            Forma.Miembro => true,
+            Forma.Metodo => true,
+            Forma.Para => true,
+            _ => false,
+        };
+        p.l.arbol.nodos.push(Nodo {
+            forma: n.forma,
+            ficha: empieza + n.ficha,
+            dato: if es_ficha { empieza + n.dato } else { n.dato },
+            primero: hijos + n.primero,
+            cuantos: n.cuantos,
+        });
+    }
+    p.modulos.push(Modulo { nombre: nombre, raiz: nodos + l.arbol.raiz, empieza: empieza });
+}
+
+/// Lo que se declara en un módulo; lo de un bloque extern, una cosa a una.
+pub fn declaraciones(l: ref Leido, raiz: U32, da: mut List[U32]) effects { alloc } {
+    let suyas = analizador.hijo(ref l.arbol, raiz, 3);
+    for k in 0..l.arbol.nodos[suyas].cuantos {
+        let n = analizador.hijo(ref l.arbol, suyas, k);
+        if l.arbol.nodos[n].forma != Forma.Externo {
+            da.push(n);
+            continue;
+        }
+        let dentro = analizador.hijo(ref l.arbol, n, 1);
+        for j in 0..l.arbol.nodos[dentro].cuantos { da.push(analizador.hijo(ref l.arbol, dentro, j)); }
+    }
+}
+
+/// El módulo que se llama así, si ya se ha leído.
+fn busca(p: ref Programa, nombre: ref Text) -> Option[U64] {
+    for k in 0..p.modulos.len() { if p.modulos[k].nombre == nombre { return Some(k); } }
+    None
+}
+
+/// Lee los módulos que usa `i`, y los que usen ellos. `camino`: los que se están leyendo, para ver los ciclos.
+fn sigue(
+    p: mut Programa,
+    i: U64,
+    camino: mut List[U64],
+    raiz: ref Text,
+    leer: ref Key[FsRead],
+) effects { alloc, fs.read } {
+    let usos = analizador.hijo(ref p.l.arbol, p.modulos[i].raiz, 2);
+    for k in 0..p.l.arbol.nodos[usos].cuantos {
+        let u = analizador.hijo(ref p.l.arbol, usos, k);
+        let f = p.l.arbol.nodos[u].ficha;
+        let nombre = en_ruta(ref p.l, analizador.hijo(ref p.l.arbol, u, 0));
+        let ya = busca(ref p, ref nombre);
+        if ya.is_some() {
+            let j = ya.unwrap_or(0);
+            let mut ciclo = "";
+            for x in camino { if x == j or ciclo != "" { ciclo = ciclo + p.modulos[x].nombre + " -> "; } }
+            if ciclo != "" {
+                pon_error(
+                    mut p,
+                    i,
+                    f,
+                    "E1104",
+                    f"ciclo entre módulos: {ciclo}{nombre}",
+                    "mueve lo que comparten a un módulo que usen los dos",
+                );
+            }
+            continue;
+        }
+        let ruta = ruta_en(ref raiz, ref nombre);
+        let Ok(fuente) = leer.read_text(ruta) else {
+            pon_error(mut p, i, f, "E1101", f"no encuentro el módulo {nombre}: busqué {ruta}", "");
+            continue;
+        };
+        let suyo = p.rutas.len();
+        p.rutas.push(ruta.copy());
+        match analizador.analiza(ref fuente) {
+            Err(e) => p.errores.push(Mal { fichero: suyo, fallo: e }),
+            Ok(l) => {
+                let dice = en_ruta(ref l, analizador.hijo(ref l.arbol, l.arbol.raiz, 0));
+                let cabecera = l.fichas[l.arbol.nodos[l.arbol.raiz].ficha].copy();
+                if dice != nombre {
+                    let fallo = Fallo {
+                        codigo: "E1102",
+                        mensaje: f"{ruta} dice ser el módulo {dice}, pero por su ruta es {nombre}",
+                        arreglo: f"cambia la cabecera a 'module {nombre}'",
+                        linea: cabecera.linea,
+                        columna: cabecera.columna,
+                    };
+                    p.errores.push(Mal { fichero: suyo, fallo: fallo });
+                } else {
+                    entra(mut p, l, ref fuente, suyo, mut camino, ref raiz, ref leer);
+                }
+            },
+        }
+    }
+}
+
+/// Junta el módulo que se acaba de leer del fichero `suyo` y sigue por los que usa.
+fn entra(
+    p: mut Programa,
+    l: Leido,
+    fuente: ref Text,
+    suyo: U64,
+    camino: mut List[U64],
+    raiz: ref Text,
+    leer: ref Key[FsRead],
+) effects { alloc, fs.read } {
+    let j = p.modulos.len();
+    suma(mut p, l, ref fuente);
+    let suyas = analizador.hijo(ref p.l.arbol, p.modulos[j].raiz, 3);
+    for k in 0..p.l.arbol.nodos[suyas].cuantos {
+        let n = analizador.hijo(ref p.l.arbol, suyas, k);
+        if p.l.arbol.nodos[n].forma != Forma.Funcion or nombre_escrito(ref p.l, n) != "main" { continue; }
+        let f = p.l.arbol.nodos[n].ficha;
+        let nombre = p.modulos[j].nombre.copy();
+        pon_error(
+            mut p,
+            suyo,
+            f,
+            "E1105",
+            f"el módulo {nombre} tiene fn main: solo puede tenerla el fichero de entrada",
+            "cambia el nombre de main o quítala",
+        );
+        break;
+    }
+    camino.push(j);
+    sigue(mut p, j, mut camino, ref raiz, ref leer);
+    let _hecho = camino.pop();
+}
+
+/// El nombre de una declaración, como está escrito.
+fn nombre_escrito(l: ref Leido, n: U32) -> Text effects { alloc } {
+    l.fichas[l.arbol.nodos[analizador.hijo(ref l.arbol, n, 0)].ficha].texto.copy()
+}
+
+/// Lee el programa que empieza en `entrada`, cuyo texto es `fuente`, y lo junta.
+pub fn carga(entrada: ref Text, fuente: ref Text, leer: ref Key[FsRead]) -> Programa effects { alloc, fs.read } {
+    let nada = Nodo { forma: Forma.Nada, ficha: 0, dato: 0, primero: 0, cuantos: 0 };
+    let vacio = Leido { fichas: [], comentarios: [], arbol: Arbol { nodos: [nada], hijos: [], raiz: 0 } };
+    let mut p = Programa { l: vacio, modulos: [], rutas: [entrada.copy()], con_doc: [], errores: [] };
+    match analizador.analiza(ref fuente) {
+        Err(e) => { p.errores.push(Mal { fichero: 0, fallo: e }); },
+        Ok(l) => suma(mut p, l, ref fuente),
+    }
+    if not p.errores.is_empty() { return p; }
+    let raiz = raiz_de(ref entrada, ref p.modulos[0].nombre);
+    let mut camino: List[U64] = [0];
+    sigue(mut p, 0, mut camino, ref raiz, ref leer);
+    if p.modulos.len() == 1 or not p.errores.is_empty() { return p; }
+    junta(p)
+}
+
+// --- los nombres completos ---
+
+/// Pone los nombres completos en un módulo, sabiendo cuáles son de variables. Las listas van por el número de cada nombre.
+type Resuelve {
+    p: Programa,
+    n: Nombres,
+    /// Por módulo, lo que declara: 1 si es suyo y 2 si es público.
+    tablas: List[List[U32]],
+    /// El módulo que se mira.
+    cual: U64,
+    /// De qué módulo es lo que se ve con un nombre corto, y qué módulo es cada alias, contando desde 1.
+    vistos: List[U32],
+    alias: List[U32],
+    locales: List[U32],
+    /// Los parámetros de tipo de lo que se mira: no son de ningún módulo.
+    tipos: List[U32],
+    /// Los tipos del fichero de entrada, que conservan su nombre corto. Un parámetro de tipo de un módulo que se llame igual
+    /// no es ese tipo: lleva delante lo que hay en `aparte`.
+    de_entrada: List[U32],
+    apartados: List[U32],
+    aparte: Text,
+}
+
+/// Lo que hay en la posición de un nombre, o 0.
+fn en(l: ref List[U32], x: U32) -> U32 {
+    let k: U64 = x;
+    if k < l.len() { l[k] } else { 0 }
+}
+
+fn pon(l: mut List[U32], x: U32, vale: U32) effects { alloc } {
+    let k: U64 = x;
+    while l.len() <= k { l.push(0); }
+    l[k] = vale;
+}
+
+fn forma(r: ref Resuelve, n: U32) -> Forma { r.p.l.arbol.nodos[n].forma }
+
+fn ficha(r: ref Resuelve, n: U32) -> U32 { r.p.l.arbol.nodos[n].ficha }
+
+fn cuantos(r: ref Resuelve, n: U32) -> U64 { r.p.l.arbol.nodos[n].cuantos }
+
+fn hijo(r: ref Resuelve, n: U32, k: U64) -> U32 { analizador.hijo(ref r.p.l.arbol, n, k) }
+
+/// El número del nombre que hay en una ficha.
+fn nombre(r: mut Resuelve, f: U32) -> U32 effects { alloc } { nombres.numero(mut r.n, ref r.p.l.fichas[f].texto) }
+
+fn mal(r: mut Resuelve, codigo: Text, mensaje: Text, f: U32, arreglo: Text) effects { alloc } {
+    let cual = r.cual;
+    pon_error(mut r.p, cual, f, codigo, mensaje, arreglo);
+}
+
+fn tapado(r: mut Resuelve, como: Text, f: U32) effects { alloc } {
+    mal(
+        mut r,
+        "E1106",
+        f"'{como}' ya es el nombre de un módulo o de algo traído con use",
+        f,
+        f"usa otro nombre en lugar de '{como}'",
+    );
+}
+
+/// Si el nombre de la ficha `f` se puede usar fuera del módulo `m`, contando desde 1. Si no, lo dice en `donde`.
+fn se_puede(r: mut Resuelve, m: U32, f: U32, donde: U32) -> Bool effects { alloc } {
+    let k: U64 = m - 1;
+    let x = nombre(mut r, f);
+    let hay = en(ref r.tablas[k], x);
+    if hay == 2 { return true; }
+    let como = r.p.l.fichas[f].texto.copy();
+    let modulo = r.p.modulos[k].nombre.copy();
+    if hay == 0 {
+        mal(mut r, "E0101", f"'{como}' no está en el módulo {modulo}", donde, "");
+    } else {
+        mal(
+            mut r,
+            "E1103",
+            f"'{como}' no es pub en el módulo {modulo}",
+            donde,
+            f"pon 'pub' delante de '{como}' en {modulo}",
+        );
+    }
+    false
+}
+
+/// El nombre completo de lo que declara el módulo `m`, contando desde 1.
+fn completo(r: ref Resuelve, m: U32, corto: ref Text) -> Text effects { alloc } {
+    if m == 1 { corto.copy() } else { r.p.modulos[m - 1].nombre + "." + corto }
+}
+
+/// Escribe el nombre completo en una ficha cuyo nombre corto es del módulo `m`.
+fn completa(r: mut Resuelve, m: U32, f: U32) effects { alloc } {
+    let suyo = completo(ref r, m, ref r.p.l.fichas[f].texto);
+    r.p.l.fichas[f].texto = suyo;
+}
+
+/// Escribe en su ficha el otro nombre de un parámetro de tipo que se llama como un tipo del fichero de entrada.
+fn aparta(r: mut Resuelve, f: U32) effects { alloc } {
+    let suyo = r.aparte + "." + r.p.l.fichas[f].texto;
+    r.p.l.fichas[f].texto = suyo;
+}
+
+/// Se declara una variable con el nombre que hay en `f`.
+fn declara(r: mut Resuelve, f: U32, donde: U32) effects { alloc } {
+    let x = nombre(mut r, f);
+    if en(ref r.alias, x) != 0 {
+        let como = r.p.l.fichas[f].texto.copy();
+        tapado(mut r, como, donde);
+    }
+    r.locales.push(x);
+}
+
+fn olvida(r: mut Resuelve, hasta: U64) { while r.locales.len() > hasta { let _fuera = r.locales.pop(); } }
+
+/// Un nombre de tipo, de `partes` nombres desde `f`: `T` o `texto.T`. Con más, o ninguno, no es de ningún módulo.
+fn nombre_de_tipo(r: mut Resuelve, f: U32, partes: U64, donde: U32) effects { alloc } {
+    let x = nombre(mut r, f);
+    if partes == 1 and r.apartados.contains(x) {
+        aparta(mut r, f);
+    } else if partes == 1 {
+        let m = en(ref r.vistos, x);
+        if m != 0 and not r.tipos.contains(x) { completa(mut r, m, f); }
+    } else if partes == 2 {
+        let m = en(ref r.alias, x);
+        if m != 0 and se_puede(mut r, m, f + 2, donde) { r.p.l.fichas[f].texto = r.p.modulos[m - 1].nombre.copy(); }
+    }
+}
+
+/// Un tipo escrito, con los que lleva. El nodo 0 es que no hay.
+fn tipo(r: mut Resuelve, n: U32) effects { alloc } {
+    if n == 0 { return; }
+    if forma(ref r, n) == Forma.Prestado {
+        let suyo = hijo(ref r, n, 1);
+        tipo(mut r, suyo);
+        return;
+    }
+    let f = ficha(ref r, n);
+    let partes: U64 = r.p.l.arbol.nodos[n].dato;
+    nombre_de_tipo(mut r, f, partes, f);
+    for k in 0..cuantos(ref r, n) {
+        let suyo = hijo(ref r, n, k);
+        tipo(mut r, suyo);
+    }
+}
+
+/// El último hijo de cada nodo de una lista, que es su tipo.
+fn tipos_de(r: mut Resuelve, lista: U32) effects { alloc } {
+    for k in 0..cuantos(ref r, lista) {
+        let x = hijo(ref r, lista, k);
+        let t = hijo(ref r, x, cuantos(ref r, x) - 1);
+        tipo(mut r, t);
+    }
+}
+
+fn funcion(r: mut Resuelve, n: U32) effects { alloc } {
+    let params = hijo(ref r, n, 2);
+    let da = hijo(ref r, n, 3);
+    let cuerpo = hijo(ref r, n, 6);
+    if cuerpo == 0 {
+        tipos_de(mut r, params);
+        tipo(mut r, da);
+        return;
+    }
+    for k in 0..cuantos(ref r, params) {
+        let x = hijo(ref r, params, k);
+        let t = hijo(ref r, x, 1);
+        tipo(mut r, t);
+        let f = ficha(ref r, x);
+        declara(mut r, f, f);
+    }
+    tipo(mut r, da);
+    let contratos = hijo(ref r, n, 5);
+    for cual in [Forma.Requiere, Forma.Asegura] {
+        for k in 0..cuantos(ref r, contratos) {
+            let x = hijo(ref r, contratos, k);
+            if forma(ref r, x) != cual { continue; }
+            let cond = hijo(ref r, x, 0);
+            expresion(mut r, cond);
+        }
+    }
+    bloque(mut r, cuerpo);
+}
+
+fn declaracion(r: mut Resuelve, n: U32) effects { alloc } {
+    r.tipos = [];
+    r.locales = [];
+    r.apartados = [];
+    let modulo = r.p.modulos[r.cual].nombre.copy();
+    r.aparte = modulo + "." + nombre_escrito(ref r.p.l, n);
+    let que = forma(ref r, n);
+    if que == Forma.Recurso { return; }
+    if que == Forma.Funcion or que == Forma.Registro or que == Forma.Enumeracion {
+        let suyos = hijo(ref r, n, 1);
+        for k in 0..cuantos(ref r, suyos) {
+            let x = hijo(ref r, suyos, k);
+            if forma(ref r, x) == Forma.Region { continue; }
+            let f = ficha(ref r, x);
+            let como = nombre(mut r, f);
+            let mut tamano = false;
+            for j in 0..cuantos(ref r, x) {
+                if r.p.l.fichas[ficha(ref r, hijo(ref r, x, j))].texto == "Size" { tamano = true; }
+            }
+            r.tipos.push(como);
+            let choca = r.cual > 0 and r.de_entrada.contains(como);
+            if choca {
+                r.apartados.push(como);
+                aparta(mut r, f);
+            }
+            // Un tamaño es un número: también se usa como una variable.
+            if tamano and not choca { r.locales.push(como); }
+        }
+    }
+    let dentro = hijo(ref r, n, 2);
+    match que {
+        Forma.Funcion => funcion(mut r, n),
+        Forma.Registro => tipos_de(mut r, dentro),
+        Forma.Enumeracion => {
+            for k in 0..cuantos(ref r, dentro) {
+                let variante = hijo(ref r, dentro, k);
+                tipos_de(mut r, variante);
+            }
+        },
+        Forma.Refinado => {
+            let debajo = hijo(ref r, n, 1);
+            tipo(mut r, debajo);
+            expresion(mut r, dentro);
+        },
+        _ => {},
+    }
+}
+
+fn bloque(r: mut Resuelve, n: U32) effects { alloc } {
+    let antes = r.locales.len();
+    for k in 0..cuantos(ref r, n) {
+        let s = hijo(ref r, n, k);
+        let f = ficha(ref r, s);
+        match forma(ref r, s) {
+            Forma.Let => {
+                let t = hijo(ref r, s, 1);
+                tipo(mut r, t);
+                let valor = hijo(ref r, s, 2);
+                expresion(mut r, valor);
+                let suyo = ficha(ref r, hijo(ref r, s, 0));
+                declara(mut r, suyo, f);
+            },
+            Forma.Abre => {
+                let ruta = hijo(ref r, s, 0);
+                let primera = ficha(ref r, ruta);
+                let partes: U64 = r.p.l.arbol.nodos[ruta].dato;
+                nombre_de_tipo(mut r, primera, partes, f);
+                let valor = hijo(ref r, s, 2);
+                expresion(mut r, valor);
+                let campos = hijo(ref r, s, 1);
+                for j in 0..cuantos(ref r, campos) {
+                    let campo = hijo(ref r, campos, j);
+                    let otro = hijo(ref r, campo, 0);
+                    let suya = ficha(ref r, if otro == 0 { campo } else { otro });
+                    let donde = ficha(ref r, campo);
+                    declara(mut r, suya, donde);
+                }
+            },
+            _ => expresion(mut r, s),
+        }
+    }
+    olvida(mut r, antes);
+}
+
+fn patron(r: mut Resuelve, n: U32) effects { alloc } {
+    let f = ficha(ref r, n);
+    if forma(ref r, n) == Forma.PatronNombre { declara(mut r, f, f); }
+    if forma(ref r, n) != Forma.PatronVariante { return; }
+    let partes: U64 = r.p.l.arbol.nodos[n].dato;
+    nombre_de_tipo(mut r, f, partes - 1, f);
+    for k in 0..cuantos(ref r, n) {
+        let x = hijo(ref r, n, k);
+        patron(mut r, x);
+    }
+}
+
+/// El módulo del que `n` es el alias, contando desde 1. 0 si no lo es, o si es una variable.
+fn alias_de(r: mut Resuelve, n: U32) -> U32 effects { alloc } {
+    if forma(ref r, n) != Forma.Variable { return 0; }
+    let f = ficha(ref r, n);
+    let x = nombre(mut r, f);
+    if r.locales.contains(x) { 0 } else { en(ref r.alias, x) }
+}
+
+fn hijos(r: mut Resuelve, n: U32, desde: U64) effects { alloc } {
+    for k in desde..cuantos(ref r, n) {
+        let x = hijo(ref r, n, k);
+        expresion(mut r, x);
+    }
+}
+
+/// Una expresión o una sentencia que solo lleva expresiones.
+fn expresion(r: mut Resuelve, n: U32) effects { alloc } {
+    let f = ficha(ref r, n);
+    match forma(ref r, n) {
+        Forma.Variable => {
+            let x = nombre(mut r, f);
+            let m = en(ref r.vistos, x);
+            if r.locales.contains(x) { return; }
+            // Un tamaño se usa como una variable.
+            if r.apartados.contains(x) { aparta(mut r, f); } else if m != 0 { completa(mut r, m, f); }
+        },
+        // `texto.f(x)` es una llamada a `ejemplos.util.texto.f`.
+        Forma.Metodo => {
+            let de = hijo(ref r, n, 0);
+            let m = alias_de(mut r, de);
+            if m == 0 { expresion(mut r, de); }
+            let suyo = r.p.l.arbol.nodos[n].dato;
+            if m != 0 and se_puede(mut r, m, suyo, f) {
+                let quien = ficha(ref r, de);
+                r.p.l.fichas[quien].texto = completo(ref r, m, ref r.p.l.fichas[suyo].texto);
+                r.p.l.arbol.nodos[n].forma = Forma.Llamada;
+            }
+            hijos(mut r, n, 1);
+        },
+        // `texto.Color`, y luego `.Rojo`, es el nombre completo del tipo.
+        Forma.Miembro => {
+            let de = hijo(ref r, n, 0);
+            let m = alias_de(mut r, de);
+            let suyo = r.p.l.arbol.nodos[n].dato;
+            if m == 0 {
+                expresion(mut r, de);
+            } else if se_puede(mut r, m, suyo, f) {
+                r.p.l.fichas[f].texto = completo(ref r, m, ref r.p.l.fichas[suyo].texto);
+                r.p.l.arbol.nodos[n].forma = Forma.Variable;
+                r.p.l.arbol.nodos[n].cuantos = 0;
+            }
+        },
+        Forma.RegistroDado => {
+            let ruta = hijo(ref r, n, 0);
+            let primera = ficha(ref r, ruta);
+            let partes: U64 = r.p.l.arbol.nodos[ruta].dato;
+            nombre_de_tipo(mut r, primera, partes, f);
+            hijos(mut r, n, 1);
+        },
+        Forma.Bloque => bloque(mut r, n),
+        Forma.Brazo => {
+            let antes = r.locales.len();
+            let p = hijo(ref r, n, 0);
+            patron(mut r, p);
+            hijos(mut r, n, 1);
+            olvida(mut r, antes);
+        },
+        Forma.Para => {
+            let inicio = hijo(ref r, n, 0);
+            expresion(mut r, inicio);
+            let fin = hijo(ref r, n, 1);
+            expresion(mut r, fin);
+            let antes = r.locales.len();
+            let suya = r.p.l.arbol.nodos[n].dato;
+            declara(mut r, suya, f);
+            let dentro = hijo(ref r, n, 2);
+            bloque(mut r, dentro);
+            olvida(mut r, antes);
+        },
+        _ => hijos(mut r, n, 0),
+    }
+}
+
+/// Lo que trae un módulo con sus `use`.
+fn usos(r: mut Resuelve, raiz: U32) effects { alloc } {
+    let suyos = hijo(ref r, raiz, 2);
+    for k in 0..cuantos(ref r, suyos) {
+        let u = hijo(ref r, suyos, k);
+        let ruta = hijo(ref r, u, 0);
+        let modulo = en_ruta(ref r.p.l, ruta);
+        let Some(cual) = busca(ref r.p, ref modulo) else { continue; };
+        let m: U32 = cual + 1;
+        let elige = hijo(ref r, u, 1);
+        if elige == 0 {
+            let ultima = ficha(ref r, ruta) + (r.p.l.arbol.nodos[ruta].dato - 1) * 2;
+            let x = nombre(mut r, ultima);
+            if en(ref r.tablas[r.cual], x) != 0 or en(ref r.alias, x) != 0 {
+                let como = r.p.l.fichas[ultima].texto.copy();
+                let f = ficha(ref r, u);
+                tapado(mut r, como, f);
+            } else {
+                pon(mut r.alias, x, m);
+            }
+            continue;
+        }
+        for j in 0..cuantos(ref r, elige) {
+            let f = ficha(ref r, hijo(ref r, elige, j));
+            if not se_puede(mut r, m, f, f) { continue; }
+            let x = nombre(mut r, f);
+            let ya = en(ref r.vistos, x);
+            if ya != 0 and ya != m {
+                let como = r.p.l.fichas[f].texto.copy();
+                tapado(mut r, como, f);
+            } else {
+                pon(mut r.vistos, x, m);
+            }
+        }
+    }
+}
+
+/// Pone los nombres completos en todos los módulos.
+fn junta(p: Programa) -> Programa effects { alloc } {
+    let mut r = Resuelve {
+        p: p,
+        n: nombres.nuevos(),
+        tablas: [],
+        cual: 0,
+        vistos: [],
+        alias: [],
+        locales: [],
+        tipos: [],
+        de_entrada: [],
+        apartados: [],
+        aparte: "",
+    };
+    let mut cosas: List[List[U32]] = [];
+    for k in 0..r.p.modulos.len() {
+        let mut suyas: List[U32] = [];
+        declaraciones(ref r.p.l, r.p.modulos[k].raiz, mut suyas);
+        let mut tabla: List[U32] = [];
+        for n in suyas {
+            let f = ficha(ref r, hijo(ref r, n, 0));
+            let x = nombre(mut r, f);
+            if k == 0 and forma(ref r, n) != Forma.Funcion { r.de_entrada.push(x); }
+            pon(mut tabla, x, if r.p.l.arbol.nodos[n].dato == 1 { 2 } else { 1 });
+        }
+        r.tablas.push(tabla);
+        cosas.push(suyas);
+    }
+    for k in 0..r.p.modulos.len() {
+        r.cual = k;
+        r.alias = [];
+        r.vistos = [];
+        for x in 0..r.tablas[k].len() { r.vistos.push(if r.tablas[k][x] == 0 { 0 } else { k + 1 }); }
+        let raiz = r.p.modulos[k].raiz;
+        usos(mut r, raiz);
+        for n in cosas[k] {
+            declaracion(mut r, n);
+            let f = ficha(ref r, hijo(ref r, n, 0));
+            completa(mut r, k + 1, f);
+        }
+    }
+    let Resuelve {
+        p,
+        n: _,
+        tablas: _,
+        cual: _,
+        vistos: _,
+        alias: _,
+        locales: _,
+        tipos: _,
+        de_entrada: _,
+        apartados: _,
+        aparte: _,
+    } = r;
+    p
+}
