@@ -671,7 +671,7 @@ fn a_la_vez(todos: &[String], mira: impl Fn(&str) + Sync) {
     });
 }
 
-/// `check`, `resumen`, `explica`, `modelo` y `build` de `propio/orden.pacto` contra los de `pacto`: lo que dicen, su código y lo que hace lo compilado.
+/// `check`, `resumen`, `explica`, `modelo`, `build` y `run` de `propio/orden.pacto` contra los de `pacto`: lo que dicen, su código y lo que hace lo compilado.
 #[test]
 fn la_orden_hace_lo_mismo() {
     let (_, bin) = compila("orden");
@@ -742,6 +742,22 @@ fn la_orden_hace_lo_mismo() {
         hechos.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
     });
     assert!(hechos.into_inner() > 10);
+    // Lo que se ejecuta: lo mismo compilado que interpretado, con sus llaves, sus opciones y su plazo.
+    let todos: Vec<String> = [en("ejemplos"), en("fallos"), en("compilador/oro/salida"), en("compilador/oro/bucles"), en("compilador/oro/saca")].concat();
+    a_la_vez(&todos, |r| if !r.contains("sqlite") && !r.contains("sin_fin") { assert_eq!(suya(&["run", r]), de_rust(&["run", r]), "{r}") });
+    let saluda = "compilador/oro/opciones/saluda.pacto";
+    for a in [&["run", saluda, "a", "b c", "--root"][..], &["run", saluda, "--root", ".", "--deny", "Console", "a"], &["run", saluda, "--", "--deny"],
+        &["run", "ejemplos/hola.pacto", "sobra"], &["run", "ejemplos/hola.pacto", "--limite", "x"], &["run", "ejemplos/hola.pacto", "--limite", "20"],
+        &["run", "ejemplos/gastos.pacto", "--root", "datos"], &["run", "no_existe.pacto", "--root", "."],
+        &["run", "compilador/oro/lanza/bien.pacto"], &["run", "compilador/oro/lanza/bien.pacto", "--allow", "Run"]] {
+        let (x, y) = (suya(a), de_rust(a));
+        // El de Rust dice además por qué no se puede leer un fichero.
+        if a[1] == "no_existe.pacto" { assert_eq!((x.0, x.1), (y.0, y.1)) } else { assert_eq!(x, y, "{a:?}") }
+    }
+    assert_eq!(suya(&["run", "ejemplos/hola.pacto", "--json"]).0, Some(2));
+    // Compilado se sabe que pasó del plazo, pero no por dónde iba.
+    let x = suya(&["run", "fallos/f16_bucle_sin_fin.pacto", "--limite", "0.5"]);
+    assert!(x.0 == Some(3) && x.2.contains("R0010"), "{x:?}");
     // El LLVM de los otros destinos.
     for destino in ["x86_64", "aarch64", "wasm32-wasip1"] {
         let hace = |f: &dyn Fn(&[&str]) -> (Option<i32>, String, String), n: &str| {
