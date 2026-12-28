@@ -43,7 +43,7 @@ El código fuente es UTF-8. Las palabras clave están en inglés; los nombres, l
 - **Regiones.** Un apóstrofo y un nombre: `'a`, `'datos`. Solo van en la firma de una función.
 
 - **Nombres.** Valores y funciones en `snake_case`; tipos y variantes en `PascalCase`. `pacto fmt` escribe un programa de su única forma (véase "Formato").
-- **Enteros.** `42`, `1_000_000`, `0xFF`. Un literal no tiene tipo fijo hasta que se usa.
+- **Enteros.** `42`, `1_000_000`, `0xFF`. Un literal no tiene tipo fijo hasta que se usa. Si nada lo dice, `I64`, o `U64` si no cabe; uno mayor que el mayor `U64` es un error de sintaxis (E0001). Al compararlo con algo de un tipo en el que no cabe, conserva el suyo: `x < 300` vale con `x: U8`.
 - **Texto.** Entre comillas dobles, con `\n`, `\r`, `\t`, `\0`, `\"` y `\\`. Otra letra tras la barra es E0001.
 - **Valores en un texto.** Con una `f` delante, lo que va entre llaves es una expresión: `f"hola {nombre}, {n + 1} veces"` vale lo mismo que `"hola " + nombre + ", " + (n + 1).to_text() + " veces"`, y también usa `alloc`. Un texto se lee, no se entrega. Una llave de verdad se escribe doble, `{{` y `}}`. Sin la `f`, las llaves de un texto son llaves.
 - **Comentarios.** `//` hasta el final de la línea.
@@ -144,7 +144,7 @@ fn apply_discount(price: U64, discount: Percent) -> U64
 }
 ```
 
-- **Todo es expresión** salvo `let`, la asignación, `return`, `break` y `continue`. `if` y `match` devuelven valor: `let label = if n < 10 { "0" + n.to_text() } else { n.to_text() };`
+- **Todo es expresión** salvo `let`, la asignación, `return`, `break` y `continue`. `if` y `match` devuelven valor: `let label = if n < 10 { "0" + n.to_text() } else { n.to_text() };` Un `if` sin `else` no da ningún valor: usar el de su rama es E0707.
 - **Variables.** `let x = ...` no cambia nunca; `let mut x = ...` puede reasignarse con `=` o con una operación delante: `+=`, `-=`, `*=`, `+%=`, `-%=`, `*%=`, `&=`, `|=`, `^=`, `<<=` y `>>=`.
 - **Bits.** `&`, `|`, `^`, `~`, `<<` y `>>`, solo entre enteros. `>>` conserva el signo en los tipos con signo. `<<` pierde los bits que se salen. Desplazar menos de 0 bits, o tantos como tiene el tipo o más, para el programa (R0013). Un literal desplazado toma el tipo del otro lado de la cuenta: en `(1 << n) + x`, el de `x`. Van por encima de las comparaciones: `a & 8 == 8` es `(a & 8) == 8`.
 - **Aritmética que da la vuelta.** `+%`, `-%` y `*%` no fallan al pasarse: se quedan con los bits que caben en el tipo. En un `U8`, `200 +% 100` es 44. Con `+`, `-` y `*`, pasarse sigue siendo un fallo (R0003).

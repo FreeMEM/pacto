@@ -1,0 +1,489 @@
+module propio.valores level 1
+
+// Lo que vale cada cosa en un programa que se interpreta, como compilador/ejecutar/src/valores.rs (al cambiar uno hay que cambiar
+// el otro). Un valor ocupa siempre lo mismo: lo que no cabe en él (un texto, una lista, los campos de un registro) está en el
+// montón, y el valor dice en qué sitio. Dos valores pueden decir el mismo. Lo que ya no usa nadie se recoge de vez en cuando:
+// se marca lo que se alcanza y se queda con el sitio de lo demás.
+
+use propio.enteros
+use propio.enteros.{Entero}
+use propio.nombres
+use propio.nombres.{Nombres}
+
+pub enum Clase {
+    /// `uno`: 1 si es negativo. `m`: lo que mide.
+    Entero,
+    /// `uno`: 1 si es `F32`, que se redondea tras cada cuenta. `x`: el número.
+    Decimal,
+    /// `m`: 1 si es verdad.
+    Logico,
+    Unidad,
+    /// `m`: su sitio en el montón.
+    Texto,
+    Lista,
+    /// `uno`: cuál de `formas`. `m`: su sitio.
+    Registro,
+    /// `uno`: el nombre de la enumeración. `otro`: el de la variante. `m`: su sitio, o 0 si no lleva nada.
+    Variante,
+    /// `m`: cuál de `llaves`.
+    Llave,
+    /// Dónde está lo que se pasa con `mut`. `uno`: 0 si es el hueco `m`; 1 si es lo `otro` que hay en el sitio `m` del montón; 2 si
+    /// no hay tal sitio, y `m` dice cuál de los fallos de `propio.maquina` es.
+    Direccion,
+}
+
+pub type Valor {
+    clase: Clase,
+    uno: U32,
+    otro: U32,
+    m: U64,
+    x: F64,
+}
+
+/// Un sitio del montón. `marca`: la última vez que se vio que se usaba.
+type Cosa {
+    texto: Text,
+    vals: List[Valor],
+    marca: U64,
+}
+
+/// Un registro del programa: su nombre y los de sus campos.
+pub type FormaDe {
+    nombre: U32,
+    campos: List[U32],
+}
+
+/// Una llave: de qué es, su carpeta y, si está limitada a un programa, cuál.
+pub type Llave {
+    tipo: Text,
+    raiz: Text,
+    solo: Option[Text],
+}
+
+pub type Monton {
+    /// El 0 no se usa.
+    cosas: List[Cosa],
+    libres: List[U64],
+    /// Cuántas veces se ha recogido.
+    vuelta: U64,
+    /// Cuántos sitios se han dado desde la última, y con cuántos toca otra.
+    dados: U64,
+    tope: U64,
+    formas: List[FormaDe],
+    llaves: List[Llave],
+    /// Los nombres `Option`, `Result`, `Some`, `None`, `Ok` y `Err`.
+    opcion: U32,
+    resultado: U32,
+    algo: U32,
+    nada: U32,
+    bien: U32,
+    mal: U32,
+}
+
+/// Un montón vacío.
+pub fn nuevo(n: mut Nombres) -> Monton effects { alloc } {
+    Monton {
+        cosas: [Cosa { texto: "", vals: [], marca: 0 }],
+        libres: [],
+        vuelta: 0,
+        dados: 0,
+        tope: 100000,
+        formas: [],
+        llaves: [],
+        opcion: nombres.numero(mut n, ref "Option"),
+        resultado: nombres.numero(mut n, ref "Result"),
+        algo: nombres.numero(mut n, ref "Some"),
+        nada: nombres.numero(mut n, ref "None"),
+        bien: nombres.numero(mut n, ref "Ok"),
+        mal: nombres.numero(mut n, ref "Err"),
+    }
+}
+
+// --- hacer valores ---
+
+fn suelto(clase: Clase, uno: U32, m: U64) -> Valor { Valor { clase: clase, uno: uno, otro: 0, m: m, x: 0.0 } }
+
+/// `()`.
+pub fn unidad() -> Valor { suelto(Clase.Unidad, 0, 0) }
+
+/// `true` o `false`.
+pub fn logico(si: Bool) -> Valor { suelto(Clase.Logico, 0, if si { 1 } else { 0 }) }
+
+/// Un entero.
+pub fn de_entero(n: ref Entero) -> Valor { suelto(Clase.Entero, if n.menos { 1 } else { 0 }, n.m) }
+
+/// Un entero sin signo.
+pub fn natural(m: U64) -> Valor { suelto(Clase.Entero, 0, m) }
+
+/// Un número con decimales, redondeado si es `F32`.
+pub fn decimal(x: F64, de_32: Bool) -> Valor {
+    Valor {
+        clase: Clase.Decimal,
+        uno: if de_32 { 1 } else { 0 },
+        otro: 0,
+        m: 0,
+        x: if de_32 { x.to_f32().to_f64() } else { x },
+    }
+}
+
+fn guarda(m: mut Monton, texto: Text, vals: List[Valor]) -> U64 effects { alloc } {
+    m.dados += 1;
+    match m.libres.pop() {
+        Some(k) => {
+            m.cosas[k].texto = texto;
+            m.cosas[k].vals = vals;
+            k
+        },
+        None => {
+            m.cosas.push(Cosa { texto: texto, vals: vals, marca: 0 });
+            m.cosas.len() - 1
+        },
+    }
+}
+
+/// Un texto.
+pub fn de_texto(m: mut Monton, t: Text) -> Valor effects { alloc } { suelto(Clase.Texto, 0, guarda(mut m, t, [])) }
+
+/// Una lista.
+pub fn de_lista(m: mut Monton, vals: List[Valor]) -> Valor effects { alloc } {
+    suelto(Clase.Lista, 0, guarda(mut m, "", vals))
+}
+
+/// Un registro, con sus campos en el orden en que se declaran.
+pub fn de_registro(m: mut Monton, forma: U32, vals: List[Valor]) -> Valor effects { alloc } {
+    suelto(Clase.Registro, forma, guarda(mut m, "", vals))
+}
+
+/// Una variante de una enumeración.
+pub fn variante(m: mut Monton, en: U32, cual: U32, vals: List[Valor]) -> Valor effects { alloc } {
+    let donde = if vals.is_empty() { 0 } else { guarda(mut m, "", vals) };
+    Valor { clase: Clase.Variante, uno: en, otro: cual, m: donde, x: 0.0 }
+}
+
+/// `None`.
+pub fn nada(m: ref Monton) -> Valor { Valor { clase: Clase.Variante, uno: m.opcion, otro: m.nada, m: 0, x: 0.0 } }
+
+/// `Some(v)`.
+pub fn algo(m: mut Monton, v: Valor) -> Valor effects { alloc } {
+    let en = m.opcion;
+    let cual = m.algo;
+    variante(mut m, en, cual, [v])
+}
+
+/// `Ok(v)`.
+pub fn bien(m: mut Monton, v: Valor) -> Valor effects { alloc } {
+    let en = m.resultado;
+    let cual = m.bien;
+    variante(mut m, en, cual, [v])
+}
+
+/// `Err(v)`.
+pub fn mal(m: mut Monton, v: Valor) -> Valor effects { alloc } {
+    let en = m.resultado;
+    let cual = m.mal;
+    variante(mut m, en, cual, [v])
+}
+
+/// Una llave.
+pub fn de_llave(m: mut Monton, k: Llave) -> Valor effects { alloc } {
+    m.llaves.push(k);
+    suelto(Clase.Llave, 0, m.llaves.len() - 1)
+}
+
+// --- mirarlos ---
+
+/// El entero que hay en un valor.
+pub fn entero(v: ref Valor) -> Entero { Entero { menos: v.uno == 1, m: v.m } }
+
+/// Si es verdad.
+pub fn verdad(v: ref Valor) -> Bool { v.m == 1 }
+
+/// El texto que hay en un valor.
+pub fn texto['a](m: ref['a] Monton, v: ref Valor) -> ref['a] Text { ref m.cosas[v.m].texto }
+
+/// Lo que hay en una lista, en un registro o en una variante.
+pub fn dentro['a](m: ref['a] Monton, v: ref Valor) -> ref['a] List[Valor] { ref m.cosas[v.m].vals }
+
+/// Cuántos hay.
+pub fn cuantos(m: ref Monton, v: ref Valor) -> U64 { m.cosas[v.m].vals.len() }
+
+/// Uno de ellos.
+pub fn uno_de(m: ref Monton, v: ref Valor, k: U64) -> Valor { m.cosas[v.m].vals[k].copy() }
+
+/// Pone uno.
+pub fn pon(m: mut Monton, v: ref Valor, k: U64, x: Valor) { m.cosas[v.m].vals[k] = x; }
+
+/// Añade uno al final de una lista.
+pub fn mete(m: mut Monton, v: ref Valor, x: Valor) effects { alloc } { m.cosas[v.m].vals.push(x); }
+
+/// Quita el último de una lista.
+pub fn saca(m: mut Monton, v: ref Valor) -> Option[Valor] { m.cosas[v.m].vals.pop() }
+
+/// Una copia a fondo. Los textos no cambian nunca, y las llaves no se copian: siguen siendo los mismos.
+pub fn copia(m: mut Monton, v: ref Valor) -> Valor effects { alloc } {
+    let con = match v.clase {
+        Clase.Lista => true,
+        Clase.Registro => true,
+        Clase.Variante => v.m != 0,
+        _ => false,
+    };
+    let mut da = v.copy();
+    if con {
+        let mut suyos: List[Valor] = [];
+        for k in 0..cuantos(ref m, ref v) {
+            let x = uno_de(ref m, ref v, k);
+            suyos.push(copia(mut m, ref x));
+        }
+        da.m = guarda(mut m, "", suyos);
+    }
+    da
+}
+
+/// Si lleva una llave dentro.
+pub fn lleva_llave(m: ref Monton, v: ref Valor) -> Bool {
+    match v.clase {
+        Clase.Llave => true,
+        Clase.Lista => alguna_llave(ref m, v.m),
+        Clase.Registro => alguna_llave(ref m, v.m),
+        Clase.Variante => alguna_llave(ref m, v.m),
+        _ => false,
+    }
+}
+
+fn alguna_llave(m: ref Monton, donde: U64) -> Bool {
+    for x in m.cosas[donde].vals { if lleva_llave(ref m, ref x) { return true; } }
+    false
+}
+
+// --- comparar ---
+
+/// Dos decimales, para operar con ellos: si alguno es `F32`, los dos redondeados.
+fn redondo(v: ref Valor, de_32: Bool) -> F64 { if de_32 { v.x.to_f32().to_f64() } else { v.x } }
+
+/// Una cuenta entre dos decimales. `op`: cuál de las cuatro primeras de `con_tipos.cuentas()`.
+pub fn cuenta_decimal(op: U32, a: ref Valor, b: ref Valor) -> Valor {
+    let de_32 = a.uno == 1 or b.uno == 1;
+    let x = redondo(ref a, de_32);
+    let y = redondo(ref b, de_32);
+    decimal(
+        match op {
+            0 => x + y,
+            1 => x - y,
+            2 => x * y,
+            _ => x / y,
+        },
+        de_32,
+    )
+}
+
+/// Si dos valores son iguales, a fondo. Una llave solo es igual a sí misma.
+pub fn igual(m: ref Monton, a: ref Valor, b: ref Valor) -> Bool {
+    if a.clase != b.clase { return false; }
+    match a.clase {
+        Clase.Entero => a.uno == b.uno and a.m == b.m,
+        Clase.Decimal => {
+            let de_32 = a.uno == 1 or b.uno == 1;
+            redondo(ref a, de_32) == redondo(ref b, de_32)
+        },
+        Clase.Texto => m.cosas[a.m].texto == m.cosas[b.m].texto,
+        Clase.Lista => iguales_dentro(ref m, a.m, b.m),
+        Clase.Registro => a.uno == b.uno and iguales_dentro(ref m, a.m, b.m),
+        Clase.Variante => a.uno == b.uno and a.otro == b.otro and iguales_dentro(ref m, a.m, b.m),
+        _ => a.m == b.m,
+    }
+}
+
+fn iguales_dentro(m: ref Monton, a: U64, b: U64) -> Bool {
+    let unos = ref m.cosas[a].vals;
+    let otros = ref m.cosas[b].vals;
+    if unos.len() != otros.len() { return false; }
+    for k in 0..unos.len() { if not igual(ref m, ref unos[k], ref otros[k]) { return false; } }
+    true
+}
+
+/// Lo que da una comparación. `op`: cuál de `con_tipos.comparaciones()`. Con un `NaN` todo es falso, menos `!=`.
+pub fn compara(m: ref Monton, op: U32, a: ref Valor, b: ref Valor) -> Bool {
+    match op {
+        0 => igual(ref m, ref a, ref b),
+        1 => not igual(ref m, ref a, ref b),
+        2 => menor(ref m, ref a, ref b),
+        3 => if a.clase == Clase.Decimal {
+            menor(ref m, ref a, ref b) or igual(ref m, ref a, ref b)
+        } else {
+            not menor(ref m, ref b, ref a)
+        },
+        4 => menor(ref m, ref b, ref a),
+        _ => if a.clase == Clase.Decimal {
+            menor(ref m, ref b, ref a) or igual(ref m, ref a, ref b)
+        } else {
+            not menor(ref m, ref a, ref b)
+        },
+    }
+}
+
+/// Si `a < b`: números, lógicos, textos y listas de ellos.
+fn menor(m: ref Monton, a: ref Valor, b: ref Valor) -> Bool {
+    match a.clase {
+        Clase.Entero => {
+            let x = entero(ref a);
+            let y = entero(ref b);
+            enteros.menor(ref x, ref y)
+        },
+        Clase.Decimal => {
+            let de_32 = a.uno == 1 or b.uno == 1;
+            redondo(ref a, de_32) < redondo(ref b, de_32)
+        },
+        Clase.Texto => m.cosas[a.m].texto < m.cosas[b.m].texto,
+        Clase.Lista => {
+            let unos = ref m.cosas[a.m].vals;
+            let otros = ref m.cosas[b.m].vals;
+            for k in 0..unos.len() {
+                if k == otros.len() { return false; }
+                if not igual(ref m, ref unos[k], ref otros[k]) { return menor(ref m, ref unos[k], ref otros[k]); }
+            }
+            unos.len() < otros.len()
+        },
+        _ => a.m < b.m,
+    }
+}
+
+// --- escribirlos ---
+
+/// Cómo se escribe un valor.
+pub fn escribe(m: ref Monton, n: ref Nombres, v: ref Valor) -> Text effects { alloc } {
+    let mut da = "";
+    pinta(ref m, ref n, ref v, false, 18446744073709551615, mut da);
+    da
+}
+
+/// Lo mismo, con sus comillas si es un texto.
+pub fn escribe_dentro(m: ref Monton, n: ref Nombres, v: ref Valor) -> Text effects { alloc } {
+    let mut da = "";
+    pinta(ref m, ref n, ref v, true, 18446744073709551615, mut da);
+    da
+}
+
+/// Lo mismo, y lo que pase de 90 letras se cambia por unos puntos.
+pub fn en_corto(m: ref Monton, n: ref Nombres, v: ref Valor) -> Text effects { alloc } {
+    let mut da = "";
+    // Una letra tiene como mucho 4 bytes: con más de 360 ya hay más de 90.
+    pinta(ref m, ref n, ref v, true, 360, mut da);
+    if da.byte_len() <= 90 or da.len() <= 90 { return da; }
+    let b = da.bytes();
+    let mut letras: U64 = 0;
+    let mut corta: List[U8] = [];
+    for c in b {
+        // Un byte que empieza por 10 sigue a otro.
+        if c & 192 != 128 { letras += 1; }
+        if letras > 89 { break; }
+        corta.push(c);
+    }
+    corta.utf8().unwrap_or("") + "…"
+}
+
+/// Escribe `v` detrás de lo que hay. Pasados `tope` bytes, ya da igual lo que falte.
+fn pinta(m: ref Monton, n: ref Nombres, v: ref Valor, dentro: Bool, tope: U64, da: mut Text) effects { alloc } {
+    match v.clase {
+        Clase.Entero => {
+            let suyo = entero(ref v);
+            da += enteros.escribe(ref suyo);
+        },
+        Clase.Decimal => { da += if v.uno == 1 { v.x.to_f32().to_text() } else { v.x.to_text() }; },
+        Clase.Logico => { da += (v.m == 1).to_text(); },
+        Clase.Unidad => { da += "()"; },
+        Clase.Texto => {
+            if dentro { da += "\""; }
+            da += m.cosas[v.m].texto;
+            if dentro { da += "\""; }
+        },
+        Clase.Lista => {
+            da += "[";
+            varios(ref m, ref n, v.m, tope, mut da);
+            da += "]";
+        },
+        Clase.Registro => {
+            let forma = ref m.formas[v.uno];
+            da += nombres.texto(ref n, forma.nombre);
+            da += " { ";
+            for k in 0..forma.campos.len() {
+                if da.byte_len() > tope { return; }
+                if k > 0 { da += ", "; }
+                da += nombres.texto(ref n, forma.campos[k]);
+                da += ": ";
+                pinta(ref m, ref n, ref m.cosas[v.m].vals[k], true, tope, mut da);
+            }
+            da += " }";
+        },
+        Clase.Variante => {
+            if v.uno != m.opcion and v.uno != m.resultado {
+                da += nombres.texto(ref n, v.uno);
+                da += ".";
+            }
+            da += nombres.texto(ref n, v.otro);
+            if v.m != 0 {
+                da += "(";
+                varios(ref m, ref n, v.m, tope, mut da);
+                da += ")";
+            }
+        },
+        Clase.Llave => { da += f"<llave {m.llaves[v.m].tipo}>"; },
+        Clase.Direccion => {},
+    }
+}
+
+fn varios(m: ref Monton, n: ref Nombres, donde: U64, tope: U64, da: mut Text) effects { alloc } {
+    let vals = ref m.cosas[donde].vals;
+    for k in 0..vals.len() {
+        if da.byte_len() > tope { return; }
+        if k > 0 { da += ", "; }
+        pinta(ref m, ref n, ref vals[k], true, tope, mut da);
+    }
+}
+
+// --- recoger lo que no se usa ---
+
+/// Si ya toca recoger.
+pub fn toca(m: ref Monton) -> Bool { m.dados > m.tope }
+
+/// Empieza a recoger: después, `marca` con todo lo que se usa y `barre`.
+pub fn empieza(m: mut Monton) { m.vuelta += 1; }
+
+/// Marca un valor y todo lo que lleva dentro.
+pub fn marca(m: mut Monton, v: ref Valor) effects { alloc } {
+    if not en_monton(ref v) { return; }
+    let mut faltan = [v.m];
+    while true {
+        let Some(k) = faltan.pop() else { break; };
+        if m.cosas[k].marca == m.vuelta { continue; }
+        m.cosas[k].marca = m.vuelta;
+        for x in m.cosas[k].vals { if en_monton(ref x) { faltan.push(x.m); } }
+    }
+}
+
+fn en_monton(v: ref Valor) -> Bool {
+    match v.clase {
+        Clase.Texto => true,
+        Clase.Lista => true,
+        Clase.Registro => true,
+        Clase.Variante => v.m != 0,
+        Clase.Direccion => v.uno == 1,
+        _ => false,
+    }
+}
+
+/// Deja libre lo que no se ha marcado.
+pub fn barre(m: mut Monton) effects { alloc } {
+    m.libres = [];
+    let mut usados: U64 = 0;
+    for k in 1..m.cosas.len() {
+        if m.cosas[k].marca == m.vuelta {
+            usados += 1;
+        } else {
+            m.cosas[k].texto = "";
+            m.cosas[k].vals = [];
+            m.libres.push(k);
+        }
+    }
+    m.dados = 0;
+    m.tope = if usados > 100000 { usados } else { 100000 };
+}

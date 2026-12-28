@@ -167,6 +167,11 @@ pub fn menor(a: &Valor, b: &Valor) -> Option<std::cmp::Ordering> {
         (Valor::Int(x), Valor::Int(y)) => Some(x.cmp(y)),
         (Valor::Bool(x), Valor::Bool(y)) => Some(x.cmp(y)),
         (Valor::Str(x), Valor::Str(y)) => Some(x.cmp(y)),
+        // Los de dentro de una lista: un NaN no es mayor ni menor, y ahí se queda la comparación.
+        (Valor::Float(..), Valor::Float(..)) => {
+            let (x, y) = a_par(a, b);
+            Some(x.partial_cmp(&y).unwrap_or(Equal))
+        }
         (Valor::List(x), Valor::List(y)) => {
             let (x, y) = (x.borrow(), y.borrow());
             for (p, q) in x.iter().zip(y.iter()) {
@@ -176,10 +181,7 @@ pub fn menor(a: &Valor, b: &Valor) -> Option<std::cmp::Ordering> {
             }
             Some(x.len().cmp(&y.len()))
         }
-        _ => {
-            let _ = Equal;
-            None
-        }
+        _ => None,
     }
 }
 

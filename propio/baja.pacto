@@ -436,20 +436,6 @@ fn para_let(b: mut Baja, x: U32, n: U32, k: U32) -> U32 effects { alloc } {
     if se_entrega(ref b, n) { x } else { hazlo_propio(mut b, x, k) }
 }
 
-/// Si un número escrito no pasa de otro del mismo signo.
-fn no_pasa(a: ref Text, tope: ref Text) -> Bool { a.len() < tope.len() or (a.len() == tope.len() and a <= tope) }
-
-/// Si un número escrito cabe en un tipo entero.
-fn cabe(b: ref Baja, como: ref Text, k: U32) -> Bool effects { alloc } {
-    if k == b.m.t.i128 { return true; }
-    let mayores = [
-        "255", "65535", "4294967295", "18446744073709551615", "127", "32767", "2147483647", "9223372036854775807",
-    ];
-    let menores = ["-", "-", "-", "-", "-128", "-32768", "-2147483648", "-9223372036854775808"];
-    let cual = tipador.sitio(ref b.m.t, k);
-    if como.starts_with("-") { no_pasa(ref como, ref menores[cual]) } else { no_pasa(ref como, ref mayores[cual]) }
-}
-
 /// Lo que vale una expresión, para usarlo enseguida.
 fn operando(b: mut Baja, n: U32) -> U32 effects { alloc } {
     let k = tipo(ref b, n);
@@ -576,7 +562,7 @@ fn operando(b: mut Baja, n: U32) -> U32 effects { alloc } {
 /// Un entero escrito. Si no cabe en su tipo, lo dice al ejecutarse.
 fn literal(b: mut Baja, como: Text, k: U32, f: U32) -> U32 effects { alloc } {
     let suyo = entero_de(mut b, k);
-    if not cabe(ref b, ref como, suyo) {
+    if not tipador.cabe(ref b.m.t, ref como, suyo) {
         let i128 = b.m.t.i128;
         let x = numero(mut b, Es.Entero, i128, como.copy());
         let mut p = paso(Hace.MiraRango, suyo, 0, f);

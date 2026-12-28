@@ -1,0 +1,19 @@
+module oro.genericos.muestra level 1
+
+// Un genérico se escribe con su nombre, sin los tipos que lleva: igual interpretado que compilado.
+type Par[A, B] { a: A, b: B }
+
+enum Uno[A, B] { Bien(x: A), Mal(e: B), Nada }
+
+fn main(c: Key[Console]) effects { console.print, alloc } {
+    let u: Uno[U64, Text] = Uno.Mal("x");
+    let v: Uno[U64, Text] = Uno.Bien(3);
+    let n: Uno[U64, Text] = Uno.Nada;
+    c.print(u);
+    c.print(v);
+    c.print(n);
+    let bien: Uno[Bool, List[F64]] = Uno.Bien(true);
+    let mal: Uno[Bool, List[F64]] = Uno.Mal([1.5]);
+    c.print([Par { a: 1, b: bien }, Par { a: 2, b: mal }]);
+    c.print(Some(u));
+}

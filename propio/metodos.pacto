@@ -1,0 +1,202 @@
+module propio.metodos level 1
+
+// Los métodos que no son de una llave, para un programa que se interpreta: `e_method` en compilador/ejecutar/src/lib.rs.
+
+use propio.enteros
+use propio.nombres.{Nombres}
+use propio.traduce.{Met}
+use propio.valores
+use propio.valores.{Clase, Monton, Valor}
+
+/// Por qué se para un programa.
+pub type Mal {
+    codigo: Text,
+    tipo: Text,
+    mensaje: Text,
+}
+
+/// Un número que no cabe. `tipo`: `enteros.cualquiera()` si no se sabe cuál es.
+pub fn desborda(cual: Text, tipo: U32) -> Mal effects { alloc } {
+    let de = if tipo == enteros.cualquiera() {
+        "de los enteros de 64 bits"
+    } else {
+        let todos = enteros.tipos();
+        f"del rango de {todos[tipo]} ({enteros.rango(tipo)})"
+    };
+    Mal { codigo: "R0003", tipo: "desbordamiento", mensaje: f"desbordamiento: {cual} se sale {de}" }
+}
+
+/// Lo que no debería pasar en un programa sin errores.
+pub fn interno(mensaje: Text) -> Mal { Mal { codigo: "R0099", tipo: "interno", mensaje: mensaje } }
+
+/// El texto que hay en un valor, o "".
+pub fn en_texto(m: ref Monton, v: ref Valor) -> Text effects { alloc } {
+    if v.clase == Clase.Texto { valores.texto(ref m, ref v).copy() } else { "" }
+}
+
+/// Los números de una lista, como bytes.
+pub fn en_bytes(m: ref Monton, v: ref Valor) -> List[U8] effects { alloc } {
+    // Sumarle cero dando la vuelta deja sus ocho bits de abajo.
+    let cero = enteros.natural(0);
+    let mut da: List[U8] = [];
+    for x in valores.dentro(ref m, ref v) {
+        let n = valores.entero(ref x);
+        let suyo = enteros.cuenta(5, ref n, ref cero, 0);
+        da.push(match suyo { Ok(y) => y.m, Err(_) => 0 });
+    }
+    da
+}
+
+/// Una lista de textos.
+pub fn de_textos(m: mut Monton, l: List[Text]) -> Valor effects { alloc } {
+    let mut da: List[Valor] = [];
+    for t in l { da.push(valores.de_texto(mut m, t.copy())); }
+    valores.de_lista(mut m, da)
+}
+
+/// Una lista de bytes.
+pub fn de_bytes(m: mut Monton, l: List[U8]) -> Valor effects { alloc } {
+    let mut da: List[Valor] = [];
+    for b in l { da.push(valores.natural(b)); }
+    valores.de_lista(mut m, da)
+}
+
+/// `Some(v)`, o `None`.
+fn quiza(m: mut Monton, v: Option[Valor]) -> Valor effects { alloc } {
+    match v { Some(x) => valores.algo(mut m, x.copy()), None => valores.nada(ref m) }
+}
+
+fn largo(m: ref Monton, v: ref Valor) -> U64 {
+    match v.clase {
+        Clase.Texto => valores.texto(ref m, ref v).len(),
+        Clase.Lista => valores.cuantos(ref m, ref v),
+        _ => 0,
+    }
+}
+
+fn contiene(m: ref Monton, v: ref Valor, que: ref Valor) -> Bool {
+    if v.clase == Clase.Texto { return valores.texto(ref m, ref v).contains(valores.texto(ref m, ref que)); }
+    for x in valores.dentro(ref m, ref v) { if valores.igual(ref m, ref x, ref que) { return true; } }
+    false
+}
+
+/// Un número, con decimales.
+fn en_decimal(v: ref Valor, de_32: Bool) -> Valor {
+    if v.clase == Clase.Decimal { return valores.decimal(v.x, de_32); }
+    // Un entero se redondea una sola vez, también a 32 bits.
+    let x = if de_32 { v.m.to_f32().to_f64() } else { v.m.to_f64() };
+    valores.decimal(if v.uno == 1 { -x } else { x }, de_32)
+}
+
+fn a_i64(m: ref Monton, n: ref Nombres, v: ref Valor) -> Result[Valor, Mal] effects { alloc } {
+    // Quita los decimales. Un `NaN` no es mayor ni menor que nada.
+    if v.x >= -9223372036854775808.0 and v.x < 9223372036854775808.0 {
+        let x = v.x.to_i64();
+        let m = if x >= 0 { x } else { 0 };
+        if x >= 0 { return Ok(valores.natural(m)); }
+        // El más pequeño no cabe con el signo cambiado.
+        let abajo: U64 = -(x + 1);
+        let suyo = enteros.entero(true, abajo + 1);
+        return Ok(valores.de_entero(ref suyo));
+    }
+    let como = valores.escribe(ref m, ref n, ref v);
+    Err(Mal { codigo: "R0003", tipo: "desbordamiento", mensaje: f"el número {como} no cabe en I64" })
+}
+
+fn lee_entero(m: mut Monton, v: ref Valor) -> Result[Valor, Mal] effects { alloc } {
+    let i64: U32 = 7;
+    let t = en_texto(ref m, ref v);
+    match enteros.lee(ref t, i64) {
+        None => Ok(valores.nada(ref m)),
+        Some(Ok(x)) => Ok(valores.algo(mut m, valores.de_entero(ref x))),
+        Some(Err(grande)) => Err(desborda(grande, i64)),
+    }
+}
+
+/// Lo que da un método. `v`: de quién es. `a`: lo que recibe.
+pub fn hace(
+    m: mut Monton,
+    n: ref Nombres,
+    cual: Met,
+    v: ref Valor,
+    a: ref List[Valor],
+) -> Result[Valor, Mal] effects { alloc } {
+    match cual {
+        Met.EnTexto => {
+            if v.clase == Clase.Texto { return Ok(v.copy()); }
+            let t = valores.escribe(ref m, ref n, ref v);
+            Ok(valores.de_texto(mut m, t))
+        },
+        Met.Copia => Ok(valores.copia(mut m, ref v)),
+        Met.Largo => Ok(valores.natural(largo(ref m, ref v))),
+        Met.LargoEnBytes => Ok(valores.natural(valores.texto(ref m, ref v).byte_len())),
+        Met.EstaVacio => Ok(valores.logico(match v.clase {
+            Clase.Texto => valores.texto(ref m, ref v).is_empty(),
+            _ => largo(ref m, ref v) == 0,
+        })),
+        Met.Bytes => {
+            let b = valores.texto(ref m, ref v).bytes();
+            Ok(de_bytes(mut m, b))
+        },
+        Met.Utf8 => {
+            let b = en_bytes(ref m, ref v);
+            Ok(match b.utf8() {
+                Some(t) => {
+                    let suyo = valores.de_texto(mut m, t);
+                    valores.algo(mut m, suyo)
+                },
+                None => valores.nada(ref m),
+            })
+        },
+        Met.Mete => {
+            valores.mete(mut m, ref v, a[0].copy());
+            Ok(valores.unidad())
+        },
+        Met.Saca => {
+            let x = valores.saca(mut m, ref v);
+            Ok(quiza(mut m, x))
+        },
+        Met.Coge => {
+            let k = ref a[0];
+            if k.uno == 1 or k.m >= valores.cuantos(ref m, ref v) { return Ok(valores.nada(ref m)); }
+            let x = valores.uno_de(ref m, ref v, k.m);
+            Ok(valores.algo(mut m, x))
+        },
+        Met.Contiene => Ok(valores.logico(contiene(ref m, ref v, ref a[0]))),
+        Met.Parte => {
+            let por = en_texto(ref m, ref a[0]);
+            if por.is_empty() { return Err(interno("separador vacío")); }
+            let mut da: List[Text] = [];
+            for t in valores.texto(ref m, ref v).split(por) { da.push(t.copy()); }
+            Ok(de_textos(mut m, da))
+        },
+        Met.Lineas => {
+            let mut da: List[Text] = [];
+            for t in valores.texto(ref m, ref v).lines() { da.push(t.copy()); }
+            Ok(de_textos(mut m, da))
+        },
+        Met.Recorta => {
+            let t = valores.texto(ref m, ref v).trim().copy();
+            Ok(valores.de_texto(mut m, t))
+        },
+        Met.Mayusculas => {
+            let t = valores.texto(ref m, ref v).to_upper();
+            Ok(valores.de_texto(mut m, t))
+        },
+        Met.EmpiezaPor => {
+            Ok(valores.logico(valores.texto(ref m, ref v).starts_with(valores.texto(ref m, ref a[0]))))
+        },
+        Met.LeeEntero => lee_entero(mut m, ref v),
+        Met.EsAlgo => Ok(valores.logico(v.otro == m.algo)),
+        Met.EsNada => Ok(valores.logico(v.otro == m.nada)),
+        Met.EstaBien => Ok(valores.logico(v.otro == m.bien)),
+        Met.EstaMal => Ok(valores.logico(v.otro == m.mal)),
+        Met.SiNo => Ok(if v.otro == m.algo { valores.uno_de(ref m, ref v, 0) } else { a[0].copy() }),
+        Met.AF64 => Ok(en_decimal(ref v, false)),
+        Met.AF32 => Ok(en_decimal(ref v, true)),
+        Met.Raiz => Ok(valores.decimal(if v.uno == 1 { v.x.to_f32().sqrt().to_f64() } else { v.x.sqrt() }, v.uno == 1)),
+        Met.SinSigno => Ok(valores.decimal(v.x.abs(), v.uno == 1)),
+        Met.AI64 => a_i64(ref m, ref n, ref v),
+        _ => Err(interno("ese método es de una llave")),
+    }
+}

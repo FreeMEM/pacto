@@ -1,0 +1,1027 @@
+module propio.maquina level 1
+
+// Ejecuta un programa traducido por `propio.traduce`, instrucción a instrucción, y deja escrito en JSON lo que va pasando: llamadas,
+// contratos, cambios, efectos y fallos. Hace lo que compilador/ejecutar/src/lib.rs: al cambiar uno hay que cambiar el otro.
+
+use propio.base
+use propio.con_tipos
+use propio.enteros
+use propio.enteros.{Entero}
+use propio.escrito
+use propio.analizador
+use propio.analizador.{Forma}
+use propio.json
+use propio.json.{Json}
+use propio.lexico.{Arreglo}
+use propio.llaves
+use propio.llaves.{Mundo}
+use propio.metodos
+use propio.metodos.{Mal}
+use propio.nombres
+use propio.tipos
+use propio.traduce
+use propio.traduce.{Haz, Instr, Met, Metodo, Pide, Traducido}
+use propio.valores
+use propio.valores.{Clase, Llave, Valor}
+
+/// Lo que paró un programa.
+pub type Fallo {
+    codigo: Text,
+    tipo: Text,
+    mensaje: Text,
+    arreglos: List[Arreglo],
+    funcion: Text,
+    ficha: U32,
+}
+
+/// Una función que se está ejecutando: por dónde iban las pilas al entrar, y a dónde se vuelve.
+type Marco {
+    nombre: U32,
+    huecos: U64,
+    pila: U64,
+    bucles: U64,
+    vuelve: U64,
+    /// Dónde se la llamó.
+    ficha: U32,
+}
+
+/// Un bucle: cuánto había en la pila al empezar y lo que recorre, que es de `x` a `fin` o la lista `lista` desde `k`.
+type Vueltas {
+    pila: U64,
+    x: Entero,
+    fin: Entero,
+    lista: Valor,
+    k: U64,
+}
+
+/// Un sitio que no está en la lista donde se busca.
+type Fuera {
+    mensaje: Text,
+    ficha: U32,
+}
+
+/// Cómo se ejecuta.
+pub type Como {
+    /// Las llaves que el sistema no da.
+    negar: List[Text],
+    /// En cuántos segundos tiene que acabar.
+    limite: F64,
+    mundo: Mundo,
+}
+
+/// Cómo acabó: con qué código, lo que escribió, y el error que dio `main` o el fallo que lo paró.
+pub type Final {
+    codigo: U8,
+    salida: Text,
+    error: Option[Text],
+    fallo: Option[Fallo],
+}
+
+type Maquina {
+    p: Traducido,
+    j: Json,
+    w: Mundo,
+    metodos: List[Metodo],
+    pila: List[Valor],
+    huecos: List[Valor],
+    marcos: List[Marco],
+    bucles: List[Vueltas],
+    fuera: List[Fuera],
+    /// La instrucción que toca.
+    pc: U64,
+    eventos: U64,
+    limite: F64,
+    /// La hora a la que se acaba el tiempo.
+    hasta: U64,
+    fallo: Option[Fallo],
+    parado: Bool,
+}
+
+// --- lo que se cuenta ---
+
+/// Empieza un evento, si aún caben. Un fallo cabe siempre.
+fn evento(q: mut Maquina, que: Text) -> Bool effects { alloc } {
+    if q.eventos >= 3000 and que != "fallo" { return false; }
+    json.abre(mut q.j, "", "{");
+    json.numero(mut q.j, "id", q.eventos);
+    json.texto(mut q.j, "t", ref que);
+    json.numero(mut q.j, "nivel", q.marcos.len());
+    q.eventos += 1;
+    true
+}
+
+fn acaba(q: mut Maquina) effects { alloc } { json.cierra(mut q.j, "}"); }
+
+/// El nombre de la función que se ejecuta, o "".
+fn actual(q: ref Maquina) -> Text effects { alloc } {
+    if q.marcos.is_empty() { "" } else { nombre(ref q, q.marcos[q.marcos.len() - 1].nombre) }
+}
+
+fn nombre(q: ref Maquina, k: U32) -> Text effects { alloc } { nombres.texto(ref q.p.t.c.t.nombres, k) }
+
+/// Un valor, para verlo en un evento.
+fn etiqueta(q: ref Maquina, v: ref Valor) -> Text effects { alloc } {
+    if v.clase == Clase.Llave {
+        llaves.etiqueta(ref q.p.m.llaves[v.m])
+    } else {
+        valores.en_corto(ref q.p.m, ref q.p.t.c.t.nombres, ref v)
+    }
+}
+
+/// Un valor en un mensaje.
+fn dice(q: ref Maquina, v: ref Valor) -> Text effects { alloc } {
+    valores.escribe_dentro(ref q.p.m, ref q.p.t.c.t.nombres, ref v)
+}
+
+/// Para el programa.
+fn para(q: mut Maquina, mal: Mal, ficha: U32) effects { alloc } {
+    let funcion = actual(ref q);
+    if evento(mut q, "fallo") {
+        json.quiza(mut q.j, "fn", ref funcion);
+        json.texto(mut q.j, "codigo", ref mal.codigo);
+        json.texto(mut q.j, "mensaje", ref mal.mensaje);
+        acaba(mut q);
+    }
+    let Mal { codigo, tipo, mensaje } = mal;
+    q.fallo = Some(Fallo {
+        codigo: codigo,
+        tipo: tipo,
+        mensaje: mensaje,
+        arreglos: [],
+        funcion: funcion,
+        ficha: ficha,
+    });
+    q.parado = true;
+}
+
+fn interno(q: mut Maquina, mensaje: Text, ficha: U32) effects { alloc } {
+    para(mut q, metodos.interno(mensaje), ficha);
+}
+
+/// Si se ha acabado el tiempo, para.
+fn mira_hora(q: mut Maquina, ficha: U32, reloj: ref Key[Clock]) -> Bool effects { alloc, clock.read } {
+    if reloj.now_ms() <= q.hasta { return true; }
+    let como = q.limite.to_text();
+    let partes = como.split(".");
+    let segundos = if partes.len() == 2 and partes[1] == "0" { partes[0].copy() } else { como.copy() };
+    para(
+        mut q,
+        Mal {
+            codigo: "R0010",
+            tipo: "tiempo_agotado",
+            mensaje: f"el programa lleva más de {segundos} s sin terminar; ¿un bucle que no acaba nunca?",
+        },
+        ficha,
+    );
+    false
+}
+
+// --- las pilas ---
+
+fn saca(q: mut Maquina) -> Valor { match q.pila.pop() { Some(v) => v, None => valores.unidad() } }
+
+fn mete(q: mut Maquina, v: Valor) effects { alloc } { q.pila.push(v); }
+
+/// Los `cuantos` de arriba, en su orden.
+fn saca_varios(q: mut Maquina, cuantos: U64) -> List[Valor] effects { alloc } {
+    let mut da: List[Valor] = [];
+    let hay = q.pila.len();
+    for k in hay - cuantos..hay { da.push(q.pila[k].copy()); }
+    recorta(mut q.pila, hay - cuantos);
+    da
+}
+
+fn recorta(l: mut List[Valor], hasta: U64) { while l.len() > hasta { let _fuera = l.pop(); } }
+
+fn arriba(q: ref Maquina) -> Valor { q.pila[q.pila.len() - 1].copy() }
+
+/// Lo que hay donde dice una dirección, o el mismo valor si no lo es.
+fn mira(q: ref Maquina, d: ref Valor) -> Valor {
+    if d.clase != Clase.Direccion { return d.copy(); }
+    if d.uno == 0 { q.huecos[d.m].copy() } else { q.p.m.cosas[d.m].vals[d.otro].copy() }
+}
+
+/// El sitio de un hueco de la función que se ejecuta.
+fn sitio(q: ref Maquina, k: U32) -> U64 { q.marcos[q.marcos.len() - 1].huecos + k }
+
+/// Marca todo lo que se usa y recoge lo demás.
+fn limpia(q: mut Maquina) effects { alloc } {
+    valores.empieza(mut q.p.m);
+    for k in 0..q.pila.len() { valores.marca(mut q.p.m, ref q.pila[k]); }
+    for k in 0..q.huecos.len() { valores.marca(mut q.p.m, ref q.huecos[k]); }
+    for k in 0..q.bucles.len() { valores.marca(mut q.p.m, ref q.bucles[k].lista); }
+    for k in 0..q.p.codigo.constantes.len() { valores.marca(mut q.p.m, ref q.p.codigo.constantes[k]); }
+    valores.barre(mut q.p.m);
+}
+
+// --- los lugares ---
+
+fn direccion(uno: U32, m: U64, otro: U64) -> Valor {
+    Valor { clase: Clase.Direccion, uno: uno, otro: otro, m: m, x: 0.0 }
+}
+
+/// Dónde está un campo en un registro.
+fn campo(q: ref Maquina, v: ref Valor, como: U32) -> U64 {
+    let campos = ref q.p.m.formas[v.uno].campos;
+    for k in 0..campos.len() { if campos[k] == como { return k; } }
+    0
+}
+
+/// Por qué no está el sitio `i` en una lista de `hay`, si no está.
+fn falta(i: ref Valor, hay: U64) -> Option[Text] effects { alloc } {
+    let n = valores.entero(ref i);
+    if not n.menos and n.m < hay { return None; }
+    Some(f"índice {enteros.escribe(ref n)} fuera de la lista de {hay} elementos")
+}
+
+/// La dirección del hueco `k` por el camino `c`. Sus índices están arriba en la pila, y los quita.
+fn llega(q: mut Maquina, k: U32, c: U32) -> Valor effects { alloc } {
+    let mut hay: U64 = 0;
+    for p in q.p.codigo.caminos[c] { if p.es_indice { hay += 1; } }
+    let indices = saca_varios(mut q, hay);
+    let suyo = sitio(ref q, k);
+    let mut d = if q.huecos[suyo].clase == Clase.Direccion { q.huecos[suyo].copy() } else { direccion(0, suyo, 0) };
+    if d.uno == 2 { return d; }
+    let mut van: U64 = 0;
+    for n in 0..q.p.codigo.caminos[c].len() {
+        let v = mira(ref q, ref d);
+        let paso = q.p.codigo.caminos[c][n].copy();
+        if paso.es_indice {
+            match falta(ref indices[van], valores.cuantos(ref q.p.m, ref v)) {
+                Some(t) => {
+                    q.fuera.push(Fuera { mensaje: t.copy(), ficha: paso.ficha });
+                    return direccion(2, q.fuera.len() - 1, 0);
+                },
+                None => {},
+            }
+            d = direccion(1, v.m, indices[van].m);
+            van += 1;
+        } else {
+            d = direccion(1, v.m, campo(ref q, ref v, paso.campo));
+        }
+    }
+    d
+}
+
+/// Si una dirección no lleva a ningún sitio, para.
+fn vale(q: mut Maquina, d: ref Valor) -> Bool effects { alloc } {
+    if d.clase != Clase.Direccion or d.uno != 2 { return true; }
+    let Fuera { mensaje, ficha } = q.fuera[d.m].copy();
+    para(mut q, Mal { codigo: "R0004", tipo: "indice_fuera", mensaje: mensaje }, ficha);
+    false
+}
+
+fn guarda(q: mut Maquina, d: ref Valor, v: Valor) {
+    if d.uno == 0 { q.huecos[d.m] = v; } else { q.p.m.cosas[d.m].vals[d.otro] = v; }
+}
+
+fn cambio(q: mut Maquina, cita: U32, v: ref Valor) effects { alloc } {
+    let funcion = actual(ref q);
+    if not evento(mut q, "cambio") { return; }
+    json.quiza(mut q.j, "fn", ref funcion);
+    json.texto(mut q.j, "var", ref q.p.codigo.citas[cita].var);
+    json.texto(mut q.j, "destino", ref q.p.codigo.citas[cita].destino);
+    let suyo = etiqueta(ref q, ref v);
+    json.texto(mut q.j, "valor", ref suyo);
+    acaba(mut q);
+}
+
+// --- las cuentas ---
+
+/// Dos valores que no van juntos. Solo pasa en programas que no se podrían compilar.
+fn no_van(mensaje: Text) -> Mal { Mal { codigo: "R0008", tipo: "tipos_incompatibles", mensaje: mensaje } }
+
+fn compara(q: mut Maquina, i: ref Instr) effects { alloc } {
+    let y = saca(mut q);
+    let x = saca(mut q);
+    let en_orden = x.clase == y.clase
+        and match x.clase {
+            Clase.Entero => true,
+            Clase.Decimal => true,
+            Clase.Logico => true,
+            Clase.Texto => true,
+            Clase.Lista => true,
+            _ => false,
+        };
+    if i.a > 1 and not en_orden {
+        let como = f"no se puede comparar {dice(ref q, ref x)} con {dice(ref q, ref y)}";
+        para(mut q, no_van(como), i.ficha);
+        return;
+    }
+    let si = valores.compara(ref q.p.m, i.a, ref x, ref y);
+    mete(mut q, valores.logico(si));
+}
+
+fn cuenta(q: mut Maquina, i: ref Instr) effects { alloc } {
+    let y = saca(mut q);
+    let x = saca(mut q);
+    let vale = x.clase == y.clase
+        and match x.clase {
+            Clase.Entero => true,
+            Clase.Decimal => i.a < 4,
+            Clase.Texto => i.a == 0,
+            _ => false,
+        };
+    if not vale {
+        let signos = con_tipos.cuentas();
+        let como = f"'{signos[i.a]}' entre {dice(ref q, ref x)} y {dice(ref q, ref y)}";
+        para(mut q, no_van(como), i.ficha);
+        return;
+    }
+    match x.clase {
+        Clase.Decimal => {
+            mete(mut q, valores.cuenta_decimal(i.a, ref x, ref y));
+            return;
+        },
+        Clase.Texto => {
+            let mut t = valores.texto(ref q.p.m, ref x).copy();
+            t += valores.texto(ref q.p.m, ref y);
+            let v = valores.de_texto(mut q.p.m, t);
+            mete(mut q, v);
+            return;
+        },
+        _ => {},
+    }
+    let a = valores.entero(ref x);
+    let b = valores.entero(ref y);
+    if (i.a == 3 or i.a == 4) and b.m == 0 {
+        para(mut q, Mal { codigo: "R0005", tipo: "division_por_cero", mensaje: "división por cero" }, i.ficha);
+        return;
+    }
+    if i.a > 10 and not enteros.se_desplaza(ref b, i.b) {
+        let todos = enteros.tipos();
+        let como = f"no se puede desplazar {enteros.escribe(ref b)} bits un {todos[i.b]}: tiene que ser de 0 a {enteros.bits(i.b) - 1}";
+        para(mut q, Mal { codigo: "R0013", tipo: "desplazamiento_fuera", mensaje: como }, i.ficha);
+        return;
+    }
+    match enteros.cuenta(
+        i.a,
+        ref a,
+        ref b,
+        i.b,
+    ) {
+        Ok(n) => mete(mut q, valores.de_entero(ref n)),
+        Err(t) => para(mut q, metodos.desborda(t.copy(), i.b), i.ficha),
+    }
+}
+
+/// Dónde está lo que falla: en la instrucción o, si no lo dice, donde se llamó a la función.
+fn donde(q: ref Maquina, i: ref Instr) -> U32 {
+    if i.ficha == 0 { q.marcos[q.marcos.len() - 1].ficha } else { i.ficha }
+}
+
+fn cabe(q: mut Maquina, i: ref Instr) effects { alloc } {
+    let v = arriba(ref q);
+    if v.clase != Clase.Entero { return; }
+    let n = valores.entero(ref v);
+    if enteros.cabe(ref n, i.a) { return; }
+    let f = donde(ref q, ref i);
+    para(mut q, metodos.desborda(enteros.escribe(ref n), i.a), f);
+}
+
+// --- los patrones ---
+
+/// Si un valor encaja en un patrón. Lo que liga queda en su hueco.
+fn encaja(q: mut Maquina, p: U32, v: ref Valor) -> Bool {
+    let a = q.p.codigo.patrones[p].a;
+    match q.p.codigo.patrones[p].que {
+        Pide.Todo => true,
+        Pide.Liga => {
+            let k = sitio(ref q, a);
+            q.huecos[k] = v.copy();
+            true
+        },
+        Pide.Igual => valores.igual(ref q.p.m, ref q.p.codigo.constantes[a], ref v),
+        Pide.Variante => {
+            if v.otro != a { return false; }
+            for k in 0..q.p.codigo.patrones[p].dentro.len() {
+                let suyo = q.p.codigo.patrones[p].dentro[k];
+                let x = valores.uno_de(ref q.p.m, ref v, k);
+                if not encaja(mut q, suyo, ref x) { return false; }
+            }
+            true
+        },
+    }
+}
+
+// --- las funciones ---
+
+/// Entra en la función `cual` con los `hay` valores de arriba.
+fn entra(q: mut Maquina, cual: U32, hay: U64, ficha: U32, reloj: ref Key[Clock]) effects { alloc, clock.read } {
+    if not mira_hora(mut q, ficha, ref reloj) { return; }
+    let como = q.p.codigo.funciones[cual].nombre;
+    let suyo = nombre(ref q, como);
+    let hondo = q.marcos.len();
+    if hondo >= 2000 {
+        para(
+            mut q,
+            Mal {
+                codigo: "R0009",
+                tipo: "recursion_profunda",
+                mensaje: f"'{suyo}' va por {hondo} llamadas anidadas, el máximo; mira el caso que corta la recursión",
+            },
+            ficha,
+        );
+        return;
+    }
+    if valores.toca(ref q.p.m) { limpia(mut q); }
+    let desde = q.pila.len() - hay;
+    for k in 0..hay {
+        let d = q.pila[desde + k].copy();
+        if not vale(mut q, ref d) { return; }
+    }
+    let llama = actual(ref q);
+    if evento(mut q, "llamada") {
+        json.texto(mut q.j, "fn", ref suyo);
+        json.quiza(mut q.j, "desde", ref llama);
+        json.abre(mut q.j, "args", "{");
+        for k in 0..hay {
+            let v = mira(ref q, ref q.pila[desde + k]);
+            let como = etiqueta(ref q, ref v);
+            let modo = q.p.codigo.funciones[cual].params[k].modo;
+            let param = nombre(ref q, q.p.codigo.funciones[cual].params[k].nombre);
+            json.abre(mut q.j, param, "{");
+            let dicho = if modo == analizador.modo_ref() { "ref" }
+                else if modo == analizador.modo_mut() { "mut" }
+                else { "own" };
+            json.texto(mut q.j, "modo", ref dicho);
+            json.texto(mut q.j, "valor", ref como);
+            json.cierra(mut q.j, "}");
+        }
+        json.cierra(mut q.j, "}");
+        acaba(mut q);
+    }
+    q.marcos.push(Marco {
+        nombre: como,
+        huecos: q.huecos.len(),
+        pila: desde,
+        bucles: q.bucles.len(),
+        vuelve: q.pc,
+        ficha: ficha,
+    });
+    for k in 0..hay { q.huecos.push(q.pila[desde + k].copy()); }
+    for _k in hay..q.p.codigo.funciones[cual].huecos { q.huecos.push(valores.unidad()); }
+    recorta(mut q.pila, desde);
+    q.pc = q.p.codigo.funciones[cual].desde;
+}
+
+fn vuelve(q: mut Maquina) effects { alloc } {
+    let Some(m) = q.marcos.pop() else { return; };
+    recorta(mut q.huecos, m.huecos);
+    q.pc = m.vuelve;
+    if evento(mut q, "retorno") {
+        let suyo = nombre(ref q, m.nombre);
+        json.texto(mut q.j, "fn", ref suyo);
+        let v = arriba(ref q);
+        let como = etiqueta(ref q, ref v);
+        json.texto(mut q.j, "valor", ref como);
+        acaba(mut q);
+    }
+}
+
+fn contrato(q: mut Maquina, i: ref Instr) effects { alloc } {
+    let v = saca(mut q);
+    let bien = valores.verdad(ref v);
+    let suyo = actual(ref q);
+    let c = q.p.codigo.contratos[i.a].copy();
+    if evento(mut q, "contrato") {
+        json.texto(mut q.j, "fn", ref suyo);
+        let clase = if c.asegura { "ensures" } else { "requires" };
+        json.texto(mut q.j, "clase", ref clase);
+        json.texto(mut q.j, "texto", ref c.texto);
+        json.logico(mut q.j, "ok", bien);
+        acaba(mut q);
+    }
+    if bien { return; }
+    let por = if c.frase == "" { "" } else { ": " + c.frase };
+    let mal = if c.asegura {
+        let d = q.huecos[sitio(ref q, i.b)].copy();
+        let como = dice(ref q, ref d);
+        Mal {
+            codigo: "R0002",
+            tipo: "ensures_incumplido",
+            mensaje: f"'{suyo}' devolvió {como} y no cumple su 'ensures'{por}",
+        }
+    } else {
+        Mal {
+            codigo: "R0001",
+            tipo: "requires_incumplido",
+            mensaje: f"no se cumple 'requires' de '{suyo}' al llamarla{por}",
+        }
+    };
+    para(mut q, mal, c.ficha);
+}
+
+// --- los métodos ---
+
+/// `write_bytes` con algo que no es un byte: se dice antes de tocar el disco. Las listas no llevan el tipo de lo que hay dentro.
+fn son_bytes(q: mut Maquina, i: ref Instr, l: ref Valor) -> Bool effects { alloc } {
+    for k in 0..valores.cuantos(ref q.p.m, ref l) {
+        let v = valores.uno_de(ref q.p.m, ref l, k);
+        let n = valores.entero(ref v);
+        if enteros.cabe(ref n, 0) { continue; }
+        let a = q.p.codigo.citas[i.c].segundo;
+        let suyo = base.hijo(ref q.p.t.c, a, 0);
+        let en = if base.forma(ref q.p.t.c, suyo) == Forma.Elementos and k < base.cuantos(ref q.p.t.c, suyo) {
+            base.hijo(ref q.p.t.c, suyo, k)
+        } else {
+            a
+        };
+        let f = base.ficha(ref q.p.t.c, en);
+        para(mut q, metodos.desborda(enteros.escribe(ref n), 0), f);
+        return false;
+    }
+    true
+}
+
+fn metodo(
+    q: mut Maquina,
+    i: ref Instr,
+    leer: ref Key[FsRead],
+    escribir: ref Key[FsWrite],
+    programas: ref Key[Run],
+    reloj: ref Key[Clock],
+) effects { alloc, fs.read, fs.write, process.run, clock.read } {
+    let a = saca_varios(mut q, i.b);
+    let v = saca(mut q);
+    if i.a == traduce.ninguno() {
+        interno(mut q, "método desconocido", i.ficha);
+        return;
+    }
+    let cual = q.metodos[i.a].que.copy();
+    if v.clase != Clase.Llave {
+        match metodos.hace(mut q.p.m, ref q.p.t.c.t.nombres, cual, ref v, ref a) {
+            Ok(x) => {
+                if cual == Met.Mete or cual == Met.Saca { cambio(mut q, i.c, ref v); }
+                mete(mut q, x.copy());
+            },
+            Err(e) => para(mut q, e.copy(), i.ficha),
+        }
+        return;
+    }
+    if cual == Met.GuardaBytes and not son_bytes(mut q, ref i, ref a[1]) { return; }
+    let k = q.p.m.llaves[v.m].copy();
+    let r = llaves.usa(
+        mut q.p.m,
+        mut q.p.t.c.t.nombres,
+        ref k,
+        cual,
+        ref a,
+        mut q.w,
+        ref leer,
+        ref escribir,
+        ref programas,
+        ref reloj,
+    );
+    let x = match r {
+        Ok(x) => x.copy(),
+        Err(e) => {
+            para(mut q, e.copy(), i.ficha);
+            return;
+        },
+    };
+    let funcion = actual(ref q);
+    let suya = llaves.etiqueta(ref k);
+    let da = etiqueta(ref q, ref x);
+    if cual == Met.Restringe {
+        if evento(mut q, "restriccion") {
+            json.quiza(mut q.j, "fn", ref funcion);
+            json.texto(mut q.j, "llave", ref suya);
+            json.texto(mut q.j, "variable", ref q.p.codigo.citas[i.c].var);
+            json.texto(mut q.j, "nueva", ref da);
+            acaba(mut q);
+        }
+    } else if evento(mut q, "efecto") {
+        json.quiza(mut q.j, "fn", ref funcion);
+        let suyo = llaves.efecto(ref k.tipo, cual);
+        json.texto(mut q.j, "efecto", ref suyo);
+        json.texto(mut q.j, "metodo", ref q.metodos[i.a].nombre);
+        json.texto(mut q.j, "llave", ref suya);
+        json.texto(mut q.j, "variable", ref q.p.codigo.citas[i.c].var);
+        json.abre(mut q.j, "detalle", "[");
+        for y in a {
+            let como = etiqueta(ref q, ref y);
+            json.texto(mut q.j, "", ref como);
+        }
+        json.cierra(mut q.j, "]");
+        json.texto(mut q.j, "resultado", ref da);
+        acaba(mut q);
+    }
+    mete(mut q, x);
+}
+
+// --- los bucles ---
+
+fn bucle(q: mut Maquina, x: Entero, fin: Entero, lista: Valor) effects { alloc } {
+    let hay = q.pila.len();
+    q.bucles.push(Vueltas { pila: hay, x: x, fin: fin, lista: lista, k: 0 });
+}
+
+fn siguiente(q: mut Maquina, i: ref Instr, reloj: ref Key[Clock]) effects { alloc, clock.read } {
+    let b = q.bucles.len() - 1;
+    let es_lista = q.bucles[b].lista.clase == Clase.Lista;
+    let queda = if es_lista {
+        q.bucles[b].k < valores.cuantos(ref q.p.m, ref q.bucles[b].lista)
+    } else {
+        enteros.menor(ref q.bucles[b].x, ref q.bucles[b].fin)
+    };
+    if not queda {
+        q.pc = i.b;
+        return;
+    }
+    if not mira_hora(mut q, i.ficha, ref reloj) { return; }
+    if valores.toca(ref q.p.m) { limpia(mut q); }
+    let suyo = sitio(ref q, i.a);
+    if es_lista {
+        q.huecos[suyo] = valores.uno_de(ref q.p.m, ref q.bucles[b].lista, q.bucles[b].k);
+        q.bucles[b].k += 1;
+    } else {
+        let x = q.bucles[b].x.copy();
+        q.huecos[suyo] = valores.de_entero(ref x);
+        q.bucles[b].x = if x.menos { enteros.entero(true, x.m - 1) } else { enteros.natural(x.m + 1) };
+    }
+}
+
+// --- una instrucción ---
+
+fn hace(
+    q: mut Maquina,
+    i: ref Instr,
+    leer: ref Key[FsRead],
+    escribir: ref Key[FsWrite],
+    programas: ref Key[Run],
+    reloj: ref Key[Clock],
+) effects { alloc, fs.read, fs.write, process.run, clock.read } {
+    match i.que {
+        Haz.Constante => mete(mut q, q.p.codigo.constantes[i.a].copy()),
+        Haz.Local => {
+            let v = mira(ref q, ref q.huecos[sitio(ref q, i.a)]);
+            mete(mut q, v);
+        },
+        Haz.Guarda => {
+            let v = saca(mut q);
+            let k = sitio(ref q, i.a);
+            q.huecos[k] = v;
+        },
+        Haz.Tira => { let _fuera = saca(mut q); },
+        Haz.Duplica => {
+            let v = arriba(ref q);
+            mete(mut q, v);
+        },
+        Haz.Sube => {
+            let v = q.pila[q.pila.len() - 1 - i.a].copy();
+            mete(mut q, v);
+        },
+        Haz.Baja => {
+            let v = saca(mut q);
+            let hay = q.pila.len() - i.a;
+            recorta(mut q.pila, hay);
+            mete(mut q, v);
+        },
+        Haz.Copia => {
+            let v = saca(mut q);
+            let otro = valores.copia(mut q.p.m, ref v);
+            mete(mut q, otro);
+        },
+        Haz.Lista => {
+            let l = saca_varios(mut q, i.a);
+            let v = valores.de_lista(mut q.p.m, l);
+            mete(mut q, v);
+        },
+        Haz.Registro => {
+            let l = saca_varios(mut q, q.p.m.formas[i.a].campos.len());
+            let mut suyos: List[Valor] = [];
+            if i.b > 0 { for k in q.p.codigo.ordenes[i.b - 1] { suyos.push(l[k].copy()); } } else { suyos = l; }
+            let v = valores.de_registro(mut q.p.m, i.a, suyos);
+            mete(mut q, v);
+        },
+        Haz.Variante => {
+            let l = saca_varios(mut q, i.c);
+            let v = valores.variante(mut q.p.m, i.a, i.b, l);
+            mete(mut q, v);
+        },
+        Haz.Campo => {
+            let v = saca(mut q);
+            let x = valores.uno_de(ref q.p.m, ref v, campo(ref q, ref v, i.a));
+            mete(mut q, x);
+        },
+        Haz.Indice => {
+            let v = saca(mut q);
+            let k = q.pila[q.pila.len() - i.a].copy();
+            match falta(
+                ref k,
+                valores.cuantos(ref q.p.m, ref v),
+            ) {
+                Some(t) => para(mut q, Mal { codigo: "R0004", tipo: "indice_fuera", mensaje: t.copy() }, i.ficha),
+                None => mete(mut q, valores.uno_de(ref q.p.m, ref v, k.m)),
+            }
+        },
+        Haz.No => {
+            let v = saca(mut q);
+            mete(mut q, valores.logico(not valores.verdad(ref v)));
+        },
+        Haz.Menos => {
+            let v = saca(mut q);
+            if v.clase == Clase.Decimal {
+                mete(mut q, valores.decimal(-v.x, v.uno == 1));
+                return;
+            }
+            if v.clase != Clase.Entero and v.clase != Clase.Logico {
+                let como = f"'-' sobre {dice(ref q, ref v)}";
+                para(mut q, no_van(como), i.ficha);
+                return;
+            }
+            let n = valores.entero(ref v);
+            match enteros.en(
+                enteros.negado(ref n),
+                enteros.cualquiera(),
+            ) {
+                Ok(x) => mete(mut q, valores.de_entero(ref x)),
+                Err(t) => para(mut q, metodos.desborda(t.copy(), enteros.cualquiera()), i.ficha),
+            }
+        },
+        Haz.AlReves => {
+            let v = saca(mut q);
+            let n = valores.entero(ref v);
+            let x = enteros.al_reves(ref n, i.a);
+            mete(mut q, valores.de_entero(ref x));
+        },
+        Haz.Cuenta => cuenta(mut q, ref i),
+        Haz.Compara => compara(mut q, ref i),
+        Haz.Rango => cabe(mut q, ref i),
+        Haz.Redondea => {
+            let v = arriba(ref q);
+            if v.clase != Clase.Decimal { return; }
+            let _antes = saca(mut q);
+            mete(mut q, valores.decimal(v.x, i.a == 1));
+        },
+        Haz.Cumple => {
+            let si = saca(mut q);
+            if valores.verdad(ref si) { return; }
+            let v = arriba(ref q);
+            let como = f"el valor {dice(ref q, ref v)} no cumple la condición de {nombre(ref q, i.a)}";
+            let f = donde(ref q, ref i);
+            para(mut q, Mal { codigo: "R0006", tipo: "tipo_refinado", mensaje: como }, f);
+        },
+        Haz.Salta => { q.pc = i.a; },
+        Haz.SaltaSiNo => {
+            let v = saca(mut q);
+            if not valores.verdad(ref v) { q.pc = i.a; }
+        },
+        Haz.Intenta => {
+            let v = arriba(ref q);
+            if v.otro == q.p.m.algo or v.otro == q.p.m.bien {
+                let _antes = saca(mut q);
+                let x = valores.uno_de(ref q.p.m, ref v, 0);
+                mete(mut q, x);
+            } else {
+                q.pc = i.a;
+            }
+        },
+        Haz.Encaja => {
+            let v = arriba(ref q);
+            if not encaja(mut q, i.a, ref v) { q.pc = i.b; }
+        },
+        Haz.NoEncaja => interno(mut q, "ningún caso del match encaja", i.ficha),
+        Haz.Bucle => bucle(mut q, enteros.natural(0), enteros.natural(0), valores.unidad()),
+        Haz.BucleRango => {
+            let b = saca(mut q);
+            let a = saca(mut q);
+            bucle(mut q, valores.entero(ref a), valores.entero(ref b), valores.unidad());
+        },
+        Haz.BucleLista => {
+            let v = saca(mut q);
+            bucle(mut q, enteros.natural(0), enteros.natural(0), v);
+        },
+        Haz.Vuelta => {
+            if not mira_hora(mut q, i.ficha, ref reloj) { return; }
+            if valores.toca(ref q.p.m) { limpia(mut q); }
+        },
+        Haz.Siguiente => siguiente(mut q, ref i, ref reloj),
+        Haz.Corta => {
+            let hay = q.bucles[q.bucles.len() - 1].pila;
+            recorta(mut q.pila, hay);
+        },
+        Haz.FinBucle => { let _acabado = q.bucles.pop(); },
+        Haz.Direccion => {
+            let d = llega(mut q, i.a, i.b);
+            mete(mut q, d);
+        },
+        Haz.Llama => entra(mut q, i.a, i.b, i.ficha, ref reloj),
+        Haz.Largo => {
+            let v = mira(ref q, ref q.huecos[sitio(ref q, i.a)]);
+            let k = sitio(ref q, i.b);
+            q.huecos[k] = valores.natural(valores.cuantos(ref q.p.m, ref v));
+        },
+        Haz.Contrato => contrato(mut q, ref i),
+        Haz.Recoge => {
+            let v = saca(mut q);
+            let m = q.marcos[q.marcos.len() - 1].copy();
+            recorta(mut q.pila, m.pila);
+            while q.bucles.len() > m.bucles { let _abierto = q.bucles.pop(); }
+            mete(mut q, v);
+        },
+        Haz.SinLlave => {
+            let v = arriba(ref q);
+            if not valores.lleva_llave(ref q.p.m, ref v) { return; }
+            let como = f"'{actual(ref q)}' intenta devolver una llave: las llaves solo bajan";
+            para(mut q, Mal { codigo: "R0007", tipo: "llave_devuelta", mensaje: como }, i.ficha);
+        },
+        Haz.Vuelve => vuelve(mut q),
+        Haz.Asigna => {
+            let d = llega(mut q, i.a, i.b);
+            let v = saca(mut q);
+            if not vale(mut q, ref d) { return; }
+            // Lo que se guarda donde había un F32 es un F32.
+            let antes = mira(ref q, ref d);
+            let de_32 = v.clase == Clase.Decimal and antes.clase == Clase.Decimal and antes.uno == 1;
+            guarda(mut q, ref d, if de_32 { valores.decimal(v.x, true) } else { v });
+        },
+        Haz.Cambia => {
+            let v = mira(ref q, ref q.huecos[sitio(ref q, i.a)]);
+            cambio(mut q, i.b, ref v);
+        },
+        Haz.Toma => {
+            // Lo que no está en una variable ya está arriba, y nadie más lo ve.
+            if i.a != traduce.ninguno() {
+                let d = llega(mut q, i.a, i.b);
+                if not vale(mut q, ref d) { return; }
+                let v = mira(ref q, ref d);
+                mete(mut q, v);
+                let nada = valores.nada(ref q.p.m);
+                guarda(mut q, ref d, nada);
+            }
+            let nada = valores.nada(ref q.p.m);
+            cambio(mut q, i.c, ref nada);
+        },
+        Haz.Rellena => {
+            let v = saca(mut q);
+            let hay = if i.a == traduce.ninguno() { q.huecos[sitio(ref q, i.b)].m } else { i.a };
+            let mut l: List[Valor] = [];
+            for _k in 0..hay { l.push(valores.copia(mut q.p.m, ref v)); }
+            let da = valores.de_lista(mut q.p.m, l);
+            mete(mut q, da);
+        },
+        Haz.Metodo => metodo(mut q, ref i, ref leer, ref escribir, ref programas, ref reloj),
+        Haz.EnTexto => {
+            let v = saca(mut q);
+            if v.clase == Clase.Texto {
+                mete(mut q, v);
+                return;
+            }
+            let t = valores.escribe(ref q.p.m, ref q.p.t.c.t.nombres, ref v);
+            let da = valores.de_texto(mut q.p.m, t);
+            mete(mut q, da);
+        },
+    }
+}
+
+/// Con qué código acaba un programa según lo que da `main`: su `U8`, si lo da, o 0.
+fn codigo(q: ref Maquina, v: ref Valor) -> U8 {
+    match v.clase {
+        // Sin mirar aquí si cabe: solo los ocho bits de abajo.
+        Clase.Entero => if v.uno == 1 { (~v.m +% 1) & 255 } else { v.m & 255 },
+        Clase.Variante => {
+            if v.otro != q.p.m.bien { return 0; }
+            let x = valores.uno_de(ref q.p.m, ref v, 0);
+            codigo(ref q, ref x)
+        },
+        _ => 0,
+    }
+}
+
+/// Las llaves que pide `main`, y sus opciones. `Err`: la que no se le da, y dónde.
+fn pide(q: mut Maquina, negar: ref List[Text]) -> Result[U64, Fallo] effects { alloc } {
+    let main = nombres.numero(mut q.p.t.c.t.nombres, ref "main");
+    let recibe = base.hijo(ref q.p.t.c, base.declarada(ref q.p.t.c, main), 2);
+    let hay = base.cuantos(ref q.p.t.c, recibe);
+    if q.p.por_copias and not q.p.t.c.errores.is_empty() {
+        let e = ref q.p.t.c.errores[0];
+        return Err(Fallo {
+            codigo: e.codigo.copy(),
+            tipo: "",
+            mensaje: e.mensaje.copy(),
+            arreglos: e.arreglos.copy(),
+            funcion: if e.funcion == 0 { "" } else { nombre(ref q, e.funcion - 1) },
+            ficha: e.ficha,
+        });
+    }
+    for k in 0..hay {
+        let p = base.hijo(ref q.p.t.c, recibe, k);
+        let tipo = base.tipo_en(mut q.p.t.c, base.hijo(ref q.p.t.c, p, 1));
+        let dentro = tipos.arg(ref q.p.t.c.t, tipo, 0);
+        let como = base.texto(ref q.p.t.c, tipos.nombre(ref q.p.t.c.t, dentro));
+        if como == "Text" {
+            let v = valores.de_lista(mut q.p.m, []);
+            q.pila.push(v);
+            continue;
+        }
+        if negar.contains(como) {
+            let por = if como == "Run" {
+                ": lo que se lanza tiene todos tus permisos, así que se pide con --allow Run"
+            } else {
+                ""
+            };
+            return Err(Fallo {
+                codigo: "R0007",
+                tipo: "llave_denegada",
+                mensaje: f"el sistema no concede la llave {como}{por}",
+                arreglos: [],
+                funcion: "main",
+                ficha: base.ficha(ref q.p.t.c, p),
+            });
+        }
+        let v = valores.de_llave(mut q.p.m, Llave { tipo: como, raiz: "", solo: None });
+        q.pila.push(v);
+    }
+    Ok(hay)
+}
+
+/// Ejecuta `main` y escribe en `j` lo que va pasando. Las llaves de disco son las de la carpeta del programa. `p` tiene que estar sin
+/// errores, menos los que da el tipador, que solo cuentan si hay alguna función `T: Num`.
+pub fn ejecuta(
+    p: Traducido,
+    como: Como,
+    j: Json,
+    leer: ref Key[FsRead],
+    escribir: ref Key[FsWrite],
+    programas: ref Key[Run],
+    reloj: ref Key[Clock],
+) -> Ejecutado effects { alloc, fs.read, fs.write, process.run, clock.read } {
+    let Como { negar, limite, mundo } = como;
+    let plazo: U64 = if limite > 0.0 and limite < 1000000000.0 { (limite * 1000.0).to_i64() }
+        else if limite > 0.0 { 1000000000000 }
+        else { 0 };
+    let mut q = Maquina {
+        p: p,
+        j: j,
+        w: mundo,
+        metodos: traduce.metodos(),
+        pila: [],
+        huecos: [],
+        marcos: [],
+        bucles: [],
+        fuera: [],
+        pc: 0,
+        eventos: 0,
+        limite: limite,
+        hasta: reloj.now_ms() + plazo,
+        fallo: None,
+        parado: false,
+    };
+    match pide(mut q, ref negar) {
+        Ok(hay) => {
+            let main = nombres.numero(mut q.p.t.c.t.nombres, ref "main");
+            let ficha = base.ficha(ref q.p.t.c, base.declarada(ref q.p.t.c, main));
+            entra(mut q, 0, hay, ficha, ref reloj);
+            while not q.parado and not q.marcos.is_empty() {
+                let i = q.p.codigo.instr[q.pc].copy();
+                q.pc += 1;
+                hace(mut q, ref i, ref leer, ref escribir, ref programas, ref reloj);
+            }
+        },
+        Err(f) => {
+            q.fallo = Some(f.copy());
+            q.parado = true;
+        },
+    }
+    let mut da = Final { codigo: 3, salida: "", error: None, fallo: None };
+    if not q.parado {
+        let v = arriba(ref q);
+        if v.clase == Clase.Variante and v.otro == q.p.m.mal {
+            let x = valores.uno_de(ref q.p.m, ref v, 0);
+            da.codigo = 1;
+            da.error = Some(valores.escribe(ref q.p.m, ref q.p.t.c.t.nombres, ref x));
+        } else {
+            da.codigo = codigo(ref q, ref v);
+        }
+    }
+    let Maquina {
+        p,
+        j,
+        w,
+        metodos: _,
+        pila: _,
+        huecos: _,
+        marcos: _,
+        bucles: _,
+        fuera: _,
+        pc: _,
+        eventos: _,
+        limite: _,
+        hasta: _,
+        fallo,
+        parado: _,
+    } = q;
+    da.fallo = fallo;
+    let Mundo { lineas: _, leidas: _, salida, carpeta: _ } = w;
+    da.salida = salida;
+    Ejecutado { p: p, j: j, fin: da }
+}
+
+/// Un programa que ya se ha ejecutado, y cómo acabó.
+pub type Ejecutado {
+    p: Traducido,
+    j: Json,
+    fin: Final,
+}

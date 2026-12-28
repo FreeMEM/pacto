@@ -196,3 +196,18 @@ fn recorta(vale: U64) -> U64 {
     // Uno que no llega al primer bit (todos sus bits son 0) no puede darse: `m` lo lleva puesto.
     if suyo >> 52 == 0 { 0 } else { (nuevo << 52) + suyo }
 }
+
+/// Un número con decimales como lo escribe Pacto: con las cifras justas, y no como estaba escrito.
+pub fn corto(t: ref Text) -> Text effects { alloc } {
+    let suyo = en_bits(ref t, false);
+    let mut dos: I64 = suyo >> 52 & 2047;
+    let mut m = suyo & (1 << 52) - 1;
+    // Los más pequeños no llevan delante el primer bit, y van por la misma potencia que los siguientes.
+    if dos > 0 { m += 1 << 52; } else { dos = 1; }
+    let mut x = m.to_f64();
+    // Doblar o partir por la mitad es exacto.
+    for _k in 1075..dos { x = x * 2.0; }
+    for _k in dos..1075 { x = x * 0.5; }
+    if suyo >> 63 == 1 { x = -x; }
+    x.to_text()
+}

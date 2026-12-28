@@ -18,6 +18,10 @@ fn text_t() -> T {
     Some(ty("Text"))
 }
 
+fn unit_t() -> T {
+    Some(ty("()"))
+}
+
 /// Métodos de los valores: (tipos de receptor o None si vale cualquiera, aridad, muta el receptor).
 fn metodo_valor(n: &str) -> Option<(Option<&'static [&'static str]>, usize, bool)> {
     const LT: &[&str] = &["List", "Text"];
@@ -93,7 +97,8 @@ impl<'a> Comprobador<'a> {
 
     fn expr_k(&mut self, e: &Expr, consume: bool, returning: bool) -> T {
         match &e.k {
-            ExprK::Int(_) => Some(intlit()),
+            // El que no cabe en I64 ya dice su tipo.
+            ExprK::Int(n) => Some(if *n > i64::MAX as i128 { ty("U64") } else { intlit() }),
             ExprK::Float(_) => Some(floatlit()),
             ExprK::Str(_) => text_t(),
             ExprK::Bool(_) => bool_t(),
@@ -163,6 +168,7 @@ impl<'a> Comprobador<'a> {
                 self.ctx().en_unsafe = antes;
                 t
             }
+            ExprK::Unary { op: "-", expr } if es_el_menor(expr) => Some(intlit()),
             ExprK::Unary { op, expr } => {
                 let t = self.expr(expr, false, false);
                 if self.pide_param(&t, &format!("'{op}'"), expr.pos) {
@@ -179,6 +185,10 @@ impl<'a> Comprobador<'a> {
                     }
                     return b;
                 }
+                if let Some(x) = self.base_of(&t) && !es_numero(&x.name) {
+                    self.err("E0707", "tipos_incompatibles", format!("'-' necesita un número y llega {x}"), expr.pos);
+                    return None;
+                }
                 // Sin signo, el menos solo valdría para el cero: el tipo del resultado es el de lo que se niega.
                 if let Some(x) = self.base_of(&t) && x.name.starts_with('U') && es_entero(&x.name) {
                     let ancho = &x.name[1..];
@@ -192,16 +202,7 @@ impl<'a> Comprobador<'a> {
             ExprK::Field { base, nombre } => self.x_field(base, nombre, e.pos),
             ExprK::Index { base, idx } => {
                 let bt = fijar_dentro(self.expr(base, false, false));
-                let n = self.ctx().miradas.len();
-                self.mira(base);
-                let it = self.expr(idx, false, false);
-                self.ctx().miradas.truncate(n);
-                self.expect_type(&Some(ty("U64")), &it, idx.pos, "el índice");
-                if matches!(&bt, Some(x) if x.name != "List" && x.name != "Array") {
-                    self.err("E0707", "tipos_incompatibles", format!("solo las listas se indexan con [ ] y esto es {}", rep(&bt)), e.pos);
-                    return None;
-                }
-                elem(&bt)
+                self.elemento_de(base, &bt, idx, e.pos)
             }
             ExprK::Try(x) => {
                 let ret = self.ctx().ret.name.clone();
@@ -248,10 +249,13 @@ impl<'a> Comprobador<'a> {
                     after_then.union(&after_else).copied().collect()
                 };
                 if let Some(b) = els
-                    && consume && !d1 && !d2 && !self.descartados.contains(&e.pos) {
+                    && !d1 && !d2 && !self.descartados.contains(&e.pos) {
                         let pos = b.cola.as_ref().map_or(b.pos, |c| c.pos);
                         self.check_rama(&t1, &t2, pos);
                     }
+                if els.is_none() {
+                    return self.sin_else(e, then, t1, d1);
+                }
                 if abierto(&t1) { fundir(&t1, &t2) } else if t1.is_some() { t1 } else { t2 }
             }
             ExprK::While { cond, cuerpo } => {
@@ -367,7 +371,7 @@ impl<'a> Comprobador<'a> {
                     self.pop();
                     if t_out.is_none() {
                         t_out = t.clone();
-                    } else if consume && !self.descartados.contains(&e.pos) {
+                    } else if !self.descartados.contains(&e.pos) {
                         self.check_rama(&t_out, &t, b.cuerpo.pos);
                     }
                     if abierto(&t_out) {
@@ -498,7 +502,26 @@ impl<'a> Comprobador<'a> {
                 return self.enum_ctor(b, nombre, &[], pos);
             }
         let t = self.expr(base, false, false);
-        let bt = self.base_of(&t)?;
+        self.campo_de(&t, nombre, pos)
+    }
+
+    /// El tipo de `base[idx]`, con `base` de tipo `bt`.
+    pub(crate) fn elemento_de(&mut self, base: &Expr, bt: &T, idx: &Expr, pos: Pos) -> T {
+        let n = self.ctx().miradas.len();
+        self.mira(base);
+        let it = self.expr(idx, false, false);
+        self.ctx().miradas.truncate(n);
+        self.expect_type(&Some(ty("U64")), &it, idx.pos, "el índice");
+        if matches!(bt, Some(x) if x.name != "List" && x.name != "Array") {
+            self.err("E0707", "tipos_incompatibles", format!("solo las listas se indexan con [ ] y esto es {}", rep(bt)), pos);
+            return None;
+        }
+        elem(bt)
+    }
+
+    /// El tipo de un campo de algo de tipo `t`.
+    pub(crate) fn campo_de(&mut self, t: &T, nombre: &str, pos: Pos) -> T {
+        let bt = self.base_of(t)?;
         if let Some(r) = self.records.get(&bt.name) {
             if let Some(c) = r.campos.iter().find(|c| c.nombre == nombre) {
                 let sol = self.solucion_de(&Some(bt.clone()));
@@ -524,6 +547,21 @@ impl<'a> Comprobador<'a> {
         for c in colas {
             self.descarta(c);
         }
+    }
+
+    /// Lo que da un `if` sin `else`: nada, porque si no se cumple no hay de dónde sacarlo. Es un error que su rama dé algo
+    /// y ese valor se use.
+    fn sin_else(&mut self, e: &Expr, then: &Bloque, t: T, sale: bool) -> T {
+        if t.is_none() && !sale {
+            return None;
+        }
+        if t.is_some() && t != unit_t() && !self.descartados.contains(&e.pos) {
+            let pos = then.cola.as_ref().map_or(then.pos, |c| c.pos);
+            self.err_con("E0707", "tipos_incompatibles", format!("un 'if' sin 'else' no da ningún valor, y aquí se usa el de su rama, {}", rep(&t)), pos,
+                         vec![Arreglo::nuevo("poner_else", "añade un else que dé el valor cuando no se cumple la condición")]);
+            return None;
+        }
+        unit_t()
     }
 
     /// Las ramas de un `if` o un `match` cuyo valor se usa dan el mismo tipo (o uno que vale por el otro).
@@ -555,7 +593,7 @@ impl<'a> Comprobador<'a> {
             // Un campo Array se escribe como en un `let`: una lista de N elementos o `Array.fill(v)`.
             let ann = rec.campos.iter().find(|c| &c.nombre == fname).map(|c| &c.tipo).filter(|t| t.nombre == "Array");
             let t = match (&fe.k, ann) {
-                (ExprK::List(items), Some(a)) => self.literal_array(items, a, fe.pos),
+                (ExprK::List(items), Some(a)) => self.literal_array(items, &from_node(a), fe.pos),
                 _ => self.expr(fe, true, false),
             };
             self.mira_valor(fe, &t);
@@ -779,14 +817,15 @@ impl<'a> Comprobador<'a> {
     }
 
     /// `[a, b, ...]` como valor de un `Array[T, N]`: N elementos de tipo T.
-    pub(crate) fn literal_array(&mut self, items: &[Expr], ann: &Tipo, pos: Pos) -> T {
-        let el = ann.args.first().map(from_node);
-        if let Some(n) = ann.args.get(1).filter(|a| self.tamanos.contains(&a.nombre)) {
-            self.err_con("E0707", "tipos_incompatibles", format!("el tamaño {} cambia en cada llamada: no se puede escribir la lista", n.nombre), pos,
+    pub(crate) fn literal_array(&mut self, items: &[Expr], ann: &Ty, pos: Pos) -> T {
+        let el = ann.args.first().cloned().flatten();
+        let tam = ann.args.get(1).cloned().flatten().map(|a| a.name);
+        if let Some(n) = tam.as_ref().filter(|a| self.tamanos.contains(*a)) {
+            self.err_con("E0707", "tipos_incompatibles", format!("el tamaño {n} cambia en cada llamada: no se puede escribir la lista"), pos,
                          vec![Arreglo::nuevo("rellenar", "usa Array.fill(v)")]);
-            return Some(from_node(ann));
+            return Some(ann.clone());
         }
-        let n: usize = ann.args.get(1).and_then(|a| a.nombre.parse().ok()).unwrap_or(0);
+        let n: usize = tam.and_then(|a| a.parse().ok()).unwrap_or(0);
         for i in items {
             let t = self.expr(i, true, false);
             self.expect_type(&el, &t, i.pos, "el elemento");
@@ -794,7 +833,7 @@ impl<'a> Comprobador<'a> {
         if items.len() != n {
             self.err("E0707", "tipos_incompatibles", format!("este Array lleva {n} elementos y la lista tiene {}", items.len()), pos);
         }
-        Some(from_node(ann))
+        Some(ann.clone())
     }
 
     fn x_method(&mut self, recv: &Expr, nombre: &str, args: &[Arg], pos: Pos) -> T {
@@ -973,4 +1012,9 @@ impl<'a> Comprobador<'a> {
         }
         ret_metodo(nombre, &bt, &ats)
     }
+}
+
+/// ¿Es 9223372036854775808? Con un menos delante es el menor `I64`, y sin él ya no cabe.
+pub(crate) fn es_el_menor(e: &Expr) -> bool {
+    matches!(e.k, ExprK::Int(n) if n == 1 << 63)
 }

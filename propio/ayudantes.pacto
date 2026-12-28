@@ -165,7 +165,9 @@ fn dentro_de_muestra(g: mut Gen, c: mut Cuerpo, t: U32) effects { alloc } {
             empuja(mut g, mut c, ref "%o", ref " }");
         },
         _ => {
-            let delante = if g.moldes[t].de == De.Enumeracion { moldes.nombre(ref g, t) + "." } else { "" };
+            // Un genérico se escribe sin los tipos que lleva.
+            let suyo = tipos.nombre(ref g.m.t.c.t, t);
+            let delante = if g.moldes[t].de == De.Enumeracion { base.texto(ref g.m.t.c, suyo) + "." } else { "" };
             let s = abre_casos(mut g, mut c, t, ref "%v");
             for v in 0..s.son.len() {
                 pon(mut c, ref s.son[v]);

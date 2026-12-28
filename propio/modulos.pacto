@@ -36,6 +36,8 @@ pub type Programa {
     fuentes: List[Text],
     /// Las fichas de las funciones que tienen escrito para qué sirven.
     con_doc: List[U32],
+    /// Lo que dice cada una.
+    docs: List[Text],
     errores: List[Mal],
 }
 
@@ -96,20 +98,24 @@ fn ruta_en(raiz: ref Text, modulo: ref Text) -> Text effects { alloc } {
 }
 
 /// Las fichas de las funciones que tienen escrito para qué sirven. `primera`: cuántas hay delante de las de este fichero.
-fn docs(l: ref Leido, fuente: ref Text, primera: U64, da: mut List[U32]) effects { alloc } {
+fn docs(l: ref Leido, fuente: ref Text, primera: U64, p: mut Programa) effects { alloc } {
     let bytes = fuente.bytes();
     for n in l.arbol.nodos {
         if n.forma != Forma.Funcion { continue; }
         // La documentación va encima de `pub`, que va delante de `fn`.
         let arriba = if n.dato == 1 { n.ficha - 1 } else { n.ficha };
-        if analizador.doc(ref l, ref bytes, l.fichas[arriba].linea) != "" { da.push(primera + n.ficha); }
+        let suyo = analizador.doc(ref l, ref bytes, l.fichas[arriba].linea);
+        if suyo != "" {
+            p.con_doc.push(primera + n.ficha);
+            p.docs.push(suyo);
+        }
     }
 }
 
 /// Pone un módulo ya leído detrás de los demás.
 fn suma(p: mut Programa, l: Leido, fuente: ref Text) effects { alloc } {
     let empieza = p.l.fichas.len();
-    docs(ref l, ref fuente, empieza, mut p.con_doc);
+    docs(ref l, ref fuente, empieza, mut p);
     let l = llano.llano(l);
     let nombre = en_ruta(ref l, analizador.hijo(ref l.arbol, l.arbol.raiz, 0));
     for f in l.fichas { p.l.fichas.push(f.copy()); }
@@ -149,6 +155,12 @@ pub fn declaraciones(l: ref Leido, raiz: U32, da: mut List[U32]) effects { alloc
         let dentro = analizador.hijo(ref l.arbol, n, 1);
         for j in 0..l.arbol.nodos[dentro].cuantos { da.push(analizador.hijo(ref l.arbol, dentro, j)); }
     }
+}
+
+/// El nivel de comprobación que pide el fichero de entrada.
+pub fn nivel(p: ref Programa) -> Text effects { alloc } {
+    let n = analizador.hijo(ref p.l.arbol, p.modulos[0].raiz, 1);
+    if n == 0 { "1" } else { analizador.en_decimal(ref p.l.fichas[p.l.arbol.nodos[n].ficha].texto) }
 }
 
 /// El módulo que se llama así, si ya se ha leído.
@@ -291,6 +303,7 @@ pub fn carga(
         rutas: [entrada.copy()],
         fuentes: [fuente.copy()],
         con_doc: [],
+        docs: [],
         errores: [],
     };
     match analizador.analiza(ref fuente) {

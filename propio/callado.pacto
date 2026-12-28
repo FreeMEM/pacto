@@ -18,12 +18,23 @@ fn es_cuenta(op: ref Text) -> Bool effects { alloc } { con_tipos.cuentas().conta
 /// Si no hay más que una expresión en un bloque, esa; si no, 0.
 fn solo_vale(c: ref Comprobador, n: U32) -> U32 { if cuantos(ref c, n) == 1 { genericos.vale(ref c, n) } else { 0 } }
 
+/// Si es 9223372036854775808. Con un menos delante es el menor `I64`, y sin él ya no cabe.
+pub fn es_el_menor(c: ref Comprobador, n: U32) -> Bool effects { alloc } {
+    if forma(ref c, n) != Forma.Entero { return false; }
+    let suyo = ref c.l.fichas[ficha(ref c, n)].texto;
+    suyo.byte_len() > 17 and analizador.en_decimal(ref suyo) == "9223372036854775808"
+}
+
 /// Si es un número escrito, o una cuenta solo de ellos. Toma su tipo del otro lado o del sitio donde va.
 pub fn es_literal(c: ref Comprobador, n: U32) -> Bool effects { alloc } {
     match forma(ref c, n) {
-        Forma.Entero => true,
+        // El que no cabe en I64 es U64.
+        Forma.Entero => not analizador.es_grande(ref c.l.fichas[ficha(ref c, n)].texto),
         Forma.Decimal => true,
-        Forma.Unario => es_literal(ref c, hijo(ref c, n, 0)),
+        Forma.Unario => {
+            let suyo = hijo(ref c, n, 0);
+            escrito(ref c, n) == "-" and es_el_menor(ref c, suyo) or es_literal(ref c, suyo)
+        },
         Forma.Binario => {
             let op = llano.signo(ref c.l, n);
             es_cuenta(ref op) and es_literal(ref c, hijo(ref c, n, 0)) and es_literal(ref c, hijo(ref c, n, 1))

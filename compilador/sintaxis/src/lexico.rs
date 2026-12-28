@@ -311,9 +311,9 @@ fn texto_f(s: &[char], i: &mut usize, col: &mut u32, inicio: Pos, linea: u32, to
     Ok(())
 }
 
-/// Un literal entero. Python no tiene límite; aquí, uno más allá de i128 es un error de sintaxis.
+/// Un literal entero: como mucho, el mayor `U64`.
 fn entero(d: &[char], base: u32, pos: Pos) -> Result<i128, Diag> {
     let txt: String = d.iter().filter(|c| **c != '_').collect();
-    i128::from_str_radix(&txt, base)
-        .map_err(|_| Diag::nuevo("E0001", "sintaxis", format!("número no válido o demasiado grande: {txt}"), pos))
+    i128::from_str_radix(&txt, base).ok().filter(|n| *n <= u64::MAX as i128)
+        .ok_or_else(|| Diag::nuevo("E0001", "sintaxis", format!("número no válido o demasiado grande: {txt}"), pos))
 }

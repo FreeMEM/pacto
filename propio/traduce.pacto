@@ -1,0 +1,1368 @@
+module propio.traduce level 1
+
+// Cambia cada función por una lista de instrucciones sencillas, para interpretarla (`propio.maquina`). El intérprete de Rust
+// (compilador/ejecutar/src/lib.rs) recorre el árbol; aquí se recorre una vez, y al ejecutar no hay más que ir de una en una.
+// Hacen lo mismo y en el mismo orden: al cambiar uno hay que cambiar el otro.
+//
+// Los valores van en una pila: cada expresión deja uno encima. Las variables de una función van en huecos.
+
+use propio.analizador
+use propio.analizador.{Forma}
+use propio.base
+use propio.base.{cuantos, ficha, forma, hijo}
+use propio.con_tipos
+use propio.con_tipos.{Que}
+use propio.decimal
+use propio.enteros
+use propio.escrito
+use propio.genericos
+use propio.llano
+use propio.nombres
+use propio.tipador
+use propio.tipador.{Tipador}
+use propio.tipos
+use propio.valores
+use propio.valores.{Monton, Valor}
+
+/// Lo que hace una instrucción. "Arriba" es lo último de la pila.
+pub enum Haz {
+    /// Pone la constante `a`.
+    Constante,
+    /// Pone lo que hay en el hueco `a`.
+    Local,
+    /// Guarda en el hueco `a` lo de arriba, y lo quita.
+    Guarda,
+    Tira,
+    Duplica,
+    /// Pone lo que hay `a` más abajo.
+    Sube,
+    /// Quita los `a` que hay debajo del de arriba.
+    Baja,
+    /// Lo de arriba, copiado a fondo.
+    Copia,
+    /// Una lista con los `a` de arriba.
+    Lista,
+    /// Un registro de forma `a`. `b`: cuál de `ordenes` dice dónde está cada campo, más 1; 0 si van en su orden.
+    Registro,
+    /// Una variante `b` de la enumeración `a` con los `c` de arriba.
+    Variante,
+    /// El campo `a` de lo de arriba.
+    Campo,
+    /// Lo que hay en la lista de arriba, en el sitio que está `a` más abajo.
+    Indice,
+    No,
+    Menos,
+    /// `~`, en el tipo `a`.
+    AlReves,
+    /// `a`: cuál de `con_tipos.cuentas()`. `b`: el tipo en el que tiene que caber.
+    Cuenta,
+    /// `a`: cuál de `con_tipos.comparaciones()`.
+    Compara,
+    /// Si lo de arriba no cabe en el tipo entero `a`, para.
+    Rango,
+    /// Un número con decimales de arriba pasa a ser de 32 bits, si `a` es 1, o de 64.
+    Redondea,
+    /// Quita un lógico; si es falso, lo de arriba no cumple la condición del tipo `a`.
+    Cumple,
+    Salta,
+    /// Quita un lógico; si es falso, salta a `a`.
+    SaltaSiNo,
+    /// `x?`: se queda con lo que lleva o, si no lleva, salta a `a` con ello.
+    Intenta,
+    /// Si lo de arriba encaja en el patrón `a`, guarda lo que liga; si no, salta a `b`.
+    Encaja,
+    NoEncaja,
+    /// Empieza un bucle, y apunta por dónde van las pilas.
+    Bucle,
+    /// Lo mismo, con los dos números de arriba, o con la lista de arriba.
+    BucleRango,
+    BucleLista,
+    /// Otra vuelta: mira el tiempo.
+    Vuelta,
+    /// Pone en el hueco `a` lo que toca en esta vuelta, o salta a `b` si no queda nada.
+    Siguiente,
+    /// Deja las pilas como al empezar el bucle.
+    Corta,
+    FinBucle,
+    /// Pone la dirección de un lugar: el hueco `a` por el camino `b`.
+    Direccion,
+    /// Llama a la función `a`, que recibe los `b` de arriba.
+    Llama,
+    /// El largo de la lista del hueco `a`, al hueco `b`.
+    Largo,
+    /// Lo que acaba de verse de un contrato: el `a`. `b`: el hueco de lo que se devuelve.
+    Contrato,
+    /// Se acaba el cuerpo: deja solo lo de arriba.
+    Recoge,
+    /// Si lo de arriba lleva una llave, para.
+    SinLlave,
+    Vuelve,
+    /// Guarda en un lugar: el hueco `a` por el camino `b`.
+    Asigna,
+    /// Dice cómo ha quedado la variable del hueco `a`. `b`: cuál de `citas`.
+    Cambia,
+    /// `x.take()`, en un lugar. `c`: cuál de `citas`.
+    Toma,
+    /// `a` copias de lo de arriba en una lista, o tantas como diga el hueco `b` si `a` es 4294967295.
+    Rellena,
+    /// El método `a` con los `b` de arriba. `c`: cuál de `citas`.
+    Metodo,
+    EnTexto,
+}
+
+pub type Instr {
+    que: Haz,
+    a: U32,
+    b: U32,
+    c: U32,
+    /// Dónde está, para decirlo si falla. Con 0, donde se llamó a la función.
+    ficha: U32,
+}
+
+/// Por dónde se va a un trozo de una variable: a un campo o a un sitio de una lista, que estará en la pila.
+pub type Paso {
+    es_indice: Bool,
+    campo: U32,
+    ficha: U32,
+}
+
+/// Lo que hay que decir de algo que cambia o de una llave que se usa.
+pub type Cita {
+    var: Text,
+    destino: Text,
+    /// El nodo del segundo argumento de un método, o 0.
+    segundo: U32,
+}
+
+pub type Contrato {
+    asegura: Bool,
+    texto: Text,
+    frase: Text,
+    ficha: U32,
+}
+
+/// En qué encaja un valor.
+pub enum Pide {
+    Todo,
+    /// Se guarda en el hueco `a`.
+    Liga,
+    /// La constante `a`.
+    Igual,
+    /// La variante de nombre `a`.
+    Variante,
+}
+
+pub type Patron {
+    que: Pide,
+    a: U32,
+    dentro: List[U32],
+}
+
+pub type Param {
+    nombre: U32,
+    modo: U32,
+}
+
+pub type Funcion {
+    nombre: U32,
+    params: List[Param],
+    /// Su primera instrucción, y cuántos huecos usa.
+    desde: U64,
+    huecos: U64,
+}
+
+/// Un programa listo para ejecutarse.
+pub type Codigo {
+    instr: List[Instr],
+    constantes: List[Valor],
+    funciones: List[Funcion],
+    caminos: List[List[Paso]],
+    ordenes: List[List[U64]],
+    citas: List[Cita],
+    contratos: List[Contrato],
+    patrones: List[Patron],
+}
+
+/// Una variable que se ve, y su hueco.
+type Liga {
+    nombre: U32,
+    hueco: U32,
+}
+
+/// Lo que se sabe de los números de una función en una copia suya: por cada ficha desde `desde`.
+type Datos {
+    generica: Bool,
+    desde: U32,
+    /// El tipo de cada cuenta, más 1.
+    cuentas: List[U32],
+    /// Los números escritos que son decimales: 1 si de 64 bits y 2 si de 32.
+    decimales: List[U32],
+    /// A qué función llama cada llamada, más 1.
+    llamadas: List[U32],
+}
+
+/// Un bucle abierto: a dónde va un `continue`, y los saltos de sus `break`.
+type Abierto {
+    sigue: U64,
+    salen: List[U64],
+}
+
+/// Una función por traducir. `cual`: su tipo, si es una copia; si no, 0. `suya`: cuál de las de `propio.tipador`, más 1.
+type Pedida {
+    nombre: U32,
+    cual: U32,
+    suya: U64,
+}
+
+type Traductor {
+    t: Tipador,
+    m: Monton,
+    da: Codigo,
+    contratos: Bool,
+    /// Si hay alguna función `T: Num`: entonces cada copia de una genérica se traduce aparte.
+    por_copias: Bool,
+    pedidas: List[Pedida],
+    /// Lo de todo el programa, y lo de la función que se traduce.
+    todos: Datos,
+    datos: Datos,
+    vivas: List[Liga],
+    /// Los `N: Size`, con su hueco. Una variable puede llamarse igual.
+    tamanos: List[Liga],
+    /// Los `old(…)` de la función, con su hueco.
+    viejos: List[Liga],
+    huecos: U32,
+    tope: U32,
+    bucles: List[Abierto],
+    /// Los saltos al final del cuerpo.
+    vuelven: List[U64],
+    signos: List[Text],
+    compara: List[Text],
+    metodos: List[Metodo],
+}
+
+/// Los métodos que se pueden usar.
+pub enum Met {
+    EnTexto,
+    Copia,
+    Largo,
+    LargoEnBytes,
+    Bytes,
+    Utf8,
+    EstaVacio,
+    Mete,
+    Saca,
+    Coge,
+    Contiene,
+    Parte,
+    Lineas,
+    Recorta,
+    Mayusculas,
+    EmpiezaPor,
+    LeeEntero,
+    EsAlgo,
+    EsNada,
+    SiNo,
+    AF64,
+    AF32,
+    Raiz,
+    SinSigno,
+    AI64,
+    EstaBien,
+    EstaMal,
+    Escribe,
+    EscribeError,
+    LeeLinea,
+    Ahora,
+    Restringe,
+    Lanza,
+    LanzaCon,
+    LeeTexto,
+    LeeBytes,
+    GuardaTexto,
+    GuardaBytes,
+    Lista,
+}
+
+/// Un método y su nombre.
+pub type Metodo {
+    nombre: Text,
+    que: Met,
+}
+
+fn met(nombre: Text, que: Met) -> Metodo { Metodo { nombre: nombre, que: que } }
+
+/// Los métodos, por su orden en `Haz.Metodo`.
+pub fn metodos() -> List[Metodo] effects { alloc } {
+    [
+        met("to_text", Met.EnTexto),
+        met("copy", Met.Copia),
+        met("len", Met.Largo),
+        met("byte_len", Met.LargoEnBytes),
+        met("bytes", Met.Bytes),
+        met("utf8", Met.Utf8),
+        met("is_empty", Met.EstaVacio),
+        met("push", Met.Mete),
+        met("pop", Met.Saca),
+        met("get", Met.Coge),
+        met("contains", Met.Contiene),
+        met("split", Met.Parte),
+        met("lines", Met.Lineas),
+        met("trim", Met.Recorta),
+        met("to_upper", Met.Mayusculas),
+        met("starts_with", Met.EmpiezaPor),
+        met("parse_int", Met.LeeEntero),
+        met("is_some", Met.EsAlgo),
+        met("is_none", Met.EsNada),
+        met("unwrap_or", Met.SiNo),
+        met("to_f64", Met.AF64),
+        met("to_f32", Met.AF32),
+        met("sqrt", Met.Raiz),
+        met("abs", Met.SinSigno),
+        met("to_i64", Met.AI64),
+        met("is_ok", Met.EstaBien),
+        met("is_err", Met.EstaMal),
+        met("print", Met.Escribe),
+        met("print_error", Met.EscribeError),
+        met("read_line", Met.LeeLinea),
+        met("now_ms", Met.Ahora),
+        met("restrict", Met.Restringe),
+        met("run", Met.Lanza),
+        met("run_with", Met.LanzaCon),
+        met("read_text", Met.LeeTexto),
+        met("read_bytes", Met.LeeBytes),
+        met("write_text", Met.GuardaTexto),
+        met("write_bytes", Met.GuardaBytes),
+        met("list", Met.Lista),
+    ]
+}
+
+/// El hueco o el número que no es ninguno.
+pub fn ninguno() -> U32 { 4294967295 }
+
+// --- escribir instrucciones ---
+
+fn pon(r: mut Traductor, que: Haz, a: U32, b: U32, f: U32) effects { alloc } {
+    r.da.instr.push(Instr { que: que, a: a, b: b, c: 0, ficha: f });
+}
+
+fn aqui(r: ref Traductor) -> U64 { r.da.instr.len() }
+
+/// Un salto que aún no se sabe a dónde va: su sitio.
+fn salto(r: mut Traductor, que: Haz) -> U64 effects { alloc } {
+    pon(mut r, que, 0, 0, 0);
+    aqui(ref r) - 1
+}
+
+/// Ese salto va a la instrucción siguiente.
+fn llega(r: mut Traductor, k: U64) {
+    let donde = aqui(ref r);
+    if r.da.instr[k].que == Haz.Encaja or r.da.instr[k].que == Haz.Siguiente {
+        r.da.instr[k].b = donde;
+    } else {
+        r.da.instr[k].a = donde;
+    }
+}
+
+fn constante(r: mut Traductor, v: Valor, f: U32) effects { alloc } {
+    r.da.constantes.push(v);
+    pon(mut r, Haz.Constante, r.da.constantes.len() - 1, 0, f);
+}
+
+fn unidad(r: mut Traductor) effects { alloc } { constante(mut r, valores.unidad(), 0); }
+
+fn hueco(r: mut Traductor) -> U32 {
+    r.huecos += 1;
+    if r.huecos > r.tope { r.tope = r.huecos; }
+    r.huecos - 1
+}
+
+/// Un hueco para una variable que se ve desde aquí.
+fn declara(r: mut Traductor, nombre: U32) -> U32 effects { alloc } {
+    let suyo = hueco(mut r);
+    r.vivas.push(Liga { nombre: nombre, hueco: suyo });
+    suyo
+}
+
+/// El hueco de una variable.
+fn busca(r: ref Traductor, nombre: U32) -> Option[U32] {
+    for k in 0..r.vivas.len() {
+        let v = ref r.vivas[r.vivas.len() - 1 - k];
+        if v.nombre == nombre { return Some(v.hueco); }
+    }
+    None
+}
+
+/// Por dónde iban las variables, para olvidar las de un bloque al cerrarlo.
+type Marca {
+    vivas: U64,
+    huecos: U32,
+}
+
+fn abre(r: ref Traductor) -> Marca { Marca { vivas: r.vivas.len(), huecos: r.huecos } }
+
+fn cierra(r: mut Traductor, m: Marca) {
+    while r.vivas.len() > m.vivas { let _fuera = r.vivas.pop(); }
+    r.huecos = m.huecos;
+}
+
+// --- lo que se sabe por los tipos ---
+
+fn sin_datos() -> Datos { Datos { generica: false, desde: 0, cuentas: [], decimales: [], llamadas: [] } }
+
+fn extremos(t: ref Tipador, n: U32, de: mut U32, a: mut U32) {
+    if n == 0 { return; }
+    let f = t.nodos[n].ficha;
+    if f < de { de = f; }
+    if f > a { a = f; }
+    for k in 0..t.nodos[n].cuantos { extremos(ref t, tipador.suyo(ref t, n, k), mut de, mut a); }
+}
+
+/// Apunta en `d` lo que dice un árbol con tipos.
+fn apunta(t: mut Tipador, n: U32, d: mut Datos) effects { alloc } {
+    if n == 0 { return; }
+    let donde: U64 = t.nodos[n].ficha - d.desde;
+    let suyo = t.nodos[n].tipo;
+    match t.nodos[n].que {
+        Que.Cuenta => {
+            let b = tipador.base_de(mut t, suyo);
+            if tipador.es_entero(ref t, b) and b != t.i128 { d.cuentas[donde] = tipador.sitio(ref t, b) + 1; }
+        },
+        Que.Decimal => {
+            let b = tipador.base_de(mut t, suyo);
+            d.decimales[donde] = if b == t.c.t.b.f64 { 1 } else { 2 };
+        },
+        Que.Llamada => { d.llamadas[donde] = t.nodos[n].dato + 1; },
+        _ => {},
+    }
+    for k in 0..t.nodos[n].cuantos {
+        let x = tipador.suyo(ref t, n, k);
+        apunta(mut t, x, mut d);
+    }
+}
+
+fn datos(t: mut Tipador, arboles: ref List[U32], generica: Bool) -> Datos effects { alloc } {
+    let mut de = ninguno();
+    let mut a: U32 = 0;
+    for n in arboles { extremos(ref t, n, mut de, mut a); }
+    let mut d = sin_datos();
+    d.generica = generica;
+    if de > a { return d; }
+    d.desde = de;
+    for _k in de..a + 1 {
+        d.cuentas.push(0);
+        d.decimales.push(0);
+        d.llamadas.push(0);
+    }
+    for n in arboles { apunta(mut t, n, mut d); }
+    d
+}
+
+/// Los árboles de una función: su cuerpo, sus contratos y sus `old(…)`.
+fn arboles(t: ref Tipador, k: U64) -> List[U32] effects { alloc } {
+    let f = ref t.funciones[k];
+    let mut da = [f.cuerpo];
+    for x in f.requiere { da.push(x.n); }
+    for x in f.asegura { da.push(x.n); }
+    for x in f.viejos { da.push(x); }
+    da
+}
+
+fn dice(l: ref List[U32], d: ref Datos, f: U32) -> U32 {
+    if f < d.desde { return 0; }
+    let k: U64 = f - d.desde;
+    if k < l.len() { l[k] } else { 0 }
+}
+
+// --- los tipos de los sitios ---
+
+/// Un decimal que llega a un sitio de tipo `k`.
+fn redondea(r: mut Traductor, k: U32) effects { alloc } {
+    let b = tipador.base_de(mut r.t, k);
+    if b == r.t.c.t.b.f64 {
+        pon(mut r, Haz.Redondea, 0, 0, 0);
+    } else if tipador.es_decimal(ref r.t, b) {
+        pon(mut r, Haz.Redondea, 1, 0, 0);
+    }
+}
+
+/// Lo de arriba tiene que caber en el tipo `k` y cumplir su condición.
+fn comprueba(r: mut Traductor, k: U32, f: U32) effects { alloc } {
+    if tipador.es_entero(ref r.t, k) {
+        pon(mut r, Haz.Rango, tipador.sitio(ref r.t, k), 0, f);
+        return;
+    }
+    let nombre = tipos.nombre(ref r.t.c.t, k);
+    if k == 0 or not base.es_forma(ref r.t.c, nombre, Forma.Refinado) { return; }
+    let n = base.declarada(ref r.t.c, nombre);
+    let debajo = base.tipo_en(mut r.t.c, hijo(ref r.t.c, n, 1));
+    comprueba(mut r, debajo, f);
+    let marca = abre(ref r);
+    // La condición solo ve `value`.
+    let mut suyas: List[Liga] = [];
+    let mut datos_suyos = sin_datos();
+    if r.por_copias {
+        let mut pred: List[U32] = [];
+        for x in r.t.refinados { if x.nombre == nombre { pred.push(x.pred); } }
+        datos_suyos = datos(mut r.t, ref pred, false);
+    }
+    let vivas = r.vivas.copy();
+    let antes = r.datos.copy();
+    r.vivas = suyas;
+    r.datos = datos_suyos;
+    let como = nombres.numero(mut r.t.c.t.nombres, ref "value");
+    let donde = declara(mut r, como);
+    pon(mut r, Haz.Duplica, 0, 0, 0);
+    pon(mut r, Haz.Guarda, donde, 0, 0);
+    expresion(mut r, hijo(ref r.t.c, n, 2));
+    pon(mut r, Haz.Cumple, nombre, 0, f);
+    r.vivas = vivas;
+    r.datos = antes;
+    cierra(mut r, marca);
+}
+
+/// Un valor para un sitio con tipo escrito, el del nodo `tipo` o 0. `Array.fill(x)` son tantas copias como dice el tipo.
+fn para(r: mut Traductor, n: U32, tipo: U32) effects { alloc } {
+    let array = r.t.c.t.s.array;
+    if tipo != 0 and forma(ref r.t.c, n) == Forma.Metodo {
+        let k = base.tipo_en(mut r.t.c, tipo);
+        let de = hijo(ref r.t.c, n, 0);
+        let m = nombre_del_dato(ref r, n);
+        if tipos.nombre(ref r.t.c.t, k) == array and m == "fill" and escribe_ficha(ref r, de) == "Array" {
+            expresion(mut r, hijo(ref r.t.c, hijo(ref r.t.c, n, 1), 0));
+            let cuantas = tipos.nombre(ref r.t.c.t, tipos.arg(ref r.t.c.t, k, 1));
+            let como = base.texto(ref r.t.c, cuantas);
+            match enteros.lee(ref como, 2) {
+                Some(Ok(x)) => pon(mut r, Haz.Rellena, x.m, 0, 0),
+                _ => {
+                    let mut suyo: U32 = 0;
+                    for l in r.tamanos { if l.nombre == cuantas { suyo = l.hueco; } }
+                    pon(mut r, Haz.Rellena, ninguno(), suyo, 0);
+                },
+            }
+            return;
+        }
+    }
+    expresion(mut r, n);
+}
+
+fn escribe_ficha(r: ref Traductor, n: U32) -> Text effects { alloc } {
+    r.t.c.l.fichas[ficha(ref r.t.c, n)].texto.copy()
+}
+
+fn nombre_del_dato(r: ref Traductor, n: U32) -> Text effects { alloc } {
+    r.t.c.l.fichas[r.t.c.l.arbol.nodos[n].dato].texto.copy()
+}
+
+// --- los lugares ---
+
+/// Si es un trozo de algo: un campo o un sitio de una lista.
+fn es_trozo(r: mut Traductor, n: U32) -> Bool effects { alloc } {
+    match forma(ref r.t.c, n) {
+        Forma.Indice => true,
+        Forma.Miembro => enumeracion_en(mut r, hijo(ref r.t.c, n, 0)) == 0,
+        _ => false,
+    }
+}
+
+/// El nombre de la enumeración que hay en un nodo, más 1; 0 si no lo es, o si es una variable que se llama igual.
+fn enumeracion_en(r: mut Traductor, n: U32) -> U32 effects { alloc } {
+    if forma(ref r.t.c, n) != Forma.Variable { return 0; }
+    let x = base.nombre_de(mut r.t.c, n);
+    if base.enumerado(ref r.t.c, x).is_some() and busca(ref r, x).is_none() { x + 1 } else { 0 }
+}
+
+/// Los nodos de un lugar, desde el de dentro: el primero no es un trozo de nada.
+fn trozos(r: mut Traductor, n: U32) -> List[U32] effects { alloc } {
+    if not es_trozo(mut r, n) { return [n]; }
+    let mut da = trozos(mut r, hijo(ref r.t.c, n, 0));
+    da.push(n);
+    da
+}
+
+/// Lo que hay en un lugar. Primero se calculan todos sus índices, y después se va a por él.
+fn lee(r: mut Traductor, n: U32) effects { alloc } {
+    let suyos = trozos(mut r, n);
+    let suelto = forma(ref r.t.c, suyos[0]) != Forma.Variable;
+    if suelto { expresion(mut r, suyos[0]); }
+    let mut hay: U32 = 0;
+    for x in suyos {
+        if x == suyos[0] or forma(ref r.t.c, x) != Forma.Indice { continue; }
+        expresion(mut r, hijo(ref r.t.c, x, 1));
+        hay += 1;
+    }
+    if suelto { if hay > 0 { pon(mut r, Haz.Sube, hay, 0, 0); } } else { expresion(mut r, suyos[0]); }
+    let mut van: U32 = 0;
+    for x in suyos {
+        if x == suyos[0] { continue; }
+        let f = ficha(ref r.t.c, x);
+        if forma(ref r.t.c, x) == Forma.Indice {
+            pon(mut r, Haz.Indice, hay - van, 0, f);
+            van += 1;
+        } else {
+            let campo = base.nombre_del_dato(mut r.t.c, x);
+            pon(mut r, Haz.Campo, campo, 0, f);
+        }
+    }
+    let debajo = if suelto and hay > 0 { hay + 1 } else { hay };
+    if debajo > 0 { pon(mut r, Haz.Baja, debajo, 0, 0); }
+}
+
+/// Un lugar donde se escribe. Deja sus índices en la pila.
+type Lugar {
+    hueco: U32,
+    camino: U32,
+}
+
+/// `None` si no cuelga de una variable.
+fn lugar(r: mut Traductor, n: U32) -> Option[Lugar] effects { alloc } {
+    let suyos = trozos(mut r, n);
+    if forma(ref r.t.c, suyos[0]) != Forma.Variable { return None; }
+    let x = base.nombre_de(mut r.t.c, suyos[0]);
+    let Some(suyo) = busca(ref r, x) else { return None; };
+    let mut pasos: List[Paso] = [];
+    for x in suyos {
+        if x == suyos[0] { continue; }
+        let f = ficha(ref r.t.c, x);
+        if forma(ref r.t.c, x) == Forma.Indice {
+            expresion(mut r, hijo(ref r.t.c, x, 1));
+            pasos.push(Paso { es_indice: true, campo: 0, ficha: f });
+        } else {
+            let campo = base.nombre_del_dato(mut r.t.c, x);
+            pasos.push(Paso { es_indice: false, campo: campo, ficha: f });
+        }
+    }
+    r.da.caminos.push(pasos);
+    Some(Lugar { hueco: suyo, camino: r.da.caminos.len() - 1 })
+}
+
+fn cita(r: mut Traductor, var: Text, destino: Text, segundo: U32) -> U32 effects { alloc } {
+    r.da.citas.push(Cita { var: var, destino: destino, segundo: segundo });
+    r.da.citas.len() - 1
+}
+
+// --- las sentencias ---
+
+fn sentencia(r: mut Traductor, n: U32) effects { alloc } {
+    let f = ficha(ref r.t.c, n);
+    match forma(ref r.t.c, n) {
+        Forma.Let => {
+            let tipo = hijo(ref r.t.c, n, 1);
+            let valor = hijo(ref r.t.c, n, 2);
+            para(mut r, valor, tipo);
+            if es_trozo(mut r, valor) { pon(mut r, Haz.Copia, 0, 0, 0); }
+            if tipo != 0 {
+                let k = base.tipo_en(mut r.t.c, tipo);
+                redondea(mut r, k);
+                comprueba(mut r, k, f);
+            }
+            let x = base.nombre_de(mut r.t.c, hijo(ref r.t.c, n, 0));
+            let suyo = declara(mut r, x);
+            pon(mut r, Haz.Guarda, suyo, 0, 0);
+        },
+        Forma.Abre => {
+            expresion(mut r, hijo(ref r.t.c, n, 2));
+            let campos = hijo(ref r.t.c, n, 1);
+            for k in 0..cuantos(ref r.t.c, campos) {
+                let x = hijo(ref r.t.c, campos, k);
+                let campo = base.nombre_de(mut r.t.c, x);
+                let otro = hijo(ref r.t.c, x, 0);
+                pon(mut r, Haz.Duplica, 0, 0, 0);
+                pon(mut r, Haz.Campo, campo, 0, 0);
+                let como = base.nombre_de(mut r.t.c, if otro == 0 { x } else { otro });
+                let suyo = declara(mut r, como);
+                pon(mut r, Haz.Guarda, suyo, 0, 0);
+            }
+            pon(mut r, Haz.Tira, 0, 0, 0);
+        },
+        Forma.Asigna => {
+            let destino = hijo(ref r.t.c, n, 0);
+            let valor = hijo(ref r.t.c, n, 1);
+            expresion(mut r, valor);
+            if es_trozo(mut r, valor) { pon(mut r, Haz.Copia, 0, 0, 0); }
+            let Some(l) = lugar(mut r, destino) else {
+                pon(mut r, Haz.Tira, 0, 0, 0);
+                return;
+            };
+            pon(mut r, Haz.Asigna, l.hueco, l.camino, f);
+            let raiz = trozos(mut r, destino)[0];
+            let suya = cita(mut r, escribe_ficha(ref r, raiz), escrito.expresion(ref r.t.c.l, destino, 0), 0);
+            pon(mut r, Haz.Cambia, l.hueco, suya, f);
+        },
+        Forma.Retorna => {
+            let valor = hijo(ref r.t.c, n, 0);
+            if valor == 0 { unidad(mut r); } else { expresion(mut r, valor); }
+            let k = salto(mut r, Haz.Salta);
+            r.vuelven.push(k);
+        },
+        Forma.Rompe => {
+            pon(mut r, Haz.Corta, 0, 0, 0);
+            let k = salto(mut r, Haz.Salta);
+            let ultimo = r.bucles.len() - 1;
+            r.bucles[ultimo].salen.push(k);
+        },
+        Forma.Continua => {
+            pon(mut r, Haz.Corta, 0, 0, 0);
+            let sigue = r.bucles[r.bucles.len() - 1].sigue;
+            pon(mut r, Haz.Salta, sigue, 0, 0);
+        },
+        _ => {
+            expresion(mut r, hijo(ref r.t.c, n, 0));
+            pon(mut r, Haz.Tira, 0, 0, 0);
+        },
+    }
+}
+
+fn bloque(r: mut Traductor, n: U32) effects { alloc } {
+    let marca = abre(ref r);
+    let vale = genericos.vale(ref r.t.c, n);
+    let hay = cuantos(ref r.t.c, n) - (if vale == 0 { 0 } else { 1 });
+    for k in 0..hay { sentencia(mut r, hijo(ref r.t.c, n, k)); }
+    if vale == 0 { unidad(mut r); } else { expresion(mut r, vale); }
+    cierra(mut r, marca);
+}
+
+/// Acaba un bucle: los `break` llegan aquí, y vale `()`.
+fn acaba(r: mut Traductor) effects { alloc } {
+    let Some(b) = r.bucles.pop() else { return; };
+    for k in b.salen { llega(mut r, k); }
+    pon(mut r, Haz.FinBucle, 0, 0, 0);
+    unidad(mut r);
+}
+
+fn mientras(r: mut Traductor, n: U32) effects { alloc } {
+    pon(mut r, Haz.Bucle, 0, 0, 0);
+    let sigue = aqui(ref r);
+    expresion(mut r, hijo(ref r.t.c, n, 0));
+    let sale = salto(mut r, Haz.SaltaSiNo);
+    r.bucles.push(Abierto { sigue: sigue, salen: [sale] });
+    pon(mut r, Haz.Vuelta, 0, 0, ficha(ref r.t.c, n));
+    bloque(mut r, hijo(ref r.t.c, n, 1));
+    pon(mut r, Haz.Tira, 0, 0, 0);
+    pon(mut r, Haz.Salta, sigue, 0, 0);
+    acaba(mut r);
+}
+
+fn recorre(r: mut Traductor, n: U32) effects { alloc } {
+    let f = ficha(ref r.t.c, n);
+    let fin = hijo(ref r.t.c, n, 1);
+    expresion(mut r, hijo(ref r.t.c, n, 0));
+    if fin != 0 { expresion(mut r, fin); }
+    pon(mut r, if fin == 0 { Haz.BucleLista } else { Haz.BucleRango }, 0, 0, f);
+    let marca = abre(ref r);
+    let x = base.nombre_del_dato(mut r.t.c, n);
+    let suyo = declara(mut r, x);
+    let sigue = aqui(ref r);
+    pon(mut r, Haz.Siguiente, suyo, 0, f);
+    r.bucles.push(Abierto { sigue: sigue, salen: [sigue] });
+    bloque(mut r, hijo(ref r.t.c, n, 2));
+    pon(mut r, Haz.Tira, 0, 0, 0);
+    pon(mut r, Haz.Salta, sigue, 0, 0);
+    cierra(mut r, marca);
+    acaba(mut r);
+}
+
+// --- las expresiones ---
+
+/// Un número en decimal, en binario.
+pub fn en_f64(t: ref Text) -> F64 effects { alloc } {
+    let bits = decimal.en_bits(ref t, false);
+    let mut e: U64 = (bits >> 52) & 2047;
+    let mut m = bits & 4503599627370495;
+    if e == 0 { e = 1; } else { m = m | 4503599627370496; }
+    // Es `m` por 2 elevado a `e - 1075`. De potencia en potencia todas las cuentas son exactas.
+    let mut x = m.to_f64();
+    while e > 1075 {
+        x = x * 2.0;
+        e -= 1;
+    }
+    while e < 1075 {
+        x = x / 2.0;
+        e += 1;
+    }
+    x
+}
+
+fn argumento(r: ref Traductor, n: U32, k: U64) -> U32 { hijo(ref r.t.c, hijo(ref r.t.c, n, k + 1), 0) }
+
+/// `Color.Rojo(x)`: `n` es la llamada, o el nombre solo.
+fn constructor(r: mut Traductor, n: U32, en: U32, cual: U32) effects { alloc } {
+    let f = ficha(ref r.t.c, n);
+    let hay = if forma(ref r.t.c, n) == Forma.Miembro { 0 } else { cuantos(ref r.t.c, n) - 1 };
+    for k in 0..hay { expresion(mut r, argumento(ref r, n, k)); }
+    // Lo que lleva se comprueba cuando ya está todo calculado.
+    let mut piden: List[U32] = [];
+    let Some(suya) = base.enumerado(ref r.t.c, en) else { return; };
+    if not tipos.es_error(ref r.t.c.t, en) {
+        for v in r.t.c.enumerados[suya].variantes { if v.nombre == cual { piden = v.tipos.copy(); } }
+    }
+    for k in 0..hay {
+        if k >= piden.len() or not se_comprueba(ref r, piden[k]) { continue; }
+        let debajo = hay - 1 - k;
+        if debajo > 0 { pon(mut r, Haz.Sube, debajo, 0, 0); }
+        comprueba(mut r, piden[k], f);
+        if debajo > 0 { pon(mut r, Haz.Tira, 0, 0, 0); }
+    }
+    pon(mut r, Haz.Variante, en, cual, f);
+    r.da.instr[r.da.instr.len() - 1].c = hay;
+}
+
+/// Si hay algo que comprobar en un sitio de ese tipo.
+fn se_comprueba(r: ref Traductor, k: U32) -> Bool {
+    k != 0 and (tipador.es_entero(ref r.t, k) or base.es_forma(ref r.t.c, tipos.nombre(ref r.t.c.t, k), Forma.Refinado))
+}
+
+fn de_registro(r: mut Traductor, n: U32) effects { alloc } {
+    let nombre = genericos.ruta(mut r.t.c, hijo(ref r.t.c, n, 0));
+    let campos = base.campos_de(ref r.t.c, base.declarada(ref r.t.c, nombre));
+    let mut suyos: List[U32] = [];
+    for x in campos { suyos.push(base.nombre_de(mut r.t.c, x)); }
+    let mut forma_suya = r.m.formas.len();
+    for k in 0..r.m.formas.len() { if r.m.formas[k].nombre == nombre { forma_suya = k; } }
+    if forma_suya == r.m.formas.len() { r.m.formas.push(valores.FormaDe { nombre: nombre, campos: suyos.copy() }); }
+    let mut orden: List[U64] = [];
+    for _x in suyos { orden.push(0); }
+    let mut en_orden = true;
+    let hay = cuantos(ref r.t.c, n) - 1;
+    for k in 0..hay {
+        let dado = hijo(ref r.t.c, n, k + 1);
+        let valor = hijo(ref r.t.c, dado, 0);
+        let como = base.nombre_de(mut r.t.c, dado);
+        let mut tipo: U32 = 0;
+        for j in 0..suyos.len() {
+            if suyos[j] != como { continue; }
+            tipo = hijo(ref r.t.c, campos[j], 0);
+            orden[j] = k;
+            if j != k { en_orden = false; }
+        }
+        para(mut r, valor, tipo);
+        if tipo != 0 {
+            let suyo = base.tipo_en(mut r.t.c, tipo);
+            redondea(mut r, suyo);
+            comprueba(mut r, suyo, ficha(ref r.t.c, valor));
+        }
+    }
+    if not en_orden { r.da.ordenes.push(orden); }
+    pon(mut r, Haz.Registro, forma_suya, if en_orden { 0 } else { r.da.ordenes.len() }, ficha(ref r.t.c, n));
+}
+
+/// Cuál de las funciones traducidas es, por su nombre o por su copia.
+fn funcion_de(r: mut Traductor, nombre: U32, cual: U32) -> U32 effects { alloc } {
+    let copia = if r.por_copias { cual } else { 0 };
+    for k in 0..r.pedidas.len() { if r.pedidas[k].nombre == nombre and r.pedidas[k].cual == copia { return k; } }
+    let mut suya: U64 = 0;
+    if copia != 0 {
+        for k in 0..r.t.funciones.len() { if r.t.funciones[k].cual == copia { suya = k + 1; } }
+    }
+    r.pedidas.push(Pedida { nombre: nombre, cual: copia, suya: suya });
+    r.pedidas.len() - 1
+}
+
+fn llamada(r: mut Traductor, n: U32) effects { alloc } {
+    let f = ficha(ref r.t.c, n);
+    let quien = hijo(ref r.t.c, n, 0);
+    if forma(ref r.t.c, quien) == Forma.Miembro {
+        let en = enumeracion_en(mut r, hijo(ref r.t.c, quien, 0));
+        if en != 0 {
+            let cual = base.nombre_del_dato(mut r.t.c, quien);
+            constructor(mut r, n, en - 1, cual);
+            return;
+        }
+    }
+    let nombre = base.nombre_de(mut r.t.c, quien);
+    if nombre == r.m.algo or nombre == r.m.bien or nombre == r.m.mal {
+        expresion(mut r, argumento(ref r, n, 0));
+        pon(mut r, Haz.Variante, if nombre == r.m.algo { r.m.opcion } else { r.m.resultado }, nombre, f);
+        r.da.instr[r.da.instr.len() - 1].c = 1;
+        return;
+    }
+    if base.es_forma(ref r.t.c, nombre, Forma.Refinado) {
+        expresion(mut r, argumento(ref r, n, 0));
+        let k = tipos.solo(mut r.t.c.t, nombre);
+        comprueba(mut r, k, f);
+        return;
+    }
+    let hay = cuantos(ref r.t.c, n) - 1;
+    for k in 0..hay {
+        let a = hijo(ref r.t.c, n, k + 1);
+        let x = hijo(ref r.t.c, a, 0);
+        if r.t.c.l.arbol.nodos[a].dato == analizador.modo_mut() {
+            match lugar(mut r, x) {
+                Some(l) => {
+                    pon(mut r, Haz.Direccion, l.hueco, l.camino, ficha(ref r.t.c, x));
+                    continue;
+                },
+                None => {},
+            }
+        }
+        expresion(mut r, x);
+    }
+    let dicha = dice(ref r.datos.llamadas, ref r.datos, f);
+    let cual = if dicha == 0 { tipos.solo(mut r.t.c.t, nombre) } else { dicha - 1 };
+    let suya = funcion_de(mut r, nombre, cual);
+    pon(mut r, Haz.Llama, suya, hay, f);
+}
+
+fn metodo(r: mut Traductor, n: U32) effects { alloc } {
+    let f = ficha(ref r.t.c, n);
+    let de = hijo(ref r.t.c, n, 0);
+    let en = enumeracion_en(mut r, de);
+    if en != 0 {
+        let cual = base.nombre_del_dato(mut r.t.c, n);
+        constructor(mut r, n, en - 1, cual);
+        return;
+    }
+    let como = nombre_del_dato(ref r, n);
+    let escribe = escrito.expresion(ref r.t.c.l, de, 0);
+    if como == "take" {
+        let suya = cita(mut r, escribe.copy(), escribe + ".take()", 0);
+        match lugar(mut r, de) {
+            Some(l) => pon(mut r, Haz.Toma, l.hueco, l.camino, f),
+            None => {
+                expresion(mut r, de);
+                pon(mut r, Haz.Toma, ninguno(), 0, f);
+            },
+        }
+        r.da.instr[r.da.instr.len() - 1].c = suya;
+        return;
+    }
+    if es_trozo(mut r, de) { lee(mut r, de); } else { expresion(mut r, de); }
+    let hay = cuantos(ref r.t.c, n) - 1;
+    for k in 0..hay { expresion(mut r, argumento(ref r, n, k)); }
+    let mut cual = ninguno();
+    for k in 0..r.metodos.len() { if r.metodos[k].nombre == como { cual = k; } }
+    let destino = if como == "push" { escribe + ".push(…)" } else if como == "pop" { escribe + ".pop()" } else { "" };
+    let suya = cita(mut r, escribe, destino, if hay > 1 { hijo(ref r.t.c, n, 2) } else { 0 });
+    pon(mut r, Haz.Metodo, cual, hay, f);
+    r.da.instr[r.da.instr.len() - 1].c = suya;
+}
+
+fn binario(r: mut Traductor, n: U32) effects { alloc } {
+    let f = ficha(ref r.t.c, n);
+    let op = llano.signo(ref r.t.c.l, n);
+    expresion(mut r, hijo(ref r.t.c, n, 0));
+    if op == "and" or op == "or" {
+        let k = salto(mut r, Haz.SaltaSiNo);
+        if op == "and" { expresion(mut r, hijo(ref r.t.c, n, 1)); } else { constante(mut r, valores.logico(true), f); }
+        let fin = salto(mut r, Haz.Salta);
+        llega(mut r, k);
+        if op == "and" { constante(mut r, valores.logico(false), f); } else { expresion(mut r, hijo(ref r.t.c, n, 1)); }
+        llega(mut r, fin);
+        return;
+    }
+    expresion(mut r, hijo(ref r.t.c, n, 1));
+    for k in 0..r.compara.len() {
+        if r.compara[k] == op {
+            pon(mut r, Haz.Compara, k, 0, f);
+            return;
+        }
+    }
+    let mut cual: U32 = 0;
+    for k in 0..r.signos.len() { if r.signos[k] == op { cual = k; } }
+    // Las que dan la vuelta y las de bits necesitan su tipo. En una copia de una genérica, todas caben en el suyo.
+    let suyo = if cual > 4 {
+        tipo_de_cuenta(ref r, f)
+    } else if r.datos.generica {
+        let k = dice(ref r.datos.cuentas, ref r.datos, f);
+        if k == 0 { enteros.cualquiera() } else { k - 1 }
+    } else {
+        enteros.cualquiera()
+    };
+    pon(mut r, Haz.Cuenta, cual, suyo, f);
+}
+
+/// El tipo de la cuenta que hay en una ficha; si no se sabe, `I64`.
+fn tipo_de_cuenta(r: ref Traductor, f: U32) -> U32 {
+    let k = dice(ref r.todos.cuentas, ref r.todos, f);
+    if k == 0 { 7 } else { k - 1 }
+}
+
+fn segun(r: mut Traductor, n: U32) effects { alloc } {
+    expresion(mut r, hijo(ref r.t.c, n, 0));
+    let mut salen: List[U64] = [];
+    for k in 1..cuantos(ref r.t.c, n) {
+        let brazo = hijo(ref r.t.c, n, k);
+        let marca = abre(ref r);
+        let p = patron(mut r, hijo(ref r.t.c, brazo, 0));
+        pon(mut r, Haz.Encaja, p, 0, 0);
+        let no = aqui(ref r) - 1;
+        pon(mut r, Haz.Tira, 0, 0, 0);
+        expresion(mut r, hijo(ref r.t.c, brazo, 1));
+        cierra(mut r, marca);
+        salen.push(salto(mut r, Haz.Salta));
+        llega(mut r, no);
+    }
+    pon(mut r, Haz.NoEncaja, 0, 0, ficha(ref r.t.c, n));
+    for k in salen { llega(mut r, k); }
+}
+
+fn patron(r: mut Traductor, n: U32) -> U32 effects { alloc } {
+    let f = ficha(ref r.t.c, n);
+    let mut p = Patron { que: Pide.Todo, a: 0, dentro: [] };
+    match forma(ref r.t.c, n) {
+        Forma.PatronNombre => {
+            let x = base.nombre_de(mut r.t.c, n);
+            p.que = Pide.Liga;
+            p.a = declara(mut r, x);
+        },
+        Forma.PatronVariante => {
+            let suyos = r.t.c.l.arbol.nodos[n].dato;
+            p.que = Pide.Variante;
+            p.a = base.nombre_en(mut r.t.c, f + (suyos - 1) * 2);
+            for k in 0..cuantos(ref r.t.c, n) { p.dentro.push(patron(mut r, hijo(ref r.t.c, n, k))); }
+        },
+        Forma.PatronEntero => {
+            let menos = r.t.c.l.arbol.nodos[n].dato == 1;
+            let como = analizador.en_decimal(ref r.t.c.l.fichas[if menos { f + 1 } else { f }].texto);
+            let suyo = enteros.entero(menos, numero(ref como));
+            igual(mut r, mut p, valores.de_entero(ref suyo));
+        },
+        Forma.PatronTexto => {
+            let v = valores.de_texto(mut r.m, r.t.c.l.fichas[f].texto.copy());
+            igual(mut r, mut p, v);
+        },
+        Forma.PatronLogico => {
+            let si = r.t.c.l.fichas[f].texto == "true";
+            igual(mut r, mut p, valores.logico(si));
+        },
+        _ => {},
+    }
+    r.da.patrones.push(p);
+    r.da.patrones.len() - 1
+}
+
+fn igual(r: mut Traductor, p: mut Patron, v: Valor) effects { alloc } {
+    r.da.constantes.push(v);
+    p.que = Pide.Igual;
+    p.a = r.da.constantes.len() - 1;
+}
+
+/// Lo que mide un número escrito en decimal, que cabe en `U64`.
+fn numero(como: ref Text) -> U64 effects { alloc } {
+    match enteros.lee(ref como, enteros.cualquiera()) { Some(Ok(x)) => x.m, _ => 0 }
+}
+
+fn expresion(r: mut Traductor, n: U32) effects { alloc } {
+    let f = ficha(ref r.t.c, n);
+    match forma(ref r.t.c, n) {
+        Forma.Entero => {
+            let como = analizador.en_decimal(ref r.t.c.l.fichas[f].texto);
+            // Un literal en una genérica con `T: Num`, en su copia para decimales.
+            let en_copia = if r.datos.generica { dice(ref r.datos.decimales, ref r.datos, f) } else { 0 };
+            if en_copia == 0 {
+                constante(mut r, valores.natural(numero(ref como)), f);
+            } else {
+                constante(mut r, valores.decimal(numero(ref como).to_f64(), en_copia == 2), f);
+            }
+        },
+        Forma.Decimal => {
+            let x = en_f64(ref r.t.c.l.fichas[f].texto);
+            let de_32 = dice(ref r.todos.decimales, ref r.todos, f) == 2;
+            constante(mut r, valores.decimal(x, de_32), f);
+        },
+        Forma.Texto => {
+            let v = valores.de_texto(mut r.m, r.t.c.l.fichas[r.t.c.l.arbol.nodos[n].dato].texto.copy());
+            constante(mut r, v, f);
+        },
+        Forma.Logico => {
+            let si = r.t.c.l.fichas[f].texto == "true";
+            constante(mut r, valores.logico(si), f);
+        },
+        Forma.Unidad => unidad(mut r),
+        Forma.Variable => {
+            let x = base.nombre_de(mut r.t.c, n);
+            let suya = if x == r.m.nada { None } else { busca(ref r, x) };
+            match suya {
+                Some(suyo) => pon(mut r, Haz.Local, suyo, 0, f),
+                None => {
+                    let v = valores.nada(ref r.m);
+                    constante(mut r, v, f);
+                },
+            }
+        },
+        Forma.Presta => expresion(mut r, hijo(ref r.t.c, n, 0)),
+        Forma.Viejo => {
+            let mut suyo: U32 = 0;
+            for v in r.viejos { if v.nombre == n { suyo = v.hueco; } }
+            pon(mut r, Haz.Local, suyo, 0, f);
+        },
+        Forma.Elementos => {
+            let hay = cuantos(ref r.t.c, n);
+            for k in 0..hay { expresion(mut r, hijo(ref r.t.c, n, k)); }
+            pon(mut r, Haz.Lista, hay, 0, f);
+        },
+        Forma.Bloque => bloque(mut r, n),
+        Forma.Inseguro => bloque(mut r, hijo(ref r.t.c, n, 1)),
+        Forma.Unario => {
+            expresion(mut r, hijo(ref r.t.c, n, 0));
+            let op = r.t.c.l.fichas[f].texto.copy();
+            if op == "not" {
+                pon(mut r, Haz.No, 0, 0, f);
+            } else if op == "~" {
+                pon(mut r, Haz.AlReves, tipo_de_cuenta(ref r, f), 0, f);
+            } else {
+                pon(mut r, Haz.Menos, 0, 0, f);
+            }
+        },
+        Forma.Binario => binario(mut r, n),
+        Forma.Miembro => {
+            let de = hijo(ref r.t.c, n, 0);
+            let en = enumeracion_en(mut r, de);
+            let suyo = base.nombre_del_dato(mut r.t.c, n);
+            if en != 0 {
+                constructor(mut r, n, en - 1, suyo);
+            } else {
+                expresion(mut r, de);
+                pon(mut r, Haz.Campo, suyo, 0, f);
+            }
+        },
+        Forma.Indice => lee(mut r, n),
+        Forma.Intenta => {
+            expresion(mut r, hijo(ref r.t.c, n, 0));
+            let k = salto(mut r, Haz.Intenta);
+            r.vuelven.push(k);
+        },
+        Forma.RegistroDado => de_registro(mut r, n),
+        Forma.Llamada => llamada(mut r, n),
+        Forma.Metodo => metodo(mut r, n),
+        Forma.EnTexto => {
+            expresion(mut r, hijo(ref r.t.c, n, 0));
+            pon(mut r, Haz.EnTexto, 0, 0, f);
+        },
+        Forma.Si => {
+            expresion(mut r, hijo(ref r.t.c, n, 0));
+            let no = salto(mut r, Haz.SaltaSiNo);
+            bloque(mut r, hijo(ref r.t.c, n, 1));
+            let fin = salto(mut r, Haz.Salta);
+            llega(mut r, no);
+            let otro = hijo(ref r.t.c, n, 2);
+            if otro == 0 { unidad(mut r); } else { bloque(mut r, otro); }
+            llega(mut r, fin);
+        },
+        Forma.Mientras => mientras(mut r, n),
+        Forma.Para => recorre(mut r, n),
+        Forma.Segun => segun(mut r, n),
+        _ => unidad(mut r),
+    }
+}
+
+// --- las funciones ---
+
+/// Guarda lo que vale cada `old(…)` al entrar.
+fn guarda_viejos(r: mut Traductor, n: U32) effects { alloc } {
+    if n == 0 { return; }
+    let f = forma(ref r.t.c, n);
+    if f == Forma.Viejo {
+        expresion(mut r, hijo(ref r.t.c, n, 0));
+        pon(mut r, Haz.Copia, 0, 0, 0);
+        let suyo = hueco(mut r);
+        pon(mut r, Haz.Guarda, suyo, 0, 0);
+        r.viejos.push(Liga { nombre: n, hueco: suyo });
+        return;
+    }
+    let dentro = match f {
+        Forma.Bloque => false,
+        Forma.Si => false,
+        Forma.Segun => false,
+        Forma.Mientras => false,
+        Forma.Para => false,
+        Forma.Inseguro => false,
+        _ => true,
+    };
+    if dentro { for k in 0..cuantos(ref r.t.c, n) { guarda_viejos(mut r, hijo(ref r.t.c, n, k)); } }
+}
+
+/// Las condiciones de un contrato: las de `requires` o las de `ensures`.
+fn condiciones(r: ref Traductor, fun: U32, cuales: Forma) -> List[U32] effects { alloc } {
+    let lista = hijo(ref r.t.c, fun, 5);
+    let mut da: List[U32] = [];
+    for k in 0..cuantos(ref r.t.c, lista) {
+        let x = hijo(ref r.t.c, lista, k);
+        if forma(ref r.t.c, x) == cuales { da.push(x); }
+    }
+    da
+}
+
+fn mira_contrato(r: mut Traductor, n: U32, resultado: U32) effects { alloc } {
+    let cond = hijo(ref r.t.c, n, 0);
+    let con = hijo(ref r.t.c, n, 1);
+    expresion(mut r, cond);
+    let frase = if con == 0 { "" } else { r.t.c.l.fichas[r.t.c.l.arbol.nodos[con].dato].texto.copy() };
+    r.da.contratos.push(Contrato {
+        asegura: forma(ref r.t.c, n) == Forma.Asegura,
+        texto: if frase == "" { escrito.expresion(ref r.t.c.l, cond, 0) } else { frase.copy() },
+        frase: frase,
+        ficha: ficha(ref r.t.c, cond),
+    });
+    pon(mut r, Haz.Contrato, r.da.contratos.len() - 1, resultado, 0);
+}
+
+fn funcion(r: mut Traductor, cual: U64) effects { alloc } {
+    let Pedida { nombre, cual: _, suya } = r.pedidas[cual].copy();
+    let fun = base.declarada(ref r.t.c, nombre);
+    let f = ficha(ref r.t.c, fun);
+    let desde = aqui(ref r);
+    r.vivas = [];
+    r.tamanos = [];
+    r.viejos = [];
+    r.bucles = [];
+    r.vuelven = [];
+    r.huecos = 0;
+    r.tope = 0;
+    r.datos = sin_datos();
+    if suya > 0 {
+        let suyos = arboles(ref r.t, suya - 1);
+        let es_copia = tipos.cuantos(ref r.t.c.t, r.t.funciones[suya - 1].cual) > 0;
+        r.datos = datos(mut r.t, ref suyos, es_copia);
+    }
+    let recibe = hijo(ref r.t.c, fun, 2);
+    let hay = cuantos(ref r.t.c, recibe);
+    let mut params: List[Param] = [];
+    let mut huecos: List[U32] = [];
+    for k in 0..hay {
+        let p = hijo(ref r.t.c, recibe, k);
+        let x = base.nombre_de(mut r.t.c, p);
+        params.push(Param { nombre: x, modo: r.t.c.l.arbol.nodos[p].dato });
+        huecos.push(hueco(mut r));
+    }
+    // `N: Size`: el largo del Array que lo lleva.
+    for x in genericos.params_de_fn(mut r.t.c, fun) {
+        for k in 0..hay {
+            let p = base.tipo_en(mut r.t.c, hijo(ref r.t.c, hijo(ref r.t.c, recibe, k), 1));
+            if tipos.nombre(ref r.t.c.t, p) != r.t.c.t.s.array or tipos.cuantos(ref r.t.c.t, p) < 2 { continue; }
+            if tipos.nombre(ref r.t.c.t, tipos.arg(ref r.t.c.t, p, 1)) != x { continue; }
+            let suyo = declara(mut r, x);
+            r.tamanos.push(Liga { nombre: x, hueco: suyo });
+            pon(mut r, Haz.Largo, huecos[k], suyo, 0);
+            break;
+        }
+    }
+    for k in 0..hay {
+        let tipo = base.tipo_en(mut r.t.c, hijo(ref r.t.c, hijo(ref r.t.c, recibe, k), 1));
+        pon(mut r, Haz.Local, huecos[k], 0, 0);
+        let empieza = aqui(ref r);
+        if params[k].modo == analizador.modo_propio() {
+            redondea(mut r, tipo);
+            if aqui(ref r) > empieza {
+                pon(mut r, Haz.Duplica, 0, 0, 0);
+                pon(mut r, Haz.Guarda, huecos[k], 0, 0);
+            }
+        }
+        comprueba(mut r, tipo, 0);
+        // Si no hay nada que mirar, sobra leerlo.
+        if aqui(ref r) == empieza { let _local = r.da.instr.pop(); } else { pon(mut r, Haz.Tira, 0, 0, 0); }
+        r.vivas.push(Liga { nombre: params[k].nombre, hueco: huecos[k] });
+    }
+    let aseguran = if r.contratos { condiciones(ref r, fun, Forma.Asegura) } else { [] };
+    if r.contratos {
+        for x in condiciones(ref r, fun, Forma.Requiere) { mira_contrato(mut r, x, 0); }
+        for x in aseguran { guarda_viejos(mut r, hijo(ref r.t.c, x, 0)); }
+    }
+    let cuerpo = hijo(ref r.t.c, fun, 6);
+    bloque(mut r, cuerpo);
+    let vuelven = r.vuelven.copy();
+    for k in vuelven { llega(mut r, k); }
+    pon(mut r, Haz.Recoge, 0, 0, 0);
+    pon(mut r, Haz.SinLlave, 0, 0, f);
+    let da = base.devuelve(mut r.t.c, fun);
+    let vale = genericos.vale(ref r.t.c, cuerpo);
+    redondea(mut r, da);
+    comprueba(mut r, da, if vale == 0 { f } else { ficha(ref r.t.c, vale) });
+    if not aseguran.is_empty() {
+        let x = nombres.numero(mut r.t.c.t.nombres, ref "result");
+        let suyo = declara(mut r, x);
+        pon(mut r, Haz.Duplica, 0, 0, 0);
+        pon(mut r, Haz.Guarda, suyo, 0, 0);
+        for x in aseguran { mira_contrato(mut r, x, suyo); }
+    }
+    pon(mut r, Haz.Vuelve, 0, 0, 0);
+    r.da.funciones.push(Funcion { nombre: nombre, params: params, desde: desde, huecos: r.tope });
+}
+
+/// Un programa traducido, con el montón que lleva sus constantes.
+pub type Traducido {
+    t: Tipador,
+    m: Monton,
+    codigo: Codigo,
+    /// Si hay alguna función `T: Num`: sin los tipos no se sabría qué números usa, y un error del tipador no lo deja ejecutar.
+    por_copias: Bool,
+}
+
+/// Traduce `main` y todo lo que se llama desde ella. `contratos`: si se comprueban.
+pub fn traduce(t: Tipador, contratos: Bool) -> Traducido effects { alloc } {
+    let mut t = t;
+    let m = valores.nuevo(mut t.c.t.nombres);
+    let mut por_copias = false;
+    let cosas = t.c.cosas.copy();
+    for n in cosas {
+        if forma(ref t.c, n) != Forma.Funcion { continue; }
+        for p in base.params_de(ref t.c, n) {
+            for k in 0..cuantos(ref t.c, p) {
+                if t.c.l.fichas[ficha(ref t.c, hijo(ref t.c, p, k))].texto == "Num" { por_copias = true; }
+            }
+        }
+    }
+    let mut todos: List[U32] = [];
+    if t.c.errores.is_empty() {
+        for k in 0..t.funciones.len() { for x in arboles(ref t, k) { todos.push(x); } }
+        for x in t.refinados { todos.push(x.pred); }
+    }
+    let sabe = datos(mut t, ref todos, false);
+    let mut r = Traductor {
+        t: t,
+        m: m,
+        da: Codigo {
+            instr: [],
+            constantes: [],
+            funciones: [],
+            caminos: [],
+            ordenes: [],
+            citas: [],
+            contratos: [],
+            patrones: [],
+        },
+        contratos: contratos,
+        por_copias: por_copias,
+        pedidas: [],
+        todos: sabe,
+        datos: sin_datos(),
+        vivas: [],
+        tamanos: [],
+        viejos: [],
+        huecos: 0,
+        tope: 0,
+        bucles: [],
+        vuelven: [],
+        signos: con_tipos.cuentas(),
+        compara: con_tipos.comparaciones(),
+        metodos: metodos(),
+    };
+    let main = nombres.numero(mut r.t.c.t.nombres, ref "main");
+    let solo = tipos.solo(mut r.t.c.t, main);
+    let _primera = funcion_de(mut r, main, solo);
+    let mut hechas: U64 = 0;
+    while hechas < r.pedidas.len() {
+        funcion(mut r, hechas);
+        hechas += 1;
+    }
+    let Traductor {
+        t,
+        m,
+        da,
+        contratos: _,
+        por_copias,
+        pedidas: _,
+        todos: _,
+        datos: _,
+        vivas: _,
+        tamanos: _,
+        viejos: _,
+        huecos: _,
+        tope: _,
+        bucles: _,
+        vuelven: _,
+        signos: _,
+        compara: _,
+        metodos: _,
+    } = r;
+    Traducido { t: t, m: m, codigo: da, por_copias: por_copias }
+}

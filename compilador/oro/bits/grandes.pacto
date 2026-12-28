@@ -1,0 +1,45 @@
+module grandes level 1
+
+// Un número escrito que no cabe en I64 es U64, y dos números escritos se comparan.
+
+fn u(x: U64) -> U64 { x }
+
+fn r(x: ref U64) -> U64 { x - 1 }
+
+fn elige[T: Copy](a: Bool, x: T, y: T) -> T { if a { x } else { y } }
+
+fn main(c: Key[Console]) effects { alloc, console.print } {
+    c.print(18446744073709551615);
+    c.print(f"{0xffff_ffff_ffff_ffff} {9223372036854775808}");
+    let x = 18446744073709551615;
+    c.print(x);
+    c.print(u(x) == 18446744073709551615);
+    c.print(r(ref x));
+    c.print(18446744073709551615 / 2 + 1);
+    c.print(9223372036854775807 * 1 == 9223372036854775807 or 3 < 4);
+    c.print(3 < 18446744073709551615 and 18446744073709551615 > 9223372036854775807);
+    c.print(~18446744073709551615);
+    c.print(18446744073709551615 >> 60);
+    c.print(18446744073709551615 & 255);
+    let l = [18446744073709551615, 1];
+    c.print(l);
+    c.print([1, 18446744073709551615]);
+    c.print(Some(18446744073709551615));
+    c.print(if l[1] == 1 { 18446744073709551615 } else { 3 });
+    c.print(if l[1] == 2 { 18446744073709551615 } else { 3 });
+    c.print(elige(true, x, 18446744073709551615));
+    // Con un menos delante, el menor de todos sí cabe.
+    c.print(-9223372036854775808);
+    let y = -9223372036854775808;
+    c.print(y);
+    c.print([-9223372036854775808, 1]);
+    c.print(-9223372036854775808 < 3);
+    c.print(3 == 3.to_text().len());
+    let z: U64 = 18446744073709551615 - 1;
+    c.print(z);
+    let pequeno: U8 = 255;
+    c.print(pequeno < 18446744073709551615);
+    c.print(pequeno == 300 or 300 < pequeno or pequeno < -1);
+    c.print(-1 < 18446744073709551615 and x > -1);
+    match x { 18446744073709551615 => c.print("el mayor"), _ => c.print("otro") }
+}
