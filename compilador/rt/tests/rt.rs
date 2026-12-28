@@ -53,8 +53,17 @@ fn trim_upper_split_como_el_interprete() {
     assert_eq!(textos(&l), ["a", "", "b"]);
 }
 
+/// La carpeta temporal de una prueba, que se borra al acabar.
+struct Base(PathBuf);
+
+impl Drop for Base {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_dir_all(&self.0);
+    }
+}
+
 /// Una carpeta temporal con `dentro.txt`, una subcarpeta, un enlace hacia fuera y `secreto.txt` al lado.
-fn carpeta(nombre: &str) -> (PathBuf, i32) {
+fn carpeta(nombre: &str) -> (Base, i32) {
     let base = std::env::temp_dir().join(format!("pacto-rt-{nombre}-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&base);
     let raiz = base.join("raiz");
@@ -63,7 +72,7 @@ fn carpeta(nombre: &str) -> (PathBuf, i32) {
     std::fs::write(base.join("secreto.txt"), "no").unwrap();
     std::os::unix::fs::symlink(base.join("secreto.txt"), raiz.join("enlace")).unwrap();
     std::fs::write(raiz.join("b.txt"), "").unwrap();
-    (base, abrir_carpeta(raiz.to_str().unwrap()))
+    (Base(base), abrir_carpeta(raiz.to_str().unwrap()))
 }
 
 fn leer(fd: i32, ruta: &str) -> (i32, String, String) {
@@ -107,9 +116,9 @@ fn write_text_no_sale() {
     let (base, fd) = carpeta("escribir");
     let mut e = Texto::VACIO;
     assert_eq!(unsafe { pacto_write_text(fd, &t("nuevo.txt"), &t("x"), &mut e) }, 0);
-    assert_eq!(std::fs::read_to_string(base.join("raiz/nuevo.txt")).unwrap(), "x");
+    assert_eq!(std::fs::read_to_string(base.0.join("raiz/nuevo.txt")).unwrap(), "x");
     assert_eq!(unsafe { pacto_write_text(fd, &t("../fuera.txt"), &t("x"), &mut e) }, 2);
-    assert!(!base.join("fuera.txt").exists());
+    assert!(!base.0.join("fuera.txt").exists());
 }
 
 /// Un texto con `cap` 0 y bytes es un literal en memoria estática: crecer lo copia sin liberarlo y soltarlo no
