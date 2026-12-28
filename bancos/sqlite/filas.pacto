@@ -3,7 +3,11 @@ module bancos.sqlite.filas
 use bibliotecas.sqlite
 use bibliotecas.sqlite.{Dato, Fallo}
 
-fn main(c: Key[Console], leer: Key[FsRead], escribir: Key[FsWrite]) -> Result[(), Fallo] effects { extern, console.print, alloc, fs.read, fs.write } {
+fn main(
+    c: Key[Console],
+    leer: Key[FsRead],
+    escribir: Key[FsWrite],
+) -> Result[(), Fallo] effects { extern, console.print, alloc, fs.read, fs.write } {
     let db = sqlite.abrir(ref leer, ref escribir, ref "banco.db")?;
     let nada: List[Dato] = [];
     sqlite.ejecutar(ref db, ref "drop table if exists t", ref nada)?;
@@ -24,8 +28,14 @@ fn main(c: Key[Console], leer: Key[FsRead], escribir: Key[FsWrite]) -> Result[()
         match sqlite.siguiente(ref db, ref q)? {
             None => { sigue = false; },
             Some(f) => {
-                match f[0] { Dato.Entero(n) => { suma += n; }, _ => {}, }
-                match f[1] { Dato.Texto(t) => { bytes += t.byte_len(); }, _ => {}, }
+                match f[0] {
+                    Dato.Entero(n) => { suma += n; },
+                    _ => {},
+                }
+                match f[1] {
+                    Dato.Texto(t) => { bytes += t.byte_len(); },
+                    _ => {},
+                }
             },
         }
     }

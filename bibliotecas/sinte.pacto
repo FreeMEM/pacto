@@ -17,7 +17,9 @@ pub type Sinte {
 }
 
 /// Abre un sintetizador, si hay un banco de sonidos en el sistema.
-pub fn abrir(frecuencia: U32) -> Option[Sinte] effects { extern, alloc } requires frecuencia >= 8000 and frecuencia <= 96000 "FluidSynth no llega a más" {
+pub fn abrir(frecuencia: U32) -> Option[Sinte] effects { extern, alloc }
+    requires frecuencia >= 8000 and frecuencia <= 96000 "FluidSynth no llega a más"
+{
     match unsafe "la función no guarda nada nuestro" { pacto_sinte_abre(frecuencia) } {
         Some(s) => Some(Sinte { s: s }),
         None => None,
@@ -42,6 +44,8 @@ pub fn suena(s: ref Sinte, sale: mut List[F32], desde: U64, n: U64, fuerza: F32)
 }
 
 /// Lo último que sonó en un canal.
-pub fn asoma(s: ref Sinte, canal: U64) -> F32 effects { extern } requires canal < 16 "MIDI tiene dieciséis canales" {
+pub fn asoma(s: ref Sinte, canal: U64) -> F32 effects { extern }
+    requires canal < 16 "MIDI tiene dieciséis canales"
+{
     unsafe "solo lee un número" { pacto_sinte_asoma(ref s.s, canal) }
 }

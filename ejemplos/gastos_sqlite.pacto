@@ -6,7 +6,11 @@ use bibliotecas.sqlite.{Dato, Db, Fallo}
 /// Apunta unos gastos en una base de datos de la carpeta y los suma. Cada vez que se ejecuta apunta tres más.
 fn apunta(db: ref Db) -> Result[I64, Fallo] effects { extern, alloc, fs.read, fs.write } {
     let nada: List[Dato] = [];
-    sqlite.ejecutar(ref db, ref "create table if not exists gastos (concepto text not null, centimos integer not null)", ref nada)?;
+    sqlite.ejecutar(
+        ref db,
+        ref "create table if not exists gastos (concepto text not null, centimos integer not null)",
+        ref nada,
+    )?;
     let poner = "insert into gastos values (?, ?)";
     sqlite.ejecutar(ref db, ref "begin", ref nada)?;
     let cafe = [Dato.Texto("Café"), Dato.Entero(180)];
@@ -19,9 +23,16 @@ fn apunta(db: ref Db) -> Result[I64, Fallo] effects { extern, alloc, fs.read, fs
     sqlite.entero(ref db, ref "select sum(centimos) from gastos", ref nada)
 }
 
-fn lista(c: ref Key[Console], db: ref Db) -> Result[(), Fallo] effects { extern, console.print, alloc, fs.read, fs.write } {
+fn lista(
+    c: ref Key[Console],
+    db: ref Db,
+) -> Result[(), Fallo] effects { extern, console.print, alloc, fs.read, fs.write } {
     let nada: List[Dato] = [];
-    let filas = sqlite.consultar(ref db, ref "select concepto, sum(centimos) from gastos group by 1 order by 2 desc", ref nada)?;
+    let filas = sqlite.consultar(
+        ref db,
+        ref "select concepto, sum(centimos) from gastos group by 1 order by 2 desc",
+        ref nada,
+    )?;
     for f in filas {
         match f[0] {
             Dato.Texto(t) => {
@@ -36,7 +47,11 @@ fn lista(c: ref Key[Console], db: ref Db) -> Result[(), Fallo] effects { extern,
     Ok(())
 }
 
-fn main(c: Key[Console], leer: Key[FsRead], escribir: Key[FsWrite]) -> Result[(), Fallo] effects { extern, console.print, alloc, fs.read, fs.write } {
+fn main(
+    c: Key[Console],
+    leer: Key[FsRead],
+    escribir: Key[FsWrite],
+) -> Result[(), Fallo] effects { extern, console.print, alloc, fs.read, fs.write } {
     let db = sqlite.abrir(ref leer, ref escribir, ref "gastos.db")?;
     let total = apunta(ref db)?;
     lista(ref c, ref db)?;
