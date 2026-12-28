@@ -94,7 +94,7 @@ fn enlaza_ppc(path: &str, ll: String, salida_a: &Path, destino: Destino, enlace:
     let mut palabras = gcc.split_whitespace();
     let mut cmd = Command::new(palabras.next().unwrap_or_default());
     // -ffp-contract=off: sin él, gcc suma y multiplica de una vez, sin redondear en medio, y no da lo mismo.
-    cmd.args(palabras).args(opciones).args(["-std=gnu99", "-O2", "-ffp-contract=off"]).arg(&objeto).arg(&apoyo);
+    cmd.args(palabras).args(opciones).args(["-std=gnu17", "-O2", "-ffp-contract=off"]).arg(&objeto).arg(&apoyo);
     cmd.args(&enlace.cflags).args(&enlace.trozos).arg("-o").arg(salida_a).args(&enlace.libs).arg("-lm");
     hazlo(&gcc, cmd.output())
 }
@@ -284,7 +284,7 @@ pub fn compilar(f: &Frente, path: &str, salida_a: &Path, destino: Destino, emiti
     let enlace = if emitir {
         bib::Enlace::default()
     } else {
-        bib::preparar(&tipado, &pacto_sintaxis::modulos::raiz_de(path, &prog.nombre)).map_err(|e| {
+        bib::preparar(&tipado, &pacto_sintaxis::modulos::raiz_de(path, &prog.nombre), destino.es_ppc().then(|| destino.nombre())).map_err(|e| {
             informe(&e);
             1
         })?

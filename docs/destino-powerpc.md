@@ -24,12 +24,17 @@ palabras delante: `podman run --rm -v $PWD:$PWD -w $PWD IMAGEN /ruta/ppc-amigaos
 Se pensó también en compilar `rt` con Rust y un destino a medida (`no_std`, `build-std`): obliga a un Rust de los de prueba y a rehacer
 la entrada y salida igualmente. El C es más corto y lo entiende el compilador que ya hay en cada sistema.
 
+- **Las letras.** Los dos sistemas escriben con un byte por letra (ISO 8859-1) los nombres de fichero y la consola, y Pacto, en UTF-8:
+  `apoyo.c` los pasa de uno a otro. A un fichero el texto va tal cual. Una letra que allí no existe sale como "?" en la consola, y un
+  nombre que la lleve da `NotFound`.
+- **Las bibliotecas de C** no tienen `pkg-config` allí: `[biblioteca.sqlite3.amigaos4]` en `pacto.toml` dice sus `libs` y sus `cflags`.
+  Las declaraciones se comprueban con las cabeceras de aquí. Un trozo de C del proyecto que no enlaza nada no necesita la tabla.
+
 ## Qué falta
 
-- En `apoyo.c`: `restrict`, `read_text`, lanzar programas, la red y `ruta_c`. Un programa que los use no enlaza, y se dice.
-- A medias: `--root`, `--deny` y `--allow` no se miran, las mayúsculas son ASCII y latinas, el reloj va en segundos y `par for` va en orden.
+- En `apoyo.c`: lanzar programas y la red. Un programa que los use no enlaza, y se dice.
+- A medias: `--root`, `--deny` y `--allow` no se miran, las mayúsculas son ASCII y latinas, y `par for` va en orden.
 - La llave de disco mira la ruta (ni `..`, ni `/` al principio, ni dispositivos), pero un enlace del disco puede llevar fuera.
 - El compilador escrito en Pacto (`propio/arranque.pacto`, `propio/genera.pacto` y `propio/orden.pacto`) no conoce estos destinos.
   Por eso falla la prueba `la_orden_hace_lo_mismo`: pide `--target ppc` y los dos ya no contestan igual. **Esta rama no se fusiona
   hasta añadirlos.**
-- Las tildes: Pacto escribe UTF-8 y la consola de AmigaOS 4 espera Latin-1.

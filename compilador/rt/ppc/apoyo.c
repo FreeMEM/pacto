@@ -1,7 +1,7 @@
 /* pacto-rt (compilador/rt/src) en C, para los sistemas que Rust no conoce: AmigaOS 4 y MorphOS. Hace lo mismo y con los mismos
    mensajes; al cambiar una hay que cambiar la otra. `pacto build` la lleva dentro y la compila con el gcc de cada sistema.
 
-   Falta, y lo dice el enlazador si un programa lo usa: `restrict`, lanzar programas, la red y lo de las bibliotecas de C.
+   Falta, y lo dice el enlazador si un programa lo usa: lanzar programas y la red.
    Se quedan a medias: las mayúsculas (ASCII y las latinas), el reloj (segundos enteros), `--root` y `--deny` (no se miran) y
    los hilos (`par for` se hace en orden, como en WebAssembly). Un enlace del disco puede llevar fuera de la carpeta.
 
@@ -16,7 +16,15 @@
 #include <stdlib.h>
 #include <string.h>
 #include <sys/stat.h>
+#include <sys/time.h>
 #include <time.h>
+#include <unistd.h>
+#if defined(__amigaos4__) || defined(__MORPHOS__)
+#define __USE_INLINE__                                                 /* (en AmigaOS 4, llamar como siempre: sin IDOS->) */
+#include <dos/dosextens.h>
+#include <proto/dos.h>
+#include <proto/exec.h>
+#endif
 
 typedef struct { uint8_t *ptr; uint64_t len, cap; } Texto;             /* (una List[T] es igual) */
 typedef char mide24[sizeof(Texto) == 24 ? 1 : -1];
@@ -30,7 +38,23 @@ static int64_t hechas;
 /* ---- salida, fallos y memoria ---- */
 
 static int a_errores;
-static void escribe(const void *p, size_t n) { fwrite(p, 1, n, a_errores ? stderr : stdout); }
+static void escribe(const void *p, size_t n) {
+    FILE *f = a_errores ? stderr : stdout;
+#if !defined(__linux__)
+    /* La consola de AmigaOS y MorphOS es de un byte por letra. A un fichero va tal cual. */
+    const uint8_t *q = p;
+    size_t i;
+    if (isatty(fileno(f))) {
+        for (i = 0; i < n; i++) {
+            uint8_t c = q[i];
+            if (c >= 0xC0) { c = c <= 0xC3 && i + 1 < n ? (uint8_t)(c << 6 | (q[i + 1] & 0x3F)) : '?'; while (i + 1 < n && (q[i + 1] & 0xC0) == 0x80) i++; }
+            putc(c, f);
+        }
+        return;
+    }
+#endif
+    fwrite(p, 1, n, f);
+}
 void pacto_a_errores(int32_t si) { fflush(stdout); if (!si) fflush(stderr); a_errores = si != 0; }
 
 static FIN void salir(int c) {
@@ -290,20 +314,50 @@ int32_t pacto_texto_parse_int(const Texto *t, int64_t *o, uint32_t li, uint32_t 
     return 1;
 }
 void pacto_texto_bytes(const Texto *t, Texto *o) { *o = copia(t->ptr, t->len); }
-int32_t pacto_bytes_utf8(const Texto *l, Texto *o) {
-    const uint8_t *p = l->ptr;
-    uint64_t i = 0, n = l->len;
+/* Hasta dónde es UTF-8: `n` si lo es entero. En `mide`, cuántos bytes sobran ahí, o 0 si es que falta el final. */
+static uint64_t hasta(const uint8_t *p, uint64_t n, int *mide) {
+    uint64_t i = 0;
     while (i < n) {
-        uint32_t c = p[i], v;
+        uint32_t c = p[i];
         int k = c < 0x80 ? 0 : c >= 0xC2 && c < 0xE0 ? 1 : (c & 0xF0) == 0xE0 ? 2 : c >= 0xF0 && c < 0xF5 ? 3 : -1, j;
-        if (k < 0 || (uint64_t)k >= n - i) return 0;
-        for (v = k ? c & (0x3F >> k) : c, j = 1; j <= k; j++) { if ((p[i + j] & 0xC0) != 0x80) return 0; v = v << 6 | (p[i + j] & 0x3F); }
-        if ((k == 2 && (v < 0x800 || (v >= 0xD800 && v < 0xE000))) || (k == 3 && (v < 0x10000 || v > 0x10FFFF))) return 0;
+        *mide = 1;
+        if (k < 0) return i;
+        for (j = 1; j <= k; j++) {
+            uint32_t d, lo = 0x80, hi = 0xBF;
+            *mide = 0;
+            if (i + j >= n) return i;
+            d = p[i + j];
+            if (j == 1) { if (c == 0xE0) lo = 0xA0; if (c == 0xED) hi = 0x9F; if (c == 0xF0) lo = 0x90; if (c == 0xF4) hi = 0x8F; }
+            *mide = j;
+            if (d < lo || d > hi) return i;
+        }
         i += k + 1;
     }
-    *o = copia(p, n);
+    return n;
+}
+int32_t pacto_bytes_utf8(const Texto *l, Texto *o) {
+    int m;
+    if (hasta(l->ptr, l->len, &m) != l->len) return 0;
+    *o = copia(l->ptr, l->len);
     return 1;
 }
+
+/* Con C: textos acabados en cero, y al revés. */
+int32_t pacto_texto_con_cero(const Texto *t, Texto *o) {
+    Texto c;
+    if (t->len && memchr(t->ptr, 0, (size_t)t->len)) return 0;
+    c.ptr = pacto_reserva(t->len + 1); c.len = c.cap = t->len + 1;
+    if (t->len) memcpy(c.ptr, t->ptr, (size_t)t->len);
+    c.ptr[t->len] = 0;
+    *o = c;
+    return 1;
+}
+int32_t pacto_texto_de_c_n(const uint8_t *p, uint64_t n, Texto *o) {
+    Texto t = vista(p, n);
+    if (n && (!p || n > 0x7fffffff)) return 0;
+    return pacto_bytes_utf8(&t, o);
+}
+int32_t pacto_texto_de_c(const uint8_t *p, Texto *o) { return p ? pacto_texto_de_c_n(p, strlen((const char *)p), o) : 0; }
 
 /* ---- las llaves: disco, consola y reloj ---- */
 
@@ -320,18 +374,50 @@ static int32_t falla(Texto *err) {
     *err = copia(m, strlen(m));
     return INVALIDO;
 }
-/* La ruta que pide el programa, sin "." ni "..", en `s`. */
-static int32_t ruta(const Texto *t, char *s, Texto *err) {
+/* AmigaOS y MorphOS escriben los nombres con un byte por letra (ISO 8859-1), y Pacto, en UTF-8. */
+#if defined(__linux__)
+static int de_aqui(char *s) { (void)s; return 1; }
+static Texto de_disco(const char *s) { return copia(s, strlen(s)); }
+#else
+/* Da 0 si lleva una letra que aquí no se puede escribir: no puede haber ningún fichero con ese nombre. */
+static int de_aqui(char *s) {
+    char *d = s;
+    for (; *s; s++) {
+        uint8_t c = (uint8_t)*s;
+        if (c >= 0x80) { if (c > 0xC3) return 0; c = (uint8_t)(c << 6 | (*++s & 0x3F)); }
+        *d++ = (char)c;
+    }
+    *d = 0;
+    return 1;
+}
+static Texto de_disco(const char *s) {
+    Texto t = { 0, 0, 0 };
+    for (; *s; s++) {
+        uint8_t c = (uint8_t)*s, b[2] = { (uint8_t)(0xC0 | c >> 6), (uint8_t)(0x80 | (c & 0x3F)) };
+        if (c < 0x80) pacto_texto_empuja(&t, &c, 1); else pacto_texto_empuja(&t, b, 2);
+    }
+    return t;
+}
+#endif
+
+/* Las carpetas de las llaves restringidas, desde aquella en la que se está. Una llave es su puesto; la 0 es la de siempre. */
+static char *carpetas[64] = { "" };
+static int cuantas_carpetas = 1;
+
+/* La ruta que pide el programa, sin "." ni "..", en `s`, desde la carpeta en la que se está. */
+static int32_t ruta8(int32_t llave, const Texto *t, char *s, Texto *err) {
     uint64_t i = 0;
-    size_t k = 0;
-    if (t->len >= LARGO) { errno = ENAMETOOLONG; return falla(err); }
-    if (t->len && (*t->ptr == '/' || memchr(t->ptr, 0, (size_t)t->len))) return NEGADO;
+    size_t k = strlen(carpetas[llave]), raiz = k;
+    if (t->len && memchr(t->ptr, 0, (size_t)t->len)) { *err = copia("file name contained an unexpected NUL byte", 42); return INVALIDO; }
+    if (k + 1 + t->len >= LARGO) { errno = ENAMETOOLONG; return falla(err); }
+    if (t->len && *t->ptr == '/') return NEGADO;
+    memcpy(s, carpetas[llave], k);
     while (i < t->len) {
         uint64_t j = i;
         while (j < t->len && t->ptr[j] != '/') j++;
         if (j - i == 2 && !memcmp(t->ptr + i, "..", 2)) {
-            if (!k) return NEGADO;
-            while (k && s[--k] != '/') {}
+            if (k == raiz) return NEGADO;
+            while (k > raiz && s[--k] != '/') {}
         } else if (j > i && !(j - i == 1 && t->ptr[i] == '.')) {
 #if !defined(__linux__)
             /* (un dispositivo o un volumen, y "*", que es la consola) */
@@ -346,14 +432,56 @@ static int32_t ruta(const Texto *t, char *s, Texto *err) {
     s[k] = 0;
     return BIEN;
 }
+/* Lo mismo, con el nombre como lo tiene el disco. */
+static int32_t ruta(int32_t llave, const Texto *t, char *s, Texto *err) {
+    int32_t mal = ruta8(llave, t, s, err);
+    if (!mal && !de_aqui(s)) return NO_ESTA;
+    return mal;
+}
+int32_t pacto_restrict(int32_t llave, const Texto *r, uint32_t li, uint32_t co, const uint8_t *f, uint64_t fl) {
+    static const char m[] = "restrict no puede salir de la carpeta de la llave";
+    char s[LARGO + 1], *p;
+    Texto err = { 0, 0, 0 };
+    int i;
+    /* (una ruta que no vale es una carpeta que no existe: se da una que no puede existir) */
+    switch (ruta8(llave, r, s, &err)) {
+        case NEGADO: trampa((const uint8_t *)"R0007", 5, m, sizeof m - 1, li, co, f, fl);
+        case INVALIDO: pacto_texto_libera(&err); strcpy(s, "\001");
+    }
+    for (i = 0; i < cuantas_carpetas; i++) if (!strcmp(carpetas[i], s)) return i;
+    if (cuantas_carpetas == 64 || !(p = malloc(strlen(s) + 1))) sin_memoria();
+    carpetas[cuantas_carpetas] = strcpy(p, s);
+    return cuantas_carpetas++;
+}
+/* `ruta_c`: la ruta entera de un fichero, para dársela a una biblioteca de C. El fichero puede no existir todavía. */
+int32_t pacto_ruta_c(int32_t llave, const Texto *r, Texto *o, Texto *err) {
+    static const char m[] = "la ruta no acaba en el nombre de un fichero";
+    char s[LARGO + 1], e[2 * LARGO + 2];
+    struct stat st;
+    int32_t mal = ruta(llave, r, s, err);
+    size_t k = (size_t)r->len;
+    if (mal) return mal;
+    if (!k || r->ptr[k - 1] == '/' || (r->ptr[k - 1] == '.' && (k == 1 || r->ptr[k - 2] == '/' || (r->ptr[k - 2] == '.' && (k == 2 || r->ptr[k - 3] == '/'))))) {
+        *err = copia(m, sizeof m - 1);
+        return INVALIDO;
+    }
+    if (!stat(s, &st) && S_ISDIR(st.st_mode)) { errno = EISDIR; return falla(err); }
+#if defined(__amigaos4__) || defined(__MORPHOS__)
+    if (!NameFromLock(((struct Process *)FindTask(0))->pr_CurrentDir, e, LARGO) || !AddPart(e, s, sizeof e)) { errno = ENOENT; return falla(err); }
+#else
+    if (!getcwd(e, LARGO)) return falla(err);
+    strcat(strcat(e, "/"), s);
+#endif
+    *o = de_disco(e);
+    return BIEN;
+}
 int32_t pacto_read_bytes(int32_t fd, const Texto *r, Texto *o, Texto *err) {
     char s[LARGO + 1];
     struct stat st;
     Texto t = { 0, 0, 0 };
-    int32_t mal = ruta(r, s, err);
+    int32_t mal = ruta(fd, r, s, err);
     FILE *f;
     long n;
-    (void)fd;
     if (mal) return mal;
     if (!stat(*s ? s : AQUI, &st) && S_ISDIR(st.st_mode)) { errno = EISDIR; return falla(err); }
     if (!(f = fopen(s, "rb"))) return falla(err);
@@ -368,11 +496,33 @@ int32_t pacto_read_bytes(int32_t fd, const Texto *r, Texto *o, Texto *err) {
     *o = t;
     return BIEN;
 }
+/* Un texto, con los saltos de línea de cualquier sistema hechos "\n". */
+int32_t pacto_read_text(int32_t fd, const Texto *r, Texto *o, Texto *err) {
+    Texto t = { 0, 0, 0 };
+    int32_t mal = pacto_read_bytes(fd, r, &t, err);
+    uint64_t i, k;
+    int m;
+    if (mal) return mal;
+    if ((i = hasta(t.ptr, t.len, &m)) != t.len) {
+        char b[80];
+        if (m) sprintf(b, "invalid utf-8 sequence of %d bytes from index %lu", m, (unsigned long)i);
+        else sprintf(b, "incomplete utf-8 byte sequence from index %lu", (unsigned long)i);
+        pacto_texto_libera(&t);
+        *err = copia(b, strlen(b));
+        return INVALIDO;
+    }
+    for (i = k = 0; i < t.len; i++) {
+        if (t.ptr[i] == '\r') { t.ptr[k++] = '\n'; if (i + 1 < t.len && t.ptr[i + 1] == '\n') i++; }
+        else t.ptr[k++] = t.ptr[i];
+    }
+    t.len = k;
+    *o = t;
+    return BIEN;
+}
 int32_t pacto_write_text(int32_t fd, const Texto *r, const Texto *c, Texto *err) {
     char s[LARGO + 1];
-    int32_t mal = ruta(r, s, err);
+    int32_t mal = ruta(fd, r, s, err);
     FILE *f;
-    (void)fd;
     if (mal) return mal;
     if (!(f = fopen(s, "wb"))) return falla(err);
     mal = c->len && fwrite(c->ptr, 1, (size_t)c->len, f) != c->len;
@@ -383,13 +533,12 @@ static int menor(const void *a, const void *b) { return pacto_texto_cmp(a, b); }
 int32_t pacto_list(int32_t fd, const Texto *r, Texto *o, Texto *err) {
     char s[LARGO + 1];
     Texto l = { 0, 0, 0 };
-    int32_t mal = ruta(r, s, err);
+    int32_t mal = ruta(fd, r, s, err);
     struct dirent *e;
     DIR *d;
-    (void)fd;
     if (mal) return mal;
     if (!(d = opendir(*s ? s : AQUI))) return falla(err);
-    while ((e = readdir(d))) if (strcmp(e->d_name, ".") && strcmp(e->d_name, "..")) empuja_en(&l, copia(e->d_name, strlen(e->d_name)));
+    while ((e = readdir(d))) if (strcmp(e->d_name, ".") && strcmp(e->d_name, "..")) empuja_en(&l, de_disco(e->d_name));
     closedir(d);
     if (l.len) qsort(l.ptr, (size_t)l.len, sizeof(Texto), menor);
     *o = l;
@@ -404,11 +553,15 @@ int32_t pacto_read_line(Texto *o) {
     if (!algo) return 0;
     while (t.len && t.ptr[t.len - 1] == '\r') t.len--;
     bien = pacto_bytes_utf8(&t, &u);
+#if !defined(__linux__)
+    /* (lo que se escribe en la consola no viene en UTF-8) */
+    if (!bien && !memchr(t.ptr, 0, (size_t)t.len)) { uint8_t z = 0; pacto_texto_empuja(&t, &z, 1); u = de_disco((char *)t.ptr); bien = 1; }
+#endif
     pacto_texto_libera(&t);
     if (bien) *o = u;
     return bien;
 }
-int64_t pacto_now_ms(void) { return (int64_t)time(0) * 1000; }
+int64_t pacto_now_ms(void) { struct timeval t; gettimeofday(&t, 0); return (int64_t)t.tv_sec * 1000 + t.tv_usec / 1000; }
 
 /* `par for`: sin hilos, en orden. */
 void pacto_par(void (*cuerpo)(const uint8_t *, uint64_t, uint64_t), const uint8_t *entorno, uint64_t desde, uint64_t n) { cuerpo(entorno, desde, desde + n); }

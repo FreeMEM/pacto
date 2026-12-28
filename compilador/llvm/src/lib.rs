@@ -49,6 +49,18 @@ impl Destino {
         }
     }
 
+    /// Cómo se llama en la orden y en `pacto.toml`.
+    pub fn nombre(self) -> &'static str {
+        match self {
+            Destino::X86_64 => "x86_64",
+            Destino::Aarch64 => "aarch64",
+            Destino::Wasm32 => "wasm32-wasip1",
+            Destino::AmigaOs4 => "amigaos4",
+            Destino::MorphOs => "morphos",
+            Destino::PpcLinux => "powerpc",
+        }
+    }
+
     pub fn de_nombre(n: &str) -> Option<Destino> {
         match n {
             "x86_64" | "x86-64" => Some(Destino::X86_64),
