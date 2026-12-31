@@ -1,0 +1,24 @@
+module casos_juntos_mal.sin_llaves level 1
+
+// Sin llaves se comprueba lo mismo que con ellas.
+fn da(x: U64) -> U64 {
+    match x { 0 => return, _ => return "uno" }
+    3
+}
+
+fn main(c: Key[Console]) effects { alloc, console.print } {
+    let fija = 1;
+    let mut l = [1, 2];
+    match l.pop() { Some(x) => fija = x, None => break }
+    for x in l {
+        match x {
+            1 => l = [3],
+            _ => {},
+        }
+    }
+    let n = match fija { 1 => l = [], _ => 3 };
+    let s = "a";
+    let mut t = "";
+    match fija { 1 => t = s, _ => t += 1 }
+    c.print(f"{s} {t} {n} {da(1)}");
+}

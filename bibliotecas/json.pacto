@@ -177,9 +177,10 @@ fn numero(l: ref List[U8], va: mut U64) -> Result[Json, Text] effects { alloc } 
         cifras(ref l, mut va)?;
     }
     if entero { if let Some(n) = en_entero(ref l, primera, va, primera > de) { return Ok(Json.Entero(n)); } }
-    match l[de..va].utf8().unwrap_or(
-        "",
-    ).parse_float() { Some(x) => Ok(Json.Decimal(x)), None => Err("ese número no cabe") }
+    match l[de..va].utf8().unwrap_or("").parse_float() {
+        Some(x) => Ok(Json.Decimal(x)),
+        None => Err("ese número no cabe"),
+    }
 }
 
 /// Lo que valen las cifras que hay desde `de` hasta `a`, si cabe en I64.
@@ -224,7 +225,7 @@ fn cadena(l: ref List[U8], va: mut U64) -> Result[Text, Text] effects { alloc } 
             114 => da.push(13),
             116 => da.push(9),
             117 => letra(ref l, mut va, mut da)?,
-            _ => { return Err("esa barra no quiere decir nada"); },
+            _ => return Err("esa barra no quiere decir nada"),
         }
         va += 1;
         desde = va;
@@ -303,7 +304,7 @@ pub fn en['a](j: ref['a] Json, clave: ref Text) -> ref['a] Json
             while son[k].clave != clave { k -= 1; }
             return ref son[k].valor;
         },
-        _ => { return ref j; },
+        _ => return ref j,
     }
 }
 
@@ -347,10 +348,10 @@ pub fn escribe(j: ref Json) -> Text effects { alloc } {
 /// Lo mismo, detrás de lo que ya hay en `da`. Un decimal infinito o que no es un número va como `null`: en JSON no los hay.
 pub fn pon(da: mut List[U8], j: ref Json) effects { alloc } {
     match j {
-        Json.Nulo => { da += "null".bytes(); },
-        Json.Logico(si) => { da += si.to_text().bytes(); },
-        Json.Entero(n) => { da += n.to_text().bytes(); },
-        Json.Decimal(x) => { da += (if x - x == 0.0 { x.to_text() } else { "null" }).bytes(); },
+        Json.Nulo => da += "null".bytes(),
+        Json.Logico(si) => da += si.to_text().bytes(),
+        Json.Entero(n) => da += n.to_text().bytes(),
+        Json.Decimal(x) => da += (if x - x == 0.0 { x.to_text() } else { "null" }).bytes(),
         Json.Texto(t) => comillas(mut da, ref t),
         Json.Lista(son) => {
             da.push(91);

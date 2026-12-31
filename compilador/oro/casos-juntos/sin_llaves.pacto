@@ -1,0 +1,101 @@
+module casos_juntos.sin_llaves level 1
+
+// Un caso de un match puede ser una asignación, un `return`, un `break` o un `continue`, sin llaves.
+enum Orden {
+    Suma(n: I64),
+    Pon(k: U64, v: I64),
+    Quita,
+    Salta,
+    Para,
+    Dobla,
+}
+
+type Caja {
+    total: I64,
+    l: List[I64],
+}
+
+type Pct = U8 where value <= 100
+
+fn cuanto(o: ref Orden) -> I64 {
+    match o {
+        Orden.Suma(n) => return n * 2,
+        Orden.Dobla | Orden.Salta => return 0,
+        _ => {},
+    }
+    -1
+}
+
+/// Un `return` que no da nada.
+fn solo(x: U64, v: mut U64) {
+    match x {
+        0 => v = 7,
+        1 => return,
+        _ => v += x,
+    }
+    v += 100;
+}
+
+fn haz(c: mut Caja, os: List[Orden]) -> U64 {
+    let mut veces: U64 = 0;
+    for o in os {
+        // Lo que da `pop` no lo usa nadie, y los demás no dan nada.
+        match o {
+            Orden.Suma(n) => c.total += n,
+            Orden.Pon(k, v) => c.l[k] = v,
+            Orden.Quita => c.l.pop(),
+            Orden.Salta => continue,
+            Orden.Para => break,
+            Orden.Dobla => (c.total) = if c.total > 9 { 9 } else { c.total * 2 },
+        }
+        veces += 1;
+    }
+    veces
+}
+
+fn main(c: Key[Console]) effects { alloc, console.print } {
+    let mut b = Caja { total: 1, l: [1, 2, 3] };
+    let os = [Orden.Suma(4), Orden.Salta, Orden.Pon(1, 9), Orden.Quita, Orden.Dobla, Orden.Para, Orden.Dobla];
+    let n = haz(mut b, os);
+    c.print(f"{b.total} {b.l} {n}");
+    c.print(f"{cuanto(ref Orden.Suma(3))} {cuanto(ref Orden.Salta)} {cuanto(ref Orden.Para)}");
+    let mut v: U64 = 1;
+    for k in 0..4 { solo(k, mut v); }
+    c.print(f"{v}");
+    // El bucle acaba en el caso que toca.
+    let mut u: U64 = 3;
+    let mut t = "";
+    while true {
+        match u {
+            0 => break,
+            2 => {
+                u -= 1;
+                t += "dos ";
+            },
+            _ => u -= 1,
+        }
+        t += f"{u} ";
+    }
+    c.print(t.trim());
+    // Con lo prestado, uno dentro de otro, y con todos los signos.
+    let mut o = Some(3);
+    match mut o { Some(x) => x *= 5, None => return }
+    let mut w = match o { Some(x) => x, None => return };
+    match w {
+        15 => match w % 2 { 0 => w = 0, _ => w <<= 2 },
+        _ => w |= 1,
+    }
+    c.print(f"{o} {w}");
+    // Un texto se entrega en el caso que lo usa.
+    let s = "a" + "b";
+    let mut da = "";
+    match w { 60 => da = s, _ => da = "otro" }
+    c.print(da);
+    // Al asignar se mira la condición del tipo, como siempre.
+    let mut p: Pct = 99;
+    match w {
+        60 => p += 2,
+        _ => {},
+    }
+    c.print(f"{p}");
+}

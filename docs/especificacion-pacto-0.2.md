@@ -166,6 +166,7 @@ fn apply_discount(price: U64, discount: Percent) -> U64
 - **Sacar o irse.** `let Some(x) = valor else { return; };` saca lo que lleva una variante (de `Option`, `Result` o una enumeración) y sigue; si es otra, hace lo del `else`, que tiene que acabar en `return`, `break` o `continue` (E0001). Vale lo mismo que un `match` con el resto del bloque en su brazo: de lo que devuelve una llamada, `x` es de uno; de una variable, un préstamo. `let Some(mut x)` deja cambiarla.
 - **Sacar y seguir.** `if let Some(x) = valor { } else { }` hace el bloque si el valor es de esa variante, con lo que lleva en `x`; el `else` no hace falta. Es un `match` con dos casos: el escrito y el resto, así que lo de una variable se presta y lo que devuelve una llamada es de uno, y también vale algo (`let n = if let Some(x) = v { x } else { 0 };`). Van seguidos con `else if let` y mezclados con `else if`. `while let Some(x) = lista.pop() { }` repite mientras lo sea, y vuelve a calcular el valor en cada vuelta. Detrás del `let` va una variante, como `Some(x)`, `Ok(x)` o `Dato.Texto(t)`: `Some(mut x)` deja cambiarla, `Some(3)` pide además que lleve un 3. No lleva más condiciones detrás con `and` ni `or` (E0001): para eso, otro `if` dentro.
 - **Cambiar lo que lleva una variante.** Con `mut` delante de lo que se mira, lo que sale del patrón es ese mismo sitio, prestado con `mut`: `if let Some(m) = mut cancion.motor { m.vueltas += 1; toca(mut m); }` cambia el motor que hay dentro de `cancion`, sin sacarlo ni copiarlo. Vale en `match mut lugar { }`, `if let … = mut lugar`, `while let … = mut lugar` y `let … = mut lugar else { }`, con cualquier patrón que dé nombres, también anidado. Lleva una variable que se pueda cambiar (E0402 si no) o una parte de ella (E0403 si no lo es), y sus índices se calculan una vez. Mientras se use alguno de esos nombres, el lugar solo se toca por ellos, ni para leerlo (E0505); otro campo del mismo registro, sí. Detrás de la última sentencia del caso que usa uno, queda libre: `if let Some(m) = mut c.motor { m.vueltas = 0; c.motor = None; }`. El lugar, y lo que lo lleva, no pueden tener una condición (E0707); la de lo que sale se mira en cuanto cambia. Dentro del patrón sobra el `mut` (E0001).
+- **Un caso que cambia algo o se va.** Lo que hace un caso de un `match` puede ser una asignación, un `return`, un `break` o un `continue`, sin llaves ni `;`: `match o { Orden.Suma(n) => total += n, Orden.Salta => continue, Orden.Para => return total, _ => {} }`. Vale lo mismo que `{ total += n; }`. Con más de una cosa, o con un `let`, un `for` o un `while`, van entre llaves.
 - **El valor que nadie usa.** En un `if`, un `match` o un bloque que es una sentencia, lo que da cada caso se tira, y puede ser distinto en cada uno: `match l.pop() { Some(x) => guarda(x), None => {} }` vale aunque `guarda` devuelva algo.
 - **Bucles.** `for i in 0..n { }` recorre un rango sin incluir `n`; `for x in lista { }` la recorre sin consumirla; `for i, x in lista { }` da además por cuál va, desde 0 y como `U64`; con `for mut x in lista { }` y `for i, mut x in lista { }` se cambia cada elemento (ver abajo); `while cond { }`. `break;` sale del bucle más cercano y `continue;` pasa a su vuelta siguiente; fuera de un bucle son un error (E0710). Entregar dentro algo de fuera es un error si después puede venir otra vuelta (E0504); con un `break` o un `return` detrás, no: `while true { if t.len() > 9 { return t; } … }`.
 - **Cambiar cada elemento.** En `for mut x in lista { }`, `x` es el elemento mismo, prestado con `mut`: `x.campo = 1`, `x = otro` y `f(mut x)` se quedan en la lista. Vale con una lista o un `Array` que se pueda cambiar (E0402 si no), o una parte de una variable, como `banda.voces`; de un temporal es E0403. Hasta que acaba el bucle, lo que se recorre solo se toca por `x`, ni para leerlo (E0505); otro campo del mismo registro, sí: `for mut v in banda.voces { v.alto += banda.tono; }`. Los índices del lugar se calculan una vez, antes de empezar. Si la lista, o algo que la lleva, tiene una condición, no compila (E0707), porque se miraría a medio cambiar; la de cada elemento se mira en cuanto cambia.
@@ -562,7 +563,7 @@ Códigos de salida de `pacto run`: 0 bien, 1 error al compilar o `main` devolvi�
 - **Medidas.** Líneas de 120 letras y sangría de 4 espacios. Un texto que no cabe se queda entero.
 - **Bloques.** Un bloque va en una línea si cabe, lleva una sola cosa y dentro no hay más de un bloque. Si se parte, se parten todos los de su `if`. El cuerpo de una función con contratos se parte siempre, y cada contrato va en su línea.
 - **Escaleras.** Un `if` con `else if` que solo da valores y no cabe salta delante de cada `else`.
-- **`match`.** En una línea si cabe y tiene uno o dos casos sin bloques; si no, un caso por línea. Los de `a | b` llenan la línea, y al saltar el `|` va delante.
+- **`match`.** En una línea si cabe y tiene uno o dos casos sin bloques; si no, un caso por línea, y solo si aun así no cabe se parte lo que se mira. Los de `a | b` llenan la línea, y al saltar el `|` va delante.
 - **Tipos.** Los campos de un `type`, uno por línea. Las variantes de un `enum`, también, salvo que quepan y ninguna lleve nada.
 - **Listas.** Lo que no cabe entre paréntesis, corchetes o llaves va uno por línea, con coma detrás del último. Una lista de números o de textos llena las líneas. Si una llamada lleva un solo argumento y ese ya se parte por dentro, va pegado a su paréntesis.
 - **Cuentas.** La que no cabe salta delante de cada signo de los que menos unen.
@@ -671,7 +672,7 @@ block      = "{" { stmt } [ expr ] "}" ;
 stmt       = "let" [ "mut" ] IDENT [ ":" type ] "=" expr ";"
            | "let" IDENT "=" "mut" expr ";"                             (* un sitio con nombre, para cambiarlo *)
            | "let" path "{" [ opened { "," opened } [ "," ] ] "}" "=" expr ";"   (* abre un registro *)
-           | place ( "=" | "+=" | "-=" | "*=" | "/=" | "%=" | "+%=" | "-%=" | "*%=" | "&=" | "|=" | "^=" | "<<=" | ">>=" ) expr ";"
+           | place asigna expr ";"
            | "let" pattern "=" expr "else" block ";"   (* una variante, con mut si se quiere: let Some(mut x) = … *)
            | "return" [ expr ] ";"
            | "break" ";" | "continue" ";"
@@ -680,6 +681,7 @@ stmt       = "let" [ "mut" ] IDENT [ ":" type ] "=" expr ";"
            | expr ";" | if | match | block ;
 opened     = [ "mut" ] IDENT | IDENT ":" [ "mut" ] ( IDENT | "_" ) ;
 place      = IDENT { "." IDENT | "[" expr "]" } ;
+asigna     = "=" | "+=" | "-=" | "*=" | "/=" | "%=" | "+%=" | "-%=" | "*%=" | "&=" | "|=" | "^=" | "<<=" | ">>=" ;
 
 expr       = or ;
 or         = and { "or" and } ;
@@ -703,7 +705,7 @@ primary    = INT | STRING | FSTRING | "true" | "false" | "(" ")" | "(" expr ")"
            | block | "unsafe" STRING block | if | match ;
 if         = "if" expr block [ "else" ( if | block ) ] ;
 match      = "match" expr "{" arm { "," arm } [ "," ] "}" ;
-arm        = pattern "=>" expr ;
+arm        = pattern "=>" ( expr | place asigna expr | "return" [ expr ] | "break" | "continue" ) ;
 pattern    = one { "|" one } ;
 one        = "_" | INT | "-" INT | STRING | "true" | "false" | IDENT
            | [ IDENT "." ] IDENT [ "(" pattern { "," pattern } ")" ] ;

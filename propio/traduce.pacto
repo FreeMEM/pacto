@@ -784,10 +784,10 @@ fn lugar(r: mut Traductor, n: U32) -> Option[Lugar] effects { alloc } {
 
 /// Deja arriba la dirección de un lugar.
 fn direccion(r: mut Traductor, n: U32) effects { alloc } {
-    match lugar(
-        mut r,
-        n,
-    ) { Some(l) => pon(mut r, Haz.Direccion, l.hueco, l.camino, ficha(ref r.t.c, n)), None => expresion(mut r, n) }
+    match lugar(mut r, n) {
+        Some(l) => pon(mut r, Haz.Direccion, l.hueco, l.camino, ficha(ref r.t.c, n)),
+        None => expresion(mut r, n),
+    }
 }
 
 fn cita(r: mut Traductor, var: Text, destino: Text) -> U32 effects { alloc } {
@@ -937,10 +937,7 @@ fn recorre(r: mut Traductor, n: U32) effects { alloc } {
     let cambia = fin == 0 and analizador.con_mut(ref r.t.c.l, n);
     let suya = if cambia { hueco(mut r) } else { 0 };
     if cambia {
-        match lugar(
-            mut r,
-            inicio,
-        ) {
+        match lugar(mut r, inicio) {
             Some(l) => pon(mut r, Haz.Direccion, l.hueco, l.camino, ficha(ref r.t.c, inicio)),
             None => expresion(mut r, inicio),
         }

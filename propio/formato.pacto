@@ -217,7 +217,7 @@ fn forma(e: ref Escritor, n: U32) -> Forma { e.a.nodos[n].forma }
 fn dato(e: ref Escritor, n: U32) -> U64 { e.a.nodos[n].dato }
 
 /// Cuántos bloques hay unos dentro de otros en cada nodo.
-fn mide_fondos(a: ref Arbol) -> List[U32] effects { alloc } {
+fn mide_fondos(a: ref Arbol, f: ref List[Ficha]) -> List[U32] effects { alloc } {
     let mut fondo: List[U32] = [];
     for n in 0..a.nodos.len() {
         let mut mas: U32 = 0;
@@ -225,7 +225,7 @@ fn mide_fondos(a: ref Arbol) -> List[U32] effects { alloc } {
             let suyo = fondo[analizador.hijo(ref a, n, k)];
             if suyo > mas { mas = suyo; }
         }
-        let es = a.nodos[n].forma in [Forma.Bloque, Forma.Segun];
+        let es = a.nodos[n].forma in [Forma.Bloque, Forma.Segun] and not analizador.sin_llaves(ref f, ref a.nodos[n]);
         fondo.push(if es { mas + 1 } else { mas });
     }
     fondo
@@ -264,8 +264,15 @@ fn lista(e: mut Escritor, n: U32, primero: U64, siempre: Bool, separa: Bool, bla
         pon(mut e);
         return ();
     }
-    let orilla = if separa { Que.Linea } else { Que.Pegada };
     let g = abre(mut e, siempre, false);
+    por_dentro(mut e, n, primero, separa, blancas);
+    cierra(mut e, g);
+}
+
+/// Lo de una lista y su cierre, dentro del grupo de quien la lleva.
+fn por_dentro(e: mut Escritor, n: U32, primero: U64, separa: Bool, blancas: Bool) effects { alloc } {
+    let hasta = cuantos(ref e, n);
+    let orilla = if separa { Que.Linea } else { Que.Pegada };
     pieza(mut e, Que.Mete);
     let llena = forma(ref e, n) == Forma.Elementos and son_literales(ref e, n);
     if primero < hasta { salto(mut e, orilla, false); }
@@ -282,7 +289,6 @@ fn lista(e: mut Escritor, n: U32, primero: U64, siempre: Bool, separa: Bool, bla
     pieza(mut e, Que.Saca);
     salto(mut e, orilla, false);
     pon(mut e);
-    cierra(mut e, g);
 }
 
 /// Si una lista lleva solo números, textos y cosas así, sin cuentas.
@@ -324,6 +330,12 @@ fn bloque(e: mut Escritor, n: U32) effects { alloc } {
 }
 
 fn sentencia(e: mut Escritor, n: U32) effects { alloc } {
+    sin_punto(mut e, n);
+    if forma(ref e, n) != Forma.Suelta or dato(ref e, n) == 1 { pon(mut e); }
+}
+
+/// Una sentencia, sin su `;`.
+fn sin_punto(e: mut Escritor, n: U32) effects { alloc } {
     match forma(ref e, n) {
         Forma.Let => {
             pon_y_espacio(mut e);
@@ -336,7 +348,6 @@ fn sentencia(e: mut Escritor, n: U32) effects { alloc } {
             espacio(mut e);
             pon_y_espacio(mut e);
             expresion(mut e, hijo(ref e, n, 2));
-            pon(mut e);
         },
         Forma.Alias => {
             pon_y_espacio(mut e);
@@ -345,7 +356,6 @@ fn sentencia(e: mut Escritor, n: U32) effects { alloc } {
             pon_y_espacio(mut e);
             pon_y_espacio(mut e);
             expresion(mut e, hijo(ref e, n, 2));
-            pon(mut e);
         },
         Forma.Abre => {
             pon_y_espacio(mut e);
@@ -356,21 +366,18 @@ fn sentencia(e: mut Escritor, n: U32) effects { alloc } {
             espacio(mut e);
             pon_y_espacio(mut e);
             expresion(mut e, hijo(ref e, n, 2));
-            pon(mut e);
         },
         Forma.Saca => {
             encaja(mut e, n, false);
             espacio(mut e);
             pon_y_espacio(mut e);
             bloque(mut e, hijo(ref e, n, 2));
-            pon(mut e);
         },
         Forma.Asigna => {
             expresion(mut e, hijo(ref e, n, 0));
             espacio(mut e);
             pon_y_espacio(mut e);
             expresion(mut e, hijo(ref e, n, 1));
-            pon(mut e);
         },
         Forma.Retorna => {
             pon(mut e);
@@ -378,17 +385,10 @@ fn sentencia(e: mut Escritor, n: U32) effects { alloc } {
                 espacio(mut e);
                 expresion(mut e, hijo(ref e, n, 0));
             }
-            pon(mut e);
         },
-        Forma.Suelta => {
-            expresion(mut e, hijo(ref e, n, 0));
-            if dato(ref e, n) == 1 { pon(mut e); }
-        },
-        // `break;` y `continue;`.
-        _ => {
-            pon(mut e);
-            pon(mut e);
-        },
+        Forma.Suelta => expresion(mut e, hijo(ref e, n, 0)),
+        // `break` y `continue`.
+        _ => pon(mut e),
     }
 }
 
@@ -462,10 +462,7 @@ fn esta(e: mut Escritor, n: U32, doble: Bool) effects { alloc } {
 fn argumentos(e: mut Escritor, n: U32) effects { alloc } {
     if cuantos(ref e, n) == 2 and not hay_comentario(ref e) {
         let solo = hijo(ref e, n, 1);
-        let pegado = match forma(
-            ref e,
-            hijo(ref e, solo, 0),
-        ) {
+        let pegado = match forma(ref e, hijo(ref e, solo, 0)) {
             Forma.Llamada | Forma.Metodo | Forma.RegistroDado | Forma.Elementos | Forma.Si | Forma.Segun
             | Forma.Bloque => true,
             _ => false,
@@ -615,7 +612,13 @@ fn escribe(e: mut Escritor, n: U32, doble: Bool) effects { alloc } {
             pon_y_espacio(mut e);
             bloque(mut e, hijo(ref e, n, 1));
         },
-        Forma.Bloque => bloque(mut e, n),
+        Forma.Bloque => {
+            if analizador.sin_llaves(ref e.f, ref e.a.nodos[n]) {
+                sin_punto(mut e, hijo(ref e, n, 0));
+            } else {
+                bloque(mut e, n);
+            }
+        },
         Forma.Binario => cuenta(mut e, n, doble),
         Forma.Esta => esta(mut e, n, doble),
         Forma.Encaja => encaja(mut e, n, doble),
@@ -672,11 +675,18 @@ fn escribe(e: mut Escritor, n: U32, doble: Bool) effects { alloc } {
         },
         Forma.Si => si(mut e, n),
         Forma.Segun => {
+            // Si no cabe, salta antes entre los casos que en lo que se mira.
+            let g = abre(mut e, segun_salta(ref e, n), false);
             pon_y_espacio(mut e);
             condicion(mut e, hijo(ref e, n, 0));
             espacio(mut e);
             pon(mut e);
-            lista(mut e, n, 1, segun_salta(ref e, n), true, true);
+            if cuantos(ref e, n) > 1 or hay_comentario(ref e) {
+                por_dentro(mut e, n, 1, true, true);
+            } else {
+                pon(mut e);
+            }
+            cierra(mut e, g);
         },
         Forma.Mientras => {
             pon_y_espacio(mut e);
@@ -1063,7 +1073,7 @@ fn cabe(h: ref Hoja, i: U64, fin: U64) -> Bool {
             Que.Cierra => { if dentro > 0 { dentro -= 1; } },
             Que.Linea | Que.Pegada | Que.Relleno => { if dentro == 0 { return true; } },
             Que.Coma => { if dentro == 0 { hasta += 1; } },
-            Que.Dura | Que.Entre | Que.Comenta | Que.Aparte => { return true; },
+            Que.Dura | Que.Entre | Que.Comenta | Que.Aparte => return true,
             _ => {},
         }
         hasta += h.ocupa[k + 1] - h.ocupa[k];
@@ -1158,15 +1168,15 @@ fn coloca(b: List[U8], piezas: List[Pieza]) -> List[U8] effects { alloc } {
                 h.sale.push(desde);
                 h.columna += 1;
             },
-            Que.Espacio => { h.espacio = true; },
+            Que.Espacio => h.espacio = true,
             Que.Coma => {
                 if salta {
                     h.sale.push(44);
                     h.columna += 1;
                 }
             },
-            Que.Mete => { h.sangria += 1; },
-            Que.Saca => { h.sangria -= 1; },
+            Que.Mete => h.sangria += 1,
+            Que.Saca => h.sangria -= 1,
             Que.Abre => modos.push(if salta { modo_de(ref h, i) } else { Modo.Seguido }),
             Que.Cierra => {
                 if modo != Modo.Seguido { h.partida = h.van; }
@@ -1182,7 +1192,7 @@ fn coloca(b: List[U8], piezas: List[Pieza]) -> List[U8] effects { alloc } {
                     h.espacio = true;
                 }
             },
-            Que.Empieza => { empieza = h.sale.len(); },
+            Que.Empieza => empieza = h.sale.len(),
             Que.Comenta => {
                 h.espacio = true;
                 copia(mut h, desde, hasta);
@@ -1251,7 +1261,7 @@ pub fn da_forma(fuente: ref Text) -> Result[Text, Fallo] effects { alloc } {
     let Leido { fichas, mut comentarios, arbol } = analizador.analiza(ref fuente)?;
     let b = fuente.bytes();
     recorta(ref b, mut comentarios);
-    let fondo = mide_fondos(ref arbol);
+    let fondo = mide_fondos(ref arbol, ref fichas);
     let mut e = Escritor {
         f: fichas,
         c: comentarios,
