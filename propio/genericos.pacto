@@ -83,6 +83,14 @@ pub fn es_num(c: ref Comprobador, t: U32) -> Bool {
     t != 0 and tipos.cuantos(ref c.t, t) == 0 and c.d.numeros.contains(tipos.nombre(ref c.t, t))
 }
 
+/// Si la función que se declara en `n` tiene algún `T: Num`.
+pub fn con_num(c: ref Comprobador, n: U32) -> Bool effects { alloc } {
+    any(
+        any(c.l.fichas[ficha(ref c, hijo(ref c, p, k))].texto == "Num" for k in 0..cuantos(ref c, p))
+        for p in params_de(ref c, n)
+    )
+}
+
 /// Si es el nombre de un número, también de uno sin tipo.
 pub fn es_numero(c: ref Comprobador, n: U32) -> Bool {
     tipos.es_entero(ref c.t, n) or tipos.es_decimal(ref c.t, n) or n == c.t.s.entero or n == c.t.s.decimal

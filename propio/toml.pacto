@@ -68,9 +68,7 @@ fn es_de_clave(c: U8) -> Bool { es_cifra(c) or c in 97..=122 or c in 65..=90 or 
 fn es_de_control(c: U8) -> Bool { c < 32 and c != 9 or c == 127 }
 
 fn mal(l: ref Lector, mensaje: Text) -> Fallo {
-    let mut linea: U64 = 1;
-    for k in 0..l.i { if k < l.b.len() and l.b[k] == 10 { linea += 1; } }
-    Fallo { mensaje, linea }
+    Fallo { mensaje, linea: 1 + count(k < l.b.len() and l.b[k] == 10 for k in 0..l.i) }
 }
 
 // --- espacios ---

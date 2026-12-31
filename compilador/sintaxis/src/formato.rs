@@ -57,7 +57,7 @@ fn fmt(e: &Expr, parent: u8) -> String {
             format!("{nombre} {{ {} }}", campos.iter().map(|(n, v, p)| if v.pos == *p { n.clone() } else { format!("{n}: {}", fmt(v, 0)) }).collect::<Vec<_>>().join(", "))
         }
         ExprK::Block(b) if let Some(c) = b.cada() => format!("[{}]", fmt_cada(&c)),
-        ExprK::Block(b) if let Some((todos, c)) = b.alguno() => format!("{}({})", if todos { "all" } else { "any" }, fmt_cada(&c)),
+        ExprK::Block(b) if let Some((cual, c)) = b.resume() => format!("{cual}({})", fmt_cada(&c)),
         // `x in …`, si `x` no es una variable (`analizar::esta`).
         ExprK::Match { subj, brazos } if e.es_in() => {
             let s = format!("{} in {}", fmt(subj, 4), en_que(&brazos[0].cuerpo));

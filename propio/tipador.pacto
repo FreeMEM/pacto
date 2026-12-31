@@ -44,6 +44,8 @@ pub type Tipador {
     da: U32,
     presta: Bool,
     viejos: List[U32],
+    /// Si tiene algún `T: Num`.
+    con_num: Bool,
 
     funciones: List[Funcion],
     refinados: List[Refinado],
@@ -653,7 +655,7 @@ fn elementos(t: mut Tipador, n: U32, esp: U32) -> U32 effects { alloc } {
 /// que toma. Se mira con su `menos`: -128 cabe en un `I8`, y 128 no.
 fn entero(t: mut Tipador, n: U32, menos: Bool, esp: U32, f: U32) -> U32 effects { alloc } {
     let suya = ficha(ref t.c, n);
-    let como = analizador.en_decimal(ref t.c.l.fichas[suya].texto);
+    let como = llano.cifras(ref t.c.l, n);
     let b = base_de(mut t, esp);
     // Un literal en una genérica con `T: Num`, en su copia para decimales.
     if es_decimal(ref t, b) { return numero(mut t, Que.Decimal, b, suya, como); }
@@ -1637,7 +1639,47 @@ fn mete_en_cada(t: mut Tipador, n: U32) -> U32 effects { alloc } {
     pon(mut t, Que.Metodo, t.c.t.b.unidad, ficha(ref t.c, n), como, [r, x])
 }
 
+/// El bloque de un `sum(v for x in l)` o un `count(…)`. El tipo de la suma lo dice lo que se suma (`suma_en`), que va detrás de
+/// ella.
+fn suma(t: mut Tipador, n: U32) -> U32 effects { alloc } {
+    let f = ficha(ref t.c, n);
+    let antes = t.vivas.len();
+    let hace = hijo(ref t.c, n, 0);
+    let nombre = nombre_de(mut t.c, hijo(ref t.c, hace, 0));
+    let v = declara(mut t, nombre, 0, true, Clase.Propia, f);
+    let para = sentencia(mut t, hijo(ref t.c, n, 1));
+    let suyo = t.locales[v].tipo;
+    let cero = expresion(mut t, hijo(ref t.c, hace, 2), suyo, true);
+    let hace = pon(mut t, Que.Let, suyo, f, v, [cero]);
+    let da = expresion(mut t, hijo(ref t.c, n, 2), 0, true);
+    olvida(mut t, antes);
+    pon(mut t, Que.Bloque, suyo, f, 1, [hace, para, da])
+}
+
+fn suma_en(t: mut Tipador, n: U32) -> U32 effects { alloc } {
+    let f = ficha(ref t.c, n);
+    let destino = hijo(ref t.c, n, 0);
+    let que = hijo(ref t.c, hijo(ref t.c, n, 1), 1);
+    let u64 = t.c.t.b.u64;
+    let i64 = t.c.t.b.i64;
+    let esp = if llano.es_la_cuenta(ref t.c.l, hijo(ref t.c, n, 1)) { u64 } else { 0 };
+    let x = expresion(mut t, que, esp, false);
+    let b = base_de(mut t, de_tipo(ref t, x));
+    let suyo = if es_decimal(ref t, b) or es_entero(ref t, b) and t.con_num { b }
+        else if es_entero(ref t, b) and escribe(ref t, b).starts_with("U") { u64 }
+        else { i64 };
+    let x = lleva(mut t, x, suyo, ficha(ref t.c, que));
+    let nombre = nombre_de(mut t.c, destino);
+    let v = busca(ref t, nombre) - 1;
+    t.locales[v].tipo = suyo;
+    let d = expresion(mut t, destino, 0, false);
+    let a = expresion(mut t, destino, 0, false);
+    let suma = pon(mut t, Que.Cuenta, suyo, f, 0, [a, x]);
+    pon(mut t, Que.Asigna, suyo, f, 0, [d, suma])
+}
+
 fn bloque(t: mut Tipador, n: U32, esp: U32, consume: Bool) -> U32 effects { alloc } {
+    if llano.es_de_suma(ref t.c.l, n) { return suma(mut t, n); }
     if llano.lo_que_repite(ref t.c.l, n) != 0 { return cada(mut t, n, esp); }
     let f = ficha(ref t.c, n);
     let antes = t.vivas.len();
@@ -1701,6 +1743,7 @@ fn sentencia(t: mut Tipador, n: U32) -> U32 effects { alloc } {
         },
         Forma.Abre => abre(mut t, n),
         Forma.Asigna => {
+            if llano.es_suma(ref t.c.l, n) { return suma_en(mut t, n); }
             let destino = hijo(ref t.c, n, 0);
             let valor = hijo(ref t.c, n, 1);
             let d = expresion(mut t, destino, 0, false);
@@ -1831,6 +1874,7 @@ fn funcion(t: mut Tipador, n: U32, cual: U32) effects { alloc } {
     t.locales = [];
     t.vivas = [];
     t.viejos = [];
+    t.con_num = genericos.con_num(ref t.c, n);
     let f = ficha(ref t.c, n);
     let escrito_da = base.devuelve(mut t.c, n);
     t.da = tipos.sustituye(mut t.c.t, escrito_da, ref t.params, ref t.valen);
@@ -1971,6 +2015,7 @@ pub fn tipa(c: Comprobador) -> Tipador effects { alloc } {
         da: 0,
         presta: false,
         viejos: [],
+        con_num: false,
         funciones: [],
         refinados: [],
         registros: [],

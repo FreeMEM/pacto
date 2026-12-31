@@ -622,7 +622,10 @@ impl<'p> Interprete<'p> {
                         let a = if junto {
                             let l = self.place(destino, env)?;
                             let a = self.get(&l)?;
-                            self.cambia(izq.pos, &a)?;
+                            // La de un `sum(…)` está donde el bloque: lo que le toca al bloque no es suyo.
+                            if !matches!(&izq.k, ExprK::Var(n) if n == HAY) {
+                                self.cambia(izq.pos, &a)?;
+                            }
                             sitio = Some(l);
                             a
                         } else {
@@ -655,7 +658,7 @@ impl<'p> Interprete<'p> {
                     root = base;
                 }
                 let ExprK::Var(rn) = &root.k else { return Ok(()) };
-                // Lo que contesta un `any(…)` no tiene nombre: no se cuenta como cambia.
+                // Lo que contesta un `any(…)` o un `sum(…)` no tiene nombre: no se cuenta como cambia.
                 if rn == HAY {
                     return Ok(());
                 }

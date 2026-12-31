@@ -162,8 +162,9 @@ fn esta(l: ref Leido, a: mut Arbol, n: U32) -> U32 effects { alloc } {
     if dato % 2 == 1 { pon(mut a, Forma.Unario, ficha - 1, 0, [da]) } else { da }
 }
 
-/// El bloque en el que no hay más que la sentencia `x;`.
+/// El bloque en el que no hay más que la sentencia `x;`, o la asignación `x`.
 fn solo(a: mut Arbol, ficha: U32, x: U32) -> U32 effects { alloc } {
+    if a.nodos[x].forma == Forma.Asigna { return pon(mut a, Forma.Bloque, ficha, 0, [x]); }
     let suelta = pon(mut a, Forma.Suelta, ficha, 1, [x]);
     pon(mut a, Forma.Bloque, ficha, 0, [suelta])
 }
@@ -186,6 +187,7 @@ fn cada(l: ref Leido, a: mut Arbol, n: U32) -> U32 effects { alloc } {
 /// `hay` que se llama `(`: no se puede escribir. En `all`, `hay` empieza en `true` y es `false` si alguno no cumple `c`.
 fn alguno(l: ref Leido, a: mut Arbol, n: U32) -> U32 effects { alloc } {
     let ficha = l.arbol.nodos[n].ficha;
+    if l.fichas[ficha - 1].texto in ["count", "sum"] { return suma(ref l, mut a, n); }
     let suya = del_for(ref l, n);
     let todos = l.fichas[ficha - 1].texto == "all";
     let c = pasa(ref l, mut a, analizador.hijo(ref l.arbol, n, 1));
@@ -198,6 +200,25 @@ fn alguno(l: ref Leido, a: mut Arbol, n: U32) -> U32 effects { alloc } {
     let mira = pon(mut a, Forma.Si, suya, 0, if todos { [c, nada, sabe] } else { [c, sabe, 0] });
     let nace = pon(mut a, Forma.Logico, ficha, if todos { 2 } else { 1 }, []);
     repite(ref l, mut a, n, 2, nace, mira)
+}
+
+/// `sum(v for x in l if si)` es `{ let mut hay = 0; for x in l { if si { hay += v; } } hay }`, y `count(c for x in l if si)`, lo
+/// mismo con `if c { hay += 1; }`. La cuenta está en su nombre.
+fn suma(l: ref Leido, a: mut Arbol, n: U32) -> U32 effects { alloc } {
+    let ficha = l.arbol.nodos[n].ficha;
+    let suya = del_for(ref l, n);
+    let cuenta = l.fichas[ficha - 1].texto == "count";
+    let v = pasa(ref l, mut a, analizador.hijo(ref l.arbol, n, 1));
+    let hay = pon(mut a, Forma.Variable, ficha, 0, []);
+    let mas = if cuenta { pon(mut a, Forma.Entero, ficha, 2, []) } else { v };
+    let mas = pon(mut a, Forma.Binario, ficha - 1, 2, [hay, mas]);
+    let mut hace = pon(mut a, Forma.Asigna, ficha - 1, 0, [hay, mas]);
+    if cuenta {
+        let dentro = pon(mut a, Forma.Bloque, suya, 0, [hace]);
+        hace = pon(mut a, Forma.Si, suya, 0, [v, dentro, 0]);
+    }
+    let cero = pon(mut a, Forma.Entero, suya, 1, []);
+    repite(ref l, mut a, n, 2, cero, hace)
 }
 
 /// La ficha del `for` de un `[v for x in l]` o un `any(…)`.
@@ -245,44 +266,95 @@ pub fn de_cada(l: ref Leido, n: U32) -> U32 {
 fn sola(l: ref Leido, n: U32) -> U32 { analizador.hijo(ref l.arbol, analizador.hijo(ref l.arbol, n, 0), 0) }
 
 /// Lo que hace cada vuelta del `for` de un `[v for x in l]`: el `push` o el `if` que lo lleva. 0 si no es uno.
-pub fn lo_que_repite(l: ref Leido, n: U32) -> U32 { la_vuelta(ref l, n, "[") }
-
-fn la_vuelta(l: ref Leido, n: U32, como: Text) -> U32 {
-    let a = ref l.arbol;
-    if a.nodos[n].forma != Forma.Bloque or a.nodos[n].cuantos != 3 { return 0; }
-    let hace = ref a.nodos[analizador.hijo(ref a, n, 0)];
-    if hace.forma != Forma.Let or l.fichas[hace.ficha].texto != como { return 0; }
-    sola(ref l, analizador.hijo(ref a, para_de(ref l, n), 2))
+pub fn lo_que_repite(l: ref Leido, n: U32) -> U32 {
+    if empieza_con(ref l, n, "[") { sola(ref l, analizador.hijo(ref l.arbol, para_de(ref l, n), 2)) } else { 0 }
 }
 
-/// Si es el bloque en que se convierte un `any(c for x in l)` o un `all(…)`, el `if` que mira `c`; si no, 0.
+/// Si es el bloque de un `[v for x in l]`, con `[`, o el de un `any(…)`, con `(`.
+fn empieza_con(l: ref Leido, n: U32, como: Text) -> Bool {
+    let a = ref l.arbol;
+    if a.nodos[n].forma != Forma.Bloque or a.nodos[n].cuantos != 3 { return false; }
+    let hace = ref a.nodos[analizador.hijo(ref a, n, 0)];
+    hace.forma == Forma.Let and l.fichas[hace.ficha].texto == como
+}
+
+/// Si es el bloque en que se convierte un `any(c for x in l)`, un `all(…)`, un `count(…)` o un `sum(…)`, lo que hace cada
+/// vuelta: el `if` que mira `c` o la asignación que suma. Si no, 0.
 pub fn de_alguno(l: ref Leido, n: U32) -> U32 {
-    let mira = la_vuelta(ref l, n, "(");
-    if mira == 0 or pregunta(ref l, mira) != "" { return mira; }
-    sola(ref l, analizador.hijo(ref l.arbol, mira, 1))
+    if not empieza_con(ref l, n, "(") { return 0; }
+    let si = si_de(ref l, n);
+    let dentro = analizador.hijo(
+        ref l.arbol,
+        if si == 0 { para_de(ref l, n) } else { si },
+        if si == 0 { 2 } else { 1 },
+    );
+    let hace = analizador.hijo(ref l.arbol, dentro, 0);
+    if l.arbol.nodos[hace].forma == Forma.Asigna { hace } else { sola(ref l, dentro) }
+}
+
+/// La `c` de ese `any(c for x in l)`, o la `v` de un `sum(v for x in l)`. `n`: lo que da `de_alguno`.
+pub fn mirado(l: ref Leido, n: U32) -> U32 {
+    if l.arbol.nodos[n].forma == Forma.Si { return analizador.hijo(ref l.arbol, n, 0); }
+    analizador.hijo(ref l.arbol, analizador.hijo(ref l.arbol, n, 1), 1)
 }
 
 /// El `if` de cada vuelta de un `[v for x in l if c]` o un `any(…)`, si lo lleva; si no, 0.
 pub fn si_de(l: ref Leido, n: U32) -> U32 {
     let que = sola(ref l, analizador.hijo(ref l.arbol, para_de(ref l, n), 2));
+    // Lo primero de una asignación es la variable: tampoco es un `if`.
     if l.arbol.nodos[que].forma == Forma.Si and pregunta(ref l, que) == "" { que } else { 0 }
 }
 
-/// Si es el `if` que mira cada vuelta de un `any(…)` o un `all(…)`, cuál de los dos; si no, `""`.
+/// Si es el `if` que mira cada vuelta de un `any(…)`, un `all(…)` o un `count(…)`, cuál de los tres; si no, `""`.
 pub fn pregunta(l: ref Leido, n: U32) -> Text {
     if l.arbol.nodos[n].forma != Forma.Si { return ""; }
-    if contesta(ref l, analizador.hijo(ref l.arbol, n, 1)) { return "any"; }
-    if contesta(ref l, analizador.hijo(ref l.arbol, n, 2)) { "all" } else { "" }
+    let da = guarda(ref l, analizador.hijo(ref l.arbol, n, 1));
+    if da != 0 {
+        return if l.arbol.nodos[da].forma == Forma.Logico { "any" }
+            else if es_la_cuenta(ref l, da) { "count" }
+            else { "" };
+    }
+    if guarda(ref l, analizador.hijo(ref l.arbol, n, 2)) != 0 { "all" } else { "" }
 }
 
-/// Si es el bloque que guarda lo que contesta un `any(…)` o un `all(…)`.
-fn contesta(l: ref Leido, n: U32) -> Bool {
-    if l.arbol.nodos[n].cuantos == 0 { return false; }
+/// Lo que se guarda en la variable de un `any(…)`, si es lo que hace el bloque; si no, 0.
+fn guarda(l: ref Leido, n: U32) -> U32 {
+    if l.arbol.nodos[n].cuantos == 0 { return 0; }
     let x = analizador.hijo(ref l.arbol, n, 0);
-    l.arbol.nodos[x].forma == Forma.Asigna and es_escondida(ref l, analizador.hijo(ref l.arbol, x, 0))
+    if l.arbol.nodos[x].forma != Forma.Asigna or not es_escondida(ref l, analizador.hijo(ref l.arbol, x, 0)) {
+        return 0;
+    }
+    analizador.hijo(ref l.arbol, x, 1)
 }
 
-/// Si es la variable que guarda lo que contesta un `any(…)` o un `all(…)`.
+/// Si es la suma de un `count(…)`: suma un 1 que no está escrito.
+pub fn es_la_cuenta(l: ref Leido, suma: U32) -> Bool {
+    let uno = ref l.arbol.nodos[analizador.hijo(ref l.arbol, suma, 1)];
+    uno.forma == Forma.Entero and uno.dato == 2
+}
+
+/// Si es la asignación que suma en un `sum(…)` o un `count(…)`.
+pub fn es_suma(l: ref Leido, n: U32) -> Bool {
+    let en = ref l.arbol.nodos[n];
+    en.forma == Forma.Asigna
+        and es_escondida(ref l, analizador.hijo(ref l.arbol, n, 0))
+        and l.arbol.nodos[analizador.hijo(ref l.arbol, n, 1)].forma == Forma.Binario
+}
+
+/// Si es el bloque de un `sum(…)` o un `count(…)`: su variable empieza en un 0.
+pub fn es_de_suma(l: ref Leido, n: U32) -> Bool {
+    empieza_con(ref l, n, "(")
+        and l.arbol.nodos[analizador.hijo(ref l.arbol, analizador.hijo(ref l.arbol, n, 0), 2)].forma == Forma.Entero
+}
+
+/// Las cifras de un Entero, en decimal. El 0 y el 1 de un `sum(…)` y un `count(…)` no están escritos: llevan en `dato` lo que
+/// valen, más 1.
+pub fn cifras(l: ref Leido, n: U32) -> Text effects { alloc } {
+    let en = ref l.arbol.nodos[n];
+    if en.dato == 0 { analizador.en_decimal(ref l.fichas[en.ficha].texto) } else if en.dato == 1 { "0" } else { "1" }
+}
+
+/// Si es la variable que guarda lo que contesta un `any(…)`, un `all(…)`, un `count(…)` o un `sum(…)`.
 pub fn es_escondida(l: ref Leido, n: U32) -> Bool {
     let en = ref l.arbol.nodos[n];
     en.forma == Forma.Variable and l.fichas[en.ficha].texto == "("

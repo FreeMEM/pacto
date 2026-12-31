@@ -1,0 +1,84 @@
+module cuentas
+
+// `count(c for x in l)`: cuántos cumplen `c`. `sum(v for x in l)`: la suma de lo que vale `v`. Los enteros se suman en 64 bits.
+
+type Nota = U8 where value <= 10
+
+type Total = U64 where value >= 10
+
+type Pesos = List[U64] where sum(p for p in value) == 100
+
+type Caja {
+    peso: U64,
+    son: List[F32],
+    nota: Nota,
+}
+
+fn total[T: Num](l: ref List[T]) -> T { sum(x for x in l) }
+
+fn dobles[T: Num](l: ref List[T], n: T) -> T { sum(if x > n { 2 } else { x * 2 } for x in l) }
+
+fn mezcla[T: Num](l: ref List[T], b: ref List[U8]) -> T effects { alloc } {
+    let s = sum(x for x in l);
+    let todos = [sum(x for x in b), b[0]];
+    let v = [s, l[0]];
+    if todos.len() == 2 { v[0] + v[1] } else { v[0] }
+}
+
+fn veces(l: ref List[Text], t: ref Text) -> U64
+    ensures result == count(x == t for x in l)
+{
+    let mut n: U64 = 0;
+    for x in l { if x == t { n += 1; } }
+    n
+}
+
+fn lee(l: ref List[Text]) -> Option[I64] { Some(sum(t.parse_int()? for t in l)) }
+
+/// Una función con ese nombre sigue siendo una función.
+fn sum(x: U64) -> U64 { x + 1 }
+
+fn main(k: Key[Console]) effects { console.print, alloc } {
+    let l: List[U64] = [3, 1, 4, 1, 5];
+    k.print(
+        f"{sum(x for x in l)} {count(x == 1 for x in l)} {sum(x * x for x in l if x > 1)} {count(x > 1 for x in l if x != 3)}",
+    );
+    k.print(f"{sum(n * 2 for n in 0..5)} {sum(i * x for i, x in l)} {sum(7)}");
+    let nada: List[U8] = [];
+    k.print(f"{sum(x for x in nada)} {count(x > 0 for x in nada)}");
+
+    // Los `U8` no se desbordan al pasar de 255. Al guardarlo en uno, sí se mira si cabe.
+    let pocos: List[U8] = [100, 200, 5];
+    k.print(f"{sum(x for x in pocos)} {sum(x for x in pocos) / 3} {sum(x for x in pocos) > 300}");
+    let cabe: U8 = sum(x for x in pocos if x < 200);
+    let tabla: Array[I16, 3] = [100, -5, 7];
+    k.print(f"{cabe} {sum(x for x in tabla) - 200} {sum(-1 for _x in tabla)}");
+
+    // Una dentro de otra, con decimales y con lo que vale un tipo con condición.
+    let cajas = [Caja { peso: 3, son: [0.5, 1.25], nota: 10 }, Caja { peso: 4, son: [], nota: 9 }];
+    k.print(f"{sum(c.peso for c in cajas)} {sum(sum(x for x in c.son) for c in cajas)} {sum(c.nota for c in cajas)}");
+    k.print([count(y % 2 == 0 for y in 0..x) for x in l]);
+    // La condición de `Total` es del resultado, no de lo que lleva.
+    let t: Total = sum(c.peso + 2 for c in cajas);
+    let u: Total = sum(if c.peso > 3 { 4 } else { 9 } for c in cajas);
+    k.print(f"{t} {u} {sum(0.25 for _x in l)} {sum(1 << i for i, _x in l)}");
+
+    // En una genérica, en el tipo de lo que suma.
+    k.print(f"{total(ref l)} {total(ref [0.5, 0.25])} {dobles(ref l, 3)} {dobles(ref [0.5, 7.5], 3.0)}");
+    k.print(f"{mezcla(ref [2, cabe], ref [1, 2])} {mezcla(ref [0.5], ref [1])}");
+    k.print(
+        f"{veces(ref ["a", "b", "a"], ref "a")} {lee(ref ["1", "-5"]) == Some(-4)} {lee(ref ["1", "z"]).is_none()}",
+    );
+    let p: Pesos = [20, 80];
+    k.print(p);
+    let mut vueltas: U64 = 0;
+    let da = sum(
+        {
+            vueltas += 1;
+            if x == 4 { continue; }
+            x
+        }
+        for x in l
+    );
+    k.print(f"{da} {vueltas}");
+}

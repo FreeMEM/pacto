@@ -1,0 +1,57 @@
+--- stdout
+--- stderr
+error[E1402] sum no vale para cualquier tipo, y aquí llega T: un parámetro de tipo solo se mueve, se presta y se guarda
+  --> compilador/oro/bucles-mal/e0707_cuentas.pacto:7:40 (en total)
+   | fn total[T](l: ref List[T]) -> T { sum(x for x in l) }
+   |                                        ^
+  arreglo: haz esa operación fuera de la función genérica, donde se sabe el tipo
+error[E0707] lo que suma sum: se esperaba un número y llega Text
+  --> compilador/oro/bucles-mal/e0707_cuentas.pacto:11:17 (en main)
+   |     let a = sum(f"{x}" for x in l);
+   |                 ^
+  arreglo: junta los textos con [… for x in lista].join("")
+error[E0707] lo que suma sum: se esperaba un número y llega List[U64]
+  --> compilador/oro/bucles-mal/e0707_cuentas.pacto:12:17 (en main)
+   |     let b = sum([x] for x in l);
+   |                 ^
+error[E0707] lo que suma sum: se esperaba un número y llega Caja
+  --> compilador/oro/bucles-mal/e0707_cuentas.pacto:13:17 (en main)
+   |     let d = sum(Caja { t: "a" } for _x in l);
+   |                 ^
+error[E0707] lo que mira count: se esperaba Bool y llega U64
+  --> compilador/oro/bucles-mal/e0707_cuentas.pacto:14:19 (en main)
+   |     let e = count(x for x in l);
+   |                   ^
+error[E0707] 'f': se esperaba Text y llega U64
+  --> compilador/oro/bucles-mal/e0707_cuentas.pacto:15:24 (en main)
+   |     let f: Text = count(x > 1 for x in l);
+   |                        ^
+error[E0101] no existe la función 'sum'
+  --> compilador/oro/bucles-mal/e0707_cuentas.pacto:16:16 (en main)
+   |     let g = sum(l);
+   |                ^
+  arreglo: di qué se suma de cada uno: sum(x for x in lista)
+error[E0101] no existe la función 'count'
+  --> compilador/oro/bucles-mal/e0707_cuentas.pacto:17:18 (en main)
+   |     let h = count(l);
+   |                  ^
+  arreglo: di qué se mira de cada uno: count(x > 0 for x in lista)
+error[E0505] 'l' se está recorriendo con for: no se puede cambiar dentro del bucle
+  --> compilador/oro/bucles-mal/e0707_cuentas.pacto:18:18 (en main)
+   |     let i = sum(l.pop().unwrap_or(1) for _x in l);
+   |                  ^
+  arreglo: guarda los cambios en otra variable y aplícalos al salir del bucle
+error[E0707] 'j': se esperaba F32 y llega F64
+  --> compilador/oro/bucles-mal/e0707_cuentas.pacto:19:21 (en main)
+   |     let j: F32 = sum(0.5 for _x in l);
+   |                     ^
+error[E0707] lo que suma sum: se esperaba un número y llega Bool
+  --> compilador/oro/bucles-mal/e0707_cuentas.pacto:20:19 (en main)
+   |     let m = sum(x > 1 for x in l);
+   |                   ^
+error[E0101] 'y' no está definido
+  --> compilador/oro/bucles-mal/e0707_cuentas.pacto:21:17 (en main)
+   |     let n = sum(y for x in l);
+   |                 ^
+--- código
+1

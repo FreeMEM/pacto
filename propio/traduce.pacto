@@ -916,7 +916,7 @@ fn sentencia(r: mut Traductor, n: U32) effects { alloc } {
             };
             let raiz = trozos(mut r, destino)[0];
             let suya = cita(mut r, escribe_ficha(ref r, raiz), escrito.expresion(ref r.t.c.l, destino, 0));
-            // Lo que contesta un `any(…)` no tiene nombre: no se cuenta como cambia.
+            // Lo que contesta un `any(…)` o un `sum(…)` no tiene nombre: no se cuenta como cambia.
             if not llano.es_escondida(ref r.t.c.l, destino) { pon(mut r, Haz.Cambia, l.hueco, suya, f); }
             tras_cambio(mut r, destino, ref l.indices, f);
         },
@@ -1362,6 +1362,8 @@ fn expresion(r: mut Traductor, n: U32) effects { alloc } {
 
 /// Lo de arriba es lo que vale `n`: tiene que caber donde va.
 fn cambia(r: mut Traductor, n: U32) effects { alloc } {
+    // La de un `sum(…)` está donde el bloque: lo que le toca al bloque no es suyo.
+    if llano.es_escondida(ref r.t.c.l, n) { return; }
     let mut k = dice(ref r.datos.cambios, ref r.datos, ficha(ref r.t.c, n));
     while k != 0 {
         let Cambio { a, ficha: f, sigue } = r.datos.van[k - 1].copy();
@@ -1421,7 +1423,7 @@ fn calcula(r: mut Traductor, n: U32) effects { alloc } {
     let f = ficha(ref r.t.c, n);
     match forma(ref r.t.c, n) {
         Forma.Entero => {
-            let como = analizador.en_decimal(ref r.t.c.l.fichas[f].texto);
+            let como = llano.cifras(ref r.t.c.l, n);
             // Un literal en una genérica con `T: Num`, en su copia para decimales.
             let en_copia = dice(ref r.datos.decimales, ref r.datos, f);
             if en_copia == 0 {

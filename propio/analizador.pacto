@@ -1360,9 +1360,9 @@ fn detras(p: mut Analizador) -> Result[(), Fallo] effects { alloc } {
     while true {
         let ficha = p.i;
         if come(mut p, "(") {
-            // `any(` o `all(`, sin nada en medio. Sin un `for` detrás de lo primero, es una llamada como otra.
+            // `any(`, `all(`, `count(` o `sum(`, sin nada en medio. Sin un `for` detrás de lo primero, es una llamada como otra.
             let pregunta = p.arbol.nodos[p.pila[base]].forma == Forma.Variable
-                and p.f[ficha - 1].texto in ["any", "all"];
+                and p.f[ficha - 1].texto in ["any", "all", "count", "sum"];
             if argumentos(mut p, pregunta)? {
                 cada(mut p, Forma.Alguno, ")", ficha, base)?;
                 continue;
