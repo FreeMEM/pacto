@@ -1812,6 +1812,10 @@ impl<'p> Tipador<'p> {
                 if (!todos && matches!(&i.k, TK::Int(_))) || matches!(&i.k, TK::Local(k, _) if !self.locales[*k].mutable) {
                     return;
                 }
+                // Lo de fuera tiene que estar antes de calcular nada más.
+                if tiene_indice(b) && !matches!(&i.k, TK::Int(_) | TK::Local(..)) {
+                    antes.push(TStmt::Expr((**b).clone()));
+                }
                 let k = self.declarar("", i.ty.clone(), false, Clase::Propia, i.pos);
                 let suyo = self.mk(TK::Local(k, Uso::Lee), i.ty.clone(), i.pos);
                 antes.push(TStmt::Let(k, std::mem::replace(&mut **i, suyo)));

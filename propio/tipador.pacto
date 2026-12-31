@@ -1329,6 +1329,13 @@ fn aparta_indices(t: mut Tipador, l: U32, todos: mut List[U32], numeros: Bool) e
             or (t.nodos[i].que == Que.Local and not t.locales[t.nodos[i].dato].cambia) {
         return;
     }
+    // Lo de fuera tiene que estar antes de calcular nada más.
+    if tiene_indice(ref t, de) and t.nodos[i].que != Que.Entero and t.nodos[i].que != Que.Local {
+        let suyo = de_tipo(ref t, de);
+        let en = t.nodos[de].ficha;
+        let otra_vez = de_nuevo(mut t, de);
+        todos.push(pon(mut t, Que.Suelta, suyo, en, 0, [otra_vez]));
+    }
     let tipo = de_tipo(ref t, i);
     let f = t.nodos[i].ficha;
     let nada = nombres.numero(mut t.c.t.nombres, ref "");
