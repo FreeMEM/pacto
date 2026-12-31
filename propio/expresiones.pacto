@@ -1040,6 +1040,11 @@ fn binaria(c: mut Comprobador, n: U32) -> U32 effects { alloc } {
         }
         return bl;
     }
+    if (op == "/" or op == "%") and forma(ref c, der) == Forma.Entero {
+        if analizador.en_decimal(ref c.l.fichas[fd].texto) == "0" {
+            mal(mut c, "E0712", "dividir entre 0 falla siempre", f);
+        }
+    }
     for b in [bl, br] { if b != 0 and tipos.es_entero(ref c.t, tipos.nombre(ref c.t, b)) { return b; } }
     if l == c.t.b.entero or r == c.t.b.entero { c.t.b.entero } else { 0 }
 }

@@ -689,7 +689,7 @@ impl Parser {
         } else {
             self.expr(false)?
         };
-        for op in ["=", "+=", "-=", "*=", "+%=", "-%=", "*%=", "&=", "|=", "^=", "<<=", ">>="] {
+        for op in ["=", "+=", "-=", "*=", "/=", "%=", "+%=", "-%=", "*%=", "&=", "|=", "^=", "<<=", ">>="] {
             if let Some(oppos) = self.eat_p(op) {
                 let mut valor = self.expr(false)?;
                 self.expect_p(";")?;

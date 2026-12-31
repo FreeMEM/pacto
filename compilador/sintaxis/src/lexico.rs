@@ -14,7 +14,7 @@ pub const RESERVED_FUTURE: &[&str] = &["unsafe", "region", "trait", "impl"];
 
 const PUNCT: &[&str] = &[
     "<<=", ">>=", "+%=", "-%=", "*%=", "<<", ">>", "+%", "-%", "*%", "&=", "|=", "^=", "..", "->", "=>", "==", "!=",
-    "<=", ">=", "+=", "-=", "*=", "{", "}", "(", ")", "[", "]", ",", ":", ";", ".", "=",
+    "<=", ">=", "+=", "-=", "*=", "/=", "%=", "{", "}", "(", ")", "[", "]", ",", ":", ";", ".", "=",
     "<", ">", "+", "-", "*", "/", "%", "?", "&", "|", "^", "~",
 ];
 
@@ -93,6 +93,8 @@ pub fn tokenize_fichero(src: &str, fichero: u16) -> Result<(Vec<Token>, HashMap<
             if starts(i, "///") {
                 docs.insert(line, s[i + 3..j].iter().collect::<String>().trim().to_string());
             }
+            // Sin un salto detrás, el fichero acaba donde acaba el comentario.
+            col += (j - i) as u32;
             i = j;
             continue;
         }
