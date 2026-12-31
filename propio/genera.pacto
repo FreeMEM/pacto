@@ -449,6 +449,14 @@ fn cuenta(g: mut Gen, x: mut Escribe, p: ref Paso) -> Text effects { alloc } {
     let o = arg(ref g, ref p, 1);
     let a = vale(mut g, mut x, arg(ref g, ref p, 0));
     let b = vale(mut g, mut x, o);
+    if p.dato > 12 {
+        let menor = p.dato == 13;
+        let cual = if que(mut g, p.tipo) == De.Decimal { if menor { "fcmp olt" } else { "fcmp ogt" } }
+            else if moldes.con_signo(mut g, p.tipo) { if menor { "icmp slt" } else { "icmp sgt" } }
+            else { if menor { "icmp ult" } else { "icmp ugt" } };
+        let si = da(mut x.c, f"{cual} {como} {b}, {a}");
+        return da(mut x.c, f"select i1 {si}, {como} {b}, {como} {a}");
+    }
     if que(mut g, p.tipo) == De.Decimal {
         let suya = ["fadd", "fsub", "fmul", "fdiv"][p.dato].copy();
         return da(mut x.c, f"{suya} {como} {a}, {b}");

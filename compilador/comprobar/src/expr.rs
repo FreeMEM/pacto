@@ -924,6 +924,46 @@ impl<'a> Comprobador<'a> {
         Some(ann.clone())
     }
 
+    /// `x.min(y)` y `x.max(y)`, entre números: el tipo lo pone `x`.
+    fn menor_o_mayor(&mut self, (recv, rt): (&Expr, &T), nombre: &str, args: &[Arg], pos: Pos) -> T {
+        if args.len() != 1 {
+            self.err("E0701", "aridad", format!("'{nombre}' recibe 1 argumento(s)"), pos);
+        }
+        let n = self.ctx().miradas.len();
+        self.mira_valor(recv, rt);
+        let mut ats = Vec::new();
+        for a in args {
+            if a.modo != Modo::Own {
+                self.err("E0403", "modo_de_paso", "los métodos de los valores reciben valores", a.pos);
+            }
+            ats.push(self.expr(&a.expr, false, false));
+        }
+        self.ctx().miradas.truncate(n);
+        let bt = self.base_of(rt);
+        let b = bt.as_ref()?;
+        if es_intlit(&bt) || es_floatlit(&bt) {
+            self.err_con("E0707", "tipos_incompatibles", format!("'{nombre}' no va detrás de un número escrito: su tipo lo pone el otro"), pos,
+                         vec![Arreglo::nuevo("dar_la_vuelta", format!("escribe antes el otro: n.{nombre}(5)"))]);
+            return None;
+        }
+        if self.es_num(rt) || ats.first().is_some_and(|t| self.es_num(t)) {
+            let (Some(a), Some(at)) = (args.first(), ats.first()) else { return rt.clone() };
+            return self.x_bin_num(nombre, (recv, rt), (&a.expr, at), pos);
+        }
+        if self.pide_param(rt, &format!("'{nombre}'"), pos) {
+            return None;
+        }
+        if !es_numero(&b.name) {
+            self.err("E0707", "tipos_incompatibles", format!("{b} no tiene el método '{nombre}'"), pos);
+            return None;
+        }
+        if let (Some(a), Some(at)) = (args.first(), ats.first()) {
+            self.expect_type(&bt, at, a.pos, "el otro número");
+            self.literales(&a.expr, &bt, false);
+        }
+        bt
+    }
+
     fn x_method(&mut self, recv: &Expr, nombre: &str, args: &[Arg], pos: Pos) -> T {
         if nombre == TROZO {
             return self.trozo_de(recv, args, pos);
@@ -958,6 +998,9 @@ impl<'a> Comprobador<'a> {
             "copy" | "get" | "unwrap_or" => self.recurso_copiado(&rt, &format!("'{nombre}'"), pos),
             "pop" | "take" => self.puede_cerrar(&rt, pos),
             _ => {}
+        }
+        if nombre == "min" || nombre == "max" {
+            return self.menor_o_mayor((recv, &rt), nombre, args, pos);
         }
         // Lo que copia, compara o escribe un valor no vale para un `T` cualquiera; sobre un `T` suelto, nada.
         if self.es_param(&rt) || matches!(nombre, "copy" | "get" | "unwrap_or" | "contains" | "to_text" | EN_TEXTO) {

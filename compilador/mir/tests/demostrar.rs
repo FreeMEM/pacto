@@ -52,6 +52,15 @@ fn bucle_que_crece_termina_y_comprueba() {
     assert!(funcion(&m, "main").contains("check desborde * U64"), "{m}");
 }
 
+/// `min` no pasa de ninguno de los dos, y `max` no baja de ninguno.
+#[test]
+fn min_y_max_quitan_comprobaciones() {
+    let (m, _) = tras("module t\nfn f(a: ref List[U8], b: ref List[U8]) -> U64 {\n    let mut n: U64 = 0;\n    for i in 0..a.len().min(b.len()) { if a[i] == b[i] { n = i; } }\n    n\n}\nfn g(a: ref Array[U8, 16], i: U64, x: I32) -> U8 { let y: I16 = x.max(-32768).min(32767); a[i.min(15)] }\nfn h(a: ref List[U8], b: ref List[U8]) -> U8 { let mut s: U8 = 0; for i in 0..a.len().max(b.len()) { s = a[i]; } s }\nfn main() {}\n");
+    assert!(!funcion(&m, "f").contains("check"), "{m}");
+    assert!(!funcion(&m, "g").contains("check"), "{m}");
+    assert!(funcion(&m, "h").contains("check indice a"), "{m}");
+}
+
 #[test]
 fn for_con_len_no_comprueba_indice() {
     let src = "module t\nfn f(xs: ref List[U64]) -> U64 {\n    let mut s: U64 = 0;\n    let mut i: U64 = 0;\n    while i < xs.len() {\n        s = xs[i];\n        i += 1;\n    }\n    s\n}\nfn main() effects { alloc } {\n    let v: List[U64] = [1];\n    let y = f(ref v);\n}\n";

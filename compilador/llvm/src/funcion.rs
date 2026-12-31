@@ -305,6 +305,14 @@ impl F<'_, '_> {
         self.c.load(ty, &o)
     }
 
+    /// `y` si se cumple `y cual x`; si no, `x`.
+    fn elige(&mut self, cual: &str, lt: &str, x: &str, y: &str) -> String {
+        let si = self.c.op(cual, lt, y, x);
+        let r = self.c.t();
+        self.c.i(format!("{r} = select i1 {si}, {lt} {y}, {lt} {x}"));
+        r
+    }
+
     fn valor(&mut self, v: &Valor, dest: &TN) -> String {
         match v {
             Valor::Usa(o) => self.op(o),
@@ -312,6 +320,10 @@ impl F<'_, '_> {
                 let lt = format!("i{}", t.bits);
                 let (x, y) = (self.op(a), self.op(b));
                 match *o {
+                    "min" | "max" => {
+                        let cual = match (*o, t.con_signo) { ("min", true) => "slt", ("min", _) => "ult", (_, true) => "sgt", _ => "ugt" };
+                        self.elige(&format!("icmp {cual}"), &lt, &x, &y)
+                    }
                     "&" => self.c.op("and", &lt, &x, &y),
                     "|" => self.c.op("or", &lt, &x, &y),
                     "^" => self.c.op("xor", &lt, &x, &y),
@@ -521,6 +533,9 @@ impl F<'_, '_> {
             Valor::AritF(o, a, b, bits) => {
                 let lt = Gen::flot(*bits);
                 let (x, y) = (self.op(a), self.op(b));
+                if let "min" | "max" = *o {
+                    return self.elige(if *o == "min" { "fcmp olt" } else { "fcmp ogt" }, lt, &x, &y);
+                }
                 let i = match *o {
                     "+" => "fadd",
                     "-" => "fsub",

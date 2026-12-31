@@ -128,7 +128,7 @@ pub fn calla(c: ref Comprobador, n: U32) -> U64 effects { alloc } {
             if hijo(ref c, n, 2) == 0 { return 0; }
             let una = calla(ref c, hijo(ref c, n, 1));
             let otra = calla(ref c, hijo(ref c, n, 2));
-            if una < otra { una } else { otra }
+            una.min(otra)
         },
         Forma.Segun => {
             let mut da: U64 = 0;
@@ -142,7 +142,7 @@ pub fn calla(c: ref Comprobador, n: U32) -> U64 effects { alloc } {
             if not es_lista_escrita(ref c, n) { return if es_literal(ref c, n) { 1 } else { 0 }; }
             let una = calla(ref c, hijo(ref c, n, 0));
             let otra = calla(ref c, hijo(ref c, n, 1));
-            if una < otra { una } else { otra }
+            una.min(otra)
         },
         _ => if es_literal(ref c, n) { 1 } else { 0 },
     }

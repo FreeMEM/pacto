@@ -491,7 +491,7 @@ fn de_tamano(l: ref List[U8], t: Tramo) -> Result[U64, U16] {
 /// Pasa al cuerpo lo que haya de lo que falta. Si ya no falta nada, `true`.
 fn del_cuerpo(c: mut Conexion, p: mut Peticion) -> Bool effects { alloc } {
     let hay = c.tiene.len() - c.va;
-    let n = if hay < c.faltan { hay } else { c.faltan };
+    let n = hay.min(c.faltan);
     if c.va == 0 and n == hay { p.cuerpo += c.tiene; } else { p.cuerpo += c.tiene[c.va..c.va + n]; }
     c.va += n;
     c.mirado = c.va;

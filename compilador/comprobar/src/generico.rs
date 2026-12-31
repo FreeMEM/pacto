@@ -177,7 +177,7 @@ impl<'a> Comprobador<'a> {
         let compara = ["==", "!=", "<", "<=", ">", ">="].contains(&op);
         let num = if self.es_num(lt) { lt.clone() } else { rt.clone() };
         let sale = if compara { crate::expr::bool_t() } else { num.clone() };
-        if !compara && !["+", "-", "*", "/"].contains(&op) {
+        if !compara && !["+", "-", "*", "/", "min", "max"].contains(&op) {
             self.err_con("E1402", "operacion_de_parametro", format!("'{op}' no vale para todos los números, y aquí llega {}", rep(&num)), pos,
                          vec![Arreglo::nuevo("tipo_concreto", "escribe la función para un tipo de entero concreto")]);
             return sale;
