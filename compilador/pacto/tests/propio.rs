@@ -302,7 +302,8 @@ fn lo_escrito(fuente: &str) -> (Vec<String>, Vec<String>) {
     let (delante, v) = escritas(fuente).unwrap();
     let comentarios = std::iter::once(&delante).chain(v.iter().filter(|e| !e.en_f).map(|e| &e.hueco)).flat_map(|h| h.lines())
         .map(str::trim).filter(|l| !l.is_empty()).map(String::from).collect();
-    let sobra = |k: usize| v[k].ficha == "," && v.get(k + 1).is_some_and(|e| matches!(e.ficha.as_str(), ")" | "]" | "}"));
+    // En un f"…", el `)` va con la llave que cierra la expresión.
+    let sobra = |k: usize| v[k].ficha == "," && v.get(k + 1).is_some_and(|e| e.ficha.starts_with([')', ']', '}']));
     let fichas = (0..v.len()).filter(|&k| !sobra(k)).map(|k| {
         // En un f"…", lo que hay detrás de una expresión acaba en su llave; los espacios se pueden mover.
         if v[k].en_f { v[k].ficha.clone() + v[k].hueco.trim() } else { v[k].ficha.clone() }

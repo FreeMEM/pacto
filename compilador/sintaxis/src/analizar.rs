@@ -60,8 +60,8 @@ fn si_encaja(pos: Pos, subj: Box<Expr>, (patron, ppos, mutables): (Patron, Pos, 
     let copias = mutables.into_iter().map(|(n, pos)| Stmt::Let { nombre: n.clone(), mutable: true, ann: None, valor: Expr { k: ExprK::Var(n), pos }, pos });
     cuerpo.stmts.splice(0..0, copias);
     let brazos = vec![
-        Brazo { patron, cuerpo: bloque(cuerpo), pos: ppos },
-        Brazo { patron: Patron { k: PatronK::Wild, pos: epos }, cuerpo: otro, pos: epos },
+        Brazo { patron, cuerpo: bloque(cuerpo), pos: ppos, puesto: false },
+        Brazo { patron: Patron { k: PatronK::Wild, pos: epos }, cuerpo: otro, pos: epos, puesto: true },
     ];
     Expr { k: ExprK::Match { subj, brazos }, pos }
 }
@@ -902,7 +902,7 @@ impl Parser {
         if suelta {
             return Ok(con_not(niega, da));
         }
-        let brazo = Brazo { patron: Patron { k: PatronK::Bind("in".into()), pos }, cuerpo: da, pos };
+        let brazo = Brazo { patron: Patron { k: PatronK::Bind("in".into()), pos }, cuerpo: da, pos, puesto: true };
         Ok(con_not(niega, e(ExprK::Match { subj: Box::new(x), brazos: vec![brazo] }, pos)))
     }
 
@@ -1148,7 +1148,7 @@ impl Parser {
                 let patron = self.patron()?;
                 self.expect_p("=>")?;
                 let cuerpo = self.hace()?;
-                brazos.push(Brazo { patron, cuerpo, pos: ppos });
+                brazos.push(Brazo { patron, cuerpo, pos: ppos, puesto: false });
                 if self.at_p(";") {
                     return Err(sintaxis("los casos de un match se separan con ',', no con ';'", self.cur().pos)
                         .con(vec![Arreglo::nuevo("cambiar_por_coma", "cambia el ';' por ','; si el caso hace varias cosas, ponlas entre llaves")]));

@@ -1,0 +1,103 @@
+module casos.caso_de_sobra level 1
+
+// Un caso al que no se llega nunca avisa (W0204): lo suyo ya lo cubren los de antes.
+
+const TOPE: U8 = 9;
+
+const OTRO_TOPE: U8 = 9;
+
+enum Forma {
+    Punto,
+    Raya(largo: U8),
+    Caja(ancho: U8, alto: U8),
+}
+
+enum Solo {
+    Uno(x: U8),
+}
+
+fn repetido(n: I64) -> I64 {
+    match n {
+        1 => 10,
+        2 => 20,
+        1 => 30,
+        _ => 40,
+        5 => 50,
+    }
+}
+
+fn con_rangos(c: U8) -> I64 {
+    match c {
+        0..=9 => 1,
+        10..20 => 2,
+        5..=15 => 3,
+        7 | 30 | 8 => 4,
+        30 | 31 | 31 => 5,
+        15..=25 => 6,
+        20..=255 => 7,
+        _ => 8,
+    }
+}
+
+fn con_constantes(c: U8) -> I64 {
+    match c {
+        TOPE => 1,
+        OTRO_TOPE => 2,
+        _ => 3,
+    }
+}
+
+fn de_una_enumeracion(f: ref Forma) -> I64 {
+    match f {
+        Forma.Raya(0..=99) => 1,
+        Forma.Caja(1, _) => 2,
+        Forma.Raya(50) => 3,
+        Forma.Caja(1, 7) => 4,
+        Forma.Caja(_, 7) => 5,
+        Forma.Raya(_) => 6,
+        Forma.Raya(200) => 7,
+        Forma.Caja(_, _) => 8,
+        Forma.Punto => 9,
+        _ => 10,
+    }
+}
+
+fn de_un_opcional(v: Option[Bool]) -> I64 {
+    match v {
+        Some(true) => 1,
+        None => 2,
+        Some(false) => 3,
+        Some(_) => 4,
+    }
+}
+
+fn de_textos(t: ref Text) -> I64 {
+    match t {
+        "a" | "b" => 1,
+        "b" => 2,
+        "c" | "a" => 3,
+        _ => 4,
+    }
+}
+
+// Aquí no sobra nada: el caso de en medio se queda con lo suyo antes que el grande, y el `else` no lo ha escrito nadie.
+fn no_sobra(c: U8, s: Solo) -> I64 {
+    let Solo.Uno(x) = s else { return 0; };
+    let y: I64 = if let Solo.Uno(z) = Solo.Uno(x) { z } else { 1 };
+    match c {
+        10 => y,
+        0..=20 => 1,
+        15..30 => 2,
+        _ => 3,
+    }
+}
+
+fn main(c: Key[Console]) effects { console.print } {
+    c.print(repetido(1) + repetido(5));
+    c.print(con_rangos(7) + con_rangos(31));
+    c.print(con_constantes(9));
+    c.print(de_una_enumeracion(ref Forma.Raya(200)) + de_una_enumeracion(ref Forma.Caja(1, 7)));
+    c.print(de_un_opcional(Some(false)));
+    c.print(de_textos(ref "b"));
+    c.print(no_sobra(10, Solo.Uno(4)));
+}
