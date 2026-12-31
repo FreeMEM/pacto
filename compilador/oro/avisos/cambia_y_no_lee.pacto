@@ -1,0 +1,73 @@
+module avisos.cambia_y_no_lee level 1
+
+// Cambiar algo no es usarlo: W0202 si nadie lee lo que queda.
+
+type M {
+    vueltas: U64,
+    l: List[U64],
+}
+
+enum Cosa {
+    Nada,
+    Una(m: M),
+}
+
+fn hazla() -> M effects { alloc } { M { vueltas: 0, l: [1, 2, 3] } }
+
+/// Por un campo, por un índice, con `+=` y con métodos: nadie lee lo que queda.
+fn nadie(n: U64) -> U64 effects { alloc } {
+    let mut campo = hazla();
+    campo.vueltas = n;
+    let mut indice = [n, 1];
+    indice[n % 2] = 3;
+    let mut suma = 1;
+    suma += n;
+    let mut lista: List[U64] = [];
+    for i in 0..n { lista.push(i); }
+    let mut tirado = [n];
+    tirado.pop();
+    tirado.remove(0);
+    let mut hondo = [hazla()];
+    hondo[0].l[suma_de(n)] += 1;
+    hondo[0].l.truncate(1);
+    n
+}
+
+fn suma_de(n: U64) -> U64 { n % 3 }
+
+/// Estos sí se leen.
+fn alguien(n: U64, sale: mut List[U64]) -> U64 effects { alloc } {
+    let mut campo = hazla();
+    campo.vueltas = n;
+    let mut indice = [n, 1];
+    indice[n % 2] = 3;
+    let mut pila = [n];
+    pila.push(2);
+    while let Some(x) = pila.pop() { sale.push(x); }
+    let mut cuenta = 0;
+    while cuenta < 3 { cuenta += 1; }
+    let mut otra = [n];
+    let saca = otra.pop();
+    let mut largo: List[U64] = [];
+    largo.push(largo.len());
+    let sitio = mut campo.l;
+    sitio.push(1);
+    campo.vueltas + indice[0] + saca.unwrap_or(0)
+}
+
+/// Lo que se saca con `mut` y se pierde.
+fn sacado(c: Cosa, d: Cosa, e: mut Cosa) effects { alloc } {
+    if let Cosa.Una(mut m) = c { m.vueltas = 1; }
+    let Cosa.Una(mut m) = d else { return; };
+    m.l.push(1);
+    if let Cosa.Una(n) = mut e { n.vueltas = 1; }
+    let Some(mut t) = Some(hazla()) else { return; };
+    t.vueltas = 2;
+}
+
+fn main(k: Key[Console]) effects { console.print, alloc } {
+    let mut l: List[U64] = [];
+    let mut e = Cosa.Nada;
+    sacado(Cosa.Nada, Cosa.Una(hazla()), mut e);
+    k.print(nadie(1) + alguien(1, mut l));
+}

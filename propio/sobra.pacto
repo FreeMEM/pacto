@@ -8,6 +8,7 @@ use propio.analizador
 use propio.analizador.{Forma}
 use propio.base.{Comprobador, aviso, cuantos, ficha, forma, hijo, nombre_de, nombre_del_dato, nombre_en, texto}
 use propio.lexico.{arregla}
+use propio.llano
 use propio.nombres
 use propio.propiedad
 use propio.tipos
@@ -21,6 +22,8 @@ enum De {
     Campo,
     /// Un nombre de un patrón, o la variable de un `for`: si no se usa, va `_`.
     Hueco,
+    /// Un nombre de un patrón que mira algo de una variable: con `mut` delante de ella, cambiarlo la cambiaría.
+    Sacado,
     /// La `i` de un `for i, x in lista`.
     Cual,
     /// `let v = mut lugar`: es un sitio de otra cosa, y darle un valor ya es usarla.
@@ -39,6 +42,8 @@ type Nombre {
     con_mut: Bool,
     usada: Bool,
     cambia: Bool,
+    /// Cambia algo de lo que lleva: un campo, un elemento o los que hay.
+    en_parte: Bool,
     ficha: U32,
     /// En Campo, el suyo.
     campo: U32,
@@ -52,28 +57,56 @@ type Mira {
 
 fn declara(m: mut Mira, nombre: U32, de: De, con_mut: Bool, f: U32, campo: U32) effects { alloc } {
     m.vivas.push(m.todas.len());
-    let nuevo = Nombre { nombre, de, con_mut, usada: false, cambia: false, ficha: f, campo };
+    let nuevo = Nombre { nombre, de, con_mut, usada: false, cambia: false, en_parte: false, ficha: f, campo };
     m.todas.push(nuevo);
 }
 
-/// La última variable que se ve con ese nombre se usa, o cambia.
-fn apunta(m: mut Mira, nombre: U32, usada: Bool, cambia: Bool) {
+/// La última variable que se ve con ese nombre, por su sitio en `todas`.
+fn busca(m: ref Mira, nombre: U32) -> Option[U32] {
     let mut k = m.vivas.len();
     while k > 0 {
         k -= 1;
-        let x = mut m.todas[m.vivas[k]];
-        if x.nombre == nombre {
-            if usada { x.usada = true; }
-            if cambia { x.cambia = true; }
-            return;
-        }
+        if m.todas[m.vivas[k]].nombre == nombre { return Some(m.vivas[k]); }
     }
+    None
 }
 
+fn usa(m: mut Mira, nombre: U32) { if let Some(k) = busca(ref m, nombre) { m.todas[k].usada = true; } }
+
 /// Lo que cambia es la variable de la que cuelga.
-fn cambia(c: mut Comprobador, m: mut Mira, lugar: U32) effects { alloc } {
+fn cambia(c: mut Comprobador, m: mut Mira, lugar: U32, en_parte: Bool) effects { alloc } {
     let r = propiedad.raiz(ref c, lugar);
-    if r != 0 { apunta(mut m, nombre_de(mut c, r), false, true); }
+    if r == 0 { return; }
+    let Some(k) = busca(ref m, nombre_de(mut c, r)) else { return; };
+    m.todas[k].cambia = true;
+    if en_parte { m.todas[k].en_parte = true; }
+}
+
+/// Un sitio al que se le da un valor, o al que se le meten o quitan cosas sin mirar cuáles. Eso no es usar la variable:
+/// alguien tiene que leerla. Sus índices sí se usan.
+fn sitio(c: mut Comprobador, m: mut Mira, lugar: U32, en_parte: Bool) effects { alloc } {
+    cambia(mut c, mut m, lugar, en_parte);
+    let mut l = lugar;
+    while forma(ref c, l) in [Forma.Miembro, Forma.Indice] {
+        if forma(ref c, l) == Forma.Indice { mira(mut c, mut m, hijo(ref c, l, 1)); }
+        l = hijo(ref c, l, 0);
+    }
+    if forma(ref c, l) != Forma.Variable { mira(mut c, mut m, l); }
+}
+
+/// `tirado`: es una sentencia, y lo que da no lo quiere nadie.
+fn metodo(c: mut Comprobador, m: mut Mira, n: U32, tirado: Bool) effects { alloc } {
+    let suyo = c.l.fichas[c.l.arbol.nodos[n].dato].texto.copy();
+    let quien = hijo(ref c, n, 0);
+    if not tipos.cambia(ref suyo) {
+        mira(mut c, mut m, quien);
+    } else if tirado or suyo in ["push", "insert", "truncate"] {
+        sitio(mut c, mut m, quien, true);
+    } else {
+        mira(mut c, mut m, quien);
+        cambia(mut c, mut m, quien, false);
+    }
+    for k in 1..cuantos(ref c, n) { mira(mut c, mut m, hijo(ref c, n, k)); }
 }
 
 fn cierra(m: mut Mira, antes: U64) { m.vivas.truncate(antes); }
@@ -101,10 +134,14 @@ fn para(c: mut Comprobador, m: mut Mira, n: U32) effects { alloc } {
     let inicio = hijo(ref c, n, 0);
     let con = hijo(ref c, n, 3);
     mira(mut c, mut m, inicio);
-    if con_mut { cambia(mut c, mut m, inicio); }
+    if con_mut { cambia(mut c, mut m, inicio, false); }
     mira(mut c, mut m, hijo(ref c, n, 1));
     if con != 0 {
-        for k in 0..cuantos(ref c, con) { apunta(mut m, nombre_de(mut c, hijo(ref c, con, k)), true, true); }
+        for k in 0..cuantos(ref c, con) {
+            let Some(j) = busca(ref m, nombre_de(mut c, hijo(ref c, con, k))) else { continue; };
+            m.todas[j].usada = true;
+            m.todas[j].cambia = true;
+        }
     }
     let antes = m.vivas.len();
     let cual = analizador.cual_de(ref c.l, n);
@@ -115,22 +152,28 @@ fn para(c: mut Comprobador, m: mut Mira, n: U32) effects { alloc } {
     cierra(mut m, antes);
 }
 
-/// `match mut lugar`.
-fn dentro(c: mut Comprobador, m: mut Mira, n: U32, lugar: U32) effects { alloc } {
-    mira(mut c, mut m, lugar);
-    cambia(mut c, mut m, lugar);
+fn segun(c: mut Comprobador, m: mut Mira, n: U32) effects { alloc } {
+    let quien = hijo(ref c, n, 0);
+    let lugar = analizador.lugar_mirado(ref c.l, quien);
+    mira(mut c, mut m, if lugar == 0 { quien } else { lugar });
     let suyo = m.todas.len();
-    let nada = nombres.numero(mut c.t.nombres, ref "");
-    declara(mut m, nada, De.Mut, true, ficha(ref c, hijo(ref c, n, 0)), 0);
-    let _fuera = m.vivas.pop();
+    let mut de = if propiedad.raiz(ref c, quien) == 0 { De.Hueco } else { De.Sacado };
+    if lugar != 0 {
+        cambia(mut c, mut m, lugar, false);
+        let nada = nombres.numero(mut c.t.nombres, ref "");
+        declara(mut m, nada, De.Mut, true, ficha(ref c, quien), 0);
+        let _fuera = m.vivas.pop();
+        de = De.Dentro;
+    }
     for k in 1..cuantos(ref c, n) {
         let brazo = hijo(ref c, n, k);
         let antes = m.vivas.len();
         mira(mut c, mut m, hijo(ref c, brazo, 0));
-        for j in antes..m.vivas.len() { m.todas[m.vivas[j]].de = De.Dentro; }
+        for j in antes..m.vivas.len() { m.todas[m.vivas[j]].de = de; }
         let son = m.vivas[antes..m.vivas.len()].copy();
         mira(mut c, mut m, hijo(ref c, brazo, 1));
         cierra(mut m, antes);
+        if lugar == 0 { continue; }
         for x in son { if m.todas[x].cambia { m.todas[suyo].cambia = true; } }
     }
 }
@@ -139,7 +182,7 @@ fn mira(c: mut Comprobador, m: mut Mira, n: U32) effects { alloc } {
     let f = ficha(ref c, n);
     let dato = c.l.arbol.nodos[n].dato;
     match forma(ref c, n) {
-        Forma.Variable => apunta(mut m, nombre_de(mut c, n), true, false),
+        Forma.Variable => usa(mut m, nombre_de(mut c, n)),
         Forma.Bloque | Forma.Brazo => {
             let antes = m.vivas.len();
             hijos(mut c, mut m, n);
@@ -151,37 +194,37 @@ fn mira(c: mut Comprobador, m: mut Mira, n: U32) effects { alloc } {
             let nombre = nombre_de(mut c, hijo(ref c, n, 0));
             // `llano` escribe así el `mut x` de un `let Some(mut x) = …`.
             let de_patron = forma(ref c, valor) == Forma.Variable and ficha(ref c, valor) == f;
-            declara(mut m, nombre, if de_patron { De.Hueco } else { De.Let }, dato == 1, f, 0);
+            let antes = if de_patron { busca(ref m, nombre) } else { None };
+            let de = if let Some(k) = antes { m.todas[k].de } else if de_patron { De.Hueco } else { De.Let };
+            declara(mut m, nombre, de, dato == 1, f, 0);
         },
         Forma.Alias => {
             let lugar = hijo(ref c, n, 2);
             mira(mut c, mut m, lugar);
-            cambia(mut c, mut m, lugar);
+            cambia(mut c, mut m, lugar, false);
             declara(mut m, nombre_de(mut c, hijo(ref c, n, 0)), De.Sitio, true, f, 0);
         },
         Forma.Abre => abre(mut c, mut m, n),
         Forma.Asigna => {
             let destino = hijo(ref c, n, 0);
-            mira(mut c, mut m, hijo(ref c, n, 1));
-            cambia(mut c, mut m, destino);
-            // Dar un valor nuevo a la variable entera no es usarla.
-            if forma(ref c, destino) != Forma.Variable { mira(mut c, mut m, destino); }
+            let valor = hijo(ref c, n, 1);
+            // En `x += y` se lee `x`, pero solo para cambiarla.
+            let junto = llano.es_a_medias(ref c.l, destino, valor);
+            mira(mut c, mut m, if junto { hijo(ref c, valor, 1) } else { valor });
+            sitio(mut c, mut m, destino, forma(ref c, destino) != Forma.Variable);
         },
         Forma.PatronNombre => declara(mut m, nombre_de(mut c, n), De.Hueco, false, f, 0),
         Forma.Argumento => {
             hijos(mut c, mut m, n);
-            if dato == analizador.modo_mut() { cambia(mut c, mut m, hijo(ref c, n, 0)); }
+            if dato == analizador.modo_mut() { cambia(mut c, mut m, hijo(ref c, n, 0), false); }
         },
-        Forma.Metodo => {
-            hijos(mut c, mut m, n);
-            let suyo = c.l.fichas[dato].texto.copy();
-            if tipos.cambia(ref suyo) { cambia(mut c, mut m, hijo(ref c, n, 0)); }
+        Forma.Metodo => metodo(mut c, mut m, n, false),
+        Forma.Suelta => {
+            let x = hijo(ref c, n, 0);
+            if forma(ref c, x) == Forma.Metodo { metodo(mut c, mut m, x, true); } else { mira(mut c, mut m, x); }
         },
         Forma.Para => para(mut c, mut m, n),
-        Forma.Segun => {
-            let lugar = analizador.lugar_mirado(ref c.l, hijo(ref c, n, 0));
-            if lugar == 0 { hijos(mut c, mut m, n); } else { dentro(mut c, mut m, n, lugar); }
-        },
+        Forma.Segun => segun(mut c, mut m, n),
         _ => hijos(mut c, mut m, n),
     }
 }
@@ -204,9 +247,16 @@ pub fn avisa(c: mut Comprobador, n: U32) effects { alloc } {
         let es_un_sitio = x.de in [De.Sitio, De.Cada, De.Dentro];
         let usada = x.usada or x.de in [De.Param, De.Mut] or es_un_sitio and x.cambia;
         if not usada {
-            let mensaje = if x.cambia { f"a '{como}' se le da un valor y nadie lo lee" } else { f"'{como}' no se usa" };
+            let mensaje = if x.en_parte { f"lo que se cambia en '{como}' no lo lee nadie" }
+                else if x.cambia { f"a '{como}' se le da un valor y nadie lo lee" }
+                else { f"'{como}' no se usa" };
             let ayuda = match x.de {
                 De.Hueco | De.Dentro => f"pon '_' en lugar de '{como}'",
+                De.Sacado => if x.cambia {
+                    "para cambiarlo en su sitio, pon 'mut' delante de lo que mira el patrón: 'match mut …', 'if let … = mut …'"
+                } else {
+                    f"pon '_' en lugar de '{como}'"
+                },
                 De.Cada => f"pon '_' en lugar de 'mut {como}'",
                 De.Campo => f"si no hace falta, escribe '{texto(ref c, x.campo)}: _'",
                 De.Cual => f"quita '{como}, ' del for",

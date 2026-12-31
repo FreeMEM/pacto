@@ -630,7 +630,7 @@ Pacto lo escribe sobre todo un agente, pero lo revisa y lo dirige una persona. P
 
   Si falla: `no se cumple 'requires' de 'bump' al llamarla: hay que sumar al menos 1`.
 - **Palabras en vez de símbolos.** `and`, `or` y `not` sustituyen a `&&`, `||` y `!`. Se leen mejor, funcionan mejor con lectores de pantalla y los modelos las conocen de Python. Si alguien escribe `&&`, el error E0004 le dice cómo se escribe en Pacto.
-- **Lo que no hace falta se dice.** Una variable que nadie lee da el aviso W0202, también la de un `for`, la de un patrón y la de un campo al abrir un registro: ahí va `_`. Un `mut` por el que no se cambia nada da W0203, en un `let` y en un parámetro: quien lee la firma cree que le van a cambiar lo suyo. De un nombre que empieza por `_` no se avisa. Un parámetro sin usar tampoco avisa: la firma puede venir dada. Un caso de un `match` al que no se llega nunca da W0204. Solo se mira en las funciones sin errores.
+- **Lo que no hace falta se dice.** Una variable que nadie lee da el aviso W0202, aunque se le den valores, se cambie algo de lo que lleva o se le metan cosas (`p.x = 2;`, `n += 1;`, `l.push(3);`); también la de un `for`, la de un patrón y la de un campo al abrir un registro: ahí va `_`. Un `mut` por el que no se cambia nada da W0203, en un `let` y en un parámetro: quien lee la firma cree que le van a cambiar lo suyo. De un nombre que empieza por `_` no se avisa. Un parámetro sin usar tampoco avisa: la firma puede venir dada. Un caso de un `match` al que no se llega nunca da W0204. Solo se mira en las funciones sin errores.
 - **Lo público se explica.** Un comentario `///` encima de una función es su documentación. Una función `pub` sin ella genera el aviso W0301.
 
 ### Herramientas (ya en el prototipo)
