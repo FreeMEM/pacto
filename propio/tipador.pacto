@@ -289,7 +289,7 @@ fn busca(t: ref Tipador, nombre: U32) -> U32 {
     0
 }
 
-fn olvida(t: mut Tipador, hasta: U64) { while t.vivas.len() > hasta { let _fuera = t.vivas.pop(); } }
+fn olvida(t: mut Tipador, hasta: U64) { t.vivas.truncate(hasta); }
 
 /// Lleva un valor a otro tipo: si es el mismo, tal cual; un entero de otra anchura o uno con condición, comprobándolo.
 fn lleva(t: mut Tipador, x: U32, a: U32, f: U32) -> U32 effects { alloc } {
@@ -1090,16 +1090,22 @@ fn metodo(t: mut Tipador, n: U32, esp: U32) -> U32 effects { alloc } {
     let recibe = match m {
         "push" | "unwrap_or" => el,
         "contains" => if de_texto { b.texto } else { el },
-        "get" => b.u64,
+        "get" | "insert" | "remove" | "truncate" => b.u64,
         "split" | "starts_with" | "ends_with" | "join" => b.texto,
         _ => 0,
     };
     let da = lo_que_da(mut t, ref m, br, el);
     let mut todos = [r];
     for k in 0..xs.len() {
-        let x = expresion(mut t, xs[k], recibe, m in ["push", "unwrap_or"]);
+        // Lo que se mete con `insert` va detrás de su sitio.
+        let recibe = if k == 1 { el } else { recibe };
+        let x = expresion(mut t, xs[k], recibe, k == 1 or m in ["push", "unwrap_or"]);
         let donde = ficha(ref t.c, hijo(ref t.c, n, k + 1));
-        todos.push(if m == "get" { a_su_base(mut t, x, donde) } else { lleva(mut t, x, recibe, donde) });
+        todos.push(if k == 0 and m in ["get", "insert", "remove"] {
+            a_su_base(mut t, x, donde)
+        } else {
+            lleva(mut t, x, recibe, donde)
+        });
     }
     pon(mut t, Que.Metodo, da, f, como, todos)
 }
@@ -1113,7 +1119,8 @@ fn lo_que_da(t: mut Tipador, m: ref Text, br: U32, el: U32) -> U32 effects { all
         "len" | "byte_len" => b.u64,
         "con_cero" | "utf8" => base.uno(mut t.c, opcion, b.texto),
         "bytes" => base.uno(mut t.c, lista, b.u8),
-        "push" => b.unidad,
+        "push" | "insert" | "truncate" => b.unidad,
+        "remove" => el,
         "pop" | "get" => base.uno(mut t.c, opcion, el),
         "take" => br,
         "split" | "lines" => base.uno(mut t.c, lista, b.texto),

@@ -10,6 +10,7 @@ use propio.base.{Comprobador, aviso, cuantos, ficha, forma, hijo, nombre_de, nom
 use propio.lexico.{arregla}
 use propio.nombres
 use propio.propiedad
+use propio.tipos
 
 /// De dónde sale un nombre.
 enum De {
@@ -75,7 +76,7 @@ fn cambia(c: mut Comprobador, m: mut Mira, lugar: U32) effects { alloc } {
     if r != 0 { apunta(mut m, nombre_de(mut c, r), false, true); }
 }
 
-fn cierra(m: mut Mira, antes: U64) { while m.vivas.len() > antes { let _fuera = m.vivas.pop(); } }
+fn cierra(m: mut Mira, antes: U64) { m.vivas.truncate(antes); }
 
 fn hijos(c: mut Comprobador, m: mut Mira, n: U32) effects { alloc } {
     for k in 0..cuantos(ref c, n) { mira(mut c, mut m, hijo(ref c, n, k)); }
@@ -174,7 +175,7 @@ fn mira(c: mut Comprobador, m: mut Mira, n: U32) effects { alloc } {
         Forma.Metodo => {
             hijos(mut c, mut m, n);
             let suyo = c.l.fichas[dato].texto.copy();
-            if ["push", "pop", "take"].contains(suyo) { cambia(mut c, mut m, hijo(ref c, n, 0)); }
+            if tipos.cambia(ref suyo) { cambia(mut c, mut m, hijo(ref c, n, 0)); }
         },
         Forma.Para => para(mut c, mut m, n),
         Forma.Segun => {

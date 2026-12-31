@@ -146,14 +146,14 @@ impl<'a> Apunta<'a> {
             Valor::Par(_, a) => self.args(a, Trato::Mira),
             Valor::Intr(n, a, _) => {
                 let primero = match n.as_str() {
-                    "m.push" | "m.pop" | "m.take" | "m.empuja" => Trato::Cambia,
+                    "m.push" | "m.pop" | "m.take" | "m.insert" | "m.remove" | "m.empuja" => Trato::Cambia,
                     "m.trim" | "m.lines" | "m.split" | "m.trozo_visto" => Trato::Presta,
                     _ => Trato::Mira,
                 };
                 for (k, o) in a.iter().enumerate() {
                     match o {
                         Op::Lugar(l) if k == 0 => self.lugar(l, primero),
-                        _ if n == "m.push" => self.lee(o),
+                        _ if matches!(n.as_str(), "m.push" | "m.insert") => self.lee(o),
                         _ => self.mira(o),
                     }
                 }

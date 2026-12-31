@@ -140,8 +140,8 @@ pub enum Check {
     Desplaza { b: Op, t: IntT, pos: Pos },
     /// `del_final`: lo que se pide está a `i + 1` del final, y así lo dice si no está.
     Indice { lista: Lugar, i: Op, del_final: bool, pos: Pos },
-    /// R0004 si `a..b` no está en la lista: `a <= b` y `b` no pasa de su largo.
-    Trozo { lista: Lugar, a: Op, b: Op, pos: Pos },
+    /// R0004 si `a..b` no está en la lista: `a <= b` y `b` no pasa de su largo. `mete`: es `0..b`, y en `b` se va a meter algo.
+    Trozo { lista: Lugar, a: Op, b: Op, mete: bool, pos: Pos },
     /// `en`: la función que dice el diagnóstico si no es la actual (los parámetros se comprueban en la llamada,
     /// pero el intérprete lo hace ya dentro de la función llamada).
     Rango { v: Op, de: IntT, a: IntT, pos: Pos, en: Option<String> },

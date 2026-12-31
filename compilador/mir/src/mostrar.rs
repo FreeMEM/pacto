@@ -76,7 +76,9 @@ fn check(f: &FuncionMir, prog: &TPrograma, c: &Check) -> String {
         Check::Indice { lista, i, del_final, pos } => {
             format!("check indice{} {} {} {}", if *del_final { " del_final" } else { "" }, lugar(f, prog, lista), op(f, prog, i), p(pos))
         }
-        Check::Trozo { lista, a, b, pos } => format!("check trozo {} {} {} {}", lugar(f, prog, lista), op(f, prog, a), op(f, prog, b), p(pos)),
+        Check::Trozo { lista, a, b, mete, pos } => {
+            format!("check trozo{} {} {} {} {}", if *mete { " mete" } else { "" }, lugar(f, prog, lista), op(f, prog, a), op(f, prog, b), p(pos))
+        }
         Check::Rango { v, de, a, pos, .. } => format!("check rango {}->{} {} {}", de.nombre(), a.nombre(), p(pos), op(f, prog, v)),
         Check::Refinado { nombre, v, pos, .. } => format!("check refinado {nombre} {} {}", p(pos), op(f, prog, v)),
         Check::Requires { f: n, cond, pos, .. } => format!("check requires {n} {} {}", p(pos), op(f, prog, cond)),

@@ -183,7 +183,7 @@ impl F<'_, '_> {
                 });
             }
             // Uno negativo, sin signo, es enorme: bastan dos comparaciones.
-            Check::Trozo { lista, a, b, pos } => {
+            Check::Trozo { lista, a, b, mete, pos } => {
                 let lt = self.g.norm(&self.tipo(lista));
                 let p = self.dir(lista);
                 let (x, y) = (self.op_i64(a), self.op_i64(b));
@@ -191,10 +191,15 @@ impl F<'_, '_> {
                 let en_orden = self.c.op("icmp ule", "i64", &x.0, &y.0);
                 let dentro = self.c.op("icmp ule", "i64", &y.0, &hay);
                 let ok = self.c.op("and", "i1", &en_orden, &dentro);
-                let pos = *pos;
+                let (hay, pos) = ((hay, true), *pos);
+                let dice: &[_] = if *mete {
+                    &[("no se puede meter en el índice ", &y), (" de una lista de ", &hay)]
+                } else {
+                    &[("trozo ", &x), ("..", &y), (" fuera de la lista de ", &hay)]
+                };
                 self.si_no(&ok, |s| {
                     s.con_texto("R0004", pos, None, |s, o| {
-                        for (antes, (v, sin_signo)) in [("trozo ", &x), ("..", &y), (" fuera de la lista de ", &(hay, true))] {
+                        for (antes, (v, sin_signo)) in dice {
                             s.g.empuja(&mut s.c, o, antes);
                             s.c.i(format!("call void @pacto_texto_empuja_entero(ptr {o}, i64 {v}, i32 {})", *sin_signo as i32));
                         }

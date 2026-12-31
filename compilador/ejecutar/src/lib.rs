@@ -1248,17 +1248,40 @@ impl<'p> Interprete<'p> {
                 self.tras_cambio(recv, &lugar, pos)?;
                 r
             }
-            "push" | "pop" => {
+            "push" | "pop" | "insert" | "remove" | "truncate" => {
                 let Valor::List(l) = &r else { return Ok(Valor::Unit) };
-                let res = if n == "push" {
-                    l.borrow_mut().push(a[0].clone());
-                    Valor::Unit
-                } else {
-                    let x = l.borrow_mut().pop();
-                    x.map(some).unwrap_or_else(none)
+                let hay = l.borrow().len();
+                let i = if let Some(Valor::Int(i)) = a.first() { *i } else { 0 };
+                let cabe = 0 <= i && i < hay as i128 + (n == "insert") as i128;
+                if matches!(n, "insert" | "remove") && !cabe {
+                    let como = if n == "insert" {
+                        format!("no se puede meter en el índice {i} de una lista de {hay} elementos")
+                    } else {
+                        format!("índice {i} fuera de la lista de {hay} elementos")
+                    };
+                    return Err(self.trap("R0004", "indice_fuera", como, pos));
+                }
+                let res = match n {
+                    "push" => {
+                        l.borrow_mut().push(a[0].clone());
+                        Valor::Unit
+                    }
+                    "insert" => {
+                        l.borrow_mut().insert(i as usize, a[1].clone());
+                        Valor::Unit
+                    }
+                    "remove" => l.borrow_mut().remove(i as usize),
+                    "truncate" => {
+                        l.borrow_mut().truncate(i.min(hay as i128) as usize);
+                        Valor::Unit
+                    }
+                    _ => {
+                        let x = l.borrow_mut().pop();
+                        x.map(some).unwrap_or_else(none)
+                    }
                 };
                 let (f, lab) = (self.fn_actual(), self.label(&r));
-                let destino = format!("{}{}", fmt_expr(recv), if n == "push" { ".push(…)" } else { ".pop()" });
+                let destino = format!("{}{}", fmt_expr(recv), if n == "pop" { ".pop()".into() } else { format!(".{n}(…)") });
                 self.emit("cambio", vec![("fn", f), ("var", json!(fmt_expr(recv))), ("destino", json!(destino)), ("valor", json!(lab))]);
                 self.tras_cambio(recv, &lugar, pos)?;
                 res

@@ -234,6 +234,18 @@ pub fn anade(m: mut Monton, v: ref Valor, otra: ref Valor) effects { alloc } {
 /// Quita el último de una lista.
 pub fn saca(m: mut Monton, v: ref Valor) -> Option[Valor] { m.cosas[v.m].vals.pop() }
 
+/// Mete un elemento en el sitio `i` de una lista.
+pub fn mete_en(m: mut Monton, v: ref Valor, i: U64, x: Valor) effects { alloc } {
+    m.bytes += 32;
+    m.cosas[v.m].vals.insert(i, x);
+}
+
+/// Saca el elemento `i` de una lista.
+pub fn quita(m: mut Monton, v: ref Valor, i: U64) -> Valor { m.cosas[v.m].vals.remove(i) }
+
+/// Deja en una lista solo los `n` primeros.
+pub fn deja(m: mut Monton, v: ref Valor, n: U64) { m.cosas[v.m].vals.truncate(n); }
+
 /// Una copia a fondo. Los textos no cambian nunca, y las llaves no se copian: siguen siendo los mismos.
 pub fn copia(m: mut Monton, v: ref Valor) -> Valor effects { alloc } {
     let con = match v.clase {

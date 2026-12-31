@@ -294,7 +294,7 @@ fn cierra_sentencia(b: mut Baja) effects { alloc } {
     let desde = b.sentencias.pop().unwrap_or(0);
     let suyos = b.temporales.copy();
     suelta_desde(mut b, ref suyos, desde);
-    while b.temporales.len() > desde { let _fuera = b.temporales.pop(); }
+    b.temporales.truncate(desde);
 }
 
 fn abre_bloque(b: mut Baja) effects { alloc } { b.abiertos.push(b.propias.len()); }
@@ -303,7 +303,7 @@ fn cierra_bloque(b: mut Baja) effects { alloc } {
     let desde = b.abiertos.pop().unwrap_or(0);
     let suyas = b.propias.copy();
     suelta_desde(mut b, ref suyas, desde);
-    while b.propias.len() > desde { let _fuera = b.propias.pop(); }
+    b.propias.truncate(desde);
 }
 
 /// Suelta los temporales y las variables que hay desde esos sitios, salta a un bloque y sigue en uno al que nadie llega.
@@ -1168,6 +1168,25 @@ fn metodo(b: mut Baja, n: U32) -> U32 effects { alloc } {
             tras_cambio(mut b, de, l, true, f);
             da
         },
+        "insert" => {
+            let l = lugar(mut b, de);
+            let i = indice(mut b, hijo(ref b, n, 1));
+            let x = toma(mut b, hijo(ref b, n, 2));
+            let cero = entero(mut b, b.m.t.c.t.b.u64, 0);
+            mira(mut b, paso(Hace.MiraTrozo, 0, 1, f), [vale(l), vale(cero), vale(i)]);
+            let _nada = guarda(mut b, k, paso(Hace.Metodo, 0, dato(ref b, n), f), [vale(l), vale(i), vale(x)]);
+            tras_cambio(mut b, de, l, true, f);
+            b.unidad
+        },
+        "remove" => {
+            let l = lugar(mut b, de);
+            let i = indice(mut b, hijo(ref b, n, 1));
+            mira(mut b, paso(Hace.MiraIndice, 0, 0, f), [vale(l), vale(i)]);
+            let da = guarda(mut b, k, paso(Hace.Metodo, 0, dato(ref b, n), f), [vale(l), vale(i)]);
+            tras_cambio(mut b, de, l, true, f);
+            da
+        },
+        "truncate" => recorta_lista(mut b, n),
         "[" => {
             let l = lugar(mut b, de);
             let desde = indice(mut b, hijo(ref b, n, 1));
@@ -1337,6 +1356,33 @@ fn mete_partes(b: ref Baja, n: U32, da: mut List[U32]) effects { alloc } {
     mete_partes(ref b, hijo(ref b, n, 1), mut da);
 }
 
+/// `l.truncate(n)`: saca del final los que sobran, uno a uno, y cada uno se suelta.
+fn recorta_lista(b: mut Baja, n: U32) -> U32 effects { alloc } {
+    let f = b.m.t.nodos[n].ficha;
+    let de = hijo(ref b, n, 0);
+    let u64 = b.m.t.c.t.b.u64;
+    let l = lugar(mut b, de);
+    let quedan = indice(mut b, hijo(ref b, n, 1));
+    let cabeza = bloque_nuevo(mut b);
+    let dentro = bloque_nuevo(mut b);
+    let fuera = bloque_nuevo(mut b);
+    salta(mut b, cabeza, cabeza);
+    let hay = largo(mut b, l, f);
+    let sobra = compara(mut b, menor(), u64, quedan, hay);
+    acaba(mut b, Fin.Si, sobra, 0, dentro, fuera, dentro);
+    abre_sentencia(mut b);
+    let suyo = base_de(mut b, tipo(ref b, de));
+    let el = tipos.arg(ref b.m.t.c.t, suyo, 0);
+    let opcion = b.m.t.c.t.s.opcion;
+    let da = base.uno(mut b.m.t.c, opcion, el);
+    let pop = nombres.numero(mut b.m.t.c.t.nombres, ref "pop");
+    let _uno = guarda(mut b, da, paso(Hace.Metodo, 0, pop, f), [vale(l)]);
+    cierra_sentencia(mut b);
+    salta(mut b, cabeza, fuera);
+    tras_cambio(mut b, de, l, true, f);
+    b.unidad
+}
+
 /// Si calcularla puede cambiar o entregar una variable. Ante la duda, sí.
 fn cambia_algo(b: ref Baja, n: U32) -> Bool effects { alloc } {
     let hay = cuantos(ref b, n);
@@ -1346,7 +1392,7 @@ fn cambia_algo(b: ref Baja, n: U32) -> Bool effects { alloc } {
         Que.Argumento => dato(ref b, n) == analizador.modo_mut(),
         Que.Metodo => {
             let m = base.texto(ref b.m.t.c, dato(ref b, n));
-            m in ["push", "pop", "take"]
+            tipos.cambia(ref m)
         },
         // Con alguna sentencia.
         Que.Bloque => hay > 1 or (hay == 1 and dato(ref b, n) == 0),

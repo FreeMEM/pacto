@@ -31,6 +31,8 @@ fn metodo_valor(n: &str) -> Option<(Option<&'static [&'static str]>, usize, bool
         "len" | "is_empty" => (Some(LTA), 0, false),
         "push" => (Some(&["List"]), 1, true),
         "pop" => (Some(&["List"]), 0, true),
+        "insert" => (Some(&["List"]), 2, true),
+        "remove" | "truncate" => (Some(&["List"]), 1, true),
         // Saca lo que hay y deja None.
         "take" => (Some(&["Option"]), 0, true),
         "get" => (Some(LA), 1, false),
@@ -69,7 +71,8 @@ fn ret_metodo(n: &str, r: &T, a: &[T]) -> T {
         "bytes" => Some(ty_args("List", vec![Some(ty("U8"))])),
         "con_cero" | "utf8" => Some(ty_args("Option", vec![text_t()])),
         "is_empty" | "es_nulo" | "contains" | "starts_with" | "ends_with" | "is_some" | "is_none" | "is_ok" | "is_err" => bool_t(),
-        "push" => Some(ty("()")),
+        "push" | "insert" | "truncate" => Some(ty("()")),
+        "remove" => elem(r),
         "pop" | "get" => Some(ty_args("Option", vec![elem(r)])),
         "split" | "lines" => Some(ty_args("List", vec![text_t()])),
         "trim" | "to_upper" | "to_lower" | "join" | "to_text" | EN_TEXTO => text_t(),
@@ -1077,10 +1080,10 @@ impl<'a> Comprobador<'a> {
         if nombre == "con_cero" && !self.hay_extern(pos) {
             self.err("E1303", "puntero_escapa", "con_cero solo se usa en un módulo con un bloque extern", pos);
         }
-        // Estos copian lo que dan; `pop` lo saca, y si nadie se lo queda se cierra.
+        // Estos copian lo que dan; `pop` y `remove` lo sacan, y si nadie se lo queda se cierra.
         match nombre {
             "copy" | "get" | "unwrap_or" => self.recurso_copiado(&rt, &format!("'{nombre}'"), pos),
-            "pop" | "take" => self.puede_cerrar(&rt, pos),
+            "pop" | "take" | "remove" | "truncate" => self.puede_cerrar(&rt, pos),
             _ => {}
         }
         if nombre == "min" || nombre == "max" {
@@ -1171,7 +1174,7 @@ impl<'a> Comprobador<'a> {
             }
         // Reservar memoria (0.2): lo que hace un texto o una lista nuevos.
         let reserva = match nombre {
-            "push" | "lines" | "split" | "to_upper" | "to_lower" | "join" | "to_text" | "con_cero" | "bytes" | "utf8" => true,
+            "push" | "insert" | "lines" | "split" | "to_upper" | "to_lower" | "join" | "to_text" | "con_cero" | "bytes" | "utf8" => true,
             // Copiar un Array, o un registro sin textos ni listas, es copiarlo en la pila.
             "copy" => !self.cabe_en_la_pila(&rt, &mut Vec::new()),
             _ => false,
@@ -1205,25 +1208,35 @@ impl<'a> Comprobador<'a> {
                 }
                 self.check_not_iterated(&v, recv, pos);
             }
+        // Lo que se queda la lista, que se entrega.
+        let mete = match nombre {
+            "push" => Some(0),
+            "insert" => Some(1),
+            _ => None,
+        };
         let n = self.ctx().miradas.len();
         if mutates { self.mira(recv) } else { self.mira_valor(recv, &rt) }
         let mut ats = Vec::new();
-        for a in args {
+        for (k, a) in args.iter().enumerate() {
             if a.modo != Modo::Own {
                 self.err("E0403", "modo_de_paso", "los métodos de los valores reciben valores", a.pos);
             }
-            if let Some(b) = bt.as_ref().filter(|_| matches!(nombre, "push" | "contains" | "unwrap_or")) {
+            if let Some(b) = bt.as_ref().filter(|_| mete == Some(k) || matches!(nombre, "contains" | "unwrap_or")) {
                 self.se_espera(&a.expr, &b.args.first().cloned().flatten());
             }
-            ats.push(self.expr(&a.expr, mutates, false));
+            ats.push(self.expr(&a.expr, mete == Some(k), false));
         }
         self.ctx().miradas.truncate(n);
-        if nombre == "push" && !ats.is_empty() && Self::has_key(&ats[0]) {
-            self.key_hidden(args[0].pos);
+        if let Some(k) = mete.filter(|k| ats.get(*k).is_some_and(Self::has_key)) {
+            self.key_hidden(args[k].pos);
         }
-        if let (Some(at), Some(b)) = (ats.first(), &bt) {
+        for (k, at) in ats.iter().enumerate().take(arity) {
+            let Some(b) = &bt else { break };
             let el = b.args.first().cloned();
             let (espera, que) = match nombre {
+                "insert" if k == 1 => (el, "el elemento"),
+                "insert" | "remove" => (Some(Some(ty("U64"))), "el índice"),
+                "truncate" => (Some(Some(ty("U64"))), "cuántos quedan"),
                 "push" => (el, "el elemento"),
                 "contains" if b.name == "Text" => (Some(text_t()), "lo que se busca"),
                 "contains" => (el, "lo que se busca"),
@@ -1236,8 +1249,8 @@ impl<'a> Comprobador<'a> {
                 _ => (None, ""),
             };
             if let Some(t) = espera {
-                self.expect_type(&t, at, args[0].pos, que);
-                self.literales(&args[0].expr, &t, false);
+                self.expect_type(&t, at, args[k].pos, que);
+                self.literales(&args[k].expr, &t, false);
             }
         }
         ret_metodo(nombre, &bt, &ats)

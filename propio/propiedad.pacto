@@ -41,7 +41,7 @@ pub fn abre(c: mut Comprobador) effects { alloc } { c.d.bloques.push(c.d.vivas.l
 /// Cierra el último: sus variables dejan de verse.
 pub fn cierra(c: mut Comprobador) {
     let desde = c.d.bloques.pop().unwrap_or(0);
-    while c.d.vivas.len() > desde { let _fuera = c.d.vivas.pop(); }
+    c.d.vivas.truncate(desde);
     let quedan = c.d.bloques.len();
     let mut k = c.d.prestadas.len();
     while k > 0 and c.d.prestadas[k - 1].hondo > quedan {
@@ -65,7 +65,7 @@ pub fn declara(c: mut Comprobador, nombre: U32, cambia: Bool, modo: U32, tipo: U
         c.d.vivas[quedan] = v;
         quedan += 1;
     }
-    while c.d.vivas.len() > quedan { let _fuera = c.d.vivas.pop(); }
+    c.d.vivas.truncate(quedan);
     c.d.vivas.push(c.d.vars.len());
     c.d.vars.push(Var { nombre, cambia, modo, tipo, vista: false, puntero: false, origenes: [], dentro: false });
 }
@@ -323,8 +323,7 @@ pub fn suelta_prestadas(c: mut Comprobador, n: U32, k: U64) effects { alloc } {
         let p = c.d.prestadas[j].copy();
         if p.suya == 0 or p.hondo != hondo { return; }
         if cuelga_algo(ref c, p.suya) or queda_por_nombrar(mut c, n, k, p.por) { continue; }
-        for x in j + 1..c.d.prestadas.len() { c.d.prestadas[x - 1] = c.d.prestadas[x].copy(); }
-        let _fuera = c.d.prestadas.pop();
+        c.d.prestadas.remove(j);
     }
 }
 
@@ -438,9 +437,7 @@ pub fn se_mira_valor(c: mut Comprobador, n: U32, t: U32) effects { alloc } {
 }
 
 /// La expresión ha acabado: deja las miradas que había antes de ella.
-pub fn deja_de_mirar(c: mut Comprobador, antes: U64) {
-    while c.d.miradas.len() > antes { let _fuera = c.d.miradas.pop(); }
-}
+pub fn deja_de_mirar(c: mut Comprobador, antes: U64) { c.d.miradas.truncate(antes); }
 
 /// E0505: una variable cambia o se entrega antes de que acabe una expresión que la mira.
 pub fn cambia_a_medias(c: mut Comprobador, v: U32, f: U32) effects { alloc } {

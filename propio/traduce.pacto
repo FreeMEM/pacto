@@ -282,6 +282,9 @@ pub enum Met {
     EstaVacio,
     Mete,
     Saca,
+    MeteEn,
+    Quita,
+    Acorta,
     Coge,
     Contiene,
     Parte,
@@ -353,6 +356,9 @@ pub fn metodos() -> List[Metodo] effects { alloc } {
         met("is_empty", Met.EstaVacio),
         met("push", Met.Mete),
         met("pop", Met.Saca),
+        met("insert", Met.MeteEn),
+        met("remove", Met.Quita),
+        met("truncate", Met.Acorta),
         met("get", Met.Coge),
         met("contains", Met.Contiene),
         met("split", Met.Parte),
@@ -465,7 +471,7 @@ type Marca {
 fn abre(r: ref Traductor) -> Marca { Marca { vivas: r.vivas.len(), huecos: r.huecos } }
 
 fn cierra(r: mut Traductor, m: Marca) {
-    while r.vivas.len() > m.vivas { let _fuera = r.vivas.pop(); }
+    r.vivas.truncate(m.vivas);
     r.huecos = m.huecos;
 }
 
@@ -587,7 +593,7 @@ fn apunta(t: mut Tipador, n: U32, d: mut Datos) effects { alloc } {
         },
         Que.Metodo => {
             let como = base.texto(ref t.c, t.nodos[n].dato);
-            if como in ["push", "pop", "take"] { vigila(ref t, tipador.suyo(ref t, n, 0), true, mut d); }
+            if tipos.cambia(ref como) { vigila(ref t, tipador.suyo(ref t, n, 0), true, mut d); }
         },
         Que.Asigna => vigila(ref t, tipador.suyo(ref t, n, 0), false, mut d),
         _ => {},
@@ -1206,7 +1212,9 @@ fn metodo(r: mut Traductor, n: U32) effects { alloc } {
     for k in 0..hay { expresion(mut r, argumento(ref r, n, k)); }
     let mut cual = ninguno();
     for k, m in r.metodos { if m.nombre == como { cual = k; } }
-    let destino = if como == "push" { escribe + ".push(…)" } else if como == "pop" { escribe + ".pop()" } else { "" };
+    let destino = if not tipos.cambia(ref como) { "" }
+        else if como == "pop" { escribe + ".pop()" }
+        else { f"{escribe}.{como}(…)" };
     let suya = cita(mut r, escribe, destino);
     pon(mut r, Haz.Metodo, cual, hay, f);
     r.da.instr[-1].c = suya;

@@ -29,6 +29,7 @@ use propio.base.{
 }
 use propio.lexico.{Arreglo, arregla}
 use propio.propiedad
+use propio.tipos
 
 type Reglas {
     /// La variable del bucle y las listas de `with mut`.
@@ -127,7 +128,7 @@ fn cambia(c: mut Comprobador, r: mut Reglas, n: U32, f: U32) effects { alloc } {
 }
 
 /// Los nombres que se han declarado desde que había `hasta` dejan de verse.
-fn olvida(r: mut Reglas, hasta: U64) { while r.locales.len() > hasta { let _fuera = r.locales.pop(); } }
+fn olvida(r: mut Reglas, hasta: U64) { r.locales.truncate(hasta); }
 
 fn bloque(c: mut Comprobador, r: mut Reglas, n: U32) effects { alloc } {
     let antes = r.locales.len();
@@ -246,7 +247,7 @@ fn mira(c: mut Comprobador, r: mut Reglas, n: U32) effects { alloc } {
         Forma.Metodo => {
             let de = hijo(ref c, n, 0);
             let m = c.l.fichas[c.l.arbol.nodos[n].dato].texto.copy();
-            if m in ["push", "pop", "take"] {
+            if tipos.cambia(ref m) {
                 cambia(mut c, mut r, de, f);
                 lugar(mut c, mut r, de);
             } else if m != "len" or cuantos(ref c, n) > 1 or not es_con(mut c, ref r, de) {

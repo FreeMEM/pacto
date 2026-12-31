@@ -890,11 +890,12 @@ impl F<'_, '_> {
                     partes.iter().for_each(|(p, t)| x.g.anade(&mut x.c, o, p, t));
                 })
             }
-            "m.push" => {
+            "m.push" | "m.insert" => {
                 let TN::List(el) = recv_t else { panic!("push sobre {recv_t:?}") };
                 let et = self.g.ty(&el);
                 let (s, _) = self.g.tam(&el);
-                let v = self.op(&ops[1]);
+                let i = (n == "m.insert").then(|| self.op_i64(&ops[1]).0);
+                let v = self.op(&ops[ops.len() - 1]);
                 let p = self.ptr_op(&ops[0]);
                 let lp = self.c.gep("%vec", &p, "i32 0, i32 1");
                 let len = self.c.load("i64", &lp);
@@ -909,11 +910,37 @@ impl F<'_, '_> {
                 self.c.etiqueta(&sigue);
                 let dp = self.c.gep("%vec", &p, "i32 0, i32 0");
                 let data = self.c.load("ptr", &dp);
-                let d = self.c.gep(&et, &data, &format!("i64 {len}"));
+                let d = self.c.gep(&et, &data, &format!("i64 {}", i.as_ref().unwrap_or(&len)));
+                if let Some(i) = i {
+                    let sigue = self.c.gep(&et, &d, "i64 1");
+                    self.corre(&sigue, &d, &len, &i, s);
+                }
                 self.g.guarda(&mut self.c, &el, &v, &d);
                 let l1 = self.c.op("add", "i64", &len, "1");
                 self.c.i(format!("store i64 {l1}, ptr {lp}"));
                 "0".into()
+            }
+            "m.remove" => {
+                let TN::List(el) = recv_t else { panic!("remove sobre {recv_t:?}") };
+                let et = self.g.ty(&el);
+                let (s, _) = self.g.tam(&el);
+                let i = self.op_i64(&ops[1]).0;
+                let p = self.ptr_op(&ops[0]);
+                let lp = self.c.gep("%vec", &p, "i32 0, i32 1");
+                let len = self.c.load("i64", &lp);
+                let l1 = self.c.op("sub", "i64", &len, "1");
+                let dp = self.c.gep("%vec", &p, "i32 0, i32 0");
+                let data = self.c.load("ptr", &dp);
+                let d = self.c.gep(&et, &data, &format!("i64 {i}"));
+                let mut v = self.g.lee(&mut self.c, &el, &d);
+                if self.g.grande(&el) {
+                    v = self.c.alloca(&et);
+                    self.g.guarda(&mut self.c, &el, &d, &v);
+                }
+                let sigue = self.c.gep(&et, &d, "i64 1");
+                self.corre(&d, &sigue, &l1, &i, s);
+                self.c.i(format!("store i64 {l1}, ptr {lp}"));
+                v
             }
             "m.take" => {
                 let ot = self.g.ty(dest);
@@ -1190,6 +1217,13 @@ impl F<'_, '_> {
         let it = self.g.entero(&self.tipo_op(o)).expect("entero");
         let v = self.op(o);
         (Gen::a_i64(&mut self.c, &v, it), !it.con_signo)
+    }
+
+    /// Corre a `a` los elementos de `i` a `hasta`, que empiezan en `de`. `s`: lo que ocupa cada uno.
+    fn corre(&mut self, a: &str, de: &str, hasta: &str, i: &str, s: u64) {
+        let n = self.c.op("sub", "i64", hasta, i);
+        let n = self.c.op("mul", "i64", &n, &s.to_string());
+        self.c.i(format!("call void @llvm.memmove.p0.p0.i64(ptr {a}, ptr {de}, i64 {n}, i1 false)"));
     }
 
     /// El número escrito en el texto `pr`, en una opción de tipo `dest`: un `F64`, o el entero que se diga.

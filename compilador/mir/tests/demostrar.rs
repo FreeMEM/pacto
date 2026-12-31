@@ -243,12 +243,13 @@ fn recortar_no_comprueba_ni_engana() {
     assert_eq!(inf.quedan.iter().filter(|q| q.tipo != "recursion").count(), 1, "{m}");
 }
 
-/// Los índices que se comprueban en el cuerpo de `f(l, otra, i)`, en orden: la lista y el índice.
+/// Los índices que se comprueban en el cuerpo de `f(l, otra, i)`, también al meter, en orden: la lista y el índice.
 fn se_comprueban(cuerpo: &str) -> Vec<String> {
     let src = format!("module t\nfn mengua(l: mut List[U64]) {{ l.pop(); }}\nfn f(l: mut List[U64], otra: ref List[U64], i: U64) -> U64 effects {{ alloc }} {{ {cuerpo} }}\nfn main() {{}}\n");
     let (m, _) = tras(&src);
     let f = funcion(&m, "f");
-    f.lines().filter_map(|l| l.trim().strip_prefix("check indice ")).map(|l| l.split(" @").next().unwrap().to_string()).collect()
+    let suya = |l: &str| ["check indice ", "check trozo mete "].iter().find_map(|p| l.trim().strip_prefix(p).map(String::from));
+    f.lines().filter_map(suya).map(|l| l.split(" @").next().unwrap().to_string()).collect()
 }
 
 /// De una lista se sigue lo menos que mide: lo dicen una comparación con `len()`, `is_empty`, otro índice, y cómo se escribió.
@@ -274,6 +275,11 @@ fn lo_que_mide_una_lista_quita_indices() {
         "if l.len() < 4 { return 0; } let v = ref l; v[3] + l[3]",
         "if l.len() < 4 { return 0; } let t = l.copy(); l = []; t[3]",
         "\"a b\".split(\" \")[0].byte_len()",
+        "l.insert(0, 1); l.insert(l.len(), 2); l[1]",
+        "if i > l.len() { return 0; } l.insert(i, 1); l[i]",
+        "if l.len() < 4 { return 0; } l.remove(3); l.remove(0) + l[1]",
+        "if i < l.len() { l.remove(i) } else { 0 }",
+        "if l.len() < 4 { return 0; } l.truncate(3); l[2]",
     ] {
         assert_eq!(se_comprueban(cuerpo), Vec::<String>::new(), "{cuerpo}");
     }
@@ -296,6 +302,13 @@ fn lo_que_puede_no_medir_se_comprueba() {
         "let n = l.len(); l.push(1); l.pop(); l[n]",
         "let n = l.len(); l.pop(); if i < n { l[i] } else { 0 }",
         "l = [7; i]; l[0]",
+        "l.insert(i, 1); 0",
+        "if i < l.len() { l.insert(i, 1); l.remove(0); l.remove(0); } if i < 9 { l[i] } else { 0 }",
+        "if l.len() < 4 { return 0; } l.remove(1); l[3]",
+        "if i < l.len() { l.remove(0); l[i] } else { 0 }",
+        "if l.len() < 4 { return 0; } l.truncate(3); l[3]",
+        "if l.len() < 4 { return 0; } l.truncate(i); l[0]",
+        "let n = l.len(); l.truncate(2); if i < n { l[i] } else { 0 }",
     ] {
         assert_eq!(se_comprueban(cuerpo).len(), 1, "{cuerpo}");
     }
