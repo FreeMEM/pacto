@@ -24,7 +24,7 @@ fn unit_t() -> T {
 
 /// Métodos de los valores: (tipos de receptor o None si vale cualquiera, aridad, muta el receptor).
 fn metodo_valor(n: &str) -> Option<(Option<&'static [&'static str]>, usize, bool)> {
-    const LT: &[&str] = &["List", "Text"];
+    const LA: &[&str] = &["List", "Array"];
     const LTA: &[&str] = &["List", "Text", "Array"];
     const NUM: &[&str] = &["U8", "U16", "U32", "U64", "I8", "I16", "I32", "I64", "IntLit", "F32", "F64", "FloatLit"];
     Some(match n {
@@ -33,8 +33,8 @@ fn metodo_valor(n: &str) -> Option<(Option<&'static [&'static str]>, usize, bool
         "pop" => (Some(&["List"]), 0, true),
         // Saca lo que hay y deja None.
         "take" => (Some(&["Option"]), 0, true),
-        "get" => (Some(&["List"]), 1, false),
-        "contains" => (Some(LT), 1, false),
+        "get" => (Some(LA), 1, false),
+        "contains" => (Some(LTA), 1, false),
         "split" => (Some(&["Text"]), 1, false),
         "lines" | "trim" | "to_upper" | "to_lower" | "parse_int" | "parse_float" => (Some(&["Text"]), 0, false),
         "starts_with" | "ends_with" => (Some(&["Text"]), 1, false),
@@ -1086,8 +1086,10 @@ impl<'a> Comprobador<'a> {
             let suelto = self.es_param(&rt);
             // Copiar sí, si lo que hay dentro se copia (`T: Copy`).
             let copia = matches!(nombre, "copy" | "get" | "unwrap_or") && !self.tiene_param_sin_copia(&rt);
+            // Buscar un `T: Ord` entre otros es compararlo con cada uno.
+            let busca = nombre == "contains" && !suelto && self.es_ordenable(&elem(&bt));
             let que = if nombre == EN_TEXTO { "escribirlo en un texto".to_string() } else { format!("'{nombre}'") };
-            if !copia && self.pide_param(&rt, &que, pos) && suelto {
+            if !copia && !busca && self.pide_param(&rt, &que, pos) && suelto {
                 return None;
             }
         }

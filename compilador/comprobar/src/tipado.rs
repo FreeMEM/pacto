@@ -1998,7 +1998,7 @@ impl<'p> Tipador<'p> {
             return self.mk(TK::Arit(o, caja(a), caja(b)), br, pos);
         }
         let el = match &br {
-            TN::List(a) | TN::Opt(a) => (**a).clone(),
+            TN::List(a) | TN::Array(a, _) | TN::Opt(a) => (**a).clone(),
             TN::Res(a, _) => (**a).clone(),
             _ => TN::Desconocido,
         };

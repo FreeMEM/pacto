@@ -163,7 +163,8 @@ impl F<'_, '_> {
                 let it = self.g.entero(&self.tipo_op(i)).expect("índice entero");
                 let p = self.dir(lista);
                 let iv = self.op(i);
-                let ok = self.en_rango(lista, &p, &iv, it);
+                let hay = self.largo_lista(lista, &p);
+                let ok = self.en_rango(&hay, &iv, it);
                 let pos = *pos;
                 self.si_no(&ok, |s| {
                     let lp = s.c.gep("%vec", &p, "i32 0, i32 1");

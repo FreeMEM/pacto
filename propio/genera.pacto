@@ -1139,6 +1139,12 @@ fn metodo(g: mut Gen, x: mut Escribe, p: ref Paso, k: U32) -> Text effects { all
                 let r = da(mut x.c, f"call i32 @pacto_texto_contains(ptr {d}, ptr {e})");
                 da(mut x.c, f"icmp ne i32 {r}, 0")
             } else {
+                let d = if de == De.Array {
+                    let hay = f"{moldes.cuantos(mut g, t)}";
+                    ayudantes.de_array(mut x.c, ref d, ref hay)
+                } else {
+                    d
+                };
                 ayudantes.contiene(mut g, mut x.c, ref d, ref e, moldes.arg(ref g, t, 0))
             }
         },
@@ -1194,7 +1200,7 @@ fn metodo(g: mut Gen, x: mut Escribe, p: ref Paso, k: U32) -> Text effects { all
             // `en_rango`.
             let d = apunta(mut g, mut x, o);
             let i = vale(mut g, mut x, otro);
-            let hay = largo_de(ref g, mut x, o, ref d);
+            let hay = if de == De.Array { f"{moldes.cuantos(mut g, t)}" } else { largo_de(ref g, mut x, o, ref d) };
             en_rango(mut g, mut x, ref i, tipo_de(ref g, otro), ref hay)
         },
     }

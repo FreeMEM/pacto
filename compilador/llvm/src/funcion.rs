@@ -960,6 +960,10 @@ impl F<'_, '_> {
                         self.c.op("icmp ne", "i32", &r, "0")
                     }
                     TN::List(el) => self.g.contiene(&mut self.c, &pr, &px, &el),
+                    TN::Array(el, n) => {
+                        let h = Gen::cabecera(&mut self.c, &pr, n);
+                        self.g.contiene(&mut self.c, &h, &px, &el)
+                    }
                     t => panic!("contains sobre {t:?}"),
                 }
             }
@@ -1015,7 +1019,8 @@ impl F<'_, '_> {
                     Op::Lugar(l) => l.clone(),
                     _ => Lugar { local: usize::MAX, proy: vec![] },
                 };
-                self.en_rango(&l, &p, &i, it)
+                let hay = if let TN::Array(_, n) = recv_t { n.to_string() } else { self.largo_lista(&l, &p) };
+                self.en_rango(&hay, &i, it)
             }
             "llave.print_error" => {
                 self.c.i("call void @pacto_a_errores(i32 1)");
@@ -1197,10 +1202,10 @@ impl F<'_, '_> {
         (Gen::a_i64(&mut self.c, &v, it), !it.con_signo)
     }
 
-    pub fn en_rango(&mut self, l: &Lugar, p: &str, i: &str, it: IntT) -> String {
-        let len = self.largo_lista(l, p);
+    /// Si el índice `i` está entre 0 y `hay`.
+    pub fn en_rango(&mut self, hay: &str, i: &str, it: IntT) -> String {
         let i64v = Gen::a_i64(&mut self.c, i, it);
-        let menor = self.c.op("icmp ult", "i64", &i64v, &len);
+        let menor = self.c.op("icmp ult", "i64", &i64v, hay);
         if it.con_signo {
             let neg = self.c.op("icmp slt", &format!("i{}", it.bits), i, "0");
             let noneg = self.c.op("xor", "i1", &neg, "true");

@@ -1,0 +1,49 @@
+module en_array
+
+const MALOS: Array[U8, 3] = [10, 13, 0];
+const NOTAS: Array[F64, 2] = [440.0, 0.5];
+
+enum Color { Rojo, Verde, Azul }
+
+type Nota = U8 where value < 128
+
+type Voz {
+    notas: Array[Nota, 3],
+    activas: Array[Bool, 2],
+}
+
+fn es(c: U8) -> Bool { c in MALOS }
+
+fn di(a: ref Array[I16, 4], x: I16) -> Text effects { alloc } {
+    if x in a { f"{x} está" } else if a.contains(x + 1) { f"{x + 1} está" } else { "nada".copy() }
+}
+
+/// Lo de la izquierda se calcula una vez, y antes de mirar.
+fn cuenta(n: mut U64) -> U8 {
+    n += 1;
+    13
+}
+
+/// Un `Array` responde a `in`, `contains` y `get` como una lista, sin reservar memoria.
+fn main(out: Key[Console]) effects { alloc, console.print } {
+    let mut a: Array[U8, 3] = [1, 2, 3];
+    if 2 in a { out.print("sí"); }
+    a[1] = 9;
+    if 2 not in a and a.contains(9) { out.print("ya no"); }
+    for c in [9, 10, 13, 0] { out.print(f"{c} {es(c)}"); }
+    out.print(f"{0.5 in NOTAS} {1.0 in NOTAS} {NOTAS.contains(0.0 / 0.0)}");
+    let b: Array[I16, 4] = [-5, 7, 0, 32000];
+    for x in [-5, 6, 40, -1] { out.print(di(ref b, x)); }
+    let colores: Array[Color, 2] = [Color.Rojo, Color.Azul];
+    out.print(f"{Color.Azul in colores} {Color.Verde in colores}");
+    let v = Voz { notas: [60, 64, 67], activas: [true, true] };
+    out.print(f"{64 in v.notas} {65 in v.notas} {false in v.activas}");
+    let mut n: U64 = 0;
+    if cuenta(mut n) in MALOS { out.print(f"calculado {n} vez"); }
+    for i in 0..4 { out.print(match a.get(i) { Some(x) => f"{x}", None => "no hay".copy() }); }
+    let menos: I32 = -1;
+    out.print(f"{a.get(menos).is_none()} {MALOS.get(1).unwrap_or(77)} {MALOS.get(9).unwrap_or(77)}");
+    if let Some(x) = v.notas.get(2) { out.print(x + 1); }
+    let filas: List[Array[U8, 2]] = [[1, 2], [3, 4]];
+    out.print(f"{filas[0].contains(4)} {4 in filas[1]}");
+}
