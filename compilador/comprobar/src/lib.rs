@@ -9,6 +9,7 @@ mod par;
 mod patrones;
 mod propiedad;
 mod sin_fin;
+mod sobra;
 pub mod tipado;
 pub mod tipos;
 
@@ -543,10 +544,11 @@ impl<'a> Comprobador<'a> {
 
     // --- funciones ---
     fn check_fn(&mut self, f: &'a Funcion) {
+        let errores = self.errores.len();
         self.ctx = Some(FnCtx::new(&f.nombre, &f.efectos, from_node(&f.ret)));
         self.check_efectos(f);
         self.check_firma_publica(f);
-        self.check_cuerpo(f);
+        self.check_cuerpo(f, errores);
     }
 
     pub(crate) fn check_efectos(&mut self, f: &Funcion) {
@@ -559,7 +561,8 @@ impl<'a> Comprobador<'a> {
         }
     }
 
-    fn check_cuerpo(&mut self, f: &'a Funcion) {
+    /// `errores`: cuántos había antes de mirar esta función.
+    fn check_cuerpo(&mut self, f: &'a Funcion, errores: usize) {
         self.check_type_node(&f.ret, f.pos, false, false);
         if Self::has_key(&Some(from_node(&f.ret))) {
             self.err_con("E0304", "llave_devuelta",
@@ -630,6 +633,14 @@ impl<'a> Comprobador<'a> {
                 let d = self.diag("W0201", "efecto_sin_usar",
                                   format!("'{}' declara '{e}' pero no lo usa: quítalo para pedir menos permisos", f.nombre), *pos,
                                   vec![Arreglo::nuevo("quitar_efecto", format!("borra '{e}' de effects"))]);
+                self.avisos.push(d);
+            }
+        }
+        // Con errores, lo que falta por arreglar puede usarla.
+        if self.errores.len() == errores {
+            for x in sobra::sobra(f) {
+                let (codigo, tipo, arreglo) = if x.entera { ("W0202", "variable_sin_usar", "quitar_variable") } else { ("W0203", "mut_de_mas", "quitar_mut") };
+                let d = self.diag(codigo, tipo, x.mensaje, x.pos, vec![Arreglo::nuevo(arreglo, x.arreglo)]);
                 self.avisos.push(d);
             }
         }

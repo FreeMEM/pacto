@@ -1,0 +1,244 @@
+//! Lo que sobra en una función que ya está bien: variables que nadie usa (W0202) y permisos para cambiar que no hacen falta
+//! (W0203). Mira solo el árbol, con los nombres de cada bloque. De un nombre que empieza por `_` no se dice nada.
+//! Lo mismo, en `propio/sobra.pacto`.
+
+use pacto_sintaxis::ast::*;
+use pacto_sintaxis::Pos;
+
+/// De dónde sale un nombre.
+#[derive(Clone, Copy, PartialEq)]
+enum De<'a> {
+    /// Un parámetro: si no se usa, no se dice, que la firma puede venir dada.
+    Param,
+    Let,
+    /// Con lo que se queda este campo, al abrir un registro.
+    Campo(&'a str),
+    /// Un nombre de un patrón, o la variable de un `for`: si no se usa, va `_`.
+    Hueco,
+    /// La `i` de un `for i, x in lista`.
+    Cual,
+    /// `let v = mut lugar`: es un sitio de otra cosa, y darle un valor ya es usarla.
+    Sitio,
+    /// Lo mismo, en un `for mut`.
+    Cada,
+}
+
+struct Nombre<'a> {
+    nombre: &'a str,
+    de: De<'a>,
+    con_mut: bool,
+    usada: bool,
+    cambia: bool,
+    pos: Pos,
+}
+
+/// Lo que sobra: si es el nombre entero o solo su `mut`, y lo que hay que decir.
+pub(crate) struct Sobra {
+    pub entera: bool,
+    pub mensaje: String,
+    pub arreglo: String,
+    pub pos: Pos,
+}
+
+struct Mira<'a> {
+    todas: Vec<Nombre<'a>>,
+    /// Los que se ven, por su sitio en `todas`.
+    vivas: Vec<usize>,
+}
+
+impl<'a> Mira<'a> {
+    fn declara(&mut self, nombre: &'a str, de: De<'a>, con_mut: bool, pos: Pos) {
+        self.vivas.push(self.todas.len());
+        self.todas.push(Nombre { nombre, de, con_mut, usada: false, cambia: false, pos });
+    }
+
+    fn busca(&mut self, n: &str) -> Option<&mut Nombre<'a>> {
+        let k = *self.vivas.iter().rev().find(|k| self.todas[**k].nombre == n)?;
+        Some(&mut self.todas[k])
+    }
+
+    fn usa(&mut self, n: &str) {
+        if let Some(x) = self.busca(n) {
+            x.usada = true;
+        }
+    }
+
+    /// Lo que cambia es la variable de la que cuelga.
+    fn cambia(&mut self, lugar: &Expr) {
+        if let Some(x) = crate::Comprobador::root_var(lugar).and_then(|n| self.busca(n)) {
+            x.cambia = true;
+        }
+    }
+
+    fn bloque(&mut self, b: &'a Bloque) {
+        let antes = self.vivas.len();
+        for s in &b.stmts {
+            self.sentencia(s);
+        }
+        if let Some(c) = &b.cola {
+            self.expr(c);
+        }
+        self.vivas.truncate(antes);
+    }
+
+    fn sentencia(&mut self, s: &'a Stmt) {
+        match s {
+            Stmt::Let { nombre, mutable, valor, pos, .. } => {
+                self.expr(valor);
+                // El analizador escribe así el `mut x` de un `let Some(mut x) = …`.
+                let de_patron = matches!(&valor.k, ExprK::Var(n) if n == nombre) && valor.pos == *pos;
+                self.declara(nombre, if de_patron { De::Hueco } else { De::Let }, *mutable, *pos);
+            }
+            Stmt::Alias { nombre, lugar, pos } => {
+                self.expr(lugar);
+                self.cambia(lugar);
+                self.declara(nombre, De::Sitio, true, *pos);
+            }
+            Stmt::Abre { campos, valor, .. } => {
+                self.expr(valor);
+                for c in campos {
+                    if let Some(n) = &c.var {
+                        self.declara(n, De::Campo(&c.campo), c.mutable, c.pos);
+                    }
+                }
+            }
+            Stmt::Assign { destino, valor, .. } => {
+                self.expr(valor);
+                self.cambia(destino);
+                // Dar un valor nuevo a la variable entera no es usarla.
+                if !matches!(destino.k, ExprK::Var(_)) {
+                    self.expr(destino);
+                }
+            }
+            Stmt::Return { valor, .. } => {
+                if let Some(v) = valor {
+                    self.expr(v);
+                }
+            }
+            Stmt::Sale { .. } => {}
+            Stmt::Expr { expr, .. } => self.expr(expr),
+        }
+    }
+
+    fn patron(&mut self, p: &'a Patron) {
+        match &p.k {
+            PatronK::Bind(n) => self.declara(n, De::Hueco, false, p.pos),
+            PatronK::Variant { subs, .. } | PatronK::Varios(subs) => subs.iter().for_each(|s| self.patron(s)),
+            PatronK::Wild | PatronK::Lit(_) => {}
+        }
+    }
+
+    fn args(&mut self, args: &'a [Arg]) {
+        for a in args {
+            self.expr(&a.expr);
+            if a.modo == Modo::Mut {
+                self.cambia(&a.expr);
+            }
+        }
+    }
+
+    fn expr(&mut self, e: &'a Expr) {
+        match &e.k {
+            ExprK::Var(n) => self.usa(n),
+            ExprK::Old { expr: x, .. } | ExprK::Ref(x) | ExprK::Unary { expr: x, .. } | ExprK::Try(x) | ExprK::Field { base: x, .. } => self.expr(x),
+            ExprK::List(v) => v.iter().for_each(|x| self.expr(x)),
+            ExprK::Block(b) | ExprK::Unsafe { cuerpo: b, .. } => self.bloque(b),
+            ExprK::Bin { izq, der, .. } | ExprK::Index { base: izq, idx: der } => {
+                self.expr(izq);
+                self.expr(der);
+            }
+            ExprK::RecordLit { campos, .. } => campos.iter().for_each(|(_, v, _)| self.expr(v)),
+            ExprK::Call { callee, args } => {
+                self.expr(callee);
+                self.args(args);
+            }
+            ExprK::Method { recv, nombre, args } => {
+                self.expr(recv);
+                if matches!(nombre.as_str(), "push" | "pop" | "take") {
+                    self.cambia(recv);
+                }
+                self.args(args);
+            }
+            ExprK::If { cond, then, els } => {
+                self.expr(cond);
+                self.bloque(then);
+                if let Some(b) = els {
+                    self.bloque(b);
+                }
+            }
+            ExprK::Match { subj, brazos } => {
+                self.expr(subj);
+                for b in brazos {
+                    let antes = self.vivas.len();
+                    self.patron(&b.patron);
+                    self.expr(&b.cuerpo);
+                    self.vivas.truncate(antes);
+                }
+            }
+            ExprK::While { cond, cuerpo } => {
+                self.expr(cond);
+                self.bloque(cuerpo);
+            }
+            ExprK::For { cual, cambia, var, inicio, fin, cuerpo, par } => {
+                self.expr(inicio);
+                if *cambia {
+                    self.cambia(inicio);
+                }
+                if let Some(f) = fin {
+                    self.expr(f);
+                }
+                for (n, _) in par.iter().flatten() {
+                    if let Some(x) = self.busca(n) {
+                        x.usada = true;
+                        x.cambia = true;
+                    }
+                }
+                let antes = self.vivas.len();
+                if let Some(n) = cual {
+                    self.declara(n, De::Cual, false, e.pos);
+                }
+                self.declara(var, if *cambia { De::Cada } else { De::Hueco }, *cambia, e.pos);
+                self.bloque(cuerpo);
+                self.vivas.truncate(antes);
+            }
+            ExprK::Int(_) | ExprK::Float(_) | ExprK::Str(_) | ExprK::Bool(_) | ExprK::Unit => {}
+        }
+    }
+}
+
+/// Lo que sobra en una función, en el orden en que se escribe.
+pub(crate) fn sobra(f: &Funcion) -> Vec<Sobra> {
+    let mut m = Mira { todas: vec![], vivas: vec![] };
+    for p in &f.params {
+        m.declara(&p.nombre, De::Param, p.modo == Modo::Mut, p.pos);
+    }
+    for c in f.requires.iter().chain(&f.ensures) {
+        m.expr(&c.expr);
+    }
+    m.bloque(&f.cuerpo);
+    let mut da = vec![];
+    for x in m.todas.iter().filter(|x| !x.nombre.starts_with('_')) {
+        let n = x.nombre;
+        let es_un_sitio = matches!(x.de, De::Sitio | De::Cada);
+        let usada = x.usada || x.de == De::Param || (es_un_sitio && x.cambia);
+        if !usada {
+            let mensaje = if x.cambia { format!("a '{n}' se le da un valor y nadie lo lee") } else { format!("'{n}' no se usa") };
+            let arreglo = match x.de {
+                De::Hueco => format!("pon '_' en lugar de '{n}'"),
+                De::Cada => format!("pon '_' en lugar de 'mut {n}'"),
+                De::Campo(c) => format!("si no hace falta, escribe '{c}: _'"),
+                De::Cual => format!("quita '{n}, ' del for"),
+                _ => format!("bórrala, o llámala '_{n}' si es a propósito"),
+            };
+            da.push(Sobra { entera: true, mensaje, arreglo, pos: x.pos });
+        } else if x.con_mut && !x.cambia {
+            let (mensaje, arreglo) = match x.de {
+                De::Param => (format!("'{}' pide '{n}' con mut y no lo cambia", f.nombre), "pídelo con 'ref', o sin nada si se copia solo".into()),
+                De::Sitio => (format!("'{n}' no cambia nunca: le sobra el mut"), "pon 'ref' en lugar de 'mut'".into()),
+                _ => (format!("'{n}' no cambia nunca: le sobra el mut"), "quita el mut".into()),
+            };
+            da.push(Sobra { entera: false, mensaje, arreglo, pos: x.pos });
+        }
+    }
+    da
+}

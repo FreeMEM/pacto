@@ -579,7 +579,7 @@ pub fn mira_condiciones(
     son: ref List[U32],
     f: U32,
 ) effects { alloc } {
-    let quien = nombre_de_fn(mut c, fun);
+    let quien = nombre_de_fn(ref c, fun);
     let numeros = que_piden(mut c, fun, "Num");
     for p in que_piden(mut c, fun, "Copy") {
         let t = lo_que_vale(ref params, ref son, p);
@@ -634,7 +634,7 @@ pub fn mira_condiciones(
     }
 }
 
-fn nombre_de_fn(c: mut Comprobador, fun: U32) -> Text effects { alloc } {
+fn nombre_de_fn(c: ref Comprobador, fun: U32) -> Text effects { alloc } {
     let suyo = hijo(ref c, fun, 0);
     c.l.fichas[ficha(ref c, suyo)].texto.copy()
 }
@@ -642,7 +642,7 @@ fn nombre_de_fn(c: mut Comprobador, fun: U32) -> Text effects { alloc } {
 /// Una función genérica que se queda con un `T` puede tirarlo: si `T` lleva un recurso de fuera, eso llama a C y las dos
 /// funciones tienen que decirlo.
 pub fn mira_cierre(c: mut Comprobador, fun: U32, params: ref List[U32], son: ref List[U32], f: U32) effects { alloc } {
-    let quien = nombre_de_fn(mut c, fun);
+    let quien = nombre_de_fn(ref c, fun);
     let suyos = hijo(ref c, fun, 2);
     for p in params {
         let t = lo_que_vale(ref params, ref son, p);

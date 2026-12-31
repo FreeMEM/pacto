@@ -1,0 +1,93 @@
+module avisos.sobra level 1
+
+type Par {
+    primero: U64,
+    segundo: Text,
+}
+
+type Voz {
+    notas: List[U64],
+    alto: U64,
+}
+
+/// Un `let`, un `let mut` al que solo se le dan valores, y uno que no cambia.
+fn sueltas(n: U64) -> U64 {
+    let nadie = n * 2;
+    let mut escrita = 0;
+    escrita = n;
+    let mut quieta = n + 1;
+    // Con `+=` se lee lo que había.
+    let mut suma = 1;
+    suma += n;
+    let _aposta = 3;
+    quieta
+}
+
+/// Lo que se abre, lo que se saca y las variables de un `for`.
+fn huecos(p: Par, l: mut List[U64]) -> U64 effects { alloc } {
+    let Par { primero, segundo: mut texto } = p;
+    for i in 0..3 { l.push(7); }
+    for k, x in l { if x == 9 { return x; } }
+    match l.pop() {
+        Some(v) => {},
+        None => {},
+    }
+    let Some(mut otra) = l.pop() else { return 0; };
+    let Some(mut fija) = l.pop() else { return 0; };
+    fija
+}
+
+/// Los sitios con nombre: darles un valor ya es usarlos.
+fn sitios(voces: mut List[Voz], v: mut Voz, _w: mut Voz) -> U64 {
+    let a = mut voces[0].alto;
+    a = 3;
+    let b = mut voces[0].notas;
+    for mut x in voces { x.alto = 1; }
+    for mut y in v.notas { if y == 2 { return 1; } }
+    for mut z in v.notas {}
+    let c = mut voces[0].alto;
+    c
+}
+
+/// Cambian: con `push`, prestadas con `mut`, por un índice, en un `for mut` y en un `par for`.
+fn cambian(n: U64) -> List[U64] effects { alloc, par } {
+    let mut l = [n];
+    let mut m = [n];
+    let mut o = [n];
+    let mut p = [n];
+    let mut q = [n];
+    l.push(1);
+    let _n = huecos(Par { primero: 1, segundo: "a" }, mut m);
+    o[0] = 2;
+    for mut x in p { x += 1; }
+    par for i in 0..1 with mut q { q[i] = i; }
+    l + m + o + p + q
+}
+
+/// Un nombre de dentro tapa al de fuera: el que no se usa es el de fuera.
+fn tapa(n: U64) -> U64 {
+    let mut a = n;
+    if n > 3 {
+        let mut a = 1;
+        a += n;
+        return a;
+    }
+    n
+}
+
+/// Los contratos también miran.
+fn pide(n: mut U64) -> U64
+    requires n > 0 "hay algo"
+    ensures result == n "da lo que recibe"
+{
+    n
+}
+
+fn main(out: Key[Console]) effects { console.print, alloc, par } {
+    let mut voces = [Voz { notas: [1], alto: 2 }];
+    let mut v = Voz { notas: [1], alto: 2 };
+    let mut w = Voz { notas: [], alto: 2 };
+    let mut uno: U64 = 1;
+    out.print(sueltas(1) + sitios(mut voces, mut v, mut w) + tapa(2) + pide(mut uno));
+    out.print(cambian(5));
+}

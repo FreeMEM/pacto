@@ -63,7 +63,7 @@ fn alloc_sin_usar_es_w0201() {
     let p = analizar(&src).unwrap();
     let (errores, avisos) = pacto_comprobar::comprobar(&p, "prueba.pacto");
     assert!(errores.is_empty());
-    assert_eq!(avisos.iter().map(|d| d.codigo.to_string()).collect::<Vec<_>>(), vec!["W0201"]);
+    assert_eq!(avisos.iter().filter(|d| d.codigo == "W0201").count(), 1);
 }
 
 #[test]

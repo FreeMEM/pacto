@@ -39,6 +39,7 @@ use propio.modulos
 use propio.modulos.{Programa}
 use propio.nombres
 use propio.propiedad
+use propio.sobra
 use propio.tipos
 
 /// E1303: un puntero de C no sale de su módulo.
@@ -82,6 +83,7 @@ fn mira_region(c: mut Comprobador, n: U32, r: U32, f: U32) effects { alloc } {
 
 /// La firma de una función que no es de fuera. `sin_doc`: es pública y nadie ha escrito para qué sirve.
 fn mira_firma(c: mut Comprobador, n: U32, sin_doc: Bool) effects { alloc } {
+    let habia = c.errores.len();
     c.d.funcion = nombre(mut c, n) + 1;
     let quien = texto(ref c, c.d.funcion - 1);
     let f = ficha(ref c, n);
@@ -162,6 +164,8 @@ fn mira_firma(c: mut Comprobador, n: U32, sin_doc: Bool) effects { alloc } {
         mal(mut c, "E0706", f"'{quien}' debe devolver {como} y su cuerpo no termina en un valor", f);
     }
     mira_usados(mut c, n);
+    // Con errores, lo que falta por arreglar puede usarla.
+    if c.errores.len() == habia { sobra.avisa(mut c, n); }
 }
 
 /// W0201: los efectos que declara y no usa.
