@@ -1768,7 +1768,16 @@ impl<'p> Tipador<'p> {
                 _ => {}
             }
         }
-        let r = self.expr(recv, None, false, false);
+        let r = if nombre == "utf8" {
+            // La memoria de la lista se lee tal cual: sus elementos tienen que ser bytes, también en `[c].utf8()` con `c` de 32 bits.
+            let u8 = TN::Int(IntT { con_signo: false, bits: 8 });
+            let bytes = TN::List(Box::new(u8.clone()));
+            let x = self.expr(recv, Some(&bytes), false, false);
+            let son_bytes = matches!(self.base(&x.ty), TN::List(el) if self.base(&el) == u8);
+            if son_bytes { x } else { self.coercer(x, &bytes, recv.pos) }
+        } else {
+            self.expr(recv, None, false, false)
+        };
         let br = self.base(&r.ty);
         if nombre == TROZO {
             let el = match &br {
