@@ -65,6 +65,8 @@ pub enum Haz {
     Salta,
     /// Quita un lógico; si es falso, salta a `a`.
     SaltaSiNo,
+    /// Lo mismo, sea lo que sea. Solo lo pone `propio.rompe`.
+    SaltaSiempre,
     /// `x?`: se queda con lo que lleva o, si no lleva, salta a `a` con ello.
     Intenta,
     /// Si lo de arriba encaja en el patrón `a`, guarda lo que liga; si no, salta a `b`.
@@ -1160,6 +1162,7 @@ fn binario(r: mut Traductor, n: U32) effects { alloc } {
     expresion(mut r, hijo(ref r.t.c, n, 0));
     if op == "and" or op == "or" {
         let k = salto(mut r, Haz.SaltaSiNo);
+        r.da.instr[k].ficha = f;
         if op == "and" { expresion(mut r, hijo(ref r.t.c, n, 1)); } else { constante(mut r, valores.logico(true), f); }
         let fin = salto(mut r, Haz.Salta);
         llega(mut r, k);
@@ -1199,7 +1202,7 @@ fn segun(r: mut Traductor, n: U32) effects { alloc } {
         let brazo = hijo(ref r.t.c, n, k);
         let marca = abre(ref r);
         let p = patron(mut r, hijo(ref r.t.c, brazo, 0));
-        pon(mut r, Haz.Encaja, p, 0, 0);
+        pon(mut r, Haz.Encaja, p, 0, ficha(ref r.t.c, hijo(ref r.t.c, brazo, 0)));
         let no = aqui(ref r) - 1;
         pon(mut r, Haz.Tira, 0, 0, 0);
         expresion(mut r, hijo(ref r.t.c, brazo, 1));
@@ -1367,6 +1370,7 @@ fn calcula(r: mut Traductor, n: U32) effects { alloc } {
         Forma.Si => {
             expresion(mut r, hijo(ref r.t.c, n, 0));
             let no = salto(mut r, Haz.SaltaSiNo);
+            r.da.instr[no].ficha = f;
             bloque(mut r, hijo(ref r.t.c, n, 1));
             let fin = salto(mut r, Haz.Salta);
             llega(mut r, no);
