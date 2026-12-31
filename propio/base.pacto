@@ -70,6 +70,14 @@ pub type Mirada {
     lugar: U32,
 }
 
+/// Lo que recorre un `for mut`: hasta que acaba, solo se toca por la variable del bucle.
+pub type Prestada {
+    var: U32,
+    lugar: U32,
+    /// El nombre de la variable del bucle.
+    por: U32,
+}
+
 /// Lo que mira el valor de un bloque o de un brazo.
 pub type Mira {
     nodo: U32,
@@ -108,6 +116,9 @@ pub type Donde {
     /// Las que ya se han entregado, y las que un `for` está recorriendo.
     idas: List[U32],
     recorridas: List[U32],
+    prestadas: List[Prestada],
+    /// Si lo que se comprueba ahora es el principio de un lugar más largo, que ya se ha mirado entero.
+    en_lugar: Bool,
     /// Lo que miran las partes ya calculadas de una expresión mientras se calculan las demás, y las que se han cambiado o
     /// entregado, en orden.
     miradas: List[Mirada],
@@ -310,6 +321,8 @@ pub fn fuera() -> Donde {
         bloques: [],
         idas: [],
         recorridas: [],
+        prestadas: [],
+        en_lugar: false,
         miradas: [],
         cambiadas: [],
         miran: [],

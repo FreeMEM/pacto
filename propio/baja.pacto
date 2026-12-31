@@ -380,8 +380,11 @@ fn lugar(b: mut Baja, n: U32) -> U32 effects { alloc } {
         },
         Que.Indice => {
             let l = lugar(mut b, hijo(ref b, n, 0));
-            let x = indice(mut b, hijo(ref b, n, 1));
-            mira(mut b, paso(Hace.MiraIndice, 0, 0, b.m.t.nodos[n].ficha), [vale(l), vale(x)]);
+            let i = hijo(ref b, n, 1);
+            let x = indice(mut b, i);
+            if not cabe(ref b, i) {
+                mira(mut b, paso(Hace.MiraIndice, 0, 0, b.m.t.nodos[n].ficha), [vale(l), vale(x)]);
+            }
             elemento(mut b, l, x)
         },
         _ => {
@@ -394,12 +397,15 @@ fn lugar(b: mut Baja, n: U32) -> U32 effects { alloc } {
     }
 }
 
+/// Si es el índice de un `for mut` en lo que recorre.
+fn cabe(b: ref Baja, i: U32) -> Bool { que(ref b, i) == Que.Local and b.m.t.nodos[i].otro == 3 }
+
 /// Vuelve a mirar los índices de un sitio que ya se calculó: lo que se ha hecho desde entonces puede cambiar la lista.
 fn mira_otra_vez(b: mut Baja, n: U32, l: U32) effects { alloc } {
     if que(ref b, n) == Que.Local { return; }
     let de = b.m.operandos[l].de;
     mira_otra_vez(mut b, hijo(ref b, n, 0), de);
-    if que(ref b, n) != Que.Indice { return; }
+    if que(ref b, n) != Que.Indice or cabe(ref b, hijo(ref b, n, 1)) { return; }
     let x = b.m.operandos[l].dato;
     mira(mut b, paso(Hace.MiraIndice, 0, 0, b.m.t.nodos[n].ficha), [vale(de), vale(x)]);
 }

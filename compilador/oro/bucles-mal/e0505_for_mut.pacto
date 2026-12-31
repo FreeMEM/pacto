@@ -1,0 +1,111 @@
+module e0505_for_mut level 1
+
+type Voz {
+    alto: I64,
+    notas: List[I64],
+}
+
+type Banda {
+    voces: List[Voz],
+    otras: List[Voz],
+    tono: I64,
+}
+
+type Pocas = List[I64] where value.len() < 4
+
+type Justa = Banda where value.tono > 0
+
+fn lee(b: ref Banda) -> I64 { b.tono }
+
+fn crece(b: mut Banda) { b.tono += 1; }
+
+fn dos(v: mut Voz, l: ref List[Voz]) {}
+
+fn come(v: Voz) {}
+
+// Lo que se recorre no se toca por otro lado, ni para leerlo.
+fn por_otro_lado(b: mut Banda) effects { alloc } {
+    for i, mut v in b.voces {
+        v.alto = b.voces[0].alto;
+        b.voces[i].alto = 3;
+        v.alto = lee(ref b);
+        crece(mut b);
+        dos(mut v, ref b.voces);
+        b.voces.push(Voz { alto: 1, notas: [] });
+        if b.voces.len() > 2 { b.voces = []; }
+        for mut w in b.voces { w.alto = 1; }
+        // Otro campo, sí.
+        for mut w in b.otras { w.alto = b.tono; }
+        b.tono += v.alto;
+        let todo = ref b;
+    }
+    b.voces[0].alto = 1;
+}
+
+// Cada elemento de una lista de listas cuenta como el mismo.
+fn anidada(l: mut List[List[I64]]) {
+    for mut x in l[0] { for mut y in l[1] { y = x; } }
+    for mut x in l {
+        for mut y in x {
+            y = 1;
+            x = [];
+        }
+    }
+}
+
+// Lo que recorre un `for` no se cambia, y al revés.
+fn cruzados(l: mut List[I64]) {
+    for x in l { for mut y in l { y = x; } }
+    for mut x in l { for y in l { x = y; } }
+}
+
+fn quieta(l: ref List[I64], n: List[I64]) {
+    for mut x in l { x = 1; }
+    for mut x in n { x = 1; }
+}
+
+fn de_nadie(t: Text) {
+    for mut x in t.bytes() { x = 1; }
+    for mut x in [1, 2] { x = 1; }
+}
+
+fn rango() { for mut i in 0..3 { i = 1; } }
+
+fn numero(n: mut U8) { for mut x in n { x = 1; } }
+
+// Ni la lista ni lo que la lleva pueden tener una condición; el elemento, sí.
+fn con_condicion(p: mut Pocas, j: mut Justa) {
+    for mut x in p { x = 1; }
+    for mut v in j.voces { v.alto = 1; }
+}
+
+fn vista(b: mut Banda) {
+    let v = ref b.voces[0];
+    for mut w in b.voces { w.alto = v.alto; }
+}
+
+// El elemento no es de uno: ni se entrega ni se saca.
+fn se_lo_lleva(b: mut Banda) {
+    for mut v in b.voces { come(v); }
+    for mut v in b.voces { let n = v.notas; }
+}
+
+fn a_la_vez(b: mut Banda, l: mut List[Voz], n: List[I64]) effects { par } {
+    par for mut x in l with mut l { x.alto = 1; }
+    par for i in 0..3 with mut l {
+        for mut v in b.voces { v.alto = 1; }
+        for mut v in l { v.alto = 1; }
+        for mut x in l[i].notas { x = 1; }
+    }
+}
+
+fn tipos(l: mut List[U8]) {
+    for mut x in l {
+        x = "a";
+        x = 300;
+    }
+}
+
+fn repite(l: mut List[U8]) { for x, mut x in l { x = 1; } }
+
+fn main() {}

@@ -59,6 +59,14 @@ pub(crate) struct Mirada {
     pub pasos: Vec<Option<String>>,
 }
 
+/// Lo que recorre un `for mut`: hasta que acaba, solo se toca por la variable del bucle.
+pub(crate) struct Prestada {
+    pub uid: u64,
+    pub pasos: Vec<Option<String>>,
+    /// La variable del bucle.
+    pub por: String,
+}
+
 pub(crate) struct FnCtx {
     pub nombre: String,
     pub declared: HashSet<String>,
@@ -69,6 +77,9 @@ pub(crate) struct FnCtx {
     pub bucles: Vec<Bucle>,
     /// Variables que un `for` está recorriendo: no se cambian dentro del bucle (E0505).
     pub recorridas: Vec<u64>,
+    pub prestadas: Vec<Prestada>,
+    /// Lo que se comprueba ahora es el principio de un lugar más largo, que ya se ha mirado entero.
+    pub en_lugar: bool,
     /// Lo que miran las partes ya calculadas de una expresión mientras se calculan las demás (E0505).
     pub miradas: Vec<Mirada>,
     /// Las que se han cambiado o entregado, en orden.
@@ -101,6 +112,8 @@ impl FnCtx {
             moved: HashSet::new(),
             bucles: vec![],
             recorridas: vec![],
+            prestadas: vec![],
+            en_lugar: false,
             miradas: vec![],
             cambiadas: vec![],
             miran: HashMap::new(),

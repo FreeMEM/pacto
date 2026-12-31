@@ -698,17 +698,22 @@ fn mira(c: mut Comprobador, n: U32) -> U32 effects { alloc } { expresion(mut c, 
 
 /// El tipo de una expresión, o 0 si no se sabe.
 pub fn expresion(c: mut Comprobador, n: U32, consume: Bool, vuelve: Bool) -> U32 effects { alloc } {
-    if not consume { return da(mut c, n, false, vuelve); }
+    let que = forma(ref c, n);
+    let es_trozo = que == Forma.Miembro or que == Forma.Indice;
     // Una vista que se consume (va a un campo, a una lista, a un parámetro propio o se devuelve) se guardaría colgando de
     // otro texto. Las variables lo miran en `mueve`.
-    let que = forma(ref c, n);
-    if que != Forma.Variable and vista_de(mut c, n).is_some() {
+    if consume and que != Forma.Variable and vista_de(mut c, n).is_some() {
         let f = ficha(ref c, n);
         propiedad.vista_guardada(mut c, f);
     }
-    let t = da(mut c, n, true, vuelve);
+    // Un lugar se mira entero, y no otra vez por cada trozo.
+    let dentro = c.d.en_lugar;
+    c.d.en_lugar = es_trozo;
+    if not dentro { let _dicho = propiedad.toca_prestada(mut c, n); }
+    let t = da(mut c, n, consume, vuelve);
+    c.d.en_lugar = false;
     // Leer un campo o un elemento que no se copia, donde se consume: se mueve o es una copia escondida.
-    if (que == Forma.Miembro or que == Forma.Indice) and not se_copia(mut c, t) { propiedad.mueve_lugar(mut c, n); }
+    if consume and es_trozo and not se_copia(mut c, t) { propiedad.mueve_lugar(mut c, n); }
     t
 }
 
@@ -1328,6 +1333,50 @@ fn presta(c: mut Comprobador, k: U64, origenes: ref List[U32]) effects { alloc }
     if not se_copia(mut c, t) { propiedad.mira_a(mut c, v, origenes.copy(), true); }
 }
 
+/// Lo que va a recorrer un `for mut`: un lugar que se puede cambiar, sin condiciones y que nadie más mira.
+fn se_recorre_con_mut(c: mut Comprobador, n: U32) effects { alloc } {
+    let f = ficha(ref c, n);
+    let Some(v) = propiedad.la_de(mut c, n) else {
+        mal_con(
+            mut c,
+            "E0403",
+            "'for mut' recorre una variable o una parte de ella",
+            f,
+            arregla("guardar_en_variable", "guárdalo antes en una variable: let mut l = …;"),
+        );
+        return;
+    };
+    if not c.d.vars[v].cambia {
+        let como = texto(ref c, c.d.vars[v].nombre);
+        mal_con(
+            mut c,
+            "E0402",
+            f"'{como}' no es mutable: no se recorre con 'for mut'",
+            f,
+            arregla("declarar_mut", f"declara 'let mut {como}'"),
+        );
+    }
+    propiedad.mira_si_cambia(mut c, v, n, f);
+    // La condición de la lista, o la de lo que la lleva, se miraría a medio cambiar.
+    let mut x = n;
+    while true {
+        let t = sitio(mut c, x, true);
+        if base_de(mut c, t) != t {
+            let como = escrito.expresion(ref c.l, x, 0);
+            mal_con(
+                mut c,
+                "E0707",
+                f"'for mut' no entra en lo que tiene una condición, y '{como}' es {tipos.escribe(ref c.t, t)}",
+                f,
+                arregla("por_indice", "recorre los índices: for i in 0..lista.len()"),
+            );
+            return;
+        }
+        if forma(ref c, x) != Forma.Miembro and forma(ref c, x) != Forma.Indice { return; }
+        x = hijo(ref c, x, 0);
+    }
+}
+
 fn para(c: mut Comprobador, n: U32) -> U32 effects { alloc } {
     let f = ficha(ref c, n);
     let inicio = hijo(ref c, n, 0);
@@ -1397,9 +1446,22 @@ fn para(c: mut Comprobador, n: U32) -> U32 effects { alloc } {
         let suelto = c.t.b.entero;
         el = if st != 0 and st != suelto { st } else if et != 0 and et != suelto { et } else { c.t.b.i64 };
     }
+    let var = nombre_del_dato(mut c, n);
+    let cambia = analizador.con_mut(ref c.l, n);
+    if cambia and fin != 0 {
+        mal_con(
+            mut c,
+            "E0707",
+            "'for mut' cambia los elementos de una lista, y esto es un rango a..b",
+            fi,
+            arregla("sin_mut", f"quita el mut: for {texto(ref c, var)} in a..b"),
+        );
+    } else if cambia and st != 0 {
+        se_recorre_con_mut(mut c, inicio);
+    }
     let mut recorridas: List[U32] = [];
     let mut origenes: List[U32] = [];
-    if fin == 0 {
+    if fin == 0 and not cambia {
         if raiz(ref c, inicio) == 0 and vista_de(mut c, inicio).is_none() {
             recorridas = propiedad.lo_que_mira(mut c, inicio);
             origenes = recorridas.copy();
@@ -1411,7 +1473,6 @@ fn para(c: mut Comprobador, n: U32) -> U32 effects { alloc } {
             origenes = propiedad.origenes_de(mut c, inicio);
         }
     }
-    let var = nombre_del_dato(mut c, n);
     let en_cual = analizador.cual_de(ref c.l, n);
     let cual = if en_cual == 0 { 0 } else { base.nombre_en(mut c, en_cual) };
     if en_cual != 0 and fin != 0 {
@@ -1424,12 +1485,14 @@ fn para(c: mut Comprobador, n: U32) -> U32 effects { alloc } {
         );
     }
     if en_cual != 0 and cual == var { mal(mut c, "E0102", f"'{texto(ref c, var)}' está dos veces en el mismo for", f); }
+    let prestadas = c.d.prestadas.len();
+    if cambia { propiedad.presta_al_bucle(mut c, inicio, var); }
     abre(mut c);
     let u64 = c.t.b.u64;
     if en_cual != 0 { declara(mut c, cual, false, 0, u64); }
-    declara(mut c, var, false, 0, el);
+    declara(mut c, var, cambia, if cambia { analizador.modo_mut() } else { 0 }, el);
     // La variable de un `for` sobre una lista es un préstamo de cada elemento, si no se copia solo.
-    if fin == 0 {
+    if fin == 0 and not cambia {
         let ultima = c.d.vivas.len() - 1;
         presta(mut c, ultima, ref origenes);
     }
@@ -1440,6 +1503,7 @@ fn para(c: mut Comprobador, n: U32) -> U32 effects { alloc } {
     vueltas(mut c, dentro);
     c.d.en_par = antes;
     for _v in recorridas { let _fuera = c.d.recorridas.pop(); }
+    while c.d.prestadas.len() > prestadas { let _fuera = c.d.prestadas.pop(); }
     cierra(mut c);
     c.t.b.unidad
 }

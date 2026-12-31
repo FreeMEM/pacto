@@ -72,9 +72,9 @@ fn es_literal(f: ref lexico.Ficha) -> Bool {
 fn pon(b: ref Banco, da: mut List[Rotura], en: U64, que: Text, donde: U64, otra: Instr) effects { alloc } {
     let suyo = Cambio { donde: donde, otra: otra };
     let ficha = b.q.p.codigo.instr[donde].ficha;
-    for k in 0..da.len() {
-        if da[k].ficha == ficha and da[k].en != en and da[k].que == que {
-            da[k].cambios.push(suyo);
+    for mut d in da {
+        if d.ficha == ficha and d.en != en and d.que == que {
+            d.cambios.push(suyo);
             return;
         }
     }
@@ -154,11 +154,11 @@ fn roturas(b: mut Banco, fichero: U64) -> List[Rotura] effects { alloc } {
 
 /// Pone una rotura, o la quita: cambia lo que hay por lo que lleva, y se queda con lo que había.
 fn cambia(b: mut Banco, r: mut Rotura) {
-    for k in 0..r.cambios.len() {
-        let donde = r.cambios[k].donde;
+    for mut c in r.cambios {
+        let donde = c.donde;
         let antes = b.q.p.codigo.instr[donde].copy();
-        b.q.p.codigo.instr[donde] = r.cambios[k].otra.copy();
-        r.cambios[k].otra = antes;
+        b.q.p.codigo.instr[donde] = c.otra.copy();
+        c.otra = antes;
     }
 }
 

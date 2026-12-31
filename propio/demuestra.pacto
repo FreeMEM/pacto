@@ -540,9 +540,9 @@ fn olvida(e: mut Estado, t: U32) effects { alloc } {
             e.condiciones = quedan;
         }
     }
-    for k in 0..e.condiciones.len() {
-        olvida_lado(mut e.condiciones[k].si, t);
-        olvida_lado(mut e.condiciones[k].no, t);
+    for mut c in e.condiciones {
+        olvida_lado(mut c.si, t);
+        olvida_lado(mut c.no, t);
     }
 }
 
@@ -1149,9 +1149,9 @@ fn une_lados(p: ref Lado, q: ref Lado, s: mut Marcas) -> Lado effects { alloc } 
 
 /// Tras varias vueltas, el lado que sigue creciendo salta al borde del tipo.
 fn ensancha(m: ref Mir, a: ref Analisis, viejo: ref Estado, nuevo: mut Estado) effects { alloc } {
-    for k in 0..nuevo.condiciones.len() {
-        nuevo.condiciones[k].si.cotas = [];
-        nuevo.condiciones[k].no.cotas = [];
+    for mut c in nuevo.condiciones {
+        c.si.cotas = [];
+        c.no.cotas = [];
     }
     let mut quedan: List[Suya] = [];
     for c in nuevo.cotas {

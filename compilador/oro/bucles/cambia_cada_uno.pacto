@@ -1,0 +1,137 @@
+module cambia_cada_uno level 1
+
+// `for mut x in lista`: `x` es el elemento mismo, y lo que se le hace se queda en la lista.
+
+type Canal {
+    volumen: U8,
+    notas: List[U8],
+}
+
+type Voz {
+    nombre: Text,
+    alto: I64,
+    canales: List[Canal],
+}
+
+type Banda {
+    voces: List[Voz],
+    tono: I64,
+    dice: List[Text],
+}
+
+type Poco = U8 where value < 10
+
+fn canal(v: U8) -> Canal effects { alloc } { Canal { volumen: v, notas: [v] } }
+
+fn voz(nombre: Text, alto: I64) -> Voz effects { alloc } {
+    Voz { nombre: nombre, alto: alto, canales: [canal(1), canal(2)] }
+}
+
+fn sube(v: mut Voz, cuanto: I64) { v.alto += cuanto; }
+
+fn cuenta(n: mut U64) -> U64 {
+    n += 1;
+    n - 1
+}
+
+// Otro campo del mismo registro se lee y se cambia.
+fn mueve(b: mut Banda) effects { alloc } {
+    for i, mut v in b.voces {
+        sube(mut v, b.tono);
+        if i == 1 { v.nombre += "!"; }
+        for mut c in v.canales {
+            c.volumen += 10;
+            c.notas.push(c.volumen);
+        }
+        b.dice.push(v.nombre.copy());
+    }
+    b.tono = 0;
+}
+
+fn acumula(l: mut List[I64]) -> I64 {
+    let mut va: I64 = 0;
+    for mut x in l {
+        va += x;
+        x = va;
+    }
+    va
+}
+
+fn vacia[T](l: mut List[Option[T]]) -> U64 {
+    let mut da: U64 = 0;
+    for mut x in l { if x.take().is_some() { da += 1; } }
+    da
+}
+
+fn dobla[T: Num](l: mut List[T]) { for mut x in l { x += x; } }
+
+// `return`, `break` y `continue` desde dentro.
+fn primera(l: mut List[Voz], n: I64) -> Option[Text] effects { alloc } {
+    for mut v in l {
+        if v.alto < 0 { continue; }
+        if v.alto == 99 { break; }
+        v.alto -= n;
+        if v.alto < 0 { return Some(v.nombre.copy()); }
+    }
+    None
+}
+
+fn main(c: Key[Console]) effects { alloc, console.print, par } {
+    let mut b = Banda { voces: [voz("a", 1), voz("b", 2)], tono: 5, dice: [] };
+    mueve(mut b);
+    for v in b.voces {
+        c.print(f"{v.nombre} {v.alto}");
+        for k in v.canales { c.print(f"  {k.volumen} {k.notas.len()} {k.notas[1]}"); }
+    }
+    c.print(b.dice.join(" "));
+
+    let mut l: List[I64] = [1, 2, 3];
+    c.print(acumula(mut l));
+    dobla(mut l);
+    for x in l { c.print(x); }
+
+    // Un elemento entero, en un Array, y con una condición suya.
+    let mut a: Array[U8, 3] = [1, 2, 3];
+    for i, mut x in a { x = i * 2; }
+    c.print(f"{a[0]} {a[1]} {a[2]}");
+    let mut pocos: List[Poco] = [Poco(1), Poco(2)];
+    for mut p in pocos { p = p + 3; }
+    c.print(f"{pocos[0]} {pocos[1]}");
+    let mut o = [Some("x"), None, Some("y")];
+    c.print(f"{vacia(mut o)} {vacia(mut o)}");
+    let mut nada: List[Text] = [];
+    for mut t in nada { t += "no"; }
+    c.print(nada.len());
+
+    // El sitio se calcula una vez, aunque el cuerpo cambie lo que lo decía.
+    let mut ll: List[List[I64]] = [[1, 2], [3, 4]];
+    let mut n: U64 = 0;
+    for mut x in ll[cuenta(mut n)] {
+        x += 10;
+        n = 1;
+    }
+    let mut k: U64 = 1;
+    for mut x in ll[k] {
+        k = 0;
+        x += 100;
+    }
+    c.print(f"{ll[0][0]} {ll[0][1]} {ll[1][0]} {ll[1][1]} {n} {k}");
+
+    // El nombre de la lista se puede volver a usar dentro para otra cosa.
+    let mut t = ["p", "q"];
+    for mut x in t {
+        let y = x.copy();
+        let t = y + "-";
+        x = t + x;
+    }
+    c.print(t.join(" "));
+
+    let mut vs = [voz("m", -1), voz("n", 3), voz("o", 1), voz("p", 99), voz("q", 5)];
+    match primera(mut vs, 2) { Some(como) => c.print(como), None => c.print("ninguna") }
+    for v in vs { c.print(v.alto); }
+
+    // Cada hilo, su lista.
+    let mut m: List[List[U64]] = [[1, 2], [3], []];
+    par for i in 0..3 with mut m { for j, mut x in m[i] { x = x * 10 + j; } }
+    c.print(f"{m[0][0]} {m[0][1]} {m[1][0]} {m[2].len()}");
+}

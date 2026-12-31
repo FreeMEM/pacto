@@ -196,9 +196,9 @@ impl Vuelca {
             ExprK::If { cond, .. } => ("si".into(), vec![cond]),
             ExprK::Match { subj, .. } => ("segun".into(), vec![subj]),
             ExprK::While { cond, .. } => ("mientras".into(), vec![cond]),
-            ExprK::For { cual, var, inicio, fin, .. } => {
+            ExprK::For { cual, cambia, var, inicio, fin, .. } => {
                 let cual = cual.as_ref().map_or(String::new(), |c| format!("{c}, "));
-                (format!("para {cual}{var}"), std::iter::once(&**inicio).chain(fin.as_deref()).collect())
+                (format!("para {cual}{}{var}", if *cambia { "mut " } else { "" }), std::iter::once(&**inicio).chain(fin.as_deref()).collect())
             }
         };
         self.en(prof, e.pos, que);

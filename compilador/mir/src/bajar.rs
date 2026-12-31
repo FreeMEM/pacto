@@ -123,6 +123,11 @@ fn raiz(e: &TExpr) -> Option<LocalId> {
     }
 }
 
+/// Si es el índice de un `for mut` en lo que recorre.
+fn cabe(i: &TExpr) -> bool {
+    matches!(i.k, TK::Local(_, Uso::Cabe))
+}
+
 /// Si es una variable que se entrega ahí, también a un sitio con otra condición o sin ella: es el mismo valor.
 fn se_entrega(e: &TExpr) -> bool {
     matches!(sin_convertir(e).k, TK::Local(_, Uso::Mueve))
@@ -261,7 +266,9 @@ impl<'p> B<'p> {
             TK::Indice(b, i) => {
                 let l = self.lugar(b);
                 let io = self.indice(i);
-                self.check(Check::Indice { lista: l.clone(), i: io.clone(), pos: e.pos });
+                if !cabe(i) {
+                    self.check(Check::Indice { lista: l.clone(), i: io.clone(), pos: e.pos });
+                }
                 l.con(Proy::Indice(io))
             }
             _ => match self.op(e) {
@@ -281,9 +288,11 @@ impl<'p> B<'p> {
             (TK::Campo(b, _), Some((p, antes))) => {
                 self.mira_otra_vez(b, &Lugar { local: l.local, proy: antes.to_vec() }).con(p.clone())
             }
-            (TK::Indice(b, _), Some((p, antes))) => {
+            (TK::Indice(b, suyo), Some((p, antes))) => {
                 let lista = self.mira_otra_vez(b, &Lugar { local: l.local, proy: antes.to_vec() });
-                if let Proy::Indice(i) = p {
+                if let Proy::Indice(i) = p
+                    && !cabe(suyo)
+                {
                     self.check(Check::Indice { lista: lista.clone(), i: i.clone(), pos: e.pos });
                 }
                 lista.con(p.clone())

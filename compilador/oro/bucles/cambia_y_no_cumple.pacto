@@ -1,0 +1,19 @@
+module cambia_y_no_cumple level 1
+
+type Voz {
+    alto: I64,
+}
+
+type Buena = Voz where value.alto > 0
+
+fn baja(v: mut Voz) { v.alto -= 2; }
+
+// La condición de cada elemento se mira en cuanto cambia.
+fn main(c: Key[Console]) effects { alloc, console.print } {
+    let mut l: List[Buena] = [Buena(Voz { alto: 3 }), Buena(Voz { alto: 9 }), Buena(Voz { alto: 1 })];
+    for i, mut v in l {
+        v.alto += 1;
+        baja(mut v);
+        c.print(f"{i} {v.alto}");
+    }
+}

@@ -290,7 +290,13 @@ fn mira(c: mut Comprobador, r: mut Reglas, n: U32) effects { alloc } {
         },
         Forma.Para => {
             let inicio = hijo(ref c, n, 0);
-            mira(mut c, mut r, inicio);
+            if analizador.con_mut(ref c.l, n) {
+                let f = ficha(ref c, inicio);
+                cambia(mut c, mut r, inicio, f);
+                lugar(mut c, mut r, inicio);
+            } else {
+                mira(mut c, mut r, inicio);
+            }
             let fin = hijo(ref c, n, 1);
             mira(mut c, mut r, fin);
             let antes = r.locales.len();

@@ -239,8 +239,13 @@ impl Reglas<'_> {
                 self.bloque(cuerpo);
                 self.bucles -= 1;
             }
-            ExprK::For { cual, var, inicio, fin, cuerpo, .. } => {
-                self.expr(inicio);
+            ExprK::For { cual, cambia, var, inicio, fin, cuerpo, .. } => {
+                if *cambia {
+                    self.cambia(inicio, inicio.pos);
+                    self.lugar(inicio);
+                } else {
+                    self.expr(inicio);
+                }
                 if let Some(f) = fin {
                     self.expr(f);
                 }
