@@ -225,16 +225,124 @@ void pacto_texto_empuja_t(Texto *t, const Texto *s) { pacto_texto_empuja(t, s->p
 static char *entero(char *b, int64_t v, int32_t sin_signo) { return en128(b, sin_signo || v >= 0 ? 0 : ~(uint64_t)0, (uint64_t)v, !sin_signo); }
 void pacto_texto_empuja_entero(Texto *t, int64_t v, int32_t s) { char b[48], *p = entero(b, v, s); pacto_texto_empuja(t, (uint8_t *)p, strlen(p)); }
 
+/* ---- los decimales ---- */
+
+/* Leerlos y escribirlos se hace aquí, con la cuenta exacta: el strtod y el printf de MorphOS se equivocan en las últimas cifras y no
+   conocen los muy pequeños. Un número grande son sus trozos de 32 bits, el de menos valor primero. Caben de sobra: lo mayor es
+   10^1101, unos 3660 bits, y se corre hasta 33 más. */
+typedef struct { int n; uint32_t p[128]; } Grande;
+static void por(Grande *g, uint32_t v, uint32_t mas) {
+    uint64_t c = mas;
+    int i;
+    for (i = 0; i < g->n; i++) { c += (uint64_t)g->p[i] * v; g->p[i] = (uint32_t)c; c >>= 32; }
+    if (c) g->p[g->n++] = (uint32_t)c;
+}
+static void por_diez(Grande *g, int veces) { for (; veces >= 9; veces -= 9) por(g, 1000000000, 0); while (veces-- > 0) por(g, 10, 0); }
+static void corre(Grande *g, int bits) {
+    int k = bits / 32, i;
+    if (!g->n) return;
+    for (i = g->n - 1; k && i >= 0; i--) g->p[i + k] = g->p[i];
+    for (i = 0; i < k; i++) g->p[i] = 0;
+    g->n += k;
+    if (bits % 32) por(g, (uint32_t)1 << bits % 32, 0);
+}
+static int bits_de(const Grande *g) { int b = 0; uint32_t v; if (!g->n) return 0; for (v = g->p[g->n - 1]; v; v >>= 1) b++; return 32 * (g->n - 1) + b; }
+static int compara(const Grande *a, const Grande *b) {
+    int i;
+    if (a->n != b->n) return a->n < b->n ? -1 : 1;
+    for (i = a->n - 1; i >= 0; i--) if (a->p[i] != b->p[i]) return a->p[i] < b->p[i] ? -1 : 1;
+    return 0;
+}
+static void resta(Grande *a, const Grande *b) {                         /* (a >= b) */
+    int64_t c = 0;
+    int i;
+    for (i = 0; i < a->n; i++) { c += (int64_t)a->p[i] - (i < b->n ? b->p[i] : 0); a->p[i] = (uint32_t)c; c >>= 32; }
+    while (a->n && !a->p[a->n - 1]) a->n--;
+}
+static double con_bits(uint64_t u) { double x; memcpy(&x, &u, 8); return x; }
+
+/* El F64 más cercano a un número escrito con signo, cifras, punto y exponente; si hay dos, el par. De la cifra 770 en adelante solo
+   cuenta si queda algo. */
+static double lee_decimal(const char *s) {
+    Grande a, b;
+    uint64_t m = 0, signo = 0;
+    int64_t e = 0, x = 0;
+    int n = 0, punto = 0, sobra = 0, menos, k, p, i;
+    a.n = 0; b.n = 1; b.p[0] = 1;
+    if (*s == '-' || *s == '+') signo = (uint64_t)(*s++ == '-') << 63;
+    for (; *s == '.' || (*s >= '0' && *s <= '9'); s++) {
+        if (*s == '.') { punto = 1; continue; }
+        if (n < 770) { if (n || *s != '0') { por(&a, 10, (uint32_t)(*s - '0')); n++; } e -= punto; }
+        else { sobra |= *s != '0'; e += !punto; }
+    }
+    if (*s == 'e') {
+        menos = *++s == '-';
+        if (*s == '-' || *s == '+') s++;
+        for (; *s >= '0' && *s <= '9'; s++) if (x < 100000000000LL) x = x * 10 + (*s - '0');
+        e += menos ? -x : x;
+    }
+    if (sobra) { por(&a, 10, 1); n++; e--; }
+    if (!n || n + e < -330) return con_bits(signo);
+    if (n + e > 310) return con_bits(signo | (uint64_t)0x7ff << 52);
+    if (e > 0) por_diez(&a, (int)e); else por_diez(&b, (int)-e);
+    /* a / b = r * 2^k, con r de 1 a 2 */
+    k = bits_de(&a) - bits_de(&b);
+    if (k > 0) corre(&b, k); else corre(&a, -k);
+    if (compara(&a, &b) < 0) { por(&a, 2, 0); k--; }
+    p = k < -1022 ? k + 1075 : 53;                                     /* (los más pequeños tienen menos cifras) */
+    if (p < 0) return con_bits(signo);
+    for (i = 0; i < p; i++) { m *= 2; if (compara(&a, &b) >= 0) { resta(&a, &b); m++; } por(&a, 2, 0); }
+    i = compara(&a, &b);
+    if (i > 0 || (!i && m & 1)) m++;
+    if (k >= -1022) m += (uint64_t)(k + 1022) << 52;                   /* (si al redondear pasa de 2^53, sube solo el exponente) */
+    if (m > (uint64_t)0x7ff << 52) m = (uint64_t)0x7ff << 52;
+    return con_bits(signo | m);
+}
+
+/* Las 18 primeras cifras de `x`, que no es cero, en `c`; da el exponente de la primera. `sobra`: si detrás queda algo. */
+static int cifras_de(double x, char *c, int *sobra) {
+    Grande a, b;
+    uint64_t u;
+    int e, k = 0, i;
+    memcpy(&u, &x, 8);
+    e = (int)(u >> 52 & 0x7ff);
+    u &= ((uint64_t)1 << 52) - 1;
+    if (e) u |= (uint64_t)1 << 52; else e = 1;
+    a.p[0] = (uint32_t)u; a.p[1] = (uint32_t)(u >> 32); a.n = a.p[1] ? 2 : 1;
+    b.n = 1; b.p[0] = 1;
+    if (e > 1075) corre(&a, e - 1075); else corre(&b, 1075 - e);
+    while (compara(&a, &b) < 0) { por(&a, 10, 0); k--; }
+    for (;;) { Grande d = b; por(&d, 10, 0); if (compara(&a, &d) < 0) break; b = d; k++; }
+    for (i = 0; i < 18; i++) { c[i] = '0'; while (compara(&a, &b) >= 0) { resta(&a, &b); c[i]++; } por(&a, 10, 0); }
+    *sobra = a.n > 0;
+    return k;
+}
+
 /* Un decimal como lo escribe Rust: con las cifras justas para volver a leerlo igual, y siempre con su punto. */
 static void decimal(char *o, double x, int32_t bits) {
-    char b[64], cif[32];
-    int n, e, i, neg, k = 0;
+    char b[64], cif[32], todas[20];
+    int n, e = 0, i, neg, k = 0, sobra = 0, de = 0;
+    uint64_t u;
     if (x != x) { strcpy(o, "NaN"); return; }
     if (x - x != 0) { strcpy(o, x < 0 ? "-inf" : "inf"); return; }
-    for (n = 0; n < 17; n++) { snprintf(b, sizeof b, "%.*e", n, x); if (bits == 32 ? (float)strtod(b, 0) == (float)x : strtod(b, 0) == x) break; }
-    neg = b[0] == '-';
-    for (i = neg, n = 0; b[i] && b[i] != 'e'; i++) if (isdigit((unsigned char)b[i])) cif[n++] = b[i];
-    e = atoi(b + i + 1);
+    memcpy(&u, &x, 8);
+    neg = (int)(u >> 63);
+    if (x != 0) de = cifras_de(x, todas, &sobra); else memset(todas, '0', sizeof todas);
+    for (n = 1; n <= 17; n++) {
+        double y;
+        int sube;
+        /* Se redondea a `n` cifras; justo a la mitad, a la par. */
+        for (i = n + 1; i < 18 && todas[i] == '0'; i++) {}
+        sube = todas[n] > '5' || (todas[n] == '5' && (i < 18 || sobra || (todas[n - 1] & 1)));
+        memcpy(cif, todas, (size_t)n);
+        e = de;
+        for (i = n - 1; sube && i >= 0; i--) if (cif[i] == '9') cif[i] = '0'; else { cif[i]++; sube = 0; }
+        if (sube) { cif[0] = '1'; e++; }                               /* (999 pasa a 100, y uno más de exponente) */
+        sprintf(b, "%s%.*se%d", neg ? "-" : "", n, cif, e - n + 1);
+        y = lee_decimal(b);
+        if (bits == 32 ? (float)y == (float)x : y == x) break;
+    }
+    if (n > 17) n = 17;
     while (n > 1 && cif[n - 1] == '0') n--;
     if (neg) o[k++] = '-';
     if (x != 0 && (e < -5 || e >= 16)) {
@@ -395,7 +503,7 @@ int32_t pacto_texto_parse_float(const Texto *t, double *o) {
         hay = cifras(&s, &k, b, &n);
     }
     b[n] = 0;
-    x = hay && k == s.len ? strtod(b, 0) : 0;
+    x = hay && k == s.len ? lee_decimal(b) : 0;
     free(b);
     if (!hay || k != s.len || x - x != 0) return 0;                    /* (uno tan grande que no cabe, tampoco) */
     *o = x;

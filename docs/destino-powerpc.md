@@ -15,7 +15,7 @@ palabras delante: `podman run --rm -v $PWD:$PWD -w $PWD IMAGEN /ruta/ppc-amigaos
   sección por su lado, y sin eso los textos se leen de donde no es.
 - **Sin variables por hilo.** Van por r2, que en los dos sistemas es del sistema: MorphOS no carga el programa, y AmigaOS 4 sí, que
   es peor. `par for` va en orden, como en WASM. En el PowerPC de Linux funcionan, así que `qemu-ppc` no avisa.
-- **La biblioteca de apoyo** es lo que cuesta: Rust no conoce estos sistemas. `compilador/rt/ppc/apoyo.c` la reescribe en C, unas 700
+- **La biblioteca de apoyo** es lo que cuesta: Rust no conoce estos sistemas. `compilador/rt/ppc/apoyo.c` la reescribe en C, unas 800
   líneas, y la compila el gcc de cada sistema con su libc. Va dentro de `pacto`. Al cambiar `rt/src` hay que cambiarla.
 - **La pila** se pide: 16 MB, para las 2000 llamadas de R0009 (en los demás destinos son 10000, porque allí la pila crece). La del sistema es mucho menor, y al pasarse no hay aviso: AmigaOS 4
   se caía y MorphOS se quedaba atascado. `fn baja` con un `Array` de 2 KB llega a 1900 llamadas en los dos y a las 2000 para.
@@ -27,6 +27,8 @@ la entrada y salida igualmente. El C es más corto y lo entiende el compilador q
 - **Las letras.** Los dos sistemas escriben con un byte por letra (ISO 8859-1) los nombres de fichero y la consola, y Pacto, en UTF-8:
   `apoyo.c` los pasa de uno a otro. A un fichero el texto va tal cual. Una letra que allí no existe sale como "?" en la consola, y un
   nombre que la lleve da `NotFound`.
+- **Los decimales** los lee y los escribe `apoyo.c` con la cuenta exacta. El `strtod` y el `printf` de MorphOS fallan en las últimas
+  cifras: `0.30000000000000004` salía `0.3000000000000001`, y `5e-324`, cero. Comparado con los de glibc en dos millones de números.
 - **Las bibliotecas de C** no tienen `pkg-config` allí: `[biblioteca.sqlite3.amigaos4]` en `pacto.toml` dice sus `libs` y sus `cflags`.
   Las declaraciones se comprueban con las cabeceras de aquí. Un trozo de C del proyecto que no enlaza nada no necesita la tabla.
 
