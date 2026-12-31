@@ -176,12 +176,7 @@ fn numero(l: ref List[U8], va: mut U64) -> Result[Json, Text] effects { alloc } 
         if toca(ref l, va) == 43 or toca(ref l, va) == 45 { va += 1; }
         cifras(ref l, mut va)?;
     }
-    if entero {
-        match en_entero(ref l, primera, va, primera > de) {
-            Some(n) => { return Ok(Json.Entero(n)); },
-            None => {},
-        }
-    }
+    if entero { if let Some(n) = en_entero(ref l, primera, va, primera > de) { return Ok(Json.Entero(n)); } }
     match l[de..va].utf8().unwrap_or(
         "",
     ).parse_float() { Some(x) => Ok(Json.Decimal(x)), None => Err("ese número no cabe") }

@@ -553,10 +553,7 @@ fn apunta(t: mut Tipador, n: U32, d: mut Datos) effects { alloc } {
         },
         Que.Rellena => {
             let cuantas = tipos.nombre(ref t.c.t, tipos.arg(ref t.c.t, suyo, 1));
-            match enteros.lee(ref base.texto(ref t.c, cuantas), 2) {
-                Some(Ok(x)) => { d.rellenos[donde] = x.m + 1; },
-                _ => {},
-            }
+            if let Some(Ok(x)) = enteros.lee(ref base.texto(ref t.c, cuantas), 2) { d.rellenos[donde] = x.m + 1; }
         },
         Que.Llamada => {
             d.llamadas[donde] = t.nodos[n].dato + 1;
@@ -1088,13 +1085,10 @@ fn llamada(r: mut Traductor, n: U32) effects { alloc } {
         let a = hijo(ref r.t.c, n, k + 1);
         let x = hijo(ref r.t.c, a, 0);
         if r.t.c.l.arbol.nodos[a].dato == analizador.modo_mut() {
-            match lugar(mut r, x) {
-                Some(l) => {
-                    pon(mut r, Haz.Direccion, l.hueco, l.camino, ficha(ref r.t.c, x));
-                    cambian.push(Cambiado { n: x, indices: l.indices });
-                    continue;
-                },
-                None => {},
+            if let Some(l) = lugar(mut r, x) {
+                pon(mut r, Haz.Direccion, l.hueco, l.camino, ficha(ref r.t.c, x));
+                cambian.push(Cambiado { n: x, indices: l.indices });
+                continue;
             }
         }
         // `f(Poco(12))`: lo que se mira es el 12, para `Poco` ya y para `f`, cuando ya se está dentro.
@@ -1341,7 +1335,7 @@ fn calcula(r: mut Traductor, n: U32) effects { alloc } {
             constante(mut r, v, f);
         },
         Forma.Logico => {
-            let si = r.t.c.l.fichas[f].texto == "true";
+            let si = r.t.c.l.fichas[f].texto != "false";
             constante(mut r, valores.logico(si), f);
         },
         Forma.Unidad => unidad(mut r),

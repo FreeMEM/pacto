@@ -706,23 +706,20 @@ pub fn pon(m: ref Modelo, con: ref Option[Comprobaciones], clave: Text, j: mut J
         }
         json.cierra(mut j, "]");
     }
-    match con {
-        Some(x) => {
-            json.abre(mut j, "comprobaciones", "{");
-            json.numero(mut j, "quitadas", x.quitadas);
-            json.abre(mut j, "quedan", "[");
-            for q in x.quedan {
-                json.abre(mut j, "", "{");
-                json.texto(mut j, "funcion", ref q.funcion);
-                json.texto(mut j, "tipo", ref q.tipo);
-                json.numero(mut j, "linea", q.linea);
-                json.numero(mut j, "columna", q.columna);
-                json.cierra(mut j, "}");
-            }
-            json.cierra(mut j, "]");
+    if let Some(x) = con {
+        json.abre(mut j, "comprobaciones", "{");
+        json.numero(mut j, "quitadas", x.quitadas);
+        json.abre(mut j, "quedan", "[");
+        for q in x.quedan {
+            json.abre(mut j, "", "{");
+            json.texto(mut j, "funcion", ref q.funcion);
+            json.texto(mut j, "tipo", ref q.tipo);
+            json.numero(mut j, "linea", q.linea);
+            json.numero(mut j, "columna", q.columna);
             json.cierra(mut j, "}");
-        },
-        None => {},
+        }
+        json.cierra(mut j, "]");
+        json.cierra(mut j, "}");
     }
     json.cierra(mut j, "}");
 }

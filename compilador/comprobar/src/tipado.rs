@@ -5,6 +5,7 @@
 //! (que toma el del contexto), las conversiones entre anchuras de enteros y hacia los refinados (que el código
 //! compilado comprueba), y qué lecturas mueven, copian o solo miran. Lo que no se puede deducir es E0901.
 
+use crate::descarta;
 use crate::expr::es_el_menor;
 use crate::tipos::{metodo_llave, no_cabe_en, preludio, recibe_llave, Ty, T};
 use pacto_sintaxis::ast::*;
@@ -742,6 +743,8 @@ struct Tipador<'p> {
     ret: TN,
     ret_prestado: bool,
     olds: Vec<(u32, TExpr)>,
+    /// Los `if` y `match` cuyo valor no se usa.
+    descartados: HashSet<Pos>,
 }
 
 /// Lo que es cada parámetro de tipo (F8).
@@ -1502,6 +1505,7 @@ impl<'p> Tipador<'p> {
             ExprK::Method { recv, nombre, args } => self.metodo(recv, nombre, args, esp, pos),
             ExprK::If { cond, then, els } => {
                 let c = self.expr(cond, Some(&TN::Bool), false, false);
+                let esp = esp.filter(|_| !self.descartados.contains(&pos));
                 let Some(els) = els else {
                     let t = self.bloque(then, esp, consume, returning);
                     return self.mk(TK::Si(caja(c), t, None), TN::Unit, pos);
@@ -1517,6 +1521,9 @@ impl<'p> Tipador<'p> {
                     t = self.bloque(then, esp, consume, returning);
                     let esp2 = if esp.is_some() { esp.cloned() } else if t.ty != TN::Never { Some(t.ty.clone()) } else { None };
                     eb = self.bloque(els, esp2.as_ref(), consume, returning);
+                }
+                if self.descartados.contains(&pos) && distintos([&t.ty, &eb.ty]) {
+                    return self.mk(TK::Si(caja(c), tira(t), Some(tira(eb))), TN::Unit, pos);
                 }
                 // Con dos enteros distintos manda el que cabe a los dos: `if c { un_u8 } else { -1 }` en un I32 es I32.
                 let ty = match (&t.ty, &eb.ty) {
@@ -1581,6 +1588,7 @@ impl<'p> Tipador<'p> {
                 let copia = raiz(subj).is_some_and(|r| brazos.iter().any(|b| muta(&b.cuerpo, r)));
                 // Un temporal recién hecho (una llamada o un constructor): lo ligado se saca de él.
                 let mueve = de_unsafe || matches!(s.k, TK::Llamada(..) | TK::Metodo { .. } | TK::Llave { .. } | TK::Variante(..));
+                let esp = esp.filter(|_| !self.descartados.contains(&pos));
                 let mut ty: Option<TN> = esp.cloned();
                 let mut out: Vec<_> = brazos.iter().map(|_| None).collect();
                 // Como en un `if`: si el primero es un literal, antes van los que dicen el tipo.
@@ -1600,6 +1608,10 @@ impl<'p> Tipador<'p> {
                         ty = Some(x.ty.clone());
                     }
                     out[i] = Some((p, x));
+                }
+                if self.descartados.contains(&pos) && distintos(out.iter().flatten().map(|(_, x)| &x.ty)) {
+                    let out = out.into_iter().flatten().map(|(p, x)| (p, tirado(x))).collect();
+                    return self.mk(TK::Segun { subj: caja(s), brazos: out, copia, mueve }, TN::Unit, pos);
                 }
                 let ty = ty.unwrap_or(TN::Never);
                 let out = out.into_iter().flatten().map(|(p, x)| {
@@ -2112,7 +2124,10 @@ impl<'p> Tipador<'p> {
                 TStmt::Devuelve(v, *pos)
             }
             Stmt::Sale { sigue, .. } => TStmt::Sale(*sigue),
-            Stmt::Expr { expr, .. } => TStmt::Expr(self.expr(expr, None, true, false)),
+            Stmt::Expr { expr, .. } => {
+                descarta(expr, &mut self.descartados);
+                TStmt::Expr(self.expr(expr, None, true, false))
+            }
         }
     }
 
@@ -2174,6 +2189,32 @@ impl<'p> Tipador<'p> {
     }
 }
 
+/// Si lo que dan las ramas no es todo del mismo tipo.
+fn distintos<'a>(tipos: impl IntoIterator<Item = &'a TN>) -> bool {
+    let mut son = tipos.into_iter().filter(|t| **t != TN::Never);
+    son.next().is_some_and(|uno| son.any(|t| t != uno))
+}
+
+/// Un bloque que hace lo mismo y no da nada.
+fn tira(mut b: TBloque) -> TBloque {
+    if let Some(c) = b.cola.take() {
+        if b.ty != TN::Never {
+            b.ty = TN::Unit;
+        }
+        b.stmts.push(TStmt::Expr(*c));
+    }
+    b
+}
+
+/// `{ x; }`
+fn tirado(x: TExpr) -> TExpr {
+    if matches!(x.ty, TN::Unit | TN::Never) {
+        return x;
+    }
+    let pos = x.pos;
+    TExpr { k: TK::Bloque(TBloque { stmts: vec![TStmt::Expr(x)], cola: None, ty: TN::Unit }), ty: TN::Unit, pos }
+}
+
 /// Tipa un programa que el comprobador ya aceptó.
 pub fn tipar(p: &Programa) -> Result<TPrograma, Vec<Diag>> {
     let mut t = Tipador {
@@ -2194,6 +2235,7 @@ pub fn tipar(p: &Programa) -> Result<TPrograma, Vec<Diag>> {
         ret_prestado: false,
         olds: vec![],
         otros: HashMap::new(),
+        descartados: HashSet::new(),
     };
     for it in &p.items {
         match it {

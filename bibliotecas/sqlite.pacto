@@ -240,11 +240,6 @@ pub fn entero(
     valores: ref List[Dato],
 ) -> Result[I64, Fallo] effects { extern, alloc, fs.read, fs.write } {
     let filas = consultar(ref db, ref sql, ref valores)?;
-    if filas.len() > 0 and filas[0].len() > 0 {
-        match filas[0][0] {
-            Dato.Entero(n) => { return Ok(n); },
-            _ => {},
-        }
-    }
+    if filas.len() > 0 and filas[0].len() > 0 { if let Dato.Entero(n) = filas[0][0] { return Ok(n); } }
     Ok(0)
 }

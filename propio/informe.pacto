@@ -189,14 +189,11 @@ fn escribe(i: ref Informe, n: ref Nota, que: Text, da: mut List[Text]) effects {
     let en = if n.funcion == "" { "" } else { f" (en {n.funcion})" };
     da.push(f"{que}[{n.codigo}] {n.mensaje}");
     da.push(f"  --> {i.rutas[n.fichero]}:{n.linea}:{n.columna}{en}");
-    match linea(ref i.fuentes[n.fichero], n.linea) {
-        Some(l) => {
-            let mut hueco = "";
-            for _k in 1..n.columna { hueco += " "; }
-            da.push(f"   | {l}");
-            da.push(f"   | {hueco}^");
-        },
-        None => {},
+    if let Some(l) = linea(ref i.fuentes[n.fichero], n.linea) {
+        let mut hueco = "";
+        for _k in 1..n.columna { hueco += " "; }
+        da.push(f"   | {l}");
+        da.push(f"   | {hueco}^");
     }
     for a in n.arreglos { da.push(f"  arreglo: {a.descripcion}"); }
 }

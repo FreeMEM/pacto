@@ -975,13 +975,10 @@ fn resultado(
     let entre = da(mut x.c, f"select i1 {dos}, i32 {negado}, i32 {no_vale}");
     let cual = da(mut x.c, f"select i1 {uno}, i32 {no_esta}, i32 {entre}");
     linea(mut x.c, f"store i32 {cual}, ptr {e}");
-    match cerrada {
-        Some(v) => {
-            let cuatro = da(mut x.c, f"icmp eq i32 {codigo}, 4");
-            let cual = da(mut x.c, f"select i1 {cuatro}, i32 {v}, i32 {cual}");
-            linea(mut x.c, f"store i32 {cual}, ptr {e}");
-        },
-        None => {},
+    if let Some(v) = cerrada {
+        let cuatro = da(mut x.c, f"icmp eq i32 {codigo}, 4");
+        let cual = da(mut x.c, f"select i1 {cuatro}, i32 {v}, i32 {cual}");
+        linea(mut x.c, f"store i32 {cual}, ptr {e}");
     }
     let con_mensaje = da(mut x.c, f"icmp eq i32 {codigo}, 3");
     let si = etiqueta(mut x.c);

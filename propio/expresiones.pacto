@@ -500,10 +500,7 @@ fn asigna(c: mut Comprobador, n: U32) effects { alloc } {
         }
     }
     // El valor puede haberse llevado aquello en lo que se escribe.
-    match suya {
-        Some(v) => mira_si_esta(mut c, v, ficha(ref c, r)),
-        None => {},
-    }
+    if let Some(v) = suya { mira_si_esta(mut c, v, ficha(ref c, r)); }
     // Lo que había en el destino se tira.
     puede_cerrar(mut c, t, f);
     let donde = ficha(ref c, valor);
@@ -1243,16 +1240,15 @@ fn si(c: mut Comprobador, n: U32, consume: Bool, vuelve: Bool) -> U32 effects { 
         let donde = ficha(ref c, if cola == 0 { otro } else { cola });
         mira_rama(mut c, t1, t2, donde);
     }
-    if otro == 0 { return sin_else(mut c, n, t1, sale_uno); }
+    if otro == 0 { return sin_else(mut c, f, uno, t1, sale_uno); }
     if tipos.sin_fijar(ref c.t, t1) { tipos.funde(mut c.t, t1, t2) } else if t1 != 0 { t1 } else { t2 }
 }
 
 /// Lo que da un `if` sin `else`: nada, porque si no se cumple no hay de dónde sacarlo. Es un error que su rama dé algo y
-/// ese valor se use.
-fn sin_else(c: mut Comprobador, n: U32, t: U32, se_va: Bool) -> U32 effects { alloc } {
+/// ese valor se use. `f`: su ficha. `uno`: su bloque.
+fn sin_else(c: mut Comprobador, f: U32, uno: U32, t: U32, se_va: Bool) -> U32 effects { alloc } {
     if t == 0 and not se_va { return 0; }
-    if t != 0 and t != c.t.b.unidad and not c.se_tira[ficha(ref c, n)] {
-        let uno = hijo(ref c, n, 1);
+    if t != 0 and t != c.t.b.unidad and not c.se_tira[f] {
         let cola = vale(ref c, uno);
         let donde = ficha(ref c, if cola == 0 { uno } else { cola });
         mal_con(
@@ -1315,6 +1311,9 @@ fn segun(c: mut Comprobador, n: U32, consume: Bool, vuelve: Bool) -> U32 effects
         }
         if da == 0 {
             da = t;
+        } else if ficha(ref c, brazo) == f {
+            // El otro caso de un `if let` sin `else` está en el sitio del `let`.
+            da = sin_else(mut c, f, hijo(ref c, hijo(ref c, n, 1), 1), da, false);
         } else if not c.se_tira[f] {
             let donde = ficha(ref c, x);
             mira_rama(mut c, da, t, donde);
@@ -1467,10 +1466,7 @@ fn para(c: mut Comprobador, n: U32) -> U32 effects { alloc } {
             recorridas = propiedad.lo_que_mira(mut c, inicio);
             origenes = recorridas.copy();
         } else {
-            match propiedad.la_de(mut c, inicio) {
-                Some(v) => recorridas.push(v),
-                None => {},
-            }
+            if let Some(v) = propiedad.la_de(mut c, inicio) { recorridas.push(v); }
             origenes = propiedad.origenes_de(mut c, inicio);
         }
     }
@@ -2317,10 +2313,7 @@ fn metodo(c: mut Comprobador, n: U32) -> U32 effects { alloc } {
             let v = if en_texto { nombres.numero(mut c.t.nombres, ref m) } else { nombre_del_dato(mut c, n) };
             return construye(mut c, x, v, n, true);
         }
-        match metodo_de_c(mut c, n, x, ref m) {
-            Some(t) => { return t; },
-            None => {},
-        }
+        if let Some(t) = metodo_de_c(mut c, n, x, ref m) { return t; }
     }
     let r = mira(mut c, de);
     let r = tipos.fija_dentro(mut c.t, r);
@@ -2385,21 +2378,18 @@ fn metodo(c: mut Comprobador, n: U32) -> U32 effects { alloc } {
     if hay != lleva { mal(mut c, "E0701", f"'{m}' recibe {lleva} argumento(s)", f); }
     let cambia = m in ["push", "pop", "take"];
     let de_quien = if cambia { propiedad.la_de(mut c, de) } else { None };
-    match de_quien {
-        Some(v) => {
-            if not c.d.vars[v].cambia {
-                let como = texto(ref c, c.d.vars[v].nombre);
-                mal_con(
-                    mut c,
-                    "E0401",
-                    f"'{m}' modifica '{como}', que no es mutable",
-                    f,
-                    arregla("declarar_mut", f"declara 'let mut {como}' o recíbelo con 'mut'"),
-                );
-            }
-            mira_si_cambia(mut c, v, de, f);
-        },
-        None => {},
+    if let Some(v) = de_quien {
+        if not c.d.vars[v].cambia {
+            let como = texto(ref c, c.d.vars[v].nombre);
+            mal_con(
+                mut c,
+                "E0401",
+                f"'{m}' modifica '{como}', que no es mutable",
+                f,
+                arregla("declarar_mut", f"declara 'let mut {como}' o recíbelo con 'mut'"),
+            );
+        }
+        mira_si_cambia(mut c, v, de, f);
     }
     let mut primero: U32 = 0;
     let antes = c.d.miradas.len();

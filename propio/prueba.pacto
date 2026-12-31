@@ -184,12 +184,9 @@ fn haz(b: mut Banco, t: mut Tanda, f: ref Probada, casos: U64, i: ref Informe) e
                 b.dados = dados;
                 banco.prepara(mut b, ref f);
                 for k, p in f.params { t.falla.push(f"  {p} = {banco.escribe(ref b.q, ref b.q.pila[k])}"); }
-                match maquina.llama(mut b.q, f.cual, f.tipos.len(), banco.tope()) {
-                    Salio.Falla(x, _) => {
-                        let nota = traza.de_fallo(ref b.q.p.t.c, ref x);
-                        for l in informe.una_en_texto(ref i, ref nota, "fallo en ejecución") { t.falla.push(l.copy()); }
-                    },
-                    _ => {},
+                if let Salio.Falla(x, _) = maquina.llama(mut b.q, f.cual, f.tipos.len(), banco.tope()) {
+                    let nota = traza.de_fallo(ref b.q.p.t.c, ref x);
+                    for l in informe.una_en_texto(ref i, ref nota, "fallo en ejecución") { t.falla.push(l.copy()); }
                 }
                 return;
             },

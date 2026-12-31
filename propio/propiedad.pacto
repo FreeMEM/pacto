@@ -296,10 +296,7 @@ pub fn toca_prestada(c: mut Comprobador, n: U32) -> Bool effects { alloc } {
 /// Lo que recorre un `for mut` con la variable `por`, o el lugar de un `let por = mut lugar`, queda prestado.
 pub fn presta_a(c: mut Comprobador, n: U32, por: U32, suya: U32) effects { alloc } {
     let hondo = c.d.bloques.len();
-    match la_de(mut c, n) {
-        Some(v) => c.d.prestadas.push(Prestada { var: v, lugar: n, por, suya, hondo }),
-        None => {},
-    }
+    if let Some(v) = la_de(mut c, n) { c.d.prestadas.push(Prestada { var: v, lugar: n, por, suya, hondo }); }
 }
 
 /// Detrás de la sentencia `k` del bloque `n`: el lugar de un `let v = mut lugar` queda libre cuando lo que falta del bloque ya

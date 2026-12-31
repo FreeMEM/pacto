@@ -51,6 +51,21 @@ fn es_de_variable(e: &Expr) -> bool {
     }
 }
 
+fn bloque(b: Bloque) -> Expr {
+    Expr { pos: b.pos, k: ExprK::Block(b) }
+}
+
+/// `match subj { patron => cuerpo, _ => otro }`. Cada nombre con `mut` del patrón es un `let mut x = x;` delante del cuerpo.
+fn si_encaja(pos: Pos, subj: Box<Expr>, (patron, ppos, mutables): (Patron, Pos, Vec<(String, Pos)>), mut cuerpo: Bloque, epos: Pos, otro: Expr) -> Expr {
+    let copias = mutables.into_iter().map(|(n, pos)| Stmt::Let { nombre: n.clone(), mutable: true, ann: None, valor: Expr { k: ExprK::Var(n), pos }, pos });
+    cuerpo.stmts.splice(0..0, copias);
+    let brazos = vec![
+        Brazo { patron, cuerpo: bloque(cuerpo), pos: ppos },
+        Brazo { patron: Patron { k: PatronK::Wild, pos: epos }, cuerpo: otro, pos: epos },
+    ];
+    Expr { k: ExprK::Match { subj, brazos }, pos }
+}
+
 fn con_not(niega: Option<Pos>, e: Expr) -> Expr {
     match niega {
         Some(pos) => Expr { k: ExprK::Unary { op: "not", expr: Box::new(e) }, pos },
@@ -570,14 +585,20 @@ impl Parser {
 
     /// `let Some(x) = valor else { return; };`: lo que sigue en el bloque es el brazo de esa variante, y lo del `else`,
     /// el de las demás. Así vale lo mismo que en un `match`.
-    fn saca(&mut self) -> R<Expr> {
-        let pos = self.expect_kw("let")?;
+    /// El patrón de un `let` y su `=`, con los nombres que llevan `mut`.
+    fn patron_de_let(&mut self) -> R<(Patron, Vec<(String, Pos)>)> {
         let fuera = self.mutables.replace(Vec::new());
-        let ppos = self.cur().pos;
         let patron = self.patron();
         let mutables = std::mem::replace(&mut self.mutables, fuera).unwrap_or_default();
         let patron = patron?;
         self.expect_p("=")?;
+        Ok((patron, mutables))
+    }
+
+    fn saca(&mut self) -> R<Expr> {
+        let pos = self.expect_kw("let")?;
+        let ppos = self.cur().pos;
+        let (patron, mutables) = self.patron_de_let()?;
         let subj = Box::new(self.expr(false)?);
         let epos = self.expect_kw("else")?;
         let otro = self.block()?;
@@ -585,15 +606,29 @@ impl Parser {
             return Err(sintaxis("el else de un let no deja seguir: acaba con return, break o continue", epos));
         }
         self.expect_p(";")?;
-        let mut resto = self.sentencias(pos)?;
-        let copias = mutables.into_iter().map(|(n, pos)| Stmt::Let { nombre: n.clone(), mutable: true, ann: None, valor: Expr { k: ExprK::Var(n), pos }, pos });
-        resto.stmts.splice(0..0, copias);
-        let bloque = |b: Bloque| Expr { pos: b.pos, k: ExprK::Block(b) };
-        let brazos = vec![
-            Brazo { patron, cuerpo: bloque(resto), pos: ppos },
-            Brazo { patron: Patron { k: PatronK::Wild, pos: epos }, cuerpo: bloque(otro), pos: epos },
-        ];
-        Ok(Expr { k: ExprK::Match { subj, brazos }, pos })
+        let resto = self.sentencias(pos)?;
+        Ok(si_encaja(pos, subj, (patron, ppos, mutables), resto, epos, bloque(otro)))
+    }
+
+    /// Detrás de un `if` o un `while`, `let Some(x) = valor { … }`: es un `match` con otro brazo, el que da `otro`.
+    fn encaja(&mut self, que: &str, otro: impl FnOnce(&mut Parser, Pos) -> R<(Pos, Expr)>) -> R<Expr> {
+        let saca = self.saca_variante();
+        let pos = self.expect_kw("let")?;
+        if !saca {
+            return Err(sintaxis(format!("detrás de '{que} let' va una variante con lo que lleva, como Some(x) u Ok(x)"), self.cur().pos));
+        }
+        let ppos = self.cur().pos;
+        let (patron, mutables) = self.patron_de_let()?;
+        let fuera = std::mem::replace(&mut self.no_record, true);
+        let subj = self.binary(2);
+        self.no_record = fuera;
+        let subj = Box::new(subj?);
+        if self.at_kw("and") || self.at_kw("or") {
+            return Err(sintaxis(format!("un '{que} let' no lleva más condiciones: pon un if dentro o fuera"), self.cur().pos));
+        }
+        let cuerpo = self.block()?;
+        let (epos, otro) = otro(self, pos)?;
+        Ok(si_encaja(pos, subj, (patron, ppos, mutables), cuerpo, epos, otro))
     }
 
     /// Detrás de `let`: `Par {` o `texto.Par {`.
@@ -667,6 +702,13 @@ impl Parser {
             }
         }
         if self.eat_kw("while").is_some() {
+            if self.at_kw("let") {
+                let salir = |_: &mut Parser, pos| Ok((pos, bloque(Bloque { stmts: vec![Stmt::Sale { sigue: false, pos }], cola: None, pos })));
+                let mira = self.encaja("while", salir)?;
+                let cond = Box::new(Expr { k: ExprK::Bool(true), pos: mira.pos });
+                let cuerpo = Bloque { stmts: vec![], pos: mira.pos, cola: Some(Box::new(mira)) };
+                return Ok(Stmt::Expr { expr: Expr { k: ExprK::While { cond, cuerpo }, pos }, semi: false, pos });
+            }
             let cond = Box::new(self.expr(true)?);
             let cuerpo = self.block()?;
             return Ok(Stmt::Expr { expr: Expr { k: ExprK::While { cond, cuerpo }, pos }, semi: false, pos });
@@ -988,6 +1030,15 @@ impl Parser {
             return Ok(Expr { k: ExprK::Unsafe { motivo, cuerpo }, pos });
         }
         if self.eat_kw("if").is_some() {
+            if self.at_kw("let") {
+                return self.encaja("if", |p, pos| {
+                    let epos = p.cur().pos;
+                    if p.eat_kw("else").is_none() {
+                        return Ok((pos, bloque(Bloque { stmts: vec![], cola: None, pos })));
+                    }
+                    Ok((epos, if p.at_kw("if") { p.primary()? } else { bloque(p.block()?) }))
+                });
+            }
             let cond = Box::new(self.expr(true)?);
             let then = self.block()?;
             let mut els = None;
@@ -1000,6 +1051,9 @@ impl Parser {
                 }
             }
             return Ok(Expr { k: ExprK::If { cond, then, els }, pos });
+        }
+        if self.at_kw("let") {
+            return Err(sintaxis("'let' solo va justo detrás de un 'if' o un 'while': pon un if dentro de otro", pos));
         }
         if self.eat_kw("match").is_some() {
             let subj = Box::new(self.expr(true)?);
