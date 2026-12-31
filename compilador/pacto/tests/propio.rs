@@ -11,6 +11,7 @@ mod tipado;
 
 use pacto_sintaxis::modulos::cargar;
 use pacto_sintaxis::lexico::{Tk, tokenize};
+use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
@@ -82,14 +83,20 @@ fn por_su_valor(l: &str) -> String {
     format!("{linea} {col} {clase} {:?}", n.as_bytes())
 }
 
-/// Compila `propio/<cual>.pacto`. Da su carpeta, para lo que escriba la prueba, y el ejecutable.
+/// Compila `propio/<cual>.pacto`. Da su carpeta, para lo que escriba la prueba, y el ejecutable. Cada uno se compila una
+/// sola vez: si lo hicieran varias pruebas a la vez, una lo lanzaría mientras otra lo escribe.
 fn compila(cual: &str) -> (PathBuf, PathBuf) {
+    use std::sync::{Arc, Mutex, OnceLock};
+    static HECHOS: Mutex<BTreeMap<String, Arc<OnceLock<()>>>> = Mutex::new(BTreeMap::new());
     let d = Path::new(env!("CARGO_TARGET_TMPDIR")).join(format!("propio-{cual}"));
-    std::fs::create_dir_all(&d).unwrap();
     let bin = d.join("programa");
-    let o = Command::new(env!("CARGO_BIN_EXE_pacto")).args(["build", &format!("propio/{cual}.pacto"), "-o", bin.to_str().unwrap()])
-        .env("PACTO_RT", biblioteca()).current_dir(repo()).output().unwrap();
-    assert!(o.status.success() && o.stderr.is_empty(), "{}", String::from_utf8_lossy(&o.stderr));
+    let suyo = HECHOS.lock().unwrap().entry(cual.to_string()).or_default().clone();
+    suyo.get_or_init(|| {
+        std::fs::create_dir_all(&d).unwrap();
+        let o = Command::new(env!("CARGO_BIN_EXE_pacto")).args(["build", &format!("propio/{cual}.pacto"), "-o", bin.to_str().unwrap()])
+            .env("PACTO_RT", biblioteca()).current_dir(repo()).output().unwrap();
+        assert!(o.status.success() && o.stderr.is_empty(), "{}", String::from_utf8_lossy(&o.stderr));
+    });
     (d, bin)
 }
 
