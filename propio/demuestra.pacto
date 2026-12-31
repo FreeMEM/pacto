@@ -848,7 +848,9 @@ fn paso(m: ref Mir, a: ref Analisis, e: mut Estado, p: ref Paso, s: mut Marcas) 
             if let Some(l) = lista(ref m, ref a, o) { nuevos.push(hecho(l * 2 + 1, largo, false)); }
         }
         son = Some(cotas.mas(ref su_largo(ref m, ref a, ref e, uno), ref su_largo(ref m, ref a, ref e, otro)));
-    } else if p.hace in [Hace.Usa, Hace.Convierte] {
+    } else if p.hace in [Hace.Usa, Hace.Convierte]
+            or (p.hace == Hace.Recorta and cabe_en(ref m, ref a, ref e, uno, p.tipo)) {
+        // Recortar algo que cabe lo deja igual.
         son = vale(ref m, ref a, ref e, uno);
         if let Some(y) = cosa(ref m, ref a, uno) {
             nuevos = iguala(suya, y);
@@ -862,7 +864,7 @@ fn paso(m: ref Mir, a: ref Analisis, e: mut Estado, p: ref Paso, s: mut Marcas) 
                 no: if es_verdad { imposible() } else { sin_saber() },
             });
         }
-        if p.hace == Hace.Convierte { son = en_su_tipo(ref a, p.tipo, son); }
+        if p.hace != Hace.Usa { son = en_su_tipo(ref a, p.tipo, son); }
     } else if p.hace == Hace.No {
         if let Some(y) = cosa(ref m, ref a, uno) {
             match condicion_de(ref e, y >> 1) {
@@ -994,6 +996,13 @@ fn mide(m: ref Mir, a: ref Analisis, e: mut Estado, x: U32, n: ref Num) effects 
     let Some(suyo) = de_variable(ref m, ref a, ref e, x) else { return; };
     let son = cotas.corta(ref suyo, ref Cotas { de: n.copy(), a: mayor_largo() });
     if son.is_some() { fija(ref m, ref a, mut e, x, son); }
+}
+
+/// Si todo lo que puede valer un operando cabe en ese tipo.
+fn cabe_en(m: ref Mir, a: ref Analisis, e: ref Estado, o: U32, k: U32) -> Bool {
+    let Some(son) = vale(ref m, ref a, ref e, o) else { return false; };
+    let Some(todas) = limites(ref a, k) else { return false; };
+    cotas.cabe(ref son, ref todas)
 }
 
 fn en_su_tipo(a: ref Analisis, k: U32, son: Option[Cotas]) -> Option[Cotas] {

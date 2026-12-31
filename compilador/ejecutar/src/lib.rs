@@ -7,7 +7,7 @@ pub mod valores;
 use pacto_comprobar::tipado::{Cambio, Copia, IntT, TPrograma, I64};
 use pacto_sintaxis::proceso::{self, Fin};
 use pacto_sintaxis::red::{self, Fallo, Suceso};
-use pacto_comprobar::tipos::{metodo_llave, no_concedida, LLAMADAS, LLAMADAS_EN_WASM};
+use pacto_comprobar::tipos::{envuelve, metodo_llave, no_concedida, LLAMADAS, LLAMADAS_EN_WASM};
 use pacto_sintaxis::ast::*;
 use pacto_sintaxis::{fmt_expr, py, Diag, Pos};
 use serde_json::{json, Map, Value};
@@ -1289,6 +1289,10 @@ impl<'p> Interprete<'p> {
                 Valor::Float(x, _) if !x.is_nan() && x.trunc() >= -9223372036854775808.0 && x.trunc() < 9223372036854775808.0 => Valor::Int(x.trunc() as i128),
                 Valor::Float(..) => return Err(self.trap("R0003", "desbordamiento", format!("el número {} no cabe en I64", show(&r)), pos)),
                 _ => return Err(self.trap("R0099", "interno", "to_i64 sobre algo que no es un decimal".into(), pos)),
+            },
+            _ if let Some(t) = envuelve(n).and_then(IntT::de_nombre) => match r {
+                Valor::Int(x) => Valor::Int(da_la_vuelta(x, t)),
+                _ => return Err(self.trap("R0099", "interno", format!("{n} sobre algo que no es un entero"), pos)),
             },
             "is_ok" => Valor::Bool(r.variante() == Some("Ok")),
             "is_err" => Valor::Bool(r.variante() == Some("Err")),

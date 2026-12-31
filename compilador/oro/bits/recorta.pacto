@@ -1,0 +1,31 @@
+module oro.bits.recorta level 1
+
+// `wrap_…` se queda con los bits que caben en otro tipo de entero, sin comprobar nada.
+
+type Nota = U32 where value < 200
+
+/// Una muestra de 16 bits guardada en un número sin signo.
+fn muestra(v: U32) -> I32 { v.wrap_i16() }
+
+fn suma(l: ref List[U8]) -> U8 {
+    let mut s: U32 = 0;
+    for x in l { s += x; }
+    s.wrap_u8()
+}
+
+fn main(out: Key[Console]) effects { console.print, alloc } {
+    out.print(f"{muestra(32767)} {muestra(32768)} {muestra(65535)} {muestra(65536)}");
+    let n: I64 = -1;
+    out.print(f"{n.wrap_u8()} {n.wrap_u16()} {n.wrap_u32()} {n.wrap_u64()} {n.wrap_i8()} {n.wrap_i64()}");
+    let m: U64 = 18446744073709551615;
+    out.print(f"{m.wrap_i64()} {m.wrap_i32()} {(m >> 1).wrap_i64()} {(m >> 1).wrap_i32()}");
+    out.print(f"{300.wrap_u8()} {200.wrap_i8()} {(-1).wrap_u16()}");
+    let nota: Nota = 199;
+    out.print(f"{nota.wrap_i8()} {nota.wrap_u64()}");
+    let l: List[U8] = [250, 3, 255];
+    out.print(f"{suma(ref l)} {l[0].wrap_i8()} {l.len().wrap_u8()}");
+    let y: I32 = l[0].wrap_i8();
+    out.print(y * 1000);
+    let k = 4294967298.wrap_u8();
+    if k < l.len() { out.print(l[k]); }
+}

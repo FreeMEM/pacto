@@ -94,6 +94,17 @@ pub const KEY_KINDS: [&str; 6] = ["Console", "FsRead", "FsWrite", "Clock", "Run"
 pub const KNOWN_EFFECTS: [&str; 10] =
     ["alloc", "console.print", "console.read", "fs.read", "fs.write", "clock.read", "process.run", "net.listen", "par", "extern"];
 
+/// El tipo del que `x.wrap_i16()` deja los bits, si es uno de esos métodos.
+pub fn envuelve(metodo: &str) -> Option<&'static str> {
+    pide_entero(metodo, "wrap_")
+}
+
+/// El entero que pide un método como `to_i16`, que se llama con eso y el tipo en minúsculas.
+pub fn pide_entero(metodo: &str, con: &str) -> Option<&'static str> {
+    let t = metodo.strip_prefix(con)?;
+    INT_TYPES.into_iter().find(|x| x.to_lowercase() == t)
+}
+
 pub fn es_entero(n: &str) -> bool {
     INT_TYPES.contains(&n)
 }

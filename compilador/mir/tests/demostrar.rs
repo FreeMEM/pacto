@@ -223,6 +223,17 @@ fn array_con_indice_acotado_no_se_comprueba() {
     assert!(funcion(&m, "fuera").contains("check indice"), "{m}");
 }
 
+/// Recortar un entero no dice nada de él, salvo que ya cupiese.
+#[test]
+fn recortar_no_comprueba_ni_engana() {
+    let (m, inf) = tras("module t\nfn f(x: U32) -> I32 { let y: I32 = x.wrap_i16(); y * 1000 }\nfn g(l: ref List[U8], x: U32) -> U8 { let k = x.wrap_u8(); if k < l.len() { l[x] } else { 0 } }\nfn h(l: ref List[U8], x: U32) -> U8 { let k = x.wrap_u8(); if x < 256 and k < l.len() { l[k] } else { 0 } }\nfn i(l: ref List[U8], x: U32) -> U8 { if x < 256 { let k = x.wrap_u8(); if k < l.len() { return l[x]; } } 0 }\nfn main() {}\n");
+    for f in ["f", "h", "i"] {
+        assert!(!funcion(&m, f).contains("check"), "{m}");
+    }
+    assert!(funcion(&m, "g").contains("check indice"), "{m}");
+    assert_eq!(inf.quedan.iter().filter(|q| q.tipo != "recursion").count(), 1, "{m}");
+}
+
 /// Los índices que se comprueban en el cuerpo de `f(l, otra, i)`, en orden: la lista y el índice.
 fn se_comprueban(cuerpo: &str) -> Vec<String> {
     let src = format!("module t\nfn mengua(l: mut List[U64]) {{ l.pop(); }}\nfn f(l: mut List[U64], otra: ref List[U64], i: U64) -> U64 effects {{ alloc }} {{ {cuerpo} }}\nfn main() {{}}\n");

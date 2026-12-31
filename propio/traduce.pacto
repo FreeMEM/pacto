@@ -52,6 +52,8 @@ pub enum Haz {
     Menos,
     /// `~`, en el tipo `a`.
     AlReves,
+    /// Los bits de un entero que caben en el tipo `a`.
+    Recorta,
     /// `a`: cuál de `con_tipos.cuentas()`. `b`: el tipo en el que tiene que caber.
     Cuenta,
     /// Una suma que se queda donde estaba su lado izquierdo: si es una lista, se añade a ella. Si no, como `Cuenta`.
@@ -1148,6 +1150,11 @@ fn metodo(r: mut Traductor, n: U32) effects { alloc } {
         expresion(mut r, de);
         expresion(mut r, argumento(ref r, n, 0));
         pon(mut r, Haz.Llena, 0, 0, f);
+        return;
+    }
+    if let Some(tipo) = tipos.envuelve(ref como) {
+        expresion(mut r, de);
+        pon(mut r, Haz.Recorta, tipo, 0, f);
         return;
     }
     let escribe = escrito.expresion(ref r.t.c.l, de, 0);

@@ -38,6 +38,7 @@ fn valor(f: &FuncionMir, prog: &TPrograma, v: &Valor) -> String {
         Valor::Arit(o, a, b, t) => format!("{} {o} {} ({})", op(f, prog, a), op(f, prog, b), t.nombre()),
         Valor::Cmp(o, a, b, _) => format!("{} {o} {}", op(f, prog, a), op(f, prog, b)),
         Valor::No(a) => format!("not {}", op(f, prog, a)),
+        Valor::Recorta(a, de, h) => format!("recorta {} {}->{}", op(f, prog, a), de.nombre(), h.nombre()),
         Valor::Conv(a, de, h) => format!("conv {} {}->{}", op(f, prog, a), de.nombre(), h.nombre()),
         Valor::Texto(s) => format!("{s:?}"),
         Valor::Concat(a, b) => format!("concat {} {}", op(f, prog, a), op(f, prog, b)),

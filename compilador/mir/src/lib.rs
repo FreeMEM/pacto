@@ -97,6 +97,8 @@ pub enum Valor {
     No(Op),
     /// De un entero a otro (el `Check::Rango` va antes si estrecha).
     Conv(Op, IntT, IntT),
+    /// Los bits de un entero que caben en otro, sin comprobar nada: `x.wrap_i16()`.
+    Recorta(Op, IntT, IntT),
     Texto(String),
     Concat(Op, Op),
     Lista(TN, Vec<Op>),

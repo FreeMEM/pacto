@@ -278,3 +278,9 @@ fn f(a: ref List[U64], l: mut List[U64], i: U64) -> U64 effects { alloc } { let 
 fn f(a: ref List[U64], l: mut List[U64], i: U64) -> U64 effects { alloc } { while l.len() > i { l.pop(); } while l.len() < 6 { l.push(1); } l[5] + l[i] }⏎fn main() {}
 fn f(a: ref List[U64], l: mut List[U64], i: U64) -> U64 effects { alloc } { if l.len() != a.len() or a.len() == 0 { return 0; } l.push(1); let x = l[a.len()]; l.pop(); x + l[0] + a[0] }⏎fn main() {}
 type D { l: List[U64] }⏎fn f(d: mut D, o: mut Option[List[U64]]) -> U64 effects { alloc } { if d.l.len() < 4 { return 0; } let x = d.l[3]; d.l.pop(); if let Some(l) = mut o { l.pop(); if l.len() > 2 { return l[2] + l[3]; } } let l = d.l.copy(); x + l[0] }⏎fn main() {}
+fn f(l: ref List[U8], x: U32) -> U8 { let k = x.wrap_u8(); if k < l.len() { l[k] + l[x] } else { l[x & 7] } }⏎fn main() {}
+fn f(l: ref List[U8], x: U32) -> U8 { if x < 100 { let k = x.wrap_i8(); if x < l.len() { return l[k]; } } 0 }⏎fn main() {}
+fn f(x: U32) -> I32 { let y: I32 = x.wrap_i16(); let z: I32 = x.wrap_i8(); y * 1000 + z * 1000 + x.wrap_i32() }⏎fn main() {}
+fn f(x: I64) -> U64 { let a: U64 = x.wrap_u8(); let b: U64 = x.wrap_u16(); let c: U64 = x.wrap_u32(); a + b + c + x.wrap_u64() + x.wrap_i64().wrap_u8() }⏎fn main() {}
+fn f(x: U8) -> I32 { let a = x.wrap_i8(); let b = x.wrap_u64(); let c = x.wrap_i16(); let d: I32 = a + 1; d + c + 300.wrap_u8() + (b & 3).wrap_i8() }⏎fn main() {}
+fn f(x: I32, y: U32) -> Bool { x.wrap_u32() < y and y.wrap_i32() > x and x.wrap_u32().wrap_i32() == x }⏎fn main() {}

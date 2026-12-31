@@ -69,6 +69,7 @@ fn valor(v: &Valor) -> (String, Vec<String>) {
         Valor::Cmp(o, a, b, t) => (format!("compara {o} {}", t.nombre()), vec![op(a), op(b)]),
         Valor::No(a) => ("no".into(), vec![op(a)]),
         Valor::NegF(a, t) => (format!("niega F{t}"), vec![op(a)]),
+        Valor::Recorta(a, de, h) => (format!("recorta {} {}", de.nombre(), h.nombre()), vec![op(a)]),
         Valor::Conv(a, de, h) => (format!("convierte {} {}", de.nombre(), h.nombre()), vec![op(a)]),
         Valor::AFlot(a, t) => (format!("a_decimal F{t}"), vec![op(a)]),
         Valor::AEntero(a) => ("a_entero".into(), vec![op(a)]),

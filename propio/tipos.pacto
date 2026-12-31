@@ -192,6 +192,22 @@ pub fn es_solo(t: ref Tipos, k: U32, nombre: U32) -> Bool {
 /// Si es el nombre de un tipo entero.
 pub fn es_entero(t: ref Tipos, nombre: U32) -> Bool { t.s.enteros.contains(nombre) }
 
+/// El sitio, entre los enteros, del tipo del que `x.wrap_i16()` deja los bits, si es uno de esos métodos.
+pub fn envuelve(metodo: ref Text) -> Option[U32] effects { alloc } { pide_entero(ref metodo, ref "wrap_") }
+
+/// El del entero que pide un método como `to_i16`, que se llama con eso y el tipo en minúsculas.
+pub fn pide_entero(metodo: ref Text, con: ref Text) -> Option[U32] effects { alloc } {
+    if not metodo.starts_with(con) { return None; }
+    for k, t in ["u8", "u16", "u32", "u64", "i8", "i16", "i32", "i64"] { if metodo == con + t { return Some(k); } }
+    None
+}
+
+/// Un entero, por su sitio.
+pub fn el_entero(t: mut Tipos, k: U32) -> U32 effects { alloc } {
+    let nombre = t.s.enteros[k];
+    solo(mut t, nombre)
+}
+
 /// Si es el de un número con decimales.
 pub fn es_decimal(t: ref Tipos, nombre: U32) -> Bool { t.s.decimales.contains(nombre) }
 
