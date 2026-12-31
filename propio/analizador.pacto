@@ -309,6 +309,7 @@ fn como_se_ve(f: ref Ficha) -> Text effects { alloc } {
         Clase.Decimal => f.texto.copy(),
         Clase.Region => { entre_comillas(ref "'" + f.texto) },
         Clase.Fin => "'fin del archivo'",
+        Clase.Sigue => "'}'",
         _ => entre_comillas(ref f.texto),
     }
 }
@@ -1287,10 +1288,12 @@ fn detras(p: mut Analizador) -> Result[(), Fallo] effects { alloc } {
 /// Un `f"…"`, detrás de su comilla.
 fn texto_f(p: mut Analizador, ficha: U64) -> Result[(), Fallo] effects { alloc } {
     let base = p.pila.len();
-    while true {
-        texto(mut p, "}")?;
-        if come(mut p, "\"") { break; }
+    // El primero va detrás de `f"`; los demás, de una '}': un texto suelto ahí no vale.
+    texto(mut p, "}")?;
+    while not come(mut p, "\"") {
         expresion(mut p, false)?;
+        if p.f[p.i].clase != Clase.Sigue { return Err(esperaba(ref p, "}")); }
+        hoja(mut p, Forma.Texto, 0);
     }
     cierra(mut p, Forma.TextoF, ficha, 0, base);
     Ok(())

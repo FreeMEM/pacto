@@ -27,6 +27,8 @@ pub enum Tk {
     /// Un número con decimales: `1.5`, `0.25`, `1.0e-9` (F3.2). Con él, cómo está escrito (sin los `_`).
     Float(f64, String),
     Str(String),
+    /// Lo que sigue de un `f"…"` tras una `}`.
+    Sigue(String),
     Ident(String),
     /// Una región: `'a` (F3.3).
     Region(String),
@@ -48,6 +50,7 @@ impl Token {
             Tk::Int(n) => n.to_string(),
             Tk::Float(_, escrito) => escrito.clone(),
             Tk::Str(s) | Tk::Ident(s) => crate::py::repr(s),
+            Tk::Sigue(_) => crate::py::repr("}"),
             Tk::Region(r) => crate::py::repr(&format!("'{r}")),
             Tk::Kw(s) | Tk::P(s) => crate::py::repr(s),
             Tk::Eof => crate::py::repr("fin del archivo"),
@@ -162,7 +165,7 @@ pub fn tokenize_fichero(src: &str, fichero: u16) -> Result<(Vec<Token>, HashMap<
                 i = j + 1;
                 col += 2;
                 efes.push(Abierto { llaves: 0, inicio: pos, desde: 0 });
-                texto_f(&s, &mut i, &mut col, pos, line, &mut toks, &mut efes)?;
+                texto_f(&s, &mut i, &mut col, pos, line, &mut toks, &mut efes, Tk::Str)?;
                 continue;
             }
             let tk = match KEYWORDS.iter().find(|k| **k == word) {
@@ -208,7 +211,7 @@ pub fn tokenize_fichero(src: &str, fichero: u16) -> Result<(Vec<Token>, HashMap<
                     return Err(Diag::nuevo("E0001", "sintaxis", "unas llaves vacías no dicen qué escribir", Pos { columna: col, ..pos })
                         .con(vec![Arreglo::nuevo("escapar_llave", "para escribir una llave en un texto con f, ponla dos veces: '{{'")]));
                 }
-                texto_f(&s, &mut i, &mut col, fpos, line, &mut toks, &mut efes)?;
+                texto_f(&s, &mut i, &mut col, fpos, line, &mut toks, &mut efes, Tk::Sigue)?;
                 continue;
             }
         }
@@ -230,7 +233,7 @@ pub fn tokenize_fichero(src: &str, fichero: u16) -> Result<(Vec<Token>, HashMap<
     Ok((toks, docs))
 }
 
-/// `f"hola {nombre}"` son estos tokens: `ABRE_F`, el texto "hola ", los de la expresión, el texto "" y `CIERRA_F`.
+/// `f"hola {nombre}"` son estos tokens: `ABRE_F`, el texto "hola ", los de la expresión, el texto "" (`Tk::Sigue`) y `CIERRA_F`.
 pub const ABRE_F: &str = "f\"";
 pub const CIERRA_F: &str = "\"";
 
@@ -296,11 +299,12 @@ fn trozo(s: &[char], mut j: usize, es_f: bool, inicio: Pos, desde: (usize, Pos))
     }
 }
 
-/// Sigue un `f"…"` desde `i`: su trozo de texto y, si acaba ahí, su cierre; si no, se queda detrás de la `{`.
-fn texto_f(s: &[char], i: &mut usize, col: &mut u32, inicio: Pos, linea: u32, toks: &mut Vec<Token>, efes: &mut Vec<Abierto>) -> Result<(), Diag> {
+/// Sigue un `f"…"` desde `i`: su trozo de texto (`es`: el primero o lo que va tras una `}`) y, si acaba ahí, su cierre; si no, se queda detrás de la `{`.
+#[allow(clippy::too_many_arguments)]
+fn texto_f(s: &[char], i: &mut usize, col: &mut u32, inicio: Pos, linea: u32, toks: &mut Vec<Token>, efes: &mut Vec<Abierto>, es: fn(String) -> Tk) -> Result<(), Diag> {
     let pos = Pos { linea, columna: *col, fichero: inicio.fichero };
     let (buf, j) = trozo(s, *i, true, inicio, (*i, pos))?;
-    toks.push(Token { tk: Tk::Str(buf), pos });
+    toks.push(Token { tk: es(buf), pos });
     *col += (j - *i) as u32;
     if s[j] == '"' {
         toks.push(Token { tk: Tk::P(CIERRA_F), pos: Pos { columna: *col, ..pos } });

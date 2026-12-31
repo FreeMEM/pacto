@@ -958,7 +958,11 @@ impl Parser {
     fn texto_f(&mut self, pos: Pos) -> R<Expr> {
         let mut todo: Option<Expr> = None;
         loop {
-            let Tk::Str(s) = self.cur().tk.clone() else { return Err(self.fallo_esperado("}")) };
+            // El primero va detrás de `f"`; los demás, de una `}`: un texto suelto ahí no vale.
+            let s = match (self.cur().tk.clone(), &todo) {
+                (Tk::Str(s), None) | (Tk::Sigue(s), Some(_)) => s,
+                _ => return Err(self.fallo_esperado("}")),
+            };
             let tpos = self.cur().pos;
             self.i += 1;
             let suma = |todo: Option<Expr>, e: Expr| match todo {

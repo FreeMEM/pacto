@@ -58,7 +58,7 @@ fn fichas(fuente: &str) -> String {
         let (clase, texto) = match &t.tk {
             Tk::Int(n) => ("entero", n.to_string()),
             Tk::Float(x, _) => ("decimal", x.to_string()),
-            Tk::Str(x) => ("texto", x.clone()),
+            Tk::Str(x) | Tk::Sigue(x) => ("texto", x.clone()),
             Tk::Ident(x) => ("nombre", x.clone()),
             Tk::Region(x) => ("region", x.clone()),
             Tk::Kw(x) => ("clave", x.to_string()),
@@ -281,10 +281,10 @@ fn escritas(fuente: &str) -> Option<(String, Vec<Escrita>)> {
             Tk::P("f\"") => { efes += 1; t.len() }
             Tk::P("\"") => { efes -= 1; 1 }
             // El trozo de texto de un f"…", con su llave si detrás va una expresión.
-            Tk::Str(_) if efes > 0 && !t.starts_with('"') => {
+            Tk::Str(_) | Tk::Sigue(_) if efes > 0 && !t.starts_with('"') => {
                 if matches!(toks[k + 1].tk, Tk::P("\"")) { t.len() } else { t.trim_end().len() }
             }
-            Tk::Str(_) => {
+            Tk::Str(_) | Tk::Sigue(_) => {
                 let b = t.as_bytes();
                 let mut i = 1;
                 while b[i] != b'"' { i += if b[i] == b'\\' { 2 } else { 1 }; }
