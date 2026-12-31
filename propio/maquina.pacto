@@ -56,12 +56,6 @@ type Vueltas {
     k: U64,
 }
 
-/// Un sitio que no está en la lista donde se busca.
-type Fuera {
-    mensaje: Text,
-    ficha: U32,
-}
-
 /// Cómo se ejecuta.
 pub type Como {
     /// Las llaves que el sistema no da.
@@ -88,7 +82,6 @@ type Maquina {
     huecos: List[Valor],
     marcos: List[Marco],
     bucles: List[Vueltas],
-    fuera: List[Fuera],
     /// La instrucción que toca.
     pc: U64,
     eventos: U64,
@@ -257,14 +250,17 @@ fn falta(i: ref Valor, hay: U64) -> Option[Text] effects { alloc } {
     Some(f"índice {enteros.escribe(ref n)} fuera de la lista de {hay} elementos")
 }
 
-/// La dirección del hueco `k` por el camino `c`. Sus índices están arriba en la pila, y los quita.
-fn llega(q: mut Maquina, k: U32, c: U32) -> Valor effects { alloc } {
+/// Cuántos índices lleva un camino.
+fn indices(q: ref Maquina, c: U32) -> U64 {
     let mut hay: U64 = 0;
     for p in q.p.codigo.caminos[c] { if p.es_indice { hay += 1; } }
-    let indices = saca_varios(mut q, hay);
+    hay
+}
+
+/// La dirección del hueco `k` por el camino `c`, con esos índices. Si no lleva a ningún sitio, `None`, y para.
+fn llega(q: mut Maquina, k: U32, c: U32, indices: ref List[Valor]) -> Option[Valor] effects { alloc } {
     let suyo = sitio(ref q, k);
     let mut d = if q.huecos[suyo].clase == Clase.Direccion { q.huecos[suyo].copy() } else { direccion(0, suyo, 0) };
-    if d.uno == 2 { return d; }
     let mut van: U64 = 0;
     for n in 0..q.p.codigo.caminos[c].len() {
         let v = mira(ref q, ref d);
@@ -272,8 +268,8 @@ fn llega(q: mut Maquina, k: U32, c: U32) -> Valor effects { alloc } {
         if paso.es_indice {
             match falta(ref indices[van], valores.cuantos(ref q.p.m, ref v)) {
                 Some(t) => {
-                    q.fuera.push(Fuera { mensaje: t.copy(), ficha: paso.ficha });
-                    return direccion(2, q.fuera.len() - 1, 0);
+                    para(mut q, Mal { codigo: "R0004", tipo: "indice_fuera", mensaje: t.copy() }, paso.ficha);
+                    return None;
                 },
                 None => {},
             }
@@ -283,15 +279,14 @@ fn llega(q: mut Maquina, k: U32, c: U32) -> Valor effects { alloc } {
             d = direccion(1, v.m, campo(ref q, ref v, paso.campo));
         }
     }
-    d
+    Some(d)
 }
 
-/// Si una dirección no lleva a ningún sitio, para.
-fn vale(q: mut Maquina, d: ref Valor) -> Bool effects { alloc } {
-    if d.clase != Clase.Direccion or d.uno != 2 { return true; }
-    let Fuera { mensaje, ficha } = q.fuera[d.m].copy();
-    para(mut q, Mal { codigo: "R0004", tipo: "indice_fuera", mensaje: mensaje }, ficha);
-    false
+/// Lo mismo, con los índices de arriba, que se quitan.
+fn llega_y_quita(q: mut Maquina, k: U32, c: U32) -> Option[Valor] effects { alloc } {
+    let hay = indices(ref q, c);
+    let suyos = saca_varios(mut q, hay);
+    llega(mut q, k, c, ref suyos)
 }
 
 fn guarda(q: mut Maquina, d: ref Valor, v: Valor) {
@@ -477,10 +472,6 @@ fn entra(
     }
     if valores.toca(ref q.p.m) { limpia(mut q); }
     let desde = q.pila.len() - hay;
-    for k in 0..hay {
-        let d = q.pila[desde + k].copy();
-        if not vale(mut q, ref d) { return; }
-    }
     let llama = actual(ref q);
     if evento(mut q, "llamada") {
         json.texto(mut q.j, "fn", ref suyo);
@@ -710,16 +701,6 @@ fn hace(
             let v = arriba(ref q);
             mete(mut q, v);
         },
-        Haz.Sube => {
-            let v = q.pila[q.pila.len() - 1 - i.a].copy();
-            mete(mut q, v);
-        },
-        Haz.Baja => {
-            let v = saca(mut q);
-            let hay = q.pila.len() - i.a;
-            recorta(mut q.pila, hay);
-            mete(mut q, v);
-        },
         Haz.Copia => {
             let v = saca(mut q);
             let otro = valores.copia(mut q.p.m, ref v);
@@ -748,8 +729,8 @@ fn hace(
             mete(mut q, x);
         },
         Haz.Indice => {
+            let k = saca(mut q);
             let v = saca(mut q);
-            let k = q.pila[q.pila.len() - i.a].copy();
             match falta(
                 ref k,
                 valores.cuantos(ref q.p.m, ref v),
@@ -841,8 +822,15 @@ fn hace(
         },
         Haz.FinBucle => { let _acabado = q.bucles.pop(); },
         Haz.Direccion => {
-            let d = llega(mut q, i.a, i.b);
+            let Some(d) = llega_y_quita(mut q, i.a, i.b) else { return; };
             mete(mut q, d);
+        },
+        Haz.Lee => {
+            let hay = q.pila.len();
+            let suyos = q.pila[hay - indices(ref q, i.b)..hay];
+            let Some(d) = llega(mut q, i.a, i.b, ref suyos) else { return; };
+            let v = mira(ref q, ref d);
+            mete(mut q, v);
         },
         Haz.Llama => entra(mut q, i.a, i.b, i.ficha, i.c, ref reloj),
         Haz.SiFalta => {
@@ -870,9 +858,13 @@ fn hace(
         },
         Haz.Vuelve => vuelve(mut q),
         Haz.Asigna => {
-            let d = llega(mut q, i.a, i.b);
+            let Some(d) = llega_y_quita(mut q, i.a, i.b) else { return; };
             let v = saca(mut q);
-            if not vale(mut q, ref d) { return; }
+            guarda(mut q, ref d, v);
+        },
+        Haz.Deja => {
+            let v = saca(mut q);
+            let Some(d) = llega_y_quita(mut q, i.a, i.b) else { return; };
             guarda(mut q, ref d, v);
         },
         Haz.Cambia => {
@@ -882,8 +874,7 @@ fn hace(
         Haz.Toma => {
             // Lo que no está en una variable ya está arriba, y nadie más lo ve.
             if i.a != traduce.ninguno() {
-                let d = llega(mut q, i.a, i.b);
-                if not vale(mut q, ref d) { return; }
+                let Some(d) = llega_y_quita(mut q, i.a, i.b) else { return; };
                 let v = mira(ref q, ref d);
                 mete(mut q, v);
                 let nada = valores.nada(ref q.p.m);
@@ -983,7 +974,6 @@ pub fn ejecuta(
         huecos: [],
         marcos: [],
         bucles: [],
-        fuera: [],
         pc: 0,
         eventos: 0,
         limite: limite,
@@ -1027,7 +1017,6 @@ pub fn ejecuta(
         huecos: _,
         marcos: _,
         bucles: _,
-        fuera: _,
         pc: _,
         eventos: _,
         limite: _,

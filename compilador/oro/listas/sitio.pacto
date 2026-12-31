@@ -1,0 +1,95 @@
+module oro.listas.sitio
+
+// En `a[i] += x`, el sitio se calcula una sola vez, antes que `x`. Con textos y listas, se añade a lo que ya hay.
+
+type Ficha {
+    nombre: Text,
+    veces: List[U64],
+}
+
+type Poco = U64 where value < 100
+
+fn avanza(i: mut U64) -> U64 {
+    i += 1;
+    i
+}
+
+fn crece(l: mut List[I64]) -> I64 effects { alloc } {
+    l.push(9);
+    l.len()
+}
+
+fn largo(t: Text) -> U64 { t.byte_len() }
+
+fn dice(c: ref Key[Console], n: U64) -> U64 effects { console.print, alloc } {
+    c.print(f"calcula {n}");
+    n
+}
+
+fn junta(l: mut List[Text], donde: U64, que: ref Text) effects { alloc } {
+    for _k in 0..100 { l[donde] += que; }
+}
+
+fn suma(l: mut List[F64], i: U64, x: F64) { l[i] += x; }
+
+fn main(c: Key[Console]) effects { console.print, alloc } {
+    // El índice cambia al calcularlo, o al calcular lo que se suma.
+    let mut l = [10, 20, 30, 40];
+    let mut i: U64 = 0;
+    l[avanza(mut i)] += 5;
+    c.print(f"{l} {i}");
+    l[i] += avanza(mut i);
+    c.print(f"{l} {i}");
+    l[avanza(mut i)] = l[i] * 2;
+    c.print(f"{l} {i}");
+
+    // La lista cambia mientras se calcula lo que se suma.
+    l[0] += crece(mut l);
+    c.print(f"{l}");
+    l[4] -= { l = [1, 2, 3, 4, 5]; 1 };
+    c.print(f"{l}");
+
+    // Cada índice, una vez y en su orden.
+    let mut tabla = [[1, 2], [3, 4]];
+    tabla[dice(ref c, 1)][dice(ref c, 0)] *= dice(ref c, 7);
+    c.print(f"{tabla}");
+
+    // Lo que se entrega en el índice, también una vez.
+    let s = "a" + "b";
+    l[largo(s)] += 100;
+    c.print(f"{l}");
+
+    // Textos.
+    let mut t = ["uno", "", "tres"];
+    i = 0;
+    t[avanza(mut i)] += "dos";
+    t[i] += t[i];
+    t[i] += t[0].trim();
+    t[i] += avanza(mut i).to_text();
+    c.print(f"{t} {i}");
+    junta(mut t, 1, ref "ab");
+    c.print(f"{t[1].byte_len()} {t[2]}");
+
+    // Listas, y lo que hay dentro de un registro.
+    tabla[1] += tabla[0];
+    tabla[1] += tabla[1][0..2];
+    tabla[0] += [5, 6];
+    c.print(f"{tabla}");
+    let mut fichas = [Ficha { nombre: "a", veces: [1] }, Ficha { nombre: "b", veces: [2, 3] }];
+    i = 0;
+    fichas[avanza(mut i)].nombre += "bc";
+    fichas[i].veces += fichas[0].veces;
+    fichas[i].veces[0] += fichas[i].veces[1];
+    fichas[0].veces[0] <<= 3;
+    for f in fichas { c.print(f"{f.nombre} {f.veces}"); }
+
+    // Los demás números, y los que tienen condición.
+    let mut d = [0.5, 1.5];
+    suma(mut d, 1, 0.25);
+    let mut a: Array[U8, 4] = [250, 1, 2, 3];
+    a[0] +%= 10;
+    a[a[1]] |= 8;
+    let mut p: List[Poco] = [Poco(98), Poco(1)];
+    p[0] += 1;
+    c.print(f"{d} {a} {p}");
+}

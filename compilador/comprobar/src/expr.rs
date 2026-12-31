@@ -6,7 +6,7 @@ use crate::Comprobador;
 use pacto_sintaxis::ast::*;
 use pacto_sintaxis::{Arreglo, Pos};
 
-fn elem(t: &T) -> T {
+pub(crate) fn elem(t: &T) -> T {
     t.as_ref().and_then(|x| x.args.first().cloned()).flatten()
 }
 

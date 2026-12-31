@@ -298,6 +298,12 @@ impl Expr {
     }
 }
 
+/// Si `valor` es lo que hay en `destino` con una operación: `a[i] += x`, que el analizador escribe `a[i] = a[i] + x` con
+/// las posiciones de lo escrito.
+pub fn es_a_medias(destino: &Expr, valor: &Expr) -> bool {
+    matches!(&valor.k, ExprK::Bin { izq, .. } if izq.pos == destino.pos)
+}
+
 impl Stmt {
     pub fn pos(&self) -> Pos {
         match self {
