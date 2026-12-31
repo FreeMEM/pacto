@@ -71,10 +71,12 @@ use propio.genericos.{
     es_param,
     espera,
     espera_generico,
+    espera_sin,
     literales,
     mira_solucion,
     no_pasa,
     pide_param,
+    se_espera,
     se_ordena,
     tiene_orden,
     sin_saber,
@@ -227,6 +229,7 @@ fn sentencia(c: mut Comprobador, n: U32) effects { alloc } {
             let da = c.d.da;
             let x = hijo(ref c, n, 0);
             if x != 0 {
+                se_espera(mut c, x, da);
                 let t = if c.d.su_region != 0 { devuelve_prestado(mut c, x) } else { expresion(mut c, x, true, true) };
                 let donde = ficha(ref c, x);
                 espera(mut c, da, t, donde, "valor devuelto");
@@ -287,27 +290,16 @@ fn guarda(c: mut Comprobador, n: U32) effects { alloc } {
     let valor = hijo(ref c, n, 2);
     let donde = ficha(ref c, valor);
     let pide = if ann == 0 { 0 } else { tipo_en(mut c, ann) };
-    let array = array_de(mut c, pide);
-    let es_array = array != 0;
+    let es_array = array_de(mut c, pide) != 0;
+    se_espera(mut c, valor, pide);
     // Una vista se puede guardar en una variable: la variable pasa a ser vista de lo mismo.
     let vista = vista_de(mut c, valor);
     let antes = c.d.vale_ref;
     c.d.vale_ref = forma(ref c, valor) == Forma.Presta;
-    let mut t: U32 = 0;
-    // Un Array se escribe con una lista de exactamente N elementos: vive en la pila, sin alloc.
-    if es_array and forma(ref c, valor) == Forma.Elementos {
-        t = array_escrito(mut c, valor, array);
-    } else {
-        if not es_array and es_rellena(mut c, valor) {
-            mal(
-                mut c,
-                "E0901",
-                f"Array.fill necesita el tipo escrito: let {como}: Array[U64, 8] = Array.fill(0);",
-                donde,
-            );
-        }
-        t = expresion(mut c, valor, vista.is_none(), false);
+    if not es_array and es_rellena(mut c, valor) {
+        mal(mut c, "E0901", f"Array.fill necesita el tipo escrito: let {como}: Array[U64, 8] = Array.fill(0);", donde);
     }
+    let mut t = expresion(mut c, valor, vista.is_none(), false);
     c.d.vale_ref = antes;
     if pide != 0 {
         mira_tipo(mut c, pide, f, false, false);
@@ -494,9 +486,8 @@ fn asigna(c: mut Comprobador, n: U32) effects { alloc } {
             },
         }
     }
-    let array = array_de(mut c, suyo);
-    let es_array = array != 0 and forma(ref c, valor) == Forma.Elementos;
-    let t = if es_array { array_escrito(mut c, valor, array) } else { expresion(mut c, valor, true, false) };
+    se_espera(mut c, valor, suyo);
+    let t = expresion(mut c, valor, true, false);
     // El valor se calcula antes que los índices del destino.
     if not cambian.is_empty() and not se_copia(mut c, t) {
         let mirado = propiedad.lo_que_mira(mut c, valor);
@@ -777,7 +768,13 @@ fn da(c: mut Comprobador, n: U32, consume: Bool, vuelve: Bool) -> U32 effects { 
             }
             t
         },
-        Forma.Elementos => elementos(mut c, n),
+        // Un Array se escribe con una lista de exactamente N elementos: vive en la pila, sin alloc.
+        Forma.Elementos => if c.tipo_de[n] != 0 {
+            let suyo = c.tipo_de[n];
+            array_escrito(mut c, n, suyo)
+        } else {
+            elementos(mut c, n)
+        },
         Forma.Bloque => bloque(mut c, n, consume, vuelve),
         Forma.Inseguro => {
             if not base.hay_extern(ref c, f) {
@@ -978,6 +975,7 @@ fn binaria(c: mut Comprobador, n: U32) -> U32 effects { alloc } {
     let l = mira(mut c, izq);
     let antes = c.d.miradas.len();
     se_mira_valor(mut c, izq, l);
+    if es_comparacion(ref op) { se_espera(mut c, der, l); }
     let r = mira(mut c, der);
     deja_de_mirar(mut c, antes);
     // `[1] + [2]` sigue sin decir de qué son sus números.
@@ -1704,13 +1702,8 @@ fn registro_dado(c: mut Comprobador, n: U32) -> U32 effects { alloc } {
             }
         }
         let que = f"el campo '{texto(ref c, x)}'";
-        // Un campo Array se escribe como en un `let`: una lista de N elementos o `Array.fill(v)`.
-        let array = array_de(mut c, pide);
-        let t = if array != 0 and forma(ref c, valor) == Forma.Elementos {
-            array_escrito(mut c, valor, array)
-        } else {
-            expresion(mut c, valor, true, false)
-        };
+        espera_sin(mut c, valor, pide, ref params);
+        let t = expresion(mut c, valor, true, false);
         se_mira_valor(mut c, valor, t);
         if pide == 0 {
             mal(mut c, "E0704", f"'{como}' no tiene el campo '{texto(ref c, x)}'", donde);
@@ -1771,6 +1764,7 @@ fn construye(c: mut Comprobador, en: U32, variante: U32, n: U32, con_args: Bool)
             let x = hijo(ref c, arg, 0);
             let que = f"el campo '{texto(ref c, v.campos[k])}'";
             sin_modo(mut c, arg, "los constructores reciben valores, sin ref ni mut");
+            espera_sin(mut c, x, v.tipos[k], ref params);
             let t = expresion(mut c, x, true, false);
             se_mira_valor(mut c, x, t);
             if params.is_empty() {
@@ -1839,12 +1833,8 @@ fn llamada(c: mut Comprobador, n: U32) -> U32 effects { alloc } {
         let suyo = hijo(ref c, arg, 0);
         let debajo = hijo(ref c, declarada(ref c, x), 1);
         let pide = tipo_en(mut c, debajo);
-        let array = array_de(mut c, pide);
-        let t = if array != 0 and forma(ref c, suyo) == Forma.Elementos {
-            array_escrito(mut c, suyo, array)
-        } else {
-            expresion(mut c, suyo, true, false)
-        };
+        se_espera(mut c, suyo, pide);
+        let t = expresion(mut c, suyo, true, false);
         let donde = ficha(ref c, arg);
         espera(mut c, pide, t, donde, f"'{como}'");
         return tipos.solo(mut c.t, x);
@@ -1893,6 +1883,7 @@ fn llama(c: mut Comprobador, n: U32, fun: U32, como: Text) -> U32 effects { allo
         let donde = ficha(ref c, arg);
         let que = f"'{c.l.fichas[ficha(ref c, p)].texto}'";
         let modo = modo_de(ref c, p);
+        espera_sin(mut c, valor, pide, ref params);
         let t = argumento(mut c, arg, modo, ref que, antes);
         if modo_de(ref c, arg) == analizador.modo_propio() {
             se_mira_valor(mut c, valor, t);
@@ -2423,6 +2414,10 @@ fn metodo(c: mut Comprobador, n: U32) -> U32 effects { alloc } {
         let arg = hijo(ref c, n, k);
         sin_modo(mut c, arg, "los métodos de los valores reciben valores");
         let x = hijo(ref c, arg, 0);
+        if ["push", "contains", "unwrap_or"].contains(m) and tipos.cuantos(ref c.t, b) > 0 {
+            let el = elemento(ref c, b);
+            se_espera(mut c, x, el);
+        }
         let t = expresion(mut c, x, cambia, false);
         if k == 1 { primero = t; }
     }

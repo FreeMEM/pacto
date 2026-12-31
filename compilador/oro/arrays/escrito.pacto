@@ -1,0 +1,82 @@
+module arrays.escrito level 1
+
+// Una lista escrita donde se espera un `Array` es ese `Array`, en cualquier sitio: no reserva memoria ni pasa por un `let`.
+
+type Punto {
+    eje: Array[I64, 3],
+    nombre: Text,
+}
+
+type Caja[T] {
+    a: T,
+    n: U8,
+}
+
+enum Forma {
+    Tira(a: Array[U8, 2]),
+    Nada,
+}
+
+type Trio = Array[U8, 3] where value[0] <= value[1]
+
+fn directa() -> Array[U8, 3] { [1, 2, 3] }
+
+fn segun(x: Bool) -> Array[I64, 2] { if x { [1, 2] } else { [-1, -2] } }
+
+fn cual(f: Forma) -> Array[U8, 2] { match f { Forma.Tira(a) => a.copy(), Forma.Nada => [0, 0] } }
+
+fn pronto(x: U64) -> Array[F64, 2] {
+    if x == 0 { return [0.5, 1.0]; }
+    if x == 1 { [2.0, 3.0] } else if x == 2 { [4.0, 5.0] } else { [6.0, 7.0] }
+}
+
+fn quiza(x: Bool) -> Option[Array[U8, 2]] { if x { Some([1, 2]) } else { None } }
+
+fn mal(x: Bool) -> Result[Array[U8, 2], Text] { if x { Ok([1, 2]) } else { Err("no") } }
+
+fn suma(a: Array[U8, 3], b: Array[I64, 2]) -> I64 { b[0] + b[1] * 10 + a[2] }
+
+fn el_mismo[T](x: T) -> T { x }
+
+fn trio() -> Trio { [1, 2, 3] }
+
+fn vista(a: Array[U8, 2]) -> U8 { a[1] }
+
+fn main(out: Key[Console]) effects { console.print, alloc } {
+    out.print(directa());
+    out.print(f"{segun(true)} {segun(false)}");
+    out.print(f"{cual(Forma.Tira([7, 8]))} {cual(Forma.Nada)}");
+    for i in 0..4 { out.print(pronto(i)); }
+    out.print(quiza(true).unwrap_or([9, 9]));
+    out.print(quiza(false).unwrap_or([9, 9]));
+    match mal(true) { Ok(a) => out.print(a), Err(e) => out.print(e) }
+    out.print(suma([1, 2, 3], [4, 5]));
+    let c = 3;
+    let p = Punto { eje: if c == 3 { [1, 2, 3] } else { [4, 5, 6] }, nombre: "p" };
+    out.print(p.eje);
+    let mut l: List[Array[U8, 2]] = [[1, 2], [3, 4]];
+    l.push([5, 6]);
+    out.print(l);
+    out.print(l.contains([3, 4]));
+    out.print(l[0] == [1, 2]);
+    out.print(l == [[1, 2], [3, 4], [5, 6]]);
+    let q: Caja[Array[U8, 2]] = Caja { a: [1, 2], n: 3 };
+    out.print(q.a);
+    let r: Array[U8, 2] = el_mismo([4, 5]);
+    out.print(r);
+    let mut m: Array[U8, 2] = {
+        let k = 3;
+        [k, k]
+    };
+    m = if c == 3 { [8, 8] } else { m };
+    out.print(m);
+    out.print(trio());
+    out.print(Trio([1, 1, 2]));
+    let t: Trio = if c > 9 { [5, 6, 7] } else { [2, 6, 7] };
+    out.print(t);
+    let o: Option[Array[U8, 2]] = Some([1, 2]);
+    out.print(o == Some([1, 2]));
+    out.print(vista(match c { 3 => [1, 9], _ => [0, 0] }));
+    let s: Option[Array[Option[U8], 2]] = Some([None, Some(3)]);
+    out.print(s.is_some());
+}

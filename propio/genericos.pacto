@@ -442,10 +442,69 @@ pub fn literales(c: mut Comprobador, n: U32, t: U32, dentro: Bool) effects { all
         },
         None => {},
     }
+    for p in partes(mut c, n, t) {
+        let es_t = match p.es_t { Some(x) => x, None => dentro };
+        literales(mut c, p.nodo, p.tipo, es_t);
+    }
+}
+
+/// Apunta qué listas escritas dentro de `n` van donde se espera un `Array`: no son una `List`, y no reservan memoria. Se llama
+/// antes de comprobar `n`, con el tipo del sitio al que va.
+pub fn se_espera(c: mut Comprobador, n: U32, t: U32) effects { alloc } {
+    let b = base_de(mut c, t);
+    if n == 0 or b == 0 { return; }
+    match forma(ref c, n) {
+        Forma.Si => {
+            let si = vale(ref c, hijo(ref c, n, 1));
+            let no = hijo(ref c, n, 2);
+            if no == 0 { return; }
+            se_espera(mut c, si, t);
+            let suya = vale(ref c, no);
+            se_espera(mut c, suya, t);
+        },
+        Forma.Segun => {
+            for k in 1..cuantos(ref c, n) {
+                let x = hijo(ref c, hijo(ref c, n, k), 1);
+                se_espera(mut c, x, t);
+            }
+        },
+        Forma.Bloque => {
+            let x = vale(ref c, n);
+            se_espera(mut c, x, t);
+        },
+        Forma.Inseguro => {
+            let x = vale(ref c, hijo(ref c, n, 1));
+            se_espera(mut c, x, t);
+        },
+        _ => {
+            if forma(ref c, n) == Forma.Elementos and tipos.nombre(ref c.t, b) == c.t.s.array {
+                c.tipo_de[n] = b;
+                return;
+            }
+            for p in partes(mut c, n, t) { se_espera(mut c, p.nodo, p.tipo); }
+        },
+    }
+}
+
+/// Lo mismo en un sitio de un genérico, salvo si su tipo lleva un parámetro: aún no se sabe cuál es.
+pub fn espera_sin(c: mut Comprobador, n: U32, t: U32, params: ref List[U32]) effects { alloc } {
+    if not nombra_alguno(ref c, t, ref params) { se_espera(mut c, n, t); }
+}
+
+/// Una parte de algo escrito, el tipo que le toca, y si es el que se dio a un parámetro (`None`: lo que fuera el todo).
+type Parte {
+    nodo: U32,
+    tipo: U32,
+    es_t: Option[Bool],
+}
+
+/// Cada parte de lo escrito en `n`, si `n` es un `t`.
+fn partes(c: mut Comprobador, n: U32, t: U32) -> List[Parte] effects { alloc } {
+    let mut da: List[Parte] = [];
     let t = base_de(mut c, t);
-    if t == 0 { return; }
+    if t == 0 { return da; }
     let suyo = tipos.nombre(ref c.t, t);
-    // Cada parte, con el tipo que se escribió en su sitio y los parámetros que lleva.
+    // Con el tipo que se escribió en su sitio y los parámetros que lleva.
     let mut partes: List[U32] = [];
     let mut piden: List[U32] = [];
     let mut params = params_del_tipo(mut c, suyo);
@@ -453,15 +512,12 @@ pub fn literales(c: mut Comprobador, n: U32, t: U32, dentro: Bool) effects { all
     let que = forma(ref c, n);
     if que == Forma.Elementos {
         let el = if tipos.cuantos(ref c.t, t) == 0 { 0 } else { tipos.arg(ref c.t, t, 0) };
-        for k in 0..cuantos(ref c, n) {
-            let x = hijo(ref c, n, k);
-            literales(mut c, x, el, dentro);
-        }
-        return;
+        for k in 0..cuantos(ref c, n) { da.push(Parte { nodo: hijo(ref c, n, k), tipo: el, es_t: None }); }
+        return da;
     }
     if que == Forma.RegistroDado {
         let r = hijo(ref c, n, 0);
-        if ruta(mut c, r) != suyo or not es_forma(ref c, suyo, Forma.Registro) { return; }
+        if ruta(mut c, r) != suyo or not es_forma(ref c, suyo, Forma.Registro) { return da; }
         for k in 1..cuantos(ref c, n) {
             let dado = hijo(ref c, n, k);
             let x = nombre_de(mut c, dado);
@@ -482,16 +538,15 @@ pub fn literales(c: mut Comprobador, n: U32, t: U32, dentro: Bool) effects { all
                 let como = nombre_de(mut c, quien);
                 if c.t.s.variantes.contains(como) and texto(ref c, como) != "None" {
                     let k: U64 = if texto(ref c, como) == "Err" { 1 } else { 0 };
-                    if cuantos(ref c, n) < 2 or tipos.cuantos(ref c.t, t) <= k { return; }
+                    if cuantos(ref c, n) < 2 or tipos.cuantos(ref c.t, t) <= k { return da; }
                     let x = hijo(ref c, hijo(ref c, n, 1), 0);
-                    let suya = tipos.arg(ref c.t, t, k);
-                    literales(mut c, x, suya, dentro);
-                    return;
+                    da.push(Parte { nodo: x, tipo: tipos.arg(ref c.t, t, k), es_t: None });
+                    return da;
                 }
-                if not es_forma(ref c, como, Forma.Funcion) { return; }
+                if not es_forma(ref c, como, Forma.Funcion) { return da; }
                 let f = declarada(ref c, como);
                 params = params_de_fn(mut c, f);
-                if params.is_empty() { return; }
+                if params.is_empty() { return da; }
                 son = sin_saber(ref params);
                 let da = devuelve(mut c, f);
                 casa(mut c, da, t, ref params, mut son);
@@ -503,7 +558,7 @@ pub fn literales(c: mut Comprobador, n: U32, t: U32, dentro: Bool) effects { all
                     piden.push(tipo_en(mut c, y));
                 }
             } else {
-                if forma(ref c, quien) != Forma.Miembro { return; }
+                if forma(ref c, quien) != Forma.Miembro { return da; }
                 en = hijo(ref c, quien, 0);
                 variante = c.l.arbol.nodos[quien].dato;
             }
@@ -529,8 +584,9 @@ pub fn literales(c: mut Comprobador, n: U32, t: U32, dentro: Bool) effects { all
     for k in 0..partes.len() {
         let es_t = nombra_alguno(ref c, piden[k], ref params);
         let suya = tipos.sustituye(mut c.t, piden[k], ref params, ref son);
-        literales(mut c, partes[k], suya, es_t);
+        da.push(Parte { nodo: partes[k], tipo: suya, es_t: Some(es_t) });
     }
+    da
 }
 
 /// El nombre que hay en un nodo Ruta.
