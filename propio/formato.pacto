@@ -236,9 +236,7 @@ fn bloque_salta(e: ref Escritor, n: U32) -> Bool { cuantos(ref e, n) > 1 or e.fo
 fn segun_salta(e: ref Escritor, n: U32) -> Bool { cuantos(ref e, n) > 3 or e.fondo[n] > 1 }
 
 /// `a.b.c`: tantos nombres, con sus puntos.
-fn nombres(e: mut Escritor, cuantos: U64) effects { alloc } {
-    for _k in 1..cuantos * 2 { pon(mut e); }
-}
+fn nombres(e: mut Escritor, cuantos: U64) effects { alloc } { for _k in 1..cuantos * 2 { pon(mut e); } }
 
 fn tipo(e: mut Escritor, n: U32) effects { alloc } {
     let k = dato(ref e, n);
@@ -523,7 +521,9 @@ fn escribe(e: mut Escritor, n: U32, doble: Bool) effects { alloc } {
             e.seguido = true;
             pon(mut e);
             for k in 0..cuantos(ref e, n) {
-                if k % 2 == 0 { pon(mut e); } else {
+                if k % 2 == 0 {
+                    pon(mut e);
+                } else {
                     e.piezas.push(Pieza { que: Que.Letra, desde: 123, hasta: 0, blanca: false });
                     // Dos llaves juntas serían una llave escrita.
                     if toca(ref e, "{") { espacio(mut e); }
@@ -783,7 +783,9 @@ fn externo(e: mut Escritor, n: U32) effects { alloc } {
     for k in 0..cuantos(ref e, dentro) {
         salto(mut e, Que.Dura, k > 0);
         let x = hijo(ref e, dentro, k);
-        if forma(ref e, x) == Forma.Funcion { funcion(mut e, x); } else {
+        if forma(ref e, x) == Forma.Funcion {
+            funcion(mut e, x);
+        } else {
             for _k in 0..3 { pon_y_espacio(mut e); }
             pon(mut e);
             pon(mut e);
@@ -1033,14 +1035,18 @@ fn cabe_en_escalera(h: ref Hoja, i: U64, fin: U64) -> Bool {
         empieza = (h.sangria + 1) * 4;
     }
     // Detrás va, al menos, un ';' o una coma.
-    empieza + h.ocupa[fin] - h.ocupa[desde] < ancho_de_linea()
+    empieza
+        + h.ocupa[fin]
+        - h.ocupa[desde]
+        < ancho_de_linea()
 }
 
 /// Cómo va el grupo que abre la pieza `i`, si el que lo lleva salta.
 fn modo_de(h: ref Hoja, i: U64) -> Modo {
     let p = ref h.piezas[i];
     if (p.hasta < 2 or h.partida != h.van) and cabe(ref h, i, p.desde) { Modo.Seguido }
-        else if p.hasta >= 4 and cabe_en_escalera(ref h, i, p.desde) { Modo.Escalera } else { Modo.Salta }
+        else if p.hasta >= 4 and cabe_en_escalera(ref h, i, p.desde) { Modo.Escalera }
+        else { Modo.Salta }
 }
 
 fn coloca(b: List[U8], piezas: List[Pieza]) -> List[U8] effects { alloc } {
@@ -1051,8 +1057,19 @@ fn coloca(b: List[U8], piezas: List[Pieza]) -> List[U8] effects { alloc } {
         duras.push(duras[k] + (if es_dura(ref piezas[k]) { 1 } else { 0 }));
     }
     let mut h = Hoja {
-        b: b, piezas: piezas, ocupa: ocupan, duras: duras, sale: [], columna: 0, sangria: 0, demas: 0, espacio: false,
-        salta: false, blanca: false, van: 1, partida: 0
+        b: b,
+        piezas: piezas,
+        ocupa: ocupan,
+        duras: duras,
+        sale: [],
+        columna: 0,
+        sangria: 0,
+        demas: 0,
+        espacio: false,
+        salta: false,
+        blanca: false,
+        van: 1,
+        partida: 0,
     };
     // Cómo va cada grupo abierto; fuera de todos se salta.
     let mut modos: List[Modo] = [Modo.Salta];
@@ -1070,7 +1087,12 @@ fn coloca(b: List[U8], piezas: List[Pieza]) -> List[U8] effects { alloc } {
                 h.columna += 1;
             },
             Que.Espacio => { h.espacio = true; },
-            Que.Coma => { if salta { h.sale.push(44); h.columna += 1; } },
+            Que.Coma => {
+                if salta {
+                    h.sale.push(44);
+                    h.columna += 1;
+                }
+            },
             Que.Mete => { h.sangria += 1; },
             Que.Saca => { h.sangria -= 1; },
             Que.Abre => modos.push(if salta { modo_de(ref h, i) } else { Modo.Seguido }),
@@ -1084,7 +1106,9 @@ fn coloca(b: List[U8], piezas: List[Pieza]) -> List[U8] effects { alloc } {
                     nueva_linea(mut h, false);
                     prepara(mut h);
                     h.sangria -= 1;
-                } else { h.espacio = true; }
+                } else {
+                    h.espacio = true;
+                }
             },
             Que.Empieza => { empieza = h.sale.len(); },
             Que.Comenta => {
@@ -1159,7 +1183,16 @@ pub fn da_forma(fuente: ref Text) -> Result[Text, Fallo] effects { alloc } {
     recorta(ref b, mut comentarios);
     let fondo = mide_fondos(ref arbol);
     let mut e = Escritor {
-        f: fichas, c: comentarios, a: arbol, fondo: fondo, piezas: [], i: 0, ci: 0, linea: 0, vista: 0, seguido: false
+        f: fichas,
+        c: comentarios,
+        a: arbol,
+        fondo: fondo,
+        piezas: [],
+        i: 0,
+        ci: 0,
+        linea: 0,
+        vista: 0,
+        seguido: false,
     };
     programa(mut e);
     let Escritor { f: _, c: _, a: _, fondo: _, piezas, i: _, ci: _, linea: _, vista: _, seguido: _ } = e;
