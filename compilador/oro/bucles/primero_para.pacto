@@ -1,0 +1,17 @@
+module primero_para
+
+// Al guardarlo donde se pide un tipo más estrecho se mira si cabe, y la cita de una condición se escribe como en el programa.
+
+fn sitio(l: ref List[U64], n: U64) -> Option[U64]
+    ensures result == first(i for i, x in l if x == n) "el primero"
+{
+    for i, x in l { if x == n and i > 0 { return Some(i); } }
+    None
+}
+
+fn main(c: Key[Console]) effects { console.print, alloc } {
+    let l: List[U64] = [5, 300, 2];
+    let t: Option[U8] = first(x for x in l if x < 5);
+    c.print(f"{t} {sitio(ref l, 2)}");
+    c.print(sitio(ref l, 5));
+}

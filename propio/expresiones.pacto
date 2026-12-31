@@ -445,13 +445,7 @@ fn abre_registro(c: mut Comprobador, n: U32) effects { alloc } {
     }
     for k, campo in campos {
         if vars[k] == nada { continue; }
-        let mut suyo: U32 = 0;
-        for j, suyo_nombre in nombres_suyos {
-            if suyo_nombre == campo {
-                suyo = tipos_suyos[j];
-                break;
-            }
-        }
+        let suyo: U32 = first(tipos_suyos[j] for j, suyo_nombre in nombres_suyos if suyo_nombre == campo).unwrap_or(0);
         let cambia = c.l.arbol.nodos[hijo(ref c, abiertos, k)].dato == 1;
         declara(mut c, vars[k], cambia, 0, suyo);
     }
@@ -459,6 +453,10 @@ fn abre_registro(c: mut Comprobador, n: U32) effects { alloc } {
 
 fn asigna(c: mut Comprobador, n: U32) effects { alloc } {
     if llano.es_suma(ref c.l, n) { return suma_en(mut c, n); }
+    if llano.es_del_primero(ref c.l, n) {
+        let t = expresion(mut c, hijo(ref c, n, 1), true, false);
+        return es_lo_que_hay(mut c, n, t);
+    }
     let f = ficha(ref c, n);
     let destino = hijo(ref c, n, 0);
     let valor = hijo(ref c, n, 1);
@@ -931,13 +929,7 @@ fn elementos(c: mut Comprobador, n: U32) -> U32 effects { alloc } {
         }
     }
     // El primero dice el tipo; lo que calle (`None`, `0.5`) lo dice otro o el sitio al que va la lista.
-    let mut el: U32 = 0;
-    for t in ts {
-        if t != 0 {
-            el = t;
-            break;
-        }
-    }
+    let mut el: U32 = first(t for t in ts if t != 0).unwrap_or(0);
     for t in ts { if tipos.abierto(ref c.t, el) and vale_por(mut c, t, el) { el = tipos.funde(mut c.t, el, t); } }
     for k, t in ts {
         if vale_por(mut c, el, t) or vale_por(mut c, t, el) or genericos.mismo(mut c, el, t) { continue; }
@@ -1759,13 +1751,7 @@ fn registro_dado(c: mut Comprobador, n: U32) -> U32 effects { alloc } {
         let x = nombre_de(mut c, dado);
         let valor = hijo(ref c, dado, 0);
         let donde = ficha(ref c, valor);
-        let mut pide: U32 = 0;
-        for j, q in quieren {
-            if q == x {
-                pide = tipos_suyos[j];
-                break;
-            }
-        }
+        let pide: U32 = first(tipos_suyos[j] for j, q in quieren if q == x).unwrap_or(0);
         let que = f"el campo '{texto(ref c, x)}'";
         espera_sin(mut c, valor, pide, ref params);
         let t = expresion(mut c, valor, true, false);
@@ -1909,6 +1895,8 @@ fn llamada(c: mut Comprobador, n: U32) -> U32 effects { alloc } {
             arregla("poner_for", f"di qué se mira de cada uno: {como}(x > 0 for x in lista)")
         } else if como == "sum" {
             arregla("poner_for", "di qué se suma de cada uno: sum(x for x in lista)")
+        } else if como == "first" {
+            arregla("poner_for", "di cuál se busca: first(x for x in lista if x > 0)")
         } else {
             []
         };
@@ -2441,8 +2429,13 @@ fn suma_en(c: mut Comprobador, n: U32) effects { alloc } {
         suyo = t;
         if not es_num(ref c, t) and not pide_param(mut c, t, "sum", f) { suyo = de_una_suma(mut c, t, f); }
     }
+    es_lo_que_hay(mut c, n, suyo);
+}
+
+/// El tipo de lo que va guardando un `sum(…)` o un `first(…)`, en la asignación `n`.
+fn es_lo_que_hay(c: mut Comprobador, n: U32, tipo: U32) effects { alloc } {
     let nombre = nombre_de(mut c, hijo(ref c, n, 0));
-    if let Some(s) = propiedad.busca(ref c, nombre) { c.d.vars[s].tipo = suyo; }
+    if let Some(s) = propiedad.busca(ref c, nombre) { c.d.vars[s].tipo = tipo; }
 }
 
 /// El tipo de una suma de valores de tipo `t`; 0 si no son números.

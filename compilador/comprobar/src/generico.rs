@@ -346,7 +346,7 @@ impl<'a> Comprobador<'a> {
                 }
             }
             ExprK::Match { brazos, .. } => brazos.iter().for_each(|b| self.se_espera(&b.cuerpo, t)),
-            ExprK::Block(b) | ExprK::Unsafe { cuerpo: b, .. } if b.cada().is_none() => {
+            ExprK::Block(b) | ExprK::Unsafe { cuerpo: b, .. } if b.lleva().is_none() => {
                 if let Some(c) = &b.cola {
                     self.se_espera(c, t);
                 }
@@ -406,7 +406,7 @@ impl<'a> Comprobador<'a> {
                 let el = x.args.first().cloned().flatten();
                 return v.iter().map(|i| (i, el.clone(), None)).collect();
             }
-            ExprK::Block(b) => return b.cada().map(|c| (c.valor, x.args.first().cloned().flatten(), None)).into_iter().collect(),
+            ExprK::Block(b) => return b.lleva().map(|c| (c.valor, x.args.first().cloned().flatten(), None)).into_iter().collect(),
             _ => return vec![],
         }
         partes.into_iter().map(|(e, pat)| {

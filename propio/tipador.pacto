@@ -145,8 +145,7 @@ pub fn es_recurso(t: ref Tipador, k: U32) -> Bool {
 
 /// Lo que hay justo debajo de un tipo con condición.
 pub fn debajo(t: ref Tipador, k: U32) -> Option[U32] {
-    for r in t.refinados { if tipos.es_solo(ref t.c.t, k, r.nombre) { return Some(r.base); } }
-    None
+    first(r.base for r in t.refinados if tipos.es_solo(ref t.c.t, k, r.nombre))
 }
 
 /// El tipo de cada cosa que pide una función, si el programa tiene tipos con condición: solo hacen falta para mirarlos.
@@ -178,8 +177,7 @@ fn tipo_en(t: mut Tipador, n: U32) -> U32 effects { alloc } {
 /// Cuál es un entero entre los del sistema: los cuatro primeros no llevan signo, y cada uno tiene el doble que el anterior.
 pub fn sitio(t: ref Tipador, k: U32) -> U64 {
     let n = tipos.nombre(ref t.c.t, k);
-    for j, e in t.c.t.s.enteros { if e == n { return j; } }
-    7
+    first(j for j, e in t.c.t.s.enteros if e == n).unwrap_or(7)
 }
 
 /// El tipo más estrecho en el que caben dos enteros.
@@ -202,8 +200,7 @@ pub fn comun(t: mut Tipador, a: U32, b: U32) -> U32 effects { alloc } {
 /// El nodo del campo que se llama así, y cuál es: su sitio más 1, o 0.
 fn campo(t: mut Tipador, registro: U32, nombre: U32) -> U32 effects { alloc } {
     let campos = base.campos_de(ref t.c, base.declarada(ref t.c, registro));
-    for k, c in campos { if nombre_de(mut t.c, c) == nombre { return k + 1; } }
-    0
+    first(k + 1 for k, c in campos if nombre_de(mut t.c, c) == nombre).unwrap_or(0)
 }
 
 /// El tipo del campo `cual` de un registro ya concreto.
@@ -669,13 +666,11 @@ fn entero(t: mut Tipador, n: U32, menos: Bool, esp: U32, f: U32) -> U32 effects 
         let con_signo = menos or tipo.starts_with("I");
         let otros = if con_signo { ["I16", "I32", "I64", "U64"] } else { ["U16", "U32", "U64"] };
         let tope = genericos.mayor(ref tipo);
-        let mut otro = "I64";
-        for x in otros {
-            if genericos.cabe(ref vale, ref x) and genericos.cabe(ref tope, ref x) {
-                otro = x.copy();
-                break;
-            }
-        }
+        let otro = first(
+            x.copy()
+            for x in otros
+            if genericos.cabe(ref vale, ref x) and genericos.cabe(ref tope, ref x)
+        ).unwrap_or("I64");
         let arreglo = if genericos.cabe(ref vale, ref otro) {
             arregla("ensanchar", f"usa un tipo en el que quepa: {otro}")
         } else {
@@ -780,10 +775,7 @@ fn vierte(t: mut Tipador, n: U32, k: U32) -> U32 effects { alloc } {
 }
 
 /// El sitio de un signo en una lista de ellos, más 1; 0 si no está.
-fn sitio_del_signo(signos: List[Text], op: ref Text) -> U32 {
-    for k, s in signos { if s == op { return k + 1; } }
-    0
-}
+fn sitio_del_signo(signos: List[Text], op: ref Text) -> U32 { first(k + 1 for k, s in signos if s == op).unwrap_or(0) }
 
 fn binario(t: mut Tipador, n: U32, esp: U32) -> U32 effects { alloc } {
     let f = ficha(ref t.c, n);
@@ -1656,6 +1648,36 @@ fn suma(t: mut Tipador, n: U32) -> U32 effects { alloc } {
     pon(mut t, Que.Bloque, suyo, f, 1, [hace, para, da])
 }
 
+/// El bloque de un `first(v for x in l)`: un `Option` de lo que diga el sitio al que va o, si no lo dice, de lo que sea `v`.
+fn primero(t: mut Tipador, n: U32, esp: U32) -> U32 effects { alloc } {
+    let f = ficha(ref t.c, n);
+    let antes = t.vivas.len();
+    let hace = hijo(ref t.c, n, 0);
+    let nombre = nombre_de(mut t.c, hijo(ref t.c, hace, 0));
+    let opcion = t.c.t.s.opcion;
+    let b = base_de(mut t, esp);
+    let suyo = if es(ref t, b, opcion) { b } else { base.uno(mut t.c, opcion, 0) };
+    let v = declara(mut t, nombre, suyo, true, Clase.Propia, f);
+    let para = sentencia(mut t, hijo(ref t.c, n, 1));
+    let suyo = t.locales[v].tipo;
+    let nada = expresion(mut t, hijo(ref t.c, hace, 2), suyo, true);
+    let hace = pon(mut t, Que.Let, suyo, f, v, [nada]);
+    let da = expresion(mut t, hijo(ref t.c, n, 2), 0, true);
+    olvida(mut t, antes);
+    pon(mut t, Que.Bloque, suyo, f, 1, [hace, para, da])
+}
+
+fn primero_en(t: mut Tipador, n: U32) -> U32 effects { alloc } {
+    let destino = hijo(ref t.c, n, 0);
+    let nombre = nombre_de(mut t.c, destino);
+    let v = busca(ref t, nombre) - 1;
+    let x = expresion(mut t, hijo(ref t.c, n, 1), t.locales[v].tipo, true);
+    let suyo = de_tipo(ref t, x);
+    t.locales[v].tipo = suyo;
+    let d = expresion(mut t, destino, 0, false);
+    pon(mut t, Que.Asigna, suyo, ficha(ref t.c, n), 0, [d, x])
+}
+
 fn suma_en(t: mut Tipador, n: U32) -> U32 effects { alloc } {
     let f = ficha(ref t.c, n);
     let destino = hijo(ref t.c, n, 0);
@@ -1681,6 +1703,7 @@ fn suma_en(t: mut Tipador, n: U32) -> U32 effects { alloc } {
 fn bloque(t: mut Tipador, n: U32, esp: U32, consume: Bool) -> U32 effects { alloc } {
     if llano.es_de_suma(ref t.c.l, n) { return suma(mut t, n); }
     if llano.lo_que_repite(ref t.c.l, n) != 0 { return cada(mut t, n, esp); }
+    if llano.es_de_primero(ref t.c.l, n) { return primero(mut t, n, esp); }
     let f = ficha(ref t.c, n);
     let antes = t.vivas.len();
     let cola = genericos.vale(ref t.c, n);
@@ -1744,6 +1767,7 @@ fn sentencia(t: mut Tipador, n: U32) -> U32 effects { alloc } {
         Forma.Abre => abre(mut t, n),
         Forma.Asigna => {
             if llano.es_suma(ref t.c.l, n) { return suma_en(mut t, n); }
+            if llano.es_del_primero(ref t.c.l, n) { return primero_en(mut t, n); }
             let destino = hijo(ref t.c, n, 0);
             let valor = hijo(ref t.c, n, 1);
             let d = expresion(mut t, destino, 0, false);

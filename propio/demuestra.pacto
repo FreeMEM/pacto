@@ -230,10 +230,7 @@ fn analisis(m: mut Mir) -> Analisis effects { alloc } {
 }
 
 /// Lo que dice la condición de un tipo.
-fn de_refinado(a: ref Analisis, k: U32) -> Option[Cotas] {
-    for r in a.refinados { if r.x == k { return Some(r.son.copy()); } }
-    None
-}
+fn de_refinado(a: ref Analisis, k: U32) -> Option[Cotas] { first(r.son.copy() for r in a.refinados if r.x == k) }
 
 /// Las cotas de un entero que se sigue, o del largo de una lista.
 fn limites(a: ref Analisis, k: U32) -> Option[Cotas] {
@@ -319,10 +316,7 @@ fn solo_vivas(l: ref List[Suya], vivas: ref List[U64]) -> List[Suya] effects { a
 }
 
 /// El sitio de la condición de `x`, si la hay.
-fn condicion_de(e: ref Estado, x: U32) -> Option[U64] {
-    for k, c in e.condiciones { if c.x == x { return Some(k); } }
-    None
-}
+fn condicion_de(e: ref Estado, x: U32) -> Option[U64] { first(k for k, c in e.condiciones if c.x == x) }
 
 /// Si dos números o variables de una cuenta son lo mismo.
 fn mismo(m: ref Mir, p: U32, q: U32) -> Bool {
@@ -562,8 +556,7 @@ fn antes(x: U32, y: U32, bits: ref List[U64]) -> Bool {
 /// La que da nombre a la cuenta que guarda `t`, si `t` ya no vive y guarda alguna; si no, `t`.
 fn su_nombre(e: ref Estado, t: U32, cual: ref List[U64], bits: ref List[U64]) -> U32 {
     if t >= desde_numeros() or t & 1 == 1 or hechos.esta(ref bits, t >> 1) { return t; }
-    for k, g in e.guardan { if g.x == t >> 1 { return e.guardan[cual[k]].x * 2; } }
-    t
+    first(e.guardan[cual[k]].x * 2 for k, g in e.guardan if g.x == t >> 1).unwrap_or(t)
 }
 
 fn poda_lado(

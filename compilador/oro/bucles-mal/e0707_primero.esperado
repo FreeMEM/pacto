@@ -1,0 +1,65 @@
+--- stdout
+--- stderr
+error[E0506] esto es una vista o un préstamo de otra cosa (sin copia): para guardarlo hace falta una copia propia
+  --> compilador/oro/bucles-mal/e0707_primero.pacto:7:46 (en a)
+   | fn a[T](l: ref List[T]) -> Option[T] { first(x for x in l) }
+   |                                              ^
+  arreglo: escribe .copy() detrás para guardar una copia propia
+error[E0506] esto es una vista o un préstamo de otra cosa (sin copia): para guardarlo hace falta una copia propia
+  --> compilador/oro/bucles-mal/e0707_primero.pacto:9:49 (en b)
+   | fn b(l: ref List[Text]) -> Option[Text] { first(x for x in l) }
+   |                                                 ^
+  arreglo: escribe .copy() detrás para guardar una copia propia
+error[E0707] valor devuelto: se esperaba U64 y llega Option[U64]
+  --> compilador/oro/bucles-mal/e0707_primero.pacto:11:38 (en c)
+   | fn c(l: ref List[U64]) -> U64 { first(x for x in l if x) }
+   |                                      ^
+error[E0707] la condición de if: se esperaba Bool y llega U64
+  --> compilador/oro/bucles-mal/e0707_primero.pacto:11:55 (en c)
+   | fn c(l: ref List[U64]) -> U64 { first(x for x in l if x) }
+   |                                                       ^
+error[E0707] valor devuelto: se esperaba Option[Text] y llega Option[U64]
+  --> compilador/oro/bucles-mal/e0707_primero.pacto:13:47 (en d)
+   | fn d(l: ref List[U64]) -> Option[Text] { first(x for x in l) }
+   |                                               ^
+error[E0101] no existe la función 'first'
+  --> compilador/oro/bucles-mal/e0707_primero.pacto:16:18 (en e)
+   |     let x = first(l);
+   |                  ^
+  arreglo: di cuál se busca: first(x for x in lista if x > 0)
+error[E0707] valor devuelto: se esperaba Bool y llega Option[Bool]
+  --> compilador/oro/bucles-mal/e0707_primero.pacto:19:10 (en e)
+   |     first(x > 1 for x in l)
+   |          ^
+error[E0506] leer 'c.t' aquí lo copiaría sin decirlo: 'c' es un préstamo: lo que tiene dentro no es tuyo
+  --> compilador/oro/bucles-mal/e0707_primero.pacto:23:20 (en f)
+   |     let x = first(c.t for c in l);
+   |                    ^
+  arreglo: guárdalo prestado con 'let x = ref c.t;' si solo hay que leerlo
+  arreglo: escribe 'c.t.copy()' si hace falta una copia propia
+error[E0302] una llave no puede ir dentro de una lista, un Option ni un Result: pásala sola, como parámetro
+  --> compilador/oro/bucles-mal/e0707_primero.pacto:24:19 (en f)
+   |     let y = first(k for _c in l);
+   |                   ^
+  arreglo: pasa cada llave como un parámetro propio
+error[E0201] una lista con elementos usa el efecto 'alloc', que 'f' no declara
+  --> compilador/oro/bucles-mal/e0707_primero.pacto:25:28 (en f)
+   |     let mut q: List[U64] = [1];
+   |                            ^
+  arreglo: añade 'alloc' a effects {...} de 'f'
+  arreglo: quita la llamada
+error[E0505] 'q' se está recorriendo con for: no se puede cambiar dentro del bucle
+  --> compilador/oro/bucles-mal/e0707_primero.pacto:26:20 (en f)
+   |     let w = first(q.pop() for _x in q);
+   |                    ^
+  arreglo: guarda los cambios en otra variable y aplícalos al salir del bucle
+error[E0101] 'nada' no está definido
+  --> compilador/oro/bucles-mal/e0707_primero.pacto:27:19 (en f)
+   |     let v = first(nada for x in l);
+   |                   ^
+error[E0707] 'u': se esperaba U64 y llega Option[I64]
+  --> compilador/oro/bucles-mal/e0707_primero.pacto:29:23 (en f)
+   |     let u: U64 = first(3 for _x in l);
+   |                       ^
+--- código
+1

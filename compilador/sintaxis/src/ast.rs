@@ -309,10 +309,11 @@ pub struct Cada<'e> {
 pub const HAY: &str = "(";
 
 /// Los que llevan un `for` dentro.
-pub const RESUMEN: [&str; 4] = ["any", "all", "count", "sum"];
+pub const RESUMEN: [&str; 5] = ["any", "all", "count", "sum", "first"];
 
 impl Bloque {
-    /// Si es el bloque en que se convierte un `any(c for x in l)`, un `all(…)`, un `count(…)` o un `sum(…)`: cuál y lo suyo.
+    /// Si es el bloque en que se convierte un `any(c for x in l)`, un `all(…)`, un `count(…)`, un `sum(…)` o un `first(…)`: cuál y
+    /// lo suyo.
     pub fn resume(&self) -> Option<(&'static str, Cada<'_>)> {
         let [Stmt::Let { nombre, .. }, Stmt::Expr { expr: para, .. }] = &self.stmts[..] else { return None };
         let (ExprK::For { cuerpo, .. }, true) = (&para.k, nombre == HAY) else { return None };
@@ -325,12 +326,23 @@ impl Bloque {
         }
         match hace {
             Stmt::Assign { valor: Expr { k: ExprK::Bin { der, .. }, .. }, .. } => Some(("sum", Cada { valor: der, para, si })),
+            Stmt::Assign { valor: Expr { k: ExprK::Call { args, .. }, .. }, .. } => Some(("first", Cada { valor: &args.first()?.expr, para, si })),
             Stmt::Expr { expr, .. } => {
                 let ExprK::If { cond, .. } = &expr.k else { return None };
                 Some((expr.pregunta()?, Cada { valor: cond, para, si }))
             }
             _ => None,
         }
+    }
+
+    /// Si es el bloque de un `first(v for x in l)`.
+    pub fn primero(&self) -> Option<Cada<'_>> {
+        self.resume().filter(|r| r.0 == "first").map(|r| r.1)
+    }
+
+    /// Lo que lleva dentro una lista o un `Option` hechos con un `for`: `[v for x in l]` y `first(v for x in l)`.
+    pub fn lleva(&self) -> Option<Cada<'_>> {
+        self.cada().or_else(|| self.primero())
     }
 
     /// Si es el bloque en que se convierte un `[v for x in l]`.
@@ -365,7 +377,8 @@ impl Expr {
         let guarda = |b: &'_ Bloque| match b.stmts.first() {
             Some(Stmt::Assign { destino: d @ Expr { k: ExprK::Var(n), .. }, valor, .. }) if n == HAY => match &valor.k {
                 ExprK::Bin { der, .. } => es_la_cuenta(d, der).then_some("count"),
-                _ => Some("any"),
+                ExprK::Bool(_) => Some("any"),
+                _ => None,
             },
             _ => None,
         };

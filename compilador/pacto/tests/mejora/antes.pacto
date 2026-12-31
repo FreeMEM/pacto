@@ -178,6 +178,63 @@ fn listas(k: ref Key[Console]) effects { console.print, alloc } {
     k.print(f"{ceros(3)} {trozo(ref ceros(4), 2)} {ancho(ref ceros(4), 2)} {desde(ref ceros(4), 9)} {m} {t} {x}");
 }
 
+type Bulto {
+    nombre: Text,
+    peso: U64,
+}
+
+fn donde(l: ref List[Text], t: ref Text) -> Option[U64] {
+    for i, x in l { if x == t { return Some(i); } }
+    None
+}
+
+fn peso(l: ref List[Bulto], n: ref Text) -> U64 {
+    for c in l { if c.nombre == n { return c.peso + 1; } }
+    0
+}
+
+fn nombre(l: ref List[Bulto], n: U64) -> Text effects { alloc } {
+    for c in l { if c.peso == n { return c.nombre.copy(); } }
+    return "nadie";
+}
+
+fn cuenta(l: ref List[Bulto], n: U64) -> U64 {
+    for c in l { if c.peso == n { return 7; } }
+    n
+}
+
+fn alguno(l: ref List[Bulto]) -> Option[U64] {
+    for c in l { return Some(c.peso); }
+    None
+}
+
+fn guarda(l: ref List[Bulto]) -> U64 effects { alloc } {
+    let mut hay: Option[U64] = None;
+    for i, c in l {
+        if c.peso > 3 {
+            hay = Some(i * 2);
+            break;
+        }
+    }
+    let mut largo: U64 = 0;
+    for c in l {
+        if c.peso > 3 {
+            largo = c.nombre.byte_len();
+            break;
+        }
+    }
+    let mut otro: U64 = 0;
+    for c in l { if c.peso > 3 { otro = c.nombre.byte_len(); } }
+    let mut igual = "=";
+    for c in l {
+        if c.nombre == "=" {
+            igual = f"return {c.peso}";
+            break;
+        }
+    }
+    hay.unwrap_or(0) + largo + otro + igual.byte_len()
+}
+
 fn main(k: Key[Console]) effects { console.print, alloc } {
     let l: List[U64] = [1, 2, 3, 4, 5];
     let c = [Caja { peso: 3, son: ["a"] }, Caja { peso: 4, son: ["b", "c"] }];
@@ -193,4 +250,9 @@ fn main(k: Key[Console]) effects { console.print, alloc } {
     crece(ref l, mut da, mut e);
     k.print(f"{da.len()} {e.son.len()}");
     listas(ref k);
+    let b = [Bulto { nombre: "uno", peso: 3 }, Bulto { nombre: "tres", peso: 4 }];
+    k.print(
+        f"{donde(ref ["a", "b"], ref "b")} {peso(ref b, ref "tres")} {nombre(ref b, 3)} {nombre(ref b, 9)} {cuenta(ref b, 4)} {alguno(ref b)}",
+    );
+    k.print(guarda(ref b));
 }

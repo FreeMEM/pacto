@@ -38,8 +38,7 @@ pub type Fallo {
 
 /// Lo que hay con ese nombre en una tabla.
 pub fn en(d: ref Documento, tabla: U32, clave: ref Text) -> Option[U32] {
-    for h in d.nodos[tabla].hijos { if d.nodos[h].clave == clave { return Some(h); } }
-    None
+    first(h for h in d.nodos[tabla].hijos if d.nodos[h].clave == clave)
 }
 
 type Lector {
@@ -397,8 +396,7 @@ fn nodo(l: mut Lector, clase: Clase, texto: Text) -> U32 effects { alloc } {
 
 /// Lo que hay con ese nombre en una tabla, o 0.
 fn hijo(l: ref Lector, tabla: U32, clave: ref Text) -> U32 {
-    for h in l.nodos[tabla].hijos { if l.nodos[h].clave == clave { return h; } }
-    0
+    first(h for h in l.nodos[tabla].hijos if l.nodos[h].clave == clave).unwrap_or(0)
 }
 
 fn cuelga(l: mut Lector, tabla: U32, clave: Text, n: U32) effects { alloc } {

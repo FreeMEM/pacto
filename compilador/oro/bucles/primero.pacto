@@ -1,0 +1,66 @@
+module primero
+
+// `first(v for x in l if c)`: lo que vale `v` en la primera vuelta que cumple `c`, en un `Option`, y no sigue. `None` si no hay.
+
+type Caja {
+    nombre: Text,
+    peso: U64,
+}
+
+type Nota = U8 where value <= 10
+
+fn donde(l: ref List[Text], t: ref Text) -> Option[U64] { first(i for i, x in l if x == t) }
+
+fn estrecho(l: ref List[Text], t: ref Text) -> Option[U32] { first(i for i, x in l if x == t) }
+
+fn nota(l: ref List[U64]) -> Option[Nota] { first(x for x in l) }
+
+fn peso(l: ref List[Caja], n: ref Text) -> U64 { first(c.peso for c in l if c.nombre == n).unwrap_or(0) }
+
+fn cual[T: Num](l: ref List[T], n: T) -> Option[T] { first(x for x in l if x > n) }
+
+fn lee(l: ref List[Text]) -> Option[I64] {
+    let x = first(t.parse_int()? for t in l if t != "")?;
+    Some(x + 1)
+}
+
+fn sitio(l: ref List[U64], n: U64) -> Option[U64]
+    ensures result == first(i for i, x in l if x == n)
+{
+    for i, x in l { if x == n { return Some(i); } }
+    None
+}
+
+/// Una función con ese nombre sigue siendo una función.
+fn first(x: U64) -> U64 { x + 1 }
+
+fn main(k: Key[Console]) effects { console.print, alloc } {
+    let l = ["a", "b", "c"];
+    let c = [Caja { nombre: "uno", peso: 3 }, Caja { nombre: "dos", peso: 4 }];
+    k.print(
+        f"{donde(ref l, ref "b")} {donde(ref l, ref "z")} {estrecho(ref l, ref "c")} {nota(ref [7, 20])} {peso(ref c, ref "dos")} {peso(ref c, ref "x")}",
+    );
+    k.print(
+        f"{first(x.copy() for x in l if x > "a")} {first(3 for _x in l)} {first(0.5 for _x in l if l.len() > 5)} {cual(ref [1, 2], 1)} {cual(ref [0.5, 1.5], 0.7)}",
+    );
+    k.print(f"{lee(ref ["", "4"])} {lee(ref ["", "z"])} {lee(ref [])}");
+    let m: Option[U8] = first(3 for _x in l);
+    let Some(q) = first(n for n in 2..100 if n * n > 50) else { return; };
+    if let Some(p) = first(n for n in 0..10 if n > 4) { k.print(p); }
+    let varios: List[Option[U32]] = [first(i for i, y in l if y == x) for x in ["c", "z"]];
+    k.print(
+        f"{m} {q} {varios} {first([x.copy()] for x in l)} {first(first(y for y in 0..x if y > 1) for x in 0..5 if x > 3)}",
+    );
+    let t = match first(c.nombre.copy() for c in c if c.peso > 3) { Some(n) => n, None => "nadie" };
+    let mut vueltas: U64 = 0;
+    let e = first(
+        {
+            vueltas += 1;
+            x
+        }
+        for x in 0..9
+        if x > 5
+    );
+    k.print(f"{t} {e} {vueltas} {first(1.5 for _x in l) == Some(1.5)}");
+    k.print(f"{sitio(ref [4, 5], 5)} {first(4)}");
+}
