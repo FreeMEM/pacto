@@ -959,6 +959,19 @@ fn pide_copia(t: mut Tipador, cual: U32, f: U32) effects { alloc } {
     if not sin_fin(mut t, cual, hay, f) { t.pedidas.push(cual); }
 }
 
+/// De quién es un `utf8`: la memoria de la lista se lee tal cual, así que sus elementos tienen que ser bytes, también en
+/// `[c].utf8()` con `c` de 32 bits.
+fn bytes_de(t: mut Tipador, de: U32) -> U32 effects { alloc } {
+    let lista = t.c.t.s.lista;
+    let u8 = t.c.t.b.u8;
+    let bytes = base.uno(mut t.c, lista, u8);
+    let x = expresion(mut t, de, bytes, false);
+    let suyo = base_de(mut t, de_tipo(ref t, x));
+    let el = dentro(ref t, suyo, lista, 0);
+    let donde = ficha(ref t.c, de);
+    if base_de(mut t, el) == u8 { x } else { lleva(mut t, x, bytes, donde) }
+}
+
 fn metodo(t: mut Tipador, n: U32, esp: U32) -> U32 effects { alloc } {
     let f = ficha(ref t.c, n);
     let de = hijo(ref t.c, n, 0);
@@ -1004,7 +1017,7 @@ fn metodo(t: mut Tipador, n: U32, esp: U32) -> U32 effects { alloc } {
             return pon(mut t, Que.Metodo, da, f, como, todos);
         }
     }
-    let r = expresion(mut t, de, 0, false);
+    let r = if m == "utf8" { bytes_de(mut t, de) } else { expresion(mut t, de, 0, false) };
     let br = base_de(mut t, de_tipo(ref t, r));
     if m == "[" {
         let lista = t.c.t.s.lista;
