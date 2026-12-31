@@ -2080,9 +2080,9 @@ fn usa_llave(c: mut Comprobador, n: U32, b: U32, m: ref Text) -> U32 effects { a
 fn aridad(m: ref Text) -> Option[U64] {
     match m {
         "push" | "get" | "contains" | "split" | "starts_with" | "unwrap_or" => Some(1),
-        "len" | "is_empty" | "pop" | "take" | "lines" | "trim" | "to_upper" | "parse_int" | "to_text" | "copy" | "{}"
-        | "byte_len" | "bytes" | "utf8" | "con_cero" | "es_nulo" | "is_some" | "is_none" | "is_ok" | "is_err"
-        | "to_f64" | "to_f32" | "to_i64" | "sqrt" | "abs" => Some(0),
+        "len" | "is_empty" | "pop" | "take" | "lines" | "trim" | "to_upper" | "parse_int" | "parse_float" | "to_text"
+        | "copy" | "{}" | "byte_len" | "bytes" | "utf8" | "con_cero" | "es_nulo" | "is_some" | "is_none" | "is_ok"
+        | "is_err" | "to_f64" | "to_f32" | "to_i64" | "sqrt" | "abs" => Some(0),
         _ => None,
     }
 }
@@ -2304,6 +2304,7 @@ fn lo_que_da(c: mut Comprobador, m: ref Text, r: U32, primero: U32) -> U32 effec
     let opcion = c.t.s.opcion;
     let u8 = c.t.b.u8;
     let i64 = c.t.b.i64;
+    let f64 = c.t.b.f64;
     match m {
         "len" | "byte_len" => c.t.b.u64,
         "bytes" => uno(mut c, lista, u8),
@@ -2321,7 +2322,8 @@ fn lo_que_da(c: mut Comprobador, m: ref Text, r: U32, primero: U32) -> U32 effec
         "trim" | "to_upper" | "to_text" | "{}" => text,
         "copy" | "take" => r,
         "parse_int" => uno(mut c, opcion, i64),
-        "to_f64" => c.t.b.f64,
+        "parse_float" => uno(mut c, opcion, f64),
+        "to_f64" => f64,
         "to_f32" => c.t.b.f32,
         "to_i64" => i64,
         "sqrt" | "abs" => if r == c.t.b.decimal { c.t.b.f64 } else { r },

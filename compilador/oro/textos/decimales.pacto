@@ -1,0 +1,36 @@
+module decimales level 1
+
+// `parse_float`: qué es un número, qué no, y que lo que Pacto escribe lo vuelve a leer igual.
+fn lee(t: ref Text) -> Text effects { alloc } {
+    match t.parse_float() {
+        Some(x) => x.to_text(),
+        None => "no",
+    }
+}
+
+fn main(consola: Key[Console]) effects { console.print, alloc } {
+    let si = [
+        "0", "-0", "1", "+1.5", "-2.75", ".5", "5.", "1e3", "1E+3", "1.5e-3", "  3.14\t\n", " 7　", "1_000.000_1",
+        "1e1_0", "0.1", "0.30000000000000004", "123456789012345678901234567890", "1e308", "1.7976931348623157e308", "5e-324",
+        "1e-400", "0e999999999999", "2.2250738585072011e-308", "9007199254740993", "0000000000000000000000000001",
+        "8.5e-0000000000000000000000001",
+    ];
+    for t in si { consola.print(lee(ref t)); }
+    let no = [
+        "", " ", ".", "-", "+", "+-1", "1e", "1e+", "e5", ".e5", "1.2.3", "1,5", "1 2", "0x10", "inf", "-inf", "NaN", "nan", "infinity",
+        "1_", "_1", "1__0", "1_.5", "1._5", "1_e5", "1e_5", "1e5_", "1.5f", "٣", "1e309", "-1e999999999999", "1\0",
+    ];
+    let mut leidos: List[Text] = [];
+    for t in no { if t.parse_float().is_some() { leidos.push(t.copy()); } }
+    consola.print(leidos);
+    let mut x = 1.0;
+    let mut mal: U64 = 0;
+    for i in 0..600 {
+        x = if i < 300 { x * -7.3 } else { x / 9.7 };
+        let vuelta = x.to_text().parse_float().unwrap_or(0.0);
+        if vuelta != x { mal += 1; }
+    }
+    consola.print(mal);
+    let suma: F64 = "2.5".parse_float().unwrap_or(0.0) + "-0.5".parse_float().unwrap_or(0.0);
+    consola.print(suma);
+}

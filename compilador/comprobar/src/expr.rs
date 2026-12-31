@@ -36,7 +36,7 @@ fn metodo_valor(n: &str) -> Option<(Option<&'static [&'static str]>, usize, bool
         "get" => (Some(&["List"]), 1, false),
         "contains" => (Some(LT), 1, false),
         "split" => (Some(&["Text"]), 1, false),
-        "lines" | "trim" | "to_upper" | "parse_int" => (Some(&["Text"]), 0, false),
+        "lines" | "trim" | "to_upper" | "parse_int" | "parse_float" => (Some(&["Text"]), 0, false),
         "starts_with" => (Some(&["Text"]), 1, false),
         "to_text" | "copy" | EN_TEXTO => (None, 0, false),
         // `len` cuenta caracteres; esto, los bytes en UTF-8.
@@ -71,6 +71,7 @@ fn ret_metodo(n: &str, r: &T, a: &[T]) -> T {
         "trim" | "to_upper" | "to_text" | EN_TEXTO => text_t(),
         "copy" | "take" => r.clone(),
         "parse_int" => Some(ty_args("Option", vec![Some(ty("I64"))])),
+        "parse_float" => Some(ty_args("Option", vec![Some(ty("F64"))])),
         "to_f64" => Some(ty("F64")),
         "to_f32" => Some(ty("F32")),
         "to_i64" => Some(ty("I64")),

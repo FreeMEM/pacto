@@ -1848,6 +1848,7 @@ impl<'p> Tipador<'p> {
             "copy" => (None, r.ty.clone()),
             "starts_with" => (Some(TN::Text), TN::Bool),
             "parse_int" => (None, opt(TN::Int(I64))),
+            "parse_float" => (None, opt(TN::Float(64))),
             "to_f64" => (None, TN::Float(64)),
             "to_f32" => (None, TN::Float(32)),
             "to_i64" => (None, TN::Int(I64)),

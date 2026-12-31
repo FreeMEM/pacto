@@ -1190,6 +1190,7 @@ impl<'p> Interprete<'p> {
                 Some(Ok(v)) => some(Valor::Int(self.check_int(v, pos, I64)?)),
                 Some(Err(grande)) => return Err(self.desborde(grande, pos, I64)),
             },
+            "parse_float" => parse_float(&texto(&r)).map_or_else(none, |x| some(Valor::Float(x, false))),
             "is_some" => Valor::Bool(r.variante() == Some("Some")),
             "is_none" => Valor::Bool(r.variante() == Some("None")),
             "unwrap_or" => match &r {
@@ -1424,4 +1425,36 @@ fn parse_int(s: &str) -> Option<Result<i128, String>> {
             Some(Err(format!("{}{}", if neg { "-" } else { "" }, sin_ceros)))
         }
     }
+}
+
+/// Un número con decimales o sin ellos: signo, cifras con guiones bajos entre ellas, punto y exponente. None si no lo es o si es
+/// tan grande que no cabe: lo que se lee nunca es infinito ni NaN.
+fn parse_float(s: &str) -> Option<f64> {
+    let t = s.trim_matches(es_espacio);
+    let b = t.as_bytes();
+    let cifra = |k: usize| b.get(k).is_some_and(u8::is_ascii_digit);
+    // Pasa las cifras que hay desde `k`; un `_`, solo entre dos.
+    let cifras = |k: &mut usize| {
+        let de = *k;
+        while cifra(*k) || (*k > de && b.get(*k) == Some(&b'_') && cifra(*k - 1) && cifra(*k + 1)) {
+            *k += 1;
+        }
+        *k > de
+    };
+    let mut k = usize::from(matches!(b.first(), Some(b'-' | b'+')));
+    let mut hay = cifras(&mut k);
+    if b.get(k) == Some(&b'.') {
+        k += 1;
+        hay |= cifras(&mut k);
+    }
+    if hay && matches!(b.get(k), Some(b'e' | b'E')) {
+        k += 1;
+        k += usize::from(matches!(b.get(k), Some(b'-' | b'+')));
+        hay = cifras(&mut k);
+    }
+    if !hay || k < b.len() {
+        return None;
+    }
+    let x: f64 = if t.contains('_') { t.replace('_', "").parse() } else { t.parse() }.ok()?;
+    x.is_finite().then_some(x)
 }
