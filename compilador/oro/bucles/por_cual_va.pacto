@@ -1,0 +1,93 @@
+module por_cual_va level 1
+
+// `for i, x in lista`: cada elemento, como préstamo, y por cuál va.
+
+type Caja {
+    nombre: Text,
+    vale: I64,
+}
+
+type Pocos = List[Caja] where value.len() <= 9
+
+fn busca(l: ref List[Caja], como: ref Text) -> Option[U64] {
+    for i, c in l { if c.nombre == como { return Some(i); } }
+    None
+}
+
+/// Con el índice que da el bucle se entra en la lista sin comprobarlo.
+fn crecen(l: ref List[I64]) -> Bool {
+    for i, x in l { if i > 0 and l[i - 1] > x { return false; } }
+    true
+}
+
+/// Dónde está el mayor.
+fn mayor[T: Ord](l: ref List[T]) -> U64 {
+    let mut da: U64 = 0;
+    for i, x in l { if x > l[da] { da = i; } }
+    da
+}
+
+fn dice(l: ref List[Text]) -> Text effects { alloc } {
+    let mut da = "";
+    for k, x in l { da += f"{k}={x};"; }
+    da
+}
+
+fn cambia(l: mut List[Text]) effects { alloc } {
+    let mut fuera: List[Text] = [];
+    for i, x in l { fuera.push(f"{x}{i}"); }
+    l = fuera;
+}
+
+fn main(console: Key[Console]) effects { alloc, console.print, par } {
+    let l = [Caja { nombre: "a", vale: 3 }, Caja { nombre: "b", vale: 5 }];
+    for i, c in l { console.print(f"{i} {c.nombre} {c.vale}"); }
+    for como in ["b", "z"] {
+        match busca(
+            ref l,
+            ref como,
+        ) { Some(k) => console.print(f"{como} está en {k}"), None => console.print(f"{como} no está") }
+    }
+    let pocas: Pocos = [Caja { nombre: "c", vale: 7 }];
+    for i, c in pocas { console.print(f"{i} {c.nombre}"); }
+
+    // Un Array, un texto por sus bytes, un trozo y una lista vacía.
+    let a: Array[U8, 3] = [7, 8, 9];
+    for i, x in a { console.print(f"{i}:{x}"); }
+    for i, x in "hola".bytes() { console.print(f"{i}:{x}"); }
+    let n: List[I64] = [10, 20, 30, 40];
+    for i, x in n[1..3] { console.print(f"{i}:{x}"); }
+    let v: List[Text] = [];
+    for i, x in v { console.print(f"{i}:{x}"); }
+
+    // `continue` cuenta la vuelta, `break` sale, y uno dentro de otro lleva cada cual la suya.
+    for i, x in n {
+        if i == 1 { continue; }
+        if i == 3 { break; }
+        for i, y in n {
+            if i == 2 { break; }
+            console.print(f"dentro {i}:{y}");
+        }
+        console.print(f"fuera {i}:{x}");
+    }
+
+    // El índice es un U64 corriente: se guarda y se usa en cuentas.
+    let mut total: U64 = 0;
+    for i, _x in n { total += i * i; }
+    console.print(f"{total} {crecen(ref n)} {mayor(ref n)}");
+    let mut t = ["x", "y"];
+    cambia(mut t);
+    console.print(dice(ref t));
+
+    // Lo que sale de una llamada se recorre igual.
+    for i, x in "a,b,c".split(",") { console.print(f"{i}{x}"); }
+
+    // Dentro de un `par for`, cada hilo con los suyos.
+    let mut suma: List[U64] = [0, 0, 0];
+    par for k in 0..3 with mut suma {
+        let mut da: U64 = 0;
+        for i, x in n { if x > 10 { da += i * k; } }
+        suma[k] = da;
+    }
+    console.print(f"{suma[0]} {suma[1]} {suma[2]}");
+}

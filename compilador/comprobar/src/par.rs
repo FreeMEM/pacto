@@ -239,12 +239,13 @@ impl Reglas<'_> {
                 self.bloque(cuerpo);
                 self.bucles -= 1;
             }
-            ExprK::For { var, inicio, fin, cuerpo, .. } => {
+            ExprK::For { cual, var, inicio, fin, cuerpo, .. } => {
                 self.expr(inicio);
                 if let Some(f) = fin {
                     self.expr(f);
                 }
                 self.locales.push(HashSet::new());
+                cual.iter().for_each(|v| self.declarar(v));
                 self.declarar(var);
                 self.bucles += 1;
                 self.bloque(cuerpo);

@@ -801,7 +801,7 @@ impl<'p> Interprete<'p> {
                 }
                 Ok(Valor::Unit)
             }
-            ExprK::For { var, inicio, fin, cuerpo, .. } => {
+            ExprK::For { cual, var, inicio, fin, cuerpo, .. } => {
                 let seq: Vec<Valor> = match fin {
                     Some(f) => {
                         let (a, b) = (self.eval(inicio, env)?, self.eval(f, env)?);
@@ -814,9 +814,9 @@ impl<'p> Interprete<'p> {
                         _ => vec![],
                     },
                 };
-                for x in seq {
+                for (i, x) in seq.into_iter().enumerate() {
                     self.plazo(e.pos)?;
-                    if !self.vuelta(var, x, cuerpo, env)? {
+                    if !self.vuelta(cual.as_deref().map(|c| (c, i)), var, x, cuerpo, env)? {
                         break;
                     }
                 }
@@ -846,7 +846,7 @@ impl<'p> Interprete<'p> {
         let mut x = a;
         while x < b {
             self.plazo(pos)?;
-            if !self.vuelta(var, Valor::Int(x), cuerpo, env)? {
+            if !self.vuelta(None, var, Valor::Int(x), cuerpo, env)? {
                 break;
             }
             x += 1;
@@ -863,8 +863,11 @@ impl<'p> Interprete<'p> {
         }
     }
 
-    fn vuelta(&mut self, var: &str, x: Valor, cuerpo: &Bloque, env: &mut Vec<Marco>) -> R<bool> {
+    fn vuelta(&mut self, cual: Option<(&str, usize)>, var: &str, x: Valor, cuerpo: &Bloque, env: &mut Vec<Marco>) -> R<bool> {
         let mut m = Marco::default();
+        if let Some((c, i)) = cual {
+            m.vars.insert(c.into(), Lugar::Celda(celda(Valor::Int(i as i128))));
+        }
         m.vars.insert(var.into(), Lugar::Celda(celda(x)));
         env.push(m);
         let r = self.eval_block(cuerpo, env);

@@ -703,7 +703,7 @@ impl<'p> B<'p> {
                 self.cur = fuera;
                 Op::Const(Const::Unit)
             }
-            TK::ParaLista { var, lista, cuerpo, copia } => {
+            TK::ParaLista { cual, var, lista, cuerpo, copia } => {
                 let ll = self.lugar(lista);
                 let i = self.guardar(Valor::Usa(Op::Const(Const::Int(0, U64))), TN::Int(U64));
                 let Op::Lugar(il) = i.clone() else { unreachable!() };
@@ -719,6 +719,9 @@ impl<'p> B<'p> {
                 let c = self.guardar(Valor::Cmp("<", i.clone(), n, TN::Int(U64)), TN::Bool);
                 self.f.bloques[self.cur].fin = Fin::Si(c, dentro, fuera);
                 self.cur = dentro;
+                if let Some(c) = cual {
+                    self.emit(Instr::Asigna(Lugar::de(*c), Valor::Usa(i.clone())));
+                }
                 let elem = ll.con(Proy::Indice(i.clone()));
                 let vt = self.f.locales[*var].ty.clone();
                 if *copia {

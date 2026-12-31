@@ -86,7 +86,7 @@ fn de_cifras(menos: Bool, suyas: List[U64]) -> Text effects { alloc } {
 fn suma_larga(menos: Bool, x: U64, y: U64) -> Text effects { alloc } {
     let mut da = cifras(x);
     let otras = cifras(y);
-    for k in 0..otras.len() { if k < da.len() { da[k] = da[k] + otras[k]; } else { da.push(otras[k]); } }
+    for k, x in otras { if k < da.len() { da[k] = da[k] + x; } else { da.push(x); } }
     de_cifras(menos, da)
 }
 
@@ -95,7 +95,7 @@ fn producto_largo(menos: Bool, x: U64, y: U64) -> Text effects { alloc } {
     let otras = cifras(y);
     let mut da: List[U64] = [];
     for _k in 0..unas.len() + otras.len() { da.push(0); }
-    for i in 0..unas.len() { for j in 0..otras.len() { da[i + j] = da[i + j] + unas[i] * otras[j]; } }
+    for i, x in unas { for j, y in otras { da[i + j] = da[i + j] + x * y; } }
     de_cifras(menos, da)
 }
 

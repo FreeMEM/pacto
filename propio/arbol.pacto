@@ -198,7 +198,9 @@ fn expresion(s: mut List[Text], l: ref Leido, prof: U64, n: U32) effects { alloc
             bloque(mut s, ref l, prof + 1, hijo(ref l.arbol, n, 1));
         },
         Forma.Para => {
-            linea(mut s, ref l, prof, ficha, f"para {palabra(ref l, dato)}");
+            let i = analizador.cual_de(ref l, n);
+            let cual = if i == 0 { "" } else { palabra(ref l, i) + ", " };
+            linea(mut s, ref l, prof, ficha, f"para {cual}{palabra(ref l, dato)}");
             expresion(mut s, ref l, prof + 1, hijo(ref l.arbol, n, 0));
             let fin = hijo(ref l.arbol, n, 1);
             if fin != 0 { expresion(mut s, ref l, prof + 1, fin); }

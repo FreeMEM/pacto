@@ -13,7 +13,20 @@ module propio.en_paralelo level 1
 
 use propio.analizador
 use propio.analizador.{Forma}
-use propio.base.{Comprobador, Dicho, cuantos, ficha, forma, hijo, mal, mal_con, nombre_de, nombre_del_dato, texto}
+use propio.base.{
+    Comprobador,
+    Dicho,
+    cuantos,
+    ficha,
+    forma,
+    hijo,
+    mal,
+    mal_con,
+    nombre_de,
+    nombre_del_dato,
+    nombre_en,
+    texto,
+}
 use propio.lexico.{Arreglo, arregla}
 use propio.propiedad
 
@@ -281,6 +294,8 @@ fn mira(c: mut Comprobador, r: mut Reglas, n: U32) effects { alloc } {
             let fin = hijo(ref c, n, 1);
             mira(mut c, mut r, fin);
             let antes = r.locales.len();
+            let cual = analizador.cual_de(ref c.l, n);
+            if cual != 0 { r.locales.push(nombre_en(mut c, cual)); }
             r.locales.push(nombre_del_dato(mut c, n));
             let dentro = hijo(ref c, n, 2);
             r.bucles += 1;
@@ -320,16 +335,16 @@ pub fn mira_reglas(c: mut Comprobador, n: U32) effects { alloc } {
     let mut r = Reglas { var: var, con: con, locales: [], bucles: 0, fuera: [], fichas: [], errores: [] };
     let dentro = hijo(ref c, n, 2);
     bloque(mut c, mut r, dentro);
-    for k in 0..r.con.len() {
-        let como = texto(ref c, r.con[k]);
+    for k, x in r.con {
+        let como = texto(ref c, x);
         let donde = ficha(ref c, hijo(ref c, lista, k));
         for j in 0..k {
-            if r.con[j] != r.con[k] { continue; }
+            if r.con[j] != x { continue; }
             mal(mut c, "E0102", f"'{como}' está dos veces en with mut", donde);
             break;
         }
         // Una vista de la lista leería, por otro nombre, lo que escribe otra vuelta.
-        let Some(v) = propiedad.busca(ref c, r.con[k]) else { continue; };
+        let Some(v) = propiedad.busca(ref c, x) else { continue; };
         for j in 0..r.fuera.len() {
             let Some(w) = propiedad.busca(ref c, r.fuera[j]) else { continue; };
             if not c.d.vars[w].origenes.contains(v) { continue; }

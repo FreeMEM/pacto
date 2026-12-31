@@ -181,8 +181,8 @@ fn dentro_de_muestra(g: mut Gen, c: mut Cuerpo, t: U32) effects { alloc } {
             let tipos_son = campos(mut g, t);
             let como = f"{base.texto(ref g.m.t.c, n)} {{ ";
             empuja(mut g, mut c, ref "%o", ref como);
-            for j in 0..suyos.len() {
-                let x = base.nombre_de(mut g.m.t.c, suyos[j]);
+            for j, suyo in suyos {
+                let x = base.nombre_de(mut g.m.t.c, suyo);
                 let como = f"{if j > 0 { ", " } else { "" }}{base.texto(ref g.m.t.c, x)}: ";
                 empuja(mut g, mut c, ref "%o", ref como);
                 let p = campo(mut g, mut c, t, ref "%v", j);
@@ -195,8 +195,8 @@ fn dentro_de_muestra(g: mut Gen, c: mut Cuerpo, t: U32) effects { alloc } {
             let suyo = tipos.nombre(ref g.m.t.c.t, t);
             let delante = if g.moldes[t].de == De.Enumeracion { base.texto(ref g.m.t.c, suyo) + "." } else { "" };
             let s = abre_casos(mut g, mut c, t, ref "%v");
-            for v in 0..s.son.len() {
-                pon(mut c, ref s.son[v]);
+            for v, rama in s.son {
+                pon(mut c, ref rama);
                 let como = delante + moldes.nombre_de_variante(mut g, t, v);
                 empuja(mut g, mut c, ref "%o", ref como);
                 let suyos = lleva(mut g, t, v);

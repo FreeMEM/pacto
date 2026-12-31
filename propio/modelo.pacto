@@ -380,7 +380,7 @@ pub fn de(
         let n = funcion_de(ref c, ref suyas, ref nombre);
         vistas.push(nombre);
         let mut doc = "";
-        for k in 0..con_doc.len() { if con_doc[k] == ficha(ref c, n) { doc = docs[k].copy(); } }
+        for k, x in con_doc { if x == ficha(ref c, n) { doc = docs[k].copy(); } }
         m.funciones.push(funcion(mut c, n, ref suyas, doc));
     }
     for n in cosas {
@@ -414,9 +414,9 @@ pub fn de(
         }
     }
     if modulos.len() > 1 {
-        for k in 0..modulos.len() {
+        for k, modulo in modulos {
             m.modulos.push(Modulo {
-                nombre: modulos[k].copy(),
+                nombre: modulo.copy(),
                 ruta: i.rutas[k].copy(),
                 huella: resumen.huella(ref i.fuentes[k]),
             });
@@ -493,7 +493,7 @@ fn de_efecto(e: ref Text) -> Text effects { alloc } {
 /// `a, b y c`.
 fn juntos(l: ref List[Text]) -> Text effects { alloc } {
     let mut da = "";
-    for k in 0..l.len() { da += (if k == 0 { "" } else if k + 1 == l.len() { " y " } else { ", " }) + l[k]; }
+    for k, x in l { da += (if k == 0 { "" } else if k + 1 == l.len() { " y " } else { ", " }) + x; }
     da
 }
 

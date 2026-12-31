@@ -174,7 +174,7 @@ fn tipo_en(t: mut Tipador, n: U32) -> U32 effects { alloc } {
 /// Cuál es un entero entre los del sistema: los cuatro primeros no llevan signo, y cada uno tiene el doble que el anterior.
 pub fn sitio(t: ref Tipador, k: U32) -> U64 {
     let n = tipos.nombre(ref t.c.t, k);
-    for j in 0..t.c.t.s.enteros.len() { if t.c.t.s.enteros[j] == n { return j; } }
+    for j, e in t.c.t.s.enteros { if e == n { return j; } }
     7
 }
 
@@ -199,7 +199,7 @@ pub fn comun(t: mut Tipador, a: U32, b: U32) -> U32 effects { alloc } {
 /// El nodo del campo que se llama así, y cuál es: su sitio más 1, o 0.
 fn campo(t: mut Tipador, registro: U32, nombre: U32) -> U32 effects { alloc } {
     let campos = base.campos_de(ref t.c, base.declarada(ref t.c, registro));
-    for k in 0..campos.len() { if nombre_de(mut t.c, campos[k]) == nombre { return k + 1; } }
+    for k, c in campos { if nombre_de(mut t.c, c) == nombre { return k + 1; } }
     0
 }
 
@@ -239,7 +239,7 @@ fn variante(t: mut Tipador, k: U32, nombre: ref Text) -> Suya effects { alloc } 
     if k == 0 { return Suya { cual: 0, tipos: nada }; }
     let x = nombres.numero(mut t.c.t.nombres, ref nombre);
     let suyas = variantes(ref t, k);
-    for v in 0..suyas.len() { if suyas[v] == x { return Suya { cual: v, tipos: de_la_variante(mut t, k, v) }; } }
+    for v, s in suyas { if s == x { return Suya { cual: v, tipos: de_la_variante(mut t, k, v) }; } }
     Suya { cual: 0, tipos: nada }
 }
 
@@ -715,7 +715,7 @@ fn lados(t: mut Tipador, izq: U32, der: U32, esp: U32, compara: Bool) -> Lados e
 
 /// El sitio de un signo en una lista de ellos, más 1; 0 si no está.
 fn sitio_del_signo(signos: List[Text], op: ref Text) -> U32 {
-    for k in 0..signos.len() { if signos[k] == op { return k + 1; } }
+    for k, s in signos { if s == op { return k + 1; } }
     0
 }
 
@@ -819,10 +819,10 @@ fn registro(t: mut Tipador, n: U32, esp: U32) -> U32 effects { alloc } {
         valores(mut t, ref xs, ref modos, ref piden, ref params, mut son, sale, esp, 0)
     };
     let mut partes: List[U32] = [];
-    for k in 0..suyos.len() {
-        let k_tipo = de_tipo(ref t, suyos[k]);
-        let suya = t.nodos[suyos[k]].ficha;
-        partes.push(pon(mut t, Que.Parte, k_tipo, suya, cuales[k], [suyos[k]]));
+    for k, s in suyos {
+        let k_tipo = de_tipo(ref t, s);
+        let suya = t.nodos[s].ficha;
+        partes.push(pon(mut t, Que.Parte, k_tipo, suya, cuales[k], [s]));
     }
     let suyo = tipos.tipo(mut t.c.t, r, ref son);
     pon(mut t, Que.Registro, suyo, f, 0, partes)
@@ -935,10 +935,10 @@ fn llamada(t: mut Tipador, n: U32, esp: U32) -> U32 effects { alloc } {
         }
     }
     let mut args: List[U32] = [];
-    for k in 0..suyos.len() {
-        let suyo = de_tipo(ref t, suyos[k]);
-        let suya = t.nodos[suyos[k]].ficha;
-        args.push(pon(mut t, Que.Argumento, suyo, suya, modos[k], [suyos[k]]));
+    for k, s in suyos {
+        let suyo = de_tipo(ref t, s);
+        let suya = t.nodos[s].ficha;
+        args.push(pon(mut t, Que.Argumento, suyo, suya, modos[k], [s]));
     }
     let cual = tipos.tipo(mut t.c.t, nombre, ref son);
     if not params.is_empty() { pide_copia(mut t, cual, f); }
@@ -1190,10 +1190,19 @@ fn para(t: mut Tipador, n: U32) -> U32 effects { alloc } {
         let el = elemento(ref t, suyo);
         let r = propiedad.raiz(ref t.c, inicio);
         let copia = r != 0 and callado.cambia(ref t.c, dentro_de, ref t.c.l.fichas[ficha(ref t.c, r)].texto);
+        let en_cual = analizador.cual_de(ref t.c.l, n);
+        let mut cual: U32 = 0;
+        if en_cual != 0 {
+            let como = base.nombre_en(mut t.c, en_cual);
+            let u64 = t.c.t.b.u64;
+            cual = declara(mut t, como, u64, false, Clase.Propia, f);
+        }
         let v = declara(mut t, nombre, el, false, if copia { Clase.Propia } else { Clase.Vista }, f);
         let b = bloque(mut t, dentro_de, 0, true);
         olvida(mut t, antes);
-        let da = pon(mut t, Que.ParaLista, unidad, f, v, [l, b]);
+        let mut todos = [l, b];
+        if en_cual != 0 { todos.push(pon(mut t, Que.Con, 0, f, cual, [])); }
+        let da = pon(mut t, Que.ParaLista, unidad, f, v, todos);
         if copia { t.nodos[da].otro = 1; }
         return da;
     }

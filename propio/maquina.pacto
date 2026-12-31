@@ -248,7 +248,7 @@ fn direccion(uno: U32, m: U64, otro: U64) -> Valor {
 /// Dónde está un campo en un registro.
 fn campo(q: ref Maquina, v: ref Valor, como: U32) -> U64 {
     let campos = ref q.p.m.formas[v.uno].campos;
-    for k in 0..campos.len() { if campos[k] == como { return k; } }
+    for k, c in campos { if c == como { return k; } }
     0
 }
 
@@ -678,6 +678,11 @@ fn siguiente(q: mut Maquina, i: ref Instr) effects { alloc } {
     let suyo = sitio(ref q, i.a);
     if es_lista {
         q.huecos[suyo] = valores.uno_de(ref q.p.m, ref q.bucles[b].lista, q.bucles[b].k);
+        if i.c != 0 {
+            let cual = enteros.natural(q.bucles[b].k);
+            let en = sitio(ref q, i.c - 1);
+            q.huecos[en] = valores.de_entero(ref cual);
+        }
         q.bucles[b].k += 1;
     } else {
         let x = q.bucles[b].x.copy();
