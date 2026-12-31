@@ -96,7 +96,8 @@ type Analisis {
     bloques: U32,
 }
 
-/// Las veces que puede cambiar la entrada de un bloque antes de ensanchar sus cotas.
+/// Las veces que puede cambiar la entrada de un bloque antes de ensanchar las cotas de todo lo que cambia su bucle. Las de lo
+/// que crece a partir de sí mismo se ensanchan en cuanto cambian.
 fn antes_de_ensanchar() -> U64 { 3 }
 
 /// Las vueltas que se dan antes de dejar una función como estaba.
@@ -717,6 +718,20 @@ fn compara(m: ref Mir, a: ref Analisis, e: ref Estado, l: mut Lado, p: U32, q: U
     }
 }
 
+/// Apunta en `l` que `p` no vale lo que `q`: si `q` es un número que está en un extremo de `p`, ese extremo se corre uno.
+fn distingue(m: ref Mir, a: ref Analisis, e: ref Estado, l: mut Lado, p: U32, q: U32) effects { alloc } {
+    let Some(x) = cosa(ref m, ref a, p) else { return; };
+    let Some(son) = vale(ref m, ref a, ref e, p) else { return; };
+    let Some(k) = vale(ref m, ref a, ref e, q) else { return; };
+    if not cotas.igual(ref k.de, ref k.a) or not cotas.menor(ref son.de, ref son.a) { return; }
+    let uno = cotas.natural(1);
+    if cotas.igual(ref k.de, ref son.de) {
+        acota(mut l, x >> 1, Cotas { de: cotas.suma(ref k.de, ref uno), a: son.a.copy() });
+    } else if cotas.igual(ref k.de, ref son.a) {
+        acota(mut l, x >> 1, Cotas { de: son.de.copy(), a: cotas.resta(ref k.de, ref uno) });
+    }
+}
+
 /// Lo que se sabe si `p op q` es verdad y si no. `op`: cuál de `con_tipos.comparaciones()`.
 fn comparacion(m: ref Mir, a: ref Analisis, e: ref Estado, op: U32, p: U32, q: U32) -> Condicion effects { alloc } {
     let mut si = sin_saber();
@@ -725,8 +740,12 @@ fn comparacion(m: ref Mir, a: ref Analisis, e: ref Estado, op: U32, p: U32, q: U
         0 => {
             compara(ref m, ref a, ref e, mut si, p, q, false);
             compara(ref m, ref a, ref e, mut si, q, p, false);
+            distingue(ref m, ref a, ref e, mut no, p, q);
+            distingue(ref m, ref a, ref e, mut no, q, p);
         },
         1 => {
+            distingue(ref m, ref a, ref e, mut si, p, q);
+            distingue(ref m, ref a, ref e, mut si, q, p);
             compara(ref m, ref a, ref e, mut no, p, q, false);
             compara(ref m, ref a, ref e, mut no, q, p, false);
         },
@@ -835,6 +854,8 @@ fn paso(m: ref Mir, a: ref Analisis, e: mut Estado, p: ref Paso, s: mut Marcas) 
     let mut condicion: Option[Condicion] = None;
     let mut guarda: Option[Guarda] = None;
     let mut son: Option[Cotas] = None;
+    // Lo que se sabe de las variables que ya guardan esta cuenta.
+    let mut ya: Option[Cotas] = None;
     if es_lista(ref m, ref a, x) and p.hace in [Hace.Usa, Hace.Copia, Hace.Direccion] {
         // Lo que se presta entero (`let v = ref l`) no cambia mientras dura el préstamo (E0505).
         if let Some(l) = lista(ref m, ref a, uno) {
@@ -885,6 +906,8 @@ fn paso(m: ref Mir, a: ref Analisis, e: mut Estado, p: ref Paso, s: mut Marcas) 
                         if y == x { continue; }
                         nuevos.push(hecho(suya, y * 2, false));
                         nuevos.push(hecho(y * 2, suya, false));
+                        let Some(suyas) = busca(ref e.cotas, y) else { continue; };
+                        ya = Some(match ya { Some(c) => cotas.cruza(ref c, ref suyas), None => suyas });
                     }
                     if q != suya and r != suya { guarda = Some(Guarda { x, op: p.dato, a: q, b: r }); }
                 },
@@ -969,6 +992,10 @@ fn paso(m: ref Mir, a: ref Analisis, e: mut Estado, p: ref Paso, s: mut Marcas) 
                 olvida(ref m, ref a, mut e, l * 2 + 1);
             }
         }
+    }
+    if let Some(c) = ya {
+        let las_dos = match son { Some(d) => cotas.corta(ref d, ref c), None => Some(c.copy()) };
+        if las_dos.is_some() { son = las_dos; }
     }
     olvida(ref m, ref a, mut e, suya);
     olvida(ref m, ref a, mut e, largo);
@@ -1260,14 +1287,24 @@ fn une_lados(p: ref Lado, q: ref Lado, s: mut Marcas) -> Lado effects { alloc } 
     }
 }
 
-/// Tras varias vueltas, el lado que sigue creciendo salta al borde del tipo.
-fn ensancha(m: ref Mir, a: ref Analisis, viejo: ref Estado, nuevo: mut Estado) effects { alloc } {
+/// Tras varias vueltas, el lado que sigue creciendo salta al borde del tipo, en las variables que digan los bits de `cuales`.
+fn ensancha(
+    m: ref Mir,
+    a: ref Analisis,
+    viejo: ref Estado,
+    nuevo: mut Estado,
+    cuales: ref List[U64],
+) effects { alloc } {
     for mut c in nuevo.condiciones {
         c.si.cotas = [];
         c.no.cotas = [];
     }
     let mut quedan: List[Suya] = [];
     for c in nuevo.cotas {
+        if not hechos.esta(ref cuales, c.x) {
+            quedan.push(c.copy());
+            continue;
+        }
         let Some(todas) = limites(ref a, su_tipo(ref m, ref a, c.x)) else { continue; };
         let Some(antes) = busca(ref viejo.cotas, c.x) else { continue; };
         let de = if cotas.menor(ref c.son.de, ref antes.de) { todas.de.copy() } else { c.son.de.copy() };
@@ -1303,117 +1340,331 @@ fn iguales(m: ref Mir, p: ref Estado, q: ref Estado) -> Bool {
     true
 }
 
+/// A qué bloques se puede ir desde el final de uno. Los bloques, contando desde el primero de su función.
+fn a_donde(m: ref Mir, a: ref Analisis, k: U64) -> List[U64] effects { alloc } {
+    let b = ref m.bloques[a.bloques + k];
+    match b.fin {
+        Fin.Nunca | Fin.Devuelve => [],
+        Fin.Salta => [b.a - a.bloques],
+        _ => [b.a - a.bloques, b.b - a.bloques],
+    }
+}
+
+/// Un bloque del camino que se sigue, con los siguientes que le quedan por mirar.
+type Rama {
+    k: U64,
+    faltan: List[U64],
+}
+
+/// Los bloques en el orden en que se miran: cada uno, detrás de los que llegan a él, menos si llegan dando la vuelta a un
+/// bucle; y lo de dentro de un bucle, antes que lo que va detrás.
+fn en_orden(m: ref Mir, a: ref Analisis, cuantos: U64) -> List[U64] effects { alloc } {
+    let mut visto: List[Bool] = [false; cuantos];
+    let mut al_reves: List[U64] = [];
+    let mut camino = [Rama { k: 0, faltan: a_donde(ref m, ref a, 0) }];
+    visto[0] = true;
+    while not camino.is_empty() {
+        let ultimo = camino.len() - 1;
+        match camino[ultimo].faltan.pop() {
+            Some(otro) => {
+                if visto[otro] { continue; }
+                visto[otro] = true;
+                camino.push(Rama { k: otro, faltan: a_donde(ref m, ref a, otro) });
+            },
+            None => {
+                al_reves.push(camino[ultimo].k);
+                camino.pop();
+            },
+        }
+    }
+    let mut orden: List[U64] = [];
+    while let Some(k) = al_reves.pop() { orden.push(k); }
+    orden
+}
+
+/// De cada bloque al que vuelve un bucle, un bit por variable: si ese bucle le cambia el valor, o el largo si es una lista.
+/// Los demás bloques no llevan nada.
+fn bucles(
+    m: ref Mir,
+    a: ref Analisis,
+    orden: ref List[U64],
+    puesto: ref List[U64],
+) -> List[List[U64]] effects { alloc } {
+    let mut llegan = listas(puesto.len());
+    for k in orden { for otro in a_donde(ref m, ref a, k) { mete(mut llegan, otro, k); } }
+    let mut da: List[List[U64]] = [];
+    for _k in puesto { da.push([]); }
+    // El último bloque, contando desde 1, en cuyo bucle está cada uno de los mirados.
+    let mut dentro: List[U64] = [0; puesto.len()];
+    for k in orden {
+        // Los de dentro: los que llegan a donde vuelve sin pasar por él.
+        let mut faltan: List[U64] = [];
+        for otro in los_de(ref llegan, k) { if puesto[k] <= puesto[otro] { faltan.push(otro); } }
+        if faltan.is_empty() { continue; }
+        let mut cambia: List[U64] = [0; (a.hay + 63) / 64];
+        dentro[k] = k + 1;
+        cambian(ref m, ref a, k, mut cambia);
+        while let Some(otro) = faltan.pop() {
+            if dentro[otro] == k + 1 { continue; }
+            dentro[otro] = k + 1;
+            cambian(ref m, ref a, otro, mut cambia);
+            faltan += los_de(ref llegan, otro);
+        }
+        da[k] = cambia;
+    }
+    da
+}
+
+/// Un bit por variable: si crece, o mengua, a partir de sí misma, como `k` en `k += 1`.
+fn crecen(m: ref Mir, a: ref Analisis, cuantos: U64) -> List[U64] effects { alloc } {
+    let mut da: List[U64] = [0; (a.hay + 63) / 64];
+    // El último paso, contando desde 1, que dio valor a cada variable. Si es de otro bloque, no cuenta.
+    let mut dado: List[U64] = [0; a.hay];
+    for k in 0..cuantos {
+        let b = ref m.bloques[a.bloques + k];
+        for j in b.desde..b.hasta {
+            let p = ref m.pasos[j];
+            if p.en == 0 or p.hace in [Hace.Marca, Hace.SueltaSi, Hace.Suelta] { continue; }
+            if let Some(l) = alarga(ref m, ref a, ref p) { apunta(mut da, l); }
+            if let Some(t) = cosa(ref m, ref a, p.en) {
+                if viene_de(ref m, ref a, t >> 1, j, false, ref dado, b.desde, 8) { apunta(mut da, t >> 1); }
+                dado[t >> 1] = j + 1;
+            }
+        }
+    }
+    da
+}
+
+/// Si lo que da el paso `j` sale de una cuenta con lo que valía `x`. `cuenta`: si ya se ha pasado por alguna. Las que no dan
+/// más de lo que reciben, como `&` o `%`, no hacen crecer nada. `desde`: el primer paso del bloque.
+fn viene_de(
+    m: ref Mir,
+    a: ref Analisis,
+    x: U32,
+    j: U64,
+    cuenta: Bool,
+    dado: ref List[U64],
+    desde: U64,
+    hondo: U64,
+) -> Bool {
+    let p = ref m.pasos[j];
+    let crece = p.hace == Hace.Cuenta and p.dato not in [3, 4, 8, 12, 13, 14];
+    if not crece and p.hace not in [Hace.Usa, Hace.Convierte, Hace.Recorta] { return false; }
+    for k in p.primero..p.primero + p.cuantos {
+        let Some(t) = cosa(ref m, ref a, m.args[k].n) else { continue; };
+        if t >> 1 == x {
+            if cuenta or crece { return true; }
+            continue;
+        }
+        let antes = dado[t >> 1];
+        if hondo == 0 or antes <= desde { continue; }
+        if viene_de(ref m, ref a, x, antes - 1, cuenta or crece, ref dado, desde, hondo - 1) { return true; }
+    }
+    false
+}
+
+/// La lista a la que un paso le cambia el largo poco a poco. Lo que cambia una llamada, u otra operación, se olvida en el
+/// acto.
+fn alarga(m: ref Mir, a: ref Analisis, p: ref Paso) -> Option[U32] {
+    if p.hace != Hace.Metodo or p.dato not in [a.push, a.pop, a.empuja] { return None; }
+    let Some(t) = cosa(ref m, ref a, m.args[p.primero].n) else { return None; };
+    Some(t >> 1)
+}
+
+fn los_de(l: ref Listas, k: U64) -> List[U64] effects { alloc } {
+    let mut da: List[U64] = [];
+    let mut j = l.primero[k];
+    while j != 0 {
+        da.push(l.todos[j - 1].vale);
+        j = l.todos[j - 1].sigue;
+    }
+    da
+}
+
+/// Apunta las variables que cambia un bloque.
+fn cambian(m: ref Mir, a: ref Analisis, k: U64, bits: mut List[U64]) {
+    let b = ref m.bloques[a.bloques + k];
+    for j in b.desde..b.hasta {
+        let p = ref m.pasos[j];
+        if p.en == 0 or p.hace in [Hace.Marca, Hace.SueltaSi, Hace.Suelta] { continue; }
+        if let Some(x) = cosa(ref m, ref a, p.en) { apunta(mut bits, x >> 1); }
+        if let Some(l) = alarga(ref m, ref a, ref p) { apunta(mut bits, l); }
+    }
+}
+
 /// Un bloque al que se va, con lo que se sabe al llegar.
 type Va {
-    a: U32,
+    a: U64,
     e: Estado,
 }
 
 /// A dónde se va al acabar un bloque.
-fn siguientes(m: ref Mir, a: ref Analisis, k: U32, e: ref Estado, s: mut Marcas) -> List[Va] effects { alloc } {
-    let b = ref m.bloques[k];
-    if b.fin in [Fin.Nunca, Fin.Devuelve] { return []; }
-    if b.fin == Fin.Salta { return [Va { a: b.a, e: e.copy() }]; }
-    if b.fin == Fin.Si and m.operandos[b.mira].es == Es.Logico {
-        return [Va { a: if m.operandos[b.mira].dato == 1 { b.a } else { b.b }, e: e.copy() }];
+fn siguientes(m: ref Mir, a: ref Analisis, k: U64, e: ref Estado, s: mut Marcas) -> List[Va] effects { alloc } {
+    let b = ref m.bloques[a.bloques + k];
+    let mut van: List[Va] = [];
+    for otro in a_donde(ref m, ref a, k) { van.push(Va { a: otro, e: e.copy() }); }
+    if b.fin != Fin.Si { return van; }
+    if m.operandos[b.mira].es == Es.Logico {
+        return [Va { a: van[if m.operandos[b.mira].dato == 1 { 0 } else { 1 }].a, e: e.copy() }];
     }
-    let mut una = Va { a: b.a, e: e.copy() };
-    let mut otra = Va { a: b.b, e: e.copy() };
-    if b.fin == Fin.Si {
-        if let Some(x) = cosa(ref m, ref a, b.mira) {
-            match condicion_de(ref e, x >> 1) {
-                Some(j) => {
-                    aplica(ref m, ref a, mut una.e, ref e.condiciones[j].si, mut s);
-                    aplica(ref m, ref a, mut otra.e, ref e.condiciones[j].no, mut s);
-                },
-                None => {},
-            };
-        }
+    if let Some(x) = cosa(ref m, ref a, b.mira) {
+        match condicion_de(ref e, x >> 1) {
+            Some(j) => {
+                aplica(ref m, ref a, mut van[0].e, ref e.condiciones[j].si, mut s);
+                aplica(ref m, ref a, mut van[1].e, ref e.condiciones[j].no, mut s);
+            },
+            None => {},
+        };
     }
-    [una, otra]
+    van
 }
 
-/// Las comprobaciones de una función que nunca fallan.
-fn de_funcion(m: ref Mir, a: ref Analisis, f: ref Funcion) -> List[U32] effects { alloc } {
-    let ancho: U64 = (a.hay + 63) / 64;
-    let viven = vivas(ref m, ref a, ref f);
-    let cosas: U64 = a.hay;
-    let mut s = hechos.marcas(cosas * 2);
-    let mut entradas: List[Estado] = [];
-    let mut llega: List[Bool] = [];
-    let mut cambios: List[U64] = [];
-    // Donde vuelve un bucle. Toda vuelta pasa por alguno, y basta con ensanchar ahí.
-    let mut vuelven: List[Bool] = [];
-    let mut pendientes: List[Bool] = [];
-    for _k in f.bloques..f.hasta_bloque {
-        entradas.push(nada());
-        llega.push(false);
-        cambios.push(0);
-        vuelven.push(false);
-        pendientes.push(false);
+/// Lo que se sabe al llegar a cada bloque, si se llega, y lo que hizo falta para saberlo.
+type Fijo {
+    entradas: List[Option[Estado]],
+    /// Si hubo que dar por perdido algo que quizá se pueda saber.
+    ensanchado: Bool,
+    orden: List[U64],
+    /// En qué puesto de `orden` está cada bloque.
+    puesto: List[U64],
+    viven: Listas,
+}
+
+/// Lo que se sabe al salir de un bloque si se entra con `e`, según a cuál se vaya. Si `mira`, apunta en `sobran` las
+/// comprobaciones que nunca fallan.
+fn salidas(
+    m: ref Mir,
+    a: ref Analisis,
+    viven: ref Listas,
+    k: U64,
+    e: mut Estado,
+    mira: Bool,
+    sobran: mut List[U32],
+    s: mut Marcas,
+) -> List[Va] effects { alloc } {
+    if e.muerto { return []; }
+    let b = ref m.bloques[a.bloques + k];
+    for j in b.desde..b.hasta {
+        if mira and sobra(ref m, ref a, ref e, ref m.pasos[j], mut s) { sobran.push(j); }
+        paso(ref m, ref a, mut e, ref m.pasos[j], mut s);
     }
-    for k in f.bloques..f.hasta_bloque {
-        let b = ref m.bloques[k];
-        if b.fin in [Fin.Nunca, Fin.Devuelve] { continue; }
-        if b.a <= k { vuelven[b.a - f.bloques] = true; }
-        if b.fin != Fin.Salta and b.b <= k { vuelven[b.b - f.bloques] = true; }
-    }
-    // Un parámetro de un tipo con condición ya se comprobó en la llamada.
+    let mut van = siguientes(ref m, ref a, k, ref e, mut s);
+    for mut va in van { poda(ref m, ref a, mut va.e, ref viven, va.a, (a.hay + 63) / 64, mut s); }
+    van
+}
+
+/// Lo que se sabe al empezar la función: un parámetro de un tipo con condición ya se comprobó en la llamada.
+fn al_empezar(m: ref Mir, a: ref Analisis, params: U32) -> Estado effects { alloc } {
     let mut inicio = nada();
-    for x in 0..f.params {
+    for x in 0..params {
         let son = de_refinado(ref a, su_tipo(ref m, ref a, x));
         if son.is_some() { fija(ref m, ref a, mut inicio, x, son); }
     }
-    entradas[0] = inicio;
-    llega[0] = true;
+    inicio
+}
+
+/// Lo que se sabe al entrar en cada bloque. Nada, si no se asienta.
+fn punto_fijo(m: ref Mir, a: ref Analisis, f: ref Funcion, s: mut Marcas) -> Option[Fijo] effects { alloc } {
+    let cuantos: U64 = f.hasta_bloque - f.bloques;
+    let viven = vivas(ref m, ref a, ref f);
+    let orden = en_orden(ref m, ref a, cuantos);
+    let mut puesto: List[U64] = [0; cuantos];
+    for i, k in orden { puesto[k] = i; }
+    // Donde vuelve un bucle, lo que cambia dentro. Toda vuelta pasa por alguno, y basta con ensanchar ahí.
+    let vuelven = bucles(ref m, ref a, ref orden, ref puesto);
+    let crecen = crecen(ref m, ref a, cuantos);
+    let mut ensanchado = false;
+    let mut entradas: List[Option[Estado]] = [];
+    for _k in puesto { entradas.push(None); }
+    entradas[0] = Some(al_empezar(ref m, ref a, f.params));
+    let mut cambios: List[U64] = [0; cuantos];
+    let mut nadie: List[U32] = [];
     // Siempre el primero que quede: así un bucle se asienta antes de seguir por lo que va detrás.
-    let mut k: U64 = 0;
+    let mut pendientes: List[Bool] = [false; orden.len()];
     pendientes[0] = true;
+    let mut i: U64 = 0;
     let mut van: U64 = 0;
-    while k < pendientes.len() {
-        if not pendientes[k] {
-            k += 1;
+    while i < pendientes.len() {
+        if not pendientes[i] {
+            i += 1;
             continue;
         }
-        pendientes[k] = false;
-        let mut otra_vez = k + 1;
+        pendientes[i] = false;
+        let mut otra_vez = i + 1;
         van += 1;
-        if van > vueltas() { return []; }
-        let mut e = entradas[k].copy();
-        if e.muerto { continue; }
-        let b = ref m.bloques[f.bloques + k];
-        for j in b.desde..b.hasta { paso(ref m, ref a, mut e, ref m.pasos[j], mut s); }
-        for va in siguientes(ref m, ref a, f.bloques + k, ref e, mut s) {
-            let otro: U64 = va.a - f.bloques;
-            let mut nueva = va.e.copy();
-            poda(ref m, ref a, mut nueva, ref viven, otro, ancho, mut s);
-            if llega[otro] {
-                nueva = une(ref m, ref entradas[otro], ref nueva, mut s);
-                if iguales(ref m, ref entradas[otro], ref nueva) { continue; }
+        if van > vueltas() { return None; }
+        let mut e = de_entrada(ref entradas[orden[i]]);
+        for va in salidas(ref m, ref a, ref viven, orden[i], mut e, false, mut nadie, mut s) {
+            let nueva = con_otro(ref m, ref entradas[va.a], ref va.e, mut s);
+            if es_la_misma(ref m, ref entradas[va.a], ref nueva) { continue; }
+            cambios[va.a] += 1;
+            let mut queda = nueva;
+            if not vuelven[va.a].is_empty() and entradas[va.a].is_some() {
+                let mut cuales = vuelven[va.a].copy();
+                if cambios[va.a] <= antes_de_ensanchar() { for j in 0..cuales.len() { cuales[j] &= crecen[j]; } }
+                if let Some(vieja) = entradas[va.a] { ensancha(ref m, ref a, ref vieja, mut queda, ref cuales); }
+                ensanchado = true;
+                if es_la_misma(ref m, ref entradas[va.a], ref queda) { continue; }
             }
-            cambios[otro] += 1;
-            if vuelven[otro] and cambios[otro] > antes_de_ensanchar() and llega[otro] {
-                ensancha(ref m, ref a, ref entradas[otro], mut nueva);
-                if iguales(ref m, ref entradas[otro], ref nueva) { continue; }
+            entradas[va.a] = Some(queda);
+            pendientes[puesto[va.a]] = true;
+            otra_vez = otra_vez.min(puesto[va.a]);
+        }
+        i = otra_vez;
+    }
+    Some(Fijo { entradas, ensanchado, orden, puesto, viven })
+}
+
+fn de_entrada(e: ref Option[Estado]) -> Estado effects { alloc } {
+    match e {
+        Some(e) => e.copy(),
+        None => Estado { cotas: [], hechos: [], condiciones: [], guardan: [], muerto: true },
+    }
+}
+
+/// Lo que se sabía de un bloque, si ya se había llegado, junto con lo que llega ahora.
+fn con_otro(m: ref Mir, ya: ref Option[Estado], e: ref Estado, s: mut Marcas) -> Estado effects { alloc } {
+    match ya { Some(ya) => une(ref m, ref ya, ref e, mut s), None => e.copy() }
+}
+
+fn es_la_misma(m: ref Mir, ya: ref Option[Estado], e: ref Estado) -> Bool {
+    match ya { Some(ya) => iguales(ref m, ref ya, ref e), None => false }
+}
+
+/// Las comprobaciones de una función que nunca fallan.
+///
+/// Si algo se ensanchó, se miran con lo que sale de verdad de cada bloque, ya sin ensanchar: en `while k < 7 { k += 1; }`
+/// `k` se ensanchó hasta el límite de su tipo, y así se sabe que acaba en 7. Con una pasada basta.
+fn de_funcion(m: ref Mir, a: ref Analisis, f: ref Funcion) -> List[U32] effects { alloc } {
+    let mut s = hechos.marcas(a.hay * 2);
+    let mut sobran: List[U32] = [];
+    let Some(fijo) = punto_fijo(ref m, ref a, ref f, mut s) else { return sobran; };
+    let mut nuevas: List[Option[Estado]] = [];
+    if fijo.ensanchado {
+        for _k in fijo.puesto { nuevas.push(None); }
+        nuevas[0] = Some(al_empezar(ref m, ref a, f.params));
+        // Lo que llega dando la vuelta sale de lo que ya se sabía.
+        for k in fijo.orden {
+            let mut vuelve = false;
+            for otro in a_donde(ref m, ref a, k) { if fijo.puesto[otro] <= fijo.puesto[k] { vuelve = true; } }
+            if not vuelve { continue; }
+            let mut e = de_entrada(ref fijo.entradas[k]);
+            for va in salidas(ref m, ref a, ref fijo.viven, k, mut e, false, mut sobran, mut s) {
+                if fijo.puesto[va.a] > fijo.puesto[k] { continue; }
+                let una = con_otro(ref m, ref nuevas[va.a], ref va.e, mut s);
+                nuevas[va.a] = Some(una);
             }
-            entradas[otro] = nueva;
-            llega[otro] = true;
-            pendientes[otro] = true;
-            otra_vez = otra_vez.min(otro);
-        }
-        k = otra_vez;
-    }
-    let mut da: List[U32] = [];
-    for k in 0..entradas.len() {
-        if not llega[k] or entradas[k].muerto { continue; }
-        let mut e = entradas[k].copy();
-        let b = ref m.bloques[f.bloques + k];
-        for j in b.desde..b.hasta {
-            if sobra(ref m, ref a, ref e, ref m.pasos[j], mut s) { da.push(j); }
-            paso(ref m, ref a, mut e, ref m.pasos[j], mut s);
         }
     }
-    da
+    for k in fijo.orden {
+        let mut e = if fijo.ensanchado { de_entrada(ref nuevas[k]) } else { de_entrada(ref fijo.entradas[k]) };
+        for va in salidas(ref m, ref a, ref fijo.viven, k, mut e, true, mut sobran, mut s) {
+            if not fijo.ensanchado or fijo.puesto[va.a] <= fijo.puesto[k] { continue; }
+            let una = con_otro(ref m, ref nuevas[va.a], ref va.e, mut s);
+            nuevas[va.a] = Some(una);
+        }
+    }
+    sobran
 }
 
 /// Quita de un programa las comprobaciones que nunca fallan, y dice cuántas eran.
