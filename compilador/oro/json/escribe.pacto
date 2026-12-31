@@ -1,0 +1,82 @@
+module compilador.oro.json.escribe level 1
+
+// Lo que se escribe, lo que se saca de un objeto y que ir y volver no cambia nada.
+use bibliotecas.json
+use bibliotecas.json.{Campo, Json}
+
+fn ve(c: ref Key[Console], j: ref Json, clave: Text) effects { console.print, alloc } {
+    let t = json.texto(ref j, ref clave);
+    let n = json.entero(ref j, ref clave);
+    let x = json.decimal(ref j, ref clave);
+    let si = json.logico(ref j, ref clave);
+    c.print(f"{clave}: {json.tiene(ref j, ref clave)} {t} {n} {x} {si}");
+}
+
+/// Un valor cualquiera, con cosas dentro si queda hueco.
+fn cualquiera(s: mut U64, hondo: U64) -> Json effects { alloc } {
+    s = (s * 1103515245 + 12345) % 4294967291;
+    let letras = "añ\"\\\n\t\0/🎵 z\r";
+    match s / 7 % (if hondo > 3 { 5 } else { 7 }) {
+        0 => Json.Nulo,
+        1 => Json.Logico(s % 2 == 0),
+        2 => {
+            let n: I64 = s % 200000;
+            Json.Entero((n - 100000) * 92233720368547)
+        },
+        3 => Json.Decimal((s % 1000003).to_f64() / 997.0 - 300.0),
+        4 => {
+            let b = letras.bytes();
+            let n = s % 5;
+            Json.Texto(f"{letras}{b[n]}{n}")
+        },
+        5 => {
+            let mut l: List[Json] = [];
+            for _k in 0..s % 4 { l.push(cualquiera(mut s, hondo + 1)); }
+            Json.Lista(l)
+        },
+        _ => {
+            let mut l: List[Campo] = [];
+            for k in 0..s % 5 { l.push(Campo { clave: f"clave \"{k}\"", valor: cualquiera(mut s, hondo + 1) }); }
+            Json.Objeto(l)
+        },
+    }
+}
+
+fn main(consola: Key[Console]) effects { console.print, alloc } {
+    let nada = 1.0e308 * 10.0;
+    let j = Json.Objeto([
+        Campo { clave: "nombre", valor: Json.Texto("Ada \"la primera\"\n\\") },
+        Campo { clave: "edad", valor: Json.Entero(36) },
+        Campo { clave: "altura", valor: Json.Decimal(1.65) },
+        Campo { clave: "activa", valor: Json.Logico(true) },
+        Campo { clave: "jefa", valor: Json.Nulo },
+        Campo {
+            clave: "raros",
+            valor: Json.Lista([Json.Decimal(nada), Json.Decimal(-nada), Json.Decimal(nada - nada), Json.Decimal(-0.0)]),
+        },
+        Campo { clave: "edad", valor: Json.Entero(37) },
+    ]);
+    consola.print(json.escribe(ref j));
+    for clave in ["nombre", "edad", "altura", "activa", "jefa", "raros", "otra"] {
+        ve(ref consola, ref j, clave.copy());
+    }
+    ve(ref consola, ref Json.Nulo, "x");
+    let raros = json.en(ref j, ref "raros");
+    consola.print(json.escribe(ref raros));
+    let mut s: U64 = 2027;
+    let mut mal: U64 = 0;
+    let mut bytes: U64 = 0;
+    for _k in 0..2000 {
+        let j = cualquiera(mut s, 0);
+        let t = json.escribe(ref j);
+        bytes += t.byte_len();
+        match json.lee_texto(ref t) {
+            Ok(otro) => { if otro != j { mal += 1; } },
+            Err(f) => {
+                consola.print(f"{f.linea}:{f.columna} {f.que}: {t}");
+                mal += 1;
+            },
+        }
+    }
+    consola.print(f"{bytes} bytes, {mal} distintos");
+}

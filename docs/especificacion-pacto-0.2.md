@@ -247,6 +247,7 @@ fn main(red: Key[Listen]) -> Result[(), NetError] effects { net.listen, alloc } 
 ```
 
 - **Para HTTP está `bibliotecas/http.pacto`**, que convierte esos eventos en peticiones y las respuestas en bytes.
+- **Para JSON está `bibliotecas/json.pacto`**, que lee y escribe. Lo que llega de fuera nunca para el programa: si no es JSON, da la línea, la columna y por qué.
 - **`send` no espera.** Lo que no cabe se guarda y sale según se pueda. `close` cierra cuando se ha mandado lo pendiente.
 - **`Closed` quiere decir que el otro no va a mandar más.** Lo que se le mande antes del siguiente `wait` aún le llega. Una conexión que cierra el programa no da `Closed`.
 - **Los límites los pone el sistema**, para que nadie de fuera agote la memoria: 1024 conexiones a la vez, 64 KB de cada una en cada `wait` y 1 MB esperando a salir. A quien no lee y se le manda más, se le cierra; una respuesta de más de 1 MB sí cabe si no hay nada delante.

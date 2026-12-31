@@ -1,0 +1,48 @@
+module compilador.oro.json.lee level 1
+
+// Qué es JSON y qué no, y dónde está lo que está mal.
+use bibliotecas.json
+
+fn cuenta(t: ref Text) -> Text effects { alloc } {
+    match json.lee_texto(ref t) { Ok(j) => json.escribe(ref j), Err(f) => f"{f.linea}:{f.columna} {f.que}" }
+}
+
+fn anidado(n: U64) -> Text effects { alloc } {
+    let mut l: List[U8] = [];
+    for _k in 0..n { l.push(91); }
+    for _k in 0..n { l.push(93); }
+    l.utf8().unwrap_or("")
+}
+
+fn main(consola: Key[Console]) effects { console.print, alloc } {
+    let bien = [
+        "null", "true", " false ", "0", "-0", "-1", "12", "9223372036854775807", "-9223372036854775808",
+        "9223372036854775808", "-9223372036854775809", "123456789012345678901234567890", "1.5", "-0.0", "1e3", "1E-2",
+        "2.50e+1", "1e-999", "\"\"", "\"hola\"", "\"año 🎵\"", "\"a\\\"b\\\\c\\/d\"", "\"\\b\\f\\n\\r\\t\"",
+        "\"\\u00e1\\u20AC\\ud83c\\udfb5\\u0041\"", "\"a\\u0000b\"", "[]", "[ ]", "{}", "{ }", "[1,2 , 3]",
+        "[[],[[]],{}]", "{\"a\":1,\"b\":[true,null],\"\":{\"c\":\"d\"}}", "\r\n\t{\n \"a\" : 1 ,\n \"a\" : 2\n}\n",
+    ];
+    for t in bien { consola.print(cuenta(ref t)); }
+    let mal = [
+        "", "  ", "nul", "nulls", "True", "+1", "01", "-01", "1.", ".5", "-", "1e", "1e+", "0x10", "1_000", "NaN",
+        "Infinity", "1e400", "\"", "\"a", "\"a\nb\"", "\"\t\"", "\"\\x\"", "\"\\", "\"\\u12\"", "\"\\u12g4\"",
+        "\"\\ud800\"", "\"\\udc00\"", "\"\\ud800\\u0041\"", "\"\\ud800\\", "'a'", "[", "[1", "[1,", "[1,]", "[,1]",
+        "[1 2]", "[1}", "{", "{\"a\"", "{\"a\":", "{\"a\":1", "{\"a\":1,}", "{a:1}", "{\"a\" 1}", "{1:1}",
+        "{\"a\":1 \"b\":2}", "1 2", "[1] x", "{\n  \"a\": 1,\n  \"b\": tru\n}", "/* no */ 1", "[1] // no", "﻿1",
+    ];
+    for t in mal { consola.print(cuenta(ref t)); }
+    // Unos bytes que no son UTF-8, y una letra que solo ocupa de más.
+    let raros: List[List[U8]] = [
+        [34, 255, 34],
+        [34, 192, 128, 34],
+        [34, 237, 160, 128, 34],
+        [123, 34, 97, 34, 58, 254, 125],
+    ];
+    for l in raros { match json.lee(ref l) { Ok(_) => consola.print("no debería"), Err(f) => consola.print(f.que) } }
+    for n in [200, 201, 100000] {
+        let t = anidado(n);
+        match json.lee_texto(
+            ref t,
+        ) { Ok(_) => consola.print(f"{n}: cabe"), Err(f) => consola.print(f"{n}: {f.columna} {f.que}") }
+    }
+}
