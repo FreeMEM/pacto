@@ -60,18 +60,12 @@ pub fn pide(args: ref List[Text]) -> Result[Pedida, Text] effects { alloc } {
 // --- acortar lo que falla ---
 
 /// Si con esos números falla lo mismo y en el mismo sitio.
-fn falla_igual(
-    b: mut Banco,
-    f: ref Probada,
-    dados: List[U64],
-    como: ref Fallo,
-    reloj: ref Key[Clock],
-) -> Bool effects { alloc, clock.read } {
+fn falla_igual(b: mut Banco, f: ref Probada, dados: List[U64], como: ref Fallo) -> Bool effects { alloc } {
     if b.queda == 0 { return false; }
     b.queda -= 1;
     b.repite = true;
     b.dados = dados;
-    match banco.caso(mut b, ref f, ref reloj) {
+    match banco.caso(mut b, ref f) {
         Caso.Falla(x) => x.codigo == como.codigo and x.ficha == como.ficha,
         Caso.Largo => {
             // Uno de estos gasta como muchos.
@@ -90,17 +84,9 @@ fn con(dados: ref List[U64], i: U64, x: U64, j: U64, y: U64) -> List[U64] effect
 }
 
 /// Baja el número `i`, y con él el `j`, que vale lo mismo: hay fallos que piden dos iguales. Pueden ser el mismo.
-fn baja(
-    b: mut Banco,
-    f: ref Probada,
-    mejor: mut List[U64],
-    i: U64,
-    j: U64,
-    como: ref Fallo,
-    reloj: ref Key[Clock],
-) effects { alloc, clock.read } {
+fn baja(b: mut Banco, f: ref Probada, mejor: mut List[U64], i: U64, j: U64, como: ref Fallo) effects { alloc } {
     let cero = con(ref mejor, i, 0, j, 0);
-    if falla_igual(mut b, ref f, cero.copy(), ref como, ref reloj) {
+    if falla_igual(mut b, ref f, cero.copy(), ref como) {
         mejor = cero;
         return;
     }
@@ -109,24 +95,16 @@ fn baja(
     while mejor[i] - no > 1 {
         let medio = no + (mejor[i] - no) / 2;
         let otro = con(ref mejor, i, medio, j, medio);
-        if falla_igual(mut b, ref f, otro.copy(), ref como, ref reloj) { mejor = otro; } else { no = medio; }
+        if falla_igual(mut b, ref f, otro.copy(), ref como) { mejor = otro; } else { no = medio; }
     }
 }
 
 /// Pasa al número `j` lo que se pueda del `i`: si lo que importa es cuánto suman, uno se queda en nada.
-fn pasa(
-    b: mut Banco,
-    f: ref Probada,
-    mejor: mut List[U64],
-    i: U64,
-    j: U64,
-    como: ref Fallo,
-    reloj: ref Key[Clock],
-) effects { alloc, clock.read } {
+fn pasa(b: mut Banco, f: ref Probada, mejor: mut List[U64], i: U64, j: U64, como: ref Fallo) effects { alloc } {
     let mut cuanto = mejor[i];
     while cuanto > 0 {
         let otro = con(ref mejor, i, mejor[i] - cuanto, j, mejor[j] +% cuanto);
-        if falla_igual(mut b, ref f, otro.copy(), ref como, ref reloj) {
+        if falla_igual(mut b, ref f, otro.copy(), ref como) {
             mejor = otro;
             if cuanto > mejor[i] { cuanto = mejor[i]; }
         } else {
@@ -136,12 +114,7 @@ fn pasa(
 }
 
 /// Los números más cortos y más pequeños con los que falla igual.
-fn encoge(
-    b: mut Banco,
-    f: ref Probada,
-    como: ref Fallo,
-    reloj: ref Key[Clock],
-) -> List[U64] effects { alloc, clock.read } {
+fn encoge(b: mut Banco, f: ref Probada, como: ref Fallo) -> List[U64] effects { alloc } {
     let mut mejor = b.dados.copy();
     b.queda = 5000;
     let mut cambia = true;
@@ -153,7 +126,7 @@ fn encoge(
                 i -= 1;
                 if i + cuantos > mejor.len() { continue; }
                 let menos = mejor[0..i] + mejor[i + cuantos..mejor.len()];
-                if falla_igual(mut b, ref f, menos.copy(), ref como, ref reloj) {
+                if falla_igual(mut b, ref f, menos.copy(), ref como) {
                     mejor = menos;
                     cambia = true;
                 }
@@ -163,8 +136,8 @@ fn encoge(
             let antes = mejor[i];
             for j in i..mejor.len() {
                 if mejor[i] == 0 { break; }
-                if mejor[j] == mejor[i] { baja(mut b, ref f, mut mejor, i, j, ref como, ref reloj); }
-                if j > i and j < i + 6 and mejor[j] > 1 { pasa(mut b, ref f, mut mejor, i, j, ref como, ref reloj); }
+                if mejor[j] == mejor[i] { baja(mut b, ref f, mut mejor, i, j, ref como); }
+                if j > i and j < i + 6 and mejor[j] > 1 { pasa(mut b, ref f, mut mejor, i, j, ref como); }
             }
             if mejor[i] != antes { cambia = true; }
         }
@@ -174,48 +147,77 @@ fn encoge(
 
 // --- contarlo ---
 
-/// Cómo ha ido una función: si ha ido bien, y si han acabado todos sus casos.
-type Ido {
-    bien: Bool,
-    acaba: Bool,
+/// Cómo han ido unos cuantos casos de una función.
+type Tanda {
+    funcion: U64,
+    /// Cuál es, de las de esa función: cada una tiene su azar.
+    cual: U64,
+    bien: U64,
+    largos: U64,
+    /// Si han salido demasiadas entradas que no cumplen el `requires`.
+    pocas: Bool,
+    /// Lo que hay que escribir si ha fallado algo.
+    falla: List[Text],
 }
 
-/// Prueba una función y dice cómo ha ido.
-fn prueba_una(
-    b: mut Banco,
-    f: ref Probada,
-    casos: U64,
-    i: ref Informe,
-    out: ref Key[Console],
-    reloj: ref Key[Clock],
-) -> Ido effects { alloc, clock.read, console.print } {
-    let mut bien: U64 = 0;
-    let mut largos: U64 = 0;
+fn tanda(funcion: U64, cual: U64) -> Tanda {
+    Tanda { funcion: funcion, cual: cual, bien: 0, largos: 0, pocas: false, falla: [] }
+}
+
+/// Hace los casos de una tanda, hasta que falla uno.
+fn haz(b: mut Banco, t: mut Tanda, f: ref Probada, casos: U64, i: ref Informe) effects { alloc } {
     let mut fuera: U64 = 0;
-    while bien + largos < casos and largos < 100 and fuera / 20 < casos {
-        match banco.caso(mut b, ref f, ref reloj) {
-            Caso.Bien => { bien += 1; },
-            Caso.Largo => { largos += 1; },
+    let hasta = b.pasan + casos;
+    while if b.recorre { b.pasan < hasta } else { t.bien + t.largos < casos and t.largos < 10 } {
+        if fuera / 20 >= casos and not b.recorre {
+            t.pocas = true;
+            return;
+        }
+        match banco.caso(mut b, ref f) {
+            Caso.Bien => { t.bien += 1; },
+            Caso.Largo => { t.largos += 1; },
             Caso.NoVale => { fuera += 1; },
+            Caso.Fin => { return; },
             Caso.Falla(como) => {
-                let dados = encoge(mut b, ref f, ref como, ref reloj);
-                out.print(f"{f.nombre}: FALLA con");
+                b.recorre = false;
+                let dados = encoge(mut b, ref f, ref como);
+                t.falla = [f"{f.nombre}: FALLA con"];
                 b.repite = true;
                 b.dados = dados;
-                banco.prepara(mut b, ref f, ref reloj);
+                banco.prepara(mut b, ref f);
                 for k in 0..f.params.len() {
-                    out.print(f"  {f.params[k]} = {banco.escribe(ref b.q, ref b.q.pila[k])}");
+                    t.falla.push(f"  {f.params[k]} = {banco.escribe(ref b.q, ref b.q.pila[k])}");
                 }
-                match maquina.llama(mut b.q, f.cual, f.tipos.len(), banco.tope(), ref reloj) {
+                match maquina.llama(mut b.q, f.cual, f.tipos.len(), banco.tope()) {
                     Salio.Falla(x, _) => {
                         let nota = traza.de_fallo(ref b.q.p.t.c, ref x);
-                        for l in informe.una_en_texto(ref i, ref nota, "fallo en ejecución") { out.print(l); }
+                        for l in informe.una_en_texto(ref i, ref nota, "fallo en ejecución") { t.falla.push(l.copy()); }
                     },
                     _ => {},
                 }
-                return Ido { bien: false, acaba: false };
+                return;
             },
         }
+    }
+}
+
+/// Cómo ha ido una función: si ha ido bien, y lo que hay que escribir.
+type Ida {
+    bien: Bool,
+    dice: List[Text],
+}
+
+/// Junta las tandas de una función. Si han fallado varias, cuenta la primera.
+fn junta(son: ref List[Tanda], funcion: U64, nombre: ref Text, todas: Bool) -> Ida effects { alloc } {
+    let mut bien: U64 = 0;
+    let mut largos: U64 = 0;
+    let mut pocas = false;
+    for t in son {
+        if t.funcion != funcion { continue; }
+        if not t.falla.is_empty() { return Ida { bien: false, dice: t.falla.copy() }; }
+        bien += t.bien;
+        largos += t.largos;
+        if t.pocas { pocas = true; }
     }
     if bien == 0 {
         let por = if largos > 0 {
@@ -223,14 +225,15 @@ fn prueba_una(
         } else {
             "no doy con ninguna entrada que cumpla su 'requires'"
         };
-        out.print(f"{f.nombre}: sin probar, {por}");
-        return Ido { bien: false, acaba: false };
+        return Ida { bien: false, dice: [f"{nombre}: sin probar, {por}"] };
     }
+    let son = if not todas { f"{bien} casos" }
+        else if bien == 1 { "el único caso que hay" }
+        else { f"los {bien} casos que hay" };
     let mut mas = "";
     if largos > 0 { mas += f"; otros {largos} no acaban pronto"; }
-    if bien + largos < casos and largos < 100 { mas += "; las demás entradas no cumplen su 'requires'"; }
-    out.print(f"{f.nombre}: bien, {bien} casos{mas}");
-    Ido { bien: true, acaba: largos == 0 }
+    if pocas { mas += "; las demás entradas no cumplen su 'requires'"; }
+    Ida { bien: true, dice: [f"{nombre}: bien, {son}{mas}"] }
 }
 
 /// Las funciones de este fichero que prometen algo.
@@ -246,7 +249,7 @@ fn prometen(t: mut Tipador) -> List[Probada] effects { alloc } {
         }
         if not promete { continue; }
         let suyo = base.nombre(mut t.c, n);
-        let mut f = Probada { nombre: base.texto(ref t.c, suyo), params: [], tipos: [], cual: 0, no: "" };
+        let mut f = Probada { nombre: base.texto(ref t.c, suyo), params: [], tipos: [], cual: 0, no: "", hay: 0 };
         if not base.params_de(ref t.c, n).is_empty() { f.no = "es genérica: prueba una que la use con un tipo"; }
         let recibe = base.hijo(ref t.c, n, 2);
         for k in 0..base.cuantos(ref t.c, recibe) {
@@ -260,6 +263,7 @@ fn prometen(t: mut Tipador) -> List[Probada] effects { alloc } {
         }
         if f.no == "" {
             f.cual = van;
+            f.hay = banco.de_todos(mut t, f.tipos.copy());
             van += 1;
         }
         da.push(f);
@@ -274,8 +278,7 @@ fn de_programa(
     en: ref Text,
     out: ref Key[Console],
     leer: ref Key[FsRead],
-    reloj: ref Key[Clock],
-) -> U8 effects { alloc, console.print, fs.read, clock.read } {
+) -> U8 effects { alloc, par, console.print, fs.read } {
     let Some(fuente) = modulos.lee(ref en, ref ruta, ref leer) else {
         out.print_error(f"no puedo leer {ruta}");
         return 1;
@@ -296,7 +299,7 @@ fn de_programa(
                     return 2;
                 }
             }
-            return de_tipado(t, ref q, ref ruta, ref i, exige, ref out, ref reloj);
+            return de_tipado(t, ref q, ref ruta, ref i, exige, ref out);
         }
     }
     for l in informe.en_texto(ref i) { out.print_error(l); }
@@ -310,8 +313,7 @@ fn de_tipado(
     i: ref Informe,
     exige: Bool,
     out: ref Key[Console],
-    reloj: ref Key[Clock],
-) -> U8 effects { alloc, console.print, clock.read } {
+) -> U8 effects { alloc, par, console.print } {
     let mut roto: U64 = 0;
     if q.rompe != "" {
         for k in 0..i.rutas.len() { if i.rutas[k] == q.rompe { roto = k; } }
@@ -332,27 +334,47 @@ fn de_tipado(
     for f in suyas { if f.no == "" { cuales.push(f.nombre.copy()); } }
     let p = traduce.traduce(t, true, ref cuales);
     let mut b = banco.monta(p, roto);
+    // En tandas, para repartirlas entre los núcleos. Cuántas son no depende de la máquina: siempre salen las mismas entradas.
+    let mut tandas: List[Tanda] = [];
+    let cuantas: U64 = if q.casos < 160 { 1 } else { 16 };
+    for k in 0..suyas.len() {
+        if suyas[k].no == "" { for n in 0..cuantas { tandas.push(tanda(k, n)); } }
+    }
+    par for n in 0..tandas.len() with mut tandas {
+        let f = ref suyas[tandas[n].funcion];
+        let mut suyo = b.copy();
+        let cual = tandas[n].cual;
+        banco.empieza(mut suyo, ref f, q.casos, q.semilla);
+        // Si las entradas son pocas, a cada tanda le toca una parte, y a la última, lo que quede.
+        let hay = if suyo.recorre { f.hay } else { q.casos };
+        let desde = hay * cual / cuantas;
+        let casos = if suyo.recorre and cual + 1 == cuantas {
+            banco.sin_fin()
+        } else {
+            hay * (cual + 1) / cuantas - desde
+        };
+        banco.salta(mut suyo, ref f, if suyo.recorre { desde } else { cual << 32 });
+        haz(mut suyo, mut tandas[n], ref f, casos, ref i);
+    }
     let mut mal: U64 = 0;
     let mut probadas: List[Probada] = [];
-    let mut acaban: List[Bool] = [];
-    for f in suyas {
-        if f.no != "" {
-            out.print(f"{f.nombre}: sin probar, {f.no}");
+    for k in 0..suyas.len() {
+        if suyas[k].no != "" {
+            out.print(f"{suyas[k].nombre}: sin probar, {suyas[k].no}");
             if exige { mal += 1; }
             continue;
         }
-        banco.siembra(mut b, q.semilla, ref f.nombre);
-        let ido = prueba_una(mut b, ref f, q.casos, ref i, ref out, ref reloj);
-        if not ido.bien { mal += 1; }
-        probadas.push(f.copy());
-        acaban.push(ido.acaba);
+        let ida = junta(ref tandas, k, ref suyas[k].nombre, suyas[k].hay <= q.casos);
+        for l in ida.dice { out.print(l); }
+        if not ida.bien { mal += 1; }
+        probadas.push(suyas[k].copy());
     }
     if q.rompe != "" {
         if mal > 0 {
             out.print(f"no rompo {q.rompe}: antes tiene que cumplirse todo");
             return 1;
         }
-        return dice_roto(mut b, roto, ref probadas, ref acaban, ref q, ref out, ref reloj);
+        return dice_roto(mut b, roto, ref probadas, ref q, ref out);
     }
     if mal > 0 { 1 } else { 0 }
 }
@@ -362,14 +384,12 @@ fn dice_roto(
     b: mut Banco,
     cual: U64,
     suyas: ref List[Probada],
-    acaban: ref List[Bool],
     q: ref Pedida,
     out: ref Key[Console],
-    reloj: ref Key[Clock],
-) -> U8 effects { alloc, console.print, clock.read } {
+) -> U8 effects { alloc, par, console.print } {
     // Cada rotura es otra tanda entera de casos: con menos basta.
     let casos = if q.casos < 1000 { q.casos } else { 1000 };
-    let roto = rompe.rompe(mut b, cual, ref suyas, ref acaban, casos, q.semilla, ref reloj);
+    let roto = rompe.rompe(mut b, cual, ref suyas, casos, q.semilla);
     out.print(f"{q.rompe}, roto de {roto.hechas} maneras: {roto.quedan.len()} no las nota nadie");
     let mut ultima: U64 = 0;
     for r in roto.quedan { if r.linea > ultima { ultima = r.linea; } }
@@ -397,12 +417,11 @@ pub fn prueba(
     en: ref Text,
     out: ref Key[Console],
     leer: ref Key[FsRead],
-    reloj: ref Key[Clock],
-) -> U8 effects { alloc, console.print, fs.read, clock.read } {
+) -> U8 effects { alloc, par, console.print, fs.read } {
     let mut da: U8 = 0;
     for ruta in q.programas {
         if q.programas.len() > 1 { out.print(f"-- {ruta}"); }
-        let suyo = de_programa(ref q, ref ruta, ref en, ref out, ref leer, ref reloj);
+        let suyo = de_programa(ref q, ref ruta, ref en, ref out, ref leer);
         if suyo > da { da = suyo; }
     }
     da

@@ -72,6 +72,8 @@ pub type Monton {
     /// Lo que han ocupado en total los sitios que se han dado, en bytes, y lo que iba la última vez que se recogió.
     bytes: U64,
     recogido: U64,
+    /// Cuántos se dan antes de volver a recoger.
+    aguanta: U64,
     formas: List[FormaDe],
     llaves: List[Llave],
     /// Los nombres `Option`, `Result`, `Some`, `None`, `Ok` y `Err`.
@@ -93,6 +95,7 @@ pub fn nuevo(n: mut Nombres) -> Monton effects { alloc } {
         tope: 100000,
         bytes: 0,
         recogido: 0,
+        aguanta: 268435456,
         formas: [],
         llaves: [],
         opcion: nombres.numero(mut n, ref "Option"),
@@ -470,7 +473,7 @@ fn varios(m: ref Monton, n: ref Nombres, donde: U64, tope: U64, da: mut Text) ef
 // --- recoger lo que no se usa ---
 
 /// Si ya toca recoger: por cuántos sitios se han dado, o por lo que ocupan.
-pub fn toca(m: ref Monton) -> Bool { m.dados > m.tope or m.bytes - m.recogido > 268435456 }
+pub fn toca(m: ref Monton) -> Bool { m.dados > m.tope or m.bytes - m.recogido > m.aguanta }
 
 /// Empieza a recoger: después, `marca` con todo lo que se usa y `barre`.
 pub fn empieza(m: mut Monton) { m.vuelta += 1; }

@@ -457,8 +457,10 @@ fn pacto_prueba() {
     assert_eq!(prueba(&[r, "--rompe", "otro.pacto"]), (String::new(), format!("este programa no lleva otro.pacto; lleva: {r}\n"), Some(2)));
     assert_eq!(prueba(&[r, "--rompe"]).1, "--rompe pide un fichero\n");
     // Las bibliotecas, con otra semilla: lo que prometen no depende de ella.
-    let (sale, mal, codigo) = prueba(&["compilador/oro/prueba/bibliotecas.pacto", "--casos", "2000", "--semilla", "7"]);
-    assert!(codigo == Some(0) && mal.is_empty() && sale.lines().count() == 33 && sale.lines().all(|l| l.contains(": bien, ")), "{sale}{mal}");
+    for (p, cuantas) in [("bibliotecas", 33)] {
+        let (sale, mal, codigo) = prueba(&[&format!("compilador/oro/prueba/{p}.pacto"), "--casos", "2000", "--semilla", "7"]);
+        assert!(codigo == Some(0) && mal.is_empty() && sale.lines().count() == cuantas && sale.lines().all(|l| l.contains(": bien, ")), "{sale}{mal}");
+    }
 
     let d = Path::new(env!("CARGO_TARGET_TMPDIR")).join("prueba");
     std::fs::create_dir_all(&d).unwrap();
@@ -473,8 +475,26 @@ fn pacto_prueba() {
     let f = "fn f(c: ref Key[Console]) -> U64 ensures result == 1 { 1 }\nfn g(x: Bool, y: ()) -> Bool ensures result == x { x }\n";
     for (nivel, codigo) in [(1, 0), (2, 1)] {
         assert_eq!(con(&format!("module m level {nivel}\n{f}"), &["--casos", "20"]),
-                   ("f: sin probar, pide una llave\ng: bien, 20 casos\n".into(), String::new(), Some(codigo)));
+                   ("f: sin probar, pide una llave\ng: bien, los 2 casos que hay\n".into(), String::new(), Some(codigo)));
     }
+    // Si hay pocas entradas distintas, pasan todas: la que falla sale siempre, aunque solo haya una.
+    let pocas = "module m
+type Dado = U8 where value >= 1 and value <= 6
+enum Que { Nada, Uno(x: Bool), Dos(d: Option[Bool]) }
+fn dado(d: Dado) -> U8 ensures result < 6 { d }
+fn que(q: Que, b: Bool) -> Bool ensures result { true }
+fn ninguna() -> U8 ensures result == 1 { 1 }
+fn dos(a: I8, b: Bool) -> Bool ensures result { a != -77 or b }
+";
+    let (sale, mal, codigo) = con(pocas, &[]);
+    assert!(mal.is_empty() && codigo == Some(1), "{mal}");
+    for l in ["dado: FALLA con\n  d = 6\n", "que: bien, los 12 casos que hay\n", "ninguna: bien, el único caso que hay\n", "dos: FALLA con\n  a = -77\n  b = false\n"] {
+        assert!(sale.contains(l), "{l}{sale}");
+    }
+    // Da igual entre cuántos núcleos se repartan.
+    let o = |hilos: &str| Command::new(env!("CARGO_BIN_EXE_pacto")).args(["prueba", r, "--rompe", r, "--casos", "500"])
+        .env("PACTO_ORDEN", &bin).env("PACTO_HILOS", hilos).current_dir(repo()).output().unwrap().stdout;
+    assert_eq!(o("1"), o("7"));
     // En el nivel 0 los contratos no se miran al ejecutar, pero aquí sí.
     let (sale, _, codigo) = con("module m level 0\nfn g(a: U64) -> U64 ensures result == a { a / 2 }\n", &[]);
     assert!(codigo == Some(1) && sale.starts_with("g: FALLA con\n  a = 1\nfallo en ejecución[R0002]"), "{sale}");

@@ -92,6 +92,9 @@ pub type Maquina {
     hasta: U64,
     fallo: Option[Fallo],
     parado: Bool,
+    /// Con un `sello`, por qué instrucciones pasa `llama`: el sello de la última vez que ha pasado por cada una.
+    sello: U64,
+    pisadas: List[U64],
 }
 
 // --- lo que se cuenta ---
@@ -176,6 +179,9 @@ fn para(q: mut Maquina, mal: Mal, ficha: U32) effects { alloc } {
 fn interno(q: mut Maquina, mensaje: Text, ficha: U32) effects { alloc } {
     para(mut q, metodos.interno(mensaje), ficha);
 }
+
+/// Si es de las que se repiten: sin pasar por una de ellas, un programa se acaba.
+fn lleva_tiempo(que: Haz) -> Bool { que == Haz.Vuelta or que == Haz.Siguiente or que == Haz.Llama }
 
 /// Si se ha acabado el tiempo, para.
 fn mira_hora(q: mut Maquina, ficha: U32, reloj: ref Key[Clock]) -> Bool effects { alloc, clock.read } {
@@ -451,15 +457,7 @@ fn encaja(q: mut Maquina, p: U32, v: ref Valor) -> Bool {
 // --- las funciones ---
 
 /// Entra en la función `cual` con los `hay` valores de arriba.
-fn entra(
-    q: mut Maquina,
-    cual: U32,
-    hay: U64,
-    ficha: U32,
-    faltan: U32,
-    reloj: ref Key[Clock],
-) effects { alloc, clock.read } {
-    if not mira_hora(mut q, ficha, ref reloj) { return; }
+fn entra(q: mut Maquina, cual: U32, hay: U64, ficha: U32, faltan: U32) effects { alloc } {
     let como = q.p.codigo.funciones[cual].nombre;
     let suyo = nombre(ref q, como);
     let hondo = q.marcos.len();
@@ -664,7 +662,7 @@ fn bucle(q: mut Maquina, x: Entero, fin: Entero, lista: Valor) effects { alloc }
     q.bucles.push(Vueltas { pila: hay, x: x, fin: fin, lista: lista, k: 0 });
 }
 
-fn siguiente(q: mut Maquina, i: ref Instr, reloj: ref Key[Clock]) effects { alloc, clock.read } {
+fn siguiente(q: mut Maquina, i: ref Instr) effects { alloc } {
     let b = q.bucles.len() - 1;
     let es_lista = q.bucles[b].lista.clase == Clase.Lista;
     let queda = if es_lista {
@@ -676,7 +674,6 @@ fn siguiente(q: mut Maquina, i: ref Instr, reloj: ref Key[Clock]) effects { allo
         q.pc = i.b;
         return;
     }
-    if not mira_hora(mut q, i.ficha, ref reloj) { return; }
     if valores.toca(ref q.p.m) { limpia(mut q); }
     let suyo = sitio(ref q, i.a);
     if es_lista {
@@ -692,7 +689,7 @@ fn siguiente(q: mut Maquina, i: ref Instr, reloj: ref Key[Clock]) effects { allo
 // --- una instrucción ---
 
 /// Hace una instrucción que no usa ninguna llave.
-fn hace(q: mut Maquina, i: ref Instr, reloj: ref Key[Clock]) effects { alloc, clock.read } {
+fn hace(q: mut Maquina, i: ref Instr) effects { alloc } {
     match i.que {
         Haz.Constante => mete(mut q, q.p.codigo.constantes[i.a].copy()),
         Haz.Local => {
@@ -823,11 +820,8 @@ fn hace(q: mut Maquina, i: ref Instr, reloj: ref Key[Clock]) effects { alloc, cl
             let v = saca(mut q);
             bucle(mut q, enteros.natural(0), enteros.natural(0), v);
         },
-        Haz.Vuelta => {
-            if not mira_hora(mut q, i.ficha, ref reloj) { return; }
-            if valores.toca(ref q.p.m) { limpia(mut q); }
-        },
-        Haz.Siguiente => siguiente(mut q, ref i, ref reloj),
+        Haz.Vuelta => { if valores.toca(ref q.p.m) { limpia(mut q); } },
+        Haz.Siguiente => siguiente(mut q, ref i),
         Haz.Corta => {
             let hay = q.bucles[q.bucles.len() - 1].pila;
             recorta(mut q.pila, hay);
@@ -844,7 +838,7 @@ fn hace(q: mut Maquina, i: ref Instr, reloj: ref Key[Clock]) effects { alloc, cl
             let v = mira(ref q, ref d);
             mete(mut q, v);
         },
-        Haz.Llama => entra(mut q, i.a, i.b, i.ficha, i.c, ref reloj),
+        Haz.Llama => entra(mut q, i.a, i.b, i.ficha, i.c),
         Haz.SiFalta => {
             let cual = q.marcos[q.marcos.len() - 1].faltan;
             if cual == 0 or not q.p.codigo.faltan[cual - 1].contains(i.b) { q.pc = i.a; }
@@ -979,6 +973,8 @@ pub fn nueva(p: Traducido, j: Json, w: Mundo, limite: F64, hasta: U64, cuenta: B
         hasta: hasta,
         fallo: None,
         parado: false,
+        sello: 0,
+        pisadas: [],
     }
 }
 
@@ -993,23 +989,18 @@ pub enum Salio {
 
 /// Llama a la función `cual` con los `hay` valores de arriba, que se quitan, y la deja hacer `tope` instrucciones. No puede llegar
 /// a nada de fuera: no hay llaves que darle.
-pub fn llama(
-    q: mut Maquina,
-    cual: U32,
-    hay: U64,
-    tope: U64,
-    reloj: ref Key[Clock],
-) -> Salio effects { alloc, clock.read } {
+pub fn llama(q: mut Maquina, cual: U32, hay: U64, tope: U64) -> Salio effects { alloc } {
     let abajo = q.pila.len() - hay;
-    entra(mut q, cual, hay, 0, 0, ref reloj);
+    entra(mut q, cual, hay, 0, 0);
     let mut quedan = tope;
     // Un texto que se dobla en cada vuelta llena la memoria en pocas instrucciones.
-    let lleno = q.p.m.bytes + 67108864;
+    let lleno = q.p.m.bytes + 16777216;
     while not q.parado and not q.marcos.is_empty() and quedan > 0 and q.p.m.bytes < lleno {
         let i = q.p.codigo.instr[q.pc].copy();
+        if q.sello > 0 { q.pisadas[q.pc] = q.sello; }
         q.pc += 1;
         quedan -= 1;
-        hace(mut q, ref i, ref reloj);
+        hace(mut q, ref i);
     }
     let hondo = q.marcos.len();
     let fallo = q.fallo.take();
@@ -1045,14 +1036,14 @@ pub fn ejecuta(
         Ok(hay) => {
             let main = nombres.numero(mut q.p.t.c.t.nombres, ref "main");
             let ficha = base.ficha(ref q.p.t.c, base.declarada(ref q.p.t.c, main));
-            entra(mut q, 0, hay, ficha, 0, ref reloj);
+            if mira_hora(mut q, ficha, ref reloj) { entra(mut q, 0, hay, ficha, 0); }
             while not q.parado and not q.marcos.is_empty() {
                 let i = q.p.codigo.instr[q.pc].copy();
                 q.pc += 1;
                 if usa_llave(ref q, ref i) {
                     con_llave(mut q, ref i, ref leer, ref escribir, ref programas, ref reloj, ref red);
-                } else {
-                    hace(mut q, ref i, ref reloj);
+                } else if not lleva_tiempo(i.que) or mira_hora(mut q, i.ficha, ref reloj) {
+                    hace(mut q, ref i);
                 }
             }
         },
@@ -1088,6 +1079,8 @@ pub fn ejecuta(
         hasta: _,
         fallo,
         parado: _,
+        sello: _,
+        pisadas: _,
     } = q;
     da.fallo = fallo;
     let Mundo { lineas: _, leidas: _, salida, carpeta: _, puertas: _ } = w;
