@@ -77,7 +77,7 @@ Todo tipo tiene un tamaño y un significado explícitos: no hay `int` a secas, n
 - `print` y `.to_text()` escriben el número más corto que vuelve a dar el mismo valor: `1.0`, `0.1`, `1e-7`, `inf`, `NaN`.
 - Un decimal no puede ir en un patrón de `match`, ni servir de índice ni de rango.
 
-**Arrays de tamaño fijo.** `Array[T, N]` guarda N elementos en la pila, sin reservar memoria. N es un número escrito mayor que 0, y T, un tipo que se copia solo (números, `Bool`, enumeraciones sin datos u `Option` de ellos); para lo demás está `List`.
+**Arrays de tamaño fijo.** `Array[T, N]` guarda N elementos en la pila, sin reservar memoria. N es un número escrito, de 1 a 65536, y T, un tipo que se copia solo (números, `Bool`, enumeraciones sin datos u `Option` de ellos); para lo demás está `List`.
 
 ```
 fn histograma(n: U64) -> Array[U32, 8] {
@@ -176,8 +176,13 @@ Todo contacto con el exterior necesita dos cosas: una llave que el programa reci
 | `Key[Clock]` | `now_ms()` | `clock.read` | `U64` |
 | `Key[Run]` | `run(programa, opciones)` | `process.run` | `Result[Text, RunError]` |
 | `Key[Run]` | `run_with(programa, opciones, entrada)` | `process.run` | `Result[Text, RunError]` |
+| `Key[Listen]` | `listen(puerta)` | `net.listen` | `Result[(), NetError]` |
+| `Key[Listen]` | `wait(ms)` | `net.listen` | `List[NetEvent]` |
+| `Key[Listen]` | `send(con, bytes)` | `net.listen` | `Result[(), NetError]` |
+| `Key[Listen]` | `close(con)` | `net.listen` | `()` |
 | `Key[FsRead]`, `Key[FsWrite]` | `restrict(subcarpeta)` | ninguno | Una llave más limitada |
 | `Key[Run]` | `restrict(programa)` | ninguno | Una llave que solo lanza ese programa |
+| `Key[Listen]` | `restrict(puerta)` | ninguno | Una llave que solo abre esa puerta |
 
 Reglas:
 
@@ -209,6 +214,34 @@ En PactoOS cada `Key` será una llave del kernel, comprobada otra vez en ejecuci
 - **Acabar mal es un error.** Con un código distinto de 0 da `Err(RunError.Failed(code, out, err))`, con lo que escribió en la salida y en la de errores; si lo mató una señal, `code` es 128 más la señal. Los demás casos son `NotFound`, `Denied` (la llave es de otro programa) e `Invalid(reason)` (no se pudo lanzar, o lo que escribió no es UTF-8).
 - **Se limita a un programa.** `programas.restrict("clang")` da una llave que solo lanza `clang`. Pedirle otro a esa llave con `restrict` detiene el programa (R0007).
 - **El sistema no la concede si no se le pide.** Lo que se lanza tiene los permisos de quien lo lanza y no está limitado a la carpeta de las llaves de disco. Por eso un programa con `Key[Run]` no arranca (R0007) sin `--allow Run`, tanto con `pacto run` como compilado. En WASM no se puede.
+
+### Atender por la red: `Key[Listen]`
+
+`red.listen(8080)?` abre una puerta, y `red.wait(1000)` espera hasta que pase algo, o esos milisegundos, y da todo lo que ha pasado. Una conexión es un número que no se repite nunca: se guarda en una lista como cualquier otro, y usar la de una que ya se cerró da `Err(NetError.Closed)`.
+
+```
+enum NetEvent { Open(con: U64), Data(con: U64, bytes: List[U8]), Closed(con: U64) }
+enum NetError { InUse, Denied, Closed, Invalid(reason: Text) }
+
+fn main(red: Key[Listen]) -> Result[(), NetError] effects { net.listen, alloc } {
+    red.listen(8080)?;
+    while true {
+        for e in red.wait(1000) {
+            match e {
+                NetEvent.Data(con, bytes) => { let _ido = red.send(con, bytes); },
+                _ => {},
+            }
+        }
+    }
+    Ok(())
+}
+```
+
+- **`send` no espera.** Lo que no cabe se guarda y sale según se pueda. `close` cierra cuando se ha mandado lo pendiente.
+- **`Closed` quiere decir que el otro no va a mandar más.** Lo que se le mande antes del siguiente `wait` aún le llega. Una conexión que cierra el programa no da `Closed`.
+- **Los límites los pone el sistema**, para que nadie de fuera agote la memoria: 1024 conexiones a la vez, 64 KB de cada una en cada `wait` y 1 MB esperando a salir. A quien no lee y se le manda más, se le cierra; una respuesta de más de 1 MB sí cabe si no hay nada delante.
+- **Se limita a una puerta.** `red.restrict(8080)` da una llave que solo abre esa. Pedirle otra a esa llave con `restrict` detiene el programa (R0007).
+- **El sistema no la concede si no se le pide.** Sin `--allow Listen=8080` el programa no arranca (R0007), y así solo se le llega desde esta máquina. Para que se llegue desde cualquier sitio hay que escribirlo entero, `--allow Listen=0.0.0.0:8080`; `--allow Listen` vale para cualquier puerta, desde esta máquina. En WASM no se puede, y de momento solo en Linux.
 
 ### Reservar memoria: el efecto `alloc`
 
