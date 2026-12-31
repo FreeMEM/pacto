@@ -7,7 +7,7 @@
 
 use crate::descarta;
 use crate::expr::es_el_menor;
-use crate::tipos::{envuelve, metodo_llave, no_cabe_en, preludio, recibe_llave, Ty, T};
+use crate::tipos::{envuelve, lee_entero, metodo_llave, no_cabe_en, preludio, recibe_llave, Ty, T};
 use pacto_sintaxis::ast::*;
 use pacto_sintaxis::{fmt_expr, Arreglo, Diag, Pos};
 use std::cell::RefCell;
@@ -2029,13 +2029,13 @@ impl<'p> Tipador<'p> {
             "copy" => (None, r.ty.clone()),
             "starts_with" | "ends_with" => (Some(TN::Text), TN::Bool),
             "join" => (Some(TN::Text), TN::Text),
-            "parse_int" => (None, opt(TN::Int(I64))),
             "parse_float" => (None, opt(TN::Float(64))),
             "to_f64" => (None, TN::Float(64)),
             "to_f32" => (None, TN::Float(32)),
             "to_i64" => (None, TN::Int(I64)),
             "sqrt" | "abs" => (None, if matches!(br, TN::Float(_)) { br.clone() } else { TN::Float(64) }),
             "unwrap_or" => (Some(el.clone()), el.clone()),
+            _ if let Some(t) = lee_entero(nombre).and_then(IntT::de_nombre) => (None, opt(TN::Int(t))),
             _ => (None, envuelve(nombre).and_then(IntT::de_nombre).map_or(TN::Desconocido, TN::Int)),
         };
         let mutates = nombre == "push";

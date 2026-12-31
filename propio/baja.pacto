@@ -422,12 +422,12 @@ fn mira_otra_vez(b: mut Baja, n: U32, l: U32) effects { alloc } {
 fn del_final(b: mut Baja, l: U32, i: U32) -> U32 effects { alloc } {
     let u64 = b.m.t.c.t.b.u64;
     let f = b.m.t.nodos[i].ficha;
-    let k: U64 = b.m.t.textos[dato(ref b, i)].parse_int().unwrap_or(1);
+    let k = b.m.t.textos[dato(ref b, i)].parse_u64().unwrap_or(1);
     let antes = entero(mut b, u64, k - 1);
     mira(mut b, paso(Hace.MiraIndice, 0, 1, f), [vale(l), vale(antes)]);
     let hay = largo(mut b, l, f);
     if b.m.operandos[hay].es == Es.Entero {
-        let n: U64 = b.m.textos[b.m.operandos[hay].dato].parse_int().unwrap_or(0);
+        let n = b.m.textos[b.m.operandos[hay].dato].parse_u64().unwrap_or(0);
         return entero(mut b, u64, if n < k { 0 } else { n - k });
     }
     let cuantos = entero(mut b, u64, k);

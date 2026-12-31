@@ -81,7 +81,10 @@ fn main(
         c.print_error("faltan la puerta y la carpeta: 8080 ejemplos/web");
         return Ok(());
     }
-    let puerta = args[0].parse_int().unwrap_or(0);
+    let Some(puerta) = args[0].parse_u16() else {
+        c.print_error(f"'{args[0]}' no es una puerta: va del 0 al 65535");
+        return Ok(());
+    };
     let web = disco.restrict(args[1]);
     red.listen(puerta)?;
     c.print(f"http://localhost:{puerta}/");

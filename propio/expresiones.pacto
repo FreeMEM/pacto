@@ -2262,23 +2262,31 @@ fn usa_llave(c: mut Comprobador, n: U32, b: U32, m: ref Text) -> U32 effects { a
 fn aridad(m: ref Text) -> Option[U64] effects { alloc } {
     match m {
         "push" | "get" | "contains" | "split" | "starts_with" | "ends_with" | "join" | "unwrap_or" => Some(1),
-        "len" | "is_empty" | "pop" | "take" | "lines" | "trim" | "to_upper" | "to_lower" | "parse_int" | "parse_float"
-        | "to_text" | "copy" | "{}" | "byte_len" | "bytes" | "utf8" | "con_cero" | "es_nulo" | "is_some" | "is_none"
-        | "is_ok" | "is_err" | "to_f64" | "to_f32" | "to_i64" | "sqrt" | "abs" => Some(0),
-        _ => if tipos.envuelve(ref m).is_some() { Some(0) } else { None },
+        "len" | "is_empty" | "pop" | "take" | "lines" | "trim" | "to_upper" | "to_lower" | "parse_float" | "to_text"
+        | "copy" | "{}" | "byte_len" | "bytes" | "utf8" | "con_cero" | "es_nulo" | "is_some" | "is_none" | "is_ok"
+        | "is_err" | "to_f64" | "to_f32" | "to_i64" | "sqrt" | "abs" => Some(0),
+        _ => if tipos.envuelve(ref m).is_some() or tipos.lee_entero(ref m).is_some() { Some(0) } else { None },
     }
 }
 
 /// Si es un tipo entero, o el de un número escrito.
 fn es_de_enteros(c: ref Comprobador, n: U32) -> Bool { tipos.es_entero(ref c.t, n) or n == c.t.s.entero }
 
-/// Qué escribir en lugar de `x.to_i16()` o `x.as_i16()`, que un entero, de tipo `b`, no tiene.
+/// Qué escribir en lugar de `x.to_i16()` o `x.as_i16()`, que ni un entero ni un texto tienen. `b`: su tipo.
 fn otra_anchura(c: ref Comprobador, b: U32, m: ref Text) -> List[Arreglo] effects { alloc } {
-    if b == 0 or not es_de_enteros(ref c, tipos.nombre(ref c.t, b)) { return []; }
+    if b == 0 { return []; }
+    let de_texto = tipos.nombre(ref c.t, b) == c.t.s.texto;
+    if not de_texto and not es_de_enteros(ref c, tipos.nombre(ref c.t, b)) { return []; }
     let mut pide = tipos.pide_entero(ref m, ref "to_");
     if pide.is_none() { pide = tipos.pide_entero(ref m, ref "as_"); }
     let Some(k) = pide else { return []; };
     let t = base.texto(ref c, c.t.s.enteros[k]);
+    if de_texto {
+        return arregla(
+            "leer_numero",
+            f"para leer el número que lleva escrito, x.parse_{t.to_lower()}(), que da un Option[{t}]",
+        );
+    }
     arregla(
         "convertir",
         f"si cabe siempre, let y: {t} = x; para quedarte con los bits que caben, x.wrap_{t.to_lower()}()",
@@ -2582,7 +2590,6 @@ fn lo_que_da(c: mut Comprobador, m: ref Text, r: U32, primero: U32) -> U32 effec
         "split" | "lines" => uno(mut c, lista, text),
         "trim" | "to_upper" | "to_lower" | "join" | "to_text" | "{}" => text,
         "copy" | "take" => r,
-        "parse_int" => uno(mut c, opcion, i64),
         "parse_float" => uno(mut c, opcion, f64),
         "to_f64" => f64,
         "to_f32" => c.t.b.f32,
@@ -2592,6 +2599,12 @@ fn lo_que_da(c: mut Comprobador, m: ref Text, r: U32, primero: U32) -> U32 effec
             let el = elemento(ref c, r);
             if el == 0 { primero } else { el }
         },
-        _ => match tipos.envuelve(ref m) { Some(k) => tipos.el_entero(mut c.t, k), None => c.t.b.logico },
+        _ => {
+            if let Some(k) = tipos.lee_entero(ref m) {
+                let suyo = tipos.el_entero(mut c.t, k);
+                return uno(mut c, opcion, suyo);
+            }
+            match tipos.envuelve(ref m) { Some(k) => tipos.el_entero(mut c.t, k), None => c.t.b.logico }
+        },
     }
 }

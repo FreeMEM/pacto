@@ -3,6 +3,7 @@
 //! es nunca un valor de LLVM: se maneja por su dirección, se copia al recibirlo y se devuelve escribiéndolo en `%sale`.
 
 use crate::{Cuerpo, Gen};
+use pacto_comprobar::tipos::lee_entero;
 use pacto_mir::*;
 use std::collections::{HashMap, HashSet};
 
@@ -992,24 +993,13 @@ impl F<'_, '_> {
                 let pa = self.pos_args(pos);
                 self.por_salida("%vec", |x, o| x.c.i(format!("call void @pacto_texto_split(ptr {o}, ptr {pr}, ptr {ps}, {pa})")))
             }
-            "m.parse_int" | "m.parse_float" => {
+            "m.parse_float" => {
                 let pr = self.ptr_op(&ops[0]);
-                let con_punto = n == "m.parse_float";
-                // Lo que no cabe para el programa con `parse_int`; con `parse_float` es None.
-                let pa = if con_punto { String::new() } else { format!(", {}", self.pos_args(pos)) };
-                let t = if con_punto { "double" } else { "i64" };
-                let v = self.c.alloca(t);
-                self.c.i(format!("store {t} {}, ptr {v}", if con_punto { "0.0" } else { "0" }));
-                let r = self.c.t();
-                self.c.i(format!("{r} = call i32 @pacto_texto_{}(ptr {pr}, ptr {v}{pa})", &n[2..]));
-                let ot = self.g.ty(dest);
-                let o = self.c.alloca(&ot);
-                self.c.i(format!("store {ot} zeroinitializer, ptr {o}"));
-                self.c.i(format!("store i32 {r}, ptr {o}"));
-                let d = self.g.carga(&mut self.c, dest, &o, 1, 0);
-                let x = self.c.load(t, &v);
-                self.c.i(format!("store {t} {x}, ptr {d}"));
-                self.c.load(&ot, &o)
+                self.lee_numero(&pr, dest, None)
+            }
+            _ if let Some(e) = n.strip_prefix("m.").and_then(lee_entero).and_then(IntT::de_nombre) => {
+                let pr = self.ptr_op(&ops[0]);
+                self.lee_numero(&pr, dest, Some(e))
             }
             "m.en_rango" => {
                 let p = self.ptr_op(&ops[0]);
@@ -1200,6 +1190,33 @@ impl F<'_, '_> {
         let it = self.g.entero(&self.tipo_op(o)).expect("entero");
         let v = self.op(o);
         (Gen::a_i64(&mut self.c, &v, it), !it.con_signo)
+    }
+
+    /// El número escrito en el texto `pr`, en una opción de tipo `dest`: un `F64`, o el entero que se diga.
+    fn lee_numero(&mut self, pr: &str, dest: &TN, entero: Option<IntT>) -> String {
+        let (t, cero) = if entero.is_some() { ("i64", "0") } else { ("double", "0.0") };
+        let v = self.c.alloca(t);
+        self.c.i(format!("store {t} {cero}, ptr {v}"));
+        let r = self.c.t();
+        self.c.i(match entero {
+            Some(e) => format!("{r} = call i32 @pacto_texto_entero(ptr {pr}, ptr {v}, i32 {}, i32 {})", e.bits, e.con_signo as u8),
+            None => format!("{r} = call i32 @pacto_texto_parse_float(ptr {pr}, ptr {v})"),
+        });
+        let ot = self.g.ty(dest);
+        let o = self.c.alloca(&ot);
+        self.c.i(format!("store {ot} zeroinitializer, ptr {o}"));
+        self.c.i(format!("store i32 {r}, ptr {o}"));
+        let d = self.g.carga(&mut self.c, dest, &o, 1, 0);
+        let mut x = self.c.load(t, &v);
+        let mut suyo = t.to_string();
+        if let Some(e) = entero.filter(|e| e.bits < 64) {
+            suyo = format!("i{}", e.bits);
+            let corto = self.c.t();
+            self.c.i(format!("{corto} = trunc i64 {x} to {suyo}"));
+            x = corto;
+        }
+        self.c.i(format!("store {suyo} {x}, ptr {d}"));
+        self.c.load(&ot, &o)
     }
 
     /// Si el índice `i` está entre 0 y `hay`.

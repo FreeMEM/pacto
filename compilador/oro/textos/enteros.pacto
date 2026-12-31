@@ -1,0 +1,54 @@
+module enteros level 1
+
+// `parse_int`, `parse_u8`, `parse_i16`…: el número que lleva escrito un texto, si lo es y cabe en su tipo. Nunca paran el programa.
+fn en_todos(t: ref Text) -> Text effects { alloc } {
+    let a = f"{t.parse_u8()} {t.parse_u16()} {t.parse_u32()} {t.parse_u64()}";
+    let b = f"{t.parse_i8()} {t.parse_i16()} {t.parse_i32()} {t.parse_i64()} {t.parse_int()}";
+    f"{t}: {a} | {b}"
+}
+
+/// Un puerto, o el de siempre.
+fn puerto(t: ref Text) -> U16 { t.parse_u16().unwrap_or(8080) }
+
+/// Una nota del 0 al 10.
+type Nota = U8 where value <= 10
+
+fn nota(t: ref Text) -> Result[Nota, Text] effects { alloc } {
+    match t.parse_u8() {
+        Some(0..=10) => Ok(t.parse_u8().unwrap_or(0)),
+        Some(n) => Err(f"{n} no es una nota"),
+        None => Err(f"'{t}' no es un número"),
+    }
+}
+
+fn main(c: Key[Console]) effects { console.print, alloc } {
+    let bordes = [
+        "0", "-0", "-1", "127", "128", "-128", "-129", "255", "256", "32767", "32768", "-32768", "-32769", "65535",
+        "65536", "2147483647", "2147483648", "-2147483648", "-2147483649", "4294967295", "4294967296",
+        "9223372036854775807", "9223372036854775808", "-9223372036854775808", "-9223372036854775809",
+        "18446744073709551615", "18446744073709551616", "-18446744073709551616",
+        "99999999999999999999999999999999999999999999999999", "-99999999999999999999999999999999999999999",
+    ];
+    for t in bordes { c.print(en_todos(ref t)); }
+    for t in ["  7\t", "+12", "00000000000000000000000000000000000000000000000000200", "1_0_0", "-1_2"] {
+        c.print(en_todos(ref t));
+    }
+    let mut leidos: List[Text] = [];
+    for t in ["", " ", "-", "+", "+-1", "1_", "_1", "1__0", "0x10", "1.0", "1e3", "1 2", "٣", "diez", "1\0"] {
+        if t.parse_u8().is_some() or t.parse_i32().is_some() or t.parse_int().is_some() { leidos.push(t.copy()); }
+    }
+    c.print(leidos);
+    c.print(f"{puerto(ref "80")} {puerto(ref "70000")} {puerto(ref "-1")} {puerto(ref "")}");
+    for t in ["10", "11", "300", "x"] { match nota(ref t) { Ok(n) => c.print(n), Err(e) => c.print(e) } }
+    let mut todos: List[I8] = [];
+    for t in "1,-2,200,3".split(",") { if let Some(n) = t.parse_i8() { todos.push(n); } }
+    c.print(todos);
+    // Uno por uno, lo que se escribe se vuelve a leer igual.
+    let mut mal: U64 = 0;
+    for n in 0..70000 {
+        let t = f"{n}";
+        let cabe = t.parse_u16().is_some() == (n < 65536) and t.parse_i16().is_some() == (n < 32768);
+        if not cabe or t.parse_u32().unwrap_or(0) != n { mal += 1; }
+    }
+    c.print(mal);
+}

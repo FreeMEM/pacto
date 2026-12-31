@@ -31,14 +31,18 @@ fn lines_como_python() {
 
 #[test]
 fn parse_int_como_python() {
-    assert_eq!(parse_int(" -12 "), Some(Ok(-12)));
-    assert_eq!(parse_int("1_0"), Some(Ok(10)));
+    assert_eq!(parse_int(" -12 "), Some(-12));
+    assert_eq!(parse_int("1_0"), Some(10));
     assert_eq!(parse_int("x"), None);
-    assert_eq!(parse_int("99999999999999999999999999999999999999999"), Some(Err("99999999999999999999999999999999999999999".into())));
+    assert_eq!(parse_int("99999999999999999999999999999999999999999"), None);
     let mut v = 0i64;
-    assert_eq!(unsafe { pacto_texto_parse_int(&t(" 7 "), &mut v, 1, 1, std::ptr::null(), 0) }, 1);
-    assert_eq!(v, 7);
-    assert_eq!(unsafe { pacto_texto_parse_int(&t("x"), &mut v, 1, 1, std::ptr::null(), 0) }, 0);
+    let mut lee = |s: &str, bits, signo| (unsafe { pacto_texto_entero(&t(s), &mut v, bits, signo) } == 1).then_some(v);
+    assert_eq!(lee(" 7 ", 64, 1), Some(7));
+    assert_eq!(lee("x", 64, 1), None);
+    assert_eq!((lee("-9223372036854775808", 64, 1), lee("9223372036854775808", 64, 1)), (Some(i64::MIN), None));
+    assert_eq!((lee("18446744073709551615", 64, 0), lee("18446744073709551616", 64, 0), lee("-1", 64, 0)), (Some(-1), None, None));
+    assert_eq!((lee("255", 8, 0), lee("256", 8, 0), lee("-0", 8, 0)), (Some(255), None, Some(0)));
+    assert_eq!((lee("-128", 8, 1), lee("-129", 8, 1), lee("127", 8, 1), lee("128", 8, 1)), (Some(-128), None, Some(127), None));
 }
 
 #[test]

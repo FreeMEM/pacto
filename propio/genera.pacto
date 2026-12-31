@@ -17,6 +17,7 @@ use propio.con_tipos.{Clase}
 use propio.cuerpo
 use propio.cuerpo.{Cuerpo, a_cero, da, elige, etiqueta, lee, linea, pon, reserva, salta}
 use propio.decimal
+use propio.enteros
 use propio.fuera
 use propio.mir.{Es, Fin, Funcion, Hace, Mir, Paso}
 use propio.moldes
@@ -886,12 +887,26 @@ fn por_salida(x: mut Escribe, funcion: ref Text, args: Text) -> Text effects { a
 
 /// Un `Option` de tipo `k` que está si `hay` es 1, con lo que hay en `de`.
 fn opcion(g: mut Gen, x: mut Escribe, k: U32, hay: ref Text, de: ref Text, suyo: ref Text) -> Text effects { alloc } {
+    opcion_de(mut g, mut x, k, ref hay, ref de, ref suyo, ref suyo)
+}
+
+/// Lo mismo, si lo que lleva la opción es el entero `lleva`, que puede ser más corto que lo que hay en `de`.
+fn opcion_de(
+    g: mut Gen,
+    x: mut Escribe,
+    k: U32,
+    hay: ref Text,
+    de: ref Text,
+    suyo: ref Text,
+    lleva: ref Text,
+) -> Text effects { alloc } {
     let como = ty(mut g, k);
     let o = a_cero(mut x.c, ref como);
     linea(mut x.c, f"store i32 {hay}, ptr {o}");
     let d = carga(mut g, mut x.c, k, ref o, 1, 0);
-    let v = lee(mut x.c, ref suyo, ref de);
-    linea(mut x.c, f"store {suyo} {v}, ptr {d}");
+    let mut v = lee(mut x.c, ref suyo, ref de);
+    if lleva != suyo { v = da(mut x.c, f"trunc {suyo} {v} to {lleva}"); }
+    linea(mut x.c, f"store {lleva} {v}, ptr {d}");
     lee(mut x.c, ref como, ref o)
 }
 
@@ -1188,14 +1203,6 @@ fn metodo(g: mut Gen, x: mut Escribe, p: ref Paso, k: U32) -> Text effects { all
             let en = donde(mut g, ref x, 0);
             por_salida(mut x, ref "pacto_texto_split", f"ptr {d}, ptr {e}, {sitio(ref g, p.ficha)}, {en}")
         },
-        "parse_int" => {
-            let d = apunta(mut g, mut x, o);
-            let en = donde(mut g, ref x, 0);
-            let v = reserva(mut x.c, ref "i64");
-            linea(mut x.c, f"store i64 0, ptr {v}");
-            let r = da(mut x.c, f"call i32 @pacto_texto_parse_int(ptr {d}, ptr {v}, {sitio(ref g, p.ficha)}, {en})");
-            opcion(mut g, mut x, k, ref r, ref v, ref "i64")
-        },
         "parse_float" => {
             let d = apunta(mut g, mut x, o);
             let v = reserva(mut x.c, ref "double");
@@ -1204,6 +1211,15 @@ fn metodo(g: mut Gen, x: mut Escribe, p: ref Paso, k: U32) -> Text effects { all
             opcion(mut g, mut x, k, ref r, ref v, ref "double")
         },
         _ => {
+            if let Some(tipo) = tipos.lee_entero(ref como) {
+                let d = apunta(mut g, mut x, o);
+                let v = reserva(mut x.c, ref "i64");
+                linea(mut x.c, f"store i64 0, ptr {v}");
+                let bits = enteros.bits(tipo);
+                let signo = if tipo > 3 { "1" } else { "0" };
+                let r = da(mut x.c, f"call i32 @pacto_texto_entero(ptr {d}, ptr {v}, i32 {bits}, i32 {signo})");
+                return opcion_de(mut g, mut x, k, ref r, ref v, ref "i64", ref f"i{bits}");
+            }
             // `en_rango`.
             let d = apunta(mut g, mut x, o);
             let i = vale(mut g, mut x, otro);

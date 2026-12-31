@@ -293,23 +293,22 @@ void pacto_texto_lines(Texto *o, const Texto *t) {
     if (ini < n) empuja_en(&l, vista(b + ini, n - ini));
     *o = l;
 }
-int32_t pacto_texto_parse_int(const Texto *t, int64_t *o, uint32_t li, uint32_t co, const uint8_t *f, uint64_t fl) {
+int32_t pacto_texto_entero(const Texto *t, int64_t *o, uint32_t bits, int32_t signo) {
     Texto s = recorta(t);
-    char g[128];
-    uint64_t i = 0, v = 0;
-    int neg = 0, n = 0, mal = 0;
+    uint64_t i = 0, v = 0, mayor;
+    int neg = 0;
     if (s.len && (*s.ptr == '-' || *s.ptr == '+')) { neg = *s.ptr == '-'; i = 1; }
     if (i == s.len || s.ptr[i] == '_' || s.ptr[s.len - 1] == '_') return 0;
-    if (neg) g[n++] = '-';
     for (; i < s.len; i++) {
         uint8_t c = s.ptr[i];
         if (c == '_') { if (s.ptr[i - 1] == '_') return 0; continue; }
         if (c < '0' || c > '9') return 0;
-        if ((n > neg || c != '0') && n < 120) g[n++] = (char)c;
-        if (v > (UINT64_MAX - (c - '0')) / 10) mal = 1; else v = v * 10 + (c - '0');
+        if (v > (UINT64_MAX - (c - '0')) / 10) return 0;
+        v = v * 10 + (c - '0');
     }
-    g[n] = 0;
-    if (mal || v > (uint64_t)INT64_MAX + neg) desborde(g, 64, 1, li, co, f, fl);
+    if (signo) mayor = ((uint64_t)1 << (bits - 1)) - 1 + neg;
+    else mayor = neg ? 0 : UINT64_MAX >> (64 - bits);
+    if (v > mayor) return 0;
     *o = neg ? (int64_t)(~v + 1) : (int64_t)v;
     return 1;
 }

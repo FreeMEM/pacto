@@ -36,7 +36,7 @@ fn metodo_valor(n: &str) -> Option<(Option<&'static [&'static str]>, usize, bool
         "get" => (Some(LA), 1, false),
         "contains" => (Some(LTA), 1, false),
         "split" => (Some(&["Text"]), 1, false),
-        "lines" | "trim" | "to_upper" | "to_lower" | "parse_int" | "parse_float" => (Some(&["Text"]), 0, false),
+        "lines" | "trim" | "to_upper" | "to_lower" | "parse_float" => (Some(&["Text"]), 0, false),
         "starts_with" | "ends_with" => (Some(&["Text"]), 1, false),
         // De `List[Text]`: un solo texto, con otro entre cada dos.
         "join" => (Some(&["List"]), 1, false),
@@ -54,6 +54,7 @@ fn metodo_valor(n: &str) -> Option<(Option<&'static [&'static str]>, usize, bool
         "is_ok" | "is_err" => (Some(&["Result"]), 0, false),
         "to_f64" | "to_f32" => (Some(NUM), 0, false),
         "to_i64" | "sqrt" | "abs" => (Some(&["F32", "F64", "FloatLit"]), 0, false),
+        _ if lee_entero(n).is_some() => (Some(&["Text"]), 0, false),
         _ if envuelve(n).is_some() => (Some(&["U8", "U16", "U32", "U64", "I8", "I16", "I32", "I64", "IntLit"]), 0, false),
         _ => return None,
     })
@@ -73,24 +74,28 @@ fn ret_metodo(n: &str, r: &T, a: &[T]) -> T {
         "split" | "lines" => Some(ty_args("List", vec![text_t()])),
         "trim" | "to_upper" | "to_lower" | "join" | "to_text" | EN_TEXTO => text_t(),
         "copy" | "take" => r.clone(),
-        "parse_int" => Some(ty_args("Option", vec![Some(ty("I64"))])),
         "parse_float" => Some(ty_args("Option", vec![Some(ty("F64"))])),
         "to_f64" => Some(ty("F64")),
         "to_f32" => Some(ty("F32")),
         "to_i64" => Some(ty("I64")),
         "sqrt" | "abs" => if es_floatlit(r) { Some(ty("F64")) } else { r.clone() },
         "unwrap_or" => elem(r).or_else(|| a.first().cloned().flatten()),
+        _ if let Some(t) = lee_entero(n) => Some(ty_args("Option", vec![Some(ty(t))])),
         _ => envuelve(n).map(ty),
     }
 }
 
-/// Qué escribir en lugar de `x.to_i16()` o `x.as_i16()`, que un entero, de tipo `b`, no tiene.
+/// Qué escribir en lugar de `x.to_i16()` o `x.as_i16()`, que ni un entero ni un texto tienen. `b`: su tipo.
 fn otra_anchura(b: &T, nombre: &str) -> Vec<Arreglo> {
-    if !b.as_ref().is_some_and(|b| b.name == "IntLit" || es_entero(&b.name)) {
+    let texto = b.as_ref().is_some_and(|b| b.name == "Text");
+    if !texto && !b.as_ref().is_some_and(|b| b.name == "IntLit" || es_entero(&b.name)) {
         return vec![];
     }
     let Some(t) = pide_entero(nombre, "to_").or_else(|| pide_entero(nombre, "as_")) else { return vec![] };
     let m = t.to_lowercase();
+    if texto {
+        return vec![Arreglo::nuevo("leer_numero", format!("para leer el número que lleva escrito, x.parse_{m}(), que da un Option[{t}]"))];
+    }
     vec![Arreglo::nuevo("convertir", format!("si cabe siempre, let y: {t} = x; para quedarte con los bits que caben, x.wrap_{m}()"))]
 }
 

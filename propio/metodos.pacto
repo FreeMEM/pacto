@@ -99,12 +99,11 @@ fn a_i64(m: ref Monton, n: ref Nombres, v: ref Valor) -> Result[Valor, Mal] effe
     Err(Mal { codigo: "R0003", tipo: "desbordamiento", mensaje: f"el número {como} no cabe en I64" })
 }
 
-fn lee_entero(m: mut Monton, v: ref Valor) -> Result[Valor, Mal] effects { alloc } {
-    let i64: U32 = 7;
-    match enteros.lee(ref en_texto(ref m, ref v), i64) {
-        None => Ok(valores.nada(ref m)),
-        Some(Ok(x)) => Ok(valores.algo(mut m, valores.de_entero(ref x))),
-        Some(Err(grande)) => Err(desborda(grande, i64)),
+/// `tipo`: su sitio en `enteros.tipos()`.
+fn lee_entero(m: mut Monton, v: ref Valor, tipo: U32) -> Valor effects { alloc } {
+    match enteros.lee(ref en_texto(ref m, ref v), tipo) {
+        Some(Ok(x)) => valores.algo(mut m, valores.de_entero(ref x)),
+        _ => valores.nada(ref m),
     }
 }
 
@@ -218,7 +217,14 @@ pub fn hace(
             let t = todos.join(valores.texto(ref m, ref a[0]));
             Ok(valores.de_texto(mut m, t))
         },
-        Met.LeeEntero => lee_entero(mut m, ref v),
+        Met.LeeU8 => Ok(lee_entero(mut m, ref v, 0)),
+        Met.LeeU16 => Ok(lee_entero(mut m, ref v, 1)),
+        Met.LeeU32 => Ok(lee_entero(mut m, ref v, 2)),
+        Met.LeeU64 => Ok(lee_entero(mut m, ref v, 3)),
+        Met.LeeI8 => Ok(lee_entero(mut m, ref v, 4)),
+        Met.LeeI16 => Ok(lee_entero(mut m, ref v, 5)),
+        Met.LeeI32 => Ok(lee_entero(mut m, ref v, 6)),
+        Met.LeeI64 => Ok(lee_entero(mut m, ref v, 7)),
         Met.LeeDecimal => Ok(lee_decimal(mut m, ref v)),
         Met.EsAlgo => Ok(valores.logico(v.otro == m.algo)),
         Met.EsNada => Ok(valores.logico(v.otro == m.nada)),

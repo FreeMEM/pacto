@@ -99,6 +99,11 @@ pub fn envuelve(metodo: &str) -> Option<&'static str> {
     pide_entero(metodo, "wrap_")
 }
 
+/// El tipo de los números que lee `t.parse_u16()`, si es uno de esos métodos. `parse_int` es `parse_i64`.
+pub fn lee_entero(metodo: &str) -> Option<&'static str> {
+    if metodo == "parse_int" { Some("I64") } else { pide_entero(metodo, "parse_") }
+}
+
 /// El entero que pide un método como `to_i16`, que se llama con eso y el tipo en minúsculas.
 pub fn pide_entero(metodo: &str, con: &str) -> Option<&'static str> {
     let t = metodo.strip_prefix(con)?;
