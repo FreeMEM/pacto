@@ -94,6 +94,32 @@ pub fn muestra(g: mut Gen, c: mut Cuerpo, en: ref Text, p: ref Text, k: U32) eff
     linea(mut c, f"call void @\"{como}\"(ptr {en}, ptr {p})");
 }
 
+/// Lo mismo, sin pasar por otra función si ya es un texto.
+pub fn anade(g: mut Gen, c: mut Cuerpo, en: ref Text, p: ref Text, k: U32) effects { alloc } {
+    if que(mut g, k) != De.Texto {
+        muestra(mut g, mut c, ref en, ref p, k);
+        return;
+    }
+    linea(mut c, f"call void @pacto_texto_empuja_t(ptr {en}, ptr {p})");
+}
+
+/// Los bytes que puede ocupar el texto de un número. De lo demás, unos cuantos: si no caben, crece.
+pub fn ancho(g: mut Gen, k: U32) -> U64 effects { alloc } {
+    let t = norma(mut g, k);
+    match g.moldes[t].de {
+        De.Texto => 0,
+        De.Entero => match g.moldes[t].bits {
+            8 => 4,
+            16 => 6,
+            32 => 11,
+            _ => 20,
+        },
+        De.Decimal => 24,
+        De.Logico => 5,
+        _ => 16,
+    }
+}
+
 /// Lo mismo, dentro de otro valor: los textos van entre comillas.
 pub fn muestra_dentro(g: mut Gen, c: mut Cuerpo, en: ref Text, p: ref Text, k: U32) effects { alloc } {
     if que(mut g, k) != De.Texto {

@@ -273,6 +273,7 @@ fn etiqueta(n: U64) -> Text effects { alloc } {
 }
 ```
 
+- **`a + b + c` hace un solo texto:** calcula primero todas las partes, en orden, y luego reserva una vez lo que ocupan. `f"…"` es lo mismo, y un número se escribe ahí directamente, sin hacer antes su texto. En `s += f"…"` cada parte se añade al final de `s`.
 - **`s += x` no rehace el texto:** añade `x` al final del mismo, y solo reserva cuando no cabe, el doble cada vez. Vale también para `s = s + x`, con `s` una variable o un campo, y para un elemento de una lista: `l[i] += x`. Escribir un texto a trozos en un bucle cuesta lo que ocupa. Con `l += otra`, entre listas, pasa lo mismo.
 - **`t.bytes()` y `l.utf8()` solo copian si se nota:** si los bytes solo se miran y `t` no cambia mientras tanto, son los de `t`; y si `t` o `l` ya no se usan más, se aprovecha su memoria. Lo decide el compilador, y el programa da siempre lo mismo que si se copiara. En la firma sigue haciendo falta `alloc`.
 - **`l[a..b]` tampoco:** si el trozo solo se mira y `l` no cambia mientras tanto, son los elementos de `l`. Así, `da += l[a..b]` y `for x in l[a..b]` no reservan una lista para el trozo.

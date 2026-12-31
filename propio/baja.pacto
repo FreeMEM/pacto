@@ -503,6 +503,12 @@ fn operando(b: mut Baja, n: U32) -> U32 effects { alloc } {
         Que.Y => corta(mut b, n, true),
         Que.O => corta(mut b, n, false),
         Que.Junta => {
+            let ps = partes(ref b, n);
+            if ps.len() == 1 and que(ref b, ps[0]) == Que.EnTexto { return operando(mut b, ps[0]); }
+            // Las partes se miran al final, todas juntas: mientras se calculan no puede cambiar ninguna.
+            if ps.len() > 1 and (ps.len() > 2 or hay_en_texto(ref b, ref ps)) and quietas(ref b, ref ps) {
+                return une(mut b, ref ps, 0, f);
+            }
             let x = operando(mut b, hijo(ref b, n, 0));
             let y = operando(mut b, hijo(ref b, n, 1));
             guarda(mut b, k, paso(Hace.Junta, 0, 0, 0), [vale(x), vale(y)])
@@ -1251,6 +1257,118 @@ fn a_medias(b: ref Baja, d: U32, v: U32) -> Bool {
     b.m.t.nodos[x].ficha == b.m.t.nodos[d].ficha
 }
 
+// --- sumas de textos ---
+
+/// Las partes de `a + b + c` entre textos, en orden y sin las que están escritas vacías. Si no queda ninguna, ella misma.
+fn partes(b: ref Baja, n: U32) -> List[U32] effects { alloc } {
+    let mut da: List[U32] = [];
+    mete_partes(ref b, n, mut da);
+    if da.is_empty() { [n] } else { da }
+}
+
+fn mete_partes(b: ref Baja, n: U32, da: mut List[U32]) effects { alloc } {
+    if que(ref b, n) == Que.Texto and b.m.t.c.l.fichas[dato(ref b, n)].texto.is_empty() { return; }
+    if que(ref b, n) != Que.Junta or tipo(ref b, n) != b.m.t.c.t.b.texto {
+        da.push(n);
+        return;
+    }
+    mete_partes(ref b, hijo(ref b, n, 0), mut da);
+    mete_partes(ref b, hijo(ref b, n, 1), mut da);
+}
+
+/// Si calcularla puede cambiar o entregar una variable. Ante la duda, sí.
+fn cambia_algo(b: ref Baja, n: U32) -> Bool effects { alloc } {
+    let hay = cuantos(ref b, n);
+    let suyo = match que(ref b, n) {
+        Que.Local => b.m.t.nodos[n].otro == 1,
+        Que.Mueve | Que.Mientras | Que.ParaRango | Que.ParRango | Que.Reparte | Que.ParaLista => true,
+        Que.Argumento => dato(ref b, n) == analizador.modo_mut(),
+        Que.Metodo => {
+            let m = base.texto(ref b.m.t.c, dato(ref b, n));
+            m == "push" or m == "pop" or m == "take"
+        },
+        // Con alguna sentencia.
+        Que.Bloque => hay > 1 or (hay == 1 and dato(ref b, n) == 0),
+        _ => false,
+    };
+    if suyo { return true; }
+    for j in 0..hay { if cambia_algo(ref b, hijo(ref b, n, j)) { return true; } }
+    false
+}
+
+/// Si ninguna, después de la primera, cambia nada.
+fn quietas(b: ref Baja, ps: ref List[U32]) -> Bool effects { alloc } {
+    for j in 1..ps.len() { if cambia_algo(ref b, ps[j]) { return false; } }
+    true
+}
+
+fn hay_en_texto(b: ref Baja, ps: ref List[U32]) -> Bool {
+    for p in ps { if que(ref b, p) == Que.EnTexto { return true; } }
+    false
+}
+
+/// Lo que se escribe en el texto: en `f"{x}"`, `x`.
+fn pelada(b: ref Baja, n: U32) -> U32 { if que(ref b, n) == Que.EnTexto { hijo(ref b, n, 0) } else { n } }
+
+/// La variable de la que es parte un lugar, más 1, o 0.
+fn raiz_de(b: ref Baja, n: U32) -> U32 {
+    match que(ref b, n) {
+        Que.Local => dato(ref b, n) + 1,
+        Que.Campo | Que.Indice => raiz_de(ref b, hijo(ref b, n, 0)),
+        _ => 0,
+    }
+}
+
+fn da_prestado(b: ref Baja, cual: U32) -> Bool {
+    for f in b.m.t.funciones { if f.cual == cual and f.par == 0 { return f.presta; } }
+    false
+}
+
+/// Si esas partes, desde `desde`, se pueden añadir al texto `en` una a una: ninguna mira lo que hay en él, que puede
+/// cambiar de sitio.
+fn de_otros(b: mut Baja, ps: ref List[U32], desde: U64, en: U32) -> Bool effects { alloc } {
+    if tipo(ref b, en) != b.m.t.c.t.b.texto { return false; }
+    for j in desde..ps.len() {
+        if j > desde and cambia_algo(ref b, ps[j]) { return false; }
+        let p = pelada(ref b, ps[j]);
+        let k = tipo(ref b, p);
+        let bien = match que(ref b, p) {
+            Que.Texto => true,
+            // Lo que da es suyo, salvo si lo da prestado.
+            Que.Llamada => not da_prestado(ref b, dato(ref b, p)),
+            // Otra variable no puede ser una vista de `en`: no la dejaría cambiar.
+            _ => {
+                let v = raiz_de(ref b, p);
+                tipador.es_copia(mut b.m.t, k) or (v != 0 and v != raiz_de(ref b, en))
+            },
+        };
+        if not bien { return false; }
+    }
+    true
+}
+
+fn operandos(b: mut Baja, ps: ref List[U32], desde: U64) -> List[Arg] effects { alloc } {
+    let mut da: List[Arg] = [];
+    for j in desde..ps.len() { da.push(vale(operando(mut b, pelada(ref b, ps[j])))); }
+    da
+}
+
+/// Un texto nuevo con esas partes, que se escriben cuando ya están todas.
+fn une(b: mut Baja, ps: ref List[U32], desde: U64, f: U32) -> U32 effects { alloc } {
+    let xs = operandos(mut b, ref ps, desde);
+    let suyo = nombres.numero(mut b.m.t.c.t.nombres, ref "une");
+    let texto = b.m.t.c.t.b.texto;
+    guarda(mut b, texto, paso(Hace.Metodo, 0, suyo, f), xs)
+}
+
+/// Añade `xs` al final de lo que hay en `l`, que es el sitio de `en`.
+fn empuja(b: mut Baja, en: U32, l: U32, xs: List[Arg], f: U32) effects { alloc } {
+    let suyo = nombres.numero(mut b.m.t.c.t.nombres, ref "empuja");
+    let unidad = b.m.t.c.t.b.unidad;
+    for x in xs { let _nada = guarda(mut b, unidad, paso(Hace.Metodo, 0, suyo, f), [vale(l), x.copy()]); }
+    tras_cambio(mut b, en, l, false, f);
+}
+
 fn cambia(b: mut Baja, n: U32) effects { alloc } {
     let en = hijo(ref b, n, 0);
     let k = tipo(ref b, en);
@@ -1260,14 +1378,29 @@ fn cambia(b: mut Baja, n: U32) effects { alloc } {
     if junta and que(ref b, nuevo) == Que.Junta and (juntos or mismo_sitio(ref b, en, hijo(ref b, nuevo, 0))) {
         // `s = s + x`, que es también `s += x`: se añade al final del mismo texto o la misma lista, sin rehacerlos.
         // En `a[i] += x`, el sitio se calcula una sola vez, antes que `x`.
-        let l = lugar(mut b, en);
-        let x = operando(mut b, hijo(ref b, nuevo, 1));
-        let empuja = nombres.numero(mut b.m.t.c.t.nombres, ref "empuja");
-        let unidad = b.m.t.c.t.b.unidad;
         let f = b.m.t.nodos[n].ficha;
-        let _nada = guarda(mut b, unidad, paso(Hace.Metodo, 0, empuja, f), [vale(l), vale(x)]);
-        tras_cambio(mut b, en, l, false, f);
+        let l = lugar(mut b, en);
+        let x = hijo(ref b, nuevo, 1);
+        let ps = partes(ref b, x);
+        let xs = if de_otros(mut b, ref ps, 0, en) { operandos(mut b, ref ps, 0) } else { [vale(operando(mut b, x))] };
+        empuja(mut b, en, l, xs, f);
         return;
+    }
+    if k == b.m.t.c.t.b.texto and que(ref b, nuevo) == Que.Junta {
+        // `s = s + a + b`, lo mismo.
+        let ps = partes(ref b, nuevo);
+        if ps.len() > 1 and mismo_sitio(ref b, en, pelada(ref b, ps[0])) and quietas(ref b, ref ps) {
+            let l = lugar(mut b, en);
+            let f = b.m.t.nodos[n].ficha;
+            let suya = b.m.t.nodos[nuevo].ficha;
+            let xs = if de_otros(mut b, ref ps, 1, en) {
+                operandos(mut b, ref ps, 1)
+            } else {
+                [vale(une(mut b, ref ps, 1, suya))]
+            };
+            empuja(mut b, en, l, xs, f);
+            return;
+        }
     }
     let antes = juntos and con_indice(ref b, en);
     let mut l: U32 = 0;

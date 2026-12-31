@@ -939,6 +939,30 @@ fn resultado(
 }
 
 /// Un método de un valor.
+/// `a + b + c`: cuenta antes lo que ocupa todo y reserva una vez.
+fn une(g: mut Gen, x: mut Escribe, p: ref Paso) -> Text effects { alloc } {
+    let mut son: List[Text] = [];
+    let mut tipos_son: List[U32] = [];
+    let mut fijo: U64 = 0;
+    for j in 0..p.cuantos {
+        let o = arg(ref g, ref p, j);
+        son.push(apunta(mut g, mut x, o));
+        let k = tipo_de(ref g, o);
+        fijo += ayudantes.ancho(mut g, k);
+        tipos_son.push(k);
+    }
+    let mut hay = fijo.to_text();
+    for j in 0..son.len() {
+        if que(mut g, tipos_son[j]) != De.Texto { continue; }
+        let suyo = cuerpo.largo(mut x.c, ref son[j]);
+        hay = da(mut x.c, f"add i64 {hay}, {suyo}");
+    }
+    let o = a_cero(mut x.c, ref "%vec");
+    linea(mut x.c, f"call void @pacto_texto_con_sitio(ptr {o}, i64 {hay})");
+    for j in 0..son.len() { ayudantes.anade(mut g, mut x.c, ref o, ref son[j], tipos_son[j]); }
+    lee(mut x.c, ref "%vec", ref o)
+}
+
 fn metodo(g: mut Gen, x: mut Escribe, p: ref Paso, k: U32) -> Text effects { alloc } {
     let o = arg(ref g, ref p, 0);
     let otro = if p.cuantos > 1 { arg(ref g, ref p, 1) } else { 0 };
@@ -992,10 +1016,12 @@ fn metodo(g: mut Gen, x: mut Escribe, p: ref Paso, k: U32) -> Text effects { all
                 let bytes = moldes.ocupa(mut g, moldes.arg(ref g, t, 0));
                 linea(mut x.c, f"call void @pacto_lista_anade(ptr {en}, ptr {que}, i64 {bytes})");
             } else {
-                linea(mut x.c, f"call void @pacto_texto_empuja_t(ptr {en}, ptr {que})");
+                let suyo = tipo_de(ref g, otro);
+                ayudantes.anade(mut g, mut x.c, ref en, ref que, suyo);
             }
             "0"
         },
+        "une" => une(mut g, mut x, ref p),
         "push" => mete(mut g, mut x, o, otro, moldes.arg(ref g, t, 0)),
         "pop" => saca(mut g, mut x, o, moldes.arg(ref g, t, 0), k),
         "take" => {

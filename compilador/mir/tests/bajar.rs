@@ -125,10 +125,19 @@ fn for_lee_el_largo_una_vez() {
 /// mismo sitio, que se mira otra vez.
 #[test]
 fn el_sitio_se_calcula_una_vez() {
-    let m = mir("module t\nfn i(n: mut U64) -> U64 { n += 1; n }\nfn f(t: mut List[Text], l: mut List[U64], n: mut U64) effects { alloc } {\n    t[i(mut n)] += n.to_text();\n    l[i(mut n)] += i(mut n);\n}\nfn main() {}\n");
+    let m = mir("module t\nfn i(n: mut U64) -> U64 { n += 1; n }\nfn g(n: U64) -> Text effects { alloc } { n.to_text() }\nfn f(t: mut List[Text], l: mut List[U64], n: mut U64) effects { alloc } {\n    t[i(mut n)] += g(n);\n    l[i(mut n)] += i(mut n);\n}\nfn main() {}\n");
     let f = funcion(&m, "f");
     assert_eq!(f.matches("= llama i(").count(), 3, "{m}");
     assert_eq!(f.matches("m.empuja").count(), 1, "{m}");
     assert_eq!((f.matches("check indice t _t4").count(), f.matches("check indice l _t8").count()), (1, 2), "{m}");
-    assert!(f.find("check indice t").unwrap() < f.find("mostrar").unwrap(), "{m}");
+    assert!(f.find("check indice t").unwrap() < f.find("= llama g(").unwrap(), "{m}");
+}
+
+/// `a + b + c` hace un solo texto, con lo que se mira al final. Si una parte entrega otra, se hace de dos en dos. Y a un
+/// texto se le añade parte a parte, salvo si alguna es una vista de él.
+#[test]
+fn una_suma_de_textos_hace_un_solo_texto() {
+    let m = mir("module t\nfn da(t: Text) -> Text { t }\nfn a(t: ref Text, n: U64) -> Text effects { alloc } { \"<\" + t + f\"{n}\" }\nfn b(t: Text) -> Text effects { alloc } { \"<\" + t + da(t) }\nfn c(s: mut Text, t: ref Text, n: U64) effects { alloc } { s += f\"{t}{n}\"; }\nfn d(s: mut Text) effects { alloc } { s += s.trim() + \",\" + s; }\nfn main() {}\n");
+    let hay = |f: &str| ["m.une", "concat", "mostrar", "m.empuja"].map(|x| funcion(&m, f).matches(x).count());
+    assert_eq!([hay("a"), hay("b"), hay("c"), hay("d")], [[1, 0, 0, 0], [0, 2, 0, 0], [0, 0, 0, 2], [1, 0, 0, 1]], "{m}");
 }
