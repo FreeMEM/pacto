@@ -933,17 +933,6 @@ fn pide(q: mut Maquina, negar: ref List[Text]) -> Result[U64, Fallo] effects { a
     let main = nombres.numero(mut q.p.t.c.t.nombres, ref "main");
     let recibe = base.hijo(ref q.p.t.c, base.declarada(ref q.p.t.c, main), 2);
     let hay = base.cuantos(ref q.p.t.c, recibe);
-    if not q.p.t.c.errores.is_empty() {
-        let e = ref q.p.t.c.errores[0];
-        return Err(Fallo {
-            codigo: e.codigo.copy(),
-            tipo: "",
-            mensaje: e.mensaje.copy(),
-            arreglos: e.arreglos.copy(),
-            funcion: if e.funcion == 0 { "" } else { nombre(ref q, e.funcion - 1) },
-            ficha: e.ficha,
-        });
-    }
     for k in 0..hay {
         let p = base.hijo(ref q.p.t.c, recibe, k);
         let tipo = base.tipo_en(mut q.p.t.c, base.hijo(ref q.p.t.c, p, 1));

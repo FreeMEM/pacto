@@ -4,7 +4,7 @@
 pub mod llaves;
 pub mod valores;
 
-use pacto_comprobar::tipado::{Cambio, Copia, IntT, I64};
+use pacto_comprobar::tipado::{Cambio, Copia, IntT, TPrograma, I64};
 use pacto_sintaxis::proceso::{self, Fin};
 use pacto_sintaxis::red::{self, Fallo, Suceso};
 use pacto_comprobar::tipos::{metodo_llave, no_concedida};
@@ -98,9 +98,7 @@ pub struct Interprete<'p> {
     limite: Option<f64>,
     hasta: Option<Instant>,
     /// Los tipos de cada función: con qué entero se hace cada cuenta, y en qué tiene que caber cada valor.
-    copias: Result<HashMap<String, Rc<Copia>>, Vec<Diag>>,
-    /// Ejecuta aunque no se sepan los tipos. Solo para probar que las llaves se exigen también sin el comprobador.
-    pub sin_tipos: bool,
+    copias: HashMap<String, Rc<Copia>>,
     /// Los de cada función de `fn_stack`.
     copia: Vec<Option<Rc<Copia>>>,
 }
@@ -125,7 +123,9 @@ fn mismo_sitio(a: &Expr, b: &Expr) -> bool {
 }
 
 impl<'p> Interprete<'p> {
-    pub fn nuevo(prog: &'p Programa, raiz: &Path, salida: Box<dyn Write + 'p>, entrada: Box<dyn BufRead + 'p>, limite: Option<f64>) -> Self {
+    /// `tipos`: los del programa. Sin ellos no se mira en qué tiene que caber cada cosa: es para probar que las llaves se exigen
+    /// también sin el comprobador.
+    pub fn nuevo(prog: &'p Programa, tipos: Option<&TPrograma>, raiz: &Path, salida: Box<dyn Write + 'p>, entrada: Box<dyn BufRead + 'p>, limite: Option<f64>) -> Self {
         let (mut fns, mut records, mut refined, mut enums) = (HashMap::new(), HashMap::new(), HashMap::new(), ["IoError", "RunError", "NetError", "NetEvent"].map(String::from).to_vec());
         for it in &prog.items {
             match it {
@@ -161,8 +161,7 @@ impl<'p> Interprete<'p> {
             niveles: 0,
             limite,
             hasta: limite.map(|s| Instant::now() + Duration::from_secs_f64(s.max(0.0))),
-            copias: pacto_comprobar::tipado::tipar(prog).map(|t| pacto_comprobar::tipado::copias(&t)),
-            sin_tipos: false,
+            copias: tipos.map(pacto_comprobar::tipado::copias).unwrap_or_default(),
             copia: vec![],
         }
     }
@@ -252,7 +251,7 @@ impl<'p> Interprete<'p> {
             self.check_value(&r.base.nombre, v, pos)?;
             let mut env = vec![Marco::default()];
             env[0].vars.insert("value".into(), Lugar::Celda(celda(v.clone())));
-            let c = self.copias.as_ref().ok().and_then(|c| c.get("").cloned());
+            let c = self.copias.get("").cloned();
             self.copia.push(c);
             let cumple = self.eval(&r.pred, &mut env)?.verdad();
             self.copia.pop();
@@ -270,10 +269,6 @@ impl<'p> Interprete<'p> {
         let Some(main) = self.fns.get("main").copied() else {
             return Err(Diag::nuevo("E0801", "main", "el programa no tiene fn main", Pos::default()));
         };
-        // Sin los tipos no se sabe en qué tiene que caber cada cosa: lo mismo que diría `pacto build`.
-        if !self.sin_tipos && let Err(e) = &self.copias && let Some(d) = e.first() {
-            return Err(d.clone());
-        }
         let mut args = Vec::new();
         for p in &main.params {
             if p.es_opciones() {
@@ -316,12 +311,10 @@ impl<'p> Interprete<'p> {
             args.insert(p.nombre.clone(), json!({"modo": p.modo.as_str(), "valor": self.label(&v)}));
         }
         self.emit("llamada", vec![("fn", json!(f.nombre)), ("desde", json!(caller)), ("args", Value::Object(args))]);
-        if let Ok(todas) = &self.copias {
-            // A quién se llama lo dice la copia de quien llama; las que no son genéricas se llaman por su nombre.
-            let n = self.copia.last().and_then(|c| c.as_ref()?.llamadas.get(&pos)).filter(|_| !f.tipos.is_empty()).unwrap_or(&f.nombre);
-            let c = todas.get(n).cloned();
-            self.copia.push(c);
-        }
+        // A quién se llama lo dice la copia de quien llama; las que no son genéricas se llaman por su nombre.
+        let n = self.tipos().and_then(|c| c.llamadas.get(&pos)).filter(|_| !f.tipos.is_empty()).unwrap_or(&f.nombre);
+        let c = self.copias.get(n).cloned();
+        self.copia.push(c);
         self.fn_stack.push(f.nombre.clone());
         let mut env = vec![Marco::default()];
         // `N: Size` (F8): el largo del Array que lo lleva.

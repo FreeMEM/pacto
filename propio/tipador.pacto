@@ -1579,7 +1579,8 @@ fn copias(t: mut Tipador) effects { alloc } {
     }
 }
 
-/// Los tipos de un programa que el comprobador ha dado por bueno. Si no se pueden saber, `c.errores` lo dice.
+/// Los tipos de un programa que el comprobador ha dado por bueno. Si no se pueden saber, `c.errores` lo dice. Si ya había errores,
+/// no hace nada.
 pub fn tipa(c: Comprobador) -> Tipador effects { alloc } {
     let nada = Nodo { que: Que.Nada, tipo: 0, ficha: 0, dato: 0, otro: 0, primero: 0, cuantos: 0 };
     let mut t = Tipador {
@@ -1602,6 +1603,7 @@ pub fn tipa(c: Comprobador) -> Tipador effects { alloc } {
         registros: [],
         enums: [],
     };
+    if not t.c.errores.is_empty() { return t; }
     let nunca = nombres.numero(mut t.c.t.nombres, ref "!");
     t.nunca = tipos.solo(mut t.c.t, nunca);
     let i128 = nombres.numero(mut t.c.t.nombres, ref "I128");

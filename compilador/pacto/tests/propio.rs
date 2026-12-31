@@ -644,17 +644,20 @@ fn el_generador_escribe_el_mismo_llvm() {
 fn informes(ruta: &str, fuente: &str) -> String {
     let leer = |r: &str| std::fs::read_to_string(repo().join(r)).map_err(|e| e.to_string());
     let c = cargar(ruta, fuente.to_string(), &leer);
-    let (errores, avisos) = match &c.prog {
+    let (mut errores, avisos) = match &c.prog {
         Some(p) => pacto_comprobar::comprobar(p, ""),
         None => (c.errores, vec![]),
     };
+    if errores.is_empty() && let Some(p) = &c.prog && let Err(e) = pacto_comprobar::tipado::tipar(p) {
+        errores = e;
+    }
     format!("{}{}\n", salida::en_texto(&c.ficheros, &errores, &avisos), salida::en_json(&c.ficheros, &errores, &avisos, None))
 }
 
 #[test]
 fn check_cuenta_lo_mismo() {
     let mut sueltos: Vec<String> = [include_str!("arbol/declaraciones.txt"), include_str!("arbol/firmas.txt"), include_str!("arbol/expresiones.txt"),
-        include_str!("arbol/propiedad.txt"), include_str!("arbol/casos.txt"), include_str!("arbol/orden.txt"), include_str!("arbol/informe.txt")]
+        include_str!("arbol/propiedad.txt"), include_str!("arbol/casos.txt"), include_str!("arbol/orden.txt"), include_str!("arbol/informe.txt"), include_str!("arbol/tipos.txt")]
         .iter().flat_map(|t| t.lines()).map(|l| format!("module m\n{}\n", l.replace('⏎', "\n"))).collect();
     // Saltos de línea y letras que no se ven, delante y dentro de la línea que se enseña.
     for raro in ["\r\n", "\r", "\u{b}", "\u{c}", "\u{1c}", "\u{1e}", "\u{85}", "\u{2028}", "\u{2029}", "\u{7f}", "\u{1}", "\u{8}", "\t", "ñ", "\u{e2}", "\u{2020}", "\\", "\u{a0}", "\u{ad}", "\u{1680}", "\u{200b}", "\u{202f}", "\u{2064}", "\u{2065}", "\u{3000}", "\u{feff}", "\u{1f600}"] {
@@ -704,7 +707,7 @@ fn la_orden_hace_lo_mismo() {
         v.sort();
         v
     };
-    a_la_vez(&[en("fallos"), en("ejemplos"), en("compilador/oro/modulos-mal")].concat(), |r| {
+    a_la_vez(&[en("fallos"), en("ejemplos"), en("compilador/oro/modulos-mal"), en("compilador/oro/genericos-mal")].concat(), |r| {
         for a in [&["check", r][..], &["check", r, "--json"]] {
             assert_eq!(suya(a), de_rust(a), "{a:?}");
         }
@@ -725,7 +728,7 @@ fn la_orden_hace_lo_mismo() {
     todos.push(raros);
     let modelo = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/arbol/modelo.pacto").to_str().unwrap().to_string();
     todos.push(modelo);
-    todos.extend([en("compilador/oro/textos-mal"), en("compilador/oro/par"), en("compilador/oro/bits")].concat());
+    todos.extend([en("compilador/oro/textos-mal"), en("compilador/oro/genericos-mal"), en("compilador/oro/par"), en("compilador/oro/bits")].concat());
     a_la_vez(&todos, |r| {
         for a in [&["explica", r][..], &["modelo", r, "--comprobaciones"]] { assert_eq!(suya(a), de_rust(a), "{a:?}"); }
         let x = suya(&["resumen", r]);
@@ -737,7 +740,7 @@ fn la_orden_hace_lo_mismo() {
     let tmp = Path::new(env!("CARGO_TARGET_TMPDIR")).join("orden");
     std::fs::create_dir_all(&tmp).unwrap();
     let todos: Vec<String> = [en("ejemplos"), en("compilador/oro/modulos"), en("compilador/oro/salida"), en("compilador/oro/salida-mal"), en("compilador/oro/textos"),
-        en("compilador/oro/externo"), en("compilador/oro/externo-mal")].concat();
+        en("compilador/oro/externo"), en("compilador/oro/externo-mal"), en("compilador/oro/genericos-mal")].concat();
     let hechos = std::sync::atomic::AtomicUsize::new(0);
     a_la_vez(&todos, |r| {
         let nombre = tmp.join(r.replace('/', "_"));

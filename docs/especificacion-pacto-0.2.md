@@ -477,7 +477,7 @@ error[E0201] 'print' sobre una llave Console usa el efecto 'console.print', que 
 | E0601 | `match` incompleto |
 | E0701–E0711 | Número de argumentos, campos, tipo desconocido, `?` mal usado, falta el retorno, tipos incompatibles, desplazar tantos bits como tiene el tipo, cambiar el signo de un entero sin signo, `break` o `continue` fuera de un bucle, un tipo que se contiene a sí mismo |
 | E0801 | `main` mal formado |
-| E0901 | Tipo que no se puede saber (una lista vacía sin tipo, `Array.fill` donde nada dice cuántos elementos lleva) |
+| E0901 | Tipo que no se puede saber (una lista vacía sin tipo, `Array.fill` donde nada dice cuántos elementos lleva), o dos que no se convierten sin copiar algo entero (`List[U8]` donde se pide `List[U64]`). Lo dice `check`, pero solo cuando ya no hay otros errores |
 | E1101–E1106 | Módulos: no se encuentra, su nombre no es su ruta, algo que no es `pub`, ciclo, `main` fuera del archivo de entrada, nombre local que tapa un módulo |
 | E1201–E1204 | `par for`: cambiar algo de fuera, usar una posición que no es la de la vuelta, un efecto de fuera, salir del bucle |
 | E1301–E1307 | Código de fuera: llamada sin `unsafe`, tipo que no cruza, `CPtr` que se escapa, declaración distinta de la cabecera, biblioteca sin declarar o que no se encuentra, no disponible para ese destino, `unsafe` sin motivo |
