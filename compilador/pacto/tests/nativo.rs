@@ -475,6 +475,22 @@ fn wasm_da_lo_mismo() {
     });
 }
 
+/// Los PowerPC: big-endian y sin variables por hilo, que van por r2, y en AmigaOS 4 y MorphOS ese registro es del sistema.
+/// En el de Linux funcionarían, así que probar con `qemu-ppc` no lo ve.
+#[test]
+fn powerpc_sin_variables_por_hilo() {
+    for destino in ["amigaos4", "morphos", "powerpc"] {
+        let ll = std::env::temp_dir().join(format!("pacto-ppc-{}-{destino}.ll", std::process::id()));
+        let o = Command::new(env!("CARGO_BIN_EXE_pacto")).current_dir(repo())
+            .args(["build", "compilador/oro/par/basico.pacto", "--emit-llvm", "--target", destino, "-o"]).arg(&ll).output().unwrap();
+        assert!(o.status.success(), "{}", String::from_utf8_lossy(&o.stderr));
+        let s = std::fs::read_to_string(&ll).unwrap();
+        let _ = std::fs::remove_file(&ll);
+        assert!(s.contains("#par0") && !s.contains("thread_local"), "{destino}");
+        assert!(s.contains("target datalayout = \"E-") && s.contains("target triple = \"powerpc-"), "{destino}");
+    }
+}
+
 /// node: `PACTO_NODE`, el de `PATH` o el más nuevo de `~/.nvm`.
 fn node() -> Option<PathBuf> {
     if let Some(p) = std::env::var_os("PACTO_NODE") {

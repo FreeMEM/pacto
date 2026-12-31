@@ -7,6 +7,7 @@ module propio.orden level 1
 // ruta, y con `--en CARPETA` delante: la carpeta desde la que se escriben. Sin `--en`, las rutas son desde su carpeta.
 
 use propio.aprovecha
+use propio.arranque
 use propio.arranque.{Destino}
 use propio.baja
 use propio.base
@@ -42,7 +43,7 @@ type Escrito {
 }
 
 fn uso() -> Text {
-    "Uso:\n  pacto check programa.pacto [--json]\n  pacto resumen programa.pacto\n  pacto explica programa.pacto\n  pacto modelo programa.pacto [--comprobaciones]\n  pacto build programa.pacto [-o SALIDA] [--target x86_64|aarch64|wasm32-wasip1] [--emit-llvm]\n  pacto enlazar BIBLIOTECA [--cabecera FICHERO.h ...] FUNCIÓN ...\n  pacto traza programa.pacto [--root CARPETA] [--deny LLAVE ...] [--allow Run | Listen=PUERTA ...] [--stdin] [--limite SEGUNDOS] [--sin-ejecutar]"
+    "Uso:\n  pacto check programa.pacto [--json]\n  pacto resumen programa.pacto\n  pacto explica programa.pacto\n  pacto modelo programa.pacto [--comprobaciones]\n  pacto build programa.pacto [-o SALIDA] [--target x86_64|aarch64|wasm32-wasip1|amigaos4|morphos|powerpc] [--emit-llvm]\n  pacto enlazar BIBLIOTECA [--cabecera FICHERO.h ...] FUNCIÓN ...\n  pacto traza programa.pacto [--root CARPETA] [--deny LLAVE ...] [--allow Run | Listen=PUERTA ...] [--stdin] [--limite SEGUNDOS] [--sin-ejecutar]"
 }
 
 /// Lo que dice una variable de entorno, si está.
@@ -65,6 +66,7 @@ fn triple(d: Destino) -> Text {
         Destino.X86 => "x86_64-unknown-linux-gnu",
         Destino.Arm => "aarch64-unknown-linux-gnu",
         Destino.Wasm => "wasm32-unknown-wasip1",
+        _ => "powerpc-unknown-linux-gnu",
     }
 }
 
@@ -211,7 +213,14 @@ fn pide(args: ref List[Text], en: ref Text, p: ref Key[Run]) -> Result[Pedido, T
                     "x86_64" | "x86-64" => { destino = Destino.X86; },
                     "aarch64" | "arm64" => { destino = Destino.Arm; },
                     "wasm32-wasip1" | "wasm32" | "wasm" | "wasi" => { destino = Destino.Wasm; },
-                    _ => { return Err(f"destino desconocido '{suyo}': usa x86_64, aarch64 o wasm32-wasip1"); },
+                    "amigaos4" | "os4" => { destino = Destino.Os4; },
+                    "morphos" => { destino = Destino.Mos; },
+                    "powerpc" | "ppc" => { destino = Destino.Ppc; },
+                    _ => {
+                        return Err(
+                            f"destino desconocido '{suyo}': usa x86_64, aarch64, wasm32-wasip1, amigaos4, morphos o powerpc",
+                        );
+                    },
                 }
                 i += 1;
             },
@@ -256,7 +265,8 @@ fn escribe(
         base.mal(mut t.c, "E1306", que, usadas[0].ficha);
     } else if not q.solo_llvm {
         // Escribir para LLVM no enlaza nada: no hace falta tener las bibliotecas.
-        enlace = biblioteca.prepara(mut t.c, ref raiz, ref lanza);
+        let suyo = if arranque.es_ppc(q.destino) { arranque.nombre(q.destino) } else { "" };
+        enlace = biblioteca.prepara(mut t.c, ref raiz, ref suyo, ref lanza);
     }
     for e in t.c.errores { i.errores.push(informe.de_dicho(ref t.c, ref e)); }
     if not i.errores.is_empty() {
@@ -333,6 +343,123 @@ fn para(d: Destino, p: ref Key[Run]) -> Result[List[Text], Text] effects { alloc
     }
 }
 
+/// Lanza un compilador y cuenta lo que diga si falla. Da el código con el que acabar, o 0.
+fn hazlo(
+    quien: ref Text,
+    args: List[Text],
+    entrada: Text,
+    programa: ref Text,
+    out: ref Key[Console],
+    p: ref Key[Run],
+) -> U8 effects { alloc, console.print, process.run } {
+    match p.run_with(quien.copy(), args, entrada) {
+        Ok(_) => 0,
+        Err(RunError.Failed(_, _, dice)) => {
+            out.print_error(f"{quien} no pudo compilar {programa}:\n{dice}");
+            1
+        },
+        Err(e) => {
+            out.print_error(f"no puedo lanzar {quien}: {e}");
+            2
+        },
+    }
+}
+
+/// AmigaOS 4, MorphOS y Linux en PowerPC: clang da el objeto, y el gcc de ese sistema compila el apoyo en C (`PACTO_RT`) y
+/// enlaza. Lo de en medio se queda en una carpeta al lado de la salida, para que la vea un gcc que esté en un contenedor.
+fn enlaza_ppc(
+    q: ref Pedido,
+    e: Escrito,
+    out: ref Key[Console],
+    p: ref Key[Run],
+) -> U8 effects { alloc, console.print, process.run } {
+    let Some(apoyo) = del_entorno(ref p, "PACTO_RT") else {
+        out.print_error("no sé dónde está el apoyo de PowerPC: dilo en PACTO_RT (compilador/rt/ppc/apoyo.c)");
+        return 2;
+    };
+    let salida = modulos.desde(ref q.en, ref q.salida);
+    let carpeta = match p.run("mktemp", ["-d", salida + ".pacto-XXXXXX"]) {
+        Ok(t) => t.trim().copy(),
+        Err(e) => {
+            out.print_error(f"no puedo escribir al lado de {q.salida}: {e}");
+            return 1;
+        },
+    };
+    let suyo = carpeta + "/apoyo.c";
+    let codigo = match p.run("cp", [modulos.desde(ref q.en, ref apoyo), suyo.copy()]) {
+        Ok(_) => en_ppc(ref q, e, ref carpeta, ref suyo, ref out, ref p),
+        Err(e) => {
+            out.print_error(f"no puedo escribir en {carpeta}: {e}");
+            1
+        },
+    };
+    let _borrada = p.run("rm", ["-r", "--", carpeta]);
+    codigo
+}
+
+/// Las dos órdenes de `enlaza_ppc`, con su carpeta ya hecha.
+fn en_ppc(
+    q: ref Pedido,
+    e: Escrito,
+    carpeta: ref Text,
+    apoyo: ref Text,
+    out: ref Key[Console],
+    p: ref Key[Run],
+) -> U8 effects { alloc, console.print, process.run } {
+    let objeto = carpeta + "/programa.o";
+    let Escrito { ll, enlace } = e;
+    // -fno-pic: MorphOS carga cada sección por su lado, y el código que las busca por su distancia lee donde no es.
+    let mut args = [
+        "-O2",
+        f"--target={triple(q.destino)}",
+        "-mcpu=ppc",
+        "-fno-pic",
+        "-fno-pie",
+        "-Wno-override-module",
+        "-c",
+        "-x",
+        "ir",
+        "-",
+        "-o",
+        objeto.copy(),
+    ];
+    let suyos = del_entorno(ref p, "PACTO_CLANG").unwrap_or("");
+    for x in biblioteca.palabras(ref suyos) { args.push(x.copy()); }
+    let r = hazlo(ref "clang", args, ll, ref q.programa, ref out, ref p);
+    if r != 0 { return r; }
+    // Puede llevar palabras delante, como `podman run …`.
+    let gcc = del_entorno(ref p, "PACTO_GCC_PPC").unwrap_or(match q.destino {
+        Destino.Os4 => "ppc-amigaos-gcc",
+        Destino.Mos => "ppc-morphos-gcc",
+        _ => "powerpc-linux-gnu-gcc",
+    });
+    let suyas = biblioteca.palabras(ref gcc);
+    if suyas.is_empty() {
+        out.print_error("PACTO_GCC_PPC está vacía");
+        return 2;
+    }
+    let mut args: List[Text] = [];
+    for i in 1..suyas.len() { args.push(suyas[i].copy()); }
+    match q.destino {
+        Destino.Os4 => { args.push("-mcrt=newlib"); },
+        // Su enlazador pide la marca de su SDK en cada objeto, y el de LLVM no la lleva. No usa nada de sus cabeceras.
+        Destino.Mos => {
+            args.push("-noixemul");
+            args.push("-Wl,--allow-mixed-sdkid");
+        },
+        _ => { args.push("-static"); },
+    }
+    // -ffp-contract=off: sin él, gcc suma y multiplica de una vez, sin redondear en medio, y no da lo mismo.
+    for x in ["-std=gnu17", "-O2", "-ffp-contract=off", objeto, apoyo.copy()] { args.push(x.copy()); }
+    for x in enlace.cflags { args.push(x.copy()); }
+    for x in enlace.trozos { args.push(x.copy()); }
+    args.push("-o");
+    args.push(modulos.desde(ref q.en, ref q.salida));
+    for x in enlace.libs { args.push(x.copy()); }
+    args.push("-lm");
+    hazlo(ref suyas[0], args, "", ref q.programa, ref out, ref p)
+}
+
 /// Compila con clang lo escrito para LLVM y lo enlaza con la biblioteca de ejecución.
 fn enlaza(
     q: ref Pedido,
@@ -345,11 +472,12 @@ fn enlaza(
         out.print_error(f"pacto build necesita clang (con soporte para {triple(d)}): instálalo y vuelve a probar");
         return 2;
     }
+    if arranque.es_ppc(d) { return enlaza_ppc(ref q, e, ref out, ref p); }
     let Some(rt) = del_entorno(ref p, "PACTO_RT") else {
         let para = match d {
             Destino.Wasm => " --target wasm32-wasip1",
             Destino.Arm => if d == nativo(ref p) { "" } else { " --target aarch64-unknown-linux-gnu" },
-            Destino.X86 => if d == nativo(ref p) { "" } else { " --target x86_64-unknown-linux-gnu" },
+            _ => if d == nativo(ref p) { "" } else { " --target x86_64-unknown-linux-gnu" },
         };
         out.print_error(
             f"no encuentro libpacto_rt.a para {triple(d)}: constrúyela con 'cargo build --release -p pacto-rt{para}' (o indica su ruta en PACTO_RT)",
