@@ -36,13 +36,15 @@ const BASE = `http://127.0.0.1:${servidor.address().port}/`;
 // ---------- Chrome por CDP ----------
 const perfil = fs.mkdtempSync(path.join(os.tmpdir(), 'patio-prueba-'));
 const chrome = spawn(CHROME, ['--headless=new', '--remote-debugging-port=0', `--user-data-dir=${perfil}`,
-  '--no-first-run', '--no-default-browser-check', 'about:blank'], {stdio: 'ignore'});
+  '--no-first-run', '--no-default-browser-check', 'about:blank'],
+  {stdio: 'ignore', env: {...process.env, TMPDIR: perfil}});   // (sus temporales, también en el perfil: al pararlo no los borra)
 const cerrar = code => {
   try { chrome.kill(); } catch {}
   servidor.close();
   setTimeout(() => { fs.rmSync(perfil, {recursive: true, force: true, maxRetries: 5}); process.exit(code); }, 500);
 };
 process.on('uncaughtException', e => { console.log('FALLA  la prueba se rompió: ' + (e.stack || e)); cerrar(1); });
+for (const s of ['SIGTERM', 'SIGINT', 'SIGHUP']) process.on(s, () => cerrar(130));   // si la cortan, que no quede el perfil
 
 let puerto;
 for (let i = 0; i < 100 && !puerto; i++) {

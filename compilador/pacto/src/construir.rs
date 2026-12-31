@@ -188,6 +188,20 @@ fn lanzar(bin: &Path, como: &Lanzamiento) -> u8 {
     }
 }
 
+/// Lanza `cmd` con `texto` por su entrada y espera su salida. Lo escribe otro hilo: con los dos llenos, clang esperando
+/// a que se lean sus errores y nosotros a que lea el texto, no acabaría.
+fn con_entrada(mut cmd: Command, texto: String) -> std::io::Result<std::process::Output> {
+    use std::io::Write;
+    use std::process::Stdio;
+    let mut h = cmd.stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::piped()).spawn()?;
+    let mut entrada = h.stdin.take().expect("la entrada es una tubería");
+    // Si clang acaba antes de leerlo todo, la escritura falla, y su código de salida ya lo dice.
+    let hilo = std::thread::spawn(move || drop(entrada.write_all(texto.as_bytes())));
+    let r = h.wait_with_output();
+    let _ = hilo.join();
+    r
+}
+
 /// Compila un programa ya comprobado (o escribe su LLVM IR). Err: el código de salida, con el fallo ya escrito.
 pub fn compilar(f: &Frente, path: &str, salida_a: &Path, destino: Destino, emitir: bool) -> Result<(), u8> {
     let prog = f.prog.as_ref().expect("sin errores hay programa");
@@ -235,20 +249,16 @@ pub fn compilar(f: &Frente, path: &str, salida_a: &Path, destino: Destino, emiti
         eprintln!("no encuentro libpacto_rt.a para {}: constrúyela con 'cargo build --release -p pacto-rt{t}' (o indica su ruta en PACTO_RT)", destino.triple());
         return Err(2);
     };
-    let tmp = std::env::temp_dir().join(format!("pacto-build-{}-{}.ll", std::process::id(), salida_a.file_name().and_then(|s| s.to_str()).unwrap_or("prog")));
-    if let Err(e) = std::fs::write(&tmp, &ll) {
-        eprintln!("no puedo escribir {}: {e}", tmp.display());
-        return Err(1);
-    }
+    // El LLVM IR va por la entrada de clang, sin fichero: son decenas de MB que se quedaban en /tmp si algo cortaba la
+    // compilación.
     let mut cmd = Command::new("clang");
-    cmd.arg("-O2").arg(format!("--target={}", destino.triple())).arg("-Wno-override-module").arg(&tmp).arg(&rt).arg("-o").arg(salida_a);
+    cmd.arg("-O2").arg(format!("--target={}", destino.triple())).arg("-Wno-override-module").args(["-x", "ir", "-", "-x", "none"]).arg(&rt).arg("-o").arg(salida_a);
     if destino == Destino::Wasm32 {
         // WASI: la libc va a mano (clang no sabe dónde está la de Rust) y sin las bibliotecas de clang: las
         // funciones de ayuda que pida LLVM (aritmética de 128 bits) las trae libpacto_rt.a. La pila, 8 MB. Sin la
         // información de depuración de la biblioteca estándar de Rust: 77 KB en vez de 2 MB.
         let Some(libc) = libc_wasi() else {
             eprintln!("para compilar para wasm32-wasip1 falta la libc de WASI: 'rustup target add wasm32-wasip1', el paquete wasi-libc o PACTO_WASI_SYSROOT");
-            let _ = std::fs::remove_file(&tmp);
             return Err(2);
         };
         cmd.args(["-nostdlib", "-Wl,-z,stack-size=8388608", "-Wl,--strip-debug"]).arg(libc.join("crt1-command.o")).arg(libc.join("libc.a"));
@@ -265,7 +275,6 @@ pub fn compilar(f: &Frente, path: &str, salida_a: &Path, destino: Destino, emiti
                 Destino::Wasm32 => unreachable!(),
             };
             eprintln!("para compilar para {} falta su libc en {sysroot}: instala {paquete} (o indica otra en PACTO_SYSROOT)", destino.triple());
-            let _ = std::fs::remove_file(&tmp);
             return Err(2);
         }
         if propio.is_some() {
@@ -281,9 +290,7 @@ pub fn compilar(f: &Frente, path: &str, salida_a: &Path, destino: Destino, emiti
     if destino != Destino::Wasm32 {
         cmd.args(["-lm", "-ldl", "-lpthread"]);
     }
-    let r = cmd.output();
-    let _ = std::fs::remove_file(&tmp);
-    match r {
+    match con_entrada(cmd, ll) {
         Ok(o) if o.status.success() => Ok(()),
         Ok(o) => {
             eprintln!("clang no pudo compilar {path}:\n{}", String::from_utf8_lossy(&o.stderr));
