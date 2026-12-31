@@ -143,6 +143,31 @@ fn par_da_lo_mismo_con_cualquier_numero_de_hilos() {
     assert!(fallos.is_empty(), "{}", fallos.join("\n\n"));
 }
 
+/// AddressSanitizer, también en lo que sale de Pacto (LLVM solo mira las funciones que llevan el atributo), no ve nada en los
+/// programas con textos, listas y préstamos: ni memoria ya soltada, ni soltada dos veces, ni perdida.
+#[test]
+#[cfg(target_os = "linux")]
+fn sin_fallos_de_memoria() {
+    let d = Path::new(env!("CARGO_TARGET_TMPDIR")).join("asan");
+    std::fs::create_dir_all(&d).unwrap();
+    let mira = |p: &String| -> Option<String> {
+        let bin = d.join(p.replace('/', "__"));
+        let o = Command::new(env!("CARGO_BIN_EXE_pacto")).args(["build", p, "-o"]).arg(&bin).env("PACTO_RT", biblioteca())
+            .env("PACTO_CLANG", "-fsanitize=address -g -mllvm -force-attribute=sanitize_address").current_dir(repo()).output().unwrap();
+        assert!(o.status.success(), "{p}: {}", String::from_utf8_lossy(&o.stderr));
+        let o = Command::new(&bin).current_dir(repo()).output().unwrap();
+        // Al parar con un fallo, lo que quedaba vivo no se suelta.
+        let e = String::from_utf8_lossy(&o.stderr);
+        (e.contains("AddressSanitizer") || (o.status.success() && e.contains("LeakSanitizer"))).then(|| format!("{p}:\n{e}"))
+    };
+    let todos = programas_de(&["textos", "listas", "vistas", "abrir", "bucles", "genericos"]);
+    let mal: Vec<String> = std::thread::scope(|s| {
+        let hilos: Vec<_> = todos.chunks(todos.len().div_ceil(8)).map(|v| s.spawn(move || v.iter().filter_map(mira).collect::<Vec<_>>())).collect();
+        hilos.into_iter().flat_map(|h| h.join().unwrap()).collect()
+    });
+    assert!(mal.is_empty(), "{}", mal.join("\n\n"));
+}
+
 /// El IR de un programa listo para ThreadSanitizer: cada función, vigilada, y dicho dónde se esperan los hilos (los
 /// cerrojos de la biblioteca de Rust no los ve). El principio del reparto y el final van aparte, para que dos trozos
 /// no parezcan ordenados entre sí.

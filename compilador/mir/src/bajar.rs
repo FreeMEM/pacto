@@ -94,7 +94,7 @@ impl<'p> B<'p> {
     }
 
     fn local(&mut self, nombre: String, ty: TN, clase: ClaseMir, temp: bool) -> LocalId {
-        self.f.locales.push(LocalMir { nombre, ty, clase });
+        self.f.locales.push(LocalMir { nombre, ty, clase, escrita: false });
         self.es_temp.push(temp);
         self.f.locales.len() - 1
     }
@@ -1129,7 +1129,8 @@ fn nuevo<'p>(prog: &'p TPrograma, nombre: String, locales: &[pacto_comprobar::ti
     };
     for l in locales {
         let clase = if l.clase == Clase::Propia { ClaseMir::Valor } else { ClaseMir::Puntero };
-        b.local(l.nombre.clone(), l.ty.clone(), clase, false);
+        let x = b.local(l.nombre.clone(), l.ty.clone(), clase, false);
+        b.f.locales[x].escrita = true;
     }
     let clase_ret = if prog.devuelve_puntero(&b.f.nombre) { ClaseMir::Puntero } else { ClaseMir::Valor };
     b.ret = b.local("_ret".into(), if ret == TN::Never { TN::Unit } else { ret }, clase_ret, false);

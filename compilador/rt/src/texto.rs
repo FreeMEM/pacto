@@ -505,6 +505,36 @@ pub unsafe extern "C" fn pacto_bytes_utf8(l: *const Texto, out: *mut Texto) -> i
     copia_utf8(unsafe { (*l).bytes() }, out)
 }
 
+/// `t.bytes()` cuando `t` ya no se usa más: su memoria pasa a la lista, y `t` queda vacío. Si no es suya, se copia.
+///
+/// # Safety
+/// Punteros válidos y distintos.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn pacto_texto_bytes_suyos(t: *mut Texto, out: *mut Texto) {
+    unsafe {
+        if (*t).cap == 0 {
+            pacto_texto_bytes(t, out);
+        } else {
+            out.write(t.replace(Texto::de(&[])));
+        }
+    }
+}
+
+/// `b.utf8()` cuando `b` ya no se usa más: lo mismo. Si no son UTF-8, `b` queda como estaba.
+///
+/// # Safety
+/// Punteros válidos y distintos.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn pacto_bytes_utf8_suyos(l: *mut Texto, out: *mut Texto) -> i32 {
+    unsafe {
+        if std::str::from_utf8((*l).bytes()).is_err() {
+            return 0;
+        }
+        pacto_texto_bytes_suyos(l, out);
+    }
+    1
+}
+
 fn copia_utf8(b: &[u8], out: *mut Texto) -> i32 {
     if std::str::from_utf8(b).is_err() {
         return 0;

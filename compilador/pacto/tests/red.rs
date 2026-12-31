@@ -169,11 +169,14 @@ fn mil_a_la_vez() {
     assert!(kb < 64 << 10, "ha llegado a gastar {kb} KB");
 }
 
+/// AddressSanitizer en todo, también en lo que sale de Pacto: LLVM solo mira las funciones que llevan el atributo.
+const VIGILADO: &str = "-fsanitize=address -g -mllvm -force-attribute=sanitize_address";
+
 /// Las carreras no se miran aquí: la red solo la toca el hilo principal (un efecto dentro de `par for` es E1203), y los
 /// hilos de `par for` los mira `par_sin_carreras`.
 #[test]
 fn sin_fallos_de_memoria() {
-    let (o, _) = muchos(compilado(&compila("muchos", "-asan", "-fsanitize=address")), 100, true);
+    let (o, _) = muchos(compilado(&compila("muchos", "-asan", VIGILADO)), 100, true);
     assert!(String::from_utf8_lossy(&o.stdout).ends_with("abiertas: 101\n") && o.status.success(), "{}", dice(&o));
     let (o, _) = muchos(pacto(&["run", "compilador/oro/red/muchos.pacto"]), 100, false);
     assert!(String::from_utf8_lossy(&o.stdout).ends_with("abiertas: 101\n") && o.status.success(), "interpretado: {}", dice(&o));
@@ -198,7 +201,7 @@ fn pide(ruta: &str) -> String {
 /// `bibliotecas/http.pacto` con clientes que hablan bien, mal, despacio y muchos a la vez.
 #[test]
 fn atiende_http() {
-    let bin = compila("web", "", "-fsanitize=address -g");
+    let bin = compila("web", "", VIGILADO);
     // El intérprete va cientos de veces más despacio: con él, un cuerpo más pequeño.
     for (mut c, bytes) in [(pacto(&["run", "compilador/oro/red/web.pacto"]), 20_000), (compilado(&bin), 900_000)] {
         let p = libre();
@@ -275,7 +278,7 @@ fn con_curl(p: u16, gordo: &[u8], pasa_del_tope: bool) {
 #[test]
 fn ejemplo_web() {
     let bin = Path::new(env!("CARGO_TARGET_TMPDIR")).join("ejemplo-web");
-    let o = pacto(&["build", "ejemplos/web.pacto", "-o", bin.to_str().unwrap()]).env("PACTO_CLANG", "-fsanitize=address -g").output().unwrap();
+    let o = pacto(&["build", "ejemplos/web.pacto", "-o", bin.to_str().unwrap()]).env("PACTO_CLANG", VIGILADO).output().unwrap();
     assert!(o.status.success(), "{}", String::from_utf8_lossy(&o.stderr));
     for mut c in [pacto(&["run", "ejemplos/web.pacto"]), compilado(&bin)] {
         let p = libre();
@@ -309,7 +312,7 @@ fn ejemplo_web() {
 #[test]
 fn http_partido_por_cualquier_sitio() {
     let bin = Path::new(env!("CARGO_TARGET_TMPDIR")).join("http-partes");
-    let o = pacto(&["build", "compilador/oro/http/partes.pacto", "-o", bin.to_str().unwrap()]).env("PACTO_CLANG", "-fsanitize=address -g").output().unwrap();
+    let o = pacto(&["build", "compilador/oro/http/partes.pacto", "-o", bin.to_str().unwrap()]).env("PACTO_CLANG", VIGILADO).output().unwrap();
     assert!(o.status.success(), "{}", String::from_utf8_lossy(&o.stderr));
     let esperado = std::fs::read_to_string(repo().join("compilador/oro/http/partes.esperado")).unwrap();
     let o = compilado(&bin).arg("todo").output().unwrap();

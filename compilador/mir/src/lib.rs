@@ -2,11 +2,13 @@
 //! variantes), con los movimientos y las liberaciones explícitos y **cada comprobación como instrucción** (`Check`),
 //! para poder quitar en F3 las que se demuestren. `pacto-llvm` la convierte en LLVM IR.
 
+mod aprovechar;
 mod bajar;
 mod demostrar;
 mod mostrar;
 mod par;
 
+pub use aprovechar::aprovechar;
 pub use bajar::bajar;
 pub use demostrar::{demostrar, Informe, Quedan};
 pub use mostrar::mostrar;
@@ -30,6 +32,8 @@ pub struct LocalMir {
     pub nombre: String,
     pub ty: TN,
     pub clase: ClaseMir,
+    /// Está escrita en el programa: no es un temporal ni lo que devuelve la función.
+    pub escrita: bool,
 }
 
 #[derive(Clone, Debug, PartialEq)]
