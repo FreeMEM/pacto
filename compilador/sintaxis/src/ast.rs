@@ -10,6 +10,8 @@ pub struct Programa {
     /// Los `use` de la cabecera, en orden.
     pub usos: Vec<Uso>,
     pub items: Vec<Item>,
+    /// Si en algún sitio hay un `Array.fill`: cuántos elementos pone solo lo dicen los tipos.
+    pub rellena: bool,
     pub pos: Pos,
 }
 
@@ -279,6 +281,11 @@ pub fn bloque_sale(b: &Bloque) -> bool {
 }
 
 impl Expr {
+    /// ¿Es el `Array` de `Array.fill(…)`?
+    pub fn es_array_fill(&self, metodo: &str) -> bool {
+        metodo == "fill" && matches!(&self.k, ExprK::Var(n) if n == "Array")
+    }
+
     /// Como `bloque_sale`, para un `if`, un `match` o un bloque.
     pub fn sale(&self) -> bool {
         match &self.k {

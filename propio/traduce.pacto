@@ -15,6 +15,7 @@ use propio.con_tipos.{Que}
 use propio.decimal
 use propio.enteros
 use propio.escrito
+use propio.expresiones
 use propio.genericos
 use propio.llano
 use propio.nombres
@@ -106,7 +107,7 @@ pub enum Haz {
     Cambia,
     /// `x.take()`, en un lugar. `c`: cuál de `citas`.
     Toma,
-    /// `a` copias de lo de arriba en una lista, o tantas como diga el hueco `b` si `a` es 4294967295.
+    /// `a` copias de lo de arriba en una lista.
     Rellena,
     /// El método `a` con los `b` de arriba. `c`: cuál de `citas`.
     Metodo,
@@ -200,6 +201,8 @@ type Datos {
     cuentas: List[U32],
     /// Los números escritos que son decimales: 1 si de 64 bits y 2 si de 32.
     decimales: List[U32],
+    /// Cuántos elementos pone cada `Array.fill`, más 1.
+    rellenos: List[U32],
     /// A qué función llama cada llamada, más 1.
     llamadas: List[U32],
 }
@@ -222,15 +225,13 @@ type Traductor {
     m: Monton,
     da: Codigo,
     contratos: Bool,
-    /// Si hay alguna función `T: Num`: entonces cada copia de una genérica se traduce aparte.
+    /// Si hay alguna función `T: Num` o algún `Array.fill`: entonces cada copia de una genérica se traduce aparte.
     por_copias: Bool,
     pedidas: List[Pedida],
     /// Lo de todo el programa, y lo de la función que se traduce.
     todos: Datos,
     datos: Datos,
     vivas: List[Liga],
-    /// Los `N: Size`, con su hueco. Una variable puede llamarse igual.
-    tamanos: List[Liga],
     /// Los `old(…)` de la función, con su hueco.
     viejos: List[Liga],
     huecos: U32,
@@ -418,7 +419,7 @@ fn cierra(r: mut Traductor, m: Marca) {
 
 // --- lo que se sabe por los tipos ---
 
-fn sin_datos() -> Datos { Datos { generica: false, desde: 0, cuentas: [], decimales: [], llamadas: [] } }
+fn sin_datos() -> Datos { Datos { generica: false, desde: 0, cuentas: [], decimales: [], rellenos: [], llamadas: [] } }
 
 fn extremos(t: ref Tipador, n: U32, de: mut U32, a: mut U32) {
     if n == 0 { return; }
@@ -442,6 +443,14 @@ fn apunta(t: mut Tipador, n: U32, d: mut Datos) effects { alloc } {
             let b = tipador.base_de(mut t, suyo);
             d.decimales[donde] = if b == t.c.t.b.f64 { 1 } else { 2 };
         },
+        Que.Rellena => {
+            let cuantas = tipos.nombre(ref t.c.t, tipos.arg(ref t.c.t, suyo, 1));
+            let como = base.texto(ref t.c, cuantas);
+            match enteros.lee(ref como, 2) {
+                Some(Ok(x)) => { d.rellenos[donde] = x.m + 1; },
+                _ => {},
+            }
+        },
         Que.Llamada => { d.llamadas[donde] = t.nodos[n].dato + 1; },
         _ => {},
     }
@@ -462,6 +471,7 @@ fn datos(t: mut Tipador, arboles: ref List[U32], generica: Bool) -> Datos effect
     for _k in de..a + 1 {
         d.cuentas.push(0);
         d.decimales.push(0);
+        d.rellenos.push(0);
         d.llamadas.push(0);
     }
     for n in arboles { apunta(mut t, n, mut d); }
@@ -529,31 +539,6 @@ fn comprueba(r: mut Traductor, k: U32, f: U32) effects { alloc } {
     r.vivas = vivas;
     r.datos = antes;
     cierra(mut r, marca);
-}
-
-/// Un valor para un sitio con tipo escrito, el del nodo `tipo` o 0. `Array.fill(x)` son tantas copias como dice el tipo.
-fn para(r: mut Traductor, n: U32, tipo: U32) effects { alloc } {
-    let array = r.t.c.t.s.array;
-    if tipo != 0 and forma(ref r.t.c, n) == Forma.Metodo {
-        let k = base.tipo_en(mut r.t.c, tipo);
-        let de = hijo(ref r.t.c, n, 0);
-        let m = nombre_del_dato(ref r, n);
-        if tipos.nombre(ref r.t.c.t, k) == array and m == "fill" and escribe_ficha(ref r, de) == "Array" {
-            expresion(mut r, hijo(ref r.t.c, hijo(ref r.t.c, n, 1), 0));
-            let cuantas = tipos.nombre(ref r.t.c.t, tipos.arg(ref r.t.c.t, k, 1));
-            let como = base.texto(ref r.t.c, cuantas);
-            match enteros.lee(ref como, 2) {
-                Some(Ok(x)) => pon(mut r, Haz.Rellena, x.m, 0, 0),
-                _ => {
-                    let mut suyo: U32 = 0;
-                    for l in r.tamanos { if l.nombre == cuantas { suyo = l.hueco; } }
-                    pon(mut r, Haz.Rellena, ninguno(), suyo, 0);
-                },
-            }
-            return;
-        }
-    }
-    expresion(mut r, n);
 }
 
 fn escribe_ficha(r: ref Traductor, n: U32) -> Text effects { alloc } {
@@ -659,7 +644,7 @@ fn sentencia(r: mut Traductor, n: U32) effects { alloc } {
         Forma.Let => {
             let tipo = hijo(ref r.t.c, n, 1);
             let valor = hijo(ref r.t.c, n, 2);
-            para(mut r, valor, tipo);
+            expresion(mut r, valor);
             if es_trozo(mut r, valor) { pon(mut r, Haz.Copia, 0, 0, 0); }
             if tipo != 0 {
                 let k = base.tipo_en(mut r.t.c, tipo);
@@ -845,7 +830,7 @@ fn de_registro(r: mut Traductor, n: U32) effects { alloc } {
             orden[j] = k;
             if j != k { en_orden = false; }
         }
-        para(mut r, valor, tipo);
+        expresion(mut r, valor);
         if tipo != 0 {
             let suyo = base.tipo_en(mut r.t.c, tipo);
             redondea(mut r, suyo);
@@ -920,6 +905,17 @@ fn metodo(r: mut Traductor, n: U32) effects { alloc } {
     if en != 0 {
         let cual = base.nombre_del_dato(mut r.t.c, n);
         constructor(mut r, n, en - 1, cual);
+        return;
+    }
+    if expresiones.es_rellena(mut r.t.c, n) {
+        let cuantas = if r.datos.generica {
+            dice(ref r.datos.rellenos, ref r.datos, f)
+        } else {
+            dice(ref r.todos.rellenos, ref r.todos, f)
+        };
+        expresion(mut r, argumento(ref r, n, 0));
+        // Es 0 si el tipador ha visto algo mal, y entonces no se ejecuta.
+        pon(mut r, Haz.Rellena, if cuantas == 0 { 0 } else { cuantas - 1 }, 0, 0);
         return;
     }
     let como = nombre_del_dato(ref r, n);
@@ -1219,7 +1215,6 @@ fn funcion(r: mut Traductor, cual: U64) effects { alloc } {
     let f = ficha(ref r.t.c, fun);
     let desde = aqui(ref r);
     r.vivas = [];
-    r.tamanos = [];
     r.viejos = [];
     r.bucles = [];
     r.vuelven = [];
@@ -1248,7 +1243,6 @@ fn funcion(r: mut Traductor, cual: U64) effects { alloc } {
             if tipos.nombre(ref r.t.c.t, p) != r.t.c.t.s.array or tipos.cuantos(ref r.t.c.t, p) < 2 { continue; }
             if tipos.nombre(ref r.t.c.t, tipos.arg(ref r.t.c.t, p, 1)) != x { continue; }
             let suyo = declara(mut r, x);
-            r.tamanos.push(Liga { nombre: x, hueco: suyo });
             pon(mut r, Haz.Largo, huecos[k], suyo, 0);
             break;
         }
@@ -1300,7 +1294,8 @@ pub type Traducido {
     t: Tipador,
     m: Monton,
     codigo: Codigo,
-    /// Si hay alguna función `T: Num`: sin los tipos no se sabría qué números usa, y un error del tipador no lo deja ejecutar.
+    /// Si hay alguna función `T: Num` o algún `Array.fill`: sin los tipos no se sabría qué números usa ni cuántos pone, y un
+    /// error del tipador no lo deja ejecutar.
     por_copias: Bool,
 }
 
@@ -1318,6 +1313,8 @@ pub fn traduce(t: Tipador, contratos: Bool) -> Traducido effects { alloc } {
             }
         }
     }
+    // Cuántos elementos pone un `Array.fill` también lo dicen solo los tipos.
+    for k in 1..t.c.l.arbol.nodos.len() { if expresiones.es_rellena(mut t.c, k) { por_copias = true; } }
     let mut todos: List[U32] = [];
     if t.c.errores.is_empty() {
         for k in 0..t.funciones.len() { for x in arboles(ref t, k) { todos.push(x); } }
@@ -1343,7 +1340,6 @@ pub fn traduce(t: Tipador, contratos: Bool) -> Traducido effects { alloc } {
         todos: sabe,
         datos: sin_datos(),
         vivas: [],
-        tamanos: [],
         viejos: [],
         huecos: 0,
         tope: 0,
@@ -1371,7 +1367,6 @@ pub fn traduce(t: Tipador, contratos: Bool) -> Traducido effects { alloc } {
         todos: _,
         datos: _,
         vivas: _,
-        tamanos: _,
         viejos: _,
         huecos: _,
         tope: _,

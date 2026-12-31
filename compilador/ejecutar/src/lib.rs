@@ -102,8 +102,8 @@ pub struct Interprete<'p> {
     tipos_op: Option<HashMap<Pos, IntT>>,
     /// Los literales que son `F32`, tipados la primera vez que hace falta.
     literales_f32: Option<HashSet<Pos>>,
-    /// Con alguna función `T: Num` (F8), qué copia es cada función de `fn_stack`: sin saber qué es `T` no se vería un
-    /// desbordamiento. `None` si el programa no las tiene.
+    /// Con alguna función `T: Num` (F8) o algún `Array.fill`, qué copia es cada función de `fn_stack`: sin saber qué es
+    /// `T` no se vería un desbordamiento, ni cuántos elementos hay que poner. `None` si el programa no los tiene.
     copias: Option<Result<HashMap<String, Rc<Copia>>, Vec<Diag>>>,
     copia: Vec<Option<Rc<Copia>>>,
 }
@@ -158,7 +158,7 @@ impl<'p> Interprete<'p> {
             hasta: limite.map(|s| Instant::now() + Duration::from_secs_f64(s.max(0.0))),
             tipos_op: None,
             literales_f32: None,
-            copias: prog.items.iter().any(|i| matches!(i, Item::Fn(f) if !f.numeros.is_empty()))
+            copias: (prog.rellena || prog.items.iter().any(|i| matches!(i, Item::Fn(f) if !f.numeros.is_empty())))
                 .then(|| pacto_comprobar::tipado::tipar(prog).map(|t| pacto_comprobar::tipado::copias(&t))),
             copia: vec![],
         }
@@ -356,9 +356,7 @@ impl<'p> Interprete<'p> {
             if let Some(i) = f.params.iter().position(|p| p.tipo.nombre == "Array" && p.tipo.args.get(1).is_some_and(|a| a.nombre == *n))
                 && let Valor::List(l) = self.get(&cells[i])? {
                     let v = Valor::Int(l.borrow().len() as i128);
-                    env[0].vars.insert(n.clone(), Lugar::Celda(celda(v.clone())));
-                    // Aparte, para `Array.fill`: una variable puede llamarse igual.
-                    env[0].vars.insert(format!("#{n}"), Lugar::Celda(celda(v)));
+                    env[0].vars.insert(n.clone(), Lugar::Celda(celda(v)));
                 }
         }
         for (p, c) in f.params.iter().zip(cells) {
@@ -545,32 +543,10 @@ impl<'p> Interprete<'p> {
         }
     }
 
-    /// Un valor para un sitio con tipo escrito. `Array.fill(x)` (0.2) son N copias de `x`, con N del tipo: un Array es
-    /// una lista aquí.
-    fn eval_para(&mut self, valor: &Expr, tipo: Option<&Tipo>, env: &mut Vec<Marco>) -> R<Valor> {
-        match (&valor.k, tipo) {
-            (ExprK::Method { recv, nombre: m, args }, Some(a)) if a.nombre == "Array" && m == "fill" && matches!(&recv.k, ExprK::Var(b) if b == "Array") => {
-                let x = self.eval(&args[0].expr, env)?;
-                let n: usize = match a.args.get(1) {
-                    Some(t) => match t.nombre.parse() {
-                        Ok(n) => n,
-                        Err(_) => match self.eval(&Expr { k: ExprK::Var(format!("#{}", t.nombre)), pos: t.pos }, env)? {
-                            Valor::Int(n) => n as usize,
-                            _ => 0,
-                        },
-                    },
-                    None => 0,
-                };
-                Ok(lista((0..n).map(|_| x.copia()).collect()))
-            }
-            _ => self.eval(valor, env),
-        }
-    }
-
     fn exec(&mut self, s: &Stmt, env: &mut Vec<Marco>) -> R<()> {
         match s {
             Stmt::Let { nombre, ann, valor, pos, .. } => {
-                let mut v = self.eval_para(valor, ann.as_ref(), env)?;
+                let mut v = self.eval(valor, env)?;
                 if matches!(valor.k, ExprK::Field { .. } | ExprK::Index { .. }) {
                     v = v.copia();
                 }
@@ -743,7 +719,7 @@ impl<'p> Interprete<'p> {
                 let mut vals: HashMap<&str, Valor> = HashMap::new();
                 for (fname, fe, _) in campos {
                     let tipo = rec.campos.iter().find(|c| &c.nombre == fname).map(|c| &c.tipo);
-                    let v = self.eval_para(fe, tipo, env)?;
+                    let v = self.eval(fe, env)?;
                     let t = tipo.map(|t| t.nombre.clone());
                     let v = self.a_tipo(t.as_deref(), v);
                     self.check_value(t.as_deref(), &v, fe.pos)?;
@@ -753,6 +729,15 @@ impl<'p> Interprete<'p> {
                 Ok(Valor::Rec(Rc::new(RefCell::new(Rec { nombre: nombre.clone(), campos }))))
             }
             ExprK::Call { callee, args } => self.e_call(callee, args, e.pos, env),
+            ExprK::Method { recv, nombre, args } if recv.es_array_fill(nombre) => {
+                let x = self.eval(&args[0].expr, env)?;
+                let n = self.copia.last().and_then(|c| c.as_ref()?.rellenos.get(&e.pos).copied());
+                let Some(n) = n else {
+                    return Err(self.trap("R0099", "interno", "no se sabe cuántos elementos pone Array.fill".into(), e.pos));
+                };
+                // Un Array es una lista aquí.
+                Ok(lista((0..n).map(|_| x.copia()).collect()))
+            }
             ExprK::Method { recv, nombre, args } => self.e_method(recv, nombre, args, e.pos, env),
             ExprK::If { cond, then, els } => {
                 if self.eval(cond, env)?.verdad() {
