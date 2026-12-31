@@ -2,6 +2,7 @@
 //! comparten (varias celdas apuntan al mismo), y se copian a fondo solo donde el prototipo hace `deepcopy`.
 
 use std::cell::RefCell;
+use std::fmt::{self, Write};
 use std::path::PathBuf;
 use std::rc::Rc;
 
@@ -189,36 +190,90 @@ pub fn menor(a: &Valor, b: &Valor) -> Option<std::cmp::Ordering> {
 
 /// `show` del prototipo: cómo se escribe un valor.
 pub fn show(v: &Valor) -> String {
-    match v {
-        Valor::Bool(b) => if *b { "true" } else { "false" }.into(),
-        Valor::Int(n) => n.to_string(),
-        Valor::Float(x, true) => format!("{:?}", *x as f32),
-        Valor::Float(x, false) => format!("{x:?}"),
-        Valor::Str(s) => s.clone(),
-        Valor::Unit => "()".into(),
-        Valor::List(l) => format!("[{}]", l.borrow().iter().map(show_inner).collect::<Vec<_>>().join(", ")),
-        Valor::Rec(r) => {
-            let r = r.borrow();
-            format!("{} {{ {} }}", r.nombre, r.campos.iter().map(|(k, x)| format!("{k}: {}", show_inner(x))).collect::<Vec<_>>().join(", "))
-        }
-        Valor::Enum(e) => {
-            let prefix = if e.enumeracion == "Option" || e.enumeracion == "Result" { String::new() } else { format!("{}.", e.enumeracion) };
-            let vals = if e.vals.is_empty() {
-                String::new()
-            } else {
-                format!("({})", e.vals.iter().map(show_inner).collect::<Vec<_>>().join(", "))
-            };
-            format!("{prefix}{}{vals}", e.variante)
-        }
-        Valor::Key(k) => format!("<llave {}>", k.kind),
-    }
+    let mut s = String::new();
+    let _ = escribe(v, &mut s);
+    s
 }
 
 pub fn show_inner(v: &Valor) -> String {
-    match v {
-        Valor::Str(s) => format!("\"{s}\""),
-        v => show(v),
+    let mut s = String::new();
+    let _ = escribe_dentro(v, &mut s);
+    s
+}
+
+fn escribe(v: &Valor, s: &mut dyn Write) -> fmt::Result {
+    fn varios(v: &[Valor], s: &mut dyn Write) -> fmt::Result {
+        for (i, x) in v.iter().enumerate() {
+            if i > 0 {
+                s.write_str(", ")?;
+            }
+            escribe_dentro(x, s)?;
+        }
+        Ok(())
     }
+    match v {
+        Valor::Bool(b) => write!(s, "{b}"),
+        Valor::Int(n) => write!(s, "{n}"),
+        Valor::Float(x, true) => write!(s, "{:?}", *x as f32),
+        Valor::Float(x, false) => write!(s, "{x:?}"),
+        Valor::Str(t) => s.write_str(t),
+        Valor::Unit => s.write_str("()"),
+        Valor::List(l) => {
+            s.write_str("[")?;
+            varios(&l.borrow(), s)?;
+            s.write_str("]")
+        }
+        Valor::Rec(r) => {
+            let r = r.borrow();
+            write!(s, "{} {{ ", r.nombre)?;
+            for (i, (k, x)) in r.campos.iter().enumerate() {
+                write!(s, "{}{k}: ", if i > 0 { ", " } else { "" })?;
+                escribe_dentro(x, s)?;
+            }
+            s.write_str(" }")
+        }
+        Valor::Enum(e) => {
+            if e.enumeracion != "Option" && e.enumeracion != "Result" {
+                write!(s, "{}.", e.enumeracion)?;
+            }
+            s.write_str(&e.variante)?;
+            if e.vals.is_empty() {
+                return Ok(());
+            }
+            s.write_str("(")?;
+            varios(&e.vals, s)?;
+            s.write_str(")")
+        }
+        Valor::Key(k) => write!(s, "<llave {}>", k.kind),
+    }
+}
+
+fn escribe_dentro(v: &Valor, s: &mut dyn Write) -> fmt::Result {
+    match v {
+        Valor::Str(t) => write!(s, "\"{t}\""),
+        v => escribe(v, s),
+    }
+}
+
+/// `short(show_inner(v))`, sin escribir lo que se va a recortar: un evento por cada `push` a una lista larga la escribiría
+/// entera cada vez.
+pub fn corto(v: &Valor) -> String {
+    struct Hasta(String, usize);
+    impl Write for Hasta {
+        fn write_str(&mut self, t: &str) -> fmt::Result {
+            for c in t.chars() {
+                if self.1 == 91 {
+                    return Err(fmt::Error);
+                }
+                self.0.push(c);
+                self.1 += 1;
+            }
+            Ok(())
+        }
+    }
+    let mut h = Hasta(String::new(), 0);
+    let _ = escribe_dentro(v, &mut h);
+    short(h.0)
 }
 
 /// Recorta a 90 caracteres, como `short` del prototipo.

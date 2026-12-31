@@ -199,10 +199,12 @@ impl<'p> Interprete<'p> {
         format!("<llave {}{donde}>", k.kind)
     }
 
+    /// Un valor como sale en un evento. Con los eventos llenos ya no se va a ver.
     fn label(&self, v: &Valor) -> String {
         match v {
+            _ if self.eventos.len() >= self.max_events => String::new(),
             Valor::Key(k) => self.key_label(k),
-            v => short(show_inner(v)),
+            v => corto(v),
         }
     }
 
@@ -1354,7 +1356,7 @@ fn en_red(v: &Valor) -> String {
             };
             format!("{}({}{datos})", e.variante, show(&e.vals[0]))
         }
-        v => short(show_inner(v)),
+        v => corto(v),
     };
     match v {
         Valor::List(l) if matches!(l.borrow().first(), Some(Valor::Enum(_))) => short(format!("[{}]", l.borrow().iter().take(100).map(uno).collect::<Vec<_>>().join(", "))),
