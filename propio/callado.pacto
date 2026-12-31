@@ -42,12 +42,7 @@ pub fn es_literal(c: ref Comprobador, n: U32) -> Bool effects { alloc } {
         },
         Forma.Bloque => es_literal(ref c, solo_vale(ref c, n)),
         Forma.Si => es_literal(ref c, hijo(ref c, n, 1)) and es_literal(ref c, hijo(ref c, n, 2)),
-        Forma.Segun => {
-            for k in 1..cuantos(ref c, n) {
-                if not es_literal(ref c, hijo(ref c, hijo(ref c, n, k), 1)) { return false; }
-            }
-            true
-        },
+        Forma.Segun => all(es_literal(ref c, hijo(ref c, hijo(ref c, n, k), 1)) for k in 1..cuantos(ref c, n)),
         _ => false,
     }
 }
@@ -75,12 +70,7 @@ pub fn es_debil(c: ref Comprobador, n: U32) -> Bool effects { alloc } {
             let si_no = hijo(ref c, n, 2);
             si_no != 0 and bloque_debil(ref c, hijo(ref c, n, 1)) and bloque_debil(ref c, si_no)
         },
-        Forma.Segun => {
-            for k in 1..cuantos(ref c, n) {
-                if not es_debil(ref c, hijo(ref c, hijo(ref c, n, k), 1)) { return false; }
-            }
-            true
-        },
+        Forma.Segun => all(es_debil(ref c, hijo(ref c, hijo(ref c, n, k), 1)) for k in 1..cuantos(ref c, n)),
         Forma.Binario => es_literal(ref c, n)
             or es_lista_escrita(ref c, n) and es_debil(ref c, hijo(ref c, n, 0)) and es_debil(ref c, hijo(ref c, n, 1)),
         _ => es_literal(ref c, n),
@@ -214,6 +204,5 @@ pub fn cambia(c: ref Comprobador, n: U32, nombre: ref Text) -> Bool effects { al
         _ => false,
     };
     if suya { return true; }
-    for k in 0..cuantos(ref c, n) { if cambia(ref c, hijo(ref c, n, k), ref nombre) { return true; } }
-    false
+    any(cambia(ref c, hijo(ref c, n, k), ref nombre) for k in 0..cuantos(ref c, n))
 }

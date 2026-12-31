@@ -270,10 +270,7 @@ pub fn lleva_llave(m: ref Monton, v: ref Valor) -> Bool {
     }
 }
 
-fn alguna_llave(m: ref Monton, donde: U64) -> Bool {
-    for x in m.cosas[donde].vals { if lleva_llave(ref m, ref x) { return true; } }
-    false
-}
+fn alguna_llave(m: ref Monton, donde: U64) -> Bool { any(lleva_llave(ref m, ref x) for x in m.cosas[donde].vals) }
 
 // --- comparar ---
 
@@ -317,8 +314,7 @@ fn iguales_dentro(m: ref Monton, a: U64, b: U64) -> Bool {
     let unos = ref m.cosas[a].vals;
     let otros = ref m.cosas[b].vals;
     if unos.len() != otros.len() { return false; }
-    for k, uno in unos { if not igual(ref m, ref uno, ref otros[k]) { return false; } }
-    true
+    all(igual(ref m, ref uno, ref otros[k]) for k, uno in unos)
 }
 
 /// Lo que da una comparación. `op`: cuál de `con_tipos.comparaciones()`. Con un `NaN` todo es falso, menos `!=`.

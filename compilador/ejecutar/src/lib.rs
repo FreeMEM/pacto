@@ -655,6 +655,10 @@ impl<'p> Interprete<'p> {
                     root = base;
                 }
                 let ExprK::Var(rn) = &root.k else { return Ok(()) };
+                // Lo que contesta un `any(…)` no tiene nombre: no se cuenta como cambia.
+                if rn == HAY {
+                    return Ok(());
+                }
                 let rl = self.lookup(env, rn, *pos)?;
                 let rv = self.get(&rl)?;
                 let (f, l) = (self.fn_actual(), self.label(&rv));

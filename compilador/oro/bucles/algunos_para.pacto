@@ -1,0 +1,17 @@
+module algunos_para
+
+// La cita de una condición con `any` o `all` se escribe como en el programa.
+
+fn mayor(l: ref List[U8]) -> U8
+    requires any(x > 3 for i, x in l if i in [1, 2])
+    ensures all(l[k] <= result for k in 0..l.len())
+{
+    let mut m: U8 = 0;
+    for x in l { m = x; }
+    m
+}
+
+fn main(c: Key[Console]) effects { console.print, alloc } {
+    c.print(mayor(ref [1, 4, 5]));
+    c.print(mayor(ref [1, 6, 5]));
+}

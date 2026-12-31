@@ -50,8 +50,7 @@ pub fn es_param(c: ref Comprobador, t: U32) -> Bool {
 pub fn tiene_param(c: ref Comprobador, t: U32) -> Bool {
     if t == 0 or c.d.params.is_empty() { return false; }
     if es_param(ref c, t) { return true; }
-    for k in 0..tipos.cuantos(ref c.t, t) { if tiene_param(ref c, tipos.arg(ref c.t, t, k)) { return true; } }
-    false
+    any(tiene_param(ref c, tipos.arg(ref c.t, t, k)) for k in 0..tipos.cuantos(ref c.t, t))
 }
 
 /// Si lleva dentro alguno del que no se sabe que se copie.
@@ -377,8 +376,7 @@ fn encaja(
 }
 
 fn nombra_alguno(c: ref Comprobador, t: U32, params: ref List[U32]) -> Bool {
-    for p in params { if tipos.nombra(ref c.t, t, p) { return true; } }
-    false
+    any(tipos.nombra(ref c.t, t, p) for p in params)
 }
 
 /// Lo que llega a cada sitio de un genérico (un argumento o un campo), cuando ya se sabe qué es cada parámetro.
@@ -603,8 +601,7 @@ pub fn mira_solucion(c: mut Comprobador, params: ref List[U32], son: ref List[U3
 fn lleva_puntero(c: ref Comprobador, t: U32) -> Bool {
     if t == 0 { return false; }
     if tipos.nombre(ref c.t, t) == c.t.s.cptr { return true; }
-    for k in 0..tipos.cuantos(ref c.t, t) { if lleva_puntero(ref c, tipos.arg(ref c.t, t, k)) { return true; } }
-    false
+    any(lleva_puntero(ref c, tipos.arg(ref c.t, t, k)) for k in 0..tipos.cuantos(ref c.t, t))
 }
 
 /// Los parámetros de una función que piden una de esas condiciones, en orden.

@@ -311,8 +311,7 @@ fn cotas_comunes(p: ref List[Suya], q: ref List[Suya]) -> List[Suya] effects { a
 
 fn cotas_iguales(p: ref List[Suya], q: ref List[Suya]) -> Bool {
     if p.len() != q.len() { return false; }
-    for k in 0..p.len() { if p[k].x != q[k].x or not cotas.iguales(ref p[k].son, ref q[k].son) { return false; } }
-    true
+    all(p[k].x == q[k].x and cotas.iguales(ref p[k].son, ref q[k].son) for k in 0..p.len())
 }
 
 fn solo_vivas(l: ref List[Suya], vivas: ref List[U64]) -> List[Suya] effects { alloc } {
@@ -611,8 +610,7 @@ fn olvida(m: ref Mir, a: ref Analisis, e: mut Estado, t: U32) effects { alloc } 
 
 /// Olvida las cuentas que nombran a `t`.
 fn olvida_cuentas(e: mut Estado, t: U32) effects { alloc } {
-    let mut hay = false;
-    for g in e.guardan { if t in [g.a, g.b, g.x * 2] { hay = true; } }
+    let hay = any(t in [g.a, g.b, g.x * 2] for g in e.guardan);
     if not hay { return; }
     let mut guardan: List[Guarda] = [];
     for g in e.guardan { if t not in [g.a, g.b, g.x * 2] { guardan.push(g.copy()); } }
@@ -1201,10 +1199,7 @@ fn sobra_indice(m: ref Mir, a: ref Analisis, e: ref Estado, l: U32, i: U32, s: m
         if cotas.menor(ref son.a, ref cuantos) { return true; }
         let Some(x) = suya else { return false; };
         let _hasta = hechos.alcanza(ref e.hechos, x, mut s);
-        for c in e.cotas {
-            if hechos.llega(ref s, c.x * 2) == 2 and not cotas.menor(ref cuantos, ref c.son.a) { return true; }
-        }
-        return false;
+        return any(hechos.llega(ref s, c.x * 2) == 2 and not cotas.menor(ref cuantos, ref c.son.a) for c in e.cotas);
     }
     let Some(suyo) = cosa(ref m, ref a, l) else { return false; };
     let largo = suyo + 1;
@@ -1218,12 +1213,10 @@ fn sobra_indice(m: ref Mir, a: ref Analisis, e: ref Estado, l: U32, i: U32, s: m
         None => {
             if m.operandos[i].es != Es.Entero { return false; }
             // Un número: hay alguna variable mayor que él que no se pasa del largo.
-            for c in e.cotas {
-                if cotas.menor(ref son.a, ref c.son.de) and hechos.menor_o_igual(ref e.hechos, c.x * 2, largo, mut s) {
-                    return true;
-                }
-            }
-            false
+            any(
+                cotas.menor(ref son.a, ref c.son.de) and hechos.menor_o_igual(ref e.hechos, c.x * 2, largo, mut s)
+                for c in e.cotas
+            )
         },
     }
 }
@@ -1359,10 +1352,10 @@ fn iguales(m: ref Mir, p: ref Estado, q: ref Estado) -> Bool {
     }
     if not hechos.iguales(ref p.hechos, ref q.hechos) or not cotas_iguales(ref p.cotas, ref q.cotas) { return false; }
     for g in p.guardan {
-        let mut esta = false;
-        for h in q.guardan {
-            if h.x == g.x and h.op == g.op and mismo(ref m, h.a, g.a) and mismo(ref m, h.b, g.b) { esta = true; }
-        }
+        let esta = any(
+            h.x == g.x and h.op == g.op and mismo(ref m, h.a, g.a) and mismo(ref m, h.b, g.b)
+            for h in q.guardan
+        );
         if not esta { return false; }
     }
     for c in p.condiciones {
@@ -1677,8 +1670,7 @@ fn de_funcion(m: ref Mir, a: ref Analisis, f: ref Funcion) -> List[U32] effects 
         nuevas[0] = Some(al_empezar(ref m, ref a, f.params));
         // Lo que llega dando la vuelta sale de lo que ya se sabía.
         for k in fijo.orden {
-            let mut vuelve = false;
-            for otro in a_donde(ref m, ref a, k) { if fijo.puesto[otro] <= fijo.puesto[k] { vuelve = true; } }
+            let vuelve = any(fijo.puesto[otro] <= fijo.puesto[k] for otro in a_donde(ref m, ref a, k));
             if not vuelve { continue; }
             let mut e = de_entrada(ref fijo.entradas[k]);
             for va in salidas(ref m, ref a, ref fijo.viven, k, mut e, false, mut sobran, mut s) {

@@ -319,10 +319,10 @@ pub fn carga(
 
 fn hay_constantes(p: ref Programa) -> Bool {
     let suyas = analizador.hijo(ref p.l.arbol, p.modulos[0].raiz, 3);
-    for k in 0..p.l.arbol.nodos[suyas].cuantos {
-        if analizador.forma(ref p.l.arbol, analizador.hijo(ref p.l.arbol, suyas, k)) == Forma.Constante { return true; }
-    }
-    false
+    any(
+        analizador.forma(ref p.l.arbol, analizador.hijo(ref p.l.arbol, suyas, k)) == Forma.Constante
+        for k in 0..p.l.arbol.nodos[suyas].cuantos
+    )
 }
 
 // --- los nombres completos ---
@@ -565,10 +565,10 @@ fn declaracion(r: mut Resuelve, n: U32) effects { alloc } {
             if forma(ref r, x) == Forma.Region { continue; }
             let f = ficha(ref r, x);
             let como = nombre(mut r, f);
-            let mut tamano = false;
-            for j in 0..cuantos(ref r, x) {
-                if r.p.l.fichas[ficha(ref r, hijo(ref r, x, j))].texto == "Size" { tamano = true; }
-            }
+            let tamano = any(
+                r.p.l.fichas[ficha(ref r, hijo(ref r, x, j))].texto == "Size"
+                for j in 0..cuantos(ref r, x)
+            );
             r.tipos.push(como);
             let choca = r.cual > 0 and r.de_entrada.contains(como);
             if choca {

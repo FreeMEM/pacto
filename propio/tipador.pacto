@@ -485,8 +485,7 @@ fn segun_forma(t: mut Tipador, n: U32, esp: U32, consume: Bool) -> U32 effects {
         },
         Forma.Texto => { pon(mut t, Que.Texto, texto, f, t.c.l.arbol.nodos[n].dato, []) },
         Forma.Logico => {
-            // La de un `while let` es la del `let` (`llano.con_let`).
-            let vale: U32 = if t.c.l.fichas[f].texto == "false" { 0 } else { 1 };
+            let vale: U32 = if llano.es_cierto(ref t.c.l, n) { 1 } else { 0 };
             pon(mut t, Que.Logico, logico, f, vale, [])
         },
         Forma.Unidad => { pon(mut t, Que.Unidad, t.c.t.b.unidad, f, 0, []) },
@@ -1850,8 +1849,7 @@ fn funcion(t: mut Tipador, n: U32, cual: U32) effects { alloc } {
     let mut resultado: U32 = 0;
     let mut asegura: List[Contrato] = [];
     let suyos = hijo(ref t.c, n, 5);
-    let mut hay = false;
-    for k in 0..cuantos(ref t.c, suyos) { if forma(ref t.c, hijo(ref t.c, suyos, k)) == Forma.Asegura { hay = true; } }
+    let hay = any(forma(ref t.c, hijo(ref t.c, suyos, k)) == Forma.Asegura for k in 0..cuantos(ref t.c, suyos));
     if hay {
         let antes = t.vivas.len();
         let da = t.da;

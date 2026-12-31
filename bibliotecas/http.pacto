@@ -196,10 +196,7 @@ fn es_de_sitio(b: U8) -> Bool {
     }
 }
 
-fn es_sitio(t: ref Text) -> Bool effects { alloc } {
-    for b in t.bytes() { if not es_de_sitio(b) { return false; } }
-    true
-}
+fn es_sitio(t: ref Text) -> Bool effects { alloc } { all(es_de_sitio(b) for b in t.bytes()) }
 
 /// Si de `de` a `a` hay algo y es todo letras de nombre.
 fn es_nombre(l: ref List[U8], de: U64, a: U64) -> Bool {
@@ -600,8 +597,7 @@ fn despide(s: mut Servidor, k: U64, codigo: U16) effects { alloc } {
 
 /// Quita las conexiones a las que ya no se hace caso.
 fn limpia(s: mut Servidor) effects { alloc } {
-    let mut sobran = false;
-    for c in s.conexiones { if c.fuera { sobran = true; } }
+    let sobran = any(c.fuera for c in s.conexiones);
     if not sobran { return; }
     let mut quedan: List[Conexion] = [];
     while let Some(c) = s.conexiones.pop() { if not c.fuera { quedan.push(c); } }

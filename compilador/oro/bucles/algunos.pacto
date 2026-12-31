@@ -1,0 +1,67 @@
+module algunos
+
+// `any(c for x in l)`: si alguno cumple `c`. `all(…)`: si la cumplen todos. Paran en cuanto lo saben.
+
+type Baja = List[U8] where all(x < 100 for x in value)
+
+type Caja {
+    nombre: Text,
+    son: List[U64],
+}
+
+fn ordenada[T: Ord](l: ref List[T]) -> Bool { all(l[i] <= l[i + 1] for i in 0..l.len() - 1) }
+
+fn busca(l: ref List[Text], cual: ref Text) -> Bool
+    ensures result == any(t == cual for t in l)
+{
+    for t in l { if t == cual { return true; } }
+    false
+}
+
+fn pares(l: ref List[Text]) -> Option[Bool] { Some(all(t.parse_u8()? % 2 == 0 for t in l)) }
+
+/// Una función con ese nombre sigue siendo una función.
+fn any(x: U64) -> U64 { x + 1 }
+
+fn main(c: Key[Console]) effects { console.print, alloc } {
+    let l: List[U64] = [3, 1, 4, 1, 5];
+    c.print(f"{any(x == 4 for x in l)} {any(x == 9 for x in l)} {all(x > 0 for x in l)} {all(x > 1 for x in l)}");
+    let nada: List[U64] = [];
+    c.print(f"{any(x == x for x in nada)} {all(x != x for x in nada)}");
+
+    // Con un rango, con la cuenta, con una condición y con un Array.
+    c.print(f"{any(k * k == 49 for k in 0..10)} {all(x > i for i, x in l)} {all(x > 2 for x in l if x != 1)}");
+    let tabla: Array[U8, 4] = [1, 2, 3, 4];
+    c.print(any(x % 2 == 0 and x > 3 for x in tabla));
+
+    // Una dentro de otra, y con una lista hecha con un `for`.
+    let cajas = [Caja { nombre: "a", son: [1, 2] }, Caja { nombre: "b", son: [] }];
+    c.print(all(any(x == 1 for x in caja.son) for caja in cajas));
+    c.print([any(x > 1 for x in caja.son) for caja in cajas]);
+    if any(caja.nombre == "b" for caja in cajas) and not all(caja.son.is_empty() for caja in cajas) { c.print("sí"); }
+
+    // Paran en cuanto lo saben.
+    let mut vueltas: U64 = 0;
+    let hay = any(
+        {
+            vueltas += 1;
+            x == 1
+        }
+        for x in l
+    );
+    let todos = all(
+        {
+            vueltas += 1;
+            x != 4
+        }
+        for x in l
+    );
+    c.print(f"{hay} {todos} {vueltas}");
+
+    c.print(f"{ordenada(ref [1, 2, 2])} {ordenada(ref ["b", "a"])} {busca(ref ["x", "y"], ref "y")} {any(6)}");
+    c.print(
+        f"{pares(ref ["2", "4"]) == Some(true)} {pares(ref ["1", "z"]) == Some(false)} {pares(ref ["2", "z"]).is_none()}",
+    );
+    let b: Baja = [1, 99];
+    c.print(b);
+}

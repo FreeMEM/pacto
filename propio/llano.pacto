@@ -89,7 +89,7 @@ fn con_let(l: ref Leido, a: mut Arbol, n: U32) -> U32 effects { alloc } {
     let sale = pon(mut a, Forma.Bloque, ficha, 0, [sale]);
     let segun = encaja(ref l, mut a, mira, cuerpo, ficha, sale);
     let dentro = pon(mut a, Forma.Bloque, ficha, 1, [segun]);
-    // Un Logico es falso si su ficha es `false`.
+    // Es `true`: su ficha no es `false` (`es_cierto`).
     let siempre = pon(mut a, Forma.Logico, ficha, 0, []);
     pon(mut a, Forma.Mientras, nodo.ficha, nodo.dato, [siempre, dentro])
 }
@@ -171,17 +171,49 @@ fn solo(a: mut Arbol, ficha: U32, x: U32) -> U32 effects { alloc } {
 /// `[v for x in l if c]` es `{ let mut l = []; for x in l { if c { l.push(v); } } l }`, con una `l` que se llama `[`: no se
 /// puede escribir.
 fn cada(l: ref Leido, a: mut Arbol, n: U32) -> U32 effects { alloc } {
-    let Nodo { forma: _, ficha, dato, primero: _, cuantos: _ } = l.arbol.nodos[n].copy();
-    let cual = analizador.cual_de(ref l, n);
-    let suya = (if cual == 0 { dato } else { cual }) - 1;
+    let ficha = l.arbol.nodos[n].ficha;
+    let suya = del_for(ref l, n);
     let v = pasa(ref l, mut a, analizador.hijo(ref l.arbol, n, 0));
-    let desde = pasa(ref l, mut a, analizador.hijo(ref l.arbol, n, 1));
-    let hasta = pasa(ref l, mut a, analizador.hijo(ref l.arbol, n, 2));
     let arg = pon(mut a, Forma.Argumento, a.nodos[v].ficha, analizador.modo_propio(), [v]);
     let lista = pon(mut a, Forma.Variable, ficha, 0, []);
     // El nombre del método es la segunda ficha que añade `llano`.
     let mete = pon(mut a, Forma.Metodo, suya, l.fichas.len() + 1, [lista, arg]);
-    let si = analizador.hijo(ref l.arbol, n, 3);
+    let vacia = pon(mut a, Forma.Elementos, ficha, 0, []);
+    repite(ref l, mut a, n, 1, vacia, mete)
+}
+
+/// `any(c for x in l if si)` es `{ let mut hay = false; for x in l { if si { if c { hay = true; break; } } } hay }`, con una
+/// `hay` que se llama `(`: no se puede escribir. En `all`, `hay` empieza en `true` y es `false` si alguno no cumple `c`.
+fn alguno(l: ref Leido, a: mut Arbol, n: U32) -> U32 effects { alloc } {
+    let ficha = l.arbol.nodos[n].ficha;
+    let suya = del_for(ref l, n);
+    let todos = l.fichas[ficha - 1].texto == "all";
+    let c = pasa(ref l, mut a, analizador.hijo(ref l.arbol, n, 1));
+    let hay = pon(mut a, Forma.Variable, ficha, 0, []);
+    let sabe = pon(mut a, Forma.Logico, suya, if todos { 1 } else { 2 }, []);
+    let sabe = pon(mut a, Forma.Asigna, suya, 0, [hay, sabe]);
+    let sale = pon(mut a, Forma.Rompe, suya, 0, []);
+    let sabe = pon(mut a, Forma.Bloque, suya, 0, [sabe, sale]);
+    let nada = if todos { pon(mut a, Forma.Bloque, suya, 0, []) } else { 0 };
+    let mira = pon(mut a, Forma.Si, suya, 0, if todos { [c, nada, sabe] } else { [c, sabe, 0] });
+    let nace = pon(mut a, Forma.Logico, ficha, if todos { 2 } else { 1 }, []);
+    repite(ref l, mut a, n, 2, nace, mira)
+}
+
+/// La ficha del `for` de un `[v for x in l]` o un `any(…)`.
+fn del_for(l: ref Leido, n: U32) -> U32 {
+    let cual = analizador.cual_de(ref l, n);
+    (if cual == 0 { l.arbol.nodos[n].dato } else { cual }) - 1
+}
+
+/// El bloque de un `[v for x in l if c]` o un `any(…)`: una variable, que empieza en `nace`, el `for` que hace `mete` en cada
+/// vuelta y lo que vale esa variable. Lo del `for` son los hijos de `n` desde `k`.
+fn repite(l: ref Leido, a: mut Arbol, n: U32, k: U64, nace: U32, mete: U32) -> U32 effects { alloc } {
+    let Nodo { forma: _, ficha, dato, primero: _, cuantos: _ } = l.arbol.nodos[n].copy();
+    let suya = del_for(ref l, n);
+    let desde = pasa(ref l, mut a, analizador.hijo(ref l.arbol, n, k));
+    let hasta = pasa(ref l, mut a, analizador.hijo(ref l.arbol, n, k + 1));
+    let si = analizador.hijo(ref l.arbol, n, k + 2);
     let cuerpo = if si == 0 {
         solo(mut a, suya, mete)
     } else {
@@ -193,12 +225,11 @@ fn cada(l: ref Leido, a: mut Arbol, n: U32) -> U32 effects { alloc } {
         solo(mut a, en, todo)
     };
     let nombre = pon(mut a, Forma.Nombre, ficha, 0, []);
-    let vacia = pon(mut a, Forma.Elementos, ficha, 0, []);
-    let hace = pon(mut a, Forma.Let, ficha, 1, [nombre, 0, vacia]);
+    let hace = pon(mut a, Forma.Let, ficha, 1, [nombre, 0, nace]);
     let para = pon(mut a, Forma.Para, suya, dato, [desde, hasta, cuerpo, 0]);
     let para = pon(mut a, Forma.Suelta, suya, 1, [para]);
-    let lista = pon(mut a, Forma.Variable, ficha, 0, []);
-    pon(mut a, Forma.Bloque, ficha, 1, [hace, para, lista])
+    let vale = pon(mut a, Forma.Variable, ficha, 0, []);
+    pon(mut a, Forma.Bloque, ficha, 1, [hace, para, vale])
 }
 
 /// Si es el bloque en que se convierte un `[v for x in l]`, el nodo de la `v`; si no, 0.
@@ -214,12 +245,54 @@ pub fn de_cada(l: ref Leido, n: U32) -> U32 {
 fn sola(l: ref Leido, n: U32) -> U32 { analizador.hijo(ref l.arbol, analizador.hijo(ref l.arbol, n, 0), 0) }
 
 /// Lo que hace cada vuelta del `for` de un `[v for x in l]`: el `push` o el `if` que lo lleva. 0 si no es uno.
-pub fn lo_que_repite(l: ref Leido, n: U32) -> U32 {
+pub fn lo_que_repite(l: ref Leido, n: U32) -> U32 { la_vuelta(ref l, n, "[") }
+
+fn la_vuelta(l: ref Leido, n: U32, como: Text) -> U32 {
     let a = ref l.arbol;
     if a.nodos[n].forma != Forma.Bloque or a.nodos[n].cuantos != 3 { return 0; }
     let hace = ref a.nodos[analizador.hijo(ref a, n, 0)];
-    if hace.forma != Forma.Let or l.fichas[hace.ficha].texto != "[" { return 0; }
+    if hace.forma != Forma.Let or l.fichas[hace.ficha].texto != como { return 0; }
     sola(ref l, analizador.hijo(ref a, para_de(ref l, n), 2))
+}
+
+/// Si es el bloque en que se convierte un `any(c for x in l)` o un `all(…)`, el `if` que mira `c`; si no, 0.
+pub fn de_alguno(l: ref Leido, n: U32) -> U32 {
+    let mira = la_vuelta(ref l, n, "(");
+    if mira == 0 or pregunta(ref l, mira) != "" { return mira; }
+    sola(ref l, analizador.hijo(ref l.arbol, mira, 1))
+}
+
+/// El `if` de cada vuelta de un `[v for x in l if c]` o un `any(…)`, si lo lleva; si no, 0.
+pub fn si_de(l: ref Leido, n: U32) -> U32 {
+    let que = sola(ref l, analizador.hijo(ref l.arbol, para_de(ref l, n), 2));
+    if l.arbol.nodos[que].forma == Forma.Si and pregunta(ref l, que) == "" { que } else { 0 }
+}
+
+/// Si es el `if` que mira cada vuelta de un `any(…)` o un `all(…)`, cuál de los dos; si no, `""`.
+pub fn pregunta(l: ref Leido, n: U32) -> Text {
+    if l.arbol.nodos[n].forma != Forma.Si { return ""; }
+    if contesta(ref l, analizador.hijo(ref l.arbol, n, 1)) { return "any"; }
+    if contesta(ref l, analizador.hijo(ref l.arbol, n, 2)) { "all" } else { "" }
+}
+
+/// Si es el bloque que guarda lo que contesta un `any(…)` o un `all(…)`.
+fn contesta(l: ref Leido, n: U32) -> Bool {
+    if l.arbol.nodos[n].cuantos == 0 { return false; }
+    let x = analizador.hijo(ref l.arbol, n, 0);
+    l.arbol.nodos[x].forma == Forma.Asigna and es_escondida(ref l, analizador.hijo(ref l.arbol, x, 0))
+}
+
+/// Si es la variable que guarda lo que contesta un `any(…)` o un `all(…)`.
+pub fn es_escondida(l: ref Leido, n: U32) -> Bool {
+    let en = ref l.arbol.nodos[n];
+    en.forma == Forma.Variable and l.fichas[en.ficha].texto == "("
+}
+
+/// Si un Logico es `true`. El de un `any(…)` lleva en `dato` lo que vale, más 1; los demás, en su ficha: el de un `while let`
+/// es la del `let`.
+pub fn es_cierto(l: ref Leido, n: U32) -> Bool {
+    let en = ref l.arbol.nodos[n];
+    if en.dato == 0 { l.fichas[en.ficha].texto != "false" } else { en.dato == 2 }
 }
 
 /// El `for` de un `[v for x in l]`.
@@ -239,6 +312,7 @@ fn pasa(l: ref Leido, a: mut Arbol, n: U32) -> U32 effects { alloc } {
     if nodo.forma == Forma.TextoF { return texto_f(ref l, mut a, n); }
     if nodo.forma == Forma.Esta { return esta(ref l, mut a, n); }
     if nodo.forma == Forma.Cada { return cada(ref l, mut a, n); }
+    if nodo.forma == Forma.Alguno { return alguno(ref l, mut a, n); }
     if nodo.forma == Forma.Texto { return pon(mut a, Forma.Texto, ficha, ficha, []); }
     if nodo.forma == Forma.Bloque { return resto(ref l, mut a, n, ficha, 0, []); }
     if nodo.forma in [Forma.Si, Forma.Mientras]

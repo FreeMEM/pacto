@@ -330,8 +330,7 @@ pub fn suelta_prestadas(c: mut Comprobador, n: U32, k: U64) effects { alloc } {
 /// Si algo que se ve cuelga de la variable `v`: una vista, u otro `let … = mut`.
 fn cuelga_algo(c: ref Comprobador, v: U32) -> Bool {
     for p in c.d.prestadas { if p.var == v { return true; } }
-    for w in c.d.vivas { if c.d.vars[w].vista and c.d.vars[w].origenes.contains(v) { return true; } }
-    false
+    any(c.d.vars[w].vista and c.d.vars[w].origenes.contains(v) for w in c.d.vivas)
 }
 
 /// Si lo que hay en el bloque `n` detrás de su sentencia `k` nombra una variable, antes de que otra se quede con su nombre.
@@ -415,8 +414,7 @@ fn apuntado(c: ref Comprobador, n: U32) -> List[U32] effects { alloc } {
 pub fn apunta_lo_que_mira(c: mut Comprobador, n: U32, x: U32) effects { alloc } {
     let mut quedan: List[U32] = [];
     for v in lo_que_mira(mut c, x) {
-        let mut es_suya = false;
-        for k in del_bloque(ref c)..c.d.vivas.len() { if c.d.vivas[k] == v { es_suya = true; } }
+        let es_suya = any(c.d.vivas[k] == v for k in del_bloque(ref c)..c.d.vivas.len());
         if not es_suya { quedan.push(v); }
     }
     if not quedan.is_empty() { c.d.miran.push(Mira { nodo: n, vars: quedan }); }
@@ -658,10 +656,7 @@ fn mira_lo_que_cambia(c: mut Comprobador, n: U32, arg: U32, como: ref Text) effe
     }
 }
 
-fn ya_dicho(c: ref Comprobador, f: U32) -> Bool {
-    for e in c.errores { if e.ficha == f and e.codigo == "E0505" { return true; } }
-    false
-}
+fn ya_dicho(c: ref Comprobador, f: U32) -> Bool { any(e.ficha == f and e.codigo == "E0505" for e in c.errores) }
 
 // --- los bucles ---
 

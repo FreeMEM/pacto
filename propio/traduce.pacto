@@ -707,10 +707,7 @@ fn trozos(r: mut Traductor, n: U32) -> List[U32] effects { alloc } {
 /// El tipo con condición que hay que volver a mirar si cambia por dentro lo que hay en un nodo. 0 si no lo es.
 fn vigilado(r: ref Traductor, n: U32) -> U32 { dice(ref r.datos.vigilados, ref r.datos, ficha(ref r.t.c, n)) }
 
-fn hay_vigilados(r: ref Traductor, suyos: ref List[U32]) -> Bool {
-    for x in suyos { if vigilado(ref r, x) != 0 { return true; } }
-    false
-}
+fn hay_vigilados(r: ref Traductor, suyos: ref List[U32]) -> Bool { any(vigilado(ref r, x) != 0 for x in suyos) }
 
 /// El índice que acaba de calcularse, también en un hueco, si después habrá que volver a su sitio.
 fn aparta(r: mut Traductor, indices: mut List[U32]) effects { alloc } {
@@ -919,7 +916,8 @@ fn sentencia(r: mut Traductor, n: U32) effects { alloc } {
             };
             let raiz = trozos(mut r, destino)[0];
             let suya = cita(mut r, escribe_ficha(ref r, raiz), escrito.expresion(ref r.t.c.l, destino, 0));
-            pon(mut r, Haz.Cambia, l.hueco, suya, f);
+            // Lo que contesta un `any(…)` no tiene nombre: no se cuenta como cambia.
+            if not llano.es_escondida(ref r.t.c.l, destino) { pon(mut r, Haz.Cambia, l.hueco, suya, f); }
             tras_cambio(mut r, destino, ref l.indices, f);
         },
         Forma.Retorna => {
@@ -1441,10 +1439,7 @@ fn calcula(r: mut Traductor, n: U32) effects { alloc } {
             let v = valores.de_texto(mut r.m, r.t.c.l.fichas[r.t.c.l.arbol.nodos[n].dato].texto.copy());
             constante(mut r, v, f);
         },
-        Forma.Logico => {
-            let si = r.t.c.l.fichas[f].texto != "false";
-            constante(mut r, valores.logico(si), f);
-        },
+        Forma.Logico => { constante(mut r, valores.logico(llano.es_cierto(ref r.t.c.l, n)), f); },
         Forma.Unidad => unidad(mut r),
         Forma.Cte => {
             cte(mut r, n, f);

@@ -1274,7 +1274,8 @@ fn intenta(c: mut Comprobador, n: U32) -> U32 effects { alloc } {
 fn si(c: mut Comprobador, n: U32, consume: Bool, vuelve: Bool) -> U32 effects { alloc } {
     let f = ficha(ref c, n);
     let x = hijo(ref c, n, 0);
-    condicion(mut c, x, "la condición de if");
+    let mira = llano.pregunta(ref c.l, n);
+    condicion(mut c, x, if mira == "" { "la condición de if" } else { "lo que mira " + mira });
     let uno = hijo(ref c, n, 1);
     let otro = hijo(ref c, n, 2);
     let antes = c.d.idas.copy();
@@ -1903,7 +1904,13 @@ fn llamada(c: mut Comprobador, n: U32) -> U32 effects { alloc } {
         return tipos.solo(mut c.t, x);
     }
     if not es_forma(ref c, x, Forma.Funcion) {
-        mal(mut c, "E0101", f"no existe la función '{como}'", f);
+        let mensaje = f"no existe la función '{como}'";
+        if como in ["any", "all"] {
+            let mira = arregla("poner_for", f"di qué se mira de cada uno: {como}(x > 0 for x in lista)");
+            mal_con(mut c, "E0101", mensaje, f, mira);
+        } else {
+            mal(mut c, "E0101", mensaje, f);
+        }
         for k in 1..cuantos(ref c, n) {
             let y = hijo(ref c, hijo(ref c, n, k), 0);
             let _nada = mira(mut c, y);
@@ -2330,8 +2337,7 @@ fn cabe_en_la_pila(c: mut Comprobador, t: U32, dentro: mut List[U32]) -> Bool ef
     let n = tipos.nombre(ref c.t, b);
     if n == c.t.s.array { return true; }
     if n == c.t.s.opcion or n == c.t.s.resultado {
-        for a in valen(ref c, b) { if not cabe_en_la_pila(mut c, a, mut dentro) { return false; } }
-        return true;
+        return all(cabe_en_la_pila(mut c, a, mut dentro) for a in valen(ref c, b));
     }
     if not es_forma(ref c, n, Forma.Registro) or dentro.contains(n) { return false; }
     dentro.push(n);

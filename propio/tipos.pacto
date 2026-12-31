@@ -140,8 +140,7 @@ fn sitio(t: ref Tipos, nombre: U32, args: ref List[U32]) -> U64 {
 
 fn es(t: ref Tipos, k: U32, nombre: U32, args: ref List[U32]) -> Bool {
     if t.tipos[k].nombre != nombre or t.tipos[k].cuantos != args.len() { return false; }
-    for j, a in args { if arg(ref t, k, j) != a { return false; } }
-    true
+    all(arg(ref t, k, j) == a for j, a in args)
 }
 
 /// El número de un tipo: su nombre y sus argumentos.
@@ -282,8 +281,7 @@ pub fn escribe(t: ref Tipos, k: U32) -> Text effects { alloc } {
 pub fn nombra(t: ref Tipos, k: U32, n: U32) -> Bool {
     if k == 0 { return false; }
     if es_solo(ref t, k, n) { return true; }
-    for j in 0..cuantos(ref t, k) { if nombra(ref t, arg(ref t, k, j), n) { return true; } }
-    false
+    any(nombra(ref t, arg(ref t, k, j), n) for j in 0..cuantos(ref t, k))
 }
 
 /// Si es un número que aún no tiene tipo.

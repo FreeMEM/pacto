@@ -1,6 +1,6 @@
 //! Convierte nodos otra vez en texto (para contratos, explicaciones y trazas), como `pacto/formato.py`.
 
-use crate::ast::{Arg, EN_TEXTO, Expr, ExprK, LLENA, Modo, TROZO, Tipo};
+use crate::ast::{Arg, Cada, EN_TEXTO, Expr, ExprK, LLENA, Modo, TROZO, Tipo};
 
 fn prec(op: &str) -> u8 {
     match op {
@@ -56,15 +56,8 @@ fn fmt(e: &Expr, parent: u8) -> String {
         ExprK::RecordLit { nombre, campos } => {
             format!("{nombre} {{ {} }}", campos.iter().map(|(n, v, p)| if v.pos == *p { n.clone() } else { format!("{n}: {}", fmt(v, 0)) }).collect::<Vec<_>>().join(", "))
         }
-        ExprK::Block(b) if let Some(c) = b.cada() => {
-            let mut s = format!("[{} for ", fmt(c.valor, 0));
-            if let ExprK::For { cual, var, inicio, fin, .. } = &c.para.k {
-                s += &cual.as_ref().map_or(String::new(), |i| format!("{i}, "));
-                s += &format!("{var} in {}", fmt(inicio, 0));
-                s += &fin.as_ref().map_or(String::new(), |f| format!("..{}", fmt(f, 0)));
-            }
-            s + &c.si.map_or(String::new(), |x| format!(" if {}", fmt(x, 0))) + "]"
-        }
+        ExprK::Block(b) if let Some(c) = b.cada() => format!("[{}]", fmt_cada(&c)),
+        ExprK::Block(b) if let Some((todos, c)) = b.alguno() => format!("{}({})", if todos { "all" } else { "any" }, fmt_cada(&c)),
         // `x in …`, si `x` no es una variable (`analizar::esta`).
         ExprK::Match { subj, brazos } if e.es_in() => {
             let s = format!("{} in {}", fmt(subj, 4), en_que(&brazos[0].cuerpo));
@@ -72,6 +65,17 @@ fn fmt(e: &Expr, parent: u8) -> String {
         }
         _ => "…".into(),
     }
+}
+
+/// `v for x in l if c`.
+fn fmt_cada(c: &Cada) -> String {
+    let mut s = format!("{} for ", fmt(c.valor, 0));
+    if let ExprK::For { cual, var, inicio, fin, .. } = &c.para.k {
+        s += &cual.as_ref().map_or(String::new(), |i| format!("{i}, "));
+        s += &format!("{var} in {}", fmt(inicio, 0));
+        s += &fin.as_ref().map_or(String::new(), |f| format!("..{}", fmt(f, 0)));
+    }
+    s + &c.si.map_or(String::new(), |x| format!(" if {}", fmt(x, 0)))
 }
 
 /// Lo que va detrás de un `in`: `[a, b]`, `a..b` o `a..=b`.

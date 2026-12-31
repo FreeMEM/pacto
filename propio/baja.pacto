@@ -1293,10 +1293,7 @@ fn bloque(b: mut Baja, n: U32) -> U32 effects { alloc } {
 }
 
 /// Si una variable se suelta al cerrar el último bloque abierto.
-fn es_del_bloque(b: ref Baja, v: U32) -> Bool {
-    for k in b.abiertos[-1]..b.propias.len() { if b.propias[k] == v { return true; } }
-    false
-}
+fn es_del_bloque(b: ref Baja, v: U32) -> Bool { any(b.propias[k] == v for k in b.abiertos[-1]..b.propias.len()) }
 
 /// Si dos expresiones son la misma variable, o el mismo campo de la misma.
 fn mismo_sitio(b: ref Baja, x: U32, y: U32) -> Bool {
@@ -1386,20 +1383,15 @@ fn cambia_algo(b: ref Baja, n: U32) -> Bool effects { alloc } {
         _ => false,
     };
     if suyo { return true; }
-    for j in 0..hay { if cambia_algo(ref b, hijo(ref b, n, j)) { return true; } }
-    false
+    any(cambia_algo(ref b, hijo(ref b, n, j)) for j in 0..hay)
 }
 
 /// Si ninguna, después de la primera, cambia nada.
 fn quietas(b: ref Baja, ps: ref List[U32]) -> Bool effects { alloc } {
-    for j in 1..ps.len() { if cambia_algo(ref b, ps[j]) { return false; } }
-    true
+    all(not cambia_algo(ref b, ps[j]) for j in 1..ps.len())
 }
 
-fn hay_en_texto(b: ref Baja, ps: ref List[U32]) -> Bool {
-    for p in ps { if que(ref b, p) == Que.EnTexto { return true; } }
-    false
-}
+fn hay_en_texto(b: ref Baja, ps: ref List[U32]) -> Bool { any(que(ref b, p) == Que.EnTexto for p in ps) }
 
 /// Lo que se escribe en el texto: en `f"{x}"`, `x`.
 fn pelada(b: ref Baja, n: U32) -> U32 { if que(ref b, n) == Que.EnTexto { hijo(ref b, n, 0) } else { n } }
