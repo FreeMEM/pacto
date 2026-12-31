@@ -755,7 +755,8 @@ fn texto_o_nada(g: mut Gen, x: mut Escribe, llamada: Text, k: U32) -> Text effec
 
 /// El `Result[T, IoError]` que dice un código de pacto-rt: 0 si ha ido bien, y lo que ha pasado si no, con su mensaje en `mal`.
 /// `bien`: dónde está lo que da, o vacío. `acaba`: si es un `Result[Text, RunError]`, dónde está el código con el que acabó el
-/// programa; 4 es `Failed`, con lo que escribió en `bien` y lo que dijo en `mal`.
+/// programa; 4 es `Failed`, con lo que escribió en `bien` y lo que dijo en `mal`. En un `Result[(), NetError]`, 1 es `InUse` y 4,
+/// `Closed`.
 fn resultado(
     g: mut Gen,
     x: mut Escribe,
@@ -789,9 +790,11 @@ fn resultado(
     let mut negado: U64 = 0;
     let mut no_vale: U64 = 0;
     let mut acabo_mal: U64 = 0;
+    let mut cerrada: Option[U64] = None;
     for v in 0..moldes.variantes(mut g, t) {
         let suyo = moldes.nombre_de_variante(mut g, t, v);
-        if suyo == "NotFound" { no_esta = v; }
+        if suyo == "NotFound" or suyo == "InUse" { no_esta = v; }
+        if suyo == "Closed" { cerrada = Some(v); }
         if suyo == "Denied" { negado = v; }
         if suyo == "Invalid" { no_vale = v; }
         if suyo == "Failed" { acabo_mal = v; }
@@ -802,6 +805,14 @@ fn resultado(
     let entre = da(mut x.c, f"select i1 {dos}, i32 {negado}, i32 {no_vale}");
     let cual = da(mut x.c, f"select i1 {uno}, i32 {no_esta}, i32 {entre}");
     linea(mut x.c, f"store i32 {cual}, ptr {e}");
+    match cerrada {
+        Some(v) => {
+            let cuatro = da(mut x.c, f"icmp eq i32 {codigo}, 4");
+            let cual = da(mut x.c, f"select i1 {cuatro}, i32 {v}, i32 {cual}");
+            linea(mut x.c, f"store i32 {cual}, ptr {e}");
+        },
+        None => {},
+    }
     let con_mensaje = da(mut x.c, f"icmp eq i32 {codigo}, 3");
     let si = etiqueta(mut x.c);
     let no = etiqueta(mut x.c);
@@ -1043,6 +1054,35 @@ fn escribe(g: mut Gen, x: mut Escribe, o: U32) effects { alloc } {
     }
 }
 
+/// Un método de una llave `Listen`.
+fn de_red(g: mut Gen, x: mut Escribe, p: ref Paso, k: U32, como: ref Text) -> Text effects { alloc } {
+    if como == "wait" {
+        let ms = vale(mut g, mut x, arg(ref g, ref p, 1));
+        let o = reserva(mut x.c, ref "%vec");
+        linea(mut x.c, f"call void @pacto_wait(i64 {ms}, ptr {o})");
+        return lee(mut x.c, ref "%vec", ref o);
+    }
+    if como == "close" {
+        let con = vale(mut g, mut x, arg(ref g, ref p, 1));
+        linea(mut x.c, f"call void @pacto_close(i64 {con})");
+        return "0";
+    }
+    let llave = vale(mut g, mut x, arg(ref g, ref p, 0));
+    let n = vale(mut g, mut x, arg(ref g, ref p, 1));
+    if como == "restrict" {
+        let en = donde(mut g, ref x, 0);
+        return da(mut x.c, f"call i32 @pacto_restrict_listen(i32 {llave}, i64 {n}, {sitio(ref g, p.ficha)}, {en})");
+    }
+    let mal = a_cero(mut x.c, ref "%vec");
+    let r = if como == "send" {
+        let bytes = apunta(mut g, mut x, arg(ref g, ref p, 2));
+        da(mut x.c, f"call i32 @pacto_send(i64 {n}, ptr {bytes}, ptr {mal})")
+    } else {
+        da(mut x.c, f"call i32 @pacto_listen(i32 {llave}, i64 {n}, ptr {mal})")
+    };
+    resultado(mut g, mut x, k, ref r, ref "", ref mal, ref "")
+}
+
 /// Un método de una llave.
 fn de_llave(g: mut Gen, x: mut Escribe, p: ref Paso, k: U32) -> Text effects { alloc } {
     let como = base.texto(ref g.m.t.c, p.dato);
@@ -1062,13 +1102,14 @@ fn de_llave(g: mut Gen, x: mut Escribe, p: ref Paso, k: U32) -> Text effects { a
         let r = da(mut x.c, f"call i32 @pacto_read_line(ptr {o})");
         return opcion(mut g, mut x, k, ref r, ref o, ref "%vec");
     }
+    let llave = norma(mut g, tipo_de(ref g, arg(ref g, ref p, 0)));
+    let clase = nombre(ref g, moldes.arg(ref g, llave, 0));
+    if clase == "Listen" { return de_red(mut g, mut x, ref p, k, ref como); }
     let carpeta = vale(mut g, mut x, arg(ref g, ref p, 0));
     let ruta = apunta(mut g, mut x, arg(ref g, ref p, 1));
     if como == "restrict" {
         let en = donde(mut g, ref x, 0);
-        let llave = norma(mut g, tipo_de(ref g, arg(ref g, ref p, 0)));
-        let de_run = nombre(ref g, moldes.arg(ref g, llave, 0)) == "Run";
-        let cual = if de_run { "pacto_restrict_run" } else { "pacto_restrict" };
+        let cual = if clase == "Run" { "pacto_restrict_run" } else { "pacto_restrict" };
         return da(mut x.c, f"call i32 @{cual}(i32 {carpeta}, ptr {ruta}, {sitio(ref g, p.ficha)}, {en})");
     }
     if como == "write_text" or como == "write_bytes" {
@@ -1405,12 +1446,7 @@ fn llama_a_main(g: mut Gen, c: mut Cuerpo, k: U64, carpeta: ref Text) -> Text ef
             elige(mut c, ref negada, ref no, ref si);
             pon(mut c, ref no);
             let codigo = dos_fijos(mut g, ref "R0007");
-            let motivo = if suya == "Run" {
-                ": lo que se lanza tiene todos tus permisos, así que se pide con --allow Run"
-            } else {
-                ""
-            };
-            let dice = f"el sistema no concede la llave {suya}{motivo}";
+            let dice = tipos.no_concedida(ref suya);
             let dice = dos_fijos(mut g, ref dice);
             let en = dos_fijos(mut g, ref "main");
             linea(mut c, f"call void @pacto_trampa_fija({codigo}, {dice}, {sitio(ref g, locales[j].ficha)}, {en})");

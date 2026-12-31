@@ -24,6 +24,8 @@ pub type Pedida {
     programa: Text,
     raiz: Text,
     negar: List[Text],
+    /// Las puertas que puede abrir; un 0, cualquiera.
+    puertas: List[U64],
     limite: F64,
     con_entrada: Bool,
     ejecuta: Bool,
@@ -47,6 +49,7 @@ pub fn pide(args: ref List[Text]) -> Result[Pedida, Text] effects { alloc } {
         programa: args[1].copy(),
         raiz: ".",
         negar: [],
+        puertas: [],
         limite: 10.0,
         con_entrada: args.contains("--stdin"),
         ejecuta: not args.contains("--sin-ejecutar"),
@@ -72,6 +75,15 @@ pub fn pide(args: ref List[Text]) -> Result[Pedida, Text] effects { alloc } {
             },
             "--allow" => {
                 if suyo == "Run" { lanza = true; }
+                // Lo que no sea una puerta ya no ha dejado arrancar a esta orden, que recibe los mismos.
+                if suyo == "Listen" { q.puertas.push(0); }
+                if suyo.starts_with("Listen=") {
+                    let partes = suyo.split(if suyo.contains(":") { ":" } else { "=" });
+                    match partes[partes.len() - 1].parse_int() {
+                        Some(p) => q.puertas.push(p),
+                        None => {},
+                    }
+                }
                 i += 1;
             },
             _ => {},
@@ -80,6 +92,7 @@ pub fn pide(args: ref List[Text]) -> Result[Pedida, Text] effects { alloc } {
     }
     // Lanzar programas se concede a propósito.
     if not lanza { q.negar.push("Run"); }
+    if q.puertas.is_empty() { q.negar.push("Listen"); }
     Ok(q)
 }
 
@@ -102,7 +115,8 @@ pub fn traza(
     escribir: ref Key[FsWrite],
     programas: ref Key[Run],
     reloj: ref Key[Clock],
-) -> U8 effects { alloc, console.print, console.read, fs.read, fs.write, process.run, clock.read } {
+    red: ref Key[Listen],
+) -> U8 effects { alloc, console.print, console.read, fs.read, fs.write, process.run, clock.read, net.listen } {
     let Some(fuente) = modulos.lee(ref en, ref q.programa, ref leer) else {
         out.print_error(f"no puedo leer {q.programa}");
         return 1;
@@ -175,13 +189,13 @@ pub fn traza(
         out.print(j.da);
         return 0;
     }
-    let Pedida { programa: _, raiz, negar, limite, con_entrada: _, ejecuta: _ } = q;
+    let Pedida { programa: _, raiz, negar, puertas, limite, con_entrada: _, ejecuta: _ } = q;
     let suya = modulos.para_llave(ref en, ref raiz);
     let carpeta = modulos.desde(ref en, ref raiz);
     let como = Como {
         negar: negar,
         limite: limite,
-        mundo: llaves.mundo(lineas, if carpeta == "" { "." } else { carpeta }),
+        mundo: llaves.mundo(lineas, if carpeta == "" { "." } else { carpeta }, puertas),
     };
     let traducido = traduce.traduce(tipador.tipa(c), nivel != "0");
     let suyo_leer = leer.restrict(suya);
@@ -190,7 +204,7 @@ pub fn traza(
         p: hecho,
         j: con_eventos,
         fin,
-    } = maquina.ejecuta(traducido, como, j, ref suyo_leer, ref suyo_escribir, ref programas, ref reloj);
+    } = maquina.ejecuta(traducido, como, j, ref suyo_leer, ref suyo_escribir, ref programas, ref reloj, ref red);
     let mut j = con_eventos;
     json.cierra(mut j, "]");
     let mut salida = fin.salida.copy();

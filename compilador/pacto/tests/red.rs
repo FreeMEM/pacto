@@ -3,8 +3,11 @@
 
 #![cfg(target_os = "linux")]
 
+mod puerta;
+
+use puerta::libre;
 use std::io::{Read, Write};
-use std::net::{Shutdown, TcpListener, TcpStream};
+use std::net::{Shutdown, TcpStream};
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Output, Stdio};
 use std::time::{Duration, Instant};
@@ -45,11 +48,6 @@ fn compilado(bin: &Path) -> Command {
     let mut c = Command::new(bin);
     c.current_dir(repo());
     c
-}
-
-/// Una puerta que nadie usa ahora mismo.
-fn libre() -> u16 {
-    TcpListener::bind("127.0.0.1:0").unwrap().local_addr().unwrap().port()
 }
 
 fn lanza(c: &mut Command, p: u16) -> Child {

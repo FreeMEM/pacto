@@ -29,6 +29,8 @@ pub type Sistema {
     decimal: U32,
     ioerror: U32,
     runerror: U32,
+    neterror: U32,
+    netevent: U32,
     main: U32,
     /// U8, U16, U32, U64, I8, I16, I32 e I64.
     enteros: List[U32],
@@ -85,15 +87,17 @@ pub fn nuevos() -> Tipos effects { alloc } {
         decimal: nombres.numero(mut n, ref "FloatLit"),
         ioerror: nombres.numero(mut n, ref "IoError"),
         runerror: nombres.numero(mut n, ref "RunError"),
+        neterror: nombres.numero(mut n, ref "NetError"),
+        netevent: nombres.numero(mut n, ref "NetEvent"),
         main: nombres.numero(mut n, ref "main"),
         enteros: varios(mut n, ["U8", "U16", "U32", "U64", "I8", "I16", "I32", "I64"]),
         decimales: varios(mut n, ["F32", "F64"]),
-        llaves: varios(mut n, ["Console", "FsRead", "FsWrite", "Clock", "Run"]),
+        llaves: varios(mut n, ["Console", "FsRead", "FsWrite", "Clock", "Run", "Listen"]),
         efectos: varios(
             mut n,
             [
-                "alloc", "clock.read", "console.print", "console.read", "extern", "fs.read", "fs.write", "par",
-                "process.run",
+                "alloc", "clock.read", "console.print", "console.read", "extern", "fs.read", "fs.write", "net.listen",
+                "par", "process.run",
             ],
         ),
         variantes: varios(mut n, ["Some", "None", "Ok", "Err"]),
@@ -218,12 +222,29 @@ pub fn es_del_sistema(t: ref Tipos, n: U32) -> Bool {
         or n == s.llave
 }
 
-/// Si es una de las enumeraciones que trae el sistema: `IoError` o `RunError`.
-pub fn es_error(t: ref Tipos, n: U32) -> Bool { n == t.s.ioerror or n == t.s.runerror }
+/// Las enumeraciones que trae el sistema.
+pub fn del_preludio(t: ref Tipos) -> List[U32] effects { alloc } {
+    [t.s.ioerror, t.s.runerror, t.s.neterror, t.s.netevent]
+}
+
+/// Si es una de ellas.
+pub fn es_del_preludio(t: ref Tipos, n: U32) -> Bool {
+    n == t.s.ioerror or n == t.s.runerror or n == t.s.neterror or n == t.s.netevent
+}
+
+/// Por qué no arranca un programa al que no se le da esa llave.
+pub fn no_concedida(llave: ref Text) -> Text effects { alloc } {
+    let como = match llave {
+        "Run" => ": lo que se lanza tiene todos tus permisos, así que se pide con --allow Run",
+        "Listen" => ": abrir una puerta a la red se pide con --allow Listen=8080, o la que sea",
+        _ => "",
+    };
+    f"el sistema no concede la llave {llave}{como}"
+}
 
 /// Si un tipo del programa no se puede llamar así.
 pub fn es_reservado(t: ref Tipos, n: U32) -> Bool {
-    es_del_sistema(ref t, n) or es_llave(ref t, n) or es_error(ref t, n) or t.s.variantes.contains(n)
+    es_del_sistema(ref t, n) or es_llave(ref t, n) or es_del_preludio(ref t, n) or t.s.variantes.contains(n)
 }
 
 /// Un tipo como se dice en los mensajes.

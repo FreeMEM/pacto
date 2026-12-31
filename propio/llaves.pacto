@@ -19,11 +19,13 @@ pub type Mundo {
     salida: Text,
     /// La carpeta donde se lanzan los programas.
     carpeta: Text,
+    /// Las puertas que puede abrir; un 0, cualquiera.
+    puertas: List[U64],
 }
 
 /// Un mundo con esas líneas para leer y nada escrito.
-pub fn mundo(lineas: List[Text], carpeta: Text) -> Mundo {
-    Mundo { lineas: lineas, leidas: 0, salida: "", carpeta: carpeta }
+pub fn mundo(lineas: List[Text], carpeta: Text, puertas: List[U64]) -> Mundo {
+    Mundo { lineas: lineas, leidas: 0, salida: "", carpeta: carpeta, puertas: puertas }
 }
 
 /// El efecto de usar una llave.
@@ -33,6 +35,7 @@ pub fn efecto(tipo: ref Text, cual: Met) -> Text {
         "FsRead" => "fs.read",
         "FsWrite" => "fs.write",
         "Clock" => "clock.read",
+        "Listen" => "net.listen",
         _ => "process.run",
     }
 }
@@ -43,6 +46,7 @@ pub fn etiqueta(k: ref Llave) -> Text effects { alloc } {
         "Console" => "",
         "Clock" => "",
         "Run" => match k.solo { Some(s) => ": " + s, None => "" },
+        "Listen" => match k.solo { Some(s) => ": " + s, None => "" },
         _ => if k.raiz == "" { ": raíz" } else { f": {k.raiz}/" },
     };
     f"<llave {k.tipo}{donde}>"
@@ -156,6 +160,59 @@ fn restringe(
     Err(sin_permiso("restrict no puede salir de la carpeta de la llave"))
 }
 
+/// La puerta a la que se limita una llave, o `ninguna` si no existe.
+fn puerta(n: U64) -> Text effects { alloc } { if n > 0 and n < 65536 { n.to_text() } else { "ninguna" } }
+
+fn dice_red(m: mut Monton, n: mut Nombres, r: Result[(), NetError]) -> Valor effects { alloc } {
+    match r {
+        Ok(_) => valores.bien(mut m, valores.unidad()),
+        Err(NetError.InUse) => fallo(mut m, mut n, "NetError", "InUse", []),
+        Err(NetError.Denied) => fallo(mut m, mut n, "NetError", "Denied", []),
+        Err(NetError.Closed) => fallo(mut m, mut n, "NetError", "Closed", []),
+        Err(NetError.Invalid(t)) => {
+            let suyo = valores.de_texto(mut m, t.copy());
+            fallo(mut m, mut n, "NetError", "Invalid", [suyo])
+        },
+    }
+}
+
+/// Lo que ha pasado, en una lista de `NetEvent`.
+fn sucesos(m: mut Monton, n: mut Nombres, l: List[NetEvent]) -> Valor effects { alloc } {
+    let suya = nombres.numero(mut n, ref "NetEvent");
+    let abre = nombres.numero(mut n, ref "Open");
+    let llega = nombres.numero(mut n, ref "Data");
+    let cierra = nombres.numero(mut n, ref "Closed");
+    let mut da: List[Valor] = [];
+    for e in l {
+        da.push(match e {
+            NetEvent.Open(con) => valores.variante(mut m, suya, abre, [valores.natural(con)]),
+            NetEvent.Data(con, bytes) => {
+                let b = metodos.de_bytes(mut m, bytes.copy());
+                valores.variante(mut m, suya, llega, [valores.natural(con), b])
+            },
+            NetEvent.Closed(con) => valores.variante(mut m, suya, cierra, [valores.natural(con)]),
+        });
+    }
+    valores.de_lista(mut m, da)
+}
+
+/// Abre una puerta. Solo llega aquí el límite de la llave del programa: la de verdad los abre todos.
+fn escucha(
+    m: mut Monton,
+    n: mut Nombres,
+    k: ref Llave,
+    cual: U64,
+    w: ref Mundo,
+    red: ref Key[Listen],
+) -> Valor effects { alloc, net.listen } {
+    let suya = puerta(cual);
+    let otra = match k.solo { Some(s) => s != suya, None => false };
+    if suya != "ninguna" and (otra or not w.puertas.contains(0) and not w.puertas.contains(cual)) {
+        return dice_red(mut m, mut n, Err(NetError.Denied));
+    }
+    dice_red(mut m, mut n, red.listen(cual))
+}
+
 /// Usa una llave. `a`: lo que recibe el método.
 pub fn usa(
     m: mut Monton,
@@ -168,8 +225,15 @@ pub fn usa(
     escribir: ref Key[FsWrite],
     programas: ref Key[Run],
     reloj: ref Key[Clock],
-) -> Result[Valor, Mal] effects { alloc, fs.read, fs.write, process.run, clock.read } {
-    let ruta = if a.is_empty() { "" } else { metodos.en_texto(ref m, ref a[0]) };
+    red: ref Key[Listen],
+) -> Result[Valor, Mal] effects { alloc, fs.read, fs.write, process.run, clock.read, net.listen } {
+    if k.tipo == "Listen" and cual == Met.Restringe {
+        let suya = puerta(a[0].m);
+        let otra = match k.solo { Some(s) => s != suya, None => false };
+        if otra { return Err(sin_permiso("restrict no puede dar otra puerta que la de la llave")); }
+        return Ok(valores.de_llave(mut m, Llave { tipo: "Listen", raiz: "", solo: Some(suya) }));
+    }
+    let ruta = if a.is_empty() or k.tipo == "Listen" { "" } else { metodos.en_texto(ref m, ref a[0]) };
     match cual {
         Met.Escribe => {
             w.salida += valores.escribe(ref m, ref n, ref a[0]);
@@ -231,6 +295,13 @@ pub fn usa(
                 ruta,
                 b,
             ) { Ok(_) => valores.bien(mut m, valores.unidad()), Err(e) => de_disco(mut m, mut n, ref e) })
+        },
+        Met.Escucha => Ok(escucha(mut m, mut n, ref k, a[0].m, ref w, ref red)),
+        Met.Espera => Ok(sucesos(mut m, mut n, red.wait(a[0].m))),
+        Met.Manda => Ok(dice_red(mut m, mut n, red.send(a[0].m, metodos.en_bytes(ref m, ref a[1])))),
+        Met.Cierra => {
+            red.close(a[0].m);
+            Ok(valores.unidad())
         },
         _ => Err(metodos.interno("ese método no es de una llave")),
     }

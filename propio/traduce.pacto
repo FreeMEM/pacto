@@ -60,6 +60,9 @@ pub enum Haz {
     Compara,
     /// Si lo de arriba no cabe en el tipo entero `a`, para.
     Rango,
+    /// Si se le va a dar a una llave `Listen`, que está `a` más abajo, y no es un número o unos bytes que valgan, para. `b`: el nodo
+    /// de ese argumento.
+    EnRed,
     /// Un número con decimales de arriba pasa a ser de 32 bits, si `a` es 1, o de 64.
     Redondea,
     /// Quita un lógico; si es falso, lo de arriba no cumple la condición del tipo `a`.
@@ -281,6 +284,10 @@ pub enum Met {
     GuardaTexto,
     GuardaBytes,
     Lista,
+    Escucha,
+    Espera,
+    Manda,
+    Cierra,
 }
 
 /// Un método y su nombre.
@@ -333,6 +340,10 @@ pub fn metodos() -> List[Metodo] effects { alloc } {
         met("write_text", Met.GuardaTexto),
         met("write_bytes", Met.GuardaBytes),
         met("list", Met.Lista),
+        met("listen", Met.Escucha),
+        met("wait", Met.Espera),
+        met("send", Met.Manda),
+        met("close", Met.Cierra),
     ]
 }
 
@@ -792,7 +803,7 @@ fn constructor(r: mut Traductor, n: U32, en: U32, cual: U32) effects { alloc } {
     // Lo que lleva se comprueba cuando ya está todo calculado.
     let mut piden: List[U32] = [];
     let Some(suya) = base.enumerado(ref r.t.c, en) else { return; };
-    if not tipos.es_error(ref r.t.c.t, en) {
+    if not tipos.es_del_preludio(ref r.t.c.t, en) {
         for v in r.t.c.enumerados[suya].variantes { if v.nombre == cual { piden = v.tipos.copy(); } }
     }
     for k in 0..hay {
@@ -927,7 +938,13 @@ fn metodo(r: mut Traductor, n: U32) effects { alloc } {
     }
     if es_trozo(mut r, de) { lee(mut r, de); } else { expresion(mut r, de); }
     let hay = cuantos(ref r.t.c, n) - 1;
-    for k in 0..hay { expresion(mut r, argumento(ref r, n, k)); }
+    // Los de una llave `Listen`. `restrict` lo tienen también otras: lo que recibe se sabe al ejecutar.
+    let de_red = como == "listen" or como == "wait" or como == "send" or como == "close" or como == "restrict";
+    for k in 0..hay {
+        expresion(mut r, argumento(ref r, n, k));
+        let a = hijo(ref r.t.c, n, k + 1);
+        if de_red { pon(mut r, Haz.EnRed, k + 1, a, ficha(ref r.t.c, a)); }
+    }
     let mut cual = ninguno();
     for k in 0..r.metodos.len() { if r.metodos[k].nombre == como { cual = k; } }
     let destino = if como == "push" { escribe + ".push(…)" } else if como == "pop" { escribe + ".pop()" } else { "" };

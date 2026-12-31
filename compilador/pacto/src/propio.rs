@@ -46,7 +46,12 @@ fn codigo(argv: &[String]) -> u8 {
     };
     let destino = argv.iter().position(|a| a == "--target").and_then(|i| Destino::de_nombre(argv.get(i + 1)?)).unwrap_or(Destino::nativo());
     let mut c = Command::new(&programa);
-    c.args(["--root", "/", "--allow", "Run", "--", "--en"]).arg(&en).args(argv);
+    c.args(["--root", "/", "--allow", "Run", "--allow", "Listen"]);
+    // Detrás, las puertas que se han pedido: `Listen` sola no deja entrar a otras máquinas.
+    for k in argv.windows(2).filter(|k| k[0] == "--allow" && k[1].starts_with("Listen=")) {
+        c.args(k);
+    }
+    c.args(["--", "--en"]).arg(&en).args(argv);
     if let Some(rt) = construir::biblioteca(destino) {
         c.env("PACTO_RT", rt);
     }

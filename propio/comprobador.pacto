@@ -29,6 +29,7 @@ use propio.base.{
     puntero_escapa,
     texto,
     tipo_en,
+    uno,
 }
 use propio.declaraciones
 use propio.expresiones
@@ -235,7 +236,7 @@ fn variante(c: mut Comprobador, como: Text, sus_campos: List[Text], suyos: List[
     Variante { nombre: nombres.numero(mut c.t.nombres, ref como), campos: campos, tipos: suyos }
 }
 
-/// Las enumeraciones que ya trae el sistema: `IoError` y `RunError`.
+/// Las enumeraciones que ya trae el sistema.
 fn del_preludio(c: mut Comprobador) effects { alloc } {
     let texto = c.t.b.texto;
     let u8 = c.t.b.u8;
@@ -248,6 +249,22 @@ fn del_preludio(c: mut Comprobador) effects { alloc } {
         if e == c.t.s.runerror { suyas.push(variante(mut c, "Failed", ["code", "out", "err"], [u8, texto, texto])); }
         c.enumerados.push(Enumerado { nombre: e, variantes: suyas });
     }
+    let u64 = c.t.b.u64;
+    let lista = c.t.s.lista;
+    let bytes = uno(mut c, lista, u8);
+    let mal = [
+        variante(mut c, "InUse", [], []),
+        variante(mut c, "Denied", [], []),
+        variante(mut c, "Closed", [], []),
+        variante(mut c, "Invalid", ["reason"], [texto]),
+    ];
+    c.enumerados.push(Enumerado { nombre: c.t.s.neterror, variantes: mal });
+    let pasa = [
+        variante(mut c, "Open", ["con"], [u64]),
+        variante(mut c, "Data", ["con", "bytes"], [u64, bytes]),
+        variante(mut c, "Closed", ["con"], [u64]),
+    ];
+    c.enumerados.push(Enumerado { nombre: c.t.s.netevent, variantes: pasa });
 }
 
 /// Lo que está mal en un programa que se ha leído bien.
