@@ -788,7 +788,16 @@ impl Parser {
                     e = Expr { k: ExprK::Field { base: Box::new(e), nombre }, pos };
                 }
             } else if self.eat_p("[").is_some() {
+                let suya = self.cur().pos;
                 let idx = self.expr(false)?;
+                if self.eat_p("..").is_some() {
+                    let fin = self.cur().pos;
+                    let hasta = self.expr(false)?;
+                    self.expect_p("]")?;
+                    let args = [(idx, suya), (hasta, fin)].into_iter().map(|(expr, pos)| Arg { modo: Modo::Own, expr, pos }).collect();
+                    e = Expr { k: ExprK::Method { recv: Box::new(e), nombre: TROZO.into(), args }, pos };
+                    continue;
+                }
                 self.expect_p("]")?;
                 e = Expr { k: ExprK::Index { base: Box::new(e), idx: Box::new(idx) }, pos };
             } else if self.eat_p("?").is_some() {

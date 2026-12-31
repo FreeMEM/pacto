@@ -598,6 +598,15 @@ fn escribe(e: mut Escritor, n: U32, doble: Bool) effects { alloc } {
         },
         Forma.Metodo => {
             expresion(mut e, hijo(ref e, n, 0));
+            if toca(ref e, "[") {
+                // `l[a..b]`.
+                for k in 1..3 {
+                    pon(mut e);
+                    expresion(mut e, hijo(ref e, hijo(ref e, n, k), 0));
+                }
+                pon(mut e);
+                return;
+            }
             pon(mut e);
             pon(mut e);
             pon(mut e);
@@ -966,7 +975,7 @@ fn prepara(h: mut Hoja) effects { alloc } {
 
 fn copia(h: mut Hoja, desde: U64, hasta: U64) effects { alloc } {
     prepara(mut h);
-    for i in desde..hasta { h.sale.push(h.b[i]); }
+    h.sale += h.b[desde..hasta];
     h.columna += letras(ref h.b, desde, hasta);
 }
 

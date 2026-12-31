@@ -59,6 +59,11 @@ fn varios(l: ref Leido, n: U32, desde: U64) -> Text effects { alloc } {
     da
 }
 
+/// El principio o el final de `l[a..b]`.
+fn del_trozo(l: ref Leido, n: U32, k: U64) -> Text effects { alloc } {
+    hijo(ref l, analizador.hijo(ref l.arbol, n, k), 0, 0)
+}
+
 /// La expresión `n`. `fuera`: la fuerza de lo que la rodea; con menos, va entre paréntesis.
 pub fn expresion(l: ref Leido, n: U32, fuera: U64) -> Text effects { alloc } {
     let dato: U64 = l.arbol.nodos[n].dato;
@@ -99,7 +104,11 @@ pub fn expresion(l: ref Leido, n: U32, fuera: U64) -> Text effects { alloc } {
         Forma.Indice => f"{hijo(ref l, n, 0, 11)}[{hijo(ref l, n, 1, 0)}]",
         Forma.Llamada => f"{hijo(ref l, n, 0, 11)}({varios(ref l, n, 1)})",
         Forma.EnTexto => hijo(ref l, n, 0, 11),
-        Forma.Metodo => f"{hijo(ref l, n, 0, 11)}.{l.fichas[dato].texto}({varios(ref l, n, 1)})",
+        Forma.Metodo => if l.fichas[dato].texto == "[" {
+            f"{hijo(ref l, n, 0, 11)}[{del_trozo(ref l, n, 1)}..{del_trozo(ref l, n, 2)}]"
+        } else {
+            f"{hijo(ref l, n, 0, 11)}.{l.fichas[dato].texto}({varios(ref l, n, 1)})"
+        },
         Forma.Intenta => f"{hijo(ref l, n, 0, 11)}?",
         Forma.Elementos => f"[{varios(ref l, n, 0)}]",
         Forma.RegistroDado => {

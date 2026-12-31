@@ -284,7 +284,7 @@ pub fn entre_comillas(t: ref Text) -> Text effects { alloc } {
             s.push(92);
             s.push(corta);
         } else if se_ve(n) {
-            for k in 0..largo { s.push(b[i + k]); }
+            s += b[i..i + largo];
         } else {
             let cifras: U64 = if n < 256 { 2 } else if n < 65536 { 4 } else { 8 };
             s.push(92);
@@ -381,7 +381,7 @@ fn salta_nombre(p: mut Analizador, que: Text) -> Result[U64, Fallo] effects { al
 fn cierra(p: mut Analizador, forma: Forma, ficha: U64, dato: U64, base: U64) effects { alloc } {
     let primero = p.arbol.hijos.len();
     let cuantos = p.pila.len() - base;
-    for k in base..p.pila.len() { p.arbol.hijos.push(p.pila[k]); }
+    p.arbol.hijos += p.pila[base..p.pila.len()];
     for _k in 0..cuantos { let _fuera = p.pila.pop(); }
     p.pila.push(p.arbol.nodos.len());
     p.arbol.nodos.push(Nodo { forma: forma, ficha: ficha, dato: dato, primero: primero, cuantos: cuantos });
@@ -1147,7 +1147,18 @@ fn detras(p: mut Analizador) -> Result[(), Fallo] effects { alloc } {
                 cierra(mut p, Forma.Miembro, ficha, suyo, base);
             }
         } else if come(mut p, "[") {
+            let suya = p.i;
             expresion(mut p, false)?;
+            if come(mut p, "..") {
+                // `l[a..b]` es el método `[` de `l`, que no se puede escribir.
+                cierra(mut p, Forma.Argumento, suya, modo_propio(), base + 1);
+                let otra = p.i;
+                expresion(mut p, false)?;
+                cierra(mut p, Forma.Argumento, otra, modo_propio(), base + 2);
+                exige(mut p, "]")?;
+                cierra(mut p, Forma.Metodo, ficha, ficha, base);
+                continue;
+            }
             exige(mut p, "]")?;
             cierra(mut p, Forma.Indice, ficha, 0, base);
         } else if come(mut p, "?") {

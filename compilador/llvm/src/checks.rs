@@ -178,6 +178,26 @@ impl F<'_, '_> {
                     });
                 });
             }
+            // Uno negativo, sin signo, es enorme: bastan dos comparaciones.
+            Check::Trozo { lista, a, b, pos } => {
+                let lt = self.g.norm(&self.tipo(lista));
+                let p = self.dir(lista);
+                let (x, y) = (self.op_i64(a), self.op_i64(b));
+                let hay = if let TN::Array(_, n) = lt { n.to_string() } else { self.largo_lista(lista, &p) };
+                let en_orden = self.c.op("icmp ule", "i64", &x.0, &y.0);
+                let dentro = self.c.op("icmp ule", "i64", &y.0, &hay);
+                let ok = self.c.op("and", "i1", &en_orden, &dentro);
+                let pos = *pos;
+                self.si_no(&ok, |s| {
+                    s.con_texto("R0004", pos, None, |s, o| {
+                        for (antes, (v, sin_signo)) in [("trozo ", &x), ("..", &y), (" fuera de la lista de ", &(hay, true))] {
+                            s.g.empuja(&mut s.c, o, antes);
+                            s.c.i(format!("call void @pacto_texto_empuja_entero(ptr {o}, i64 {v}, i32 {})", *sin_signo as i32));
+                        }
+                        s.g.empuja(&mut s.c, o, " elementos");
+                    });
+                });
+            }
             Check::Rango { v, de, a, pos, en } => {
                 let x = self.op(v);
                 let x128 = self.a_i128(&x, *de);

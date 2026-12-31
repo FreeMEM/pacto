@@ -130,6 +130,23 @@ pub fn hace(
             Clase.Texto => valores.texto(ref m, ref v).is_empty(),
             _ => largo(ref m, ref v) == 0,
         })),
+        Met.Trozo => {
+            let desde = valores.entero(ref a[0]);
+            let hasta = valores.entero(ref a[1]);
+            let hay = largo(ref m, ref v);
+            if desde.menos or hasta.menos or desde.m > hasta.m or hasta.m > hay {
+                let cual = f"{enteros.escribe(ref desde)}..{enteros.escribe(ref hasta)}";
+                let como = f"trozo {cual} fuera de la lista de {hay} elementos";
+                return Err(Mal { codigo: "R0004", tipo: "indice_fuera", mensaje: como });
+            }
+            let da = valores.de_lista(mut m, []);
+            for k in desde.m..hasta.m {
+                let x = valores.uno_de(ref m, ref v, k);
+                let suyo = valores.copia(mut m, ref x);
+                valores.mete(mut m, ref da, suyo);
+            }
+            Ok(da)
+        },
         Met.Bytes => {
             let b = valores.texto(ref m, ref v).bytes();
             Ok(de_bytes(mut m, b))

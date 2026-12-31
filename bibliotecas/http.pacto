@@ -143,18 +143,13 @@ pub fn servidor() -> Servidor effects { alloc } {
 
 // --- los bytes ---
 
-fn trozo(b: ref List[U8], de: U64, a: U64) -> List[U8] effects { alloc } {
-    let mut da: List[U8] = [];
-    for k in de..a { da.push(b[k]); }
-    da
-}
-
 fn minuscula(b: U8) -> U8 { if b >= 65 and b <= 90 { b + 32 } else { b } }
 
 /// Un trozo como texto, en minúsculas si se pide. "" si no es UTF-8.
 fn escrito(b: ref List[U8], de: U64, a: U64, en_pequeno: Bool) -> Text effects { alloc } {
+    if not en_pequeno { return b[de..a].utf8().unwrap_or(""); }
     let mut da: List[U8] = [];
-    for k in de..a { da.push(if en_pequeno { minuscula(b[k]) } else { b[k] }); }
+    for x in b[de..a] { da.push(minuscula(x)); }
     da.utf8().unwrap_or("")
 }
 
@@ -397,7 +392,7 @@ fn de_cabecera(l: ref List[U8], t: Tramo) -> Result[Cabecera, U16] effects { all
     while de < a and (l[de] == 32 or l[de] == 9) { de += 1; }
     while de < a and (l[a - 1] == 32 or l[a - 1] == 9) { a -= 1; }
     for j in de..a { if not es_de_valor(l[j]) { return Err(400); } }
-    let Some(valor) = trozo(ref l, de, a).utf8() else { return Err(400); };
+    let Some(valor) = l[de..a].utf8() else { return Err(400); };
     Ok(Cabecera { nombre: escrito(ref l, t.de, k, true), valor: valor })
 }
 
@@ -484,7 +479,7 @@ fn de_tamano(l: ref List[U8], t: Tramo) -> Result[U64, U16] {
 fn del_cuerpo(c: mut Conexion, p: mut Peticion) -> Bool effects { alloc } {
     let hay = c.tiene.len() - c.va;
     let n = if hay < c.faltan { hay } else { c.faltan };
-    if c.va == 0 and n == hay { p.cuerpo += c.tiene; } else { for k in c.va..c.va + n { p.cuerpo.push(c.tiene[k]); } }
+    if c.va == 0 and n == hay { p.cuerpo += c.tiene; } else { p.cuerpo += c.tiene[c.va..c.va + n]; }
     c.va += n;
     c.mirado = c.va;
     c.faltan -= n;
@@ -558,7 +553,7 @@ fn lee(c: mut Conexion, topes: ref Topes, ahora: U64, lote: mut List[Turno]) -> 
 
 /// Suelta lo que ya se ha leído y dice cuánto queda.
 fn recoge(c: mut Conexion) -> U64 effects { alloc } {
-    if c.va == c.tiene.len() { c.tiene = []; } else if c.va > 0 { c.tiene = trozo(ref c.tiene, c.va, c.tiene.len()); }
+    if c.va == c.tiene.len() { c.tiene = []; } else if c.va > 0 { c.tiene = c.tiene[c.va..c.tiene.len()]; }
     c.mirado -= c.va;
     c.va = 0;
     let suyo = match c.peticion { Some(p) => p.cuerpo.len() + topes_de_una(), None => 0 };
@@ -771,8 +766,8 @@ pub fn datos(consulta: ref Text) -> Option[List[Dato]] effects { alloc } {
         if x == "" { continue; }
         let l = x.bytes();
         let k = busca(ref l, 61, 0, l.len());
-        let nombre = trozo(ref l, 0, k).utf8()?;
-        let valor = if k < l.len() { trozo(ref l, k + 1, l.len()).utf8()? } else { "" };
+        let nombre = l[0..k].utf8()?;
+        let valor = if k < l.len() { l[k + 1..l.len()].utf8()? } else { "" };
         da.push(Dato { nombre: descifra(ref nombre, true)?, valor: descifra(ref valor, true)? });
     }
     Some(da)

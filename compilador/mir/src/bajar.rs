@@ -7,7 +7,7 @@
 
 use crate::*;
 use pacto_comprobar::tipado::{Clase, TBloque, TExpr, TFuncion, TPatron, TStmt, TK, Uso};
-use pacto_sintaxis::ast::{Lit, Modo};
+use pacto_sintaxis::ast::{Lit, Modo, TROZO};
 use std::collections::HashMap;
 
 const I32: IntT = IntT { con_signo: true, bits: 32 };
@@ -178,11 +178,7 @@ impl<'p> B<'p> {
             TK::Campo(b, i) => self.lugar(b).con(Proy::Campo(*i)),
             TK::Indice(b, i) => {
                 let l = self.lugar(b);
-                let io = self.op(i);
-                let io = match io {
-                    Op::Lugar(ref x) if !self.es_temp[x.local] || !x.proy.is_empty() => self.guardar(Valor::Usa(io), i.ty.clone()),
-                    o => o,
-                };
+                let io = self.indice(i);
                 self.check(Check::Indice { lista: l.clone(), i: io.clone(), pos: e.pos });
                 l.con(Proy::Indice(io))
             }
@@ -194,6 +190,14 @@ impl<'p> B<'p> {
                     Lugar::de(t)
                 }
             },
+        }
+    }
+
+    /// Un índice, ya leído: si está en una variable, una copia, que no cambia con lo que se calcule después.
+    fn indice(&mut self, i: &TExpr) -> Op {
+        match self.op(i) {
+            Op::Lugar(x) if !self.es_temp[x.local] || !x.proy.is_empty() => self.guardar(Valor::Usa(Op::Lugar(x)), i.ty.clone()),
+            o => o,
         }
     }
 
@@ -736,6 +740,12 @@ impl<'p> B<'p> {
                 let t = self.temp(TN::Unit);
                 self.emit(Instr::Asigna(Lugar::de(t), Valor::Intr("m.push".into(), vec![Op::Lugar(l), x], pos)));
                 Op::Const(Const::Unit)
+            }
+            TROZO => {
+                let l = self.lugar(recv);
+                let (a, b) = (self.indice(&args[0]), self.indice(&args[1]));
+                self.check(Check::Trozo { lista: l.clone(), a: a.clone(), b: b.clone(), pos });
+                self.guardar(Valor::Intr("m.trozo".into(), vec![Op::Lugar(l), a, b], pos), ty.clone())
             }
             "pop" | "take" => {
                 let l = self.lugar(recv);

@@ -1,0 +1,141 @@
+module trozo
+
+// `l[a..b]`: los elementos de `l` desde `a` hasta antes de `b`, en una lista nueva. Si solo se mira, no se copia; si la
+// lista cambia mientras tanto, sí, y no se nota.
+
+type Punto {
+    x: F32,
+    y: F32,
+}
+
+type Poco = U8 where value < 100
+
+type Cortos = List[I64] where value.len() < 5
+
+type Nota {
+    texto: Text,
+    bytes: List[U8],
+}
+
+type Mensaje {
+    cabeza: List[U8],
+    veces: U64,
+}
+
+fn suma(l: ref List[U8]) -> U64 {
+    let mut da: U64 = 0;
+    for x in l { da += x; }
+    da
+}
+
+fn medio[T: Copy](l: ref List[T]) -> List[T] effects { alloc } { l[l.len() / 4..l.len() - l.len() / 4] }
+
+fn primero(l: ref List[U8], a: U64, b: U64) -> U8 effects { alloc } { l[a..b][0] }
+
+fn avanza(i: mut U64) -> U64 {
+    i += 2;
+    i
+}
+
+/// La lista cambia mientras se recorre un trozo de ella.
+fn crece(l: mut List[U8]) effects { alloc } {
+    for x in l[0..l.len()] { l.push(x + 1); }
+}
+
+/// El trozo se mira después de vaciarla.
+fn vacia(l: mut List[U8]) -> U64 effects { alloc } {
+    let cabeza = l[0..3];
+    l = [];
+    suma(ref cabeza)
+}
+
+fn guarda(m: mut Mensaje, desde: U64) effects { alloc } {
+    let suya = m.cabeza[desde..m.cabeza.len()];
+    m.cabeza = suya;
+}
+
+/// Un trozo de unos bytes prestados, y el texto cambia antes de mirarlo.
+fn encadena(m: mut Nota) -> U64 effects { alloc } {
+    let l = m.texto.bytes();
+    let trozo = l[1..4];
+    m.texto = trozo.utf8().unwrap_or("mal");
+    suma(ref trozo)
+}
+
+/// La lista se convierte en un texto, y su trozo se mira después.
+fn entregada(t: ref Text) -> U64 effects { alloc } {
+    let mut l = t.bytes();
+    l.push(33);
+    let trozo = l[1..4];
+    let hay = {
+        let u = l.utf8().unwrap_or("mal");
+        u.byte_len()
+    };
+    hay + suma(ref trozo)
+}
+
+/// Un trozo de un trozo, y la lista de abajo se vacía.
+fn dos_veces(m: mut Nota) -> U64 effects { alloc } {
+    let a = m.bytes[1..6];
+    let b = a[1..4];
+    m.bytes = [];
+    suma(ref b) * 1000 + suma(ref a)
+}
+
+fn main(c: Key[Console]) effects { console.print, alloc } {
+    let l: List[U8] = [1, 2, 3, 4, 5, 6, 7, 8];
+    c.print(f"{l[0..3]} {l[3..8]} {l[2..2]} {l[0..0]} {l[8..8]} {l[0..l.len()] == l}");
+    c.print(f"{l[2..6][1..3]} {l[0..2] + l[6..8]} {l[1..4].len()} {l[4..6].contains(5)} {l[2..4][1]}");
+    let nada: List[U8] = [];
+    c.print(f"{nada[0..0]} {[10, 20, 30][1..3]}");
+
+    let mut da: List[U8] = [];
+    da += l[0..2];
+    da += l[5..8];
+    da += da[1..4];
+    da += da[0..da.len()];
+    c.print(f"{da} {da.len()}");
+    c.print(f"{suma(ref da)} {primero(ref l, 3, 5)} {medio(ref l)}");
+
+    let mut i: U64 = 1;
+    let trozo = l[i..avanza(mut i)];
+    c.print(f"{trozo} {i}");
+
+    let mut otra = l[0..4];
+    crece(mut otra);
+    c.print(f"{otra}");
+    otra[0] = 99;
+    c.print(f"{otra[0..2]} {l[0..2]} {vacia(mut otra)} {otra.len()}");
+
+    let mut m = Mensaje { cabeza: "Hola, mundo".bytes(), veces: 2 };
+    c.print(f"{m.cabeza[0..4].utf8()} {m.cabeza[6..11].utf8()}");
+    guarda(mut m, 6);
+    m.cabeza += m.cabeza[0..2];
+    c.print(f"{m.cabeza.utf8()} {m.veces}");
+    c.print(f"{"año nuevo".bytes()[5..10].utf8()} {"año nuevo".bytes()[0..2].utf8()}");
+
+    // Un trozo de otro trozo, y lo de debajo cambia.
+    let mut nota = Nota { texto: "hola " + "a todos", bytes: [1, 2, 3, 4, 5, 6, 7] };
+    c.print(f"{encadena(mut nota)} {nota.texto} {entregada(ref nota.texto)}");
+    c.print(f"{dos_veces(mut nota)} {nota.bytes.len()}");
+
+    // De un Array sale una lista.
+    let mut a: Array[U8, 6] = [1, 2, 3, 4, 5, 6];
+    let suyo = a[1..4];
+    a[1] = 50;
+    c.print(f"{suyo} {a[1..4]} {a[0..6].len()} {a[6..6]}");
+    let puntos = [Punto { x: 1.0, y: 2.0 }, Punto { x: 3.0, y: 4.0 }, Punto { x: 5.0, y: 6.0 }];
+    for p in puntos[1..3] { c.print(f"{p.x} {p.y}"); }
+    let pocos: List[Poco] = [Poco(3), Poco(4), Poco(5)];
+    let cortos: Cortos = Cortos([7, 8, 9]);
+    let dentro: List[Option[I64]] = [Some(1), None, Some(3)];
+    c.print(f"{pocos[1..3]} {cortos[0..2]} {dentro[1..3]}");
+    let mut filas = [[1, 2, 3], [4, 5, 6]];
+    filas[0] = filas[1][1..3];
+    c.print(f"{filas}");
+
+    let k: I64 = 2;
+    let chico: U8 = 5;
+    c.print(f"{l[k..chico]} {l[(k - 1)..(k + 1)]}");
+    if l[0..2] == [1, 2] and l[1..3] < l[2..4] { c.print("en orden"); }
+}

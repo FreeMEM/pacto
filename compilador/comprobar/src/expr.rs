@@ -553,6 +553,31 @@ impl<'a> Comprobador<'a> {
         elem(bt)
     }
 
+    /// `l[a..b]`: una lista nueva con los elementos de `l` desde `a` hasta antes de `b`, copiados sin reservar para ellos.
+    fn trozo_de(&mut self, base: &Expr, args: &[Arg], pos: Pos) -> T {
+        let bt = fijar_dentro(self.expr(base, false, false));
+        let n = self.ctx().miradas.len();
+        self.mira(base);
+        for (a, que) in args.iter().zip(["el principio del trozo", "el final del trozo"]) {
+            let t = self.expr(&a.expr, false, false);
+            self.expect_type(&Some(ty("U64")), &t, a.pos, que);
+        }
+        self.ctx().miradas.truncate(n);
+        self.need_effect("alloc", pos, "sacar un trozo de una lista");
+        let b = self.base_of(&bt)?;
+        if b.name != "List" && b.name != "Array" {
+            let como = if b.name == "Text" { vec![Arreglo::nuevo("usar_bytes", "corta sus bytes: t.bytes()[a..b].utf8()")] } else { vec![] };
+            self.err_con("E0707", "tipos_incompatibles", format!("solo se saca un trozo con [a..b] de una lista, y esto es {}", rep(&bt)), pos, como);
+            return None;
+        }
+        let el = b.args[0].clone();
+        if !self.cabe_en_la_pila(&el, &mut Vec::new()) {
+            self.err_con("E0707", "tipos_incompatibles", format!("[a..b] saca trozos de listas de cosas que se copian sin reservar memoria, y esto es {}", rep(&bt)), pos,
+                         vec![Arreglo::nuevo("usar_push", "cópialas una a una: for i in a..b { trozo.push(l[i].copy()); }")]);
+        }
+        Some(ty_args("List", vec![el]))
+    }
+
     /// El tipo de un campo de algo de tipo `t`.
     pub(crate) fn campo_de(&mut self, t: &T, nombre: &str, pos: Pos) -> T {
         let bt = self.base_of(t)?;
@@ -871,6 +896,9 @@ impl<'a> Comprobador<'a> {
     }
 
     fn x_method(&mut self, recv: &Expr, nombre: &str, args: &[Arg], pos: Pos) -> T {
+        if nombre == TROZO {
+            return self.trozo_de(recv, args, pos);
+        }
         // `Array.fill(v)` (0.2): un Array con todos sus elementos iguales a `v`; su tipo lo dice el `let`.
         if let ExprK::Var(b) = &recv.k
             && b == "Array" && nombre == "fill" && self.lookup(b).is_none() {

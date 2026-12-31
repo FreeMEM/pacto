@@ -736,6 +736,26 @@ impl F<'_, '_> {
                 self.c.i(format!("call void @pacto_texto_{}(ptr {p}, ptr {o})", &n[2..]));
                 self.c.load("%vec", &o)
             }
+            // `l[a..b]`: dónde empieza y cuántos son. Si solo se mira, basta con eso.
+            "m.trozo" | "m.trozo_visto" => {
+                let mut p = self.ptr_op(&ops[0]);
+                let (TN::List(el) | TN::Array(el, _)) = &recv_t else { panic!("un trozo de {recv_t:?}") };
+                if matches!(recv_t, TN::List(_)) {
+                    p = self.c.load("ptr", &p);
+                }
+                let (et, (tam, _)) = (self.g.ty(el), self.g.tam(el));
+                let (a, b) = (self.op_i64(&ops[1]).0, self.op_i64(&ops[2]).0);
+                let q = self.c.gep(&et, &p, &format!("i64 {a}"));
+                let hay = self.c.op("sub", "i64", &b, &a);
+                if n == "m.trozo_visto" {
+                    let x = self.c.t();
+                    self.c.i(format!("{x} = insertvalue %vec zeroinitializer, ptr {q}, 0"));
+                    let y = self.c.t();
+                    self.c.i(format!("{y} = insertvalue %vec {x}, i64 {hay}, 1"));
+                    return y;
+                }
+                self.por_salida("%vec", |x, o| x.c.i(format!("call void @pacto_lista_trozo(ptr {o}, ptr {q}, i64 {hay}, i64 {tam})")))
+            }
             "m.utf8" | "m.utf8_suyos" => {
                 let p = self.ptr_op(&ops[0]);
                 self.texto_opt(&format!("pacto_bytes_{}(ptr {p}", &n[2..]), dest)
@@ -1049,6 +1069,13 @@ impl F<'_, '_> {
                 self.c.load("i64", &lp)
             }
         }
+    }
+
+    /// Un entero como `i64`, y si no tiene signo.
+    pub fn op_i64(&mut self, o: &Op) -> (String, bool) {
+        let it = self.g.entero(&self.tipo_op(o)).expect("entero");
+        let v = self.op(o);
+        (Gen::a_i64(&mut self.c, &v, it), !it.con_signo)
     }
 
     pub fn en_rango(&mut self, l: &Lugar, p: &str, i: &str, it: IntT) -> String {

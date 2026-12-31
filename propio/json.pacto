@@ -5,7 +5,7 @@ module propio.json level 1
 
 /// Lo escrito hasta ahora.
 pub type Json {
-    da: Text,
+    da: List[U8],
     hondo: U64,
     /// Si no hay nada aún en lo último que se abrió.
     vacio: Bool,
@@ -14,17 +14,26 @@ pub type Json {
 }
 
 /// Uno sin nada.
-pub fn nuevo(sangria: U64) -> Json { Json { da: "", hondo: 0, vacio: true, sangria: sangria } }
+pub fn nuevo(sangria: U64) -> Json { Json { da: [], hondo: 0, vacio: true, sangria: sangria } }
 
-/// Un texto como se escribe en JSON, con sus comillas.
-pub fn cadena(t: ref Text) -> Text effects { alloc } {
+/// Lo escrito, entero.
+pub fn en_texto(j: Json) -> Text effects { alloc } { j.da.utf8().unwrap_or("") }
+
+/// La cifra hexadecimal de un número de 0 a 15.
+fn cifra(n: U8) -> U8 { if n < 10 { 48 + n } else { 87 + n } }
+
+/// Escribe un texto como va en JSON, con sus comillas.
+fn cadena(da: mut List[U8], t: ref Text) effects { alloc } {
     let l = t.bytes();
-    let mut igual = true;
-    for c in l { if c < 32 or c == 34 or c == 92 { igual = false; } }
-    if igual { return "\"" + t + "\""; }
-    let cifras = "0123456789abcdef".bytes();
-    let mut da: List[U8] = [34];
-    for c in l {
+    da.push(34);
+    // Desde dónde falta por escribir lo que va tal cual.
+    let mut desde: U64 = 0;
+    for k in 0..l.len() {
+        let c = l[k];
+        if c >= 32 and c != 34 and c != 92 { continue; }
+        da += l[desde..k];
+        desde = k + 1;
+        da.push(92);
         let corto: U8 = match c {
             34 => 34,
             92 => 92,
@@ -33,37 +42,43 @@ pub fn cadena(t: ref Text) -> Text effects { alloc } {
             10 => 110,
             12 => 102,
             13 => 114,
-            _ => 0,
+            _ => 117,
         };
-        if corto != 0 {
-            da.push(92);
-            da.push(corto);
-        } else if c < 32 {
-            da += "\\u00".bytes();
-            da.push(cifras[c >> 4]);
-            da.push(cifras[c & 15]);
-        } else {
-            da.push(c);
+        da.push(corto);
+        if corto == 117 {
+            da.push(48);
+            da.push(48);
+            da.push(cifra(c >> 4));
+            da.push(cifra(c & 15));
         }
     }
+    da += l[desde..l.len()];
     da.push(34);
-    da.utf8().unwrap_or("")
 }
 
 fn linea(j: mut Json) effects { alloc } {
-    j.da += "\n";
-    for _k in 0..j.hondo * j.sangria { j.da += " "; }
+    j.da.push(10);
+    for _k in 0..j.hondo * j.sangria { j.da.push(32); }
+}
+
+/// Lo que va delante de un valor: la coma, la línea y la clave.
+fn empieza(j: mut Json, clave: ref Text) effects { alloc } {
+    if j.hondo > 0 {
+        if not j.vacio { j.da.push(44); }
+        linea(mut j);
+    }
+    if clave != "" {
+        cadena(mut j.da, ref clave);
+        j.da.push(58);
+        j.da.push(32);
+    }
+    j.vacio = false;
 }
 
 /// Un valor que ya está escrito en JSON.
 pub fn tal_cual(j: mut Json, clave: Text, que: ref Text) effects { alloc } {
-    if j.hondo > 0 {
-        if not j.vacio { j.da += ","; }
-        linea(mut j);
-    }
-    if clave != "" { j.da += cadena(ref clave) + ": "; }
-    j.da += que;
-    j.vacio = false;
+    empieza(mut j, ref clave);
+    j.da += que.bytes();
 }
 
 /// Empieza un `{` o un `[`.
@@ -79,14 +94,14 @@ pub fn cierra(j: mut Json, con: Text) effects { alloc }
 {
     j.hondo -= 1;
     if not j.vacio { linea(mut j); }
-    j.da += con;
+    j.da += con.bytes();
     j.vacio = false;
 }
 
 /// Un texto.
 pub fn texto(j: mut Json, clave: Text, t: ref Text) effects { alloc } {
-    let suyo = cadena(ref t);
-    tal_cual(mut j, clave, ref suyo);
+    empieza(mut j, ref clave);
+    cadena(mut j.da, ref t);
 }
 
 /// Un número.

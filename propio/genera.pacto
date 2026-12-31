@@ -298,6 +298,41 @@ fn mira_indice(g: mut Gen, x: mut Escribe, p: ref Paso) effects { alloc } {
     sigue(mut x, ref sigue_en);
 }
 
+/// El argumento `k` de un paso, un entero, como `i64`.
+fn en_i64(g: mut Gen, x: mut Escribe, p: ref Paso, k: U32) -> Text effects { alloc } {
+    let o = arg(ref g, ref p, k);
+    let v = vale(mut g, mut x, o);
+    a_i64(mut g, mut x.c, ref v, tipo_de(ref g, o))
+}
+
+/// Uno negativo, sin signo, es enorme: bastan dos comparaciones.
+fn mira_trozo(g: mut Gen, x: mut Escribe, p: ref Paso) effects { alloc } {
+    let lista = arg(ref g, ref p, 0);
+    let de_lista = tipo_de(ref g, lista);
+    let en = direccion(mut g, mut x, lista);
+    let desde = en_i64(mut g, mut x, ref p, 1);
+    let hasta = en_i64(mut g, mut x, ref p, 2);
+    let hay = if que(mut g, de_lista) == De.Array {
+        f"{moldes.cuantos(mut g, de_lista)}"
+    } else {
+        largo_de(ref g, mut x, lista, ref en)
+    };
+    let en_orden = da(mut x.c, f"icmp ule i64 {desde}, {hasta}");
+    let dentro = da(mut x.c, f"icmp ule i64 {hasta}, {hay}");
+    let bien = da(mut x.c, f"and i1 {en_orden}, {dentro}");
+    let sigue_en = si_no(mut x, ref bien);
+    let t = a_cero(mut x.c, ref "%vec");
+    empuja(mut g, mut x.c, ref t, ref "trozo ");
+    empuja_entero(mut x, ref t, ref desde, not moldes.con_signo(mut g, tipo_de(ref g, arg(ref g, ref p, 1))));
+    empuja(mut g, mut x.c, ref t, ref "..");
+    empuja_entero(mut x, ref t, ref hasta, not moldes.con_signo(mut g, tipo_de(ref g, arg(ref g, ref p, 2))));
+    empuja(mut g, mut x.c, ref t, ref " fuera de la lista de ");
+    empuja_entero(mut x, ref t, ref hay, true);
+    empuja(mut g, mut x.c, ref t, ref " elementos");
+    para_con(mut g, mut x, ref "R0004", ref t, p.ficha, 0);
+    sigue(mut x, ref sigue_en);
+}
+
 /// Una comprobación: lo que tiene que pasar y, aparte, lo que dice si no pasa.
 fn mira(g: mut Gen, x: mut Escribe, p: ref Paso) effects { alloc } {
     let uno = if p.cuantos == 0 { 0 } else { arg(ref g, ref p, 0) };
@@ -306,6 +341,7 @@ fn mira(g: mut Gen, x: mut Escribe, p: ref Paso) effects { alloc } {
     match p.hace {
         Hace.MiraCuenta => mira_cuenta(mut g, mut x, ref p),
         Hace.MiraIndice => mira_indice(mut g, mut x, ref p),
+        Hace.MiraTrozo => mira_trozo(mut g, mut x, ref p),
         Hace.MiraCero => {
             let v = vale(mut g, mut x, uno);
             let bien = da(mut x.c, f"icmp ne {ty(mut g, k)} {v}, 0");
@@ -783,6 +819,26 @@ fn bytes(g: mut Gen, x: mut Escribe, o: U32, como: Text) -> Text effects { alloc
     lee(mut x.c, ref "%vec", ref en)
 }
 
+/// `l[a..b]`: dónde empieza y cuántos son. Si solo se mira, basta con eso.
+fn trozo(g: mut Gen, x: mut Escribe, p: ref Paso, solo_se_mira: Bool) -> Text effects { alloc } {
+    let o = arg(ref g, ref p, 0);
+    let t = norma(mut g, tipo_de(ref g, o));
+    let el = moldes.arg(ref g, t, 0);
+    let mut suyos = apunta(mut g, mut x, o);
+    if g.moldes[t].de == De.Lista { suyos = lee(mut x.c, ref "ptr", ref suyos); }
+    let como = ty(mut g, el);
+    let bytes = moldes.ocupa(mut g, el);
+    let desde = en_i64(mut g, mut x, ref p, 1);
+    let hasta = en_i64(mut g, mut x, ref p, 2);
+    let en = da(mut x.c, f"getelementptr {como}, ptr {suyos}, i64 {desde}");
+    let hay = da(mut x.c, f"sub i64 {hasta}, {desde}");
+    if solo_se_mira {
+        let v = da(mut x.c, f"insertvalue %vec zeroinitializer, ptr {en}, 0");
+        return da(mut x.c, f"insertvalue %vec {v}, i64 {hay}, 1");
+    }
+    por_salida(mut x, ref "pacto_lista_trozo", f"ptr {en}, i64 {hay}, i64 {bytes}")
+}
+
 /// Un `Option[Text]` que rellena pacto-rt.
 fn texto_o_nada(g: mut Gen, x: mut Escribe, llamada: Text, k: U32) -> Text effects { alloc } {
     let t = a_cero(mut x.c, ref "%vec");
@@ -910,6 +966,8 @@ fn metodo(g: mut Gen, x: mut Escribe, p: ref Paso, k: U32) -> Text effects { all
         // Una lista de bytes y un texto son lo mismo en memoria: basta con copiar, y mirar que sea UTF-8.
         "bytes" => bytes(mut g, mut x, o, ""),
         "bytes_suyos" => bytes(mut g, mut x, o, "_suyos"),
+        "trozo" => trozo(mut g, mut x, ref p, false),
+        "trozo_visto" => trozo(mut g, mut x, ref p, true),
         "utf8" => {
             let d = apunta(mut g, mut x, o);
             texto_o_nada(mut g, mut x, f"pacto_bytes_utf8(ptr {d}", k)

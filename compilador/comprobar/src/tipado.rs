@@ -1345,10 +1345,7 @@ impl<'p> Tipador<'p> {
             }
             ExprK::Index { base, idx } => {
                 let b = self.expr(base, None, false, false);
-                // El índice conserva su tipo: uno negativo es R0004 (fuera de la lista), como en el intérprete.
-                let i = self.expr(idx, Some(&TN::Int(U64)), false, false);
-                let bi = self.base(&i.ty);
-                let i = self.coercer(i, &bi, idx.pos);
+                let i = self.indice(idx);
                 let ty = match self.base(&b.ty) {
                     TN::List(a) | TN::Array(a, _) => *a,
                     _ => TN::Desconocido,
@@ -1670,6 +1667,13 @@ impl<'p> Tipador<'p> {
         self.mk(TK::Llamada(name.clone(), v), ret, pos)
     }
 
+    /// Un índice conserva su tipo: uno negativo es R0004 (fuera de la lista), como en el intérprete.
+    fn indice(&mut self, e: &Expr) -> TExpr {
+        let i = self.expr(e, Some(&TN::Int(U64)), false, false);
+        let bi = self.base(&i.ty);
+        self.coercer(i, &bi, e.pos)
+    }
+
     fn metodo(&mut self, recv: &Expr, nombre: &str, args: &[Arg], esp: Option<&TN>, pos: Pos) -> TExpr {
         if let ExprK::Var(b) = &recv.k
             && self.enums.contains_key(b)
@@ -1702,6 +1706,14 @@ impl<'p> Tipador<'p> {
         }
         let r = self.expr(recv, None, false, false);
         let br = self.base(&r.ty);
+        if nombre == TROZO {
+            let el = match &br {
+                TN::List(a) | TN::Array(a, _) => (**a).clone(),
+                _ => TN::Desconocido,
+            };
+            let v = args.iter().map(|a| self.indice(&a.expr)).collect();
+            return self.mk(TK::Metodo { nombre: nombre.into(), recv: caja(r), args: v }, lista(el), pos);
+        }
         if let TN::Key(kind) = &br {
             let ret = metodo_llave(kind, nombre).map(|m| self.tn_de_ty(&Some(m.2))).unwrap_or(TN::Desconocido);
             let mut v = Vec::new();

@@ -191,7 +191,7 @@ fn tipo_check(c: &Check) -> &'static str {
         Check::Desborde { .. } => "desbordamiento",
         Check::DivCero { .. } => "division_por_cero",
         Check::Desplaza { .. } => "desplazamiento",
-        Check::Indice { .. } => "indice",
+        Check::Indice { .. } | Check::Trozo { .. } => "indice",
         Check::Rango { .. } => "rango",
         Check::Refinado { .. } => "refinado",
         Check::Requires { .. } => "requires",
@@ -207,6 +207,7 @@ fn pos_check(c: &Check, defecto: Pos) -> Pos {
         | Check::DivCero { pos, .. }
         | Check::Desplaza { pos, .. }
         | Check::Indice { pos, .. }
+        | Check::Trozo { pos, .. }
         | Check::Rango { pos, .. }
         | Check::Refinado { pos, .. }
         | Check::Requires { pos, .. }
@@ -395,6 +396,11 @@ fn usos(ins: &Instr) -> (HashSet<LocalId>, Option<LocalId>) {
             Check::Indice { lista, i, .. } => {
                 usa_lugar(lista, &mut r);
                 usa_op(i, &mut r);
+            }
+            Check::Trozo { lista, a, b, .. } => {
+                usa_lugar(lista, &mut r);
+                usa_op(a, &mut r);
+                usa_op(b, &mut r);
             }
             Check::Rango { v, .. } | Check::Refinado { v, .. } | Check::AEntero { v, .. } => usa_op(v, &mut r),
             Check::Requires { cond, .. } => usa_op(cond, &mut r),
@@ -883,6 +889,16 @@ impl Analisis<'_> {
         {
             mete(&mut e.hechos, Hecho { a: ti, b: Termino::Largo(lista.local), estricto: true });
         }
+        if let Check::Trozo { lista, a, b, .. } = c
+            && let Some(tb) = Self::termino(b)
+        {
+            if let Some(ta) = Self::termino(a) {
+                mete(&mut e.hechos, Hecho { a: ta, b: tb, estricto: false });
+            }
+            if lista.proy.is_empty() {
+                mete(&mut e.hechos, Hecho { a: tb, b: Termino::Largo(lista.local), estricto: false });
+            }
+        }
         if let Check::Rango { v: Op::Lugar(l), a, .. } = c
             && l.proy.is_empty()
         {
@@ -946,6 +962,17 @@ impl Analisis<'_> {
                     }),
                     _ => false,
                 }
+            }
+            Check::Trozo { lista, a, b, .. } => {
+                let (Some(ia), Some(ib)) = (self.iv(e, a), self.iv(e, b)) else { return false };
+                let (ta, tb) = (Self::termino(a), Self::termino(b));
+                let en_orden = ia.1 <= ib.0 || ta.zip(tb).is_some_and(|(x, y)| self.menor_igual(e, x, y));
+                ia.0 >= 0
+                    && en_orden
+                    && match self.prog.base(&self.f.tipo(self.prog, lista)) {
+                        TN::Array(_, n) => ib.1 <= n as i128,
+                        _ => lista.proy.is_empty() && tb.is_some_and(|y| self.menor_igual(e, y, Termino::Largo(lista.local))),
+                    }
             }
             Check::Desplaza { b, t, .. } => self.iv(e, b).is_some_and(|b| b.0 >= 0 && b.1 < t.bits as i128),
             Check::DivCero { b, .. } => self.iv(e, b).is_some_and(|b| b.0 > 0 || b.1 < 0),

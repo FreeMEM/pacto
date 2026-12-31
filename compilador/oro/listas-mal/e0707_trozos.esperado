@@ -1,0 +1,69 @@
+--- stdout
+--- stderr
+error[E0707] [a..b] saca trozos de listas de cosas que se copian sin reservar memoria, y esto es List[T]
+  --> compilador/oro/listas-mal/e0707_trozos.pacto:12:69 (en de_lo_que_sea)
+   | fn de_lo_que_sea[T](a: ref List[T]) -> List[T] effects { alloc } { a[0..1] }
+   |                                                                     ^
+  arreglo: cópialas una a una: for i in a..b { trozo.push(l[i].copy()); }
+error[E0707] solo se saca un trozo con [a..b] de una lista, y esto es Text
+  --> compilador/oro/listas-mal/e0707_trozos.pacto:19:14 (en main)
+   |     let a = t[0..2];
+   |              ^
+  arreglo: corta sus bytes: t.bytes()[a..b].utf8()
+error[E0707] [a..b] saca trozos de listas de cosas que se copian sin reservar memoria, y esto es List[Text]
+  --> compilador/oro/listas-mal/e0707_trozos.pacto:20:19 (en main)
+   |     let b = textos[0..1];
+   |                   ^
+  arreglo: cópialas una a una: for i in a..b { trozo.push(l[i].copy()); }
+error[E0707] [a..b] saca trozos de listas de cosas que se copian sin reservar memoria, y esto es List[Caja]
+  --> compilador/oro/listas-mal/e0707_trozos.pacto:21:18 (en main)
+   |     let d = cajas[0..1];
+   |                  ^
+  arreglo: cópialas una a una: for i in a..b { trozo.push(l[i].copy()); }
+error[E0707] el principio del trozo: se esperaba U64 y llega Text
+  --> compilador/oro/listas-mal/e0707_trozos.pacto:22:15 (en main)
+   |     let e = l["a"..2];
+   |               ^
+error[E0707] el final del trozo: se esperaba U64 y llega un número con decimales
+  --> compilador/oro/listas-mal/e0707_trozos.pacto:23:18 (en main)
+   |     let f = l[0..1.5];
+   |                  ^
+error[E0707] el principio del trozo: se esperaba U64 y llega Bool
+  --> compilador/oro/listas-mal/e0707_trozos.pacto:24:15 (en main)
+   |     let g = l[true..t];
+   |               ^
+error[E0707] el final del trozo: se esperaba U64 y llega Text
+  --> compilador/oro/listas-mal/e0707_trozos.pacto:24:21 (en main)
+   |     let g = l[true..t];
+   |                     ^
+error[E0707] solo se saca un trozo con [a..b] de una lista, y esto es un número entero
+  --> compilador/oro/listas-mal/e0707_trozos.pacto:25:14 (en main)
+   |     let h = 5[0..1];
+   |              ^
+error[E0101] 'Color' no está definido
+  --> compilador/oro/listas-mal/e0707_trozos.pacto:26:13 (en main)
+   |     let i = Color[0..1];
+   |             ^
+error[E0707] solo se saca un trozo con [a..b] de una lista, y esto es Key[Console]
+  --> compilador/oro/listas-mal/e0707_trozos.pacto:27:14 (en main)
+   |     let j = c[0..1];
+   |              ^
+error[E0707] 'm': se esperaba U8 y llega List[U8]
+  --> compilador/oro/listas-mal/e0707_trozos.pacto:29:18 (en main)
+   |     let m: U8 = l[0..1];
+   |                  ^
+error[E0707] [a..b] saca trozos de listas de cosas que se copian sin reservar memoria, y esto es List[List[I64]]
+  --> compilador/oro/listas-mal/e0707_trozos.pacto:30:23 (en main)
+   |     let n = [[1], [2]][0..1];
+   |                       ^
+  arreglo: cópialas una a una: for i in a..b { trozo.push(l[i].copy()); }
+error[E0101] 'nadie' no está definido
+  --> compilador/oro/listas-mal/e0707_trozos.pacto:31:13 (en main)
+   |     let o = nadie[0..otro];
+   |             ^
+error[E0101] 'otro' no está definido
+  --> compilador/oro/listas-mal/e0707_trozos.pacto:31:22 (en main)
+   |     let o = nadie[0..otro];
+   |                      ^
+--- código
+1

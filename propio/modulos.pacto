@@ -624,9 +624,9 @@ fn expresion(r: mut Resuelve, n: U32) effects { alloc } {
         // `texto.f(x)` es una llamada a `ejemplos.util.texto.f`.
         Forma.Metodo => {
             let de = hijo(ref r, n, 0);
-            let m = alias_de(mut r, de);
-            if m == 0 { expresion(mut r, de); }
             let suyo = r.p.l.arbol.nodos[n].dato;
+            let m = if r.p.l.fichas[suyo].texto == "[" { 0 } else { alias_de(mut r, de) };
+            if m == 0 { expresion(mut r, de); }
             if m != 0 and se_puede(mut r, m, suyo, f) {
                 let quien = ficha(ref r, de);
                 r.p.l.fichas[quien].texto = completo(ref r, m, ref r.p.l.fichas[suyo].texto);

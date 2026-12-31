@@ -208,9 +208,8 @@ fn mete(q: mut Maquina, v: Valor) effects { alloc } { q.pila.push(v); }
 
 /// Los `cuantos` de arriba, en su orden.
 fn saca_varios(q: mut Maquina, cuantos: U64) -> List[Valor] effects { alloc } {
-    let mut da: List[Valor] = [];
     let hay = q.pila.len();
-    for k in hay - cuantos..hay { da.push(q.pila[k].copy()); }
+    let da = q.pila[hay - cuantos..hay];
     recorta(mut q.pila, hay - cuantos);
     da
 }
@@ -512,7 +511,7 @@ fn entra(
         ficha: ficha,
         faltan: faltan,
     });
-    for k in 0..hay { q.huecos.push(q.pila[desde + k].copy()); }
+    q.huecos += q.pila[desde..desde + hay];
     for _k in hay..q.p.codigo.funciones[cual].huecos { q.huecos.push(valores.unidad()); }
     recorta(mut q.pila, desde);
     q.pc = q.p.codigo.funciones[cual].desde;

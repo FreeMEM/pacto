@@ -375,9 +375,7 @@ fn lugar(b: mut Baja, n: U32) -> U32 effects { alloc } {
         },
         Que.Indice => {
             let l = lugar(mut b, hijo(ref b, n, 0));
-            let i = hijo(ref b, n, 1);
-            let mut x = operando(mut b, i);
-            if es_lugar(ref b, x) and not es_temporal(ref b, x) { x = guarda_lo_de(mut b, x, tipo(ref b, i)); }
+            let x = indice(mut b, hijo(ref b, n, 1));
             mira(mut b, paso(Hace.MiraIndice, 0, 0, b.m.t.nodos[n].ficha), [vale(l), vale(x)]);
             elemento(mut b, l, x)
         },
@@ -389,6 +387,12 @@ fn lugar(b: mut Baja, n: U32) -> U32 effects { alloc } {
             da
         },
     }
+}
+
+/// Un índice, ya leído: si está en una variable, una copia, que no cambia con lo que se calcule después.
+fn indice(b: mut Baja, i: U32) -> U32 effects { alloc } {
+    let x = operando(mut b, i);
+    if es_lugar(ref b, x) and not es_temporal(ref b, x) { guarda_lo_de(mut b, x, tipo(ref b, i)) } else { x }
 }
 
 /// Lo que ya se ha calculado pasa a ser de otro: el temporal deja de soltarse.
@@ -1037,6 +1041,14 @@ fn metodo(b: mut Baja, n: U32) -> U32 effects { alloc } {
             let x = toma(mut b, hijo(ref b, n, 1));
             let _nada = guarda(mut b, k, paso(Hace.Metodo, 0, dato(ref b, n), f), [vale(l), vale(x)]);
             b.unidad
+        },
+        "[" => {
+            let l = lugar(mut b, de);
+            let desde = indice(mut b, hijo(ref b, n, 1));
+            let hasta = indice(mut b, hijo(ref b, n, 2));
+            mira(mut b, paso(Hace.MiraTrozo, 0, 0, f), [vale(l), vale(desde), vale(hasta)]);
+            let trozo = nombres.numero(mut b.m.t.c.t.nombres, ref "trozo");
+            guarda(mut b, k, paso(Hace.Metodo, 0, trozo, f), [vale(l), vale(desde), vale(hasta)])
         },
         "is_some" => es_la(mut b, de, 1),
         "is_none" => es_la(mut b, de, 0),
