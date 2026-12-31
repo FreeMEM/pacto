@@ -1504,7 +1504,9 @@ pub fn genera(
     }
     for l in entra(mut g, ref rutas, ref fuentes, d) { funciones.push(l.copy()); }
     let mut todo = [[f"; Programa de Pacto compilado: {rutas[0]}"], arranque.maquina(d), arranque.declaraciones()];
-    todo.push(arranque.suelta(con_hilos and d != Destino.Wasm));
+    // En WASM y en PowerPC `par for` va en orden. Allí, además, no puede haber variables por hilo: van por r2, que en los dos
+    // Amigas es del sistema.
+    todo.push(arranque.suelta(con_hilos and d != Destino.Wasm and not arranque.es_ppc(d)));
     todo.push(ordenadas(ref g.declara));
     todo.push(ordenadas(ref g.intrinsecos));
     todo.push(las_de_fuera(ref g));
@@ -1512,5 +1514,6 @@ pub fn genera(
     todo.push([""]);
     for l in funciones { todo.push(l.copy()); }
     for l in g.ayudantes { todo.push(l.copy()); }
+    if arranque.es_ppc(d) { todo.push(arranque.division_128()); }
     todo
 }

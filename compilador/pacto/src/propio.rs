@@ -38,7 +38,7 @@ pub fn lanza(argv: &[String]) -> ExitCode {
 }
 
 /// Lanza la orden escrita en Pacto con las llaves de toda la máquina, como las tiene este binario. Le dice en qué carpeta
-/// está y dónde está `libpacto_rt.a`, que ella no puede saber. Da el código con el que acaba.
+/// está y dónde está `libpacto_rt.a` (o el apoyo en C de los PowerPC), que ella no puede saber. Da el código con el que acaba.
 fn codigo(argv: &[String]) -> u8 {
     let (Some(programa), Ok(en)) = (fmt::al_lado("pacto-orden", "PACTO_ORDEN"), std::env::current_dir()) else {
         eprintln!("no sé dónde está pacto-orden, o en qué carpeta estoy");
@@ -47,10 +47,22 @@ fn codigo(argv: &[String]) -> u8 {
     let destino = argv.iter().position(|a| a == "--target").and_then(|i| Destino::de_nombre(argv.get(i + 1)?)).unwrap_or(Destino::nativo());
     let mut c = Command::new(&programa);
     c.args(["--root", "/", "--allow", "Run", "--", "--en"]).arg(&en).args(argv);
-    if let Some(rt) = construir::biblioteca(destino) {
+    // El apoyo de los PowerPC va dentro de este binario: se le deja en un fichero, que se borra al acabar.
+    let apoyo = std::env::temp_dir().join(format!("pacto-apoyo-{}.c", std::process::id()));
+    if destino.es_ppc() {
+        if let Err(e) = std::fs::write(&apoyo, construir::APOYO_PPC) {
+            eprintln!("no puedo escribir {}: {e}", apoyo.display());
+            return 1;
+        }
+        c.env("PACTO_RT", &apoyo);
+    } else if let Some(rt) = construir::biblioteca(destino) {
         c.env("PACTO_RT", rt);
     }
-    match c.status() {
+    let r = c.status();
+    if destino.es_ppc() {
+        let _ = std::fs::remove_file(&apoyo);
+    }
+    match r {
         Ok(s) => s.code().and_then(|c| u8::try_from(c).ok()).unwrap_or(3),
         Err(e) if e.kind() == ErrorKind::NotFound => {
             eprintln!("falta {}: lo construye 'cargo tareas propio' en compilador/ (o di dónde está con PACTO_ORDEN)", programa.display());
