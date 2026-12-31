@@ -1,0 +1,113 @@
+module mut_de_prestado
+
+// Una variable `mut` que nace de un texto prestado es un texto suyo: cambiarla no cambia el otro.
+
+type Caja {
+    t: Text,
+}
+
+type Corto = Text where value.byte_len() <= 5
+
+fn de_match(t: Option[Text]) -> Text effects { alloc } {
+    match t {
+        Some(x) => {
+            let mut y = x;
+            y += "!";
+            f"{y} {x}"
+        },
+        None => "",
+    }
+}
+
+fn de_for(l: List[Text]) -> Text effects { alloc } {
+    for x in l {
+        let mut y = x;
+        y += "!";
+    }
+    f"{l}"
+}
+
+fn de_ref(t: Text) -> Text effects { alloc } {
+    let mut y = ref t;
+    y += "!";
+    f"{y} {t}"
+}
+
+fn de_campo(c: ref Caja) -> Text effects { alloc } {
+    let mut y = ref c.t;
+    y += "!";
+    f"{y} {c.t}"
+}
+
+fn de_vista(t: Text) -> Text effects { alloc } {
+    let x = ref t;
+    let mut y = x;
+    y += "!";
+    f"{y} {t}"
+}
+
+fn de_trim(t: Text) -> Text effects { alloc } {
+    let mut y = t.trim();
+    y += "!";
+    f"{y} {t}"
+}
+
+fn cual['a](t: ref['a] Text) -> ref['a] Text { ref t }
+
+fn de_region(t: Text) -> Text effects { alloc } {
+    let mut y = cual(ref t);
+    y += "!";
+    f"{y} {t}"
+}
+
+fn asignada(t: Text) -> Text effects { alloc } {
+    let mut y = ref t;
+    y = "otro" + "";
+    f"{y} {t}"
+}
+
+fn con_patron(t: Option[Text]) -> Text effects { alloc } {
+    let Some(mut y) = t else { return ""; };
+    y += "!";
+    f"{y} {t}"
+}
+
+fn con_condicion(c: Corto) -> Text effects { alloc } {
+    let mut y = ref c;
+    y += "!";
+    let mut z: Text = ref c;
+    z += " sin tope";
+    f"{y} {z} {c}"
+}
+
+fn de_split(t: Text) -> Text effects { alloc } {
+    let mut da = "";
+    for p in t.split(",") {
+        let mut y = p;
+        for _k in 0..3 { y += p; }
+        da += y + ";";
+    }
+    f"{da} {t}"
+}
+
+fn de_lista(l: ref List[Text]) -> Text effects { alloc } {
+    let mut y = ref l[0];
+    y += y;
+    f"{y} {l}"
+}
+
+fn main(k: Key[Console]) effects { console.print, alloc } {
+    let s = "ab";
+    k.print(f"match {de_match(Some(s + "c"))}");
+    k.print(f"for {de_for([s + "c"])}");
+    k.print(f"ref {de_ref(s + "c")}");
+    k.print(f"campo {de_campo(ref Caja { t: s + "c" })}");
+    k.print(f"vista {de_vista(s + "c")}");
+    k.print(f"trim {de_trim(s + "c ")}");
+    k.print(f"región {de_region(s + "c")}");
+    k.print(f"asignada {asignada(s + "c")}");
+    k.print(f"patrón {con_patron(Some(s + "c"))}");
+    k.print(f"condición {con_condicion(s + "c")}");
+    k.print(f"split {de_split(s + ",c")}");
+    k.print(f"lista {de_lista(ref [s + "c"])}");
+}

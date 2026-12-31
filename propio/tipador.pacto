@@ -1777,9 +1777,14 @@ fn sentencia(t: mut Tipador, n: U32) -> U32 effects { alloc } {
                 let k = de_tipo(ref t, x);
                 x = pon(mut t, Que.Presta, k, suya, 0, [x]);
             }
+            let cambia = t.c.l.arbol.nodos[n].dato == 1;
+            // Un texto prestado en una variable que se puede cambiar lleva su propia cabecera: lo que cambia no es el otro.
+            if cambia and t.nodos[x].que == Que.Presta {
+                let k = de_tipo(ref t, x);
+                if base_de(mut t, k) == t.c.t.b.texto { t.nodos[x].que = Que.Vista; }
+            }
             let clase = if t.nodos[x].que == Que.Presta { Clase.Vista } else { Clase.Propia };
             let nombre = nombre_de(mut t.c, hijo(ref t.c, n, 0));
-            let cambia = t.c.l.arbol.nodos[n].dato == 1;
             let v = declara(mut t, nombre, suyo, cambia, clase, f);
             pon(mut t, Que.Let, suyo, f, v, [x])
         },
