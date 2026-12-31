@@ -369,7 +369,7 @@ fn bump(c: mut Counter, by: U32)
 ```
 
 - **`requires`** se evalúa al entrar. Si falla, la culpa es de quien llama: R0001.
-- **`ensures`** se evalúa al salir. Puede usar `result` (el valor devuelto) y `old(expr)` (el valor de `expr` al entrar). Si falla, la culpa es de la función: R0002.
+- **`ensures`** se evalúa al salir. Puede usar `result` (el valor devuelto) y `old(expr)` (el valor de `expr` al entrar). Si falla, la culpa es de la función: R0002. Un parámetro que el cuerpo entrega ya no existe al salir, y leerlo ahí es E0501: de él se guarda al entrar lo que haga falta, `old(t.byte_len())`.
 - **Los contratos son puros** (E0202). No pueden llamar a nada con efectos: un contrato que escribe en pantalla o lee del disco no compila.
 - **Puede haber varios** `requires` y `ensures`; todos deben cumplirse.
 - **Nivel del módulo.** `module tienda level 1` en la cabecera. En 0.2: nivel 0, sin contratos al ejecutar; nivel 1 (por defecto), contratos al ejecutar, quitados si se demuestran. En el 2, `pacto prueba` tiene que poder probar todos sus `ensures`. El 3 (prueba formal) se acepta pero aún se comporta como el 2.

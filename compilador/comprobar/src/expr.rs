@@ -148,7 +148,9 @@ impl<'a> Comprobador<'a> {
                 if !self.ctx().in_contract {
                     self.err("E0204", "old_fuera_de_contrato", "old(...) solo se usa en ensures", e.pos);
                 }
+                let al_salir = std::mem::take(&mut self.ctx().al_salir);
                 let t = self.expr(expr, false, false);
+                self.ctx().al_salir = al_salir;
                 if self.tiene_param_sin_copia(&t) {
                     self.pide_param(&t, "old(...)", e.pos);
                 }
@@ -493,6 +495,9 @@ impl<'a> Comprobador<'a> {
             return None;
         };
         self.check_not_moved(&v, pos);
+        if self.ctx().al_salir {
+            self.ctx().lee_al_salir.push((v.clone(), pos));
+        }
         if consume {
             self.mover(&v, pos, returning);
         }

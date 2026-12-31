@@ -1,0 +1,44 @@
+module e0501_ensures
+
+// Un `ensures` se mira al salir. Lo que el cuerpo entrega, por el camino que sea, ya no existe entonces.
+
+type Caja {
+    t: Text,
+    n: U64,
+}
+
+fn gasta(t: Text) -> U64 { t.byte_len() }
+
+fn entera(t: Text) -> U64
+    ensures not t.starts_with("z") and t != ""
+{
+    gasta(t)
+}
+
+fn a_veces(t: Text, si: Bool) -> U64
+    ensures result <= t.byte_len()
+{
+    if si { return gasta(t); }
+    0
+}
+
+fn un_campo(c: Caja) -> Text
+    ensures result == c.t
+    ensures c.n > 0
+{
+    c.t
+}
+
+fn la_misma(l: List[Text]) -> List[Text]
+    ensures result == l
+{
+    l
+}
+
+fn en_genero[T](l: List[T]) -> List[T]
+    ensures result.len() == l.len()
+{
+    l
+}
+
+fn main(k: Key[Console]) effects { console.print } { k.print("no llega"); }

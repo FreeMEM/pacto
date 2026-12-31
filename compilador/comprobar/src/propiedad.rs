@@ -533,6 +533,7 @@ impl<'a> Comprobador<'a> {
                 b.entregadas.push((v.clone(), pos));
             }
         let c = self.ctx();
+        c.entrega.insert(v.uid);
         c.cambiadas.push(v.uid);
         if c.moved.insert(v.uid) && c.miradas.iter().any(|m| m.uid == v.uid) {
             self.cambia_a_medias(v.uid, pos);

@@ -18,6 +18,7 @@ use propio.base
 use propio.tipos
 use propio.base.{
     Comprobador,
+    Entrega,
     base_de,
     campos_de,
     cuantos,
@@ -805,7 +806,10 @@ fn da(c: mut Comprobador, n: U32, consume: Bool, vuelve: Bool) -> U32 effects { 
         Forma.Viejo => {
             if not c.d.en_contrato { mal(mut c, "E0204", "old(...) solo se usa en ensures", f); }
             let x = hijo(ref c, n, 0);
+            let al_salir = c.d.al_salir;
+            c.d.al_salir = false;
             let t = mira(mut c, x);
+            c.d.al_salir = al_salir;
             if tiene_param_sin_copia(mut c, t) { let _mal = pide_param(mut c, t, "old(...)", f); }
             // Guardar al entrar algo que no se copia solo es copiarlo entero: reserva memoria.
             if not se_copia(mut c, t) {
@@ -890,6 +894,7 @@ fn variable(c: mut Comprobador, n: U32, consume: Bool, vuelve: Bool) -> U32 effe
     match busca(ref c, x) {
         Some(v) => {
             mira_si_esta(mut c, v, f);
+            if c.d.al_salir { c.d.lee_al_salir.push(Entrega { var: v, ficha: f }); }
             if consume { mueve(mut c, v, f, vuelve); }
             c.d.vars[v].tipo
         },

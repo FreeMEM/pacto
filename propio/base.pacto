@@ -122,6 +122,11 @@ pub type Donde {
     vale_ref: Bool,
     /// Dentro de un contrato, de un `par for` o de un `unsafe`, y los bucles abiertos.
     en_contrato: Bool,
+    /// En un `ensures`, fuera de `old(...)`: lo que se lee ahí se mira al salir. Lo que leen así, y todo lo que entrega el
+    /// cuerpo por algún camino.
+    al_salir: Bool,
+    lee_al_salir: List[Entrega],
+    entrega: List[U32],
     en_par: Bool,
     en_unsafe: Bool,
     bucles: List[Bucle],
@@ -336,6 +341,9 @@ pub fn fuera() -> Donde {
         region_mal: false,
         vale_ref: false,
         en_contrato: false,
+        al_salir: false,
+        lee_al_salir: [],
+        entrega: [],
         en_par: false,
         en_unsafe: false,
         bucles: [],
