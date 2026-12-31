@@ -517,6 +517,17 @@ fn powerpc_sin_variables_por_hilo() {
     }
 }
 
+/// Lo mismo en el PowerPC de Linux, con `rt/ppc/apoyo.c`: el orden de los bytes y la biblioteca de C que usan AmigaOS 4 y MorphOS.
+/// Solo si `PACTO_GCC_PPC` dice un gcc de PowerPC para Linux; necesita `qemu-ppc`.
+#[test]
+fn powerpc_da_lo_mismo() {
+    if std::env::var_os("PACTO_GCC_PPC").is_none() {
+        eprintln!("sin PACTO_GCC_PPC: no se prueba el PowerPC");
+        return;
+    }
+    otro_destino_da_lo_mismo("powerpc", Path::new(""), |bin| format!("exec qemu-ppc -cpu 440epb {} \"$@\"", bin.display()));
+}
+
 /// node: `PACTO_NODE`, el de `PATH` o el más nuevo de `~/.nvm`.
 fn node() -> Option<PathBuf> {
     if let Some(p) = std::env::var_os("PACTO_NODE") {
@@ -554,8 +565,12 @@ fn otro_destino_da_lo_mismo(destino: &str, rt: &Path, lanzar: impl Fn(&Path) -> 
         for o in ["run", "run_stdin", "run_deny"] {
             let caso = repo().join("compilador/oro/casos").join(programa.replace('/', "__")).join(o);
             let cabeza = format!("{programa} ({o})");
-            // En WASM caben menos llamadas anidadas: lo mira más abajo `oro/par/honda.pacto`.
-            if programa == "fallos/f15_recursion_sin_fin.pacto" && destino.starts_with("wasm") {
+            // En WASM y en PowerPC caben menos llamadas anidadas: lo mira más abajo `oro/par/honda.pacto`.
+            if programa == "fallos/f15_recursion_sin_fin.pacto" && (destino.starts_with("wasm") || destino == "powerpc") {
+                continue;
+            }
+            // `apoyo.c` no puede ver que un enlace lleva fuera: está dicho en `docs/destino-powerpc.md`.
+            if programa == "fallos/f14_enlace_hacia_fuera.pacto" && destino == "powerpc" {
                 continue;
             }
             if !caso.is_dir() || DISTINTOS_A_PROPOSITO.iter().any(|(c, _)| *c == cabeza) {
@@ -576,9 +591,11 @@ fn otro_destino_da_lo_mismo(destino: &str, rt: &Path, lanzar: impl Fn(&Path) -> 
         let (envoltorio, _) = compilar(&programa);
         let o = ejecutar(&envoltorio, &[], b"", &[]);
         let (out, mut err, codigo) = esperado(&repo().join(programa.replace(".pacto", ".esperado")));
-        if destino.starts_with("wasm") {
+        if destino.starts_with("wasm") || destino == "powerpc" {
             err = err.replace("10000 llamadas", "2000 llamadas");
         }
+        // Las letras griegas no cambian a minúsculas con `apoyo.c`: solo las de ASCII y las latinas.
+        let out = if destino == "powerpc" { out.replace("οδος áéí i\u{307}", "ΟΔΟΣ áéí İ") } else { out };
         if String::from_utf8_lossy(&o.stdout) != out || String::from_utf8_lossy(&o.stderr) != err || o.status.code() != Some(codigo) {
             distintos.push(format!("{programa}: {}{}{:?}", String::from_utf8_lossy(&o.stdout), String::from_utf8_lossy(&o.stderr), o.status.code()));
         }

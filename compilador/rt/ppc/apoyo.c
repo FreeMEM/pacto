@@ -2,8 +2,8 @@
    mensajes; al cambiar una hay que cambiar la otra. `pacto build` la lleva dentro y la compila con el gcc de cada sistema.
 
    Falta, y lo dice el enlazador si un programa lo usa: lanzar programas y la red.
-   Se quedan a medias: las mayúsculas (ASCII y las latinas), el reloj (segundos enteros), `--root` y `--deny` (no se miran) y
-   los hilos (`par for` se hace en orden, como en WebAssembly). Un enlace del disco puede llevar fuera de la carpeta.
+   Se quedan a medias: las mayúsculas y las minúsculas (ASCII y las latinas), el reloj (segundos enteros) y los hilos (`par for`
+   se hace en orden, como en WebAssembly). Un enlace del disco puede llevar fuera de la carpeta.
 
    La llave de disco es la carpeta desde la que se lanza el programa y las de dentro. Aquí no hay `openat`: una ruta se mira por
    trozos y no se acepta nada que salga (`..` por encima, una `/` al principio y, en un Amiga, los dos puntos). */
@@ -149,6 +149,39 @@ void pacto_lista_crece(Texto *l, uint64_t tam) {
     else { void *p = realloc(l->ptr, (size_t)n); if (!p) sin_memoria(); l->ptr = p; }
     l->cap = cap;
 }
+/* Listas de lo que se copia sin reservar: `l[a..b]`, `l += otra` (que puede ser la misma) y `a + b`. */
+static uint64_t ocupan(uint64_t n, uint64_t tam) { if (tam && n > 0x7fffffff / tam) sin_memoria(); return n * tam; }
+void pacto_lista_trozo(Texto *o, const uint8_t *p, uint64_t n, uint64_t tam) {
+    Texto l = { 0, 0, 0 };
+    uint64_t b = ocupan(n, tam);
+    if (n) { l.ptr = pacto_reserva(b ? b : 1); l.len = l.cap = n; if (b) memcpy(l.ptr, p, (size_t)b); }
+    *o = l;
+}
+void pacto_lista_anade(Texto *l, const Texto *otra, uint64_t tam) {
+    const uint8_t *p = otra->ptr;
+    uint64_t n = otra->len, hay = l->len + n, en = ocupan(l->len, tam), b = ocupan(n, tam);
+    if (!n) return;
+    if (hay > l->cap) {
+        uint64_t cap = hay > l->cap * 2 ? hay : l->cap * 2, k;
+        uint8_t *q;
+        if (cap < 4) cap = 4;
+        k = ocupan(cap, tam);
+        q = pacto_reserva(k ? k : 1);
+        if (en) memcpy(q, l->ptr, (size_t)en);
+        if (b) memcpy(q + en, p, (size_t)b);                           /* antes de soltar lo de antes: puede ser lo mismo */
+        pacto_libera(l->ptr);
+        l->ptr = q; l->cap = cap;
+    } else if (b) memcpy(l->ptr + en, p, (size_t)b);
+    l->len = hay;
+}
+void pacto_lista_junta(Texto *o, const Texto *a, const Texto *b, uint64_t tam) {
+    Texto l = { 0, 0, 0 };
+    uint64_t n = a->len + b->len, k = ocupan(n, tam);
+    if (n) { l.ptr = pacto_reserva(k ? k : 1); l.cap = n; }
+    pacto_lista_anade(&l, a, tam);
+    pacto_lista_anade(&l, b, tam);
+    *o = l;
+}
 
 /* ---- textos ---- */
 
@@ -163,6 +196,7 @@ static void empuja_en(Texto *l, Texto t) { if (l->len == l->cap) pacto_lista_cre
 void pacto_texto_lit(Texto *o, const uint8_t *p, uint64_t n) { *o = vista(p, n); }
 void pacto_texto_copia(Texto *o, const Texto *t) { *o = copia(t->ptr, t->len); }
 void pacto_texto_libera(const Texto *t) { if (t->cap) pacto_libera(t->ptr); }
+void pacto_texto_con_sitio(Texto *o, uint64_t n) { Texto t = { 0, 0, 0 }; if (n) { t.ptr = pacto_reserva(n); t.cap = n; } *o = t; }
 void pacto_texto_concat(Texto *o, const Texto *a, const Texto *b) {
     Texto t = { 0, 0, 0 };
     uint64_t n = a->len + b->len;
@@ -237,6 +271,18 @@ static const uint8_t *busca(const uint8_t *p, uint64_t n, const Texto *s) {
 }
 int32_t pacto_texto_contains(const Texto *t, const Texto *s) { return !s->len || busca(t->ptr, t->len, s) != 0; }
 int32_t pacto_texto_starts_with(const Texto *t, const Texto *s) { return !s->len || (t->len >= s->len && !memcmp(t->ptr, s->ptr, (size_t)s->len)); }
+int32_t pacto_texto_ends_with(const Texto *t, const Texto *s) { return !s->len || (t->len >= s->len && !memcmp(t->ptr + (t->len - s->len), s->ptr, (size_t)s->len)); }
+void pacto_texto_join(Texto *o, const Texto *l, const Texto *sep) {
+    const Texto *t = (const Texto *)l->ptr;
+    Texto j = { 0, 0, 0 };
+    uint64_t i, n = l->len ? sep->len * (l->len - 1) : 0;
+    for (i = 0; i < l->len; i++) n += t[i].len;
+    if (n) {
+        j.ptr = pacto_reserva(n); j.cap = n;
+        for (i = 0; i < l->len; i++) { if (i) pacto_texto_empuja(&j, sep->ptr, sep->len); pacto_texto_empuja(&j, t[i].ptr, t[i].len); }
+    }
+    *o = j;
+}
 
 /* Cuántos bytes ocupa el espacio que empieza en p, o 0: los de ASCII y los de Unicode. */
 static int espacio(const uint8_t *p, uint64_t n) {
@@ -259,7 +305,16 @@ static Texto recorta(const Texto *t) {
     return vista(p, n);
 }
 void pacto_texto_trim(Texto *o, const Texto *t) { *o = recorta(t); }
-/* A mayúsculas: las letras de ASCII y las latinas de U+00E0 a U+00FE. Las demás se quedan como están. */
+/* A minúsculas y a mayúsculas: las letras de ASCII y las latinas de U+00C0 a U+00FE. Las demás se quedan como están. */
+void pacto_texto_lower(Texto *o, const Texto *t) {
+    uint64_t i;
+    *o = copia(t->ptr, t->len);
+    for (i = 0; i < o->len; i++) {
+        uint8_t *c = o->ptr + i;
+        if (*c >= 'A' && *c <= 'Z') *c += 32;
+        else if (*c == 0xC3 && i + 1 < o->len) { c++; i++; if (*c >= 0x80 && *c <= 0x9E && *c != 0x97) *c += 32; }
+    }
+}
 void pacto_texto_upper(Texto *o, const Texto *t) {
     uint64_t i;
     *o = copia(t->ptr, t->len);
@@ -313,6 +368,39 @@ int32_t pacto_texto_parse_int(const Texto *t, int64_t *o, uint32_t li, uint32_t 
     *o = neg ? (int64_t)(~v + 1) : (int64_t)v;
     return 1;
 }
+/* Las cifras que hay desde `k`, sin sus `_`, que solo valen entre dos: se añaden a `b`. Da si hay alguna. */
+static int cifras(const Texto *t, uint64_t *k, char *b, size_t *n) {
+    uint64_t de = *k;
+    const uint8_t *p = t->ptr;
+#define CIFRA(i) ((i) < t->len && p[i] >= '0' && p[i] <= '9')
+    while (CIFRA(*k) || (*k > de && *k < t->len && p[*k] == '_' && CIFRA(*k - 1) && CIFRA(*k + 1))) { if (p[*k] != '_') b[(*n)++] = (char)p[*k]; ++*k; }
+#undef CIFRA
+    return *k > de;
+}
+int32_t pacto_texto_parse_float(const Texto *t, double *o) {
+    Texto s = recorta(t);
+    uint64_t k = 0;
+    size_t n = 0;
+    int hay;
+    double x;
+    char *b;
+    if (!s.len) return 0;
+    if (s.len > 0x7ffffff0 || !(b = malloc((size_t)s.len + 1))) sin_memoria();
+    if (*s.ptr == '-' || *s.ptr == '+') b[n++] = (char)s.ptr[k++];
+    hay = cifras(&s, &k, b, &n);
+    if (k < s.len && s.ptr[k] == '.') { b[n++] = '.'; k++; hay |= cifras(&s, &k, b, &n); }
+    if (hay && k < s.len && (s.ptr[k] == 'e' || s.ptr[k] == 'E')) {
+        b[n++] = 'e'; k++;
+        if (k < s.len && (s.ptr[k] == '-' || s.ptr[k] == '+')) b[n++] = (char)s.ptr[k++];
+        hay = cifras(&s, &k, b, &n);
+    }
+    b[n] = 0;
+    x = hay && k == s.len ? strtod(b, 0) : 0;
+    free(b);
+    if (!hay || k != s.len || x - x != 0) return 0;                    /* (uno tan grande que no cabe, tampoco) */
+    *o = x;
+    return 1;
+}
 void pacto_texto_bytes(const Texto *t, Texto *o) { *o = copia(t->ptr, t->len); }
 /* Hasta dónde es UTF-8: `n` si lo es entero. En `mide`, cuántos bytes sobran ahí, o 0 si es que falta el final. */
 static uint64_t hasta(const uint8_t *p, uint64_t n, int *mide) {
@@ -339,6 +427,14 @@ int32_t pacto_bytes_utf8(const Texto *l, Texto *o) {
     int m;
     if (hasta(l->ptr, l->len, &m) != l->len) return 0;
     *o = copia(l->ptr, l->len);
+    return 1;
+}
+/* Lo mismo con lo que ya no se usa más: su memoria pasa al otro. Si no es suya, se copia. */
+void pacto_texto_bytes_suyos(Texto *t, Texto *o) { if (!t->cap) *o = copia(t->ptr, t->len); else { *o = *t; *t = vista(0, 0); } }
+int32_t pacto_bytes_utf8_suyos(Texto *l, Texto *o) {
+    int m;
+    if (hasta(l->ptr, l->len, &m) != l->len) return 0;
+    pacto_texto_bytes_suyos(l, o);
     return 1;
 }
 
@@ -592,12 +688,37 @@ static void __attribute__((destructor, used)) fin(void) { __asm__ volatile ("");
 
 static char **opciones;
 static int cuantas;
+static const char *negada[32];
+static int negadas;
+
+/* La pila ya se pide arriba, y aquí nadie la agranda: por eso las llamadas anidadas siguen en 2000. */
+int32_t pacto_en_su_pila(int32_t (*principal)(int32_t, char **), int32_t argc, char **argv) { return principal(argc, argv); }
+
 int32_t pacto_arranque(int32_t argc, char **argv, const uint8_t *fuente, uint64_t fl, const uint8_t *archivo, uint64_t al) {
+    const char *raiz = 0;
+    int i = 1;
     pacto_fichero(0, archivo, al, fuente, fl);
-    opciones = argv + 1;
-    cuantas = argc > 1 ? argc - 1 : 0;
+    /* `--root CARPETA`, `--deny LLAVE` y `--allow LLAVE`, solo delante; lo que siga a `--` ya es del programa. */
+    for (; i < argc; i += 2) {
+        if (!strcmp(argv[i], "--")) { i++; break; }
+        if (!strcmp(argv[i], "--root")) raiz = i + 1 < argc ? argv[i + 1] : "";
+        else if (!strcmp(argv[i], "--deny")) {
+            if (negadas == 32) { fputs("sobran --deny\n", stderr); exit(2); }     /* (callarlo dejaría pasar una llave) */
+            if (i + 1 < argc) negada[negadas++] = argv[i + 1];
+        }
+        else if (strcmp(argv[i], "--allow")) break;
+    }
+    if (i > argc) i = argc;
+    if (raiz && chdir(raiz)) { fprintf(stderr, "no puedo abrir la carpeta %s\n", raiz); exit(2); }
+    opciones = argv + i;
+    cuantas = argc > i ? argc - i : 0;
     return 0;
 }
 void pacto_opciones(Texto *o) { Texto l = { 0, 0, 0 }; int i; for (i = 0; i < cuantas; i++) empuja_en(&l, copia(opciones[i], strlen(opciones[i]))); *o = l; }
 void pacto_sin_opciones(void) { if (cuantas) { fprintf(stderr, "este programa no recibe opciones, y sobra '%s'\n", opciones[0]); exit(2); } }
-int32_t pacto_negada(const uint8_t *k, uint64_t kl) { return (kl == 3 && !memcmp(k, "Run", 3)) || (kl == 6 && !memcmp(k, "Listen", 6)); }
+/* Lanzar programas y abrir puertas, nunca: aquí no se sabe. */
+int32_t pacto_negada(const uint8_t *k, uint64_t kl) {
+    int i;
+    for (i = 0; i < negadas; i++) if (strlen(negada[i]) == kl && !memcmp(k, negada[i], (size_t)kl)) return 1;
+    return (kl == 3 && !memcmp(k, "Run", 3)) || (kl == 6 && !memcmp(k, "Listen", 6));
+}
