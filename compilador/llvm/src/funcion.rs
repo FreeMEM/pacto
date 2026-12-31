@@ -852,17 +852,22 @@ impl F<'_, '_> {
                     t => panic!("contains sobre {t:?}"),
                 }
             }
-            "m.starts_with" => {
+            "m.starts_with" | "m.ends_with" => {
                 let (pr, px) = (self.ptr_op(&ops[0]), self.ptr_op(&ops[1]));
                 let r = self.c.t();
-                self.c.i(format!("{r} = call i32 @pacto_texto_starts_with(ptr {pr}, ptr {px})"));
+                self.c.i(format!("{r} = call i32 @pacto_texto_{}(ptr {pr}, ptr {px})", &n[2..]));
                 self.c.op("icmp ne", "i32", &r, "0")
             }
-            "m.trim" | "m.to_upper" | "m.lines" => {
+            "m.join" => {
+                let (pr, ps) = (self.ptr_op(&ops[0]), self.ptr_op(&ops[1]));
+                self.por_salida("%vec", |x, o| x.c.i(format!("call void @pacto_texto_join(ptr {o}, ptr {pr}, ptr {ps})")))
+            }
+            "m.trim" | "m.to_upper" | "m.to_lower" | "m.lines" => {
                 let pr = self.ptr_op(&ops[0]);
                 let f = match n {
                     "m.trim" => "pacto_texto_trim",
                     "m.to_upper" => "pacto_texto_upper",
+                    "m.to_lower" => "pacto_texto_lower",
                     _ => "pacto_texto_lines",
                 };
                 self.por_salida("%vec", |x, o| x.c.i(format!("call void @{f}(ptr {o}, ptr {pr})")))

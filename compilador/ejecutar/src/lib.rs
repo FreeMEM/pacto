@@ -1184,7 +1184,13 @@ impl<'p> Interprete<'p> {
             "lines" => lista(py::splitlines(&texto(&r)).into_iter().map(Valor::Str).collect()),
             "trim" => Valor::Str(texto(&r).trim_matches(es_espacio).to_string()),
             "to_upper" => Valor::Str(texto(&r).to_uppercase()),
+            "to_lower" => Valor::Str(texto(&r).to_lowercase()),
             "starts_with" => Valor::Bool(texto(&r).starts_with(&texto(&a[0]))),
+            "ends_with" => Valor::Bool(texto(&r).ends_with(&texto(&a[0]))),
+            "join" => {
+                let Valor::List(l) = &r else { return Ok(Valor::Unit) };
+                Valor::Str(l.borrow().iter().map(texto).collect::<Vec<_>>().join(&texto(&a[0])))
+            }
             "parse_int" => match parse_int(&texto(&r)) {
                 None => none(),
                 Some(Ok(v)) => some(Valor::Int(self.check_int(v, pos, I64)?)),

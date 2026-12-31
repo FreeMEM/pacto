@@ -292,6 +292,41 @@ pub unsafe extern "C" fn pacto_texto_starts_with(t: *const Texto, s: *const Text
 /// # Safety
 /// Punteros válidos.
 #[unsafe(no_mangle)]
+pub unsafe extern "C" fn pacto_texto_ends_with(t: *const Texto, s: *const Texto) -> i32 {
+    unsafe { st(t).ends_with(st(s)) as i32 }
+}
+
+/// `join(sep)`: los textos de una lista en uno, con `sep` entre cada dos. Reserva una vez.
+///
+/// # Safety
+/// Punteros válidos; `l` es una lista de textos.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn pacto_texto_join(out: *mut Texto, l: *const Lista, sep: *const Texto) {
+    let (l, sep) = unsafe { (&*l, (*sep).bytes()) };
+    let todos = if l.len == 0 { &[][..] } else { unsafe { std::slice::from_raw_parts(l.ptr as *const Texto, l.len as usize) } };
+    let n = todos.iter().map(|t| t.len).sum::<u64>() + sep.len() as u64 * l.len.saturating_sub(1);
+    if n == 0 {
+        unsafe { out.write(Texto::VACIO) };
+        return;
+    }
+    let p = pacto_reserva(n);
+    let mut va = 0;
+    let mut pon = |b: &[u8]| {
+        unsafe { std::ptr::copy_nonoverlapping(b.as_ptr(), p.add(va), b.len()) };
+        va += b.len();
+    };
+    for (i, t) in todos.iter().enumerate() {
+        if i > 0 {
+            pon(sep);
+        }
+        pon(unsafe { t.bytes() });
+    }
+    unsafe { out.write(Texto { ptr: p, len: n, cap: n }) };
+}
+
+/// # Safety
+/// Punteros válidos.
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn pacto_texto_trim(out: *mut Texto, t: *const Texto) {
     unsafe { out.write(Texto::vista(recorta(st(t)).as_bytes())) };
 }
@@ -301,6 +336,13 @@ pub unsafe extern "C" fn pacto_texto_trim(out: *mut Texto, t: *const Texto) {
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn pacto_texto_upper(out: *mut Texto, t: *const Texto) {
     unsafe { out.write(Texto::de(st(t).to_uppercase().as_bytes())) };
+}
+
+/// # Safety
+/// Punteros válidos.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn pacto_texto_lower(out: *mut Texto, t: *const Texto) {
+    unsafe { out.write(Texto::de(st(t).to_lowercase().as_bytes())) };
 }
 
 /// `split(sep)`: un separador vacío es R0099, como en el intérprete.

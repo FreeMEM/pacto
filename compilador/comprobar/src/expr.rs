@@ -36,8 +36,10 @@ fn metodo_valor(n: &str) -> Option<(Option<&'static [&'static str]>, usize, bool
         "get" => (Some(&["List"]), 1, false),
         "contains" => (Some(LT), 1, false),
         "split" => (Some(&["Text"]), 1, false),
-        "lines" | "trim" | "to_upper" | "parse_int" | "parse_float" => (Some(&["Text"]), 0, false),
-        "starts_with" => (Some(&["Text"]), 1, false),
+        "lines" | "trim" | "to_upper" | "to_lower" | "parse_int" | "parse_float" => (Some(&["Text"]), 0, false),
+        "starts_with" | "ends_with" => (Some(&["Text"]), 1, false),
+        // De `List[Text]`: un solo texto, con otro entre cada dos.
+        "join" => (Some(&["List"]), 1, false),
         "to_text" | "copy" | EN_TEXTO => (None, 0, false),
         // `len` cuenta caracteres; esto, los bytes en UTF-8.
         "byte_len" => (Some(&["Text"]), 0, false),
@@ -64,11 +66,11 @@ fn ret_metodo(n: &str, r: &T, a: &[T]) -> T {
         "len" | "byte_len" => Some(ty("U64")),
         "bytes" => Some(ty_args("List", vec![Some(ty("U8"))])),
         "con_cero" | "utf8" => Some(ty_args("Option", vec![text_t()])),
-        "is_empty" | "es_nulo" | "contains" | "starts_with" | "is_some" | "is_none" | "is_ok" | "is_err" => bool_t(),
+        "is_empty" | "es_nulo" | "contains" | "starts_with" | "ends_with" | "is_some" | "is_none" | "is_ok" | "is_err" => bool_t(),
         "push" => Some(ty("()")),
         "pop" | "get" => Some(ty_args("Option", vec![elem(r)])),
         "split" | "lines" => Some(ty_args("List", vec![text_t()])),
-        "trim" | "to_upper" | "to_text" | EN_TEXTO => text_t(),
+        "trim" | "to_upper" | "to_lower" | "join" | "to_text" | EN_TEXTO => text_t(),
         "copy" | "take" => r.clone(),
         "parse_int" => Some(ty_args("Option", vec![Some(ty("I64"))])),
         "parse_float" => Some(ty_args("Option", vec![Some(ty("F64"))])),
@@ -1040,7 +1042,7 @@ impl<'a> Comprobador<'a> {
             }
         // Reservar memoria (0.2): lo que hace un texto o una lista nuevos.
         let reserva = match nombre {
-            "push" | "lines" | "split" | "to_upper" | "to_text" | "con_cero" | "bytes" | "utf8" => true,
+            "push" | "lines" | "split" | "to_upper" | "to_lower" | "join" | "to_text" | "con_cero" | "bytes" | "utf8" => true,
             // Copiar un Array, o un registro sin textos ni listas, es copiarlo en la pila.
             "copy" => !self.cabe_en_la_pila(&rt, &mut Vec::new()),
             _ => false,
@@ -1059,8 +1061,9 @@ impl<'a> Comprobador<'a> {
             && !ks.contains(&b.name.as_str()) {
                 self.err("E0707", "tipos_incompatibles", format!("{b} no tiene el método '{nombre}'"), pos);
             }
-        if nombre == "utf8" && bt.as_ref().is_some_and(|b| b.name == "List") && !self.compatible(&Some(ty_args("List", vec![Some(ty("U8"))])), &bt) {
-            self.err("E0707", "tipos_incompatibles", format!("'utf8' es de List[U8] y esto es {}", rep(&bt)), pos);
+        if let Some(de) = match nombre { "utf8" => Some("U8"), "join" => Some("Text"), _ => None }
+            && bt.as_ref().is_some_and(|b| b.name == "List") && !self.compatible(&Some(ty_args("List", vec![Some(ty(de))])), &bt) {
+            self.err("E0707", "tipos_incompatibles", format!("'{nombre}' es de List[{de}] y esto es {}", rep(&bt)), pos);
         }
         if args.len() != arity {
             self.err("E0701", "aridad", format!("'{nombre}' recibe {arity} argumento(s)"), pos);
@@ -1094,6 +1097,8 @@ impl<'a> Comprobador<'a> {
                 "contains" => (el, "lo que se busca"),
                 "split" => (Some(text_t()), "lo que separa"),
                 "starts_with" => (Some(text_t()), "el principio"),
+                "ends_with" => (Some(text_t()), "el final"),
+                "join" => (Some(text_t()), "lo que va entre cada dos"),
                 "get" => (Some(Some(ty("U64"))), "el índice"),
                 "unwrap_or" => (el, "lo que vale si no hay"),
                 _ => (None, ""),

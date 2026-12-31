@@ -208,8 +208,19 @@ pub fn hace(
             let t = valores.texto(ref m, ref v).to_upper();
             Ok(valores.de_texto(mut m, t))
         },
+        Met.Minusculas => {
+            let t = valores.texto(ref m, ref v).to_lower();
+            Ok(valores.de_texto(mut m, t))
+        },
         Met.EmpiezaPor => {
             Ok(valores.logico(valores.texto(ref m, ref v).starts_with(valores.texto(ref m, ref a[0]))))
+        },
+        Met.AcabaPor => { Ok(valores.logico(valores.texto(ref m, ref v).ends_with(valores.texto(ref m, ref a[0])))) },
+        Met.Une => {
+            let mut todos: List[Text] = [];
+            for x in valores.dentro(ref m, ref v) { todos.push(en_texto(ref m, ref x)); }
+            let t = todos.join(valores.texto(ref m, ref a[0]));
+            Ok(valores.de_texto(mut m, t))
         },
         Met.LeeEntero => lee_entero(mut m, ref v),
         Met.LeeDecimal => Ok(lee_decimal(mut m, ref v)),
