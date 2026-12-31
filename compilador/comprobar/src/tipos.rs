@@ -3,6 +3,9 @@
 use pacto_sintaxis::ast::Tipo;
 use std::fmt;
 
+/// Cuántos elementos puede llevar un `Array`. Al cambiarlo, también en `propio/base.pacto`.
+pub const TOPE_DE_ARRAY: u64 = 65536;
+
 /// Un tipo estático. `None` (en `T`) significa "desconocido"; `IntLit` es un número sin tipo fijo aún.
 #[derive(Clone, PartialEq, Eq, Hash, Debug)]
 pub struct Ty {

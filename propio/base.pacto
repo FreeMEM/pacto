@@ -346,6 +346,9 @@ pub fn es_un_tamano(t: ref Text) -> Bool effects { alloc } {
     t != "0" and (b.len() < 20 or (b.len() == 20 and t <= "18446744073709551615"))
 }
 
+/// Si un Array de este tamaño cabe en la pila, que es de 8 MB: con el tope, el mayor ocupa 1 MB.
+fn cabe_en_la_pila(t: ref Text) -> Bool { t.len() < 5 or (t.len() == 5 and t <= "65536") }
+
 /// Si un valor de este tipo se copia solo.
 pub fn se_copia(c: mut Comprobador, t: U32) -> Bool effects { alloc } {
     if t == 0 { return true; }
@@ -437,6 +440,17 @@ pub fn mira_array(c: mut Comprobador, t: U32, f: U32, guardado: Bool) effects { 
     }
     if not bien {
         mal(mut c, "E0702", "Array lleva un tipo y un tamaño, un número mayor que 0: Array[U64, 16]", f);
+        return ();
+    }
+    let cuantos = texto(ref c, tipos.nombre(ref c.t, tipos.arg(ref c.t, t, 1)));
+    if es_un_tamano(ref cuantos) and not cabe_en_la_pila(ref cuantos) {
+        mal_con(
+            mut c,
+            "E0702",
+            f"un Array vive en la pila y lleva como mucho 65536 elementos, no {cuantos}",
+            f,
+            arregla("usar_lista", "usa List[...], que vive en el montón (pide alloc)"),
+        );
         return ();
     }
     let de = tipos.arg(ref c.t, t, 0);
