@@ -827,6 +827,7 @@ fn calla(e: &Expr) -> u8 {
         ExprK::Block(b) => bloque_calla(b),
         ExprK::If { then, els: Some(els), .. } => bloque_calla(then).min(bloque_calla(els)),
         ExprK::Match { brazos, .. } => brazos.iter().map(|b| calla(&b.cuerpo)).min().unwrap_or(0),
+        ExprK::Bin { izq, der, .. } if es_lista_escrita(e) => calla(izq).min(calla(der)),
         _ => es_literal(e) as u8,
     }
 }
@@ -847,8 +848,8 @@ fn toma_tipo(e: &Expr) -> bool {
 
 /// ¿Pone el tipo de la cuenta el lado derecho? Así `(1 << n) + x` se hace en el tipo de `x`, como `x + (1 << n)`, y
 /// `[1, 2] + l`, en el de `l`.
-fn manda_derecho(izq: &Expr, der: &Expr) -> bool {
-    es_literal(izq) && !es_literal(der) || toma_tipo(izq) && !toma_tipo(der) || es_lista_escrita(izq) && !es_lista_escrita(der)
+pub(crate) fn manda_derecho(izq: &Expr, der: &Expr) -> bool {
+    toma_tipo(izq) && !toma_tipo(der) || es_lista_escrita(izq) && !es_lista_escrita(der) || calla(izq) > calla(der)
 }
 
 /// ¿Es una lista escrita entre `[ ]`, o una suma solo de ellas? Toma su tipo del otro lado o del sitio donde va.
@@ -1225,16 +1226,6 @@ impl<'p> Tipador<'p> {
         e
     }
 
-    /// El tipo de un `if` o un `match` con una rama literal y otra de tipo `t`: un entero sigue siendo `I64` si cabe.
-    fn junto_a_literal(&self, t: &TN) -> Option<TN> {
-        match self.base(t) {
-            TN::Never => None,
-            TN::Int(i) if IntT::comun(I64, i).bits < 128 => Some(TN::Int(I64)),
-            b @ (TN::Int(_) | TN::Float(_)) => Some(b),
-            _ => Some(t.clone()),
-        }
-    }
-
     /// El tipo entero de una cuenta y sus dos lados, con los literales tomando el tipo del otro lado. Si `compara`, el que no
     /// cabe en él conserva el suyo: `x < 300` con `x: U8`.
     fn lados(&mut self, izq: &Expr, der: &Expr, esp: Option<&TN>, compara: bool) -> (TExpr, TExpr) {
@@ -1360,11 +1351,11 @@ impl<'p> Tipador<'p> {
                     Some(TN::List(a)) => (None, *a),
                     _ => (None, TN::Desconocido),
                 };
-                // Sin un sitio que lo diga, el tipo lo dice el que menos calla: `[0.5, un_f32]`, `[None, Some(3)]`.
+                // Sin un sitio que lo diga, el tipo lo dice el que menos calla: `[4, un_u8]`, `[None, Some(3)]`.
                 let dice = if el == TN::Desconocido { (0..items.len()).min_by_key(|i| calla(&items[*i])).filter(|i| *i > 0) } else { None };
                 let mut hecho = dice.map(|i| self.expr(&items[i], None, true, false));
-                if let Some(t) = hecho.as_ref().and_then(|x| self.junto_a_literal(&x.ty)) {
-                    el = t;
+                if let Some(x) = hecho.as_ref().filter(|x| x.ty != TN::Never) {
+                    el = x.ty.clone();
                 }
                 let mut v = Vec::new();
                 for (i, it) in items.iter().enumerate() {
@@ -1484,11 +1475,12 @@ impl<'p> Tipador<'p> {
                     return self.mk(TK::Si(caja(c), t, None), TN::Unit, pos);
                 };
                 let (mut t, mut eb);
-                if esp.is_none() && bloque_calla(then) > bloque_calla(els) {
+                let al_reves = esp.is_none() && bloque_calla(then) > bloque_calla(els);
+                if al_reves {
                     // Los literales toman el tipo de la otra rama, también si van en la primera.
                     eb = self.bloque(els, None, consume, returning);
-                    let ty = self.junto_a_literal(&eb.ty);
-                    t = self.bloque(then, ty.as_ref(), consume, returning);
+                    let ty = Some(&eb.ty).filter(|t| **t != TN::Never);
+                    t = self.bloque(then, ty, consume, returning);
                 } else {
                     t = self.bloque(then, esp, consume, returning);
                     let esp2 = if esp.is_some() { esp.cloned() } else if t.ty != TN::Never { Some(t.ty.clone()) } else { None };
@@ -1497,6 +1489,7 @@ impl<'p> Tipador<'p> {
                 // Con dos enteros distintos manda el que cabe a los dos: `if c { un_u8 } else { -1 }` en un I32 es I32.
                 let ty = match (&t.ty, &eb.ty) {
                     (TN::Never, _) => eb.ty.clone(),
+                    (_, d) if al_reves && *d != TN::Never => d.clone(),
                     // 128 bits solo existe por dentro: si no hay un tipo para los dos, el de la primera, comprobado.
                     (TN::Int(a), TN::Int(b)) if IntT::comun(*a, *b).bits < 128 => TN::Int(IntT::comun(*a, *b)),
                     _ => t.ty.clone(),
@@ -1565,9 +1558,6 @@ impl<'p> Tipador<'p> {
                 }
                 for i in orden {
                     let b = &brazos[i];
-                    if ultimos && calla(&b.cuerpo) > menos {
-                        ty = ty.as_ref().and_then(|t| self.junto_a_literal(t));
-                    }
                     self.ambitos.push(HashMap::new());
                     let p = self.patron(&b.patron, &s.ty, copia || mueve);
                     let x = self.expr(&b.cuerpo, ty.as_ref(), consume, returning);

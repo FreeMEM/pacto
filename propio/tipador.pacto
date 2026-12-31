@@ -196,14 +196,6 @@ pub fn comun(t: mut Tipador, a: U32, b: U32) -> U32 effects { alloc } {
     tipos.solo(mut t.c.t, n)
 }
 
-/// El tipo de un `if` o un `match` con una rama literal y otra de este: un entero sigue siendo I64 si cabe. 0 si no lo dice.
-fn junto_a_literal(t: mut Tipador, k: U32) -> U32 effects { alloc } {
-    let b = base_de(mut t, k);
-    let i64 = t.c.t.b.i64;
-    if es_entero(ref t, b) { return if comun(mut t, i64, b) == t.i128 { b } else { i64 }; }
-    if es_decimal(ref t, b) { b } else { k }
-}
-
 /// El nodo del campo que se llama así, y cuál es: su sitio más 1, o 0.
 fn campo(t: mut Tipador, registro: U32, nombre: U32) -> U32 effects { alloc } {
     let campos = base.campos_de(ref t.c, base.declarada(ref t.c, registro));
@@ -596,7 +588,7 @@ fn elementos(t: mut Tipador, n: U32, esp: U32) -> U32 effects { alloc } {
     let b = base_de(mut t, esp);
     let en_array = es(ref t, b, t.c.t.s.array);
     let mut suyo = if en_array { tipos.arg(ref t.c.t, b, 0) } else { dentro(ref t, b, t.c.t.s.lista, 0) };
-    // Sin un sitio que lo diga, el tipo lo dice el que menos calla: `[0.5, un_f32]`, `[None, Some(3)]`.
+    // Sin un sitio que lo diga, el tipo lo dice el que menos calla: `[4, un_u8]`, `[None, Some(3)]`.
     let mut dice: U64 = 0;
     let mut hecho: U32 = 0;
     if suyo == 0 {
@@ -608,7 +600,7 @@ fn elementos(t: mut Tipador, n: U32, esp: U32) -> U32 effects { alloc } {
         if dice > 0 {
             let x = hijo(ref t.c, n, dice);
             hecho = expresion(mut t, x, 0, true);
-            suyo = junto_a_literal(mut t, de_tipo(ref t, hecho));
+            suyo = de_tipo(ref t, hecho);
         }
     }
     let mut da: List[U32] = [];
@@ -1141,11 +1133,12 @@ fn si(t: mut Tipador, n: U32, esp: U32, consume: Bool) -> U32 effects { alloc } 
     }
     let mut a: U32 = 0;
     let mut b: U32 = 0;
-    if esp == 0 and callado.calla(ref t.c, una) > callado.calla(ref t.c, otra) {
+    let al_reves = esp == 0 and callado.calla(ref t.c, una) > callado.calla(ref t.c, otra);
+    if al_reves {
         // Los literales toman el tipo de la otra rama, también si van en la primera.
         b = bloque(mut t, otra, 0, consume);
-        let suyo = junto_a_literal(mut t, de_tipo(ref t, b));
-        a = bloque(mut t, una, suyo, consume);
+        let suyo = de_tipo(ref t, b);
+        a = bloque(mut t, una, if suyo == t.nunca { 0 } else { suyo }, consume);
     } else {
         a = bloque(mut t, una, esp, consume);
         let suyo = de_tipo(ref t, a);
@@ -1154,8 +1147,8 @@ fn si(t: mut Tipador, n: U32, esp: U32, consume: Bool) -> U32 effects { alloc } 
     // Con dos enteros distintos manda el que cabe a los dos: `if c { un_u8 } else { -1 }` en un I32 es I32.
     let ta = de_tipo(ref t, a);
     let tb = de_tipo(ref t, b);
-    let mut suyo = if ta == t.nunca { tb } else { ta };
-    if es_entero(ref t, ta) and es_entero(ref t, tb) {
+    let mut suyo = if ta == t.nunca or al_reves and tb != t.nunca { tb } else { ta };
+    if not al_reves and es_entero(ref t, ta) and es_entero(ref t, tb) {
         // Si no hay un tipo para los dos, el de la primera, comprobado.
         let los_dos = comun(mut t, ta, tb);
         if los_dos != t.i128 { suyo = los_dos; }
@@ -1245,11 +1238,7 @@ fn segun(t: mut Tipador, n: U32, esp: U32, consume: Bool) -> U32 effects { alloc
         for k in 1..hay {
             let brazo = hijo(ref t.c, n, k);
             let cuerpo = hijo(ref t.c, brazo, 1);
-            if ultimos {
-                let calla = callado.calla(ref t.c, cuerpo);
-                if calla != vuelta { continue; }
-                if calla > menos and suyo != 0 { suyo = junto_a_literal(mut t, suyo); }
-            }
+            if ultimos and callado.calla(ref t.c, cuerpo) != vuelta { continue; }
             let antes = t.vivas.len();
             patrones[k] = patron(mut t, hijo(ref t.c, brazo, 0), mirado, copia or saca);
             let y = expresion(mut t, cuerpo, suyo, consume);

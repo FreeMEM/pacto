@@ -1,0 +1,73 @@
+module oro.listas.escritas level 1
+
+// Un número escrito toma el tipo del primero que lo dice, esté donde esté: en una lista, en un `if` y en un `match`.
+type Nota = U8 where value <= 10
+
+fn bytes(n: U8) -> List[U8] effects { alloc } {
+    let a = [4, n];
+    let b = [2 + 2, if n > 2 { 1 } else { 0 }, n + 1];
+    let c = [1] + [2, 3] + [n];
+    let d = [] + [n];
+    a + b + c + d + ([5] + [n])
+}
+
+fn notas(n: Nota) -> List[Nota] effects { alloc } {
+    let l = [10, n, 3];
+    l
+}
+
+fn ramas(n: U8, k: U64) -> List[U8] effects { alloc } {
+    let a = if k > 1 { 4 } else { n };
+    let b = match k {
+        0 => 1,
+        1 => { return []; },
+        2 => n,
+        _ => 3,
+    };
+    let c = if k > 9 { 1 } else if k > 8 { return [a]; } else { n };
+    [a, b, c, if k > 1 { 5 } else { n }, 6]
+}
+
+// Con una condición, la cumple o para: `x` es una `Nota`, y no un `U8`.
+fn condicion(n: Nota, c: Bool) -> U64 {
+    let x = if c { 99 } else { n };
+    x
+}
+
+fn con_cero[T: Num](x: T) -> List[T] effects { alloc } {
+    let l = [0, x];
+    l
+}
+
+// Lo escrito toma el tipo del otro lado, también dentro de una lista o de un `Some`.
+fn decimales(l: ref List[F32], x: Option[F32], y: Option[U8]) -> Text effects { alloc } {
+    let otra = [0.1] + l;
+    let mas = l + [0.1];
+    f"{otra == mas} {[0.1, 0.1] == otra} {l < [0.5]} {Some(0.1) == x} {x == None} {Some(4) == y} {None == y}"
+}
+
+fn main(out: Key[Console]) effects { alloc, console.print } {
+    let n: U8 = 7;
+    let i: I16 = -300;
+    out.print(bytes(n));
+    out.print(notas(7));
+    out.print(ramas(n, 0) + ramas(n, 1) + ramas(n, 2));
+    out.print(con_cero(n));
+    out.print(con_cero(i));
+    out.print(con_cero(2.5));
+    // Un literal que no está en una lista con otro sigue siendo I64.
+    let mut suelta = [4, 5];
+    suelta.push(i);
+    out.print(suelta);
+    let mut dentro = [[1], [n]];
+    dentro.push(n.to_text().bytes());
+    out.print(dentro);
+    let f: F32 = 0.1;
+    let una = [f];
+    out.print(decimales(ref una, Some(f), Some(4)));
+    // La cuenta se hace en U8, como con `[n, 200]`.
+    let l = [200, n];
+    out.print(l[0] + l[1] * 7);
+    out.print(condicion(7, false));
+    out.print(condicion(7, true));
+}

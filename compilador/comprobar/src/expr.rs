@@ -160,10 +160,9 @@ impl<'a> Comprobador<'a> {
                                  format!("los elementos de una lista son del mismo tipo, y aquí hay {} y {}", rep(&el), rep(t)), i.pos);
                     }
                 }
-                // `[4, n]`: con otro que sí dice su tipo, un número escrito es `I64`, o `U64` si no cabe.
+                // `[4, n]`: un número escrito toma el tipo del primero que lo dice.
                 if es_intlit(&el) && let Some(otro) = ts.iter().find(|t| t.is_some() && !es_intlit(t)) {
-                    let u64_ = ty("U64");
-                    el = Some(if self.base_of(otro) == Some(u64_.clone()) { u64_ } else { ty("I64") });
+                    el = otro.clone();
                 }
                 Some(ty_args("List", vec![el]))
             }
@@ -263,7 +262,7 @@ impl<'a> Comprobador<'a> {
                 if els.is_none() {
                     return self.sin_else(e, then, t1, d1);
                 }
-                if abierto(&t1) { fundir(&t1, &t2) } else if t1.is_some() { t1 } else { t2 }
+                if sin_fijar(&t1) { fundir(&t1, &t2) } else if t1.is_some() { t1 } else { t2 }
             }
             ExprK::While { cond, cuerpo } => {
                 self.abre_bucle();
@@ -387,7 +386,7 @@ impl<'a> Comprobador<'a> {
                     } else if !self.descartados.contains(&e.pos) {
                         self.check_rama(&t_out, &t, b.cuerpo.pos);
                     }
-                    if abierto(&t_out) {
+                    if sin_fijar(&t_out) {
                         t_out = fundir(&t_out, &t);
                     }
                     // De un brazo que sale con `return`, `break` o `continue` no se llega a lo de detrás.
@@ -437,7 +436,11 @@ impl<'a> Comprobador<'a> {
         // `[1] + [2]` sigue sin decir de qué son sus números.
         let escritas = op == "+" && crate::tipado::es_lista_escrita(izq) && crate::tipado::es_lista_escrita(der);
         let abierta = (escritas && sin_fijar(&lt) && sin_fijar(&rt)).then(|| fundir(&lt, &rt));
-        let (lt, rt) = (fijar_dentro(lt), fijar_dentro(rt));
+        // Lo escrito toma el tipo del otro lado, también dentro de una lista o de un `Some`: `[0.5] + l`.
+        let toma = |c: &Self, a: &T, b: &T| abierto(a) && !es_floatlit(a) && !sin_fijar(b) && c.compatible(b, a);
+        let (lt, rt) = if toma(self, &lt, &rt) { (rt.clone(), rt) }
+            else if toma(self, &rt, &lt) { (lt.clone(), lt) }
+            else { (fijar_dentro(lt), fijar_dentro(rt)) };
         if op == "and" || op == "or" {
             let w = format!("'{op}'");
             self.expect_type(&bool_t(), &lt, izq.pos, &w);
@@ -518,7 +521,7 @@ impl<'a> Comprobador<'a> {
     }
 
     /// `a + b` entre listas: las dos de lo mismo, y de algo que se copia sin reservar memoria. Una escrita entre `[ ]`
-    /// toma el tipo de la otra: en `l + [1, 2]`, el de `l`.
+    /// toma el tipo de la otra: en `l + [1, 2]`, el de `l`; y en `[4] + [n]`, el de `n`.
     fn junta_listas(&mut self, (izq, lt): (&Expr, &T), (der, rt): (&Expr, &T), pos: Pos) -> T {
         self.need_effect("alloc", pos, "juntar listas con +");
         let (bl, br) = (self.base_of(lt), self.base_of(rt));
@@ -531,7 +534,7 @@ impl<'a> Comprobador<'a> {
         let (a, b) = (x.args[0].clone(), y.args[0].clone());
         let escrita = crate::tipado::es_lista_escrita;
         let vale = self.mismo(&a, &b) || escrita(der) && self.compatible(&a, &b) || escrita(izq) && self.compatible(&b, &a);
-        let sale = if escrita(izq) && !escrita(der) { &br } else { &bl };
+        let sale = if crate::tipado::manda_derecho(izq, der) { &br } else { &bl };
         if !vale {
             self.err("E0707", "tipos_incompatibles", format!("solo se suman listas de lo mismo, y aquí hay {} y {}", rep(&bl), rep(&br)), pos);
         } else if !self.cabe_en_la_pila(&a, &mut Vec::new()) || !self.cabe_en_la_pila(&b, &mut Vec::new()) {

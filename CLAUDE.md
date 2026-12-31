@@ -150,8 +150,7 @@ Límites conocidos del compilador: el patio, un archivo; el nivel 3 se comporta 
 
 ## Siguientes pasos posibles
 
-1. Un entero escrito al lado de otro que dice su tipo: `[4, n]` y `if b { 4 } else { n }`, con `n: U8`, son hoy `I64`, y `[n, 4]`, `U8` (la especificación, en "Ramas con literales", dice que manda `n`). Cambiarlo rompe programas que hoy valen, como `[-1, n]`.
-2. Preparar el Show HN (el patio ya está en https://freemem.github.io/pacto/).
-3. Desarrollo visual en el estudio: crear funciones como fichas, arrastrar llaves, contratos como frases.
-4. Rasgos. En `pacto prueba`: las genéricas.
-5. Comprobar las marcas "ALIADA" y "PACTO" en TMview (clases 9 y 42) antes de anunciar.
+1. Preparar el Show HN (el patio ya está en https://freemem.github.io/pacto/).
+2. Desarrollo visual en el estudio: crear funciones como fichas, arrastrar llaves, contratos como frases.
+3. Rasgos. En `pacto prueba`: las genéricas.
+4. Comprobar las marcas "ALIADA" y "PACTO" en TMview (clases 9 y 42) antes de anunciar.
