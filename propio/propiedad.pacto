@@ -27,6 +27,7 @@ use propio.base.{
     nombre_de,
     nombre_del_dato,
     se_copia,
+    sin_constante,
     texto,
 }
 use propio.lexico.{Arreglo, arregla}
@@ -126,7 +127,7 @@ pub fn vista_de(c: mut Comprobador, n: U32) -> Option[List[U32]] effects { alloc
             let de = hijo(ref c, n, 0);
             let ya = vista_de(mut c, de);
             if ya.is_some() { return ya; }
-            if forma(ref c, de) == Forma.Texto { return Some(nada); }
+            if forma(ref c, sin_constante(ref c, de)) == Forma.Texto { return Some(nada); }
             desde_su_raiz(mut c, de)
         },
         Forma.Variable => {

@@ -283,11 +283,15 @@ impl Parser {
         if self.at_kw("enum") {
             return self.enum_decl(publica).map(Item::Enum);
         }
+        // `const` solo es palabra clave aquí, delante de un nombre.
+        if matches!(&self.cur().tk, Tk::Ident(n) if n == "const") && matches!(self.peek(1).tk, Tk::Ident(_)) {
+            return self.const_decl(publica).map(Item::Const);
+        }
         if let Some(k) = self.reservada() {
             return Err(Diag::nuevo("E0002", "palabra_reservada",
                                    format!("'{k}' está reservada: llegará en una versión posterior de Pacto"), self.cur().pos));
         }
-        Err(sintaxis(format!("se esperaba fn, type o enum y hay {}", self.valor_repr()), self.cur().pos))
+        Err(sintaxis(format!("se esperaba fn, type, enum o const y hay {}", self.valor_repr()), self.cur().pos))
     }
 
     /// `repr(self.cur.value)`: el fin del archivo tiene valor None en el prototipo.
@@ -521,6 +525,27 @@ impl Parser {
         self.expect_p("{")?;
         let campos = self.campos("}")?;
         Ok(Item::Registro(Registro { nombre, publica, tipos, campos, pos }))
+    }
+
+    /// `const RELOJ: U64 = 3579545;`.
+    fn const_decl(&mut self, publica: bool) -> R<Constante> {
+        let pos = self.cur().pos;
+        self.i += 1;
+        let (nombre, npos) = self.ident("el nombre de la constante")?;
+        let alto = nombre.to_uppercase();
+        if alto != nombre || !nombre.starts_with(char::is_uppercase) {
+            let a = if alto.starts_with(char::is_uppercase) { vec![Arreglo::nuevo("renombrar", format!("llámala {alto}"))] } else { vec![] };
+            return Err(sintaxis(format!("el nombre de una constante va en mayúsculas, y '{nombre}' no"), npos).con(a));
+        }
+        if !self.at_p(":") {
+            return Err(sintaxis(format!("a la constante {nombre} le falta el tipo: const {nombre}: U64 = ...;"), self.cur().pos));
+        }
+        self.i += 1;
+        let tipo = self.type_expr()?;
+        self.expect_p("=")?;
+        let valor = self.expr(false)?;
+        self.expect_p(";")?;
+        Ok(Constante { nombre, publica, tipo, valor, pos })
     }
 
     fn enum_decl(&mut self, publica: bool) -> R<Enumeracion> {

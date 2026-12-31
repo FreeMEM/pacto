@@ -58,6 +58,11 @@ impl Vuelca {
                 self.nombres(2, &r.tipos, "param_tipo");
                 self.campos(2, &r.campos);
             }
+            Item::Const(c) => {
+                self.en(1, c.pos, format!("const {} {}", c.publica as u8, c.nombre));
+                self.tipo(2, &c.tipo);
+                self.expr(2, &c.valor);
+            }
             Item::Refinado(r) => {
                 self.en(1, r.pos, format!("refinado {} {}", r.publica as u8, r.nombre));
                 self.tipo(2, &r.base);
@@ -185,6 +190,7 @@ impl Vuelca {
             ExprK::Bool(b) => (format!("logico {b}"), vec![]),
             ExprK::Unit => ("unidad".into(), vec![]),
             ExprK::Var(n) => (format!("variable {n}"), vec![]),
+            ExprK::Cte { .. } => unreachable!("las constantes se ponen al juntar los módulos"),
             ExprK::Old { expr, .. } => ("viejo".into(), vec![expr]),
             ExprK::Ref(x) => ("presta".into(), vec![x]),
             ExprK::List(v) => ("elementos".into(), v.iter().collect()),

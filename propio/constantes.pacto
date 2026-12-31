@@ -1,0 +1,434 @@
+module propio.constantes level 1
+
+// Lo que vale cada constante del programa (`const RELOJ: U64 = 3579545;`). Se calcula al cargarlo, con los nombres ya completos,
+// y `propio.modulos` pone ese número, ya con su tipo, en cada sitio que la usa.
+//
+// Las cuentas entre enteros se hacen exactas, del menor I64 al mayor U64, y las de decimales, en F64: el tipo de la constante
+// solo dice dónde tiene que caber el resultado. Es compilador/sintaxis/src/constantes.rs.
+
+use propio.analizador
+use propio.analizador.{Forma, Leido, Nodo}
+use propio.decimal
+use propio.enteros
+use propio.enteros.{Entero}
+use propio.lexico.{Arreglo, arregla}
+use propio.llano
+use propio.nombres
+use propio.nombres.{Nombres}
+
+pub enum Vale {
+    /// No se ha podido saber, y ya está dicho.
+    Nada,
+    Entero(n: Entero),
+    Decimal(x: F64),
+    Logico(si: Bool),
+    Texto(t: Text),
+}
+
+enum Va {
+    Falta,
+    /// Se está calculando: si alguien la pide, depende de ella misma.
+    Dentro,
+    Hecha,
+}
+
+type Constante {
+    /// El completo.
+    nombre: Text,
+    /// Su declaración, y el módulo en que está.
+    nodo: U32,
+    modulo: U64,
+    va: Va,
+    vale: Vale,
+}
+
+pub type Constantes {
+    suyas: List[Constante],
+    n: Nombres,
+    /// Por el número de su nombre, cuál es, contando desde 1.
+    cual: List[U32],
+}
+
+/// Lo que está mal en una constante, y en qué módulo.
+pub type Queja {
+    modulo: U64,
+    ficha: U32,
+    codigo: Text,
+    mensaje: Text,
+    arreglos: List[Arreglo],
+}
+
+/// Un lado de una cuenta. `escrito`: si está hecho solo de números escritos. Un entero de esos vale también de decimal.
+type Lado {
+    vale: Vale,
+    escrito: Bool,
+}
+
+type Calculo {
+    c: Constantes,
+    quejas: List[Queja],
+}
+
+/// Ninguna constante.
+pub fn nuevas() -> Constantes effects { alloc } { Constantes { suyas: [], n: nombres.nuevos(), cual: [] } }
+
+/// Apunta una. `bien`: si los nombres que usa lo están; si no, ya está dicho. De dos que se llaman igual vale la primera: que están repetidas lo dice el comprobador.
+pub fn declara(c: mut Constantes, nombre: Text, nodo: U32, modulo: U64, bien: Bool) effects { alloc } {
+    let x: U64 = nombres.numero(mut c.n, ref nombre);
+    while c.cual.len() <= x { c.cual.push(0); }
+    if c.cual[x] != 0 { return (); }
+    c.suyas.push(Constante { nombre, nodo, modulo, va: if bien { Va.Falta } else { Va.Hecha }, vale: Vale.Nada });
+    c.cual[x] = c.suyas.len();
+}
+
+/// Cuál es la que tiene ese nombre completo, contando desde 1, o 0.
+pub fn busca(c: mut Constantes, nombre: ref Text) -> U32 effects { alloc } {
+    let x: U64 = nombres.numero(mut c.n, ref nombre);
+    if x < c.cual.len() { c.cual[x] } else { 0 }
+}
+
+/// Si se ha podido saber lo que vale la `k`, contando desde 1.
+pub fn se_sabe(c: ref Constantes, k: U32) -> Bool { if let Vale.Nada = c.suyas[k - 1].vale { false } else { true } }
+
+/// Calcula todas, y dice las que están mal.
+pub fn calcula(suyas: mut Constantes, l: ref Leido) -> List[Queja] effects { alloc } {
+    let mut c = Calculo { c: nuevas(), quejas: [] };
+    c.c = suyas.copy();
+    for k in 0..c.c.suyas.len() { let _vale = de(mut c, ref l, k); }
+    let Calculo { c, quejas } = c;
+    suyas = c;
+    quejas
+}
+
+fn mal(
+    c: mut Calculo,
+    k: U64,
+    ficha: U32,
+    codigo: Text,
+    mensaje: Text,
+    arreglos: List[Arreglo],
+) -> Vale effects { alloc } {
+    c.quejas.push(Queja { modulo: c.c.suyas[k].modulo, ficha, codigo, mensaje, arreglos });
+    Vale.Nada
+}
+
+fn ficha(l: ref Leido, n: U32) -> U32 { l.arbol.nodos[n].ficha }
+
+/// Un tipo, como se escribe.
+fn escribe_tipo(l: ref Leido, n: U32) -> Text effects { alloc } {
+    let nodo = ref l.arbol.nodos[n];
+    if nodo.dato == 0 { return "()"; }
+    let mut da = l.fichas[nodo.ficha].texto.copy();
+    for k in 1..nodo.dato { da = da + "." + l.fichas[nodo.ficha + k * 2].texto; }
+    for k in 0..nodo.cuantos {
+        da = da + (if k == 0 { "[" } else { ", " }) + escribe_tipo(ref l, analizador.hijo(ref l.arbol, n, k));
+    }
+    if nodo.cuantos > 0 { da + "]" } else { da }
+}
+
+/// El sitio de un tipo entre los enteros, o 8 si no lo es.
+fn es_entero(tipo: ref Text) -> U32 effects { alloc } {
+    for k, t in enteros.tipos() { if t == tipo { return k; } }
+    enteros.cualquiera()
+}
+
+fn que_es(v: ref Vale) -> Text {
+    match v {
+        Vale.Nada => "",
+        Vale.Entero(_) => "un número entero",
+        Vale.Decimal(_) => "un número con decimales",
+        Vale.Logico(_) => "Bool",
+        Vale.Texto(_) => "Text",
+    }
+}
+
+fn en_decimal(n: ref Entero) -> F64 {
+    let x = n.m.to_f64();
+    if n.menos { -x } else { x }
+}
+
+/// Lo que vale la constante `k`.
+fn de(c: mut Calculo, l: ref Leido, k: U64) -> Vale effects { alloc } {
+    let nodo = c.c.suyas[k].nodo;
+    match c.c.suyas[k].va {
+        Va.Hecha => { return c.c.suyas[k].vale.copy(); },
+        Va.Dentro => {
+            let como = f"el valor de '{c.c.suyas[k].nombre}' depende de él mismo";
+            return mal(mut c, k, ficha(ref l, nodo), "E0714", como, []);
+        },
+        Va.Falta => {},
+    }
+    c.c.suyas[k].va = Va.Dentro;
+    let suyo = analizador.hijo(ref l.arbol, nodo, 1);
+    let valor = analizador.hijo(ref l.arbol, nodo, 2);
+    let t = escribe_tipo(ref l, suyo);
+    let da = if es_entero(ref t) < enteros.cualquiera() or t in ["F32", "F64", "Bool", "Text"] {
+        let Lado { vale: v, escrito } = calcula_uno(mut c, ref l, k, valor);
+        en_su_tipo(mut c, k, ficha(ref l, valor), t, v, escrito)
+    } else {
+        mal(mut c, k, ficha(ref l, suyo), "E0713", f"una constante es un número, un Bool o un Text, y {t} no lo es", [])
+    };
+    c.c.suyas[k].va = Va.Hecha;
+    c.c.suyas[k].vale = da.copy();
+    da
+}
+
+/// Lo que vale, en el tipo que se le ha escrito.
+fn en_su_tipo(c: mut Calculo, k: U64, f: U32, t: Text, v: Vale, escrito: Bool) -> Vale effects { alloc } {
+    let cual = es_entero(ref t);
+    match v {
+        Vale.Nada => { return v; },
+        Vale.Entero(n) => {
+            if cual < enteros.cualquiera() {
+                if enteros.cabe(ref n, cual) { return Vale.Entero(n.copy()); }
+                let como = f"{enteros.escribe(ref n)} no cabe en {t} ({enteros.rango(cual)})";
+                return mal(mut c, k, f, "E0707", como, []);
+            }
+            if t == "F64" and escrito { return Vale.Decimal(en_decimal(ref n)); }
+            if t == "F32" and escrito { return Vale.Decimal(en_decimal(ref n).to_f32().to_f64()); }
+        },
+        Vale.Decimal(x) => {
+            if t == "F64" { return Vale.Decimal(x); }
+            if t == "F32" {
+                let x = x.to_f32().to_f64();
+                if not finito(x) { return mal(mut c, k, f, "E0707", "no cabe en F32", []); }
+                return Vale.Decimal(x);
+            }
+        },
+        Vale.Logico(_) => { if t == "Bool" { return v; } },
+        Vale.Texto(_) => { if t == "Text" { return v; } },
+    }
+    let como = f"'{c.c.suyas[k].nombre}': se esperaba {t} y llega {que_es(ref v)}";
+    mal(mut c, k, f, "E0707", como, [])
+}
+
+fn finito(x: F64) -> Bool { x - x == 0.0 }
+
+fn nada() -> Lado { Lado { vale: Vale.Nada, escrito: false } }
+
+/// Lo que vale una expresión dentro de la constante `k`.
+fn calcula_uno(c: mut Calculo, l: ref Leido, k: U64, n: U32) -> Lado effects { alloc } {
+    let f = ficha(ref l, n);
+    let como = ref l.fichas[f].texto;
+    match analizador.forma(ref l.arbol, n) {
+        Forma.Entero => {
+            // Uno escrito cabe siempre: el léxico no deja pasar los que no.
+            let m = match enteros.lee(ref analizador.en_decimal(ref como), enteros.cualquiera()) {
+                Some(Ok(m)) => m,
+                _ => enteros.natural(0),
+            };
+            return Lado { vale: Vale.Entero(m), escrito: true };
+        },
+        Forma.Decimal => { return Lado { vale: Vale.Decimal(decimal.en_f64(ref como)), escrito: true }; },
+        Forma.Texto => {
+            let suya = l.arbol.nodos[n].dato;
+            return Lado { vale: Vale.Texto(l.fichas[suya].texto.copy()), escrito: true };
+        },
+        Forma.Logico => { return Lado { vale: Vale.Logico(como != "false"), escrito: true }; },
+        Forma.Variable => {
+            let otra = busca(mut c.c, ref como);
+            if otra != 0 { return Lado { vale: de(mut c, ref l, otra - 1), escrito: false }; }
+            let _mal = mal(mut c, k, f, "E0101", f"'{como}' no es una constante", []);
+            return nada();
+        },
+        Forma.Unario => {
+            if como == "-" {
+                let x = analizador.hijo(ref l.arbol, n, 0);
+                let suyo = calcula_uno(mut c, ref l, k, x);
+                return Lado { vale: negado(mut c, k, f, ficha(ref l, x), suyo.vale.copy()), escrito: suyo.escrito };
+            }
+        },
+        Forma.Binario => {
+            let op = llano.signo(ref l, n);
+            if op in ["+", "-", "*", "/", "%", "<<", ">>", "&", "|", "^"] {
+                let izq = calcula_uno(mut c, ref l, k, analizador.hijo(ref l.arbol, n, 0));
+                let der = calcula_uno(mut c, ref l, k, analizador.hijo(ref l.arbol, n, 1));
+                let escrito = izq.escrito and der.escrito;
+                return Lado { vale: cuenta(mut c, k, f, op, izq, der), escrito };
+            }
+        },
+        _ => {},
+    }
+    let _mal = mal(
+        mut c,
+        k,
+        f,
+        "E0713",
+        "el valor de una constante se calcula al compilar, y esto no se puede",
+        arregla(
+            "escribir_valor",
+            "usa números, textos, true, false, otras constantes y cuentas entre ellos (+ - * / % << >> & | ^)",
+        ),
+    );
+    nada()
+}
+
+fn negado(c: mut Calculo, k: U64, f: U32, suya: U32, v: Vale) -> Vale effects { alloc } {
+    match v {
+        Vale.Nada => Vale.Nada,
+        Vale.Entero(n) => { en_64(mut c, k, f, enteros.en(enteros.negado(ref n), enteros.cualquiera())) },
+        Vale.Decimal(x) => Vale.Decimal(-x),
+        _ => { mal(mut c, k, suya, "E0707", f"'-' necesita un número y llega {que_es(ref v)}", []) },
+    }
+}
+
+/// Un número entero, si no se sale de los que hay.
+fn en_64(c: mut Calculo, k: U64, f: U32, n: Result[Entero, Text]) -> Vale effects { alloc } {
+    match n {
+        Ok(n) => Vale.Entero(n.copy()),
+        Err(_) => { mal(mut c, k, f, "E0707", "esta cuenta no cabe en 64 bits", []) },
+    }
+}
+
+fn cuenta(c: mut Calculo, k: U64, f: U32, op: Text, izq: Lado, der: Lado) -> Vale effects { alloc } {
+    let Lado { vale: a, escrito: escrita_a } = izq;
+    let Lado { vale: b, escrito: escrita_b } = der;
+    match a {
+        Vale.Nada => { return Vale.Nada; },
+        Vale.Entero(x) => match b {
+            Vale.Nada => { return Vale.Nada; },
+            Vale.Entero(y) => { return de_enteros(mut c, k, f, op, ref x, ref y); },
+            Vale.Decimal(y) => { if escrita_a { return de_decimales(mut c, k, f, op, en_decimal(ref x), y); } },
+            _ => {},
+        },
+        Vale.Decimal(x) => match b {
+            Vale.Nada => { return Vale.Nada; },
+            Vale.Entero(y) => { if escrita_b { return de_decimales(mut c, k, f, op, x, en_decimal(ref y)); } },
+            Vale.Decimal(y) => { return de_decimales(mut c, k, f, op, x, y); },
+            _ => {},
+        },
+        _ => { if let Vale.Nada = b { return Vale.Nada; } },
+    }
+    mal(mut c, k, f, "E0707", f"'{op}' en una constante no va entre {que_es(ref a)} y {que_es(ref b)}", [])
+}
+
+fn de_enteros(c: mut Calculo, k: U64, f: U32, op: Text, a: ref Entero, b: ref Entero) -> Vale effects { alloc } {
+    if op in ["/", "%"] and b.m == 0 { return mal(mut c, k, f, "E0712", "dividir entre 0 falla siempre", []); }
+    if op in ["<<", ">>"] and not enteros.se_desplaza(ref b, enteros.cualquiera()) {
+        return mal(mut c, k, f, "E0708", f"desplazar {enteros.escribe(ref b)} se sale de los 64 bits", []);
+    }
+    if op in ["&", "|", "^"] and (a.menos or b.menos) {
+        return mal(mut c, k, f, "E0707", f"'{op}' en una constante no va con números negativos", []);
+    }
+    let da: Result[Entero, Text] = match op {
+        "&" => Ok(enteros.natural(a.m & b.m)),
+        "|" => Ok(enteros.natural(a.m | b.m)),
+        "^" => Ok(enteros.natural(a.m ^ b.m)),
+        ">>" => Ok(enteros.baja(ref a, b.m)),
+        // `a << b` es `a` por 2 elevado a `b`.
+        "<<" => { enteros.cuenta(2, ref a, ref enteros.natural(1 << b.m), enteros.cualquiera()) },
+        _ => {
+            let cual: U32 = match op {
+                "+" => 0,
+                "-" => 1,
+                "*" => 2,
+                "/" => 3,
+                _ => 4,
+            };
+            enteros.cuenta(cual, ref a, ref b, enteros.cualquiera())
+        },
+    };
+    en_64(mut c, k, f, da)
+}
+
+fn de_decimales(c: mut Calculo, k: U64, f: U32, op: Text, a: F64, b: F64) -> Vale effects { alloc } {
+    let da = match op {
+        "+" => a + b,
+        "-" => a - b,
+        "*" => a * b,
+        "/" => a / b,
+        _ => { return mal(mut c, k, f, "E0707", f"'{op}' solo va entre enteros", []); },
+    };
+    if finito(da) { Vale.Decimal(da) } else { mal(mut c, k, f, "E0707", "esta cuenta no da un número", []) }
+}
+
+// --- donde se usan ---
+
+/// Otra ficha en el sitio de la `f`, con otro texto.
+fn ficha_nueva(l: mut Leido, f: U32, texto: Text) -> U32 effects { alloc } {
+    let mut nueva = l.fichas[f].copy();
+    nueva.texto = texto;
+    l.fichas.push(nueva);
+    l.fichas.len() - 1
+}
+
+fn nodo_nuevo(l: mut Leido, forma: Forma, ficha: U32, dato: U32, hijos: List[U32]) -> U32 effects { alloc } {
+    let primero = l.arbol.hijos.len();
+    let cuantos = hijos.len();
+    l.arbol.hijos += hijos;
+    l.arbol.nodos.push(Nodo { forma, ficha, dato, primero, cuantos });
+    l.arbol.nodos.len() - 1
+}
+
+/// Un número escrito, con su menos si lo lleva.
+fn numero(l: mut Leido, f: U32, forma: Forma, menos: Bool, cifras: Text) -> U32 effects { alloc } {
+    if not menos {
+        let suya = ficha_nueva(mut l, f, cifras);
+        return nodo_nuevo(mut l, forma, suya, 0, []);
+    }
+    let signo = ficha_nueva(mut l, f, "-");
+    let suya = ficha_nueva(mut l, f, cifras);
+    let x = nodo_nuevo(mut l, forma, suya, 0, []);
+    nodo_nuevo(mut l, Forma.Unario, signo, 0, [x])
+}
+
+/// Hace de `n`, una variable, la constante `k`, contando desde 1: su tipo y su valor, como si se hubiera escrito ahí.
+pub fn pon_valor(l: mut Leido, c: ref Constantes, k: U32, n: U32) effects { alloc } {
+    let f = ficha(ref l, n);
+    let suya = ref c.suyas[k - 1];
+    let valor = match suya.vale {
+        Vale.Nada => { return (); },
+        Vale.Entero(x) => { numero(mut l, f, Forma.Entero, x.menos, x.m.to_text()) },
+        Vale.Decimal(x) => {
+            let como = x.to_text();
+            let menos = como.starts_with("-");
+            numero(mut l, f, Forma.Decimal, menos, if menos { (-x).to_text() } else { como })
+        },
+        Vale.Logico(si) => {
+            let suya = ficha_nueva(mut l, f, si.to_text());
+            nodo_nuevo(mut l, Forma.Logico, suya, 0, [])
+        },
+        Vale.Texto(t) => {
+            let suya = ficha_nueva(mut l, f, t.copy());
+            nodo_nuevo(mut l, Forma.Texto, suya, suya, [])
+        },
+    };
+    l.fichas[f].texto = suya.nombre.copy();
+    let tipo = analizador.hijo(ref l.arbol, suya.nodo, 1);
+    let primero = l.arbol.hijos.len();
+    l.arbol.hijos += [tipo, valor];
+    l.arbol.nodos[n] = Nodo { forma: Forma.Cte, ficha: f, dato: 0, primero, cuantos: 2 };
+}
+
+/// Hace de `n`, un patrón, el del valor de la constante `k`. `false` si lleva decimales, que ahí no valen.
+pub fn pon_patron(l: mut Leido, c: ref Constantes, k: U32, n: U32) -> Bool effects { alloc } {
+    let f = ficha(ref l, n);
+    let mut dato: U32 = 0;
+    let mut forma = Forma.PatronEntero;
+    let suya = match c.suyas[k - 1].vale {
+        Vale.Nada => { return true; },
+        Vale.Decimal(_) => { return false; },
+        Vale.Entero(x) => {
+            // El menos va en una ficha, y las cifras, en la siguiente.
+            if x.menos { dato = 1; }
+            let signo = if x.menos { ficha_nueva(mut l, f, "-") } else { 0 };
+            let cifras = ficha_nueva(mut l, f, x.m.to_text());
+            if x.menos { signo } else { cifras }
+        },
+        Vale.Logico(si) => {
+            forma = Forma.PatronLogico;
+            ficha_nueva(mut l, f, si.to_text())
+        },
+        Vale.Texto(t) => {
+            forma = Forma.PatronTexto;
+            ficha_nueva(mut l, f, t.copy())
+        },
+    };
+    l.arbol.nodos[n] = Nodo { forma, ficha: suya, dato, primero: 0, cuantos: 0 };
+    true
+}
+
+/// Lo que vale una constante, si es un número entero, escrito.
+pub fn en_cifras(c: ref Constantes, k: U32) -> Option[Text] effects { alloc } {
+    match c.suyas[k - 1].vale { Vale.Entero(n) => Some(enteros.escribe(ref n)), _ => None }
+}

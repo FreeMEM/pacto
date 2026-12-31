@@ -42,6 +42,18 @@ pub enum Item {
     Externa(Externa),
     /// `type X drop f;` en un bloque `extern`: un puntero del que solo se sabe cómo se cierra.
     Recurso(Recurso),
+    /// `const RELOJ: U64 = 3579545;`.
+    Const(Constante),
+}
+
+/// Una constante. Donde se usa queda su valor, un `ExprK::Cte` (ver `constantes.rs`).
+#[derive(Debug, Clone)]
+pub struct Constante {
+    pub nombre: String,
+    pub publica: bool,
+    pub tipo: Tipo,
+    pub valor: Expr,
+    pub pos: Pos,
 }
 
 /// Una función de una biblioteca de C. `f` es su firma, con el cuerpo vacío.
@@ -81,6 +93,7 @@ impl Item {
             Item::Enum(x) => &x.nombre,
             Item::Externa(x) => &x.f.nombre,
             Item::Recurso(x) => &x.nombre,
+            Item::Const(x) => &x.nombre,
         }
     }
 
@@ -92,6 +105,7 @@ impl Item {
             Item::Enum(x) => x.pos,
             Item::Externa(x) => x.f.pos,
             Item::Recurso(x) => x.pos,
+            Item::Const(x) => x.pos,
         }
     }
 
@@ -101,6 +115,7 @@ impl Item {
             Item::Registro(x) => x.publica,
             Item::Refinado(x) => x.publica,
             Item::Enum(x) => x.publica,
+            Item::Const(x) => x.publica,
             Item::Externa(_) | Item::Recurso(_) => false,
         }
     }
@@ -114,6 +129,7 @@ impl Item {
             Item::Enum(_) => "enum",
             Item::Externa(_) => "fn",
             Item::Recurso(_) => "resource",
+            Item::Const(_) => "const",
         }
     }
 }
@@ -287,6 +303,14 @@ pub fn bloque_sale(b: &Bloque) -> bool {
 }
 
 impl Expr {
+    /// Lo que vale una constante, o esto mismo.
+    pub fn escrito(&self) -> &Expr {
+        match &self.k {
+            ExprK::Cte { valor, .. } => valor,
+            _ => self,
+        }
+    }
+
     /// Si es el `match` en que se convierte un `f(x) in a..b`.
     pub fn es_in(&self) -> bool {
         matches!(&self.k, ExprK::Match { brazos, .. } if matches!(&brazos[..], [b] if matches!(&b.patron.k, PatronK::Bind(n) if n == "in")))
@@ -358,6 +382,8 @@ pub enum ExprK {
     Bool(bool),
     Unit,
     Var(String),
+    /// Una constante: su nombre, su tipo y su valor ya calculado, un literal. La escribe `modulos.rs`.
+    Cte { nombre: String, tipo: Tipo, valor: Box<Expr> },
     /// `old(expr)`; `id` distingue cada `old` para guardar su valor al entrar en la función.
     Old { expr: Box<Expr>, id: u32 },
     /// `ref lugar`: un préstamo de solo lectura guardado en una variable (solo como valor de un `let`).
@@ -392,6 +418,7 @@ impl ExprK {
             ExprK::Bool(_) => "bool",
             ExprK::Unit => "unit",
             ExprK::Var(_) => "var",
+            ExprK::Cte { .. } => "const",
             ExprK::Old { .. } => "old",
             ExprK::Ref(_) => "ref",
             ExprK::List(_) => "list",

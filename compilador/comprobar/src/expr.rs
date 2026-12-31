@@ -127,6 +127,7 @@ impl<'a> Comprobador<'a> {
             ExprK::Bool(_) => bool_t(),
             ExprK::Unit => Some(ty("()")),
             ExprK::Var(n) => self.x_var(n, e.pos, consume, returning),
+            ExprK::Cte { tipo, .. } => Some(from_node(tipo)),
             ExprK::Ref(x) => {
                 if !self.ctx().ref_ok {
                     self.err("E0403", "modo_de_paso", "'ref' solo va en un let (let x = ref lugar) o al devolver un préstamo con región", e.pos);
@@ -567,7 +568,7 @@ impl<'a> Comprobador<'a> {
         }
         // Al desplazar, el tipo lo pone lo que se desplaza; cuántos bits, un entero cualquiera.
         if op == "<<" || op == ">>" {
-            if let (Some(t), ExprK::Int(n)) = (&bl, &der.k)
+            if let (Some(t), ExprK::Int(n)) = (&bl, &der.escrito().k)
                 && let Some((_, max)) = crate::tipos::rango(&t.name) {
                     let bits = if t.name.starts_with('I') { 129 - max.leading_zeros() } else { 128 - max.leading_zeros() } as i128;
                     if *n >= bits {
@@ -577,7 +578,7 @@ impl<'a> Comprobador<'a> {
                 }
             return if bl.is_some() { bl } else { None };
         }
-        if (op == "/" || op == "%") && matches!(der.k, ExprK::Int(0)) {
+        if (op == "/" || op == "%") && matches!(der.escrito().k, ExprK::Int(0)) {
             self.err("E0712", "entre_cero", "dividir entre 0 falla siempre", pos);
         }
         for t in [&lt, &rt] {

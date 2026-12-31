@@ -168,7 +168,7 @@ impl Reglas<'_> {
 
     fn expr(&mut self, e: &Expr) {
         match &e.k {
-            ExprK::Int(_) | ExprK::Float(_) | ExprK::Str(_) | ExprK::Bool(_) | ExprK::Unit => {}
+            ExprK::Int(_) | ExprK::Float(_) | ExprK::Str(_) | ExprK::Bool(_) | ExprK::Unit | ExprK::Cte { .. } => {}
             ExprK::Var(n) => {
                 if self.es_con(n) {
                     let n = n.clone();

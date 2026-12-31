@@ -2,10 +2,12 @@ module propio.modulos level 1
 
 // Los programas de varios ficheros: sigue los `use` desde el de entrada, lee cada módulo una vez y lo junta todo en un solo
 // árbol. En él, lo que es de otro módulo lleva su nombre completo (`ejemplos.util.texto.dos_cifras`), escrito en su ficha, y
-// quien viene detrás no sabe de módulos. Es compilador/sintaxis/src/modulos.rs.
+// quien viene detrás no sabe de módulos. Aquí también se cambia cada constante por su valor. Es compilador/sintaxis/src/modulos.rs.
 
 use propio.analizador
 use propio.analizador.{Arbol, Forma, Leido, Nodo}
+use propio.constantes
+use propio.constantes.{Constantes, Queja}
 use propio.lexico
 use propio.lexico.{Arreglo, Fallo, arregla, con_riesgo}
 use propio.llano
@@ -39,6 +41,8 @@ pub type Programa {
     /// Lo que dice cada una.
     docs: List[Text],
     errores: List[Mal],
+    /// Por cada módulo, dónde empiezan las fichas que han puesto sus constantes. Van detrás de las de todos.
+    puestas: List[U64],
 }
 
 /// Los nombres que hay desde una ficha, con sus puntos.
@@ -299,6 +303,7 @@ pub fn carga(
         con_doc: [],
         docs: [],
         errores: [],
+        puestas: [],
     };
     match analizador.analiza(ref fuente) {
         Err(e) => { p.errores.push(Mal { fichero: 0, fallo: e }); },
@@ -308,8 +313,16 @@ pub fn carga(
     let raiz = raiz_de(ref entrada, ref p.modulos[0].nombre);
     let mut camino: List[U64] = [0];
     sigue(mut p, 0, mut camino, ref raiz, ref en, ref leer);
-    if p.modulos.len() == 1 or not p.errores.is_empty() { return p; }
+    if not p.errores.is_empty() or (p.modulos.len() == 1 and not hay_constantes(ref p)) { return p; }
     junta(p)
+}
+
+fn hay_constantes(p: ref Programa) -> Bool {
+    let suyas = analizador.hijo(ref p.l.arbol, p.modulos[0].raiz, 3);
+    for k in 0..p.l.arbol.nodos[suyas].cuantos {
+        if analizador.forma(ref p.l.arbol, analizador.hijo(ref p.l.arbol, suyas, k)) == Forma.Constante { return true; }
+    }
+    false
 }
 
 // --- los nombres completos ---
@@ -333,6 +346,9 @@ type Resuelve {
     de_entrada: List[U32],
     apartados: List[U32],
     aparte: Text,
+    cte: Constantes,
+    /// Si ya se sabe lo que valen.
+    calculadas: Bool,
 }
 
 /// Lo que hay en la posición de un nombre, o 0.
@@ -437,6 +453,44 @@ fn nombre_de_tipo(r: mut Resuelve, f: U32, partes: U64, donde: U32) effects { al
     }
 }
 
+/// Cuál es la constante que tiene ese nombre completo, contando desde 1, o 0. Mientras se calculan, ninguna; y la que está
+/// mal, tampoco.
+fn es_constante(r: mut Resuelve, como: ref Text) -> U32 effects { alloc } {
+    if not r.calculadas { return 0; }
+    let k = constantes.busca(mut r.cte, ref como);
+    if k != 0 and constantes.se_sabe(ref r.cte, k) { k } else { 0 }
+}
+
+/// `n` ya lleva su nombre completo: si es el de una constante, pasa a ser su valor.
+fn quiza_constante(r: mut Resuelve, n: U32) effects { alloc } {
+    let como = r.p.l.fichas[ficha(ref r, n)].texto.copy();
+    let k = es_constante(mut r, ref como);
+    if k != 0 { constantes.pon_valor(mut r.p.l, ref r.cte, k, n); }
+}
+
+/// Un `RELOJ()`, si `como` es el nombre completo de una constante.
+fn no_se_llama(r: mut Resuelve, como: Text, f: U32) effects { alloc } {
+    if es_constante(mut r, ref como) == 0 { return; }
+    mal(
+        mut r,
+        "E0101",
+        f"'{como}' es una constante, no una función",
+        f,
+        arregla("quitar_parentesis", f"escribe {como}, sin paréntesis"),
+    );
+}
+
+/// `Array[U8, LARGO]`: el tamaño pasa a ser su número. `n`: lo que se ha escrito ahí.
+fn tamano_de_array(r: mut Resuelve, n: U32) effects { alloc } {
+    let f = ficha(ref r, n);
+    let como = puntos(ref r.p.l, f, r.p.l.arbol.nodos[n].dato);
+    let k = es_constante(mut r, ref como);
+    if k == 0 { return; }
+    let Some(cifras) = constantes.en_cifras(ref r.cte, k) else { return; };
+    r.p.l.fichas[f].texto = cifras;
+    r.p.l.arbol.nodos[n].dato = 1;
+}
+
 /// Un tipo escrito, con los que lleva. El nodo 0 es que no hay.
 fn tipo(r: mut Resuelve, n: U32) effects { alloc } {
     if n == 0 { return; }
@@ -450,7 +504,11 @@ fn tipo(r: mut Resuelve, n: U32) effects { alloc } {
     nombre_de_tipo(mut r, f, partes, f);
     for k in 0..cuantos(ref r, n) {
         let suyo = hijo(ref r, n, k);
+        // El tamaño de una genérica (`N: Size`) no es una constante, aunque haya una que se llame igual.
+        let como = nombre(mut r, ficha(ref r, suyo));
+        let es_param = r.p.l.arbol.nodos[suyo].dato == 1 and r.tipos.contains(como);
         tipo(mut r, suyo);
+        if k == 1 and not es_param and r.p.l.fichas[f].texto == "Array" { tamano_de_array(mut r, suyo); }
     }
 }
 
@@ -499,7 +557,7 @@ fn declaracion(r: mut Resuelve, n: U32) effects { alloc } {
     let modulo = r.p.modulos[r.cual].nombre.copy();
     r.aparte = modulo + "." + nombre_escrito(ref r.p.l, n);
     let que = forma(ref r, n);
-    if que == Forma.Recurso { return; }
+    if que in [Forma.Recurso, Forma.Constante] { return; }
     if que in [Forma.Funcion, Forma.Registro, Forma.Enumeracion] {
         let suyos = hijo(ref r, n, 1);
         for k in 0..cuantos(ref r, suyos) {
@@ -576,8 +634,37 @@ fn bloque(r: mut Resuelve, n: U32) effects { alloc } {
     olvida(mut r, antes);
 }
 
+/// La constante que nombra un patrón, `RELOJ` o `chip.RELOJ`, contando desde 1. 0 si no es una.
+fn constante_en_patron(r: mut Resuelve, n: U32) -> U32 effects { alloc } {
+    let f = ficha(ref r, n);
+    let partes = r.p.l.arbol.nodos[n].dato;
+    if cuantos(ref r, n) > 0 or partes > 2 { return 0; }
+    let x = nombre(mut r, f);
+    if partes == 1 {
+        let m = en(ref r.vistos, x);
+        if m == 0 or r.locales.contains(x) { return 0; }
+        let suyo = completo(ref r, m, ref r.p.l.fichas[f].texto);
+        return es_constante(mut r, ref suyo);
+    }
+    let m = en(ref r.alias, x);
+    if m == 0 { return 0; }
+    let suyo = completo(ref r, m, ref r.p.l.fichas[f + 2].texto);
+    let k = es_constante(mut r, ref suyo);
+    if k != 0 and se_puede(mut r, m, f + 2, f) { k } else { 0 }
+}
+
 fn patron(r: mut Resuelve, n: U32) effects { alloc } {
     let f = ficha(ref r, n);
+    if forma(ref r, n) == Forma.PatronVariante {
+        let k = constante_en_patron(mut r, n);
+        if k != 0 {
+            if not constantes.pon_patron(mut r.p.l, ref r.cte, k, n) {
+                let como = r.p.l.fichas[f + (r.p.l.arbol.nodos[n].dato - 1) * 2].texto.copy();
+                mal(mut r, "E0713", f"'{como}' lleva decimales: no vale como caso de un match", f, []);
+            }
+            return;
+        }
+    }
     if forma(ref r, n) == Forma.PatronNombre { declara(mut r, f, f); }
     if forma(ref r, n) == Forma.PatronVariante {
         let partes: U64 = r.p.l.arbol.nodos[n].dato;
@@ -613,7 +700,36 @@ fn expresion(r: mut Resuelve, n: U32) effects { alloc } {
             let m = en(ref r.vistos, x);
             if r.locales.contains(x) { return; }
             // Un tamaño se usa como una variable.
-            if r.apartados.contains(x) { aparta(mut r, f); } else if m != 0 { completa(mut r, m, f); }
+            if r.apartados.contains(x) {
+                aparta(mut r, f);
+            } else if m != 0 {
+                completa(mut r, m, f);
+                quiza_constante(mut r, n);
+            }
+        },
+        // Una que ya se ha puesto: en `x += 1`, la `x` está dos veces en el árbol.
+        Forma.Cte => {},
+        Forma.Llamada => {
+            let quien = hijo(ref r, n, 0);
+            let g = ficha(ref r, quien);
+            let x = nombre(mut r, g);
+            let m = en(ref r.vistos, x);
+            let mut k: U32 = 0;
+            if forma(ref r, quien) == Forma.Variable and m != 0 and not r.locales.contains(x) {
+                let como = completo(ref r, m, ref r.p.l.fichas[g].texto);
+                k = es_constante(mut r, ref como);
+                if k != 0 { no_se_llama(mut r, como, f); }
+            }
+            hijos(mut r, n, if k == 0 { 0 } else { 1 });
+        },
+        Forma.Asigna => {
+            hijos(mut r, n, 0);
+            let destino = hijo(ref r, n, 0);
+            if forma(ref r, destino) == Forma.Cte {
+                let g = ficha(ref r, destino);
+                let como = r.p.l.fichas[g].texto.copy();
+                mal(mut r, "E0401", f"'{como}' es una constante: no cambia nunca", g, []);
+            }
         },
         // `texto.f(x)` es una llamada a `ejemplos.util.texto.f`.
         Forma.Metodo => {
@@ -625,6 +741,8 @@ fn expresion(r: mut Resuelve, n: U32) effects { alloc } {
                 let quien = ficha(ref r, de);
                 r.p.l.fichas[quien].texto = completo(ref r, m, ref r.p.l.fichas[suyo].texto);
                 r.p.l.arbol.nodos[n].forma = Forma.Llamada;
+                let como = r.p.l.fichas[quien].texto.copy();
+                no_se_llama(mut r, como, f);
             }
             hijos(mut r, n, 1);
         },
@@ -639,6 +757,7 @@ fn expresion(r: mut Resuelve, n: U32) effects { alloc } {
                 r.p.l.fichas[f].texto = completo(ref r, m, ref r.p.l.fichas[suyo].texto);
                 r.p.l.arbol.nodos[n].forma = Forma.Variable;
                 r.p.l.arbol.nodos[n].cuantos = 0;
+                quiza_constante(mut r, n);
             }
         },
         Forma.RegistroDado => {
@@ -726,6 +845,8 @@ fn junta(p: Programa) -> Programa effects { alloc } {
         de_entrada: [],
         apartados: [],
         aparte: "",
+        cte: constantes.nuevas(),
+        calculadas: false,
     };
     let mut cosas: List[List[U32]] = [];
     for k in 0..r.p.modulos.len() {
@@ -735,18 +856,46 @@ fn junta(p: Programa) -> Programa effects { alloc } {
         for n in suyas {
             let f = ficha(ref r, hijo(ref r, n, 0));
             let x = nombre(mut r, f);
-            if k == 0 and forma(ref r, n) != Forma.Funcion { r.de_entrada.push(x); }
+            if k == 0 and forma(ref r, n) not in [Forma.Funcion, Forma.Constante] { r.de_entrada.push(x); }
             pon(mut tabla, x, if r.p.l.arbol.nodos[n].dato == 1 { 2 } else { 1 });
         }
         r.tablas.push(tabla);
         cosas.push(suyas);
     }
+    // Lo que ve cada módulo y sus constantes, que hacen falta para lo demás.
+    let mut alias: List[List[U32]] = [];
+    let mut vistos: List[List[U32]] = [];
     for k in 0..r.p.modulos.len() {
         r.cual = k;
         r.alias = [];
         r.vistos = [];
         for x in 0..r.tablas[k].len() { r.vistos.push(if r.tablas[k][x] == 0 { 0 } else { k + 1 }); }
         usos(mut r, r.p.modulos[k].raiz);
+        for n in cosas[k] {
+            if forma(ref r, n) != Forma.Constante { continue; }
+            r.tipos = [];
+            r.apartados = [];
+            let antes = r.p.errores.len();
+            let suyo = hijo(ref r, n, 1);
+            tipo(mut r, suyo);
+            let valor = hijo(ref r, n, 2);
+            expresion(mut r, valor);
+            let como = completo(ref r, k + 1, ref nombre_escrito(ref r.p.l, n));
+            constantes.declara(mut r.cte, como, n, k, r.p.errores.len() == antes);
+        }
+        alias.push(r.alias.copy());
+        vistos.push(r.vistos.copy());
+    }
+    for q in constantes.calcula(mut r.cte, ref r.p.l) {
+        let Queja { modulo, ficha: f, codigo, mensaje, arreglos } = q.copy();
+        pon_error(mut r.p, modulo, f, codigo, mensaje, arreglos);
+    }
+    r.calculadas = true;
+    for k in 0..r.p.modulos.len() {
+        r.cual = k;
+        r.alias = alias[k].copy();
+        r.vistos = vistos[k].copy();
+        r.p.puestas.push(r.p.l.fichas.len());
         for n in cosas[k] {
             declaracion(mut r, n);
             let f = ficha(ref r, hijo(ref r, n, 0));
@@ -765,6 +914,8 @@ fn junta(p: Programa) -> Programa effects { alloc } {
         de_entrada: _,
         apartados: _,
         aparte: _,
+        cte: _,
+        calculadas: _,
     } = r;
     p
 }

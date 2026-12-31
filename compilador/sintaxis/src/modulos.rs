@@ -2,10 +2,13 @@
 //! todo en un solo `Programa`, con los nombres de los demás módulos completos (`ejemplos.util.texto.dos_cifras`). El
 //! comprobador, la MIR, el intérprete y LLVM trabajan después sobre ese programa como si fuera de un fichero.
 //!
-//! Un programa sin `use` sale tal cual: ni un nombre ni una posición cambian.
+//! Aquí también se cambia cada constante por su valor (`constantes.rs`).
+//!
+//! Un programa sin `use` ni constantes sale tal cual: ni un nombre ni una posición cambian.
 
 use crate::analizar::analizar_fichero;
 use crate::ast::*;
+use crate::constantes::{self, Constantes};
 use crate::{Arreglo, Diag, Pos};
 use std::collections::{HashMap, HashSet};
 
@@ -33,7 +36,7 @@ pub fn cargar(entrada: &str, fuente: String, leer: &dyn Fn(&str) -> Result<Strin
         Err(e) => return Cargado { prog: None, ficheros, errores: vec![e] },
     };
     ficheros[0].modulo = prog.nombre.clone();
-    if prog.usos.is_empty() {
+    if prog.usos.is_empty() && !prog.items.iter().any(|i| matches!(i, Item::Const(_))) {
         return Cargado { prog: Some(prog), ficheros, errores: vec![] };
     }
     let raiz = raiz_de(entrada, &prog.nombre);
@@ -162,9 +165,12 @@ fn juntar(mods: Vec<Programa>) -> Result<Programa, Vec<Diag>> {
     let mut items = Vec::new();
     let (nombre, nivel, pos) = (mods[0].nombre.clone(), mods[0].nivel, mods[0].pos);
     let mut usos0 = Vec::new();
-    for (i, m) in mods.into_iter().enumerate() {
+    let hechas: Constantes;
+    let mut suyas = Vec::new();
+    let mut listos = Vec::new();
+    for mut m in mods {
         let propia = &tablas[&m.nombre];
-        let mut r = Resolver { nombres: HashMap::new(), alias: HashMap::new(), tablas: &tablas, locales: vec![], tipos: vec![], apartados: HashMap::new(), errores: vec![] };
+        let mut r = Resolver { nombres: HashMap::new(), alias: HashMap::new(), tablas: &tablas, constantes: None, locales: vec![], tipos: vec![], apartados: HashMap::new(), errores: vec![] };
         for (corto, (completo, _)) in propia {
             r.nombres.insert(corto.clone(), completo.clone());
         }
@@ -197,6 +203,20 @@ fn juntar(mods: Vec<Programa>) -> Result<Programa, Vec<Diag>> {
                 }
             }
         }
+        for it in &mut m.items {
+            if let Item::Const(c) = it {
+                let antes = r.errores.len();
+                r.constante(c);
+                suyas.push((propia[&c.nombre].0.clone(), c.clone(), r.errores.len() == antes));
+            }
+        }
+        errores.append(&mut r.errores);
+        listos.push((m, r));
+    }
+    hechas = constantes::calcula(suyas, &mut errores);
+    for (i, (m, mut r)) in listos.into_iter().enumerate() {
+        let propia = &tablas[&m.nombre];
+        r.constantes = Some(&hechas);
         for mut it in m.items {
             r.apartados.clear();
             if i > 0 {
@@ -228,6 +248,7 @@ fn renombrar(it: &mut Item, completo: &str) {
         Item::Enum(x) => &mut x.nombre,
         Item::Externa(x) => &mut x.f.nombre,
         Item::Recurso(x) => &mut x.nombre,
+        Item::Const(x) => &mut x.nombre,
     };
     *n = completo.to_string();
 }
@@ -253,6 +274,8 @@ struct Resolver<'a> {
     /// Alias de módulo (`texto`) → nombre del módulo.
     alias: HashMap<String, String>,
     tablas: &'a HashMap<String, Tabla>,
+    /// Lo que vale cada constante, por su nombre completo. `None` mientras se están calculando.
+    constantes: Option<&'a Constantes>,
     locales: Vec<HashSet<String>>,
     /// Los parámetros de tipo de lo que se está mirando (F8): no son nombres de ningún módulo.
     tipos: Vec<String>,
@@ -343,6 +366,31 @@ impl Resolver<'_> {
         for a in &mut t.args {
             self.tipo(a);
         }
+        // `Array[U8, LARGO]`. El tamaño de una genérica (`N: Size`) no es una constante, aunque haya una que se llame igual.
+        if t.nombre == "Array"
+            && let [_, n] = &mut t.args[..]
+            && !self.tipos.contains(&n.nombre)
+            && let Some(v) = self.constantes.and_then(|c| c.get(&n.nombre)).and_then(|c| c.entero())
+        {
+            n.nombre = v.to_string();
+        }
+    }
+
+    fn constante(&mut self, c: &mut Constante) {
+        self.tipos.clear();
+        self.tipo(&mut c.tipo);
+        self.expr(&mut c.valor);
+    }
+
+    /// Si `n`, un nombre completo, es el de una constante.
+    fn es_constante(&self, n: &str) -> bool {
+        self.constantes.is_some_and(|c| c.contains_key(n))
+    }
+
+    /// Lo que vale la constante `n`, si lo es, escrito en `pos`.
+    fn valor_de(&self, n: &str, pos: Pos) -> Option<ExprK> {
+        let c = self.constantes?.get(n)?;
+        Some(ExprK::Cte { nombre: n.to_string(), tipo: c.tipo.clone(), valor: Box::new(c.escrita(pos)) })
     }
 
     fn item(&mut self, it: &mut Item) {
@@ -368,7 +416,7 @@ impl Resolver<'_> {
                 }
                 self.tipo(&mut x.f.ret);
             }
-            Item::Recurso(_) => {}
+            Item::Recurso(_) | Item::Const(_) => {}
             Item::Registro(r) => {
                 for c in &mut r.campos {
                     self.tipo(&mut c.tipo);
@@ -418,6 +466,9 @@ impl Resolver<'_> {
                 }
                 Stmt::Assign { destino, valor, .. } => {
                     self.expr(destino);
+                    if let ExprK::Cte { nombre, .. } = &destino.k {
+                        self.errores.push(Diag::nuevo("E0401", "asignacion_inmutable", format!("'{nombre}' es una constante: no cambia nunca"), destino.pos));
+                    }
                     self.expr(valor);
                 }
                 Stmt::Return { valor, .. } => {
@@ -441,7 +492,16 @@ impl Resolver<'_> {
                 let n = n.clone();
                 self.declarar(&n, p.pos);
             }
-            PatronK::Variant { enumeracion, subs, .. } => {
+            PatronK::Variant { enumeracion, nombre, subs } => {
+                if subs.is_empty()
+                    && let Some(c) = self.constante_en_patron(enumeracion.as_deref(), nombre, p.pos)
+                {
+                    match c.literal() {
+                        Some(l) => p.k = PatronK::Lit(l),
+                        None => self.errores.push(Diag::nuevo("E0713", "valor_de_constante", format!("'{nombre}' lleva decimales: no vale como caso de un match"), p.pos)),
+                    }
+                    return;
+                }
                 if let Some(e) = enumeracion {
                     self.nombre_tipo(e, p.pos);
                 }
@@ -454,11 +514,35 @@ impl Resolver<'_> {
         }
     }
 
+    /// La constante que nombra un patrón, `RELOJ` o `chip.RELOJ`, si lo es.
+    fn constante_en_patron(&mut self, de: Option<&str>, n: &str, pos: Pos) -> Option<&constantes::Hecha> {
+        let completo = match de {
+            None if self.local(n) => return None,
+            None => self.nombres.get(n)?.clone(),
+            Some(a) => {
+                let modulo = self.alias.get(a)?;
+                if !self.es_constante(&self.tablas[modulo].get(n)?.0) {
+                    return None;
+                }
+                self.de_modulo(a, n, pos)?
+            }
+        };
+        self.constantes?.get(&completo)
+    }
+
     /// `alias` si `e` es el nombre de un módulo usado y no una variable.
     fn alias_de(&self, e: &Expr) -> Option<String> {
         match &e.k {
             ExprK::Var(a) if !self.local(a) && self.alias.contains_key(a) => Some(a.clone()),
             _ => None,
+        }
+    }
+
+    /// Un `RELOJ()`, si `n` es el nombre completo de una constante.
+    fn no_se_llama(&mut self, n: &str, pos: Pos) {
+        if self.es_constante(n) {
+            self.errores.push(Diag::nuevo("E0101", "nombre_no_definido", format!("'{n}' es una constante, no una función"), pos)
+                .con(vec![Arreglo::nuevo("quitar_parentesis", format!("escribe {n}, sin paréntesis"))]));
         }
     }
 
@@ -475,6 +559,7 @@ impl Resolver<'_> {
                 self.expr(&mut x.expr);
             }
             if let Some(c) = completo {
+                self.no_se_llama(&c, pos);
                 e.k = ExprK::Call { callee: Box::new(Expr { k: ExprK::Var(c), pos: recv.pos }), args };
             }
             return;
@@ -485,7 +570,7 @@ impl Resolver<'_> {
         {
             let n = nombre.clone();
             if let Some(c) = self.de_modulo(&a, &n, pos) {
-                e.k = ExprK::Var(c);
+                e.k = self.valor_de(&c, pos).unwrap_or(ExprK::Var(c));
             }
             return;
         }
@@ -501,8 +586,12 @@ impl Resolver<'_> {
                     && let Some(c) = self.nombres.get(n.as_str())
                 {
                     *n = c.clone();
+                    if let Some(k) = self.valor_de(n, pos) {
+                        e.k = k;
+                    }
                 }
             }
+            ExprK::Cte { .. } => {}
             ExprK::Old { expr, .. } | ExprK::Ref(expr) | ExprK::Try(expr) | ExprK::Unary { expr, .. } => self.expr(expr),
             ExprK::List(v) => {
                 for x in v {
@@ -529,7 +618,10 @@ impl Resolver<'_> {
                 }
             }
             ExprK::Call { callee, args } => {
-                self.expr(callee);
+                match &callee.k {
+                    ExprK::Var(n) if !self.local(n) && let Some(c) = self.nombres.get(n.as_str()) && self.es_constante(c) => self.no_se_llama(&c.clone(), pos),
+                    _ => self.expr(callee),
+                }
                 for x in args {
                     self.expr(&mut x.expr);
                 }

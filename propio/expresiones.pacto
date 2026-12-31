@@ -778,6 +778,10 @@ fn da(c: mut Comprobador, n: U32, consume: Bool, vuelve: Bool) -> U32 effects { 
         Forma.Logico => c.t.b.logico,
         Forma.Unidad => c.t.b.unidad,
         Forma.Variable => variable(mut c, n, consume, vuelve),
+        Forma.Cte => {
+            let suyo = hijo(ref c, n, 0);
+            tipo_en(mut c, suyo)
+        },
         Forma.Presta => {
             let x = hijo(ref c, n, 0);
             if not c.d.vale_ref {
@@ -1069,13 +1073,14 @@ fn binaria(c: mut Comprobador, n: U32) -> U32 effects { alloc } {
     if es_decimal(ref c, bl) or es_decimal(ref c, br) { return con_decimales(mut c, ref op, bl, br, f); }
     // Al desplazar, el tipo lo pone lo que se desplaza; cuántos bits, un entero cualquiera.
     if op in ["<<", ">>"] {
-        if bl != 0 and forma(ref c, der) == Forma.Entero and tipos.es_entero(ref c.t, tipos.nombre(ref c.t, bl)) {
+        let suyo = base.sin_constante(ref c, der);
+        if bl != 0 and forma(ref c, suyo) == Forma.Entero and tipos.es_entero(ref c.t, tipos.nombre(ref c.t, bl)) {
             let como = texto(ref c, tipos.nombre(ref c.t, bl));
             let bits = if como in ["U8", "I8"] { "8" }
                 else if como in ["U16", "I16"] { "16" }
                 else if como in ["U32", "I32"] { "32" }
                 else { "64" };
-            let cuanto = analizador.en_decimal(ref c.l.fichas[fd].texto);
+            let cuanto = analizador.en_decimal(ref c.l.fichas[ficha(ref c, suyo)].texto);
             if no_pasa(ref bits, ref cuanto) {
                 mal_con(
                     mut c,
@@ -1088,8 +1093,9 @@ fn binaria(c: mut Comprobador, n: U32) -> U32 effects { alloc } {
         }
         return bl;
     }
-    if op in ["/", "%"] and forma(ref c, der) == Forma.Entero {
-        if analizador.en_decimal(ref c.l.fichas[fd].texto) == "0" {
+    let suyo = base.sin_constante(ref c, der);
+    if op in ["/", "%"] and forma(ref c, suyo) == Forma.Entero {
+        if analizador.en_decimal(ref c.l.fichas[ficha(ref c, suyo)].texto) == "0" {
             mal(mut c, "E0712", "dividir entre 0 falla siempre", f);
         }
     }
@@ -1982,7 +1988,9 @@ fn argumento(c: mut Comprobador, arg: U32, modo: U32, que: ref Text, antes: U64,
     if raiz(ref c, x) == 0 or suyo == analizador.modo_ref() and propiedad.la_de(mut c, x).is_none() {
         // Un literal de texto se presta para leer: está en memoria estática y no es de nadie.
         let cual = forma(ref c, x);
-        if suyo == analizador.modo_ref() and cual == Forma.Texto { return mira(mut c, x); }
+        if suyo == analizador.modo_ref() and forma(ref c, base.sin_constante(ref c, x)) == Forma.Texto {
+            return mira(mut c, x);
+        }
         let guarda = "guárdalo antes en una variable: let t = …;";
         // Algo recién hecho se presta como si antes se guardara en una variable, que muere al acabar la sentencia.
         if suyo == analizador.modo_ref() {
@@ -2413,7 +2421,10 @@ fn metodo(c: mut Comprobador, n: U32) -> U32 effects { alloc } {
         if not se_puede and pide_param(mut c, r, que, f) and suelto { return 0; }
     }
     let es_texto = b != 0 and tipos.nombre(ref c.t, b) == c.t.s.texto;
-    if es_texto and propiedad.da_vista(ref m) and forma(ref c, de) != Forma.Texto and raiz(ref c, de) == 0 {
+    if es_texto
+            and propiedad.da_vista(ref m)
+            and forma(ref c, base.sin_constante(ref c, de)) != Forma.Texto
+            and raiz(ref c, de) == 0 {
         if vista_de(mut c, de).is_none() {
             let donde = ficha(ref c, de);
             mal_con(

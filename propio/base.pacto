@@ -148,6 +148,8 @@ pub type Comprobador {
     tipo_de: List[U32],
     /// La primera ficha de cada fichero, y los que tienen un bloque extern con algo.
     empieza: List[U64],
+    /// Cuántos ficheros hay. En `empieza` van después, otra vez por cada uno, las fichas de sus constantes.
+    ficheros: U64,
     con_extern: List[U64],
     /// Si se comprueban los contratos: no, en un programa de nivel 0.
     con_contratos: Bool,
@@ -163,7 +165,12 @@ pub type Comprobador {
 pub fn fichero(c: ref Comprobador, f: U32) -> U64 {
     let mut k = c.empieza.len() - 1;
     while c.empieza[k] > f { k -= 1; }
-    k
+    k % c.ficheros
+}
+
+/// Lo que vale una constante, o la expresión misma.
+pub fn sin_constante(c: ref Comprobador, n: U32) -> U32 {
+    if forma(ref c, n) == Forma.Cte { hijo(ref c, n, 1) } else { n }
 }
 
 /// Si el fichero de una ficha habla con C.
@@ -267,7 +274,7 @@ pub fn es_forma(c: ref Comprobador, nombre: U32, f: Forma) -> Bool {
 /// Si es un tipo del programa: un registro, una enumeración, uno con condición o un recurso.
 pub fn es_tipo(c: ref Comprobador, nombre: U32) -> Bool {
     let n = declarada(ref c, nombre);
-    tipos.es_del_preludio(ref c.t, nombre) or n != 0 and forma(ref c, n) != Forma.Funcion
+    tipos.es_del_preludio(ref c.t, nombre) or n != 0 and forma(ref c, n) not in [Forma.Funcion, Forma.Constante]
 }
 
 /// La lista de sus parámetros de tipo, o 0. Las regiones de una función también van en ella.

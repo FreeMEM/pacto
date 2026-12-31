@@ -2,6 +2,7 @@
 
 pub mod analizar;
 pub mod ast;
+mod constantes;
 pub mod formato;
 pub mod lexico;
 pub mod modulos;
