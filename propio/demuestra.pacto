@@ -505,11 +505,14 @@ fn poda(
     }
     // Una variable que guarda una cuenta de cosas vivas sigue sirviendo de nombre para esa cuenta. Se repite porque una cuenta
     // puede usar otra: `izq + t`, con `t = 2 * ancho`.
+    let nombra = dan_nombre(ref m, mut e, ref bits);
     let mut cambia = true;
     while cambia {
         cambia = false;
-        for g in e.guardan {
-            if hechos.esta(ref bits, g.x) or not vive(ref bits, g.a) or not vive(ref bits, g.b) { continue; }
+        for k, g in e.guardan {
+            if not nombra[k] or hechos.esta(ref bits, g.x) or not vive(ref bits, g.a) or not vive(ref bits, g.b) {
+                continue;
+            }
             apunta(mut bits, g.x);
             cambia = true;
         }
@@ -532,6 +535,50 @@ fn poda(
         if hechos.esta(ref bits, g.x) and vive(ref bits, g.a) and vive(ref bits, g.b) { guardan.push(g.copy()); }
     }
     e.guardan = guardan;
+}
+
+/// De cada variable que guarda una cuenta, si es la que le da nombre. Con una por cuenta basta: una viva o, si no hay, la
+/// primera. Con cien `l[k & 7]` seguidos habría cien, y todo lo que se sabe entre ellas. Las cuentas que usan otra pasan a
+/// usar la que da nombre, y así pueden quedar dos iguales.
+fn dan_nombre(m: ref Mir, e: mut Estado, bits: ref List[U64]) -> List[Bool] effects { alloc } {
+    let mut cual: List[U64] = [];
+    let mut cambia = true;
+    while cambia {
+        cambia = false;
+        cual = [];
+        for k, g in e.guardan {
+            let mut mejor = k;
+            for j, h in e.guardan {
+                if h.op != g.op or not mismo(ref m, h.a, g.a) or not mismo(ref m, h.b, g.b) { continue; }
+                if antes(h.x, e.guardan[mejor].x, ref bits) { mejor = j; }
+            }
+            cual.push(mejor);
+        }
+        for k in 0..e.guardan.len() {
+            let una = su_nombre(ref e, e.guardan[k].a, ref cual, ref bits);
+            let otra = su_nombre(ref e, e.guardan[k].b, ref cual, ref bits);
+            if una == e.guardan[k].a and otra == e.guardan[k].b { continue; }
+            e.guardan[k].a = una;
+            e.guardan[k].b = otra;
+            cambia = true;
+        }
+    }
+    let mut da: List[Bool] = [];
+    for k, j in cual { da.push(j == k); }
+    da
+}
+
+/// Si `x` da mejor nombre que `y` a una cuenta: vive e `y` no, o va antes.
+fn antes(x: U32, y: U32, bits: ref List[U64]) -> Bool {
+    let vive = hechos.esta(ref bits, x);
+    if vive != hechos.esta(ref bits, y) { vive } else { x < y }
+}
+
+/// La que da nombre a la cuenta que guarda `t`, si `t` ya no vive y guarda alguna; si no, `t`.
+fn su_nombre(e: ref Estado, t: U32, cual: ref List[U64], bits: ref List[U64]) -> U32 {
+    if t >= desde_numeros() or t & 1 == 1 or hechos.esta(ref bits, t >> 1) { return t; }
+    for k, g in e.guardan { if g.x == t >> 1 { return e.guardan[cual[k]].x * 2; } }
+    t
 }
 
 fn poda_lado(

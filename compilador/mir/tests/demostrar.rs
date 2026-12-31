@@ -360,3 +360,20 @@ fn distinto_de_un_extremo_lo_corre_uno() {
         assert_eq!(en_ocho(cuerpo), [donde], "{cuerpo}");
     }
 }
+
+/// De una cuenta repetida se guarda un solo nombre, y las que se apoyan en ella se siguen reconociendo.
+#[test]
+fn una_cuenta_repetida_se_reconoce() {
+    let f = |cuerpo: &str| {
+        let (m, _) = tras(&format!("module t\nfn f(d: ref List[U64], p: U64, n: U64) -> U64 {{\n    let mut s: U64 = 0;\n    if p > 1000 or n > 1000 {{ return 0; }}\n    {cuerpo}\n    s\n}}\nfn main() {{}}\n"));
+        funcion(&m, "f").matches("check").count()
+    };
+    let hasta = "let h = if p + 16 + n < d.len() { p + 16 + n } else { d.len() }; for i in p + 16..h { s = d[i]; }";
+    assert_eq!(f(hasta), 0);
+    assert_eq!(f(&format!("if p + 16 >= d.len() {{ return 1; }} if d[p + 16] == 3 {{ s = 2; }} {hasta}")), 0);
+    assert_eq!(f(&format!("let mut k: U64 = 0; while p + 16 < d.len() and k < 9 {{ k += 1; if d[p + 16] == k {{ continue; }} {hasta} }}")), 0);
+    // Dos cuentas parecidas no se confunden, aunque de una quede el nombre y de la otra no.
+    assert_eq!(f("if (p & 7) + 2 < 5 { s = 1; } if (p & 7) + 1 + n < d.len() { s = d[(p & 7) + 2 + n]; }"), 1);
+    // Si una de las dos partes ha cambiado, ya no es la misma cuenta.
+    assert_eq!(f("let mut q = p; if q + 16 + n < d.len() { q += 1; s = d[q + 16 + n]; }"), 1);
+}

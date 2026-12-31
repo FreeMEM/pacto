@@ -869,6 +869,8 @@ fn enormes(n: usize) -> Vec<(&'static str, String)> {
         ("for", hace("", &|k| format!("    for i in 0..l.len() {{ s = s +% l[i] * {k}; }}\n"))),
         ("let", hace("    let x0 = s;\n", &|k| format!("    let x{k} = x{} +% {k};\n", k - 1))),
         ("la misma cuenta", hace("", &|k| format!("    let x{k} = s +% 5; if x{k} < {k} {{ s = x{k}; }}\n"))),
+        ("la misma cuenta sin nombre", hace("    let x = s;\n", &|k| format!("    if l[x & 1] == {k} {{ s = s +% x; }}\n"))),
+        ("la misma cuenta en un bucle", hace("    let mut x: U64 = 0;\n    let mut y: U64 = 0;\n    while x < s {\n", &|k| format!("    if l[x & 1] == {k} {{ s = s +% x; }} else {{ y += 1; if y > 7 {{ y = 0; }} }}\n")).replace("    c.print(s);", "    x += 1; }\n    c.print(s + y);")),
         ("condiciones", hace("", &|k| format!("    let b{k} = s > {k}; if b{k} and s < {} {{ s = s +% l[0]; }}\n", k + 9))),
         ("imprimir", hace("", &|k| format!("    c.print(f\"{{s}} y {k}\");\n"))),
         ("bytes", hace("    let t = \"a\" + s.to_text();\n", &|k| format!("    let b{k} = t.bytes(); s = s +% b{k}.len();\n"))),
