@@ -186,8 +186,7 @@ pub fn nombre_en(c: mut Comprobador, f: U32) -> U32 effects { alloc } {
 
 /// El que hay en la ficha que dice el `dato` de un nodo.
 pub fn nombre_del_dato(c: mut Comprobador, n: U32) -> U32 effects { alloc } {
-    let f = c.l.arbol.nodos[n].dato;
-    nombre_en(mut c, f)
+    nombre_en(mut c, c.l.arbol.nodos[n].dato)
 }
 
 /// El de un nodo cuya ficha es su nombre.
@@ -214,10 +213,7 @@ pub fn con_puntos(c: ref Comprobador, f: U32, cuantos: U64) -> Text effects { al
 
 /// El tipo que hay escrito en un nodo.
 pub fn tipo_en(c: mut Comprobador, n: U32) -> U32 effects { alloc } {
-    if n == 0 {
-        let unidad = c.t.s.unidad;
-        return tipos.solo(mut c.t, unidad);
-    }
+    if n == 0 { return tipos.solo(mut c.t, c.t.s.unidad); }
     if c.tipo_de[n] != 0 { return c.tipo_de[n]; }
     let f = ficha(ref c, n);
     let nombres_suyos: U64 = c.l.arbol.nodos[n].dato;

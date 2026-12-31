@@ -95,8 +95,7 @@ fn pon(b: mut Baja, es: Es, tipo: U32, de: U32, dato: U32, otro: U32) -> U32 eff
 }
 
 fn logico(b: mut Baja, vale: Bool) -> U32 effects { alloc } {
-    let tipo = b.m.t.c.t.b.logico;
-    pon(mut b, Es.Logico, tipo, 0, if vale { 1 } else { 0 }, 0)
+    pon(mut b, Es.Logico, b.m.t.c.t.b.logico, 0, if vale { 1 } else { 0 }, 0)
 }
 
 fn numero(b: mut Baja, es: Es, tipo: U32, como: Text) -> U32 effects { alloc } {
@@ -318,10 +317,7 @@ fn sale_a(b: mut Baja, a: U32, temporales: U64, propias: U64) effects { alloc } 
 }
 
 /// Un `return` o un `?`: suelta todo lo que está vivo.
-fn sale(b: mut Baja) effects { alloc } {
-    let salida = b.salida;
-    sale_a(mut b, salida, 0, 0);
-}
+fn sale(b: mut Baja) effects { alloc } { sale_a(mut b, b.salida, 0, 0); }
 
 /// `break` o `continue`.
 fn sale_del_bucle(b: mut Baja, sigue: Bool) effects { alloc } {
@@ -331,9 +327,7 @@ fn sale_del_bucle(b: mut Baja, sigue: Bool) effects { alloc } {
         b.bucles[k].sigue = nuevo;
     }
     let a = if sigue { b.bucles[k].sigue } else { b.bucles[k].fuera };
-    let temporales = b.bucles[k].temporales;
-    let propias = b.bucles[k].propias;
-    sale_a(mut b, a, temporales, propias);
+    sale_a(mut b, a, b.bucles[k].temporales, b.bucles[k].propias);
 }
 
 // --- los nodos del árbol ---
@@ -645,8 +639,7 @@ fn cuenta(b: mut Baja, n: U32) -> U32 effects { alloc } {
 
 /// `and` y `or`: el segundo lado solo se mira si hace falta.
 fn corta(b: mut Baja, n: U32, es_y: Bool) -> U32 effects { alloc } {
-    let logico_es = b.m.t.c.t.b.logico;
-    let da = temporal(mut b, logico_es);
+    let da = temporal(mut b, b.m.t.c.t.b.logico);
     let x = operando(mut b, hijo(ref b, n, 0));
     let sigue = bloque_nuevo(mut b);
     let corto = bloque_nuevo(mut b);
@@ -806,8 +799,7 @@ fn tras_llamar(b: mut Baja, n: U32, args: ref List[Arg], piden: ref List[U32]) e
         if args[j].modo != analizador.modo_mut() { continue; }
         let x = hijo(ref b, hijo(ref b, n, j), 0);
         let es_otro = piden.is_empty() or tipo(ref b, x) != piden[j];
-        let f = b.m.t.nodos[n].ficha;
-        tras_cambio(mut b, x, args[j].n, es_otro, f);
+        tras_cambio(mut b, x, args[j].n, es_otro, b.m.t.nodos[n].ficha);
     }
 }
 
@@ -1094,14 +1086,8 @@ fn metodo(b: mut Baja, n: U32) -> U32 effects { alloc } {
         if fijo != 0 { return if m == "len" { fijo } else { logico(mut b, false) }; }
     }
     match m {
-        "to_f64" => {
-            let f64 = b.m.t.c.t.b.f64;
-            a_decimal(mut b, de, f64)
-        },
-        "to_f32" => {
-            let f32 = b.m.t.c.t.b.f32;
-            a_decimal(mut b, de, f32)
-        },
+        "to_f64" => { a_decimal(mut b, de, b.m.t.c.t.b.f64) },
+        "to_f32" => { a_decimal(mut b, de, b.m.t.c.t.b.f32) },
         "to_i64" => {
             let x = operando(mut b, de);
             let i64 = b.m.t.c.t.b.i64;
@@ -1421,8 +1407,7 @@ fn cambia(b: mut Baja, n: U32) effects { alloc } {
     }
     asigna(mut b, l, x);
     if entera { marca_si(mut b, l, true); }
-    let f = b.m.t.nodos[n].ficha;
-    tras_cambio(mut b, en, l, false, f);
+    tras_cambio(mut b, en, l, false, b.m.t.nodos[n].ficha);
 }
 
 fn sentencia(b: mut Baja, n: U32) effects { alloc } {
