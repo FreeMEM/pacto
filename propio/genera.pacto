@@ -762,7 +762,7 @@ fn reparte(g: mut Gen, x: mut Escribe, p: ref Paso) -> Text effects { alloc } {
     }
     let t = if corto { "t" } else { "" };
     otra.push(f"  %r = call i8 {en_llvm(ref suya)}({como} %d{t}, {como} %h{t}{pasa})");
-    for l in ["  ret void", "}", ""] { otra.push(l.copy()); }
+    otra += ["  ret void", "}", ""];
     g.ayudantes.push(otra);
     linea(mut x.c, f"call void @pacto_par(ptr @\"par.{suya}\", ptr {en}, i64 {a}, i64 {vueltas})");
     "0"
@@ -1143,6 +1143,16 @@ fn metodo(g: mut Gen, x: mut Escribe, p: ref Paso, k: U32) -> Text effects { all
                 let suyo = tipo_de(ref g, otro);
                 ayudantes.anade(mut g, mut x.c, ref en, ref que, suyo);
             }
+            "0"
+        },
+        "vierte" => {
+            // Los elementos de una lista pasan a otra, sin copiar lo que llevan.
+            let bytes = moldes.ocupa(mut g, moldes.arg(ref g, t, 0));
+            let en = apunta(mut g, mut x, o);
+            let que = apunta(mut g, mut x, otro);
+            linea(mut x.c, f"call void @pacto_lista_anade(ptr {en}, ptr {que}, i64 {bytes})");
+            let l = cuerpo.parte(mut x.c, ref que, 1);
+            linea(mut x.c, f"store i64 0, ptr {l}");
             "0"
         },
         "une" => une(mut g, mut x, ref p),
@@ -1884,11 +1894,9 @@ pub fn genera(
     let condiciones = g.m.t.refinados.len();
     for k in 0..g.m.funciones.len() {
         let f = g.m.funciones[k].copy();
-        for l in funcion(mut g, ref f, if k < condiciones { 0 } else { k - condiciones + 1 }) {
-            funciones.push(l.copy());
-        }
+        funciones += funcion(mut g, ref f, if k < condiciones { 0 } else { k - condiciones + 1 });
     }
-    for l in entra(mut g, ref rutas, ref fuentes, d) { funciones.push(l.copy()); }
+    funciones += entra(mut g, ref rutas, ref fuentes, d);
     let mut todo = [[f"; Programa de Pacto compilado: {rutas[0]}"], arranque.maquina(d), arranque.declaraciones()];
     todo.push(arranque.iguales(d));
     // En WASM y en PowerPC `par for` va en orden. Allí, además, no puede haber variables por hilo: van por r2, que en los dos
@@ -1899,8 +1907,8 @@ pub fn genera(
     todo.push(las_de_fuera(ref g));
     todo.push(g.globales.copy());
     todo.push([""]);
-    for l in funciones { todo.push(l.copy()); }
-    for l in g.ayudantes { todo.push(l.copy()); }
+    todo += funciones;
+    todo += g.ayudantes;
     if arranque.es_ppc(d) { todo.push(arranque.division_128()); }
     todo
 }

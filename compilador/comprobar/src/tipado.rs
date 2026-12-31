@@ -1216,6 +1216,22 @@ impl<'p> Tipador<'p> {
         }
     }
 
+    /// ¿Hay que soltar algo de lo que lleva dentro? Una lista, si sus elementos llevan algo.
+    fn lleva_memoria(&self, t: &TN) -> bool {
+        fn suelta(c: &Tipador, t: &TN) -> bool {
+            match t {
+                TN::Text | TN::List(_) | TN::Recurso(_) => true,
+                TN::Refin(_) => suelta(c, &c.base(t)),
+                TN::Opt(a) => suelta(c, a),
+                TN::Res(a, b) => suelta(c, a) || suelta(c, b),
+                TN::Rec(n) => c.campos_de(n).iter().any(|(_, t)| suelta(c, t)),
+                TN::Enum(n) => c.variantes_de(n).iter().any(|(_, f)| f.iter().any(|(_, t)| suelta(c, t))),
+                _ => false,
+            }
+        }
+        if let TN::List(a) = t { suelta(self, a) } else { suelta(self, t) }
+    }
+
     fn e0901(&mut self, pos: Pos, msg: String) {
         let arreglo = Arreglo::nuevo("anotar_tipo", "escribe el tipo: let nombre: Tipo = ...");
         self.mal(Diag::nuevo("E0901", "tipo_sin_resolver", msg, pos).con(vec![arreglo]));
@@ -2215,6 +2231,19 @@ impl<'p> Tipador<'p> {
             Stmt::Assign { destino, valor, pos } => {
                 let d = self.expr(destino, None, false, false);
                 let dt = d.ty.clone();
+                if let ExprK::Bin { op, izq, der } = &valor.k
+                    && op == "+" && es_a_medias(destino, valor)
+                    && let base @ TN::List(_) = self.base(&dt)
+                    && self.lleva_memoria(&base)
+                {
+                    // Los elementos de la otra lista pasan a esta.
+                    let a = self.expr(izq, None, false, false);
+                    let b = self.expr(der, Some(&base), true, false);
+                    let b = self.coercer(b, &base, der.pos);
+                    let v = self.mk(TK::Concat(caja(a), caja(b)), base, valor.pos);
+                    let v = self.coercer(v, &dt, *pos);
+                    return TStmt::Asigna(d, v, *pos);
+                }
                 let v = self.expr(valor, Some(&dt), true, false);
                 let v = self.coercer(v, &dt, *pos);
                 TStmt::Asigna(d, v, *pos)

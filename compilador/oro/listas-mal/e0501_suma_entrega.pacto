@@ -1,0 +1,47 @@
+module e0501_suma_entrega
+
+type Caja {
+    nombre: Text,
+    dentro: List[Text],
+}
+
+fn mete(l: mut List[Text], otra: ref List[Text]) effects { alloc } { l += otra; }
+
+fn saca(l: mut List[Text]) -> List[Text] effects { alloc } { [l.pop().unwrap_or("")] }
+
+fn junta[T](a: mut List[T], b: List[T]) -> U64 effects { alloc } {
+    a += b;
+    b.len()
+}
+
+fn main(c: Key[Console]) effects { console.print, alloc } {
+    let mut l: List[Text] = ["a"];
+    let b: List[Text] = ["b"];
+    l += b;
+    c.print(b);
+
+    // Consigo misma, o con algo que la cambia a medias.
+    l += l;
+    l += saca(mut l);
+
+    // En un bucle se entregaría en cada vuelta.
+    let d: List[Text] = ["d"];
+    for _ in 0..2 { l += d; }
+
+    // De una lista no se saca un elemento.
+    let mut m: List[List[Text]] = [["m"], ["n"]];
+    m[0] += m[1];
+
+    // Un campo se lleva el registro entero.
+    let caja = Caja { nombre: "caja", dentro: ["1"] };
+    l += caja.dentro;
+    c.print(caja.nombre);
+
+    // Una vista no es suya, y `a + b` no entrega nada.
+    let v = ref m[0];
+    l += v;
+    let e = l + ["e"];
+    l += "f";
+    l += [1];
+    c.print(f"{l} {e}");
+}

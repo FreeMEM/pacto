@@ -88,6 +88,7 @@ type Analisis {
     insert: U32,
     remove: U32,
     empuja: U32,
+    vierte: U32,
     llena: U32,
     trozo: U32,
     split: U32,
@@ -200,6 +201,7 @@ fn analisis(m: mut Mir) -> Analisis effects { alloc } {
         insert: nombres.numero(mut m.t.c.t.nombres, ref "insert"),
         remove: nombres.numero(mut m.t.c.t.nombres, ref "remove"),
         empuja: nombres.numero(mut m.t.c.t.nombres, ref "empuja"),
+        vierte: nombres.numero(mut m.t.c.t.nombres, ref "vierte"),
         llena: nombres.numero(mut m.t.c.t.nombres, ref "llena"),
         trozo: nombres.numero(mut m.t.c.t.nombres, ref "trozo"),
         split: nombres.numero(mut m.t.c.t.nombres, ref "split"),
@@ -987,6 +989,8 @@ fn paso(m: ref Mir, a: ref Analisis, e: mut Estado, p: ref Paso, s: mut Marcas) 
         } else if let Some(l) = raiz(ref m, ref a, uno) {
             olvida(ref m, ref a, mut e, l * 2 + 1);
         }
+        // La otra se queda vacía.
+        if p.dato == a.vierte { if let Some(l) = raiz(ref m, ref a, otro) { olvida(ref m, ref a, mut e, l * 2 + 1); } }
     } else if p.hace == Hace.Metodo and p.dato == a.llena {
         if let Some(n) = cosa(ref m, ref a, otro) { nuevos = iguala(largo, n); }
         son = vale(ref m, ref a, ref e, otro);
@@ -1491,7 +1495,7 @@ fn viene_de(
 }
 
 /// Si es un método que cambia el largo de una lista de forma que se puede seguir.
-fn alarga_el(a: ref Analisis, metodo: U32) -> Bool { metodo in [a.push, a.pop, a.insert, a.remove, a.empuja] }
+fn alarga_el(a: ref Analisis, metodo: U32) -> Bool { metodo in [a.push, a.pop, a.insert, a.remove, a.empuja, a.vierte] }
 
 /// La lista a la que un paso le cambia el largo poco a poco. Lo que cambia una llamada, u otra operación, se olvida en el
 /// acto.

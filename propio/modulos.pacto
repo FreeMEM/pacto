@@ -122,7 +122,6 @@ fn suma(p: mut Programa, l: Leido, fuente: ref Text) effects { alloc } {
     docs(ref l, ref fuente, empieza, mut p);
     let l = llano.llano(l);
     let nombre = en_ruta(ref l, analizador.hijo(ref l.arbol, l.arbol.raiz, 0));
-    for f in l.fichas { p.l.fichas.push(f.copy()); }
     // El nodo 0, que es que no hay, es el mismo en todos.
     let nodos = p.l.arbol.nodos.len() - 1;
     let hijos = p.l.arbol.hijos.len();
@@ -139,6 +138,7 @@ fn suma(p: mut Programa, l: Leido, fuente: ref Text) effects { alloc } {
         });
     }
     p.modulos.push(Modulo { nombre, raiz: nodos + l.arbol.raiz, empieza });
+    p.l.fichas += l.fichas;
 }
 
 /// Lo que se declara en un módulo; lo de un bloque extern, una cosa a una.
