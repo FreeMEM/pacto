@@ -773,7 +773,7 @@ fn la_orden_hace_lo_mismo() {
         let (x, y) = (suya(a), de_rust(a));
         assert_eq!((x.0, x.2.lines().next().unwrap_or_default()), (y.0, y.2.lines().next().unwrap_or_default()), "{a:?}");
     };
-    for a in [&[][..], &["check"], &["build"], &["nada", "x"], &["enlazar"], &["enlazar", "x"], &["build", "ejemplos/hola.pacto", "-x"], &["build", "ejemplos/hola.pacto", "--target", "ppc"], &["build", "ejemplos/hola.pacto", "--target"]] {
+    for a in [&[][..], &["check"], &["build"], &["nada", "x"], &["enlazar"], &["enlazar", "x"], &["build", "ejemplos/hola.pacto", "-x"], &["build", "ejemplos/hola.pacto", "--target", "sparc"], &["build", "ejemplos/hola.pacto", "--target"]] {
         con_uso(a);
     }
     assert_eq!(suya(&["check", "no_existe.pacto"]), (Some(1), String::new(), "no puedo leer no_existe.pacto\n".into()));
@@ -847,7 +847,7 @@ fn la_orden_hace_lo_mismo() {
     let x = suya(&["run", "fallos/f16_bucle_sin_fin.pacto", "--limite", "0.5"]);
     assert!(x.0 == Some(3) && x.2.contains("R0010"), "{x:?}");
     // El LLVM de los otros destinos.
-    for destino in ["x86_64", "aarch64", "wasm32-wasip1"] {
+    for destino in ["x86_64", "aarch64", "wasm32-wasip1", "amigaos4", "morphos", "powerpc"] {
         let hace = |f: &dyn Fn(&[&str]) -> (Option<i32>, String, String), n: &str| {
             let ruta = format!("compilador/target/tmp/orden/{destino}-{n}.ll");
             assert_eq!(f(&["build", "ejemplos/gastos.pacto", "--target", destino, "--emit-llvm", "-o", &ruta]).0, Some(0), "{destino}");
