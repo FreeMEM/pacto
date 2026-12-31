@@ -60,7 +60,7 @@ pub fn build(argv: &[String]) -> ExitCode {
         eprintln!("{}", crate::USO);
         return ExitCode::from(2);
     };
-    let (mut salida_a, mut destino, mut emitir) = (None, Destino::nativo(), false);
+    let (mut salida_a, mut destino, mut que, mut deprisa) = (None, Destino::nativo(), Que::Programa, false);
     let mut i = 2;
     while i < argv.len() {
         match argv[i].as_str() {
@@ -78,7 +78,11 @@ pub fn build(argv: &[String]) -> ExitCode {
                 i += 2;
             }
             "--emit-llvm" => {
-                emitir = true;
+                que = Que::Llvm;
+                i += 1;
+            }
+            "--deprisa" => {
+                deprisa = true;
                 i += 1;
             }
             otro => {
@@ -103,9 +107,12 @@ pub fn build(argv: &[String]) -> ExitCode {
     if !f.avisos.is_empty() {
         salida::informe(&f.ficheros, &[], &f.avisos, false, None);
     }
+    if deprisa && que == Que::Programa {
+        que = Que::Deprisa;
+    }
     let base = Path::new(path).with_extension("");
-    let salida_a = salida_a.map(PathBuf::from).unwrap_or_else(|| if emitir { base.with_extension("ll") } else { base });
-    match compilar(&f, path, &salida_a, destino, emitir) {
+    let salida_a = salida_a.map(PathBuf::from).unwrap_or_else(|| if que == Que::Llvm { base.with_extension("ll") } else { base });
+    match compilar(&f, path, &salida_a, destino, que) {
         Ok(()) => ExitCode::SUCCESS,
         Err(c) => ExitCode::from(c),
     }
@@ -202,8 +209,89 @@ fn con_entrada(mut cmd: Command, texto: String) -> std::io::Result<std::process:
     r
 }
 
+/// Qué se saca de un programa.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub enum Que {
+    /// Un ejecutable, optimizado entero.
+    Programa,
+    /// Un ejecutable compilado a trozos, varios a la vez: tarda mucho menos y va algo más lento.
+    Deprisa,
+    /// Lo que se le daría a LLVM.
+    Llvm,
+}
+
+/// En cuántos trozos se compila deprisa un programa de `tam` bytes de LLVM IR: uno por núcleo, si cada uno lleva al menos
+/// 1 MB (por debajo cuesta más repartir que compilar). `PACTO_TROZOS` dice otra cosa.
+fn trozos(tam: usize) -> usize {
+    match std::env::var("PACTO_TROZOS").ok().and_then(|n| n.parse().ok()) {
+        Some(n) => n,
+        None => std::thread::available_parallelism().map_or(1, |n| n.get()).min(tam >> 20),
+    }
+}
+
+/// Una carpeta que se borra al acabar.
+struct Carpeta(PathBuf);
+
+impl Carpeta {
+    /// Nueva y solo para este usuario: si ya hay algo con ese nombre, prueba con otro.
+    fn nueva() -> std::io::Result<Carpeta> {
+        let mut k = 0;
+        loop {
+            let c = std::env::temp_dir().join(format!("pacto-{}-{k}", std::process::id()));
+            #[allow(unused_mut)]
+            let mut hace = std::fs::DirBuilder::new();
+            #[cfg(unix)]
+            std::os::unix::fs::DirBuilderExt::mode(&mut hace, 0o700);
+            match hace.create(&c) {
+                Ok(()) => return Ok(Carpeta(c)),
+                Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists && k < 1000 => k += 1,
+                Err(e) => return Err(e),
+            }
+        }
+    }
+}
+
+impl Drop for Carpeta {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_dir_all(&self.0);
+    }
+}
+
+/// clang, con lo que hace falta para compilar LLVM IR para `destino`.
+fn clang(destino: Destino) -> Command {
+    let mut cmd = Command::new("clang");
+    cmd.arg("-O2").arg(format!("--target={}", destino.triple())).arg("-Wno-override-module");
+    cmd
+}
+
+/// Compila los trozos de `ll` a la vez. Lo compilado se queda en la memoria hasta que está todo: solo pisa el disco lo que
+/// se tarda en enlazar.
+fn a_trozos(ll: &str, cuantos: usize, destino: Destino) -> std::io::Result<Result<Carpeta, std::process::Output>> {
+    let extra = std::env::var("PACTO_CLANG").unwrap_or_default();
+    let hechos: Vec<_> = std::thread::scope(|s| {
+        let hilos: Vec<_> = pacto_llvm::trozos::repartir(ll, cuantos)
+            .into_iter()
+            .map(|t| {
+                let mut cmd = clang(destino);
+                cmd.args(extra.split_whitespace()).args(["-c", "-x", "ir", "-", "-o", "-"]);
+                s.spawn(move || con_entrada(cmd, t))
+            })
+            .collect();
+        hilos.into_iter().map(|h| h.join().expect("lanzar clang no falla a medias")).collect()
+    });
+    let en = Carpeta::nueva()?;
+    for (k, o) in hechos.into_iter().enumerate() {
+        let o = o?;
+        if !o.status.success() {
+            return Ok(Err(o));
+        }
+        std::fs::write(en.0.join(format!("{k:03}.o")), o.stdout)?;
+    }
+    Ok(Ok(en))
+}
+
 /// Compila un programa ya comprobado (o escribe su LLVM IR). Err: el código de salida, con el fallo ya escrito.
-pub fn compilar(f: &Frente, path: &str, salida_a: &Path, destino: Destino, emitir: bool) -> Result<(), u8> {
+pub fn compilar(f: &Frente, path: &str, salida_a: &Path, destino: Destino, que: Que) -> Result<(), u8> {
     let prog = f.prog.as_ref().expect("sin errores hay programa");
     let informe = |e: &[pacto_sintaxis::Diag]| salida::informe(&f.ficheros, e, &[], false, None);
     let tipado = f.tipado.as_ref().expect("sin errores hay tipos");
@@ -215,7 +303,7 @@ pub fn compilar(f: &Frente, path: &str, salida_a: &Path, destino: Destino, emiti
         return Err(1);
     }
     // Emitir el LLVM IR no enlaza nada: no hace falta tener las bibliotecas.
-    let enlace = if emitir {
+    let enlace = if que == Que::Llvm {
         bib::Enlace::default()
     } else {
         bib::preparar(tipado, &pacto_sintaxis::modulos::raiz_de(path, &prog.nombre)).map_err(|e| {
@@ -229,7 +317,7 @@ pub fn compilar(f: &Frente, path: &str, salida_a: &Path, destino: Destino, emiti
     pacto_mir::aprovechar(&mut mir);
     let otros: Vec<(String, String)> = f.ficheros[1..].iter().map(|x| (x.ruta.clone(), x.fuente.clone())).collect();
     let ll = pacto_llvm::generar(&mir, &f.fuente, path, &otros, destino);
-    if emitir {
+    if que == Que::Llvm {
         return std::fs::write(salida_a, ll).map_err(|e| {
             eprintln!("no puedo escribir {}: {e}", salida_a.display());
             1
@@ -244,10 +332,30 @@ pub fn compilar(f: &Frente, path: &str, salida_a: &Path, destino: Destino, emiti
         eprintln!("no encuentro libpacto_rt.a para {}: constrúyela con 'cargo build --release -p pacto-rt{t}' (o indica su ruta en PACTO_RT)", destino.triple());
         return Err(2);
     };
+    let falla = |e: std::io::Error| {
+        eprintln!("no puedo lanzar clang: {e}");
+        2
+    };
+    let no_pudo = |o: std::process::Output| {
+        eprintln!("clang no pudo compilar {path}:\n{}", String::from_utf8_lossy(&o.stderr));
+        1
+    };
+    let cuantos = if que == Que::Deprisa { trozos(ll.len()) } else { 1 };
+    let mut cmd = clang(destino);
     // El LLVM IR va por la entrada de clang, sin fichero: son decenas de MB que se quedaban en /tmp si algo cortaba la
     // compilación.
-    let mut cmd = Command::new("clang");
-    cmd.arg("-O2").arg(format!("--target={}", destino.triple())).arg("-Wno-override-module").args(["-x", "ir", "-", "-x", "none"]).arg(&rt).arg("-o").arg(salida_a);
+    let (hechos, ll) = if cuantos < 2 {
+        cmd.args(["-x", "ir", "-", "-x", "none"]);
+        (None, ll)
+    } else {
+        (Some(a_trozos(&ll, cuantos, destino).map_err(falla)?.map_err(no_pudo)?), String::new())
+    };
+    if let Some(en) = &hechos {
+        let mut suyos: Vec<_> = std::fs::read_dir(&en.0).map_err(falla)?.flatten().map(|x| x.path()).collect();
+        suyos.sort();
+        cmd.args(suyos);
+    }
+    cmd.arg(&rt).arg("-o").arg(salida_a);
     if destino == Destino::Wasm32 {
         // WASI: la libc va a mano (clang no sabe dónde está la de Rust) y sin las bibliotecas de clang: las
         // funciones de ayuda que pida LLVM (aritmética de 128 bits) las trae libpacto_rt.a. La pila, 8 MB,
@@ -288,14 +396,8 @@ pub fn compilar(f: &Frente, path: &str, salida_a: &Path, destino: Destino, emiti
     }
     match con_entrada(cmd, ll) {
         Ok(o) if o.status.success() => Ok(()),
-        Ok(o) => {
-            eprintln!("clang no pudo compilar {path}:\n{}", String::from_utf8_lossy(&o.stderr));
-            Err(1)
-        }
-        Err(e) => {
-            eprintln!("no puedo lanzar clang: {e}");
-            Err(2)
-        }
+        Ok(o) => Err(no_pudo(o)),
+        Err(e) => Err(falla(e)),
     }
 }
 

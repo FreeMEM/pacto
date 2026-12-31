@@ -93,7 +93,7 @@ fn compila(cual: &str) -> (PathBuf, PathBuf) {
     let suyo = HECHOS.lock().unwrap().entry(cual.to_string()).or_default().clone();
     suyo.get_or_init(|| {
         std::fs::create_dir_all(&d).unwrap();
-        let o = Command::new(env!("CARGO_BIN_EXE_pacto")).args(["build", &format!("propio/{cual}.pacto"), "-o", bin.to_str().unwrap()])
+        let o = Command::new(env!("CARGO_BIN_EXE_pacto")).args(["build", &format!("propio/{cual}.pacto"), "--deprisa", "-o", bin.to_str().unwrap()])
             .env("PACTO_RT", biblioteca()).current_dir(repo()).output().unwrap();
         assert!(o.status.success() && o.stderr.is_empty(), "{}", String::from_utf8_lossy(&o.stderr));
     });

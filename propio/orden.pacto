@@ -42,7 +42,7 @@ type Escrito {
 }
 
 fn uso() -> Text {
-    "Uso:\n  pacto check programa.pacto [--json]\n  pacto resumen programa.pacto\n  pacto explica programa.pacto\n  pacto modelo programa.pacto [--comprobaciones]\n  pacto build programa.pacto [-o SALIDA] [--target x86_64|aarch64|wasm32-wasip1] [--emit-llvm]\n  pacto enlazar BIBLIOTECA [--cabecera FICHERO.h ...] FUNCIÓN ...\n  pacto traza programa.pacto [--root CARPETA] [--deny LLAVE ...] [--allow Run | Listen=PUERTA ...] [--stdin] [--limite SEGUNDOS] [--sin-ejecutar]"
+    "Uso:\n  pacto check programa.pacto [--json]\n  pacto resumen programa.pacto\n  pacto explica programa.pacto\n  pacto modelo programa.pacto [--comprobaciones]\n  pacto build programa.pacto [-o SALIDA] [--target x86_64|aarch64|wasm32-wasip1] [--emit-llvm] [--deprisa]\n  pacto enlazar BIBLIOTECA [--cabecera FICHERO.h ...] FUNCIÓN ...\n  pacto traza programa.pacto [--root CARPETA] [--deny LLAVE ...] [--allow Run | Listen=PUERTA ...] [--stdin] [--limite SEGUNDOS] [--sin-ejecutar]"
 }
 
 /// Lo que dice una variable de entorno, si está.
@@ -216,6 +216,8 @@ fn pide(args: ref List[Text], en: ref Text, p: ref Key[Run]) -> Result[Pedido, T
                 i += 1;
             },
             "--emit-llvm" => { solo_llvm = true; },
+            // Compila igual, pero entero: aquí no se pueden lanzar varios clang a la vez.
+            "--deprisa" => {},
             _ => { return Err(f"opción desconocida '{args[i]}'\n{uso()}"); },
         }
         i += 1;
