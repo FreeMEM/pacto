@@ -3,8 +3,24 @@ module propio.arranque level 1
 // Lo que lleva todo programa compilado: lo que se usa de pacto-rt, cómo se suelta la memoria y para qué máquina es. Es
 // compilador/llvm/src/lib.rs.
 
-/// Para qué se compila: Linux en dos procesadores, o WebAssembly con WASI.
-pub enum Destino { X86, Arm, Wasm }
+/// Para qué se compila: Linux en dos procesadores, WebAssembly con WASI, o PowerPC de 32 bits, big-endian. Este último, para
+/// AmigaOS 4, para MorphOS o para Linux, que es donde se prueba con `qemu-ppc`.
+pub enum Destino { X86, Arm, Wasm, Os4, Mos, Ppc }
+
+/// ¿Es uno de los PowerPC?
+pub fn es_ppc(d: Destino) -> Bool { d == Destino.Os4 or d == Destino.Mos or d == Destino.Ppc }
+
+/// Cómo se llama en la orden y en `pacto.toml`.
+pub fn nombre(d: Destino) -> Text {
+    match d {
+        Destino.X86 => "x86_64",
+        Destino.Arm => "aarch64",
+        Destino.Wasm => "wasm32-wasip1",
+        Destino.Os4 => "amigaos4",
+        Destino.Mos => "morphos",
+        Destino.Ppc => "powerpc",
+    }
+}
 
 /// Las primeras líneas, que dicen para qué máquina es.
 pub fn maquina(d: Destino) -> List[Text] effects { alloc } {
@@ -12,11 +28,14 @@ pub fn maquina(d: Destino) -> List[Text] effects { alloc } {
         Destino.X86 => "e-m:e-p270:32:32-p271:32:32-p272:64:64-i64:64-i128:128-f80:128-n8:16:32:64-S128",
         Destino.Arm => "e-m:e-i8:8:32-i16:16:32-i64:64-i128:128-n32:64-S128-Fn32",
         Destino.Wasm => "e-m:e-p:32:32-p10:8:8-p20:8:8-i64:64-i128:128-n32:64-S128-ni:1:10:20",
+        _ => "E-m:e-p:32:32-Fn32-i64:64-n32",
     };
     let cual = match d {
         Destino.X86 => "x86_64-unknown-linux-gnu",
         Destino.Arm => "aarch64-unknown-linux-gnu",
         Destino.Wasm => "wasm32-unknown-wasip1",
+        // LLVM no tiene los dos Amigas, pero llaman a las funciones igual que Linux.
+        _ => "powerpc-unknown-linux-gnu",
     };
     [f"target datalayout = \"{como}\"", f"target triple = \"{cual}\""]
 }
@@ -83,8 +102,8 @@ pub fn iguales(d: Destino) -> List[Text] effects { alloc } {
         "  %mide = icmp eq i64 %na, %nb", "  br i1 %mide, label %hay, label %no", "hay:",
         "  %cero = icmp eq i64 %na, 0", "  br i1 %cero, label %si, label %mira", "mira:",
     ];
-    // En WASM los largos de C son de 32 bits: lo mira pacto-rt.
-    let mira = if d == Destino.Wasm {
+    // En WASM y en PowerPC los largos de C son de 32 bits: lo mira pacto-rt.
+    let mira = if d == Destino.Wasm or es_ppc(d) {
         ["  %r = call i32 @pacto_texto_cmp(ptr %a, ptr %b)"]
     } else {
         ["  %pa = load ptr, ptr %a", "  %pb = load ptr, ptr %b", "  %r = call i32 @memcmp(ptr %pa, ptr %pb, i64 %na)"]
@@ -110,5 +129,19 @@ pub fn suelta(con_hilos: Bool) -> List[Text] effects { alloc } {
         "@pacto.prof = internal global i64 0", "define internal void @pacto.suelta(ptr %d) alwaysinline {",
         "  %v = load i64, ptr @pacto_vivas", "  %v1 = sub i64 %v, 1", "  store i64 %v1, ptr @pacto_vivas",
         "  call void @free(ptr %d)", "  ret void", "}",
+    ]
+}
+
+/// La división de 128 bits sin signo: resta y desplaza, bit a bit. Pacto no la escribe, pero LLVM la pide al resumir algunos
+/// bucles, y la biblioteca de gcc no la trae en máquinas de 32 bits.
+pub fn division_128() -> List[Text] effects { alloc } {
+    [
+        "", "define hidden i128 @__udivti3(i128 %n, i128 %d) nounwind {", "e:", "  br label %b", "b:",
+        "  %i = phi i32 [ 0, %e ], [ %i1, %b ]", "  %q = phi i128 [ %n, %e ], [ %q2, %b ]",
+        "  %r = phi i128 [ 0, %e ], [ %r3, %b ]", "  %alto = lshr i128 %q, 127", "  %r0 = shl i128 %r, 1",
+        "  %r1 = or i128 %r0, %alto", "  %desborda = icmp slt i128 %r, 0", "  %cabe0 = icmp uge i128 %r1, %d",
+        "  %cabe = or i1 %cabe0, %desborda", "  %r2 = sub i128 %r1, %d", "  %r3 = select i1 %cabe, i128 %r2, i128 %r1",
+        "  %q0 = shl i128 %q, 1", "  %u = zext i1 %cabe to i128", "  %q2 = or i128 %q0, %u", "  %i1 = add i32 %i, 1",
+        "  %f = icmp eq i32 %i1, 128", "  br i1 %f, label %s, label %b", "s:", "  ret i128 %q2", "}",
     ]
 }

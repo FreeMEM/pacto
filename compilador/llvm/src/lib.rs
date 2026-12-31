@@ -21,14 +21,25 @@ pub enum Destino {
     Aarch64,
     /// WebAssembly con WASI (preview 1): un `.wasm` que corre en wasmtime, en node o en un navegador con WASI.
     Wasm32,
+    /// PowerPC de 32 bits, big-endian. Rust no conoce AmigaOS 4 ni MorphOS: su apoyo es `rt/ppc/apoyo.c`. El de Linux es
+    /// para probar lo mismo con `qemu-ppc`.
+    AmigaOs4,
+    MorphOs,
+    PpcLinux,
 }
 
 impl Destino {
+    pub fn es_ppc(self) -> bool {
+        matches!(self, Destino::AmigaOs4 | Destino::MorphOs | Destino::PpcLinux)
+    }
+
     pub fn triple(self) -> &'static str {
         match self {
             Destino::X86_64 => "x86_64-unknown-linux-gnu",
             Destino::Aarch64 => "aarch64-unknown-linux-gnu",
             Destino::Wasm32 => "wasm32-unknown-wasip1",
+            // LLVM no tiene los dos Amigas, pero llaman a las funciones igual que Linux (la ABI de System V).
+            Destino::AmigaOs4 | Destino::MorphOs | Destino::PpcLinux => "powerpc-unknown-linux-gnu",
         }
     }
 
@@ -40,11 +51,26 @@ impl Destino {
         }
     }
 
+    /// Cómo se llama en la orden y en `pacto.toml`.
+    pub fn nombre(self) -> &'static str {
+        match self {
+            Destino::X86_64 => "x86_64",
+            Destino::Aarch64 => "aarch64",
+            Destino::Wasm32 => "wasm32-wasip1",
+            Destino::AmigaOs4 => "amigaos4",
+            Destino::MorphOs => "morphos",
+            Destino::PpcLinux => "powerpc",
+        }
+    }
+
     pub fn de_nombre(n: &str) -> Option<Destino> {
         match n {
             "x86_64" | "x86-64" => Some(Destino::X86_64),
             "aarch64" | "arm64" => Some(Destino::Aarch64),
             "wasm32-wasip1" | "wasm32" | "wasm" | "wasi" => Some(Destino::Wasm32),
+            "amigaos4" | "os4" => Some(Destino::AmigaOs4),
+            "morphos" => Some(Destino::MorphOs),
+            "powerpc" | "ppc" => Some(Destino::PpcLinux),
             _ => None,
         }
     }
@@ -59,6 +85,7 @@ impl Destino {
             Destino::X86_64 => "e-m:e-p270:32:32-p271:32:32-p272:64:64-i64:64-i128:128-f80:128-n8:16:32:64-S128",
             Destino::Aarch64 => "e-m:e-i8:8:32-i16:16:32-i64:64-i128:128-n32:64-S128-Fn32",
             Destino::Wasm32 => "e-m:e-p:32:32-p10:8:8-p20:8:8-i64:64-i128:128-n32:64-S128-ni:1:10:20",
+            Destino::AmigaOs4 | Destino::MorphOs | Destino::PpcLinux => "E-m:e-p:32:32-Fn32-i64:64-n32",
         }
     }
 }
@@ -222,8 +249,8 @@ const IGUALES_MIRA: &str = "  %pa = load ptr, ptr %a
   %pb = load ptr, ptr %b
   %r = call i32 @memcmp(ptr %pa, ptr %pb, i64 %na)
 ";
-/// En WASM los largos de C son de 32 bits: lo mira pacto-rt.
-const IGUALES_MIRA_EN_WASM: &str = "  %r = call i32 @pacto_texto_cmp(ptr %a, ptr %b)
+/// En WASM y en PowerPC los largos de C son de 32 bits: lo mira pacto-rt.
+const IGUALES_MIRA_EN_32: &str = "  %r = call i32 @pacto_texto_cmp(ptr %a, ptr %b)
 ";
 const IGUALES_FIN: &str = "  %son = icmp eq i32 %r, 0
   ret i1 %son
@@ -259,7 +286,7 @@ pub fn generar(m: &Mir, fuente: &str, archivo: &str, otros: &[(String, String)],
         globales: String::new(),
         intrinsecos: BTreeSet::new(),
         externas: BTreeMap::new(),
-        llamadas: if destino == Destino::Wasm32 { LLAMADAS_EN_WASM } else { LLAMADAS },
+        llamadas: if destino == Destino::Wasm32 || destino.es_ppc() { LLAMADAS_EN_WASM } else { LLAMADAS },
     };
     let mut funciones = String::new();
     for f in &m.funciones {
@@ -274,9 +301,11 @@ pub fn generar(m: &Mir, fuente: &str, archivo: &str, otros: &[(String, String)],
     let mut s = format!("; Programa de Pacto compilado: {archivo}\ntarget datalayout = \"{}\"\ntarget triple = \"{}\"\n", destino.disposicion(), destino.triple());
     s += DECLARACIONES;
     s += IGUALES;
-    s += if destino == Destino::Wasm32 { IGUALES_MIRA_EN_WASM } else { IGUALES_MIRA };
+    s += if destino == Destino::Wasm32 || destino.es_ppc() { IGUALES_MIRA_EN_32 } else { IGUALES_MIRA };
     s += IGUALES_FIN;
-    let hilos = destino != Destino::Wasm32 && m.funciones.iter().any(|f| pacto_mir::es_cuerpo_par(&f.nombre));
+    // En WASM y en PowerPC `par for` va en orden. Allí, además, no puede haber variables por hilo: van por r2, que en los dos
+    // Amigas es del sistema.
+    let hilos = destino != Destino::Wasm32 && !destino.es_ppc() && m.funciones.iter().any(|f| pacto_mir::es_cuerpo_par(&f.nombre));
     s += if hilos { SUELTA_HILOS } else { SUELTA };
     for d in g.tipos_def.values() {
         s += d;
@@ -294,8 +323,41 @@ pub fn generar(m: &Mir, fuente: &str, archivo: &str, otros: &[(String, String)],
     s += "\n";
     s += &funciones;
     s += &g.ayudantes;
+    if destino.es_ppc() {
+        s += DIVISION_128;
+    }
     s
 }
+
+/// La división de 128 bits sin signo: resta y desplaza, bit a bit. Pacto no la escribe, pero LLVM la pide al resumir algunos
+/// bucles, y la biblioteca de gcc no la trae en máquinas de 32 bits. Sin `linkonce_odr`: LLVM la pide cuando ya ha tirado lo
+/// que nadie usa.
+const DIVISION_128: &str = r#"
+define hidden i128 @__udivti3(i128 %n, i128 %d) nounwind {
+e:
+  br label %b
+b:
+  %i = phi i32 [ 0, %e ], [ %i1, %b ]
+  %q = phi i128 [ %n, %e ], [ %q2, %b ]
+  %r = phi i128 [ 0, %e ], [ %r3, %b ]
+  %alto = lshr i128 %q, 127
+  %r0 = shl i128 %r, 1
+  %r1 = or i128 %r0, %alto
+  %desborda = icmp slt i128 %r, 0
+  %cabe0 = icmp uge i128 %r1, %d
+  %cabe = or i1 %cabe0, %desborda
+  %r2 = sub i128 %r1, %d
+  %r3 = select i1 %cabe, i128 %r2, i128 %r1
+  %q0 = shl i128 %q, 1
+  %u = zext i1 %cabe to i128
+  %q2 = or i128 %q0, %u
+  %i1 = add i32 %i, 1
+  %f = icmp eq i32 %i1, 128
+  br i1 %f, label %s, label %b
+s:
+  ret i128 %q2
+}
+"#;
 
 /// La `main` de C, que solo cambia de pila.
 const MAIN: &str = "
