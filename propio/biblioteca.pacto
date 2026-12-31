@@ -87,8 +87,14 @@ fn e1305(c: mut Comprobador, mensaje: Text, f: U32, arreglos: List[lexico.Arregl
 }
 
 /// Lee `pacto.toml`, busca cada biblioteca y compara las declaraciones con sus cabeceras. Lo que está mal queda en los errores
-/// del comprobador. `raiz`: la carpeta del proyecto.
-pub fn prepara(c: mut Comprobador, raiz: ref Text, p: ref Key[Run]) -> Enlace effects { alloc, process.run } {
+/// del comprobador. `raiz`: la carpeta del proyecto. `destino`: uno de los que no tienen `pkg-config`, o "". Con él, las
+/// declaraciones se comprueban igual, con las cabeceras de aquí, y se enlaza con lo que diga su tabla.
+pub fn prepara(
+    c: mut Comprobador,
+    raiz: ref Text,
+    destino: ref Text,
+    p: ref Key[Run],
+) -> Enlace effects { alloc, process.run } {
     let mut enlace = nada();
     let libs = usadas(ref c);
     if libs.is_empty() { return enlace; }
@@ -121,7 +127,7 @@ pub fn prepara(c: mut Comprobador, raiz: ref Text, p: ref Key[Run]) -> Enlace ef
     for u in libs {
         let suya = match tabla(ref doc, 0, "biblioteca") { Some(b) => tabla(ref doc, b, u.lib.copy()), None => None };
         match suya {
-            Some(t) => match una(mut c, ref doc, t, ref carpeta, ref u, mut enlace, ref p) {
+            Some(t) => match una(mut c, ref doc, t, ref carpeta, ref u, ref destino, mut enlace, ref p) {
                 Ok(_) => {},
                 Err(m) => e1305(mut c, f"biblioteca '{u.lib}': {m}", u.ficha, []),
             },
@@ -216,6 +222,7 @@ fn una(
     t: U32,
     carpeta: ref Text,
     u: ref Usada,
+    destino: ref Text,
     enlace: mut Enlace,
     p: ref Key[Run],
 ) -> Result[(), Text] effects { alloc, process.run } {
@@ -249,7 +256,7 @@ fn una(
                 None => {},
             }
             for x in pkg_config(ref p, ["--cflags", q.copy()])? { cflags.push(x.copy()); }
-            for x in pkg_config(ref p, ["--libs", q.copy()])? { enlace.libs.push(x.copy()); }
+            if destino == "" { for x in pkg_config(ref p, ["--libs", q.copy()])? { enlace.libs.push(x.copy()); } }
         }
     }
     let mut suyos: List[Text] = [];
@@ -274,7 +281,20 @@ fn una(
     };
     for n in u.recursos { mira_cierre(mut c, ref m, n); }
     for n in u.funciones { mira_funcion(mut c, ref m, n); }
-    for x in cflags { enlace.cflags.push(x.copy()); }
+    if destino == "" {
+        for x in cflags { enlace.cflags.push(x.copy()); }
+    } else {
+        match tabla(ref d, t, destino.copy()) {
+            Some(suya) => {
+                for x in textos(ref d, suya, "cflags")? { enlace.cflags.push(x.copy()); }
+                for x in textos(ref d, suya, "libs")? { enlace.libs.push(x.copy()); }
+            },
+            // Solo trozos de C del proyecto: no hay nada más que enlazar.
+            None => if not paquetes.is_empty() {
+                return Err(f"no dice cómo se enlaza para {destino}: falta [biblioteca.{u.lib}.{destino}] con sus libs");
+            },
+        }
+    }
     for x in suyos { enlace.trozos.push(x.copy()); }
     Ok(())
 }

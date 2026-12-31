@@ -1,0 +1,17 @@
+module bytes level 1
+
+// `utf8` lee la memoria de la lista: en `[c].utf8()`, la lista se hace de bytes aunque `c` sea más grande.
+
+fn letra(c: I32) -> Option[Text] effects { alloc } {
+    if c < 128 { return [c].utf8(); }
+    [192 | (c >> 6), 128 | (c & 63)].utf8()
+}
+
+fn main(c: Key[Console]) effects { console.print, alloc } {
+    c.print("<" + letra(97).unwrap_or("nada") + ">");
+    c.print("<" + letra(241).unwrap_or("nada") + ">");
+    let suelto: I64 = 200;
+    c.print("<" + [suelto].utf8().unwrap_or("nada") + ">");
+    let l: List[U8] = [226, 130, 172];
+    c.print("<" + l.utf8().unwrap_or("nada") + ">");
+}
