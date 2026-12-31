@@ -125,6 +125,12 @@ pub fn rango(n: &str) -> Option<(i128, i128)> {
     })
 }
 
+/// Lo que se dice de un número escrito que no cabe en un tipo entero.
+pub fn no_cabe_en(v: i128, tipo: &str) -> String {
+    let (lo, hi) = rango(tipo).unwrap_or((i128::MIN, i128::MAX));
+    format!("{v} no cabe en {tipo} ({lo}..{hi})")
+}
+
 /// Métodos de las llaves: (tipo de llave, método) -> (efecto, aridad, tipo devuelto).
 pub fn metodo_llave(kind: &str, metodo: &str) -> Option<(Option<&'static str>, usize, Ty)> {
     let opt = |t: Ty| ty_args("Option", vec![Some(t)]);

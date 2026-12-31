@@ -16,7 +16,7 @@ use propio.con_tipos.{Clase, Contrato, Funcion, Local, Nodo, Que, Refinado}
 use propio.escrito
 use propio.expresiones
 use propio.genericos
-use propio.lexico.{arregla}
+use propio.lexico.{Arreglo, arregla}
 use propio.llano
 use propio.nombres
 use propio.propiedad
@@ -270,10 +270,14 @@ pub fn de_la_variante(t: mut Tipador, k: U32, v: U64) -> List[U32] effects { all
 
 // --- las variables y los errores ---
 
-/// E0901, una vez en cada sitio.
-fn sin_tipo(t: mut Tipador, f: U32, mensaje: Text) effects { alloc } {
+/// Un error, una vez en cada sitio.
+fn falla(t: mut Tipador, codigo: Text, mensaje: Text, f: U32, arreglos: List[Arreglo]) effects { alloc } {
     for e in t.c.errores { if e.ficha == f { return; } }
-    base.mal_con(mut t.c, "E0901", mensaje, f, arregla("anotar_tipo", "escribe el tipo: let nombre: Tipo = ..."));
+    base.mal_con(mut t.c, codigo, mensaje, f, arreglos);
+}
+
+fn sin_tipo(t: mut Tipador, f: U32, mensaje: Text) effects { alloc } {
+    falla(mut t, "E0901", mensaje, f, arregla("anotar_tipo", "escribe el tipo: let nombre: Tipo = ..."));
 }
 
 fn declara(t: mut Tipador, nombre: U32, tipo: U32, cambia: Bool, clase: Clase, f: U32) -> U32 effects { alloc } {
@@ -452,17 +456,7 @@ fn segun_forma(t: mut Tipador, n: U32, esp: U32, consume: Bool) -> U32 effects {
     let logico = t.c.t.b.logico;
     let texto = t.c.t.b.texto;
     match forma(ref t.c, n) {
-        Forma.Entero => {
-            let b = base_de(mut t, esp);
-            // Un literal en una genérica con `T: Num`, en su copia para decimales.
-            if es_decimal(ref t, b) {
-                return numero(mut t, Que.Decimal, b, f, analizador.en_decimal(ref t.c.l.fichas[f].texto));
-            }
-            let suyo = if es_entero(ref t, b) { b }
-                else if analizador.es_grande(ref t.c.l.fichas[f].texto) { t.c.t.b.u64 }
-                else { t.c.t.b.i64 };
-            numero(mut t, Que.Entero, suyo, f, analizador.en_decimal(ref t.c.l.fichas[f].texto))
-        },
+        Forma.Entero => { entero(mut t, n, false, esp, f) },
         Forma.Decimal => {
             let b = base_de(mut t, esp);
             let suyo = if es_decimal(ref t, b) { b } else { t.c.t.b.f64 };
@@ -630,6 +624,41 @@ fn elementos(t: mut Tipador, n: U32, esp: U32) -> U32 effects { alloc } {
     pon(mut t, Que.Lista, todo, f, 0, da)
 }
 
+/// Un número entero escrito: toma el tipo que se pide o, si nada lo dice, es `I64`, o `U64` si no cabe. E0707 si no cabe en el
+/// que toma. Se mira con su `menos`: -128 cabe en un `I8`, y 128 no.
+fn entero(t: mut Tipador, n: U32, menos: Bool, esp: U32, f: U32) -> U32 effects { alloc } {
+    let suya = ficha(ref t.c, n);
+    let como = analizador.en_decimal(ref t.c.l.fichas[suya].texto);
+    let b = base_de(mut t, esp);
+    // Un literal en una genérica con `T: Num`, en su copia para decimales.
+    if es_decimal(ref t, b) { return numero(mut t, Que.Decimal, b, suya, como); }
+    let suyo = if es_entero(ref t, b) { b }
+        else if analizador.es_grande(ref t.c.l.fichas[suya].texto) { t.c.t.b.u64 }
+        else { t.c.t.b.i64 };
+    let vale = if menos and como != "0" { "-" + como } else { como.copy() };
+    let tipo = escribe(ref t, suyo);
+    if not genericos.cabe(ref vale, ref tipo) {
+        // Uno más ancho, en el que quepa también lo que ya cabía. No lo hay para un U64 y un número negativo.
+        let con_signo = menos or tipo.starts_with("I");
+        let otros = if con_signo { ["I16", "I32", "I64", "U64"] } else { ["U16", "U32", "U64"] };
+        let tope = genericos.mayor(ref tipo);
+        let mut otro = "I64";
+        for x in otros {
+            if genericos.cabe(ref vale, ref x) and genericos.cabe(ref tope, ref x) {
+                otro = x.copy();
+                break;
+            }
+        }
+        let arreglo = if genericos.cabe(ref vale, ref otro) {
+            arregla("ensanchar", f"usa un tipo en el que quepa: {otro}")
+        } else {
+            []
+        };
+        falla(mut t, "E0707", genericos.no_cabe_en(ref vale, ref tipo), f, arreglo);
+    }
+    numero(mut t, Que.Entero, suyo, suya, como)
+}
+
 fn unario(t: mut Tipador, n: U32, esp: U32) -> U32 effects { alloc } {
     let f = ficha(ref t.c, n);
     let de = hijo(ref t.c, n, 0);
@@ -641,7 +670,11 @@ fn unario(t: mut Tipador, n: U32, esp: U32) -> U32 effects { alloc } {
     }
     let mut b = base_de(mut t, esp);
     if b == 0 and op == "-" and callado.es_el_menor(ref t.c, de) { b = t.c.t.b.i64; }
-    let x = expresion(mut t, de, b, false);
+    let x = if op == "-" and forma(ref t.c, de) == Forma.Entero {
+        entero(mut t, de, true, b, f)
+    } else {
+        expresion(mut t, de, b, false)
+    };
     let x = a_su_base(mut t, x, f);
     let suyo = base_de(mut t, de_tipo(ref t, x));
     if op != "~" { return pon(mut t, Que.Neg, suyo, f, 0, [x]); }
@@ -655,44 +688,36 @@ fn unario(t: mut Tipador, n: U32, esp: U32) -> U32 effects { alloc } {
     pon(mut t, Que.Cuenta, suyo, f, 10, [x, u])
 }
 
-/// Si un número escrito no pasa de otro del mismo signo.
-fn no_pasa(a: ref Text, tope: ref Text) -> Bool { a.len() < tope.len() or (a.len() == tope.len() and a <= tope) }
-
-/// Si un número escrito cabe en un tipo entero.
-pub fn cabe(t: ref Tipador, como: ref Text, k: U32) -> Bool effects { alloc } {
-    if k == t.i128 { return true; }
-    let mayores = [
-        "255", "65535", "4294967295", "18446744073709551615", "127", "32767", "2147483647", "9223372036854775807",
-    ];
-    let menores = ["-", "-", "-", "-", "-128", "-32768", "-2147483648", "-9223372036854775808"];
-    let cual = sitio(ref t, k);
-    if como.starts_with("-") { no_pasa(ref como, ref menores[cual]) } else { no_pasa(ref como, ref mayores[cual]) }
-}
-
-/// Si es un número escrito, con su menos o sin él, que se sale de un tipo entero.
+/// Si es un número escrito, con su menos o sin él, o una cuenta de ellos, y alguno se sale de un tipo entero.
 fn no_cabe(t: ref Tipador, n: U32, k: U32) -> Bool effects { alloc } {
     if not es_entero(ref t, k) { return false; }
+    if forma(ref t.c, n) == Forma.Binario {
+        return callado.es_literal(ref t.c, n)
+            and (no_cabe(ref t, hijo(ref t.c, n, 0), k) or no_cabe(ref t, hijo(ref t.c, n, 1), k));
+    }
     let menos = forma(ref t.c, n) == Forma.Unario and t.c.l.fichas[ficha(ref t.c, n)].texto == "-";
     let suyo = if menos { hijo(ref t.c, n, 0) } else { n };
     if forma(ref t.c, suyo) != Forma.Entero { return false; }
     let como = analizador.en_decimal(ref t.c.l.fichas[ficha(ref t.c, suyo)].texto);
     let entero = if menos and como != "0" { "-" + como } else { como };
-    not cabe(ref t, ref entero, k)
+    let tipo = escribe(ref t, k);
+    not genericos.cabe(ref entero, ref tipo)
 }
 
-/// Los dos lados de una cuenta, con los literales tomando el tipo del otro.
-fn lados(t: mut Tipador, izq: U32, der: U32, esp: U32) -> Lados effects { alloc } {
+/// Los dos lados de una cuenta, con los literales tomando el tipo del otro. Si `compara`, el que no cabe en él conserva el suyo:
+/// `x < 300` con `x: U8`.
+fn lados(t: mut Tipador, izq: U32, der: U32, esp: U32, compara: Bool) -> Lados effects { alloc } {
     let quiere = base_de(mut t, esp);
     if callado.manda_derecho(ref t.c, izq, der) {
         let d = expresion(mut t, der, quiere, false);
         let suyo = base_de(mut t, de_tipo(ref t, d));
-        let i = expresion(mut t, izq, suyo, false);
+        let i = expresion(mut t, izq, if compara and no_cabe(ref t, izq, suyo) { 0 } else { suyo }, false);
         return Lados { izq: i, der: d };
     }
     let toma = callado.es_literal(ref t.c, izq) or callado.es_lista_escrita(ref t.c, izq);
     let i = expresion(mut t, izq, if toma { quiere } else { 0 }, false);
     let suyo = base_de(mut t, de_tipo(ref t, i));
-    let d = expresion(mut t, der, suyo, false);
+    let d = expresion(mut t, der, if compara and no_cabe(ref t, der, suyo) { 0 } else { suyo }, false);
     Lados { izq: i, der: d }
 }
 
@@ -717,17 +742,9 @@ fn binario(t: mut Tipador, n: U32, esp: U32) -> U32 effects { alloc } {
     }
     let compara = sitio_del_signo(con_tipos.comparaciones(), ref op);
     if compara > 0 {
-        let Lados { izq: mut a, der: mut b } = lados(mut t, izq, der, 0);
-        let mut ba = base_de(mut t, de_tipo(ref t, a));
-        let mut bb = base_de(mut t, de_tipo(ref t, b));
-        // Un número escrito que no cabe en el tipo del otro lado conserva el suyo: `x < 300` con `x: U8`.
-        if no_cabe(ref t, der, ba) {
-            b = expresion(mut t, der, 0, false);
-            bb = base_de(mut t, de_tipo(ref t, b));
-        } else if no_cabe(ref t, izq, bb) {
-            a = expresion(mut t, izq, 0, false);
-            ba = base_de(mut t, de_tipo(ref t, a));
-        }
+        let Lados { izq: a, der: b } = lados(mut t, izq, der, 0, true);
+        let ba = base_de(mut t, de_tipo(ref t, a));
+        let bb = base_de(mut t, de_tipo(ref t, b));
         let los_dos = if es_entero(ref t, ba) and es_entero(ref t, bb) { comun(mut t, ba, bb) } else { ba };
         let a = lleva(mut t, a, los_dos, en_izq);
         let b = lleva(mut t, b, los_dos, en_der);
@@ -745,7 +762,7 @@ fn binario(t: mut Tipador, n: U32, esp: U32) -> U32 effects { alloc } {
         let y = a_su_base(mut t, y, en_der);
         return pon(mut t, Que.Cuenta, suyo, f, cual, [x, y]);
     }
-    let Lados { izq: a, der: b } = lados(mut t, izq, der, esp);
+    let Lados { izq: a, der: b } = lados(mut t, izq, der, esp, false);
     let ba = base_de(mut t, de_tipo(ref t, a));
     let texto = t.c.t.b.texto;
     if op == "+" and ba == texto { return pon(mut t, Que.Junta, texto, f, 0, [a, b]); }
@@ -1185,7 +1202,7 @@ fn para(t: mut Tipador, n: U32) -> U32 effects { alloc } {
         let donde = ficha(ref t.c, x);
         if v != 0 { con.push(pon(mut t, Que.Con, 0, donde, v - 1, [])); }
     }
-    let Lados { izq: a, der: b } = lados(mut t, inicio, fin, 0);
+    let Lados { izq: a, der: b } = lados(mut t, inicio, fin, 0, false);
     let suyo = base_de(mut t, de_tipo(ref t, a));
     let a = lleva(mut t, a, suyo, ficha(ref t.c, inicio));
     let b = lleva(mut t, b, suyo, ficha(ref t.c, fin));

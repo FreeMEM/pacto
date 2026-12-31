@@ -201,7 +201,7 @@ pub fn no_pasa(a: ref Text, b: ref Text) -> Bool {
 }
 
 /// El mayor número de un tipo entero, y el menor sin su signo.
-fn mayor(tipo: ref Text) -> Text {
+pub fn mayor(tipo: ref Text) -> Text {
     match tipo {
         "U8" => "255",
         "U16" => "65535",
@@ -222,6 +222,18 @@ fn menor(tipo: ref Text) -> Text {
         "I64" => "9223372036854775808",
         _ => "0",
     }
+}
+
+/// Si un número escrito, con su menos o sin él, cabe en un tipo entero.
+pub fn cabe(numero: ref Text, tipo: ref Text) -> Bool effects { alloc } {
+    let hasta = if numero.starts_with("-") { "-" + menor(ref tipo) } else { mayor(ref tipo) };
+    no_pasa(ref numero, ref hasta)
+}
+
+/// Lo que se dice del que no cabe.
+pub fn no_cabe_en(numero: ref Text, tipo: ref Text) -> Text effects { alloc } {
+    let desde = menor(ref tipo);
+    f"{numero} no cabe en {tipo} ({if desde == "0" { "" } else { "-" }}{desde}..{mayor(ref tipo)})"
 }
 
 /// Los literales enteros que acaban siendo un `T: Num` caben en cualquier número: de 0 a 127.
@@ -409,8 +421,8 @@ pub fn espera_generico(
     );
 }
 
-/// Los literales de dentro de un genérico recién hecho caben en su tipo. Fuera de un genérico lo mira el programa al
-/// ejecutarse, pero ahí el intérprete no sabe qué es `T`. `dentro`: `n` es ya un valor de tipo `T`.
+/// Los literales de dentro de un genérico recién hecho caben en su tipo; los de fuera los mira el tipador. `dentro`: `n` es ya
+/// un valor de tipo `T`.
 pub fn literales(c: mut Comprobador, n: U32, t: U32, dentro: Bool) effects { alloc } {
     if t == 0 { return; }
     if es_num(ref c, t) {
@@ -421,13 +433,10 @@ pub fn literales(c: mut Comprobador, n: U32, t: U32, dentro: Bool) effects { all
     match numero(ref c, n) {
         Some(v) => {
             if not dentro or not tipos.es_entero(ref c.t, suyo) { return; }
-            let como = texto(ref c, suyo);
-            let hasta = mayor(ref como);
-            let desde = menor(ref como);
-            if (if v.menos { no_pasa(ref v.cifras, ref desde) } else { no_pasa(ref v.cifras, ref hasta) }) { return; }
-            let signo = if desde == "0" { "" } else { "-" };
+            let tipo = texto(ref c, suyo);
+            let como = escrito(ref v);
             let f = ficha(ref c, n);
-            mal(mut c, "E0707", f"{escrito(ref v)} no cabe en {como} ({signo}{desde}..{hasta})", f);
+            if not cabe(ref como, ref tipo) { mal(mut c, "E0707", no_cabe_en(ref como, ref tipo), f); }
             return;
         },
         None => {},

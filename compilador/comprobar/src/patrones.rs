@@ -107,6 +107,11 @@ impl<'a> Comprobador<'a> {
                         Lit::Bool(_) => "el patrón es un Bool",
                     };
                     self.patron_ajeno(que, t, p.pos);
+                } else if let Lit::Int(v) = l
+                    && let Some(x) = self.base_of(t)
+                    && rango(&x.name).is_some_and(|(lo, hi)| *v < lo || *v > hi)
+                {
+                    self.err("E0707", "tipos_incompatibles", format!("{}: este caso no encaja nunca", no_cabe_en(*v, &x.name)), p.pos);
                 }
             }
             PatronK::Wild => {}

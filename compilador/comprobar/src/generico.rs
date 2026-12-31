@@ -306,8 +306,8 @@ impl<'a> Comprobador<'a> {
         x.name == y.name && x.args.len() == y.args.len() && x.args.iter().zip(&y.args).all(|(p, q)| self.mismo(p, q))
     }
 
-    /// Los literales de dentro de un genérico recién hecho caben en su tipo. Fuera de un genérico lo mira el programa
-    /// al ejecutarse (R0003), pero ahí el intérprete no sabe qué es `T`. `dentro`: `e` es ya un valor de tipo `T`.
+    /// Los literales de dentro de un genérico recién hecho caben en su tipo; los de fuera los mira `tipado`. `dentro`: `e`
+    /// es ya un valor de tipo `T`.
     pub(crate) fn literales(&mut self, e: &Expr, t: &T, dentro: bool) {
         let Some(x) = t else { return };
         if self.es_num(t) {
@@ -320,7 +320,7 @@ impl<'a> Comprobador<'a> {
         };
         if let Some(v) = valor {
             if dentro && let Some((lo, hi)) = rango(&x.name) && !(lo <= v && v <= hi) {
-                self.err("E0707", "tipos_incompatibles", format!("{v} no cabe en {} ({lo}..{hi})", x.name), e.pos);
+                self.err("E0707", "tipos_incompatibles", no_cabe_en(v, &x.name), e.pos);
             }
             return;
         }
