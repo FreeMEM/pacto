@@ -824,6 +824,37 @@ fn una_funcion_enorme_no_se_dispara() {
     }
 }
 
+/// Lo muy anidado se compila igual con los dos: el de Pacto se llama a sí mismo unas seis veces por nivel, y con 2.000
+/// llamadas anidadas no pasaba de 300 niveles.
+#[test]
+fn lo_muy_anidado_se_compila() {
+    let (_, bin) = compila("orden");
+    let d = Path::new(env!("CARGO_TARGET_TMPDIR")).join("anidados");
+    std::fs::create_dir_all(&d).unwrap();
+    let n = 1000;
+    let si: String = (0..n).map(|i| format!("if a == {} {{ consola.print({i}); }} else ", i + 10)).collect();
+    let casos = [
+        ("una suma", format!("consola.print({}a);", "a + ".repeat(n))),
+        ("else if", format!("{si}{{ consola.print(a); }}")),
+        ("un texto con huecos", format!("consola.print(f\"{}\");", "x{a}".repeat(n))),
+        ("if dentro de if", format!("{}consola.print(a);{}", "if a < 10 { ".repeat(n), " }".repeat(n))),
+        ("paréntesis", format!("consola.print({}a{});", "(".repeat(n), " + 1)".repeat(n))),
+    ];
+    for (k, (que, cuerpo)) in casos.iter().enumerate() {
+        let ruta = d.join(format!("a{k}.pacto")).strip_prefix(repo()).unwrap().to_str().unwrap().to_string();
+        let fuente = format!("module t\n\nfn main(consola: Key[Console]) effects {{ alloc, console.print }} {{\n    let a: I64 = 3;\n    {cuerpo}\n}}\n");
+        std::fs::write(repo().join(&ruta), &fuente).unwrap();
+        let construye = |propio: &str| {
+            let ll = format!("{ruta}{propio}.ll");
+            let o = Command::new(env!("CARGO_BIN_EXE_pacto")).env("PACTO_PROPIO", propio).env("PACTO_ORDEN", &bin).env("PACTO_RT", biblioteca())
+                .args(["build", &ruta, "--emit-llvm", "-o", &ll]).current_dir(repo()).output().unwrap();
+            assert!(o.status.success(), "{que}, PACTO_PROPIO={propio}: {}", String::from_utf8_lossy(&o.stderr));
+            std::fs::read_to_string(repo().join(ll)).unwrap()
+        };
+        assert!(construye("0") == construye("1"), "{que}: distinto LLVM");
+    }
+}
+
 /// Programas que siguen valiendo casi siempre: a los que se den se les cambia algún número o algún signo por otro.
 fn cambiados(buenos: &[String], cuantos: usize) -> Vec<String> {
     const SIGNOS: [&[&str]; 4] = [&["+", "-", "*", "/", "%"], &["<", "<=", ">", ">=", "==", "!="], &["and", "or"], &["true", "false"]];

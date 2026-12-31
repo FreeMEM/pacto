@@ -415,7 +415,7 @@ fn mira(g: mut Gen, x: mut Escribe, p: ref Paso) effects { alloc } {
         },
         Hace.MiraHondo => {
             let van = lee(mut x.c, ref "i64", ref "@pacto.prof");
-            let bien = da(mut x.c, f"icmp ult i64 {van}, 2000");
+            let bien = da(mut x.c, f"icmp ult i64 {van}, {g.llamadas}");
             let cual = base.texto(ref g.m.t.c, tipos.nombre(ref g.m.t.c.t, p.dato));
             let suya = dos_fijos(mut g, ref cual);
             let sigue_en = si_no(mut x, ref bien);
@@ -1659,7 +1659,7 @@ pub fn genera(
     fuentes: ref List[Text],
     d: Destino,
 ) -> List[List[Text]] effects { alloc } {
-    let mut g = moldes.nuevo(m);
+    let mut g = moldes.nuevo(m, base.tope_de_llamadas(d == Destino.Wasm));
     let mut con_hilos = false;
     for k in 0..g.m.t.funciones.len() {
         if g.m.t.funciones[k].par > 0 { con_hilos = true; }

@@ -512,6 +512,10 @@ fn otro_destino_da_lo_mismo(destino: &str, rt: &Path, lanzar: impl Fn(&Path) -> 
         for o in ["run", "run_stdin", "run_deny"] {
             let caso = repo().join("compilador/oro/casos").join(programa.replace('/', "__")).join(o);
             let cabeza = format!("{programa} ({o})");
+            // En WASM caben menos llamadas anidadas: lo mira más abajo `oro/par/honda.pacto`.
+            if programa == "fallos/f15_recursion_sin_fin.pacto" && destino.starts_with("wasm") {
+                continue;
+            }
             if !caso.is_dir() || DISTINTOS_A_PROPOSITO.iter().any(|(c, _)| *c == cabeza) {
                 continue;
             }
@@ -529,7 +533,10 @@ fn otro_destino_da_lo_mismo(destino: &str, rt: &Path, lanzar: impl Fn(&Path) -> 
     for programa in flot {
         let (envoltorio, _) = compilar(&programa);
         let o = ejecutar(&envoltorio, &[], b"", &[]);
-        let (out, err, codigo) = esperado(&repo().join(programa.replace(".pacto", ".esperado")));
+        let (out, mut err, codigo) = esperado(&repo().join(programa.replace(".pacto", ".esperado")));
+        if destino.starts_with("wasm") {
+            err = err.replace("10000 llamadas", "2000 llamadas");
+        }
         if String::from_utf8_lossy(&o.stdout) != out || String::from_utf8_lossy(&o.stderr) != err || o.status.code() != Some(codigo) {
             distintos.push(format!("{programa}: {}{}{:?}", String::from_utf8_lossy(&o.stdout), String::from_utf8_lossy(&o.stderr), o.status.code()));
         }

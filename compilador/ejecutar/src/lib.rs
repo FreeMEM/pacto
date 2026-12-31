@@ -7,7 +7,7 @@ pub mod valores;
 use pacto_comprobar::tipado::{Cambio, Copia, IntT, TPrograma, I64};
 use pacto_sintaxis::proceso::{self, Fin};
 use pacto_sintaxis::red::{self, Fallo, Suceso};
-use pacto_comprobar::tipos::{metodo_llave, no_concedida};
+use pacto_comprobar::tipos::{metodo_llave, no_concedida, LLAMADAS, LLAMADAS_EN_WASM};
 use pacto_sintaxis::ast::*;
 use pacto_sintaxis::{fmt_expr, py, Diag, Pos};
 use serde_json::{json, Map, Value};
@@ -92,6 +92,8 @@ pub struct Interprete<'p> {
     pub eventos: Vec<Value>,
     max_events: usize,
     max_depth: usize,
+    /// Dónde empezaba la pila (ver `PILA`).
+    desde: usize,
     /// Expresiones que se están evaluando unas dentro de otras (solo cuenta en WASM; ver `eval`).
     #[cfg_attr(not(target_family = "wasm"), allow(dead_code))]
     niveles: usize,
@@ -107,6 +109,18 @@ pub struct Interprete<'p> {
 fn da_la_vuelta(v: i128, t: IntT) -> i128 {
     let fuera = 128 - t.bits;
     if t.con_signo { v << fuera >> fuera } else { ((v as u128) << fuera >> fuera) as i128 }
+}
+
+/// La pila que pide el intérprete a quien lo lanza, en nativo: ejecuta llamándose a sí mismo.
+pub const PILA: usize = 1 << 30;
+/// Lo que se deja libre al llamar a una función, para las expresiones que lleve dentro.
+const DE_SOBRA: usize = PILA / 8;
+
+/// Dónde va la pila, más o menos: sin meter esta función en quien la llama, que gastaría más.
+#[inline(never)]
+fn aqui() -> usize {
+    let x = 0u8;
+    std::hint::black_box(&raw const x) as usize
 }
 
 /// Cuántas expresiones anidadas deja evaluar el intérprete compilado a WASM (ver `Interprete::eval`).
@@ -157,7 +171,8 @@ impl<'p> Interprete<'p> {
             errores_aparte: false,
             red: red::EnMarcha::nueva(),
             max_events: 3000,
-            max_depth: 2000,
+            max_depth: if cfg!(target_family = "wasm") { LLAMADAS_EN_WASM } else { LLAMADAS },
+            desde: 0,
             niveles: 0,
             limite,
             hasta: limite.map(|s| Instant::now() + Duration::from_secs_f64(s.max(0.0))),
@@ -279,6 +294,7 @@ impl<'p> Interprete<'p> {
     /// Ejecuta `main` con las opciones escritas detrás del programa: (código de salida, error de `main` si devolvió
     /// `Err`) o el fallo que lo paró.
     pub fn ejecutar_main(&mut self, negar: &[String], opciones: &[String]) -> Final {
+        self.desde = aqui();
         let Some(main) = self.fns.get("main").copied() else {
             return Err(Diag::nuevo("E0801", "main", "el programa no tiene fn main", Pos::default()));
         };
@@ -317,6 +333,11 @@ impl<'p> Interprete<'p> {
             let n = self.fn_stack.len();
             return Err(self.trap("R0009", "recursion_profunda",
                                  format!("'{}' va por {n} llamadas anidadas, el máximo; mira el caso que corta la recursión", f.nombre), pos));
+        }
+        if cfg!(not(target_family = "wasm")) && self.desde.saturating_sub(aqui()) > PILA - DE_SOBRA {
+            let n = self.fn_stack.len();
+            return Err(self.trap("R0009", "recursion_profunda",
+                                 format!("'{}' va por {n} llamadas anidadas y la pila está llena; mira el caso que corta la recursión", f.nombre), pos));
         }
         let mut args = Map::new();
         for (p, c) in f.params.iter().zip(&cells) {
@@ -605,9 +626,9 @@ impl<'p> Interprete<'p> {
     }
 
     /// En WASM la pila la pone el navegador (unos 400 KB en un worker de Chrome) y una recursión de Pacto la agota
-    /// mucho antes de las 2000 llamadas, tanto antes cuanto más anidadas estén sus expresiones (de 0,4 a 2 KB por
+    /// mucho antes de las `LLAMADAS_EN_WASM`, tanto antes cuanto más anidadas estén sus expresiones (de 0,4 a 2 KB por
     /// llamada). Así que allí cada expresión cuenta un nivel y, pasados `MAX_NIVELES_WASM`, para con R0009 y su
-    /// línea en vez de con un error del navegador. En nativo no cuenta: la pila es de 1 GB.
+    /// línea en vez de con un error del navegador. En nativo no cuenta: la pila es de 1 GB, y se mira en cada llamada.
     ///
     /// `mira`: si se mira ya que cabe donde va. Va todo en una función porque, partido en dos, cada nivel gasta más pila.
     #[cfg(target_family = "wasm")]
