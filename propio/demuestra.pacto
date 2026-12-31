@@ -1714,24 +1714,46 @@ fn de_funcion(m: ref Mir, a: ref Analisis, f: ref Funcion) -> List[U32] effects 
     sobran
 }
 
-/// Quita de un programa las comprobaciones que nunca fallan, y dice cuántas eran.
-pub fn demuestra(m: mut Mir) -> U64 effects { alloc } {
-    let mut a = analisis(mut m);
-    let mut quitadas: U64 = 0;
+/// Una parte de las funciones: con qué se miran y las comprobaciones que les sobran.
+type Parte {
+    a: Analisis,
+    sobran: List[U32],
+}
+
+/// Mira la función `k`.
+fn mira(m: ref Mir, p: mut Parte, k: U64) effects { alloc } {
+    let f = ref m.funciones[k];
+    p.a.variables = f.variables;
+    p.a.hay = f.hasta_variable - f.variables;
+    p.a.bloques = f.bloques;
+    p.a.prestadas = [];
     let condiciones = m.t.refinados.len();
-    for k in 0..m.funciones.len() {
-        let f = m.funciones[k].copy();
-        a.variables = f.variables;
-        a.hay = f.hasta_variable - f.variables;
-        a.bloques = f.bloques;
-        a.prestadas = [];
-        // Un parámetro `ref` no cambia mientras dura la función.
-        if k >= condiciones {
-            for x in 0..f.params { a.prestadas.push(m.t.funciones[k - condiciones].locales[x].clase == Clase.Ref); }
+    // Un parámetro `ref` no cambia mientras dura la función.
+    if k >= condiciones {
+        for x in 0..f.params { p.a.prestadas.push(m.t.funciones[k - condiciones].locales[x].clase == Clase.Ref); }
+    }
+    for j in de_funcion(ref m, ref p.a, ref f) { p.sobran.push(j); }
+}
+
+/// Quita de un programa las comprobaciones que nunca fallan, y dice cuántas eran.
+///
+/// Cada función se mira sola, así que se reparten entre los núcleos. A saltos: las que más cuestan suelen ir juntas.
+pub fn demuestra(m: mut Mir) -> U64 effects { alloc, par } {
+    let a = analisis(mut m);
+    let cuantas = (m.funciones.len() / 32 + 1).min(32);
+    let mut partes: List[Parte] = [];
+    for _ in 0..cuantas { partes.push(Parte { a: a.copy(), sobran: [] }); }
+    par for p in 0..cuantas with mut partes {
+        let mut k = p;
+        while k < m.funciones.len() {
+            mira(ref m, mut partes[p], k);
+            k += cuantas;
         }
-        let sobran = de_funcion(ref m, ref a, ref f);
-        for j in sobran { m.pasos[j].hace = Hace.Nada; }
-        quitadas += sobran.len();
+    }
+    let mut quitadas: U64 = 0;
+    for p in partes {
+        for j in p.sobran { m.pasos[j].hace = Hace.Nada; }
+        quitadas += p.sobran.len();
     }
     quitadas
 }

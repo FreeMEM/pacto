@@ -151,7 +151,7 @@ fn cuenta(
     en: ref Text,
     out: ref Key[Console],
     leer: ref Key[FsRead],
-) -> U8 effects { alloc, console.print, fs.read } {
+) -> U8 effects { alloc, par, console.print, fs.read } {
     if args.len() < 2 {
         out.print_error(uso());
         return 2;
@@ -243,7 +243,7 @@ fn escribe(
     out: ref Key[Console],
     leer: ref Key[FsRead],
     lanza: ref Key[Run],
-) -> Result[Escrito, U8] effects { alloc, console.print, fs.read, process.run } {
+) -> Result[Escrito, U8] effects { alloc, par, console.print, fs.read, process.run } {
     let ruta = ref q.programa;
     let Some(a) = abre(ref ruta, ref q.en, ref out, ref leer) else { return Err(1); };
     let Abierto { p, i } = a;
@@ -530,7 +530,7 @@ fn build(
     leer: ref Key[FsRead],
     escribir: ref Key[FsWrite],
     p: ref Key[Run],
-) -> U8 effects { alloc, console.print, fs.read, fs.write, process.run } {
+) -> U8 effects { alloc, par, console.print, fs.read, fs.write, process.run } {
     let q = match pide(ref args, ref en, ref p) {
         Ok(q) => q,
         Err(e) => {

@@ -10,6 +10,7 @@ use crate::*;
 use pacto_comprobar::tipado::{TExpr, TK};
 use std::cell::RefCell;
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
+use std::sync::atomic::{AtomicUsize, Ordering};
 
 /// Lo que quitó `demostrar` y lo que queda.
 #[derive(Clone, Debug, Default)]
@@ -253,13 +254,8 @@ const MAX_VUELTAS: usize = 100_000;
 /// Quita de cada función los `Check` demostrados y dice cuántos quitó y cuáles quedan.
 pub fn demostrar(m: &mut Mir) -> Informe {
     let mut inf = Informe::default();
-    for i in 0..m.funciones.len() {
-        let quitar = {
-            let f = &m.funciones[i];
-            let a = Analisis { prog: &m.prog, f, listas: listas(&m.prog, f), marcas: RefCell::new(Marcas::para(f.locales.len())) };
-            a.demostradas()
-        };
-        let f = &mut m.funciones[i];
+    let todas = lo_que_sobra(m);
+    for (f, quitar) in m.funciones.iter_mut().zip(todas) {
         for (b, bloque) in f.bloques.iter_mut().enumerate() {
             let mut k = 0;
             bloque.instr.retain(|ins| {
@@ -275,6 +271,45 @@ pub fn demostrar(m: &mut Mir) -> Informe {
         }
     }
     inf
+}
+
+/// Lo que sobra en una función: bloque y puesto de cada comprobación.
+type Sobran = Option<HashSet<(BloqueId, usize)>>;
+
+/// Lo que sobra en cada función. Cada una se mira sola, así que se reparten entre los núcleos; el resultado no depende de cuántos.
+fn lo_que_sobra(m: &Mir) -> Vec<Sobran> {
+    let una = |f: &FuncionMir| -> Sobran {
+        let a = Analisis { prog: &m.prog, f, listas: listas(&m.prog, f), marcas: RefCell::new(Marcas::para(f.locales.len())) };
+        a.demostradas().map(|q| q.into_iter().collect())
+    };
+    // Con pocas funciones cuesta más repartir que mirarlas.
+    let hilos = std::thread::available_parallelism().map_or(1, |n| n.get()).min(m.funciones.len() / 32);
+    if hilos < 2 {
+        return m.funciones.iter().map(una).collect();
+    }
+    // Cada hilo coge la siguiente que nadie ha cogido: unas cuestan mil veces más que otras.
+    let va = AtomicUsize::new(0);
+    let mut todas: Vec<Sobran> = vec![None; m.funciones.len()];
+    std::thread::scope(|s| {
+        let hilos: Vec<_> = (0..hilos)
+            .map(|_| {
+                s.spawn(|| {
+                    let mut suyas = Vec::new();
+                    loop {
+                        let i = va.fetch_add(1, Ordering::Relaxed);
+                        let Some(f) = m.funciones.get(i) else { return suyas };
+                        suyas.push((i, una(f)));
+                    }
+                })
+            })
+            .collect();
+        for h in hilos {
+            for (i, q) in h.join().expect("el análisis no falla") {
+                todas[i] = q;
+            }
+        }
+    });
+    todas
 }
 
 fn tipo_check(c: &Check) -> &'static str {
