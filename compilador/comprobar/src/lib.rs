@@ -289,7 +289,7 @@ impl<'a> Comprobador<'a> {
         let mut registrados: HashSet<String> = HashSet::new();
         for it in &prog.items {
             let nombre = it.nombre().to_string();
-            if (es_nombre_reservado(&nombre) || nombre == "CPtr") && it.clase() != "fn" {
+            if es_nombre_reservado(&nombre) || nombre == "CPtr" {
                 self.err("E0301", "nombre_reservado",
                          format!("'{nombre}' es un nombre del sistema: no se puede redefinir (las llaves no se fabrican)"), it.pos());
                 continue;

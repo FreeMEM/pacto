@@ -223,7 +223,7 @@ Todo contacto con el exterior necesita dos cosas: una llave que el programa reci
 
 Reglas:
 
-1. **Las llaves no se fabrican** (E0301). No hay forma de escribir una llave: solo existen las que el sistema entrega a `main`.
+1. **Las llaves no se fabrican** (E0301). No hay forma de escribir una llave: solo existen las que el sistema entrega a `main`. Nada se declara con un nombre del sistema, tampoco una función: `fn Some(…)` no se podría llamar.
 2. **Las llaves no se esconden** (E0302). No pueden ir en un campo de registro ni de enumeración, ni dentro de una lista, un `Option` o un `Result`; viajan siempre solas, como parámetros, a la vista.
 3. **Las llaves solo bajan** (E0304). Una función no puede devolver una llave: la autoridad va de `main` hacia quien la usa, nunca hacia arriba. Así, quien lee una llamada sabe qué llave usa cada línea sin abrir otras funciones. La única llave nueva que aparece en una función es la que da `restrict`, más limitada que la original y escrita a la vista. El intérprete lo comprueba otra vez: una función que intenta devolver una llave detiene el programa (R0007).
 4. **Todo efecto se declara** (E0201). Si una función llama a un método de llave o a otra función con efectos, debe declararlos en `effects { ... }`. Sin `effects`, la función es pura.
@@ -498,6 +498,7 @@ fn main(out: Key[Console]) effects { alloc, console.print } {
 - **El nombre de un módulo es su ruta** desde la raíz del proyecto: `util.texto` vive en `util/texto.pacto` (E1101 si no está, E1102 si su cabecera dice otro nombre). La raíz es la carpeta del archivo de entrada menos tantas carpetas como tramos tenga su nombre antes del último: `ejemplos/informe.pacto` con `module ejemplos.informe` tiene la raíz arriba de `ejemplos/`.
 - **Los `use` van tras la cabecera.** `use a.b.c` deja usar lo público de `c` como `c.nombre` (funciones, constantes, tipos, `c.Color.Rojo`, `c.Punto { x: 1 }`); `use a.b.c.{x, Y}` trae esos nombres sin prefijo.
 - **Solo lo `pub` se ve desde fuera** (E1103; el arreglo, poner `pub`, pide revisión). Los campos de un registro público se ven todos.
+- **Un módulo no ve lo del archivo de entrada** (E0101), ni aunque sea `pub`: compilaría con ese programa y no con otro. Lo que usen los dos va en otro módulo. Tampoco vale la ruta entera, `a.b.c.Punto`: es `c.Punto`, con su `use`.
 - **Sin ciclos entre módulos** (E1104) y **`main` solo en el archivo de entrada** (E1105). Las llaves siguen naciendo en `main` y pasan a otros módulos como parámetros.
 - **Un nombre local no tapa un módulo** ni algo traído con `use` (E1106).
 - Dentro del compilador, lo de otro módulo lleva su nombre completo (`util.texto.euros`), y así sale en los mensajes. Un fallo en otro módulo cita su archivo: `util/texto.pacto:6:16`.
