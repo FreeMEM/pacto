@@ -109,6 +109,7 @@ pub fn bloque(c: mut Comprobador, n: U32, consume: Bool, vuelve: Bool) -> U32 ef
             propiedad.apunta_lo_que_mira(mut c, n, x);
         } else {
             sentencia(mut c, x);
+            if not c.d.prestadas.is_empty() { propiedad.suelta_prestadas(mut c, n, k); }
         }
     }
     cierra(mut c);
@@ -123,7 +124,12 @@ pub fn cuerpo(c: mut Comprobador, n: U32) -> U32 effects { alloc } {
     let mut t: U32 = 0;
     for k in 0..cuantos(ref c, n) {
         let x = hijo(ref c, n, k);
-        if x == cola { t = devuelve_prestado(mut c, x); } else { sentencia(mut c, x); }
+        if x == cola {
+            t = devuelve_prestado(mut c, x);
+        } else {
+            sentencia(mut c, x);
+            if not c.d.prestadas.is_empty() { propiedad.suelta_prestadas(mut c, n, k); }
+        }
     }
     cierra(mut c);
     t
@@ -205,6 +211,15 @@ fn sentencia(c: mut Comprobador, n: U32) effects { alloc } {
     let f = ficha(ref c, n);
     match forma(ref c, n) {
         Forma.Let => guarda(mut c, n),
+        Forma.Alias => {
+            let de = hijo(ref c, n, 2);
+            let t = expresion(mut c, de, false, false);
+            if t != 0 { se_presta_con_mut(mut c, de, "let … = mut", false); }
+            let x = hijo(ref c, n, 0);
+            let nombre = nombre_de(mut c, x);
+            propiedad.presta_a(mut c, de, nombre, c.d.vars.len());
+            declara(mut c, nombre, true, analizador.modo_mut(), t);
+        },
         Forma.Abre => abre_registro(mut c, n),
         Forma.Asigna => asigna(mut c, n),
         Forma.Retorna => {
@@ -1333,14 +1348,15 @@ fn presta(c: mut Comprobador, k: U64, origenes: ref List[U32]) effects { alloc }
     if not se_copia(mut c, t) { propiedad.mira_a(mut c, v, origenes.copy(), true); }
 }
 
-/// Lo que va a recorrer un `for mut`: un lugar que se puede cambiar, sin condiciones y que nadie más mira.
-fn se_recorre_con_mut(c: mut Comprobador, n: U32) effects { alloc } {
+/// Lo que va a recorrer un `for mut`, o el lugar de un `let v = mut lugar`: algo que se puede cambiar, sin condiciones y que nadie
+/// más mira. `como`: cómo se escribe.
+fn se_presta_con_mut(c: mut Comprobador, n: U32, escribe: Text, de_bucle: Bool) effects { alloc } {
     let f = ficha(ref c, n);
     let Some(v) = propiedad.la_de(mut c, n) else {
         mal_con(
             mut c,
             "E0403",
-            "'for mut' recorre una variable o una parte de ella",
+            f"'{escribe}' lleva una variable o una parte de ella",
             f,
             arregla("guardar_en_variable", "guárdalo antes en una variable: let mut l = …;"),
         );
@@ -1351,24 +1367,25 @@ fn se_recorre_con_mut(c: mut Comprobador, n: U32) effects { alloc } {
         mal_con(
             mut c,
             "E0402",
-            f"'{como}' no es mutable: no se recorre con 'for mut'",
+            f"'{como}' no es mutable: no vale con '{escribe}'",
             f,
             arregla("declarar_mut", f"declara 'let mut {como}'"),
         );
     }
     propiedad.mira_si_cambia(mut c, v, n, f);
-    // La condición de la lista, o la de lo que la lleva, se miraría a medio cambiar.
+    // La condición de eso, o la de lo que lo lleva, se miraría a medio cambiar. En un `let v = mut lugar`, la del lugar mismo se
+    // mira en cada cambio, como la de un parámetro.
     let mut x = n;
     while true {
         let t = sitio(mut c, x, true);
-        if base_de(mut c, t) != t {
+        if (de_bucle or x != n) and base_de(mut c, t) != t {
             let como = escrito.expresion(ref c.l, x, 0);
             mal_con(
                 mut c,
                 "E0707",
-                f"'for mut' no entra en lo que tiene una condición, y '{como}' es {tipos.escribe(ref c.t, t)}",
+                f"'{escribe}' no entra en lo que tiene una condición, y '{como}' es {tipos.escribe(ref c.t, t)}",
                 f,
-                arregla("por_indice", "recorre los índices: for i in 0..lista.len()"),
+                arregla("sitio_entero", "escribe el sitio entero cada vez: así se mira en cada cambio"),
             );
             return;
         }
@@ -1457,7 +1474,7 @@ fn para(c: mut Comprobador, n: U32) -> U32 effects { alloc } {
             arregla("sin_mut", f"quita el mut: for {texto(ref c, var)} in a..b"),
         );
     } else if cambia and st != 0 {
-        se_recorre_con_mut(mut c, inicio);
+        se_presta_con_mut(mut c, inicio, "for mut", true);
     }
     let mut recorridas: List[U32] = [];
     let mut origenes: List[U32] = [];
@@ -1486,7 +1503,7 @@ fn para(c: mut Comprobador, n: U32) -> U32 effects { alloc } {
     }
     if en_cual != 0 and cual == var { mal(mut c, "E0102", f"'{texto(ref c, var)}' está dos veces en el mismo for", f); }
     let prestadas = c.d.prestadas.len();
-    if cambia { propiedad.presta_al_bucle(mut c, inicio, var); }
+    if cambia { propiedad.presta_a(mut c, inicio, var, 0); }
     abre(mut c);
     let u64 = c.t.b.u64;
     if en_cual != 0 { declara(mut c, cual, false, 0, u64); }

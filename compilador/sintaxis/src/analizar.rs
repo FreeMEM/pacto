@@ -622,6 +622,11 @@ impl Parser {
                 ann = Some(self.type_expr()?);
             }
             self.expect_p("=")?;
+            if !mutable && ann.is_none() && self.eat_kw("mut").is_some() {
+                let lugar = self.expr(false)?;
+                self.expect_p(";")?;
+                return Ok(Stmt::Alias { nombre, lugar, pos });
+            }
             let valor = self.expr(false)?;
             self.expect_p(";")?;
             return Ok(Stmt::Let { nombre, mutable, ann, valor, pos });

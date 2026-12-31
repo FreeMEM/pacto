@@ -136,6 +136,10 @@ impl Vuelca {
                 }
                 self.expr(p, valor);
             }
+            Stmt::Alias { nombre, lugar, pos } => {
+                self.en(prof, *pos, format!("alias {nombre}"));
+                self.expr(p, lugar);
+            }
             Stmt::Abre { tipo, campos, valor, pos } => {
                 self.en(prof, *pos, format!("abre {tipo}"));
                 for c in campos {

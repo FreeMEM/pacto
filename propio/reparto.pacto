@@ -120,13 +120,14 @@ fn saca(t: mut Tipador, cual: U64, n: U32, k: U32) effects { alloc } {
     nuevas.push(t.funciones[cual].locales[var].copy());
     pasa[var] = nuevas.len();
     for u in usos {
-        let abierta = t.nodos[u].que == Que.Toma;
-        let v = if abierta { t.nodos[u].otro } else { t.nodos[u].dato };
+        let nodo = mut t.nodos[u];
+        let abierta = nodo.que == Que.Toma;
+        let v = if abierta { nodo.otro } else { nodo.dato };
         if pasa[v] == 0 {
             nuevas.push(t.funciones[cual].locales[v].copy());
             pasa[v] = nuevas.len();
         }
-        if abierta { t.nodos[u].otro = pasa[v] - 1; } else { t.nodos[u].dato = pasa[v] - 1; }
+        if abierta { nodo.otro = pasa[v] - 1; } else { nodo.dato = pasa[v] - 1; }
     }
     let unidad = t.c.t.b.unidad;
     let a = lee(mut t, 0, tipo, f);

@@ -367,7 +367,8 @@ fn de_funcion(m: mut Mir, f: ref Funcion, s: ref Metodos) effects { alloc } {
         let suyas = se_presta(ref m, ref f, ref u, ref p, x, l);
         if suyas.is_empty() { continue; }
         for suya in suyas { ajenas[suya - f.variables] = true; }
-        if m.pasos[p.j].dato == s.trozo { m.pasos[p.j].dato = s.trozo_visto; } else { m.pasos[p.j].hace = Hace.Vista; }
+        let paso = mut m.pasos[p.j];
+        if paso.dato == s.trozo { paso.dato = s.trozo_visto; } else { paso.hace = Hace.Vista; }
     }
     for b in f.bloques..f.hasta_bloque {
         for j in m.bloques[b].desde..m.bloques[b].hasta {
@@ -386,8 +387,8 @@ fn de_funcion(m: mut Mir, f: ref Funcion, s: ref Metodos) effects { alloc } {
         if ya_no_se_usa(ref m, ref f, ref u, ref p, x) { suyos.push(p.copy()); }
     }
     for p in suyos {
-        let es_bytes = m.pasos[p.j].dato == s.bytes;
-        m.pasos[p.j].dato = if es_bytes { s.bytes_suyos } else { s.utf8_suyos };
+        let paso = mut m.pasos[p.j];
+        paso.dato = if paso.dato == s.bytes { s.bytes_suyos } else { s.utf8_suyos };
     }
 }
 

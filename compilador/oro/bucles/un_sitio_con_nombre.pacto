@@ -1,0 +1,164 @@
+module un_sitio_con_nombre level 1
+
+// `let v = mut lugar;`: `v` es ese sitio, y lo que se le hace se queda en él.
+
+type Nota {
+    alto: U64,
+    largo: U64,
+}
+
+type Voz {
+    notas: List[Nota],
+    nombre: Text,
+    alto: U64,
+}
+
+type Banda {
+    voces: List[Voz],
+    tono: U64,
+    titulo: Text,
+}
+
+type Poco = U64 where value < 10
+
+type Mesa {
+    cartas: Array[U8, 4],
+    poco: Poco,
+}
+
+fn voz(nombre: Text) -> Voz effects { alloc } {
+    Voz { notas: [Nota { alto: 1, largo: 2 }, Nota { alto: 3, largo: 4 }], nombre: nombre, alto: 7 }
+}
+
+fn escrita(b: ref Banda) -> Text effects { alloc } {
+    let mut da = f"{b.titulo} {b.tono}:";
+    for v in b.voces {
+        da += f" {v.nombre} {v.alto} (";
+        for i, n in v.notas { da += f"{if i > 0 { ", " } else { "" }}{n.alto}/{n.largo}"; }
+        da += ")";
+    }
+    da
+}
+
+fn sube(v: mut Voz, n: U64) { v.alto += n; }
+
+fn afina(n: mut Nota) { n.alto *= 2; }
+
+/// Otro campo del mismo registro sí se puede usar.
+fn cambia(b: mut Banda, i: U64, j: U64) effects { alloc } {
+    let v = mut b.voces[i];
+    v.alto += b.tono;
+    b.tono += 1;
+    sube(mut v, 5);
+    v.nombre += "!";
+    v.notas.push(Nota { alto: 9, largo: 9 });
+    let n = mut v.notas[j];
+    afina(mut n);
+    n.largo += v.alto;
+}
+
+/// Lo suyo vuelve a estar libre detrás de la última vez que se usa.
+fn una_y_otra(b: mut Banda) effects { alloc } {
+    let v = mut b.voces[0];
+    v.alto = 100;
+    b.voces.push(voz("nueva"));
+    let v = mut b.voces[2];
+    v.alto = 200;
+    let _fuera = b.voces.pop();
+    let titulo = mut b.titulo;
+    titulo += "?";
+}
+
+/// El índice se calcula una vez: `v` no cambia de sitio.
+fn no_se_mueve(l: mut List[U64]) -> U64 {
+    let mut i: U64 = 0;
+    let v = mut l[i];
+    i += 1;
+    v += 10;
+    let w = mut l[i + 1];
+    i += 5;
+    w += 20;
+    i
+}
+
+fn en_cada_vuelta(b: mut Banda) {
+    for i in 0..b.voces.len() {
+        let v = mut b.voces[i];
+        if v.nombre == "b" { continue; }
+        v.alto = i;
+        for mut n in v.notas {
+            let largo = mut n.largo;
+            largo += i + 1;
+            if largo > 7 { break; }
+        }
+    }
+}
+
+fn de_una_lista_de_listas(t: mut List[List[U64]]) -> U64 effects { alloc } {
+    let fila = mut t[1];
+    fila.push(5);
+    let x = mut fila[0];
+    x += 1;
+    let todo = mut fila;
+    todo[1] += 1;
+    fila.len()
+}
+
+fn primera[T](l: mut List[T], x: T) {
+    let p = mut l[0];
+    p = x;
+}
+
+fn segun(b: mut Banda, cual: Bool) -> U64 {
+    if cual {
+        let v = mut b.voces[0];
+        v.alto += 1;
+        return v.alto;
+    }
+    match b.voces.len() {
+        0 => 0,
+        _ => {
+            let v = mut b.voces[1];
+            v.alto += 2;
+            v.alto
+        },
+    }
+}
+
+/// Dentro de un `par for`, el elemento de esa vuelta.
+fn a_la_vez(l: mut List[Nota]) effects { par } {
+    par for i in 0..l.len() with mut l {
+        let n = mut l[i];
+        n.alto += i;
+        n.largo = n.alto * 2;
+    }
+}
+
+fn main(c: Key[Console]) effects { alloc, console.print, par } {
+    let mut b = Banda { voces: [voz("a"), voz("b")], tono: 10, titulo: "banda" };
+    cambia(mut b, 0, 1);
+    c.print(escrita(ref b));
+    una_y_otra(mut b);
+    c.print(escrita(ref b));
+    en_cada_vuelta(mut b);
+    c.print(escrita(ref b));
+    c.print(f"{segun(mut b, true)} {segun(mut b, false)}");
+    let mut l: List[U64] = [1, 2, 3];
+    c.print(f"{no_se_mueve(mut l)} {l[0]} {l[1]} {l[2]}");
+    let mut t: List[List[U64]] = [[1], [2, 3]];
+    c.print(f"{de_una_lista_de_listas(mut t)} {t[1][0]} {t[1][1]} {t[1][2]}");
+    let mut ts = ["x", "y"];
+    primera(mut ts, "z");
+    primera(mut l, 40);
+    c.print(f"{ts[0]}{ts[1]} {l[0]}");
+    let mut ns = b.voces[0].notas.copy();
+    a_la_vez(mut ns);
+    for n in ns { c.print(f"{n.alto} {n.largo}"); }
+    let mut m = Mesa { cartas: [1, 2, 3, 4], poco: 3 };
+    let carta = mut m.cartas[2];
+    carta += 7;
+    let poco = mut m.poco;
+    poco += 6;
+    c.print(f"{carta} {poco}");
+    c.print(f"{m.cartas[2]} {m.poco}");
+}

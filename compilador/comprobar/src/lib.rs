@@ -59,12 +59,16 @@ pub(crate) struct Mirada {
     pub pasos: Vec<Option<String>>,
 }
 
-/// Lo que recorre un `for mut`: hasta que acaba, solo se toca por la variable del bucle.
+/// Lo que recorre un `for mut`, hasta que acaba, o el lugar de un `let v = mut lugar`, mientras haga falta `v`: solo se toca
+/// por esa variable.
 pub(crate) struct Prestada {
     pub uid: u64,
     pub pasos: Vec<Option<String>>,
-    /// La variable del bucle.
+    /// Esa variable, y cuál es si es la de un `let`; con 0, la de un bucle.
     pub por: String,
+    pub suya: u64,
+    /// Cuántos bloques había abiertos: al cerrar el suyo, deja de estar prestado.
+    pub hondo: usize,
 }
 
 pub(crate) struct FnCtx {
@@ -521,7 +525,10 @@ impl<'a> Comprobador<'a> {
     }
 
     pub(crate) fn pop(&mut self) {
-        self.ctx().scopes.pop();
+        let c = self.ctx();
+        c.scopes.pop();
+        let quedan = c.scopes.len();
+        c.prestadas.retain(|p| p.hondo <= quedan);
     }
 
     pub(crate) fn declare(&mut self, v: Var) {
@@ -659,10 +666,11 @@ impl<'a> Comprobador<'a> {
     pub(crate) fn block(&mut self, b: &Bloque, consume: bool, ret_ctx: bool) -> (T, bool) {
         self.push();
         let mut div = false;
-        for s in &b.stmts {
+        for (k, s) in b.stmts.iter().enumerate() {
             if self.stmt(s) {
                 div = true;
             }
+            self.suelta_prestadas(&b.stmts[k + 1..], b.cola.as_deref());
         }
         let mut t = None;
         if let Some(c) = &b.cola {
@@ -715,6 +723,16 @@ impl<'a> Comprobador<'a> {
                     }
                     v.origenes = o;
                 }
+                self.declare(v);
+                false
+            }
+            Stmt::Alias { nombre, lugar, .. } => {
+                let t = self.expr(lugar, false, false);
+                if t.is_some() {
+                    self.se_presta_con_mut(lugar, "let … = mut");
+                }
+                let v = self.nueva_var(nombre, true, Modo::Mut, t);
+                self.presta_a(lugar, nombre, v.uid);
                 self.declare(v);
                 false
             }
