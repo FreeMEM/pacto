@@ -36,7 +36,67 @@ pub fn sysroot_gnu(destino: Destino) -> &'static str {
         Destino::Aarch64 => "aarch64-linux-gnu",
         Destino::X86_64 => "x86_64-linux-gnu",
         Destino::Wasm32 => "wasm32-wasip1",
+        Destino::AmigaOs4 | Destino::MorphOs | Destino::PpcLinux => "powerpc-linux-gnu",
     }
+}
+
+/// El apoyo en C de los PowerPC, que Rust no conoce.
+pub const APOYO_PPC: &str = include_str!("../../rt/ppc/apoyo.c");
+
+/// El gcc de cada PowerPC, que enlaza y pone su libc: `PACTO_GCC_PPC` (puede llevar palabras delante, como `podman run …`)
+/// o el de siempre, y sus opciones.
+fn gcc_ppc(destino: Destino) -> (String, &'static [&'static str]) {
+    let (nombre, opciones): (_, &[&str]) = match destino {
+        Destino::AmigaOs4 => ("ppc-amigaos-gcc", &["-mcrt=newlib"]),
+        // Su enlazador pide la marca de su SDK en cada objeto, y el de LLVM no la lleva. No usa nada de sus cabeceras.
+        Destino::MorphOs => ("ppc-morphos-gcc", &["-noixemul", "-Wl,--allow-mixed-sdkid"]),
+        _ => ("powerpc-linux-gnu-gcc", &["-static"]),
+    };
+    (std::env::var("PACTO_GCC_PPC").unwrap_or_else(|_| nombre.to_string()), opciones)
+}
+
+/// AmigaOS 4, MorphOS y Linux en PowerPC: `clang` da el objeto y el gcc de ese sistema compila el apoyo y enlaza. Lo de en
+/// medio se queda en una carpeta al lado de la salida (así la ve un gcc que esté en un contenedor), que se borra al acabar.
+fn enlaza_ppc(path: &str, ll: String, salida_a: &Path, destino: Destino, enlace: &bib::Enlace) -> Result<(), u8> {
+    struct Carpeta(PathBuf);
+    impl Drop for Carpeta {
+        fn drop(&mut self) {
+            let _ = std::fs::remove_dir_all(&self.0);
+        }
+    }
+    let mut nombre = salida_a.file_name().unwrap_or_default().to_os_string();
+    nombre.push(format!(".pacto-{}", std::process::id()));
+    let dir = Carpeta(salida_a.with_file_name(nombre));
+    let (objeto, apoyo) = (dir.0.join("programa.o"), dir.0.join("apoyo.c"));
+    if let Err(e) = std::fs::create_dir(&dir.0).and_then(|()| std::fs::write(&apoyo, APOYO_PPC)) {
+        eprintln!("no puedo escribir en {}: {e}", dir.0.display());
+        return Err(1);
+    }
+    let hazlo = |quien: &str, r: std::io::Result<std::process::Output>| match r {
+        Ok(o) if o.status.success() => Ok(()),
+        Ok(o) => {
+            eprintln!("{quien} no pudo compilar {path}:\n{}", String::from_utf8_lossy(&o.stderr));
+            Err(1)
+        }
+        Err(e) => {
+            eprintln!("no puedo lanzar {quien}: {e}");
+            Err(2)
+        }
+    };
+    // -fno-pic: MorphOS carga cada sección por su lado, y el código que las busca por su distancia lee donde no es.
+    let mut cmd = Command::new("clang");
+    cmd.arg("-O2").arg(format!("--target={}", destino.triple())).args(["-mcpu=ppc", "-fno-pic", "-fno-pie", "-Wno-override-module", "-c", "-x", "ir", "-", "-o"]).arg(&objeto);
+    if let Ok(extra) = std::env::var("PACTO_CLANG") {
+        cmd.args(extra.split_whitespace());
+    }
+    hazlo("clang", con_entrada(cmd, ll))?;
+    let (gcc, opciones) = gcc_ppc(destino);
+    let mut palabras = gcc.split_whitespace();
+    let mut cmd = Command::new(palabras.next().unwrap_or_default());
+    // -ffp-contract=off: sin él, gcc suma y multiplica de una vez, sin redondear en medio, y no da lo mismo.
+    cmd.args(palabras).args(opciones).args(["-std=gnu17", "-O2", "-ffp-contract=off"]).arg(&objeto).arg(&apoyo);
+    cmd.args(&enlace.cflags).args(&enlace.trozos).arg("-o").arg(salida_a).args(&enlace.libs).arg("-lm");
+    hazlo(&gcc, cmd.output())
 }
 
 /// La libc de WASI: `PACTO_WASI_SYSROOT` (un sysroot de wasi-sdk o de wasi-libc), la del sistema si está, o la
@@ -71,7 +131,7 @@ pub fn build(argv: &[String]) -> ExitCode {
             "--target" => {
                 let n = argv.get(i + 1).cloned().unwrap_or_default();
                 let Some(d) = Destino::de_nombre(&n) else {
-                    eprintln!("destino desconocido '{n}': usa x86_64, aarch64 o wasm32-wasip1");
+                    eprintln!("destino desconocido '{n}': usa x86_64, aarch64, wasm32-wasip1, amigaos4, morphos o powerpc");
                     return ExitCode::from(2);
                 };
                 destino = d;
@@ -306,7 +366,7 @@ pub fn compilar(f: &Frente, path: &str, salida_a: &Path, destino: Destino, que: 
     let enlace = if que == Que::Llvm {
         bib::Enlace::default()
     } else {
-        bib::preparar(tipado, &pacto_sintaxis::modulos::raiz_de(path, &prog.nombre)).map_err(|e| {
+        bib::preparar(tipado, &pacto_sintaxis::modulos::raiz_de(path, &prog.nombre), destino.es_ppc().then(|| destino.nombre())).map_err(|e| {
             informe(&e);
             1
         })?
@@ -326,6 +386,9 @@ pub fn compilar(f: &Frente, path: &str, salida_a: &Path, destino: Destino, que: 
     if Command::new("clang").arg("--version").output().is_err() {
         eprintln!("pacto build necesita clang (con soporte para {}): instálalo y vuelve a probar", destino.triple());
         return Err(2);
+    }
+    if destino.es_ppc() {
+        return enlaza_ppc(path, ll, salida_a, destino, &enlace);
     }
     let Some(rt) = biblioteca(destino) else {
         let t = if destino == Destino::nativo() { String::new() } else { format!(" --target {}", destino.de_cargo()) };
@@ -376,7 +439,7 @@ pub fn compilar(f: &Frente, path: &str, salida_a: &Path, destino: Destino, que: 
             let paquete = match destino {
                 Destino::Aarch64 => "gcc-aarch64-linux-gnu libc6-dev-arm64-cross",
                 Destino::X86_64 => "gcc-x86-64-linux-gnu libc6-dev-amd64-cross",
-                Destino::Wasm32 => unreachable!(),
+                _ => unreachable!(),
             };
             eprintln!("para compilar para {} falta su libc en {sysroot}: instala {paquete} (o indica otra en PACTO_SYSROOT)", destino.triple());
             return Err(2);
