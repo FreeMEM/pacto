@@ -373,6 +373,10 @@ fn lugar(b: mut Baja, n: U32) -> U32 effects { alloc } {
         Que.Indice => {
             let l = lugar(mut b, hijo(ref b, n, 0));
             let i = hijo(ref b, n, 1);
+            if que(ref b, i) == Que.DelFinal {
+                let x = del_final(mut b, l, i);
+                return elemento(mut b, l, x);
+            }
             let x = indice(mut b, i);
             if not cabe(ref b, i) {
                 mira(mut b, paso(Hace.MiraIndice, 0, 0, b.m.t.nodos[n].ficha), [vale(l), vale(x)]);
@@ -412,6 +416,22 @@ fn mira_otra_vez(b: mut Baja, n: U32, l: U32) effects { alloc } {
     if que(ref b, n) != Que.Indice or cabe(ref b, hijo(ref b, n, 1)) { return; }
     let x = b.m.operandos[l].dato;
     mira(mut b, paso(Hace.MiraIndice, 0, 0, b.m.t.nodos[n].ficha), [vale(de), vale(x)]);
+}
+
+/// El índice `i` de lo que está a tantos del final de la lista `l`, que tiene que tenerlos.
+fn del_final(b: mut Baja, l: U32, i: U32) -> U32 effects { alloc } {
+    let u64 = b.m.t.c.t.b.u64;
+    let f = b.m.t.nodos[i].ficha;
+    let k: U64 = b.m.t.textos[dato(ref b, i)].parse_int().unwrap_or(1);
+    let antes = entero(mut b, u64, k - 1);
+    mira(mut b, paso(Hace.MiraIndice, 0, 1, f), [vale(l), vale(antes)]);
+    let hay = largo(mut b, l, f);
+    if b.m.operandos[hay].es == Es.Entero {
+        let n: U64 = b.m.textos[b.m.operandos[hay].dato].parse_int().unwrap_or(0);
+        return entero(mut b, u64, if n < k { 0 } else { n - k });
+    }
+    let cuantos = entero(mut b, u64, k);
+    guarda(mut b, u64, paso(Hace.Cuenta, u64, 1, 0), [vale(hay), vale(cuantos)])
 }
 
 /// Un índice, ya leído: si está en una variable, una copia, que no cambia con lo que se calcule después.
@@ -473,6 +493,10 @@ fn operando(b: mut Baja, n: U32) -> U32 effects { alloc } {
     let texto = b.m.t.c.t.b.texto;
     let logico_es = b.m.t.c.t.b.logico;
     match que(ref b, n) {
+        Que.DelFinal => {
+            let l = lugar(mut b, hijo(ref b, n, 0));
+            del_final(mut b, l, n)
+        },
         Que.Entero => literal(mut b, b.m.t.textos[d].copy(), k),
         Que.Decimal => {
             let suyo = base_de(mut b, k);
@@ -1252,7 +1276,7 @@ fn bloque(b: mut Baja, n: U32) -> U32 effects { alloc } {
 
 /// Si una variable se suelta al cerrar el último bloque abierto.
 fn es_del_bloque(b: ref Baja, v: U32) -> Bool {
-    for k in b.abiertos[b.abiertos.len() - 1]..b.propias.len() { if b.propias[k] == v { return true; } }
+    for k in b.abiertos[-1]..b.propias.len() { if b.propias[k] == v { return true; } }
     false
 }
 

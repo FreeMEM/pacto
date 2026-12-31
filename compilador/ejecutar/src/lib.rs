@@ -526,6 +526,15 @@ impl<'p> Interprete<'p> {
             ExprK::Field { base, nombre } => Ok(Lugar::Campo(Box::new(self.place(base, env)?), nombre.clone())),
             ExprK::Index { base, idx } => {
                 let b = self.place(base, env)?;
+                if let Some(k) = idx.del_final()
+                    && let Valor::List(l) = self.get(&b)?
+                {
+                    let n = l.borrow().len() as i128;
+                    if k > n {
+                        return Err(self.trap("R0004", "indice_fuera", format!("índice -{k} fuera de la lista de {n} elementos"), e.pos));
+                    }
+                    return Ok(Lugar::Indice(Box::new(b), n - k, e.pos));
+                }
                 let i = match self.eval(idx, env)? {
                     Valor::Int(i) => i,
                     Valor::Bool(b) => b as i128,

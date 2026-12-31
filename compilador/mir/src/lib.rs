@@ -138,7 +138,8 @@ pub enum Check {
     DivCero { b: Op, pos: Pos },
     /// R0013 si `b` no está entre 0 y los bits de `t` menos uno.
     Desplaza { b: Op, t: IntT, pos: Pos },
-    Indice { lista: Lugar, i: Op, pos: Pos },
+    /// `del_final`: lo que se pide está a `i + 1` del final, y así lo dice si no está.
+    Indice { lista: Lugar, i: Op, del_final: bool, pos: Pos },
     /// R0004 si `a..b` no está en la lista: `a <= b` y `b` no pasa de su largo.
     Trozo { lista: Lugar, a: Op, b: Op, pos: Pos },
     /// `en`: la función que dice el diagnóstico si no es la actual (los parámetros se comprueban en la llamada,

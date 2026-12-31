@@ -114,7 +114,7 @@ fn acaba(q: mut Maquina) effects { alloc } { json.cierra(mut q.j, "}"); }
 
 /// El nombre de la función que se ejecuta, o "".
 fn actual(q: ref Maquina) -> Text effects { alloc } {
-    if q.marcos.is_empty() { "" } else { nombre(ref q, q.marcos[q.marcos.len() - 1].nombre) }
+    if q.marcos.is_empty() { "" } else { nombre(ref q, q.marcos[-1].nombre) }
 }
 
 fn nombre(q: ref Maquina, k: U32) -> Text effects { alloc } { nombres.texto(ref q.p.t.c.t.nombres, k) }
@@ -220,7 +220,7 @@ pub fn saca_varios(q: mut Maquina, cuantos: U64) -> List[Valor] effects { alloc 
 /// Quita los últimos, y deja `hasta`.
 pub fn recorta(l: mut List[Valor], hasta: U64) { while l.len() > hasta { let _fuera = l.pop(); } }
 
-fn arriba(q: ref Maquina) -> Valor { q.pila[q.pila.len() - 1].copy() }
+fn arriba(q: ref Maquina) -> Valor { q.pila[-1].copy() }
 
 /// Lo que hay donde dice una dirección, o el mismo valor si no lo es.
 fn mira(q: ref Maquina, d: ref Valor) -> Valor {
@@ -229,7 +229,7 @@ fn mira(q: ref Maquina, d: ref Valor) -> Valor {
 }
 
 /// El sitio de un hueco de la función que se ejecuta.
-fn sitio(q: ref Maquina, k: U32) -> U64 { q.marcos[q.marcos.len() - 1].huecos + k }
+fn sitio(q: ref Maquina, k: U32) -> U64 { q.marcos[-1].huecos + k }
 
 /// Marca todo lo que se usa y recoge lo demás.
 fn limpia(q: mut Maquina) effects { alloc } {
@@ -400,9 +400,7 @@ fn cuenta(q: mut Maquina, i: ref Instr) effects { alloc } {
 }
 
 /// Dónde está lo que falla: en la instrucción o, si no lo dice, donde se llamó a la función.
-fn donde(q: ref Maquina, i: ref Instr) -> U32 {
-    if i.ficha == 0 { q.marcos[q.marcos.len() - 1].ficha } else { i.ficha }
-}
+fn donde(q: ref Maquina, i: ref Instr) -> U32 { if i.ficha == 0 { q.marcos[-1].ficha } else { i.ficha } }
 
 fn cabe(q: mut Maquina, i: ref Instr) effects { alloc } {
     let v = arriba(ref q);
@@ -748,6 +746,17 @@ fn hace(q: mut Maquina, i: ref Instr) effects { alloc } {
                 None => mete(mut q, valores.uno_de(ref q.p.m, ref v, k.m)),
             }
         },
+        Haz.DelFinal => {
+            let k = saca(mut q).m;
+            let v = saca(mut q);
+            let hay = valores.cuantos(ref q.p.m, ref v);
+            if k > hay {
+                let mensaje = f"índice -{k} fuera de la lista de {hay} elementos";
+                para(mut q, Mal { codigo: "R0004", tipo: "indice_fuera", mensaje }, i.ficha);
+            } else {
+                mete(mut q, valores.natural(hay - k));
+            }
+        },
         Haz.No => {
             let v = saca(mut q);
             mete(mut q, valores.logico(not valores.verdad(ref v)));
@@ -823,7 +832,7 @@ fn hace(q: mut Maquina, i: ref Instr) effects { alloc } {
         Haz.Vuelta => { if valores.toca(ref q.p.m) { limpia(mut q); } },
         Haz.Siguiente => siguiente(mut q, ref i),
         Haz.Corta => {
-            let hay = q.bucles[q.bucles.len() - 1].pila;
+            let hay = q.bucles[-1].pila;
             recorta(mut q.pila, hay);
         },
         Haz.FinBucle => { let _acabado = q.bucles.pop(); },
@@ -840,7 +849,7 @@ fn hace(q: mut Maquina, i: ref Instr) effects { alloc } {
         },
         Haz.Llama => entra(mut q, i.a, i.b, i.ficha, i.c),
         Haz.SiFalta => {
-            let cual = q.marcos[q.marcos.len() - 1].faltan;
+            let cual = q.marcos[-1].faltan;
             if cual == 0 or not q.p.codigo.faltan[cual - 1].contains(i.b) { q.pc = i.a; }
         },
         Haz.Largo => {
@@ -851,7 +860,7 @@ fn hace(q: mut Maquina, i: ref Instr) effects { alloc } {
         Haz.Contrato => contrato(mut q, ref i),
         Haz.Recoge => {
             let v = saca(mut q);
-            let m = q.marcos[q.marcos.len() - 1].copy();
+            let m = q.marcos[-1].copy();
             recorta(mut q.pila, m.pila);
             while q.bucles.len() > m.bucles { let _abierto = q.bucles.pop(); }
             mete(mut q, v);

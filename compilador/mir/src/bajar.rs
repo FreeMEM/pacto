@@ -268,9 +268,13 @@ impl<'p> B<'p> {
             TK::Carga(b, v, i) => self.lugar(b).con(Proy::Carga(*v, *i)),
             TK::Indice(b, i) => {
                 let l = self.lugar(b);
+                if let TK::DelFinal(k, _) = i.k {
+                    let io = self.del_final(&l, k, e.pos);
+                    return l.con(Proy::Indice(io));
+                }
                 let io = self.indice(i);
                 if !cabe(i) {
-                    self.check(Check::Indice { lista: l.clone(), i: io.clone(), pos: e.pos });
+                    self.check(Check::Indice { lista: l.clone(), i: io.clone(), del_final: false, pos: e.pos });
                 }
                 l.con(Proy::Indice(io))
             }
@@ -309,11 +313,20 @@ impl<'p> B<'p> {
                 if let Proy::Indice(i) = p
                     && !cabe(suyo)
                 {
-                    self.check(Check::Indice { lista: lista.clone(), i: i.clone(), pos: e.pos });
+                    self.check(Check::Indice { lista: lista.clone(), i: i.clone(), del_final: false, pos: e.pos });
                 }
                 lista.con(p.clone())
             }
             _ => l.clone(),
+        }
+    }
+
+    /// El índice de lo que está a `k` del final de una lista, que tiene que tener tantos.
+    fn del_final(&mut self, l: &Lugar, k: i128, pos: Pos) -> Op {
+        self.check(Check::Indice { lista: l.clone(), i: Op::Const(Const::Int(k - 1, U64)), del_final: true, pos });
+        match self.largo(l, pos) {
+            Op::Const(Const::Int(n, t)) => Op::Const(Const::Int((n - k).max(0), t)),
+            hay => self.guardar(Valor::Arit("-", hay, Op::Const(Const::Int(k, U64)), U64), TN::Int(U64)),
         }
     }
 
@@ -405,6 +418,10 @@ impl<'p> B<'p> {
     fn op(&mut self, e: &TExpr) -> Op {
         let ty = e.ty.clone();
         match &e.k {
+            TK::DelFinal(k, l) => {
+                let l = self.lugar(l.as_ref().expect("un índice apartado lleva su lista"));
+                self.del_final(&l, *k, e.pos)
+            }
             TK::Int(v) => {
                 let t = self.base_int(&ty).unwrap_or(I128);
                 Op::Const(Const::Int(*v, t))

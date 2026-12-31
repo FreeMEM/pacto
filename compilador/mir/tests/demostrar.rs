@@ -68,6 +68,15 @@ fn un_for_mut_no_comprueba_que_el_elemento_este() {
     assert!(!funcion(&m, "f").contains("check"), "{m}");
 }
 
+/// Lo que está a tantos del final está si la lista mide tanto. Lo escrito ahí no se mira otra vez.
+#[test]
+fn lo_ultimo_de_una_lista_que_mide_tanto_no_se_comprueba() {
+    let src = "module t\nfn f(l: mut List[U8]) { while l.len() > 0 and l[-1] == 0 { let _x = l.pop(); } }\nfn g(l: mut List[U8], x: U8) { if l.len() < 2 { return; } l[-2] = l[-1] & x; let y = mut l[-1]; y = x; }\nfn h(l: ref List[U8]) -> U8 { if l.len() > 1 { l[-3] } else { l[-1] } }\nfn a(l: ref Array[U8, 4]) -> U8 { l[-4] & l[-1] }\nfn main() {}\n";
+    let (m, _) = tras(src);
+    for f in ["f", "g", "a"] { assert!(!funcion(&m, f).contains("check"), "{m}"); }
+    assert_eq!(funcion(&m, "h").matches("check indice del_final l ").count(), 2, "{m}");
+}
+
 /// El sitio de un `let v = mut lugar` se mira una vez, al darle nombre.
 #[test]
 fn un_sitio_con_nombre_se_comprueba_una_vez() {

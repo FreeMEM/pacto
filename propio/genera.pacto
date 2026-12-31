@@ -262,12 +262,17 @@ fn largo_de(g: ref Gen, x: mut Escribe, o: U32, p: ref Text) -> Text effects { a
     if v > 0 and x.leidas[v - 1] { f"%h{v - 1}.l" } else { cuerpo.largo(mut x.c, ref p) }
 }
 
+/// Un índice como se dice cuando no está: lo que está a `i + 1` del final, con su menos, que es `~i`.
+fn como_se_dice(x: mut Escribe, i: Text, p: ref Paso) -> Text effects { alloc } {
+    if p.dato == 0 { i } else { da(mut x.c, f"xor i64 {i}, -1") }
+}
+
 fn mira_indice(g: mut Gen, x: mut Escribe, p: ref Paso) effects { alloc } {
     let lista = arg(ref g, ref p, 0);
     let o = arg(ref g, ref p, 1);
     let k = tipo_de(ref g, o);
     let de_lista = tipo_de(ref g, lista);
-    let sin_signo = not moldes.con_signo(mut g, k);
+    let sin_signo = not moldes.con_signo(mut g, k) and p.dato == 0;
     let codigo = "R0004";
     if que(mut g, de_lista) == De.Array {
         let hay = f"{moldes.cuantos(mut g, de_lista)}";
@@ -275,9 +280,10 @@ fn mira_indice(g: mut Gen, x: mut Escribe, p: ref Paso) effects { alloc } {
         let largo = a_i64(mut g, mut x.c, ref i, k);
         let bien = cabe(mut g, mut x, ref i, ref largo, k, ref hay);
         let sigue_en = si_no(mut x, ref bien);
+        let suyo = como_se_dice(mut x, largo, ref p);
         let t = a_cero(mut x.c, ref "%vec");
         empuja(mut g, mut x.c, ref t, ref "índice ");
-        empuja_entero(mut x, ref t, ref largo, sin_signo);
+        empuja_entero(mut x, ref t, ref suyo, sin_signo);
         empuja(mut g, mut x.c, ref t, ref f" fuera de la lista de {hay} elementos");
         para_con(mut g, mut x, ref codigo, ref t, p.ficha, 0);
         sigue(mut x, ref sigue_en);
@@ -290,9 +296,10 @@ fn mira_indice(g: mut Gen, x: mut Escribe, p: ref Paso) effects { alloc } {
     let sigue_en = si_no(mut x, ref bien);
     let hay = cuerpo.largo(mut x.c, ref en);
     let largo = a_i64(mut g, mut x.c, ref i, k);
+    let suyo = como_se_dice(mut x, largo, ref p);
     let t = a_cero(mut x.c, ref "%vec");
     empuja(mut g, mut x.c, ref t, ref "índice ");
-    empuja_entero(mut x, ref t, ref largo, sin_signo);
+    empuja_entero(mut x, ref t, ref suyo, sin_signo);
     empuja(mut g, mut x.c, ref t, ref " fuera de la lista de ");
     empuja_entero(mut x, ref t, ref hay, true);
     empuja(mut g, mut x.c, ref t, ref " elementos");

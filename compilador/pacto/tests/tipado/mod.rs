@@ -150,6 +150,7 @@ impl Vuelca {
         let mut hijos: Vec<&TExpr> = Vec::new();
         let que = match &e.k {
             TK::Int(n) => format!("entero {n}"),
+            TK::DelFinal(k, _) => format!("del_final {k}"),
             TK::Float(x) => format!("decimal #{x}#"),
             TK::Str(s) => format!("texto {:?}", s.as_bytes()),
             TK::Bool(b) => format!("logico {}", *b as u8),
@@ -195,6 +196,7 @@ impl Vuelca {
         match &e.k {
             TK::Int(_) | TK::Float(_) | TK::Str(_) | TK::Bool(_) | TK::Unit | TK::Local(..) | TK::Old(_) | TK::Nulo | TK::Par(..) => {}
             TK::Lista(v) | TK::Variante(_, v) => hijos.extend(v),
+            TK::DelFinal(_, l) => hijos.extend(l.as_deref()),
             TK::No(a) | TK::Neg(a) | TK::Campo(a, _) | TK::Carga(a, ..) | TK::Copia(a) | TK::Mover(a) | TK::Ref(a) | TK::VistaDe(a) | TK::Conv(a)
             | TK::Prueba(a) | TK::ATexto(a) | TK::Relleno(a) => hijos.push(a),
             TK::Arit(_, a, b) | TK::Cmp(_, a, b) | TK::Y(a, b) | TK::O(a, b) | TK::Concat(a, b) | TK::Indice(a, b) => hijos.extend([&**a, &**b]),

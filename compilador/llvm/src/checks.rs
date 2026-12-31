@@ -137,7 +137,7 @@ impl F<'_, '_> {
                     });
                 });
             }
-            Check::Indice { lista, i, pos } if matches!(self.g.norm(&self.tipo(lista)), TN::Array(..)) => {
+            Check::Indice { lista, i, del_final, pos } if matches!(self.g.norm(&self.tipo(lista)), TN::Array(..)) => {
                 let TN::Array(_, n) = self.g.norm(&self.tipo(lista)) else { unreachable!() };
                 let it = self.g.entero(&self.tipo_op(i)).expect("índice entero");
                 let iv = self.op(i);
@@ -150,29 +150,32 @@ impl F<'_, '_> {
                 } else {
                     menor
                 };
-                let pos = *pos;
+                let (del_final, pos) = (*del_final, *pos);
                 self.si_no(&ok, |s| {
+                    let i64v = if del_final { s.c.op("xor", "i64", &i64v, "-1") } else { i64v };
                     s.con_texto("R0004", pos, None, |s, o| {
                         s.g.empuja(&mut s.c, o, "índice ");
-                        s.c.i(format!("call void @pacto_texto_empuja_entero(ptr {o}, i64 {i64v}, i32 {})", (!it.con_signo) as i32));
+                        s.c.i(format!("call void @pacto_texto_empuja_entero(ptr {o}, i64 {i64v}, i32 {})", (!it.con_signo && !del_final) as i32));
                         s.g.empuja(&mut s.c, o, &format!(" fuera de la lista de {n} elementos"));
                     });
                 });
             }
-            Check::Indice { lista, i, pos } => {
+            // Lo que está a `i + 1` del final se dice con su menos: `-(i + 1)` es `~i`.
+            Check::Indice { lista, i, del_final, pos } => {
                 let it = self.g.entero(&self.tipo_op(i)).expect("índice entero");
                 let p = self.dir(lista);
                 let iv = self.op(i);
                 let hay = self.largo_lista(lista, &p);
                 let ok = self.en_rango(&hay, &iv, it);
-                let pos = *pos;
+                let (del_final, pos) = (*del_final, *pos);
                 self.si_no(&ok, |s| {
                     let lp = s.c.gep("%vec", &p, "i32 0, i32 1");
                     let len = s.c.load("i64", &lp);
                     let i64v = Gen::a_i64(&mut s.c, &iv, it);
+                    let i64v = if del_final { s.c.op("xor", "i64", &i64v, "-1") } else { i64v };
                     s.con_texto("R0004", pos, None, |s, o| {
                         s.g.empuja(&mut s.c, o, "índice ");
-                        s.c.i(format!("call void @pacto_texto_empuja_entero(ptr {o}, i64 {i64v}, i32 {})", (!it.con_signo) as i32));
+                        s.c.i(format!("call void @pacto_texto_empuja_entero(ptr {o}, i64 {i64v}, i32 {})", (!it.con_signo && !del_final) as i32));
                         s.g.empuja(&mut s.c, o, " fuera de la lista de ");
                         s.c.i(format!("call void @pacto_texto_empuja_entero(ptr {o}, i64 {len}, i32 1)"));
                         s.g.empuja(&mut s.c, o, " elementos");

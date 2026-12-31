@@ -1,0 +1,90 @@
+module desde_el_final level 1
+
+// `l[-1]` es lo último de `l`, `l[-2]` lo de antes. Es un sitio como los demás: se lee, se presta y se cambia.
+
+type Dado {
+    caras: U32,
+    usado: Bool,
+}
+
+type Mesa {
+    dados: List[Dado],
+    turnos: List[List[Text]],
+}
+
+fn mide(t: ref Text) -> U64 { t.byte_len() }
+
+fn dobla(n: mut U32) { n = n * 2; }
+
+fn anade(l: mut List[I64], x: I64) -> I64 effects { alloc } {
+    l.push(x);
+    x * 10
+}
+
+/// Cuántas veces se ha pedido.
+fn cual(veces: mut U64) -> U64 {
+    veces += 1;
+    0
+}
+
+fn ultima[T: Copy](l: ref List[T], si_no: T) -> T { if l.is_empty() { si_no } else { l[-1] } }
+
+fn sin_ceros(l: List[U8]) -> List[U8] {
+    let mut l = l;
+    while l.len() > 0 and l[-1] == 0 { let _fuera = l.pop(); }
+    l
+}
+
+fn cierra(l: mut List[U32])
+    requires l.len() > 0
+    ensures l[-1] == old(l[-1]) + 1
+{
+    l[-1] += 1;
+}
+
+fn main(out: Key[Console]) effects { console.print, alloc } {
+    let mut l = [1, 2, 3];
+    out.print(f"{l[-1]} {l[-2]} {l[-3]}");
+    l[-1] = 30;
+    l[-2] += 5;
+    out.print(f"{l} {ultima(ref l, 0)} {ultima(ref l[0..0], 9)}");
+
+    // El sitio se busca antes de calcular lo que se guarda.
+    l[-1] = anade(mut l, 4);
+    out.print(l);
+
+    // Con un campo, dentro de otras listas, y prestado.
+    let mut m = Mesa { dados: [Dado { caras: 6, usado: false }], turnos: [["uno", "dos"], ["tres", "cuatro"]] };
+    m.dados.push(Dado { caras: 20, usado: false });
+    m.dados[-1].usado = true;
+    dobla(mut m.dados[-1].caras);
+    out.print(f"{m.dados[-1].caras} {m.dados[-1].usado} {m.dados[-2].usado}");
+    m.turnos[-1].push("cinco");
+    m.turnos[-1][-2] += "!";
+    out.print(f"{m.turnos[-1]} {mide(ref m.turnos[-1][-1])} {m.turnos[0][-1].copy()}");
+
+    // La lista se calcula una vez.
+    let mut veces: U64 = 0;
+    m.turnos[cual(mut veces)][-1] += "?";
+    out.print(f"{m.turnos[0][-1]} {veces}");
+    out.print("a/b/c".split("/")[-1]);
+
+    {
+        // Otro nombre para el último, y recorrerlo cambiándolo.
+
+        let ultimo = mut m.dados[-1];
+        ultimo.caras += 1;
+        ultimo.caras += 1;
+    }
+    for mut t in m.turnos[-1] { t += "."; }
+    out.print(f"{m.dados[-1].caras} {m.turnos}");
+
+    let mut a: Array[U32, 4] = [1, 2, 3, 4];
+    a[-1] += a[-4];
+    out.print(f"{a} {a[-1]}");
+    out.print(sin_ceros([1, 0, 2, 0, 0]));
+    let mut c: List[U32] = [7, 8];
+    cierra(mut c);
+    out.print(c);
+    match m.dados[-1].usado { true => out.print("usado"), false => out.print("nuevo") }
+}
