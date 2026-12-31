@@ -1,0 +1,38 @@
+module iguales level 1
+
+// Comparar textos: vacíos, escritos en el programa, hechos al ejecutar y trozos de otros.
+type Uno { nombre: Text, otros: List[Text] }
+
+fn clase(t: ref Text) -> Text effects { alloc } {
+    match t.copy() {
+        "" => "nada",
+        "a" => "una letra",
+        "año" => "con eñe",
+        "un texto bastante largo, de más de treinta y dos bytes" => "largo",
+        "un texto bastante largo, de más de treinta y dos bytez" => "largo y mal",
+        _ => "otro",
+    }
+}
+
+fn cuantos(l: ref List[Text], t: ref Text) -> U64 {
+    let mut n: U64 = 0;
+    for x in l { if x == t { n += 1; } }
+    n
+}
+
+fn main(consola: Key[Console]) effects { console.print, alloc } {
+    let vacio = "";
+    let hecho = f"{vacio}{vacio}";
+    let trozo = "   ".trim().copy();
+    consola.print(f"{vacio == hecho} {hecho == trozo} {trozo == ""} {vacio != "a"} {"a" == vacio}");
+    let l = ["", "a", "b", "", "año", "ano", "un texto bastante largo, de más de treinta y dos bytes", hecho.copy(), trozo.copy()];
+    for x in l { consola.print(clase(ref x)); }
+    consola.print(f"{cuantos(ref l, ref vacio)} {cuantos(ref l, ref "a")} {cuantos(ref l, ref "c")}");
+    let largo = "un texto bastante largo, de más de treinta y dos byte";
+    consola.print(f"{l[6] == largo + "s"} {l[6] == largo + "z"} {l[6] == largo} {l[6].starts_with(largo)}");
+    // El orden, con vacíos en medio.
+    consola.print(f"{vacio < "a"} {"a" < vacio} {vacio <= hecho} {hecho < trozo} {"a" < "ab"} {"b" < "ab"} {"ñ" > "z"}");
+    let a = Uno { nombre: "", otros: ["", "x"] };
+    let b = Uno { nombre: hecho.copy(), otros: [trozo.copy(), "x"] };
+    consola.print(f"{a == b} {a.otros == ["", "y"]} {a.otros == ["", ""]} {[""] == [vacio.copy()]}");
+}

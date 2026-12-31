@@ -390,10 +390,7 @@ pub fn igual(g: mut Gen, c: mut Cuerpo, a: ref Text, b: ref Text, k: U32) -> Tex
     let t = norma(mut g, k);
     let de = g.moldes[t].de;
     if de == De.Unidad { return "true"; }
-    if de == De.Texto {
-        let r = da(mut c, f"call i32 @pacto_texto_cmp(ptr {a}, ptr {b})");
-        return da(mut c, f"icmp eq i32 {r}, 0");
-    }
+    if de == De.Texto { return da(mut c, f"call i1 @pacto.iguales(ptr {a}, ptr {b})"); }
     if de == De.Entero or de == De.Decimal or de == De.Logico or de == De.Llave or de == De.Puntero {
         let suyo = ty(mut g, t);
         let x = lee(mut c, ref suyo, ref a);

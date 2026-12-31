@@ -184,7 +184,9 @@ pub unsafe extern "C" fn pacto_texto_len_chars(t: *const Texto) -> u64 {
 /// Punteros válidos.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn pacto_texto_cmp(a: *const Texto, b: *const Texto) -> i32 {
-    match unsafe { (*a).bytes().cmp((*b).bytes()) } {
+    let (a, b) = unsafe { ((*a).bytes(), (*b).bytes()) };
+    // Con uno vacío basta con los largos: comparar cero bytes que están en un puntero nulo es muy lento con AVX-512.
+    match if a.is_empty() || b.is_empty() { a.len().cmp(&b.len()) } else { a.cmp(b) } {
         std::cmp::Ordering::Less => -1,
         std::cmp::Ordering::Equal => 0,
         std::cmp::Ordering::Greater => 1,

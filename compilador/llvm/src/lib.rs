@@ -129,6 +129,7 @@ declare void @llvm.memcpy.p0.p0.i64(ptr, ptr, i64, i1)
 declare void @llvm.memset.p0.i64(ptr, i8, i64, i1)
 declare i64 @pacto_texto_len_chars(ptr)
 declare i32 @pacto_texto_cmp(ptr, ptr)
+declare i32 @memcmp(ptr, ptr, i64)
 declare i32 @pacto_texto_contains(ptr, ptr)
 declare i32 @pacto_texto_starts_with(ptr, ptr)
 declare void @pacto_texto_trim(ptr, ptr)
@@ -197,6 +198,37 @@ define internal void @pacto.suelta(ptr %d) alwaysinline {
 }
 ";
 
+/// Si dos textos son iguales. Los largos se miran aquí: casi siempre basta con eso, y con un texto fijo LLVM quita la llamada.
+/// Con cero bytes no se llama a `memcmp`: el puntero de un texto vacío puede ser nulo, y en los procesadores con AVX-512
+/// tarda cien veces más.
+const IGUALES: &str = "define internal i1 @pacto.iguales(ptr %a, ptr %b) #2 {
+  %la = getelementptr %vec, ptr %a, i32 0, i32 1
+  %na = load i64, ptr %la
+  %lb = getelementptr %vec, ptr %b, i32 0, i32 1
+  %nb = load i64, ptr %lb
+  %mide = icmp eq i64 %na, %nb
+  br i1 %mide, label %hay, label %no
+hay:
+  %cero = icmp eq i64 %na, 0
+  br i1 %cero, label %si, label %mira
+mira:
+";
+const IGUALES_MIRA: &str = "  %pa = load ptr, ptr %a
+  %pb = load ptr, ptr %b
+  %r = call i32 @memcmp(ptr %pa, ptr %pb, i64 %na)
+";
+/// En WASM los largos de C son de 32 bits: lo mira pacto-rt.
+const IGUALES_MIRA_EN_WASM: &str = "  %r = call i32 @pacto_texto_cmp(ptr %a, ptr %b)
+";
+const IGUALES_FIN: &str = "  %son = icmp eq i32 %r, 0
+  ret i1 %son
+si:
+  ret i1 true
+no:
+  ret i1 false
+}
+";
+
 /// Con `par for`: cada hilo lleva su cuenta de llamadas anidadas, y la de reservas la lleva pacto-rt.
 const SUELTA_HILOS: &str = "@pacto.prof = internal thread_local global i64 0
 define internal void @pacto.suelta(ptr %d) alwaysinline {
@@ -236,6 +268,9 @@ pub fn generar(m: &Mir, fuente: &str, archivo: &str, otros: &[(String, String)],
     funciones += &ent;
     let mut s = format!("; Programa de Pacto compilado: {archivo}\ntarget datalayout = \"{}\"\ntarget triple = \"{}\"\n", destino.disposicion(), destino.triple());
     s += DECLARACIONES;
+    s += IGUALES;
+    s += if destino == Destino::Wasm32 { IGUALES_MIRA_EN_WASM } else { IGUALES_MIRA };
+    s += IGUALES_FIN;
     let hilos = destino != Destino::Wasm32 && m.funciones.iter().any(|f| pacto_mir::es_cuerpo_par(&f.nombre));
     s += if hilos { SUELTA_HILOS } else { SUELTA };
     for d in g.tipos_def.values() {
