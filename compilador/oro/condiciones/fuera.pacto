@@ -1,0 +1,17 @@
+module fuera
+
+// `sube` no sabe que `n` es un `Indice`. Si nadie lo mirase al volver, `saca` leería fuera del `Array`: no lo comprueba, porque un
+// `Indice` siempre cabe.
+
+type Indice = U64 where value < 4
+
+fn sube(n: mut U64) { n = 100; }
+fn saca(l: ref Array[U64, 4], n: Indice) -> U64 { l[n] }
+
+fn main(consola: Key[Console]) effects { console.print } {
+    let l: Array[U64, 4] = [1, 2, 3, 4];
+    let mut n: Indice = 1;
+    consola.print(saca(ref l, n));
+    sube(mut n);
+    consola.print(saca(ref l, n));
+}

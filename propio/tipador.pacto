@@ -145,6 +145,18 @@ pub fn debajo(t: ref Tipador, k: U32) -> Option[U32] {
     None
 }
 
+/// El tipo de cada cosa que pide una función, si el programa tiene tipos con condición: solo hacen falta para mirarlos.
+pub fn piden(t: ref Tipador, cual: U32) -> List[U32] effects { alloc } {
+    let mut da: List[U32] = [];
+    if t.refinados.is_empty() { return da; }
+    for f in t.funciones {
+        if f.cual != cual or f.par != 0 { continue; }
+        for k in 0..f.params { da.push(f.locales[k].tipo); }
+        break;
+    }
+    da
+}
+
 /// Si la función que dice este tipo es de una biblioteca de C.
 pub fn es_de_fuera(t: ref Tipador, cual: U32) -> Bool {
     hijo(ref t.c, base.declarada(ref t.c, tipos.nombre(ref t.c.t, cual)), 6) == 0

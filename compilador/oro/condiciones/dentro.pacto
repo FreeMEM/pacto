@@ -1,0 +1,15 @@
+module dentro
+
+// Cambia un número tres niveles por debajo, y quien deja de cumplir es la caja que lo lleva.
+
+type Caja { n: U64, otros: List[U64] }
+type Buena = Caja where value.otros.len() < 3
+type Todo { cajas: List[Buena] }
+
+fn main(consola: Key[Console]) effects { console.print, alloc } {
+    let mut todo = Todo { cajas: [Caja { n: 1, otros: [] }, Caja { n: 2, otros: [7] }] };
+    for i in 0..4 {
+        todo.cajas[1].otros.push(i);
+        consola.print(f"{todo.cajas[1].otros}");
+    }
+}

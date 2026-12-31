@@ -1,0 +1,64 @@
+module cambia
+
+// Lo que tiene una condición se cambia por dentro sin problema mientras la siga cumpliendo.
+
+type Poco = U64 where value < 50
+type Cortos = List[U64] where value.len() < 5
+type Nombre = Text where value.byte_len() < 8
+type Lleno = Option[U64] where value.is_some()
+type Caja { n: U64, l: List[U64], poco: Poco }
+type Buena = Caja where value.n < 30 and value.l.len() < 4
+type Muy = Buena where value.n > 0
+type Todo { cajas: List[Buena], cortos: Cortos, muy: Muy, lleno: Lleno }
+
+fn sube(n: mut U64, cuanto: U64) { n += cuanto; }
+fn sube_poco(n: mut Poco) { n += 1; }
+fn mete(l: mut List[U64]) effects { alloc } { l.push(9); }
+fn mete_cortos(l: mut Cortos) effects { alloc } { l.push(8); }
+fn alarga(t: mut Text) effects { alloc } { t += "ito"; }
+fn cambia(c: mut Caja) effects { alloc } {
+    // Aquí es una `Caja` cualquiera: puede pasar por lo que no valdría, si al volver vale.
+    c.n = 1000;
+    c.n = 7;
+    c.l.push(1);
+}
+fn mira(c: ref Buena) -> U64 { c.n + c.l.len() }
+fn dobla(n: ref Poco) -> U64 { n * 2 }
+fn siguiente(i: mut U64) -> U64 { i += 1; i - 1 }
+
+fn main(consola: Key[Console]) effects { console.print, alloc } {
+    let mut cortos = Cortos([1, 2]);
+    cortos.push(3);
+    mete(mut cortos);
+    let _ultimo = cortos.pop();
+    mete_cortos(mut cortos);
+    cortos += [];
+    consola.print(cortos);
+
+    let mut poco: Poco = 10;
+    sube(mut poco, 5);
+    sube_poco(mut poco);
+    let suelto: U64 = 20;
+    consola.print(f"{poco} {dobla(ref poco)} {dobla(ref suelto)}");
+
+    let mut nombre: Nombre = "gat";
+    alarga(mut nombre);
+    consola.print(nombre);
+
+    let mut todo = Todo {
+        cajas: [Caja { n: 1, l: [], poco: 1 }, Caja { n: 2, l: [2], poco: 2 }],
+        cortos: Cortos([]),
+        muy: Caja { n: 3, l: [3], poco: 3 },
+        lleno: Lleno(Some(5)),
+    };
+    let mut i: U64 = 0;
+    todo.cajas[siguiente(mut i)].l.push(4);
+    todo.cajas[siguiente(mut i)].n += 20;
+    cambia(mut todo.cajas[0]);
+    sube(mut todo.cajas[1].poco, 40);
+    todo.muy.l += [5];
+    todo.cortos.push(6);
+    // La caja suelta que recibe `mira` también vale.
+    let suelta = Caja { n: 4, l: [4, 4], poco: 4 };
+    consola.print(f"{todo} {i} {mira(ref todo.muy) + mira(ref suelta)}");
+}
