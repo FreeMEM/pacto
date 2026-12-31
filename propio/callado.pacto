@@ -101,26 +101,14 @@ fn son_debiles(c: ref Comprobador, n: U32, desde: U64) -> Bool effects { alloc }
 pub fn calla(c: ref Comprobador, n: U32) -> U64 effects { alloc } {
     match forma(ref c, n) {
         Forma.Variable => if escrito(ref c, n) == "None" { 2 } else { 0 },
-        Forma.Elementos => {
-            let mut da: U64 = 2;
-            for k in 0..cuantos(ref c, n) {
-                let suyo = calla(ref c, hijo(ref c, n, k));
-                if k == 0 or suyo < da { da = suyo; }
-            }
-            da
-        },
+        Forma.Elementos => min(calla(ref c, hijo(ref c, n, k)) for k in 0..cuantos(ref c, n)).unwrap_or(2),
         Forma.Metodo => if llano.es_llena(ref c.l, n) { calla(ref c, hijo(ref c, n, 0)) } else { 0 },
         Forma.Llamada => {
             let quien = hijo(ref c, n, 0);
             let envuelve = forma(ref c, quien) == Forma.Variable
                 and ["Some", "Ok", "Err"].contains(escrito(ref c, quien));
-            let mut da: U64 = 0;
             if not envuelve { return 0; }
-            for k in 1..cuantos(ref c, n) {
-                let suyo = calla(ref c, hijo(ref c, hijo(ref c, n, k), 0));
-                if suyo > da { da = suyo; }
-            }
-            da
+            max(calla(ref c, hijo(ref c, hijo(ref c, n, k), 0)) for k in 1..cuantos(ref c, n)).unwrap_or(0)
         },
         Forma.Bloque => {
             let mete = llano.lo_que_lleva(ref c.l, n);
@@ -133,14 +121,7 @@ pub fn calla(c: ref Comprobador, n: U32) -> U64 effects { alloc } {
             let otra = calla(ref c, hijo(ref c, n, 2));
             una.min(otra)
         },
-        Forma.Segun => {
-            let mut da: U64 = 0;
-            for k in 1..cuantos(ref c, n) {
-                let suyo = calla(ref c, hijo(ref c, hijo(ref c, n, k), 1));
-                if k == 1 or suyo < da { da = suyo; }
-            }
-            da
-        },
+        Forma.Segun => min(calla(ref c, hijo(ref c, hijo(ref c, n, k), 1)) for k in 1..cuantos(ref c, n)).unwrap_or(0),
         Forma.Binario => {
             if not es_lista_escrita(ref c, n) { return if es_literal(ref c, n) { 1 } else { 0 }; }
             let una = calla(ref c, hijo(ref c, n, 0));

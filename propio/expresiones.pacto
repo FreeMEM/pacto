@@ -454,7 +454,13 @@ fn abre_registro(c: mut Comprobador, n: U32) effects { alloc } {
 fn asigna(c: mut Comprobador, n: U32) effects { alloc } {
     if llano.es_suma(ref c.l, n) { return suma_en(mut c, n); }
     if llano.es_del_primero(ref c.l, n) {
-        let t = expresion(mut c, hijo(ref c, n, 1), true, false);
+        let suyo = llano.mirado(ref c.l, n);
+        let cual = llano.del_primero(ref c.l, n);
+        let t = if cual == "first" {
+            expresion(mut c, hijo(ref c, n, 1), true, false)
+        } else {
+            mayor_de(mut c, ref cual, suyo)
+        };
         return es_lo_que_hay(mut c, n, t);
     }
     let f = ficha(ref c, n);
@@ -1897,6 +1903,12 @@ fn llamada(c: mut Comprobador, n: U32) -> U32 effects { alloc } {
             arregla("poner_for", "di qué se suma de cada uno: sum(x for x in lista)")
         } else if como == "first" {
             arregla("poner_for", "di cuál se busca: first(x for x in lista if x > 0)")
+        } else if como in ["max", "min"] {
+            if cuantos(ref c, n) == 2 {
+                arregla("poner_for", f"di de qué: {como}(x for x in lista)")
+            } else {
+                arregla("poner_punto", f"entre dos números, x.{como}(y)")
+            }
         } else {
             []
         };
@@ -2432,7 +2444,21 @@ fn suma_en(c: mut Comprobador, n: U32) effects { alloc } {
     es_lo_que_hay(mut c, n, suyo);
 }
 
-/// El tipo de lo que va guardando un `sum(…)` o un `first(…)`, en la asignación `n`.
+/// Lo que da un `max(v for x in l)` o un `min(…)`: un `Option` del tipo de `v`, que es un número.
+fn mayor_de(c: mut Comprobador, cual: ref Text, v: U32) -> U32 effects { alloc } {
+    let f = ficha(ref c, v);
+    let mut t = expresion(mut c, v, false, false);
+    if not es_num(ref c, t) and not pide_param(mut c, t, cual.copy(), f) {
+        t = base_de(mut c, t);
+        if t != 0 and not es_numero(ref c, tipos.nombre(ref c.t, t)) {
+            mal(mut c, "E0707", f"lo que compara {cual}: se esperaba un número y llega {tipos.escribe(ref c.t, t)}", f);
+            t = 0;
+        }
+    }
+    uno(mut c, c.t.s.opcion, t)
+}
+
+/// El tipo de lo que va guardando un `sum(…)`, un `first(…)` o un `max(…)`, en la asignación `n`.
 fn es_lo_que_hay(c: mut Comprobador, n: U32, tipo: U32) effects { alloc } {
     let nombre = nombre_de(mut c, hijo(ref c, n, 0));
     if let Some(s) = propiedad.busca(ref c, nombre) { c.d.vars[s].tipo = tipo; }

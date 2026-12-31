@@ -309,11 +309,13 @@ pub struct Cada<'e> {
 pub const HAY: &str = "(";
 
 /// Los que llevan un `for` dentro.
-pub const RESUMEN: [&str; 5] = ["any", "all", "count", "sum", "first"];
+pub const RESUMEN: [&str; 7] = ["any", "all", "count", "sum", "first", "max", "min"];
+
+/// Lo de cada vuelta de un `max(v for x in l)` o un `min(…)`, que tampoco se puede escribir.
+pub const MIRADO: &str = "for";
 
 impl Bloque {
-    /// Si es el bloque en que se convierte un `any(c for x in l)`, un `all(…)`, un `count(…)`, un `sum(…)` o un `first(…)`: cuál y
-    /// lo suyo.
+    /// Si es el bloque en que se convierte un `any(c for x in l)` u otro de los de `RESUMEN`: cuál y lo suyo.
     pub fn resume(&self) -> Option<(&'static str, Cada<'_>)> {
         let [Stmt::Let { nombre, .. }, Stmt::Expr { expr: para, .. }] = &self.stmts[..] else { return None };
         let (ExprK::For { cuerpo, .. }, true) = (&para.k, nombre == HAY) else { return None };
@@ -326,7 +328,11 @@ impl Bloque {
         }
         match hace {
             Stmt::Assign { valor: Expr { k: ExprK::Bin { der, .. }, .. }, .. } => Some(("sum", Cada { valor: der, para, si })),
-            Stmt::Assign { valor: Expr { k: ExprK::Call { args, .. }, .. }, .. } => Some(("first", Cada { valor: &args.first()?.expr, para, si })),
+            Stmt::Assign { valor: Expr { k: ExprK::Call { args, .. }, .. }, .. } => {
+                let v = &args.first()?.expr;
+                let (cual, valor) = v.mayor().unwrap_or(("first", v));
+                Some((cual, Cada { valor, para, si }))
+            }
             Stmt::Expr { expr, .. } => {
                 let ExprK::If { cond, .. } = &expr.k else { return None };
                 Some((expr.pregunta()?, Cada { valor: cond, para, si }))
@@ -335,14 +341,23 @@ impl Bloque {
         }
     }
 
-    /// Si es el bloque de un `first(v for x in l)`.
+    /// Si es el bloque de un `first(v for x in l)`, un `max(…)` o un `min(…)`, que dan un `Option`.
     pub fn primero(&self) -> Option<Cada<'_>> {
-        self.resume().filter(|r| r.0 == "first").map(|r| r.1)
+        self.resume().filter(|r| matches!(r.0, "first" | "max" | "min")).map(|r| r.1)
     }
 
-    /// Lo que lleva dentro una lista o un `Option` hechos con un `for`: `[v for x in l]` y `first(v for x in l)`.
+    /// Lo que lleva dentro una lista o un `Option` hechos con un `for`: `[v for x in l]`, `first(v for x in l)`, `max(…)` y `min(…)`.
     pub fn lleva(&self) -> Option<Cada<'_>> {
         self.cada().or_else(|| self.primero())
+    }
+
+    /// Lo de `Expr::mayor`, con su bloque.
+    pub fn mayor(&self) -> Option<(&'static str, &Expr)> {
+        let ([Stmt::Let { nombre, valor, .. }], Some(da)) = (&self.stmts[..], &self.cola) else { return None };
+        match &da.k {
+            ExprK::Method { nombre: cual, .. } if nombre == MIRADO => Some((if cual == "max" { "max" } else { "min" }, valor)),
+            _ => None,
+        }
     }
 
     /// Si es el bloque en que se convierte un `[v for x in l]`.
@@ -384,6 +399,11 @@ impl Expr {
         };
         let ExprK::If { then, els, .. } = &self.k else { return None };
         guarda(then).or_else(|| els.as_ref().and_then(guarda).map(|_| "all"))
+    }
+
+    /// Si es lo que guarda cada vuelta de un `max(v for x in l)` o un `min(…)`: cuál y la `v`.
+    pub fn mayor(&self) -> Option<(&'static str, &Expr)> {
+        if let ExprK::Block(b) = &self.k { b.mayor() } else { None }
     }
 
     /// Lo que vale una constante, o esto mismo.

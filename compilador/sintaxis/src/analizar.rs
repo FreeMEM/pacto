@@ -1026,10 +1026,31 @@ impl Parser {
     /// `Some` está en su nombre, que es `nombre`, y el `None`, en el `for`.
     fn primero(&mut self, v: Expr, nombre: Pos, pos: Pos) -> R<Expr> {
         let suya = self.cur().pos;
-        let args = vec![Arg { modo: Modo::Own, pos: v.pos, expr: v }];
-        let valor = Expr { k: ExprK::Call { callee: Box::new(Expr { k: ExprK::Var("Some".into()), pos: nombre }), args }, pos: nombre };
+        let valor = self.con_some(v, nombre);
         let da = Stmt::Assign { destino: Expr { k: ExprK::Var(HAY.into()), pos }, valor, pos: nombre };
         self.repite(HAY, Expr { k: ExprK::Var("None".into()), pos: suya }, vec![da, Stmt::Sale { sigue: false, pos: suya }], ")", pos)
+    }
+
+    /// `max(v for x in l if si)`, detrás de la `v`: `{ let mut hay = None; for x in l { if si { hay = Some({ let w = v;
+    /// hay.unwrap_or(w).max(w) }); } } hay }`. La `w` tampoco se puede escribir.
+    fn mayor(&mut self, v: Expr, cual: &str, nombre: Pos, pos: Pos) -> R<Expr> {
+        let suya = self.cur().pos;
+        let donde = v.pos;
+        let va = |k| Expr { k, pos: suya };
+        let mirado = || vec![Arg { modo: Modo::Own, expr: va(ExprK::Var(MIRADO.into())), pos: suya }];
+        let hay = Expr { k: ExprK::Var(HAY.into()), pos };
+        let hasta = va(ExprK::Method { recv: Box::new(hay.clone()), nombre: "unwrap_or".into(), args: mirado() });
+        let da = Expr { k: ExprK::Method { recv: Box::new(hasta), nombre: cual.into(), args: mirado() }, pos: nombre };
+        let mira = Stmt::Let { nombre: MIRADO.into(), mutable: false, ann: None, valor: v, pos: suya };
+        let este = Expr { k: ExprK::Block(Bloque { stmts: vec![mira], cola: Some(Box::new(da)), pos: donde }), pos: donde };
+        let valor = self.con_some(este, nombre);
+        self.repite(HAY, va(ExprK::Var("None".into())), vec![Stmt::Assign { destino: hay, valor, pos: nombre }], ")", pos)
+    }
+
+    /// `Some(v)`, con el `Some` en `nombre`.
+    fn con_some(&self, v: Expr, nombre: Pos) -> Expr {
+        let args = vec![Arg { modo: Modo::Own, pos: v.pos, expr: v }];
+        Expr { k: ExprK::Call { callee: Box::new(Expr { k: ExprK::Var("Some".into()), pos: nombre }), args }, pos: nombre }
     }
 
     /// El `for` de un `[v for x in l if c]` y lo que va detrás, hasta `cierre`: un bloque con una variable, que empieza en
@@ -1071,7 +1092,7 @@ impl Parser {
         loop {
             let pos = self.cur().pos;
             if self.eat_p("(").is_some() {
-                // `any(`, `all(`, `count(`, `sum(` o `first(`, sin nada en medio. Sin un `for` detrás de lo primero, es una llamada como otra.
+                // `any(`, `all(` o cualquiera de los otros, sin nada en medio. Sin un `for` detrás de lo primero, es una llamada como otra.
                 let cual = match (&e.k, &self.t[self.i - 2].tk) {
                     (ExprK::Var(n), Tk::Ident(m)) if n.as_str() == m.as_str() && RESUMEN.contains(&n.as_str()) => Some(n.clone()),
                     _ => None,
@@ -1082,6 +1103,7 @@ impl Parser {
                     e = match cual.as_str() {
                         "any" | "all" => self.alguno(c, cual == "all", pos)?,
                         "first" => self.primero(c, e.pos, pos)?,
+                        "max" | "min" => self.mayor(c, &cual, e.pos, pos)?,
                         _ => self.suma(c, cual == "count", e.pos, pos)?,
                     };
                     continue;

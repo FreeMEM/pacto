@@ -345,12 +345,7 @@ fn mismo_prestado(t: mut Tipador, x: U32, pide: U32, f: U32) effects { alloc } {
 /// Tope de las copias: una función que se llama a sí misma con un tipo cada vez mayor no acabaría.
 fn hondo(t: ref Tipador, k: U32) -> U64 {
     if k == 0 { return 0; }
-    let mut da: U64 = 0;
-    for j in 0..tipos.cuantos(ref t.c.t, k) {
-        let suyo = hondo(ref t, tipos.arg(ref t.c.t, k, j)) + 1;
-        if suyo > da { da = suyo; }
-    }
-    da
+    max(hondo(ref t, tipos.arg(ref t.c.t, k, j)) + 1 for j in 0..tipos.cuantos(ref t.c.t, k)).unwrap_or(0)
 }
 
 /// Cuántas letras tiene un tipo escrito, sin seguir al pasar de `tope`.
@@ -1648,7 +1643,29 @@ fn suma(t: mut Tipador, n: U32) -> U32 effects { alloc } {
     pon(mut t, Que.Bloque, suyo, f, 1, [hace, para, da])
 }
 
-/// El bloque de un `first(v for x in l)`: un `Option` de lo que diga el sitio al que va o, si no lo dice, de lo que sea `v`.
+/// Lo que guarda cada vuelta de un `max(v for x in l)` o un `min(…)`: del tipo que diga el sitio o, si no lo dice, del de `v`.
+fn mayor(t: mut Tipador, n: U32, v: U32, esp: U32) -> U32 effects { alloc } {
+    let mira = hijo(ref t.c, n, 0);
+    let x = expresion(mut t, v, esp, false);
+    let suyo = if esp != 0 { esp }
+        else if de_tipo(ref t, x) == t.nunca { t.c.t.b.i64 }
+        else { base_de(mut t, de_tipo(ref t, x)) };
+    let x = lleva(mut t, x, suyo, ficha(ref t.c, v));
+    let hay = nombre_de(mut t.c, hijo(ref t.c, hijo(ref t.c, hijo(ref t.c, n, 1), 0), 0));
+    let hay = busca(ref t, hay) - 1;
+    let opcion = t.c.t.s.opcion;
+    t.locales[hay].tipo = base.uno(mut t.c, opcion, suyo);
+    let antes = t.vivas.len();
+    let nombre = nombre_de(mut t.c, hijo(ref t.c, mira, 0));
+    let w = declara(mut t, nombre, suyo, false, Clase.Propia, ficha(ref t.c, v));
+    let mira = pon(mut t, Que.Let, suyo, ficha(ref t.c, mira), w, [x]);
+    let da = expresion(mut t, hijo(ref t.c, n, 1), 0, true);
+    olvida(mut t, antes);
+    let suyo = de_tipo(ref t, da);
+    pon(mut t, Que.Bloque, suyo, ficha(ref t.c, n), 1, [mira, da])
+}
+
+/// El bloque de un `first(v for x in l)`, un `max(…)` o un `min(…)`: un `Option` de lo que diga el sitio al que va o, si no lo dice, de lo que sea `v`.
 fn primero(t: mut Tipador, n: U32, esp: U32) -> U32 effects { alloc } {
     let f = ficha(ref t.c, n);
     let antes = t.vivas.len();
@@ -1704,6 +1721,8 @@ fn bloque(t: mut Tipador, n: U32, esp: U32, consume: Bool) -> U32 effects { allo
     if llano.es_de_suma(ref t.c.l, n) { return suma(mut t, n); }
     if llano.lo_que_repite(ref t.c.l, n) != 0 { return cada(mut t, n, esp); }
     if llano.es_de_primero(ref t.c.l, n) { return primero(mut t, n, esp); }
+    let suyo = llano.de_mayor(ref t.c.l, n);
+    if suyo != 0 { return mayor(mut t, n, suyo, esp); }
     let f = ficha(ref t.c, n);
     let antes = t.vivas.len();
     let cola = genericos.vale(ref t.c, n);

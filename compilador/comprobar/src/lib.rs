@@ -810,7 +810,11 @@ impl<'a> Comprobador<'a> {
                 false
             }
             Stmt::Assign { destino: Expr { k: ExprK::Var(n), .. }, valor: valor @ Expr { k: ExprK::Call { .. }, .. }, .. } if n == HAY => {
-                let t = self.expr(valor, true, false);
+                let ExprK::Call { args, .. } = &valor.k else { unreachable!("lo mira el patrón") };
+                let t = match args[0].expr.mayor() {
+                    Some((cual, v)) => self.mayor_de(cual, v),
+                    None => self.expr(valor, true, false),
+                };
                 self.es_lo_que_hay(t);
                 false
             }

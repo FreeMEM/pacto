@@ -223,11 +223,7 @@ fn dato(e: ref Escritor, n: U32) -> U64 { e.a.nodos[n].dato }
 fn mide_fondos(a: ref Arbol, f: ref List[Ficha]) -> List[U32] effects { alloc } {
     let mut fondo: List[U32] = [];
     for n in 0..a.nodos.len() {
-        let mut mas: U32 = 0;
-        for k in 0..a.nodos[n].cuantos {
-            let suyo = fondo[analizador.hijo(ref a, n, k)];
-            if suyo > mas { mas = suyo; }
-        }
+        let mas: U32 = max(fondo[analizador.hijo(ref a, n, k)] for k in 0..a.nodos[n].cuantos).unwrap_or(0);
         let es = a.nodos[n].forma in [Forma.Bloque, Forma.Segun] and not analizador.sin_llaves(ref f, ref a.nodos[n]);
         fondo.push(if es { mas + 1 } else { mas });
     }

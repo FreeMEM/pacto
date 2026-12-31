@@ -2169,7 +2169,22 @@ impl<'p> Tipador<'p> {
         TBloque { stmts: vec![TStmt::Let(id, cero), TStmt::Expr(para)], cola, ty }
     }
 
-    /// El bloque de un `first(v for x in l)`: un `Option` de lo que diga el sitio al que va o, si no lo dice, de lo que sea `v`.
+    /// Lo que guarda cada vuelta de un `max(v for x in l)` o un `min(…)`: del tipo que diga el sitio o, si no lo dice, del de `v`.
+    fn mayor(&mut self, b: &Bloque, v: &Expr, esp: Option<&TN>) -> TBloque {
+        let x = self.expr(v, esp, false, false);
+        let ty = esp.cloned().unwrap_or_else(|| if x.ty == TN::Never { TN::Int(I64) } else { self.base(&x.ty) });
+        let x = self.coercer(x, &ty, v.pos);
+        let id = self.buscar(HAY).expect("la hace `primero`");
+        self.locales[id].ty = opt(ty.clone());
+        self.ambitos.push(HashMap::new());
+        let id = self.declarar(MIRADO, ty, false, Clase::Propia, v.pos);
+        let da = b.cola.as_ref().map(|c| caja(self.expr(c, None, true, false)));
+        self.ambitos.pop();
+        let ty = da.as_ref().map_or(TN::Unit, |d| d.ty.clone());
+        TBloque { stmts: vec![TStmt::Let(id, x)], cola: da, ty }
+    }
+
+    /// El bloque de un `first(v for x in l)`, un `max(…)` o un `min(…)`: un `Option` de lo que diga el sitio al que va o, si no lo dice, de lo que sea `v`.
     fn primero(&mut self, b: &Bloque, para: &Expr, esp: Option<&TN>) -> TBloque {
         let [Stmt::Let { valor: nada, .. }, ..] = &b.stmts[..] else { unreachable!("lo hace el analizador") };
         let suyo = esp.map(|t| self.base(t)).filter(|t| matches!(t, TN::Opt(_))).unwrap_or(opt(TN::Desconocido));
@@ -2217,6 +2232,9 @@ impl<'p> Tipador<'p> {
         }
         if let Some(c) = b.primero() {
             return self.primero(b, c.para, esp);
+        }
+        if let Some((_, v)) = b.mayor() {
+            return self.mayor(b, v, esp);
         }
         self.ambitos.push(HashMap::new());
         let mut stmts = Vec::new();

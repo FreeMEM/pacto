@@ -1,0 +1,61 @@
+module mayor
+
+// `max(v for x in l if c)` y `min(…)`: el mayor y el menor de lo que vale `v` en las vueltas que cumplen `c`, en un `Option`. `None`
+// si no hay ninguna.
+
+type Caja {
+    nombre: Text,
+    peso: U64,
+}
+
+type Nota = U8 where value <= 10
+
+fn mas(l: ref List[U64]) -> Option[U64] { max(x for x in l) }
+
+fn largo(l: ref List[Caja]) -> U64 { max(c.nombre.byte_len() for c in l if c.peso > 2).unwrap_or(0) }
+
+fn nota(l: ref List[U64]) -> Option[Nota] { max(x for x in l if x < 100) }
+
+fn notas(l: ref List[Nota]) -> Option[U8] { max(x for x in l) }
+
+fn otras(l: ref List[Nota]) -> Option[Nota] { min(x for x in l) }
+
+fn cual[T: Num](l: ref List[T], n: T) -> Option[T] { max(x + n for x in l) }
+
+fn sitio(l: ref List[U64]) -> U64
+    requires max(x for x in l) != None "hace falta alguno"
+    ensures max(x for x in l) == Some(l[result])
+{
+    let m = max(x for x in l);
+    first(i for i, x in l if Some(x) == m).unwrap_or(0)
+}
+
+/// Una función con ese nombre sigue siendo una función.
+fn min(a: U64, b: U64) -> U64 { if a < b { a } else { b } }
+
+fn main(k: Key[Console]) effects { console.print, alloc } {
+    let l: List[U64] = [3, 9, 4];
+    let nada: List[U64] = [];
+    k.print(f"{mas(ref l)} {mas(ref nada)} {min(x for x in l)} {min(3, 2)} {sitio(ref l)}");
+    let c = [Caja { nombre: "uno", peso: 1 }, Caja { nombre: "cuatro", peso: 4 }, Caja { nombre: "tres", peso: 3 }];
+    k.print(f"{largo(ref c)} {min(c.peso * 2 for c in c)}");
+    k.print(f"{nota(ref l)} {notas(ref [3, 7])} {otras(ref [3, 7])} {cual(ref [1.5, 0.5], 1.0)} {cual(ref l, 2)}");
+    let a: Option[I8] = max(-x for x in [3, 4]);
+    let b = min(0.5 for _x in l);
+    let fs: List[F32] = [0.25, 1.5];
+    let d = max(x * 2.0 for x in fs);
+    let e = max(max(y for y in x).unwrap_or(0) for x in [[1, 2], [], [7]]);
+    let f = max(i * x for i, x in l if i != 2);
+    let g = min((3 - k) * (3 - k) for k in 0..10 if k < 3);
+    let h = max(
+        {
+            let y = x + 1;
+            if y > 9 { break; }
+            y
+        }
+        for x in l
+    );
+    k.print(f"{a} {b} {d} {e} {f} {g} {h}");
+    let Some(p) = max(x for x in l) else { return; };
+    k.print(p + max(x for x in l).unwrap_or(0) + max(3 for _x in l).unwrap_or(0));
+}
