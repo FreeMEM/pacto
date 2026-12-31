@@ -13,7 +13,7 @@ fn repo() -> PathBuf {
 
 /// Los programas de `oro/flotante`, `oro/vistas`, `oro/arrays` y `oro/modulos`, como rutas relativas al repositorio.
 fn programas() -> Vec<String> {
-    programas_de(&["flotante", "vistas", "arrays", "bits", "modulos", "par", "genericos", "abrir", "bucles", "saca", "textos", "salida"])
+    programas_de(&["flotante", "vistas", "arrays", "bits", "modulos", "par", "genericos", "abrir", "bucles", "saca", "textos", "salida", "grandes"])
 }
 
 /// Los programas (los `.pacto` de primer nivel; los de las subcarpetas son módulos que usan) de esas carpetas.
