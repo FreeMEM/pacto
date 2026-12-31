@@ -119,8 +119,7 @@ fn de_tipo(c: ref Comprobador, n: U32) -> Text effects { alloc } {
     for k in 0..cuantos(ref c, lista) {
         let t = hijo(ref c, lista, k);
         if forma(ref c, t) != Forma.ParamTipo { continue; }
-        let mut pide: List[Text] = [];
-        for j in 0..cuantos(ref c, t) { pide.push(escrito(ref c, hijo(ref c, t, j))); }
+        let pide: List[Text] = [escrito(ref c, hijo(ref c, t, j)) for j in 0..cuantos(ref c, t)];
         let mut dice = "";
         if pide.contains("Num") {
             dice = "Num";
@@ -182,8 +181,7 @@ pub fn de(
     nivel: ref Text,
 ) -> List[Text] effects { alloc } {
     let mut da = [f"módulo {modulos[0]} · nivel {nivel}"];
-    let mut suyas: List[U32] = [];
-    for n in c.cosas { if forma(ref c, n) == Forma.Funcion and hijo(ref c, n, 6) != 0 { suyas.push(n); } }
+    let suyas: List[U32] = [n for n in c.cosas if forma(ref c, n) == Forma.Funcion and hijo(ref c, n, 6) != 0];
     for n in suyas {
         if escrito(ref c, hijo(ref c, n, 0)) != "main" { continue; }
         let mut llaves = "";

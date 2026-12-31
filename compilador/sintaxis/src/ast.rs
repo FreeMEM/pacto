@@ -293,6 +293,35 @@ pub const TROZO: &str = "[";
 /// `[v; n]`, una lista de `n` elementos iguales a `v`: el método `;` de `v`, que tampoco se puede escribir.
 pub const LLENA: &str = ";";
 
+/// La lista que llena un `[v for x in l]`, que tampoco se puede escribir: es un bloque que la hace, vacía, la llena con un
+/// `for` y la da.
+pub const CADA: &str = "[";
+
+/// Lo escrito en un `[v for x in l if si]`; `para` es su `for`.
+pub struct Cada<'e> {
+    pub valor: &'e Expr,
+    pub para: &'e Expr,
+    pub si: Option<&'e Expr>,
+}
+
+impl Bloque {
+    /// Si es el bloque en que se convierte un `[v for x in l]`.
+    pub fn cada(&self) -> Option<Cada<'_>> {
+        let [Stmt::Let { nombre, .. }, Stmt::Expr { expr: para, .. }] = &self.stmts[..] else { return None };
+        let ExprK::For { cuerpo, .. } = &para.k else { return None };
+        let mut mete = cuerpo.stmts.first()?;
+        let mut si = None;
+        if let Stmt::Expr { expr: Expr { k: ExprK::If { cond, then, .. }, .. }, .. } = mete {
+            si = Some(&**cond);
+            mete = then.stmts.first()?;
+        }
+        match mete {
+            Stmt::Expr { expr: Expr { k: ExprK::Method { args, .. }, .. }, .. } if nombre == CADA => Some(Cada { valor: &args.first()?.expr, para, si }),
+            _ => None,
+        }
+    }
+}
+
 /// Si de un bloque no se llega nunca al final: sale con `return`, `break` o `continue` por todos los caminos.
 pub fn bloque_sale(b: &Bloque) -> bool {
     b.stmts.iter().any(|s| match s {

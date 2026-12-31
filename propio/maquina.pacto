@@ -451,8 +451,7 @@ fn encaja_en(q: mut Maquina, p: U32, d: ref Valor) -> Bool effects { alloc } {
     let hay = q.p.codigo.patrones[p].dentro.len();
     if v.otro != q.p.codigo.patrones[p].a { return false; }
     if hay == 0 { return true; }
-    let mut suyos: List[Valor] = [];
-    for k in 0..hay { suyos.push(valores.uno_de(ref q.p.m, ref v, k)); }
+    let suyos: List[Valor] = [valores.uno_de(ref q.p.m, ref v, k) for k in 0..hay];
     v.m = valores.de_lista(mut q.p.m, suyos).m;
     guarda(mut q, ref d, v.copy());
     for k in 0..hay {
@@ -579,7 +578,9 @@ fn metodo(q: mut Maquina, i: ref Instr) effects { alloc } {
     let cual = q.metodos[i.a].que.copy();
     match metodos.hace(mut q.p.m, ref q.p.t.c.t.nombres, cual, ref v, ref a) {
         Ok(x) => {
-            if cual in [Met.Mete, Met.Saca, Met.MeteEn, Met.Quita, Met.Acorta] { cambio(mut q, i.c, ref v); }
+            if cual in [Met.Mete, Met.Saca, Met.MeteEn, Met.Quita, Met.Acorta] and i.c != traduce.ninguno() {
+                cambio(mut q, i.c, ref v);
+            }
             mete(mut q, x.copy());
         },
         Err(e) => para(mut q, e.copy(), i.ficha),

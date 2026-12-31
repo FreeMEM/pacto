@@ -974,6 +974,35 @@ impl Parser {
     }
 
     /// `a..=b` solo va detrás de un `in` que pregunta y en un caso de un `match`.
+    /// `[v for x in l if c]`, detrás de la `v`. Es `{ let mut l = []; for x in l { if c { l.push(v); } } l }`, con una `l` que
+    /// no se puede escribir.
+    fn cada(&mut self, v: Expr, pos: Pos) -> R<Expr> {
+        let suya = self.cur().pos;
+        self.i += 1;
+        let mut var = self.ident("una variable")?.0;
+        let mut cual = None;
+        if self.eat_p(",").is_some() {
+            cual = Some(std::mem::replace(&mut var, self.ident("una variable")?.0));
+        }
+        self.expect_kw("in")?;
+        let inicio = Box::new(self.expr(false)?);
+        self.sin_final("un for")?;
+        let fin = if self.eat_p("..").is_some() { Some(Box::new(self.expr(false)?)) } else { None };
+        let solo = |k: ExprK, pos: Pos| Bloque { stmts: vec![Stmt::Expr { expr: Expr { k, pos }, semi: true, pos }], cola: None, pos };
+        let lista = || Expr { k: ExprK::Var(CADA.into()), pos };
+        let args = vec![Arg { modo: Modo::Own, pos: v.pos, expr: v }];
+        let mut cuerpo = solo(ExprK::Method { recv: Box::new(lista()), nombre: "push".into(), args }, suya);
+        if let Some(si) = self.eat_kw("if") {
+            cuerpo = solo(ExprK::If { cond: Box::new(self.expr(false)?), then: Bloque { pos: si, ..cuerpo }, els: None }, si);
+        }
+        self.expect_p("]")?;
+        let stmts = vec![
+            Stmt::Let { nombre: CADA.into(), mutable: true, ann: None, valor: Expr { k: ExprK::List(vec![]), pos }, pos },
+            Stmt::Expr { expr: Expr { k: ExprK::For { cual, cambia: false, var, inicio, fin, cuerpo, par: None }, pos: suya }, semi: true, pos: suya },
+        ];
+        Ok(bloque(Bloque { stmts, cola: Some(Box::new(lista())), pos }))
+    }
+
     fn sin_final(&self, que: &str) -> R<()> {
         if !self.at_p("..=") {
             return Ok(());
@@ -1089,6 +1118,9 @@ impl Parser {
                     let args = vec![Arg { modo: Modo::Own, expr: self.expr(false)?, pos: suya }];
                     self.expect_p("]")?;
                     return Ok(Expr { k: ExprK::Method { recv: Box::new(items.remove(0)), nombre: LLENA.into(), args }, pos });
+                }
+                if items.len() == 1 && self.at_kw("for") {
+                    return self.cada(items.remove(0), pos);
                 }
                 if self.eat_p(",").is_none() {
                     break;

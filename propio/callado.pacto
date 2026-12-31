@@ -89,6 +89,8 @@ pub fn es_debil(c: ref Comprobador, n: U32) -> Bool effects { alloc } {
 
 /// Si lo que vale un bloque no fija su tipo.
 fn bloque_debil(c: ref Comprobador, n: U32) -> Bool effects { alloc } {
+    let mete = llano.de_cada(ref c.l, n);
+    if mete != 0 { return es_debil(ref c, mete); }
     let x = genericos.vale(ref c, n);
     x != 0 and es_debil(ref c, x)
 }
@@ -131,7 +133,8 @@ pub fn calla(c: ref Comprobador, n: U32) -> U64 effects { alloc } {
             da
         },
         Forma.Bloque => {
-            let x = solo_vale(ref c, n);
+            let mete = llano.de_cada(ref c.l, n);
+            let x = if mete == 0 { solo_vale(ref c, n) } else { mete };
             if x == 0 { 0 } else { calla(ref c, x) }
         },
         Forma.Si => {
@@ -180,6 +183,7 @@ pub fn manda_derecho(c: ref Comprobador, izq: U32, der: U32) -> Bool effects { a
 pub fn es_lista_escrita(c: ref Comprobador, n: U32) -> Bool effects { alloc } {
     match forma(ref c, n) {
         Forma.Elementos => true,
+        Forma.Bloque => llano.de_cada(ref c.l, n) != 0,
         Forma.Metodo => llano.es_llena(ref c.l, n),
         Forma.Binario => llano.signo(ref c.l, n) == "+"
             and es_lista_escrita(ref c, hijo(ref c, n, 0))

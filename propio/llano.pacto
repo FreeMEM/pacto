@@ -162,6 +162,75 @@ fn esta(l: ref Leido, a: mut Arbol, n: U32) -> U32 effects { alloc } {
     if dato % 2 == 1 { pon(mut a, Forma.Unario, ficha - 1, 0, [da]) } else { da }
 }
 
+/// El bloque en el que no hay más que la sentencia `x;`.
+fn solo(a: mut Arbol, ficha: U32, x: U32) -> U32 effects { alloc } {
+    let suelta = pon(mut a, Forma.Suelta, ficha, 1, [x]);
+    pon(mut a, Forma.Bloque, ficha, 0, [suelta])
+}
+
+/// `[v for x in l if c]` es `{ let mut l = []; for x in l { if c { l.push(v); } } l }`, con una `l` que se llama `[`: no se
+/// puede escribir.
+fn cada(l: ref Leido, a: mut Arbol, n: U32) -> U32 effects { alloc } {
+    let Nodo { forma: _, ficha, dato, primero: _, cuantos: _ } = l.arbol.nodos[n].copy();
+    let cual = analizador.cual_de(ref l, n);
+    let suya = (if cual == 0 { dato } else { cual }) - 1;
+    let v = pasa(ref l, mut a, analizador.hijo(ref l.arbol, n, 0));
+    let desde = pasa(ref l, mut a, analizador.hijo(ref l.arbol, n, 1));
+    let hasta = pasa(ref l, mut a, analizador.hijo(ref l.arbol, n, 2));
+    let arg = pon(mut a, Forma.Argumento, a.nodos[v].ficha, analizador.modo_propio(), [v]);
+    let lista = pon(mut a, Forma.Variable, ficha, 0, []);
+    // El nombre del método es la segunda ficha que añade `llano`.
+    let mete = pon(mut a, Forma.Metodo, suya, l.fichas.len() + 1, [lista, arg]);
+    let si = analizador.hijo(ref l.arbol, n, 3);
+    let cuerpo = if si == 0 {
+        solo(mut a, suya, mete)
+    } else {
+        let en = l.arbol.nodos[si].ficha;
+        let cond = pasa(ref l, mut a, analizador.hijo(ref l.arbol, si, 0));
+        let dentro = solo(mut a, suya, mete);
+        a.nodos[dentro].ficha = en;
+        let todo = pon(mut a, Forma.Si, en, 0, [cond, dentro, 0]);
+        solo(mut a, en, todo)
+    };
+    let nombre = pon(mut a, Forma.Nombre, ficha, 0, []);
+    let vacia = pon(mut a, Forma.Elementos, ficha, 0, []);
+    let hace = pon(mut a, Forma.Let, ficha, 1, [nombre, 0, vacia]);
+    let para = pon(mut a, Forma.Para, suya, dato, [desde, hasta, cuerpo, 0]);
+    let para = pon(mut a, Forma.Suelta, suya, 1, [para]);
+    let lista = pon(mut a, Forma.Variable, ficha, 0, []);
+    pon(mut a, Forma.Bloque, ficha, 1, [hace, para, lista])
+}
+
+/// Si es el bloque en que se convierte un `[v for x in l]`, el nodo de la `v`; si no, 0.
+pub fn de_cada(l: ref Leido, n: U32) -> U32 {
+    let mete = lo_que_repite(ref l, n);
+    if mete == 0 { return 0; }
+    let a = ref l.arbol;
+    let x = if a.nodos[mete].forma == Forma.Si { sola(ref l, analizador.hijo(ref a, mete, 1)) } else { mete };
+    analizador.hijo(ref a, analizador.hijo(ref a, x, 1), 0)
+}
+
+/// La expresión de la única sentencia de un bloque.
+fn sola(l: ref Leido, n: U32) -> U32 { analizador.hijo(ref l.arbol, analizador.hijo(ref l.arbol, n, 0), 0) }
+
+/// Lo que hace cada vuelta del `for` de un `[v for x in l]`: el `push` o el `if` que lo lleva. 0 si no es uno.
+pub fn lo_que_repite(l: ref Leido, n: U32) -> U32 {
+    let a = ref l.arbol;
+    if a.nodos[n].forma != Forma.Bloque or a.nodos[n].cuantos != 3 { return 0; }
+    let hace = ref a.nodos[analizador.hijo(ref a, n, 0)];
+    if hace.forma != Forma.Let or l.fichas[hace.ficha].texto != "[" { return 0; }
+    sola(ref l, analizador.hijo(ref a, para_de(ref l, n), 2))
+}
+
+/// El `for` de un `[v for x in l]`.
+pub fn para_de(l: ref Leido, n: U32) -> U32 { analizador.hijo(ref l.arbol, analizador.hijo(ref l.arbol, n, 1), 0) }
+
+/// Si es el `push` de un `[v for x in l]`.
+pub fn es_de_cada(l: ref Leido, n: U32) -> Bool {
+    let en = ref l.arbol.nodos[analizador.hijo(ref l.arbol, n, 0)];
+    en.forma == Forma.Variable and l.fichas[en.ficha].texto == "["
+}
+
 fn pasa(l: ref Leido, a: mut Arbol, n: U32) -> U32 effects { alloc } {
     if n == 0 { return 0; }
     let nodo = ref l.arbol.nodos[n];
@@ -169,14 +238,14 @@ fn pasa(l: ref Leido, a: mut Arbol, n: U32) -> U32 effects { alloc } {
     if nodo.forma == Forma.Parentesis { return pasa(ref l, mut a, analizador.hijo(ref l.arbol, n, 0)); }
     if nodo.forma == Forma.TextoF { return texto_f(ref l, mut a, n); }
     if nodo.forma == Forma.Esta { return esta(ref l, mut a, n); }
+    if nodo.forma == Forma.Cada { return cada(ref l, mut a, n); }
     if nodo.forma == Forma.Texto { return pon(mut a, Forma.Texto, ficha, ficha, []); }
     if nodo.forma == Forma.Bloque { return resto(ref l, mut a, n, ficha, 0, []); }
     if nodo.forma in [Forma.Si, Forma.Mientras]
             and l.arbol.nodos[analizador.hijo(ref l.arbol, n, 0)].forma == Forma.Encaja {
         return con_let(ref l, mut a, n);
     }
-    let mut hijos: List[U32] = [];
-    for k in 0..nodo.cuantos { hijos.push(pasa(ref l, mut a, analizador.hijo(ref l.arbol, n, k))); }
+    let mut hijos: List[U32] = [pasa(ref l, mut a, analizador.hijo(ref l.arbol, n, k)) for k in 0..nodo.cuantos];
     if nodo.forma == Forma.Si and hijos[2] != 0 {
         let otro = hijos[2];
         if a.nodos[otro].forma != Forma.Bloque { hijos[2] = pon(mut a, Forma.Bloque, a.nodos[otro].ficha, 1, [otro]); }
@@ -193,10 +262,13 @@ pub fn llano(l: Leido) -> Leido effects { alloc } {
     let mut a = Arbol { nodos: [nada], hijos: [], raiz: 0 };
     a.raiz = pasa(ref l, mut a, l.arbol.raiz);
     let Leido { mut fichas, comentarios, arbol: _ } = l;
-    // La que lleva el nombre del método de un `x in l`. La última que hay es la del final del programa.
+    // Las que llevan el nombre del método de un `x in l` y el de un `[v for x in l]`. La última que hay es la del final del
+    // programa.
     let fin = fichas[-1].copy();
     let Ficha { clase: _, texto: _, mayuscula, linea, columna, desde, hasta } = fin;
-    fichas.push(Ficha { clase: Clase.Nombre, texto: "contains".copy(), mayuscula, linea, columna, desde, hasta });
+    for texto in ["contains", "push"] {
+        fichas.push(Ficha { clase: Clase.Nombre, texto: texto.copy(), mayuscula, linea, columna, desde, hasta });
+    }
     Leido { fichas, comentarios, arbol: a }
 }
 

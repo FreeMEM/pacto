@@ -65,9 +65,7 @@ pub type Tipos {
 }
 
 fn varios(n: mut Nombres, textos: List[Text]) -> List[U32] effects { alloc } {
-    let mut da: List[U32] = [];
-    for t in textos { da.push(nombres.numero(mut n, ref t)); }
-    da
+    [nombres.numero(mut n, ref t) for t in textos]
 }
 
 /// Los del sistema, y sin ningún tipo todavía.
@@ -160,8 +158,7 @@ pub fn tipo(t: mut Tipos, nombre: U32, args: ref List[U32]) -> U32 effects { all
         let hay = t.sitios.len() * 2;
         t.sitios = [0; hay];
         for k in 1..t.tipos.len() {
-            let mut suyos: List[U32] = [];
-            for j in 0..t.tipos[k].cuantos { suyos.push(arg(ref t, k, j)); }
+            let suyos: List[U32] = [arg(ref t, k, j) for j in 0..t.tipos[k].cuantos];
             let j = sitio(ref t, t.tipos[k].nombre, ref suyos);
             t.sitios[j] = k;
         }

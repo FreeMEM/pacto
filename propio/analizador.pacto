@@ -89,6 +89,9 @@ pub enum Forma {
     /// `ref lugar`.
     Presta,
     Elementos,
+    /// `[v for i, x in l if c]`. `dato`: la ficha de la `x`. Lo que se mete, desde dónde (o la lista), hasta dónde? y una Lista
+    /// con la condición?, cuya ficha es el `if`. La del `for` va delante de sus variables.
+    Cada,
     /// Texto (el motivo), Bloque.
     Inseguro,
     Unario,
@@ -264,8 +267,7 @@ pub fn en_decimal(escrito: ref Text) -> Text effects { alloc } {
             lleva = lleva / 10;
         }
     }
-    let mut t: List[U8] = [];
-    for k in 0..cifras.len() { t.push(48 + cifras[cifras.len() - 1 - k]); }
+    let t: List[U8] = [48 + cifras[cifras.len() - 1 - k] for k in 0..cifras.len()];
     let Some(s) = t.utf8() else { return "0"; };
     if s.is_empty() { "0" } else { s }
 }
@@ -1109,6 +1111,28 @@ fn para(p: mut Analizador, es_par: Bool) -> Result[(), Fallo] effects { alloc } 
     Ok(())
 }
 
+/// `[v for x in l if c]`, desde el `for`.
+fn cada(p: mut Analizador, ficha: U64, base: U64) -> Result[(), Fallo] effects { alloc } {
+    p.i += 1;
+    let mut variable = salta_nombre(mut p, "una variable")?;
+    if come(mut p, ",") { variable = salta_nombre(mut p, "una variable")?; }
+    exige(mut p, "in")?;
+    expresion(mut p, false)?;
+    sin_final(ref p, "un for")?;
+    if come(mut p, "..") { expresion(mut p, false)?; } else { falta(mut p); }
+    let si = p.i;
+    if come(mut p, "if") {
+        let suya = p.pila.len();
+        expresion(mut p, false)?;
+        cierra(mut p, Forma.Lista, si, 0, suya);
+    } else {
+        falta(mut p);
+    }
+    exige(mut p, "]")?;
+    cierra(mut p, Forma.Cada, ficha, variable, base);
+    Ok(())
+}
+
 fn es_asignacion(p: ref Analizador) -> Bool {
     if clase(ref p, 0) != Clase.Signo { return false; }
     let t = ref p.f[p.i].texto;
@@ -1441,6 +1465,7 @@ fn primaria(p: mut Analizador) -> Result[(), Fallo] effects { alloc } {
                 cierra(mut p, Forma.Metodo, ficha, signo, base);
                 return Ok(());
             }
+            if p.pila.len() == base + 1 and hay(ref p, "for") { return cada(mut p, ficha, base); }
             if not come(mut p, ",") { break; }
         }
         exige(mut p, "]")?;

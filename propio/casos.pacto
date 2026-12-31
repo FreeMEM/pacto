@@ -83,9 +83,7 @@ pub fn lo_que_lleva(c: mut Comprobador, en: U32, suyos: ref List[U32], t: U32) -
     let otros = if t == 0 { 0 } else { tipos.nombre(ref c.t, t) };
     let de_el = if otros == 0 { params.copy() } else { params_del_tipo(mut c, otros) };
     let son = son_por_nombre(ref params, ref de_el, valen(ref c, t));
-    let mut da: List[U32] = [];
-    for s in suyos { da.push(tipos.sustituye(mut c.t, s, ref params, ref son)); }
-    da
+    [tipos.sustituye(mut c.t, s, ref params, ref son) for s in suyos]
 }
 
 /// Lo que vale cada uno de `params` en un tipo cuyos parámetros se llaman `de_el` y valen `son`.
@@ -432,8 +430,7 @@ pub fn avisa(c: mut Comprobador) effects { alloc } {
 
 /// E0601: un `match` cubre todos los valores. `t`: el tipo de lo que mira.
 pub fn mira_casos(c: mut Comprobador, n: U32, t: U32) effects { alloc } {
-    let mut pats: List[U32] = [];
-    for k in 1..cuantos(ref c, n) { pats.push(hijo(ref c, hijo(ref c, n, k), 0)); }
+    let pats: List[U32] = [hijo(ref c, hijo(ref c, n, k), 0) for k in 1..cuantos(ref c, n)];
     let mut que_faltan: List[Text] = [];
     faltan(mut c, ref pats, t, ref "", 0, mut que_faltan);
     if que_faltan.is_empty() {

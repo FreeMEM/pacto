@@ -1047,8 +1047,7 @@ fn se_comprueba(r: ref Traductor, k: U32) -> Bool {
 fn de_registro(r: mut Traductor, n: U32) effects { alloc } {
     let nombre = genericos.ruta(mut r.t.c, hijo(ref r.t.c, n, 0));
     let campos = base.campos_de(ref r.t.c, base.declarada(ref r.t.c, nombre));
-    let mut suyos: List[U32] = [];
-    for x in campos { suyos.push(base.nombre_de(mut r.t.c, x)); }
+    let suyos: List[U32] = [base.nombre_de(mut r.t.c, x) for x in campos];
     let forma_suya = valores.forma(mut r.m, nombre, ref suyos);
     let mut orden: List[U64] = [0; suyos.len()];
     let mut en_orden = true;
@@ -1215,6 +1214,12 @@ fn metodo(r: mut Traductor, n: U32) effects { alloc } {
     let destino = if not tipos.cambia(ref como) { "" }
         else if como == "pop" { escribe + ".pop()" }
         else { f"{escribe}.{como}(…)" };
+    if como == "push" and llano.es_de_cada(ref r.t.c.l, n) {
+        // La lista de un `[v for x in l]` no tiene nombre: no se cuenta cómo cambia.
+        pon(mut r, Haz.Metodo, cual, hay, f);
+        r.da.instr[-1].c = ninguno();
+        return;
+    }
     let suya = cita(mut r, escribe, destino);
     pon(mut r, Haz.Metodo, cual, hay, f);
     r.da.instr[-1].c = suya;
@@ -1391,8 +1396,7 @@ fn cte(r: mut Traductor, n: U32, f: U32) effects { alloc } {
     }
     tipo = hijo(ref r.t.c, tipo, 0);
     let de_32 = escribe_ficha(ref r, tipo) == "F32";
-    let mut suyos: List[Valor] = [];
-    for k in 0..cuantos(ref r.t.c, suyo) { suyos.push(numero_de(mut r, hijo(ref r.t.c, suyo, k), de_32)); }
+    let suyos: List[Valor] = [numero_de(mut r, hijo(ref r.t.c, suyo, k), de_32) for k in 0..cuantos(ref r.t.c, suyo)];
     let v = valores.de_lista(mut r.m, suyos);
     constante(mut r, v, f);
     r.tablas.push(Liga { nombre: x, hueco: r.da.constantes.len() - 1 });
@@ -1669,8 +1673,7 @@ pub type Traducido {
 pub fn traduce(t: Tipador, contratos: Bool, cuales: ref List[Text]) -> Traducido effects { alloc } {
     let mut t = t;
     let m = valores.nuevo(mut t.c.t.nombres);
-    let mut suyas: List[U32] = [];
-    for x in t.refinados { suyas.push(x.pred); }
+    let suyas: List[U32] = [x.pred for x in t.refinados];
     let sabe = datos(mut t, ref suyas);
     let mut r = Traductor {
         t,

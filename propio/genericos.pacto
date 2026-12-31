@@ -321,9 +321,7 @@ pub fn es_comparacion(op: ref Text) -> Bool { op in ["==", "!=", "<", "<=", ">",
 
 /// Los nombres de los parámetros de tipo de una función.
 pub fn params_de_fn(c: mut Comprobador, n: U32) -> List[U32] effects { alloc } {
-    let mut da: List[U32] = [];
-    for p in params_de(ref c, n) { da.push(nombre_de(mut c, p)); }
-    da
+    [nombre_de(mut c, p) for p in params_de(ref c, n)]
 }
 
 /// Lo que se sabe de unos parámetros antes de mirar nada.
@@ -458,8 +456,12 @@ pub fn se_espera(c: mut Comprobador, n: U32, t: U32) effects { alloc } {
             }
         },
         Forma.Bloque => {
-            let x = vale(ref c, n);
-            se_espera(mut c, x, t);
+            if llano.de_cada(ref c.l, n) == 0 {
+                let x = vale(ref c, n);
+                se_espera(mut c, x, t);
+            } else {
+                for p in partes(mut c, n, t) { se_espera(mut c, p.nodo, p.tipo); }
+            }
         },
         Forma.Inseguro => {
             let x = vale(ref c, hijo(ref c, n, 1));
@@ -505,6 +507,11 @@ fn partes(c: mut Comprobador, n: U32, t: U32) -> List[Parte] effects { alloc } {
         if que == Forma.Metodo { return [Parte { nodo: hijo(ref c, n, 0), tipo: el, es_t: None }]; }
         for k in 0..cuantos(ref c, n) { da.push(Parte { nodo: hijo(ref c, n, k), tipo: el, es_t: None }); }
         return da;
+    }
+    let mete = llano.de_cada(ref c.l, n);
+    if mete != 0 {
+        let el = if tipos.cuantos(ref c.t, t) == 0 { 0 } else { tipos.arg(ref c.t, t, 0) };
+        return [Parte { nodo: mete, tipo: el, es_t: None }];
     }
     if que == Forma.RegistroDado {
         let r = hijo(ref c, n, 0);
