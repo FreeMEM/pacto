@@ -378,8 +378,8 @@ fn casa(t: mut Tipador, pide: U32, llega: U32, params: ref List[U32], son: mut L
 }
 
 /// Los valores que van a los sitios de un genérico, deduciendo sus parámetros: primero los que dicen su tipo; luego lo que
-/// se espera (`esp`, que casa con `sale`), y al final los literales y los vacíos. `f`: dónde falla una conversión; 0, en el
-/// propio valor.
+/// se espera (`esp`, que casa con `sale`), y al final los literales y los vacíos. A los primeros, lo que se espera les dice
+/// lo que callen: el `8` de `Par { a: n, b: 8 }`. `f`: dónde falla una conversión; 0, en el propio valor.
 fn valores(
     t: mut Tipador,
     xs: ref List[U32],
@@ -393,12 +393,17 @@ fn valores(
 ) -> List[U32] effects { alloc } {
     let mut da: List[U32] = [];
     for _k in 0..xs.len() { da.push(0); }
+    let mut pista: List[U32] = [];
+    for _p in params { pista.push(0); }
+    if esp != 0 { casa(mut t, sale, esp, ref params, mut pista); }
     for debiles in [false, true] {
         if debiles and esp != 0 { casa(mut t, sale, esp, ref params, mut son); }
         for k in 0..xs.len() {
             if callado.es_debil(ref t.c, xs[k]) != debiles { continue; }
             let propio = modos[k] == analizador.modo_propio();
-            let quiere = tipos.sustituye(mut t.c.t, piden[k], ref params, ref son);
+            let mut con = son.copy();
+            for j in 0..con.len() { if pista[j] != 0 and abierto(ref t, con[j]) { con[j] = pista[j]; } }
+            let quiere = tipos.sustituye(mut t.c.t, piden[k], ref params, ref con);
             let x = expresion(mut t, xs[k], if propio { quiere } else { 0 }, propio);
             casa(mut t, piden[k], de_tipo(ref t, x), ref params, mut son);
             da[k] = x;

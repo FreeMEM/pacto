@@ -23,6 +23,11 @@ fn es_lit(t: &Ty) -> bool {
     t.args.is_empty() && (t.name == "IntLit" || t.name == "FloatLit")
 }
 
+/// Si es de algo escrito que aún no dice todo su tipo: lleva un número escrito, o algo que no se sabe (`[]`, `None`).
+pub(crate) fn sin_fijar(t: &T) -> bool {
+    es_intlit(t) || abierto(t)
+}
+
 /// Junta lo que se sabe de un mismo tipo por dos sitios: `Option[?]` y `Option[U64]` son `Option[U64]`.
 pub(crate) fn fundir(a: &T, b: &T) -> T {
     let (Some(x), Some(y)) = (a, b) else { return a.clone().or_else(|| b.clone()) };
@@ -52,7 +57,7 @@ pub(crate) fn fijar_dentro(t: T) -> T {
 
 /// ¿Le falta algo a este tipo, también dentro: un decimal que aún no es F32 ni F64, o lo que lleva un `None` o un `[]`?
 pub(crate) fn abierto(t: &T) -> bool {
-    t.as_ref().is_some_and(|x| x.name == "FloatLit" || x.args.iter().any(|a| a.is_none() || abierto(a)))
+    t.as_ref().is_some_and(|x| x.name == "FloatLit" || x.args.iter().any(|a| a.is_none() || sin_fijar(a)))
 }
 
 /// Pone en `t` lo que se sabe de cada parámetro; lo que no se sabe queda como desconocido.
@@ -287,7 +292,15 @@ impl<'a> Comprobador<'a> {
         let (Some(x), Some(y)) = (a, b) else { return true };
         for (l, o) in [(x, y), (y, x)] {
             if es_lit(l) {
-                return o.name == l.name || if l.name == "IntLit" { es_entero(&o.name) || self.numeros.contains(&o.name) } else { o.name == "F64" };
+                if o.name == l.name || (l.name == "IntLit" && self.numeros.contains(&o.name)) {
+                    return true;
+                }
+                return self.base_of(&Some(o.clone())).is_some_and(|b| if l.name == "IntLit" { es_entero(&b.name) } else { es_flotante(&b.name) });
+            }
+            // Lo escrito también toma un tipo con condición: `[1, 2]` donde va un `Cortos`.
+            let escrito = Some(l.clone());
+            if o.name != l.name && self.debajo(&o.name).is_some() && sin_fijar(&escrito) {
+                return self.mismo(&self.base_of(&Some(o.clone())), &escrito);
             }
         }
         x.name == y.name && x.args.len() == y.args.len() && x.args.iter().zip(&y.args).all(|(p, q)| self.mismo(p, q))
@@ -387,7 +400,7 @@ impl<'a> Comprobador<'a> {
             if act.as_ref().is_some_and(|x| x.name == "FloatLit") {
                 a.push(Arreglo::nuevo("convertir", "añade .to_f32() al número"));
             }
-            self.err_con("E0707", "tipos_incompatibles", format!("{what}: se esperaba {} y llega {}", rep(&quiere), rep(&fijar_dentro(act.clone()))), pos, a);
+            self.err_con("E0707", "tipos_incompatibles", format!("{what}: se esperaba {} y llega {}", rep(&quiere), rep(act)), pos, a);
         }
     }
 

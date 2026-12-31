@@ -131,7 +131,7 @@ type Percent = U32 where value <= 100
   - `fn ordena[T: Copy + Ord](l: mut List[T])` pide además que se ordene: un número o un `Text` (E1405). Dentro, dos `T` se comparan con `==`, `<` y los demás.
   - `fn suma[T: Num](l: ref List[T]) -> T` pide un número, que además se copia y se ordena (E1406; un refinado no vale). Dentro hay `+`, `-`, `*`, `/` y comparaciones entre dos `T`, y un literal de 0 a 127 vale como `T` (`let mut s: T = 0;`).
   - `fn suma[N: Size](a: ref Array[I64, N])` vale para un `Array` de cualquier tamaño. `N` sale de un parámetro (E1401) y dentro es un `U64` que no cambia. Solo en funciones.
-  - Dentro de un genérico no se convierten números: `Par[U8, Text]` no es `Par[U64, Text]` (E0707). Un literal entero toma el tipo si cabe; uno con decimales es `F64`.
+  - Dentro de un genérico no se convierten números: `Par[U8, Text]` no es `Par[U64, Text]` (E0707). Lo escrito, en cambio, toma el tipo del sitio al que va, también dentro de una lista y de lo que valen un `if`, un `match` o un bloque: `let x: Par[U8, List[U8]] = Par { a: 1, b: [1, 2] };`. Un entero, si cabe; uno con decimales, `F32` o `F64`; y un tipo con condición se mira (R0006). Un valor que dice una parte de su tipo toma el resto de lo que se espera: el `8` de `Par { a: n, b: 8 }`. Una lista de números escritos y de otros que ya dicen su tipo tiene el del primero, así que `[n, 4]` con `n: U8` es una `List[U8]` y `[4, n]`, una `List[I64]`. Un `Array` no se escribe dentro de un genérico: se da antes a un `let` con su tipo.
   - Un `T` no puede ser una llave (E0302). Si es un recurso de C y la función se lo queda, las dos declaran `extern`.
   - `pacto build` hace una copia por cada tipo usado: no cuesta nada al ejecutar.
 

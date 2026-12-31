@@ -769,8 +769,17 @@ fn es_debil(e: &Expr) -> bool {
         // `Arbol.Hoja(3)` y `Arbol.Vacio`: lo que cuelga de un nombre de tipo.
         ExprK::Method { recv, args, .. } => matches!(&recv.k, ExprK::Var(_)) && !args.is_empty() && args.iter().all(|a| es_debil(&a.expr)),
         ExprK::Field { base, .. } => matches!(&base.k, ExprK::Var(_)),
+        // Lo que vale un bloque, un `if` o un `match` lo dice su final.
+        ExprK::Block(b) => bloque_debil(b),
+        ExprK::If { then, els: Some(els), .. } => bloque_debil(then) && bloque_debil(els),
+        ExprK::Match { brazos, .. } => brazos.iter().all(|b| es_debil(&b.cuerpo)),
+        ExprK::Bin { izq, der, .. } if es_lista_escrita(e) => es_debil(izq) && es_debil(der),
         _ => es_literal(e),
     }
+}
+
+fn bloque_debil(b: &Bloque) -> bool {
+    b.cola.as_ref().is_some_and(|c| es_debil(c))
 }
 
 /// `f[U64, Text]` → `f`: el nombre de una copia sin sus tipos.
@@ -997,11 +1006,14 @@ impl<'p> Tipador<'p> {
     }
 
     /// Tipa los valores que van a los sitios `pats` de un genérico, deduciendo sus parámetros: primero los que dicen su
-    /// tipo; luego lo que se espera (`casa_esp`), y al final los literales y los vacíos. `pos_conv`: dónde falla una
-    /// conversión, si no es en el propio valor.
+    /// tipo; luego lo que se espera (`casa_esp`), y al final los literales y los vacíos. A los primeros, lo que se espera
+    /// les dice lo que callen: el `8` de `Par { a: n, b: 8 }`. `pos_conv`: dónde falla una conversión, si no es en el
+    /// propio valor.
     fn valores_genericos(&mut self, exprs: &[&Expr], pats: &[(Modo, &Tipo)], params: &[(String, Pos)], sol: &mut Sub,
                          pos_conv: Option<Pos>, casa_esp: &dyn Fn(&Self, &mut Sub)) -> Vec<TExpr> {
         let mut out: Vec<Option<TExpr>> = exprs.iter().map(|_| None).collect();
+        let mut pista = Sub::new();
+        casa_esp(self, &mut pista);
         for debiles in [false, true] {
             if debiles {
                 casa_esp(self, sol);
@@ -1010,7 +1022,12 @@ impl<'p> Tipador<'p> {
                 if es_debil(e) != debiles {
                     continue;
                 }
-                let con = self.con_huecos(params, sol);
+                let mut con = self.con_huecos(params, sol);
+                for (p, t) in &pista {
+                    if con[p].tiene_desconocido() {
+                        con.insert(p.clone(), t.clone());
+                    }
+                }
                 let quiere = self.tn_con(pat, &con);
                 let own = *modo == Modo::Own;
                 let x = self.expr(e, if own && quiere != TN::Desconocido { Some(&quiere) } else { None }, own, false);
