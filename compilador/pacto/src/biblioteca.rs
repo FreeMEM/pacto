@@ -9,6 +9,10 @@
 //! cabecera = "sqlite3.h"            # o una lista
 //! trozos = ["datos/puente.c"]       # C pequeño que se compila con el programa
 //! motivo = "…"
+//!
+//! [biblioteca.sqlite3.amigaos4]     # lo que cambia para un destino sin pkg-config: amigaos4, morphos o powerpc
+//! libs = ["-lsqlite3"]
+//! cflags = ["-DSIN_HILOS"]
 //! ```
 
 use pacto_comprobar::tipado::{IntT, TExterna, TRecurso, TPrograma, TN};
@@ -69,7 +73,10 @@ pub fn usadas(p: &TPrograma) -> Vec<(String, Pos)> {
 }
 
 /// Lee `pacto.toml`, busca cada biblioteca y comprueba las declaraciones contra sus cabeceras.
-pub fn preparar(p: &TPrograma, raiz: &str) -> Result<Enlace, Vec<Diag>> {
+///
+/// Con `destino`, uno de los que no tienen `pkg-config`: las declaraciones se comprueban igual, con las cabeceras de aquí, y se
+/// enlaza con lo que diga su tabla.
+pub fn preparar(p: &TPrograma, raiz: &str, destino: Option<&str>) -> Result<Enlace, Vec<Diag>> {
     let mut enlace = Enlace::default();
     let libs = usadas(p);
     let Some((lib1, primera)) = libs.first().cloned() else { return Ok(enlace) };
@@ -90,7 +97,7 @@ pub fn preparar(p: &TPrograma, raiz: &str) -> Result<Enlace, Vec<Diag>> {
                 .con(vec![Arreglo::nuevo("declarar_biblioteca", format!("añade [biblioteca.{}] con su nivel, su cabecera y su motivo", lib))]));
             continue;
         };
-        match una(t, base, lib, *pos, &suyas, &recursos, &mut enlace) {
+        match una(t, base, lib, *pos, &suyas, &recursos, destino, &mut enlace) {
             Ok(()) => {}
             Err(e) => errores.extend(e),
         }
@@ -98,7 +105,7 @@ pub fn preparar(p: &TPrograma, raiz: &str) -> Result<Enlace, Vec<Diag>> {
     if errores.is_empty() { Ok(enlace) } else { Err(errores) }
 }
 
-fn una(t: &toml::Table, base: &Path, lib: &str, pos: Pos, suyas: &[&TExterna], recursos: &[&TRecurso], enlace: &mut Enlace) -> Result<(), Vec<Diag>> {
+fn una(t: &toml::Table, base: &Path, lib: &str, pos: Pos, suyas: &[&TExterna], recursos: &[&TRecurso], destino: Option<&str>, enlace: &mut Enlace) -> Result<(), Vec<Diag>> {
     let falla = |m: String| vec![e1305(format!("biblioteca '{lib}': {m}"), pos)];
     match t.get("nivel").and_then(|n| n.as_str()) {
         Some("c") => {}
@@ -131,7 +138,9 @@ fn una(t: &toml::Table, base: &Path, lib: &str, pos: Pos, suyas: &[&TExterna], r
                 })?;
             }
             cflags.extend(pkg_config(&["--cflags", q]).map_err(falla)?);
-            enlace.libs.extend(pkg_config(&["--libs", q]).map_err(falla)?);
+            if destino.is_none() {
+                enlace.libs.extend(pkg_config(&["--libs", q]).map_err(falla)?);
+            }
         }
     }
     let mut trozos = Vec::new();
@@ -150,7 +159,19 @@ fn una(t: &toml::Table, base: &Path, lib: &str, pos: Pos, suyas: &[&TExterna], r
         Cabecera::Clang(m) => falla(format!("clang no puede leer sus cabeceras:\n{m}")),
         Cabecera::Distintas(v) => v,
     })?;
-    enlace.cflags.extend(cflags);
+    if let Some(d) = destino {
+        match t.get(d).and_then(|x| x.as_table()) {
+            Some(suya) => {
+                enlace.cflags.extend(textos(suya, "cflags").map_err(falla)?);
+                enlace.libs.extend(textos(suya, "libs").map_err(falla)?);
+            }
+            // Solo trozos de C del proyecto: no hay nada más que enlazar.
+            None if paquetes.is_empty() => {}
+            None => return Err(falla(format!("no dice cómo se enlaza para {d}: falta [biblioteca.{lib}.{d}] con sus libs"))),
+        }
+    } else {
+        enlace.cflags.extend(cflags);
+    }
     enlace.trozos.extend(trozos);
     Ok(())
 }
