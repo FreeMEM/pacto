@@ -91,7 +91,7 @@ type Escritor {
 // --- las piezas ---
 
 fn pieza(e: mut Escritor, que: Que) effects { alloc } {
-    e.piezas.push(Pieza { que: que, desde: 0, hasta: 0, blanca: false });
+    e.piezas.push(Pieza { que, desde: 0, hasta: 0, blanca: false });
 }
 
 fn espacio(e: mut Escritor) effects { alloc } { pieza(mut e, Que.Espacio); }
@@ -138,7 +138,7 @@ fn salto(e: mut Escritor, que: Que, blanca: Bool) effects { alloc } {
     }
     comenta_detras(mut e);
     let con = blanca and hay_blanca(ref e);
-    e.piezas.push(Pieza { que: que, desde: 0, hasta: 0, blanca: con });
+    e.piezas.push(Pieza { que, desde: 0, hasta: 0, blanca: con });
 }
 
 fn abre(e: mut Escritor, siempre: Bool, bloque: Bool) -> U64 effects { alloc } {
@@ -685,9 +685,12 @@ fn cosa(e: mut Escritor, n: U32) effects { alloc } {
             expresion(mut e, hijo(ref e, n, 0));
         },
         Forma.CampoDado => {
-            pon(mut e);
-            pon_y_espacio(mut e);
-            expresion(mut e, hijo(ref e, n, 0));
+            let x = hijo(ref e, n, 0);
+            if e.a.nodos[x].ficha != e.a.nodos[n].ficha {
+                pon(mut e);
+                pon_y_espacio(mut e);
+            }
+            expresion(mut e, x);
         },
         Forma.CampoAbierto => {
             // `mut x`, `x: y` o `x: mut y`.
@@ -1086,10 +1089,10 @@ fn coloca(b: List[U8], piezas: List[Pieza]) -> List[U8] effects { alloc } {
         duras.push(duras[k] + (if es_dura(ref piezas[k]) { 1 } else { 0 }));
     }
     let mut h = Hoja {
-        b: b,
-        piezas: piezas,
+        b,
+        piezas,
         ocupa: ocupan,
-        duras: duras,
+        duras,
         sale: [],
         columna: 0,
         sangria: 0,
@@ -1162,7 +1165,7 @@ fn coloca(b: List[U8], piezas: List[Pieza]) -> List[U8] effects { alloc } {
                 let ahora = if que == Que.Relleno { salta and not cabe_el_siguiente(ref h, i) } else { salta };
                 if que == Que.Entre {
                     if huecos.len() > 0 { cuenta_lineas(ref h, mut huecos, empieza); }
-                    huecos.push(Hueco { en: h.sale.len() + 1, blanca: blanca, varias: false });
+                    huecos.push(Hueco { en: h.sale.len() + 1, blanca, varias: false });
                 }
                 if ahora or h.salta {
                     h.demas = 0;
@@ -1213,7 +1216,7 @@ pub fn da_forma(fuente: ref Text) -> Result[Text, Fallo] effects { alloc } {
         f: fichas,
         c: comentarios,
         a: arbol,
-        fondo: fondo,
+        fondo,
         piezas: [],
         i: 0,
         ci: 0,

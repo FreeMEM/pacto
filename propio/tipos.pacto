@@ -105,14 +105,7 @@ pub fn nuevos() -> Tipos effects { alloc } {
     let mut sitios: List[U32] = [];
     for _k in 0..256 { sitios.push(0); }
     let nada = Basicos { logico: 0, texto: 0, unidad: 0, u8: 0, u64: 0, i64: 0, f32: 0, f64: 0, entero: 0, decimal: 0 };
-    let mut t = Tipos {
-        nombres: n,
-        s: s,
-        b: nada,
-        tipos: [Tipo { nombre: 0, primero: 0, cuantos: 0 }],
-        args: [],
-        sitios: sitios,
-    };
+    let mut t = Tipos { nombres: n, s, b: nada, tipos: [Tipo { nombre: 0, primero: 0, cuantos: 0 }], args: [], sitios };
     t.b = Basicos {
         logico: de(mut t, "Bool"),
         texto: de(mut t, "Text"),
@@ -161,7 +154,7 @@ pub fn tipo(t: mut Tipos, nombre: U32, args: ref List[U32]) -> U32 effects { all
     let primero = t.args.len();
     t.args += args;
     let suyo = t.tipos.len();
-    t.tipos.push(Tipo { nombre: nombre, primero: primero, cuantos: args.len() });
+    t.tipos.push(Tipo { nombre, primero, cuantos: args.len() });
     t.sitios[i] = suyo;
     if suyo * 2 > t.sitios.len() {
         // Se queda pequeña: se vuelve a repartir en una del doble.

@@ -320,7 +320,7 @@ pub type Metodo {
     que: Met,
 }
 
-fn met(nombre: Text, que: Met) -> Metodo { Metodo { nombre: nombre, que: que } }
+fn met(nombre: Text, que: Met) -> Metodo { Metodo { nombre, que } }
 
 /// Los métodos, por su orden en `Haz.Metodo`.
 pub fn metodos() -> List[Metodo] effects { alloc } {
@@ -384,7 +384,7 @@ pub fn ninguno() -> U32 { 4294967295 }
 // --- escribir instrucciones ---
 
 fn pon(r: mut Traductor, que: Haz, a: U32, b: U32, f: U32) effects { alloc } {
-    r.da.instr.push(Instr { que: que, a: a, b: b, c: 0, ficha: f });
+    r.da.instr.push(Instr { que, a, b, c: 0, ficha: f });
 }
 
 fn aqui(r: ref Traductor) -> U64 { r.da.instr.len() }
@@ -421,7 +421,7 @@ fn hueco(r: mut Traductor) -> U32 {
 /// Un hueco para una variable que se ve desde aquí.
 fn declara(r: mut Traductor, nombre: U32) -> U32 effects { alloc } {
     let suyo = hueco(mut r);
-    r.vivas.push(Liga { nombre: nombre, hueco: suyo });
+    r.vivas.push(Liga { nombre, hueco: suyo });
     suyo
 }
 
@@ -473,7 +473,7 @@ fn extremos(t: ref Tipador, n: U32, de: mut U32, a: mut U32) {
 
 /// Lo que vale la expresión de una ficha tiene que caber en el tipo `a`.
 fn cambia_a(d: mut Datos, donde: U64, a: U32, f: U32) effects { alloc } {
-    d.van.push(Cambio { a: a, ficha: f, sigue: 0 });
+    d.van.push(Cambio { a, ficha: f, sigue: 0 });
     encadena(mut d.van, mut d.cambios[donde]);
 }
 
@@ -716,7 +716,7 @@ fn tras_cambio(r: mut Traductor, n: U32, indices: ref List[U32], f: U32) effects
         for x in suyos[1..quedan + 1] {
             let es_indice = forma(ref r.t.c, x) == Forma.Indice;
             let campo = if es_indice { 0 } else { base.nombre_del_dato(mut r.t.c, x) };
-            pasos.push(Paso { es_indice: es_indice, campo: campo, ficha: ficha(ref r.t.c, x) });
+            pasos.push(Paso { es_indice, campo, ficha: ficha(ref r.t.c, x) });
             if es_indice {
                 pon(mut r, Haz.Local, indices[van], 0, 0);
                 van += 1;
@@ -784,15 +784,15 @@ fn lugar(r: mut Traductor, n: U32) -> Option[Lugar] effects { alloc } {
             pasos.push(Paso { es_indice: true, campo: 0, ficha: f });
         } else {
             let campo = base.nombre_del_dato(mut r.t.c, x);
-            pasos.push(Paso { es_indice: false, campo: campo, ficha: f });
+            pasos.push(Paso { es_indice: false, campo, ficha: f });
         }
     }
     r.da.caminos.push(pasos);
-    Some(Lugar { hueco: suyo, camino: r.da.caminos.len() - 1, indices: indices })
+    Some(Lugar { hueco: suyo, camino: r.da.caminos.len() - 1, indices })
 }
 
 fn cita(r: mut Traductor, var: Text, destino: Text) -> U32 effects { alloc } {
-    r.da.citas.push(Cita { var: var, destino: destino });
+    r.da.citas.push(Cita { var, destino });
     r.da.citas.len() - 1
 }
 
@@ -928,7 +928,7 @@ fn mientras(r: mut Traductor, n: U32) effects { alloc } {
     let sigue = aqui(ref r);
     expresion(mut r, hijo(ref r.t.c, n, 0));
     let sale = salto(mut r, Haz.SaltaSiNo);
-    r.bucles.push(Abierto { sigue: sigue, salen: [sale] });
+    r.bucles.push(Abierto { sigue, salen: [sale] });
     pon(mut r, Haz.Vuelta, 0, 0, ficha(ref r.t.c, n));
     bloque(mut r, hijo(ref r.t.c, n, 1));
     pon(mut r, Haz.Tira, 0, 0, 0);
@@ -980,7 +980,7 @@ fn recorre(r: mut Traductor, n: U32) effects { alloc } {
         pon(mut r, Haz.Direccion, suya, r.da.caminos.len() - 1, en);
         pon(mut r, Haz.Guarda, suyo, 0, 0);
     }
-    r.bucles.push(Abierto { sigue: sigue, salen: [sigue] });
+    r.bucles.push(Abierto { sigue, salen: [sigue] });
     bloque(mut r, hijo(ref r.t.c, n, 2));
     pon(mut r, Haz.Tira, 0, 0, 0);
     pon(mut r, Haz.Salta, sigue, 0, 0);
@@ -1056,7 +1056,7 @@ fn funcion_de(r: mut Traductor, nombre: U32, cual: U32) -> U32 effects { alloc }
     for k, p in r.pedidas { if p.cual == cual { return k; } }
     let mut suya: U64 = 0;
     for k, f in r.t.funciones { if f.cual == cual { suya = k + 1; } }
-    r.pedidas.push(Pedida { nombre: nombre, cual: cual, suya: suya });
+    r.pedidas.push(Pedida { nombre, cual, suya });
     r.pedidas.len() - 1
 }
 
@@ -1472,7 +1472,7 @@ fn mira_contrato(r: mut Traductor, n: U32, resultado: U32) effects { alloc } {
     r.da.contratos.push(Contrato {
         asegura: forma(ref r.t.c, n) == Forma.Asegura,
         texto: if frase == "" { escrito.expresion(ref r.t.c.l, cond, 0) } else { frase.copy() },
-        frase: frase,
+        frase,
         ficha: ficha(ref r.t.c, cond),
     });
     pon(mut r, Haz.Contrato, r.da.contratos.len() - 1, resultado, 0);
@@ -1547,7 +1547,7 @@ fn funcion(r: mut Traductor, cual: U64) effects { alloc } {
         for x in aseguran { mira_contrato(mut r, x, suyo); }
     }
     pon(mut r, Haz.Vuelve, 0, 0, 0);
-    r.da.funciones.push(Funcion { nombre: nombre, params: params, desde: desde, huecos: r.tope });
+    r.da.funciones.push(Funcion { nombre, params, desde, huecos: r.tope });
 }
 
 /// Una función que recibe algo y mira si cumple la condición de un tipo.
@@ -1561,8 +1561,8 @@ fn mira_condicion(r: mut Traductor, nombre: U32) effects { alloc } {
     pon(mut r, Haz.Local, suyo, 0, 0);
     comprueba(mut r, tipo, 0);
     pon(mut r, Haz.Vuelve, 0, 0, 0);
-    let param = Param { nombre: nombre, modo: analizador.modo_propio() };
-    r.da.funciones.push(Funcion { nombre: nombre, params: [param], desde: desde, huecos: r.tope });
+    let param = Param { nombre, modo: analizador.modo_propio() };
+    r.da.funciones.push(Funcion { nombre, params: [param], desde, huecos: r.tope });
 }
 
 /// Un programa traducido, con el montón que lleva sus constantes.
@@ -1581,8 +1581,8 @@ pub fn traduce(t: Tipador, contratos: Bool, cuales: ref List[Text]) -> Traducido
     for x in t.refinados { suyas.push(x.pred); }
     let sabe = datos(mut t, ref suyas);
     let mut r = Traductor {
-        t: t,
-        m: m,
+        t,
+        m,
         da: Codigo {
             instr: [],
             constantes: [],
@@ -1594,7 +1594,7 @@ pub fn traduce(t: Tipador, contratos: Bool, cuales: ref List[Text]) -> Traducido
             patrones: [],
             faltan: [],
         },
-        contratos: contratos,
+        contratos,
         pedidas: [],
         condiciones: sabe,
         datos: sin_datos(),
@@ -1637,5 +1637,5 @@ pub fn traduce(t: Tipador, contratos: Bool, cuales: ref List[Text]) -> Traducido
         compara: _,
         metodos: _,
     } = r;
-    Traducido { t: t, m: m, codigo: da }
+    Traducido { t, m, codigo: da }
 }

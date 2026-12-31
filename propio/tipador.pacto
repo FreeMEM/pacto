@@ -69,7 +69,7 @@ type Suya {
 pub fn pon(t: mut Tipador, que: Que, tipo: U32, f: U32, dato: U32, hijos: List[U32]) -> U32 effects { alloc } {
     let primero = t.hijos.len();
     t.hijos += hijos;
-    t.nodos.push(Nodo { que: que, tipo: tipo, ficha: f, dato: dato, otro: 0, primero: primero, cuantos: hijos.len() });
+    t.nodos.push(Nodo { que, tipo, ficha: f, dato, otro: 0, primero, cuantos: hijos.len() });
     t.nodos.len() - 1
 }
 
@@ -234,7 +234,7 @@ fn variante(t: mut Tipador, k: U32, nombre: ref Text) -> Suya effects { alloc } 
     }
     if es(ref t, k, t.c.t.s.resultado) {
         let cual: U64 = if nombre == "Ok" { 0 } else { 1 };
-        return Suya { cual: cual, tipos: [tipos.arg(ref t.c.t, k, cual)] };
+        return Suya { cual, tipos: [tipos.arg(ref t.c.t, k, cual)] };
     }
     if k == 0 { return Suya { cual: 0, tipos: nada }; }
     let x = nombres.numero(mut t.c.t.nombres, ref nombre);
@@ -273,7 +273,7 @@ fn sin_tipo(t: mut Tipador, f: U32, mensaje: Text) effects { alloc } {
 }
 
 fn declara(t: mut Tipador, nombre: U32, tipo: U32, cambia: Bool, clase: Clase, f: U32) -> U32 effects { alloc } {
-    t.locales.push(Local { otro: 0, nombre: nombre, tipo: tipo, cambia: cambia, clase: clase, ficha: f });
+    t.locales.push(Local { otro: 0, nombre, tipo, cambia, clase, ficha: f });
     let suya = t.locales.len() - 1;
     t.vivas.push(suya);
     suya
@@ -1631,7 +1631,7 @@ fn contratos(t: mut Tipador, n: U32, cual: Forma) -> List[Contrato] effects { al
         if texto == "" { texto = escrito.expresion(ref t.c.l, cond, 0); }
         da.push(Contrato {
             n: suya,
-            texto: texto,
+            texto,
             ficha: ficha(ref t.c, cond),
             frase: if frase == 0 { 0 } else { ficha(ref t.c, frase) },
         });
@@ -1687,19 +1687,19 @@ fn funcion(t: mut Tipador, n: U32, cual: U32) effects { alloc } {
         if presta { presta_lo_que_vale(mut t, cuerpo); }
     }
     t.funciones.push(Funcion {
-        cual: cual,
+        cual,
         nodo: n,
         par: 0,
         params: cuantos(ref t.c, recibe),
-        da: da,
-        presta: presta,
+        da,
+        presta,
         ficha: en,
         locales: t.locales.copy(),
-        requiere: requiere,
-        asegura: asegura,
+        requiere,
+        asegura,
         viejos: t.viejos.copy(),
-        resultado: resultado,
-        cuerpo: cuerpo,
+        resultado,
+        cuerpo,
     });
 }
 
@@ -1773,7 +1773,7 @@ fn copias(t: mut Tipador) effects { alloc } {
 pub fn tipa(c: Comprobador) -> Tipador effects { alloc } {
     let nada = Nodo { que: Que.Nada, tipo: 0, ficha: 0, dato: 0, otro: 0, primero: 0, cuantos: 0 };
     let mut t = Tipador {
-        c: c,
+        c,
         nodos: [nada],
         hijos: [],
         textos: [],
@@ -1808,7 +1808,7 @@ pub fn tipa(c: Comprobador) -> Tipador effects { alloc } {
         let logico = t.c.t.b.logico;
         let pred = expresion(mut t, hijo(ref t.c, n, 2), logico, false);
         let nombre = base.nombre(mut t.c, n);
-        t.refinados.push(Refinado { nombre: nombre, base: debajo, pred: pred, locales: t.locales.copy() });
+        t.refinados.push(Refinado { nombre, base: debajo, pred, locales: t.locales.copy() });
     }
     for n in cosas {
         if forma(ref t.c, n) != Forma.Funcion or hijo(ref t.c, n, 6) == 0 or not base.params_de(ref t.c, n).is_empty() {

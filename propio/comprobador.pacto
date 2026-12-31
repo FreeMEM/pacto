@@ -238,7 +238,7 @@ fn mira_predicado(c: mut Comprobador, n: U32) effects { alloc } {
 fn variante(c: mut Comprobador, como: Text, sus_campos: List[Text], suyos: List[U32]) -> Variante effects { alloc } {
     let mut campos: List[U32] = [];
     for x in sus_campos { campos.push(nombres.numero(mut c.t.nombres, ref x)); }
-    Variante { nombre: nombres.numero(mut c.t.nombres, ref como), campos: campos, tipos: suyos }
+    Variante { nombre: nombres.numero(mut c.t.nombres, ref como), campos, tipos: suyos }
 }
 
 /// Las enumeraciones que ya trae el sistema.
@@ -288,19 +288,19 @@ pub fn comprueba(p: Programa) -> Comprobador effects { alloc } {
     let nivel = analizador.hijo(ref l.arbol, suyos[0].raiz, 1);
     let con_contratos = nivel == 0 or analizador.en_decimal(ref l.fichas[l.arbol.nodos[nivel].ficha].texto) != "0";
     let mut c = Comprobador {
-        l: l,
-        con_contratos: con_contratos,
+        l,
+        con_contratos,
         t: tipos.nuevos(),
         errores: [],
         avisos: [],
         cosas: cosas.copy(),
         decl: [],
-        tipo_de: tipo_de,
-        empieza: empieza,
+        tipo_de,
+        empieza,
         con_extern: [],
         circulares: [],
         enumerados: [],
-        se_tira: se_tira,
+        se_tira,
         d: fuera(),
     };
     del_preludio(mut c);

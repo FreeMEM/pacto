@@ -58,7 +58,7 @@ pub fn lee(l: ref List[U8]) -> Result[Json, Fallo] effects { alloc } {
                     columna += 1;
                 }
             }
-            Err(Fallo { linea: linea, columna: columna, que: que })
+            Err(Fallo { linea, columna, que })
         },
     }
 }
@@ -139,7 +139,7 @@ fn objeto(l: ref List[U8], va: mut U64, hondo: U64) -> Result[Json, Text] effect
         if toca(ref l, va) != 58 { return Err("se esperaba ':'"); }
         va += 1;
         let suyo = valor(ref l, mut va, hondo)?;
-        son.push(Campo { clave: clave, valor: suyo });
+        son.push(Campo { clave, valor: suyo });
         if sigue(ref l, mut va, 125)? { return Ok(Json.Objeto(son)); }
     }
     Err("no se llega")

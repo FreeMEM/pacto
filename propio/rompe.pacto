@@ -37,7 +37,7 @@ pub type Roto {
     sin_llegar: List[Text],
 }
 
-fn instr(que: Haz, a: U32) -> Instr { Instr { que: que, a: a, b: 0, c: 0, ficha: 0 } }
+fn instr(que: Haz, a: U32) -> Instr { Instr { que, a, b: 0, c: 0, ficha: 0 } }
 
 /// Dónde acaba una función: en la primera instrucción de la siguiente.
 fn hasta(q: ref Maquina, k: U64) -> U64 {
@@ -70,7 +70,7 @@ fn es_literal(f: ref lexico.Ficha) -> Bool {
 }
 
 fn pon(b: ref Banco, da: mut List[Rotura], en: U64, que: Text, donde: U64, otra: Instr) effects { alloc } {
-    let suyo = Cambio { donde: donde, otra: otra };
+    let suyo = Cambio { donde, otra };
     let ficha = b.q.p.codigo.instr[donde].ficha;
     for mut d in da {
         if d.ficha == ficha and d.en != en and d.que == que {
@@ -78,7 +78,7 @@ fn pon(b: ref Banco, da: mut List[Rotura], en: U64, que: Text, donde: U64, otra:
             return;
         }
     }
-    da.push(Rotura { ficha: ficha, linea: b.q.p.t.c.l.fichas[ficha].linea, que: que, en: en, cambios: [suyo] });
+    da.push(Rotura { ficha, linea: b.q.p.t.c.l.fichas[ficha].linea, que, en, cambios: [suyo] });
 }
 
 /// Las roturas de la instrucción `n`, que es de la función `en`.

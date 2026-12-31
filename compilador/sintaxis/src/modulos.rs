@@ -521,8 +521,11 @@ impl Resolver<'_> {
             }
             ExprK::RecordLit { nombre, campos } => {
                 self.nombre_tipo(nombre, pos);
-                for (_, x, _) in campos {
-                    self.expr(x);
+                for (_, x, p) in campos {
+                    // `Punto { x }`: `x` es una variable, no algo de un módulo.
+                    if x.pos != *p || matches!(&x.k, ExprK::Var(n) if self.local(n)) {
+                        self.expr(x);
+                    }
                 }
             }
             ExprK::Call { callee, args } => {

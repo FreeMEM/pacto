@@ -829,12 +829,12 @@ fn argumento(g: mut Gen, x: mut Escribe, o: U32, modo: U32, vuelven: mut List[Vu
     let p = direccion(mut g, mut x, o);
     if fuera.es_recurso(mut g, k) {
         if modo == analizador.modo_ref() { return "ptr " + lee(mut x.c, ref "ptr", ref p); }
-        vuelven.push(Vuelta { o: o, en: "" });
+        vuelven.push(Vuelta { o, en: "" });
     } else if es_opcion {
         let v = a_puntero(mut g, mut x, k, ref p);
         let en = reserva(mut x.c, ref "ptr");
         linea(mut x.c, f"store ptr {v}, ptr {en}");
-        vuelven.push(Vuelta { o: o, en: en.copy() });
+        vuelven.push(Vuelta { o, en: en.copy() });
         return "ptr " + en;
     }
     "ptr " + p
@@ -1575,7 +1575,7 @@ fn funcion(g: mut Gen, f: ref Funcion, cual: U64) -> List[List[Text]] effects { 
         visible = base.texto(ref g.m.t.c, tipos.nombre(ref g.m.t.c.t, f.cual));
     }
     let fijas = tablas(mut g, ref f);
-    let mut x = Escribe { c: cuerpo.nuevo(), f: f.copy(), visible: visible, marcadas: [], leidas: [] };
+    let mut x = Escribe { c: cuerpo.nuevo(), f: f.copy(), visible, marcadas: [], leidas: [] };
     let mut params = "";
     let por_fuera = not da_direccion(ref g, ref f) and grande(mut g, f.da);
     if por_fuera { params = "ptr noalias %sale"; }

@@ -1,0 +1,66 @@
+module abrir.corto level 1
+
+// `Punto { x, y }` es `Punto { x: x, y: y }`, como al abrirlo.
+
+type Punto {
+    x: I64,
+    y: I64,
+}
+
+type Par[T, U] {
+    primero: T,
+    segundo: U,
+}
+
+type Nombre {
+    nombre: Text,
+    largo: U64,
+}
+
+type Solo {
+    x: U64,
+}
+
+fn hace(x: I64, y: I64) -> Punto { Punto { x, y } }
+
+fn al_reves(x: I64) -> Punto {
+    let y = x + 1;
+    Punto { y, x }
+}
+
+fn con_nombre(nombre: Text) -> Nombre {
+    let largo = nombre.byte_len();
+    Nombre { nombre, largo }
+}
+
+fn mezcla(x: I64) -> Punto { Punto { x, y: 7 } }
+
+fn otra_mezcla(y: I64) -> Punto { Punto { x: y * 2, y } }
+
+// Detrás de un contrato, `N { i }` no es un registro: la llave abre el cuerpo.
+fn cual[N: Size](_a: ref Array[I64, N], i: U64) -> U64
+    requires i < N
+{
+    i
+}
+
+fn main(out: Key[Console]) effects { console.print, alloc } {
+    let p = hace(3, 4);
+    out.print(f"{p.x} {p.y}");
+    let q = al_reves(5);
+    out.print(f"{q.x} {q.y}");
+    let n = con_nombre("largo");
+    out.print(f"{n.nombre} {n.largo}");
+    let primero = [1, 2];
+    let segundo = "dos";
+    let r = Par { primero, segundo };
+    let Par { primero, segundo } = r;
+    out.print(f"{primero} {segundo}");
+    out.print(mezcla(1).y + otra_mezcla(5).x);
+    let a: Array[I64, 3] = [1, 2, 3];
+    out.print(cual(ref a, 2));
+    for x in 1..3 {
+        let s = Solo { x };
+        if (Solo { x }).x == s.x { out.print(s.x); }
+    }
+}

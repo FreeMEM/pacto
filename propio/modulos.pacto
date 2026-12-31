@@ -64,8 +64,8 @@ fn pon_error(
 ) effects { alloc } {
     let linea = p.l.fichas[f].linea;
     let columna = p.l.fichas[f].columna;
-    let fallo = Fallo { codigo: codigo, mensaje: mensaje, arreglos: arreglos, linea: linea, columna: columna };
-    p.errores.push(Mal { fichero: fichero, fallo: fallo });
+    let fallo = Fallo { codigo, mensaje, arreglos, linea, columna };
+    p.errores.push(Mal { fichero, fallo });
 }
 
 // --- leerlos ---
@@ -134,7 +134,7 @@ fn suma(p: mut Programa, l: Leido, fuente: ref Text) effects { alloc } {
             cuantos: n.cuantos,
         });
     }
-    p.modulos.push(Modulo { nombre: nombre, raiz: nodos + l.arbol.raiz, empieza: empieza });
+    p.modulos.push(Modulo { nombre, raiz: nodos + l.arbol.raiz, empieza });
 }
 
 /// Lo que se declara en un módulo; lo de un bloque extern, una cosa a una.
@@ -234,7 +234,7 @@ fn sigue(
                         linea: cabecera.linea,
                         columna: cabecera.columna,
                     };
-                    p.errores.push(Mal { fichero: suyo, fallo: fallo });
+                    p.errores.push(Mal { fichero: suyo, fallo });
                 } else {
                     entra(mut p, l, ref fuente, suyo, mut camino, ref raiz, ref en, ref leer);
                 }
@@ -649,6 +649,8 @@ fn expresion(r: mut Resuelve, n: U32) effects { alloc } {
             nombre_de_tipo(mut r, primera, partes, f);
             hijos(mut r, n, 1);
         },
+        // `Punto { x }`: `x` es una variable, no algo de un módulo.
+        Forma.CampoDado => { if not analizador.es_corto(ref r.p.l, n) { hijos(mut r, n, 0); } },
         Forma.Bloque => bloque(mut r, n),
         Forma.Brazo => {
             let antes = r.locales.len();
@@ -715,7 +717,7 @@ fn usos(r: mut Resuelve, raiz: U32) effects { alloc } {
 /// Pone los nombres completos en todos los módulos.
 fn junta(p: Programa) -> Programa effects { alloc } {
     let mut r = Resuelve {
-        p: p,
+        p,
         n: nombres.nuevos(),
         tablas: [],
         cual: 0,

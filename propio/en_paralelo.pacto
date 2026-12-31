@@ -52,7 +52,7 @@ fn apunta(
     f: U32,
     arreglos: List[Arreglo],
 ) effects { alloc } {
-    r.errores.push(Dicho { codigo: codigo, mensaje: mensaje, arreglos: arreglos, funcion: c.d.funcion, ficha: f });
+    r.errores.push(Dicho { codigo, mensaje, arreglos, funcion: c.d.funcion, ficha: f });
 }
 
 fn no_se_sale(c: ref Comprobador, r: mut Reglas, que: Text, f: U32) effects { alloc } {
@@ -346,7 +346,7 @@ pub fn mira_reglas(c: mut Comprobador, n: U32) effects { alloc } {
         con.push(nombre_de(mut c, x));
     }
     let var = nombre_del_dato(mut c, n);
-    let mut r = Reglas { var: var, con: con, locales: [], bucles: 0, fuera: [], fichas: [], errores: [] };
+    let mut r = Reglas { var, con, locales: [], bucles: 0, fuera: [], fichas: [], errores: [] };
     let dentro = hijo(ref c, n, 2);
     bloque(mut c, mut r, dentro);
     for k, x in r.con {
