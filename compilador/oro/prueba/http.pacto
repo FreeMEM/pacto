@@ -1,0 +1,947 @@
+module compilador.oro.prueba.http level 2
+
+// Lo que tiene que cumplir siempre `bibliotecas/http.pacto`, dicho en Pacto: lo que se le pide bien lo entiende igual, llegue como
+// llegue; lo que está mal no lo interpreta; y lo que contesta es HTTP. Las peticiones enteras y rotas de una en una están en
+// `oro/http/`.
+
+use bibliotecas.http
+use bibliotecas.http.{Cabecera, Dato, Peticion, Respuesta, Salida, Servidor, Turno}
+
+// --- escribir peticiones ---
+
+/// Una petición, por partes. `bien_hecha` quita lo que no puede llevar cada una.
+type Pedida {
+    metodo: Text,
+    sitio: Text,
+    /// Con el sitio en la primera línea: `GET http://sitio/ruta`.
+    con_sitio: Bool,
+    ruta: Text,
+    consulta: Option[Text],
+    cabeceras: List[Cabecera],
+    /// Lo que va alrededor de los valores.
+    huecos: Bool,
+    cuerpo: List[U8],
+    /// De cuánto son los trozos, si va a trozos.
+    trozos: Option[List[U8]],
+    /// De HTTP/1.0.
+    vieja: Bool,
+    cierra: Bool,
+}
+
+fn de_nombre() -> Text { "!#$%&'*+-.^_`|~0123456789abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ" }
+
+/// Las letras de `t` que se ven, están en ASCII y no están en `sin`.
+fn visibles(t: ref Text, sin: Text) -> Text effects { alloc } {
+    let fuera = sin.bytes();
+    let mut da: List[U8] = [];
+    for b in t.bytes() { if b > 32 and b < 127 and not fuera.contains(b) { da.push(b); } }
+    da.utf8().unwrap_or("")
+}
+
+fn nombre(t: ref Text, si_no: Text) -> Text effects { alloc } {
+    let valen = de_nombre().bytes();
+    let mut da: List[U8] = [];
+    for b in t.bytes() { if valen.contains(b) { da.push(b); } }
+    if da.is_empty() { si_no } else { da.utf8().unwrap_or("") }
+}
+
+fn valor(t: ref Text) -> Text effects { alloc } {
+    let mut da: List[U8] = [];
+    for b in t.bytes() { if b == 9 or b >= 32 and b != 127 { da.push(b); } }
+    let l = da.utf8().unwrap_or("");
+    let mut de: U64 = 0;
+    let b = l.bytes();
+    let mut a = b.len();
+    while de < a and (b[de] == 32 or b[de] == 9) { de += 1; }
+    while de < a and (b[a - 1] == 32 or b[a - 1] == 9) { a -= 1; }
+    b[de..a].utf8().unwrap_or("")
+}
+
+fn minusculas(t: ref Text) -> Text effects { alloc } {
+    let mut da: List[U8] = [];
+    for b in t.bytes() { da.push(if b >= 65 and b <= 90 { b + 32 } else { b }); }
+    da.utf8().unwrap_or("")
+}
+
+/// Las que cambian lo que se entiende: las pone `escribe`.
+fn es_de_las_que_mandan(n: ref Text) -> Bool effects { alloc } {
+    ["host", "content-length", "transfer-encoding", "connection", "expect"].contains(minusculas(ref n))
+}
+
+fn bien_hecha(p: Pedida) -> Pedida effects { alloc } {
+    let mut da = p;
+    da.metodo = nombre(ref da.metodo, "GET");
+    if da.metodo == "CONNECT" { da.metodo = "HEAD"; }
+    da.sitio = visibles(ref da.sitio, "/?#@,\"\\<>^`{|}");
+    if da.sitio == "" { da.sitio = "Uno.es:80"; }
+    da.ruta = "/" + visibles(ref da.ruta, "?#");
+    da.consulta = match da.consulta { Some(t) => Some(visibles(ref t, "#")), None => None };
+    for k in 0..da.cabeceras.len() {
+        let n = nombre(ref da.cabeceras[k].nombre, "X-Una");
+        da.cabeceras[k].nombre = if es_de_las_que_mandan(ref n) { "Otra" } else { n };
+        da.cabeceras[k].valor = valor(ref da.cabeceras[k].valor);
+    }
+    if da.vieja { da.trozos = None; }
+    da
+}
+
+fn en_hexadecimal(n: U64, mayusculas: Bool) -> Text effects { alloc } {
+    let cifras = (if mayusculas { "0123456789ABCDEF" } else { "0123456789abcdef" }).bytes();
+    let mut da: List[U8] = [];
+    let mut va = n;
+    while va > 0 or da.is_empty() {
+        da = [cifras[va % 16]] + da;
+        va = va / 16;
+    }
+    da.utf8().unwrap_or("")
+}
+
+fn escribe(p: ref Pedida) -> List[U8] effects { alloc } {
+    let mut t = p.metodo + " ";
+    if p.con_sitio { t += "http://" + p.sitio; }
+    t += p.ruta;
+    match p.consulta {
+        Some(c) => { t += "?" + c; },
+        None => {},
+    }
+    t += if p.vieja { " HTTP/1.0\r\n" } else { " HTTP/1.1\r\n" };
+    let hueco = if p.huecos { " \t " } else { "" };
+    t += f"hOST:{hueco}{if p.con_sitio { "otro" } else { p.sitio.copy() }}{hueco}\r\n";
+    for c in p.cabeceras { t += f"{c.nombre}:{hueco}{c.valor}{hueco}\r\n"; }
+    if p.cierra { t += f"Connection: a,{hueco}Close{hueco}, b\r\n"; }
+    match p.trozos {
+        Some(son) => {
+            t += "Transfer-Encoding: Chunked\r\n\r\n";
+            let mut da = t.bytes();
+            let mut va: U64 = 0;
+            for x in son {
+                let quedan = p.cuerpo.len() - va;
+                let n: U64 = if quedan < x { quedan } else { x };
+                if n == 0 { continue; }
+                da += f"{en_hexadecimal(n, p.huecos)}{if p.cierra { ";a=\"b\"" } else { "" }}\r\n".bytes();
+                da += p.cuerpo[va..va + n];
+                da += "\r\n".bytes();
+                va += n;
+            }
+            if va < p.cuerpo.len() {
+                da += f"00{en_hexadecimal(p.cuerpo.len() - va, p.huecos)}\r\n".bytes();
+                da += p.cuerpo[va..p.cuerpo.len()];
+                da += "\r\n".bytes();
+            }
+            da + (if p.huecos { "0\r\nUna: cola\r\n\r\n" } else { "0\r\n\r\n" }).bytes()
+        },
+        None => {
+            if not p.cuerpo.is_empty() or p.huecos { t += f"Content-Length: {p.cuerpo.len()}\r\n"; }
+            t += "\r\n";
+            t.bytes() + p.cuerpo
+        },
+    }
+}
+
+/// Si es lo que se pidió.
+fn es_esa(p: ref Pedida, t: ref Turno) -> Bool effects { alloc } {
+    let q = ref t.peticion;
+    let mut suyas: List[Cabecera] = [];
+    for c in q.cabeceras { if not es_de_las_que_mandan(ref c.nombre) { suyas.push(c.copy()); } }
+    if suyas.len() != p.cabeceras.len() { return false; }
+    for k in 0..suyas.len() {
+        if suyas[k].nombre != minusculas(ref p.cabeceras[k].nombre) or suyas[k].valor != p.cabeceras[k].valor {
+            return false;
+        }
+    }
+    let consulta = match p.consulta { Some(c) => c.copy(), None => "" };
+    q.metodo == p.metodo
+        and q.sitio == minusculas(ref p.sitio)
+        and q.ruta == p.ruta
+        and q.consulta == consulta
+        and q.cuerpo == p.cuerpo
+        and q.ultima == (p.vieja or p.cierra)
+}
+
+// --- lo que entiende ---
+
+fn lee_lo_que_se_pide(p: Pedida) -> Bool effects { alloc }
+    ensures result
+{
+    let p = bien_hecha(p);
+    let mut s = http.servidor();
+    let lote = http.llega(mut s, [NetEvent.Open(3), NetEvent.Data(3, escribe(ref p))], 5);
+    if lote.len() != 1 or not es_esa(ref p, ref lote[0]) or lote[0].peticion.con != 3 { return false; }
+    let sale = http.salen(mut s, ref lote);
+    sale.len() == 1 and sale[0].con == 3 and sale[0].cierra == lote[0].peticion.ultima and s.peso == 0
+}
+
+fn una_detras_de_otra(a: Pedida, b: Pedida, corte: U64) -> Bool effects { alloc }
+    ensures result "dos seguidas, partidas por cualquier sitio"
+{
+    let a = bien_hecha(a);
+    let b = bien_hecha(b);
+    let todo = escribe(ref a) + "\r\n".bytes() + escribe(ref b);
+    let k = corte % todo.len();
+    let mut s = http.servidor();
+    let mut da = http.llega(mut s, [NetEvent.Open(1), NetEvent.Data(1, todo[0..k].copy())], 0);
+    for t in http.llega(mut s, [NetEvent.Data(1, todo[k..todo.len()].copy())], 1) { da.push(t.copy()); }
+    if a.vieja or a.cierra { return da.len() == 1 and es_esa(ref a, ref da[0]); }
+    da.len() == 2 and es_esa(ref a, ref da[0]) and es_esa(ref b, ref da[1])
+}
+
+/// Lo que contesta la biblioteca por su cuenta a esos bytes, o 0 si es una petición buena o le falta algo.
+fn contesta(bytes: List[U8]) -> U64 effects { alloc } {
+    let mut s = http.servidor();
+    let lote = http.llega(mut s, [NetEvent.Open(1), NetEvent.Data(1, bytes)], 0);
+    let sale = http.salen(mut s, ref lote);
+    if lote.len() > 0 or sale.is_empty() { return 0; }
+    codigo(ref sale[0])
+}
+
+fn codigo(x: ref Salida) -> U64 effects { alloc } {
+    if x.bytes.len() < 12 { return 0; }
+    let n = x.bytes[9..12].utf8().unwrap_or("0").parse_int().unwrap_or(0);
+    if n < 0 { 0 } else { n }
+}
+
+fn el_sitio_se_mira_igual(t: Text) -> Bool effects { alloc }
+    ensures result "en la primera línea no vale lo que no vale en 'Host'"
+{
+    let sitio = visibles(ref t, "/?#");
+    if sitio == "" { return true; }
+    let a = contesta(f"GET http://{sitio}/ HTTP/1.1\r\nHost: a\r\n\r\n".bytes());
+    let b = contesta(f"GET / HTTP/1.1\r\nHost: {sitio}\r\n\r\n".bytes());
+    a == b
+}
+
+/// Peticiones con una sola cosa mal, con lo que se contesta delante.
+fn mal_hechas() -> List[Text] effects { alloc } {
+    [
+        // La primera línea.
+        "400GET  / HTTP/1.1", "400GET / HTTP/1.1 ", "400GET /  HTTP/1.1", "400 GET / HTTP/1.1", "400GET", "400GET /",
+        "400GET / ", "400GET HTTP/1.1", "400G@T / HTTP/1.1", "400GET a HTTP/1.1", "400GET * HTTP/1.1",
+        "400GET /a#b HTTP/1.1", "400GET /ñ HTTP/1.1", "400GET /a\tb HTTP/1.1", "400GET /\0 HTTP/1.1",
+        "400GET ftp://a/ HTTP/1.1", "400GET http:/// HTTP/1.1", "400GET http://a@b/ HTTP/1.1",
+        "400GET http://a,b/ HTTP/1.1", "400GET http:/a HTTP/1.1", "400OPTIONS ** HTTP/1.1", "400GET / HTTP/1.10",
+        "400GET / http/1.1", "400GET / HTTP/1,1", "400GET / HTTP/a.1", "400GET / HTTP/1.a", "400GET / HTTP/11",
+        "505GET / HTTP/2.0", "505GET / HTTP/0.9", "501CONNECT a:1 HTTP/1.1", "400\nGET / HTTP/1.1",
+        "400GET / HTTP/1.1\nA: b", "400POST / HTTP/1.0\r\nTransfer-Encoding: chunked",
+        // Las cabeceras, detrás de una primera línea buena que ya lleva su `Host`.
+        "400+Host: a", "400+hoST: b", "400+a", "400+: a", "400+a : b", "400+ a: b", "400+\ta: b", "400+a b: c",
+        "400+ñ: a", "400+a: b\0c", "400+a: b\rc", "400+a: b\nc: d", "400+a: b\n", "400+Content-Length: ",
+        "400+Content-Length: x", "400+Content-Length: +1", "400+Content-Length: -1", "400+Content-Length: 1 1",
+        "400+Content-Length: 1, 1", "400+Content-Length: 0x1", "400+Content-Length: 1\r\nContent-Length: 1",
+        "400+Content-Length: 1\r\nTransfer-Encoding: chunked",
+        "400+Transfer-Encoding: chunked\r\nTransfer-Encoding: chunked", "501+Transfer-Encoding: gzip",
+        "501+Transfer-Encoding: gzip, chunked", "501+Transfer-Encoding: chunked, chunked",
+        "413+Content-Length: 1048577", "413+Content-Length: 18446744073709551617",
+        "413+Content-Length: 100000000000000000", "413+Content-Length: 99999999999999999999999999", "417+Expect: otra",
+        "417+Expect: ",
+        // El cuerpo a trozos.
+        "400-\r\n", "400-g\r\n", "400- 1\r\n", "400-1 \r\n", "400--1\r\n", "400-0x1\r\n", "400-1\na\r\n",
+        "400-1\r\nab\r\n", "400-1\r\na\n", "400-1\r\na\ra", "400-1;\0\r\n", "400-0000000000000001\r\n",
+        "400-0\r\na\r\n\r\n", "400-0\r\n a: b\r\n\r\n", "413-100001\r\n", "413-fffffffffffffff\r\n",
+        "413-1\r\na\r\n100000\r\n",
+    ]
+}
+
+/// Las de la lista, enteras: `+` es una cabecera más y `-`, un cuerpo a trozos.
+fn entera(l: ref Text) -> List[U8] effects { alloc } {
+    let b = l.bytes();
+    let resto = b[4..b.len()].utf8().unwrap_or("");
+    let de = "POST / HTTP/1.1\r\nHost: a\r\n";
+    let t = match b[3] {
+        43 => f"{de}{resto}\r\n\r\n",
+        45 => f"{de}Transfer-Encoding: chunked\r\n\r\n{resto}",
+        _ => b[3..b.len()].utf8().unwrap_or("") + "\r\nHost: a\r\n\r\n",
+    };
+    t.bytes()
+}
+
+fn cada_una_con_su_codigo(cual: U8) -> Bool effects { alloc }
+    ensures result
+{
+    let todas = mal_hechas();
+    let l = ref todas[cual % todas.len()];
+    let codigo: U16 = l.bytes()[0..3].utf8().unwrap_or("").parse_int().unwrap_or(0);
+    let r = http.texto(codigo, f"{codigo} {http.frase(codigo)}\n");
+    let hoy = http.fecha(0);
+    let mut s = http.servidor();
+    let lote = http.llega(mut s, [NetEvent.Open(1), NetEvent.Data(1, entera(ref l))], 0);
+    lote.is_empty()
+        and http.salen(mut s, ref lote)
+            == [Salida { con: 1, bytes: http.en_bytes(ref r, ref hoy, false, true), cierra: true }]
+}
+
+/// Un byte cualquiera en cada sitio de una petición.
+fn cada_letra_en_su_sitio(b: U8) -> Bool effects { alloc }
+    ensures result
+{
+    let x = [b];
+    let de_nombre = de_nombre().bytes().contains(b);
+    let visible = b > 32 and b < 127;
+    let de_sitio = visible and not "/?#@,\"\\<>^`{|}".bytes().contains(b);
+    // `\r` y `\n`, seguidos de otra cosa, acaban mal en todas partes.
+    entra("G".bytes() + x + "T / HTTP/1.1\r\nHost: a\r\n\r\n".bytes())
+        == de_nombre
+        and entra("GET / HTTP/1.1\r\nHost: a\r\nX-".bytes() + x + "a: b\r\n\r\n".bytes()) == (de_nombre or b == 58)
+        and entra("GET / HTTP/1.1\r\nHost: a\r\nX: a".bytes() + x + "b\r\n\r\n".bytes())
+            == (b == 9 or b == 32 or visible)
+        and entra("GET / HTTP/1.1\r\nHost: a".bytes() + x + "b\r\n\r\n".bytes()) == de_sitio
+        and entra("GET http://a".bytes() + x + "b HTTP/1.1\r\nHost: a\r\n\r\n".bytes())
+            == (de_sitio or b == 47 or b == 63)
+        and entra("GET /a".bytes() + x + "b HTTP/1.1\r\nHost: a\r\n\r\n".bytes()) == (visible and b != 35)
+}
+
+/// Si esos bytes son una petición.
+fn entra(bytes: List[U8]) -> Bool effects { alloc } {
+    let mut s = http.servidor();
+    http.llega(mut s, [NetEvent.Open(1), NetEvent.Data(1, bytes)], 0).len() == 1
+}
+
+/// Peticiones poco vistas pero buenas, con lo que tienen que dar: método, sitio, ruta, consulta y si cierra.
+fn raras_pero_buenas(cual: U8) -> Bool effects { alloc }
+    ensures result
+{
+    let todas = [
+        "OPTIONS * HTTP/1.1\r\nHost: a|OPTIONS a *  no", "GET http://a?x HTTP/1.1\r\nHost: b|GET a / x no",
+        "GET HTTPS://A:8/b HTTP/1.1\r\nHost:|GET a:8 /b  no", "GET / HTTP/1.1\r\nHost:|GET  /  no",
+        "GET / HTTP/1.0|GET  /  si", "GET /? HTTP/1.2\r\nHost: [::1]:80|GET [::1]:80 /  no",
+        "GET /a?b?c=/ HTTP/1.1\r\nHost: a\r\nConnection: keep-alive|GET a /a b?c=/ no",
+        "GET //..//%zz HTTP/1.1\r\nHost: a|GET a //..//%zz  no",
+        "GET / HTTP/1.1\r\nHost: a\r\nConnection: closed, x-close|GET a /  no",
+        "GET / HTTP/1.1\r\nHost: a\r\nConnection:,,CLOSE|GET a /  si",
+        "GET / HTTP/1.1\r\nHost: a\r\nContent-Length: 0000000000000000000000|GET a /  no",
+        "get / HTTP/1.1\r\nHost: a\r\nExpect: 100-CONTINUE|get a /  no",
+        "GET / HTTP/1.0\r\nHost: a\r\nConnection: keep-alive|GET a /  si",
+        "GET / HTTP/1.1\r\nHost: \t a \t |GET a /  no",
+    ];
+    let partes = todas[cual % todas.len()].split("|");
+    let bytes = f"{partes[0]}\r\n\r\n".bytes();
+    let mut s = http.servidor();
+    let lote = http.llega(mut s, [NetEvent.Open(1), NetEvent.Data(1, "\r\n\r\n".bytes()), NetEvent.Data(1, bytes)], 0);
+    if lote.len() != 1 { return false; }
+    let p = ref lote[0].peticion;
+    f"{p.metodo} {p.sitio} {p.ruta} {p.consulta} {if p.ultima { "si" } else { "no" }}" == partes[1]
+}
+
+fn el_valor_tiene_que_ser_utf8(b: List[U8]) -> Bool effects { alloc }
+    ensures result
+{
+    for x in b { if x < 33 or x == 127 { return true; } }
+    let bytes = "GET / HTTP/1.1\r\nHost: a\r\nX-Una: ".bytes() + b + "\r\nx-una: otra\r\n\r\n".bytes();
+    let mut s = http.servidor();
+    let lote = http.llega(mut s, [NetEvent.Open(1), NetEvent.Data(1, bytes)], 0);
+    match b.utf8() {
+        Some(
+            t,
+        ) => http.cabecera(ref lote[0].peticion, "x-una") == Some(t)
+            and http.cabecera(ref lote[0].peticion, "x-dos") == None,
+        None => lote.is_empty() and sale_solo(mut s) == [400],
+    }
+}
+
+fn no_interpreta_lo_que_esta_mal(buena: Pedida, cual: U64, corte: U64) -> Bool effects { alloc }
+    ensures result "se contesta por qué, se cierra y lo de detrás ni se mira"
+{
+    let mut p = bien_hecha(buena);
+    p.vieja = false;
+    p.cierra = false;
+    let todas = mal_hechas();
+    let l = ref todas[cual % todas.len()];
+    let mala = entera(ref l);
+    let k = corte % mala.len();
+    let buenos = escribe(ref p);
+    let mut s = http.servidor();
+    let mut lote = http.llega(mut s, [NetEvent.Open(1), NetEvent.Data(1, buenos + mala[0..k])], 0);
+    if lote.len() != 1 or not es_esa(ref p, ref lote[0]) { return false; }
+    for t in http.llega(mut s, [NetEvent.Data(1, mala[k..mala.len()] + buenos), NetEvent.Data(1, buenos)], 0) {
+        lote.push(t.copy());
+    }
+    let sale = http.salen(mut s, ref lote);
+    if lote.len() != 1 or sale.len() != 2 or sale[0].cierra or not sale[1].cierra or s.peso != 0 { return false; }
+    codigo(ref sale[1]) == l.bytes()[0..3].utf8().unwrap_or("").parse_int().unwrap_or(0)
+}
+
+/// Lo que se manda a un servidor: peticiones enteras, a trozos o con un largo que se sabe, y lo que no lo es.
+enum Envio {
+    Con(metodo: Bool, cuerpo: Text),
+    ATrozos(son: List[Text], cola: Bool),
+    Cabecera(cual: U8),
+    Vacia,
+    Suelto(t: Text),
+}
+
+fn en_texto(e: ref Envio) -> Text effects { alloc } {
+    match e {
+        Envio.Con(corta, cuerpo) => {
+            let linea = if corta { "PUT /%C3%B1?a=1 HTTP/1.1" } else { "POST http://b/ HTTP/1.1" };
+            f"{linea}\r\nHost: a\r\nContent-Length: {cuerpo.byte_len()}\r\n\r\n{cuerpo}"
+        },
+        Envio.ATrozos(son, cola) => {
+            let mut da = "POST / HTTP/1.1\r\nHost: a\r\nTransfer-Encoding: chunked\r\n\r\n";
+            for t in son {
+                // El tamaño va en hexadecimal: de una cifra, para no liarse.
+                let hay = t.byte_len();
+                if hay > 0 and hay < 10 { da += f"{hay}\r\n{t}\r\n"; }
+            }
+            da + (if cola { "0\r\nUna: cola\r\n\r\n" } else { "0\r\n\r\n" })
+        },
+        Envio.Cabecera(cual) => {
+            let son = ["GET / HTTP/1.1", "Host: a", "Content-Length: 5", "Connection: close", "Expect: 100-continue"];
+            f"{son[cual % son.len()]}\r\n"
+        },
+        Envio.Vacia => "\r\n",
+        Envio.Suelto(t) => t.copy(),
+    }
+}
+
+fn llega_todo(s: List[Envio], de_uno_en_uno: Bool) -> List[Turno] effects { alloc } {
+    let mut todo = "";
+    for e in s { todo += en_texto(ref e); }
+    let mut servidor = http.servidor();
+    let mut da = http.llega(mut servidor, [NetEvent.Open(1)], 0);
+    let b = todo.bytes();
+    if not de_uno_en_uno {
+        for t in http.llega(mut servidor, [NetEvent.Data(1, b)], 1) { da.push(t.copy()); }
+        return da;
+    }
+    for x in b { for t in http.llega(mut servidor, [NetEvent.Data(1, [x])], 1) { da.push(t.copy()); } }
+    da
+}
+
+fn da_igual_como_llegue(s: List[Envio]) -> Bool effects { alloc }
+    ensures result "de un golpe o byte a byte, las peticiones son las mismas"
+{
+    llega_todo(s.copy(), false) == llega_todo(s, true)
+}
+
+// --- lo que contesta ---
+
+/// Las líneas de la cabeza de una respuesta, sin su final, y lo de detrás.
+type Leida {
+    lineas: List[Text],
+    cuerpo: List[U8],
+}
+
+fn lee_respuesta(b: ref List[U8]) -> Leida effects { alloc } {
+    let mut da = Leida { lineas: [], cuerpo: [] };
+    let mut de: U64 = 0;
+    for k in 0..b.len() {
+        if b[k] != 10 or k == 0 or b[k - 1] != 13 { continue; }
+        if k - 1 == de {
+            da.cuerpo = b[k + 1..b.len()].copy();
+            return da;
+        }
+        da.lineas.push(b[de..k - 1].utf8().unwrap_or("?"));
+        de = k + 1;
+    }
+    Leida { lineas: ["sin acabar"], cuerpo: [] }
+}
+
+fn contesta_lo_que_se_le_dice(r: Respuesta, ms: U64, a_un_head: Bool, cierra: Bool) -> Bool effects { alloc }
+    ensures result
+{
+    let mut r = r;
+    r.codigo = 200 + r.codigo % 400;
+    if ms % 5 == 0 { r.codigo = if a_un_head { 204 } else { 304 }; }
+    let mut lineas = [f"HTTP/1.1 {r.codigo} {http.frase(r.codigo)}"];
+    for k in 0..r.cabeceras.len() {
+        let n = nombre(ref r.cabeceras[k].nombre, "X");
+        let v = valor(ref r.cabeceras[k].valor);
+        if not ["date", "connection", "content-length", "transfer-encoding"].contains(minusculas(ref n)) {
+            lineas.push(f"{n}: {v}");
+        }
+        r.cabeceras[k] = Cabecera { nombre: n, valor: v };
+    }
+    let hoy = if ms % 2 == 0 { "" } else { http.fecha(ms % 253402300800000) };
+    if hoy != "" { lineas.push(f"Date: {hoy}"); }
+    let sin_cuerpo = r.codigo == 204 or r.codigo == 304;
+    if not sin_cuerpo { lineas.push(f"Content-Length: {r.cuerpo.len()}"); }
+    if cierra { lineas.push("Connection: close"); }
+    let da = http.en_bytes(ref r, ref hoy, a_un_head, cierra);
+    let leida = lee_respuesta(ref da);
+    leida.lineas == lineas and leida.cuerpo == (if sin_cuerpo or a_un_head { [] } else { r.cuerpo })
+}
+
+fn lo_de_la_biblioteca_no_se_cambia(
+    r: Respuesta,
+    cual: U8,
+    mayusculas: Bool,
+    v: Text,
+    cierra: Bool,
+) -> Bool effects { alloc }
+    ensures result "ni el largo ni la fecha ni si se cierra"
+{
+    let suyas = ["Content-Length", "transfer-encoding", "Connection", "DATE"];
+    let hoy = http.fecha(0);
+    let mut otra = r.copy();
+    let n = suyas[cual % 4].copy();
+    otra.cabeceras.push(Cabecera { nombre: if mayusculas { n } else { minusculas(ref n) }, valor: valor(ref v) });
+    http.en_bytes(ref r, ref hoy, false, cierra) == http.en_bytes(ref otra, ref hoy, false, cierra)
+}
+
+/// Lo que contesta el programa a una petición, y si la da por la última.
+fn lo_que_dice_el_programa(p: Pedida, t: Text, ultima: Bool, ahora: U32, luego: U16) -> Bool effects { alloc }
+    ensures result
+{
+    let mut p = bien_hecha(p);
+    if luego % 4 == 0 { p.metodo = "HEAD"; }
+    let mut s = http.servidor();
+    let ahora: U64 = ahora;
+    let _a = http.llega(mut s, [NetEvent.Open(8)], ahora);
+    let mut lote = http.llega(mut s, [NetEvent.Data(8, escribe(ref p))], ahora + luego);
+    lote[0].respuesta = http.texto(200, t);
+    if ultima { lote[0].peticion.ultima = true; }
+    let fin = ultima or p.vieja or p.cierra;
+    let r = lote[0].respuesta.copy();
+    let hoy = http.fecha(ahora + luego);
+    let sale = http.salen(mut s, ref lote);
+    if sale.len() != 1
+            or sale[0].cierra != fin
+            or sale[0].bytes != http.en_bytes(ref r, ref hoy, p.metodo == "HEAD", fin) {
+        return false;
+    }
+    // Detrás de la última no se escucha nada.
+    let otro = http.llega(mut s, [NetEvent.Data(8, escribe(ref p))], ahora + luego);
+    otro.len() == (if fin { 0 } else { 1 })
+}
+
+fn no_deja_colar_cabeceras(
+    r: Respuesta,
+    antes: Text,
+    detras: Text,
+    raro: U8,
+    en_el_nombre: Bool,
+) -> Bool effects { alloc }
+    ensures result "un salto de línea en una cabecera es un 500"
+{
+    let raros = ["\n", "\r", "\0", "\r\n"];
+    let mal = antes + raros[raro % 4] + detras;
+    let mut r = r;
+    r.cabeceras.push(if en_el_nombre {
+        Cabecera { nombre: mal, valor: "a" }
+    } else {
+        Cabecera { nombre: "a", valor: mal }
+    });
+    let hoy = "";
+    let da = http.en_bytes(ref r, ref hoy, false, false);
+    lee_respuesta(ref da).lineas
+        == ["HTTP/1.1 500 Internal Server Error", "Content-Type: text/plain; charset=utf-8", "Content-Length: 26"]
+}
+
+/// Las de RFC 9110 y 6585.
+fn cada_codigo_con_su_frase(cual: U8) -> Bool effects { alloc }
+    ensures result
+{
+    let todas = [
+        "100 Continue", "200 OK", "201 Created", "202 Accepted", "204 No Content", "206 Partial Content",
+        "301 Moved Permanently", "302 Found", "303 See Other", "304 Not Modified", "307 Temporary Redirect",
+        "308 Permanent Redirect", "400 Bad Request", "401 Unauthorized", "403 Forbidden", "404 Not Found",
+        "405 Method Not Allowed", "408 Request Timeout", "409 Conflict", "410 Gone", "413 Content Too Large",
+        "414 URI Too Long", "415 Unsupported Media Type", "417 Expectation Failed", "422 Unprocessable Content",
+        "429 Too Many Requests", "431 Request Header Fields Too Large", "500 Internal Server Error",
+        "501 Not Implemented", "503 Service Unavailable", "505 HTTP Version Not Supported", "299 ",
+    ];
+    let suya = ref todas[cual % todas.len()];
+    let n: U16 = suya.bytes()[0..3].utf8().unwrap_or("").parse_int().unwrap_or(0);
+    f"{n} {http.frase(n)}" == suya
+}
+
+fn un_codigo_que_no_es_final_es_un_500(mas: U8, alto: Bool) -> Bool effects { alloc }
+    ensures result
+{
+    let mut codigo: U16 = if alto { 500 } else { 100 };
+    codigo += mas;
+    let r = http.texto(codigo, "a");
+    let hoy = "";
+    let b = http.en_bytes(ref r, ref hoy, false, false);
+    let empieza = b[0..12].utf8().unwrap_or("");
+    empieza == (if codigo >= 200 and codigo <= 599 { f"HTTP/1.1 {codigo}" } else { "HTTP/1.1 500" })
+}
+
+/// Los días desde 1970 hasta un día, contados año a año y mes a mes.
+fn dias_hasta(ano: U64, mes: U64, dia: U64) -> U64 effects { alloc } {
+    let bisiesto = ano % 4 == 0 and (ano % 100 != 0 or ano % 400 == 0);
+    let antes = ano - 1;
+    let mut n = 365 * (ano - 1970) + (antes / 4 - antes / 100 + antes / 400) - (1969 / 4 - 1969 / 100 + 1969 / 400);
+    let miden: List[U64] = [31, if bisiesto { 29 } else { 28 }, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31];
+    for k in 0..mes { n += miden[k]; }
+    n + dia - 1
+}
+
+fn fecha_bien_puesta(ms: U64) -> Bool effects { alloc }
+    ensures result
+{
+    let ms = ms % 253402300800000;
+    let t = http.fecha(ms);
+    let b = t.bytes();
+    let trozo = b[8..11].utf8().unwrap_or("");
+    let meses = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
+    let semana = ["Thu", "Fri", "Sat", "Sun", "Mon", "Tue", "Wed"];
+    let mut mes: U64 = 0;
+    while mes < 11 and meses[mes] != trozo { mes += 1; }
+    let ano = cifras(ref b, 12, 16);
+    let dia = cifras(ref b, 5, 7);
+    let dias = dias_hasta(ano, mes, dia);
+    let segundos = cifras(ref b, 17, 19) * 3600 + cifras(ref b, 20, 22) * 60 + cifras(ref b, 23, 25);
+    t.byte_len() == 29
+        and (dias * 86400 + segundos) * 1000 == ms - ms % 1000
+        and t.starts_with(semana[dias % 7] + ", ")
+        and b[25..29] == " GMT".bytes()
+        and cifras(ref b, 20, 22) < 60
+        and cifras(ref b, 23, 25) < 60
+        and dia >= 1
+        and dias < dias_hasta(if mes == 11 { ano + 1 } else { ano }, (mes + 1) % 12, 1)
+}
+
+/// Cuando empieza un mes, y un milisegundo antes.
+fn fecha_al_cambiar_de_mes(ano: U8, mes: U8, antes: Bool) -> Bool effects { alloc }
+    ensures result
+{
+    let ano: U64 = ano;
+    fecha_bien_puesta(dias_hasta(1971 + ano, mes % 12, 1) * 86400000 - if antes { 1 } else { 0 })
+}
+
+/// Del final del 27 de febrero al 2 de marzo de cada año que acaba en 00.
+fn fecha_a_fin_de_siglo(cual: U8) -> Bool effects { alloc }
+    ensures result
+{
+    let siglo: U64 = cual % 80;
+    let dia: U64 = cual / 80;
+    fecha_bien_puesta((dias_hasta(2000 + siglo * 100, 1, 28) + dia) * 86400000 - siglo % 2)
+}
+
+fn cifras(b: ref List[U8], de: U64, a: U64) -> U64 {
+    let mut n: U64 = 0;
+    for k in de..a { n = n * 10 + (b[k] - 48); }
+    n
+}
+
+// --- las rutas y las consultas ---
+
+/// `%` y dos cifras por cada byte que lo necesita, o por todos.
+fn cifra(t: ref Text, todo: Bool) -> Text effects { alloc } {
+    let llanos = "abcdefghijklmnopqrstuvwxyz0123456789-._~".bytes();
+    let mut da = "";
+    for b in t.bytes() {
+        if not todo and llanos.contains(b) {
+            da += [b].utf8().unwrap_or("");
+        } else {
+            da += "%" + (if b < 16 { "0" } else { "" }) + en_hexadecimal(b, todo);
+        }
+    }
+    da
+}
+
+fn ruta_va_y_vuelve(son: List[Text], todo: Bool) -> Bool effects { alloc }
+    ensures result "y lo que no vale para nombre de fichero, no sale"
+{
+    let mut ruta = "";
+    let mut vale = not son.is_empty();
+    for k in 0..son.len() {
+        ruta += "/" + cifra(ref son[k], todo);
+        if son[k] == "." or son[k] == ".." or son[k] == "" and k + 1 < son.len() { vale = false; }
+        for b in son[k].bytes() { if b < 32 or b == 127 or b == 47 or b == 92 { vale = false; } }
+    }
+    // En una ruta, `+` no es un espacio.
+    if todo { ruta = cambia(ref ruta, "%2B", "+"); }
+    match http.trozos(ref ruta) { Some(l) => vale and l == son, None => not vale }
+}
+
+fn consulta_va_y_vuelve(son: List[Dato], todo: Bool, mas: Bool) -> Bool effects { alloc }
+    ensures result
+{
+    let mut t = "";
+    let mut esperado: List[Dato] = [];
+    for d in son {
+        if t != "" { t += if mas { "&&" } else { "&" }; }
+        // Sin valor, el `=` da igual.
+        let sin_igual = d.valor == "" and d.nombre != "" and todo;
+        let suyo = cifra(ref d.nombre, todo) + (if sin_igual { "" } else { "=" }) + cifra(ref d.valor, todo);
+        t += if mas { cambia(ref suyo, "%20", "+") } else { suyo };
+        esperado.push(d.copy());
+    }
+    http.datos(ref t) == Some(esperado)
+}
+
+fn nombre_de_fichero(b: U8, solo: Bool) -> Bool effects { alloc }
+    ensures result
+{
+    let ruta = "/" + (if solo { "" } else { "a" }) + "%" + (if b < 16 { "0" } else { "" }) + en_hexadecimal(b, solo);
+    let vale = b >= 32 and b < 127 and b != 47 and b != 92 and not (solo and b == 46);
+    http.trozos(ref ruta).is_some() == vale
+}
+
+fn cambia(t: ref Text, de: Text, a: Text) -> Text effects { alloc } {
+    let mut da = "";
+    let mut van: U64 = 0;
+    for x in t.split(de) {
+        if van > 0 { da += a; }
+        da += x;
+        van += 1;
+    }
+    da
+}
+
+fn cifra_en_base_16(b: U8, alta: Bool) -> Bool effects { alloc }
+    ensures result
+{
+    let valen = "0123456789abcdefABCDEF".bytes();
+    let x = (if alta { [37, b, 49] } else { [37, 52, b] }).utf8().unwrap_or("%");
+    // De 80 en adelante no es UTF-8.
+    let sale = valen.contains(b) and (not alta or b < 56);
+    let a_trozos = "PUT / HTTP/1.1\r\nHost: a\r\nTransfer-Encoding: chunked\r\n\r\n0".bytes()
+        + [b]
+        + "\r\n\r\n".bytes();
+    let mut s = http.servidor();
+    let lote = http.llega(mut s, [NetEvent.Open(1), NetEvent.Data(1, a_trozos)], 0);
+    // Un trozo de 1 o más bytes no ha llegado entero, o no acaba donde tiene que acabar.
+    http.descifra(ref x, false).is_some()
+        == sale
+        and lote.is_empty() == (b != 48 and b != 59)
+        and (sale_solo(mut s) == [400] or valen.contains(b) or b == 59)
+}
+
+fn descifra_solo_lo_que_vale(antes: U8, a: U8, b: U8, mas: Bool) -> Bool effects { alloc }
+    ensures result "dos cifras en base 16, y nada más"
+{
+    if antes > 126 or a > 126 or b > 126 or antes == 37 { return true; }
+    let valen = "0123456789abcdefABCDEF".bytes();
+    let t = [antes, 37, a, b].utf8().unwrap_or("");
+    let corta = [antes, 37, a].utf8().unwrap_or("");
+    let uno = if mas and antes == 43 { 32 } else { antes };
+    let bien = valen.contains(a) and valen.contains(b);
+    if http.descifra(ref corta, mas) != None { return false; }
+    match http.descifra(ref t, mas) {
+        Some(x) => bien and x.bytes()[0] == uno and x.byte_len() == 2,
+        // Lo que sale puede no ser UTF-8.
+        None => not bien or a > 55,
+    }
+}
+
+// --- los topes y los tiempos ---
+
+/// Los códigos de lo que sale, con 0 para lo que se cierra sin decir nada.
+fn codigos(l: List[Salida]) -> List[U64] effects { alloc } {
+    let mut da: List[U64] = [];
+    for x in l { da.push(codigo(ref x)); }
+    da
+}
+
+/// Lo que sale si no hay nada que contestar.
+fn sale_solo(s: mut Servidor) -> List[U64] effects { alloc } {
+    let nada: List[Turno] = [];
+    codigos(http.salen(mut s, ref nada))
+}
+
+fn tope_de_la_cabeza(tope: U8, primera: U8, mas: U8) -> Bool effects { alloc }
+    ensures result "cuenta la primera línea, las cabeceras y sus finales"
+{
+    let mut linea = "GET /";
+    for _k in 0..primera { linea += "a"; }
+    linea += " HTTP/1.1\r\n";
+    let mut t = linea + "Host: ";
+    for _k in 0..mas { t += "b"; }
+    t += "\r\n\r\n";
+    let mut s = http.servidor();
+    s.topes.cabeza = tope;
+    let lote = http.llega(mut s, [NetEvent.Open(1), NetEvent.Data(1, t.bytes())], 0);
+    let sale = http.salen(mut s, ref lote);
+    // El último salto de línea no se cuenta.
+    let esperado: U64 = if linea.byte_len() - 1 > tope { 414 } else if t.byte_len() - 1 > tope { 431 } else { 500 };
+    codigos(sale.copy()) == [esperado] and (lote.len() == 1) == (esperado == 500)
+}
+
+/// Lo de detrás del último trozo tiene el tope de la cabeza, y la línea de un trozo, 1024 bytes.
+fn tope_de_las_lineas(mas: U8, en_la_cola: Bool) -> Bool effects { alloc }
+    ensures result
+{
+    let hay: U64 = mas % 40;
+    let mut s = http.servidor();
+    s.topes.cabeza = 80;
+    let mut relleno = "";
+    for _k in 0..(if en_la_cola { hay + 50 } else { hay + 1000 }) { relleno += "x"; }
+    let t = "PUT / HTTP/1.1\r\nHost: a\r\nTransfer-Encoding: chunked\r\n\r\n"
+        + (if en_la_cola { f"0\r\na:{relleno}\r\n\r\n" } else { f"0;{relleno}\r\n\r\n" });
+    let lote = http.llega(mut s, [NetEvent.Open(1), NetEvent.Data(1, t.bytes())], 0);
+    let cabe = if en_la_cola { hay + 50 + 2 + 2 + 1 <= 80 } else { hay + 1000 + 2 + 1 <= 1024 };
+    codigos(http.salen(mut s, ref lote)) == [if cabe { 500 } else if en_la_cola { 431 } else { 400 }]
+}
+
+fn tope_del_cuerpo(tope: U8, cuerpo: List[U8], trozos: Option[List[U8]]) -> Bool effects { alloc }
+    ensures result
+{
+    let mut p = Pedida {
+        metodo: "PUT",
+        sitio: "a",
+        con_sitio: false,
+        ruta: "/",
+        consulta: None,
+        cabeceras: [],
+        huecos: false,
+        cuerpo: cuerpo,
+        trozos: trozos,
+        vieja: false,
+        cierra: false,
+    };
+    let mut s = http.servidor();
+    s.topes.cuerpo = tope % 24;
+    let cabe = p.cuerpo.len() <= s.topes.cuerpo;
+    let lote = http.llega(mut s, [NetEvent.Open(1), NetEvent.Data(1, escribe(ref p))], 0);
+    let sale = http.salen(mut s, ref lote);
+    codigos(sale.copy()) == [if cabe { 500 } else { 413 }] and sale[0].cierra != cabe
+}
+
+/// Una petición que llega en tres veces: la del medio no le da más tiempo.
+fn plazo(desde: U32, medio: U8, hace: U8, plazo: U8) -> Bool effects { alloc }
+    ensures result
+{
+    let mut s = http.servidor();
+    s.topes.plazo = plazo;
+    let _a = http.llega(mut s, [NetEvent.Open(1)], 0);
+    let _b = http.llega(mut s, [NetEvent.Data(1, "GE".bytes())], desde);
+    if desde > s.topes.ocio { return true; }
+    let entre: U64 = if medio < hace { medio } else { hace };
+    let llegado: U64 = desde;
+    let _c = http.llega(mut s, [NetEvent.Data(1, "T".bytes())], llegado + entre);
+    let mut todo = sale_solo(mut s);
+    let _d = http.llega(mut s, [], llegado + hace);
+    todo += sale_solo(mut s);
+    todo == (if hace > plazo { [408] } else { [] }) and (s.peso == 0) == (hace > plazo)
+}
+
+fn el_reloj_puede_ir_hacia_atras(horas: List[U32], otra: U32) -> Bool effects { alloc }
+    ensures result "no para, y lo que tarda se cuenta desde la hora más temprana"
+{
+    let mut s = http.servidor();
+    let _a = http.llega(mut s, [NetEvent.Open(1), NetEvent.Data(1, "GET".bytes())], otra);
+    let mut desde: U64 = otra;
+    for h in horas {
+        let _b = http.llega(mut s, [], h);
+        if h < desde { desde = h; }
+        let sale = sale_solo(mut s);
+        if h - desde > s.topes.plazo { return sale == [408]; }
+        if not sale.is_empty() { return false; }
+    }
+    true
+}
+
+fn ocio(una: Bool, desde: U8, hace: U8, ocio: U8) -> Bool effects { alloc }
+    ensures result "se cierra sin decir nada, y se cuenta desde la última petición"
+{
+    let mut s = http.servidor();
+    s.topes.ocio = ocio;
+    let _a = http.llega(mut s, [NetEvent.Open(1)], 0);
+    let mut cuando: U64 = 0;
+    if una and desde <= ocio {
+        cuando = desde;
+        let lote = http.llega(mut s, [NetEvent.Data(1, "GET / HTTP/1.1\r\nHost: a\r\n\r\n".bytes())], cuando);
+        if codigos(http.salen(mut s, ref lote)) != [500] { return false; }
+    }
+    let _b = http.llega(mut s, [], cuando + hace);
+    sale_solo(mut s) == (if hace > ocio { [0] } else { [] })
+}
+
+fn permiso_para_mandar(cuerpo: List[U8], junto: Bool, corte: U64, veces: U8) -> Bool effects { alloc }
+    ensures result "'100 Continue', una sola vez y solo si el cuerpo no ha llegado"
+{
+    let t = f"PUT / HTTP/1.1\r\nHost: a\r\nExpect: 100-Continue\r\nContent-Length: {cuerpo.len()}\r\n\r\n";
+    let mut s = http.servidor();
+    let mut bytes = t.bytes();
+    let resto: List[U8] = if junto or cuerpo.is_empty() {
+        bytes += cuerpo;
+        []
+    } else {
+        let k = corte % cuerpo.len();
+        bytes += cuerpo[0..k];
+        cuerpo[k..cuerpo.len()].copy()
+    };
+    let mut lote = http.llega(mut s, [NetEvent.Open(1), NetEvent.Data(1, bytes)], 0);
+    let sale = http.salen(mut s, ref lote);
+    if resto.is_empty() { return codigos(sale.copy()) == [500] and lote[0].peticion.cuerpo == cuerpo; }
+    if codigos(sale.copy()) != [100] or sale[0].cierra or not lote.is_empty() { return false; }
+    for _k in 0..veces % 4 {
+        lote = http.llega(mut s, [], 1);
+        if not http.salen(mut s, ref lote).is_empty() { return false; }
+    }
+    lote = http.llega(mut s, [NetEvent.Data(1, resto)], 2);
+    codigos(http.salen(mut s, ref lote)) == [500] and lote[0].peticion.cuerpo == cuerpo
+}
+
+/// Lo que le pasa a una de tres conexiones.
+enum Paso {
+    Llega(cual: U8, cuanto: U8),
+    Acaba(cual: U8),
+    Cierra(cual: U8),
+}
+
+fn lo_que_ocupan_todas(pasos: List[Paso], tope: U8) -> Bool effects { alloc }
+    ensures result "nunca más que el tope, y nada cuando no queda nada a medias"
+{
+    let mut s = http.servidor();
+    s.topes.todo = tope;
+    let _a = http.llega(mut s, [NetEvent.Open(1), NetEvent.Open(2), NetEvent.Open(3)], 0);
+    let mut hay: List[U64] = [0, 0, 0, 0];
+    let mut dentro = [false, true, true, true];
+    for x in pasos {
+        let e = match x {
+            Paso.Llega(cual, cuanto) => {
+                let k = 1 + cual % 3;
+                let mut b: List[U8] = [];
+                for _k in 0..cuanto % 64 { b.push(65); }
+                if dentro[k] { hay[k] += b.len(); }
+                NetEvent.Data(k, b)
+            },
+            Paso.Acaba(cual) => {
+                let k = 1 + cual % 3;
+                if dentro[k] { hay[k] = 0; }
+                NetEvent.Data(k, " / HTTP/1.0\r\n\r\n".bytes())
+            },
+            Paso.Cierra(cual) => {
+                let k = 1 + cual % 3;
+                dentro[k] = false;
+                hay[k] = 0;
+                NetEvent.Closed(k)
+            },
+        };
+        let mut lote = http.llega(mut s, [e], 0);
+        let pasa = hay[1] + hay[2] + hay[3] > tope;
+        for y in http.salen(mut s, ref lote) {
+            if pasa != (codigo(ref y) == 503) { return false; }
+            if y.cierra {
+                dentro[y.con] = false;
+                hay[y.con] = 0;
+            }
+        }
+        if s.peso > tope or s.peso != hay[1] + hay[2] + hay[3] { return false; }
+    }
+    true
+}
+
+/// Cuatro conexiones que piden lo suyo a trozos y se van cuando quieren, mezcladas.
+fn cada_conexion_por_su_lado(pasos: List[U8], cierran: U8) -> Bool effects { alloc }
+    ensures result
+{
+    let mut s = http.servidor();
+    let _a = http.llega(mut s, [NetEvent.Open(2), NetEvent.Open(3), NetEvent.Open(5), NetEvent.Open(9)], 0);
+    let son: List[U64] = [2, 3, 5, 9];
+    let mut mandados: List[U64] = [0, 0, 0, 0];
+    let mut dentro = [true, true, true, true];
+    for x in pasos {
+        let k = x % 4;
+        let suya = f"GET /{son[k]} HTTP/1.1\r\nHost: a\r\n\r\n".bytes();
+        if x / 16 < cierran % 4 {
+            let _c = http.llega(mut s, [NetEvent.Closed(son[k])], 0);
+            dentro[k] = false;
+            continue;
+        }
+        let mut b: List[U8] = [];
+        for _k in 0..x / 4 {
+            b.push(suya[mandados[k] % suya.len()]);
+            mandados[k] += 1;
+        }
+        let acabadas = if dentro[k] { mandados[k] / suya.len() - (mandados[k] - b.len()) / suya.len() } else { 0 };
+        let lote = http.llega(mut s, [NetEvent.Data(son[k], b)], 0);
+        if lote.len() != acabadas { return false; }
+        for t in lote { if t.peticion.con != son[k] or t.peticion.ruta != f"/{son[k]}" { return false; } }
+        if http.salen(mut s, ref lote).len() != acabadas { return false; }
+    }
+    true
+}

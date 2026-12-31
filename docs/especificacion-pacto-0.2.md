@@ -393,7 +393,7 @@ caja.pacto, roto de 6 maneras: 5 no las nota nadie
 - **Qué fichero.** El del programa o el de cualquiera de los módulos que usa. Así un fichero de propiedades prueba una biblioteca: `pacto prueba propiedades.pacto --rompe bibliotecas/json.pacto`.
 - **Qué quiere decir una línea.** Que ahí el contrato promete poco, que falta una propiedad o que ese código sobra. También puede ser un cambio que da lo mismo: `a > b` y `a >= b` devuelven igual el mayor de los dos. Por eso no cuenta como fallo.
 - **Por dónde no se pasa.** Si ningún caso llega a un sitio, dice `por aquí no pasa ninguna prueba`. Al final van las funciones a las que no llega ninguna.
-- **Cuánto tarda.** Cada rotura se prueba con 1000 casos de cada función (menos, si se pide con `--casos`), pero solo con los que pasan por ese sitio: los demás harían lo mismo que antes. Se reparten entre los núcleos.
+- **Cuánto tarda.** Cada rotura se prueba con 1000 casos de cada función (menos, si se pide con `--casos`), pero solo con los que pasan por ese sitio: los demás harían lo mismo que antes. Se reparten entre los núcleos. Con `bibliotecas/http.pacto`, 1004 roturas y 32 propiedades, tarda alrededor de un minuto con 16.
 
 La anotación de coste (`cost time O(n), memory 512`) del diseño general queda para una versión posterior.
 
