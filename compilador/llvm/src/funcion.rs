@@ -372,6 +372,10 @@ impl F<'_, '_> {
             }
             Valor::Concat(a, b) => {
                 let (pa, pb) = (self.ptr_op(a), self.ptr_op(b));
+                if let TN::List(el) = self.g.norm(dest) {
+                    let (s, _) = self.g.tam(&el);
+                    return self.por_salida("%vec", |x, o| x.c.i(format!("call void @pacto_lista_junta(ptr {o}, ptr {pa}, ptr {pb}, i64 {s})")));
+                }
                 self.por_salida("%vec", |x, o| x.c.i(format!("call void @pacto_texto_concat(ptr {o}, ptr {pa}, ptr {pb})")))
             }
             // Un Array escrito como lista: un valor de LLVM con sus N elementos o, si es grande, en la pila.
@@ -746,7 +750,12 @@ impl F<'_, '_> {
             }
             "m.empuja" => {
                 let (p, x) = (self.ptr_op(&ops[0]), self.ptr_op(&ops[1]));
-                self.c.i(format!("call void @pacto_texto_empuja_t(ptr {p}, ptr {x})"));
+                if let TN::List(el) = recv_t {
+                    let (s, _) = self.g.tam(&el);
+                    self.c.i(format!("call void @pacto_lista_anade(ptr {p}, ptr {x}, i64 {s})"));
+                } else {
+                    self.c.i(format!("call void @pacto_texto_empuja_t(ptr {p}, ptr {x})"));
+                }
                 "0".into()
             }
             "m.push" => {

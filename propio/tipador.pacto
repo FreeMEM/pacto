@@ -68,7 +68,7 @@ type Suya {
 /// Añade un nodo.
 pub fn pon(t: mut Tipador, que: Que, tipo: U32, f: U32, dato: U32, hijos: List[U32]) -> U32 effects { alloc } {
     let primero = t.hijos.len();
-    for x in hijos { t.hijos.push(x); }
+    t.hijos += hijos;
     t.nodos.push(Nodo { que: que, tipo: tipo, ficha: f, dato: dato, otro: 0, primero: primero, cuantos: hijos.len() });
     t.nodos.len() - 1
 }
@@ -667,7 +667,8 @@ fn lados(t: mut Tipador, izq: U32, der: U32, esp: U32) -> Lados effects { alloc 
         let i = expresion(mut t, izq, suyo, false);
         return Lados { izq: i, der: d };
     }
-    let i = expresion(mut t, izq, if callado.es_literal(ref t.c, izq) { quiere } else { 0 }, false);
+    let toma = callado.es_literal(ref t.c, izq) or callado.es_lista_escrita(ref t.c, izq);
+    let i = expresion(mut t, izq, if toma { quiere } else { 0 }, false);
     let suyo = base_de(mut t, de_tipo(ref t, i));
     let d = expresion(mut t, der, suyo, false);
     Lados { izq: i, der: d }
@@ -727,11 +728,17 @@ fn binario(t: mut Tipador, n: U32, esp: U32) -> U32 effects { alloc } {
     let texto = t.c.t.b.texto;
     if op == "+" and ba == texto { return pon(mut t, Que.Junta, texto, f, 0, [a, b]); }
     let bb = base_de(mut t, de_tipo(ref t, b));
+    if op == "+" and es_lista(ref t, ba) and es_lista(ref t, bb) {
+        let b = lleva(mut t, b, ba, en_der);
+        return pon(mut t, Que.Junta, ba, f, 0, [a, b]);
+    }
     let suyo = if callado.manda_derecho(ref t.c, izq, der) { bb } else { ba };
     let a = lleva(mut t, a, suyo, en_izq);
     let b = lleva(mut t, b, suyo, en_der);
     pon(mut t, Que.Cuenta, suyo, f, cual, [a, b])
 }
+
+fn es_lista(t: ref Tipador, b: U32) -> Bool { b != 0 and tipos.nombre(ref t.c.t, b) == t.c.t.s.lista }
 
 /// El nombre de la enumeración que hay en un nodo, o 0. El 0 es `Key`, que no lo es.
 fn enumeracion_en(t: mut Tipador, n: U32) -> U32 effects { alloc } {
@@ -1164,7 +1171,7 @@ fn para(t: mut Tipador, n: U32) -> U32 effects { alloc } {
     let v = declara(mut t, nombre, suyo, false, Clase.Propia, f);
     let mut todos = [a, b, bloque(mut t, dentro_de, 0, true)];
     olvida(mut t, antes);
-    for x in con { todos.push(x); }
+    todos += con;
     pon(mut t, if lista == 0 { Que.ParaRango } else { Que.ParRango }, unidad, f, v, todos)
 }
 
@@ -1530,7 +1537,7 @@ pub fn lo_que_lleva(t: mut Tipador, k: U32) -> List[U32] effects { alloc } {
         return da;
     }
     let hay = variantes(ref t, k).len();
-    for v in 0..hay { for x in de_la_variante(mut t, k, v) { da.push(x); } }
+    for v in 0..hay { da += de_la_variante(mut t, k, v); }
     da
 }
 

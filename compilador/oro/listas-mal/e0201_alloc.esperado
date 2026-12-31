@@ -1,0 +1,25 @@
+--- stdout
+--- stderr
+error[E0201] juntar listas con + usa el efecto 'alloc', que 'une' no declara
+  --> compilador/oro/listas-mal/e0201_alloc.pacto:3:54 (en une)
+   | fn une(a: ref List[U8], b: ref List[U8]) -> U64 { (a + b).len() }
+   |                                                      ^
+  arreglo: añade 'alloc' a effects {...} de 'une'
+  arreglo: quita la llamada
+error[E0201] juntar listas con + usa el efecto 'alloc', que 'mete' no declara
+  --> compilador/oro/listas-mal/e0201_alloc.pacto:5:47 (en mete)
+   | fn mete(l: mut List[U8], x: ref List[U8]) { l += x; }
+   |                                               ^
+  arreglo: añade 'alloc' a effects {...} de 'mete'
+  arreglo: quita la llamada
+error[E0202] un contrato debe ser puro y juntar listas con + tiene el efecto 'alloc'
+  --> compilador/oro/listas-mal/e0201_alloc.pacto:8:17 (en corta)
+   |     requires (l + l).len() < 10
+   |                 ^
+error[E0403] solo se presta una variable o una parte de ella
+  --> compilador/oro/listas-mal/e0201_alloc.pacto:15:17 (en main)
+   |     mete(mut l, ref [2]);
+   |                 ^
+  arreglo: guárdalo antes en una variable: let t = …;
+--- código
+1

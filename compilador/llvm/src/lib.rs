@@ -108,6 +108,8 @@ declare void @pacto_libera(ptr)
 declare void @free(ptr)
 @pacto_vivas = external global i64
 declare void @pacto_lista_crece(ptr, i64)
+declare void @pacto_lista_junta(ptr, ptr, ptr, i64)
+declare void @pacto_lista_anade(ptr, ptr, i64)
 declare void @pacto_texto_lit(ptr, ptr, i64)
 declare void @pacto_texto_copia(ptr, ptr)
 declare void @pacto_texto_concat(ptr, ptr, ptr)

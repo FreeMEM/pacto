@@ -316,7 +316,7 @@ pub fn en_bytes(r: ref Respuesta, hoy: ref Text, a_un_head: Bool, cierra: Bool) 
     if cierra { t += "Connection: close\r\n"; }
     t += "\r\n";
     let mut da = t.bytes();
-    if not sin_cuerpo and not a_un_head { for b in r.cuerpo { da.push(b); } }
+    if not sin_cuerpo and not a_un_head { da += r.cuerpo; }
     da
 }
 
@@ -484,7 +484,7 @@ fn de_tamano(l: ref List[U8], t: Tramo) -> Result[U64, U16] {
 fn del_cuerpo(c: mut Conexion, p: mut Peticion) -> Bool effects { alloc } {
     let hay = c.tiene.len() - c.va;
     let n = if hay < c.faltan { hay } else { c.faltan };
-    for k in c.va..c.va + n { p.cuerpo.push(c.tiene[k]); }
+    if c.va == 0 and n == hay { p.cuerpo += c.tiene; } else { for k in c.va..c.va + n { p.cuerpo.push(c.tiene[k]); } }
     c.va += n;
     c.mirado = c.va;
     c.faltan -= n;
@@ -632,10 +632,12 @@ fn nueva(con: U64, ahora: U64) -> Conexion {
     }
 }
 
+fn guarda(c: mut Conexion, bytes: ref List[U8]) effects { alloc } { c.tiene += bytes; }
+
 /// Llegan unos bytes a la conexión `k`.
 fn llegan(s: mut Servidor, k: U64, bytes: ref List[U8], lote: mut List[Turno]) effects { alloc } {
     let ahora = s.ahora;
-    for b in bytes { s.conexiones[k].tiene.push(b); }
+    guarda(mut s.conexiones[k], ref bytes);
     let mal = match lee(mut s.conexiones[k], ref s.topes, ahora, mut lote) { Ok(_) => 0, Err(codigo) => codigo };
     if mal != 0 { return despide(mut s, k, mal); }
     if s.conexiones[k].fuera { return olvida(mut s, k); }

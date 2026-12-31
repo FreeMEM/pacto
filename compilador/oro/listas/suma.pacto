@@ -1,0 +1,88 @@
+module suma
+
+// `a + b` entre listas y `l += otra`, que añade al final de la misma. Los números escritos toman el tipo del otro lado.
+
+type Punto {
+    x: F32,
+    y: F32,
+}
+
+enum Color {
+    Rojo,
+    Verde,
+}
+
+type Poco = U8 where value < 100
+
+type Mensaje {
+    cabeza: List[U8],
+    veces: U64,
+}
+
+fn une[T: Num](a: ref List[T], b: ref List[T]) -> List[T] effects { alloc } { a + b }
+
+fn mete(l: mut List[U8], t: ref Text) effects { alloc } { l += t.bytes(); }
+
+fn cuatro(n: U64) -> List[U64] effects { alloc } {
+    let mut l: List[U64] = [];
+    for k in 0..n { l += [k, k * k]; }
+    l
+}
+
+fn main(c: Key[Console]) effects { console.print, alloc } {
+    let a: List[U8] = [1, 2, 3];
+    let b: List[U8] = [250, 255];
+    c.print(f"{a + b} {b + a} {a + a} {a + []} {[] + b} {a + [9]} {[8, 7] + a}");
+    c.print(f"{[1] == a} {[1, 2] + [3] == a} {(a + b).len()}");
+
+    let mut l: List[U8] = [];
+    l += a;
+    l += l;
+    l += b + l;
+    l = l + [0];
+    l += [];
+    c.print(f"{l} {l.len()}");
+    l.push(5);
+    l += a;
+    let _ultimo = l.pop();
+    c.print(f"{l.len()} {l[l.len() - 1]}");
+
+    let mut m = Mensaje { cabeza: "Hola".bytes(), veces: 0 };
+    m.cabeza += ", ".bytes();
+    mete(mut m.cabeza, ref "mundo");
+    m.cabeza += m.cabeza;
+    m.veces += 1;
+    c.print(f"{m.cabeza.copy().utf8().unwrap_or("?")} {m.veces}");
+
+    let mut varias: List[List[U8]] = [[1], [2, 3]];
+    varias[1] += varias[0];
+    varias[0] = varias[1] + varias[1];
+    c.print(f"{varias}");
+
+    let p = [Punto { x: 0.5, y: 1.0 }] + [Punto { x: 2.0, y: 0.1 }];
+    let mut q = p.copy();
+    q += p;
+    q[0].x = 9.0;
+    c.print(f"{q} {p[0].x}");
+    let mut colores = [Color.Rojo];
+    colores += [Color.Verde, Color.Rojo];
+    let quizas: List[Option[I64]] = [Some(-1), None];
+    let tres: Array[U16, 3] = [1, 2, 3];
+    let trios = [tres];
+    c.print(f"{colores} {quizas + quizas} {trios + trios} {[true] + [false]}");
+    let pocos: List[Poco] = [1, 99];
+    c.print(f"{pocos + pocos} {pocos + [5]}");
+    let d: List[F32] = [1.5];
+    c.print(f"{une(ref d, ref d)} {une(ref a, ref b)} {[1.5] + [2.5, 3.5]}");
+    let todos: List[I16] = [-1] + [2] + [-3];
+    c.print(f"{todos} {cuatro(5)}");
+
+    let mut largo: List[U64] = [];
+    let mut suma: U64 = 0;
+    for k in 0..300 {
+        largo += [k];
+        largo += cuatro(k % 7);
+    }
+    for x in largo { suma += x; }
+    c.print(f"{largo.len()} {suma}");
+}

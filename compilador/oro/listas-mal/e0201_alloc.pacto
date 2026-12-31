@@ -1,0 +1,17 @@
+module e0201_alloc
+
+fn une(a: ref List[U8], b: ref List[U8]) -> U64 { (a + b).len() }
+
+fn mete(l: mut List[U8], x: ref List[U8]) { l += x; }
+
+fn corta(l: ref List[U8]) -> U64
+    requires (l + l).len() < 10
+{
+    l.len()
+}
+
+fn main(c: Key[Console]) effects { console.print, alloc } {
+    let mut l: List[U8] = [1];
+    mete(mut l, ref [2]);
+    c.print(f"{une(ref l, ref l)} {corta(ref l)}");
+}

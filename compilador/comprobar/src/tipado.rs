@@ -756,9 +756,19 @@ fn toma_tipo(e: &Expr) -> bool {
     }
 }
 
-/// ¿Pone el tipo de la cuenta el lado derecho? Así `(1 << n) + x` se hace en el tipo de `x`, como `x + (1 << n)`.
+/// ¿Pone el tipo de la cuenta el lado derecho? Así `(1 << n) + x` se hace en el tipo de `x`, como `x + (1 << n)`, y
+/// `[1, 2] + l`, en el de `l`.
 fn manda_derecho(izq: &Expr, der: &Expr) -> bool {
-    es_literal(izq) && !es_literal(der) || toma_tipo(izq) && !toma_tipo(der)
+    es_literal(izq) && !es_literal(der) || toma_tipo(izq) && !toma_tipo(der) || es_lista_escrita(izq) && !es_lista_escrita(der)
+}
+
+/// ¿Es una lista escrita entre `[ ]`, o una suma solo de ellas? Toma su tipo del otro lado o del sitio donde va.
+pub(crate) fn es_lista_escrita(e: &Expr) -> bool {
+    match &e.k {
+        ExprK::List(_) => true,
+        ExprK::Bin { op, izq, der } => op == "+" && es_lista_escrita(izq) && es_lista_escrita(der),
+        _ => false,
+    }
 }
 
 /// La variable de la que cuelga un lugar (`a.b[i]` → `a`).
@@ -1106,14 +1116,14 @@ impl<'p> Tipador<'p> {
 
     /// El tipo entero de una cuenta y sus dos lados, con los literales tomando el tipo del otro lado.
     fn lados(&mut self, izq: &Expr, der: &Expr, esp: Option<&TN>) -> (TExpr, TExpr) {
-        let esp_int = esp.map(|t| self.base(t)).filter(|t| matches!(t, TN::Int(_) | TN::Float(_)));
+        let esp_int = esp.map(|t| self.base(t)).filter(|t| matches!(t, TN::Int(_) | TN::Float(_) | TN::List(_)));
         if manda_derecho(izq, der) {
             let d = self.expr(der, esp_int.as_ref(), false, false);
             let bd = self.base(&d.ty);
             let i = self.expr(izq, Some(&bd), false, false);
             (i, d)
         } else {
-            let i = self.expr(izq, if es_literal(izq) { esp_int.as_ref() } else { None }, false, false);
+            let i = self.expr(izq, if es_literal(izq) || es_lista_escrita(izq) { esp_int.as_ref() } else { None }, false, false);
             let bi = self.base(&i.ty);
             let d = self.expr(der, Some(&bi), false, false);
             (i, d)
@@ -1507,6 +1517,10 @@ impl<'p> Tipador<'p> {
         let (ba, bb) = (self.base(&a.ty), self.base(&b.ty));
         if op == "+" && (ba == TN::Text || bb == TN::Text) {
             return self.mk(TK::Concat(caja(a), caja(b)), TN::Text, pos);
+        }
+        if op == "+" && matches!((&ba, &bb), (TN::List(_), TN::List(_))) {
+            let b = self.coercer(b, &ba, der.pos);
+            return self.mk(TK::Concat(caja(a), caja(b)), ba, pos);
         }
         let ty = if manda_derecho(izq, der) { bb } else { ba };
         let a = self.coercer(a, &ty, izq.pos);
