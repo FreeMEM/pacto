@@ -56,6 +56,41 @@ fn sin_fugas_ni_dobles_cierres() {
     }
 }
 
+/// `ruta_c` da la ruta de un fichero que puede faltar, pero su carpeta tiene que estar: así se pregunta si hay que crearla. Lo mismo
+/// tiene que dar `rt/ppc/apoyo.c`; si está `PACTO_GCC_PPC`, con un gcc de PowerPC para Linux, y `qemu-ppc`, se mira.
+#[test]
+fn ruta_c_pide_que_la_carpeta_exista() {
+    let d = carpeta("ruta");
+    for f in ["prueba.c", "pacto.toml"] {
+        std::fs::copy(repo().join("compilador/oro/externo").join(f), d.join(f)).unwrap();
+    }
+    std::fs::create_dir(d.join("hay")).unwrap();
+    let programa = d.join("ruta.pacto");
+    std::fs::write(&programa, r#"module ruta level 1
+extern "C" lib "prueba" { fn cajas_abiertas() -> I32; }
+fn dice(k: ref Key[FsWrite], ruta: Text) -> Text effects { fs.write, alloc } {
+    match unsafe "solo se mira" { k.ruta_c(ruta.copy()) } { Ok(_) => ruta + ": bien", Err(e) => f"{ruta}: {e}" }
+}
+fn main(out: ref Key[Console], k: ref Key[FsWrite]) effects { console.print, fs.write, alloc } {
+    for r in ["falta", "falta/x", "falta/y/x", "ruta.pacto", "ruta.pacto/x", "hay", "hay/x", "hay/..", ""] { out.print(dice(ref k, r.copy())); }
+}
+"#).unwrap();
+    let da = "falta: bien\nfalta/x: IoError.NotFound\nfalta/y/x: IoError.NotFound\nruta.pacto: bien\nruta.pacto/x: IoError.Invalid(\"Not a directory\")\n\
+        hay: IoError.Invalid(\"Is a directory\")\nhay/x: bien\nhay/..: IoError.Invalid(\"la ruta no acaba en el nombre de un fichero\")\n\
+        : IoError.Invalid(\"la ruta no acaba en el nombre de un fichero\")\n";
+    let p = programa.to_str().unwrap();
+    let hecho = d.join("hecho");
+    for destino in [&[][..], &["--target", "powerpc"]] {
+        if !destino.is_empty() && std::env::var_os("PACTO_GCC_PPC").is_none() { continue; }
+        let o = pacto(&[&["build", p, "-o", hecho.to_str().unwrap()][..], destino].concat(), &[]);
+        assert!(o.status.success(), "{:?}", salida(&o));
+        let mut c = if destino.is_empty() { Command::new(&hecho) } else { Command::new("qemu-ppc") };
+        if !destino.is_empty() { c.args(["-cpu", "440epb"]).arg(&hecho); }
+        let o = c.current_dir(&d).output().unwrap();
+        assert_eq!(salida(&o), (da.to_string(), String::new()), "{destino:?}");
+    }
+}
+
 #[test]
 fn no_hay_c_en_wasm_ni_en_la_traza() {
     let p = "compilador/oro/externo/tipos.pacto";
