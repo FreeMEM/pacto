@@ -516,10 +516,11 @@ fn poda(
     e.hechos = suyos;
     let suyas = solo_vivas(ref e.cotas, ref bits);
     e.cotas = suyas;
-    let mut guardan: List[Guarda] = [];
-    for g in e.guardan {
-        if hechos.esta(ref bits, g.x) and vive(ref bits, g.a) and vive(ref bits, g.b) { guardan.push(g.copy()); }
-    }
+    let guardan: List[Guarda] = [
+        g.copy()
+        for g in e.guardan
+        if hechos.esta(ref bits, g.x) and vive(ref bits, g.a) and vive(ref bits, g.b)
+    ];
     e.guardan = guardan;
 }
 
@@ -612,8 +613,7 @@ fn olvida(m: ref Mir, a: ref Analisis, e: mut Estado, t: U32) effects { alloc } 
 fn olvida_cuentas(e: mut Estado, t: U32) effects { alloc } {
     let hay = any(t in [g.a, g.b, g.x * 2] for g in e.guardan);
     if not hay { return; }
-    let mut guardan: List[Guarda] = [];
-    for g in e.guardan { if t not in [g.a, g.b, g.x * 2] { guardan.push(g.copy()); } }
+    let guardan: List[Guarda] = [g.copy() for g in e.guardan if t not in [g.a, g.b, g.x * 2]];
     e.guardan = guardan;
 }
 
@@ -1709,7 +1709,7 @@ fn mira(m: ref Mir, p: mut Parte, k: U64) effects { alloc } {
     if k >= condiciones {
         for x in 0..f.params { p.a.prestadas.push(m.t.funciones[k - condiciones].locales[x].clase == Clase.Ref); }
     }
-    for j in de_funcion(ref m, ref p.a, ref f) { p.sobran.push(j); }
+    p.sobran += de_funcion(ref m, ref p.a, ref f);
 }
 
 /// Quita de un programa las comprobaciones que nunca fallan, y dice cuántas eran.

@@ -587,6 +587,27 @@ Códigos de salida de `pacto run`: 0 bien, 1 error al compilar o `main` devolvi�
 
 `pacto fmt RUTA ...` acepta ficheros `.pacto` y carpetas (sin entrar en `target`, `node_modules` ni en lo oculto) y dice cuáles ha cambiado. Con `--check` no escribe: dice cuáles cambiarían y acaba con 1 si hay alguno. Con `--ver` enseña cómo quedarían. Un programa con un error de sintaxis no se toca. Solo llega a lo que hay bajo su carpeta, la actual o la de `--root`.
 
+**Las formas nuevas.** `pacto mejora RUTA ...` cambia los bucles escritos a mano que se pueden decir en una línea, y dice cuáles. Está escrita en Pacto (`propio/mejora.pacto`) y acepta lo mismo que `pacto fmt`. Con `--ver` no escribe nada.
+
+```
+$ pacto mejora tienda.pacto
+tienda.pacto:12: any(c.lleva for c in cajas)
+tienda.pacto:20: let peso: U64 = sum(c.peso for c in cajas);
+tienda.pacto:27: precios += otros;
+```
+
+| Antes | Después |
+|---|---|
+| `for x in l { if c { return true; } } false` | `any(c for x in l)` |
+| `for x in l { if c { return false; } } true` | `all(…)` con lo contrario de `c`, o `not any(c for x in l)` |
+| `let mut hay = false; for x in l { if c { hay = true; break; } }` | `let hay = any(c for x in l);` |
+| `let mut n: U64 = 0; for x in l { if c { n += 1; } }` | `let n = count(c for x in l);` |
+| `let mut n: T = 0; for x in l { n += v; }` | `let n: T = sum(v for x in l);` |
+| `let mut m: List[T] = []; for x in l { m.push(v); }` | `let m: List[T] = [v for x in l];`, y con un rango, `[v; n]` o `l[0..n]` |
+| `for x in otra { l.push(x); }` | `l += otra;` |
+
+El compilador prueba cada cambio: solo se queda si el programa sigue sin errores y sin más avisos que antes. No toca un programa con errores ni un bucle con un comentario dentro. El programa hace lo mismo, con una salvedad: un `sum` se desborda en 64 bits, así que puede no pararse a medias donde antes se paraba, y mira si cabe al acabar. Si el fichero estaba con su formato, sigue con él; si no, solo cambia el bucle.
+
 ## Pacto para personas
 
 Pacto lo escribe sobre todo un agente, pero lo revisa y lo dirige una persona. Por eso el lenguaje y sus herramientas están pensados para que la persona entienda qué hace un programa sin leer su código línea a línea: qué llaves pide, qué promete y qué ha pasado al ejecutarlo.

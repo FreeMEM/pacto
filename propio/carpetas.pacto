@@ -1,0 +1,37 @@
+module propio.carpetas level 1
+
+// Los programas que hay en una carpeta, para las órdenes que admiten una: `pacto fmt` y `pacto mejora`.
+
+/// Las carpetas donde no hay programas de una persona.
+fn se_salta(nombre: ref Text) -> Bool { nombre.starts_with(".") or nombre in ["target", "node_modules"] }
+
+/// Si su nombre acaba en `.pacto`.
+pub fn es_programa(nombre: ref Text) -> Bool effects { alloc } {
+    let b = nombre.bytes();
+    let fin = ".pacto".bytes();
+    if b.len() <= fin.len() { return false; }
+    all(b[b.len() - fin.len() + k] == fin[k] for k in 0..fin.len())
+}
+
+/// Los programas que hay bajo una carpeta, por orden. `para_llave`: cómo se le dice a la llave; `carpeta`, cómo se escribe.
+/// `false` si no es una carpeta que se pueda leer.
+pub fn recorre(
+    leer: ref Key[FsRead],
+    para_llave: ref Text,
+    carpeta: ref Text,
+    hondo: U64,
+    da: mut List[Text],
+) -> Bool effects { alloc, fs.read } {
+    let Ok(dentro) = leer.list(para_llave.copy()) else { return false; };
+    for nombre in dentro {
+        if se_salta(ref nombre) { continue; }
+        let ruta = if carpeta == "." { nombre.copy() } else { f"{carpeta}/{nombre}" };
+        // Lo que no es un programa ni una carpeta no se puede listar, y se deja. El tope es por los enlaces que dan vueltas.
+        if es_programa(ref nombre) {
+            da.push(ruta);
+        } else if hondo < 40 {
+            let _es = recorre(ref leer, ref f"{para_llave}/{nombre}", ref ruta, hondo + 1, mut da);
+        }
+    }
+    true
+}

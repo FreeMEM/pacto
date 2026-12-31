@@ -435,6 +435,45 @@ fn pacto_fmt() {
     assert_eq!(fmt(&["target"]).0, "target/d.pacto\n");
 }
 
+/// `pacto mejora`: cambia los bucles a mano, y solo eso; el programa hace lo mismo, y la segunda vez no hay nada que cambiar.
+#[test]
+fn pacto_mejora() {
+    let (d, bin) = compila("orden");
+    let d = d.join("mejora");
+    let _ = std::fs::remove_dir_all(&d);
+    std::fs::create_dir_all(d.join("dentro/target")).unwrap();
+    let suyo = |cual: &str| std::fs::read_to_string(repo().join("compilador/pacto/tests/mejora").join(cual)).unwrap();
+    let pon = |ruta: &str, t: &str| std::fs::write(d.join(ruta), t).unwrap();
+    let lee = |ruta: &str| std::fs::read_to_string(d.join(ruta)).unwrap();
+    let pacto = |ops: &[&str]| {
+        let o = Command::new(env!("CARGO_BIN_EXE_pacto")).args(ops).env("PACTO_ORDEN", &bin).current_dir(&d).output().unwrap();
+        (String::from_utf8(o.stdout).unwrap(), String::from_utf8(o.stderr).unwrap(), o.status.code())
+    };
+    let de = |a: &str, b: &str, c: i32| (a.to_string(), b.to_string(), Some(c));
+    let (antes, despues, dice) = (suyo("antes.pacto"), suyo("despues.pacto"), suyo("dice.txt"));
+    pon("antes.pacto", &antes);
+    let hace = pacto(&["run", "antes.pacto"]).0;
+    assert!(hace.lines().count() > 4, "{hace}");
+    assert_eq!(pacto(&["mejora", "--ver", "antes.pacto"]), de(&dice, "", 0));
+    assert_eq!(lee("antes.pacto"), antes);
+    assert_eq!(pacto(&["mejora", "antes.pacto"]), de(&dice, "", 0));
+    assert_eq!(lee("antes.pacto"), despues);
+    assert_eq!(pacto(&["run", "antes.pacto"]).0, hace);
+    assert_eq!(pacto(&["mejora", "antes.pacto"]), de("", "nada que mejorar\n", 0));
+    // Sin su formato, lo demás se queda como está. De una carpeta, los que no están en `target`; y uno con errores no se toca.
+    let feo = |x: &str| format!("module a\nfn f(l:ref List[U64])->Bool{{ {x} }}\nfn main(){{}}");
+    let bucle = feo("for x in l{ if x>3{ return true; } } false");
+    let roto = feo("for x in l{ if y>3{ return true; } } false");
+    for (r, t) in [("dentro/a.pacto", &bucle), ("dentro/target/b.pacto", &bucle), ("dentro/mal.pacto", &roto)] { pon(r, t); }
+    assert_eq!(pacto(&["mejora", "dentro"]),
+               de("dentro/a.pacto:2: any(x>3 for x in l)\n", "dentro/mal.pacto tiene errores: míralos con pacto check dentro/mal.pacto\n", 1));
+    assert_eq!((lee("dentro/a.pacto"), lee("dentro/target/b.pacto"), lee("dentro/mal.pacto")), (feo("any(x>3 for x in l)"), bucle, roto));
+    // Lo que se pide mal.
+    assert_eq!(pacto(&["mejora"]), de("", "Uso: pacto mejora [--ver] RUTA ...\n", 2));
+    assert_eq!(pacto(&["mejora", "--no"]).2, Some(2));
+    assert_eq!(pacto(&["mejora", "no_esta"]).2, Some(2));
+}
+
 /// `pacto prueba`: da con lo que falla, y con la entrada más corta; dice lo que no puede probar; y en el nivel 2 eso también es
 /// un fallo.
 #[test]

@@ -148,14 +148,12 @@ fn minuscula(b: U8) -> U8 { if b in 65..=90 { b + 32 } else { b } }
 /// Un trozo como texto, en minúsculas si se pide. "" si no es UTF-8.
 fn escrito(b: ref List[U8], de: U64, a: U64, en_pequeno: Bool) -> Text effects { alloc } {
     if not en_pequeno { return b[de..a].utf8().unwrap_or(""); }
-    let mut da: List[U8] = [];
-    for x in b[de..a] { da.push(minuscula(x)); }
+    let da: List[U8] = [minuscula(x) for x in b[de..a]];
     da.utf8().unwrap_or("")
 }
 
 fn en_minusculas(t: ref Text) -> Text effects { alloc } {
-    let mut da: List[U8] = [];
-    for b in t.bytes() { da.push(minuscula(b)); }
+    let da: List[U8] = [minuscula(b) for b in t.bytes()];
     da.utf8().unwrap_or("")
 }
 
