@@ -60,12 +60,12 @@ error[E0401] 'push' modifica 'm', que no es mutable
    |     if let Some(m) = c.motor { m.notas.push(1); }
    |                                       ^
   arreglo: para cambiar 'm' en su sitio, pon 'mut' delante de lo que mira el patrón: 'match mut …', 'if let … = mut …'
-error[E0401] 'm' mira algo prestado, y por ahí solo se lee: no puede ser mut
-  --> compilador/oro/saca-mal/cambia_dentro.pacto:51:21 (en main)
-   |     if let Some(mut m) = c.motor { m.vueltas = 1; }
-   |                     ^
-  arreglo: guarda una copia con .copy() y cámbiala
-  arreglo: para cambiar 'm' en su sitio, pon 'mut' delante de lo que mira el patrón: 'match mut …', 'if let … = mut …'
+error[E0501] 'c' ya se entregó (se movió) antes y no se puede volver a usar
+  --> compilador/oro/saca-mal/cambia_dentro.pacto:52:22 (en main)
+   |     if let Some(m) = c.motor { for mut x in m.notas { x = 1; } }
+   |                      ^
+  arreglo: un caso de un match se la quedó al entregar algo de lo que lleva dentro: con .copy() ahí, seguiría aquí
+  arreglo: si ese caso solo la cambia, pon 'mut' delante de lo que mira el patrón: 'match mut …', 'if let … = mut …'
 error[E0402] 'm' no es mutable: no vale con 'for mut'
   --> compilador/oro/saca-mal/cambia_dentro.pacto:52:46 (en main)
    |     if let Some(m) = c.motor { for mut x in m.notas { x = 1; } }

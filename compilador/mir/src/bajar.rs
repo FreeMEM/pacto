@@ -682,7 +682,7 @@ impl<'p> B<'p> {
                     None => Op::Const(Const::Unit),
                 }
             }
-            TK::Segun { subj, brazos, copia, mueve } => {
+            TK::Segun { subj, brazos, copia, mueve, toma } => {
                 let sl = self.lugar(subj);
                 let st = subj.ty.clone();
                 // Lo ligado se saca del temporal sin copiarlo; si al final no es un temporal, se copia (el tipado ya
@@ -691,12 +691,14 @@ impl<'p> B<'p> {
                 let copia = *copia || (*mueve && !mueve_de_verdad);
                 let r = (!matches!(ty, TN::Unit | TN::Never)).then(|| self.temp(ty.clone()));
                 let fin = self.nuevo_bloque();
-                for (p, cuerpo) in brazos {
+                for ((p, cuerpo), toma) in brazos.iter().zip(toma) {
                     let no = self.nuevo_bloque();
                     self.ambitos.push(vec![]);
-                    self.patron(p, &sl, &st, no, copia, mueve_de_verdad);
-                    if mueve_de_verdad {
-                        self.sacar_ligados(p, &sl, &st);
+                    self.patron(p, &sl, &st, no, copia, mueve_de_verdad || *toma);
+                    if mueve_de_verdad || *toma {
+                        // Lo que no se liga se libera ahí, y lo que se mira ya no se libera entero.
+                        self.soltar_resto(p, &sl, &st);
+                        self.deshacer(&sl);
                     }
                     let o = self.cola(cuerpo);
                     self.deja_rama(r, o, &ty, &cuerpo.ty);
@@ -1074,7 +1076,7 @@ impl<'p> B<'p> {
         match p {
             TPatron::Comodin => {}
             TPatron::Liga(id) if mueve => {
-                // La bandera se pone en `sacar_ligados`, cuando ya casó todo el patrón.
+                // La bandera se pone en `soltar_resto`, cuando ya casó todo el patrón.
                 self.emit(Instr::Asigna(Lugar::de(*id), Valor::Usa(Op::Lugar(l.clone()))));
             }
             TPatron::Liga(id) => {
@@ -1143,15 +1145,7 @@ impl<'p> B<'p> {
         Op::Lugar(Lugar::de(p))
     }
 
-    /// Tras casar un patrón que saca lo ligado de un temporal: lo ligado pasa a ser propio, lo que no se ligó se
-    /// libera ahí, y el temporal ya no se libera.
-    fn sacar_ligados(&mut self, p: &TPatron, sl: &Lugar, st: &TN) {
-        self.soltar_resto(p, sl, st);
-        if self.libera(st) {
-            self.emit(Instr::Bandera(sl.local, false));
-        }
-    }
-
+    /// Tras casar un patrón que saca lo que liga: eso pasa a ser propio, y lo que no se liga se libera ahí.
     fn soltar_resto(&mut self, p: &TPatron, l: &Lugar, t: &TN) {
         match p {
             TPatron::Liga(id) => {

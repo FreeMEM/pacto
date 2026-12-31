@@ -882,10 +882,12 @@ fn segun(b: mut Baja, n: U32) -> U32 effects { alloc } {
         let cuerpo = hijo(ref b, brazo, 1);
         let no = bloque_nuevo(mut b);
         abre_bloque(mut b);
-        patron(mut b, suyo, x, tipo(ref b, de), no, copia_lo_ligado, saca);
-        if saca {
+        let toma = saca or dato(ref b, brazo) == 1;
+        patron(mut b, suyo, x, tipo(ref b, de), no, copia_lo_ligado, toma);
+        if toma {
+            // Lo que no se liga se suelta ahí, y lo que se mira ya no se suelta entero.
             saca_lo_ligado(mut b, suyo, x, tipo(ref b, de));
-            marca_si(mut b, x, false);
+            deshace(mut b, x);
         }
         let y = cola(mut b, cuerpo);
         deja_rama(mut b, da, y, k, tipo(ref b, cuerpo));
@@ -968,7 +970,7 @@ fn hazla_propia(b: mut Baja, v: U32, k: U32) effects { alloc } {
     b.propias.push(v);
 }
 
-/// Ha encajado un patrón que saca lo ligado de un temporal: lo ligado pasa a ser propio y lo demás se suelta ahí.
+/// Ha encajado un patrón que saca lo que liga: lo ligado pasa a ser propio y lo demás se suelta ahí.
 fn saca_lo_ligado(b: mut Baja, n: U32, x: U32, k: U32) effects { alloc } {
     match que(ref b, n) {
         Que.PatronLiga => hazla_propia(mut b, suya(ref b, dato(ref b, n)), k),

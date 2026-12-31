@@ -10,11 +10,16 @@ error[E0401] 'm' mira algo prestado, y por ahí solo se lee: no puede ser mut
    | fn g(l: ref List[I64]) -> U64 effects { alloc } { let mut m = ref l; m.push(3); l.len() }
    |                                                   ^
   arreglo: guarda una copia con .copy() y cámbiala
-error[E0401] 'p' mira algo prestado, y por ahí solo se lee: no puede ser mut
-  --> compilador/oro/saca-mal/e0401_mut_prestado.pacto:7:28 (en main)
+error[E0501] 'q' ya se entregó (se movió) antes y no se puede volver a usar
+  --> compilador/oro/saca-mal/e0401_mut_prestado.pacto:7:60 (en main)
    |     match o { Some(q) => { let mut p = q; p.x = 2; c.print(q.x); }, None => {}, }
-   |                            ^
-  arreglo: guarda una copia con .copy() y cámbiala
+   |                                                            ^
+  arreglo: pasa 'ref q' en la llamada anterior si solo había que leerlo
+error[E0501] 'o' ya se entregó (se movió) antes y no se puede volver a usar
+  --> compilador/oro/saca-mal/e0401_mut_prestado.pacto:8:11 (en main)
+   |     match o { Some(q) => c.print(q.x), None => {}, }
+   |           ^
+  arreglo: un caso de un match se la quedó al entregar algo de lo que lleva dentro: con .copy() ahí, seguiría aquí
 error[E0401] 's' mira algo prestado, y por ahí solo se lee: no puede ser mut
   --> compilador/oro/saca-mal/e0401_mut_prestado.pacto:10:5 (en main)
    |     let mut s = ref r;

@@ -1,18 +1,23 @@
 --- stdout
 --- stderr
-error[E0506] esto es una vista o un préstamo de otra cosa (sin copia): para guardarlo hace falta una copia propia
-  --> compilador/oro/saca-mal/si_saca.pacto:15:42 (en main)
-   |     if let Que.T(x) = q { out.print(come(x)); }
-   |                                          ^
-  arreglo: escribe .copy() detrás para guardar una copia propia
 error[E0101] 'Que' no tiene la variante 'Z'
   --> compilador/oro/saca-mal/si_saca.pacto:16:12 (en main)
    |     if let Que.Z = q { out.print(1); }
    |            ^
+error[E0501] 'q' ya se entregó (se movió) antes y no se puede volver a usar
+  --> compilador/oro/saca-mal/si_saca.pacto:16:20 (en main)
+   |     if let Que.Z = q { out.print(1); }
+   |                    ^
+  arreglo: un caso de un match se la quedó al entregar algo de lo que lleva dentro: con .copy() ahí, seguiría aquí
 error[E0701] la variante 'B' tiene 1 valor(es) y el patrón 2
   --> compilador/oro/saca-mal/si_saca.pacto:17:12 (en main)
    |     if let Que.B(a, b) = q { out.print(a); }
    |            ^
+error[E0501] 'q' ya se entregó (se movió) antes y no se puede volver a usar
+  --> compilador/oro/saca-mal/si_saca.pacto:17:26 (en main)
+   |     if let Que.B(a, b) = q { out.print(a); }
+   |                          ^
+  arreglo: un caso de un match se la quedó al entregar algo de lo que lleva dentro: con .copy() ahí, seguiría aquí
 error[E0707] la variante 'Ok' es de Result, y lo que se mira es Option[U64]
   --> compilador/oro/saca-mal/si_saca.pacto:18:12 (en main)
    |     if let Ok(x) = l.pop() { out.print(x); }

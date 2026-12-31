@@ -225,10 +225,10 @@ impl Vuelca {
                     self.bloque(prof, b);
                 }
             }
-            TK::Segun { subj, brazos, .. } => {
+            TK::Segun { subj, brazos, toma, .. } => {
                 self.expr(prof, subj);
-                for (p, x) in brazos {
-                    self.en(prof, "brazo");
+                for ((p, x), toma) in brazos.iter().zip(toma) {
+                    self.en(prof, if *toma { "brazo toma" } else { "brazo" });
                     self.patron(prof + 1, p);
                     self.expr(prof + 1, x);
                 }

@@ -50,7 +50,7 @@ const VIGILADO: &str = "-fsanitize=address -g -mllvm -force-attribute=sanitize_a
 /// AddressSanitizer (con el buscador de fugas) no dice nada: cada recurso se cierra una vez y nada se lee de más.
 #[test]
 fn sin_fugas_ni_dobles_cierres() {
-    for p in ["tipos", "recursos", "genericos", "abrir", "bucles"] {
+    for p in ["tipos", "recursos", "genericos", "abrir", "bucles", "saca_de_match"] {
         let programa = format!("compilador/oro/externo/{p}.pacto");
         let bien = pacto(&["run", &programa], &[]);
         let o = pacto(&["run", &programa], &[("PACTO_CLANG", VIGILADO)]);

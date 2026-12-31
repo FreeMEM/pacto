@@ -33,6 +33,17 @@ pub type Var {
     origenes: List[U32],
     /// La liga un patrón, de algo que está en un lugar: con `mut` delante de ese lugar se podría cambiar.
     dentro: Bool,
+    /// La liga un patrón, de algo propio: si se entrega, ese brazo se queda lo que se mira. Cuál es, en `abiertos`.
+    saca: Option[U64],
+}
+
+/// Un brazo de un `match` sobre algo propio, mientras se comprueba.
+pub type Brazo {
+    /// La ficha donde se entrega lo que liga, la primera vez.
+    tomado: Option[U32],
+    /// Cuántos `break` y `continue` del bucle de fuera había antes de él.
+    van: U64,
+    vuelven: U64,
 }
 
 /// Una variable que se entrega, y dónde.
@@ -47,9 +58,11 @@ pub type Bucle {
     desde: U64,
     /// Las de fuera que se entregan dentro: es un error si después puede venir otra vuelta (E0504).
     entregadas: List[Entrega],
-    /// Lo que estaba entregado en algún `break` y en algún `continue`.
+    /// Lo que estaba entregado en algún `break` y en algún `continue`, y cuántos lleva de cada uno.
     salen: List[U32],
     siguen: List[U32],
+    van: U64,
+    vuelven: U64,
 }
 
 /// Una variante de una enumeración: los nombres y los tipos de lo que lleva.
@@ -127,9 +140,12 @@ pub type Donde {
     al_salir: Bool,
     lee_al_salir: List[Entrega],
     entrega: List[U32],
+    /// De las entregadas, las que se quedó un brazo de un `match`.
+    sacadas: List[U32],
     en_par: Bool,
     en_unsafe: Bool,
     bucles: List[Bucle],
+    abiertos: List[Brazo],
     /// Todas las variables que ha habido; las que se ven, de la más vieja a la última, y dónde empieza cada bloque en ellas.
     vars: List[Var],
     vivas: List[U32],
@@ -344,9 +360,11 @@ pub fn fuera() -> Donde {
         al_salir: false,
         lee_al_salir: [],
         entrega: [],
+        sacadas: [],
         en_par: false,
         en_unsafe: false,
         bucles: [],
+        abiertos: [],
         vars: [],
         vivas: [],
         bloques: [],

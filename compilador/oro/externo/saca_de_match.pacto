@@ -1,0 +1,51 @@
+module saca_de_match level 1
+
+// Un recurso no se copia: de una variable solo sale entregándolo. Se cierra una vez, lo saque un caso o no.
+extern "C" lib "prueba" {
+    type Caja drop caja_cierra;
+    fn caja_abre(v: I32) -> Option[Caja] effects { alloc };
+    fn caja_cierra(c: Caja) -> I32;
+    fn cajas_abiertas() -> I32;
+}
+
+enum Cosa {
+    Nada,
+    Una(c: Caja),
+    Dos(a: Caja, b: Caja),
+}
+
+fn abiertas() -> I32 effects { extern } { unsafe "solo lee un contador" { cajas_abiertas() } }
+
+fn abre(v: I32) -> Option[Caja] effects { extern, alloc } { unsafe "abre" { caja_abre(v) } }
+
+fn cierra(c: Caja) -> I32 effects { extern } { unsafe "cierra" { caja_cierra(c) } }
+
+fn de_una(o: Option[Caja]) -> I32 effects { extern } { match o { Some(c) => cierra(c), None => 0 } }
+
+fn junta(a: Option[Caja], b: Option[Caja]) -> Cosa effects { extern } {
+    let Some(a) = a else { return Cosa.Nada; };
+    let Some(b) = b else { return Cosa.Una(a); };
+    Cosa.Dos(a, b)
+}
+
+/// De dos, saca la segunda: la primera se cierra ahí.
+fn segunda(c: Cosa, deja: Bool) -> Option[Caja] effects { extern } {
+    match c {
+        Cosa.Dos(_, b) => { if deja { None } else { Some(b) } },
+        Cosa.Una(a) => Some(a),
+        Cosa.Nada => None,
+    }
+}
+
+/// Abre cajas y las saca de lo que las lleva.
+pub fn main(k: Key[Console]) -> () effects { extern, console.print, alloc } {
+    k.print(f"{de_una(abre(5)) == 0} {de_una(None)} {abiertas()}");
+    let dos = junta(abre(1), abre(2));
+    k.print(abiertas());
+    let b = segunda(dos, false);
+    k.print(f"{b.is_some()} {abiertas()}");
+    let nada = segunda(junta(abre(3), abre(4)), true);
+    k.print(f"{nada.is_some()} {abiertas()}");
+    let una = segunda(junta(abre(6), None), false);
+    k.print(f"{una.is_some()} {abiertas()}");
+}

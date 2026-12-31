@@ -294,7 +294,15 @@ fn guarda(c: mut Comprobador, n: U32) effects { alloc } {
     let es_array = array_de(mut c, pide) != 0;
     se_espera(mut c, valor, pide);
     // Una vista se puede guardar en una variable: la variable pasa a ser vista de lo mismo.
-    let vista = vista_de(mut c, valor);
+    let mut vista = vista_de(mut c, valor);
+    let cambia = c.l.arbol.nodos[n].dato == 1;
+    // Para cambiarla hace falta que sea propia: se saca de donde esté, si se puede. Un texto lleva su cabecera.
+    if cambia and forma(ref c, valor) == Forma.Variable {
+        if let Some(v) = propiedad.la_de(mut c, valor) {
+            let b = base_de(mut c, c.d.vars[v].tipo);
+            if c.d.vars[v].saca.is_some() and b != 0 and tipos.nombre(ref c.t, b) != c.t.s.texto { vista = None; }
+        }
+    }
     let antes = c.d.vale_ref;
     c.d.vale_ref = forma(ref c, valor) == Forma.Presta;
     if not es_array and es_rellena(mut c, valor) {
@@ -308,7 +316,6 @@ fn guarda(c: mut Comprobador, n: U32) effects { alloc } {
         literales(mut c, valor, pide, false);
         t = pide;
     }
-    let cambia = c.l.arbol.nodos[n].dato == 1;
     if cambia and t != 0 and tipos.nombre(ref c.t, t) == c.t.s.llave {
         mal(mut c, "E0303", "una llave no puede ser mutable", f);
     }
@@ -1350,6 +1357,7 @@ fn segun(c: mut Comprobador, n: U32, consume: Bool, vuelve: Bool) -> U32 effects
         origenes = propiedad.lo_que_mira(mut c, quien);
         es_lugar = not origenes.is_empty();
     }
+    let propia = if con_mut == 0 { propiedad.se_puede_sacar(mut c, quien) } else { None };
     let antes = c.d.idas.copy();
     let mut despues: List[U32] = [];
     let mut sigue = false;
@@ -1359,6 +1367,7 @@ fn segun(c: mut Comprobador, n: U32, consume: Bool, vuelve: Bool) -> U32 effects
         let p = hijo(ref c, brazo, 0);
         let x = hijo(ref c, brazo, 1);
         c.d.idas = antes.copy();
+        let abierto = if propia.is_some() { Some(propiedad.abre_brazo(mut c)) } else { None };
         abre(mut c);
         patron(mut c, p, suyo, false);
         if con_mut != 0 { propiedad.presta_dentro(mut c, con_mut, forma(ref c, x) == Forma.Bloque); }
@@ -1366,10 +1375,13 @@ fn segun(c: mut Comprobador, n: U32, consume: Bool, vuelve: Bool) -> U32 effects
             c.d.vars[c.d.vivas[v]].dentro = raiz(ref c, quien) != 0;
         }
         // Lo ligado de un lugar es un préstamo de ese lugar; lo de un temporal se mueve.
-        if es_lugar { for v in propiedad.del_bloque(ref c)..c.d.vivas.len() { presta(mut c, v, ref origenes); } }
+        if es_lugar {
+            for v in propiedad.del_bloque(ref c)..c.d.vivas.len() { presta(mut c, v, ref origenes, abierto); }
+        }
         let t = expresion(mut c, x, consume, vuelve);
         propiedad.apunta_lo_que_mira(mut c, brazo, x);
         cierra(mut c);
+        if let Some(v) = propia { propiedad.cierra_brazo(mut c, v, p, x); }
         if not sale(ref c, x) or sale(ref c, n) {
             propiedad.une(mut despues, ref c.d.idas);
             sigue = true;
@@ -1391,9 +1403,11 @@ fn segun(c: mut Comprobador, n: U32, consume: Bool, vuelve: Bool) -> U32 effects
 }
 
 /// La que está en el sitio `k` de las que se ven mira un trozo de otra cosa, si no se copia sola.
-fn presta(c: mut Comprobador, k: U64, origenes: ref List[U32]) effects { alloc } {
+fn presta(c: mut Comprobador, k: U64, origenes: ref List[U32], abierto: Option[U64]) effects { alloc } {
     let v = c.d.vivas[k];
-    if not se_copia(mut c, c.d.vars[v].tipo) { propiedad.mira_a(mut c, v, origenes.copy(), true); }
+    if se_copia(mut c, c.d.vars[v].tipo) { return; }
+    propiedad.mira_a(mut c, v, origenes.copy(), true);
+    c.d.vars[v].saca = abierto;
 }
 
 /// Lo que va a recorrer un `for mut`, o el lugar de un `let v = mut lugar` o de un `match mut lugar`: algo que se puede cambiar,
@@ -1556,7 +1570,7 @@ fn para(c: mut Comprobador, n: U32) -> U32 effects { alloc } {
     // La variable de un `for` sobre una lista es un préstamo de cada elemento, si no se copia solo.
     if fin == 0 and not cambia {
         let ultima = c.d.vivas.len() - 1;
-        presta(mut c, ultima, ref origenes);
+        presta(mut c, ultima, ref origenes, None);
     }
     let ya = c.d.recorridas.len();
     c.d.recorridas += recorridas;
