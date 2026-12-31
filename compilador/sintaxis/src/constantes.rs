@@ -9,6 +9,9 @@ use crate::formato::fmt_tipo;
 use crate::{Arreglo, Diag, Pos};
 use std::collections::HashMap;
 
+/// Los elementos que lleva un `Array` como mucho: los mismos que en la pila (`comprobar/src/tipos.rs`).
+pub const TOPE_DE_ARRAY: u64 = 65536;
+
 /// Las constantes ya calculadas, por su nombre completo.
 pub(crate) type Constantes = HashMap<String, Hecha>;
 
@@ -23,6 +26,8 @@ enum Vale {
     Dec(f64),
     Bool(bool),
     Texto(String),
+    /// Lo de un `Array`, cada uno ya en su tipo.
+    Lista(Vec<Vale>),
 }
 
 impl Vale {
@@ -32,7 +37,23 @@ impl Vale {
             Vale::Dec(_) => "un número con decimales",
             Vale::Bool(_) => "Bool",
             Vale::Texto(_) => "Text",
+            Vale::Lista(_) => "una lista",
         }
+    }
+
+    /// Como si se hubiera escrito en `pos`.
+    fn escrita(&self, pos: Pos) -> Expr {
+        let menos = |k| ExprK::Unary { op: "-", expr: Box::new(Expr { k, pos }) };
+        let k = match self {
+            Vale::Int(n) if *n < 0 => menos(ExprK::Int(-n)),
+            Vale::Int(n) => ExprK::Int(*n),
+            Vale::Dec(x) if x.is_sign_negative() => menos(ExprK::Float(-x)),
+            Vale::Dec(x) => ExprK::Float(*x),
+            Vale::Bool(b) => ExprK::Bool(*b),
+            Vale::Texto(s) => ExprK::Str(s.clone()),
+            Vale::Lista(v) => ExprK::List(v.iter().map(|x| x.escrita(pos)).collect()),
+        };
+        Expr { k, pos }
     }
 }
 
@@ -41,28 +62,20 @@ impl Hecha {
         if let Vale::Int(n) = self.vale { Some(n) } else { None }
     }
 
-    /// Como caso de un `match`, donde no hay decimales.
-    pub fn literal(&self) -> Option<Lit> {
+    /// Como caso de un `match`, donde no hay decimales ni listas: si no vale, por qué.
+    pub fn literal(&self) -> Result<Lit, &'static str> {
         match &self.vale {
-            Vale::Int(n) => Some(Lit::Int(*n)),
-            Vale::Dec(_) => None,
-            Vale::Bool(b) => Some(Lit::Bool(*b)),
-            Vale::Texto(s) => Some(Lit::Str(s.clone())),
+            Vale::Int(n) => Ok(Lit::Int(*n)),
+            Vale::Dec(_) => Err("lleva decimales"),
+            Vale::Bool(b) => Ok(Lit::Bool(*b)),
+            Vale::Texto(s) => Ok(Lit::Str(s.clone())),
+            Vale::Lista(_) => Err("es una lista"),
         }
     }
 
     /// Su valor, como si se hubiera escrito en `pos`.
     pub fn escrita(&self, pos: Pos) -> Expr {
-        let menos = |k| ExprK::Unary { op: "-", expr: Box::new(Expr { k, pos }) };
-        let k = match &self.vale {
-            Vale::Int(n) if *n < 0 => menos(ExprK::Int(-n)),
-            Vale::Int(n) => ExprK::Int(*n),
-            Vale::Dec(x) if x.is_sign_negative() => menos(ExprK::Float(-x)),
-            Vale::Dec(x) => ExprK::Float(*x),
-            Vale::Bool(b) => ExprK::Bool(*b),
-            Vale::Texto(s) => ExprK::Str(s.clone()),
-        };
-        Expr { k, pos }
+        self.vale.escrita(pos)
     }
 }
 
@@ -80,8 +93,8 @@ struct Calcula<'a> {
     errores: &'a mut Vec<Diag>,
 }
 
-/// Calcula las constantes, cada una con su nombre completo y si los que usa están bien: si no, ya está dicho. De dos que se llaman igual vale la primera: que están
-/// repetidas lo dice el comprobador.
+/// Calcula las constantes, cada una con su nombre completo y si los que usa están bien: si no, ya está dicho. De dos que
+/// se llaman igual vale la primera: que están repetidas lo dice el comprobador.
 pub(crate) fn calcula(todas: Vec<(String, Constante, bool)>, errores: &mut Vec<Diag>) -> Constantes {
     let mut c = Calcula { suyas: HashMap::new(), van: HashMap::new(), errores };
     let mut orden = Vec::new();
@@ -110,6 +123,11 @@ fn rango(tipo: &str) -> Option<(i128, i128)> {
     }
 }
 
+/// Si lo que hay dentro de un `Array` puede ser constante, o una constante suelta que no sea un texto.
+fn es_suelto(t: &Tipo) -> bool {
+    t.args.is_empty() && (rango(&t.nombre).is_some() || ["F32", "F64", "Bool"].contains(&t.nombre.as_str()))
+}
+
 impl Calcula<'_> {
     fn mal(&mut self, codigo: &'static str, tipo: &'static str, msg: String, pos: Pos) {
         self.errores.push(Diag::nuevo(codigo, tipo, msg, pos));
@@ -128,24 +146,80 @@ impl Calcula<'_> {
         }
         self.van.insert(n.to_string(), Va::Dentro);
         let c = self.suyas[n].clone();
-        let t = c.tipo.nombre.as_str();
-        let v = if c.tipo.args.is_empty() && (rango(t).is_some() || ["F32", "F64", "Bool", "Text"].contains(&t)) {
-            self.vale(&c.valor).and_then(|(v, escrito)| self.en_su_tipo(n, &c, v, escrito))
+        let quien = format!("'{n}'");
+        let v = if es_suelto(&c.tipo) || c.tipo.nombre == "Text" && c.tipo.args.is_empty() {
+            self.vale(&c.valor).and_then(|(v, escrito)| self.en_su_tipo(&quien, &c.tipo.nombre, v, escrito, c.valor.pos))
+        } else if c.tipo.nombre == "Array" && c.tipo.args.first().is_none_or(es_suelto) {
+            self.tamano(n, &c.tipo).and_then(|n| self.tabla(&quien, &c.tipo.args[0].nombre, n, &c.valor))
         } else {
-            self.mal("E0713", "valor_de_constante", format!("una constante es un número, un Bool o un Text, y {} no lo es", fmt_tipo(&c.tipo)), c.tipo.pos);
+            let a = match (&c.tipo.args[..], &c.valor.k) {
+                ([t], ExprK::List(v)) if c.tipo.nombre == "List" && es_suelto(t) && !v.is_empty() => {
+                    vec![Arreglo::nuevo("usar_array", format!("escribe Array[{}, {}]", t.nombre, v.len()))]
+                }
+                _ => vec![],
+            };
+            let msg = format!("una constante es un número, un Bool, un Text o un Array de números o de Bool, y {} no lo es", fmt_tipo(&c.tipo));
+            self.errores.push(Diag::nuevo("E0713", "valor_de_constante", msg, c.tipo.pos).con(a));
             None
         };
         self.van.insert(n.to_string(), Va::Vale(v.clone()));
         v
     }
 
-    /// Lo que vale, en el tipo que se le ha escrito.
-    fn en_su_tipo(&mut self, n: &str, c: &Constante, v: Vale, escrito: bool) -> Option<Vale> {
-        let t = c.tipo.nombre.as_str();
+    /// Cuántos lleva la constante `n`, un `Array`. Su tamaño puede ser otra constante: en su tipo pasa a ser un número.
+    fn tamano(&mut self, n: &str, tipo: &Tipo) -> Option<usize> {
+        let tam = match &tipo.args[..] {
+            [_, t] if t.args.is_empty() && self.suyas.contains_key(&t.nombre) => match self.de(&t.nombre)? {
+                Vale::Int(x) => u64::try_from(x).ok(),
+                _ => None,
+            },
+            [_, t] if t.args.is_empty() => t.nombre.parse().ok(),
+            _ => None,
+        };
+        let Some(tam) = tam.filter(|x| *x > 0) else {
+            self.mal("E0702", "tipo_desconocido", "Array lleva un tipo y un tamaño, un número mayor que 0: Array[U64, 16]".into(), tipo.pos);
+            return None;
+        };
+        if tam > TOPE_DE_ARRAY {
+            self.mal("E0702", "tipo_desconocido", format!("un Array lleva como mucho {TOPE_DE_ARRAY} elementos, no {tam}"), tipo.pos);
+            return None;
+        }
+        if let Some(c) = self.suyas.get_mut(n) {
+            c.tipo.args[1].nombre = tam.to_string();
+        }
+        Some(tam as usize)
+    }
+
+    /// Los `n` elementos de un `Array`, escritos o de otra constante, cada uno en su tipo.
+    fn tabla(&mut self, quien: &str, t: &str, n: usize, e: &Expr) -> Option<Vale> {
+        let llegan: Vec<(Option<(Vale, bool)>, Pos)> = match &e.k {
+            ExprK::List(v) => v.iter().map(|x| (self.vale(x), x.pos)).collect(),
+            _ => match self.vale(e)?.0 {
+                Vale::Lista(v) => v.into_iter().map(|x| (Some((x, false)), e.pos)).collect(),
+                v => {
+                    self.mal("E0707", "tipos_incompatibles", format!("{quien}: se esperaba Array[{t}, {n}] y llega {}", v.clase()), e.pos);
+                    return None;
+                }
+            },
+        };
+        let hay = llegan.len();
+        let mut da = Vec::with_capacity(hay);
+        for (x, pos) in llegan {
+            da.extend(x.and_then(|(v, escrito)| self.en_su_tipo("el elemento", t, v, escrito, pos)));
+        }
+        if hay != n {
+            self.mal("E0707", "tipos_incompatibles", format!("este Array lleva {n} elementos y la lista tiene {hay}"), e.pos);
+            return None;
+        }
+        (da.len() == n).then_some(Vale::Lista(da))
+    }
+
+    /// Lo que vale, en el tipo `t`, el que se le ha escrito.
+    fn en_su_tipo(&mut self, quien: &str, t: &str, v: Vale, escrito: bool, pos: Pos) -> Option<Vale> {
         match v {
             Vale::Int(x) if let Some((menor, mayor)) = rango(t) => {
                 if x < menor || x > mayor {
-                    self.mal("E0707", "tipos_incompatibles", format!("{x} no cabe en {t} ({menor}..{mayor})"), c.valor.pos);
+                    self.mal("E0707", "tipos_incompatibles", format!("{x} no cabe en {t} ({menor}..{mayor})"), pos);
                     return None;
                 }
                 Some(Vale::Int(x))
@@ -156,7 +230,7 @@ impl Calcula<'_> {
             Vale::Dec(x) if t == "F32" => {
                 let x = x as f32 as f64;
                 if x.is_infinite() {
-                    self.mal("E0707", "tipos_incompatibles", "no cabe en F32".into(), c.valor.pos);
+                    self.mal("E0707", "tipos_incompatibles", "no cabe en F32".into(), pos);
                     return None;
                 }
                 Some(Vale::Dec(x))
@@ -164,7 +238,7 @@ impl Calcula<'_> {
             Vale::Bool(_) if t == "Bool" => Some(v),
             Vale::Texto(_) if t == "Text" => Some(v),
             _ => {
-                self.mal("E0707", "tipos_incompatibles", format!("'{n}': se esperaba {t} y llega {}", v.clase()), c.valor.pos);
+                self.mal("E0707", "tipos_incompatibles", format!("{quien}: se esperaba {t} y llega {}", v.clase()), pos);
                 None
             }
         }
@@ -196,6 +270,10 @@ impl Calcula<'_> {
             ExprK::Float(x) => Some((Vale::Dec(*x), true)),
             ExprK::Str(s) => Some((Vale::Texto(s.clone()), true)),
             ExprK::Bool(b) => Some((Vale::Bool(*b), true)),
+            ExprK::List(v) => {
+                let v: Vec<Option<(Vale, bool)>> = v.iter().map(|x| self.vale(x)).collect();
+                Some((Vale::Lista(v.into_iter().map(|x| x.map(|x| x.0)).collect::<Option<_>>()?), false))
+            }
             ExprK::Var(n) if self.suyas.contains_key(n) => self.de(n).map(|v| (v, false)),
             ExprK::Var(n) => {
                 self.mal("E0101", "nombre_no_definido", format!("'{n}' no es una constante"), e.pos);

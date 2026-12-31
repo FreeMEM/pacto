@@ -85,6 +85,8 @@ pub struct Interprete<'p> {
     records: HashMap<String, &'p Registro>,
     refined: HashMap<String, &'p Refinado>,
     enums: Vec<String>,
+    /// Las constantes que son una tabla, ya hechas.
+    ctes: HashMap<String, Valor>,
     contracts: bool,
     fn_stack: Vec<String>,
     /// Si `print_error` va a la salida de errores de verdad. Si no, sale con lo demás, como en la traza.
@@ -167,6 +169,7 @@ impl<'p> Interprete<'p> {
             records,
             refined,
             enums,
+            ctes: HashMap::new(),
             contracts: prog.nivel >= 1,
             fn_stack: vec![],
             eventos: vec![],
@@ -531,8 +534,34 @@ impl<'p> Interprete<'p> {
                 self.cabe(&b, i, e.pos)?;
                 Ok(Lugar::Indice(Box::new(b), i, e.pos))
             }
+            ExprK::Cte { nombre, tipo, valor } => Ok(Lugar::Celda(celda(self.cte(nombre, tipo, valor)))),
             _ => Ok(Lugar::Celda(celda(self.eval(e, env)?))),
         }
+    }
+
+    /// Lo que vale una constante: sus números ya son de su tipo. Una tabla se hace una vez: quien solo la mira ve esa misma.
+    fn cte(&mut self, nombre: &str, tipo: &Tipo, valor: &Expr) -> Valor {
+        fn suelta(e: &Expr, f32_: bool) -> Valor {
+            match &e.k {
+                ExprK::Int(n) => Valor::Int(*n),
+                ExprK::Float(x) => Valor::Float(*x, f32_),
+                ExprK::Str(s) => Valor::Str(s.clone()),
+                ExprK::Bool(b) => Valor::Bool(*b),
+                ExprK::Unary { expr, .. } => match suelta(expr, f32_) {
+                    Valor::Int(n) => Valor::Int(-n),
+                    Valor::Float(x, f) => Valor::Float(-x, f),
+                    v => v,
+                },
+                _ => Valor::Unit,
+            }
+        }
+        let ExprK::List(v) = &valor.k else { return suelta(valor, tipo.nombre == "F32") };
+        if let Some(ya) = self.ctes.get(nombre) {
+            return ya.clone();
+        }
+        let da = lista(v.iter().map(|x| suelta(x, tipo.args[0].nombre == "F32")).collect());
+        self.ctes.insert(nombre.to_string(), da.clone());
+        da
     }
 
     fn eval_block(&mut self, b: &Bloque, env: &mut Vec<Marco>) -> R<Valor> {
@@ -717,11 +746,10 @@ impl<'p> Interprete<'p> {
             ExprK::Str(s) => Ok(Valor::Str(s.clone())),
             ExprK::Bool(b) => Ok(Valor::Bool(*b)),
             ExprK::Unit => Ok(Valor::Unit),
-            // Su número ya es de su tipo.
-            ExprK::Cte { tipo, valor, .. } => match (&valor.k, self.eval_k(valor, env)?) {
-                (_, Valor::Float(x, _)) => Ok(Valor::Float(x, tipo.nombre == "F32")),
-                (_, v) => Ok(v),
-            },
+            ExprK::Cte { nombre, tipo, valor } => Ok(match self.cte(nombre, tipo, valor) {
+                v @ Valor::List(_) => v.copia(),
+                v => v,
+            }),
             ExprK::Var(n) => {
                 if n == "None" {
                     return Ok(none());
@@ -1147,7 +1175,7 @@ impl<'p> Interprete<'p> {
                 let b = b.clone();
                 return self.constructor(&b, n, args, env);
             }
-        let lugar = if matches!(recv.k, ExprK::Var(_) | ExprK::Field { .. } | ExprK::Index { .. }) {
+        let lugar = if matches!(recv.k, ExprK::Var(_) | ExprK::Field { .. } | ExprK::Index { .. } | ExprK::Cte { .. }) {
             self.place(recv, env)?
         } else {
             Lugar::Celda(celda(self.eval(recv, env)?))
