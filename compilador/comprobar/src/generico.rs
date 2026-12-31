@@ -311,10 +311,12 @@ impl<'a> Comprobador<'a> {
             }
             return;
         }
+        let debajo = self.base_of(t);
+        let Some(x) = &debajo else { return };
         // Cada parte de `e`, con el tipo que se escribió en su sitio y los parámetros que lleva.
         let mut partes: Vec<(&Expr, T)> = Vec::new();
         let mut params = self.params_de(&x.name);
-        let mut sol = self.solucion_de(t);
+        let mut sol = self.solucion_de(&debajo);
         let variantes = |c: &Self, en: &Expr, v: &str, args: &'_ [Arg]| -> Vec<T> {
             let ExprK::Var(en) = &en.k else { return vec![] };
             let vs = if *en == x.name { c.enums.get(en) } else { None };

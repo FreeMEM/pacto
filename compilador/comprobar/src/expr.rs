@@ -215,7 +215,7 @@ impl<'a> Comprobador<'a> {
                     self.err("E0705", "interrogacion", "'?' solo se usa en funciones que devuelven Option o Result", e.pos);
                 }
                 let t = fijar_dentro(self.expr(x, true, false));
-                match &t {
+                match &self.base_of(&t) {
                     Some(tt) if es_or(&tt.name) => {
                         if tt.name != ret && es_or(&ret) {
                             self.err("E0705", "interrogacion", format!("'?' sobre {} dentro de una función que devuelve {ret}", tt.name), e.pos);
@@ -278,6 +278,11 @@ impl<'a> Comprobador<'a> {
                             Some(v) if !matches!(self.base_of(&v.ty), Some(x) if x.name == "List" || x.name == "Array") => {
                                 self.err("E0707", "tipos_incompatibles", format!("with mut lleva listas, y '{n}' es {}", rep(&v.ty)), *npos);
                             }
+                            // Su condición se miraría a medio llenar, y desde varios hilos.
+                            Some(v) if self.base_of(&v.ty) != v.ty => {
+                                self.err_con("E0707", "tipos_incompatibles", format!("with mut lleva listas sin condición, y '{n}' es {}", rep(&v.ty)), *npos,
+                                             vec![Arreglo::nuevo("condicion_al_final", format!("llena una variable de tipo {} y dale la condición después: {}(variable)", rep(&self.base_of(&v.ty)), rep(&v.ty)))]);
+                            }
                             Some(_) => {}
                         }
                     }
@@ -305,11 +310,12 @@ impl<'a> Comprobador<'a> {
                         Some(ty("I64"))
                     };
                 } else {
-                    if matches!(&st, Some(x) if x.name != "List" && x.name != "Array") {
+                    let b = self.base_of(&st);
+                    if matches!(&b, Some(x) if x.name != "List" && x.name != "Array") {
                         self.err("E0707", "tipos_incompatibles",
                                  format!("for recorre una lista o un rango a..b, y esto es {}", rep(&st)), inicio.pos);
                     }
-                    el = elem(&st);
+                    el = elem(&b);
                 }
                 let suelta = Self::root_var(inicio).is_none() && self.vista_de(inicio).is_none();
                 let recorridas = if fin.is_some() {
@@ -546,11 +552,12 @@ impl<'a> Comprobador<'a> {
         let it = self.expr(idx, false, false);
         self.ctx().miradas.truncate(n);
         self.expect_type(&Some(ty("U64")), &it, idx.pos, "el índice");
-        if matches!(bt, Some(x) if x.name != "List" && x.name != "Array") {
+        let b = self.base_of(bt);
+        if matches!(&b, Some(x) if x.name != "List" && x.name != "Array") {
             self.err("E0707", "tipos_incompatibles", format!("solo las listas se indexan con [ ] y esto es {}", rep(bt)), pos);
             return None;
         }
-        elem(bt)
+        elem(&b)
     }
 
     /// `l[a..b]`: una lista nueva con los elementos de `l` desde `a` hasta antes de `b`, copiados sin reservar para ellos.
@@ -650,9 +657,9 @@ impl<'a> Comprobador<'a> {
         let n = self.ctx().miradas.len();
         for (fname, fe, _) in campos {
             // Un campo Array se escribe como en un `let`: una lista de N elementos o `Array.fill(v)`.
-            let ann = rec.campos.iter().find(|c| &c.nombre == fname).map(|c| &c.tipo).filter(|t| t.nombre == "Array");
+            let ann = rec.campos.iter().find(|c| &c.nombre == fname).and_then(|c| self.es_array(&Some(from_node(&c.tipo))));
             let t = match (&fe.k, ann) {
-                (ExprK::List(items), Some(a)) => self.literal_array(items, &from_node(a), fe.pos),
+                (ExprK::List(items), Some(a)) => self.literal_array(items, &a, fe.pos),
                 _ => self.expr(fe, true, false),
             };
             self.mira_valor(fe, &t);
@@ -800,8 +807,12 @@ impl<'a> Comprobador<'a> {
                 self.err("E0701", "aridad", format!("{name}(...) lleva un valor"), pos);
                 return None;
             }
-            let t = self.expr(&args[0].expr, true, false);
-            self.expect_type(&Some(from_node(&r.base)), &t, args[0].pos, &format!("'{name}'"));
+            let base = Some(from_node(&r.base));
+            let t = match (&args[0].expr.k, self.es_array(&base)) {
+                (ExprK::List(items), Some(a)) => self.literal_array(items, &a, args[0].pos),
+                _ => self.expr(&args[0].expr, true, false),
+            };
+            self.expect_type(&base, &t, args[0].pos, &format!("'{name}'"));
             return Some(ty(name));
         }
         let Some(f) = self.fns.get(name).copied() else {
@@ -876,6 +887,11 @@ impl<'a> Comprobador<'a> {
     }
 
     /// `[a, b, ...]` como valor de un `Array[T, N]`: N elementos de tipo T.
+    /// El `Array` que es un tipo, o el que hay debajo de su condición.
+    pub(crate) fn es_array(&self, t: &T) -> Option<Ty> {
+        self.base_of(t).filter(|b| b.name == "Array")
+    }
+
     pub(crate) fn literal_array(&mut self, items: &[Expr], ann: &Ty, pos: Pos) -> T {
         let el = ann.args.first().cloned().flatten();
         let tam = ann.args.get(1).cloned().flatten().map(|a| a.name);

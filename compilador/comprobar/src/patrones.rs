@@ -72,7 +72,8 @@ impl<'a> Comprobador<'a> {
                              format!("'{nombre}' no es una variante conocida; escribe Enumeracion.{nombre}"), p.pos);
                     return;
                 }
-                let Some(fields) = self.variant_fields(enumeracion.as_deref(), nombre, t) else {
+                let b = self.base_of(t);
+                let Some(fields) = self.variant_fields(enumeracion.as_deref(), nombre, &b) else {
                     let en = enumeracion.clone().unwrap_or("None".into());
                     self.err("E0101", "nombre_no_definido", format!("'{en}' no tiene la variante '{nombre}'"), p.pos);
                     return;
@@ -86,7 +87,7 @@ impl<'a> Comprobador<'a> {
                     None if nombre == "Some" || nombre == "None" => "Option",
                     None => "Result",
                 };
-                if t.as_ref().is_some_and(|x| x.name != suyo) {
+                if b.as_ref().is_some_and(|x| x.name != suyo) {
                     self.patron_ajeno(&format!("la variante '{nombre}' es de {suyo}"), t, p.pos);
                 }
                 for (sp, ft) in subs.iter().zip(&fields) {

@@ -67,7 +67,7 @@ impl<'a> Comprobador<'a> {
             }
             ExprK::Index { base, idx } => {
                 let t = self.sitio(base, a_medias);
-                if a_medias { elem(&t) } else { self.elemento_de(base, &t, idx, e.pos) }
+                if a_medias { elem(&self.base_of(&t)) } else { self.elemento_de(base, &t, idx, e.pos) }
             }
             _ => None,
         }
