@@ -231,7 +231,6 @@ fn raiz_f14() -> PathBuf {
 /// Los casos que difieren a propósito, con su motivo.
 const DISTINTOS_A_PROPOSITO: &[(&str, &str)] = &[
     ("fallos/f16_bucle_sin_fin.pacto (run)", "R0010: el ejecutable nativo no tiene plazo (como `pacto run` sin --limite)"),
-    ("compilador/oro/extra/enteros_borde.pacto (run)", "intermedio que sale del tipo: el código compilado lo comprueba en U64, no en los enteros de 64 bits"),
 ];
 
 #[test]
@@ -279,9 +278,53 @@ fn fallos_en_ejecucion_como_el_interprete() {
     assert!(fallos.is_empty(), "{}", fallos.join("\n"));
 }
 
-/// Una trampa de enteros por programa. El código compilado comprueba cada operación en su tipo; el intérprete 0.1
-/// solo en las fronteras (aquí `let y = x - 1` no tiene ninguna, así que sigue): es la diferencia documentada de
-/// F2, y solo la división por cero se compara también con el intérprete.
+/// Los programas de `arbol/para.txt` paran, o no, en el mismo sitio y por lo mismo interpretados que compilados: un número que no
+/// cabe en su tipo, o que no cumple su condición, en cada sitio donde puede llegar.
+#[test]
+fn para_donde_para_lo_compilado() {
+    let programas: Vec<&str> = include_str!("arbol/para.txt").lines().collect();
+    let siguiente = std::sync::atomic::AtomicUsize::new(0);
+    let mal = std::sync::Mutex::new(Vec::new());
+    let paran = std::sync::atomic::AtomicUsize::new(0);
+    let dir = scratch().join("para");
+    std::fs::create_dir_all(&dir).unwrap();
+    let hace = || loop {
+        let k = siguiente.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        let Some(l) = programas.get(k) else { return };
+        let (f, bin) = (dir.join(format!("p{k}.pacto")), dir.join(format!("p{k}")));
+        std::fs::write(&f, format!("module p{k}\n{}\n", l.replace('⏎', "\n"))).unwrap();
+        let pacto = |args: &[&str]| Command::new(env!("CARGO_BIN_EXE_pacto")).args(args).env("PACTO_RT", biblioteca()).output().unwrap();
+        let ruta = f.to_str().unwrap();
+        let c = pacto(&["build", ruta, "-o", bin.to_str().unwrap()]);
+        // Lo que dice `build` y, si compila, lo que hace el programa: es lo que dice `run`.
+        let (mut err, mut out, mut codigo) = (c.stderr, c.stdout, c.status.code());
+        if codigo == Some(0) {
+            let o = ejecutar(&bin, &[], b"", &[]);
+            err.extend(o.stderr);
+            out = o.stdout;
+            codigo = o.status.code();
+        }
+        if codigo == Some(3) {
+            paran.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        }
+        let i = pacto(&["run", ruta]);
+        if (&i.stdout, &i.stderr, i.status.code()) != (&out, &err, codigo) {
+            let texto = |b: &[u8]| String::from_utf8_lossy(b).into_owned();
+            mal.lock().unwrap().push(format!("{l}\n--- interpretado, código {:?}\n{}{}--- compilado, código {codigo:?}\n{}{}",
+                i.status.code(), texto(&i.stdout), texto(&i.stderr), texto(&out), texto(&err)));
+        }
+    };
+    std::thread::scope(|s| {
+        for _ in 0..std::thread::available_parallelism().map_or(4, |n| n.get().min(8)) {
+            s.spawn(hace);
+        }
+    });
+    let mal = mal.into_inner().unwrap();
+    assert!(mal.is_empty(), "{} de {}:\n{}", mal.len(), programas.len(), mal.join("\n\n"));
+    assert!(paran.into_inner() > 50, "casi ninguno para: la prueba no mira nada");
+}
+
+/// Una trampa de enteros por programa: compilado e interpretado, cada operación se comprueba en su tipo.
 #[test]
 fn trampas_de_enteros() {
     let casos = [
@@ -308,7 +351,7 @@ fn trampas_de_enteros() {
         }
         let interprete = Command::new(env!("CARGO_BIN_EXE_pacto")).arg("run").arg(&f).output().unwrap();
         let ip = String::from_utf8_lossy(&interprete.stderr).lines().next().unwrap_or("").to_string();
-        if codigo == "R0005" && ip != quiero {
+        if ip != quiero {
             mal.push(format!("{cuerpo}\n  el intérprete dice {ip:?}"));
         }
     }

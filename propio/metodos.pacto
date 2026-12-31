@@ -15,15 +15,11 @@ pub type Mal {
     mensaje: Text,
 }
 
-/// Un número que no cabe. `tipo`: `enteros.cualquiera()` si no se sabe cuál es.
+/// Un número que no cabe en su tipo.
 pub fn desborda(cual: Text, tipo: U32) -> Mal effects { alloc } {
-    let de = if tipo == enteros.cualquiera() {
-        "de los enteros de 64 bits"
-    } else {
-        let todos = enteros.tipos();
-        f"del rango de {todos[tipo]} ({enteros.rango(tipo)})"
-    };
-    Mal { codigo: "R0003", tipo: "desbordamiento", mensaje: f"desbordamiento: {cual} se sale {de}" }
+    let todos = enteros.tipos();
+    let como = f"desbordamiento: {cual} se sale del rango de {todos[tipo]} ({enteros.rango(tipo)})";
+    Mal { codigo: "R0003", tipo: "desbordamiento", mensaje: como }
 }
 
 /// Lo que no debería pasar en un programa sin errores.

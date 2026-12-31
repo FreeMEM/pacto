@@ -448,7 +448,8 @@ impl<'p> B<'p> {
                 let mut convs = Vec::new();
                 for (k, x) in args.iter().enumerate() {
                     a.push(match (x.modo, &x.e.k) {
-                        (Modo::Own, TK::Conv(inner)) => {
+                        // `f(Poco(12))` ya se mira aquí: solo espera lo que se da tal cual.
+                        (Modo::Own, TK::Conv(inner)) if x.e.pos == e.pos => {
                             convs.push((k, inner.ty.clone(), x.e.ty.clone(), x.e.pos));
                             ArgM::Valor(self.tomar(inner))
                         }

@@ -10,8 +10,6 @@ pub struct Programa {
     /// Los `use` de la cabecera, en orden.
     pub usos: Vec<Uso>,
     pub items: Vec<Item>,
-    /// Si en algún sitio hay un `Array.fill`: cuántos elementos pone solo lo dicen los tipos.
-    pub rellena: bool,
     pub pos: Pos,
 }
 
