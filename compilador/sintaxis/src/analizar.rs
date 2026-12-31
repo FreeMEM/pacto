@@ -962,6 +962,19 @@ impl Parser {
     }
 
     fn patron(&mut self) -> R<Patron> {
+        let primero = self.un_patron()?;
+        if !self.at_p("|") {
+            return Ok(primero);
+        }
+        let pos = primero.pos;
+        let mut varios = vec![primero];
+        while self.eat_p("|").is_some() {
+            varios.push(self.un_patron()?);
+        }
+        Ok(Patron { k: PatronK::Varios(varios), pos })
+    }
+
+    fn un_patron(&mut self) -> R<Patron> {
         let pos = self.cur().pos;
         let lit = match &self.cur().tk {
             Tk::Int(n) => Some(Lit::Int(*n)),

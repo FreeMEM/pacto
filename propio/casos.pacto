@@ -13,8 +13,21 @@ type Caso {
     lleva: U64,
 }
 
+/// Apunta los patrones sueltos: los de `a | b`, uno a uno.
+fn sueltos(c: ref Comprobador, p: U32, da: mut List[U32]) effects { alloc } {
+    if forma(ref c, p) != Forma.PatronVarios {
+        da.push(p);
+        return;
+    }
+    for k in 0..cuantos(ref c, p) { sueltos(ref c, hijo(ref c, p, k), mut da); }
+}
+
 /// Si un patrón vale para todo.
 fn para_todo(c: ref Comprobador, p: U32) -> Bool {
+    if forma(ref c, p) == Forma.PatronVarios {
+        for k in 0..cuantos(ref c, p) { if para_todo(ref c, hijo(ref c, p, k)) { return true; } }
+        return false;
+    }
     forma(ref c, p) == Forma.PatronComodin or forma(ref c, p) == Forma.PatronNombre
 }
 
@@ -67,11 +80,13 @@ fn entre_cuales(c: mut Comprobador, pats: ref List[U32], como: mut Text) -> Opti
 /// Apunta los casos que no cubren unos patrones. Se escriben detrás de `delante`, que deja sin cerrar `abiertos` paréntesis.
 fn faltan(
     c: mut Comprobador,
-    pats: ref List[U32],
+    juntos: ref List[U32],
     delante: ref Text,
     abiertos: U64,
     da: mut List[Text],
 ) effects { alloc } {
+    let mut pats: List[U32] = [];
+    for p in juntos { sueltos(ref c, p, mut pats); }
     let mut con_variante: List[U32] = [];
     let mut literales: U64 = 0;
     let mut logicos: List[Text] = [];

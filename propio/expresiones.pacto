@@ -253,8 +253,7 @@ fn tira(c: mut Comprobador, n: U32) effects { alloc } {
         },
         Forma.Segun => { for k in 1..cuantos(ref c, n) { colas.push(hijo(ref c, hijo(ref c, n, k), 1)); } },
         Forma.Bloque => colas.push(vale(ref c, n)),
-        Forma.Inseguro => colas.push(vale(ref c, hijo(ref c, n, 1))),
-        Forma.Mientras => colas.push(vale(ref c, hijo(ref c, n, 1))),
+        Forma.Inseguro | Forma.Mientras => colas.push(vale(ref c, hijo(ref c, n, 1))),
         Forma.Para => colas.push(vale(ref c, hijo(ref c, n, 2))),
         _ => { return; },
     }
@@ -777,8 +776,7 @@ fn da(c: mut Comprobador, n: U32, consume: Bool, vuelve: Bool) -> U32 effects { 
         Forma.Intenta => intenta(mut c, n),
         Forma.RegistroDado => registro_dado(mut c, n),
         Forma.Llamada => llamada(mut c, n),
-        Forma.Metodo => metodo(mut c, n),
-        Forma.EnTexto => metodo(mut c, n),
+        Forma.Metodo | Forma.EnTexto => metodo(mut c, n),
         Forma.Si => si(mut c, n, consume, vuelve),
         Forma.Segun => segun(mut c, n, consume, vuelve),
         Forma.Mientras => {
@@ -1263,7 +1261,7 @@ fn segun(c: mut Comprobador, n: U32, consume: Bool, vuelve: Bool) -> U32 effects
         let x = hijo(ref c, brazo, 1);
         c.d.idas = antes.copy();
         abre(mut c);
-        patron(mut c, p, suyo);
+        patron(mut c, p, suyo, false);
         // Lo ligado de un lugar es un préstamo de ese lugar; lo de un temporal se mueve.
         if es_lugar { for v in propiedad.del_bloque(ref c)..c.d.vivas.len() { presta(mut c, v, ref origenes); } }
         let t = expresion(mut c, x, consume, vuelve);
@@ -1385,18 +1383,37 @@ fn para(c: mut Comprobador, n: U32) -> U32 effects { alloc } {
 
 // --- patrones ---
 
-fn patron(c: mut Comprobador, n: U32, t: U32) effects { alloc } {
+/// `entre`: si es uno de los de `a | b`, o va dentro.
+fn patron(c: mut Comprobador, n: U32, t: U32, entre: Bool) effects { alloc } {
     match forma(ref c, n) {
+        Forma.PatronVarios => {
+            for k in 0..cuantos(ref c, n) {
+                let x = hijo(ref c, n, k);
+                patron(mut c, x, t, true);
+            }
+        },
         Forma.PatronNombre => {
             let x = nombre_de(mut c, n);
+            if entre { nombre_entre_casos(mut c, texto(ref c, x), ficha(ref c, n)); }
             declara(mut c, x, false, 0, t);
         },
-        Forma.PatronVariante => patron_variante(mut c, n, t),
-        Forma.PatronEntero => patron_literal(mut c, n, t),
-        Forma.PatronTexto => patron_literal(mut c, n, t),
-        Forma.PatronLogico => patron_literal(mut c, n, t),
+        Forma.PatronVariante => patron_variante(mut c, n, t, entre),
+        Forma.PatronEntero | Forma.PatronTexto | Forma.PatronLogico => patron_literal(mut c, n, t),
         _ => {},
     }
+}
+
+/// E0602: un nombre en `a | b`: no todos los casos lo ligarían.
+fn nombre_entre_casos(c: mut Comprobador, como: Text, f: U32) effects { alloc } {
+    let mut arreglos = arregla("usar_comodin", f"pon '_' en lugar de '{como}'");
+    for x in arregla("separar_casos", "escribe un caso para cada patrón") { arreglos.push(x.copy()); }
+    mal_con(
+        mut c,
+        "E0602",
+        f"'{como}' no puede ir aquí: con '|' no se da nombre a lo que lleva cada caso",
+        f,
+        arreglos,
+    );
 }
 
 /// E0707: el patrón es de otro tipo que lo que se mira.
@@ -1422,7 +1439,7 @@ fn patron_literal(c: mut Comprobador, n: U32, t: U32) effects { alloc } {
 /// Las variantes que se escriben sin decir de qué son: `Some`, `None`, `Ok` y `Err`.
 fn es_del_preludio(v: ref Text) -> Bool { v == "Some" or v == "None" or v == "Ok" or v == "Err" }
 
-fn patron_variante(c: mut Comprobador, n: U32, t: U32) effects { alloc } {
+fn patron_variante(c: mut Comprobador, n: U32, t: U32, entre: Bool) effects { alloc } {
     let f = ficha(ref c, n);
     let partes: U64 = c.l.arbol.nodos[n].dato;
     let v = nombre_en(mut c, f + (partes - 1) * 2);
@@ -1474,7 +1491,7 @@ fn patron_variante(c: mut Comprobador, n: U32, t: U32) effects { alloc } {
     for k in 0..campos.len() {
         if k >= cuantos(ref c, n) { break; }
         let x = hijo(ref c, n, k);
-        patron(mut c, x, campos[k]);
+        patron(mut c, x, campos[k], entre);
     }
 }
 
@@ -1867,8 +1884,7 @@ pub fn metodo_de_llave(c: mut Comprobador, llave: ref Text, m: ref Text) -> Opti
     let res = c.t.s.resultado;
     let clase = c.t.s.llave;
     match f"{llave}.{m}" {
-        "Console.print" => Some(DeLlave { efecto: "console.print", aridad: 1, da: unidad }),
-        "Console.print_error" => Some(DeLlave { efecto: "console.print", aridad: 1, da: unidad }),
+        "Console.print" | "Console.print_error" => Some(DeLlave { efecto: "console.print", aridad: 1, da: unidad }),
         "Console.read_line" => Some(DeLlave { efecto: "console.read", aridad: 0, da: uno(mut c, opcion, b) }),
         "FsRead.read_text" => Some(DeLlave { efecto: "fs.read", aridad: 1, da: dos(mut c, res, b, ioerror) }),
         "FsRead.list" => {
@@ -2022,37 +2038,10 @@ fn usa_llave(c: mut Comprobador, n: U32, b: U32, m: ref Text) -> U32 effects { a
 /// Cuántos argumentos lleva un método de un valor.
 fn aridad(m: ref Text) -> Option[U64] {
     match m {
-        "push" => Some(1),
-        "get" => Some(1),
-        "contains" => Some(1),
-        "split" => Some(1),
-        "starts_with" => Some(1),
-        "unwrap_or" => Some(1),
-        "len" => Some(0),
-        "is_empty" => Some(0),
-        "pop" => Some(0),
-        "take" => Some(0),
-        "lines" => Some(0),
-        "trim" => Some(0),
-        "to_upper" => Some(0),
-        "parse_int" => Some(0),
-        "to_text" => Some(0),
-        "copy" => Some(0),
-        "{}" => Some(0),
-        "byte_len" => Some(0),
-        "bytes" => Some(0),
-        "utf8" => Some(0),
-        "con_cero" => Some(0),
-        "es_nulo" => Some(0),
-        "is_some" => Some(0),
-        "is_none" => Some(0),
-        "is_ok" => Some(0),
-        "is_err" => Some(0),
-        "to_f64" => Some(0),
-        "to_f32" => Some(0),
-        "to_i64" => Some(0),
-        "sqrt" => Some(0),
-        "abs" => Some(0),
+        "push" | "get" | "contains" | "split" | "starts_with" | "unwrap_or" => Some(1),
+        "len" | "is_empty" | "pop" | "take" | "lines" | "trim" | "to_upper" | "parse_int" | "to_text" | "copy" | "{}"
+        | "byte_len" | "bytes" | "utf8" | "con_cero" | "es_nulo" | "is_some" | "is_none" | "is_ok" | "is_err"
+        | "to_f64" | "to_f32" | "to_i64" | "sqrt" | "abs" => Some(0),
         _ => None,
     }
 }
@@ -2062,28 +2051,15 @@ fn lo_tiene(c: ref Comprobador, m: ref Text, n: U32) -> Bool {
     let lista = n == c.t.s.lista;
     let text = n == c.t.s.texto;
     match m {
-        "len" => lista or text or n == c.t.s.array,
-        "is_empty" => lista or text or n == c.t.s.array,
-        "push" => lista,
-        "pop" => lista,
-        "get" => lista,
-        "utf8" => lista,
+        "len" | "is_empty" => lista or text or n == c.t.s.array,
+        "push" | "pop" | "get" | "utf8" => lista,
         "contains" => lista or text,
-        "take" => n == c.t.s.opcion,
-        "is_some" => n == c.t.s.opcion,
-        "is_none" => n == c.t.s.opcion,
-        "unwrap_or" => n == c.t.s.opcion,
-        "is_ok" => n == c.t.s.resultado,
-        "is_err" => n == c.t.s.resultado,
+        "take" | "is_some" | "is_none" | "unwrap_or" => n == c.t.s.opcion,
+        "is_ok" | "is_err" => n == c.t.s.resultado,
         "es_nulo" => n == c.t.s.cptr,
-        "to_f64" => es_numero(ref c, n),
-        "to_f32" => es_numero(ref c, n),
-        "to_i64" => tipos.es_decimal(ref c.t, n) or n == c.t.s.decimal,
-        "sqrt" => tipos.es_decimal(ref c.t, n) or n == c.t.s.decimal,
-        "abs" => tipos.es_decimal(ref c.t, n) or n == c.t.s.decimal,
-        "to_text" => true,
-        "copy" => true,
-        "{}" => true,
+        "to_f64" | "to_f32" => es_numero(ref c, n),
+        "to_i64" | "sqrt" | "abs" => tipos.es_decimal(ref c.t, n) or n == c.t.s.decimal,
+        "to_text" | "copy" | "{}" => true,
         _ => text,
     }
 }
@@ -2259,8 +2235,7 @@ fn metodo(c: mut Comprobador, n: U32) -> U32 effects { alloc } {
         let suyo = match m {
             "push" => el,
             "contains" => if es_texto { text } else { el },
-            "split" => text,
-            "starts_with" => text,
+            "split" | "starts_with" => text,
             "get" => c.t.b.u64,
             "unwrap_or" => el,
             _ => 0,
@@ -2289,11 +2264,9 @@ fn lo_que_da(c: mut Comprobador, m: ref Text, r: U32, primero: U32) -> U32 effec
     let u8 = c.t.b.u8;
     let i64 = c.t.b.i64;
     match m {
-        "len" => c.t.b.u64,
-        "byte_len" => c.t.b.u64,
+        "len" | "byte_len" => c.t.b.u64,
         "bytes" => uno(mut c, lista, u8),
-        "con_cero" => uno(mut c, opcion, text),
-        "utf8" => uno(mut c, opcion, text),
+        "con_cero" | "utf8" => uno(mut c, opcion, text),
         "push" => c.t.b.unidad,
         "pop" => {
             let el = elemento(ref c, r);
@@ -2303,20 +2276,14 @@ fn lo_que_da(c: mut Comprobador, m: ref Text, r: U32, primero: U32) -> U32 effec
             let el = elemento(ref c, r);
             uno(mut c, opcion, el)
         },
-        "split" => uno(mut c, lista, text),
-        "lines" => uno(mut c, lista, text),
-        "trim" => text,
-        "to_upper" => text,
-        "to_text" => text,
-        "{}" => text,
-        "copy" => r,
-        "take" => r,
+        "split" | "lines" => uno(mut c, lista, text),
+        "trim" | "to_upper" | "to_text" | "{}" => text,
+        "copy" | "take" => r,
         "parse_int" => uno(mut c, opcion, i64),
         "to_f64" => c.t.b.f64,
         "to_f32" => c.t.b.f32,
         "to_i64" => i64,
-        "sqrt" => if r == c.t.b.decimal { c.t.b.f64 } else { r },
-        "abs" => if r == c.t.b.decimal { c.t.b.f64 } else { r },
+        "sqrt" | "abs" => if r == c.t.b.decimal { c.t.b.f64 } else { r },
         "unwrap_or" => {
             let el = elemento(ref c, r);
             if el == 0 { primero } else { el }

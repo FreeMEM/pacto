@@ -413,4 +413,6 @@ pub enum PatronK {
     Bind(String),
     Lit(Lit),
     Variant { enumeracion: Option<String>, nombre: String, subs: Vec<Patron> },
+    /// `1 | 2 | 3`: encaja si encaja alguno. Dentro no se liga ningún nombre (E0602).
+    Varios(Vec<Patron>),
 }

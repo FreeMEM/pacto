@@ -327,8 +327,7 @@ fn lee(m: ref Mir, a: ref Analisis, o: U32, bits: mut List[U64], desde: U64) {
     let suyo = ref m.operandos[o];
     match suyo.es {
         Es.Variable => apunta(mut bits, desde, suyo.dato - a.variables),
-        Es.Campo => lee(ref m, ref a, suyo.de, mut bits, desde),
-        Es.Carga => lee(ref m, ref a, suyo.de, mut bits, desde),
+        Es.Campo | Es.Carga => lee(ref m, ref a, suyo.de, mut bits, desde),
         Es.Indice => {
             lee(ref m, ref a, suyo.de, mut bits, desde);
             lee(ref m, ref a, suyo.dato, mut bits, desde);
@@ -513,9 +512,7 @@ fn raiz(m: ref Mir, a: ref Analisis, o: U32) -> Option[U32] {
     let suyo = ref m.operandos[o];
     match suyo.es {
         Es.Variable => Some(suyo.dato - a.variables),
-        Es.Campo => raiz(ref m, ref a, suyo.de),
-        Es.Indice => raiz(ref m, ref a, suyo.de),
-        Es.Carga => raiz(ref m, ref a, suyo.de),
+        Es.Campo | Es.Indice | Es.Carga => raiz(ref m, ref a, suyo.de),
         _ => None,
     }
 }
@@ -535,10 +532,7 @@ fn vale(m: ref Mir, a: ref Analisis, e: ref Estado, o: U32) -> Option[Cotas] {
             let k = ref a.numeros[suyo.dato];
             Some(Cotas { de: k.copy(), a: k.copy() })
         },
-        Es.Decimal => None,
-        Es.Logico => None,
-        Es.Unidad => None,
-        Es.Nulo => None,
+        Es.Decimal | Es.Logico | Es.Unidad | Es.Nulo => None,
         _ => limites(ref a, suyo.tipo),
     }
 }

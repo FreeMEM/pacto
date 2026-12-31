@@ -91,8 +91,7 @@ fn salidas(m: ref Mir, b: U32, faltan: mut List[U32]) effects { alloc } {
     let suyo = ref m.bloques[b];
     let va = match suyo.fin {
         Fin.Salta => 1,
-        Fin.Si => 2,
-        Fin.Segun => 2,
+        Fin.Si | Fin.Segun => 2,
         _ => 0,
     };
     if va > 0 { faltan.push(suyo.a); }
@@ -122,13 +121,7 @@ fn llega_a(l: ref Llega, p: ref Punto) -> Bool {
 // --- lo que se hace con cada variable ---
 
 fn es_lugar(m: ref Mir, x: U32) -> Bool {
-    match m.operandos[x].es {
-        Es.Variable => true,
-        Es.Campo => true,
-        Es.Indice => true,
-        Es.Carga => true,
-        _ => false,
-    }
+    match m.operandos[x].es { Es.Variable | Es.Campo | Es.Indice | Es.Carga => true, _ => false }
 }
 
 /// La variable de la que sale un lugar.
@@ -185,22 +178,14 @@ fn trato_de(m: mut Mir, p: ref Paso, k: U32, s: ref Metodos) -> Trato effects { 
     let a = m.args[p.primero + k].copy();
     if a.modo == analizador.modo_mut() { return Trato.Cambia; }
     let entrega = match p.hace {
-        Hace.Usa => true,
-        Hace.Rellena => true,
-        Hace.Lista => true,
-        Hace.Registro => true,
-        Hace.Variante => true,
-        Hace.Llama => a.modo == analizador.modo_propio(),
-        Hace.LlamaFuera => a.modo == analizador.modo_propio(),
-        Hace.Reparte => a.modo == analizador.modo_propio(),
+        Hace.Usa | Hace.Rellena | Hace.Lista | Hace.Registro | Hace.Variante => true,
+        Hace.Llama | Hace.LlamaFuera | Hace.Reparte => a.modo == analizador.modo_propio(),
         Hace.Metodo => p.dato == s.push and k > 0,
         _ => false,
     };
     if entrega { return al_leer(mut m, a.n); }
     let presta = match p.hace {
-        Hace.LlamaFuera => true,
-        Hace.Direccion => true,
-        Hace.Vista => true,
+        Hace.LlamaFuera | Hace.Direccion | Hace.Vista => true,
         Hace.Llama => da_prestado(ref m, p.dato),
         Hace.Metodo => k == 0
             and (p.dato == s.trim or p.dato == s.lines or p.dato == s.split or p.dato == s.trozo_visto),

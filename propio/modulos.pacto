@@ -125,13 +125,7 @@ fn suma(p: mut Programa, l: Leido, fuente: ref Text) effects { alloc } {
     for x in l.arbol.hijos { p.l.arbol.hijos.push(if x == 0 { 0 } else { nodos + x }); }
     for k in 1..l.arbol.nodos.len() {
         let n = ref l.arbol.nodos[k];
-        let es_ficha = match n.forma {
-            Forma.Texto => true,
-            Forma.Miembro => true,
-            Forma.Metodo => true,
-            Forma.Para => true,
-            _ => false,
-        };
+        let es_ficha = match n.forma { Forma.Texto | Forma.Miembro | Forma.Metodo | Forma.Para => true, _ => false };
         p.l.arbol.nodos.push(Nodo {
             forma: n.forma,
             ficha: empieza + n.ficha,
@@ -586,9 +580,10 @@ fn bloque(r: mut Resuelve, n: U32) effects { alloc } {
 fn patron(r: mut Resuelve, n: U32) effects { alloc } {
     let f = ficha(ref r, n);
     if forma(ref r, n) == Forma.PatronNombre { declara(mut r, f, f); }
-    if forma(ref r, n) != Forma.PatronVariante { return; }
-    let partes: U64 = r.p.l.arbol.nodos[n].dato;
-    nombre_de_tipo(mut r, f, partes - 1, f);
+    if forma(ref r, n) == Forma.PatronVariante {
+        let partes: U64 = r.p.l.arbol.nodos[n].dato;
+        nombre_de_tipo(mut r, f, partes - 1, f);
+    }
     for k in 0..cuantos(ref r, n) {
         let x = hijo(ref r, n, k);
         patron(mut r, x);

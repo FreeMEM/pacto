@@ -133,6 +133,10 @@ impl Vuelca {
             TPatron::Lit(Lit::Int(n)) => self.en(prof, format!("es entero {n}")),
             TPatron::Lit(Lit::Str(s)) => self.en(prof, format!("es texto {:?}", s.as_bytes())),
             TPatron::Lit(Lit::Bool(b)) => self.en(prof, format!("es logico {}", *b as u8)),
+            TPatron::Varios(v) => {
+                self.en(prof, "varios");
+                v.iter().for_each(|s| self.patron(prof + 1, s));
+            }
             TPatron::Variante(k, subs) => {
                 self.en(prof, format!("es variante {k}"));
                 for s in subs {

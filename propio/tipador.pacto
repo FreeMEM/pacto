@@ -996,12 +996,10 @@ fn metodo(t: mut Tipador, n: U32, esp: U32) -> U32 effects { alloc } {
     };
     let de_texto = br == b.texto;
     let recibe = match m {
-        "push" => el,
-        "unwrap_or" => el,
+        "push" | "unwrap_or" => el,
         "contains" => if de_texto { b.texto } else { el },
         "get" => b.u64,
-        "split" => b.texto,
-        "starts_with" => b.texto,
+        "split" | "starts_with" => b.texto,
         _ => 0,
     };
     let da = lo_que_da(mut t, ref m, br, el);
@@ -1020,25 +1018,19 @@ fn lo_que_da(t: mut Tipador, m: ref Text, br: U32, el: U32) -> U32 effects { all
     let opcion = t.c.t.s.opcion;
     let lista = t.c.t.s.lista;
     match m {
-        "len" => b.u64,
-        "byte_len" => b.u64,
-        "con_cero" => base.uno(mut t.c, opcion, b.texto),
-        "utf8" => base.uno(mut t.c, opcion, b.texto),
+        "len" | "byte_len" => b.u64,
+        "con_cero" | "utf8" => base.uno(mut t.c, opcion, b.texto),
         "bytes" => base.uno(mut t.c, lista, b.u8),
         "push" => b.unidad,
-        "pop" => base.uno(mut t.c, opcion, el),
-        "get" => base.uno(mut t.c, opcion, el),
+        "pop" | "get" => base.uno(mut t.c, opcion, el),
         "take" => br,
-        "split" => base.uno(mut t.c, lista, b.texto),
-        "lines" => base.uno(mut t.c, lista, b.texto),
-        "trim" => b.texto,
-        "to_upper" => b.texto,
+        "split" | "lines" => base.uno(mut t.c, lista, b.texto),
+        "trim" | "to_upper" => b.texto,
         "parse_int" => base.uno(mut t.c, opcion, b.i64),
         "to_f64" => b.f64,
         "to_f32" => b.f32,
         "to_i64" => b.i64,
-        "sqrt" => if es_decimal(ref t, br) { br } else { b.f64 },
-        "abs" => if es_decimal(ref t, br) { br } else { b.f64 },
+        "sqrt" | "abs" => if es_decimal(ref t, br) { br } else { b.f64 },
         "unwrap_or" => el,
         _ => {
             let preguntas = ["es_nulo", "is_empty", "is_some", "is_none", "is_ok", "is_err", "contains", "starts_with"];
@@ -1273,6 +1265,11 @@ fn patron(t: mut Tipador, n: U32, k: U32, copia: Bool) -> U32 effects { alloc } 
                 subs.push(patron(mut t, hijo(ref t.c, n, j), lleva_dentro[j], copia));
             }
             pon(mut t, Que.PatronVariante, k, f, cual, subs)
+        },
+        Forma.PatronVarios => {
+            let mut casos: List[U32] = [];
+            for j in 0..cuantos(ref t.c, n) { casos.push(patron(mut t, hijo(ref t.c, n, j), k, copia)); }
+            pon(mut t, Que.PatronVarios, k, f, 0, casos)
         },
         _ => pon(mut t, Que.PatronComodin, k, f, 0, []),
     }

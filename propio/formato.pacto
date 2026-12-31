@@ -16,6 +16,7 @@ module propio.formato level 1
 // - Lo que no cabe entre paréntesis, corchetes o llaves va uno por línea, con coma detrás del último. Una lista de números o
 //   de textos llena las líneas.
 // - Una cuenta que no cabe salta delante de cada signo de los que menos unen.
+// - Los casos de `a | b` llenan las líneas; al saltar, el '|' va delante.
 // - Se respeta una línea en blanco entre sentencias, campos, casos y declaraciones, y no dos. Una declaración de varias líneas
 //   la lleva siempre delante y detrás.
 // - Un comentario se queda donde estaba: detrás de lo que tenía delante en su línea, o en la suya.
@@ -420,14 +421,12 @@ fn cuenta(e: mut Escritor, n: U32, doble: Bool) effects { alloc } {
 fn argumentos(e: mut Escritor, n: U32) effects { alloc } {
     if cuantos(ref e, n) == 2 and not hay_comentario(ref e) {
         let solo = hijo(ref e, n, 1);
-        let pegado = match forma(ref e, hijo(ref e, solo, 0)) {
-            Forma.Llamada => true,
-            Forma.Metodo => true,
-            Forma.RegistroDado => true,
-            Forma.Elementos => true,
-            Forma.Si => true,
-            Forma.Segun => true,
-            Forma.Bloque => true,
+        let pegado = match forma(
+            ref e,
+            hijo(ref e, solo, 0),
+        ) {
+            Forma.Llamada | Forma.Metodo | Forma.RegistroDado | Forma.Elementos | Forma.Si | Forma.Segun
+            | Forma.Bloque => true,
             _ => false,
         };
         if pegado {
@@ -647,6 +646,17 @@ fn patron(e: mut Escritor, n: U32) effects { alloc } {
             pon(mut e);
             lista(mut e, n, 0, false, false, false);
         },
+        Forma.PatronVarios => {
+            let g = abre(mut e, false, false);
+            for k in 0..cuantos(ref e, n) {
+                if k > 0 {
+                    salto(mut e, Que.Relleno, false);
+                    pon_y_espacio(mut e);
+                }
+                patron(mut e, hijo(ref e, n, k));
+            }
+            cierra(mut e, g);
+        },
         _ => pon(mut e),
     }
 }
@@ -701,9 +711,7 @@ fn cosa(e: mut Escritor, n: U32) effects { alloc } {
             tipo(mut e, hijo(ref e, n, 1));
         },
         Forma.Ruta => nombres(mut e, dato(ref e, n)),
-        Forma.PatronNombre => patron(mut e, n),
-        Forma.PatronEntero => patron(mut e, n),
-        Forma.PatronVariante => patron(mut e, n),
+        Forma.PatronNombre | Forma.PatronEntero | Forma.PatronVariante | Forma.PatronVarios => patron(mut e, n),
         _ => expresion(mut e, n),
     }
 }
@@ -929,20 +937,14 @@ fn letras(b: ref List[U8], desde: U64, hasta: U64) -> U64 {
 fn ocupa(b: ref List[U8], p: ref Pieza) -> U64 {
     match p.que {
         Que.Trozo => letras(ref b, p.desde, p.hasta),
-        Que.Letra => 1,
-        Que.Espacio => 1,
-        Que.Linea => 1,
-        Que.Relleno => 1,
-        Que.Peldano => 1,
+        Que.Letra | Que.Espacio | Que.Linea | Que.Relleno | Que.Peldano => 1,
         _ => 0,
     }
 }
 
 fn es_dura(p: ref Pieza) -> Bool {
     match p.que {
-        Que.Dura => true,
-        Que.Comenta => true,
-        Que.Aparte => true,
+        Que.Dura | Que.Comenta | Que.Aparte => true,
         Que.Abre => p.hasta % 2 == 1,
         _ => false,
     }
@@ -1000,14 +1002,9 @@ fn cabe(h: ref Hoja, i: U64, fin: U64) -> Bool {
                 dentro += 1;
             },
             Que.Cierra => { if dentro > 0 { dentro -= 1; } },
-            Que.Linea => { if dentro == 0 { return true; } },
-            Que.Pegada => { if dentro == 0 { return true; } },
-            Que.Relleno => { if dentro == 0 { return true; } },
+            Que.Linea | Que.Pegada | Que.Relleno => { if dentro == 0 { return true; } },
             Que.Coma => { if dentro == 0 { hasta += 1; } },
-            Que.Dura => { return true; },
-            Que.Entre => { return true; },
-            Que.Comenta => { return true; },
-            Que.Aparte => { return true; },
+            Que.Dura | Que.Entre | Que.Comenta | Que.Aparte => { return true; },
             _ => {},
         }
         hasta += h.ocupa[k + 1] - h.ocupa[k];
@@ -1016,13 +1013,20 @@ fn cabe(h: ref Hoja, i: U64, fin: U64) -> Bool {
     hasta <= ancho_de_linea()
 }
 
-/// Si lo que hay detrás del Relleno `i`, con su coma, cabe en lo que queda de línea.
+/// Si lo que hay detrás del Relleno `i`, con su coma, cabe en lo que queda de línea. Si es lo último de su grupo, también lo
+/// que le sigue hasta donde se pueda saltar.
 fn cabe_el_siguiente(h: ref Hoja, i: U64) -> Bool {
     let mut k = i + 1;
+    let mut dentro: U64 = 0;
+    let mut fuera = false;
     while k < h.piezas.len() {
         let que = h.piezas[k].que;
         if que == Que.Aparte { return false; }
-        if que == Que.Relleno or que == Que.Pegada or que == Que.Comenta { break; }
+        if que == Que.Comenta { break; }
+        if dentro == 0 and (que == Que.Relleno or que == Que.Pegada) { break; }
+        if fuera and (que == Que.Abre or que == Que.Linea or que == Que.Coma) { break; }
+        if que == Que.Abre { dentro += 1; }
+        if que == Que.Cierra { if dentro == 0 { fuera = true; } else { dentro -= 1; } }
         k += 1;
     }
     h.columna + 1 + h.ocupa[k] - h.ocupa[i + 1] < ancho_de_linea()

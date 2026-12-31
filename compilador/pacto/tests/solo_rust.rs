@@ -13,7 +13,7 @@ fn repo() -> PathBuf {
 
 /// Los programas de `oro/flotante`, `oro/vistas`, `oro/arrays` y `oro/modulos`, como rutas relativas al repositorio.
 fn programas() -> Vec<String> {
-    programas_de(&["flotante", "vistas", "arrays", "bits", "modulos", "par", "genericos", "abrir", "bucles", "saca", "textos", "salida", "grandes", "http", "listas"])
+    programas_de(&["flotante", "vistas", "arrays", "bits", "modulos", "par", "genericos", "abrir", "bucles", "saca", "textos", "salida", "grandes", "http", "listas", "casos-juntos"])
 }
 
 /// Los programas (los `.pacto` de primer nivel; los de las subcarpetas son módulos que usan) de esas carpetas.
@@ -51,7 +51,7 @@ fn compara(programa: &str, o: &Output) -> Option<String> {
 #[test]
 fn interprete_da_lo_esperado() {
     // `oro/modulos-mal`: un programa por error de módulos (E1101–E1106), que no compila.
-    let fallos: Vec<String> = programas_de(&["flotante", "vistas", "vistas-mal", "arrays", "bits", "modulos", "modulos-mal", "par", "par-mal", "genericos", "genericos-mal", "abrir", "abrir-mal", "bucles", "bucles-mal", "saca", "saca-mal", "textos", "textos-mal", "salida", "salida-mal", "externo", "externo-mal", "bits-mal", "valores-mal", "listas", "listas-mal"]).iter().filter_map(|p| {
+    let fallos: Vec<String> = programas_de(&["flotante", "vistas", "vistas-mal", "arrays", "bits", "modulos", "modulos-mal", "par", "par-mal", "genericos", "genericos-mal", "abrir", "abrir-mal", "bucles", "bucles-mal", "saca", "saca-mal", "textos", "textos-mal", "salida", "salida-mal", "externo", "externo-mal", "bits-mal", "valores-mal", "listas", "listas-mal", "casos-juntos", "casos-juntos-mal"]).iter().filter_map(|p| {
         let o = Command::new(env!("CARGO_BIN_EXE_pacto")).args(["run", p]).env("PACTO_RT", biblioteca()).current_dir(repo()).output().unwrap();
         compara(p, &o)
     }).collect();
@@ -160,7 +160,7 @@ fn sin_fallos_de_memoria() {
         let e = String::from_utf8_lossy(&o.stderr);
         (e.contains("AddressSanitizer") || (o.status.success() && e.contains("LeakSanitizer"))).then(|| format!("{p}:\n{e}"))
     };
-    let todos = programas_de(&["textos", "listas", "vistas", "abrir", "bucles", "genericos"]);
+    let todos = programas_de(&["textos", "listas", "vistas", "abrir", "bucles", "genericos", "saca", "casos-juntos"]);
     let mal: Vec<String> = std::thread::scope(|s| {
         let hilos: Vec<_> = todos.chunks(todos.len().div_ceil(8)).map(|v| s.spawn(move || v.iter().filter_map(mira).collect::<Vec<_>>())).collect();
         hilos.into_iter().flat_map(|h| h.join().unwrap()).collect()

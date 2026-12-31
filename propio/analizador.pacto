@@ -125,6 +125,8 @@ pub enum Forma {
     PatronLogico,
     /// `dato`: cuántos nombres, como en Ruta. Un patrón por cada cosa que lleva.
     PatronVariante,
+    /// `a | b`. Un patrón por cada caso.
+    PatronVarios,
 }
 
 /// El modo de un parámetro o de un argumento que se entrega.
@@ -191,11 +193,8 @@ pub fn sin_parentesis(a: ref Arbol, n: U32) -> U32 {
 pub fn sale(a: ref Arbol, n: U32) -> Bool {
     let cuantos: U64 = a.nodos[n].cuantos;
     match a.nodos[n].forma {
-        Forma.Retorna => true,
-        Forma.Rompe => true,
-        Forma.Continua => true,
-        Forma.Suelta => sale(ref a, hijo(ref a, n, 0)),
-        Forma.Parentesis => sale(ref a, hijo(ref a, n, 0)),
+        Forma.Retorna | Forma.Rompe | Forma.Continua => true,
+        Forma.Suelta | Forma.Parentesis => sale(ref a, hijo(ref a, n, 0)),
         Forma.Inseguro => sale(ref a, hijo(ref a, n, 1)),
         Forma.Bloque => {
             for k in 0..cuantos { if sale(ref a, hijo(ref a, n, k)) { return true; } }
@@ -845,15 +844,10 @@ fn bloque(p: mut Analizador) -> Result[(), Fallo] effects { alloc } {
             break;
         }
         // Sin ';' solo vale lo que acaba en un bloque.
-        let acaba = match forma(ref p.arbol, sin_parentesis(ref p.arbol, hijo(ref p.arbol, n, 0))) {
-            Forma.Si => true,
-            Forma.Segun => true,
-            Forma.Bloque => true,
-            Forma.Inseguro => true,
-            Forma.Mientras => true,
-            Forma.Para => true,
-            _ => false,
-        };
+        let acaba = match forma(
+            ref p.arbol,
+            sin_parentesis(ref p.arbol, hijo(ref p.arbol, n, 0)),
+        ) { Forma.Si | Forma.Segun | Forma.Bloque | Forma.Inseguro | Forma.Mientras | Forma.Para => true, _ => false };
         if not acaba {
             return Err(fallo_en(
                 ref p,
@@ -1038,12 +1032,10 @@ fn sentencia(p: mut Analizador) -> Result[(), Fallo] effects { alloc } {
         p.i += 1;
         expresion(mut p, false)?;
         exige(mut p, ";")?;
-        let vale = match forma(ref p.arbol, sin_parentesis(ref p.arbol, p.pila[base])) {
-            Forma.Variable => true,
-            Forma.Miembro => true,
-            Forma.Indice => true,
-            _ => false,
-        };
+        let vale = match forma(
+            ref p.arbol,
+            sin_parentesis(ref p.arbol, p.pila[base]),
+        ) { Forma.Variable | Forma.Miembro | Forma.Indice => true, _ => false };
         if not vale {
             return Err(sintaxis(ref p, signo, "solo se puede asignar a una variable, un campo o una posición"));
         }
@@ -1322,6 +1314,16 @@ fn con_nombre(p: mut Analizador) -> Result[(), Fallo] effects { alloc } {
 }
 
 fn patron(p: mut Analizador) -> Result[(), Fallo] effects { alloc } {
+    let base = p.pila.len();
+    let ficha = p.i;
+    un_patron(mut p)?;
+    if not hay(ref p, "|") { return Ok(()); }
+    while come(mut p, "|") { un_patron(mut p)?; }
+    cierra(mut p, Forma.PatronVarios, ficha, 0, base);
+    Ok(())
+}
+
+fn un_patron(p: mut Analizador) -> Result[(), Fallo] effects { alloc } {
     let base = p.pila.len();
     let ficha = p.i;
     let c = p.f[p.i].clase;
