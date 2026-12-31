@@ -178,3 +178,106 @@ fn sin_fallos_de_memoria() {
     let (o, _) = muchos(pacto(&["run", "compilador/oro/red/muchos.pacto"]), 100, false);
     assert!(String::from_utf8_lossy(&o.stdout).ends_with("abiertas: 101\n") && o.status.success(), "interpretado: {}", dice(&o));
 }
+
+/// Una respuesta de HTTP: lo de antes del cuerpo y el cuerpo, que mide lo que dice `Content-Length`.
+fn respuesta(s: &mut TcpStream) -> (String, Vec<u8>) {
+    let mut cabeza = vec![];
+    while !cabeza.ends_with(b"\r\n\r\n") {
+        cabeza.extend(lee(s, 1));
+    }
+    let cabeza = String::from_utf8(cabeza).unwrap();
+    let largo = cabeza.lines().find_map(|l| l.strip_prefix("Content-Length: ")).unwrap().parse().unwrap();
+    let cuerpo = lee(s, largo);
+    (cabeza, cuerpo)
+}
+
+fn pide(ruta: &str) -> String {
+    format!("GET {ruta} HTTP/1.1\r\nHost: aqui\r\n\r\n")
+}
+
+/// `bibliotecas/http.pacto` con clientes que hablan bien, mal, despacio y muchos a la vez.
+#[test]
+fn atiende_http() {
+    let bin = compila("web", "", "-fsanitize=address -g");
+    // El intérprete va cientos de veces más despacio: con él, un cuerpo más pequeño.
+    for (mut c, bytes) in [(pacto(&["run", "compilador/oro/red/web.pacto"]), 20_000), (compilado(&bin), 900_000)] {
+        let p = libre();
+        let h = lanza(&mut c, p);
+        let mut s = conecta(p);
+        s.set_nodelay(true).unwrap();
+        for b in pide("/saluda?a=el+mar").bytes() {
+            s.write_all(&[b]).unwrap();
+        }
+        let (cabeza, cuerpo) = respuesta(&mut s);
+        assert!(cabeza.starts_with("HTTP/1.1 200 OK\r\n") && !cabeza.contains("Connection: close"), "{cabeza}");
+        assert_eq!(cuerpo, b"hola, el mar\n");
+        // Varias seguidas por la misma conexión, sin esperar: se contestan en orden.
+        s.write_all((0..50).map(|n| pide(&format!("/saluda?a={n}"))).collect::<String>().as_bytes()).unwrap();
+        for n in 0..50 {
+            assert_eq!(respuesta(&mut s).1, format!("hola, {n}\n").as_bytes());
+        }
+        // Un cuerpo grande, con el que no cabe otra petición de por medio.
+        let gordo: Vec<u8> = (0..bytes as u32).map(|n| (n * 7 % 251) as u8).collect();
+        s.write_all(format!("POST /eco HTTP/1.1\r\nHost: aqui\r\nContent-Length: {}\r\n\r\n", gordo.len()).as_bytes()).unwrap();
+        s.write_all(&gordo).unwrap();
+        assert!(respuesta(&mut s).1 == gordo, "el cuerpo vuelve cambiado");
+        // Una rota: se le dice y se cierra, y lo de detrás no se mira.
+        s.write_all(format!("GET / HTTP/1.1\r\nHost: a\r\nHost: b\r\n\r\n{}", pide("/adios")).as_bytes()).unwrap();
+        let t = String::from_utf8(todo(&mut s)).unwrap();
+        assert!(t.starts_with("HTTP/1.1 400 Bad Request\r\n") && t.contains("Connection: close") && t.matches("HTTP/1.1").count() == 1, "{t}");
+        // Una que no acaba de llegar, y otra que se va a medias.
+        let mut lenta = conecta(p);
+        lenta.write_all(b"GET / HT").unwrap();
+        conecta(p).write_all(b"POST / HTTP/1.1\r\nHost: a\r\nContent-Length: 100\r\n\r\nhola").unwrap();
+        let mut todas: Vec<TcpStream> = (0..200).map(|_| conecta(p)).collect();
+        for (n, s) in todas.iter_mut().enumerate() {
+            s.write_all(pide(&format!("/saluda?a={n}")).as_bytes()).unwrap();
+        }
+        for (n, s) in todas.iter_mut().enumerate() {
+            assert_eq!(respuesta(s).1, format!("hola, {n}\n").as_bytes());
+        }
+        let t = String::from_utf8(todo(&mut lenta)).unwrap();
+        assert!(t.starts_with("HTTP/1.1 408 Request Timeout\r\n"), "{t}");
+        con_curl(p, &gordo, bytes == 900_000);
+        let mut s = conecta(p);
+        s.write_all(pide("/adios").as_bytes()).unwrap();
+        assert_eq!(respuesta(&mut s).1, "adiós\n".as_bytes());
+        assert_eq!(dice(&h.wait_with_output().unwrap()), "--- stdout\n--- stderr\n--- código\n0\n");
+    }
+}
+
+fn con_curl(p: u16, gordo: &[u8], pasa_del_tope: bool) {
+    let sitio = format!("http://127.0.0.1:{p}");
+    let curl = |args: &[&str]| Command::new("curl").arg("-s").args(args).stdin(Stdio::piped()).stdout(Stdio::piped()).spawn();
+    let da = |args: &[&str], entra: &[u8]| {
+        let mut h = curl(args).unwrap();
+        h.stdin.take().unwrap().write_all(entra).unwrap();
+        h.wait_with_output().unwrap().stdout
+    };
+    if curl(&["--version"]).and_then(|h| h.wait_with_output()).is_err() {
+        eprintln!("SALTADA: falta curl");
+        return;
+    }
+    let eco = format!("{sitio}/eco");
+    for otra in ["X-Nada: 1", "Transfer-Encoding: chunked", "Expect: 100-continue"] {
+        assert!(da(&["-H", otra, "--data-binary", "@-", &eco], gordo) == gordo, "{otra}: el cuerpo vuelve cambiado");
+    }
+    if pasa_del_tope {
+        assert_eq!(da(&["-w", "%{http_code}", "-o", "/dev/null", "--data-binary", "@-", &eco], &[gordo, gordo].concat()), b"413");
+    }
+    assert_eq!(da(&["-I", "-w", "%{size_download}", "-o", "/dev/null", &sitio], b""), b"0");
+    assert_eq!(da(&["--path-as-is", &format!("{sitio}/../secreto")], b""), "esa ruta no vale\n".as_bytes());
+    // Una cabecera con lo que manda el cliente dentro no puede colar otra.
+    assert_eq!(da(&[&format!("{sitio}/malo?a%0d%0aSet-Cookie:%20x")], b""), b"500 Internal Server Error\n");
+}
+
+/// Cada petición de `oro/http/partes.pacto` da lo mismo partida por cualquier sitio, y 20.000 estropeadas al azar.
+#[test]
+fn http_partido_por_cualquier_sitio() {
+    let bin = Path::new(env!("CARGO_TARGET_TMPDIR")).join("http-partes");
+    let o = pacto(&["build", "compilador/oro/http/partes.pacto", "-o", bin.to_str().unwrap()]).env("PACTO_CLANG", "-fsanitize=address -g").output().unwrap();
+    assert!(o.status.success(), "{}", String::from_utf8_lossy(&o.stderr));
+    let esperado = std::fs::read_to_string(repo().join("compilador/oro/http/partes.esperado")).unwrap();
+    let o = compilado(&bin).arg("todo").output().unwrap();
+    assert_eq!(dice(&o), esperado.replace("--- stderr", "al azar: 3072 buenas o a medias y 16928 rotas\n--- stderr"));
+}

@@ -1,0 +1,52 @@
+// Un servidor pequeño con `bibliotecas/http.pacto`. Se le dice la puerta; acaba cuando le piden `/adios`.
+module compilador.oro.red.web
+
+use bibliotecas.http
+use bibliotecas.http.{Cabecera, Peticion, Respuesta}
+
+fn responde(p: ref Peticion, visitas: U64) -> Respuesta effects { alloc } {
+    let Some(partes) = http.trozos(ref p.ruta) else { return http.texto(400, "esa ruta no vale\n"); };
+    let mut r = match partes[0] {
+        "" => http.texto(200, f"hola, {p.sitio}\n"),
+        "eco" => http.respuesta(200, "application/octet-stream", p.cuerpo.copy()),
+        "visitas" => http.texto(200, f"{visitas}\n"),
+        "saluda" => {
+            let mut a_quien = "nadie";
+            for d in http.datos(ref p.consulta).unwrap_or([]) { if d.nombre == "a" { a_quien = d.valor.copy(); } }
+            http.texto(200, f"hola, {a_quien}\n")
+        },
+        "malo" => {
+            let mut r = http.texto(200, "no debe salir");
+            r.cabeceras.push(Cabecera { nombre: "X-Eco", valor: http.descifra(ref p.consulta, false).unwrap_or("") });
+            r
+        },
+        "adios" => http.texto(200, "adiós\n"),
+        _ => http.texto(404, "aquí no hay nada\n"),
+    };
+    if p.metodo != "GET" and p.metodo != "HEAD" and p.metodo != "POST" {
+        r = http.texto(405, "eso no\n");
+        r.cabeceras.push(Cabecera { nombre: "Allow", valor: "GET, HEAD, POST" });
+    }
+    r
+}
+
+fn main(args: List[Text], red: Key[Listen], reloj: Key[Clock]) -> Result[(), NetError]
+    effects { net.listen, clock.read, alloc, par }
+{
+    red.listen(args[0].parse_int().unwrap_or(0))?;
+    let mut s = http.servidor();
+    s.topes.plazo = 1000;
+    let mut visitas: U64 = 0;
+    let mut sigue = true;
+    while sigue {
+        let mut lote = http.llega(mut s, red.wait(200), reloj.now_ms());
+        par for i in 0..lote.len() with mut lote { lote[i].respuesta = responde(ref lote[i].peticion, visitas); }
+        visitas += lote.len();
+        for t in lote { if t.peticion.ruta == "/adios" { sigue = false; } }
+        for x in http.salen(mut s, ref lote) {
+            let _ido = red.send(x.con, x.bytes);
+            if x.cierra { red.close(x.con); }
+        }
+    }
+    Ok(())
+}

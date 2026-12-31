@@ -1,0 +1,71 @@
+// Lo que manda `bibliotecas/http.pacto`, y lo que saca de una ruta y de una consulta.
+module compilador.oro.http.contesta
+
+use bibliotecas.http
+use bibliotecas.http.{Cabecera, Respuesta}
+
+fn sale(c: ref Key[Console], r: Respuesta, hoy: Text, a_un_head: Bool, cierra: Bool) effects { console.print, alloc } {
+    let t = http.en_bytes(ref r, ref hoy, a_un_head, cierra).utf8().unwrap_or("(no es texto)");
+    for l in t.split("\r\n") { c.print(f"|{l}"); }
+}
+
+fn con(nombre: Text, valor: Text) -> Respuesta effects { alloc } {
+    let mut r = http.texto(200, "hola");
+    r.cabeceras.push(Cabecera { nombre: nombre, valor: valor });
+    r
+}
+
+fn ruta(c: ref Key[Console], t: Text) effects { console.print, alloc } { c.print(f"{t} -> {http.trozos(ref t)}"); }
+
+fn datos(c: ref Key[Console], t: Text) effects { console.print, alloc } {
+    c.print(t);
+    match http.datos(ref t) {
+        None => c.print("  mal escrita"),
+        Some(l) => { for x in l { c.print(f"  [{x.nombre}] = [{x.valor}]"); } },
+    }
+}
+
+fn main(c: Key[Console]) effects { console.print, alloc } {
+    let hoy = http.fecha(784111777000);
+    sale(ref c, http.texto(200, "¿qué tal?"), hoy.copy(), false, false);
+    sale(ref c, http.texto(404, "no está"), hoy.copy(), true, true);
+    sale(ref c, http.respuesta(204, "text/plain", [1, 2]), "", false, false);
+    c.print("--- cabeceras ---");
+    sale(ref c, con("X-Uno", "dos"), "", false, false);
+    sale(ref c, con("content-LENGTH", "99"), "", false, false);
+    sale(ref c, con("X-Uno", "dos\r\nSet-Cookie: malo=1"), "", false, false);
+    sale(ref c, con("X Uno", "dos"), "", false, false);
+    sale(ref c, http.texto(99, "?"), "", false, false);
+    c.print("--- fechas ---");
+    // 1970, el 29 de febrero y el 1 de marzo de 2000, el final de 1999, 2024 y 2100, que no es bisiesto.
+    let momentos: List[U64] = [0, 951782400000, 951868800000, 946684799999, 1709164800000, 4107542399000, 4107542400000];
+    for x in momentos { c.print(http.fecha(x)); }
+    c.print("--- rutas ---");
+    let rutas = [
+        "/",
+        "/a",
+        "/a/",
+        "/fotos/el%20mar.jpg",
+        "/%C3%B1",
+        "/a+b",
+        "",
+        "a/b",
+        "/a//b",
+        "/..",
+        "/a/%2e%2E/b",
+        "/.",
+        "/...",
+        "/a%2fb",
+        "/a%5Cb",
+        "/a%00",
+        "/%",
+        "/%4",
+        "/%4g",
+        "/%ff",
+        "/a\\b",
+    ];
+    for x in rutas { ruta(ref c, x.copy()); }
+    c.print("--- consultas ---");
+    let consultas = ["a=1&b=dos+palabras&c=%26%3D", "a&b=&=c&&d==", "", "a=%zz", "%C3%B1=%ff"];
+    for x in consultas { datos(ref c, x.copy()); }
+}

@@ -1,0 +1,96 @@
+--- stdout
+|HTTP/1.1 200 OK
+|Content-Type: text/plain; charset=utf-8
+|Date: Sun, 06 Nov 1994 08:49:37 GMT
+|Content-Length: 11
+|
+|¿qué tal?
+|HTTP/1.1 404 Not Found
+|Content-Type: text/plain; charset=utf-8
+|Date: Sun, 06 Nov 1994 08:49:37 GMT
+|Content-Length: 8
+|Connection: close
+|
+|
+|HTTP/1.1 204 No Content
+|Content-Type: text/plain
+|
+|
+--- cabeceras ---
+|HTTP/1.1 200 OK
+|Content-Type: text/plain; charset=utf-8
+|X-Uno: dos
+|Content-Length: 4
+|
+|hola
+|HTTP/1.1 200 OK
+|Content-Type: text/plain; charset=utf-8
+|Content-Length: 4
+|
+|hola
+|HTTP/1.1 500 Internal Server Error
+|Content-Type: text/plain; charset=utf-8
+|Content-Length: 26
+|
+|500 Internal Server Error
+
+|HTTP/1.1 500 Internal Server Error
+|Content-Type: text/plain; charset=utf-8
+|Content-Length: 26
+|
+|500 Internal Server Error
+
+|HTTP/1.1 500 Internal Server Error
+|Content-Type: text/plain; charset=utf-8
+|Content-Length: 26
+|
+|500 Internal Server Error
+
+--- fechas ---
+Thu, 01 Jan 1970 00:00:00 GMT
+Tue, 29 Feb 2000 00:00:00 GMT
+Wed, 01 Mar 2000 00:00:00 GMT
+Fri, 31 Dec 1999 23:59:59 GMT
+Thu, 29 Feb 2024 00:00:00 GMT
+Sun, 28 Feb 2100 23:59:59 GMT
+Mon, 01 Mar 2100 00:00:00 GMT
+--- rutas ---
+/ -> Some([""])
+/a -> Some(["a"])
+/a/ -> Some(["a", ""])
+/fotos/el%20mar.jpg -> Some(["fotos", "el mar.jpg"])
+/%C3%B1 -> Some(["ñ"])
+/a+b -> Some(["a+b"])
+ -> None
+a/b -> None
+/a//b -> None
+/.. -> None
+/a/%2e%2E/b -> None
+/. -> None
+/... -> Some(["..."])
+/a%2fb -> None
+/a%5Cb -> None
+/a%00 -> None
+/% -> None
+/%4 -> None
+/%4g -> None
+/%ff -> None
+/a\b -> None
+--- consultas ---
+a=1&b=dos+palabras&c=%26%3D
+  [a] = [1]
+  [b] = [dos palabras]
+  [c] = [&=]
+a&b=&=c&&d==
+  [a] = []
+  [b] = []
+  [] = [c]
+  [d] = [=]
+
+a=%zz
+  mal escrita
+%C3%B1=%ff
+  mal escrita
+--- stderr
+--- código
+0

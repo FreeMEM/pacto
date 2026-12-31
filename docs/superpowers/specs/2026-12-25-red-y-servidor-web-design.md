@@ -86,15 +86,19 @@ En WASM la llave no se concede, como `Key[Run]`. El patio lo dice con el mismo e
 
 HTTP/1.1, escrito en Pacto, sin C y sin llaves: funciones puras de bytes a peticiones y al revés. Se puede probar sin red.
 
+Hecha el 2026-12-31. Lo principal:
+
 ```
-pub type Peticion { con: U64, metodo: Text, ruta: Text, cabeceras: List[Cabecera], cuerpo: List[U8] }
+pub type Peticion { con: U64, metodo: Text, sitio: Text, ruta: Text, consulta: Text, cabeceras: List[Cabecera], cuerpo: List[U8], ultima: Bool }
 pub type Respuesta { codigo: U16, cabeceras: List[Cabecera], cuerpo: List[U8] }
+pub type Turno { peticion: Peticion, respuesta: Respuesta }
+pub type Salida { con: U64, bytes: List[U8], cierra: Bool }
 
-pub fn llega(s: mut Servidor, eventos: List[NetEvent], ahora: U64) -> List[Peticion] effects { alloc }
-pub fn en_bytes(r: ref Respuesta) -> List[U8] effects { alloc }
+pub fn llega(s: mut Servidor, eventos: List[NetEvent], ahora: U64) -> List[Turno] effects { alloc }
+pub fn salen(s: mut Servidor, lote: ref List[Turno]) -> List[Salida] effects { alloc }
 ```
 
-`llega` junta los trozos de cada conexión y da las peticiones que ya están enteras. Un programa queda así:
+`llega` junta los trozos de cada conexión y da las peticiones que ya están enteras, cada una con su respuesta por poner. `salen` da lo que hay que mandar: esas respuestas y lo que la biblioteca contesta sola (un 400, un 408, `100 Continue`). Un programa queda así:
 
 ```
 fn main(red: Key[Listen], reloj: Key[Clock]) -> Result[(), NetError] effects { net.listen, clock.read, alloc, par } {
@@ -102,12 +106,15 @@ fn main(red: Key[Listen], reloj: Key[Clock]) -> Result[(), NetError] effects { n
     let mut s = http.servidor();
     let mut estado = Estado { visitas: 0 };
     while true {
-        let mut lote = http.lote(http.llega(mut s, red.wait(1000), reloj.now_ms()));
+        let mut lote = http.llega(mut s, red.wait(1000), reloj.now_ms());
         par for i in 0..lote.len() with mut lote {
             lote[i].respuesta = responde(ref lote[i].peticion, ref estado);
         }
         estado.visitas += lote.len();
-        for x in lote { let _ido = red.send(x.peticion.con, http.en_bytes(ref x.respuesta)); }
+        for x in http.salen(mut s, ref lote) {
+            let _ido = red.send(x.con, x.bytes);
+            if x.cierra { red.close(x.con); }
+        }
     }
     Ok(())
 }
@@ -115,8 +122,9 @@ fn main(red: Key[Listen], reloj: Key[Clock]) -> Result[(), NetError] effects { n
 
 - Entiende conexiones que se reutilizan, cuerpos con `Content-Length` y a trozos, y `HEAD`.
 - **Ante la duda, 400 y se cierra.** Dos `Content-Length`, o uno con `Transfer-Encoding`, no se interpretan: de ahí salen los ataques que cuelan una petición dentro de otra.
-- Topes: 16 KB de cabeceras, 1 MB de cuerpo, 10 s para que llegue una petición entera, 60 s sin usarse.
-- Una cabecera de respuesta no puede llevar saltos de línea.
+- Topes: 16 KB de cabeceras, 1 MB de cuerpo, 64 MB a medias entre todas, 10 s para que llegue una petición entera, 60 s sin usarse. Se cambian en `s.topes`.
+- `trozos` parte y descifra una ruta sin dejar que salga de su carpeta; `datos`, una consulta o un formulario.
+- Una cabecera de respuesta no puede llevar saltos de línea: sale un 500 en su lugar.
 - Lo que necesita el disco se lee antes de contestar, en el bucle, o se tiene ya en memoria.
 
 **Queda fuera**: HTTPS (delante va un servidor que lo ponga, como Caddy o nginx; más adelante, una biblioteca de C con F7), HTTP/2, WebSocket y conectarse a otros sitios. Para eso último hará falta otra llave, `Key[Connect]`, que se limite a un dominio: es lo que necesita un agente que solo habla con un proveedor.
@@ -133,7 +141,7 @@ fn main(red: Key[Listen], reloj: Key[Clock]) -> Result[(), NetError] effects { n
 | Fase | Qué | Se acaba cuando |
 | --- | --- | --- |
 | F9.1 (hecha) | `Key[Listen]` en los dos compiladores | Un servidor de eco aguanta 1.000 conexiones a la vez, y otro que no lee no le hace gastar más memoria |
-| F9.2 | `bibliotecas/http.pacto` | Contesta bien a `curl` y a peticiones rotas, partidas por cualquier byte y al azar |
+| F9.2 (hecha) | `bibliotecas/http.pacto` | Contesta bien a `curl` y a peticiones rotas, partidas por cualquier byte y al azar |
 | F9.3 | `ejemplos/web.pacto` y su medida en `bancos/` | Sirve una carpeta y una lista de notas en JSON, y se sabe cuánto da frente a uno igual en C |
 
 Cada fase, en su rama y con su PR.
