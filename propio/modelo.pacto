@@ -339,8 +339,8 @@ fn funcion(c: mut Comprobador, n: U32, suyas: ref List[U32], doc: Text) -> Funci
             let pide = resumen.escrito(ref c, hijo(ref c, t, j));
             // Un número también se copia y se ordena.
             if pide == "Num" { f.numeros.push(suyo.copy()); }
-            if pide == "Ord" or pide == "Num" { f.se_ordenan.push(suyo.copy()); }
-            if pide == "Copy" or pide == "Num" { f.se_copian.push(suyo.copy()); }
+            if pide in ["Ord", "Num"] { f.se_ordenan.push(suyo.copy()); }
+            if pide in ["Copy", "Num"] { f.se_copian.push(suyo.copy()); }
             if pide == "Size" { f.tamanos.push(suyo.copy()); }
         }
         f.de_tipo.push(suyo);
@@ -389,7 +389,7 @@ pub fn de(
             _ => "",
         };
         if clase == "" { continue; }
-        let con_tipos = clase == "record" or clase == "enum";
+        let con_tipos = clase in ["record", "enum"];
         let mut t = Tipo { nombre: resumen.escrito(ref c, hijo(ref c, n, 0)), clase, de_tipo: [] };
         if con_tipos {
             let lista = hijo(ref c, n, 1);

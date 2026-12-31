@@ -213,7 +213,10 @@ impl<'a> Comprobador<'a> {
 
     pub(crate) fn err_con(&mut self, codigo: &'static str, tipo: &'static str, msg: impl Into<String>, pos: Pos, a: Vec<Arreglo>) {
         let d = self.diag(codigo, tipo, msg.into(), pos, a);
-        self.errores.push(d);
+        // En `x in [a, b]` y en `x += 1`, lo que se mira es una `x` escrita una vez que se lee varias.
+        if !self.errores.contains(&d) {
+            self.errores.push(d);
+        }
     }
 
     pub(crate) fn ctx(&mut self) -> &mut FnCtx {

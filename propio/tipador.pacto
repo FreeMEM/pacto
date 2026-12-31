@@ -314,14 +314,14 @@ fn prestado_a(t: mut Tipador, n: U32, pide: U32) -> U32 effects { alloc } {
     let suyo = if de == 0 { 0 } else { nombre_de(mut t.c, de) };
     if de != 0 and busca(ref t, suyo) != 0 or cual == Forma.Texto { return expresion(mut t, n, 0, false); }
     let quiere = base_de(mut t, pide);
-    let x = expresion(mut t, n, quiere, cual != Forma.Miembro and cual != Forma.Indice);
+    let x = expresion(mut t, n, quiere, cual not in [Forma.Miembro, Forma.Indice]);
     let suyo = de_tipo(ref t, x);
     if not abierto(ref t, quiere) and base_de(mut t, suyo) != quiere {
         return lleva(mut t, x, quiere, ficha(ref t.c, n));
     }
     // `Poco(p)` con un `p` que ya es `Poco` es `p`: su copia, no ella.
     let que = t.nodos[x].que;
-    if (que == Que.Local or que == Que.Campo or que == Que.Indice) and es_copia(mut t, suyo) {
+    if que in [Que.Local, Que.Campo, Que.Indice] and es_copia(mut t, suyo) {
         return pon(mut t, Que.Convierte, suyo, t.nodos[x].ficha, 0, [x]);
     }
     x
@@ -744,7 +744,7 @@ fn binario(t: mut Tipador, n: U32, esp: U32) -> U32 effects { alloc } {
     let en_izq = ficha(ref t.c, izq);
     let en_der = ficha(ref t.c, der);
     let logico = t.c.t.b.logico;
-    if op == "and" or op == "or" {
+    if op in ["and", "or"] {
         let a = expresion(mut t, izq, logico, false);
         let b = expresion(mut t, der, logico, false);
         return pon(mut t, if op == "and" { Que.Y } else { Que.O }, logico, f, 0, [a, b]);
@@ -760,7 +760,7 @@ fn binario(t: mut Tipador, n: U32, esp: U32) -> U32 effects { alloc } {
         return pon(mut t, Que.Compara, logico, f, compara - 1, [a, b]);
     }
     let cual = sitio_del_signo(con_tipos.cuentas(), ref op) - 1;
-    if op == "<<" or op == ">>" {
+    if op in ["<<", ">>"] {
         // El tipo lo pone lo que se desplaza; cuántos bits conserva el suyo.
         let b = base_de(mut t, esp);
         let quiere = if es_entero(ref t, b) and callado.es_literal(ref t.c, izq) { b } else { 0 };
@@ -895,7 +895,7 @@ fn llamada(t: mut Tipador, n: U32, esp: U32) -> U32 effects { alloc } {
     let nombre = nombre_de(mut t.c, quien);
     let como = base.texto(ref t.c, nombre);
     let xs = argumentos(ref t, n);
-    if como == "Some" or como == "Ok" or como == "Err" {
+    if como in ["Some", "Ok", "Err"] {
         let donde = ficha(ref t.c, hijo(ref t.c, n, 1));
         let de = if como == "Some" { t.c.t.s.opcion } else { t.c.t.s.resultado };
         let lado: U64 = if como == "Err" { 1 } else { 0 };
@@ -1012,7 +1012,7 @@ fn metodo(t: mut Tipador, n: U32, esp: U32) -> U32 effects { alloc } {
             let da = if es(ref t, b, suyo) { b } else { base.uno(mut t.c, suyo, 0) };
             return pon(mut t, Que.Nulo, da, f, 0, []);
         }
-        if suyo == t.c.t.s.texto and (m == "de_c" or m == "de_c_n") {
+        if suyo == t.c.t.s.texto and m in ["de_c", "de_c_n"] {
             let mut todos = [expresion(mut t, xs[0], 0, false)];
             if xs.len() > 1 {
                 let u64 = t.c.t.b.u64;
@@ -1036,7 +1036,7 @@ fn metodo(t: mut Tipador, n: U32, esp: U32) -> U32 effects { alloc } {
     if es(ref t, br, t.c.t.s.llave) { return de_llave(mut t, n, r, br, ref m, como); }
     let b = t.c.t.b.copy();
     if m == "to_text" { return pon(mut t, Que.EnTexto, b.texto, f, 0, [r]); }
-    if m == "min" or m == "max" {
+    if m in ["min", "max"] {
         let en_x = ficha(ref t.c, de);
         let x = lleva(mut t, r, br, en_x);
         let y = expresion(mut t, xs[0], br, false);
@@ -1065,7 +1065,7 @@ fn metodo(t: mut Tipador, n: U32, esp: U32) -> U32 effects { alloc } {
     let da = lo_que_da(mut t, ref m, br, el);
     let mut todos = [r];
     for k in 0..xs.len() {
-        let x = expresion(mut t, xs[k], recibe, m == "push" or m == "unwrap_or");
+        let x = expresion(mut t, xs[k], recibe, m in ["push", "unwrap_or"]);
         let donde = ficha(ref t.c, hijo(ref t.c, n, k + 1));
         todos.push(if m == "get" { a_su_base(mut t, x, donde) } else { lleva(mut t, x, recibe, donde) });
     }
@@ -1130,14 +1130,14 @@ fn de_llave(t: mut Tipador, n: U32, r: U32, br: U32, m: ref Text, como: U32) -> 
             todos.push(if base_de(mut t, el) == u8 { x } else { lleva(mut t, x, bytes, donde) });
             continue;
         }
-        if (m == "run" or m == "run_with") and k == 1 {
+        if m in ["run", "run_with"] and k == 1 {
             let textos = base.uno(mut t.c, t.c.t.s.lista, texto);
             todos.push(expresion(mut t, xs[k], textos, false));
             continue;
         }
         let x = expresion(mut t, xs[k], 0, false);
         let suya = t.nodos[x].ficha;
-        let tal_cual = m == "print" or m == "print_error" or base_de(mut t, de_tipo(ref t, x)) == texto;
+        let tal_cual = m in ["print", "print_error"] or base_de(mut t, de_tipo(ref t, x)) == texto;
         todos.push(if tal_cual { x } else { pon(mut t, Que.EnTexto, texto, suya, 0, [x]) });
     }
     pon(mut t, Que.Llave, da, f, como, todos)
@@ -1328,7 +1328,7 @@ fn tiene_indice(t: ref Tipador, l: U32) -> Bool {
 /// Los índices de ese lugar ya no se comprueban.
 fn cabe(t: mut Tipador, l: U32) {
     let que = t.nodos[l].que;
-    if que != Que.Campo and que != Que.Indice { return; }
+    if que not in [Que.Campo, Que.Indice] { return; }
     cabe(mut t, suyo(ref t, l, 0));
     if que == Que.Campo { return; }
     let i = suyo(ref t, l, 1);
@@ -1338,7 +1338,7 @@ fn cabe(t: mut Tipador, l: U32) {
 /// Los índices de un lugar que podrían cambiar o que hacen algo, a una variable cada uno; si `numeros`, también los números.
 fn aparta_indices(t: mut Tipador, l: U32, todos: mut List[U32], numeros: Bool) effects { alloc } {
     let que = t.nodos[l].que;
-    if que != Que.Campo and que != Que.Indice { return; }
+    if que not in [Que.Campo, Que.Indice] { return; }
     let de = suyo(ref t, l, 0);
     aparta_indices(mut t, de, mut todos, numeros);
     if que == Que.Campo { return; }
@@ -1348,7 +1348,7 @@ fn aparta_indices(t: mut Tipador, l: U32, todos: mut List[U32], numeros: Bool) e
         return;
     }
     // Lo de fuera tiene que estar antes de calcular nada más.
-    if tiene_indice(ref t, de) and t.nodos[i].que != Que.Entero and t.nodos[i].que != Que.Local {
+    if tiene_indice(ref t, de) and t.nodos[i].que not in [Que.Entero, Que.Local] {
         let suyo = de_tipo(ref t, de);
         let en = t.nodos[de].ficha;
         let otra_vez = de_nuevo(mut t, de);
@@ -1380,7 +1380,7 @@ fn segun(t: mut Tipador, n: U32, esp: U32, consume: Bool) -> U32 effects { alloc
     }
     // Un temporal recién hecho: lo ligado se saca de él.
     let que = t.nodos[x].que;
-    let saca = inseguro or que == Que.Llamada or que == Que.Metodo or que == Que.Llave or que == Que.Variante;
+    let saca = inseguro or que in [Que.Llamada, Que.Metodo, Que.Llave, Que.Variante];
     let mut suyo = esp;
     // Como en un `if`: si el primero es un literal, antes van los que dicen el tipo.
     let ultimos = esp == 0 and hay > 1 and callado.calla(ref t.c, hijo(ref t.c, hijo(ref t.c, n, 1), 1)) > menos;
@@ -1473,7 +1473,7 @@ fn bloque(t: mut Tipador, n: U32, esp: U32, consume: Bool) -> U32 effects { allo
         }
         let s = sentencia(mut t, hijo(ref t.c, n, k));
         let que = t.nodos[s].que;
-        let acaba = que == Que.Devuelve or que == Que.Sale or (que == Que.Suelta and de_tipo(ref t, s) == t.nunca);
+        let acaba = que in [Que.Devuelve, Que.Sale] or (que == Que.Suelta and de_tipo(ref t, s) == t.nunca);
         suyo = if acaba { t.nunca } else { t.c.t.b.unidad };
         todos.push(s);
     }
@@ -1743,7 +1743,7 @@ fn copias(t: mut Tipador) effects { alloc } {
     }
     for n in t.c.cosas.copy() {
         let que = forma(ref t.c, n);
-        if que != Forma.Registro and que != Forma.Enumeracion or not base.params_de(ref t.c, n).is_empty() { continue; }
+        if que not in [Forma.Registro, Forma.Enumeracion] or not base.params_de(ref t.c, n).is_empty() { continue; }
         let nombre = base.nombre(mut t.c, n);
         let k = tipos.solo(mut t.c.t, nombre);
         if que == Forma.Registro { t.registros.push(k); } else { t.enums.push(k); }

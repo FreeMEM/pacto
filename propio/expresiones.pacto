@@ -162,7 +162,7 @@ fn devuelve_prestado(c: mut Comprobador, n: U32) -> U32 effects { alloc } {
     // valor.
     let debajo = base_de(mut c, c.d.da);
     let que = forma(ref c, n);
-    let con_ramas = que == Forma.Si or que == Forma.Segun or que == Forma.Bloque;
+    let con_ramas = que in [Forma.Si, Forma.Segun, Forma.Bloque];
     if (debajo == 0 or tipos.nombre(ref c.t, debajo) != c.t.s.texto) and con_ramas and not sale(ref c, n) {
         mal_con(
             mut c,
@@ -533,7 +533,7 @@ fn sitio(c: mut Comprobador, n: U32, a_medias: Bool) -> U32 effects { alloc } {
         let Some(v) = busca(ref c, x) else { return 0; };
         return c.d.vars[v].tipo;
     }
-    if que != Forma.Miembro and que != Forma.Indice { return 0; }
+    if que not in [Forma.Miembro, Forma.Indice] { return 0; }
     let de = hijo(ref c, n, 0);
     let t = sitio(mut c, de, a_medias);
     if que == Forma.Miembro { return campo_de(mut c, n, t); }
@@ -634,7 +634,7 @@ fn lugar(c: mut Comprobador, n: U32) -> Lugar effects { alloc } {
         let Some(v) = busca(ref c, x) else { return no; };
         return Lugar { hay: true, tipo: c.d.vars[v].tipo, generico: false };
     }
-    if que != Forma.Indice and que != Forma.Miembro { return no; }
+    if que not in [Forma.Indice, Forma.Miembro] { return no; }
     let de = hijo(ref c, n, 0);
     let l = lugar(mut c, de);
     if not l.hay { return no; }
@@ -702,7 +702,7 @@ fn mira(c: mut Comprobador, n: U32) -> U32 effects { alloc } { expresion(mut c, 
 /// El tipo de una expresión, o 0 si no se sabe.
 pub fn expresion(c: mut Comprobador, n: U32, consume: Bool, vuelve: Bool) -> U32 effects { alloc } {
     let que = forma(ref c, n);
-    let es_trozo = que == Forma.Miembro or que == Forma.Indice;
+    let es_trozo = que in [Forma.Miembro, Forma.Indice];
     // Una vista que se consume (va a un campo, a una lista, a un parámetro propio o se devuelve) se guardaría colgando de
     // otro texto. Las variables lo miran en `mueve`.
     if consume and que != Forma.Variable and vista_de(mut c, n).is_some() {
@@ -975,7 +975,7 @@ fn binaria(c: mut Comprobador, n: U32) -> U32 effects { alloc } {
     let r = if toma_r { l } else { tipos.fija_dentro(mut c.t, r) };
     let l = de_l;
     let logico = c.t.b.logico;
-    if op == "and" or op == "or" {
+    if op in ["and", "or"] {
         espera(mut c, logico, l, fi, f"'{op}'");
         espera(mut c, logico, r, fd, f"'{op}'");
         return logico;
@@ -995,7 +995,7 @@ fn binaria(c: mut Comprobador, n: U32) -> U32 effects { alloc } {
     if compara {
         if not vale_por(mut c, l, r) and not vale_por(mut c, r, l) {
             mal(mut c, "E0707", f"no se puede comparar {tipos.escribe(ref c.t, l)} con {tipos.escribe(ref c.t, r)}", f);
-        } else if op != "==" and op != "!=" {
+        } else if op not in ["==", "!="] {
             let izquierdo = not tiene_orden(mut c, l);
             if izquierdo or not tiene_orden(mut c, r) {
                 let como = tipos.escribe(ref c.t, if izquierdo { l } else { r });
@@ -1024,12 +1024,12 @@ fn binaria(c: mut Comprobador, n: U32) -> U32 effects { alloc } {
     necesita_numero(mut c, ref op, br, fd);
     if es_decimal(ref c, bl) or es_decimal(ref c, br) { return con_decimales(mut c, ref op, bl, br, f); }
     // Al desplazar, el tipo lo pone lo que se desplaza; cuántos bits, un entero cualquiera.
-    if op == "<<" or op == ">>" {
+    if op in ["<<", ">>"] {
         if bl != 0 and forma(ref c, der) == Forma.Entero and tipos.es_entero(ref c.t, tipos.nombre(ref c.t, bl)) {
             let como = texto(ref c, tipos.nombre(ref c.t, bl));
-            let bits = if como == "U8" or como == "I8" { "8" }
-                else if como == "U16" or como == "I16" { "16" }
-                else if como == "U32" or como == "I32" { "32" }
+            let bits = if como in ["U8", "I8"] { "8" }
+                else if como in ["U16", "I16"] { "16" }
+                else if como in ["U32", "I32"] { "32" }
                 else { "64" };
             let cuanto = analizador.en_decimal(ref c.l.fichas[fd].texto);
             if no_pasa(ref bits, ref cuanto) {
@@ -1044,7 +1044,7 @@ fn binaria(c: mut Comprobador, n: U32) -> U32 effects { alloc } {
         }
         return bl;
     }
-    if (op == "/" or op == "%") and forma(ref c, der) == Forma.Entero {
+    if op in ["/", "%"] and forma(ref c, der) == Forma.Entero {
         if analizador.en_decimal(ref c.l.fichas[fd].texto) == "0" {
             mal(mut c, "E0712", "dividir entre 0 falla siempre", f);
         }
@@ -1576,7 +1576,7 @@ fn patron_literal(c: mut Comprobador, n: U32, t: U32) effects { alloc } {
 }
 
 /// Las variantes que se escriben sin decir de qué son: `Some`, `None`, `Ok` y `Err`.
-fn es_del_preludio(v: ref Text) -> Bool { v == "Some" or v == "None" or v == "Ok" or v == "Err" }
+fn es_del_preludio(v: ref Text) -> Bool { v in ["Some", "None", "Ok", "Err"] }
 
 fn patron_variante(c: mut Comprobador, n: U32, se_mira: U32, entre: Bool) effects { alloc } {
     let f = ficha(ref c, n);
@@ -1591,7 +1591,7 @@ fn patron_variante(c: mut Comprobador, n: U32, se_mira: U32, entre: Bool) effect
             mal(mut c, "E0101", f"'{como}' no es una variante conocida; escribe Enumeracion.{como}", f);
             return;
         }
-        suyo = if como == "Some" or como == "None" { c.t.s.opcion } else { c.t.s.resultado };
+        suyo = if como in ["Some", "None"] { c.t.s.opcion } else { c.t.s.resultado };
         let bien = t != 0 and tipos.nombre(ref c.t, t) == suyo;
         if suyo == c.t.s.resultado {
             let k: U64 = if como == "Ok" { 0 } else { 1 };
@@ -1792,7 +1792,7 @@ fn llamada(c: mut Comprobador, n: U32) -> U32 effects { alloc } {
         return 0;
     }
     let como = texto(ref c, x);
-    if como == "Some" or como == "Ok" or como == "Err" {
+    if como in ["Some", "Ok", "Err"] {
         if hay != 1 {
             mal(mut c, "E0701", f"{como} lleva un valor", f);
             return 0;
@@ -1938,7 +1938,7 @@ fn argumento(c: mut Comprobador, arg: U32, modo: U32, que: ref Text, antes: U64,
         // Algo recién hecho se presta como si antes se guardara en una variable, que muere al acabar la sentencia.
         if suyo == analizador.modo_ref() {
             let es_vista = vista_de(mut c, x).is_some();
-            let trozo = cual == Forma.Miembro or cual == Forma.Indice;
+            let trozo = cual in [Forma.Miembro, Forma.Indice];
             let t = expresion(mut c, x, not es_vista and not trozo, false);
             if sale and not es_vista and t != 0 {
                 mal_con(
@@ -1996,7 +1996,7 @@ fn metodo_de_c(c: mut Comprobador, n: U32, tipo: U32, m: ref Text) -> Option[U32
     let f = ficha(ref c, n);
     let hay = cuantos(ref c, n) - 1;
     let de_puntero = tipo == c.t.s.cptr and m == "nulo";
-    let de_texto = tipo == c.t.s.texto and (m == "de_c" or m == "de_c_n");
+    let de_texto = tipo == c.t.s.texto and m in ["de_c", "de_c_n"];
     if not de_puntero and not de_texto { return None; }
     let lleva: U64 = if de_puntero { 0 } else if m == "de_c" { 1 } else { 2 };
     let como = texto(ref c, tipo);
@@ -2130,14 +2130,7 @@ fn usa_llave(c: mut Comprobador, n: U32, b: U32, m: ref Text) -> U32 effects { a
     if s.efecto != "" { pide_efecto(mut c, ref s.efecto, f, f"'{m}' sobre una llave {como}"); }
     if m == "ruta_c" { pide_unsafe(mut c, "sacar una ruta de su llave", f); }
     // Lo que da un texto o una lista nuevos los reserva.
-    if m == "read_text"
-            or m == "read_bytes"
-            or m == "list"
-            or m == "read_line"
-            or m == "ruta_c"
-            or m == "run"
-            or m == "run_with"
-            or m == "wait" {
+    if m in ["read_text", "read_bytes", "list", "read_line", "ruta_c", "run", "run_with", "wait"] {
         pide_efecto(mut c, ref "alloc", f, f"'{m}' (da un texto o una lista nuevos)");
     }
     if cuantos(ref c, n) - 1 != s.aridad { mal(mut c, "E0701", f"'{m}' recibe {s.aridad} argumento(s)", f); }
@@ -2161,7 +2154,7 @@ fn usa_llave(c: mut Comprobador, n: U32, b: U32, m: ref Text) -> U32 effects { a
             }
             continue;
         }
-        if (m == "run" or m == "run_with") and k == 2 {
+        if m in ["run", "run_with"] and k == 2 {
             let textos = uno(mut c, c.t.s.lista, text);
             if not vale_por(mut c, textos, t) {
                 mal(
@@ -2178,7 +2171,7 @@ fn usa_llave(c: mut Comprobador, n: U32, b: U32, m: ref Text) -> U32 effects { a
         let suyo = base_de(mut c, t);
         if suyo == 0 { continue; }
         let q = tipos.nombre(ref c.t, suyo);
-        if q == c.t.s.texto or ((m == "print" or m == "print_error") and (es_numero(ref c, q) or q == c.t.s.logico)) {
+        if q == c.t.s.texto or (m in ["print", "print_error"] and (es_numero(ref c, q) or q == c.t.s.logico)) {
             continue;
         }
         pide_efecto(mut c, ref "alloc", donde, "convertir en texto lo que no es un número");
@@ -2332,17 +2325,17 @@ fn metodo(c: mut Comprobador, n: U32) -> U32 effects { alloc } {
     let r = mira(mut c, de);
     let r = tipos.fija_dentro(mut c.t, r);
     let b = base_de(mut c, r);
-    if m == "min" or m == "max" { return menor_o_mayor(mut c, n, r, ref m); }
+    if m in ["min", "max"] { return menor_o_mayor(mut c, n, r, ref m); }
     if m == "con_cero" and not base.hay_extern(ref c, f) {
         mal(mut c, "E1303", "con_cero solo se usa en un módulo con un bloque extern", f);
     }
     // Estos copian lo que dan; `pop` lo saca, y si nadie se lo queda se cierra.
-    let copia = m == "copy" or m == "get" or m == "unwrap_or";
+    let copia = m in ["copy", "get", "unwrap_or"];
     if copia { recurso_copiado(mut c, r, ref m, f); }
-    if m == "pop" or m == "take" { puede_cerrar(mut c, r, f); }
+    if m in ["pop", "take"] { puede_cerrar(mut c, r, f); }
     // Lo que copia, compara o escribe un valor no vale para un `T` cualquiera; sobre un `T` suelto, nada.
     let suelto = es_param(ref c, r);
-    if suelto or copia or m == "contains" or m == "to_text" or en_texto {
+    if suelto or copia or m in ["contains", "to_text"] or en_texto {
         let que = if en_texto { "escribirlo en un texto" } else { f"'{m}'" };
         let se_puede = copia and not tiene_param_sin_copia(mut c, r);
         if not se_puede and pide_param(mut c, r, que, f) and suelto { return 0; }
@@ -2380,7 +2373,7 @@ fn metodo(c: mut Comprobador, n: U32) -> U32 effects { alloc } {
     if b != 0 and not lo_tiene(ref c, ref m, tipos.nombre(ref c.t, b)) {
         mal(mut c, "E0707", f"{tipos.escribe(ref c.t, b)} no tiene el método '{m}'", f);
     }
-    if (m == "utf8" or m == "join") and b != 0 and tipos.nombre(ref c.t, b) == c.t.s.lista {
+    if m in ["utf8", "join"] and b != 0 and tipos.nombre(ref c.t, b) == c.t.s.lista {
         let lista = c.t.s.lista;
         let de = if m == "utf8" { c.t.b.u8 } else { c.t.b.texto };
         let suya = uno(mut c, lista, de);
@@ -2390,7 +2383,7 @@ fn metodo(c: mut Comprobador, n: U32) -> U32 effects { alloc } {
         }
     }
     if hay != lleva { mal(mut c, "E0701", f"'{m}' recibe {lleva} argumento(s)", f); }
-    let cambia = m == "push" or m == "pop" or m == "take";
+    let cambia = m in ["push", "pop", "take"];
     let de_quien = if cambia { propiedad.la_de(mut c, de) } else { None };
     match de_quien {
         Some(v) => {

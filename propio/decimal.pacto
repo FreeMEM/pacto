@@ -83,7 +83,7 @@ type Escrito {
     negativo: Bool,
 }
 
-fn es_cifra(b: ref List[U8], k: U64) -> Bool { k < b.len() and b[k] >= 48 and b[k] <= 57 }
+fn es_cifra(b: ref List[U8], k: U64) -> Bool { k < b.len() and b[k] in 48..=57 }
 
 /// Dónde acaban las cifras que hay desde `de`; un `_`, solo entre dos.
 fn cifras(b: ref List[U8], de: U64) -> U64 {
@@ -99,7 +99,7 @@ fn cifras(b: ref List[U8], de: U64) -> U64 {
 pub fn es_numero(t: ref Text) -> Bool effects { alloc } {
     let b = t.bytes();
     let n = b.len();
-    let mut de: U64 = if n > 0 and (b[0] == 43 or b[0] == 45) { 1 } else { 0 };
+    let mut de: U64 = if n > 0 and b[0] in [43, 45] { 1 } else { 0 };
     let mut k = cifras(ref b, de);
     let mut hay = k > de;
     if k < n and b[k] == 46 {
@@ -108,8 +108,8 @@ pub fn es_numero(t: ref Text) -> Bool effects { alloc } {
         hay = hay or k > de;
     }
     if not hay { return false; }
-    if k < n and (b[k] == 69 or b[k] == 101) {
-        de = if k + 1 < n and (b[k + 1] == 43 or b[k + 1] == 45) { k + 2 } else { k + 1 };
+    if k < n and b[k] in [69, 101] {
+        de = if k + 1 < n and (b[k + 1] in [43, 45]) { k + 2 } else { k + 1 };
         k = cifras(ref b, de);
         hay = k > de;
     }
@@ -127,7 +127,7 @@ fn lee(t: ref Text) -> Escrito effects { alloc } {
             if con_e { e_negativa = true; } else { da.negativo = true; }
         } else if b == 46 {
             con_punto = true;
-        } else if b == 69 or b == 101 {
+        } else if b in [69, 101] {
             con_e = true;
         } else if b < 48 or b > 57 {
             continue;

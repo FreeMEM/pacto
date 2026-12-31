@@ -42,6 +42,22 @@ fn sintaxis(msg: impl Into<String>, pos: Pos) -> Diag {
     Diag::nuevo("E0001", "sintaxis", msg, pos)
 }
 
+/// Una variable, o un campo suyo: calcularla dos veces es lo mismo que una.
+fn es_de_variable(e: &Expr) -> bool {
+    match &e.k {
+        ExprK::Var(_) => true,
+        ExprK::Field { base, .. } => es_de_variable(base),
+        _ => false,
+    }
+}
+
+fn con_not(niega: Option<Pos>, e: Expr) -> Expr {
+    match niega {
+        Some(pos) => Expr { k: ExprK::Unary { op: "not", expr: Box::new(e) }, pos },
+        None => e,
+    }
+}
+
 impl Parser {
     fn cur(&self) -> &Token {
         &self.t[self.i]
@@ -670,6 +686,7 @@ impl Parser {
             }
             self.expect_kw("in")?;
             let inicio = Box::new(self.expr(true)?);
+            self.sin_final("un for")?;
             let mut fin = None;
             if self.eat_p("..").is_some() {
                 fin = Some(Box::new(self.expr(true)?));
@@ -731,7 +748,52 @@ impl Parser {
         r
     }
 
+    /// `x in` o `x not in` va con las comparaciones.
+    fn hay_in(&self) -> bool {
+        self.at_kw("in") || self.at_kw("not") && self.peek(1).tk == Tk::Kw("in")
+    }
+
+    /// Detrás de `x`: `in [a, b]` es `x == a or x == b`; `in a..b`, `x >= a and x < b`; `in a..=b`, `x >= a and x <= b`, y con
+    /// cualquier otra cosa, `l.contains(x)`. `x` se calcula una vez: si no es una variable o un campo suyo, lo guarda un `match`
+    /// con el nombre `in`, que no se puede escribir.
+    fn esta(&mut self, x: Expr) -> R<Expr> {
+        let niega = self.eat_kw("not");
+        let pos = self.expect_kw("in")?;
+        let e = |k: ExprK, pos: Pos| Expr { k, pos };
+        let bin = |op: &str, a: Expr, b: Expr, pos: Pos| e(ExprK::Bin { op: op.into(), izq: Box::new(a), der: Box::new(b) }, pos);
+        let suelta = es_de_variable(&x);
+        let mira = if suelta { x.clone() } else { e(ExprK::Var("in".into()), pos) };
+        let compara = |op: &str, v: Expr| {
+            let suya = v.pos;
+            bin(op, mira.clone(), v, suya)
+        };
+        let en = self.binary(3)?;
+        let con = if self.at_p("..") { Some("<") } else if self.at_p("..=") { Some("<=") } else { None };
+        let da = if let Some(op) = con {
+            self.i += 1;
+            let hasta = self.binary(3)?;
+            bin("and", compara(">=", en), compara(op, hasta), pos)
+        } else if let ExprK::List(v) = en.k {
+            match v.into_iter().map(|v| compara("==", v)).reduce(|a, b| bin("or", a, b, pos)) {
+                Some(da) => da,
+                None => return Err(sintaxis("en una lista vacía no hay nada: escribe entre los corchetes lo que buscas", en.pos)),
+            }
+        } else {
+            let suya = x.pos;
+            let args = vec![Arg { modo: Modo::Own, expr: x.clone(), pos: suya }];
+            return Ok(con_not(niega, e(ExprK::Method { recv: Box::new(en), nombre: "contains".into(), args }, pos)));
+        };
+        if suelta {
+            return Ok(con_not(niega, da));
+        }
+        let brazo = Brazo { patron: Patron { k: PatronK::Bind("in".into()), pos }, cuerpo: da, pos };
+        Ok(con_not(niega, e(ExprK::Match { subj: Box::new(x), brazos: vec![brazo] }, pos)))
+    }
+
     fn op_actual(&self, lvl: usize) -> Option<&'static str> {
+        if lvl == 2 && self.hay_in() {
+            return Some("in");
+        }
         match self.cur().tk {
             Tk::P(v) | Tk::Kw(v) if BIN_LEVELS[lvl].contains(&v) => Some(v),
             _ => None,
@@ -744,11 +806,15 @@ impl Parser {
         }
         let mut left = self.binary(lvl + 1)?;
         while let Some(op) = self.op_actual(lvl) {
-            let oppos = self.cur().pos;
-            self.i += 1;
-            let right = self.binary(lvl + 1)?;
-            left = Expr { k: ExprK::Bin { op: op.into(), izq: Box::new(left), der: Box::new(right) }, pos: oppos };
-            if lvl == 2 && matches!(self.cur().tk, Tk::P(v) if BIN_LEVELS[2].contains(&v)) {
+            if op == "in" {
+                left = self.esta(left)?;
+            } else {
+                let oppos = self.cur().pos;
+                self.i += 1;
+                let right = self.binary(lvl + 1)?;
+                left = Expr { k: ExprK::Bin { op: op.into(), izq: Box::new(left), der: Box::new(right) }, pos: oppos };
+            }
+            if lvl == 2 && self.op_actual(2).is_some() {
                 return Err(sintaxis("las comparaciones no se encadenan: usa 'and' entre ellas", self.cur().pos));
             }
         }
@@ -791,6 +857,14 @@ impl Parser {
         Ok(args)
     }
 
+    /// `a..=b` solo va detrás de un `in` que pregunta.
+    fn sin_final(&self, que: &str) -> R<()> {
+        if !self.at_p("..=") {
+            return Ok(());
+        }
+        Err(sintaxis(format!("el final de {que} no entra: escribe '..' y el final más 1"), self.cur().pos))
+    }
+
     fn postfix(&mut self, mut e: Expr) -> R<Expr> {
         loop {
             let pos = self.cur().pos;
@@ -806,6 +880,7 @@ impl Parser {
             } else if self.eat_p("[").is_some() {
                 let suya = self.cur().pos;
                 let idx = self.expr(false)?;
+                self.sin_final("un trozo")?;
                 if self.eat_p("..").is_some() {
                     let fin = self.cur().pos;
                     let hasta = self.expr(false)?;

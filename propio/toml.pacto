@@ -57,12 +57,12 @@ fn byte(l: ref Lector, i: U64) -> U8 { if i < l.b.len() { l.b[i] } else { 0 } }
 
 fn acaba(l: ref Lector) -> Bool { l.i >= l.b.len() }
 
-fn es_cifra(c: U8) -> Bool { c >= 48 and c <= 57 }
+fn es_cifra(c: U8) -> Bool { c in 48..=57 }
 
-fn es_hexadecimal(c: U8) -> Bool { es_cifra(c) or c >= 97 and c <= 102 or c >= 65 and c <= 70 }
+fn es_hexadecimal(c: U8) -> Bool { es_cifra(c) or c in 97..=102 or c in 65..=70 }
 
 /// Si vale en una clave sin comillas.
-fn es_de_clave(c: U8) -> Bool { es_cifra(c) or c >= 97 and c <= 122 or c >= 65 and c <= 90 or c == 95 or c == 45 }
+fn es_de_clave(c: U8) -> Bool { es_cifra(c) or c in 97..=122 or c in 65..=90 or c in [95, 45] }
 
 /// Si no vale ni en un comentario ni en un texto. El tabulador sí vale.
 fn es_de_control(c: U8) -> Bool { c < 32 and c != 9 or c == 127 }
@@ -125,7 +125,7 @@ fn pon_letra(t: mut List[U8], n: U64) -> Bool effects { alloc } {
         t.push(192 | n >> 6);
         t.push(128 | n & 63);
     } else if n < 65536 {
-        if n >= 55296 and n < 57344 { return false; }
+        if n in 55296..57344 { return false; }
         t.push(224 | n >> 12);
         t.push(128 | n >> 6 & 63);
         t.push(128 | n & 63);
@@ -279,7 +279,7 @@ fn hay(t: ref List[U8], i: U64, c: U8) -> Bool { i < t.len() and t[i] == c }
 
 fn dias(ano: U64, mes: U64) -> U64 {
     if mes == 2 { return if ano % 4 == 0 and (ano % 100 != 0 or ano % 400 == 0) { 29 } else { 28 }; }
-    if mes == 4 or mes == 6 or mes == 9 or mes == 11 { 30 } else { 31 }
+    if mes in [4, 6, 9, 11] { 30 } else { 31 }
 }
 
 /// Si todo el texto es una fecha, una hora o las dos.
@@ -293,7 +293,7 @@ fn es_fecha(t: ref List[U8]) -> Bool {
         let dia = dos(ref t, 8);
         if mes < 1 or mes > 12 or t[7] != 45 or dia < 1 or dia > dias(ano, mes) { return false; }
         if t.len() == 10 { return true; }
-        if t[10] != 84 and t[10] != 116 and t[10] != 32 { return false; }
+        if t[10] not in [84, 116, 32] { return false; }
         i = 11;
     }
     if dos(ref t, i) > 23 or not hay(ref t, i + 2, 58) or dos(ref t, i + 3) > 59 { return false; }
@@ -310,8 +310,8 @@ fn es_fecha(t: ref List[U8]) -> Bool {
     }
     if i == t.len() { return true; }
     if not con_dia { return false; }
-    if t[i] == 90 or t[i] == 122 { return i + 1 == t.len(); }
-    (t[i] == 43 or t[i] == 45)
+    if t[i] in [90, 122] { return i + 1 == t.len(); }
+    (t[i] in [43, 45])
         and dos(ref t, i + 1) <= 23
         and hay(ref t, i + 3, 58)
         and dos(ref t, i + 4) <= 59
@@ -320,14 +320,10 @@ fn es_fecha(t: ref List[U8]) -> Bool {
 
 /// Lo que es un valor sin comillas, si es algo.
 fn clase_de(t: ref List[U8], como: ref Text) -> Option[Clase] effects { alloc } {
-    if como == "true" or como == "false" { return Some(Clase.Logico); }
+    if como in ["true", "false"] { return Some(Clase.Logico); }
     let con_signo = hay(ref t, 0, 43) or hay(ref t, 0, 45);
     let i: U64 = if con_signo { 1 } else { 0 };
-    if como == "inf"
-            or como == "nan"
-            or con_signo and (como == "+inf" or como == "-inf" or como == "+nan" or como == "-nan") {
-        return Some(Clase.Decimal);
-    }
+    if como in ["inf", "nan"] or con_signo and como in ["+inf", "-inf", "+nan", "-nan"] { return Some(Clase.Decimal); }
     if hay(ref t, 0, 48) and t.len() > 2 {
         let base: U64 = match t[1] {
             120 => 16,
@@ -364,7 +360,7 @@ fn clase_de(t: ref List[U8], como: ref Text) -> Option[Clase] effects { alloc } 
     if decimal.en_bits(ref como, false) << 1 == decimal.infinito() << 1 { None } else { Some(Clase.Decimal) }
 }
 
-fn es_de_suelto(c: U8) -> Bool { es_de_clave(c) or c == 43 or c == 46 or c == 58 }
+fn es_de_suelto(c: U8) -> Bool { es_de_clave(c) or c in [43, 46, 58] }
 
 /// Un valor sin comillas: un número, una fecha, `true` o `false`.
 fn suelto(l: mut Lector) -> Result[U32, Fallo] effects { alloc } {
@@ -416,7 +412,7 @@ fn clave(l: mut Lector) -> Result[List[Text], Fallo] effects { alloc } {
     while true {
         blancos(mut l);
         let c = byte(ref l, l.i);
-        if c == 34 or c == 39 {
+        if c in [34, 39] {
             let t = entre_comillas(mut l, c, false)?;
             da.push(t);
         } else {
@@ -489,11 +485,11 @@ fn pareja(l: mut Lector, tabla: U32, dentro: Bool, hondo: U64) -> Result[(), Fal
 fn valor(l: mut Lector, hondo: U64) -> Result[U32, Fallo] effects { alloc } {
     if hondo > tope() { return Err(mal(ref l, "hay demasiadas listas y tablas unas dentro de otras")); }
     let c = byte(ref l, l.i);
-    if c == 34 or c == 39 {
+    if c in [34, 39] {
         let t = entre_comillas(mut l, c, true)?;
         return Ok(nodo(mut l, Clase.Texto, t));
     }
-    if c != 91 and c != 123 { return suelto(mut l); }
+    if c not in [91, 123] { return suelto(mut l); }
     let es_lista = c == 91;
     let cierra: U8 = if es_lista { 93 } else { 125 };
     let n = nodo(mut l, if es_lista { Clase.Lista } else { Clase.Tabla }, "");

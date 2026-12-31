@@ -1,0 +1,60 @@
+module esta_en level 1
+
+// `x in [a, b]`, `x in a..b`, `x in a..=b` y `x in l`, con `not in`. Lo que se busca se calcula una sola vez.
+
+enum Que { A, B, C }
+
+type C {
+    n: U64,
+    t: Text,
+    l: List[U64],
+    q: Que,
+}
+
+fn doble(x: U64) -> U64 { x * 2 }
+
+fn nombre(k: U64) -> Text effects { alloc } { f"n{k}" }
+
+fn mes(m: U64) -> U64
+    requires m in 1..=12
+    requires doble(m) in 0..100
+    requires doble(m) not in [6, 8]
+{
+    m
+}
+
+fn cuenta(veces: mut U64, x: I64) -> I64 {
+    veces += 1;
+    x
+}
+
+fn es_cifra(c: U8) -> Bool { c in 48..=57 }
+
+fn main(out: Key[Console]) effects { console.print, alloc } {
+    let c = C { n: 7, t: "si".copy(), l: [4, 5], q: Que.B };
+    out.print(c.n in [1, 7]);
+    out.print(c.n not in [1, 7]);
+    out.print(c.t in ["no", "si"]);
+    out.print(c.q in [Que.A, Que.B]);
+    out.print(c.l[1] in 4..5);
+    out.print(c.l[1] in 4..=5);
+    out.print(doble(c.n) in [13, 14]);
+    out.print(nombre(3) in ["n3", "x"]);
+    out.print(5 in c.l);
+    out.print("i" in c.t);
+    out.print(not (c.n in c.l) and c.n in 7..8 or false);
+    out.print(es_cifra(50) and not es_cifra(58));
+    if c.n in [7] { out.print("siete"); }
+    let mut k: U64 = 0;
+    while k not in [5, 9] { k += 1; }
+    out.print(k);
+    let mut veces: U64 = 0;
+    out.print(cuenta(mut veces, 9) in [1, 2, 3, 9]);
+    out.print(cuenta(mut veces, 9) in 1..9);
+    out.print(cuenta(mut veces, 9) not in -4..=9);
+    // Se para en el primero que es.
+    out.print(9 in [cuenta(mut veces, 9), cuenta(mut veces, 9)]);
+    out.print(veces);
+    out.print(mes(12));
+    out.print(mes(3));
+}

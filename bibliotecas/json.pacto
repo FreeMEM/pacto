@@ -73,9 +73,7 @@ fn entero_y_ya(l: ref List[U8], va: mut U64) -> Result[Json, Text] effects { all
     Ok(j)
 }
 
-fn espacios(l: ref List[U8], va: mut U64) {
-    while va < l.len() and (l[va] == 32 or l[va] == 10 or l[va] == 13 or l[va] == 9) { va += 1; }
-}
+fn espacios(l: ref List[U8], va: mut U64) { while va < l.len() and l[va] in [32, 10, 13, 9] { va += 1; } }
 
 /// El byte que toca, o 0 si no queda ninguno.
 fn toca(l: ref List[U8], va: U64) -> U8 { if va < l.len() { l[va] } else { 0 } }
@@ -84,9 +82,7 @@ fn valor(l: ref List[U8], va: mut U64, hondo: U64) -> Result[Json, Text] effects
     espacios(ref l, mut va);
     if va >= l.len() { return Err("falta un valor"); }
     let c = l[va];
-    if (c == 91 or c == 123) and hondo >= tope() {
-        return Err(f"hay más de {tope()} listas y objetos, uno dentro de otro");
-    }
+    if c in [91, 123] and hondo >= tope() { return Err(f"hay más de {tope()} listas y objetos, uno dentro de otro"); }
     match c {
         34 => Ok(Json.Texto(cadena(ref l, mut va)?)),
         91 => lista(ref l, mut va, hondo + 1),
@@ -153,7 +149,7 @@ fn sigue(l: ref List[U8], va: mut U64, cierra: U8) -> Result[Bool, Text] {
     Ok(c == cierra)
 }
 
-fn es_cifra(c: U8) -> Bool { c >= 48 and c <= 57 }
+fn es_cifra(c: U8) -> Bool { c in 48..=57 }
 
 /// Pasa las cifras que hay. `Err` si no hay ninguna.
 fn cifras(l: ref List[U8], va: mut U64) -> Result[(), Text] {
@@ -248,8 +244,8 @@ fn cuatro(l: ref List[U8], va: mut U64) -> Result[U32, Text] {
         va += 1;
         let c = toca(ref l, va);
         let vale: U8 = if es_cifra(c) { c - 48 }
-            else if c >= 97 and c <= 102 { c - 87 }
-            else if c >= 65 and c <= 70 { c - 55 }
+            else if c in 97..=102 { c - 87 }
+            else if c in 65..=70 { c - 55 }
             else { 16 };
         if vale == 16 { return Err("detrás de \\u van cuatro cifras hexadecimales"); }
         n = n * 16 + vale;
@@ -260,7 +256,7 @@ fn cuatro(l: ref List[U8], va: mut U64) -> Result[U32, Text] {
 /// Una letra escrita `\u00e1`, o en dos mitades si no cabe en cuatro cifras. `va` está en la `u` y se queda en lo último.
 fn letra(l: ref List[U8], va: mut U64, da: mut List[U8]) -> Result[(), Text] effects { alloc } {
     let mut n = cuatro(ref l, mut va)?;
-    if n >= 55296 and n <= 57343 {
+    if n in 55296..=57343 {
         // Media letra: la primera mitad, con la segunda detrás.
         if n >= 56320 or toca(ref l, va + 1) != 92 or toca(ref l, va + 2) != 117 {
             return Err("a esa letra le falta la otra mitad");
@@ -393,7 +389,7 @@ pub fn comillas(da: mut List[U8], t: ref Text) effects { alloc } {
     let mut desde: U64 = 0;
     for k in 0..l.len() {
         let c = l[k];
-        if c >= 32 and c != 34 and c != 92 { continue; }
+        if c >= 32 and c not in [34, 92] { continue; }
         da += l[desde..k];
         desde = k + 1;
         da.push(92);

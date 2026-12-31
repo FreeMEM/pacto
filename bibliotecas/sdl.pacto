@@ -137,7 +137,7 @@ fn letra(c: I32) -> Option[Text] effects { alloc } {
 fn tecla(c: I32) -> Tecla effects { alloc } {
     // Los códigos de SDL: los caracteres son su número de Unicode; las demás llevan el bit 30.
     if c == 32 { return Tecla.Espacio; }
-    if c == 13 or c == 1073741912 { return Tecla.Intro; }
+    if c in [13, 1073741912] { return Tecla.Intro; }
     if c == 27 { return Tecla.Escape; }
     if c == 8 { return Tecla.Borrar; }
     if c == 9 { return Tecla.Tabulador; }
@@ -150,7 +150,7 @@ fn tecla(c: I32) -> Tecla effects { alloc } {
     if c == 1073741901 { return Tecla.Fin; }
     if c == 1073741902 { return Tecla.AvanzaPagina; }
     if c == 1073741899 { return Tecla.RetrocedePagina; }
-    if c >= 1073741882 and c <= 1073741893 { return Tecla.Funcion(c - 1073741881); }
+    if c in 1073741882..=1073741893 { return Tecla.Funcion(c - 1073741881); }
     match letra(c) { Some(t) => Tecla.Letra(t), None => Tecla.Otra(c) }
 }
 
@@ -182,7 +182,7 @@ pub fn esperar(ms: U32) effects { extern } { unsafe "solo duerme" { SDL_Delay(ms
 
 /// Abre la salida de sonido, en pausa: empieza con `sonar(ref s, true)`.
 pub fn abrir_sonido(frecuencia: U32, canales: U32) -> Result[Sonido, Text] effects { extern, alloc }
-    requires canales >= 1 and canales <= 8 "SDL admite de 1 a 8 canales"
+    requires canales in 1..=8 "SDL admite de 1 a 8 canales"
 {
     match unsafe "la función no guarda nada nuestro" { pacto_sdl_sonido(frecuencia, canales) } {
         Some(s) => Ok(Sonido { s, canales }),

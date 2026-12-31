@@ -159,7 +159,7 @@ fn cierra(e: mut Escritor, grupo: U64) effects { alloc } {
 
 fn toca(e: ref Escritor, v: Text) -> Bool {
     let c = e.f[e.i].clase;
-    (c == Clase.Signo or c == Clase.Clave) and e.f[e.i].texto == v
+    c in [Clase.Signo, Clase.Clave] and e.f[e.i].texto == v
 }
 
 /// Pasa por delante de la ficha que toca.
@@ -225,7 +225,7 @@ fn mide_fondos(a: ref Arbol) -> List[U32] effects { alloc } {
             let suyo = fondo[analizador.hijo(ref a, n, k)];
             if suyo > mas { mas = suyo; }
         }
-        let es = a.nodos[n].forma == Forma.Bloque or a.nodos[n].forma == Forma.Segun;
+        let es = a.nodos[n].forma in [Forma.Bloque, Forma.Segun];
         fondo.push(if es { mas + 1 } else { mas });
     }
     fondo
@@ -291,7 +291,7 @@ fn son_literales(e: ref Escritor, n: U32) -> Bool {
         let mut x = hijo(ref e, n, k);
         if forma(ref e, x) == Forma.Unario { x = hijo(ref e, x, 0); }
         let f = forma(ref e, x);
-        if f != Forma.Entero and f != Forma.Decimal and f != Forma.Texto and f != Forma.Logico { return false; }
+        if f not in [Forma.Entero, Forma.Decimal, Forma.Texto, Forma.Logico] { return false; }
     }
     true
 }
@@ -423,6 +423,33 @@ fn cuenta(e: mut Escritor, n: U32, doble: Bool) effects { alloc } {
     }
     if doble { pieza(mut e, Que.Saca); }
     pieza(mut e, Que.Saca);
+    cierra(mut e, g);
+}
+
+/// `x in …`. Detrás de una variable o un campo salta lo que hay dentro de los corchetes; de otra cosa, antes el `in`.
+fn esta(e: mut Escritor, n: U32, doble: Bool) effects { alloc } {
+    let x = hijo(ref e, n, 0);
+    let junto = forma(ref e, x) in [Forma.Variable, Forma.Miembro];
+    let g = abre(mut e, false, false);
+    expresion(mut e, x);
+    pieza(mut e, Que.Mete);
+    if doble { pieza(mut e, Que.Mete); }
+    if junto { espacio(mut e); } else { salto(mut e, Que.Linea, false); }
+    if dato(ref e, n) % 2 == 1 { pon_y_espacio(mut e); }
+    pon_y_espacio(mut e);
+    if junto {
+        if doble { pieza(mut e, Que.Saca); }
+        pieza(mut e, Que.Saca);
+    }
+    expresion(mut e, hijo(ref e, n, 1));
+    if hijo(ref e, n, 2) != 0 {
+        pon(mut e);
+        expresion(mut e, hijo(ref e, n, 2));
+    }
+    if not junto {
+        if doble { pieza(mut e, Que.Saca); }
+        pieza(mut e, Que.Saca);
+    }
     cierra(mut e, g);
 }
 
@@ -585,6 +612,7 @@ fn escribe(e: mut Escritor, n: U32, doble: Bool) effects { alloc } {
         },
         Forma.Bloque => bloque(mut e, n),
         Forma.Binario => cuenta(mut e, n, doble),
+        Forma.Esta => esta(mut e, n, doble),
         Forma.Miembro => {
             expresion(mut e, hijo(ref e, n, 0));
             pon(mut e);
@@ -1039,8 +1067,8 @@ fn cabe_el_siguiente(h: ref Hoja, i: U64) -> Bool {
         let que = h.piezas[k].que;
         if que == Que.Aparte { return false; }
         if que == Que.Comenta { break; }
-        if dentro == 0 and (que == Que.Relleno or que == Que.Pegada) { break; }
-        if fuera and (que == Que.Abre or que == Que.Linea or que == Que.Coma) { break; }
+        if dentro == 0 and que in [Que.Relleno, Que.Pegada] { break; }
+        if fuera and que in [Que.Abre, Que.Linea, Que.Coma] { break; }
         if que == Que.Abre { dentro += 1; }
         if que == Que.Cierra { if dentro == 0 { fuera = true; } else { dentro -= 1; } }
         k += 1;

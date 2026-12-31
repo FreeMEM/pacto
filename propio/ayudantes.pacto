@@ -411,7 +411,7 @@ pub fn igual(g: mut Gen, c: mut Cuerpo, a: ref Text, b: ref Text, k: U32) -> Tex
     let de = g.moldes[t].de;
     if de == De.Unidad { return "true"; }
     if de == De.Texto { return da(mut c, f"call i1 @pacto.iguales(ptr {a}, ptr {b})"); }
-    if de == De.Entero or de == De.Decimal or de == De.Logico or de == De.Llave or de == De.Puntero {
+    if de in [De.Entero, De.Decimal, De.Logico, De.Llave, De.Puntero] {
         let suyo = ty(mut g, t);
         let x = lee(mut c, ref suyo, ref a);
         let y = lee(mut c, ref suyo, ref b);
@@ -443,7 +443,7 @@ fn o_distintos(c: mut Cuerpo, x: ref Text) effects { alloc } {
 }
 
 fn dentro_de_igual(g: mut Gen, c: mut Cuerpo, t: U32) effects { alloc } {
-    if g.moldes[t].de == De.Lista or g.moldes[t].de == De.Array {
+    if g.moldes[t].de in [De.Lista, De.Array] {
         let a = moldes.arg(ref g, t, 0);
         let suyo = ty(mut g, a);
         let de_uno = como_lista(ref g, mut c, t, "%a");
@@ -497,7 +497,7 @@ pub fn orden(g: mut Gen, c: mut Cuerpo, a: ref Text, b: ref Text, k: U32) -> Tex
     let t = norma(mut g, k);
     let de = g.moldes[t].de;
     if de == De.Texto { return da(mut c, f"call i32 @pacto_texto_cmp(ptr {a}, ptr {b})"); }
-    if de != De.Lista and de != De.Array {
+    if de not in [De.Lista, De.Array] {
         let suyo = ty(mut g, t);
         let x = lee(mut c, ref suyo, ref a);
         let y = lee(mut c, ref suyo, ref b);

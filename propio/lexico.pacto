@@ -99,9 +99,9 @@ fn claves() -> List[Text] effects { alloc } {
 /// Los signos, primero los más largos.
 fn signos() -> List[Text] effects { alloc } {
     [
-        "<<=", ">>=", "+%=", "-%=", "*%=", "<<", ">>", "+%", "-%", "*%", "&=", "|=", "^=", "..", "->", "=>", "==",
-        "!=", "<=", ">=", "+=", "-=", "*=", "/=", "%=", "{", "}", "(", ")", "[", "]", ",", ":", ";", ".", "=", "<",
-        ">", "+", "-", "*", "/", "%", "?", "&", "|", "^", "~",
+        "<<=", ">>=", "+%=", "-%=", "*%=", "<<", ">>", "+%", "-%", "*%", "&=", "|=", "^=", "..=", "..", "->", "=>",
+        "==", "!=", "<=", ">=", "+=", "-=", "*=", "/=", "%=", "{", "}", "(", ")", "[", "]", ",", ":", ";", ".", "=",
+        "<", ">", "+", "-", "*", "/", "%", "?", "&", "|", "^", "~",
     ]
 }
 
@@ -114,23 +114,21 @@ pub fn trozo_de(b: ref List[U8], desde: U64, hasta: U64) -> Text effects { alloc
 /// El byte de `i`, o 0 si el fuente ya se ha acabado.
 fn byte(b: ref List[U8], i: U64) -> U8 { if i < b.len() { b[i] } else { 0 } }
 
-fn es_cifra(c: U8) -> Bool { c >= 48 and c <= 57 }
+fn es_cifra(c: U8) -> Bool { c in 48..=57 }
 
-fn es_hexadecimal(c: U8) -> Bool { es_cifra(c) or (c >= 65 and c <= 70) or (c >= 97 and c <= 102) }
+fn es_hexadecimal(c: U8) -> Bool { es_cifra(c) or (c in 65..=70) or (c in 97..=102) }
 
 /// Cuántos bytes ocupa la letra que empieza en `i`; 0 si no es una letra. Fuera del ASCII, las de los alfabetos latino,
 /// griego y cirílico.
 fn letra(b: ref List[U8], i: U64) -> U64 {
     let c = byte(ref b, i);
-    if (c >= 65 and c <= 90) or (c >= 97 and c <= 122) or c == 95 { return 1; }
+    if (c in 65..=90) or (c in 97..=122) or c == 95 { return 1; }
     if c < 194 or c > 223 { return 0; }
     let alto: U64 = c - 192;
     let bajo: U64 = byte(ref b, i + 1) % 64;
     let n = alto * 64 + bajo;
-    let suelta = n == 170 or n == 181 or n == 186;
-    if suelta
-            or (n >= 192 and n != 215 and n != 247 and n < 706)
-            or (n >= 880 and n < 1328 and n != 894 and n != 1154) {
+    let suelta = n in [170, 181, 186];
+    if suelta or (n >= 192 and n not in [215, 247] and n < 706) or (n in 880..1328 and n not in [894, 1154]) {
         2
     } else {
         0
@@ -140,16 +138,16 @@ fn letra(b: ref List[U8], i: U64) -> U64 {
 /// Si la letra que empieza en `i` es mayúscula. Del latino, hasta la 'ſ'; del griego y del cirílico, las del alfabeto.
 fn es_mayuscula(b: ref List[U8], i: U64) -> Bool {
     let c: U64 = byte(ref b, i);
-    if c < 128 { return c >= 65 and c <= 90; }
+    if c < 128 { return c in 65..=90; }
     if c < 194 or c > 223 { return false; }
     let n = (c - 192) * 64 + byte(ref b, i + 1) % 64;
     // Van por parejas, la mayúscula delante, salvo en dos tramos, donde cae en los impares.
-    let impares = (n >= 313 and n <= 328) or (n >= 377 and n <= 382);
-    if n >= 256 and n < 383 { return n != 312 and n != 329 and (n == 376 or (n % 2 == 1) == impares); }
-    (n >= 192 and n <= 222 and n != 215)
+    let impares = (n in 313..=328) or (n in 377..=382);
+    if n in 256..383 { return n not in [312, 329] and (n == 376 or (n % 2 == 1) == impares); }
+    (n in 192..=222 and n != 215)
         or n == 902
-        or (n >= 904 and n <= 939 and n != 907 and n != 909 and n != 912 and n != 930)
-        or (n >= 1024 and n <= 1071)
+        or (n in 904..=939 and n not in [907, 909, 912, 930])
+        or (n in 1024..=1071)
 }
 
 /// Dónde acaba el nombre que empieza en `i`.
@@ -178,14 +176,12 @@ fn a_la_vista(b: ref List[U8], i: U64, fin: U64) -> Text effects { alloc } {
     if fin - i == 2 { n = n & 31; } else if fin - i == 3 { n = n & 15; } else if fin - i == 4 { n = n & 7; }
     for k in i + 1..fin { n = n << 6 | b[k] & 63; }
     let no_se_ve = n < 32
-        or n >= 127 and n <= 160
-        or n == 173
-        or n == 5760
-        or n >= 8192 and n <= 8207
-        or n >= 8232 and n <= 8239
-        or n >= 8287 and n <= 8292
-        or n == 12288
-        or n == 65279;
+        or n in 127..=160
+        or n in [173, 5760]
+        or n in 8192..=8207
+        or n in 8232..=8239
+        or n in 8287..=8292
+        or n in [12288, 65279];
     if not no_se_ve { return trozo_de(ref b, i, fin); }
     let cifras = "0123456789abcdef".bytes();
     let mut da = if n < 256 { "\\x".bytes() } else { "\\u".bytes() };
@@ -240,7 +236,7 @@ fn trozo(l: ref Lector, desde: U64, es_f: Bool, linea: U64, columna: U64) -> Res
                 aqui,
             ));
         }
-        if es_f and (c == 123 or c == 125) {
+        if es_f and c in [123, 125] {
             t.push(c);
             j += 2;
             letras += 2;
@@ -251,7 +247,7 @@ fn trozo(l: ref Lector, desde: U64, es_f: Bool, linea: U64, columna: U64) -> Res
                 else if sigue == 116 { 9 }
                 else if sigue == 114 { 13 }
                 else if sigue == 48 { 0 }
-                else if sigue == 34 or sigue == 92 { sigue }
+                else if sigue in [34, 92] { sigue }
                 else { 255 };
             if vale == 255 {
                 let mut mensaje = "una barra '\\' al final de la línea no quiere decir nada en un texto";
@@ -348,9 +344,9 @@ fn numero(l: mut Lector) -> Result[(), Fallo] effects { alloc } {
     }
     j = cifras(ref l.b, j + 1, true);
     let e = byte(ref l.b, j);
-    if e == 101 or e == 69 {
+    if e in [101, 69] {
         let signo = byte(ref l.b, j + 1);
-        let k = if signo == 43 or signo == 45 { j + 2 } else { j + 1 };
+        let k = if signo in [43, 45] { j + 2 } else { j + 1 };
         if es_cifra(byte(ref l.b, k)) { j = cifras(ref l.b, k, false); }
     }
     let t = sin_rayas(ref l.b, i, j);
@@ -393,7 +389,7 @@ pub fn lee(fuente: ref Text) -> Result[Lexico, Fallo] effects { alloc } {
             l.columna = 1;
             continue;
         }
-        if c == 32 or c == 9 or c == 13 {
+        if c in [32, 9, 13] {
             avanza(mut l, i + 1);
             continue;
         }

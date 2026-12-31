@@ -22,6 +22,7 @@ Lenguaje:
 - Todo efecto se declara en la firma (`effects { console.print, fs.read }`); sin `effects`, la función es pura.
 - Las llaves (`Key[Console]`, `Key[FsRead]`…) no se fabrican: solo las recibe `main` del sistema; no se guardan en registros; se restringen con `restrict`.
 - La llamada repite el modo de paso: `f(ref x)`, `f(mut x)`. Con `ref` vale algo recién hecho: `f(ref nombre(3))`, `f(ref [1, 2])`; vive hasta que acaba la sentencia.
+- `c in [10, 13]`, `c in 48..=57`, `c in 0..n`, `x in lista` y `not in`; el analizador los convierte en comparaciones (`analizar::esta`, `llano.esta`).
 - Los préstamos no salen de la función: sin tiempos de vida.
 - Contratos `requires`/`ensures` con frase opcional: `requires by > 0 "hay que sumar al menos 1"`.
 - Genéricos con corchetes: `List[T]`, `Result[T, E]`.

@@ -239,6 +239,8 @@ pub fn mal(c: mut Comprobador, codigo: Text, mensaje: Text, f: U32) effects { al
 /// Apunta un error y cómo se arregla.
 pub fn mal_con(c: mut Comprobador, codigo: Text, mensaje: Text, f: U32, arreglos: List[Arreglo]) effects { alloc } {
     let funcion = c.d.funcion;
+    // En `x in [a, b]` y en `x += 1`, lo que se mira es una `x` escrita una vez que se lee varias.
+    for e in c.errores { if e.ficha == f and e.codigo == codigo and e.mensaje == mensaje { return; } }
     c.errores.push(Dicho { codigo, mensaje, arreglos, funcion, ficha: f });
 }
 
@@ -340,8 +342,8 @@ pub fn entra(c: mut Comprobador, n: U32) effects { alloc } {
             let condicion = ref c.l.fichas[ficha(ref c, hijo(ref c, p, k))].texto;
             if condicion == "Size" { d.tamanos.push(suyo); }
             // Un número también se copia y se ordena.
-            if condicion == "Copy" or condicion == "Num" { d.se_copian.push(suyo); }
-            if condicion == "Ord" or condicion == "Num" { d.se_ordenan.push(suyo); }
+            if condicion in ["Copy", "Num"] { d.se_copian.push(suyo); }
+            if condicion in ["Ord", "Num"] { d.se_ordenan.push(suyo); }
             if condicion == "Num" { d.numeros.push(suyo); }
         }
     }
@@ -564,7 +566,7 @@ pub fn pide_efecto(c: mut Comprobador, efecto: ref Text, f: U32, porque: Text) e
     }
     let e = nombres.numero(mut c.t.nombres, ref efecto);
     if not c.d.usados.contains(e) { c.d.usados.push(e); }
-    if c.d.en_par and efecto != "alloc" and efecto != "par" {
+    if c.d.en_par and efecto not in ["alloc", "par"] {
         mal_con(
             mut c,
             "E1203",

@@ -25,7 +25,7 @@ pub fn natural(m: U64) -> Num { Num { signo: 1, m } }
 
 fn infinito(signo: I64) -> Num { Num { signo: if signo < 0 { -2 } else { 2 }, m: 0 } }
 
-fn es_infinito(x: ref Num) -> Bool { x.signo == 2 or x.signo == -2 }
+fn es_infinito(x: ref Num) -> Bool { x.signo in [2, -2] }
 
 /// Las cotas de lo que no se sabe.
 pub fn todo() -> Cotas { Cotas { de: infinito(-1), a: infinito(1) } }
@@ -181,7 +181,7 @@ pub fn cuenta(op: U32, x: ref Cotas, y: ref Cotas) -> Option[Cotas] {
         14 => Some(Cotas { de: el_mayor(ref x.de, ref y.de), a: el_mayor(ref x.a, ref y.a) }),
         _ => {
             // `|` y `^`. Sin signo, no salen más bits que los del mayor de los dos.
-            if (op != 9 and op != 10) or not x_es or not y_es { return None; }
+            if op not in [9, 10] or not x_es or not y_es { return None; }
             let techo = natural(unos(x.a.m.max(y.a.m)));
             Some(Cotas { de: if op == 9 { el_mayor(ref x.de, ref y.de) } else { natural(0) }, a: techo })
         },
