@@ -826,6 +826,32 @@ impl F<'_, '_> {
                 }
                 self.por_salida("%vec", |x, o| x.c.i(format!("call void @pacto_lista_trozo(ptr {o}, ptr {q}, i64 {hay}, i64 {tam})")))
             }
+            // `[v; n]`: su memoria de una vez, y `v` en cada sitio. Si los bytes no caben en 64 bits, no hay memoria para ellos.
+            "m.llena" => {
+                let (x, n) = (self.op(&ops[0]), self.op(&ops[1]));
+                let (et, (tam, _)) = (self.g.ty(&recv_t), self.g.tam(&recv_t));
+                let intr = "llvm.umul.with.overflow.i64";
+                self.g.intrinsecos.insert(format!("declare {{ i64, i1 }} @{intr}(i64, i64)"));
+                let r = self.c.t();
+                self.c.i(format!("{r} = call {{ i64, i1 }} @{intr}(i64 {n}, i64 {tam})"));
+                let (bytes, pasa) = (self.c.t(), self.c.t());
+                self.c.i(format!("{bytes} = extractvalue {{ i64, i1 }} {r}, 0"));
+                self.c.i(format!("{pasa} = extractvalue {{ i64, i1 }} {r}, 1"));
+                let pide = self.c.t();
+                self.c.i(format!("{pide} = select i1 {pasa}, i64 -1, i64 {bytes}"));
+                let p = self.c.t();
+                self.c.i(format!("{p} = call ptr @pacto_reserva(i64 {pide})"));
+                let h = Gen::cabecera(&mut self.c, &p, &n);
+                let g = &mut self.g;
+                self.c.bucle_lista(&h, &et, |c, ep, _| g.guarda(c, &recv_t, &x, ep));
+                let r1 = self.c.t();
+                self.c.i(format!("{r1} = insertvalue %vec undef, ptr {p}, 0"));
+                let r2 = self.c.t();
+                self.c.i(format!("{r2} = insertvalue %vec {r1}, i64 {n}, 1"));
+                let r3 = self.c.t();
+                self.c.i(format!("{r3} = insertvalue %vec {r2}, i64 {n}, 2"));
+                r3
+            }
             "m.utf8" | "m.utf8_suyos" => {
                 let p = self.ptr_op(&ops[0]);
                 self.texto_opt(&format!("pacto_bytes_{}(ptr {p}", &n[2..]), dest)

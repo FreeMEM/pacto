@@ -916,6 +916,28 @@ fn trozo(g: mut Gen, x: mut Escribe, p: ref Paso, solo_se_mira: Bool) -> Text ef
     por_salida(mut x, ref "pacto_lista_trozo", f"ptr {en}, i64 {hay}, i64 {bytes}")
 }
 
+/// `[v; n]`: su memoria de una vez, y `v` en cada sitio. Si los bytes no caben en 64 bits, no hay memoria para ellos.
+fn llena(g: mut Gen, x: mut Escribe, p: ref Paso) -> Text effects { alloc } {
+    let o = arg(ref g, ref p, 0);
+    let el = norma(mut g, tipo_de(ref g, o));
+    let v = vale(mut g, mut x, o);
+    let hay = vale(mut g, mut x, arg(ref g, ref p, 1));
+    let como = ty(mut g, el);
+    let suya = "llvm.umul.with.overflow.i64";
+    let declara = f"declare {{ i64, i1 }} @{suya}(i64, i64)";
+    if not g.intrinsecos.contains(declara) { g.intrinsecos.push(declara); }
+    let r = da(mut x.c, f"call {{ i64, i1 }} @{suya}(i64 {hay}, i64 {moldes.ocupa(mut g, el)})");
+    let bytes = da(mut x.c, f"extractvalue {{ i64, i1 }} {r}, 0");
+    let se_pasa = da(mut x.c, f"extractvalue {{ i64, i1 }} {r}, 1");
+    let pide = da(mut x.c, f"select i1 {se_pasa}, i64 -1, i64 {bytes}");
+    let datos = da(mut x.c, f"call ptr @pacto_reserva(i64 {pide})");
+    let todos = ayudantes.de_array(mut x.c, ref datos, ref hay);
+    let b = cuerpo.abre_bucle(mut x.c, ref todos, ref como);
+    guarda(mut g, mut x.c, el, ref v, ref b.elemento);
+    cuerpo.cierra_bucle(mut x.c, ref b);
+    cuerpo.cabecera(mut x.c, ref datos, ref hay)
+}
+
 /// Un `Option[Text]` que rellena pacto-rt.
 fn texto_o_nada(g: mut Gen, x: mut Escribe, llamada: Text, k: U32) -> Text effects { alloc } {
     let t = a_cero(mut x.c, ref "%vec");
@@ -1065,6 +1087,7 @@ fn metodo(g: mut Gen, x: mut Escribe, p: ref Paso, k: U32) -> Text effects { all
         "bytes" => bytes(mut g, mut x, o, ""),
         "bytes_suyos" => bytes(mut g, mut x, o, "_suyos"),
         "trozo" => trozo(mut g, mut x, ref p, false),
+        "llena" => llena(mut g, mut x, ref p),
         "trozo_visto" => trozo(mut g, mut x, ref p, true),
         "utf8" => {
             let d = apunta(mut g, mut x, o);
@@ -1490,7 +1513,7 @@ fn paso(g: mut Gen, x: mut Escribe, p: ref Paso) effects { alloc } {
         let como = ty(mut g, uno);
         let v = vale(mut g, mut x, arg(ref g, ref p, 0));
         let d = direccion(mut g, mut x, p.en);
-        let todos = ayudantes.de_array(mut x.c, ref d, moldes.cuantos(mut g, k));
+        let todos = ayudantes.de_array(mut x.c, ref d, ref f"{moldes.cuantos(mut g, k)}");
         let b = cuerpo.abre_bucle(mut x.c, ref todos, ref como);
         linea(mut x.c, f"store {como} {v}, ptr {b.elemento}");
         cuerpo.cierra_bucle(mut x.c, ref b);

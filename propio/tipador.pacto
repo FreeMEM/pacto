@@ -406,10 +406,8 @@ fn valores(
     esp: U32,
     f: U32,
 ) -> List[U32] effects { alloc } {
-    let mut da: List[U32] = [];
-    for _k in 0..xs.len() { da.push(0); }
-    let mut pista: List[U32] = [];
-    for _p in params { pista.push(0); }
+    let mut da: List[U32] = [0; xs.len()];
+    let mut pista: List[U32] = [0; params.len()];
     if esp != 0 { casa(mut t, sale, esp, ref params, mut pista); }
     for debiles in [false, true] {
         if debiles and esp != 0 { casa(mut t, sale, esp, ref params, mut son); }
@@ -874,8 +872,7 @@ fn constructor(t: mut Tipador, n: U32, en: U32, esp: U32) -> U32 effects { alloc
     let Suya { cual, tipos: piden } = variante(mut t, sale, ref nombre);
     let xs = argumentos(ref t, n);
     let mut son = genericos.sin_saber(ref params);
-    let mut modos: List[U32] = [];
-    for _x in xs { modos.push(analizador.modo_propio()); }
+    let modos = [analizador.modo_propio(); xs.len()];
     let suyos = if params.is_empty() {
         seguidos(mut t, ref xs, ref piden, f)
     } else {
@@ -988,6 +985,21 @@ fn metodo(t: mut Tipador, n: U32, esp: U32) -> U32 effects { alloc } {
     let m = t.c.l.fichas[t.c.l.arbol.nodos[n].dato].texto.copy();
     let como = base.nombre_del_dato(mut t.c, n);
     let xs = argumentos(ref t, n);
+    if m == ";" {
+        // `[v; n]`: sin un sitio que diga de qué es la lista, lo dice `v`.
+        let b = base_de(mut t, esp);
+        let pide = if es(ref t, b, t.c.t.s.lista) { tipos.arg(ref t.c.t, b, 0) } else { 0 };
+        let x = expresion(mut t, de, pide, false);
+        let el = if pide != 0 { pide } else { de_tipo(ref t, x) };
+        let en_x = ficha(ref t.c, de);
+        let x = lleva(mut t, x, el, en_x);
+        let u64 = t.c.t.b.u64;
+        let y = expresion(mut t, xs[0], u64, false);
+        let en_y = ficha(ref t.c, hijo(ref t.c, n, 1));
+        let y = lleva(mut t, y, u64, en_y);
+        let da = base.uno(mut t.c, t.c.t.s.lista, el);
+        return pon(mut t, Que.Metodo, da, f, como, [x, y]);
+    }
     let en = enumeracion_en(mut t, de);
     if en != 0 { return constructor(mut t, n, en, esp); }
     if forma(ref t.c, de) == Forma.Variable
@@ -1417,12 +1429,8 @@ fn segun(t: mut Tipador, n: U32, esp: U32, consume: Bool) -> U32 effects { alloc
     let mut suyo = esp;
     // Como en un `if`: si el primero es un literal, antes van los que dicen el tipo.
     let ultimos = esp == 0 and hay > 1 and callado.calla(ref t.c, hijo(ref t.c, hijo(ref t.c, n, 1), 1)) > menos;
-    let mut patrones: List[U32] = [];
-    let mut valores_de: List[U32] = [];
-    for _k in 0..hay {
-        patrones.push(0);
-        valores_de.push(0);
-    }
+    let mut patrones: List[U32] = [0; hay];
+    let mut valores_de: List[U32] = [0; hay];
     let mirado = de_tipo(ref t, x);
     for vuelta in 0..(if ultimos { 3 } else { 1 }) {
         for k in 1..hay {

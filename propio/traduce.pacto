@@ -111,6 +111,8 @@ pub enum Haz {
     Toma,
     /// `a` copias de lo de arriba en una lista.
     Rellena,
+    /// Quita `n` y `v`, y deja una lista de `n` copias de `v`.
+    Llena,
     /// El método `a` con los `b` de arriba. `c`: cuál de `citas`.
     Metodo,
     EnTexto,
@@ -1022,8 +1024,7 @@ fn de_registro(r: mut Traductor, n: U32) effects { alloc } {
     let mut suyos: List[U32] = [];
     for x in campos { suyos.push(base.nombre_de(mut r.t.c, x)); }
     let forma_suya = valores.forma(mut r.m, nombre, ref suyos);
-    let mut orden: List[U64] = [];
-    for _x in suyos { orden.push(0); }
+    let mut orden: List[U64] = [0; suyos.len()];
     let mut en_orden = true;
     let hay = cuantos(ref r.t.c, n) - 1;
     for k in 0..hay {
@@ -1146,6 +1147,12 @@ fn metodo(r: mut Traductor, n: U32) effects { alloc } {
         return;
     }
     let como = nombre_del_dato(ref r, n);
+    if como == ";" {
+        expresion(mut r, de);
+        expresion(mut r, argumento(ref r, n, 0));
+        pon(mut r, Haz.Llena, 0, 0, f);
+        return;
+    }
     let escribe = escrito.expresion(ref r.t.c.l, de, 0);
     if como == "take" {
         let suya = cita(mut r, escribe.copy(), escribe + ".take()");

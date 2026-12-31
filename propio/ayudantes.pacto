@@ -33,7 +33,7 @@ pub fn acaba(g: mut Gen, como: Text, c: Cuerpo) effects { alloc } {
 }
 
 /// Un Array visto como una lista que nadie suelta.
-pub fn de_array(c: mut Cuerpo, p: ref Text, hay: U64) -> Text effects { alloc } {
+pub fn de_array(c: mut Cuerpo, p: ref Text, hay: ref Text) -> Text effects { alloc } {
     let da = reserva(mut c, ref "%vec");
     let datos = cuerpo.parte(mut c, ref da, 0);
     linea(mut c, f"store ptr {p}, ptr {datos}");
@@ -166,7 +166,7 @@ fn dentro_de_muestra(g: mut Gen, c: mut Cuerpo, t: U32) effects { alloc } {
         De.Puntero => { empuja(mut g, mut c, ref "%o", ref f"<{moldes.nombre(ref g, t)}>"); },
         De.Lista => muestra_lista(mut g, mut c, t, ref "%v"),
         De.Array => {
-            let p = de_array(mut c, ref "%v", g.moldes[t].cuantos);
+            let p = de_array(mut c, ref "%v", ref f"{g.moldes[t].cuantos}");
             muestra_lista(mut g, mut c, t, ref p);
         },
         De.Registro => {
@@ -429,7 +429,7 @@ pub fn igual(g: mut Gen, c: mut Cuerpo, a: ref Text, b: ref Text, k: U32) -> Tex
 
 /// Lo que se recorre de `p`, que es una lista o un Array.
 fn como_lista(g: ref Gen, c: mut Cuerpo, t: U32, p: Text) -> Text effects { alloc } {
-    if g.moldes[t].de == De.Array { de_array(mut c, ref p, g.moldes[t].cuantos) } else { p }
+    if g.moldes[t].de == De.Array { de_array(mut c, ref p, ref f"{g.moldes[t].cuantos}") } else { p }
 }
 
 /// Si `x` no se cumple, son distintos.

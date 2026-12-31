@@ -198,6 +198,15 @@ fn mira_hora(q: mut Maquina, ficha: U32, reloj: ref Key[Clock]) -> Bool effects 
 
 fn saca(q: mut Maquina) -> Valor { match q.pila.pop() { Some(v) => v, None => valores.unidad() } }
 
+/// Mete una lista de `n` copias de `v`.
+fn llena(q: mut Maquina, v: ref Valor, n: U64) effects { alloc } {
+    let mut l = [v; n];
+    // Lo que lleva cosas dentro no se comparte.
+    for k in 0..n { l[k] = valores.copia(mut q.p.m, ref v); }
+    let da = valores.de_lista(mut q.p.m, l);
+    mete(mut q, da);
+}
+
 fn mete(q: mut Maquina, v: Valor) effects { alloc } { q.pila.push(v); }
 
 /// Los `cuantos` de arriba, en su orden.
@@ -884,10 +893,12 @@ fn hace(q: mut Maquina, i: ref Instr) effects { alloc } {
         },
         Haz.Rellena => {
             let v = saca(mut q);
-            let mut l: List[Valor] = [];
-            for _k in 0..i.a { l.push(valores.copia(mut q.p.m, ref v)); }
-            let da = valores.de_lista(mut q.p.m, l);
-            mete(mut q, da);
+            llena(mut q, ref v, i.a);
+        },
+        Haz.Llena => {
+            let n = valores.entero(ref saca(mut q));
+            let v = saca(mut q);
+            llena(mut q, ref v, n.m);
         },
         Haz.Metodo => metodo(mut q, ref i),
         Haz.EnTexto => {

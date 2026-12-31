@@ -1,0 +1,84 @@
+module listas.llena level 1
+
+// `[v; n]`: una lista de `n` elementos iguales a `v`.
+type Punto {
+    x: I32,
+    y: F64,
+}
+
+type Ficha {
+    casillas: Array[U64, 40],
+    puesta: Bool,
+}
+
+type Pct = U8 where value <= 100
+
+type Pocas = List[U8] where value.len() < 4
+
+/// Con ceros detrás, hasta `n`.
+///
+/// # Ejemplos
+/// ```
+/// con_ceros([1], 3) == [1, 0, 0]
+/// ```
+fn con_ceros(l: List[U8], n: U64) -> List[U8] effects { alloc } { if n > l.len() { l + [0; n - l.len()] } else { l } }
+
+fn varias[T: Copy](n: U64) -> List[Option[T]] effects { alloc } { [None; n] }
+
+fn cuenta(l: mut List[U64]) -> U64 effects { alloc } {
+    l.push(l.len());
+    l.len()
+}
+
+fn suma(l: ref List[F32]) -> F32 {
+    let mut t: F32 = 0.0;
+    for x in l { t += x; }
+    t
+}
+
+fn main(c: Key[Console]) effects { alloc, console.print } {
+    let a: List[U8] = [0; 5];
+    c.print(f"{a} {[7; 3]} {[0.5; 2]} {suma(ref [0.1; 2])}");
+    // Cuántos: lo que valga la cuenta, también 0.
+    let n = 4;
+    let mut b = [true; n];
+    b[2] = false;
+    b.push(true);
+    let nada: List[I64] = [9; 0];
+    c.print(f"{b} {nada} {nada.is_empty()} {[1; n * 2 - 7]}");
+    // Cada elemento es una copia: cambiar uno no cambia los demás ni el de partida.
+    let p = Punto { x: -1, y: 2.5 };
+    let mut l = [p; 3];
+    l[1].x = 9;
+    c.print(f"{l[0].x} {l[1].x} {l[2].x} {l[2].y} {p.x}");
+    let f = Ficha { casillas: Array.fill(3), puesta: true };
+    let mut fs = [f; 6];
+    fs[2].casillas[39] = 5;
+    for mut x in fs { x.puesta = false; }
+    c.print(f"{fs[1].casillas[39]} {fs[2].casillas[39]} {fs[5].puesta} {f.puesta}");
+    // El tipo, de donde va la lista o del otro lado.
+    let q: List[Pct] = [100; 3];
+    let o: List[Option[U8]] = [None; 2];
+    let pocas: Pocas = [1; 3];
+    let dentro: List[List[U8]] = [[0; 2], [1; 3]];
+    let quiza: Option[List[F32]] = Some([0.1; 2]);
+    let vs: List[Option[U8]] = varias(2);
+    c.print(f"{q} {o} {pocas} {dentro} {quiza} {vs}");
+    let h: List[I16] = [-1; 2] + [0; 1];
+    let mut t: List[U8] = [97; 3];
+    t += [98; 2];
+    c.print(f"{h} {t.utf8().unwrap_or("mal")} {con_ceros([1, 2], 6)} {con_ceros([1, 2], 1)}");
+    // Primero se calcula el valor, una sola vez, y después cuántos.
+    let mut veces: List[U64] = [];
+    let z = [cuenta(mut veces); cuenta(mut veces) + 1];
+    let mut x = 1;
+    let y = [x; {
+        x = 5;
+        2
+    }];
+    c.print(f"{z} {veces} {y} {x}");
+    // Donde vale cualquier otra lista.
+    let mut s = 0;
+    for v in [3; 4] { s += v; }
+    c.print(f"{s} {[2; 3][1]} {[1; 9][2..4]} {[0; 2] == [0, 0]} {5 in [5; 1]} {[[0; 2].len(); 2]} {[(); 3].len()}");
+}

@@ -1344,6 +1344,16 @@ fn primaria(p: mut Analizador) -> Result[(), Fallo] effects { alloc } {
     if come(mut p, "[") {
         while not hay(ref p, "]") {
             expresion(mut p, false)?;
+            let signo = p.i;
+            if p.pila.len() == base + 1 and come(mut p, ";") {
+                // `[v; n]` es el método `;` de `v`, que no se puede escribir.
+                let suya = p.i;
+                expresion(mut p, false)?;
+                cierra(mut p, Forma.Argumento, suya, modo_propio(), base + 1);
+                exige(mut p, "]")?;
+                cierra(mut p, Forma.Metodo, ficha, signo, base);
+                return Ok(());
+            }
             if not come(mut p, ",") { break; }
         }
         exige(mut p, "]")?;

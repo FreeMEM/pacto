@@ -1019,6 +1019,12 @@ impl Parser {
             let mut items = Vec::new();
             while !self.at_p("]") {
                 items.push(self.expr(false)?);
+                if items.len() == 1 && self.eat_p(";").is_some() {
+                    let suya = self.cur().pos;
+                    let args = vec![Arg { modo: Modo::Own, expr: self.expr(false)?, pos: suya }];
+                    self.expect_p("]")?;
+                    return Ok(Expr { k: ExprK::Method { recv: Box::new(items.remove(0)), nombre: LLENA.into(), args }, pos });
+                }
                 if self.eat_p(",").is_none() {
                     break;
                 }

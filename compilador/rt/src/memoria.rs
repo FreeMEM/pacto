@@ -54,7 +54,8 @@ pub extern "C" fn pacto_reserva(n: u64) -> *mut u8 {
     if n == 0 {
         return std::ptr::null_mut();
     }
-    let p = unsafe { libc::malloc(n as usize) } as *mut u8;
+    // Con punteros de 32 bits, lo que no cabe en ellos no se recorta.
+    let p = usize::try_from(n).map_or(std::ptr::null_mut(), |n| unsafe { libc::malloc(n) }) as *mut u8;
     if p.is_null() {
         crate::trampa::sin_memoria();
     }

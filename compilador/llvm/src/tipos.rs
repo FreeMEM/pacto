@@ -142,7 +142,7 @@ impl Gen<'_> {
 
     /// Una cabecera de lista (sin capacidad: nadie la libera) que apunta a los `n` elementos de un Array en `p`, para
     /// recorrerlo con `bucle_lista`.
-    pub fn cabecera(c: &mut Cuerpo, p: &str, n: u64) -> String {
+    pub fn cabecera(c: &mut Cuerpo, p: &str, n: impl std::fmt::Display) -> String {
         let h = c.alloca("%vec");
         let dp = c.gep("%vec", &h, "i32 0, i32 0");
         c.i(format!("store ptr {p}, ptr {dp}"));

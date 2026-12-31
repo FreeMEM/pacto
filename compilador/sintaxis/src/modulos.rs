@@ -466,7 +466,7 @@ impl Resolver<'_> {
         let pos = e.pos;
         // `texto.f(x)` → `ejemplos.util.texto.f(x)`.
         if let ExprK::Method { recv, nombre, args } = &mut e.k
-            && nombre != EN_TEXTO && nombre != TROZO
+            && nombre != EN_TEXTO && nombre != TROZO && nombre != LLENA
             && let Some(a) = self.alias_de(recv)
         {
             let completo = self.de_modulo(&a, nombre, pos);

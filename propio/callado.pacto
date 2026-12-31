@@ -59,8 +59,14 @@ pub fn es_debil(c: ref Comprobador, n: U32) -> Bool effects { alloc } {
         Forma.Variable => escrito(ref c, n) == "None",
         Forma.Elementos => son_debiles(ref c, n, 0),
         Forma.RegistroDado | Forma.Llamada => son_debiles(ref c, n, 1),
-        // `Arbol.Hoja(3)` y `Arbol.Vacio`: lo que cuelga de un nombre de tipo.
-        Forma.Metodo => de_variable and cuantos(ref c, n) > 1 and son_debiles(ref c, n, 1),
+        Forma.Metodo => if llano.es_llena(ref c.l, n) {
+            es_debil(ref c, hijo(ref c, n, 0))
+        } else {
+            // `Arbol.Hoja(3)` y `Arbol.Vacio`: lo que cuelga de un nombre de tipo.
+            de_variable
+                and cuantos(ref c, n) > 1
+                and son_debiles(ref c, n, 1)
+        },
         Forma.Miembro => de_variable,
         // Lo que vale un bloque, un `if` o un `match` lo dice su final.
         Forma.Bloque => bloque_debil(ref c, n),
@@ -110,6 +116,7 @@ pub fn calla(c: ref Comprobador, n: U32) -> U64 effects { alloc } {
             }
             da
         },
+        Forma.Metodo => if llano.es_llena(ref c.l, n) { calla(ref c, hijo(ref c, n, 0)) } else { 0 },
         Forma.Llamada => {
             let quien = hijo(ref c, n, 0);
             let envuelve = forma(ref c, quien) == Forma.Variable
@@ -172,6 +179,7 @@ pub fn manda_derecho(c: ref Comprobador, izq: U32, der: U32) -> Bool effects { a
 pub fn es_lista_escrita(c: ref Comprobador, n: U32) -> Bool effects { alloc } {
     match forma(ref c, n) {
         Forma.Elementos => true,
+        Forma.Metodo => llano.es_llena(ref c.l, n),
         Forma.Binario => llano.signo(ref c.l, n) == "+"
             and es_lista_escrita(ref c, hijo(ref c, n, 0))
             and es_lista_escrita(ref c, hijo(ref c, n, 1)),

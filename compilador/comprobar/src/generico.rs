@@ -334,6 +334,9 @@ impl<'a> Comprobador<'a> {
     pub(crate) fn se_espera(&mut self, e: &Expr, t: &T) {
         let Some(x) = self.base_of(t) else { return };
         match &e.k {
+            ExprK::Method { nombre, .. } if x.name == "Array" && nombre == LLENA => {
+                self.ctx().arrays.insert(std::ptr::from_ref(e) as usize, x);
+            }
             ExprK::List(_) if x.name == "Array" => {
                 self.ctx().arrays.insert(std::ptr::from_ref(e) as usize, x);
             }
@@ -382,6 +385,7 @@ impl<'a> Comprobador<'a> {
                     partes.extend(r.campos.iter().find(|c| &c.nombre == n).map(|c| (fe, Some(from_node(&c.tipo)))));
                 }
             }
+            ExprK::Method { recv, nombre, .. } if nombre == LLENA => return vec![(recv, x.args.first().cloned().flatten(), None)],
             ExprK::Method { recv, nombre, args } => partes.extend(args.iter().map(|a| &a.expr).zip(variantes(self, recv, nombre, args))),
             ExprK::Call { callee, args } => match &callee.k {
                 ExprK::Field { base, nombre } => partes.extend(args.iter().map(|a| &a.expr).zip(variantes(self, base, nombre, args))),
