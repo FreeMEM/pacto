@@ -70,6 +70,11 @@ fn sin_convertir(mut e: &TExpr) -> &TExpr {
     e
 }
 
+/// Si es una variable que se entrega ahí, también a un sitio con otra condición o sin ella: es el mismo valor.
+fn se_entrega(e: &TExpr) -> bool {
+    matches!(sin_convertir(e).k, TK::Local(_, Uso::Mueve))
+}
+
 /// Si es `d += x` o parecido (`ast::es_a_medias`).
 fn a_medias(d: &TExpr, v: &TExpr) -> bool {
     matches!(&sin_convertir(v).k, TK::Arit(_, a, _) | TK::Concat(a, _) if sin_convertir(a).pos == d.pos)
@@ -249,7 +254,7 @@ impl<'p> B<'p> {
             && l.proy.is_empty()
             && self.f.locales[l.local].clase == ClaseMir::Valor
             && self.libera(&self.f.locales[l.local].ty.clone())
-            && (self.es_temp[l.local] || matches!(e.k, TK::Local(_, Uso::Mueve)))
+            && (self.es_temp[l.local] || se_entrega(e))
         {
             self.emit(Instr::Bandera(l.local, false));
         }
@@ -264,7 +269,7 @@ impl<'p> B<'p> {
             return o;
         }
         match &o {
-            Op::Lugar(l) if !(l.proy.is_empty() && self.es_temp[l.local]) && !matches!(e.k, TK::Local(_, Uso::Mueve)) => {
+            Op::Lugar(l) if !(l.proy.is_empty() && self.es_temp[l.local]) && !se_entrega(e) => {
                 let l = l.clone();
                 let t = self.guardar(Valor::Copia(l), e.ty.clone());
                 self.tomar_temp(&t);
@@ -280,7 +285,7 @@ impl<'p> B<'p> {
         let o = self.op(e);
         let Op::Lugar(l) = &o else { return o };
         let muere = self.ambitos.last().unwrap().contains(&l.local);
-        if !muere && !matches!(e.k, TK::Local(_, Uso::Mueve)) {
+        if !muere && !se_entrega(e) {
             return o;
         }
         if !l.proy.is_empty() {
@@ -1150,7 +1155,7 @@ impl<'p> B<'p> {
 
     /// En un `let`, el valor ya es propio salvo que sea un lugar que solo se mira (copia el de un tipo copiable).
     fn propio_op_let(&mut self, o: Op, v: &TExpr, ty: &TN) -> Op {
-        if self.prog.es_copia(ty) || matches!(v.k, TK::Local(_, Uso::Mueve)) {
+        if self.prog.es_copia(ty) || se_entrega(v) {
             return o;
         }
         self.propio_op(o, ty)
