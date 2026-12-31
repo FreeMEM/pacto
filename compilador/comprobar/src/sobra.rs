@@ -128,7 +128,7 @@ impl<'a> Mira<'a> {
         match &p.k {
             PatronK::Bind(n) => self.declara(n, de, false, p.pos),
             PatronK::Variant { subs, .. } | PatronK::Varios(subs) => subs.iter().for_each(|s| self.patron(s, de)),
-            PatronK::Wild | PatronK::Lit(_) => {}
+            PatronK::Wild | PatronK::Lit(_) | PatronK::Rango(..) => {}
         }
     }
 

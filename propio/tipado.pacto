@@ -87,6 +87,7 @@ fn dice(t: ref Tipador, n: U32) -> Text effects { alloc } {
         Que.PatronLogico => f"es logico {d}",
         Que.PatronVariante => f"es variante {d}",
         Que.PatronVarios => "varios",
+        Que.PatronRango => f"va de {t.textos[d]} a {t.textos[t.nodos[n].otro]}",
     }
 }
 
@@ -99,7 +100,7 @@ fn nodo(s: mut List[Text], t: ref Tipador, prof: U64, n: U32, es_bloque: Bool) e
     s.push(match que {
         Que.Parte | Que.Argumento | Que.Brazo | Que.Con | Que.Abre | Que.Toma | Que.Let | Que.Sale | Que.Suelta
         | Que.PatronComodin | Que.PatronLiga | Que.PatronEntero | Que.PatronTexto | Que.PatronLogico
-        | Que.PatronVariante | Que.PatronVarios => f"{prof} {dice(ref t, n)}",
+        | Que.PatronVariante | Que.PatronVarios | Que.PatronRango => f"{prof} {dice(ref t, n)}",
         Que.Asigna | Que.Devuelve => f"{prof} {su_sitio} {dice(ref t, n)}",
         _ => if es_bloque { f"{prof} bloque {su_tipo}" } else { f"{prof} {su_sitio} {su_tipo} {dice(ref t, n)}" },
     });

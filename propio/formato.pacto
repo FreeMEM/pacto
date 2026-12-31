@@ -715,6 +715,11 @@ fn patron(e: mut Escritor, n: U32) effects { alloc } {
             pon(mut e);
             lista(mut e, n, 0, false, false, false);
         },
+        Forma.PatronRango => {
+            patron(mut e, hijo(ref e, n, 0));
+            pon(mut e);
+            patron(mut e, hijo(ref e, n, 1));
+        },
         Forma.PatronVarios => {
             let g = abre(mut e, false, false);
             for k in 0..cuantos(ref e, n) {
@@ -783,7 +788,8 @@ fn cosa(e: mut Escritor, n: U32) effects { alloc } {
             tipo(mut e, hijo(ref e, n, 1));
         },
         Forma.Ruta => nombres(mut e, dato(ref e, n)),
-        Forma.PatronNombre | Forma.PatronEntero | Forma.PatronVariante | Forma.PatronVarios => patron(mut e, n),
+        Forma.PatronNombre | Forma.PatronEntero | Forma.PatronVariante | Forma.PatronVarios
+        | Forma.PatronRango => patron(mut e, n),
         _ => expresion(mut e, n),
     }
 }

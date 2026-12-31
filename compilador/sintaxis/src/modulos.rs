@@ -514,6 +514,10 @@ impl Resolver<'_> {
                 }
             }
             PatronK::Varios(v) => v.iter_mut().for_each(|s| self.patron(s)),
+            PatronK::Rango(de, a, _) => {
+                self.patron(de);
+                self.patron(a);
+            }
             PatronK::Wild | PatronK::Lit(_) => {}
         }
     }

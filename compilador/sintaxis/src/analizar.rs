@@ -973,7 +973,7 @@ impl Parser {
         Ok(args)
     }
 
-    /// `a..=b` solo va detrás de un `in` que pregunta.
+    /// `a..=b` solo va detrás de un `in` que pregunta y en un caso de un `match`.
     fn sin_final(&self, que: &str) -> R<()> {
         if !self.at_p("..=") {
             return Ok(());
@@ -1223,7 +1223,19 @@ impl Parser {
         Ok(Patron { k: PatronK::Varios(varios), pos })
     }
 
+    /// Uno, o un rango: `a..=b` o `a..b`.
     fn un_patron(&mut self) -> R<Patron> {
+        let de = self.un_extremo()?;
+        let incluido = self.at_p("..=");
+        if !incluido && !self.at_p("..") {
+            return Ok(de);
+        }
+        self.i += 1;
+        let (pos, a) = (de.pos, self.un_extremo()?);
+        Ok(Patron { k: PatronK::Rango(Box::new(de), Box::new(a), incluido), pos })
+    }
+
+    fn un_extremo(&mut self) -> R<Patron> {
         let pos = self.cur().pos;
         let lit = match &self.cur().tk {
             Tk::Int(n) => Some(Lit::Int(*n)),

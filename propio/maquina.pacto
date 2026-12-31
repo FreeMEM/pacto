@@ -424,6 +424,11 @@ fn encaja(q: mut Maquina, p: U32, v: ref Valor) -> Bool effects { alloc } {
             true
         },
         Pide.Igual => valores.igual(ref q.p.m, ref q.p.codigo.constantes[a], ref mira(ref q, ref v)),
+        Pide.Tramo => {
+            let n = valores.entero(ref mira(ref q, ref v));
+            not enteros.menor(ref n, ref valores.entero(ref q.p.codigo.constantes[a]))
+                and not enteros.menor(ref valores.entero(ref q.p.codigo.constantes[a + 1]), ref n)
+        },
         Pide.Alguno => {
             for k in 0..q.p.codigo.patrones[p].dentro.len() {
                 if encaja(mut q, q.p.codigo.patrones[p].dentro[k], ref v) { return true; }

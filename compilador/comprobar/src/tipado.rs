@@ -255,6 +255,8 @@ pub enum TPatron {
     Comodin,
     Liga(usize),
     Lit(Lit),
+    /// Del primero al último, los dos incluidos.
+    Rango(i128, i128),
     Variante(usize, Vec<TPatron>),
     /// Encaja si encaja alguno. Dentro no hay `Liga`.
     Varios(Vec<TPatron>),
@@ -2074,6 +2076,7 @@ impl<'p> Tipador<'p> {
             }
             PatronK::Bind(n) => TPatron::Liga(self.declarar(n, t.clone(), false, if copia { Clase::Propia } else { Clase::Vista }, p.pos)),
             PatronK::Lit(l) => TPatron::Lit(l.clone()),
+            PatronK::Rango(..) => p.tramo().map_or(TPatron::Comodin, |(de, a)| TPatron::Rango(de, a)),
             PatronK::Varios(v) => TPatron::Varios(v.iter().map(|s| self.patron(s, t, copia, en)).collect()),
             PatronK::Variant { nombre, subs, .. } => {
                 let bt = self.base(t);

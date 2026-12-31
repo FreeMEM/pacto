@@ -935,6 +935,18 @@ fn patron(b: mut Baja, n: U32, x: U32, k: U32, no: U32, copia_lo_ligado: Bool, s
                 patron(mut b, hijo(ref b, n, j), dentro, tipo_de(ref b, dentro), no, copia_lo_ligado, saca);
             }
         },
+        Que.PatronRango => {
+            let suyo = base_de(mut b, k);
+            let entero = entero_de(mut b, suyo);
+            let extremos = [d, b.m.t.nodos[n].otro];
+            for j in 0..2 {
+                let c = numero(mut b, Es.Entero, entero, b.m.t.textos[extremos[j]].copy());
+                // `>=` el primero y `<=` el último.
+                let va = compara(mut b, if j == 0 { 5 } else { 3 }, suyo, x, c);
+                let bien = bloque_nuevo(mut b);
+                acaba(mut b, Fin.Si, va, 0, bien, no, bien);
+            }
+        },
         Que.PatronVarios => {
             let bien = bloque_nuevo(mut b);
             let hay = cuantos(ref b, n);

@@ -119,23 +119,25 @@ fn fin_de_linea(l: mut Lector) -> Result[(), Fallo] {
 
 /// Pone una letra por su número. `false` si no hay ninguna con ese.
 fn pon_letra(t: mut List[U8], n: U64) -> Bool effects { alloc } {
-    if n < 128 {
-        t.push(n);
-    } else if n < 2048 {
-        t.push(192 | n >> 6);
-        t.push(128 | n & 63);
-    } else if n < 65536 {
-        if n in 55296..57344 { return false; }
-        t.push(224 | n >> 12);
-        t.push(128 | n >> 6 & 63);
-        t.push(128 | n & 63);
-    } else if n < 1114112 {
-        t.push(240 | n >> 18);
-        t.push(128 | n >> 12 & 63);
-        t.push(128 | n >> 6 & 63);
-        t.push(128 | n & 63);
-    } else {
-        return false;
+    match n {
+        0..128 => t.push(n),
+        128..2048 => {
+            t.push(192 | n >> 6);
+            t.push(128 | n & 63);
+        },
+        55296..57344 => return false,
+        2048..65536 => {
+            t.push(224 | n >> 12);
+            t.push(128 | n >> 6 & 63);
+            t.push(128 | n & 63);
+        },
+        65536..1114112 => {
+            t.push(240 | n >> 18);
+            t.push(128 | n >> 12 & 63);
+            t.push(128 | n >> 6 & 63);
+            t.push(128 | n & 63);
+        },
+        _ => return false,
     }
     true
 }

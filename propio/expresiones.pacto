@@ -10,6 +10,7 @@ use propio.analizador.{Forma}
 use propio.callado
 use propio.casos
 use propio.en_paralelo
+use propio.enteros
 use propio.escrito
 use propio.llano
 use propio.nombres
@@ -1380,7 +1381,7 @@ fn segun(c: mut Comprobador, n: U32, consume: Bool, vuelve: Bool) -> U32 effects
         if tipos.sin_fijar(ref c.t, da) { da = tipos.funde(mut c.t, da, t); }
     }
     c.d.idas = if sigue { despues } else { antes };
-    casos.mira_casos(mut c, n);
+    casos.mira_casos(mut c, n, suyo);
     da
 }
 
@@ -1582,6 +1583,7 @@ fn patron(c: mut Comprobador, n: U32, t: U32, entre: Bool) effects { alloc } {
         },
         Forma.PatronVariante => patron_variante(mut c, n, t, entre),
         Forma.PatronEntero | Forma.PatronTexto | Forma.PatronLogico => patron_literal(mut c, n, t),
+        Forma.PatronRango => patron_rango(mut c, n, t),
         _ => {},
     }
 }
@@ -1630,6 +1632,39 @@ fn patron_literal(c: mut Comprobador, n: U32, t: U32) effects { alloc } {
     }
 }
 
+fn patron_rango(c: mut Comprobador, n: U32, t: U32) effects { alloc } {
+    let f = ficha(ref c, n);
+    let Some(tramo) = casos.tramo(ref c, n) else {
+        mal(mut c, "E0707", "un caso con un rango va de un número entero a otro, escritos o en una constante", f);
+        return;
+    };
+    if pide_param(mut c, t, "comparar con un literal", f) { return; }
+    let b = base_de(mut c, t);
+    if b == 0 { return; }
+    if not es_entero(ref c, b) {
+        patron_ajeno(mut c, "el patrón es un rango de números enteros", t, f);
+        return;
+    }
+    let de = enteros.escribe(ref tramo.de);
+    let a = enteros.escribe(ref tramo.a);
+    if enteros.menor(ref tramo.a, ref tramo.de) {
+        let hasta = if c.l.arbol.nodos[n].dato == 1 {
+            a
+        } else {
+            f"antes de {enteros.escribe(ref casos.siguiente(ref tramo.a))}"
+        };
+        mal(mut c, "E0707", f"de {de} a {hasta} no hay ningún número: este caso no encaja nunca", f);
+        return;
+    }
+    if b == c.t.b.entero { return; }
+    let tipo = texto(ref c, tipos.nombre(ref c.t, b));
+    for v in [de, a] {
+        if genericos.cabe(ref v, ref tipo) { continue; }
+        mal(mut c, "E0707", f"{genericos.no_cabe_en(ref v, ref tipo)}: el rango se sale", f);
+        return;
+    }
+}
+
 /// Las variantes que se escriben sin decir de qué son: `Some`, `None`, `Ok` y `Err`.
 fn es_del_preludio(v: ref Text) -> Bool { v in ["Some", "None", "Ok", "Err"] }
 
@@ -1662,15 +1697,10 @@ fn patron_variante(c: mut Comprobador, n: U32, se_mira: U32, entre: Bool) effect
             return;
         };
         let mut hay = false;
-        let params = params_del_tipo(mut c, suyo);
-        // Los parámetros son los de esta enumeración, y lo que valen, lo que diga el tipo que se mira.
-        let otros = if t == 0 { 0 } else { tipos.nombre(ref c.t, t) };
-        let de_el = if otros == 0 { params.copy() } else { params_del_tipo(mut c, otros) };
-        let son = son_por_nombre(ref params, ref de_el, valen(ref c, t));
         for x in c.enumerados[e].variantes.copy() {
             if x.nombre != v or hay { continue; }
             hay = true;
-            for s in x.tipos { campos.push(tipos.sustituye(mut c.t, s, ref params, ref son)); }
+            campos = casos.lo_que_lleva(mut c, suyo, ref x.tipos, t);
         }
         if not hay {
             mal(mut c, "E0101", f"'{en}' no tiene la variante '{como}'", f);
@@ -1688,15 +1718,6 @@ fn patron_variante(c: mut Comprobador, n: U32, se_mira: U32, entre: Bool) effect
         let x = hijo(ref c, n, k);
         patron(mut c, x, campos[k], entre);
     }
-}
-
-/// Lo que vale cada uno de `params` en un tipo cuyos parámetros se llaman `de_el` y valen `son`.
-fn son_por_nombre(params: ref List[U32], de_el: ref List[U32], son: List[U32]) -> List[U32] effects { alloc } {
-    let mut da: List[U32] = [];
-    let mut hasta = son.len();
-    if de_el.len() < hasta { hasta = de_el.len(); }
-    for p in params { da.push(match tipos.sitio_de(ref de_el, p, hasta) { Some(k) => son[k], None => 0 }); }
-    da
 }
 
 // --- construir y llamar ---

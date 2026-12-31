@@ -982,6 +982,7 @@ impl<'p> Interprete<'p> {
                 (Lit::Bool(a), Valor::Bool(b)) => a == b,
                 _ => false,
             },
+            PatronK::Rango(..) => matches!((p.tramo(), v), (Some((de, a)), Valor::Int(n)) if (de..=a).contains(n)),
             PatronK::Variant { enumeracion, nombre, subs } => {
                 let Valor::Enum(e) = v else { return false };
                 if &e.variante != nombre {

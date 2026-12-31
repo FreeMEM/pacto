@@ -1,0 +1,67 @@
+module rango_en_match level 1
+
+// Un caso de un `match` puede ser un rango: `48..=57` con el último incluido, y `48..58` sin él.
+
+const PRIMERA: U8 = 65;
+
+const ULTIMA: U8 = 90;
+
+enum Orden {
+    Nota(n: U8),
+    Pausa(vueltas: I16),
+    Fin,
+}
+
+fn cifra(c: U8) -> Option[U8] {
+    match c {
+        48..=57 => Some(c - 48),
+        PRIMERA..=70 | 97..=102 => Some((c & 31) + 9),
+        _ => None,
+    }
+}
+
+// Entre todos los casos están todos los números: no hace falta `_`.
+fn cuantos_bytes(c: U8) -> U64 {
+    match c {
+        0..128 => 1,
+        128..=223 => 2,
+        224..240 => 3,
+        240..256 => 4,
+    }
+}
+
+fn signo(n: I64) -> Text {
+    match n {
+        -9223372036854775808..0 => "menos",
+        0 => "cero",
+        1..=9223372036854775807 => "más",
+    }
+}
+
+fn dice(o: Orden) -> Text effects { alloc } {
+    match o {
+        Orden.Nota(PRIMERA..=ULTIMA) => "mayúscula",
+        Orden.Nota(0..=64) | Orden.Nota(91..=255) => "otra",
+        Orden.Pausa(-5..=5) => "corta",
+        Orden.Pausa(n) => f"larga: {n}",
+        Orden.Fin => "fin",
+    }
+}
+
+fn trozo(o: Option[U8]) -> Text {
+    match o {
+        Some(0..=99) => "bajo",
+        Some(100..=255) => "alto",
+        None => "nada",
+    }
+}
+
+fn main(out: Key[Console]) effects { console.print, alloc } {
+    for c in "/09:@AFG`afg".bytes() { out.print(f"{c}: {cifra(c)}"); }
+    for c in [0, 127, 128, 223, 224, 239, 240, 255] { out.print(f"{c}: {cuantos_bytes(c)}"); }
+    for n in [-9223372036854775807 - 1, -1, 0, 1, 9223372036854775807] { out.print(f"{n}: {signo(n)}"); }
+    for n in [64, 65, 90, 91] { out.print(dice(Orden.Nota(n))); }
+    for n in [-6, -5, 5, 6] { out.print(dice(Orden.Pausa(n))); }
+    out.print(dice(Orden.Fin));
+    out.print(f"{trozo(Some(99))} {trozo(Some(100))} {trozo(None)}");
+}
