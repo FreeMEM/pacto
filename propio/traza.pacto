@@ -5,13 +5,14 @@ module propio.traza level 1
 
 use propio.analizador.{Forma}
 use propio.base
+use propio.base.{Comprobador}
 use propio.comprobador
 use propio.informe
 use propio.informe.{Informe, Nota}
 use propio.json
 use propio.llaves
 use propio.maquina
-use propio.maquina.{Como, Ejecutado}
+use propio.maquina.{Como, Ejecutado, Fallo}
 use propio.modelo
 use propio.modelo.{Comprobaciones}
 use propio.modulos
@@ -197,7 +198,8 @@ pub fn traza(
         limite: limite,
         mundo: llaves.mundo(lineas, if carpeta == "" { "." } else { carpeta }, puertas),
     };
-    let traducido = traduce.traduce(t, nivel != "0");
+    let cuales = ["main"];
+    let traducido = traduce.traduce(t, nivel != "0", ref cuales);
     let suyo_leer = leer.restrict(suya);
     let suyo_escribir = escribir.restrict(suya);
     let Ejecutado {
@@ -216,16 +218,7 @@ pub fn traza(
     json.numero(mut j, "codigo", fin.codigo);
     match fin.fallo {
         Some(f) => {
-            let donde = ref hecho.t.c.l.fichas[f.ficha];
-            let nota = Nota {
-                codigo: f.codigo.copy(),
-                mensaje: f.mensaje.copy(),
-                arreglos: f.arreglos.copy(),
-                funcion: f.funcion.copy(),
-                fichero: base.fichero(ref hecho.t.c, f.ficha),
-                linea: donde.linea,
-                columna: donde.columna,
-            };
+            let nota = de_fallo(ref hecho.t.c, ref f);
             let tipo = if f.tipo == "" { informe.tipo(ref nota) } else { f.tipo.copy() };
             let paro = Some(Paro { nota: nota, tipo: tipo });
             cierra(mut j, ref i, ref paro);
@@ -234,6 +227,20 @@ pub fn traza(
     }
     out.print(json.en_texto(j));
     0
+}
+
+/// Lo que paró un programa, con su sitio.
+pub fn de_fallo(c: ref Comprobador, f: ref Fallo) -> Nota effects { alloc } {
+    let donde = ref c.l.fichas[f.ficha];
+    Nota {
+        codigo: f.codigo.copy(),
+        mensaje: f.mensaje.copy(),
+        arreglos: f.arreglos.copy(),
+        funcion: f.funcion.copy(),
+        fichero: base.fichero(ref c, f.ficha),
+        linea: donde.linea,
+        columna: donde.columna,
+    }
 }
 
 /// El fallo que paró el programa, y el nombre de lo que pasó.

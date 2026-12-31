@@ -1,0 +1,386 @@
+module propio.prueba level 1
+
+// `pacto prueba`: llama a cada función que promete algo con `ensures` con entradas inventadas, muchas veces, y mira si lo cumple.
+// Solo a las que no piden llaves: sin ellas una función no puede tocar nada de fuera, y da igual con qué se la llame.
+
+use propio.analizador.{Forma}
+use propio.banco
+use propio.banco.{Banco, Caso, Probada}
+use propio.base
+use propio.comprobador
+use propio.enteros
+use propio.informe
+use propio.informe.{Informe}
+use propio.maquina
+use propio.maquina.{Fallo, Maquina, Salio}
+use propio.modulos
+use propio.tipador
+use propio.tipador.{Tipador}
+use propio.traduce
+use propio.traza
+use propio.valores
+use propio.valores.{Clase, Valor}
+
+/// Lo que se pide.
+pub type Pedida {
+    programas: List[Text],
+    casos: U64,
+    semilla: U64,
+}
+
+/// Lee las opciones. `Err`: lo que está mal.
+pub fn pide(args: ref List[Text]) -> Result[Pedida, Text] effects { alloc } {
+    let mut q = Pedida { programas: [], casos: 10000, semilla: 1 };
+    let mut k: U64 = 1;
+    while k < args.len() {
+        let es_casos = args[k] == "--casos";
+        if es_casos or args[k] == "--semilla" {
+            let suyo = if k + 1 < args.len() { args[k + 1].copy() } else { "" };
+            let Some(Ok(n)) = enteros.lee(ref suyo, 3) else { return Err(f"{args[k]} pide un número"); };
+            if es_casos { q.casos = n.m; } else { q.semilla = n.m; }
+            k += 1;
+        } else if args[k].starts_with("-") {
+            return Err(f"opción desconocida '{args[k]}'");
+        } else {
+            q.programas.push(args[k].copy());
+        }
+        k += 1;
+    }
+    if q.programas.is_empty() { return Err("Uso: pacto prueba programa.pacto ... [--casos N] [--semilla N]"); }
+    Ok(q)
+}
+
+// --- acortar lo que falla ---
+
+/// Si con esos números falla lo mismo y en el mismo sitio.
+fn falla_igual(
+    b: mut Banco,
+    f: ref Probada,
+    dados: List[U64],
+    como: ref Fallo,
+    reloj: ref Key[Clock],
+) -> Bool effects { alloc, clock.read } {
+    if b.queda == 0 { return false; }
+    b.queda -= 1;
+    b.repite = true;
+    b.dados = dados;
+    match banco.caso(mut b, ref f, ref reloj) {
+        Caso.Falla(x) => x.codigo == como.codigo and x.ficha == como.ficha,
+        Caso.Largo => {
+            // Uno de estos gasta como muchos.
+            b.queda = if b.queda > 50 { b.queda - 50 } else { 0 };
+            false
+        },
+        _ => false,
+    }
+}
+
+fn con(dados: ref List[U64], i: U64, x: U64, j: U64, y: U64) -> List[U64] effects { alloc } {
+    let mut da = dados.copy();
+    da[i] = x;
+    da[j] = y;
+    da
+}
+
+/// Baja el número `i`, y con él el `j`, que vale lo mismo: hay fallos que piden dos iguales. Pueden ser el mismo.
+fn baja(
+    b: mut Banco,
+    f: ref Probada,
+    mejor: mut List[U64],
+    i: U64,
+    j: U64,
+    como: ref Fallo,
+    reloj: ref Key[Clock],
+) effects { alloc, clock.read } {
+    let cero = con(ref mejor, i, 0, j, 0);
+    if falla_igual(mut b, ref f, cero.copy(), ref como, ref reloj) {
+        mejor = cero;
+        return;
+    }
+    // Con `no` no falla; con el que hay, sí.
+    let mut no: U64 = 0;
+    while mejor[i] - no > 1 {
+        let medio = no + (mejor[i] - no) / 2;
+        let otro = con(ref mejor, i, medio, j, medio);
+        if falla_igual(mut b, ref f, otro.copy(), ref como, ref reloj) { mejor = otro; } else { no = medio; }
+    }
+}
+
+/// Pasa al número `j` lo que se pueda del `i`: si lo que importa es cuánto suman, uno se queda en nada.
+fn pasa(
+    b: mut Banco,
+    f: ref Probada,
+    mejor: mut List[U64],
+    i: U64,
+    j: U64,
+    como: ref Fallo,
+    reloj: ref Key[Clock],
+) effects { alloc, clock.read } {
+    let mut cuanto = mejor[i];
+    while cuanto > 0 {
+        let otro = con(ref mejor, i, mejor[i] - cuanto, j, mejor[j] +% cuanto);
+        if falla_igual(mut b, ref f, otro.copy(), ref como, ref reloj) {
+            mejor = otro;
+            if cuanto > mejor[i] { cuanto = mejor[i]; }
+        } else {
+            cuanto = cuanto / 2;
+        }
+    }
+}
+
+/// Los números más cortos y más pequeños con los que falla igual.
+fn encoge(
+    b: mut Banco,
+    f: ref Probada,
+    como: ref Fallo,
+    reloj: ref Key[Clock],
+) -> List[U64] effects { alloc, clock.read } {
+    let mut mejor = b.dados.copy();
+    b.queda = 5000;
+    let mut cambia = true;
+    while cambia and b.queda > 0 {
+        cambia = false;
+        for cuantos in [16, 8, 4, 2, 1] {
+            let mut i = mejor.len();
+            while i > 0 {
+                i -= 1;
+                if i + cuantos > mejor.len() { continue; }
+                let menos = mejor[0..i] + mejor[i + cuantos..mejor.len()];
+                if falla_igual(mut b, ref f, menos.copy(), ref como, ref reloj) {
+                    mejor = menos;
+                    cambia = true;
+                }
+            }
+        }
+        for i in 0..mejor.len() {
+            let antes = mejor[i];
+            for j in i..mejor.len() {
+                if mejor[i] == 0 { break; }
+                if mejor[j] == mejor[i] { baja(mut b, ref f, mut mejor, i, j, ref como, ref reloj); }
+                if j > i and j < i + 6 and mejor[j] > 1 { pasa(mut b, ref f, mut mejor, i, j, ref como, ref reloj); }
+            }
+            if mejor[i] != antes { cambia = true; }
+        }
+    }
+    mejor
+}
+
+// --- contarlo ---
+
+/// Un texto entre comillas, como se escribe en un programa.
+fn comillas(t: ref Text) -> Text effects { alloc } {
+    let mut da: List[U8] = [34];
+    for x in t.bytes() {
+        let otro: U8 = match x {
+            0 => 48,
+            9 => 116,
+            10 => 110,
+            13 => 114,
+            34 | 92 => x,
+            _ => {
+                da.push(x);
+                continue;
+            },
+        };
+        da.push(92);
+        da.push(otro);
+    }
+    da.push(34);
+    da.utf8().unwrap_or("")
+}
+
+/// Un valor, como se escribe en un programa.
+fn escribe(q: ref Maquina, v: ref Valor) -> Text effects { alloc } {
+    let nombres = ref q.p.t.c.t.nombres;
+    let mut da = "";
+    match v.clase {
+        Clase.Texto => {
+            let suyo = valores.texto(ref q.p.m, ref v);
+            return comillas(ref suyo);
+        },
+        Clase.Lista | Clase.Registro | Clase.Variante => {},
+        _ => { return valores.escribe(ref q.p.m, ref nombres, ref v); },
+    }
+    let hay = if v.clase == Clase.Variante and v.m == 0 { 0 } else { valores.cuantos(ref q.p.m, ref v) };
+    for k in 0..hay {
+        if k > 0 { da += ", "; }
+        if v.clase == Clase.Registro { da += base.texto(ref q.p.t.c, q.p.m.formas[v.uno].campos[k]) + ": "; }
+        let x = valores.uno_de(ref q.p.m, ref v, k);
+        da += escribe(ref q, ref x);
+    }
+    if v.clase == Clase.Lista { return f"[{da}]"; }
+    if v.clase == Clase.Registro { return f"{base.texto(ref q.p.t.c, q.p.m.formas[v.uno].nombre)} {{ {da} }}"; }
+    let como = base.texto(ref q.p.t.c, v.otro);
+    let de = if v.uno == q.p.m.opcion or v.uno == q.p.m.resultado { "" } else { base.texto(ref q.p.t.c, v.uno) + "." };
+    if hay == 0 { de + como } else { f"{de}{como}({da})" }
+}
+
+/// Prueba una función y dice cómo ha ido. Da si ha ido bien.
+fn prueba_una(
+    b: mut Banco,
+    f: ref Probada,
+    casos: U64,
+    i: ref Informe,
+    out: ref Key[Console],
+    reloj: ref Key[Clock],
+) -> Bool effects { alloc, clock.read, console.print } {
+    let mut bien: U64 = 0;
+    let mut largos: U64 = 0;
+    let mut fuera: U64 = 0;
+    while bien + largos < casos and largos < 100 and fuera / 20 < casos {
+        match banco.caso(mut b, ref f, ref reloj) {
+            Caso.Bien => { bien += 1; },
+            Caso.Largo => { largos += 1; },
+            Caso.NoVale => { fuera += 1; },
+            Caso.Falla(como) => {
+                let dados = encoge(mut b, ref f, ref como, ref reloj);
+                out.print(f"{f.nombre}: FALLA con");
+                b.repite = true;
+                b.dados = dados;
+                banco.prepara(mut b, ref f, ref reloj);
+                for k in 0..f.params.len() { out.print(f"  {f.params[k]} = {escribe(ref b.q, ref b.q.pila[k])}"); }
+                match maquina.llama(mut b.q, f.cual, f.tipos.len(), banco.tope(), ref reloj) {
+                    Salio.Falla(x, _) => {
+                        let nota = traza.de_fallo(ref b.q.p.t.c, ref x);
+                        for l in informe.una_en_texto(ref i, ref nota, "fallo en ejecución") { out.print(l); }
+                    },
+                    _ => {},
+                }
+                return false;
+            },
+        }
+    }
+    if bien == 0 {
+        let por = if largos > 0 {
+            "ningún caso acaba pronto"
+        } else {
+            "no doy con ninguna entrada que cumpla su 'requires'"
+        };
+        out.print(f"{f.nombre}: sin probar, {por}");
+        return false;
+    }
+    let mut mas = "";
+    if largos > 0 { mas += f"; otros {largos} no acaban pronto"; }
+    if bien + largos < casos and largos < 100 { mas += "; las demás entradas no cumplen su 'requires'"; }
+    out.print(f"{f.nombre}: bien, {bien} casos{mas}");
+    true
+}
+
+/// Las funciones de este fichero que prometen algo.
+fn prometen(t: mut Tipador) -> List[Probada] effects { alloc } {
+    let mut da: List[Probada] = [];
+    let mut van: U64 = 0;
+    for n in t.c.cosas.copy() {
+        if base.forma(ref t.c, n) != Forma.Funcion or base.fichero(ref t.c, base.ficha(ref t.c, n)) != 0 { continue; }
+        let contratos = base.hijo(ref t.c, n, 5);
+        let mut promete = false;
+        for k in 0..base.cuantos(ref t.c, contratos) {
+            if base.forma(ref t.c, base.hijo(ref t.c, contratos, k)) == Forma.Asegura { promete = true; }
+        }
+        if not promete { continue; }
+        let suyo = base.nombre(mut t.c, n);
+        let mut f = Probada { nombre: base.texto(ref t.c, suyo), params: [], tipos: [], cual: 0, no: "" };
+        if not base.params_de(ref t.c, n).is_empty() { f.no = "es genérica: prueba una que la use con un tipo"; }
+        let recibe = base.hijo(ref t.c, n, 2);
+        for k in 0..base.cuantos(ref t.c, recibe) {
+            let p = base.hijo(ref t.c, recibe, k);
+            let como = base.nombre_de(mut t.c, p);
+            let tipo = base.tipo_en(mut t.c, base.hijo(ref t.c, p, 1));
+            f.params.push(base.texto(ref t.c, como));
+            f.tipos.push(tipo);
+            let mut vistos: List[U32] = [];
+            if f.no == "" { f.no = banco.no_se_inventa(mut t, tipo, mut vistos); }
+        }
+        if f.no == "" {
+            f.cual = van;
+            van += 1;
+        }
+        da.push(f);
+    }
+    da
+}
+
+/// Prueba lo que promete un programa. Da el código con el que acaba.
+fn de_programa(
+    q: ref Pedida,
+    ruta: ref Text,
+    en: ref Text,
+    out: ref Key[Console],
+    leer: ref Key[FsRead],
+    reloj: ref Key[Clock],
+) -> U8 effects { alloc, console.print, fs.read, clock.read } {
+    let Some(fuente) = modulos.lee(ref en, ref ruta, ref leer) else {
+        out.print_error(f"no puedo leer {ruta}");
+        return 1;
+    };
+    let p = modulos.carga(ref ruta, ref fuente, ref en, ref leer);
+    let mut i = Informe { rutas: p.rutas.copy(), fuentes: p.fuentes.copy(), errores: [], avisos: [] };
+    for e in p.errores { i.errores.push(informe.de_mal(ref e)); }
+    // En el nivel 2 no vale con que nada falle: hay que poder probarlo todo.
+    let nivel = if i.errores.is_empty() { modulos.nivel(ref p) } else { "1" };
+    let exige = nivel != "0" and nivel != "1";
+    if i.errores.is_empty() {
+        let mut t = tipador.tipa(comprobador.comprueba(p));
+        for e in t.c.errores { i.errores.push(informe.de_dicho(ref t.c, ref e)); }
+        if i.errores.is_empty() {
+            for n in 0..t.c.l.arbol.nodos.len() {
+                if base.forma(ref t.c, n) == Forma.Externo {
+                    out.print_error(f"{ruta} usa código de fuera, que 'pacto prueba' no sabe seguir");
+                    return 2;
+                }
+            }
+            return de_tipado(t, ref q, ref ruta, ref i, exige, ref out, ref reloj);
+        }
+    }
+    for l in informe.en_texto(ref i) { out.print_error(l); }
+    1
+}
+
+fn de_tipado(
+    t: Tipador,
+    q: ref Pedida,
+    ruta: ref Text,
+    i: ref Informe,
+    exige: Bool,
+    out: ref Key[Console],
+    reloj: ref Key[Clock],
+) -> U8 effects { alloc, console.print, clock.read } {
+    let mut t = t;
+    let suyas = prometen(mut t);
+    if suyas.is_empty() {
+        out.print(f"{ruta}: ninguna función promete nada con 'ensures'");
+        return 0;
+    }
+    let mut cuales: List[Text] = [];
+    for f in suyas { if f.no == "" { cuales.push(f.nombre.copy()); } }
+    let p = traduce.traduce(t, true, ref cuales);
+    let mut b = banco.monta(p);
+    let mut mal: U64 = 0;
+    for f in suyas {
+        if f.no != "" {
+            out.print(f"{f.nombre}: sin probar, {f.no}");
+            if exige { mal += 1; }
+            continue;
+        }
+        banco.siembra(mut b, q.semilla, ref f.nombre);
+        if not prueba_una(mut b, ref f, q.casos, ref i, ref out, ref reloj) { mal += 1; }
+    }
+    if mal > 0 { 1 } else { 0 }
+}
+
+/// Hace lo que se pide y da el código con el que acaba la orden.
+pub fn prueba(
+    q: ref Pedida,
+    en: ref Text,
+    out: ref Key[Console],
+    leer: ref Key[FsRead],
+    reloj: ref Key[Clock],
+) -> U8 effects { alloc, console.print, fs.read, clock.read } {
+    let mut da: U8 = 0;
+    for ruta in q.programas {
+        if q.programas.len() > 1 { out.print(f"-- {ruta}"); }
+        let suyo = de_programa(ref q, ref ruta, ref en, ref out, ref leer, ref reloj);
+        if suyo > da { da = suyo; }
+    }
+    da
+}

@@ -434,6 +434,53 @@ fn pacto_fmt() {
     assert_eq!(fmt(&["target"]).0, "target/d.pacto\n");
 }
 
+/// `pacto prueba`: da con lo que falla, y con la entrada más corta; dice lo que no puede probar; y en el nivel 2 eso también es
+/// un fallo.
+#[test]
+fn pacto_prueba() {
+    let (_, bin) = compila("orden");
+    let prueba = |ops: &[&str]| {
+        let o = Command::new(env!("CARGO_BIN_EXE_pacto")).arg("prueba").args(ops).env("PACTO_ORDEN", &bin).current_dir(repo()).output().unwrap();
+        (String::from_utf8(o.stdout).unwrap(), String::from_utf8(o.stderr).unwrap(), o.status.code())
+    };
+    for p in ["fallan", "bien"] {
+        let ruta = format!("compilador/oro/prueba/{p}.pacto");
+        let (sale, mal, codigo) = prueba(&[&ruta]);
+        assert_eq!((sale, mal, codigo), (std::fs::read_to_string(repo().join(ruta.replace(".pacto", ".esperado"))).unwrap(), String::new(), Some(1)), "{p}");
+    }
+    // Las bibliotecas, con otra semilla: lo que prometen no depende de ella.
+    let (sale, mal, codigo) = prueba(&["compilador/oro/prueba/bibliotecas.pacto", "--casos", "2000", "--semilla", "7"]);
+    assert!(codigo == Some(0) && mal.is_empty() && sale.lines().count() == 16 && sale.lines().all(|l| l.contains(": bien, ")), "{sale}{mal}");
+
+    let d = Path::new(env!("CARGO_TARGET_TMPDIR")).join("prueba");
+    std::fs::create_dir_all(&d).unwrap();
+    let con = |fuente: &str, ops: &[&str]| {
+        let ruta = d.join("m.pacto");
+        std::fs::write(&ruta, fuente).unwrap();
+        let mut todas = vec![ruta.to_str().unwrap()];
+        todas.extend(ops);
+        prueba(&todas)
+    };
+    // Lo que no se puede probar solo cuenta en el nivel 2.
+    let f = "fn f(c: ref Key[Console]) -> U64 ensures result == 1 { 1 }\nfn g(x: Bool, y: ()) -> Bool ensures result == x { x }\n";
+    for (nivel, codigo) in [(1, 0), (2, 1)] {
+        assert_eq!(con(&format!("module m level {nivel}\n{f}"), &["--casos", "20"]),
+                   ("f: sin probar, pide una llave\ng: bien, 20 casos\n".into(), String::new(), Some(codigo)));
+    }
+    // En el nivel 0 los contratos no se miran al ejecutar, pero aquí sí.
+    let (sale, _, codigo) = con("module m level 0\nfn g(a: U64) -> U64 ensures result == a { a / 2 }\n", &[]);
+    assert!(codigo == Some(1) && sale.starts_with("g: FALLA con\n  a = 1\nfallo en ejecución[R0002]"), "{sale}");
+    assert!(con("module m\nfn g() {}\n", &[]).0.ends_with("ninguna función promete nada con 'ensures'\n"));
+    let (_, mal, codigo) = con("module m\nfn g() { let x: U8 = \"\"; }\n", &[]);
+    assert!(codigo == Some(1) && mal.starts_with("error[E0707]"), "{mal}");
+    // Lo que se pide mal.
+    assert!(prueba(&[]).1.starts_with("Uso: pacto prueba"));
+    assert_eq!(prueba(&["--casos", "x"]).1, "--casos pide un número\n");
+    assert_eq!(prueba(&["--otra", "a.pacto"]), (String::new(), "opción desconocida '--otra'\n".into(), Some(2)));
+    assert_eq!(prueba(&["no_esta.pacto"]), (String::new(), "no puedo leer no_esta.pacto\n".into(), Some(1)));
+    assert_eq!(prueba(&["ejemplos/gastos_sqlite.pacto"]).2, Some(2));
+}
+
 /// Los errores y los avisos de un programa, que empieza en `ruta`, como los escribe `propio/errores.pacto`.
 fn errores(ruta: &str, fuente: &str) -> String {
     let leer = |r: &str| std::fs::read_to_string(repo().join(r)).map_err(|e| e.to_string());

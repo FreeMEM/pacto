@@ -1,0 +1,117 @@
+module compilador.oro.prueba.fallan level 1
+
+// Funciones que prometen lo que no cumplen: `pacto prueba` da con ello, y con una entrada corta.
+
+type Par = I64 where value % 2 == 0
+
+type Nota = I64 where value >= 0 and value <= 10
+
+type Punto {
+    x: I32,
+    y: I32,
+}
+
+enum Forma {
+    Nada,
+    Raya(largo: U16),
+    Trozos(son: List[Forma]),
+}
+
+/// Ordena metiendo cada uno en su sitio, pero los repetidos los pierde.
+fn ordena(l: ref List[I64]) -> List[I64] effects { alloc }
+    ensures result.len() == l.len() "están todos"
+{
+    let mut da: List[I64] = [];
+    for x in l {
+        if da.contains(x) { continue; }
+        da.push(x);
+        let mut k = da.len() - 1;
+        while k > 0 and da[k - 1] > da[k] {
+            let otro = da[k];
+            da[k] = da[k - 1];
+            da[k - 1] = otro;
+            k -= 1;
+        }
+    }
+    da
+}
+
+/// Cuenta letras como si fueran bytes.
+fn cuantas(t: Text) -> U64
+    ensures result == t.len()
+{
+    t.byte_len()
+}
+
+fn medio(a: I32, b: I32) -> I32
+    requires a <= b
+    ensures result >= a and result <= b
+{
+    (a + b) / 2
+}
+
+fn mitad(n: Par) -> I64
+    ensures result * 2 == n and result != 21
+{
+    n / 2
+}
+
+fn media(notas: List[Nota]) -> I64
+    ensures result <= 10
+{
+    let mut suma = 0;
+    for n in notas { suma += n; }
+    suma / notas.len()
+}
+
+fn mueve(p: mut Punto, cuanto: I32)
+    ensures p.x == old(p.x) + cuanto and p.y == old(p.y)
+{
+    p.x += cuanto;
+    if p.x == 1234 { p.y = 0; }
+}
+
+fn hondo(f: ref Forma) -> U64 {
+    match f {
+        Forma.Nada => 0,
+        Forma.Raya(_) => 1,
+        Forma.Trozos(son) => {
+            let mut da: U64 = 0;
+            for x in son {
+                let suyo = hondo(ref x);
+                if suyo > da { da = suyo; }
+            }
+            da + 1
+        },
+    }
+}
+
+fn poco_hondo(f: Forma) -> Bool
+    ensures result
+{
+    hondo(ref f) < 3
+}
+
+fn clave(t: Text, n: Option[Bool]) -> Bool
+    ensures not result
+{
+    t == "ábrete sésamo" and n == Some(true)
+}
+
+fn sin_fondo(n: U64) -> U64
+    ensures result >= n
+{
+    if n > 500 { sin_fondo(n + 1) } else { n }
+}
+
+fn pide_mal(n: U64) -> U64
+    ensures result > 0
+{
+    solo_pequenos(n)
+}
+
+fn solo_pequenos(n: U64) -> U64
+    requires n < 1000 "solo pequeños"
+{
+    n + 1
+}

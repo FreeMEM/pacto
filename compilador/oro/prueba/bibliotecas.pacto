@@ -1,0 +1,164 @@
+module compilador.oro.prueba.bibliotecas level 2
+
+// Lo que tiene que cumplirse siempre en las bibliotecas y en lo que trae el lenguaje, dicho en Pacto. En el nivel 2 no vale dejar
+// nada sin probar.
+
+use bibliotecas.http
+use bibliotecas.http.{Respuesta, Turno}
+use bibliotecas.json
+use bibliotecas.json.{Json}
+
+/// Lo que se manda a un servidor: peticiones enteras, a trozos o con un largo que se sabe, y lo que no lo es.
+enum Envio {
+    Con(metodo: Bool, cuerpo: Text),
+    ATrozos(son: List[Text], cola: Bool),
+    Cabecera(cual: U8),
+    Vacia,
+    Suelto(t: Text),
+}
+
+fn en_texto(e: ref Envio) -> Text effects { alloc } {
+    match e {
+        Envio.Con(corta, cuerpo) => {
+            let linea = if corta { "PUT /%C3%B1?a=1 HTTP/1.1" } else { "POST http://b/ HTTP/1.1" };
+            f"{linea}\r\nHost: a\r\nContent-Length: {cuerpo.byte_len()}\r\n\r\n{cuerpo}"
+        },
+        Envio.ATrozos(son, cola) => {
+            let mut da = "POST / HTTP/1.1\r\nHost: a\r\nTransfer-Encoding: chunked\r\n\r\n";
+            for t in son {
+                // El tamaño va en hexadecimal: de una cifra, para no liarse.
+                let hay = t.byte_len();
+                if hay > 0 and hay < 10 { da += f"{hay}\r\n{t}\r\n"; }
+            }
+            da + (if cola { "0\r\nUna: cola\r\n\r\n" } else { "0\r\n\r\n" })
+        },
+        Envio.Cabecera(cual) => {
+            let son = ["GET / HTTP/1.1", "Host: a", "Content-Length: 5", "Connection: close", "Expect: 100-continue"];
+            f"{son[cual % son.len()]}\r\n"
+        },
+        Envio.Vacia => "\r\n",
+        Envio.Suelto(t) => t.copy(),
+    }
+}
+
+fn llega_todo(s: List[Envio], de_uno_en_uno: Bool) -> List[Turno] effects { alloc } {
+    let mut todo = "";
+    for e in s { todo += en_texto(ref e); }
+    let mut servidor = http.servidor();
+    let mut da = http.llega(mut servidor, [NetEvent.Open(1)], 0);
+    let b = todo.bytes();
+    if not de_uno_en_uno {
+        for t in http.llega(mut servidor, [NetEvent.Data(1, b)], 1) { da.push(t.copy()); }
+        return da;
+    }
+    for x in b { for t in http.llega(mut servidor, [NetEvent.Data(1, [x])], 1) { da.push(t.copy()); } }
+    da
+}
+
+fn http_da_igual_como_llegue(s: List[Envio]) -> Bool effects { alloc }
+    ensures result "de un golpe o byte a byte, las peticiones son las mismas"
+{
+    llega_todo(s.copy(), false) == llega_todo(s, true)
+}
+
+fn http_escribe_siempre(r: Respuesta, hoy: Text, a_un_head: Bool, cierra: Bool) -> Bool effects { alloc }
+    ensures result
+{
+    http.en_bytes(ref r, ref hoy, a_un_head, cierra).len() > 0
+}
+
+fn fecha(ms: U64) -> Text effects { alloc }
+    requires ms < 253402300800000 "hasta el año 9999"
+    ensures result.byte_len() == 29
+{
+    http.fecha(ms)
+}
+
+fn json_va_y_vuelve(j: Json) -> Bool effects { alloc }
+    ensures result
+{
+    let t = json.escribe(ref j);
+    match json.lee_texto(ref t) { Ok(otro) => otro == j, Err(_) => false }
+}
+
+fn json_no_para(b: List[U8]) -> Bool effects { alloc }
+    ensures result
+{
+    match json.lee(ref b) { Ok(_) => true, Err(f) => f.linea > 0 }
+}
+
+fn decimal_va_y_vuelve(x: F64) -> Bool effects { alloc }
+    ensures result
+{
+    x.to_text().parse_float() == Some(x)
+}
+
+fn decimal_de_32_va_y_vuelve(x: F32) -> Bool effects { alloc }
+    ensures result
+{
+    x.to_text().parse_float().unwrap_or(0.0).to_f32() == x
+}
+
+fn entero_va_y_vuelve(n: I64) -> Bool effects { alloc }
+    ensures result
+{
+    n.to_text().parse_int() == Some(n)
+}
+
+fn parte_y_junta(t: Text, por: Text) -> Bool effects { alloc }
+    requires por != ""
+    ensures result
+{
+    let mut da = "";
+    let mut van: U64 = 0;
+    for x in t.split(por) {
+        if van > 0 { da += por; }
+        da += x;
+        van += 1;
+    }
+    da == t
+}
+
+fn utf8(b: List[U8]) -> Bool effects { alloc }
+    ensures result
+{
+    match b.utf8() { Some(t) => t.bytes() == b, None => true }
+}
+
+fn recorta(t: Text) -> Bool effects { alloc }
+    ensures result
+{
+    let x = t.trim().copy();
+    x.trim() == x and t.contains(x)
+}
+
+fn orden_de_textos(a: Text, b: Text) -> Bool
+    ensures result
+{
+    (a < b) == (b > a) and (a <= b or b <= a) and (a == b) == (a <= b and b <= a)
+}
+
+fn orden_de_listas(a: List[I8], b: List[I8]) -> Bool
+    ensures result
+{
+    (a < b) == (b > a) and (a <= b or b <= a) and (a == b) == (a <= b and b <= a)
+}
+
+fn trozos(l: List[U8], k: U64) -> Bool effects { alloc }
+    requires k <= l.len()
+    ensures result
+{
+    l[0..k] + l[k..l.len()] == l
+}
+
+fn bits(a: I64, b: I64) -> Bool
+    ensures result
+{
+    a +% b -% b == a and a ^ b ^ b == a and ~(~a) == a and (a & b) +% (a | b) == a +% b
+}
+
+fn cifras(a: U64) -> Bool
+    ensures result
+{
+    a / 10 * 10 + a % 10 == a and (a >> 5 << 5) + (a & 31) == a
+}

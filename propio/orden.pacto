@@ -1,7 +1,7 @@
 module propio.orden level 1
 
 // La orden `pacto` en Pacto: `check`, `resumen`, `explica`, `modelo`, `enlazar`, `traza` y `build`, que dicen y hacen lo mismo que
-// las de Rust (compilador/pacto/src/main.rs y construir.rs). Lo que se compila le llega a clang por la entrada, así que no quedan ficheros por medio.
+// las de Rust (compilador/pacto/src/main.rs y construir.rs), y `prueba`, que solo está aquí. Lo que se compila le llega a clang por la entrada, así que no quedan ficheros por medio.
 //
 // La lanza `pacto` (compilador/pacto/src/propio.rs) con las llaves de toda la máquina (`--root /`), para que valga cualquier
 // ruta, y con `--en CARPETA` delante: la carpeta desde la que se escriben. Sin `--en`, las rutas son desde su carpeta.
@@ -22,6 +22,7 @@ use propio.lexico
 use propio.modelo
 use propio.modulos
 use propio.modulos.{Programa}
+use propio.prueba
 use propio.resumen
 use propio.tipador
 use propio.traza
@@ -42,7 +43,7 @@ type Escrito {
 }
 
 fn uso() -> Text {
-    "Uso:\n  pacto check programa.pacto [--json]\n  pacto resumen programa.pacto\n  pacto explica programa.pacto\n  pacto modelo programa.pacto [--comprobaciones]\n  pacto build programa.pacto [-o SALIDA] [--target x86_64|aarch64|wasm32-wasip1] [--emit-llvm] [--deprisa]\n  pacto enlazar BIBLIOTECA [--cabecera FICHERO.h ...] FUNCIÓN ...\n  pacto traza programa.pacto [--root CARPETA] [--deny LLAVE ...] [--allow Run | Listen=PUERTA ...] [--stdin] [--limite SEGUNDOS] [--sin-ejecutar]"
+    "Uso:\n  pacto check programa.pacto [--json]\n  pacto resumen programa.pacto\n  pacto explica programa.pacto\n  pacto modelo programa.pacto [--comprobaciones]\n  pacto build programa.pacto [-o SALIDA] [--target x86_64|aarch64|wasm32-wasip1] [--emit-llvm] [--deprisa]\n  pacto enlazar BIBLIOTECA [--cabecera FICHERO.h ...] FUNCIÓN ...\n  pacto traza programa.pacto [--root CARPETA] [--deny LLAVE ...] [--allow Run | Listen=PUERTA ...] [--stdin] [--limite SEGUNDOS] [--sin-ejecutar]\n  pacto prueba programa.pacto ... [--casos N] [--semilla N]"
 }
 
 /// Lo que dice una variable de entorno, si está.
@@ -470,6 +471,13 @@ fn main(
                     2
                 },
             }
+        },
+        "prueba" => match prueba.pide(ref args) {
+            Ok(q) => prueba.prueba(ref q, ref en, ref out, ref leer, ref reloj),
+            Err(e) => {
+                out.print_error(e);
+                2
+            },
         },
         "build" => build(ref args, ref en, ref out, ref leer, ref escribir, ref programas),
         _ => {

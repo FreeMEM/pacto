@@ -1,0 +1,436 @@
+module propio.banco level 1
+
+// Donde `pacto prueba` llama a una función con entradas inventadas.
+//
+// Cada número que se tira al inventar una entrada se apunta en `dados`. Con los mismos sale la misma entrada; con menos, o más
+// pequeños, una más sencilla. Así, cuando algo falla, se busca la entrada más corta que falla igual sin mirar de qué tipo es.
+
+use propio.analizador
+use propio.analizador.{Forma}
+use propio.base
+use propio.enteros
+use propio.enteros.{Entero}
+use propio.json
+use propio.lexico
+use propio.llaves
+use propio.maquina
+use propio.maquina.{Fallo, Maquina, Salio}
+use propio.tipador
+use propio.tipador.{Tipador}
+use propio.tipos
+use propio.traduce
+use propio.traduce.{Traducido}
+use propio.valores
+use propio.valores.{Valor}
+
+/// Dónde se inventan las entradas y se hacen las llamadas.
+pub type Banco {
+    q: Maquina,
+    azar: U64,
+    /// Los números que han salido. Si `repite`, los que tienen que salir, y `va` es el que toca.
+    dados: List[U64],
+    repite: Bool,
+    va: U64,
+    /// Si la entrada sirve: con los números cambiados puede salir algo que no cabe en su tipo.
+    vale: Bool,
+    /// Lo que hay escrito en el programa, que es lo que más veces da con algo.
+    numeros: List[U64],
+    decimales: List[F64],
+    trozos: List[Text],
+    /// Los enteros que ya lleva esta entrada.
+    vistos: List[U64],
+    /// La primera de las funciones que miran la condición de un tipo.
+    condiciones: U64,
+    /// Lo que aún se puede gastar en acortar una entrada.
+    queda: U64,
+}
+
+/// Una función que se prueba.
+pub type Probada {
+    nombre: Text,
+    params: List[Text],
+    tipos: List[U32],
+    /// Cuál es de las traducidas, o por qué no se puede probar.
+    cual: U64,
+    no: Text,
+}
+
+/// Cómo acaba un caso.
+pub enum Caso {
+    Bien,
+    /// La entrada no cumple lo que pide la función.
+    NoVale,
+    Largo,
+    Falla(f: Fallo),
+}
+
+/// Cuántas instrucciones se le dejan a cada caso.
+pub fn tope() -> U64 { 300000 }
+
+// --- el azar ---
+
+fn azar(b: mut Banco) -> U64 {
+    b.azar = b.azar +% 11400714819323198485;
+    let mut z = b.azar;
+    z = (z ^ (z >> 30)) *% 13787848793156543929;
+    z = (z ^ (z >> 27)) *% 10723151780598845931;
+    z ^ (z >> 31)
+}
+
+/// Un número al azar, menor que `n`.
+fn tira(b: mut Banco, n: U64) -> U64 { (azar(mut b) >> 11) % n }
+
+/// El número que toca, hasta `hasta`: el que se propone, que se apunta, o el que está apuntado. El 0 es siempre lo más sencillo.
+fn sale(b: mut Banco, hasta: U64, propuesto: U64) -> U64 effects { alloc } {
+    if not b.repite {
+        b.dados.push(propuesto);
+        return propuesto;
+    }
+    b.va += 1;
+    if b.va > b.dados.len() { return 0; }
+    let x = b.dados[b.va - 1];
+    if x <= hasta { return x; }
+    b.vale = false;
+    0
+}
+
+// --- inventar valores ---
+
+/// Lo que mide un entero: casi siempre pequeño, de los del programa, repetido o de los que están en el borde del tipo.
+fn propone(b: mut Banco, tipo: U32, menos: Bool) -> U64 {
+    let que = tira(mut b, 10);
+    let lejos = tira(mut b, 3);
+    let con_signo: U64 = if tipo > 3 { 1 } else { 0 };
+    let mayor = 18446744073709551615 >> (64 - enteros.bits(tipo) + con_signo);
+    if que > 3 and que < 6 and not b.numeros.is_empty() {
+        let k = tira(mut b, b.numeros.len());
+        return b.numeros[k] +% lejos -% 1;
+    }
+    if que == 6 and not b.vistos.is_empty() {
+        let k = tira(mut b, b.vistos.len());
+        return b.vistos[k];
+    }
+    if que == 7 { return if menos { mayor + 1 - lejos } else { mayor - lejos }; }
+    if que > 7 {
+        let bits = 1 + tira(mut b, enteros.bits(tipo));
+        return azar(mut b) >> (64 - bits);
+    }
+    tira(mut b, 21)
+}
+
+fn entero(b: mut Banco, tipo: U32) -> Entero effects { alloc } {
+    let quiere = if tipo > 3 { tira(mut b, 2) } else { 0 };
+    let menos = if tipo > 3 { sale(mut b, 1, quiere) == 1 } else { false };
+    let m = propone(mut b, tipo, menos);
+    let x = enteros.entero(menos, m);
+    let suyo = if enteros.cabe(ref x, tipo) { m } else { m & 63 };
+    let m = sale(mut b, 18446744073709551615, suyo);
+    let x = enteros.entero(menos, m);
+    if not enteros.cabe(ref x, tipo) {
+        b.vale = false;
+        return enteros.natural(0);
+    }
+    b.vistos.push(m);
+    x
+}
+
+/// Un número con decimales. Nunca es infinito ni `NaN`: el que quiera probarlos los puede pedir en una función suya.
+fn decimal(b: mut Banco) -> F64 effects { alloc } {
+    let quiere = tira(mut b, 5);
+    let como = sale(mut b, 4, quiere);
+    if como == 4 {
+        let hay = b.decimales.len();
+        let quiere = tira(mut b, hay);
+        let k = sale(mut b, hay - 1, quiere);
+        return b.decimales[k];
+    }
+    let quiere = tira(mut b, 2);
+    let menos = sale(mut b, 1, quiere) == 1;
+    // Hasta 2 elevado a 53, todos los enteros se escriben exactos.
+    let suyo = propone(mut b, 3, false) & 9007199254740991;
+    let mut x = sale(mut b, 9007199254740991, suyo).to_f64();
+    if como == 1 { x = x / 100.0; }
+    if como > 1 {
+        let quiere = tira(mut b, 290);
+        for _k in 0..sale(mut b, 289, quiere) { x = if como == 2 { x / 10.0 } else { x * 10.0 }; }
+    }
+    if menos { -x } else { x }
+}
+
+/// Cuántas cosas se quieren en una lista o en un texto.
+fn largo(b: mut Banco, hondo: U64) -> U64 {
+    if b.dados.len() > 2000 { return 0; }
+    match tira(mut b, 4) {
+        0 => 0,
+        3 => tira(mut b, if hondo > 0 { 4 } else { 20 }),
+        _ => tira(mut b, 4),
+    }
+}
+
+/// Si va otra más.
+fn otra(b: mut Banco, hay: U64, quiere: U64) -> Bool effects { alloc } {
+    sale(mut b, 1, if hay < quiere { 1 } else { 0 }) == 1 and b.vale
+}
+
+fn texto(b: mut Banco, hondo: U64) -> Text effects { alloc } {
+    let quiere = largo(mut b, hondo);
+    let mut da = "";
+    let mut hay: U64 = 0;
+    while otra(mut b, hay, quiere) {
+        let cuantos = b.trozos.len();
+        let quiere = tira(mut b, cuantos);
+        let k = sale(mut b, cuantos - 1, quiere);
+        da += b.trozos[k];
+        hay += 1;
+    }
+    da
+}
+
+fn pon(b: mut Banco, v: Valor) effects { alloc } { b.q.pila.push(v); }
+
+/// Un valor de cada uno de esos tipos.
+fn varios(
+    b: mut Banco,
+    son: ref List[U32],
+    hondo: U64,
+    reloj: ref Key[Clock],
+) -> List[Valor] effects { alloc, clock.read } {
+    for k in son { inventa(mut b, k, hondo + 1, ref reloj); }
+    maquina.saca_varios(mut b.q, son.len())
+}
+
+/// Un valor de un tipo con condición: se prueba con varios hasta dar con uno que la cumpla.
+fn con_condicion(b: mut Banco, k: U32, debajo: U32, hondo: U64, reloj: ref Key[Clock]) effects { alloc, clock.read } {
+    let mut cual = b.condiciones;
+    for r in b.q.p.t.refinados {
+        if tipos.es_solo(ref b.q.p.t.c.t, k, r.nombre) { break; }
+        cual += 1;
+    }
+    for _k in 0..(if b.repite { 1 } else { 100 }) {
+        let antes = b.dados.len();
+        inventa(mut b, debajo, hondo, ref reloj);
+        let abajo = b.q.pila.len();
+        let v = b.q.pila[abajo - 1].copy();
+        pon(mut b, v);
+        if maquina.llama(mut b.q, cual, 1, tope(), ref reloj) == Salio.Bien { return; }
+        if b.repite { break; }
+        maquina.recorta(mut b.q.pila, abajo - 1);
+        b.dados = b.dados[0..antes];
+    }
+    b.vale = false;
+    if not b.repite { pon(mut b, valores.unidad()); }
+}
+
+/// Deja arriba un valor de ese tipo.
+fn inventa(b: mut Banco, k: U32, hondo: U64, reloj: ref Key[Clock]) effects { alloc, clock.read } {
+    if tipador.es_entero(ref b.q.p.t, k) {
+        let x = entero(mut b, tipador.sitio(ref b.q.p.t, k));
+        pon(mut b, valores.de_entero(ref x));
+        return;
+    }
+    let n = tipos.nombre(ref b.q.p.t.c.t, k);
+    let s = b.q.p.t.c.t.s.copy();
+    if tipador.es_decimal(ref b.q.p.t, k) {
+        let de_32 = k == b.q.p.t.c.t.b.f32;
+        let x = decimal(mut b);
+        let cabe = not de_32 or (x < 3.4e38 and x > -3.4e38);
+        pon(mut b, valores.decimal(if cabe { x } else { 3.4e38 }, de_32));
+        return;
+    }
+    if n == s.logico {
+        let quiere = tira(mut b, 2);
+        let si = sale(mut b, 1, quiere) == 1;
+        pon(mut b, valores.logico(si));
+        return;
+    }
+    if n == s.texto {
+        let t = texto(mut b, hondo);
+        let v = valores.de_texto(mut b.q.p.m, t);
+        pon(mut b, v);
+        return;
+    }
+    if n == s.unidad {
+        pon(mut b, valores.unidad());
+        return;
+    }
+    match tipador.debajo(ref b.q.p.t, k) {
+        Some(debajo) => {
+            con_condicion(mut b, k, debajo, hondo, ref reloj);
+            return;
+        },
+        None => {},
+    }
+    if n == s.lista {
+        let suyo = tipos.arg(ref b.q.p.t.c.t, k, 0);
+        let mut hay: U64 = 0;
+        // Un tipo que se lleva a sí mismo lo hace por una lista: aquí se corta.
+        if hondo < 5 {
+            let quiere = largo(mut b, hondo);
+            while otra(mut b, hay, quiere) {
+                inventa(mut b, suyo, hondo + 1, ref reloj);
+                hay += 1;
+            }
+        }
+        let l = maquina.saca_varios(mut b.q, hay);
+        let v = valores.de_lista(mut b.q.p.m, l);
+        pon(mut b, v);
+        return;
+    }
+    if n == s.array {
+        let suyo = tipos.arg(ref b.q.p.t.c.t, k, 0);
+        let escrito = base.texto(ref b.q.p.t.c, tipos.nombre(ref b.q.p.t.c.t, tipos.arg(ref b.q.p.t.c.t, k, 1)));
+        let hay: U64 = escrito.parse_int().unwrap_or(0);
+        // De uno grande, unos cuantos distintos y el resto como el último.
+        for j in 0..hay {
+            if j < 64 {
+                inventa(mut b, suyo, hondo + 1, ref reloj);
+            } else {
+                let v = b.q.pila[b.q.pila.len() - 1].copy();
+                pon(mut b, v);
+            }
+        }
+        let l = maquina.saca_varios(mut b.q, hay);
+        let v = valores.de_lista(mut b.q.p.m, l);
+        pon(mut b, v);
+        return;
+    }
+    if n == s.opcion or n == s.resultado {
+        let quiere = tira(mut b, 4);
+        let otro = sale(mut b, 1, if n == s.opcion and quiere > 0 or quiere == 3 { 1 } else { 0 });
+        if n == s.opcion and otro == 0 {
+            pon(mut b, valores.nada(ref b.q.p.m));
+            return;
+        }
+        let suyo = tipos.arg(ref b.q.p.t.c.t, k, if n == s.opcion { 0 } else { otro });
+        inventa(mut b, suyo, hondo + 1, ref reloj);
+        let x = maquina.saca_varios(mut b.q, 1)[0].copy();
+        let v = if n == s.opcion { valores.algo(mut b.q.p.m, x) }
+            else if otro == 0 { valores.bien(mut b.q.p.m, x) }
+            else { valores.mal(mut b.q.p.m, x) };
+        pon(mut b, v);
+        return;
+    }
+    if base.es_forma(ref b.q.p.t.c, n, Forma.Registro) {
+        let suyos = tipador.lo_que_lleva(mut b.q.p.t, k);
+        let l = varios(mut b, ref suyos, hondo, ref reloj);
+        let mut campos: List[U32] = [];
+        for x in base.campos_de(ref b.q.p.t.c, base.declarada(ref b.q.p.t.c, n)) {
+            campos.push(base.nombre_de(mut b.q.p.t.c, x));
+        }
+        let forma = valores.forma(mut b.q.p.m, n, ref campos);
+        let v = valores.de_registro(mut b.q.p.m, forma, l);
+        pon(mut b, v);
+        return;
+    }
+    let variantes = tipador.variantes(ref b.q.p.t, k);
+    let quiere = tira(mut b, variantes.len());
+    let cual = sale(mut b, variantes.len() - 1, quiere);
+    let suyos = tipador.de_la_variante(mut b.q.p.t, k, cual);
+    let l = varios(mut b, ref suyos, hondo, ref reloj);
+    let v = valores.variante(mut b.q.p.m, n, variantes[cual], l);
+    pon(mut b, v);
+}
+
+/// Por qué no se puede inventar un valor de ese tipo, o "".
+pub fn no_se_inventa(t: mut Tipador, k: U32, vistos: mut List[U32]) -> Text effects { alloc } {
+    if vistos.contains(k) { return ""; }
+    vistos.push(k);
+    let n = tipos.nombre(ref t.c.t, k);
+    if n == t.c.t.s.llave { return "pide una llave"; }
+    if n == t.c.t.s.cptr or tipador.es_recurso(ref t, k) { return "pide algo de una biblioteca de C"; }
+    let mut dentro = base.valen(ref t.c, k);
+    dentro += tipador.lo_que_lleva(mut t, k);
+    match tipador.debajo(ref t, k) {
+        Some(x) => dentro.push(x),
+        None => {},
+    }
+    for x in dentro {
+        let no = no_se_inventa(mut t, x, mut vistos);
+        if no != "" { return no; }
+    }
+    ""
+}
+
+// --- los casos ---
+
+/// Inventa una entrada, o la repite, y llama a la función con ella.
+pub fn caso(b: mut Banco, f: ref Probada, reloj: ref Key[Clock]) -> Caso effects { alloc, clock.read } {
+    prepara(mut b, ref f, ref reloj);
+    if not b.vale {
+        maquina.recorta(mut b.q.pila, 0);
+        return Caso.NoVale;
+    }
+    match maquina.llama(mut b.q, f.cual, f.tipos.len(), tope(), ref reloj) {
+        Salio.Bien => Caso.Bien,
+        Salio.Largo => Caso.Largo,
+        // Con una sola función abierta, el `requires` es el suyo.
+        Salio.Falla(x, hondo) => if x.codigo == "R0001" and hondo < 2 { Caso.NoVale } else { Caso.Falla(x.copy()) },
+    }
+}
+
+/// Deja en la pila lo que recibe la función.
+pub fn prepara(b: mut Banco, f: ref Probada, reloj: ref Key[Clock]) effects { alloc, clock.read } {
+    if not b.repite { b.dados = []; }
+    b.va = 0;
+    b.vale = true;
+    b.vistos = [];
+    for k in f.tipos { inventa(mut b, k, 0, ref reloj); }
+}
+
+/// Lo que lleva escrito el programa: números, decimales y textos.
+fn escritos(b: mut Banco) effects { alloc } {
+    b.decimales = [0.1, 0.5, 1.0e-300, 5.0e-324, 1.0e300, 1.7976931348623157e308, -1.7976931348623157e308, -0.0];
+    b.trozos = [
+        "a", "b", "z", "A", "0", "1", "9", " ", "\n", "\t", "\"", "\\", "'", ",", ".", ":", ";", "-", "+", "_", "/",
+        "=", "&", "%", "<", ">", "(", ")", "[", "]", "{", "}", "ñ", "é", "€", "🎵", "\r", "\0",
+    ];
+    for k in 0..b.q.p.t.c.l.fichas.len() {
+        if base.fichero(ref b.q.p.t.c, k) != 0 { continue; }
+        let f = b.q.p.t.c.l.fichas[k].copy();
+        match f.clase {
+            lexico.Clase.Entero => {
+                let suyo = analizador.en_decimal(ref f.texto);
+                match enteros.lee(ref suyo, 3) {
+                    Some(Ok(n)) => { if not b.numeros.contains(n.m) { b.numeros.push(n.m); } },
+                    _ => {},
+                }
+            },
+            lexico.Clase.Decimal => b.decimales.push(traduce.en_f64(ref f.texto)),
+            lexico.Clase.Texto => {
+                if f.texto != "" and f.texto.byte_len() < 40 and not b.trozos.contains(f.texto) {
+                    b.trozos.push(f.texto);
+                }
+            },
+            _ => {},
+        }
+    }
+}
+
+/// Un banco con ese programa.
+pub fn monta(p: Traducido) -> Banco effects { alloc } {
+    let condiciones = p.codigo.funciones.len() - p.t.refinados.len();
+    let mundo = llaves.mundo([], ".", []);
+    let mut b = Banco {
+        q: maquina.nueva(p, json.nuevo(1), mundo, 0.0, 18446744073709551615, false),
+        azar: 0,
+        dados: [],
+        repite: false,
+        va: 0,
+        vale: true,
+        numeros: [],
+        decimales: [],
+        trozos: [],
+        vistos: [],
+        condiciones: condiciones,
+        queda: 0,
+    };
+    escritos(mut b);
+    b
+}
+
+/// Cada función tiene su azar: añadir otra no cambia lo que se prueba en esta.
+pub fn siembra(b: mut Banco, semilla: U64, nombre: ref Text) effects { alloc } {
+    b.azar = semilla;
+    for x in nombre.bytes() { b.azar = (b.azar ^ x) *% 1099511628211; }
+    b.repite = false;
+}

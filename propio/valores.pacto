@@ -69,6 +69,9 @@ pub type Monton {
     /// Cuántos sitios se han dado desde la última, y con cuántos toca otra.
     dados: U64,
     tope: U64,
+    /// Lo que han ocupado en total los sitios que se han dado, en bytes, y lo que iba la última vez que se recogió.
+    bytes: U64,
+    recogido: U64,
     formas: List[FormaDe],
     llaves: List[Llave],
     /// Los nombres `Option`, `Result`, `Some`, `None`, `Ok` y `Err`.
@@ -88,6 +91,8 @@ pub fn nuevo(n: mut Nombres) -> Monton effects { alloc } {
         vuelta: 0,
         dados: 0,
         tope: 100000,
+        bytes: 0,
+        recogido: 0,
         formas: [],
         llaves: [],
         opcion: nombres.numero(mut n, ref "Option"),
@@ -128,6 +133,7 @@ pub fn decimal(x: F64, de_32: Bool) -> Valor {
 
 fn guarda(m: mut Monton, texto: Text, vals: List[Valor]) -> U64 effects { alloc } {
     m.dados += 1;
+    m.bytes += texto.byte_len() + vals.len() * 32;
     match m.libres.pop() {
         Some(k) => {
             m.cosas[k].texto = texto;
@@ -147,6 +153,13 @@ pub fn de_texto(m: mut Monton, t: Text) -> Valor effects { alloc } { suelto(Clas
 /// Una lista.
 pub fn de_lista(m: mut Monton, vals: List[Valor]) -> Valor effects { alloc } {
     suelto(Clase.Lista, 0, guarda(mut m, "", vals))
+}
+
+/// El número de la forma de un registro. Si es la primera vez que sale, la apunta.
+pub fn forma(m: mut Monton, nombre: U32, campos: ref List[U32]) -> U32 effects { alloc } {
+    for k in 0..m.formas.len() { if m.formas[k].nombre == nombre { return k; } }
+    m.formas.push(FormaDe { nombre: nombre, campos: campos.copy() });
+    m.formas.len() - 1
 }
 
 /// Un registro, con sus campos en el orden en que se declaran.
@@ -214,7 +227,10 @@ pub fn uno_de(m: ref Monton, v: ref Valor, k: U64) -> Valor { m.cosas[v.m].vals[
 pub fn pon(m: mut Monton, v: ref Valor, k: U64, x: Valor) { m.cosas[v.m].vals[k] = x; }
 
 /// Añade uno al final de una lista.
-pub fn mete(m: mut Monton, v: ref Valor, x: Valor) effects { alloc } { m.cosas[v.m].vals.push(x); }
+pub fn mete(m: mut Monton, v: ref Valor, x: Valor) effects { alloc } {
+    m.bytes += 32;
+    m.cosas[v.m].vals.push(x);
+}
 
 /// Añade al final de una lista los de otra, copiados. Pueden ser la misma.
 pub fn anade(m: mut Monton, v: ref Valor, otra: ref Valor) effects { alloc } {
@@ -453,8 +469,8 @@ fn varios(m: ref Monton, n: ref Nombres, donde: U64, tope: U64, da: mut Text) ef
 
 // --- recoger lo que no se usa ---
 
-/// Si ya toca recoger.
-pub fn toca(m: ref Monton) -> Bool { m.dados > m.tope }
+/// Si ya toca recoger: por cuántos sitios se han dado, o por lo que ocupan.
+pub fn toca(m: ref Monton) -> Bool { m.dados > m.tope or m.bytes - m.recogido > 268435456 }
 
 /// Empieza a recoger: después, `marca` con todo lo que se usa y `barre`.
 pub fn empieza(m: mut Monton) { m.vuelta += 1; }
@@ -494,5 +510,6 @@ pub fn barre(m: mut Monton) effects { alloc } {
         }
     }
     m.dados = 0;
+    m.recogido = m.bytes;
     m.tope = if usados > 100000 { usados } else { 100000 };
 }
