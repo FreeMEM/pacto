@@ -1,0 +1,53 @@
+module cambia_dentro level 1
+
+type Pocos = List[U64] where value.len() < 4
+
+type Motor {
+    vueltas: U64,
+    notas: List[U64],
+}
+
+type Cancion {
+    motor: Option[Motor],
+    tono: Option[U64],
+    pocos: Pocos,
+}
+
+fn toca(m: mut Motor) { m.vueltas += 1; }
+
+fn mira(c: ref Cancion) { if let Some(m) = mut c.motor { toca(mut m); } }
+
+fn main(out: Key[Console]) effects { console.print, alloc, par } {
+    let mut c = Cancion { motor: None, tono: Some(1), pocos: [1] };
+    let fijo: Option[U64] = Some(1);
+    if let Some(n) = mut fijo { n = 1; }
+    if let Some(n) = mut c.pocos.pop() { n = 1; }
+    if let Some(m) = mut c.motor {
+        out.print(c.motor.is_some());
+        m.vueltas = 1;
+    }
+    if let Some(m) = mut c.motor {
+        c.motor = None;
+        toca(mut m);
+    }
+    match mut c.motor {
+        Some(m) => {
+            let suyo = m;
+            out.print(suyo.vueltas);
+        },
+        None => {},
+    }
+    match mut c.pocos {
+        l => { l.push(1); },
+    }
+    match mut c.motor {
+        Some(m) => { m.vueltas = 1; },
+    }
+    par for i in 0..3 { if let Some(n) = mut c.tono { n = i; } }
+    // Sin el `mut`, lo dice.
+    if let Some(m) = c.motor { m.vueltas = 1; }
+    if let Some(m) = c.motor { toca(mut m); }
+    if let Some(m) = c.motor { m.notas.push(1); }
+    if let Some(mut m) = c.motor { m.vueltas = 1; }
+    if let Some(m) = c.motor { for mut x in m.notas { x = 1; } }
+}

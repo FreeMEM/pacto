@@ -1,0 +1,75 @@
+--- stdout
+--- stderr
+error[E0402] 'c' no es mutable: no vale con 'mut'
+  --> compilador/oro/saca-mal/cambia_dentro.pacto:18:49 (en mira)
+   | fn mira(c: ref Cancion) { if let Some(m) = mut c.motor { toca(mut m); } }
+   |                                                 ^
+  arreglo: recibe 'c' como 'mut' en lugar de 'ref'
+error[E0402] 'fijo' no es mutable: no vale con 'mut'
+  --> compilador/oro/saca-mal/cambia_dentro.pacto:23:26 (en main)
+   |     if let Some(n) = mut fijo { n = 1; }
+   |                          ^
+  arreglo: declara 'let mut fijo'
+error[E0403] 'mut' lleva una variable o una parte de ella
+  --> compilador/oro/saca-mal/cambia_dentro.pacto:24:33 (en main)
+   |     if let Some(n) = mut c.pocos.pop() { n = 1; }
+   |                                 ^
+  arreglo: guárdalo antes en una variable: let mut l = …;
+error[E0505] esto es de 'm' hasta la última vez que se usa: antes solo se toca por 'm', y aquí se llega por 'c'
+  --> compilador/oro/saca-mal/cambia_dentro.pacto:26:19 (en main)
+   |         out.print(c.motor.is_some());
+   |                   ^
+  arreglo: usa 'm', o haz esto cuando 'm' ya no haga falta
+error[E0505] esto es de 'm' hasta la última vez que se usa: antes solo se toca por 'm', y aquí se llega por 'c'
+  --> compilador/oro/saca-mal/cambia_dentro.pacto:30:9 (en main)
+   |         c.motor = None;
+   |         ^
+  arreglo: usa 'm', o haz esto cuando 'm' ya no haga falta
+error[E0502] 'm' es un préstamo (mut): no se puede entregar; pásalo como 'mut m'
+  --> compilador/oro/saca-mal/cambia_dentro.pacto:35:24 (en main)
+   |             let suyo = m;
+   |                        ^
+  arreglo: usa 'mut m'
+error[E0707] 'mut' no entra en lo que tiene una condición, y 'c.pocos' es Pocos
+  --> compilador/oro/saca-mal/cambia_dentro.pacto:40:16 (en main)
+   |     match mut c.pocos {
+   |                ^
+  arreglo: escribe el sitio entero cada vez: así se mira en cada cambio
+error[E0601] faltan casos en el match: None
+  --> compilador/oro/saca-mal/cambia_dentro.pacto:43:5 (en main)
+   |     match mut c.motor {
+   |     ^
+  arreglo: añade un caso para None
+error[E1201] dentro de par for, 'c' es de fuera y solo se puede leer: las vueltas van a la vez
+  --> compilador/oro/saca-mal/cambia_dentro.pacto:46:47 (en main)
+   |     par for i in 0..3 { if let Some(n) = mut c.tono { n = i; } }
+   |                                               ^
+  arreglo: escribe el resultado de cada vuelta en una lista de 'with mut', en su posición [i]
+error[E0401] 'm' no es mutable
+  --> compilador/oro/saca-mal/cambia_dentro.pacto:48:32 (en main)
+   |     if let Some(m) = c.motor { m.vueltas = 1; }
+   |                                ^
+  arreglo: para cambiar 'm' en su sitio, pon 'mut' delante de lo que mira el patrón: 'match mut …', 'if let … = mut …'
+error[E0402] 'm' no es mutable: no se puede prestar con 'mut'
+  --> compilador/oro/saca-mal/cambia_dentro.pacto:49:37 (en main)
+   |     if let Some(m) = c.motor { toca(mut m); }
+   |                                     ^
+  arreglo: para cambiar 'm' en su sitio, pon 'mut' delante de lo que mira el patrón: 'match mut …', 'if let … = mut …'
+error[E0401] 'push' modifica 'm', que no es mutable
+  --> compilador/oro/saca-mal/cambia_dentro.pacto:50:39 (en main)
+   |     if let Some(m) = c.motor { m.notas.push(1); }
+   |                                       ^
+  arreglo: para cambiar 'm' en su sitio, pon 'mut' delante de lo que mira el patrón: 'match mut …', 'if let … = mut …'
+error[E0401] 'm' mira algo prestado, y por ahí solo se lee: no puede ser mut
+  --> compilador/oro/saca-mal/cambia_dentro.pacto:51:21 (en main)
+   |     if let Some(mut m) = c.motor { m.vueltas = 1; }
+   |                     ^
+  arreglo: guarda una copia con .copy() y cámbiala
+  arreglo: para cambiar 'm' en su sitio, pon 'mut' delante de lo que mira el patrón: 'match mut …', 'if let … = mut …'
+error[E0402] 'm' no es mutable: no vale con 'for mut'
+  --> compilador/oro/saca-mal/cambia_dentro.pacto:52:46 (en main)
+   |     if let Some(m) = c.motor { for mut x in m.notas { x = 1; } }
+   |                                              ^
+  arreglo: para cambiar 'm' en su sitio, pon 'mut' delante de lo que mira el patrón: 'match mut …', 'if let … = mut …'
+--- código
+1

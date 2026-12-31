@@ -52,13 +52,14 @@ fn mismo_sitio(a: &TExpr, b: &TExpr) -> bool {
     match (&a.k, &b.k) {
         (TK::Local(x, _), TK::Local(y, _)) => x == y,
         (TK::Campo(x, i), TK::Campo(y, j)) => i == j && mismo_sitio(x, y),
+        (TK::Carga(x, v, i), TK::Carga(y, w, j)) => (v, i) == (w, j) && mismo_sitio(x, y),
         _ => false,
     }
 }
 
 fn con_indice(e: &TExpr) -> bool {
     match &e.k {
-        TK::Campo(b, _) => con_indice(b),
+        TK::Campo(b, _) | TK::Carga(b, ..) => con_indice(b),
         k => matches!(k, TK::Indice(..)),
     }
 }
@@ -118,7 +119,7 @@ fn sigue(d: &TExpr, v: &TExpr) -> bool {
 fn raiz(e: &TExpr) -> Option<LocalId> {
     match &e.k {
         TK::Local(id, _) => Some(*id),
-        TK::Campo(b, _) | TK::Indice(b, _) => raiz(b),
+        TK::Campo(b, _) | TK::Indice(b, _) | TK::Carga(b, ..) => raiz(b),
         _ => None,
     }
 }
@@ -263,6 +264,7 @@ impl<'p> B<'p> {
         match &e.k {
             TK::Local(id, _) => Lugar::de(*id),
             TK::Campo(b, i) => self.lugar(b).con(Proy::Campo(*i)),
+            TK::Carga(b, v, i) => self.lugar(b).con(Proy::Carga(*v, *i)),
             TK::Indice(b, i) => {
                 let l = self.lugar(b);
                 let io = self.indice(i);
@@ -286,7 +288,7 @@ impl<'p> B<'p> {
     /// no es el de `n`.
     fn prestar(&mut self, e: &TExpr) -> Lugar {
         let l = self.lugar(e);
-        let suyo = matches!(e.k, TK::Local(..) | TK::Campo(..) | TK::Indice(..)) || l.proy.is_empty() && self.es_temp[l.local];
+        let suyo = matches!(e.k, TK::Local(..) | TK::Campo(..) | TK::Indice(..) | TK::Carga(..)) || l.proy.is_empty() && self.es_temp[l.local];
         if suyo || !self.prog.es_copia(&e.ty) {
             return l;
         }
@@ -298,7 +300,7 @@ impl<'p> B<'p> {
     /// Vuelve a mirar los índices de un sitio que ya se calculó: lo que se ha hecho desde entonces puede cambiar la lista.
     fn mira_otra_vez(&mut self, e: &TExpr, l: &Lugar) -> Lugar {
         match (&e.k, l.proy.split_last()) {
-            (TK::Campo(b, _), Some((p, antes))) => {
+            (TK::Campo(b, _) | TK::Carga(b, ..), Some((p, antes))) => {
                 self.mira_otra_vez(b, &Lugar { local: l.local, proy: antes.to_vec() }).con(p.clone())
             }
             (TK::Indice(b, suyo), Some((p, antes))) => {
@@ -521,7 +523,7 @@ impl<'p> B<'p> {
                 let (a, b) = (self.op(a), self.op(b));
                 self.guardar(Valor::Concat(a, b), ty)
             }
-            TK::Campo(..) | TK::Indice(..) => {
+            TK::Campo(..) | TK::Indice(..) | TK::Carga(..) => {
                 let l = self.lugar(e);
                 if self.prog.es_copia(&ty) {
                     return self.guardar(Valor::Usa(Op::Lugar(l)), ty);
@@ -812,7 +814,7 @@ impl<'p> B<'p> {
         if propio && let TN::Refin(n) = &e.ty {
             self.refinado(n, &Op::Lugar(l.clone()), pos, None);
         }
-        if let (TK::Campo(b, _) | TK::Indice(b, _), Some((_, antes))) = (&e.k, l.proy.split_last()) {
+        if let (TK::Campo(b, _) | TK::Indice(b, _) | TK::Carga(b, ..), Some((_, antes))) = (&e.k, l.proy.split_last()) {
             self.tras_cambio(b, &Lugar { local: l.local, proy: antes.to_vec() }, true, pos);
         }
     }

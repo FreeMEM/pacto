@@ -69,7 +69,7 @@ pub enum Haz {
     SaltaSiempre,
     /// `x?`: se queda con lo que lleva o, si no lleva, salta a `a` con ello.
     Intenta,
-    /// Si lo de arriba encaja en el patrón `a`, guarda lo que liga; si no, salta a `b`.
+    /// Si lo de arriba encaja en el patrón `a`, guarda lo que liga; si no, salta a `b`. Si es una dirección, liga direcciones.
     Encaja,
     NoEncaja,
     /// Empieza un bucle, y apunta por dónde van las pilas.
@@ -488,7 +488,7 @@ fn encadena(van: mut List[Cambio], primero: mut U32) {
 /// Si es una variable o una parte de una. Lo que se cambia dentro de un valor suelto no lo ve nadie después.
 fn es_de_variable(t: ref Tipador, n: U32) -> Bool {
     let que = t.nodos[n].que;
-    que == Que.Local or (que in [Que.Campo, Que.Indice] and es_de_variable(ref t, tipador.suyo(ref t, n, 0)))
+    que == Que.Local or (que in [Que.Campo, Que.Indice, Que.Carga] and es_de_variable(ref t, tipador.suyo(ref t, n, 0)))
 }
 
 /// `n` cambia por dentro: se vigilan los tipos con condición de todo lo que lo lleva y, si `es_suyo`, el suyo.
@@ -780,6 +780,14 @@ fn lugar(r: mut Traductor, n: U32) -> Option[Lugar] effects { alloc } {
     Some(Lugar { hueco: suyo, camino: r.da.caminos.len() - 1, indices })
 }
 
+/// Deja arriba la dirección de un lugar.
+fn direccion(r: mut Traductor, n: U32) effects { alloc } {
+    match lugar(
+        mut r,
+        n,
+    ) { Some(l) => pon(mut r, Haz.Direccion, l.hueco, l.camino, ficha(ref r.t.c, n)), None => expresion(mut r, n) }
+}
+
 fn cita(r: mut Traductor, var: Text, destino: Text) -> U32 effects { alloc } {
     r.da.citas.push(Cita { var, destino });
     r.da.citas.len() - 1
@@ -800,14 +808,7 @@ fn sentencia(r: mut Traductor, n: U32) effects { alloc } {
         },
         // La variable lleva la dirección del sitio, como un parámetro `mut`.
         Forma.Alias => {
-            let de = hijo(ref r.t.c, n, 2);
-            match lugar(
-                mut r,
-                de,
-            ) {
-                Some(l) => pon(mut r, Haz.Direccion, l.hueco, l.camino, ficha(ref r.t.c, de)),
-                None => expresion(mut r, de),
-            }
+            direccion(mut r, hijo(ref r.t.c, n, 2));
             let x = base.nombre_de(mut r.t.c, hijo(ref r.t.c, n, 0));
             let suyo = declara(mut r, x);
             pon(mut r, Haz.Guarda, suyo, 0, 0);
@@ -1229,7 +1230,9 @@ fn tipo_de_cuenta(r: ref Traductor, f: U32) -> U32 {
 }
 
 fn segun(r: mut Traductor, n: U32) effects { alloc } {
-    expresion(mut r, hijo(ref r.t.c, n, 0));
+    let quien = hijo(ref r.t.c, n, 0);
+    let de = analizador.lugar_mirado(ref r.t.c.l, quien);
+    if de == 0 { expresion(mut r, quien); } else { direccion(mut r, de); }
     let mut salen: List[U64] = [];
     for k in 1..cuantos(ref r.t.c, n) {
         let brazo = hijo(ref r.t.c, n, k);

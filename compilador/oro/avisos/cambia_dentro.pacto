@@ -1,0 +1,26 @@
+module cambia_dentro level 1
+
+type Motor {
+    vueltas: U64,
+    notas: List[U64],
+}
+
+fn main(out: Key[Console]) effects { console.print, alloc } {
+    let mut a = Some(Motor { vueltas: 1, notas: [] });
+    // Nada cambia: le sobra el mut.
+    if let Some(m) = mut a { out.print(m.vueltas); }
+    match mut a {
+        Some(_) => out.print("hay"),
+        None => {},
+    }
+    // `m` no se usa.
+    if let Some(m) = mut a { out.print("hay"); }
+    // Darle un valor ya es usarlo.
+    if let Some(m) = mut a { m.vueltas = 3; }
+    if let Some(m) = mut a { m = Motor { vueltas: 1, notas: [] }; }
+    // Aquí `b` cambia por `n`, y `c` no cambia nunca.
+    let mut b = Some(1);
+    if let Some(n) = mut b { n += 1; }
+    let mut c = Some(1);
+    out.print(f"{b.is_some()} {c.is_some()}");
+}

@@ -190,6 +190,7 @@ pub fn cambia(c: ref Comprobador, n: U32, nombre: ref Text) -> Bool effects { al
     let suya = match forma(ref c, n) {
         Forma.Asigna => cuelga(ref c, hijo(ref c, n, 0), ref nombre),
         Forma.Alias => cuelga(ref c, hijo(ref c, n, 2), ref nombre),
+        Forma.Unario => escrito(ref c, n) == "mut" and cuelga(ref c, hijo(ref c, n, 0), ref nombre),
         Forma.Para => analizador.con_mut(ref c.l, n) and cuelga(ref c, hijo(ref c, n, 0), ref nombre),
         Forma.Argumento => c.l.arbol.nodos[n].dato == analizador.modo_mut()
             and cuelga(ref c, hijo(ref c, n, 0), ref nombre),

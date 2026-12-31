@@ -21,6 +21,10 @@ enum De<'a> {
     Sitio,
     /// Lo mismo, en un `for mut`.
     Cada,
+    /// Lo mismo, en un patrón de un `match mut lugar`.
+    Dentro,
+    /// El `mut` de un `match mut lugar`: cambia si cambia algo de lo que sale.
+    Mut,
 }
 
 struct Nombre<'a> {
@@ -120,10 +124,10 @@ impl<'a> Mira<'a> {
         }
     }
 
-    fn patron(&mut self, p: &'a Patron) {
+    fn patron(&mut self, p: &'a Patron, de: De<'a>) {
         match &p.k {
-            PatronK::Bind(n) => self.declara(n, De::Hueco, false, p.pos),
-            PatronK::Variant { subs, .. } | PatronK::Varios(subs) => subs.iter().for_each(|s| self.patron(s)),
+            PatronK::Bind(n) => self.declara(n, de, false, p.pos),
+            PatronK::Variant { subs, .. } | PatronK::Varios(subs) => subs.iter().for_each(|s| self.patron(s, de)),
             PatronK::Wild | PatronK::Lit(_) => {}
         }
     }
@@ -168,11 +172,20 @@ impl<'a> Mira<'a> {
             }
             ExprK::Match { subj, brazos } => {
                 self.expr(subj);
+                let suyo = self.todas.len();
+                if let Some(l) = subj.con_mut() {
+                    self.cambia(l);
+                    self.todas.push(Nombre { nombre: "", de: De::Mut, con_mut: true, usada: true, cambia: false, pos: subj.pos });
+                }
                 for b in brazos {
                     let antes = self.vivas.len();
-                    self.patron(&b.patron);
+                    self.patron(&b.patron, if subj.con_mut().is_some() { De::Dentro } else { De::Hueco });
+                    let son = self.vivas[antes..].to_vec();
                     self.expr(&b.cuerpo);
                     self.vivas.truncate(antes);
+                    if subj.con_mut().is_some() && son.iter().any(|k| self.todas[*k].cambia) {
+                        self.todas[suyo].cambia = true;
+                    }
                 }
             }
             ExprK::While { cond, cuerpo } => {
@@ -219,12 +232,12 @@ pub(crate) fn sobra(f: &Funcion) -> Vec<Sobra> {
     let mut da = vec![];
     for x in m.todas.iter().filter(|x| !x.nombre.starts_with('_')) {
         let n = x.nombre;
-        let es_un_sitio = matches!(x.de, De::Sitio | De::Cada);
+        let es_un_sitio = matches!(x.de, De::Sitio | De::Cada | De::Dentro);
         let usada = x.usada || x.de == De::Param || (es_un_sitio && x.cambia);
         if !usada {
             let mensaje = if x.cambia { format!("a '{n}' se le da un valor y nadie lo lee") } else { format!("'{n}' no se usa") };
             let arreglo = match x.de {
-                De::Hueco => format!("pon '_' en lugar de '{n}'"),
+                De::Hueco | De::Dentro => format!("pon '_' en lugar de '{n}'"),
                 De::Cada => format!("pon '_' en lugar de 'mut {n}'"),
                 De::Campo(c) => format!("si no hace falta, escribe '{c}: _'"),
                 De::Cual => format!("quita '{n}, ' del for"),
@@ -235,6 +248,7 @@ pub(crate) fn sobra(f: &Funcion) -> Vec<Sobra> {
             let (mensaje, arreglo) = match x.de {
                 De::Param => (format!("'{}' pide '{n}' con mut y no lo cambia", f.nombre), "pídelo con 'ref', o sin nada si se copia solo".into()),
                 De::Sitio => (format!("'{n}' no cambia nunca: le sobra el mut"), "pon 'ref' en lugar de 'mut'".into()),
+                De::Mut => ("nada de lo que sale de aquí cambia: le sobra el mut".into(), "quita el mut".into()),
                 _ => (format!("'{n}' no cambia nunca: le sobra el mut"), "quita el mut".into()),
             };
             da.push(Sobra { entera: false, mensaje, arreglo, pos: x.pos });

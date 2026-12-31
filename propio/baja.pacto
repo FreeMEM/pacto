@@ -366,6 +366,10 @@ fn lugar(b: mut Baja, n: U32) -> U32 effects { alloc } {
             let l = lugar(mut b, hijo(ref b, n, 0));
             campo(mut b, l, dato(ref b, n))
         },
+        Que.Carga => {
+            let l = lugar(mut b, hijo(ref b, n, 0));
+            carga(mut b, l, dato(ref b, n), b.m.t.nodos[n].otro)
+        },
         Que.Indice => {
             let l = lugar(mut b, hijo(ref b, n, 0));
             let i = hijo(ref b, n, 1);
@@ -390,7 +394,7 @@ fn lugar(b: mut Baja, n: U32) -> U32 effects { alloc } {
 fn presta(b: mut Baja, n: U32) -> U32 effects { alloc } {
     let l = lugar(mut b, n);
     let cual = que(ref b, n);
-    let suyo = cual in [Que.Local, Que.Campo, Que.Indice] or es_temporal(ref b, l);
+    let suyo = cual in [Que.Local, Que.Campo, Que.Indice, Que.Carga] or es_temporal(ref b, l);
     if suyo or not tipador.es_copia(mut b.m.t, tipo(ref b, n)) { return l; }
     let da = temporal(mut b, tipo(ref b, n));
     asigna(mut b, da, l);
@@ -519,7 +523,7 @@ fn operando(b: mut Baja, n: U32) -> U32 effects { alloc } {
             let y = operando(mut b, hijo(ref b, n, 1));
             guarda(mut b, k, paso(Hace.Junta, 0, 0, 0), [vale(x), vale(y)])
         },
-        Que.Campo | Que.Indice => lee_parte(mut b, n),
+        Que.Campo | Que.Indice | Que.Carga => lee_parte(mut b, n),
         Que.Copia => {
             let l = lugar(mut b, hijo(ref b, n, 0));
             copia(mut b, l, k)
@@ -697,7 +701,7 @@ fn mira_condicion(b: mut Baja, x: U32, a: U32, f: U32, en: U32) effects { alloc 
 /// Si es una variable o una parte de una. Lo que se cambia dentro de un valor suelto no lo ve nadie después.
 fn es_de_variable(b: ref Baja, n: U32) -> Bool {
     let que_es = que(ref b, n);
-    que_es == Que.Local or (que_es in [Que.Campo, Que.Indice] and es_de_variable(ref b, hijo(ref b, n, 0)))
+    que_es == Que.Local or (que_es in [Que.Campo, Que.Indice, Que.Carga] and es_de_variable(ref b, hijo(ref b, n, 0)))
 }
 
 /// Algo que está en `l` ha cambiado por dentro: se vuelve a mirar la condición de todo lo que lo lleva, desde dentro, y la suya
@@ -1238,11 +1242,12 @@ fn es_del_bloque(b: ref Baja, v: U32) -> Bool {
 fn mismo_sitio(b: ref Baja, x: U32, y: U32) -> Bool {
     if que(ref b, x) != que(ref b, y) or dato(ref b, x) != dato(ref b, y) { return false; }
     if que(ref b, x) == Que.Local { return true; }
-    que(ref b, x) == Que.Campo and mismo_sitio(ref b, hijo(ref b, x, 0), hijo(ref b, y, 0))
+    if que(ref b, x) == Que.Carga and b.m.t.nodos[x].otro != b.m.t.nodos[y].otro { return false; }
+    que(ref b, x) in [Que.Campo, Que.Carga] and mismo_sitio(ref b, hijo(ref b, x, 0), hijo(ref b, y, 0))
 }
 
 fn con_indice(b: ref Baja, n: U32) -> Bool {
-    que(ref b, n) == Que.Indice or (que(ref b, n) == Que.Campo and con_indice(ref b, hijo(ref b, n, 0)))
+    que(ref b, n) == Que.Indice or (que(ref b, n) in [Que.Campo, Que.Carga] and con_indice(ref b, hijo(ref b, n, 0)))
 }
 
 fn sin_convertir(b: ref Baja, n: U32) -> U32 {
@@ -1316,7 +1321,7 @@ fn pelada(b: ref Baja, n: U32) -> U32 { if que(ref b, n) == Que.EnTexto { hijo(r
 fn raiz_de(b: ref Baja, n: U32) -> U32 {
     match que(ref b, n) {
         Que.Local => dato(ref b, n) + 1,
-        Que.Campo | Que.Indice => raiz_de(ref b, hijo(ref b, n, 0)),
+        Que.Campo | Que.Indice | Que.Carga => raiz_de(ref b, hijo(ref b, n, 0)),
         _ => 0,
     }
 }

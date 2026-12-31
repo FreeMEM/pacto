@@ -230,7 +230,12 @@ impl Reglas<'_> {
                 }
             }
             ExprK::Match { subj, brazos } => {
-                self.expr(subj);
+                if let Some(l) = subj.con_mut() {
+                    self.cambia(l, l.pos);
+                    self.lugar(l);
+                } else {
+                    self.expr(subj);
+                }
                 for b in brazos {
                     self.locales.push(HashSet::new());
                     self.patron(&b.patron);
