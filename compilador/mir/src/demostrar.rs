@@ -1,7 +1,7 @@
 //! Quita las comprobaciones que nunca fallan. Un análisis hacia delante sobre los bloques de cada función sigue el
-//! intervalo de cada local entero y hechos `a < b` / `a <= b` entre locales y largos de listas (de comparaciones,
-//! `len()`, copias y sumas); una comprobación que eso demuestra se borra. Solo lo usa `pacto build`: el intérprete
-//! sigue con la MIR entera.
+//! intervalo de cada local entero y del largo de cada lista, y hechos `a < b` / `a <= b` entre locales y largos de
+//! listas (de comparaciones, `len()`, copias y sumas); una comprobación que eso demuestra se borra. Solo lo usa `pacto
+//! build`: el intérprete sigue con la MIR entera.
 //!
 //! La regla de oro: ante la duda, la comprobación se queda. Un dato que no se sabe vale todo su tipo, los enteros
 //! de 128 bits no se siguen, y si el análisis no converge la función se deja como estaba.
@@ -9,7 +9,7 @@
 use crate::*;
 use pacto_comprobar::tipado::{TExpr, TK};
 use std::cell::RefCell;
-use std::collections::{BTreeMap, HashMap, HashSet};
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 
 /// Lo que quitó `demostrar` y lo que queda.
 #[derive(Clone, Debug, Default)]
@@ -92,7 +92,7 @@ type Conj = Option<Lado>;
 /// Lo que se sabe en un punto de la función.
 #[derive(Clone, Debug, Default, PartialEq)]
 struct Estado {
-    /// Intervalo de cada local entero que se sabe acotado (si no está, vale todo su tipo).
+    /// Intervalo de cada local entero que se sabe acotado (si no está, vale todo su tipo). El de una lista es el de su largo.
     inter: HashMap<LocalId, Iv>,
     hechos: Hechos,
     /// Lo que se sabe si el local booleano vale verdad y si vale falso.
@@ -255,7 +255,7 @@ pub fn demostrar(m: &mut Mir) -> Informe {
     for i in 0..m.funciones.len() {
         let quitar = {
             let f = &m.funciones[i];
-            let a = Analisis { prog: &m.prog, f, marcas: RefCell::new(Marcas::para(f.locales.len())) };
+            let a = Analisis { prog: &m.prog, f, listas: listas(&m.prog, f), marcas: RefCell::new(Marcas::para(f.locales.len())) };
             a.punto_fijo().map(|entradas| a.demostradas(&entradas))
         };
         let f = &mut m.funciones[i];
@@ -373,7 +373,34 @@ fn aritmetica(op: &str, a: Iv, b: Iv) -> Option<Iv> {
 struct Analisis<'a> {
     prog: &'a TPrograma,
     f: &'a FuncionMir,
+    /// Los locales que son una lista, y así su intervalo es el de su largo.
+    listas: Vec<bool>,
     marcas: RefCell<Marcas>,
+}
+
+/// Cómo cambia el largo de una lista: uno más, los que sean o uno menos, si lo hay.
+#[derive(Clone, Copy, PartialEq)]
+enum Cambio {
+    Suma,
+    Crece,
+    Mengua,
+}
+
+/// Lo más que mide una lista.
+const MAYOR_LARGO: i128 = i64::MAX as i128;
+
+/// Los locales que son una lista.
+fn listas(prog: &TPrograma, f: &FuncionMir) -> Vec<bool> {
+    f.locales.iter().map(|l| matches!(prog.base(&l.ty), TN::List(_))).collect()
+}
+
+/// De qué local es el intervalo que acota `t`: de un entero, él; de una lista, su largo.
+fn duenyo(t: Termino, listas: &[bool]) -> Option<LocalId> {
+    match t {
+        Termino::Local(x) if !listas[x] => Some(x),
+        Termino::Largo(x) if listas[x] => Some(x),
+        _ => None,
+    }
 }
 
 /// El intervalo que da el predicado de un refinado si es una cadena de `and` que compara `value` con constantes
@@ -507,6 +534,16 @@ fn usos(ins: &Instr) -> (HashSet<LocalId>, Option<LocalId>) {
     (r, def)
 }
 
+/// Los bloques a los que se puede ir desde el final de uno.
+fn siguientes(fin: &Fin) -> Vec<BloqueId> {
+    match fin {
+        Fin::Salta(s) => vec![*s],
+        Fin::Si(_, t, e) => vec![*t, *e],
+        Fin::Segun(_, cs, otro) => cs.iter().map(|c| c.1).chain([*otro]).collect(),
+        Fin::Devuelve(_) | Fin::Inalcanzable => vec![],
+    }
+}
+
 /// Los locales vivos a la entrada de cada bloque (los que algo leerá antes de reescribirlos enteros). Cada local se sigue
 /// hacia atrás desde donde se lee, solo por donde vive: repasar todos los bloques hasta que nada cambie es, en una función
 /// enorme, casi todo lo que se tarda en compilarla.
@@ -534,20 +571,10 @@ fn vivos(f: &FuncionMir) -> Vec<HashSet<LocalId>> {
             }
         }
         let mut u = HashSet::new();
-        match &bloque.fin {
-            Fin::Salta(s) => llegan[*s].push(b),
-            Fin::Si(o, t, e) => {
-                usa_op(o, &mut u);
-                llegan[*t].push(b);
-                llegan[*e].push(b);
-            }
-            Fin::Segun(o, cs, otro) => {
-                usa_op(o, &mut u);
-                cs.iter().map(|c| c.1).chain([*otro]).for_each(|s| llegan[s].push(b));
-            }
-            Fin::Devuelve(o) => usa_op(o, &mut u),
-            Fin::Inalcanzable => {}
+        if let Fin::Si(o, ..) | Fin::Segun(o, ..) | Fin::Devuelve(o) = &bloque.fin {
+            usa_op(o, &mut u);
         }
+        siguientes(&bloque.fin).into_iter().for_each(|s| llegan[s].push(b));
         lee(u, &ponen);
     }
     let mut entrada: Vec<HashSet<LocalId>> = vec![HashSet::new(); n];
@@ -570,7 +597,7 @@ fn vivos(f: &FuncionMir) -> Vec<HashSet<LocalId>> {
 }
 
 /// Deja solo lo que nombra locales vivos, tras encadenar los hechos para no perder lo que pasaba por los muertos.
-fn poda(e: &mut Estado, vivos: &HashSet<LocalId>, m: &mut Marcas) {
+fn poda(e: &mut Estado, vivos: &HashSet<LocalId>, listas: &[bool], m: &mut Marcas) {
     let v = |t: Termino| vivos.contains(&t.local());
     // Los operandos muertos de un cálculo se cambian por un término vivo que valga lo mismo.
     let hechos = &e.hechos;
@@ -617,8 +644,8 @@ fn poda(e: &mut Estado, vivos: &HashSet<LocalId>, m: &mut Marcas) {
                 *c = (c.0.max(iv.0), c.1.min(iv.1));
             }
             // Las cotas de una copia que muere pasan a lo vivo que vale lo mismo: en `i >= 0 and i < 9` se compara una de `i`.
-            let pasan: Vec<(LocalId, Iv)> = lado.hechos.0.iter().filter_map(|h| match (h.a, h.b) {
-                (Termino::Local(x), Termino::Local(y)) if !h.estricto && !vivos.contains(&x) && vivos.contains(&y) && lado.hechos.dice(h.b, h.a) =>
+            let pasan: Vec<(LocalId, Iv)> = lado.hechos.0.iter().filter_map(|h| match (h.a, duenyo(h.b, listas)) {
+                (Termino::Local(x), Some(y)) if !h.estricto && !vivos.contains(&x) && vivos.contains(&y) && lado.hechos.dice(h.b, h.a) =>
                     lado.cotas.get(&x).map(|iv| (y, *iv)),
                 _ => None,
             }).collect();
@@ -683,19 +710,17 @@ impl Analisis<'_> {
         }
     }
 
-    /// Los locales que valen lo mismo que `x` (un hecho en cada sentido).
+    /// Los locales con el mismo intervalo que `x`: los que valen lo mismo, y las listas que miden eso.
     fn iguales(&self, e: &Estado, x: LocalId) -> Vec<LocalId> {
-        let t = Termino::Local(x);
-        let mut r = vec![x];
-        for h in e.hechos.desde(t) {
-            if !h.estricto
-                && let Termino::Local(y) = h.b
-                && e.hechos.dice(h.b, t)
-            {
-                r.push(y);
-            }
+        let t = if self.listas[x] { Termino::Largo(x) } else { Termino::Local(x) };
+        let m = &mut self.marcas.borrow_mut();
+        let van: Vec<Termino> = e.hechos.alcanza(t, m).into_iter().filter(|u| *u != t && m.llega(*u) == Some(false)).collect();
+        if van.is_empty() {
+            return vec![x];
         }
-        r
+        e.hechos.marca_iguales(t, m);
+        let mismos = van.into_iter().filter(|u| m.llega(*u).is_some());
+        mismos.filter_map(|u| duenyo(u, &self.listas)).chain([x]).collect()
     }
 
     /// Olvida todo lo que nombra el término `t`.
@@ -703,16 +728,60 @@ impl Analisis<'_> {
         e.hechos.0.retain(|h| !h.nombra(t));
         e.defs.retain(|x, (_, a, b)| Termino::Local(*x) != t && !a.es(t) && !b.es(t));
         if let Termino::Local(x) = t {
-            e.inter.remove(&x);
             e.conds.remove(&x);
+        }
+        let suyo = duenyo(t, &self.listas);
+        if let Some(x) = suyo {
+            e.inter.remove(&x);
         }
         for (v, f) in e.conds.values_mut() {
             for lado in [v, f].into_iter().flatten() {
                 lado.hechos.0.retain(|h| !h.nombra(t));
-                if let Termino::Local(x) = t {
+                if let Some(x) = suyo {
                     lado.cotas.remove(&x);
                 }
             }
+        }
+    }
+
+    /// La lista `x` cambia de largo, y pasa a medir `iv`.
+    fn cambia_largo(&self, e: &mut Estado, x: LocalId, como: Cambio, iv: Iv) {
+        let t = Termino::Largo(x);
+        let queda = |h: &mut Hecho| {
+            if h.b != t {
+                return h.a != t || como == Cambio::Mengua;
+            }
+            match como {
+                Cambio::Suma => h.estricto = true,
+                Cambio::Crece => {}
+                // Lo que era menor que el largo, como mucho es igual.
+                Cambio::Mengua => return std::mem::take(&mut h.estricto),
+            }
+            true
+        };
+        e.hechos.0.retain_mut(queda);
+        e.defs.retain(|_, (_, a, b)| !a.es(t) && !b.es(t));
+        for (v, f) in e.conds.values_mut() {
+            for lado in [v, f].into_iter().flatten() {
+                lado.hechos.0.retain_mut(queda);
+                lado.cotas.remove(&x);
+            }
+        }
+        self.fija(e, x, Some(iv));
+    }
+
+    /// La lista que guarda un operando, si se sigue, y entre qué números está su largo.
+    fn lista(&self, e: &Estado, o: Option<&Op>) -> Option<(LocalId, Iv)> {
+        match o {
+            Some(Op::Lugar(l)) if l.proy.is_empty() && self.listas[l.local] => self.iv_local(e, l.local).map(|iv| (l.local, iv)),
+            _ => None,
+        }
+    }
+
+    /// `x` mide como poco `n`.
+    fn mide(&self, e: &mut Estado, x: LocalId, n: i128) {
+        if let Some(r) = self.iv_local(e, x).and_then(|iv| corta(iv, (n, MAYOR_LARGO))) {
+            self.fija(e, x, Some(r));
         }
     }
 
@@ -793,6 +862,9 @@ impl Analisis<'_> {
 
     /// Lo que puede valer un local según su tipo.
     fn rango_local(&self, x: LocalId) -> Option<Iv> {
+        if self.listas[x] {
+            return Some((0, MAYOR_LARGO));
+        }
         self.int_de(&self.f.locales[x].ty).and_then(limites)
     }
 
@@ -837,8 +909,70 @@ impl Analisis<'_> {
                 let mut nuevos: Vec<Hecho> = Vec::new();
                 let mut cond: Option<(Conj, Conj)> = None;
                 let mut def: Option<(&'static str, Operando, Operando)> = None;
-                let xt = Termino::Local(x);
+                // Lo que mide la lista que sale.
+                let mut mide: Option<Iv> = None;
+                let (xt, lx) = (Termino::Local(x), Termino::Largo(x));
+                let miden = |nuevos: &mut Vec<Hecho>, t: Termino| {
+                    nuevos.push(Hecho { a: lx, b: t, estricto: false });
+                    nuevos.push(Hecho { a: t, b: lx, estricto: false });
+                };
                 match v {
+                    // Lo que se presta entero (`let v = ref l`) no cambia mientras dura el préstamo (E0505).
+                    Valor::Usa(Op::Lugar(y)) | Valor::Copia(y) | Valor::Direccion(y) if self.listas[x] => {
+                        if y.proy.is_empty() && self.listas[y.local] {
+                            miden(&mut nuevos, Termino::Largo(y.local));
+                            mide = self.iv_local(e, y.local);
+                        }
+                    }
+                    Valor::Lista(_, os) if self.listas[x] => mide = Some((os.len() as i128, os.len() as i128)),
+                    Valor::Concat(a, b) if self.listas[x] => {
+                        let (a, b) = (self.lista(e, Some(a)), self.lista(e, Some(b)));
+                        for (l, _) in [a, b].into_iter().flatten() {
+                            nuevos.push(Hecho { a: Termino::Largo(l), b: lx, estricto: false });
+                        }
+                        let suyo = |l: Option<(LocalId, Iv)>| l.map_or((0, MAYOR_LARGO), |l| l.1);
+                        mide = Some((suyo(a).0 + suyo(b).0, suyo(a).1 + suyo(b).1));
+                    }
+                    Valor::Intr(n, args, _) if n == "m.llena" => {
+                        if let Some(t) = Self::termino(&args[1]) {
+                            miden(&mut nuevos, t);
+                        }
+                        mide = self.iv(e, &args[1]);
+                    }
+                    // Partir un texto da siempre algún trozo.
+                    Valor::Intr(n, _, _) if n == "m.split" => mide = Some((1, MAYOR_LARGO)),
+                    Valor::Intr(n, args, _) if n == "m.trozo" && self.listas[x] => {
+                        if let Some((l, _)) = self.lista(e, args.first()) {
+                            nuevos.push(Hecho { a: lx, b: Termino::Largo(l), estricto: false });
+                        }
+                        let (a, b) = (self.iv(e, &args[1]), self.iv(e, &args[2]));
+                        if let Some(t) = Self::termino(&args[2]) {
+                            nuevos.push(Hecho { a: lx, b: t, estricto: false });
+                            if a == Some((0, 0)) {
+                                nuevos.push(Hecho { a: t, b: lx, estricto: false });
+                            }
+                        }
+                        // Su comprobación, que va antes, ya deja los dos en orden.
+                        mide = a.zip(b).and_then(|(a, b)| corta((b.0 - a.1, b.1 - a.0), (0, MAYOR_LARGO)));
+                    }
+                    Valor::Intr(n, args, _) if n == "m.is_empty" => {
+                        if let Some((l, _)) = self.lista(e, args.first()) {
+                            let lado = |iv| Some(Lado { hechos: Hechos::default(), cotas: BTreeMap::from([(l, iv)]) });
+                            cond = Some((lado((0, 0)), lado((1, MAYOR_LARGO))));
+                        }
+                    }
+                    Valor::Intr(n, args, _) if matches!(n.as_str(), "m.push" | "m.pop" | "m.empuja") => {
+                        if let Some((l, iv)) = self.lista(e, args.first()) {
+                            let (como, suyo) = match n.as_str() {
+                                "m.push" => (Cambio::Suma, (iv.0 + 1, iv.1 + 1)),
+                                "m.pop" => (Cambio::Mengua, ((iv.0 - 1).max(0), (iv.1 - 1).max(0))),
+                                _ => (Cambio::Crece, self.lista(e, args.get(1)).map_or((iv.0, MAYOR_LARGO), |l| (iv.0 + l.1.0, iv.1 + l.1.1))),
+                            };
+                            self.cambia_largo(e, l, como, suyo);
+                        } else if let Some(Op::Lugar(l)) = args.first() {
+                            self.olvida_termino(e, Termino::Largo(l.local));
+                        }
+                    }
                     Valor::Usa(Op::Lugar(y)) | Valor::Conv(Op::Lugar(y), _, _) if y.proy.is_empty() => {
                         let yt = Termino::Local(y.local);
                         nuevos.push(Hecho { a: xt, b: yt, estricto: false });
@@ -917,7 +1051,7 @@ impl Analisis<'_> {
                             nuevos.push(Hecho { a: lt, b: xt, estricto: false });
                         }
                     }
-                    Valor::Intr(n, args, _) if n != "m.en_rango" && n != "m.une" => {
+                    Valor::Intr(n, args, _) if !matches!(n.as_str(), "m.en_rango" | "m.une" | "m.contains" | "m.join") => {
                         // Cualquier otra operación puede cambiar el largo de las listas que recibe.
                         for a in args {
                             if let Op::Lugar(l) = a
@@ -953,15 +1087,14 @@ impl Analisis<'_> {
                         r.zip(limites(*t)).and_then(|(r, t)| corta(r, t))
                     }
                     Valor::Conv(o, _, a) => self.iv(e, o).zip(limites(*a)).and_then(|(r, t)| corta(r, t)),
-                    Valor::Intr(n, _, _) if n == "m.len" => Some((0, i64::MAX as i128)),
-                    _ => None,
+                    Valor::Intr(n, args, _) if n == "m.len" => Some(self.lista(e, args.first()).map_or((0, MAYOR_LARGO), |l| l.1)),
+                    _ => mide,
                 };
                 self.olvida_termino(e, xt);
                 self.olvida_termino(e, Termino::Largo(x));
                 self.fija(e, x, iv);
                 // Lo que nombra el valor viejo de `x` ya no vale.
-                let viejo = |h: &Hecho| (h.a == xt) == (h.b == xt);
-                for h in nuevos.into_iter().filter(|h| !viejo(h)) {
+                for h in nuevos.into_iter().filter(|h| h.a != h.b) {
                     e.hechos.mete(h);
                 }
                 if let Some(d) = def
@@ -1001,9 +1134,22 @@ impl Analisis<'_> {
         }
         if let Check::Indice { lista, i, .. } = c
             && lista.proy.is_empty()
-            && let Some(ti) = Self::termino(i)
         {
-            e.hechos.mete(Hecho { a: ti, b: Termino::Largo(lista.local), estricto: true });
+            if let Some(ti) = Self::termino(i) {
+                e.hechos.mete(Hecho { a: ti, b: Termino::Largo(lista.local), estricto: true });
+            }
+            if self.listas[lista.local]
+                && let Some(iv) = self.iv(e, i)
+            {
+                self.mide(e, lista.local, iv.0 + 1);
+            }
+        }
+        if let Check::Trozo { lista, b, .. } = c
+            && lista.proy.is_empty()
+            && self.listas[lista.local]
+            && let Some(iv) = self.iv(e, b)
+        {
+            self.mide(e, lista.local, iv.0);
         }
         if let Check::Trozo { lista, a, b, .. } = c
             && let Some(tb) = Self::termino(b)
@@ -1066,8 +1212,9 @@ impl Analisis<'_> {
             }
             Check::Indice { lista, i, .. } if lista.proy.is_empty() => {
                 let largo = Termino::Largo(lista.local);
-                if !self.iv(e, i).is_some_and(|iv| iv.0 >= 0) {
-                    return false;
+                let Some(suyo) = self.iv(e, i).filter(|iv| iv.0 >= 0) else { return false };
+                if self.listas[lista.local] && self.iv_local(e, lista.local).is_some_and(|l| suyo.1 < l.0) {
+                    return true;
                 }
                 match (Self::termino(i), i) {
                     (Some(ti), _) => self.menor(e, ti, largo),
@@ -1086,7 +1233,11 @@ impl Analisis<'_> {
                     && en_orden
                     && match self.prog.base(&self.f.tipo(self.prog, lista)) {
                         TN::Array(_, n) => ib.1 <= n as i128,
-                        _ => lista.proy.is_empty() && tb.is_some_and(|y| self.menor_igual(e, y, Termino::Largo(lista.local))),
+                        _ => {
+                            lista.proy.is_empty()
+                                && (tb.is_some_and(|y| self.menor_igual(e, y, Termino::Largo(lista.local)))
+                                    || (self.listas[lista.local] && self.iv_local(e, lista.local).is_some_and(|l| ib.1 <= l.0)))
+                        }
                     }
             }
             Check::Desplaza { b, t, .. } => self.iv(e, b).is_some_and(|b| b.0 >= 0 && b.1 < t.bits as i128),
@@ -1194,9 +1345,17 @@ impl Analisis<'_> {
             }
         }
         entrada[0] = Some(inicio);
-        let mut pendientes = vec![0usize];
+        // Siempre el primero: así un bucle se asienta antes de seguir por lo que va detrás.
+        let mut pendientes = BTreeSet::from([0usize]);
+        // Donde vuelve un bucle. Toda vuelta pasa por alguno, y basta con ensanchar ahí.
+        let mut vuelven = vec![false; n];
+        for (b, bloque) in self.f.bloques.iter().enumerate() {
+            for s in siguientes(&bloque.fin) {
+                vuelven[s] |= s <= b;
+            }
+        }
         let mut vueltas = 0;
-        while let Some(b) = pendientes.pop() {
+        while let Some(b) = pendientes.pop_first() {
             vueltas += 1;
             if vueltas > MAX_VUELTAS {
                 return None;
@@ -1209,7 +1368,7 @@ impl Analisis<'_> {
                 self.paso(&mut e, ins);
             }
             for (s, mut es) in self.sucesores(&e, &self.f.bloques[b].fin) {
-                poda(&mut es, &vivos[s], &mut self.marcas.borrow_mut());
+                poda(&mut es, &vivos[s], &self.listas, &mut self.marcas.borrow_mut());
                 let mut nueva = match &entrada[s] {
                     None => es,
                     Some(vieja) => self.unir(vieja, &es),
@@ -1218,7 +1377,8 @@ impl Analisis<'_> {
                     continue;
                 }
                 cambios[s] += 1;
-                if cambios[s] > ANTES_DE_ENSANCHAR
+                if vuelven[s]
+                    && cambios[s] > ANTES_DE_ENSANCHAR
                     && let Some(vieja) = &entrada[s]
                 {
                     self.ensancha(vieja, &mut nueva);
@@ -1227,9 +1387,7 @@ impl Analisis<'_> {
                     continue;
                 }
                 entrada[s] = Some(nueva);
-                if !pendientes.contains(&s) {
-                    pendientes.push(s);
-                }
+                pendientes.insert(s);
             }
         }
         Some(entrada)

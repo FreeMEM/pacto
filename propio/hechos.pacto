@@ -133,16 +133,39 @@ pub fn marca_iguales(hs: ref List[U64], t: U32, m: mut Marcas) effects { alloc }
     let _iguales = alcanza(ref vienen, t, mut m);
 }
 
-/// Las cosas de las que se sabe, sin encadenar, que valen lo mismo que `t`.
-pub fn mismas(hs: ref List[U64], t: U32) -> List[U32] effects { alloc } {
+/// Las otras cosas que valen lo mismo que `t`.
+pub fn mismas(hs: ref List[U64], t: U32, m: mut Marcas) -> List[U32] effects { alloc } {
+    let mut van: List[U32] = [];
+    for u in alcanza(ref hs, t, mut m) { if u != t and llega(ref m, u) == 1 { van.push(u); } }
     let mut da: List[U32] = [];
-    let mut k = sitio(ref hs, hecho(t, 0, false));
-    while k < hs.len() and de(hs[k]) == t {
-        let b = a(hs[k]);
-        if hs[k] & 1 == 0 and dice(ref hs, b, t) { da.push(b); }
-        k += 1;
-    }
+    if van.is_empty() { return da; }
+    marca_iguales(ref hs, t, mut m);
+    for u in van { if llega(ref m, u) > 0 { da.push(u); } }
     da
+}
+
+/// La lista de largo `t` tiene uno más, o crece lo que sea: lo que no pasaba de su largo sigue sin pasar.
+pub fn crece(hs: mut List[U64], t: U32, uno: Bool) {
+    let mut quedan: U64 = 0;
+    for k in 0..hs.len() {
+        let h = hs[k];
+        if de(h) == t { continue; }
+        hs[quedan] = if uno and a(h) == t { h | 1 } else { h };
+        quedan += 1;
+    }
+    while hs.len() > quedan { let _fuera = hs.pop(); }
+}
+
+/// La lista de largo `t` tiene uno menos, si lo había: lo que era menor que su largo, como mucho es igual.
+pub fn mengua(hs: mut List[U64], t: U32) {
+    let mut quedan: U64 = 0;
+    for k in 0..hs.len() {
+        let h = hs[k];
+        if a(h) == t and h & 1 == 0 { continue; }
+        hs[quedan] = if a(h) == t { h & ~1 } else { h };
+        quedan += 1;
+    }
+    while hs.len() > quedan { let _fuera = hs.pop(); }
 }
 
 /// Si el último recorrido llegó a `t`: 0 si no, 1 si se sabe `<=` y 2 si se sabe `<`.

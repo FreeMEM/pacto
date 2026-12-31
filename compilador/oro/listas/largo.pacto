@@ -1,0 +1,61 @@
+module oro.listas.largo level 1
+
+// Lo que se sabe de lo que mide una lista quita comprobaciones, y no puede quitar de más.
+
+fn cabecera(d: ref List[U8]) -> U64 {
+    if d.len() < 4 { return 0; }
+    let a: U64 = d[0];
+    let b: U64 = d[3];
+    a * 256 + b
+}
+
+/// Pone lo de `a` detrás de lo que hay en `l`, y dice lo primero de lo nuevo.
+fn pega(l: mut List[U64], a: ref List[U64]) -> U64 effects { alloc } {
+    let n = l.len();
+    if a.is_empty() { return 0; }
+    l += a;
+    l[n]
+}
+
+/// Saca de `l` hasta que quepa en `n`, y dice lo último que queda.
+fn recorta(l: mut List[U64], n: U64) -> U64 {
+    while l.len() > n { l.pop(); }
+    if l.is_empty() { 0 } else { l[l.len() - 1] }
+}
+
+/// Quita el mayor de un montón.
+fn mayor(l: mut List[U64]) -> Option[U64] {
+    if l.is_empty() { return None; }
+    let da = l[0];
+    let ultimo = l.len() - 1;
+    l[0] = l[ultimo];
+    l.pop();
+    let mut k: U64 = 0;
+    while k * 2 + 1 < l.len() {
+        let mut j = k * 2 + 1;
+        if j + 1 < l.len() and l[j + 1] > l[j] { j += 1; }
+        if l[k] >= l[j] { break; }
+        let t = l[k];
+        l[k] = l[j];
+        l[j] = t;
+        k = j;
+    }
+    Some(da)
+}
+
+fn main(out: Key[Console]) effects { console.print, alloc } {
+    out.print(f"{cabecera(ref [1, 2, 3])} {cabecera(ref [1, 2, 3, 4])}");
+    let mut l: List[U64] = [5];
+    out.print(f"{pega(mut l, ref [])} {pega(mut l, ref [7, 8])} {l}");
+    out.print(f"{recorta(mut l, 2)} {recorta(mut l, 0)} {l}");
+    let mut m: List[U64] = [9, 7, 8, 3, 6, 2, 5];
+    while let Some(x) = mayor(mut m) { out.print(x); }
+    let mut p = "a b c".split(" ");
+    out.print(p[0]);
+    p.pop();
+    p.pop();
+    p.pop();
+    out.print(p.len());
+    for x in [1, 2, 3] { l.push(x); }
+    if l.len() == 3 and l[2] == 3 { out.print(l[2]); }
+}
