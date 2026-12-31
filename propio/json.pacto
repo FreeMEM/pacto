@@ -18,9 +18,13 @@ pub fn nuevo(sangria: U64) -> Json { Json { da: "", hondo: 0, vacio: true, sangr
 
 /// Un texto como se escribe en JSON, con sus comillas.
 pub fn cadena(t: ref Text) -> Text effects { alloc } {
+    let l = t.bytes();
+    let mut igual = true;
+    for c in l { if c < 32 or c == 34 or c == 92 { igual = false; } }
+    if igual { return "\"" + t + "\""; }
     let cifras = "0123456789abcdef".bytes();
     let mut da: List[U8] = [34];
-    for c in t.bytes() {
+    for c in l {
         let corto: U8 = match c {
             34 => 34,
             92 => 92,

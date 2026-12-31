@@ -125,16 +125,19 @@ pub type Servidor {
     propias: List[Salida],
     peso: U64,
     ahora: U64,
+    /// `ahora` como se escribe en las respuestas.
+    hoy: Text,
 }
 
 /// Un servidor sin conexiones, con los topes de siempre. Se pueden cambiar antes de empezar.
-pub fn servidor() -> Servidor {
+pub fn servidor() -> Servidor effects { alloc } {
     Servidor {
         topes: Topes { cabeza: 16384, cuerpo: 1048576, todo: 67108864, plazo: 10000, ocio: 60000 },
         conexiones: [],
         propias: [],
         peso: 0,
         ahora: 0,
+        hoy: fecha(0),
     }
 }
 
@@ -148,16 +151,23 @@ fn trozo(b: ref List[U8], de: U64, a: U64) -> List[U8] effects { alloc } {
 
 fn minuscula(b: U8) -> U8 { if b >= 65 and b <= 90 { b + 32 } else { b } }
 
+/// Un trozo como texto, en minúsculas si se pide. "" si no es UTF-8.
+fn escrito(b: ref List[U8], de: U64, a: U64, en_pequeno: Bool) -> Text effects { alloc } {
+    let mut da: List[U8] = [];
+    for k in de..a { da.push(if en_pequeno { minuscula(b[k]) } else { b[k] }); }
+    da.utf8().unwrap_or("")
+}
+
 fn en_minusculas(t: ref Text) -> Text effects { alloc } {
     let mut da: List[U8] = [];
     for b in t.bytes() { da.push(minuscula(b)); }
     da.utf8().unwrap_or("")
 }
 
-/// Dónde está la primera `b` desde `de`, o el largo si no está.
-fn busca(l: ref List[U8], b: U8, de: U64) -> U64 {
+/// Dónde está la primera `b` desde `de` y antes de `a`, o `a` si no está.
+fn busca(l: ref List[U8], b: U8, de: U64, a: U64) -> U64 {
     let mut k = de;
-    while k < l.len() and l[k] != b { k += 1; }
+    while k < a and l[k] != b { k += 1; }
     k
 }
 
@@ -182,10 +192,10 @@ fn es_de_valor(b: U8) -> Bool { b == 9 or (b >= 32 and b != 127) }
 
 fn es_visible(b: U8) -> Bool { b > 32 and b < 127 }
 
-/// Si no está vacío y es todo letras de nombre.
-fn es_nombre(l: ref List[U8]) -> Bool {
-    for b in l { if not es_de_nombre(b) { return false; } }
-    not l.is_empty()
+/// Si de `de` a `a` hay algo y es todo letras de nombre.
+fn es_nombre(l: ref List[U8], de: U64, a: U64) -> Bool {
+    for k in de..a { if not es_de_nombre(l[k]) { return false; } }
+    de < a
 }
 
 // --- lo que se contesta ---
@@ -267,10 +277,18 @@ pub fn fecha(ms: U64) -> Text effects { alloc } {
 fn vale(r: ref Respuesta) -> Bool effects { alloc } {
     for c in r.cabeceras {
         let nombre = c.nombre.bytes();
-        if not es_nombre(ref nombre) { return false; }
+        if not es_nombre(ref nombre, 0, nombre.len()) { return false; }
         for b in c.valor.bytes() { if not es_de_valor(b) { return false; } }
     }
     r.codigo >= 200 and r.codigo <= 599
+}
+
+/// Si es una de las que pone la biblioteca.
+fn es_nuestra(nombre: ref Text) -> Bool effects { alloc } {
+    let n = nombre.byte_len();
+    if n != 4 and n != 10 and n != 14 and n != 17 { return false; }
+    let n = en_minusculas(ref nombre);
+    n == "content-length" or n == "transfer-encoding" or n == "connection" or n == "date"
 }
 
 /// Una respuesta como sale por la red. Si alguna cabecera lleva un salto de línea, sale un 500 en su lugar. `hoy`: la
@@ -282,11 +300,17 @@ pub fn en_bytes(r: ref Respuesta, hoy: ref Text, a_un_head: Bool, cierra: Bool) 
     }
     let mut t = f"HTTP/1.1 {r.codigo} {frase(r.codigo)}\r\n";
     for c in r.cabeceras {
-        let n = en_minusculas(ref c.nombre);
-        if n == "content-length" or n == "transfer-encoding" or n == "connection" or n == "date" { continue; }
-        t += f"{c.nombre}: {c.valor}\r\n";
+        if es_nuestra(ref c.nombre) { continue; }
+        t += c.nombre;
+        t += ": ";
+        t += c.valor;
+        t += "\r\n";
     }
-    if hoy != "" { t += f"Date: {hoy}\r\n"; }
+    if hoy != "" {
+        t += "Date: ";
+        t += hoy;
+        t += "\r\n";
+    }
     let sin_cuerpo = r.codigo == 204 or r.codigo == 304;
     if not sin_cuerpo { t += f"Content-Length: {r.cuerpo.len()}\r\n"; }
     if cierra { t += "Connection: close\r\n"; }
@@ -298,91 +322,83 @@ pub fn en_bytes(r: ref Respuesta, hoy: ref Text, a_un_head: Bool, cierra: Bool) 
 
 // --- lo que llega ---
 
-/// La línea siguiente, sin su final, o `None` si aún no está entera. `Err`: el código con que se contesta, `larga` si las
-/// de esta fase pasan de `tope`.
-fn linea(c: mut Conexion, tope: U64, larga: U16) -> Result[Option[List[U8]], U16] effects { alloc } {
-    c.mirado = busca(ref c.tiene, 10, c.mirado);
+/// Un trozo de lo que ha llegado: de `de` a `a`, sin llegar a `a`.
+type Tramo {
+    de: U64,
+    a: U64,
+}
+
+/// Dónde está la línea siguiente, sin su final, o `None` si aún no está entera. `Err`: el código con que se contesta,
+/// `larga` si las de esta fase pasan de `tope`.
+fn linea(c: mut Conexion, tope: U64, larga: U16) -> Result[Option[Tramo], U16] {
+    c.mirado = busca(ref c.tiene, 10, c.mirado, c.tiene.len());
     let k = c.mirado;
     let lleva = c.lineas + k - c.va;
     if lleva > tope { return Err(larga); }
     if k == c.tiene.len() { return Ok(None); }
     if k == c.va or c.tiene[k - 1] != 13 { return Err(400); }
-    let l = trozo(ref c.tiene, c.va, k - 1);
+    let l = Tramo { de: c.va, a: k - 1 };
     c.lineas = lleva + 1;
     c.va = k + 1;
     c.mirado = k + 1;
     Ok(Some(l))
 }
 
-/// De `http://sitio/ruta`, el sitio y dónde empieza la ruta. `None` si no es así.
-fn con_sitio(l: ref List[U8]) -> Option[U64] {
-    let k = busca(ref l, 58, 0);
-    if k + 2 >= l.len() or l[k + 1] != 47 or l[k + 2] != 47 { return None; }
-    if k == 4 or k == 5 { Some(k + 3) } else { None }
+/// De `http://sitio/ruta`, dónde empieza el sitio. `None` si no es así.
+fn con_sitio(l: ref List[U8], de: U64, a: U64) -> Option[U64] effects { alloc } {
+    let k = busca(ref l, 58, de, a) + 3;
+    if k > a { return None; }
+    let antes = escrito(ref l, de, k, true);
+    if antes == "http://" or antes == "https://" { Some(k) } else { None }
 }
 
 /// `GET /ruta?consulta HTTP/1.1`.
-fn primera(l: ref List[U8], con: U64) -> Result[Peticion, U16] effects { alloc } {
-    let a = busca(ref l, 32, 0);
-    let b = busca(ref l, 32, a + 1);
-    if b >= l.len() { return Err(400); }
-    let metodo = trozo(ref l, 0, a);
-    let destino = trozo(ref l, a + 1, b);
-    let version = trozo(ref l, b + 1, l.len()).utf8().unwrap_or("");
-    if not es_nombre(ref metodo) or destino.is_empty() { return Err(400); }
-    for x in destino { if not es_visible(x) or x == 35 { return Err(400); } }
-    if version.byte_len() != 8 or not version.starts_with("HTTP/") { return Err(400); }
-    let cifras = version.bytes();
-    if not es_cifra(cifras[5]) or cifras[6] != 46 or not es_cifra(cifras[7]) { return Err(400); }
-    if cifras[5] != 49 { return Err(505); }
-    let metodo = metodo.utf8().unwrap_or("");
+fn primera(l: ref List[U8], t: Tramo, con: U64) -> Result[Peticion, U16] effects { alloc } {
+    let a = busca(ref l, 32, t.de, t.a);
+    if a == t.a { return Err(400); }
+    let b = busca(ref l, 32, a + 1, t.a);
+    if not es_nombre(ref l, t.de, a) or b == a + 1 { return Err(400); }
+    for k in a + 1..b { if not es_visible(l[k]) or l[k] == 35 { return Err(400); } }
+    // " HTTP/1.1"
+    if t.a - b != 9 or escrito(ref l, b, b + 6, false) != " HTTP/" { return Err(400); }
+    if not es_cifra(l[b + 6]) or l[b + 7] != 46 or not es_cifra(l[b + 8]) { return Err(400); }
+    if l[b + 6] != 49 { return Err(505); }
+    let metodo = escrito(ref l, t.de, a, false);
     if metodo == "CONNECT" { return Err(501); }
     let mut sitio = "";
-    let mut empieza: U64 = 0;
-    if destino[0] != 47 and not (metodo == "OPTIONS" and destino.len() == 1 and destino[0] == 42) {
-        let Some(k) = con_sitio(ref destino) else { return Err(400); };
-        let antes = trozo(ref destino, 0, k).utf8().unwrap_or("");
-        let antes = en_minusculas(ref antes);
-        if antes != "http://" and antes != "https://" { return Err(400); }
+    let mut empieza = a + 1;
+    if l[empieza] != 47 and not (metodo == "OPTIONS" and b == empieza + 1 and l[empieza] == 42) {
+        let Some(k) = con_sitio(ref l, empieza, b) else { return Err(400); };
         empieza = k;
-        while empieza < destino.len() and destino[empieza] != 47 and destino[empieza] != 63 { empieza += 1; }
+        while empieza < b and l[empieza] != 47 and l[empieza] != 63 { empieza += 1; }
         if empieza == k { return Err(400); }
-        sitio = trozo(ref destino, k, empieza).utf8().unwrap_or("");
+        sitio = escrito(ref l, k, empieza, true);
     }
-    let parte = busca(ref destino, 63, empieza);
-    let ruta = trozo(ref destino, empieza, parte).utf8().unwrap_or("");
+    let parte = busca(ref l, 63, empieza, b);
     Ok(Peticion {
         con: con,
         metodo: metodo,
-        sitio: en_minusculas(ref sitio),
-        ruta: if ruta == "" { "/" } else { ruta },
-        consulta: if parte < destino.len() {
-            trozo(ref destino, parte + 1, destino.len()).utf8().unwrap_or("")
-        } else {
-            ""
-        },
+        sitio: sitio,
+        ruta: if parte == empieza { "/" } else { escrito(ref l, empieza, parte, false) },
+        consulta: if parte < b { escrito(ref l, parte + 1, b, false) } else { "" },
         cabeceras: [],
         cuerpo: [],
         // Con HTTP/1.0 se cierra siempre.
-        ultima: cifras[7] == 48,
+        ultima: l[b + 8] == 48,
     })
 }
 
 /// `Nombre: valor`.
-fn de_cabecera(l: ref List[U8]) -> Result[Cabecera, U16] effects { alloc } {
-    let k = busca(ref l, 58, 0);
-    if k == l.len() { return Err(400); }
-    let nombre = trozo(ref l, 0, k);
-    if not es_nombre(ref nombre) { return Err(400); }
+fn de_cabecera(l: ref List[U8], t: Tramo) -> Result[Cabecera, U16] effects { alloc } {
+    let k = busca(ref l, 58, t.de, t.a);
+    if k == t.a or not es_nombre(ref l, t.de, k) { return Err(400); }
     let mut de = k + 1;
-    let mut a = l.len();
+    let mut a = t.a;
     while de < a and (l[de] == 32 or l[de] == 9) { de += 1; }
     while de < a and (l[a - 1] == 32 or l[a - 1] == 9) { a -= 1; }
-    let valor = trozo(ref l, de, a);
-    for b in valor { if not es_de_valor(b) { return Err(400); } }
-    let Some(valor) = valor.utf8() else { return Err(400); };
-    let nombre = nombre.utf8().unwrap_or("");
-    Ok(Cabecera { nombre: en_minusculas(ref nombre), valor: valor })
+    for j in de..a { if not es_de_valor(l[j]) { return Err(400); } }
+    let Some(valor) = trozo(ref l, de, a).utf8() else { return Err(400); };
+    Ok(Cabecera { nombre: escrito(ref l, t.de, k, true), valor: valor })
 }
 
 /// Un número escrito solo con cifras. De más de 18, uno que no cabe en ningún sitio.
@@ -451,16 +467,16 @@ fn tras_cabeza(c: mut Conexion, p: mut Peticion, topes: ref Topes) -> Result[Boo
 }
 
 /// Lo que mide un trozo. Lo que va detrás de `;` no dice nada que importe.
-fn de_tamano(l: ref List[U8]) -> Result[U64, U16] {
+fn de_tamano(l: ref List[U8], t: Tramo) -> Result[U64, U16] {
     let mut n: U64 = 0;
-    let mut k: U64 = 0;
-    while k < l.len() and de_hexadecimal(l[k]) < 16 {
-        if k == 15 { return Err(400); }
+    let mut k = t.de;
+    while k < t.a and de_hexadecimal(l[k]) < 16 {
+        if k == t.de + 15 { return Err(400); }
         n = n * 16 + de_hexadecimal(l[k]);
         k += 1;
     }
-    if k == 0 or (k < l.len() and l[k] != 59) { return Err(400); }
-    for j in k..l.len() { if not es_de_valor(l[j]) { return Err(400); } }
+    if k == t.de or (k < t.a and l[k] != 59) { return Err(400); }
+    for j in k..t.a { if not es_de_valor(l[j]) { return Err(400); } }
     Ok(n)
 }
 
@@ -480,17 +496,17 @@ fn paso(c: mut Conexion, p: mut Peticion, topes: ref Topes, acabada: mut Bool) -
     match c.fase {
         Fase.Cabeza => {
             let Some(l) = linea(mut c, topes.cabeza, 431)? else { return Ok(false); };
-            if l.is_empty() {
+            if l.de == l.a {
                 acabada = tras_cabeza(mut c, mut p, ref topes)?;
             } else {
-                p.cabeceras.push(de_cabecera(ref l)?);
+                p.cabeceras.push(de_cabecera(ref c.tiene, l)?);
             }
         },
         Fase.Cuerpo => { if del_cuerpo(mut c, mut p) { acabada = true; } else { return Ok(false); } },
         Fase.Trozo => { if del_cuerpo(mut c, mut p) { c.fase = Fase.TrasTrozo; } else { return Ok(false); } },
         Fase.Tamano => {
             let Some(l) = linea(mut c, 1024, 400)? else { return Ok(false); };
-            let n = de_tamano(ref l)?;
+            let n = de_tamano(ref c.tiene, l)?;
             if n > topes.cuerpo - p.cuerpo.len() { return Err(413); }
             c.lineas = 0;
             c.faltan = n;
@@ -507,7 +523,7 @@ fn paso(c: mut Conexion, p: mut Peticion, topes: ref Topes, acabada: mut Bool) -
         },
         Fase.Cola => {
             let Some(l) = linea(mut c, topes.cabeza, 431)? else { return Ok(false); };
-            if l.is_empty() { acabada = true; } else { let _sobra = de_cabecera(ref l)?; }
+            if l.de == l.a { acabada = true; } else { let _sobra = de_cabecera(ref c.tiene, l)?; }
         },
     }
     Ok(not acabada)
@@ -519,7 +535,7 @@ fn lee(c: mut Conexion, topes: ref Topes, ahora: U64, lote: mut List[Turno]) -> 
         let Some(mut p) = c.peticion.take() else {
             // Un salto de línea suelto delante de una petición no molesta.
             let Some(l) = linea(mut c, topes.cabeza, 414)? else { return Ok(()); };
-            if not l.is_empty() { c.peticion = Some(primera(ref l, c.con)?); }
+            if l.de < l.a { c.peticion = Some(primera(ref c.tiene, l, c.con)?); }
             continue;
         };
         let mut acabada = false;
@@ -534,7 +550,7 @@ fn lee(c: mut Conexion, topes: ref Topes, ahora: U64, lote: mut List[Turno]) -> 
         c.a_medias = false;
         c.desde = ahora;
         c.fuera = p.ultima;
-        lote.push(Turno { peticion: p, respuesta: de_oficio(500) });
+        lote.push(Turno { peticion: p, respuesta: Respuesta { codigo: 500, cabeceras: [], cuerpo: [] } });
         if c.fuera { return Ok(()); }
     }
     Ok(())
@@ -576,8 +592,7 @@ fn despide(s: mut Servidor, k: U64, codigo: U16) effects { alloc } {
         []
     } else {
         let r = de_oficio(codigo);
-        let hoy = fecha(s.ahora);
-        en_bytes(ref r, ref hoy, false, true)
+        en_bytes(ref r, ref s.hoy, false, true)
     };
     s.propias.push(Salida { con: s.conexiones[k].con, bytes: bytes, cierra: true });
     olvida(mut s, k);
@@ -638,6 +653,7 @@ fn llegan(s: mut Servidor, k: U64, bytes: ref List[U8], lote: mut List[Turno]) e
 /// `ahora`: los milisegundos del reloj. Hay que llamarla aunque no pase nada: es la que ve lo que tarda demasiado.
 pub fn llega(s: mut Servidor, eventos: List[NetEvent], ahora: U64) -> List[Turno] effects { alloc } {
     let mut lote: List[Turno] = [];
+    if s.ahora / 1000 != ahora / 1000 { s.hoy = fecha(ahora); }
     s.ahora = ahora;
     limpia(mut s);
     for e in eventos {
@@ -680,7 +696,6 @@ pub fn llega(s: mut Servidor, eventos: List[NetEvent], ahora: U64) -> List[Turno
 
 /// Lo que hay que mandar: las respuestas de `lote` y lo que la biblioteca contesta por su cuenta.
 pub fn salen(s: mut Servidor, lote: ref List[Turno]) -> List[Salida] effects { alloc } {
-    let hoy = fecha(s.ahora);
     let mut da: List[Salida] = [];
     for t in lote {
         let p = ref t.peticion;
@@ -690,7 +705,7 @@ pub fn salen(s: mut Servidor, lote: ref List[Turno]) -> List[Salida] effects { a
         }
         da.push(Salida {
             con: p.con,
-            bytes: en_bytes(ref t.respuesta, ref hoy, p.metodo == "HEAD", p.ultima),
+            bytes: en_bytes(ref t.respuesta, ref s.hoy, p.metodo == "HEAD", p.ultima),
             cierra: p.ultima,
         });
     }
@@ -753,7 +768,7 @@ pub fn datos(consulta: ref Text) -> Option[List[Dato]] effects { alloc } {
     for x in consulta.split("&") {
         if x == "" { continue; }
         let l = x.bytes();
-        let k = busca(ref l, 61, 0);
+        let k = busca(ref l, 61, 0, l.len());
         let nombre = trozo(ref l, 0, k).utf8()?;
         let valor = if k < l.len() { trozo(ref l, k + 1, l.len()).utf8()? } else { "" };
         da.push(Dato { nombre: descifra(ref nombre, true)?, valor: descifra(ref valor, true)? });
