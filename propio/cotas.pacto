@@ -60,10 +60,7 @@ pub fn suma(x: ref Num, y: ref Num) -> Num {
 }
 
 /// `x - y`.
-pub fn resta(x: ref Num, y: ref Num) -> Num {
-    let otro = negado(ref y);
-    suma(ref x, ref otro)
-}
+pub fn resta(x: ref Num, y: ref Num) -> Num { suma(ref x, ref negado(ref y)) }
 
 /// Un número escrito en decimal.
 pub fn lee(texto: ref Text) -> Num effects { alloc } {
@@ -117,8 +114,7 @@ fn baja(x: ref Num, cuanto: U64) -> Num {
 /// Desde el menor hasta el mayor de cuatro.
 fn esquinas(p: Num, q: Num, r: Num, s: Num) -> Cotas {
     let uno = Cotas { de: el_menor(ref p, ref q), a: el_mayor(ref p, ref q) };
-    let otro = Cotas { de: el_menor(ref r, ref s), a: el_mayor(ref r, ref s) };
-    abarca(ref uno, ref otro)
+    abarca(ref uno, ref Cotas { de: el_menor(ref r, ref s), a: el_mayor(ref r, ref s) })
 }
 
 fn productos(x: ref Cotas, y: ref Cotas) -> Cotas {

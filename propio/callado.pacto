@@ -89,6 +89,8 @@ fn bloque_debil(c: ref Comprobador, n: U32) -> Bool effects { alloc } {
 fn son_debiles(c: ref Comprobador, n: U32, desde: U64) -> Bool effects { alloc } {
     for k in desde..cuantos(ref c, n) {
         let x = hijo(ref c, n, k);
+        // Lo que se presta es del tipo que pide la función.
+        if forma(ref c, x) == Forma.Argumento and c.l.arbol.nodos[x].dato != analizador.modo_propio() { return false; }
         let lleva_dentro = forma(ref c, x) == Forma.Argumento or forma(ref c, x) == Forma.CampoDado;
         if not es_debil(ref c, if lleva_dentro { hijo(ref c, x, 0) } else { x }) { return false; }
     }

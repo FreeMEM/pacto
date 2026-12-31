@@ -492,8 +492,7 @@ fn escritos(b: mut Banco, otro: U64) effects { alloc } {
         let f = b.q.p.t.c.l.fichas[k].copy();
         match f.clase {
             lexico.Clase.Entero => {
-                let suyo = analizador.en_decimal(ref f.texto);
-                match enteros.lee(ref suyo, 3) {
+                match enteros.lee(ref analizador.en_decimal(ref f.texto), 3) {
                     Some(Ok(n)) => { if not b.numeros.contains(n.m) { b.numeros.push(n.m); } },
                     _ => {},
                 }
@@ -584,10 +583,7 @@ pub fn escribe(q: ref Maquina, v: ref Valor) -> Text effects { alloc } {
     let nombres = ref q.p.t.c.t.nombres;
     let mut da = "";
     match v.clase {
-        Clase.Texto => {
-            let suyo = valores.texto(ref q.p.m, ref v);
-            return comillas(ref suyo);
-        },
+        Clase.Texto => { return comillas(ref valores.texto(ref q.p.m, ref v)); },
         Clase.Lista | Clase.Registro | Clase.Variante => {},
         _ => { return valores.escribe(ref q.p.m, ref nombres, ref v); },
     }

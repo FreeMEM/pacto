@@ -385,6 +385,18 @@ fn lugar(b: mut Baja, n: U32) -> U32 effects { alloc } {
     }
 }
 
+/// Un sitio que se presta para leer. Lo recién hecho que se copia solo va siempre en uno suyo: en `f(mut n, ref Poco(n))` no
+/// es el de `n`.
+fn presta(b: mut Baja, n: U32) -> U32 effects { alloc } {
+    let l = lugar(mut b, n);
+    let cual = que(ref b, n);
+    let suyo = cual == Que.Local or cual == Que.Campo or cual == Que.Indice or es_temporal(ref b, l);
+    if suyo or not tipador.es_copia(mut b.m.t, tipo(ref b, n)) { return l; }
+    let da = temporal(mut b, tipo(ref b, n));
+    asigna(mut b, da, l);
+    da
+}
+
 /// Si es el índice de un `for mut` en lo que recorre.
 fn cabe(b: ref Baja, i: U32) -> Bool { que(ref b, i) == Que.Local and b.m.t.nodos[i].otro == 3 }
 
@@ -752,7 +764,7 @@ fn llamada(b: mut Baja, n: U32) -> U32 effects { alloc } {
         let modo = dato(ref b, arg);
         let x = hijo(ref b, arg, 0);
         if modo != analizador.modo_propio() {
-            args.push(Arg { n: lugar(mut b, x), modo });
+            args.push(Arg { n: if modo == analizador.modo_mut() { lugar(mut b, x) } else { presta(mut b, x) }, modo });
             continue;
         }
         let luego = not es_de_fuera and se_mira_dentro(ref b, x, f);

@@ -216,8 +216,7 @@ fn concreto(t: mut Tipador, k: U32, de: U32) -> U32 effects { alloc } {
     if tipos.cuantos(ref t.c.t, de) == 0 { return k; }
     let n = tipos.nombre(ref t.c.t, de);
     let params = base.params_del_tipo(mut t.c, n);
-    let valen = base.valen(ref t.c, de);
-    tipos.sustituye(mut t.c.t, k, ref params, ref valen)
+    tipos.sustituye(mut t.c.t, k, ref params, ref base.valen(ref t.c, de))
 }
 
 fn es_enumeracion(t: ref Tipador, nombre: U32) -> Bool {
@@ -303,6 +302,27 @@ fn lleva(t: mut Tipador, x: U32, a: U32, f: U32) -> U32 effects { alloc } {
         let uno = escribe(ref t, de);
         let otro = escribe(ref t, a);
         sin_tipo(mut t, f, f"no sé convertir {uno} en {otro} sin copiarlo entero: usa el mismo tipo");
+    }
+    x
+}
+
+/// Lo que se presta. Una variable, o una parte de ella, tal cual; algo recién hecho, del tipo que se pide, como si antes se
+/// guardara en una variable.
+fn prestado_a(t: mut Tipador, n: U32, pide: U32) -> U32 effects { alloc } {
+    let cual = forma(ref t.c, n);
+    let de = propiedad.raiz(ref t.c, n);
+    let suyo = if de == 0 { 0 } else { nombre_de(mut t.c, de) };
+    if de != 0 and busca(ref t, suyo) != 0 or cual == Forma.Texto { return expresion(mut t, n, 0, false); }
+    let quiere = base_de(mut t, pide);
+    let x = expresion(mut t, n, quiere, cual != Forma.Miembro and cual != Forma.Indice);
+    let suyo = de_tipo(ref t, x);
+    if not abierto(ref t, quiere) and base_de(mut t, suyo) != quiere {
+        return lleva(mut t, x, quiere, ficha(ref t.c, n));
+    }
+    // `Poco(p)` con un `p` que ya es `Poco` es `p`: su copia, no ella.
+    let que = t.nodos[x].que;
+    if (que == Que.Local or que == Que.Campo or que == Que.Indice) and es_copia(mut t, suyo) {
+        return pon(mut t, Que.Convierte, suyo, t.nodos[x].ficha, 0, [x]);
     }
     x
 }
@@ -399,7 +419,7 @@ fn valores(
             let mut con = son.copy();
             for j, mut c in con { if pista[j] != 0 and abierto(ref t, c) { c = pista[j]; } }
             let quiere = tipos.sustituye(mut t.c.t, piden[k], ref params, ref con);
-            let x = expresion(mut t, xs[k], if propio { quiere } else { 0 }, propio);
+            let x = if propio { expresion(mut t, xs[k], quiere, true) } else { prestado_a(mut t, xs[k], quiere) };
             casa(mut t, piden[k], de_tipo(ref t, x), ref params, mut son);
             da[k] = x;
         }
@@ -913,7 +933,7 @@ fn llamada(t: mut Tipador, n: U32, esp: U32) -> U32 effects { alloc } {
     if params.is_empty() {
         for k in 0..xs.len() {
             let propio = modos[k] == analizador.modo_propio();
-            let x = expresion(mut t, xs[k], if propio { piden[k] } else { 0 }, propio);
+            let x = if propio { expresion(mut t, xs[k], piden[k], true) } else { prestado_a(mut t, xs[k], piden[k]) };
             let donde = ficha(ref t.c, hijo(ref t.c, n, k + 1));
             if propio {
                 suyos.push(lleva(mut t, x, piden[k], f));

@@ -226,8 +226,7 @@ pub fn mete(m: mut Monton, v: ref Valor, x: Valor) effects { alloc } {
 /// Añade al final de una lista los de otra, copiados. Pueden ser la misma.
 pub fn anade(m: mut Monton, v: ref Valor, otra: ref Valor) effects { alloc } {
     for k in 0..cuantos(ref m, ref otra) {
-        let x = uno_de(ref m, ref otra, k);
-        let suyo = copia(mut m, ref x);
+        let suyo = copia(mut m, ref uno_de(ref m, ref otra, k));
         mete(mut m, ref v, suyo);
     }
 }
@@ -245,10 +244,7 @@ pub fn copia(m: mut Monton, v: ref Valor) -> Valor effects { alloc } {
     let mut da = v.copy();
     if con {
         let mut suyos: List[Valor] = [];
-        for k in 0..cuantos(ref m, ref v) {
-            let x = uno_de(ref m, ref v, k);
-            suyos.push(copia(mut m, ref x));
-        }
+        for k in 0..cuantos(ref m, ref v) { suyos.push(copia(mut m, ref uno_de(ref m, ref v, k))); }
         da.m = guarda(mut m, "", suyos);
     }
     da
@@ -337,11 +333,7 @@ pub fn compara(m: ref Monton, op: U32, a: ref Valor, b: ref Valor) -> Bool {
 /// Si `a < b`: números, lógicos, textos y listas de ellos.
 pub fn menor(m: ref Monton, a: ref Valor, b: ref Valor) -> Bool {
     match a.clase {
-        Clase.Entero => {
-            let x = entero(ref a);
-            let y = entero(ref b);
-            enteros.menor(ref x, ref y)
-        },
+        Clase.Entero => { enteros.menor(ref entero(ref a), ref entero(ref b)) },
         Clase.Decimal => {
             let de_32 = a.uno == 1 or b.uno == 1;
             redondo(ref a, de_32) < redondo(ref b, de_32)

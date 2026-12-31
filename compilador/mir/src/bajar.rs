@@ -282,6 +282,19 @@ impl<'p> B<'p> {
         }
     }
 
+    /// Un sitio que se presta para leer. Lo recién hecho que se copia solo va siempre en uno suyo: en `f(mut n, ref Poco(n))`
+    /// no es el de `n`.
+    fn prestar(&mut self, e: &TExpr) -> Lugar {
+        let l = self.lugar(e);
+        let suyo = matches!(e.k, TK::Local(..) | TK::Campo(..) | TK::Indice(..)) || l.proy.is_empty() && self.es_temp[l.local];
+        if suyo || !self.prog.es_copia(&e.ty) {
+            return l;
+        }
+        let t = self.temp(e.ty.clone());
+        self.emit(Instr::Asigna(Lugar::de(t), Valor::Usa(Op::Lugar(l))));
+        Lugar::de(t)
+    }
+
     /// Vuelve a mirar los índices de un sitio que ya se calculó: lo que se ha hecho desde entonces puede cambiar la lista.
     fn mira_otra_vez(&mut self, e: &TExpr, l: &Lugar) -> Lugar {
         match (&e.k, l.proy.split_last()) {
@@ -554,7 +567,7 @@ impl<'p> B<'p> {
             TK::Llamada(n, args) if self.prog.externa(n).is_some() => {
                 let a = args.iter().map(|x| match x.modo {
                     Modo::Own => ArgM::Valor(self.tomar(&x.e)),
-                    Modo::Ref => ArgM::Ref(self.lugar(&x.e)),
+                    Modo::Ref => ArgM::Ref(self.prestar(&x.e)),
                     Modo::Mut => ArgM::Mut(self.lugar(&x.e)),
                 }).collect::<Vec<_>>();
                 let da = self.guardar(Valor::Externa(n.clone(), a.clone(), e.pos), ty);
@@ -583,7 +596,7 @@ impl<'p> B<'p> {
                             ArgM::Valor(self.tomar(inner))
                         }
                         (Modo::Own, _) => ArgM::Valor(self.tomar(&x.e)),
-                        (Modo::Ref, _) => ArgM::Ref(self.lugar(&x.e)),
+                        (Modo::Ref, _) => ArgM::Ref(self.prestar(&x.e)),
                         (Modo::Mut, _) => ArgM::Mut(self.lugar(&x.e)),
                     });
                 }

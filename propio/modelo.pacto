@@ -188,10 +188,7 @@ fn dados(c: ref Comprobador, n: U32, otra: U32, llaves: ref Llaves) -> List[Dado
         let arg = hijo(ref c, n, k);
         let vale = hijo(ref c, arg, 0);
         let mut llave = "";
-        if forma(ref c, vale) == Forma.Variable {
-            let suya = resumen.escrito(ref c, vale);
-            llave = llave_de(ref llaves, ref suya);
-        }
+        if forma(ref c, vale) == Forma.Variable { llave = llave_de(ref llaves, ref resumen.escrito(ref c, vale)); }
         da.push(Dado {
             parametro: resumen.escrito(ref c, hijo(ref c, params, k - 1)),
             modo: modo(ref c, arg),
@@ -668,8 +665,7 @@ fn funcion_en_json(j: mut Json, f: ref Funcion) effects { alloc } {
         }
         json.cierra(mut j, "]");
     }
-    let dice = explica(ref f);
-    json.textos(mut j, "explicacion", ref dice);
+    json.textos(mut j, "explicacion", ref explica(ref f));
     json.cierra(mut j, "}");
 }
 

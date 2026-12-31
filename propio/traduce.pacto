@@ -557,8 +557,7 @@ fn apunta(t: mut Tipador, n: U32, d: mut Datos) effects { alloc } {
         },
         Que.Rellena => {
             let cuantas = tipos.nombre(ref t.c.t, tipos.arg(ref t.c.t, suyo, 1));
-            let como = base.texto(ref t.c, cuantas);
-            match enteros.lee(ref como, 2) {
+            match enteros.lee(ref base.texto(ref t.c, cuantas), 2) {
                 Some(Ok(x)) => { d.rellenos[donde] = x.m + 1; },
                 _ => {},
             }
@@ -1278,8 +1277,7 @@ fn patron(r: mut Traductor, n: U32) -> U32 effects { alloc } {
         Forma.PatronEntero => {
             let menos = r.t.c.l.arbol.nodos[n].dato == 1;
             let como = analizador.en_decimal(ref r.t.c.l.fichas[if menos { f + 1 } else { f }].texto);
-            let suyo = enteros.entero(menos, numero(ref como));
-            igual(mut r, mut p, valores.de_entero(ref suyo));
+            igual(mut r, mut p, valores.de_entero(ref enteros.entero(menos, numero(ref como))));
         },
         Forma.PatronTexto => {
             let v = valores.de_texto(mut r.m, r.t.c.l.fichas[f].texto.copy());

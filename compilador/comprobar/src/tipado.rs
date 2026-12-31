@@ -1025,8 +1025,11 @@ impl<'p> Tipador<'p> {
                     }
                 }
                 let quiere = self.tn_con(pat, &con);
-                let own = *modo == Modo::Own;
-                let x = self.expr(e, if own && quiere != TN::Desconocido { Some(&quiere) } else { None }, own, false);
+                let x = if *modo == Modo::Own {
+                    self.expr(e, if quiere != TN::Desconocido { Some(&quiere) } else { None }, true, false)
+                } else {
+                    self.prestado(e, &quiere)
+                };
                 self.casar(pat, &x.ty, params, sol);
                 out[i] = Some(x);
             }
@@ -1043,6 +1046,25 @@ impl<'p> Tipador<'p> {
             }
             x
         }).collect()
+    }
+
+    /// Lo que se presta. Una variable, o una parte de ella, tal cual; algo recién hecho, del tipo que se pide, como si antes
+    /// se guardara en una variable.
+    fn prestado(&mut self, e: &Expr, pide: &TN) -> TExpr {
+        if raiz(e).is_some_and(|n| self.buscar(n).is_some()) || matches!(e.k, ExprK::Str(_)) {
+            return self.expr(e, None, false, false);
+        }
+        let pide = self.base(pide);
+        let trozo = matches!(e.k, ExprK::Field { .. } | ExprK::Index { .. });
+        let x = self.expr(e, if pide == TN::Desconocido { None } else { Some(&pide) }, !trozo, false);
+        if !pide.tiene_desconocido() && self.base(&x.ty) != pide {
+            return self.coercer(x, &pide, e.pos);
+        }
+        // `Poco(p)` con un `p` que ya es `Poco` es `p`: su copia, no ella.
+        if matches!(x.k, TK::Local(..) | TK::Campo(..) | TK::Indice(..)) && self.es_copia(&x.ty) {
+            return TExpr { ty: x.ty.clone(), pos: x.pos, k: TK::Conv(caja(x)) };
+        }
+        x
     }
 
     fn con_huecos(&self, params: &[(String, Pos)], sol: &Sub) -> Sub {
@@ -1737,7 +1759,7 @@ impl<'p> Tipador<'p> {
                 let x = self.expr(&a.expr, Some(&pt), true, false);
                 v.push(TArg { modo: Modo::Own, e: self.coercer(x, &pt, pos) });
             } else {
-                let x = self.expr(&a.expr, None, false, false);
+                let x = self.prestado(&a.expr, &pt);
                 if self.base(&x.ty) != self.base(&pt) {
                     self.e0901(a.pos, format!("no puedo prestar {} donde se pide {}: usa el mismo tipo", x.ty.nombre(), pt.nombre()));
                 }

@@ -877,13 +877,14 @@ impl<'a> Comprobador<'a> {
             self.err("E0701", "aridad", format!("'{name}' recibe {} argumento(s) y le llegan {}", f.params.len(), args.len()), pos);
         }
         let n = self.ctx().miradas.len();
+        let sale = |p: &Param| p.region.is_some() && p.region == f.ret_region;
         if !f.tipos.is_empty() {
             let mut sol = Solucion::new();
             let mut llegan = Vec::new();
             for (a, p) in args.iter().zip(&f.params) {
                 let pt = Some(from_node(&p.tipo));
                 self.espera_sin(&a.expr, &pt, &f.tipos);
-                let t = self.check_arg(a, p.modo, &None, &format!("'{}'", p.nombre), n);
+                let t = self.check_arg(a, p.modo, &None, &format!("'{}'", p.nombre), n, sale(p));
                 self.casar(&pt, &t, &f.tipos, &mut sol);
                 llegan.push((pt, t, a, &p.nombre));
             }
@@ -901,7 +902,7 @@ impl<'a> Comprobador<'a> {
             return sustituir(&Some(from_node(&f.ret)), &f.tipos, &sol);
         }
         let tipos: Vec<T> = args.iter().zip(&f.params)
-            .map(|(a, p)| self.check_arg(a, p.modo, &Some(from_node(&p.tipo)), &format!("'{}'", p.nombre), n)).collect();
+            .map(|(a, p)| self.check_arg(a, p.modo, &Some(from_node(&p.tipo)), &format!("'{}'", p.nombre), n, sale(p))).collect();
         self.ctx().miradas.truncate(n);
         self.check_disjoint(name, args, &tipos);
         Some(from_node(&f.ret))

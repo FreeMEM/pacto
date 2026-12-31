@@ -63,14 +63,8 @@ fn del_trozo(l: ref Leido, n: U32, k: U64) -> Text effects { alloc } {
 pub fn expresion(l: ref Leido, n: U32, fuera: U64) -> Text effects { alloc } {
     let dato: U64 = l.arbol.nodos[n].dato;
     match l.arbol.nodos[n].forma {
-        Forma.Entero => {
-            let como = suya(ref l, n);
-            analizador.en_decimal(ref como)
-        },
-        Forma.Decimal => {
-            let como = suya(ref l, n);
-            decimal.corto(ref como)
-        },
+        Forma.Entero => { analizador.en_decimal(ref suya(ref l, n)) },
+        Forma.Decimal => { decimal.corto(ref suya(ref l, n)) },
         Forma.Logico | Forma.Variable => suya(ref l, n),
         Forma.Texto => {
             let mut b: List[U8] = [34];

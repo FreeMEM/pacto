@@ -441,7 +441,10 @@ impl<'a> Comprobador<'a> {
     pub(crate) fn check_disjoint(&mut self, name: &str, args: &[Arg], tipos: &[T]) {
         let roots: Vec<Option<&str>> = args.iter().map(|a| Self::root_var(&a.expr)).collect();
         for (j, a) in args.iter().enumerate() {
-            let Some(rj) = roots[j] else { continue };
+            let Some(rj) = roots[j] else {
+                self.check_mira_lo_que_cambia(name, args, j);
+                continue;
+            };
             if self.ya_leido(a, tipos.get(j)) {
                 continue;
             }
@@ -454,6 +457,21 @@ impl<'a> Comprobador<'a> {
                              format!("'{rj}' se presta con 'mut' y va también en otro argumento: '{name}' vería cambiar lo que lee"), a.pos,
                              vec![Arreglo::nuevo("separar_argumentos", format!("pasa en otra variable lo que '{name}' necesite leer de '{rj}'"))]);
             }
+        }
+    }
+
+    /// Lo mismo, si el argumento `j` no es una variable pero mira dentro de una: `f(mut t, ref t.trim())`.
+    fn check_mira_lo_que_cambia(&mut self, name: &str, args: &[Arg], j: usize) {
+        if args[j].modo != Modo::Ref {
+            return;
+        }
+        let mira = self.lo_que_mira(&args[j].expr);
+        let cambia = args.iter().filter(|a| a.modo == Modo::Mut).filter_map(|a| self.lookup(Self::root_var(&a.expr)?)).find(|v| mira.contains(&v.uid));
+        if let Some(v) = cambia {
+            let n = &v.name;
+            self.err_con("E0505", "prestamo_solapado",
+                         format!("'{n}' se presta con 'mut' y va también en otro argumento: '{name}' vería cambiar lo que lee"), args[j].pos,
+                         vec![Arreglo::nuevo("separar_argumentos", format!("pasa en otra variable lo que '{name}' necesite leer de '{n}'"))]);
         }
     }
 
@@ -542,7 +560,8 @@ impl<'a> Comprobador<'a> {
     }
 
     /// `n`: cuántas miradas había antes de la llamada; las de sus argumentos las compara `check_disjoint`.
-    pub(crate) fn check_arg(&mut self, a: &Arg, pmode: Modo, ptype: &T, what: &str, n: usize) -> T {
+    /// `sale`: si la función devuelve algo que mira dentro de este argumento.
+    pub(crate) fn check_arg(&mut self, a: &Arg, pmode: Modo, ptype: &T, what: &str, n: usize, sale: bool) -> T {
         if a.modo != pmode {
             let want = match pmode {
                 Modo::Own => "sin ref ni mut",
@@ -555,10 +574,21 @@ impl<'a> Comprobador<'a> {
         self.se_espera(&a.expr, ptype);
         let t;
         if a.modo != Modo::Own {
-            match Self::root_var(&a.expr) {
+            // `None` y `Arbol.Vacio` no son variables: se hacen ahí.
+            match Self::root_var(&a.expr).filter(|n| a.modo == Modo::Mut || self.lookup(n).is_some()) {
                 // Un literal de texto se presta para leer: está en memoria estática y no es de nadie.
                 None if a.modo == Modo::Ref && matches!(a.expr.k, ExprK::Str(_)) => {
                     t = self.expr(&a.expr, false, false);
+                }
+                // Algo recién hecho se presta como si antes se guardara en una variable, que muere al acabar la sentencia.
+                None if a.modo == Modo::Ref => {
+                    let vista = self.vista_de(&a.expr).is_some();
+                    let trozo = matches!(a.expr.k, ExprK::Field { .. } | ExprK::Index { .. });
+                    t = self.expr(&a.expr, !vista && !trozo, false);
+                    if sale && !vista && t.is_some() {
+                        self.err_con("E0507", "vista_de_temporal", format!("lo que devuelve la llamada mira dentro de {what}, y esto se libera al acabar la sentencia"), a.pos,
+                                     vec![Arreglo::nuevo("guardar_en_variable", "guárdalo antes en una variable: let t = …;")]);
+                    }
                 }
                 None => {
                     self.err_con("E0403", "modo_de_paso", "solo se presta una variable o una parte de ella", a.pos,

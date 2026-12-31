@@ -299,8 +299,7 @@ fn cambio(q: mut Maquina, cita: U32, v: ref Valor) effects { alloc } {
     json.quiza(mut q.j, "fn", ref funcion);
     json.texto(mut q.j, "var", ref q.p.codigo.citas[cita].var);
     json.texto(mut q.j, "destino", ref q.p.codigo.citas[cita].destino);
-    let suyo = etiqueta(ref q, ref v);
-    json.texto(mut q.j, "valor", ref suyo);
+    json.texto(mut q.j, "valor", ref etiqueta(ref q, ref v));
     acaba(mut q);
 }
 
@@ -436,8 +435,7 @@ fn encaja(q: mut Maquina, p: U32, v: ref Valor) -> Bool {
             if v.otro != a { return false; }
             for k in 0..q.p.codigo.patrones[p].dentro.len() {
                 let suyo = q.p.codigo.patrones[p].dentro[k];
-                let x = valores.uno_de(ref q.p.m, ref v, k);
-                if not encaja(mut q, suyo, ref x) { return false; }
+                if not encaja(mut q, suyo, ref valores.uno_de(ref q.p.m, ref v, k)) { return false; }
             }
             true
         },
@@ -471,8 +469,7 @@ fn entra(q: mut Maquina, cual: U32, hay: U64, ficha: U32, faltan: U32) effects {
         json.quiza(mut q.j, "desde", ref llama);
         json.abre(mut q.j, "args", "{");
         for k in 0..hay {
-            let v = mira(ref q, ref q.pila[desde + k]);
-            let como = etiqueta(ref q, ref v);
+            let como = etiqueta(ref q, ref mira(ref q, ref q.pila[desde + k]));
             let modo = q.p.codigo.funciones[cual].params[k].modo;
             let param = nombre(ref q, q.p.codigo.funciones[cual].params[k].nombre);
             json.abre(mut q.j, param, "{");
@@ -506,11 +503,8 @@ fn vuelve(q: mut Maquina) effects { alloc } {
     recorta(mut q.huecos, m.huecos);
     q.pc = m.vuelve;
     if evento(mut q, "retorno") {
-        let suyo = nombre(ref q, m.nombre);
-        json.texto(mut q.j, "fn", ref suyo);
-        let v = arriba(ref q);
-        let como = etiqueta(ref q, ref v);
-        json.texto(mut q.j, "valor", ref como);
+        json.texto(mut q.j, "fn", ref nombre(ref q, m.nombre));
+        json.texto(mut q.j, "valor", ref etiqueta(ref q, ref arriba(ref q)));
         acaba(mut q);
     }
 }
@@ -531,8 +525,7 @@ fn contrato(q: mut Maquina, i: ref Instr) effects { alloc } {
     if bien { return; }
     let por = if c.frase == "" { "" } else { ": " + c.frase };
     let mal = if c.asegura {
-        let d = q.huecos[sitio(ref q, i.b)].copy();
-        let como = dice(ref q, ref d);
+        let como = dice(ref q, ref q.huecos[sitio(ref q, i.b)].copy());
         Mal {
             codigo: "R0002",
             tipo: "ensures_incumplido",
@@ -628,8 +621,7 @@ fn con_llave(
         }
     } else if evento(mut q, "efecto") {
         json.quiza(mut q.j, "fn", ref funcion);
-        let suyo = llaves.efecto(ref k.tipo, cual);
-        json.texto(mut q.j, "efecto", ref suyo);
+        json.texto(mut q.j, "efecto", ref llaves.efecto(ref k.tipo, cual));
         json.texto(mut q.j, "metodo", ref q.metodos[i.a].nombre);
         json.texto(mut q.j, "llave", ref suya);
         json.texto(mut q.j, "variable", ref q.p.codigo.citas[i.c].var);
@@ -765,9 +757,7 @@ fn hace(q: mut Maquina, i: ref Instr) effects { alloc } {
         },
         Haz.AlReves => {
             let v = saca(mut q);
-            let n = valores.entero(ref v);
-            let x = enteros.al_reves(ref n, i.a);
-            mete(mut q, valores.de_entero(ref x));
+            mete(mut q, valores.de_entero(ref enteros.al_reves(ref valores.entero(ref v), i.a)));
         },
         Haz.Cuenta => cuenta(mut q, ref i),
         Haz.Anade => anade(mut q, ref i),
@@ -800,10 +790,7 @@ fn hace(q: mut Maquina, i: ref Instr) effects { alloc } {
                 q.pc = i.a;
             }
         },
-        Haz.Encaja => {
-            let v = arriba(ref q);
-            if not encaja(mut q, i.a, ref v) { q.pc = i.b; }
-        },
+        Haz.Encaja => { if not encaja(mut q, i.a, ref arriba(ref q)) { q.pc = i.b; } },
         Haz.NoEncaja => interno(mut q, "ningún caso del match encaja", i.ficha),
         Haz.Bucle => bucle(mut q, enteros.natural(0), enteros.natural(0), valores.unidad()),
         Haz.BucleRango => {
@@ -852,8 +839,7 @@ fn hace(q: mut Maquina, i: ref Instr) effects { alloc } {
             mete(mut q, v);
         },
         Haz.SinLlave => {
-            let v = arriba(ref q);
-            if not valores.lleva_llave(ref q.p.m, ref v) { return; }
+            if not valores.lleva_llave(ref q.p.m, ref arriba(ref q)) { return; }
             let como = f"'{actual(ref q)}' intenta devolver una llave: las llaves solo bajan";
             para(mut q, Mal { codigo: "R0007", tipo: "llave_devuelta", mensaje: como }, i.ficha);
         },
@@ -868,10 +854,7 @@ fn hace(q: mut Maquina, i: ref Instr) effects { alloc } {
             let Some(d) = llega_y_quita(mut q, i.a, i.b) else { return; };
             guarda(mut q, ref d, v);
         },
-        Haz.Cambia => {
-            let v = mira(ref q, ref q.huecos[sitio(ref q, i.a)]);
-            cambio(mut q, i.b, ref v);
-        },
+        Haz.Cambia => { cambio(mut q, i.b, ref mira(ref q, ref q.huecos[sitio(ref q, i.a)])); },
         Haz.Toma => {
             // Lo que no está en una variable ya está arriba, y nadie más lo ve.
             if i.a != traduce.ninguno() {
@@ -881,8 +864,7 @@ fn hace(q: mut Maquina, i: ref Instr) effects { alloc } {
                 let nada = valores.nada(ref q.p.m);
                 guarda(mut q, ref d, nada);
             }
-            let nada = valores.nada(ref q.p.m);
-            cambio(mut q, i.c, ref nada);
+            cambio(mut q, i.c, ref valores.nada(ref q.p.m));
         },
         Haz.Rellena => {
             let v = saca(mut q);
@@ -912,8 +894,7 @@ fn codigo(q: ref Maquina, v: ref Valor) -> U8 {
         Clase.Entero => if v.uno == 1 { (~v.m +% 1) & 255 } else { v.m & 255 },
         Clase.Variante => {
             if v.otro != q.p.m.bien { return 0; }
-            let x = valores.uno_de(ref q.p.m, ref v, 0);
-            codigo(ref q, ref x)
+            codigo(ref q, ref valores.uno_de(ref q.p.m, ref v, 0))
         },
         _ => 0,
     }

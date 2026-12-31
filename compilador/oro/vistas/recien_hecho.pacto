@@ -1,0 +1,86 @@
+module vistas.recien_hecho level 1
+
+// Lo que se hace en la propia llamada se presta con `ref` sin guardarlo antes en una variable.
+
+type Poco = U64 where value < 100
+
+type Ficha {
+    n: U64,
+    t: Text,
+    l: List[Text],
+}
+
+enum Arbol {
+    Vacio,
+    Hoja(v: U64),
+    Rama(l: List[Arbol]),
+}
+
+fn nombre(k: U64) -> Text effects { alloc } { f"n{k}" }
+
+fn ficha(k: U64) -> Ficha effects { alloc } { Ficha { n: k, t: nombre(k), l: [nombre(k * 10)] } }
+
+fn largo(t: ref Text) -> U64 { t.len() }
+
+fn suma(l: ref List[U64]) -> U64 {
+    let mut s: U64 = 0;
+    for x in l { s += x; }
+    s
+}
+
+fn puntas(a: ref Array[U64, 3]) -> U64 { a[0] + a[2] }
+
+fn primero[T: Copy](l: ref List[T], si_no: ref T) -> T { if l.is_empty() { si_no } else { l[0] } }
+
+fn sube(n: mut Poco, x: ref Poco) -> U64 {
+    n = 0;
+    n + x
+}
+
+fn hojas(a: ref Arbol) -> U64 {
+    match a {
+        Arbol.Vacio => 0,
+        Arbol.Hoja(_v) => 1,
+        Arbol.Rama(l) => {
+            let mut s: U64 = 0;
+            for x in l { s += hojas(ref x); }
+            s
+        },
+    }
+}
+
+fn quiza(o: ref Option[U64]) -> U64 { o.unwrap_or(9) }
+
+fn limpio['a](t: ref['a] Text) -> ref['a] Text { t.trim() }
+
+fn pone(f: mut Ficha, t: ref Text) effects { alloc } {
+    f.t = "<".copy();
+    f.t += t;
+}
+
+fn llega(k: U64) -> Result[U64, Text] effects { alloc } {
+    if largo(ref nombre(k)) > 2 { return Err(nombre(k)); }
+    Ok(largo(ref nombre(k)))
+}
+
+fn main(out: Key[Console]) effects { console.print, alloc } {
+    let t = "  hola ".copy();
+    let mut f = ficha(1);
+    out.print(largo(ref nombre(3)) + largo(ref t.trim()) + largo(ref limpio(ref t)));
+    out.print(largo(ref "a".copy() + "b") + largo(ref f"{t}!") + largo(ref ficha(4).t) + largo(ref ficha(4).l[0]));
+    out.print(suma(ref [1, 2, 3]) + puntas(ref [1, 2, 3]));
+    out.print(primero(ref [f.n, 2], ref 8));
+    out.print(hojas(ref Arbol.Vacio) + hojas(ref Arbol.Rama([Arbol.Hoja(1), Arbol.Hoja(2)])));
+    out.print(quiza(ref None) * 10 + quiza(ref Some(4)));
+    out.print(largo(ref if f.n > 3 { nombre(4) } else { "largo".copy() }));
+    // Se hace antes de llamar: puede salir de lo mismo que cambia la función.
+    pone(mut f, ref f.t + ">");
+    out.print(f.t);
+    // `p` ya es `Poco`, pero lo que se presta es una copia: `sube` no la ve cambiar.
+    let mut p: Poco = 5;
+    out.print(sube(mut p, ref Poco(p)));
+    for k in [7, 77] { match llega(k) { Ok(n) => out.print(n), Err(e) => out.print(e) } }
+    let mut k: U64 = 0;
+    while largo(ref nombre(k)) < 3 { k += 1; }
+    out.print(k);
+}
