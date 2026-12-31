@@ -4,7 +4,7 @@
 
 use crate::{Cuerpo, Gen};
 use pacto_mir::*;
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 
 pub(crate) struct F<'a, 'm> {
     pub g: &'a mut Gen<'m>,
@@ -21,7 +21,49 @@ pub(crate) fn nombre_llvm(f: &str) -> String {
 }
 
 
+/// El sitio en el programa de un `Array` de números escritos, si lo es.
+fn tabla(g: &mut Gen, el: &TN, ops: &[Op]) -> Option<String> {
+    let son: Vec<String> = ops.iter().map(|o| if let Op::Const(c) = o { Some(constante(c)) } else { None }).collect::<Option<_>>()?;
+    if son.is_empty() { return None; }
+    let et = g.ty(el);
+    Some(g.tabla(format!("[{} x {et}] [{et} {}]", son.len(), son.join(&format!(", {et} ")))))
+}
+
+/// Las variables que son siempre la misma tabla de números escritos, y dónde está en el programa: no hace falta copiarla a
+/// la pila. Tienen un solo valor, y nada las cambia ni se presta con `mut`.
+fn tablas(g: &mut Gen, f: &FuncionMir) -> HashMap<LocalId, String> {
+    let mut valores: Vec<Vec<&Valor>> = vec![vec![]; f.locales.len()];
+    let mut tocadas: HashSet<LocalId> = (0..f.n_params).collect();
+    for ins in f.bloques.iter().flat_map(|b| &b.instr) {
+        let Instr::Asigna(l, v) = ins else { continue };
+        if l.proy.is_empty() { valores[l.local].push(v); } else { tocadas.insert(l.local); }
+        if let Valor::Llama(_, args) | Valor::Externa(_, args, _) | Valor::Par(_, args) = v {
+            tocadas.extend(args.iter().filter_map(|a| if let ArgM::Mut(l) = a { Some(l.local) } else { None }));
+        }
+    }
+    let mut da: HashMap<LocalId, String> = HashMap::new();
+    loop {
+        let antes = da.len();
+        for (k, l) in f.locales.iter().enumerate() {
+            let [v] = valores[k][..] else { continue };
+            if da.contains_key(&k) || tocadas.contains(&k) || l.clase == ClaseMir::Puntero { continue; }
+            let TN::Array(..) = g.norm(&l.ty) else { continue };
+            match v {
+                Valor::Usa(Op::Lugar(de)) if de.proy.is_empty() => {
+                    if let Some(t) = da.get(&de.local).cloned() { da.insert(k, t); }
+                }
+                Valor::Lista(el, ops) => {
+                    if let Some(t) = tabla(g, el, ops) { da.insert(k, t); }
+                }
+                _ => {}
+            }
+        }
+        if da.len() == antes { return da; }
+    }
+}
+
 pub(crate) fn generar(g: &mut Gen, f: &FuncionMir) -> String {
+    let tablas = tablas(g, f);
     let mut x = F { g, f, c: Cuerpo::default(), banderas: HashMap::new(), cabeceras: HashMap::new() };
     let mut params = Vec::new();
     let por_fuera = !x.g.prog.devuelve_puntero(&f.nombre) && x.g.grande(&f.ret);
@@ -30,6 +72,10 @@ pub(crate) fn generar(g: &mut Gen, f: &FuncionMir) -> String {
     }
     for (i, l) in f.locales.iter().enumerate() {
         let lt = if l.clase == ClaseMir::Puntero { "ptr".to_string() } else { x.g.ty(&l.ty) };
+        if let Some(t) = tablas.get(&i) {
+            x.c.entrada += &format!("  %x{i} = getelementptr i8, ptr {t}, i64 0\n");
+            continue;
+        }
         x.c.entrada += &format!("  %x{i} = alloca {lt}\n");
         if i < f.n_params {
             // E0505 prohíbe prestar lo mismo con `mut` y en otro argumento: los punteros que recibe no se solapan.
@@ -73,7 +119,9 @@ pub(crate) fn generar(g: &mut Gen, f: &FuncionMir) -> String {
     for (i, b) in f.bloques.iter().enumerate() {
         x.c.etiqueta(&format!("b{i}"));
         for ins in &b.instr {
-            x.instr(ins);
+            if !matches!(ins, Instr::Asigna(l, _) if tablas.contains_key(&l.local)) {
+                x.instr(ins);
+            }
         }
         x.fin(&b.fin);
     }
@@ -83,6 +131,17 @@ pub(crate) fn generar(g: &mut Gen, f: &FuncionMir) -> String {
         _ => x.g.ty(&f.ret),
     };
     format!("define internal {rt} {}({}) #2 {{\nentry:\n{}  br label %b0\n{}}}\n\n", nombre_llvm(&f.nombre), params.join(", "), x.c.entrada, x.c.s)
+}
+
+fn constante(c: &Const) -> String {
+    match c {
+        Const::Int(v, t) => Gen::constante(*v, *t),
+        // LLVM escribe los decimales, también los `float`, como el `double` exacto en hexadecimal.
+        Const::Float(x, _) => format!("0x{:016X}", x.to_bits()),
+        Const::Bool(b) => b.to_string(),
+        Const::Unit => "0".into(),
+        Const::Nulo(_) => "null".into(),
+    }
 }
 
 impl F<'_, '_> {
@@ -178,12 +237,7 @@ impl F<'_, '_> {
     /// El valor de un operando.
     pub fn op(&mut self, o: &Op) -> String {
         match o {
-            Op::Const(Const::Int(v, t)) => Gen::constante(*v, *t),
-            // LLVM escribe los decimales, también los `float`, como el `double` exacto en hexadecimal.
-            Op::Const(Const::Float(x, _)) => format!("0x{:016X}", x.to_bits()),
-            Op::Const(Const::Bool(b)) => b.to_string(),
-            Op::Const(Const::Unit) => "0".into(),
-            Op::Const(Const::Nulo(_)) => "null".into(),
+            Op::Const(c) => constante(c),
             Op::Lugar(l) => {
                 let t = self.tipo(l);
                 let p = self.dir(l);
@@ -394,6 +448,7 @@ impl F<'_, '_> {
             Valor::Lista(el, ops) if matches!(self.g.norm(dest), TN::Array(..)) => {
                 let at = self.g.ty(dest);
                 if self.g.grande(dest) {
+                    if let Some(t) = tabla(self.g, el, ops) { return t; }
                     let et = self.g.ty(el);
                     let p = self.c.alloca(&at);
                     for (i, o) in ops.iter().enumerate() {

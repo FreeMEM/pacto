@@ -93,6 +93,7 @@ fn histograma(n: U64) -> Array[U32, 8] {
 ```
 
 - Se crea en un `let` con el tipo escrito: con una lista de exactamente N elementos (`let a: Array[U64, 3] = [1, 2, 3];`) o con `Array.fill(v)`, todos iguales. En un campo de un registro se escribe igual: el tipo lo dice el registro. `Array.fill(v)` vale también en cualquier otro sitio que diga cuántos elementos lleva: el argumento de una llamada, lo que devuelve una función, una asignación. Si nada lo dice, es E0901.
+- Una tabla de números escritos que no cambia (`let t: Array[U64, 3] = [1, 2, 3];`) está una sola vez en el programa compilado: ponerla dentro de una función no cuesta nada, por grande que sea y por muchas veces que se la llame.
 - `a[i]` lee y escribe, comprobado (R0004) salvo que el compilador demuestre que `i` cabe; `a.len()` es N; `for x in a` lo recorre.
 - Se entrega, se presta (`ref`, `mut`) o se copia con `.copy()`, que no reserva memoria.
 

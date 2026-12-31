@@ -97,6 +97,8 @@ pub(crate) struct Gen<'m> {
     pub ayudantes: String,
     pub hechos: HashSet<String>,
     cadenas: HashMap<Vec<u8>, usize>,
+    /// Los `Array` de números escritos que no cambian: su tipo y sus valores.
+    tablas: HashMap<String, usize>,
     pub globales: String,
     pub intrinsecos: BTreeSet<String>,
     /// Las funciones de C que se llaman (F7): símbolo y declaración.
@@ -106,6 +108,16 @@ pub(crate) struct Gen<'m> {
 }
 
 impl<'m> Gen<'m> {
+    /// El sitio de una tabla que no cambia (`[4 x i8] [i8 1, …]`). Dos iguales son la misma.
+    pub fn tabla(&mut self, t: String) -> String {
+        let n = self.tablas.len();
+        let i = *self.tablas.entry(t.clone()).or_insert(n);
+        if i == n {
+            self.globales += &format!("@t.{i} = private unnamed_addr constant {t}\n");
+        }
+        format!("@t.{i}")
+    }
+
     /// Una cadena fija en el módulo: (nombre del global, longitud en bytes).
     pub fn cad(&mut self, b: &[u8]) -> (String, usize) {
         let n = self.cadenas.len();
@@ -284,6 +296,7 @@ pub fn generar(m: &Mir, fuente: &str, archivo: &str, otros: &[(String, String)],
         ayudantes: String::new(),
         hechos: HashSet::new(),
         cadenas: HashMap::new(),
+        tablas: HashMap::new(),
         globales: String::new(),
         intrinsecos: BTreeSet::new(),
         externas: BTreeMap::new(),

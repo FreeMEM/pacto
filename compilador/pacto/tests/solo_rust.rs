@@ -105,6 +105,19 @@ fn sin_fast_math() {
     }
 }
 
+/// Un `Array` de números escritos que no cambia está una vez en el programa, y no se copia a la pila en cada llamada.
+#[test]
+fn una_tabla_fija_no_se_copia() {
+    let ll = std::fs::read_to_string(construir("compilador/oro/arrays/tablas.pacto", &["--emit-llvm"], ".ll")).unwrap();
+    for f in ["fija", "grande", "da", "banderas"] {
+        let suya = ll.split("\ndefine ").find(|s| s.contains(&format!("@\"p.{f}\"(")) && s.starts_with("internal")).unwrap().split("\n}").next().unwrap();
+        assert!(suya.contains("ptr @t."), "{f}:\n{suya}");
+        assert!(!suya.contains("alloca [") && !suya.contains("memcpy"), "{f}:\n{suya}");
+    }
+    let igual = |t: &str| ll.lines().filter(|l| l.starts_with("@t.") && l.ends_with(t)).count();
+    assert_eq!(igual("[4 x i64] [i64 1, i64 2, i64 3, i64 4]"), 1, "dos tablas iguales son la misma");
+}
+
 /// El hash de contenido de un módulo (en `pacto modelo`) no cambia al reformatearlo ni al cambiar sus comentarios, y
 /// sí al cambiar su código.
 #[test]
