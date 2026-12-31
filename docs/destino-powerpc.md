@@ -30,11 +30,11 @@ la entrada y salida igualmente. El C es más corto y lo entiende el compilador q
 - **Las bibliotecas de C** no tienen `pkg-config` allí: `[biblioteca.sqlite3.amigaos4]` en `pacto.toml` dice sus `libs` y sus `cflags`.
   Las declaraciones se comprueban con las cabeceras de aquí. Un trozo de C del proyecto que no enlaza nada no necesita la tabla.
 
+- **El compilador escrito en Pacto** los conoce también (`propio/arranque.pacto`, `propio/genera.pacto` y `propio/orden.pacto`), y da lo
+  mismo que el de Rust. Con `PACTO_PROPIO=1` el apoyo en C se lo deja `pacto` en un fichero temporal.
+
 ## Qué falta
 
 - En `apoyo.c`: lanzar programas y la red. Un programa que los use no enlaza, y se dice.
 - A medias: `--root`, `--deny` y `--allow` no se miran, las mayúsculas son ASCII y latinas, y `par for` va en orden.
 - La llave de disco mira la ruta (ni `..`, ni `/` al principio, ni dispositivos), pero un enlace del disco puede llevar fuera.
-- El compilador escrito en Pacto (`propio/arranque.pacto`, `propio/genera.pacto` y `propio/orden.pacto`) no conoce estos destinos.
-  Por eso falla la prueba `la_orden_hace_lo_mismo`: pide `--target ppc` y los dos ya no contestan igual. **Esta rama no se fusiona
-  hasta añadirlos.**

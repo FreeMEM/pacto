@@ -456,7 +456,7 @@ int32_t pacto_restrict(int32_t llave, const Texto *r, uint32_t li, uint32_t co, 
 /* `ruta_c`: la ruta entera de un fichero, para dársela a una biblioteca de C. El fichero puede no existir todavía. */
 int32_t pacto_ruta_c(int32_t llave, const Texto *r, Texto *o, Texto *err) {
     static const char m[] = "la ruta no acaba en el nombre de un fichero";
-    char s[LARGO + 1], e[2 * LARGO + 2];
+    char s[LARGO + 1], e[2 * LARGO + 2], *b;
     struct stat st;
     int32_t mal = ruta(llave, r, s, err);
     size_t k = (size_t)r->len;
@@ -464,6 +464,14 @@ int32_t pacto_ruta_c(int32_t llave, const Texto *r, Texto *o, Texto *err) {
     if (!k || r->ptr[k - 1] == '/' || (r->ptr[k - 1] == '.' && (k == 1 || r->ptr[k - 2] == '/' || (r->ptr[k - 2] == '.' && (k == 2 || r->ptr[k - 3] == '/'))))) {
         *err = copia(m, sizeof m - 1);
         return INVALIDO;
+    }
+    /* (el fichero puede faltar, pero su carpeta no: hay quien pregunta así si tiene que crearla) */
+    if ((b = strrchr(s, '/'))) {
+        *b = 0;
+        mal = stat(s, &st) ? -1 : !S_ISDIR(st.st_mode);
+        *b = '/';
+        if (mal < 0) return falla(err);
+        if (mal) { errno = ENOTDIR; return falla(err); }
     }
     if (!stat(s, &st) && S_ISDIR(st.st_mode)) { errno = EISDIR; return falla(err); }
 #if defined(__amigaos4__) || defined(__MORPHOS__)

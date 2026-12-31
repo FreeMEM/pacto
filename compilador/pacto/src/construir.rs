@@ -41,7 +41,7 @@ pub fn sysroot_gnu(destino: Destino) -> &'static str {
 }
 
 /// El apoyo en C de los PowerPC, que Rust no conoce.
-const APOYO_PPC: &str = include_str!("../../rt/ppc/apoyo.c");
+pub const APOYO_PPC: &str = include_str!("../../rt/ppc/apoyo.c");
 
 /// El gcc de cada PowerPC, que enlaza y pone su libc: `PACTO_GCC_PPC` (puede llevar palabras delante, como `podman run …`)
 /// o el de siempre, y sus opciones.
