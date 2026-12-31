@@ -158,6 +158,7 @@ declare void @pacto_trampa_desborde(i64, i64, i32, i32, i32, i32, ptr, i64) #0
 declare void @pacto_trampa_recursion(ptr, i64, i64, i32, i32, ptr, i64) #0
 declare void @pacto_error_main(ptr) #1
 declare void @pacto_salir(i32) #1
+declare i32 @pacto_en_su_pila(ptr, i32, ptr)
 declare i32 @pacto_arranque(i32, ptr, ptr, i64, ptr, i64)
 declare void @pacto_opciones(ptr)
 declare void @pacto_sin_opciones()
@@ -177,6 +178,8 @@ declare i32 @pacto_ruta_c(i32, ptr, ptr, ptr)
 
 attributes #0 = { cold noreturn nounwind }
 attributes #1 = { noreturn nounwind }
+; Quien reserva más de una página de pila las toca todas: así no se salta la guarda que hay al final.
+attributes #2 = { "probe-stack"="inline-asm" }
 "#;
 
 /// El `.ll` de un programa: sus funciones, sus ayudantes y `main`, que arranca pacto-rt y llama a la `main` de Pacto.
@@ -250,7 +253,15 @@ pub fn generar(m: &Mir, fuente: &str, archivo: &str, otros: &[(String, String)],
     s
 }
 
-/// `main` de C: arranca pacto-rt (argumentos, fuente para los diagnósticos, carpeta de las llaves), niega las llaves
+/// La `main` de C, que solo cambia de pila.
+const MAIN: &str = "
+define i32 @main(i32 %argc, ptr %argv) {
+  %sale = call i32 @pacto_en_su_pila(ptr @pacto.principal, i32 %argc, ptr %argv)
+  ret i32 %sale
+}
+";
+
+/// Lo que hace la `main` de C, ya en su pila: arranca pacto-rt (argumentos, fuente para los diagnósticos, carpeta de las llaves), niega las llaves
 /// de `--deny`, llama a la `main` de Pacto y sale con 0, o con 1 si devolvió `Err`.
 fn entrada(g: &mut Gen, m: &Mir, fuente: &str, archivo: &str, otros: &[(String, String)]) -> String {
     let mut c = Cuerpo::default();
@@ -268,7 +279,7 @@ fn entrada(g: &mut Gen, m: &Mir, fuente: &str, archivo: &str, otros: &[(String, 
         let b = g.cad_args("el programa no tiene fn main");
         c.i(format!("call void @pacto_trampa_fija({a}, {b}, i32 0, i32 0, ptr null, i64 0)"));
         c.i("unreachable");
-        return format!("define i32 @main(i32 %argc, ptr %argv) {{\nentry:\n{}{}}}\n", c.entrada, c.s);
+        return format!("define internal i32 @pacto.principal(i32 %argc, ptr %argv) #2 {{\nentry:\n{}{}}}\n{MAIN}", c.entrada, c.s);
     };
     let mut args = Vec::new();
     if !tf.locales[..tf.params.len()].iter().any(|l| matches!(l.ty, TN::List(_))) {
@@ -359,5 +370,5 @@ fn entrada(g: &mut Gen, m: &Mir, fuente: &str, archivo: &str, otros: &[(String, 
     });
     c.i(format!("call void @pacto_salir(i32 {codigo})"));
     c.i("unreachable");
-    format!("define i32 @main(i32 %argc, ptr %argv) {{\nentry:\n{}{}}}\n", c.entrada, c.s)
+    format!("define internal i32 @pacto.principal(i32 %argc, ptr %argv) #2 {{\nentry:\n{}{}}}\n{MAIN}", c.entrada, c.s)
 }

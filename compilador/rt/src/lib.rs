@@ -11,6 +11,7 @@ mod arranque;
 mod llaves;
 mod memoria;
 mod par;
+mod pila;
 mod texto;
 mod trampa;
 
@@ -18,6 +19,7 @@ pub use arranque::*;
 pub use llaves::*;
 pub use memoria::*;
 pub use par::*;
+pub use pila::*;
 pub use texto::*;
 pub use trampa::*;
 

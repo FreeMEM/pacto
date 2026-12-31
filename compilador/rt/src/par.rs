@@ -25,8 +25,6 @@ mod hilos {
     use std::sync::atomic::{AtomicUsize, Ordering};
     use std::sync::{Arc, Condvar, Mutex, OnceLock};
 
-    /// La de un programa principal en Linux (8 MB) y holgura: caben las 2000 llamadas anidadas de R0009.
-    const PILA: usize = 16 << 20;
     /// Trozos por hilo: más de uno, para que un trozo pesado no deje parados a los demás.
     const TROZOS: usize = 8;
 
@@ -72,9 +70,8 @@ mod hilos {
         LANZADOS.get_or_init(|| {
             for _ in 1..g.hilos {
                 // Si el sistema no da más hilos, se sigue con los que haya: quien llama también trabaja.
-                if std::thread::Builder::new().stack_size(PILA).spawn(|| trabajar(g)).is_err() {
-                    break;
-                }
+                let Some(h) = crate::pila::hilo(|| trabajar(g)) else { break };
+                unsafe { libc::pthread_detach(h) };
             }
         });
         g

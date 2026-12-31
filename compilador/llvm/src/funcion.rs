@@ -82,7 +82,7 @@ pub(crate) fn generar(g: &mut Gen, f: &FuncionMir) -> String {
         _ if x.g.prog.devuelve_puntero(&f.nombre) => "ptr".to_string(),
         _ => x.g.ty(&f.ret),
     };
-    format!("define internal {rt} {}({}) {{\nentry:\n{}  br label %b0\n{}}}\n\n", nombre_llvm(&f.nombre), params.join(", "), x.c.entrada, x.c.s)
+    format!("define internal {rt} {}({}) #2 {{\nentry:\n{}  br label %b0\n{}}}\n\n", nombre_llvm(&f.nombre), params.join(", "), x.c.entrada, x.c.s)
 }
 
 impl F<'_, '_> {
@@ -121,7 +121,7 @@ impl F<'_, '_> {
         };
         let rt = self.g.ty(&TN::Unit);
         tr += &format!("  %r = call {rt} {}({lt} {d}, {lt} {h}{pasa})\n  ret void\n", nombre_llvm(n));
-        self.g.ayudantes += &format!("define internal void @\"par.{n}\"(ptr %e, i64 %d, i64 %h) {{\n{tr}}}\n\n");
+        self.g.ayudantes += &format!("define internal void @\"par.{n}\"(ptr %e, i64 %d, i64 %h) #2 {{\n{tr}}}\n\n");
         self.c.i(format!("call void @pacto_par(ptr @\"par.{n}\", ptr {ent}, i64 {a}, i64 {vueltas})"));
     }
 
