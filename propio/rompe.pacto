@@ -70,15 +70,111 @@ fn es_literal(f: ref lexico.Ficha) -> Bool {
 }
 
 fn pon(b: ref Banco, da: mut List[Rotura], en: U64, que: Text, donde: U64, otra: Instr) effects { alloc } {
-    let suyo = Cambio { donde, otra };
-    let ficha = b.q.p.codigo.instr[donde].ficha;
+    pon_varios(ref b, mut da, en, que, [Cambio { donde, otra }]);
+}
+
+/// Una rotura que cambia varias instrucciones. Su ficha es la de la primera.
+fn pon_varios(b: ref Banco, da: mut List[Rotura], en: U64, que: Text, cambios: List[Cambio]) effects { alloc } {
+    let ficha = b.q.p.codigo.instr[cambios[0].donde].ficha;
     for mut d in da {
         if d.ficha == ficha and d.en != en and d.que == que {
-            d.cambios.push(suyo);
+            d.cambios += cambios;
             return;
         }
     }
-    da.push(Rotura { ficha, linea: b.q.p.t.c.l.fichas[ficha].linea, que, en, cambios: [suyo] });
+    da.push(Rotura { ficha, linea: b.q.p.t.c.l.fichas[ficha].linea, que, en, cambios });
+}
+
+/// Seguir en la instrucción que va detrás de la `n`, sin hacer nada.
+fn nada_en(n: U64) -> Instr { instr(Haz.Salta, n + 1) }
+
+/// La constante `n` con el lógico contrario.
+fn al_reves(b: mut Banco, n: U64) -> Cambio effects { alloc } {
+    let mut otra = b.q.p.codigo.instr[n].copy();
+    let v = valores.logico(not valores.verdad(ref b.q.p.codigo.constantes[otra.a]));
+    b.q.p.codigo.constantes.push(v);
+    otra.a = b.q.p.codigo.constantes.len() - 1;
+    Cambio { donde: n, otra }
+}
+
+/// La palabra que hay en la ficha de una instrucción.
+fn palabra(b: ref Banco, n: U64) -> Text effects { alloc } {
+    b.q.p.t.c.l.fichas[b.q.p.codigo.instr[n].ficha].texto.copy()
+}
+
+/// Si la instrucción `n` pone lo que contesta un `any(…)` o un `all(…)`, y la siguiente lo guarda.
+fn contesta(b: ref Banco, n: U64) -> Bool effects { alloc } {
+    b.q.p.codigo.instr[n].que == Haz.Constante
+        and b.q.p.codigo.instr[n + 1].que == Haz.Asigna
+        and palabra(ref b, n) == "for"
+}
+
+/// El `if` que no está escrito de un `any(…)`, un `all(…)` o un `count(…)`, que está en la instrucción `n`: uno por otro, o contarlos
+/// todos.
+fn de_pregunta(b: mut Banco, en: U64, n: U64, da: mut List[Rotura]) effects { alloc } {
+    let no = b.q.p.codigo.instr[n].a;
+    let es_any = contesta(ref b, n + 1);
+    if not es_any and not contesta(ref b, no) {
+        pon(ref b, mut da, en, "'count' los cuenta todos", n, instr(Haz.Tira, 0));
+        return;
+    }
+    let sabe = if es_any { n + 1 } else { no };
+    let hueco = b.q.p.codigo.instr[sabe + 1].a;
+    // Donde nace la variable: lo último que se guardó en su hueco.
+    let mut nace = n;
+    while b.q.p.codigo.instr[nace].que != Haz.Guarda or b.q.p.codigo.instr[nace].a != hueco { nace -= 1; }
+    let cambios = [Cambio { donde: n, otra: instr(Haz.SaltaSi, no) }, al_reves(mut b, sabe), al_reves(mut b, nace - 1)];
+    pon_varios(ref b, mut da, en, if es_any { "'all' en vez de 'any'" } else { "'any' en vez de 'all'" }, cambios);
+}
+
+/// El método que hace lo contrario que otro, si lo hay.
+fn contrario(m: ref Text) -> Text {
+    match m {
+        "min" => "max",
+        "max" => "min",
+        "is_some" => "is_none",
+        "is_none" => "is_some",
+        "is_ok" => "is_err",
+        "is_err" => "is_ok",
+        "starts_with" => "ends_with",
+        "ends_with" => "starts_with",
+        _ => "",
+    }
+}
+
+/// Si el `for` de la ficha `f`, que está dentro de una lista, lleva un `if`: quitarlo ya la deja vacía.
+fn lleva_if(b: ref Banco, f: U32) -> Bool {
+    let mut hondo: U64 = 0;
+    for k in f..b.q.p.t.c.l.fichas.len() {
+        if b.q.p.t.c.l.fichas[k].clase in [lexico.Clase.Texto, lexico.Clase.Sigue] { continue; }
+        let t = ref b.q.p.t.c.l.fichas[k].texto;
+        if t in ["(", "[", "{"] { hondo += 1; }
+        if t in [")", "]", "}"] {
+            if hondo == 0 { return false; }
+            hondo -= 1;
+        }
+        if t == "if" and hondo == 0 { return true; }
+    }
+    false
+}
+
+fn de_metodo(b: ref Banco, en: U64, n: U64, da: mut List[Rotura]) effects { alloc } {
+    let i = b.q.p.codigo.instr[n].copy();
+    if i.a >= b.q.metodos.len() { return; }
+    let m = b.q.metodos[i.a].nombre.copy();
+    let otro = contrario(ref m);
+    if otro != "" {
+        let mut suya = i.copy();
+        suya.a = first(k for k, x in b.q.metodos if x.nombre == otro).unwrap_or(i.a);
+        pon(ref b, mut da, en, f"'{otro}' en vez de '{m}'", n, suya);
+    } else if m in ["trim", "to_upper", "to_lower", "abs"] {
+        pon(ref b, mut da, en, f"sin el '{m}'", n, nada_en(n));
+    } else if m in ["push", "insert", "truncate"] {
+        let es_de_for = palabra(ref b, n) == "for";
+        if es_de_for and lleva_if(ref b, i.ficha) { return; }
+        let que = if es_de_for { "sin meter nada en la lista" } else { f"sin el '{m}'" };
+        pon(ref b, mut da, en, que, n, instr(Haz.Descarta, i.b + 1));
+    }
 }
 
 /// Las roturas de la instrucción `n`, que es de la función `en`.
@@ -110,15 +206,49 @@ fn de_una(b: mut Banco, en: U64, n: U64, da: mut List[Rotura]) effects { alloc }
             pon(ref b, mut da, en, f"{banco.escribe(ref b.q, ref x)} en vez de {antes}", n, suya);
         },
         Haz.SaltaSiNo => {
+            // Lo que vale si no se mira lo de después: lo de antes, que ya está arriba.
+            let detras = if escrito.texto in ["and", "or"] { b.q.p.codigo.instr[i.a - 1].a } else { 0 };
             match escrito.texto {
+                "for" => de_pregunta(mut b, en, n, mut da),
                 "if" => {
                     pon(ref b, mut da, en, "el 'if' entra siempre", n, instr(Haz.Tira, 0));
                     pon(ref b, mut da, en, "el 'if' no entra nunca", n, instr(Haz.SaltaSiempre, i.a));
                 },
-                "and" => pon(ref b, mut da, en, "sin mirar lo de antes del 'and'", n, instr(Haz.Tira, 0)),
-                "or" => pon(ref b, mut da, en, "sin mirar lo de antes del 'or'", n, instr(Haz.SaltaSiempre, i.a)),
+                "and" => {
+                    pon(ref b, mut da, en, "sin mirar lo de antes del 'and'", n, instr(Haz.Tira, 0));
+                    pon(ref b, mut da, en, "sin mirar lo de después del 'and'", n, instr(Haz.Salta, detras));
+                },
+                "or" => {
+                    pon(ref b, mut da, en, "sin mirar lo de antes del 'or'", n, instr(Haz.SaltaSiempre, i.a));
+                    pon(ref b, mut da, en, "sin mirar lo de después del 'or'", n, instr(Haz.Salta, detras));
+                },
                 _ => {},
             }
+        },
+        Haz.No => pon(ref b, mut da, en, "sin el 'not'", n, nada_en(n)),
+        Haz.Menos => pon(ref b, mut da, en, "sin el '-' de delante", n, nada_en(n)),
+        Haz.Corta => {
+            // Si es lo único que hace un `if`, es lo mismo que no entrar nunca en él.
+            if b.q.p.codigo.instr[n - 1].que == Haz.SaltaSiNo and palabra(ref b, n - 1) == "if" { return; }
+            // El de un `any(…)` solo es para acabar antes: da lo mismo sin él.
+            let que = if escrito.texto != "for" {
+                f"sin este '{escrito.texto}'"
+            } else if palabra(ref b, n - 1) == "first" {
+                "sin parar en el primero"
+            } else {
+                return;
+            };
+            let suyos = [Cambio { donde: n, otra: nada_en(n) }, Cambio { donde: n + 1, otra: nada_en(n + 1) }];
+            pon_varios(ref b, mut da, en, que, suyos);
+        },
+        Haz.Metodo => de_metodo(ref b, en, n, mut da),
+        Haz.Llama => {
+            let suya = base.declarada(ref b.q.p.t.c, b.q.p.codigo.funciones[i.a].nombre);
+            // Solo las que no dan nada: están para cambiar algo.
+            if base.hijo(ref b.q.p.t.c, suya, 3) != 0 { return; }
+            // `f`, y no `modulo.f`.
+            let quien = b.q.p.t.c.l.fichas[f - 1].texto.split(".")[-1].copy();
+            pon(ref b, mut da, en, f"sin llamar a '{quien}'", n, instr(Haz.Descarta, i.b));
         },
         Haz.Encaja => pon(ref b, mut da, en, "este caso no encaja nunca", n, instr(Haz.Salta, i.b)),
         Haz.Asigna => {

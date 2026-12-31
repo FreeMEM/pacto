@@ -962,22 +962,22 @@ impl Parser {
         self.postfix(p)
     }
 
-    /// Los argumentos de una llamada y su `)`. `pregunta`: si se para en un `for` que vaya detrás del primero.
-    fn args(&mut self, pregunta: bool) -> R<Vec<Arg>> {
+    /// Los argumentos de una llamada y su `)`. `pregunta`: si se para en un `for` que vaya detrás del primero, y entonces da `true`.
+    fn args(&mut self, pregunta: bool) -> R<(Vec<Arg>, bool)> {
         let mut args = Vec::new();
         while !self.at_p(")") {
             let pos = self.cur().pos;
             let modo = self.modo();
             args.push(Arg { modo, expr: self.expr(false)?, pos });
             if pregunta && args.len() == 1 && modo == Modo::Own && self.at_kw("for") {
-                return Ok(args);
+                return Ok((args, true));
             }
             if self.eat_p(",").is_none() {
                 break;
             }
         }
         self.expect_p(")")?;
-        Ok(args)
+        Ok((args, false))
     }
 
     /// `[v for x in l if c]`, detrás de la `v`. Es `{ let mut l = []; for x in l { if c { l.push(v); } } l }`, con una `l` que
@@ -1097,8 +1097,8 @@ impl Parser {
                     (ExprK::Var(n), Tk::Ident(m)) if n.as_str() == m.as_str() && RESUMEN.contains(&n.as_str()) => Some(n.clone()),
                     _ => None,
                 };
-                let args = self.args(cual.is_some())?;
-                if let ([Arg { modo: Modo::Own, .. }], Some(cual), true) = (&args[..], cual, self.at_kw("for")) {
+                let (args, para) = self.args(cual.is_some())?;
+                if let (Some(cual), true) = (cual, para) {
                     let c = args.into_iter().next().expect("hay uno").expr;
                     e = match cual.as_str() {
                         "any" | "all" => self.alguno(c, cual == "all", pos)?,
@@ -1112,7 +1112,7 @@ impl Parser {
             } else if self.eat_p(".").is_some() {
                 let nombre = self.ident("un campo o un método")?.0;
                 if self.eat_p("(").is_some() {
-                    e = Expr { k: ExprK::Method { recv: Box::new(e), nombre, args: self.args(false)? }, pos };
+                    e = Expr { k: ExprK::Method { recv: Box::new(e), nombre, args: self.args(false)?.0 }, pos };
                 } else {
                     e = Expr { k: ExprK::Field { base: Box::new(e), nombre }, pos };
                 }

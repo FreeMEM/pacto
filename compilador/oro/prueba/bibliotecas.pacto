@@ -235,9 +235,10 @@ fn json_con_espacios(j: Json, n: U8) -> Bool effects { alloc }
 {
     let e = hueco(n);
     let t = json.escribe(ref j);
-    let l = f"{e}[{e}{t}{e},{e}{{{e}\"\"{e}:{e}{t}{e}}}{e}]{e}";
+    let l = f"{e}[{e}{t}{e},{e}{{{e}\"\"{e}:{e}{t}{e},{e}\"a\"{e}:{e}[{e}]{e}}}{e},{e}{{{e}}}{e}]{e}";
+    let campos = [Campo { clave: "", valor: j.copy() }, Campo { clave: "a", valor: Json.Lista([]) }];
     match json.lee_texto(ref l) {
-        Ok(otro) => otro == Json.Lista([j.copy(), Json.Objeto([Campo { clave: "", valor: j }])]),
+        Ok(otro) => otro == Json.Lista([j, Json.Objeto(campos), Json.Objeto([])]),
         Err(_) => false,
     }
 }

@@ -418,11 +418,11 @@ caja.pacto, roto de 6 maneras: 5 no las nota nadie
   caja.pacto:6: 49 en vez de 50, '>' en vez de '>=', el 'if' no entra nunca, 9 en vez de 10, sin hacer '-'
 ```
 
-- **Qué rompe.** Deja una cuenta sin hacer, cambia una comparación por la que solo se distingue al ser iguales, un número o un texto por otro, entra siempre o nunca en un `if`, quita un caso de un `match`, un lado de un `and` o una asignación. No toca los contratos ni los textos con espacios, que casi siempre son mensajes.
+- **Qué rompe.** Deja una cuenta sin hacer, cambia una comparación por la que solo se distingue al ser iguales, un número o un texto por otro, entra siempre o nunca en un `if`, y quita un caso de un `match`, cualquiera de los dos lados de un `and` o un `or`, un `not`, el `-` de delante, una asignación, un `break`, un `continue`, un `push` o la llamada a una función que no devuelve nada. Cambia `any` por `all`, `max` por `min`, `is_some` por `is_none` y `starts_with` por `ends_with`, y al revés; un `count` los cuenta todos y un `first` no se para en el primero. No toca los contratos ni los textos con espacios, que casi siempre son mensajes.
 - **Qué fichero.** El del programa o el de cualquiera de los módulos que usa. Así un fichero de propiedades prueba una biblioteca: `pacto prueba propiedades.pacto --rompe bibliotecas/json.pacto`.
 - **Qué quiere decir una línea.** Que ahí el contrato promete poco, que falta una propiedad o que ese código sobra. También puede ser un cambio que da lo mismo: `a > b` y `a >= b` devuelven igual el mayor de los dos. Por eso no cuenta como fallo.
 - **Por dónde no se pasa.** Si ningún caso llega a un sitio, dice `por aquí no pasa ninguna prueba`. Al final van las funciones a las que no llega ninguna.
-- **Cuánto tarda.** Cada rotura se prueba con 1000 casos de cada función (menos, si se pide con `--casos`), pero solo con los que pasan por ese sitio: los demás harían lo mismo que antes. Se reparten entre los núcleos. Con `bibliotecas/http.pacto`, 1004 roturas y 32 propiedades, tarda alrededor de un minuto con 16.
+- **Cuánto tarda.** Cada rotura se prueba con 1000 casos de cada función (menos, si se pide con `--casos`), pero solo con los que pasan por ese sitio: los demás harían lo mismo que antes. Se reparten entre los núcleos. Con `bibliotecas/http.pacto`, 1074 roturas y 32 propiedades, tarda alrededor de un minuto con 16.
 
 La anotación de coste (`cost time O(n), memory 512`) del diseño general queda para una versión posterior.
 

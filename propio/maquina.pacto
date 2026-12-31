@@ -805,6 +805,14 @@ fn hace(q: mut Maquina, i: ref Instr) effects { alloc } {
             let _v = saca(mut q);
             q.pc = i.a;
         },
+        Haz.SaltaSi => {
+            let v = saca(mut q);
+            if valores.verdad(ref v) { q.pc = i.a; }
+        },
+        Haz.Descarta => {
+            let _fuera = saca_varios(mut q, i.a);
+            mete(mut q, valores.unidad());
+        },
         Haz.Intenta => {
             let v = arriba(ref q);
             if v.otro == q.p.m.algo or v.otro == q.p.m.bien {

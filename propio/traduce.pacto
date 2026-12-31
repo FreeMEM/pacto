@@ -72,6 +72,10 @@ pub enum Haz {
     SaltaSiNo,
     /// Lo mismo, sea lo que sea. Solo lo pone `propio.rompe`.
     SaltaSiempre,
+    /// Lo mismo, si es verdadero. Solo lo pone `propio.rompe`.
+    SaltaSi,
+    /// Quita los `a` de arriba y pone un `()`. Solo lo pone `propio.rompe`.
+    Descarta,
     /// `x?`: se queda con lo que lleva o, si no lleva, salta a `a` con ello.
     Intenta,
     /// Si lo de arriba encaja en el patrón `a`, guarda lo que liga; si no, salta a `b`. Si es una dirección, liga direcciones.
@@ -927,13 +931,13 @@ fn sentencia(r: mut Traductor, n: U32) effects { alloc } {
             r.vuelven.push(k);
         },
         Forma.Rompe => {
-            pon(mut r, Haz.Corta, 0, 0, 0);
+            pon(mut r, Haz.Corta, 0, 0, f);
             let k = salto(mut r, Haz.Salta);
             let ultimo = r.bucles.len() - 1;
             r.bucles[ultimo].salen.push(k);
         },
         Forma.Continua => {
-            pon(mut r, Haz.Corta, 0, 0, 0);
+            pon(mut r, Haz.Corta, 0, 0, f);
             let sigue = r.bucles[-1].sigue;
             pon(mut r, Haz.Salta, sigue, 0, 0);
         },
