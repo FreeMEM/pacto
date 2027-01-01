@@ -103,8 +103,19 @@ fn escrito(g: mut Gen, o: U32) -> Text effects { alloc } {
         },
         Es.Logico => if suyo.dato == 1 { "true" } else { "false" },
         Es.Nulo => "null",
+        Es.Texto => {
+            let como = g.m.t.c.l.fichas[suyo.dato].texto.copy();
+            texto_escrito(mut g, ref como)
+        },
         _ => "0",
     }
+}
+
+/// Un texto escrito, dentro de una tabla.
+fn texto_escrito(g: mut Gen, como: ref Text) -> Text effects { alloc } {
+    if como == "" { return "zeroinitializer"; }
+    let suyo = fijo(mut g, ref como);
+    f"{{ ptr {suyo.nombre}, i64 {suyo.largo}, i64 0 }}"
 }
 
 /// Lo que vale un operando.
@@ -634,11 +645,7 @@ fn escrito_en_fija(g: mut Gen, n: U32, tipo: U32) -> Text effects { alloc } {
     match base.forma(ref g.m.t.c, x) {
         Forma.Entero => constante(mut g, ref como, tipo),
         Forma.Decimal => { f"0x{moldes.en_hexadecimal(decimal.en_bits(ref como, moldes.bits(mut g, tipo) == 32))}" },
-        Forma.Texto => {
-            if como == "" { return "zeroinitializer"; }
-            let suyo = fijo(mut g, ref como);
-            f"{{ ptr {suyo.nombre}, i64 {suyo.largo}, i64 0 }}"
-        },
+        Forma.Texto => texto_escrito(mut g, ref como),
         _ => como,
     }
 }
@@ -1603,6 +1610,10 @@ fn valor(g: mut Gen, x: mut Escribe, p: ref Paso, k: U32) -> Text effects { allo
             por_salida(mut x, ref "pacto_texto_concat", f"ptr {a}, ptr {b}")
         },
         Hace.Lista => lista(mut g, mut x, ref p, k),
+        Hace.ListaFija => {
+            let datos = if p.cuantos == 0 { "null" } else { tabla(mut g, ref p) };
+            f"{{ ptr {datos}, i64 {p.cuantos}, i64 0 }}"
+        },
         Hace.Registro => {
             let como = ty(mut g, p.tipo);
             if p.cuantos == 0 { return "zeroinitializer"; }

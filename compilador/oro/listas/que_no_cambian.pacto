@@ -1,0 +1,102 @@
+module oro.listas.que_no_cambian level 1
+
+// Una lista escrita que solo se mira es una tabla del programa. Si se cambia o se entrega, no: cada vez es otra.
+
+type Caja {
+    l: List[I64],
+    t: Text,
+}
+
+fn mirada(k: U64) -> I64 effects { alloc } {
+    let l = [5, -6, 7];
+    l[k % 3]
+}
+
+fn textos(k: U64) -> Text effects { alloc } {
+    let uno = "uno";
+    let l = [uno, "", "tres", "cuatro"];
+    f"{l[k % 4]} {l.join(",")} {"tres" in l}"
+}
+
+fn cambiada() -> Text effects { alloc } {
+    let mut a = [1, 2, 3];
+    a[0] = 9;
+    let mut b = [1, 2, 3];
+    b.push(4);
+    let mut c = [1, 2, 3];
+    for mut x in c { x *= 10; }
+    let mut d = [1, 2, 3];
+    d.swap(0, 2);
+    let mut e = [1, 2, 3];
+    let suya = mut e;
+    suya[1] = 0;
+    let mut f = [1, 2, 3];
+    dobla(mut f);
+    let mut g = [1, 2, 3];
+    g += [4, 5];
+    let mut h = ["a", "b"];
+    h[1] += "c";
+    f"{a} {b} {c} {d} {e} {f} {g} {h.join(",")}"
+}
+
+fn dobla(l: mut List[I64]) { for mut x in l { x *= 2; } }
+
+fn entregada(si: Bool) -> List[I64] effects { alloc } {
+    let l = [1, 2, 3];
+    if si { return l; }
+    [4, 5]
+}
+
+fn dentro() -> Caja effects { alloc } {
+    let l = [1, 2];
+    let t = "suyo";
+    Caja { l, t }
+}
+
+fn suma(l: ref List[I64]) -> I64 { sum(x for x in l) }
+
+fn mayor['a](a: ref['a] List[I64], b: ref['a] List[I64]) -> ref['a] List[I64] {
+    if a.len() > b.len() { return ref a; }
+    ref b
+}
+
+fn reparte() -> List[F64] effects { alloc, par } {
+    let pesos = [0.5, 1.5, 2.5, 3.5];
+    let mut da = [0.0; 4];
+    par for i in 0..4 with mut da { da[i] = pesos[i] * 2.0; }
+    da
+}
+
+fn main(out: Key[Console]) effects { console.print, alloc, par } {
+    for k in 0..3 { out.print(f"{mirada(k)} {textos(k)}"); }
+    for _k in 0..2 { out.print(cambiada()); }
+    let mut una = entregada(true);
+    una.push(7);
+    out.print(f"{una} {entregada(true)} {entregada(false)}");
+    let mut c = dentro();
+    c.l[0] = 8;
+    c.t += "!";
+    out.print(f"{c.l} {c.t} {dentro().l} {dentro().t}");
+    let corta = [1];
+    let larga = [3, 4];
+    let suya = mayor(ref corta, ref larga);
+    out.print(f"{suma(ref suya)} {suma(ref [1, 2, 3])}");
+    out.print(f"{reparte()}");
+
+    // Dos valores: a veces una, a veces otra.
+    let mut l = [1, 2];
+    for k in 0..3 {
+        out.print(f"{l}");
+        if k == 1 { l = [3]; }
+    }
+
+    // Los bytes de un texto, y copias que sí se cambian.
+    let bytes: List[U8] = [72, 111, 108, 97];
+    out.print(bytes.utf8().unwrap_or("?"));
+    let base = [3, 1, 2];
+    let mut otra = base.copy();
+    otra[0] = 0;
+    let trozo = base[1..];
+    out.print(f"{base} {otra} {trozo} {trozo + base}");
+    for t in ["fin", "de", "todo"] { out.print(t); }
+}

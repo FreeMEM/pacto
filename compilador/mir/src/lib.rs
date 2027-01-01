@@ -13,7 +13,7 @@ pub use bajar::bajar;
 pub use demostrar::{demostrar, Informe, Quedan};
 pub use mostrar::mostrar;
 pub use par::{es_cuerpo_par, nombre_visible};
-pub use pacto_comprobar::tipado::{IntT, TPrograma, TN};
+pub use pacto_comprobar::tipado::{Fijo, IntT, TPrograma, TN};
 use pacto_sintaxis::Pos;
 
 pub type LocalId = usize;
@@ -104,6 +104,8 @@ pub enum Valor {
     Lista(TN, Vec<Op>),
     /// La dirección de una `List` constante (`TPrograma::fijas`), para una variable `Puntero`.
     Fija(usize),
+    /// Una `List` escrita que nadie cambia ni entrega (`aprovechar`): su memoria es del programa y no se suelta.
+    ListaFija(TN, Vec<Fijo>),
     Registro(String, Vec<Op>),
     Variante(TN, usize, Vec<Op>),
     Llama(String, Vec<ArgM>),

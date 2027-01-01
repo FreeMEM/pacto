@@ -44,6 +44,7 @@ fn valor(f: &FuncionMir, prog: &TPrograma, v: &Valor) -> String {
         Valor::Concat(a, b) => format!("concat {} {}", op(f, prog, a), op(f, prog, b)),
         Valor::Fija(k) => format!("&{}", prog.fijas[*k].nombre),
         Valor::Lista(_, v) => format!("[{}]", ops(f, prog, v)),
+        Valor::ListaFija(_, v) => format!("fija {v:?}"),
         Valor::Registro(n, v) => format!("{n} {{ {} }}", ops(f, prog, v)),
         Valor::Variante(t, i, v) => format!("{}#{i}({})", t.nombre(), ops(f, prog, v)),
         Valor::Llama(n, a) | Valor::Par(n, a) | Valor::Externa(n, a, _) => {
