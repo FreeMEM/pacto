@@ -1,0 +1,196 @@
+module antes
+
+// Los bucles que cambia `pacto mejora`, y los que no: `despues.pacto` es este mismo programa cuando acaba.
+
+type Nota = U8 where value <= 10
+
+type Caja {
+    peso: U64,
+    son: List[Text],
+}
+
+fn hay(l: ref List[U64], n: U64) -> Bool {
+    for x in l { if x > n { return true; } }
+    false
+}
+
+fn ninguno(l: ref List[U64], n: U64) -> Bool {
+    for x in l { if x > n { return false; } }
+    true
+}
+
+fn todos(l: ref List[U64], n: U64) -> Bool {
+    for i, x in l { if not (x == n or i == 0) { return false; } }
+    return true;
+}
+
+fn iguales(l: ref List[Text], n: ref Text) -> Bool {
+    for x in l { if x != n { return false; } }
+    true
+}
+
+fn dentro(l: ref List[U64], n: ref List[U64]) -> Bool {
+    for x in l { if x not in n { return false; } }
+    true
+}
+
+fn doble(l: ref List[U64], n: ref List[U64]) -> Bool {
+    for x in l {
+        if x > 3 or x < 1 { if x in n { return true; } }
+    }
+    false
+}
+
+fn cuantos(l: ref List[U64]) -> U64 {
+    let mut n: U64 = 0;
+    for x in l { if x > 3 { n += 1; } }
+    n
+}
+
+fn suma(l: ref List[Caja]) -> U64 {
+    let mut n: U64 = 0;
+    for x in l { n += x.peso; }
+    n
+}
+
+fn estrecho(l: ref List[Caja]) -> U64 {
+    let mut n: Nota = 0;
+    for x in l { n += x.peso; }
+    n
+}
+
+fn sin_tipo(l: ref List[I64]) -> I64 {
+    let mut n = 0;
+    for x in l { if x > 3 { n += 1; } }
+    let mut m = 0.0;
+    for x in l { if x > 3 { m += x.to_f64(); } }
+    if m > 3.0 { n += 2; }
+    n - 5
+}
+
+fn mascara(n: U64) -> U64 {
+    let mut m: U64 = 0;
+    for i in 0..n { m += 1 << i; }
+    m
+}
+
+fn textos(l: ref List[Caja]) -> List[Text] effects { alloc } {
+    let mut da: List[Text] = [];
+    for c in l { for t in c.son { da.push(t.copy()); } }
+    let mut otra: List[Text] = [];
+    for i, c in l { if c.peso > i { otra.push(f"{i}"); } }
+    for x in da { otra.push(x.copy()); }
+    // Las dos.
+    let mut todas: List[Text] = [];
+    for x in otra {
+        // No se pierde.
+        todas.push(x.copy());
+    }
+    todas
+}
+
+fn numeros(l: ref List[U64]) -> List[U64] effects { alloc } {
+    let mut da: List[U64] = [];
+    for x in l { da.push(x * 2); }
+    da
+}
+
+fn crece(l: ref List[U64], da: mut List[U64], c: mut Caja) effects { alloc } {
+    for x in l { da.push(x); }
+    for x in [f"{l.len()}"] { c.son.push(x.copy()); }
+}
+
+fn marca(l: ref List[U64]) -> U64 {
+    let mut hay = false;
+    for x in l {
+        if x == 3 {
+            hay = true;
+            break;
+        }
+    }
+    let mut bien: Bool = true;
+    for x in l {
+        if x == 3 {
+            bien = false;
+            break;
+        }
+    }
+    let mut lento = false;
+    for x in l { if x == 3 { lento = true; } }
+    if hay and not bien and lento { 1 } else { 2 }
+}
+
+/// Con un rango: `[v; n]` y un trozo, si no cambia nada.
+fn ceros(n: U64) -> List[U8] effects { alloc } {
+    let mut da: List[U8] = [];
+    for _i in 0..n { da.push(0); }
+    da
+}
+
+fn trozo(l: ref List[U8], n: U64) -> List[U8] effects { alloc } {
+    let mut da: List[U8] = [];
+    for i in 0..n * 2 { da.push(l[i]); }
+    da
+}
+
+fn ancho(l: ref List[U8], n: U64) -> List[U64] effects { alloc } {
+    let mut da: List[U64] = [];
+    for i in 0..n { da.push(l[i]); }
+    da
+}
+
+fn desde(l: ref List[U8], a: U64) -> List[U8] effects { alloc } {
+    let mut da: List[U8] = [];
+    for i in a..l.len() { da.push(l[i]); }
+    da
+}
+
+fn negativos(n: I64) -> List[U8] effects { alloc } {
+    let mut da: List[U8] = [];
+    for _i in 0..n { da.push(7); }
+    da
+}
+
+pub fn usa(n: I64) -> List[U8] effects { alloc } { negativos(n) }
+
+fn generica[T](l: ref List[U8], n: U64, _x: T) -> List[U8] effects { alloc } {
+    let mut da: List[U8] = [];
+    for i in 0..n { da.push(l[i]); }
+    da
+}
+
+fn otra[T](l: ref List[U8], n: U64, _x: T) -> List[U8] effects { alloc } {
+    let mut da: List[U8] = [];
+    for i in 0..n { da.push(l[i]); }
+    da
+}
+
+pub fn usa_otra(l: ref List[U8]) -> List[U8] effects { alloc } { otra(ref l, 2, "a") + otra(ref l, 2, 3) }
+
+fn listas(k: ref Key[Console]) effects { console.print, alloc } {
+    let mut m: List[I32] = [];
+    for _i in 0..4 { m.push(-1); }
+    m[2] = 5;
+    let mut t: List[Text] = [];
+    for _i in 0..2 { t.push("a"); }
+    let mut x: List[List[U8]] = [];
+    for _i in 0..2 { x.push([]); }
+    k.print(f"{ceros(3)} {trozo(ref ceros(4), 2)} {ancho(ref ceros(4), 2)} {desde(ref ceros(4), 9)} {m} {t} {x}");
+}
+
+fn main(k: Key[Console]) effects { console.print, alloc } {
+    let l: List[U64] = [1, 2, 3, 4, 5];
+    let c = [Caja { peso: 3, son: ["a"] }, Caja { peso: 4, son: ["b", "c"] }];
+    k.print(
+        f"{hay(ref l, 3)} {ninguno(ref l, 3)} {todos(ref l, 1)} {iguales(ref ["a"], ref "a")} {dentro(ref l, ref l)} {doble(ref l, ref [5])}",
+    );
+    k.print(
+        f"{cuantos(ref l)} {suma(ref c)} {estrecho(ref c)} {sin_tipo(ref [4, 5])} {mascara(5)} {textos(ref c).len()} {marca(ref l)}",
+    );
+    k.print(numeros(ref l));
+    let mut da: List[U64] = [];
+    let mut e = Caja { peso: 1, son: [] };
+    crece(ref l, mut da, mut e);
+    k.print(f"{da.len()} {e.son.len()}");
+    listas(ref k);
+}

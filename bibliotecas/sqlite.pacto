@@ -199,8 +199,7 @@ pub fn siguiente(
     if r == 101 { return Ok(None); }
     if r != 100 { return Err(fallo_de(ref db.con, r)); }
     let n = unsafe "la sentencia está preparada" { sqlite3_column_count(ref q.s) };
-    let mut fila: List[Dato] = [];
-    for i in 0..n { fila.push(columna(ref q, i)?); }
+    let fila: List[Dato] = [columna(ref q, i)? for i in 0..n];
     Ok(Some(fila))
 }
 

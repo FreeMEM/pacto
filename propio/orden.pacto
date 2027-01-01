@@ -1,7 +1,7 @@
 module propio.orden level 1
 
 // La orden `pacto` en Pacto: `check`, `resumen`, `explica`, `modelo`, `enlazar`, `traza` y `build`, que dicen y hacen lo mismo que
-// las de Rust (compilador/pacto/src/main.rs y construir.rs), y `prueba`, que solo está aquí. Lo que se compila le llega a clang por la entrada, así que no quedan ficheros por medio.
+// las de Rust (compilador/pacto/src/main.rs y construir.rs), y `prueba` y `mejora`, que solo están aquí. Lo que se compila le llega a clang por la entrada, así que no quedan ficheros por medio.
 //
 // La lanza `pacto` (compilador/pacto/src/propio.rs) con las llaves de toda la máquina (`--root /`), para que valga cualquier
 // ruta, y con `--en CARPETA` delante: la carpeta desde la que se escriben. Sin `--en`, las rutas son desde su carpeta.
@@ -20,6 +20,7 @@ use propio.genera
 use propio.informe
 use propio.informe.{Informe}
 use propio.lexico
+use propio.mejora
 use propio.modelo
 use propio.modulos
 use propio.modulos.{Programa}
@@ -44,7 +45,7 @@ type Escrito {
 }
 
 fn uso() -> Text {
-    "Uso:\n  pacto check programa.pacto [--json]\n  pacto resumen programa.pacto\n  pacto explica programa.pacto\n  pacto modelo programa.pacto [--comprobaciones]\n  pacto build programa.pacto [-o SALIDA] [--target x86_64|aarch64|wasm32-wasip1|amigaos4|morphos|powerpc] [--emit-llvm] [--deprisa]\n  pacto enlazar BIBLIOTECA [--cabecera FICHERO.h ...] FUNCIÓN ...\n  pacto traza programa.pacto [--root CARPETA] [--deny LLAVE ...] [--allow Run | Listen=PUERTA ...] [--stdin] [--limite SEGUNDOS] [--sin-ejecutar]\n  pacto prueba programa.pacto ... [--casos N] [--semilla N] [--rompe FICHERO.pacto]"
+    "Uso:\n  pacto check programa.pacto [--json]\n  pacto resumen programa.pacto\n  pacto explica programa.pacto\n  pacto modelo programa.pacto [--comprobaciones]\n  pacto build programa.pacto [-o SALIDA] [--target x86_64|aarch64|wasm32-wasip1|amigaos4|morphos|powerpc] [--emit-llvm] [--deprisa]\n  pacto enlazar BIBLIOTECA [--cabecera FICHERO.h ...] FUNCIÓN ...\n  pacto traza programa.pacto [--root CARPETA] [--deny LLAVE ...] [--allow Run | Listen=PUERTA ...] [--stdin] [--limite SEGUNDOS] [--sin-ejecutar]\n  pacto prueba programa.pacto ... [--casos N] [--semilla N] [--rompe FICHERO.pacto]\n  pacto mejora [--ver] RUTA ..."
 }
 
 /// Lo que dice una variable de entorno, si está.
@@ -592,6 +593,7 @@ fn main(
                 2
             },
         },
+        "mejora" => mejora.mejora(ref args, ref en, ref out, ref leer, ref escribir),
         "build" => build(ref args, ref en, ref out, ref leer, ref escribir, ref programas),
         _ => {
             out.print_error(uso());

@@ -91,6 +91,9 @@ looks for the simplest input that still does. If there are fewer possible inputs
 `--rompe file.pacto` it breaks that file on purpose, one operator, number or `if` at a time, and lists the changes that no
 contract notices. It is written in Pacto too: `cargo tareas propio` builds it.
 
+`pacto mejora` rewrites loops written by hand as `any`, `all`, `count`, `sum`, `[… for …]` or `l += other`, and keeps a
+change only if the program still compiles without new warnings. It is built together with `pacto prueba`.
+
 `pacto fmt` writes programs in their only format. It is written in Pacto, so it is built apart, with `cargo tareas fmt`
 in `compilador/`. `cargo tareas propio` also builds the compiler written in Pacto: with `PACTO_PROPIO=1`, the
 commands use it instead of the one in Rust.

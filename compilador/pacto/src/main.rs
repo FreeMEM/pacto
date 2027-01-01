@@ -27,6 +27,7 @@ pub const USO: &str = "Uso:
   pacto build   programa.pacto [-o SALIDA] [--target x86_64|aarch64|wasm32-wasip1|amigaos4|morphos|powerpc] [--emit-llvm] [--deprisa]
   pacto prueba  programa.pacto ... [--casos N] [--semilla N] [--rompe FICHERO.pacto]
   pacto fmt     [--root CARPETA] [--check | --ver] RUTA ...
+  pacto mejora  [--ver] RUTA ...
   pacto enlazar BIBLIOTECA [--cabecera FICHERO.h ...] FUNCIÓN ...
   pacto --version
 
@@ -344,8 +345,8 @@ fn principal() -> ExitCode {
     if argv.first().is_some_and(|a| a == "enlazar") {
         return enlazar::enlazar(&argv);
     }
-    // Solo está escrita en Pacto.
-    if argv.first().is_some_and(|a| a == "prueba") {
+    // Solo están escritas en Pacto.
+    if argv.first().is_some_and(|a| a == "prueba" || a == "mejora") {
         return propio::lanza(&argv);
     }
     if argv.first().is_some_and(|a| a == "fmt") {
