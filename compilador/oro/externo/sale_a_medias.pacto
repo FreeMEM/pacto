@@ -1,0 +1,82 @@
+module sale_a_medias level 1
+
+// Al calcular lo que se entrega se puede salir de la función o del bucle: lo que ya estaba hecho se suelta ahí.
+extern "C" lib "prueba" {
+    type Caja drop caja_cierra;
+    fn caja_abre(v: I32) -> Option[Caja] effects { alloc };
+    fn caja_cierra(c: Caja) -> I32;
+    fn cajas_abiertas() -> I32;
+}
+
+type Dos {
+    a: Caja,
+    b: Caja,
+    como: Text,
+}
+
+enum Cosa {
+    Nada,
+    Una(c: Caja, como: Text),
+}
+
+fn abiertas() -> I32 effects { extern } { unsafe "solo lee un contador" { cajas_abiertas() } }
+
+/// Una negativa no se abre.
+fn abre(v: I32) -> Option[Caja] effects { extern, alloc } { unsafe "abre" { caja_abre(v) } }
+
+fn una(v: I32) -> Caja effects { extern, alloc } { match abre(v) { Some(c) => c, None => una(0) } }
+
+fn cierra(c: Caja) -> I32 effects { extern } { unsafe "cierra" { caja_cierra(c) } }
+
+fn las_dos(a: Caja, b: Caja) -> I32 effects { extern } { cierra(a) + cierra(b) }
+
+fn nombre(v: I32) -> Option[Text] effects { alloc } { if v < 0 { None } else { Some(f"caja {v}") } }
+
+fn registro(v: I32) -> Option[Dos] effects { extern, alloc } {
+    Some(Dos { como: nombre(1)?, b: abre(2)?, a: abre(v)? })
+}
+
+fn llamada(v: I32) -> Option[I32] effects { extern, alloc } { Some(las_dos(abre(1)?, abre(v)?)) }
+
+/// `a` ya se iba a entregar: si no se llega, es de esta función.
+fn variable(a: Caja, v: I32) -> Option[I32] effects { extern, alloc } { Some(las_dos(a, abre(v)?)) }
+
+fn variante(v: I32) -> Option[Cosa] effects { extern, alloc } { Some(Cosa.Una(abre(1)?, nombre(v)?)) }
+
+fn lista(v: I32) -> Option[List[Caja]] effects { extern, alloc } { Some([abre(1)?, abre(2)?, abre(v)?]) }
+
+/// Lo nuevo ya está hecho cuando se busca su sitio.
+fn sitio(v: I32, donde: Option[U64]) -> Option[List[Text]] effects { alloc } {
+    let mut l = ["uno", "dos"];
+    l[donde?] = f"nuevo {v}";
+    Some(l)
+}
+
+/// Cuántas parejas ha llegado a hacer: la de 0 no tiene con quién.
+fn en_un_bucle(salta: Bool) -> U64 effects { extern, alloc } {
+    let mut da = 0;
+    for v in [3, 0, 4] {
+        let pareja = Dos {
+            como: f"de {v}",
+            a: una(v),
+            b: match abre(v - 1) {
+                Some(x) => x,
+                None => if salta { continue; } else { break; },
+            },
+        };
+        da += pareja.como.len() / 4;
+    }
+    da
+}
+
+/// Sale de cada forma, y cuenta las que quedan abiertas.
+pub fn main(k: Key[Console]) -> () effects { extern, console.print, alloc } {
+    for v in [4, -1] {
+        let hay = [registro(v).is_some(), llamada(v).is_some(), variante(v).is_some(), lista(v).is_some()];
+        k.print(f"{hay} {abiertas()}");
+        if let Some(a) = abre(1) { k.print(f"{variable(a, v).is_some()} {abiertas()}"); }
+    }
+    k.print(f"{sitio(1, Some(1))} {sitio(2, None)}");
+    k.print(f"{en_un_bucle(true)} {abiertas()}");
+    k.print(f"{en_un_bucle(false)} {abiertas()}");
+}

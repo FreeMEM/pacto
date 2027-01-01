@@ -50,13 +50,58 @@ const VIGILADO: &str = "-fsanitize=address -g -mllvm -force-attribute=sanitize_a
 /// AddressSanitizer (con el buscador de fugas) no dice nada: cada recurso se cierra una vez y nada se lee de más.
 #[test]
 fn sin_fugas_ni_dobles_cierres() {
-    for p in ["tipos", "recursos", "genericos", "abrir", "bucles", "saca_de_match"] {
+    for p in ["tipos", "recursos", "genericos", "abrir", "bucles", "saca_de_match", "sale_a_medias"] {
         let programa = format!("compilador/oro/externo/{p}.pacto");
         let bien = pacto(&["run", &programa], &[]);
         let o = pacto(&["run", &programa], &[("PACTO_CLANG", VIGILADO)]);
         assert_eq!(o.status.code(), Some(0), "{p}: {:?}", salida(&o));
         assert_eq!(salida(&o), salida(&bien), "{p}");
     }
+}
+
+/// Ningún programa de `oro` acaba con memoria sin soltar. El que se para con un error de ejecución no suelta nada: la recupera el
+/// sistema. Aparte van los que esperan a la red y los que no compilan.
+#[test]
+fn nada_queda_sin_soltar() {
+    let d = carpeta("fugas");
+    let mut programas: Vec<String> = vec![];
+    for c in std::fs::read_dir(repo().join("compilador/oro")).unwrap().map(|c| c.unwrap().file_name().into_string().unwrap()) {
+        if c.ends_with("-mal") || ["extra", "red", "avisos"].contains(&c.as_str()) {
+            continue;
+        }
+        let Ok(suyos) = std::fs::read_dir(repo().join("compilador/oro").join(&c)) else { continue };
+        // En `casos` son carpetas.
+        programas.extend(suyos.map(|p| p.unwrap()).filter(|p| p.path().is_file()).map(|p| p.file_name().into_string().unwrap()).filter(|p| p.ends_with(".pacto")).map(|p| format!("{c}/{p}")));
+    }
+    assert!(programas.len() > 150, "faltan programas: {}", programas.len());
+    let por_hacer = std::sync::Mutex::new(programas);
+    let mal = std::sync::Mutex::new(vec![]);
+    std::thread::scope(|s| {
+        for _ in 0..6 {
+            s.spawn(|| {
+                loop {
+                    let Some(p) = por_hacer.lock().unwrap().pop() else { return };
+                    let bin = d.join(p.replace('/', "-"));
+                    let o = pacto(&["build", &format!("compilador/oro/{p}"), "-o", bin.to_str().unwrap()], &[("PACTO_CLANG", VIGILADO)]);
+                    if !o.status.success() {
+                        mal.lock().unwrap().push(format!("{p} no se construye: {}", String::from_utf8_lossy(&o.stderr)));
+                        continue;
+                    }
+                    // Cada uno en su carpeta, que alguno escribe ficheros. Y uno pide a propósito más memoria de la que hay.
+                    let suya = bin.with_extension("d");
+                    std::fs::create_dir_all(&suya).unwrap();
+                    let o = Command::new(&bin).env("ASAN_OPTIONS", "allocator_may_return_null=1").current_dir(&suya).stdin(std::process::Stdio::null()).output().unwrap();
+                    let dice = String::from_utf8_lossy(&o.stderr).to_string();
+                    if dice.contains("Sanitizer") && !dice.contains("fallo en ejecución") {
+                        mal.lock().unwrap().push(format!("{p}: {dice}"));
+                    }
+                    let _ = std::fs::remove_file(&bin);
+                }
+            });
+        }
+    });
+    let mal = mal.into_inner().unwrap();
+    assert!(mal.is_empty(), "{}", mal.join("\n"));
 }
 
 /// `ruta_c` da la ruta de un fichero que puede faltar, pero su carpeta tiene que estar: así se pregunta si hay que crearla. Lo mismo

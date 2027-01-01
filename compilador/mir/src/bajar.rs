@@ -6,7 +6,7 @@
 //! carga enseguida (el intérprete evalúa de izquierda a derecha y una llamada con `mut` podría cambiarla después).
 
 use crate::*;
-use pacto_comprobar::tipado::{CAMBIAN, Clase, TBloque, TExpr, TFuncion, TPatron, TStmt, TK, Uso};
+use pacto_comprobar::tipado::{CAMBIAN, Clase, TArg, TBloque, TExpr, TFuncion, TPatron, TStmt, TK, Uso};
 use pacto_comprobar::tipos::envuelve;
 use pacto_sintaxis::ast::{LLENA, Lit, Modo, TROZO};
 use std::collections::HashMap;
@@ -341,7 +341,23 @@ impl<'p> B<'p> {
     /// Un valor propio: mueve (quitando la bandera) o copia, según lo que dijo el tipado.
     fn tomar(&mut self, e: &TExpr) -> Op {
         let o = self.op(e);
-        if let Op::Lugar(l) = &o
+        self.entregar(e, &o);
+        o
+    }
+
+    /// Varios. Se entregan al final, todos juntos: si al calcular uno se sale de la función o del bucle (`f(a()?, b()?)`), los
+    /// de antes aún son de su temporal o de su variable, que los libera.
+    fn tomar_todos<'e>(&mut self, es: impl Iterator<Item = &'e TExpr>) -> Vec<Op> {
+        let dan: Vec<_> = es.map(|e| (e, self.op(e))).collect();
+        for (e, o) in &dan {
+            self.entregar(e, o);
+        }
+        dan.into_iter().map(|(_, o)| o).collect()
+    }
+
+    /// Alguien se queda con lo que vale `e`, que ya está en `o`: deja de ser de su temporal o de su variable.
+    fn entregar(&mut self, e: &TExpr, o: &Op) {
+        if let Op::Lugar(l) = o
             && l.proy.is_empty()
             && self.f.locales[l.local].clase == ClaseMir::Valor
             && self.libera(&self.f.locales[l.local].ty.clone())
@@ -349,7 +365,15 @@ impl<'p> B<'p> {
         {
             self.emit(Instr::Bandera(l.local, false));
         }
-        o
+    }
+
+    /// Lo que se da a una función, cuando ya está todo calculado (`tomar_todos`).
+    fn entregar_args(&mut self, args: &[TArg], a: &[ArgM]) {
+        for (x, a) in args.iter().zip(a) {
+            if let ArgM::Valor(o) = a {
+                self.entregar(&x.e, o);
+            }
+        }
     }
 
     /// Un valor propio también cuando la expresión solo mira algo de fuera (el valor de un bloque, un `if` o un
@@ -454,7 +478,7 @@ impl<'p> B<'p> {
                     TN::List(a) | TN::Array(a, _) => (**a).clone(),
                     _ => TN::Unit,
                 };
-                let ops = items.iter().map(|i| self.tomar(i)).collect();
+                let ops = self.tomar_todos(items.iter());
                 self.guardar(Valor::Lista(el, ops), ty)
             }
             TK::Bloque(b) => self.bloque(b),
@@ -573,23 +597,23 @@ impl<'p> B<'p> {
             }
             TK::Prueba(x) => self.prueba(x, &ty),
             TK::Registro(n, campos) => {
-                let mut ops: Vec<Option<Op>> = vec![None; self.prog.registro(n).len()];
-                for (i, c) in campos {
-                    ops[*i] = Some(self.tomar(c));
+                let mut ops = vec![Op::Const(Const::Unit); self.prog.registro(n).len()];
+                for ((i, _), o) in campos.iter().zip(self.tomar_todos(campos.iter().map(|c| &c.1))) {
+                    ops[*i] = o;
                 }
-                let ops = ops.into_iter().map(|o| o.unwrap_or(Op::Const(Const::Unit))).collect();
                 self.guardar(Valor::Registro(n.clone(), ops), ty)
             }
             TK::Variante(i, args) => {
-                let ops = args.iter().map(|a| self.tomar(a)).collect();
+                let ops = self.tomar_todos(args.iter());
                 self.guardar(Valor::Variante(ty.clone(), *i, ops), ty)
             }
             TK::Llamada(n, args) if self.prog.externa(n).is_some() => {
                 let a = args.iter().map(|x| match x.modo {
-                    Modo::Own => ArgM::Valor(self.tomar(&x.e)),
+                    Modo::Own => ArgM::Valor(self.op(&x.e)),
                     Modo::Ref => ArgM::Ref(self.prestar(&x.e)),
                     Modo::Mut => ArgM::Mut(self.lugar(&x.e)),
                 }).collect::<Vec<_>>();
+                self.entregar_args(args, &a);
                 let da = self.guardar(Valor::Externa(n.clone(), a.clone(), e.pos), ty);
                 for (x, a) in args.iter().zip(&a) {
                     if let ArgM::Mut(l) = a {
@@ -613,13 +637,14 @@ impl<'p> B<'p> {
                         // `f(Poco(12))` ya se mira aquí: solo espera lo que se da tal cual.
                         (Modo::Own, TK::Conv(inner)) if x.e.pos == e.pos => {
                             convs.push((k, inner.ty.clone(), x.e.ty.clone(), x.e.pos));
-                            ArgM::Valor(self.tomar(inner))
+                            ArgM::Valor(self.op(inner))
                         }
-                        (Modo::Own, _) => ArgM::Valor(self.tomar(&x.e)),
+                        (Modo::Own, _) => ArgM::Valor(self.op(&x.e)),
                         (Modo::Ref, _) => ArgM::Ref(self.prestar(&x.e)),
                         (Modo::Mut, _) => ArgM::Mut(self.lugar(&x.e)),
                     });
                 }
+                self.entregar_args(args, &a);
                 self.check(Check::Recursion { f: crate::nombre_visible(&n).to_string(), pos: e.pos });
                 for (k, de, a_ty, pos) in convs {
                     match a[k].clone() {
@@ -1290,10 +1315,11 @@ impl<'p> B<'p> {
             TStmt::Asigna(d, v, pos) => {
                 let junto = if con_indice(d) && a_medias(d, v) { Some(self.lugar(d)) } else { None };
                 self.sitio = junto.clone().map(|l| (d.pos, l));
-                let o = self.tomar(v);
+                let o = self.op(v);
                 let ty = d.ty.clone();
                 match &d.k {
                     TK::Local(id, _) if self.f.locales[*id].clase == ClaseMir::Valor => {
+                        self.entregar(v, &o);
                         if self.libera(&ty) {
                             self.emit(Instr::LiberaSi(*id));
                         }
@@ -1307,6 +1333,8 @@ impl<'p> B<'p> {
                             Some(l) => self.mira_otra_vez(d, &l),
                             None => self.lugar(d),
                         };
+                        // Al calcular el sitio aún se puede salir: `l[busca(x)?] = v;`.
+                        self.entregar(v, &o);
                         if self.libera(&ty) {
                             self.emit(Instr::Libera(l.clone()));
                         }
