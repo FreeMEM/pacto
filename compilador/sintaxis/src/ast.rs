@@ -274,6 +274,9 @@ pub const EN_TEXTO: &str = "{}";
 /// `l[a..b]`, los elementos de `l` desde `a` hasta antes de `b`: el método `[` de `l`, que tampoco se puede escribir.
 pub const TROZO: &str = "[";
 
+/// `[v; n]`, una lista de `n` elementos iguales a `v`: el método `;` de `v`, que tampoco se puede escribir.
+pub const LLENA: &str = ";";
+
 /// Si de un bloque no se llega nunca al final: sale con `return`, `break` o `continue` por todos los caminos.
 pub fn bloque_sale(b: &Bloque) -> bool {
     b.stmts.iter().any(|s| match s {

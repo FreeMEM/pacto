@@ -599,6 +599,41 @@ fn trozo(c: mut Comprobador, n: U32) -> U32 effects { alloc } {
     uno(mut c, c.t.s.lista, el)
 }
 
+/// `[v; n]`: una lista de `n` copias de `v`, hechas sin reservar para ellas. `v` se calcula una vez.
+fn llena(c: mut Comprobador, n: U32) -> U32 effects { alloc } {
+    let f = ficha(ref c, n);
+    pide_efecto(mut c, ref "alloc", f, "una lista con elementos");
+    let v = hijo(ref c, n, 0);
+    let el = mira(mut c, v);
+    let antes = c.d.miradas.len();
+    se_mira_valor(mut c, v, el);
+    let arg = hijo(ref c, n, 1);
+    let x = hijo(ref c, arg, 0);
+    let t = mira(mut c, x);
+    let donde = ficha(ref c, arg);
+    let entero = c.t.b.u64;
+    espera(mut c, entero, t, donde, "cuántos lleva la lista");
+    literales(mut c, x, entero, false);
+    deja_de_mirar(mut c, antes);
+    let mut dentro: List[U32] = [];
+    if el != 0 and not cabe_en_la_pila(mut c, el, mut dentro) {
+        let como = tipos.escribe(ref c.t, el);
+        mal_con(
+            mut c,
+            "E0707",
+            f"[v; n] repite cosas que se copian sin reservar memoria, y esto es {como}",
+            f,
+            arregla("usar_push", "añádelas una a una: for _ in 0..n { lista.push(v.copy()); }"),
+        );
+    }
+    let a = c.tipo_de[n];
+    if a == 0 { return uno(mut c, c.t.s.lista, el); }
+    let como = tipos.escribe(ref c.t, a);
+    let ayuda = arregla("array_lleno", "escribe Array.fill(v)");
+    mal_con(mut c, "E0707", f"[v; n] es una lista, y aquí va {como}", f, ayuda);
+    a
+}
+
 /// El tipo de un índice de `de`, que ya está calculado.
 fn indice(c: mut Comprobador, de: U32, i: U32) -> U32 effects { alloc } {
     let antes = c.d.miradas.len();
@@ -2316,8 +2351,18 @@ fn metodo(c: mut Comprobador, n: U32) -> U32 effects { alloc } {
     let m = if en_texto { "{}" } else { c.l.fichas[c.l.arbol.nodos[n].dato].texto.copy() };
     let hay = cuantos(ref c, n) - 1;
     if m == "[" { return trozo(mut c, n); }
+    if m == ";" { return llena(mut c, n); }
     if es_nombre(mut c, de) {
         let x = nombre_de(mut c, de);
+        if x == c.t.s.lista and m == "fill" {
+            for k in 1..cuantos(ref c, n) {
+                let y = hijo(ref c, hijo(ref c, n, k), 0);
+                let _nada = mira(mut c, y);
+            }
+            let ayuda = arregla("lista_llena", "escribe [v; n]: [0; 8] es una lista de 8 ceros");
+            mal_con(mut c, "E0101", "List.fill no existe", f, ayuda);
+            return 0;
+        }
         // `Array.fill(v)`: un Array con todos sus elementos iguales a `v`; su tipo lo dice el `let`.
         if x == c.t.s.array and m == "fill" {
             if hay != 1 { mal(mut c, "E0701", "'fill' recibe 1 argumento(s)", f); }

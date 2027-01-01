@@ -5,9 +5,10 @@ module propio.lexico level 1
 
 use propio.decimal
 
-pub enum Clase { Entero, Decimal, Texto, Nombre, Region, Clave, Signo, Fin }
+pub enum Clase { Entero, Decimal, Texto, Sigue, Nombre, Region, Clave, Signo, Fin }
 
-/// Un trozo del programa con significado. `texto` es lo que vale: un texto, sin comillas y con sus escapes resueltos; un
+/// Un trozo del programa con significado (`Sigue`: lo que sigue de un `f"…"` tras una `}`). `texto` es lo que vale: un
+/// texto, sin comillas y con sus escapes resueltos; un
 /// número, sin los '_'. `mayuscula`, si es un nombre que empieza por una (así se escriben los tipos). `desde` y `hasta`, sus
 /// bytes en el fuente.
 pub type Ficha {
@@ -279,12 +280,13 @@ fn trozo(l: ref Lector, desde: U64, es_f: Bool, linea: U64, columna: U64) -> Res
     Err(sin_cerrar(linea, columna))
 }
 
-/// Sigue un f"…" desde donde está el lector: su trozo de texto y, si acaba ahí, su cierre; si no, se queda detrás de la '{'.
-fn sigue_f(l: mut Lector) -> Result[(), Fallo] effects { alloc } {
+/// Sigue un f"…" desde donde está el lector: su trozo de texto (`es`: el primero o lo que va tras una '}') y, si acaba
+/// ahí, su cierre; si no, se queda detrás de la '{'.
+fn sigue_f(l: mut Lector, es: Clase) -> Result[(), Fallo] effects { alloc } {
     let n = l.efes.len() - 1;
     let t = trozo(ref l, l.i, true, l.efes[n].linea, l.efes[n].columna)?;
     let hasta = t.hasta;
-    apunta(mut l, Clase.Texto, t.texto, hasta);
+    apunta(mut l, es, t.texto, hasta);
     if l.b[hasta] == 34 {
         apunta(mut l, Clase.Signo, "\"", hasta + 1);
         let _cerrado = l.efes.pop();
@@ -424,7 +426,7 @@ pub fn lee(fuente: ref Text) -> Result[Lexico, Fallo] effects { alloc } {
             if c == 102 and j == i + 1 and sigue == 34 {
                 l.efes.push(Abierto { llaves: 0, fichas: 0, linea: l.linea, columna: l.columna });
                 apunta(mut l, Clase.Signo, "f\"", i + 2);
-                sigue_f(mut l)?;
+                sigue_f(mut l, Clase.Texto)?;
                 continue;
             }
             let nombre = trozo_de(ref l.b, i, j);
@@ -467,7 +469,7 @@ pub fn lee(fuente: ref Text) -> Result[Lexico, Fallo] effects { alloc } {
                         l.columna,
                     ));
                 }
-                sigue_f(mut l)?;
+                sigue_f(mut l, Clase.Sigue)?;
                 continue;
             }
             l.efes[efes - 1].llaves -= 1;

@@ -1,6 +1,6 @@
 //! Convierte nodos otra vez en texto (para contratos, explicaciones y trazas), como `pacto/formato.py`.
 
-use crate::ast::{Arg, EN_TEXTO, Expr, ExprK, Modo, TROZO, Tipo};
+use crate::ast::{Arg, EN_TEXTO, Expr, ExprK, LLENA, Modo, TROZO, Tipo};
 
 fn prec(op: &str) -> u8 {
     match op {
@@ -49,6 +49,7 @@ fn fmt(e: &Expr, parent: u8) -> String {
         ExprK::Call { callee, args } => format!("{}({})", fmt(callee, 11), fmt_args(args)),
         ExprK::Method { recv, nombre, .. } if nombre == EN_TEXTO => fmt(recv, 11),
         ExprK::Method { recv, nombre, args } if nombre == TROZO => format!("{}[{}..{}]", fmt(recv, 11), fmt(&args[0].expr, 0), fmt(&args[1].expr, 0)),
+        ExprK::Method { recv, nombre, args } if nombre == LLENA => format!("[{}; {}]", fmt(recv, 0), fmt(&args[0].expr, 0)),
         ExprK::Method { recv, nombre, args } => format!("{}.{nombre}({})", fmt(recv, 11), fmt_args(args)),
         ExprK::Try(x) => format!("{}?", fmt(x, 11)),
         ExprK::List(items) => format!("[{}]", items.iter().map(|i| fmt(i, 0)).collect::<Vec<_>>().join(", ")),

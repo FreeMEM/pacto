@@ -764,6 +764,7 @@ fn es_debil(e: &Expr) -> bool {
         ExprK::List(v) => v.iter().all(es_debil),
         ExprK::RecordLit { campos, .. } => campos.iter().all(|c| es_debil(&c.1)),
         ExprK::Call { args, .. } => args.iter().all(|a| a.modo == Modo::Own && es_debil(&a.expr)),
+        ExprK::Method { recv, nombre, .. } if nombre == LLENA => es_debil(recv),
         // `Arbol.Hoja(3)` y `Arbol.Vacio`: lo que cuelga de un nombre de tipo.
         ExprK::Method { recv, args, .. } => matches!(&recv.k, ExprK::Var(_)) && !args.is_empty() && args.iter().all(|a| es_debil(&a.expr)),
         ExprK::Field { base, .. } => matches!(&base.k, ExprK::Var(_)),
@@ -832,6 +833,7 @@ fn calla(e: &Expr) -> u8 {
     match &e.k {
         ExprK::Var(n) if n == "None" => 2,
         ExprK::List(v) => v.iter().map(calla).min().unwrap_or(2),
+        ExprK::Method { recv, nombre, .. } if nombre == LLENA => calla(recv),
         ExprK::Call { callee, args } if matches!(&callee.k, ExprK::Var(n) if matches!(n.as_str(), "Some" | "Ok" | "Err")) => {
             args.iter().map(|a| calla(&a.expr)).max().unwrap_or(0)
         }
@@ -867,6 +869,7 @@ pub(crate) fn manda_derecho(izq: &Expr, der: &Expr) -> bool {
 pub(crate) fn es_lista_escrita(e: &Expr) -> bool {
     match &e.k {
         ExprK::List(_) => true,
+        ExprK::Method { nombre, .. } => nombre == LLENA,
         ExprK::Bin { op, izq, der } => op == "+" && es_lista_escrita(izq) && es_lista_escrita(der),
         _ => false,
     }
@@ -1504,6 +1507,18 @@ impl<'p> Tipador<'p> {
                 let x = self.expr(&args[0].expr, Some(&a), true, false);
                 let x = self.coercer(x, &a, args[0].pos);
                 self.mk(TK::Relleno(caja(x)), TN::Array(a, n), pos)
+            }
+            ExprK::Method { recv, nombre, args } if nombre == LLENA => {
+                let el = match esp.map(|t| self.base(t)) {
+                    Some(TN::List(a)) => Some(*a),
+                    _ => None,
+                };
+                let x = self.expr(recv, el.as_ref(), false, false);
+                let el = el.unwrap_or_else(|| x.ty.clone());
+                let x = self.coercer(x, &el, recv.pos);
+                let n = self.expr(&args[0].expr, Some(&TN::Int(U64)), false, false);
+                let n = self.coercer(n, &TN::Int(U64), args[0].pos);
+                self.mk(TK::Metodo { nombre: nombre.clone(), recv: caja(x), args: vec![n] }, lista(el), pos)
             }
             ExprK::Method { recv, nombre, args } => self.metodo(recv, nombre, args, esp, pos),
             ExprK::If { cond, then, els } => {

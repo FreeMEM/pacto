@@ -175,6 +175,12 @@ impl<'a> Comprobador<'a> {
                 }
                 Some(ty_args("List", vec![el]))
             }
+            ExprK::Method { recv, nombre, args } if nombre == LLENA && let Some(a) = self.ctx().arrays.get(&(std::ptr::from_ref(e) as usize)).cloned() => {
+                self.llena(recv, args, e.pos);
+                self.err_con("E0707", "tipos_incompatibles", format!("[v; n] es una lista, y aquí va {}", rep(&Some(a.clone()))), e.pos,
+                             vec![Arreglo::nuevo("array_lleno", "escribe Array.fill(v)")]);
+                Some(a)
+            }
             ExprK::Block(b) => self.block(b, consume, returning).0,
             ExprK::Unsafe { cuerpo, .. } => {
                 self.unsafe_fuera(e.pos);
@@ -647,6 +653,25 @@ impl<'a> Comprobador<'a> {
         Some(ty_args("List", vec![el]))
     }
 
+    /// `[v; n]`: una lista de `n` copias de `v`, hechas sin reservar para ellas. `v` se calcula una vez.
+    fn llena(&mut self, v: &Expr, args: &[Arg], pos: Pos) -> T {
+        self.need_effect("alloc", pos, "una lista con elementos");
+        let el = self.expr(v, false, false);
+        let n = self.ctx().miradas.len();
+        self.mira_valor(v, &el);
+        for a in args {
+            let t = self.expr(&a.expr, false, false);
+            self.expect_type(&Some(ty("U64")), &t, a.pos, "cuántos lleva la lista");
+            self.literales(&a.expr, &Some(ty("U64")), false);
+        }
+        self.ctx().miradas.truncate(n);
+        if el.is_some() && !self.cabe_en_la_pila(&el, &mut Vec::new()) {
+            self.err_con("E0707", "tipos_incompatibles", format!("[v; n] repite cosas que se copian sin reservar memoria, y esto es {}", rep(&el)), pos,
+                         vec![Arreglo::nuevo("usar_push", "añádelas una a una: for _ in 0..n { lista.push(v.copy()); }")]);
+        }
+        Some(ty_args("List", vec![el]))
+    }
+
     /// El tipo de un campo de algo de tipo `t`.
     pub(crate) fn campo_de(&mut self, t: &T, nombre: &str, pos: Pos) -> T {
         let bt = self.base_of(t)?;
@@ -998,6 +1023,18 @@ impl<'a> Comprobador<'a> {
         if nombre == TROZO {
             return self.trozo_de(recv, args, pos);
         }
+        if nombre == LLENA {
+            return self.llena(recv, args, pos);
+        }
+        if let ExprK::Var(b) = &recv.k
+            && b == "List" && nombre == "fill" && self.lookup(b).is_none() {
+                for a in args {
+                    self.expr(&a.expr, false, false);
+                }
+                self.err_con("E0101", "nombre_no_definido", "List.fill no existe", pos,
+                             vec![Arreglo::nuevo("lista_llena", "escribe [v; n]: [0; 8] es una lista de 8 ceros")]);
+                return None;
+            }
         // `Array.fill(v)` (0.2): un Array con todos sus elementos iguales a `v`; su tipo lo dice el `let`.
         if let ExprK::Var(b) = &recv.k
             && b == "Array" && nombre == "fill" && self.lookup(b).is_none() {

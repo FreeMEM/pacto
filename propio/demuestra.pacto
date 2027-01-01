@@ -329,11 +329,7 @@ type Eslabon {
     sigue: U32,
 }
 
-fn listas(cuantas: U64) -> Listas effects { alloc } {
-    let mut da = Listas { primero: [], todos: [] };
-    for _k in 0..cuantas { da.primero.push(0); }
-    da
-}
+fn listas(cuantas: U64) -> Listas effects { alloc } { Listas { primero: [0; cuantas], todos: [] } }
 
 fn mete(l: mut Listas, k: U64, x: U32) effects { alloc } {
     let sigue = l.primero[k];
@@ -401,8 +397,7 @@ fn vivas(m: ref Mir, a: ref Analisis, f: ref Funcion) -> Listas effects { alloc 
     }
     let mut da = listas(cuantos);
     // La última variable, contando desde 1, que escribe cada bloque de las que se han mirado.
-    let mut pone: List[U32] = [];
-    for _k in 0..cuantos { pone.push(0); }
+    let mut pone: List[U32] = [0; cuantos];
     for x in 0..a.hay {
         let mut j = u.ponen.primero[x];
         while j != 0 {
@@ -456,8 +451,7 @@ fn vive(bits: ref List[U64], t: U32) -> Bool { t >= desde_numeros() or hechos.es
 
 /// Deja solo lo que nombra variables vivas, tras encadenar los hechos para no perder lo que pasaba por las otras.
 fn poda(e: mut Estado, vivas_en: ref Listas, k: U64, ancho: U64, s: mut Marcas) effects { alloc } {
-    let mut bits: List[U64] = [];
-    for _j in 0..ancho { bits.push(0); }
+    let mut bits: List[U64] = [0; ancho];
     let mut j = vivas_en.primero[k];
     while j != 0 {
         apunta(mut bits, vivas_en.todos[j - 1].vale);

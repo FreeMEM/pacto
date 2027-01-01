@@ -798,6 +798,19 @@ impl<'p> Interprete<'p> {
                 // Un Array es una lista aquí.
                 Ok(lista((0..n).map(|_| x.copia()).collect()))
             }
+            ExprK::Method { recv, nombre, args } if nombre == LLENA => {
+                let x = self.eval(recv, env)?;
+                let n = self.eval(&args[0].expr, env)?;
+                let n = if let Valor::Int(n) = n { usize::try_from(n).unwrap_or(usize::MAX) } else { 0 };
+                let mut v = Vec::new();
+                if v.try_reserve_exact(n).is_err() {
+                    let _ = self.salida.flush();
+                    eprintln!("fallo en ejecución: no queda memoria");
+                    std::process::exit(3);
+                }
+                v.extend((0..n).map(|_| x.copia()));
+                Ok(lista(v))
+            }
             ExprK::Method { recv, nombre, args } => self.e_method(recv, nombre, args, e.pos, env),
             ExprK::If { cond, then, els } => {
                 if self.eval(cond, env)?.verdad() {

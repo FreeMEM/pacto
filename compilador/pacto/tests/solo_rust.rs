@@ -168,7 +168,8 @@ fn sin_fallos_de_memoria() {
         let o = Command::new(env!("CARGO_BIN_EXE_pacto")).args(["build", p, "-o"]).arg(&bin).env("PACTO_RT", biblioteca())
             .env("PACTO_CLANG", "-fsanitize=address -g -mllvm -force-attribute=sanitize_address").current_dir(repo()).output().unwrap();
         assert!(o.status.success(), "{p}: {}", String::from_utf8_lossy(&o.stderr));
-        let o = Command::new(&bin).current_dir(repo()).output().unwrap();
+        // Si se pide más memoria de la que hay, que lo diga el programa.
+        let o = Command::new(&bin).env("ASAN_OPTIONS", "allocator_may_return_null=1").current_dir(repo()).output().unwrap();
         // Al parar con un fallo, lo que quedaba vivo no se suelta: eso también acaba en un "SUMMARY: AddressSanitizer".
         let e = String::from_utf8_lossy(&o.stderr);
         (e.contains("ERROR: AddressSanitizer") || (o.status.success() && e.contains("LeakSanitizer"))).then(|| format!("{p}:\n{e}"))

@@ -646,6 +646,15 @@ fn escribe(e: mut Escritor, n: U32, doble: Bool) effects { alloc } {
             argumentos(mut e, n);
         },
         Forma.Metodo => {
+            if e.f[dato(ref e, n)].texto == ";" {
+                // `[v; n]`.
+                pon(mut e);
+                expresion(mut e, hijo(ref e, n, 0));
+                pon_y_espacio(mut e);
+                expresion(mut e, hijo(ref e, hijo(ref e, n, 1), 0));
+                pon(mut e);
+                return;
+            }
             expresion(mut e, hijo(ref e, n, 0));
             if toca(ref e, "[") {
                 // `l[a..b]`.
@@ -1016,7 +1025,7 @@ fn nueva_linea(h: mut Hoja, blanca: Bool) effects { alloc } {
 fn prepara(h: mut Hoja) effects { alloc } {
     if h.salta { nueva_linea(mut h, h.blanca); }
     if h.columna == 0 {
-        for _k in 0..h.sangria * 4 + h.demas { h.sale.push(32); }
+        h.sale += [32; h.sangria * 4 + h.demas];
         h.columna = h.sangria * 4 + h.demas;
     } else if h.espacio {
         h.sale.push(32);

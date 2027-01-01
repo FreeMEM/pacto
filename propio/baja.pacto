@@ -743,8 +743,7 @@ fn intenta(b: mut Baja, n: U32) -> U32 effects { alloc } {
 
 fn registro(b: mut Baja, n: U32) -> U32 effects { alloc } {
     let k = tipo(ref b, n);
-    let mut args: List[Arg] = [];
-    for _p in 0..cuantos(ref b, n) { args.push(vale(b.unidad)); }
+    let mut args: List[Arg] = [vale(b.unidad); cuantos(ref b, n)];
     for j in 0..cuantos(ref b, n) {
         let parte = hijo(ref b, n, j);
         let x = toma(mut b, hijo(ref b, parte, 0));
@@ -1131,6 +1130,12 @@ fn metodo(b: mut Baja, n: U32) -> U32 effects { alloc } {
             mira(mut b, paso(Hace.MiraTrozo, 0, 0, f), [vale(l), vale(desde), vale(hasta)]);
             let trozo = nombres.numero(mut b.m.t.c.t.nombres, ref "trozo");
             guarda(mut b, k, paso(Hace.Metodo, 0, trozo, f), [vale(l), vale(desde), vale(hasta)])
+        },
+        ";" => {
+            let x = operando(mut b, de);
+            let y = operando(mut b, hijo(ref b, n, 1));
+            let llena = nombres.numero(mut b.m.t.c.t.nombres, ref "llena");
+            guarda(mut b, k, paso(Hace.Metodo, 0, llena, f), [vale(x), vale(y)])
         },
         "is_some" => es_la(mut b, de, 1),
         "is_none" | "is_ok" => es_la(mut b, de, 0),

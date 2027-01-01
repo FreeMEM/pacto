@@ -64,7 +64,7 @@ fn otro_valor(b: mut Banco, v: ref Valor) -> Option[Valor] effects { alloc } {
 /// Si lo que hay en una ficha es un valor escrito.
 fn es_literal(f: ref lexico.Ficha) -> Bool {
     match f.clase {
-        lexico.Clase.Entero | lexico.Clase.Decimal | lexico.Clase.Texto => true,
+        lexico.Clase.Entero | lexico.Clase.Decimal | lexico.Clase.Texto | lexico.Clase.Sigue => true,
         _ => f.texto in ["true", "false"],
     }
 }
@@ -183,7 +183,7 @@ fn por_donde_pasan(
     par for k in 0..da.len() with mut da {
         for _r in todas { da[k].push([]); }
         let mut suyo = b.copy();
-        for _i in b.q.p.codigo.instr { suyo.q.pisadas.push(0); }
+        suyo.q.pisadas = [0; b.q.p.codigo.instr.len()];
         banco.empieza(mut suyo, ref suyas[k], casos, semilla);
         for n in 0..casos {
             suyo.q.sello = n + 1;
@@ -252,8 +252,7 @@ fn se_notan(
             van += partes.len();
         }
     }
-    let mut da: List[Bool] = [];
-    for _r in todas { da.push(false); }
+    let mut da = [false; todas.len()];
     for p in partes { for k in p { da[k] = true; } }
     da
 }

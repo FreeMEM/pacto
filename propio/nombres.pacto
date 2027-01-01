@@ -10,11 +10,7 @@ pub type Nombres {
 }
 
 /// Una tabla vacía.
-pub fn nuevos() -> Nombres effects { alloc } {
-    let mut sitios: List[U32] = [];
-    for _k in 0..256 { sitios.push(0); }
-    Nombres { textos: [], sitios }
-}
+pub fn nuevos() -> Nombres effects { alloc } { Nombres { textos: [], sitios: [0; 256] } }
 
 /// El resumen FNV-1a de unos bytes.
 fn resume(b: ref List[U8]) -> U64 {
@@ -42,8 +38,7 @@ pub fn numero(n: mut Nombres, t: ref Text) -> U32 effects { alloc } {
     if suyo * 2 > n.sitios.len() {
         // Se queda pequeña: se vuelve a repartir en una del doble.
         let hay = n.sitios.len() * 2;
-        n.sitios = [];
-        for _k in 0..hay { n.sitios.push(0); }
+        n.sitios = [0; hay];
         for k in 0..n.textos.len() {
             let j = sitio(ref n, ref n.textos[k]);
             n.sitios[j] = k + 1;

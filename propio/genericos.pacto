@@ -5,6 +5,7 @@ module propio.genericos level 1
 
 use propio.analizador
 use propio.analizador.{Forma}
+use propio.llano
 use propio.nombres
 use propio.tipos
 use propio.base.{
@@ -326,11 +327,7 @@ pub fn params_de_fn(c: mut Comprobador, n: U32) -> List[U32] effects { alloc } {
 }
 
 /// Lo que se sabe de unos parámetros antes de mirar nada.
-pub fn sin_saber(params: ref List[U32]) -> List[U32] effects { alloc } {
-    let mut da: List[U32] = [];
-    for _k in 0..params.len() { da.push(0); }
-    da
-}
+pub fn sin_saber(params: ref List[U32]) -> List[U32] effects { alloc } { [0; params.len()] }
 
 /// Lo que vale un parámetro, o 0 si no se sabe.
 pub fn lo_que_vale(params: ref List[U32], son: ref List[U32], n: U32) -> U32 {
@@ -469,7 +466,8 @@ pub fn se_espera(c: mut Comprobador, n: U32, t: U32) effects { alloc } {
             se_espera(mut c, x, t);
         },
         _ => {
-            if forma(ref c, n) == Forma.Elementos and tipos.nombre(ref c.t, b) == c.t.s.array {
+            let escrita = forma(ref c, n) == Forma.Elementos or llano.es_llena(ref c.l, n);
+            if escrita and tipos.nombre(ref c.t, b) == c.t.s.array {
                 c.tipo_de[n] = b;
                 return;
             }
@@ -502,8 +500,9 @@ fn partes(c: mut Comprobador, n: U32, t: U32) -> List[Parte] effects { alloc } {
     let mut params = params_del_tipo(mut c, suyo);
     let mut son = valen(ref c, t);
     let que = forma(ref c, n);
-    if que == Forma.Elementos {
+    if que == Forma.Elementos or llano.es_llena(ref c.l, n) {
         let el = if tipos.cuantos(ref c.t, t) == 0 { 0 } else { tipos.arg(ref c.t, t, 0) };
+        if que == Forma.Metodo { return [Parte { nodo: hijo(ref c, n, 0), tipo: el, es_t: None }]; }
         for k in 0..cuantos(ref c, n) { da.push(Parte { nodo: hijo(ref c, n, k), tipo: el, es_t: None }); }
         return da;
     }

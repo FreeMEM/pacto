@@ -958,7 +958,11 @@ impl Parser {
     fn texto_f(&mut self, pos: Pos) -> R<Expr> {
         let mut todo: Option<Expr> = None;
         loop {
-            let Tk::Str(s) = self.cur().tk.clone() else { return Err(self.fallo_esperado("}")) };
+            // El primero va detrás de `f"`; los demás, de una `}`: un texto suelto ahí no vale.
+            let s = match (self.cur().tk.clone(), &todo) {
+                (Tk::Str(s), None) | (Tk::Sigue(s), Some(_)) => s,
+                _ => return Err(self.fallo_esperado("}")),
+            };
             let tpos = self.cur().pos;
             self.i += 1;
             let suma = |todo: Option<Expr>, e: Expr| match todo {
@@ -1019,6 +1023,12 @@ impl Parser {
             let mut items = Vec::new();
             while !self.at_p("]") {
                 items.push(self.expr(false)?);
+                if items.len() == 1 && self.eat_p(";").is_some() {
+                    let suya = self.cur().pos;
+                    let args = vec![Arg { modo: Modo::Own, expr: self.expr(false)?, pos: suya }];
+                    self.expect_p("]")?;
+                    return Ok(Expr { k: ExprK::Method { recv: Box::new(items.remove(0)), nombre: LLENA.into(), args }, pos });
+                }
                 if self.eat_p(",").is_none() {
                     break;
                 }

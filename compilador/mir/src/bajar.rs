@@ -7,7 +7,7 @@
 
 use crate::*;
 use pacto_comprobar::tipado::{Clase, TBloque, TExpr, TFuncion, TPatron, TStmt, TK, Uso};
-use pacto_sintaxis::ast::{Lit, Modo, TROZO};
+use pacto_sintaxis::ast::{LLENA, Lit, Modo, TROZO};
 use std::collections::HashMap;
 
 const I32: IntT = IntT { con_signo: true, bits: 32 };
@@ -913,6 +913,10 @@ impl<'p> B<'p> {
                 let (a, b) = (self.indice(&args[0]), self.indice(&args[1]));
                 self.check(Check::Trozo { lista: l.clone(), a: a.clone(), b: b.clone(), pos });
                 self.guardar(Valor::Intr("m.trozo".into(), vec![Op::Lugar(l), a, b], pos), ty.clone())
+            }
+            LLENA => {
+                let (x, n) = (self.op(recv), self.op(&args[0]));
+                self.guardar(Valor::Intr("m.llena".into(), vec![x, n], pos), ty.clone())
             }
             "pop" | "take" => {
                 let l = self.lugar(recv);
