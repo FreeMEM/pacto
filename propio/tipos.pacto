@@ -254,9 +254,14 @@ pub fn escribe(t: ref Tipos, k: U32) -> Text effects { alloc } {
     if t.tipos[k].nombre == t.s.decimal { return "un número con decimales"; }
     let mut da = nombres.texto(ref t.nombres, t.tipos[k].nombre);
     if t.tipos[k].cuantos == 0 { return da; }
+    // Dentro de otro tipo, un número escrito es el que será si nada dice otro: `[1, 2]` es una `List[I64]`.
     for j in 0..t.tipos[k].cuantos {
         let a = arg(ref t, k, j);
-        da = da + (if j == 0 { "[" } else { ", " }) + (if a == 0 { "?" } else { escribe(ref t, a) });
+        let suyo = if a == 0 { "?" }
+            else if a == t.b.entero { "I64" }
+            else if a == t.b.decimal { "F64" }
+            else { escribe(ref t, a) };
+        da = da + (if j == 0 { "[" } else { ", " }) + suyo;
     }
     da + "]"
 }
@@ -306,13 +311,16 @@ pub fn fija_dentro(t: mut Tipos, k: U32) -> U32 effects { alloc } {
     if es_literal(ref t, k) { k } else { fija(mut t, k) }
 }
 
-/// Si le falta algo, también dentro: un decimal que aún no es F32 ni F64, o lo que lleva un `None` o un `[]`.
+/// Si es de algo escrito que aún no dice todo su tipo: un número, o lo que lleva dentro uno, un `None` o un `[]`.
+pub fn sin_fijar(t: ref Tipos, k: U32) -> Bool { k != 0 and k == t.b.entero or abierto(ref t, k) }
+
+/// Si le falta algo, también dentro: un decimal que aún no es F32 ni F64, o lo que lleva un número, un `None` o un `[]`.
 pub fn abierto(t: ref Tipos, k: U32) -> Bool {
     if k == 0 { return false; }
     if nombre(ref t, k) == t.s.decimal { return true; }
     for j in 0..cuantos(ref t, k) {
         let a = arg(ref t, k, j);
-        if a == 0 or abierto(ref t, a) { return true; }
+        if a == 0 or sin_fijar(ref t, a) { return true; }
     }
     false
 }

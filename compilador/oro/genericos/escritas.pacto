@@ -1,0 +1,65 @@
+module escritas level 1
+
+// Una lista escrita dentro de un genérico toma el tipo del sitio al que va, como el resto de lo escrito.
+
+type Par[A, B] { a: A, b: B }
+
+enum Arbol[T] { Hoja(v: T), Rama(hijos: List[Arbol[T]]), Nada }
+
+type Cortos = List[U8] where value.len() < 4
+
+type Caja { par: Par[U8, List[U16]], quiza: Option[List[F32]] }
+
+fn par[A, B](a: A, b: B) -> Par[A, B] { Par { a: a, b: b } }
+
+fn dos[T](a: T, b: T) -> List[T] effects { alloc } {
+    let mut l: List[T] = [];
+    l.push(a);
+    l.push(b);
+    l
+}
+
+fn da(n: U64) -> Par[Text, List[U8]] effects { alloc } { Par { a: "da", b: if n > 2 { [1] } else { [2, 3] } } }
+
+fn main(consola: Key[Console]) effects { console.print, alloc } {
+    let n: U8 = 7;
+    let mut a: Par[U64, List[U8]] = Par { a: 1, b: [1, 2] };
+    a.b.push(255);
+    consola.print(f"{a}");
+    a.b = [3, 4];
+    a = Par { a: 2, b: [5] + [6] };
+    consola.print(f"{a}");
+    // Lo que se llama, y lo que lleva otro genérico dentro.
+    let b: Par[U8, Par[List[I8], Option[List[U64]]]] = par(n, par([-128, 127], Some([18446744073709551615])));
+    consola.print(f"{b}");
+    let c: Arbol[List[U8]] = Arbol.Rama([Arbol.Hoja([1, 2]), Arbol.Nada, Arbol.Rama([Arbol.Hoja([])])]);
+    consola.print(f"{c}");
+    consola.print(f"{Caja { par: Par { a: 1, b: [65535] }, quiza: Some([0.1, 2.5]) }}");
+    // Lo que valen un `if`, un `match` y un bloque.
+    let d: Par[U8, List[U8]] = Par {
+        a: if n > 3 { 200 } else { 100 },
+        b: match n {
+            1 => [],
+            7 => { let m = n + 1; [m, 9] },
+            _ => [1, 2],
+        },
+    };
+    consola.print(f"{d} {da(2)} {da(3)}");
+    // Un valor que dice una parte de su tipo y calla la otra.
+    let e: List[Par[U8, U16]] = dos(Par { a: n, b: 8 }, Par { a: 9, b: 65535 });
+    let f: List[Result[List[U8], Text]] = dos(Ok([1]), Err("no"));
+    consola.print(f"{e} {f}");
+    // Con otro que ya lo dice, y con nadie que lo diga.
+    let g: List[U8] = [1, 2];
+    consola.print(f"{dos(g, [3])} {dos([3], [n])} {Par { a: [1, 2], b: 0.5 }}");
+    // Los decimales, en `F32`: 0.1 no es el mismo que en `F64`.
+    let h: Par[F32, List[F32]] = par(0.1, [0.1, 0.5]);
+    let x: F32 = 0.1;
+    let y: F64 = 0.1;
+    consola.print(f"{h} {h.a == x} {h.b[0] == x} {x.to_f64() == y}");
+    // Y un tipo con condición, que se mira.
+    let i: Par[U8, Cortos] = Par { a: 1, b: [1, 2, 3] };
+    consola.print(f"{i}");
+    let j: Par[U8, Cortos] = Par { a: 1, b: [1, 2, 3, 4] };
+    consola.print(f"{j}");
+}

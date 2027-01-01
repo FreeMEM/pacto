@@ -666,7 +666,7 @@ fn campo(c: mut Comprobador, b: U32, nombre: U32) -> Option[U32] effects { alloc
 fn destino_generico(c: mut Comprobador, destino: U32, valor: U32, llega: U32) -> Bool effects { alloc } {
     let l = lugar(mut c, destino);
     if not l.hay or (not l.generico and not tiene_param(ref c, l.tipo)) { return false; }
-    if genericos.mismo(ref c, l.tipo, llega) {
+    if genericos.mismo(mut c, l.tipo, llega) {
         literales(mut c, valor, l.tipo, true);
         return true;
     }
@@ -887,18 +887,23 @@ fn elementos(c: mut Comprobador, n: U32) -> U32 effects { alloc } {
     for t in ts { if tipos.abierto(ref c.t, el) and vale_por(mut c, t, el) { el = tipos.funde(mut c.t, el, t); } }
     for k in 0..ts.len() {
         let t = ts[k];
-        if vale_por(mut c, el, t) or vale_por(mut c, t, el) or genericos.mismo(ref c, el, t) { continue; }
-        let uno = tipos.fija_dentro(mut c.t, el);
-        let otro = tipos.fija_dentro(mut c.t, t);
+        if vale_por(mut c, el, t) or vale_por(mut c, t, el) or genericos.mismo(mut c, el, t) { continue; }
         let donde = ficha(ref c, hijo(ref c, n, k));
         mal(
             mut c,
             "E0707",
-            f"los elementos de una lista son del mismo tipo, y aquí hay {tipos.escribe(ref c.t, uno)} y {tipos.escribe(ref c.t, otro)}",
+            f"los elementos de una lista son del mismo tipo, y aquí hay {tipos.escribe(ref c.t, el)} y {tipos.escribe(ref c.t, t)}",
             donde,
         );
     }
-    if el == c.t.b.entero { el = c.t.b.i64; }
+    // `[4, n]`: con otro que sí dice su tipo, un número escrito es `I64`, o `U64` si no cabe.
+    if el == c.t.b.entero {
+        for t in ts {
+            if t == 0 or t == c.t.b.entero { continue; }
+            el = if base_de(mut c, t) == c.t.b.u64 { c.t.b.u64 } else { c.t.b.i64 };
+            break;
+        }
+    }
     let lista = c.t.s.lista;
     uno(mut c, lista, el)
 }
@@ -952,11 +957,14 @@ fn binaria(c: mut Comprobador, n: U32) -> U32 effects { alloc } {
     let fi = ficha(ref c, izq);
     let fd = ficha(ref c, der);
     let l = mira(mut c, izq);
-    let l = tipos.fija_dentro(mut c.t, l);
     let antes = c.d.miradas.len();
     se_mira_valor(mut c, izq, l);
     let r = mira(mut c, der);
     deja_de_mirar(mut c, antes);
+    // `[1] + [2]` sigue sin decir de qué son sus números.
+    let abierta = callado.es_lista_escrita(ref c, n) and tipos.sin_fijar(ref c.t, l) and tipos.sin_fijar(ref c.t, r);
+    let junta = if abierta { tipos.funde(mut c.t, l, r) } else { 0 };
+    let l = tipos.fija_dentro(mut c.t, l);
     let r = tipos.fija_dentro(mut c.t, r);
     let logico = c.t.b.logico;
     if op == "and" or op == "or" {
@@ -965,7 +973,10 @@ fn binaria(c: mut Comprobador, n: U32) -> U32 effects { alloc } {
         return logico;
     }
     if es_num(ref c, l) or es_num(ref c, r) { return cuenta(mut c, n, ref op, l, r); }
-    if op == "+" and (sobre_lista(mut c, l) or sobre_lista(mut c, r)) { return junta_listas(mut c, n, l, r); }
+    if op == "+" and (sobre_lista(mut c, l) or sobre_lista(mut c, r)) {
+        let t = junta_listas(mut c, n, l, r);
+        return if abierta { junta } else { t };
+    }
     let compara = es_comparacion(ref op);
     // Dos valores de un mismo `T: Ord` se comparan; el resto de tipos se mira debajo.
     if not (compara and se_ordena(mut c, l) and se_ordena(mut c, r)) {
@@ -1056,7 +1067,7 @@ fn junta_listas(c: mut Comprobador, n: U32, l: U32, r: U32) -> U32 effects { all
     let izq_escrita = callado.es_lista_escrita(ref c, izq);
     let der_escrita = callado.es_lista_escrita(ref c, der);
     let sale = if izq_escrita and not der_escrita { br } else { bl };
-    let vale = genericos.mismo(ref c, a, b)
+    let vale = genericos.mismo(mut c, a, b)
         or der_escrita and vale_por(mut c, a, b)
         or izq_escrita and vale_por(mut c, b, a);
     if not vale {
@@ -1131,6 +1142,7 @@ fn miembro(c: mut Comprobador, n: U32) -> U32 effects { alloc } {
         }
     }
     let t = mira(mut c, de);
+    let t = tipos.fija_dentro(mut c.t, t);
     campo_de(mut c, n, t)
 }
 
@@ -1239,7 +1251,7 @@ fn sin_else(c: mut Comprobador, n: U32, t: U32, se_va: Bool) -> U32 effects { al
 
 /// Las ramas de un `if` o un `match` cuyo valor se usa dan el mismo tipo, o uno que vale por el otro.
 fn mira_rama(c: mut Comprobador, primera: U32, otra: U32, f: U32) effects { alloc } {
-    if vale_por(mut c, primera, otra) or vale_por(mut c, otra, primera) or genericos.mismo(ref c, primera, otra) {
+    if vale_por(mut c, primera, otra) or vale_por(mut c, otra, primera) or genericos.mismo(mut c, primera, otra) {
         return;
     }
     mal(
@@ -1688,8 +1700,7 @@ fn llamada(c: mut Comprobador, n: U32) -> U32 effects { alloc } {
         }
         let arg = hijo(ref c, n, 1);
         let suyo = hijo(ref c, arg, 0);
-        let mut t = expresion(mut c, suyo, true, false);
-        if t == c.t.b.entero { t = c.t.b.i64; }
+        let t = expresion(mut c, suyo, true, false);
         if lleva_llave(ref c, t) {
             let donde = ficha(ref c, arg);
             llave_escondida(mut c, donde);

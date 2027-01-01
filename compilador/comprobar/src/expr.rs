@@ -1,6 +1,6 @@
 //! Comprobación de expresiones: tipos, efectos, llaves y movimientos (`x_*` del prototipo).
 
-use crate::generico::{abierto, fijar_dentro, fundir, sustituir, Solucion};
+use crate::generico::{abierto, fijar_dentro, fundir, sin_fijar, sustituir, Solucion};
 use crate::tipos::*;
 use crate::Comprobador;
 use pacto_sintaxis::ast::*;
@@ -156,11 +156,13 @@ impl<'a> Comprobador<'a> {
                 for (i, t) in items.iter().zip(&ts) {
                     if !self.compatible(&el, t) && !self.compatible(t, &el) && !self.mismo(&el, t) {
                         self.err("E0707", "tipos_incompatibles",
-                                 format!("los elementos de una lista son del mismo tipo, y aquí hay {} y {}", rep(&fijar_dentro(el.clone())), rep(&fijar_dentro(t.clone()))), i.pos);
+                                 format!("los elementos de una lista son del mismo tipo, y aquí hay {} y {}", rep(&el), rep(t)), i.pos);
                     }
                 }
-                if es_intlit(&el) {
-                    el = Some(ty("I64"));
+                // `[4, n]`: con otro que sí dice su tipo, un número escrito es `I64`, o `U64` si no cabe.
+                if es_intlit(&el) && let Some(otro) = ts.iter().find(|t| t.is_some() && !es_intlit(t)) {
+                    let u64_ = ty("U64");
+                    el = Some(if self.base_of(otro) == Some(u64_.clone()) { u64_ } else { ty("I64") });
                 }
                 Some(ty_args("List", vec![el]))
             }
@@ -426,11 +428,15 @@ impl<'a> Comprobador<'a> {
     }
 
     fn x_bin(&mut self, op: &str, izq: &Expr, der: &Expr, pos: Pos) -> T {
-        let lt = fijar_dentro(self.expr(izq, false, false));
+        let lt = self.expr(izq, false, false);
         let n = self.ctx().miradas.len();
         self.mira_valor(izq, &lt);
-        let rt = fijar_dentro(self.expr(der, false, false));
+        let rt = self.expr(der, false, false);
         self.ctx().miradas.truncate(n);
+        // `[1] + [2]` sigue sin decir de qué son sus números.
+        let escritas = op == "+" && crate::tipado::es_lista_escrita(izq) && crate::tipado::es_lista_escrita(der);
+        let abierta = (escritas && sin_fijar(&lt) && sin_fijar(&rt)).then(|| fundir(&lt, &rt));
+        let (lt, rt) = (fijar_dentro(lt), fijar_dentro(rt));
         if op == "and" || op == "or" {
             let w = format!("'{op}'");
             self.expect_type(&bool_t(), &lt, izq.pos, &w);
@@ -438,7 +444,8 @@ impl<'a> Comprobador<'a> {
             return bool_t();
         }
         if op == "+" && (es_lista(&self.base_of(&lt)) || es_lista(&self.base_of(&rt))) {
-            return self.junta_listas((izq, &lt), (der, &rt), pos);
+            let t = self.junta_listas((izq, &lt), (der, &rt), pos);
+            return abierta.unwrap_or(t);
         }
         // Dos valores de un mismo `T: Ord` se comparan; el resto de tipos se mira debajo.
         if self.es_num(&lt) || self.es_num(&rt) {
@@ -541,7 +548,7 @@ impl<'a> Comprobador<'a> {
             && self.enums.contains_key(b) && self.lookup(b).is_none() {
                 return self.enum_ctor(b, nombre, &[], pos);
             }
-        let t = self.expr(base, false, false);
+        let t = fijar_dentro(self.expr(base, false, false));
         self.campo_de(&t, nombre, pos)
     }
 
@@ -789,10 +796,7 @@ impl<'a> Comprobador<'a> {
                 self.err("E0701", "aridad", format!("{name} lleva un valor"), pos);
                 return None;
             }
-            let mut t = self.expr(&args[0].expr, true, false);
-            if es_intlit(&t) {
-                t = Some(ty("I64"));
-            }
+            let t = self.expr(&args[0].expr, true, false);
             if Self::has_key(&t) {
                 self.key_hidden(args[0].pos);
             }

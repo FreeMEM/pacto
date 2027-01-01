@@ -62,7 +62,13 @@ impl fmt::Display for Ty {
         if self.args.is_empty() {
             return write!(f, "{}", self.name);
         }
-        let a: Vec<String> = self.args.iter().map(|a| a.as_ref().map(|x| x.to_string()).unwrap_or("?".into())).collect();
+        // Dentro de otro tipo, un número escrito es el que será si nada dice otro: `[1, 2]` es una `List[I64]`.
+        let a: Vec<String> = self.args.iter().map(|a| match a {
+            None => "?".into(),
+            Some(x) if x.name == "IntLit" => "I64".into(),
+            Some(x) if x.name == "FloatLit" => "F64".into(),
+            Some(x) => x.to_string(),
+        }).collect();
         write!(f, "{}[{}]", self.name, a.join(", "))
     }
 }
