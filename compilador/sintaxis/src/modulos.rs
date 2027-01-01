@@ -474,7 +474,7 @@ impl Resolver<'_> {
         for s in &mut b.stmts {
             match s {
                 Stmt::Let { nombre, ann, valor, pos, .. } => {
-                    if let Some(t) = ann {
+                    if let Some(t) = ann.get_mut() {
                         self.tipo(t);
                     }
                     self.expr(valor);

@@ -1,6 +1,7 @@
 //! Tipos estáticos y las tablas del sistema (`pacto/tipos.py`).
 
 use pacto_sintaxis::ast::Tipo;
+use pacto_sintaxis::Pos;
 use std::fmt;
 
 /// Cuántos elementos puede llevar un `Array`. Al cambiarlo, también en `propio/base.pacto` y `propio/constantes.pacto`.
@@ -82,6 +83,16 @@ impl fmt::Display for Ty {
 
 pub fn from_node(n: &Tipo) -> Ty {
     Ty { name: n.nombre.clone(), args: n.args.iter().map(|a| Some(from_node(a))).collect() }
+}
+
+/// Lo contrario, de un tipo que se sabe entero.
+pub fn a_nodo(t: &Ty, pos: Pos) -> Tipo {
+    Tipo { nombre: t.name.clone(), args: t.args.iter().flatten().map(|a| a_nodo(a, pos)).collect(), pos }
+}
+
+/// Si queda algo por saber, también dentro: lo que lleva un `[]` o un `None`.
+pub fn le_falta(t: &T) -> bool {
+    t.as_ref().is_none_or(|x| x.args.iter().any(le_falta))
 }
 
 /// `repr` de un tipo que puede ser desconocido.

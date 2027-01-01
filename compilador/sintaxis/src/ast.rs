@@ -2,7 +2,7 @@
 //! porque los diagnósticos y la traza la citan.
 
 use crate::Pos;
-use std::sync::Arc;
+use std::sync::{Arc, OnceLock};
 
 #[derive(Debug, Clone)]
 pub struct Programa {
@@ -265,7 +265,8 @@ pub struct CampoAbierto {
 
 #[derive(Debug, Clone)]
 pub enum Stmt {
-    Let { nombre: String, mutable: bool, ann: Option<Tipo>, valor: Expr, pos: Pos },
+    /// `ann`: su tipo, si está escrito. De un `let mut l = [];` lo pone `pacto_comprobar`, por lo primero que lo dice.
+    Let { nombre: String, mutable: bool, ann: OnceLock<Tipo>, valor: Expr, pos: Pos },
     /// `let v = mut lugar;`: hasta que acaba el bloque, `v` es ese lugar, y se puede cambiar.
     Alias { nombre: String, lugar: Expr, pos: Pos },
     /// `let Par { primero, segundo: b } = p;`: abre un registro y se queda con todos sus campos.

@@ -158,7 +158,12 @@ impl<'a> Comprobador<'a> {
             ExprK::Bool(_) => bool_t(),
             ExprK::Unit => Some(ty("()")),
             ExprK::Extremo => Some(ty("U64")),
-            ExprK::Var(n) => self.x_var(n, e.pos, consume, returning),
+            ExprK::Var(n) => {
+                if let Some(t) = self.ctx().esperan.remove(&(std::ptr::from_ref(e) as usize)) {
+                    self.aprende(e, &t, true);
+                }
+                self.x_var(n, e.pos, consume, returning)
+            }
             ExprK::Cte { tipo, .. } => {
                 let t = Some(from_node(tipo));
                 if consume && e.es_fija() && !e.es_sin_datos() && !self.ctx().constante && !self.is_copy(&t) {
@@ -570,9 +575,16 @@ impl<'a> Comprobador<'a> {
         if ["==", "!=", "<", "<=", ">", ">="].contains(&op) {
             self.niega_la_cuenta(izq, op);
             self.se_espera(der, &lt);
+        } else if op == "+" && self.es_de_otro(izq) {
+            // Dos listas que se juntan son de lo mismo.
+            self.se_espera(der, &lt);
         }
         let rt = self.expr(der, entrega, false);
         self.ctx().miradas.truncate(n);
+        self.aprende(izq, &rt, op == "+" && self.es_de_otro(der));
+        if op == "+" {
+            self.aprende(der, &lt, false);
+        }
         // `[1] + [2]` sigue sin decir de qué son sus números.
         let escritas = op == "+" && crate::tipado::es_lista_escrita(izq) && crate::tipado::es_lista_escrita(der);
         let abierta = (escritas && sin_fijar(&lt) && sin_fijar(&rt)).then(|| fundir(&lt, &rt));
@@ -1104,6 +1116,10 @@ impl<'a> Comprobador<'a> {
             ats.push(self.expr(&a.expr, false, false));
         }
         self.ctx().miradas.truncate(n);
+        if let (Some(a), Some(at)) = (args.first(), ats.first()) {
+            self.aprende(recv, at, false);
+            self.aprende(&a.expr, rt, false);
+        }
         let bt = self.base_of(rt);
         let b = bt.as_ref()?;
         if es_intlit(&bt) || es_floatlit(&bt) {
@@ -1297,11 +1313,13 @@ impl<'a> Comprobador<'a> {
                     let t = self.expr(&a.expr, false, false);
                     self.mira_valor(&a.expr, &t);
                     if let Some(pide) = recibe_llave(&kd, nombre, i) {
+                        self.aprende(&a.expr, &Some(pide.clone()), true);
                         self.expect_type(&Some(pide), &t, a.pos, &format!("argumento de '{nombre}'"));
                         continue;
                     }
                     if nombre == "write_bytes" && i == 1 {
                         let bytes = Some(ty_args("List", vec![Some(ty("U8"))]));
+                        self.aprende(&a.expr, &bytes, true);
                         if t.is_some() && !self.compatible(&bytes, &t) {
                             self.err("E0707", "tipos_incompatibles", format!("'write_bytes' escribe una List[U8] y llega {}", rep(&t)), a.pos);
                         }
@@ -1309,6 +1327,7 @@ impl<'a> Comprobador<'a> {
                     }
                     if matches!(nombre, "run" | "run_with") && i == 1 {
                         let textos = Some(ty_args("List", vec![Some(ty("Text"))]));
+                        self.aprende(&a.expr, &textos, true);
                         if t.is_some() && !self.compatible(&textos, &t) {
                             self.err("E0707", "tipos_incompatibles", format!("'{nombre}' recibe las opciones en una List[Text] y llega {}", rep(&t)), a.pos);
                         }
@@ -1354,8 +1373,12 @@ impl<'a> Comprobador<'a> {
                 self.err_con("E0707", "tipos_incompatibles", format!("{b} no tiene el método '{nombre}'"), pos, self.otro_metodo(&bt, nombre, pos));
             }
         if let Some(de) = match nombre { "utf8" => Some("U8"), "join" => Some("Text"), _ => None }
-            && bt.as_ref().is_some_and(|b| b.name == "List") && !self.compatible(&Some(ty_args("List", vec![Some(ty(de))])), &bt) {
-            self.err("E0707", "tipos_incompatibles", format!("'{nombre}' es de List[{de}] y esto es {}", rep(&bt)), pos);
+            && bt.as_ref().is_some_and(|b| b.name == "List") {
+            let suya = Some(ty_args("List", vec![Some(ty(de))]));
+            self.aprende(recv, &suya, true);
+            if !self.compatible(&suya, &bt) {
+                self.err("E0707", "tipos_incompatibles", format!("'{nombre}' es de List[{de}] y esto es {}", rep(&bt)), pos);
+            }
         }
         if args.len() != arity && nombre != COMO {
             self.err("E0701", "aridad", format!("'{nombre}' recibe {arity} argumento(s)"), pos);
@@ -1400,6 +1423,9 @@ impl<'a> Comprobador<'a> {
         if nombre == COMO {
             self.mira_como(&bt, args, &ats);
         }
+        if let Some(t) = mete.and_then(|k| ats.get(k)) {
+            self.aprende(recv, &Some(ty_args("List", vec![t.clone()])), false);
+        }
         for (k, at) in ats.iter().enumerate().take(if ajeno { 0 } else { arity }) {
             let Some(b) = &bt else { break };
             let el = b.args.first().cloned();
@@ -1419,11 +1445,15 @@ impl<'a> Comprobador<'a> {
                 _ => (None, ""),
             };
             if let Some(t) = espera {
+                let habia = self.errores.len();
                 if nombre == "push" && let Some(como) = self.una_lista_entera(&t, at) {
                     self.otro_tipo_llega(&t, at, args[k].pos, que, como);
                     continue;
                 }
                 self.expect_type(&t, at, args[k].pos, que);
+                if mete == Some(k) {
+                    self.de_donde_sale(recv, habia, &bt);
+                }
                 self.literales(&args[k].expr, &t, false);
             }
         }

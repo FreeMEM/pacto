@@ -1,0 +1,96 @@
+module sin_tipo level 1
+
+// El tipo de lo que nace vacío lo dice lo que se hace con ello.
+
+type Par[A, B] {
+    unos: List[A],
+    otro: Option[B],
+}
+
+type Caja {
+    bytes: List[U8],
+    tope: Option[U32],
+}
+
+fn vacio[A, B]() -> Par[A, B] { Par { unos: [], otro: None } }
+
+/// Lo primero que se mete.
+fn unicos(l: ref List[U8]) -> U64 effects { alloc } {
+    let mut van = [];
+    for x in l { if x not in van { van.push(x); } }
+    van.len()
+}
+
+/// Lo que devuelve la función manda sobre lo que se mete.
+fn mitades(l: ref List[U32]) -> List[U8] effects { alloc } {
+    let mut van = [];
+    for x in l { van.push(x / 2); }
+    van
+}
+
+fn repetido(l: ref List[U8]) -> Option[U8] {
+    let mut antes = None;
+    for x in l {
+        if antes == Some(x) { return antes; }
+        antes = Some(x);
+    }
+    None
+}
+
+/// La de dentro sale de la de fuera, que se sabe antes.
+fn filas(n: U64) -> List[List[F32]] effects { alloc } {
+    let mut l = [];
+    for k in 0..n {
+        let mut fila = [];
+        for j in 0..k { fila.push(j.to_f32() * 0.5); }
+        l.push(fila);
+    }
+    l
+}
+
+fn caja(n: U32) -> Caja effects { alloc } {
+    let mut bytes = [];
+    let mut tope = None;
+    for k in 0..n {
+        bytes.push(k);
+        if k > 1 { tope = Some(k); }
+    }
+    Caja { bytes, tope }
+}
+
+fn igual[T](x: T) -> List[T] effects { alloc } {
+    let mut l = [];
+    l.push(x);
+    l
+}
+
+fn main(out: Key[Console]) effects { console.print, alloc } {
+    out.print(f"{unicos(ref [3, 4, 3, 5, 4])} {mitades(ref [9, 500])} {repetido(ref [1, 2, 2])} {repetido(ref [1])}");
+    out.print(f"{filas(4)} {caja(4)} {igual("a")} {igual(2.5)}");
+    // Un número escrito no lo decide si hay otra cosa.
+    let n: U16 = 7;
+    let mut son = [];
+    son.push(0);
+    son.push(n);
+    son += [65535];
+    out.print(f"{son} {son[2].wrap_u8()}");
+    let mut solos = [];
+    solos.push(0);
+    solos[0] = -5;
+    let mut reales = [];
+    reales.insert(0, 1.5);
+    out.print(f"{solos} {reales}");
+    // Lo dice lo de dentro, un campo, un método o a quién se presta.
+    let mut cajas = [];
+    for _ in 0..3 { cajas.push([]); }
+    cajas[1].push("x");
+    let mut p = vacio();
+    p.unos.push("a");
+    p.otro = Some(n);
+    let mut letras = [];
+    for k in 0..3 { letras.push(65 + k); }
+    out.print(f"{cajas} {p} {letras.utf8()}");
+    let mut alto = None;
+    for x in [2.5, 7.0, 1.0] { alto = Some(alto.unwrap_or(x).max(x)); }
+    out.print(f"{alto}");
+}

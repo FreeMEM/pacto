@@ -39,6 +39,12 @@ pub type Var {
     dentro: Bool,
     /// La liga un patrón, de algo propio: si se entrega, ese brazo se queda lo que se mira. Cuál es, en `abiertos`.
     saca: Option[U64],
+    /// Su `let`, si no dice todo su tipo: `let mut l = [];`. Lo dice lo que se hace con ella (`genericos.aprende`). Si no, 0.
+    por_saber: U32,
+    /// El que dice su `let`.
+    nace: U32,
+    /// Su tipo se ha sabido así.
+    sabido: Bool,
 }
 
 /// Un brazo de un `match` sobre algo propio, mientras se comprueba.
@@ -186,7 +192,8 @@ pub type Comprobador {
     cosas: List[U32],
     /// Por cada nombre, la declaración que se queda con él, o 0.
     decl: List[U32],
-    /// Por cada nodo, el tipo que está escrito en él, o 0 si no se ha mirado. En una lista escrita, el `Array` que es, o 0.
+    /// Por cada nodo, el tipo que está escrito en él, o 0 si no se ha mirado. En una lista escrita, el `Array` que es, o 0. En
+    /// un `let` que no lo dice, el que se ha sabido; y en una variable, mientras no se llega a ella, el del sitio al que va.
     tipo_de: List[U32],
     /// La primera ficha de cada fichero, y los que tienen un bloque extern con algo.
     empieza: List[U64],
@@ -203,6 +210,18 @@ pub type Comprobador {
     d: Donde,
     /// Al probar una función sin una de sus copias, los errores que había: con uno más, ya no hace falta seguir.
     tope: Option[U64],
+    /// Si en esta pasada se ha sabido el tipo de algún `let`: la función se mira otra vez, con él puesto.
+    aprendido: Bool,
+    /// Los que solo dice lo que se mete en ella, que valen si en la pasada no se sabe otro: puede decir también el de estos. Y
+    /// los que solo dice un número escrito, que valen si tampoco hay de esos.
+    metidos: List[Sabido],
+    de_numeros: List[Sabido],
+}
+
+/// El tipo de un `let` que no lo dice.
+pub type Sabido {
+    nodo: U32,
+    tipo: U32,
 }
 
 /// De qué fichero es una ficha.

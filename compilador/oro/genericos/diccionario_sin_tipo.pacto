@@ -1,0 +1,23 @@
+module compilador.oro.genericos.diccionario_sin_tipo level 1
+
+use bibliotecas.dic
+
+// Lo que lleva un diccionario que nace vacío lo dice lo que se guarda en él.
+
+fn cuenta(t: ref Text) -> dic.Dic[Text, U16] effects { alloc } {
+    let mut van = dic.nuevo();
+    for p in t.split(" ") {
+        let i = dic.mete(mut van, p.copy(), 0);
+        van.valores[i] += 1;
+    }
+    van
+}
+
+fn main(out: Key[Console]) effects { console.print, alloc } {
+    let mut edades = dic.nuevo();
+    dic.pon(mut edades, "Ana", 31);
+    dic.pon(mut edades, "Luis", 40);
+    out.print(f"{dic.da(ref edades, ref "Luis")} {edades.claves}");
+    let van = cuenta(ref "a b a c a");
+    for i, p in van.claves { out.print(f"{p}: {van.valores[i]}"); }
+}

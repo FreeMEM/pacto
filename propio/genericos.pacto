@@ -10,6 +10,7 @@ use propio.nombres
 use propio.tipos
 use propio.base.{
     Comprobador,
+    Sabido,
     base_de,
     campos_de,
     con_puntos,
@@ -31,6 +32,7 @@ use propio.base.{
     mal_con,
     mismo,
     nombre_de,
+    nombre_del_dato,
     nombre_en,
     params_de,
     params_del_tipo,
@@ -333,6 +335,7 @@ pub fn espera_generico(
     que: Text,
 ) effects { alloc } {
     let quiere = tipos.sustituye(mut c.t, pide, ref params, ref son);
+    aprende(mut c, valor, quiere, false);
     if encaja(mut c, pide, llega, ref params, ref son) {
         let es_t = nombra_alguno(ref c, pide, ref params);
         literales(mut c, valor, quiere, es_t);
@@ -370,12 +373,121 @@ pub fn literales(c: mut Comprobador, n: U32, t: U32, dentro: Bool) effects { all
     }
 }
 
+/// `n` tiene que ser un `t`, o pasa a serlo. Si es una variable que no dice todo su tipo, es lo que le falta. `manda`: es lo que
+/// pide el sitio al que va entera, y vale más que lo que se mete en ella. De lo mismo, manda lo primero; un número escrito, solo
+/// si no hay otra cosa, y entonces es un I64 o un F64.
+pub fn aprende(c: mut Comprobador, n: U32, t: U32, manda: Bool) effects { alloc } {
+    if forma(ref c, n) == Forma.Indice {
+        let lista = tipos.tipo(mut c.t, c.t.s.lista, ref [t]);
+        return aprende(mut c, hijo(ref c, n, 0), lista, manda);
+    }
+    if forma(ref c, n) == Forma.Miembro {
+        let suyo = por_su_campo(mut c, n, t);
+        return aprende(mut c, hijo(ref c, n, 0), suyo, manda);
+    }
+    if forma(ref c, n) != Forma.Variable or c.tope.is_some() { return; }
+    let x = nombre_de(mut c, n);
+    let Some(v) = first(v for v in c.d.vivas reversed if c.d.vars[v].nombre == x) else { return; };
+    let nodo = c.d.vars[v].por_saber;
+    if nodo == 0 or c.tipo_de[nodo] != 0 { return; }
+    let era = c.d.vars[v].tipo;
+    let b = base_de(mut c, t);
+    let manda = manda and not le_falta(ref c, b) and not tipos.sin_fijar(ref c.t, b);
+    let ahora = completa(mut c, if manda { c.d.vars[v].nace } else { era }, b);
+    if ahora == era and not manda { return; }
+    c.d.vars[v].tipo = ahora;
+    if le_falta(ref c, ahora) { return; }
+    let tipo = tipos.fija(mut c.t, ahora);
+    if manda {
+        c.tipo_de[nodo] = tipo;
+        c.aprendido = true;
+    } else if tipos.sin_fijar(ref c.t, ahora) {
+        c.de_numeros.push(Sabido { nodo, tipo });
+    } else {
+        c.metidos.push(Sabido { nodo, tipo });
+    }
+}
+
+/// Lo que dice el campo `n` del tipo de una variable que lo lleva: con un `Text` en `p.a`, `p` es un `Par[Text, ?]`. 0 si nada.
+fn por_su_campo(c: mut Comprobador, n: U32, t: U32) -> U32 effects { alloc } {
+    let de = hijo(ref c, n, 0);
+    if forma(ref c, de) != Forma.Variable { return 0; }
+    let x = nombre_de(mut c, de);
+    let Some(v) = first(v for v in c.d.vivas reversed if c.d.vars[v].nombre == x) else { return 0; };
+    let suyo = c.d.vars[v].tipo;
+    if c.d.vars[v].por_saber == 0 or suyo == 0 { return 0; }
+    let tipo = tipos.nombre(ref c.t, suyo);
+    if not es_forma(ref c, tipo, Forma.Registro) { return 0; }
+    let cual = nombre_del_dato(mut c, n);
+    for y in campos_de(ref c, declarada(ref c, tipo)) {
+        if nombre_de(mut c, y) != cual { continue; }
+        let params = params_del_tipo(mut c, tipo);
+        let mut son = sin_saber(ref params);
+        let pide = tipo_en(mut c, hijo(ref c, y, 0));
+        casa(mut c, pide, t, ref params, mut son);
+        return tipos.tipo(mut c.t, tipo, ref son);
+    }
+    0
+}
+
+/// Si lo que dice `n` de su tipo no depende de una variable que aún no lo dice entero, ni es una lista escrita ahí.
+pub fn es_de_otro(c: mut Comprobador, n: U32) -> Bool effects { alloc } {
+    match forma(ref c, n) {
+        Forma.Llamada => true,
+        Forma.Variable | Forma.Miembro | Forma.Indice => {
+            let mut x = n;
+            while forma(ref c, x) in [Forma.Miembro, Forma.Indice] { x = hijo(ref c, x, 0); }
+            if forma(ref c, x) != Forma.Variable { return true; }
+            let suyo = nombre_de(mut c, x);
+            match first(v for v in c.d.vivas reversed if c.d.vars[v].nombre == suyo) {
+                Some(v) => c.d.vars[v].por_saber == 0,
+                None => true,
+            }
+        },
+        _ => false,
+    }
+}
+
+/// Si queda algo por saber de un tipo, también dentro: lo que lleva un `[]` o un `None`.
+pub fn le_falta(c: ref Comprobador, t: U32) -> Bool {
+    t == 0 or any(le_falta(ref c, tipos.arg(ref c.t, t, k)) for k in 0..tipos.cuantos(ref c.t, t))
+}
+
+/// Pone en lo que falta de `a` lo que dice `b`. Lo que ya se sabe no cambia; lo que solo es un número escrito, sí.
+fn completa(c: mut Comprobador, a: U32, b: U32) -> U32 effects { alloc } {
+    if a == 0 or b == 0 { return if a == 0 { b } else { a }; }
+    if tipos.es_literal(ref c.t, a) and vale_por(mut c, b, a) { return b; }
+    let n = tipos.nombre(ref c.t, a);
+    let hay = tipos.cuantos(ref c.t, a);
+    if n != tipos.nombre(ref c.t, b) or hay != tipos.cuantos(ref c.t, b) { return a; }
+    let mut args: List[U32] = [];
+    for k in 0..hay {
+        let x = tipos.arg(ref c.t, a, k);
+        let y = tipos.arg(ref c.t, b, k);
+        args.push(completa(mut c, x, y));
+    }
+    tipos.tipo(mut c.t, n, ref args)
+}
+
+/// Si al último error, de lo que se guarda en `n`, le hace falta decir de dónde sale su tipo. `habia`: cuántos había antes.
+pub fn de_donde_sale(c: mut Comprobador, n: U32, habia: U64, pide: U32) effects { alloc } {
+    if forma(ref c, n) != Forma.Variable or c.errores.len() == habia { return; }
+    let x = nombre_de(mut c, n);
+    let Some(v) = first(v for v in c.d.vivas reversed if c.d.vars[v].nombre == x) else { return; };
+    if not c.d.vars[v].sabido { return; }
+    let como = tipos.escribe(ref c.t, pide);
+    let dice = f"'{texto(ref c, x)}' es {como} por cómo se usa: si es otra cosa, escribe su tipo en el let";
+    c.errores[-1].arreglos += arregla("escribir_tipo", dice);
+}
+
 /// Apunta qué listas escritas dentro de `n` van donde se espera un `Array`: no son una `List`, y no reservan memoria. Se llama
 /// antes de comprobar `n`, con el tipo del sitio al que va.
 pub fn se_espera(c: mut Comprobador, n: U32, t: U32) effects { alloc } {
     let b = base_de(mut c, t);
     if n == 0 or b == 0 { return; }
     match forma(ref c, n) {
+        // Lo último de un bloque se espera antes de llegar a los `let` que lleva.
+        Forma.Variable => c.tipo_de[n] = t,
         Forma.Si => {
             let si = vale(ref c, hijo(ref c, n, 1));
             let no = hijo(ref c, n, 2);

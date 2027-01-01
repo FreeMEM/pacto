@@ -894,6 +894,8 @@ struct Tipador<'p> {
     olds: Vec<(u32, TExpr)>,
     /// Los `if` y `match` cuyo valor no se usa.
     descartados: HashSet<Pos>,
+    /// El `let` sin tipo que se mira: dónde está lo que vale, y cómo empieza, para decir cómo se le pone.
+    nace: Option<(Pos, String)>,
     /// Los brazos abiertos de un `match` sobre algo propio, y si se lo quedan: uno se lo queda si entrega algo de lo que liga.
     /// Las variables que ligan, cada una con su brazo.
     abiertos: Vec<bool>,
@@ -1156,7 +1158,7 @@ impl<'p> Tipador<'p> {
         if pat.args.is_empty() {
             if params.iter().any(|p| p.0 == pat.nombre) && *t != TN::Never {
                 let nuevo = match sol.get(&pat.nombre) {
-                    Some(v) if !v.tiene_desconocido() || t.tiene_desconocido() => return,
+                    Some(v) if !v.tiene_desconocido() || *v != TN::Desconocido && t.tiene_desconocido() => return,
                     _ => t.clone(),
                 };
                 sol.insert(pat.nombre.clone(), nuevo);
@@ -1431,7 +1433,12 @@ impl<'p> Tipador<'p> {
     }
 
     /// En una copia de una genérica, el mensaje dice también qué es cada parámetro del que habla.
-    fn e0901(&mut self, pos: Pos, mut msg: String) {
+    fn e0901(&mut self, pos: Pos, msg: String) {
+        self.sin_tipo(pos, msg, "Tipo");
+    }
+
+    /// `tipo`: lo que se sabe de él.
+    fn sin_tipo(&mut self, pos: Pos, mut msg: String, tipo: &str) {
         let son: Vec<String> = self.params.iter().filter_map(|p| {
             let t = self.sub.get(p).filter(|t| !matches!(t, TN::Tam(_)))?.nombre();
             msg.contains(&t).then(|| format!("{p} es {t}"))
@@ -1439,7 +1446,11 @@ impl<'p> Tipador<'p> {
         if !son.is_empty() {
             msg += &format!(" (aquí, {})", son.join(" y "));
         }
-        let arreglo = Arreglo::nuevo("anotar_tipo", "escribe el tipo: let nombre: Tipo = ...");
+        let como = match &self.nace {
+            Some((p, suyo)) if *p == pos => format!("escribe el tipo: let {suyo}: {} = …;", tipo.replace('?', "…")),
+            _ => "escribe el tipo: let nombre: Tipo = ...".into(),
+        };
+        let arreglo = Arreglo::nuevo("anotar_tipo", como);
         self.mal(Diag::nuevo("E0901", "tipo_sin_resolver", msg, pos).con(vec![arreglo]));
     }
 
@@ -1591,7 +1602,8 @@ impl<'p> Tipador<'p> {
         if t.ty.tiene_desconocido() {
             // Una vez, donde empieza: si es por algo de dentro, ya se ha dicho; si es una variable, al darle valor.
             if self.fallos == 0 || self.fallos == antes && !matches!(t.k, TK::Local(..)) {
-                self.e0901(e.pos, format!("no sé de qué tipo es esta expresión ({}): anótalo", t.ty.nombre()));
+                let tipo = t.ty.nombre();
+                self.sin_tipo(e.pos, format!("no sé de qué tipo es esta expresión ({tipo}): anótalo"), &tipo);
             } else {
                 self.fallos += 1;
             }
@@ -2160,7 +2172,7 @@ impl<'p> Tipador<'p> {
             let sol = self.con_huecos(&f.tipos, &sol);
             let ret = self.tn_con(&f.ret, &sol);
             if let Some((p, _)) = f.tipos.iter().find(|p| sol[&p.0].tiene_desconocido()) {
-                self.e0901(pos, format!("no sé qué es '{p}' en esta llamada a '{name}': anótalo"));
+                self.sin_tipo(pos, format!("no sé qué es '{p}' en esta llamada a '{name}': anótalo"), &ret.nombre());
             }
             let n = self.pedir_copia(f, sol, pos);
             let v = xs.into_iter().zip(&f.params).map(|(e, p)| TArg { modo: p.modo, e }).collect();
@@ -2635,12 +2647,15 @@ impl<'p> Tipador<'p> {
         match s {
             Stmt::Alias { .. } => unreachable!("lo hace `bloque`"),
             Stmt::Let { nombre, mutable, ann, valor, pos } => {
-                let at = ann.as_ref().map(|a| self.tn(a));
+                let at = ann.get().map(|a| self.tn(a));
                 // `let y = x`, con una `x` que se puede sacar de un `match`, la mira. Solo la saca si `y` va a cambiar.
                 let mirada = if let ExprK::Var(n) = &valor.k { self.buscar(n) } else { None }
                     .filter(|id| !*mutable || self.base(&self.locales[*id].ty) == TN::Text)
                     .and_then(|id| self.sacan.remove_entry(&id));
+                let suyo = at.is_none().then(|| (valor.pos, format!("{}{nombre}", if *mutable { "mut " } else { "" })));
+                let de_fuera = std::mem::replace(&mut self.nace, suyo);
                 let v = self.expr(valor, at.as_ref(), true, false);
+                self.nace = de_fuera;
                 self.sacan.extend(mirada);
                 let (v, ty) = match at {
                     Some(t) => (self.coercer(v, &t, *pos), t),
@@ -2838,6 +2853,7 @@ pub fn tipar(p: &Programa) -> Result<TPrograma, Vec<Diag>> {
         otros: HashMap::new(),
         con_num: false,
         descartados: HashSet::new(),
+        nace: None,
         abiertos: vec![],
         sacan: HashMap::new(),
         fijas: vec![],

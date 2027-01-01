@@ -151,7 +151,7 @@ impl Vuelca {
         match s {
             Stmt::Let { nombre, mutable, ann, valor, pos } => {
                 self.en(prof, *pos, format!("let {}{nombre}", if *mutable { "mut " } else { "" }));
-                if let Some(t) = ann {
+                if let Some(t) = ann.get() {
                     self.tipo(p, t);
                 }
                 self.expr(p, valor);

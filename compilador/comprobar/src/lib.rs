@@ -69,6 +69,12 @@ pub(crate) struct Var {
     pub dentro: bool,
     /// La liga un patrón, de algo propio: si se entrega, ese brazo se queda lo que se mira. Cuál es, en `abiertos`.
     pub saca: Option<usize>,
+    /// Su `let`, si no dice todo su tipo: `let mut l = [];`. Lo dice lo que se hace con ella (`aprende`).
+    pub por_saber: Option<Pos>,
+    /// El que dice su `let`.
+    pub nace: T,
+    /// Su tipo se ha sabido así.
+    pub sabido: bool,
 }
 
 /// Un brazo de un `match` sobre algo propio, mientras se comprueba.
@@ -147,6 +153,8 @@ pub(crate) struct FnCtx {
     pub miran: HashMap<Pos, Vec<u64>>,
     /// Las listas escritas que son un `Array` (`se_espera`), por dónde están en el árbol.
     pub arrays: HashMap<usize, Ty>,
+    /// Lo mismo, de las variables que aún no están o de las que no se sabe todo el tipo: el del sitio al que van.
+    pub esperan: HashMap<usize, T>,
     pub in_contract: bool,
     /// En un `ensures`, fuera de `old(...)`: lo que se lee ahí se mira al salir.
     pub al_salir: bool,
@@ -206,6 +214,7 @@ impl FnCtx {
             cambiadas: vec![],
             miran: HashMap::new(),
             arrays: HashMap::new(),
+            esperan: HashMap::new(),
             in_contract: false,
             al_salir: false,
             lee_al_salir: vec![],
@@ -255,6 +264,14 @@ pub(crate) struct Comprobador<'a> {
     pub ctx: Option<FnCtx>,
     /// Al probar una función sin una de sus copias, los errores que había: con uno más, ya no hace falta seguir.
     pub tope: Option<usize>,
+    /// Los tipos que se han sabido por lo que se hace con cada variable, por el sitio de su `let`.
+    pub sabidos: HashMap<Pos, Ty>,
+    /// Si en esta pasada se ha sabido alguno: la función se mira otra vez, con él puesto.
+    aprendido: bool,
+    /// Los que solo dice lo que se mete en ella, que valen si en la pasada no se sabe otro: puede decir también el de estos. Y
+    /// los que solo dice un número escrito, que valen si tampoco hay de esos.
+    metidos: HashMap<Pos, Ty>,
+    de_numeros: HashMap<Pos, Ty>,
     uids: u64,
 }
 
@@ -279,6 +296,10 @@ impl<'a> Comprobador<'a> {
             genericos: HashMap::new(),
             tipos: &[],
             descartados: HashSet::new(),
+            sabidos: HashMap::new(),
+            aprendido: false,
+            metidos: HashMap::new(),
+            de_numeros: HashMap::new(),
             se_copian: &[],
             se_ordenan: &[],
             numeros: &[],
@@ -314,7 +335,7 @@ impl<'a> Comprobador<'a> {
 
     pub(crate) fn nueva_var(&mut self, name: &str, mutable: bool, mode: Modo, ty: T) -> Var {
         self.uids += 1;
-        Var { name: name.into(), mutable, mode, ty, uid: self.uids, vista: false, puntero: false, origenes: vec![], sitios: vec![], dentro: false, saca: None }
+        Var { name: name.into(), mutable, mode, ty, uid: self.uids, vista: false, puntero: false, origenes: vec![], sitios: vec![], dentro: false, saca: None, por_saber: None, nace: None, sabido: false }
     }
 
     /// Qué hacer para poder cambiar una variable: `si_no`, salvo si es un parámetro o si la liga un patrón.
@@ -665,6 +686,91 @@ impl<'a> Comprobador<'a> {
         c.scopes.last_mut().unwrap().insert(v.name.clone(), v);
     }
 
+    /// `e` tiene que ser un `t`, o pasa a serlo. Si es una variable que no dice todo su tipo, es lo que le falta. `manda`: es lo que
+    /// pide el sitio al que va entera, y vale más que lo que se mete en ella. De lo mismo, manda lo primero; un número escrito,
+    /// solo si no hay otra cosa, y entonces es un I64 o un F64.
+    pub(crate) fn aprende(&mut self, e: &Expr, t: &T, manda: bool) {
+        let n = match &e.k {
+            ExprK::Var(n) => n,
+            ExprK::Index { base, .. } => return self.aprende(base, &Some(ty_args("List", vec![t.clone()])), manda),
+            ExprK::Field { base, nombre } => {
+                let suyo = self.por_su_campo(base, nombre, t);
+                return self.aprende(base, &suyo, manda);
+            }
+            _ => return,
+        };
+        let Some(v) = self.lookup(n).filter(|_| self.tope.is_none()) else { return };
+        let Some(pos) = v.por_saber.filter(|p| !self.sabidos.contains_key(p)) else { return };
+        let t = self.base_of(t);
+        let manda = manda && !le_falta(&t) && !generico::sin_fijar(&t);
+        let ahora = self.completa(if manda { &v.nace } else { &v.ty }, &t);
+        if ahora == v.ty && !manda {
+            return;
+        }
+        if let Some(v) = self.ctx().scopes.iter_mut().rev().find_map(|s| s.get_mut(n)) {
+            v.ty = ahora.clone();
+        }
+        if le_falta(&ahora) {
+            return;
+        }
+        let de_numero = generico::sin_fijar(&ahora);
+        let Some(t) = generico::fijar(ahora) else { return };
+        if manda { &mut self.sabidos } else if de_numero { &mut self.de_numeros } else { &mut self.metidos }.insert(pos, t);
+        self.aprendido |= manda;
+    }
+
+    /// Lo que dice un campo del tipo de una variable que lo lleva: con un `Text` en `p.a`, `p` es un `Par[Text, ?]`.
+    fn por_su_campo(&self, base: &Expr, nombre: &str, t: &T) -> T {
+        let ExprK::Var(n) = &base.k else { return None };
+        let suyo = self.lookup(n).filter(|v| v.por_saber.is_some())?.ty?;
+        let campo = self.records.get(&suyo.name)?.campos.iter().find(|c| c.nombre == nombre)?;
+        let params = self.params_de(&suyo.name);
+        let mut sol = generico::Solucion::new();
+        self.casar(&Some(from_node(&campo.tipo)), t, params, &mut sol);
+        Some(ty_args(&suyo.name, params.iter().map(|p| sol.get(&p.0).cloned().flatten()).collect()))
+    }
+
+    /// Si lo que dice `e` de su tipo no depende de una variable que aún no lo dice entero, ni es una lista escrita ahí.
+    pub(crate) fn es_de_otro(&self, e: &Expr) -> bool {
+        let lugar = matches!(e.k, ExprK::Var(_) | ExprK::Field { .. } | ExprK::Index { .. });
+        lugar && Self::root_var(e).and_then(|n| self.lookup(n)).is_none_or(|v| v.por_saber.is_none()) || matches!(e.k, ExprK::Call { .. })
+    }
+
+    /// Pone en lo que falta de `a` lo que dice `b`. Lo que ya se sabe no cambia; lo que solo es un número escrito, sí.
+    fn completa(&self, a: &T, b: &T) -> T {
+        let (Some(x), Some(y)) = (a, b) else { return a.clone().or_else(|| b.clone()) };
+        if generico::es_lit(x) && self.compatible(b, a) {
+            return b.clone();
+        }
+        if x.name != y.name || x.args.len() != y.args.len() {
+            return a.clone();
+        }
+        Some(ty_args(&x.name, x.args.iter().zip(&y.args).map(|(a, b)| self.completa(a, b)).collect()))
+    }
+
+    /// Si al mirar la función, o la condición de un tipo, se ha sabido el tipo de alguna variable que no lo decía: hay que mirarla otra vez.
+    fn sabe_mas(&mut self) -> bool {
+        let (metidos, de_numeros) = (std::mem::take(&mut self.metidos), std::mem::take(&mut self.de_numeros));
+        if !std::mem::take(&mut self.aprendido) {
+            let suyos = if metidos.is_empty() { de_numeros } else { metidos };
+            if suyos.is_empty() {
+                return false;
+            }
+            self.sabidos.extend(suyos);
+        }
+        true
+    }
+
+    /// Si al último error, de lo que se guarda en `e`, le hace falta decir de dónde sale su tipo.
+    pub(crate) fn de_donde_sale(&mut self, e: &Expr, habia: usize, pide: &T) {
+        if let ExprK::Var(n) = &e.k
+            && self.errores.len() > habia && self.lookup(n).is_some_and(|v| v.sabido)
+            && let Some(d) = self.errores.last_mut()
+        {
+            d.arreglos.push(Arreglo::nuevo("escribir_tipo", format!("'{n}' es {} por cómo se usa: si es otra cosa, escribe su tipo en el let", rep(pide))));
+        }
+    }
+
     pub(crate) fn lookup(&self, name: &str) -> Option<Var> {
         self.ctx.as_ref()?.scopes.iter().rev().find_map(|s| s.get(name).cloned())
     }
@@ -765,6 +871,7 @@ impl<'a> Comprobador<'a> {
 
     /// `errores`: cuántos había antes de mirar esta función.
     pub(crate) fn check_cuerpo(&mut self, f: &Funcion, errores: usize) {
+        let antes = (self.errores.len(), self.avisos.len());
         self.check_type_node(&f.ret, f.pos, false, false);
         if Self::has_key(&Some(from_node(&f.ret))) {
             self.err_con("E0304", "llave_devuelta",
@@ -823,6 +930,13 @@ impl<'a> Comprobador<'a> {
         }
         self.ctx().entrega.clear();
         let (t, div) = if self.ctx().ret_region.is_some() { self.bloque_prestado(&f.cuerpo) } else { self.block(&f.cuerpo, true, true) };
+        if self.sabe_mas() {
+            // Como si estuviera escrito en su `let`.
+            self.errores.truncate(antes.0);
+            self.avisos.truncate(antes.1);
+            self.ctx = Some(FnCtx::new(&f.nombre, &f.efectos, from_node(&f.ret)));
+            return self.check_cuerpo(f, errores);
+        }
         self.ensures_entregado();
         if ret.as_ref().unwrap().name != "()" && !div && f.cuerpo.cola.is_none() {
             let sobra = matches!(f.cuerpo.stmts.last(), Some(Stmt::Expr { expr, .. }) if self.da_algo(expr));
@@ -892,6 +1006,7 @@ impl<'a> Comprobador<'a> {
     }
 
     fn check_pure_expr(&mut self, r: &Refinado) {
+        let antes = (self.errores.len(), self.avisos.len());
         self.ctx = Some(FnCtx::new(&format!("<predicado de {}>", r.nombre), &[], ty("()")));
         self.ctx().in_contract = true;
         let v = self.nueva_var("value", false, Modo::Own, Some(from_node(&r.base)));
@@ -899,6 +1014,11 @@ impl<'a> Comprobador<'a> {
         let t = self.expr(&r.pred, false, false);
         self.expect_type(&Some(ty("Bool")), &t, r.pred.pos, "la condición del tipo");
         self.ctx = None;
+        if self.sabe_mas() {
+            self.errores.truncate(antes.0);
+            self.avisos.truncate(antes.1);
+            self.check_pure_expr(r);
+        }
     }
 
     // --- bloques ---
@@ -935,7 +1055,11 @@ impl<'a> Comprobador<'a> {
                 let sale = *mutable && matches!(&valor.k, ExprK::Var(n) if self.lookup(n).is_some_and(|v| v.saca.is_some() && self.base_of(&v.ty).is_some_and(|b| b.name != "Text")));
                 let vista = if sale || valor.es_fija() { None } else { self.vista_de(valor) };
                 let antes = std::mem::replace(&mut self.ctx().ref_ok, matches!(valor.k, ExprK::Ref(_)));
-                let pide = ann.as_ref().map(from_node);
+                if let Some(t) = self.sabidos.get(pos) {
+                    ann.get_or_init(|| a_nodo(t, *pos));
+                }
+                let ann = ann.get();
+                let pide = ann.map(from_node);
                 let array = self.es_array(&pide);
                 self.se_espera(valor, &pide);
                 let t = match &valor.k {
@@ -948,7 +1072,9 @@ impl<'a> Comprobador<'a> {
                 self.ctx().ref_ok = antes;
                 let mut annt = None;
                 if let Some(a) = ann {
-                    self.check_type_node(a, *pos, false, false);
+                    if !self.sabidos.contains_key(pos) {
+                        self.check_type_node(a, *pos, false, false);
+                    }
                     annt = Some(from_node(a));
                     self.expect_type(&annt, &t, valor.pos, &format!("'{nombre}'"));
                     self.literales(valor, &annt, false);
@@ -959,6 +1085,9 @@ impl<'a> Comprobador<'a> {
                 }
                 let ty_var = if annt.is_some() { annt } else if es_intlit(&t) { Some(ty("I64")) } else if es_floatlit(&t) { Some(ty("F64")) } else { generico::fijar(t) };
                 let mut v = self.nueva_var(nombre, *mutable, Modo::Own, ty_var);
+                v.sabido = self.sabidos.contains_key(pos);
+                v.por_saber = Some(*pos).filter(|_| v.ty.is_some() && le_falta(&v.ty) && nombre != HAY);
+                v.nace = v.ty.clone();
                 if let Some(o) = vista {
                     v.vista = true;
                     v.puntero = self.es_puntero(valor, &v.ty);
@@ -1025,9 +1154,12 @@ impl<'a> Comprobador<'a> {
                 }
                 // Lo que había en el destino se tira.
                 self.puede_cerrar(&t, *pos);
+                self.aprende(destino, &t, false);
                 if let ExprK::Var(n) = &destino.k
                     && let Some(v) = self.lookup(n) {
+                        let habia = self.errores.len();
                         self.expect_type(&v.ty, &t, valor.pos, &format!("'{}'", v.name));
+                        self.de_donde_sale(destino, habia, &v.ty);
                         self.literales(valor, &v.ty, false);
                         self.ctx().moved.remove(&v.uid);
                     }
