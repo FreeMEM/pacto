@@ -28,6 +28,7 @@ pub const USO: &str = "Uso:
   pacto prueba  programa.pacto ... [--casos N] [--semilla N] [--rompe FICHERO.pacto]
   pacto fmt     [--root CARPETA] [--check | --ver] RUTA ...
   pacto mejora  [--ver] RUTA ...
+  pacto arregla [--ver] RUTA ...
   pacto enlazar BIBLIOTECA [--cabecera FICHERO.h ...] FUNCIÓN ...
   pacto --version
 
@@ -346,7 +347,7 @@ fn principal() -> ExitCode {
         return enlazar::enlazar(&argv);
     }
     // Solo están escritas en Pacto.
-    if argv.first().is_some_and(|a| a == "prueba" || a == "mejora") {
+    if argv.first().is_some_and(|a| ["prueba", "mejora", "arregla"].contains(&a.as_str())) {
         return propio::lanza(&argv);
     }
     if argv.first().is_some_and(|a| a == "fmt") {

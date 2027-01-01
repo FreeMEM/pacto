@@ -43,27 +43,31 @@ const METODOS: List[Text] = [
 /// Las funciones que no hay que declarar.
 const DE_SIEMPRE: List[Text] = ["any", "all", "count", "sum", "first", "max", "min", "Some", "Ok", "Err"];
 
-/// `Color.Rojo`, de `Rojo`, si es un caso de una enumeración de este fichero. `f`: dónde está escrito.
-fn su_caso(c: ref Comprobador, nombre: ref Text, f: U32) -> List[Arreglo] effects { alloc } {
+/// `Color.Rojo`, de `Rojo`, si es un caso de una enumeración de este fichero. Uno por cada una que lo tenga; si se sabe que es de
+/// `mira`, y es una de ellas, solo el suyo. `f`: dónde está escrito.
+fn su_caso(c: ref Comprobador, nombre: ref Text, mira: ref Text, f: U32) -> List[Arreglo] effects { alloc } {
+    let mut da: List[Arreglo] = [];
     for e in de_aqui(ref c, f, [Forma.Enumeracion]) {
         let dentro = hijo(ref c, e, 2);
         for k in 0..cuantos(ref c, dentro) {
             let v = hijo(ref c, dentro, k);
             if c.l.fichas[ficha(ref c, v)].texto != nombre { continue; }
-            let suya = corto(ref c.l.fichas[ficha(ref c, hijo(ref c, e, 0))].texto);
-            return arregla(
+            let entera = ref c.l.fichas[ficha(ref c, hijo(ref c, e, 0))].texto;
+            let suyo = arregla(
                 "poner_enumeracion",
-                f"es {suya}.{nombre}" + (if cuantos(ref c, v) == 0 { "" } else { "(…)" }),
+                f"es {corto(ref entera)}.{nombre}" + (if cuantos(ref c, v) == 0 { "" } else { "(…)" }),
             );
+            if entera == mira { return suyo; }
+            da += suyo;
         }
     }
-    []
+    da
 }
 
 /// De una variable o de lo que va delante de un punto.
 pub fn otro_valor(c: ref Comprobador, nombre: ref Text, f: U32) -> List[Arreglo] effects { alloc } {
     let mut como = en_pacto("valor", ref nombre);
-    if como.is_empty() { como = su_caso(ref c, ref nombre, f); }
+    if como.is_empty() { como = su_caso(ref c, ref nombre, ref "", f); }
     if como.is_empty() {
         let mut hay = sus_nombres(ref c, f, [Forma.Constante, Forma.Enumeracion]);
         for v in c.d.vivas { hay.push(texto(ref c, c.d.vars[v].nombre)); }
@@ -81,7 +85,7 @@ pub fn otra_funcion(c: ref Comprobador, x: U32, nombre: ref Text, f: U32) -> Lis
         return arregla("escribir_registro", f"un registro se escribe con sus campos: {corto(ref nombre)} {dentro}");
     }
     let mut como = en_pacto("función", ref nombre);
-    if como.is_empty() { como = su_caso(ref c, ref nombre, f); }
+    if como.is_empty() { como = su_caso(ref c, ref nombre, ref "", f); }
     if como.is_empty() {
         let mut hay = sus_nombres(ref c, f, [Forma.Funcion, Forma.Refinado]);
         for x in DE_SIEMPRE { hay.push(x.copy()); }
@@ -169,8 +173,8 @@ pub fn otra_variante(c: ref Comprobador, en: U32, nombre: ref Text) -> List[Arre
 }
 
 /// De un patrón con un nombre solo, que no es `Some`, `None`, `Ok` ni `Err`.
-pub fn otro_patron(c: ref Comprobador, nombre: ref Text, f: U32) -> List[Arreglo] effects { alloc } {
-    let como = su_caso(ref c, ref nombre, f);
+pub fn otro_patron(c: ref Comprobador, nombre: ref Text, mira: ref Text, f: U32) -> List[Arreglo] effects { alloc } {
+    let como = su_caso(ref c, ref nombre, ref mira, f);
     if como.is_empty() { quiere_decir(ref nombre, ref ["Some", "None", "Ok", "Err"]) } else { como }
 }
 

@@ -116,8 +116,9 @@ impl<'a> Comprobador<'a> {
                         return;
                     }
                 if enumeracion.is_none() && !["Some", "None", "Ok", "Err"].contains(&nombre.as_str()) {
+                    let mira = self.base_of(t).map_or(String::new(), |b| b.name);
                     self.err_con("E0101", "nombre_no_definido",
-                                 format!("'{nombre}' no es una variante conocida; escribe Enumeracion.{nombre}"), p.pos, self.otro_patron(nombre, p.pos));
+                                 format!("'{nombre}' no es una variante conocida; escribe Enumeracion.{nombre}"), p.pos, self.otro_patron(nombre, &mira, p.pos));
                     return;
                 }
                 let b = self.base_of(t);

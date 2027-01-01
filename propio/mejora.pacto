@@ -17,6 +17,7 @@ use propio.analizador
 use propio.analizador.{Forma, Leido}
 use propio.base.{Dicho}
 use propio.carpetas
+use propio.carpetas.{Pedidas}
 use propio.comprobador
 use propio.con_tipos
 use propio.con_tipos.{Que}
@@ -3954,25 +3955,9 @@ pub fn mejora(
     leer: ref Key[FsRead],
     escribir: ref Key[FsWrite],
 ) -> U8 effects { alloc, console.print, fs.read, fs.write } {
-    let mut rutas: List[Text] = [];
-    let mut mal = false;
-    for k, a in args {
-        if k == 0 or a == "--ver" { continue; }
-        if a.starts_with("-") {
-            out.print_error(f"no conozco la opción {a}\n{uso()}");
-            return 2;
-        }
-        if carpetas.es_programa(ref a) {
-            rutas.push(a.copy());
-        } else if not carpetas.recorre(ref leer, ref modulos.para_llave(ref en, ref a), ref a, 0, mut rutas) {
-            out.print_error(f"{a} no es un programa (.pacto) ni una carpeta que pueda leer");
-            mal = true;
-        }
-    }
-    if rutas.is_empty() {
-        if not mal { out.print_error(uso()); }
-        return 2;
-    }
+    let Some(pedidas) = carpetas.pide(ref args, uso(), ref en, ref out, ref leer) else { return 2; };
+    let Pedidas { rutas, mal } = pedidas;
+    let mut mal = mal;
     let mut hechos: U64 = 0;
     for ruta in rutas {
         let Some(fuente) = modulos.lee(ref en, ref ruta, ref leer) else {

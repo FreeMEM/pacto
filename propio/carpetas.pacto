@@ -1,6 +1,8 @@
 module propio.carpetas level 1
 
-// Los programas que hay en una carpeta, para las órdenes que admiten una: `pacto fmt` y `pacto mejora`.
+// Los programas que hay en una carpeta, para las órdenes que admiten una: `pacto fmt`, `pacto mejora` y `pacto arregla`.
+
+use propio.modulos
 
 /// Las carpetas donde no hay programas de una persona.
 fn se_salta(nombre: ref Text) -> Bool { nombre.starts_with(".") or nombre in ["target", "node_modules"] }
@@ -36,4 +38,41 @@ pub fn recorre(
         }
     }
     true
+}
+
+/// Los programas que se piden a una orden. `mal`: si de alguna ruta no hay nada que leer.
+pub type Pedidas {
+    rutas: List[Text],
+    mal: Bool,
+}
+
+/// Los programas que se piden con `[--ver] RUTA ...`, los sueltos y los de cada carpeta. `args` empieza por la orden. Si se pide
+/// mal, lo dice y no da nada.
+pub fn pide(
+    args: ref List[Text],
+    uso: Text,
+    en: ref Text,
+    out: ref Key[Console],
+    leer: ref Key[FsRead],
+) -> Option[Pedidas] effects { alloc, console.print, fs.read } {
+    let mut rutas: List[Text] = [];
+    let mut mal = false;
+    for k, a in args {
+        if k == 0 or a == "--ver" { continue; }
+        if a.starts_with("-") {
+            out.print_error(f"no conozco la opción {a}\n{uso}");
+            return None;
+        }
+        if es_programa(ref a) {
+            rutas.push(a.copy());
+        } else if not recorre(ref leer, ref modulos.para_llave(ref en, ref a), ref a, 0, mut rutas) {
+            out.print_error(f"{a} no es un programa (.pacto) ni una carpeta que pueda leer");
+            mal = true;
+        }
+    }
+    if rutas.is_empty() {
+        if not mal { out.print_error(uso); }
+        return None;
+    }
+    Some(Pedidas { rutas, mal })
 }

@@ -20,6 +20,7 @@ pacto traza   programa.pacto [--root CARPETA] [--deny LLAVE ...] [--stdin] [--si
 pacto prueba  programa.pacto ... [--casos N] [--semilla N] [--rompe FICHERO.pacto]
 pacto fmt     [--root CARPETA] [--check | --ver] RUTA ...
 pacto mejora  [--ver] RUTA ...
+pacto arregla [--ver] RUTA ...
 pacto build   programa.pacto [-o SALIDA] [--target x86_64|aarch64|wasm32-wasip1] [--emit-llvm]
 ```
 
@@ -31,6 +32,7 @@ pacto build   programa.pacto [-o SALIDA] [--target x86_64|aarch64|wasm32-wasip1]
 - `build` compila a un ejecutable, que acepta `--root` y `--deny` como `run`. Con `--target wasm32-wasip1` da un `.wasm` para un entorno WASI con la carpeta abierta: `wasmtime --dir . programa.wasm`.
 - `prueba` llama a cada función que promete algo con `ensures` con 10.000 entradas inventadas y, si una falla, busca la más sencilla que falla igual. Está escrito en Pacto y se construye con `cargo tareas propio`.
 - `fmt` reescribe programas de su única forma. Con `--check` solo dice cuáles cambiarían, y con `--ver` enseña cómo quedarían. Está escrito en Pacto y se construye aparte, con `cargo tareas fmt`.
+- `mejora` cambia lo que se puede escribir mejor, como un bucle que es un `any`, sin cambiar lo que hace el programa. `arregla` arregla los errores que solo tienen un arreglo: un `alloc` que falta en `effects`, el `ref` de una llamada o un `let` que tiene que ser `let mut`. Se construyen con `prueba`.
 - `--json` da los diagnósticos en JSON, para agentes. `--root` es la carpeta a la que llegan las llaves de disco (por defecto, la actual). `--deny FsRead` simula que el sistema niega una llave.
 
 - Lo que se escriba detrás llega al programa si su `main` lo pide con `args: List[Text]`. Las opciones de `pacto` van delante; tras `--`, todo es del programa. Si no lo pide y sobra algo, no arranca.

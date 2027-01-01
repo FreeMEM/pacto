@@ -642,6 +642,24 @@ Códigos de salida de `pacto run`: 0 bien, 1 error al compilar o `main` devolvi�
 
 `pacto fmt RUTA ...` acepta ficheros `.pacto` y carpetas (sin entrar en `target`, `node_modules` ni en lo oculto) y dice cuáles ha cambiado. Con `--check` no escribe: dice cuáles cambiarían y acaba con 1 si hay alguno. Con `--ver` enseña cómo quedarían. Un programa con un error de sintaxis no se toca. Solo llega a lo que hay bajo su carpeta, la actual o la de `--root`.
 
+**Los errores que se arreglan solos.** `pacto arregla RUTA ...` arregla los errores que solo se pueden arreglar de una manera, y dice cuáles. Está escrita en Pacto (`propio/arregla.pacto`) y acepta lo mismo que `pacto fmt`. Con `--ver` no escribe nada.
+
+```
+$ pacto arregla tienda.pacto
+tienda.pacto:12: añade 'alloc' a effects de 'nombra'
+tienda.pacto:20: 'caja' se pasa con 'ref'
+tienda.pacto: 1 error(es) sin arreglar: míralos con pacto check tienda.pacto
+```
+
+| Error | Qué hace |
+|---|---|
+| La función usa `alloc` o `par` y no lo declara (E0201) | Lo añade a `effects`, y a los de quien la llama, hasta `main` |
+| La función pide el argumento con `ref` o con `mut`, y la llamada no lo dice (E0403) | Lo pone. Si pone `mut` y se pide `ref`, lo cambia |
+| Cambia una variable de un `let` sin `mut` (E0401, E0402) | `let mut x` |
+| Un caso sin su enumeración, `Rojo` (E0101) | `Color.Rojo`, si solo la tiene una de las de su fichero, o si es la de lo que mira el `match` |
+
+Los demás efectos no los añade: son los que dejan a una función leer, escribir o salir a la red, y eso lo decide quien escribe el programa. Tampoco hace nada si hay más de una salida: un texto que ya se entregó se puede prestar antes o copiar. Un arreglo se queda solo si su error se va y no deja otro en su línea. Acaba con 1 si queda algún error, y entonces lo que se ha arreglado se guarda igual.
+
 **Las formas nuevas.** `pacto mejora RUTA ...` cambia los bucles escritos a mano que se pueden decir en una línea, los `if` que son un `min` o un `max` y los `match` de dos casos que se escriben mejor de otra forma, y dice cuáles. Está escrita en Pacto (`propio/mejora.pacto`) y acepta lo mismo que `pacto fmt`. Con `--ver` no escribe nada.
 
 ```
