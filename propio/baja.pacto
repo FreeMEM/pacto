@@ -27,6 +27,20 @@ type Bucle {
     temporales: U64,
 }
 
+/// A dónde se va si no encaja un `let` que va detrás de otra condición, y lo que había abierto antes de ella.
+type SiNo {
+    a: U32,
+    propias: U64,
+    sentencias: U64,
+}
+
+/// Lo que saca de un lugar el patrón de un `let`. `tipo`: el del lugar.
+type Sacado {
+    patron: U32,
+    de: U32,
+    tipo: U32,
+}
+
 type Baja {
     m: Mir,
     /// El bloque que se escribe, y el que sale de la función.
@@ -43,6 +57,9 @@ type Baja {
     sentencias: List[U64],
     viejos: List[U32],
     bucles: List[Bucle],
+    si_no: List[SiNo],
+    /// Lo que sacan los `let` de una condición que ya han encajado, mientras no encajen los demás: aún es de quien era.
+    por_sacar: List[Sacado],
     /// En `a[i] += x`, la ficha de `a[i]` y su sitio, que ya se ha calculado, hasta que se lee. 0: no hay.
     ficha_del_sitio: U32,
     sitio: U32,
@@ -298,6 +315,14 @@ fn sale_a(b: mut Baja, a: U32, temporales: U64, propias: U64) effects { alloc } 
 
 /// Un `return` o un `?`: suelta todo lo que está vivo.
 fn sale(b: mut Baja) effects { alloc } { sale_a(mut b, b.salida, 0, 0); }
+
+/// Al `else` de la condición de fuera.
+fn sale_al_si_no(b: mut Baja) effects { alloc } {
+    let SiNo { a, propias, sentencias } = b.si_no[-1].copy();
+    // Los temporales de una sentencia que ya estaba abierta se sueltan cuando acabe ella.
+    let temporales = if sentencias < b.sentencias.len() { b.sentencias[sentencias] } else { b.temporales.len() };
+    sale_a(mut b, a, temporales, propias);
+}
 
 /// `break` o `continue`.
 fn sale_del_bucle(b: mut Baja, sigue: Bool) effects { alloc } {
@@ -869,7 +894,9 @@ fn si(b: mut Baja, n: U32) -> U32 effects { alloc } {
     for j in 1..3 {
         let rama = hijo(ref b, n, j);
         if rama != 0 {
+            if j == 1 { b.si_no.push(SiNo { a: mal, propias: b.propias.len(), sentencias: b.sentencias.len() }); }
             let y = bloque(mut b, rama);
+            if j == 1 { b.si_no.pop(); }
             deja_rama(mut b, da, y, k, tipo(ref b, rama));
         }
         salta(mut b, fin, if j == 1 { mal } else { fin });
@@ -879,6 +906,8 @@ fn si(b: mut Baja, n: U32) -> U32 effects { alloc } {
 
 fn segun(b: mut Baja, n: U32) -> U32 effects { alloc } {
     let k = tipo(ref b, n);
+    let mut sacan = b.por_sacar.copy();
+    b.por_sacar = [];
     let de = hijo(ref b, n, 0);
     let x = lugar(mut b, de);
     // Lo ligado se saca del temporal sin copiarlo; si al final no es un temporal, se copia.
@@ -892,18 +921,28 @@ fn segun(b: mut Baja, n: U32) -> U32 effects { alloc } {
         let suyo = hijo(ref b, brazo, 0);
         let cuerpo = hijo(ref b, brazo, 1);
         let no = bloque_nuevo(mut b);
+        // El último no tiene otro detrás: su salto es para el `if` de fuera.
+        let hay_otro = j + 1 < cuantos(ref b, n);
+        if hay_otro { b.si_no.push(SiNo { a: no, propias: b.propias.len(), sentencias: b.sentencias.len() }); }
         abre_bloque(mut b);
         let toma = saca or dato(ref b, brazo) == 1;
         patron(mut b, suyo, x, tipo(ref b, de), no, copia_lo_ligado, toma);
         if copia_lo_ligado and not toma { copia_ligado(mut b, suyo, x, tipo(ref b, de)); }
         // Antes de que el brazo se quede nada: si no se cumple, lo que se mira sigue como estaba.
         if cuantos(ref b, brazo) > 2 { condicion_de_caso(mut b, hijo(ref b, brazo, 2), no); }
-        if toma {
+        if toma { sacan.push(Sacado { patron: suyo, de: x, tipo: tipo(ref b, de) }); }
+        if b.m.t.nodos[brazo].otro == 1 {
+            b.por_sacar = sacan;
+        } else {
             // Lo que no se liga se suelta ahí, y lo que se mira ya no se suelta entero.
-            saca_lo_ligado(mut b, suyo, x, tipo(ref b, de));
-            deshace(mut b, x);
+            for s in sacan {
+                saca_lo_ligado(mut b, s.patron, s.de, s.tipo);
+                deshace(mut b, s.de);
+            }
         }
+        sacan = [];
         let y = cola(mut b, cuerpo);
+        if hay_otro { b.si_no.pop(); }
         deja_rama(mut b, da, y, k, tipo(ref b, cuerpo));
         cierra_bloque(mut b);
         salta(mut b, fin, no);
@@ -1756,7 +1795,7 @@ fn sentencia(b: mut Baja, n: U32) effects { alloc } {
             }
             sale(mut b);
         },
-        Que.Sale => sale_del_bucle(mut b, d == 1),
+        Que.Sale => if d == 2 { sale_al_si_no(mut b); } else { sale_del_bucle(mut b, d == 1); },
         _ => { let _nada = operando(mut b, hijo(ref b, n, 0)); },
     }
     cierra_sentencia(mut b);
@@ -1776,6 +1815,8 @@ fn empieza(b: mut Baja, f: Funcion, locales: ref List[con_tipos.Local], da_direc
     b.sentencias = [];
     b.viejos = [];
     b.bucles = [];
+    b.si_no = [];
+    b.por_sacar = [];
     for l in locales { let _v = variable(mut b, Origen.Escrita, l.nombre, l.tipo, l.clase != Clase.Propia); }
     let da = f.da;
     b.da = variable(mut b, Origen.Devuelta, 0, da, da_direccion);
@@ -1929,6 +1970,8 @@ pub fn baja(t: Tipador) -> Mir effects { alloc } {
         sentencias: [],
         viejos: [],
         bucles: [],
+        si_no: [],
+        por_sacar: [],
         ficha_del_sitio: 0,
         sitio: 0,
         i32,

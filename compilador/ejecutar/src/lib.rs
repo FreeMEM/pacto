@@ -25,12 +25,11 @@ fn celda(v: Valor) -> Cell {
     Rc::new(RefCell::new(v))
 }
 
-/// Por qué se corta la evaluación: un fallo (que acaba el programa), un `return`, un `break` o un `continue`.
+/// Por qué se corta la evaluación: un fallo (que acaba el programa), un `return`, o que se va a otro sitio.
 pub enum Ctl {
     Trap(Diag),
     Ret(Valor),
-    Sale,
-    Sigue,
+    Va(Salto),
 }
 
 type R<T> = Result<T, Ctl>;
@@ -715,7 +714,7 @@ impl<'p> Interprete<'p> {
                 };
                 return Err(Ctl::Ret(v));
             }
-            Stmt::Sale { sigue, .. } => return Err(if *sigue { Ctl::Sigue } else { Ctl::Sale }),
+            Stmt::Sale { a, .. } => return Err(Ctl::Va(*a)),
             Stmt::Expr { expr, .. } => {
                 self.eval(expr, env)?;
             }
@@ -906,7 +905,10 @@ impl<'p> Interprete<'p> {
             ExprK::Method { recv, nombre, args } => self.e_method(recv, nombre, args, e.pos, env),
             ExprK::If { cond, then, els } => {
                 if self.eval(cond, env)?.verdad() {
-                    return self.eval_block(then, env);
+                    let r = self.eval_block(then, env);
+                    if !matches!(r, Err(Ctl::Va(Salto::SiNo))) {
+                        return r;
+                    }
                 }
                 match els {
                     Some(b) => self.eval_block(b, env),
@@ -994,8 +996,11 @@ impl<'p> Interprete<'p> {
                             Err(e) => Some(Err(e)),
                         };
                         env.pop();
-                        if let Some(r) = r {
-                            return r;
+                        // El salto de un caso puesto es para el `if` de fuera.
+                        match r {
+                            Some(Err(Ctl::Va(Salto::SiNo))) if !b.puesto => {}
+                            Some(r) => return r,
+                            None => {}
                         }
                     }
                 }
@@ -1020,8 +1025,8 @@ impl<'p> Interprete<'p> {
     /// Si tras el cuerpo de un bucle toca otra vuelta: no, si ha salido con `break`.
     fn otra_vuelta(r: R<Valor>) -> R<bool> {
         match r {
-            Ok(_) | Err(Ctl::Sigue) => Ok(true),
-            Err(Ctl::Sale) => Ok(false),
+            Ok(_) | Err(Ctl::Va(Salto::Sigue)) => Ok(true),
+            Err(Ctl::Va(Salto::Rompe)) => Ok(false),
             Err(c) => Err(c),
         }
     }

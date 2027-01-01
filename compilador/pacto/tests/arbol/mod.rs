@@ -176,7 +176,11 @@ impl Vuelca {
                 self.en(prof, *pos, "retorna");
                 valor.iter().for_each(|v| self.expr(p, v));
             }
-            Stmt::Sale { sigue, pos } => self.en(prof, *pos, if *sigue { "continua" } else { "rompe" }),
+            Stmt::Sale { a, pos } => self.en(prof, *pos, match a {
+                Salto::Rompe => "rompe",
+                Salto::Sigue => "continua",
+                Salto::SiNo => "si no",
+            }),
             Stmt::Expr { expr, semi, pos } => {
                 self.en(prof, *pos, format!("suelta {}", *semi as u8));
                 self.expr(p, expr);

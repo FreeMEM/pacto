@@ -8,7 +8,7 @@
 use crate::*;
 use pacto_comprobar::tipado::{CAMBIAN, Clase, TArg, TBloque, TExpr, TFuncion, TPatron, TStmt, TK, Uso};
 use pacto_comprobar::tipos::envuelve;
-use pacto_sintaxis::ast::{COMO, LLENA, Lit, Modo, TROZO};
+use pacto_sintaxis::ast::{COMO, LLENA, Lit, Modo, Salto, TROZO};
 use std::collections::HashMap;
 
 const I32: IntT = IntT { con_signo: true, bits: 32 };
@@ -29,6 +29,9 @@ struct B<'p> {
     salida: BloqueId,
     olds: HashMap<u32, LocalId>,
     bucles: Vec<Bucle>,
+    si_no: Vec<SiNo>,
+    /// Lo que sacan los `let` de una condición que ya han encajado, mientras no encajen los demás: aún es de quien era.
+    por_sacar: Vec<(TPatron, Lugar, TN)>,
     /// En `a[i] += x`, dónde está escrito `a[i]` y su sitio, que ya se ha calculado, hasta que se lee.
     sitio: Option<(Pos, Lugar)>,
 }
@@ -39,6 +42,14 @@ struct De<'a> {
     var: usize,
     cuerpo: &'a TBloque,
     copia: bool,
+}
+
+/// A dónde se va si no encaja un `let` que va detrás de otra condición, y lo que había abierto antes de ella.
+#[derive(Clone, Copy)]
+struct SiNo {
+    a: BloqueId,
+    ambitos: usize,
+    temps: usize,
 }
 
 /// Un bucle abierto: a dónde van su `break` y su `continue`, y lo que había abierto antes, que no se libera al salir.
@@ -270,11 +281,14 @@ impl<'p> B<'p> {
         self.terminar(Fin::Salta(a));
     }
 
-    /// `break`, o `continue` si `sigue`.
-    fn sale(&mut self, sigue: bool) {
+    fn sale(&mut self, a: Salto) {
+        if a == Salto::SiNo {
+            let SiNo { a, temps, ambitos } = *self.si_no.last().expect("dentro de otra condición");
+            return self.salta_a(a, temps, ambitos);
+        }
         let b = self.bucles.last().expect("dentro de un bucle (E0710)");
         let (fuera, hecho, temps, ambitos) = (b.fuera, b.sigue, b.temps, b.ambitos);
-        let a = match (sigue, hecho) {
+        let a = match (a == Salto::Sigue, hecho) {
             (false, _) => fuera,
             (true, Some(s)) => s,
             (true, None) => {
@@ -284,6 +298,14 @@ impl<'p> B<'p> {
             }
         };
         self.salta_a(a, temps, ambitos);
+    }
+
+    /// Lo que hace un caso, con `no` a mano para los `let` que le sigan.
+    fn con_si_no<T>(&mut self, no: SiNo, haz: impl FnOnce(&mut Self) -> T) -> T {
+        self.si_no.push(no);
+        let da = haz(self);
+        self.si_no.pop();
+        da
     }
 
     // --- expresiones ---
@@ -732,10 +754,11 @@ impl<'p> B<'p> {
                 let r = (!matches!(ty, TN::Unit | TN::Never)).then(|| self.temp(ty.clone()));
                 let (bt, be, fin) = (self.nuevo_bloque(), self.nuevo_bloque(), self.nuevo_bloque());
                 self.f.bloques[self.cur].fin = Fin::Si(co, bt, be);
+                let no = SiNo { a: be, ambitos: self.ambitos.len(), temps: self.temps.len() };
                 for (b, rama) in [(bt, Some(t)), (be, els.as_ref())] {
                     self.cur = b;
                     if let Some(rama) = rama {
-                        let o = self.bloque(rama);
+                        let o = if b == bt { self.con_si_no(no, |s| s.bloque(rama)) } else { self.bloque(rama) };
                         self.deja_rama(r, o, &ty, &rama.ty);
                     }
                     self.f.bloques[self.cur].fin = Fin::Salta(fin);
@@ -746,7 +769,8 @@ impl<'p> B<'p> {
                     None => Op::Const(Const::Unit),
                 }
             }
-            TK::Segun { subj, brazos, copia, mueve, toma } => {
+            TK::Segun { subj, brazos, copia, mueve, toma, une } => {
+                let mut sacan = std::mem::take(&mut self.por_sacar);
                 let sl = self.lugar(subj);
                 let st = subj.ty.clone();
                 // Lo ligado se saca del temporal sin copiarlo; si al final no es un temporal, se copia (el tipado ya
@@ -755,8 +779,9 @@ impl<'p> B<'p> {
                 let copia = *copia || (*mueve && !mueve_de_verdad);
                 let r = (!matches!(ty, TN::Unit | TN::Never)).then(|| self.temp(ty.clone()));
                 let fin = self.nuevo_bloque();
-                for ((p, cuerpo, si), toma) in brazos.iter().zip(toma) {
+                for (k, ((p, cuerpo, si), toma)) in brazos.iter().zip(toma).enumerate() {
                     let no = self.nuevo_bloque();
+                    let si_no = SiNo { a: no, ambitos: self.ambitos.len(), temps: self.temps.len() };
                     self.ambitos.push(vec![]);
                     let saca = mueve_de_verdad || *toma;
                     self.patron(p, &sl, &st, no, copia, saca);
@@ -768,11 +793,19 @@ impl<'p> B<'p> {
                         self.condicion_de_caso(c, no);
                     }
                     if saca {
-                        // Lo que no se liga se libera ahí, y lo que se mira ya no se libera entero.
-                        self.soltar_resto(p, &sl, &st);
-                        self.deshacer(&sl);
+                        sacan.push((p.clone(), sl.clone(), st.clone()));
                     }
-                    let o = self.cola(cuerpo);
+                    if *une && k == 0 {
+                        self.por_sacar = std::mem::take(&mut sacan);
+                    } else {
+                        // Lo que no se liga se libera ahí, y lo que se mira ya no se libera entero.
+                        for (p, l, t) in sacan.drain(..) {
+                            self.soltar_resto(&p, &l, &t);
+                            self.deshacer(&l);
+                        }
+                    }
+                    // El último no tiene otro detrás: su salto es para el `if` de fuera.
+                    let o = if k + 1 < brazos.len() { self.con_si_no(si_no, |s| s.cola(cuerpo)) } else { self.cola(cuerpo) };
                     self.deja_rama(r, o, &ty, &cuerpo.ty);
                     self.cerrar_ambito();
                     self.f.bloques[self.cur].fin = Fin::Salta(fin);
@@ -1525,7 +1558,7 @@ impl<'p> B<'p> {
                 self.emit(Instr::Asigna(Lugar::de(self.ret), Valor::Usa(o)));
                 self.salir();
             }
-            TStmt::Sale(sigue) => self.sale(*sigue),
+            TStmt::Sale(a) => self.sale(*a),
             TStmt::Expr(e) => {
                 self.op(e);
             }
@@ -1670,6 +1703,8 @@ fn nuevo<'p>(prog: &'p TPrograma, nombre: String, locales: &[pacto_comprobar::ti
         ambitos: vec![],
         temps: vec![],
         bucles: vec![],
+        si_no: vec![],
+        por_sacar: vec![],
         sitio: None,
         es_temp: vec![],
         ret: 0,

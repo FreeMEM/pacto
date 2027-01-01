@@ -123,8 +123,8 @@ impl Reglas<'_> {
                         self.expr(v);
                     }
                 }
-                Stmt::Sale { sigue, pos } => {
-                    if !sigue && self.bucles == 0 {
+                Stmt::Sale { a, pos } => {
+                    if *a == Salto::Rompe && self.bucles == 0 {
                         self.e1204("break", *pos);
                     }
                 }

@@ -58,15 +58,49 @@ fn bloque(b: Bloque) -> Expr {
     Expr { pos: b.pos, k: ExprK::Block(b) }
 }
 
-/// `match subj { patron if si => cuerpo, _ => otro }`. Cada nombre con `mut` del patrón es un `let mut x = x;` delante del cuerpo.
-fn si_encaja(pos: Pos, subj: Box<Expr>, (patron, ppos, mutables, si): (Patron, Pos, Vec<(String, Pos)>, Option<Expr>), mut cuerpo: Bloque, epos: Pos, otro: Expr) -> Expr {
-    let copias = mutables.into_iter().map(|(n, pos)| Stmt::Let { nombre: n.clone(), mutable: true, ann: OnceLock::new(), valor: Expr { k: ExprK::Var(n), pos }, pos });
+/// Una de las condiciones de un `if` o un `while` que lleva algún `let`.
+enum Mira {
+    Cierta(Expr),
+    Saca { pos: Pos, ppos: Pos, patron: Patron, mutables: Vec<(String, Pos)>, subj: Box<Expr>, si: Option<Expr> },
+}
+
+/// Cada `let` es un `match { patrón => lo de dentro, _ => otro }`, con el del siguiente dentro de su caso, y lo que se mira antes que
+/// ellos, un `if`. Si no encaja uno de dentro, salta al `otro` del primero. Cada nombre con `mut` es un `let mut x = x;` delante del
+/// cuerpo. `pos`: la del `if`; `epos`: la del `else`, o donde empieza todo si no lo hay.
+fn encadena(pos: Pos, miran: Vec<Mira>, mut cuerpo: Bloque, epos: Pos, mut otro: Option<Expr>) -> Expr {
+    let mut copias = vec![];
+    for (k, m) in miran.iter().enumerate() {
+        let Mira::Saca { mutables, .. } = m else { continue };
+        let tapa = |n: &str| miran[k + 1..].iter().any(|m| matches!(m, Mira::Saca { patron, .. } if patron.liga(n)));
+        copias.extend(mutables.iter().filter(|(n, _)| !tapa(n)).map(|(n, pos)| {
+            Stmt::Let { nombre: n.clone(), mutable: true, ann: OnceLock::new(), valor: Expr { k: ExprK::Var(n.clone()), pos: *pos }, pos: *pos }
+        }));
+    }
     cuerpo.stmts.splice(0..0, copias);
-    let brazos = vec![
-        Brazo { patron, si, cuerpo: bloque(cuerpo), pos: ppos, puesto: false },
-        Brazo { patron: Patron { k: PatronK::Wild, pos: epos }, si: None, cuerpo: otro, pos: epos, puesto: true },
-    ];
-    Expr { k: ExprK::Match { subj, brazos }, pos }
+    for (k, m) in miran.into_iter().enumerate().rev() {
+        let no = if k == 0 { otro.take() } else { Some(bloque(Bloque { stmts: vec![Stmt::Sale { a: Salto::SiNo, pos: epos }], cola: None, pos: epos })) };
+        let e = match m {
+            Mira::Cierta(cond) => {
+                let els = no.map(|e| if let ExprK::Block(b) = e.k { b } else { Bloque { stmts: vec![], pos: e.pos, cola: Some(Box::new(e)) } });
+                Expr { k: ExprK::If { cond: Box::new(cond), then: cuerpo, els }, pos }
+            }
+            Mira::Saca { pos, ppos, patron, subj, si, .. } => {
+                let no = no.unwrap_or_else(|| bloque(Bloque { stmts: vec![], cola: None, pos: epos }));
+                let brazos = vec![
+                    Brazo { patron, si, cuerpo: bloque(cuerpo), pos: ppos, puesto: false },
+                    Brazo { patron: Patron { k: PatronK::Wild, pos: epos }, si: None, cuerpo: no, pos: epos, puesto: true },
+                ];
+                Expr { k: ExprK::Match { subj, brazos }, pos }
+            }
+        };
+        cuerpo = Bloque { stmts: vec![], pos: e.pos, cola: Some(Box::new(e)) };
+    }
+    *cuerpo.cola.expect("lo que se mira")
+}
+
+/// Dónde empieza el primero de esos `let`, o `pos` si delante va otra condición.
+fn empieza(miran: &[Mira], pos: Pos) -> Pos {
+    if let [Mira::Saca { pos, .. }, ..] = miran { *pos } else { pos }
 }
 
 fn con_not(niega: Option<Pos>, e: Expr) -> Expr {
@@ -654,32 +688,58 @@ impl Parser {
         }
         self.expect_p(";")?;
         let resto = self.sentencias(pos)?;
-        Ok(si_encaja(pos, subj, (patron, ppos, mutables, None), resto, epos, bloque(otro)))
+        Ok(encadena(pos, vec![Mira::Saca { pos, ppos, patron, mutables, subj, si: None }], resto, epos, Some(bloque(otro))))
     }
 
-    /// Detrás de un `if` o un `while`, `let Some(x) = valor and x > 3 { … }`: es un `match` con otro brazo, el que da `otro`.
-    fn encaja(&mut self, que: &str, otro: impl FnOnce(&mut Parser, Pos) -> R<(Pos, Expr)>) -> R<Expr> {
+    /// Un `and` y detrás un `let`.
+    fn sigue_un_let(&self) -> bool {
+        self.at_kw("and") && self.peek(1).tk == Tk::Kw("let")
+    }
+
+    /// Lo que mira un `if` o un `while`: condiciones y `let Some(x) = valor`, con `and` entre ellas. Una condición de detrás de un `let`
+    /// va con él.
+    fn miran(&mut self, que: &str) -> R<Vec<Mira>> {
+        let mut son = vec![];
+        let mut detras = format!("{que} let");
+        if !self.at_kw("let") {
+            son.push(Mira::Cierta(self.expr(true)?));
+            if !self.sigue_un_let() {
+                return Ok(son);
+            }
+            self.i += 1;
+            detras = "let".into();
+        }
+        loop {
+            son.push(self.mira_un_let(&detras)?);
+            if !self.sigue_un_let() {
+                break;
+            }
+            self.i += 1;
+            detras = "let".into();
+        }
+        if self.at_kw("or") {
+            return Err(sintaxis("con 'or' puede no haber lo que saca el 'let': usa 'and', o pon el 'or' entre paréntesis", self.cur().pos));
+        }
+        Ok(son)
+    }
+
+    fn mira_un_let(&mut self, detras: &str) -> R<Mira> {
         let saca = self.saca_variante();
         let pos = self.expect_kw("let")?;
         if !saca {
-            return Err(sintaxis(format!("detrás de '{que} let' va una variante con lo que lleva, como Some(x) u Ok(x)"), self.cur().pos));
+            return Err(sintaxis(format!("detrás de '{detras}' va una variante con lo que lleva, como Some(x) u Ok(x)"), self.cur().pos));
         }
         let ppos = self.cur().pos;
         let (patron, mutables) = self.patron_de_let()?;
         let subj = self.mirado(&mutables, 2, true)?;
         let mut si = None;
-        if self.eat_kw("and").is_some() {
+        if !self.sigue_un_let() && self.eat_kw("and").is_some() {
             let fuera = std::mem::replace(&mut self.no_record, true);
             let e = self.binary(1);
             self.no_record = fuera;
             si = Some(e?);
         }
-        if self.at_kw("or") {
-            return Err(sintaxis("con 'or' puede no haber lo que saca el 'let': usa 'and', o pon el 'or' entre paréntesis", self.cur().pos));
-        }
-        let cuerpo = self.block()?;
-        let (epos, otro) = otro(self, pos)?;
-        Ok(si_encaja(pos, subj, (patron, ppos, mutables, si), cuerpo, epos, otro))
+        Ok(Mira::Saca { pos, ppos, patron, mutables, subj, si })
     }
 
     /// Detrás de `let`: `Par {` o `texto.Par {`.
@@ -743,16 +803,19 @@ impl Parser {
             return Ok(s);
         }
         if self.eat_kw("while").is_some() {
-            if self.at_kw("let") {
-                let salir = |_: &mut Parser, pos| Ok((pos, bloque(Bloque { stmts: vec![Stmt::Sale { sigue: false, pos }], cola: None, pos })));
-                let mira = self.encaja("while", salir)?;
-                let cond = Box::new(Expr { k: ExprK::Bool(true), pos: mira.pos });
-                let cuerpo = Bloque { stmts: vec![], pos: mira.pos, cola: Some(Box::new(mira)) };
-                return Ok(Stmt::Expr { expr: Expr { k: ExprK::While { cond, cuerpo }, pos }, semi: false, pos });
-            }
-            let cond = Box::new(self.expr(true)?);
+            let mut miran = self.miran("while")?;
             let cuerpo = self.block()?;
-            return Ok(Stmt::Expr { expr: Expr { k: ExprK::While { cond, cuerpo }, pos }, semi: false, pos });
+            let (cond, cuerpo) = match miran.pop() {
+                Some(Mira::Cierta(cond)) => (cond, cuerpo),
+                m => {
+                    miran.extend(m);
+                    let suya = empieza(&miran, pos);
+                    let sale = bloque(Bloque { stmts: vec![Stmt::Sale { a: Salto::Rompe, pos: suya }], cola: None, pos: suya });
+                    let mira = encadena(pos, miran, cuerpo, suya, Some(sale));
+                    (Expr { k: ExprK::Bool(true), pos: suya }, Bloque { stmts: vec![], pos: suya, cola: Some(Box::new(mira)) })
+                }
+            };
+            return Ok(Stmt::Expr { expr: Expr { k: ExprK::While { cond: Box::new(cond), cuerpo }, pos }, semi: false, pos });
         }
         // `par for` (F6): `par` solo es palabra clave delante de `for`, y `with` detrás del rango.
         let es_par = matches!(&self.cur().tk, Tk::Ident(n) if n == "par") && self.peek(1).tk == Tk::Kw("for");
@@ -832,7 +895,7 @@ impl Parser {
             return Ok(None);
         }
         self.i += 1;
-        Ok(Some(Stmt::Sale { sigue, pos }))
+        Ok(Some(Stmt::Sale { a: if sigue { Salto::Sigue } else { Salto::Rompe }, pos }))
     }
 
     fn hay_asigna(&self) -> Option<&'static str> {
@@ -938,6 +1001,8 @@ impl Parser {
             return Some("in");
         }
         match self.cur().tk {
+            // Fuera de paréntesis, donde tampoco vale un registro: es otra condición del `if`.
+            Tk::Kw("and") if self.no_record && self.sigue_un_let() => None,
             Tk::P(v) | Tk::Kw(v) if BIN_LEVELS[lvl].contains(&v) => Some(v),
             _ => None,
         }
@@ -956,6 +1021,9 @@ impl Parser {
                 self.i += 1;
                 let right = self.binary(lvl + 1)?;
                 left = Expr { k: ExprK::Bin { op: op.into(), izq: Box::new(left), der: Box::new(right) }, pos: oppos };
+            }
+            if lvl == 0 && self.no_record && self.sigue_un_let() {
+                return Err(sintaxis("con 'or' puede no haber lo que saca el 'let': pon el 'or' entre paréntesis", left.pos));
             }
             if lvl == 2 && self.op_actual(2).is_some() {
                 return Err(sintaxis("las comparaciones no se encadenan: usa 'and' entre ellas", self.cur().pos));
@@ -1020,7 +1088,7 @@ impl Parser {
         let sabe = Bloque {
             stmts: vec![
                 Stmt::Assign { destino: Expr { k: ExprK::Var(HAY.into()), pos }, valor: Expr { k: ExprK::Bool(!todos), pos: suya }, pos: suya },
-                Stmt::Sale { sigue: false, pos: suya },
+                Stmt::Sale { a: Salto::Rompe, pos: suya },
             ],
             cola: None,
             pos: suya,
@@ -1052,7 +1120,7 @@ impl Parser {
         let suya = self.cur().pos;
         let valor = self.con_some(v, nombre);
         let da = Stmt::Assign { destino: Expr { k: ExprK::Var(HAY.into()), pos }, valor, pos: nombre };
-        self.repite(HAY, Expr { k: ExprK::Var("None".into()), pos: suya }, vec![da, Stmt::Sale { sigue: false, pos: suya }], ")", pos)
+        self.repite(HAY, Expr { k: ExprK::Var("None".into()), pos: suya }, vec![da, Stmt::Sale { a: Salto::Rompe, pos: suya }], ")", pos)
     }
 
     /// `max(v for x in l if si)`, detrás de la `v`: `{ let mut hay = None; for x in l { if si { hay = Some({ let w = v;
@@ -1303,30 +1371,21 @@ impl Parser {
             return Ok(Expr { k: ExprK::Unsafe { motivo, cuerpo }, pos });
         }
         if self.eat_kw("if").is_some() {
-            if self.at_kw("let") {
-                return self.encaja("if", |p, pos| {
-                    let epos = p.cur().pos;
-                    if p.eat_kw("else").is_none() {
-                        return Ok((pos, bloque(Bloque { stmts: vec![], cola: None, pos })));
-                    }
-                    Ok((epos, if p.at_kw("if") { p.primary()? } else { bloque(p.block()?) }))
-                });
+            let miran = self.miran("if")?;
+            let cuerpo = self.block()?;
+            let mut epos = self.cur().pos;
+            let mut otro = None;
+            if self.eat_kw("else").is_none() {
+                epos = empieza(&miran, pos);
+            } else if self.at_kw("if") {
+                otro = Some(self.primary()?);
+            } else {
+                otro = Some(bloque(self.block()?));
             }
-            let cond = Box::new(self.expr(true)?);
-            let then = self.block()?;
-            let mut els = None;
-            if self.eat_kw("else").is_some() {
-                if self.at_kw("if") {
-                    let inner = self.primary()?;
-                    els = Some(Bloque { stmts: vec![], pos: inner.pos, cola: Some(Box::new(inner)) });
-                } else {
-                    els = Some(self.block()?);
-                }
-            }
-            return Ok(Expr { k: ExprK::If { cond, then, els }, pos });
+            return Ok(encadena(pos, miran, cuerpo, epos, otro));
         }
         if self.at_kw("let") {
-            return Err(sintaxis("'let' solo va justo detrás de un 'if' o un 'while': pon un if dentro de otro", pos));
+            return Err(sintaxis("aquí no va un 'let': va detrás de un 'if', de un 'while' o de un 'and' suyo que no esté entre paréntesis", pos));
         }
         if self.eat_kw("match").is_some() {
             let subj = self.mirado(&[], 0, true)?;

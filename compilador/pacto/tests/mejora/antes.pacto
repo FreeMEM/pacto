@@ -1101,8 +1101,54 @@ fn pasa_de_dos(x: mut I64) -> Bool {
     x > 2
 }
 
+fn en_caja(t: Text) -> Option[Text] { if t == "" { None } else { Some(t) } }
+
+/// Los `if` que se juntan cuando el de dentro, o los dos, llevan un `let`.
+fn seguidas(o: ref Option[I64], l: mut List[I64], n: I64) -> I64 {
+    let mut da = n;
+    if n > 3 { if let Some(x) = o { da += x; } }
+    if let Some(x) = o { if let Some(y) = l.pop() { da += x * y; } }
+    if n > 7 or n < 0 {
+        if let Some(x) = o and x > 2 {
+            if n != 9 {
+                da *= 3;
+                da -= x;
+            }
+        }
+    }
+    if let Some(x) = l.pop() {
+        if x > 1 {
+            if let Some(y) = o { if let Some(z) = l.pop() and z != y { da += x * y * z; } }
+        }
+    }
+    // Estos no: el de dentro lleva su `else`, y juntos se haría también cuando no se cumple el de fuera.
+    if n > 2 { if let Some(x) = o { da += x; } else { da -= 1; } }
+    da
+}
+
+/// Tampoco estos: lo que mira el de dentro entrega `t`, o cambia lo que saca el de fuera.
+fn no_seguidas(o: Option[Text], t: Text) -> Text effects { alloc } {
+    if o.is_some() { if let Some(y) = en_caja(t) { return y; } }
+    if let Some(mut x) = o {
+        if let Some(y) = {
+            x += "a";
+            Some(x.len())
+        } {
+            return f"{x} {y}";
+        }
+    }
+    "no"
+}
+
 fn main(k: Key[Console]) effects { console.print, alloc, fs.read } {
     let nada = 0.0 / 0.0;
+    for n in [-1, 2, 3, 4, 8, 9] {
+        for o in [Some(5), Some(1), None] {
+            let mut l = [n, 2, 3, 7][..(n & 3) + 1].copy();
+            k.print(f"{seguidas(ref o, mut l, n)} {l}");
+        }
+        k.print(no_seguidas([None, Some("b")][n & 1].copy(), ["", "c"][n / 2 & 1].copy()));
+    }
     for x in [-4, -3, 0, 2, 3, 4, 7, 9, 10] {
         let dia = [Dia.Lunes, Dia.Jueves, Dia.Sabado, Dia.Domingo][x & 3];
         let s = Sitio { x, son: [x.wrap_u8(), 2, 8][..x & 3], dia, dice: ["", "uno", "tres", "ocho"][x & 3].copy() };

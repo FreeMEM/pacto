@@ -266,6 +266,8 @@ type Traductor {
     huecos: U32,
     tope: U32,
     bucles: List[Abierto],
+    /// De cada condición abierta, los saltos a su `else`.
+    si_no: List[List[U64]],
     /// Los saltos al final del cuerpo.
     vuelven: List[U64],
     metodos: List[Metodo],
@@ -935,6 +937,11 @@ fn sentencia(r: mut Traductor, n: U32) effects { alloc } {
             let ultimo = r.bucles.len() - 1;
             r.bucles[ultimo].salen.push(k);
         },
+        Forma.SiNo => {
+            let k = salto(mut r, Haz.Salta);
+            let ultimo = r.si_no.len() - 1;
+            r.si_no[ultimo].push(k);
+        },
         Forma.Continua => {
             pon(mut r, Haz.Corta, 0, 0, f);
             let sigue = r.bucles[-1].sigue;
@@ -1113,12 +1120,10 @@ fn llamada(r: mut Traductor, n: U32) effects { alloc } {
         }
         let a = hijo(ref r.t.c, n, k + 1);
         let x = hijo(ref r.t.c, a, 0);
-        if r.t.c.l.arbol.nodos[a].dato == analizador.modo_mut() {
-            if let Some(l) = lugar(mut r, x) {
-                pon(mut r, Haz.Direccion, l.hueco, l.camino, ficha(ref r.t.c, x));
-                cambian.push(Cambiado { n: x, indices: l.indices });
-                continue;
-            }
+        if r.t.c.l.arbol.nodos[a].dato == analizador.modo_mut() and let Some(l) = lugar(mut r, x) {
+            pon(mut r, Haz.Direccion, l.hueco, l.camino, ficha(ref r.t.c, x));
+            cambian.push(Cambiado { n: x, indices: l.indices });
+            continue;
         }
         // `f(Poco(12))`: lo que se mira es el 12, para `Poco` ya y para `f`, cuando ya se está dentro.
         let x = lo_construido(mut r, x);
@@ -1311,6 +1316,10 @@ fn segun(r: mut Traductor, n: U32) effects { alloc } {
             no_cumple = Some(suyo);
         }
         pon(mut r, Haz.Tira, 0, 0, 0);
+        // Los de un `let` de dentro del caso de antes: lo que se miraba ya no está.
+        if k > 1 { llegan_al_si_no(mut r); }
+        // El último no tiene otro detrás: su salto es para el `if` de fuera.
+        if k + 1 < cuantos(ref r.t.c, n) { r.si_no.push([]); }
         expresion(mut r, hijo(ref r.t.c, brazo, 1));
         cierra(mut r, marca);
         salen.push(salto(mut r, Haz.Salta));
@@ -1319,6 +1328,12 @@ fn segun(r: mut Traductor, n: U32) effects { alloc } {
     }
     pon(mut r, Haz.NoEncaja, 0, 0, ficha(ref r.t.c, n));
     for k in salen { llega(mut r, k); }
+}
+
+/// Los saltos al `else` de la última condición van a la instrucción siguiente.
+fn llegan_al_si_no(r: mut Traductor) {
+    let Some(suyos) = r.si_no.pop() else { return; };
+    for k in suyos { llega(mut r, k); }
 }
 
 fn patron(r: mut Traductor, n: U32) -> U32 effects { alloc } {
@@ -1574,9 +1589,11 @@ fn calcula(r: mut Traductor, n: U32) effects { alloc } {
             expresion(mut r, hijo(ref r.t.c, n, 0));
             let no = salto(mut r, Haz.SaltaSiNo);
             r.da.instr[no].ficha = f;
+            r.si_no.push([]);
             bloque(mut r, hijo(ref r.t.c, n, 1));
             let fin = salto(mut r, Haz.Salta);
             llega(mut r, no);
+            llegan_al_si_no(mut r);
             let otro = hijo(ref r.t.c, n, 2);
             if otro == 0 { unidad(mut r); } else { bloque(mut r, otro); }
             llega(mut r, fin);
@@ -1642,6 +1659,7 @@ fn funcion(r: mut Traductor, cual: U64) effects { alloc } {
     r.vivas = [];
     r.viejos = [];
     r.bucles = [];
+    r.si_no = [];
     r.vuelven = [];
     r.huecos = 0;
     r.tope = 0;
@@ -1759,6 +1777,7 @@ pub fn traduce(t: Tipador, contratos: Bool, cuales: ref List[Text]) -> Traducido
         huecos: 0,
         tope: 0,
         bucles: [],
+        si_no: [],
         vuelven: [],
         metodos: metodos(),
     };
@@ -1787,6 +1806,7 @@ pub fn traduce(t: Tipador, contratos: Bool, cuales: ref List[Text]) -> Traducido
         huecos: _,
         tope: _,
         bucles: _,
+        si_no: _,
         vuelven: _,
         metodos: _,
     } = r;

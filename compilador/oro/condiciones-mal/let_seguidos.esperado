@@ -1,0 +1,69 @@
+--- stdout
+--- stderr
+error[E0506] lo que mira un 'let' de detrás de otra condición no puede entregar 'u'
+  --> compilador/oro/condiciones-mal/let_seguidos.pacto:8:85 (en a)
+   | fn a(o: Option[Text], u: Text) -> Text { if let Some(_) = o and let Some(t) = nuevo(u) { t } else { "no" } }
+   |                                                                                     ^
+  arreglo: pásalo con 'ref u', o entrega una copia: u.copy()
+error[E0506] lo que mira un 'let' de detrás de otra condición no puede entregar 'u'
+  --> compilador/oro/condiciones-mal/let_seguidos.pacto:10:64 (en b)
+   | fn b(u: Text) -> Text { if u.len() > 3 and let Some(t) = nuevo(u) { t } else { "no" } }
+   |                                                                ^
+  arreglo: pásalo con 'ref u', o entrega una copia: u.copy()
+error[E0506] lo que mira un 'let' de detrás de otra condición no puede entregar 't'
+  --> compilador/oro/condiciones-mal/let_seguidos.pacto:13:76 (en c)
+   | fn c(o: Option[Text]) -> Text { if let Some(t) = o and let Some(v) = nuevo(t) { v } else { "no" } }
+   |                                                                            ^
+  arreglo: pásalo con 'ref t', o entrega una copia: t.copy()
+error[E0501] 'o' ya se entregó (se movió) antes y no se puede volver a usar
+  --> compilador/oro/condiciones-mal/let_seguidos.pacto:18:12 (en d)
+   |     l.push(o.unwrap_or(""));
+   |            ^
+  arreglo: un caso de un match se la quedó al entregar algo de lo que lleva dentro: con .copy() ahí, seguiría aquí
+error[E0506] esto es una vista o un préstamo de otra cosa (sin copia): para guardarlo hace falta una copia propia
+  --> compilador/oro/condiciones-mal/let_seguidos.pacto:24:16 (en e)
+   |         l.push(t);
+   |                ^
+  arreglo: escribe .copy() detrás para guardar una copia propia
+  arreglo: o no nombres 'o' en este caso: así sale de 'o' sin copiarlo
+error[E0707] la condición de while: se esperaba Bool y llega I64
+  --> compilador/oro/condiciones-mal/let_seguidos.pacto:30:11 (en f)
+   |     while n and let Some(x) = o { return x; }
+   |           ^
+  arreglo: es x != 0
+error[E0707] la condición de if: se esperaba Bool y llega I64
+  --> compilador/oro/condiciones-mal/let_seguidos.pacto:31:8 (en f)
+   |     if n and let Some(x) = o { return x; }
+   |        ^
+  arreglo: es x != 0
+error[E0707] la variante 'Some' es de Option, y lo que se mira es I64
+  --> compilador/oro/condiciones-mal/let_seguidos.pacto:32:22 (en f)
+   |     if n > 3 and let Some(x) = n { return x; }
+   |                      ^
+  arreglo: no hay nada que abrir: ya es lo que vale
+error[E0101] 'y' no está definido
+  --> compilador/oro/condiciones-mal/let_seguidos.pacto:33:61 (en f)
+   |     if let Some(x) = o and let Some(y) = o { x + y } else { y }
+   |                                                             ^
+error[E0707] un 'if' sin 'else' no da ningún valor, y aquí se usa el de su rama, I64
+  --> compilador/oro/condiciones-mal/let_seguidos.pacto:37:31 (en g)
+   |     let x: I64 = if n > 3 and let Some(x) = o { x };
+   |                               ^
+  arreglo: añade un else que dé el valor cuando no se cumple la condición
+error[E0201] juntar textos con + usa el efecto 'alloc', que 'g' no declara
+  --> compilador/oro/condiciones-mal/let_seguidos.pacto:38:51 (en g)
+   |     if n > 3 and let Some(y) = o { x + y } else { f"{n}" }
+   |                                                   ^
+  arreglo: añade 'alloc' a effects {...} de 'g'
+  arreglo: quita la llamada
+error[E0707] las ramas dan tipos distintos: la primera, I64, y esta, Text
+  --> compilador/oro/condiciones-mal/let_seguidos.pacto:38:51 (en g)
+   |     if n > 3 and let Some(y) = o { x + y } else { f"{n}" }
+   |                                                   ^
+error[E0401] 'x' no es mutable
+  --> compilador/oro/condiciones-mal/let_seguidos.pacto:44:9 (en h)
+   |         x += 1;
+   |         ^
+  arreglo: para cambiar 'x' en su sitio, pon 'mut' delante de lo que mira el patrón: 'match mut …', 'if let … = mut …'
+--- código
+1
