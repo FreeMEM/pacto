@@ -99,6 +99,11 @@ pub(crate) struct FnCtx {
     /// Las listas escritas que son un `Array` (`se_espera`), por dónde están en el árbol.
     pub arrays: HashMap<usize, Ty>,
     pub in_contract: bool,
+    /// En un `ensures`, fuera de `old(...)`: lo que se lee ahí se mira al salir.
+    pub al_salir: bool,
+    /// Lo que leen así los `ensures`, y todo lo que entrega el cuerpo por algún camino.
+    pub lee_al_salir: Vec<(Var, Pos)>,
+    pub entrega: HashSet<u64>,
     pub ret: Ty,
     /// `-> ref['a] T` (F3.3): los parámetros de esa región, de los que tiene que colgar lo devuelto.
     pub ret_region: Option<String>,
@@ -146,6 +151,9 @@ impl FnCtx {
             miran: HashMap::new(),
             arrays: HashMap::new(),
             in_contract: false,
+            al_salir: false,
+            lee_al_salir: vec![],
+            entrega: HashSet::new(),
             ret,
             ret_region: None,
             region_params: vec![],
@@ -662,7 +670,9 @@ impl<'a> Comprobador<'a> {
         if let Some(cola) = &f.cuerpo.cola {
             self.se_espera(cola, &ret);
         }
+        self.ctx().entrega.clear();
         let (t, div) = if self.ctx().ret_region.is_some() { self.bloque_prestado(&f.cuerpo) } else { self.block(&f.cuerpo, true, true) };
+        self.ensures_entregado();
         if ret.as_ref().unwrap().name != "()" && !div && f.cuerpo.cola.is_none() {
             self.err("E0706", "falta_retorno",
                      format!("'{}' debe devolver {} y su cuerpo no termina en un valor", f.nombre, rep(&ret)), f.pos);
@@ -707,10 +717,24 @@ impl<'a> Comprobador<'a> {
             let v = self.nueva_var("result", false, Modo::Ref, ret);
             self.declare(v);
         }
+        self.ctx().al_salir = allow_result;
         let t = self.expr(e, false, false);
+        self.ctx().al_salir = false;
         self.pop();
         self.ctx().in_contract = saved;
         self.expect_type(&Some(ty("Bool")), &t, e.pos, "un contrato");
+    }
+
+    /// E0501: un `ensures` se mira al salir, y para entonces un parámetro que entrega el cuerpo ya no existe.
+    fn ensures_entregado(&mut self) {
+        let mut dichas = HashSet::new();
+        for (v, pos) in std::mem::take(&mut self.ctx().lee_al_salir) {
+            if self.ctx().entrega.contains(&v.uid) && dichas.insert(v.uid) {
+                self.err_con("E0501", "uso_tras_mover", format!("el cuerpo entrega '{}', y un ensures se mira al salir, cuando ya no existe", v.name), pos,
+                             vec![Arreglo::nuevo("guardar_al_entrar", format!("lee lo de antes, con old(…): vale lo que se copia solo, como un número o el largo de '{}'", v.name)),
+                                  Arreglo::nuevo("copiar", format!("o entrega una copia en el cuerpo: {}.copy()", v.name))]);
+            }
+        }
     }
 
     fn check_pure_expr(&mut self, r: &Refinado) {

@@ -1,0 +1,64 @@
+module ensures_al_salir
+
+// Un `ensures` puede leer un parámetro que el cuerpo no entrega. De uno que entrega, lo que guarde `old(…)` al entrar.
+
+type Caja {
+    t: Text,
+    n: U64,
+}
+
+fn gasta(t: Text) -> U64 { t.byte_len() }
+
+fn entera(t: Text) -> U64
+    ensures not old(t.starts_with("z")) and result == old(t.byte_len())
+{
+    gasta(t)
+}
+
+fn sin_entregar(t: Text) -> U64
+    ensures result == t.byte_len()
+{
+    let x = ref t;
+    x.byte_len()
+}
+
+fn un_campo(c: Caja) -> Text
+    ensures result.byte_len() == old(c.t.byte_len()) and old(c.n) > 0
+{
+    c.t
+}
+
+fn copiada(l: List[Text]) -> List[Text] effects { alloc }
+    ensures result == l
+{
+    l.copy()
+}
+
+fn en_genero[T](l: List[T]) -> List[T]
+    ensures result.len() == old(l.len())
+{
+    l
+}
+
+/// Un número se copia: al salir sigue ahí.
+fn numero(n: U64) -> U64
+    ensures result == n
+{
+    let m = n;
+    m
+}
+
+/// La copia se entrega; el parámetro, no.
+fn con_copia(t: Text) -> Text effects { alloc }
+    ensures result == t
+{
+    t.copy()
+}
+
+fn main(k: Key[Console]) effects { console.print, alloc } {
+    let s = "una frase larga, que no cabe en ninguna parte, ";
+    k.print(f"{entera(s + "a")} {sin_entregar(s + "b")} {numero(3)}");
+    k.print(un_campo(Caja { t: s + "c", n: 1 }));
+    k.print(f"{copiada([s + "d", "e"])} {en_genero([s + "f"])}");
+    k.print(con_copia(s + "g"));
+}

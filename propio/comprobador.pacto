@@ -156,7 +156,9 @@ fn mira_firma(c: mut Comprobador, n: U32, sin_doc: Bool) effects { alloc } {
     let cuerpo = hijo(ref c, n, 6);
     let cola = genericos.vale(ref c, cuerpo);
     genericos.se_espera(mut c, cola, da);
+    c.d.entrega = [];
     let vale = expresiones.cuerpo(mut c, cuerpo);
+    ensures_entregado(mut c);
     if cola != 0 {
         let donde = ficha(ref c, cola);
         genericos.espera(mut c, da, vale, donde, "valor devuelto");
@@ -207,10 +209,29 @@ fn mira_contratos(c: mut Comprobador, n: U32, cuales: Forma) effects { alloc } {
             let da = c.d.da;
             propiedad.declara(mut c, r, false, analizador.modo_ref(), da);
         }
+        c.d.al_salir = cuales == Forma.Asegura;
         es_condicion(mut c, hijo(ref c, x, 0), "un contrato");
+        c.d.al_salir = false;
         propiedad.cierra(mut c);
     }
     c.d.en_contrato = false;
+}
+
+/// E0501: un `ensures` se mira al salir, y para entonces un parámetro que entrega el cuerpo ya no existe.
+fn ensures_entregado(c: mut Comprobador) effects { alloc } {
+    let mut dichas: List[U32] = [];
+    for e in c.d.lee_al_salir.copy() {
+        if not c.d.entrega.contains(e.var) or dichas.contains(e.var) { continue; }
+        dichas.push(e.var);
+        let como = texto(ref c, c.d.vars[e.var].nombre);
+        let mut arreglos = arregla(
+            "guardar_al_entrar",
+            f"lee lo de antes, con old(…): vale lo que se copia solo, como un número o el largo de '{como}'",
+        );
+        arreglos += arregla("copiar", f"o entrega una copia en el cuerpo: {como}.copy()");
+        let dice = f"el cuerpo entrega '{como}', y un ensures se mira al salir, cuando ya no existe";
+        mal_con(mut c, "E0501", dice, e.ficha, arreglos);
+    }
 }
 
 /// Una expresión que tiene que dar un Bool.
