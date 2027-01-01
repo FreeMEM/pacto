@@ -658,8 +658,14 @@ impl Resolver<'_> {
                 }
             }
             ExprK::Call { callee, args } => {
-                match &callee.k {
-                    ExprK::Var(n) if !self.local(n) && let Some(c) = self.nombres.get(n.as_str()) && self.es_constante(c) => self.no_se_llama(&c.clone(), pos),
+                let donde = callee.pos;
+                match &mut callee.k {
+                    // Una variable puede llamarse como una función: lo que se llama es la función.
+                    ExprK::Var(n) if self.local(n) || !self.apartados.contains_key(n) => match self.nombres.get(n.as_str()).cloned() {
+                        Some(c) if self.es_constante(&c) => self.no_se_llama(&c, pos),
+                        Some(c) => *n = c,
+                        None => self.ajeno(&n.clone(), donde),
+                    },
                     _ => self.expr(callee),
                 }
                 for x in args {
