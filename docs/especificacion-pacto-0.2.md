@@ -118,6 +118,7 @@ type Percent = U32 where value <= 100
 - **Decimales dentro de una lista, un `Some`, un `Ok` o un `Err`.** Toman el tipo del sitio al que van (`let l: List[F32] = [0.5, 2.0];`, un campo, un argumento o lo que devuelve la función), o el de los que los acompañan (`[0.5, x]` con `x: F32` es `List[F32]`). Si nada lo dice, `F64`. Igual con un `None` o un `[]`: `[None, Some(3)]` es `List[Option[I64]]`.
 - **Elementos de una lista.** Todos del mismo tipo: `[1, "x"]` es E0707.
 - **Desbordamiento comprobado.** Un entero que se sale del rango de su tipo detiene el programa con el error R0003; nunca da la vuelta en silencio. Cada cuenta se hace en su tipo, también a mitad de una expresión: con `a: U8` en 200, `a + 100 - 100` para. Interpretado y compilado paran en el mismo sitio. Lo que se mira al compilar es cada número escrito, no la cuenta: `let x: U8 = 200 + 100;` compila, y para.
+- **Dividir enteros entre cero** para con R0005, con `/` y con `%`. Entre un 0 escrito no compila (E0712).
 - **Refinados.** La condición tras `where` es pura y usa `value`. Se comprueba cada vez que algo llega a un sitio de ese tipo: un `let`, una asignación, un campo, un parámetro, lo que se devuelve, un elemento de una lista o lo que lleva una variante; si falla, R0006.
   - Un tipo con condición se usa como el que tiene debajo. Una lista, un `Array`, un `Some(…)` o un `None` se escriben donde se espera uno (`let x: Cortos = [1, 2];`, `mira([])`, `Caja { cortos: [1] }`), y se lee `x[i]`, se recorre con `for`, se abre con `match` o `?` y se saca un trozo igual. Solo `with mut` lo rechaza (E0707): los hilos verían la condición a medio cumplir.
   - **Al cambiar por dentro**, también. Tras `x.push(…)`, `x.pop()`, `x.take()`, `x[i] = …`, `x.campo = …` o `f(mut x)` se vuelve a mirar la condición de lo que ha cambiado y la de todo lo que lo lleva, de dentro afuera: con `type Buena = Caja where value.n < 30`, `cajas[1].n = 40` para con R0006 si `cajas` es una `List[Buena]`. Dentro de `f`, si pide una `Caja` cualquiera, `x` puede pasar por lo que no valdría: se mira al volver.
@@ -149,7 +150,7 @@ fn apply_discount(price: U64, discount: Percent) -> U64
 ```
 
 - **Todo es expresión** salvo `let`, la asignación, `return`, `break` y `continue`. `if` y `match` devuelven valor: `let label = if n < 10 { "0" + n.to_text() } else { n.to_text() };` Un `if` sin `else` no da ningún valor: usar el de su rama es E0707.
-- **Variables.** `let x = ...` no cambia nunca; `let mut x = ...` puede reasignarse con `=` o con una operación delante: `+=`, `-=`, `*=`, `+%=`, `-%=`, `*%=`, `&=`, `|=`, `^=`, `<<=` y `>>=`.
+- **Variables.** `let x = ...` no cambia nunca; `let mut x = ...` puede reasignarse con `=` o con una operación delante: `+=`, `-=`, `*=`, `/=`, `%=`, `+%=`, `-%=`, `*%=`, `&=`, `|=`, `^=`, `<<=` y `>>=`.
 - **El sitio de `a[i] += x`** se calcula una sola vez, antes que `x`: en `l[siguiente(mut k)] += 1`, `k` avanza una vez, y se lee y se escribe en el mismo sitio. Si al calcular `x` la lista cambia, el sitio se vuelve a mirar antes de escribir (R0004 si ya no está). En `a[i] = x`, `x` va antes que `i`.
 - **Varios índices** se calculan de izquierda a derecha, y cada uno se mira antes de calcular el siguiente: en `m[9][f()]`, si `m` no llega a 9, es R0004 y a `f` no se la llama.
 - **Sumar listas.** `a + b` da una lista nueva con los elementos de las dos, y `l += otra` añade los de `otra` al final de `l`. Las dos llevan lo mismo, y algo que se copia sin reservar memoria: números, `Bool`, `Array`, registros hechos de ellos. Con lo demás (`List[Text]`), o con algo que no es una lista, es E0707: se añade uno a uno con `push`. Una lista escrita entre `[ ]` toma el tipo de la otra: en `l + [1, 2]`, el de `l`.
@@ -528,7 +529,7 @@ error[E0201] 'print' sobre una llave Console usa el efecto 'console.print', que 
 | E0506–E0508 | Copia escondida (guardar una vista, o sacar algo de una lista o de un préstamo), vista de un temporal, región sin declarar |
 | E0601 | `match` incompleto |
 | E0602 | Un nombre entre los casos de `a \| b` |
-| E0701–E0711 | Número de argumentos, campos, tipo desconocido, `?` mal usado, falta el retorno, tipos incompatibles, desplazar tantos bits como tiene el tipo, cambiar el signo de un entero sin signo, `break` o `continue` fuera de un bucle, un tipo que se contiene a sí mismo |
+| E0701–E0712 | Número de argumentos, campos, tipo desconocido, `?` mal usado, falta el retorno, tipos incompatibles, desplazar tantos bits como tiene el tipo, cambiar el signo de un entero sin signo, `break` o `continue` fuera de un bucle, un tipo que se contiene a sí mismo, dividir un entero entre un 0 escrito |
 | E0801 | `main` mal formado |
 | E0901 | Tipo que no se puede saber (una lista vacía sin tipo, `Array.fill` donde nada dice cuántos elementos lleva), o dos que no se convierten sin copiar algo entero (`List[U8]` donde se pide `List[U64]`). Lo dice `check`, pero solo cuando ya no hay otros errores |
 | E1101–E1106 | Módulos: no se encuentra, su nombre no es su ruta, algo que no es `pub`, ciclo, `main` fuera del archivo de entrada, nombre local que tapa un módulo |
@@ -655,7 +656,7 @@ type       = "(" ")" | INT | IDENT [ "[" type { "," type } "]" ] ;   (* INT: el 
 block      = "{" { stmt } [ expr ] "}" ;
 stmt       = "let" [ "mut" ] IDENT [ ":" type ] "=" expr ";"
            | "let" path "{" [ opened { "," opened } [ "," ] ] "}" "=" expr ";"   (* abre un registro *)
-           | place ( "=" | "+=" | "-=" | "*=" | "+%=" | "-%=" | "*%=" | "&=" | "|=" | "^=" | "<<=" | ">>=" ) expr ";"
+           | place ( "=" | "+=" | "-=" | "*=" | "/=" | "%=" | "+%=" | "-%=" | "*%=" | "&=" | "|=" | "^=" | "<<=" | ">>=" ) expr ";"
            | "let" pattern "=" expr "else" block ";"   (* una variante, con mut si se quiere: let Some(mut x) = … *)
            | "return" [ expr ] ";"
            | "break" ";" | "continue" ";"

@@ -140,7 +140,7 @@ fn el_lexico_da_las_mismas_fichas() {
     // Lo que no sale en ningún programa: cada error, y las rarezas de números, letras y textos con `f`.
     let sueltos = ["a ñandú Ωmega _x1 'región 0x_fF 1_000 1.5e-9 2.5e 0..3 7.x 1.0E+3", "\"sin cerrar", "f\"sin {x", "f\"a {\"b\"} {{c}} {f\"{ {1} }\"}\"",
                    "f\"a } b\"", "f\"{\nx}\"", "a && b", "a || b", "!a", "a != b", "€", "x '1", "\"\\q\"", "\"\\ñ\"", "\"\\", "\"ñ\\0\\t\\\\\\\"\" x",
-                   "// solo\r\n\t/// doc ñ\n", "", "\"a\\\n\"", "f\"ñ{x}ñ\" y", "a#b", "× ÷", "<<=>>=+%=..->",
+                   "// solo\r\n\t/// doc ñ\n", "", "\"a\\\n\"", "f\"ñ{x}ñ\" y", "a#b", "× ÷", "<<=>>=+%=..->", "a/=b%=c/%=", "a // ñ", "/// ñ",
                    "170141183460469231731687303715884105727", "170141183460469231731687303715884105728", "00000000000000000000000000000000000000000000000001",
                    "0x7fffffffffffffffffffffffffffffff", "0x80000000000000000000000000000000", "0x", "0x_"].map(String::from);
     let mal: Vec<String> = pasa("fichas", &sueltos).iter().filter_map(|(ruta, fuente, suya)| {

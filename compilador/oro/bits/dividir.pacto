@@ -1,0 +1,72 @@
+module oro.bits.dividir level 1
+
+// `/=` y `%=`, en una variable, un campo, un elemento y un genérico. El sitio se calcula una sola vez.
+type Caja {
+    n: U8,
+    d: F32,
+}
+
+type Poco = U64 where value < 100
+
+fn avanza(i: mut U64) -> U64 {
+    i += 1;
+    i
+}
+
+fn mitad[T: Num](x: T, entre: T) -> T {
+    let mut y = x;
+    y /= entre;
+    y
+}
+
+fn cifras(n: U64) -> U64 {
+    let mut n = n;
+    let mut da: U64 = 0;
+    while n > 0 {
+        n /= 10;
+        da += 1;
+    }
+    da
+}
+
+fn mcd(a: U64, b: U64) -> U64 {
+    let mut a = a;
+    let mut b = b;
+    while b != 0 {
+        a %= b;
+        let c = a;
+        a = b;
+        b = c;
+    }
+    a
+}
+
+fn main(out: Key[Console]) effects { alloc, console.print } {
+    let mut a = -7;
+    a /= 2;
+    out.print(a);
+    a = -7;
+    a %= 4;
+    out.print(a);
+    let mut c = Caja { n: 201, d: 5.0 };
+    c.n /= 2;
+    c.d /= 4.0;
+    c.n %= 7;
+    out.print(f"{c.n} {c.d}");
+    let mut l = [100, 200, 300];
+    let mut k: U64 = 0;
+    l[avanza(mut k)] /= 3;
+    l[avanza(mut k)] %= 7;
+    out.print(f"{l} {k}");
+    let mut p: Poco = 90;
+    p /= 4;
+    out.print(p);
+    out.print(f"{mitad(9, 2)} {mitad(9.0, 2.0)} {cifras(12345)} {mcd(84, 36)}");
+    // Entre cero con decimales no para.
+    c.d /= 0.0;
+    out.print(c.d);
+    // Y entre un entero que vale cero, sí.
+    let mut cero = l[2] - 6;
+    out.print(cero);
+    a /= cero;
+}

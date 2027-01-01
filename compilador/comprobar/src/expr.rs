@@ -512,6 +512,9 @@ impl<'a> Comprobador<'a> {
                 }
             return if bl.is_some() { bl } else { None };
         }
+        if (op == "/" || op == "%") && matches!(der.k, ExprK::Int(0)) {
+            self.err("E0712", "entre_cero", "dividir entre 0 falla siempre", pos);
+        }
         for t in [&lt, &rt] {
             if t.is_some() && !es_intlit(t) && es_entero(&self.base_of(t).unwrap().name) {
                 return self.base_of(t);
