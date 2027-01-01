@@ -76,13 +76,13 @@ type Escrito {
     negativo: Bool,
 }
 
-fn es_cifra(b: ref List[U8], k: U64) -> Bool { k < b.len() and b[k] in 48..=57 }
+fn es_cifra(b: ref List[U8], k: U64) -> Bool { k < b.len() and b[k] in b'0'..=b'9' }
 
 /// Dónde acaban las cifras que hay desde `de`; un `_`, solo entre dos.
 fn cifras(b: ref List[U8], de: U64) -> U64 {
     let mut k = de;
     while es_cifra(ref b, k)
-            or (k > de and k < b.len() and b[k] == 95 and es_cifra(ref b, k - 1) and es_cifra(ref b, k + 1)) {
+            or (k > de and k < b.len() and b[k] == b'_' and es_cifra(ref b, k - 1) and es_cifra(ref b, k + 1)) {
         k += 1;
     }
     k
@@ -92,17 +92,17 @@ fn cifras(b: ref List[U8], de: U64) -> U64 {
 pub fn es_numero(t: ref Text) -> Bool effects { alloc } {
     let b = t.bytes();
     let n = b.len();
-    let mut de: U64 = if n > 0 and b[0] in [43, 45] { 1 } else { 0 };
+    let mut de: U64 = if n > 0 and b[0] in [b'+', b'-'] { 1 } else { 0 };
     let mut k = cifras(ref b, de);
     let mut hay = k > de;
-    if k < n and b[k] == 46 {
+    if k < n and b[k] == b'.' {
         de = k + 1;
         k = cifras(ref b, de);
         hay = hay or k > de;
     }
     if not hay { return false; }
-    if k < n and b[k] in [69, 101] {
-        de = if k + 1 < n and (b[k + 1] in [43, 45]) { k + 2 } else { k + 1 };
+    if k < n and b[k] in [b'E', b'e'] {
+        de = if k + 1 < n and (b[k + 1] in [b'+', b'-']) { k + 2 } else { k + 1 };
         k = cifras(ref b, de);
         hay = k > de;
     }
@@ -116,19 +116,19 @@ fn lee(t: ref Text) -> Escrito effects { alloc } {
     let mut e_negativa = false;
     let mut e: I64 = 0;
     for b in t.bytes() {
-        if b == 45 {
+        if b == b'-' {
             if con_e { e_negativa = true; } else { da.negativo = true; }
-        } else if b == 46 {
+        } else if b == b'.' {
             con_punto = true;
-        } else if b in [69, 101] {
+        } else if b in [b'E', b'e'] {
             con_e = true;
-        } else if b < 48 or b > 57 {
+        } else if b < b'0' or b > b'9' {
             continue;
         } else if con_e {
             // Más allá ya da igual: es 0 o infinito.
-            if e < 100000000 { e = e * 10 + (b - 48); }
+            if e < 100000000 { e = e * 10 + (b - b'0'); }
         } else {
-            por_mas(mut da.cifras, 10, b - 48);
+            por_mas(mut da.cifras, 10, b - b'0');
             if con_punto { da.diez -= 1; }
         }
     }

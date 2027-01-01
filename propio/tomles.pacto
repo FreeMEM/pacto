@@ -11,9 +11,9 @@ use propio.toml.{Clase, Documento}
 fn en_una(t: ref Text) -> Text effects { alloc } {
     let mut da: List[U8] = [];
     for c in t.bytes() {
-        if c in [10, 13, 92] {
-            da.push(92);
-            da.push(if c == 10 { 110 } else if c == 13 { 114 } else { 92 });
+        if c in [b'\n', b'\r', b'\\'] {
+            da.push(b'\\');
+            da.push(if c == b'\n' { b'n' } else if c == b'\r' { b'r' } else { b'\\' });
         } else {
             da.push(c);
         }

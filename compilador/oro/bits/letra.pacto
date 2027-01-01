@@ -1,0 +1,41 @@
+module oro.bits.letra level 1
+
+// `b'x'`: el byte de una letra. Es un número escrito, así que vale donde vale uno.
+
+const MALOS: Array[U8, 4] = [b'\n', b'\r', b'\0', b'"'];
+
+const BARRA: U8 = b'/';
+
+type Cifra = U8 where value >= b'0' and value <= b'9'
+
+fn clase(c: U8) -> Text {
+    match c {
+        b'0'..=b'9' => "cifra",
+        b'a'..=b'z' | b'A'..=b'Z' | b'_' => "letra",
+        b' ' | b'\t' => "hueco",
+        b'\'' | b'"' | b'\\' => "comilla o barra",
+        BARRA => "raya",
+        _ => "otra",
+    }
+}
+
+fn vale(c: U8) -> Option[U8] {
+    if c in b'0'..=b'9' { return Some(c - b'0'); }
+    if c in b'a'..=b'f' { return Some(c - b'a' + 10); }
+    None
+}
+
+fn mayuscula(c: U8) -> U8 { if c in b'a'..=b'z' { c - b'a' + b'A' } else { c } }
+
+fn cifra(n: Cifra) -> U64 { n - b'0' }
+
+fn main(k: Key[Console]) effects { console.print, alloc } {
+    for c in "a0_ \t'\"\\/ñ".bytes() { k.print(f"{c} {clase(c)}"); }
+    k.print([vale(c).unwrap_or(99) for c in "09afg".bytes()]);
+    k.print([mayuscula(c) for c in "hola, Ana".bytes()].utf8().unwrap_or("?"));
+    k.print(f"{b'}'} {b'{' + 1} {b'"'.to_text()} {count(c in MALOS for c in "a\n\"b\r".bytes())}");
+    let grande: U32 = b'z';
+    let escrita = b'~';
+    k.print(f"{grande * 1000} {escrita} {cifra(b'7')} {b'a' << 8 | b'b'}");
+    k.print([b'P', b'a', b'c', b't', b'o', b'\n'].utf8().unwrap_or("?"));
+}

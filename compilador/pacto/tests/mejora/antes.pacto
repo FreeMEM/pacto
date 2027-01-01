@@ -737,6 +737,14 @@ fn grita(t: mut Text) -> Text effects { alloc } {
     "<" + t + ">"
 }
 
+// Las letras se quedan como están escritas.
+fn con_letras(c: U8) -> Text effects { alloc } {
+    let a = if c > b'9' { b'9' } else { c };
+    let b = if c < b'\'' { b'\'' } else if c > b'"' + 9 { b'"' + 9 } else { c };
+    let d = a == b'}' or a == b'{';
+    "a" + b'"'.to_text() + (a + b'\n').to_text() + "-" + b.to_text() + d.to_text()
+}
+
 /// `"a" + n.to_text()` es `f"a{n}"`.
 fn sumas(s: mut Saldo, n: I64, x: F64) -> Text effects { alloc } {
     let mut t = "vale "
@@ -1015,6 +1023,7 @@ fn main(k: Key[Console]) effects { console.print, alloc, fs.read } {
         for y in [0.0, -0.0, 1.0, 2.0, nan] { k.print(con_decimales(x, y)); }
     }
     k.print(el_mayor(ref [3, 9, 2], 5));
+    for c in "a9\" 0".bytes() { k.print(con_letras(c)); }
     for n in 0..3 {
         let mut s = Saldo { va: 5, son: [40, 50, 60], dice: "" };
         k.print(con_signo(mut s, n));

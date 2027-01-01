@@ -351,7 +351,7 @@ pub fn constante(g: mut Gen, como: ref Text, k: U32) -> Text effects { alloc } {
     // Uno que no cabe se queda en sus últimos bits: el programa para antes de usarlo.
     let mut vale: U64 = 0;
     let mut negativo = false;
-    for b in como.bytes() { if b == 45 { negativo = true; } else { vale = vale *% 10 +% (b - 48); } }
+    for b in como.bytes() { if b == b'-' { negativo = true; } else { vale = vale *% 10 +% (b - b'0'); } }
     if negativo { vale = 0 -% vale; }
     let todos: U64 = 18446744073709551615 >> (64 - hay);
     vale &= todos;
@@ -380,7 +380,7 @@ pub type Fijo {
     largo: U64,
 }
 
-fn cifra(b: U8) -> U8 { if b < 10 { b + 48 } else { b + 55 } }
+fn cifra(b: U8) -> U8 { if b < 10 { b + b'0' } else { b - 10 + b'A' } }
 
 /// Un texto que va escrito en el programa. Dos iguales son el mismo.
 pub fn fijo(g: mut Gen, t: ref Text) -> Fijo effects { alloc } {
@@ -390,10 +390,10 @@ pub fn fijo(g: mut Gen, t: ref Text) -> Fijo effects { alloc } {
     if k < hay { return suyo; }
     let mut como: List[U8] = [];
     for b in t.bytes() {
-        if b in 32..127 and b not in [34, 92] {
+        if b in 32..127 and b not in [b'"', b'\\'] {
             como.push(b);
         } else {
-            como.push(92);
+            como.push(b'\\');
             como.push(cifra(b >> 4));
             como.push(cifra(b & 15));
         }

@@ -16,30 +16,30 @@ use propio.sha256
 /// Un texto entre comillas, con lo que no se ve escrito con su número.
 fn entre_comillas(t: ref Text, da: mut List[U8]) effects { alloc } {
     let cifras = "0123456789abcdef".bytes();
-    da.push(34);
+    da.push(b'"');
     for c in t.bytes() {
         let corto: U8 = match c {
-            34 => 34,
-            92 => 92,
-            0 => 48,
-            9 => 116,
-            10 => 110,
-            13 => 114,
+            b'"' => b'"',
+            b'\\' => b'\\',
+            0 => b'0',
+            b'\t' => b't',
+            b'\n' => b'n',
+            b'\r' => b'r',
             _ => 0,
         };
         if corto != 0 {
-            da.push(92);
+            da.push(b'\\');
             da.push(corto);
         } else if c < 32 or c == 127 {
             da += "\\u{".bytes();
             if c > 15 { da.push(cifras[c >> 4]); }
             da.push(cifras[c & 15]);
-            da.push(125);
+            da.push(b'}');
         } else {
             da.push(c);
         }
     }
-    da.push(34);
+    da.push(b'"');
 }
 
 /// La huella de un módulo: la de sus fichas, así que no cambia al darle formato ni al tocar sus comentarios. Un número vale
@@ -66,8 +66,8 @@ pub fn huella(fuente: ref Text) -> Text effects { alloc } {
         } else if f.clase != Clase.Fin {
             entre_comillas(ref f.texto, mut b);
         }
-        if f.clase != Clase.Fin { b.push(41); }
-        b.push(10);
+        if f.clase != Clase.Fin { b.push(b')'); }
+        b.push(b'\n');
     }
     sha256.huella(ref b)
 }
