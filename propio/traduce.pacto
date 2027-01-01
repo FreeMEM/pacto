@@ -47,6 +47,8 @@ pub enum Haz {
     Campo,
     /// Lo que hay en la lista de arriba, en el sitio que está `a` más abajo.
     Indice,
+    /// De una lista y `k`, el índice de lo que está a `k` del final.
+    DelFinal,
     No,
     /// `-`, en el tipo `a`.
     Menos,
@@ -724,6 +726,12 @@ fn tras_cambio(r: mut Traductor, n: U32, indices: ref List[U32], f: U32) effects
     }
 }
 
+/// Cambia la lista de arriba por el índice de lo que está a tantos del final.
+fn del_final(r: mut Traductor, i: U32, f: U32) effects { alloc } {
+    expresion(mut r, hijo(ref r.t.c, i, 0));
+    pon(mut r, Haz.DelFinal, 0, 0, f);
+}
+
 /// Lo que hay en un lugar. Da los huecos de sus índices, si harán falta.
 fn lee(r: mut Traductor, n: U32) -> List[U32] effects { alloc } {
     let suyos = trozos(mut r, n);
@@ -734,7 +742,13 @@ fn lee(r: mut Traductor, n: U32) -> List[U32] effects { alloc } {
         if x == suyos[0] { continue; }
         let f = ficha(ref r.t.c, x);
         if forma(ref r.t.c, x) == Forma.Indice {
-            expresion(mut r, hijo(ref r.t.c, x, 1));
+            let i = hijo(ref r.t.c, x, 1);
+            if llano.del_final(ref r.t.c.l, i) == 0 {
+                expresion(mut r, i);
+            } else {
+                pon(mut r, Haz.Duplica, 0, 0, 0);
+                del_final(mut r, i, f);
+            }
             if se_vigila { aparta(mut r, mut indices); }
             pon(mut r, Haz.Indice, 0, 0, f);
         } else {
@@ -767,14 +781,20 @@ fn lugar(r: mut Traductor, n: U32) -> Option[Lugar] effects { alloc } {
         let f = ficha(ref r.t.c, x);
         if forma(ref r.t.c, x) == Forma.Indice {
             let i = hijo(ref r.t.c, x, 1);
+            let es_del_final = llano.del_final(ref r.t.c.l, i) != 0;
             // Lo de fuera tiene que estar antes de calcular nada más.
-            if con_indice and forma(ref r.t.c, i) != Forma.Variable and forma(ref r.t.c, i) != Forma.Entero {
+            let se_adelanta = con_indice and forma(ref r.t.c, i) not in [Forma.Variable, Forma.Entero];
+            if es_del_final or se_adelanta {
                 r.da.caminos.push(pasos.copy());
                 pon(mut r, Haz.Lee, suyo, r.da.caminos.len() - 1, f);
-                pon(mut r, Haz.Tira, 0, 0, 0);
+            }
+            if es_del_final {
+                del_final(mut r, i, f);
+            } else {
+                if se_adelanta { pon(mut r, Haz.Tira, 0, 0, 0); }
+                expresion(mut r, i);
             }
             con_indice = true;
-            expresion(mut r, i);
             if se_vigila { aparta(mut r, mut indices); }
             pasos.push(Paso { es_indice: true, campo: 0, ficha: f });
         } else {
@@ -892,7 +912,7 @@ fn sentencia(r: mut Traductor, n: U32) effects { alloc } {
         },
         Forma.Continua => {
             pon(mut r, Haz.Corta, 0, 0, 0);
-            let sigue = r.bucles[r.bucles.len() - 1].sigue;
+            let sigue = r.bucles[-1].sigue;
             pon(mut r, Haz.Salta, sigue, 0, 0);
         },
         _ => {
@@ -965,7 +985,7 @@ fn recorre(r: mut Traductor, n: U32) effects { alloc } {
     let suyo = declara(mut r, x);
     let sigue = aqui(ref r);
     pon(mut r, Haz.Siguiente, suyo, 0, f);
-    r.da.instr[r.da.instr.len() - 1].c = cual;
+    r.da.instr[-1].c = cual;
     if cambia {
         let en = ficha(ref r.t.c, inicio);
         r.da.caminos.push([Paso { es_indice: true, campo: 0, ficha: en }]);
@@ -992,7 +1012,7 @@ fn constructor(r: mut Traductor, n: U32, en: U32, cual: U32) effects { alloc } {
     let hay = if forma(ref r.t.c, n) == Forma.Miembro { 0 } else { cuantos(ref r.t.c, n) - 1 };
     for k in 0..hay { expresion(mut r, argumento(ref r, n, k)); }
     pon(mut r, Haz.Variante, en, cual, f);
-    r.da.instr[r.da.instr.len() - 1].c = hay;
+    r.da.instr[-1].c = hay;
 }
 
 /// Si hay algo que comprobar en un sitio de ese tipo.
@@ -1048,7 +1068,7 @@ fn llamada(r: mut Traductor, n: U32) effects { alloc } {
     if nombre == r.m.algo or nombre == r.m.bien or nombre == r.m.mal {
         expresion(mut r, argumento(ref r, n, 0));
         pon(mut r, Haz.Variante, if nombre == r.m.algo { r.m.opcion } else { r.m.resultado }, nombre, f);
-        r.da.instr[r.da.instr.len() - 1].c = 1;
+        r.da.instr[-1].c = 1;
         return;
     }
     if base.es_forma(ref r.t.c, nombre, Forma.Refinado) {
@@ -1095,7 +1115,7 @@ fn llamada(r: mut Traductor, n: U32) effects { alloc } {
     pon(mut r, Haz.Llama, suya, hay, f);
     if not faltan.is_empty() {
         r.da.faltan.push(faltan);
-        r.da.instr[r.da.instr.len() - 1].c = r.da.faltan.len();
+        r.da.instr[-1].c = r.da.faltan.len();
     }
     for x in cambian { tras_cambio(mut r, x.n, ref x.indices, f); }
 }
@@ -1158,7 +1178,7 @@ fn metodo(r: mut Traductor, n: U32) effects { alloc } {
                 pon(mut r, Haz.Toma, ninguno(), 0, f);
             },
         }
-        r.da.instr[r.da.instr.len() - 1].c = suya;
+        r.da.instr[-1].c = suya;
         tras_cambio(mut r, de, ref indices, f);
         return;
     }
@@ -1171,7 +1191,7 @@ fn metodo(r: mut Traductor, n: U32) effects { alloc } {
     let destino = if como == "push" { escribe + ".push(…)" } else if como == "pop" { escribe + ".pop()" } else { "" };
     let suya = cita(mut r, escribe, destino);
     pon(mut r, Haz.Metodo, cual, hay, f);
-    r.da.instr[r.da.instr.len() - 1].c = suya;
+    r.da.instr[-1].c = suya;
     tras_cambio(mut r, de, ref indices, f);
 }
 

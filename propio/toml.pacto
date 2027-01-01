@@ -452,7 +452,7 @@ fn baja(
             continue;
         }
         if l.nodos[h].de_tablas {
-            t = l.nodos[h].hijos[l.nodos[h].hijos.len() - 1];
+            t = l.nodos[h].hijos[-1];
         } else if l.nodos[h].clase == Clase.Tabla and (dentro or not l.nodos[h].en_linea) {
             t = h;
         } else {
@@ -473,7 +473,7 @@ fn pareja(l: mut Lector, tabla: U32, dentro: Bool, hondo: U64) -> Result[(), Fal
     if dentro { huecos(mut l)?; } else { blancos(mut l); }
     let v = valor(mut l, hondo)?;
     let t = baja(mut l, tabla, ref camino, true, dentro)?;
-    let como = ref camino[camino.len() - 1];
+    let como = ref camino[-1];
     // Con puntos se llega a una tabla hecha con puntos, y sin ellos, a la que está abierta.
     if hijo(ref l, t, ref como) != 0 or camino.len() > 1 and not l.nodos[t].punteada {
         return Err(mal(ref l, f"'{como}' ya está"));
@@ -525,7 +525,7 @@ fn cabecera(l: mut Lector) -> Result[U32, Fallo] effects { alloc } {
     }
     l.i += if doble { 2 } else { 1 };
     let t = baja(mut l, 0, ref camino, false, false)?;
-    let como = ref camino[camino.len() - 1];
+    let como = ref camino[-1];
     let ya = hijo(ref l, t, ref como);
     if not doble {
         if ya == 0 {

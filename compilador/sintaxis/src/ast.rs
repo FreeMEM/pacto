@@ -324,6 +324,17 @@ impl Expr {
         }
     }
 
+    /// En `l[-k]`, con el número escrito, `k`: es el sitio que está a `k` del final.
+    pub fn del_final(&self) -> Option<i128> {
+        match &self.k {
+            ExprK::Unary { op: "-", expr } => match expr.k {
+                ExprK::Int(k) if (1..=i64::MAX as i128).contains(&k) => Some(k),
+                _ => None,
+            },
+            _ => None,
+        }
+    }
+
     /// ¿Es el `Array` de `Array.fill(…)`?
     pub fn es_array_fill(&self, metodo: &str) -> bool {
         metodo == "fill" && matches!(&self.k, ExprK::Var(n) if n == "Array")

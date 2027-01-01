@@ -317,7 +317,7 @@ fn inventa(b: mut Banco, k: U32, hondo: U64) effects { alloc } {
             if j < 64 {
                 inventa(mut b, suyo, hondo + 1);
             } else {
-                let v = b.q.pila[b.q.pila.len() - 1].copy();
+                let v = b.q.pila[-1].copy();
                 pon(mut b, v);
             }
         }
@@ -425,12 +425,12 @@ pub fn no_se_inventa(t: mut Tipador, k: U32, vistos: mut List[U32]) -> Text effe
 fn pasa(b: mut Banco, f: ref Probada) -> Bool effects { alloc } {
     if b.recorre and b.pasan > 0 {
         // Suma uno al último número y, si ya no puede, al de antes.
-        while not b.dados.is_empty() and b.dados[b.dados.len() - 1] >= b.topes[b.topes.len() - 1] {
+        while not b.dados.is_empty() and b.dados[-1] >= b.topes[-1] {
             let _d = b.dados.pop();
             let _t = b.topes.pop();
         }
         if b.dados.is_empty() { return false; }
-        b.dados[b.dados.len() - 1] += 1;
+        b.dados[-1] += 1;
     }
     b.azar = b.semilla ^ (b.pasan +% 1) *% 15111065706473189375;
     prepara(mut b, ref f);

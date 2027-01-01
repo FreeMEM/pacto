@@ -212,6 +212,8 @@ pub enum TK {
     Copia(Box<TExpr>),
     /// Saca un campo de un registro propio (o temporal): el registro queda deshecho y se liberan los demás campos.
     Mover(Box<TExpr>),
+    /// El índice de lo que está a tantos del final. Dentro de un `Indice` no lleva lista: es la suya, que ya está calculada.
+    DelFinal(i128, Option<Box<TExpr>>),
     /// `ref lugar` en un `let`: la variable guarda la dirección del lugar. También lo que devuelve, prestado, una
     /// función con región que no devuelve un texto.
     Ref(Box<TExpr>),
@@ -449,6 +451,7 @@ impl TExpr {
         match &self.k {
             TK::Int(_) | TK::Float(_) | TK::Str(_) | TK::Bool(_) | TK::Unit | TK::Nulo | TK::Local(..) | TK::Old(_) => {}
             TK::Lista(v) | TK::Variante(_, v) => v.iter().for_each(&mut *f),
+            TK::DelFinal(_, l) => l.iter().for_each(|l| f(l)),
             TK::Bloque(b) => bloque(b, f),
             TK::No(a) | TK::Neg(a) | TK::Campo(a, _) | TK::Carga(a, ..) | TK::Copia(a) | TK::Mover(a) | TK::Ref(a) | TK::VistaDe(a) | TK::Conv(a) | TK::Prueba(a) | TK::ATexto(a) | TK::Relleno(a) => f(a),
             TK::Arit(_, a, b) | TK::Cmp(_, a, b) | TK::Y(a, b) | TK::O(a, b) | TK::Concat(a, b) | TK::Indice(a, b) => {
@@ -513,6 +516,7 @@ impl TExpr {
         match &mut self.k {
             TK::Int(_) | TK::Float(_) | TK::Str(_) | TK::Bool(_) | TK::Unit | TK::Nulo | TK::Local(..) | TK::Old(_) => {}
             TK::Lista(v) | TK::Variante(_, v) => v.iter_mut().for_each(&mut *f),
+            TK::DelFinal(_, l) => l.iter_mut().for_each(|l| f(l)),
             TK::Bloque(b) => bloque(b, f),
             TK::No(a) | TK::Neg(a) | TK::Campo(a, _) | TK::Carga(a, ..) | TK::Copia(a) | TK::Mover(a) | TK::Ref(a) | TK::VistaDe(a) | TK::Conv(a) | TK::Prueba(a) | TK::ATexto(a) | TK::Relleno(a) => f(a),
             TK::Arit(_, a, b) | TK::Cmp(_, a, b) | TK::Y(a, b) | TK::O(a, b) | TK::Concat(a, b) | TK::Indice(a, b) => {
@@ -1468,7 +1472,10 @@ impl<'p> Tipador<'p> {
             }
             ExprK::Index { base, idx } => {
                 let b = self.expr(base, None, false, false);
-                let i = self.indice(idx);
+                let i = match idx.del_final() {
+                    Some(k) => self.mk(TK::DelFinal(k, None), TN::Int(U64), pos),
+                    None => self.indice(idx),
+                };
                 let ty = match self.base(&b.ty) {
                     TN::List(a) | TN::Array(a, _) => *a,
                     _ => TN::Desconocido,
@@ -1890,7 +1897,9 @@ impl<'p> Tipador<'p> {
                     return;
                 }
                 // Lo de fuera tiene que estar antes de calcular nada más.
-                if tiene_indice(b) && !matches!(&i.k, TK::Int(_) | TK::Local(..)) {
+                if let TK::DelFinal(_, de) = &mut i.k {
+                    *de = Some(b.clone());
+                } else if tiene_indice(b) && !matches!(&i.k, TK::Int(_) | TK::Local(..)) {
                     antes.push(TStmt::Expr((**b).clone()));
                 }
                 let k = self.declarar("", i.ty.clone(), false, Clase::Propia, i.pos);

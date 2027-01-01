@@ -194,7 +194,7 @@ pub fn llano(l: Leido) -> Leido effects { alloc } {
     a.raiz = pasa(ref l, mut a, l.arbol.raiz);
     let Leido { mut fichas, comentarios, arbol: _ } = l;
     // La que lleva el nombre del método de un `x in l`. La última que hay es la del final del programa.
-    let fin = fichas[fichas.len() - 1].copy();
+    let fin = fichas[-1].copy();
     let Ficha { clase: _, texto: _, mayuscula, linea, columna, desde, hasta } = fin;
     fichas.push(Ficha { clase: Clase.Nombre, texto: "contains".copy(), mayuscula, linea, columna, desde, hasta });
     Leido { fichas, comentarios, arbol: a }
@@ -204,6 +204,16 @@ pub fn llano(l: Leido) -> Leido effects { alloc } {
 /// a los dos lados.
 pub fn es_a_medias(l: ref Leido, destino: U32, valor: U32) -> Bool {
     l.arbol.nodos[valor].forma == Forma.Binario and analizador.hijo(ref l.arbol, valor, 0) == destino
+}
+
+/// En `l[-k]`, con el número escrito, dónde está `k`: es el sitio que está a `k` del final. 0 si el índice es de otra forma.
+pub fn del_final(l: ref Leido, i: U32) -> U32 effects { alloc } {
+    let nodo = ref l.arbol.nodos[i];
+    if nodo.forma != Forma.Unario or l.fichas[nodo.ficha].texto != "-" { return 0; }
+    let k = analizador.hijo(ref l.arbol, i, 0);
+    if l.arbol.nodos[k].forma != Forma.Entero { return 0; }
+    let como = ref l.fichas[l.arbol.nodos[k].ficha].texto;
+    if analizador.es_grande(ref como) or analizador.en_decimal(ref como) == "0" { 0 } else { k }
 }
 
 /// Si es `[v; n]`, una lista de `n` elementos iguales a `v`.

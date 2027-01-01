@@ -106,7 +106,9 @@ fn mira(c: &Check) -> (String, Vec<String>) {
         Check::Desborde { op: o, a, b, t, pos } => (format!("mira_cuenta {o} {} {}", t.nombre(), sitio(pos)), vec![op(a), op(b)]),
         Check::DivCero { b, pos } => (format!("mira_cero {}", sitio(pos)), vec![op(b)]),
         Check::Desplaza { b, t, pos } => (format!("mira_desplaza {} {}", t.nombre(), sitio(pos)), vec![op(b)]),
-        Check::Indice { lista, i, pos } => (format!("mira_indice {}", sitio(pos)), vec![lugar(lista), op(i)]),
+        Check::Indice { lista, i, del_final, pos } => {
+            (format!("mira_indice {}{}", sitio(pos), if *del_final { " del_final" } else { "" }), vec![lugar(lista), op(i)])
+        }
         Check::Trozo { lista, a, b, pos } => (format!("mira_trozo {}", sitio(pos)), vec![lugar(lista), op(a), op(b)]),
         Check::Rango { v, de, a, pos, en: f } => (format!("mira_rango {} {} {}{}", de.nombre(), a.nombre(), sitio(pos), en(f)), vec![op(v)]),
         Check::Refinado { nombre, v, pos, en: f } => (format!("mira_refinado {nombre} {}{}", sitio(pos), en(f)), vec![op(v)]),
