@@ -552,12 +552,15 @@ impl Resolver<'_> {
                 self.expr(cond);
                 self.bloque(cuerpo);
             }
-            ExprK::For { var, inicio, fin, cuerpo, .. } => {
+            ExprK::For { cual, var, inicio, fin, cuerpo, .. } => {
                 self.expr(inicio);
                 if let Some(f) = fin {
                     self.expr(f);
                 }
                 self.locales.push(HashSet::new());
+                if let Some(v) = cual.clone() {
+                    self.declarar(&v, pos);
+                }
                 let v = var.clone();
                 self.declarar(&v, pos);
                 self.bloque(cuerpo);

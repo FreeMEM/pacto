@@ -103,7 +103,7 @@ fn valor(l: ref List[U8], va: mut U64, hondo: U64) -> Result[Json, Text] effects
 
 fn palabra(l: ref List[U8], va: mut U64, cual: Text, es: Json) -> Result[Json, Text] effects { alloc } {
     let suya = cual.bytes();
-    for k in 0..suya.len() { if toca(ref l, va + k) != suya[k] { return Err(f"se esperaba {cual}"); } }
+    for k, b in suya { if toca(ref l, va + k) != b { return Err(f"se esperaba {cual}"); } }
     va += suya.len();
     Ok(es)
 }
@@ -366,19 +366,19 @@ pub fn pon(da: mut List[U8], j: ref Json) effects { alloc } {
         Json.Texto(t) => comillas(mut da, ref t),
         Json.Lista(son) => {
             da.push(91);
-            for k in 0..son.len() {
+            for k, x in son {
                 if k > 0 { da.push(44); }
-                pon(mut da, ref son[k]);
+                pon(mut da, ref x);
             }
             da.push(93);
         },
         Json.Objeto(son) => {
             da.push(123);
-            for k in 0..son.len() {
+            for k, x in son {
                 if k > 0 { da.push(44); }
-                comillas(mut da, ref son[k].clave);
+                comillas(mut da, ref x.clave);
                 da.push(58);
-                pon(mut da, ref son[k].valor);
+                pon(mut da, ref x.valor);
             }
             da.push(125);
         },

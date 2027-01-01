@@ -161,7 +161,7 @@ fn apply_discount(price: U64, discount: Percent) -> U64
 - **Quedarse con los bits bajos.** `let b: U8 = x & 255;` no lleva comprobación de rango: el compilador ve que siempre cabe.
 - **Bucles en varios núcleos.** `par for i in 0..n with mut lista { }` (ver "Hilos").
 - **Sacar o irse.** `let Some(x) = valor else { return; };` saca lo que lleva una variante (de `Option`, `Result` o una enumeración) y sigue; si es otra, hace lo del `else`, que tiene que acabar en `return`, `break` o `continue` (E0001). Vale lo mismo que un `match` con el resto del bloque en su brazo: de lo que devuelve una llamada, `x` es de uno; de una variable, un préstamo. `let Some(mut x)` deja cambiarla.
-- **Bucles.** `for i in 0..n { }` recorre un rango sin incluir `n`; `for x in lista { }` la recorre sin consumirla; `while cond { }`. `break;` sale del bucle más cercano y `continue;` pasa a su vuelta siguiente; fuera de un bucle son un error (E0710). Entregar dentro algo de fuera es un error si después puede venir otra vuelta (E0504); con un `break` o un `return` detrás, no: `while true { if t.len() > 9 { return t; } … }`.
+- **Bucles.** `for i in 0..n { }` recorre un rango sin incluir `n`; `for x in lista { }` la recorre sin consumirla; `for i, x in lista { }` da además por cuál va, desde 0 y como `U64`; `while cond { }`. `break;` sale del bucle más cercano y `continue;` pasa a su vuelta siguiente; fuera de un bucle son un error (E0710). Entregar dentro algo de fuera es un error si después puede venir otra vuelta (E0504); con un `break` o un `return` detrás, no: `while true { if t.len() > 9 { return t; } … }`.
 - **match exhaustivo.** Debe cubrir todas las variantes, también las anidadas, o terminar en `_ =>`. Si falta alguna, el compilador dice cuál (E0601).
 - **Varios casos en uno.** `4 | 6 | 9 => 30`, o `Forma.Punto | Forma.Raya(0 | 1) => …`: encaja si encaja alguno, y vale también dentro de una variante y en `let … else`. Entre los `|` no se da nombre a nada (E0602): se pone `_`, o se escribe un caso para cada uno.
 - **Errores como valores.** `?` tras un `Result` u `Option` devuelve el error al que llamó; solo se usa en funciones que devuelven ese tipo, y con el mismo tipo de error (E0705).
@@ -663,7 +663,7 @@ stmt       = "let" [ "mut" ] IDENT [ ":" type ] "=" expr ";"
            | "return" [ expr ] ";"
            | "break" ";" | "continue" ";"
            | "while" expr block
-           | "for" IDENT "in" expr [ ".." expr ] block
+           | "for" [ IDENT "," ] IDENT "in" expr [ ".." expr ] block
            | expr ";" | if | match | block ;
 opened     = [ "mut" ] IDENT | IDENT ":" [ "mut" ] ( IDENT | "_" ) ;
 place      = IDENT { "." IDENT | "[" expr "]" } ;

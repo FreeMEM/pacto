@@ -185,9 +185,7 @@ fn haz(b: mut Banco, t: mut Tanda, f: ref Probada, casos: U64, i: ref Informe) e
                 b.repite = true;
                 b.dados = dados;
                 banco.prepara(mut b, ref f);
-                for k in 0..f.params.len() {
-                    t.falla.push(f"  {f.params[k]} = {banco.escribe(ref b.q, ref b.q.pila[k])}");
-                }
+                for k, p in f.params { t.falla.push(f"  {p} = {banco.escribe(ref b.q, ref b.q.pila[k])}"); }
                 match maquina.llama(mut b.q, f.cual, f.tipos.len(), banco.tope()) {
                     Salio.Falla(x, _) => {
                         let nota = traza.de_fallo(ref b.q.p.t.c, ref x);
@@ -316,7 +314,7 @@ fn de_tipado(
 ) -> U8 effects { alloc, par, console.print } {
     let mut roto: U64 = 0;
     if q.rompe != "" {
-        for k in 0..i.rutas.len() { if i.rutas[k] == q.rompe { roto = k; } }
+        for k, ruta in i.rutas { if ruta == q.rompe { roto = k; } }
         if i.rutas[roto] != q.rompe {
             let mut hay = "";
             for r in i.rutas { hay += f" {r}"; }
@@ -337,8 +335,8 @@ fn de_tipado(
     // En tandas, para repartirlas entre los núcleos. Cuántas son no depende de la máquina: siempre salen las mismas entradas.
     let mut tandas: List[Tanda] = [];
     let cuantas: U64 = if q.casos < 160 { 1 } else { 16 };
-    for k in 0..suyas.len() {
-        if suyas[k].no == "" { for n in 0..cuantas { tandas.push(tanda(k, n)); } }
+    for k, s in suyas {
+        if s.no == "" { for n in 0..cuantas { tandas.push(tanda(k, n)); } }
     }
     par for n in 0..tandas.len() with mut tandas {
         let f = ref suyas[tandas[n].funcion];

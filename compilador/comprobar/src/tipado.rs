@@ -231,8 +231,9 @@ pub enum TK {
     ParRango { var: usize, desde: Box<TExpr>, hasta: Box<TExpr>, cuerpo: TBloque, con: Vec<usize> },
     /// Reparte un rango (los dos primeros argumentos) entre los hilos: cada uno llama a la función con su trozo.
     Par(String, Vec<TArg>),
-    /// `copia`: el cuerpo cambia la lista, así que cada elemento se copia en vez de mirarlo.
-    ParaLista { var: usize, lista: Box<TExpr>, cuerpo: TBloque, copia: bool },
+    /// `copia`: el cuerpo cambia la lista, así que cada elemento se copia en vez de mirarlo. `cual`: la variable que dice por
+    /// cuál va, si la hay.
+    ParaLista { cual: Option<usize>, var: usize, lista: Box<TExpr>, cuerpo: TBloque, copia: bool },
     /// El texto de un valor (`to_text`, y lo que se da a una llave donde pide texto).
     ATexto(Box<TExpr>),
     /// `Array.fill(v)` (0.2): un Array (el tipo de la expresión) con todos sus elementos iguales a `v`.
@@ -1512,7 +1513,7 @@ impl<'p> Tipador<'p> {
                 let b = self.bloque(cuerpo, None, true, false);
                 self.mk(TK::Mientras(caja(c), b), TN::Unit, pos)
             }
-            ExprK::For { var, inicio, fin, cuerpo, par } => {
+            ExprK::For { cual, var, inicio, fin, cuerpo, par } => {
                 if let Some(f) = fin {
                     let con: Option<Vec<usize>> = par.as_ref().map(|c| c.iter().filter_map(|(n, _)| self.buscar(n)).collect());
                     let (a, b) = self.lados(inicio, f, None, false);
@@ -1536,10 +1537,11 @@ impl<'p> Tipador<'p> {
                 };
                 let copia = raiz(inicio).is_some_and(|r| muta(&Expr { k: ExprK::Block(cuerpo.clone()), pos }, r));
                 self.ambitos.push(HashMap::new());
+                let cual = cual.as_ref().map(|c| self.declarar(c, TN::Int(U64), false, Clase::Propia, pos));
                 let v = self.declarar(var, el, false, if copia { Clase::Propia } else { Clase::Vista }, pos);
                 let c = self.bloque(cuerpo, None, true, false);
                 self.ambitos.pop();
-                self.mk(TK::ParaLista { var: v, lista: caja(l), cuerpo: c, copia }, TN::Unit, pos)
+                self.mk(TK::ParaLista { cual, var: v, lista: caja(l), cuerpo: c, copia }, TN::Unit, pos)
             }
             ExprK::Match { subj, brazos } => {
                 let de_unsafe = matches!(subj.k, ExprK::Unsafe { .. });

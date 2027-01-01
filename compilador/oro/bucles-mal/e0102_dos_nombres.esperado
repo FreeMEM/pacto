@@ -1,0 +1,59 @@
+--- stdout
+--- stderr
+error[E0707] 'for i, x in' recorre una lista, y esto es un rango a..b
+  --> compilador/oro/bucles-mal/e0102_dos_nombres.pacto:12:17 (en rango)
+   |     for i, x in 0..9 { da += x; }
+   |                 ^
+  arreglo: deja solo una: for x in a..b
+error[E0102] 'x' está dos veces en el mismo for
+  --> compilador/oro/bucles-mal/e0102_dos_nombres.pacto:16:30 (en repite)
+   | fn repite(l: ref List[U8]) { for x, x in l { let _y = x; } }
+   |                              ^
+error[E0401] 'i' no es mutable
+  --> compilador/oro/bucles-mal/e0102_dos_nombres.pacto:21:9 (en cambia)
+   |         i = 3;
+   |         ^
+  arreglo: declara 'let mut i'
+error[E0401] 'x' no es mutable
+  --> compilador/oro/bucles-mal/e0102_dos_nombres.pacto:22:9 (en cambia)
+   |         x = 3;
+   |         ^
+  arreglo: declara 'let mut x'
+error[E0505] 'l' se está recorriendo con for: no se puede cambiar dentro del bucle
+  --> compilador/oro/bucles-mal/e0102_dos_nombres.pacto:23:10 (en cambia)
+   |         l.push(x);
+   |          ^
+  arreglo: guarda los cambios en otra variable y aplícalos al salir del bucle
+error[E0506] esto es una vista o un préstamo de otra cosa (sin copia): para guardarlo hace falta una copia propia
+  --> compilador/oro/bucles-mal/e0102_dos_nombres.pacto:29:45 (en entrega)
+   |     for i, c in l { if i == 1 { return toma(c); } }
+   |                                             ^
+  arreglo: escribe .copy() detrás para guardar una copia propia
+error[E0707] for recorre una lista o un rango a..b, y esto es U64
+  --> compilador/oro/bucles-mal/e0102_dos_nombres.pacto:33:32 (en no_es)
+   | fn no_es(n: U64) { for i, x in n { let _y = x; } }
+   |                                ^
+error[E1202] par for recorre un rango a..b, para saber qué posición es de cada vuelta
+  --> compilador/oro/bucles-mal/e0102_dos_nombres.pacto:35:47 (en reparte)
+   | fn reparte(l: ref List[U8]) effects { par } { par for i, x in l { let _y = x; } }
+   |                                               ^
+  arreglo: recorre 0..lista.len() y lee lista[i]
+error[E0707] valor devuelto: se esperaba Text y llega U64
+  --> compilador/oro/bucles-mal/e0102_dos_nombres.pacto:39:28 (en tipo)
+   |     for i, x in l { return i; }
+   |                            ^
+error[E0707] '_t': se esperaba Text y llega U8
+  --> compilador/oro/bucles-mal/e0102_dos_nombres.pacto:40:36 (en tipo)
+   |     for i, x in l { let _t: Text = x; }
+   |                                    ^
+error[E0101] 'i' no está definido
+  --> compilador/oro/bucles-mal/e0102_dos_nombres.pacto:47:5 (en fuera)
+   |     i
+   |     ^
+aviso[W0201] 'entrega' declara 'alloc' pero no lo usa: quítalo para pedir menos permisos
+  --> compilador/oro/bucles-mal/e0102_dos_nombres.pacto:28:49 (en entrega)
+   | fn entrega(l: ref List[Caja]) -> Text effects { alloc } {
+   |                                                 ^
+  arreglo: borra 'alloc' de effects
+--- código
+1

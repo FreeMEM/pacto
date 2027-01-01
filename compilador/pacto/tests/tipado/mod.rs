@@ -246,9 +246,12 @@ impl Vuelca {
                     self.en(prof, format!("con {v}"));
                 }
             }
-            TK::ParaLista { lista, cuerpo, .. } => {
+            TK::ParaLista { cual, lista, cuerpo, .. } => {
                 self.expr(prof, lista);
                 self.bloque(prof, cuerpo);
+                if let Some(c) = cual {
+                    self.en(prof, format!("con {c}"));
+                }
             }
         }
         for x in hijos {

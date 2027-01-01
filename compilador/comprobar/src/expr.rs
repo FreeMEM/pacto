@@ -273,7 +273,7 @@ impl<'a> Comprobador<'a> {
                 self.loop_body(cuerpo);
                 Some(ty("()"))
             }
-            ExprK::For { var, inicio, fin, cuerpo, par } => {
+            ExprK::For { cual, var, inicio, fin, cuerpo, par } => {
                 if let Some(con) = par {
                     self.need_effect("par", e.pos, "par for");
                     for (n, npos) in con {
@@ -337,7 +337,18 @@ impl<'a> Comprobador<'a> {
                 } else {
                     Some(self.origenes_de(inicio))
                 };
+                if cual.is_some() && fin.is_some() {
+                    self.err_con("E0707", "tipos_incompatibles", "'for i, x in' recorre una lista, y esto es un rango a..b", inicio.pos,
+                                 vec![Arreglo::nuevo("una_variable", format!("deja solo una: for {var} in a..b"))]);
+                }
+                if cual.as_ref() == Some(var) {
+                    self.err("E0102", "nombre_duplicado", format!("'{var}' está dos veces en el mismo for"), e.pos);
+                }
                 self.push();
+                if let Some(c) = cual {
+                    let v = self.nueva_var(c, false, Modo::Own, Some(ty("U64")));
+                    self.declare(v);
+                }
                 let mut v = self.nueva_var(var, false, Modo::Own, el);
                 if let Some(o) = vista {
                     v.vista = true;

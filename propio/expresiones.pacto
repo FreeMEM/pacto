@@ -435,11 +435,11 @@ fn abre_registro(c: mut Comprobador, n: U32) effects { alloc } {
             );
         }
     }
-    for k in 0..campos.len() {
+    for k, campo in campos {
         if vars[k] == nada { continue; }
         let mut suyo: U32 = 0;
-        for j in 0..nombres_suyos.len() {
-            if nombres_suyos[j] == campos[k] {
+        for j, suyo_nombre in nombres_suyos {
+            if suyo_nombre == campo {
                 suyo = tipos_suyos[j];
                 break;
             }
@@ -870,8 +870,8 @@ fn elementos(c: mut Comprobador, n: U32) -> U32 effects { alloc } {
         ts.push(t);
     }
     deja_de_mirar(mut c, antes);
-    for k in 0..ts.len() {
-        if lleva_llave(ref c, ts[k]) {
+    for k, x in ts {
+        if lleva_llave(ref c, x) {
             let donde = ficha(ref c, hijo(ref c, n, k));
             llave_escondida(mut c, donde);
         }
@@ -885,8 +885,7 @@ fn elementos(c: mut Comprobador, n: U32) -> U32 effects { alloc } {
         }
     }
     for t in ts { if tipos.abierto(ref c.t, el) and vale_por(mut c, t, el) { el = tipos.funde(mut c.t, el, t); } }
-    for k in 0..ts.len() {
-        let t = ts[k];
+    for k, t in ts {
         if vale_por(mut c, el, t) or vale_por(mut c, t, el) or genericos.mismo(mut c, el, t) { continue; }
         let donde = ficha(ref c, hijo(ref c, n, k));
         mal(
@@ -1412,8 +1411,22 @@ fn para(c: mut Comprobador, n: U32) -> U32 effects { alloc } {
             origenes = propiedad.origenes_de(mut c, inicio);
         }
     }
-    abre(mut c);
     let var = nombre_del_dato(mut c, n);
+    let en_cual = analizador.cual_de(ref c.l, n);
+    let cual = if en_cual == 0 { 0 } else { base.nombre_en(mut c, en_cual) };
+    if en_cual != 0 and fin != 0 {
+        mal_con(
+            mut c,
+            "E0707",
+            "'for i, x in' recorre una lista, y esto es un rango a..b",
+            fi,
+            arregla("una_variable", f"deja solo una: for {texto(ref c, var)} in a..b"),
+        );
+    }
+    if en_cual != 0 and cual == var { mal(mut c, "E0102", f"'{texto(ref c, var)}' está dos veces en el mismo for", f); }
+    abre(mut c);
+    let u64 = c.t.b.u64;
+    if en_cual != 0 { declara(mut c, cual, false, 0, u64); }
     declara(mut c, var, false, 0, el);
     // La variable de un `for` sobre una lista es un préstamo de cada elemento, si no se copia solo.
     if fin == 0 {
@@ -1603,8 +1616,8 @@ fn registro_dado(c: mut Comprobador, n: U32) -> U32 effects { alloc } {
         let valor = hijo(ref c, dado, 0);
         let donde = ficha(ref c, valor);
         let mut pide: U32 = 0;
-        for j in 0..quieren.len() {
-            if quieren[j] == x {
+        for j, q in quieren {
+            if q == x {
                 pide = tipos_suyos[j];
                 break;
             }

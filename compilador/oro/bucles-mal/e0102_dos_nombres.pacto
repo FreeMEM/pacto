@@ -1,0 +1,50 @@
+module e0102_dos_nombres level 1
+
+type Caja {
+    nombre: Text,
+}
+
+fn toma(c: Caja) -> Text { c.nombre }
+
+// Un rango ya da el número.
+fn rango() -> U64 {
+    let mut da: U64 = 0;
+    for i, x in 0..9 { da += x; }
+    da
+}
+
+fn repite(l: ref List[U8]) { for x, x in l { let _y = x; } }
+
+// Ni el índice ni el elemento se cambian, ni la lista que se recorre.
+fn cambia(l: mut List[U8]) effects { alloc } {
+    for i, x in l {
+        i = 3;
+        x = 3;
+        l.push(x);
+    }
+}
+
+// El elemento es un préstamo.
+fn entrega(l: ref List[Caja]) -> Text effects { alloc } {
+    for i, c in l { if i == 1 { return toma(c); } }
+    ""
+}
+
+fn no_es(n: U64) { for i, x in n { let _y = x; } }
+
+fn reparte(l: ref List[U8]) effects { par } { par for i, x in l { let _y = x; } }
+
+// El índice es U64.
+fn tipo(l: ref List[U8]) -> Text {
+    for i, x in l { return i; }
+    for i, x in l { let _t: Text = x; }
+    ""
+}
+
+// Fuera del bucle no se ven.
+fn fuera(l: ref List[U8]) -> U64 {
+    for i, x in l { let _y = x; }
+    i
+}
+
+fn main() {}

@@ -31,7 +31,11 @@ fn cada_local(e: &mut TExpr, f: &mut dyn FnMut(&mut usize)) {
         }
     }
     match &mut e.k {
-        TK::Local(i, _) | TK::ParaRango(i, ..) | TK::ParaLista { var: i, .. } => f(i),
+        TK::Local(i, _) | TK::ParaRango(i, ..) => f(i),
+        TK::ParaLista { cual, var, .. } => {
+            f(var);
+            cual.iter_mut().for_each(&mut *f);
+        }
         TK::ParRango { var, con, .. } => {
             f(var);
             con.iter_mut().for_each(&mut *f);

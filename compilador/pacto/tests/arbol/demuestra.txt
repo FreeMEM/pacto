@@ -254,3 +254,4 @@ fn f(l: ref Array[U8, 8], a: U64, b: U8) -> List[U8] effects { alloc } { let n =
 fn f(l: ref List[List[U8]], a: U64) -> List[U8] effects { alloc } { let mut da: List[U8] = []; for i in 0..l.len() { da += l[i][0..l[i].len()]; } da }
 type M { l: List[U8] }⏎fn f(m: mut M, a: U64) -> List[U8] effects { alloc } { let n = m.l.len(); let x = m.l[0..n]; m.l = m.l[a..n]; x }
 fn f(l: ref List[U8], n: U64, i: U64) -> U8 { if i < l.len() { return match n { 0 | 1 => l[i], 2 | 3 | 4 => l[0], _ => l[i] + 1, }; } match i { 0 | 1 | 2 => l[i], x => l[x], } }
+fn f(l: ref List[U8], m: ref List[U8]) -> U64 { let mut n: U64 = 0; for i, x in l { if i > 0 and l[i - 1] == x { n = i; } if i + 1 < l.len() and l[i + 1] == x { n = i; } if m[i] == x { n = i; } } n }

@@ -160,7 +160,7 @@ pub fn de_lista(m: mut Monton, vals: List[Valor]) -> Valor effects { alloc } {
 
 /// El número de la forma de un registro. Si es la primera vez que sale, la apunta.
 pub fn forma(m: mut Monton, nombre: U32, campos: ref List[U32]) -> U32 effects { alloc } {
-    for k in 0..m.formas.len() { if m.formas[k].nombre == nombre { return k; } }
+    for k, f in m.formas { if f.nombre == nombre { return k; } }
     m.formas.push(FormaDe { nombre: nombre, campos: campos.copy() });
     m.formas.len() - 1
 }
@@ -322,7 +322,7 @@ fn iguales_dentro(m: ref Monton, a: U64, b: U64) -> Bool {
     let unos = ref m.cosas[a].vals;
     let otros = ref m.cosas[b].vals;
     if unos.len() != otros.len() { return false; }
-    for k in 0..unos.len() { if not igual(ref m, ref unos[k], ref otros[k]) { return false; } }
+    for k, uno in unos { if not igual(ref m, ref uno, ref otros[k]) { return false; } }
     true
 }
 
@@ -362,9 +362,9 @@ pub fn menor(m: ref Monton, a: ref Valor, b: ref Valor) -> Bool {
         Clase.Lista => {
             let unos = ref m.cosas[a.m].vals;
             let otros = ref m.cosas[b.m].vals;
-            for k in 0..unos.len() {
+            for k, uno in unos {
                 if k == otros.len() { return false; }
-                if not igual(ref m, ref unos[k], ref otros[k]) { return menor(ref m, ref unos[k], ref otros[k]); }
+                if not igual(ref m, ref uno, ref otros[k]) { return menor(ref m, ref uno, ref otros[k]); }
             }
             unos.len() < otros.len()
         },
@@ -435,10 +435,10 @@ fn pinta(m: ref Monton, n: ref Nombres, v: ref Valor, dentro: Bool, tope: U64, d
             let forma = ref m.formas[v.uno];
             da += nombres.texto(ref n, forma.nombre);
             da += " { ";
-            for k in 0..forma.campos.len() {
+            for k, campo in forma.campos {
                 if da.byte_len() > tope { return; }
                 if k > 0 { da += ", "; }
-                da += nombres.texto(ref n, forma.campos[k]);
+                da += nombres.texto(ref n, campo);
                 da += ": ";
                 pinta(ref m, ref n, ref m.cosas[v.m].vals[k], true, tope, mut da);
             }
@@ -463,10 +463,10 @@ fn pinta(m: ref Monton, n: ref Nombres, v: ref Valor, dentro: Bool, tope: U64, d
 
 fn varios(m: ref Monton, n: ref Nombres, donde: U64, tope: U64, da: mut Text) effects { alloc } {
     let vals = ref m.cosas[donde].vals;
-    for k in 0..vals.len() {
+    for k, v in vals {
         if da.byte_len() > tope { return; }
         if k > 0 { da += ", "; }
-        pinta(ref m, ref n, ref vals[k], true, tope, mut da);
+        pinta(ref m, ref n, ref v, true, tope, mut da);
     }
 }
 

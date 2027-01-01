@@ -61,6 +61,14 @@ fn min_y_max_quitan_comprobaciones() {
     assert!(funcion(&m, "h").contains("check indice a"), "{m}");
 }
 
+/// El índice de `for i, x in l` cabe en `l`, y no en otra.
+#[test]
+fn el_indice_de_un_for_cabe_en_su_lista() {
+    let (m, _) = tras("module t\nfn f(l: ref List[U8]) -> U64 {\n    let mut n: U64 = 0;\n    for i, x in l { if i > 0 and l[i - 1] == x { n = i; } }\n    n\n}\nfn g(l: ref List[U8], m: ref List[U8]) -> U64 {\n    let mut n: U64 = 0;\n    for i, x in l { if m[i] == x { n = i; } }\n    n\n}\nfn main() {}\n");
+    assert!(!funcion(&m, "f").contains("check"), "{m}");
+    assert!(funcion(&m, "g").contains("check indice m"), "{m}");
+}
+
 #[test]
 fn for_con_len_no_comprueba_indice() {
     let src = "module t\nfn f(xs: ref List[U64]) -> U64 {\n    let mut s: U64 = 0;\n    let mut i: U64 = 0;\n    while i < xs.len() {\n        s = xs[i];\n        i += 1;\n    }\n    s\n}\nfn main() effects { alloc } {\n    let v: List[U64] = [1];\n    let y = f(ref v);\n}\n";

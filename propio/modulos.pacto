@@ -159,7 +159,7 @@ pub fn nivel(p: ref Programa) -> Text effects { alloc } {
 
 /// El módulo que se llama así, si ya se ha leído.
 fn busca(p: ref Programa, nombre: ref Text) -> Option[U64] {
-    for k in 0..p.modulos.len() { if p.modulos[k].nombre == nombre { return Some(k); } }
+    for k, m in p.modulos { if m.nombre == nombre { return Some(k); } }
     None
 }
 
@@ -663,6 +663,8 @@ fn expresion(r: mut Resuelve, n: U32) effects { alloc } {
             let fin = hijo(ref r, n, 1);
             expresion(mut r, fin);
             let antes = r.locales.len();
+            let cual = analizador.cual_de(ref r.p.l, n);
+            if cual != 0 { declara(mut r, cual, f); }
             let suya = r.p.l.arbol.nodos[n].dato;
             declara(mut r, suya, f);
             let dentro = hijo(ref r, n, 2);
