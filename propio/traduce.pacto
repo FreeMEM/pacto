@@ -448,7 +448,7 @@ fn unidad(r: mut Traductor) effects { alloc } { constante(mut r, valores.unidad(
 
 fn hueco(r: mut Traductor) -> U32 {
     r.huecos += 1;
-    if r.huecos > r.tope { r.tope = r.huecos; }
+    r.tope = r.tope.max(r.huecos);
     r.huecos - 1
 }
 
@@ -500,8 +500,8 @@ fn sin_datos() -> Datos {
 fn extremos(t: ref Tipador, n: U32, de: mut U32, a: mut U32) {
     if n == 0 { return; }
     let f = t.nodos[n].ficha;
-    if f < de { de = f; }
-    if f > a { a = f; }
+    de = de.min(f);
+    a = a.max(f);
     for k in 0..t.nodos[n].cuantos { extremos(ref t, tipador.suyo(ref t, n, k), mut de, mut a); }
 }
 
@@ -1448,10 +1448,10 @@ fn valor_fijo(r: mut Traductor, n: U32, tipo: U32) -> Valor effects { alloc } {
         Forma.Variable => valores.nada(ref r.m),
         Forma.Llamada | Forma.Metodo => {
             let cual = base.nombre_del_caso(mut r.t.c, x);
-            let mut suyos: List[Valor] = [];
-            for k, suyo in tipador.del_caso(mut r.t, x, tipo).tipos {
-                suyos.push(valor_fijo(mut r, hijo(ref r.t.c, hijo(ref r.t.c, x, k + 1), 0), suyo));
-            }
+            let suyos: List[Valor] = [
+                valor_fijo(mut r, hijo(ref r.t.c, hijo(ref r.t.c, x, k + 1), 0), suyo)
+                for k, suyo in tipador.del_caso(mut r.t, x, tipo).tipos
+            ];
             valores.variante(mut r.m, tipos.nombre(ref r.t.c.t, tipo), cual, suyos)
         },
         _ => numero_de(mut r, x, tipo == r.t.c.t.b.f32),
