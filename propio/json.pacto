@@ -1,7 +1,10 @@
 module propio.json level 1
 
 // Escribe JSON, un valor por línea y con sangría, como `json_con_sangria` en compilador/pacto/src/salida.rs. Se va diciendo
-// lo que hay, en orden; dentro de un `{` cada cosa lleva su clave, y dentro de un `[` la clave es "".
+// lo que hay, en orden; dentro de un `{` cada cosa lleva su clave, y dentro de un `[` la clave es "". Para leerlo, o para
+// escribir uno que ya está hecho, `bibliotecas/json.pacto`.
+
+use bibliotecas.json.{comillas}
 
 /// Lo escrito hasta ahora.
 pub type Json {
@@ -19,43 +22,6 @@ pub fn nuevo(sangria: U64) -> Json { Json { da: [], hondo: 0, vacio: true, sangr
 /// Lo escrito, entero.
 pub fn en_texto(j: Json) -> Text effects { alloc } { j.da.utf8().unwrap_or("") }
 
-/// La cifra hexadecimal de un número de 0 a 15.
-fn cifra(n: U8) -> U8 { if n < 10 { 48 + n } else { 87 + n } }
-
-/// Escribe un texto como va en JSON, con sus comillas.
-fn cadena(da: mut List[U8], t: ref Text) effects { alloc } {
-    let l = t.bytes();
-    da.push(34);
-    // Desde dónde falta por escribir lo que va tal cual.
-    let mut desde: U64 = 0;
-    for k in 0..l.len() {
-        let c = l[k];
-        if c >= 32 and c != 34 and c != 92 { continue; }
-        da += l[desde..k];
-        desde = k + 1;
-        da.push(92);
-        let corto: U8 = match c {
-            34 => 34,
-            92 => 92,
-            8 => 98,
-            9 => 116,
-            10 => 110,
-            12 => 102,
-            13 => 114,
-            _ => 117,
-        };
-        da.push(corto);
-        if corto == 117 {
-            da.push(48);
-            da.push(48);
-            da.push(cifra(c >> 4));
-            da.push(cifra(c & 15));
-        }
-    }
-    da += l[desde..l.len()];
-    da.push(34);
-}
-
 fn linea(j: mut Json) effects { alloc } {
     j.da.push(10);
     for _k in 0..j.hondo * j.sangria { j.da.push(32); }
@@ -68,7 +34,7 @@ fn empieza(j: mut Json, clave: ref Text) effects { alloc } {
         linea(mut j);
     }
     if clave != "" {
-        cadena(mut j.da, ref clave);
+        comillas(mut j.da, ref clave);
         j.da.push(58);
         j.da.push(32);
     }
@@ -101,7 +67,7 @@ pub fn cierra(j: mut Json, con: Text) effects { alloc }
 /// Un texto.
 pub fn texto(j: mut Json, clave: Text, t: ref Text) effects { alloc } {
     empieza(mut j, ref clave);
-    cadena(mut j.da, ref t);
+    comillas(mut j.da, ref t);
 }
 
 /// Un número.

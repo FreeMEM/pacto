@@ -134,7 +134,7 @@ C tuned by hand is still faster in three of the four. The figures, the machine a
 | `compilador/` | The compiler, in Rust: parser, checker, interpreter, LLVM backend and runtime, with their tests |
 | `propio/` | The compiler written in Pacto. It checks and builds programs, itself included |
 | `ejemplos/`, `fallos/` | Programs that work, and programs that break each rule on purpose |
-| `bibliotecas/` | Layers over C libraries, such as SQLite |
+| `bibliotecas/` | Libraries: HTTP and JSON, written in Pacto, and layers over C ones, such as SQLite |
 | `patio/`, `estudio/` | The browser playground and a visual view of a program |
 | `bancos/` | Benchmarks against C and Rust |
 | `docs/` | The [0.2 specification](docs/especificacion-pacto-0.2.md), the source of truth, and the architecture |

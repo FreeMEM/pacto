@@ -1,0 +1,423 @@
+module bibliotecas.json level 1
+
+// JSON (RFC 8259), para leerlo y para escribirlo. No usa ninguna llave.
+//
+//     match json.lee(ref peticion.cuerpo) {
+//         Ok(j) => json.texto(ref j, "nombre").unwrap_or("sin nombre"),
+//         Err(f) => f"línea {f.linea}, columna {f.columna}: {f.que}",
+//     }
+//
+// Lee solo lo que es JSON: ni comas de más, ni comentarios, ni comillas simples. Lo que llega de fuera nunca para el
+// programa: si algo no cabe o está demasiado hondo, es un `Err`.
+
+/// Un valor.
+pub enum Json {
+    Nulo,
+    Logico(si: Bool),
+    /// Un número escrito sin punto ni exponente que cabe en I64.
+    Entero(n: I64),
+    /// Los demás. Uno que no cabe en F64 no se lee.
+    Decimal(x: F64),
+    Texto(t: Text),
+    Lista(son: List[Json]),
+    Objeto(son: List[Campo]),
+}
+
+/// Lo que hay en un objeto, en el orden en el que está escrito.
+pub type Campo {
+    clave: Text,
+    valor: Json,
+}
+
+/// Por qué no se ha podido leer, y dónde. La línea y la columna empiezan en 1, y la columna cuenta bytes.
+pub type Fallo {
+    linea: U64,
+    columna: U64,
+    que: Text,
+}
+
+/// Cuántas listas y objetos caben unos dentro de otros.
+fn tope() -> U64 { 200 }
+
+// --- leer ---
+
+/// El valor que hay en `l`, que no puede llevar nada más.
+pub fn lee(l: ref List[U8]) -> Result[Json, Fallo] effects { alloc } {
+    let mut va: U64 = 0;
+    match entero_y_ya(ref l, mut va) {
+        Ok(j) => Ok(j),
+        Err(que) => {
+            let mut linea: U64 = 1;
+            let mut columna: U64 = 1;
+            for k in 0..va {
+                if k >= l.len() { break; }
+                if l[k] == 10 {
+                    linea += 1;
+                    columna = 1;
+                } else {
+                    columna += 1;
+                }
+            }
+            Err(Fallo { linea: linea, columna: columna, que: que })
+        },
+    }
+}
+
+/// Lo mismo, de un texto.
+pub fn lee_texto(t: ref Text) -> Result[Json, Fallo] effects { alloc } {
+    let l = t.bytes();
+    lee(ref l)
+}
+
+fn entero_y_ya(l: ref List[U8], va: mut U64) -> Result[Json, Text] effects { alloc } {
+    let j = valor(ref l, mut va, 0)?;
+    espacios(ref l, mut va);
+    if va < l.len() { return Err("sobra algo detrás del valor"); }
+    Ok(j)
+}
+
+fn espacios(l: ref List[U8], va: mut U64) {
+    while va < l.len() and (l[va] == 32 or l[va] == 10 or l[va] == 13 or l[va] == 9) { va += 1; }
+}
+
+/// El byte que toca, o 0 si no queda ninguno.
+fn toca(l: ref List[U8], va: U64) -> U8 { if va < l.len() { l[va] } else { 0 } }
+
+fn valor(l: ref List[U8], va: mut U64, hondo: U64) -> Result[Json, Text] effects { alloc } {
+    espacios(ref l, mut va);
+    if va >= l.len() { return Err("falta un valor"); }
+    let c = l[va];
+    if (c == 91 or c == 123) and hondo >= tope() {
+        return Err(f"hay más de {tope()} listas y objetos, uno dentro de otro");
+    }
+    match c {
+        34 => Ok(Json.Texto(cadena(ref l, mut va)?)),
+        91 => lista(ref l, mut va, hondo + 1),
+        123 => objeto(ref l, mut va, hondo + 1),
+        116 => palabra(ref l, mut va, "true", Json.Logico(true)),
+        102 => palabra(ref l, mut va, "false", Json.Logico(false)),
+        110 => palabra(ref l, mut va, "null", Json.Nulo),
+        _ => if c == 45 or es_cifra(c) { numero(ref l, mut va) } else { Err("aquí no empieza ningún valor") },
+    }
+}
+
+fn palabra(l: ref List[U8], va: mut U64, cual: Text, es: Json) -> Result[Json, Text] effects { alloc } {
+    let suya = cual.bytes();
+    for k in 0..suya.len() { if toca(ref l, va + k) != suya[k] { return Err(f"se esperaba {cual}"); } }
+    va += suya.len();
+    Ok(es)
+}
+
+fn lista(l: ref List[U8], va: mut U64, hondo: U64) -> Result[Json, Text] effects { alloc } {
+    let mut son: List[Json] = [];
+    va += 1;
+    espacios(ref l, mut va);
+    if toca(ref l, va) == 93 {
+        va += 1;
+        return Ok(Json.Lista(son));
+    }
+    while true {
+        son.push(valor(ref l, mut va, hondo)?);
+        if sigue(ref l, mut va, 93)? { return Ok(Json.Lista(son)); }
+    }
+    Err("no se llega")
+}
+
+fn objeto(l: ref List[U8], va: mut U64, hondo: U64) -> Result[Json, Text] effects { alloc } {
+    let mut son: List[Campo] = [];
+    va += 1;
+    espacios(ref l, mut va);
+    if toca(ref l, va) == 125 {
+        va += 1;
+        return Ok(Json.Objeto(son));
+    }
+    while true {
+        espacios(ref l, mut va);
+        if toca(ref l, va) != 34 { return Err("se esperaba una clave entre comillas"); }
+        let clave = cadena(ref l, mut va)?;
+        espacios(ref l, mut va);
+        if toca(ref l, va) != 58 { return Err("se esperaba ':'"); }
+        va += 1;
+        let suyo = valor(ref l, mut va, hondo)?;
+        son.push(Campo { clave: clave, valor: suyo });
+        if sigue(ref l, mut va, 125)? { return Ok(Json.Objeto(son)); }
+    }
+    Err("no se llega")
+}
+
+/// Pasa la coma o lo que cierra. `true` si cierra.
+fn sigue(l: ref List[U8], va: mut U64, cierra: U8) -> Result[Bool, Text] {
+    espacios(ref l, mut va);
+    let c = toca(ref l, va);
+    if c != cierra and c != 44 {
+        return Err(if cierra == 93 { "se esperaba ',' o ']'" } else { "se esperaba ',' o '}'" });
+    }
+    va += 1;
+    Ok(c == cierra)
+}
+
+fn es_cifra(c: U8) -> Bool { c >= 48 and c <= 57 }
+
+/// Pasa las cifras que hay. `Err` si no hay ninguna.
+fn cifras(l: ref List[U8], va: mut U64) -> Result[(), Text] {
+    if not es_cifra(toca(ref l, va)) { return Err("se esperaba una cifra"); }
+    while es_cifra(toca(ref l, va)) { va += 1; }
+    Ok(())
+}
+
+fn numero(l: ref List[U8], va: mut U64) -> Result[Json, Text] effects { alloc } {
+    let de = va;
+    if toca(ref l, va) == 45 { va += 1; }
+    let primera = va;
+    cifras(ref l, mut va)?;
+    if l[primera] == 48 and va > primera + 1 { return Err("un número no lleva ceros delante"); }
+    let mut entero = true;
+    if toca(ref l, va) == 46 {
+        entero = false;
+        va += 1;
+        cifras(ref l, mut va)?;
+    }
+    if toca(ref l, va) == 101 or toca(ref l, va) == 69 {
+        entero = false;
+        va += 1;
+        if toca(ref l, va) == 43 or toca(ref l, va) == 45 { va += 1; }
+        cifras(ref l, mut va)?;
+    }
+    if entero {
+        match en_entero(ref l, primera, va, primera > de) {
+            Some(n) => { return Ok(Json.Entero(n)); },
+            None => {},
+        }
+    }
+    match l[de..va].utf8().unwrap_or(
+        "",
+    ).parse_float() { Some(x) => Ok(Json.Decimal(x)), None => Err("ese número no cabe") }
+}
+
+/// Lo que valen las cifras que hay desde `de` hasta `a`, si cabe en I64.
+fn en_entero(l: ref List[U8], de: U64, a: U64, menos: Bool) -> Option[I64] {
+    // 19 cifras caben siempre en U64.
+    if a - de > 19 { return None; }
+    let mut m: U64 = 0;
+    for k in de..a { m = m * 10 + (l[k] - 48); }
+    if m <= 9223372036854775807 {
+        let n: I64 = m;
+        return Some(if menos { -n } else { n });
+    }
+    if menos and m == 9223372036854775808 { Some(-9223372036854775808) } else { None }
+}
+
+/// Un texto entre comillas. `va` está en las primeras.
+fn cadena(l: ref List[U8], va: mut U64) -> Result[Text, Text] effects { alloc } {
+    va += 1;
+    let mut da: List[U8] = [];
+    // Desde dónde falta por copiar lo que va tal cual.
+    let mut desde = va;
+    while va < l.len() {
+        let c = l[va];
+        if c == 34 {
+            da += l[desde..va];
+            va += 1;
+            return match da.utf8() { Some(t) => Ok(t), None => Err("ese texto no está en UTF-8") };
+        }
+        if c < 32 { return Err("hay un salto de línea o algo parecido dentro de un texto: va con su barra"); }
+        if c != 92 {
+            va += 1;
+            continue;
+        }
+        da += l[desde..va];
+        va += 1;
+        let cual = toca(ref l, va);
+        match cual {
+            34 | 92 | 47 => da.push(cual),
+            98 => da.push(8),
+            102 => da.push(12),
+            110 => da.push(10),
+            114 => da.push(13),
+            116 => da.push(9),
+            117 => letra(ref l, mut va, mut da)?,
+            _ => { return Err("esa barra no quiere decir nada"); },
+        }
+        va += 1;
+        desde = va;
+    }
+    Err("falta cerrar las comillas")
+}
+
+/// Las cuatro cifras hexadecimales que hay detrás de `va`, que se queda en la última.
+fn cuatro(l: ref List[U8], va: mut U64) -> Result[U32, Text] {
+    let mut n: U32 = 0;
+    for _k in 0..4 {
+        va += 1;
+        let c = toca(ref l, va);
+        let vale: U8 = if es_cifra(c) { c - 48 }
+            else if c >= 97 and c <= 102 { c - 87 }
+            else if c >= 65 and c <= 70 { c - 55 }
+            else { 16 };
+        if vale == 16 { return Err("detrás de \\u van cuatro cifras hexadecimales"); }
+        n = n * 16 + vale;
+    }
+    Ok(n)
+}
+
+/// Una letra escrita `\u00e1`, o en dos mitades si no cabe en cuatro cifras. `va` está en la `u` y se queda en lo último.
+fn letra(l: ref List[U8], va: mut U64, da: mut List[U8]) -> Result[(), Text] effects { alloc } {
+    let mut n = cuatro(ref l, mut va)?;
+    if n >= 55296 and n <= 57343 {
+        // Media letra: la primera mitad, con la segunda detrás.
+        if n >= 56320 or toca(ref l, va + 1) != 92 or toca(ref l, va + 2) != 117 {
+            return Err("a esa letra le falta la otra mitad");
+        }
+        va += 2;
+        let otra = cuatro(ref l, mut va)?;
+        if otra < 56320 or otra > 57343 { return Err("a esa letra le falta la otra mitad"); }
+        n = 65536 + (n - 55296) * 1024 + (otra - 56320);
+    }
+    if n < 128 {
+        da.push(n);
+        return Ok(());
+    }
+    if n < 2048 {
+        da.push(192 + (n >> 6));
+    } else {
+        if n < 65536 {
+            da.push(224 + (n >> 12));
+        } else {
+            da.push(240 + (n >> 18));
+            da.push(128 + (n >> 12 & 63));
+        }
+        da.push(128 + (n >> 6 & 63));
+    }
+    da.push(128 + (n & 63));
+    Ok(())
+}
+
+// --- mirar lo que hay ---
+
+/// Si es un objeto con esa clave.
+pub fn tiene(j: ref Json, clave: ref Text) -> Bool {
+    match j {
+        Json.Objeto(son) => {
+            for c in son { if c.clave == clave { return true; } }
+            false
+        },
+        _ => false,
+    }
+}
+
+/// Lo que hay en un objeto con esa clave. Si está dos veces, lo último, como en casi todos los programas.
+pub fn en['a](j: ref['a] Json, clave: ref Text) -> ref['a] Json
+    requires tiene(ref j, ref clave)
+{
+    match j {
+        Json.Objeto(son) => {
+            let mut k = son.len() - 1;
+            while son[k].clave != clave { k -= 1; }
+            return ref son[k].valor;
+        },
+        _ => { return ref j; },
+    }
+}
+
+/// El texto que hay con esa clave. `None` si no está o si es otra cosa.
+pub fn texto(j: ref Json, clave: ref Text) -> Option[Text] effects { alloc } {
+    if not tiene(ref j, ref clave) { return None; }
+    match en(ref j, ref clave) { Json.Texto(t) => Some(t.copy()), _ => None }
+}
+
+/// El número sin decimales que hay con esa clave.
+pub fn entero(j: ref Json, clave: ref Text) -> Option[I64] {
+    if not tiene(ref j, ref clave) { return None; }
+    match en(ref j, ref clave) { Json.Entero(n) => Some(n), _ => None }
+}
+
+/// El número que hay con esa clave, tenga decimales o no.
+pub fn decimal(j: ref Json, clave: ref Text) -> Option[F64] {
+    if not tiene(ref j, ref clave) { return None; }
+    match en(ref j, ref clave) {
+        Json.Decimal(x) => Some(x),
+        Json.Entero(n) => Some(n.to_f64()),
+        _ => None,
+    }
+}
+
+/// El `true` o `false` que hay con esa clave.
+pub fn logico(j: ref Json, clave: ref Text) -> Option[Bool] {
+    if not tiene(ref j, ref clave) { return None; }
+    match en(ref j, ref clave) { Json.Logico(si) => Some(si), _ => None }
+}
+
+// --- escribir ---
+
+/// Un valor en JSON, sin espacios ni saltos de línea.
+pub fn escribe(j: ref Json) -> Text effects { alloc } {
+    let mut da: List[U8] = [];
+    pon(mut da, ref j);
+    da.utf8().unwrap_or("")
+}
+
+/// Lo mismo, detrás de lo que ya hay en `da`. Un decimal infinito o que no es un número va como `null`: en JSON no los hay.
+pub fn pon(da: mut List[U8], j: ref Json) effects { alloc } {
+    match j {
+        Json.Nulo => { da += "null".bytes(); },
+        Json.Logico(si) => { da += si.to_text().bytes(); },
+        Json.Entero(n) => { da += n.to_text().bytes(); },
+        Json.Decimal(x) => { da += (if x - x == 0.0 { x.to_text() } else { "null" }).bytes(); },
+        Json.Texto(t) => comillas(mut da, ref t),
+        Json.Lista(son) => {
+            da.push(91);
+            for k in 0..son.len() {
+                if k > 0 { da.push(44); }
+                pon(mut da, ref son[k]);
+            }
+            da.push(93);
+        },
+        Json.Objeto(son) => {
+            da.push(123);
+            for k in 0..son.len() {
+                if k > 0 { da.push(44); }
+                comillas(mut da, ref son[k].clave);
+                da.push(58);
+                pon(mut da, ref son[k].valor);
+            }
+            da.push(125);
+        },
+    }
+}
+
+/// La cifra hexadecimal de un número de 0 a 15.
+fn cifra(n: U8) -> U8 { if n < 10 { 48 + n } else { 87 + n } }
+
+/// Escribe un texto como va en JSON, con sus comillas.
+pub fn comillas(da: mut List[U8], t: ref Text) effects { alloc } {
+    let l = t.bytes();
+    da.push(34);
+    // Desde dónde falta por escribir lo que va tal cual.
+    let mut desde: U64 = 0;
+    for k in 0..l.len() {
+        let c = l[k];
+        if c >= 32 and c != 34 and c != 92 { continue; }
+        da += l[desde..k];
+        desde = k + 1;
+        da.push(92);
+        let corto: U8 = match c {
+            34 => 34,
+            92 => 92,
+            8 => 98,
+            9 => 116,
+            10 => 110,
+            12 => 102,
+            13 => 114,
+            _ => 117,
+        };
+        da.push(corto);
+        if corto == 117 {
+            da.push(48);
+            da.push(48);
+            da.push(cifra(c >> 4));
+            da.push(cifra(c & 15));
+        }
+    }
+    da += l[desde..l.len()];
+    da.push(34);
+}
