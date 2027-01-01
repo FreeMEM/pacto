@@ -540,6 +540,9 @@ fn operando(b: mut Baja, n: U32) -> U32 effects { alloc } {
         Que.Cuenta => cuenta(mut b, n),
         Que.Compara => {
             let suyo = base_de(mut b, tipo(ref b, hijo(ref b, n, 0)));
+            let otro = base_de(mut b, tipo(ref b, hijo(ref b, n, 1)));
+            let de_otra = suyo != otro and tipos.nombre(ref b.m.t.c.t, suyo) == b.m.t.c.t.s.opcion;
+            if de_otra { return compara_opciones(mut b, n, suyo, otro); }
             let x = operando(mut b, hijo(ref b, n, 0));
             let y = operando(mut b, hijo(ref b, n, 1));
             compara(mut b, d, suyo, x, y)
@@ -733,6 +736,75 @@ fn corta(b: mut Baja, n: U32, es_y: Bool) -> U32 effects { alloc } {
     salta(mut b, fin, corto);
     let ya = logico(mut b, not es_y);
     asigna(mut b, da, ya);
+    salta(mut b, fin, fin);
+    da
+}
+
+/// Un número como `a`, que es uno en el que caben todos los de `de`.
+fn ensancha(b: mut Baja, x: U32, de: U32, a: U32) -> U32 effects { alloc } {
+    if de == a { return x; }
+    let mut p = paso(Hace.Convierte, a, 0, 0);
+    p.de = de;
+    guarda(mut b, a, p, [vale(x)])
+}
+
+/// `==` o `!=` entre dos `Option` que llevan dos enteros de distinto tipo, o lo mismo con una condición y sin ella.
+fn compara_opciones(b: mut Baja, n: U32, una: U32, otra: U32) -> U32 effects { alloc } {
+    let es_igual = dato(ref b, n) == igual();
+    let lx = lugar_de(mut b, hijo(ref b, n, 0));
+    let ly = lugar_de(mut b, hijo(ref b, n, 1));
+    let da = temporal(mut b, b.m.t.c.t.b.logico);
+    let i32 = b.i32;
+    let x = etiqueta(mut b, lx);
+    let y = etiqueta(mut b, ly);
+    let misma = compara(mut b, igual(), i32, x, y);
+    let sigue = bloque_nuevo(mut b);
+    let llevan = bloque_nuevo(mut b);
+    let no = bloque_nuevo(mut b);
+    let fin = bloque_nuevo(mut b);
+    acaba(mut b, Fin.Si, misma, 0, sigue, no, sigue);
+    // Si no llevan nada, son iguales.
+    let nada = logico(mut b, es_igual);
+    asigna(mut b, da, nada);
+    acaba(mut b, Fin.Segun, x, 1, llevan, fin, llevan);
+    let x = carga(mut b, lx, 1, 0);
+    let y = carga(mut b, ly, 1, 0);
+    let tx = base_de(mut b, tipos.arg(ref b.m.t.c.t, una, 0));
+    let ty = base_de(mut b, tipos.arg(ref b.m.t.c.t, otra, 0));
+    let t = if tx == ty { tx } else { tipador.comun(mut b.m.t, tx, ty) };
+    let x = ensancha(mut b, x, tx, t);
+    let y = ensancha(mut b, y, ty, t);
+    escribe(mut b, da, paso(Hace.Compara, t, dato(ref b, n), 0), [vale(x), vale(y)]);
+    salta(mut b, fin, no);
+    let distintas = logico(mut b, not es_igual);
+    asigna(mut b, da, distintas);
+    salta(mut b, fin, fin);
+    da
+}
+
+/// Dónde está lo que vale `n`.
+fn lugar_de(b: mut Baja, n: U32) -> U32 effects { alloc } {
+    let x = operando(mut b, n);
+    if es_lugar(ref b, x) { x } else { guarda_lo_de(mut b, x, tipo(ref b, n)) }
+}
+
+/// Si un número de tipo `de` está en una lista de `el`, que es más estrecho. Si no cabe en él, no está.
+fn busca_ancho(b: mut Baja, n: U32, l: U32, x: U32, de: U32, el: U32) -> U32 effects { alloc } {
+    let logico_es = b.m.t.c.t.b.logico;
+    let suyo = recorta(mut b, x, de, el);
+    let t = tipador.comun(mut b.m.t, de, el);
+    let uno = ensancha(mut b, x, de, t);
+    let otro = ensancha(mut b, suyo, el, t);
+    let cabe = compara(mut b, igual(), t, uno, otro);
+    let da = temporal(mut b, logico_es);
+    let si = bloque_nuevo(mut b);
+    let no = bloque_nuevo(mut b);
+    let fin = bloque_nuevo(mut b);
+    acaba(mut b, Fin.Si, cabe, 0, si, no, si);
+    escribe(mut b, da, paso(Hace.Metodo, 0, dato(ref b, n), b.m.t.nodos[n].ficha), [vale(l), vale(suyo)]);
+    salta(mut b, fin, no);
+    let falso = logico(mut b, false);
+    asigna(mut b, da, falso);
     salta(mut b, fin, fin);
     da
 }
@@ -1375,6 +1447,15 @@ fn metodo(b: mut Baja, n: U32) -> U32 effects { alloc } {
         "is_err" => es_la(mut b, de, 1),
         "unwrap_or" => saca_o(mut b, n),
         "get" => dame(mut b, n),
+        "contains" if es_de_otro(mut b, n, suyo) => {
+            let l = lugar(mut b, de);
+            let x = hijo(ref b, n, 1);
+            let y = operando(mut b, x);
+            let suyo_de = base_de(mut b, tipo(ref b, x));
+            let lista = base_de(mut b, suyo);
+            let el = base_de(mut b, tipos.arg(ref b.m.t.c.t, lista, 0));
+            busca_ancho(mut b, n, l, y, suyo_de, el)
+        },
         _ => {
             if tipos.envuelve(ref m).is_some() {
                 let x = operando(mut b, de);
@@ -1386,6 +1467,15 @@ fn metodo(b: mut Baja, n: U32) -> U32 effects { alloc } {
             guarda(mut b, k, paso(Hace.Metodo, 0, dato(ref b, n), f), args)
         },
     }
+}
+
+/// Si el entero que se busca en una lista, que es de tipo `en`, no es como los que hay.
+fn es_de_otro(b: mut Baja, n: U32, en: U32) -> Bool effects { alloc } {
+    let lista = base_de(mut b, en);
+    if lista == b.m.t.c.t.b.texto { return false; }
+    let el = base_de(mut b, tipos.arg(ref b.m.t.c.t, lista, 0));
+    let x = base_de(mut b, tipo(ref b, hijo(ref b, n, 1)));
+    x != el and tipador.es_entero(ref b.m.t, x) and tipador.es_entero(ref b.m.t, el)
 }
 
 fn a_decimal(b: mut Baja, de: U32, a: U32) -> U32 effects { alloc } {

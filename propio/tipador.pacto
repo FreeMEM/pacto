@@ -61,6 +61,8 @@ pub type Tipador {
     /// El tipo que se le pasa a la expresión que viene es solo una pista, para los números escritos: no se convierte a él. El otro
     /// lado de una cuenta, otro caso de un `match` u otro elemento de una lista.
     pista: Bool,
+    /// Lo que se tipa va al lado de un `==`: si es un `Some(x)`, `x` conserva su tipo.
+    compara: Bool,
     /// Si tiene algún `T: Num`.
     con_num: Bool,
     /// Cuántas veces ha salido algo mal, también las que no se dicen por estar ya dichas.
@@ -581,6 +583,8 @@ fn segun_forma(t: mut Tipador, n: U32, esp: U32, consume: Bool) -> U32 effects {
     let f = ficha(ref t.c, n);
     let pista = t.pista;
     t.pista = false;
+    let compara = t.compara;
+    t.compara = false;
     let logico = t.c.t.b.logico;
     let texto = t.c.t.b.texto;
     match forma(ref t.c, n) {
@@ -671,7 +675,7 @@ fn segun_forma(t: mut Tipador, n: U32, esp: U32, consume: Bool) -> U32 effects {
             pon(mut t, Que.Intenta, suyo, f, 0, [x])
         },
         Forma.RegistroDado => registro(mut t, n, esp),
-        Forma.Llamada => llamada(mut t, n, esp),
+        Forma.Llamada => llamada(mut t, n, esp, compara),
         Forma.Metodo => metodo(mut t, n, esp, pista),
         Forma.EnTexto => {
             let de = hijo(ref t.c, n, 0);
@@ -881,6 +885,7 @@ fn lados(t: mut Tipador, izq: U32, der: U32, esp: U32, compara: Bool) -> Lados e
         let d = expresion(mut t, der, quiere, false);
         let suyo = base_de(mut t, de_tipo(ref t, d));
         t.pista = true;
+        t.compara = compara;
         let i = expresion(mut t, izq, if compara and no_cabe(ref t, izq, suyo) { 0 } else { suyo }, false);
         return Lados { izq: i, der: d };
     }
@@ -888,6 +893,7 @@ fn lados(t: mut Tipador, izq: U32, der: U32, esp: U32, compara: Bool) -> Lados e
     let i = expresion(mut t, izq, if toma { quiere } else { 0 }, false);
     let suyo = base_de(mut t, de_tipo(ref t, i));
     t.pista = true;
+    t.compara = compara;
     let d = expresion(mut t, der, if compara and no_cabe(ref t, der, suyo) { 0 } else { suyo }, false);
     Lados { izq: i, der: d }
 }
@@ -1025,6 +1031,22 @@ fn sitio_del_signo(signos: ref List[Text], op: ref Text) -> U32 {
     first(k + 1 for k, s in signos if s == op).unwrap_or(0)
 }
 
+/// A qué se lleva `x` para compararlo con uno de tipo `a`: a él, si cabe siempre. Si no, se queda con el suyo: que no quepa es que
+/// no son iguales.
+fn para_comparar(t: mut Tipador, x: U32, a: U32) -> U32 effects { alloc } {
+    let suyo = base_de(mut t, de_tipo(ref t, x));
+    if es_entero(ref t, suyo) and es_entero(ref t, a) and comun(mut t, suyo, a) != a { suyo } else { a }
+}
+
+/// Dos `Option` de tipos distintos que se pueden comparar: llevan dos enteros, o uno es un tipo con condición.
+fn opciones_parecidas(t: mut Tipador, a: U32, b: U32) -> Bool effects { alloc } {
+    let opcion = t.c.t.s.opcion;
+    if a == b or not es(ref t, a, opcion) or not es(ref t, b, opcion) { return false; }
+    let x = base_de(mut t, tipos.arg(ref t.c.t, a, 0));
+    let y = base_de(mut t, tipos.arg(ref t.c.t, b, 0));
+    x == y or es_entero(ref t, x) and es_entero(ref t, y)
+}
+
 fn binario(t: mut Tipador, n: U32, esp: U32, pista: Bool) -> U32 effects { alloc } {
     let f = ficha(ref t.c, n);
     let op = llano.signo(ref t.c.l, n);
@@ -1043,6 +1065,7 @@ fn binario(t: mut Tipador, n: U32, esp: U32, pista: Bool) -> U32 effects { alloc
         let Lados { izq: a, der: b } = lados(mut t, izq, der, 0, true);
         let ba = base_de(mut t, de_tipo(ref t, a));
         let bb = base_de(mut t, de_tipo(ref t, b));
+        if opciones_parecidas(mut t, ba, bb) { return pon(mut t, Que.Compara, logico, f, compara - 1, [a, b]); }
         let los_dos = if es_entero(ref t, ba) and es_entero(ref t, bb) { comun(mut t, ba, bb) } else { ba };
         let a = lleva(mut t, a, los_dos, en_izq);
         let b = lleva(mut t, b, los_dos, en_der);
@@ -1218,7 +1241,7 @@ fn constructor(t: mut Tipador, n: U32, en: U32, esp: U32) -> U32 effects { alloc
     pon(mut t, Que.Variante, suyo, f, cual, suyos)
 }
 
-fn llamada(t: mut Tipador, n: U32, esp: U32) -> U32 effects { alloc } {
+fn llamada(t: mut Tipador, n: U32, esp: U32, compara: Bool) -> U32 effects { alloc } {
     let f = ficha(ref t.c, n);
     let quien = hijo(ref t.c, n, 0);
     if forma(ref t.c, quien) == Forma.Miembro {
@@ -1236,7 +1259,10 @@ fn llamada(t: mut Tipador, n: U32, esp: U32) -> U32 effects { alloc } {
         let b = base_de(mut t, esp);
         let mut suyos = if es(ref t, b, de) { base.valen(ref t.c, b) } else if como == "Some" { [0] } else { [0, 0] };
         if como == "Some" and abierto(ref t, suyos[0]) { suyos[0] = 0; }
+        let suelto = compara and como == "Some" and suyos[0] != 0;
+        if suelto { suyos[0] = base_de(mut t, suyos[0]); }
         let x = expresion(mut t, xs[0], suyos[lado], true);
+        if suelto { suyos[0] = para_comparar(mut t, x, suyos[0]); }
         if suyos[lado] == 0 { suyos[lado] = de_tipo(ref t, x); }
         let x = lleva(mut t, x, suyos[lado], donde);
         let suyo = tipos.tipo(mut t.c.t, de, ref suyos);
@@ -1432,9 +1458,11 @@ fn metodo(t: mut Tipador, n: U32, esp: U32, pista: Bool) -> U32 effects { alloc 
         0
     };
     let de_texto = br == b.texto;
+    // Lo que se busca no tiene que ser de los que hay: que no quepa es que no está.
+    let busca = m == "contains" and not de_texto;
     let recibe = match m {
         "push" | "unwrap_or" => el,
-        "contains" => if de_texto { b.texto } else { el },
+        "contains" => if busca { base_de(mut t, el) } else { b.texto },
         "get" | "insert" | "remove" | "truncate" | "swap" => b.u64,
         "split" | "starts_with" | "ends_with" | "join" => b.texto,
         _ => 0,
@@ -1450,7 +1478,8 @@ fn metodo(t: mut Tipador, n: U32, esp: U32, pista: Bool) -> U32 effects { alloc 
         todos.push(if not mete and m in ["get", "insert", "remove", "swap"] {
             a_su_base(mut t, x, donde)
         } else {
-            lleva(mut t, x, recibe, donde)
+            let va = if busca { para_comparar(mut t, x, recibe) } else { recibe };
+            lleva(mut t, x, va, donde)
         });
     }
     pon(mut t, Que.Metodo, da, f, como, todos)
@@ -2584,6 +2613,7 @@ pub fn tipa(c: Comprobador) -> Tipador effects { alloc } {
         viejos: [],
         abiertos: [],
         pista: false,
+        compara: false,
         con_num: false,
         fallos: 0,
         funciones: [],

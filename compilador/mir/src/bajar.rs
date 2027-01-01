@@ -375,6 +375,68 @@ impl<'p> B<'p> {
         }
     }
 
+    /// Un número como `a`, que es uno en el que caben todos los de `de`.
+    fn ensancha(&mut self, x: Op, de: IntT, a: IntT) -> Op {
+        if de == a { x } else { self.guardar(Valor::Conv(x, de, a), TN::Int(a)) }
+    }
+
+    /// `==` o `!=` entre dos `Option` que llevan dos enteros de distinto tipo, o lo mismo con una condición y sin ella.
+    fn compara_opciones(&mut self, o: &'static str, a: &TExpr, b: &TExpr) -> Op {
+        let [a, b] = [a, b].map(|x| match self.op(x) {
+            Op::Lugar(l) => l,
+            c => {
+                let Op::Lugar(l) = self.guardar(Valor::Usa(c), x.ty.clone()) else { unreachable!() };
+                l
+            }
+        });
+        let r = Lugar::de(self.temp(TN::Bool));
+        let (x, y) = (self.guardar(Valor::Etiqueta(a.clone()), TN::Int(I32)), self.guardar(Valor::Etiqueta(b.clone()), TN::Int(I32)));
+        let misma = self.guardar(Valor::Cmp("==", x.clone(), y, TN::Int(I32)), TN::Bool);
+        let [sigue, llevan, no, fin] = [(); 4].map(|_| self.nuevo_bloque());
+        self.f.bloques[self.cur].fin = Fin::Si(misma, sigue, no);
+        self.cur = sigue;
+        // Si no llevan nada, son iguales.
+        self.emit(Instr::Asigna(r.clone(), Valor::Usa(Op::Const(Const::Bool(o == "==")))));
+        self.f.bloques[self.cur].fin = Fin::Segun(x, vec![(1, llevan)], fin);
+        self.cur = llevan;
+        let (x, y) = (a.con(Proy::Carga(1, 0)), b.con(Proy::Carga(1, 0)));
+        let [tx, ty] = [&x, &y].map(|l| self.prog.base(&self.f.tipo(self.prog, l)));
+        let (x, y) = (Op::Lugar(x), Op::Lugar(y));
+        let c = if let (TN::Int(p), TN::Int(q)) = (&tx, &ty) {
+            let t = IntT::comun(*p, *q);
+            let (x, y) = (self.ensancha(x, *p, t), self.ensancha(y, *q, t));
+            Valor::Cmp(o, x, y, TN::Int(t))
+        } else {
+            Valor::Cmp(o, x, y, tx)
+        };
+        self.emit(Instr::Asigna(r.clone(), c));
+        self.f.bloques[self.cur].fin = Fin::Salta(fin);
+        self.cur = no;
+        self.emit(Instr::Asigna(r.clone(), Valor::Usa(Op::Const(Const::Bool(o == "!=")))));
+        self.f.bloques[self.cur].fin = Fin::Salta(fin);
+        self.cur = fin;
+        Op::Lugar(r)
+    }
+
+    /// Si un número de tipo `de` está en una lista de `el`, que es más estrecho. Si no cabe en él, no está.
+    fn busca_ancho(&mut self, l: Lugar, x: Op, de: IntT, el: IntT, pos: Pos) -> Op {
+        let suyo = self.guardar(Valor::Recorta(x.clone(), de, el), TN::Int(el));
+        let t = IntT::comun(de, el);
+        let (x, y) = (self.ensancha(x, de, t), self.ensancha(suyo.clone(), el, t));
+        let cabe = self.guardar(Valor::Cmp("==", x, y, TN::Int(t)), TN::Bool);
+        let r = Lugar::de(self.temp(TN::Bool));
+        let [si, no, fin] = [(); 3].map(|_| self.nuevo_bloque());
+        self.f.bloques[self.cur].fin = Fin::Si(cabe, si, no);
+        self.cur = si;
+        self.emit(Instr::Asigna(r.clone(), Valor::Intr("m.contains".into(), vec![Op::Lugar(l), suyo], pos)));
+        self.f.bloques[self.cur].fin = Fin::Salta(fin);
+        self.cur = no;
+        self.emit(Instr::Asigna(r.clone(), Valor::Usa(Op::Const(Const::Bool(false)))));
+        self.f.bloques[self.cur].fin = Fin::Salta(fin);
+        self.cur = fin;
+        Op::Lugar(r)
+    }
+
     /// Un lado del menor o el mayor de dos, como `t`. Si es de otro, lo que se sale de `t` no cuenta, porque gana el otro lado.
     fn del_mismo(&mut self, o: &'static str, x: Op, t: IntT) -> Op {
         let Some(de) = self.base_int(&self.f.tipo_op(self.prog, &x)).filter(|de| de.con_signo != t.con_signo) else { return x };
@@ -596,6 +658,9 @@ impl<'p> B<'p> {
                     _ => {}
                 }
                 self.guardar(Valor::Arit(o, a, b, t), TN::Int(t))
+            }
+            TK::Cmp(o, a, b) if let (TN::Opt(x), TN::Opt(y)) = (self.prog.base(&a.ty), self.prog.base(&b.ty)) && x != y => {
+                self.compara_opciones(o, a, b)
             }
             TK::Cmp(o, a, b) => {
                 let t = self.prog.base(&a.ty);
@@ -1260,6 +1325,14 @@ impl<'p> B<'p> {
                     self.emit(Instr::Bandera(r, true));
                 }
                 Op::Lugar(Lugar::de(r))
+            }
+            "contains" if let TN::List(el) | TN::Array(el, _) = self.prog.base(&recv.ty)
+                && let (Some(el), Some(de)) = (self.base_int(&el), self.base_int(&args[0].ty))
+                && el != de =>
+            {
+                let l = self.lugar(recv);
+                let x = self.op(&args[0]);
+                self.busca_ancho(l, x, de, el, pos)
             }
             _ => {
                 let l = self.lugar(recv);
