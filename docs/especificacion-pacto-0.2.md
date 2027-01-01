@@ -745,6 +745,16 @@ Y los `if` que se quedan con el menor o con el mayor de dos números del mismo t
 
 Solo si se comparan variables, campos, números y cuentas: si se llama a una función, se llamaría una vez en lugar de dos. Con decimales mira también qué da cuando uno no es un número: `if x > 1.0 { 1.0 } else { x }` es `x.min(1.0)`, pero `if x < 1.0 { x } else { 1.0 }` se queda como está, porque con un `NaN` da 1.0. Y `if x < 0.0 { -x } else { x }` no cambia: de un -0.0 da -0.0, y `x.abs()`, 0.0.
 
+Los bits bajos de un entero que se leen con su signo, con 8, 16 o 32 bits:
+
+| Antes | Después |
+|---|---|
+| `let y: I32 = n & 65535; if y > 32767 { y - 65536 } else { y }` | `n.wrap_i16()` |
+| `let b: I32 = d[i]; let x = if b > 127 { b - 256 } else { b };` | `let x: I32 = d[i].wrap_i8();` |
+| `(v ^ 128) - 128`, con `v` entre 0 y 255 | `v.wrap_i8()` |
+
+Solo si se sabe que el número no se sale de esos bits: por su tipo, por un `& 255`, por la cuenta de la que sale o por lo que puede dar la función que lo calcula. Con un `I32` cualquiera no darían lo mismo: de 1000, `if x > 127 { x - 256 } else { x }` da 744, y `x.wrap_i8()`, -24. Y solo donde la cuenta de alrededor se sigue haciendo en el tipo de antes: `(if y > 127 { y - 256 } else { y }) * 100` se queda como está, porque `y.wrap_i8() * 100` se haría en un `I8`.
+
 Lo que se asigna en todos los casos se dice una vez, y un campo que se llama como lo que lleva, también:
 
 | Antes | Después |
