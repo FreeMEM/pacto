@@ -97,6 +97,18 @@ pub fn olvida(hs: mut List[U64], t: U32) {
     hs.truncate(quedan);
 }
 
+/// Quita los que nombran alguna variable de `van`, que lleva un bit por cada una.
+pub fn olvida_varias(hs: mut List[U64], van: ref List[U64]) {
+    let mut quedan: U64 = 0;
+    for k in 0..hs.len() {
+        let h = hs[k];
+        if esta(ref van, de(h) >> 1) or esta(ref van, a(h) >> 1) { continue; }
+        hs[quedan] = h;
+        quedan += 1;
+    }
+    hs.truncate(quedan);
+}
+
 /// A dónde se llega desde `t` siguiendo los hechos. Hasta el siguiente recorrido, `llega` dice cómo.
 pub fn alcanza(hs: ref List[U64], t: U32, m: mut Marcas) -> List[U32] effects { alloc } {
     m.turno += 1;

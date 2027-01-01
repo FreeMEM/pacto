@@ -314,6 +314,71 @@ fn lo_que_puede_no_medir_se_comprueba() {
     }
 }
 
+/// Lo que se comprueba en el cuerpo de `f`, menos las llamadas anidadas, con un registro que lleva listas, enteros y otro.
+fn se_comprueban_dentro(cuerpo: &str) -> Vec<String> {
+    let src = format!(
+        "module t\ntype V {{ l: List[U64], k: U64 }}\ntype M {{ l: List[U64], k: U64, v: V, todas: List[V], o: Option[V], b: U8 }}\n\
+         fn mengua(l: mut List[U64]) {{ l.pop(); }}\nfn crece(k: mut U64) {{ k = 9; }}\nfn cambia(v: mut V) {{ v.l.pop(); v.k = 7; }}\nfn todo(m: mut M) {{ m.v.l.pop(); }}\n\
+         fn mira(m: ref M) -> U64 {{ m.k }}\nfn otra() -> V effects {{ alloc }} {{ V {{ l: [], k: 9 }} }}\n\
+         fn f(m: mut M, otro: ref M, i: U64) -> U64 effects {{ alloc }} {{ {cuerpo} }}\nfn main() {{}}\n"
+    );
+    let (_, inf) = tras(&src);
+    inf.quedan.into_iter().filter(|q| q.funcion == "f" && q.tipo != "recursion").map(|q| format!("{}:{}", q.tipo, q.pos.columna)).collect()
+}
+
+/// Un campo que es un entero o una lista se sigue como una variable, por hondo que esté.
+#[test]
+fn los_campos_de_un_registro_se_siguen() {
+    for cuerpo in [
+        "if i < m.l.len() { m.l[i] } else { 0 }",
+        "if m.k < m.v.l.len() { m.v.l[m.k] } else { 0 }",
+        "if m.v.l.len() < 4 { return 0; } m.v.l[3] = 1; m.v.l[2]",
+        "if i < m.todas.len() { m.todas[i].k = 1; m.todas[i].l.push(3); m.todas[i].k } else { 0 }",
+        "let mut s: U64 = 0; for q in 0..otro.v.l.len() { s ^= otro.v.l[q]; } s",
+        "let mut s: U64 = 0; while m.k < m.l.len() { s ^= m.l[m.k]; m.k += 1; } s",
+        "if m.b > 99 { return 0; } m.b += 100; 0",
+        "m.l = [1, 2, 3]; m.k = 2; m.l[m.k]",
+        "m.v.l.push(1); m.v.l[0]",
+        // Lo que se cambia es otra cosa.
+        "if m.k < m.l.len() { m.v.k = 90; m.v.l = []; cambia(mut m.v); m.l[m.k] } else { 0 }",
+        "if m.v.k < m.v.l.len() { m.k = 90; m.l = []; m.v.l[m.v.k] } else { 0 }",
+        "if m.k < m.l.len() { let s = mira(ref m); m.l[m.k] ^ s } else { 0 }",
+        "if m.l.len() < 4 { return 0; } let p = ref m.l; p[3] ^ m.l[2]",
+        "if m.l.len() < 4 { return 0; } let w = mut m.v; w.l = []; m.l[3]",
+        "if let Some(v) = mut m.o { if v.k < v.l.len() { v.l[0] = 1; } } 0",
+        "for v in otro.todas { if v.k < v.l.len() { return v.l[v.k]; } } 0",
+    ] {
+        let quedan = if cuerpo.starts_with("if let") { 1 } else { 0 };
+        assert_eq!(se_comprueban_dentro(cuerpo).len(), quedan, "{cuerpo}: {:?}", se_comprueban_dentro(cuerpo));
+    }
+}
+
+/// Y se olvida en cuanto puede haber cambiado, aunque quien lo cambie nombre el registro entero.
+#[test]
+fn los_campos_que_pueden_cambiar_se_comprueban() {
+    for cuerpo in [
+        "if m.k < m.v.l.len() { todo(mut m); m.v.l[m.k] } else { 0 }",
+        "if m.v.l.len() > 3 { todo(mut m); m.v.l[3] } else { 0 }",
+        "if m.v.k < m.v.l.len() { cambia(mut m.v); m.v.l[m.v.k] } else { 0 }",
+        "if m.v.k < m.l.len() { cambia(mut m.v); m.l[m.v.k] } else { 0 }",
+        "if m.k < m.l.len() { crece(mut m.k); m.l[m.k] } else { 0 }",
+        "if m.k < m.l.len() { mengua(mut m.l); m.l[m.k] } else { 0 }",
+        "if i < m.v.l.len() { m.v = otra(); m.v.l[i] } else { 0 }",
+        "if m.v.k < 3 and m.l.len() > 3 { m.v = otra(); m.l[m.v.k] } else { 0 }",
+        "if i < m.v.l.len() { let w = mut m.v; w.l = []; m.v.l[i] } else { 0 }",
+        "if m.v.l.len() > 2 { match mut m.v { w => w.l = [] } m.v.l[2] } else { 0 }",
+        "let cabe = m.k < m.v.l.len(); cambia(mut m.v); if cabe { m.v.l[m.k] } else { 0 }",
+        "let hay = not m.v.l.is_empty(); cambia(mut m.v); if hay { m.v.l[0] } else { 0 }",
+        "if m.l.len() < 2 { return 0; } let mut s: U64 = 0; while s < 9 { s += 1; m.l[0] = s; todo(mut m); mengua(mut m.l); } s",
+        "for v in otro.todas { if v.l.len() > 3 { continue; } if i == 9 { return v.l[3]; } } 0",
+        // Dos elementos distintos no son el mismo registro.
+        "let mut s: U64 = 0; for v in otro.todas { if v.l.len() > 3 { s = v.k & 1; } if s == 1 { return v.l[3]; } } 0",
+        "if 0 < otro.todas.len() and otro.todas[0].l.len() > 3 { otro.todas[0].l[3] } else { 0 }",
+    ] {
+        assert_eq!(se_comprueban_dentro(cuerpo).len(), 1, "{cuerpo}: {:?}", se_comprueban_dentro(cuerpo));
+    }
+}
+
 /// Lo que se sabe tras un bucle, aunque el bucle haya tardado en asentarse.
 #[test]
 fn tras_un_bucle_se_sigue_sabiendo() {

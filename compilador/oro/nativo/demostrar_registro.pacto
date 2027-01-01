@@ -1,0 +1,91 @@
+module nativo.demostrar_registro
+
+// El compilador sigue lo que miden las listas de dentro de un registro y lo que valen sus enteros, y lo olvida en cuanto alguien
+// puede haberlos cambiado. Lo último lee una voz que ya no está, y tiene que parar con R0004 igual que el intérprete.
+
+type Voz {
+    notas: List[U64],
+    va: U64,
+}
+
+type Tema {
+    una: Voz,
+    otra: Voz,
+    va: U64,
+    suelta: Option[Voz],
+}
+
+fn voz(n: U64) -> Voz effects { alloc } { Voz { notas: [k * 10 for k in 0..n], va: n / 2 } }
+
+fn acorta(v: mut Voz) { v.notas.truncate(2); }
+
+fn avanza(v: mut Voz) { v.va += 2; }
+
+fn vacia(t: mut Tema) { t.una.notas = []; }
+
+fn nota(v: ref Voz) -> U64 { if v.va < v.notas.len() { v.notas[v.va] } else { 99 } }
+
+fn suma(t: mut Tema) -> U64 {
+    let mut s: U64 = 0;
+    while t.una.va < t.una.notas.len() {
+        s += t.una.notas[t.una.va];
+        t.una.notas[t.una.va] = s;
+        t.una.va += 1;
+        // Cambiar la otra no estropea lo que se sabe de esta.
+        avanza(mut t.otra);
+    }
+    s
+}
+
+fn por_partes(t: mut Tema) -> U64 {
+    let mut s: U64 = 0;
+    for q in 0..t.otra.notas.len() reversed {
+        s += t.otra.notas[q];
+        if q == 1 { acorta(mut t.otra); }
+        if q < t.otra.notas.len() { s += t.otra.notas[q] * 1000; }
+    }
+    let cabe = t.va < t.una.notas.len();
+    if cabe { s += t.una.notas[t.va]; }
+    vacia(mut t);
+    if cabe and t.una.notas.is_empty() { s += 7; }
+    s
+}
+
+fn entera(t: mut Tema) -> U64 effects { alloc } {
+    if t.una.notas.len() < 4 { t.una = voz(4); }
+    let a = t.una.notas[3];
+    t.una = voz(1);
+    t.una.notas.push(a + 1);
+    t.una.va = t.una.notas.len() - 1;
+    t.una.notas[t.una.va]
+}
+
+fn de_dentro(t: mut Tema) -> U64 {
+    let w = mut t.otra;
+    if w.va < w.notas.len() { return w.notas[w.va]; }
+    w.va = 1;
+    if let Some(v) = mut t.suelta {
+        if v.va < v.notas.len() {
+            avanza(mut v);
+            return nota(ref v) + w.notas[w.va];
+        }
+    }
+    0
+}
+
+/// Mira que están las cuatro, y quien las quita no nombra la lista.
+fn de_mas(t: mut Tema) -> U64 {
+    if t.otra.notas.len() < 4 { return 0; }
+    acorta(mut t.otra);
+    t.otra.notas[3]
+}
+
+fn main(out: Key[Console]) effects { alloc, console.print } {
+    let mut t = Tema { una: voz(6), otra: voz(5), va: 2, suelta: Some(voz(5)) };
+    out.print(f"{suma(mut t)} {t}");
+    out.print(f"{por_partes(mut t)} {t}");
+    out.print(f"{entera(mut t)} {t}");
+    out.print(f"{de_dentro(mut t)} {t}");
+    t.otra = voz(7);
+    out.print(f"{de_mas(mut t)} {t}");
+}

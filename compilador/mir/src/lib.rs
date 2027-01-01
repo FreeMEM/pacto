@@ -5,6 +5,7 @@
 mod aprovechar;
 mod bajar;
 mod demostrar;
+mod lugares;
 mod mostrar;
 mod par;
 
