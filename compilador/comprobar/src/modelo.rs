@@ -81,31 +81,34 @@ fn walk_s<'a>(s: &'a Stmt, out: &mut Vec<Nodo<'a>>) {
 
 /// Si lo que queda de un bloque nombra la variable `n`, antes de que otra se quede con su nombre.
 pub(crate) fn nombra(quedan: &[Stmt], cola: Option<&Expr>, n: &str) -> bool {
+    ultima(quedan, cola, n).is_some()
+}
+
+/// Lo último que la nombra ahí: cuál de las que quedan (lo que vale el bloque va detrás de todas), y dónde.
+pub(crate) fn ultima(quedan: &[Stmt], cola: Option<&Expr>, n: &str) -> Option<(usize, pacto_sintaxis::Pos)> {
     let suya = |v: Vec<Nodo>| {
-        v.iter().any(|x| match x {
+        let donde = |x: &Nodo| match x {
             Nodo::Expr(e) => match &e.k {
-                ExprK::Var(m) => m == n,
-                ExprK::For { par: Some(con), .. } => con.iter().any(|(m, _)| m == n),
-                _ => false,
+                ExprK::Var(m) if m == n => Some(e.pos),
+                ExprK::For { par: Some(con), .. } => con.iter().filter(|(m, _)| m == n).map(|c| c.1).max_by_key(|p| (p.linea, p.columna)),
+                _ => None,
             },
-            Nodo::Let(..) => false,
-        })
+            Nodo::Let(..) => None,
+        };
+        v.iter().filter_map(donde).max_by_key(|p| (p.linea, p.columna))
     };
-    for s in quedan {
+    let mut da = None;
+    for (k, s) in quedan.iter().enumerate() {
         let mut v = vec![];
         walk_s(s, &mut v);
-        if suya(v) {
-            return true;
-        }
+        da = suya(v).map(|p| (k, p)).or(da);
         if matches!(s, Stmt::Let { nombre, .. } | Stmt::Alias { nombre, .. } if nombre == n) {
-            return false;
+            return da;
         }
     }
-    cola.is_some_and(|c| {
-        let mut v = vec![];
-        walk_e(c, &mut v);
-        suya(v)
-    })
+    let mut v = vec![];
+    cola.iter().for_each(|c| walk_e(c, &mut v));
+    suya(v).map(|p| (quedan.len(), p)).or(da)
 }
 
 fn walk_e<'a>(e: &'a Expr, out: &mut Vec<Nodo<'a>>) {

@@ -74,7 +74,7 @@ pub(crate) struct Var {
     pub mode: Modo,
     pub ty: T,
     pub uid: u64,
-    /// Una vista (o un préstamo guardado): no se guarda sin `.copy()`, y mientras siga en su ámbito sus orígenes no
+    /// Una vista (o un préstamo guardado): no se guarda sin `.copy()`, y mientras falte algo que la nombre sus orígenes no
     /// cambian (E0505).
     pub vista: bool,
     /// Una vista que es la dirección de algo prestado: por ella solo se lee. Una de texto, o la lista que da `split`, es
@@ -143,6 +143,14 @@ pub(crate) struct Prestada {
     pub hondo: usize,
 }
 
+/// Las vistas que se ven en un bloque y que puede que no nombre nada más.
+pub(crate) struct Usos {
+    /// Cuál, cómo se llama y en qué parte del bloque se nombra por última vez; lo que vale el bloque va detrás de sus sentencias.
+    pub son: Vec<(u64, String, usize)>,
+    /// Las de fuera.
+    pub de_fuera: Vec<u64>,
+}
+
 pub(crate) struct FnCtx {
     pub nombre: String,
     pub declared: HashSet<String>,
@@ -162,6 +170,11 @@ pub(crate) struct FnCtx {
     /// Los casos a los que no se llega nunca.
     pub sobran: Vec<(Pos, patrones::Sobra)>,
     pub prestadas: Vec<Prestada>,
+    /// Las vistas que solo puede nombrar ya una parte del programa, y cuál es: un `if`, un `match` o un bloque.
+    pub acaban: (usize, Vec<(u64, String)>),
+    /// Las que ya no nombra nada de lo que falta, y dónde se nombran las demás por última vez.
+    pub acabadas: HashSet<u64>,
+    pub usadas: HashMap<u64, Pos>,
     /// Lo que se comprueba ahora es el principio de un lugar más largo, que ya se ha mirado entero.
     pub en_lugar: bool,
     /// Lo que miran las partes ya calculadas de una expresión mientras se calculan las demás (E0505).
@@ -215,6 +228,14 @@ pub(crate) fn descarta(e: &Expr, son: &mut HashSet<Pos>) {
 }
 
 impl FnCtx {
+    /// Si un lugar prestado con `mut` aún es de su variable: falta algo que la nombre, o que nombre lo que cuelga de ella.
+    pub fn sigue(&self, p: &Prestada) -> bool {
+        p.suya == 0
+            || !self.acabadas.contains(&p.suya)
+            || self.prestadas.iter().any(|q| q.uid == p.suya && self.sigue(q))
+            || self.scopes.iter().flat_map(|s| s.values()).any(|w| w.vista && w.origenes.contains(&p.suya) && !self.acabadas.contains(&w.uid))
+    }
+
     fn new(nombre: &str, efectos: &[(String, Pos)], ret: Ty) -> FnCtx {
         FnCtx {
             nombre: nombre.into(),
@@ -229,6 +250,9 @@ impl FnCtx {
             solo_mira: None,
             sobran: vec![],
             prestadas: vec![],
+            acaban: (0, vec![]),
+            acabadas: HashSet::new(),
+            usadas: HashMap::new(),
             en_lugar: false,
             miradas: vec![],
             cambiadas: vec![],
@@ -1082,24 +1106,29 @@ impl<'a> Comprobador<'a> {
     // --- bloques ---
     /// Devuelve (tipo, diverge).
     pub(crate) fn block(&mut self, b: &Bloque, consume: bool, ret_ctx: bool) -> (T, bool) {
+        let (t, div) = self.por_partes(b, |c, x| {
+            let t = c.expr(x, consume, ret_ctx);
+            c.apunta_lo_que_mira(x);
+            t
+        });
+        (if b.cola.is_none() && !div { Some(ty("()")) } else { t }, div)
+    }
+
+    /// Las sentencias de un bloque y lo que vale, que lo mira `cola`.
+    pub(crate) fn por_partes(&mut self, b: &Bloque, cola: impl FnOnce(&mut Self, &Expr) -> T) -> (T, bool) {
         self.push();
+        let mut usos = self.abre_usos(b);
         let mut div = false;
         for (k, s) in b.stmts.iter().enumerate() {
-            if self.stmt(s) {
-                div = true;
-            }
-            self.suelta_prestadas(&b.stmts[k + 1..], b.cola.as_deref());
+            self.llega_a(&mut usos, b, k);
+            div |= self.stmt(s);
+            self.estrena(&mut usos, b, k);
         }
-        let mut t = None;
-        if let Some(c) = &b.cola {
-            t = self.expr(c, consume, ret_ctx);
-            self.apunta_lo_que_mira(c);
-            div |= c.sale();
-        } else if !div {
-            t = Some(ty("()"));
-        }
+        self.llega_a(&mut usos, b, b.stmts.len());
+        let t = b.cola.as_ref().and_then(|c| cola(self, c));
+        self.vuelven(&usos.de_fuera);
         self.pop();
-        (t, div)
+        (t, div || b.cola.as_ref().is_some_and(|c| c.sale()))
     }
 
     fn stmt(&mut self, s: &Stmt) -> bool {

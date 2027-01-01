@@ -232,6 +232,75 @@ fn usos(m: mut Mir, f: ref Funcion, s: ref Metodos) -> Usos effects { alloc } {
 
 fn de(u: ref Usos, x: U32) -> U64 { u.ultimo[x - u.base] }
 
+/// Una variable a la que apunta otra.
+type Enlace {
+    a: U32,
+    /// Qué parte de ella, o 0: a ella no, a lo que ella apuntara, que se lo ha pasado.
+    lugar: U32,
+    /// El enlace anterior de la misma variable, más 1.
+    otro: U64,
+}
+
+/// De cada variable de una función, a cuáles puede apuntar por lo que se le ha dado.
+type Enlaces {
+    todos: List[Enlace],
+    /// El último de cada una, más 1.
+    ultimo: List[U64],
+}
+
+fn enlaces(m: mut Mir, f: ref Funcion, s: ref Metodos) -> Enlaces effects { alloc } {
+    let mut da = Enlaces { todos: [], ultimo: [0 for _x in f.variables..f.hasta_variable] };
+    for b in f.bloques..f.hasta_bloque {
+        for j in m.bloques[b].desde..m.bloques[b].hasta {
+            let p = m.pasos[j].copy();
+            if p.en == 0 { continue; }
+            let mut reciben = [raiz(ref m, p.en)];
+            for k in 0..p.cuantos {
+                let a = ref m.args[p.primero + k];
+                let recibe = if p.hace == Hace.Metodo {
+                    k == 0
+                } else {
+                    a.modo == analizador.modo_mut() and p.hace in [Hace.Llama, Hace.LlamaFuera]
+                };
+                if recibe and es_lugar(ref m, a.n) { reciben.push(raiz(ref m, a.n)); }
+            }
+            for k in 0..p.cuantos {
+                let trato = trato_de(mut m, ref p, k, ref s);
+                let n = m.args[p.primero + k].n;
+                if trato not in [Trato.Presta, Trato.Cambia] or not es_lugar(ref m, n) { continue; }
+                let a = raiz(ref m, n);
+                let lugar = if trato == Trato.Presta { n } else { 0 };
+                for x in reciben {
+                    if x == a { continue; }
+                    da.todos.push(Enlace { a, lugar, otro: da.ultimo[x - f.variables] });
+                    da.ultimo[x - f.variables] = da.todos.len();
+                }
+            }
+        }
+    }
+    da
+}
+
+/// A qué sitios puede apuntar lo que hay en la variable `x` de la función.
+fn a_que_apunta(e: ref Enlaces, f: ref Funcion, x: U32) -> List[U32] effects { alloc } {
+    let mut da: List[U32] = [];
+    let mut van = [false; e.ultimo.len()];
+    van[x - f.variables] = true;
+    let mut faltan = [x];
+    while let Some(x) = faltan.pop() {
+        let mut va = e.ultimo[x - f.variables];
+        while va > 0 {
+            let suyo = ref e.todos[va - 1];
+            va = suyo.otro;
+            if suyo.lugar != 0 { da.push(suyo.lugar); }
+            if van[suyo.a - f.variables] { continue; }
+            van[suyo.a - f.variables] = true;
+            faltan.push(suyo.a);
+        }
+    }
+    da
+}
+
 // --- lo que se puede quitar ---
 
 /// Si un uso de la variable `x`, que la cambia, es de los que puede tener una lista en la pila: cambia uno de sus elementos, o es
@@ -303,9 +372,17 @@ fn se_miran_luego(
     false
 }
 
-/// Si lo que deja el paso `p` en `x` puede ser lo que hay en `lugar`, sin copiarlo, las variables por las que pasa.
-fn se_presta(m: ref Mir, f: ref Funcion, u: ref Usos, p: ref Punto, x: U32, lugar: U32) -> List[U32] effects { alloc } {
-    let sale_de = raiz(ref m, lugar);
+/// Si lo que deja el paso `p` en `x` puede ser lo que hay en `lugar`, sin copiarlo, las variables por las que pasa. `lugar` puede
+/// ser una vista: entonces tampoco puede cambiar lo que mira.
+fn se_presta(
+    m: ref Mir,
+    f: ref Funcion,
+    u: ref Usos,
+    e: ref Enlaces,
+    p: ref Punto,
+    x: U32,
+    lugar: U32,
+) -> List[U32] effects { alloc } {
     let suyas = solo_miran(ref m, ref f, ref u, x, 0);
     // Lo que apunta a ellas no pasa de donde se sueltan.
     let mut hay_mas = false;
@@ -317,13 +394,17 @@ fn se_presta(m: ref Mir, f: ref Funcion, u: ref Usos, p: ref Punto, x: U32, luga
         }
     }
     let desde = llega(ref m, ref f, p.copy(), [p.copy()]);
-    let mut va = de(ref u, sale_de);
-    while va > 0 {
-        let w = ref u.todos[va - 1];
-        va = w.otro;
-        if w.trato in [Trato.Mira, Trato.Presta] or not llega_a(ref desde, ref w.en) { continue; }
-        if aparte(ref m, w.lugar, lugar) { continue; }
-        if se_miran_luego(ref m, ref f, ref u, ref suyas, ref w, ref p, hay_mas) { return []; }
+    let mut sitios = a_que_apunta(ref e, ref f, raiz(ref m, lugar));
+    sitios.push(lugar);
+    for sitio in sitios {
+        let mut va = de(ref u, raiz(ref m, sitio));
+        while va > 0 {
+            let w = ref u.todos[va - 1];
+            va = w.otro;
+            if w.trato in [Trato.Mira, Trato.Presta] or not llega_a(ref desde, ref w.en) { continue; }
+            if aparte(ref m, w.lugar, sitio) { continue; }
+            if se_miran_luego(ref m, ref f, ref u, ref suyas, ref w, ref p, hay_mas) { return []; }
+        }
     }
     suyas
 }
@@ -512,7 +593,7 @@ fn listas_fijas(m: mut Mir, f: ref Funcion, s: ref Metodos, ajenas: mut List[Boo
     }
     let son = llevan_fijas(mut m, ref f, ref u, ref listas);
     for l in listas {
-        let suya = m.operandos[m.pasos[l.en.j].en].copy();
+        let suya = ref m.operandos[m.pasos[l.en.j].en];
         if suya.es != Es.Variable or not son[suya.dato - f.variables] { continue; }
         pon_en_tabla(mut m, ref u, ref l.en, l.en.j);
         m.pasos[l.en.j].hace = Hace.ListaFija;
@@ -568,6 +649,7 @@ fn de_funcion(m: mut Mir, f: ref Funcion, s: ref Metodos) effects { alloc } {
     let mut ajenas: List[Bool] = [false for _x in f.variables..f.hasta_variable];
     // De una en una y de atrás adelante: si de una lista ya se presta un trozo, eso cuenta al mirar si ella se presta.
     let todos = llaman(ref m, ref f, s.bytes, s.trozo);
+    let e = if todos.is_empty() { Enlaces { todos: [], ultimo: [] } } else { enlaces(mut m, ref f, ref s) };
     for p in todos reversed {
         let x = m.operandos[m.pasos[p.j].en].dato;
         let l = m.args[m.pasos[p.j].primero].n;
@@ -575,7 +657,7 @@ fn de_funcion(m: mut Mir, f: ref Funcion, s: ref Metodos) effects { alloc } {
         // De lo que no tiene nombre no se sabe si es un trozo de otra cosa, que sí puede cambiar; lo prestado sí lo es.
         if m.variables[de].origen != Origen.Escrita or ajenas[de - f.variables] { continue; }
         let u = usos(mut m, ref f, ref s);
-        let suyas = se_presta(ref m, ref f, ref u, ref p, x, l);
+        let suyas = se_presta(ref m, ref f, ref u, ref e, ref p, x, l);
         if suyas.is_empty() { continue; }
         for suya in suyas { ajenas[suya - f.variables] = true; }
         let paso = mut m.pasos[p.j];

@@ -1,0 +1,139 @@
+module e0505_ultimo_uso level 1
+
+// Una vista vive hasta lo último que la nombra, y en un bucle hasta que acaba: puede nombrarla la vuelta siguiente.
+
+type Voz {
+    nombre: Text,
+    alto: U64,
+}
+
+fn crece(l: mut List[Voz]) -> U64 effects { alloc } {
+    l.push(Voz { nombre: "", alto: 0 });
+    l.len()
+}
+
+fn antes(l: mut List[Voz]) -> U64 {
+    let v = ref l[0];
+    l[0].alto = 1;
+    let w = ref l[0];
+    if w.alto > 1 {
+        l[1].alto = 2;
+        return w.alto;
+    }
+    v.alto
+}
+
+fn en_un_bucle(l: mut List[Voz]) effects { alloc } {
+    let v = ref l[0];
+    for k in 0..3 { if v.alto > k { let _n = crece(mut l); } }
+    while l.len() < 9 {
+        let w = ref l[-1];
+        let _n = w.alto;
+        for _ in 0..w.alto { l.push(Voz { nombre: "", alto: 1 }); }
+        l[-1].alto = 3;
+    }
+}
+
+// En la misma sentencia no se mira qué va antes.
+fn en_la_misma(l: mut List[Voz]) -> U64 effects { alloc } {
+    let v = ref l[0];
+    l.push(Voz { nombre: v.nombre.copy(), alto: 1 });
+    let w = ref l[1];
+    w.alto
+        + {
+            l[0].alto = 3;
+            1
+        }
+}
+
+fn en_medio(l: mut List[Voz]) -> U64 effects { alloc } {
+    let v = ref l[0];
+    crece(mut l)
+        + (if v.alto > 2 {
+            l[1].alto = 3;
+            1
+        } else {
+            2
+        })
+}
+
+fn por_ramas(l: mut List[Voz], t: Text) -> U64 {
+    let v = ref l[0];
+    let u = ref t;
+    match l[1].alto {
+        0 => {
+            l[0].alto = 1;
+            2
+        },
+        1 => {
+            l[0].alto = 4;
+            v.alto
+        },
+        x if x > v.alto => {
+            l[0].alto = 3;
+            u.len()
+        },
+        _ => {
+            l[0].alto = 3;
+            let n = v.alto;
+            l[1].alto = n;
+            1
+        },
+    }
+}
+
+// De lo que liga un caso cuelga otra, que sigue.
+fn cuelga(o: Option[List[Text]]) -> U64 effects { alloc } {
+    let mut o = o;
+    match o {
+        Some(l) => {
+            let uno = ref l[0];
+            let parte = uno.trim();
+            o = None;
+            parte.len()
+        },
+        None => 0,
+    }
+}
+
+// Lo que recorre un for, hasta que acaba.
+fn recorre(t: Text) -> U64 effects { alloc } {
+    let mut t = t;
+    let mut n: U64 = 0;
+    for x in t.split(",") {
+        n += x.len();
+        t = "";
+    }
+    n
+}
+
+// Un caso que se queda lo que mira lo suelta al empezar.
+fn se_la_queda(o: Option[Text], l: mut List[Text]) -> U64 effects { alloc } {
+    let w = o.unwrap_or("").len();
+    let v = ref o;
+    match o {
+        Some(t) => {
+            let n = if v.is_some() { 1 } else { 0 };
+            l.push(t);
+            n + w
+        },
+        None => 0,
+    }
+}
+
+fn con_mut(l: mut List[Voz]) -> U64 {
+    let v = mut l[0];
+    if v.alto > 1 {
+        l[0].alto = 2;
+    } else {
+        l[0].alto = 3;
+        v.alto = 1;
+    }
+    let w = mut l[0];
+    w.alto = 5;
+    let z = ref w.nombre;
+    l[0].alto = 2;
+    z.len()
+}
+
+fn main() {}

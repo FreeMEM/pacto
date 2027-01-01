@@ -29,9 +29,9 @@ fn leer_vistas_bien() {
 #[test]
 fn origen_no_cambia_con_vista_viva() {
     for c in [
-        "let mut t = \"a b\";\nlet v = t.trim();\nt = \"c\";",
+        "let mut t = \"a b\";\nlet v = t.trim();\nt = \"c\";\nlet n = v.len();",
         "let mut t = \"a\";\nfor l in t.lines() {\n let p = l.split(\";\");\n t = \"x\";\n}",
-        "let t = \"a\";\nlet v = t.trim();\nlet u = t;",
+        "let t = \"a\";\nlet v = t.trim();\nlet u = t;\nlet n = v.len();",
     ] {
         assert_eq!(codigos(&en_f(c)), vec!["E0505"], "{c}");
     }
@@ -39,8 +39,13 @@ fn origen_no_cambia_con_vista_viva() {
 
 #[test]
 fn vista_sin_vivir_no_protege() {
-    let c = "let mut t = \"a b\";\nif true {\n let v = t.trim();\n}\nt = \"c\";";
-    assert_eq!(codigos(&en_f(c)), Vec::<String>::new());
+    for c in [
+        "let mut t = \"a b\";\nif true {\n let v = t.trim();\n}\nt = \"c\";",
+        "let mut t = \"a b\";\nlet v = t.trim();\nlet n = v.len();\nt = \"c\";",
+        "let t = \"a\";\nlet v = t.trim();\nif v.is_empty() { let u = t; } else { let n = v.len(); let u = t; }",
+    ] {
+        assert_eq!(codigos(&en_f(c)), Vec::<String>::new(), "{c}");
+    }
 }
 
 #[test]

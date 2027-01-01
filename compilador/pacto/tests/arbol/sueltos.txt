@@ -574,3 +574,4 @@ match x { A(mut a) => match a { mut b => b, }, }
 if let A(mut a) = match x { mut b => b } { a }
 match x { mut A(a) => 1 }
 match x { 1..=mut => 2 }
+type V { t: Text, n: U64, l: List[U64] }⏎fn f(l: mut List[V]) -> U64 effects { alloc } { let v = ref l[0]; let n = v.n; l.push(V { t: "x", n, l: [] }); let w = ref l[-1]; if w.n > 3 { l[0].n = 1; } else if w.t.is_empty() { l[0].t += "b"; } else { let m = w.n; l.push(V { t: "y", n: m, l: [1] }); } l.len() }⏎fn main(out: Key[Console]) effects { console.print, alloc } { let mut l = [V { t: "", n: 2, l: [1, 2] }]; for _ in 0..3 { out.print(f(mut l)); } }

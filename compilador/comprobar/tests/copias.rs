@@ -49,8 +49,11 @@ fn copia_escondida_es_e0506() {
 
 #[test]
 fn match_que_cambia_lo_mirado_es_e0505() {
-    let c = "let mut o = Some(\"a\");\nmatch o {\n Some(x) => { o = None; },\n None => {},\n}";
+    let c = "let mut o = Some(\"a\");\nmatch o {\n Some(x) => { o = None; let n = x.len(); },\n None => {},\n}";
     assert_eq!(codigos(&con_r(c)), vec!["E0505"]);
+    // Detrás de lo último que nombra lo ligado, sí.
+    let c = "let mut o = Some(\"a\");\nmatch o {\n Some(x) => { let n = x.len(); o = None; },\n None => {},\n}";
+    assert_eq!(codigos(&con_r(c)), Vec::<String>::new());
 }
 
 #[test]

@@ -1,0 +1,136 @@
+module ultimo_uso level 1
+
+// Lo que mira una vista puede cambiar detrás de lo último que la nombra, y en la rama que no la nombra.
+
+type Voz {
+    nombre: Text,
+    alto: U64,
+}
+
+type Banda {
+    voces: List[Voz],
+    lider: Option[Text],
+    lugar: Lugar,
+}
+
+enum Lugar {
+    Sala(nombre: Text),
+    Gira(salas: List[Text]),
+    Casa,
+}
+
+fn voz(nombre: ref Text, alto: U64) -> Voz effects { alloc } { Voz { nombre: nombre.copy(), alto } }
+
+fn primera['a](l: ref['a] List[Voz]) -> ref['a] Voz { ref l[0] }
+
+/// Detrás de la última sentencia que la nombra.
+fn detras(l: mut List[Voz]) -> U64 effects { alloc } {
+    let v = ref l[0];
+    let alto = v.alto + v.nombre.len();
+    l.push(voz(ref "otra", alto));
+    let p = primera(ref l);
+    let t = p.nombre.trim();
+    let largo = t.len();
+    l[0] = voz(ref "nueva", largo);
+    l.len()
+}
+
+/// Lo último es un `if`: dentro ya no está, si no la nombra.
+fn en_un_if(l: mut List[Voz]) effects { alloc } {
+    let v = ref l[-1];
+    if v.alto > 9 {
+        l.push(voz(ref "tras la alta", 1));
+    } else if v.nombre.is_empty() {
+        l[-1].nombre = "sin nombre";
+    } else {
+        let doble = v.alto * 2;
+        l[-1].alto = doble;
+    }
+}
+
+/// En un caso, lo mismo: con lo que liga él y con lo de fuera.
+fn en_un_caso(b: mut Banda) -> Text effects { alloc } {
+    let v = ref b.voces[0];
+    if let Some(quien) = b.lider {
+        let n = quien.len();
+        b.lider = if n > 3 { None } else { Some(f"{n}") };
+    }
+    match b.lugar {
+        Lugar.Sala(nombre) if nombre == "Apolo" => {
+            b.lugar = Lugar.Casa;
+            v.nombre.copy()
+        },
+        Lugar.Sala(nombre) => {
+            let salas = [nombre.copy(), "otra"];
+            b.lugar = Lugar.Gira(salas);
+            b.voces = [voz(ref "suplente", 5)];
+            "de gira"
+        },
+        Lugar.Gira(salas) => {
+            let n = salas.len();
+            b.voces.push(voz(ref "de la gira", n));
+            b.lugar = Lugar.Sala("Apolo");
+            "vuelve"
+        },
+        Lugar.Casa => "en casa",
+    }
+}
+
+/// Un trozo de un trozo: el texto es libre cuando se acaba el último.
+fn trozos(t: Text) -> Text effects { alloc } {
+    let mut t = t;
+    let partes = t.split(",");
+    let una = partes[1].trim();
+    let n = una.len();
+    t += f"{n}";
+    for x in t.split(",") {
+        let y = x.trim();
+        if y == "fin" { break; }
+    }
+    t = f"<{t}>";
+    t
+}
+
+/// En cada vuelta nace otra.
+fn en_cada_vuelta(l: mut List[Voz]) effects { alloc } {
+    for k in 0..3 {
+        let v = ref l[k];
+        let alto = v.alto;
+        l.push(voz(ref "eco", alto + 1));
+    }
+}
+
+/// Lo mismo con un sitio prestado con `mut`.
+fn con_mut(l: mut List[Voz]) effects { alloc } {
+    let v = mut l[0];
+    v.alto += 1;
+    if v.alto > 3 { l.push(voz(ref "de más", 0)); } else { v.nombre += "!"; }
+    let w = mut l[-1];
+    w.alto += 2;
+    let z = ref w.nombre;
+    let n = z.len();
+    l.push(voz(ref "larga", n));
+}
+
+fn escribe(k: ref Key[Console], l: ref List[Voz]) effects { console.print, alloc } {
+    k.print([f"{v.nombre}:{v.alto}" for v in l].join(", "));
+}
+
+fn main(k: Key[Console]) effects { console.print, alloc } {
+    let mut l = [voz(ref " una ", 1)];
+    k.print(detras(mut l));
+    escribe(ref k, ref l);
+    for _ in 0..3 { en_un_if(mut l); }
+    escribe(ref k, ref l);
+    en_cada_vuelta(mut l);
+    escribe(ref k, ref l);
+    con_mut(mut l);
+    con_mut(mut l);
+    escribe(ref k, ref l);
+    let mut b = Banda { voces: l, lider: Some("la de siempre"), lugar: Lugar.Sala("Olimpia") };
+    for _ in 0..2 { k.print(en_un_caso(mut b)); }
+    b.voces.push(voz(ref "fija", 2));
+    k.print(en_un_caso(mut b));
+    escribe(ref k, ref b.voces);
+    k.print(trozos("a, bcd ,e"));
+}

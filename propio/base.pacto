@@ -65,6 +65,22 @@ pub type Var {
     nace: U32,
     /// Su tipo se ha sabido así.
     sabido: Bool,
+    /// Ya no la nombra nada de lo que falta. Si no, en qué línea se nombra por última vez, o 0 si no se ha mirado.
+    acabada: Bool,
+    usada: U64,
+}
+
+/// Lo último que nombra una variable en un bloque: cuál de sus partes, y en qué línea.
+pub type Uso {
+    var: U32,
+    hasta: U64,
+    linea: U64,
+}
+
+/// Las vistas que se ven en un bloque y que puede que no nombre nada más, y las que son de fuera.
+pub type Usos {
+    son: List[Uso],
+    de_fuera: List[U32],
 }
 
 /// Un brazo de un `match` sobre algo propio, mientras se comprueba.
@@ -194,6 +210,9 @@ pub type Donde {
     /// Los casos a los que no se llega nunca.
     sobran: List[Sobrante],
     prestadas: List[Prestada],
+    /// Las vistas que solo puede nombrar ya una parte del programa, y cuál es: un `if`, un `match` o un bloque.
+    acaban: List[U32],
+    acaban_en: U32,
     /// Si lo que se comprueba ahora es el principio de un lugar más largo, que ya se ha mirado entero.
     en_lugar: Bool,
     /// Lo que miran las partes ya calculadas de una expresión mientras se calculan las demás, y las que se han cambiado o
@@ -463,6 +482,8 @@ pub fn fuera() -> Donde {
         solo_mira: 0,
         sobran: [],
         prestadas: [],
+        acaban: [],
+        acaban_en: 0,
         en_lugar: false,
         miradas: [],
         cambiadas: [],

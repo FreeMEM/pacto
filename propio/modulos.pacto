@@ -227,7 +227,7 @@ fn sigue(
             Err(e) => p.errores.push(Mal { fichero: suyo, fallo: e }),
             Ok(l) => {
                 let dice = en_ruta(ref l, analizador.hijo(ref l.arbol, l.arbol.raiz, 0));
-                let cabecera = l.fichas[l.arbol.nodos[l.arbol.raiz].ficha].copy();
+                let cabecera = ref l.fichas[l.arbol.nodos[l.arbol.raiz].ficha];
                 if dice != nombre {
                     let fallo = Fallo {
                         codigo: "E1102",
@@ -437,7 +437,7 @@ fn ajeno(r: mut Resuelve, f: U32, partes: U64, donde: U32) effects { alloc } {
     let Some(m) = busca(ref r.p, ref modulo) else { return; };
     let x = nombre(mut r, ultima);
     if en(ref r.tablas[m], x) == 0 or m == r.cual and partes == 1 { return; }
-    let corto = r.p.l.fichas[ultima].texto.copy();
+    let corto = ref r.p.l.fichas[ultima].texto;
     let como = puntos(ref r.p.l, f, partes);
     let mut porque = "lo de otro módulo se trae con use y se escribe con su último nombre";
     let mut arreglos: List[Arreglo] = [];
@@ -584,7 +584,7 @@ fn declaracion(r: mut Resuelve, n: U32) effects { alloc } {
     r.tipos = [];
     r.locales = [];
     r.apartados = [];
-    let modulo = r.p.modulos[r.cual].nombre.copy();
+    let modulo = ref r.p.modulos[r.cual].nombre;
     r.aparte = f"{modulo}.{nombre_escrito(ref r.p.l, n)}";
     let que = forma(ref r, n);
     if que in [Forma.Recurso, Forma.Constante] { return; }
