@@ -20,7 +20,7 @@ use propio.decimal
 use propio.fuera
 use propio.mir.{Es, Fin, Funcion, Hace, Mir, Paso}
 use propio.moldes
-use propio.moldes.{De, Gen, a_i64, carga, constante, dos_fijos, fijo, nombre, norma, que, ty}
+use propio.moldes.{De, Gen, a_i64, carga, constante, dos_fijos, fijo, grande, guarda, lee_de, nombre, norma, que, ty}
 use propio.tipador
 use propio.tipos
 
@@ -94,9 +94,8 @@ fn vale(g: mut Gen, x: mut Escribe, o: U32) -> Text effects { alloc } {
         Es.Unidad => "0",
         Es.Nulo => "null",
         _ => {
-            let como = ty(mut g, suyo.tipo);
             let p = direccion(mut g, mut x, o);
-            lee(mut x.c, ref como, ref p)
+            lee_de(mut g, mut x.c, suyo.tipo, ref p)
         },
     }
 }
@@ -345,7 +344,7 @@ fn mira(g: mut Gen, x: mut Escribe, p: ref Paso) effects { alloc } {
             let como = ty(mut g, k);
             let v = vale(mut g, mut x, uno);
             let d = reserva(mut x.c, ref como);
-            linea(mut x.c, f"store {como} {v}, ptr {d}");
+            guarda(mut g, mut x.c, k, ref v, ref d);
             let suyo = nombre(ref g, p.tipo);
             let bien = da(mut x.c, f"call i1 @\"p.refinado.{suyo}\"(ptr {d})");
             let sigue_en = si_no(mut x, ref bien);
@@ -517,9 +516,31 @@ fn mete_en(g: mut Gen, x: mut Escribe, p: ref Paso, como: ref Text, son: ref Lis
     r
 }
 
+/// Lo que lleva un registro grande, cada cosa en su sitio de la pila.
+fn mete_en_la_pila(g: mut Gen, x: mut Escribe, p: ref Paso, t: U32, son: ref List[U32]) -> Text effects { alloc } {
+    let como = ty(mut g, t);
+    let en = reserva(mut x.c, ref como);
+    for j in 0..p.cuantos {
+        let v = vale(mut g, mut x, arg(ref g, ref p, j));
+        let d = moldes.campo(mut g, mut x.c, t, ref en, j);
+        guarda(mut g, mut x.c, son[j], ref v, ref d);
+    }
+    en
+}
+
 fn lista(g: mut Gen, x: mut Escribe, p: ref Paso, k: U32) -> Text effects { alloc } {
     if que(mut g, k) == De.Array {
         let como = ty(mut g, k);
+        if grande(mut g, k) {
+            let suyo = ty(mut g, p.tipo);
+            let en = reserva(mut x.c, ref como);
+            for j in 0..p.cuantos {
+                let v = vale(mut g, mut x, arg(ref g, ref p, j));
+                let d = da(mut x.c, f"getelementptr {suyo}, ptr {en}, i64 {j}");
+                guarda(mut g, mut x.c, p.tipo, ref v, ref d);
+            }
+            return en;
+        }
         let nada: List[U32] = [];
         return mete_en(mut g, mut x, ref p, ref como, ref nada);
     }
@@ -530,7 +551,7 @@ fn lista(g: mut Gen, x: mut Escribe, p: ref Paso, k: U32) -> Text effects { allo
     for j in 0..p.cuantos {
         let v = vale(mut g, mut x, arg(ref g, ref p, j));
         let d = da(mut x.c, f"getelementptr {como}, ptr {datos}, i64 {j}");
-        linea(mut x.c, f"store {como} {v}, ptr {d}");
+        guarda(mut g, mut x.c, p.tipo, ref v, ref d);
     }
     let hay = f"{p.cuantos}";
     cuerpo.cabecera(mut x.c, ref datos, ref hay)
@@ -538,15 +559,16 @@ fn lista(g: mut Gen, x: mut Escribe, p: ref Paso, k: U32) -> Text effects { allo
 
 fn variante(g: mut Gen, x: mut Escribe, p: ref Paso) -> Text effects { alloc } {
     let como = ty(mut g, p.tipo);
-    let en = a_cero(mut x.c, ref como);
+    let en = reserva(mut x.c, ref como);
+    moldes.vacia(mut g, mut x.c, p.tipo, ref en);
     linea(mut x.c, f"store i32 {p.dato}, ptr {en}");
     let suyos = moldes.lleva(mut g, p.tipo, p.dato);
     for j in 0..p.cuantos {
         let v = vale(mut g, mut x, arg(ref g, ref p, j));
         let d = carga(mut g, mut x.c, p.tipo, ref en, p.dato, j);
-        linea(mut x.c, f"store {ty(mut g, suyos[j])} {v}, ptr {d}");
+        guarda(mut g, mut x.c, suyos[j], ref v, ref d);
     }
-    lee(mut x.c, ref como, ref en)
+    lee_de(mut g, mut x.c, p.tipo, ref en)
 }
 
 fn llama(g: mut Gen, x: mut Escribe, p: ref Paso, k: U32) -> Text effects { alloc } {
@@ -554,7 +576,8 @@ fn llama(g: mut Gen, x: mut Escribe, p: ref Paso, k: U32) -> Text effects { allo
     for j in 0..p.cuantos {
         let suyo = g.m.args[p.primero + j].copy();
         let uno = if suyo.modo == analizador.modo_propio() {
-            let como = ty(mut g, tipo_de(ref g, suyo.n));
+            let t = tipo_de(ref g, suyo.n);
+            let como = if grande(mut g, t) { "ptr" } else { ty(mut g, t) };
             let v = vale(mut g, mut x, suyo.n);
             f"{como} {v}"
         } else {
@@ -562,8 +585,14 @@ fn llama(g: mut Gen, x: mut Escribe, p: ref Paso, k: U32) -> Text effects { allo
         };
         args = args + (if j == 0 { "" } else { ", " }) + uno;
     }
-    let como = if g.dan_direccion.contains(p.dato) { "ptr" } else { ty(mut g, k) };
+    let es_direccion = g.dan_direccion.contains(p.dato);
+    let como = if es_direccion { "ptr" } else { ty(mut g, k) };
     let suya = nombre(ref g, p.dato);
+    if not es_direccion and grande(mut g, k) {
+        let r = reserva(mut x.c, ref como);
+        linea(mut x.c, f"call void {en_llvm(ref suya)}(ptr {r}{if args.is_empty() { "" } else { ", " }}{args})");
+        return r;
+    }
     da(mut x.c, f"call {como} {en_llvm(ref suya)}({args})")
 }
 
@@ -901,8 +930,12 @@ fn metodo(g: mut Gen, x: mut Escribe, p: ref Paso, k: U32) -> Text effects { all
         "take" => {
             let suyo = ty(mut g, k);
             let d = apunta(mut g, mut x, o);
-            let v = lee(mut x.c, ref suyo, ref d);
-            linea(mut x.c, f"store {suyo} zeroinitializer, ptr {d}");
+            let mut v = lee_de(mut g, mut x.c, k, ref d);
+            if grande(mut g, k) {
+                v = reserva(mut x.c, ref suyo);
+                guarda(mut g, mut x.c, k, ref d, ref v);
+            }
+            moldes.vacia(mut g, mut x.c, k, ref d);
             v
         },
         "contains" => {
@@ -987,7 +1020,7 @@ fn mete(g: mut Gen, x: mut Escribe, l: U32, o: U32, a: U32) -> Text effects { al
     pon(mut x.c, ref cabe_ya);
     let datos = cuerpo.datos(mut x.c, ref d);
     let e = da(mut x.c, f"getelementptr {como}, ptr {datos}, i64 {hay}");
-    linea(mut x.c, f"store {como} {v}, ptr {e}");
+    guarda(mut g, mut x.c, a, ref v, ref e);
     let mas = da(mut x.c, f"add i64 {hay}, 1");
     linea(mut x.c, f"store i64 {mas}, ptr {en}");
     "0"
@@ -997,7 +1030,8 @@ fn mete(g: mut Gen, x: mut Escribe, l: U32, o: U32, a: U32) -> Text effects { al
 fn saca(g: mut Gen, x: mut Escribe, l: U32, a: U32, k: U32) -> Text effects { alloc } {
     let como = ty(mut g, a);
     let suyo = ty(mut g, k);
-    let r = a_cero(mut x.c, ref suyo);
+    let r = reserva(mut x.c, ref suyo);
+    moldes.vacia(mut g, mut x.c, k, ref r);
     let d = apunta(mut g, mut x, l);
     let en = cuerpo.parte(mut x.c, ref d, 1);
     let hay = lee(mut x.c, ref "i64", ref en);
@@ -1010,13 +1044,13 @@ fn saca(g: mut Gen, x: mut Escribe, l: U32, a: U32, k: U32) -> Text effects { al
     linea(mut x.c, f"store i64 {menos}, ptr {en}");
     let datos = cuerpo.datos(mut x.c, ref d);
     let e = da(mut x.c, f"getelementptr {como}, ptr {datos}, i64 {menos}");
-    let v = lee(mut x.c, ref como, ref e);
+    let v = lee_de(mut g, mut x.c, a, ref e);
     linea(mut x.c, f"store i32 1, ptr {r}");
     let en_r = carga(mut g, mut x.c, k, ref r, 1, 0);
-    linea(mut x.c, f"store {como} {v}, ptr {en_r}");
+    guarda(mut g, mut x.c, a, ref v, ref en_r);
     salta(mut x.c, ref fin);
     pon(mut x.c, ref fin);
-    lee(mut x.c, ref suyo, ref r)
+    lee_de(mut g, mut x.c, k, ref r)
 }
 
 /// `print` de un valor. Un número o un Bool se escriben sin reservar memoria.
@@ -1191,6 +1225,7 @@ fn valor(g: mut Gen, x: mut Escribe, p: ref Paso, k: U32) -> Text effects { allo
             if p.cuantos == 0 { return "zeroinitializer"; }
             let t = norma(mut g, p.tipo);
             let suyos = moldes.campos(mut g, t);
+            if grande(mut g, t) { return mete_en_la_pila(mut g, mut x, ref p, t, ref suyos); }
             mete_en(mut g, mut x, ref p, ref como, ref suyos)
         },
         Hace.Variante => variante(mut g, mut x, ref p),
@@ -1279,9 +1314,8 @@ fn paso(g: mut Gen, x: mut Escribe, p: ref Paso) effects { alloc } {
         linea(mut x.c, f"store ptr {hecho}, ptr %x{v - 1}");
         return;
     }
-    let como = ty(mut g, k);
     let d = direccion(mut g, mut x, p.en);
-    linea(mut x.c, f"store {como} {hecho}, ptr {d}");
+    guarda(mut g, mut x.c, k, ref hecho, ref d);
 }
 
 fn acaba(g: mut Gen, x: mut Escribe, k: U32) effects { alloc } {
@@ -1314,7 +1348,12 @@ fn acaba(g: mut Gen, x: mut Escribe, k: U32) effects { alloc } {
                 let menos = da(mut x.c, f"sub i64 {van}, 1");
                 linea(mut x.c, f"store i64 {menos}, ptr @pacto.prof");
             }
-            linea(mut x.c, f"ret {como} {r}");
+            if not es_direccion and grande(mut g, x.f.da) {
+                guarda(mut g, mut x.c, x.f.da, ref r, ref "%sale");
+                linea(mut x.c, "ret void");
+            } else {
+                linea(mut x.c, f"ret {como} {r}");
+            }
         },
     }
 }
@@ -1335,6 +1374,8 @@ fn funcion(g: mut Gen, f: ref Funcion, cual: U64) -> List[List[Text]] effects { 
     }
     let mut x = Escribe { c: cuerpo.nuevo(), f: f.copy(), visible: visible, marcadas: [], leidas: [] };
     let mut params = "";
+    let por_fuera = not da_direccion(ref g, ref f) and grande(mut g, f.da);
+    if por_fuera { params = "ptr noalias %sale"; }
     for v in f.variables..f.hasta_variable {
         let j = v - f.variables;
         let es_direccion = g.m.variables[v].es_direccion;
@@ -1347,7 +1388,15 @@ fn funcion(g: mut Gen, f: ref Funcion, cual: U64) -> List[List[Text]] effects { 
         // Dos direcciones que se reciben no son de lo mismo (E0505), y lo prestado con `ref` no se escribe.
         let solo_lee = cual > 0 and g.m.t.funciones[cual - 1].locales[j].clase == Clase.Ref;
         let atributo = if not es_direccion { "" } else if solo_lee { " noalias readonly" } else { " noalias" };
-        params = params + (if j == 0 { "" } else { ", " }) + f"{como}{atributo} %a{j}";
+        if not params.is_empty() { params += ", "; }
+        if not es_direccion and grande(mut g, k) {
+            params += f"ptr %a{j}";
+            let llega = f"%a{j}";
+            let suya = f"%x{j}";
+            x.c.entrada.push("  " + moldes.al_guardar(mut g, k, ref llega, ref suya));
+            continue;
+        }
+        params += f"{como}{atributo} %a{j}";
         x.c.entrada.push(f"  store {como} %a{j}, ptr %x{j}");
         if solo_lee and es_direccion and que(mut g, k) == De.Lista {
             x.c.entrada.push(f"  %h{j}.d = load ptr, ptr %a{j}");
@@ -1380,7 +1429,7 @@ fn funcion(g: mut Gen, f: ref Funcion, cual: U64) -> List[List[Text]] effects { 
         }
         acaba(mut g, mut x, k);
     }
-    let da = if da_direccion(ref g, ref f) { "ptr" } else { ty(mut g, f.da) };
+    let da = if por_fuera { "void" } else if da_direccion(ref g, ref f) { "ptr" } else { ty(mut g, f.da) };
     let cabeza = [f"define internal {da} {en_llvm(ref suya)}({params}) {{", "entry:"];
     let Escribe { c, f: _, visible: _, marcadas: _, leidas: _ } = x;
     let Cuerpo { sale, entrada, n: _ } = c;
@@ -1464,12 +1513,18 @@ fn llama_a_main(g: mut Gen, c: mut Cuerpo, k: U64, carpeta: ref Text) -> Text ef
         args = args + (if j == 0 { "" } else { ", " }) + uno;
     }
     let como = ty(mut g, f.da);
-    let r = da(mut c, f"call {como} @\"p.main\"({args})");
+    let r = if grande(mut g, f.da) {
+        let r = reserva(mut c, ref como);
+        linea(mut c, f"call void @\"p.main\"(ptr {r}{if args.is_empty() { "" } else { ", " }}{args})");
+        r
+    } else {
+        da(mut c, f"call {como} @\"p.main\"({args})")
+    };
     let t = norma(mut g, f.da);
     if g.moldes[t].de == De.Entero { return da(mut c, f"zext i8 {r} to i32"); }
     if g.moldes[t].de != De.Resultado { return "0"; }
     let p = reserva(mut c, ref como);
-    linea(mut c, f"store {como} {r}, ptr {p}");
+    guarda(mut g, mut c, f.da, ref r, ref p);
     let cual = lee(mut c, ref "i32", ref p);
     let es_mal = da(mut c, f"icmp eq i32 {cual}, 1");
     let mal = etiqueta(mut c);

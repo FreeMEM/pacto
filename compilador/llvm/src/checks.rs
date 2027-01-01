@@ -193,7 +193,7 @@ impl F<'_, '_> {
                 let lt = self.g.ty(&t);
                 let x = self.op(v);
                 let p = self.c.alloca(&lt);
-                self.c.i(format!("store {lt} {x}, ptr {p}"));
+                self.g.guarda(&mut self.c, &t, &x, &p);
                 let ok = self.c.t();
                 self.c.i(format!("{ok} = call i1 {}(ptr {p})", nombre_llvm(&fn_refinado(nombre))));
                 let (pos, en, nombre) = (*pos, en.clone(), nombre.clone());

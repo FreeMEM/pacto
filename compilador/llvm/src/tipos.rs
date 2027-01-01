@@ -11,6 +11,10 @@
 use crate::{Cuerpo, Gen};
 use pacto_mir::{necesita_liberar, IntT, TN};
 
+/// Un valor que ocupa más bytes que estos se maneja por su dirección. Como un solo valor de LLVM, un Array de miles de
+/// números se parte en todos ellos, y compilarlo tarda minutos.
+const GRANDE: u64 = 128;
+
 fn redondea(n: u64, a: u64) -> u64 {
     n.div_ceil(a) * a
 }
@@ -98,6 +102,42 @@ impl Gen<'_> {
             }
             t => panic!("tamaño de {t:?}"),
         }
+    }
+
+    /// Si un valor de este tipo se maneja por su dirección (`lee`, `guarda`): se pasa y se devuelve por puntero.
+    pub fn grande(&self, t: &TN) -> bool {
+        self.tam(t).0 > GRANDE
+    }
+
+    /// El valor que hay en `p`. De uno grande, su dirección: hay que guardarlo antes de que cambie lo que hay ahí.
+    pub fn lee(&mut self, c: &mut Cuerpo, t: &TN, p: &str) -> String {
+        if self.grande(t) {
+            return p.to_string();
+        }
+        let lt = self.ty(t);
+        c.load(&lt, p)
+    }
+
+    /// Guarda en `p` un valor que dio `lee` u otra operación.
+    pub fn guarda(&mut self, c: &mut Cuerpo, t: &TN, v: &str, p: &str) {
+        if self.grande(t) {
+            let (n, a) = self.tam(t);
+            c.i(format!("call void @llvm.memcpy.p0.p0.i64(ptr align {a} {p}, ptr align {a} {v}, i64 {n}, i1 false)"));
+            return;
+        }
+        let lt = self.ty(t);
+        c.i(format!("store {lt} {v}, ptr {p}"));
+    }
+
+    /// Deja a cero lo que hay en `p`.
+    pub fn a_cero(&mut self, c: &mut Cuerpo, t: &TN, p: &str) {
+        if self.grande(t) {
+            let (n, a) = self.tam(t);
+            c.i(format!("call void @llvm.memset.p0.i64(ptr align {a} {p}, i8 0, i64 {n}, i1 false)"));
+            return;
+        }
+        let lt = self.ty(t);
+        c.i(format!("store {lt} zeroinitializer, ptr {p}"));
     }
 
     /// Una cabecera de lista (sin capacidad: nadie la libera) que apunta a los `n` elementos de un Array en `p`, para
@@ -426,13 +466,23 @@ impl Gen<'_> {
 
     /// Una copia a fondo de lo que hay en `p`.
     pub fn copiar(&mut self, c: &mut Cuerpo, p: &str, t: &TN) -> String {
-        let lt = self.ty(t);
         if !self.libera(t) {
-            return c.load(&lt, p);
+            return self.lee(c, t, p);
         }
+        let lt = self.ty(t);
         let t = self.norm(t);
         let nombre = format!("copy.{}", t.nombre());
         let tt = t.clone();
+        if self.grande(&t) {
+            self.ayudante(&nombre, format!("void @\"{nombre}\"(ptr noalias %sale, ptr %v)"), |g, c| {
+                let r = g.cuerpo_copiar(c, &tt);
+                g.guarda(c, &tt, &r, "%sale");
+                c.i("ret void");
+            });
+            let r = c.alloca(&lt);
+            c.i(format!("call void @\"{nombre}\"(ptr {r}, ptr {p})"));
+            return r;
+        }
         let lt2 = lt.clone();
         self.ayudante(&nombre, format!("{lt} @\"{nombre}\"(ptr %v)"), |g, c| {
             let r = g.cuerpo_copiar(c, &tt);
@@ -463,7 +513,7 @@ impl Gen<'_> {
                 c.bucle_lista("%v", &et, |c, ep, iv| {
                     let v = self.copiar(c, ep, &a);
                     let dp = c.gep(&et2, &nuevo, &format!("i64 {iv}"));
-                    c.i(format!("store {et2} {v}, ptr {dp}"));
+                    self.guarda(c, &a, &v, &dp);
                 });
                 let r1 = c.t();
                 c.i(format!("{r1} = insertvalue %vec undef, ptr {nuevo}, 0"));
@@ -480,28 +530,26 @@ impl Gen<'_> {
                     let p = self.campo(c, t, "%v", i);
                     let v = self.copiar(c, &p, ft);
                     let d = self.campo(c, t, &o, i);
-                    let ftl = self.ty(ft);
-                    c.i(format!("store {ftl} {v}, ptr {d}"));
+                    self.guarda(c, ft, &v, &d);
                 }
-                c.load(&rt, &o)
+                self.lee(c, t, &o)
             }
             TN::Opt(_) | TN::Res(..) | TN::Enum(_) => {
                 let et = self.ty(t);
                 let o = c.alloca(&et);
-                let todo = c.load(&et, "%v");
-                c.i(format!("store {et} {todo}, ptr {o}"));
+                let todo = self.lee(c, t, "%v");
+                self.guarda(c, t, &todo, &o);
                 self.por_variante(c, t, "%v", |g, c, v, _, campos| {
                     for (k, ft) in campos.iter().enumerate() {
                         if g.libera(ft) {
                             let p = g.carga(c, t, "%v", v, k);
                             let x = g.copiar(c, &p, ft);
                             let d = g.carga(c, t, &o, v, k);
-                            let ftl = g.ty(ft);
-                            c.i(format!("store {ftl} {x}, ptr {d}"));
+                            g.guarda(c, ft, &x, &d);
                         }
                     }
                 });
-                c.load(&et, &o)
+                self.lee(c, t, &o)
             }
             t => panic!("copia de {t:?}"),
         }

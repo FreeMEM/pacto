@@ -8,11 +8,14 @@ module propio.moldes level 1
 // - `Option`, `Result` y enumeraciones: `%"e.Tipo" = { i32 etiqueta, [K x i64] }`. Cada variante lee lo que lleva como un
 //   registro con esos campos.
 // - `()` es `i8 0`; `Bool`, `i1`; una llave, `i32`: la carpeta, en las de disco.
+//
+// Lo que ocupa mucho (`grande`) no es nunca un valor de LLVM: se maneja por su dirección, se copia al recibirlo y se devuelve
+// escribiéndolo en `%sale`. Como un solo valor, un Array de miles de números se parte en todos ellos, y compilarlo tarda minutos.
 
 use propio.analizador.{Forma}
 use propio.base
 use propio.cotas
-use propio.cuerpo.{Cuerpo, da}
+use propio.cuerpo.{Cuerpo, da, linea}
 use propio.lexico
 use propio.mir.{Mir}
 use propio.nombres
@@ -331,6 +334,37 @@ fn mide(g: mut Gen, k: U32) -> Medida effects { alloc } {
 
 /// Los bytes que ocupa un tipo.
 pub fn ocupa(g: mut Gen, k: U32) -> U64 effects { alloc } { mide(mut g, k).ocupa }
+
+/// Si un valor de este tipo se maneja por su dirección (`lee_de`, `guarda`): se pasa y se devuelve por puntero.
+pub fn grande(g: mut Gen, k: U32) -> Bool effects { alloc } { ocupa(mut g, k) > 128 }
+
+/// El valor que hay en `p`. De uno grande, su dirección: hay que guardarlo antes de que cambie lo que hay ahí.
+pub fn lee_de(g: mut Gen, c: mut Cuerpo, k: U32, p: ref Text) -> Text effects { alloc } {
+    if grande(mut g, k) { return p.copy(); }
+    da(mut c, f"load {ty(mut g, k)}, ptr {p}")
+}
+
+/// La instrucción que guarda en `p` un valor.
+pub fn al_guardar(g: mut Gen, k: U32, v: ref Text, p: ref Text) -> Text effects { alloc } {
+    if not grande(mut g, k) { return f"store {ty(mut g, k)} {v}, ptr {p}"; }
+    let m = mide(mut g, k);
+    f"call void @llvm.memcpy.p0.p0.i64(ptr align {m.alinea} {p}, ptr align {m.alinea} {v}, i64 {m.ocupa}, i1 false)"
+}
+
+/// Guarda en `p` un valor que dio `lee_de` u otra operación.
+pub fn guarda(g: mut Gen, c: mut Cuerpo, k: U32, v: ref Text, p: ref Text) effects { alloc } {
+    linea(mut c, al_guardar(mut g, k, ref v, ref p));
+}
+
+/// Deja a cero lo que hay en `p`.
+pub fn vacia(g: mut Gen, c: mut Cuerpo, k: U32, p: ref Text) effects { alloc } {
+    if not grande(mut g, k) {
+        linea(mut c, f"store {ty(mut g, k)} zeroinitializer, ptr {p}");
+        return;
+    }
+    let m = mide(mut g, k);
+    linea(mut c, f"call void @llvm.memset.p0.i64(ptr align {m.alinea} {p}, i8 0, i64 {m.ocupa}, i1 false)");
+}
 
 // --- cómo se llaman ---
 

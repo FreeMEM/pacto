@@ -1,5 +1,6 @@
 //! Una función de la MIR en LLVM IR. Cada local es una `alloca` (las de valor, su valor; las de puntero, la
-//! dirección) y cada bandera otra (`i1`); `mem2reg` de LLVM las pasa a registros.
+//! dirección) y cada bandera otra (`i1`); `mem2reg` de LLVM las pasa a registros. Lo que ocupa mucho (`Gen::grande`) no
+//! es nunca un valor de LLVM: se maneja por su dirección, se copia al recibirlo y se devuelve escribiéndolo en `%sale`.
 
 use crate::{Cuerpo, Gen};
 use pacto_mir::*;
@@ -23,6 +24,10 @@ pub(crate) fn nombre_llvm(f: &str) -> String {
 pub(crate) fn generar(g: &mut Gen, f: &FuncionMir) -> String {
     let mut x = F { g, f, c: Cuerpo::default(), banderas: HashMap::new(), cabeceras: HashMap::new() };
     let mut params = Vec::new();
+    let por_fuera = !x.g.prog.devuelve_puntero(&f.nombre) && x.g.grande(&f.ret);
+    if por_fuera {
+        params.push("ptr noalias %sale".to_string());
+    }
     for (i, l) in f.locales.iter().enumerate() {
         let lt = if l.clase == ClaseMir::Puntero { "ptr".to_string() } else { x.g.ty(&l.ty) };
         x.c.entrada += &format!("  %x{i} = alloca {lt}\n");
@@ -36,6 +41,13 @@ pub(crate) fn generar(g: &mut Gen, f: &FuncionMir) -> String {
                 (true, false) => " noalias",
                 _ => "",
             };
+            if l.clase != ClaseMir::Puntero && x.g.grande(&l.ty) {
+                params.push(format!("ptr %a{i}"));
+                let mut c = Cuerpo::default();
+                x.g.guarda(&mut c, &l.ty, &format!("%a{i}"), &format!("%x{i}"));
+                x.c.entrada += &c.s;
+                continue;
+            }
             params.push(format!("{lt}{atributo} %a{i}"));
             x.c.entrada += &format!("  store {lt} %a{i}, ptr %x{i}\n");
             if solo_lee && l.clase == ClaseMir::Puntero && matches!(x.g.norm(&l.ty), TN::List(_)) {
@@ -65,7 +77,11 @@ pub(crate) fn generar(g: &mut Gen, f: &FuncionMir) -> String {
         }
         x.fin(&b.fin);
     }
-    let rt = if x.g.prog.devuelve_puntero(&f.nombre) { "ptr".to_string() } else { x.g.ty(&f.ret) };
+    let rt = match () {
+        _ if por_fuera => "void".to_string(),
+        _ if x.g.prog.devuelve_puntero(&f.nombre) => "ptr".to_string(),
+        _ => x.g.ty(&f.ret),
+    };
     format!("define internal {rt} {}({}) {{\nentry:\n{}  br label %b0\n{}}}\n\n", nombre_llvm(&f.nombre), params.join(", "), x.c.entrada, x.c.s)
 }
 
@@ -170,9 +186,8 @@ impl F<'_, '_> {
             Op::Const(Const::Nulo(_)) => "null".into(),
             Op::Lugar(l) => {
                 let t = self.tipo(l);
-                let lt = self.g.ty(&t);
                 let p = self.dir(l);
-                self.c.load(&lt, &p)
+                self.g.lee(&mut self.c, &t, &p)
             }
         }
     }
@@ -217,9 +232,8 @@ impl F<'_, '_> {
             Instr::Asigna(l, v) => {
                 let t = self.tipo(l);
                 let val = self.valor(v, &t);
-                let lt = self.g.ty(&t);
                 let p = self.dir(l);
-                self.c.i(format!("store {lt} {val}, ptr {p}"));
+                self.g.guarda(&mut self.c, &t, &val, &p);
             }
             Instr::Bandera(l, b) => {
                 let f = self.banderas[l].clone();
@@ -271,7 +285,13 @@ impl F<'_, '_> {
                     let p1 = self.c.op("sub", "i64", &p, "1");
                     self.c.i(format!("store i64 {p1}, ptr @pacto.prof"));
                 }
-                self.c.i(format!("ret {rt} {v}"));
+                if !puntero && self.g.grande(&self.f.ret) {
+                    let t = self.f.ret.clone();
+                    self.g.guarda(&mut self.c, &t, &v, "%sale");
+                    self.c.i("ret void");
+                } else {
+                    self.c.i(format!("ret {rt} {v}"));
+                }
             }
             Fin::Inalcanzable => self.c.i("unreachable"),
         }
@@ -354,9 +374,19 @@ impl F<'_, '_> {
                 let (pa, pb) = (self.ptr_op(a), self.ptr_op(b));
                 self.por_salida("%vec", |x, o| x.c.i(format!("call void @pacto_texto_concat(ptr {o}, ptr {pa}, ptr {pb})")))
             }
-            // Un Array escrito como lista: un valor de LLVM con sus N elementos.
-            Valor::Lista(_, ops) if matches!(self.g.norm(dest), TN::Array(..)) => {
+            // Un Array escrito como lista: un valor de LLVM con sus N elementos o, si es grande, en la pila.
+            Valor::Lista(el, ops) if matches!(self.g.norm(dest), TN::Array(..)) => {
                 let at = self.g.ty(dest);
+                if self.g.grande(dest) {
+                    let et = self.g.ty(el);
+                    let p = self.c.alloca(&at);
+                    for (i, o) in ops.iter().enumerate() {
+                        let v = self.op(o);
+                        let d = self.c.gep(&et, &p, &format!("i64 {i}"));
+                        self.g.guarda(&mut self.c, el, &v, &d);
+                    }
+                    return p;
+                }
                 let mut r = "undef".to_string();
                 for (i, o) in ops.iter().enumerate() {
                     let t = self.tipo_op(o);
@@ -381,7 +411,7 @@ impl F<'_, '_> {
                 for (i, o) in ops.iter().enumerate() {
                     let v = self.op(o);
                     let d = self.c.gep(&et, &p, &format!("i64 {i}"));
-                    self.c.i(format!("store {et} {v}, ptr {d}"));
+                    self.g.guarda(&mut self.c, el, &v, &d);
                 }
                 let r1 = self.c.t();
                 self.c.i(format!("{r1} = insertvalue %vec undef, ptr {p}, 0"));
@@ -395,6 +425,15 @@ impl F<'_, '_> {
                 let t = TN::Rec(n.clone());
                 let rt = self.g.ty(&t);
                 let campos = self.g.prog.registro(n).to_vec();
+                if self.g.grande(&t) {
+                    let p = self.c.alloca(&rt);
+                    for (i, (o, (_, ft))) in ops.iter().zip(&campos).enumerate() {
+                        let v = self.op(o);
+                        let d = self.g.campo(&mut self.c, &t, &p, i);
+                        self.g.guarda(&mut self.c, ft, &v, &d);
+                    }
+                    return p;
+                }
                 let mut acc = "undef".to_string();
                 for (i, (o, (_, ft))) in ops.iter().zip(&campos).enumerate() {
                     let v = self.op(o);
@@ -408,16 +447,15 @@ impl F<'_, '_> {
             Valor::Variante(t, i, ops) => {
                 let et = self.g.ty(t);
                 let p = self.c.alloca(&et);
-                self.c.i(format!("store {et} zeroinitializer, ptr {p}"));
+                self.g.a_cero(&mut self.c, t, &p);
                 self.c.i(format!("store i32 {i}, ptr {p}"));
                 let campos = self.g.variantes(t)[*i].1.clone();
                 for (k, (o, ft)) in ops.iter().zip(&campos).enumerate() {
                     let v = self.op(o);
                     let d = self.g.carga(&mut self.c, t, &p, *i, k);
-                    let ftl = self.g.ty(ft);
-                    self.c.i(format!("store {ftl} {v}, ptr {d}"));
+                    self.g.guarda(&mut self.c, ft, &v, &d);
                 }
-                self.c.load(&et, &p)
+                self.g.lee(&mut self.c, t, &p)
             }
             Valor::Llama(n, args) => {
                 let mut a = Vec::new();
@@ -425,7 +463,7 @@ impl F<'_, '_> {
                     a.push(match x {
                         ArgM::Valor(o) => {
                             let t = self.tipo_op(o);
-                            let lt = self.g.ty(&t);
+                            let lt = if self.g.grande(&t) { "ptr".to_string() } else { self.g.ty(&t) };
                             let v = self.op(o);
                             format!("{lt} {v}")
                         }
@@ -435,7 +473,14 @@ impl F<'_, '_> {
                         }
                     });
                 }
-                let rt = if self.g.prog.devuelve_puntero(n) { "ptr".to_string() } else { self.g.ty(dest) };
+                let puntero = self.g.prog.devuelve_puntero(n);
+                let rt = if puntero { "ptr".to_string() } else { self.g.ty(dest) };
+                if !puntero && self.g.grande(dest) {
+                    let r = self.c.alloca(&rt);
+                    a.insert(0, format!("ptr {r}"));
+                    self.c.i(format!("call void {}({})", nombre_llvm(n), a.join(", ")));
+                    return r;
+                }
                 let r = self.c.t();
                 self.c.i(format!("{r} = call {rt} {}({})", nombre_llvm(n), a.join(", ")));
                 r
@@ -724,7 +769,7 @@ impl F<'_, '_> {
                 let dp = self.c.gep("%vec", &p, "i32 0, i32 0");
                 let data = self.c.load("ptr", &dp);
                 let d = self.c.gep(&et, &data, &format!("i64 {len}"));
-                self.c.i(format!("store {et} {v}, ptr {d}"));
+                self.g.guarda(&mut self.c, &el, &v, &d);
                 let l1 = self.c.op("add", "i64", &len, "1");
                 self.c.i(format!("store i64 {l1}, ptr {lp}"));
                 "0".into()
@@ -732,8 +777,12 @@ impl F<'_, '_> {
             "m.take" => {
                 let ot = self.g.ty(dest);
                 let p = self.ptr_op(&ops[0]);
-                let v = self.c.load(&ot, &p);
-                self.c.i(format!("store {ot} zeroinitializer, ptr {p}"));
+                let mut v = self.g.lee(&mut self.c, dest, &p);
+                if self.g.grande(dest) {
+                    v = self.c.alloca(&ot);
+                    self.g.guarda(&mut self.c, dest, &p, &v);
+                }
+                self.g.a_cero(&mut self.c, dest, &p);
                 v
             }
             "m.pop" => {
@@ -741,7 +790,7 @@ impl F<'_, '_> {
                 let et = self.g.ty(&el);
                 let ot = self.g.ty(dest);
                 let r = self.c.alloca(&ot);
-                self.c.i(format!("store {ot} zeroinitializer, ptr {r}"));
+                self.g.a_cero(&mut self.c, dest, &r);
                 let p = self.ptr_op(&ops[0]);
                 let lp = self.c.gep("%vec", &p, "i32 0, i32 1");
                 let len = self.c.load("i64", &lp);
@@ -754,13 +803,13 @@ impl F<'_, '_> {
                 let dp = self.c.gep("%vec", &p, "i32 0, i32 0");
                 let data = self.c.load("ptr", &dp);
                 let e = self.c.gep(&et, &data, &format!("i64 {l1}"));
-                let v = self.c.load(&et, &e);
+                let v = self.g.lee(&mut self.c, &el, &e);
                 self.c.i(format!("store i32 1, ptr {r}"));
                 let d = self.g.carga(&mut self.c, dest, &r, 1, 0);
-                self.c.i(format!("store {et} {v}, ptr {d}"));
+                self.g.guarda(&mut self.c, &el, &v, &d);
                 self.c.i(format!("br label %{fin}"));
                 self.c.etiqueta(&fin);
-                self.c.load(&ot, &r)
+                self.g.lee(&mut self.c, dest, &r)
             }
             "m.contains" => {
                 let (pr, px) = (self.ptr_op(&ops[0]), self.ptr_op(&ops[1]));

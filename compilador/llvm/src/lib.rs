@@ -146,6 +146,8 @@ declare double @llvm.sqrt.f64(double)
 declare float @llvm.sqrt.f32(float)
 declare double @llvm.fabs.f64(double)
 declare float @llvm.fabs.f32(float)
+declare void @llvm.memcpy.p0.p0.i64(ptr, ptr, i64, i1)
+declare void @llvm.memset.p0.i64(ptr, i8, i64, i1)
 declare i64 @pacto_texto_len_chars(ptr)
 declare i32 @pacto_texto_cmp(ptr, ptr)
 declare i32 @pacto_texto_contains(ptr, ptr)
@@ -365,13 +367,21 @@ fn entrada(g: &mut Gen, m: &Mir, fuente: &str, archivo: &str, otros: &[(String, 
     }
     let fm = m.funcion("main");
     let rt = g.ty(&fm.ret);
-    let r = c.t();
-    c.i(format!("{r} = call {rt} @\"p.main\"({})", args.join(", ")));
+    let r = if g.grande(&fm.ret) {
+        let r = c.alloca(&rt);
+        args.insert(0, format!("ptr {r}"));
+        c.i(format!("call void @\"p.main\"({})", args.join(", ")));
+        r
+    } else {
+        let r = c.t();
+        c.i(format!("{r} = call {rt} @\"p.main\"({})", args.join(", ")));
+        r
+    };
     let mut de_result = None;
     if let TN::Res(_, e) = g.norm(&fm.ret) {
         let p = c.alloca(&rt);
         de_result = Some(p.clone());
-        c.i(format!("store {rt} {r}, ptr {p}"));
+        g.guarda(&mut c, &fm.ret, &r, &p);
         let tag = c.t();
         c.i(format!("{tag} = load i32, ptr {p}"));
         let es = c.t();

@@ -1,0 +1,119 @@
+module mueve
+
+// Lo que ocupa mucho se maneja por su dirección: pasarlo, devolverlo, meterlo en otro y sacarlo da lo mismo que con algo pequeño.
+
+type Caja {
+    n: U64,
+    dentro: Array[U64, 100],
+    nombre: Text,
+}
+
+type Dos {
+    a: Array[U16, 90],
+    b: Array[U16, 90],
+}
+
+enum Algo {
+    Nada,
+    Uno(c: Caja),
+    Varios(x: U64, a: Array[Bool, 200], y: U64),
+}
+
+fn llena(v: U64) -> Array[U64, 100] {
+    let mut r: Array[U64, 100] = Array.fill(v);
+    r[1] = v + 1;
+    r
+}
+
+/// Cambia lo que recibe, y a quien se lo pasó no le cambia.
+fn cambia(a: Array[U64, 100]) -> Array[U64, 100] {
+    let mut b = a;
+    b[0] = 77;
+    b
+}
+
+fn mete(n: U64, a: Array[U64, 100], nombre: Text) -> Caja { Caja { n: n, dentro: a, nombre: nombre } }
+
+fn saca(c: Caja) -> Array[U64, 100] { c.dentro }
+
+/// Los dos campos cambian de sitio.
+fn cruza(d: Dos) -> Dos {
+    let Dos { a, b } = d;
+    Dos { a: b, b: a }
+}
+
+fn quiza(si: Bool, c: Caja) -> Option[Caja] { if si { Some(c) } else { None } }
+
+fn cual(n: U64) -> Result[Array[I32, 64], Text] effects { alloc } {
+    if n == 0 { return Err("no hay " + n.to_text()); }
+    let r: Array[I32, 64] = Array.fill(-3);
+    Ok(r)
+}
+
+fn suma(a: ref Array[U64, 100]) -> U64 {
+    let mut s: U64 = 0;
+    for x in a { s += x; }
+    s
+}
+
+fn dice(a: ref Algo) -> U64 {
+    match a {
+        Algo.Nada => 0,
+        Algo.Uno(c) => suma(ref c.dentro) + c.n,
+        Algo.Varios(x, a, y) => if a[199] and not a[0] { x + y } else { 1 },
+    }
+}
+
+fn main(out: Key[Console]) -> Result[U8, Caja] effects { console.print, alloc } {
+    let a = llena(3);
+    let b = cambia(a.copy());
+    out.print(suma(ref a));
+    out.print(suma(ref b));
+    let mut c = mete(5, b, "una " + 1.to_text());
+    let otra = c.copy();
+    c.dentro[99] = 1000;
+    c.nombre += "!";
+    out.print(suma(ref c.dentro));
+    out.print(suma(ref otra.dentro));
+    out.print(otra == c);
+    out.print(otra.dentro < c.dentro);
+    let mut d = Dos { a: Array.fill(1), b: Array.fill(2) };
+    d = cruza(d);
+    d.a[0] = d.b[89];
+    out.print(d.a[0]);
+    out.print(d.a[1]);
+    out.print(d.b[1]);
+    let mut lista = [c.copy(), otra];
+    lista.push(mete(6, llena(1), "tres"));
+    for x in lista { out.print(x.nombre); }
+    match lista.pop() { Some(x) => out.print(suma(ref x.dentro)), None => out.print("nada") }
+    out.print(lista.len());
+    let mut o = quiza(true, c);
+    let fuera = o.take();
+    out.print(o.is_none());
+    match fuera {
+        Some(x) => {
+            out.print(x.n);
+            out.print(suma(ref x.dentro));
+            let y = saca(x.copy());
+            out.print(y[99]);
+        },
+        None => out.print("nada"),
+    }
+    out.print(quiza(false, mete(1, llena(1), "")).is_none());
+    match cual(1) { Ok(r) => out.print(r[63]), Err(m) => out.print(m) }
+    match cual(0) { Ok(r) => out.print(r[63]), Err(m) => out.print(m) }
+    let mut marcas: Array[Bool, 200] = Array.fill(false);
+    marcas[199] = true;
+    for x in [Algo.Varios(4, marcas, 5), Algo.Nada, Algo.Uno(mete(2, llena(2), "x"))] { out.print(dice(ref x)); }
+    let mut va = llena(0);
+    for i in 0..5 {
+        let antes = va.copy();
+        va = cambia(va);
+        va[i + 1] = antes[i] + 1;
+    }
+    out.print(suma(ref va));
+    let largo: Array[U64, 20] = [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, va[1]];
+    out.print(largo);
+    Err(mete(9, llena(0), "la que falla"))
+}

@@ -9,7 +9,7 @@ use propio.cuerpo
 use propio.cuerpo.{Cuerpo, a_cero, abre_bucle, cierra_bucle, da, elige, etiqueta, lee, linea, pon, reserva, salta}
 use propio.fuera
 use propio.moldes
-use propio.moldes.{De, Gen, a_i64, campo, campos, carga, dos_fijos, lleva, norma, que, ty}
+use propio.moldes.{De, Gen, a_i64, campo, campos, carga, dos_fijos, guarda, lee_de, lleva, norma, que, ty}
 use propio.nombres
 use propio.tipos
 
@@ -303,10 +303,22 @@ fn dentro_de_suelta(g: mut Gen, c: mut Cuerpo, t: U32) effects { alloc } {
 
 /// Una copia a fondo de lo que hay en `p`.
 pub fn copia(g: mut Gen, c: mut Cuerpo, p: ref Text, k: U32) -> Text effects { alloc } {
+    if not moldes.suelta(mut g, k) { return lee_de(mut g, mut c, k, ref p); }
     let suyo = ty(mut g, k);
-    if not moldes.suelta(mut g, k) { return lee(mut c, ref suyo, ref p); }
     let t = norma(mut g, k);
     let como = f"copy.{moldes.nombre(ref g, t)}";
+    if moldes.grande(mut g, t) {
+        if es_nuevo(mut g, ref como) {
+            let mut otro = cuerpo.nuevo();
+            let r = dentro_de_copia(mut g, mut otro, t);
+            guarda(mut g, mut otro, t, ref r, ref "%sale");
+            linea(mut otro, "ret void");
+            acaba(mut g, f"void @\"{como}\"(ptr noalias %sale, ptr %v)", otro);
+        }
+        let r = reserva(mut c, ref suyo);
+        linea(mut c, f"call void @\"{como}\"(ptr {r}, ptr {p})");
+        return r;
+    }
     if es_nuevo(mut g, ref como) {
         let mut otro = cuerpo.nuevo();
         let r = dentro_de_copia(mut g, mut otro, t);
@@ -333,7 +345,7 @@ fn dentro_de_copia(g: mut Gen, c: mut Cuerpo, t: U32) -> Text effects { alloc } 
             let b = abre_bucle(mut c, ref "%v", ref de_uno);
             let v = copia(mut g, mut c, ref b.elemento, a);
             let d = da(mut c, f"getelementptr {de_uno}, ptr {nuevo}, i64 {b.cual}");
-            linea(mut c, f"store {de_uno} {v}, ptr {d}");
+            guarda(mut g, mut c, a, ref v, ref d);
             cierra_bucle(mut c, ref b);
             cuerpo.cabecera(mut c, ref nuevo, ref hay)
         },
@@ -344,15 +356,14 @@ fn dentro_de_copia(g: mut Gen, c: mut Cuerpo, t: U32) -> Text effects { alloc } 
                 let p = campo(mut g, mut c, t, ref "%v", j);
                 let v = copia(mut g, mut c, ref p, suyos[j]);
                 let d = campo(mut g, mut c, t, ref o, j);
-                let de_uno = ty(mut g, suyos[j]);
-                linea(mut c, f"store {de_uno} {v}, ptr {d}");
+                guarda(mut g, mut c, suyos[j], ref v, ref d);
             }
-            lee(mut c, ref suyo, ref o)
+            lee_de(mut g, mut c, t, ref o)
         },
         _ => {
             let o = reserva(mut c, ref suyo);
-            let todo = lee(mut c, ref suyo, ref "%v");
-            linea(mut c, f"store {suyo} {todo}, ptr {o}");
+            let todo = lee_de(mut g, mut c, t, ref "%v");
+            guarda(mut g, mut c, t, ref todo, ref o);
             let s = abre_casos(mut g, mut c, t, ref "%v");
             for v in 0..s.son.len() {
                 pon(mut c, ref s.son[v]);
@@ -362,13 +373,12 @@ fn dentro_de_copia(g: mut Gen, c: mut Cuerpo, t: U32) -> Text effects { alloc } 
                     let p = carga(mut g, mut c, t, ref "%v", v, j);
                     let x = copia(mut g, mut c, ref p, suyos[j]);
                     let d = carga(mut g, mut c, t, ref o, v, j);
-                    let de_uno = ty(mut g, suyos[j]);
-                    linea(mut c, f"store {de_uno} {x}, ptr {d}");
+                    guarda(mut g, mut c, suyos[j], ref x, ref d);
                 }
                 salta(mut c, ref s.fin);
             }
             cierra_casos(mut c, ref s);
-            lee(mut c, ref suyo, ref o)
+            lee_de(mut g, mut c, t, ref o)
         },
     }
 }
