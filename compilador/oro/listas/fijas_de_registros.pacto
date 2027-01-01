@@ -1,0 +1,100 @@
+module fijas_de_registros level 1
+
+// Listas escritas de registros, casos, Option y listas que solo se miran: son una tabla del programa. Las que cambian o se
+// entregan, no.
+
+type P {
+    x: Option[U8],
+    t: Text,
+    l: List[U16],
+    m: Modo,
+    a: Array[U8, 3],
+}
+
+type V {
+    n: U8,
+}
+
+enum Modo {
+    Uno,
+    Dos(n: U32, t: Text),
+    Hijos(l: List[Modo]),
+}
+
+type Poco = U8 where value < 10
+
+fn p(k: U64) -> Text effects { alloc } {
+    let uno = P { t: "uno", x: Some(3), l: [1, 2], m: Modo.Uno, a: [1, 2, 3] };
+    let l = [uno, P { x: None, t: "", l: [], m: Modo.Dos(4000000000, "ñ"), a: [0, 0, 7] }];
+    f"{l[k % 2]}"
+}
+
+// La lista va fija, aunque una de ellas sea de un parámetro.
+fn parametro(x: mut Option[U8]) -> Text effects { alloc } {
+    let l = [x, None];
+    x = Some(3);
+    f"{l} {x}"
+}
+
+fn cambia_luego() -> Text effects { alloc } {
+    let mut x: Option[U8] = Some(1);
+    let l = [x, None];
+    x = Some(2);
+    f"{l} {x}"
+}
+
+fn ramas(si: Bool) -> Text effects { alloc } {
+    let l = if si { [Modo.Uno, Modo.Hijos([Modo.Uno, Modo.Dos(1, "a")])] } else { [Modo.Dos(2, "b")] };
+    f"{l} {l.len()}"
+}
+
+fn vueltas() -> U64 effects { alloc } {
+    let mut s: U64 = 0;
+    for i in 0..5 {
+        let l = [Some("a"), None, Some("bcd")];
+        for o in l { if let Some(t) = o { s += t.len() * i; } }
+    }
+    s
+}
+
+fn se_cambia() -> Text effects { alloc } {
+    let mut l = [V { n: 1 }, V { n: 2 }];
+    l[0].n = 7;
+    let mut q = [[1, 2], [3]];
+    q[1].push(9);
+    for mut v in l { v.n += 1; }
+    f"{l} {q}"
+}
+
+fn dentro() -> List[Option[Text]] effects { alloc } { [Some("x"), None] }
+
+fn de_dentro() -> List[U8] effects { alloc } {
+    let q: List[List[U8]] = [[1, 2], [3]];
+    q[0].copy()
+}
+
+fn refinado(k: U64) -> U64 effects { alloc } {
+    let l: List[Option[Poco]] = [Some(3), None, Some(9)];
+    match l[k % 3] { Some(n) => n, None => 100 }
+}
+
+fn busca(l: ref List[Option[U8]], x: Option[U8]) -> Bool { x in l }
+
+fn resultados() -> Text effects { alloc } {
+    let l: List[Result[U8, Text]] = [Ok(3), Err("mal")];
+    let v: List[V] = [];
+    let w: List[List[V]] = [[], [V { n: 1 }]];
+    f"{l} {v} {w} {busca(ref [Some(1), None], None)} {busca(ref [Some(1), Some(2)], Some(3))}"
+}
+
+fn main(out: Key[Console]) effects { console.print, alloc } {
+    out.print(p(0));
+    out.print(p(1));
+    let mut x: Option[U8] = Some(9);
+    out.print(parametro(mut x));
+    out.print(cambia_luego());
+    out.print(ramas(true));
+    out.print(ramas(false));
+    out.print(f"{vueltas()} {se_cambia()} {dentro()} {de_dentro()} {refinado(0)} {refinado(1)}");
+    out.print(resultados());
+}

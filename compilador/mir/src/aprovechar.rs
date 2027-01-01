@@ -5,7 +5,8 @@
 //! - `l[a..b]` que solo se mira, mientras `l` no cambia: lo mismo (`m.trozo_visto`).
 //! - `t.bytes()` y `l.utf8()` cuando `t` o `l` ya no se usan más: su memoria, sin copiarla (`m.bytes_suyos` y
 //!   `m.utf8_suyos`, que copian si no es suya: un literal o un trozo de otro texto).
-//! - `[1, 2, 3]` y `["a", "b"]` que solo se miran: una tabla del programa, sin reservar memoria (`Valor::ListaFija`).
+//! - `[1, 2, 3]`, `["a", "b"]` y `[Nota { … }, Nota { … }]` que solo se miran: una tabla del programa, sin reservar memoria
+//!   (`Valor::ListaFija`).
 //!
 //! Ante la duda, se copia o se reserva. Se hace igual en `propio/aprovecha.pacto`.
 
@@ -282,19 +283,34 @@ fn llaman<'f>(f: &'f FuncionMir, metodos: &[&str]) -> Vec<(Punto, LocalId, &'f L
     da
 }
 
-/// Lo que vale un elemento de una lista escrita en el paso `p`, si es siempre lo mismo. Un texto está en una variable, que se
-/// apunta en `textos`: solo se le da valor una vez y se entrega a la lista.
-fn fijo(f: &FuncionMir, usos: &[Vec<Uso>], p: Punto, o: &Op, textos: &mut Vec<LocalId>) -> Option<Fijo> {
+/// Lo que valen unos operandos del paso `p`, si es siempre lo mismo.
+fn fijos(f: &FuncionMir, usos: &[Vec<Uso>], p: Punto, v: &[Op], partes: &mut Vec<LocalId>) -> Option<Vec<Fijo>> {
+    v.iter().map(|o| fijo(f, usos, p, o, partes)).collect()
+}
+
+/// Lo que vale un operando del paso `p`, si es siempre lo mismo. Un texto, un registro, un caso o una lista están en una variable,
+/// que se apunta en `partes`: solo se le da valor una vez y solo se usa en ese paso. Un parámetro no, que ya trae el suyo.
+fn fijo(f: &FuncionMir, usos: &[Vec<Uso>], p: Punto, o: &Op, partes: &mut Vec<LocalId>) -> Option<Fijo> {
     match o {
         Op::Const(Const::Int(v, _)) => Some(Fijo::Int(*v)),
         Op::Const(Const::Float(x, _)) => Some(Fijo::Float(*x)),
         Op::Const(Const::Bool(b)) => Some(Fijo::Bool(*b)),
-        Op::Lugar(l) if l.proy.is_empty() => {
+        Op::Lugar(l) if l.proy.is_empty() && l.local >= f.n_params && f.locales[l.local].clase == ClaseMir::Valor => {
             let mut suyos = usos[l.local].iter().filter(|u| u.trato != Trato::Suelta && u.en != p);
             let (Some(u), None) = (suyos.next(), suyos.next()) else { return None };
-            let Some(Instr::Asigna(_, Valor::Texto(s))) = f.bloques[u.en.0].instr.get(u.en.1) else { return None };
-            textos.push(l.local);
-            Some(Fijo::Texto(s.clone()))
+            let Some(Instr::Asigna(x, v)) = f.bloques[u.en.0].instr.get(u.en.1) else { return None };
+            if u.trato != Trato::Nueva || x.local != l.local {
+                return None;
+            }
+            partes.push(l.local);
+            match v {
+                Valor::Texto(s) => Some(Fijo::Texto(s.clone())),
+                Valor::Registro(_, v) => fijos(f, usos, u.en, v, partes).map(Fijo::Registro),
+                Valor::Variante(_, k, v) => fijos(f, usos, u.en, v, partes).map(|v| Fijo::Caso(*k, v)),
+                Valor::Lista(_, v) => fijos(f, usos, u.en, v, partes).map(Fijo::Lista),
+                Valor::Usa(o) => fijo(f, usos, u.en, o, partes),
+                _ => None,
+            }
         }
         _ => None,
     }
@@ -321,34 +337,36 @@ fn llevan_fijas(prog: &TPrograma, f: &FuncionMir, usos: &[Vec<Uso>], listas: &[P
     }
 }
 
-/// Pone en el programa las listas escritas que solo se miran, y apunta en `ajenas` las variables que las llevan y las de sus
-/// textos.
-fn listas_fijas(prog: &TPrograma, f: &mut FuncionMir, ajenas: &mut [bool]) {
+/// Pone en el programa las listas escritas que solo se miran, y apunta en `ajenas` las variables que las llevan. Da las de sus
+/// partes, que ya no hacen falta.
+fn listas_fijas(prog: &TPrograma, f: &mut FuncionMir, ajenas: &mut [bool]) -> Vec<LocalId> {
+    let mut sobran = vec![];
     let hay = |ins: &Instr| matches!(ins, Instr::Asigna(_, Valor::Lista(_, v)) if !v.is_empty());
     if !f.bloques.iter().any(|b| b.instr.iter().any(hay)) {
-        return;
+        return sobran;
     }
     let u = usos(prog, f);
     let mut listas = vec![];
     for (b, bloque) in f.bloques.iter().enumerate() {
         for (i, ins) in bloque.instr.iter().enumerate() {
             let Instr::Asigna(t, Valor::Lista(el, v)) = ins else { continue };
-            let mut textos = vec![];
-            if let Some(son) = v.iter().map(|o| fijo(f, &u, (b, i), o, &mut textos)).collect::<Option<Vec<_>>>() {
-                listas.push(((b, i), t.local, Valor::ListaFija(el.clone(), son), textos));
+            let mut partes = vec![];
+            if let Some(son) = fijos(f, &u, (b, i), v, &mut partes) {
+                listas.push(((b, i), t.local, Valor::ListaFija(el.clone(), son), partes));
             }
         }
     }
     let son = llevan_fijas(prog, f, &u, &listas.iter().map(|l| l.0).collect::<Vec<_>>());
-    for ((b, i), t, nueva, textos) in listas {
+    for ((b, i), t, nueva, partes) in listas {
         if let Instr::Asigna(_, v) = &mut f.bloques[b].instr[i]
             && son[t]
         {
             *v = nueva;
-            textos.into_iter().for_each(|s| ajenas[s] = true);
+            sobran.extend(partes);
         }
     }
     son.into_iter().enumerate().filter(|s| s.1).for_each(|s| ajenas[s.0] = true);
+    sobran
 }
 
 /// Quita las copias y las reservas de una función.
@@ -373,12 +391,13 @@ fn funcion(prog: &TPrograma, f: &mut FuncionMir) {
             }
         }
     }
-    listas_fijas(prog, f, &mut ajenas);
-    // Lo que no es suyo no se suelta, y los textos que ya están en una tabla no hacen falta.
+    let mut sobra = vec![false; f.locales.len()];
+    listas_fijas(prog, f, &mut ajenas).into_iter().for_each(|s| sobra[s] = true);
+    // Lo que no es suyo no se suelta, y lo que ya está en una tabla no hace falta.
     for b in &mut f.bloques {
         b.instr.retain(|ins| match ins {
-            Instr::Bandera(x, _) | Instr::LiberaSi(x) => !ajenas[*x],
-            Instr::Asigna(l, Valor::Texto(_)) => !ajenas[l.local],
+            Instr::Bandera(x, _) | Instr::LiberaSi(x) => !ajenas[*x] && !sobra[*x],
+            Instr::Asigna(l, _) => !sobra[l.local],
             _ => true,
         });
     }
