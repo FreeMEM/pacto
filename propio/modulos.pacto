@@ -12,6 +12,7 @@ use propio.lexico
 use propio.lexico.{Arreglo, Fallo, arregla, con_riesgo}
 use propio.llano
 use propio.nombres
+use propio.parecidos.{quiere_decir}
 use propio.nombres.{Nombres}
 
 /// Un módulo, dentro del árbol de todos: su nodo Programa y su primera ficha.
@@ -394,7 +395,8 @@ fn se_puede(r: mut Resuelve, m: U32, f: U32, donde: U32) -> Bool effects { alloc
     let como = r.p.l.fichas[f].texto.copy();
     let modulo = r.p.modulos[k].nombre.copy();
     if hay == 0 {
-        mal(mut r, "E0101", f"'{como}' no está en el módulo {modulo}", donde, []);
+        let publicos = [nombres.texto(ref r.n, x) for x, y in r.tablas[k] if y == 2];
+        mal(mut r, "E0101", f"'{como}' no está en el módulo {modulo}", donde, quiere_decir(ref como, ref publicos));
     } else {
         mal(
             mut r,

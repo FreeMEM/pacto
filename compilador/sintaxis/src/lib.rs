@@ -9,6 +9,7 @@ pub mod formato;
 pub mod lexico;
 pub mod medidas;
 pub mod modulos;
+pub mod parecidos;
 pub mod proceso;
 pub mod red;
 pub mod py;

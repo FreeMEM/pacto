@@ -6,6 +6,7 @@ mod expr;
 mod externo;
 mod generico;
 pub mod modelo;
+mod nombres;
 mod par;
 mod patrones;
 mod propiedad;
@@ -481,7 +482,7 @@ impl<'a> Comprobador<'a> {
             return;
         }
         if !es_builtin(n) && !self.es_recurso(n) && !self.records.contains_key(n) && !self.enums.contains_key(n) && !self.refined.contains_key(n) {
-            self.err_con("E0702", "tipo_desconocido", format!("tipo desconocido '{n}'"), donde, en_pacto("tipo", n));
+            self.err_con("E0702", "tipo_desconocido", format!("tipo desconocido '{n}'"), donde, self.otro_tipo(n, donde));
         }
         let expected = match n.as_str() {
             "List" | "Option" => 1,

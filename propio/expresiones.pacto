@@ -10,6 +10,9 @@ use propio.analizador.{Forma}
 use propio.callado
 use propio.casos
 use propio.costumbres.{en_pacto}
+use propio.nombrados
+use propio.nombrados.{aridad, es_de_enteros, lo_tiene, otro_metodo, otro_orden, otro_valor}
+use propio.parecidos.{quiere_decir}
 use propio.en_paralelo
 use propio.enteros
 use propio.escrito
@@ -92,6 +95,12 @@ use propio.genericos.{
     vale_por,
 }
 use propio.lexico.{Arreglo, arregla, con_riesgo}
+
+/// Los métodos de las llaves, para buscar el parecido.
+const DE_LLAVE: List[Text] = [
+    "print", "print_error", "read_line", "read_text", "read_bytes", "list", "restrict", "write_text", "write_bytes",
+    "ruta_c", "now_ms", "run", "run_with", "listen", "wait", "send", "close",
+];
 
 /// Si el nodo es un nombre que no es de ninguna variable: el de un tipo.
 fn es_nombre(c: mut Comprobador, n: U32) -> Bool effects { alloc } {
@@ -411,7 +420,7 @@ fn abre_registro(c: mut Comprobador, n: U32) effects { alloc } {
         vars.push(nombre_de(mut c, if otro == 0 { x } else { otro }));
     }
     if not es_forma(ref c, tipo, Forma.Registro) {
-        mal(mut c, "E0101", f"no existe el registro '{como}'", f);
+        mal_con(mut c, "E0101", f"no existe el registro '{como}'", f, nombrados.otro_registro(ref c, ref como, f));
     } else if b != 0 and tipos.nombre(ref c.t, b) != tipo {
         let donde = ficha(ref c, valor);
         mal(mut c, "E0707", f"se abre un {como} y llega {tipos.escribe(ref c.t, t)}", donde);
@@ -433,7 +442,15 @@ fn abre_registro(c: mut Comprobador, n: U32) effects { alloc } {
                 if vars[j] == vars[k] and vars[k] != nada { misma_var = true; }
             }
             if not nombres_suyos.contains(campos[k]) {
-                mal(mut c, "E0704", f"'{como}' no tiene el campo '{texto(ref c, campos[k])}'", donde);
+                let suyo = texto(ref c, campos[k]);
+                let quedan = [texto(ref c, x) for x in nombres_suyos if x not in campos];
+                mal_con(
+                    mut c,
+                    "E0704",
+                    f"'{como}' no tiene el campo '{suyo}'",
+                    donde,
+                    quiere_decir(ref suyo, ref quedan),
+                );
             } else if otra_vez {
                 mal(mut c, "E0704", f"campo '{texto(ref c, campos[k])}' repetido", donde);
             } else if misma_var {
@@ -495,7 +512,7 @@ fn asigna(c: mut Comprobador, n: U32) effects { alloc } {
         match busca(ref c, x) {
             None => {
                 let como = texto(ref c, x);
-                mal_con(mut c, "E0101", f"'{como}' no está definido", donde, en_pacto("valor", ref como));
+                mal_con(mut c, "E0101", f"'{como}' no está definido", donde, otro_valor(ref c, ref como, donde));
             },
             Some(v) => {
                 if not c.d.vars[v].cambia { no_cambia(mut c, v, f); }
@@ -924,7 +941,7 @@ fn variable(c: mut Comprobador, n: U32, consume: Bool, vuelve: Bool) -> U32 effe
             } else if es_forma(ref c, x, Forma.Funcion) {
                 mal(mut c, "E0101", f"'{como}' es una función: llámala con ()", f);
             } else {
-                mal_con(mut c, "E0101", f"'{como}' no está definido", f, en_pacto("valor", ref como));
+                mal_con(mut c, "E0101", f"'{como}' no está definido", f, otro_valor(ref c, ref como, f));
             }
             0
         },
@@ -1247,13 +1264,22 @@ fn campo_de(c: mut Comprobador, n: U32, t: U32) -> U32 effects { alloc } {
     if b == 0 { return 0; }
     let como = tipos.escribe(ref c.t, b);
     if not es_forma(ref c, tipos.nombre(ref c.t, b), Forma.Registro) {
-        mal(mut c, "E0707", f"{como} no tiene campos", f);
+        let arreglos = nombrados.otro_campo(mut c, b, ref texto(ref c, x), f);
+        mal_con(mut c, "E0707", f"{como} no tiene campos", f, arreglos);
         return 0;
     }
     match campo(mut c, b, x) {
         Some(suyo) => suyo.tipo,
         None => {
-            mal(mut c, "E0101", f"'{texto(ref c, tipos.nombre(ref c.t, b))}' no tiene el campo '{texto(ref c, x)}'", f);
+            let suyo = texto(ref c, x);
+            let arreglos = nombrados.otro_campo(mut c, b, ref suyo, f);
+            mal_con(
+                mut c,
+                "E0101",
+                f"'{texto(ref c, tipos.nombre(ref c.t, b))}' no tiene el campo '{suyo}'",
+                f,
+                arreglos,
+            );
             0
         },
     }
@@ -1524,7 +1550,13 @@ fn para(c: mut Comprobador, n: U32) -> U32 effects { alloc } {
             let nombre = nombre_de(mut c, x);
             let como = texto(ref c, nombre);
             match busca(ref c, nombre) {
-                None => mal(mut c, "E0101", f"'{como}' no está definido", donde),
+                None => mal_con(
+                    mut c,
+                    "E0101",
+                    f"'{como}' no está definido",
+                    donde,
+                    otro_valor(ref c, ref como, donde),
+                ),
                 Some(v) => {
                     let t = c.d.vars[v].tipo;
                     let b = base_de(mut c, t);
@@ -1755,7 +1787,8 @@ fn patron_variante(c: mut Comprobador, n: U32, se_mira: U32, entre: Bool) effect
     let mut suyo: U32 = 0;
     if partes == 1 {
         if not es_del_preludio(ref como) {
-            mal(mut c, "E0101", f"'{como}' no es una variante conocida; escribe Enumeracion.{como}", f);
+            let arreglos = nombrados.otro_patron(ref c, ref como, f);
+            mal_con(mut c, "E0101", f"'{como}' no es una variante conocida; escribe Enumeracion.{como}", f, arreglos);
             return;
         }
         suyo = if como in ["Some", "None"] { c.t.s.opcion } else { c.t.s.resultado };
@@ -1770,7 +1803,13 @@ fn patron_variante(c: mut Comprobador, n: U32, se_mira: U32, entre: Bool) effect
         let en = base.con_puntos(ref c, f, partes - 1);
         suyo = nombres.numero(mut c.t.nombres, ref en);
         let Some(e) = enumerado(ref c, suyo) else {
-            mal(mut c, "E0101", f"no existe la enumeración '{en}'", f);
+            mal_con(
+                mut c,
+                "E0101",
+                f"no existe la enumeración '{en}'",
+                f,
+                nombrados.otra_enumeracion(ref c, ref en, f),
+            );
             return;
         };
         let mut hay = false;
@@ -1780,7 +1819,13 @@ fn patron_variante(c: mut Comprobador, n: U32, se_mira: U32, entre: Bool) effect
             campos = casos.lo_que_lleva(mut c, suyo, ref x.tipos, t);
         }
         if not hay {
-            mal(mut c, "E0101", f"'{en}' no tiene la variante '{como}'", f);
+            mal_con(
+                mut c,
+                "E0101",
+                f"'{en}' no tiene la variante '{como}'",
+                f,
+                nombrados.otra_variante(ref c, suyo, ref como),
+            );
             return;
         }
     }
@@ -1809,7 +1854,7 @@ fn registro_dado(c: mut Comprobador, n: U32) -> U32 effects { alloc } {
     }
     let como = texto(ref c, tipo);
     if not es_forma(ref c, tipo, Forma.Registro) {
-        mal(mut c, "E0101", f"no existe el registro '{como}'", f);
+        mal_con(mut c, "E0101", f"no existe el registro '{como}'", f, nombrados.otro_registro(ref c, ref como, f));
         for k in 1..cuantos(ref c, n) {
             let x = hijo(ref c, hijo(ref c, n, k), 0);
             let _nada = expresion(mut c, x, true, false);
@@ -1839,7 +1884,10 @@ fn registro_dado(c: mut Comprobador, n: U32) -> U32 effects { alloc } {
         let t = expresion(mut c, valor, true, false);
         se_mira_valor(mut c, valor, t);
         if pide == 0 {
-            mal(mut c, "E0704", f"'{como}' no tiene el campo '{texto(ref c, x)}'", donde);
+            let suyo = texto(ref c, x);
+            let dados = [c.l.fichas[ficha(ref c, hijo(ref c, n, j))].texto.copy() for j in 1..cuantos(ref c, n)];
+            let quedan = [texto(ref c, q) for q in quieren if texto(ref c, q) not in dados];
+            mal_con(mut c, "E0704", f"'{como}' no tiene el campo '{suyo}'", donde, quiere_decir(ref suyo, ref quedan));
         } else if params.is_empty() {
             espera(mut c, pide, t, donde, que);
             literales(mut c, valor, pide, false);
@@ -1912,7 +1960,9 @@ fn construye(c: mut Comprobador, en: U32, variante: U32, n: U32, con_args: Bool)
         mira_solucion(mut c, ref params, ref son, f);
         return hecho(mut c, en, ref params, ref son);
     }
-    mal(mut c, "E0101", f"'{texto(ref c, en)}' no tiene la variante '{texto(ref c, variante)}'", f);
+    let suyo = texto(ref c, variante);
+    let arreglos = nombrados.otra_variante(ref c, en, ref suyo);
+    mal_con(mut c, "E0101", f"'{texto(ref c, en)}' no tiene la variante '{suyo}'", f, arreglos);
     0
 }
 
@@ -1988,7 +2038,7 @@ fn llamada(c: mut Comprobador, n: U32) -> U32 effects { alloc } {
         } else {
             otro_orden(ref como)
         };
-        if arreglo.is_empty() { arreglo = otra_funcion(ref c, x, como); }
+        if arreglo.is_empty() { arreglo = nombrados.otra_funcion(ref c, x, ref como, f); }
         mal_con(mut c, "E0101", mensaje, f, arreglo);
         for k in 1..cuantos(ref c, n) {
             let y = hijo(ref c, hijo(ref c, n, k), 0);
@@ -2279,6 +2329,15 @@ pub fn recibe_en_red(c: mut Comprobador, m: ref Text, k: U64) -> U32 effects { a
     if m == "send" and k == 1 { uno(mut c, lista, u8) } else { c.t.b.u64 }
 }
 
+/// De un método que no tiene esa llave, el que se quería escribir.
+fn otro_de_llave(c: mut Comprobador, llave: ref Text, m: ref Text) -> List[Arreglo] effects { alloc } {
+    let como = en_pacto(llave.copy(), ref m);
+    if not como.is_empty() { return como; }
+    let mut hay: List[Text] = [];
+    for x in DE_LLAVE { if metodo_de_llave(mut c, ref llave, ref x).is_some() { hay.push(x.copy()); } }
+    quiere_decir(ref m, ref hay)
+}
+
 fn usa_llave(c: mut Comprobador, n: U32, b: U32, m: ref Text) -> U32 effects { alloc } {
     let f = ficha(ref c, n);
     let text = c.t.b.texto;
@@ -2289,7 +2348,8 @@ fn usa_llave(c: mut Comprobador, n: U32, b: U32, m: ref Text) -> U32 effects { a
     let clase = elemento(ref c, b);
     let como = if clase == 0 { "None" } else { texto(ref c, tipos.nombre(ref c.t, clase)) };
     let Some(s) = metodo_de_llave(mut c, ref como, ref m) else {
-        mal_con(mut c, "E0101", f"una llave {como} no tiene el método '{m}'", f, en_pacto(como, ref m));
+        let arreglos = otro_de_llave(mut c, ref como, ref m);
+        mal_con(mut c, "E0101", f"una llave {como} no tiene el método '{m}'", f, arreglos);
         return 0;
     };
     if s.efecto != "" { pide_efecto(mut c, ref s.efecto, f, f"'{m}' sobre una llave {como}"); }
@@ -2343,102 +2403,6 @@ fn usa_llave(c: mut Comprobador, n: U32, b: U32, m: ref Text) -> U32 effects { a
     }
     deja_de_mirar(mut c, antes);
     s.da
-}
-
-/// Cuántos argumentos lleva un método de un valor.
-fn aridad(m: ref Text) -> Option[U64] effects { alloc } {
-    match m {
-        "push" | "remove" | "truncate" | "get" | "contains" | "split" | "starts_with" | "ends_with" | "join"
-        | "unwrap_or" => Some(1),
-        "insert" | "swap" => Some(2),
-        "len" | "is_empty" | "pop" | "take" | "lines" | "trim" | "to_upper" | "to_lower" | "parse_float" | "to_text"
-        | "copy" | "{}" | ":" | "byte_len" | "bytes" | "utf8" | "con_cero" | "es_nulo" | "is_some" | "is_none"
-        | "is_ok" | "is_err" | "to_f64" | "to_f32" | "to_i64" | "sqrt" | "abs" | "hash" => Some(0),
-        _ => if tipos.envuelve(ref m).is_some() or tipos.lee_entero(ref m).is_some() { Some(0) } else { None },
-    }
-}
-
-/// Si es un tipo entero, o el de un número escrito.
-fn es_de_enteros(c: ref Comprobador, n: U32) -> Bool { tipos.es_entero(ref c.t, n) or n == c.t.s.entero }
-
-/// Si es un entero con signo.
-fn con_signo(c: ref Comprobador, n: U32) -> Bool { any(n == c.t.s.enteros[k] for k in 4..8) }
-
-/// Cómo se recorre una lista aquí, para quien lo pide como en otro lenguaje.
-fn otro_orden(como: ref Text) -> List[Arreglo] effects { alloc } {
-    if como in ["reversed", "reverse", "rev"] {
-        return arregla("del_reves", "para ir del último al primero: for x in lista reversed");
-    }
-    if como == "enumerate" { return arregla("con_indice", "para saber por cuál va: for i, x in lista"); }
-    []
-}
-
-/// Qué escribir en lugar de `x.to_i16()` o `x.as_i16()`, que ni un entero ni un texto tienen. `b`: su tipo.
-fn otra_anchura(c: ref Comprobador, b: U32, m: ref Text) -> List[Arreglo] effects { alloc } {
-    if b == 0 { return []; }
-    if tipos.nombre(ref c.t, b) in [c.t.s.lista, c.t.s.array] { return otro_orden(ref m); }
-    let de_texto = tipos.nombre(ref c.t, b) == c.t.s.texto;
-    if not de_texto and not es_de_enteros(ref c, tipos.nombre(ref c.t, b)) { return []; }
-    if m == "abs" and tipos.es_entero(ref c.t, tipos.nombre(ref c.t, b)) {
-        return arregla("sin_signo", f"quítalo: un {tipos.escribe(ref c.t, b)} nunca es negativo");
-    }
-    let mut pide = tipos.pide_entero(ref m, ref "to_");
-    if pide.is_none() { pide = tipos.pide_entero(ref m, ref "as_"); }
-    let Some(k) = pide else { return []; };
-    let t = base.texto(ref c, c.t.s.enteros[k]);
-    if de_texto {
-        return arregla(
-            "leer_numero",
-            f"para leer el número que lleva escrito, x.parse_{t.to_lower()}(), que da un Option[{t}]",
-        );
-    }
-    arregla(
-        "convertir",
-        f"si cabe siempre, let y: {t} = x; para quedarte con los bits que caben, x.wrap_{t.to_lower()}()",
-    )
-}
-
-/// Cómo se hace en Pacto lo de un método que no existe, o que no tiene el tipo `b`.
-fn otro_metodo(c: ref Comprobador, b: U32, m: ref Text) -> List[Arreglo] effects { alloc } {
-    let suyo = otra_anchura(ref c, b, ref m);
-    if not suyo.is_empty() { return suyo; }
-    let n = if b == 0 { 0 } else { tipos.nombre(ref c.t, b) };
-    let de = if b == 0 { "" }
-        else if n in [c.t.s.lista, c.t.s.array] { "List" }
-        else if n in [c.t.s.texto, c.t.s.opcion, c.t.s.resultado, c.t.s.unidad] { texto(ref c, n) }
-        else if es_numero(ref c, n) { "número" }
-        else if es_tipo(ref c, n) { "type" }
-        else { "" };
-    en_pacto(de, ref m)
-}
-
-/// Cómo se hace en Pacto lo de una función que no existe.
-fn otra_funcion(c: ref Comprobador, x: U32, como: Text) -> List[Arreglo] effects { alloc } {
-    if not es_forma(ref c, x, Forma.Registro) { return en_pacto("función", ref como); }
-    let campos = [c.l.fichas[ficha(ref c, n)].texto + ": …" for n in campos_de(ref c, declarada(ref c, x))];
-    let dentro = if campos.is_empty() { "{}" } else { "{ " + campos.join(", ") + " }" };
-    arregla("escribir_registro", f"un registro se escribe con sus campos: {como} {dentro}")
-}
-
-/// Si un tipo, por su nombre, tiene ese método.
-fn lo_tiene(c: ref Comprobador, m: ref Text, n: U32) -> Bool effects { alloc } {
-    let lista = n == c.t.s.lista;
-    let text = n == c.t.s.texto;
-    match m {
-        "len" | "is_empty" | "contains" => lista or text or n == c.t.s.array,
-        "push" | "pop" | "insert" | "remove" | "truncate" | "utf8" | "join" => lista,
-        "get" | "swap" => lista or n == c.t.s.array,
-        "take" | "is_some" | "is_none" | "unwrap_or" => n == c.t.s.opcion,
-        "is_ok" | "is_err" => n == c.t.s.resultado,
-        "es_nulo" => n == c.t.s.cptr,
-        "to_f64" | "to_f32" => es_numero(ref c, n),
-        // Un número que resume lo que vale, para buscarlo en una tabla.
-        "hash" => text or es_numero(ref c, n),
-        "to_i64" | "sqrt" => tipos.es_decimal(ref c.t, n) or n == c.t.s.decimal,
-        "abs" => tipos.es_decimal(ref c.t, n) or n == c.t.s.decimal or con_signo(ref c, n),
-        "to_text" | "copy" | "{}" | ":" => true,
-        _ => if tipos.envuelve(ref m).is_some() { es_de_enteros(ref c, n) } else { text },
-    }
 }
 
 /// Si es una lista de algo que no se copia sin reservar memoria.
@@ -2522,7 +2486,7 @@ fn menor_o_mayor(c: mut Comprobador, n: U32, r: U32, m: ref Text) -> U32 effects
     }
     if pide_param(mut c, r, f"'{m}'", f) { return 0; }
     if not es_numero(ref c, tipos.nombre(ref c.t, b)) {
-        let arreglos = otro_metodo(ref c, b, ref m);
+        let arreglos = otro_metodo(mut c, b, ref m, f);
         mal_con(mut c, "E0707", f"{tipos.escribe(ref c.t, b)} no tiene el método '{m}'", f, arreglos);
         return 0;
     }
@@ -2703,7 +2667,8 @@ fn metodo(c: mut Comprobador, n: U32) -> U32 effects { alloc } {
     };
     if reserva { pide_efecto(mut c, ref "alloc", f, f"'{m}'"); }
     let Some(lleva) = aridad(ref m) else {
-        mal_con(mut c, "E0101", f"no existe el método '{m}'", f, otro_metodo(ref c, b, ref m));
+        let arreglos = otro_metodo(mut c, b, ref m, f);
+        mal_con(mut c, "E0101", f"no existe el método '{m}'", f, arreglos);
         for k in 1..cuantos(ref c, n) {
             let y = hijo(ref c, hijo(ref c, n, k), 0);
             let _nada = mira(mut c, y);
@@ -2711,7 +2676,7 @@ fn metodo(c: mut Comprobador, n: U32) -> U32 effects { alloc } {
         return 0;
     };
     if b != 0 and not suelto and not lo_tiene(ref c, ref m, tipos.nombre(ref c.t, b)) {
-        let arreglos = otro_metodo(ref c, b, ref m);
+        let arreglos = otro_metodo(mut c, b, ref m, f);
         mal_con(mut c, "E0707", f"{tipos.escribe(ref c.t, b)} no tiene el método '{m}'", f, arreglos);
     }
     if m in ["utf8", "join"] and b != 0 and tipos.nombre(ref c.t, b) == c.t.s.lista {

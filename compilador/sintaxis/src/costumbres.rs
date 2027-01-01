@@ -257,8 +257,12 @@ pub fn en_pacto(que: &str, nombre: &str) -> Vec<Arreglo> {
         return vec![Arreglo::nuevo("como_en_pacto", format!("es {suyo}"))];
     }
     let busca = |de: &str, n: &str| NOMBRES.iter().find(|x| x.0 == de && x.1.split(' ').any(|p| p == n));
-    busca(que, nombre).or_else(|| busca("", nombre)).or_else(|| busca(que, "*"))
-        .map(|x| Arreglo::nuevo("como_en_pacto", x.2)).into_iter().collect()
+    busca(que, nombre).or_else(|| busca("", nombre)).map(|x| Arreglo::nuevo("como_en_pacto", x.2)).into_iter().collect()
+}
+
+/// Cómo se usa lo que lleva dentro algo de ese tipo, para un método que no es suyo ni se parece a ninguno.
+pub fn lo_de_dentro(que: &str) -> Vec<Arreglo> {
+    NOMBRES.iter().find(|x| x.0 == que && x.1 == "*").map(|x| Arreglo::nuevo("como_en_pacto", x.2)).into_iter().collect()
 }
 
 /// Dónde está la ficha del fallo.

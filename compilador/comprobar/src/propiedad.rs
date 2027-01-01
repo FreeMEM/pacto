@@ -4,7 +4,6 @@ use crate::expr::elem;
 use crate::tipos::*;
 use crate::{Comprobador, Var};
 use pacto_sintaxis::ast::*;
-use pacto_sintaxis::costumbres::en_pacto;
 use pacto_sintaxis::{Arreglo, Pos};
 use std::collections::HashSet;
 
@@ -47,7 +46,7 @@ impl<'a> Comprobador<'a> {
         };
         let rpos = Self::root_pos(target);
         let Some(v) = self.lookup(rv) else {
-            self.err_con("E0101", "nombre_no_definido", format!("'{rv}' no está definido"), rpos, en_pacto("valor", rv));
+            self.err_con("E0101", "nombre_no_definido", format!("'{rv}' no está definido"), rpos, self.otro_valor(rv, rpos));
             return (vec![], None);
         };
         if !v.mutable {

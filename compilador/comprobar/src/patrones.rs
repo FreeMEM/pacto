@@ -112,18 +112,18 @@ impl<'a> Comprobador<'a> {
             PatronK::Variant { enumeracion, nombre, subs } => {
                 if let Some(en) = enumeracion
                     && !self.enums.contains_key(en) {
-                        self.err("E0101", "nombre_no_definido", format!("no existe la enumeración '{en}'"), p.pos);
+                        self.err_con("E0101", "nombre_no_definido", format!("no existe la enumeración '{en}'"), p.pos, self.otra_enumeracion(en, p.pos));
                         return;
                     }
                 if enumeracion.is_none() && !["Some", "None", "Ok", "Err"].contains(&nombre.as_str()) {
-                    self.err("E0101", "nombre_no_definido",
-                             format!("'{nombre}' no es una variante conocida; escribe Enumeracion.{nombre}"), p.pos);
+                    self.err_con("E0101", "nombre_no_definido",
+                                 format!("'{nombre}' no es una variante conocida; escribe Enumeracion.{nombre}"), p.pos, self.otro_patron(nombre, p.pos));
                     return;
                 }
                 let b = self.base_of(t);
                 let Some(fields) = self.variant_fields(enumeracion.as_deref(), nombre, &b) else {
                     let en = enumeracion.clone().unwrap_or("None".into());
-                    self.err("E0101", "nombre_no_definido", format!("'{en}' no tiene la variante '{nombre}'"), p.pos);
+                    self.err_con("E0101", "nombre_no_definido", format!("'{en}' no tiene la variante '{nombre}'"), p.pos, self.otra_variante(&en, nombre));
                     return;
                 };
                 if fields.len() != subs.len() {
