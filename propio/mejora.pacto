@@ -48,7 +48,8 @@ type Fuente {
     dan: List[U64],
     /// Los `for` sobre un rango de enteros sin signo, y las asignaciones de uno.
     sin_signo: List[U64],
-    /// Por cada ficha, si es un `if` que compara dos números del mismo tipo: 1, enteros; 2, con decimales; otra cosa, no.
+    /// Por cada ficha, si es un `if` que compara dos números del mismo tipo: 1, enteros con signo; 4, sin él; 2, con decimales; otra
+    /// cosa, no.
     comparan: List[U32],
 }
 
@@ -1041,7 +1042,8 @@ fn compara(f: ref Fuente, si: U32) -> Option[Compara] effects { alloc } {
     let signo = palabra(ref f, ficha(ref f, c));
     let con_decimales = f.comparan[a] == 2;
     // Con decimales, `<=` no da lo mismo si uno es 0.0 y otro -0.0.
-    let vale = f.comparan[a] == 1 and signo in ["<", ">", "<=", ">="] or con_decimales and signo in ["<", ">"];
+    let enteros = f.comparan[a] in [1, 4];
+    let vale = enteros and signo in ["<", ">", "<=", ">="] or con_decimales and signo in ["<", ">"];
     let izq = hijo(ref f, c, 0);
     let der = hijo(ref f, c, 1);
     if not vale or not sin_llamadas(ref f, izq) or not sin_llamadas(ref f, der) { return None; }
@@ -1107,6 +1109,43 @@ fn elige(f: ref Fuente, si: U32) -> Option[Elige] effects { alloc } {
     })
 }
 
+/// Si es `x` cambiado de signo: `-x` o `0 - x`.
+fn es_lo_contrario(f: ref Fuente, n: U32, x: U32) -> Bool effects { alloc } {
+    let a = analizador.sin_parentesis(ref f.l.arbol, n);
+    if palabra(ref f, ficha(ref f, a)) != "-" { return false; }
+    match forma(ref f, a) {
+        Forma.Unario => iguales(ref f, hijo(ref f, a, 0), x),
+        Forma.Binario => es_cero(ref f, hijo(ref f, a, 0)) and iguales(ref f, hijo(ref f, a, 1), x),
+        _ => false,
+    }
+}
+
+fn es_cero(f: ref Fuente, n: U32) -> Bool effects { alloc } { numero(ref f, n).unwrap_or(1.0) == 0.0 }
+
+/// Si un `if` pregunta si un entero es negativo, el entero, cómo se escribe, y si pregunta eso o lo contrario.
+type Negativo {
+    x: U32,
+    como: Text,
+    si: Bool,
+}
+
+fn negativo(f: ref Fuente, si: U32) -> Option[Negativo] effects { alloc } {
+    let Compara { izq, der, en_izq, en_der, menor, con_decimales: _ } = compara(ref f, si)?;
+    if f.comparan[ficha(ref f, si)] != 1 { return None; }
+    if es_cero(ref f, der) { return Some(Negativo { x: izq, como: en_izq, si: menor }); }
+    if es_cero(ref f, izq) { return Some(Negativo { x: der, como: en_der, si: not menor }); }
+    None
+}
+
+/// `if x < 0 { -x } else { x }` es `x.abs()`. Con decimales no: de -0.0 daría 0.0.
+fn sin_su_signo(f: ref Fuente, si: U32) -> Option[Text] effects { alloc } {
+    let m = negativo(ref f, si)?;
+    let uno = lo_que_vale(ref f, hijo(ref f, si, if m.si { 1 } else { 2 }))?;
+    let otro = lo_que_vale(ref f, hijo(ref f, si, if m.si { 2 } else { 1 }))?;
+    if not es_lo_contrario(ref f, uno, m.x) or not iguales(ref f, otro, m.x) { return None; }
+    Some(con_punto(ref f, m.x, ref m.como) + ".abs()")
+}
+
 /// El número que es, si está escrito: `64`, `-1.5` o `0 - 64`.
 fn numero(f: ref Fuente, n: U32) -> Option[F64] effects { alloc } {
     let que = forma(ref f, n);
@@ -1159,7 +1198,8 @@ fn en_su_sitio(f: ref Fuente, si: U32, da: Text) -> Option[Cambio] effects { all
     cambio(ref f, a, b, [if tras_else { f"{{ {da} }}" } else { da }])
 }
 
-/// `if x > 9 { x = 9; }`: el sitio que cambia, cómo se escribe, y lo que se le hace, `.min(9)`.
+/// `if x > 9 { x = 9; }`, o `if x < 0 { x = -x; }`: el sitio que cambia, cómo se escribe, y lo que se le hace, `.min(9)` o
+/// `.abs()`.
 type Tope {
     sitio: U32,
     donde: Text,
@@ -1189,6 +1229,15 @@ fn un_tope(f: ref Fuente, sentencia: U32) -> Option[Tope] effects { alloc } {
     if forma(ref f, pone) != Forma.Asigna or palabra(ref f, dato(ref f, pone)) != "=" { return None; }
     let sitio = hijo(ref f, pone, 0);
     let que = hijo(ref f, pone, 1);
+    if let Some(n) = negativo(ref f, si) and n.si and iguales(ref f, sitio, n.x) and es_lo_contrario(ref f, que, n.x) {
+        return Some(Tope {
+            sitio,
+            donde: n.como,
+            hace: ".abs()",
+            depende: false,
+            fin: cierre(ref f, ficha(ref f, dentro)),
+        });
+    }
     let en_izq = iguales(ref f, sitio, m.izq) and iguales(ref f, que, m.der);
     if not en_izq and not (iguales(ref f, sitio, m.der) and iguales(ref f, que, m.izq)) { return None; }
     let hace = if m.menor == en_izq { "max" } else { "min" };
@@ -1262,7 +1311,7 @@ fn topes(f: ref Fuente, bloque: U32, k: U64) -> Option[Varias] effects { alloc }
     Some(Varias { cambio: cambio(ref f, a, fin, formas)?, sigue })
 }
 
-/// Los `if` que se quedan con el menor o con el mayor de dos, por orden.
+/// Los `if` que se quedan con el menor o con el mayor de dos, o con un número sin su signo, por orden.
 fn menores(f: ref Fuente) -> List[Cambio] effects { alloc } {
     let mut son: List[Cambio] = [];
     for n, nodo in f.l.arbol.nodos {
@@ -1286,6 +1335,10 @@ fn menores(f: ref Fuente) -> List[Cambio] effects { alloc } {
     }
     for n, nodo in f.l.arbol.nodos {
         if nodo.forma != Forma.Si { continue; }
+        if let Some(da) = sin_su_signo(ref f, n) {
+            if let Some(c) = en_su_sitio(ref f, n, da) { pon_en_orden(mut son, c); }
+            continue;
+        }
         let Some(e) = elige(ref f, n) else { continue; };
         if let Some(c) = en_su_sitio(ref f, n, f"{e.de}.{e.que}({e.con})") { pon_en_orden(mut son, c); }
     }
@@ -2549,12 +2602,14 @@ fn que_comparan(t: ref Tipador) -> List[U32] effects { alloc } {
             // Si uno se convierte, no eran del mismo tipo.
             if t.nodos[a].que != Que.Convierte and t.nodos[b].que != Que.Convierte {
                 let k = t.nodos[a].tipo;
-                if tipador.es_entero(ref t, k) { es = 1; }
+                let sin_el = es_sin_signo(ref nombres.texto(ref t.c.t.nombres, tipos.nombre(ref t.c.t, k)));
+                if tipador.es_entero(ref t, k) { es = if sin_el { 4 } else { 1 }; }
                 if tipador.es_decimal(ref t, k) { es = 2; }
             }
         }
         while da.len() <= x.ficha { da.push(0); }
-        da[x.ficha] = if da[x.ficha] in [0, es] { es } else { 3 };
+        // Si es entero en todas las copias y en alguna no lleva signo, no lo lleva.
+        da[x.ficha] = if da[x.ficha] in [0, es] { es } else if da[x.ficha] + es == 5 { 4 } else { 3 };
     }
     da
 }

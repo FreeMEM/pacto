@@ -1037,6 +1037,15 @@ impl<'p> B<'p> {
                 let v = if rango_contiene(a, de) { Valor::Conv(x, de, a) } else { Valor::Recorta(x, de, a) };
                 self.guardar(v, ty.clone())
             }
+            // El mayor de `x` y `-x`. El menor de su tipo no tiene contrario (R0003).
+            "abs" if let Some(t) = self.base_int(ty) => {
+                let x = self.op(recv);
+                let x = self.guardar(Valor::Usa(x), ty.clone());
+                let cero = Op::Const(Const::Int(0, t));
+                self.check(Check::Desborde { op: "-", a: cero.clone(), b: x.clone(), t, pos });
+                let menos = self.guardar(Valor::Arit("-", cero, x.clone(), t), ty.clone());
+                self.guardar(Valor::Arit("max", x, menos, t), ty.clone())
+            }
             "sqrt" | "abs" => {
                 let x = self.op(recv);
                 self.guardar(Valor::Intr(format!("f.{nombre}"), vec![x], pos), ty.clone())

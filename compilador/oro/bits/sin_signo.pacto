@@ -1,0 +1,45 @@
+module oro.bits.sin_signo level 1
+
+// `x.abs()`: un número sin su signo. El menor de su tipo no lo tiene, y para el programa (R0003).
+
+type Lado = I32 where value > -50 and value < 10
+
+type Punto {
+    x: I16,
+    y: F64,
+}
+
+fn en_tabla(t: ref Array[I32, 128], n: I8) -> I32 { t[(n / 2).abs()] }
+
+fn distancia(a: ref Punto, b: ref Punto) -> I32 {
+    let de: I32 = a.x;
+    let hasta: I32 = b.x;
+    (de - hasta).abs()
+}
+
+fn de_lista(l: ref List[I64], k: U64) -> I64 { l[k].abs() + l[0].abs() }
+
+fn cerca(l: ref List[U8], d: I32) -> U8 {
+    let n = d.abs();
+    if n < 4 and l.len() >= 4 { l[n] } else { 9 }
+}
+
+/// Lo que da la vuelta se escribe aparte: el menor se queda como está.
+fn con_vuelta(n: I32) -> I32 { if n < 0 { 0 -% n } else { n } }
+
+fn main(out: Key[Console]) effects { alloc, console.print } {
+    let mut t: Array[I32, 128] = Array.fill(3);
+    t[63] = 63;
+    t[64] = 64;
+    out.print(f"{en_tabla(ref t, -126)} {en_tabla(ref t, -128)} {en_tabla(ref t, 127)}");
+    out.print(distancia(ref Punto { x: -32768, y: 1.0 }, ref Punto { x: 32767, y: -2.5 }));
+    out.print(de_lista(ref [-9223372036854775807, 0, 5], 1));
+    out.print(f"{cerca(ref [1, 2, 3, 4], -3)} {cerca(ref [1, 2, 3, 4], 4)}");
+    let l: Lado = -40;
+    let n: I8 = -127;
+    out.print(f"{l.abs()} {n.abs()} {(-2.5).abs()} {(n + 1).abs().to_f64()} {l.abs().max(50)}");
+    out.print([k.abs() for k in -2..3]);
+    out.print(con_vuelta(-2147483648));
+    let menor: I8 = n - 1;
+    out.print(menor.abs());
+}

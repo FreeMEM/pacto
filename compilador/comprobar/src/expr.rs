@@ -60,7 +60,8 @@ fn metodo_valor(n: &str) -> Option<(Option<&'static [&'static str]>, usize, bool
         "to_f64" | "to_f32" => (Some(NUM), 0, false),
         // Un número que resume lo que vale, para buscarlo en una tabla.
         "hash" => (Some(NT), 0, false),
-        "to_i64" | "sqrt" | "abs" => (Some(&["F32", "F64", "FloatLit"]), 0, false),
+        "to_i64" | "sqrt" => (Some(&["F32", "F64", "FloatLit"]), 0, false),
+        "abs" => (Some(&["I8", "I16", "I32", "I64", "F32", "F64", "FloatLit"]), 0, false),
         _ if lee_entero(n).is_some() => (Some(&["Text"]), 0, false),
         _ if envuelve(n).is_some() => (Some(&["U8", "U16", "U32", "U64", "I8", "I16", "I32", "I64", "IntLit"]), 0, false),
         _ => return None,
@@ -110,6 +111,9 @@ fn otra_anchura(b: &T, nombre: &str) -> Vec<Arreglo> {
     let texto = b.as_ref().is_some_and(|b| b.name == "Text");
     if !texto && !b.as_ref().is_some_and(|b| b.name == "IntLit" || es_entero(&b.name)) {
         return vec![];
+    }
+    if let ("abs", Some(b)) = (nombre, b) && !texto && b.name != "IntLit" {
+        return vec![Arreglo::nuevo("sin_signo", format!("quítalo: un {} nunca es negativo", b.name))];
     }
     let Some(t) = pide_entero(nombre, "to_").or_else(|| pide_entero(nombre, "as_")) else { return vec![] };
     let m = t.to_lowercase();

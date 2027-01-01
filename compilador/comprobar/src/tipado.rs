@@ -814,6 +814,9 @@ pub fn copias(p: &TPrograma) -> HashMap<String, std::rc::Rc<Copia>> {
             TK::Arit(..) | TK::Neg(_) => if let TN::Int(t) = p.base(&e.ty) {
                 c.cuentas.insert(e.pos, t);
             },
+            TK::Metodo { nombre, .. } if nombre == "abs" => if let TN::Int(t) = e.ty {
+                c.cuentas.insert(e.pos, t);
+            },
             TK::Float(_) => {
                 c.decimales.insert(e.pos, p.base(&e.ty) == TN::Float(32));
             }
@@ -2398,6 +2401,7 @@ impl<'p> Tipador<'p> {
             "to_f64" => (None, TN::Float(64)),
             "to_f32" => (None, TN::Float(32)),
             "to_i64" => (None, TN::Int(I64)),
+            "abs" if matches!(br, TN::Int(_)) => (None, br.clone()),
             "sqrt" | "abs" => (None, if matches!(br, TN::Float(_)) { br.clone() } else { TN::Float(64) }),
             "unwrap_or" => (Some(el.clone()), el.clone()),
             _ if let Some(t) = lee_entero(nombre).and_then(IntT::de_nombre) => (None, opt(TN::Int(t))),

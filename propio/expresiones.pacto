@@ -2340,6 +2340,9 @@ fn aridad(m: ref Text) -> Option[U64] effects { alloc } {
 /// Si es un tipo entero, o el de un número escrito.
 fn es_de_enteros(c: ref Comprobador, n: U32) -> Bool { tipos.es_entero(ref c.t, n) or n == c.t.s.entero }
 
+/// Si es un entero con signo.
+fn con_signo(c: ref Comprobador, n: U32) -> Bool { any(n == c.t.s.enteros[k] for k in 4..8) }
+
 /// Cómo se recorre una lista aquí, para quien lo pide como en otro lenguaje.
 fn otro_orden(como: ref Text) -> List[Arreglo] effects { alloc } {
     if como in ["reversed", "reverse", "rev"] {
@@ -2355,6 +2358,9 @@ fn otra_anchura(c: ref Comprobador, b: U32, m: ref Text) -> List[Arreglo] effect
     if tipos.nombre(ref c.t, b) in [c.t.s.lista, c.t.s.array] { return otro_orden(ref m); }
     let de_texto = tipos.nombre(ref c.t, b) == c.t.s.texto;
     if not de_texto and not es_de_enteros(ref c, tipos.nombre(ref c.t, b)) { return []; }
+    if m == "abs" and tipos.es_entero(ref c.t, tipos.nombre(ref c.t, b)) {
+        return arregla("sin_signo", f"quítalo: un {tipos.escribe(ref c.t, b)} nunca es negativo");
+    }
     let mut pide = tipos.pide_entero(ref m, ref "to_");
     if pide.is_none() { pide = tipos.pide_entero(ref m, ref "as_"); }
     let Some(k) = pide else { return []; };
@@ -2385,7 +2391,8 @@ fn lo_tiene(c: ref Comprobador, m: ref Text, n: U32) -> Bool effects { alloc } {
         "to_f64" | "to_f32" => es_numero(ref c, n),
         // Un número que resume lo que vale, para buscarlo en una tabla.
         "hash" => text or es_numero(ref c, n),
-        "to_i64" | "sqrt" | "abs" => tipos.es_decimal(ref c.t, n) or n == c.t.s.decimal,
+        "to_i64" | "sqrt" => tipos.es_decimal(ref c.t, n) or n == c.t.s.decimal,
+        "abs" => tipos.es_decimal(ref c.t, n) or n == c.t.s.decimal or con_signo(ref c, n),
         "to_text" | "copy" | "{}" => true,
         _ => if tipos.envuelve(ref m).is_some() { es_de_enteros(ref c, n) } else { text },
     }

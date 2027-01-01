@@ -596,6 +596,7 @@ fn apunta(t: mut Tipador, n: U32, d: mut Datos) effects { alloc } {
         Que.Metodo => {
             let como = base.texto(ref t.c, t.nodos[n].dato);
             if tipos.cambia(ref como) { vigila(ref t, tipador.suyo(ref t, n, 0), true, mut d); }
+            if como == "abs" and tipador.es_entero(ref t, suyo) { d.cuentas[donde] = tipador.sitio(ref t, suyo) + 1; }
         },
         Que.Asigna => vigila(ref t, tipador.suyo(ref t, n, 0), false, mut d),
         _ => {},
@@ -1230,7 +1231,7 @@ fn metodo(r: mut Traductor, n: U32) effects { alloc } {
         r.da.instr[-1].c = ninguno();
         return;
     }
-    let suya = cita(mut r, escribe, destino);
+    let suya = if como == "abs" { tipo_de_cuenta(ref r, f) } else { cita(mut r, escribe, destino) };
     pon(mut r, Haz.Metodo, cual, hay, f);
     r.da.instr[-1].c = suya;
     tras_cambio(mut r, de, ref indices, f);
