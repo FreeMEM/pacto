@@ -543,6 +543,7 @@ impl<'a> Comprobador<'a> {
             self.err_con("E0403", "modo_de_paso", format!("{what} se pasa {want}: la llamada debe decir lo mismo que la firma"), a.pos,
                          vec![Arreglo::nuevo("ajustar_llamada", format!("escribe el argumento {want}"))]);
         }
+        self.se_espera(&a.expr, ptype);
         let t;
         if a.modo != Modo::Own {
             match Self::root_var(&a.expr) {

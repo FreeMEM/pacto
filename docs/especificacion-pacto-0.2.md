@@ -92,7 +92,7 @@ fn histograma(n: U64) -> Array[U32, 8] {
 }
 ```
 
-- Se crea en un `let` con el tipo escrito: con una lista de exactamente N elementos (`let a: Array[U64, 3] = [1, 2, 3];`) o con `Array.fill(v)`, todos iguales. En un campo de un registro se escribe igual: el tipo lo dice el registro. `Array.fill(v)` vale también en cualquier otro sitio que diga cuántos elementos lleva: el argumento de una llamada, lo que devuelve una función, una asignación. Si nada lo dice, es E0901.
+- Se escribe con una lista de exactamente N elementos donde se espera un `Array`: `let a: Array[U64, 3] = [1, 2, 3];`, un campo, el argumento de una llamada, lo que devuelve una función, una asignación, lo que valen un `if`, un `match` o un bloque, dentro de un `Some` o de una lista, o a la derecha de `==`. No reserva memoria. Con otro número de elementos es E0707. O con `Array.fill(v)`, todos iguales, que vale en los mismos sitios. Si nada dice que sea un `Array`, `[1, 2, 3]` es una `List`, y `Array.fill(v)`, E0901; tampoco vale en un parámetro `Array[T, N]` de una genérica si `T` solo saldría de ahí.
 - Una tabla de números escritos que no cambia (`let t: Array[U64, 3] = [1, 2, 3];`) está una sola vez en el programa compilado: ponerla dentro de una función no cuesta nada, por grande que sea y por muchas veces que se la llame.
 - `a[i]` lee y escribe, comprobado (R0004) salvo que el compilador demuestre que `i` cabe; `a.len()` es N; `for x in a` lo recorre.
 - Se entrega, se presta (`ref`, `mut`) o se copia con `.copy()`, que no reserva memoria.

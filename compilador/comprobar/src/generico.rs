@@ -324,10 +324,50 @@ impl<'a> Comprobador<'a> {
             }
             return;
         }
+        for (e, t, es_t) in self.partes(e, t) {
+            self.literales(e, &t, es_t.unwrap_or(dentro));
+        }
+    }
+
+    /// Apunta qué listas escritas dentro de `e` van donde se espera un `Array`: no son una `List`, y no reservan memoria.
+    /// Se llama antes de comprobar `e`, con el tipo del sitio al que va.
+    pub(crate) fn se_espera(&mut self, e: &Expr, t: &T) {
+        let Some(x) = self.base_of(t) else { return };
+        match &e.k {
+            ExprK::List(_) if x.name == "Array" => {
+                self.ctx().arrays.insert(std::ptr::from_ref(e) as usize, x);
+            }
+            ExprK::If { then, els: Some(els), .. } => {
+                for c in [then, els].into_iter().filter_map(|b| b.cola.as_deref()) {
+                    self.se_espera(c, t);
+                }
+            }
+            ExprK::Match { brazos, .. } => brazos.iter().for_each(|b| self.se_espera(&b.cuerpo, t)),
+            ExprK::Block(b) | ExprK::Unsafe { cuerpo: b, .. } => {
+                if let Some(c) = &b.cola {
+                    self.se_espera(c, t);
+                }
+            }
+            _ => for (e, t, _) in self.partes(e, t) {
+                self.se_espera(e, &t);
+            }
+        }
+    }
+
+    /// Lo mismo en un sitio de un genérico, salvo si su tipo lleva un parámetro: aún no se sabe cuál es.
+    pub(crate) fn espera_sin(&mut self, e: &Expr, t: &T, params: &[(String, Pos)]) {
+        if !t.as_ref().is_some_and(|x| params.iter().any(|q| nombra_ty(x, &q.0))) {
+            self.se_espera(e, t);
+        }
+    }
+
+    /// Cada parte de lo escrito en `e`, con el tipo que le toca si `e` es un `t`, y si ese tipo es el que se dio a un
+    /// parámetro (`None`: lo que fuera `e`).
+    fn partes<'e>(&self, e: &'e Expr, t: &T) -> Vec<(&'e Expr, T, Option<bool>)> {
         let debajo = self.base_of(t);
-        let Some(x) = &debajo else { return };
-        // Cada parte de `e`, con el tipo que se escribió en su sitio y los parámetros que lleva.
-        let mut partes: Vec<(&Expr, T)> = Vec::new();
+        let Some(x) = &debajo else { return vec![] };
+        // Con el tipo que se escribió en su sitio y los parámetros que lleva.
+        let mut partes: Vec<(&'e Expr, T)> = Vec::new();
         let mut params = self.params_de(&x.name);
         let mut sol = self.solucion_de(&debajo);
         let variantes = |c: &Self, en: &Expr, v: &str, args: &'_ [Arg]| -> Vec<T> {
@@ -337,7 +377,7 @@ impl<'a> Comprobador<'a> {
         };
         match &e.k {
             ExprK::RecordLit { nombre, campos } if *nombre == x.name => {
-                let Some(r) = self.records.get(nombre) else { return };
+                let Some(r) = self.records.get(nombre) else { return vec![] };
                 for (n, fe, _) in campos {
                     partes.extend(r.campos.iter().find(|c| &c.nombre == n).map(|c| (fe, Some(from_node(&c.tipo)))));
                 }
@@ -347,33 +387,27 @@ impl<'a> Comprobador<'a> {
                 ExprK::Field { base, nombre } => partes.extend(args.iter().map(|a| &a.expr).zip(variantes(self, base, nombre, args))),
                 ExprK::Var(n) if n == "Some" || n == "Ok" || n == "Err" => {
                     let i = usize::from(n == "Err");
-                    if let (Some(a), Some(ta)) = (args.first(), x.args.get(i)) {
-                        self.literales(&a.expr, &ta.clone(), dentro);
-                    }
-                    return;
+                    return args.first().zip(x.args.get(i)).map(|(a, ta)| (&a.expr, ta.clone(), None)).into_iter().collect();
                 }
                 ExprK::Var(n) => {
-                    let Some(f) = self.fns.get(n).copied().filter(|f| !f.tipos.is_empty()) else { return };
+                    let Some(f) = self.fns.get(n).copied().filter(|f| !f.tipos.is_empty()) else { return vec![] };
                     params = &f.tipos;
                     sol = Solucion::new();
                     self.casar(&Some(from_node(&f.ret)), t, params, &mut sol);
                     partes.extend(args.iter().map(|a| &a.expr).zip(f.params.iter().map(|p| Some(from_node(&p.tipo)))));
                 }
-                _ => return,
+                _ => return vec![],
             },
             ExprK::List(v) => {
                 let el = x.args.first().cloned().flatten();
-                for i in v {
-                    self.literales(i, &el, dentro);
-                }
-                return;
+                return v.iter().map(|i| (i, el.clone(), None)).collect();
             }
-            _ => return,
+            _ => return vec![],
         }
-        for (e, pat) in partes {
+        partes.into_iter().map(|(e, pat)| {
             let es_t = pat.as_ref().is_some_and(|p| params.iter().any(|q| nombra_ty(p, &q.0)));
-            self.literales(e, &sustituir(&pat, params, &sol), es_t);
-        }
+            (e, sustituir(&pat, params, &sol), Some(es_t))
+        }).collect()
     }
 
     fn encaja(&self, pat: &T, act: &T, params: &[(String, Pos)], sol: &Solucion) -> bool {

@@ -92,6 +92,8 @@ pub(crate) struct FnCtx {
     /// Lo que mira el valor de un bloque o de un brazo, por la posición de lo que lo da: fuera de él ya no se ven sus
     /// variables.
     pub miran: HashMap<Pos, Vec<u64>>,
+    /// Las listas escritas que son un `Array` (`se_espera`), por dónde están en el árbol.
+    pub arrays: HashMap<usize, Ty>,
     pub in_contract: bool,
     pub ret: Ty,
     /// `-> ref['a] T` (F3.3): los parámetros de esa región, de los que tiene que colgar lo devuelto.
@@ -122,6 +124,7 @@ impl FnCtx {
             miradas: vec![],
             cambiadas: vec![],
             miran: HashMap::new(),
+            arrays: HashMap::new(),
             in_contract: false,
             ret,
             ret_region: None,
@@ -615,8 +618,11 @@ impl<'a> Comprobador<'a> {
                               vec![Arreglo::nuevo("documentar", "añade /// con una frase sobre qué hace")]);
             self.avisos.push(d);
         }
-        let (t, div) = if self.ctx().ret_region.is_some() { self.bloque_prestado(&f.cuerpo) } else { self.block(&f.cuerpo, true, true) };
         let ret = Some(self.ctx().ret.clone());
+        if let Some(cola) = &f.cuerpo.cola {
+            self.se_espera(cola, &ret);
+        }
+        let (t, div) = if self.ctx().ret_region.is_some() { self.bloque_prestado(&f.cuerpo) } else { self.block(&f.cuerpo, true, true) };
         if ret.as_ref().unwrap().name != "()" && !div && f.cuerpo.cola.is_none() {
             self.err("E0706", "falta_retorno",
                      format!("'{}' debe devolver {} y su cuerpo no termina en un valor", f.nombre, rep(&ret)), f.pos);
@@ -701,10 +707,10 @@ impl<'a> Comprobador<'a> {
                 // Una vista se puede guardar en una variable: la variable pasa a ser vista de lo mismo.
                 let vista = self.vista_de(valor);
                 let antes = std::mem::replace(&mut self.ctx().ref_ok, matches!(valor.k, ExprK::Ref(_)));
-                let array = ann.as_ref().and_then(|a| self.es_array(&Some(from_node(a))));
+                let pide = ann.as_ref().map(from_node);
+                let array = self.es_array(&pide);
+                self.se_espera(valor, &pide);
                 let t = match &valor.k {
-                    // Un Array se escribe con una lista de exactamente N elementos: vive en la pila, sin alloc.
-                    ExprK::List(items) if let Some(a) = &array => self.literal_array(items, a, valor.pos),
                     ExprK::Method { recv, nombre: m, .. } if array.is_none() && m == "fill" && matches!(&recv.k, ExprK::Var(b) if b == "Array") => {
                         self.err("E0901", "tipo_sin_resolver", format!("Array.fill necesita el tipo escrito: let {nombre}: Array[U64, 8] = Array.fill(0);"), valor.pos);
                         self.expr(valor, false, false)
@@ -755,10 +761,8 @@ impl<'a> Comprobador<'a> {
                 let suya = if matches!(destino.k, ExprK::Var(_)) { None } else { Self::root_var(destino).and_then(|n| self.lookup(n)) };
                 let suya = suya.filter(|v| !self.ctx().moved.contains(&v.uid));
                 let (cambian, sitio) = self.assign_target(destino, es_a_medias(destino, valor), *pos);
-                let t = match (&valor.k, self.es_array(&sitio)) {
-                    (ExprK::List(items), Some(a)) => self.literal_array(items, &a, valor.pos),
-                    _ => self.expr(valor, true, false),
-                };
+                self.se_espera(valor, &sitio);
+                let t = self.expr(valor, true, false);
                 // El valor se calcula antes que los índices del destino.
                 if !self.is_copy(&t) {
                     let mira = self.lo_que_mira(valor);
@@ -790,6 +794,7 @@ impl<'a> Comprobador<'a> {
                 }
                 let ret = Some(self.ctx().ret.clone());
                 if let Some(v) = valor {
+                    self.se_espera(v, &ret);
                     let t = if self.ctx().ret_region.is_some() { self.devolver_prestado(v) } else { self.expr(v, true, true) };
                     self.expect_type(&ret, &t, v.pos, "valor devuelto");
                     self.literales(v, &ret, false);

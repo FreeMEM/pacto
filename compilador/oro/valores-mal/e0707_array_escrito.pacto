@@ -1,0 +1,28 @@
+module arrays.mal_escrito level 1
+
+// Los elementos se cuentan y se miran en cualquier sitio, y una `List` hecha no se vuelve `Array`.
+
+type Punto {
+    eje: Array[U8, 3],
+}
+
+fn corta(x: Bool) -> Array[U8, 3] { if x { [1, 2] } else { [1, 2, 3, 4] } }
+
+fn de_otra_cosa() -> Array[Bool, 2] { [true, 1] }
+
+fn hecha(l: List[U8]) -> Array[U8, 2] { l }
+
+fn lista() -> List[U8] { [1, 2] }
+
+fn toma(a: Array[U8, 2]) -> U8 { a[0] }
+
+fn el_primero[T: Copy](a: Array[T, 2]) -> T { a[0] }
+
+fn main(out: Key[Console]) effects { console.print, alloc } {
+    out.print(toma([1, 2, 3]));
+    let p = Punto { eje: if toma([1, 2]) == 1 { [1] } else { [1, 2, 3] } };
+    out.print(p.eje == [1, 2]);
+    out.print(el_primero([1, 2]));
+    let o: Option[Array[U8, 2]] = Some([1]);
+    out.print(o.is_some());
+}

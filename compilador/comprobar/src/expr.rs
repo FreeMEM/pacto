@@ -138,6 +138,8 @@ impl<'a> Comprobador<'a> {
                 }
                 t
             }
+            // Un Array se escribe con una lista de exactamente N elementos: vive en la pila, sin alloc.
+            ExprK::List(items) if let Some(a) = self.ctx().arrays.get(&(std::ptr::from_ref(e) as usize)).cloned() => self.literal_array(items, &a, e.pos),
             ExprK::List(items) => {
                 if !items.is_empty() {
                     self.need_effect("alloc", e.pos, "una lista con elementos");
@@ -460,6 +462,9 @@ impl<'a> Comprobador<'a> {
         let lt = self.expr(izq, false, false);
         let n = self.ctx().miradas.len();
         self.mira_valor(izq, &lt);
+        if ["==", "!=", "<", "<=", ">", ">="].contains(&op) {
+            self.se_espera(der, &lt);
+        }
         let rt = self.expr(der, false, false);
         self.ctx().miradas.truncate(n);
         // `[1] + [2]` sigue sin decir de qué son sus números.
@@ -699,12 +704,10 @@ impl<'a> Comprobador<'a> {
         let mut llegan: Vec<(&str, T, T, &Expr)> = Vec::new();
         let n = self.ctx().miradas.len();
         for (fname, fe, _) in campos {
-            // Un campo Array se escribe como en un `let`: una lista de N elementos o `Array.fill(v)`.
-            let ann = rec.campos.iter().find(|c| &c.nombre == fname).and_then(|c| self.es_array(&Some(from_node(&c.tipo))));
-            let t = match (&fe.k, ann) {
-                (ExprK::List(items), Some(a)) => self.literal_array(items, &a, fe.pos),
-                _ => self.expr(fe, true, false),
-            };
+            if let Some((_, wt)) = want.iter().find(|(n, _)| n == fname) {
+                self.espera_sin(fe, wt, params);
+            }
+            let t = self.expr(fe, true, false);
             self.mira_valor(fe, &t);
             match want.iter().find(|(n, _)| n == fname) {
                 None => self.err("E0704", "campos", format!("'{nombre}' no tiene el campo '{fname}'"), fe.pos),
@@ -790,6 +793,7 @@ impl<'a> Comprobador<'a> {
                     if a.modo != Modo::Own {
                         self.err("E0403", "modo_de_paso", "los constructores reciben valores, sin ref ni mut", a.pos);
                     }
+                    self.espera_sin(&a.expr, ft, params);
                     let t = self.expr(&a.expr, true, false);
                     self.mira_valor(&a.expr, &t);
                     if params.is_empty() {
@@ -848,10 +852,8 @@ impl<'a> Comprobador<'a> {
                 return None;
             }
             let base = Some(from_node(&r.base));
-            let t = match (&args[0].expr.k, self.es_array(&base)) {
-                (ExprK::List(items), Some(a)) => self.literal_array(items, &a, args[0].pos),
-                _ => self.expr(&args[0].expr, true, false),
-            };
+            self.se_espera(&args[0].expr, &base);
+            let t = self.expr(&args[0].expr, true, false);
             self.expect_type(&base, &t, args[0].pos, &format!("'{name}'"));
             return Some(ty(name));
         }
@@ -880,6 +882,7 @@ impl<'a> Comprobador<'a> {
             let mut llegan = Vec::new();
             for (a, p) in args.iter().zip(&f.params) {
                 let pt = Some(from_node(&p.tipo));
+                self.espera_sin(&a.expr, &pt, &f.tipos);
                 let t = self.check_arg(a, p.modo, &None, &format!("'{}'", p.nombre), n);
                 self.casar(&pt, &t, &f.tipos, &mut sol);
                 llegan.push((pt, t, a, &p.nombre));
@@ -932,7 +935,7 @@ impl<'a> Comprobador<'a> {
         self.base_of(t).filter(|b| b.name == "Array")
     }
 
-    pub(crate) fn literal_array(&mut self, items: &[Expr], ann: &Ty, pos: Pos) -> T {
+    fn literal_array(&mut self, items: &[Expr], ann: &Ty, pos: Pos) -> T {
         let el = ann.args.first().cloned().flatten();
         let tam = ann.args.get(1).cloned().flatten().map(|a| a.name);
         if let Some(n) = tam.as_ref().filter(|a| self.tamanos.contains(*a)) {
@@ -1152,6 +1155,9 @@ impl<'a> Comprobador<'a> {
         for a in args {
             if a.modo != Modo::Own {
                 self.err("E0403", "modo_de_paso", "los métodos de los valores reciben valores", a.pos);
+            }
+            if let Some(b) = bt.as_ref().filter(|_| matches!(nombre, "push" | "contains" | "unwrap_or")) {
+                self.se_espera(&a.expr, &b.args.first().cloned().flatten());
             }
             ats.push(self.expr(&a.expr, mutates, false));
         }
