@@ -106,7 +106,7 @@ fn pasa(b: mut Banco, f: ref Probada, mejor: mut List[U64], i: U64, j: U64, como
         let otro = con(ref mejor, i, mejor[i] - cuanto, j, mejor[j] +% cuanto);
         if falla_igual(mut b, ref f, otro.copy(), ref como) {
             mejor = otro;
-            if cuanto > mejor[i] { cuanto = mejor[i]; }
+            cuanto = cuanto.min(mejor[i]);
         } else {
             cuanto = cuanto / 2;
         }
@@ -413,7 +413,7 @@ pub fn prueba(
     for ruta in q.programas {
         if q.programas.len() > 1 { out.print(f"-- {ruta}"); }
         let suyo = de_programa(ref q, ref ruta, ref en, ref out, ref leer);
-        if suyo > da { da = suyo; }
+        da = da.max(suyo);
     }
     da
 }

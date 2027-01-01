@@ -665,7 +665,7 @@ pub fn llega(s: mut Servidor, eventos: List[NetEvent], ahora: U64) -> List[Turno
     for k in 0..s.conexiones.len() {
         if s.conexiones[k].fuera { continue; }
         // Si alguien atrasa el reloj, se vuelve a contar desde ahora.
-        if s.conexiones[k].desde > ahora { s.conexiones[k].desde = ahora; }
+        s.conexiones[k].desde = s.conexiones[k].desde.min(ahora);
         let hace = ahora - s.conexiones[k].desde;
         if s.conexiones[k].a_medias {
             if hace > s.topes.plazo {

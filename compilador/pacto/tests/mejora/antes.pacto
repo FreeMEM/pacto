@@ -367,6 +367,138 @@ fn finales(f: mut Filas, i: U64) -> Text effects { alloc } {
     a + f" {f.una} {dos}"
 }
 
+/// El menor y el mayor de dos.
+const TOPE: I64 = 9;
+
+type Apunte {
+    salto: I64,
+    tope: I64,
+    son: List[I64],
+}
+
+fn el_doble(x: I64) -> I64 { x * 2 }
+
+fn dos_a_dos(x: I64, y: I64, n: ref Apunte) -> Text effects { alloc } {
+    let a = if x < y { x } else { y };
+    let b = if x < y { y } else { x };
+    let c = if x >= y { x } else { y };
+    let d = if x > 0xFF { 0xFF } else { x };
+    let e = if 0 > x { 0 } else { x };
+    let f = if x - y > 4 { 4 } else { x - y };
+    let g = if x < TOPE { x } else { TOPE };
+    let h = if TOPE < x { TOPE } else { x };
+    let i = if x < 0 { 0 } else if x > 9 { 9 } else { x };
+    let j = 2 * if n.salto > n.tope { n.tope } else { n.salto } + 1;
+    let k = if n.son[0] > n.son[1] { n.son[1] } else { n.son[0] };
+    let l = if -x > y { y } else { -x };
+    f"{a} {b} {c} {d} {e} {f} {g} {h} {i} {j} {k} {l} {if x < y { x } else { y }} ñ {if y > 3 { 3 } else { y }}"
+}
+
+// Estos se quedan como están.
+fn se_quedan(x: I64, y: I64, z: U8) -> Text effects { alloc } {
+    let a = if x < y { x } else { 3 };
+    let b = if el_doble(x) < y { el_doble(x) } else { y };
+    let c: I64 = if x < z { x } else { z };
+    let d = if x == y { x } else { y };
+    let e = if x < y { x + 1 } else { y };
+    let f = if x > y { // no
+        y
+    } else {
+        x
+    };
+    f"{a} {b} {c} {d} {e} {f}"
+}
+
+fn con_decimales(x: F64, y: F64) -> Text effects { alloc } {
+    let a = if x < y { x } else { y };
+    let b = if x > y { y } else { x };
+    let c = if x > 1.0 { 1.0 } else { x };
+    let d = if x < 1.0 { x } else { 1.0 };
+    let e = if x <= y { x } else { y };
+    let mut f = x;
+    if f < 0.0 { f = 0.0; }
+    if f > 1.0 { f = 1.0; }
+    f"{a} {b} {c} {d} {e} {f}"
+}
+
+fn con_topes(n: mut Apunte, x: I64) -> I64 {
+    if n.salto < 127 { n.salto = 127; }
+    if n.salto > 24576 { n.salto = 24576; }
+    let mut a = x * 3 - 1;
+    if a < 0 { a = 0; }
+    if a > n.tope { a = n.tope; }
+    let mut b = x;
+    if b < 0 { b = 0; }
+    b += 1;
+    if n.son[1] > b { n.son[1] = b; }
+    let mut c = x;
+    if c > c / 2 { c = c / 2; }
+    let mut d = 0;
+    if d < x { d = x; }
+    let mut e: I64 = x;
+    if e < 3 { e = 3; }
+    let mut f = if x > 3 { x + 1 } else { 2 };
+    if f > 7 { f = 7; }
+    if f > f - 1 { f = f - 1; }
+    let mut g = x;
+    // Un comentario.
+    if g > 7 { g = 7; }
+    a + b + c + d + e + f + g
+}
+
+fn entre_dos(x: I64, y: I64, t: I64) -> Text effects { alloc } {
+    let a = if x < 0 { 0 } else if x > 9 { 9 } else { x };
+    let b = if x > 9 { 9 } else { if x < 0 - 3 { 0 - 3 } else { x } };
+    let c = 15 * 256 + (if x > 31 { 31 } else { x });
+    let d = -(if x < 0 { 0 } else if x > 9 { 9 } else { x });
+    let e = (if x > y { y } else { x }).to_text() + (if (x & 3) > y { y } else { (x & 3) }).to_text();
+    let f = if x > 0x1F { 0x1F } else if x < -1_0 { -1_0 } else { x };
+    // El de abajo es mayor que el de arriba, o no se sabe.
+    let g = if x < 9 { 9 } else if x > 3 { 3 } else { x };
+    let h = if x < 0 { 0 } else if x > t { t } else { x };
+    let i = if x < y { y } else if x > 3 { 3 } else { x };
+    // No es el mismo.
+    let j = if x < 0 { 0 } else if y > 3 { 3 } else { y };
+    let k = if y > 5 { x } else if x < 0 { 0 } else if x > 9 { 9 } else { x };
+    f"{a} {b} {c} {d} {e} {f} {g} {h} {i} {j} {k}"
+}
+
+// Lo que va entre paréntesis también se mira.
+fn con_parentesis(x: I64, y: I64, l: ref List[I64]) -> Text effects { alloc } {
+    let a = if (x + y) * 2 < 3 { 3 } else { (x - y) * 2 };
+    let b = if (x + y) * 2 < 3 { 3 } else { (x + y) * 2 };
+    let c = if (x + y) < (3) { ((3)) } else { x + y };
+    let d = if x < 3 { 3 } else { if (y - 1) == 3 { 4 } else { (x) } };
+    let mut e = x;
+    if (x + y) > e { e = (x + y); }
+    let f = (l + l)[(l + l[1..]).len() - 1];
+    let g = (l + l)[(l + l).len() - 1];
+    f"{a} {b} {c} {d} {e} {f} {g}"
+}
+
+fn entre_dos_decimales(x: F64) -> Text effects { alloc } {
+    let a = if x < 0.0 { 0.0 } else if x > 1.0 { 1.0 } else { x };
+    let b = if x > 1.5 { 1.5 } else { if x < -1.5 { -1.5 } else { x } };
+    let c = if x < -0.0 { -0.0 } else if x > 0.5 { 0.5 } else { x };
+    let d = if x < 0.0 { 0.0 } else if x < 1.0 { x } else { 1.0 };
+    f"{a} {b} {c} {d}"
+}
+
+fn el_menor[T: Num](x: T, y: T) -> T { if x < y { x } else { y } }
+
+fn el_mayor(l: ref List[U64], desde: U64) -> Text effects { alloc } {
+    let mut m: U64 = 0;
+    for x in l { if x > m { m = x; } }
+    let mut n = desde;
+    for x in l { if x > n { n = x; } }
+    let mut o = desde;
+    for x in l {
+        if x > o { o = x; }
+        o += 1;
+    }
+    f"{m} {n} {o}"
+}
+
 fn main(k: Key[Console]) effects { console.print, alloc, fs.read } {
     let mut dos: List[U64] = [1, 9];
     let mut tres: U64 = 3;
@@ -395,4 +527,18 @@ fn main(k: Key[Console]) effects { console.print, alloc, fs.read } {
     k.print(guarda(ref b));
     let p = [Peso { nombre: "uno", peso: 3, vale: 3 }, Peso { nombre: "tres", peso: 40, vale: 7 }];
     k.print(f"{mas(ref p)} {mas_largo(ref p)} {mas_menos_uno(ref p)} {uno_mas(ref p)} {no_son(ref p)}");
+    let nan = 0.0 / 0.0;
+    for x in [-7, -3, 0, 2, 3, 6, 9, 50] {
+        for y in [-2, 0, 3, 7] {
+            let mut n = Apunte { salto: x * 5000, tope: y, son: [x, y] };
+            k.print(f"{dos_a_dos(x, y, ref n)} {se_quedan(x, y, 3)} {entre_dos(x, y, 3)} {entre_dos(x, y, -3)}");
+            k.print(con_parentesis(x, y, ref n.son));
+            k.print(f"{con_topes(mut n, x)} {n} {el_menor(x, y)} {el_menor(1.5, 2.5)}");
+        }
+    }
+    for x in [0.0, -0.0, 1.0, 0.5, -3.0, 7.0, nan] {
+        k.print(entre_dos_decimales(x));
+        for y in [0.0, -0.0, 1.0, 2.0, nan] { k.print(con_decimales(x, y)); }
+    }
+    k.print(el_mayor(ref [3, 9, 2], 5));
 }
