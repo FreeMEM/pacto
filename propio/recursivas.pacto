@@ -1,0 +1,88 @@
+module propio.recursivas level 1
+
+// Qué funciones acaban llamándose a sí mismas, solas o por medio de otras. Son las que cuentan para R0009: cualquier recursión
+// sin fin pasa por ellas, y las demás no se pueden anidar más veces de las que dice el propio programa. Es
+// compilador/comprobar/src/recursivas.rs.
+//
+// Cuentan también las que se llaman en la condición de un tipo, que se mira cada vez que algo llega a un sitio de ese tipo.
+
+/// Una llamada: quién llama, contando desde 1, y a quién. 0: la condición de un tipo.
+pub fn llamada(de: U32, a: U32) -> U64 {
+    let quien: U64 = de;
+    (quien << 32) | a
+}
+
+/// Por cada función, las que llama, o las que la llaman.
+type Grafo {
+    /// Las de `x` son `suyas[desde[x]..desde[x + 1]]`.
+    desde: List[U64],
+    suyas: List[U32],
+}
+
+fn grafo(llaman: ref List[U64], hay: U64, al_reves: Bool) -> Grafo effects { alloc } {
+    let mut desde: List[U64] = [0; hay + 2];
+    // Dos sitios más allá: al repartirlas, cada cuenta avanza hasta donde empiezan las de la siguiente.
+    for l in llaman { if l >> 32 != 0 { desde[lado(l, al_reves) + 2] += 1; } }
+    for x in 2..hay + 2 { desde[x] += desde[x - 1]; }
+    let mut suyas: List[U32] = [0; desde[hay + 1]];
+    for l in llaman {
+        if l >> 32 == 0 { continue; }
+        let x = lado(l, al_reves) + 1;
+        suyas[desde[x]] = lado(l, not al_reves);
+        desde[x] += 1;
+    }
+    Grafo { desde, suyas }
+}
+
+/// Quien llama, o a quien se llama.
+fn lado(l: U64, al_reves: Bool) -> U64 { if al_reves { l & 4294967295 } else { (l >> 32) - 1 } }
+
+/// Cuáles son, de `hay` funciones, con todas las llamadas del programa.
+pub fn recursivas(llaman: ref List[U64], hay: U64) -> List[Bool] effects { alloc } {
+    let mut da: List[Bool] = [false; hay];
+    for l in llaman { if l >> 32 == 0 or lado(l, false) == lado(l, true) { da[lado(l, true)] = true; } }
+    let salen = grafo(ref llaman, hay, false);
+    // En qué orden se acaba con cada una: detrás de todas las que llama, si no la llaman también ellas.
+    let mut orden: List[U64] = [];
+    let mut vistas: List[Bool] = [false; hay];
+    let mut van = salen.desde.copy();
+    for x in 0..hay {
+        if vistas[x] { continue; }
+        vistas[x] = true;
+        let mut pila = [x];
+        while not pila.is_empty() {
+            let u = pila[-1];
+            if van[u] == salen.desde[u + 1] {
+                orden.push(u);
+                pila.pop();
+                continue;
+            }
+            let v = salen.suyas[van[u]];
+            van[u] += 1;
+            if not vistas[v] {
+                vistas[v] = true;
+                pila.push(v);
+            }
+        }
+    }
+    // Y de la última a la primera, las que llegan a cada una sin haber salido ya: son las que también llama ella.
+    let vienen = grafo(ref llaman, hay, true);
+    let mut hechas: List[Bool] = [false; hay];
+    for x in orden reversed {
+        if hechas[x] { continue; }
+        hechas[x] = true;
+        let mut juntas = [x];
+        let mut k: U64 = 0;
+        while k < juntas.len() {
+            for j in vienen.desde[juntas[k]]..vienen.desde[juntas[k] + 1] {
+                let v = vienen.suyas[j];
+                if hechas[v] { continue; }
+                hechas[v] = true;
+                juntas.push(v);
+            }
+            k += 1;
+        }
+        if juntas.len() > 1 { for v in juntas { da[v] = true; } }
+    }
+    da
+}

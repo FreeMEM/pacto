@@ -6,7 +6,7 @@ use std::fmt;
 /// Cuántos elementos puede llevar un `Array`. Al cambiarlo, también en `propio/base.pacto` y `propio/constantes.pacto`.
 pub use pacto_sintaxis::TOPE_DE_ARRAY;
 
-/// Cuántas llamadas anidadas caben antes de parar con R0009.
+/// Cuántas llamadas anidadas caben antes de parar con R0009, de funciones que acaban llamándose a sí mismas (`recursivas`).
 pub const LLAMADAS: usize = 10_000;
 
 /// Las que caben en WASM, donde la pila la pone quien lo ejecuta y no se puede agrandar (en node y en los navegadores, en

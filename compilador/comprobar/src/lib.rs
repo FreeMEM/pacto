@@ -9,6 +9,7 @@ pub mod modelo;
 mod par;
 mod patrones;
 mod propiedad;
+mod recursivas;
 mod sin_fin;
 mod sobra;
 pub mod tipado;

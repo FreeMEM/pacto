@@ -1,0 +1,41 @@
+module recursivas
+
+// Solo cuentan para R0009 las funciones que acaban llamándose a sí mismas, solas o por medio de otras.
+
+fn suma(n: U64) -> U64
+    requires buena(n) "no es enorme"
+{
+    if n == 0 { 0 } else { n + suma(n - 1) }
+}
+
+fn buena(n: U64) -> Bool { n < 100000 }
+
+fn ida(n: U64) -> U64 { if n == 0 { 0 } else { vuelta(n - 1) + 1 } }
+
+fn vuelta(n: U64) -> U64 { if n == 0 { 0 } else { ida(n - 1) + 1 } }
+
+fn doble(n: U64) -> U64 { ida(n) * 2 }
+
+fn baja[T: Copy](x: T, n: U64) -> U64 { if n == 0 { 0 } else { sigue(x, n - 1) + 1 } }
+
+fn sigue[T: Copy](x: T, n: U64) -> U64 { baja(x, n) }
+
+/// La que se llama a sí misma desde su condición.
+fn mira(n: U64) -> U64
+    requires n == 0 or mira(n - 1) < n "va subiendo"
+{
+    n
+}
+
+fn par(n: U64) -> Bool { if n < 2 { n == 0 } else { par(n - 2) } }
+
+type Par = U64 where par(value)
+
+fn main(c: Key[Console]) effects { console.print, alloc } {
+    // Caben 10.000, sin contar 'main' ni 'doble'.
+    c.print(f"{suma(9999)} {ida(9999)} {doble(9999)} {mira(9999)}");
+    c.print(f"{baja(true, 4999)} {baja(3, 4999)}");
+    let p: Par = 19998;
+    c.print(f"{p}");
+    c.print(f"{doble(10000)}");
+}

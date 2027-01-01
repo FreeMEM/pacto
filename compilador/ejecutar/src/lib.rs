@@ -12,7 +12,7 @@ use pacto_sintaxis::ast::*;
 use pacto_sintaxis::{fmt_expr, py, Diag, Pos};
 use serde_json::{json, Map, Value};
 use std::cell::RefCell;
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::io::{BufRead, Write};
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
@@ -98,6 +98,10 @@ pub struct Interprete<'p> {
     pub eventos: Vec<Value>,
     max_events: usize,
     max_depth: usize,
+    /// Las funciones que cuentan para `max_depth` (`TPrograma::recursivas`), y cuántas llamadas suyas hay sin acabar. Sin tipos no
+    /// se sabe cuáles son, y cuentan todas.
+    recursivas: Option<HashSet<String>>,
+    anidadas: usize,
     /// Dónde empezaba la pila (ver `PILA`).
     desde: usize,
     /// Expresiones que se están evaluando unas dentro de otras (solo cuenta en WASM; ver `eval`).
@@ -184,6 +188,8 @@ impl<'p> Interprete<'p> {
             red: red::EnMarcha::nueva(),
             max_events: 3000,
             max_depth: if cfg!(target_family = "wasm") { LLAMADAS_EN_WASM } else { LLAMADAS },
+            recursivas: tipos.map(|t| t.recursivas.clone()),
+            anidadas: 0,
             desde: 0,
             niveles: 0,
             limite,
@@ -341,8 +347,9 @@ impl<'p> Interprete<'p> {
     fn call(&mut self, f: &'p Funcion, cells: Vec<Lugar>, faltan: &[(usize, String)], pos: Pos) -> R<Valor> {
         self.plazo(pos)?;
         let caller = self.fn_stack.last().cloned();
-        if self.fn_stack.len() >= self.max_depth {
-            let n = self.fn_stack.len();
+        let cuenta = self.recursivas.as_ref().is_none_or(|r| r.contains(&f.nombre));
+        if cuenta && self.anidadas >= self.max_depth {
+            let n = self.anidadas;
             return Err(self.trap("R0009", "recursion_profunda",
                                  format!("'{}' va por {n} llamadas anidadas, el máximo; mira el caso que corta la recursión", f.nombre), pos));
         }
@@ -362,6 +369,7 @@ impl<'p> Interprete<'p> {
         let c = self.copias.get(n).cloned();
         self.copia.push(c);
         self.fn_stack.push(f.nombre.clone());
+        self.anidadas += cuenta as usize;
         let mut env = vec![Marco::default()];
         // `N: Size` (F8): el largo del Array que lo lleva.
         for n in &f.tamanos {
@@ -418,6 +426,7 @@ impl<'p> Interprete<'p> {
             }
         }
         self.fn_stack.pop();
+        self.anidadas -= cuenta as usize;
         self.copia.pop();
         let l = self.label(&v);
         self.emit("retorno", vec![("fn", json!(f.nombre)), ("valor", json!(l))]);
