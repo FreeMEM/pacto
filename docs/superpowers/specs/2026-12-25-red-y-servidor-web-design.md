@@ -142,7 +142,7 @@ fn main(red: Key[Listen], reloj: Key[Clock]) -> Result[(), NetError] effects { n
 | --- | --- | --- |
 | F9.1 (hecha) | `Key[Listen]` en los dos compiladores | Un servidor de eco aguanta 1.000 conexiones a la vez, y otro que no lee no le hace gastar más memoria |
 | F9.2 (hecha) | `bibliotecas/http.pacto` | Contesta bien a `curl` y a peticiones rotas, partidas por cualquier byte y al azar |
-| F9.3 | `ejemplos/web.pacto` y su medida en `bancos/` | Sirve una carpeta y una lista de notas en JSON, y se sabe cuánto da frente a uno igual en C |
+| F9.3 (hecha) | `ejemplos/web.pacto` y su medida en `bancos/` | Sirve una carpeta y una lista de notas en JSON, y se sabe cuánto da frente a uno igual en C |
 
 Cada fase, en su rama y con su PR.
 

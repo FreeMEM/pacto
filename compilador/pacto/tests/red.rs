@@ -6,7 +6,7 @@
 mod puerta;
 
 use puerta::libre;
-use std::io::{Read, Write};
+use std::io::{BufRead, BufReader, Read, Write};
 use std::net::{Shutdown, TcpStream};
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Output, Stdio};
@@ -269,6 +269,40 @@ fn con_curl(p: u16, gordo: &[u8], pasa_del_tope: bool) {
     assert_eq!(da(&["--path-as-is", &format!("{sitio}/../secreto")], b""), "esa ruta no vale\n".as_bytes());
     // Una cabecera con lo que manda el cliente dentro no puede colar otra.
     assert_eq!(da(&[&format!("{sitio}/malo?a%0d%0aSet-Cookie:%20x")], b""), b"500 Internal Server Error\n");
+}
+
+/// `ejemplos/web.pacto`: los ficheros de su carpeta y no los de fuera, y las notas. Dice dónde está antes de que le pidan nada.
+#[test]
+fn ejemplo_web() {
+    let bin = Path::new(env!("CARGO_TARGET_TMPDIR")).join("ejemplo-web");
+    let o = pacto(&["build", "ejemplos/web.pacto", "-o", bin.to_str().unwrap()]).env("PACTO_CLANG", "-fsanitize=address -g").output().unwrap();
+    assert!(o.status.success(), "{}", String::from_utf8_lossy(&o.stderr));
+    for mut c in [pacto(&["run", "ejemplos/web.pacto"]), compilado(&bin)] {
+        let p = libre();
+        let mut h = c.args(["--allow", &format!("Listen={p}"), "--", &p.to_string(), "ejemplos/web"]).stdout(Stdio::piped()).stderr(Stdio::piped()).spawn().unwrap();
+        let mut dice = String::new();
+        BufReader::new(h.stdout.as_mut().unwrap()).read_line(&mut dice).unwrap();
+        assert_eq!(dice, format!("http://localhost:{p}/\n"));
+        let mut s = conecta(p);
+        let mut manda = |t: String| {
+            s.write_all(t.as_bytes()).unwrap();
+            let (cabeza, cuerpo) = respuesta(&mut s);
+            (cabeza[9..12].to_string(), String::from_utf8(cuerpo).unwrap())
+        };
+        assert_eq!(manda(pide("/")), ("200".into(), std::fs::read_to_string(repo().join("ejemplos/web/index.html")).unwrap()));
+        assert_eq!(manda(pide("/notas.js")).0, "200");
+        for r in ["/nada", "/../web.pacto", "/%2e%2e/web.pacto", "/.git", "//etc/passwd", "/estilo.css/"] {
+            assert_eq!(manda(pide(r)).0, "404", "{r}");
+        }
+        let nota = |t: &str| format!("POST /notas HTTP/1.1\r\nHost: a\r\nContent-Length: {}\r\n\r\n{t}", t.len());
+        assert_eq!(manda(pide("/notas")).1, "[]");
+        assert_eq!(manda(nota(" pan \"blanco\" y café ")).0, "201");
+        assert_eq!(manda(nota("  ")).0, "400");
+        assert_eq!(manda(pide("/notas")).1, "[\n \"pan \\\"blanco\\\" y café\"\n]");
+        assert_eq!(manda("DELETE /notas HTTP/1.1\r\nHost: a\r\n\r\n".into()).0, "405");
+        h.kill().unwrap();
+        h.wait().unwrap();
+    }
 }
 
 /// Cada petición de `oro/http/partes.pacto` da lo mismo partida por cualquier sitio, y 20.000 estropeadas al azar.

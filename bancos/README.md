@@ -23,3 +23,6 @@ bancos/medir.sh [N]    # compila todo, comprueba que las cuatro versiones dan lo
 ```
 
 `medir.sh` necesita `clang`, `rustc` y `cargo`. Los binarios quedan en `bancos/bin/` (fuera de git).
+
+`bancos/web.sh` mide aparte el servidor web de ejemplo, `ejemplos/web.pacto`, contra uno igual en C (`web/web.c`), con un
+programa que le pide lo mismo sin parar (`web/carga.c`), y escribe `web/RESULTADOS.md`. Hace falta `curl`.

@@ -505,6 +505,8 @@ pub unsafe extern "C" fn pacto_run(k: i32, cual: *const Texto, args: *const List
     }
     let l = unsafe { &*args };
     let args: Vec<String> = (0..l.len as usize).map(|i| unsafe { (*(l.ptr as *const Texto).add(i)).como_str() }.to_string()).collect();
+    // Puede tardar: lo escrito hasta aquí sale antes.
+    trampa::vacia();
     let entrada = unsafe { entrada.as_ref() }.map(|t| unsafe { t.como_str() });
     let raiz = RAIZ.get().cloned().unwrap_or_else(|| ".".into());
     let raiz = std::fs::canonicalize(&raiz).unwrap_or(raiz);
@@ -594,6 +596,8 @@ pub extern "C" fn pacto_close(con: u64) {
 /// `out` es válido para escribir.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn pacto_wait(ms: u64, out: *mut Lista) {
+    // Un servidor no acaba nunca: lo que ha escrito tiene que salir ya.
+    trampa::vacia();
     let v = en_red(|r| r.espera(ms));
     if v.is_empty() {
         return unsafe { out.write(Lista::VACIA) };

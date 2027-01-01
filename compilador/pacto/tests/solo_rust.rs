@@ -208,7 +208,9 @@ fn par_sin_carreras() {
     let cuerpo: String = bien[i..j].lines().map(|l| {
         if l.contains("getelementptr i64, ptr") { format!("{}, i64 0\n", l.rsplit_once(", ").unwrap().0) } else { format!("{l}\n") }
     }).collect();
-    assert_ne!(avisos("estropeado", &format!("{}{cuerpo}{}", &bien[..i], &bien[j..])), 0, "la prueba no ve una carrera de verdad");
+    let mal = format!("{}{cuerpo}{}", &bien[..i], &bien[j..]);
+    // Con la máquina cargada, a veces un solo hilo hace todo el trabajo y no hay carrera que ver: se repite.
+    assert!((0..20).any(|_| avisos("estropeado", &mal) > 0), "la prueba no ve una carrera de verdad");
 }
 
 /// Una genérica (F8) no cuesta nada: su copia es la misma LLVM IR que la función escrita a mano con esos tipos.

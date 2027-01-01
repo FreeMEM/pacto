@@ -1,0 +1,114 @@
+// Un servidor web pequeño: los ficheros de una carpeta y una lista de notas, que se pierde al cerrarlo.
+//
+//     pacto run ejemplos/web.pacto --allow Listen=8080 -- 8080 ejemplos/web
+//
+// y en el navegador, http://localhost:8080/. Solo se llega desde esta máquina.
+module ejemplos.web
+
+use bibliotecas.http
+use bibliotecas.http.{Cabecera, Peticion, Respuesta}
+use propio.json
+
+/// Qué es un fichero, por cómo acaba su nombre. Si no se sabe, bytes: el navegador lo descarga.
+fn tipo(nombre: ref Text) -> Text effects { alloc } {
+    let mut acaba = "";
+    for x in nombre.split(".") { acaba = x.copy(); }
+    match acaba {
+        "html" => "text/html; charset=utf-8",
+        "css" => "text/css; charset=utf-8",
+        "js" => "text/javascript; charset=utf-8",
+        "txt" => "text/plain; charset=utf-8",
+        "json" => "application/json",
+        "svg" => "image/svg+xml",
+        "png" => "image/png",
+        "jpg" => "image/jpeg",
+        _ => "application/octet-stream",
+    }
+}
+
+fn no_esta() -> Respuesta effects { alloc } { http.texto(404, "aquí no hay nada\n") }
+
+fn solo(metodos: Text) -> Respuesta effects { alloc } {
+    let mut r = http.texto(405, "eso no se puede hacer aquí\n");
+    r.cabeceras.push(Cabecera { nombre: "Allow", valor: metodos });
+    r
+}
+
+/// Un fichero de la carpeta. Los que empiezan por un punto no se enseñan.
+fn fichero(web: ref Key[FsRead], p: ref Peticion) -> Respuesta effects { fs.read, alloc } {
+    if p.metodo != "GET" and p.metodo != "HEAD" { return solo("GET, HEAD"); }
+    let Some(partes) = http.trozos(ref p.ruta) else { return no_esta(); };
+    let mut ruta = "";
+    for x in partes {
+        if x.starts_with(".") { return no_esta(); }
+        if ruta != "" { ruta += "/"; }
+        // Lo que acaba en `/` es una carpeta.
+        ruta += if x == "" { "index.html" } else { x };
+    }
+    match web.read_bytes(ruta) { Ok(bytes) => http.respuesta(200, tipo(ref ruta), bytes), Err(_) => no_esta() }
+}
+
+/// Apunta una nota: el cuerpo de la petición es su texto.
+fn apunta(notas: mut List[Text], p: ref Peticion) -> Respuesta effects { alloc } {
+    let Some(t) = p.cuerpo.copy().utf8() else { return http.texto(400, "una nota es un texto\n"); };
+    let t = t.trim().copy();
+    if t == "" or t.len() > 500 { return http.texto(400, "una nota tiene de 1 a 500 letras\n"); }
+    if notas.len() >= 1000 { return http.texto(409, "no caben más notas\n"); }
+    notas.push(t);
+    http.texto(201, "apuntada\n")
+}
+
+/// Todas las notas, en JSON.
+fn ensena(notas: ref List[Text], p: ref Peticion) -> Respuesta effects { alloc } {
+    if p.metodo != "GET" and p.metodo != "HEAD" { return solo("GET, HEAD, POST"); }
+    let mut j = json.nuevo(1);
+    json.abre(mut j, "", "[");
+    for x in notas {
+        let suya = json.cadena(ref x);
+        json.tal_cual(mut j, "", ref suya);
+    }
+    json.cierra(mut j, "]");
+    http.respuesta(200, "application/json", j.da.bytes())
+}
+
+fn es_de_notas(p: ref Peticion) -> Bool { p.ruta == "/notas" }
+
+fn main(
+    args: List[Text],
+    red: Key[Listen],
+    disco: Key[FsRead],
+    reloj: Key[Clock],
+    c: Key[Console],
+) -> Result[(), NetError] effects { net.listen, fs.read, clock.read, console.print, alloc, par } {
+    if args.len() != 2 {
+        c.print_error("faltan la puerta y la carpeta: 8080 ejemplos/web");
+        return Ok(());
+    }
+    let puerta = args[0].parse_int().unwrap_or(0);
+    let web = disco.restrict(args[1]);
+    red.listen(puerta)?;
+    c.print(f"http://localhost:{puerta}/");
+    let mut s = http.servidor();
+    let mut notas: List[Text] = [];
+    while true {
+        let mut lote = http.llega(mut s, red.wait(1000), reloj.now_ms());
+        // Lo que lee del disco o cambia las notas, en orden; lo que solo mira, a la vez.
+        for i in 0..lote.len() {
+            if not es_de_notas(ref lote[i].peticion) {
+                lote[i].respuesta = fichero(ref web, ref lote[i].peticion);
+            } else if lote[i].peticion.metodo == "POST" {
+                lote[i].respuesta = apunta(mut notas, ref lote[i].peticion);
+            }
+        }
+        par for i in 0..lote.len() with mut lote {
+            if es_de_notas(ref lote[i].peticion) and lote[i].peticion.metodo != "POST" {
+                lote[i].respuesta = ensena(ref notas, ref lote[i].peticion);
+            }
+        }
+        for x in http.salen(mut s, ref lote) {
+            let _ido = red.send(x.con, x.bytes);
+            if x.cierra { red.close(x.con); }
+        }
+    }
+    Ok(())
+}
