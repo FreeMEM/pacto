@@ -252,6 +252,8 @@ type Traductor {
     vivas: List[Liga],
     /// Los `old(…)` de la función, con su hueco.
     viejos: List[Liga],
+    /// Las constantes que son una tabla y ya se han hecho, con su sitio entre `da.constantes`.
+    tablas: List[Liga],
     huecos: U32,
     tope: U32,
     bucles: List[Abierto],
@@ -727,7 +729,7 @@ fn lee(r: mut Traductor, n: U32) -> List[U32] effects { alloc } {
     let suyos = trozos(mut r, n);
     let se_vigila = hay_vigilados(ref r, ref suyos);
     let mut indices: List[U32] = [];
-    expresion(mut r, suyos[0]);
+    mirando(mut r, suyos[0]);
     for x in suyos {
         if x == suyos[0] { continue; }
         let f = ficha(ref r.t.c, x);
@@ -1075,7 +1077,11 @@ fn llamada(r: mut Traductor, n: U32) effects { alloc } {
         }
         // `f(Poco(12))`: lo que se mira es el 12, para `Poco` ya y para `f`, cuando ya se está dentro.
         let x = lo_construido(mut r, x);
-        calcula(mut r, x);
+        if r.t.c.l.arbol.nodos[a].dato == analizador.modo_ref() and forma(ref r.t.c, x) == Forma.Cte {
+            mirando(mut r, x);
+        } else {
+            calcula(mut r, x);
+        }
         let mut c = dice(ref r.datos.cambios, ref r.datos, ficha(ref r.t.c, x));
         while c != 0 {
             let Cambio { a, ficha: g, sigue } = r.datos.van[c - 1].copy();
@@ -1157,7 +1163,7 @@ fn metodo(r: mut Traductor, n: U32) effects { alloc } {
         return;
     }
     let mut indices: List[U32] = [];
-    if es_trozo(mut r, de) { indices = lee(mut r, de); } else { expresion(mut r, de); }
+    if es_trozo(mut r, de) { indices = lee(mut r, de); } else { mirando(mut r, de); }
     let hay = cuantos(ref r.t.c, n) - 1;
     for k in 0..hay { expresion(mut r, argumento(ref r, n, k)); }
     let mut cual = ninguno();
@@ -1307,23 +1313,52 @@ fn cambia(r: mut Traductor, n: U32) effects { alloc } {
     }
 }
 
-/// Lo que vale una constante. Su número ya es de su tipo.
+/// Lo que vale algo que solo se va a mirar: una tabla constante es siempre la misma, sin copiarla.
+fn mirando(r: mut Traductor, n: U32) effects { alloc } {
+    if forma(ref r.t.c, n) == Forma.Cte { cte(mut r, n, ficha(ref r.t.c, n)); } else { expresion(mut r, n); }
+}
+
+/// Lo que vale una constante. Una tabla se hace una vez.
 fn cte(r: mut Traductor, n: U32, f: U32) effects { alloc } {
-    let mut x = hijo(ref r.t.c, n, 1);
+    let mut tipo = hijo(ref r.t.c, n, 0);
+    let suyo = hijo(ref r.t.c, n, 1);
+    if forma(ref r.t.c, suyo) != Forma.Elementos {
+        let de_32 = escribe_ficha(ref r, tipo) == "F32";
+        let v = numero_de(mut r, suyo, de_32);
+        constante(mut r, v, f);
+        return;
+    }
+    let x = base.nombre_de(mut r.t.c, n);
+    let mut ya = ninguno();
+    for t in r.tablas { if t.nombre == x { ya = t.hueco; } }
+    if ya != ninguno() {
+        pon(mut r, Haz.Constante, ya, 0, f);
+        return;
+    }
+    tipo = hijo(ref r.t.c, tipo, 0);
+    let de_32 = escribe_ficha(ref r, tipo) == "F32";
+    let mut suyos: List[Valor] = [];
+    for k in 0..cuantos(ref r.t.c, suyo) { suyos.push(numero_de(mut r, hijo(ref r.t.c, suyo, k), de_32)); }
+    let v = valores.de_lista(mut r.m, suyos);
+    constante(mut r, v, f);
+    r.tablas.push(Liga { nombre: x, hueco: r.da.constantes.len() - 1 });
+}
+
+/// Un número, un Bool o un Text de una constante. Ya es de su tipo.
+fn numero_de(r: mut Traductor, n: U32, de_32: Bool) -> Valor effects { alloc } {
+    let mut x = n;
     let menos = forma(ref r.t.c, x) == Forma.Unario;
     if menos { x = hijo(ref r.t.c, x, 0); }
     let como = r.t.c.l.fichas[ficha(ref r.t.c, x)].texto.copy();
-    let v = match forma(ref r.t.c, x) {
+    match forma(ref r.t.c, x) {
         Forma.Entero => { valores.de_entero(ref enteros.entero(menos, numero(ref como))) },
         Forma.Decimal => {
             let suyo = decimal.en_f64(ref como);
-            let tipo = r.t.c.l.fichas[ficha(ref r.t.c, hijo(ref r.t.c, n, 0))].texto == "F32";
-            valores.decimal(if menos { -suyo } else { suyo }, tipo)
+            valores.decimal(if menos { -suyo } else { suyo }, de_32)
         },
         Forma.Texto => valores.de_texto(mut r.m, como),
         _ => valores.logico(como != "false"),
-    };
-    constante(mut r, v, f);
+    }
 }
 
 fn calcula(r: mut Traductor, n: U32) effects { alloc } {
@@ -1353,7 +1388,10 @@ fn calcula(r: mut Traductor, n: U32) effects { alloc } {
             constante(mut r, valores.logico(si), f);
         },
         Forma.Unidad => unidad(mut r),
-        Forma.Cte => cte(mut r, n, f),
+        Forma.Cte => {
+            cte(mut r, n, f);
+            if forma(ref r.t.c, hijo(ref r.t.c, n, 1)) == Forma.Elementos { pon(mut r, Haz.Copia, 0, 0, 0); }
+        },
         Forma.Variable => {
             let x = base.nombre_de(mut r.t.c, n);
             let suya = if x == r.m.nada { None } else { busca(ref r, x) };
@@ -1600,6 +1638,7 @@ pub fn traduce(t: Tipador, contratos: Bool, cuales: ref List[Text]) -> Traducido
         datos: sin_datos(),
         vivas: [],
         viejos: [],
+        tablas: [],
         huecos: 0,
         tope: 0,
         bucles: [],
@@ -1629,6 +1668,7 @@ pub fn traduce(t: Tipador, contratos: Bool, cuales: ref List[Text]) -> Traducido
         datos: _,
         vivas: _,
         viejos: _,
+        tablas: _,
         huecos: _,
         tope: _,
         bucles: _,

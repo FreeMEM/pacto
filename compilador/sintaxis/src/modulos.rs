@@ -466,8 +466,12 @@ impl Resolver<'_> {
                 }
                 Stmt::Assign { destino, valor, .. } => {
                     self.expr(destino);
-                    if let ExprK::Cte { nombre, .. } = &destino.k {
-                        self.errores.push(Diag::nuevo("E0401", "asignacion_inmutable", format!("'{nombre}' es una constante: no cambia nunca"), destino.pos));
+                    let mut de = &*destino;
+                    while let ExprK::Index { base, .. } = &de.k {
+                        de = base;
+                    }
+                    if let ExprK::Cte { nombre, .. } = &de.k {
+                        self.errores.push(Diag::nuevo("E0401", "asignacion_inmutable", format!("'{nombre}' es una constante: no cambia nunca"), de.pos));
                     }
                     self.expr(valor);
                 }
@@ -497,8 +501,8 @@ impl Resolver<'_> {
                     && let Some(c) = self.constante_en_patron(enumeracion.as_deref(), nombre, p.pos)
                 {
                     match c.literal() {
-                        Some(l) => p.k = PatronK::Lit(l),
-                        None => self.errores.push(Diag::nuevo("E0713", "valor_de_constante", format!("'{nombre}' lleva decimales: no vale como caso de un match"), p.pos)),
+                        Ok(l) => p.k = PatronK::Lit(l),
+                        Err(que) => self.errores.push(Diag::nuevo("E0713", "valor_de_constante", format!("'{nombre}' {que}: no vale como caso de un match"), p.pos)),
                     }
                     return;
                 }

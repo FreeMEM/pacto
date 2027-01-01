@@ -1,0 +1,51 @@
+module tablas level 1
+
+// Un Array también puede ser constante: el programa lleva una sola copia, y usarla no la copia.
+
+use util.notas
+use util.notas.{PASOS}
+
+const TAPA: U64 = PASOS_POR_VUELTA - 1;
+const PASOS_POR_VUELTA: U64 = 4;
+const OTROS: Array[I32, PASOS_POR_VUELTA] = PASOS;
+const FINOS: Array[F32, 3] = [0.1, 1, -2.5];
+const ANCHOS: Array[F64, 2] = [1 / 3.0, -0.0];
+const CUALES: Array[Bool, 2] = [true, false];
+const GRANDES: Array[U64, 2] = [18446744073709551615, TAPA];
+
+type Voz {
+    pasos: Array[I32, 4],
+    cual: U8,
+}
+
+fn paso(k: U64) -> I32 { PASOS[k & TAPA] }
+
+fn suma(l: ref Array[I32, 4]) -> I32 {
+    let mut s: I32 = 0;
+    for x in l { s += x; }
+    s
+}
+
+fn vuelve[N: Size](l: ref Array[U16, N], k: U64) -> U16 { l[k % N] }
+
+fn recien_hecho() -> Array[U16, 3] { [7, 8, 9] }
+
+fn elige(primero: Bool) -> Array[I32, 4] { if primero { PASOS } else { OTROS } }
+
+fn main(out: Key[Console]) effects { console.print, alloc } {
+    let mut s: I64 = 0;
+    for i in 0..40 { s += paso(i) * i; }
+    out.print(s);
+    for i, x in PASOS { out.print(f"{i} {x}"); }
+    out.print(f"{suma(ref PASOS)} {PASOS.len()} {notas.PERIODOS[2]} {notas.PERIODOS[notas.PERIODOS.len() - 1]}");
+    out.print(f"{vuelve(ref notas.PERIODOS, 13)} {vuelve(ref recien_hecho(), 5)}");
+    let mut suya = PASOS;
+    suya[0] = 99;
+    out.print(f"{suya[0]} {PASOS[0]} {suma(ref suya)} {suma(ref elige(true))}");
+    let voz = Voz { pasos: OTROS, cual: 3 };
+    out.print(voz.pasos[1] + voz.cual);
+    out.print(f"{FINOS[0]} {FINOS[1]} {FINOS[2]} {ANCHOS[0]} {ANCHOS[1]} {CUALES[1]} {GRANDES[0]} {GRANDES[1]}");
+    out.print((PASOS[1..3] + PASOS[0..1]).len());
+    let k = notas.NOTAS;
+    out.print(notas.PERIODOS[k]);
+}

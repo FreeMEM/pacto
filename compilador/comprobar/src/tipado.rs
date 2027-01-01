@@ -1066,7 +1066,9 @@ impl<'p> Tipador<'p> {
         let pide = self.base(pide);
         let trozo = matches!(e.k, ExprK::Field { .. } | ExprK::Index { .. });
         let x = self.expr(e, if pide == TN::Desconocido { None } else { Some(&pide) }, !trozo, false);
-        if !pide.tiene_desconocido() && self.base(&x.ty) != pide {
+        // El tamaño que no se sabe, el de `[N: Size]`, lo dice lo que se presta.
+        let sin_cerrar = pide.tiene_desconocido() || matches!(pide, TN::Array(_, 0));
+        if !sin_cerrar && self.base(&x.ty) != pide {
             return self.coercer(x, &pide, e.pos);
         }
         // `Poco(p)` con un `p` que ya es `Poco` es `p`: su copia, no ella.

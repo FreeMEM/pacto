@@ -3,6 +3,7 @@
 pub mod analizar;
 pub mod ast;
 mod constantes;
+pub use constantes::TOPE_DE_ARRAY;
 pub mod formato;
 pub mod lexico;
 pub mod modulos;

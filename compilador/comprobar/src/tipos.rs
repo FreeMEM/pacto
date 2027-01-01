@@ -3,8 +3,8 @@
 use pacto_sintaxis::ast::Tipo;
 use std::fmt;
 
-/// Cuántos elementos puede llevar un `Array`. Al cambiarlo, también en `propio/base.pacto`.
-pub const TOPE_DE_ARRAY: u64 = 65536;
+/// Cuántos elementos puede llevar un `Array`. Al cambiarlo, también en `propio/base.pacto` y `propio/constantes.pacto`.
+pub use pacto_sintaxis::TOPE_DE_ARRAY;
 
 /// Cuántas llamadas anidadas caben antes de parar con R0009.
 pub const LLAMADAS: usize = 10_000;

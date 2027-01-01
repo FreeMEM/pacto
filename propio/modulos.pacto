@@ -465,7 +465,7 @@ fn es_constante(r: mut Resuelve, como: ref Text) -> U32 effects { alloc } {
 fn quiza_constante(r: mut Resuelve, n: U32) effects { alloc } {
     let como = r.p.l.fichas[ficha(ref r, n)].texto.copy();
     let k = es_constante(mut r, ref como);
-    if k != 0 { constantes.pon_valor(mut r.p.l, ref r.cte, k, n); }
+    if k != 0 { constantes.pon_valor(mut r.p.l, mut r.cte, k, n); }
 }
 
 /// Un `RELOJ()`, si `como` es el nombre completo de una constante.
@@ -658,9 +658,9 @@ fn patron(r: mut Resuelve, n: U32) effects { alloc } {
     if forma(ref r, n) == Forma.PatronVariante {
         let k = constante_en_patron(mut r, n);
         if k != 0 {
-            if not constantes.pon_patron(mut r.p.l, ref r.cte, k, n) {
+            if let Some(que) = constantes.pon_patron(mut r.p.l, ref r.cte, k, n) {
                 let como = r.p.l.fichas[f + (r.p.l.arbol.nodos[n].dato - 1) * 2].texto.copy();
-                mal(mut r, "E0713", f"'{como}' lleva decimales: no vale como caso de un match", f, []);
+                mal(mut r, "E0713", f"'{como}' {que}: no vale como caso de un match", f, []);
             }
             return;
         }
@@ -724,7 +724,8 @@ fn expresion(r: mut Resuelve, n: U32) effects { alloc } {
         },
         Forma.Asigna => {
             hijos(mut r, n, 0);
-            let destino = hijo(ref r, n, 0);
+            let mut destino = hijo(ref r, n, 0);
+            while forma(ref r, destino) == Forma.Indice { destino = hijo(ref r, destino, 0); }
             if forma(ref r, destino) == Forma.Cte {
                 let g = ficha(ref r, destino);
                 let como = r.p.l.fichas[g].texto.copy();
@@ -890,6 +891,7 @@ fn junta(p: Programa) -> Programa effects { alloc } {
         let Queja { modulo, ficha: f, codigo, mensaje, arreglos } = q.copy();
         pon_error(mut r.p, modulo, f, codigo, mensaje, arreglos);
     }
+    constantes.pon_tamanos(mut r.p.l, ref r.cte);
     r.calculadas = true;
     for k in 0..r.p.modulos.len() {
         r.cual = k;
