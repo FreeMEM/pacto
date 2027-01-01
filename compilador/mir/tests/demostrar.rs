@@ -299,3 +299,64 @@ fn tras_un_bucle_se_sigue_sabiendo() {
     let (m, _) = tras("module t\nfn f(l: ref List[U8], n: U64) -> U64 {\n    let mut hay: U64 = 0;\n    for i in 0..n { for x in l { if x == 3 { hay = i; } } }\n    let a = if n > 5 { hay % 7 } else { hay % 9 };\n    a + 1\n}\nfn main() {}\n");
     assert!(!funcion(&m, "f").contains("check desborde"), "{m}");
 }
+
+/// Lo que se comprueba en `f`, con `l` de 8 elementos y `k` desde 0.
+fn en_ocho(cuerpo: &str) -> Vec<String> {
+    let (_, inf) = tras(&format!(
+        "module t\nfn g(x: U64) -> Bool {{ x % 2 == 0 }}\nfn f(l: ref Array[U64, 8], x: U64, n: U64) -> U64 {{\n    let mut k: U64 = 0;\n    {cuerpo}\n}}\nfn main() {{}}\n"
+    ));
+    inf.quedan.into_iter().filter(|q| q.funcion == "f" && q.tipo != "recursion").map(|q| format!("{}:{}", q.tipo, q.pos.columna)).collect()
+}
+
+/// Se sabe hasta dónde llega lo que cambia un `while`, dentro y al salir, aunque se salga de él por otro sitio.
+#[test]
+fn un_while_no_pasa_de_su_tope() {
+    for cuerpo in [
+        "while k < 7 and l[k] < x { k += 1; } l[k]",
+        "while k < 7 { if l[k] > x { return k; } k += 1; } l[k]",
+        "while k < 7 { if l[k] > x { break; } k += 1; } l[k]",
+        "while k < 7 { if x > 3 { k += 1; continue; } k += 1; } l[k]",
+        "while k + 1 < 8 { k += 1; } l[k]",
+        "k = 7; while k > 0 and l[k] > x { k -= 1; } l[k]",
+        // Un bucle dentro de otro no cambia lo del de fuera.
+        "while k < 8 { let mut j = k; while j < 8 { if l[j] > x { break; } j += 1; } k += 1; } k",
+        "for _i in 0..n { let mut j: U64 = 0; while j < 8 and l[j] != x { j += 1; } if j < 8 { k = l[j]; } } k",
+        // Lo que solo toma valores de otra variable no pasa de lo que vale ella.
+        "for i in 0..8 { if l[i] < x { k = i; } } l[k]",
+        "for i in 0..n { k = (k + 1) % 8; if l[k] == i { return k; } } l[k]",
+        "for i in 0..n { k += 1; if k >= 8 { k = 0; } if l[k] == i { return k; } } l[k]",
+    ] {
+        assert_eq!(en_ocho(cuerpo), Vec::<String>::new(), "{cuerpo}");
+    }
+    // Uno más, y ya puede fallar.
+    for (cuerpo, donde) in [
+        ("while k < 8 { k += 1; } l[k]", "indice:30"),
+        ("while k < 7 { if l[k] > x { break; } k += 1; } l[k + 1]", "indice:53"),
+        ("while k <= 7 { if x > 3 { break; } k += 1; } l[k]", "indice:51"),
+        ("while k < 8 { k += 1; if x > 3 { break; } } l[k]", "indice:50"),
+        ("while k < 7 { k += 2; } l[k]", "indice:30"),
+        ("for i in 0..9 { if g(i) { k = i; } } l[k]", "indice:43"),
+        ("for _i in 0..n { k += 1; if k > 8 { k = 0; } } l[k]", "indice:53"),
+        ("while k < n { k += 3; } k", "desbordamiento:21"),
+        ("while true { if x == k { return k; } k += 1; } k", "desbordamiento:44"),
+    ] {
+        assert_eq!(en_ocho(cuerpo), [donde], "{cuerpo}");
+    }
+}
+
+/// Si no es el número que está en un extremo, ese extremo se corre uno.
+#[test]
+fn distinto_de_un_extremo_lo_corre_uno() {
+    for cuerpo in ["k = x % 9; if k != 8 { l[k] } else { 0 }", "k = x % 9; if k == 8 { return 0; } l[k]", "k = x % 8; if 0 != k { l[k - 1] } else { 0 }"] {
+        assert_eq!(en_ocho(cuerpo), Vec::<String>::new(), "{cuerpo}");
+    }
+    for (cuerpo, donde) in [
+        ("k = x % 9; if k != 7 { l[k] } else { 0 }", "indice:29"),
+        ("k = x % 10; if k != 9 { l[k] } else { 0 }", "indice:30"),
+        ("k = x % 9; if k != 0 { l[k - 2] } else { 0 }", "desbordamiento:32"),
+        ("k = x % 9; if k == 8 { l[k] } else { 0 }", "indice:29"),
+        ("k = x % 9; if k != n { l[k] } else { 0 }", "indice:29"),
+    ] {
+        assert_eq!(en_ocho(cuerpo), [donde], "{cuerpo}");
+    }
+}

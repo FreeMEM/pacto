@@ -244,7 +244,8 @@ fn comun_lado(a: &Conj, b: &Conj, m: &mut Marcas) -> Conj {
     }
 }
 
-/// Las veces que puede cambiar la entrada de un bloque antes de ensanchar sus intervalos.
+/// Las veces que puede cambiar la entrada de un bloque antes de ensanchar todos los intervalos que cambia su bucle. Los que
+/// crecen a partir de sí mismos se ensanchan en cuanto cambian.
 const ANTES_DE_ENSANCHAR: usize = 3;
 /// Tope de vueltas del punto fijo: si se pasa, la función se deja entera.
 const MAX_VUELTAS: usize = 100_000;
@@ -256,7 +257,7 @@ pub fn demostrar(m: &mut Mir) -> Informe {
         let quitar = {
             let f = &m.funciones[i];
             let a = Analisis { prog: &m.prog, f, listas: listas(&m.prog, f), marcas: RefCell::new(Marcas::para(f.locales.len())) };
-            a.punto_fijo().map(|entradas| a.demostradas(&entradas))
+            a.demostradas()
         };
         let f = &mut m.funciones[i];
         for (b, bloque) in f.bloques.iter_mut().enumerate() {
@@ -376,6 +377,17 @@ struct Analisis<'a> {
     /// Los locales que son una lista, y así su intervalo es el de su largo.
     listas: Vec<bool>,
     marcas: RefCell<Marcas>,
+}
+
+/// Lo que se sabe al llegar a cada bloque (`None`: no se alcanza), y lo que hizo falta para saberlo.
+struct Fijo {
+    entrada: Vec<Option<Estado>>,
+    /// Si hubo que dar por perdido algo que quizá se pueda saber.
+    ensanchado: bool,
+    orden: Vec<BloqueId>,
+    /// En qué puesto de `orden` está cada bloque.
+    puesto: Vec<usize>,
+    vivos: Vec<HashSet<LocalId>>,
 }
 
 /// Cómo cambia el largo de una lista: uno más, los que sean o uno menos, si lo hay.
@@ -542,6 +554,111 @@ fn siguientes(fin: &Fin) -> Vec<BloqueId> {
         Fin::Segun(_, cs, otro) => cs.iter().map(|c| c.1).chain([*otro]).collect(),
         Fin::Devuelve(_) | Fin::Inalcanzable => vec![],
     }
+}
+
+/// Los bloques en el orden en que se miran: cada uno, detrás de los que llegan a él, menos si llegan dando la vuelta a un
+/// bucle; y lo de dentro de un bucle, antes que lo que va detrás.
+fn en_orden(f: &FuncionMir) -> Vec<BloqueId> {
+    let mut visto = vec![false; f.bloques.len()];
+    let mut orden = Vec::new();
+    // Cada bloque del camino, con los siguientes que le quedan por mirar: del último al primero.
+    let mut camino = vec![(0, siguientes(&f.bloques[0].fin))];
+    visto[0] = true;
+    while let Some((b, faltan)) = camino.last_mut() {
+        match faltan.pop() {
+            Some(s) if !visto[s] => {
+                visto[s] = true;
+                camino.push((s, siguientes(&f.bloques[s].fin)));
+            }
+            Some(_) => {}
+            None => {
+                orden.push(*b);
+                camino.pop();
+            }
+        }
+    }
+    orden.reverse();
+    orden
+}
+
+/// Los locales que crecen, o menguan, a partir de sí mismos: `k` en `k += 1`.
+fn crecen(f: &FuncionMir) -> HashSet<LocalId> {
+    let mut r = HashSet::new();
+    for b in &f.bloques {
+        // Lo último que se dio a cada local en este bloque.
+        let mut dado: HashMap<LocalId, &Valor> = HashMap::new();
+        for ins in &b.instr {
+            let Instr::Asigna(l, v) = ins else { continue };
+            r.extend(alarga(v));
+            if l.proy.is_empty() {
+                if viene_de(l.local, v, false, &dado, 8) {
+                    r.insert(l.local);
+                }
+                dado.insert(l.local, v);
+            }
+        }
+    }
+    r
+}
+
+/// Si `v` sale de una cuenta con lo que valía `x`. `cuenta`: si ya se ha pasado por alguna. Las que no dan más de lo que
+/// reciben, como `&` o `%`, no hacen crecer nada.
+fn viene_de(x: LocalId, v: &Valor, cuenta: bool, dado: &HashMap<LocalId, &Valor>, hondo: u32) -> bool {
+    let (os, cuenta) = match v {
+        Valor::Usa(o) | Valor::Conv(o, _, _) | Valor::Recorta(o, _, _) => (vec![o], cuenta),
+        Valor::Arit(op, a, b, _) if !matches!(*op, "&" | "%" | "/" | ">>" | "min" | "max") => (vec![a, b], true),
+        _ => return false,
+    };
+    os.into_iter().any(|o| match o {
+        Op::Lugar(l) if l.proy.is_empty() && l.local == x => cuenta,
+        Op::Lugar(l) if l.proy.is_empty() && hondo > 0 => dado.get(&l.local).is_some_and(|v| viene_de(x, v, cuenta, dado, hondo - 1)),
+        _ => false,
+    })
+}
+
+/// La lista a la que `v` le cambia el largo poco a poco. Lo que cambia una llamada, u otra operación, se olvida en el acto.
+fn alarga(v: &Valor) -> Option<LocalId> {
+    match v {
+        Valor::Intr(n, args, _) if matches!(n.as_str(), "m.push" | "m.pop" | "m.empuja") => match args.first() {
+            Some(Op::Lugar(l)) if l.proy.is_empty() => Some(l.local),
+            _ => None,
+        },
+        _ => None,
+    }
+}
+
+/// De cada bloque al que vuelve un bucle, los locales a los que ese bucle les cambia el valor, o el largo si son una lista.
+fn bucles(f: &FuncionMir, orden: &[BloqueId], puesto: &[usize]) -> Vec<Option<HashSet<LocalId>>> {
+    let mut llegan: Vec<Vec<BloqueId>> = vec![vec![]; f.bloques.len()];
+    for &b in orden {
+        siguientes(&f.bloques[b].fin).into_iter().for_each(|s| llegan[s].push(b));
+    }
+    let mut r = vec![None; f.bloques.len()];
+    for &s in orden {
+        // Los de dentro: los que llegan a donde vuelve sin pasar por él.
+        let mut faltan: Vec<BloqueId> = llegan[s].iter().copied().filter(|&b| puesto[s] <= puesto[b]).collect();
+        if faltan.is_empty() {
+            continue;
+        }
+        let mut dentro: HashSet<BloqueId> = HashSet::from([s]);
+        let mut cambia = HashSet::new();
+        while let Some(b) = faltan.pop() {
+            if dentro.insert(b) {
+                faltan.extend(&llegan[b]);
+            }
+        }
+        for b in dentro {
+            for ins in &f.bloques[b].instr {
+                let Instr::Asigna(l, v) = ins else { continue };
+                if l.proy.is_empty() {
+                    cambia.insert(l.local);
+                }
+                cambia.extend(alarga(v));
+            }
+        }
+        r[s] = Some(cambia);
+    }
+    r
 }
 
 /// Los locales vivos a la entrada de cada bloque (los que algo leerá antes de reescribirlos enteros). Cada local se sigue
@@ -849,11 +966,29 @@ impl Analisis<'_> {
             }
             l
         };
+        // Si no es el número que está en uno de sus extremos, ese extremo se corre uno.
+        let otro = || {
+            let mut l = Lado::default();
+            for (x, ix, k) in [(a, ia, ib), (b, ib, ia)] {
+                if let (Op::Lugar(x), Some(ix), Some(k)) = (x, ix, k)
+                    && x.proy.is_empty()
+                    && k.0 == k.1
+                    && ix.0 < ix.1
+                {
+                    if k.0 == ix.0 {
+                        l.cotas.insert(x.local, (k.0 + 1, ix.1));
+                    } else if k.0 == ix.1 {
+                        l.cotas.insert(x.local, (ix.0, k.0 - 1));
+                    }
+                }
+            }
+            l
+        };
         match op {
             "<" => (Some(menor(true)), Some(mayor(false))),
             "<=" => (Some(menor(false)), Some(mayor(true))),
-            "==" => (Some(igual()), Some(Lado::default())),
-            "!=" => (Some(Lado::default()), Some(igual())),
+            "==" => (Some(igual()), Some(otro())),
+            "!=" => (Some(otro()), Some(igual())),
             _ => (Some(Lado::default()), Some(Lado::default())),
         }
     }
@@ -916,6 +1051,8 @@ impl Analisis<'_> {
                 let mut def: Option<(&'static str, Operando, Operando)> = None;
                 // Lo que mide la lista que sale.
                 let mut mide: Option<Iv> = None;
+                // Lo que se sabe de las variables que ya guardan esta cuenta.
+                let mut ya: Option<Iv> = None;
                 let (xt, lx) = (Termino::Local(x), Termino::Largo(x));
                 let miden = |nuevos: &mut Vec<Hecho>, t: Termino| {
                     nuevos.push(Hecho { a: lx, b: t, estricto: false });
@@ -1016,6 +1153,9 @@ impl Analisis<'_> {
                                 });
                             }
                             for (y, _, _) in van {
+                                if let Some(b) = e.inter.get(&y.local()) {
+                                    ya = Some(ya.map_or(*b, |a| (a.0.max(b.0), a.1.min(b.1))));
+                                }
                                 nuevos.push(Hecho { a: xt, b: y, estricto: false });
                                 nuevos.push(Hecho { a: y, b: xt, estricto: false });
                             }
@@ -1099,6 +1239,7 @@ impl Analisis<'_> {
                     Valor::Intr(n, args, _) if n == "m.len" => Some(self.lista(e, args.first()).map_or((0, MAYOR_LARGO), |l| l.1)),
                     _ => mide,
                 };
+                let iv = iv.zip(ya).and_then(|(a, b)| corta(a, b)).or(iv).or(ya);
                 self.olvida_termino(e, xt);
                 self.olvida_termino(e, Termino::Largo(x));
                 self.fija(e, x, iv);
@@ -1316,14 +1457,14 @@ impl Analisis<'_> {
         r
     }
 
-    /// Tras varias vueltas, el extremo que sigue creciendo salta al límite del tipo.
-    fn ensancha(&self, viejo: &Estado, nuevo: &mut Estado) {
+    /// Tras varias vueltas, el extremo que sigue creciendo salta al límite del tipo, en los locales que diga `cual`.
+    fn ensancha(&self, viejo: &Estado, nuevo: &mut Estado, cual: &dyn Fn(&LocalId) -> bool) {
         for (v, f) in nuevo.conds.values_mut() {
             for lado in [v, f].into_iter().flatten() {
                 lado.cotas.clear();
             }
         }
-        let xs: Vec<LocalId> = nuevo.inter.keys().copied().collect();
+        let xs: Vec<LocalId> = nuevo.inter.keys().copied().filter(cual).collect();
         for x in xs {
             let (Some(v), Some(t)) = (viejo.inter.get(&x).copied(), self.rango_local(x)) else {
                 nuevo.inter.remove(&x);
@@ -1335,49 +1476,33 @@ impl Analisis<'_> {
         }
     }
 
-    /// El estado a la entrada de cada bloque (`None`: no se alcanza), o `None` si no converge.
-    fn punto_fijo(&self) -> Option<Vec<Option<Estado>>> {
+    /// El estado a la entrada de cada bloque, o `None` si no converge.
+    fn punto_fijo(&self) -> Option<Fijo> {
         let n = self.f.bloques.len();
         let mut entrada: Vec<Option<Estado>> = vec![None; n];
         let mut cambios = vec![0usize; n];
-        if n == 0 {
-            return Some(entrada);
-        }
         let vivos = vivos(self.f);
-        // Un parámetro de tipo refinado ya se comprobó en la llamada.
-        let mut inicio = Estado::default();
-        for x in 0..self.f.n_params {
-            if let TN::Refin(n) = &self.f.locales[x].ty
-                && let Some(iv) = intervalo_refinado(self.prog, n)
-            {
-                self.fija(&mut inicio, x, Some(iv));
-            }
-        }
-        entrada[0] = Some(inicio);
+        entrada[0] = Some(self.inicio());
         // Siempre el primero: así un bucle se asienta antes de seguir por lo que va detrás.
         let mut pendientes = BTreeSet::from([0usize]);
-        // Donde vuelve un bucle. Toda vuelta pasa por alguno, y basta con ensanchar ahí.
-        let mut vuelven = vec![false; n];
-        for (b, bloque) in self.f.bloques.iter().enumerate() {
-            for s in siguientes(&bloque.fin) {
-                vuelven[s] |= s <= b;
-            }
+        let orden = en_orden(self.f);
+        let mut puesto = vec![0; n];
+        for (k, &b) in orden.iter().enumerate() {
+            puesto[b] = k;
         }
+        // Donde vuelve un bucle, lo que cambia dentro. Toda vuelta pasa por alguno, y basta con ensanchar ahí.
+        let crecen = crecen(self.f);
+        let vuelven = bucles(self.f, &orden, &puesto);
         let mut vueltas = 0;
-        while let Some(b) = pendientes.pop_first() {
+        let mut ensanchado = false;
+        while let Some(k) = pendientes.pop_first() {
+            let b = orden[k];
             vueltas += 1;
             if vueltas > MAX_VUELTAS {
                 return None;
             }
-            let mut e = entrada[b].clone().expect("bloque alcanzado");
-            if e.muerto {
-                continue;
-            }
-            for ins in &self.f.bloques[b].instr {
-                self.paso(&mut e, ins);
-            }
-            for (s, mut es) in self.sucesores(&e, &self.f.bloques[b].fin) {
-                poda(&mut es, &vivos[s], &self.listas, &mut self.marcas.borrow_mut());
+            let e = entrada[b].clone().expect("bloque alcanzado");
+            for (s, es) in self.salidas(b, e, &vivos, &mut |_, _| {}) {
                 let mut nueva = match &entrada[s] {
                     None => es,
                     Some(vieja) => self.unir(vieja, &es),
@@ -1386,39 +1511,92 @@ impl Analisis<'_> {
                     continue;
                 }
                 cambios[s] += 1;
-                if vuelven[s]
-                    && cambios[s] > ANTES_DE_ENSANCHAR
+                if let Some(cambia) = &vuelven[s]
                     && let Some(vieja) = &entrada[s]
                 {
-                    self.ensancha(vieja, &mut nueva);
+                    let todo = cambios[s] > ANTES_DE_ENSANCHAR;
+                    self.ensancha(vieja, &mut nueva, &|x| cambia.contains(x) && (todo || crecen.contains(x)));
+                    ensanchado = true;
                 }
                 if entrada[s].as_ref() == Some(&nueva) {
                     continue;
                 }
                 entrada[s] = Some(nueva);
-                pendientes.insert(s);
+                pendientes.insert(puesto[s]);
             }
         }
-        Some(entrada)
+        Some(Fijo { entrada, ensanchado, orden, puesto, vivos })
     }
 
-    /// Las comprobaciones (bloque, posición) que nunca fallan.
-    fn demostradas(&self, entradas: &[Option<Estado>]) -> Vec<(BloqueId, usize)> {
-        let mut r = Vec::new();
-        for (b, bloque) in self.f.bloques.iter().enumerate() {
-            let Some(mut e) = entradas[b].clone() else { continue };
-            if e.muerto {
-                continue;
+    /// Lo que se sabe al empezar la función: un parámetro de tipo refinado ya se comprobó en la llamada.
+    fn inicio(&self) -> Estado {
+        let mut e = Estado::default();
+        for x in 0..self.f.n_params {
+            if let TN::Refin(n) = &self.f.locales[x].ty
+                && let Some(iv) = intervalo_refinado(self.prog, n)
+            {
+                self.fija(&mut e, x, Some(iv));
             }
-            for (k, ins) in bloque.instr.iter().enumerate() {
-                if let Instr::Check(c) = ins
-                    && self.demuestra(&e, c)
+        }
+        e
+    }
+
+    /// Los estados con los que se sale de un bloque si se entra con `e`. `mira` ve lo que se sabe antes de cada instrucción.
+    fn salidas(&self, b: BloqueId, mut e: Estado, vivos: &[HashSet<LocalId>], mira: &mut dyn FnMut(&Estado, usize)) -> Vec<(BloqueId, Estado)> {
+        if e.muerto {
+            return vec![];
+        }
+        for (k, ins) in self.f.bloques[b].instr.iter().enumerate() {
+            mira(&e, k);
+            self.paso(&mut e, ins);
+        }
+        let mut r = self.sucesores(&e, &self.f.bloques[b].fin);
+        for (s, es) in &mut r {
+            poda(es, &vivos[*s], &self.listas, &mut self.marcas.borrow_mut());
+        }
+        r
+    }
+
+    /// Las comprobaciones (bloque, posición) que nunca fallan, o `None` si no se sabe.
+    ///
+    /// Si algo se ensanchó, se miran con lo que sale de verdad de cada bloque, ya sin ensanchar: en `while k < 7 { k += 1; }`
+    /// `k` se ensanchó hasta el límite de su tipo, y así se sabe que acaba en 7. Con una pasada basta.
+    fn demostradas(&self) -> Option<Vec<(BloqueId, usize)>> {
+        let Fijo { mut entrada, ensanchado, orden, puesto, vivos } = self.punto_fijo()?;
+        let atras = |b: BloqueId, s: BloqueId| puesto[s] <= puesto[b];
+        let junta = |nueva: &mut Vec<Option<Estado>>, s: BloqueId, es: Estado| {
+            nueva[s] = Some(match &nueva[s] {
+                None => es,
+                Some(ya) => self.unir(ya, &es),
+            });
+        };
+        let mut nueva: Vec<Option<Estado>> = vec![None; entrada.len()];
+        if ensanchado {
+            nueva[0] = Some(self.inicio());
+            // Lo que llega dando la vuelta sale de lo que ya se sabía.
+            for &b in &orden {
+                if siguientes(&self.f.bloques[b].fin).iter().any(|&s| atras(b, s))
+                    && let Some(e) = &entrada[b]
+                {
+                    let sale = self.salidas(b, e.clone(), &vivos, &mut |_, _| {});
+                    sale.into_iter().filter(|x| atras(b, x.0)).for_each(|(s, es)| junta(&mut nueva, s, es));
+                }
+            }
+        }
+        let mut r = Vec::new();
+        for &b in &orden {
+            let Some(e) = (if ensanchado { nueva[b].take() } else { entrada[b].take() }) else { continue };
+            let sale = self.salidas(b, e, &vivos, &mut |e, k| {
+                if let Instr::Check(c) = &self.f.bloques[b].instr[k]
+                    && self.demuestra(e, c)
                 {
                     r.push((b, k));
                 }
-                self.paso(&mut e, ins);
+            });
+            if ensanchado {
+                sale.into_iter().filter(|x| !atras(b, x.0)).for_each(|(s, es)| junta(&mut nueva, s, es));
             }
         }
-        r
+        Some(r)
     }
 }

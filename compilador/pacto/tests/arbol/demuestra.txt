@@ -292,3 +292,15 @@ const DIEZ: U8 = 10;⏎const MENOS: I32 = -5;⏎fn f(x: U8, y: I32) -> U8 { let 
 const T: Array[I32, 8] = [1, 2, 3, 4, 5, 6, 7, 8];⏎fn f(k: U64) -> I32 { let mut s: I32 = T[k & 7]; for i in 0..T.len() { s = s +% T[i]; } for x in T { s = s +% x; } s +% T[k % 9] }⏎fn main() {}
 const N: U64 = 4;⏎const T: Array[U8, N] = [1, 2, 3, 4];⏎fn g[M: Size](l: ref Array[U8, M], k: U64) -> U8 { l[k % M] }⏎fn f(k: U64) -> U8 { let mut t = T; t[k & 3] = 9; if k < N { t[k] } else { g(ref T, k) } }⏎fn main() {}
 fn d() -> Array[U8, 3] { [1, 2, 3] }⏎fn g[M: Size](l: ref Array[U8, M], k: U64) -> U8 { l[k % M] }⏎fn f(k: U64) -> U8 { g(ref d(), k) }⏎fn main() {}
+fn f(l: ref Array[U64, 8], v: mut List[U64], x: U64, n: U64) -> U64 effects { alloc } {⏎    let mut k: U64 = 0;⏎    while k < 7 and l[k] < x { k += 1; } l[k]⏎}⏎fn main() {}
+fn f(l: ref Array[U64, 8], v: mut List[U64], x: U64, n: U64) -> U64 effects { alloc } {⏎    let mut k: U64 = 0;⏎    while k < 7 { if l[k] > x { return k; } k += 1; } l[k]⏎}⏎fn main() {}
+fn f(l: ref Array[U64, 8], v: mut List[U64], x: U64, n: U64) -> U64 effects { alloc } {⏎    let mut k: U64 = 0;⏎    while k < 7 { if x > 3 { k += 1; continue; } if x > 2 { break; } k += 1; } l[k]⏎}⏎fn main() {}
+fn f(l: ref Array[U64, 8], v: mut List[U64], x: U64, n: U64) -> U64 effects { alloc } {⏎    let mut k: U64 = 0;⏎    while k + 1 < v.len() { k += 1; if v[k] == 3 { v.push(k); } } v[k]⏎}⏎fn main() {}
+fn f(l: ref Array[U64, 8], v: mut List[U64], x: U64, n: U64) -> U64 effects { alloc } {⏎    let mut k: U64 = 0;⏎    while k < 8 { let mut j = k; while j < 8 { if l[j] > x { break; } j += 1; } k += 1; } k⏎}⏎fn main() {}
+fn f(l: ref Array[U64, 8], v: mut List[U64], x: U64, n: U64) -> U64 effects { alloc } {⏎    let mut k: U64 = 0;⏎    for i in 0..8 { if l[i] < x { k = i; } } l[k]⏎}⏎fn main() {}
+fn f(l: ref Array[U64, 8], v: mut List[U64], x: U64, n: U64) -> U64 effects { alloc } {⏎    let mut k: U64 = 0;⏎    for i in 0..n { k = (k + 1) & 7; if l[k] == i { return k; } } l[k]⏎}⏎fn main() {}
+fn f(l: ref Array[U64, 8], v: mut List[U64], x: U64, n: U64) -> U64 effects { alloc } {⏎    let mut k: U64 = 0;⏎    for i in 0..n { k += 1; if k == 8 { k = 0; } if l[k] == i { return k; } } l[k]⏎}⏎fn main() {}
+fn f(l: ref Array[U64, 8], v: mut List[U64], x: U64, n: U64) -> U64 effects { alloc } {⏎    let mut k: U64 = 0;⏎    k = x % 9; if k != 8 { l[k] } else { l[k - 1] }⏎}⏎fn main() {}
+fn f(l: ref Array[U64, 8], v: mut List[U64], x: U64, n: U64) -> U64 effects { alloc } {⏎    let mut k: U64 = 0;⏎    k = x % 8; if 0 != k { l[k - 1] } else { l[k] }⏎}⏎fn main() {}
+fn f(l: ref Array[U64, 8], v: mut List[U64], x: U64, n: U64) -> U64 effects { alloc } {⏎    let mut k: U64 = 0;⏎    while v.len() < 9 { v.push(1); if x > 3 { v.pop(); k += 1; } } v[k] + v[8]⏎}⏎fn main() {}
+fn f(l: ref Array[U64, 8], v: mut List[U64], x: U64, n: U64) -> U64 effects { alloc } {⏎    let mut k: U64 = 0;⏎    while k < 7 { k += 1; } while k > 0 { k -= 1; if v.len() > k { v[k] = 1; } } l[k]⏎}⏎fn main() {}
