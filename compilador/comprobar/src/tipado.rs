@@ -2288,6 +2288,11 @@ impl<'p> Tipador<'p> {
                     }
                     _ => v,
                 };
+                // Un texto prestado en una variable que se puede cambiar lleva su propia cabecera: lo que cambia no es el otro.
+                let v = match v.k {
+                    TK::Ref(l) if *mutable && self.base(&v.ty) == TN::Text => TExpr { k: TK::VistaDe(l), ty: v.ty, pos: v.pos },
+                    _ => v,
+                };
                 let clase = if matches!(v.k, TK::Ref(_)) { Clase::Vista } else { Clase::Propia };
                 let id = self.declarar(nombre, ty, *mutable, clase, *pos);
                 TStmt::Let(id, v)

@@ -456,7 +456,7 @@ Nada que no se copie solo (enteros, decimales, `Bool` y lo que solo los lleva) s
 - **Hacer un registro** sin repetir nombres: `Punto { x, y }` es `Punto { x: x, y: y }`, y se pueden mezclar, `Punto { x, y: 0 }`. `x` tiene que ser una variable, así que un nombre con mayúscula lleva siempre su valor. En un `requires` o un `ensures`, un registro con un solo campo también: en `requires i < N { i }`, la llave abre el cuerpo.
 - **Abrir un registro** saca todos sus campos a la vez, sin copiar: `let Par { primero, mut segundo } = p;`. `campo: nombre` lo llama de otra forma y `campo: _` lo descarta. Se nombran todos (E0704) y el registro queda entregado.
 - **De una lista no se saca nada** (E0506): `let x = l[i];` con un elemento que no se copia no compila; `let x = ref l[i];` o `l[i].copy()`.
-- **`let x = ref lugar;`** guarda un préstamo de solo lectura. Mientras viva, el lugar no cambia.
+- **`let x = ref lugar;`** guarda un préstamo de solo lectura. Mientras viva, el lugar no cambia. Con un texto vale también `let mut x = ref lugar;`: cambiar `x` hace un texto nuevo y no toca el lugar.
 - **`for` y `match` no copian.** La variable de un `for` sobre una lista y lo que liga un `match` sobre un lugar son préstamos; si un brazo cambia lo que se mira, es E0505. Un `match` sobre lo que devuelve una llamada saca lo ligado sin copiarlo. Por un préstamo solo se lee: `let mut p = ref q;` es E0401.
 - **`.copy()`** hace una copia a fondo de cualquier valor. Es el único sitio donde se copia algo que no se copia solo.
 - **Regiones.** Una función devuelve algo prestado de sus parámetros si escribe la región tras su nombre, en esos parámetros y en el retorno, siempre explícita:
