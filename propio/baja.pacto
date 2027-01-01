@@ -390,7 +390,7 @@ fn lugar(b: mut Baja, n: U32) -> U32 effects { alloc } {
 fn presta(b: mut Baja, n: U32) -> U32 effects { alloc } {
     let l = lugar(mut b, n);
     let cual = que(ref b, n);
-    let suyo = cual == Que.Local or cual == Que.Campo or cual == Que.Indice or es_temporal(ref b, l);
+    let suyo = cual in [Que.Local, Que.Campo, Que.Indice] or es_temporal(ref b, l);
     if suyo or not tipador.es_copia(mut b.m.t, tipo(ref b, n)) { return l; }
     let da = temporal(mut b, tipo(ref b, n));
     asigna(mut b, da, l);
@@ -639,12 +639,12 @@ fn cuenta(b: mut Baja, n: U32) -> U32 effects { alloc } {
     if not tipador.es_decimal(ref b.m.t, suyo) {
         suyo = entero_de(mut b, suyo);
         let op = con_tipos.cuentas()[d].copy();
-        if op == "/" or op == "%" { mira(mut b, paso(Hace.MiraCero, 0, 0, f), [vale(y)]); }
+        if op in ["/", "%"] { mira(mut b, paso(Hace.MiraCero, 0, 0, f), [vale(y)]); }
         let con_signo = suyo == b.m.t.i128 or tipador.sitio(ref b.m.t, suyo) > 3;
-        if op == "+" or op == "-" or op == "*" or (op == "/" and con_signo) {
+        if op in ["+", "-", "*"] or (op == "/" and con_signo) {
             mira(mut b, paso(Hace.MiraCuenta, suyo, d, f), [vale(x), vale(y)]);
         }
-        if op == "<<" or op == ">>" { mira(mut b, paso(Hace.MiraDesplaza, suyo, 0, f), [vale(y)]); }
+        if op in ["<<", ">>"] { mira(mut b, paso(Hace.MiraDesplaza, suyo, 0, f), [vale(y)]); }
     }
     guarda(mut b, suyo, paso(Hace.Cuenta, suyo, d, 0), [vale(x), vale(y)])
 }
@@ -697,7 +697,7 @@ fn mira_condicion(b: mut Baja, x: U32, a: U32, f: U32, en: U32) effects { alloc 
 /// Si es una variable o una parte de una. Lo que se cambia dentro de un valor suelto no lo ve nadie después.
 fn es_de_variable(b: ref Baja, n: U32) -> Bool {
     let que_es = que(ref b, n);
-    que_es == Que.Local or ((que_es == Que.Campo or que_es == Que.Indice) and es_de_variable(ref b, hijo(ref b, n, 0)))
+    que_es == Que.Local or (que_es in [Que.Campo, Que.Indice] and es_de_variable(ref b, hijo(ref b, n, 0)))
 }
 
 /// Algo que está en `l` ha cambiado por dentro: se vuelve a mirar la condición de todo lo que lo lleva, desde dentro, y la suya
@@ -1093,7 +1093,7 @@ fn metodo(b: mut Baja, n: U32) -> U32 effects { alloc } {
     let de = hijo(ref b, n, 0);
     let suyo = tipo(ref b, de);
     let m = base.texto(ref b.m.t.c, dato(ref b, n));
-    if m == "len" or m == "is_empty" {
+    if m in ["len", "is_empty"] {
         let fijo = tamano(mut b, suyo);
         if fijo != 0 { return if m == "len" { fijo } else { logico(mut b, false) }; }
     }
@@ -1287,7 +1287,7 @@ fn cambia_algo(b: ref Baja, n: U32) -> Bool effects { alloc } {
         Que.Argumento => dato(ref b, n) == analizador.modo_mut(),
         Que.Metodo => {
             let m = base.texto(ref b.m.t.c, dato(ref b, n));
-            m == "push" or m == "pop" or m == "take"
+            m in ["push", "pop", "take"]
         },
         // Con alguna sentencia.
         Que.Bloque => hay > 1 or (hay == 1 and dato(ref b, n) == 0),

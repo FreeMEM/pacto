@@ -105,7 +105,7 @@ fn vale(g: mut Gen, x: mut Escribe, o: U32) -> Text effects { alloc } {
 
 fn es_lugar(g: ref Gen, o: U32) -> Bool {
     let es = g.m.operandos[o].es;
-    es == Es.Variable or es == Es.Campo or es == Es.Indice or es == Es.Carga
+    es in [Es.Variable, Es.Campo, Es.Indice, Es.Carga]
 }
 
 /// Dónde está un operando; si no es un lugar, se deja en la pila.
@@ -508,8 +508,8 @@ fn compara(g: mut Gen, x: mut Escribe, p: ref Paso) -> Text effects { alloc } {
     let b = arg(ref g, ref p, 1);
     let op = p.dato;
     let de = que(mut g, p.tipo);
-    if de == De.Unidad { return if op == 0 or op == 3 or op == 5 { "true" } else { "false" }; }
-    if de == De.Entero or de == De.Decimal or de == De.Logico {
+    if de == De.Unidad { return if op in [0, 3, 5] { "true" } else { "false" }; }
+    if de in [De.Entero, De.Decimal, De.Logico] {
         let como = ty(mut g, p.tipo);
         let uno = vale(mut g, mut x, a);
         let otro = vale(mut g, mut x, b);
@@ -817,7 +817,7 @@ fn argumento(g: mut Gen, x: mut Escribe, o: U32, modo: U32, vuelven: mut List[Vu
         return f"{fuera.tipo(mut g, k)} {fuera.extiende(mut g, k)}{v}";
     }
     let de = que(mut g, k);
-    if de == De.Texto or de == De.Lista or de == De.Array { return "ptr " + datos_para_c(mut g, mut x, o); }
+    if de in [De.Texto, De.Lista, De.Array] { return "ptr " + datos_para_c(mut g, mut x, o); }
     let p = direccion(mut g, mut x, o);
     if fuera.es_recurso(mut g, k) {
         if modo == analizador.modo_ref() { return "ptr " + lee(mut x.c, ref "ptr", ref p); }
@@ -963,7 +963,7 @@ fn resultado(
     let mut cerrada: Option[U64] = None;
     for v in 0..moldes.variantes(mut g, t) {
         let suyo = moldes.nombre_de_variante(mut g, t, v);
-        if suyo == "NotFound" or suyo == "InUse" { no_esta = v; }
+        if suyo in ["NotFound", "InUse"] { no_esta = v; }
         if suyo == "Closed" { cerrada = Some(v); }
         if suyo == "Denied" { negado = v; }
         if suyo == "Invalid" { no_vale = v; }
@@ -1335,14 +1335,14 @@ fn de_llave(g: mut Gen, x: mut Escribe, p: ref Paso, k: U32) -> Text effects { a
         let cual = if clase == "Run" { "pacto_restrict_run" } else { "pacto_restrict" };
         return da(mut x.c, f"call i32 @{cual}(i32 {carpeta}, ptr {ruta}, {sitio(ref g, p.ficha)}, {en})");
     }
-    if como == "write_text" or como == "write_bytes" {
+    if como in ["write_text", "write_bytes"] {
         // Un texto y una lista de bytes son lo mismo en memoria.
         let que_escribe = apunta(mut g, mut x, arg(ref g, ref p, 2));
         let mal = a_cero(mut x.c, ref "%vec");
         let r = da(mut x.c, f"call i32 @pacto_write_text(i32 {carpeta}, ptr {ruta}, ptr {que_escribe}, ptr {mal})");
         return resultado(mut g, mut x, k, ref r, ref "", ref mal, ref "");
     }
-    let lanza = como == "run" or como == "run_with";
+    let lanza = como in ["run", "run_with"];
     let opciones = if lanza { apunta(mut g, mut x, arg(ref g, ref p, 2)) } else { "" };
     let entrada = if como == "run_with" { apunta(mut g, mut x, arg(ref g, ref p, 3)) } else { "null" };
     let o = reserva(mut x.c, ref "%vec");
@@ -1501,9 +1501,7 @@ fn paso(g: mut Gen, x: mut Escribe, p: ref Paso) effects { alloc } {
     }
     let hecho = valor(mut g, mut x, ref p, k);
     // Una variable que guarda una dirección, y una dirección que guardar.
-    if v > 0
-            and g.m.variables[x.f.variables + v - 1].es_direccion
-            and (p.hace == Hace.Direccion or p.hace == Hace.Llama) {
+    if v > 0 and g.m.variables[x.f.variables + v - 1].es_direccion and p.hace in [Hace.Direccion, Hace.Llama] {
         linea(mut x.c, f"store ptr {hecho}, ptr %x{v - 1}");
         return;
     }
@@ -1513,8 +1511,8 @@ fn paso(g: mut Gen, x: mut Escribe, p: ref Paso) effects { alloc } {
 
 fn acaba(g: mut Gen, x: mut Escribe, k: U32) effects { alloc } {
     let b = g.m.bloques[k].copy();
-    let uno = b.a - (if b.fin == Fin.Nunca or b.fin == Fin.Devuelve { b.a } else { x.f.bloques });
-    let otro = if b.fin == Fin.Si or b.fin == Fin.Segun { b.b - x.f.bloques } else { 0 };
+    let uno = b.a - (if b.fin in [Fin.Nunca, Fin.Devuelve] { b.a } else { x.f.bloques });
+    let otro = if b.fin in [Fin.Si, Fin.Segun] { b.b - x.f.bloques } else { 0 };
     match b.fin {
         Fin.Nunca => linea(mut x.c, "unreachable"),
         Fin.Salta => linea(mut x.c, f"br label %b{uno}"),
@@ -1605,7 +1603,7 @@ fn funcion(g: mut Gen, f: ref Funcion, cual: U64) -> List[List[Text]] effects { 
     for k in f.bloques..f.hasta_bloque {
         for j in g.m.bloques[k].desde..g.m.bloques[k].hasta {
             let hace = g.m.pasos[j].hace;
-            if hace != Hace.Marca and hace != Hace.SueltaSi { continue; }
+            if hace not in [Hace.Marca, Hace.SueltaSi] { continue; }
             let v = variable(ref g, ref x, g.m.pasos[j].en) - 1;
             if x.marcadas[v] { continue; }
             x.marcadas[v] = true;
@@ -1708,8 +1706,8 @@ fn llama_a_main(g: mut Gen, c: mut Cuerpo, k: U64, carpeta: ref Text) -> Text ef
             linea(mut c, f"call void @pacto_trampa_fija({codigo}, {dice}, {sitio(ref g, locales[j].ficha)}, {en})");
             linea(mut c, "unreachable");
             pon(mut c, ref si);
-            let v = if suya == "FsRead" or suya == "FsWrite" { carpeta.copy() } else { "0" };
-            if locales[j].clase == Clase.Ref or locales[j].clase == Clase.Mut {
+            let v = if suya in ["FsRead", "FsWrite"] { carpeta.copy() } else { "0" };
+            if locales[j].clase in [Clase.Ref, Clase.Mut] {
                 let p = reserva(mut c, ref "i32");
                 linea(mut c, f"store i32 {v}, ptr {p}");
                 uno = f"ptr {p}";

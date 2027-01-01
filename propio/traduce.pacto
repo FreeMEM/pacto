@@ -398,11 +398,7 @@ fn salto(r: mut Traductor, que: Haz) -> U64 effects { alloc } {
 /// Ese salto va a la instrucción siguiente.
 fn llega(r: mut Traductor, k: U64) {
     let donde = aqui(ref r);
-    if r.da.instr[k].que == Haz.Encaja or r.da.instr[k].que == Haz.Siguiente {
-        r.da.instr[k].b = donde;
-    } else {
-        r.da.instr[k].a = donde;
-    }
+    if r.da.instr[k].que in [Haz.Encaja, Haz.Siguiente] { r.da.instr[k].b = donde; } else { r.da.instr[k].a = donde; }
 }
 
 fn constante(r: mut Traductor, v: Valor, f: U32) effects { alloc } {
@@ -492,7 +488,7 @@ fn encadena(van: mut List[Cambio], primero: mut U32) {
 /// Si es una variable o una parte de una. Lo que se cambia dentro de un valor suelto no lo ve nadie después.
 fn es_de_variable(t: ref Tipador, n: U32) -> Bool {
     let que = t.nodos[n].que;
-    que == Que.Local or ((que == Que.Campo or que == Que.Indice) and es_de_variable(ref t, tipador.suyo(ref t, n, 0)))
+    que == Que.Local or (que in [Que.Campo, Que.Indice] and es_de_variable(ref t, tipador.suyo(ref t, n, 0)))
 }
 
 /// `n` cambia por dentro: se vigilan los tipos con condición de todo lo que lo lleva y, si `es_suyo`, el suyo.
@@ -568,9 +564,7 @@ fn apunta(t: mut Tipador, n: U32, d: mut Datos) effects { alloc } {
         },
         Que.Metodo => {
             let como = base.texto(ref t.c, t.nodos[n].dato);
-            if como == "push" or como == "pop" or como == "take" {
-                vigila(ref t, tipador.suyo(ref t, n, 0), true, mut d);
-            }
+            if como in ["push", "pop", "take"] { vigila(ref t, tipador.suyo(ref t, n, 0), true, mut d); }
         },
         Que.Asigna => vigila(ref t, tipador.suyo(ref t, n, 0), false, mut d),
         _ => {},
@@ -1205,7 +1199,7 @@ fn binario(r: mut Traductor, n: U32) effects { alloc } {
     let f = ficha(ref r.t.c, n);
     let op = llano.signo(ref r.t.c.l, n);
     expresion(mut r, hijo(ref r.t.c, n, 0));
-    if op == "and" or op == "or" {
+    if op in ["and", "or"] {
         let k = salto(mut r, Haz.SaltaSiNo);
         r.da.instr[k].ficha = f;
         if op == "and" { expresion(mut r, hijo(ref r.t.c, n, 1)); } else { constante(mut r, valores.logico(true), f); }

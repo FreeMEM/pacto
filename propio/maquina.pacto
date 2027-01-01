@@ -174,7 +174,7 @@ fn interno(q: mut Maquina, mensaje: Text, ficha: U32) effects { alloc } {
 }
 
 /// Si es de las que se repiten: sin pasar por una de ellas, un programa se acaba.
-fn lleva_tiempo(que: Haz) -> Bool { que == Haz.Vuelta or que == Haz.Siguiente or que == Haz.Llama }
+fn lleva_tiempo(que: Haz) -> Bool { que in [Haz.Vuelta, Haz.Siguiente, Haz.Llama] }
 
 /// Si se ha acabado el tiempo, para.
 fn mira_hora(q: mut Maquina, ficha: U32, reloj: ref Key[Clock]) -> Bool effects { alloc, clock.read } {
@@ -377,7 +377,7 @@ fn cuenta(q: mut Maquina, i: ref Instr) effects { alloc } {
     }
     let a = valores.entero(ref x);
     let b = valores.entero(ref y);
-    if (i.a == 3 or i.a == 4) and b.m == 0 {
+    if i.a in [3, 4] and b.m == 0 {
         para(mut q, Mal { codigo: "R0005", tipo: "division_por_cero", mensaje: "división por cero" }, i.ficha);
         return;
     }
@@ -559,7 +559,7 @@ fn metodo(q: mut Maquina, i: ref Instr) effects { alloc } {
     let cual = q.metodos[i.a].que.copy();
     match metodos.hace(mut q.p.m, ref q.p.t.c.t.nombres, cual, ref v, ref a) {
         Ok(x) => {
-            if cual == Met.Mete or cual == Met.Saca { cambio(mut q, i.c, ref v); }
+            if cual in [Met.Mete, Met.Saca] { cambio(mut q, i.c, ref v); }
             mete(mut q, x.copy());
         },
         Err(e) => para(mut q, e.copy(), i.ficha),

@@ -90,6 +90,9 @@ pub enum Forma {
     Unario,
     /// Su ficha es el signo.
     Binario,
+    /// `x in l`, `x in a..b`. Su ficha es el `in`. `dato`: 1 si es `not in`, y 2 más si es `..=`. Lo que se busca, dónde y
+    /// hasta dónde?.
+    Esta,
     /// Su ficha es el punto. `dato`: la del nombre.
     Miembro,
     Indice,
@@ -255,15 +258,12 @@ pub fn en_decimal(escrito: ref Text) -> Text effects { alloc } {
 /// Si una letra se ve al escribirla. No, las de control ni los espacios que no son el espacio.
 fn se_ve(c: U64) -> Bool {
     if c < 160 { return c >= 32 and (c < 127); }
-    c != 160
-        and c != 173
-        and c != 5760
-        and not (c >= 8192 and c <= 8207)
-        and not (c >= 8232 and c <= 8239)
+    c not in [160, 173, 5760]
+        and c not in 8192..=8207
+        and c not in 8232..=8239
         and c != 8287
-        and not (c >= 8288 and c <= 8292)
-        and c != 12288
-        and c != 65279
+        and c not in 8288..=8292
+        and c not in [12288, 65279]
 }
 
 /// Un texto entre comillas simples, con lo que no se ve escrito con una barra; o entre dobles, si lleva simples y no dobles.
@@ -333,7 +333,7 @@ fn clase(p: ref Analizador, k: U64) -> Clase { if p.i + k < p.f.len() { p.f[p.i 
 /// Si la ficha que está `k` más allá es la palabra clave o el signo `v`.
 fn hay_en(p: ref Analizador, k: U64, v: Text) -> Bool {
     let c = clase(ref p, k);
-    (c == Clase.Signo or c == Clase.Clave) and p.f[p.i + k].texto == v
+    c in [Clase.Signo, Clase.Clave] and p.f[p.i + k].texto == v
 }
 
 fn hay(p: ref Analizador, v: Text) -> Bool { hay_en(ref p, 0, v) }
@@ -341,7 +341,7 @@ fn hay(p: ref Analizador, v: Text) -> Bool { hay_en(ref p, 0, v) }
 /// Lo mismo, sin quedarse con `v`.
 fn hay_este(p: ref Analizador, v: ref Text) -> Bool {
     let c = clase(ref p, 0);
-    (c == Clase.Signo or c == Clase.Clave) and p.f[p.i].texto == v
+    c in [Clase.Signo, Clase.Clave] and p.f[p.i].texto == v
 }
 
 /// Si es el nombre `v`: una palabra que solo es clave en algún sitio.
@@ -961,6 +961,7 @@ fn para(p: mut Analizador, es_par: Bool) -> Result[(), Fallo] effects { alloc } 
     }
     exige(mut p, "in")?;
     expresion(mut p, true)?;
+    sin_final(ref p, "un for")?;
     if come(mut p, "..") { expresion(mut p, true)?; } else { falta(mut p); }
     // Van escritas delante del bloque, y en el árbol detrás: esperan aquí.
     let lista = p.pila.len();
@@ -986,20 +987,7 @@ fn para(p: mut Analizador, es_par: Bool) -> Result[(), Fallo] effects { alloc } 
 fn es_asignacion(p: ref Analizador) -> Bool {
     if clase(ref p, 0) != Clase.Signo { return false; }
     let t = ref p.f[p.i].texto;
-    t == "="
-        or t == "+="
-        or t == "-="
-        or t == "*="
-        or t == "/="
-        or t == "%="
-        or t == "+%="
-        or t == "-%="
-        or t == "*%="
-        or t == "&="
-        or t == "|="
-        or t == "^="
-        or t == "<<="
-        or t == ">>="
+    t in ["=", "+=", "-=", "*=", "/=", "%=", "+%=", "-%=", "*%=", "&=", "|=", "^=", "<<=", ">>="]
 }
 
 fn sentencia(p: mut Analizador) -> Result[(), Fallo] effects { alloc } {
@@ -1087,14 +1075,49 @@ pub fn fuerza(f: ref Ficha) -> U64 {
     let t = ref f.texto;
     if f.clase == Clase.Clave { return if t == "or" { 1 } else if t == "and" { 2 } else { 0 }; }
     if f.clase != Clase.Signo { return 0; }
-    if t == "==" or t == "!=" or t == "<" or t == "<=" or t == ">" or t == ">=" { return 3; }
+    if t in ["==", "!=", "<", "<=", ">", ">="] { return 3; }
     if t == "|" { return 4; }
     if t == "^" { return 5; }
     if t == "&" { return 6; }
-    if t == "<<" or t == ">>" { return 7; }
-    if t == "+" or t == "-" or t == "+%" or t == "-%" { return 8; }
-    if t == "*" or t == "/" or t == "%" or t == "*%" { return 9; }
+    if t in ["<<", ">>"] { return 7; }
+    if t in ["+", "-", "+%", "-%"] { return 8; }
+    if t in ["*", "/", "%", "*%"] { return 9; }
     0
+}
+
+/// `x in` o `x not in` va con las comparaciones.
+fn hay_in(p: ref Analizador) -> Bool { hay(ref p, "in") or hay(ref p, "not") and hay_en(ref p, 1, "in") }
+
+/// `a..=b` solo va detrás de un `in` que pregunta.
+fn sin_final(p: ref Analizador, que: Text) -> Result[(), Fallo] effects { alloc } {
+    if not hay(ref p, "..=") { return Ok(()); }
+    Err(sintaxis(ref p, p.i, f"el final de {que} no entra: escribe '..' y el final más 1"))
+}
+
+/// Lo que va detrás de la `x` de un `x in …`, que está encima de la pila. `base`: dónde está.
+fn esta(p: mut Analizador, base: U64) -> Result[(), Fallo] effects { alloc } {
+    let niega: U64 = if come(mut p, "not") { 1 } else { 0 };
+    let ficha = p.i;
+    p.i += 1;
+    binaria(mut p, 4)?;
+    let mas: U64 = if hay(ref p, "..=") { 2 } else { 0 };
+    if mas > 0 or hay(ref p, "..") {
+        p.i += 1;
+        binaria(mut p, 4)?;
+    } else {
+        let en = sin_parentesis(ref p.arbol, ultimo(ref p));
+        if p.arbol.nodos[en].forma == Forma.Elementos and p.arbol.nodos[en].cuantos == 0 {
+            let vacia = p.arbol.nodos[en].ficha;
+            return Err(sintaxis(
+                ref p,
+                vacia,
+                "en una lista vacía no hay nada: escribe entre los corchetes lo que buscas",
+            ));
+        }
+        falta(mut p);
+    }
+    cierra(mut p, Forma.Esta, ficha, niega + mas, base);
+    Ok(())
 }
 
 /// Una cuenta con los signos que unen `minima` o más.
@@ -1102,13 +1125,18 @@ fn binaria(p: mut Analizador, minima: U64) -> Result[(), Fallo] effects { alloc 
     unaria(mut p)?;
     let base = p.pila.len() - 1;
     while true {
-        let une = fuerza(ref p.f[p.i]);
+        let pregunta = hay_in(ref p);
+        let une = if pregunta { 3 } else { fuerza(ref p.f[p.i]) };
         if une < minima or une == 0 { return Ok(()); }
-        let signo = p.i;
-        p.i += 1;
-        binaria(mut p, une + 1)?;
-        cierra(mut p, Forma.Binario, signo, 0, base);
-        if une == 3 and fuerza(ref p.f[p.i]) == 3 {
+        if pregunta {
+            esta(mut p, base)?;
+        } else {
+            let signo = p.i;
+            p.i += 1;
+            binaria(mut p, une + 1)?;
+            cierra(mut p, Forma.Binario, signo, 0, base);
+        }
+        if une == 3 and (hay_in(ref p) or fuerza(ref p.f[p.i]) == 3) {
             return Err(sintaxis(ref p, p.i, "las comparaciones no se encadenan: usa 'and' entre ellas"));
         }
     }
@@ -1165,6 +1193,7 @@ fn detras(p: mut Analizador) -> Result[(), Fallo] effects { alloc } {
         } else if come(mut p, "[") {
             let suya = p.i;
             expresion(mut p, false)?;
+            sin_final(ref p, "un trozo")?;
             if come(mut p, "..") {
                 // `l[a..b]` es el método `[` de `l`, que no se puede escribir.
                 cierra(mut p, Forma.Argumento, suya, modo_propio(), base + 1);

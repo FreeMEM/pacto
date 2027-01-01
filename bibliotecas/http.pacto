@@ -143,7 +143,7 @@ pub fn servidor() -> Servidor effects { alloc } {
 
 // --- los bytes ---
 
-fn minuscula(b: U8) -> U8 { if b >= 65 and b <= 90 { b + 32 } else { b } }
+fn minuscula(b: U8) -> U8 { if b in 65..=90 { b + 32 } else { b } }
 
 /// Un trozo como texto, en minúsculas si se pide. "" si no es UTF-8.
 fn escrito(b: ref List[U8], de: U64, a: U64, en_pequeno: Bool) -> Text effects { alloc } {
@@ -166,20 +166,20 @@ fn busca(l: ref List[U8], b: U8, de: U64, a: U64) -> U64 {
     k
 }
 
-fn es_cifra(b: U8) -> Bool { b >= 48 and b <= 57 }
+fn es_cifra(b: U8) -> Bool { b in 48..=57 }
 
 /// Lo que vale una cifra en base 16, o 16 si no lo es.
 fn de_hexadecimal(b: U8) -> U64 {
     let m = minuscula(b);
-    if es_cifra(m) { m - 48 } else if m >= 97 and m <= 102 { m - 87 } else { 16 }
+    if es_cifra(m) { m - 48 } else if m in 97..=102 { m - 87 } else { 16 }
 }
 
 /// Las letras de los nombres de cabeceras y de métodos.
 fn es_de_nombre(b: U8) -> Bool {
     if es_cifra(b) or (minuscula(b) >= 97 and minuscula(b) <= 122) { return true; }
     // !, # $ % & ', *, +, -, ., ^ _ `, | y ~
-    if (b >= 35 and b <= 39) or (b >= 94 and b <= 96) { return true; }
-    b == 33 or b == 42 or b == 43 or b == 45 or b == 46 or b == 124 or b == 126
+    if (b in 35..=39) or (b in 94..=96) { return true; }
+    b in [33, 42, 43, 45, 46, 124, 126]
 }
 
 /// Lo que puede llevar el valor de una cabecera: ni saltos de línea ni nada que no se vea, salvo el tabulador.
@@ -289,15 +289,15 @@ fn vale(r: ref Respuesta) -> Bool effects { alloc } {
         if not es_nombre(ref nombre, 0, nombre.len()) { return false; }
         for b in c.valor.bytes() { if not es_de_valor(b) { return false; } }
     }
-    r.codigo >= 200 and r.codigo <= 599
+    r.codigo in 200..=599
 }
 
 /// Si es una de las que pone la biblioteca.
 fn es_nuestra(nombre: ref Text) -> Bool effects { alloc } {
     let n = nombre.byte_len();
-    if n != 4 and n != 10 and n != 14 and n != 17 { return false; }
+    if n not in [4, 10, 14, 17] { return false; }
     let n = en_minusculas(ref nombre);
-    n == "content-length" or n == "transfer-encoding" or n == "connection" or n == "date"
+    n in ["content-length", "transfer-encoding", "connection", "date"]
 }
 
 /// Una respuesta como sale por la red. Si alguna cabecera lleva un salto de línea, sale un 500 en su lugar. `hoy`: la
@@ -317,7 +317,7 @@ pub fn en_bytes(r: ref Respuesta, hoy: ref Text, a_un_head: Bool, cierra: Bool) 
         t += hoy;
         t += "\r\n";
     }
-    let sin_cuerpo = r.codigo == 204 or r.codigo == 304;
+    let sin_cuerpo = r.codigo in [204, 304];
     if not sin_cuerpo { t += f"Content-Length: {r.cuerpo.len()}\r\n"; }
     if cierra { t += "Connection: close\r\n"; }
     t += "\r\n";
@@ -355,7 +355,7 @@ fn con_sitio(l: ref List[U8], de: U64, a: U64) -> Option[U64] effects { alloc } 
     let k = busca(ref l, 58, de, a) + 3;
     if k > a { return None; }
     let antes = escrito(ref l, de, k, true);
-    if antes == "http://" or antes == "https://" { Some(k) } else { None }
+    if antes in ["http://", "https://"] { Some(k) } else { None }
 }
 
 /// `GET /ruta?consulta HTTP/1.1`.
@@ -376,7 +376,7 @@ fn primera(l: ref List[U8], t: Tramo, con: U64) -> Result[Peticion, U16] effects
     if l[empieza] != 47 and not (metodo == "OPTIONS" and b == empieza + 1 and l[empieza] == 42) {
         let Some(k) = con_sitio(ref l, empieza, b) else { return Err(400); };
         empieza = k;
-        while empieza < b and l[empieza] != 47 and l[empieza] != 63 { empieza += 1; }
+        while empieza < b and l[empieza] not in [47, 63] { empieza += 1; }
         if empieza == k { return Err(400); }
         sitio = escrito(ref l, k, empieza, true);
         if not es_sitio(ref sitio) { return Err(400); }
@@ -401,8 +401,8 @@ fn de_cabecera(l: ref List[U8], t: Tramo) -> Result[Cabecera, U16] effects { all
     if k == t.a or not es_nombre(ref l, t.de, k) { return Err(400); }
     let mut de = k + 1;
     let mut a = t.a;
-    while de < a and (l[de] == 32 or l[de] == 9) { de += 1; }
-    while de < a and (l[a - 1] == 32 or l[a - 1] == 9) { a -= 1; }
+    while de < a and l[de] in [32, 9] { de += 1; }
+    while de < a and (l[a - 1] in [32, 9]) { a -= 1; }
     for j in de..a { if not es_de_valor(l[j]) { return Err(400); } }
     let Some(valor) = l[de..a].utf8() else { return Err(400); };
     Ok(Cabecera { nombre: escrito(ref l, t.de, k, true), valor })
@@ -757,8 +757,8 @@ pub fn trozos(ruta: ref Text) -> Option[List[Text]] effects { alloc } {
     let partes = ruta.split("/");
     for k in 1..partes.len() {
         let x = descifra(ref partes[k], false)?;
-        if x == "." or x == ".." or (x == "" and k + 1 < partes.len()) { return None; }
-        for b in x.bytes() { if b < 32 or b == 127 or b == 47 or b == 92 { return None; } }
+        if x in [".", ".."] or (x == "" and k + 1 < partes.len()) { return None; }
+        for b in x.bytes() { if b < 32 or b in [127, 47, 92] { return None; } }
         da.push(x);
     }
     Some(da)

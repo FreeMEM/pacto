@@ -69,7 +69,7 @@ pub fn expresion(l: ref Leido, n: U32, fuera: U64) -> Text effects { alloc } {
         Forma.Texto => {
             let mut b: List[U8] = [34];
             for x in l.fichas[dato].texto.bytes() {
-                if x == 34 or x == 92 { b.push(92); }
+                if x in [34, 92] { b.push(92); }
                 b.push(x);
             }
             b.push(34);
@@ -103,6 +103,37 @@ pub fn expresion(l: ref Leido, n: U32, fuera: U64) -> Text effects { alloc } {
             let r = analizador.hijo(ref l.arbol, n, 0);
             f"{suya(ref l, r)} {{ {varios(ref l, n, 1)} }}"
         },
+        // `x in …`, si `x` no es una variable (`llano.esta`).
+        Forma.Segun => {
+            let brazo = analizador.hijo(ref l.arbol, n, 1);
+            if l.arbol.nodos[n].cuantos != 2 or suya(ref l, analizador.hijo(ref l.arbol, brazo, 0)) != "in" {
+                return "…";
+            }
+            let da = f"{hijo(ref l, n, 0, 4)} in {en_que(ref l, analizador.hijo(ref l.arbol, brazo, 1))}";
+            if 3 < fuera { f"({da})" } else { da }
+        },
         _ => "…",
+    }
+}
+
+/// Lo que va detrás de un `in`: `[a, b]`, `a..b` o `a..=b`.
+fn en_que(l: ref Leido, n: U32) -> Text effects { alloc } {
+    let mut da: List[Text] = [];
+    if llano.signo(ref l, n) == "and" {
+        valores(ref l, analizador.hijo(ref l.arbol, n, 0), mut da);
+        let tope = analizador.hijo(ref l.arbol, n, 1);
+        valores(ref l, tope, mut da);
+        return da.join(if llano.signo(ref l, tope) == "<=" { "..=" } else { ".." });
+    }
+    valores(ref l, n, mut da);
+    f"[{da.join(", ")}]"
+}
+
+fn valores(l: ref Leido, n: U32, da: mut List[Text]) effects { alloc } {
+    let op = llano.signo(ref l, n);
+    if op == "or" {
+        for k in 0..2 { valores(ref l, analizador.hijo(ref l.arbol, n, k), mut da); }
+    } else {
+        da.push(hijo(ref l, n, 1, if op == "==" { 0 } else { 4 }));
     }
 }

@@ -215,7 +215,7 @@ fn usos(m: mut Mir, f: ref Funcion, s: ref Metodos) -> Usos effects { alloc } {
                 let trato = trato_de(mut m, ref p, k, ref s);
                 apunta(ref m, mut u, m.args[p.primero + k].n, ref en, trato);
             }
-            if p.en == 0 or p.hace == Hace.Marca or p.hace == Hace.Nada { continue; }
+            if p.en == 0 or p.hace in [Hace.Marca, Hace.Nada] { continue; }
             let trato = if p.hace == Hace.SueltaSi { Trato.Suelta }
                 else if p.hace == Hace.Suelta or m.operandos[p.en].es != Es.Variable { Trato.Cambia }
                 else { Trato.Nueva };
@@ -223,7 +223,7 @@ fn usos(m: mut Mir, f: ref Funcion, s: ref Metodos) -> Usos effects { alloc } {
         }
         let en = Punto { b, j: m.bloques[b].hasta };
         let x = m.bloques[b].mira;
-        let mira = m.bloques[b].fin != Fin.Nunca and m.bloques[b].fin != Fin.Salta;
+        let mira = m.bloques[b].fin not in [Fin.Nunca, Fin.Salta];
         if mira {
             let trato = al_leer(mut m, x);
             apunta(ref m, mut u, x, ref en, trato);
@@ -307,7 +307,7 @@ fn se_presta(m: ref Mir, f: ref Funcion, u: ref Usos, p: ref Punto, x: U32, luga
     while va > 0 {
         let w = ref u.todos[va - 1];
         va = w.otro;
-        if w.trato == Trato.Mira or w.trato == Trato.Presta or not llega_a(ref desde, ref w.en) { continue; }
+        if w.trato in [Trato.Mira, Trato.Presta] or not llega_a(ref desde, ref w.en) { continue; }
         if aparte(ref m, w.lugar, lugar) { continue; }
         if se_miran_luego(ref m, ref f, ref u, ref suyas, ref w, ref p, hay_mas) { return []; }
     }
@@ -330,7 +330,7 @@ fn ya_no_se_usa(m: ref Mir, f: ref Funcion, u: ref Usos, p: ref Punto, x: U32) -
     while va > 0 {
         let uso = ref u.todos[va - 1];
         va = uso.otro;
-        if (uso.trato == Trato.Mira or uso.trato == Trato.Cambia) and llega_a(ref luego, ref uso.en) { return false; }
+        if uso.trato in [Trato.Mira, Trato.Cambia] and llega_a(ref luego, ref uso.en) { return false; }
     }
     true
 }

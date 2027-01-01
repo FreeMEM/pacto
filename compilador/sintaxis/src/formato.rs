@@ -1,6 +1,6 @@
 //! Convierte nodos otra vez en texto (para contratos, explicaciones y trazas), como `pacto/formato.py`.
 
-use crate::ast::{Arg, EN_TEXTO, Expr, ExprK, Modo, TROZO, Tipo};
+use crate::ast::{Arg, EN_TEXTO, Expr, ExprK, Modo, PatronK, TROZO, Tipo};
 
 fn prec(op: &str) -> u8 {
     match op {
@@ -55,8 +55,39 @@ fn fmt(e: &Expr, parent: u8) -> String {
         ExprK::RecordLit { nombre, campos } => {
             format!("{nombre} {{ {} }}", campos.iter().map(|(n, v, p)| if v.pos == *p { n.clone() } else { format!("{n}: {}", fmt(v, 0)) }).collect::<Vec<_>>().join(", "))
         }
+        // `x in …`, si `x` no es una variable (`analizar::esta`).
+        ExprK::Match { subj, brazos } if matches!(&brazos[..], [b] if matches!(&b.patron.k, PatronK::Bind(n) if n == "in")) => {
+            let s = format!("{} in {}", fmt(subj, 4), en_que(&brazos[0].cuerpo));
+            if 3 < parent { format!("({s})") } else { s }
+        }
         _ => "…".into(),
     }
+}
+
+/// Lo que va detrás de un `in`: `[a, b]`, `a..b` o `a..=b`.
+fn en_que(e: &Expr) -> String {
+    fn valores(e: &Expr, da: &mut Vec<String>) {
+        if let ExprK::Bin { op, izq, der } = &e.k {
+            if op == "or" {
+                valores(izq, da);
+                valores(der, da);
+            } else {
+                da.push(fmt(der, if op == "==" { 0 } else { 4 }));
+            }
+        }
+    }
+    if let ExprK::Bin { op, izq, der } = &e.k
+        && op == "and"
+    {
+        let mut da = vec![];
+        valores(izq, &mut da);
+        valores(der, &mut da);
+        let con = if matches!(&der.k, ExprK::Bin { op, .. } if op == "<=") { "..=" } else { ".." };
+        return da.join(con);
+    }
+    let mut da = vec![];
+    valores(e, &mut da);
+    format!("[{}]", da.join(", "))
 }
 
 fn fmt_args(args: &[Arg]) -> String {

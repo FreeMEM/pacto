@@ -138,7 +138,7 @@ fn sin_convertir(m: ref Mir, n: U32) -> U32 {
 /// Las cotas que dice una condición que solo compara `value`, la variable 0, con números, con `and`. Si dice otra cosa, nada.
 fn de_condicion(m: ref Mir, n: U32, son: Cotas) -> Option[Cotas] effects { alloc } {
     let x = ref m.t.nodos[n];
-    if x.que != Que.Y and x.que != Que.Compara { return None; }
+    if x.que not in [Que.Y, Que.Compara] { return None; }
     let una = tipador.suyo(ref m.t, n, 0);
     let otra = tipador.suyo(ref m.t, n, 1);
     if x.que == Que.Y {
@@ -377,7 +377,7 @@ fn lee_paso(m: ref Mir, a: ref Analisis, p: ref Paso, k: U32, u: mut Usos) effec
     for j in p.primero..p.primero + p.cuantos { lee(ref m, ref a, m.args[j].n, k, mut u); }
     if p.en == 0 { return; }
     let en = ref m.operandos[p.en];
-    let suelta = p.hace == Hace.Marca or p.hace == Hace.SueltaSi or p.hace == Hace.Suelta;
+    let suelta = p.hace in [Hace.Marca, Hace.SueltaSi, Hace.Suelta];
     if suelta or en.es != Es.Variable {
         lee(ref m, ref a, p.en, k, mut u);
         return;
@@ -397,8 +397,8 @@ fn vivas(m: ref Mir, a: ref Analisis, f: ref Funcion) -> Listas effects { alloc 
         let b = ref m.bloques[f.bloques + k];
         for j in b.desde..b.hasta { lee_paso(ref m, ref a, ref m.pasos[j], k, mut u); }
         if b.mira != 0 { lee(ref m, ref a, b.mira, k, mut u); }
-        if b.fin == Fin.Salta or b.fin == Fin.Si or b.fin == Fin.Segun { mete(mut llegan, b.a - f.bloques, k); }
-        if b.fin == Fin.Si or b.fin == Fin.Segun { mete(mut llegan, b.b - f.bloques, k); }
+        if b.fin in [Fin.Salta, Fin.Si, Fin.Segun] { mete(mut llegan, b.a - f.bloques, k); }
+        if b.fin in [Fin.Si, Fin.Segun] { mete(mut llegan, b.b - f.bloques, k); }
     }
     let mut da = listas(cuantos);
     // La última variable, contando desde 1, que escribe cada bloque de las que se han mirado.
@@ -734,7 +734,7 @@ fn cotas_de_cuenta(a: ref Analisis, op: U32, p: ref Option[Cotas], q: ref Option
     }
     let mut da: Option[Cotas] = None;
     // Las que dan la vuelta se miran como las otras.
-    let como: U32 = if op >= 5 and op <= 7 { op - 5 } else { op };
+    let como: U32 = if op in 5..=7 { op - 5 } else { op };
     match p {
         Some(x) => { da = match q { Some(y) => cotas.cuenta(como, ref x, ref y), None => tapa(op, ref x) }; },
         None => match q {
@@ -760,7 +760,7 @@ fn paso(m: ref Mir, a: ref Analisis, e: mut Estado, p: ref Paso, s: mut Marcas) 
         tras_mirar(ref m, ref a, mut e, ref p);
         return;
     }
-    if p.hace == Hace.Marca or p.hace == Hace.SueltaSi or p.hace == Hace.Suelta { return; }
+    if p.hace in [Hace.Marca, Hace.SueltaSi, Hace.Suelta] { return; }
     // A una parte de algo solo se le da un valor ya calculado.
     let Some(suya) = cosa(ref m, ref a, p.en) else { return; };
     let x = suya >> 1;
@@ -772,7 +772,7 @@ fn paso(m: ref Mir, a: ref Analisis, e: mut Estado, p: ref Paso, s: mut Marcas) 
     let mut condicion: Option[Condicion] = None;
     let mut guarda: Option[Guarda] = None;
     let mut son: Option[Cotas] = None;
-    if p.hace == Hace.Usa or p.hace == Hace.Convierte {
+    if p.hace in [Hace.Usa, Hace.Convierte] {
         son = vale(ref m, ref a, ref e, uno);
         match cosa(ref m, ref a, uno) {
             Some(y) => {
@@ -855,8 +855,7 @@ fn paso(m: ref Mir, a: ref Analisis, e: mut Estado, p: ref Paso, s: mut Marcas) 
         }
         son = Some(Cotas { de: cotas.natural(0), a: cotas.natural(9223372036854775807) });
     } else if (p.hace == Hace.Metodo and p.dato != a.en_rango and p.dato != a.une)
-            or p.hace == Hace.Llave
-            or p.hace == Hace.DeDecimal {
+            or p.hace in [Hace.Llave, Hace.DeDecimal] {
         // Puede cambiar el largo de las listas que recibe.
         for k in p.primero..p.primero + p.cuantos {
             match raiz(ref m, ref a, m.args[k].n) {
@@ -864,7 +863,7 @@ fn paso(m: ref Mir, a: ref Analisis, e: mut Estado, p: ref Paso, s: mut Marcas) 
                 None => {},
             }
         }
-    } else if p.hace == Hace.Llama or p.hace == Hace.LlamaFuera or p.hace == Hace.Reparte {
+    } else if p.hace in [Hace.Llama, Hace.LlamaFuera, Hace.Reparte] {
         for k in p.primero..p.primero + p.cuantos {
             if m.args[k].modo != analizador.modo_mut() { continue; }
             match raiz(ref m, ref a, m.args[k].n) {
@@ -927,7 +926,7 @@ fn tras_mirar(m: ref Mir, a: ref Analisis, e: mut Estado, p: ref Paso) effects {
     }
     let Some(suya) = cosa(ref m, ref a, uno) else { return; };
     let x = suya >> 1;
-    if p.hace == Hace.MiraRequiere or p.hace == Hace.MiraAsegura {
+    if p.hace in [Hace.MiraRequiere, Hace.MiraAsegura] {
         let Some(k) = condicion_de(ref e, x) else { return; };
         let l = e.condiciones[k].si.copy();
         aplica(ref m, ref a, mut e, ref l);
@@ -1195,7 +1194,7 @@ type Va {
 /// A dónde se va al acabar un bloque.
 fn siguientes(m: ref Mir, a: ref Analisis, k: U32, e: ref Estado) -> List[Va] effects { alloc } {
     let b = ref m.bloques[k];
-    if b.fin == Fin.Nunca or b.fin == Fin.Devuelve { return []; }
+    if b.fin in [Fin.Nunca, Fin.Devuelve] { return []; }
     if b.fin == Fin.Salta { return [Va { a: b.a, e: e.copy() }]; }
     if b.fin == Fin.Si and m.operandos[b.mira].es == Es.Logico {
         return [Va { a: if m.operandos[b.mira].dato == 1 { b.a } else { b.b }, e: e.copy() }];

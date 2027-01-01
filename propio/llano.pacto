@@ -6,11 +6,13 @@ module propio.llano level 1
 //
 // En el árbol que sale, además:
 // - Bloque: si `dato` es 1, el último hijo es la expresión que vale, sin Suelta.
-// - Binario: `dato` es 0 si su ficha es el signo; 1 si es el signo con un `=` detrás, y 2 si es la suma de un `f"…"`.
+// - Binario: `dato` es 0 si su ficha es el signo; 1 si es el signo con un `=` detrás; 2 si es la suma de un `f"…"`, y de 3 en
+//   adelante, uno de los que salen de un `in`: `signo` dice cuál.
 // - Texto: `dato` es la ficha que lleva el texto.
 // - EnTexto: lo que escribe un valor dentro de un `f"…"`.
 
 use propio.lexico
+use propio.lexico.{Clase, Ficha}
 use propio.analizador
 use propio.analizador.{Arbol, Forma, Leido, Nodo}
 
@@ -76,12 +78,64 @@ fn texto_f(l: ref Leido, a: mut Arbol, n: U32) -> U32 effects { alloc } {
     da
 }
 
+fn compara(a: mut Arbol, op: U32, mira: U32, v: U32) -> U32 effects { alloc } {
+    pon(mut a, Forma.Binario, a.nodos[v].ficha, op, [mira, v])
+}
+
+/// Una variable, o un campo suyo: calcularla dos veces es lo mismo que una.
+fn es_de_variable(a: ref Arbol, n: U32) -> Bool {
+    let mut x = n;
+    while a.nodos[x].forma == Forma.Miembro { x = analizador.hijo(ref a, x, 0); }
+    a.nodos[x].forma == Forma.Variable
+}
+
+/// `x in [a, b]` es `x == a or x == b`; `x in a..b`, `x >= a and x < b`; `x in a..=b`, `x >= a and x <= b`, y con cualquier otra
+/// cosa, `l.contains(x)`. `x` se calcula una vez: si no es una variable o un campo suyo, lo guarda un `match` con el nombre `in`,
+/// que no se puede escribir.
+fn esta(l: ref Leido, a: mut Arbol, n: U32) -> U32 effects { alloc } {
+    let ficha = l.arbol.nodos[n].ficha;
+    let dato = l.arbol.nodos[n].dato;
+    let x = pasa(ref l, mut a, analizador.hijo(ref l.arbol, n, 0));
+    let suelta = es_de_variable(ref a, x);
+    let en = analizador.sin_parentesis(ref l.arbol, analizador.hijo(ref l.arbol, n, 1));
+    let hasta = analizador.hijo(ref l.arbol, n, 2);
+    let mut da: U32 = 0;
+    if hasta == 0 and l.arbol.nodos[en].forma != Forma.Elementos {
+        let suya = pasa(ref l, mut a, en);
+        let arg = pon(mut a, Forma.Argumento, a.nodos[x].ficha, analizador.modo_propio(), [x]);
+        // El nombre del método es la ficha que añade `llano`.
+        da = pon(mut a, Forma.Metodo, ficha, l.fichas.len(), [suya, arg]);
+    } else {
+        let mira = if suelta { x } else { pon(mut a, Forma.Variable, ficha, 0, []) };
+        if hasta == 0 {
+            for k in 0..l.arbol.nodos[en].cuantos {
+                let v = pasa(ref l, mut a, analizador.hijo(ref l.arbol, en, k));
+                let uno = compara(mut a, 3, mira, v);
+                da = if k == 0 { uno } else { pon(mut a, Forma.Binario, ficha, 8, [da, uno]) };
+            }
+        } else {
+            let de = pasa(ref l, mut a, en);
+            let de = compara(mut a, 4, mira, de);
+            let tope = pasa(ref l, mut a, hasta);
+            let tope = compara(mut a, if dato >= 2 { 6 } else { 5 }, mira, tope);
+            da = pon(mut a, Forma.Binario, ficha, 7, [de, tope]);
+        }
+        if not suelta {
+            let liga = pon(mut a, Forma.PatronNombre, ficha, 0, []);
+            let brazo = pon(mut a, Forma.Brazo, ficha, 0, [liga, da]);
+            da = pon(mut a, Forma.Segun, ficha, 0, [x, brazo]);
+        }
+    }
+    if dato % 2 == 1 { pon(mut a, Forma.Unario, ficha - 1, 0, [da]) } else { da }
+}
+
 fn pasa(l: ref Leido, a: mut Arbol, n: U32) -> U32 effects { alloc } {
     if n == 0 { return 0; }
     let nodo = ref l.arbol.nodos[n];
     let ficha = nodo.ficha;
     if nodo.forma == Forma.Parentesis { return pasa(ref l, mut a, analizador.hijo(ref l.arbol, n, 0)); }
     if nodo.forma == Forma.TextoF { return texto_f(ref l, mut a, n); }
+    if nodo.forma == Forma.Esta { return esta(ref l, mut a, n); }
     if nodo.forma == Forma.Texto { return pon(mut a, Forma.Texto, ficha, ficha, []); }
     if nodo.forma == Forma.Bloque { return resto(ref l, mut a, n, ficha, 0, []); }
     let mut hijos: List[U32] = [];
@@ -101,7 +155,11 @@ pub fn llano(l: Leido) -> Leido effects { alloc } {
     let nada = Nodo { forma: Forma.Nada, ficha: 0, dato: 0, primero: 0, cuantos: 0 };
     let mut a = Arbol { nodos: [nada], hijos: [], raiz: 0 };
     a.raiz = pasa(ref l, mut a, l.arbol.raiz);
-    let Leido { fichas, comentarios, arbol: _ } = l;
+    let Leido { mut fichas, comentarios, arbol: _ } = l;
+    // La que lleva el nombre del método de un `x in l`. La última que hay es la del final del programa.
+    let fin = fichas[fichas.len() - 1].copy();
+    let Ficha { clase: _, texto: _, mayuscula, linea, columna, desde, hasta } = fin;
+    fichas.push(Ficha { clase: Clase.Nombre, texto: "contains".copy(), mayuscula, linea, columna, desde, hasta });
     Leido { fichas, comentarios, arbol: a }
 }
 
@@ -114,7 +172,17 @@ pub fn es_a_medias(l: ref Leido, destino: U32, valor: U32) -> Bool {
 /// El signo de un Binario de un árbol llano.
 pub fn signo(l: ref Leido, n: U32) -> Text effects { alloc } {
     let nodo = ref l.arbol.nodos[n];
-    if nodo.dato == 2 { return "+"; }
+    if nodo.dato > 1 {
+        return match nodo.dato {
+            3 => "==",
+            4 => ">=",
+            5 => "<",
+            6 => "<=",
+            7 => "and",
+            8 => "or",
+            _ => "+",
+        };
+    }
     let b = l.fichas[nodo.ficha].texto.bytes();
     lexico.trozo_de(ref b, 0, b.len() - nodo.dato)
 }

@@ -36,7 +36,7 @@ fn solo(metodos: Text) -> Respuesta effects { alloc } {
 
 /// Un fichero de la carpeta. Los que empiezan por un punto no se enseñan.
 fn fichero(web: ref Key[FsRead], p: ref Peticion) -> Respuesta effects { fs.read, alloc } {
-    if p.metodo != "GET" and p.metodo != "HEAD" { return solo("GET, HEAD"); }
+    if p.metodo not in ["GET", "HEAD"] { return solo("GET, HEAD"); }
     let Some(partes) = http.trozos(ref p.ruta) else { return no_esta(); };
     let mut ruta = "";
     for x in partes {
@@ -60,7 +60,7 @@ fn apunta(notas: mut List[Text], p: ref Peticion) -> Respuesta effects { alloc }
 
 /// Todas las notas, en JSON.
 fn ensena(notas: ref List[Text], p: ref Peticion) -> Respuesta effects { alloc } {
-    if p.metodo != "GET" and p.metodo != "HEAD" { return solo("GET, HEAD, POST"); }
+    if p.metodo not in ["GET", "HEAD"] { return solo("GET, HEAD, POST"); }
     let mut j = json.nuevo(1);
     json.abre(mut j, "", "[");
     for x in notas { json.texto(mut j, "", ref x); }
