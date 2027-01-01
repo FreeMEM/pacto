@@ -1,0 +1,63 @@
+module u64_y_con_signo level 1
+
+// Un U64 y uno con signo no caben en ningún tipo: la cuenta se hace con lo que vale cada uno, y solo se mira si cabe lo que sale.
+
+fn cuentas(u: U64, i: I64) -> Text effects { alloc } {
+    f"{u + i} {u - i} {i - u} {i * u} {u.max(i)} {i.min(u)} {i.max(u)} {u.min(i)}"
+}
+
+/// Hacia cero, y el resto lleva el signo del primero.
+fn divide(u: U64, i: I64) -> Text effects { alloc } { f"{u / i} {i / u} {u % i} {i % u}" }
+
+fn bits(u: U64, i: I64) -> Text effects { alloc } { f"{u & i} {i | u} {u ^ i}" }
+
+/// Uno más estrecho con signo da también un I64.
+fn cortos(u: U64, d: I8) -> Text effects { alloc } {
+    let l = [d + u, d - u, d * u];
+    f"{u + d} {u - d} {l} {d.min(u)} {[d, u]} {count(x % 2 == 0 for x in d..u)}"
+}
+
+/// Moverse por una lista con un paso que puede ir hacia atrás.
+fn recorre(l: ref List[Text], desde: U64, paso: I64) -> Text effects { alloc } {
+    let mut da = "";
+    let mut k = desde;
+    while true {
+        da += l[k];
+        if k + paso not in 0..l.len() { return da; }
+        k += paso;
+    }
+    da
+}
+
+/// Si va a un U64, es ahí donde tiene que caber.
+fn a_u64(u: U64, i: I64) -> Text effects { alloc } {
+    let suma: U64 = u + i;
+    let resta: U64 = (u - 9223372036854775807) - (i + 1);
+    let entre: U64 = (u - 2) / (i & 1).max(1);
+    let junta: U64 = u & i;
+    let mayor: U64 = i.max(u);
+    f"{suma} {resta} {entre} {junta} {mayor}"
+}
+
+/// Lo que se sabe por las condiciones quita comprobaciones, pero no las que hacen falta.
+fn sabido(u: U64, i: I64) -> U64 {
+    if i >= 0 and i <= u { u - i } else if i < 0 and u < 100 { (u + 200) + i.max(-200) } else { 0 }
+}
+
+/// Un número escrito en una rama toma el tipo de la otra: no la lleva a un I64.
+fn ramas(u: U64, i: I64, c: Bool) -> Text effects { alloc } {
+    f"{i & (if c { u } else { 21 })} {i & (match c { true => u, _ => 3 })} {i.min(if c { u } else { 2 })}"
+}
+
+fn main(k: Key[Console]) effects { console.print, alloc } {
+    k.print(cuentas(7, -5));
+    k.print(cuentas(3, 9));
+    k.print(f"{divide(7, -5)} | {divide(3, 9)} | {divide(18446744073709551615, -3)}");
+    k.print(f"{bits(7, -5)}");
+    k.print(cortos(5, -3));
+    k.print(recorre(ref ["a", "b", "c", "d", "e"], 4, -2));
+    k.print(recorre(ref ["a", "b", "c", "d", "e"], 1, 3));
+    k.print(a_u64(18446744073709551615, -9223372036854775807));
+    k.print(f"{sabido(10, 4)} {sabido(10, -4)} {sabido(1, -900)} {sabido(1, 2)}");
+    k.print(f"{ramas(18446744073709551615, 12, true)} | {ramas(9, 12, false)}");
+}

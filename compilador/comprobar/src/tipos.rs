@@ -126,7 +126,7 @@ pub fn pide_entero(metodo: &str, con: &str) -> Option<&'static str> {
 pub fn juntos(a: &T, b: &T) -> T {
     let entero = |t: &T| t.as_ref().and_then(|x| IntT::de_nombre(&x.name));
     match (entero(a), entero(b)) {
-        (Some(x), Some(y)) if IntT::comun(x, y).bits < 128 => Some(ty(&IntT::comun(x, y).nombre())),
+        (Some(x), Some(y)) => Some(ty(&x.con(y).nombre())),
         _ => a.clone(),
     }
 }

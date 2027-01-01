@@ -450,6 +450,12 @@ fn trampas_de_enteros() {
         ("let x: I64 = -9223372036854775808;\n    let _y: U64 = x;", "desbordamiento: -9223372036854775808 se sale del rango de U64 (0..18446744073709551615)"),
         ("let x: I64 = -9223372036854775808;\n    let _y = x * x;", "desbordamiento: 85070591730234615865843651857942052864 se sale del rango de I64 (-9223372036854775808..9223372036854775807)"),
         ("let x: I64 = -9223372036854775808;\n    let z: I64 = 9223372036854775807;\n    let _y = x * z;", "desbordamiento: -85070591730234615856620279821087277056 se sale del rango de I64 (-9223372036854775808..9223372036854775807)"),
+        // Entre un U64 y uno con signo sale exacto, también con los 128 bits llenos.
+        ("let x: U64 = 18446744073709551615;\n    let z: I64 = -9223372036854775808;\n    let _y = x * z;", "desbordamiento: -170141183460469231722463931679029329920 se sale del rango de I64 (-9223372036854775808..9223372036854775807)"),
+        ("let x: U64 = 3;\n    let z: I8 = -4;\n    let _y: U64 = x + z;", "desbordamiento: -1 se sale del rango de U64 (0..18446744073709551615)"),
+        ("let x: U64 = 18446744073709551615;\n    let z: I8 = -1;\n    let _y = x / z;", "desbordamiento: -18446744073709551615 se sale del rango de I64 (-9223372036854775808..9223372036854775807)"),
+        ("let x: U64 = 18446744073709551615;\n    let z: I8 = -1;\n    let _y = z ^ x;", "desbordamiento: -18446744073709551616 se sale del rango de I64 (-9223372036854775808..9223372036854775807)"),
+        ("let x: U64 = 3;\n    let z: I64 = -4;\n    let _y: U64 = z % x;", "desbordamiento: -1 se sale del rango de U64 (0..18446744073709551615)"),
         ("let x: I32 = -2147483648;\n    let _y = -x;", "desbordamiento: 2147483648 se sale del rango de I32 (-2147483648..2147483647)"),
     ];
     let dir = scratch();

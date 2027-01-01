@@ -175,13 +175,14 @@ fn exacto(bajo: u64, alto: u64, con_signo: bool) -> String {
     if con_signo || alto == u64::MAX { (v as i128).to_string() } else { v.to_string() }
 }
 
-/// Desbordamiento: el valor exacto (128 bits, partidos en dos mitades) se sale del tipo `bits`/`con_signo`.
+/// Desbordamiento: el valor exacto (128 bits, partidos en dos mitades) se sale del tipo `bits`/`con_signo`. `con_signo` lleva un 2
+/// si el valor tiene signo aunque el tipo no: sale de un `U64` y de uno que lo lleva.
 ///
 /// # Safety
 /// Cadena fija válida.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn pacto_trampa_desborde(bajo: u64, alto: u64, bits: u32, con_signo: i32, linea: u32, col: u32, f: *const u8, fl: u64) -> ! {
-    let tipo = format!("{}{bits}", if con_signo != 0 { "I" } else { "U" });
+    let tipo = format!("{}{bits}", if con_signo & 1 != 0 { "I" } else { "U" });
     desborde_texto(&exacto(bajo, alto, con_signo != 0), &tipo, linea, col, unsafe { cad(f, fl) })
 }
 

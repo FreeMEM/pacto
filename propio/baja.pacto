@@ -672,21 +672,48 @@ fn niega(b: mut Baja, n: U32) -> U32 effects { alloc } {
     guarda(mut b, k, paso(Hace.Cuenta, suyo, 1, 0), [vale(cero), vale(x)])
 }
 
+/// Un lado del menor o el mayor de dos, como `a`. Si es de otro, lo que se sale de `a` no cuenta, porque gana el otro lado.
+fn del_mismo(b: mut Baja, cual: U32, x: U32, a: U32) -> U32 effects { alloc } {
+    let de = base_de(mut b, tipo_de(ref b, x));
+    let con_signo = lleva_signo(ref b, a);
+    if lleva_signo(ref b, de) == con_signo { return x; }
+    let tope = entero(mut b, de, if con_signo { 9223372036854775807 } else { 0 });
+    let y = guarda(mut b, de, paso(Hace.Cuenta, de, cual, 0), [vale(x), vale(tope)]);
+    let mut p = paso(Hace.Convierte, a, 0, 0);
+    p.de = de;
+    guarda(mut b, a, p, [vale(y)])
+}
+
+fn lleva_signo(b: ref Baja, k: U32) -> Bool { k == b.m.t.i128 or tipador.sitio(ref b.m.t, k) > 3 }
+
 fn cuenta(b: mut Baja, n: U32) -> U32 effects { alloc } {
     let d = dato(ref b, n);
     let f = b.m.t.nodos[n].ficha;
     let mut suyo = base_de(mut b, tipo(ref b, n));
-    let x = operando(mut b, hijo(ref b, n, 0));
-    let y = operando(mut b, hijo(ref b, n, 1));
+    let mut x = operando(mut b, hijo(ref b, n, 0));
+    let mut y = operando(mut b, hijo(ref b, n, 1));
     if not tipador.es_decimal(ref b.m.t, suyo) {
         suyo = entero_de(mut b, suyo);
         let op = ref con_tipos.CUENTAS[d];
         if op in ["/", "%"] { mira(mut b, paso(Hace.MiraCero, 0, 0, f), [vale(y)]); }
-        let con_signo = suyo == b.m.t.i128 or tipador.sitio(ref b.m.t, suyo) > 3;
-        if op in ["+", "-", "*"] or (op == "/" and con_signo) {
-            mira(mut b, paso(Hace.MiraCuenta, suyo, d, f), [vale(x), vale(y)]);
-        }
+        let con_signo = lleva_signo(ref b, suyo);
+        let de_x = base_de(mut b, tipo_de(ref b, x));
+        let de_y = base_de(mut b, tipo_de(ref b, y));
+        let mezcla = lleva_signo(ref b, de_x) != lleva_signo(ref b, de_y);
+        // El resto lleva el signo del primero, y no mide más que ninguno de los dos.
+        let puede = match op {
+            "+" | "-" | "*" => true,
+            "/" => con_signo or mezcla,
+            "%" => mezcla and not con_signo and lleva_signo(ref b, de_x),
+            "&" | "|" | "^" => mezcla,
+            _ => false,
+        };
+        if puede { mira(mut b, paso(Hace.MiraCuenta, suyo, d, f), [vale(x), vale(y)]); }
         if op in ["<<", ">>"] { mira(mut b, paso(Hace.MiraDesplaza, suyo, 0, f), [vale(y)]); }
+        if op in ["min", "max"] {
+            x = del_mismo(mut b, d, x, suyo);
+            y = del_mismo(mut b, d, y, suyo);
+        }
     }
     guarda(mut b, suyo, paso(Hace.Cuenta, suyo, d, 0), [vale(x), vale(y)])
 }

@@ -405,7 +405,12 @@ impl F<'_, '_> {
             Valor::Arit(o, a, b, t) => {
                 let lt = format!("i{}", t.bits);
                 let (x, y) = (self.op(a), self.op(b));
+                let signo = |s: &Self, o: &Op| s.g.entero(&s.tipo_op(o)).is_some_and(|t| t.con_signo);
                 match *o {
+                    "/" | "%" if signo(self, a) != signo(self, b) => {
+                        let (r, menos) = self.dividido(o, &x, &y, signo(self, a));
+                        self.con_su_signo("i64", r, menos)
+                    }
                     "min" | "max" => {
                         let cual = match (*o, t.con_signo) { ("min", true) => "slt", ("min", _) => "ult", (_, true) => "sgt", _ => "ugt" };
                         self.elige(&format!("icmp {cual}"), &lt, &x, &y)

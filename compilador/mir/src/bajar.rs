@@ -375,6 +375,14 @@ impl<'p> B<'p> {
         }
     }
 
+    /// Un lado del menor o el mayor de dos, como `t`. Si es de otro, lo que se sale de `t` no cuenta, porque gana el otro lado.
+    fn del_mismo(&mut self, o: &'static str, x: Op, t: IntT) -> Op {
+        let Some(de) = self.base_int(&self.f.tipo_op(self.prog, &x)).filter(|de| de.con_signo != t.con_signo) else { return x };
+        let tope = Op::Const(Const::Int(if o == "max" { t.rango().0 } else { t.rango().1 }, de));
+        let x = self.guardar(Valor::Arit(o, x, tope, de), TN::Int(de));
+        self.guardar(Valor::Conv(x, de, t), TN::Int(t))
+    }
+
     /// El índice de lo que está a `k` del final de una lista, que tiene que tener tantos. Con 0, su largo.
     fn del_final(&mut self, l: &Lugar, k: i128, pos: Pos) -> Op {
         if k == 0 {
@@ -570,14 +578,19 @@ impl<'p> B<'p> {
             }
             TK::Arit(o, a, b) => {
                 let t = self.base_int(&ty).unwrap_or(I128);
-                let (a, b) = (self.op(a), self.op(b));
+                let (mut a, mut b) = (self.op(a), self.op(b));
+                let signos = [&a, &b].map(|x| self.base_int(&self.f.tipo_op(self.prog, x)).unwrap_or(t).con_signo);
+                let mezcla = signos[0] != signos[1];
                 match *o {
                     "/" | "%" => {
                         self.check(Check::DivCero { b: b.clone(), pos: e.pos });
-                        if *o == "/" && t.con_signo {
-                            self.check(Check::Desborde { op: "/", a: a.clone(), b: b.clone(), t, pos: e.pos });
+                        // El resto lleva el signo del primero, y no mide más que ninguno de los dos.
+                        if if *o == "/" { t.con_signo || mezcla } else { mezcla && signos[0] && !t.con_signo } {
+                            self.check(Check::Desborde { op: o, a: a.clone(), b: b.clone(), t, pos: e.pos });
                         }
                     }
+                    "&" | "|" | "^" if mezcla => self.check(Check::Desborde { op: o, a: a.clone(), b: b.clone(), t, pos: e.pos }),
+                    "min" | "max" => (a, b) = (self.del_mismo(o, a, t), self.del_mismo(o, b, t)),
                     "+" | "-" | "*" => self.check(Check::Desborde { op: o, a: a.clone(), b: b.clone(), t, pos: e.pos }),
                     "<<" | ">>" => self.check(Check::Desplaza { b: b.clone(), t, pos: e.pos }),
                     _ => {}

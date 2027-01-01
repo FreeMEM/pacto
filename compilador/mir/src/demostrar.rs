@@ -1483,7 +1483,9 @@ impl Analisis<'_> {
                     // `x + 1` con `x < y` (y del mismo tipo, o un largo si el tipo llega a i64::MAX): no pasa del máximo.
                     "+" => [(a, b), (b, a)].into_iter().any(|(x, uno)| {
                         let Some(tx) = Self::termino(x) else { return false };
+                        // Uno con signo y un U64 pueden sumar menos que cero.
                         self.iv(e, uno).is_some_and(|u| u.0 >= 0 && u.1 <= 1)
+                            && self.iv(e, x).is_some_and(|x| x.0 >= lim.0)
                             && self.mayores(e, tx).into_iter().any(|term| {
                                 match term {
                                         Termino::Local(y) => self.int_de(&self.f.locales[y].ty) == Some(*t),
@@ -1491,8 +1493,8 @@ impl Analisis<'_> {
                                     }
                             })
                     }),
-                    // Sin signo, `a - b` con `b <= a`.
-                    "-" if !t.con_signo => match (Self::termino(a), Self::termino(b)) {
+                    // Sin signo, `a - b` con `b <= a`. Si `b` lo lleva y es negativo, lo que puede pasar es que no quepa por arriba.
+                    "-" if !t.con_signo && self.iv(e, b).is_some_and(|b| b.0 >= 0) => match (Self::termino(a), Self::termino(b)) {
                         (Some(ta), Some(tb)) => self.menor_igual(e, tb, ta),
                         _ => false,
                     },
