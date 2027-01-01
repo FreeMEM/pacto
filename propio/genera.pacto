@@ -486,7 +486,8 @@ fn cuenta(g: mut Gen, x: mut Escribe, p: ref Paso) -> Text effects { alloc } {
         let menor = p.dato == 13;
         let cual = if que(mut g, p.tipo) == De.Decimal { if menor { "fcmp olt" } else { "fcmp ogt" } }
             else if moldes.con_signo(mut g, p.tipo) { if menor { "icmp slt" } else { "icmp sgt" } }
-            else { if menor { "icmp ult" } else { "icmp ugt" } };
+            else if menor { "icmp ult" }
+            else { "icmp ugt" };
         let si = da(mut x.c, f"{cual} {como} {b}, {a}");
         return da(mut x.c, f"select i1 {si}, {como} {b}, {como} {a}");
     }
@@ -996,7 +997,7 @@ fn reparte(g: mut Gen, x: mut Escribe, p: ref Paso) -> Text effects { alloc } {
         linea(mut x.c, f"store ptr {d}, ptr {sitio}");
         otra.push(f"  %d{j} = getelementptr i64, ptr %e, i64 {j}");
         otra.push(f"  %a{j} = load ptr, ptr %d{j}");
-        pasa = pasa + f", ptr %a{j}";
+        pasa += f", ptr %a{j}";
     }
     let corto = moldes.bits(mut g, k) < 64;
     if corto {

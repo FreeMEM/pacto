@@ -641,7 +641,7 @@ Antes arregla los avisos que se arreglan solos:
 
 Uno lleva a otro: sin sus copias, una función puede no necesitar ya `alloc`, y entonces tampoco quien la llama. Sigue hasta que no queda ninguno.
 
-Y escribe más corto lo que se cuenta desde el final de una lista, si la lista es un sitio y no lo que da una llamada:
+Y escribe más corto lo que se cuenta desde el final de una lista, si la lista es un sitio y no lo que da una llamada, lo que se le hace a una variable, y si algo está vacío:
 
 | Antes | Después |
 |---|---|
@@ -649,6 +649,11 @@ Y escribe más corto lo que se cuenta desde el final de una lista, si la lista e
 | `l[a..l.len()]` | `l[a..]` |
 | `l[0..b]` | `l[..b]` |
 | `l[0..l.len() - 1]` | `l[..-1]` |
+| `x = x + y;` | `x += y;`, y lo mismo con los demás signos, con un campo y con `l[i]` |
+| `l.len() == 0` | `l.is_empty()`, también con `< 1` y con el número delante |
+| `l.len() > 0` | `not l.is_empty()`, también con `!= 0` y `>= 1` |
+
+`x = x + a + b` se queda como está: con decimales, `x += a + b` no da lo mismo.
 
 Y los `if` que se quedan con el menor o con el mayor de dos números del mismo tipo:
 
@@ -673,8 +678,9 @@ Y los `match` de dos casos, y los `if` que van uno dentro de otro:
 | `match t { Tecla.Uno => { … }, _ => {} }` | `if t == Tecla.Uno { … }` |
 | `match v { None => { return 0; }, Some(x) => { … } }` | `let Some(x) = v else { return 0; };`, y lo del otro caso, detrás y sin su sangría |
 | `if a { if b { … } }` | `if a and b { … }`, si cabe en una línea; también con `if let Some(x) = v` en el de fuera |
+| `if a { … } else { if b { … } }` | `if a { … } else if b { … }` |
 
-El penúltimo vale también si el `match` es lo que da la función, aunque el caso corto no lleve `return`: `None => 0`. Un caso que empieza por `let mut y = x;` pasa a `Some(mut y)`. Un `match` se queda como está si lo de detrás usa otra variable que se llama igual que una de las de dentro, y si el caso que se va usa el error: `Err(e) => { return Err(e.to_text()); }`.
+El `let … else` vale también si el `match` es lo que da la función, aunque el caso corto no lleve `return`: `None => 0`. Un caso que empieza por `let mut y = x;` pasa a `Some(mut y)`. Un `match` se queda como está si lo de detrás usa otra variable que se llama igual que una de las de dentro, y si el caso que se va usa el error: `Err(e) => { return Err(e.to_text()); }`.
 
 El compilador prueba cada cambio: solo se queda si el programa sigue sin errores y sin más avisos que antes. No toca un programa con errores ni un trozo con un comentario que se perdería. El programa hace lo mismo, con una salvedad: un `sum` se desborda en 64 bits, así que puede no pararse a medias donde antes se paraba, y mira si cabe al acabar. Si el fichero estaba con su formato, sigue con él; si no, solo cambia eso.
 

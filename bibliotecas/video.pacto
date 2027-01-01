@@ -138,7 +138,7 @@ pub fn pistas(v: ref Video) -> List[Pista] effects { extern, alloc } {
         let mut puesta: Array[I32, 1] = [0];
         let c = unsafe "escribe un número y hay sitio" { pacto_video_pista(ref v.v, i, mut puesta) };
         if c > 0 {
-            let clase = if c == 1 { Clase.Imagen } else { if c == 2 { Clase.Sonido } else { Clase.Subtitulos } };
+            let clase = if c == 1 { Clase.Imagen } else if c == 2 { Clase.Sonido } else { Clase.Subtitulos };
             l.push(Pista {
                 cual: i,
                 clase,
@@ -263,13 +263,13 @@ pub fn pinta(
     };
     if not bien { return false; }
     let hdr = unsafe "el vídeo está abierto" { pacto_video_hdr(ref v.v) };
-    if (hdr == 2 or hdr == 1 and v.tabla.len() == 0) and not prepara_tabla(mut v) { return false; }
+    if (hdr == 2 or hdr == 1 and v.tabla.is_empty()) and not prepara_tabla(mut v) { return false; }
     if hdr > 0 { pasa_a_pantalla(ref v.tabla, mut px, lan, y * lan + x, an, al); }
     true
 }
 
 fn prepara_tabla(v: mut Video) -> Bool effects { extern, alloc } {
-    if v.tabla.len() == 0 {
+    if v.tabla.is_empty() {
         for i in 0..274625 {
             v.tabla.push(0);
             let _i = i;
@@ -316,25 +316,23 @@ fn pasa_a_pantalla(tabla: ref List[U64], px: mut List[U32], lan: I32, primero: I
                         p2 = 4225;
                     }
                 }
+            } else if fv >= fu {
+                f1 = fy;
+                p1 = 65;
+                f2 = fv;
+                p2 = 4225;
             } else {
-                if fv >= fu {
+                f3 = fv;
+                if fy >= fu {
                     f1 = fy;
                     p1 = 65;
-                    f2 = fv;
-                    p2 = 4225;
+                    f2 = fu;
+                    p2 = 1;
                 } else {
-                    f3 = fv;
-                    if fy >= fu {
-                        f1 = fy;
-                        p1 = 65;
-                        f2 = fu;
-                        p2 = 1;
-                    } else {
-                        f1 = fu;
-                        p1 = 1;
-                        f2 = fy;
-                        p2 = 65;
-                    }
+                    f1 = fu;
+                    p1 = 1;
+                    f2 = fy;
+                    p2 = 65;
                 }
             }
             let c = tabla[base] * (16 - f1)

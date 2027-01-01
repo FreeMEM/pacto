@@ -170,7 +170,7 @@ fn fallo(codigo: Text, mensaje: Text, arreglos: List[Arreglo], linea: U64, colum
 fn a_la_vista(b: ref List[U8], i: U64, fin: U64) -> Text effects { alloc } {
     if b[i] == 92 { return "\\\\"; }
     let mut n: U64 = b[i];
-    if fin - i == 2 { n = n & 31; } else if fin - i == 3 { n = n & 15; } else if fin - i == 4 { n = n & 7; }
+    if fin - i == 2 { n &= 31; } else if fin - i == 3 { n &= 15; } else if fin - i == 4 { n &= 7; }
     for k in i + 1..fin { n = n << 6 | b[k] & 63; }
     let no_se_ve = n < 32
         or n in 127..=160
@@ -312,7 +312,7 @@ fn cabe(cifras: ref Text, hexadecimal: Bool) -> Bool effects { alloc } {
     let mut i: U64 = 0;
     while i < b.len() and b[i] == 48 { i += 1; }
     let largo = b.len() - i;
-    if hexadecimal { return b.len() > 0 and largo <= 16; }
+    if hexadecimal { return not b.is_empty() and largo <= 16; }
     if largo != 20 { return largo < 20; }
     trozo_de(ref b, i, b.len()) <= "18446744073709551615"
 }

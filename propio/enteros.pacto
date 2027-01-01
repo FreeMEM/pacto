@@ -62,7 +62,7 @@ fn cifras(m: U64) -> List[U64] effects { alloc } {
     let mut queda = m / 10;
     while queda > 0 {
         da.push(queda % 10);
-        queda = queda / 10;
+        queda /= 10;
     }
     da
 }
@@ -77,7 +77,7 @@ fn de_cifras(menos: Bool, suyas: List[U64]) -> Text effects { alloc } {
     }
     while lleva > 0 {
         da.push(48 + lleva % 10);
-        lleva = lleva / 10;
+        lleva /= 10;
     }
     while da.len() > 1 and da[-1] == 48 { let _cero = da.pop(); }
     let mut texto: List[U8] = [];
@@ -89,7 +89,7 @@ fn de_cifras(menos: Bool, suyas: List[U64]) -> Text effects { alloc } {
 fn suma_larga(menos: Bool, x: U64, y: U64) -> Text effects { alloc } {
     let mut da = cifras(x);
     let otras = cifras(y);
-    for k, x in otras { if k < da.len() { da[k] = da[k] + x; } else { da.push(x); } }
+    for k, x in otras { if k < da.len() { da[k] += x; } else { da.push(x); } }
     de_cifras(menos, da)
 }
 
@@ -97,7 +97,7 @@ fn producto_largo(menos: Bool, x: U64, y: U64) -> Text effects { alloc } {
     let unas = cifras(x);
     let otras = cifras(y);
     let mut da: List[U64] = [0; unas.len() + otras.len()];
-    for i, x in unas { for j, y in otras { da[i + j] = da[i + j] + x * y; } }
+    for i, x in unas { for j, y in otras { da[i + j] += x * y; } }
     de_cifras(menos, da)
 }
 
@@ -172,8 +172,8 @@ pub fn cuenta(op: U32, x: ref Entero, y: ref Entero, tipo: U32) -> Result[Entero
 pub fn lee(t: ref Text, tipo: U32) -> Option[Result[Entero, Text]] effects { alloc } {
     let b = t.trim().bytes();
     let mut k: U64 = 0;
-    let menos = b.len() > 0 and b[0] == 45;
-    if menos or (b.len() > 0 and b[0] == 43) { k = 1; }
+    let menos = not b.is_empty() and b[0] == 45;
+    if menos or (not b.is_empty() and b[0] == 43) { k = 1; }
     if k == b.len() or b[k] == 95 or b[-1] == 95 { return None; }
     let mut suyas: List[U8] = [];
     while k < b.len() {

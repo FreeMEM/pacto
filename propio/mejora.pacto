@@ -2,9 +2,10 @@ module propio.mejora level 1
 
 // `pacto mejora`: cambia los bucles que se pueden escribir en una línea por `any`, `all`, `count`, `sum`, `first`,
 // `max`, `[… for …]`, `[v; n]` o `l += otra`. Antes arregla los avisos que se arreglan solos: la copia, el `mut` y el efecto de más; y
-// escribe más corto lo que se cuenta desde el final de una lista: `l[-1]`, `l[2..]`. Después, los `if` que se quedan con el menor o
-// con el mayor de dos pasan a `.min` y `.max`. Y al final, los `match` de dos casos pasan a `v?`, `let … else`, `if let`, `unwrap_or`
-// o `is_some`, y dos `if` que van uno dentro de otro, a uno con `and`.
+// escribe más corto lo que se cuenta desde el final de una lista, `l[-1]`, `l[2..]`, y también `x += y` y `l.is_empty()`. Después, los
+// `if` que se quedan con el menor o con el mayor de dos pasan a `.min` y `.max`. Y al final, los `match` de dos casos pasan a `v?`,
+// `let … else`, `if let`, `unwrap_or` o `is_some`; dos `if` que van uno dentro de otro, a uno con `and`; y `else { if … }`, a
+// `else if …`.
 // Solo está escrita en Pacto.
 //
 // Busca lo que cambia en el árbol y copia los trozos del fuente tal cual. Quien decide es el compilador: un cambio solo se queda si
@@ -638,12 +639,112 @@ fn mas_corto(f: ref Fuente, n: U32) -> Option[Cambio] effects { alloc } {
     Some(c)
 }
 
+/// La primera ficha de una expresión.
+fn empieza_en(f: ref Fuente, n: U32) -> U64 {
+    match forma(ref f, n) {
+        Forma.Binario | Forma.Esta | Forma.Miembro | Forma.Indice | Forma.Intenta | Forma.Llamada | Forma.Metodo => {
+            empieza_en(ref f, hijo(ref f, n, 0))
+        },
+        _ => ficha(ref f, n),
+    }
+}
+
+/// La última ficha de la expresión en la que está la ficha `a`, sin nada abierto por delante.
+fn acaba_en(f: ref Fuente, a: U64) -> U64 {
+    let mut k = a;
+    while not es_signo(ref f, k, ";") and not es_signo(ref f, k, ",") and not es_signo(ref f, k, "}") {
+        let abre = f.l.fichas[k].clase == Clase.Signo and palabra(ref f, k) in ["(", "[", "{"];
+        k = if abre { cierre(ref f, k) + 1 } else { k + 1 };
+    }
+    k - 1
+}
+
+/// `x = x + y;` es `x += y;`, también con un campo o con una posición.
+fn con_signo(f: ref Fuente, n: U32) -> Option[Cambio] effects { alloc } {
+    let igual = dato(ref f, n);
+    let lugar = hijo(ref f, n, 0);
+    let valor = hijo(ref f, n, 1);
+    if palabra(ref f, igual) != "=" or forma(ref f, valor) != Forma.Binario { return None; }
+    // `if x / 2 < x { x = x / 2; }` será un `min`. En el árbol, el bloque y el `if` van detrás.
+    let solo = forma(ref f, n + 1) == Forma.Bloque and cuantos(ref f, n + 1) == 1;
+    if solo and forma(ref f, n + 2) == Forma.Si and un_tope(ref f, n + 2).is_some() { return None; }
+    let signo = ficha(ref f, valor);
+    let op = palabra(ref f, signo);
+    let vale = op in ["+", "-", "*", "/", "%", "+%", "-%", "*%", "&", "|", "^", "<<", ">>"];
+    if not vale or not sin_llamadas(ref f, lugar) or not iguales(ref f, lugar, hijo(ref f, valor, 0)) { return None; }
+    let fin = acaba_en(ref f, signo);
+    // Si lo que se suma cambia algo de ese sitio, `x + f(mut x)` y `x += f(mut x)` no dan lo mismo.
+    let con_mut = any(palabra(ref f, k) == "mut" for k in signo..fin);
+    let usa_lo_suyo = any(
+        f.l.fichas[k].clase == Clase.Nombre and nombra(ref f, signo, fin, ref palabra(ref f, k))
+        for k in ficha(ref f, n)..igual
+    );
+    if con_mut and usa_lo_suyo { return None; }
+    let que = sin_los_suyos(ref f, hijo(ref f, valor, 1), signo + 1, fin);
+    let mut c = cambio(ref f, igual, fin, [f"{op}= {que}"])?;
+    c.dicen = [en_una_linea(ref f"{copia(ref f, ficha(ref f, n), igual - 1)} {op}= {que};")];
+    Some(c)
+}
+
+/// `l.len() == 0` es `l.is_empty()`, y `l.len() > 0`, `not l.is_empty()`.
+fn con_vacio(f: ref Fuente, n: U32) -> Option[Cambio] effects { alloc } {
+    let detras = forma(ref f, hijo(ref f, n, 1)) == Forma.Entero;
+    let largo = hijo(ref f, n, if detras { 0 } else { 1 });
+    let cuanto = hijo(ref f, n, if detras { 1 } else { 0 });
+    if forma(ref f, largo) != Forma.Metodo
+            or palabra(ref f, dato(ref f, largo)) != "len"
+            or forma(ref f, cuanto) != Forma.Entero {
+        return None;
+    }
+    let signo = palabra(ref f, ficha(ref f, n)).copy();
+    // `0 < l.len()` es `l.len() > 0`.
+    let op = match signo {
+        "<" if not detras => ">",
+        ">" if not detras => "<",
+        "<=" if not detras => ">=",
+        ">=" if not detras => "<=",
+        _ => signo,
+    };
+    let mira = f"{op} {palabra(ref f, ficha(ref f, cuanto))}";
+    let vacio = mira in ["== 0", "< 1", "<= 0"];
+    if not vacio and mira not in ["!= 0", "> 0", ">= 1"] { return None; }
+    let suya = empieza_en(ref f, hijo(ref f, largo, 0));
+    let punto = ficha(ref f, largo);
+    let mut a = if detras { suya } else { ficha(ref f, cuanto) };
+    let mut b = if detras { ficha(ref f, cuanto) } else { punto + 3 };
+    // Un `not` delante le da la vuelta. En el árbol, lo que lleva algo dentro va detrás.
+    let nodos = f.l.arbol.nodos.len();
+    let mut fuera = n + 1;
+    let entre = fuera < nodos and forma(ref f, fuera) == Forma.Parentesis and hijo(ref f, fuera, 0) == n;
+    if entre { fuera += 1; }
+    let dentro = fuera - 1;
+    let negado = fuera < nodos
+        and forma(ref f, fuera) == Forma.Unario
+        and hijo(ref f, fuera, 0) == dentro
+        and palabra(ref f, ficha(ref f, fuera)) == "not";
+    if negado {
+        a = ficha(ref f, fuera);
+        if entre { b += 1; }
+    }
+    let sin = if vacio == negado { "not " } else { "" };
+    // Unos paréntesis, para lo que ya es una sola cosa, sobran.
+    if entre and not negado and vacio and f.b[f.l.fichas[a - 1].desde - 1] in [32, 40] {
+        a -= 1;
+        b += 1;
+    }
+    cambio(ref f, a, b, [f"{sin}{copia(ref f, suya, punto - 1)}.is_empty()"])
+}
+
 /// Lo que se escribe más corto, por orden. Si uno está dentro de otro, el de fuera se queda para la vuelta siguiente.
 fn cortos(f: ref Fuente) -> List[Cambio] effects { alloc } {
     let mut son: List[Cambio] = [];
-    for n in 0..f.l.arbol.nodos.len() {
-        let Some(c) = mas_corto(ref f, n) else { continue; };
-        pon_en_orden(mut son, c);
+    for n, nodo in f.l.arbol.nodos {
+        let que = match nodo.forma {
+            Forma.Asigna => con_signo(ref f, n),
+            Forma.Binario => con_vacio(ref f, n),
+            _ => mas_corto(ref f, n),
+        };
+        if let Some(c) = que { pon_en_orden(mut son, c); }
     }
     son
 }
@@ -1569,6 +1670,63 @@ fn junta(f: ref Fuente, si: U32) -> Option[Cambio] effects { alloc } {
     )
 }
 
+/// Lo único que hay en un bloque, si es un `if`.
+fn solo_un_if(f: ref Fuente, b: U32) -> Option[U32] {
+    if b == 0 or forma(ref f, b) != Forma.Bloque or cuantos(ref f, b) != 1 { return None; }
+    let si = suelta(ref f, hijo(ref f, b, 0));
+    if forma(ref f, si) == Forma.Si { Some(si) } else { None }
+}
+
+/// Un `if` con sus `else`, sin llaves de más: `else { if … }` es `else if …`. Apunta en `quedan` los trozos que se copian.
+fn cadena(f: ref Fuente, si: U32, m: U64, quedan: mut List[U64]) -> Text effects { alloc } {
+    let a = ficha(ref f, si);
+    let otro = hijo(ref f, si, 2);
+    let desde = f.l.fichas[a].desde;
+    let hasta = f.l.fichas[cierre(ref f, ficha(ref f, hijo(ref f, si, 1)))].hasta;
+    quedan += [desde, hasta];
+    let t = corrido(ref f, desde, hasta, margen(ref f, a), m);
+    if otro == 0 { return t; }
+    if forma(ref f, otro) == Forma.Si { return f"{t} else {cadena(ref f, otro, m, mut quedan)}"; }
+    if let Some(dentro) = solo_un_if(ref f, otro) { return f"{t} else {cadena(ref f, dentro, m, mut quedan)}"; }
+    let abre = ficha(ref f, otro);
+    let de = f.l.fichas[abre].desde;
+    let fin = f.l.fichas[cierre(ref f, abre)].hasta;
+    quedan += [de, fin];
+    f"{t} else {corrido(ref f, de, fin, margen(ref f, abre), m)}"
+}
+
+/// Un `if` con algún `else { if … }`. Si él está dentro de otro así, se cambian los dos desde el de fuera.
+fn sin_escalera(f: ref Fuente, si: U32) -> Option[Cambio] effects { alloc } {
+    let mut fuera = si + 1;
+    let nodos = f.l.arbol.nodos.len();
+    if fuera < nodos and forma(ref f, fuera) == Forma.Suelta { fuera += 1; }
+    if fuera + 1 < nodos and forma(ref f, fuera + 1) == Forma.Si and hijo(ref f, fuera + 1, 2) == fuera { return None; }
+    let mut ultimo = si;
+    let mut primero: U32 = 0;
+    let mut fin: U64 = 0;
+    while true {
+        let otro = hijo(ref f, ultimo, 2);
+        if otro == 0 { break; }
+        if forma(ref f, otro) == Forma.Si {
+            ultimo = otro;
+            continue;
+        }
+        let Some(dentro) = solo_un_if(ref f, otro) else { break; };
+        // El primer bloque que sobra lleva dentro a los demás.
+        if primero == 0 {
+            primero = dentro;
+            fin = cierre(ref f, ficha(ref f, otro));
+        }
+        ultimo = dentro;
+    }
+    if primero == 0 { return None; }
+    let a = ficha(ref f, si);
+    let mut quedan: List[U64] = [];
+    let t = cadena(ref f, si, margen(ref f, a), mut quedan);
+    let como = copia(ref f, ficha(ref f, primero), ficha(ref f, hijo(ref f, primero, 1)) - 1);
+    con_trozos(ref f, a, fin, ref quedan, [t], [f"else {en_una_linea(ref como)} {{ … }}"])
+}
+
 /// Una condición, para juntarla con otra con `and`.
 fn para_and(f: ref Fuente, c: U32, a: U64, b: U64) -> Text effects { alloc } {
     let con_or = forma(ref f, c) == Forma.Binario and palabra(ref f, ficha(ref f, c)) == "or";
@@ -1615,7 +1773,10 @@ fn casos(f: ref Fuente, no: ref List[Text]) -> List[Cambio] effects { alloc } {
                     }
                 }
             },
-            Forma.Si => pon_si(ref f, mut son, ref no, junta(ref f, n)),
+            Forma.Si => {
+                pon_si(ref f, mut son, ref no, junta(ref f, n));
+                pon_si(ref f, mut son, ref no, sin_escalera(ref f, n));
+            },
             _ => {},
         }
     }
