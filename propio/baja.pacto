@@ -1033,8 +1033,8 @@ fn deshace(b: mut Baja, x: U32) effects { alloc } {
         let cual = b.m.operandos[camino[j]].dato;
         let r = base_de(mut b, tipo_de(ref b, de));
         let campos = tipador.lo_que_lleva(mut b.m.t, r);
-        for c in 0..campos.len() {
-            if c == cual or not suelta(mut b, campos[c]) { continue; }
+        for c, y in campos {
+            if c == cual or not suelta(mut b, y) { continue; }
             let otro = campo(mut b, de, c);
             escribe(mut b, otro, paso(Hace.Suelta, 0, 0, 0), []);
         }
@@ -1742,8 +1742,7 @@ fn funcion(b: mut Baja, k: U64) effects { alloc } {
     if con_contratos {
         contratos(mut b, ref f.requiere, Hace.MiraRequiere);
         // Siempre de tipos que se copian solos: no hay que soltarlos.
-        for j in 0..f.viejos.len() {
-            let n = f.viejos[j];
+        for j, n in f.viejos {
             let k = tipo(ref b, n);
             let v = variable(mut b, Origen.Vieja, j, k, false);
             let x = operando(mut b, n);

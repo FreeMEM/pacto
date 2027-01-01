@@ -954,8 +954,7 @@ fn lleva_uno_enorme(t: mut Tipador, k: U32) -> Bool effects { alloc } {
     if not es(ref t, k, t.c.t.s.opcion) and not es(ref t, k, t.c.t.s.resultado) {
         return base.declarada(ref t.c, tipos.nombre(ref t.c.t, k)) != 0 and mide(mut t, k).ocupa > PILA;
     }
-    for x in base.valen(ref t.c, k) { if lleva_uno_enorme(mut t, x) { return true; } }
-    false
+    any(lleva_uno_enorme(mut t, x) for x in base.valen(ref t.c, k))
 }
 
 /// Lo que no cabe en la pila no se puede usar. Se dice del primero que no cabe, y no de los que lo llevan dentro.
@@ -1346,11 +1345,11 @@ fn metodo(t: mut Tipador, n: U32, esp: U32) -> U32 effects { alloc } {
     };
     let da = lo_que_da(mut t, ref m, br, el);
     let mut todos = [r];
-    for k in 0..xs.len() {
+    for k, z in xs {
         // Lo que se mete con `insert` va detrás de su sitio.
         let mete = k == 1 and m == "insert";
         let recibe = if mete { el } else { recibe };
-        let x = expresion(mut t, xs[k], recibe, mete or m in ["push", "unwrap_or"]);
+        let x = expresion(mut t, z, recibe, mete or m in ["push", "unwrap_or"]);
         let donde = ficha(ref t.c, hijo(ref t.c, n, k + 1));
         todos.push(if not mete and m in ["get", "insert", "remove", "swap"] {
             a_su_base(mut t, x, donde)
@@ -1404,10 +1403,10 @@ fn de_llave(t: mut Tipador, n: U32, r: U32, br: U32, m: ref Text, como: U32) -> 
     let texto = t.c.t.b.texto;
     let mut todos = [r];
     let xs = argumentos(ref t, n);
-    for k in 0..xs.len() {
+    for k, y in xs {
         if clase == "Listen" and (m != "send" or k == 0) {
             let u64 = t.c.t.b.u64;
-            let x = expresion(mut t, xs[k], u64, false);
+            let x = expresion(mut t, y, u64, false);
             let donde = ficha(ref t.c, hijo(ref t.c, n, k + 1));
             todos.push(lleva(mut t, x, u64, donde));
             continue;
@@ -1417,7 +1416,7 @@ fn de_llave(t: mut Tipador, n: U32, r: U32, br: U32, m: ref Text, como: U32) -> 
             let lista = t.c.t.s.lista;
             let u8 = t.c.t.b.u8;
             let bytes = base.uno(mut t.c, lista, u8);
-            let x = expresion(mut t, xs[k], bytes, false);
+            let x = expresion(mut t, y, bytes, false);
             let suyo = base_de(mut t, de_tipo(ref t, x));
             let el = dentro(ref t, suyo, lista, 0);
             let donde = ficha(ref t.c, hijo(ref t.c, n, k + 1));
@@ -1426,10 +1425,10 @@ fn de_llave(t: mut Tipador, n: U32, r: U32, br: U32, m: ref Text, como: U32) -> 
         }
         if m in ["run", "run_with"] and k == 1 {
             let textos = base.uno(mut t.c, t.c.t.s.lista, texto);
-            todos.push(expresion(mut t, xs[k], textos, false));
+            todos.push(expresion(mut t, y, textos, false));
             continue;
         }
-        let x = expresion(mut t, xs[k], 0, false);
+        let x = expresion(mut t, y, 0, false);
         let suya = t.nodos[x].ficha;
         let tal_cual = m in ["print", "print_error"] or base_de(mut t, de_tipo(ref t, x)) == texto;
         todos.push(if tal_cual { x } else { pon(mut t, Que.EnTexto, texto, suya, 0, [x]) });

@@ -785,9 +785,9 @@ pub fn mira_argumentos(c: mut Comprobador, n: U32, son: ref List[U32], como: ref
         let r = raiz(ref c, hijo(ref c, arg, 0));
         raices.push(if r == 0 { 0 } else { nombre_de(mut c, r) + 1 });
     }
-    for j in 0..raices.len() {
+    for j, x in raices {
         let arg = hijo(ref c, n, j + 1);
-        if raices[j] == 0 {
+        if x == 0 {
             if c.l.arbol.nodos[arg].dato == analizador.modo_ref() { mira_lo_que_cambia(mut c, n, arg, ref como); }
             continue;
         }
@@ -797,14 +797,14 @@ pub fn mira_argumentos(c: mut Comprobador, n: U32, son: ref List[U32], como: ref
             continue;
         }
         for i in 0..j {
-            if raices[i] != raices[j] { continue; }
+            if raices[i] != x { continue; }
             let otro = hijo(ref c, n, i + 1);
             let cambia: U32 = analizador.modo_mut();
             if c.l.arbol.nodos[otro].dato != cambia and c.l.arbol.nodos[arg].dato != cambia { continue; }
             let a = hijo(ref c, otro, 0);
             let b = hijo(ref c, arg, 0);
             if separados(ref c, a, b) { continue; }
-            va_dos_veces(mut c, ref texto(ref c, raices[j] - 1), ref como, arg);
+            va_dos_veces(mut c, ref texto(ref c, x - 1), ref como, arg);
             break;
         }
     }

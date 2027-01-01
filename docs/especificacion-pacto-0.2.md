@@ -631,6 +631,18 @@ tienda.pacto:27: precios += otros;
 | `let mut n: T = 0; for x in l { n += v; }` | `let n: T = sum(v for x in l);` |
 | `let mut m: List[T] = []; for x in l { m.push(v); }` | `let m: List[T] = [v for x in l];`, y con un rango, `[v; n]` o `l[..n]` |
 | `for x in otra { l.push(x); }` | `l += otra;` |
+| `let mut m: List[T] = []; for x in l { m.push(x); }` | `let m: List[T] = l.copy();` |
+
+Un bucle que cuenta solo para recorrer una lista pasa a recorrerla, también dentro de `[…]`, `any(…)` y los demás:
+
+| Antes | Después |
+|---|---|
+| `for i in 0..voces.len() { suma(voces[i].nota); }` | `for voz in voces { suma(voz.nota); }` |
+| `for i in 0..voces.len() { voces[i].nota += i; }` | `for i, mut voz in voces { voz.nota += i; }` |
+| `for i in 0..voces.len() { let v = ref voces[i]; … v.nota … }` | `for v in voces { … v.nota … }` |
+| `[l[i] * 2 for i in 0..l.len()]` | `[x * 2 for x in l]` |
+
+El nombre sale del de la lista: `voces` da `voz`, y `canales`, `canal`. Si no acaba en `s`, o ese nombre ya sale en la función, es `x`, `y` o `z`. El bucle se queda como está si con la `i` se mira también otra lista, si dentro cambia el largo de la lista o cuál es, o si se cambia con un índice que no es `i`.
 
 Antes arregla los avisos que se arreglan solos:
 

@@ -739,6 +739,102 @@ fn sumas(s: mut Saldo, n: I64, x: F64) -> Text effects { alloc } {
     t + "" + s.dice
 }
 
+type Voz {
+    nota: I64,
+    tonos: List[I64],
+    son: Text,
+}
+
+type Coro {
+    voces: List[Voz],
+    canales: Array[I64, 3],
+    luces: List[I64],
+    filas: List[List[I64]],
+    cual: U64,
+    va: I64,
+}
+
+fn sube_la(v: mut Voz, n: I64) { v.nota = (v.nota + n) % 50; }
+
+fn apaga(x: mut Coro, k: U64) { if k < x.luces.len() { x.luces[k] = 0; } }
+
+/// Los bucles que cuentan para recorrer una lista.
+fn sin_contar(x: mut Coro) -> Text effects { alloc } {
+    let mut a = "";
+    for i in 0..x.voces.len() { x.va += x.voces[i].nota * 2; }
+    for i in 0..x.voces.len() {
+        if x.voces[i].nota > 2 { x.voces[i].nota -= 1; }
+        sube_la(mut x.voces[i], x.va);
+        for k in 0..x.voces[i].tonos.len() { x.voces[i].tonos[k] += x.voces[i].nota; }
+    }
+    for i in 0..x.canales.len() { x.canales[i] = i.wrap_i64() + x.va; }
+    for i in 0..x.luces.len() {
+        // El primero no.
+        if i == 0 { continue; } // de verdad
+        let luz = x.luces[i];
+        a += f"{luz} "; // y esto
+        a += f"{x.luces[i] + 1}";
+    }
+    for i in 0..x.voces.len() {
+        let voz = mut x.voces[i];
+        voz.son = f"{voz.nota}.";
+        if voz.son.len() > 2 { break; }
+    }
+    for i in 0..x.filas.len() { for k in 0..x.filas[i].len() { a += f"{x.filas[i][k] + k.wrap_i64()},"; } }
+    for i in 0..x.filas[x.cual].len() { x.va += x.filas[x.cual][i]; }
+    // `l[i]` cambia, y `v` se queda con lo que era.
+    for i in 0..x.luces.len() {
+        let v = x.luces[i];
+        x.luces[i] = 1;
+        a += f"{v}";
+    }
+    let voz = 7;
+    for i in 0..x.voces.len() { a += f"{x.voces[i].son}{voz}"; }
+    a
+}
+
+/// Los que están dentro de una lista, de un `any(…)` y de los demás.
+fn sin_contar_dentro(x: ref Coro) -> Text effects { alloc } {
+    let notas = [x.voces[i].nota for i in 0..x.voces.len()];
+    let altas = count(x.voces[i].nota > 3 for i in 0..x.voces.len() if i != 1);
+    let cual = first(i for i in 0..notas.len() if notas[i] > 3);
+    let mut mayor: I64 = 0;
+    for i in 0..notas.len() { mayor += notas[i]; }
+    f"{notas} {altas} {cual} {mayor} {any(x.luces[i] == 0 for i in 0..x.luces.len())}"
+}
+
+/// Los que tienen que contar.
+fn contando(x: mut Coro) -> Text effects { alloc } {
+    let mut a = "";
+    // Con la `i` se mira otra lista.
+    for i in 0..x.canales.len() { if i < x.luces.len() { x.canales[i] += x.luces[i]; } }
+    // La lista cambia, o puede cambiar.
+    for i in 0..x.luces.len() {
+        a += f"{x.luces[i]}";
+        apaga(mut x, i + 1);
+    }
+    for i in 0..x.luces.len() { if x.luces[i] == 0 { x.luces.push(5); } }
+    for i in 0..x.luces.len() {
+        x.luces[i] += 1;
+        x.luces[0] += 1;
+    }
+    // Cambia cuál es la lista.
+    for i in 0..x.filas[x.cual].len() {
+        a += f"{x.filas[x.cual][i]}";
+        x.cual = 0;
+    }
+    // Es otra `i`.
+    for i in 0..x.luces.len() {
+        a += f"{i}";
+        let i = 0;
+        a += f"{x.luces[i]}";
+    }
+    // No empieza por el primero, o no acaba en el último.
+    for i in 1..x.luces.len() { a += f"{x.luces[i]}"; }
+    for i in 0..x.luces.len() - 1 { a += f"{x.luces[i]}"; }
+    a
+}
+
 fn main(k: Key[Console]) effects { console.print, alloc, fs.read } {
     let mut dos: List[U64] = [1, 9];
     let mut tres: U64 = 3;
@@ -800,5 +896,23 @@ fn main(k: Key[Console]) effects { console.print, alloc, fs.read } {
         let fin = match se_queda_igual(ref l, mut hay) { Ok(x) => x.to_text(), Err(e) => e };
         let otro = match cuartos(l[0]) { Ok(x) => x.to_text(), Err(e) => e };
         k.print(f"{encadena(ref l).unwrap_or(-1)} {otro} {fin} {hay}");
+    }
+    for cual in 0..2 {
+        let mut x = Coro {
+            voces: [
+                Voz { nota: 3, tonos: [1, 2], son: "" },
+                Voz { nota: 1, tonos: [], son: "" },
+                Voz { nota: 12, tonos: [4], son: "" },
+            ],
+            canales: [3, 4, 5],
+            luces: [6, 0, 7, 8],
+            filas: [[1, 2], [3, 4, 5]],
+            cual,
+            va: 2,
+        };
+        k.print(sin_contar(mut x));
+        k.print(f"{x} {sin_contar_dentro(ref x)}");
+        k.print(contando(mut x));
+        k.print(f"{x}");
     }
 }

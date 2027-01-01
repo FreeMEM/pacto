@@ -6,10 +6,10 @@ module propio.mejora level 1
 // de textos, `f"a{x}"`. Después, los `if` que se quedan con el menor o con el mayor de dos pasan a `.min` y `.max`. Y al final, los
 // `match` de dos casos pasan a `v?`, `let … else`, `if let`, `unwrap_or` o `is_some`; dos `if` que van uno dentro de otro, a uno con
 // `and`; y `else { if … }`, a `else if …`.
-// Solo está escrita en Pacto.
+// Y antes de esos bucles, `for i in 0..l.len()` pasa a `for x in l` si con la `i` solo se mira `l[i]`. Solo está escrita en Pacto.
 //
 // Busca lo que cambia en el árbol y copia los trozos del fuente tal cual. Quien decide es el compilador: un cambio solo se queda si
-// el programa sigue sin errores y sin más avisos que antes. Un bucle con un comentario dentro no se toca.
+// el programa sigue sin errores y sin más avisos que antes. Un bucle con un comentario dentro no se pasa a una línea.
 
 use propio.analizador
 use propio.analizador.{Forma, Leido}
@@ -457,8 +457,8 @@ fn cuenta(f: ref Fuente, bloque: U32, k: U64, v: ref Vuelta) -> Option[Cambio] e
     con_let(ref f, bloque, k, ref v, [f"sum({suma} {de}{si})"], if con_punto { "F64" } else { "I64" }, "")
 }
 
-/// La lista con lo que va de la ficha `a` a la `b` en cada vuelta de un bucle: `[v for i in 0..n]`. Delante, si puede ser, `[v; n]`
-/// o `l[..n]`.
+/// La lista con lo que va de la ficha `a` a la `b` en cada vuelta de un bucle: `[v for i in 0..n]`. Delante, si puede ser, `[v; n]`,
+/// `l[..n]` o `l.copy()`.
 fn listas(f: ref Fuente, v: ref Vuelta, a: U64, b: U64) -> List[Text] effects { alloc } {
     let mut da: List[Text] = [];
     // `for i in 0..n`. Un bucle de `a` a `b`, con `a > b`, no hace nada; un trozo así para el programa, y una lista de -1 también.
@@ -479,6 +479,15 @@ fn listas(f: ref Fuente, v: ref Vuelta, a: U64, b: U64) -> List[Text] effects { 
             let cual = if tope == l + ".len()" { "0.." } else { ".." + tope };
             if not nombra(ref f, a, b - 2, ref i) { da.push(f"{l}[{cual}]"); }
         }
+    }
+    // `[x for x in l]` es la lista entera.
+    let x = dato(ref f, v.nodo);
+    if v.mira.is_empty()
+            and hasta == 0
+            and a == b
+            and palabra(ref f, a) == palabra(ref f, x)
+            and raiz(ref f, hijo(ref f, v.nodo, 0)) != 0 {
+        da.push(f"{copia(ref f, x + 2, v.abre - 1)}.copy()");
     }
     let si = if v.mira.is_empty() { "" } else { " if " + condicion(ref f, ref v) };
     da.push(f"[{copia(ref f, a, b)} {cabecera(ref f, ref v)}{si}]");
@@ -1994,6 +2003,287 @@ fn casos(f: ref Fuente, no: ref List[Text]) -> List[Cambio] effects { alloc } {
     son
 }
 
+// --- los bucles que cuentan para recorrer una lista ---
+
+/// La variable en la que empieza un lugar: su nodo, o 0 si no es un lugar.
+fn raiz(f: ref Fuente, n: U32) -> U32 {
+    let mut x = n;
+    while forma(ref f, x) in [Forma.Miembro, Forma.Indice] { x = hijo(ref f, x, 0); }
+    if forma(ref f, x) == Forma.Variable { x } else { 0 }
+}
+
+/// Los pasos de un lugar, del último al primero: la ficha del nombre de cada campo, y un 0 por cada índice.
+fn pasos(f: ref Fuente, n: U32) -> List[U64] effects { alloc } {
+    let mut da: List[U64] = [];
+    let mut x = n;
+    while forma(ref f, x) in [Forma.Miembro, Forma.Indice] {
+        da.push(if forma(ref f, x) == Forma.Miembro { dato(ref f, x) } else { 0 });
+        x = hijo(ref f, x, 0);
+    }
+    da
+}
+
+/// Si un lugar puede ser parte de otro, o al revés: son de la misma variable y no van a campos distintos.
+fn se_tocan(f: ref Fuente, uno: U32, otro: U32) -> Bool effects { alloc } {
+    let r = raiz(ref f, uno);
+    let s = raiz(ref f, otro);
+    if r == 0 or s == 0 or palabra(ref f, ficha(ref f, r)) != palabra(ref f, ficha(ref f, s)) { return false; }
+    let a = pasos(ref f, uno);
+    let b = pasos(ref f, otro);
+    all(
+        a[a.len() - 1 - k] == 0
+            or b[b.len() - 1 - k] == 0
+            or palabra(ref f, a[a.len() - 1 - k]) == palabra(ref f, b[b.len() - 1 - k])
+        for k in 0..a.len().min(b.len())
+    )
+}
+
+/// Los nodos que empiezan entre dos fichas, sin ellas, y van delante de `n` en el árbol: lo que lleva dentro.
+fn los_de_dentro(f: ref Fuente, n: U32, a: U64, b: U64) -> List[U32] effects { alloc } {
+    [k for k in 0..n if a < ficha(ref f, k) and ficha(ref f, k) < b]
+}
+
+/// De esos nodos, los lugares que cambian.
+fn los_que_cambian(f: ref Fuente, son: ref List[U32]) -> List[U32] effects { alloc } {
+    let mut da: List[U32] = [];
+    for n in son {
+        let cual = match forma(ref f, n) {
+            Forma.Asigna => 0,
+            Forma.Alias => 2,
+            Forma.Unario if palabra(ref f, ficha(ref f, n)) == "mut" => 0,
+            Forma.Para if analizador.con_mut(ref f.l, n) => 0,
+            Forma.Argumento if dato(ref f, n) == analizador.modo_mut() => 0,
+            Forma.Metodo if tipos.cambia(ref palabra(ref f, dato(ref f, n))) => 0,
+            _ => continue,
+        };
+        da.push(hijo(ref f, n, cual));
+    }
+    da
+}
+
+/// El lugar más largo que empieza en la variable `n`, sin pasar por un índice.
+fn con_sus_campos(f: ref Fuente, n: U32) -> U32 {
+    let mut x = n;
+    while x + 1 < f.l.arbol.nodos.len() and forma(ref f, x + 1) == Forma.Miembro and hijo(ref f, x + 1, 0) == x {
+        x += 1;
+    }
+    x
+}
+
+/// Cuántas veces sale un nombre entre dos fichas, sin contar los campos que se llaman igual.
+fn veces(f: ref Fuente, a: U64, b: U64, nombre: ref Text) -> U64 {
+    count(nombra(ref f, k, k, ref nombre) for k in a..b)
+}
+
+/// Cómo se llama uno de los que lleva una lista que se llama así: `voz` si es `voces`, `nota` si es `notas`.
+fn uno_de(lista: ref Text) -> Option[Text] effects { alloc } {
+    let b = lista.bytes();
+    let n = b.len();
+    if n > 4 and lista.ends_with("ces") { return Some(lexico.trozo_de(ref b, 0, n - 3) + "z"); }
+    if not lista.ends_with("s") or n < 2 or n == 3 { return None; }
+    for c in ["al", "el", "ol", "ar", "er", "or", "an", "en", "on", "ad", "ed"] {
+        if n > 4 and lista.ends_with(c + "es") { return Some(lexico.trozo_de(ref b, 0, n - 2)); }
+    }
+    if lista.ends_with("is") or lista.ends_with("us") or lista.ends_with("ss") { return None; }
+    Some(lexico.trozo_de(ref b, 0, n - 1))
+}
+
+/// Un nombre para cada uno de los de `lista` que no sale en la función de la ficha `aqui`.
+fn nombre_nuevo(f: ref Fuente, lista: U32, aqui: U64) -> Option[Text] effects { alloc } {
+    let mut desde = aqui;
+    while desde > 0 and palabra(ref f, desde) != "fn" { desde -= 1; }
+    let mut abre = aqui;
+    for c in f.cuerpos { if c != 0 and ficha(ref f, c) > desde and ficha(ref f, c) < aqui { abre = ficha(ref f, c); } }
+    let hasta = cierre(ref f, abre);
+    let como = match forma(ref f, lista) {
+        Forma.Variable => uno_de(ref palabra(ref f, ficha(ref f, lista))),
+        Forma.Miembro => uno_de(ref palabra(ref f, dato(ref f, lista))),
+        _ => None,
+    };
+    let mut valen = ["x", "y", "z"];
+    if let Some(c) = como { valen.insert(0, c); }
+    first(v.copy() for v in valen if v not in lexico.CLAVES and veces(ref f, desde, hasta, ref v) == 0)
+}
+
+/// De las sentencias de un bucle, el `let v = l[i];`, `let v = ref l[i];` o `let v = mut l[i];` que da nombre a `l[i]`, que es uno de
+/// `suyos`, si `v` no es otra cosa en ese bloque.
+fn ya_con_nombre(f: ref Fuente, bloque: U32, suyos: ref List[U32], con_mut: Bool) -> Option[U32] effects { alloc } {
+    let abre = ficha(ref f, bloque);
+    let cierra = cierre(ref f, abre);
+    for k in 0..cuantos(ref f, bloque) {
+        let s = hijo(ref f, bloque, k);
+        // Si `l[i]` cambia, un `let v = l[i];` se queda con lo que era.
+        let vale = match forma(ref f, s) {
+            Forma.Alias => true,
+            Forma.Let => not con_mut and dato(ref f, s) == 0 and hijo(ref f, s, 1) == 0,
+            _ => false,
+        };
+        if not vale { continue; }
+        let da = hijo(ref f, s, 2);
+        if not suyos.contains(if forma(ref f, da) == Forma.Presta { hijo(ref f, da, 0) } else { da }) { continue; }
+        let a = ficha(ref f, s);
+        let z = acaba_en(ref f, a) + 1;
+        let v = palabra(ref f, ficha(ref f, hijo(ref f, s, 0)));
+        let mut antes = abre;
+        while palabra(ref f, antes) != "for" { antes -= 1; }
+        let leidas = count(
+            forma(ref f, x) == Forma.Variable and ficha(ref f, x) > z and palabra(ref f, ficha(ref f, x)) == v
+            for x in los_de_dentro(ref f, bloque, abre, cierra)
+        );
+        let suyo = f.l.fichas[a].desde;
+        if veces(ref f, antes, a, ref v) == 0
+                and veces(ref f, z, cierra, ref v) == leidas
+                and not hay_nota(ref f, suyo, f.l.fichas[z].hasta) {
+            return Some(s);
+        }
+    }
+    None
+}
+
+/// Un bucle que cuenta hasta el largo de una lista, `for i in 0..l.len()`, suelto o dentro de `[…]`, `any(…)` y los demás. Todo son
+/// fichas, salvo `lista`.
+type Cuenta {
+    lista: U32,
+    i: U64,
+    /// El `for`, y lo que va detrás de `l.len()`.
+    para: U64,
+    sigue: U64,
+    /// Lo que abre y lo que cierra lo que se hace en cada vuelta. En un `[…]`, el `for` está dentro.
+    abre: U64,
+    cierra: U64,
+}
+
+fn que_cuenta(f: ref Fuente, n: U32) -> Option[Cuenta] effects { alloc } {
+    let k: U64 = match forma(ref f, n) {
+        Forma.Para => 0,
+        Forma.Cada => 1,
+        Forma.Alguno => 2,
+        _ => return None,
+    };
+    let i = dato(ref f, n);
+    let desde = hijo(ref f, n, k);
+    let fin = hijo(ref f, n, k + 1);
+    if analizador.cual_de(ref f.l, n) != 0
+            or palabra(ref f, i - 1) != "for"
+            or k == 0 and palabra(ref f, ficha(ref f, n)) != "for"
+            or fin == 0
+            or forma(ref f, fin) != Forma.Metodo
+            or palabra(ref f, dato(ref f, fin)) != "len"
+            or forma(ref f, desde) != Forma.Entero
+            or analizador.en_decimal(ref palabra(ref f, ficha(ref f, desde))) != "0" {
+        return None;
+    }
+    let lista = hijo(ref f, fin, 0);
+    if raiz(ref f, lista) == 0 or not sin_llamadas(ref f, lista) { return None; }
+    let abre = ficha(ref f, if k == 0 { hijo(ref f, n, 2) } else { n });
+    Some(Cuenta { lista, i, para: i - 1, sigue: ficha(ref f, fin) + 4, abre, cierra: cierre(ref f, abre) })
+}
+
+/// `for i in 0..l.len() { … l[i] … }` es `for x in l { … x … }`; con `i` si hace falta para algo más, y con `mut` si cambia
+/// `l[i]`. Si el bloque empieza por `let v = ref l[i];`, la variable es `v`, y esa línea sobra. No se toca si con `i` se mira también
+/// otra lista, ni si cambia la lista o dónde está.
+fn sin_indice(f: ref Fuente, n: U32) -> Option[Cambio] effects { alloc } {
+    let c = que_cuenta(ref f, n)?;
+    let lista = c.lista;
+    let i = palabra(ref f, c.i);
+    let empieza = empieza_en(ref f, lista);
+    let acaba = c.sigue - 5;
+    if nombra(ref f, empieza, acaba, ref i) { return None; }
+    let son = [
+        k
+        for k in los_de_dentro(ref f, n, c.abre, c.cierra)
+        if ficha(ref f, k) < c.para or ficha(ref f, k) >= c.sigue
+    ];
+    let variables = [v for v in son if forma(ref f, v) == Forma.Variable];
+    // Un nombre de los de la cabecera que dentro es otra cosa.
+    for k in c.i..c.sigue {
+        if f.l.fichas[k].clase != Clase.Nombre or es_signo(ref f, k - 1, ".") { continue; }
+        let x = palabra(ref f, k);
+        let leidas = count(palabra(ref f, ficha(ref f, v)) == x for v in variables);
+        let suyas = if c.para > c.abre { veces(ref f, c.para, c.sigue, ref x) } else { 0 };
+        if veces(ref f, c.abre, c.cierra, ref x) != leidas + suyas { return None; }
+    }
+    let es_i = [v for v in variables if palabra(ref f, ficha(ref f, v)) == i];
+    let con_i = [x for x in son if forma(ref f, x) == Forma.Indice and es_i.contains(hijo(ref f, x, 1))];
+    let suyos = [x for x in con_i if iguales(ref f, hijo(ref f, x, 0), lista)];
+    if suyos.is_empty() or suyos.len() != con_i.len() { return None; }
+    let cambian = los_que_cambian(ref f, ref son);
+    let mut con_mut = false;
+    for lugar in cambian {
+        let mut x = lugar;
+        while forma(ref f, x) in [Forma.Miembro, Forma.Indice] and not suyos.contains(x) { x = hijo(ref f, x, 0); }
+        if suyos.contains(x) { con_mut = true; } else if se_tocan(ref f, lugar, lista) { return None; }
+    }
+    // Lo que dice dónde está la lista se calcularía una vez.
+    for v in 0..lista {
+        if forma(ref f, v) != Forma.Variable or ficha(ref f, v) <= empieza or ficha(ref f, v) > acaba { continue; }
+        let lugar = con_sus_campos(ref f, v);
+        if any(se_tocan(ref f, x, lugar) for x in cambian) { return None; }
+    }
+    // Mientras se cambia, la lista solo se toca por la variable.
+    for v in variables {
+        let suya = any(
+            empieza_en(ref f, s) <= ficha(ref f, v) and ficha(ref f, v) < cierre(ref f, ficha(ref f, s))
+            for s in suyos
+        );
+        if con_mut and not suya and se_tocan(ref f, con_sus_campos(ref f, v), lista) { return None; }
+    }
+    let suelto = forma(ref f, n) == Forma.Para;
+    let ya = if suelto { ya_con_nombre(ref f, hijo(ref f, n, 2), ref suyos, con_mut) } else { None };
+    let x = match ya {
+        Some(s) => palabra(ref f, ficha(ref f, hijo(ref f, s, 0))).copy(),
+        None => nombre_nuevo(ref f, lista, c.para)?,
+    };
+    let cuenta = if es_i.len() > con_i.len() { f"{i}, " } else { "" };
+    let cabeza = f"for {cuenta}{if con_mut { "mut " } else { "" }}{x} in {copia(ref f, empieza, acaba)}";
+    let dicen = [en_una_linea(ref cabeza)];
+    let primera = c.para.min(c.abre);
+    let mut t = "";
+    let mut en = f.l.fichas[primera].desde;
+    let mut puesta = false;
+    for s in suyos {
+        if not puesta and ficha(ref f, s) > c.para {
+            t += lexico.trozo_de(ref f.b, en, f.l.fichas[c.para].desde) + cabeza;
+            en = f.l.fichas[c.sigue - 1].hasta;
+            puesta = true;
+        }
+        let mut a = f.l.fichas[empieza_en(ref f, s)].desde;
+        let mut b = f.l.fichas[cierre(ref f, ficha(ref f, s))].hasta;
+        let mut va = ref x;
+        if let Some(y) = ya
+                and ficha(ref f, y) < ficha(ref f, s)
+                and ficha(ref f, s) < acaba_en(ref f, ficha(ref f, y)) {
+            // Es el `let`, que se va entero.
+            let de = ficha(ref f, y);
+            a = f.l.fichas[de].desde;
+            let notas = max(nota.hasta for nota in f.l.comentarios if nota.desde < a).unwrap_or(0);
+            a = f.l.fichas[de - 1].hasta.max(notas);
+            b = f.l.fichas[acaba_en(ref f, de) + 1].hasta;
+            va = "";
+        }
+        t += lexico.trozo_de(ref f.b, en, a) + va;
+        en = b;
+    }
+    if not puesta {
+        t += lexico.trozo_de(ref f.b, en, f.l.fichas[c.para].desde) + cabeza;
+        en = f.l.fichas[c.sigue - 1].hasta;
+    }
+    Some(Cambio { desde: f.l.fichas[primera].desde, hasta: en, linea: f.l.fichas[c.para].linea, formas: [t], dicen })
+}
+
+/// Los bucles que se pueden escribir sin contar, por orden. Uno que está dentro de otro espera a la vuelta siguiente. `no`: los que ya
+/// no han valido.
+fn sin_indices(f: ref Fuente, no: ref List[Text]) -> List[Cambio] effects { alloc } {
+    let mut son: List[Cambio] = [];
+    // En el árbol, lo de dentro va delante.
+    let mut n = f.l.arbol.nodos.len().wrap_u32();
+    while n > 0 {
+        n -= 1;
+        pon_si(ref f, mut son, ref no, sin_indice(ref f, n));
+    }
+    son
+}
+
 // --- probarlo ---
 
 /// El programa con los cambios que se han puesto.
@@ -2153,22 +2443,24 @@ fn de_fuente(
     // De cada línea de `nuevo`, cuál era al principio.
     let mut eran: List[U64] = [k + 1 for k in 0..count(c == 10 for c in fuente.bytes()) + 1];
     // Un aviso arreglado puede dar otro: sin una copia, sobra el efecto `alloc`. Los bucles, después, y los mínimos, al final: hay
-    // bucles que buscan el mayor con un `if`. Un mínimo puede estar en una suma de textos: los cortos, otra vez.
+    // bucles que buscan el mayor con un `if`. Un mínimo puede estar en una suma de textos: los cortos, otra vez. Y antes que esos
+    // bucles, los que cuentan para recorrer una lista: al quitarles la cuenta pueden ser de los otros.
     let mut paso: U64 = 0;
-    // Los `match` que no se han podido cambiar.
+    // Los bucles que cuentan y los `match` que no se han podido cambiar.
     let mut no: List[Text] = [];
-    while paso < 6 {
+    while paso < 7 {
         let Some(t) = mira(ref ruta, ref nuevo, ref en, ref leer) else {
             return Err(f"{ruta} tiene errores: míralos con pacto check {ruta}");
         };
         let Some(f) = lee(ref nuevo, ref t) else { return Err(f"no puedo leer {ruta}"); };
         let mut cambia = false;
-        while paso < 6 and not cambia {
+        while paso < 7 and not cambia {
             let son = match paso {
                 0 => de_avisos(ref f, ref t.c.avisos),
-                1 | 5 => cortos(ref f),
-                2 => todos(ref f),
-                3 => menores(ref f),
+                1 | 6 => cortos(ref f),
+                2 => sin_indices(ref f, ref no),
+                3 => todos(ref f),
+                4 => menores(ref f),
                 _ => casos(ref f, ref no),
             };
             let hay = not son.is_empty();
@@ -2181,10 +2473,10 @@ fn de_fuente(
                 nuevo = queda(ref o);
             }
             // Lo de los dos primeros puede traer más; lo de los bucles, no.
-            paso = if paso == 4 and hay {
+            paso = if paso in [2, 5] and hay {
                 for k, c in o.son { if o.pone[k] == 0 { no.push(que_era(ref f, ref c)); } }
-                4
-            } else if not cambia or paso == 2 {
+                paso
+            } else if not cambia or paso == 3 {
                 paso + 1
             } else if paso < 2 {
                 0

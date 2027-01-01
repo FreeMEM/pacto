@@ -222,10 +222,10 @@ fn analisis(m: mut Mir) -> Analisis effects { alloc } {
     }
     for _t in m.textos { a.numeros.push(cotas.natural(0)); }
     for o in m.operandos { if o.es == Es.Entero { a.numeros[o.dato] = cotas.lee(ref m.textos[o.dato]); } }
-    for k in 0..m.t.refinados.len() {
-        let suyo = tipos.solo(mut m.t.c.t, m.t.refinados[k].nombre);
+    for refinado in m.t.refinados {
+        let suyo = tipos.solo(mut m.t.c.t, refinado.nombre);
         if suyo >= a.tipos.len() or a.tipos[suyo].bits == 0 { continue; }
-        if let Some(son) = de_condicion(ref m, m.t.refinados[k].pred, a.tipos[suyo].son.copy()) {
+        if let Some(son) = de_condicion(ref m, refinado.pred, a.tipos[suyo].son.copy()) {
             a.refinados.push(Suya { x: suyo, son });
         }
     }

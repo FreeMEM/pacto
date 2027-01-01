@@ -194,10 +194,10 @@ fn dentro_de_muestra(g: mut Gen, c: mut Cuerpo, t: U32) effects { alloc } {
                 empuja(mut g, mut c, ref "%o", ref como);
                 let suyos = lleva(mut g, t, v);
                 if not suyos.is_empty() { empuja(mut g, mut c, ref "%o", ref "("); }
-                for j in 0..suyos.len() {
+                for j, y in suyos {
                     if j > 0 { empuja(mut g, mut c, ref "%o", ref ", "); }
                     let p = carga(mut g, mut c, t, ref "%v", v, j);
-                    muestra_dentro(mut g, mut c, ref "%o", ref p, suyos[j]);
+                    muestra_dentro(mut g, mut c, ref "%o", ref p, y);
                 }
                 if not suyos.is_empty() { empuja(mut g, mut c, ref "%o", ref ")"); }
                 salta(mut c, ref s.fin);
@@ -312,21 +312,21 @@ fn dentro_de_suelta(g: mut Gen, c: mut Cuerpo, t: U32) effects { alloc } {
         },
         De.Registro => {
             let suyos = campos(mut g, t);
-            for j in 0..suyos.len() {
-                if not moldes.suelta(mut g, suyos[j]) { continue; }
+            for j, x in suyos {
+                if not moldes.suelta(mut g, x) { continue; }
                 let p = campo(mut g, mut c, t, ref "%v", j);
-                suelta(mut g, mut c, ref p, suyos[j]);
+                suelta(mut g, mut c, ref p, x);
             }
         },
         _ => {
             let s = abre_casos(mut g, mut c, t, ref "%v");
-            for v in 0..s.son.len() {
-                pon(mut c, ref s.son[v]);
+            for v, x in s.son {
+                pon(mut c, ref x);
                 let suyos = lleva(mut g, t, v);
-                for j in 0..suyos.len() {
-                    if not moldes.suelta(mut g, suyos[j]) { continue; }
+                for j, x in suyos {
+                    if not moldes.suelta(mut g, x) { continue; }
                     let p = carga(mut g, mut c, t, ref "%v", v, j);
-                    suelta(mut g, mut c, ref p, suyos[j]);
+                    suelta(mut g, mut c, ref p, x);
                 }
                 salta(mut c, ref s.fin);
             }
@@ -388,11 +388,11 @@ fn dentro_de_copia(g: mut Gen, c: mut Cuerpo, t: U32) -> Text effects { alloc } 
         De.Registro => {
             let o = reserva(mut c, ref suyo);
             let suyos = campos(mut g, t);
-            for j in 0..suyos.len() {
+            for j, y in suyos {
                 let p = campo(mut g, mut c, t, ref "%v", j);
-                let v = copia(mut g, mut c, ref p, suyos[j]);
+                let v = copia(mut g, mut c, ref p, y);
                 let d = campo(mut g, mut c, t, ref o, j);
-                guarda(mut g, mut c, suyos[j], ref v, ref d);
+                guarda(mut g, mut c, y, ref v, ref d);
             }
             lee_de(mut g, mut c, t, ref o)
         },
@@ -401,15 +401,15 @@ fn dentro_de_copia(g: mut Gen, c: mut Cuerpo, t: U32) -> Text effects { alloc } 
             let todo = lee_de(mut g, mut c, t, ref "%v");
             guarda(mut g, mut c, t, ref todo, ref o);
             let s = abre_casos(mut g, mut c, t, ref "%v");
-            for v in 0..s.son.len() {
-                pon(mut c, ref s.son[v]);
+            for v, y in s.son {
+                pon(mut c, ref y);
                 let suyos = lleva(mut g, t, v);
-                for j in 0..suyos.len() {
-                    if not moldes.suelta(mut g, suyos[j]) { continue; }
+                for j, y in suyos {
+                    if not moldes.suelta(mut g, y) { continue; }
                     let p = carga(mut g, mut c, t, ref "%v", v, j);
-                    let x = copia(mut g, mut c, ref p, suyos[j]);
+                    let x = copia(mut g, mut c, ref p, y);
                     let d = carga(mut g, mut c, t, ref o, v, j);
-                    guarda(mut g, mut c, suyos[j], ref x, ref d);
+                    guarda(mut g, mut c, y, ref x, ref d);
                 }
                 salta(mut c, ref s.fin);
             }
@@ -479,10 +479,10 @@ fn dentro_de_igual(g: mut Gen, c: mut Cuerpo, t: U32) effects { alloc } {
     match g.moldes[t].de {
         De.Registro => {
             let suyos = campos(mut g, t);
-            for j in 0..suyos.len() {
+            for j, x in suyos {
                 let p = campo(mut g, mut c, t, ref "%a", j);
                 let q = campo(mut g, mut c, t, ref "%b", j);
-                let r = igual(mut g, mut c, ref p, ref q, suyos[j]);
+                let r = igual(mut g, mut c, ref p, ref q, x);
                 o_distintos(mut c, ref r);
             }
         },
@@ -492,13 +492,13 @@ fn dentro_de_igual(g: mut Gen, c: mut Cuerpo, t: U32) effects { alloc } {
             let mismo = da(mut c, f"icmp eq i32 {uno}, {otro}");
             o_distintos(mut c, ref mismo);
             let s = abre_casos(mut g, mut c, t, ref "%a");
-            for v in 0..s.son.len() {
-                pon(mut c, ref s.son[v]);
+            for v, x in s.son {
+                pon(mut c, ref x);
                 let suyos = lleva(mut g, t, v);
-                for j in 0..suyos.len() {
+                for j, x in suyos {
                     let p = carga(mut g, mut c, t, ref "%a", v, j);
                     let q = carga(mut g, mut c, t, ref "%b", v, j);
-                    let r = igual(mut g, mut c, ref p, ref q, suyos[j]);
+                    let r = igual(mut g, mut c, ref p, ref q, x);
                     o_distintos(mut c, ref r);
                 }
                 salta(mut c, ref s.fin);
