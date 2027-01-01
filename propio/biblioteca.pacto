@@ -248,8 +248,8 @@ fn una(
                     return Err(f"hace falta '{q}' {v} o más nueva y está la {hay}");
                 };
             }
-            for x in pkg_config(ref p, ["--cflags", q.copy()])? { cflags.push(x.copy()); }
-            if destino == "" { for x in pkg_config(ref p, ["--libs", q.copy()])? { enlace.libs.push(x.copy()); } }
+            cflags += pkg_config(ref p, ["--cflags", q.copy()])?;
+            if destino == "" { enlace.libs += pkg_config(ref p, ["--libs", q.copy()])?; }
         }
     }
     let mut suyos: List[Text] = [];
@@ -268,12 +268,12 @@ fn una(
     for n in u.recursos { mira_cierre(mut c, ref m, n); }
     for n in u.funciones { mira_funcion(mut c, ref m, n); }
     if destino == "" {
-        for x in cflags { enlace.cflags.push(x.copy()); }
+        enlace.cflags += cflags;
     } else {
         match tabla(ref d, t, destino.copy()) {
             Some(suya) => {
-                for x in textos(ref d, suya, "cflags")? { enlace.cflags.push(x.copy()); }
-                for x in textos(ref d, suya, "libs")? { enlace.libs.push(x.copy()); }
+                enlace.cflags += textos(ref d, suya, "cflags")?;
+                enlace.libs += textos(ref d, suya, "libs")?;
             },
             // Solo trozos de C del proyecto: no hay nada más que enlazar.
             None => if not paquetes.is_empty() {
@@ -281,7 +281,7 @@ fn una(
             },
         }
     }
-    for x in suyos { enlace.trozos.push(x.copy()); }
+    enlace.trozos += suyos;
     Ok(())
 }
 
@@ -306,7 +306,7 @@ pub fn opciones(lib: ref Text, en: ref Text, p: ref Key[Run]) -> Result[Opciones
         if let Some(t) = suya {
             for q in textos(ref d, t, "pkg-config")? {
                 if q.starts_with("-") { continue; }
-                for x in pkg_config(ref p, ["--cflags", q.copy()])? { da.cflags.push(x.copy()); }
+                da.cflags += pkg_config(ref p, ["--cflags", q.copy()])?;
             }
             da.cabeceras = textos(ref d, t, "cabecera")?;
             return Ok(da);
@@ -334,9 +334,9 @@ pub fn lee_cabeceras(
     }
     for x in trozos { fuente += f"#include \"{x}\"\n"; }
     let mut args = ["-x", "c", "-std=gnu17", "-fsyntax-only", "-Xclang", "-ast-dump=json"];
-    for x in cflags { args.push(x.copy()); }
+    args += cflags.copy();
     // La raíz de la máquina es "".
-    for x in ["-I", if carpeta == "" { "/" } else { carpeta.copy() }, "-"] { args.push(x.copy()); }
+    args += ["-I", if carpeta == "" { "/" } else { carpeta.copy() }, "-"];
     match p.run_with("clang", args, fuente) {
         Ok(t) => Ok(cabecera.lee(ref t, ref quiero)),
         Err(RunError.Failed(_, _, dice)) => Err(dice.trim().copy()),

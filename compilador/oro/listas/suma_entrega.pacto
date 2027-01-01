@@ -1,0 +1,82 @@
+module suma_entrega
+
+// `l += otra` cuando lo que llevan no se copia sin más: `otra` se entrega y sus elementos pasan a `l`, sin copiarse.
+
+type Caja {
+    nombre: Text,
+    dentro: List[Text],
+}
+
+type Pocos = List[Text] where value.len() < 5
+
+enum Forma {
+    Punto(x: U64),
+    Nombre(t: Text),
+    Nada,
+}
+
+fn hace(n: U64) -> List[Text] effects { alloc } { [f"t{i}" for i in 0..n] }
+
+fn anade[T](a: mut List[T], b: List[T]) effects { alloc } { a += b; }
+
+fn quiza(si: Bool) -> Option[List[Text]] effects { alloc } { if si { Some(["q" + "z"]) } else { None } }
+
+fn con_salida(l: mut List[Text], si: Bool) -> Option[U64] effects { alloc } {
+    l += ["antes" + "!"];
+    l += quiza(si)?;
+    Some(l.len())
+}
+
+fn main(c: Key[Console]) effects { console.print, alloc } {
+    let mut l: List[Text] = ["a"];
+    l += hace(3);
+    let otra = ["x" + "y", "z"];
+    l += otra;
+    l += ["b", "c" + "d"];
+    l += [];
+    l += [t.to_upper() for t in l.copy() if t.len() > 1];
+    l += l.copy();
+    c.print(f"{l.len()} {l}");
+
+    // Un campo, un elemento y uno contado desde el final.
+    let mut caja = Caja { nombre: "caja", dentro: ["1"] };
+    let suelta = Caja { nombre: "suelta", dentro: ["2", "3"] };
+    let Caja { nombre, dentro } = suelta;
+    caja.dentro += dentro;
+    c.print(f"{caja.nombre} {caja.dentro} {nombre}");
+    let mut m: List[List[Text]] = [["m"], []];
+    m[1] += hace(2);
+    m[-1] += if l.len() > 2 { hace(1) } else { [] };
+    m += [["n"], []];
+    c.print(m);
+
+    // Con una condición, y con lo que da un caso.
+    let mut pocos: Pocos = ["p"];
+    pocos += hace(2);
+    c.print(pocos);
+    let mut formas = [Forma.Nada];
+    formas += [Forma.Punto(3), Forma.Nombre("f" + "g")];
+    for f in formas {
+        match f {
+            Forma.Punto(x) => c.print(x),
+            Forma.Nombre(t) => c.print(t),
+            Forma.Nada => c.print("nada"),
+        }
+    }
+
+    // En un genérico, la lista también se entrega, lleve lo que lleve.
+    let mut numeros: List[U64] = [1];
+    anade(mut numeros, [2, 3]);
+    anade(mut l, hace(1));
+    c.print(f"{numeros} {l.len()}");
+    c.print(f"{con_salida(mut l, true).unwrap_or(0)} {con_salida(mut l, false).is_none()} {l.len()}");
+
+    // La que se entregó puede volver a tener algo.
+    let mut va = hace(2);
+    let mut todo: List[Text] = [];
+    for n in 0..4 {
+        todo += va;
+        va = hace(n);
+    }
+    c.print(f"{todo} {va}");
+}

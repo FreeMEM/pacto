@@ -1260,6 +1260,21 @@ impl<'p> B<'p> {
                     }
                 }
             }
+            // `l += x` con algo que hay que soltar: los elementos de `x` pasan a `l`, y `x` queda vacía. Al soltarla solo se
+            // suelta su memoria.
+            TStmt::Asigna(d, v, pos)
+                if a_medias(d, v) && matches!(self.prog.base(&d.ty), TN::List(el) if self.libera(&el)) =>
+            {
+                let TK::Concat(_, x) = &sin_convertir(v).k else { unreachable!("solo se suman listas") };
+                let l = self.lugar(d);
+                let o = match self.op(x) {
+                    Op::Lugar(y) if !(y.proy.is_empty() && self.es_temp[y.local]) && !se_entrega(x) => self.guardar(Valor::Copia(y), x.ty.clone()),
+                    o => o,
+                };
+                let t = self.temp(TN::Unit);
+                self.emit(Instr::Asigna(Lugar::de(t), Valor::Intr("m.vierte".into(), vec![Op::Lugar(l.clone()), o], *pos)));
+                self.tras_cambio(d, &l, true, *pos);
+            }
             // `s = s + x`, que es también `s += x`: se añade al final del mismo texto o la misma lista, sin rehacerlos.
             // En `a[i] += x`, el sitio se calcula una sola vez, antes que `x`.
             TStmt::Asigna(d, TExpr { k: TK::Concat(a, x), .. }, pos)

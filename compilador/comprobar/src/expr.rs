@@ -239,7 +239,7 @@ impl<'a> Comprobador<'a> {
                 }
                 t
             }
-            ExprK::Bin { op, izq, der } => self.x_bin(op, izq, der, e.pos),
+            ExprK::Bin { op, izq, der } => self.x_bin(op, izq, der, e.pos, false),
             ExprK::Field { base, nombre } => self.x_field(base, nombre, e.pos),
             ExprK::Index { base, idx } => {
                 let bt = fijar_dentro(self.expr(base, false, false));
@@ -498,14 +498,15 @@ impl<'a> Comprobador<'a> {
         v.ty
     }
 
-    fn x_bin(&mut self, op: &str, izq: &Expr, der: &Expr, pos: Pos) -> T {
+    /// `entrega`: en `l += m`, si los elementos de `m` pasan a `l`.
+    pub(crate) fn x_bin(&mut self, op: &str, izq: &Expr, der: &Expr, pos: Pos, entrega: bool) -> T {
         let lt = self.expr(izq, false, false);
         let n = self.ctx().miradas.len();
         self.mira_valor(izq, &lt);
         if ["==", "!=", "<", "<=", ">", ">="].contains(&op) {
             self.se_espera(der, &lt);
         }
-        let rt = self.expr(der, false, false);
+        let rt = self.expr(der, entrega, false);
         self.ctx().miradas.truncate(n);
         // `[1] + [2]` sigue sin decir de qué son sus números.
         let escritas = op == "+" && crate::tipado::es_lista_escrita(izq) && crate::tipado::es_lista_escrita(der);
@@ -522,7 +523,7 @@ impl<'a> Comprobador<'a> {
             return bool_t();
         }
         if op == "+" && (es_lista(&self.base_of(&lt)) || es_lista(&self.base_of(&rt))) {
-            let t = self.junta_listas((izq, &lt), (der, &rt), pos);
+            let t = self.junta_listas((izq, &lt), (der, &rt), pos, entrega);
             return abierta.unwrap_or(t);
         }
         // Dos valores de un mismo `T: Ord` se comparan; el resto de tipos se mira debajo.
@@ -598,8 +599,9 @@ impl<'a> Comprobador<'a> {
     }
 
     /// `a + b` entre listas: las dos de lo mismo, y de algo que se copia sin reservar memoria. Una escrita entre `[ ]`
-    /// toma el tipo de la otra: en `l + [1, 2]`, el de `l`; y en `[4] + [n]`, el de `n`.
-    fn junta_listas(&mut self, (izq, lt): (&Expr, &T), (der, rt): (&Expr, &T), pos: Pos) -> T {
+    /// toma el tipo de la otra: en `l + [1, 2]`, el de `l`; y en `[4] + [n]`, el de `n`. Si la de la derecha se entrega, vale
+    /// con lo que sea.
+    fn junta_listas(&mut self, (izq, lt): (&Expr, &T), (der, rt): (&Expr, &T), pos: Pos, entrega: bool) -> T {
         self.need_effect("alloc", pos, "juntar listas con +");
         let (bl, br) = (self.base_of(lt), self.base_of(rt));
         let (Some(x), Some(y)) = (&bl, &br) else { return bl.or(br) };
@@ -614,9 +616,9 @@ impl<'a> Comprobador<'a> {
         let sale = if crate::tipado::manda_derecho(izq, der) { &br } else { &bl };
         if !vale {
             self.err("E0707", "tipos_incompatibles", format!("solo se suman listas de lo mismo, y aquí hay {} y {}", rep(&bl), rep(&br)), pos);
-        } else if !self.cabe_en_la_pila(&a, &mut Vec::new()) || !self.cabe_en_la_pila(&b, &mut Vec::new()) {
+        } else if !entrega && (!self.cabe_en_la_pila(&a, &mut Vec::new()) || !self.cabe_en_la_pila(&b, &mut Vec::new())) {
             self.err_con("E0707", "tipos_incompatibles", format!("'+' junta listas de cosas que se copian sin reservar memoria, y esto es {}", rep(sale)), pos,
-                         vec![Arreglo::nuevo("usar_push", "añádelas una a una: for x in otra { lista.push(x.copy()); }")]);
+                         vec![Arreglo::nuevo("usar_suma", "añade una a la otra, que se entrega: lista += otra;")]);
         } else {
             self.literales(der, &bl, false);
             self.literales(izq, &br, false);

@@ -747,6 +747,37 @@ fn lados(t: mut Tipador, izq: U32, der: U32, esp: U32, compara: Bool) -> Lados e
     Lados { izq: i, der: d }
 }
 
+/// Si hay que soltar algo al tirar un valor de este tipo.
+pub fn suelta_algo(t: mut Tipador, k: U32) -> Bool effects { alloc } {
+    let k = base_de(mut t, k);
+    if k == 0 { return false; }
+    let n = tipos.nombre(ref t.c.t, k);
+    if n == t.c.t.s.texto or n == t.c.t.s.lista { return true; }
+    let lleva = if n == t.c.t.s.opcion or n == t.c.t.s.resultado {
+        base.valen(ref t.c, k)
+    } else {
+        lo_que_lleva(mut t, k)
+    };
+    for x in lleva { if suelta_algo(mut t, x) { return true; } }
+    es_recurso(ref t, k)
+}
+
+/// Si es una lista de algo que hay que soltar.
+fn lista_que_suelta(t: mut Tipador, k: U32) -> Bool effects { alloc } {
+    let b = base_de(mut t, k);
+    es_lista(ref t, b) and suelta_algo(mut t, tipos.arg(ref t.c.t, b, 0))
+}
+
+/// `l += m`, cuando los elementos de `m` pasan a `l`. `k`: el tipo de `l`.
+fn vierte(t: mut Tipador, n: U32, k: U32) -> U32 effects { alloc } {
+    let suya = base_de(mut t, k);
+    let der = hijo(ref t.c, n, 1);
+    let a = expresion(mut t, hijo(ref t.c, n, 0), 0, false);
+    let b = expresion(mut t, der, suya, true);
+    let b = lleva(mut t, b, suya, ficha(ref t.c, der));
+    pon(mut t, Que.Junta, suya, ficha(ref t.c, n), 0, [a, b])
+}
+
 /// El sitio de un signo en una lista de ellos, más 1; 0 si no está.
 fn sitio_del_signo(signos: List[Text], op: ref Text) -> U32 {
     for k, s in signos { if s == op { return k + 1; } }
@@ -1675,7 +1706,10 @@ fn sentencia(t: mut Tipador, n: U32) -> U32 effects { alloc } {
             let valor = hijo(ref t.c, n, 1);
             let d = expresion(mut t, destino, 0, false);
             let suyo = de_tipo(ref t, d);
-            let x = expresion(mut t, valor, suyo, true);
+            let entrega = llano.es_a_medias(ref t.c.l, destino, valor)
+                and llano.signo(ref t.c.l, valor) == "+"
+                and lista_que_suelta(mut t, suyo);
+            let x = if entrega { vierte(mut t, valor, suyo) } else { expresion(mut t, valor, suyo, true) };
             let x = lleva(mut t, x, suyo, f);
             pon(mut t, Que.Asigna, suyo, f, 0, [d, x])
         },

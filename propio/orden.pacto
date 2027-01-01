@@ -419,7 +419,7 @@ fn en_ppc(
         "-o",
         objeto.copy(),
     ];
-    for x in biblioteca.palabras(ref del_entorno(ref p, "PACTO_CLANG").unwrap_or("")) { args.push(x.copy()); }
+    args += biblioteca.palabras(ref del_entorno(ref p, "PACTO_CLANG").unwrap_or(""));
     let r = hazlo(ref "clang", args, ll, ref q.programa, ref out, ref p);
     if r != 0 { return r; }
     // Puede llevar palabras delante, como `podman run …`.
@@ -437,19 +437,16 @@ fn en_ppc(
     match q.destino {
         Destino.Os4 => { args.push("-mcrt=newlib"); },
         // Su enlazador pide la marca de su SDK en cada objeto, y el de LLVM no la lleva. No usa nada de sus cabeceras.
-        Destino.Mos => {
-            args.push("-noixemul");
-            args.push("-Wl,--allow-mixed-sdkid");
-        },
+        Destino.Mos => { args += ["-noixemul", "-Wl,--allow-mixed-sdkid"]; },
         _ => { args.push("-static"); },
     }
     // -ffp-contract=off: sin él, gcc suma y multiplica de una vez, sin redondear en medio, y no da lo mismo.
-    for x in ["-std=gnu17", "-O2", "-ffp-contract=off", objeto, apoyo.copy()] { args.push(x.copy()); }
-    for x in enlace.cflags { args.push(x.copy()); }
-    for x in enlace.trozos { args.push(x.copy()); }
-    args.push("-o");
-    args.push(modulos.desde(ref q.en, ref q.salida));
-    for x in enlace.libs { args.push(x.copy()); }
+    args += ["-std=gnu17", "-O2", "-ffp-contract=off", objeto, apoyo.copy()];
+    let Enlace { cflags, trozos, libs } = enlace;
+    args += cflags;
+    args += trozos;
+    args += ["-o", modulos.desde(ref q.en, ref q.salida)];
+    args += libs;
     args.push("-lm");
     hazlo(ref suyas[0], args, "", ref q.programa, ref out, ref p)
 }
@@ -498,14 +495,15 @@ fn enlaza(
         "-o",
         modulos.desde(ref q.en, ref q.salida),
     ];
-    for x in mas { args.push(x.copy()); }
-    for x in biblioteca.palabras(ref del_entorno(ref p, "PACTO_CLANG").unwrap_or("")) { args.push(x.copy()); }
+    args += mas;
+    args += biblioteca.palabras(ref del_entorno(ref p, "PACTO_CLANG").unwrap_or(""));
     // Lo de fuera: los trozos en C se compilan con el programa y las bibliotecas van al final.
     let Escrito { ll, enlace } = e;
-    for x in enlace.cflags { args.push(x.copy()); }
-    for x in enlace.trozos { args.push(x.copy()); }
-    for x in enlace.libs { args.push(x.copy()); }
-    if d != Destino.Wasm { for x in ["-lm", "-ldl", "-lpthread"] { args.push(x.copy()); } }
+    let Enlace { cflags, trozos, libs } = enlace;
+    args += cflags;
+    args += trozos;
+    args += libs;
+    if d != Destino.Wasm { args += ["-lm", "-ldl", "-lpthread"]; }
     let r = p.run_with("clang", args, ll);
     match r {
         Ok(_) => 0,

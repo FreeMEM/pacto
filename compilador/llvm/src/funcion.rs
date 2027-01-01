@@ -876,6 +876,16 @@ impl F<'_, '_> {
                 }
                 "0".into()
             }
+            // Los elementos de una lista pasan a otra, sin copiar lo que llevan.
+            "m.vierte" => {
+                let TN::List(el) = recv_t else { panic!("vierte sobre {recv_t:?}") };
+                let (s, _) = self.g.tam(&el);
+                let (p, x) = (self.ptr_op(&ops[0]), self.ptr_op(&ops[1]));
+                self.c.i(format!("call void @pacto_lista_anade(ptr {p}, ptr {x}, i64 {s})"));
+                let l = self.c.gep("%vec", &x, "i32 0, i32 1");
+                self.c.i(format!("store i64 0, ptr {l}"));
+                "0".into()
+            }
             // `a + b + c`: cuenta antes lo que ocupa todo y reserva una vez.
             "m.une" => {
                 let partes: Vec<(String, TN)> = ops.iter().map(|o| (self.ptr_op(o), self.tipo_op(o))).collect();

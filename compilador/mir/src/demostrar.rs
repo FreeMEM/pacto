@@ -652,7 +652,7 @@ fn viene_de(x: LocalId, v: &Valor, cuenta: bool, dado: &HashMap<LocalId, &Valor>
 }
 
 /// Los métodos que cambian el largo de una lista de forma que se puede seguir.
-const ALARGAN: [&str; 5] = ["m.push", "m.pop", "m.insert", "m.remove", "m.empuja"];
+const ALARGAN: [&str; 6] = ["m.push", "m.pop", "m.insert", "m.remove", "m.empuja", "m.vierte"];
 
 /// La lista a la que `v` le cambia el largo poco a poco. Lo que cambia una llamada, u otra operación, se olvida en el acto.
 fn alarga(v: &Valor) -> Option<LocalId> {
@@ -1178,6 +1178,10 @@ impl Analisis<'_> {
                             self.cambia_largo(e, l, como, suyo);
                         } else if let Some(Op::Lugar(l)) = args.first() {
                             self.olvida_termino(e, Termino::Largo(l.local));
+                        }
+                        // La otra se queda vacía.
+                        if let ("m.vierte", Some(Op::Lugar(o))) = (n.as_str(), args.get(1)) {
+                            self.olvida_termino(e, Termino::Largo(o.local));
                         }
                     }
                     // Recortar algo que cabe lo deja igual.

@@ -487,6 +487,11 @@ impl<'a> Comprobador<'a> {
         false
     }
 
+    /// ¿Es una lista de algo que no se copia sin reservar memoria?
+    fn lleva_memoria(&self, t: &T) -> bool {
+        self.base_of(t).is_some_and(|x| x.name == "List" && !self.cabe_en_la_pila(&x.args[0], &mut Vec::new()))
+    }
+
     /// ¿Se copia sin reservar memoria? Lo que se copia solo, un Array y un registro hecho de cosas así.
     pub(crate) fn cabe_en_la_pila(&self, t: &T, dentro: &mut Vec<String>) -> bool {
         if self.is_copy(t) {
@@ -805,7 +810,11 @@ impl<'a> Comprobador<'a> {
                 let suya = suya.filter(|v| !self.ctx().moved.contains(&v.uid));
                 let (cambian, sitio) = self.assign_target(destino, es_a_medias(destino, valor), *pos);
                 self.se_espera(valor, &sitio);
-                let t = self.expr(valor, true, false);
+                let t = match &valor.k {
+                    // Los elementos que no se copian sin más pasan de una lista a la otra, que se entrega.
+                    ExprK::Bin { op, izq, der } if op == "+" && es_a_medias(destino, valor) && self.lleva_memoria(&sitio) => self.x_bin(op, izq, der, valor.pos, true),
+                    _ => self.expr(valor, true, false),
+                };
                 // El valor se calcula antes que los índices del destino.
                 if !self.is_copy(&t) {
                     let mira = self.lo_que_mira(valor);

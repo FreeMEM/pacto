@@ -61,24 +61,14 @@ fn se_copia(b: mut Baja, k: U32) -> Bool effects { alloc } { tipador.es_copia(mu
 /// Si hay que soltar algo al tirar un valor de este tipo.
 fn suelta(b: mut Baja, k: U32) -> Bool effects { alloc } {
     while b.se_suelta.len() <= k { b.se_suelta.push(0); }
-    if b.se_suelta[k] == 0 { b.se_suelta[k] = if suelta_algo(mut b, k) { 2 } else { 1 }; }
+    if b.se_suelta[k] == 0 { b.se_suelta[k] = if tipador.suelta_algo(mut b.m.t, k) { 2 } else { 1 }; }
     b.se_suelta[k] == 2
 }
 
-fn suelta_algo(b: mut Baja, k: U32) -> Bool effects { alloc } {
+/// Si es una lista de algo que hay que soltar.
+fn lista_que_suelta(b: mut Baja, k: U32) -> Bool effects { alloc } {
     let k = base_de(mut b, k);
-    if k == 0 { return false; }
-    let n = tipos.nombre(ref b.m.t.c.t, k);
-    let s = b.m.t.c.t.s.copy();
-    if n == s.texto or n == s.lista { return true; }
-    let mut lleva: List[U32] = [];
-    if n == s.opcion or n == s.resultado {
-        lleva = base.valen(ref b.m.t.c, k);
-    } else {
-        lleva = tipador.lo_que_lleva(mut b.m.t, k);
-    }
-    for x in lleva { if suelta(mut b, x) { return true; } }
-    tipador.es_recurso(ref b.m.t, k)
+    tipos.nombre(ref b.m.t.c.t, k) == b.m.t.c.t.s.lista and suelta(mut b, tipos.arg(ref b.m.t.c.t, k, 0))
 }
 
 /// El entero que hay debajo de un tipo; si no lo es, el de 128 bits.
@@ -185,7 +175,7 @@ fn escribe(b: mut Baja, en: U32, p: Paso, args: List[Arg]) effects { alloc } {
     p.en = en;
     p.primero = b.m.args.len();
     p.cuantos = args.len();
-    for a in args { b.m.args.push(a.copy()); }
+    b.m.args += args;
     b.m.pasos.push(p);
 }
 
@@ -1477,6 +1467,19 @@ fn cambia(b: mut Baja, n: U32) effects { alloc } {
     let nuevo = hijo(ref b, n, 1);
     let junta = k == b.m.t.c.t.b.texto or tipos.nombre(ref b.m.t.c.t, k) == b.m.t.c.t.s.lista;
     let juntos = a_medias(ref b, en, nuevo);
+    if juntos and lista_que_suelta(mut b, k) {
+        // Los elementos de la otra lista pasan a esta, y la otra queda vacía: al soltarla solo se suelta su memoria.
+        let f = b.m.t.nodos[n].ficha;
+        let l = lugar(mut b, en);
+        let otra = hijo(ref b, sin_convertir(ref b, nuevo), 1);
+        let mut x = operando(mut b, otra);
+        if not es_temporal(ref b, x) and not se_entrega(ref b, otra) { x = copia(mut b, x, tipo(ref b, otra)); }
+        let suyo = nombres.numero(mut b.m.t.c.t.nombres, ref "vierte");
+        let unidad = b.m.t.c.t.b.unidad;
+        let _nada = guarda(mut b, unidad, paso(Hace.Metodo, 0, suyo, f), [vale(l), vale(x)]);
+        tras_cambio(mut b, en, l, true, f);
+        return;
+    }
     if junta and que(ref b, nuevo) == Que.Junta and (juntos or mismo_sitio(ref b, en, hijo(ref b, nuevo, 0))) {
         // `s = s + x`, que es también `s += x`: se añade al final del mismo texto o la misma lista, sin rehacerlos.
         // En `a[i] += x`, el sitio se calcula una sola vez, antes que `x`.
