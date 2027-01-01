@@ -691,6 +691,15 @@ fn convierte(b: mut Baja, x: U32, de: U32, a: U32, f: U32, en: U32) -> U32 effec
     da
 }
 
+/// Deja los bits de un entero que caben en `a`, sin comprobar nada.
+fn recorta(b: mut Baja, x: U32, de: U32, a: U32) -> U32 effects { alloc } {
+    let bd = base_de(mut b, de);
+    if bd == a { return x; }
+    let mut p = paso(if tipador.comun(mut b.m.t, bd, a) == a { Hace.Convierte } else { Hace.Recorta }, a, 0, 0);
+    p.de = bd;
+    guarda(mut b, a, p, [vale(x)])
+}
+
 /// Comprueba la condición de un tipo, y antes, la del que tenga debajo.
 fn mira_condicion(b: mut Baja, x: U32, a: U32, f: U32, en: U32) effects { alloc } {
     let Some(debajo) = tipador.debajo(ref b.m.t, a) else { return; };
@@ -1143,6 +1152,10 @@ fn metodo(b: mut Baja, n: U32) -> U32 effects { alloc } {
         "unwrap_or" => saca_o(mut b, n),
         "get" => dame(mut b, n),
         _ => {
+            if tipos.envuelve(ref m).is_some() {
+                let x = operando(mut b, de);
+                return recorta(mut b, x, suyo, k);
+            }
             let l = lugar(mut b, de);
             let mut args = [vale(l)];
             for j in 1..cuantos(ref b, n) { args.push(vale(operando(mut b, hijo(ref b, n, j)))); }

@@ -54,6 +54,7 @@ fn metodo_valor(n: &str) -> Option<(Option<&'static [&'static str]>, usize, bool
         "is_ok" | "is_err" => (Some(&["Result"]), 0, false),
         "to_f64" | "to_f32" => (Some(NUM), 0, false),
         "to_i64" | "sqrt" | "abs" => (Some(&["F32", "F64", "FloatLit"]), 0, false),
+        _ if envuelve(n).is_some() => (Some(&["U8", "U16", "U32", "U64", "I8", "I16", "I32", "I64", "IntLit"]), 0, false),
         _ => return None,
     })
 }
@@ -79,8 +80,18 @@ fn ret_metodo(n: &str, r: &T, a: &[T]) -> T {
         "to_i64" => Some(ty("I64")),
         "sqrt" | "abs" => if es_floatlit(r) { Some(ty("F64")) } else { r.clone() },
         "unwrap_or" => elem(r).or_else(|| a.first().cloned().flatten()),
-        _ => None,
+        _ => envuelve(n).map(ty),
     }
+}
+
+/// Qué escribir en lugar de `x.to_i16()` o `x.as_i16()`, que un entero, de tipo `b`, no tiene.
+fn otra_anchura(b: &T, nombre: &str) -> Vec<Arreglo> {
+    if !b.as_ref().is_some_and(|b| b.name == "IntLit" || es_entero(&b.name)) {
+        return vec![];
+    }
+    let Some(t) = pide_entero(nombre, "to_").or_else(|| pide_entero(nombre, "as_")) else { return vec![] };
+    let m = t.to_lowercase();
+    vec![Arreglo::nuevo("convertir", format!("si cabe siempre, let y: {t} = x; para quedarte con los bits que caben, x.wrap_{m}()"))]
 }
 
 fn es_lista(t: &T) -> bool {
@@ -1161,7 +1172,7 @@ impl<'a> Comprobador<'a> {
             self.need_effect("alloc", pos, &format!("'{nombre}'"));
         }
         let Some((kinds, arity, mutates)) = metodo_valor(nombre) else {
-            self.err("E0101", "nombre_no_definido", format!("no existe el método '{nombre}'"), pos);
+            self.err_con("E0101", "nombre_no_definido", format!("no existe el método '{nombre}'"), pos, otra_anchura(&bt, nombre));
             for a in args {
                 self.expr(&a.expr, false, false);
             }
@@ -1169,7 +1180,7 @@ impl<'a> Comprobador<'a> {
         };
         if let (Some(b), Some(ks)) = (&bt, kinds)
             && !ks.contains(&b.name.as_str()) {
-                self.err("E0707", "tipos_incompatibles", format!("{b} no tiene el método '{nombre}'"), pos);
+                self.err_con("E0707", "tipos_incompatibles", format!("{b} no tiene el método '{nombre}'"), pos, otra_anchura(&bt, nombre));
             }
         if let Some(de) = match nombre { "utf8" => Some("U8"), "join" => Some("Text"), _ => None }
             && bt.as_ref().is_some_and(|b| b.name == "List") && !self.compatible(&Some(ty_args("List", vec![Some(ty(de))])), &bt) {

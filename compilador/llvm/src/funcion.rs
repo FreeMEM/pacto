@@ -415,7 +415,7 @@ impl F<'_, '_> {
                 let x = self.op(a);
                 self.c.op("xor", "i1", &x, "true")
             }
-            Valor::Conv(a, de, h) => {
+            Valor::Conv(a, de, h) | Valor::Recorta(a, de, h) => {
                 let x = self.op(a);
                 if de.bits == h.bits {
                     return x;

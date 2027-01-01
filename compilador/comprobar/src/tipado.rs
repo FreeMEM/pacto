@@ -7,7 +7,7 @@
 
 use crate::descarta;
 use crate::expr::es_el_menor;
-use crate::tipos::{metodo_llave, no_cabe_en, preludio, recibe_llave, Ty, T};
+use crate::tipos::{envuelve, metodo_llave, no_cabe_en, preludio, recibe_llave, Ty, T};
 use pacto_sintaxis::ast::*;
 use pacto_sintaxis::{fmt_expr, Arreglo, Diag, Pos};
 use std::cell::RefCell;
@@ -2019,7 +2019,7 @@ impl<'p> Tipador<'p> {
             "to_i64" => (None, TN::Int(I64)),
             "sqrt" | "abs" => (None, if matches!(br, TN::Float(_)) { br.clone() } else { TN::Float(64) }),
             "unwrap_or" => (Some(el.clone()), el.clone()),
-            _ => (None, TN::Desconocido),
+            _ => (None, envuelve(nombre).and_then(IntT::de_nombre).map_or(TN::Desconocido, TN::Int)),
         };
         let mutates = nombre == "push";
         let mut v = Vec::new();

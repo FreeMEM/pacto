@@ -7,6 +7,7 @@
 
 use crate::*;
 use pacto_comprobar::tipado::{Clase, TBloque, TExpr, TFuncion, TPatron, TStmt, TK, Uso};
+use pacto_comprobar::tipos::envuelve;
 use pacto_sintaxis::ast::{LLENA, Lit, Modo, TROZO};
 use std::collections::HashMap;
 
@@ -895,6 +896,15 @@ impl<'p> B<'p> {
                 let x = self.op(recv);
                 self.check(Check::AEntero { v: x.clone(), pos });
                 self.guardar(Valor::AEntero(x), TN::Int(I64))
+            }
+            _ if envuelve(nombre).is_some() => {
+                let x = self.op(recv);
+                let (de, a) = (self.base_int(&recv.ty).expect("un entero"), self.base_int(ty).expect("un entero"));
+                if de == a {
+                    return x;
+                }
+                let v = if rango_contiene(a, de) { Valor::Conv(x, de, a) } else { Valor::Recorta(x, de, a) };
+                self.guardar(v, ty.clone())
             }
             "sqrt" | "abs" => {
                 let x = self.op(recv);

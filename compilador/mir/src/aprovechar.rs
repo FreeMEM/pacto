@@ -136,7 +136,7 @@ impl<'a> Apunta<'a> {
                 self.mira(a);
                 self.mira(b);
             }
-            Valor::No(o) | Valor::NegF(o, _) | Valor::Conv(o, ..) | Valor::AFlot(o, _) | Valor::AEntero(o) | Valor::Mostrar(o) => self.mira(o),
+            Valor::No(o) | Valor::NegF(o, _) | Valor::Conv(o, ..) | Valor::Recorta(o, ..) | Valor::AFlot(o, _) | Valor::AEntero(o) | Valor::Mostrar(o) => self.mira(o),
             Valor::Texto(_) => {}
             Valor::Llama(n, a) => {
                 let presta = self.prog.funciones.iter().any(|t| t.nombre == *n && t.ret_prestado);

@@ -482,7 +482,7 @@ fn usos(ins: &Instr) -> (HashSet<LocalId>, Option<LocalId>) {
                 usa_lugar(l, &mut r);
             }
             match v {
-                Valor::Usa(o) | Valor::No(o) | Valor::Conv(o, _, _) | Valor::Mostrar(o) | Valor::NegF(o, _) | Valor::AFlot(o, _)
+                Valor::Usa(o) | Valor::No(o) | Valor::Conv(o, _, _) | Valor::Recorta(o, _, _) | Valor::Mostrar(o) | Valor::NegF(o, _) | Valor::AFlot(o, _)
                 | Valor::AEntero(o) | Valor::Relleno(o) => usa_op(o, &mut r),
                 Valor::Arit(_, a, b, _) | Valor::Cmp(_, a, b, _) | Valor::Concat(a, b) | Valor::AritF(_, a, b, _) => {
                     usa_op(a, &mut r);
@@ -778,6 +778,11 @@ impl Analisis<'_> {
         }
     }
 
+    /// Si `x.wrap_u8()` puede no valer lo mismo que `x`.
+    fn pierde_bits(&self, e: &Estado, v: &Valor) -> bool {
+        matches!(v, Valor::Recorta(o, _, a) if !self.iv(e, o).zip(limites(*a)).is_some_and(|(r, t)| cabe(r, t)))
+    }
+
     /// `x` mide como poco `n`.
     fn mide(&self, e: &mut Estado, x: LocalId, n: i128) {
         if let Some(r) = self.iv_local(e, x).and_then(|iv| corta(iv, (n, MAYOR_LARGO))) {
@@ -973,7 +978,10 @@ impl Analisis<'_> {
                             self.olvida_termino(e, Termino::Largo(l.local));
                         }
                     }
-                    Valor::Usa(Op::Lugar(y)) | Valor::Conv(Op::Lugar(y), _, _) if y.proy.is_empty() => {
+                    // Recortar algo que cabe lo deja igual.
+                    Valor::Usa(Op::Lugar(y)) | Valor::Conv(Op::Lugar(y), _, _) | Valor::Recorta(Op::Lugar(y), _, _)
+                        if y.proy.is_empty() && !self.pierde_bits(e, v) =>
+                    {
                         let yt = Termino::Local(y.local);
                         nuevos.push(Hecho { a: xt, b: yt, estricto: false });
                         nuevos.push(Hecho { a: yt, b: xt, estricto: false });
@@ -1086,7 +1094,8 @@ impl Analisis<'_> {
                         // Si la operación se pasara, su comprobación (que va antes) ya habría parado.
                         r.zip(limites(*t)).and_then(|(r, t)| corta(r, t))
                     }
-                    Valor::Conv(o, _, a) => self.iv(e, o).zip(limites(*a)).and_then(|(r, t)| corta(r, t)),
+                    Valor::Recorta(..) if self.pierde_bits(e, v) => None,
+                    Valor::Conv(o, _, a) | Valor::Recorta(o, _, a) => self.iv(e, o).zip(limites(*a)).and_then(|(r, t)| corta(r, t)),
                     Valor::Intr(n, args, _) if n == "m.len" => Some(self.lista(e, args.first()).map_or((0, MAYOR_LARGO), |l| l.1)),
                     _ => mide,
                 };

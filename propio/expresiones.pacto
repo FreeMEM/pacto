@@ -2230,18 +2230,34 @@ fn usa_llave(c: mut Comprobador, n: U32, b: U32, m: ref Text) -> U32 effects { a
 }
 
 /// Cuántos argumentos lleva un método de un valor.
-fn aridad(m: ref Text) -> Option[U64] {
+fn aridad(m: ref Text) -> Option[U64] effects { alloc } {
     match m {
         "push" | "get" | "contains" | "split" | "starts_with" | "ends_with" | "join" | "unwrap_or" => Some(1),
         "len" | "is_empty" | "pop" | "take" | "lines" | "trim" | "to_upper" | "to_lower" | "parse_int" | "parse_float"
         | "to_text" | "copy" | "{}" | "byte_len" | "bytes" | "utf8" | "con_cero" | "es_nulo" | "is_some" | "is_none"
         | "is_ok" | "is_err" | "to_f64" | "to_f32" | "to_i64" | "sqrt" | "abs" => Some(0),
-        _ => None,
+        _ => if tipos.envuelve(ref m).is_some() { Some(0) } else { None },
     }
 }
 
+/// Si es un tipo entero, o el de un número escrito.
+fn es_de_enteros(c: ref Comprobador, n: U32) -> Bool { tipos.es_entero(ref c.t, n) or n == c.t.s.entero }
+
+/// Qué escribir en lugar de `x.to_i16()` o `x.as_i16()`, que un entero, de tipo `b`, no tiene.
+fn otra_anchura(c: ref Comprobador, b: U32, m: ref Text) -> List[Arreglo] effects { alloc } {
+    if b == 0 or not es_de_enteros(ref c, tipos.nombre(ref c.t, b)) { return []; }
+    let mut pide = tipos.pide_entero(ref m, ref "to_");
+    if pide.is_none() { pide = tipos.pide_entero(ref m, ref "as_"); }
+    let Some(k) = pide else { return []; };
+    let t = base.texto(ref c, c.t.s.enteros[k]);
+    arregla(
+        "convertir",
+        f"si cabe siempre, let y: {t} = x; para quedarte con los bits que caben, x.wrap_{t.to_lower()}()",
+    )
+}
+
 /// Si un tipo, por su nombre, tiene ese método.
-fn lo_tiene(c: ref Comprobador, m: ref Text, n: U32) -> Bool {
+fn lo_tiene(c: ref Comprobador, m: ref Text, n: U32) -> Bool effects { alloc } {
     let lista = n == c.t.s.lista;
     let text = n == c.t.s.texto;
     match m {
@@ -2254,7 +2270,7 @@ fn lo_tiene(c: ref Comprobador, m: ref Text, n: U32) -> Bool {
         "to_f64" | "to_f32" => es_numero(ref c, n),
         "to_i64" | "sqrt" | "abs" => tipos.es_decimal(ref c.t, n) or n == c.t.s.decimal,
         "to_text" | "copy" | "{}" => true,
-        _ => text,
+        _ => if tipos.envuelve(ref m).is_some() { es_de_enteros(ref c, n) } else { text },
     }
 }
 
@@ -2419,7 +2435,7 @@ fn metodo(c: mut Comprobador, n: U32) -> U32 effects { alloc } {
     };
     if reserva { pide_efecto(mut c, ref "alloc", f, f"'{m}'"); }
     let Some(lleva) = aridad(ref m) else {
-        mal(mut c, "E0101", f"no existe el método '{m}'", f);
+        mal_con(mut c, "E0101", f"no existe el método '{m}'", f, otra_anchura(ref c, b, ref m));
         for k in 1..cuantos(ref c, n) {
             let y = hijo(ref c, hijo(ref c, n, k), 0);
             let _nada = mira(mut c, y);
@@ -2427,7 +2443,8 @@ fn metodo(c: mut Comprobador, n: U32) -> U32 effects { alloc } {
         return 0;
     };
     if b != 0 and not lo_tiene(ref c, ref m, tipos.nombre(ref c.t, b)) {
-        mal(mut c, "E0707", f"{tipos.escribe(ref c.t, b)} no tiene el método '{m}'", f);
+        let arreglos = otra_anchura(ref c, b, ref m);
+        mal_con(mut c, "E0707", f"{tipos.escribe(ref c.t, b)} no tiene el método '{m}'", f, arreglos);
     }
     if m in ["utf8", "join"] and b != 0 and tipos.nombre(ref c.t, b) == c.t.s.lista {
         let lista = c.t.s.lista;
@@ -2540,6 +2557,6 @@ fn lo_que_da(c: mut Comprobador, m: ref Text, r: U32, primero: U32) -> U32 effec
             let el = elemento(ref c, r);
             if el == 0 { primero } else { el }
         },
-        _ => c.t.b.logico,
+        _ => match tipos.envuelve(ref m) { Some(k) => tipos.el_entero(mut c.t, k), None => c.t.b.logico },
     }
 }
