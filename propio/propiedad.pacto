@@ -405,7 +405,7 @@ fn nombra(c: mut Comprobador, n: U32, nombre: U32) -> Bool effects { alloc } {
 /// Las variables que mira el valor de una expresión ya comprobada. Ninguna, si es suyo.
 pub fn lo_que_mira(c: mut Comprobador, n: U32) -> List[U32] effects { alloc } {
     match forma(ref c, n) {
-        Forma.Variable => match desde_su_raiz(mut c, n) { Some(o) => o, None => [] },
+        Forma.Variable => desde_su_raiz(mut c, n).unwrap_or([]),
         Forma.Miembro | Forma.Indice => lo_que_mira(mut c, hijo(ref c, n, 0)),
         Forma.Metodo => {
             if da_vista(ref c.l.fichas[c.l.arbol.nodos[n].dato].texto) {

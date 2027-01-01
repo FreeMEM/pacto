@@ -292,14 +292,10 @@ pub fn tiene(j: ref Json, clave: ref Text) -> Bool {
 pub fn en['a](j: ref['a] Json, clave: ref Text) -> ref['a] Json
     requires tiene(ref j, ref clave)
 {
-    match j {
-        Json.Objeto(son) => {
-            let mut k = son.len() - 1;
-            while son[k].clave != clave { k -= 1; }
-            return ref son[k].valor;
-        },
-        _ => return ref j,
-    }
+    let Json.Objeto(son) = j else { return ref j; };
+    let mut k = son.len() - 1;
+    while son[k].clave != clave { k -= 1; }
+    return ref son[k].valor;
 }
 
 /// El texto que hay con esa clave. `None` si no está o si es otra cosa.

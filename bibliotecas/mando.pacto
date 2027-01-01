@@ -54,16 +54,10 @@ pub enum Orden {
 
 /// Se presenta al escritorio. `corto` es el nombre sin espacios ni acentos. Sin escritorio que escuche da `None`.
 pub fn abrir(corto: ref Text, programa: ref Text) -> Option[Mando] effects { extern, alloc } {
-    match corto.con_cero() {
-        None => None,
-        Some(a) => match programa.con_cero() {
-            None => None,
-            Some(b) => match unsafe "los dos textos acaban en cero, y se copian" { pacto_mando_abre(ref a, ref b) } {
-                Some(m) => Some(Mando { m }),
-                None => None,
-            },
-        },
-    }
+    let a = corto.con_cero()?;
+    let b = programa.con_cero()?;
+    let m = unsafe "los dos textos acaban en cero, y se copian" { pacto_mando_abre(ref a, ref b) }?;
+    Some(Mando { m })
 }
 
 /// Lo siguiente que han pedido, si han pedido algo.
@@ -91,11 +85,10 @@ pub fn cuenta(m: ref Mando, p: ref Pieza) effects { extern, alloc } {
         Estado.EnPausa => 2,
     };
     if let Some(t) = p.titulo.con_cero() {
-        match p.autor.con_cero() {
-            None => (),
-            Some(a) => unsafe "los dos textos acaban en cero, y se copian" {
+        if let Some(a) = p.autor.con_cero() {
+            unsafe "los dos textos acaban en cero, y se copian" {
                 pacto_mando_pon(ref m.m, estado, ref t, ref a, p.dura, p.va, p.volumen)
-            },
+            }
         };
     }
 }

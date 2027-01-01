@@ -3,7 +3,8 @@ module propio.mejora level 1
 // `pacto mejora`: cambia los bucles que se pueden escribir en una línea por `any`, `all`, `count`, `sum`, `first`,
 // `max`, `[… for …]`, `[v; n]` o `l += otra`. Antes arregla los avisos que se arreglan solos: la copia, el `mut` y el efecto de más; y
 // escribe más corto lo que se cuenta desde el final de una lista: `l[-1]`, `l[2..]`. Después, los `if` que se quedan con el menor o
-// con el mayor de dos pasan a `.min` y `.max`.
+// con el mayor de dos pasan a `.min` y `.max`. Y al final, los `match` de dos casos pasan a `v?`, `let … else`, `if let`, `unwrap_or`
+// o `is_some`, y dos `if` que van uno dentro de otro, a uno con `and`.
 // Solo está escrita en Pacto.
 //
 // Busca lo que cambia en el árbol y copia los trozos del fuente tal cual. Quien decide es el compilador: un cambio solo se queda si
@@ -26,14 +27,14 @@ use propio.tipador
 use propio.tipador.{Tipador}
 use propio.tipos
 
-/// Un cambio: de `desde` a `hasta`, en bytes, va la primera de esas `formas` que valga. `dice` lo cuenta; si no dice nada, se enseña
-/// la forma.
+/// Un cambio: de `desde` a `hasta`, en bytes, va la primera de esas `formas` que valga. `dicen` cuenta cada una; si no dice nada, se
+/// enseña la forma.
 type Cambio {
     desde: U64,
     hasta: U64,
     linea: U64,
     formas: List[Text],
-    dice: Text,
+    dicen: List[Text],
 }
 
 /// Un programa leído, para copiar trozos de él.
@@ -260,7 +261,7 @@ fn cambio(f: ref Fuente, a: U64, b: U64, formas: List[Text]) -> Option[Cambio] {
     let desde = f.l.fichas[a].desde;
     let hasta = f.l.fichas[b].hasta;
     if any(c.desde >= desde and c.desde < hasta for c in f.l.comentarios) { return None; }
-    Some(Cambio { desde, hasta, linea: f.l.fichas[a].linea, formas, dice: "" })
+    Some(Cambio { desde, hasta, linea: f.l.fichas[a].linea, formas, dicen: [] })
 }
 
 /// Si la sentencia `k` de un bloque es lo que vale una función, da en qué puesto está esa función.
@@ -633,7 +634,7 @@ fn mas_corto(f: ref Fuente, n: U32) -> Option[Cambio] effects { alloc } {
     } else {
         escrito.expresion(ref f.l, lista, 0)
     };
-    c.dice = en_una_linea(ref f"{como}[{queda}]");
+    c.dicen = [en_una_linea(ref f"{como}[{queda}]")];
     Some(c)
 }
 
@@ -1027,7 +1028,7 @@ fn de_aviso(f: ref Fuente, a: ref Dicho) -> Option[Cambio] effects { alloc } {
         _ => None,
     }?;
     c.linea = f.l.fichas[i].linea;
-    c.dice = x.descripcion.split("pon ").join("pone ");
+    c.dicen = [x.descripcion.split("pon ").join("pone ")];
     Some(c)
 }
 
@@ -1060,6 +1061,565 @@ fn lee(fuente: ref Text, t: ref Tipador) -> Option[Fuente] effects { alloc } {
         f.dan.push(donde);
     }
     Some(f)
+}
+
+// --- los `match` de dos casos ---
+
+/// Un caso de un `match` sin condición: su patrón, lo que hace, y la primera y la última ficha de lo que hace.
+type Caso {
+    patron: U32,
+    hace: U32,
+    a: U64,
+    b: U64,
+}
+
+/// Un `match` de dos casos. `uno` es el que tiene lo que se mira: `Some(x)`. Su ficha, la llave que lo abre y la que lo cierra.
+type Dos {
+    ficha: U64,
+    mira: U32,
+    abre: U64,
+    cierra: U64,
+    uno: Caso,
+    otro: Caso,
+}
+
+/// Cómo se abre un caso con un `let`: el patrón, y desde qué byte va lo que hace.
+type Abierto {
+    patron: Text,
+    /// Lo que va entre los paréntesis del patrón, si liga un solo nombre.
+    nombre: Text,
+    desde: U64,
+}
+
+/// La ficha que va detrás de un patrón, si es un nombre, `_` o una variante.
+fn tras_patron(f: ref Fuente, p: U32) -> U64 {
+    let k = ficha(ref f, p);
+    if forma(ref f, p) != Forma.PatronVariante { return k + 1; }
+    let fin = k + 2 * dato(ref f, p) - 1;
+    if es_signo(ref f, fin, "(") { cierre(ref f, fin) + 1 } else { fin }
+}
+
+fn un_caso(f: ref Fuente, brazo: U32, fin: U64) -> Option[Caso] {
+    let patron = hijo(ref f, brazo, 0);
+    let flecha = tras_patron(ref f, patron);
+    if cuantos(ref f, brazo) != 2 or not es_signo(ref f, flecha, "=>") { return None; }
+    let b = if es_signo(ref f, fin - 1, ",") { fin - 2 } else { fin - 1 };
+    Some(Caso { patron, hace: hijo(ref f, brazo, 1), a: flecha + 1, b })
+}
+
+/// Los dos casos de un `match`, con el que va en el puesto `cual`, 1 o 2, como `uno`.
+fn dos(f: ref Fuente, n: U32, cual: U64) -> Option[Dos] effects { alloc } {
+    if forma(ref f, n) != Forma.Segun or cuantos(ref f, n) != 3 { return None; }
+    let segundo = ficha(ref f, hijo(ref f, hijo(ref f, n, 2), 0));
+    let abre = ficha(ref f, hijo(ref f, hijo(ref f, n, 1), 0)) - 1;
+    let cierra = cierre(ref f, abre);
+    let acaban = [segundo, cierra];
+    let uno = un_caso(ref f, hijo(ref f, n, cual), acaban[cual - 1])?;
+    let otro = un_caso(ref f, hijo(ref f, n, 3 - cual), acaban[2 - cual])?;
+    if forma(ref f, uno.patron) != Forma.PatronVariante { return None; }
+    Some(Dos { ficha: ficha(ref f, n), mira: hijo(ref f, n, 0), abre, cierra, uno, otro })
+}
+
+/// Lo que se mira, como está escrito.
+fn lo_que_mira(f: ref Fuente, d: ref Dos) -> Text effects { alloc } { copia(ref f, d.ficha + 1, d.abre - 1) }
+
+fn con_llaves(f: ref Fuente, c: ref Caso) -> Bool {
+    forma(ref f, c.hace) == Forma.Bloque and ficha(ref f, c.hace) == c.a and es_signo(ref f, c.a, "{")
+}
+
+/// Si un caso no hace nada.
+fn vacio(f: ref Fuente, c: ref Caso) -> Bool {
+    forma(ref f, c.hace) == Forma.Unidad or con_llaves(ref f, ref c) and cuantos(ref f, c.hace) == 0
+}
+
+/// Si un caso acaba en `return`, `break` o `continue`.
+fn se_va(f: ref Fuente, c: ref Caso) -> Bool {
+    let hay = cuantos(ref f, c.hace);
+    forma(ref f, c.hace) == Forma.Bloque
+        and hay > 0
+        and forma(ref f, hijo(ref f, c.hace, hay - 1)) in [Forma.Retorna, Forma.Rompe, Forma.Continua]
+}
+
+/// Los nombres que liga un patrón.
+fn liga(f: ref Fuente, p: U32, son: mut List[U32]) effects { alloc } {
+    if forma(ref f, p) == Forma.PatronNombre { son.push(p); }
+    for k in 0..cuantos(ref f, p) { liga(ref f, hijo(ref f, p, k), mut son); }
+}
+
+fn ligados(f: ref Fuente, c: ref Caso) -> List[U32] effects { alloc } {
+    let mut son: List[U32] = [];
+    liga(ref f, c.patron, mut son);
+    son
+}
+
+/// Si es `Err(…)`. `let Err(e) = … else` se leería al revés.
+fn es_err(f: ref Fuente, c: ref Caso) -> Bool { palabra(ref f, ficha(ref f, c.patron)) == "Err" }
+
+/// Si lo que hace un caso usa algo de lo que liga.
+fn usa_lo_suyo(f: ref Fuente, c: ref Caso) -> Bool effects { alloc } {
+    any(nombra(ref f, c.a, c.b, ref palabra(ref f, ficha(ref f, x))) for x in ligados(ref f, ref c))
+}
+
+/// Si es `Some(x)` u `Ok(x)`, la ficha de la `x`.
+fn lleva_uno(f: ref Fuente, c: ref Caso) -> Option[U64] {
+    let p = c.patron;
+    if dato(ref f, p) != 1 or cuantos(ref f, p) != 1 or palabra(ref f, ficha(ref f, p)) not in ["Some", "Ok"] {
+        return None;
+    }
+    let x = hijo(ref f, p, 0);
+    if forma(ref f, x) == Forma.PatronNombre { Some(ficha(ref f, x)) } else { None }
+}
+
+/// Lo que vale un caso, sin las llaves, si no hace nada más.
+fn vale_solo(f: ref Fuente, c: ref Caso) -> Option[U32] {
+    if con_llaves(ref f, ref c) { return lo_que_vale(ref f, c.hace); }
+    if forma(ref f, c.hace) == Forma.Bloque { None } else { Some(c.hace) }
+}
+
+/// Si un caso vale lo que lleva, `Some(x) => x`, la ficha de esa `x` en el patrón.
+fn lo_que_lleva(f: ref Fuente, c: ref Caso) -> Option[U64] effects { alloc } {
+    let son = ligados(ref f, ref c);
+    let v = vale_solo(ref f, ref c)?;
+    if son.len() != 1 or forma(ref f, v) != Forma.Variable { return None; }
+    let x = ficha(ref f, son[0]);
+    if palabra(ref f, x) == palabra(ref f, ficha(ref f, v)) { Some(x) } else { None }
+}
+
+/// Si un caso da lo mismo que ha mirado: `None => None` o `Err(e) => Err(e)`. 1 si lo devuelve con `return`, 2 si es lo que vale, y 0
+/// si no es lo mismo.
+fn da_lo_mismo(f: ref Fuente, c: ref Caso) -> U64 effects { alloc } {
+    let p = ficha(ref f, c.patron);
+    let fin = tras_patron(ref f, c.patron);
+    if palabra(ref f, p) not in ["None", "Err"] or cuantos(ref f, c.patron) != ligados(ref f, ref c).len() { return 0; }
+    let mut a = c.a;
+    let mut b = c.b;
+    if con_llaves(ref f, ref c) {
+        a += 1;
+        b -= 1;
+        if es_signo(ref f, b, ";") { b -= 1; }
+    }
+    let con_return = palabra(ref f, a) == "return";
+    if con_return { a += 1; }
+    if b + 1 - a != fin - p or any(palabra(ref f, a + k) != palabra(ref f, p + k) for k in 0..fin - p) { return 0; }
+    if con_return { 1 } else { 2 }
+}
+
+/// Los espacios con los que empieza la línea de una ficha.
+fn margen(f: ref Fuente, a: U64) -> U64 {
+    let mut desde = f.l.fichas[a].desde;
+    while desde > 0 and f.b[desde - 1] != 10 { desde -= 1; }
+    let mut k = desde;
+    while f.b[k] == 32 { k += 1; }
+    k - desde
+}
+
+fn espacios(n: U64) -> Text effects { alloc } { [" " for _k in 0..n].join("") }
+
+/// Un trozo del fuente, sin los espacios de fuera. Sus líneas, menos la primera, se corren a la izquierda de `antes` a `ahora`.
+fn corrido(f: ref Fuente, desde: U64, hasta: U64, antes: U64, ahora: U64) -> Text effects { alloc } {
+    let suyo = lexico.trozo_de(ref f.b, desde, hasta);
+    let t = suyo.trim().copy();
+    if antes <= ahora { return t; }
+    let quita = antes - ahora;
+    let lineas = [
+        if k > 0 and x.starts_with(espacios(quita)) {
+            lexico.trozo_de(ref x.bytes(), quita, x.bytes().len())
+        } else {
+            x.copy()
+        }
+        for k, x in t.split("\n")
+    ];
+    lineas.join("\n")
+}
+
+/// Si hay un comentario entre dos bytes.
+fn hay_nota(f: ref Fuente, desde: U64, hasta: U64) -> Bool {
+    any(c.desde >= desde and c.desde < hasta for c in f.l.comentarios)
+}
+
+/// Un cambio que se lleva trozos enteros del fuente: `quedan`, de un byte a otro. Un comentario que no esté en uno de ellos se perdería.
+fn con_trozos(
+    f: ref Fuente,
+    a: U64,
+    b: U64,
+    quedan: ref List[U64],
+    formas: List[Text],
+    dicen: List[Text],
+) -> Option[Cambio] {
+    let desde = f.l.fichas[a].desde;
+    let hasta = f.l.fichas[b].hasta;
+    for c in f.l.comentarios {
+        if c.desde < desde or c.desde >= hasta { continue; }
+        if not any(quedan[2 * k] <= c.desde and c.desde < quedan[2 * k + 1] for k in 0..quedan.len() / 2) {
+            return None;
+        }
+    }
+    Some(Cambio { desde, hasta, linea: f.l.fichas[a].linea, formas, dicen })
+}
+
+/// El patrón de un caso, con otro nombre en el sitio de la ficha `x`.
+fn con_nombre(f: ref Fuente, c: ref Caso, x: U64, nombre: ref Text) -> Text effects { alloc } {
+    let a = f.l.fichas[ficha(ref f, c.patron)].desde;
+    let b = f.l.fichas[tras_patron(ref f, c.patron) - 1].hasta;
+    let sitio = ref f.l.fichas[x];
+    lexico.trozo_de(ref f.b, a, sitio.desde) + nombre + lexico.trozo_de(ref f.b, sitio.hasta, b)
+}
+
+/// Cómo se abre un caso. Si empieza por `let mut y = x;` y la `x` no se usa más, es `Some(mut y)`, y esa línea sobra.
+fn abierto(f: ref Fuente, c: ref Caso) -> Abierto effects { alloc } {
+    let con = con_llaves(ref f, ref c);
+    let sitio = ref f.l.fichas[c.a];
+    let son = ligados(ref f, ref c);
+    let tal_cual = Abierto {
+        patron: copia(ref f, ficha(ref f, c.patron), tras_patron(ref f, c.patron) - 1),
+        nombre: if son.len() == 1 { palabra(ref f, ficha(ref f, son[0])).copy() } else { "" },
+        desde: if con { sitio.hasta } else { sitio.desde },
+    };
+    if not con or son.len() != 1 or cuantos(ref f, c.hace) < 2 { return tal_cual; }
+    let primera = hijo(ref f, c.hace, 0);
+    if forma(ref f, primera) != Forma.Let or hijo(ref f, primera, 1) != 0 { return tal_cual; }
+    let v = hijo(ref f, primera, 2);
+    let x = ficha(ref f, son[0]);
+    let sigue = ficha(ref f, hijo(ref f, c.hace, 1));
+    let y = ficha(ref f, hijo(ref f, primera, 0));
+    let suya = forma(ref f, v) == Forma.Variable and palabra(ref f, ficha(ref f, v)) == palabra(ref f, x);
+    let hasta = f.l.fichas[sigue - 1].hasta;
+    if not suya
+            or palabra(ref f, y) != palabra(ref f, x) and nombra(ref f, sigue, c.b, ref palabra(ref f, x))
+            or hay_nota(ref f, tal_cual.desde, hasta) {
+        return tal_cual;
+    }
+    let nombre = f"{if dato(ref f, primera) == 1 { "mut " } else { "" }}{palabra(ref f, y)}";
+    Abierto { patron: con_nombre(ref f, ref c, x, ref nombre), nombre, desde: hasta }
+}
+
+/// Si es algo que, como sentencia, no lleva `;`.
+fn sin_punto(f: ref Fuente, n: U32) -> Bool {
+    forma(ref f, n) in [Forma.Si, Forma.Segun, Forma.Bloque, Forma.Inseguro, Forma.Mientras, Forma.Para]
+}
+
+/// Lo que se pregunta con un nombre en lugar de con un patrón, si no se queda con nada: `Some(_)` es `is_some`.
+fn con_pregunta(f: ref Fuente, c: ref Caso) -> Option[Text] {
+    let p = c.patron;
+    if dato(ref f, p) != 1
+            or any(forma(ref f, hijo(ref f, p, k)) != Forma.PatronComodin for k in 0..cuantos(ref f, p)) {
+        return None;
+    }
+    match palabra(ref f, ficha(ref f, p)) {
+        "Some" => Some("is_some"),
+        "None" => Some("is_none"),
+        "Ok" => Some("is_ok"),
+        "Err" => Some("is_err"),
+        _ => None,
+    }
+}
+
+/// `match v { Some(x) => { … }, None => {} }` es `if let Some(x) = v { … }`.
+fn con_if(f: ref Fuente, d: ref Dos) -> Option[Cambio] effects { alloc } {
+    let uno = ref d.uno;
+    if not vacio(ref f, ref d.otro) or vacio(ref f, ref uno) { return None; }
+    let v = lo_que_mira(ref f, ref d);
+    let m = margen(ref f, d.ficha);
+    let suyo = margen(ref f, uno.a);
+    let Abierto { patron, desde, nombre: _ } = abierto(ref f, ref uno);
+    let hasta = f.l.fichas[uno.b].hasta;
+    let abre = f.l.fichas[uno.a].desde;
+    let hace = if not con_llaves(ref f, ref uno) {
+        f"{{ {corrido(ref f, abre, hasta, suyo, m)}{if sin_llaves_ni_punto(ref f, uno.hace) { "" } else { ";" }} }}"
+    } else if desde == f.l.fichas[uno.a].hasta {
+        corrido(ref f, abre, hasta, suyo, m)
+    } else {
+        f"{{\n{espacios(m + 4)}{corrido(ref f, desde, hasta, suyo, m)}"
+    };
+    let quedan = [f.l.fichas[d.ficha].hasta, f.l.fichas[d.abre].desde, desde, hasta];
+    let como = f"if let {patron} = {v}";
+    let mut cabezas: List[Text] = [];
+    if let Some(que) = con_pregunta(ref f, ref uno) { cabezas.push(f"if {con_punto(ref f, d.mira, ref v)}.{que}()"); }
+    if cuantos(ref f, uno.patron) > 0 { cabezas.push(como); }
+    // `match t { Tecla.Uno => { … }, _ => {} }` es `if t == Tecla.Uno { … }`.
+    if cabezas.is_empty() { cabezas.push(f"if {con_punto(ref f, d.mira, ref v)} == {patron}"); }
+    let formas = [f"{x} {hace}" for x in cabezas];
+    con_trozos(ref f, d.ficha, d.cierra, ref quedan, formas, [f"{x} {{ … }}" for x in cabezas])
+}
+
+/// Si lo que hace un caso sin llaves no lleva `;` cuando se le ponen.
+fn sin_llaves_ni_punto(f: ref Fuente, n: U32) -> Bool {
+    sin_punto(ref f, n) and not analizador.sin_llaves(ref f.l.fichas, ref f.l.arbol.nodos[n])
+}
+
+/// `v`, que es `n`, con un `?` detrás.
+fn o_sale(f: ref Fuente, n: U32, v: ref Text) -> Text effects { alloc } {
+    if forma(ref f, n) in [Forma.Inseguro, Forma.Segun] { f"{v}?" } else { f"{con_punto(ref f, n, ref v)}?" }
+}
+
+/// Lo que se escribe con `?`, `unwrap_or`, `is_some`, `is_none`, `is_ok` o `is_err`.
+fn en_corto(f: ref Fuente, d: ref Dos) -> Option[Cambio] effects { alloc } {
+    let v = lo_que_mira(ref f, ref d);
+    let a = vale_solo(ref f, ref d.uno)?;
+    let da = if lo_que_lleva(ref f, ref d.uno).is_some() and lleva_uno(ref f, ref d.uno).is_some() {
+        if da_lo_mismo(ref f, ref d.otro) == 1 {
+            o_sale(ref f, d.mira, ref v)
+        } else {
+            let b = vale_solo(ref f, ref d.otro)?;
+            let fijo = es_llano(ref f, b) or forma(ref f, b) == Forma.Elementos and cuantos(ref f, b) == 0;
+            // De una variable, `unwrap_or` se llevaría una copia.
+            let suelto = forma(ref f, d.mira) in [Forma.Llamada, Forma.Metodo];
+            if not fijo or not suelto or palabra(ref f, ficha(ref f, d.uno.patron)) != "Some" { return None; }
+            let cual = if con_llaves(ref f, ref d.otro) {
+                copia(ref f, d.otro.a + 1, d.otro.b - 1)
+            } else {
+                copia(ref f, d.otro.a, d.otro.b)
+            };
+            f"{v}.unwrap_or({cual})"
+        }
+    } else {
+        let si = logico(ref f, a)?;
+        let no = logico(ref f, vale_solo(ref f, ref d.otro)?)?;
+        let que = con_pregunta(ref f, ref d.uno)?;
+        let al_reves = match que {
+            "is_some" => "is_none",
+            "is_none" => "is_some",
+            "is_ok" => "is_err",
+            _ => "is_ok",
+        };
+        if si == no { return None; }
+        f"{con_punto(ref f, d.mira, ref v)}.{if si { que } else { al_reves }}()"
+    };
+    cambio(ref f, d.ficha, d.cierra, [da])
+}
+
+/// Un bloque, para enseñarlo: sin lo de dentro, si son varias líneas.
+fn en_breve(t: ref Text) -> Text effects { alloc } { if t.contains("\n") { "{ … }" } else { t.copy() } }
+
+/// Lo que va detrás del `else` de un `let`: lo que hace un caso que se va. Si el `match` es lo que da una función, también vale uno que
+/// da un valor: lo devuelve.
+fn si_no(f: ref Fuente, c: ref Caso, m: U64, funcion: U64) -> Option[Text] effects { alloc } {
+    let a = f.l.fichas[c.a].desde;
+    let b = f.l.fichas[c.b].hasta;
+    let t = corrido(ref f, a, b, margen(ref f, c.a), m);
+    if se_va(ref f, ref c) { return Some(if con_llaves(ref f, ref c) { t } else { f"{{ {t}; }}" }); }
+    if funcion == 0 or t.contains("\n") { return None; }
+    if f.dan[funcion - 1] != 0 {
+        let _solo = vale_solo(ref f, ref c)?;
+        let que = if con_llaves(ref f, ref c) { copia(ref f, c.a + 1, c.b - 1) } else { t };
+        return Some(f"{{ return {que}; }}");
+    }
+    // No da nada: lo que hace, si es una sola cosa, y el `return`.
+    let es = if forma(ref f, c.hace) == Forma.Bloque { hijo(ref f, c.hace, 0) } else { c.hace };
+    if forma(ref f, suelta(ref f, es)) not in [Forma.Llamada, Forma.Metodo, Forma.Asigna] { return None; }
+    if not con_llaves(ref f, ref c) { return Some(f"{{ {t}; return; }}"); }
+    if cuantos(ref f, c.hace) != 1 { return None; }
+    Some(f"{{ {copia(ref f, c.a + 1, c.b - 1)}{if es_signo(ref f, c.b - 1, ";") { "" } else { ";" }} return; }}")
+}
+
+/// `let x = match v { Some(x) => x, None => { return …; } };` es `let Some(x) = v else { return …; };`.
+fn con_else(f: ref Fuente, n: U32, d: ref Dos) -> Option[Cambio] effects { alloc } {
+    let x = lo_que_lleva(ref f, ref d.uno)?;
+    if not se_va(ref f, ref d.otro) or usa_lo_suyo(ref f, ref d.otro) or es_err(ref f, ref d.uno) { return None; }
+    let a = ficha(ref f, n);
+    let nombre = f"{if dato(ref f, n) == 1 { "mut " } else { "" }}{palabra(ref f, ficha(ref f, hijo(ref f, n, 0)))}";
+    let como = f"let {con_nombre(ref f, ref d.uno, x, ref nombre)} = {lo_que_mira(ref f, ref d)} else";
+    let quedan = [f.l.fichas[d.otro.a].desde, f.l.fichas[d.otro.b].hasta];
+    let no = si_no(ref f, ref d.otro, margen(ref f, a), 0)?;
+    con_trozos(ref f, a, d.cierra + 1, ref quedan, [f"{como} {no};"], [f"{en_una_linea(ref como)} {en_breve(ref no)};"])
+}
+
+/// Los nombres nuevos que deja en su bloque lo que hace un caso.
+fn estrena(f: ref Fuente, c: ref Caso) -> List[U32] effects { alloc } {
+    let mut son = ligados(ref f, ref c);
+    if forma(ref f, c.hace) != Forma.Bloque { return son; }
+    for k in 0..cuantos(ref f, c.hace) {
+        let s = hijo(ref f, c.hace, k);
+        match forma(ref f, s) {
+            Forma.Let | Forma.Alias => son.push(hijo(ref f, s, 0)),
+            Forma.Saca => liga(ref f, hijo(ref f, s, 0), mut son),
+            Forma.Abre => {
+                let campos = hijo(ref f, s, 1);
+                for j in 0..cuantos(ref f, campos) {
+                    let campo = hijo(ref f, campos, j);
+                    let otro = hijo(ref f, campo, 0);
+                    son.push(if otro == 0 { campo } else { otro });
+                }
+            },
+            _ => {},
+        }
+    }
+    son
+}
+
+/// Un `match` que es la sentencia `k` de un bloque, con un caso que se va: `let Some(x) = v else { return …; };`, o `let x = v?;`, y
+/// detrás, lo que hacía el otro. `funcion`: si es lo que da una función, cuál, contando desde 1.
+fn aplana(f: ref Fuente, bloque: U32, k: U64, d: ref Dos, funcion: U64) -> Option[Cambio] effects { alloc } {
+    let uno = ref d.uno;
+    let otro = ref d.otro;
+    if vacio(ref f, ref uno) or vacio(ref f, ref otro) or cuantos(ref f, uno.patron) == 0 or es_err(ref f, ref uno) {
+        return None;
+    }
+    let ultima = k + 1 == cuantos(ref f, bloque);
+    let fin = if es_signo(ref f, d.cierra + 1, ";") { d.cierra + 1 } else { d.cierra };
+    if not ultima {
+        // Lo de detrás no puede usar otra variable que se llame igual que una de las nuevas.
+        let hasta = cierre(ref f, ficha(ref f, bloque));
+        if any(nombra(ref f, fin + 1, hasta, ref palabra(ref f, ficha(ref f, x))) for x in estrena(ref f, ref uno)) {
+            return None;
+        }
+    }
+    let igual = da_lo_mismo(ref f, ref otro);
+    let corto = (igual == 1 or igual == 2 and funcion > 0) and lleva_uno(ref f, ref uno).is_some();
+    let con = con_llaves(ref f, ref uno);
+    // Si los dos dan un valor, solo cuando este es largo.
+    let largo = if con { cuantos(ref f, uno.hace) > 1 } else { forma(ref f, uno.hace) in [Forma.Si, Forma.Segun] };
+    if not se_va(ref f, ref otro) and not corto and not largo { return None; }
+    let m = margen(ref f, d.ficha);
+    let v = lo_que_mira(ref f, ref d);
+    let Abierto { patron, nombre, desde } = abierto(ref f, ref uno);
+    let mut cabezas: List[Text] = [];
+    let mut dicen: List[Text] = [];
+    if corto {
+        cabezas.push(f"let {nombre} = {o_sale(ref f, d.mira, ref v)};");
+        dicen.push(en_una_linea(ref cabezas[0]));
+    }
+    if not usa_lo_suyo(ref f, ref otro) {
+        if let Some(no) = si_no(ref f, ref otro, m, funcion) {
+            let como = f"let {patron} = {v} else";
+            cabezas.push(f"{como} {no};");
+            dicen.push(f"{en_una_linea(ref como)} {en_breve(ref no)};");
+        }
+    }
+    if cabezas.is_empty() { return None; }
+    let hasta = if con { f.l.fichas[uno.b].desde } else { f.l.fichas[uno.b].hasta };
+    let primera = first(k for k in uno.a..uno.b + 1 if f.l.fichas[k].desde >= desde).unwrap_or(uno.a);
+    let mut hace = corrido(ref f, desde, hasta, margen(ref f, primera), m);
+    // Lo que valía el caso, si detrás hay algo, es una sentencia.
+    let suelto = if con {
+        dato(ref f, uno.hace) == 1
+            and not sin_punto(ref f, suelta(ref f, hijo(ref f, uno.hace, cuantos(ref f, uno.hace) - 1)))
+    } else {
+        not sin_punto(ref f, uno.hace)
+    };
+    let sin_valor = not ultima or dato(ref f, bloque) == 0;
+    let nota = con and hay_nota(ref f, f.l.fichas[uno.b - 1].hasta, hasta);
+    if suelto and sin_valor or not con and analizador.sin_llaves(ref f.l.fichas, ref f.l.arbol.nodos[uno.hace]) {
+        if nota { return None; }
+        hace += ";";
+    }
+    let margenes = espacios(m);
+    if nota { hace += "\n" + margenes; }
+    let quedan = [desde, hasta, f.l.fichas[otro.a].desde, f.l.fichas[otro.b].hasta];
+    con_trozos(ref f, d.ficha, fin, ref quedan, [f"{x}\n{margenes}{hace}" for x in cabezas], dicen)
+}
+
+/// Por cada nodo, si da lo que da una función, cuál es, contando desde 1.
+fn colas(f: ref Fuente) -> List[U64] effects { alloc } {
+    let mut da: List[U64] = [0; f.l.arbol.nodos.len()];
+    for cual, x in f.cuerpos { da[x] = cual + 1; }
+    da[0] = 0;
+    // En el árbol, lo de dentro va delante.
+    let mut n = da.len().wrap_u32();
+    while n > 0 {
+        n -= 1;
+        let es = da[n];
+        let hay = cuantos(ref f, n);
+        if es == 0 { continue; }
+        match forma(ref f, n) {
+            Forma.Bloque if hay > 0 and dato(ref f, n) == 1 => { da[suelta(ref f, hijo(ref f, n, hay - 1))] = es; },
+            Forma.Si => {
+                da[hijo(ref f, n, 1)] = es;
+                if hijo(ref f, n, 2) != 0 { da[hijo(ref f, n, 2)] = es; }
+            },
+            Forma.Segun => { for k in 1..hay { da[hijo(ref f, hijo(ref f, n, k), 1)] = es; } },
+            _ => {},
+        }
+    }
+    da
+}
+
+/// `if a { if b { … } }`, sin ningún `else`, es `if a and b { … }`, si cabe en una línea. También con `if let` en el de fuera.
+fn junta(f: ref Fuente, si: U32) -> Option[Cambio] effects { alloc } {
+    let fuera = hijo(ref f, si, 1);
+    if hijo(ref f, si, 2) != 0 or cuantos(ref f, fuera) != 1 { return None; }
+    let dentro = suelta(ref f, hijo(ref f, fuera, 0));
+    if forma(ref f, dentro) != Forma.Si or hijo(ref f, dentro, 2) != 0 { return None; }
+    let a = hijo(ref f, si, 0);
+    let b = hijo(ref f, dentro, 0);
+    if forma(ref f, b) == Forma.Encaja { return None; }
+    let abre = ficha(ref f, fuera);
+    let otra = ficha(ref f, hijo(ref f, dentro, 1));
+    let suya = ficha(ref f, dentro);
+    let con_let = forma(ref f, a) == Forma.Encaja;
+    let una = if con_let {
+        copia(ref f, ficha(ref f, si) + 1, abre - 1)
+    } else {
+        para_and(ref f, a, ficha(ref f, si) + 1, abre - 1)
+    };
+    let cabeza = f"if {una} and {para_and(ref f, b, suya + 1, otra - 1)}";
+    let en_una = en_una_linea(ref cabeza);
+    let m = margen(ref f, ficha(ref f, si));
+    if m + en_una.byte_len() + 2 > formato.ancho_de_linea() { return None; }
+    let desde = f.l.fichas[otra].desde;
+    let hasta = f.l.fichas[cierre(ref f, otra)].hasta;
+    let hace = corrido(ref f, desde, hasta, margen(ref f, suya), m);
+    con_trozos(
+        ref f,
+        ficha(ref f, si),
+        cierre(ref f, abre),
+        ref [desde, hasta],
+        [f"{cabeza} {hace}"],
+        [f"{en_una} {{ … }}"],
+    )
+}
+
+/// Una condición, para juntarla con otra con `and`.
+fn para_and(f: ref Fuente, c: U32, a: U64, b: U64) -> Text effects { alloc } {
+    let con_or = forma(ref f, c) == Forma.Binario and palabra(ref f, ficha(ref f, c)) == "or";
+    if con_or { f"({copia(ref f, a, b)})" } else { copia(ref f, a, b) }
+}
+
+/// Lo que era antes un cambio, y dónde: para no volver a probar el que no vale.
+fn que_era(f: ref Fuente, c: ref Cambio) -> Text effects { alloc } {
+    f"{c.linea} {lexico.trozo_de(ref f.b, c.desde, c.hasta)}"
+}
+
+/// Pone un cambio en su sitio, si lo hay y no es de los que ya no han valido.
+fn pon_si(f: ref Fuente, son: mut List[Cambio], no: ref List[Text], c: Option[Cambio]) effects { alloc } {
+    let Some(c) = c else { return; };
+    if que_era(ref f, ref c) not in no { pon_en_orden(mut son, c); }
+}
+
+/// Los `match` de dos casos que se escriben mejor de otra forma, por orden, y los `if` que se juntan. `no`: los que ya no han valido.
+fn casos(f: ref Fuente, no: ref List[Text]) -> List[Cambio] effects { alloc } {
+    let dan = colas(ref f);
+    let mut son: List[Cambio] = [];
+    for n, nodo in f.l.arbol.nodos {
+        match nodo.forma {
+            Forma.Segun => {
+                for cual in 1..3 {
+                    let Some(d) = dos(ref f, n, cual) else { continue; };
+                    pon_si(ref f, mut son, ref no, en_corto(ref f, ref d));
+                    pon_si(ref f, mut son, ref no, con_if(ref f, ref d));
+                }
+            },
+            Forma.Let => {
+                for cual in 1..3 {
+                    let Some(d) = dos(ref f, hijo(ref f, n, 2), cual) else { continue; };
+                    pon_si(ref f, mut son, ref no, con_else(ref f, n, ref d));
+                }
+            },
+            Forma.Bloque if not analizador.sin_llaves(ref f.l.fichas, ref nodo) => {
+                for k in 0..nodo.cuantos {
+                    let m = suelta(ref f, hijo(ref f, n, k));
+                    for cual in 1..3 {
+                        let Some(d) = dos(ref f, m, cual) else { continue; };
+                        let funcion = if k + 1 == nodo.cuantos { dan[m] } else { 0 };
+                        pon_si(ref f, mut son, ref no, aplana(ref f, n, k, ref d, funcion));
+                    }
+                }
+            },
+            Forma.Si => pon_si(ref f, mut son, ref no, junta(ref f, n)),
+            _ => {},
+        }
+    }
+    son
 }
 
 // --- probarlo ---
@@ -1202,7 +1762,8 @@ fn lineas(o: ref Obra, eran: ref List[U64]) -> List[U64] effects { alloc } {
 fn apunta(o: ref Obra, eran: ref List[U64], hechos: mut List[Hecho]) effects { alloc } {
     for k, c in o.son {
         if o.pone[k] == 0 { continue; }
-        let que = if c.dice.is_empty() { en_una_linea(ref c.formas[o.pone[k] - 1]) } else { c.dice.copy() };
+        let cual = o.pone[k] - 1;
+        let que = if cual < c.dicen.len() { c.dicen[cual].copy() } else { en_una_linea(ref c.formas[cual]) };
         let linea = eran[c.linea - 1];
         let donde = count(h.linea <= linea for h in hechos);
         hechos.insert(donde, Hecho { linea, que });
@@ -1222,19 +1783,23 @@ fn de_fuente(
     // Un aviso arreglado puede dar otro: sin una copia, sobra el efecto `alloc`. Los bucles, después, y los mínimos, al final: hay
     // bucles que buscan el mayor con un `if`.
     let mut paso: U64 = 0;
-    while paso < 4 {
+    // Los `match` que no se han podido cambiar.
+    let mut no: List[Text] = [];
+    while paso < 5 {
         let Some(t) = mira(ref ruta, ref nuevo, ref en, ref leer) else {
             return Err(f"{ruta} tiene errores: míralos con pacto check {ruta}");
         };
         let Some(f) = lee(ref nuevo, ref t) else { return Err(f"no puedo leer {ruta}"); };
         let mut cambia = false;
-        while paso < 4 and not cambia {
+        while paso < 5 and not cambia {
             let son = match paso {
                 0 => de_avisos(ref f, ref t.c.avisos),
                 1 => cortos(ref f),
                 2 => todos(ref f),
-                _ => menores(ref f),
+                3 => menores(ref f),
+                _ => casos(ref f, ref no),
             };
+            let hay = not son.is_empty();
             let mut o = obra(ref ruta, ref en, ref f, son, t.c.avisos.len());
             intenta(mut o, 0, o.son.len(), ref leer);
             cambia = any(p > 0 for p in o.pone);
@@ -1244,7 +1809,16 @@ fn de_fuente(
                 nuevo = queda(ref o);
             }
             // Lo de los dos primeros puede traer más; lo de los bucles, no.
-            paso = if not cambia or paso == 2 { paso + 1 } else if paso < 2 { 0 } else { paso };
+            paso = if paso == 4 and hay {
+                for k, c in o.son { if o.pone[k] == 0 { no.push(que_era(ref f, ref c)); } }
+                4
+            } else if not cambia or paso == 2 {
+                paso + 1
+            } else if paso < 2 {
+                0
+            } else {
+                paso
+            };
         }
     }
     let dice = [f"{ruta}:{h.linea}: {h.que}" for h in hechos];

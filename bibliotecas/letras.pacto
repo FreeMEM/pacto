@@ -36,22 +36,16 @@ pub type Tipo {
 pub fn abrir(nombre: ref Text, px: I32) -> Option[Tipo] effects { extern, alloc }
     requires px in 6..=48 "los dibujos son de 64 píxeles como mucho"
 {
-    match nombre.con_cero() {
-        None => None,
-        Some(z) => match unsafe "z acaba en cero" { pacto_letras_abre(ref z, px) } {
-            None => None,
-            Some(t) => {
-                let mut d: Array[I32, 2] = [0, 0];
-                unsafe "escribe dos números y hay sitio para dos" { pacto_letras_altura(ref t, mut d) };
-                let mut indice: List[U32] = [];
-                for i in 0..512 {
-                    indice.push(0);
-                    let _i = i;
-                }
-                Some(Tipo { t, sube: d[0], baja: d[1], hechos: [], tinta: [], indice })
-            },
-        },
+    let z = nombre.con_cero()?;
+    let t = unsafe "z acaba en cero" { pacto_letras_abre(ref z, px) }?;
+    let mut d: Array[I32, 2] = [0, 0];
+    unsafe "escribe dos números y hay sitio para dos" { pacto_letras_altura(ref t, mut d) };
+    let mut indice: List[U32] = [];
+    for i in 0..512 {
+        indice.push(0);
+        let _i = i;
     }
+    Some(Tipo { t, sube: d[0], baja: d[1], hechos: [], tinta: [], indice })
 }
 
 /// El dibujo de un carácter. La primera vez lo pide; después lo recuerda.

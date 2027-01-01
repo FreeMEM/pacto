@@ -499,6 +499,143 @@ fn el_mayor(l: ref List[U64], desde: U64) -> Text effects { alloc } {
     f"{m} {n} {o}"
 }
 
+// Los `match` de dos casos.
+
+enum Pieza {
+    Hueco,
+    Punto(x: I64),
+    Raya(x: I64, y: I64),
+}
+
+fn busca(l: ref List[I64], que: I64) -> Option[I64] {
+    for x in l { if x / 10 == que { return Some(x % 10); } }
+    None
+}
+
+fn mitad(x: I64) -> Result[I64, Text] effects { alloc } { if x % 2 == 0 { Ok(x / 2) } else { Err(f"{x} es impar") } }
+
+fn hasta(n: I64) -> Option[List[I64]] effects { alloc } { if n < 1 { None } else { Some([k for k in 0..n]) } }
+
+/// Con `?`.
+fn encadena(l: ref List[I64]) -> Option[I64] effects { alloc } {
+    let a = match busca(ref l, 1) { Some(x) => x, None => return None };
+    match busca(ref l, a) {
+        None => None,
+        Some(b) => {
+            // Esto se queda.
+            let c = a + b;
+            match hasta(c) {
+                None => { return None; },
+                Some(suya) => {
+                    let mut lista = suya;
+                    lista.push(c);
+                    Some(sum(x for x in lista))
+                },
+            }
+        },
+    }
+}
+
+fn cuartos(x: I64) -> Result[I64, Text] effects { alloc } {
+    match mitad(x) {
+        Err(e) => Err(e),
+        Ok(a) => match mitad(a) { Ok(b) => Ok(b + 1), Err(otro) => Err(otro) },
+    }
+}
+
+/// Con `let … else`.
+fn recorre(l: ref List[I64], da: mut List[I64]) effects { alloc } {
+    for x in l {
+        let m = match mitad(x) { Ok(v) => v, Err(_) => continue };
+        let mut n = match busca(ref l, m) {
+            None => {
+                // Sin pareja.
+                da.push(-1);
+                continue;
+            },
+            Some(v) => v,
+        };
+        n += 1;
+        match busca(ref l, n) {
+            None => { break; },
+            Some(k) => { da.push(k); },
+        }
+    }
+    match hasta(da.len().wrap_i64()) {
+        None => da.push(-2),
+        Some(x) => {
+            let mut y = x;
+            y.push(3);
+            da.push(y.len().wrap_i64());
+        },
+    }
+}
+
+fn area(p: ref Pieza) -> I64 {
+    match p {
+        Pieza.Raya(x, y) => {
+            let a = x * y;
+            a + 1
+        },
+        _ => 0,
+    }
+}
+
+/// Con `if let`, y con sus preguntas.
+fn apunta(l: ref List[I64], p: ref Pieza, da: mut List[I64]) effects { alloc } {
+    match busca(ref l, 2) {
+        Some(x) => { da.push(x); },
+        None => {},
+    }
+    match busca(ref l, 3) {
+        None => (),
+        Some(x) => if x > 1 { da.push(x + 10); },
+    }
+    match mitad(l.len().wrap_i64()) {
+        Ok(_) => {},
+        Err(e) => { da.push(e.len().wrap_i64()); },
+    }
+    match p {
+        Pieza.Hueco => da.push(20),
+        _ => {},
+    }
+    match p {
+        Pieza.Punto(x) => { if x > 2 or x < 0 { da.push(x); } },
+        _ => {},
+    }
+    match busca(ref l, 4) {
+        Some(_) => da.push(21),
+        None => {},
+    }
+    match busca(ref l, 4) {
+        Some(_) => {},
+        None => { da.push(22); },
+    }
+    let hay = match busca(ref l, 5) { Some(_) => true, None => false };
+    let mal = match mitad(3) { Ok(_) => false, Err(_) => true };
+    if hay or mal { if da.len() > 2 { da.push(23); } }
+    da.push(match busca(ref l, 9) { Some(x) => x, None => 24 });
+}
+
+/// Lo que se queda igual: el error se usa, hay otro nombre igual detrás, o los dos casos hacen algo.
+fn se_queda_igual(l: ref List[I64], da: mut List[I64]) -> Result[I64, Text] effects { alloc } {
+    let a = match mitad(l[0]) { Ok(x) => x, Err(e) => return Err(e + "!") };
+    let x = 7;
+    match busca(ref l, a) {
+        None => { return Ok(0); },
+        Some(x) => { da.push(x); },
+    }
+    match busca(ref l, 2) {
+        // Un comentario que se perdería.
+        None => {},
+        Some(y) => { da.push(y); },
+    }
+    match busca(ref l, 3) { Some(y) => da.push(y), None => da.push(x) }
+    let quiza = busca(ref l, 2);
+    da.push(match quiza { Some(y) => y, None => 1 });
+    match mitad(x) { Ok(y) => Ok(y), Err(e) => Err(f"al final, {e}") }
+}
+
 fn main(k: Key[Console]) effects { console.print, alloc, fs.read } {
     let mut dos: List[U64] = [1, 9];
     let mut tres: U64 = 3;
@@ -541,4 +678,15 @@ fn main(k: Key[Console]) effects { console.print, alloc, fs.read } {
         for y in [0.0, -0.0, 1.0, 2.0, nan] { k.print(con_decimales(x, y)); }
     }
     k.print(el_mayor(ref [3, 9, 2], 5));
+    for l in [[13, 24, 36, 42, 50], [12, 21, 30, 44, 58, 90], [10, 3, 27, 91], [8, 42, 24, 12, 6]] {
+        let mut hay: List[I64] = [];
+        recorre(ref l, mut hay);
+        for p in [Pieza.Hueco, Pieza.Punto(3), Pieza.Raya(2, 5)] {
+            apunta(ref l, ref p, mut hay);
+            hay.push(area(ref p));
+        }
+        let fin = match se_queda_igual(ref l, mut hay) { Ok(x) => x.to_text(), Err(e) => e };
+        let otro = match cuartos(l[0]) { Ok(x) => x.to_text(), Err(e) => e };
+        k.print(f"{encadena(ref l).unwrap_or(-1)} {otro} {fin} {hay}");
+    }
 }

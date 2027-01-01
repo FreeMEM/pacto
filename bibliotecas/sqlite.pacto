@@ -81,24 +81,14 @@ fn fallo_de(c: ref Conexion, codigo: I32) -> Fallo effects { extern, alloc } {
 }
 
 fn abre(ruta: ref Text, modo: I32) -> Result[Db, Fallo] effects { extern, alloc, fs.read, fs.write } {
-    match ruta.con_cero() {
-        None => Err(Fallo.TextoMalo),
-        Some(z) => {
-            let mut o: Option[Conexion] = None;
-            let r = unsafe "z acaba en cero; sin vfs usa el del sistema" {
-                sqlite3_open_v2(ref z, mut o, modo, CPtr.nulo())
-            };
-            match o.take() {
-                None => Err(mensaje(r)),
-                Some(con) => {
-                    if r != 0 { return Err(fallo_de(ref con, r)); }
-                    let e = unsafe "la conexión está recién abierta" { pacto_sqlite_encierra(ref con) };
-                    if e != 0 { return Err(fallo_de(ref con, e)); }
-                    Ok(Db { con })
-                },
-            }
-        },
-    }
+    let Some(z) = ruta.con_cero() else { return Err(Fallo.TextoMalo); };
+    let mut o: Option[Conexion] = None;
+    let r = unsafe "z acaba en cero; sin vfs usa el del sistema" { sqlite3_open_v2(ref z, mut o, modo, CPtr.nulo()) };
+    let Some(con) = o.take() else { return Err(mensaje(r)); };
+    if r != 0 { return Err(fallo_de(ref con, r)); }
+    let e = unsafe "la conexión está recién abierta" { pacto_sqlite_encierra(ref con) };
+    if e != 0 { return Err(fallo_de(ref con, e)); }
+    Ok(Db { con })
 }
 
 /// Abre (o crea) una base de datos para leer y escribir. Las dos llaves tienen que ser de la misma carpeta.
@@ -135,17 +125,13 @@ pub fn abrir_lectura(
 
 /// Prepara una consulta. Con ';' solo vale la primera orden.
 pub fn preparar(db: ref Db, sql: ref Text) -> Result[Consulta, Fallo] effects { extern, alloc, fs.read } {
-    match sql.con_cero() {
-        None => Err(Fallo.TextoMalo),
-        Some(z) => {
-            let mut o: Option[Sentencia] = None;
-            let r = unsafe "z acaba en cero y -1 le dice que lo busque" {
-                sqlite3_prepare_v2(ref db.con, ref z, -1, mut o, CPtr.nulo())
-            };
-            if r != 0 { return Err(fallo_de(ref db.con, r)); }
-            match o.take() { Some(s) => Ok(Consulta { s }), None => Err(Fallo.Sql(21, "la consulta está vacía")) }
-        },
-    }
+    let Some(z) = sql.con_cero() else { return Err(Fallo.TextoMalo); };
+    let mut o: Option[Sentencia] = None;
+    let r = unsafe "z acaba en cero y -1 le dice que lo busque" {
+        sqlite3_prepare_v2(ref db.con, ref z, -1, mut o, CPtr.nulo())
+    };
+    if r != 0 { return Err(fallo_de(ref db.con, r)); }
+    match o.take() { Some(s) => Ok(Consulta { s }), None => Err(Fallo.Sql(21, "la consulta está vacía")) }
 }
 
 /// Pone los valores de los '?', en orden, y deja la consulta lista para empezar.
