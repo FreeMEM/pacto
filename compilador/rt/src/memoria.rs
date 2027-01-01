@@ -101,3 +101,59 @@ pub unsafe extern "C" fn pacto_lista_crece(l: *mut Lista, tam: u64) {
     }
     l.cap = cap;
 }
+
+/// Los bytes de `n` elementos de `tam`.
+fn bytes(n: u64, tam: u64) -> usize {
+    n.checked_mul(tam).unwrap_or_else(|| crate::trampa::sin_memoria()) as usize
+}
+
+/// `a + b` entre listas de cosas que se copian sin reservar: una nueva, con los elementos de las dos.
+///
+/// # Safety
+/// `a` y `b` son listas válidas de elementos de `tam` bytes; `out` es escribible.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn pacto_lista_junta(out: *mut Lista, a: *const Lista, b: *const Lista, tam: u64) {
+    let mut l = Lista::VACIA;
+    unsafe {
+        let n = (*a).len + (*b).len;
+        if n > 0 {
+            l.ptr = pacto_reserva(bytes(n, tam).max(1) as u64);
+            l.cap = n;
+        }
+        pacto_lista_anade(&mut l, a, tam);
+        pacto_lista_anade(&mut l, b, tam);
+        out.write(l);
+    }
+}
+
+/// `l += otra`: añade sus elementos al final, sin rehacer `l` si caben y, si no, con el doble de sitio.
+///
+/// # Safety
+/// `l` y `otra` son listas válidas de elementos de `tam` bytes que se copian sin reservar; pueden ser la misma.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn pacto_lista_anade(l: *mut Lista, otra: *const Lista, tam: u64) {
+    let (p, n) = unsafe { ((*otra).ptr, (*otra).len) };
+    if n == 0 {
+        return;
+    }
+    let l = unsafe { &mut *l };
+    let hay = l.len + n;
+    let en = bytes(l.len, tam);
+    if hay > l.cap {
+        let cap = hay.max(l.cap * 2).max(4);
+        let q = pacto_reserva(bytes(cap, tam).max(1) as u64);
+        unsafe {
+            if l.len > 0 {
+                std::ptr::copy_nonoverlapping(l.ptr, q, en);
+            }
+            // Antes de soltar lo de antes: `otra` puede ser la misma lista.
+            std::ptr::copy_nonoverlapping(p, q.add(en), bytes(n, tam));
+            pacto_libera(l.ptr);
+        }
+        l.ptr = q;
+        l.cap = cap;
+    } else {
+        unsafe { std::ptr::copy_nonoverlapping(p, l.ptr.add(en), bytes(n, tam)) };
+    }
+    l.len = hay;
+}

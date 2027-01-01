@@ -118,6 +118,15 @@ fn da_la_vuelta(v: i128, t: IntT) -> i128 {
 #[cfg(target_family = "wasm")]
 const MAX_NIVELES_WASM: usize = 500;
 
+/// ¿Son la misma variable, o el mismo campo de la misma?
+fn mismo_sitio(a: &Expr, b: &Expr) -> bool {
+    match (&a.k, &b.k) {
+        (ExprK::Var(x), ExprK::Var(y)) => x == y,
+        (ExprK::Field { base: x, nombre: i }, ExprK::Field { base: y, nombre: j }) => i == j && mismo_sitio(x, y),
+        _ => false,
+    }
+}
+
 impl<'p> Interprete<'p> {
     pub fn nuevo(prog: &'p Programa, raiz: &Path, salida: Box<dyn Write + 'p>, entrada: Box<dyn BufRead + 'p>, limite: Option<f64>) -> Self {
         let (mut fns, mut records, mut refined, mut enums) = (HashMap::new(), HashMap::new(), HashMap::new(), ["IoError", "RunError", "NetError", "NetEvent"].map(String::from).to_vec());
@@ -569,7 +578,20 @@ impl<'p> Interprete<'p> {
                 }
             }
             Stmt::Assign { destino, valor, pos } => {
-                let mut v = self.eval(valor, env)?;
+                let mut v = match &valor.k {
+                    // `l += otra`: se añade al final de la misma lista, sin rehacerla.
+                    ExprK::Bin { op, izq, der } if op == "+" && mismo_sitio(destino, izq) => {
+                        let (a, b) = (self.eval(izq, env)?, self.eval(der, env)?);
+                        if let (Valor::List(x), Valor::List(y)) = (&a, &b) {
+                            let mas: Vec<Valor> = y.borrow().iter().map(Valor::copia).collect();
+                            x.borrow_mut().extend(mas);
+                            a
+                        } else {
+                            self.opera(op, a, b, valor.pos)?
+                        }
+                    }
+                    _ => self.eval(valor, env)?,
+                };
                 if matches!(valor.k, ExprK::Field { .. } | ExprK::Index { .. }) {
                     v = v.copia();
                 }
@@ -866,6 +888,10 @@ impl<'p> Interprete<'p> {
             return Ok(Valor::Bool(self.eval(izq, env)?.verdad() || self.eval(der, env)?.verdad()));
         }
         let (a, b) = (self.eval(izq, env)?, self.eval(der, env)?);
+        self.opera(op, a, b, pos)
+    }
+
+    fn opera(&mut self, op: &str, a: Valor, b: Valor, pos: Pos) -> R<Valor> {
         // Decimales: IEEE 754, sin parar nunca (entre cero da inf o NaN; con NaN, todo es falso salvo !=).
         if let (Valor::Float(_, fa), Valor::Float(_, fb)) = (&a, &b) {
             let (x, y) = a_par(&a, &b);
@@ -906,6 +932,9 @@ impl<'p> Interprete<'p> {
         }
         if let (Valor::Str(x), Valor::Str(y), "+") = (&a, &b, op) {
             return Ok(Valor::Str(format!("{x}{y}")));
+        }
+        if let (Valor::List(x), Valor::List(y), "+") = (&a, &b, op) {
+            return Ok(lista(x.borrow().iter().chain(y.borrow().iter()).map(Valor::copia).collect()));
         }
         let (Valor::Int(x), Valor::Int(y)) = (&a, &b) else {
             return Err(self.trap("R0008", "tipos_incompatibles", format!("'{op}' entre {} y {}", show_inner(&a), show_inner(&b)), pos));

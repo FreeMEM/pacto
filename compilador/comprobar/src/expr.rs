@@ -80,6 +80,10 @@ fn ret_metodo(n: &str, r: &T, a: &[T]) -> T {
     }
 }
 
+fn es_lista(t: &T) -> bool {
+    t.as_ref().is_some_and(|x| x.name == "List")
+}
+
 impl<'a> Comprobador<'a> {
     pub(crate) fn expr(&mut self, e: &Expr, consume: bool, returning: bool) -> T {
         // Una vista que se consume (va a un campo, a una lista, a un parámetro propio o se devuelve) se guardaría
@@ -427,6 +431,9 @@ impl<'a> Comprobador<'a> {
             self.expect_type(&bool_t(), &rt, der.pos, &w);
             return bool_t();
         }
+        if op == "+" && (es_lista(&self.base_of(&lt)) || es_lista(&self.base_of(&rt))) {
+            return self.junta_listas((izq, &lt), (der, &rt), pos);
+        }
         // Dos valores de un mismo `T: Ord` se comparan; el resto de tipos se mira debajo.
         if self.es_num(&lt) || self.es_num(&rt) {
             return self.x_bin_num(op, (izq, &lt), (der, &rt), pos);
@@ -494,6 +501,33 @@ impl<'a> Comprobador<'a> {
             }
         }
         if es_intlit(&lt) || es_intlit(&rt) { Some(intlit()) } else { None }
+    }
+
+    /// `a + b` entre listas: las dos de lo mismo, y de algo que se copia sin reservar memoria. Una escrita entre `[ ]`
+    /// toma el tipo de la otra: en `l + [1, 2]`, el de `l`.
+    fn junta_listas(&mut self, (izq, lt): (&Expr, &T), (der, rt): (&Expr, &T), pos: Pos) -> T {
+        self.need_effect("alloc", pos, "juntar listas con +");
+        let (bl, br) = (self.base_of(lt), self.base_of(rt));
+        let (Some(x), Some(y)) = (&bl, &br) else { return bl.or(br) };
+        if x.name != "List" || y.name != "List" {
+            self.err_con("E0707", "tipos_incompatibles", "una lista solo se suma con otra lista", pos,
+                         vec![Arreglo::nuevo("usar_push", "para añadir un elemento: lista.push(x);")]);
+            return if x.name == "List" { bl } else { br };
+        }
+        let (a, b) = (x.args[0].clone(), y.args[0].clone());
+        let escrita = crate::tipado::es_lista_escrita;
+        let vale = self.mismo(&a, &b) || escrita(der) && self.compatible(&a, &b) || escrita(izq) && self.compatible(&b, &a);
+        let sale = if escrita(izq) && !escrita(der) { &br } else { &bl };
+        if !vale {
+            self.err("E0707", "tipos_incompatibles", format!("solo se suman listas de lo mismo, y aquí hay {} y {}", rep(&bl), rep(&br)), pos);
+        } else if !self.cabe_en_la_pila(&a, &mut Vec::new()) || !self.cabe_en_la_pila(&b, &mut Vec::new()) {
+            self.err_con("E0707", "tipos_incompatibles", format!("'+' junta listas de cosas que se copian sin reservar memoria, y esto es {}", rep(sale)), pos,
+                         vec![Arreglo::nuevo("usar_push", "añádelas una a una: for x in otra { lista.push(x.copy()); }")]);
+        } else {
+            self.literales(der, &bl, false);
+            self.literales(izq, &br, false);
+        }
+        sale.clone()
     }
 
     fn x_field(&mut self, base: &Expr, nombre: &str, pos: Pos) -> T {

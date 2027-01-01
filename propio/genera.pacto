@@ -922,7 +922,12 @@ fn metodo(g: mut Gen, x: mut Escribe, p: ref Paso, k: U32) -> Text effects { all
         "empuja" => {
             let en = apunta(mut g, mut x, o);
             let que = apunta(mut g, mut x, otro);
-            linea(mut x.c, f"call void @pacto_texto_empuja_t(ptr {en}, ptr {que})");
+            if de == De.Lista {
+                let bytes = moldes.ocupa(mut g, moldes.arg(ref g, t, 0));
+                linea(mut x.c, f"call void @pacto_lista_anade(ptr {en}, ptr {que}, i64 {bytes})");
+            } else {
+                linea(mut x.c, f"call void @pacto_texto_empuja_t(ptr {en}, ptr {que})");
+            }
             "0"
         },
         "push" => mete(mut g, mut x, o, otro, moldes.arg(ref g, t, 0)),
@@ -1217,6 +1222,10 @@ fn valor(g: mut Gen, x: mut Escribe, p: ref Paso, k: U32) -> Text effects { allo
         Hace.Junta => {
             let a = apunta(mut g, mut x, uno);
             let b = apunta(mut g, mut x, arg(ref g, ref p, 1));
+            if que(mut g, k) == De.Lista {
+                let bytes = moldes.ocupa(mut g, moldes.arg(ref g, k, 0));
+                return por_salida(mut x, ref "pacto_lista_junta", f"ptr {a}, ptr {b}, i64 {bytes}");
+            }
             por_salida(mut x, ref "pacto_texto_concat", f"ptr {a}, ptr {b}")
         },
         Hace.Lista => lista(mut g, mut x, ref p, k),

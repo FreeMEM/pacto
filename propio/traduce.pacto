@@ -57,6 +57,8 @@ pub enum Haz {
     AlReves,
     /// `a`: cuál de `con_tipos.cuentas()`. `b`: el tipo en el que tiene que caber.
     Cuenta,
+    /// Una suma que se queda donde estaba su lado izquierdo: si es una lista, se añade a ella. Si no, como `Cuenta`.
+    Anade,
     /// `a`: cuál de `con_tipos.comparaciones()`.
     Compara,
     /// Si lo de arriba no cabe en el tipo entero `a`, para.
@@ -484,7 +486,7 @@ fn arboles(t: ref Tipador, k: U64) -> List[U32] effects { alloc } {
     let mut da = [f.cuerpo];
     for x in f.requiere { da.push(x.n); }
     for x in f.asegura { da.push(x.n); }
-    for x in f.viejos { da.push(x); }
+    da += f.viejos;
     da
 }
 
@@ -673,7 +675,12 @@ fn sentencia(r: mut Traductor, n: U32) effects { alloc } {
         Forma.Asigna => {
             let destino = hijo(ref r.t.c, n, 0);
             let valor = hijo(ref r.t.c, n, 1);
+            let suma = forma(ref r.t.c, valor) == Forma.Binario and llano.signo(ref r.t.c.l, valor) == "+";
             expresion(mut r, valor);
+            if suma and mismo_sitio(ref r, destino, hijo(ref r.t.c, valor, 0)) {
+                let k = aqui(ref r) - 1;
+                r.da.instr[k].que = Haz.Anade;
+            }
             if es_trozo(mut r, valor) { pon(mut r, Haz.Copia, 0, 0, 0); }
             let Some(l) = lugar(mut r, destino) else {
                 pon(mut r, Haz.Tira, 0, 0, 0);
@@ -947,6 +954,19 @@ fn metodo(r: mut Traductor, n: U32) effects { alloc } {
     let suya = cita(mut r, escribe, destino, if hay > 1 { hijo(ref r.t.c, n, 2) } else { 0 });
     pon(mut r, Haz.Metodo, cual, hay, f);
     r.da.instr[r.da.instr.len() - 1].c = suya;
+}
+
+/// Si dos expresiones son la misma variable, o el mismo campo de la misma.
+fn mismo_sitio(r: ref Traductor, x: U32, y: U32) -> Bool {
+    if x == y { return true; }
+    let que = forma(ref r.t.c, x);
+    if que != forma(ref r.t.c, y) { return false; }
+    let fichas = ref r.t.c.l.fichas;
+    if que == Forma.Variable { return fichas[ficha(ref r.t.c, x)].texto == fichas[ficha(ref r.t.c, y)].texto; }
+    if que != Forma.Miembro { return false; }
+    let nodos = ref r.t.c.l.arbol.nodos;
+    fichas[nodos[x].dato].texto == fichas[nodos[y].dato].texto
+        and mismo_sitio(ref r, hijo(ref r.t.c, x, 0), hijo(ref r.t.c, y, 0))
 }
 
 fn binario(r: mut Traductor, n: U32) effects { alloc } {
@@ -1317,7 +1337,7 @@ pub fn traduce(t: Tipador, contratos: Bool) -> Traducido effects { alloc } {
     for k in 1..t.c.l.arbol.nodos.len() { if expresiones.es_rellena(mut t.c, k) { por_copias = true; } }
     let mut todos: List[U32] = [];
     if t.c.errores.is_empty() {
-        for k in 0..t.funciones.len() { for x in arboles(ref t, k) { todos.push(x); } }
+        for k in 0..t.funciones.len() { todos += arboles(ref t, k); }
         for x in t.refinados { todos.push(x.pred); }
     }
     let sabe = datos(mut t, ref todos, false);

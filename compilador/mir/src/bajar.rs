@@ -388,7 +388,7 @@ impl<'p> B<'p> {
             }
             TK::Concat(a, b) => {
                 let (a, b) = (self.op(a), self.op(b));
-                self.guardar(Valor::Concat(a, b), TN::Text)
+                self.guardar(Valor::Concat(a, b), ty)
             }
             TK::Campo(..) | TK::Indice(..) => {
                 let l = self.lugar(e);
@@ -989,8 +989,8 @@ impl<'p> B<'p> {
                     }
                 }
             }
-            // `s = s + x`, que es también `s += x`: se añade al final del mismo texto, sin rehacerlo.
-            TStmt::Asigna(d, TExpr { k: TK::Concat(a, x), .. }, pos) if d.ty == TN::Text && mismo_sitio(d, a) => {
+            // `s = s + x`, que es también `s += x`: se añade al final del mismo texto o la misma lista, sin rehacerlos.
+            TStmt::Asigna(d, TExpr { k: TK::Concat(a, x), .. }, pos) if matches!(d.ty, TN::Text | TN::List(_)) && mismo_sitio(d, a) => {
                 let l = self.lugar(d);
                 let x = self.op(x);
                 let t = self.temp(TN::Unit);

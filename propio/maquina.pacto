@@ -334,6 +334,20 @@ fn compara(q: mut Maquina, i: ref Instr) effects { alloc } {
     mete(mut q, valores.logico(si));
 }
 
+/// `l += otra`: se añade al final de la misma lista, sin rehacerla.
+fn anade(q: mut Maquina, i: ref Instr) effects { alloc } {
+    let y = saca(mut q);
+    let x = saca(mut q);
+    if x.clase == Clase.Lista and y.clase == Clase.Lista {
+        valores.anade(mut q.p.m, ref x, ref y);
+        mete(mut q, x);
+        return;
+    }
+    mete(mut q, x);
+    mete(mut q, y);
+    cuenta(mut q, ref i);
+}
+
 fn cuenta(q: mut Maquina, i: ref Instr) effects { alloc } {
     let y = saca(mut q);
     let x = saca(mut q);
@@ -342,6 +356,7 @@ fn cuenta(q: mut Maquina, i: ref Instr) effects { alloc } {
             Clase.Entero => true,
             Clase.Decimal => i.a < 4,
             Clase.Texto => i.a == 0,
+            Clase.Lista => i.a == 0,
             _ => false,
         };
     if not vale {
@@ -359,6 +374,12 @@ fn cuenta(q: mut Maquina, i: ref Instr) effects { alloc } {
             let mut t = valores.texto(ref q.p.m, ref x).copy();
             t += valores.texto(ref q.p.m, ref y);
             let v = valores.de_texto(mut q.p.m, t);
+            mete(mut q, v);
+            return;
+        },
+        Clase.Lista => {
+            let v = valores.copia(mut q.p.m, ref x);
+            valores.anade(mut q.p.m, ref v, ref y);
             mete(mut q, v);
             return;
         },
@@ -783,6 +804,7 @@ fn hace(
             mete(mut q, valores.de_entero(ref x));
         },
         Haz.Cuenta => cuenta(mut q, ref i),
+        Haz.Anade => anade(mut q, ref i),
         Haz.Compara => compara(mut q, ref i),
         Haz.Rango => cabe(mut q, ref i),
         Haz.Redondea => {

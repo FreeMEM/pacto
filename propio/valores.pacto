@@ -216,6 +216,15 @@ pub fn pon(m: mut Monton, v: ref Valor, k: U64, x: Valor) { m.cosas[v.m].vals[k]
 /// Añade uno al final de una lista.
 pub fn mete(m: mut Monton, v: ref Valor, x: Valor) effects { alloc } { m.cosas[v.m].vals.push(x); }
 
+/// Añade al final de una lista los de otra, copiados. Pueden ser la misma.
+pub fn anade(m: mut Monton, v: ref Valor, otra: ref Valor) effects { alloc } {
+    for k in 0..cuantos(ref m, ref otra) {
+        let x = uno_de(ref m, ref otra, k);
+        let suyo = copia(mut m, ref x);
+        mete(mut m, ref v, suyo);
+    }
+}
+
 /// Quita el último de una lista.
 pub fn saca(m: mut Monton, v: ref Valor) -> Option[Valor] { m.cosas[v.m].vals.pop() }
 

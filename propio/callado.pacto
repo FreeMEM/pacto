@@ -133,9 +133,23 @@ fn toma_tipo(c: ref Comprobador, n: U32) -> Bool effects { alloc } {
     es_cuenta(ref op) and toma_tipo(ref c, izq) and toma_tipo(ref c, hijo(ref c, n, 1))
 }
 
-/// Si pone el tipo de la cuenta el lado derecho. Así `(1 << n) + x` se hace en el tipo de `x`, como `x + (1 << n)`.
+/// Si pone el tipo de la cuenta el lado derecho. Así `(1 << n) + x` se hace en el tipo de `x`, como `x + (1 << n)`, y
+/// `[1, 2] + l`, en el de `l`.
 pub fn manda_derecho(c: ref Comprobador, izq: U32, der: U32) -> Bool effects { alloc } {
-    es_literal(ref c, izq) and not es_literal(ref c, der) or toma_tipo(ref c, izq) and not toma_tipo(ref c, der)
+    es_literal(ref c, izq) and not es_literal(ref c, der)
+        or toma_tipo(ref c, izq) and not toma_tipo(ref c, der)
+        or es_lista_escrita(ref c, izq) and not es_lista_escrita(ref c, der)
+}
+
+/// Si es una lista escrita entre `[ ]`, o una suma solo de ellas. Toma su tipo del otro lado o del sitio donde va.
+pub fn es_lista_escrita(c: ref Comprobador, n: U32) -> Bool effects { alloc } {
+    match forma(ref c, n) {
+        Forma.Elementos => true,
+        Forma.Binario => llano.signo(ref c.l, n) == "+"
+            and es_lista_escrita(ref c, hijo(ref c, n, 0))
+            and es_lista_escrita(ref c, hijo(ref c, n, 1)),
+        _ => false,
+    }
 }
 
 /// Si un lugar cuelga de la variable que se llama así.

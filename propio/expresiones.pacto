@@ -902,6 +902,7 @@ fn binaria(c: mut Comprobador, n: U32) -> U32 effects { alloc } {
         return logico;
     }
     if es_num(ref c, l) or es_num(ref c, r) { return cuenta(mut c, n, ref op, l, r); }
+    if op == "+" and (sobre_lista(mut c, l) or sobre_lista(mut c, r)) { return junta_listas(mut c, n, l, r); }
     let compara = es_comparacion(ref op);
     // Dos valores de un mismo `T: Ord` se comparan; el resto de tipos se mira debajo.
     if not (compara and se_ordena(mut c, l) and se_ordena(mut c, r)) {
@@ -963,6 +964,59 @@ fn binaria(c: mut Comprobador, n: U32) -> U32 effects { alloc } {
     }
     for b in [bl, br] { if b != 0 and tipos.es_entero(ref c.t, tipos.nombre(ref c.t, b)) { return b; } }
     if l == c.t.b.entero or r == c.t.b.entero { c.t.b.entero } else { 0 }
+}
+
+fn sobre_lista(c: mut Comprobador, t: U32) -> Bool effects { alloc } {
+    let b = base_de(mut c, t);
+    b != 0 and tipos.nombre(ref c.t, b) == c.t.s.lista
+}
+
+/// `a + b` entre listas: las dos de lo mismo, y de algo que se copia sin reservar memoria. Una escrita entre `[ ]` toma
+/// el tipo de la otra: en `l + [1, 2]`, el de `l`.
+fn junta_listas(c: mut Comprobador, n: U32, l: U32, r: U32) -> U32 effects { alloc } {
+    let f = ficha(ref c, n);
+    let izq = hijo(ref c, n, 0);
+    let der = hijo(ref c, n, 1);
+    pide_efecto(mut c, ref "alloc", f, "juntar listas con +");
+    let bl = base_de(mut c, l);
+    let br = base_de(mut c, r);
+    if bl == 0 { return br; }
+    if br == 0 { return bl; }
+    let primera = sobre_lista(mut c, bl);
+    if not primera or not sobre_lista(mut c, br) {
+        let como = arregla("usar_push", "para añadir un elemento: lista.push(x);");
+        mal_con(mut c, "E0707", "una lista solo se suma con otra lista", f, como);
+        return if primera { bl } else { br };
+    }
+    let a = tipos.arg(ref c.t, bl, 0);
+    let b = tipos.arg(ref c.t, br, 0);
+    let izq_escrita = callado.es_lista_escrita(ref c, izq);
+    let der_escrita = callado.es_lista_escrita(ref c, der);
+    let sale = if izq_escrita and not der_escrita { br } else { bl };
+    let vale = genericos.mismo(ref c, a, b)
+        or der_escrita and vale_por(mut c, a, b)
+        or izq_escrita and vale_por(mut c, b, a);
+    if not vale {
+        let uno = tipos.escribe(ref c.t, bl);
+        let otro = tipos.escribe(ref c.t, br);
+        mal(mut c, "E0707", f"solo se suman listas de lo mismo, y aquí hay {uno} y {otro}", f);
+        return sale;
+    }
+    let mut dentro: List[U32] = [];
+    if not cabe_en_la_pila(mut c, a, mut dentro) or not cabe_en_la_pila(mut c, b, mut dentro) {
+        let suyo = tipos.escribe(ref c.t, sale);
+        mal_con(
+            mut c,
+            "E0707",
+            f"'+' junta listas de cosas que se copian sin reservar memoria, y esto es {suyo}",
+            f,
+            arregla("usar_push", "añádelas una a una: for x in otra { lista.push(x.copy()); }"),
+        );
+        return sale;
+    }
+    literales(mut c, der, bl, false);
+    literales(mut c, izq, br, false);
+    sale
 }
 
 fn cuenta(c: mut Comprobador, n: U32, op: ref Text, l: U32, r: U32) -> U32 effects { alloc } {
@@ -1264,7 +1318,7 @@ fn para(c: mut Comprobador, n: U32) -> U32 effects { alloc } {
         let ultima = c.d.vivas.len() - 1;
         presta(mut c, ultima, ref origenes);
     }
-    for v in recorridas { c.d.recorridas.push(v); }
+    c.d.recorridas += recorridas;
     let antes = c.d.en_par;
     c.d.en_par = antes or con != 0;
     propiedad.abre_bucle(mut c);

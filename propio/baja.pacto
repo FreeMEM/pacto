@@ -486,7 +486,7 @@ fn operando(b: mut Baja, n: U32) -> U32 effects { alloc } {
         Que.Junta => {
             let x = operando(mut b, hijo(ref b, n, 0));
             let y = operando(mut b, hijo(ref b, n, 1));
-            guarda(mut b, texto, paso(Hace.Junta, 0, 0, 0), [vale(x), vale(y)])
+            guarda(mut b, k, paso(Hace.Junta, 0, 0, 0), [vale(x), vale(y)])
         },
         Que.Campo => lee_parte(mut b, n),
         Que.Indice => lee_parte(mut b, n),
@@ -1153,8 +1153,9 @@ fn cambia(b: mut Baja, n: U32) effects { alloc } {
     let en = hijo(ref b, n, 0);
     let k = tipo(ref b, en);
     let nuevo = hijo(ref b, n, 1);
-    if k == b.m.t.c.t.b.texto and que(ref b, nuevo) == Que.Junta and mismo_sitio(ref b, en, hijo(ref b, nuevo, 0)) {
-        // `s = s + x`, que es también `s += x`: se añade al final del mismo texto, sin rehacerlo.
+    let junta = k == b.m.t.c.t.b.texto or tipos.nombre(ref b.m.t.c.t, k) == b.m.t.c.t.s.lista;
+    if junta and que(ref b, nuevo) == Que.Junta and mismo_sitio(ref b, en, hijo(ref b, nuevo, 0)) {
+        // `s = s + x`, que es también `s += x`: se añade al final del mismo texto o la misma lista, sin rehacerlos.
         let l = lugar(mut b, en);
         let x = operando(mut b, hijo(ref b, nuevo, 1));
         let empuja = nombres.numero(mut b.m.t.c.t.nombres, ref "empuja");
