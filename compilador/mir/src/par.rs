@@ -70,15 +70,16 @@ impl Sacar {
         let t = locales[var].ty.clone();
         let pos = e.pos;
         let mut cuerpo = TExpr { k: TK::Bloque(cuerpo), ty: TN::Unit, pos };
-        // Las variables se numeran al declararlas: las anteriores a la del bucle son de fuera; las demás, del cuerpo.
+        // Las variables se numeran al declararlas: las anteriores a la del bucle son de fuera; las demás, del cuerpo. Una
+        // constante está en todas partes.
         let mut fuera = Vec::new();
         cada_local(&mut cuerpo, &mut |i| {
-            if *i < var && !fuera.contains(i) {
+            if *i < var && locales[*i].fija.is_none() && !fuera.contains(i) {
                 fuera.push(*i);
             }
         });
         fuera.sort();
-        let limite = |n: &str| Local { nombre: n.into(), ty: t.clone(), mutable: false, clase: Clase::Propia, pos };
+        let limite = |n: &str| Local { nombre: n.into(), ty: t.clone(), mutable: false, clase: Clase::Propia, fija: None, pos };
         let mut nuevos = vec![limite("_desde"), limite("_hasta")];
         let mut params = vec![Modo::Own, Modo::Own];
         let mut args = vec![TArg { modo: Modo::Own, e: *desde }, TArg { modo: Modo::Own, e: *hasta }];

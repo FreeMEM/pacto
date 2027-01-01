@@ -9,11 +9,11 @@ pub type Entero {
     m: U64,
 }
 
-/// Un tipo es su sitio en `tipos()`; este es el de un número que no dice el suyo: del menor I64 al mayor U64.
+/// Un tipo es su sitio en `TIPOS`; este es el de un número que no dice el suyo: del menor I64 al mayor U64.
 pub fn cualquiera() -> U32 { 8 }
 
 /// Los tipos enteros, con el sitio que tienen en `propio.tipos`.
-pub fn tipos() -> List[Text] effects { alloc } { ["U8", "U16", "U32", "U64", "I8", "I16", "I32", "I64"] }
+pub const TIPOS: List[Text] = ["U8", "U16", "U32", "U64", "I8", "I16", "I32", "I64"];
 
 /// Cuántos bits tiene un tipo.
 pub fn bits(tipo: U32) -> U64 { if tipo == 8 { 64 } else { 8 << (tipo & 3) } }
@@ -40,7 +40,7 @@ pub fn cabe(x: ref Entero, tipo: U32) -> Bool { x.m <= (if x.menos { menor_de(ti
 pub fn escribe(x: ref Entero) -> Text effects { alloc } { if x.menos { "-" + x.m.to_text() } else { x.m.to_text() } }
 
 /// El sitio de un tipo, por su nombre. Nada, si no es entero.
-pub fn cual(nombre: ref Text) -> Option[U32] effects { alloc } { first(k for k, x in tipos() if x == nombre) }
+pub fn cual(nombre: ref Text) -> Option[U32] { first(k for k, x in TIPOS if x == nombre) }
 
 /// El menor de un tipo.
 pub fn el_menor(tipo: U32) -> Entero { entero(true, menor_de(tipo)) }
@@ -147,7 +147,7 @@ pub fn baja(x: ref Entero, cuanto: U64) -> Entero {
     if x.menos { entero(true, ((x.m - 1) >> cuanto) + 1) } else { natural(x.m >> cuanto) }
 }
 
-/// `x op y`, o el número que no cabe en `tipo`, escrito. `op`: cuál de `con_tipos.cuentas()`. Que no se divida por cero ni
+/// `x op y`, o el número que no cabe en `tipo`, escrito. `op`: cuál de `con_tipos.CUENTAS`. Que no se divida por cero ni
 /// se desplace de más se mira antes.
 pub fn cuenta(op: U32, x: ref Entero, y: ref Entero, tipo: U32) -> Result[Entero, Text] effects { alloc } {
     match op {

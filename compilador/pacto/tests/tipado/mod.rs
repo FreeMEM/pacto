@@ -38,6 +38,9 @@ fn tipos(v: &mut Vuelca, p: &TPrograma) {
 pub fn programa(p: &TPrograma) -> String {
     let mut v = Vuelca { s: String::new(), viejos: vec![] };
     tipos(&mut v, p);
+    for (k, f) in p.fijas.iter().enumerate() {
+        v.en(0, format!("fija {k} {} {} {}", f.nombre, f.elemento.nombre(), f.son.len()));
+    }
     for r in &p.refinados {
         v.en(0, format!("refinado {} {}", r.nombre, r.base.nombre()));
         v.variables(&r.locales);
@@ -76,7 +79,8 @@ impl Vuelca {
                 Clase::Mut => "mut",
                 Clase::Vista => "vista",
             };
-            self.en(1, format!("{} variable {}: {} {} {clase}", sitio(l.pos), l.nombre, l.ty.nombre(), l.mutable));
+            let fija = l.fija.map_or(String::new(), |k| format!(" fija {k}"));
+            self.en(1, format!("{} variable {}: {} {} {clase}{fija}", sitio(l.pos), l.nombre, l.ty.nombre(), l.mutable));
         }
     }
 

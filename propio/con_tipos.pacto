@@ -29,9 +29,9 @@ pub enum Que {
     Bloque,
     No,
     Neg,
-    /// `dato`: cuál de `cuentas()`.
+    /// `dato`: cuál de `CUENTAS`.
     Cuenta,
-    /// `dato`: cuál de `comparaciones()`. Los dos lados son del mismo tipo.
+    /// `dato`: cuál de `COMPARACIONES`. Los dos lados son del mismo tipo.
     Compara,
     Y,
     O,
@@ -155,6 +155,15 @@ pub type Local {
     ficha: U32,
     /// La liga un brazo de un `match` sobre algo propio. Cuál, en `abiertos`: si se entrega, ese brazo se queda lo que se mira.
     saca: Option[U64],
+    /// Si es una constante que es una `List`, cuál de `Tipador.fijas`, más 1: está ahí desde que se entra en la función.
+    fija: U32,
+}
+
+/// Una constante que es una `List`: lo que lleva, y el nodo con sus valores escritos.
+pub type Fija {
+    nombre: U32,
+    elemento: U32,
+    n: U32,
 }
 
 /// Una condición de `requires` o de `ensures`, y lo que dice al fallar.
@@ -200,9 +209,7 @@ pub type Refinado {
 
 /// Las operaciones entre enteros. `+%`, `-%` y `*%` dan la vuelta al pasarse; las de bits no se pasan nunca. Las dos últimas
 /// se escriben como métodos: `x.min(y)`.
-pub fn cuentas() -> List[Text] effects { alloc } {
-    ["+", "-", "*", "/", "%", "+%", "-%", "*%", "&", "|", "^", "<<", ">>", "min", "max"]
-}
+pub const CUENTAS: List[Text] = ["+", "-", "*", "/", "%", "+%", "-%", "*%", "&", "|", "^", "<<", ">>", "min", "max"];
 
 /// Las comparaciones.
-pub fn comparaciones() -> List[Text] effects { alloc } { ["==", "!=", "<", "<=", ">", ">="] }
+pub const COMPARACIONES: List[Text] = ["==", "!=", "<", "<=", ">", ">="];

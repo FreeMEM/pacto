@@ -95,15 +95,22 @@ fn trozo(suyas: &[usize], funciones: &[Funcion], donde: &HashMap<&str, usize>, f
     let mut vistas: HashSet<usize> = HashSet::new();
     let mut fuera: Vec<usize> = Vec::new();
     let mut mira = |t: &str, sale: &mut String, fuera: &mut Vec<usize>| {
-        for n in nombres(t) {
-            if let Some(&i) = donde.get(n) {
-                if !mias.contains(&i) && vistas.insert(i) {
-                    fuera.push(i);
+        // Una lista constante nombra su tabla, y una tabla de textos, los suyos.
+        let mut por_mirar = vec![t];
+        while let Some(t) = por_mirar.pop() {
+            for n in nombres(t) {
+                if let Some(&i) = donde.get(n) {
+                    if !mias.contains(&i) && vistas.insert(i) {
+                        fuera.push(i);
+                    }
+                } else if let Some((&n, &linea)) = fijos.get_key_value(n)
+                    && puestos.insert(n)
+                {
+                    *sale += linea;
+                    if !n.starts_with("s.") {
+                        por_mirar.push(linea);
+                    }
                 }
-            } else if let Some((&n, &linea)) = fijos.get_key_value(n)
-                && puestos.insert(n)
-            {
-                *sale += linea;
             }
         }
     };

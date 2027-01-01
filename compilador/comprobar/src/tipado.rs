@@ -167,7 +167,26 @@ pub struct Local {
     pub ty: TN,
     pub mutable: bool,
     pub clase: Clase,
+    /// Si es una constante que es una `List`, cuál de `TPrograma::fijas`: está ahí desde que se entra en la función.
+    pub fija: Option<usize>,
     pub pos: Pos,
+}
+
+/// Lo que lleva una `List` constante.
+#[derive(Clone, Debug, PartialEq)]
+pub enum Fijo {
+    Int(i128),
+    Float(f64),
+    Bool(bool),
+    Texto(String),
+}
+
+/// Una constante que es una `List`.
+#[derive(Clone, Debug)]
+pub struct Fija {
+    pub nombre: String,
+    pub elemento: TN,
+    pub son: Vec<Fijo>,
 }
 
 #[derive(Clone, Debug)]
@@ -336,6 +355,8 @@ pub struct TPrograma {
     /// Las funciones de los bloques `extern` (F7).
     pub externas: Vec<TExterna>,
     pub recursos: Vec<TRecurso>,
+    /// Las constantes que son una `List`, por el orden en que se usan.
+    pub fijas: Vec<Fija>,
 }
 
 /// Un recurso de fuera y la función de C que lo cierra.
@@ -764,6 +785,23 @@ struct Tipador<'p> {
     /// Las variables que ligan, cada una con su brazo.
     abiertos: Vec<bool>,
     sacan: HashMap<usize, usize>,
+    fijas: Vec<Fija>,
+}
+
+/// Lo que vale un elemento escrito de una constante.
+fn fijo(e: &Expr) -> Fijo {
+    match &e.k {
+        ExprK::Int(n) => Fijo::Int(*n),
+        ExprK::Float(x) => Fijo::Float(*x),
+        ExprK::Str(s) => Fijo::Texto(s.clone()),
+        ExprK::Bool(b) => Fijo::Bool(*b),
+        ExprK::Unary { expr, .. } => match fijo(expr) {
+            Fijo::Int(n) => Fijo::Int(-n),
+            Fijo::Float(x) => Fijo::Float(-x),
+            x => x,
+        },
+        _ => unreachable!("una constante lleva valores escritos"),
+    }
 }
 
 /// Lo que es cada parámetro de tipo (F8).
@@ -1093,7 +1131,7 @@ impl<'p> Tipador<'p> {
     /// Lo que se presta. Una variable, o una parte de ella, tal cual; algo recién hecho, del tipo que se pide, como si antes
     /// se guardara en una variable.
     fn prestado(&mut self, e: &Expr, pide: &TN) -> TExpr {
-        if raiz(e).is_some_and(|n| self.buscar(n).is_some()) || matches!(e.escrito().k, ExprK::Str(_)) {
+        if raiz(e).is_some_and(|n| self.buscar(n).is_some()) || matches!(e.escrito().k, ExprK::Str(_)) || e.es_fija() {
             return self.expr(e, None, false, false);
         }
         let pide = self.base(pide);
@@ -1336,10 +1374,24 @@ impl<'p> Tipador<'p> {
     }
 
     fn declarar(&mut self, nombre: &str, ty: TN, mutable: bool, clase: Clase, pos: Pos) -> usize {
-        self.locales.push(Local { nombre: nombre.into(), ty, mutable, clase, pos });
+        self.locales.push(Local { nombre: nombre.into(), ty, mutable, clase, fija: None, pos });
         let id = self.locales.len() - 1;
         self.ambitos.last_mut().unwrap().insert(nombre.into(), id);
         id
+    }
+
+    /// La variable que es la constante `n`, una `List`, en esta función.
+    fn fija(&mut self, n: &str, tipo: &Tipo, valor: &Expr, pos: Pos) -> usize {
+        let ty = self.tn(tipo);
+        let cual = self.fijas.iter().position(|f| f.nombre == n).unwrap_or_else(|| {
+            let (TN::List(el), ExprK::List(v)) = (&ty, &valor.k) else { unreachable!("es una List") };
+            self.fijas.push(Fija { nombre: n.into(), elemento: (**el).clone(), son: v.iter().map(fijo).collect() });
+            self.fijas.len() - 1
+        });
+        self.locales.iter().position(|l| l.fija == Some(cual)).unwrap_or_else(|| {
+            self.locales.push(Local { nombre: n.into(), ty, mutable: false, clase: Clase::Ref, fija: Some(cual), pos });
+            self.locales.len() - 1
+        })
     }
 
     fn buscar(&self, n: &str) -> Option<usize> {
@@ -1479,6 +1531,11 @@ impl<'p> Tipador<'p> {
             ExprK::Str(s) => self.mk(TK::Str(s.clone()), TN::Text, pos),
             ExprK::Bool(b) => self.mk(TK::Bool(*b), TN::Bool, pos),
             ExprK::Unit | ExprK::Extremo => self.mk(TK::Unit, TN::Unit, pos),
+            ExprK::Cte { nombre, tipo, valor } if e.es_fija() => {
+                let id = self.fija(nombre, tipo, valor, pos);
+                let ty = self.locales[id].ty.clone();
+                self.mk(TK::Local(id, if consume { Uso::Copia } else { Uso::Lee }), ty, pos)
+            }
             ExprK::Cte { tipo, valor, .. } => {
                 let t = self.tn(tipo);
                 self.expr_sin(valor, Some(&t), consume, returning)
@@ -2605,6 +2662,7 @@ pub fn tipar(p: &Programa) -> Result<TPrograma, Vec<Diag>> {
         descartados: HashSet::new(),
         abiertos: vec![],
         sacan: HashMap::new(),
+        fijas: vec![],
     };
     for it in &p.items {
         match it {
@@ -2714,5 +2772,5 @@ pub fn tipar(p: &Programa) -> Result<TPrograma, Vec<Diag>> {
         _ => None,
     }).collect();
     let enums = enums.into_iter().map(|(n, vs)| (n, vs.into_iter().map(|(v, f)| (v, f.into_iter().map(|(_, t)| t).collect())).collect())).collect();
-    Ok(TPrograma { nombre: p.nombre.clone(), nivel: p.nivel, funciones, registros, enums, refinados, externas, recursos })
+    Ok(TPrograma { nombre: p.nombre.clone(), nivel: p.nivel, funciones, registros, enums, refinados, externas, recursos, fijas: t.fijas })
 }

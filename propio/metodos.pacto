@@ -19,8 +19,7 @@ pub type Mal {
 
 /// Un número que no cabe en su tipo.
 pub fn desborda(cual: Text, tipo: U32) -> Mal effects { alloc } {
-    let todos = enteros.tipos();
-    let como = f"desbordamiento: {cual} se sale del rango de {todos[tipo]} ({enteros.rango(tipo)})";
+    let como = f"desbordamiento: {cual} se sale del rango de {enteros.TIPOS[tipo]} ({enteros.rango(tipo)})";
     Mal { codigo: "R0003", tipo: "desbordamiento", mensaje: como }
 }
 
@@ -96,7 +95,7 @@ fn a_i64(m: ref Monton, n: ref Nombres, v: ref Valor) -> Result[Valor, Mal] effe
     Err(Mal { codigo: "R0003", tipo: "desbordamiento", mensaje: f"el número {como} no cabe en I64" })
 }
 
-/// `tipo`: su sitio en `enteros.tipos()`.
+/// `tipo`: su sitio en `enteros.TIPOS`.
 fn lee_entero(m: mut Monton, v: ref Valor, tipo: U32) -> Valor effects { alloc } {
     match enteros.lee(ref en_texto(ref m, ref v), tipo) {
         Some(Ok(x)) => valores.algo(mut m, valores.de_entero(ref x)),

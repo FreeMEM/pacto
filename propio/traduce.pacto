@@ -57,11 +57,11 @@ pub enum Haz {
     AlReves,
     /// Los bits de un entero que caben en el tipo `a`.
     Recorta,
-    /// `a`: cuál de `con_tipos.cuentas()`. `b`: el tipo en el que tiene que caber.
+    /// `a`: cuál de `con_tipos.CUENTAS`. `b`: el tipo en el que tiene que caber.
     Cuenta,
     /// Una suma que se queda donde estaba su lado izquierdo: si es una lista, se añade a ella. Si no, como `Cuenta`.
     Anade,
-    /// `a`: cuál de `con_tipos.comparaciones()`.
+    /// `a`: cuál de `con_tipos.COMPARACIONES`.
     Compara,
     /// Si lo de arriba no cabe en el tipo entero `a`, para.
     Rango,
@@ -268,8 +268,6 @@ type Traductor {
     bucles: List[Abierto],
     /// Los saltos al final del cuerpo.
     vuelven: List[U64],
-    signos: List[Text],
-    compara: List[Text],
     metodos: List[Metodo],
 }
 
@@ -1278,14 +1276,14 @@ fn opera(r: mut Traductor, n: U32) effects { alloc } {
     let f = ficha(ref r.t.c, n);
     let op = llano.signo(ref r.t.c.l, n);
     expresion(mut r, hijo(ref r.t.c, n, 1));
-    for k in 0..r.compara.len() {
-        if r.compara[k] == op {
+    for k in 0..con_tipos.COMPARACIONES.len() {
+        if con_tipos.COMPARACIONES[k] == op {
             pon(mut r, Haz.Compara, k, 0, f);
             return;
         }
     }
     let mut cual: U32 = 0;
-    for k, s in r.signos { if s == op { cual = k; } }
+    for k, s in con_tipos.CUENTAS { if s == op { cual = k; } }
     pon(mut r, Haz.Cuenta, cual, tipo_de_cuenta(ref r, f), f);
 }
 
@@ -1716,8 +1714,6 @@ pub fn traduce(t: Tipador, contratos: Bool, cuales: ref List[Text]) -> Traducido
         tope: 0,
         bucles: [],
         vuelven: [],
-        signos: con_tipos.cuentas(),
-        compara: con_tipos.comparaciones(),
         metodos: metodos(),
     };
     for como in cuales {
@@ -1746,8 +1742,6 @@ pub fn traduce(t: Tipador, contratos: Bool, cuales: ref List[Text]) -> Traducido
         tope: _,
         bucles: _,
         vuelven: _,
-        signos: _,
-        compara: _,
         metodos: _,
     } = r;
     Traducido { t, m, codigo: da }

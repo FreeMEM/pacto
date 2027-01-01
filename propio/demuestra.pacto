@@ -756,7 +756,7 @@ fn distingue(m: ref Mir, a: ref Analisis, e: ref Estado, l: mut Lado, p: U32, q:
     }
 }
 
-/// Lo que se sabe si `p op q` es verdad y si no. `op`: cuál de `con_tipos.comparaciones()`.
+/// Lo que se sabe si `p op q` es verdad y si no. `op`: cuál de `con_tipos.COMPARACIONES`.
 fn comparacion(m: ref Mir, a: ref Analisis, e: ref Estado, op: U32, p: U32, q: U32) -> Condicion effects { alloc } {
     let mut si = sin_saber();
     let mut no = sin_saber();
@@ -888,6 +888,8 @@ fn paso(m: ref Mir, a: ref Analisis, e: mut Estado, p: ref Paso, s: mut Marcas) 
         }
     } else if es_lista(ref m, ref a, x) and p.hace == Hace.Lista {
         son = Some(cotas.justo(p.cuantos));
+    } else if p.hace == Hace.Fija {
+        son = Some(cotas.justo(base.cuantos(ref m.t.c, m.t.fijas[p.dato].n)));
     } else if es_lista(ref m, ref a, x) and p.hace == Hace.Junta {
         for o in [uno, otro] {
             if let Some(l) = lista(ref m, ref a, o) { nuevos.push(hecho(l * 2 + 1, largo, false)); }

@@ -407,6 +407,15 @@ impl Expr {
         if let ExprK::Block(b) = &self.k { b.mayor() } else { None }
     }
 
+    /// Una constante que es una `List`, o una parte de ella: está siempre en el mismo sitio del programa, y no es de nadie.
+    pub fn es_fija(&self) -> bool {
+        match &self.k {
+            ExprK::Index { base, .. } => base.es_fija(),
+            ExprK::Cte { tipo, .. } => tipo.nombre == "List",
+            _ => false,
+        }
+    }
+
     /// Lo que vale una constante, o esto mismo.
     pub fn escrito(&self) -> &Expr {
         match &self.k {

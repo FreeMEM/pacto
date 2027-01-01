@@ -257,6 +257,11 @@ fn de_oficio(codigo: U16) -> Respuesta effects { alloc } { texto(codigo, f"{codi
 
 fn dos_cifras(n: U64) -> Text effects { alloc } { if n < 10 { f"0{n}" } else { n.to_text() } }
 
+// El día 0, el 1 de enero de 1970, fue jueves; y el año, para contarlo, empieza en marzo.
+const SEMANA: List[Text] = ["Thu", "Fri", "Sat", "Sun", "Mon", "Tue", "Wed"];
+
+const MESES: List[Text] = ["Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec", "Jan", "Feb"];
+
 /// Un momento, en milisegundos desde 1970, como lo escribe HTTP: `Sun, 06 Nov 1994 08:49:37 GMT`.
 pub fn fecha(ms: U64) -> Text effects { alloc } {
     let segundos = ms / 1000;
@@ -271,10 +276,8 @@ pub fn fecha(ms: U64) -> Text effects { alloc } {
     let mes = (5 * dia_del_ano + 2) / 153;
     let dia = dia_del_ano - (153 * mes + 2) / 5 + 1;
     let ano = de_ano + era * 400 + if mes >= 10 { 1 } else { 0 };
-    let semana = ["Thu", "Fri", "Sat", "Sun", "Mon", "Tue", "Wed"];
-    let meses = ["Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec", "Jan", "Feb"];
     let hora = dos_cifras(hoy / 3600) + ":" + dos_cifras(hoy / 60 % 60) + ":" + dos_cifras(hoy % 60);
-    f"{semana[dias % 7]}, {dos_cifras(dia)} {meses[mes]} {ano} {hora} GMT"
+    f"{SEMANA[dias % 7]}, {dos_cifras(dia)} {MESES[mes]} {ano} {hora} GMT"
 }
 
 /// Si una respuesta se puede mandar tal cual.

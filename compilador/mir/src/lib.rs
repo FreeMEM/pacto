@@ -102,6 +102,8 @@ pub enum Valor {
     Texto(String),
     Concat(Op, Op),
     Lista(TN, Vec<Op>),
+    /// La dirección de una `List` constante (`TPrograma::fijas`), para una variable `Puntero`.
+    Fija(usize),
     Registro(String, Vec<Op>),
     Variante(TN, usize, Vec<Op>),
     Llama(String, Vec<ArgM>),

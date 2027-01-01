@@ -295,7 +295,7 @@ fn guarda(c: mut Comprobador, n: U32) effects { alloc } {
     let es_array = array_de(mut c, pide) != 0;
     se_espera(mut c, valor, pide);
     // Una vista se puede guardar en una variable: la variable pasa a ser vista de lo mismo.
-    let mut vista = vista_de(mut c, valor);
+    let mut vista = if base.es_fija(ref c, valor) { None } else { vista_de(mut c, valor) };
     let cambia = c.l.arbol.nodos[n].dato == 1;
     // Para cambiarla hace falta que sea propia: se saca de donde esté, si se puede. Un texto lleva su cabecera.
     if cambia and forma(ref c, valor) == Forma.Variable {
@@ -763,7 +763,7 @@ pub fn expresion(c: mut Comprobador, n: U32, consume: Bool, vuelve: Bool) -> U32
     let es_trozo = que in [Forma.Miembro, Forma.Indice];
     // Una vista que se consume (va a un campo, a una lista, a un parámetro propio o se devuelve) se guardaría colgando de
     // otro texto. Las variables lo miran en `mueve`.
-    if consume and que != Forma.Variable and vista_de(mut c, n).is_some() {
+    if consume and que != Forma.Variable and not base.es_fija(ref c, n) and vista_de(mut c, n).is_some() {
         let f = ficha(ref c, n);
         propiedad.vista_guardada(mut c, f);
     }
@@ -793,6 +793,9 @@ fn da(c: mut Comprobador, n: U32, consume: Bool, vuelve: Bool) -> U32 effects { 
         Forma.Unidad => c.t.b.unidad,
         Forma.Variable => variable(mut c, n, consume, vuelve),
         Forma.Cte => {
+            if consume and base.es_fija(ref c, n) {
+                propiedad.copia_escondida(mut c, n, "una constante no se entrega");
+            }
             let suyo = hijo(ref c, n, 0);
             tipo_en(mut c, suyo)
         },
@@ -805,7 +808,7 @@ fn da(c: mut Comprobador, n: U32, consume: Bool, vuelve: Bool) -> U32 effects { 
                     "'ref' solo va en un let (let x = ref lugar) o al devolver un préstamo con región",
                     f,
                 );
-            } else if raiz(ref c, x) == 0 {
+            } else if raiz(ref c, x) == 0 and not base.es_fija(ref c, x) {
                 let donde = ficha(ref c, x);
                 mal(mut c, "E0403", "solo se presta una variable o una parte de ella", donde);
             }
@@ -1143,8 +1146,8 @@ fn junta_listas(c: mut Comprobador, n: U32, l: U32, r: U32, entrega: Bool) -> U3
         mal_con(mut c, "E0707", "una lista solo se suma con otra lista", f, como);
         return if primera { bl } else { br };
     }
-    let a = tipos.arg(ref c.t, bl, 0);
-    let b = tipos.arg(ref c.t, br, 0);
+    let a = elemento(ref c, bl);
+    let b = elemento(ref c, br);
     let izq_escrita = callado.es_lista_escrita(ref c, izq);
     let der_escrita = callado.es_lista_escrita(ref c, der);
     let sale = if callado.manda_derecho(ref c, izq, der) { br } else { bl };
@@ -2350,7 +2353,7 @@ fn lleva_memoria(c: mut Comprobador, t: U32) -> Bool effects { alloc } {
     let b = base_de(mut c, t);
     if not sobre_lista(mut c, b) { return false; }
     let mut dentro: List[U32] = [];
-    not cabe_en_la_pila(mut c, tipos.arg(ref c.t, b, 0), mut dentro)
+    not cabe_en_la_pila(mut c, elemento(ref c, b), mut dentro)
 }
 
 /// Si un valor se copia sin reservar memoria: lo que se copia solo, un Array y un registro hecho de cosas así.
@@ -2641,6 +2644,11 @@ fn metodo(c: mut Comprobador, n: U32) -> U32 effects { alloc } {
             );
         }
         mira_si_cambia(mut c, v, de, f);
+    }
+    let fija = if cambia { propiedad.constante(ref c, de) } else { 0 };
+    if fija != 0 {
+        let como = c.l.fichas[ficha(ref c, fija)].texto.copy();
+        mal(mut c, "E0401", f"'{m}' modifica '{como}', que es una constante", f);
     }
     // Lo que se queda la lista, que se entrega.
     let mete = match m {

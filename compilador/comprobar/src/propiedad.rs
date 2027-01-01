@@ -20,6 +20,15 @@ impl<'a> Comprobador<'a> {
         }
     }
 
+    /// La constante de la que es parte un lugar.
+    pub(crate) fn root_cte(e: &Expr) -> Option<&str> {
+        match &e.k {
+            ExprK::Field { base, .. } | ExprK::Index { base, .. } => Self::root_cte(base),
+            ExprK::Cte { nombre, .. } => Some(nombre),
+            _ => None,
+        }
+    }
+
     pub(crate) fn root_pos(e: &Expr) -> Pos {
         let mut e = e;
         while let ExprK::Field { base, .. } | ExprK::Index { base, .. } = &e.k {
@@ -270,6 +279,7 @@ impl<'a> Comprobador<'a> {
     /// cuelga. Un literal no cuelga de nada: está en memoria estática.
     pub(crate) fn vista_de(&self, e: &Expr) -> Option<Vec<u64>> {
         match &e.k {
+            _ if e.es_fija() => Some(vec![]),
             ExprK::Method { recv, nombre, .. } if crate::expr::VISTAS.contains(&nombre.as_str()) => {
                 if let Some(o) = self.vista_de(recv) {
                     return Some(o);
@@ -407,7 +417,7 @@ impl<'a> Comprobador<'a> {
     }
 
     /// E0506 de un campo o un elemento que se copiaría sin decirlo: se presta con `ref` o se copia con `.copy()`.
-    fn copia_escondida(&mut self, e: &Expr, porque: &str) {
+    pub(crate) fn copia_escondida(&mut self, e: &Expr, porque: &str) {
         let l = pacto_sintaxis::formato::fmt_expr(e);
         self.err_con("E0506", "copia_escondida", format!("leer '{l}' aquí lo copiaría sin decirlo: {porque}"), e.pos,
                      vec![Arreglo::nuevo("prestar", format!("guárdalo prestado con 'let x = ref {l};' si solo hay que leerlo")),
