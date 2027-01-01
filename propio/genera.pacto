@@ -458,6 +458,20 @@ fn mira(g: mut Gen, x: mut Escribe, p: ref Paso) effects { alloc } {
             para(mut g, mut x, ref "R0005", ref "división por cero", f);
             sigue(mut x, ref sigue_en);
         },
+        Hace.MiraPaso => {
+            let v = vale(mut g, mut x, uno);
+            let bien = da(
+                mut x.c,
+                f"icmp {if moldes.con_signo(mut g, k) { "sgt" } else { "ugt" }} {ty(mut g, k)} {v}, 0",
+            );
+            let d = apunta(mut g, mut x, uno);
+            let sigue_en = si_no(mut x, ref bien);
+            let t = a_cero(mut x.c, ref "%vec");
+            empuja(mut g, mut x.c, ref t, ref "el paso de un for tiene que ser 1 o más, y es ");
+            muestra_dentro(mut g, mut x.c, ref t, ref d, k);
+            para_con(mut g, mut x, ref "R0014", ref t, f, 0);
+            sigue(mut x, ref sigue_en);
+        },
         Hace.MiraDesplaza => {
             let v = vale(mut g, mut x, uno);
             let bits = moldes.bits(mut g, p.tipo);

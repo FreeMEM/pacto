@@ -145,6 +145,8 @@ pub enum Valor {
 pub enum Check {
     Desborde { op: &'static str, a: Op, b: Op, t: IntT, pos: Pos },
     DivCero { b: Op, pos: Pos },
+    /// R0014 si el paso de un `for` no es 1 o más.
+    Paso { b: Op, pos: Pos },
     /// R0013 si `b` no está entre 0 y los bits de `t` menos uno.
     Desplaza { b: Op, t: IntT, pos: Pos },
     /// `del_final`: lo que se pide está a `i + 1` del final, y así lo dice si no está.

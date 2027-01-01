@@ -83,9 +83,11 @@ pub enum Haz {
     NoEncaja,
     /// Empieza un bucle, y apunta por dónde van las pilas.
     Bucle,
-    /// Lo mismo, con los dos números de arriba, o con la lista de arriba.
+    /// Lo mismo, con los dos números de arriba, o con la lista de arriba. `b`: 1 si encima de los dos está el paso.
     BucleRango,
     BucleLista,
+    /// Para si lo de arriba, el paso de un `for`, no es 1 o más.
+    MiraPaso,
     /// Otra vuelta: mira el tiempo.
     Vuelta,
     /// Pone en el hueco `a` lo que toca en esta vuelta, o salta a `b` si no queda nada.
@@ -1003,8 +1005,13 @@ fn recorre(r: mut Traductor, n: U32) effects { alloc } {
         expresion(mut r, inicio);
     }
     if fin != 0 { expresion(mut r, fin); }
+    let paso = analizador.paso_de(ref r.t.c.l, n);
+    if paso != 0 {
+        expresion(mut r, paso);
+        pon(mut r, Haz.MiraPaso, 0, 0, ficha(ref r.t.c, paso));
+    }
     let atras: U32 = if analizador.al_reves(ref r.t.c.l, n) { 1 } else { 0 };
-    pon(mut r, if fin == 0 { Haz.BucleLista } else { Haz.BucleRango }, atras, 0, f);
+    pon(mut r, if fin == 0 { Haz.BucleLista } else { Haz.BucleRango }, atras, if paso == 0 { 0 } else { 1 }, f);
     let marca = abre(ref r);
     let en_cual = analizador.cual_de(ref r.t.c.l, n);
     let mut cual: U32 = 0;

@@ -48,6 +48,23 @@ pub fn el_menor(tipo: U32) -> Entero { entero(true, menor_de(tipo)) }
 /// De qué número a qué número va un tipo.
 pub fn rango(tipo: U32) -> Text effects { alloc } { f"{escribe(ref el_menor(tipo))}..{mayor(tipo)}" }
 
+/// `x` más `n`. Uno que no cabe en un `U64` se queda en el mayor.
+pub fn mas(x: ref Entero, n: U64) -> Entero {
+    if x.menos and x.m > n { return entero(true, x.m - n); }
+    if x.menos { natural(n - x.m) } else { natural(x.m + n.min(mayor(3) - x.m)) }
+}
+
+/// `x` menos `n`, que no baja del menor `I64`.
+pub fn menos(x: ref Entero, n: U64) -> Entero {
+    if not x.menos and x.m >= n { return natural(x.m - n); }
+    entero(true, if x.menos { x.m + n } else { n - x.m })
+}
+
+/// Lo que va de `x` a `y`, con `x < y`.
+pub fn distancia(x: ref Entero, y: ref Entero) -> U64 {
+    if x.menos != y.menos { x.m + y.m } else if x.menos { x.m - y.m } else { y.m - x.m }
+}
+
 /// Si dos números son el mismo.
 pub fn igual(x: ref Entero, y: ref Entero) -> Bool { x.menos == y.menos and x.m == y.m }
 

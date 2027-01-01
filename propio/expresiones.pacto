@@ -1609,6 +1609,33 @@ fn se_presta_con_mut(c: mut Comprobador, n: U32, escribe: Text, entero: Bool) ef
     }
 }
 
+/// El paso de un `for i in a..b step p`.
+fn el_paso(c: mut Comprobador, p: U32) effects { alloc } {
+    if p == 0 { return; }
+    let t = mira(mut c, p);
+    let f = ficha(ref c, p);
+    let b = base_de(mut c, t);
+    if b != 0 and not es_entero(ref c, b) {
+        let arreglos = consejos.en_una_cuenta(mut c, t, 0);
+        mal_con(
+            mut c,
+            "E0707",
+            f"el paso de un for es un número entero, y esto es {tipos.escribe(ref c.t, t)}",
+            f,
+            arreglos,
+        );
+    }
+    let suyo = base.sin_constante(ref c, p);
+    if forma(ref c, suyo) == Forma.Entero and analizador.en_decimal(ref c.l.fichas[ficha(ref c, suyo)].texto) == "0" {
+        mal(mut c, "E0707", "con un paso de 0 el for no acabaría nunca: tiene que ser 1 o más", f);
+    } else if forma(ref c, suyo) == Forma.Unario
+            and c.l.fichas[ficha(ref c, suyo)].texto == "-"
+            and forma(ref c, hijo(ref c, suyo, 0)) == Forma.Entero {
+        let ayuda = "para ir del último al primero: for i in a..b step 2 reversed";
+        mal_con(mut c, "E0707", "el paso de un for tiene que ser 1 o más", f, arregla("del_reves", ayuda));
+    }
+}
+
 fn para(c: mut Comprobador, n: U32) -> U32 effects { alloc } {
     let f = ficha(ref c, n);
     let inicio = hijo(ref c, n, 0);
@@ -1688,6 +1715,7 @@ fn para(c: mut Comprobador, n: U32) -> U32 effects { alloc } {
             else if et not in [0, suelto] { et }
             else { c.t.b.i64 };
     }
+    el_paso(mut c, analizador.paso_de(ref c.l, n));
     let var = nombre_del_dato(mut c, n);
     let cambia = analizador.con_mut(ref c.l, n);
     if cambia and fin != 0 {

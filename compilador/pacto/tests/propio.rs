@@ -460,8 +460,9 @@ fn pacto_mejora() {
     let de = |a: &str, b: &str, c: i32| (a.to_string(), b.to_string(), Some(c));
     let (antes, despues, dice) = (suyo("antes.pacto"), suyo("despues.pacto"), suyo("dice.txt"));
     pon("antes.pacto", &antes);
-    let hace = pacto(&["run", "antes.pacto"]).0;
-    assert!(hace.lines().count() > 4, "{hace}");
+    // Llega hasta el final: si se para, lo de detrás no se compara.
+    let (hace, dice_al_correr, como) = pacto(&["run", "antes.pacto"]);
+    assert!(hace.lines().count() > 4 && como == Some(0), "{hace}\n{dice_al_correr}");
     assert_eq!(pacto(&["mejora", "--ver", "antes.pacto"]), de(&dice, "", 0));
     assert_eq!(lee("antes.pacto"), antes);
     assert_eq!(pacto(&["mejora", "antes.pacto"]), de(&dice, "", 0));

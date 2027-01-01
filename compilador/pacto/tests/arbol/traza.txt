@@ -150,6 +150,8 @@ fn f(o: mut Option[U64], z: U64) { if let Some(x) = mut o and x > z { x -= z; } 
 fn uno(n: I64) -> Bool { n > 1 }⏎fn dos(n: I64) -> I64 { n * 2 }⏎fn f(o: Option[I64], z: I64) -> I64 { if let Some(x) = o and uno(x) { return dos(x); } match z { y if uno(y) => dos(y), _ => dos(3) } }
 fn main(c: Key[Console]) effects { console.print, alloc } { let mut l = [1, 2, 3, 4]; for i in 0..l.len() reversed { if i == 2 { l.truncate(1); } c.print(f"{l[i]}"); } }
 fn main(c: Key[Console]) effects { console.print, alloc } { let mut l: List[Text] = ["a", "b"]; for i, mut x in l reversed { x += f"{i}"; } for x in l reversed { c.print(x); } for i in -3..0 reversed { c.print(f"{i}"); } c.print(f"{[x.copy() for x in l reversed if x != "b1"]}"); }
+fn main(c: Key[Console]) effects { console.print, alloc } { let n: U8 = 255; for i in 250..n step 3 { c.print(f"{i}"); } for i in -7..9 step 5 reversed { if i == 3 { continue; } c.print(f"{i}"); } let l = [x * x for x in 0..10 step 3]; c.print(f"{l} {first(x for x in 0..10 step 4 reversed)}"); }
+fn f(p: I64) -> I64 { let mut s = 0; for i in 0..10 step p { s += i; } s }⏎fn main(c: Key[Console]) effects { console.print, alloc } { c.print(f"{f(4)}"); c.print(f"{f(-4)}"); }
 fn main() effects { alloc } { let n: I16 = -7; let m = n.abs() + (n + 3).abs(); let l = [n.abs()]; let _x = l[0] + m; }
 fn main(c: Key[Console]) effects { console.print, alloc } { let n: U32 = 5; for i in 0..3 { c.print(f"{i:02} {1.5 * i.to_f64():{n}.1} {"ñ":<{i}}| {i - 1:x}"); } }
 fn p(n: I64) -> Option[I64] { if n % 2 == 0 { Some(n / 2) } else { None } }⏎fn f(o: Option[I64], z: I64) -> I64 { if z > 3 and let Some(a) = p(z) and a > 2 and let Some(b) = p(a) and let Some(c) = o { a + b + c } else if let Some(a) = o and let Some(b) = p(a) { b } else { 0 } }

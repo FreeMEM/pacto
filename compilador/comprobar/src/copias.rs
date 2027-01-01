@@ -60,9 +60,9 @@ fn cada(e: &mut Expr, de_let: bool, haz: &mut dyn FnMut(&mut Expr, bool)) {
             expr(cond, haz);
             bloque(cuerpo, haz);
         }
-        ExprK::For { inicio, fin, cuerpo, .. } => {
+        ExprK::For { inicio, fin, paso, cuerpo, .. } => {
             expr(inicio, haz);
-            fin.iter_mut().for_each(|f| expr(f, haz));
+            fin.iter_mut().chain(paso).for_each(|x| expr(x, haz));
             bloque(cuerpo, haz);
         }
     }

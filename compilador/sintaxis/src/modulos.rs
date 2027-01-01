@@ -701,11 +701,9 @@ impl Resolver<'_> {
                 self.expr(cond);
                 self.bloque(cuerpo);
             }
-            ExprK::For { cual, var, inicio, fin, cuerpo, .. } => {
+            ExprK::For { cual, var, inicio, fin, paso, cuerpo, .. } => {
                 self.expr(inicio);
-                if let Some(f) = fin {
-                    self.expr(f);
-                }
+                fin.iter_mut().chain(paso).for_each(|x| self.expr(x));
                 self.locales.push(HashSet::new());
                 if let Some(v) = cual.clone() {
                     self.declarar(&v, pos);

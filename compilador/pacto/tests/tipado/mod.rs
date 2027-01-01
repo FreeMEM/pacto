@@ -176,7 +176,7 @@ impl Vuelca {
             TK::Llave { metodo, .. } => format!("llave {metodo}"),
             TK::Metodo { nombre, .. } => format!("metodo {nombre}"),
             TK::Segun { copia, mueve, .. } => format!("segun {} {}", *copia as u8, *mueve as u8),
-            TK::ParaRango(v, .., al_reves) => format!("para_rango {v}{}", if *al_reves { " reversed" } else { "" }),
+            TK::ParaRango(v, .., orden) => format!("para_rango {v}{}", if orden.al_reves { " reversed" } else { "" }),
             TK::ParRango { var, .. } => format!("par_rango {var}"),
             TK::ParaLista { var, copia, al_reves, .. } => format!("para_lista {var} {}{}", *copia as u8, if *al_reves { " reversed" } else { "" }),
             TK::Lista(_) => "lista".into(),
@@ -246,10 +246,11 @@ impl Vuelca {
                 self.expr(prof, c);
                 self.bloque(prof, b);
             }
-            TK::ParaRango(_, a, b, c, _) => {
+            TK::ParaRango(_, a, b, c, orden) => {
                 self.expr(prof, a);
                 self.expr(prof, b);
                 self.bloque(prof, c);
+                orden.paso.iter().for_each(|p| self.expr(prof, p));
             }
             TK::ParRango { desde, hasta, cuerpo, con, .. } => {
                 self.expr(prof, desde);

@@ -290,8 +290,7 @@ pub enum TK {
     /// Cada brazo: su patrón, lo que hace y su condición, si la lleva.
     Segun { subj: Box<TExpr>, brazos: Vec<(TPatron, TExpr, Option<TExpr>)>, copia: bool, mueve: bool, toma: Vec<bool>, une: bool },
     Mientras(Box<TExpr>, TBloque),
-    /// El último: del mayor al menor.
-    ParaRango(usize, Box<TExpr>, Box<TExpr>, TBloque, bool),
+    ParaRango(usize, Box<TExpr>, Box<TExpr>, TBloque, Orden),
     /// `par for` (F6), con las listas de `with mut`. `pacto_mir` saca su cuerpo a una función y deja un `Par`.
     ParRango { var: usize, desde: Box<TExpr>, hasta: Box<TExpr>, cuerpo: TBloque, con: Vec<usize> },
     /// Reparte un rango (los dos primeros argumentos) entre los hilos: cada uno llama a la función con su trozo.
@@ -328,6 +327,13 @@ pub enum TStmt {
     Devuelve(Option<TExpr>, Pos),
     Sale(Salto),
     Expr(TExpr),
+}
+
+/// Cómo se recorre un rango: de cuántos en cuántos, y si es del último al primero.
+#[derive(Clone, Debug)]
+pub struct Orden {
+    pub paso: Option<Box<TExpr>>,
+    pub al_reves: bool,
 }
 
 #[derive(Clone, Debug)]
@@ -633,7 +639,13 @@ impl TExpr {
                 f(c);
                 bloque(b, f);
             }
-            TK::ParaRango(_, a, b, c, _) | TK::ParRango { desde: a, hasta: b, cuerpo: c, .. } => {
+            TK::ParaRango(_, a, b, c, o) => {
+                f(a);
+                f(b);
+                bloque(c, f);
+                o.paso.iter().for_each(|p| f(p));
+            }
+            TK::ParRango { desde: a, hasta: b, cuerpo: c, .. } => {
                 f(a);
                 f(b);
                 bloque(c, f);
@@ -701,7 +713,13 @@ impl TExpr {
                 f(c);
                 bloque(b, f);
             }
-            TK::ParaRango(_, a, b, c, _) | TK::ParRango { desde: a, hasta: b, cuerpo: c, .. } => {
+            TK::ParaRango(_, a, b, c, o) => {
+                f(a);
+                f(b);
+                bloque(c, f);
+                o.paso.iter_mut().for_each(|p| f(p));
+            }
+            TK::ParRango { desde: a, hasta: b, cuerpo: c, .. } => {
                 f(a);
                 f(b);
                 bloque(c, f);
@@ -1111,7 +1129,7 @@ fn muta(e: &Expr, n: &Expr) -> bool {
         ExprK::If { cond, then, els } => muta(cond, n) || en_bloque(then) || els.as_ref().is_some_and(en_bloque),
         ExprK::Match { subj, brazos } => muta(subj, n) || brazos.iter().any(|b| b.si.as_ref().is_some_and(|c| muta(c, n)) || muta(&b.cuerpo, n)),
         ExprK::While { cond, cuerpo } => muta(cond, n) || en_bloque(cuerpo),
-        ExprK::For { cambia, inicio, fin, cuerpo, .. } => (*cambia && en(inicio)) || muta(inicio, n) || fin.as_ref().is_some_and(|f| muta(f, n)) || en_bloque(cuerpo),
+        ExprK::For { cambia, inicio, fin, paso, cuerpo, .. } => (*cambia && en(inicio)) || muta(inicio, n) || fin.iter().chain(paso).any(|x| muta(x, n)) || en_bloque(cuerpo),
         _ => false,
     }
 }
@@ -1994,7 +2012,7 @@ impl<'p> Tipador<'p> {
                 self.mk(TK::Mientras(caja(c), b), TN::Unit, pos)
             }
             ExprK::For { cual, cambia: true, var, inicio, fin: None, al_reves, cuerpo, .. } => self.para_mut(cual.as_deref().unwrap_or(""), var, inicio, *al_reves, cuerpo, pos),
-            ExprK::For { cual, var, inicio, fin, al_reves, cuerpo, par, .. } => {
+            ExprK::For { cual, var, inicio, fin, paso, al_reves, cuerpo, par, .. } => {
                 if let Some(f) = fin {
                     let con: Option<Vec<usize>> = par.as_ref().map(|c| c.iter().filter_map(|(n, _)| self.buscar(n)).collect());
                     let (a, b) = self.lados(inicio, f, None, false);
@@ -2002,6 +2020,10 @@ impl<'p> Tipador<'p> {
                     let ty = if matches!(ty, TN::Int(_)) { ty } else { TN::Int(I64) };
                     let a = self.coercer(a, &ty, inicio.pos);
                     let b = self.coercer(b, &ty, f.pos);
+                    let paso = paso.as_ref().map(|p| {
+                        let suyo = self.expr(p, Some(&ty), false, false);
+                        caja(self.coercer(suyo, &ty, p.pos))
+                    });
                     self.ambitos.push(HashMap::new());
                     let v = self.declarar(var, ty, false, Clase::Propia, pos);
                     let c = self.bloque(cuerpo, None, true, false);
@@ -2009,7 +2031,7 @@ impl<'p> Tipador<'p> {
                     if let Some(con) = con {
                         return self.mk(TK::ParRango { var: v, desde: caja(a), hasta: caja(b), cuerpo: c, con }, TN::Unit, pos);
                     }
-                    return self.mk(TK::ParaRango(v, caja(a), caja(b), c, *al_reves), TN::Unit, pos);
+                    return self.mk(TK::ParaRango(v, caja(a), caja(b), c, Orden { paso, al_reves: *al_reves }), TN::Unit, pos);
                 }
                 let l = self.expr(inicio, None, false, false);
                 let el = match self.base(&l.ty) {
@@ -2319,7 +2341,7 @@ impl<'p> Tipador<'p> {
         let hasta = self.mk(TK::Metodo { nombre: "len".into(), recv: caja(l), args: vec![] }, TN::Int(U64), en);
         let c = self.bloque(cuerpo, None, true, false);
         self.ambitos.pop();
-        let da = self.mk(TK::ParaRango(i, caja(desde), caja(hasta), c, al_reves), TN::Unit, pos);
+        let da = self.mk(TK::ParaRango(i, caja(desde), caja(hasta), c, Orden { paso: None, al_reves }), TN::Unit, pos);
         self.tras(antes, da)
     }
 

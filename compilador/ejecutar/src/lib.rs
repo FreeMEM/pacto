@@ -941,12 +941,21 @@ impl<'p> Interprete<'p> {
                 }
                 Ok(Valor::Unit)
             }
-            ExprK::For { cual, var, inicio, fin, al_reves, cuerpo, .. } => {
+            ExprK::For { cual, var, inicio, fin, paso, al_reves, cuerpo, .. } => {
                 let mut seq: Vec<Valor> = match fin {
                     Some(f) => {
                         let (a, b) = (self.eval(inicio, env)?, self.eval(f, env)?);
                         let (Valor::Int(a), Valor::Int(b)) = (a, b) else { return Ok(Valor::Unit) };
-                        return self.bucle_rango(var, (a, b), *al_reves, cuerpo, e.pos, env);
+                        let mut de = 1;
+                        if let Some(p) = paso {
+                            if let Valor::Int(x) = self.eval(p, env)? {
+                                de = x;
+                            }
+                            if de < 1 {
+                                return Err(self.trap("R0014", "paso_de_un_for", format!("el paso de un for tiene que ser 1 o más, y es {de}"), p.pos));
+                            }
+                        }
+                        return self.bucle_rango(var, (a, b, de), *al_reves, cuerpo, e.pos, env);
                     }
                     None => match self.eval(inicio, env)? {
                         Valor::List(l) => l.borrow().clone(),
@@ -1009,15 +1018,17 @@ impl<'p> Interprete<'p> {
         }
     }
 
-    fn bucle_rango(&mut self, var: &str, (a, b): (i128, i128), al_reves: bool, cuerpo: &Bloque, pos: Pos, env: &mut Vec<Marco>) -> R<Valor> {
+    fn bucle_rango(&mut self, var: &str, (a, b, paso): (i128, i128, i128), al_reves: bool, cuerpo: &Bloque, pos: Pos, env: &mut Vec<Marco>) -> R<Valor> {
+        // El último de los que hay; hacia atrás es el primero.
+        let ultimo = b - 1 - (b - 1 - a).rem_euclid(paso);
         let mut x = a;
         while x < b {
             self.plazo(pos)?;
-            let va = if al_reves { b - 1 - (x - a) } else { x };
+            let va = if al_reves { ultimo - (x - a) } else { x };
             if !self.vuelta(None, var, Lugar::Celda(celda(Valor::Int(va))), cuerpo, env)? {
                 break;
             }
-            x += 1;
+            x += paso;
         }
         Ok(Valor::Unit)
     }

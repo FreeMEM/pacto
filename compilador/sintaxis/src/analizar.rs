@@ -570,8 +570,8 @@ impl Parser {
         self.i += 1;
         let (nombre, npos) = self.ident("el nombre de la constante")?;
         let alto = nombre.to_uppercase();
-        if alto != nombre || !nombre.starts_with(char::is_uppercase) {
-            let a = if alto.starts_with(char::is_uppercase) { vec![Arreglo::nuevo("renombrar", format!("llámala {alto}"))] } else { vec![] };
+        if alto != nombre || !nombre.starts_with(crate::lexico::es_mayuscula) {
+            let a = if alto.starts_with(crate::lexico::es_mayuscula) { vec![Arreglo::nuevo("renombrar", format!("llámala {alto}"))] } else { vec![] };
             return Err(sintaxis(format!("el nombre de una constante va en mayúsculas, y '{nombre}' no"), npos).con(a));
         }
         if !self.at_p(":") {
@@ -838,7 +838,12 @@ impl Parser {
                 fin = Some(Box::new(self.expr(true)?));
             }
             let suya = self.cur().pos;
-            let al_reves = self.al_reves();
+            let paso = self.paso(fin.is_some(), true)?;
+            if paso.is_some() && es_par {
+                return Err(sintaxis("un par for va de uno en uno: quita el 'step'", suya));
+            }
+            let suya = self.cur().pos;
+            let al_reves = self.al_reves()?;
             if al_reves && es_par {
                 return Err(sintaxis("un par for no va en orden: quita 'reversed'", suya));
             }
@@ -856,7 +861,7 @@ impl Parser {
                 par = Some(con);
             }
             let cuerpo = self.block()?;
-            return Ok(Stmt::Expr { expr: Expr { k: ExprK::For { cual, cambia, var, inicio, fin, al_reves, cuerpo, par }, pos }, semi: false, pos });
+            return Ok(Stmt::Expr { expr: Expr { k: ExprK::For { cual, cambia, var, inicio, fin, paso, al_reves, cuerpo, par }, pos }, semi: false, pos });
         }
         // Una sentencia que empieza por un bloque acaba con él: un '[', un '(' o un '-' detrás empiezan otra.
         let bloque = self.at_kw("if") || self.at_kw("match") || self.at_kw("unsafe") || self.at_p("{");
@@ -1159,7 +1164,8 @@ impl Parser {
         let inicio = Box::new(self.expr(false)?);
         self.sin_final("un for")?;
         let fin = if self.eat_p("..").is_some() { Some(Box::new(self.expr(false)?)) } else { None };
-        let al_reves = self.al_reves();
+        let paso = self.paso(fin.is_some(), false)?;
+        let al_reves = self.al_reves()?;
         let mut cuerpo = Bloque { stmts: que, cola: None, pos: suya };
         if let Some(si) = self.eat_kw("if") {
             let k = ExprK::If { cond: Box::new(self.expr(false)?), then: Bloque { pos: si, ..cuerpo }, els: None };
@@ -1168,16 +1174,31 @@ impl Parser {
         self.expect_p(cierre)?;
         let stmts = vec![
             Stmt::Let { nombre: nombre.into(), mutable: true, ann: OnceLock::new(), valor: nace, pos },
-            Stmt::Expr { expr: Expr { k: ExprK::For { cual, cambia: false, var, inicio, fin, al_reves, cuerpo, par: None }, pos: suya }, semi: true, pos: suya },
+            Stmt::Expr { expr: Expr { k: ExprK::For { cual, cambia: false, var, inicio, fin, paso, al_reves, cuerpo, par: None }, pos: suya }, semi: true, pos: suya },
         ];
         Ok(bloque(Bloque { stmts, cola: Some(Box::new(Expr { k: ExprK::Var(nombre.into()), pos })), pos }))
     }
 
+    /// El `step 4` de un `for`, si está: solo es palabra clave detrás de un rango.
+    fn paso(&mut self, rango: bool, sin_registro: bool) -> R<Option<Box<Expr>>> {
+        if !matches!(&self.cur().tk, Tk::Ident(n) if n == "step") {
+            return Ok(None);
+        }
+        if !rango {
+            return Err(sintaxis("'step' solo va detrás de un rango: for i in 0..l.len() step 2", self.cur().pos));
+        }
+        self.i += 1;
+        Ok(Some(Box::new(self.expr(sin_registro)?)))
+    }
+
     /// El `reversed` de un `for`, si está: solo es palabra clave detrás de lo que se recorre.
-    fn al_reves(&mut self) -> bool {
+    fn al_reves(&mut self) -> R<bool> {
         let esta = matches!(&self.cur().tk, Tk::Ident(n) if n == "reversed");
         self.i += esta as usize;
-        esta
+        if esta && matches!(&self.cur().tk, Tk::Ident(n) if n == "step") {
+            return Err(sintaxis("el paso va antes: for i in 0..n step 2 reversed", self.cur().pos));
+        }
+        Ok(esta)
     }
 
     /// `a..=b` solo va detrás de un `in` que pregunta y en un caso de un `match`.
@@ -1415,14 +1436,14 @@ impl Parser {
         if let Tk::Ident(mut nombre) = tk {
             self.i += 1;
             // `texto.Punto { x: 1 }`: un registro de otro módulo.
-            let mayuscula = |t: &Tk| matches!(t, Tk::Ident(n) if n.chars().next().is_some_and(char::is_uppercase));
+            let mayuscula = |t: &Tk| matches!(t, Tk::Ident(n) if n.chars().next().is_some_and(crate::lexico::es_mayuscula));
             if !self.no_record && self.at_p(".") && mayuscula(&self.peek(1).tk) && matches!(self.peek(2).tk, Tk::P("{"))
                 && self.abre_campos(2)
             {
                 self.i += 1;
                 nombre = format!("{nombre}.{}", self.ident("un tipo")?.0);
             }
-            let es_registro = nombre.rsplit('.').next().is_some_and(|n| n.chars().next().is_some_and(char::is_uppercase)) && !self.no_record && self.abre_campos(0);
+            let es_registro = nombre.rsplit('.').next().is_some_and(|n| n.chars().next().is_some_and(crate::lexico::es_mayuscula)) && !self.no_record && self.abre_campos(0);
             if es_registro {
                 self.expect_p("{")?;
                 let mut campos = Vec::new();
@@ -1453,7 +1474,7 @@ impl Parser {
 
     /// ¿Hay en `i` un campo sin su valor, `x` por `x: x`? Los nombres con mayúscula no son de variables.
     fn campo_corto(&self, i: usize) -> bool {
-        matches!(&self.peek(i).tk, Tk::Ident(n) if !n.chars().next().is_some_and(char::is_uppercase)) && matches!(self.peek(i + 1).tk, Tk::P("," | "}"))
+        matches!(&self.peek(i).tk, Tk::Ident(n) if !n.chars().next().is_some_and(crate::lexico::es_mayuscula)) && matches!(self.peek(i + 1).tk, Tk::P("," | "}"))
     }
 
     /// ¿Hay en `i` lo que abre un registro: `{ campo:`, `{ campo,` o `{ campo }`? En un contrato, `{ campo }` es el cuerpo.
@@ -1528,7 +1549,7 @@ impl Parser {
             nombre = self.ident("una variante")?.0;
         }
         if enumeracion.is_none() && !["Some", "None", "Ok", "Err"].contains(&nombre.as_str())
-            && !nombre.chars().next().is_some_and(char::is_uppercase)
+            && !nombre.chars().next().is_some_and(crate::lexico::es_mayuscula)
         {
             return Ok(Patron { k: PatronK::Bind(nombre), pos });
         }

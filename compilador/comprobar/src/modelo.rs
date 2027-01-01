@@ -145,11 +145,9 @@ fn walk_e<'a>(e: &'a Expr, out: &mut Vec<Nodo<'a>>) {
             walk_e(cond, out);
             walk(cuerpo, out);
         }
-        ExprK::For { inicio, fin, cuerpo, .. } => {
+        ExprK::For { inicio, fin, paso, cuerpo, .. } => {
             walk_e(inicio, out);
-            if let Some(f) = fin {
-                walk_e(f, out);
-            }
+            fin.iter().chain(paso).for_each(|x| walk_e(x, out));
             walk(cuerpo, out);
         }
         _ => {}

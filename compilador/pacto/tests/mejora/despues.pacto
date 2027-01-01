@@ -30,6 +30,16 @@ fn estrecho(l: ref List[Caja]) -> U64 {
     n
 }
 
+// Con `step` se conserva el paso; recorrer la lista sin contar, o del revés, no es lo mismo.
+fn a_saltos(l: ref List[I64], n: U64) -> Text effects { alloc } {
+    let s: I64 = sum(l[i] for i in 0..l.len() step 2);
+    let mut otra: I64 = 0;
+    for i in 0..n step 3 { if i < l.len() { otra = otra * 3 + l[n - 1 - i]; } }
+    let van: List[U64] = [i * 2 for i in 0..n step 2];
+    let hay = any(i == 4 for i in 0..n step 2 reversed);
+    f"{s} {otra} {van} {hay}"
+}
+
 fn sin_tipo(l: ref List[I64]) -> I64 {
     let mut n: I64 = count(x > 3 for x in l);
     let m: F64 = sum(x.to_f64() for x in l if x > 3);
@@ -1067,7 +1077,7 @@ fn main(k: Key[Console]) effects { console.print, alloc } {
             ],
             canales: [3, 4, 5],
             luces: [6, 0, 7, 8],
-            filas: [[1, 2], [3, 4, 5]],
+            filas: [[1, 2, 6], [3, 4, 5]],
             cual,
             va: 2,
         };
@@ -1076,6 +1086,7 @@ fn main(k: Key[Console]) effects { console.print, alloc } {
         k.print(contando(mut x));
         k.print(f"{x}");
     }
+    k.print(a_saltos(ref [5, 6, 7, 8, 9, 10], 6));
     for n in 0..3 {
         let mut b = Bolsa { sale: [], entra: [1, 2, 3, 4], dicen: [], filas: [[], []], va: n };
         mete_varios(mut b, n * 300);

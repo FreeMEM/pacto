@@ -1720,6 +1720,7 @@ fn para(t: mut Tipador, n: U32) -> U32 effects { alloc } {
         t.nodos[da].otro = if copia { atras + 1 } else { atras };
         return da;
     }
+    // Lo que va detrás del bloque: las listas de un `par for`, o el paso.
     let mut con: List[U32] = [];
     for k in 0..cuantos(ref t.c, lista) {
         let x = hijo(ref t.c, lista, k);
@@ -1734,6 +1735,9 @@ fn para(t: mut Tipador, n: U32) -> U32 effects { alloc } {
     let suyo = tipos.juntos(mut t.c.t, ba, bb);
     let a = lleva(mut t, a, suyo, ficha(ref t.c, inicio));
     let b = lleva(mut t, b, suyo, ficha(ref t.c, fin));
+    let paso = analizador.paso_de(ref t.c.l, n);
+    let cada = if paso == 0 { 0 } else { expresion(mut t, paso, suyo, false) };
+    if paso != 0 { con.push(lleva(mut t, cada, suyo, ficha(ref t.c, paso))); }
     let v = declara(mut t, nombre, suyo, false, Clase.Propia, f);
     let mut todos = [a, b, bloque(mut t, dentro_de, 0, true)];
     olvida(mut t, antes);

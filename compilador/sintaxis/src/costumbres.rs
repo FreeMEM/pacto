@@ -81,11 +81,12 @@ const COSTUMBRES: &[Costumbre] = &[
     c("for ·(", "", false, "es for i in 0..n { … }"),
     c("for NOMBRE ·=", "", false, "es for i in 0..n { … }"),
     c("for NOMBRE ·:¦of", "", false, "es for x in l"),
-    c("·step", "manda:for", true, "el paso se da a mano: while i < n { …; i += 2; }"),
+    c("·by", "manda:for", true, "para ir de dos en dos: for i in 0..n step 2"),
     c("·,", "manda:for + pide:{", false, "para recorrer dos cosas, un for dentro de otro"),
     c("·for", "manda:for + pide:]¦)", false, "aquí cabe un solo for: para dos, bucles de los de siempre, uno dentro de otro"),
     c("·then¦do", "manda:if¦while¦for", true, "quítalo: el cuerpo va entre llaves"),
     c("·:", "manda:if¦while¦for¦else + pide:{", false, "el cuerpo va entre llaves: if c { … }"),
+    c("·..", "manda:for + abre:(", false, "quita los paréntesis: for i in 0..n, y detrás step 2 o reversed si hace falta"),
     c("·..", "", false, "un rango no se guarda: va en for i in 0..n, en l[a..b] o en x in 0..=9"),
     c("·=", "manda:if¦while", false, "para comparar es =="),
     c("case ·ALGO", "dentro:match", true, "quítalo: cada caso empieza por su patrón"),
@@ -309,7 +310,7 @@ fn texto(t: &Token) -> &str {
 fn es(t: &Token, que: &str) -> bool {
     que.is_empty() || que.split('¦').any(|q| match (q, &t.tk) {
         ("NOMBRE", Tk::Ident(_)) | ("ENTERO", Tk::Int(_)) | ("DECIMAL", Tk::Float(..)) | ("TEXTO", Tk::Str(_)) => true,
-        ("TIPO", Tk::Ident(s)) => s.starts_with(char::is_uppercase),
+        ("TIPO", Tk::Ident(s)) => s.starts_with(crate::lexico::es_mayuscula),
         ("ALGO", Tk::P(s)) => matches!(*s, "{" | ABRE_F),
         ("ALGO", tk) => *tk != Tk::Eof,
         (_, Tk::Ident(s)) if q.len() == 2 && q.ends_with('#') => {

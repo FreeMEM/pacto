@@ -962,11 +962,14 @@ impl<'p> B<'p> {
                 self.cur = fuera;
                 Op::Const(Const::Unit)
             }
-            TK::ParaRango(v, a, b, cuerpo, al_reves) => {
+            TK::ParaRango(v, a, b, cuerpo, orden) => {
                 let t = self.base_int(&self.f.locales[*v].ty.clone()).unwrap_or(I128);
                 let ao = self.op(a);
                 let bo = self.op(b);
-                if *al_reves {
+                if let Some(p) = &orden.paso {
+                    return self.con_paso(*v, (ao, bo, p), orden.al_reves, t, cuerpo);
+                }
+                if orden.al_reves {
                     let ao = self.guardar(Valor::Usa(ao), TN::Int(t));
                     self.emit(Instr::Asigna(Lugar::de(*v), Valor::Usa(bo)));
                     return self.hacia_atras(&Lugar::de(*v), ao, t, |b, fuera| b.cuerpo_bucle(cuerpo, fuera, None));
@@ -1058,6 +1061,78 @@ impl<'p> B<'p> {
         self.emit(Instr::Asigna(va.clone(), Valor::Arit("-", Op::Lugar(va.clone()), uno, t)));
         pasa(self, fuera);
         self.f.bloques[self.cur].fin = Fin::Salta(cab);
+        self.cur = fuera;
+        Op::Const(Const::Unit)
+    }
+
+    /// Un `for` con `step p`. Del último no se pasa: antes de sumar el paso se mira si cabe en el tipo.
+    fn con_paso(&mut self, v: LocalId, (a, b, p): (Op, Op, &TExpr), al_reves: bool, t: IntT, cuerpo: &TBloque) -> Op {
+        let (ty, va) = (TN::Int(t), Lugar::de(v));
+        let po = self.op(p);
+        let po = if matches!(po, Op::Const(_)) { po } else { self.guardar(Valor::Usa(po), ty.clone()) };
+        if !matches!(po, Op::Const(Const::Int(1.., _))) {
+            self.check(Check::Paso { b: po.clone(), pos: p.pos });
+        }
+        if al_reves {
+            return self.con_paso_atras(&va, (a, b, po), t, cuerpo);
+        }
+        let b = self.guardar(Valor::Usa(b), ty.clone());
+        let mayor = t.rango().1;
+        // Hasta dónde se puede sumar.
+        let tope = match &po {
+            Op::Const(Const::Int(p, _)) => Op::Const(Const::Int(mayor - p, t)),
+            _ => self.guardar(Valor::Arit("-", Op::Const(Const::Int(mayor, t)), po.clone(), t), ty.clone()),
+        };
+        self.emit(Instr::Asigna(va.clone(), Valor::Usa(a)));
+        let (cab, dentro, sigue, fuera) = (self.nuevo_bloque(), self.nuevo_bloque(), self.nuevo_bloque(), self.nuevo_bloque());
+        self.f.bloques[self.cur].fin = Fin::Salta(cab);
+        self.cur = cab;
+        let c = self.guardar(Valor::Cmp("<", Op::Lugar(va.clone()), b, ty.clone()), TN::Bool);
+        self.f.bloques[self.cur].fin = Fin::Si(c, dentro, fuera);
+        self.cur = dentro;
+        self.cuerpo_bucle(cuerpo, fuera, None);
+        let c = self.guardar(Valor::Cmp("<=", Op::Lugar(va.clone()), tope, ty), TN::Bool);
+        self.f.bloques[self.cur].fin = Fin::Si(c, sigue, fuera);
+        self.cur = sigue;
+        self.emit(Instr::Asigna(va.clone(), Valor::Arit("+", Op::Lugar(va), po, t)));
+        self.f.bloques[self.cur].fin = Fin::Salta(cab);
+        self.cur = fuera;
+        Op::Const(Const::Unit)
+    }
+
+    /// Lo mismo con `reversed`: empieza en el último, que es `b - 1 - (b - a - 1) % p`.
+    fn con_paso_atras(&mut self, va: &Lugar, (a, b, p): (Op, Op, Op), t: IntT, cuerpo: &TBloque) -> Op {
+        let (ty, sin) = (TN::Int(t), IntT { con_signo: false, ..t });
+        let a = self.guardar(Valor::Usa(a), ty.clone());
+        let b = self.guardar(Valor::Usa(b), ty.clone());
+        let uno = Op::Const(Const::Int(1, t));
+        let (hay, dentro, sigue, fuera) = (self.nuevo_bloque(), self.nuevo_bloque(), self.nuevo_bloque(), self.nuevo_bloque());
+        let c = self.guardar(Valor::Cmp("<", a.clone(), b.clone(), ty.clone()), TN::Bool);
+        self.f.bloques[self.cur].fin = Fin::Si(c, hay, fuera);
+        self.cur = hay;
+        // Lo que va de uno a otro puede no caber con signo: la cuenta va sin él.
+        let sin_signo = |s: &mut Self, o: Op| match o {
+            Op::Const(Const::Int(x @ 0.., _)) => Op::Const(Const::Int(x, sin)),
+            o if t.con_signo => s.guardar(Valor::Recorta(o, t, sin), TN::Int(sin)),
+            o => o,
+        };
+        let (a2, b2, p2) = (sin_signo(self, a.clone()), sin_signo(self, b.clone()), sin_signo(self, p.clone()));
+        let d = self.guardar(Valor::Arit("-%", b2, a2, sin), TN::Int(sin));
+        let d = self.guardar(Valor::Arit("-%", d, Op::Const(Const::Int(1, sin)), sin), TN::Int(sin));
+        let mut r = self.guardar(Valor::Arit("%", d, p2, sin), TN::Int(sin));
+        if t.con_signo {
+            r = self.guardar(Valor::Recorta(r, sin, t), ty.clone());
+        }
+        let ultimo = self.guardar(Valor::Arit("-", b, r, t), ty.clone());
+        self.emit(Instr::Asigna(va.clone(), Valor::Arit("-", ultimo, uno, t)));
+        self.f.bloques[self.cur].fin = Fin::Salta(dentro);
+        self.cur = dentro;
+        self.cuerpo_bucle(cuerpo, fuera, None);
+        let c = self.guardar(Valor::Cmp("<", a, Op::Lugar(va.clone()), ty), TN::Bool);
+        self.f.bloques[self.cur].fin = Fin::Si(c, sigue, fuera);
+        self.cur = sigue;
+        self.emit(Instr::Asigna(va.clone(), Valor::Arit("-", Op::Lugar(va.clone()), p, t)));
+        self.f.bloques[self.cur].fin = Fin::Salta(dentro);
         self.cur = fuera;
         Op::Const(Const::Unit)
     }

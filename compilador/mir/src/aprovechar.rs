@@ -186,7 +186,7 @@ impl<'a> Apunta<'a> {
                 self.mira(cond);
                 self.mira(resultado);
             }
-            Check::DivCero { b: o, .. } | Check::Desplaza { b: o, .. } | Check::Rango { v: o, .. } | Check::Refinado { v: o, .. } | Check::Requires { cond: o, .. }
+            Check::DivCero { b: o, .. } | Check::Paso { b: o, .. } | Check::Desplaza { b: o, .. } | Check::Rango { v: o, .. } | Check::Refinado { v: o, .. } | Check::Requires { cond: o, .. }
             | Check::AEntero { v: o, .. } => self.mira(o),
             Check::Recursion { .. } => {}
         }
