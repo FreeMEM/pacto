@@ -370,9 +370,9 @@ fn listas_fijas(prog: &TPrograma, f: &mut FuncionMir, ajenas: &mut [bool]) -> Ve
     sobran
 }
 
-/// Las palabras de 8 bytes que pueden ocupar en la pila las listas escritas de una función. Cada llamada anidada tiene las suyas, y
+/// Los bytes que pueden ocupar en la pila las listas escritas de una función. Cada llamada anidada tiene las suyas, y
 /// la pila es para 10.000 (en WASM, 8 MB para 2.000).
-const EN_LA_PILA: u64 = 64;
+const EN_LA_PILA: u64 = 512;
 
 /// Deja en la pila las listas escritas a las que nadie mete ni quita nada ni las entrega, las primeras que quepan. Sus elementos
 /// pueden cambiar.
@@ -382,7 +382,7 @@ fn listas_en_la_pila(prog: &TPrograma, f: &mut FuncionMir) {
         for (i, ins) in bloque.instr.iter().enumerate() {
             if let Instr::Asigna(t, Valor::Lista(_, v)) = ins
                 && t.proy.is_empty()
-                && (1..=EN_LA_PILA).contains(&(v.len() as u64))
+                && !v.is_empty()
                 && matches!(prog.base(&f.locales[t.local].ty), TN::List(_))
             {
                 listas.push(((b, i), t.local, v.len() as u64));
@@ -406,7 +406,7 @@ fn listas_en_la_pila(prog: &TPrograma, f: &mut FuncionMir) {
         };
         let son = solo_miran(f, &u, t, &vale);
         if let (false, TN::List(el)) = (son.is_empty(), prog.base(&f.locales[t].ty)) {
-            let ocupa = palabras(prog, &el).saturating_mul(cuantos);
+            let ocupa = prog.tam(&el).0 * cuantos;
             if ocupa > queda {
                 continue;
             }

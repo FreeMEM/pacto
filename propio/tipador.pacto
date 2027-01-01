@@ -60,6 +60,15 @@ pub type Tipador {
     /// orden, y detrás las copias.
     registros: List[U32],
     enums: List[U32],
+    /// Por cada tipo ya mirado: si hay que soltar algo (1 no, 2 sí, 0 sin mirar), y lo que ocupa (alineado a 0, sin mirar).
+    sueltan: List[U32],
+    medidas: List[Medida],
+}
+
+/// Los bytes que ocupa un valor, y cómo se alinea.
+pub type Medida {
+    ocupa: U64,
+    alinea: U64,
 }
 
 /// Los dos lados de una cuenta.
@@ -851,6 +860,12 @@ fn lados(t: mut Tipador, izq: U32, der: U32, esp: U32, compara: Bool) -> Lados e
 
 /// Si hay que soltar algo al tirar un valor de este tipo.
 pub fn suelta_algo(t: mut Tipador, k: U32) -> Bool effects { alloc } {
+    while t.sueltan.len() <= k { t.sueltan.push(0); }
+    if t.sueltan[k] == 0 { t.sueltan[k] = if mira_si_suelta(mut t, k) { 2 } else { 1 }; }
+    t.sueltan[k] == 2
+}
+
+fn mira_si_suelta(t: mut Tipador, k: U32) -> Bool effects { alloc } {
     let k = base_de(mut t, k);
     if k == 0 { return false; }
     let n = tipos.nombre(ref t.c.t, k);
@@ -864,37 +879,100 @@ pub fn suelta_algo(t: mut Tipador, k: U32) -> Bool effects { alloc } {
     es_recurso(ref t, k)
 }
 
-/// Las palabras de 8 bytes que ocupa un valor de este tipo, como mucho. Si son `tope` o más, `tope`.
-pub fn palabras(t: mut Tipador, k: U32, tope: U32) -> U32 effects { alloc } {
-    let k = base_de(mut t, k);
-    if es(ref t, k, t.c.t.s.texto) or es(ref t, k, t.c.t.s.lista) { return tope.min(3); }
-    if es(ref t, k, t.c.t.s.array) {
-        let hay = escribe(ref t, tipos.arg(ref t.c.t, k, 1)).parse_u32().unwrap_or(0);
-        return tope.min(palabras(mut t, tipos.arg(ref t.c.t, k, 0), tope) * hay.min(tope));
-    }
-    if es(ref t, k, t.c.t.s.opcion) or es(ref t, k, t.c.t.s.resultado) {
-        let mut mayor: U32 = 0;
-        for x in base.valen(ref t.c, k) { mayor = mayor.max(palabras(mut t, x, tope)); }
-        return tope.min(mayor + 1);
-    }
-    if base.es_forma(ref t.c, tipos.nombre(ref t.c.t, k), Forma.Registro) {
-        let suyos = lo_que_lleva(mut t, k);
-        return de_varios(mut t, ref suyos, tope);
-    }
-    // Un número, o una enumeración: cuál es, y lo que lleva la variante mayor.
-    let mut mayor: U32 = 0;
-    for v in 0..variantes(ref t, k).len() {
-        let suyos = de_la_variante(mut t, k, v);
-        mayor = mayor.max(de_varios(mut t, ref suyos, tope));
-    }
-    tope.min(mayor + 1)
+// --- lo que ocupan ---
+
+/// Lo que mide la pila de un programa (`rt/src/pila.rs`). Un valor mayor no cabe nunca.
+const PILA: U64 = 268435456;
+
+/// Un tamaño que ya no importa cuál es: lo que ocupa más se cuenta como esto, y así no se desborda nada.
+const ENORME: U64 = 1099511627776;
+
+/// Los bytes que ocupa un tipo y cómo se alinea, como lo hace LLVM en todos los destinos.
+pub fn mide(t: mut Tipador, k: U32) -> Medida effects { alloc } {
+    while t.medidas.len() <= k { t.medidas.push(Medida { ocupa: 0, alinea: 0 }); }
+    if t.medidas[k].alinea == 0 { t.medidas[k] = calcula(mut t, k); }
+    t.medidas[k].copy()
 }
 
+fn calcula(t: mut Tipador, k: U32) -> Medida effects { alloc } {
+    let k = base_de(mut t, k);
+    if k == t.i128 { return igual(16); }
+    if es_entero(ref t, k) { return igual(1 << (sitio(ref t, k) % 4)); }
+    if es_decimal(ref t, k) { return igual(if k == t.c.t.b.f32 { 4 } else { 8 }); }
+    let n = tipos.nombre(ref t.c.t, k);
+    if k == t.nunca or n in [t.c.t.s.logico, t.c.t.s.unidad] { return igual(1); }
+    if n in [t.c.t.s.texto, t.c.t.s.lista] { return Medida { ocupa: 24, alinea: 8 }; }
+    if n == t.c.t.s.llave { return igual(4); }
+    if n == t.c.t.s.cptr or es_recurso(ref t, k) { return igual(8); }
+    if n == t.c.t.s.array {
+        let uno = mide(mut t, tipos.arg(ref t.c.t, k, 0));
+        let hay = escribe(ref t, tipos.arg(ref t.c.t, k, 1)).parse_u64().unwrap_or(0);
+        return Medida { ocupa: ENORME.min(uno.ocupa * hay), alinea: uno.alinea };
+    }
+    if base.es_forma(ref t.c, n, Forma.Registro) {
+        let suyos = lo_que_lleva(mut t, k);
+        return mide_juntos(mut t, ref suyos);
+    }
+    let hay = hueco(mut t, k);
+    if hay == 0 { igual(4) } else { Medida { ocupa: 8 + 8 * hay, alinea: 8 } }
+}
+
+/// La medida de un número, que se alinea a lo que ocupa.
+fn igual(n: U64) -> Medida { Medida { ocupa: n, alinea: n } }
+
 /// Lo mismo, de varios valores seguidos.
-fn de_varios(t: mut Tipador, son: ref List[U32], tope: U32) -> U32 effects { alloc } {
-    let mut da: U32 = 0;
-    for x in son { da = tope.min(da + palabras(mut t, x, tope)); }
+pub fn mide_juntos(t: mut Tipador, suyos: ref List[U32]) -> Medida effects { alloc } {
+    let mut da = igual(0);
+    da.alinea = 1;
+    for x in suyos {
+        let una = mide(mut t, x);
+        da.ocupa = redondea(da.ocupa, una.alinea) + una.ocupa;
+        da.alinea = da.alinea.max(una.alinea);
+    }
+    da.ocupa = ENORME.min(redondea(da.ocupa, da.alinea));
     da
+}
+
+fn redondea(n: U64, a: U64) -> U64 { (n + a - 1) / a * a }
+
+/// De cuántos números de 64 bits es el hueco para lo que lleva una enumeración, también `Option` y `Result`.
+pub fn hueco(t: mut Tipador, k: U32) -> U64 effects { alloc } {
+    let mut mayor: U64 = 0;
+    if es(ref t, k, t.c.t.s.opcion) or es(ref t, k, t.c.t.s.resultado) {
+        for x in base.valen(ref t.c, k) { mayor = mayor.max(mide(mut t, x).ocupa); }
+    } else {
+        for v in 0..variantes(ref t, k).len() {
+            let suyos = de_la_variante(mut t, k, v);
+            mayor = mayor.max(mide_juntos(mut t, ref suyos).ocupa);
+        }
+    }
+    (mayor + 7) / 8
+}
+
+/// Si es, o lleva en un `Option` o un `Result`, un registro o una enumeración que no cabe en la pila.
+fn lleva_uno_enorme(t: mut Tipador, k: U32) -> Bool effects { alloc } {
+    if not es(ref t, k, t.c.t.s.opcion) and not es(ref t, k, t.c.t.s.resultado) {
+        return base.declarada(ref t.c, tipos.nombre(ref t.c.t, k)) != 0 and mide(mut t, k).ocupa > PILA;
+    }
+    for x in base.valen(ref t.c, k) { if lleva_uno_enorme(mut t, x) { return true; } }
+    false
+}
+
+/// Lo que no cabe en la pila no se puede usar. Se dice del primero que no cabe, y no de los que lo llevan dentro.
+fn los_que_no_caben(t: mut Tipador) effects { alloc } {
+    for k in t.registros + t.enums {
+        if mide(mut t, k).ocupa <= PILA { continue; }
+        let mut dicho = false;
+        for x in lo_que_lleva(mut t, k) { if lleva_uno_enorme(mut t, x) { dicho = true; } }
+        if dicho { continue; }
+        base.mal_con(
+            mut t.c,
+            "E0702",
+            f"un valor de '{escribe(ref t, k)}' ocupa más de 256 MB, y vive en la pila",
+            ficha(ref t.c, base.declarada(ref t.c, tipos.nombre(ref t.c.t, k))),
+            arregla("usar_lista", "pasa a una List lo que más ocupa, que vive en el montón (pide alloc)"),
+        );
+    }
 }
 
 /// Si es una lista de algo que hay que soltar.
@@ -2326,6 +2404,8 @@ pub fn tipa(c: Comprobador) -> Tipador effects { alloc } {
         fijas: [],
         registros: [],
         enums: [],
+        sueltan: [],
+        medidas: [],
     };
     if not t.c.errores.is_empty() { return t; }
     let nunca = nombres.numero(mut t.c.t.nombres, ref "!");
@@ -2362,5 +2442,6 @@ pub fn tipa(c: Comprobador) -> Tipador effects { alloc } {
     t.params = [];
     t.valen = [];
     if t.c.errores.is_empty() { copias(mut t); }
+    if t.c.errores.is_empty() { los_que_no_caben(mut t); }
     t
 }

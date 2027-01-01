@@ -46,8 +46,6 @@ type Baja {
     /// En `a[i] += x`, la ficha de `a[i]` y su sitio, que ya se ha calculado, hasta que se lee. 0: no hay.
     ficha_del_sitio: U32,
     sitio: U32,
-    /// Por cada tipo: 1 si no hay que soltar nada al tirarlo, 2 si sí, 0 si no se ha mirado.
-    se_suelta: List[U32],
     i32: U32,
     unidad: U32,
 }
@@ -59,11 +57,7 @@ fn base_de(b: mut Baja, k: U32) -> U32 effects { alloc } { tipador.base_de(mut b
 fn se_copia(b: mut Baja, k: U32) -> Bool effects { alloc } { tipador.es_copia(mut b.m.t, k) }
 
 /// Si hay que soltar algo al tirar un valor de este tipo.
-fn suelta(b: mut Baja, k: U32) -> Bool effects { alloc } {
-    while b.se_suelta.len() <= k { b.se_suelta.push(0); }
-    if b.se_suelta[k] == 0 { b.se_suelta[k] = if tipador.suelta_algo(mut b.m.t, k) { 2 } else { 1 }; }
-    b.se_suelta[k] == 2
-}
+fn suelta(b: mut Baja, k: U32) -> Bool effects { alloc } { tipador.suelta_algo(mut b.m.t, k) }
 
 /// Si es una lista de algo que hay que soltar.
 fn lista_que_suelta(b: mut Baja, k: U32) -> Bool effects { alloc } {
@@ -1776,7 +1770,6 @@ pub fn baja(t: Tipador) -> Mir effects { alloc } {
         bucles: [],
         ficha_del_sitio: 0,
         sitio: 0,
-        se_suelta: [],
         i32,
         unidad: 1,
     };

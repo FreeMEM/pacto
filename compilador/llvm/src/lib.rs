@@ -159,7 +159,7 @@ impl<'m> Gen<'m> {
             }
             (Fijo::Caso(k, v), e) if !v.is_empty() => {
                 let campos = self.variantes(&e)[*k].1.clone();
-                let sobra = self.palabras_carga(&e) * 8 - self.tam_estructura(&campos).0;
+                let sobra = self.palabras_carga(&e) * 8 - self.prog.tam_juntos(&campos).0;
                 let (tipos, valores, _) = self.seguidos(campos.iter().zip(v));
                 // `[0 x i64]` no ocupa, pero pone lo que le sigue donde empieza la carga.
                 (format!("{{ i32, [0 x i64], {{ {tipos} }}, [{sobra} x i8] }}"),
