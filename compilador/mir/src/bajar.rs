@@ -562,9 +562,12 @@ impl<'p> B<'p> {
                     return self.op(p);
                 }
                 // Las partes se miran al final, todas juntas: mientras se calculan no puede cambiar ninguna.
-                if (ps.len() > 2 || ps.iter().any(|p| matches!(p.k, TK::ATexto(_)))) && ps.len() > 1 && !ps[1..].iter().any(|p| cambia_algo(p)) {
+                let quietas = ps.len() > 1 && !ps[1..].iter().any(|p| cambia_algo(p));
+                if quietas && (ps.len() > 2 || ps.iter().any(|p| matches!(p.k, TK::ATexto(_)))) {
                     return self.une(&ps, e.pos);
                 }
+                // `f"{a}{b}"` es `"" + a + b`: sin el vacío, son solo dos. Si `b` cambia `a`, hace falta lo que valía antes.
+                let (a, b) = if quietas { (ps[0], ps[1]) } else { (&**a, &**b) };
                 let (a, b) = (self.op(a), self.op(b));
                 self.guardar(Valor::Concat(a, b), ty)
             }

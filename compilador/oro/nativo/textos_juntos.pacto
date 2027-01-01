@@ -1,0 +1,18 @@
+module compilador.oro.nativo.textos_juntos
+
+fn dos(a: ref Text, b: ref Text) -> Text effects { alloc } { f"{a}{b}" }
+
+fn tres(a: ref Text, n: U64, b: ref Text) -> Text effects { alloc } { f"{a} {n}{b}" }
+
+fn mas(t: mut Text, a: ref Text) effects { alloc } { t += f"{t}{a}"; }
+
+fn main(c: ref Key[Console]) effects { console.print, alloc } {
+    let mut largo: U64 = 0;
+    for i in 0..100 {
+        largo += dos(ref "uno", ref "dos").len();
+        largo += tres(ref "uno", i, ref "dos").len();
+    }
+    let mut t = "ya";
+    mas(mut t, ref "va");
+    c.print(f"{largo} {t}");
+}

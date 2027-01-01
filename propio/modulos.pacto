@@ -48,7 +48,7 @@ pub type Programa {
 /// Los nombres que hay desde una ficha, con sus puntos.
 fn puntos(l: ref Leido, f: U64, cuantos: U64) -> Text effects { alloc } {
     let mut da = l.fichas[f].texto.copy();
-    for k in 1..cuantos { da = da + "." + l.fichas[f + k * 2].texto; }
+    for k in 1..cuantos { da += "." + l.fichas[f + k * 2].texto; }
     da
 }
 
@@ -91,13 +91,13 @@ pub fn raiz_de(entrada: ref Text, modulo: ref Text) -> Text effects { alloc } {
     let quedan = partes.len() - previos;
     for k in 0..previos { if partes[quedan + k] != tramos[k] { return carpeta.copy(); } }
     let mut da = "";
-    for k in 0..quedan { da = if k == 0 { partes[k].copy() } else { da + "/" + partes[k] }; }
+    for k in 0..quedan { da = if k == 0 { partes[k].copy() } else { f"{da}/{partes[k]}" }; }
     da
 }
 
 fn ruta_en(raiz: ref Text, modulo: ref Text) -> Text effects { alloc } {
     let mut da = raiz.copy();
-    for t in modulo.split(".") { da = if da == "" { t.copy() } else { da + "/" + t }; }
+    for t in modulo.split(".") { da = if da == "" { t.copy() } else { f"{da}/{t}" }; }
     da + ".pacto"
 }
 
@@ -166,7 +166,7 @@ fn busca(p: ref Programa, nombre: ref Text) -> Option[U64] { first(k for k, m in
 
 /// Una ruta escrita desde la carpeta `en`, para la máquina. Con `en` vacía, tal cual.
 pub fn desde(en: ref Text, ruta: ref Text) -> Text effects { alloc } {
-    if en == "" or ruta.starts_with("/") { ruta.copy() } else { en + "/" + ruta }
+    if en == "" or ruta.starts_with("/") { ruta.copy() } else { f"{en}/{ruta}" }
 }
 
 /// La misma, para una llave de toda la máquina (`--root /`), que no quiere la barra de delante.
@@ -201,7 +201,7 @@ fn sigue(
         if ya.is_some() {
             let j = ya.unwrap_or(0);
             let mut ciclo = "";
-            for x in camino { if x == j or ciclo != "" { ciclo = ciclo + p.modulos[x].nombre + " -> "; } }
+            for x in camino { if x == j or ciclo != "" { ciclo += p.modulos[x].nombre + " -> "; } }
             if ciclo != "" {
                 pon_error(
                     mut p,
@@ -409,7 +409,7 @@ fn se_puede(r: mut Resuelve, m: U32, f: U32, donde: U32) -> Bool effects { alloc
 
 /// El nombre completo de lo que declara el módulo `m`, contando desde 1.
 fn completo(r: ref Resuelve, m: U32, corto: ref Text) -> Text effects { alloc } {
-    if m == 1 { corto.copy() } else { r.p.modulos[m - 1].nombre + "." + corto }
+    if m == 1 { corto.copy() } else { f"{r.p.modulos[m - 1].nombre}.{corto}" }
 }
 
 /// Escribe el nombre completo en una ficha cuyo nombre corto es del módulo `m`.
@@ -420,7 +420,7 @@ fn completa(r: mut Resuelve, m: U32, f: U32) effects { alloc } {
 
 /// Escribe en su ficha el otro nombre de un parámetro de tipo que se llama como un tipo del fichero de entrada.
 fn aparta(r: mut Resuelve, f: U32) effects { alloc } {
-    let suyo = r.aparte + "." + r.p.l.fichas[f].texto;
+    let suyo = f"{r.aparte}.{r.p.l.fichas[f].texto}";
     r.p.l.fichas[f].texto = suyo;
 }
 
@@ -583,7 +583,7 @@ fn declaracion(r: mut Resuelve, n: U32) effects { alloc } {
     r.locales = [];
     r.apartados = [];
     let modulo = r.p.modulos[r.cual].nombre.copy();
-    r.aparte = modulo + "." + nombre_escrito(ref r.p.l, n);
+    r.aparte = f"{modulo}.{nombre_escrito(ref r.p.l, n)}";
     let que = forma(ref r, n);
     if que in [Forma.Recurso, Forma.Constante] { return; }
     if que in [Forma.Funcion, Forma.Registro, Forma.Enumeracion] {

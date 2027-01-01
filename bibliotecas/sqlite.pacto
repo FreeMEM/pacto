@@ -138,10 +138,7 @@ pub fn preparar(db: ref Db, sql: ref Text) -> Result[Consulta, Fallo] effects { 
 pub fn poner(db: ref Db, q: ref Consulta, valores: ref List[Dato]) -> Result[(), Fallo] effects { extern, alloc } {
     let faltan = unsafe "la sentencia está preparada" { sqlite3_bind_parameter_count(ref q.s) };
     if faltan.to_text() != valores.len().to_text() {
-        return Err(Fallo.Sql(
-            25,
-            "la consulta tiene " + faltan.to_text() + " '?' y llegan " + valores.len().to_text() + " valores",
-        ));
+        return Err(Fallo.Sql(25, f"la consulta tiene {faltan} '?' y llegan {valores.len()} valores"));
     }
     unsafe "la sentencia está preparada; reset repite el error de la vuelta anterior, que ya se dio" {
         sqlite3_reset(ref q.s);
