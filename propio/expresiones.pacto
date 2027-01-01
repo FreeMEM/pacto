@@ -26,6 +26,7 @@ use propio.base.{
     Comprobador,
     Entrega,
     Mirada,
+    Viene,
     base_de,
     campos_de,
     cuantos,
@@ -97,7 +98,7 @@ use propio.genericos.{
     tiene_param_sin_copia,
     vale,
 }
-use propio.lexico.{Arreglo, arregla, con_riesgo}
+use propio.lexico.{Arreglo, arregla, arregla_en, con_riesgo}
 
 /// Los métodos de las llaves, para buscar el parecido.
 const DE_LLAVE: List[Text] = [
@@ -341,8 +342,10 @@ fn guarda(c: mut Comprobador, n: U32) effects { alloc } {
     }
     if pide == 0 { t = tipos.fija(mut c.t, t); }
     let por_saber = if t != 0 and genericos.le_falta(ref c, t) and como != "(" { n } else { 0 };
+    let donde = ficha(ref c, hijo(ref c, n, 0));
     let Some(origenes) = vista else {
         declara(mut c, nombre, cambia, 0, t);
+        propiedad.nace(mut c, Viene.Let, donde);
         let v: U32 = c.d.vars.len() - 1;
         c.d.vars[v].por_saber = por_saber;
         c.d.vars[v].sabido = sabido;
@@ -354,7 +357,7 @@ fn guarda(c: mut Comprobador, n: U32) effects { alloc } {
         // `llano` escribe así el `mut x` de un `let Some(mut x) = …`.
         if forma(ref c, valor) == Forma.Variable {
             if let Some(v) = propiedad.la_de(mut c, valor) and c.d.vars[v].dentro and c.d.vars[v].nombre == nombre {
-                arreglos += para_cambiar(ref c, v, "");
+                arreglos += para_cambiar(mut c, v);
             }
         }
         mal_con(mut c, "E0401", f"'{como}' mira algo prestado, y por ahí solo se lee: no puede ser mut", f, arreglos);
@@ -362,6 +365,7 @@ fn guarda(c: mut Comprobador, n: U32) effects { alloc } {
     // Antes de que se vea la nueva, que puede llamarse igual.
     let sitios = propiedad.sitios_de(mut c, valor);
     declara(mut c, nombre, cambia, 0, t);
+    propiedad.nace(mut c, Viene.Let, donde);
     let v: U32 = c.d.vars.len() - 1;
     c.d.vars[v].por_saber = por_saber;
     c.d.vars[v].sabido = sabido;
@@ -492,6 +496,8 @@ fn abre_registro(c: mut Comprobador, n: U32) effects { alloc } {
         let suyo: U32 = first(tipos_suyos[j] for j, suyo_nombre in nombres_suyos if suyo_nombre == campo).unwrap_or(0);
         let cambia = c.l.arbol.nodos[hijo(ref c, abiertos, k)].dato == 1;
         declara(mut c, vars[k], cambia, 0, suyo);
+        let x = hijo(ref c, abiertos, k);
+        propiedad.nace(mut c, Viene.Campo, ficha(ref c, if hijo(ref c, x, 0) == 0 { x } else { hijo(ref c, x, 0) }));
     }
 }
 
@@ -706,23 +712,70 @@ fn indice(c: mut Comprobador, de: U32, i: U32) -> U32 effects { alloc } {
     t
 }
 
-/// Qué hacer para poder cambiar la variable `v`: `si_no`, salvo si es un parámetro o si la liga un patrón.
-fn para_cambiar(c: ref Comprobador, v: U32, si_no: Text) -> List[Arreglo] effects { alloc } {
-    let como = texto(ref c, c.d.vars[v].nombre);
-    if not c.d.vars[v].dentro {
-        if c.d.vars[v].modo == analizador.modo_propio() { return arregla("declarar_mut", si_no); }
-        return arregla("pedir_mut", f"recibe '{como}' como 'mut' en lugar de 'ref'");
+/// Qué hacer para poder cambiar la variable `v`. Si hay dos maneras, no son lo mismo.
+fn para_cambiar(c: mut Comprobador, v: U32) -> List[Arreglo] effects { alloc } {
+    let x = texto(ref c, c.d.vars[v].nombre);
+    let donde = c.d.vars[v].donde;
+    let suyo = c.d.vars[v].tipo;
+    let copia = base.se_copia(mut c, suyo);
+    let puntero = c.d.vars[v].puntero;
+    // La condición de un caso mira lo que saca su patrón antes de que se pueda cambiar.
+    if c.d.vars[v].viene == Viene.Patron and c.d.en_condicion != 0 and v in c.d.vivas[propiedad.del_bloque(ref c)..] {
+        return arregla("cambiar_dentro", "una condición no cambia lo que saca el patrón: hazlo dentro del caso");
     }
-    arregla(
-        "mirar_con_mut",
-        f"para cambiar '{como}' en su sitio, pon 'mut' delante de lo que mira el patrón: 'match mut …', 'if let … = mut …'",
-    )
+    let mut da: List[Arreglo] = [];
+    match c.d.vars[v].viene {
+        Viene.Fija => {},
+        // Lo prestado de una constante no cuelga de nada.
+        Viene.Let => da += if puntero and c.d.vars[v].origenes.is_empty() {
+            arregla("copiar", "guarda una copia con .copy() y cámbiala")
+        } else if puntero {
+            arregla("prestar_con_mut", f"para cambiar lo que mira: let {x} = mut …")
+        } else {
+            arregla_en(donde, "declarar_mut", f"declara 'let mut {x}'")
+        },
+        Viene.Campo => da += arregla_en(donde, "declarar_mut", f"pon 'mut' al abrirlo: mut {x}"),
+        Viene.Patron if c.d.vars[v].dentro => {
+            let mira = "pon 'mut' delante de lo que mira el patrón: 'match mut …', 'if let … = mut …'";
+            da += arregla("mirar_con_mut", f"para cambiar '{x}' en su sitio, {mira}");
+            // De algo propio también se saca, si se entrega.
+            if copia or c.d.vars[v].saca.is_some() {
+                da += arregla_en(donde, "declarar_mut", f"para cambiarlo solo aquí, pon 'mut' en el patrón: mut {x}");
+            }
+        },
+        Viene.Patron => da += if puntero and not copia {
+            arregla("copiar", "guarda una copia con .copy() y cámbiala")
+        } else {
+            arregla_en(donde, "declarar_mut", f"pon 'mut' en el patrón: mut {x}")
+        },
+        Viene.Vuelta => {
+            da += arregla_en(donde, "recorrer_con_mut", f"para cambiar los de la lista: for mut {x} in …");
+            if copia { da += en_otra(ref x, "en esta vuelta", 0); }
+        },
+        Viene.Cuenta => {
+            da += en_otra(ref x, "en esta vuelta", 0);
+            da += arregla("usar_while", "para cambiar por dónde va, usa un while");
+        },
+        Viene.Parametro if c.d.vars[v].modo != analizador.modo_propio() => {
+            da += arregla("pedir_mut", f"recibe '{x}' como 'mut' en lugar de 'ref'");
+        },
+        Viene.Parametro => {
+            da += en_otra(ref x, "aquí", donde);
+            if not copia { da += arregla("pedir_mut", f"para que lo vea quien llama, recibe '{x}' como 'mut'"); }
+        },
+    }
+    da
+}
+
+/// Cambiar otra variable que se llama igual.
+fn en_otra(x: ref Text, cuando: Text, donde: U32) -> List[Arreglo] effects { alloc } {
+    arregla_en(donde, "otra_variable", f"para cambiar '{x}' solo {cuando}: let mut {x} = {x};")
 }
 
 /// E0401: se le da un valor a algo que no es mutable.
 fn no_cambia(c: mut Comprobador, v: U32, f: U32) effects { alloc } {
     let como = texto(ref c, c.d.vars[v].nombre);
-    let arreglo = para_cambiar(ref c, v, f"declara 'let mut {como}'");
+    let arreglo = para_cambiar(mut c, v);
     mal_con(mut c, "E0401", f"'{como}' no es mutable", f, arreglo);
 }
 
@@ -1579,13 +1632,8 @@ fn se_presta_con_mut(c: mut Comprobador, n: U32, escribe: Text, entero: Bool) ef
     };
     if not c.d.vars[v].cambia {
         let como = texto(ref c, c.d.vars[v].nombre);
-        mal_con(
-            mut c,
-            "E0402",
-            f"'{como}' no es mutable: no vale con '{escribe}'",
-            f,
-            para_cambiar(ref c, v, f"declara 'let mut {como}'"),
-        );
+        let arreglos = para_cambiar(mut c, v);
+        mal_con(mut c, "E0402", f"'{como}' no es mutable: no vale con '{escribe}'", f, arreglos);
     }
     propiedad.mira_si_cambia(mut c, v, n, f);
     // La condición de eso, o la de lo que lo lleva, se miraría a medio cambiar. En un `let v = mut lugar`, la del lugar mismo se
@@ -1759,8 +1807,12 @@ fn para(c: mut Comprobador, n: U32) -> U32 effects { alloc } {
     if cambia { propiedad.presta_a(mut c, inicio, var, 0); }
     abre(mut c);
     let u64 = c.t.b.u64;
-    if en_cual != 0 { declara(mut c, cual, false, 0, u64); }
+    if en_cual != 0 {
+        declara(mut c, cual, false, 0, u64);
+        propiedad.nace(mut c, Viene.Cuenta, en_cual);
+    }
     declara(mut c, var, cambia, if cambia { analizador.modo_mut() } else { 0 }, el);
+    propiedad.nace(mut c, if fin == 0 { Viene.Vuelta } else { Viene.Cuenta }, c.l.arbol.nodos[n].dato);
     // La variable de un `for` sobre una lista es un préstamo de cada elemento, si no se copia solo.
     if fin == 0 and not cambia {
         let ultima = c.d.vivas.len() - 1;
@@ -1794,6 +1846,7 @@ fn patron(c: mut Comprobador, n: U32, t: U32, entre: Bool) effects { alloc } {
             let x = nombre_de(mut c, n);
             if entre { nombre_entre_casos(mut c, texto(ref c, x), ficha(ref c, n)); }
             declara(mut c, x, false, 0, t);
+            propiedad.nace(mut c, Viene.Patron, ficha(ref c, n));
         },
         Forma.PatronVariante => patron_variante(mut c, n, t, entre),
         Forma.PatronEntero | Forma.PatronTexto | Forma.PatronLogico => patron_literal(mut c, n, t),
@@ -2309,13 +2362,8 @@ fn argumento(c: mut Comprobador, arg: U32, modo: U32, que: ref Text, antes: U64,
     let Some(v) = propiedad.la_de(mut c, x) else { return t; };
     if not c.d.vars[v].cambia {
         let como = texto(ref c, c.d.vars[v].nombre);
-        mal_con(
-            mut c,
-            "E0402",
-            f"'{como}' no es mutable: no se puede prestar con 'mut'",
-            f,
-            para_cambiar(ref c, v, f"declara 'let mut {como}'"),
-        );
+        let arreglos = para_cambiar(mut c, v);
+        mal_con(mut c, "E0402", f"'{como}' no es mutable: no se puede prestar con 'mut'", f, arreglos);
     }
     propiedad.mira_si_cambia_hasta(mut c, v, x, f, antes);
     t
@@ -2835,13 +2883,8 @@ fn metodo(c: mut Comprobador, n: U32) -> U32 effects { alloc } {
     if let Some(v) = de_quien {
         if not c.d.vars[v].cambia {
             let como = texto(ref c, c.d.vars[v].nombre);
-            mal_con(
-                mut c,
-                "E0401",
-                f"'{m}' modifica '{como}', que no es mutable",
-                f,
-                para_cambiar(ref c, v, f"declara 'let mut {como}' o recíbelo con 'mut'"),
-            );
+            let arreglos = para_cambiar(mut c, v);
+            mal_con(mut c, "E0401", f"'{m}' modifica '{como}', que no es mutable", f, arreglos);
         }
         mira_si_cambia(mut c, v, de, f);
     }

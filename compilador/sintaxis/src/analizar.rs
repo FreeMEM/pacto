@@ -17,7 +17,7 @@ pub fn analizar(fuente: &str) -> R<Programa> {
 /// Analiza un fichero de un programa de varios: sus posiciones llevan su número.
 pub fn analizar_fichero(fuente: &str, fichero: u16) -> R<Programa> {
     let (toks, docs) = tokenize_fichero(fuente, fichero)?;
-    let mut p = Parser { t: toks, i: 0, docs, no_record: false, en_contrato: false, olds: 0, empezada: None, mutables: None };
+    let mut p = Parser { t: toks, i: 0, docs, no_record: false, en_contrato: false, olds: 0, empezada: None, mutables: vec![] };
     p.programa().map_err(|d| crate::costumbres::aconseja(&p.t, d))
 }
 
@@ -31,8 +31,8 @@ struct Parser {
     olds: u32,
     /// El bloque con el que empieza la sentencia, ya leído: `unary` sigue desde él.
     empezada: Option<Expr>,
-    /// Dentro del patrón de un `let … else`, lo ligado con `mut`.
-    mutables: Option<Vec<(String, Pos)>>,
+    /// Lo que lleva `mut` en el patrón que se acaba de leer.
+    mutables: Vec<(String, Pos)>,
 }
 
 /// De menos a más fuerte. Los de bits van por encima de las comparaciones: `a & b == c` es `(a & b) == c`.
@@ -58,6 +58,19 @@ fn bloque(b: Bloque) -> Expr {
     Expr { pos: b.pos, k: ExprK::Block(b) }
 }
 
+/// Un nombre con `mut` en un patrón es un `let mut x = x;` delante de lo que se hace con él.
+fn con_mut((n, pos): &(String, Pos)) -> Stmt {
+    Stmt::Let { nombre: n.clone(), mutable: true, ann: OnceLock::new(), valor: Expr { k: ExprK::Var(n.clone()), pos: *pos }, pos: *pos }
+}
+
+/// En el patrón de algo que se mira con `mut` no hay otro.
+fn sobra_el_mut(mutables: &[(String, Pos)]) -> R<()> {
+    match mutables.first() {
+        Some((_, suya)) => Err(sintaxis("lo que sale de un lugar con 'mut' ya se puede cambiar: quita este 'mut'", *suya)),
+        None => Ok(()),
+    }
+}
+
 /// Una de las condiciones de un `if` o un `while` que lleva algún `let`.
 enum Mira {
     Cierta(Expr),
@@ -65,16 +78,14 @@ enum Mira {
 }
 
 /// Cada `let` es un `match { patrón => lo de dentro, _ => otro }`, con el del siguiente dentro de su caso, y lo que se mira antes que
-/// ellos, un `if`. Si no encaja uno de dentro, salta al `otro` del primero. Cada nombre con `mut` es un `let mut x = x;` delante del
-/// cuerpo. `pos`: la del `if`; `epos`: la del `else`, o donde empieza todo si no lo hay.
+/// ellos, un `if`. Si no encaja uno de dentro, salta al `otro` del primero. Los `let` de los nombres con `mut` van
+/// delante del cuerpo. `pos`: la del `if`; `epos`: la del `else`, o donde empieza todo si no lo hay.
 fn encadena(pos: Pos, miran: Vec<Mira>, mut cuerpo: Bloque, epos: Pos, mut otro: Option<Expr>) -> Expr {
     let mut copias = vec![];
     for (k, m) in miran.iter().enumerate() {
         let Mira::Saca { mutables, .. } = m else { continue };
         let tapa = |n: &str| miran[k + 1..].iter().any(|m| matches!(m, Mira::Saca { patron, .. } if patron.liga(n)));
-        copias.extend(mutables.iter().filter(|(n, _)| !tapa(n)).map(|(n, pos)| {
-            Stmt::Let { nombre: n.clone(), mutable: true, ann: OnceLock::new(), valor: Expr { k: ExprK::Var(n.clone()), pos: *pos }, pos: *pos }
-        }));
+        copias.extend(mutables.iter().filter(|(n, _)| !tapa(n)).map(con_mut));
     }
     cuerpo.stmts.splice(0..0, copias);
     for (k, m) in miran.into_iter().enumerate().rev() {
@@ -654,20 +665,17 @@ impl Parser {
     /// el de las demás. Así vale lo mismo que en un `match`.
     /// El patrón de un `let` y su `=`, con los nombres que llevan `mut`.
     fn patron_de_let(&mut self) -> R<(Patron, Vec<(String, Pos)>)> {
-        let fuera = self.mutables.replace(Vec::new());
-        let patron = self.patron();
-        let mutables = std::mem::replace(&mut self.mutables, fuera).unwrap_or_default();
-        let patron = patron?;
+        let patron = self.patron()?;
         self.expect_p("=")?;
-        Ok((patron, mutables))
+        Ok((patron, std::mem::take(&mut self.mutables)))
     }
 
     /// Lo que se mira con unos patrones. Con `mut` delante es un lugar, y lo que sale de él es él mismo: se cambia ahí.
     fn mirado(&mut self, mutables: &[(String, Pos)], nivel: usize, no_record: bool) -> R<Box<Expr>> {
         let pos = self.cur().pos;
         let con_mut = self.eat_kw("mut").is_some();
-        if con_mut && let Some((_, suya)) = mutables.first() {
-            return Err(sintaxis("lo que sale de un lugar con 'mut' ya se puede cambiar: quita este 'mut'", *suya));
+        if con_mut {
+            sobra_el_mut(mutables)?;
         }
         let fuera = std::mem::replace(&mut self.no_record, no_record);
         let e = self.binary(nivel);
@@ -1415,12 +1423,21 @@ impl Parser {
             while !self.at_p("}") {
                 let ppos = self.cur().pos;
                 let patron = self.patron()?;
+                let mutables = std::mem::take(&mut self.mutables);
+                if matches!(subj.k, ExprK::Unary { op: "mut", .. }) {
+                    sobra_el_mut(&mutables)?;
+                }
                 let si = match self.eat_kw("if") {
                     Some(_) => Some(self.condicion_de_caso()?),
                     None => None,
                 };
                 self.expect_p("=>")?;
-                let cuerpo = self.hace()?;
+                let mut cuerpo = self.hace()?;
+                if !mutables.is_empty() {
+                    let mut b = if let ExprK::Block(b) = cuerpo.k { b } else { Bloque { stmts: vec![], pos: cuerpo.pos, cola: Some(Box::new(cuerpo)) } };
+                    b.stmts.splice(0..0, mutables.iter().map(con_mut));
+                    cuerpo = bloque(b);
+                }
                 brazos.push(Brazo { patron, si, cuerpo, pos: ppos, puesto: false });
                 if self.at_p(";") {
                     return Err(sintaxis("los casos de un match se separan con ',', no con ';'", self.cur().pos)
@@ -1530,9 +1547,9 @@ impl Parser {
                 _ => Err(self.fallo_esperado("INT")),
             };
         }
-        if self.mutables.is_some() && self.eat_kw("mut").is_some() {
+        if self.eat_kw("mut").is_some() {
             let (n, pos) = self.ident("un nombre")?;
-            self.mutables.as_mut().unwrap().push((n.clone(), pos));
+            self.mutables.push((n.clone(), pos));
             return Ok(Patron { k: PatronK::Bind(n), pos });
         }
         let mut nombre = self.ident("un patrón")?.0;

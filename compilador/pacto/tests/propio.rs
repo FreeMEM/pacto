@@ -520,6 +520,9 @@ fn pacto_arregla() {
     // Un efecto de fuera lo decide una persona; y de dos enumeraciones con ese caso, también. Sin su formato, lo demás no se toca.
     for (t, quedan) in [("module a\nfn f(k:ref Key[Console]){ k.print(3); }\nfn main(){}", 1),
                         ("module a\nenum A { Uno, Dos }\nenum B { Uno, Tres }\nfn f(_b:B){}\nfn main(){ f(Uno); }", 1),
+                        // Cambiar lo que se recibe, o lo de la lista, tiene dos maneras; y de poner un `mut` no puede salir otro error.
+                        ("module a\nfn f(l:List[U8]) effects{alloc}{ l.push(1); for x in l { x+=1; } }\nfn main(){}", 2),
+                        ("module a\nfn f(l:List[List[U8]]) effects{alloc}{ for x in l { x.push(1); } }\nfn main(){}", 1),
                         ("module a\nfn main( {}", 1)] {
         pon("dos/b.pacto", t);
         assert_eq!(pacto(&["arregla", "dos/b.pacto"]), de("", &format!("dos/b.pacto: {quedan} error(es) sin arreglar: míralos con pacto check dos/b.pacto\n"), 1));

@@ -210,8 +210,6 @@ type Analizador {
     en_contrato: Bool,
     /// El bloque con el que empieza la sentencia ya está en la pila: `unaria` sigue desde él.
     empezada: Bool,
-    /// Dentro del patrón de un `let … else`, donde vale `mut`.
-    en_saca: Bool,
 }
 
 /// El hijo `k` de un nodo.
@@ -950,9 +948,7 @@ fn hay_saca(p: ref Analizador) -> Bool {
 
 /// El patrón de un `let` y su `=`.
 fn patron_de_let(p: mut Analizador) -> Result[(), Fallo] effects { alloc } {
-    p.en_saca = true;
     patron(mut p)?;
-    p.en_saca = false;
     exige(mut p, "=")
 }
 
@@ -966,19 +962,21 @@ fn primer_mut(a: ref Arbol, n: U32) -> U32 {
     0
 }
 
+/// En el patrón `de`, de algo que se mira con `mut`, no hay otro.
+fn sobra_el_mut(p: ref Analizador, de: U32) -> Result[(), Fallo] {
+    let suya = primer_mut(ref p.arbol, de);
+    if suya == 0 { return Ok(()); }
+    let como = "lo que sale de un lugar con 'mut' ya se puede cambiar: quita este 'mut'";
+    Err(sintaxis(ref p, p.arbol.nodos[suya].ficha, como))
+}
+
 /// Lo que se mira con el patrón `de`, o con los de un `match` si es 0. Con `mut` delante es un lugar, y lo que sale de él es
 /// él mismo: se cambia ahí.
 fn mirado(p: mut Analizador, de: U32, nivel: U64, sin_registro: Bool) -> Result[(), Fallo] effects { alloc } {
     let base = p.pila.len();
     let ficha = p.i;
     let con_mut = come(mut p, "mut");
-    if con_mut and de != 0 {
-        let suya = primer_mut(ref p.arbol, de);
-        if suya != 0 {
-            let como = "lo que sale de un lugar con 'mut' ya se puede cambiar: quita este 'mut'";
-            return Err(sintaxis(ref p, p.arbol.nodos[suya].ficha, como));
-        }
-    }
+    if con_mut and de != 0 { sobra_el_mut(ref p, de)?; }
     let guardado = p.sin_registro;
     p.sin_registro = sin_registro;
     binaria(mut p, nivel)?;
@@ -1665,11 +1663,14 @@ fn primaria(p: mut Analizador) -> Result[(), Fallo] effects { alloc } {
     }
     if come(mut p, "match") {
         mirado(mut p, 0, 1, true)?;
+        let mira = p.pila[-1];
+        let en_su_sitio = p.arbol.nodos[mira].forma == Forma.Unario and p.f[p.arbol.nodos[mira].ficha].texto == "mut";
         exige(mut p, "{")?;
         while not hay(ref p, "}") {
             let brazo = p.pila.len();
             let suya = p.i;
             patron(mut p)?;
+            if en_su_sitio { sobra_el_mut(ref p, p.pila[-1])?; }
             let si = p.i;
             let lleva = come(mut p, "if");
             let mut condicion: U32 = 0;
@@ -1809,7 +1810,7 @@ fn un_extremo(p: mut Analizador) -> Result[(), Fallo] effects { alloc } {
         cierra(mut p, Forma.PatronEntero, ficha, 1, base);
         return Ok(());
     }
-    if p.en_saca and come(mut p, "mut") {
+    if come(mut p, "mut") {
         let suya = salta_nombre(mut p, "un nombre")?;
         cierra(mut p, Forma.PatronNombre, suya, 1, base);
         return Ok(());
@@ -1851,13 +1852,12 @@ pub fn analiza(fuente: ref Text) -> Result[Leido, Fallo] effects { alloc } {
         sin_registro: false,
         en_contrato: false,
         empezada: false,
-        en_saca: false,
     };
     cierra(mut p, Forma.Nada, 0, 0, 0);
     let _nada = p.pila.pop();
     if let Err(e) = programa(mut p) { return Err(costumbres.aconseja(ref p.f, e)); }
     p.arbol.raiz = ultimo(ref p);
-    let Analizador { f, i: _, pila: _, arbol, sin_registro: _, en_contrato: _, empezada: _, en_saca: _ } = p;
+    let Analizador { f, i: _, pila: _, arbol, sin_registro: _, en_contrato: _, empezada: _ } = p;
     Ok(Leido { fichas: f, comentarios, arbol })
 }
 

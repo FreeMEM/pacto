@@ -1,0 +1,62 @@
+module donde_nace level 1
+
+// Cómo se cambia una variable depende de dónde nace.
+
+type Caja {
+    n: U64,
+    l: List[U64],
+}
+
+const DIAS: List[Text] = ["lunes", "martes"];
+
+fn da(n: U64) -> Option[Caja] effects { alloc } { if n > 0 { Some(Caja { n, l: [n] }) } else { None } }
+
+fn cambia(c: mut Caja) { c.n += 1; }
+
+fn de_un_patron() effects { alloc } {
+    if let Some(a) = da(3) { a.n += 1; }
+    let Some(b) = da(4) else { return; };
+    b.l.push(2);
+    match da(5) {
+        Some(c) => cambia(mut c),
+        None => {},
+    }
+    while let Some(d) = da(0) { d.n = 3; }
+    // De una variable: en su sitio, o si se copia, también solo aquí.
+    let w = da(6);
+    if let Some(e) = w { e.n = 3; }
+    let o = Some(3);
+    if let Some(f) = o { f += 1; }
+}
+
+fn de_un_registro(c: Caja) effects { alloc } {
+    let Caja { n, l: suyos } = c;
+    n += 1;
+    suyos.push(n);
+}
+
+fn de_un_bucle(l: List[Caja], n: List[U64]) {
+    for c in l { c.n += 1; }
+    for x in n { x += 1; }
+    for i in 0..3 { i += 1; }
+    for i, _c in l { i += 1; }
+}
+
+fn de_quien_llama(n: U64, c: Caja, q: ref Caja) {
+    n += 1;
+    c.n = 3;
+    cambia(mut q);
+}
+
+fn de_un_tamano[N: Size](_a: ref Array[U8, N]) { N += 1; }
+
+fn prestadas(c: ref Caja) effects { alloc } {
+    let l = ref c.l;
+    l.push(3);
+    let d = ref DIAS;
+    d.push("lunes");
+    let s = "a,b".split(",");
+    s.push("c");
+}
+
+fn main() {}

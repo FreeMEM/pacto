@@ -210,6 +210,7 @@ fn apply_discount(price: U64, discount: Percent) -> U64
 - **Quedarse con los bits bajos.** `let b: U8 = x & 255;` no lleva comprobación de rango: el compilador ve que siempre cabe. Y `x.wrap_i16()` da los bits de `x` que caben en un `I16`, leídos como un `I16`: con `x: U32` en 65535 es -1. Nunca falla, como `+%`. Hay uno por cada tipo de entero (`wrap_u8`, `wrap_u16`, `wrap_u32`, `wrap_u64`, `wrap_i8`, `wrap_i16`, `wrap_i32` y `wrap_i64`), y vale detrás de cualquier entero, también de uno escrito. Lo que da tiene ese tipo, y las cuentas se hacen en él: `x.wrap_i8() * 100` se pasa enseguida; `let y: I32 = x.wrap_i8();` y luego `y * 100`, no. Para cambiar de tipo comprobando que cabe basta con `let y: I16 = x;`: por eso `x.to_i16()` no existe, y el error (E0101) lo dice.
 - **Bucles en varios núcleos.** `par for i in 0..n with mut lista { }` (ver "Hilos").
 - **Sacar o irse.** `let Some(x) = valor else { return; };` saca lo que lleva una variante (de `Option`, `Result` o una enumeración) y sigue; si es otra, hace lo del `else`, que tiene que acabar en `return`, `break` o `continue` (E0001). Vale lo mismo que un `match` con el resto del bloque en su brazo: de lo que devuelve una llamada, `x` es de uno; de una variable, un préstamo, o de uno si se entrega. `let Some(mut x)` deja cambiarla.
+- **Cambiar lo que sale de un patrón.** `mut` delante de un nombre deja cambiarlo en cualquier patrón: `match orden { Anda(mut n) if n > 9 => { n -= 1; n }, Salta(mut de, _) => { … }, … }`, `if let Some(mut x) = valor`, y al abrir un registro, `let P { mut n, l } = p;`. Es un `let mut x = x;` delante de lo que se hace con él: lo que se mira se queda como estaba, y la condición del caso ve lo que había (E0402 si lo cambia). Lo que sale prestado de una variable no se puede cambiar así (E0401): va con `match mut` o con `.copy()`. En `a | b` no se dan nombres, con `mut` tampoco (E0602).
 - **Sacar y seguir.** `if let Some(x) = valor { } else { }` hace el bloque si el valor es de esa variante, con lo que lleva en `x`; el `else` no hace falta. Es un `match` con dos casos: el escrito y el resto, así que lo de una variable se presta, o se saca si se entrega, y lo que devuelve una llamada es de uno, y también vale algo (`let n = if let Some(x) = v { x } else { 0 };`). Van seguidos con `else if let` y mezclados con `else if`. `while let Some(x) = lista.pop() { }` repite mientras lo sea, y vuelve a calcular el valor en cada vuelta. Detrás del `let` va una variante, como `Some(x)`, `Ok(x)` o `Dato.Texto(t)`: `Some(mut x)` deja cambiarla, `Some(3)` pide además que lleve un 3.
   - Con `and` lleva más condiciones, que ven lo que saca el patrón: `if let Some(x) = valor and x > 3 and cabe(x) { } else { }`. Si alguna no se cumple, se hace el `else`; en un `while let`, se sale del bucle.
   - No pueden entregar nada de fuera (E0506), porque al `else` también se llega sin ellas.
@@ -655,10 +656,11 @@ tienda.pacto: 1 error(es) sin arreglar: míralos con pacto check tienda.pacto
 |---|---|
 | La función usa `alloc` o `par` y no lo declara (E0201) | Lo añade a `effects`, y a los de quien la llama, hasta `main` |
 | La función pide el argumento con `ref` o con `mut`, y la llamada no lo dice (E0403) | Lo pone. Si pone `mut` y se pide `ref`, lo cambia |
-| Cambia una variable de un `let` sin `mut` (E0401, E0402) | `let mut x` |
+| Cambia una variable que no nació con `mut` (E0401, E0402) | Lo pone donde nace: `let mut x`, `Some(mut x)`, `let P { mut n, l } = p;` o `for mut x in l` |
+| Cambia un número que recibe la función (E0401, E0402) | Empieza la función con `let mut n = n;` |
 | Un caso sin su enumeración, `Rojo` (E0101) | `Color.Rojo`, si solo la tiene una de las de su fichero, o si es la de lo que mira el `match` |
 
-Los demás efectos no los añade: son los que dejan a una función leer, escribir o salir a la red, y eso lo decide quien escribe el programa. Tampoco hace nada si hay más de una salida: un texto que ya se entregó se puede prestar antes o copiar. Un arreglo se queda solo si su error se va y no deja otro en su línea. Acaba con 1 si queda algún error, y entonces lo que se ha arreglado se guarda igual.
+Los demás efectos no los añade: son los que dejan a una función leer, escribir o salir a la red, y eso lo decide quien escribe el programa. Tampoco hace nada si hay más de una salida: un texto que ya se entregó se puede prestar antes o copiar, y una lista que recibe la función se puede cambiar solo ahí o para quien llama. Un arreglo se queda solo si su error se va y no deja otro en su línea. Acaba con 1 si queda algún error, y entonces lo que se ha arreglado se guarda igual.
 
 **Las formas nuevas.** `pacto mejora RUTA ...` cambia los bucles escritos a mano que se pueden decir en una línea, los `if` que son un `min` o un `max` y los `match` de dos casos que se escriben mejor de otra forma, y dice cuáles. Está escrita en Pacto (`propio/mejora.pacto`) y acepta lo mismo que `pacto fmt`. Con `--ver` no escribe nada.
 
@@ -799,7 +801,7 @@ Y los `match` de dos casos, y los `if` que van uno dentro de otro:
 | `if a { if b { … } }` | `if a and b { … }`, si cabe en una línea; también con `if let Some(x) = v` en cualquiera de los dos |
 | `if a { … } else { if b { … } }` | `if a { … } else if b { … }` |
 
-El `let … else` vale también si el `match` es lo que da la función, aunque el caso corto no lleve `return`: `None => 0`. Un caso que empieza por `let mut y = x;` pasa a `Some(mut y)`. Un `match` se queda como está si lo de detrás usa otra variable que se llama igual que una de las de dentro, y si el caso que se va usa el error: `Err(e) => { return Err(e.to_text()); }`.
+El `let … else` vale también si el `match` es lo que da la función, aunque el caso corto no lleve `return`: `None => 0`. Un caso que empieza por `let mut y = x;` pasa a `Some(mut y)`, también en los `match` que se quedan en `match`. Un `match` se queda como está si lo de detrás usa otra variable que se llama igual que una de las de dentro, y si el caso que se va usa el error: `Err(e) => { return Err(e.to_text()); }`.
 
 Y al final, lo que pregunta varias veces por lo mismo:
 
@@ -960,7 +962,7 @@ match      = "match" expr "{" arm { "," arm } [ "," ] "}" ;
 arm        = pattern "=>" ( expr | place asigna expr | "return" [ expr ] | "break" | "continue" ) ;
 pattern    = case { "|" case } ;
 case       = one [ ( ".." | "..=" ) one ] ;   (* con un rango, a los dos lados un entero o una constante *)
-one        = "_" | INT | "-" INT | STRING | "true" | "false" | IDENT
+one        = "_" | INT | "-" INT | STRING | "true" | "false" | [ "mut" ] IDENT   (* un nombre, que con mut se puede cambiar *)
            | [ IDENT "." ] IDENT [ "(" pattern { "," pattern } ")" ] ;
 ```
 

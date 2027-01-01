@@ -16,6 +16,7 @@ use propio.base.{
     Mirada,
     Prestada,
     Var,
+    Viene,
     base_de,
     cuantos,
     declarada,
@@ -71,6 +72,8 @@ pub fn declara(c: mut Comprobador, nombre: U32, cambia: Bool, modo: U32, tipo: U
     c.d.vivas.push(c.d.vars.len());
     c.d.vars.push(Var {
         nombre,
+        viene: Viene.Let,
+        donde: 0,
         cambia,
         modo,
         tipo,
@@ -84,6 +87,13 @@ pub fn declara(c: mut Comprobador, nombre: U32, cambia: Bool, modo: U32, tipo: U
         nace: tipo,
         sabido: false,
     });
+}
+
+/// Dice dónde nace la variable que se acaba de declarar.
+pub fn nace(c: mut Comprobador, viene: Viene, donde: U32) {
+    let v = c.d.vars.len() - 1;
+    c.d.vars[v].viene = viene;
+    c.d.vars[v].donde = donde;
 }
 
 /// La última variable que se ve con un nombre: su sitio en `vars`.
@@ -735,11 +745,7 @@ pub fn copia_escondida(c: mut Comprobador, n: U32, porque: Text) effects { alloc
     let como = escrito.expresion(ref c.l, n, 0);
     let f = ficha(ref c, n);
     let mut arreglos = arregla("prestar", f"guárdalo prestado con 'let x = ref {como};' si solo hay que leerlo");
-    arreglos.push(Arreglo {
-        accion: "copiar",
-        descripcion: f"escribe '{como}.copy()' si hace falta una copia propia",
-        riesgo: "",
-    });
+    arreglos += arregla("copiar", f"escribe '{como}.copy()' si hace falta una copia propia");
     mal_con(mut c, "E0506", f"leer '{como}' aquí lo copiaría sin decirlo: {porque}", f, arreglos);
 }
 

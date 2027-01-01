@@ -1374,6 +1374,77 @@ fn no_se_juntan(b: mut Bolsa) effects { alloc } {
     b.dicen.push(f"{b.va + 1} es lo que irá en la bolsa siguiente, que también");
 }
 
+/// Lo que lleva un caso.
+enum Paso {
+    Anda(n: I64),
+    Salta(de: Text, n: I64),
+    Lleva(o: Option[I64]),
+    Para,
+}
+
+/// Un caso que empieza por guardar lo suyo en otra que se cambia.
+fn da_un_paso(p: Paso, tope: I64) -> Text effects { alloc } {
+    match p {
+        Paso.Anda(n) if n > tope => {
+            let mut n = n;
+            n -= 1;
+            f"corre {n}"
+        },
+        // La condición mira la `n`: no puede llamarse de otra forma.
+        Paso.Anda(n) if n > 3 => {
+            let mut quedan = n;
+            quedan -= 1;
+            f"anda {quedan}"
+        },
+        Paso.Anda(n) => {
+            let mut queda = n;
+            queda -= 1;
+            f"{queda}"
+        },
+        Paso.Salta(de, n) => {
+            let mut de = de;
+            let mut n = n;
+            de += "!";
+            n *= 2;
+            f"{de}{n}"
+        },
+        // Esta se usa después.
+        Paso.Lleva(Some(n)) => {
+            let mut m = n;
+            m += n;
+            f"lleva {m}"
+        },
+        Paso.Lleva(None) => "no lleva",
+        Paso.Para => "para",
+    }
+}
+
+/// Un nombre solo, y dos que ya llevan su `mut`.
+fn baja(n: I64, o: Option[I64], r: Result[I64, Text]) -> Result[I64, Text] {
+    let mut s = match n {
+        0 => 1,
+        k => {
+            let mut j = k;
+            j /= 2;
+            j * j
+        },
+    };
+    match o {
+        Some(mut x) => {
+            x += 1;
+            s += x * x;
+        },
+        None => {},
+    }
+    match r {
+        Ok(mut x) => {
+            x += s;
+            Ok(x * x)
+        },
+        Err(e) => Err(e),
+    }
+}
+
 fn main(k: Key[Console]) effects { console.print, alloc, fs.read } {
     let nada = 0.0 / 0.0;
     for n in [-1, 2, 3, 4, 8, 9] {
@@ -1497,5 +1568,16 @@ fn main(k: Key[Console]) effects { console.print, alloc, fs.read } {
         a_otra(mut b, 0);
         no_se_juntan(mut b);
         k.print(f"{b}");
+    }
+    for n in [2, 5, 9] { k.print(da_un_paso(Paso.Anda(n), 7)); }
+    k.print(da_un_paso(Paso.Salta("a", 4), 7));
+    for o in [Some(4), None] { k.print(da_un_paso(Paso.Lleva(o), 7)); }
+    k.print(da_un_paso(Paso.Para, 7));
+    for n in 0..4 {
+        let da = match baja(n, if n < 2 { Some(n) } else { None }, if n < 3 { Ok(n) } else { Err("mal") }) {
+            Ok(x) => x.to_text(),
+            Err(e) => e,
+        };
+        k.print(da);
     }
 }

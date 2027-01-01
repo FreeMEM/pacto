@@ -2,7 +2,7 @@
 
 use crate::generico::sustituir;
 use crate::tipos::*;
-use crate::Comprobador;
+use crate::{Comprobador, Viene};
 use pacto_sintaxis::ast::*;
 use pacto_sintaxis::{Arreglo, Pos};
 
@@ -106,7 +106,8 @@ impl<'a> Comprobador<'a> {
                                  vec![Arreglo::nuevo("usar_comodin", format!("pon '_' en lugar de '{n}'")),
                                       Arreglo::nuevo("separar_casos", "escribe un caso para cada patrón")]);
                 }
-                let v = self.nueva_var(n, false, Modo::Own, t.clone());
+                let mut v = self.nueva_var(n, false, Modo::Own, t.clone());
+                v.viene = Viene::Patron;
                 self.declare(v);
             }
             PatronK::Variant { enumeracion, nombre, subs } => {

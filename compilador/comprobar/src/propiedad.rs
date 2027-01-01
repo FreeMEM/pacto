@@ -50,8 +50,8 @@ impl<'a> Comprobador<'a> {
             return (vec![], None);
         };
         if !v.mutable {
-            let fix = Self::para_cambiar(&v, Arreglo::nuevo("declarar_mut", format!("declara 'let mut {}'", v.name)));
-            self.err_con("E0401", "asignacion_inmutable", format!("'{}' no es mutable", v.name), pos, vec![fix]);
+            let arreglos = self.para_cambiar(&v);
+            self.err_con("E0401", "asignacion_inmutable", format!("'{}' no es mutable", v.name), pos, arreglos);
         }
         self.check_not_iterated(&v, target, pos);
         let n = self.ctx().cambiadas.len();
@@ -207,8 +207,8 @@ impl<'a> Comprobador<'a> {
             return;
         };
         if !v.mutable {
-            self.err_con("E0402", "prestamo_mut", format!("'{}' no es mutable: no vale con '{como}'", v.name), e.pos,
-                         vec![Self::para_cambiar(&v, Arreglo::nuevo("declarar_mut", format!("declara 'let mut {}'", v.name)))]);
+            let arreglos = self.para_cambiar(&v);
+            self.err_con("E0402", "prestamo_mut", format!("'{}' no es mutable: no vale con '{como}'", v.name), e.pos, arreglos);
         }
         self.check_not_iterated(&v, e, e.pos);
         // La condición de eso, o la de lo que lo lleva, se miraría a medio cambiar.
@@ -734,8 +734,8 @@ impl<'a> Comprobador<'a> {
                     if let Some(v) = self.lookup(rv)
                         && a.modo == Modo::Mut {
                             if !v.mutable {
-                                self.err_con("E0402", "prestamo_mut", format!("'{}' no es mutable: no se puede prestar con 'mut'", v.name), a.pos,
-                                             vec![Self::para_cambiar(&v, Arreglo::nuevo("declarar_mut", format!("declara 'let mut {}'", v.name)))]);
+                                let arreglos = self.para_cambiar(&v);
+                                self.err_con("E0402", "prestamo_mut", format!("'{}' no es mutable: no se puede prestar con 'mut'", v.name), a.pos, arreglos);
                             }
                             self.check_cambia(&v, &a.expr, a.pos, n);
                         }

@@ -30,10 +30,12 @@ pub type Comentario {
 }
 
 /// Cómo se arregla algo que está mal. `accion` lo dice en una palabra, para un programa, y `riesgo`, si lo puede hacer solo.
+/// `donde`: la ficha donde va el cambio, si no es donde está el error; si no, 0.
 pub type Arreglo {
     accion: Text,
     descripcion: Text,
     riesgo: Text,
+    donde: U32,
 }
 
 /// Un solo arreglo, sin riesgo.
@@ -41,9 +43,14 @@ pub fn arregla(accion: Text, descripcion: Text) -> List[Arreglo] effects { alloc
     con_riesgo(accion, descripcion, "")
 }
 
+/// Un solo arreglo que va en la ficha `donde`, y no donde está el error.
+pub fn arregla_en(donde: U32, accion: Text, descripcion: Text) -> List[Arreglo] effects { alloc } {
+    [Arreglo { accion, descripcion, riesgo: "", donde }]
+}
+
 /// Un solo arreglo, y su riesgo.
 pub fn con_riesgo(accion: Text, descripcion: Text, riesgo: Text) -> List[Arreglo] effects { alloc } {
-    [Arreglo { accion, descripcion, riesgo }]
+    [Arreglo { accion, descripcion, riesgo, donde: 0 }]
 }
 
 /// Los arreglos en una línea, para las pruebas.

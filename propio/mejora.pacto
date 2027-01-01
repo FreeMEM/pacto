@@ -2054,8 +2054,8 @@ fn un_caso(f: ref Fuente, brazo: U32, fin: U64) -> Option[Caso] {
 /// Los dos casos de un `match`, con el que va en el puesto `cual`, 1 o 2, como `uno`.
 fn dos(f: ref Fuente, n: U32, cual: U64) -> Option[Dos] effects { alloc } {
     if forma(ref f, n) != Forma.Segun or cuantos(ref f, n) != 3 { return None; }
-    let segundo = ficha(ref f, hijo(ref f, hijo(ref f, n, 2), 0));
-    let abre = ficha(ref f, hijo(ref f, hijo(ref f, n, 1), 0)) - 1;
+    let segundo = ficha(ref f, hijo(ref f, n, 2));
+    let abre = ficha(ref f, hijo(ref f, n, 1)) - 1;
     let cierra = cierre(ref f, abre);
     let acaban = [segundo, cierra];
     let uno = un_caso(ref f, hijo(ref f, n, cual), acaban[cual - 1])?;
@@ -2212,25 +2212,65 @@ fn abierto(f: ref Fuente, c: ref Caso) -> Abierto effects { alloc } {
     let son = ligados(ref f, ref c);
     let tal_cual = Abierto {
         patron: copia(ref f, ficha(ref f, c.patron), tras_patron(ref f, c.patron) - 1),
-        nombre: if son.len() == 1 { palabra(ref f, ficha(ref f, son[0])).copy() } else { "" },
+        nombre: if son.len() == 1 { como_liga(ref f, son[0]) } else { "" },
         desde: if con { sitio.hasta } else { sitio.desde },
     };
-    if not con or son.len() != 1 or cuantos(ref f, c.hace) < 2 { return tal_cual; }
+    if not con or son.len() != 1 { return tal_cual; }
+    let Some(s) = su_let(ref f, ref c, ref son) else { return tal_cual; };
+    let hasta = f.l.fichas[s.acaba].hasta;
+    if hay_nota(ref f, tal_cual.desde, hasta) { return tal_cual; }
+    Abierto { patron: con_nombre(ref f, ref c, s.x, ref s.nombre), nombre: s.nombre, desde: hasta }
+}
+
+/// Un nombre de un patrón, como está escrito.
+fn como_liga(f: ref Fuente, p: U32) -> Text effects { alloc } {
+    f"{if dato(ref f, p) == 1 { "mut " } else { "" }}{palabra(ref f, ficha(ref f, p))}"
+}
+
+/// El `let mut y = x;` con el que empieza lo que hace un caso: la ficha de la `x` en el patrón, `mut y` y la ficha donde acaba.
+type SuLet {
+    x: U64,
+    nombre: Text,
+    acaba: U64,
+}
+
+/// Ese `let`, si la `x` no se usa más. `son`: lo que liga el patrón.
+fn su_let(f: ref Fuente, c: ref Caso, son: ref List[U32]) -> Option[SuLet] effects { alloc } {
+    if cuantos(ref f, c.hace) < 2 { return None; }
     let primera = hijo(ref f, c.hace, 0);
-    if forma(ref f, primera) != Forma.Let or hijo(ref f, primera, 1) != 0 { return tal_cual; }
+    if forma(ref f, primera) != Forma.Let or hijo(ref f, primera, 1) != 0 { return None; }
     let v = hijo(ref f, primera, 2);
-    let x = ficha(ref f, son[0]);
+    if forma(ref f, v) != Forma.Variable { return None; }
+    let era = palabra(ref f, ficha(ref f, v));
+    let x = first(ficha(ref f, p) for p in son if dato(ref f, p) == 0 and palabra(ref f, ficha(ref f, p)) == era)?;
     let sigue = ficha(ref f, hijo(ref f, c.hace, 1));
-    let y = ficha(ref f, hijo(ref f, primera, 0));
-    let suya = forma(ref f, v) == Forma.Variable and palabra(ref f, ficha(ref f, v)) == palabra(ref f, x);
-    let hasta = f.l.fichas[sigue - 1].hasta;
-    if not suya
-            or palabra(ref f, y) != palabra(ref f, x) and nombra(ref f, sigue, c.b, ref palabra(ref f, x))
-            or hay_nota(ref f, tal_cual.desde, hasta) {
-        return tal_cual;
-    }
-    let nombre = f"{if dato(ref f, primera) == 1 { "mut " } else { "" }}{palabra(ref f, y)}";
-    Abierto { patron: con_nombre(ref f, ref c, x, ref nombre), nombre, desde: hasta }
+    let y = palabra(ref f, ficha(ref f, hijo(ref f, primera, 0)));
+    if y != era and nombra(ref f, sigue, c.b, ref era) { return None; }
+    let nombre = if dato(ref f, primera) == 1 { f"mut {y}" } else { y.copy() };
+    Some(SuLet { x, nombre, acaba: sigue - 1 })
+}
+
+/// `Some(x) => { let mut y = x; … }` es `Some(mut y) => { … }`.
+fn con_su_mut(f: ref Fuente, brazo: U32) -> Option[Cambio] effects { alloc } {
+    let patron = hijo(ref f, brazo, 0);
+    let hace = hijo(ref f, brazo, 1);
+    let a = ficha(ref f, hace);
+    if forma(ref f, hace) != Forma.Bloque or not es_signo(ref f, a, "{") { return None; }
+    let c = Caso { patron, hace, a, b: cierre(ref f, a) };
+    let SuLet { x, nombre, acaba } = su_let(ref f, ref c, ref ligados(ref f, ref c))?;
+    // Lo que mira la condición del caso tiene que seguir llamándose igual.
+    let era = palabra(ref f, x);
+    let nueva = first(t.copy() for t in nombre.split(" ") reversed).unwrap_or("");
+    let si = tras_patron(ref f, patron);
+    if nueva != era and (nombra(ref f, si, a, ref era) or nombra(ref f, si, a, ref nueva)) { return None; }
+    let mut da = cambio(
+        ref f,
+        x,
+        acaba,
+        [nombre + lexico.trozo_de(ref f.b, f.l.fichas[x].hasta, f.l.fichas[a].hasta)],
+    )?;
+    da.dicen.push(con_nombre(ref f, ref c, x, ref nombre));
+    Some(da)
 }
 
 /// Si es algo que, como sentencia, no lleva `;`.
@@ -2607,6 +2647,10 @@ fn casos(f: ref Fuente, no: ref List[Text]) -> List[Cambio] effects { alloc } {
             },
             _ => {},
         }
+    }
+    // Los de los `match` que no se escriben de otra forma.
+    for n, nodo in f.l.arbol.nodos {
+        if nodo.forma == Forma.Brazo { pon_si(ref f, mut son, ref no, con_su_mut(ref f, n)); }
     }
     son
 }

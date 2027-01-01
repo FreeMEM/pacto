@@ -23,7 +23,7 @@ fn pon(a: mut Arbol, forma: Forma, ficha: U32, dato: U32, hijos: List[U32]) -> U
     a.nodos.len() - 1
 }
 
-/// Los nombres ligados con `mut` en el patrón de un `let … else`: cada uno es un `let mut x = x;` delante del resto.
+/// Los nombres ligados con `mut` en un patrón: cada uno es un `let mut x = x;` delante de lo que se hace con él.
 fn copias(l: ref Leido, a: mut Arbol, n: U32, sale: mut List[U32]) effects { alloc } {
     let nodo = ref l.arbol.nodos[n];
     if nodo.forma == Forma.PatronNombre and nodo.dato == 1 {
@@ -133,6 +133,22 @@ fn con_let(l: ref Leido, a: mut Arbol, n: U32) -> U32 effects { alloc } {
     // Es `true`: su ficha no es `false` (`es_cierto`).
     let siempre = pon(mut a, Forma.Logico, ficha, 0, []);
     pon(mut a, Forma.Mientras, nodo.ficha, nodo.dato, [siempre, cuerpo])
+}
+
+/// El caso de un `match`, con los `let` de los nombres que llevan `mut` delante de lo que hace.
+fn brazo(l: ref Leido, a: mut Arbol, n: U32, lets: List[U32]) -> U32 effects { alloc } {
+    let nodo = ref l.arbol.nodos[n];
+    let patron = pasa(ref l, mut a, analizador.hijo(ref l.arbol, n, 0));
+    let x = analizador.hijo(ref l.arbol, n, 1);
+    let hace = if l.arbol.nodos[x].forma == Forma.Bloque {
+        resto(ref l, mut a, x, l.arbol.nodos[x].ficha, 0, lets)
+    } else {
+        let vale = pasa(ref l, mut a, x);
+        pon(mut a, Forma.Bloque, a.nodos[vale].ficha, 1, lets + [vale])
+    };
+    let mut partes = [patron, hace];
+    if nodo.cuantos == 3 { partes.push(pasa(ref l, mut a, analizador.hijo(ref l.arbol, n, 2))); }
+    pon(mut a, Forma.Brazo, nodo.ficha, nodo.dato, partes)
 }
 
 /// Lo que va en un `else`, que puede ser otro `if`.
@@ -594,6 +610,11 @@ fn pasa(l: ref Leido, a: mut Arbol, n: U32) -> U32 effects { alloc } {
     if nodo.forma in [Forma.Si, Forma.Mientras]
             and l.arbol.nodos[analizador.hijo(ref l.arbol, n, 0)].forma in [Forma.Encaja, Forma.Seguidas] {
         return con_let(ref l, mut a, n);
+    }
+    if nodo.forma == Forma.Brazo {
+        let mut lets: List[U32] = [];
+        copias(ref l, mut a, analizador.hijo(ref l.arbol, n, 0), mut lets);
+        if not lets.is_empty() { return brazo(ref l, mut a, n, lets); }
     }
     let mut hijos: List[U32] = [pasa(ref l, mut a, analizador.hijo(ref l.arbol, n, k)) for k in 0..nodo.cuantos];
     if nodo.forma == Forma.Si { hijos[2] = en_bloque(mut a, hijos[2]); }
