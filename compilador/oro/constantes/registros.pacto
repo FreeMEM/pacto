@@ -1,0 +1,128 @@
+module registros level 1
+
+// Un registro, un caso de una enumeración y una lista de ellos también pueden ser constantes: no reservan nada, y usarlos no
+// los copia.
+
+use util.escala
+use util.escala.{DO, Modo, Nota}
+
+type Punto {
+    x: I32,
+    y: I32,
+}
+
+type Dibujo {
+    centro: Punto,
+    puntos: List[Punto],
+    color: Color,
+    nombre: Text,
+    fino: F32,
+    grande: U64,
+}
+
+type Arbol {
+    n: U8,
+    hijos: List[Arbol],
+}
+
+enum Color { Rojo, Verde, Azul }
+
+enum Quiza {
+    Nada,
+    Algo(n: U64),
+}
+
+const LADO: I32 = 8;
+const ORIGEN: Punto = Punto { x: 0, y: 0 };
+const OTRO: Punto = ORIGEN;
+const ESQUINA: Punto = Punto { y: -LADO, x: LADO * 2 - 1 };
+const FAVORITO: Color = Color.Verde;
+const COLORES: List[Color] = [Color.Azul, FAVORITO, Color.Rojo];
+const CAMINO: List[Punto] = [ORIGEN, ESQUINA, Punto { x: -2147483648, y: 2147483647 }];
+
+const DIBUJO: Dibujo = Dibujo {
+    nombre: "uno \"raro\"",
+    centro: ESQUINA,
+    puntos: CAMINO,
+    color: FAVORITO,
+    fino: 0.1,
+    grande: 18446744073709551615,
+};
+
+const FILAS: List[List[U8]] = [[1, 2], [], PARES, [3]];
+const PARES: List[U8] = [2, 4, 6];
+const NADIE: List[Nota] = [];
+const VACIO: Quiza = Quiza.Nada;
+
+const ARBOL: Arbol = Arbol {
+    n: 1,
+    hijos: [Arbol { n: 2, hijos: [] }, Arbol { n: 3, hijos: [Arbol { n: 4, hijos: [] }] }],
+};
+
+fn suma(p: ref Punto) -> I32 { p.x + p.y }
+
+fn de_color(c: Color) -> U64 {
+    match c {
+        Color.Rojo => 1,
+        Color.Verde => 2,
+        Color.Azul => 3,
+    }
+}
+
+// Sin alloc.
+fn cuenta(a: ref Arbol) -> U64 { 1 + sum(cuenta(ref x) for x in a.hijos) }
+
+fn punto['a](k: U64) -> ref['a] Punto { ref CAMINO[k % CAMINO.len()] }
+
+fn lleva(q: Quiza) -> U64 { match q { Quiza.Nada => 0, Quiza.Algo(n) => n } }
+
+fn main(out: Key[Console]) effects { console.print, alloc, par } {
+    // Se lee como cualquier otro.
+    out.print(f"{ORIGEN} {ESQUINA.x} {ESQUINA.y} {OTRO == ORIGEN} {ESQUINA == ORIGEN}");
+    out.print(f"{DIBUJO}");
+    out.print(
+        f"{DIBUJO.centro.x} {DIBUJO.puntos[1].y} {DIBUJO.puntos[-1].x} {DIBUJO.nombre.len()} {DIBUJO.puntos.len()}",
+    );
+    for i, p in CAMINO { out.print(f"{i} {p.x} {suma(ref CAMINO[i % 2])}"); }
+    for p in DIBUJO.puntos { out.print(f"{p}"); }
+    out.print(
+        f"{[de_color(c) for c in COLORES]} {FAVORITO} {FAVORITO == Color.Verde} {de_color(FAVORITO)} {de_color(DIBUJO.color)}",
+    );
+    out.print(
+        f"{FILAS} {FILAS[2] == PARES} {FILAS[0][1]} {sum(l.len() for l in FILAS)} {NADIE.len()} {cuenta(ref ARBOL)}",
+    );
+    // Los de otro módulo.
+    for e in escala.ESCALAS { out.print(f"{e.modo} {escala.primera(ref e, ref DO).nombre} {e.pasos} {e.sube}"); }
+    out.print(f"{DO.hz + escala.ESCALAS[0].notas[1].hz} {escala.COMUN}");
+    match escala.ESCALAS[1].modo { Modo.Menor => out.print("menor"), _ => out.print("otro") }
+    // Se presta con ref, también desde una función, y se ve sin copiarlo.
+    let d = ref DIBUJO;
+    let c = ref DIBUJO.centro;
+    out.print(f"{suma(ref ORIGEN)} {suma(ref d.centro)} {c.x} {punto(4).x} {suma(ref punto(2))}");
+    // Una copia es de quien la hace, y se cambia sin tocar la de todos.
+    let mut suyo = DIBUJO.copy();
+    suyo.centro.x = 1;
+    suyo.puntos[1].y = 7;
+    suyo.puntos.push(ORIGEN.copy());
+    suyo.nombre = "otro";
+    suyo.color = FAVORITO;
+    out.print(f"{suyo}");
+    out.print(f"{DIBUJO.centro.x} {DIBUJO.puntos} {suyo == DIBUJO}");
+    let mut filas = FILAS.copy();
+    filas[0][0] = 9;
+    filas[1].push(5);
+    out.print(f"{filas} {FILAS}");
+    // Un caso de una enumeración se usa como si se escribiera ahí.
+    let a = VACIO;
+    let b = VACIO;
+    out.print(f"{lleva(a)} {lleva(b)} {lleva(VACIO)} {lleva(Quiza.Algo(3))} {VACIO}");
+    // En los hilos.
+    let mut l: List[I32] = [0; 6];
+    par for i in 0..6 with mut l { l[i] = CAMINO[i % 2].x + DIBUJO.centro.y; }
+    out.print(f"{l}");
+    // Una variable con su nombre lo tapa.
+    let ORIGEN = 3;
+    let Color = 4;
+    out.print(f"{ORIGEN} {Color} {FAVORITO}");
+    out.print(f"{DIBUJO.puntos[l.len()].x}");
+}

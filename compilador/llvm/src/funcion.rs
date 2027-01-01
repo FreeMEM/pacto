@@ -268,8 +268,9 @@ impl F<'_, '_> {
     fn instr(&mut self, ins: &Instr) {
         match ins {
             Instr::Asigna(l, Valor::Fija(k)) => {
-                let (t, n) = self.g.fija(*k);
-                self.cabeceras.insert(l.local, (t, n.to_string()));
+                if let Some((t, n)) = self.g.fija(*k) {
+                    self.cabeceras.insert(l.local, (t, n.to_string()));
+                }
                 self.c.i(format!("store ptr @l.{k}, ptr %x{}", l.local));
             }
             Instr::Asigna(l, Valor::Direccion(src)) if l.proy.is_empty() && self.f.locales[l.local].clase == ClaseMir::Puntero => {

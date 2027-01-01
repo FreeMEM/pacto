@@ -99,8 +99,8 @@ pub(crate) struct Gen<'m> {
     cadenas: HashMap<Vec<u8>, usize>,
     /// Los `Array` de números escritos que no cambian: su tipo y sus valores.
     tablas: HashMap<String, usize>,
-    /// Las `List` constantes que ya están puestas, y dónde están sus elementos.
-    fijas: HashMap<usize, String>,
+    /// Las `List` y los registros constantes que ya están puestos. De una lista, dónde están sus elementos y cuántos son.
+    fijas: HashMap<usize, Option<(String, usize)>>,
     pub globales: String,
     pub intrinsecos: BTreeSet<String>,
     /// Las funciones de C que se llaman (F7): símbolo y declaración.
@@ -125,33 +125,58 @@ impl<'m> Gen<'m> {
         if son.is_empty() {
             return "null".into();
         }
+        let suyos = self.seguidos(son.iter().map(|x| (el, x)));
         let et = self.ty(el);
-        let entero = self.entero(el);
-        let suyos: Vec<String> = son.iter().map(|x| match x {
-            Fijo::Int(v) => Gen::constante(*v, entero.expect("un entero")),
-            Fijo::Float(x) => format!("0x{:016X}", x.to_bits()),
-            Fijo::Bool(b) => b.to_string(),
-            Fijo::Texto(s) if s.is_empty() => "zeroinitializer".into(),
-            Fijo::Texto(s) => {
+        self.tabla(format!("[{} x {et}] [{suyos}]", son.len()))
+    }
+
+    /// Unos valores que no cambian, cada uno con su tipo delante.
+    fn seguidos<'a>(&mut self, son: impl Iterator<Item = (&'a TN, &'a Fijo)>) -> String {
+        son.map(|(t, x)| format!("{} {}", self.ty(t), self.fijo(t, x))).collect::<Vec<_>>().join(", ")
+    }
+
+    /// Un valor de tipo `t` que no cambia, escrito. Un texto y una lista llevan `cap` 0: su memoria es del programa.
+    fn fijo(&mut self, t: &TN, x: &Fijo) -> String {
+        match (x, self.norm(t)) {
+            (Fijo::Int(v), _) => Gen::constante(*v, self.entero(t).expect("un entero")),
+            (Fijo::Float(x), _) => format!("0x{:016X}", x.to_bits()),
+            (Fijo::Bool(b), _) => b.to_string(),
+            (Fijo::Texto(s), _) if s.is_empty() => "zeroinitializer".into(),
+            (Fijo::Texto(s), _) => {
                 let (p, l) = self.cad(s.as_bytes());
                 format!("{{ ptr {p}, i64 {l}, i64 0 }}")
             }
-        }).collect();
-        self.tabla(format!("[{} x {et}] [{et} {}]", suyos.len(), suyos.join(&format!(", {et} "))))
+            (Fijo::Lista(v), TN::Array(el, _)) => format!("[{}]", self.seguidos(v.iter().map(|x| (&*el, x)))),
+            (Fijo::Lista(v), TN::List(el)) => format!("{{ ptr {}, i64 {}, i64 0 }}", self.tabla_de(&el, v), v.len()),
+            (Fijo::Registro(v), TN::Rec(n)) => {
+                let campos = &self.prog.registro(&n).to_vec();
+                format!("{{ {} }}", self.seguidos(campos.iter().map(|c| &c.1).zip(v)))
+            }
+            (Fijo::Caso(k), t) => match self.palabras_carga(&t) {
+                0 => format!("{{ i32 {k} }}"),
+                n => format!("{{ i32 {k}, [{n} x i64] zeroinitializer }}"),
+            },
+            (x, t) => unreachable!("{x:?} no es {t:?}"),
+        }
     }
 
-    /// Una `List` constante: su cabecera, `@l.N`, con `cap` 0, como la de un texto escrito. Da dónde están sus elementos y cuántos son.
-    pub fn fija(&mut self, k: usize) -> (String, usize) {
-        let prog = self.prog;
-        let f = &prog.fijas[k];
-        let n = f.son.len();
+    /// Una `List` o un registro constantes: `@l.N`. De una lista, da dónde están sus elementos y cuántos son.
+    pub fn fija(&mut self, k: usize) -> Option<(String, usize)> {
         if let Some(t) = self.fijas.get(&k) {
-            return (t.clone(), n);
+            return t.clone();
         }
-        let t = self.tabla_de(&f.elemento, &f.son);
-        self.globales += &format!("@l.{k} = private unnamed_addr constant %vec {{ ptr {t}, i64 {n}, i64 0 }}\n");
-        self.fijas.insert(k, t.clone());
-        (t, n)
+        let f = &self.prog.fijas[k];
+        let t = self.ty(&f.ty);
+        let (vale, da) = match (&f.vale, &f.ty) {
+            (Fijo::Lista(v), TN::List(el)) => {
+                let t = self.tabla_de(el, v);
+                (format!("{{ ptr {t}, i64 {}, i64 0 }}", v.len()), Some((t, v.len())))
+            }
+            (x, t) => (self.fijo(t, x), None),
+        };
+        self.globales += &format!("@l.{k} = private unnamed_addr constant {t} {vale}\n");
+        self.fijas.insert(k, da.clone());
+        da
     }
 
     /// Una cadena fija en el módulo: (nombre del global, longitud en bytes).

@@ -10,6 +10,7 @@ module propio.demuestra level 1
 // el análisis no acaba la función se deja como estaba.
 
 use propio.analizador
+use propio.analizador.{Forma}
 use propio.base
 use propio.con_tipos.{Clase, Que}
 use propio.cotas
@@ -888,7 +889,7 @@ fn paso(m: ref Mir, a: ref Analisis, e: mut Estado, p: ref Paso, s: mut Marcas) 
         }
     } else if es_lista(ref m, ref a, x) and p.hace == Hace.Lista {
         son = Some(cotas.justo(p.cuantos));
-    } else if p.hace == Hace.Fija {
+    } else if p.hace == Hace.Fija and base.forma(ref m.t.c, m.t.fijas[p.dato].n) == Forma.Elementos {
         son = Some(cotas.justo(base.cuantos(ref m.t.c, m.t.fijas[p.dato].n)));
     } else if es_lista(ref m, ref a, x) and p.hace == Hace.Junta {
         for o in [uno, otro] {

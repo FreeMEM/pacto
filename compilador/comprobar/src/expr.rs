@@ -142,7 +142,7 @@ impl<'a> Comprobador<'a> {
             ExprK::Extremo => Some(ty("U64")),
             ExprK::Var(n) => self.x_var(n, e.pos, consume, returning),
             ExprK::Cte { tipo, .. } => {
-                if consume && e.es_fija() {
+                if consume && e.es_fija() && !self.ctx().constante {
                     self.copia_escondida(e, "una constante no se entrega");
                 }
                 Some(from_node(tipo))

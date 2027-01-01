@@ -9,7 +9,7 @@ use crate::descarta;
 use crate::expr::es_el_menor;
 use crate::tipos::{envuelve, lee_entero, metodo_llave, no_cabe_en, preludio, recibe_llave, Ty, T};
 use pacto_sintaxis::ast::*;
-use pacto_sintaxis::{fmt_expr, Arreglo, Diag, Pos};
+use pacto_sintaxis::{constantes, fmt_expr, Arreglo, Diag, Pos};
 use std::cell::RefCell;
 use std::collections::{BTreeMap, HashMap, HashSet, VecDeque};
 
@@ -167,26 +167,32 @@ pub struct Local {
     pub ty: TN,
     pub mutable: bool,
     pub clase: Clase,
-    /// Si es una constante que es una `List`, cuál de `TPrograma::fijas`: está ahí desde que se entra en la función.
+    /// Si es una constante que es una `List` o un registro, cuál de `TPrograma::fijas`: está ahí desde que se entra en la función.
     pub fija: Option<usize>,
     pub pos: Pos,
 }
 
-/// Lo que lleva una `List` constante.
+/// Lo que vale una constante, o una parte de ella.
 #[derive(Clone, Debug, PartialEq)]
 pub enum Fijo {
     Int(i128),
     Float(f64),
     Bool(bool),
     Texto(String),
+    /// Una `List` o un `Array`.
+    Lista(Vec<Fijo>),
+    /// Sus campos, en el orden de la declaración.
+    Registro(Vec<Fijo>),
+    /// Cuál de la enumeración: no lleva datos.
+    Caso(usize),
 }
 
-/// Una constante que es una `List`.
+/// Una constante que es una `List` o un registro.
 #[derive(Clone, Debug)]
 pub struct Fija {
     pub nombre: String,
-    pub elemento: TN,
-    pub son: Vec<Fijo>,
+    pub ty: TN,
+    pub vale: Fijo,
 }
 
 #[derive(Clone, Debug)]
@@ -355,7 +361,7 @@ pub struct TPrograma {
     /// Las funciones de los bloques `extern` (F7).
     pub externas: Vec<TExterna>,
     pub recursos: Vec<TRecurso>,
-    /// Las constantes que son una `List`, por el orden en que se usan.
+    /// Las constantes que son una `List` o un registro, por el orden en que se usan.
     pub fijas: Vec<Fija>,
 }
 
@@ -786,22 +792,6 @@ struct Tipador<'p> {
     abiertos: Vec<bool>,
     sacan: HashMap<usize, usize>,
     fijas: Vec<Fija>,
-}
-
-/// Lo que vale un elemento escrito de una constante.
-fn fijo(e: &Expr) -> Fijo {
-    match &e.k {
-        ExprK::Int(n) => Fijo::Int(*n),
-        ExprK::Float(x) => Fijo::Float(*x),
-        ExprK::Str(s) => Fijo::Texto(s.clone()),
-        ExprK::Bool(b) => Fijo::Bool(*b),
-        ExprK::Unary { expr, .. } => match fijo(expr) {
-            Fijo::Int(n) => Fijo::Int(-n),
-            Fijo::Float(x) => Fijo::Float(-x),
-            x => x,
-        },
-        _ => unreachable!("una constante lleva valores escritos"),
-    }
 }
 
 /// Lo que es cada parámetro de tipo (F8).
@@ -1380,12 +1370,43 @@ impl<'p> Tipador<'p> {
         id
     }
 
-    /// La variable que es la constante `n`, una `List`, en esta función.
+    /// Lo que vale una constante de tipo `ty`, o una parte de ella. E0707 si un entero no cabe en el suyo.
+    fn fijo(&mut self, e: &Expr, ty: &TN) -> Fijo {
+        let e = e.escrito();
+        match (&e.k, ty) {
+            (ExprK::Int(n), _) => {
+                self.entero(*n, *n, Some(ty), e.pos, e.pos);
+                Fijo::Int(*n)
+            }
+            (ExprK::Unary { expr, .. }, _) if let ExprK::Int(n) = expr.k => {
+                self.entero(n, -n, Some(ty), expr.pos, e.pos);
+                Fijo::Int(-n)
+            }
+            (ExprK::Float(x), TN::Float(32)) => Fijo::Float(*x as f32 as f64),
+            (ExprK::Float(x), _) => Fijo::Float(*x),
+            (ExprK::Str(s), _) => Fijo::Texto(s.clone()),
+            (ExprK::Bool(b), _) => Fijo::Bool(*b),
+            (ExprK::Unary { expr, .. }, _) => match self.fijo(expr, ty) {
+                Fijo::Float(x) => Fijo::Float(-x),
+                x => x,
+            },
+            (ExprK::List(v), TN::List(el) | TN::Array(el, _)) => Fijo::Lista(v.iter().map(|x| self.fijo(x, el)).collect()),
+            (ExprK::RecordLit { nombre, campos }, _) => Fijo::Registro(self.registros[nombre].campos.iter().map(|c| {
+                let (_, x, _) = campos.iter().find(|x| x.0 == c.nombre).expect("todos los campos");
+                let t = self.tn(&c.tipo);
+                self.fijo(x, &t)
+            }).collect()),
+            (ExprK::Field { nombre, .. }, TN::Enum(n)) => Fijo::Caso(self.enums[n].iter().position(|v| v.0 == *nombre).expect("uno de sus casos")),
+            _ => unreachable!("una constante lleva valores escritos"),
+        }
+    }
+
+    /// La variable que es la constante `n`, una `List` o un registro, en esta función.
     fn fija(&mut self, n: &str, tipo: &Tipo, valor: &Expr, pos: Pos) -> usize {
         let ty = self.tn(tipo);
         let cual = self.fijas.iter().position(|f| f.nombre == n).unwrap_or_else(|| {
-            let (TN::List(el), ExprK::List(v)) = (&ty, &valor.k) else { unreachable!("es una List") };
-            self.fijas.push(Fija { nombre: n.into(), elemento: (**el).clone(), son: v.iter().map(fijo).collect() });
+            let vale = self.fijo(valor, &ty);
+            self.fijas.push(Fija { nombre: n.into(), ty: ty.clone(), vale });
             self.fijas.len() - 1
         });
         self.locales.iter().position(|l| l.fija == Some(cual)).unwrap_or_else(|| {
@@ -1538,6 +1559,10 @@ impl<'p> Tipador<'p> {
             }
             ExprK::Cte { tipo, valor, .. } => {
                 let t = self.tn(tipo);
+                // Aunque haya una variable que se llame como la enumeración.
+                if let ExprK::Field { nombre, .. } = &valor.escrito().k {
+                    return self.constructor(&tipo.nombre, nombre, &[], Some(&t), pos);
+                }
                 self.expr_sin(valor, Some(&t), consume, returning)
             }
             ExprK::Var(n) if n == "None" && self.buscar(n).is_none() => {
@@ -2721,8 +2746,13 @@ pub fn tipar(p: &Programa) -> Result<TPrograma, Vec<Diag>> {
     }
     let mut funciones = Vec::new();
     for it in &p.items {
-        if let Item::Fn(f) = it && f.tipos.is_empty() {
-            funciones.push(t.funcion(f));
+        match it {
+            Item::Fn(f) if f.tipos.is_empty() => funciones.push(t.funcion(f)),
+            Item::Const(c) if constantes::es_compuesta(&c.tipo) => {
+                let ty = t.tn(&c.tipo);
+                t.fijo(&c.valor, &ty);
+            }
+            _ => {}
         }
     }
     funciones.extend(t.copias_pedidas());

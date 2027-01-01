@@ -4,7 +4,8 @@ module propio.constantes level 1
 // y `propio.modulos` pone ese número, ya con su tipo, en cada sitio que la usa.
 //
 // Las cuentas entre enteros se hacen exactas, del menor I64 al mayor U64, y las de decimales, en F64: el tipo de la constante
-// solo dice dónde tiene que caber el resultado. Es compilador/sintaxis/src/constantes.rs.
+// solo dice dónde tiene que caber el resultado. Un registro, un caso de una enumeración y una lista de ellos se quedan como están
+// escritos, con las cuentas de dentro hechas: los mira el comprobador. Es compilador/sintaxis/src/constantes.rs.
 
 use propio.analizador
 use propio.analizador.{Forma, Leido, Nodo}
@@ -23,8 +24,10 @@ pub enum Vale {
     Decimal(x: F64),
     Logico(si: Bool),
     Texto(t: Text),
-    /// Lo de un `Array`, cada uno ya en su tipo.
+    /// Lo de un `Array` o una `List`, cada uno ya en su tipo.
     Lista(l: List[Vale]),
+    /// Un registro, un caso de una enumeración o una lista de ellos: su nodo, y qué es.
+    Compuesta(n: U32, que: Text),
 }
 
 enum Va {
@@ -47,8 +50,17 @@ type Constante {
     hecho: U32,
 }
 
+/// Algo de dentro de un registro o de una lista de ellos, y lo que vale: lo escrito o, si `cual` no es 0, otra constante.
+type Puesto {
+    nodo: U32,
+    cual: U32,
+    vale: Vale,
+}
+
 pub type Constantes {
     suyas: List[Constante],
+    /// Lo que hay que poner en el sitio de su cuenta.
+    puestos: List[Puesto],
     n: Nombres,
     /// Por el número de su nombre, cuál es, contando desde 1.
     cual: List[U32],
@@ -75,7 +87,7 @@ type Calculo {
 }
 
 /// Ninguna constante.
-pub fn nuevas() -> Constantes effects { alloc } { Constantes { suyas: [], n: nombres.nuevos(), cual: [] } }
+pub fn nuevas() -> Constantes effects { alloc } { Constantes { suyas: [], puestos: [], n: nombres.nuevos(), cual: [] } }
 
 /// Apunta una. `bien`: si los nombres que usa lo están; si no, ya está dicho. De dos que se llaman igual vale la primera: que están repetidas lo dice el comprobador.
 pub fn declara(c: mut Constantes, nombre: Text, nodo: U32, modulo: U64, bien: Bool) effects { alloc } {
@@ -145,7 +157,7 @@ fn es_entero(tipo: ref Text) -> U32 {
     enteros.cualquiera()
 }
 
-fn que_es(v: ref Vale) -> Text {
+fn que_es(v: ref Vale) -> Text effects { alloc } {
     match v {
         Vale.Nada => "",
         Vale.Entero(_) => "un número entero",
@@ -153,6 +165,7 @@ fn que_es(v: ref Vale) -> Text {
         Vale.Logico(_) => "Bool",
         Vale.Texto(_) => "Text",
         Vale.Lista(_) => "una lista",
+        Vale.Compuesta(_, que) => que.copy(),
     }
 }
 
@@ -166,6 +179,28 @@ fn es_suelto(t: ref Text) -> Bool { es_entero(ref t) < enteros.cualquiera() or t
 
 /// Lo mismo en una `List`, que puede llevar también textos.
 fn va_en_lista(t: ref Text) -> Bool { t == "Text" or es_suelto(ref t) }
+
+/// Por qué no vale un tipo.
+pub fn no_es_constante(t: ref Text) -> Text effects { alloc } {
+    f"una constante es un número, un Bool, un Text, un registro, un caso sin datos de una enumeración o una lista de ellos, y {t} no lo es"
+}
+
+/// Si puede ir dentro de una constante que no es solo números y textos. De un nombre, el comprobador dirá si es un registro.
+fn va_dentro(l: ref Leido, tipo: U32) -> Bool {
+    let nodo = ref l.arbol.nodos[tipo];
+    if nodo.dato != 1 { return nodo.dato > 1 and nodo.cuantos == 0; }
+    let como = ref l.fichas[nodo.ficha].texto;
+    if nodo.cuantos == 0 { return como not in ["List", "Array", "Option", "Result", "Key", "CPtr"]; }
+    nodo.cuantos == 1 and como == "List" and va_dentro(ref l, analizador.hijo(ref l.arbol, tipo, 0))
+}
+
+/// Si lo que vale una constante de este tipo lo mira el comprobador: un registro, un caso de una enumeración o una lista de
+/// ellos. Lo demás ya queda mirado aquí.
+pub fn es_compuesta(l: ref Leido, tipo: U32) -> Bool effects { alloc } {
+    let hay = l.arbol.nodos[tipo].cuantos;
+    let suyo = if hay == 0 { tipo } else { analizador.hijo(ref l.arbol, tipo, 0) };
+    va_dentro(ref l, tipo) and not va_en_lista(ref escribe_tipo(ref l, suyo))
+}
 
 /// Lo que vale la constante `k`.
 fn de(c: mut Calculo, l: ref Leido, k: U64) -> Vale effects { alloc } {
@@ -196,19 +231,84 @@ fn de(c: mut Calculo, l: ref Leido, k: U64) -> Vale effects { alloc } {
         if cuantos == 0 { Vale.Nada } else { tabla(mut c, ref l, k, quien, dentro, Some(cuantos), valor) }
     } else if es_lista and hay == 1 and va_en_lista(ref dentro) {
         tabla(mut c, ref l, k, quien, dentro, None, valor)
+    } else if es_compuesta(ref l, suyo) {
+        if compuesta(mut c, ref l, k, valor) { Vale.Compuesta(valor, clase_de(ref c, ref l, valor)) } else { Vale.Nada }
     } else {
         mal(
             mut c,
             k,
             ficha(ref l, suyo),
             "E0713",
-            f"una constante es un número, un Bool, un Text o una lista de ellos, y {t} no lo es",
+            no_es_constante(ref t),
             if es_array and hay == 2 and dentro == "Text" { arregla("usar_lista", "escribe List[Text]") } else { [] },
         )
     };
     c.c.suyas[k].va = Va.Hecha;
     c.c.suyas[k].vale = da.copy();
     da
+}
+
+/// Qué es lo que vale una constante de las que mira el comprobador.
+fn clase_de(c: ref Calculo, l: ref Leido, n: U32) -> Text effects { alloc } {
+    for p in c.c.puestos {
+        if p.nodo != n { continue; }
+        if p.cual == 0 { return "otra cosa"; }
+        return match c.c.suyas[p.cual - 1].vale { Vale.Compuesta(_, que) => que.copy(), _ => "una lista de otra cosa" };
+    }
+    match analizador.forma(ref l.arbol, n) {
+        Forma.Elementos => "una lista de otra cosa",
+        Forma.Miembro => "un caso de una enumeración",
+        _ => "un registro",
+    }
+}
+
+/// Apunta lo que vale lo que lleva un registro, un caso de una enumeración o una lista de ellos. Si se sabe todo. Los tipos los
+/// mira el comprobador.
+fn compuesta(c: mut Calculo, l: ref Leido, k: U64, n: U32) -> Bool effects { alloc } {
+    let mut bien = true;
+    match analizador.forma(ref l.arbol, n) {
+        Forma.Elementos => {
+            for j in 0..l.arbol.nodos[n].cuantos {
+                if not compuesta(mut c, ref l, k, analizador.hijo(ref l.arbol, n, j)) { bien = false; }
+            }
+            return bien;
+        },
+        Forma.RegistroDado => {
+            for j in 1..l.arbol.nodos[n].cuantos {
+                let dado = analizador.hijo(ref l.arbol, n, j);
+                if not compuesta(mut c, ref l, k, analizador.hijo(ref l.arbol, dado, 0)) { bien = false; }
+            }
+            return bien;
+        },
+        Forma.Miembro => {
+            let suyo = analizador.hijo(ref l.arbol, n, 0);
+            let es_nombre = analizador.forma(ref l.arbol, suyo) == Forma.Variable;
+            if es_nombre and busca(mut c.c, ref l.fichas[ficha(ref l, suyo)].texto) == 0 { return true; }
+        },
+        Forma.Variable => {
+            let otra = busca(mut c.c, ref l.fichas[ficha(ref l, n)].texto);
+            if otra != 0 {
+                let vale = de(mut c, ref l, otra - 1);
+                match vale {
+                    Vale.Nada => { return false; },
+                    Vale.Lista(_) | Vale.Compuesta(
+                        _,
+                        _,
+                    ) => c.c.puestos.push(Puesto { nodo: n, cual: otra, vale: Vale.Nada }),
+                    _ => c.c.puestos.push(Puesto { nodo: n, cual: 0, vale }),
+                }
+                return true;
+            }
+        },
+        _ => {},
+    }
+    match calcula_uno(mut c, ref l, k, n).vale {
+        Vale.Nada => false,
+        vale => {
+            c.c.puestos.push(Puesto { nodo: n, cual: 0, vale });
+            true
+        },
+    }
 }
 
 /// Cuántos lleva la constante `k`, un `Array`, que puede decirlo otra constante. 0 si no se sabe, y ya está dicho.
@@ -317,7 +417,7 @@ fn en_su_tipo(c: mut Calculo, k: U64, f: U32, quien: Text, t: Text, v: Vale, esc
         },
         Vale.Logico(_) => { if t == "Bool" { return v; } },
         Vale.Texto(_) => { if t == "Text" { return v; } },
-        Vale.Lista(_) => {},
+        Vale.Lista(_) | Vale.Compuesta(_, _) => {},
     }
     let como = f"{quien}: se esperaba {t} y llega {que_es(ref v)}";
     mal(mut c, k, f, "E0707", como, [])
@@ -504,7 +604,8 @@ fn numero(l: mut Leido, f: U32, forma: Forma, menos: Bool, cifras: Text) -> U32 
     nodo_nuevo(mut l, Forma.Unario, signo, 0, [x])
 }
 
-/// Lo que vale una constante, como si se hubiera escrito en el sitio de la ficha `f`. 0 si no se sabe.
+/// Lo que vale una constante, como si se hubiera escrito en el sitio de la ficha `f`; algo compuesto, donde lo está. 0 si no se
+/// sabe.
 fn escribe_valor(l: mut Leido, f: U32, v: ref Vale) -> U32 effects { alloc } {
     match v {
         Vale.Nada => 0,
@@ -526,16 +627,27 @@ fn escribe_valor(l: mut Leido, f: U32, v: ref Vale) -> U32 effects { alloc } {
             let suyos: List[U32] = [escribe_valor(mut l, f, ref x) for x in v];
             nodo_nuevo(mut l, Forma.Elementos, f, 0, suyos)
         },
+        Vale.Compuesta(n, _) => n,
     }
 }
 
-/// Pone el número de los tamaños que dice otra constante: `const TONOS: Array[U16, LARGO] = […];`.
-pub fn pon_tamanos(l: mut Leido, c: ref Constantes) effects { alloc } {
+/// Pone lo calculado dentro de las constantes: el número de los tamaños que dice otra (`const TONOS: Array[U16, LARGO] = […];`)
+/// y lo que vale cada cosa de un registro.
+pub fn pon_calculado(l: mut Leido, c: mut Constantes) effects { alloc } {
     for x in c.suyas {
         if x.cuantos == 0 { continue; }
         let suyo = analizador.hijo(ref l.arbol, analizador.hijo(ref l.arbol, x.nodo, 1), 1);
         l.fichas[ficha(ref l, suyo)].texto = x.cuantos.to_text();
         l.arbol.nodos[suyo].dato = 1;
+    }
+    for k in 0..c.puestos.len() {
+        let Puesto { nodo, cual, vale } = c.puestos[k].copy();
+        if cual != 0 {
+            pon_valor(mut l, mut c, cual, nodo);
+            continue;
+        }
+        let x = escribe_valor(mut l, ficha(ref l, nodo), ref vale);
+        l.arbol.nodos[nodo] = l.arbol.nodos[x].copy();
     }
 }
 
@@ -563,6 +675,7 @@ pub fn pon_patron(l: mut Leido, c: ref Constantes, k: U32, n: U32) -> Option[Tex
         Vale.Nada => { return None; },
         Vale.Decimal(_) => { return Some("lleva decimales"); },
         Vale.Lista(_) => { return Some("es una lista"); },
+        Vale.Compuesta(_, que) => { return Some("es " + que); },
         Vale.Entero(x) => {
             // El menos va en una ficha, y las cifras, en la siguiente.
             if x.menos { dato = 1; }

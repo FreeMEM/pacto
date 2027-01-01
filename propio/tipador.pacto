@@ -13,6 +13,7 @@ use propio.base.{Comprobador, Dicho, cuantos, ficha, forma, hijo, nombre_de}
 use propio.callado
 use propio.casos
 use propio.con_tipos
+use propio.constantes
 use propio.con_tipos.{Clase, Contrato, Fija, Funcion, Local, Nodo, Que, Refinado}
 use propio.enteros
 use propio.escrito
@@ -299,9 +300,7 @@ fn fija(t: mut Tipador, n: U32) -> U32 effects { alloc } {
     let nombre = nombre_de(mut t.c, n);
     let tipo = tipo_en(mut t, hijo(ref t.c, n, 0));
     let mut cual = first(k for k, f in t.fijas if f.nombre == nombre).unwrap_or(t.fijas.len());
-    if cual == t.fijas.len() {
-        t.fijas.push(Fija { nombre, elemento: tipos.arg(ref t.c.t, tipo, 0), n: hijo(ref t.c, n, 1) });
-    }
+    if cual == t.fijas.len() { t.fijas.push(Fija { nombre, tipo, n: base.sin_constante(ref t.c, n) }); }
     cual += 1;
     if let Some(v) = first(k for k, l in t.locales if l.fija == cual) { return v; }
     t.locales.push(Local {
@@ -315,6 +314,44 @@ fn fija(t: mut Tipador, n: U32) -> U32 effects { alloc } {
         fija: cual,
     });
     t.locales.len() - 1
+}
+
+/// E0707 si un entero escrito en una constante de ese tipo, o en una parte de ella, no cabe en el suyo.
+fn caben(t: mut Tipador, n: U32, tipo: U32) effects { alloc } {
+    let x = base.sin_constante(ref t.c, n);
+    let f = ficha(ref t.c, x);
+    match forma(ref t.c, x) {
+        Forma.Entero => { let _x = entero(mut t, x, false, tipo, f); },
+        Forma.Unario => {
+            let suyo = hijo(ref t.c, x, 0);
+            if forma(ref t.c, suyo) == Forma.Entero { let _x = entero(mut t, suyo, true, tipo, f); }
+        },
+        Forma.Elementos => {
+            let uno = tipos.arg(ref t.c.t, tipo, 0);
+            for k in 0..cuantos(ref t.c, x) { caben(mut t, hijo(ref t.c, x, k), uno); }
+        },
+        Forma.RegistroDado => {
+            for c, dado in en_sus_campos(mut t.c, x) {
+                let suyo = tipo_del_campo(mut t, tipo, c);
+                caben(mut t, dado, suyo);
+            }
+        },
+        _ => {},
+    }
+}
+
+/// Los valores de un registro escrito, en el orden en que se declaran sus campos.
+pub fn en_sus_campos(c: mut Comprobador, n: U32) -> List[U32] effects { alloc } {
+    let r = genericos.ruta(mut c, hijo(ref c, n, 0));
+    let mut da: List[U32] = [];
+    for campo in base.campos_de(ref c, base.declarada(ref c, r)) {
+        let suyo = nombre_de(mut c, campo);
+        for k in 1..cuantos(ref c, n) {
+            let dado = hijo(ref c, n, k);
+            if nombre_de(mut c, dado) == suyo { da.push(hijo(ref c, dado, 0)); }
+        }
+    }
+    da
 }
 
 /// La variable que se ve con un nombre, más 1; 0 si no hay.
@@ -519,8 +556,14 @@ fn segun_forma(t: mut Tipador, n: U32, esp: U32, consume: Bool) -> U32 effects {
                 return x;
             }
             let suyo = tipo_en(mut t, hijo(ref t.c, n, 0));
+            let vale = base.sin_constante(ref t.c, n);
             let antes = t.nodos.len();
-            let x = segun_forma(mut t, hijo(ref t.c, n, 1), suyo, consume);
+            // Aunque haya una variable que se llame como la enumeración.
+            let x = if forma(ref t.c, vale) == Forma.Miembro {
+                constructor(mut t, vale, tipos.nombre(ref t.c.t, suyo), suyo)
+            } else {
+                segun_forma(mut t, vale, suyo, consume)
+            };
             // Los elementos de una tabla valen para todos sus usos, y cada uno está donde se usa.
             for k in antes..t.nodos.len() { t.nodos[k].ficha = f; }
             x
@@ -2257,6 +2300,10 @@ pub fn tipa(c: Comprobador) -> Tipador effects { alloc } {
         t.refinados.push(Refinado { nombre, base: debajo, pred, locales: t.locales.copy() });
     }
     for n in cosas {
+        if forma(ref t.c, n) == Forma.Constante and constantes.es_compuesta(ref t.c.l, hijo(ref t.c, n, 1)) {
+            let suyo = tipo_en(mut t, hijo(ref t.c, n, 1));
+            caben(mut t, hijo(ref t.c, n, 2), suyo);
+        }
         if forma(ref t.c, n) != Forma.Funcion or hijo(ref t.c, n, 6) == 0 or not base.params_de(ref t.c, n).is_empty() {
             continue;
         }

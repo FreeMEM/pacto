@@ -649,7 +649,10 @@ pub fn mueve_lugar(c: mut Comprobador, n: U32) effects { alloc } {
         copia_escondida(mut c, n, "de una lista no se saca nada");
         return;
     }
-    let Some(v) = v else { return; };
+    let Some(v) = v else {
+        if es_fija(ref c, x) { copia_escondida(mut c, n, "una constante no se entrega"); }
+        return;
+    };
     let f = ficha(ref c, n);
     if c.d.vars[v].modo != analizador.modo_propio() or es_ajena(ref c, v) {
         copia_escondida(mut c, n, f"'{suyo(ref c, v)}' es un préstamo: lo que tiene dentro no es tuyo");

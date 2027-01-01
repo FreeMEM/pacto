@@ -403,6 +403,8 @@ impl<'a> Comprobador<'a> {
         let ExprK::Var(n) = &x.k else {
             if indice {
                 self.copia_escondida(e, "de una lista no se saca nada");
+            } else if x.es_fija() {
+                self.copia_escondida(e, "una constante no se entrega");
             }
             return;
         };

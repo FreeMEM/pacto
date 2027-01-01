@@ -1,0 +1,36 @@
+module e0506_registros level 1
+
+type Nota {
+    nombre: Text,
+    midi: U8,
+    pasos: List[U8],
+}
+
+type Par {
+    a: Nota,
+    b: Nota,
+}
+
+const DO: Nota = Nota { nombre: "do", midi: 60, pasos: [1, 2] };
+const DOS: Par = Par { a: DO, b: DO };
+const TODAS: List[Nota] = [DO];
+
+fn come(n: Nota) -> U8 { n.midi }
+
+fn da() -> Nota { DO }
+
+fn una() -> Text { return DO.nombre; }
+
+fn main(out: Key[Console]) effects { console.print, alloc } {
+    let a = DO;
+    let mut b = DOS.a;
+    b.midi = 3;
+    let c = DO.nombre;
+    let d = TODAS[0];
+    let e = TODAS[0].pasos;
+    let f = Par { a: DO, b: TODAS[0] };
+    let Nota { nombre, midi: _, pasos: _ } = DO;
+    let mut l: List[Nota] = [DO];
+    l.push(DOS.b);
+    out.print(f"{a} {b} {c} {d} {e} {f} {nombre} {come(DO)} {come(DOS.a)} {da()} {una()}");
+}
