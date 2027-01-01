@@ -1,0 +1,301 @@
+module propio.arregla level 1
+
+// `pacto arregla`: arregla los errores que solo se arreglan de una manera. El `ref` o el `mut` que pide la función y la llamada no
+// lleva; el `let` de una variable que cambia; un caso escrito sin su enumeración; y los efectos que no tocan nada de fuera, `alloc` y
+// `par`. Los demás efectos los decide quien escribe el programa. Solo está escrita en Pacto.
+//
+// Quien dice si vale es el compilador: un arreglo se queda si su error se va y no deja otro en su línea.
+
+use propio.analizador
+use propio.carpetas
+use propio.carpetas.{Pedidas}
+use propio.comprobador
+use propio.formato
+use propio.lexico
+use propio.lexico.{Clase, Ficha}
+use propio.modulos
+use propio.tipador
+
+/// Un error de este fichero. `accion` y `dice` son de su arreglo, si solo tiene uno. `clave`: lo que lo distingue de otros, aunque cambie de
+/// columna: los arreglos no cambian las líneas.
+type Error {
+    clave: Text,
+    ficha: U64,
+    linea: U64,
+    mensaje: Text,
+    accion: Text,
+    dice: Text,
+}
+
+/// Un programa comprobado. `quedan`: todos los errores que tiene, también los de otros ficheros.
+type Visto {
+    fichas: List[Ficha],
+    errores: List[Error],
+    quedan: U64,
+}
+
+/// De `desde` a `hasta`, en bytes, va `pone`. `dice`: cómo se cuenta.
+type Cambio {
+    desde: U64,
+    hasta: U64,
+    pone: Text,
+    dice: Text,
+}
+
+/// Lo que se ha cambiado, y en qué línea.
+type Hecho {
+    linea: U64,
+    dice: Text,
+}
+
+/// Lo que se ha hecho con un programa: cómo queda, lo que ha cambiado y los errores que le quedan.
+type Arreglado {
+    texto: Text,
+    dice: List[Text],
+    quedan: U64,
+}
+
+fn mira(ruta: ref Text, fuente: ref Text, en: ref Text, leer: ref Key[FsRead]) -> Visto effects { alloc, fs.read } {
+    let p = modulos.carga(ref ruta, ref fuente, ref en, ref leer);
+    if not p.errores.is_empty() { return Visto { fichas: [], errores: [], quedan: p.errores.len() }; }
+    let t = tipador.tipa(comprobador.comprueba(p));
+    let Ok(l) = analizador.analiza(ref fuente) else { return Visto { fichas: [], errores: [], quedan: 1 }; };
+    let fichas = l.fichas;
+    let mut errores: List[Error] = [];
+    for e in t.c.errores {
+        let ficha: U64 = e.ficha;
+        // Las del fichero de entrada van las primeras: lo demás es de otro módulo.
+        if ficha >= fichas.len() { continue; }
+        let linea = fichas[ficha].linea;
+        // Un efecto que falta tiene otro arreglo: no hacer eso.
+        let hay = e.arreglos.len() == 1 or e.codigo == "E0201" and not e.arreglos.is_empty();
+        errores.push(Error {
+            clave: f"{e.codigo} {linea} {e.mensaje}",
+            ficha,
+            linea,
+            mensaje: e.mensaje.copy(),
+            accion: if hay { e.arreglos[0].accion.copy() } else { "" },
+            dice: if hay { e.arreglos[0].descripcion.copy() } else { "" },
+        });
+    }
+    Visto { fichas, errores, quedan: t.c.errores.len() }
+}
+
+fn es_signo(f: ref List[Ficha], i: U64, t: Text) -> Bool { f[i].clase == Clase.Signo and f[i].texto == t }
+
+fn es_palabra(f: ref List[Ficha], i: U64, t: Text) -> Bool {
+    f[i].clase in [Clase.Nombre, Clase.Clave] and f[i].texto == t
+}
+
+/// Pone algo delante de la ficha `i`.
+fn delante(f: ref List[Ficha], i: U64, pone: Text, dice: Text) -> Option[Cambio] {
+    Some(Cambio { desde: f[i].desde, hasta: f[i].desde, pone, dice })
+}
+
+/// La función en la que está el error declara también su efecto: `alloc`, el primero de todos, y `par`, detrás de él.
+fn con_efecto(f: ref List[Ficha], e: ref Error) -> Option[Cambio] effects { alloc } {
+    let cual = first(x.copy() for x in ["alloc", "par"] if e.dice.starts_with(f"añade '{x}' a "))?;
+    let mut k = e.ficha;
+    while not es_palabra(ref f, k, "fn") {
+        if k == 0 { return None; }
+        k -= 1;
+    }
+    let dice = f"añade '{cual}' a effects de '{f[k + 1].texto}'";
+    // Los parámetros y los tipos van entre paréntesis o corchetes: lo primero de fuera es lo que hay detrás de la firma.
+    let mut hondo: U64 = 0;
+    while hondo > 0 or not es_signo(ref f, k, "{") and f[k].texto not in ["effects", "requires", "ensures"] {
+        if es_signo(ref f, k, "(") or es_signo(ref f, k, "[") { hondo += 1; }
+        if es_signo(ref f, k, ")") or es_signo(ref f, k, "]") { hondo -= 1; }
+        k += 1;
+    }
+    if f[k].texto != "effects" { return delante(ref f, k, f"effects {{ {cual} }} ", dice); }
+    let solo = es_signo(ref f, k + 2, "}");
+    if cual == "par" and f[k + 2].texto == "alloc" {
+        let tras = f[k + 2].hasta;
+        return Some(Cambio { desde: tras, hasta: tras, pone: ", par", dice });
+    }
+    delante(ref f, k + 2, if solo { f" {cual} " } else { f"{cual}, " }, dice)
+}
+
+/// La llamada pasa el argumento como lo pide la función.
+fn con_modo(f: ref List[Ficha], e: ref Error) -> Option[Cambio] effects { alloc } {
+    let modo = first(x.copy() for x in ["ref", "mut"] if e.dice.ends_with(f"con '{x}'"))?;
+    let i = e.ficha;
+    // "'l' se pasa con 'ref': la llamada…".
+    let dice = e.mensaje.split(": ")[0].copy();
+    if es_palabra(ref f, i, "ref") or es_palabra(ref f, i, "mut") {
+        return Some(Cambio { desde: f[i].desde, hasta: f[i].hasta, pone: modo, dice });
+    }
+    delante(ref f, i, f"{modo} ", dice)
+}
+
+/// El `let` de la variable que cambia lleva `mut`. Es el que se ve desde el error: lo que hay en un bloque ya cerrado, no.
+fn con_mut(f: ref List[Ficha], e: ref Error) -> Option[Cambio] effects { alloc } {
+    // "declara 'let mut n'".
+    let dicho = e.dice.split("'");
+    let partes = dicho[1].split(" ");
+    let mut k = e.ficha;
+    let mut hondo: U64 = 0;
+    while k > 0 {
+        k -= 1;
+        if es_signo(ref f, k, "}") { hondo += 1; }
+        if hondo > 0 {
+            if es_signo(ref f, k, "{") { hondo -= 1; }
+            continue;
+        }
+        if es_palabra(ref f, k, "fn") { return None; }
+        if es_palabra(ref f, k, "let") and es_palabra(ref f, k + 1, partes[2].copy()) {
+            return delante(ref f, k + 1, "mut ", f"let mut {partes[2]}");
+        }
+    }
+    None
+}
+
+/// `Color.Rojo`, donde pone `Rojo`.
+fn con_enumeracion(f: ref List[Ficha], e: ref Error) -> Option[Cambio] effects { alloc } {
+    // "es Color.Rojo" o "es Color.Otro(…)".
+    let es = e.dice.split(" ");
+    let partes = es[1].split(".");
+    let suyo = partes[1].split("(");
+    // En `Otro(3)` la ficha es la del paréntesis.
+    let i = if es_signo(ref f, e.ficha, "(") and e.ficha > 0 { e.ficha - 1 } else { e.ficha };
+    if not es_palabra(ref f, i, suyo[0].copy()) { return None; }
+    delante(ref f, i, f"{partes[0]}.", f"{partes[0]}.{suyo[0]}")
+}
+
+fn de_error(f: ref List[Ficha], e: ref Error) -> Option[Cambio] effects { alloc } {
+    match e.accion {
+        "declarar_efecto" => con_efecto(ref f, ref e),
+        "ajustar_llamada" => con_modo(ref f, ref e),
+        "declarar_mut" => con_mut(ref f, ref e),
+        "poner_enumeracion" => con_enumeracion(ref f, ref e),
+        _ => None,
+    }
+}
+
+/// El programa con los cambios puestos. Van por orden y no se pisan.
+fn queda(fuente: ref Text, son: ref List[Cambio]) -> Text effects { alloc } {
+    let b = fuente.bytes();
+    let mut da: List[U8] = [];
+    let mut en: U64 = 0;
+    for c in son {
+        da += b[en..c.desde];
+        da += c.pone.bytes();
+        en = c.hasta;
+    }
+    da += b[en..];
+    da.utf8().unwrap_or("")
+}
+
+fn de_fuente(
+    ruta: ref Text,
+    fuente: ref Text,
+    en: ref Text,
+    leer: ref Key[FsRead],
+) -> Arreglado effects { alloc, fs.read } {
+    let mut texto = fuente.copy();
+    let mut hechos: List[Hecho] = [];
+    // Los errores que no se han ido con su arreglo.
+    let mut no: List[Text] = [];
+    let mut v = mira(ref ruta, ref texto, ref en, ref leer);
+    while true {
+        let mut son: List[Cambio] = [];
+        let mut de: List[Text] = [];
+        let mut lineas: List[U64] = [];
+        let mut cuenta: List[Hecho] = [];
+        for e in v.errores {
+            if no.contains(e.clave) { continue; }
+            // Con `f(mut x)` donde se pide `ref`, lo que sobra es ese `mut`, y a la variable no le falta nada.
+            let otro = any(x.ficha == e.ficha and x.accion == "ajustar_llamada" for x in v.errores);
+            if otro and e.accion == "declarar_mut" { continue; }
+            let Some(c) = de_error(ref v.fichas, ref e) else { continue; };
+            // Varios errores se pueden arreglar con lo mismo. Si uno pide otra cosa en ese sitio, se queda para la vuelta siguiente.
+            let donde = count(x.desde < c.desde for x in son);
+            if donde < son.len() and son[donde].desde == c.desde {
+                if son[donde].pone != c.pone { continue; }
+            } else {
+                cuenta.push(Hecho { linea: e.linea, dice: c.dice.copy() });
+                son.insert(donde, c);
+            }
+            de.push(e.clave.copy());
+            lineas.push(e.linea);
+        }
+        if son.is_empty() { break; }
+        let nuevo = queda(ref texto, ref son);
+        let w = mira(ref ruta, ref nuevo, ref en, ref leer);
+        let eran = [e.clave.copy() for e in v.errores];
+        let mut mal = false;
+        for e in w.errores {
+            if de.contains(e.clave) {
+                no.push(e.clave.copy());
+                mal = true;
+            } else if e.linea in lineas and not eran.contains(e.clave) and not se_arregla(ref e) {
+                no += [x.copy() for k, x in de if lineas[k] == e.linea];
+                mal = true;
+            }
+        }
+        if mal { continue; }
+        texto = nuevo;
+        v = w;
+        for h in cuenta {
+            let donde = count(x.linea <= h.linea for x in hechos);
+            hechos.insert(donde, Hecho { linea: h.linea, dice: h.dice.copy() });
+        }
+    }
+    // Si estaba con su formato, sigue con él. Si no, no se toca lo demás.
+    let con_forma = match formato.da_forma(ref fuente) { Ok(t) => t == fuente, Err(_) => false };
+    if con_forma and let Ok(t) = formato.da_forma(ref texto) { texto = t; }
+    Arreglado { texto, dice: [f"{ruta}:{h.linea}: {h.dice}" for h in hechos], quedan: v.quedan }
+}
+
+/// Si es de los que se arreglan: uno así puede salir al arreglar otro.
+fn se_arregla(e: ref Error) -> Bool {
+    e.accion in ["declarar_efecto", "ajustar_llamada", "declarar_mut", "poner_enumeracion"]
+}
+
+fn uso() -> Text { "Uso: pacto arregla [--ver] RUTA ..." }
+
+/// Hace lo que se pide y da el código con el que acaba la orden.
+pub fn arregla(
+    args: ref List[Text],
+    en: ref Text,
+    out: ref Key[Console],
+    leer: ref Key[FsRead],
+    escribir: ref Key[FsWrite],
+) -> U8 effects { alloc, console.print, fs.read, fs.write } {
+    let Some(pedidas) = carpetas.pide(ref args, uso(), ref en, ref out, ref leer) else { return 2; };
+    let Pedidas { rutas, mal } = pedidas;
+    let mut mal = mal;
+    let ver = args.contains("--ver");
+    let mut hechos: U64 = 0;
+    let mut faltan: List[Text] = [];
+    let mut otra = true;
+    // Lo que declara un módulo lo ven los que lo usan, que pueden ir antes: se repite hasta que no cambia nada.
+    while otra {
+        otra = false;
+        faltan = [];
+        for ruta in rutas {
+            let Some(fuente) = modulos.lee(ref en, ref ruta, ref leer) else {
+                if hechos == 0 { out.print_error(f"no puedo leer {ruta}"); }
+                mal = true;
+                continue;
+            };
+            let Arreglado { texto, dice, quedan } = de_fuente(ref ruta, ref fuente, ref en, ref leer);
+            if quedan > 0 { faltan.push(f"{ruta}: {quedan} error(es) sin arreglar: míralos con pacto check {ruta}"); }
+            if dice.is_empty() { continue; }
+            hechos += dice.len();
+            if not ver {
+                if let Err(e) = escribir.write_text(modulos.para_llave(ref en, ref ruta), texto) {
+                    out.print_error(f"no puedo escribir {ruta}: {e}");
+                    return 1;
+                }
+                otra = true;
+            }
+            for d in dice { out.print(d); }
+        }
+    }
+    for x in faltan { out.print_error(x); }
+    if mal or not faltan.is_empty() { return 1; }
+    if hechos == 0 { out.print_error("nada que arreglar"); }
+    0
+}

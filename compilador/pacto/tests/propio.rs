@@ -487,6 +487,53 @@ fn pacto_mejora() {
     assert_eq!(pacto(&["mejora", "no_esta"]).2, Some(2));
 }
 
+/// `pacto arregla`: arregla lo que solo se arregla de una manera; lo demás se queda como está, y se dice cuánto es.
+#[test]
+fn pacto_arregla() {
+    let (d, bin) = compila("orden");
+    let d = d.join("arregla");
+    let _ = std::fs::remove_dir_all(&d);
+    std::fs::create_dir_all(d.join("dos")).unwrap();
+    let suyo = |cual: &str| std::fs::read_to_string(repo().join("compilador/pacto/tests/arregla").join(cual)).unwrap();
+    let pon = |ruta: &str, t: &str| std::fs::write(d.join(ruta), t).unwrap();
+    let lee = |ruta: &str| std::fs::read_to_string(d.join(ruta)).unwrap();
+    let pacto = |ops: &[&str]| {
+        let o = Command::new(env!("CARGO_BIN_EXE_pacto")).args(ops).env("PACTO_ORDEN", &bin).current_dir(&d).output().unwrap();
+        (String::from_utf8(o.stdout).unwrap(), String::from_utf8(o.stderr).unwrap(), o.status.code())
+    };
+    let de = |a: &str, b: &str, c: i32| (a.to_string(), b.to_string(), Some(c));
+    let (antes, despues, dice) = (suyo("antes.pacto"), suyo("despues.pacto"), suyo("dice.txt"));
+    pon("antes.pacto", &antes);
+    assert_eq!(pacto(&["check", "antes.pacto"]).2, Some(1));
+    assert_eq!(pacto(&["arregla", "--ver", "antes.pacto"]), de(&dice, "", 0));
+    assert_eq!(lee("antes.pacto"), antes);
+    assert_eq!(pacto(&["arregla", "antes.pacto"]), de(&dice, "", 0));
+    assert_eq!(lee("antes.pacto"), despues);
+    assert_eq!(pacto(&["run", "antes.pacto"]).2, Some(0));
+    assert_eq!(pacto(&["arregla", "antes.pacto"]), de("", "nada que arreglar\n", 0));
+    // El efecto que le falta a un módulo lo nota después quien lo usa, que va antes. Lo que no se sabe arreglar se queda.
+    pon("dos/a.pacto", "module dos.a level 1\n\nuse dos.b\n\nfn main(k: Key[Console]) effects { console.print } {\n    k.print(b.nombra(3));\n    k.print(nada);\n}\n");
+    pon("dos/b.pacto", "module dos.b level 1\n\n/// Con su número.\npub fn nombra(n: U64) -> Text { f\"n{n}\" }\n");
+    assert_eq!(pacto(&["arregla", "dos"]), de("dos/b.pacto:4: añade 'alloc' a effects de 'nombra'\ndos/a.pacto:6: añade 'alloc' a effects de 'main'\n",
+               "dos/a.pacto: 1 error(es) sin arreglar: míralos con pacto check dos/a.pacto\n", 1));
+    assert!(lee("dos/a.pacto").contains("effects { alloc, console.print } {\n    k.print(b.nombra(3));\n    k.print(nada);"));
+    // Un efecto de fuera lo decide una persona; y de dos enumeraciones con ese caso, también. Sin su formato, lo demás no se toca.
+    for (t, quedan) in [("module a\nfn f(k:ref Key[Console]){ k.print(3); }\nfn main(){}", 1),
+                        ("module a\nenum A { Uno, Dos }\nenum B { Uno, Tres }\nfn f(_b:B){}\nfn main(){ f(Uno); }", 1),
+                        ("module a\nfn main( {}", 1)] {
+        pon("dos/b.pacto", t);
+        assert_eq!(pacto(&["arregla", "dos/b.pacto"]), de("", &format!("dos/b.pacto: {quedan} error(es) sin arreglar: míralos con pacto check dos/b.pacto\n"), 1));
+        assert_eq!(lee("dos/b.pacto"), t);
+    }
+    pon("dos/b.pacto", "module a\nenum B { Uno, Tres }\nfn f(_b:ref B){}\nfn main(){ let b=B.Uno;f(b); f(mut b); f(Tres); }");
+    assert_eq!(pacto(&["arregla", "dos/b.pacto"]).2, Some(0));
+    assert_eq!(lee("dos/b.pacto"), "module a\nenum B { Uno, Tres }\nfn f(_b:ref B){}\nfn main(){ let b=B.Uno;f(ref b); f(ref b); f(ref B.Tres); }");
+    // Lo que se pide mal.
+    assert_eq!(pacto(&["arregla"]), de("", "Uso: pacto arregla [--ver] RUTA ...\n", 2));
+    assert_eq!(pacto(&["arregla", "--no"]).2, Some(2));
+    assert_eq!(pacto(&["arregla", "no_esta"]).2, Some(2));
+}
+
 /// `pacto prueba`: da con lo que falla, y con la entrada más corta; dice lo que no puede probar; y en el nivel 2 eso también es
 /// un fallo.
 #[test]

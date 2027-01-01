@@ -50,20 +50,27 @@ impl<'a> Comprobador<'a> {
         self.de_aqui(pos, vale).map(|i| corto(i.nombre()))
     }
 
-    /// `Color.Rojo`, de `Rojo`, si es un caso de una enumeración de este fichero.
-    fn su_caso(&self, nombre: &str, pos: Pos) -> Vec<Arreglo> {
-        let suya = self.de_aqui(pos, |i| matches!(i, Item::Enum(_))).find_map(|i| match i {
-            Item::Enum(e) => e.variantes.iter().find(|v| v.nombre == nombre).map(|v| (corto(&e.nombre), v.campos.is_empty())),
-            _ => None,
-        });
-        suya.map_or(vec![], |(e, solo)| arreglo("poner_enumeracion", format!("es {e}.{nombre}{}", if solo { "" } else { "(…)" })))
+    /// `Color.Rojo`, de `Rojo`, si es un caso de una enumeración de este fichero. Uno por cada una que lo tenga; si se sabe que es
+    /// de `mira`, y es una de ellas, solo el suyo.
+    fn su_caso(&self, nombre: &str, mira: &str, pos: Pos) -> Vec<Arreglo> {
+        let mut da = vec![];
+        for i in self.de_aqui(pos, |i| matches!(i, Item::Enum(_))) {
+            let Item::Enum(e) = i else { continue };
+            let Some(v) = e.variantes.iter().find(|v| v.nombre == nombre) else { continue };
+            let suyo = arreglo("poner_enumeracion", format!("es {}.{nombre}{}", corto(&e.nombre), if v.campos.is_empty() { "" } else { "(…)" }));
+            if e.nombre == mira {
+                return suyo;
+            }
+            da.extend(suyo);
+        }
+        da
     }
 
     /// De una variable o de lo que va delante de un punto.
     pub(crate) fn otro_valor(&self, nombre: &str, pos: Pos) -> Vec<Arreglo> {
         let mut como = en_pacto("valor", nombre);
         if como.is_empty() {
-            como = self.su_caso(nombre, pos);
+            como = self.su_caso(nombre, "", pos);
         }
         if como.is_empty() {
             let vars = self.ctx.iter().flat_map(|c| &c.scopes).flat_map(|s| s.keys()).map(String::as_str);
@@ -81,7 +88,7 @@ impl<'a> Comprobador<'a> {
         }
         let mut como = en_pacto("función", nombre);
         if como.is_empty() {
-            como = self.su_caso(nombre, pos);
+            como = self.su_caso(nombre, "", pos);
         }
         if como.is_empty() {
             let suyas = self.sus_nombres(pos, |i| matches!(i, Item::Fn(_) | Item::Externa(_) | Item::Refinado(_)));
@@ -184,8 +191,8 @@ impl<'a> Comprobador<'a> {
     }
 
     /// De un patrón con un nombre solo, que no es `Some`, `None`, `Ok` ni `Err`.
-    pub(crate) fn otro_patron(&self, nombre: &str, pos: Pos) -> Vec<Arreglo> {
-        let como = self.su_caso(nombre, pos);
+    pub(crate) fn otro_patron(&self, nombre: &str, mira: &str, pos: Pos) -> Vec<Arreglo> {
+        let como = self.su_caso(nombre, mira, pos);
         if como.is_empty() { quiere_decir(nombre, ["Some", "None", "Ok", "Err"]) } else { como }
     }
 }

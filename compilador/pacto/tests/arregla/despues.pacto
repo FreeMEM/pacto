@@ -1,0 +1,93 @@
+module antes level 1
+
+// Lo que `pacto arregla` arregla, y lo que no.
+
+/// Una ficha.
+type Marco {
+    suma: U64,
+    notas: List[U64],
+    nombre: Text,
+}
+
+/// Lo que se pulsa.
+enum Tecla {
+    Letra(t: Text),
+    Escape,
+    Funcion(n: U64),
+}
+
+/// Otra con un caso que se llama igual.
+enum Gesto {
+    Escape,
+    Toca(x: U64),
+}
+
+fn sube(m: mut Marco, n: U64) { m.suma += n; }
+
+fn largo(t: ref Text) -> U64 { t.len() }
+
+// Sin `effects`, con contrato, y una que la llama.
+fn media(a: U64, b: U64) -> Text effects { alloc }
+    requires b > 0
+{
+    let c = a / b;
+    f"{c} de {[a, b]}"
+}
+
+fn de_tres(a: U64) -> Text effects { alloc } { media(a, 3) }
+
+fn vacia(n: U64) -> Text effects { alloc } { if n > 3 { n.to_text() + "x" } else { "" } }
+
+// Genérica, con una región y con un tipo entre corchetes.
+fn repite[T: Copy](x: T) -> List[T] effects { alloc } { [x, x] }
+
+fn primera['a](m: ref['a] Marco, _n: Array[U64, 2]) -> ref['a] Text { ref m.nombre }
+
+fn cuadros(n: U64) -> List[U64] effects { alloc, par } {
+    let mut l: List[U64] = [0; 64];
+    par for i in 0..64 with mut l { l[i] = i * n; }
+    l
+}
+
+fn tecla(n: U64) -> Tecla { if n < 3 { Tecla.Funcion(n) } else { Tecla.Letra("a") } }
+
+fn dice(t: ref Tecla) -> Text effects { alloc } {
+    match t {
+        Tecla.Letra(x) => x.copy(),
+        Tecla.Funcion(n) => f"F{n}",
+        Tecla.Escape => "escape",
+    }
+}
+
+fn con_los_de_dos(n: U64) -> Gesto { if n > 3 { Gesto.Toca(n) } else { Gesto.Escape } }
+
+fn junta(otros: List[U64]) -> List[U64] effects { alloc } {
+    let mut l = otros;
+    for i in 0..2 { l.push(i); }
+    l
+}
+
+fn main(k: Key[Console]) effects { alloc, par, console.print } {
+    let mut m = Marco { suma: 2, notas: [1, 2], nombre: "ana" };
+    sube(mut m, 3);
+    sube(mut m, 3);
+    // Aquí sobra el `mut` de la llamada: a `fija` no le falta nada.
+    let fija = "hola";
+    k.print(largo(ref fija));
+    let mut total = 0;
+    for x in junta([1]) { total += x; }
+    {
+        let total = 3;
+        k.print(total);
+    }
+    total += largo(ref m.nombre) + largo(ref "dos") + largo(ref f"a{total}b{de_tres(4)}");
+    k.print(
+        f"{m.suma} {largo(ref primera(ref m, [1, 2]))} {total} {vacia(4)} {repite(3)} {sum(x for x in cuadros(2))}",
+    );
+    k.print(dice(ref tecla(2)));
+    match con_los_de_dos(4) {
+        Gesto.Toca(x) => { k.print(x); },
+        // Lo tienen las dos, pero lo que se mira es un `Gesto`.
+        Gesto.Escape => { k.print("escape"); },
+    }
+}
