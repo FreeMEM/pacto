@@ -50,7 +50,7 @@ fn fichero(web: ref Key[FsRead], p: ref Peticion) -> Respuesta effects { fs.read
 
 /// Apunta una nota: el cuerpo de la petición es su texto.
 fn apunta(notas: mut List[Text], p: ref Peticion) -> Respuesta effects { alloc } {
-    let Some(t) = p.cuerpo.copy().utf8() else { return http.texto(400, "una nota es un texto\n"); };
+    let Some(t) = p.cuerpo.utf8() else { return http.texto(400, "una nota es un texto\n"); };
     let t = t.trim().copy();
     if t == "" or t.len() > 500 { return http.texto(400, "una nota tiene de 1 a 500 letras\n"); }
     if notas.len() >= 1000 { return http.texto(409, "no caben más notas\n"); }

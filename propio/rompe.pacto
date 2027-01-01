@@ -159,9 +159,9 @@ fn lleva_if(b: ref Banco, f: U32) -> Bool {
 }
 
 fn de_metodo(b: ref Banco, en: U64, n: U64, da: mut List[Rotura]) effects { alloc } {
-    let i = b.q.p.codigo.instr[n].copy();
+    let i = ref b.q.p.codigo.instr[n];
     if i.a >= b.q.metodos.len() { return; }
-    let m = b.q.metodos[i.a].nombre.copy();
+    let m = ref b.q.metodos[i.a].nombre;
     let otro = contrario(ref m);
     if otro != "" {
         let mut suya = i.copy();
@@ -200,7 +200,7 @@ fn de_una(b: mut Banco, en: U64, n: U64, da: mut List[Rotura]) effects { alloc }
             let v = b.q.p.codigo.constantes[i.a].copy();
             let Some(x) = otro_valor(mut b, ref v) else { return; };
             b.q.p.codigo.constantes.push(x.copy());
-            let mut suya = i.copy();
+            let mut suya = i;
             suya.a = b.q.p.codigo.constantes.len() - 1;
             let antes = banco.escribe(ref b.q, ref v);
             pon(ref b, mut da, en, f"{banco.escribe(ref b.q, ref x)} en vez de {antes}", n, suya);

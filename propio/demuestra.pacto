@@ -682,7 +682,7 @@ fn vale(m: ref Mir, a: ref Analisis, e: ref Estado, o: U32) -> Option[Cotas] {
 /// `x` pasa a estar entre esas cotas, recortadas a su tipo. Si no se sabe nada, vale todo su tipo.
 fn fija(m: ref Mir, a: ref Analisis, e: mut Estado, x: U32, son: Option[Cotas]) effects { alloc } {
     let suyas = recorta(ref m, ref a, x, son);
-    match suyas { Some(c) => pon(mut e.cotas, x, c.copy()), None => quita(mut e.cotas, x) }
+    match suyas { Some(c) => pon(mut e.cotas, x, c), None => quita(mut e.cotas, x) }
 }
 
 /// Lo que hay que apuntar de `x`: nada si es todo su tipo.
@@ -748,9 +748,9 @@ fn distingue(m: ref Mir, a: ref Analisis, e: ref Estado, l: mut Lado, p: U32, q:
     if not cotas.igual(ref k.de, ref k.a) or not cotas.menor(ref son.de, ref son.a) { return; }
     let uno = cotas.natural(1);
     if cotas.igual(ref k.de, ref son.de) {
-        acota(mut l, x >> 1, Cotas { de: cotas.suma(ref k.de, ref uno), a: son.a.copy() });
+        acota(mut l, x >> 1, Cotas { de: cotas.suma(ref k.de, ref uno), a: son.a });
     } else if cotas.igual(ref k.de, ref son.a) {
-        acota(mut l, x >> 1, Cotas { de: son.de.copy(), a: cotas.resta(ref k.de, ref uno) });
+        acota(mut l, x >> 1, Cotas { de: son.de, a: cotas.resta(ref k.de, ref uno) });
     }
 }
 
@@ -1018,7 +1018,7 @@ fn paso(m: ref Mir, a: ref Analisis, e: mut Estado, p: ref Paso, s: mut Marcas) 
         }
     }
     if let Some(c) = ya {
-        let las_dos = match son { Some(d) => cotas.corta(ref d, ref c), None => Some(c.copy()) };
+        let las_dos = match son { Some(d) => cotas.corta(ref d, ref c), None => Some(c) };
         if las_dos.is_some() { son = las_dos; }
     }
     olvida(ref m, ref a, mut e, suya);
@@ -1026,8 +1026,8 @@ fn paso(m: ref Mir, a: ref Analisis, e: mut Estado, p: ref Paso, s: mut Marcas) 
     fija(ref m, ref a, mut e, x, son);
     // Lo que nombra lo que valía antes `x` ya no vale.
     for h in nuevos { if hechos.de(h) != hechos.a(h) { hechos.mete(mut e.hechos, h); } }
-    if let Some(g) = guarda { e.guardan.push(g.copy()); }
-    match condicion { Some(c) => e.condiciones.push(Condicion { x, si: c.si.copy(), no: c.no.copy() }), None => return }
+    if let Some(g) = guarda { e.guardan.push(g); }
+    match condicion { Some(c) => e.condiciones.push(Condicion { x, si: c.si.copy(), no: c.no }), None => return }
     let k = e.condiciones.len() - 1;
     olvida_lado(mut e.condiciones[k].si, suya, true);
     olvida_lado(mut e.condiciones[k].no, suya, true);
@@ -1327,7 +1327,7 @@ fn ensancha(
         let Some(todas) = limites(ref a, su_tipo(ref m, ref a, c.x)) else { continue; };
         let Some(antes) = busca(ref viejo.cotas, c.x) else { continue; };
         let de = if cotas.menor(ref c.son.de, ref antes.de) { todas.de.copy() } else { c.son.de.copy() };
-        let hasta = if cotas.menor(ref antes.a, ref c.son.a) { todas.a.copy() } else { c.son.a.copy() };
+        let hasta = if cotas.menor(ref antes.a, ref c.son.a) { todas.a } else { c.son.a.copy() };
         if let Some(son) = recorta(ref m, ref a, c.x, Some(Cotas { de, a: hasta })) {
             quedan.push(Suya { x: c.x, son });
         }

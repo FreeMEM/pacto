@@ -248,7 +248,7 @@ fn json_a_medias(j: Json, k: U64) -> Bool effects { alloc }
 {
     let t = json.escribe(ref j);
     let l = f"[{t}]".bytes();
-    let trozo = l[0..k % l.len()].copy();
+    let trozo = l[0..k % l.len()];
     match json.lee(ref trozo) { Ok(_) => false, Err(_) => true }
 }
 
@@ -279,7 +279,7 @@ fn json_mira(son: List[Campo], suya: U64) -> Bool effects { alloc }
     let j = Json.Objeto(son);
     json.tiene(ref j, ref clave) == hay
         and match ultimo {
-            Json.Texto(t) => json.texto(ref j, ref clave) == Some(t.copy()) and json.entero(ref j, ref clave) == None,
+            Json.Texto(t) => json.texto(ref j, ref clave) == Some(t) and json.entero(ref j, ref clave) == None,
             Json.Entero(
                 n,
             ) => json.entero(ref j, ref clave) == Some(n) and json.decimal(ref j, ref clave) == Some(n.to_f64()),
@@ -360,10 +360,10 @@ fn utf8(b: List[U8]) -> Bool effects { alloc }
     match b.utf8() { Some(t) => t.bytes() == b, None => true }
 }
 
-fn recorta(t: Text) -> Bool effects { alloc }
+fn recorta(t: Text) -> Bool
     ensures result
 {
-    let x = t.trim().copy();
+    let x = t.trim();
     x.trim() == x and t.contains(x)
 }
 

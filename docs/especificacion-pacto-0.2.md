@@ -568,7 +568,7 @@ error[E0201] 'print' sobre una llave Console usa el efecto 'console.print', que 
 | E1201–E1204 | `par for`: cambiar algo de fuera, usar una posición que no es la de la vuelta, un efecto de fuera, salir del bucle |
 | E1301–E1307 | Código de fuera: llamada sin `unsafe`, tipo que no cruza, `CPtr` que se escapa, declaración distinta de la cabecera, biblioteca sin declarar o que no se encuentra, no disponible para ese destino, `unsafe` sin motivo |
 | E1401–E1406 | Genéricos: un parámetro de tipo repetido, sin usar o con el nombre de otro tipo; una operación que `T` no permite; copias sin fin (solo `pacto build`); un tipo que no se copia o no se ordena donde se pide `T: Copy` o `T: Ord`, o que no es un número donde se pide `T: Num` |
-| W0201–W0301 | Avisos: efecto declarado que no se usa (W0201), variable que no se usa (W0202), `mut` que no hace falta (W0203), caso de un `match` al que no se llega nunca (W0204), función pública sin documentación (W0301) |
+| W0201–W0301 | Avisos: efecto declarado que no se usa (W0201), variable que no se usa (W0202), `mut` que no hace falta (W0203), caso de un `match` al que no se llega nunca (W0204), copia que no hace falta (W0205), función pública sin documentación (W0301) |
 | R0001–R0009 | En ejecución: `requires`, `ensures`, desbordamiento, índice fuera, división por cero, tipo refinado, llave denegada o ampliada, tipos incompatibles, recursión demasiado honda (más de 10.000 llamadas anidadas, 2000 en WebAssembly, o la pila llena) |
 | R0010, R0011 | En ejecución: pasó del límite de tiempo pedido; C dio un puntero nulo donde se declaró que no podía |
 | R0013 | En ejecución: desplazar un entero más bits de los que tiene |
@@ -632,6 +632,7 @@ Pacto lo escribe sobre todo un agente, pero lo revisa y lo dirige una persona. P
   Si falla: `no se cumple 'requires' de 'bump' al llamarla: hay que sumar al menos 1`.
 - **Palabras en vez de símbolos.** `and`, `or` y `not` sustituyen a `&&`, `||` y `!`. Se leen mejor, funcionan mejor con lectores de pantalla y los modelos las conocen de Python. Si alguien escribe `&&`, el error E0004 le dice cómo se escribe en Pacto.
 - **Lo que no hace falta se dice.** Una variable que nadie lee da el aviso W0202, aunque se le den valores, se cambie algo de lo que lleva o se le metan cosas (`p.x = 2;`, `n += 1;`, `l.push(3);`); también la de un `for`, la de un patrón y la de un campo al abrir un registro: ahí va `_`. Un `mut` por el que no se cambia nada da W0203, en un `let` y en un parámetro: quien lee la firma cree que le van a cambiar lo suyo. De un nombre que empieza por `_` no se avisa. Un parámetro sin usar tampoco avisa: la firma puede venir dada. Un caso de un `match` al que no se llega nunca da W0204. Solo se mira en las funciones sin errores.
+- **Una copia que no hace falta también se dice** (W0205). Una copia sobra si sin ella la función sigue sin errores, y así se sabe: se quita y se comprueba otra vez. En `guarda(t.copy())`, si `t` ya no se usa más, basta con entregarlo: `guarda(t)`. En `let n = c.nombre.copy();`, si `n` solo se lee, basta con verlo donde está: `let n = ref c.nombre;`. Si sobra una de dos, se dice cuál. Quitarla no cambia lo que hace el programa.
 - **Lo público se explica.** Un comentario `///` encima de una función es su documentación. Una función `pub` sin ella genera el aviso W0301.
 
 ### Herramientas (ya en el prototipo)

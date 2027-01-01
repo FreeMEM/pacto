@@ -58,7 +58,7 @@ pub fn de_bytes(m: mut Monton, l: List[U8]) -> Valor effects { alloc } {
 
 /// `Some(v)`, o `None`.
 fn quiza(m: mut Monton, v: Option[Valor]) -> Valor effects { alloc } {
-    match v { Some(x) => valores.algo(mut m, x.copy()), None => valores.nada(ref m) }
+    match v { Some(x) => valores.algo(mut m, x), None => valores.nada(ref m) }
 }
 
 fn largo(m: ref Monton, v: ref Valor) -> U64 {
@@ -106,7 +106,7 @@ fn lee_entero(m: mut Monton, v: ref Valor, tipo: U32) -> Valor effects { alloc }
 
 fn lee_decimal(m: mut Monton, v: ref Valor) -> Valor effects { alloc } {
     let escrito = en_texto(ref m, ref v);
-    let t = escrito.trim().copy();
+    let t = escrito.trim();
     if not decimal.es_numero(ref t) { return valores.nada(ref m); }
     let x = decimal.en_f64(ref t);
     // Lo que no cabe es infinito, que restado de sí mismo no da 0.

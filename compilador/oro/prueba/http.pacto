@@ -106,7 +106,7 @@ fn escribe(p: ref Pedida) -> List[U8] effects { alloc } {
     }
     t += if p.vieja { " HTTP/1.0\r\n" } else { " HTTP/1.1\r\n" };
     let hueco = if p.huecos { " \t " } else { "" };
-    t += f"hOST:{hueco}{if p.con_sitio { "otro" } else { p.sitio.copy() }}{hueco}\r\n";
+    t += f"hOST:{hueco}{if p.con_sitio { "otro" } else { p.sitio }}{hueco}\r\n";
     for c in p.cabeceras { t += f"{c.nombre}:{hueco}{c.valor}{hueco}\r\n"; }
     if p.cierra { t += f"Connection: a,{hueco}Close{hueco}, b\r\n"; }
     match p.trozos {
@@ -179,8 +179,8 @@ fn una_detras_de_otra(a: Pedida, b: Pedida, corte: U64) -> Bool effects { alloc 
     let todo = escribe(ref a) + "\r\n".bytes() + escribe(ref b);
     let k = corte % todo.len();
     let mut s = http.servidor();
-    let mut da = http.llega(mut s, [NetEvent.Open(1), NetEvent.Data(1, todo[0..k].copy())], 0);
-    for t in http.llega(mut s, [NetEvent.Data(1, todo[k..todo.len()].copy())], 1) { da.push(t.copy()); }
+    let mut da = http.llega(mut s, [NetEvent.Open(1), NetEvent.Data(1, todo[0..k])], 0);
+    for t in http.llega(mut s, [NetEvent.Data(1, todo[k..todo.len()])], 1) { da.push(t.copy()); }
     if a.vieja or a.cierra { return da.len() == 1 and es_esa(ref a, ref da[0]); }
     da.len() == 2 and es_esa(ref a, ref da[0]) and es_esa(ref b, ref da[1])
 }
@@ -426,7 +426,7 @@ fn lee_respuesta(b: ref List[U8]) -> Leida effects { alloc } {
     for k in 0..b.len() {
         if b[k] != 10 or k == 0 or b[k - 1] != 13 { continue; }
         if k - 1 == de {
-            da.cuerpo = b[k + 1..b.len()].copy();
+            da.cuerpo = b[k + 1..b.len()];
             return da;
         }
         da.lineas.push(b[de..k - 1].utf8().unwrap_or("?"));
@@ -490,7 +490,7 @@ fn lo_que_dice_el_programa(p: Pedida, t: Text, ultima: Bool, ahora: U32, luego: 
     lote[0].respuesta = http.texto(200, t);
     if ultima { lote[0].peticion.ultima = true; }
     let fin = ultima or p.vieja or p.cierra;
-    let r = lote[0].respuesta.copy();
+    let r = ref lote[0].respuesta;
     let hoy = http.fecha(ahora + luego);
     let sale = http.salen(mut s, ref lote);
     if sale.len() != 1
@@ -746,7 +746,7 @@ fn tope_de_la_cabeza(tope: U8, primera: U8, mas: U8) -> Bool effects { alloc }
     let sale = http.salen(mut s, ref lote);
     // El último salto de línea no se cuenta.
     let esperado: U64 = if linea.byte_len() - 1 > tope { 414 } else if t.byte_len() - 1 > tope { 431 } else { 500 };
-    codigos(sale.copy()) == [esperado] and (lote.len() == 1) == (esperado == 500)
+    codigos(sale) == [esperado] and (lote.len() == 1) == (esperado == 500)
 }
 
 /// Lo de detrás del último trozo tiene el tope de la cabeza, y la línea de un trozo, 1024 bytes.
@@ -851,11 +851,11 @@ fn permiso_para_mandar(cuerpo: List[U8], junto: Bool, corte: U64, veces: U8) -> 
     } else {
         let k = corte % cuerpo.len();
         bytes += cuerpo[0..k];
-        cuerpo[k..cuerpo.len()].copy()
+        cuerpo[k..cuerpo.len()]
     };
     let mut lote = http.llega(mut s, [NetEvent.Open(1), NetEvent.Data(1, bytes)], 0);
     let sale = http.salen(mut s, ref lote);
-    if resto.is_empty() { return codigos(sale.copy()) == [500] and lote[0].peticion.cuerpo == cuerpo; }
+    if resto.is_empty() { return codigos(sale) == [500] and lote[0].peticion.cuerpo == cuerpo; }
     if codigos(sale.copy()) != [100] or sale[0].cierra or not lote.is_empty() { return false; }
     for _k in 0..veces % 4 {
         lote = http.llega(mut s, [], 1);

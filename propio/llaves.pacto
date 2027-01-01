@@ -113,11 +113,11 @@ fn lanza(
     };
     match r {
         Ok(t) => {
-            let suyo = valores.de_texto(mut m, t.copy());
+            let suyo = valores.de_texto(mut m, t);
             valores.bien(mut m, suyo)
         },
         Err(RunError.Invalid(t)) => {
-            let suyo = valores.de_texto(mut m, t.copy());
+            let suyo = valores.de_texto(mut m, t);
             fallo(mut m, mut n, "RunError", "Invalid", [suyo])
         },
         Err(RunError.Failed(codigo, dice, mal)) => {
@@ -127,8 +127,8 @@ fn lanza(
                 let suyo = valores.de_texto(mut m, "Permission denied");
                 return fallo(mut m, mut n, "RunError", "Invalid", [suyo]);
             }
-            let uno = valores.de_texto(mut m, dice.copy());
-            let otro = valores.de_texto(mut m, mal.copy());
+            let uno = valores.de_texto(mut m, dice);
+            let otro = valores.de_texto(mut m, mal);
             fallo(mut m, mut n, "RunError", "Failed", [valores.natural(codigo), uno, otro])
         },
         Err(_) => fallo(mut m, mut n, "RunError", "NotFound", []),
@@ -165,7 +165,7 @@ fn dice_red(m: mut Monton, n: mut Nombres, r: Result[(), NetError]) -> Valor eff
         Err(NetError.Denied) => fallo(mut m, mut n, "NetError", "Denied", []),
         Err(NetError.Closed) => fallo(mut m, mut n, "NetError", "Closed", []),
         Err(NetError.Invalid(t)) => {
-            let suyo = valores.de_texto(mut m, t.copy());
+            let suyo = valores.de_texto(mut m, t);
             fallo(mut m, mut n, "NetError", "Invalid", [suyo])
         },
     }
@@ -248,7 +248,7 @@ pub fn usa(
             let suya = leer.restrict(k.raiz);
             Ok(match suya.read_text(ruta) {
                 Ok(t) => {
-                    let v = valores.de_texto(mut m, t.copy());
+                    let v = valores.de_texto(mut m, t);
                     valores.bien(mut m, v)
                 },
                 Err(e) => de_disco(mut m, mut n, ref e),
@@ -258,7 +258,7 @@ pub fn usa(
             let suya = leer.restrict(k.raiz);
             Ok(match suya.read_bytes(ruta) {
                 Ok(b) => {
-                    let v = metodos.de_bytes(mut m, b.copy());
+                    let v = metodos.de_bytes(mut m, b);
                     valores.bien(mut m, v)
                 },
                 Err(e) => de_disco(mut m, mut n, ref e),
@@ -268,7 +268,7 @@ pub fn usa(
             let suya = leer.restrict(k.raiz);
             Ok(match suya.list(ruta) {
                 Ok(l) => {
-                    let v = metodos.de_textos(mut m, l.copy());
+                    let v = metodos.de_textos(mut m, l);
                     valores.bien(mut m, v)
                 },
                 Err(e) => de_disco(mut m, mut n, ref e),
