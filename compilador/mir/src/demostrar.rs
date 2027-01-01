@@ -8,6 +8,7 @@
 
 use crate::*;
 use pacto_comprobar::tipado::{TExpr, TK};
+use std::cell::RefCell;
 use std::collections::{BTreeMap, HashMap, HashSet};
 
 /// Lo que quitó `demostrar` y lo que queda.
@@ -28,7 +29,7 @@ pub struct Quedan {
 
 type Iv = (i128, i128);
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
 enum Termino {
     Local(LocalId),
     /// El largo de la lista que guarda un local.
@@ -48,8 +49,24 @@ impl Operando {
     }
 }
 
+impl Termino {
+    /// Su sitio en las marcas.
+    fn sitio(self) -> usize {
+        match self {
+            Termino::Local(x) => x * 2,
+            Termino::Largo(x) => x * 2 + 1,
+        }
+    }
+
+    fn local(self) -> LocalId {
+        match self {
+            Termino::Local(x) | Termino::Largo(x) => x,
+        }
+    }
+}
+
 /// `a < b` si es estricto; si no, `a <= b`.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 struct Hecho {
     a: Termino,
     b: Termino,
@@ -65,7 +82,7 @@ impl Hecho {
 /// Lo que se sabe cuando una condición vale lo que sea (verdad o falso).
 #[derive(Clone, Debug, Default, PartialEq)]
 struct Lado {
-    hechos: HashSet<Hecho>,
+    hechos: Hechos,
     cotas: BTreeMap<LocalId, Iv>,
 }
 
@@ -77,7 +94,7 @@ type Conj = Option<Lado>;
 struct Estado {
     /// Intervalo de cada local entero que se sabe acotado (si no está, vale todo su tipo).
     inter: HashMap<LocalId, Iv>,
-    hechos: HashSet<Hecho>,
+    hechos: Hechos,
     /// Lo que se sabe si el local booleano vale verdad y si vale falso.
     conds: HashMap<LocalId, (Conj, Conj)>,
     /// Locales que guardan `a op b`: otro cálculo igual vale lo mismo.
@@ -86,70 +103,142 @@ struct Estado {
     muerto: bool,
 }
 
-/// Mete un hecho: el estricto sustituye al que no lo es.
-fn mete(hs: &mut HashSet<Hecho>, h: Hecho) {
-    let gemelo = Hecho { estricto: !h.estricto, ..h };
-    if h.estricto {
-        hs.remove(&gemelo);
-    } else if hs.contains(&gemelo) {
-        return;
-    }
-    hs.insert(h);
+/// Para recorrer los hechos: por cada término, en qué recorrido se llegó a él y si por algún `<`.
+struct Marcas {
+    visto: Vec<(usize, bool)>,
+    turno: usize,
 }
 
-/// Todos los hechos que se deducen encadenando los de `hs`.
-fn cierre(hs: &HashSet<Hecho>) -> HashSet<Hecho> {
-    let mut sale: HashMap<Termino, Vec<Hecho>> = HashMap::new();
-    for h in hs {
-        sale.entry(h.a).or_default().push(*h);
+impl Marcas {
+    fn para(locales: usize) -> Marcas {
+        Marcas { visto: vec![(0, false); locales * 2], turno: 0 }
     }
-    let mut r = HashSet::new();
-    for &t in sale.keys() {
-        let mut vistos: HashMap<Termino, bool> = HashMap::new();
+
+    /// Si el último recorrido llegó a `t` y, si llegó, si fue por algún `<`.
+    fn llega(&self, t: Termino) -> Option<bool> {
+        let (turno, estricto) = self.visto[t.sitio()];
+        (turno == self.turno).then_some(estricto)
+    }
+}
+
+/// Lo que se sabe entre términos: en orden y un hecho por pareja, así se buscan deprisa y dos iguales dicen lo mismo.
+#[derive(Clone, Debug, Default, PartialEq)]
+struct Hechos(Vec<Hecho>);
+
+impl Hechos {
+    fn sitio(&self, a: Termino, b: Termino) -> Result<usize, usize> {
+        self.0.binary_search_by(|h| (h.a, h.b).cmp(&(a, b)))
+    }
+
+    /// Mete un hecho: el estricto vale por el que no lo es.
+    fn mete(&mut self, h: Hecho) {
+        match self.sitio(h.a, h.b) {
+            Ok(k) => self.0[k].estricto |= h.estricto,
+            Err(k) => self.0.insert(k, h),
+        }
+    }
+
+    /// Mete también los de otra lista.
+    fn junta(&mut self, otros: &Hechos) {
+        if self.0.is_empty() {
+            self.0.clone_from(&otros.0);
+            return;
+        }
+        let mut da = Vec::with_capacity(self.0.len() + otros.0.len());
+        let (mut i, mut j) = (0, 0);
+        while let (Some(p), Some(q)) = (self.0.get(i), otros.0.get(j)) {
+            let orden = (p.a, p.b).cmp(&(q.a, q.b));
+            i += orden.is_le() as usize;
+            j += orden.is_ge() as usize;
+            da.push(match orden {
+                std::cmp::Ordering::Less => *p,
+                std::cmp::Ordering::Greater => *q,
+                std::cmp::Ordering::Equal => Hecho { estricto: p.estricto || q.estricto, ..*p },
+            });
+        }
+        da.extend(&self.0[i..]);
+        da.extend(&otros.0[j..]);
+        self.0 = da;
+    }
+
+    /// Si se sabe `a <= b` y no `a < b`.
+    fn dice(&self, a: Termino, b: Termino) -> bool {
+        self.sitio(a, b).is_ok_and(|k| !self.0[k].estricto)
+    }
+
+    /// Los que dicen que `t` es menor que algo.
+    fn desde(&self, t: Termino) -> &[Hecho] {
+        let k = self.0.partition_point(|h| h.a < t);
+        let hay = self.0[k..].iter().take_while(|h| h.a == t).count();
+        &self.0[k..k + hay]
+    }
+
+    /// Los términos a los que se llega desde `t` siguiendo hechos; las marcas dicen si el camino tuvo algún `<`.
+    fn alcanza(&self, t: Termino, m: &mut Marcas) -> Vec<Termino> {
+        m.turno += 1;
+        let mut da = vec![];
         let mut pila = vec![(t, false)];
         while let Some((u, estricto)) = pila.pop() {
-            for h in sale.get(&u).map(|v| v.as_slice()).unwrap_or(&[]) {
+            for h in self.desde(u) {
                 let e = estricto || h.estricto;
-                match vistos.get(&h.b) {
-                    Some(&ya) if ya || !e => {}
-                    _ => {
-                        vistos.insert(h.b, e);
-                        pila.push((h.b, e));
-                    }
+                let ya = m.llega(h.b);
+                if ya.is_some_and(|ya| ya || !e) {
+                    continue;
                 }
+                m.visto[h.b.sitio()] = (m.turno, e);
+                if ya.is_none() {
+                    da.push(h.b);
+                }
+                pila.push((h.b, e));
             }
         }
-        for (b, estricto) in vistos {
-            if b != t {
-                mete(&mut r, Hecho { a: t, b, estricto });
-            }
-        }
+        da
     }
-    r
+
+    /// Deja marcados los términos que valen lo mismo que `t`: se llega a ellos y desde ellos. A `t`, solo si hay alguno.
+    fn marca_iguales(&self, t: Termino, m: &mut Marcas) {
+        let mut vienen = Hechos(vec![]);
+        for u in self.alcanza(t, m).into_iter().filter(|u| *u != t).chain([t]) {
+            vienen.0.extend(self.desde(u).iter().map(|h| Hecho { a: h.b, b: u, estricto: false }));
+        }
+        vienen.0.sort_unstable_by_key(|h| (h.a, h.b));
+        vienen.alcanza(t, m);
+    }
+
+    /// Todos los hechos que se deducen encadenando estos, entre los términos que valen.
+    fn cierre(&self, vale: impl Fn(Termino) -> bool, m: &mut Marcas) -> Hechos {
+        let mut da = vec![];
+        let mut k = 0;
+        while k < self.0.len() {
+            let t = self.0[k].a;
+            while k < self.0.len() && self.0[k].a == t {
+                k += 1;
+            }
+            if !vale(t) {
+                continue;
+            }
+            let desde = da.len();
+            let llega = self.alcanza(t, m);
+            da.extend(llega.into_iter().filter(|b| *b != t && vale(*b)).map(|b| Hecho { a: t, b, estricto: m.llega(b) == Some(true) }));
+            da[desde..].sort_unstable_by_key(|h| h.b);
+        }
+        Hechos(da)
+    }
 }
 
 /// Los hechos que valen en los dos conjuntos, también los que se deducen encadenando (si uno es estricto y el
 /// otro no, queda el no estricto).
-fn comunes(a: &HashSet<Hecho>, b: &HashSet<Hecho>) -> HashSet<Hecho> {
-    let (a, b) = (&cierre(a), &cierre(b));
-    let mut r = HashSet::new();
-    for h in a {
-        let gemelo = Hecho { estricto: !h.estricto, ..*h };
-        if b.contains(h) {
-            mete(&mut r, *h);
-        } else if b.contains(&gemelo) {
-            mete(&mut r, Hecho { estricto: false, ..*h });
-        }
-    }
-    r
+fn comunes(a: &Hechos, b: &Hechos, m: &mut Marcas) -> Hechos {
+    let (a, b) = (a.cierre(|_| true, m), b.cierre(|_| true, m));
+    Hechos(a.0.iter().filter_map(|h| b.sitio(h.a, h.b).ok().map(|k| Hecho { estricto: h.estricto && b.0[k].estricto, ..*h })).collect())
 }
 
 /// Lo que se sabe en los dos lados (la envolvente de las cotas).
-fn comun_lado(a: &Conj, b: &Conj) -> Conj {
+fn comun_lado(a: &Conj, b: &Conj, m: &mut Marcas) -> Conj {
     match (a, b) {
         (None, x) | (x, None) => x.clone(),
         (Some(a), Some(b)) => Some(Lado {
-            hechos: comunes(&a.hechos, &b.hechos),
+            hechos: comunes(&a.hechos, &b.hechos, m),
             cotas: a.cotas.iter().filter_map(|(x, ia)| b.cotas.get(x).map(|ib| (*x, (ia.0.min(ib.0), ia.1.max(ib.1))))).collect(),
         }),
     }
@@ -165,7 +254,8 @@ pub fn demostrar(m: &mut Mir) -> Informe {
     let mut inf = Informe::default();
     for i in 0..m.funciones.len() {
         let quitar = {
-            let a = Analisis { prog: &m.prog, f: &m.funciones[i] };
+            let f = &m.funciones[i];
+            let a = Analisis { prog: &m.prog, f, marcas: RefCell::new(Marcas::para(f.locales.len())) };
             a.punto_fijo().map(|entradas| a.demostradas(&entradas))
         };
         let f = &mut m.funciones[i];
@@ -281,6 +371,7 @@ fn aritmetica(op: &str, a: Iv, b: Iv) -> Option<Iv> {
 struct Analisis<'a> {
     prog: &'a TPrograma,
     f: &'a FuncionMir,
+    marcas: RefCell<Marcas>,
 }
 
 /// El intervalo que da el predicado de un refinado si es una cadena de `and` que compara `value` con constantes
@@ -414,37 +505,62 @@ fn usos(ins: &Instr) -> (HashSet<LocalId>, Option<LocalId>) {
     (r, def)
 }
 
-/// Los locales vivos a la entrada de cada bloque (los que algo leerá antes de reescribirlos enteros).
+/// Los locales vivos a la entrada de cada bloque (los que algo leerá antes de reescribirlos enteros). Cada local se sigue
+/// hacia atrás desde donde se lee, solo por donde vive: repasar todos los bloques hasta que nada cambie es, en una función
+/// enorme, casi todo lo que se tarda en compilarla.
 fn vivos(f: &FuncionMir) -> Vec<HashSet<LocalId>> {
     let n = f.bloques.len();
-    let sucesores = |b: usize| -> Vec<usize> {
-        match &f.bloques[b].fin {
-            Fin::Salta(s) => vec![*s],
-            Fin::Si(_, t, e) => vec![*t, *e],
-            Fin::Segun(_, cs, o) => cs.iter().map(|c| c.1).chain([*o]).collect(),
-            Fin::Devuelve(_) | Fin::Inalcanzable => vec![],
-        }
-    };
-    let mut entrada: Vec<HashSet<LocalId>> = vec![HashSet::new(); n];
-    let mut cambia = true;
-    while cambia {
-        cambia = false;
-        for b in (0..n).rev() {
-            let mut v: HashSet<LocalId> = sucesores(b).into_iter().flat_map(|s| entrada[s].iter().copied()).collect();
-            match &f.bloques[b].fin {
-                Fin::Si(o, _, _) | Fin::Segun(o, _, _) | Fin::Devuelve(o) => usa_op(o, &mut v),
-                _ => {}
-            }
-            for ins in f.bloques[b].instr.iter().rev() {
-                let (u, d) = usos(ins);
-                if let Some(d) = d {
-                    v.remove(&d);
+    let mut llegan: Vec<Vec<BloqueId>> = vec![vec![]; n];
+    // De cada local, los bloques que lo leen antes de escribirlo y los que lo escriben entero.
+    let mut leen: Vec<Vec<BloqueId>> = vec![vec![]; f.locales.len()];
+    let mut ponen: Vec<Vec<BloqueId>> = vec![vec![]; f.locales.len()];
+    for (b, bloque) in f.bloques.iter().enumerate() {
+        let mut lee = |u: HashSet<LocalId>, ponen: &[Vec<BloqueId>]| {
+            for x in u {
+                if ponen[x].last() != Some(&b) && leen[x].last() != Some(&b) {
+                    leen[x].push(b);
                 }
-                v.extend(u);
             }
-            if v != entrada[b] {
-                entrada[b] = v;
-                cambia = true;
+        };
+        for ins in &bloque.instr {
+            let (u, d) = usos(ins);
+            lee(u, &ponen);
+            if let Some(d) = d
+                && ponen[d].last() != Some(&b)
+            {
+                ponen[d].push(b);
+            }
+        }
+        let mut u = HashSet::new();
+        match &bloque.fin {
+            Fin::Salta(s) => llegan[*s].push(b),
+            Fin::Si(o, t, e) => {
+                usa_op(o, &mut u);
+                llegan[*t].push(b);
+                llegan[*e].push(b);
+            }
+            Fin::Segun(o, cs, otro) => {
+                usa_op(o, &mut u);
+                cs.iter().map(|c| c.1).chain([*otro]).for_each(|s| llegan[s].push(b));
+            }
+            Fin::Devuelve(o) => usa_op(o, &mut u),
+            Fin::Inalcanzable => {}
+        }
+        lee(u, &ponen);
+    }
+    let mut entrada: Vec<HashSet<LocalId>> = vec![HashSet::new(); n];
+    // El último local que escribe cada bloque, de los que se han mirado.
+    let mut pone = vec![usize::MAX; n];
+    for (x, mut faltan) in leen.into_iter().enumerate() {
+        ponen[x].iter().for_each(|&b| pone[b] = x);
+        faltan.iter().for_each(|&b| {
+            entrada[b].insert(x);
+        });
+        while let Some(b) = faltan.pop() {
+            for &p in &llegan[b] {
+                if pone[p] != x && entrada[p].insert(x) {
+                    faltan.push(p);
+                }
             }
         }
     }
@@ -452,29 +568,23 @@ fn vivos(f: &FuncionMir) -> Vec<HashSet<LocalId>> {
 }
 
 /// Deja solo lo que nombra locales vivos, tras encadenar los hechos para no perder lo que pasaba por los muertos.
-fn poda(e: &mut Estado, vivos: &HashSet<LocalId>) {
-    let v = |t: &Termino| match t {
-        Termino::Local(y) | Termino::Largo(y) => vivos.contains(y),
-    };
+fn poda(e: &mut Estado, vivos: &HashSet<LocalId>, m: &mut Marcas) {
+    let v = |t: Termino| vivos.contains(&t.local());
     // Los operandos muertos de un cálculo se cambian por un término vivo que valga lo mismo.
-    let cl = cierre(&e.hechos);
-    let canon = |t: Termino| -> Termino {
-        if v(&t) {
-            return t;
+    let hechos = &e.hechos;
+    let mut canon_op = |o: Operando| match o {
+        Operando::T(t) if !v(t) => {
+            let mut iguales = hechos.alcanza(t, m);
+            iguales.retain(|b| *b != t && v(*b) && m.llega(*b) == Some(false));
+            // Si hay varios, siempre el mismo: el primero.
+            iguales.sort_unstable_by_key(|b| b.sitio());
+            let suyo = iguales.into_iter().find(|b| {
+                hechos.alcanza(*b, m);
+                m.llega(t) == Some(false)
+            });
+            Operando::T(suyo.unwrap_or(t))
         }
-        // Si hay varios, siempre el mismo: una tabla no tiene orden y la compilación cambiaría de una vez a otra.
-        cl.iter()
-            .filter(|h| h.a == t && !h.estricto && v(&h.b) && cl.contains(&Hecho { a: h.b, b: t, estricto: false }))
-            .map(|h| h.b)
-            .min_by_key(|t| match t {
-                Termino::Local(x) => (*x, false),
-                Termino::Largo(x) => (*x, true),
-            })
-            .unwrap_or(t)
-    };
-    let canon_op = |o: Operando| match o {
-        Operando::T(t) => Operando::T(canon(t)),
-        k => k,
+        o => o,
     };
     for d in e.defs.values_mut() {
         *d = (d.0, canon_op(d.1), canon_op(d.2));
@@ -496,20 +606,17 @@ fn poda(e: &mut Estado, vivos: &HashSet<LocalId>) {
     }
     let vivos = &vivos;
     // Lo que sabe el camino también vale cuando valga cada condición: se suma antes de encadenar.
-    let (hechos, inter) = (e.hechos.clone(), e.inter.clone());
+    let (hechos, inter) = (&e.hechos, &e.inter);
     for (v, f) in e.conds.values_mut() {
         for lado in [v, f].into_iter().flatten() {
-            lado.hechos.extend(hechos.iter().copied());
-            for (x, iv) in &inter {
+            lado.hechos.junta(hechos);
+            for (x, iv) in inter {
                 let c = lado.cotas.entry(*x).or_insert(*iv);
                 *c = (c.0.max(iv.0), c.1.min(iv.1));
             }
             // Las cotas de una copia que muere pasan a lo vivo que vale lo mismo: en `i >= 0 and i < 9` se compara una de `i`.
-            let dice = |a, b| {
-                lado.hechos.contains(&Hecho { a, b, estricto: false }) && !lado.hechos.contains(&Hecho { a, b, estricto: true })
-            };
-            let pasan: Vec<(LocalId, Iv)> = lado.hechos.iter().filter_map(|h| match (h.a, h.b) {
-                (Termino::Local(x), Termino::Local(y)) if !vivos.contains(&x) && vivos.contains(&y) && dice(h.a, h.b) && dice(h.b, h.a) =>
+            let pasan: Vec<(LocalId, Iv)> = lado.hechos.0.iter().filter_map(|h| match (h.a, h.b) {
+                (Termino::Local(x), Termino::Local(y)) if !h.estricto && !vivos.contains(&x) && vivos.contains(&y) && lado.hechos.dice(h.b, h.a) =>
                     lado.cotas.get(&x).map(|iv| (y, *iv)),
                 _ => None,
             }).collect();
@@ -519,21 +626,18 @@ fn poda(e: &mut Estado, vivos: &HashSet<LocalId>) {
             }
         }
     }
-    let vivo = |t: &Termino| match t {
-        Termino::Local(x) | Termino::Largo(x) => vivos.contains(x),
-    };
-    let poda_hechos = |hs: &HashSet<Hecho>| -> HashSet<Hecho> { cierre(hs).into_iter().filter(|h| vivo(&h.a) && vivo(&h.b)).collect() };
-    e.hechos = poda_hechos(&e.hechos);
+    let vivo = |t: Termino| vivos.contains(&t.local());
+    e.hechos = e.hechos.cierre(vivo, m);
     e.inter.retain(|x, _| vivos.contains(x));
     let vivo_op = |o: &Operando| match o {
-        Operando::T(t) => vivo(t),
+        Operando::T(t) => vivo(*t),
         Operando::K(_) => true,
     };
     e.defs.retain(|x, (_, a, b)| vivos.contains(x) && vivo_op(a) && vivo_op(b));
     e.conds.retain(|x, _| vivos.contains(x));
     for (v, f) in e.conds.values_mut() {
         for lado in [v, f].into_iter().flatten() {
-            lado.hechos = poda_hechos(&lado.hechos);
+            lado.hechos = lado.hechos.cierre(vivo, m);
             lado.cotas.retain(|x, _| vivos.contains(x));
         }
     }
@@ -553,43 +657,38 @@ impl Analisis<'_> {
         }
     }
 
-    /// Los términos a los que se llega desde `a` siguiendo hechos, con si el camino tuvo algún `<`.
-    fn alcanzables(&self, e: &Estado, a: Termino) -> HashMap<Termino, bool> {
-        let mut vistos: HashMap<Termino, bool> = HashMap::new();
-        let mut pila = vec![(a, false)];
-        while let Some((t, estricto)) = pila.pop() {
-            for h in e.hechos.iter().filter(|h| h.a == t) {
-                let s = estricto || h.estricto;
-                match vistos.get(&h.b) {
-                    Some(&ya) if ya || !s => {}
-                    _ => {
-                        vistos.insert(h.b, s);
-                        pila.push((h.b, s));
-                    }
-                }
-            }
-        }
-        vistos
+    /// Los términos mayores que `a` según los hechos.
+    fn mayores(&self, e: &Estado, a: Termino) -> Vec<Termino> {
+        let m = &mut self.marcas.borrow_mut();
+        let mut da = e.hechos.alcanza(a, m);
+        da.retain(|b| m.llega(*b) == Some(true));
+        da
     }
 
     /// ¿`a < b` según los hechos?
     fn menor(&self, e: &Estado, a: Termino, b: Termino) -> bool {
-        self.alcanzables(e, a).get(&b) == Some(&true)
+        let m = &mut self.marcas.borrow_mut();
+        e.hechos.alcanza(a, m);
+        m.llega(b) == Some(true)
     }
 
     /// ¿`a <= b` según los hechos?
     fn menor_igual(&self, e: &Estado, a: Termino, b: Termino) -> bool {
-        a == b || self.alcanzables(e, a).contains_key(&b)
+        let m = &mut self.marcas.borrow_mut();
+        a == b || {
+            e.hechos.alcanza(a, m);
+            m.llega(b).is_some()
+        }
     }
 
     /// Los locales que valen lo mismo que `x` (un hecho en cada sentido).
     fn iguales(&self, e: &Estado, x: LocalId) -> Vec<LocalId> {
         let t = Termino::Local(x);
         let mut r = vec![x];
-        for h in &e.hechos {
-            if h.a == t && !h.estricto
+        for h in e.hechos.desde(t) {
+            if !h.estricto
                 && let Termino::Local(y) = h.b
-                && e.hechos.contains(&Hecho { a: h.b, b: t, estricto: false })
+                && e.hechos.dice(h.b, t)
             {
                 r.push(y);
             }
@@ -599,7 +698,7 @@ impl Analisis<'_> {
 
     /// Olvida todo lo que nombra el término `t`.
     fn olvida_termino(&self, e: &mut Estado, t: Termino) {
-        e.hechos.retain(|h| !h.nombra(t));
+        e.hechos.0.retain(|h| !h.nombra(t));
         e.defs.retain(|x, (_, a, b)| Termino::Local(*x) != t && !a.es(t) && !b.es(t));
         if let Termino::Local(x) = t {
             e.inter.remove(&x);
@@ -607,7 +706,7 @@ impl Analisis<'_> {
         }
         for (v, f) in e.conds.values_mut() {
             for lado in [v, f].into_iter().flatten() {
-                lado.hechos.retain(|h| !h.nombra(t));
+                lado.hechos.0.retain(|h| !h.nombra(t));
                 if let Termino::Local(x) = t {
                     lado.cotas.remove(&x);
                 }
@@ -621,9 +720,7 @@ impl Analisis<'_> {
             e.muerto = true;
             return;
         };
-        for h in &c.hechos {
-            mete(&mut e.hechos, *h);
-        }
+        e.hechos.junta(&c.hechos);
         for (x, iv) in &c.cotas {
             for y in self.iguales(e, *x) {
                 match self.iv_local(e, y).map(|a| corta(a, *iv)) {
@@ -649,7 +746,7 @@ impl Analisis<'_> {
             let d = estricto as i128;
             let mut l = Lado::default();
             if let (Some(tx), Some(ty)) = (tx, ty) {
-                mete(&mut l.hechos, Hecho { a: tx, b: ty, estricto });
+                l.hechos.mete(Hecho { a: tx, b: ty, estricto });
             }
             if let (Op::Lugar(lx), Some(iy)) = (x, iy)
                 && lx.proy.is_empty()
@@ -669,7 +766,7 @@ impl Analisis<'_> {
         let igual = || {
             let mut l = menor(false);
             let m = mayor(false);
-            l.hechos.extend(m.hechos);
+            l.hechos.junta(&m.hechos);
             for (x, c) in m.cotas {
                 let e = l.cotas.entry(x).or_insert((i128::MIN, i128::MAX));
                 *e = (e.0.max(c.0), e.1.min(c.1));
@@ -759,15 +856,24 @@ impl Analisis<'_> {
                             _ => Self::termino(o).map(Operando::T),
                         };
                         if let (Some(ta), Some(tb)) = (operando(a), operando(b)) {
-                            let igual = |p: Operando, q: Operando| match (p, q) {
-                                (Operando::T(p), Operando::T(q)) => self.menor_igual(e, p, q) && self.menor_igual(e, q, p),
-                                (p, q) => p == q,
-                            };
-                            for (y, (op2, a2, b2)) in &e.defs {
-                                if op2 == op && igual(*a2, ta) && igual(*b2, tb) && *y != x {
-                                    nuevos.push(Hecho { a: xt, b: Termino::Local(*y), estricto: false });
-                                    nuevos.push(Hecho { a: Termino::Local(*y), b: xt, estricto: false });
+                            // Las variables que ya guardan esta cuenta, o la de algo que vale lo mismo.
+                            let m = &mut self.marcas.borrow_mut();
+                            let mut van: Vec<_> = e.defs.iter().filter(|(y, d)| **y != x && d.0 == *op).map(|(y, d)| (Termino::Local(*y), d.1, d.2)).collect();
+                            for (o, suyo) in [(ta, 1), (tb, 2)] {
+                                if van.is_empty() {
+                                    break;
                                 }
+                                if let Operando::T(t) = o {
+                                    e.hechos.marca_iguales(t, m);
+                                }
+                                van.retain(|d| {
+                                    let otro = if suyo == 1 { d.1 } else { d.2 };
+                                    otro == o || matches!((otro, o), (Operando::T(p), Operando::T(_)) if m.llega(p).is_some())
+                                });
+                            }
+                            for (y, _, _) in van {
+                                nuevos.push(Hecho { a: xt, b: y, estricto: false });
+                                nuevos.push(Hecho { a: y, b: xt, estricto: false });
                             }
                             def = Some((*op, ta, tb));
                         }
@@ -846,7 +952,7 @@ impl Analisis<'_> {
                 // Lo que nombra el valor viejo de `x` ya no vale.
                 let viejo = |h: &Hecho| (h.a == xt) == (h.b == xt);
                 for h in nuevos.into_iter().filter(|h| !viejo(h)) {
-                    mete(&mut e.hechos, h);
+                    e.hechos.mete(h);
                 }
                 if let Some(d) = def
                     && !d.1.es(xt)
@@ -856,7 +962,7 @@ impl Analisis<'_> {
                 }
                 if let Some(mut c) = cond {
                     for lado in [&mut c.0, &mut c.1].into_iter().flatten() {
-                        lado.hechos.retain(|h| !h.nombra(xt));
+                        lado.hechos.0.retain(|h| !h.nombra(xt));
                         lado.cotas.remove(&x);
                     }
                     e.conds.insert(x, c);
@@ -887,16 +993,16 @@ impl Analisis<'_> {
             && lista.proy.is_empty()
             && let Some(ti) = Self::termino(i)
         {
-            mete(&mut e.hechos, Hecho { a: ti, b: Termino::Largo(lista.local), estricto: true });
+            e.hechos.mete(Hecho { a: ti, b: Termino::Largo(lista.local), estricto: true });
         }
         if let Check::Trozo { lista, a, b, .. } = c
             && let Some(tb) = Self::termino(b)
         {
             if let Some(ta) = Self::termino(a) {
-                mete(&mut e.hechos, Hecho { a: ta, b: tb, estricto: false });
+                e.hechos.mete(Hecho { a: ta, b: tb, estricto: false });
             }
             if lista.proy.is_empty() {
-                mete(&mut e.hechos, Hecho { a: tb, b: Termino::Largo(lista.local), estricto: false });
+                e.hechos.mete(Hecho { a: tb, b: Termino::Largo(lista.local), estricto: false });
             }
         }
         if let Check::Rango { v: Op::Lugar(l), a, .. } = c
@@ -922,10 +1028,9 @@ impl Analisis<'_> {
                     "+" => [(a, b), (b, a)].into_iter().any(|(x, uno)| {
                         let Some(tx) = Self::termino(x) else { return false };
                         self.iv(e, uno).is_some_and(|u| u.0 >= 0 && u.1 <= 1)
-                            && self.alcanzables(e, tx).iter().any(|(term, &estricto)| {
-                                estricto
-                                    && match term {
-                                        Termino::Local(y) => self.int_de(&self.f.locales[*y].ty) == Some(*t),
+                            && self.mayores(e, tx).into_iter().any(|term| {
+                                match term {
+                                        Termino::Local(y) => self.int_de(&self.f.locales[y].ty) == Some(*t),
                                         Termino::Largo(_) => lim.1 >= i64::MAX as i128,
                                     }
                             })
@@ -947,7 +1052,7 @@ impl Analisis<'_> {
                 }
                 // Cabe por su intervalo, o es menor que algo que no pasa de N (`i < a.len()`).
                 self.iv(e, i).is_some_and(|iv| iv.1 < n)
-                    || Self::termino(i).is_some_and(|ti| e.inter.iter().any(|(y, iv)| iv.1 <= n && self.menor(e, ti, Termino::Local(*y))))
+                    || Self::termino(i).is_some_and(|ti| self.mayores(e, ti).into_iter().any(|t| matches!(t, Termino::Local(y) if e.inter.get(&y).is_some_and(|iv| iv.1 <= n))))
             }
             Check::Indice { lista, i, .. } if lista.proy.is_empty() => {
                 let largo = Termino::Largo(lista.local);
@@ -1016,13 +1121,13 @@ impl Analisis<'_> {
                 r.inter.insert(*x, (ia.0.min(ib.0), ia.1.max(ib.1)));
             }
         }
-        r.hechos = comunes(&a.hechos, &b.hechos);
+        r.hechos = comunes(&a.hechos, &b.hechos, &mut self.marcas.borrow_mut());
         r.defs = a.defs.iter().filter(|(x, d)| b.defs.get(x) == Some(d)).map(|(x, d)| (*x, *d)).collect();
         // Cada camino aporta a una condición lo que dice ella y lo que ya sabía ese camino.
         let amplia = |c: Option<&Conj>, st: &Estado| -> Conj {
             let c = c.cloned().unwrap_or_else(|| Some(Lado::default()));
             c.map(|mut l| {
-                l.hechos.extend(st.hechos.iter().copied());
+                l.hechos.junta(&st.hechos);
                 for (x, iv) in &st.inter {
                     let e = l.cotas.entry(*x).or_insert(*iv);
                     *e = (e.0.max(iv.0), e.1.min(iv.1));
@@ -1033,8 +1138,9 @@ impl Analisis<'_> {
         let claves: HashSet<LocalId> = a.conds.keys().chain(b.conds.keys()).copied().collect();
         for x in claves {
             let (ca, cb) = (a.conds.get(&x), b.conds.get(&x));
-            let v = comun_lado(&amplia(ca.map(|c| &c.0), a), &amplia(cb.map(|c| &c.0), b));
-            let f = comun_lado(&amplia(ca.map(|c| &c.1), a), &amplia(cb.map(|c| &c.1), b));
+            let m = &mut self.marcas.borrow_mut();
+            let v = comun_lado(&amplia(ca.map(|c| &c.0), a), &amplia(cb.map(|c| &c.0), b), m);
+            let f = comun_lado(&amplia(ca.map(|c| &c.1), a), &amplia(cb.map(|c| &c.1), b), m);
             r.conds.insert(x, (v, f));
         }
         r
@@ -1093,7 +1199,7 @@ impl Analisis<'_> {
                 self.paso(&mut e, ins);
             }
             for (s, mut es) in self.sucesores(&e, &self.f.bloques[b].fin) {
-                poda(&mut es, &vivos[s]);
+                poda(&mut es, &vivos[s], &mut self.marcas.borrow_mut());
                 let mut nueva = match &entrada[s] {
                     None => es,
                     Some(vieja) => self.unir(vieja, &es),

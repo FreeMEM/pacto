@@ -317,74 +317,115 @@ fn mismo(m: ref Mir, p: U32, q: U32) -> Bool {
 
 // --- qué variables se van a leer ---
 
-fn apunta(bits: mut List[U64], desde: U64, x: U32) {
-    let k = desde + (x >> 6);
-    bits[k] = bits[k] | (1 << (x & 63));
+/// Varias listas de números en una sola: por cada cosa, dónde empieza la suya en `todos`, contando desde 1. 0 si está vacía.
+type Listas {
+    primero: List[U32],
+    todos: List[Eslabon],
 }
 
-/// Las que lee un operando.
-fn lee(m: ref Mir, a: ref Analisis, o: U32, bits: mut List[U64], desde: U64) {
+type Eslabon {
+    vale: U32,
+    sigue: U32,
+}
+
+fn listas(cuantas: U64) -> Listas effects { alloc } {
+    let mut da = Listas { primero: [], todos: [] };
+    for _k in 0..cuantas { da.primero.push(0); }
+    da
+}
+
+fn mete(l: mut Listas, k: U64, x: U32) effects { alloc } {
+    let sigue = l.primero[k];
+    l.todos.push(Eslabon { vale: x, sigue: sigue });
+    l.primero[k] = l.todos.len();
+}
+
+/// Si lo último que se metió en la lista `k` es `x`.
+fn acaba_en(l: ref Listas, k: U64, x: U32) -> Bool {
+    let j = l.primero[k];
+    j != 0 and l.todos[j - 1].vale == x
+}
+
+/// Lo que se lee y se escribe en los bloques de una función: de cada variable, los que la leen antes de escribirla y los que
+/// la escriben entera.
+type Usos {
+    leen: Listas,
+    ponen: Listas,
+}
+
+/// Apunta que el bloque `k` lee las variables de un operando.
+fn lee(m: ref Mir, a: ref Analisis, o: U32, k: U32, u: mut Usos) effects { alloc } {
     let suyo = ref m.operandos[o];
     match suyo.es {
-        Es.Variable => apunta(mut bits, desde, suyo.dato - a.variables),
-        Es.Campo | Es.Carga => lee(ref m, ref a, suyo.de, mut bits, desde),
+        Es.Variable => {
+            let x: U64 = suyo.dato - a.variables;
+            if not acaba_en(ref u.ponen, x, k) and not acaba_en(ref u.leen, x, k) { mete(mut u.leen, x, k); }
+        },
+        Es.Campo | Es.Carga => lee(ref m, ref a, suyo.de, k, mut u),
         Es.Indice => {
-            lee(ref m, ref a, suyo.de, mut bits, desde);
-            lee(ref m, ref a, suyo.dato, mut bits, desde);
+            lee(ref m, ref a, suyo.de, k, mut u);
+            lee(ref m, ref a, suyo.dato, k, mut u);
         },
         _ => {},
     }
 }
 
-/// Lo que se lee antes de un paso, sabiendo lo que se lee después.
-fn lee_paso(m: ref Mir, a: ref Analisis, p: ref Paso, bits: mut List[U64]) {
-    if p.en != 0 {
-        let en = ref m.operandos[p.en];
-        let suelta = p.hace == Hace.Marca or p.hace == Hace.SueltaSi or p.hace == Hace.Suelta;
-        if suelta or en.es != Es.Variable {
-            lee(ref m, ref a, p.en, mut bits, 0);
-        } else {
-            let x = en.dato - a.variables;
-            bits[x >> 6] = bits[x >> 6] & ~(1 << (x & 63));
-        }
+/// Apunta lo que lee y escribe un paso del bloque `k`.
+fn lee_paso(m: ref Mir, a: ref Analisis, p: ref Paso, k: U32, u: mut Usos) effects { alloc } {
+    for j in p.primero..p.primero + p.cuantos { lee(ref m, ref a, m.args[j].n, k, mut u); }
+    if p.en == 0 { return; }
+    let en = ref m.operandos[p.en];
+    let suelta = p.hace == Hace.Marca or p.hace == Hace.SueltaSi or p.hace == Hace.Suelta;
+    if suelta or en.es != Es.Variable {
+        lee(ref m, ref a, p.en, k, mut u);
+        return;
     }
-    for k in p.primero..p.primero + p.cuantos { lee(ref m, ref a, m.args[k].n, mut bits, 0); }
+    let x: U64 = en.dato - a.variables;
+    if not acaba_en(ref u.ponen, x, k) { mete(mut u.ponen, x, k); }
 }
 
-/// Las variables vivas al entrar en cada bloque: las que algo leerá antes de que valgan otra cosa. Son bits, `ancho` números
-/// por bloque.
-fn vivas(m: ref Mir, a: ref Analisis, f: ref Funcion, ancho: U64) -> List[U64] effects { alloc } {
+/// Las variables vivas al entrar en cada bloque: las que algo leerá antes de que valgan otra cosa. Cada una se sigue hacia
+/// atrás desde donde se lee, solo por donde vive: repasar todos los bloques hasta que nada cambie es, en una función enorme,
+/// casi todo lo que se tarda en compilarla.
+fn vivas(m: ref Mir, a: ref Analisis, f: ref Funcion) -> Listas effects { alloc } {
     let cuantos: U64 = f.hasta_bloque - f.bloques;
-    let mut da: List[U64] = [];
-    for _k in 0..cuantos * ancho { da.push(0); }
-    let mut bits: List[U64] = [];
-    for _k in 0..ancho { bits.push(0); }
-    let mut cambia = true;
-    while cambia {
-        cambia = false;
-        let mut k = cuantos;
-        while k > 0 {
-            k -= 1;
-            let b = ref m.bloques[f.bloques + k];
-            let va_a_una = b.fin == Fin.Salta or b.fin == Fin.Si or b.fin == Fin.Segun;
-            let va_a_otra = b.fin == Fin.Si or b.fin == Fin.Segun;
-            for j in 0..ancho {
-                let mut suyos: U64 = 0;
-                if va_a_una { suyos = da[(b.a - f.bloques) * ancho + j]; }
-                if va_a_otra { suyos = suyos | da[(b.b - f.bloques) * ancho + j]; }
-                bits[j] = suyos;
-            }
-            if b.mira != 0 { lee(ref m, ref a, b.mira, mut bits, 0); }
-            let mut j = b.hasta;
-            while j > b.desde {
-                j -= 1;
-                lee_paso(ref m, ref a, ref m.pasos[j], mut bits);
-            }
-            for j in 0..ancho {
-                if da[k * ancho + j] != bits[j] {
-                    da[k * ancho + j] = bits[j];
-                    cambia = true;
+    let mut u = Usos { leen: listas(a.hay), ponen: listas(a.hay) };
+    let mut llegan = listas(cuantos);
+    for k in 0..cuantos {
+        let b = ref m.bloques[f.bloques + k];
+        for j in b.desde..b.hasta { lee_paso(ref m, ref a, ref m.pasos[j], k, mut u); }
+        if b.mira != 0 { lee(ref m, ref a, b.mira, k, mut u); }
+        if b.fin == Fin.Salta or b.fin == Fin.Si or b.fin == Fin.Segun { mete(mut llegan, b.a - f.bloques, k); }
+        if b.fin == Fin.Si or b.fin == Fin.Segun { mete(mut llegan, b.b - f.bloques, k); }
+    }
+    let mut da = listas(cuantos);
+    // La última variable, contando desde 1, que escribe cada bloque de las que se han mirado.
+    let mut pone: List[U32] = [];
+    for _k in 0..cuantos { pone.push(0); }
+    for x in 0..a.hay {
+        let mut j = u.ponen.primero[x];
+        while j != 0 {
+            pone[u.ponen.todos[j - 1].vale] = x + 1;
+            j = u.ponen.todos[j - 1].sigue;
+        }
+        let mut faltan: List[U32] = [];
+        j = u.leen.primero[x];
+        while j != 0 {
+            let k = u.leen.todos[j - 1].vale;
+            mete(mut da, k, x);
+            faltan.push(k);
+            j = u.leen.todos[j - 1].sigue;
+        }
+        while true {
+            let Some(k) = faltan.pop() else { break; };
+            j = llegan.primero[k];
+            while j != 0 {
+                let p = llegan.todos[j - 1].vale;
+                if pone[p] != x + 1 and not acaba_en(ref da, p, x) {
+                    mete(mut da, p, x);
+                    faltan.push(p);
                 }
+                j = llegan.todos[j - 1].sigue;
             }
         }
     }
@@ -392,6 +433,8 @@ fn vivas(m: ref Mir, a: ref Analisis, f: ref Funcion, ancho: U64) -> List[U64] e
 }
 
 // --- olvidar ---
+
+fn apunta(bits: mut List[U64], x: U32) { bits[x >> 6] |= 1 << (x & 63); }
 
 /// La variable viva que vale lo mismo que `t`, si `t` no lo está; si no hay ninguna, `t`. Si hay varias, la primera.
 fn viva_igual(e: ref Estado, t: U32, bits: ref List[U64], s: mut Marcas) -> U32 effects { alloc } {
@@ -412,8 +455,14 @@ fn viva_igual(e: ref Estado, t: U32, bits: ref List[U64], s: mut Marcas) -> U32 
 fn vive(bits: ref List[U64], t: U32) -> Bool { t >= desde_numeros() or hechos.esta(ref bits, t >> 1) }
 
 /// Deja solo lo que nombra variables vivas, tras encadenar los hechos para no perder lo que pasaba por las otras.
-fn poda(e: mut Estado, vivas_en: ref List[U64], desde: U64, ancho: U64, s: mut Marcas) effects { alloc } {
-    let mut bits = vivas_en[desde..desde + ancho];
+fn poda(e: mut Estado, vivas_en: ref Listas, k: U64, ancho: U64, s: mut Marcas) effects { alloc } {
+    let mut bits: List[U64] = [];
+    for _j in 0..ancho { bits.push(0); }
+    let mut j = vivas_en.primero[k];
+    while j != 0 {
+        apunta(mut bits, vivas_en.todos[j - 1].vale);
+        j = vivas_en.todos[j - 1].sigue;
+    }
     // Lo que ya no vive y entra en una cuenta se cambia por algo vivo que valga lo mismo.
     for k in 0..e.guardan.len() {
         let una = viva_igual(ref e, e.guardan[k].a, ref bits, mut s);
@@ -428,7 +477,7 @@ fn poda(e: mut Estado, vivas_en: ref List[U64], desde: U64, ancho: U64, s: mut M
         cambia = false;
         for g in e.guardan {
             if hechos.esta(ref bits, g.x) or not vive(ref bits, g.a) or not vive(ref bits, g.b) { continue; }
-            apunta(mut bits, 0, g.x);
+            apunta(mut bits, g.x);
             cambia = true;
         }
     }
@@ -561,11 +610,7 @@ fn aplica(m: ref Mir, a: ref Analisis, e: mut Estado, l: ref Lado) effects { all
     e.hechos = todos;
     for c in l.cotas {
         let mut iguales = [c.x];
-        for y in 0..a.hay {
-            if y != c.x and hechos.dice(ref e.hechos, c.x * 2, y * 2) and hechos.dice(ref e.hechos, y * 2, c.x * 2) {
-                iguales.push(y);
-            }
-        }
+        for y in hechos.mismas(ref e.hechos, c.x * 2) { if y & 1 == 0 and y != c.x * 2 { iguales.push(y >> 1); } }
         for y in iguales {
             let Some(suyas) = de_variable(ref m, ref a, ref e, y) else { continue; };
             let quedan = cotas.corta(ref suyas, ref c.son);
@@ -649,18 +694,24 @@ fn de_cuenta(m: ref Mir, a: ref Analisis, o: U32) -> Option[U32] {
 
 /// Las variables que guardan la cuenta `op` de `p` y `q`, o de algo que vale lo mismo.
 fn que_guardan(m: ref Mir, e: ref Estado, op: U32, p: U32, q: U32, s: mut Marcas) -> List[U32] effects { alloc } {
+    let mut van: List[Guarda] = [];
+    marca_iguales(ref e, p, mut s);
+    for g in e.guardan { if g.op == op and vale_igual(ref m, g.a, p, ref s) { van.push(g.copy()); } }
     let mut da: List[U32] = [];
-    for g in e.guardan {
-        if g.op == op and valen_igual(ref m, ref e, g.a, p, mut s) and valen_igual(ref m, ref e, g.b, q, mut s) {
-            da.push(g.x);
-        }
-    }
+    if van.is_empty() { return da; }
+    marca_iguales(ref e, q, mut s);
+    for g in van { if vale_igual(ref m, g.b, q, ref s) { da.push(g.x); } }
     da
 }
 
-fn valen_igual(m: ref Mir, e: ref Estado, p: U32, q: U32, s: mut Marcas) -> Bool effects { alloc } {
-    if p >= desde_numeros() or q >= desde_numeros() { return mismo(ref m, p, q); }
-    hechos.menor_o_igual(ref e.hechos, p, q, mut s) and hechos.menor_o_igual(ref e.hechos, q, p, mut s)
+fn marca_iguales(e: ref Estado, p: U32, s: mut Marcas) effects { alloc } {
+    if p < desde_numeros() { hechos.marca_iguales(ref e.hechos, p, mut s); }
+}
+
+/// Si `x` vale lo mismo que `p`, el último de `marca_iguales`.
+fn vale_igual(m: ref Mir, x: U32, p: U32, s: ref Marcas) -> Bool {
+    if x >= desde_numeros() or p >= desde_numeros() { return mismo(ref m, x, p); }
+    x == p or hechos.llega(ref s, x) > 0
 }
 
 /// Si lo menos que vale algo es 0 o más, y si es 1 o más.
@@ -1153,7 +1204,7 @@ fn siguientes(m: ref Mir, a: ref Analisis, k: U32, e: ref Estado) -> List[Va] ef
 /// Las comprobaciones de una función que nunca fallan.
 fn de_funcion(m: ref Mir, a: ref Analisis, f: ref Funcion) -> List[U32] effects { alloc } {
     let ancho: U64 = (a.hay + 63) / 64;
-    let viven = vivas(ref m, ref a, ref f, ancho);
+    let viven = vivas(ref m, ref a, ref f);
     let cosas: U64 = a.hay;
     let mut s = hechos.marcas(cosas * 2);
     let mut entradas: List[Estado] = [];
@@ -1185,7 +1236,7 @@ fn de_funcion(m: ref Mir, a: ref Analisis, f: ref Funcion) -> List[U32] effects 
         for va in siguientes(ref m, ref a, f.bloques + k, ref e) {
             let otro: U64 = va.a - f.bloques;
             let mut nueva = va.e.copy();
-            poda(mut nueva, ref viven, otro * ancho, ancho, mut s);
+            poda(mut nueva, ref viven, otro, ancho, mut s);
             if llega[otro] {
                 nueva = une(ref m, ref entradas[otro], ref nueva, mut s);
                 if iguales(ref m, ref entradas[otro], ref nueva) { continue; }

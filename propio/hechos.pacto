@@ -121,6 +121,35 @@ pub fn alcanza(hs: ref List[U64], t: U32, m: mut Marcas) -> List[U32] effects { 
     da
 }
 
+/// Deja marcadas las cosas que valen lo mismo que `t`: se llega a ellas y desde ellas. `t`, solo si hay alguna.
+pub fn marca_iguales(hs: ref List[U64], t: U32, m: mut Marcas) effects { alloc } {
+    let mut suyas = alcanza(ref hs, t, mut m);
+    if llega(ref m, t) == 0 { suyas.push(t); }
+    // Los mismos hechos, del revés.
+    let mut vienen: List[U64] = [];
+    for u in suyas {
+        let mut k = sitio(ref hs, hecho(u, 0, false));
+        while k < hs.len() and de(hs[k]) == u {
+            vienen.push(hecho(a(hs[k]), u, false));
+            k += 1;
+        }
+    }
+    ordena(mut vienen, 0);
+    let _iguales = alcanza(ref vienen, t, mut m);
+}
+
+/// Las cosas de las que se sabe, sin encadenar, que valen lo mismo que `t`.
+pub fn mismas(hs: ref List[U64], t: U32) -> List[U32] effects { alloc } {
+    let mut da: List[U32] = [];
+    let mut k = sitio(ref hs, hecho(t, 0, false));
+    while k < hs.len() and de(hs[k]) == t {
+        let b = a(hs[k]);
+        if hs[k] & 1 == 0 and dice(ref hs, b, t) { da.push(b); }
+        k += 1;
+    }
+    da
+}
+
 /// Si el último recorrido llegó a `t`: 0 si no, 1 si se sabe `<=` y 2 si se sabe `<`.
 pub fn llega(m: ref Marcas, t: U32) -> U32 {
     let ya = m.visto[t];

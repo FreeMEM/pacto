@@ -782,6 +782,48 @@ fn la_orden_hace_lo_mismo() {
     }
 }
 
+/// Un `main` con `n` trozos seguidos de la misma forma, de cada una de las que tardaban demasiado.
+fn enormes(n: usize) -> Vec<(&'static str, String)> {
+    let hace = |antes: &str, trozo: &dyn Fn(usize) -> String| {
+        let suyo: String = (1..=n).map(trozo).collect();
+        format!("module g\n\nfn main(c: Key[Console]) effects {{ console.print, alloc }} {{\n    let l: List[U64] = [1, 2, 3];\n    let mut s: U64 = 3;\n{antes}{suyo}    c.print(s);\n}}\n")
+    };
+    vec![
+        ("match", hace("", &|k| format!("    s = s +% match s {{ {k} => 1, 7 => 2, _ => 3 }};\n"))),
+        ("while", hace("", &|k| format!("    let mut i{k}: U64 = 0; while i{k} < l.len() {{ if l[i{k}] > 2 {{ break; }} i{k} += 1; }}\n"))),
+        ("for", hace("", &|k| format!("    for i in 0..l.len() {{ s = s +% l[i] * {k}; }}\n"))),
+        ("let", hace("    let x0 = s;\n", &|k| format!("    let x{k} = x{} +% {k};\n", k - 1))),
+        ("la misma cuenta", hace("", &|k| format!("    let x{k} = s +% 5; if x{k} < {k} {{ s = x{k}; }}\n"))),
+        ("condiciones", hace("", &|k| format!("    let b{k} = s > {k}; if b{k} and s < {} {{ s = s +% l[0]; }}\n", k + 9))),
+        ("imprimir", hace("", &|k| format!("    c.print(f\"{{s}} y {k}\");\n"))),
+        ("bytes", hace("    let t = \"a\" + s.to_text();\n", &|k| format!("    let b{k} = t.bytes(); s = s +% b{k}.len();\n"))),
+    ]
+}
+
+/// Una función enorme se compila deprisa. Los topes van holgados: cada una tarda menos de un segundo, y si el tiempo vuelve a crecer mucho
+/// más que la función, se pasa de largo.
+#[test]
+fn una_funcion_enorme_no_se_dispara() {
+    let (_, bin) = compila("orden");
+    let d = Path::new(env!("CARGO_TARGET_TMPDIR")).join("enormes");
+    std::fs::create_dir_all(&d).unwrap();
+    for (k, (que, fuente)) in enormes(1500).into_iter().enumerate() {
+        let ruta = d.join(format!("e{k}.pacto")).strip_prefix(repo()).unwrap().to_str().unwrap().to_string();
+        std::fs::write(repo().join(&ruta), &fuente).unwrap();
+        let t = std::time::Instant::now();
+        let de_rust = llvm_de(&ruta, &fuente);
+        let uno = t.elapsed();
+        let t = std::time::Instant::now();
+        let o = Command::new(env!("CARGO_BIN_EXE_pacto")).env("PACTO_PROPIO", "1").env("PACTO_ORDEN", &bin).env("PACTO_RT", biblioteca())
+            .args(["build", &ruta, "--emit-llvm", "-o", &format!("{ruta}.ll")]).current_dir(repo()).output().unwrap();
+        let otro = t.elapsed();
+        assert!(o.status.success(), "{que}: {}", String::from_utf8_lossy(&o.stderr));
+        assert!(!de_rust.is_empty() && std::fs::read_to_string(repo().join(format!("{ruta}.ll"))).unwrap() == de_rust, "{que}: distinto LLVM");
+        println!("{que}: {uno:?} y {otro:?}");
+        assert!(uno.as_secs() < 8 && otro.as_secs() < 3, "{que}: {uno:?} el de Rust y {otro:?} el de Pacto");
+    }
+}
+
 /// Programas que siguen valiendo casi siempre: a los que se den se les cambia algún número o algún signo por otro.
 fn cambiados(buenos: &[String], cuantos: usize) -> Vec<String> {
     const SIGNOS: [&[&str]; 4] = [&["+", "-", "*", "/", "%"], &["<", "<=", ">", ">=", "==", "!="], &["and", "or"], &["true", "false"]];
