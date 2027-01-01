@@ -1304,11 +1304,20 @@ fn segun(r: mut Traductor, n: U32) effects { alloc } {
         let p = patron(mut r, hijo(ref r.t.c, brazo, 0));
         pon(mut r, Haz.Encaja, p, 0, ficha(ref r.t.c, hijo(ref r.t.c, brazo, 0)));
         let no = aqui(ref r) - 1;
+        // Lo que se mira sigue debajo de la condición: si no se cumple, lo mira el caso siguiente.
+        let mut no_cumple: Option[U64] = None;
+        if cuantos(ref r.t.c, brazo) > 2 {
+            expresion(mut r, hijo(ref r.t.c, brazo, 2));
+            let suyo = salto(mut r, Haz.SaltaSiNo);
+            r.da.instr[suyo].ficha = r.t.c.l.arbol.nodos[brazo].dato;
+            no_cumple = Some(suyo);
+        }
         pon(mut r, Haz.Tira, 0, 0, 0);
         expresion(mut r, hijo(ref r.t.c, brazo, 1));
         cierra(mut r, marca);
         salen.push(salto(mut r, Haz.Salta));
         llega(mut r, no);
+        if let Some(suyo) = no_cumple { llega(mut r, suyo); }
     }
     pon(mut r, Haz.NoEncaja, 0, 0, ficha(ref r.t.c, n));
     for k in salen { llega(mut r, k); }

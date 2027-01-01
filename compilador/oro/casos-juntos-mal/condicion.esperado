@@ -1,0 +1,53 @@
+--- stdout
+--- stderr
+error[E0506] la condición de un caso solo mira: no puede entregar 't'
+  --> compilador/oro/casos-juntos-mal/condicion.pacto:14:25 (en a)
+   |         Some(t) if toma(t) => 1,
+   |                         ^
+  arreglo: pásalo con 'ref t', o entrega una copia: t.copy()
+error[E0506] la condición de un caso solo mira: no puede entregar 'u'
+  --> compilador/oro/casos-juntos-mal/condicion.pacto:22:25 (en b)
+   |         Some(_) if toma(u) => 1,
+   |                         ^
+  arreglo: pásalo con 'ref u', o entrega una copia: u.copy()
+error[E0505] la condición de un caso solo mira: no puede cambiar 'm'
+  --> compilador/oro/casos-juntos-mal/condicion.pacto:31:19 (en c)
+   |         3 if sube(mut m) => 1,
+   |                   ^
+  arreglo: cámbialo en lo que hace el caso, o antes del match
+error[E0505] la condición de un caso solo mira: no puede cambiar 'm'
+  --> compilador/oro/casos-juntos-mal/condicion.pacto:42:17 (en d)
+   |                 m += 1;
+   |                 ^
+  arreglo: cámbialo en lo que hace el caso, o antes del match
+error[E0601] faltan casos en el match: Some (un caso con 'if' no cuenta: puede no cumplirse)
+  --> compilador/oro/casos-juntos-mal/condicion.pacto:55:31 (en e)
+   | fn e(o: Option[I64]) -> I64 { match o { Some(x) if x > 3 => 1, None => 3 } }
+   |                               ^
+  arreglo: añade un caso para Some
+error[E0601] este match no cubre todos los valores: añade un caso '_ =>' (un caso con 'if' no cuenta: puede no cumplirse)
+  --> compilador/oro/casos-juntos-mal/condicion.pacto:58:5 (en f)
+   |     match n {
+   |     ^
+  arreglo: añade '_ => ...' al final
+error[E0707] la condición de un caso: se esperaba Bool y llega I64
+  --> compilador/oro/casos-juntos-mal/condicion.pacto:65:38 (en g)
+   | fn g(n: I64) -> I64 { match n { x if x => 1, _ => 2 } }
+   |                                      ^
+error[E0505] la condición de un caso solo mira: no puede cambiar 'm'
+  --> compilador/oro/casos-juntos-mal/condicion.pacto:69:27 (en i)
+   |     match m.len() { 3 if m.pop().is_some() => 1, _ => 2 }
+   |                           ^
+  arreglo: cámbialo en lo que hace el caso, o antes del match
+error[E0506] la condición de un caso solo mira: no puede entregar 't'
+  --> compilador/oro/casos-juntos-mal/condicion.pacto:72:66 (en j)
+   | fn j(o: Option[Text]) -> I64 { match Some("x") { Some(t) if toma(t) => 1, _ => 2 } }
+   |                                                                  ^
+  arreglo: pásalo con 'ref t', o entrega una copia: t.copy()
+error[E0505] la condición de un caso solo mira: no puede cambiar 'z'
+  --> compilador/oro/casos-juntos-mal/condicion.pacto:81:45 (en k)
+   |                         match z { 1 if sube(mut z) => true, _ => false }
+   |                                             ^
+  arreglo: cámbialo en lo que hace el caso, o antes del match
+--- código
+1

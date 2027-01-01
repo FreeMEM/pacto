@@ -234,6 +234,7 @@ impl Vuelca {
                     self.en(p, b.pos, "brazo");
                     self.patron(p + 1, &b.patron);
                     self.expr(p + 1, &b.cuerpo);
+                    b.si.iter().for_each(|c| self.expr(p + 1, c));
                 }
             }
             ExprK::For { cuerpo, par, .. } => {

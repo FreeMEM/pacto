@@ -263,6 +263,17 @@ pub fn mira_si_cambia(c: mut Comprobador, v: U32, lugar: U32, f: U32) effects { 
 pub fn mira_si_cambia_hasta(c: mut Comprobador, v: U32, lugar: U32, f: U32, hay: U64) effects { alloc } {
     c.d.cambiadas.push(v);
     if toca_prestada(mut c, lugar) { return; }
+    if v < c.d.en_condicion {
+        let como = suyo(ref c, v);
+        mal_con(
+            mut c,
+            "E0505",
+            f"la condición de un caso solo mira: no puede cambiar '{como}'",
+            f,
+            arregla("cambiar_despues", "cámbialo en lo que hace el caso, o antes del match"),
+        );
+        return;
+    }
     if c.d.recorridas.contains(v) {
         let como = suyo(ref c, v);
         mal_con(
@@ -577,6 +588,17 @@ pub fn mira_si_esta(c: mut Comprobador, v: U32, f: U32) effects { alloc } {
 /// Entrega una variable, si no se copia sola.
 pub fn mueve(c: mut Comprobador, v: U32, f: U32, vuelve: Bool) effects { alloc } {
     if se_copia(mut c, c.d.vars[v].tipo) { return; }
+    if v < c.d.en_condicion {
+        let como = suyo(ref c, v);
+        mal_con(
+            mut c,
+            "E0506",
+            f"la condición de un caso solo mira: no puede entregar '{como}'",
+            f,
+            arregla("copiar", f"pásalo con 'ref {como}', o entrega una copia: {como}.copy()"),
+        );
+        return;
+    }
     if c.d.vars[v].vista {
         let Some(k) = c.d.vars[v].saca else {
             vista_guardada(mut c, f);

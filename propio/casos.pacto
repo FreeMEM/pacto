@@ -394,6 +394,8 @@ fn mira_lo_que_sobra(c: mut Comprobador, n: U32, t: U32) effects { alloc } {
             if cubierto(mut c, ref antes, ref son, x, t) {
                 sobran.push(Sobrante { ficha: ficha(ref c, x), que: Sobra.Trozo });
             }
+            // Con una condición, lo suyo puede llegar a los de detrás.
+            if cuantos(ref c, hijo(ref c, n, k)) > 2 { continue; }
             antes.push(x);
             if let Some(y) = tramo(ref c, x) { son.push(y); }
         }
@@ -424,7 +426,12 @@ pub fn avisa(c: mut Comprobador) effects { alloc } {
 
 /// E0601: un `match` cubre todos los valores. `t`: el tipo de lo que mira.
 pub fn mira_casos(c: mut Comprobador, n: U32, t: U32) effects { alloc } {
-    let pats: List[U32] = [hijo(ref c, hijo(ref c, n, k), 0) for k in 1..cuantos(ref c, n)];
+    // Un caso con una condición no cubre nada: puede no cumplirse.
+    let pats: List[U32] = [
+        hijo(ref c, hijo(ref c, n, k), 0)
+        for k in 1..cuantos(ref c, n)
+        if cuantos(ref c, hijo(ref c, n, k)) == 2
+    ];
     let mut que_faltan: List[Text] = [];
     faltan(mut c, ref pats, t, ref "", 0, mut que_faltan);
     if que_faltan.is_empty() {
@@ -432,11 +439,13 @@ pub fn mira_casos(c: mut Comprobador, n: U32, t: U32) effects { alloc } {
         return;
     }
     let f = ficha(ref c, n);
+    let todos = pats.len() + 1 == cuantos(ref c, n);
+    let con_si = if todos { "" } else { " (un caso con 'if' no cuenta: puede no cumplirse)" };
     if que_faltan[0] == "_" {
         mal_con(
             mut c,
             "E0601",
-            "este match no cubre todos los valores: añade un caso '_ =>'",
+            f"este match no cubre todos los valores: añade un caso '_ =>'{con_si}",
             f,
             arregla("anadir_caso", "añade '_ => ...' al final"),
         );
@@ -448,5 +457,5 @@ pub fn mira_casos(c: mut Comprobador, n: U32, t: U32) effects { alloc } {
         lista = if lista == "" { x.copy() } else { lista + ", " + x };
         arreglos.push(Arreglo { accion: "anadir_caso", descripcion: f"añade un caso para {x}", riesgo: "" });
     }
-    mal_con(mut c, "E0601", f"faltan casos en el match: {lista}", f, arreglos);
+    mal_con(mut c, "E0601", f"faltan casos en el match: {lista}{con_si}", f, arreglos);
 }

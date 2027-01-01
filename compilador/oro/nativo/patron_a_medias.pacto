@@ -1,0 +1,36 @@
+module patron_a_medias level 1
+
+// Un patrón que liga dos cosas y solo encaja en la primera no deja nada sin soltar.
+enum Nota {
+    Nada,
+    Trae(titulo: Option[Text], largo: Option[I64]),
+}
+
+type Caja {
+    nota: Nota,
+    n: I64,
+}
+
+fn suya['a](c: ref['a] Caja) -> ref['a] Nota { return ref c.nota; }
+
+fn mira(c: ref Caja) -> Text effects { alloc } {
+    match suya(ref c) {
+        Nota.Trae(Some(t), Some(n)) => f"{t} {n}",
+        Nota.Trae(Some(t), None) if t.len() > 3 => t + "!",
+        Nota.Trae(Some(t), _) if t.len() > 9 => t.copy(),
+        _ => "nada",
+    }
+}
+
+fn main(k: Key[Console]) effects { console.print, alloc } {
+    let notas = [
+        Nota.Trae(Some("abc"), None),
+        Nota.Trae(Some("larga"), None),
+        Nota.Trae(Some("uno"), Some(1)),
+        Nota.Nada,
+    ];
+    for n in notas {
+        let c = Caja { nota: n.copy(), n: 1 };
+        k.print(mira(ref c));
+    }
+}

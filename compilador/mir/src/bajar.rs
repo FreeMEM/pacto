@@ -719,11 +719,19 @@ impl<'p> B<'p> {
                 let copia = *copia || (*mueve && !mueve_de_verdad);
                 let r = (!matches!(ty, TN::Unit | TN::Never)).then(|| self.temp(ty.clone()));
                 let fin = self.nuevo_bloque();
-                for ((p, cuerpo), toma) in brazos.iter().zip(toma) {
+                for ((p, cuerpo, si), toma) in brazos.iter().zip(toma) {
                     let no = self.nuevo_bloque();
                     self.ambitos.push(vec![]);
-                    self.patron(p, &sl, &st, no, copia, mueve_de_verdad || *toma);
-                    if mueve_de_verdad || *toma {
+                    let saca = mueve_de_verdad || *toma;
+                    self.patron(p, &sl, &st, no, copia, saca);
+                    if copia && !saca {
+                        self.copiar_ligado(p, &sl, &st);
+                    }
+                    // Antes de que el brazo se quede nada: si no se cumple, lo que se mira sigue como estaba.
+                    if let Some(c) = si {
+                        self.condicion_de_caso(c, no);
+                    }
+                    if saca {
                         // Lo que no se liga se libera ahí, y lo que se mira ya no se libera entero.
                         self.soltar_resto(p, &sl, &st);
                         self.deshacer(&sl);
@@ -1115,7 +1123,8 @@ impl<'p> B<'p> {
         }
     }
 
-    /// Comprueba un patrón contra un lugar; si no encaja, salta a `no`. Si encaja, deja ligadas sus variables.
+    /// Comprueba un patrón contra un lugar; si no encaja, salta a `no`. Si encaja, deja ligadas sus variables, menos las
+    /// que se copian: eso lo hace `copiar_ligado`, cuando ya ha casado todo.
     fn patron(&mut self, p: &TPatron, l: &Lugar, t: &TN, no: BloqueId, copia: bool, mueve: bool) {
         match p {
             TPatron::Comodin => {}
@@ -1123,18 +1132,8 @@ impl<'p> B<'p> {
                 // La bandera se pone en `soltar_resto`, cuando ya casó todo el patrón.
                 self.emit(Instr::Asigna(Lugar::de(*id), Valor::Usa(Op::Lugar(l.clone()))));
             }
-            TPatron::Liga(id) => {
-                if copia {
-                    let v = if self.prog.es_copia(t) { Valor::Usa(Op::Lugar(l.clone())) } else { Valor::Copia(l.clone()) };
-                    self.emit(Instr::Asigna(Lugar::de(*id), v));
-                    if self.libera(t) {
-                        self.emit(Instr::Bandera(*id, true));
-                        self.ambitos.last_mut().unwrap().push(*id);
-                    }
-                } else {
-                    self.emit(Instr::Asigna(Lugar::de(*id), Valor::Direccion(l.clone())));
-                }
-            }
+            TPatron::Liga(_) if copia => {}
+            TPatron::Liga(id) => self.emit(Instr::Asigna(Lugar::de(*id), Valor::Direccion(l.clone()))),
             TPatron::Lit(lit) => {
                 let bt = self.prog.base(t);
                 let c = match lit {
@@ -1179,6 +1178,50 @@ impl<'p> B<'p> {
                 }
             }
         }
+    }
+
+    /// Tras casar un patrón que copia lo que liga. Antes no: si luego no casara otra parte, la copia se perdería.
+    fn copiar_ligado(&mut self, p: &TPatron, l: &Lugar, t: &TN) {
+        match p {
+            TPatron::Liga(id) => {
+                let v = if self.prog.es_copia(t) { Valor::Usa(Op::Lugar(l.clone())) } else { Valor::Copia(l.clone()) };
+                self.emit(Instr::Asigna(Lugar::de(*id), v));
+                if self.libera(t) {
+                    self.emit(Instr::Bandera(*id, true));
+                    self.ambitos.last_mut().unwrap().push(*id);
+                }
+            }
+            TPatron::Variante(idx, subs) => {
+                for (k, sp) in subs.iter().enumerate() {
+                    let sl = l.con(Proy::Carga(*idx, k));
+                    let st = self.f.tipo(self.prog, &sl);
+                    self.copiar_ligado(sp, &sl, &st);
+                }
+            }
+            _ => {}
+        }
+    }
+
+    /// La condición de un caso, con sus variables ya ligadas. Si no se cumple, suelta lo que se copió al ligarlas y salta a `no`.
+    fn condicion_de_caso(&mut self, c: &TExpr, no: BloqueId) {
+        self.abrir_temps();
+        let co = self.op(c);
+        let co = self.guardar(Valor::Usa(co), TN::Bool);
+        self.cerrar_temps();
+        let si = self.nuevo_bloque();
+        let suyas = self.ambitos.last().unwrap().clone();
+        if suyas.is_empty() {
+            self.f.bloques[self.cur].fin = Fin::Si(co, si, no);
+        } else {
+            let mal = self.nuevo_bloque();
+            self.f.bloques[self.cur].fin = Fin::Si(co, si, mal);
+            self.cur = mal;
+            for l in suyas.into_iter().rev() {
+                self.emit(Instr::LiberaSi(l));
+            }
+            self.f.bloques[self.cur].fin = Fin::Salta(no);
+        }
+        self.cur = si;
     }
 
     /// Un puntero en una variable `Puntero` nueva (no es un temporal: no tiene bandera ni se libera).

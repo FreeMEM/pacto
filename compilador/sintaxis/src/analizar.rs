@@ -60,8 +60,8 @@ fn si_encaja(pos: Pos, subj: Box<Expr>, (patron, ppos, mutables): (Patron, Pos, 
     let copias = mutables.into_iter().map(|(n, pos)| Stmt::Let { nombre: n.clone(), mutable: true, ann: None, valor: Expr { k: ExprK::Var(n), pos }, pos });
     cuerpo.stmts.splice(0..0, copias);
     let brazos = vec![
-        Brazo { patron, cuerpo: bloque(cuerpo), pos: ppos, puesto: false },
-        Brazo { patron: Patron { k: PatronK::Wild, pos: epos }, cuerpo: otro, pos: epos, puesto: true },
+        Brazo { patron, si: None, cuerpo: bloque(cuerpo), pos: ppos, puesto: false },
+        Brazo { patron: Patron { k: PatronK::Wild, pos: epos }, si: None, cuerpo: otro, pos: epos, puesto: true },
     ];
     Expr { k: ExprK::Match { subj, brazos }, pos }
 }
@@ -838,6 +838,15 @@ impl Parser {
         Ok(Stmt::Assign { destino: e, valor, pos })
     }
 
+    /// Lo que va detrás del `if` de un caso.
+    fn condicion_de_caso(&mut self) -> R<Expr> {
+        if self.at_kw("let") {
+            return Err(sintaxis("la condición de un caso no lleva 'let'", self.cur().pos)
+                .con(vec![Arreglo::nuevo("dentro", "mira lo que lleva dentro en el mismo patrón, como en Some(Some(x))")]));
+        }
+        self.expr(false)
+    }
+
     /// Lo que hace un brazo de un `match`: una expresión o, sin llaves, una asignación, un `return`, un `break` o un
     /// `continue`, que valen lo que un bloque con ellos.
     fn hace(&mut self) -> R<Expr> {
@@ -905,7 +914,7 @@ impl Parser {
         if suelta {
             return Ok(con_not(niega, da));
         }
-        let brazo = Brazo { patron: Patron { k: PatronK::Bind("in".into()), pos }, cuerpo: da, pos, puesto: true };
+        let brazo = Brazo { patron: Patron { k: PatronK::Bind("in".into()), pos }, si: None, cuerpo: da, pos, puesto: true };
         Ok(con_not(niega, e(ExprK::Match { subj: Box::new(x), brazos: vec![brazo] }, pos)))
     }
 
@@ -1276,9 +1285,13 @@ impl Parser {
             while !self.at_p("}") {
                 let ppos = self.cur().pos;
                 let patron = self.patron()?;
+                let si = match self.eat_kw("if") {
+                    Some(_) => Some(self.condicion_de_caso()?),
+                    None => None,
+                };
                 self.expect_p("=>")?;
                 let cuerpo = self.hace()?;
-                brazos.push(Brazo { patron, cuerpo, pos: ppos, puesto: false });
+                brazos.push(Brazo { patron, si, cuerpo, pos: ppos, puesto: false });
                 if self.at_p(";") {
                     return Err(sintaxis("los casos de un match se separan con ',', no con ';'", self.cur().pos)
                         .con(vec![Arreglo::nuevo("cambiar_por_coma", "cambia el ';' por ','; si el caso hace varias cosas, ponlas entre llaves")]));

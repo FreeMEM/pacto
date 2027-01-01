@@ -239,6 +239,7 @@ impl Reglas<'_> {
                 for b in brazos {
                     self.locales.push(HashSet::new());
                     self.patron(&b.patron);
+                    b.si.iter().for_each(|c| self.expr(c));
                     self.expr(&b.cuerpo);
                     self.locales.pop();
                 }

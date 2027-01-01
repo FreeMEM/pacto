@@ -1,0 +1,115 @@
+module casos_juntos.condicion_entrega level 1
+
+// Con una condición, un caso solo se queda lo que liga si se cumple.
+
+enum Nodo {
+    Hoja(t: Text),
+    Par(a: Option[Text], b: List[Text], n: I64),
+    Vacio,
+}
+
+type Caja {
+    nodo: Nodo,
+    otra: Option[Text],
+    n: I64,
+}
+
+fn suya['a](c: ref['a] Caja) -> ref['a] Nodo { return ref c.nodo; }
+
+fn de_region(c: ref Caja, n: U64) -> Text effects { alloc } {
+    match suya(ref c) {
+        Nodo.Hoja(t) if t.len() > n => "hoja " + t,
+        Nodo.Par(Some(a), l, _) if l.len() > n and a != "no" => a + l.join("-"),
+        Nodo.Par(_, l, k) if k > 0 => f"{l}{k}",
+        _ => "nada",
+    }
+}
+
+fn campo(c: Caja) -> Text effects { alloc } {
+    match c.nodo {
+        Nodo.Par(Some(a), _, n) if n > 2 => a,
+        Nodo.Hoja(t) if t.starts_with("a") => t,
+        Nodo.Par(None, l, _) if l.len() > 1 => l.join("+"),
+        Nodo.Par(_, l, _) => f"{l}",
+        _ if c.n > 3 => f"{c.otra}",
+        _ => "x",
+    }
+}
+
+fn bucle(l: List[Option[Text]]) -> Text effects { alloc } {
+    let mut da: List[Text] = [];
+    let mut m = l;
+    while let Some(x) = m.pop() {
+        match x {
+            Some(t) if t == "fin" => break,
+            Some(t) if t.len() == 1 => continue,
+            Some(t)
+                if {
+                    if t == "sal" { return "salgo"; }
+                    t.len() > 3
+                } => da.push(t),
+            Some(t) => da.push(t + "."),
+            None if da.is_empty() => {},
+            None => da.push("-"),
+        }
+    }
+    da.join(",")
+}
+
+fn rangos(c: U8) -> Text {
+    match c {
+        b if b in 48..58 and b % 2 == 0 => "par",
+        48..=57 => "impar",
+        65 | 66 if c > 65 => "B",
+        65 => "A",
+        b if b > 200 => "alto",
+        _ => "otro",
+    }
+}
+
+fn texto(t: Text, seguido: Bool) -> I64 {
+    match t {
+        "si" if seguido => 1,
+        "si" | "sí" => 2,
+        x if x.len() == 0 => 3,
+        "no" if not seguido => 4,
+        _ => 5,
+    }
+}
+
+fn anidado(o: Option[Result[I64, Text]], tope: I64) -> Text effects { alloc } {
+    match o {
+        Some(Ok(n)) if match n { k if k > tope => true, _ => false } => f"mucho {n}",
+        Some(Ok(n)) if n < 0 => match n { m if m < -5 => "muy poco", _ => "poco" },
+        Some(Err(e)) if e.len() > 3 => e,
+        Some(_) => "algo",
+        None => "nada",
+    }
+}
+
+fn main(k: Key[Console]) effects { console.print, alloc } {
+    let cs = [
+        Caja { nodo: Nodo.Hoja("abcd"), otra: None, n: 1 },
+        Caja { nodo: Nodo.Hoja("z"), otra: Some("o"), n: 4 },
+        Caja { nodo: Nodo.Par(Some("p"), ["q", "r", "s"], 3), otra: None, n: 1 },
+        Caja { nodo: Nodo.Par(Some("no"), ["q", "r"], 1), otra: None, n: 1 },
+        Caja { nodo: Nodo.Par(None, ["q", "r"], 0), otra: None, n: 1 },
+        Caja { nodo: Nodo.Vacio, otra: Some("t"), n: 9 },
+    ];
+    for c in cs { k.print(f"{de_region(ref c, 1)} {de_region(ref c, 5)} {campo(c.copy())}"); }
+    k.print(bucle([Some("fin"), Some("largo"), None, Some("ab"), Some("x"), None]));
+    k.print(bucle([Some("a1234"), Some("fin"), Some("b1234"), Some("c")]));
+    k.print(bucle([Some("sal"), Some("abcde")]));
+    for c in "0129ABCñ".bytes() { k.print(rangos(c)); }
+    for t in ["si", "sí", "", "no", "x"] { k.print(f"{texto(t.copy(), true)} {texto(t.copy(), false)}"); }
+    let os: List[Option[Result[I64, Text]]] = [
+        Some(Ok(9)),
+        Some(Ok(1)),
+        Some(Ok(-3)),
+        Some(Ok(-9)),
+        Some(Err("mal")),
+        Some(Err("fatal")),
+        None,
+    ];
+    for o in os { k.print(anidado(o.copy(), 4)); }
+}

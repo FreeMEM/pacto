@@ -895,6 +895,9 @@ fn segun(b: mut Baja, n: U32) -> U32 effects { alloc } {
         abre_bloque(mut b);
         let toma = saca or dato(ref b, brazo) == 1;
         patron(mut b, suyo, x, tipo(ref b, de), no, copia_lo_ligado, toma);
+        if copia_lo_ligado and not toma { copia_ligado(mut b, suyo, x, tipo(ref b, de)); }
+        // Antes de que el brazo se quede nada: si no se cumple, lo que se mira sigue como estaba.
+        if cuantos(ref b, brazo) > 2 { condicion_de_caso(mut b, hijo(ref b, brazo, 2), no); }
         if toma {
             // Lo que no se liga se suelta ahí, y lo que se mira ya no se suelta entero.
             saca_lo_ligado(mut b, suyo, x, tipo(ref b, de));
@@ -909,7 +912,8 @@ fn segun(b: mut Baja, n: U32) -> U32 effects { alloc } {
     if da == 0 { b.unidad } else { da }
 }
 
-/// Mira si un lugar encaja en un patrón; si no, salta a `no`. Si encaja, sus variables quedan ligadas.
+/// Mira si un lugar encaja en un patrón; si no, salta a `no`. Si encaja, sus variables quedan ligadas, menos las
+/// que se copian: eso lo hace `copia_ligado`, cuando ya ha encajado todo.
 fn patron(b: mut Baja, n: U32, x: U32, k: U32, no: U32, copia_lo_ligado: Bool, saca: Bool) effects { alloc } {
     let d = dato(ref b, n);
     match que(ref b, n) {
@@ -918,10 +922,7 @@ fn patron(b: mut Baja, n: U32, x: U32, k: U32, no: U32, copia_lo_ligado: Bool, s
             if saca {
                 // La marca se pone en `saca_lo_ligado`, cuando ya ha encajado todo.
                 asigna(mut b, v, x);
-            } else if copia_lo_ligado {
-                deja_copia(mut b, v, x, k);
-                hazla_propia(mut b, v, k);
-            } else {
+            } else if not copia_lo_ligado {
                 deja_direccion(mut b, v, x);
             }
         },
@@ -981,6 +982,24 @@ fn hazla_propia(b: mut Baja, v: U32, k: U32) effects { alloc } {
     b.propias.push(v);
 }
 
+/// Ha encajado un patrón que copia lo que liga. Antes no: si luego no encajara otra parte, la copia se perdería.
+fn copia_ligado(b: mut Baja, n: U32, x: U32, k: U32) effects { alloc } {
+    match que(ref b, n) {
+        Que.PatronLiga => {
+            let v = suya(ref b, dato(ref b, n));
+            deja_copia(mut b, v, x, k);
+            hazla_propia(mut b, v, k);
+        },
+        Que.PatronVariante => {
+            for j in 0..cuantos(ref b, n) {
+                let dentro = carga(mut b, x, dato(ref b, n), j);
+                copia_ligado(mut b, hijo(ref b, n, j), dentro, tipo_de(ref b, dentro));
+            }
+        },
+        _ => {},
+    }
+}
+
 /// Ha encajado un patrón que saca lo que liga: lo ligado pasa a ser propio y lo demás se suelta ahí.
 fn saca_lo_ligado(b: mut Baja, n: U32, x: U32, k: U32) effects { alloc } {
     match que(ref b, n) {
@@ -1035,6 +1054,26 @@ fn cuerpo(b: mut Baja, n: U32, fuera: U32, propia: U32) effects { alloc } {
     cierra_bloque(mut b);
     let sigue = match b.bucles.pop() { Some(x) => x.sigue, None => 0 };
     if sigue != 0 { salta(mut b, sigue, sigue); }
+}
+
+/// La condición de un caso, con sus variables ya ligadas. Si no se cumple, suelta lo que se copió al ligarlas y salta a `no`.
+fn condicion_de_caso(b: mut Baja, n: U32, no: U32) effects { alloc } {
+    let logico_es = b.m.t.c.t.b.logico;
+    abre_sentencia(mut b);
+    let x = operando(mut b, n);
+    let x = guarda_lo_de(mut b, x, logico_es);
+    cierra_sentencia(mut b);
+    let si = bloque_nuevo(mut b);
+    let desde = b.abiertos[-1];
+    if b.propias.len() == desde {
+        acaba(mut b, Fin.Si, x, 0, si, no, si);
+        return;
+    }
+    let mal = bloque_nuevo(mut b);
+    acaba(mut b, Fin.Si, x, 0, si, mal, mal);
+    let suyas = b.propias.copy();
+    suelta_desde(mut b, ref suyas, desde);
+    salta(mut b, no, si);
 }
 
 fn mientras(b: mut Baja, n: U32) -> U32 effects { alloc } {

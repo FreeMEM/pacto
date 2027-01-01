@@ -805,7 +805,20 @@ fn cosa(e: mut Escritor, n: U32) effects { alloc } {
             }
         },
         Forma.Brazo => {
-            patron(mut e, hijo(ref e, n, 0));
+            if dato(ref e, n) == 0 {
+                patron(mut e, hijo(ref e, n, 0));
+            } else {
+                // Si no cabe, la condición va debajo de su patrón.
+                comenta_delante(mut e);
+                let g = abre(mut e, false, false);
+                patron(mut e, hijo(ref e, n, 0));
+                pieza(mut e, Que.Mete);
+                salto(mut e, Que.Linea, false);
+                pon_y_espacio(mut e);
+                expresion(mut e, hijo(ref e, n, 2));
+                pieza(mut e, Que.Saca);
+                cierra(mut e, g);
+            }
             espacio(mut e);
             pon_y_espacio(mut e);
             expresion(mut e, hijo(ref e, n, 1));

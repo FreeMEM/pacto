@@ -127,7 +127,7 @@ pub enum Forma {
     Encaja,
     /// Lo que se mira y un Brazo por caso.
     Segun,
-    /// Patrón, expresión.
+    /// Patrón, expresión y, si la lleva, su condición. `dato`: la ficha del `if` de ella, o 0.
     Brazo,
     /// Condición o Encaja, Bloque.
     Mientras,
@@ -1167,6 +1167,15 @@ fn asigna(p: mut Analizador, ficha: U64, base: U64) -> Result[(), Fallo] effects
     Ok(())
 }
 
+/// Lo que va detrás del `if` de un caso.
+fn condicion_de_caso(p: mut Analizador) -> Result[(), Fallo] effects { alloc } {
+    if hay(ref p, "let") {
+        let como = arregla("dentro", "mira lo que lleva dentro en el mismo patrón, como en Some(Some(x))");
+        return Err(fallo_en(ref p, p.i, "E0001", "la condición de un caso no lleva 'let'", como));
+    }
+    expresion(mut p, false)
+}
+
 /// Lo que hace un brazo de un `match`: una expresión o, sin llaves, una asignación, un `return`, un `break` o un
 /// `continue`, que valen lo que un bloque con ellos.
 fn hace(p: mut Analizador) -> Result[(), Fallo] effects { alloc } {
@@ -1531,9 +1540,17 @@ fn primaria(p: mut Analizador) -> Result[(), Fallo] effects { alloc } {
             let brazo = p.pila.len();
             let suya = p.i;
             patron(mut p)?;
+            let si = p.i;
+            let lleva = come(mut p, "if");
+            let mut condicion: U32 = 0;
+            if lleva {
+                condicion_de_caso(mut p)?;
+                condicion = p.pila.pop().unwrap_or(0);
+            }
             exige(mut p, "=>")?;
             hace(mut p)?;
-            cierra(mut p, Forma.Brazo, suya, 0, brazo);
+            if lleva { p.pila.push(condicion); }
+            cierra(mut p, Forma.Brazo, suya, if lleva { si } else { 0 }, brazo);
             if hay(ref p, ";") {
                 return Err(fallo_en(
                     ref p,

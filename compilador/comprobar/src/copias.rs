@@ -51,7 +51,10 @@ fn cada(e: &mut Expr, de_let: bool, haz: &mut dyn FnMut(&mut Expr, bool)) {
         }
         ExprK::Match { subj, brazos } => {
             expr(subj, haz);
-            brazos.iter_mut().for_each(|b| expr(&mut b.cuerpo, haz));
+            brazos.iter_mut().for_each(|b| {
+                b.si.iter_mut().for_each(|c| expr(c, haz));
+                expr(&mut b.cuerpo, haz);
+            });
         }
         ExprK::While { cond, cuerpo } => {
             expr(cond, haz);

@@ -40,7 +40,7 @@ fn cada_local(e: &mut TExpr, f: &mut dyn FnMut(&mut usize)) {
             f(var);
             con.iter_mut().for_each(&mut *f);
         }
-        TK::Segun { brazos, .. } => brazos.iter_mut().for_each(|(p, _)| patron(p, f)),
+        TK::Segun { brazos, .. } => brazos.iter_mut().for_each(|(p, ..)| patron(p, f)),
         _ => {}
     }
     e.bloques_mut(&mut |b| {

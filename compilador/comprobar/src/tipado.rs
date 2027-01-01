@@ -258,7 +258,8 @@ pub enum TK {
     /// `copia`: las variables de los patrones son copias, porque algún brazo cambia lo que se mira.
     /// `mueve`: el sujeto es un temporal y lo ligado se saca de él sin copiarlo. `toma`: el sujeto es de una variable propia, y
     /// ese brazo se la queda.
-    Segun { subj: Box<TExpr>, brazos: Vec<(TPatron, TExpr)>, copia: bool, mueve: bool, toma: Vec<bool> },
+    /// Cada brazo: su patrón, lo que hace y su condición, si la lleva.
+    Segun { subj: Box<TExpr>, brazos: Vec<(TPatron, TExpr, Option<TExpr>)>, copia: bool, mueve: bool, toma: Vec<bool> },
     Mientras(Box<TExpr>, TBloque),
     ParaRango(usize, Box<TExpr>, Box<TExpr>, TBloque),
     /// `par for` (F6), con las listas de `with mut`. `pacto_mir` saca su cuerpo a una función y deja un `Par`.
@@ -592,7 +593,10 @@ impl TExpr {
             }
             TK::Segun { subj, brazos, .. } => {
                 f(subj);
-                brazos.iter().for_each(|(_, e)| f(e));
+                for (_, e, c) in brazos {
+                    f(e);
+                    c.iter().for_each(&mut *f);
+                }
             }
             TK::Mientras(c, b) => {
                 f(c);
@@ -657,7 +661,10 @@ impl TExpr {
             }
             TK::Segun { subj, brazos, .. } => {
                 f(subj);
-                brazos.iter_mut().for_each(|(_, e)| f(e));
+                for (_, e, c) in brazos {
+                    f(e);
+                    c.iter_mut().for_each(&mut *f);
+                }
             }
             TK::Mientras(c, b) => {
                 f(c);
@@ -1050,7 +1057,7 @@ fn muta(e: &Expr, n: &str) -> bool {
         ExprK::RecordLit { campos, .. } => campos.iter().any(|(_, x, _)| muta(x, n)),
         ExprK::Block(b) | ExprK::Unsafe { cuerpo: b, .. } => en_bloque(b),
         ExprK::If { cond, then, els } => muta(cond, n) || en_bloque(then) || els.as_ref().is_some_and(en_bloque),
-        ExprK::Match { subj, brazos } => muta(subj, n) || brazos.iter().any(|b| muta(&b.cuerpo, n)),
+        ExprK::Match { subj, brazos } => muta(subj, n) || brazos.iter().any(|b| b.si.as_ref().is_some_and(|c| muta(c, n)) || muta(&b.cuerpo, n)),
         ExprK::While { cond, cuerpo } => muta(cond, n) || en_bloque(cuerpo),
         ExprK::For { cambia, inicio, fin, cuerpo, .. } => (*cambia && raiz(inicio) == Some(n)) || muta(inicio, n) || fin.as_ref().is_some_and(|f| muta(f, n)) || en_bloque(cuerpo),
         _ => false,
@@ -1599,7 +1606,7 @@ impl<'p> Tipador<'p> {
                 TK::Bloque(b)
             }
             TK::Segun { subj, brazos, copia, mueve, toma } if texto => {
-                let brazos = brazos.into_iter().map(|(p, h)| (p, self.hoja_prestada(h))).collect();
+                let brazos = brazos.into_iter().map(|(p, h, c)| (p, self.hoja_prestada(h), c)).collect();
                 TK::Segun { subj, brazos, copia, mueve, toma }
             }
             TK::Ref(l) => if texto { TK::VistaDe(l) } else { TK::Ref(l) },
@@ -1969,6 +1976,7 @@ impl<'p> Tipador<'p> {
                             self.sacan.insert(id, k);
                         });
                     }
+                    let si = b.si.as_ref().map(|c| self.expr(c, Some(&TN::Bool), false, false));
                     let x = self.expr(&b.cuerpo, ty.as_ref(), consume, returning);
                     if saca {
                         toma[i] = self.abiertos.pop().unwrap_or(false);
@@ -1986,17 +1994,17 @@ impl<'p> Tipador<'p> {
                     if ty.is_none() && x.ty != TN::Never {
                         ty = Some(x.ty.clone());
                     }
-                    out[i] = Some((p, x));
+                    out[i] = Some((p, x, si));
                 }
-                if self.descartados.contains(&pos) && distintos(out.iter().flatten().map(|(_, x)| &x.ty)) {
-                    let out = out.into_iter().flatten().map(|(p, x)| (p, tirado(x))).collect();
+                if self.descartados.contains(&pos) && distintos(out.iter().flatten().map(|(_, x, _)| &x.ty)) {
+                    let out = out.into_iter().flatten().map(|(p, x, c)| (p, tirado(x), c)).collect();
                     let da = self.mk(TK::Segun { subj: caja(s), brazos: out, copia, mueve, toma }, TN::Unit, pos);
                     return self.tras(antes, da);
                 }
                 let ty = ty.unwrap_or(TN::Never);
-                let out = out.into_iter().flatten().map(|(p, x)| {
+                let out = out.into_iter().flatten().map(|(p, x, c)| {
                     let xp = x.pos;
-                    (p, self.coercer(x, &ty, xp))
+                    (p, self.coercer(x, &ty, xp), c)
                 }).collect();
                 let da = self.mk(TK::Segun { subj: caja(s), brazos: out, copia, mueve, toma }, ty, pos);
                 self.tras(antes, da)

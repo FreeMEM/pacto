@@ -224,6 +224,7 @@ impl<'a> Mira<'a> {
                     let antes = self.vivas.len();
                     self.patron(&b.patron, de);
                     let son = self.vivas[antes..].to_vec();
+                    b.si.iter().for_each(|c| self.expr(c));
                     self.expr(&b.cuerpo);
                     self.vivas.truncate(antes);
                     if subj.con_mut().is_some() && son.iter().any(|k| self.todas[*k].cambia) {

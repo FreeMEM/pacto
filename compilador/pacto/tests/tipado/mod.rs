@@ -231,10 +231,11 @@ impl Vuelca {
             }
             TK::Segun { subj, brazos, toma, .. } => {
                 self.expr(prof, subj);
-                for ((p, x), toma) in brazos.iter().zip(toma) {
+                for ((p, x, si), toma) in brazos.iter().zip(toma) {
                     self.en(prof, if *toma { "brazo toma" } else { "brazo" });
                     self.patron(prof + 1, p);
                     self.expr(prof + 1, x);
+                    si.iter().for_each(|c| self.expr(prof + 1, c));
                 }
             }
             TK::Mientras(c, b) => {
