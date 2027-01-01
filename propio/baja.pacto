@@ -808,7 +808,7 @@ fn llamada(b: mut Baja, n: U32) -> U32 effects { alloc } {
         tras_llamar(mut b, n, ref args, ref piden);
         return da;
     }
-    mira(mut b, paso(Hace.MiraHondo, 0, cual, f), []);
+    if tipador.es_recursiva(ref b.m.t, cual) { mira(mut b, paso(Hace.MiraHondo, 0, cual, f), []); }
     let piden = tipador.piden(ref b.m.t, cual);
     for j in 0..cuantos(ref b, n) {
         let x = hijo(ref b, hijo(ref b, n, j), 0);
@@ -1767,7 +1767,9 @@ fn funcion(b: mut Baja, k: U64) effects { alloc } {
     let f = b.m.t.funciones[k].copy();
     let da_direccion = f.presta and base_de(mut b, f.da) != b.m.t.c.t.b.texto;
     let suya_es = if f.par == 0 { b.m.t.c.l.arbol.nodos[f.nodo].ficha } else { f.ficha };
-    empieza(mut b, vacia(f.cual, f.par, f.da, f.params, suya_es), ref f.locales, da_direccion);
+    let mut lleva = vacia(f.cual, f.par, f.da, f.params, suya_es);
+    lleva.cuenta = f.par == 0 and tipador.es_recursiva(ref b.m.t, f.cual);
+    empieza(mut b, lleva, ref f.locales, da_direccion);
     abre_sentencia(mut b);
     // Los parámetros propios se sueltan en la salida, después de mirar los `ensures`.
     let mut params: List[U32] = [];
@@ -1817,7 +1819,7 @@ fn vacia(cual: U32, par: U32, da: U32, params: U32, f: U32) -> Funcion {
         cual,
         par,
         de_un_tipo: false,
-        cuenta: par == 0,
+        cuenta: false,
         ficha: f,
         da,
         en: 0,
@@ -1836,7 +1838,6 @@ fn condicion(b: mut Baja, k: U64) effects { alloc } {
     let suyo = tipos.solo(mut b.m.t.c.t, r.nombre);
     let mut f = vacia(suyo, 0, logico_es, 1, 0);
     f.de_un_tipo = true;
-    f.cuenta = false;
     empieza(mut b, f, ref r.locales, false);
     abre_sentencia(mut b);
     let x = operando(mut b, r.pred);

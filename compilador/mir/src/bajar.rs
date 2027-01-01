@@ -681,7 +681,10 @@ impl<'p> B<'p> {
                     });
                 }
                 self.entregar_args(args, &a);
-                self.check(Check::Recursion { f: crate::nombre_visible(&n).to_string(), pos: e.pos });
+                let visible = crate::nombre_visible(n);
+                if self.prog.recursivas.contains(visible) {
+                    self.check(Check::Recursion { f: visible.to_string(), pos: e.pos });
+                }
                 for (k, de, a_ty, pos) in convs {
                     match a[k].clone() {
                         ArgM::Valor(o) => a[k] = ArgM::Valor(self.conv(o, &de, &a_ty, pos, Some(n))),
@@ -1676,7 +1679,8 @@ pub fn bajar(prog: &TPrograma) -> Mir {
         funciones.push(b.f);
     }
     for tf in &prog.funciones {
-        let mut b = nuevo(prog, tf.nombre.clone(), &tf.locales, tf.params.len(), tf.ret.clone(), tf.pos, !crate::es_cuerpo_par(&tf.nombre));
+        let cuenta = !crate::es_cuerpo_par(&tf.nombre) && prog.recursivas.contains(crate::nombre_visible(&tf.nombre));
+        let mut b = nuevo(prog, tf.nombre.clone(), &tf.locales, tf.params.len(), tf.ret.clone(), tf.pos, cuenta);
         b.funcion(tf);
         funciones.push(b.f);
     }

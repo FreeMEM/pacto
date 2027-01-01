@@ -45,6 +45,8 @@ type Marco {
     ficha: U32,
     /// Cuál de `faltan` dice qué hay que mirar de lo que recibe, más 1.
     faltan: U32,
+    /// Si cuenta para R0009 (`propio.recursivas`).
+    cuenta: Bool,
 }
 
 /// Un bucle: cuánto había en la pila al empezar y lo que recorre, que es de `x` a `fin` o la lista `lista` desde `k`.
@@ -83,6 +85,8 @@ pub type Maquina {
     pila: List[Valor],
     huecos: List[Valor],
     marcos: List[Marco],
+    /// Cuántos de ellos cuentan para R0009.
+    anidadas: U64,
     bucles: List[Vueltas],
     /// La instrucción que toca.
     pc: U64,
@@ -462,8 +466,9 @@ fn encaja_en(q: mut Maquina, p: U32, d: ref Valor) -> Bool effects { alloc } {
 fn entra(q: mut Maquina, cual: U32, hay: U64, ficha: U32, faltan: U32) effects { alloc } {
     let como = q.p.codigo.funciones[cual].nombre;
     let suyo = nombre(ref q, como);
-    let hondo = q.marcos.len();
-    if hondo >= base.tope_de_llamadas(false) {
+    let cuenta = q.p.t.recursivas[como];
+    let hondo = q.anidadas;
+    if cuenta and hondo >= base.tope_de_llamadas(false) {
         para(
             mut q,
             Mal {
@@ -505,7 +510,9 @@ fn entra(q: mut Maquina, cual: U32, hay: U64, ficha: U32, faltan: U32) effects {
         vuelve: q.pc,
         ficha,
         faltan,
+        cuenta,
     });
+    if cuenta { q.anidadas += 1; }
     q.huecos += q.pila[desde..desde + hay];
     for _k in hay..q.p.codigo.funciones[cual].huecos { q.huecos.push(valores.unidad()); }
     q.pila.truncate(desde);
@@ -514,6 +521,7 @@ fn entra(q: mut Maquina, cual: U32, hay: U64, ficha: U32, faltan: U32) effects {
 
 fn vuelve(q: mut Maquina) effects { alloc } {
     let Some(m) = q.marcos.pop() else { return; };
+    if m.cuenta { q.anidadas -= 1; }
     q.huecos.truncate(m.huecos);
     q.pc = m.vuelve;
     if evento(mut q, "retorno") {
@@ -993,6 +1001,7 @@ pub fn nueva(p: Traducido, j: Json, w: Mundo, limite: F64, hasta: U64, cuenta: B
         pila: [],
         huecos: [],
         marcos: [],
+        anidadas: 0,
         bucles: [],
         pc: 0,
         cuenta,
@@ -1034,6 +1043,7 @@ pub fn llama(q: mut Maquina, cual: U32, hay: U64, tope: U64) -> Salio effects { 
     let fallo = q.fallo.take();
     q.parado = false;
     q.marcos = [];
+    q.anidadas = 0;
     q.bucles = [];
     q.huecos.truncate(0);
     q.pila.truncate(abajo);
@@ -1099,6 +1109,7 @@ pub fn ejecuta(
         pila: _,
         huecos: _,
         marcos: _,
+        anidadas: _,
         bucles: _,
         pc: _,
         cuenta: _,

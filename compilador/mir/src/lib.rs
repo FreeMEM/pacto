@@ -157,7 +157,7 @@ pub enum Check {
     Refinado { nombre: String, v: Op, pos: Pos, en: Option<String> },
     Requires { f: String, cond: Op, frase: Option<String>, pos: Pos },
     Ensures { f: String, cond: Op, frase: Option<String>, resultado: Op, pos: Pos },
-    /// Antes de llamar a `f` (en la llamada): R0009 si ya van demasiadas llamadas anidadas (`LLAMADAS`).
+    /// Antes de llamar a `f`, que acaba llamándose a sí misma: R0009 si ya van demasiadas llamadas anidadas (`LLAMADAS`).
     Recursion { f: String, pos: Pos },
     /// Un decimal que se pasa a `I64`: R0003 si es NaN o, truncado, no cabe.
     AEntero { v: Op, pos: Pos },
@@ -200,7 +200,7 @@ pub struct FuncionMir {
     pub ret: TN,
     pub locales: Vec<LocalMir>,
     pub bloques: Vec<BloqueMir>,
-    /// Lleva la cuenta de llamadas anidadas (R0009). Las condiciones de los refinados no.
+    /// Lleva la cuenta de llamadas anidadas (R0009): la que acaba llamándose a sí misma (`TPrograma::recursivas`).
     pub cuenta_llamadas: bool,
     pub pos: Pos,
 }

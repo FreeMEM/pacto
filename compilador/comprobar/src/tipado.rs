@@ -7,6 +7,7 @@
 
 use crate::descarta;
 use crate::expr::es_el_menor;
+use crate::recursivas::recursivas;
 use crate::tipos::{envuelve, lee_entero, metodo_llave, no_cabe_en, preludio, recibe_llave, Ty, T};
 use pacto_sintaxis::ast::*;
 use pacto_sintaxis::{constantes, fmt_expr, Arreglo, Diag, Pos};
@@ -365,6 +366,8 @@ pub struct TPrograma {
     pub recursos: Vec<TRecurso>,
     /// Las constantes que son una `List` o un registro, por el orden en que se usan.
     pub fijas: Vec<Fija>,
+    /// Las funciones que acaban llamándose a sí mismas, por su nombre en el programa: las que cuentan para R0009.
+    pub recursivas: HashSet<String>,
     /// Lo que ocupa cada registro y cada enumeración, y cómo se alinea (`tam`).
     medidas: HashMap<String, (u64, u64)>,
 }
@@ -869,6 +872,9 @@ struct Tipador<'p> {
     /// Las copias de funciones pedidas, y las que faltan por hacer.
     pedidas: HashSet<String>,
     pendientes: VecDeque<(String, &'p Funcion, Sub)>,
+    /// La función que se mira, si no es la condición de un tipo, y todas las llamadas.
+    esta: Option<String>,
+    llaman: HashSet<(Option<String>, String)>,
     refinados: HashMap<String, &'p Refinado>,
     fns: HashMap<String, &'p Funcion>,
     recursos: HashMap<String, String>,
@@ -2137,6 +2143,7 @@ impl<'p> Tipador<'p> {
             return self.coercer(x, &TN::Refin(name.clone()), pos);
         }
         let Some(f) = self.fns.get(name).copied() else { return self.mk(TK::Unit, TN::Desconocido, pos) };
+        self.llaman.insert((self.esta.clone(), name.clone()));
         if !f.tipos.is_empty() {
             let exprs: Vec<&Expr> = args.iter().map(|a| &a.expr).collect();
             let pats: Vec<(Modo, &Tipo)> = f.params.iter().map(|p| (p.modo, &p.tipo)).collect();
@@ -2695,6 +2702,7 @@ impl<'p> Tipador<'p> {
     }
 
     fn funcion(&mut self, f: &Funcion) -> TFuncion {
+        self.esta = Some(f.nombre.clone());
         self.locales.clear();
         self.otros.clear();
         self.olds.clear();
@@ -2785,6 +2793,8 @@ pub fn tipar(p: &Programa) -> Result<TPrograma, Vec<Diag>> {
         copias: RefCell::new(BTreeMap::new()),
         pedidas: HashSet::new(),
         pendientes: VecDeque::new(),
+        esta: None,
+        llaman: HashSet::new(),
         refinados: HashMap::new(),
         fns: HashMap::new(),
         recursos: HashMap::new(),
@@ -2915,7 +2925,8 @@ pub fn tipar(p: &Programa) -> Result<TPrograma, Vec<Diag>> {
     }).collect();
     let enums = enums.into_iter().map(|(n, vs)| (n, vs.into_iter().map(|(v, f)| (v, f.into_iter().map(|(_, t)| t).collect())).collect())).collect();
     let mut prog = TPrograma {
-        nombre: p.nombre.clone(), nivel: p.nivel, funciones, registros, enums, refinados, externas, recursos, fijas: t.fijas, medidas: HashMap::new(),
+        nombre: p.nombre.clone(), nivel: p.nivel, funciones, registros, enums, refinados, externas, recursos, fijas: t.fijas,
+        recursivas: recursivas(&t.llaman), medidas: HashMap::new(),
     };
     // Lo que no cabe en la pila no se puede usar. Se dice del primero que no cabe, y no de los que lo llevan dentro.
     let mut mal = vec![];

@@ -23,6 +23,7 @@ use propio.lexico.{Arreglo, arregla}
 use propio.llano
 use propio.nombres
 use propio.propiedad
+use propio.recursivas
 use propio.tipos
 
 pub type Tipador {
@@ -39,6 +40,12 @@ pub type Tipador {
     valen: List[U32],
     /// Las copias de funciones pedidas, por orden.
     pedidas: List[U32],
+    /// El nombre de la función que se mira, contando desde 1, o 0 si es la condición de un tipo, y todas las llamadas
+    /// (`recursivas.llamada`).
+    esta: U32,
+    llaman: List[U64],
+    /// Por cada nombre, si es el de una función que acaba llamándose a sí misma: las que cuentan para R0009.
+    recursivas: List[Bool],
     /// La función que se mira: sus variables, las que se ven, lo que devuelve y sus `old(…)`.
     locales: List[Local],
     vivas: List[U32],
@@ -1168,6 +1175,7 @@ fn llamada(t: mut Tipador, n: U32, esp: U32) -> U32 effects { alloc } {
         return lleva(mut t, x, suyo, f);
     }
     if forma(ref t.c, fun) != Forma.Funcion { return sin_saber(mut t, f); }
+    t.llaman.push(recursivas.llamada(t.esta, nombre));
     let recibe = hijo(ref t.c, fun, 2);
     let mut modos: List[U32] = [];
     let mut piden: List[U32] = [];
@@ -1211,6 +1219,9 @@ fn llamada(t: mut Tipador, n: U32, esp: U32) -> U32 effects { alloc } {
     let da = tipos.sustituye(mut t.c.t, da, ref params, ref son);
     pon(mut t, Que.Llamada, da, f, cual, args)
 }
+
+/// Si la función `cual` cuenta para R0009.
+pub fn es_recursiva(t: ref Tipador, cual: U32) -> Bool { t.recursivas[tipos.nombre(ref t.c.t, cual)] }
 
 /// Pide una copia de una función genérica, si es la primera vez.
 fn pide_copia(t: mut Tipador, cual: U32, f: U32) effects { alloc } {
@@ -2211,6 +2222,7 @@ fn contratos(t: mut Tipador, n: U32, cual: Forma) -> List[Contrato] effects { al
 
 /// La función que se declara en `n`; `cual` dice qué copia es.
 fn funcion(t: mut Tipador, n: U32, cual: U32) effects { alloc } {
+    t.esta = tipos.nombre(ref t.c.t, cual) + 1;
     t.params = genericos.params_de_fn(mut t.c, n);
     t.valen = base.valen(ref t.c, cual);
     t.locales = [];
@@ -2397,6 +2409,9 @@ pub fn tipa(c: Comprobador) -> Tipador effects { alloc } {
         params: [],
         valen: [],
         pedidas: [],
+        esta: 0,
+        llaman: [],
+        recursivas: [],
         locales: [],
         vivas: [],
         da: 0,
@@ -2447,6 +2462,7 @@ pub fn tipa(c: Comprobador) -> Tipador effects { alloc } {
     las_que_nadie_llama(mut t, ref cosas);
     t.params = [];
     t.valen = [];
+    t.recursivas = recursivas.recursivas(ref t.llaman, t.c.t.nombres.textos.len());
     if t.c.errores.is_empty() { copias(mut t); }
     if t.c.errores.is_empty() { los_que_no_caben(mut t); }
     t
