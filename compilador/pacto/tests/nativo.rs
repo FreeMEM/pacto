@@ -163,6 +163,15 @@ fn una_lista_escrita_puede_estar_en_la_pila() {
     assert_eq!(String::from_utf8_lossy(&o.stderr), "reservas vivas: 0\nreservas hechas: 23\n");
 }
 
+/// Un patrón copia lo que liga cuando ya ha encajado todo, y una condición que no se cumple suelta lo copiado.
+#[test]
+fn un_patron_que_encaja_a_medias_no_pierde_memoria() {
+    let bin = compilar("compilador/oro/nativo/patron_a_medias.pacto");
+    let o = ejecutar(&bin, &[], b"", &[("PACTO_RT_CONTAR", "1")]);
+    assert_eq!(String::from_utf8_lossy(&o.stdout), "nada\nlarga!\nuno 1\nnada\n");
+    assert_eq!(String::from_utf8_lossy(&o.stderr), "reservas vivas: 0\nreservas hechas: 9\n");
+}
+
 /// Como 0.1 prohíbe prestar lo mismo con `mut` y en otro argumento (E0505), todos los punteros que recibe una
 /// función llevan `noalias`; y lo compilado da lo mismo que el intérprete.
 #[test]

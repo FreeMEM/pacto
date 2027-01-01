@@ -684,6 +684,7 @@ impl Resolver<'_> {
                 for b in brazos {
                     self.locales.push(HashSet::new());
                     self.patron(&mut b.patron);
+                    b.si.iter_mut().for_each(|c| self.expr(c));
                     self.expr(&mut b.cuerpo);
                     self.locales.pop();
                 }

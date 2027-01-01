@@ -136,7 +136,10 @@ fn walk_e<'a>(e: &'a Expr, out: &mut Vec<Nodo<'a>>) {
         }
         ExprK::Match { subj, brazos } => {
             walk_e(subj, out);
-            brazos.iter().for_each(|b| walk_e(&b.cuerpo, out));
+            brazos.iter().for_each(|b| {
+                b.si.iter().for_each(|c| walk_e(c, out));
+                walk_e(&b.cuerpo, out);
+            });
         }
         ExprK::While { cond, cuerpo } => {
             walk_e(cond, out);

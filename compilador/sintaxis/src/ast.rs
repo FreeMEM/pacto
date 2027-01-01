@@ -530,6 +530,8 @@ pub struct Arg {
 #[derive(Debug, Clone)]
 pub struct Brazo {
     pub patron: Patron,
+    /// `Some(x) if x > 3 => …`: si no se cumple, se sigue con el caso siguiente.
+    pub si: Option<Expr>,
     pub cuerpo: Expr,
     pub pos: Pos,
     /// El de `_` de un `if let`, un `while let` o un `let … else`, que nadie ha escrito.

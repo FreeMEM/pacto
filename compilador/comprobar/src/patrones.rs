@@ -297,7 +297,10 @@ impl<'a> Comprobador<'a> {
                 if self.cubierto(&antes, p, t) {
                     sobran.push((p.pos, Sobra::Trozo));
                 }
-                antes.push(*p);
+                // Con una condición, lo suyo puede llegar a los de detrás.
+                if b.si.is_none() {
+                    antes.push(*p);
+                }
             }
             if sobran.len() == suyos.len() {
                 sobran = vec![(b.patron.pos, if irrefutable(&b.patron) { Sobra::Resto } else { Sobra::Caso })];
@@ -311,7 +314,9 @@ impl<'a> Comprobador<'a> {
     }
 
     pub(crate) fn exhaustive(&mut self, brazos: &[Brazo], t: &T, pos: Pos) {
-        let pats: Vec<&Patron> = brazos.iter().map(|b| &b.patron).collect();
+        // Un caso con una condición no cubre nada: puede no cumplirse.
+        let pats: Vec<&Patron> = brazos.iter().filter(|b| b.si.is_none()).map(|b| &b.patron).collect();
+        let con_si = if pats.len() == brazos.len() { "" } else { " (un caso con 'if' no cuenta: puede no cumplirse)" };
         let missing = self.missing_cases(&pats, "", t);
         if missing.is_empty() {
             return self.de_sobra(brazos, t);
@@ -320,11 +325,11 @@ impl<'a> Comprobador<'a> {
             .map(|m| format!("{m}{}", ")".repeat(m.matches('(').count() - m.matches(')').count())))
             .collect();
         if clean == ["_"] {
-            self.err_con("E0601", "match_incompleto", "este match no cubre todos los valores: añade un caso '_ =>'", pos,
+            self.err_con("E0601", "match_incompleto", format!("este match no cubre todos los valores: añade un caso '_ =>'{con_si}"), pos,
                          vec![Arreglo::nuevo("anadir_caso", "añade '_ => ...' al final")]);
         } else {
             let a = clean.iter().map(|m| Arreglo::nuevo("anadir_caso", format!("añade un caso para {m}"))).collect();
-            self.err_con("E0601", "match_incompleto", format!("faltan casos en el match: {}", clean.join(", ")), pos, a);
+            self.err_con("E0601", "match_incompleto", format!("faltan casos en el match: {}{con_si}", clean.join(", ")), pos, a);
         }
     }
 }

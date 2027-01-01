@@ -1,0 +1,122 @@
+module casos_juntos.con_condicion level 1
+
+// Un caso de un `match` con una condición: si no se cumple, se sigue con el siguiente.
+
+enum Orden {
+    Suma(n: I64),
+    Di(t: Text),
+    Lleva(l: List[Text], k: I64),
+    Nada,
+}
+
+fn clase(n: I64) -> Text {
+    match n {
+        0 => "cero",
+        x if x < 0 => "negativo",
+        1 | 2 | 3 => "pocos",
+        x if x % 2 == 0 and x > 100 => "muchos y pares",
+        x if x % 2 == 0 => "pares",
+        _ => "impares",
+    }
+}
+
+fn mira(o: ref Orden) -> Text effects { alloc } {
+    match o {
+        Orden.Suma(n) if n > 10 => f"suma grande {n}",
+        Orden.Suma(n) => f"suma {n}",
+        Orden.Di(t) if t.len() > 3 and t.starts_with("h") => f"di {t}!",
+        Orden.Di(t) if t == "" => "calla",
+        Orden.Lleva(l, k) if k > 0 and any(x.len() > 2 for x in l) => f"lleva {l} {k}",
+        Orden.Lleva(_, k) if k < 0 => "al revés",
+        _ => "otra cosa",
+    }
+}
+
+fn toma(o: Orden) -> List[Text] effects { alloc } {
+    match o {
+        Orden.Lleva(l, k) if l.len() > 1 and k == 1 => l,
+        Orden.Di(t) if t.len() > 2 => [t],
+        Orden.Lleva(l, _) => {
+            let mut otra = l;
+            otra.push("más");
+            otra
+        },
+        Orden.Di(t) => [t, "corto"],
+        Orden.Suma(n) if n > 3 => ["n"],
+        _ => [],
+    }
+}
+
+fn haz(k: I64) -> Option[Text] effects { alloc } { if k > 5 { None } else { Some("t" + k.to_text()) } }
+
+fn de_llamada(k: I64) -> Text effects { alloc } {
+    match haz(k) {
+        Some(t) if t == "t3" => "tres",
+        Some(t) if t.len() > 2 => t,
+        Some(t) => t + "!",
+        None if k == 7 => "siete",
+        None => "nada",
+    }
+}
+
+fn cambia(o: mut Option[I64]) -> I64 {
+    match mut o {
+        Some(x) if x > 10 => {
+            x = 10;
+            1
+        },
+        Some(x) if x < 0 => {
+            x += 1;
+            2
+        },
+        Some(_) => 3,
+        None => 4,
+    }
+}
+
+fn a_medias(n: Option[Text], n2: I64) -> Text effects { alloc } {
+    let mut v = n;
+    match v {
+        Some(t) if t.len() > 2 => { return t + "x"; },
+        Some(_) if n2 > 3 => { v = Some("corto"); },
+        Some(_) => {},
+        None => {},
+    }
+    f"{v}"
+}
+
+fn prueba(t: Text) -> Option[I64] {
+    match t.parse_int() {
+        Some(n) if pon(n)? > 3 => Some(n),
+        Some(n) => Some(-n),
+        None => Some(0),
+    }
+}
+
+fn pon(n: I64) -> Option[I64] { if n == 9 { None } else { Some(n + 1) } }
+
+fn main(k: Key[Console]) effects { console.print, alloc } {
+    for n in [-4, 0, 2, 5, 44, 102, 103] { k.print(f"{n} {clase(n)}"); }
+    let os = [
+        Orden.Suma(3),
+        Orden.Suma(30),
+        Orden.Di("hola"),
+        Orden.Di("hoy"),
+        Orden.Di(""),
+        Orden.Di("adiós"),
+        Orden.Lleva(["a", "bcd"], 1),
+        Orden.Lleva(["a"], 1),
+        Orden.Lleva(["a"], -1),
+        Orden.Nada,
+    ];
+    for o in os { k.print(mira(ref o)); }
+    for o in os { k.print(f"{toma(o.copy())}"); }
+    for n in [1, 3, 5, 6, 7] { k.print(de_llamada(n)); }
+    for n in [-1, 3, 22] {
+        let mut o = Some(n);
+        k.print(f"{cambia(mut o)} {o}");
+    }
+    let mut nada: Option[I64] = None;
+    k.print(f"{cambia(mut nada)} {a_medias(Some("abc"), 1)} {a_medias(Some("a"), 4)} {a_medias(None, 0)}");
+    for t in ["2", "3", "9", "x"] { k.print(f"{prueba(t.copy())}"); }
+}

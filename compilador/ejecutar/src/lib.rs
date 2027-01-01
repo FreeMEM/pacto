@@ -971,9 +971,19 @@ impl<'p> Interprete<'p> {
                         let mut m = Marco::default();
                         m.vars.extend(binds);
                         env.push(m);
-                        let r = self.eval(&b.cuerpo, env);
+                        let vale = match &b.si {
+                            Some(c) => self.eval(c, env).map(|x| matches!(x, Valor::Bool(true))),
+                            None => Ok(true),
+                        };
+                        let r = match vale {
+                            Ok(true) => Some(self.eval(&b.cuerpo, env)),
+                            Ok(false) => None,
+                            Err(e) => Some(Err(e)),
+                        };
                         env.pop();
-                        return r;
+                        if let Some(r) = r {
+                            return r;
+                        }
                     }
                 }
                 Err(self.trap("R0099", "interno", "ningún caso del match encaja".into(), e.pos))

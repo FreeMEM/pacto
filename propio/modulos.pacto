@@ -805,7 +805,10 @@ fn expresion(r: mut Resuelve, n: U32) effects { alloc } {
             let antes = r.locales.len();
             let p = hijo(ref r, n, 0);
             patron(mut r, p);
-            hijos(mut r, n, 1);
+            // Su condición, si la lleva, va delante de lo que hace.
+            hijos(mut r, n, 2);
+            let hace = hijo(ref r, n, 1);
+            expresion(mut r, hace);
             olvida(mut r, antes);
         },
         Forma.Para => {

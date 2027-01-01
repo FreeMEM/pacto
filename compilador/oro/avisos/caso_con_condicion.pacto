@@ -1,0 +1,28 @@
+module avisos.caso_con_condicion level 1
+
+// Un caso con una condición no cubre a los de detrás, pero los de antes sí pueden cubrirlo.
+
+fn h(o: Option[I64]) -> I64 {
+    match o {
+        Some(x) if x > 3 => 1,
+        Some(3) => 2,
+        Some(_) => 3,
+        Some(x) if x < 1 => 4,
+        None => 5,
+        _ if 3 > 2 => 6,
+    }
+}
+
+fn i(n: U8) -> U8 {
+    match n {
+        1..9 if n % 2 == 0 => 1,
+        1 | 3 => 2,
+        3 | 5 if n > 4 => 3,
+        _ => 4,
+    }
+}
+
+fn main(k: Key[Console]) effects { console.print, alloc } {
+    for o in [Some(9), Some(3), Some(0), None] { k.print(f"{h(o)}"); }
+    for n in 0..10 { k.print(f"{i(n)}"); }
+}
