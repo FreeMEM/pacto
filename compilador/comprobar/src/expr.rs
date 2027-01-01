@@ -909,6 +909,8 @@ impl<'a> Comprobador<'a> {
                 "any" | "all" | "count" => vec![Arreglo::nuevo("poner_for", format!("di qué se mira de cada uno: {name}(x > 0 for x in lista)"))],
                 "sum" => vec![Arreglo::nuevo("poner_for", "di qué se suma de cada uno: sum(x for x in lista)")],
                 "first" => vec![Arreglo::nuevo("poner_for", "di cuál se busca: first(x for x in lista if x > 0)")],
+                "max" | "min" if args.len() == 1 => vec![Arreglo::nuevo("poner_for", format!("di de qué: {name}(x for x in lista)"))],
+                "max" | "min" => vec![Arreglo::nuevo("poner_punto", format!("entre dos números, x.{name}(y)"))],
                 _ => vec![],
             };
             self.err_con("E0101", "nombre_no_definido", format!("no existe la función '{name}'"), pos, como);
@@ -1084,7 +1086,19 @@ impl<'a> Comprobador<'a> {
         self.es_lo_que_hay(t);
     }
 
-    /// El tipo de lo que va guardando un `sum(…)` o un `first(…)`.
+    /// Lo que da un `max(v for x in l)` o un `min(…)`: un `Option` del tipo de `v`, que es un número.
+    pub(crate) fn mayor_de(&mut self, cual: &str, v: &Expr) -> T {
+        let mut t = self.expr(v, false, false);
+        if !self.es_num(&t) && !self.pide_param(&t, cual, v.pos) {
+            t = self.base_of(&t);
+            if let Some(x) = t.take_if(|x| !es_numero(&x.name)) {
+                self.err("E0707", "tipos_incompatibles", format!("lo que compara {cual}: se esperaba un número y llega {}", rep(&Some(x))), v.pos);
+            }
+        }
+        Some(ty_args("Option", vec![t]))
+    }
+
+    /// El tipo de lo que va guardando un `sum(…)`, un `first(…)` o un `max(…)`.
     pub(crate) fn es_lo_que_hay(&mut self, t: T) {
         if let Some(s) = self.ctx().scopes.iter_mut().rev().find_map(|s| s.get_mut(HAY)) {
             s.ty = t;

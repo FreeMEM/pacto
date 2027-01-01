@@ -128,6 +128,56 @@ fn guarda(l: ref List[Bulto]) -> U64 effects { alloc } {
     hay.unwrap_or(0) + largo + otro + igual.byte_len()
 }
 
+type Peso {
+    nombre: Text,
+    peso: U64,
+    vale: I32,
+}
+
+fn largo(t: ref Text) -> U64 { t.byte_len() }
+
+fn mas(l: ref List[Peso]) -> U64 { max(c.peso for c in l).unwrap_or(0) }
+
+fn mas_largo(l: ref List[Peso]) -> U64 {
+    let m: U64 = max(largo(ref c.nombre) for c in l).unwrap_or(0);
+    m + 1
+}
+
+fn mas_menos_uno(l: ref List[Peso]) -> U8 { max(c.peso * 2 for i, c in l if i != 1).unwrap_or(0) }
+
+fn uno_mas(l: ref List[Peso]) -> U64 {
+    let mut m: U64 = max(largo(ref c.nombre) + 1 for c in l).unwrap_or(0);
+    m = m + 1;
+    m
+}
+
+// Ninguno de estos cambia: con signo, sin empezar en 0, llamando dos veces, mirando otra cosa, o mirando la propia m.
+fn no_son(l: ref List[Peso]) -> U64 {
+    let mut m1: U32 = 0;
+    for c in l { if c.vale > m1 { m1 = c.vale; } }
+    let mut m2: U64 = 1;
+    for c in l { if c.peso > m2 { m2 = c.peso; } }
+    let mut m3: U64 = 0;
+    for c in l { if largo(ref c.nombre) > m3 { m3 = largo(ref c.nombre); } }
+    let mut m4: U64 = 0;
+    for c in l { if c.peso > m4 { m4 = c.peso + 1; } }
+    let mut m5 = 0;
+    for c in l { if c.peso > m5 { m5 = c.peso; } }
+    let mut m6: U64 = 0;
+    for c in l {
+        let x = c.peso + m6;
+        if x > m6 { m6 = x; }
+    }
+    let mut m7: U64 = 0;
+    for c in l { if c.peso < m7 { m7 = c.peso; } }
+    let mut m8: U64 = 0;
+    for c in l {
+        let x = c.peso;
+        if x > m8 { m8 = x; } else { m8 += 1; }
+    }
+    m1 + m2 + m3 * 10 + m4 + m5 + m6 + m7 + m8
+}
+
 fn main(k: Key[Console]) effects { console.print, alloc } {
     let l: List[U64] = [1, 2, 3, 4, 5];
     let c = [Caja { peso: 3, son: ["a"] }, Caja { peso: 4, son: ["b", "c"] }];
@@ -148,4 +198,6 @@ fn main(k: Key[Console]) effects { console.print, alloc } {
         f"{donde(ref ["a", "b"], ref "b")} {peso(ref b, ref "tres")} {nombre(ref b, 3)} {nombre(ref b, 9)} {cuenta(ref b, 4)} {alguno(ref b)}",
     );
     k.print(guarda(ref b));
+    let p = [Peso { nombre: "uno", peso: 3, vale: 3 }, Peso { nombre: "tres", peso: 40, vale: 7 }];
+    k.print(f"{mas(ref p)} {mas_largo(ref p)} {mas_menos_uno(ref p)} {uno_mas(ref p)} {no_son(ref p)}");
 }

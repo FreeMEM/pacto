@@ -1,7 +1,7 @@
 module propio.mejora level 1
 
 // `pacto mejora`: cambia los bucles que se pueden escribir en una línea por `any`, `all`, `count`, `sum`, `first`,
-// `[… for …]`, `[v; n]` o `l += otra`.
+// `max`, `[… for …]`, `[v; n]` o `l += otra`.
 // Solo está escrita en Pacto.
 //
 // Busca los bucles en el árbol y copia los trozos del fuente tal cual. Quien decide es el compilador: un cambio solo se queda si
@@ -36,7 +36,7 @@ type Fuente {
     /// Los cuerpos de las funciones, y la ficha del tipo que devuelve cada una; 0 si no devuelve nada.
     cuerpos: List[U32],
     dan: List[U64],
-    /// Los `for` sobre un rango de enteros sin signo.
+    /// Los `for` sobre un rango de enteros sin signo, y las asignaciones de uno.
     sin_signo: List[U64],
 }
 
@@ -111,6 +111,8 @@ fn nombra(f: ref Fuente, a: U64, b: U64, n: ref Text) -> Bool {
 }
 
 /// Lo que lleva una sentencia que es una expresión, o ella misma.
+fn es_sin_signo(tipo: ref Text) -> Bool { tipo in ["U8", "U16", "U32", "U64"] }
+
 fn suelta(f: ref Fuente, n: U32) -> U32 { if forma(ref f, n) == Forma.Suelta { hijo(ref f, n, 0) } else { n } }
 
 fn vuelta(f: ref Fuente, sentencia: U32) -> Option[Vuelta] effects { alloc } {
@@ -303,14 +305,77 @@ fn con_let(
 
 /// Lo que vale la variable de `let mut n = …;`, si es lo que va delante del bucle y el bucle no la mira. 0 si no.
 fn empieza(f: ref Fuente, bloque: U32, k: U64, v: ref Vuelta, nombre: ref Text) -> U32 {
+    // Solo se puede nombrar una vez: donde cambia.
+    if nombra(ref f, v.ficha, ficha(ref f, v.dentro), ref nombre) { 0 } else { era(ref f, bloque, k, ref nombre) }
+}
+
+/// Lo que vale la variable de `let mut n = …;`, si es lo que va delante de la sentencia `k`. 0 si no.
+fn era(f: ref Fuente, bloque: U32, k: U64, nombre: ref Text) -> U32 {
     if k == 0 { return 0; }
     let n = hijo(ref f, bloque, k - 1);
     if forma(ref f, n) != Forma.Let or dato(ref f, n) != 1 or palabra(ref f, ficha(ref f, n) + 2) != nombre {
         return 0;
     }
-    // Solo se puede nombrar una vez: donde cambia.
-    if nombra(ref f, v.ficha, ficha(ref f, v.dentro), ref nombre) { return 0; }
     hijo(ref f, n, 2)
+}
+
+/// `let mut m: U64 = 0; for … { if x > m { m = x; } }`, y lo mismo con un `let x = …;` delante del `if`. Solo sin signo: con él, si todos
+/// son negativos se queda en 0. `si`: el `if`; `pone`: su asignación; `antes`: ese `let`, o 0.
+fn mayor(
+    f: ref Fuente,
+    bloque: U32,
+    k: U64,
+    v: ref Vuelta,
+    si: U32,
+    pone: U32,
+    antes: U32,
+) -> Option[Cambio] effects { alloc } {
+    let donde = hijo(ref f, pone, 0);
+    let signo = dato(ref f, pone);
+    let c = hijo(ref f, si, 0);
+    if forma(ref f, donde) != Forma.Variable or palabra(ref f, signo) != "=" or forma(ref f, c) != Forma.Binario {
+        return None;
+    }
+    // `x > m` o `m < x`, con la misma `x` que se guarda.
+    let nombre = palabra(ref f, ficha(ref f, donde));
+    let mira = ficha(ref f, c);
+    let a = ficha(ref f, si) + 1;
+    let b = ficha(ref f, hijo(ref f, si, 1)) - 1;
+    let delante = palabra(ref f, mira) in [">", ">="] and mira + 1 == b and palabra(ref f, b) == nombre;
+    let detras = palabra(ref f, mira) in ["<", "<="] and a + 1 == mira and palabra(ref f, a) == nombre;
+    let fin = cierre(ref f, ficha(ref f, hijo(ref f, si, 1))) - 2;
+    let x = copia(ref f, signo + 1, fin);
+    if not (delante and copia(ref f, a, mira - 1) == x or detras and copia(ref f, mira + 1, b) == x) { return None; }
+    let nace = era(ref f, bloque, k, ref nombre);
+    if forma(ref f, nace) != Forma.Entero
+            or palabra(ref f, ficha(ref f, nace)) != "0"
+            or not f.sin_signo.contains(ficha(ref f, pone)) {
+        return None;
+    }
+    let tipo = ficha(ref f, hijo(ref f, bloque, k - 1)) + 4;
+    if not es_sin_signo(ref palabra(ref f, tipo)) { return None; }
+    let mut desde = signo + 1;
+    let mut hasta = fin;
+    if antes != 0 {
+        if dato(ref f, antes) == 1 or signo + 1 != fin or palabra(ref f, ficha(ref f, antes) + 1) != x { return None; }
+        desde = first(i for i in ficha(ref f, antes)..a if es_signo(ref f, i, "=")).unwrap_or(0) + 1;
+        hasta = a - 3;
+    }
+    // Lo que se calculaba dos veces se calcula una: si llama a algo, podría no dar lo mismo.
+    let llama = antes == 0 and any(es_signo(ref f, i, "(") for i in desde..hasta);
+    // `1 << i` toma el tipo del sitio al que va.
+    if llama or any(es_signo(ref f, i, "<<") for i in desde..hasta) { return None; }
+    if nombra(ref f, v.ficha, a - 1, ref nombre) or nombra(ref f, desde, hasta, ref nombre) { return None; }
+    let que = if v.mira.is_empty() { "" } else { " if " + condicion(ref f, ref v) };
+    con_let(
+        ref f,
+        bloque,
+        k,
+        ref v,
+        [f"max({copia(ref f, desde, hasta)} {cabecera(ref f, ref v)}{que}).unwrap_or(0)"],
+        "",
+        "",
+    )
 }
 
 /// `for … { if c { return true; } } false`, y lo mismo con `Some(v)` y `None`, o con dos valores.
@@ -438,17 +503,49 @@ fn mete(f: ref Fuente, bloque: U32, k: U64, v: ref Vuelta) -> Option[Cambio] eff
     cambio(ref f, v.ficha, v.cierra, [f"{copia(ref f, desde, punto - 1)} += {otra};"])
 }
 
+/// Un bucle que busca el mayor, si la sentencia `k` de un bloque es uno.
+fn el_mayor(f: ref Fuente, bloque: U32, k: U64, v: mut Vuelta) -> Option[Cambio] effects { alloc } {
+    let mut antes: U32 = 0;
+    let mut dentro = v.dentro;
+    let mut si: U32 = 0;
+    if cuantos(ref f, dentro) == 2 {
+        antes = hijo(ref f, dentro, 0);
+        si = suelta(ref f, hijo(ref f, dentro, 1));
+        if forma(ref f, si) != Forma.Si or hijo(ref f, si, 2) != 0 { return None; }
+        dentro = hijo(ref f, si, 1);
+        if cuantos(ref f, dentro) != 1 { return None; }
+    } else {
+        // El `if` de más adentro es el que compara.
+        let c = v.mira.pop()?;
+        let _desde = v.desde.pop();
+        let _hasta = v.hasta.pop();
+        si = first(n for n, x in f.l.arbol.nodos if x.forma == Forma.Si and hijo(ref f, n, 0) == c)?;
+    }
+    let pone = hijo(ref f, dentro, 0);
+    if forma(ref f, pone) == Forma.Asigna { mayor(ref f, bloque, k, ref v, si, pone, antes) } else { None }
+}
+
 /// Lo que se puede hacer con la sentencia `k` de un bloque.
 fn de_una(f: ref Fuente, bloque: U32, k: U64) -> Option[Cambio] effects { alloc } {
-    let v = vuelta(ref f, hijo(ref f, bloque, k))?;
+    let mut v = vuelta(ref f, hijo(ref f, bloque, k))?;
     let hace = cuantos(ref f, v.dentro);
     if hace == 0 or hace > 2 { return None; }
     let n = hijo(ref f, v.dentro, 0);
     let que = forma(ref f, n);
-    if hace == 2 { return if que == Forma.Asigna { marca(ref f, bloque, k, ref v) } else { None }; }
+    if hace == 2 {
+        return match que {
+            Forma.Asigna => marca(ref f, bloque, k, ref v),
+            Forma.Let => el_mayor(ref f, bloque, k, mut v),
+            _ => None,
+        };
+    }
     match que {
         Forma.Retorna => if hijo(ref f, n, 0) == 0 { None } else { devuelve(ref f, bloque, k, ref v) },
-        Forma.Asigna => cuenta(ref f, bloque, k, ref v),
+        Forma.Asigna => if palabra(ref f, dato(ref f, n)) == "=" {
+            el_mayor(ref f, bloque, k, mut v)
+        } else {
+            cuenta(ref f, bloque, k, ref v)
+        },
         Forma.Suelta => if forma(ref f, hijo(ref f, n, 0)) == Forma.Metodo {
             mete(ref f, bloque, k, ref v)
         } else {
@@ -517,15 +614,17 @@ fn mira(
     if t.c.errores.is_empty() { Some(t) } else { None }
 }
 
-/// Los `for` sobre un rango de enteros sin signo, por su ficha: las del fichero de entrada van las primeras. Una función genérica
-/// está una vez por copia, y los de la que no se usa no se saben.
+/// Los `for` sobre un rango de enteros sin signo y las asignaciones de uno, por su ficha: las del fichero de entrada van las primeras.
+/// Una función genérica está una vez por copia, y los de la que no se usa no se saben.
 fn sin_signo(t: ref Tipador) -> List[U64] effects { alloc } {
     let mut da: List[U64] = [];
     let mut no: List[U64] = [];
     for n, x in t.nodos {
-        if x.que != Que.ParaRango { continue; }
-        let tipo = t.nodos[tipador.suyo(ref t, n, 0)].tipo;
-        if nombres.texto(ref t.c.t.nombres, tipos.nombre(ref t.c.t, tipo)).starts_with("U") {
+        if x.que not in [Que.ParaRango, Que.Asigna] { continue; }
+        let mut que = tipador.suyo(ref t, n, if x.que == Que.Asigna { 1 } else { 0 });
+        // Lo que era antes de convertirse.
+        while x.que == Que.Asigna and t.nodos[que].que == Que.Convierte { que = tipador.suyo(ref t, que, 0); }
+        if es_sin_signo(ref nombres.texto(ref t.c.t.nombres, tipos.nombre(ref t.c.t, t.nodos[que].tipo))) {
             da.push(x.ficha);
         } else {
             no.push(x.ficha);

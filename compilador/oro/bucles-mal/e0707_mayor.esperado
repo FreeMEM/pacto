@@ -1,0 +1,95 @@
+--- stdout
+--- stderr
+error[E1402] max no vale para cualquier tipo, y aquí llega T: un parámetro de tipo solo se mueve, se presta y se guarda
+  --> compilador/oro/bucles-mal/e0707_mayor.pacto:7:44 (en a)
+   | fn a[T](l: ref List[T]) -> Option[T] { max(x for x in l) }
+   |                                            ^
+  arreglo: haz esa operación fuera de la función genérica, donde se sabe el tipo
+error[E0707] lo que compara max: se esperaba un número y llega Text
+  --> compilador/oro/bucles-mal/e0707_mayor.pacto:9:47 (en b)
+   | fn b(l: ref List[Text]) -> Option[Text] { max(x for x in l) }
+   |                                               ^
+error[E0707] valor devuelto: se esperaba U64 y llega Option[U64]
+  --> compilador/oro/bucles-mal/e0707_mayor.pacto:11:36 (en c)
+   | fn c(l: ref List[U64]) -> U64 { max(x for x in l if x) }
+   |                                    ^
+error[E0707] la condición de if: se esperaba Bool y llega U64
+  --> compilador/oro/bucles-mal/e0707_mayor.pacto:11:53 (en c)
+   | fn c(l: ref List[U64]) -> U64 { max(x for x in l if x) }
+   |                                                     ^
+error[E0707] valor devuelto: se esperaba Option[Text] y llega Option[U64]
+  --> compilador/oro/bucles-mal/e0707_mayor.pacto:13:45 (en d)
+   | fn d(l: ref List[U64]) -> Option[Text] { max(x for x in l) }
+   |                                             ^
+error[E0101] no existe la función 'max'
+  --> compilador/oro/bucles-mal/e0707_mayor.pacto:16:16 (en e)
+   |     let x = max(l);
+   |                ^
+  arreglo: di de qué: max(x for x in lista)
+error[E0707] lo que compara max: se esperaba un número y llega List[?]
+  --> compilador/oro/bucles-mal/e0707_mayor.pacto:17:17 (en e)
+   |     let y = max([] for _x in l);
+   |                 ^
+error[E0707] lo que compara min: se esperaba un número y llega Option[?]
+  --> compilador/oro/bucles-mal/e0707_mayor.pacto:18:17 (en e)
+   |     let z = min(None for _x in l);
+   |                 ^
+error[E0101] no existe la función 'min'
+  --> compilador/oro/bucles-mal/e0707_mayor.pacto:19:16 (en e)
+   |     let w = min(1, 2);
+   |                ^
+  arreglo: entre dos números, x.min(y)
+error[E0707] lo que compara min: se esperaba un número y llega Key[Console]
+  --> compilador/oro/bucles-mal/e0707_mayor.pacto:20:17 (en e)
+   |     let v = min(k for _x in l);
+   |                 ^
+error[E0707] valor devuelto: se esperaba Bool y llega Option[?]
+  --> compilador/oro/bucles-mal/e0707_mayor.pacto:22:8 (en e)
+   |     max(x > 1 for x in l)
+   |        ^
+error[E0707] lo que compara max: se esperaba un número y llega Bool
+  --> compilador/oro/bucles-mal/e0707_mayor.pacto:22:11 (en e)
+   |     max(x > 1 for x in l)
+   |           ^
+error[E0707] lo que compara max: se esperaba un número y llega Text
+  --> compilador/oro/bucles-mal/e0707_mayor.pacto:26:18 (en f)
+   |     let x = max(c.t for c in l);
+   |                  ^
+error[E0201] una lista con elementos usa el efecto 'alloc', que 'f' no declara
+  --> compilador/oro/bucles-mal/e0707_mayor.pacto:27:28 (en f)
+   |     let mut q: List[U64] = [1];
+   |                            ^
+  arreglo: añade 'alloc' a effects {...} de 'f'
+  arreglo: quita la llamada
+error[E0505] 'q' se está recorriendo con for: no se puede cambiar dentro del bucle
+  --> compilador/oro/bucles-mal/e0707_mayor.pacto:28:18 (en f)
+   |     let w = max(q.pop().unwrap_or(0) for _x in q);
+   |                  ^
+  arreglo: guarda los cambios en otra variable y aplícalos al salir del bucle
+error[E0101] 'nada' no está definido
+  --> compilador/oro/bucles-mal/e0707_mayor.pacto:29:17 (en f)
+   |     let v = max(nada for x in l);
+   |                 ^
+error[E0707] 'u': se esperaba U64 y llega Option[I64]
+  --> compilador/oro/bucles-mal/e0707_mayor.pacto:31:21 (en f)
+   |     let u: U64 = max(3 for _x in l);
+   |                     ^
+error[E0707] lo que compara max: se esperaba un número y llega List[U64]
+  --> compilador/oro/bucles-mal/e0707_mayor.pacto:33:17 (en f)
+   |     let s = max(q for _x in 0..3);
+   |                 ^
+error[E0707] 'r': se esperaba Option[F64] y llega Option[I64]
+  --> compilador/oro/bucles-mal/e0707_mayor.pacto:34:29 (en f)
+   |     let r: Option[F64] = max(3 for _x in l);
+   |                             ^
+error[E0707] 'p': se esperaba Option[I8] y llega Option[F64]
+  --> compilador/oro/bucles-mal/e0707_mayor.pacto:35:28 (en f)
+   |     let p: Option[I8] = max(1.5 for _x in l);
+   |                            ^
+error[E0101] no existe la función 'min'
+  --> compilador/oro/bucles-mal/e0707_mayor.pacto:36:16 (en f)
+   |     let o = min();
+   |                ^
+  arreglo: entre dos números, x.min(y)
+--- código
+1
