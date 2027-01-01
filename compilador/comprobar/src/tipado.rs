@@ -736,6 +736,10 @@ struct Tipador<'p> {
     enums_gen: HashMap<String, &'p Enumeracion>,
     /// Lo que es cada parámetro de tipo en la copia que se está haciendo.
     sub: Sub,
+    /// Los parámetros de esa función, en su orden.
+    params: Vec<String>,
+    /// Cuántas veces ha salido algo mal, también las que no se dicen por estar ya dichas.
+    fallos: usize,
     /// Las copias de registros y enumeraciones: `Par[U64, Text]` → (`Par`, [U64, Text]). Se apuntan al nombrarlas.
     copias: RefCell<BTreeMap<String, (String, Vec<TN>)>>,
     /// Las copias de funciones pedidas, y las que faltan por hacer.
@@ -1127,6 +1131,47 @@ impl<'p> Tipador<'p> {
         n
     }
 
+    /// Las copias que se han pedido, que al tiparse pueden pedir otras.
+    fn copias_pedidas(&mut self) -> Vec<TFuncion> {
+        let mut da = vec![];
+        while let Some((n, f, sub)) = self.pendientes.pop_front() {
+            self.sub = sub;
+            self.params = f.tipos.iter().map(|p| p.0.clone()).collect();
+            let mut tf = self.funcion(f);
+            tf.nombre = n;
+            da.push(tf);
+        }
+        self.sub = Sub::new();
+        self.params.clear();
+        da
+    }
+
+    /// Las genéricas que nadie llama no hacen copias, pero sus errores se dicen igual: se miran con unos tipos cualesquiera, y
+    /// de eso no queda nada en el programa.
+    fn las_que_nadie_llama(&mut self, p: &'p Programa) {
+        let copias = self.copias.borrow().clone();
+        for it in &p.items {
+            let Item::Fn(f) = it else { continue };
+            let suya = format!("{}[", f.nombre);
+            if f.tipos.is_empty() || self.pedidas.iter().any(|n| n.starts_with(&suya)) {
+                continue;
+            }
+            let sol = f.tipos.iter().map(|(p, _)| {
+                let t = if f.tamanos.contains(p) {
+                    TN::Tam(2)
+                } else if f.se_copian.contains(p) {
+                    TN::Int(IntT { con_signo: true, bits: 16 })
+                } else {
+                    TN::Text
+                };
+                (p.clone(), t)
+            }).collect();
+            self.pedir_copia(f, sol, f.pos);
+            self.copias_pedidas();
+        }
+        self.copias = RefCell::new(copias);
+    }
+
     fn sin_fin(&self, n: &str, cuantas: usize) -> bool {
         let mut hondo = 0usize;
         let mut max = 0;
@@ -1248,13 +1293,22 @@ impl<'p> Tipador<'p> {
         if let TN::List(a) = t { suelta(self, a) } else { suelta(self, t) }
     }
 
-    fn e0901(&mut self, pos: Pos, msg: String) {
+    /// En una copia de una genérica, el mensaje dice también qué es cada parámetro del que habla.
+    fn e0901(&mut self, pos: Pos, mut msg: String) {
+        let son: Vec<String> = self.params.iter().filter_map(|p| {
+            let t = self.sub.get(p).filter(|t| !matches!(t, TN::Tam(_)))?.nombre();
+            msg.contains(&t).then(|| format!("{p} es {t}"))
+        }).collect();
+        if !son.is_empty() {
+            msg += &format!(" (aquí, {})", son.join(" y "));
+        }
         let arreglo = Arreglo::nuevo("anotar_tipo", "escribe el tipo: let nombre: Tipo = ...");
         self.mal(Diag::nuevo("E0901", "tipo_sin_resolver", msg, pos).con(vec![arreglo]));
     }
 
     /// Un error, una vez en cada sitio.
     fn mal(&mut self, d: Diag) {
+        self.fallos += 1;
         if self.errores.iter().all(|x| x.pos != d.pos) {
             self.errores.push(d);
         }
@@ -1329,6 +1383,7 @@ impl<'p> Tipador<'p> {
     }
 
     fn expr(&mut self, e: &Expr, esp: Option<&TN>, consume: bool, returning: bool) -> TExpr {
+        let antes = self.fallos;
         let mut t = self.expr_sin(e, esp, consume, returning);
         if consume && matches!(t.k, TK::Campo(..) | TK::Indice(..) | TK::Carga(..)) && !self.es_copia(&t.ty) {
             // El comprobador solo deja pasar un campo que cuelga de algo propio: se mueve.
@@ -1342,7 +1397,12 @@ impl<'p> Tipador<'p> {
             t = TExpr { k, ty, pos: e.pos };
         }
         if t.ty.tiene_desconocido() {
-            self.e0901(e.pos, format!("no sé de qué tipo es esta expresión ({}): anótalo", t.ty.nombre()));
+            // Una vez, donde empieza: si es por algo de dentro, ya se ha dicho; si es una variable, al darle valor.
+            if self.fallos == 0 || self.fallos == antes && !matches!(t.k, TK::Local(..)) {
+                self.e0901(e.pos, format!("no sé de qué tipo es esta expresión ({}): anótalo", t.ty.nombre()));
+            } else {
+                self.fallos += 1;
+            }
         }
         t
     }
@@ -2522,6 +2582,8 @@ pub fn tipar(p: &Programa) -> Result<TPrograma, Vec<Diag>> {
         enums: HashMap::new(),
         enums_gen: HashMap::new(),
         sub: Sub::new(),
+        params: vec![],
+        fallos: 0,
         copias: RefCell::new(BTreeMap::new()),
         pedidas: HashSet::new(),
         pendientes: VecDeque::new(),
@@ -2601,14 +2663,8 @@ pub fn tipar(p: &Programa) -> Result<TPrograma, Vec<Diag>> {
             funciones.push(t.funcion(f));
         }
     }
-    // Las copias de las genéricas, que al tiparse pueden pedir otras.
-    while let Some((n, f, sub)) = t.pendientes.pop_front() {
-        t.sub = sub;
-        let mut tf = t.funcion(f);
-        tf.nombre = n;
-        funciones.push(tf);
-    }
-    t.sub = Sub::new();
+    funciones.extend(t.copias_pedidas());
+    t.las_que_nadie_llama(p);
     if !t.errores.is_empty() {
         return Err(t.errores);
     }
