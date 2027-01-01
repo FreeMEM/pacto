@@ -1,0 +1,269 @@
+dentro let a = [1, 2]; loop { break; } ⇒ E0001 Pacto no tiene 'loop' ▸ un bucle sin final es while true { … }
+dentro let b = l.get(0) else { return; }; ⇒ E0001 se esperaba ';' y hay 'else' ▸ si puede no encajar, di con qué: let Some(x) = … else { … };
+dentro let p = (1, 2); ⇒ E0001 se esperaba ')' y hay ',' ▸ no hay tuplas: haz un type con un campo para cada cosa
+dentro for (a, b) in l { } ⇒ E0001 se esperaba 'una variable' y hay '(' ▸ no hay tuplas: haz un type con un campo para cada cosa
+dentro let (a, b) = l; ⇒ E0001 se esperaba 'un nombre' y hay '(' ▸ no hay tuplas: haz un type con un campo para cada cosa
+dentro let g = |x| x + 1; ⇒ E0001 se esperaba una expresión y hay '|' ▸ no hay funciones sin nombre: usa [f(x) for x in l], sum(…), any(…) o una fn aparte
+dentro g(x = 3); ⇒ E0001 se esperaba ')' y hay '=' ▸ los argumentos van en su orden y sin nombre: f(3)
+dentro let t = l[:1]; ⇒ E0001 se esperaba una expresión y hay ':' ▸ un trozo es l[a..b], l[a..] o l[..b]
+dentro let t = l[1:2]; ⇒ E0001 se esperaba ']' y hay ':' ▸ un trozo es l[a..b], l[a..] o l[..b]
+dentro let t = l[1:]; ⇒ E0001 se esperaba ']' y hay ':' ▸ un trozo es l[a..b], l[a..] o l[..b]
+dentro for a in 0..3, b in 0..3 { } ⇒ E0001 se esperaba '{' y hay ',' ▸ para recorrer dos cosas, un for dentro de otro
+dentro let m = [a * b for a in 0..3 for b in 0..3]; ⇒ E0001 se esperaba ']' y hay 'for' ▸ aquí cabe un solo for: para dos, bucles de los de siempre, uno dentro de otro
+dentro let c = n > 3 ? 1 : 2; ⇒ E0001 se esperaba ';' y hay 1 ▸ es if c { a } else { b }
+dentro n++; ⇒ E0001 se esperaba una expresión y hay '+' ▸ es x += 1;
+dentro n--; ⇒ E0001 se esperaba una expresión y hay ';' ▸ es x -= 1;
+dentro ++n; ⇒ E0001 se esperaba una expresión y hay '+' ▸ es x += 1;
+dentro let x: u8 = 3; ⇒ E0702 tipo desconocido 'u8' ▸ es U8
+dentro let x: i32 = 3; ⇒ E0702 tipo desconocido 'i32' ▸ es I32
+dentro let x: usize = 3; ⇒ E0702 tipo desconocido 'usize' ▸ es U64
+dentro let x: int = 3; ⇒ E0702 tipo desconocido 'int' ▸ es I64
+dentro let x: string = "a"; ⇒ E0702 tipo desconocido 'string' ▸ es Text
+dentro let x: String = "a"; ⇒ E0702 tipo desconocido 'String' ▸ es Text
+dentro let x: str = "a"; ⇒ E0702 tipo desconocido 'str' ▸ es Text
+dentro let x: bool = true; ⇒ E0702 tipo desconocido 'bool' ▸ es Bool
+dentro let x: float = 1.0; ⇒ E0702 tipo desconocido 'float' ▸ es F64, o F32 si basta con menos
+dentro let x: Vec[U8] = []; ⇒ E0702 tipo desconocido 'Vec' ▸ es List[T]
+dentro let x: Vec<U8> = []; ⇒ E0001 se esperaba '=' y hay '<' ▸ los tipos van entre corchetes: List[U8]
+dentro let x: List<U8> = []; ⇒ E0001 se esperaba '=' y hay '<' ▸ los tipos van entre corchetes: List[U8]
+dentro let x: [U8] = []; ⇒ E0001 se esperaba 'un tipo' y hay '[' ▸ una lista es List[U8], y si su largo no cambia, Array[U8, 4]
+dentro let x: [U8; 4] = [0; 4]; ⇒ E0001 se esperaba 'un tipo' y hay '[' ▸ una lista es List[U8], y si su largo no cambia, Array[U8, 4]
+dentro let x: Option<U8> = None; ⇒ E0001 se esperaba '=' y hay '<' ▸ los tipos van entre corchetes: List[U8]
+dentro let x: Int = 3; ⇒ E0702 tipo desconocido 'Int' ▸ es I64
+dentro let x: Float = 3.0; ⇒ E0702 tipo desconocido 'Float' ▸ es F64, o F32 si basta con menos
+dentro let x: Boolean = true; ⇒ E0702 tipo desconocido 'Boolean' ▸ es Bool
+dentro let x: char = 3; ⇒ E0702 tipo desconocido 'char' ▸ es U8
+dentro if n > 3 { } elif n > 2 { } ⇒ E0001 Pacto no tiene 'elif' ▸ es else if
+dentro if n > 3: n = 2; ⇒ E0001 se esperaba '{' y hay ':' ▸ el cuerpo va entre llaves: if c { … }
+dentro let x = null; ⇒ E0101 'null' no está definido ▸ lo que puede faltar es Option[T]: Some(x) si está, None si falta
+dentro let x = nil; ⇒ E0101 'nil' no está definido ▸ lo que puede faltar es Option[T]: Some(x) si está, None si falta
+dentro let x = True; ⇒ E0101 'True' no está definido ▸ es true
+dentro let x = False; ⇒ E0101 'False' no está definido ▸ es false
+dentro let x = self; ⇒ E0101 'self' no está definido ▸ lo que recibe una función lleva su nombre: fn mueve(p: mut Punto), y se llama mueve(mut p)
+dentro print("a"); ⇒ E0101 no existe la función 'print' ▸ para escribir en pantalla, out.print(…), con out: Key[Console] en main
+dentro println("a"); ⇒ E0101 no existe la función 'println' ▸ para escribir en pantalla, out.print(…), con out: Key[Console] en main
+dentro println!("a"); ⇒ E0001 Pacto no tiene macros ▸ quita el '!': para escribir en pantalla, out.print(…); un texto con datos es f"…{x}", y una lista, [1, 2]
+dentro print "a"; ⇒ E0001 Pacto no tiene 'print' ▸ para escribir en pantalla, out.print(…), con out: Key[Console] en main
+dentro console.log("a"); ⇒ E0101 'console' no está definido ▸ para escribir en pantalla, out.print(…), con out: Key[Console] en main ⏐ E0101 no existe el método 'log'
+dentro var x = 3; ⇒ E0001 Pacto no tiene 'var' ▸ una variable es let x = …;, o let mut x = …; si luego cambia
+dentro const x = 3; ⇒ E0001 falta ';' al final de la sentencia ▸ dentro de una función es let x = …; las const van fuera, con las fn
+dentro x := 3; ⇒ E0001 falta ';' al final de la sentencia ▸ una variable nueva es let x = …;
+dentro let x = n as U8; ⇒ E0001 Pacto no tiene 'as' ▸ let y: U8 = x; lo convierte si cabe, y x.wrap_u8() se queda con los bits que caben
+dentro let x = n ** 2; ⇒ E0001 se esperaba una expresión y hay '*' ▸ no hay potencias: escribe x * x
+dentro let x = n // 2 ⇒ E0001 se esperaba ';' y hay '}' ▸ añade ';' al final de la línea de antes
+dentro let x = &l; ⇒ E0001 se esperaba una expresión y hay '&' ▸ se presta con ref, o con mut si va a cambiar: f(ref x), y en la firma x: ref U8
+dentro let x = &mut l; ⇒ E0001 se esperaba una expresión y hay '&' ▸ se presta con ref, o con mut si va a cambiar: f(ref x), y en la firma x: ref U8
+dentro let x = *l; ⇒ E0001 se esperaba una expresión y hay '*' ▸ quítalo: lo prestado se usa tal cual
+dentro let x = Vec::new(); ⇒ E0001 se esperaba ';' y hay ':' ▸ lo de un módulo o de un enum va detrás de un punto: dic.pon, Color.Rojo
+dentro let x = List.new(); ⇒ E0101 'List' no está definido ▸ una lista se escribe [1, 2, 3], y vacía, [] ⏐ E0101 no existe el método 'new'
+dentro let x = new Cosa(); ⇒ E0001 Pacto no tiene 'new' ▸ un registro se escribe con sus campos: Punto { x: 1, y: 2 }
+dentro switch n { } ⇒ E0001 Pacto no tiene 'switch' ▸ elegir entre varios casos es match x { 1 => …, _ => … }
+dentro try { } catch { } ⇒ E0001 Pacto no tiene 'try' ▸ lo que puede fallar devuelve Result[T, Text]: Err(…) para avisar, y ? o match al llamarlo
+dentro throw n; ⇒ E0001 Pacto no tiene 'throw' ▸ lo que puede fallar devuelve Result[T, Text]: Err(…) para avisar, y ? o match al llamarlo
+dentro assert n > 3; ⇒ E0001 Pacto no tiene 'assert' ▸ es if not c { … }, o un contrato en la firma: requires c
+dentro assert(n > 3); ⇒ E0101 no existe la función 'assert' ▸ es if not c { … }, o un contrato en la firma: requires c
+dentro do { } while n > 3; ⇒ E0001 Pacto no tiene 'do' ▸ es while true { …; if not c { break; } }
+dentro while n > 3 do { } ⇒ E0001 Pacto no tiene 'do' ▸ quítalo: el cuerpo va entre llaves
+dentro for i = 0; i < 3; i += 1 { } ⇒ E0001 se esperaba 'in' y hay '=' ▸ es for i in 0..n { … }
+dentro for (i = 0; i < 3; i++) { } ⇒ E0001 se esperaba 'una variable' y hay '(' ▸ es for i in 0..n { … }
+dentro for i in range(3) { } ⇒ E0101 no existe la función 'range' ▸ un rango es a..b: for i in 0..n
+dentro for i in 0...3 { } ⇒ E0001 se esperaba una expresión y hay '.' ▸ son dos puntos, y el final no entra: 0..3 es 0, 1 y 2
+dentro for i in 0..10 step 2 { } ⇒ E0001 Pacto no tiene 'step' ▸ el paso se da a mano: while i < n { …; i += 2; }
+dentro for i in (0..10).step_by(2) { } ⇒ E0001 se esperaba ')' y hay '..' ▸ un rango no se guarda: va en for i in 0..n, en l[a..b] o en x in 0..=9
+dentro match n { 1 -> n, _ -> 2 }; ⇒ E0001 se esperaba '=>' y hay '->' ▸ es =>
+dentro match n { case 1 => n, _ => 2 }; ⇒ E0001 Pacto no tiene 'case' ▸ quítalo: cada caso empieza por su patrón
+dentro match n { 1 => n, else => 2 }; ⇒ E0001 se esperaba 'un patrón' y hay 'else' ▸ los demás casos son _ => …
+dentro match r { Ok(()) => 1, Err(_) => 2 }; ⇒ E0001 se esperaba 'un patrón' y hay '(' ▸ para lo que no lleva nada, Ok(_)
+dentro match o { Some(x) => x, None => panic!("a") }; ⇒ E0001 Pacto no tiene macros ▸ quita el '!': para escribir en pantalla, out.print(…); un texto con datos es f"…{x}", y una lista, [1, 2]
+dentro if let Some(x) := o { } ⇒ E0001 se esperaba '=' y hay ':' ▸ quita los dos puntos
+dentro let x = o.unwrap(); ⇒ E0101 no existe el método 'unwrap' ▸ es o.unwrap_or(v), o let Some(x) = o else { … };
+dentro let x = o!; ⇒ E0001 un '!' detrás no es nada en Pacto ▸ para sacar lo que hay en un Option, o.unwrap_or(v), o let Some(x) = o else { … };
+dentro let x = o!!; ⇒ E0001 un '!' detrás no es nada en Pacto ▸ para sacar lo que hay en un Option, o.unwrap_or(v), o let Some(x) = o else { … };
+dentro let x = o ?? 3; ⇒ E0001 se esperaba ';' y hay 3 ▸ lo que vale si falta es o.unwrap_or(v)
+dentro let x = o?.len(); ⇒ E0705 '?' solo se usa en funciones que devuelven Option o Result ▸ recógelo aquí: let Some(x) = … else { … };, o let Ok(x) si es un Result ⏐ E0707 I64 no tiene el método 'len'
+dentro let x = if n > 3 then 1 else 2; ⇒ E0001 Pacto no tiene 'then' ▸ quítalo: el cuerpo va entre llaves
+dentro let x = n if n > 3 else 2; ⇒ E0001 se esperaba ';' y hay 'if' ▸ va delante: if c { a } else { b }
+dentro let x = n <> 3; ⇒ E0001 se esperaba una expresión y hay '>' ▸ distinto es !=
+dentro let x = n === 3; ⇒ E0001 se esperaba una expresión y hay '=' ▸ sobra un '='
+dentro let x = 0b101; ⇒ E0001 se esperaba ';' y hay 'b101' ▸ los enteros van en decimal o con 0x: 0xFF
+dentro let x = 0o17; ⇒ E0001 se esperaba ';' y hay 'o17' ▸ los enteros van en decimal o con 0x: 0xFF
+dentro let x = 1e6; ⇒ E0001 se esperaba ';' y hay 'e6' ▸ lleva un punto: 1.0e6
+dentro let x = 3u8; ⇒ E0001 se esperaba ';' y hay 'u8' ▸ el tipo se dice al guardarlo: let x: U8 = 3;
+dentro let x = 3.5f32; ⇒ E0001 se esperaba ';' y hay 'f32' ▸ el tipo se dice al guardarlo: let x: U8 = 3;
+dentro let x = .5; ⇒ E0001 se esperaba una expresión y hay '.' ▸ lleva un cero delante: 0.5
+dentro let x = 5.; ⇒ E0001 se esperaba 'un campo o un método' y hay ';' ▸ lleva una cifra detrás del punto: 5.0
+dentro let x = {"a": 1}; ⇒ E0001 falta ';' al final de la sentencia ▸ no hay diccionarios escritos: use bibliotecas.dic, let mut d: dic.Dic[Text, I64] = dic.nuevo();, y dic.pon(mut d, "a", 1)
+dentro let x = "a" + 3; ⇒ E0707 solo se suma Text con Text; usa .to_text() para convertir ▸ añade .to_text() al número
+dentro let x = $"a{n}"; ⇒ E0001 carácter inesperado '$' ▸ un texto con datos dentro es f"hola {nombre}"
+dentro let x = `a${n}`; ⇒ E0001 carácter inesperado '`' ▸ un texto con datos dentro es f"hola {nombre}"
+dentro let x = """a"""; ⇒ E0001 se esperaba ';' y hay 'a' ▸ un texto va en una sola línea, con \n donde salta, y dos se juntan con +
+dentro let x = 'hola'; ⇒ E0001 una región se escribe con un apóstrofo y un nombre: 'a ▸ si es un texto, va entre comillas: "…"
+dentro /* hola */ let x = 3; ⇒ E0001 se esperaba una expresión y hay '/' ▸ los comentarios empiezan por // y acaban con la línea
+dentro # hola ⇒ E0001 carácter inesperado '#' ▸ un comentario empieza por //, y no hay atributos ni #include
+dentro let x = lambda y: y; ⇒ E0001 Pacto no tiene 'lambda' ▸ no hay funciones sin nombre: usa [f(x) for x in l], sum(…), any(…) o una fn aparte
+dentro let x = fn(y: U8) -> U8 { y }; ⇒ E0001 se esperaba una expresión y hay 'fn' ▸ cada fn va fuera de las demás, y no hay funciones sin nombre; si esta ya está fuera, más arriba falta una '}'
+dentro fn g(y: U8) -> U8 { y } ⇒ E0001 se esperaba una expresión y hay 'fn' ▸ cada fn va fuera de las demás, y no hay funciones sin nombre; si esta ya está fuera, más arriba falta una '}'
+dentro return n ⇒ E0001 se esperaba ';' y hay '}' ▸ añade ';' al final de la línea de antes
+dentro let x = n ⇒ E0001 se esperaba ';' y hay '}' ▸ añade ';' al final de la línea de antes
+dentro let n2: U8; ⇒ E0001 se esperaba '=' y hay ';' ▸ una variable nace con su valor: let x: U8 = 0;
+dentro let mut z: List[U8]; ⇒ E0001 se esperaba '=' y hay ';' ▸ una variable nace con su valor: let x: U8 = 0;
+dentro n = 3 if n > 2; ⇒ E0001 se esperaba ';' y hay 'if' ▸ va delante: if c { … }
+dentro unless n > 3 { } ⇒ E0001 Pacto no tiene 'unless' ▸ es if not …
+dentro until n > 3 { } ⇒ E0001 Pacto no tiene 'until' ▸ es while not …
+dentro with n { } ⇒ E0001 falta ';' al final de la sentencia ▸ añade ';'
+dentro goto fin; ⇒ E0001 falta ';' al final de la sentencia ▸ añade ';'
+dentro pass; ⇒ E0101 'pass' no está definido ▸ un bloque sin nada es {}
+dentro await n; ⇒ E0001 Pacto no tiene 'await' ▸ no hay async: para repartir un trabajo entre núcleos, par for
+dentro yield n; ⇒ E0001 falta ';' al final de la sentencia ▸ añade ';'
+dentro defer n; ⇒ E0001 falta ';' al final de la sentencia ▸ añade ';'
+dentro let x = n.to_string(); ⇒ E0101 no existe el método 'to_string' ▸ es x.to_text(), o f"{x}"
+dentro let x = str(n); ⇒ E0101 no existe la función 'str' ▸ es x.to_text(), o f"{x}"
+dentro let x = len(l); ⇒ E0101 no existe la función 'len' ▸ es x.len()
+dentro let x = int("3"); ⇒ E0101 no existe la función 'int' ▸ de un texto, t.parse_int(), que da un Option[I64]; de un número con decimales, x.to_i64()
+dentro let x = U8(3); ⇒ E0101 no existe la función 'U8' ▸ let y: U8 = x; lo convierte si cabe, y x.wrap_u8() se queda con los bits que caben
+dentro let x = Text(3); ⇒ E0101 no existe la función 'Text' ▸ es x.to_text(), o f"{x}"
+dentro let x = min(n, 3); ⇒ E0101 no existe la función 'min' ▸ entre dos números, x.min(y)
+dentro let x = abs(n); ⇒ E0101 no existe la función 'abs' ▸ es un método: x.abs(), x.sqrt()
+dentro exit(1); ⇒ E0101 no existe la función 'exit' ▸ el código con el que acaba lo da main: fn main(…) -> U8
+dentro panic("a"); ⇒ E0101 no existe la función 'panic' ▸ si no puede pasar, requires c en la firma; si puede, devuelve Err(…)
+dentro todo!(); ⇒ E0001 Pacto no tiene macros ▸ quita el '!': para escribir en pantalla, out.print(…); un texto con datos es f"…{x}", y una lista, [1, 2]
+dentro let x = i64.max; ⇒ E0101 'i64' no está definido ▸ de un tipo no sale nada: para convertir, let y: U8 = x;, y el mayor se escribe, 255
+dentro let x = I64.MAX; ⇒ E0101 'I64' no está definido ▸ de un tipo no sale nada: para convertir, let y: U8 = x;, y el mayor se escribe, 255
+dentro let x = U8.max; ⇒ E0101 'U8' no está definido ▸ de un tipo no sale nada: para convertir, let y: U8 = x;, y el mayor se escribe, 255
+dentro let x = Math.floor(2.5); ⇒ E0101 'Math' no está definido ▸ son métodos del número: x.sqrt(), x.abs(), x.min(y) ⏐ E0101 no existe el método 'floor'
+dentro let x = l is None; ⇒ E0001 Pacto no tiene 'is' ▸ si falta o no lo dicen o.is_none() y o.is_some(); lo demás, == o match
+dentro let x = o == null; ⇒ E0101 'null' no está definido ▸ lo que puede faltar es Option[T]: Some(x) si está, None si falta
+dentro let x = o is some; ⇒ E0001 Pacto no tiene 'is' ▸ si falta o no lo dicen o.is_none() y o.is_some(); lo demás, == o match
+dentro let x = !o; ⇒ E0004 Pacto escribe 'not' en lugar de '!' ▸ cambia '!' por 'not'
+dentro let x = 1..3; ⇒ E0001 se esperaba ';' y hay '..' ▸ un rango no se guarda: va en for i in 0..n, en l[a..b] o en x in 0..=9
+dentro l.push(1).push(2); ⇒ E0707 () no tiene el método 'push' ▸ lo de antes no da nada: ponlo en otra línea
+dentro let x = l + 1; ⇒ E0707 una lista solo se suma con otra lista ▸ para añadir un elemento: lista.push(x);
+dentro l += 1; ⇒ E0707 una lista solo se suma con otra lista ▸ para añadir un elemento: lista.push(x);
+dentro l.iter(); ⇒ E0101 no existe el método 'iter' ▸ quítalo: una lista se recorre tal cual, for x in l
+dentro l.map(3); ⇒ E0101 no existe el método 'map' ▸ es [f(x) for x in l]
+dentro l.length(); ⇒ E0101 no existe el método 'length' ▸ es x.len()
+dentro l.size(); ⇒ E0101 no existe el método 'size' ▸ es x.len()
+dentro l.append(3); ⇒ E0101 no existe el método 'append' ▸ es l.push(x), y para juntar dos, l += otra
+dentro l.extend(l); ⇒ E0101 no existe el método 'extend' ▸ es l += otra
+dentro l.last(); ⇒ E0101 no existe el método 'last' ▸ es l[-1]
+dentro l.clear(); ⇒ E0101 no existe el método 'clear' ▸ es l = []
+dentro l.find(3); ⇒ E0101 no existe el método 'find' ▸ es first(i for i, x in l if x == y), que da un Option
+dentro l.sort(); ⇒ E0101 no existe el método 'sort' ▸ use bibliotecas.ordena, y ordena.lista(mut l), u ordena.por(mut l, claves) para ordenar por otra cosa
+dentro l.zip(l); ⇒ E0101 no existe el método 'zip' ▸ recorre una con su cuenta y mira la otra: for i, x in a { … b[i] … }
+dentro l.sum(); ⇒ E0101 no existe el método 'sum' ▸ es sum(x for x in l)
+dentro l.max(3); ⇒ E0707 List[I64] no tiene el método 'max' ▸ es max(x for x in l), que da un Option, y lo mismo con min
+dentro "a".chars(); ⇒ E0101 no existe el método 'chars' ▸ t.bytes() da sus bytes, y b'a' es el de una letra
+dentro "a".replace("a", "b"); ⇒ E0101 no existe el método 'replace' ▸ es t.split(a).join(b)
+dentro "a".length(); ⇒ E0101 no existe el método 'length' ▸ es x.len()
+dentro "a".push("b"); ⇒ E0707 Text no tiene el método 'push' ▸ un texto no se cambia por dentro: haz otro con +, o mira t.bytes()
+dentro "a".find("b"); ⇒ E0101 no existe el método 'find' ▸ si está lo dice t.contains(x), y t.split(x) lo parte
+dentro "a".to_string(); ⇒ E0101 no existe el método 'to_string' ▸ es x.to_text(), o f"{x}"
+dentro "a".bytes().iter(); ⇒ E0101 no existe el método 'iter' ▸ quítalo: una lista se recorre tal cual, for x in l
+dentro n.to_string(); ⇒ E0101 no existe el método 'to_string' ▸ es x.to_text(), o f"{x}"
+dentro n.clone(); ⇒ E0101 no existe el método 'clone' ▸ es x.copy()
+dentro n.pow(2); ⇒ E0101 no existe el método 'pow' ▸ no hay potencias: escribe x * x
+dentro n.floor(); ⇒ E0101 no existe el método 'floor' ▸ x.to_i64() le quita los decimales, y el más cercano de un positivo es (x + 0.5).to_i64()
+dentro n.unwrap(); ⇒ E0101 no existe el método 'unwrap' ▸ quítalo: un número está siempre
+dentro n.is_some(); ⇒ E0707 I64 no tiene el método 'is_some' ▸ quítalo: un número está siempre
+dentro n.is_digit(); ⇒ E0101 no existe el método 'is_digit' ▸ es b in b'0'..=b'9', b in b'a'..=b'z' o b in [b' ', b'\t']
+dentro o.expect("a"); ⇒ E0101 no existe el método 'expect' ▸ es o.unwrap_or(v), o let Some(x) = o else { … };
+dentro o.ok_or("a"); ⇒ E0101 no existe el método 'ok_or' ▸ es let Some(x) = o else { return Err(…); };
+dentro o.len(); ⇒ E0707 Option[I64] no tiene el método 'len' ▸ está dentro de un Option: if let Some(x) = o { … }
+dentro o.map(3); ⇒ E0101 no existe el método 'map' ▸ está dentro de un Option: if let Some(x) = o { … }
+dentro r.unwrap(); ⇒ E0101 no existe el método 'unwrap' ▸ es let Ok(x) = r else { … };, o r?
+dentro r.foo(); ⇒ E0101 no existe el método 'foo' ▸ está dentro de un Result: if let Ok(x) = r { … }, o r?
+dentro let x = zip(l, l); ⇒ E0101 no existe la función 'zip' ▸ recorre una con su cuenta y mira la otra: for i, x in a { … b[i] … }
+dentro let x = sorted(l); ⇒ E0101 no existe la función 'sorted' ▸ use bibliotecas.ordena, y ordena.lista(mut l), u ordena.por(mut l, claves) para ordenar por otra cosa
+dentro let x = pow(n, 2); ⇒ E0101 no existe la función 'pow' ▸ no hay potencias: escribe x * x
+dentro let x = input(); ⇒ E0101 no existe la función 'input' ▸ con una llave en main, tec: Key[Console], tec.read_line() da un Option[Text]
+dentro let x = Text.from_bytes(l); ⇒ E0101 'Text' no está definido ▸ un texto vacío es "", y de una List[U8] sale con l.utf8() ⏐ E0101 no existe el método 'from_bytes'
+dentro let x: HashMap[Text, U8] = []; ⇒ E0702 tipo desconocido 'HashMap' ▸ use bibliotecas.dic, let mut d: dic.Dic[Text, I64] = dic.nuevo();, dic.pon(mut d, "a", 1), y dic.da(ref d, ref "a"), que da un Option
+dentro let x: void = 3; ⇒ E0702 tipo desconocido 'void' ▸ lo que no da nada no lleva ->: fn f(x: U8) { … }
+dentro let x: f64 = 1.5; ⇒ E0702 tipo desconocido 'f64' ▸ es F64
+dentro let x = l.get(0)?; ⇒ E0705 '?' solo se usa en funciones que devuelven Option o Result ▸ recógelo aquí: let Some(x) = … else { … };, o let Ok(x) si es un Result
+dentro n = 3 ⇒ E0001 se esperaba ';' y hay '}' ▸ añade ';' al final de la línea de antes
+dentro val); ⇒ E0001 falta ';' al final de la sentencia ▸ añade ';'
+dentro print f"a"; ⇒ E0001 Pacto no tiene 'print' ▸ para escribir en pantalla, out.print(…), con out: Key[Console] en main
+dentro let x = vec![1, 2]; ⇒ E0001 Pacto no tiene macros ▸ quita el '!': para escribir en pantalla, out.print(…); un texto con datos es f"…{x}", y una lista, [1, 2]
+dentro let x = o.unwrap()!; ⇒ E0001 un '!' detrás no es nada en Pacto ▸ para sacar lo que hay en un Option, o.unwrap_or(v), o let Some(x) = o else { … };
+dentro let x = f"{o!}"; ⇒ E0001 un '!' detrás no es nada en Pacto ▸ para sacar lo que hay en un Option, o.unwrap_or(v), o let Some(x) = o else { … };
+dentro let x = f"{o!r}"; ⇒ E0001 un '!' detrás no es nada en Pacto ▸ para sacar lo que hay en un Option, o.unwrap_or(v), o let Some(x) = o else { … };
+dentro let x = “a”; ⇒ E0001 carácter inesperado '“' ▸ las comillas de un texto son las rectas: "…"
+dentro let x = n@3; ⇒ E0001 carácter inesperado '@' ▸ quítalo: no hay decoradores ni atributos
+dentro let x = (0..3); ⇒ E0001 se esperaba ')' y hay '..' ▸ un rango no se guarda: va en for i in 0..n, en l[a..b] o en x in 0..=9
+dentro let x = a ! b; ⇒ E0004 Pacto escribe 'not' en lugar de '!' ▸ cambia '!' por 'not'
+dentro let x = n⏎    if n > 3 { } ⇒ E0001 se esperaba ';' y hay 'if' ▸ añade ';' al final de la línea de antes
+dentro let x = o⏎    else { return; }; ⇒ E0001 se esperaba ';' y hay 'else' ▸ si puede no encajar, di con qué: let Some(x) = … else { … };
+dentro let x = n⏎    for i in 0..3 { } ⇒ E0001 se esperaba ';' y hay 'for' ▸ añade ';' al final de la línea de antes
+dentro let x: HashMap[Text, U8] = {}; ⇒ E0702 tipo desconocido 'HashMap' ▸ use bibliotecas.dic, let mut d: dic.Dic[Text, I64] = dic.nuevo();, dic.pon(mut d, "a", 1), y dic.da(ref d, ref "a"), que da un Option
+dentro let x = Text.from_utf8(l); ⇒ E0101 'Text' no está definido ▸ un texto vacío es "", y de una List[U8] sale con l.utf8() ⏐ E0101 no existe el método 'from_utf8'
+fuera struct P { x: U8 } ⇒ E0001 Pacto no tiene 'struct' ▸ es type Nombre { campo: Tipo }
+fuera class P { } ⇒ E0001 Pacto no tiene 'class' ▸ es type Nombre { campo: Tipo }
+fuera enum E { A(U8), B } ⇒ E0001 se esperaba ':' y hay ')' ▸ cada dato lleva su nombre: A(valor: U8)
+fuera enum E { A = 1, B = 2 } ⇒ E0001 se esperaba '}' y hay '=' ▸ un caso no lleva número: si hace falta, que lo dé una fn con un match
+fuera enum E { A { x: U8 }, B } ⇒ E0001 se esperaba '}' y hay '{' ▸ los datos de un caso van entre paréntesis: A(x: U8)
+fuera enum E { A; B; } ⇒ E0001 se esperaba '}' y hay ';' ▸ se separan con comas
+fuera type P = { x: U8 } ⇒ E0001 se esperaba 'un tipo' y hay '{' ▸ quita el '=': type P { … }
+fuera type P { x: U8; y: U8; } ⇒ E0001 se esperaba '}' y hay ';' ▸ se separan con comas
+fuera type P { x U8 } ⇒ E0001 se esperaba ':' y hay 'U8' ▸ entre el campo y su tipo van dos puntos: x: U8
+fuera type P { pub x: U8 } ⇒ E0001 se esperaba 'un campo' y hay 'pub' ▸ quítalo: los campos no lo llevan
+fuera interface I { } ⇒ E0001 Pacto no tiene 'interface' ▸ es type Nombre { campo: Tipo }
+fuera def f(x) { } ⇒ E0001 Pacto no tiene 'def' ▸ es fn
+fuera func f(x: U8) { } ⇒ E0001 Pacto no tiene 'func' ▸ es fn
+fuera function f(x) { } ⇒ E0001 Pacto no tiene 'function' ▸ es fn
+fuera fn f(x) { } ⇒ E0001 se esperaba ':' y hay ')' ▸ cada parámetro dice su tipo: x: U8
+fuera fn f(U8 x) { } ⇒ E0001 se esperaba ':' y hay 'x' ▸ el nombre va delante: x: U8
+fuera fn f(x: U8): U8 { x } ⇒ E0001 se esperaba '{' y hay ':' ▸ lo que devuelve va detrás de ->: fn f() -> U8
+fuera fn f(x: U8) => U8 { x } ⇒ E0001 se esperaba '{' y hay '=>' ▸ lo que devuelve va detrás de ->: fn f() -> U8
+fuera fn f(x: &U8) { } ⇒ E0001 se esperaba 'un tipo' y hay '&' ▸ se presta con ref, o con mut si va a cambiar: f(ref x), y en la firma x: ref U8
+fuera fn f(x: &mut U8) { } ⇒ E0001 se esperaba 'un tipo' y hay '&' ▸ se presta con ref, o con mut si va a cambiar: f(ref x), y en la firma x: ref U8
+fuera fn f(mut x: U8) { } ⇒ E0001 se esperaba 'un parámetro' y hay 'mut' ▸ va delante del tipo: x: mut U8
+fuera fn f(ref x: U8) { } ⇒ E0001 se esperaba 'un parámetro' y hay 'ref' ▸ va delante del tipo: x: ref U8
+fuera fn f(x: U8 = 3) { } ⇒ E0001 se esperaba ')' y hay '=' ▸ un parámetro no lleva un valor por si falta: pásalo siempre, o haz otra fn
+fuera fn f<T>(x: T) { } ⇒ E0001 se esperaba '(' y hay '<' ▸ los tipos van entre corchetes: fn f[T](x: T)
+fuera fn f[T](x: T) where T: Num { } ⇒ E0001 se esperaba '{' y hay 'where' ▸ lo que tiene que cumplir un tipo va con él: fn f[T: Num](x: T)
+fuera fn f(x: U8) throws { } ⇒ E0001 Pacto no tiene 'throws' ▸ lo que puede fallar devuelve Result[T, Text]
+fuera async fn f() { } ⇒ E0001 Pacto no tiene 'async' ▸ para repartir un trabajo entre núcleos, par for
+fuera public fn f() { } ⇒ E0001 Pacto no tiene 'public' ▸ es pub
+fuera export fn f() { } ⇒ E0001 Pacto no tiene 'export' ▸ es pub
+fuera private fn f() { } ⇒ E0001 Pacto no tiene 'private' ▸ quítalo: lo que no lleva pub solo se ve en su módulo
+fuera static X: U8 = 3; ⇒ E0001 Pacto no tiene 'static' ▸ lo que vale en todo el programa es const NOMBRE: Tipo = …;
+fuera const x: U8 = 3; ⇒ E0001 el nombre de una constante va en mayúsculas, y 'x' no ▸ llámala X
+fuera let X = 3; ⇒ E0001 se esperaba fn, type, enum o const y hay 'let' ▸ lo que vale en todo el programa es const NOMBRE: Tipo = …;
+fuera var X = 3; ⇒ E0001 Pacto no tiene 'var' ▸ lo que vale en todo el programa es const NOMBRE: Tipo = …;
+fuera import dic ⇒ E0001 Pacto no tiene 'import' ▸ es use carpeta.modulo, sin ';'
+fuera import bibliotecas.dic; ⇒ E0001 Pacto no tiene 'import' ▸ es use carpeta.modulo, sin ';'
+fuera use bibliotecas::dic; ⇒ E0001 se esperaba fn, type, enum o const y hay ':' ▸ lo de un módulo o de un enum va detrás de un punto: dic.pon, Color.Rojo
+fuera use bibliotecas.dic; ⇒ E0001 se esperaba fn, type, enum o const y hay ';' ▸ quítalo: use no lleva ';'
+fuera from dic import mete ⇒ E0001 Pacto no tiene 'from' ▸ es use carpeta.modulo, sin ';'
+fuera #include <a.h> ⇒ E0001 carácter inesperado '#' ▸ un comentario empieza por //, y no hay atributos ni #include
+fuera #[derive(Copy)] ⇒ E0001 carácter inesperado '#' ▸ un comentario empieza por //, y no hay atributos ni #include
+fuera @test ⇒ E0001 carácter inesperado '@' ▸ quítalo: no hay decoradores ni atributos
+fuera fn f() -> void { } ⇒ E0702 tipo desconocido 'void' ▸ lo que no da nada no lleva ->: fn f(x: U8) { … }
+fuera fn f() -> None { } ⇒ E0702 tipo desconocido 'None' ▸ lo que no da nada no lleva ->: fn f(x: U8) { … }
+fuera fn f() -> (U8, U8) { } ⇒ E0001 se esperaba ')' y hay 'U8' ▸ no hay tuplas: haz un type con un campo para cada cosa
+fuera fn f() -> Result<U8, Text> { Ok(3) } ⇒ E0001 se esperaba '{' y hay '<' ▸ los tipos van entre corchetes: List[U8]
+fuera fn f() -> U8 | None { } ⇒ E0001 se esperaba '{' y hay '|' ▸ lo que puede faltar es Option[T]
+fuera fn f() -> U8? { } ⇒ E0001 se esperaba '{' y hay '?' ▸ lo que puede faltar es Option[T]
+fuera fn f() -> [U8] { [] } ⇒ E0001 se esperaba 'un tipo' y hay '[' ▸ una lista es List[U8], y si su largo no cambia, Array[U8, 4]
+fuera fn f() effects alloc { } ⇒ E0001 se esperaba '{' y hay 'alloc' ▸ van entre llaves: effects { alloc }
+fuera fn f() { } effects { alloc } ⇒ E0001 se esperaba fn, type, enum o const y hay 'effects' ▸ va en la firma, antes del cuerpo: fn f() effects { alloc } { … }
+fuera typedef U8 N; ⇒ E0001 Pacto no tiene 'typedef' ▸ un tipo no tiene otro nombre; con una condición, es type Nota = U8 where value <= 10
+fuera namespace a { } ⇒ E0001 Pacto no tiene 'namespace' ▸ cada fichero es un módulo, y su nombre va arriba del todo: module carpeta.nombre level 1
+fuera mod a { } ⇒ E0001 Pacto no tiene 'mod' ▸ cada fichero es un módulo, y su nombre va arriba del todo: module carpeta.nombre level 1
+fuera macro_rules! a { } ⇒ E0001 un '!' detrás no es nada en Pacto ▸ para sacar lo que hay en un Option, o.unwrap_or(v), o let Some(x) = o else { … };
+fuera union U { } ⇒ E0001 Pacto no tiene 'union' ▸ es enum Nombre { Uno(x: U8), Otro }
+fuera fn f(r: Key[Files]) { } ⇒ E0702 Key necesita un tipo de llave: Clock, Console, FsRead, FsWrite, Listen, Run ▸ para leer ficheros, Key[FsRead]; para escribirlos, Key[FsWrite]
+fuera fn f(x: i32) -> Vec[i32] effects { alloc } { [x] } ⇒ E0702 tipo desconocido 'Vec' ▸ es List[T] ⏐ E0702 tipo desconocido 'i32' ▸ es I32 ⏐ E0702 tipo desconocido 'i32' ▸ es I32
+fuera fn f(a: U8 b: U8) { } ⇒ E0001 se esperaba ')' y hay 'b' ▸ entre uno y otro va una ','
+fuera fn f(a: U8, U8 b) { } ⇒ E0001 se esperaba ':' y hay 'b' ▸ el nombre va delante: x: U8
+fuera fn f() {⏎    if true {⏎}⏎⏎fn g() { } ⇒ E0001 se esperaba una expresión y hay 'fn' ▸ cada fn va fuera de las demás, y no hay funciones sin nombre; si esta ya está fuera, más arriba falta una '}'
+fuera type Gato { vidas: I64, nombre: Text }⏎⏎fn f() effects { alloc } { let g = Gato(1, "a"); } ⇒ E0101 no existe la función 'Gato' ▸ un registro se escribe con sus campos: Gato { vidas: …, nombre: … }
+fuera type Nada { }⏎⏎fn f() { let g = Nada(); } ⇒ E0101 no existe la función 'Nada' ▸ un registro se escribe con sus campos: Nada {}
+fuera type Gato { vidas: I64 }⏎⏎fn f(g: Gato) { g.maulla(); g.copy(); } ⇒ E0101 no existe el método 'maulla' ▸ un type no lleva métodos: llama a la función, f(ref x), o f(mut x) si lo cambia
+fuera fn f(l: ref List[I64]) -> Result[I64, Text] { Ok(l.get(0)?) } ⇒ E0705 '?' sobre Option dentro de una función que devuelve Result ▸ let Some(x) = … else { return Err(…); };
+fuera fn f(r: Result[I64, Text]) -> Option[I64] { Some(r?) } ⇒ E0705 '?' sobre Result dentro de una función que devuelve Option ▸ let Ok(x) = … else { return None; };
+fuera fn f(out: Key[Console]) effects { console.print } { out.println("a"); } ⇒ E0101 una llave Console no tiene el método 'println' ▸ es out.print(x), que ya salta de línea
+fuera fn f(x: i32, l: Vec[i32]) -> i32 { let y: i32 = x + 1; y * l[0] } ⇒ E0702 tipo desconocido 'i32' ▸ es I32 ⏐ E0702 tipo desconocido 'i32' ▸ es I32 ⏐ E0702 tipo desconocido 'Vec' ▸ es List[T] ⏐ E0702 tipo desconocido 'i32' ▸ es I32 ⏐ E0702 tipo desconocido 'i32' ▸ es I32
+fuera fn f(t: ref Text, k: I64) effects { alloc } { let x: U8 = t; t.iter(); } ⇒ E0502 't' es un préstamo (ref): no se puede entregar; pásalo como 'ref t' ▸ usa 'ref t' ⏐ E0707 'x': se esperaba U8 y llega Text ⏐ E0101 no existe el método 'iter'
+fuera fn f(e: IoError) { e.message(); } ⇒ E0101 no existe el método 'message' ▸ un type no lleva métodos: llama a la función, f(ref x), o f(mut x) si lo cambia

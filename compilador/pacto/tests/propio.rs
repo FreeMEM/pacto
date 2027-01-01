@@ -246,7 +246,8 @@ fn cuantos_estropeados() -> usize {
 
 #[test]
 fn el_analizador_da_el_mismo_arbol() {
-    let sueltos = raros();
+    let mut sueltos = raros();
+    sueltos.extend(arbol::costumbres().into_iter().map(|c| c.0));
     let mal: Vec<String> = pasa("arbol", &sueltos).iter().filter_map(|(ruta, fuente, suya)| {
         let suya: Vec<String> = suya.lines().map(numero_por_su_valor).collect();
         distinta(ruta, fuente, &suya, &arbol::arbol(fuente))
@@ -609,6 +610,7 @@ fn con_modulos() -> (Vec<String>, Vec<String>) {
 fn el_comprobador_ve_los_mismos_errores() {
     let mut sueltos: Vec<String> = include_str!("arbol/declaraciones.txt").lines().chain(include_str!("arbol/firmas.txt").lines())
         .chain(include_str!("arbol/expresiones.txt").lines()).chain(include_str!("arbol/propiedad.txt").lines()).chain(include_str!("arbol/casos.txt").lines()).chain(include_str!("arbol/orden.txt").lines()).map(|l| format!("module m\n{}\n", l.replace('⏎', "\n"))).collect();
+    sueltos.extend(arbol::costumbres().into_iter().map(|c| c.0));
     let (hechos, rotos) = con_modulos();
     sueltos.extend(hechos);
     let hechos = sueltos.len();
@@ -625,6 +627,22 @@ fn el_comprobador_ve_los_mismos_errores() {
     // Que cada programa hecho a mano diga algo, menos los que están bien a propósito.
     let mudos = salen[todos..todos + hechos].iter().filter(|(_, _, suya)| suya.trim().is_empty()).count();
     assert!(mudos <= 1, "{mudos} no dicen nada");
+}
+
+/// A quien escribe como en otro lenguaje se le dice cómo es en Pacto.
+#[test]
+fn los_errores_dicen_como_es_en_pacto() {
+    let mal: Vec<String> = arbol::costumbres().iter().filter_map(|(fuente, dice)| {
+        let errores = match pacto_sintaxis::analizar(fuente) {
+            Ok(p) => pacto_comprobar::comprobar(&p, "").0,
+            Err(e) => vec![e],
+        };
+        let sale = errores.iter().map(|e| {
+            e.arreglos.iter().fold(format!("{} {}", e.codigo, e.mensaje), |da, a| format!("{da} ▸ {}", a.descripcion))
+        }).collect::<Vec<_>>().join(" ⏐ ");
+        (sale != *dice).then(|| format!("{fuente}  tenía que decir: {dice}\n  y dice:           {sale}"))
+    }).collect();
+    assert!(mal.is_empty(), "{} distintos:\n{}", mal.len(), mal.join("\n"));
 }
 
 /// Lo que tiene que escribir `propio/tipado.pacto` de un programa: su árbol con tipos o, si no se pueden saber, el error.
@@ -789,6 +807,7 @@ fn check_cuenta_lo_mismo() {
         sueltos.push(format!("module m\nfn f() {{ x }} // {raro}"));
         sueltos.push(format!("module m\nfn f() {{ {raro} }}\n"));
     }
+    sueltos.extend(arbol::costumbres().into_iter().map(|c| c.0));
     sueltos.extend(raros());
     let mal: Vec<String> = pasa("informes", &sueltos).iter().filter_map(|(ruta, fuente, suya)| {
         distinta(ruta, fuente, &suya.trim_end().split('\n').map(String::from).collect::<Vec<_>>(), &informes(ruta, fuente))

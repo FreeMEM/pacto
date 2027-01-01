@@ -6,6 +6,7 @@ module propio.comprobador level 1
 use propio.analizador
 use propio.analizador.{Forma}
 use propio.base.{
+    Dicho,
     Comprobador,
     Enumerado,
     Variante,
@@ -173,9 +174,10 @@ fn mira_firma(c: mut Comprobador, n: U32, sin_doc: Bool) effects { alloc } {
         let como = tipos.escribe(ref c.t, da);
         mal(mut c, "E0706", f"'{quien}' debe devolver {como} y su cuerpo no termina en un valor", f);
     }
+    // Con errores, lo que falta por arreglar puede usarlo.
+    if c.errores.len() != habia { return; }
     mira_usados(mut c, n);
-    // Con errores, lo que falta por arreglar puede usarla.
-    if c.errores.len() == habia and c.tope.is_none() {
+    if c.tope.is_none() {
         casos.avisa(mut c);
         sobra.avisa(mut c, n);
         copias_de_mas(mut c, n);
@@ -564,5 +566,39 @@ pub fn comprueba(p: Programa) -> Comprobador effects { alloc } {
     }
     c.d = fuera();
     declaraciones.mira_main(mut c);
+    quita_consecuencias(mut c);
     c
 }
+
+/// De un tipo que no existe salen errores en todo lo que lo usa. Se dice que no existe; los demás que lo nombran, no.
+fn quita_consecuencias(c: mut Comprobador) effects { alloc } {
+    let faltan = [
+        e.mensaje.split("'")[1].copy()
+        for e in c.errores
+        if e.codigo == "E0702" and e.mensaje.starts_with("tipo desconocido '")
+    ];
+    if faltan.is_empty() { return; }
+    for k in 0..c.errores.len() reversed {
+        if se_dice(ref c.errores[k], ref faltan) { continue; }
+        let _nada = c.errores.remove(k);
+    }
+}
+
+/// Si un error se dice aunque falten esos tipos.
+fn se_dice(e: ref Dicho, faltan: ref List[Text]) -> Bool effects { alloc } {
+    not e.codigo.starts_with("E07")
+        or e.mensaje.starts_with("tipo desconocido '")
+        or not any(nombra(ref e.mensaje, ref n) for n in faltan)
+}
+
+/// Si `mensaje` lleva el nombre `n`, entero.
+fn nombra(mensaje: ref Text, n: ref Text) -> Bool effects { alloc } {
+    let partes = [p.bytes() for p in mensaje.split(n)];
+    any(
+        (partes[k].is_empty() or not sigue(partes[k][-1])) and (partes[k + 1].is_empty() or not sigue(partes[k + 1][0]))
+        for k in 0..partes.len() - 1
+    )
+}
+
+/// Si es un byte de un nombre.
+fn sigue(b: U8) -> Bool { b in b'0'..=b'9' or b in b'a'..=b'z' or b in b'A'..=b'Z' or b == b'_' or b >= 128 }

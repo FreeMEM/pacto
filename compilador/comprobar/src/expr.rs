@@ -4,6 +4,7 @@ use crate::generico::{abierto, fijar_dentro, fundir, sin_fijar, sustituir, Soluc
 use crate::tipos::*;
 use crate::Comprobador;
 use pacto_sintaxis::ast::*;
+use pacto_sintaxis::costumbres::en_pacto;
 use pacto_sintaxis::{Arreglo, Pos};
 
 pub(crate) fn elem(t: &T) -> T {
@@ -121,6 +122,34 @@ fn otra_anchura(b: &T, nombre: &str) -> Vec<Arreglo> {
         return vec![Arreglo::nuevo("leer_numero", format!("para leer el número que lleva escrito, x.parse_{m}(), que da un Option[{t}]"))];
     }
     vec![Arreglo::nuevo("convertir", format!("si cabe siempre, let y: {t} = x; para quedarte con los bits que caben, x.wrap_{m}()"))]
+}
+
+impl Comprobador<'_> {
+    /// Cómo se hace en Pacto lo de un método que no existe, o que no tiene el tipo `b`.
+    fn otro_metodo(&self, b: &T, nombre: &str) -> Vec<Arreglo> {
+        let como = otra_anchura(b, nombre);
+        if !como.is_empty() {
+            return como;
+        }
+        let de = match b.as_ref().map_or("", |b| b.name.as_str()) {
+            "Array" => "List",
+            n @ ("List" | "Text" | "Option" | "Result" | "()") => n,
+            n if es_numero(n) => "número",
+            n if self.records.contains_key(n) || self.enums.contains_key(n) || self.es_recurso(n) => "type",
+            _ => "",
+        };
+        en_pacto(de, nombre)
+    }
+
+    /// Cómo se hace en Pacto lo de una función que no existe.
+    fn otra_funcion(&self, nombre: &str) -> Vec<Arreglo> {
+        if let Some(r) = self.records.get(nombre) {
+            let campos: Vec<String> = r.campos.iter().map(|c| format!("{}: …", c.nombre)).collect();
+            let dentro = if campos.is_empty() { "{}".into() } else { format!("{{ {} }}", campos.join(", ")) };
+            return vec![Arreglo::nuevo("escribir_registro", format!("un registro se escribe con sus campos: {nombre} {dentro}"))];
+        }
+        en_pacto("función", nombre)
+    }
 }
 
 fn es_lista(t: &T) -> bool {
@@ -279,13 +308,16 @@ impl<'a> Comprobador<'a> {
                 let ret = self.ctx().ret.name.clone();
                 let es_or = |n: &str| n == "Option" || n == "Result";
                 if !es_or(&ret) {
-                    self.err("E0705", "interrogacion", "'?' solo se usa en funciones que devuelven Option o Result", e.pos);
+                    self.err_con("E0705", "interrogacion", "'?' solo se usa en funciones que devuelven Option o Result", e.pos,
+                                 vec![Arreglo::nuevo("recoger_aqui", "recógelo aquí: let Some(x) = … else { … };, o let Ok(x) si es un Result")]);
                 }
                 let t = fijar_dentro(self.expr(x, true, false));
                 match &self.base_of(&t) {
                     Some(tt) if es_or(&tt.name) => {
                         if tt.name != ret && es_or(&ret) {
-                            self.err("E0705", "interrogacion", format!("'?' sobre {} dentro de una función que devuelve {ret}", tt.name), e.pos);
+                            let como = if tt.name == "Option" { "let Some(x) = … else { return Err(…); };" } else { "let Ok(x) = … else { return None; };" };
+                            self.err_con("E0705", "interrogacion", format!("'?' sobre {} dentro de una función que devuelve {ret}", tt.name), e.pos,
+                                         vec![Arreglo::nuevo("recoger_aqui", como)]);
                         }
                         // El error se devuelve tal cual: tiene que ser del mismo tipo.
                         let suyo = self.ctx().ret.args.get(1).cloned().flatten();
@@ -537,7 +569,7 @@ impl<'a> Comprobador<'a> {
             } else if self.fns.contains_key(n) {
                 self.err("E0101", "nombre_no_definido", format!("'{n}' es una función: llámala con ()"), pos);
             } else {
-                self.err("E0101", "nombre_no_definido", format!("'{n}' no está definido"), pos);
+                self.err_con("E0101", "nombre_no_definido", format!("'{n}' no está definido"), pos, en_pacto("valor", n));
             }
             return None;
         };
@@ -969,6 +1001,7 @@ impl<'a> Comprobador<'a> {
                 "max" | "min" => vec![Arreglo::nuevo("poner_punto", format!("entre dos números, x.{name}(y)"))],
                 _ => otro_orden(name),
             };
+            let como = if como.is_empty() { self.otra_funcion(name) } else { como };
             self.err_con("E0101", "nombre_no_definido", format!("no existe la función '{name}'"), pos, como);
             for a in args {
                 self.expr(&a.expr, false, false);
@@ -1096,7 +1129,7 @@ impl<'a> Comprobador<'a> {
             return None;
         }
         if !es_numero(&b.name) {
-            self.err("E0707", "tipos_incompatibles", format!("{b} no tiene el método '{nombre}'"), pos);
+            self.err_con("E0707", "tipos_incompatibles", format!("{b} no tiene el método '{nombre}'"), pos, self.otro_metodo(&bt, nombre));
             return None;
         }
         if let (Some(a), Some(at)) = (args.first(), ats.first()) {
@@ -1245,7 +1278,7 @@ impl<'a> Comprobador<'a> {
                 let kind = b.args.first().cloned().flatten().map(|k| k.name);
                 let kd = kind.clone().unwrap_or("None".into());
                 let Some((eff, arity, ret)) = kind.as_deref().and_then(|k| metodo_llave(k, nombre)) else {
-                    self.err("E0101", "nombre_no_definido", format!("una llave {kd} no tiene el método '{nombre}'"), pos);
+                    self.err_con("E0101", "nombre_no_definido", format!("una llave {kd} no tiene el método '{nombre}'"), pos, en_pacto(&kd, nombre));
                     return None;
                 };
                 if let Some(eff) = eff {
@@ -1313,7 +1346,7 @@ impl<'a> Comprobador<'a> {
             self.need_effect("alloc", pos, &format!("'{nombre}'"));
         }
         let Some((kinds, arity, mutates)) = metodo_valor(nombre) else {
-            self.err_con("E0101", "nombre_no_definido", format!("no existe el método '{nombre}'"), pos, otra_anchura(&bt, nombre));
+            self.err_con("E0101", "nombre_no_definido", format!("no existe el método '{nombre}'"), pos, self.otro_metodo(&bt, nombre));
             for a in args {
                 self.expr(&a.expr, false, false);
             }
@@ -1321,7 +1354,7 @@ impl<'a> Comprobador<'a> {
         };
         if let (Some(b), Some(ks)) = (&bt, kinds)
             && !ks.contains(&b.name.as_str()) && !self.es_param(&rt) {
-                self.err_con("E0707", "tipos_incompatibles", format!("{b} no tiene el método '{nombre}'"), pos, otra_anchura(&bt, nombre));
+                self.err_con("E0707", "tipos_incompatibles", format!("{b} no tiene el método '{nombre}'"), pos, self.otro_metodo(&bt, nombre));
             }
         if let Some(de) = match nombre { "utf8" => Some("U8"), "join" => Some("Text"), _ => None }
             && bt.as_ref().is_some_and(|b| b.name == "List") && !self.compatible(&Some(ty_args("List", vec![Some(ty(de))])), &bt) {

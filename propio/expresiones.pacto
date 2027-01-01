@@ -9,6 +9,7 @@ use propio.analizador
 use propio.analizador.{Forma}
 use propio.callado
 use propio.casos
+use propio.costumbres.{en_pacto}
 use propio.en_paralelo
 use propio.enteros
 use propio.escrito
@@ -28,6 +29,7 @@ use propio.base.{
     dos,
     enumerado,
     es_forma,
+    es_tipo,
     ficha,
     forma,
     hijo,
@@ -490,7 +492,10 @@ fn asigna(c: mut Comprobador, n: U32) effects { alloc } {
         let x = nombre_de(mut c, r);
         let donde = ficha(ref c, r);
         match busca(ref c, x) {
-            None => mal(mut c, "E0101", f"'{texto(ref c, x)}' no está definido", donde),
+            None => {
+                let como = texto(ref c, x);
+                mal_con(mut c, "E0101", f"'{como}' no está definido", donde, en_pacto("valor", ref como));
+            },
             Some(v) => {
                 if not c.d.vars[v].cambia { no_cambia(mut c, v, f); }
                 mira_si_cambia(mut c, v, destino, f);
@@ -918,7 +923,7 @@ fn variable(c: mut Comprobador, n: U32, consume: Bool, vuelve: Bool) -> U32 effe
             } else if es_forma(ref c, x, Forma.Funcion) {
                 mal(mut c, "E0101", f"'{como}' es una función: llámala con ()", f);
             } else {
-                mal(mut c, "E0101", f"'{como}' no está definido", f);
+                mal_con(mut c, "E0101", f"'{como}' no está definido", f, en_pacto("valor", ref como));
             }
             0
         },
@@ -1259,7 +1264,15 @@ fn intenta(c: mut Comprobador, n: U32) -> U32 effects { alloc } {
     let opcion = c.t.s.opcion;
     let resultado = c.t.s.resultado;
     let puede = ret == opcion or ret == resultado;
-    if not puede { mal(mut c, "E0705", "'?' solo se usa en funciones que devuelven Option o Result", f); }
+    if not puede {
+        mal_con(
+            mut c,
+            "E0705",
+            "'?' solo se usa en funciones que devuelven Option o Result",
+            f,
+            arregla("recoger_aqui", "recógelo aquí: let Some(x) = … else { … };, o let Ok(x) si es un Result"),
+        );
+    }
     let x = hijo(ref c, n, 0);
     let t = expresion(mut c, x, true, false);
     let t = tipos.fija_dentro(mut c.t, t);
@@ -1268,11 +1281,17 @@ fn intenta(c: mut Comprobador, n: U32) -> U32 effects { alloc } {
     let suyo = tipos.nombre(ref c.t, t);
     if suyo != opcion and suyo != resultado { return 0; }
     if puede and suyo != ret {
-        mal(
+        let otro = if suyo == opcion {
+            "let Some(x) = … else { return Err(…); };"
+        } else {
+            "let Ok(x) = … else { return None; };"
+        };
+        mal_con(
             mut c,
             "E0705",
             f"'?' sobre {texto(ref c, suyo)} dentro de una función que devuelve {texto(ref c, ret)}",
             f,
+            arregla("recoger_aqui", otro),
         );
     }
     // El error se devuelve tal cual: tiene que ser del mismo tipo.
@@ -1953,7 +1972,7 @@ fn llamada(c: mut Comprobador, n: U32) -> U32 effects { alloc } {
     }
     if not es_forma(ref c, x, Forma.Funcion) {
         let mensaje = f"no existe la función '{como}'";
-        let arreglo = if como in ["any", "all", "count"] {
+        let mut arreglo = if como in ["any", "all", "count"] {
             arregla("poner_for", f"di qué se mira de cada uno: {como}(x > 0 for x in lista)")
         } else if como == "sum" {
             arregla("poner_for", "di qué se suma de cada uno: sum(x for x in lista)")
@@ -1968,6 +1987,7 @@ fn llamada(c: mut Comprobador, n: U32) -> U32 effects { alloc } {
         } else {
             otro_orden(ref como)
         };
+        if arreglo.is_empty() { arreglo = otra_funcion(ref c, x, como); }
         mal_con(mut c, "E0101", mensaje, f, arreglo);
         for k in 1..cuantos(ref c, n) {
             let y = hijo(ref c, hijo(ref c, n, k), 0);
@@ -2268,7 +2288,7 @@ fn usa_llave(c: mut Comprobador, n: U32, b: U32, m: ref Text) -> U32 effects { a
     let clase = elemento(ref c, b);
     let como = if clase == 0 { "None" } else { texto(ref c, tipos.nombre(ref c.t, clase)) };
     let Some(s) = metodo_de_llave(mut c, ref como, ref m) else {
-        mal(mut c, "E0101", f"una llave {como} no tiene el método '{m}'", f);
+        mal_con(mut c, "E0101", f"una llave {como} no tiene el método '{m}'", f, en_pacto(como, ref m));
         return 0;
     };
     if s.efecto != "" { pide_efecto(mut c, ref s.efecto, f, f"'{m}' sobre una llave {como}"); }
@@ -2377,6 +2397,28 @@ fn otra_anchura(c: ref Comprobador, b: U32, m: ref Text) -> List[Arreglo] effect
     )
 }
 
+/// Cómo se hace en Pacto lo de un método que no existe, o que no tiene el tipo `b`.
+fn otro_metodo(c: ref Comprobador, b: U32, m: ref Text) -> List[Arreglo] effects { alloc } {
+    let suyo = otra_anchura(ref c, b, ref m);
+    if not suyo.is_empty() { return suyo; }
+    let n = if b == 0 { 0 } else { tipos.nombre(ref c.t, b) };
+    let de = if b == 0 { "" }
+        else if n in [c.t.s.lista, c.t.s.array] { "List" }
+        else if n in [c.t.s.texto, c.t.s.opcion, c.t.s.resultado, c.t.s.unidad] { texto(ref c, n) }
+        else if es_numero(ref c, n) { "número" }
+        else if es_tipo(ref c, n) { "type" }
+        else { "" };
+    en_pacto(de, ref m)
+}
+
+/// Cómo se hace en Pacto lo de una función que no existe.
+fn otra_funcion(c: ref Comprobador, x: U32, como: Text) -> List[Arreglo] effects { alloc } {
+    if not es_forma(ref c, x, Forma.Registro) { return en_pacto("función", ref como); }
+    let campos = [c.l.fichas[ficha(ref c, n)].texto + ": …" for n in campos_de(ref c, declarada(ref c, x))];
+    let dentro = if campos.is_empty() { "{}" } else { "{ " + campos.join(", ") + " }" };
+    arregla("escribir_registro", f"un registro se escribe con sus campos: {como} {dentro}")
+}
+
 /// Si un tipo, por su nombre, tiene ese método.
 fn lo_tiene(c: ref Comprobador, m: ref Text, n: U32) -> Bool effects { alloc } {
     let lista = n == c.t.s.lista;
@@ -2479,7 +2521,8 @@ fn menor_o_mayor(c: mut Comprobador, n: U32, r: U32, m: ref Text) -> U32 effects
     }
     if pide_param(mut c, r, f"'{m}'", f) { return 0; }
     if not es_numero(ref c, tipos.nombre(ref c.t, b)) {
-        mal(mut c, "E0707", f"{tipos.escribe(ref c.t, b)} no tiene el método '{m}'", f);
+        let arreglos = otro_metodo(ref c, b, ref m);
+        mal_con(mut c, "E0707", f"{tipos.escribe(ref c.t, b)} no tiene el método '{m}'", f, arreglos);
         return 0;
     }
     if hay > 0 {
@@ -2659,7 +2702,7 @@ fn metodo(c: mut Comprobador, n: U32) -> U32 effects { alloc } {
     };
     if reserva { pide_efecto(mut c, ref "alloc", f, f"'{m}'"); }
     let Some(lleva) = aridad(ref m) else {
-        mal_con(mut c, "E0101", f"no existe el método '{m}'", f, otra_anchura(ref c, b, ref m));
+        mal_con(mut c, "E0101", f"no existe el método '{m}'", f, otro_metodo(ref c, b, ref m));
         for k in 1..cuantos(ref c, n) {
             let y = hijo(ref c, hijo(ref c, n, k), 0);
             let _nada = mira(mut c, y);
@@ -2667,7 +2710,7 @@ fn metodo(c: mut Comprobador, n: U32) -> U32 effects { alloc } {
         return 0;
     };
     if b != 0 and not suelto and not lo_tiene(ref c, ref m, tipos.nombre(ref c.t, b)) {
-        let arreglos = otra_anchura(ref c, b, ref m);
+        let arreglos = otro_metodo(ref c, b, ref m);
         mal_con(mut c, "E0707", f"{tipos.escribe(ref c.t, b)} no tiene el método '{m}'", f, arreglos);
     }
     if m in ["utf8", "join"] and b != 0 and tipos.nombre(ref c.t, b) == c.t.s.lista {

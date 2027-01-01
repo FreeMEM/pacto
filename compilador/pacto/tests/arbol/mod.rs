@@ -10,6 +10,21 @@ pub fn arreglos(e: &Diag) -> String {
     e.arreglos.iter().map(|a| format!(" | {}: {} ({})", a.accion, a.descripcion, a.riesgo.as_deref().unwrap_or(""))).collect()
 }
 
+/// Lo que se escribe por costumbre de otros lenguajes (`arbol/costumbres.txt`): el programa, y los errores que da, separados por `⏐`,
+/// con su consejo detrás de `▸`. Lo de `dentro` va en una función.
+pub fn costumbres() -> Vec<(String, String)> {
+    include_str!("costumbres.txt").lines().map(|l| {
+        let (codigo, dice) = l.split_once(" ⇒ ").unwrap();
+        let (donde, codigo) = codigo.split_once(' ').unwrap();
+        let codigo = codigo.replace('⏎', "\n");
+        let codigo = match donde {
+            "dentro" => format!("fn f(l: mut List[I64], n: mut I64, o: Option[I64], r: Result[(), Text]) effects {{ alloc }} {{\n    {codigo}\n}}"),
+            _ => codigo,
+        };
+        (format!("module m\n\n{codigo}\n\nfn main() {{}}\n"), dice.to_string())
+    }).collect()
+}
+
 /// Lo que tiene que escribir `propio/arbol.pacto` de un programa, o su error.
 pub fn arbol(fuente: &str) -> String {
     let p = match analizar(fuente) {
