@@ -192,8 +192,7 @@ pub fn comun(t: mut Tipador, a: U32, b: U32) -> U32 effects { alloc } {
         if menor == 3 { return t.i128; }
         if menor + 5 > mayor { suyo = menor + 5; }
     }
-    let n = t.c.t.s.enteros[suyo];
-    tipos.solo(mut t.c.t, n)
+    tipos.solo(mut t.c.t, t.c.t.s.enteros[suyo])
 }
 
 /// El nodo del campo que se llama así, y cuál es: su sitio más 1, o 0.
@@ -454,18 +453,12 @@ fn segun_forma(t: mut Tipador, n: U32, esp: U32, consume: Bool) -> U32 effects {
             let suyo = if es_decimal(ref t, b) { b } else { t.c.t.b.f64 };
             numero(mut t, Que.Decimal, suyo, f, t.c.l.fichas[f].texto.copy())
         },
-        Forma.Texto => {
-            let cual = t.c.l.arbol.nodos[n].dato;
-            pon(mut t, Que.Texto, texto, f, cual, [])
-        },
+        Forma.Texto => { pon(mut t, Que.Texto, texto, f, t.c.l.arbol.nodos[n].dato, []) },
         Forma.Logico => {
             let vale: U32 = if t.c.l.fichas[f].texto == "true" { 1 } else { 0 };
             pon(mut t, Que.Logico, logico, f, vale, [])
         },
-        Forma.Unidad => {
-            let unidad = t.c.t.b.unidad;
-            pon(mut t, Que.Unidad, unidad, f, 0, [])
-        },
+        Forma.Unidad => { pon(mut t, Que.Unidad, t.c.t.b.unidad, f, 0, []) },
         Forma.Variable => variable(mut t, n, esp, consume),
         Forma.Presta => {
             let de = hijo(ref t.c, n, 0);
@@ -523,8 +516,7 @@ fn segun_forma(t: mut Tipador, n: U32, esp: U32, consume: Bool) -> U32 effects {
             let dentro = hijo(ref t.c, n, 1);
             let x = expresion(mut t, cond, logico, false);
             let y = bloque(mut t, dentro, 0, true);
-            let unidad = t.c.t.b.unidad;
-            pon(mut t, Que.Mientras, unidad, f, 0, [x, y])
+            pon(mut t, Que.Mientras, t.c.t.b.unidad, f, 0, [x, y])
         },
         Forma.Para => para(mut t, n),
         Forma.Segun => segun(mut t, n, esp, consume),
@@ -541,8 +533,7 @@ fn a_su_base(t: mut Tipador, x: U32, f: U32) -> U32 effects { alloc } {
 
 /// Un índice conserva su tipo: uno negativo cae fuera de la lista.
 fn indice(t: mut Tipador, i: U32) -> U32 effects { alloc } {
-    let u64 = t.c.t.b.u64;
-    let y = expresion(mut t, i, u64, false);
+    let y = expresion(mut t, i, t.c.t.b.u64, false);
     a_su_base(mut t, y, ficha(ref t.c, i))
 }
 
@@ -827,8 +818,7 @@ fn registro(t: mut Tipador, n: U32, esp: U32) -> U32 effects { alloc } {
     let mut partes: List[U32] = [];
     for k, s in suyos {
         let k_tipo = de_tipo(ref t, s);
-        let suya = t.nodos[s].ficha;
-        partes.push(pon(mut t, Que.Parte, k_tipo, suya, cuales[k], [s]));
+        partes.push(pon(mut t, Que.Parte, k_tipo, t.nodos[s].ficha, cuales[k], [s]));
     }
     let suyo = tipos.tipo(mut t.c.t, r, ref son);
     pon(mut t, Que.Registro, suyo, f, 0, partes)
@@ -943,8 +933,7 @@ fn llamada(t: mut Tipador, n: U32, esp: U32) -> U32 effects { alloc } {
     let mut args: List[U32] = [];
     for k, s in suyos {
         let suyo = de_tipo(ref t, s);
-        let suya = t.nodos[s].ficha;
-        args.push(pon(mut t, Que.Argumento, suyo, suya, modos[k], [s]));
+        args.push(pon(mut t, Que.Argumento, suyo, t.nodos[s].ficha, modos[k], [s]));
     }
     let cual = tipos.tipo(mut t.c.t, nombre, ref son);
     if not params.is_empty() { pide_copia(mut t, cual, f); }
@@ -1011,9 +1000,7 @@ fn metodo(t: mut Tipador, n: U32, esp: U32) -> U32 effects { alloc } {
                 let donde = ficha(ref t.c, hijo(ref t.c, n, 2));
                 todos.push(lleva(mut t, x, u64, donde));
             }
-            let opcion = t.c.t.s.opcion;
-            let texto = t.c.t.b.texto;
-            let da = base.uno(mut t.c, opcion, texto);
+            let da = base.uno(mut t.c, t.c.t.s.opcion, t.c.t.b.texto);
             return pon(mut t, Que.Metodo, da, f, como, todos);
         }
     }
@@ -1124,8 +1111,7 @@ fn de_llave(t: mut Tipador, n: U32, r: U32, br: U32, m: ref Text, como: U32) -> 
             continue;
         }
         if (m == "run" or m == "run_with") and k == 1 {
-            let lista = t.c.t.s.lista;
-            let textos = base.uno(mut t.c, lista, texto);
+            let textos = base.uno(mut t.c, t.c.t.s.lista, texto);
             todos.push(expresion(mut t, xs[k], textos, false));
             continue;
         }
@@ -1214,8 +1200,7 @@ fn para(t: mut Tipador, n: U32) -> U32 effects { alloc } {
         let mut cual: U32 = 0;
         if en_cual != 0 {
             let como = base.nombre_en(mut t.c, en_cual);
-            let u64 = t.c.t.b.u64;
-            cual = declara(mut t, como, u64, false, Clase.Propia, f);
+            cual = declara(mut t, como, t.c.t.b.u64, false, Clase.Propia, f);
         }
         let v = declara(mut t, nombre, el, false, if copia { Clase.Propia } else { Clase.Vista }, f);
         let b = bloque(mut t, dentro_de, 0, true);
@@ -1530,8 +1515,7 @@ fn sentencia(t: mut Tipador, n: U32) -> U32 effects { alloc } {
             let da = t.da;
             let presta = t.presta;
             let x = expresion(mut t, valor, da, not presta);
-            let suya = t.nodos[x].ficha;
-            let mut x = lleva(mut t, x, da, suya);
+            let mut x = lleva(mut t, x, da, t.nodos[x].ficha);
             if presta { x = prestado(mut t, x); }
             pon(mut t, Que.Devuelve, da, f, 0, [x])
         },
@@ -1580,8 +1564,7 @@ fn abre(t: mut Tipador, n: U32) -> U32 effects { alloc } {
 
 /// Lo que devuelve una función con región. Un texto prestado es una vista, también por cada rama; lo demás, una dirección.
 fn prestado(t: mut Tipador, x: U32) -> U32 effects { alloc } {
-    let da = t.da;
-    let texto = base_de(mut t, da) == t.c.t.b.texto;
+    let texto = base_de(mut t, t.da) == t.c.t.b.texto;
     let que = t.nodos[x].que;
     let suyo_tipo = de_tipo(ref t, x);
     let suya = t.nodos[x].ficha;
@@ -1625,8 +1608,7 @@ fn contratos(t: mut Tipador, n: U32, cual: Forma) -> List[Contrato] effects { al
         if forma(ref t.c, x) != cual { continue; }
         let cond = hijo(ref t.c, x, 0);
         let frase = hijo(ref t.c, x, 1);
-        let logico = t.c.t.b.logico;
-        let suya = expresion(mut t, cond, logico, false);
+        let suya = expresion(mut t, cond, t.c.t.b.logico, false);
         let mut texto = if frase == 0 { "" } else { t.c.l.fichas[ficha(ref t.c, frase)].texto.copy() };
         if texto == "" { texto = escrito.expresion(ref t.c.l, cond, 0); }
         da.push(Contrato {

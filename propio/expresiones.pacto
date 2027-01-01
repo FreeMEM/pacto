@@ -160,8 +160,7 @@ fn devuelve_prestado(c: mut Comprobador, n: U32) -> U32 effects { alloc } {
     let f = ficha(ref c, n);
     // Un texto prestado se devuelve como vista, también por ramas; lo demás es un puntero a un lugar, y una rama daría un
     // valor.
-    let da = c.d.da;
-    let debajo = base_de(mut c, da);
+    let debajo = base_de(mut c, c.d.da);
     let que = forma(ref c, n);
     let con_ramas = que == Forma.Si or que == Forma.Segun or que == Forma.Bloque;
     if (debajo == 0 or tipos.nombre(ref c.t, debajo) != c.t.s.texto) and con_ramas and not sale(ref c, n) {
@@ -550,8 +549,7 @@ fn elemento_de(c: mut Comprobador, n: U32, t: U32) -> U32 effects { alloc } {
     let i = hijo(ref c, n, 1);
     let it = indice(mut c, de, i);
     let donde = ficha(ref c, i);
-    let entero = c.t.b.u64;
-    espera(mut c, entero, it, donde, "el índice");
+    espera(mut c, c.t.b.u64, it, donde, "el índice");
     let b = base_de(mut c, t);
     if b != 0 and not es_lista(ref c, b) {
         let como = tipos.escribe(ref c.t, t);
@@ -598,8 +596,7 @@ fn trozo(c: mut Comprobador, n: U32) -> U32 effects { alloc } {
             arregla("usar_push", "cópialas una a una: for i in a..b { trozo.push(l[i].copy()); }"),
         );
     }
-    let lista = c.t.s.lista;
-    uno(mut c, lista, el)
+    uno(mut c, c.t.s.lista, el)
 }
 
 /// El tipo de un índice de `de`, que ya está calculado.
@@ -769,12 +766,7 @@ fn da(c: mut Comprobador, n: U32, consume: Bool, vuelve: Bool) -> U32 effects { 
             t
         },
         // Un Array se escribe con una lista de exactamente N elementos: vive en la pila, sin alloc.
-        Forma.Elementos => if c.tipo_de[n] != 0 {
-            let suyo = c.tipo_de[n];
-            array_escrito(mut c, n, suyo)
-        } else {
-            elementos(mut c, n)
-        },
+        Forma.Elementos => if c.tipo_de[n] != 0 { array_escrito(mut c, n, c.tipo_de[n]) } else { elementos(mut c, n) },
         Forma.Bloque => bloque(mut c, n, consume, vuelve),
         Forma.Inseguro => {
             if not base.hay_extern(ref c, f) {
@@ -830,8 +822,7 @@ fn vueltas(c: mut Comprobador, n: U32) effects { alloc } {
 fn condicion(c: mut Comprobador, n: U32, que: Text) effects { alloc } {
     let t = mira(mut c, n);
     let f = ficha(ref c, n);
-    let logico = c.t.b.logico;
-    espera(mut c, logico, t, f, que);
+    espera(mut c, c.t.b.logico, t, f, que);
 }
 
 fn variable(c: mut Comprobador, n: U32, consume: Bool, vuelve: Bool) -> U32 effects { alloc } {
@@ -842,10 +833,7 @@ fn variable(c: mut Comprobador, n: U32, consume: Bool, vuelve: Bool) -> U32 effe
         return 0;
     }
     let como = texto(ref c, x);
-    if como == "None" {
-        let opcion = c.t.s.opcion;
-        return uno(mut c, opcion, 0);
-    }
+    if como == "None" { return uno(mut c, c.t.s.opcion, 0); }
     match busca(ref c, x) {
         Some(v) => {
             mira_si_esta(mut c, v, f);
@@ -920,8 +908,7 @@ fn elementos(c: mut Comprobador, n: U32) -> U32 effects { alloc } {
             break;
         }
     }
-    let lista = c.t.s.lista;
-    uno(mut c, lista, el)
+    uno(mut c, c.t.s.lista, el)
 }
 
 fn unaria(c: mut Comprobador, n: U32) -> U32 effects { alloc } {
@@ -1342,8 +1329,7 @@ fn segun(c: mut Comprobador, n: U32, consume: Bool, vuelve: Bool) -> U32 effects
 /// La que está en el sitio `k` de las que se ven mira un trozo de otra cosa, si no se copia sola.
 fn presta(c: mut Comprobador, k: U64, origenes: ref List[U32]) effects { alloc } {
     let v = c.d.vivas[k];
-    let t = c.d.vars[v].tipo;
-    if not se_copia(mut c, t) { propiedad.mira_a(mut c, v, origenes.copy(), true); }
+    if not se_copia(mut c, c.d.vars[v].tipo) { propiedad.mira_a(mut c, v, origenes.copy(), true); }
 }
 
 /// Lo que va a recorrer un `for mut`, o el lugar de un `let v = mut lugar`: algo que se puede cambiar, sin condiciones y que nadie
@@ -1872,6 +1858,7 @@ fn llama(c: mut Comprobador, n: U32, fun: U32, como: Text) -> U32 effects { allo
     let params = genericos.params_de_fn(mut c, fun);
     let mut son = sin_saber(ref params);
     let mut luego: List[Llega] = [];
+    let mut llegan: List[U32] = [];
     let antes = c.d.miradas.len();
     for k in 0..cuantos(ref c, suyos) {
         if k >= hay { break; }
@@ -1885,6 +1872,7 @@ fn llama(c: mut Comprobador, n: U32, fun: U32, como: Text) -> U32 effects { allo
         let modo = modo_de(ref c, p);
         espera_sin(mut c, valor, pide, ref params);
         let t = argumento(mut c, arg, modo, ref que, antes);
+        llegan.push(t);
         if modo_de(ref c, arg) == analizador.modo_propio() {
             se_mira_valor(mut c, valor, t);
         } else {
@@ -1901,7 +1889,7 @@ fn llama(c: mut Comprobador, n: U32, fun: U32, como: Text) -> U32 effects { allo
     deja_de_mirar(mut c, antes);
     let da = devuelve(mut c, fun);
     for l in luego { espera_generico(mut c, l.pide, l.tipo, l.valor, ref params, ref son, l.ficha, l.que.copy()); }
-    propiedad.mira_argumentos(mut c, n, ref como);
+    propiedad.mira_argumentos(mut c, n, ref llegan, ref como);
     if params.is_empty() { return da; }
     mira_solucion(mut c, ref params, ref son, f);
     genericos.mira_condiciones(mut c, fun, ref params, ref son, f);
@@ -1996,8 +1984,7 @@ fn metodo_de_c(c: mut Comprobador, n: U32, tipo: U32, m: ref Text) -> Option[U32
         puntero_escapa(mut c, f"{como}.{m} solo se usa en un módulo con un bloque extern", f);
     }
     if hay != lleva { mal(mut c, "E0701", f"'{m}' recibe {lleva} argumento(s)", f); }
-    let cptr = c.t.s.cptr;
-    let puntero = uno(mut c, cptr, 0);
+    let puntero = uno(mut c, c.t.s.cptr, 0);
     for k in 0..hay {
         let arg = hijo(ref c, n, k + 1);
         let x = hijo(ref c, arg, 0);
@@ -2009,9 +1996,7 @@ fn metodo_de_c(c: mut Comprobador, n: U32, tipo: U32, m: ref Text) -> Option[U32
     if de_puntero { return Some(puntero); }
     pide_unsafe(mut c, f"leer memoria de C con {como}.{m}", f);
     pide_efecto(mut c, ref "alloc", f, f"'{m}'");
-    let opcion = c.t.s.opcion;
-    let text = c.t.b.texto;
-    Some(uno(mut c, opcion, text))
+    Some(uno(mut c, c.t.s.opcion, c.t.b.texto))
 }
 
 /// Lo que hace un método de una llave: qué efecto pide, cuánto recibe y qué da.
@@ -2024,8 +2009,7 @@ pub type DeLlave {
 
 /// El método `m` de una llave de esa clase, si lo tiene.
 pub fn metodo_de_llave(c: mut Comprobador, llave: ref Text, m: ref Text) -> Option[DeLlave] effects { alloc } {
-    let suyo = c.t.s.ioerror;
-    let ioerror = tipos.solo(mut c.t, suyo);
+    let ioerror = tipos.solo(mut c.t, c.t.s.ioerror);
     let b = c.t.b.texto;
     let unidad = c.t.b.unidad;
     let u8 = c.t.b.u8;
@@ -2151,17 +2135,14 @@ fn usa_llave(c: mut Comprobador, n: U32, b: U32, m: ref Text) -> U32 effects { a
             continue;
         }
         if m == "write_bytes" and k == 2 {
-            let lista = c.t.s.lista;
-            let u8 = c.t.b.u8;
-            let bytes = uno(mut c, lista, u8);
+            let bytes = uno(mut c, c.t.s.lista, c.t.b.u8);
             if not vale_por(mut c, bytes, t) {
                 mal(mut c, "E0707", f"'write_bytes' escribe una List[U8] y llega {tipos.escribe(ref c.t, t)}", donde);
             }
             continue;
         }
         if (m == "run" or m == "run_with") and k == 2 {
-            let lista = c.t.s.lista;
-            let textos = uno(mut c, lista, text);
+            let textos = uno(mut c, c.t.s.lista, text);
             if not vale_por(mut c, textos, t) {
                 mal(
                     mut c,

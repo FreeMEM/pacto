@@ -436,21 +436,30 @@ impl<'a> Comprobador<'a> {
         a.zip(b).any(|(x, y)| matches!((x, y), (Some(x), Some(y)) if x != *y))
     }
 
-    /// E0505: lo prestado con `mut` no va en ningún otro argumento de la misma llamada (ni entero ni una parte).
-    pub(crate) fn check_disjoint(&mut self, name: &str, args: &[Arg]) {
+    /// E0505: lo prestado con `mut` no va en ningún otro argumento de la misma llamada (ni entero ni una parte), salvo si ese
+    /// otro se copia solo: ya está leído cuando empieza la llamada. `tipos`: los de los argumentos.
+    pub(crate) fn check_disjoint(&mut self, name: &str, args: &[Arg], tipos: &[T]) {
         let roots: Vec<Option<&str>> = args.iter().map(|a| Self::root_var(&a.expr)).collect();
         for (j, a) in args.iter().enumerate() {
             let Some(rj) = roots[j] else { continue };
+            if self.ya_leido(a, tipos.get(j)) {
+                continue;
+            }
             // Lo que se entrega ya se ha dicho al entregarlo.
             if a.modo == Modo::Own && self.errores.iter().any(|d| d.codigo == "E0505" && d.pos == a.expr.pos) {
                 continue;
             }
-            if (0..j).any(|i| roots[i] == Some(rj) && (args[i].modo == Modo::Mut || a.modo == Modo::Mut) && !Self::separados(&args[i].expr, &a.expr)) {
+            if (0..j).any(|i| roots[i] == Some(rj) && !self.ya_leido(&args[i], tipos.get(i)) && (args[i].modo == Modo::Mut || a.modo == Modo::Mut) && !Self::separados(&args[i].expr, &a.expr)) {
                 self.err_con("E0505", "prestamo_solapado",
                              format!("'{rj}' se presta con 'mut' y va también en otro argumento: '{name}' vería cambiar lo que lee"), a.pos,
                              vec![Arreglo::nuevo("separar_argumentos", format!("pasa en otra variable lo que '{name}' necesite leer de '{rj}'"))]);
             }
         }
+    }
+
+    /// ¿Se pasa por su valor, y es de los que se copian solos? Si no se sabe qué es, ya se ha dicho otro error.
+    fn ya_leido(&self, a: &Arg, t: Option<&T>) -> bool {
+        a.modo == Modo::Own && t.is_none_or(|t| self.is_copy(t))
     }
 
     pub(crate) fn check_not_moved(&mut self, v: &Var, pos: Pos) {

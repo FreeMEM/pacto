@@ -68,10 +68,7 @@ fn texto_f(l: ref Leido, a: mut Arbol, n: U32) -> U32 effects { alloc } {
         let suya = l.arbol.nodos[x].ficha;
         if k > 0 and k % 2 == 0 and l.fichas[suya].texto.is_empty() { continue; }
         let mut parte = pasa(ref l, mut a, x);
-        if k % 2 == 1 {
-            let donde = a.nodos[parte].ficha;
-            parte = pon(mut a, Forma.EnTexto, donde, 0, [parte]);
-        }
+        if k % 2 == 1 { parte = pon(mut a, Forma.EnTexto, a.nodos[parte].ficha, 0, [parte]); }
         da = if k == 0 { parte } else { pon(mut a, Forma.Binario, ficha, 2, [da, parte]) };
     }
     // Si no tiene más que un trozo, es ese texto, donde empieza el `f"`.
@@ -91,10 +88,7 @@ fn pasa(l: ref Leido, a: mut Arbol, n: U32) -> U32 effects { alloc } {
     for k in 0..nodo.cuantos { hijos.push(pasa(ref l, mut a, analizador.hijo(ref l.arbol, n, k))); }
     if nodo.forma == Forma.Si and hijos[2] != 0 {
         let otro = hijos[2];
-        if a.nodos[otro].forma == Forma.Si {
-            let donde = a.nodos[otro].ficha;
-            hijos[2] = pon(mut a, Forma.Bloque, donde, 1, [otro]);
-        }
+        if a.nodos[otro].forma == Forma.Si { hijos[2] = pon(mut a, Forma.Bloque, a.nodos[otro].ficha, 1, [otro]); }
     }
     if nodo.forma == Forma.Asigna and l.fichas[nodo.dato].texto != "=" {
         hijos[1] = pon(mut a, Forma.Binario, nodo.dato, 1, [hijos[0], hijos[1]]);

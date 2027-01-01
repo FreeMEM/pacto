@@ -888,10 +888,11 @@ impl<'a> Comprobador<'a> {
                 llegan.push((pt, t, a, &p.nombre));
             }
             self.ctx().miradas.truncate(n);
-            for (pt, t, a, p) in llegan {
-                self.expect_generico(&pt, &t, &a.expr, &f.tipos, &sol, a.pos, &format!("'{p}'"));
+            for (pt, t, a, p) in &llegan {
+                self.expect_generico(pt, t, &a.expr, &f.tipos, &sol, a.pos, &format!("'{p}'"));
             }
-            self.check_disjoint(name, args);
+            let tipos: Vec<T> = llegan.into_iter().map(|l| l.1).collect();
+            self.check_disjoint(name, args, &tipos);
             self.check_solucion(&f.tipos, &sol, pos);
             self.check_se_copian(f, &sol, pos);
             self.check_se_ordenan(f, &sol, pos);
@@ -899,11 +900,10 @@ impl<'a> Comprobador<'a> {
             self.check_cierre_generico(f, &sol, pos);
             return sustituir(&Some(from_node(&f.ret)), &f.tipos, &sol);
         }
-        for (a, p) in args.iter().zip(&f.params) {
-            self.check_arg(a, p.modo, &Some(from_node(&p.tipo)), &format!("'{}'", p.nombre), n);
-        }
+        let tipos: Vec<T> = args.iter().zip(&f.params)
+            .map(|(a, p)| self.check_arg(a, p.modo, &Some(from_node(&p.tipo)), &format!("'{}'", p.nombre), n)).collect();
         self.ctx().miradas.truncate(n);
-        self.check_disjoint(name, args);
+        self.check_disjoint(name, args, &tipos);
         Some(from_node(&f.ret))
     }
 

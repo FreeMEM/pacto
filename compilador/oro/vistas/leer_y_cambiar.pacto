@@ -1,0 +1,47 @@
+module vistas.leer_y_cambiar level 1
+
+// Un número de lo que se presta con `mut` vale como argumento: se copia, y ya está leído cuando empieza la llamada.
+
+type Caja {
+    n: U64,
+    l: List[U64],
+    o: Option[U64],
+}
+
+fn suma(c: mut Caja, x: U64, y: U64) -> U64 effects { alloc } {
+    c.n = 100;
+    c.l[0] = 200;
+    c.l.push(x + y);
+    x * 10 + y
+}
+
+fn al_reves(x: U64, n: mut U64, y: U64) -> U64 {
+    n = 0;
+    n += x + y;
+    x * 10 + y
+}
+
+fn pone[T: Copy](l: mut List[T], x: T) effects { alloc } {
+    l[0] = l[1];
+    l.push(x);
+}
+
+fn vacia(o: mut Option[U64], x: Option[U64]) -> U64 {
+    o = None;
+    x.unwrap_or(0)
+}
+
+fn main(out: Key[Console]) effects { console.print, alloc } {
+    let mut c = Caja { n: 1, l: [4, 5, 6], o: Some(8) };
+    out.print(suma(mut c, c.n, c.l[0]));
+    out.print(f"{c.n} {c.l}");
+    out.print(al_reves(c.n, mut c.n, c.n));
+    out.print(c.n);
+    pone(mut c.l, c.l[0]);
+    out.print(c.l);
+    out.print(vacia(mut c.o, c.o));
+    out.print(c.o.is_none());
+    let mut k: U64 = 3;
+    out.print(al_reves(k, mut k, k));
+    out.print(k);
+}

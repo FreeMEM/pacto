@@ -475,8 +475,7 @@ pub fn mira_si_esta(c: mut Comprobador, v: U32, f: U32) effects { alloc } {
 
 /// Entrega una variable, si no se copia sola.
 pub fn mueve(c: mut Comprobador, v: U32, f: U32, vuelve: Bool) effects { alloc } {
-    let t = c.d.vars[v].tipo;
-    if se_copia(mut c, t) { return; }
+    if se_copia(mut c, c.d.vars[v].tipo) { return; }
     if c.d.vars[v].vista {
         vista_guardada(mut c, f);
         return;
@@ -592,11 +591,19 @@ fn separados(c: mut Comprobador, a: U32, b: U32) -> Bool effects { alloc } {
     false
 }
 
-/// E0505: lo prestado con `mut` no va en ningún otro argumento de la misma llamada.
-pub fn mira_argumentos(c: mut Comprobador, n: U32, como: ref Text) effects { alloc } {
+/// E0505: lo prestado con `mut` no va en ningún otro argumento de la misma llamada, salvo si ese otro se copia solo: ya está
+/// leído cuando empieza la llamada. `son`: los tipos de los argumentos.
+pub fn mira_argumentos(c: mut Comprobador, n: U32, son: ref List[U32], como: ref Text) effects { alloc } {
     let mut raices: List[U32] = [];
     for k in 1..cuantos(ref c, n) {
-        let r = raiz(ref c, hijo(ref c, hijo(ref c, n, k), 0));
+        let arg = hijo(ref c, n, k);
+        let propio = c.l.arbol.nodos[arg].dato == analizador.modo_propio();
+        // Si no se sabe qué es, ya se ha dicho otro error.
+        if propio and (k > son.len() or se_copia(mut c, son[k - 1])) {
+            raices.push(0);
+            continue;
+        }
+        let r = raiz(ref c, hijo(ref c, arg, 0));
         raices.push(if r == 0 { 0 } else { nombre_de(mut c, r) + 1 });
     }
     for j in 0..raices.len() {

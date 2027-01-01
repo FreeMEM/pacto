@@ -359,8 +359,7 @@ fn hijo(r: ref Resuelve, n: U32, k: U64) -> U32 { analizador.hijo(ref r.p.l.arbo
 fn nombre(r: mut Resuelve, f: U32) -> U32 effects { alloc } { nombres.numero(mut r.n, ref r.p.l.fichas[f].texto) }
 
 fn mal(r: mut Resuelve, codigo: Text, mensaje: Text, f: U32, arreglos: List[Arreglo]) effects { alloc } {
-    let cual = r.cual;
-    pon_error(mut r.p, cual, f, codigo, mensaje, arreglos);
+    pon_error(mut r.p, r.cual, f, codigo, mensaje, arreglos);
 }
 
 fn tapado(r: mut Resuelve, como: Text, f: U32) effects { alloc } {
@@ -667,8 +666,7 @@ fn expresion(r: mut Resuelve, n: U32) effects { alloc } {
             let antes = r.locales.len();
             let cual = analizador.cual_de(ref r.p.l, n);
             if cual != 0 { declara(mut r, cual, f); }
-            let suya = r.p.l.arbol.nodos[n].dato;
-            declara(mut r, suya, f);
+            declara(mut r, r.p.l.arbol.nodos[n].dato, f);
             let dentro = hijo(ref r, n, 2);
             bloque(mut r, dentro);
             olvida(mut r, antes);
@@ -748,8 +746,7 @@ fn junta(p: Programa) -> Programa effects { alloc } {
         r.alias = [];
         r.vistos = [];
         for x in 0..r.tablas[k].len() { r.vistos.push(if r.tablas[k][x] == 0 { 0 } else { k + 1 }); }
-        let raiz = r.p.modulos[k].raiz;
-        usos(mut r, raiz);
+        usos(mut r, r.p.modulos[k].raiz);
         for n in cosas[k] {
             declaracion(mut r, n);
             let f = ficha(ref r, hijo(ref r, n, 0));
