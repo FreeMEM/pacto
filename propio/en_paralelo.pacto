@@ -277,7 +277,14 @@ fn mira(c: mut Comprobador, r: mut Reglas, n: U32) effects { alloc } {
         },
         Forma.Segun => {
             let quien = hijo(ref c, n, 0);
-            mira(mut c, mut r, quien);
+            let de = analizador.lugar_mirado(ref c.l, quien);
+            if de == 0 {
+                mira(mut c, mut r, quien);
+            } else {
+                let en = ficha(ref c, de);
+                cambia(mut c, mut r, de, en);
+                lugar(mut c, mut r, de);
+            }
             for k in 1..cuantos(ref c, n) {
                 let brazo = hijo(ref c, n, k);
                 let antes = r.locales.len();

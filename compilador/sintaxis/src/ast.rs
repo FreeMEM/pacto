@@ -284,6 +284,19 @@ pub fn bloque_sale(b: &Bloque) -> bool {
 }
 
 impl Expr {
+    /// Si es el `match` en que se convierte un `f(x) in a..b`.
+    pub fn es_in(&self) -> bool {
+        matches!(&self.k, ExprK::Match { brazos, .. } if matches!(&brazos[..], [b] if matches!(&b.patron.k, PatronK::Bind(n) if n == "in")))
+    }
+
+    /// El lugar de un `match mut lugar`, si esto es lo que mira.
+    pub fn con_mut(&self) -> Option<&Expr> {
+        match &self.k {
+            ExprK::Unary { op: "mut", expr } => Some(expr),
+            _ => None,
+        }
+    }
+
     /// ¿Es el `Array` de `Array.fill(…)`?
     pub fn es_array_fill(&self, metodo: &str) -> bool {
         metodo == "fill" && matches!(&self.k, ExprK::Var(n) if n == "Array")

@@ -882,6 +882,43 @@ fn patron_de_let(p: mut Analizador) -> Result[(), Fallo] effects { alloc } {
     exige(mut p, "=")
 }
 
+/// El primer nombre ligado con `mut` en un patrón, o 0.
+fn primer_mut(a: ref Arbol, n: U32) -> U32 {
+    if a.nodos[n].forma == Forma.PatronNombre { return if a.nodos[n].dato == 1 { n } else { 0 }; }
+    for k in 0..a.nodos[n].cuantos {
+        let suyo = primer_mut(ref a, hijo(ref a, n, k));
+        if suyo != 0 { return suyo; }
+    }
+    0
+}
+
+/// Lo que se mira con el patrón `de`, o con los de un `match` si es 0. Con `mut` delante es un lugar, y lo que sale de él es
+/// él mismo: se cambia ahí.
+fn mirado(p: mut Analizador, de: U32, nivel: U64, sin_registro: Bool) -> Result[(), Fallo] effects { alloc } {
+    let base = p.pila.len();
+    let ficha = p.i;
+    let con_mut = come(mut p, "mut");
+    if con_mut and de != 0 {
+        let suya = primer_mut(ref p.arbol, de);
+        if suya != 0 {
+            let como = "lo que sale de un lugar con 'mut' ya se puede cambiar: quita este 'mut'";
+            return Err(sintaxis(ref p, p.arbol.nodos[suya].ficha, como));
+        }
+    }
+    let guardado = p.sin_registro;
+    p.sin_registro = sin_registro;
+    binaria(mut p, nivel)?;
+    p.sin_registro = guardado;
+    if con_mut { cierra(mut p, Forma.Unario, ficha, 0, base); }
+    Ok(())
+}
+
+/// El lugar de un `match mut lugar`, si `n` es lo que mira; si no, 0.
+pub fn lugar_mirado(l: ref Leido, n: U32) -> U32 {
+    let x = ref l.arbol.nodos[n];
+    if x.forma == Forma.Unario and l.fichas[x.ficha].texto == "mut" { hijo(ref l.arbol, n, 0) } else { 0 }
+}
+
 /// Lo que se mira en un `if` o un `while`: algo que es cierto o no, o `let Some(x) = valor`.
 fn condicion(p: mut Analizador, que: Text) -> Result[(), Fallo] effects { alloc } {
     if not hay(ref p, "let") { return expresion(mut p, true); }
@@ -897,10 +934,8 @@ fn condicion(p: mut Analizador, que: Text) -> Result[(), Fallo] effects { alloc 
         ));
     }
     patron_de_let(mut p)?;
-    let guardado = p.sin_registro;
-    p.sin_registro = true;
-    binaria(mut p, 3)?;
-    p.sin_registro = guardado;
+    let de = ultimo(ref p);
+    mirado(mut p, de, 3, true)?;
     if hay(ref p, "and") or hay(ref p, "or") {
         return Err(sintaxis(ref p, p.i, f"un '{que} let' no lleva más condiciones: pon un if dentro o fuera"));
     }
@@ -914,7 +949,8 @@ fn saca(p: mut Analizador) -> Result[(), Fallo] effects { alloc } {
     let ficha = p.i;
     p.i += 1;
     patron_de_let(mut p)?;
-    expresion(mut p, false)?;
+    let de = ultimo(ref p);
+    mirado(mut p, de, 1, false)?;
     let otro = p.i;
     exige(mut p, "else")?;
     bloque(mut p)?;
@@ -1345,7 +1381,7 @@ fn primaria(p: mut Analizador) -> Result[(), Fallo] effects { alloc } {
         return Ok(());
     }
     if come(mut p, "match") {
-        expresion(mut p, true)?;
+        mirado(mut p, 0, 1, true)?;
         exige(mut p, "{")?;
         while not hay(ref p, "}") {
             let brazo = p.pila.len();

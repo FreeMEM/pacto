@@ -53,6 +53,8 @@ enum Lugar {
     Celda(Cell),
     Campo(Box<Lugar>, String),
     Indice(Box<Lugar>, i128, Pos),
+    /// Lo que lleva una variante, por su sitio.
+    Carga(Box<Lugar>, usize),
 }
 
 #[derive(Default)]
@@ -469,6 +471,10 @@ impl<'p> Interprete<'p> {
                 let v = l.borrow()[*i as usize].clone();
                 Ok(v)
             }
+            Lugar::Carga(base, k) => match self.get(base)? {
+                Valor::Enum(e) => Ok(e.vals.get(*k).cloned().unwrap_or(Valor::Unit)),
+                _ => Ok(Valor::Unit),
+            },
         }
     }
 
@@ -494,6 +500,13 @@ impl<'p> Interprete<'p> {
             Lugar::Indice(base, i, pos) => {
                 if let Some(l) = self.cabe(base, *i, *pos)? {
                     l.borrow_mut()[*i as usize] = v;
+                }
+            }
+            Lugar::Carga(base, k) => {
+                if let Valor::Enum(e) = self.get(base)? {
+                    let mut vals = e.vals.clone();
+                    vals[*k] = v;
+                    self.set(base, enumv(&e.enumeracion, &e.variante, vals))?;
                 }
             }
         }
@@ -842,14 +855,18 @@ impl<'p> Interprete<'p> {
                 Ok(Valor::Unit)
             }
             ExprK::Match { subj, brazos } => {
-                let v = self.eval(subj, env)?;
+                let (v, lugar) = match subj.con_mut() {
+                    Some(l) => {
+                        let l = self.place(l, env)?;
+                        (self.get(&l)?, Some(l))
+                    }
+                    None => (self.eval(subj, env)?, None),
+                };
                 for b in brazos {
                     let mut binds = Vec::new();
-                    if Self::encaja(&b.patron, &v, &mut binds) {
+                    if Self::encaja(&b.patron, &v, lugar.as_ref(), &mut binds) {
                         let mut m = Marco::default();
-                        for (k, x) in binds {
-                            m.vars.insert(k, Lugar::Celda(celda(x)));
-                        }
+                        m.vars.extend(binds);
                         env.push(m);
                         let r = self.eval(&b.cuerpo, env);
                         env.pop();
@@ -894,13 +911,14 @@ impl<'p> Interprete<'p> {
         Self::otra_vuelta(r)
     }
 
-    fn encaja(p: &Patron, v: &Valor, binds: &mut Vec<(String, Valor)>) -> bool {
+    /// Con `en`, lo que se liga es una parte de ese lugar.
+    fn encaja(p: &Patron, v: &Valor, en: Option<&Lugar>, binds: &mut Vec<(String, Lugar)>) -> bool {
         match &p.k {
             PatronK::Wild => true,
-            PatronK::Varios(v2) => v2.iter().any(|s| Self::encaja(s, v, binds)),
+            PatronK::Varios(v2) => v2.iter().any(|s| Self::encaja(s, v, en, binds)),
             PatronK::Bind(n) => {
                 binds.retain(|(k, _)| k != n);
-                binds.push((n.clone(), v.clone()));
+                binds.push((n.clone(), en.cloned().unwrap_or_else(|| Lugar::Celda(celda(v.clone())))));
                 true
             }
             PatronK::Lit(l) => match (l, v) {
@@ -917,7 +935,10 @@ impl<'p> Interprete<'p> {
                 if enumeracion.as_ref().is_some_and(|en| en != &e.enumeracion) {
                     return false;
                 }
-                subs.iter().zip(&e.vals).all(|(sp, sv)| Self::encaja(sp, sv, binds))
+                subs.iter().zip(&e.vals).enumerate().all(|(k, (sp, sv))| {
+                    let suyo = en.map(|l| Lugar::Carga(Box::new(l.clone()), k));
+                    Self::encaja(sp, sv, suyo.as_ref(), binds)
+                })
             }
         }
     }

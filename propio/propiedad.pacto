@@ -66,7 +66,7 @@ pub fn declara(c: mut Comprobador, nombre: U32, cambia: Bool, modo: U32, tipo: U
     }
     while c.d.vivas.len() > quedan { let _fuera = c.d.vivas.pop(); }
     c.d.vivas.push(c.d.vars.len());
-    c.d.vars.push(Var { nombre, cambia, modo, tipo, vista: false, puntero: false, origenes: [] });
+    c.d.vars.push(Var { nombre, cambia, modo, tipo, vista: false, puntero: false, origenes: [], dentro: false });
 }
 
 /// La última variable que se ve con un nombre: su sitio en `vars`.
@@ -297,6 +297,19 @@ pub fn toca_prestada(c: mut Comprobador, n: U32) -> Bool effects { alloc } {
 pub fn presta_a(c: mut Comprobador, n: U32, por: U32, suya: U32) effects { alloc } {
     let hondo = c.d.bloques.len();
     if let Some(v) = la_de(mut c, n) { c.d.prestadas.push(Prestada { var: v, lugar: n, por, suya, hondo }); }
+}
+
+/// Lo que acaba de ligar un patrón en un `match mut lugar` es una parte de ese lugar. En un bloque, queda libre como el de un
+/// `let v = mut lugar`.
+pub fn presta_dentro(c: mut Comprobador, lugar: U32, en_bloque: Bool) effects { alloc } {
+    for k in del_bloque(ref c)..c.d.vivas.len() {
+        let v = c.d.vivas[k];
+        c.d.vars[v].cambia = true;
+        c.d.vars[v].modo = analizador.modo_mut();
+        let antes = c.d.prestadas.len();
+        presta_a(mut c, lugar, c.d.vars[v].nombre, v);
+        if en_bloque and c.d.prestadas.len() > antes { c.d.prestadas[antes].hondo += 1; }
+    }
 }
 
 /// Detrás de la sentencia `k` del bloque `n`: el lugar de un `let v = mut lugar` queda libre cuando lo que falta del bloque ya

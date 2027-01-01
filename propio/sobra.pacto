@@ -8,6 +8,7 @@ use propio.analizador
 use propio.analizador.{Forma}
 use propio.base.{Comprobador, aviso, cuantos, ficha, forma, hijo, nombre_de, nombre_del_dato, nombre_en, texto}
 use propio.lexico.{arregla}
+use propio.nombres
 use propio.propiedad
 
 /// De dónde sale un nombre.
@@ -25,6 +26,10 @@ enum De {
     Sitio,
     /// Lo mismo, en un `for mut`.
     Cada,
+    /// Lo mismo, en un patrón de un `match mut lugar`.
+    Dentro,
+    /// El `mut` de un `match mut lugar`: cambia si cambia algo de lo que sale.
+    Mut,
 }
 
 type Nombre {
@@ -109,6 +114,26 @@ fn para(c: mut Comprobador, m: mut Mira, n: U32) effects { alloc } {
     cierra(mut m, antes);
 }
 
+/// `match mut lugar`.
+fn dentro(c: mut Comprobador, m: mut Mira, n: U32, lugar: U32) effects { alloc } {
+    mira(mut c, mut m, lugar);
+    cambia(mut c, mut m, lugar);
+    let suyo = m.todas.len();
+    let nada = nombres.numero(mut c.t.nombres, ref "");
+    declara(mut m, nada, De.Mut, true, ficha(ref c, hijo(ref c, n, 0)), 0);
+    let _fuera = m.vivas.pop();
+    for k in 1..cuantos(ref c, n) {
+        let brazo = hijo(ref c, n, k);
+        let antes = m.vivas.len();
+        mira(mut c, mut m, hijo(ref c, brazo, 0));
+        for j in antes..m.vivas.len() { m.todas[m.vivas[j]].de = De.Dentro; }
+        let son = m.vivas[antes..m.vivas.len()].copy();
+        mira(mut c, mut m, hijo(ref c, brazo, 1));
+        cierra(mut m, antes);
+        for x in son { if m.todas[x].cambia { m.todas[suyo].cambia = true; } }
+    }
+}
+
 fn mira(c: mut Comprobador, m: mut Mira, n: U32) effects { alloc } {
     let f = ficha(ref c, n);
     let dato = c.l.arbol.nodos[n].dato;
@@ -152,6 +177,10 @@ fn mira(c: mut Comprobador, m: mut Mira, n: U32) effects { alloc } {
             if ["push", "pop", "take"].contains(suyo) { cambia(mut c, mut m, hijo(ref c, n, 0)); }
         },
         Forma.Para => para(mut c, mut m, n),
+        Forma.Segun => {
+            let lugar = analizador.lugar_mirado(ref c.l, hijo(ref c, n, 0));
+            if lugar == 0 { hijos(mut c, mut m, n); } else { dentro(mut c, mut m, n, lugar); }
+        },
         _ => hijos(mut c, mut m, n),
     }
 }
@@ -171,12 +200,12 @@ pub fn avisa(c: mut Comprobador, n: U32) effects { alloc } {
     for x in m.todas {
         let como = texto(ref c, x.nombre);
         if como.starts_with("_") { continue; }
-        let es_un_sitio = x.de in [De.Sitio, De.Cada];
-        let usada = x.usada or x.de == De.Param or es_un_sitio and x.cambia;
+        let es_un_sitio = x.de in [De.Sitio, De.Cada, De.Dentro];
+        let usada = x.usada or x.de in [De.Param, De.Mut] or es_un_sitio and x.cambia;
         if not usada {
             let mensaje = if x.cambia { f"a '{como}' se le da un valor y nadie lo lee" } else { f"'{como}' no se usa" };
             let ayuda = match x.de {
-                De.Hueco => f"pon '_' en lugar de '{como}'",
+                De.Hueco | De.Dentro => f"pon '_' en lugar de '{como}'",
                 De.Cada => f"pon '_' en lugar de 'mut {como}'",
                 De.Campo => f"si no hace falta, escribe '{texto(ref c, x.campo)}: _'",
                 De.Cual => f"quita '{como}, ' del for",
@@ -184,11 +213,9 @@ pub fn avisa(c: mut Comprobador, n: U32) effects { alloc } {
             };
             aviso(mut c, "W0202", mensaje, x.ficha, arregla("quitar_variable", ayuda));
         } else if x.con_mut and not x.cambia {
-            let mensaje = if x.de == De.Param {
-                f"'{quien}' pide '{como}' con mut y no lo cambia"
-            } else {
-                f"'{como}' no cambia nunca: le sobra el mut"
-            };
+            let mensaje = if x.de == De.Param { f"'{quien}' pide '{como}' con mut y no lo cambia" }
+                else if x.de == De.Mut { "nada de lo que sale de aquí cambia: le sobra el mut" }
+                else { f"'{como}' no cambia nunca: le sobra el mut" };
             let ayuda = match x.de {
                 De.Param => "pídelo con 'ref', o sin nada si se copia solo",
                 De.Sitio => "pon 'ref' en lugar de 'mut'",

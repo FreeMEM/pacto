@@ -40,6 +40,8 @@ pub(crate) struct Var {
     pub puntero: bool,
     /// Las variables de las que cuelga, también a través de otras vistas.
     pub origenes: Vec<u64>,
+    /// La liga un patrón, de algo que está en un lugar: con `mut` delante de ese lugar se podría cambiar.
+    pub dentro: bool,
 }
 
 /// Un bucle mientras se comprueba su cuerpo.
@@ -240,7 +242,18 @@ impl<'a> Comprobador<'a> {
 
     pub(crate) fn nueva_var(&mut self, name: &str, mutable: bool, mode: Modo, ty: T) -> Var {
         self.uids += 1;
-        Var { name: name.into(), mutable, mode, ty, uid: self.uids, vista: false, puntero: false, origenes: vec![] }
+        Var { name: name.into(), mutable, mode, ty, uid: self.uids, vista: false, puntero: false, origenes: vec![], dentro: false }
+    }
+
+    /// Qué hacer para poder cambiar una variable: `si_no`, salvo si es un parámetro o si la liga un patrón.
+    pub(crate) fn para_cambiar(v: &Var, si_no: Arreglo) -> Arreglo {
+        if v.dentro {
+            return Arreglo::nuevo("mirar_con_mut", format!("para cambiar '{}' en su sitio, pon 'mut' delante de lo que mira el patrón: 'match mut …', 'if let … = mut …'", v.name));
+        }
+        if v.mode != Modo::Own {
+            return Arreglo::nuevo("pedir_mut", format!("recibe '{}' como 'mut' en lugar de 'ref'", v.name));
+        }
+        si_no
     }
 
     // --- declaración ---
@@ -753,8 +766,11 @@ impl<'a> Comprobador<'a> {
                     v.vista = true;
                     v.puntero = self.es_puntero(valor, &v.ty);
                     if v.puntero && *mutable {
+                        // El analizador escribe así el `mut x` de un `let Some(mut x) = …`.
+                        let de_patron = if let ExprK::Var(n) = &valor.k { self.lookup(n).filter(|w| w.dentro && n == nombre) } else { None };
                         self.err_con("E0401", "asignacion_inmutable", format!("'{nombre}' mira algo prestado, y por ahí solo se lee: no puede ser mut"), *pos,
-                                     vec![Arreglo::nuevo("copiar", "guarda una copia con .copy() y cámbiala")]);
+                                     [Arreglo::nuevo("copiar", "guarda una copia con .copy() y cámbiala")].into_iter()
+                                         .chain(de_patron.map(|v| Self::para_cambiar(&v, Arreglo::nuevo("", "")))).collect());
                     }
                     v.origenes = o;
                 }

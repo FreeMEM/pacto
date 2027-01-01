@@ -1,6 +1,6 @@
 //! Convierte nodos otra vez en texto (para contratos, explicaciones y trazas), como `pacto/formato.py`.
 
-use crate::ast::{Arg, EN_TEXTO, Expr, ExprK, Modo, PatronK, TROZO, Tipo};
+use crate::ast::{Arg, EN_TEXTO, Expr, ExprK, Modo, TROZO, Tipo};
 
 fn prec(op: &str) -> u8 {
     match op {
@@ -56,7 +56,7 @@ fn fmt(e: &Expr, parent: u8) -> String {
             format!("{nombre} {{ {} }}", campos.iter().map(|(n, v, p)| if v.pos == *p { n.clone() } else { format!("{n}: {}", fmt(v, 0)) }).collect::<Vec<_>>().join(", "))
         }
         // `x in …`, si `x` no es una variable (`analizar::esta`).
-        ExprK::Match { subj, brazos } if matches!(&brazos[..], [b] if matches!(&b.patron.k, PatronK::Bind(n) if n == "in")) => {
+        ExprK::Match { subj, brazos } if e.es_in() => {
             let s = format!("{} in {}", fmt(subj, 4), en_que(&brazos[0].cuerpo));
             if 3 < parent { format!("({s})") } else { s }
         }

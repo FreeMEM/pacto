@@ -411,8 +411,8 @@ fn cabe(q: mut Maquina, i: ref Instr) effects { alloc } {
 
 // --- los patrones ---
 
-/// Si un valor encaja en un patrón. Lo que liga queda en su hueco.
-fn encaja(q: mut Maquina, p: U32, v: ref Valor) -> Bool {
+/// Si un valor encaja en un patrón, o lo que hay en una dirección. Lo que liga, o dónde está, queda en su hueco.
+fn encaja(q: mut Maquina, p: U32, v: ref Valor) -> Bool effects { alloc } {
     let a = q.p.codigo.patrones[p].a;
     match q.p.codigo.patrones[p].que {
         Pide.Todo => true,
@@ -421,7 +421,7 @@ fn encaja(q: mut Maquina, p: U32, v: ref Valor) -> Bool {
             q.huecos[k] = v.copy();
             true
         },
-        Pide.Igual => valores.igual(ref q.p.m, ref q.p.codigo.constantes[a], ref v),
+        Pide.Igual => valores.igual(ref q.p.m, ref q.p.codigo.constantes[a], ref mira(ref q, ref v)),
         Pide.Alguno => {
             for k in 0..q.p.codigo.patrones[p].dentro.len() {
                 if encaja(mut q, q.p.codigo.patrones[p].dentro[k], ref v) { return true; }
@@ -429,6 +429,7 @@ fn encaja(q: mut Maquina, p: U32, v: ref Valor) -> Bool {
             false
         },
         Pide.Variante => {
+            if v.clase == Clase.Direccion { return encaja_en(mut q, p, ref v); }
             if v.otro != a { return false; }
             for k in 0..q.p.codigo.patrones[p].dentro.len() {
                 let suyo = q.p.codigo.patrones[p].dentro[k];
@@ -437,6 +438,24 @@ fn encaja(q: mut Maquina, p: U32, v: ref Valor) -> Bool {
             true
         },
     }
+}
+
+/// Lo mismo, con una variante que está en una dirección. Lo que lleva pasa antes a un sitio suyo: una opción que se copia sola lo
+/// comparte con sus copias.
+fn encaja_en(q: mut Maquina, p: U32, d: ref Valor) -> Bool effects { alloc } {
+    let mut v = mira(ref q, ref d);
+    let hay = q.p.codigo.patrones[p].dentro.len();
+    if v.otro != q.p.codigo.patrones[p].a { return false; }
+    if hay == 0 { return true; }
+    let mut suyos: List[Valor] = [];
+    for k in 0..hay { suyos.push(valores.uno_de(ref q.p.m, ref v, k)); }
+    v.m = valores.de_lista(mut q.p.m, suyos).m;
+    guarda(mut q, ref d, v.copy());
+    for k in 0..hay {
+        let suyo = q.p.codigo.patrones[p].dentro[k];
+        if not encaja(mut q, suyo, ref direccion(1, v.m, k)) { return false; }
+    }
+    true
 }
 
 // --- las funciones ---

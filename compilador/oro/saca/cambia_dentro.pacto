@@ -1,0 +1,139 @@
+module cambia_dentro level 1
+
+// Con `mut` delante de lo que se mira, lo que sale del patrón es ese mismo sitio: se cambia ahí, sin sacarlo ni copiarlo.
+
+type Edad = U64 where value < 150
+
+type Motor {
+    vueltas: U64,
+    notas: List[U64],
+}
+
+enum Figura {
+    Punto,
+    Circulo(r: U64),
+    Caja(a: U64, m: Motor),
+    Doble(una: Option[U64], otra: Option[Motor]),
+}
+
+type Cancion {
+    motor: Option[Motor],
+    figuras: List[Figura],
+    tono: U64,
+    edad: Option[Edad],
+    nombre: Result[Text, U64],
+}
+
+fn toca(m: mut Motor) effects { alloc } {
+    m.vueltas += 1;
+    m.notas.push(m.vueltas);
+}
+
+fn suma(n: mut U64, x: U64) { n += x; }
+
+fn crece(f: mut Figura) effects { alloc } {
+    match mut f {
+        Figura.Circulo(r) => { r *= 2; },
+        Figura.Caja(a, m) => {
+            a += m.vueltas;
+            suma(mut m.vueltas, a);
+            toca(mut m);
+        },
+        Figura.Doble(Some(x), Some(m)) => {
+            x += 1;
+            m.vueltas = x;
+        },
+        Figura.Doble(x, _) => { x = Some(7); },
+        // Aquí no hay ningún nombre: se cambia entero.
+        Figura.Punto => { f = Figura.Circulo(1); },
+    }
+}
+
+fn dice(f: ref Figura) -> Text effects { alloc } {
+    match f {
+        Figura.Punto => "punto",
+        Figura.Circulo(r) => f"círculo {r}",
+        Figura.Caja(a, m) => f"caja {a} {m.vueltas} {m.notas.len()}",
+        Figura.Doble(
+            a,
+            b,
+        ) => f"doble {if let Some(x) = a { x } else { 0 }} {if let Some(m) = b { m.vueltas } else { 0 }}",
+    }
+}
+
+/// Da un paso, o dice que no hay motor.
+fn paso(c: mut Cancion) -> Bool effects { alloc } {
+    let Some(m) = mut c.motor else { return false; };
+    // Otro campo del mismo registro se puede leer.
+    m.vueltas += c.tono;
+    toca(mut m);
+    true
+}
+
+fn main(out: Key[Console]) effects { console.print, alloc } {
+    let mut c = Cancion {
+        motor: Some(Motor { vueltas: 1, notas: [] }),
+        figuras: [
+            Figura.Punto,
+            Figura.Circulo(4),
+            Figura.Caja(3, Motor { vueltas: 5, notas: [1] }),
+            Figura.Doble(Some(1), Some(Motor { vueltas: 0, notas: [] })),
+            Figura.Doble(None, None),
+        ],
+        tono: 10,
+        edad: Some(140),
+        nombre: Ok("la"),
+    };
+    out.print(paso(mut c));
+    if let Some(m) = mut c.motor {
+        m = Motor { vueltas: m.vueltas * 2, notas: [7, 8, 9] };
+        for mut x in m.notas { x += 1; }
+        let n = mut m.notas[0];
+        n = 100;
+    }
+    if let Some(m) = c.motor { out.print(f"{m.vueltas} {m.notas[0]} {m.notas[2]}"); }
+    // Detrás de la última vez que se usa `m`, el lugar queda libre.
+    if let Some(m) = mut c.motor {
+        toca(mut m);
+        c.motor = None;
+    }
+    out.print(paso(mut c));
+    for mut f in c.figuras { crece(mut f); }
+    for f in c.figuras { out.print(dice(ref f)); }
+    // El índice se calcula una vez.
+    let mut i: U64 = 1;
+    if let Figura.Circulo(r) = mut c.figuras[i] {
+        i = 0;
+        r = 99;
+    }
+    out.print(f"{i} {dice(ref c.figuras[1])}");
+    match mut c.nombre {
+        Ok(t) => { t += "-la"; },
+        Err(n) => { n = 0; },
+    }
+    if let Ok(t) = c.nombre { out.print(t); }
+    // Lo que se copia solo no comparte nada con sus copias.
+    let mut dos = Some(Some(3));
+    let antes = dos;
+    if let Some(Some(n)) = mut dos { n = 8; }
+    out.print(f"{dos == Some(Some(8))} {antes == Some(Some(3))}");
+    let mut veces: U64 = 0;
+    while let Some(Some(n)) = mut dos {
+        veces += 1;
+        n -= 1;
+        let ya = n == 5;
+        if ya { dos = None; }
+    }
+    // Lo que vale el `match`, si se copia solo, sale con él.
+    let queda = match mut c.edad {
+        Some(e) => {
+            e += 9;
+            e
+        },
+        None => 0,
+    };
+    out.print(f"{veces} {queda}");
+    // La condición de lo que lleva se mira en cuanto cambia.
+    if let Some(e) = mut c.edad { e += 1; }
+    out.print("no se llega");
+}

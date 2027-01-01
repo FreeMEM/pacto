@@ -387,9 +387,15 @@ impl<'a> Comprobador<'a> {
             }
             ExprK::Match { subj, brazos } => {
                 // El valor de un `unsafe` es de quien lo mira, como el de una llamada.
-                let st = fijar_dentro(self.expr(subj, matches!(subj.k, ExprK::Unsafe { .. }), false));
+                let lugar = subj.con_mut();
+                let st = self.expr(lugar.unwrap_or(subj), matches!(subj.k, ExprK::Unsafe { .. }), false);
+                if let (Some(l), Some(_)) = (lugar, &st) {
+                    self.se_presta_con_mut(l, "mut");
+                }
+                let st = fijar_dentro(st);
                 let subj_origenes = (Self::root_var(subj).is_some() || self.vista_de(subj).is_some()).then(|| self.origenes_de(subj))
-                    .or_else(|| Some(self.lo_que_mira(subj)).filter(|o| !o.is_empty() && !matches!(subj.k, ExprK::Unsafe { .. })));
+                    .or_else(|| Some(self.lo_que_mira(subj)).filter(|o| !o.is_empty() && !matches!(subj.k, ExprK::Unsafe { .. })))
+                    .filter(|_| lugar.is_none());
                 let start = self.ctx().moved.clone();
                 let mut results = Vec::new();
                 let mut t_out = None;
@@ -397,6 +403,11 @@ impl<'a> Comprobador<'a> {
                     self.ctx().moved = start.clone();
                     self.push();
                     self.pattern(&b.patron, &st);
+                    if let Some(l) = lugar {
+                        self.presta_dentro(l, matches!(b.cuerpo.k, ExprK::Block(_)));
+                    }
+                    let en_lugar = Self::root_var(subj).is_some();
+                    self.ctx().scopes.last_mut().unwrap().values_mut().for_each(|v| v.dentro = en_lugar);
                     // Lo ligado de un lugar es un préstamo de ese lugar; lo de un temporal se mueve.
                     if let Some(o) = subj_origenes.clone() {
                         let copia: Vec<bool> = self.ctx().scopes.last().unwrap().values().map(|v| v.ty.clone()).collect::<Vec<_>>()
@@ -1134,7 +1145,7 @@ impl<'a> Comprobador<'a> {
             && let Some(v) = Self::root_var(recv).and_then(|n| self.lookup(n)) {
                 if !v.mutable {
                     self.err_con("E0401", "asignacion_inmutable", format!("'{nombre}' modifica '{}', que no es mutable", v.name), pos,
-                                 vec![Arreglo::nuevo("declarar_mut", format!("declara 'let mut {}' o recíbelo con 'mut'", v.name))]);
+                                 vec![Self::para_cambiar(&v, Arreglo::nuevo("declarar_mut", format!("declara 'let mut {}' o recíbelo con 'mut'", v.name)))]);
                 }
                 self.check_not_iterated(&v, recv, pos);
             }

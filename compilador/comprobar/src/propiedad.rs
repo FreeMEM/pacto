@@ -41,11 +41,7 @@ impl<'a> Comprobador<'a> {
             return (vec![], None);
         };
         if !v.mutable {
-            let fix = if v.mode == Modo::Own {
-                Arreglo::nuevo("declarar_mut", format!("declara 'let mut {}'", v.name))
-            } else {
-                Arreglo::nuevo("pedir_mut", format!("recibe '{}' como 'mut' en lugar de 'ref'", v.name))
-            };
+            let fix = Self::para_cambiar(&v, Arreglo::nuevo("declarar_mut", format!("declara 'let mut {}'", v.name)));
             self.err_con("E0401", "asignacion_inmutable", format!("'{}' no es mutable", v.name), pos, vec![fix]);
         }
         self.check_not_iterated(&v, target, pos);
@@ -181,10 +177,10 @@ impl<'a> Comprobador<'a> {
         true
     }
 
-    /// Lo que va a recorrer un `for mut`, o el lugar de un `let v = mut lugar`: algo que se puede cambiar, sin condiciones y
-    /// que nadie más mira. `como`: cómo se escribe.
+    /// Lo que va a recorrer un `for mut`, o el lugar de un `let v = mut lugar` o de un `match mut lugar`: algo que se puede
+    /// cambiar, sin condiciones y que nadie más mira. `como`: cómo se escribe.
     pub(crate) fn se_presta_con_mut(&mut self, e: &Expr, como: &str) {
-        let de_bucle = como == "for mut";
+        let es_let = como == "let … = mut";
         let Some(v) = Self::root_var(e).and_then(|n| self.lookup(n)) else {
             self.err_con("E0403", "modo_de_paso", format!("'{como}' lleva una variable o una parte de ella"), e.pos,
                          vec![Arreglo::nuevo("guardar_en_variable", "guárdalo antes en una variable: let mut l = …;")]);
@@ -192,7 +188,7 @@ impl<'a> Comprobador<'a> {
         };
         if !v.mutable {
             self.err_con("E0402", "prestamo_mut", format!("'{}' no es mutable: no vale con '{como}'", v.name), e.pos,
-                         vec![Arreglo::nuevo("declarar_mut", format!("declara 'let mut {}'", v.name))]);
+                         vec![Self::para_cambiar(&v, Arreglo::nuevo("declarar_mut", format!("declara 'let mut {}'", v.name)))]);
         }
         self.check_not_iterated(&v, e, e.pos);
         // La condición de eso, o la de lo que lo lleva, se miraría a medio cambiar.
@@ -200,7 +196,7 @@ impl<'a> Comprobador<'a> {
         let mut x = e;
         loop {
             let t = self.sitio(x, true);
-            if (de_bucle || !std::ptr::eq(x, e)) && self.base_of(&t) != t {
+            if (!es_let || !std::ptr::eq(x, e)) && self.base_of(&t) != t {
                 self.err_con("E0707", "tipos_incompatibles",
                              format!("'{como}' no entra en lo que tiene una condición, y '{}' es {}", pacto_sintaxis::formato::fmt_expr(x), rep(&t)), e.pos,
                              vec![Arreglo::nuevo("sitio_entero", "escribe el sitio entero cada vez: así se mira en cada cambio")]);
@@ -209,6 +205,24 @@ impl<'a> Comprobador<'a> {
             match &x.k {
                 ExprK::Field { base, .. } | ExprK::Index { base, .. } => x = base,
                 _ => return,
+            }
+        }
+    }
+
+    /// Lo que acaba de ligar un patrón en un `match mut lugar` es una parte de ese lugar. En un bloque, queda libre como el de
+    /// un `let v = mut lugar`.
+    pub(crate) fn presta_dentro(&mut self, lugar: &Expr, en_bloque: bool) {
+        let mut son = vec![];
+        for v in self.ctx().scopes.last_mut().unwrap().values_mut() {
+            v.mutable = true;
+            v.mode = Modo::Mut;
+            son.push((v.uid, v.name.clone()));
+        }
+        son.sort();
+        for (uid, nombre) in son {
+            self.presta_a(lugar, &nombre, uid);
+            if en_bloque && let Some(p) = self.ctx().prestadas.last_mut().filter(|p| p.suya == uid) {
+                p.hondo += 1;
             }
         }
     }
@@ -601,7 +615,7 @@ impl<'a> Comprobador<'a> {
                         && a.modo == Modo::Mut {
                             if !v.mutable {
                                 self.err_con("E0402", "prestamo_mut", format!("'{}' no es mutable: no se puede prestar con 'mut'", v.name), a.pos,
-                                             vec![Arreglo::nuevo("declarar_mut", format!("declara 'let mut {}'", v.name))]);
+                                             vec![Self::para_cambiar(&v, Arreglo::nuevo("declarar_mut", format!("declara 'let mut {}'", v.name)))]);
                             }
                             self.check_cambia(&v, &a.expr, a.pos, n);
                         }

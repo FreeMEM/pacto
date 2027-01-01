@@ -160,6 +160,7 @@ impl Vuelca {
             TK::Arit(op, ..) => format!("cuenta {op}"),
             TK::Cmp(op, ..) => format!("compara {op}"),
             TK::Campo(_, k) => format!("campo {k}"),
+            TK::Carga(_, v, k) => format!("carga {v} {k}"),
             TK::Variante(k, _) => format!("variante {k}"),
             TK::Llamada(f, _) => format!("llamada {f}"),
             TK::Llave { metodo, .. } => format!("llave {metodo}"),
@@ -194,7 +195,7 @@ impl Vuelca {
         match &e.k {
             TK::Int(_) | TK::Float(_) | TK::Str(_) | TK::Bool(_) | TK::Unit | TK::Local(..) | TK::Old(_) | TK::Nulo | TK::Par(..) => {}
             TK::Lista(v) | TK::Variante(_, v) => hijos.extend(v),
-            TK::No(a) | TK::Neg(a) | TK::Campo(a, _) | TK::Copia(a) | TK::Mover(a) | TK::Ref(a) | TK::VistaDe(a) | TK::Conv(a)
+            TK::No(a) | TK::Neg(a) | TK::Campo(a, _) | TK::Carga(a, ..) | TK::Copia(a) | TK::Mover(a) | TK::Ref(a) | TK::VistaDe(a) | TK::Conv(a)
             | TK::Prueba(a) | TK::ATexto(a) | TK::Relleno(a) => hijos.push(a),
             TK::Arit(_, a, b) | TK::Cmp(_, a, b) | TK::Y(a, b) | TK::O(a, b) | TK::Concat(a, b) | TK::Indice(a, b) => hijos.extend([&**a, &**b]),
             TK::Llave { recv, args, .. } | TK::Metodo { recv, args, .. } => {

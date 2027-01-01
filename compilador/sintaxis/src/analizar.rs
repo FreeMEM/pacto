@@ -567,7 +567,9 @@ impl Parser {
                     cola = Some(Box::new(expr));
                     break;
                 }
-                if !matches!(expr.k, ExprK::If { .. } | ExprK::Match { .. } | ExprK::Block(_) | ExprK::Unsafe { .. } | ExprK::While { .. } | ExprK::For { .. }) {
+                if expr.es_in()
+                    || !matches!(expr.k, ExprK::If { .. } | ExprK::Match { .. } | ExprK::Block(_) | ExprK::Unsafe { .. } | ExprK::While { .. } | ExprK::For { .. })
+                {
                     return Err(sintaxis("falta ';' al final de la sentencia", self.cur().pos)
                         .con(vec![Arreglo::nuevo("anadir_punto_y_coma", "añade ';'")]));
                 }
@@ -595,11 +597,25 @@ impl Parser {
         Ok((patron, mutables))
     }
 
+    /// Lo que se mira con unos patrones. Con `mut` delante es un lugar, y lo que sale de él es él mismo: se cambia ahí.
+    fn mirado(&mut self, mutables: &[(String, Pos)], nivel: usize, no_record: bool) -> R<Box<Expr>> {
+        let pos = self.cur().pos;
+        let con_mut = self.eat_kw("mut").is_some();
+        if con_mut && let Some((_, suya)) = mutables.first() {
+            return Err(sintaxis("lo que sale de un lugar con 'mut' ya se puede cambiar: quita este 'mut'", *suya));
+        }
+        let fuera = std::mem::replace(&mut self.no_record, no_record);
+        let e = self.binary(nivel);
+        self.no_record = fuera;
+        let e = Box::new(e?);
+        Ok(if con_mut { Box::new(Expr { k: ExprK::Unary { op: "mut", expr: e }, pos }) } else { e })
+    }
+
     fn saca(&mut self) -> R<Expr> {
         let pos = self.expect_kw("let")?;
         let ppos = self.cur().pos;
         let (patron, mutables) = self.patron_de_let()?;
-        let subj = Box::new(self.expr(false)?);
+        let subj = self.mirado(&mutables, 0, false)?;
         let epos = self.expect_kw("else")?;
         let otro = self.block()?;
         if !bloque_sale(&otro) {
@@ -619,10 +635,7 @@ impl Parser {
         }
         let ppos = self.cur().pos;
         let (patron, mutables) = self.patron_de_let()?;
-        let fuera = std::mem::replace(&mut self.no_record, true);
-        let subj = self.binary(2);
-        self.no_record = fuera;
-        let subj = Box::new(subj?);
+        let subj = self.mirado(&mutables, 2, true)?;
         if self.at_kw("and") || self.at_kw("or") {
             return Err(sintaxis(format!("un '{que} let' no lleva más condiciones: pon un if dentro o fuera"), self.cur().pos));
         }
@@ -1056,7 +1069,7 @@ impl Parser {
             return Err(sintaxis("'let' solo va justo detrás de un 'if' o un 'while': pon un if dentro de otro", pos));
         }
         if self.eat_kw("match").is_some() {
-            let subj = Box::new(self.expr(true)?);
+            let subj = self.mirado(&[], 0, true)?;
             self.expect_p("{")?;
             let mut brazos = Vec::new();
             while !self.at_p("}") {
