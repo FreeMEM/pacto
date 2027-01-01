@@ -313,6 +313,32 @@ fn con_topes(n: mut Apunte, x: I64) -> I64 {
     a + b + c + d + e + f + g
 }
 
+fn sin_su_signo(x: I64, n: mut Apunte) -> Text effects { alloc } {
+    let a = x.abs();
+    let b = x.abs() + 1;
+    let c = n.salto.abs();
+    let d = (x * 2 - 3).abs().min(7);
+    let e = (x - 4).abs().min(9);
+    let mut f = x.abs();
+    f += 1;
+    n.son[0] = n.son[0].abs();
+    f"{a} {b} {c} {d} {e} {f} {n}"
+}
+
+// Estos no son lo mismo.
+fn con_su_signo(x: I64, y: I64, z: F64, w: U64) -> Text effects { alloc } {
+    let a = if x < 0 { x } else { -x };
+    let b = if x < 0 { -y } else { x };
+    let c = if x < 1 { -x } else { x };
+    let d = if z < 0.0 { -z } else { z };
+    let e = if w > 0 { w } else { 0 - w };
+    let f = if el_doble(x) < 0 { -el_doble(x) } else { el_doble(x) };
+    let g = if x < 0 { 1 - x } else { x };
+    let mut h = x;
+    if h > 0 { h = -h; }
+    f"{a} {b} {c} {d} {e} {f} {g} {h}"
+}
+
 fn entre_dos(x: I64, y: I64, t: I64) -> Text effects { alloc } {
     let a = x.max(0).min(9);
     let b = x.min(9).max(0 - 3);
@@ -755,6 +781,8 @@ fn main(k: Key[Console]) effects { console.print, alloc } {
             let mut n = Apunte { salto: x * 5000, tope: y, son: [x, y] };
             k.print(f"{dos_a_dos(x, y, ref n)} {se_quedan(x, y, 3)} {entre_dos(x, y, 3)} {entre_dos(x, y, -3)}");
             k.print(con_parentesis(x, y, ref n.son));
+            let mut otro = n.copy();
+            k.print(f"{sin_su_signo(x, mut otro)} {con_su_signo(x, y, x.to_f64() / 2.0, x.wrap_u64() & 7)}");
             k.print(f"{con_topes(mut n, x)} {n} {el_menor(x, y)} {el_menor(1.5, 2.5)}");
         }
     }

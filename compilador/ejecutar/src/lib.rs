@@ -1441,7 +1441,8 @@ impl<'p> Interprete<'p> {
             },
             "abs" => match r {
                 Valor::Float(x, f) => Valor::Float(x.abs(), f),
-                _ => return Err(self.trap("R0099", "interno", "abs sobre algo que no es un decimal".into(), pos)),
+                Valor::Int(n) => Valor::Int(self.check_int(n.abs(), pos, self.tipo_op(pos))?),
+                _ => return Err(self.trap("R0099", "interno", "abs sobre algo que no es un número".into(), pos)),
             },
             // El otro solo si es menor (o mayor): con un NaN, o si son iguales, este.
             "min" | "max" => match (&r, &a[0]) {

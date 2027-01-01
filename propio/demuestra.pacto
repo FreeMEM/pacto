@@ -872,6 +872,22 @@ fn vale_igual(m: ref Mir, x: U32, p: U32, s: ref Marcas) -> Bool {
     x == p or hechos.llega(ref s, x) > 0
 }
 
+/// Si uno de los dos guarda el otro cambiado de signo, `0 - x`.
+fn es_lo_contrario(m: ref Mir, a: ref Analisis, e: ref Estado, uno: U32, otro: U32) -> Bool {
+    let Some(x) = cosa(ref m, ref a, uno) else { return false; };
+    let Some(y) = cosa(ref m, ref a, otro) else { return false; };
+    any(
+        g.op == 1 and es_cero(ref a, g.a) and (g.x == y >> 1 and g.b == x or g.x == x >> 1 and g.b == y)
+        for g in e.guardan
+    )
+}
+
+fn es_cero(a: ref Analisis, t: U32) -> Bool {
+    t >= desde_numeros() and cotas.igual(ref a.numeros[t - desde_numeros()], ref cotas.natural(0))
+}
+
+fn desde_cero() -> Cotas { Cotas { de: cotas.natural(0), a: cotas.todo().a } }
+
 /// Si lo menos que vale algo es 0 o más, y si es 1 o más.
 fn al_menos(son: ref Option[Cotas], cuanto: U64) -> Bool {
     let k = cotas.natural(cuanto);
@@ -1029,6 +1045,10 @@ fn paso(m: ref Mir, a: ref Analisis, e: mut Estado, p: ref Paso, s: mut Marcas) 
             corre(ref e, r, suya, true, ref de_uno, mut nuevos);
         }
         son = cotas_de_cuenta(ref a, p.dato, ref de_uno, ref de_otro, p.tipo);
+        // `x.abs()`: uno de los dos no es negativo.
+        if p.dato == 14 and es_lo_contrario(ref m, ref a, ref e, uno, otro) {
+            son = match son { Some(c) => cotas.corta(ref c, ref desde_cero()), None => None };
+        }
     } else if p.hace == Hace.Metodo and p.dato == a.len {
         if let Some(l) = cosa(ref m, ref a, uno) { nuevos = iguala(suya, l + 1); }
         son = Some(su_largo(ref m, ref a, ref e, uno));

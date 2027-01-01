@@ -1234,7 +1234,8 @@ fn metodo(b: mut Baja, n: U32) -> U32 effects { alloc } {
             mira(mut b, paso(Hace.MiraAEntero, 0, 0, f), [vale(x)]);
             guarda(mut b, i64, paso(Hace.AEntero, 0, 0, 0), [vale(x)])
         },
-        "sqrt" | "abs" => de_decimal(mut b, n),
+        "sqrt" => de_decimal(mut b, n),
+        "abs" => if tipador.es_decimal(ref b.m.t, k) { de_decimal(mut b, n) } else { sin_signo(mut b, n, f) },
         "push" => {
             let l = lugar(mut b, de);
             let x = toma(mut b, hijo(ref b, n, 1));
@@ -1327,6 +1328,17 @@ fn a_decimal(b: mut Baja, de: U32, a: U32) -> U32 effects { alloc } {
 fn de_decimal(b: mut Baja, n: U32) -> U32 effects { alloc } {
     let x = operando(mut b, hijo(ref b, n, 0));
     guarda(mut b, tipo(ref b, n), paso(Hace.DeDecimal, 0, dato(ref b, n), b.m.t.nodos[n].ficha), [vale(x)])
+}
+
+/// `x.abs()` de un entero: el mayor de `x` y `-x`. El menor de su tipo no tiene contrario (R0003).
+fn sin_signo(b: mut Baja, n: U32, f: U32) -> U32 effects { alloc } {
+    let k = tipo(ref b, n);
+    let x = operando(mut b, hijo(ref b, n, 0));
+    let x = guarda(mut b, k, paso(Hace.Usa, 0, 0, 0), [vale(x)]);
+    let cero = entero(mut b, k, 0);
+    mira(mut b, paso(Hace.MiraCuenta, k, 1, f), [vale(cero), vale(x)]);
+    let menos = guarda(mut b, k, paso(Hace.Cuenta, k, 1, 0), [vale(cero), vale(x)]);
+    guarda(mut b, k, paso(Hace.Cuenta, k, 14, 0), [vale(x), vale(menos)])
 }
 
 /// Si lo que hay es esa variante.

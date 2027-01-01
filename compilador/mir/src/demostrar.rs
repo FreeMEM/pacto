@@ -886,6 +886,14 @@ impl Analisis<'_> {
         }
     }
 
+    /// Si uno de los dos guarda el otro cambiado de signo, `0 - x`.
+    fn es_lo_contrario(e: &Estado, a: &Op, b: &Op) -> bool {
+        [(a, b), (b, a)].into_iter().any(|(x, y)| {
+            let (Some(x), Some(y)) = (Self::termino(x), Self::termino(y)) else { return false };
+            e.defs.get(&y.local()).is_some_and(|d| d.0 == "-" && d.1 == Operando::K(0) && d.2.es(x))
+        })
+    }
+
     /// Los términos mayores que `a` según los hechos.
     fn mayores(&self, e: &Estado, a: Termino) -> Vec<Termino> {
         let m = &mut self.marcas.borrow_mut();
@@ -1357,6 +1365,12 @@ impl Analisis<'_> {
                 }
                 let iv = match v {
                     Valor::Usa(o) => self.iv(e, o),
+                    // `x.abs()`: uno de los dos no es negativo.
+                    Valor::Arit("max", a, b, t) if Self::es_lo_contrario(e, a, b) => {
+                        let l = limites(*t);
+                        let (a, b) = (self.iv(e, a).or(l), self.iv(e, b).or(l));
+                        a.zip(b).and_then(|(a, b)| corta(aritmetica("max", a, b)?, (0, l?.1)))
+                    }
                     Valor::Arit(op, a, b, t) => {
                         let r = match (self.iv(e, a), self.iv(e, b)) {
                             (Some(a), Some(b)) => aritmetica(match *op { "+%" => "+", "-%" => "-", "*%" => "*", o => o }, a, b),

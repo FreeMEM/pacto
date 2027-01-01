@@ -570,6 +570,14 @@ fn usa_llave(q: ref Maquina, i: ref Instr) -> Bool {
     i.que == Haz.Metodo and q.pila[q.pila.len() - 1 - i.b].clase == Clase.Llave and i.a != traduce.ninguno()
 }
 
+/// Un entero con el signo cambiado, que tiene que caber en `tipo`.
+fn niega(q: mut Maquina, v: ref Valor, tipo: U32, f: U32) effects { alloc } {
+    match enteros.en(enteros.negado(ref valores.entero(ref v)), tipo) {
+        Ok(x) => mete(mut q, valores.de_entero(ref x)),
+        Err(t) => para(mut q, metodos.desborda(t, tipo), f),
+    }
+}
+
 /// Un método de un valor.
 fn metodo(q: mut Maquina, i: ref Instr) effects { alloc } {
     let a = saca_varios(mut q, i.b);
@@ -579,6 +587,10 @@ fn metodo(q: mut Maquina, i: ref Instr) effects { alloc } {
         return;
     }
     let cual = q.metodos[i.a].que;
+    if cual == Met.SinSigno and v.clase == Clase.Entero {
+        if v.uno == 1 { niega(mut q, ref v, i.c, i.ficha); } else { mete(mut q, v); }
+        return;
+    }
     match metodos.hace(mut q.p.m, ref q.p.t.c.t.nombres, cual, ref v, ref a) {
         Ok(x) => {
             if cual in [Met.Mete, Met.Saca, Met.MeteEn, Met.Quita, Met.Acorta, Met.CambiaDeSitio]
@@ -792,11 +804,7 @@ fn hace(q: mut Maquina, i: ref Instr) effects { alloc } {
                 para(mut q, no_van(como), i.ficha);
                 return;
             }
-            let n = valores.entero(ref v);
-            match enteros.en(enteros.negado(ref n), i.a) {
-                Ok(x) => mete(mut q, valores.de_entero(ref x)),
-                Err(t) => para(mut q, metodos.desborda(t, i.a), i.ficha),
-            }
+            niega(mut q, ref v, i.a, i.ficha);
         },
         Haz.AlReves => {
             let v = saca(mut q);
