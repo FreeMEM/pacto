@@ -1,0 +1,84 @@
+module enteros_mezclados level 1
+
+// Dos enteros de distinto tamaño se juntan en el más pequeño en el que caben los dos, vaya cual vaya delante.
+
+fn cuentas(a: U8, b: U32, c: I8) -> List[I64] effects { alloc } {
+    [
+        a + b,
+        b + a,
+        b - a,
+        a * b,
+        a / b,
+        b % a,
+        a & b,
+        a | b,
+        a ^ b,
+        c + a,
+        c * b,
+        a - c,
+        (a + b) << 9,
+        a.max(b),
+        a.min(c),
+        ~(a | b),
+    ]
+}
+
+/// Las que dan la vuelta la dan en el tipo de la izquierda.
+fn vueltas(a: U8, b: U32, c: I8) -> List[I64] effects { alloc } {
+    [a +% (b & 255), a *% a, a -% 201, b +% a, c *% (a & 7)]
+}
+
+/// El destino se mira al final, y no antes de hacer la cuenta.
+fn cabe(a: U8, b: U32) -> U8 { (a + b) / 1000 }
+
+fn recorre(a: U8, b: U32, c: I8) -> Text effects { alloc } {
+    let uno = count(x % 2 == 0 for x in a..b);
+    let otro = [x for x in c..a if x % 50 == 49];
+    f"{uno} {otro}"
+}
+
+/// El 300 no cabe en el tipo del primer caso, pero sí en el de todos.
+fn casos(k: U64, a: U8, b: U32, c: I8) -> Text effects { alloc } {
+    let uno = match k {
+        0 => a,
+        1 => 300,
+        _ => b,
+    };
+    let otro = if k == 0 { a } else if k == 1 { c } else { b };
+    f"{uno} {otro} {[a, 300, b, c]} {[match k { 0 => a, _ => b }, a]}"
+}
+
+/// El otro lado de una cuenta no se convierte al de la izquierda.
+fn de_lado(k: U64, a: U8, b: U32) -> Text effects { alloc } {
+    let uno = a
+        + match k {
+            0 => a,
+            1 => 7,
+            _ => b,
+        };
+    let otro = a < match k { 0 => a, _ => b };
+    let mas = a.max(if k == 0 { 3 } else { b });
+    f"{uno} {otro} {mas}"
+}
+
+/// Un `U64` y uno con signo no caben en ninguno: cada uno va directo al sitio al que va el `if`.
+fn cuantos(l: ref List[U8]) -> I64 { if not l.is_empty() { l.len() } else { -1 } }
+
+fn pares(l: ref List[U32]) -> U64 { count(x % 2 == 0 for x in l) }
+
+fn main(k: Key[Console]) effects { console.print, alloc } {
+    k.print(f"{cuentas(200, 100000, -1)}");
+    k.print(f"{cuentas(7, 30, 100)}");
+    k.print(f"{vueltas(200, 100000, -3)}");
+    k.print(f"{cabe(200, 100000)}");
+    k.print(recorre(200, 205, -2));
+    for i in 0..3 { k.print(f"{casos(i, 200, 100000, -1)} {de_lado(i, 200, 100000)}"); }
+    k.print(f"{cuantos(ref [])} {cuantos(ref [4, 5])}");
+    let a: U8 = 250;
+    let b: U32 = 70000;
+    // La lista es de U32: vale donde se pide una así, sin copiarla.
+    k.print(f"{pares(ref [a, b, 3])}");
+    let mut c = a;
+    c -= b - 69990;
+    k.print(f"{c}");
+}

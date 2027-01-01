@@ -1,0 +1,19 @@
+--- stdout
+--- stderr
+error[E0708] un U32 tiene 32 bits: desplazarlo 40 siempre falla
+  --> compilador/oro/valores-mal/e0708_enteros_mezclados.pacto:4:42 (en corre)
+   | fn corre(a: U8, b: U32) -> U32 { (a + b) << 40 }
+   |                                          ^
+  arreglo: guárdalo antes en un tipo más ancho: let x: U64 = ...;
+error[E0708] un U8 tiene 8 bits: desplazarlo 9 siempre falla
+  --> compilador/oro/valores-mal/e0708_enteros_mezclados.pacto:7:56 (en da_la_vuelta)
+   | fn da_la_vuelta(a: U8, b: U32) -> U32 { (a +% (b & 1)) << 9 }
+   |                                                        ^
+  arreglo: guárdalo antes en un tipo más ancho: let x: U32 = ...;
+error[E0708] un U32 tiene 32 bits: desplazarlo 32 siempre falla
+  --> compilador/oro/valores-mal/e0708_enteros_mezclados.pacto:13:99 (en casos)
+   | fn casos(a: U8, b: U32) -> U32 { (match a { 0 => a, _ => b }) << 9 | (match a { 0 => a, _ => b }) << 32 }
+   |                                                                                                   ^
+  arreglo: guárdalo antes en un tipo más ancho: let x: U64 = ...;
+--- código
+1

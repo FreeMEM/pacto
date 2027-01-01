@@ -188,6 +188,33 @@ pub fn es_solo(t: ref Tipos, k: U32, nombre: U32) -> Bool {
 /// Si es el nombre de un tipo entero.
 pub fn es_entero(t: ref Tipos, nombre: U32) -> Bool { t.s.enteros.contains(nombre) }
 
+/// Cuál es un entero entre los del sistema: los cuatro primeros no llevan signo, y cada uno tiene el doble que el anterior.
+fn cual_es(t: ref Tipos, k: U32) -> Option[U64] {
+    if k == 0 { return None; }
+    let n = nombre(ref t, k);
+    first(j for j, e in t.s.enteros if e == n)
+}
+
+/// El tipo más estrecho en el que caben dos enteros. No lo hay para un `U64` y uno con signo, ni para lo que no es un entero.
+pub fn comun(t: mut Tipos, a: U32, b: U32) -> Option[U32] effects { alloc } {
+    if let Some(x) = cual_es(ref t, a) and let Some(y) = cual_es(ref t, b) {
+        if x == y { return Some(a); }
+        let menor = x.min(y);
+        let mayor = x.max(y);
+        let mut suyo = mayor;
+        // Con signo y sin él: hace falta el doble que el que no lo lleva.
+        if menor < 4 and mayor >= 4 {
+            if menor == 3 { return None; }
+            suyo = mayor.max(menor + 5);
+        }
+        return Some(solo(mut t, t.s.enteros[suyo]));
+    }
+    None
+}
+
+/// El tipo en el que se juntan dos enteros, que es el común, si lo hay. Si no, o si no son enteros, el del primero.
+pub fn juntos(t: mut Tipos, a: U32, b: U32) -> U32 effects { alloc } { comun(mut t, a, b).unwrap_or(a) }
+
 /// El sitio, entre los enteros, del tipo del que `x.wrap_i16()` deja los bits, si es uno de esos métodos.
 pub fn envuelve(metodo: ref Text) -> Option[U32] effects { alloc } { pide_entero(ref metodo, ref "wrap_") }
 

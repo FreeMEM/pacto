@@ -58,6 +58,9 @@ pub type Tipador {
     viejos: List[U32],
     /// Los brazos abiertos de un `match` sobre algo propio, y si se lo quedan.
     abiertos: List[Bool],
+    /// El tipo que se le pasa a la expresión que viene es solo una pista, para los números escritos: no se convierte a él. El otro
+    /// lado de una cuenta, otro caso de un `match` u otro elemento de una lista.
+    pista: Bool,
     /// Si tiene algún `T: Num`.
     con_num: Bool,
     /// Cuántas veces ha salido algo mal, también las que no se dicen por estar ya dichas.
@@ -212,17 +215,7 @@ pub fn sitio(t: ref Tipador, k: U32) -> U64 {
 pub fn comun(t: mut Tipador, a: U32, b: U32) -> U32 effects { alloc } {
     if a == b { return a; }
     if a == t.i128 or b == t.i128 { return t.i128; }
-    let x = sitio(ref t, a);
-    let y = sitio(ref t, b);
-    let menor = x.min(y);
-    let mayor = x.max(y);
-    let mut suyo = mayor;
-    // Con signo y sin él: hace falta el doble que el que no lo lleva.
-    if menor < 4 and mayor >= 4 {
-        if menor == 3 { return t.i128; }
-        if menor + 5 > mayor { suyo = menor + 5; }
-    }
-    tipos.solo(mut t.c.t, t.c.t.s.enteros[suyo])
+    tipos.comun(mut t.c.t, a, b).unwrap_or(t.i128)
 }
 
 /// El nodo del campo que se llama así, y cuál es: su sitio más 1, o 0.
@@ -586,6 +579,8 @@ fn expresion(t: mut Tipador, n: U32, esp: U32, consume: Bool) -> U32 effects { a
 
 fn segun_forma(t: mut Tipador, n: U32, esp: U32, consume: Bool) -> U32 effects { alloc } {
     let f = ficha(ref t.c, n);
+    let pista = t.pista;
+    t.pista = false;
     let logico = t.c.t.b.logico;
     let texto = t.c.t.b.texto;
     match forma(ref t.c, n) {
@@ -638,14 +633,18 @@ fn segun_forma(t: mut Tipador, n: U32, esp: U32, consume: Bool) -> U32 effects {
             pon(mut t, Que.Viejo, suyo, f, cual, [])
         },
         Forma.Elementos => elementos(mut t, n, esp),
-        Forma.Bloque => bloque(mut t, n, esp, consume),
+        Forma.Bloque => {
+            t.pista = pista;
+            bloque(mut t, n, esp, consume)
+        },
         Forma.Inseguro => {
             let dentro = hijo(ref t.c, n, 1);
+            t.pista = pista;
             let x = bloque(mut t, dentro, esp, consume);
             t.nodos[x].ficha = f;
             x
         },
-        Forma.Unario => unario(mut t, n, esp),
+        Forma.Unario => unario(mut t, n, esp, pista),
         Forma.Binario => binario(mut t, n, esp),
         Forma.Miembro => miembro(mut t, n, esp),
         Forma.Indice => {
@@ -679,7 +678,7 @@ fn segun_forma(t: mut Tipador, n: U32, esp: U32, consume: Bool) -> U32 effects {
             let x = expresion(mut t, de, 0, false);
             if base_de(mut t, de_tipo(ref t, x)) == texto { x } else { pon(mut t, Que.EnTexto, texto, f, 0, [x]) }
         },
-        Forma.Si => si(mut t, n, esp, consume),
+        Forma.Si => si(mut t, n, esp, consume, pista),
         Forma.Mientras => {
             let cond = hijo(ref t.c, n, 0);
             let dentro = hijo(ref t.c, n, 1);
@@ -688,7 +687,7 @@ fn segun_forma(t: mut Tipador, n: U32, esp: U32, consume: Bool) -> U32 effects {
             pon(mut t, Que.Mientras, t.c.t.b.unidad, f, 0, [x, y])
         },
         Forma.Para => para(mut t, n),
-        Forma.Segun => segun(mut t, n, esp, consume),
+        Forma.Segun => segun(mut t, n, esp, consume, pista),
         _ => sin_saber(mut t, f),
     }
 }
@@ -702,6 +701,7 @@ fn a_su_base(t: mut Tipador, x: U32, f: U32) -> U32 effects { alloc } {
 
 /// Un índice conserva su tipo: uno negativo cae fuera de la lista.
 fn indice(t: mut Tipador, i: U32) -> U32 effects { alloc } {
+    t.pista = true;
     let y = expresion(mut t, i, t.c.t.b.u64, false);
     a_su_base(mut t, y, ficha(ref t.c, i))
 }
@@ -750,34 +750,33 @@ fn variable(t: mut Tipador, n: U32, esp: U32, consume: Bool) -> U32 effects { al
     sin_saber(mut t, f)
 }
 
+/// El tipo de varias cosas juntas, al llegar otra: el de la primera que da algo o, entre enteros, el que les cabe a todas.
+fn con_otro(t: mut Tipador, suyo: U32, otro: U32) -> U32 effects { alloc } {
+    if otro == t.nunca { suyo } else if suyo == 0 { otro } else { tipos.juntos(mut t.c.t, suyo, otro) }
+}
+
 fn elementos(t: mut Tipador, n: U32, esp: U32) -> U32 effects { alloc } {
     let f = ficha(ref t.c, n);
     let hay = cuantos(ref t.c, n);
     let b = base_de(mut t, esp);
     let en_array = es(ref t, b, t.c.t.s.array);
     let mut suyo = if en_array { tipos.arg(ref t.c.t, b, 0) } else { dentro(ref t, b, t.c.t.s.lista, 0) };
-    // Sin un sitio que lo diga, el tipo lo dice el que menos calla: `[4, un_u8]`, `[None, Some(3)]`.
-    let mut dice: U64 = 0;
-    let mut hecho: U32 = 0;
-    if suyo == 0 {
-        for k in 1..hay {
-            if callado.calla(ref t.c, hijo(ref t.c, n, k)) < callado.calla(ref t.c, hijo(ref t.c, n, dice)) {
-                dice = k;
-            }
-        }
-        if dice > 0 {
-            let x = hijo(ref t.c, n, dice);
-            hecho = expresion(mut t, x, 0, true);
-            suyo = de_tipo(ref t, hecho);
+    // Sin un sitio que lo diga, el tipo lo dicen los que menos callan, que van antes: `[4, un_u8]`, `[None, Some(3)]`.
+    let suelta = suyo == 0;
+    let mut da: List[U32] = [0; hay];
+    for vuelta in 0..(if suelta { 3 } else { 1 }) {
+        for k in 0..hay {
+            let it = hijo(ref t.c, n, k);
+            if suelta and callado.calla(ref t.c, it) != vuelta { continue; }
+            t.pista = suelta;
+            da[k] = expresion(mut t, it, suyo, true);
+            if suelta { suyo = con_otro(mut t, suyo, de_tipo(ref t, da[k])); }
         }
     }
-    let mut da: List[U32] = [];
+    if suyo == 0 and hay > 0 { suyo = de_tipo(ref t, da[0]); }
     for k in 0..hay {
-        let it = hijo(ref t.c, n, k);
-        let x = if hecho != 0 and k == dice { hecho } else { expresion(mut t, it, suyo, true) };
-        if suyo == 0 { suyo = de_tipo(ref t, x); }
-        let donde = ficha(ref t.c, it);
-        da.push(lleva(mut t, x, suyo, donde));
+        let donde = ficha(ref t.c, hijo(ref t.c, n, k));
+        da[k] = lleva(mut t, da[k], suyo, donde);
     }
     let lista = t.c.t.s.lista;
     let todo = if en_array { b } else { base.uno(mut t.c, lista, suyo) };
@@ -817,7 +816,7 @@ fn entero(t: mut Tipador, n: U32, menos: Bool, esp: U32, f: U32) -> U32 effects 
     numero(mut t, Que.Entero, suyo, suya, como)
 }
 
-fn unario(t: mut Tipador, n: U32, esp: U32) -> U32 effects { alloc } {
+fn unario(t: mut Tipador, n: U32, esp: U32, pista: Bool) -> U32 effects { alloc } {
     let f = ficha(ref t.c, n);
     let de = hijo(ref t.c, n, 0);
     let op = t.c.l.fichas[f].texto.copy();
@@ -831,6 +830,7 @@ fn unario(t: mut Tipador, n: U32, esp: U32) -> U32 effects { alloc } {
     let x = if op == "-" and forma(ref t.c, de) == Forma.Entero {
         entero(mut t, de, true, b, f)
     } else {
+        t.pista = pista;
         expresion(mut t, de, b, false)
     };
     let x = a_su_base(mut t, x, f);
@@ -867,14 +867,17 @@ fn no_cabe(t: ref Tipador, n: U32, k: U32) -> Bool effects { alloc } {
 fn lados(t: mut Tipador, izq: U32, der: U32, esp: U32, compara: Bool) -> Lados effects { alloc } {
     let quiere = base_de(mut t, esp);
     if callado.manda_derecho(ref t.c, izq, der) {
+        t.pista = true;
         let d = expresion(mut t, der, quiere, false);
         let suyo = base_de(mut t, de_tipo(ref t, d));
+        t.pista = true;
         let i = expresion(mut t, izq, if compara and no_cabe(ref t, izq, suyo) { 0 } else { suyo }, false);
         return Lados { izq: i, der: d };
     }
     let toma = callado.es_literal(ref t.c, izq) or callado.es_lista_escrita(ref t.c, izq);
     let i = expresion(mut t, izq, if toma { quiere } else { 0 }, false);
     let suyo = base_de(mut t, de_tipo(ref t, i));
+    t.pista = true;
     let d = expresion(mut t, der, if compara and no_cabe(ref t, der, suyo) { 0 } else { suyo }, false);
     Lados { izq: i, der: d }
 }
@@ -1056,7 +1059,10 @@ fn binario(t: mut Tipador, n: U32, esp: U32) -> U32 effects { alloc } {
         let b = lleva(mut t, b, ba, en_der);
         return pon(mut t, Que.Junta, ba, f, 0, [a, b]);
     }
-    let suyo = if callado.manda_derecho(ref t.c, izq, der) { bb } else { ba };
+    let derecho = callado.manda_derecho(ref t.c, izq, der);
+    let mut suyo = if derecho { bb } else { ba };
+    // Las que dan la vuelta la dan en el tipo de la izquierda.
+    if op not in ["+%", "-%", "*%"] { suyo = tipos.juntos(mut t.c.t, suyo, if derecho { ba } else { bb }); }
     let a = lleva(mut t, a, suyo, en_izq);
     let b = lleva(mut t, b, suyo, en_der);
     pon(mut t, Que.Cuenta, suyo, f, cual, [a, b])
@@ -1342,12 +1348,15 @@ fn metodo(t: mut Tipador, n: U32, esp: U32) -> U32 effects { alloc } {
     let b = t.c.t.b.copy();
     if m == "to_text" { return pon(mut t, Que.EnTexto, b.texto, f, 0, [r]); }
     if m in ["min", "max"] {
-        let en_x = ficha(ref t.c, de);
-        let x = lleva(mut t, r, br, en_x);
+        t.pista = true;
         let y = expresion(mut t, xs[0], br, false);
+        let otro = base_de(mut t, de_tipo(ref t, y));
+        let suyo = tipos.juntos(mut t.c.t, br, otro);
+        let en_x = ficha(ref t.c, de);
+        let x = lleva(mut t, r, suyo, en_x);
         let en_y = ficha(ref t.c, hijo(ref t.c, n, 1));
-        let y = lleva(mut t, y, br, en_y);
-        return pon(mut t, Que.Cuenta, br, f, sitio_del_signo(ref con_tipos.CUENTAS, ref m) - 1, [x, y]);
+        let y = lleva(mut t, y, suyo, en_y);
+        return pon(mut t, Que.Cuenta, suyo, f, sitio_del_signo(ref con_tipos.CUENTAS, ref m) - 1, [x, y]);
     }
     if m == "copy" {
         let suyo = de_tipo(ref t, r);
@@ -1523,7 +1532,7 @@ fn suelta(t: mut Tipador, x: U32) -> U32 effects { alloc } {
     pon(mut t, Que.Suelta, de_tipo(ref t, x), t.nodos[x].ficha, 0, [x])
 }
 
-fn si(t: mut Tipador, n: U32, esp: U32, consume: Bool) -> U32 effects { alloc } {
+fn si(t: mut Tipador, n: U32, esp: U32, consume: Bool, pista: Bool) -> U32 effects { alloc } {
     let f = ficha(ref t.c, n);
     let esp = if t.c.se_tira[f] { 0 } else { esp };
     let cond = hijo(ref t.c, n, 0);
@@ -1543,10 +1552,13 @@ fn si(t: mut Tipador, n: U32, esp: U32, consume: Bool) -> U32 effects { alloc } 
         // Los literales toman el tipo de la otra rama, también si van en la primera.
         b = bloque(mut t, otra, 0, consume);
         let suyo = de_tipo(ref t, b);
+        t.pista = true;
         a = bloque(mut t, una, if suyo == t.nunca { 0 } else { suyo }, consume);
     } else {
+        t.pista = pista;
         a = bloque(mut t, una, esp, consume);
         let suyo = de_tipo(ref t, a);
+        t.pista = pista or esp == 0;
         b = bloque(mut t, otra, if esp != 0 { esp } else { suyo }, consume);
     }
     let ta = de_tipo(ref t, a);
@@ -1558,10 +1570,10 @@ fn si(t: mut Tipador, n: U32, esp: U32, consume: Bool) -> U32 effects { alloc } 
     }
     // Con dos enteros distintos manda el que cabe a los dos: `if c { un_u8 } else { -1 }` en un I32 es I32.
     let mut suyo = if ta == t.nunca or al_reves and tb != t.nunca { tb } else { ta };
-    if not al_reves and es_entero(ref t, ta) and es_entero(ref t, tb) {
-        // Si no hay un tipo para los dos, el de la primera, comprobado.
-        let los_dos = comun(mut t, ta, tb);
-        if los_dos != t.i128 { suyo = los_dos; }
+    if not al_reves and t.nunca not in [ta, tb] {
+        let sin_comun = es_entero(ref t, ta) and es_entero(ref t, tb) and comun(mut t, ta, tb) == t.i128;
+        // Uno `U64` y otro con signo, que no caben en ninguno: cada uno se convierte al del sitio al que van.
+        suyo = if sin_comun and esp != 0 and not pista { esp } else { tipos.juntos(mut t.c.t, ta, tb) };
     }
     if vale(ref t, a) != 0 {
         let x = lleva(mut t, vale(ref t, a), suyo, ficha(ref t.c, una));
@@ -1616,7 +1628,9 @@ fn para(t: mut Tipador, n: U32) -> U32 effects { alloc } {
         if v != 0 { con.push(pon(mut t, Que.Con, 0, donde, v - 1, [])); }
     }
     let Lados { izq: a, der: b } = lados(mut t, inicio, fin, 0, false);
-    let suyo = base_de(mut t, de_tipo(ref t, a));
+    let ba = base_de(mut t, de_tipo(ref t, a));
+    let bb = base_de(mut t, de_tipo(ref t, b));
+    let suyo = tipos.juntos(mut t.c.t, ba, bb);
     let a = lleva(mut t, a, suyo, ficha(ref t.c, inicio));
     let b = lleva(mut t, b, suyo, ficha(ref t.c, fin));
     let v = declara(mut t, nombre, suyo, false, Clase.Propia, f);
@@ -1780,7 +1794,7 @@ fn aparta_indices(t: mut Tipador, l: U32, todos: mut List[U32], numeros: Bool) e
     t.hijos[donde] = pon(mut t, Que.Local, tipo, f, k, []);
 }
 
-fn segun(t: mut Tipador, n: U32, esp: U32, consume: Bool) -> U32 effects { alloc } {
+fn segun(t: mut Tipador, n: U32, esp: U32, consume: Bool, pista: Bool) -> U32 effects { alloc } {
     let f = ficha(ref t.c, n);
     let esp = if t.c.se_tira[f] { 0 } else { esp };
     let quien = hijo(ref t.c, n, 0);
@@ -1793,15 +1807,11 @@ fn segun(t: mut Tipador, n: U32, esp: U32, consume: Bool) -> U32 effects { alloc
     let r = propiedad.raiz(ref t.c, quien);
     let como = if r == 0 { 0 } else { nombre_de(mut t.c, r) };
     let mut cambian: List[Bool] = [false; hay];
-    let mut menos: U64 = 0;
     for k in 1..hay {
         let brazo = hijo(ref t.c, n, k);
-        let suyo = hijo(ref t.c, brazo, 1);
         cambian[k] = r != 0
             and not propiedad.liga(mut t.c, hijo(ref t.c, brazo, 0), como)
             and any(callado.cambia(ref t.c, hijo(ref t.c, brazo, j), quien) for j in 1..cuantos(ref t.c, brazo));
-        let calla = callado.calla(ref t.c, suyo);
-        if k == 1 or calla < menos { menos = calla; }
     }
     // Un temporal recién hecho: lo ligado se saca de él.
     let que = t.nodos[x].que;
@@ -1809,18 +1819,20 @@ fn segun(t: mut Tipador, n: U32, esp: U32, consume: Bool) -> U32 effects { alloc
     let copia = cambian.contains(true);
     let propia = con_mut == 0 and not saca and es_propia(ref t, x);
     let mut toma: List[Bool] = [false; hay];
-    let mut suyo = esp;
-    // Como en un `if`: si el primero es un literal, antes van los que dicen el tipo.
-    let ultimos = esp == 0 and hay > 1 and callado.calla(ref t.c, hijo(ref t.c, hijo(ref t.c, n, 1), 1)) > menos;
+    // Como en una lista: antes van los que dicen el tipo.
+    let al_lado = if pista { base_de(mut t, esp) } else { 0 };
+    let pista = es_entero(ref t, al_lado);
+    let suelta = esp == 0 or pista;
+    let mut suyo = if suelta { 0 } else { esp };
     let mut patrones: List[U32] = [0; hay];
     let mut valores_de: List[U32] = [0; hay];
     let mut condiciones: List[U32] = [0; hay];
     let mirado = de_tipo(ref t, x);
-    for vuelta in 0..(if ultimos { 3 } else { 1 }) {
+    for vuelta in 0..(if suelta { 3 } else { 1 }) {
         for k in 1..hay {
             let brazo = hijo(ref t.c, n, k);
             let cuerpo = hijo(ref t.c, brazo, 1);
-            if ultimos and callado.calla(ref t.c, cuerpo) != vuelta { continue; }
+            if suelta and callado.calla(ref t.c, cuerpo) != vuelta { continue; }
             let antes = t.vivas.len();
             let puede = propia and not cambian[k];
             patrones[k] = patron(mut t, hijo(ref t.c, brazo, 0), mirado, (copia or saca) and not puede, en);
@@ -1834,7 +1846,11 @@ fn segun(t: mut Tipador, n: U32, esp: U32, consume: Bool) -> U32 effects { alloc
                 let logico = t.c.t.b.logico;
                 condiciones[k] = expresion(mut t, hijo(ref t.c, brazo, 2), logico, false);
             }
-            let y = expresion(mut t, cuerpo, suyo, consume);
+            // Un número escrito va en el tipo del otro lado de la cuenta, o en el de otro caso si es más ancho.
+            let mut quiere = if suyo == 0 { esp } else { suyo };
+            if suyo != 0 and pista { quiere = tipos.juntos(mut t.c.t, al_lado, suyo); }
+            t.pista = suelta;
+            let y = expresion(mut t, cuerpo, quiere, consume);
             if puede {
                 toma[k] = t.abiertos.pop() == Some(true);
                 for j in antes..ligadas {
@@ -1844,7 +1860,11 @@ fn segun(t: mut Tipador, n: U32, esp: U32, consume: Bool) -> U32 effects { alloc
                 if toma[k] { se_queda(mut t, x); }
             }
             olvida(mut t, antes);
-            if suyo == 0 and de_tipo(ref t, y) != t.nunca { suyo = de_tipo(ref t, y); }
+            if suelta {
+                let da = de_tipo(ref t, y);
+                let da = if pista and da != t.nunca { base_de(mut t, da) } else { da };
+                suyo = con_otro(mut t, suyo, da);
+            }
             valores_de[k] = y;
         }
     }
@@ -2078,6 +2098,8 @@ fn suma_en(t: mut Tipador, n: U32) -> U32 effects { alloc } {
 }
 
 fn bloque(t: mut Tipador, n: U32, esp: U32, consume: Bool) -> U32 effects { alloc } {
+    let pista = t.pista;
+    t.pista = false;
     if llano.es_de_suma(ref t.c.l, n) { return suma(mut t, n); }
     if llano.lo_que_repite(ref t.c.l, n) != 0 { return cada(mut t, n, esp); }
     if llano.es_de_primero(ref t.c.l, n) { return primero(mut t, n, esp); }
@@ -2102,6 +2124,7 @@ fn bloque(t: mut Tipador, n: U32, esp: U32, consume: Bool) -> U32 effects { allo
         todos.push(s);
     }
     if cola != 0 {
+        t.pista = pista;
         let x = expresion(mut t, cola, esp, consume);
         suyo = de_tipo(ref t, x);
         todos.push(x);
@@ -2485,6 +2508,7 @@ pub fn tipa(c: Comprobador) -> Tipador effects { alloc } {
         presta: false,
         viejos: [],
         abiertos: [],
+        pista: false,
         con_num: false,
         fallos: 0,
         funciones: [],

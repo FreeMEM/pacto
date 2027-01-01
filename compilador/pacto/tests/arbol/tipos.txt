@@ -154,3 +154,10 @@ type P { a: Option[Q], n: U64 }⏎type Q { n: Option[U64] }⏎fn f(p: mut P, z: 
 enum E { N, D(a: Option[Text], b: Text) }⏎fn n(k: U64) -> Option[Text] effects { alloc } { if k > 3 { None } else { Some(f"a{k}") } }⏎fn f(e: E, z: U64) -> Text effects { alloc } { let t = if let E.D(Some(mut a), b) = e and let Some(c) = n(z) and b != c and let Some(d) = n(z + 1) { a += d; a.copy() } else { "no" }; t + "!" }
 fn f(o: List[Option[U8]], k: U64, z: U8) -> U8 { if k < o.len() and let Some(x) = o[k] and x < z { z - x } else { 0 } }
 fn f(o: Option[I64], p: Option[I64]) -> Option[I64] { if let Some(x) = o and let Some(x) = p and x > 2 { return Some(x); } while true { if let Some(x) = o and let Some(_) = p { if x > 3 { break; } return None; } return o; } p }
+fn f(a: U8, b: U32, c: I8) -> I64 { (a + b) * c - (c + a) / (b | a) + a.max(b) % (c.min(a) ^ b) }
+fn f(a: U8, b: U32, k: U64) -> U32 { a + match k { 0 => a, 1 => 300, _ => b } - if k > 3 { 7 } else if k > 2 { a } else { b } }
+fn f(a: U8, b: U32) -> Bool { a < match b { 0 => a, _ => b } and a.max(if b > 3 { b } else { 2 }) == b }
+fn f(a: U8, b: U32, c: I8) -> U64 effects { alloc } { let l = [300, a, b]; let m = [a, match a { 0 => b, _ => c }]; l.len() + m.len() + l[c + 1] + count(x > 3 for x in c..b) }
+fn f(l: ref List[U8], n: I64) -> I64 { if not l.is_empty() { l.len() } else if n > 3 { n } else { -1 } }
+fn f(a: U8, b: U32, c: U64, d: I64) -> U64 { let x = if a > 3 { c } else { d }; x + (a +% (b & 7)) + (c + d) + l(a) } fn l(a: U8) -> U16 { ~(match a { 0 => a, _ => 3 }) & 9 }
+type P = U8 where value < 100⏎fn f(p: P, b: U32) -> U32 { p + match b { 0 => p, 1 => 200, _ => b } + if b > 3 { p } else { b } }
