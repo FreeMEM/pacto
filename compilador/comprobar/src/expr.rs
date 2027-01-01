@@ -94,7 +94,12 @@ impl<'a> Comprobador<'a> {
         if consume && !matches!(e.k, ExprK::Var(_)) && self.vista_de(e).is_some() {
             self.vista_guardada(e.pos);
         }
+        let trozo = matches!(e.k, ExprK::Field { .. } | ExprK::Index { .. });
+        if !std::mem::replace(&mut self.ctx().en_lugar, trozo) {
+            self.toca_prestada(e);
+        }
         let t = self.expr_k(e, consume, returning);
+        self.ctx().en_lugar = false;
         // Leer un campo o un elemento que no se copia, donde se consume: se mueve o es una copia escondida.
         if consume && matches!(e.k, ExprK::Field { .. } | ExprK::Index { .. }) && t.is_some() && !self.is_copy(&t) {
             self.consumir_lugar(e);
@@ -273,7 +278,7 @@ impl<'a> Comprobador<'a> {
                 self.loop_body(cuerpo);
                 Some(ty("()"))
             }
-            ExprK::For { cual, var, inicio, fin, cuerpo, par } => {
+            ExprK::For { cual, cambia, var, inicio, fin, cuerpo, par } => {
                 if let Some(con) = par {
                     self.need_effect("par", e.pos, "par for");
                     for (n, npos) in con {
@@ -321,8 +326,14 @@ impl<'a> Comprobador<'a> {
                     }
                     el = elem(&b);
                 }
+                if *cambia && fin.is_some() {
+                    self.err_con("E0707", "tipos_incompatibles", "'for mut' cambia los elementos de una lista, y esto es un rango a..b", inicio.pos,
+                                 vec![Arreglo::nuevo("sin_mut", format!("quita el mut: for {var} in a..b"))]);
+                } else if *cambia && st.is_some() {
+                    self.se_recorre_con_mut(inicio);
+                }
                 let suelta = Self::root_var(inicio).is_none() && self.vista_de(inicio).is_none();
-                let recorridas = if fin.is_some() {
+                let recorridas = if fin.is_some() || *cambia {
                     vec![]
                 } else if suelta {
                     self.lo_que_mira(inicio)
@@ -330,7 +341,7 @@ impl<'a> Comprobador<'a> {
                     Self::root_var(inicio).and_then(|n| self.lookup(n)).map(|v| v.uid).into_iter().collect()
                 };
                 // La variable de un `for` sobre una lista es un préstamo de cada elemento (si no se copia solo).
-                let vista = if fin.is_some() || self.is_copy(&el) {
+                let vista = if fin.is_some() || *cambia || self.is_copy(&el) {
                     None
                 } else if suelta {
                     Some(recorridas.clone())
@@ -344,12 +355,16 @@ impl<'a> Comprobador<'a> {
                 if cual.as_ref() == Some(var) {
                     self.err("E0102", "nombre_duplicado", format!("'{var}' está dos veces en el mismo for"), e.pos);
                 }
+                let prestadas = self.ctx().prestadas.len();
+                if *cambia {
+                    self.presta_al_bucle(inicio, var);
+                }
                 self.push();
                 if let Some(c) = cual {
                     let v = self.nueva_var(c, false, Modo::Own, Some(ty("U64")));
                     self.declare(v);
                 }
-                let mut v = self.nueva_var(var, false, Modo::Own, el);
+                let mut v = self.nueva_var(var, *cambia, if *cambia { Modo::Mut } else { Modo::Own }, el);
                 if let Some(o) = vista {
                     v.vista = true;
                     v.puntero = true;
@@ -364,6 +379,7 @@ impl<'a> Comprobador<'a> {
                 self.loop_body(cuerpo);
                 self.ctx().par = antes;
                 self.ctx().recorridas.truncate(n);
+                self.ctx().prestadas.truncate(prestadas);
                 self.pop();
                 Some(ty("()"))
             }

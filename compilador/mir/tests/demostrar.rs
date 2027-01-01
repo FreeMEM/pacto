@@ -61,6 +61,13 @@ fn min_y_max_quitan_comprobaciones() {
     assert!(funcion(&m, "h").contains("check indice a"), "{m}");
 }
 
+/// Lo que recorre un `for mut` no cambia de largo dentro: el elemento está siempre.
+#[test]
+fn un_for_mut_no_comprueba_que_el_elemento_este() {
+    let (m, _) = tras("module t\ntype P { n: U8, l: List[U8] }\nfn f(l: mut List[P]) {\n    for mut x in l {\n        x.n = 1;\n        for mut y in x.l { y = 2; }\n        x.n = 3;\n    }\n}\nfn main() {}\n");
+    assert!(!funcion(&m, "f").contains("check"), "{m}");
+}
+
 /// El índice de `for i, x in l` cabe en `l`, y no en otra.
 #[test]
 fn el_indice_de_un_for_cabe_en_su_lista() {

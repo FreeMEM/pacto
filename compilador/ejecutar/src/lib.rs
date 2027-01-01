@@ -801,6 +801,21 @@ impl<'p> Interprete<'p> {
                 }
                 Ok(Valor::Unit)
             }
+            ExprK::For { cual, cambia: true, var, inicio, fin: None, cuerpo, .. } => {
+                let suya = self.place(inicio, env)?;
+                let n = match self.get(&suya)? {
+                    Valor::List(l) => l.borrow().len(),
+                    _ => 0,
+                };
+                for i in 0..n {
+                    self.plazo(e.pos)?;
+                    let x = Lugar::Indice(Box::new(suya.clone()), i as i128, inicio.pos);
+                    if !self.vuelta(cual.as_deref().map(|c| (c, i)), var, x, cuerpo, env)? {
+                        break;
+                    }
+                }
+                Ok(Valor::Unit)
+            }
             ExprK::For { cual, var, inicio, fin, cuerpo, .. } => {
                 let seq: Vec<Valor> = match fin {
                     Some(f) => {
@@ -816,7 +831,7 @@ impl<'p> Interprete<'p> {
                 };
                 for (i, x) in seq.into_iter().enumerate() {
                     self.plazo(e.pos)?;
-                    if !self.vuelta(cual.as_deref().map(|c| (c, i)), var, x, cuerpo, env)? {
+                    if !self.vuelta(cual.as_deref().map(|c| (c, i)), var, Lugar::Celda(celda(x)), cuerpo, env)? {
                         break;
                     }
                 }
@@ -846,7 +861,7 @@ impl<'p> Interprete<'p> {
         let mut x = a;
         while x < b {
             self.plazo(pos)?;
-            if !self.vuelta(None, var, Valor::Int(x), cuerpo, env)? {
+            if !self.vuelta(None, var, Lugar::Celda(celda(Valor::Int(x))), cuerpo, env)? {
                 break;
             }
             x += 1;
@@ -863,12 +878,12 @@ impl<'p> Interprete<'p> {
         }
     }
 
-    fn vuelta(&mut self, cual: Option<(&str, usize)>, var: &str, x: Valor, cuerpo: &Bloque, env: &mut Vec<Marco>) -> R<bool> {
+    fn vuelta(&mut self, cual: Option<(&str, usize)>, var: &str, x: Lugar, cuerpo: &Bloque, env: &mut Vec<Marco>) -> R<bool> {
         let mut m = Marco::default();
         if let Some((c, i)) = cual {
             m.vars.insert(c.into(), Lugar::Celda(celda(Valor::Int(i as i128))));
         }
-        m.vars.insert(var.into(), Lugar::Celda(celda(x)));
+        m.vars.insert(var.into(), x);
         env.push(m);
         let r = self.eval_block(cuerpo, env);
         env.pop();

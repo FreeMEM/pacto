@@ -142,6 +142,9 @@ impl<'a> Comprobador<'a> {
     /// Lo mismo, sin mirar más que las primeras `n` miradas.
     fn check_cambia(&mut self, v: &Var, lugar: &Expr, pos: Pos, n: usize) {
         self.ctx().cambiadas.push(v.uid);
+        if self.toca_prestada(lugar) {
+            return;
+        }
         if self.ctx().recorridas.contains(&v.uid) {
             self.err_con("E0505", "prestamo_solapado", format!("'{}' se está recorriendo con for: no se puede cambiar dentro del bucle", v.name), pos,
                          vec![Arreglo::nuevo("cambiar_despues", "guarda los cambios en otra variable y aplícalos al salir del bucle")]);
@@ -150,6 +153,61 @@ impl<'a> Comprobador<'a> {
             if self.ctx().miradas[..n].iter().any(|m| m.uid == v.uid && !Self::van_aparte(m.pasos.iter().map(|p| p.as_deref()), &suyos)) {
                 self.cambia_a_medias(v.uid, pos);
             }
+        }
+    }
+
+    /// E0505: lo que recorre un `for mut` solo se toca por su variable, ni para leerlo. Otro campo del mismo registro, sí.
+    pub(crate) fn toca_prestada(&mut self, e: &Expr) -> bool {
+        if self.ctx().prestadas.is_empty() {
+            return false;
+        }
+        let Some(v) = Self::root_var(e).and_then(|n| self.lookup(n)) else { return false };
+        let suyos = Self::pasos(e);
+        let Some(por) = self.ctx().prestadas.iter().find(|p| p.uid == v.uid && !Self::van_aparte(p.pasos.iter().map(|x| x.as_deref()), &suyos)).map(|p| p.por.clone()) else {
+            return false;
+        };
+        let pos = Self::root_pos(e);
+        if !self.errores.iter().any(|d| d.codigo == "E0505" && d.pos == pos) {
+            self.err_con("E0505", "prestamo_solapado",
+                         format!("lo que recorre este 'for mut' solo se toca por '{por}' hasta que acabe, y aquí se llega por '{}'", v.name), pos,
+                         vec![Arreglo::nuevo("guardar_antes", format!("usa '{por}', o guarda antes del bucle lo que haga falta de '{}'", v.name))]);
+        }
+        true
+    }
+
+    /// Lo que va a recorrer un `for mut`: un lugar que se puede cambiar, sin condiciones y que nadie más mira.
+    pub(crate) fn se_recorre_con_mut(&mut self, e: &Expr) {
+        let Some(v) = Self::root_var(e).and_then(|n| self.lookup(n)) else {
+            self.err_con("E0403", "modo_de_paso", "'for mut' recorre una variable o una parte de ella", e.pos,
+                         vec![Arreglo::nuevo("guardar_en_variable", "guárdalo antes en una variable: let mut l = …;")]);
+            return;
+        };
+        if !v.mutable {
+            self.err_con("E0402", "prestamo_mut", format!("'{}' no es mutable: no se recorre con 'for mut'", v.name), e.pos,
+                         vec![Arreglo::nuevo("declarar_mut", format!("declara 'let mut {}'", v.name))]);
+        }
+        self.check_not_iterated(&v, e, e.pos);
+        // La condición de la lista, o la de lo que la lleva, se miraría a medio cambiar.
+        let mut x = e;
+        loop {
+            let t = self.sitio(x, true);
+            if self.base_of(&t) != t {
+                self.err_con("E0707", "tipos_incompatibles",
+                             format!("'for mut' no entra en lo que tiene una condición, y '{}' es {}", pacto_sintaxis::formato::fmt_expr(x), rep(&t)), e.pos,
+                             vec![Arreglo::nuevo("por_indice", "recorre los índices: for i in 0..lista.len()")]);
+                return;
+            }
+            match &x.k {
+                ExprK::Field { base, .. } | ExprK::Index { base, .. } => x = base,
+                _ => return,
+            }
+        }
+    }
+
+    pub(crate) fn presta_al_bucle(&mut self, e: &Expr, por: &str) {
+        if let Some(v) = Self::root_var(e).and_then(|n| self.lookup(n)) {
+            let pasos = Self::pasos(e).into_iter().map(|p| p.map(str::to_string)).collect();
+            self.ctx().prestadas.push(crate::Prestada { uid: v.uid, pasos, por: por.into() });
         }
     }
 

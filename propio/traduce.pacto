@@ -925,7 +925,24 @@ fn mientras(r: mut Traductor, n: U32) effects { alloc } {
 fn recorre(r: mut Traductor, n: U32) effects { alloc } {
     let f = ficha(ref r.t.c, n);
     let fin = hijo(ref r.t.c, n, 1);
-    expresion(mut r, hijo(ref r.t.c, n, 0));
+    let inicio = hijo(ref r.t.c, n, 0);
+    let fuera = abre(ref r);
+    // En un `for mut`, la variable lleva la dirección del elemento, como un parámetro `mut`.
+    let cambia = fin == 0 and analizador.con_mut(ref r.t.c.l, n);
+    let suya = if cambia { hueco(mut r) } else { 0 };
+    if cambia {
+        match lugar(
+            mut r,
+            inicio,
+        ) {
+            Some(l) => pon(mut r, Haz.Direccion, l.hueco, l.camino, ficha(ref r.t.c, inicio)),
+            None => expresion(mut r, inicio),
+        }
+        pon(mut r, Haz.Guarda, suya, 0, 0);
+        pon(mut r, Haz.Local, suya, 0, 0);
+    } else {
+        expresion(mut r, inicio);
+    }
     if fin != 0 { expresion(mut r, fin); }
     pon(mut r, if fin == 0 { Haz.BucleLista } else { Haz.BucleRango }, 0, 0, f);
     let marca = abre(ref r);
@@ -934,18 +951,28 @@ fn recorre(r: mut Traductor, n: U32) effects { alloc } {
     if en_cual != 0 {
         let x = base.nombre_en(mut r.t.c, en_cual);
         cual = declara(mut r, x) + 1;
+    } else if cambia {
+        cual = hueco(mut r) + 1;
     }
     let x = base.nombre_del_dato(mut r.t.c, n);
     let suyo = declara(mut r, x);
     let sigue = aqui(ref r);
     pon(mut r, Haz.Siguiente, suyo, 0, f);
     r.da.instr[r.da.instr.len() - 1].c = cual;
+    if cambia {
+        let en = ficha(ref r.t.c, inicio);
+        r.da.caminos.push([Paso { es_indice: true, campo: 0, ficha: en }]);
+        pon(mut r, Haz.Local, cual - 1, 0, 0);
+        pon(mut r, Haz.Direccion, suya, r.da.caminos.len() - 1, en);
+        pon(mut r, Haz.Guarda, suyo, 0, 0);
+    }
     r.bucles.push(Abierto { sigue: sigue, salen: [sigue] });
     bloque(mut r, hijo(ref r.t.c, n, 2));
     pon(mut r, Haz.Tira, 0, 0, 0);
     pon(mut r, Haz.Salta, sigue, 0, 0);
     cierra(mut r, marca);
     acaba(mut r);
+    cierra(mut r, fuera);
 }
 
 // --- las expresiones ---

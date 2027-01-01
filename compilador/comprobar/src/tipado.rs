@@ -143,6 +143,8 @@ pub enum Uso {
     Lee,
     Mueve,
     Copia,
+    /// El índice de un `for mut` en lo que recorre: no se sale nunca, porque dentro del bucle esa lista no cambia de largo.
+    Cabe,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -734,6 +736,8 @@ struct Tipador<'p> {
     errores: Vec<Diag>,
     locales: Vec<Local>,
     ambitos: Vec<HashMap<String, usize>>,
+    /// La variable de un `for mut` es otro nombre de un lugar: el elemento por el que va.
+    otros: HashMap<usize, TExpr>,
     ret: TN,
     ret_prestado: bool,
     olds: Vec<(u32, TExpr)>,
@@ -896,7 +900,7 @@ fn muta(e: &Expr, n: &str) -> bool {
         ExprK::If { cond, then, els } => muta(cond, n) || en_bloque(then) || els.as_ref().is_some_and(en_bloque),
         ExprK::Match { subj, brazos } => muta(subj, n) || brazos.iter().any(|b| muta(&b.cuerpo, n)),
         ExprK::While { cond, cuerpo } => muta(cond, n) || en_bloque(cuerpo),
-        ExprK::For { inicio, fin, cuerpo, .. } => muta(inicio, n) || fin.as_ref().is_some_and(|f| muta(f, n)) || en_bloque(cuerpo),
+        ExprK::For { cambia, inicio, fin, cuerpo, .. } => (*cambia && raiz(inicio) == Some(n)) || muta(inicio, n) || fin.as_ref().is_some_and(|f| muta(f, n)) || en_bloque(cuerpo),
         _ => false,
     }
 }
@@ -1323,6 +1327,9 @@ impl<'p> Tipador<'p> {
                     }
                     return self.mk(TK::Unit, TN::Desconocido, pos);
                 };
+                if let Some(l) = self.otros.get(&id) {
+                    return TExpr { pos, ..l.clone() };
+                }
                 let l = &self.locales[id];
                 let ty = l.ty.clone();
                 let uso = if consume && !self.es_copia(&ty) {
@@ -1513,7 +1520,8 @@ impl<'p> Tipador<'p> {
                 let b = self.bloque(cuerpo, None, true, false);
                 self.mk(TK::Mientras(caja(c), b), TN::Unit, pos)
             }
-            ExprK::For { cual, var, inicio, fin, cuerpo, par } => {
+            ExprK::For { cual, cambia: true, var, inicio, fin: None, cuerpo, .. } => self.para_mut(cual.as_deref().unwrap_or(""), var, inicio, cuerpo, pos),
+            ExprK::For { cual, var, inicio, fin, cuerpo, par, .. } => {
                 if let Some(f) = fin {
                     let con: Option<Vec<usize>> = par.as_ref().map(|c| c.iter().filter_map(|(n, _)| self.buscar(n)).collect());
                     let (a, b) = self.lados(inicio, f, None, false);
@@ -1739,6 +1747,50 @@ impl<'p> Tipador<'p> {
     }
 
     /// Un índice conserva su tipo: uno negativo es R0004 (fuera de la lista), como en el intérprete.
+    /// `for i, mut x in l`: un `for i in 0..l.len()` en el que `x` es `l[i]`. Los índices de `l` se calculan una vez, antes.
+    fn para_mut(&mut self, cual: &str, var: &str, lista: &Expr, cuerpo: &Bloque, pos: Pos) -> TExpr {
+        let mut l = self.expr(lista, None, false, false);
+        let el = match self.base(&l.ty) {
+            TN::List(a) | TN::Array(a, _) => *a,
+            _ => TN::Desconocido,
+        };
+        let en = lista.pos;
+        self.ambitos.push(HashMap::new());
+        let mut antes = vec![];
+        self.aparta_indices(&mut l, &mut antes);
+        let i = self.declarar(cual, TN::Int(U64), false, Clase::Propia, pos);
+        let x = self.declarar(var, el.clone(), true, Clase::Mut, pos);
+        let va = self.mk(TK::Local(i, Uso::Cabe), TN::Int(U64), en);
+        let suyo = self.mk(TK::Indice(caja(l.clone()), caja(va)), el, en);
+        self.otros.insert(x, suyo);
+        let desde = self.mk(TK::Int(0), TN::Int(U64), en);
+        let hasta = self.mk(TK::Metodo { nombre: "len".into(), recv: caja(l), args: vec![] }, TN::Int(U64), en);
+        let c = self.bloque(cuerpo, None, true, false);
+        self.ambitos.pop();
+        let da = self.mk(TK::ParaRango(i, caja(desde), caja(hasta), c), TN::Unit, pos);
+        if antes.is_empty() {
+            return da;
+        }
+        self.mk(TK::Bloque(TBloque { stmts: antes, cola: Some(caja(da)), ty: TN::Unit }), TN::Unit, pos)
+    }
+
+    /// Los índices de un lugar que podrían cambiar o que hacen algo, a una variable cada uno.
+    fn aparta_indices(&mut self, l: &mut TExpr, antes: &mut Vec<TStmt>) {
+        match &mut l.k {
+            TK::Campo(b, _) => self.aparta_indices(b, antes),
+            TK::Indice(b, i) => {
+                self.aparta_indices(b, antes);
+                if matches!(&i.k, TK::Int(_)) || matches!(&i.k, TK::Local(k, _) if !self.locales[*k].mutable) {
+                    return;
+                }
+                let k = self.declarar("", i.ty.clone(), false, Clase::Propia, i.pos);
+                let suyo = self.mk(TK::Local(k, Uso::Lee), i.ty.clone(), i.pos);
+                antes.push(TStmt::Let(k, std::mem::replace(&mut **i, suyo)));
+            }
+            _ => {}
+        }
+    }
+
     fn indice(&mut self, e: &Expr) -> TExpr {
         let i = self.expr(e, Some(&TN::Int(U64)), false, false);
         let bi = self.base(&i.ty);
@@ -2011,6 +2063,7 @@ impl<'p> Tipador<'p> {
 
     fn funcion(&mut self, f: &Funcion) -> TFuncion {
         self.locales.clear();
+        self.otros.clear();
         self.olds.clear();
         self.ambitos = vec![HashMap::new()];
         self.ret = self.tn(&f.ret);
@@ -2079,6 +2132,7 @@ pub fn tipar(p: &Programa) -> Result<TPrograma, Vec<Diag>> {
         ret: TN::Unit,
         ret_prestado: false,
         olds: vec![],
+        otros: HashMap::new(),
     };
     for it in &p.items {
         match it {

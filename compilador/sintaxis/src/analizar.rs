@@ -651,9 +651,11 @@ impl Parser {
             self.i += 1;
         }
         if self.eat_kw("for").is_some() {
+            let mut cambia = self.eat_kw("mut").is_some();
             let mut var = self.ident("una variable")?.0;
             let mut cual = None;
-            if self.eat_p(",").is_some() {
+            if !cambia && self.eat_p(",").is_some() {
+                cambia = self.eat_kw("mut").is_some();
                 cual = Some(std::mem::replace(&mut var, self.ident("una variable")?.0));
             }
             self.expect_kw("in")?;
@@ -676,7 +678,7 @@ impl Parser {
                 par = Some(con);
             }
             let cuerpo = self.block()?;
-            return Ok(Stmt::Expr { expr: Expr { k: ExprK::For { cual, var, inicio, fin, cuerpo, par }, pos }, semi: false, pos });
+            return Ok(Stmt::Expr { expr: Expr { k: ExprK::For { cual, cambia, var, inicio, fin, cuerpo, par }, pos }, semi: false, pos });
         }
         // Una sentencia que empieza por un bloque acaba con él: un '[', un '(' o un '-' detrás empiezan otra.
         let bloque = self.at_kw("if") || self.at_kw("match") || self.at_kw("unsafe") || self.at_p("{");

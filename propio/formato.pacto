@@ -491,9 +491,11 @@ fn si(e: mut Escritor, n: U32) effects { alloc } {
 fn para(e: mut Escritor, n: U32) effects { alloc } {
     if not toca(ref e, "for") { pon_y_espacio(mut e); }
     pon_y_espacio(mut e);
+    if toca(ref e, "mut") { pon_y_espacio(mut e); }
     pon(mut e);
     if toca(ref e, ",") {
         pon_y_espacio(mut e);
+        if toca(ref e, "mut") { pon_y_espacio(mut e); }
         pon(mut e);
     }
     espacio(mut e);
@@ -1189,9 +1191,7 @@ fn con_huecos(sale: ref List[U8], huecos: ref List[Hueco]) -> List[U8] effects {
 
 /// Quita los espacios del final de los comentarios.
 fn recorta(b: ref List[U8], c: mut List[Comentario]) {
-    for k in 0..c.len() {
-        while b[c[k].hasta - 1] == 32 or b[c[k].hasta - 1] == 9 or b[c[k].hasta - 1] == 13 { c[k].hasta -= 1; }
-    }
+    for mut x in c { while b[x.hasta - 1] == 32 or b[x.hasta - 1] == 9 or b[x.hasta - 1] == 13 { x.hasta -= 1; } }
 }
 
 /// Un programa, escrito de su única forma.

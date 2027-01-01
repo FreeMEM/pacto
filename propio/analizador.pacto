@@ -232,9 +232,9 @@ pub fn en_decimal(escrito: ref Text) -> Text effects { alloc } {
     let mut cifras: List[U64] = [];
     for i in (if hexadecimal { 2 } else { 0 })..b.len() {
         let mut lleva = valor_de_cifra(b[i]);
-        for k in 0..cifras.len() {
-            let n = cifras[k] * base + lleva;
-            cifras[k] = n % 10;
+        for mut c in cifras {
+            let n = c * base + lleva;
+            c = n % 10;
             lleva = n / 10;
         }
         while lleva > 0 {
@@ -935,8 +935,14 @@ fn cierra_bucle(p: mut Analizador, forma: Forma, ficha: U64, dato: U64, base: U6
 
 /// La ficha de la `i` de un `for i, x in lista`, o 0. La de la `x` es el `dato` de su nodo.
 pub fn cual_de(l: ref Leido, n: U32) -> U32 {
-    let x = l.arbol.nodos[n].dato;
+    let x = l.arbol.nodos[n].dato - (if con_mut(ref l, n) { 1 } else { 0 });
     if x > 1 and l.fichas[x - 1].texto == "," { x - 2 } else { 0 }
+}
+
+/// Si un `for` es `for mut x in lista`: cada elemento se puede cambiar.
+pub fn con_mut(l: ref Leido, n: U32) -> Bool {
+    let x = l.arbol.nodos[n].dato;
+    x > 0 and l.fichas[x - 1].texto == "mut"
 }
 
 /// `for x in lista { }`, `for i, x in lista { }`, `for i in a..b { }` o `par for i in a..b with mut l { }`.
@@ -944,8 +950,12 @@ fn para(p: mut Analizador, es_par: Bool) -> Result[(), Fallo] effects { alloc } 
     let base = p.pila.len();
     let ficha = p.i;
     p.i += if es_par { 2 } else { 1 };
+    let cambia = come(mut p, "mut");
     let mut variable = salta_nombre(mut p, "una variable")?;
-    if come(mut p, ",") { variable = salta_nombre(mut p, "una variable")?; }
+    if not cambia and come(mut p, ",") {
+        let _cambia = come(mut p, "mut");
+        variable = salta_nombre(mut p, "una variable")?;
+    }
     exige(mut p, "in")?;
     expresion(mut p, true)?;
     if come(mut p, "..") { expresion(mut p, true)?; } else { falta(mut p); }

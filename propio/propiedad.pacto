@@ -13,6 +13,7 @@ use propio.base.{
     Entrega,
     Mira,
     Mirada,
+    Prestada,
     Var,
     base_de,
     cuantos,
@@ -239,6 +240,7 @@ pub fn mira_si_cambia(c: mut Comprobador, v: U32, lugar: U32, f: U32) effects { 
 /// Lo mismo, sin mirar más que las primeras `hay` miradas.
 pub fn mira_si_cambia_hasta(c: mut Comprobador, v: U32, lugar: U32, f: U32, hay: U64) effects { alloc } {
     c.d.cambiadas.push(v);
+    if toca_prestada(mut c, lugar) { return; }
     if c.d.recorridas.contains(v) {
         let como = suyo(ref c, v);
         mal_con(
@@ -257,6 +259,37 @@ pub fn mira_si_cambia_hasta(c: mut Comprobador, v: U32, lugar: U32, f: U32, hay:
         if suyo != 0 and separados(mut c, suyo, lugar) { continue; }
         cambia_a_medias(mut c, v, f);
         return;
+    }
+}
+
+/// E0505: lo que recorre un `for mut` solo se toca por su variable, ni para leerlo. Otro campo del mismo registro, sí.
+pub fn toca_prestada(c: mut Comprobador, n: U32) -> Bool effects { alloc } {
+    if c.d.prestadas.is_empty() { return false; }
+    let Some(v) = la_de(mut c, n) else { return false; };
+    for p in c.d.prestadas.copy() {
+        if p.var != v or separados(mut c, p.lugar, n) { continue; }
+        let f = ficha(ref c, raiz(ref c, n));
+        if not ya_dicho(ref c, f) {
+            let como = suyo(ref c, v);
+            let por = texto(ref c, p.por);
+            mal_con(
+                mut c,
+                "E0505",
+                f"lo que recorre este 'for mut' solo se toca por '{por}' hasta que acabe, y aquí se llega por '{como}'",
+                f,
+                arregla("guardar_antes", f"usa '{por}', o guarda antes del bucle lo que haga falta de '{como}'"),
+            );
+        }
+        return true;
+    }
+    false
+}
+
+/// Lo que recorre un `for mut` con la variable `por` queda prestado hasta que acabe.
+pub fn presta_al_bucle(c: mut Comprobador, n: U32, por: U32) effects { alloc } {
+    match la_de(mut c, n) {
+        Some(v) => c.d.prestadas.push(Prestada { var: v, lugar: n, por: por }),
+        None => {},
     }
 }
 

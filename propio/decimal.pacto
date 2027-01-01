@@ -13,10 +13,10 @@ fn por_mas(a: mut Largo, por: U64, mas: U64) effects { alloc }
     requires por <= 4294967295 and mas <= 4294967295
 {
     let mut lleva = mas;
-    for k in 0..a.n.len() {
-        let vale: U64 = a.n[k];
+    for mut n in a.n {
+        let vale: U64 = n;
         let todo = vale * por + lleva;
-        a.n[k] = todo & 4294967295;
+        n = todo & 4294967295;
         lleva = todo >> 32;
     }
     if lleva > 0 { a.n.push(lleva); }
@@ -42,10 +42,10 @@ fn dobla(a: ref Largo, veces: U64) -> Largo effects { alloc } {
     da.n += a.n;
     let quedan = veces % 32;
     let mut lleva: U64 = 0;
-    for k in 0..da.n.len() {
-        let vale: U64 = da.n[k];
+    for mut n in da.n {
+        let vale: U64 = n;
         let todo = (vale << quedan) | lleva;
-        da.n[k] = todo & 4294967295;
+        n = todo & 4294967295;
         lleva = todo >> 32;
     }
     if lleva > 0 { da.n.push(lleva); }
@@ -66,11 +66,11 @@ fn compara(a: ref Largo, b: ref Largo) -> I64 {
 /// Quita `b`, que no es mayor.
 fn quita(a: mut Largo, b: ref Largo) {
     let mut debe: U64 = 0;
-    for k in 0..a.n.len() {
-        let vale: U64 = a.n[k];
+    for k, mut n in a.n {
+        let vale: U64 = n;
         let menos: U64 = if k < b.n.len() { b.n[k] } else { 0 };
         let queda = vale + 4294967296 - menos - debe;
-        a.n[k] = queda & 4294967295;
+        n = queda & 4294967295;
         debe = 1 - (queda >> 32);
     }
     while not a.n.is_empty() and a.n[a.n.len() - 1] == 0 { let _cero = a.n.pop(); }
