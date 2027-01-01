@@ -342,10 +342,7 @@ pub fn casa(c: mut Comprobador, pide: U32, llega: U32, params: ref List[U32], so
     if pide == 0 or llega == 0 { return; }
     let n = tipos.nombre(ref c.t, pide);
     if tipos.cuantos(ref c.t, pide) == 0 {
-        match tipos.sitio_de(ref params, n, params.len()) {
-            Some(k) => { son[k] = tipos.funde(mut c.t, son[k], llega); },
-            None => {},
-        }
+        if let Some(k) = tipos.sitio_de(ref params, n, params.len()) { son[k] = tipos.funde(mut c.t, son[k], llega); }
         return;
     }
     let b = if tipos.nombre(ref c.t, llega) == n { llega } else { base_de(mut c, llega) };
@@ -429,16 +426,13 @@ pub fn literales(c: mut Comprobador, n: U32, t: U32, dentro: Bool) effects { all
         return;
     }
     let suyo = tipos.nombre(ref c.t, t);
-    match numero(ref c, n) {
-        Some(v) => {
-            if not dentro or not tipos.es_entero(ref c.t, suyo) { return; }
-            let tipo = texto(ref c, suyo);
-            let como = escrito(ref v);
-            let f = ficha(ref c, n);
-            if not cabe(ref como, ref tipo) { mal(mut c, "E0707", no_cabe_en(ref como, ref tipo), f); }
-            return;
-        },
-        None => {},
+    if let Some(v) = numero(ref c, n) {
+        if not dentro or not tipos.es_entero(ref c.t, suyo) { return; }
+        let tipo = texto(ref c, suyo);
+        let como = escrito(ref v);
+        let f = ficha(ref c, n);
+        if not cabe(ref como, ref tipo) { mal(mut c, "E0707", no_cabe_en(ref como, ref tipo), f); }
+        return;
     }
     for p in partes(mut c, n, t) {
         let es_t = match p.es_t { Some(x) => x, None => dentro };
@@ -563,19 +557,16 @@ fn partes(c: mut Comprobador, n: U32, t: U32) -> List[Parte] effects { alloc } {
         }
         if partes.is_empty() and forma(ref c, en) == Forma.Variable and nombre_de(mut c, en) == suyo {
             let v = nombre_en(mut c, variante);
-            match enumerado(ref c, suyo) {
-                Some(e) => {
-                    for x in c.enumerados[e].variantes {
-                        if x.nombre != v { continue; }
-                        for k in 0..x.tipos.len() {
-                            if k + 1 >= cuantos(ref c, n) { break; }
-                            partes.push(hijo(ref c, hijo(ref c, n, k + 1), 0));
-                            piden.push(x.tipos[k]);
-                        }
-                        break;
+            if let Some(e) = enumerado(ref c, suyo) {
+                for x in c.enumerados[e].variantes {
+                    if x.nombre != v { continue; }
+                    for k in 0..x.tipos.len() {
+                        if k + 1 >= cuantos(ref c, n) { break; }
+                        partes.push(hijo(ref c, hijo(ref c, n, k + 1), 0));
+                        piden.push(x.tipos[k]);
                     }
-                },
-                None => {},
+                    break;
+                }
             }
         }
     }

@@ -266,12 +266,9 @@ fn llega(q: mut Maquina, k: U32, c: U32, indices: ref List[Valor]) -> Option[Val
         let v = mira(ref q, ref d);
         let paso = q.p.codigo.caminos[c][n].copy();
         if paso.es_indice {
-            match falta(ref indices[van], valores.cuantos(ref q.p.m, ref v)) {
-                Some(t) => {
-                    para(mut q, Mal { codigo: "R0004", tipo: "indice_fuera", mensaje: t.copy() }, paso.ficha);
-                    return None;
-                },
-                None => {},
+            if let Some(t) = falta(ref indices[van], valores.cuantos(ref q.p.m, ref v)) {
+                para(mut q, Mal { codigo: "R0004", tipo: "indice_fuera", mensaje: t.copy() }, paso.ficha);
+                return None;
             }
             d = direccion(1, v.m, indices[van].m);
             van += 1;

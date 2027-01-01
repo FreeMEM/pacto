@@ -1,0 +1,23 @@
+module si_saca level 1
+
+enum Que {
+    A,
+    B(n: U64),
+    T(t: Text),
+}
+
+fn come(t: Text) -> U64 { t.byte_len() }
+
+fn main(out: Key[Console]) effects { console.print, alloc } {
+    let mut l: List[U64] = [1, 2];
+    let q = Que.T("eh".copy());
+    let t = "ah".copy();
+    if let Que.T(x) = q { out.print(come(x)); }
+    if let Que.Z = q { out.print(1); }
+    if let Que.B(a, b) = q { out.print(a); }
+    if let Ok(x) = l.pop() { out.print(x); }
+    let v = if let Some(x) = l.pop() { x };
+    let w = if let Some(x) = l.pop() { x } else { "a" };
+    while let Some(_) = l.pop() { out.print(come(t)); }
+    out.print(f"{v} {w}");
+}

@@ -604,14 +604,8 @@ fn limpia(s: mut Servidor) effects { alloc } {
     for c in s.conexiones { if c.fuera { sobran = true; } }
     if not sobran { return; }
     let mut quedan: List[Conexion] = [];
-    while true {
-        let Some(c) = s.conexiones.pop() else { break; };
-        if not c.fuera { quedan.push(c); }
-    }
-    while true {
-        let Some(c) = quedan.pop() else { break; };
-        s.conexiones.push(c);
-    }
+    while let Some(c) = s.conexiones.pop() { if not c.fuera { quedan.push(c); } }
+    while let Some(c) = quedan.pop() { s.conexiones.push(c); }
 }
 
 fn nueva(con: U64, ahora: U64) -> Conexion {
@@ -712,10 +706,7 @@ pub fn salen(s: mut Servidor, lote: ref List[Turno]) -> List[Salida] effects { a
         });
     }
     // Como mucho hay una por conexión, así que da igual en qué orden salgan.
-    while true {
-        let Some(x) = s.propias.pop() else { break; };
-        da.push(x);
-    }
+    while let Some(x) = s.propias.pop() { da.push(x); }
     da
 }
 

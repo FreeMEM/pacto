@@ -301,10 +301,7 @@ fn para(d: Destino, p: ref Key[Run]) -> Result[List[Text], Text] effects { alloc
                     let r = "/usr/share/wasi-sysroot";
                     en = [r + "/lib/wasm32-wasip1", r + "/lib/wasm32-wasi", r];
                     let rust = p.run("rustc", ["--print", "target-libdir", "--target", "wasm32-wasip1"]);
-                    match rust {
-                        Ok(t) => en.push(f"{t.trim()}/self-contained"),
-                        Err(_) => {},
-                    }
+                    if let Ok(t) = rust { en.push(f"{t.trim()}/self-contained"); }
                 },
             }
             for libc in en {

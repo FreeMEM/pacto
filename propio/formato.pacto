@@ -359,11 +359,7 @@ fn sentencia(e: mut Escritor, n: U32) effects { alloc } {
             pon(mut e);
         },
         Forma.Saca => {
-            pon_y_espacio(mut e);
-            patron(mut e, hijo(ref e, n, 0));
-            espacio(mut e);
-            pon_y_espacio(mut e);
-            expresion(mut e, hijo(ref e, n, 1));
+            encaja(mut e, n, false);
             espacio(mut e);
             pon_y_espacio(mut e);
             bloque(mut e, hijo(ref e, n, 2));
@@ -402,6 +398,15 @@ fn expresion(e: mut Escritor, n: U32) effects { alloc } { escribe(mut e, n, fals
 
 /// Lo que se mira en un `if`, un `while` o un `match`: si salta, entra el doble, para que no se confunda con el bloque.
 fn condicion(e: mut Escritor, n: U32) effects { alloc } { escribe(mut e, n, true); }
+
+/// `let Some(x) = valor`.
+fn encaja(e: mut Escritor, n: U32, doble: Bool) effects { alloc } {
+    pon_y_espacio(mut e);
+    patron(mut e, hijo(ref e, n, 0));
+    espacio(mut e);
+    pon_y_espacio(mut e);
+    escribe(mut e, hijo(ref e, n, 1), doble);
+}
 
 /// Una cuenta, con todos sus signos que unen lo mismo a la misma altura.
 fn cuenta(e: mut Escritor, n: U32, doble: Bool) effects { alloc } {
@@ -613,6 +618,7 @@ fn escribe(e: mut Escritor, n: U32, doble: Bool) effects { alloc } {
         Forma.Bloque => bloque(mut e, n),
         Forma.Binario => cuenta(mut e, n, doble),
         Forma.Esta => esta(mut e, n, doble),
+        Forma.Encaja => encaja(mut e, n, doble),
         Forma.Miembro => {
             expresion(mut e, hijo(ref e, n, 0));
             pon(mut e);

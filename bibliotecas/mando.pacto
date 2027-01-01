@@ -90,13 +90,12 @@ pub fn cuenta(m: ref Mando, p: ref Pieza) effects { extern, alloc } {
         Estado.Suena => 1,
         Estado.EnPausa => 2,
     };
-    match p.titulo.con_cero() {
-        None => (),
-        Some(t) => match p.autor.con_cero() {
+    if let Some(t) = p.titulo.con_cero() {
+        match p.autor.con_cero() {
             None => (),
             Some(a) => unsafe "los dos textos acaban en cero, y se copian" {
                 pacto_mando_pon(ref m.m, estado, ref t, ref a, p.dura, p.va, p.volumen)
             },
-        },
+        };
     }
 }

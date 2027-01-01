@@ -240,19 +240,17 @@ fn una(
         for q in paquetes {
             // Un nombre que empezara por '-' sería una opción de pkg-config.
             if q.starts_with("-") { return Err(f"'{q}' no es un paquete de pkg-config"); }
-            match pkg_config(ref p, ["--exists", "--print-errors", q.copy()]) {
-                Ok(_) => {},
-                Err(e) => { return Err(f"pkg-config no la encuentra: {e}"); },
+            if let Err(e) = pkg_config(ref p, ["--exists", "--print-errors", q.copy()]) {
+                return Err(f"pkg-config no la encuentra: {e}");
             }
-            match pide {
-                Some(v) => if pkg_config(ref p, [f"--atleast-version={v}", q.copy()]).is_err() {
+            if let Some(v) = pide {
+                if pkg_config(ref p, [f"--atleast-version={v}", q.copy()]).is_err() {
                     let hay = match p.run(
                         "pkg-config",
                         ["--modversion", q.copy()],
                     ) { Ok(t) => t.trim().copy(), Err(_) => "" };
                     return Err(f"hace falta '{q}' {v} o más nueva y está la {hay}");
-                },
-                None => {},
+                };
             }
             for x in pkg_config(ref p, ["--cflags", q.copy()])? { cflags.push(x.copy()); }
             if destino == "" { for x in pkg_config(ref p, ["--libs", q.copy()])? { enlace.libs.push(x.copy()); } }
@@ -301,36 +299,25 @@ pub type Opciones {
 /// Lo que dice de una biblioteca el `pacto.toml` más cercano a la carpeta `en`; si no está, lo que diga `pkg-config` de ese nombre.
 pub fn opciones(lib: ref Text, en: ref Text, p: ref Key[Run]) -> Result[Opciones, Text] effects { alloc, process.run } {
     let mut da = Opciones { cflags: [], cabeceras: [] };
-    match con_toml(ref en, ref p) {
-        Some(carpeta) => {
-            let ruta = carpeta + "/pacto.toml";
-            let r = p.run("cat", [ruta.copy()]);
-            let Ok(t) = r else { return Err(f"no puedo leer {ruta}"); };
-            let d = match toml.lee(ref t) {
-                Ok(d) => d,
-                Err(e) => { return Err(f"no puedo leer {ruta}: línea {e.linea}: {e.mensaje}"); },
-            };
-            let suya = match tabla(ref d, 0, "biblioteca") { Some(b) => tabla(ref d, b, lib.copy()), None => None };
-            match suya {
-                Some(t) => {
-                    for q in textos(ref d, t, "pkg-config")? {
-                        if q.starts_with("-") { continue; }
-                        for x in pkg_config(ref p, ["--cflags", q.copy()])? { da.cflags.push(x.copy()); }
-                    }
-                    da.cabeceras = textos(ref d, t, "cabecera")?;
-                    return Ok(da);
-                },
-                None => {},
+    if let Some(carpeta) = con_toml(ref en, ref p) {
+        let ruta = carpeta + "/pacto.toml";
+        let r = p.run("cat", [ruta.copy()]);
+        let Ok(t) = r else { return Err(f"no puedo leer {ruta}"); };
+        let d = match toml.lee(ref t) {
+            Ok(d) => d,
+            Err(e) => { return Err(f"no puedo leer {ruta}: línea {e.linea}: {e.mensaje}"); },
+        };
+        let suya = match tabla(ref d, 0, "biblioteca") { Some(b) => tabla(ref d, b, lib.copy()), None => None };
+        if let Some(t) = suya {
+            for q in textos(ref d, t, "pkg-config")? {
+                if q.starts_with("-") { continue; }
+                for x in pkg_config(ref p, ["--cflags", q.copy()])? { da.cflags.push(x.copy()); }
             }
-        },
-        None => {},
-    }
-    if not lib.starts_with("-") {
-        match pkg_config(ref p, ["--cflags", lib.copy()]) {
-            Ok(l) => { da.cflags = l; },
-            Err(_) => {},
+            da.cabeceras = textos(ref d, t, "cabecera")?;
+            return Ok(da);
         }
     }
+    if not lib.starts_with("-") { if let Ok(l) = pkg_config(ref p, ["--cflags", lib.copy()]) { da.cflags = l; } }
     Ok(da)
 }
 

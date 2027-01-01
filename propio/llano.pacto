@@ -42,23 +42,56 @@ fn resto(l: ref Leido, a: mut Arbol, n: U32, ficha: U32, desde: U64, antes: List
         let x = analizador.hijo(ref l.arbol, n, k);
         let nodo = ref l.arbol.nodos[x];
         if nodo.forma == Forma.Saca {
-            let patron = analizador.hijo(ref l.arbol, x, 0);
-            let mira = pasa(ref l, mut a, analizador.hijo(ref l.arbol, x, 1));
-            let suyo = pasa(ref l, mut a, patron);
             let mut dentro: List[U32] = [];
-            copias(ref l, mut a, patron, mut dentro);
+            copias(ref l, mut a, analizador.hijo(ref l.arbol, x, 0), mut dentro);
             let sigue = resto(ref l, mut a, n, nodo.ficha, k + 1, dentro);
-            let uno = pon(mut a, Forma.Brazo, l.arbol.nodos[patron].ficha, 0, [suyo, sigue]);
-            let comodin = pon(mut a, Forma.PatronComodin, nodo.dato, 0, []);
             let si_no = pasa(ref l, mut a, analizador.hijo(ref l.arbol, x, 2));
-            let otro = pon(mut a, Forma.Brazo, nodo.dato, 0, [comodin, si_no]);
-            suyas.push(pon(mut a, Forma.Segun, nodo.ficha, 0, [mira, uno, otro]));
+            suyas.push(encaja(ref l, mut a, x, sigue, nodo.dato, si_no));
             return pon(mut a, Forma.Bloque, ficha, 1, suyas);
         }
         let vale = k + 1 == cuantos and l.arbol.nodos[n].dato == 1;
         suyas.push(pasa(ref l, mut a, if vale { analizador.hijo(ref l.arbol, x, 0) } else { x }));
     }
     pon(mut a, Forma.Bloque, ficha, l.arbol.nodos[n].dato, suyas)
+}
+
+/// `match valor { patrón => cuerpo, _ => otro }`, con el patrón y el valor de `n`. `en`: la ficha del segundo brazo.
+fn encaja(l: ref Leido, a: mut Arbol, n: U32, cuerpo: U32, en: U32, otro: U32) -> U32 effects { alloc } {
+    let patron = analizador.hijo(ref l.arbol, n, 0);
+    let mira = pasa(ref l, mut a, analizador.hijo(ref l.arbol, n, 1));
+    let suyo = pasa(ref l, mut a, patron);
+    let uno = pon(mut a, Forma.Brazo, l.arbol.nodos[patron].ficha, 0, [suyo, cuerpo]);
+    let comodin = pon(mut a, Forma.PatronComodin, en, 0, []);
+    let otro = pon(mut a, Forma.Brazo, en, 0, [comodin, otro]);
+    pon(mut a, Forma.Segun, l.arbol.nodos[n].ficha, 0, [mira, uno, otro])
+}
+
+/// Un `if let` es un `match`, y un `while let`, `while true { match … { …, _ => { break; } } }`. `n`: el Si o el Mientras.
+fn con_let(l: ref Leido, a: mut Arbol, n: U32) -> U32 effects { alloc } {
+    let nodo = ref l.arbol.nodos[n];
+    let mira = analizador.hijo(ref l.arbol, n, 0);
+    let ficha = l.arbol.nodos[mira].ficha;
+    let suyo = analizador.hijo(ref l.arbol, n, 1);
+    let mut dentro: List[U32] = [];
+    copias(ref l, mut a, analizador.hijo(ref l.arbol, mira, 0), mut dentro);
+    let cuerpo = resto(ref l, mut a, suyo, l.arbol.nodos[suyo].ficha, 0, dentro);
+    if nodo.forma == Forma.Si {
+        let otro = analizador.hijo(ref l.arbol, n, 2);
+        if otro == 0 {
+            let nada = pon(mut a, Forma.Bloque, ficha, 0, []);
+            return encaja(ref l, mut a, mira, cuerpo, ficha, nada);
+        }
+        let si_no = pasa(ref l, mut a, otro);
+        // Delante de lo del `else` va el `else`.
+        return encaja(ref l, mut a, mira, cuerpo, l.arbol.nodos[otro].ficha - 1, si_no);
+    }
+    let sale = pon(mut a, Forma.Rompe, ficha, 0, []);
+    let sale = pon(mut a, Forma.Bloque, ficha, 0, [sale]);
+    let segun = encaja(ref l, mut a, mira, cuerpo, ficha, sale);
+    let dentro = pon(mut a, Forma.Bloque, ficha, 1, [segun]);
+    // Un Logico es falso si su ficha es `false`.
+    let siempre = pon(mut a, Forma.Logico, ficha, 0, []);
+    pon(mut a, Forma.Mientras, nodo.ficha, nodo.dato, [siempre, dentro])
 }
 
 /// Un `f"a{x}b"` es `"a" + x + "b"`, sin los trozos vacíos que no sean el primero.
@@ -138,11 +171,15 @@ fn pasa(l: ref Leido, a: mut Arbol, n: U32) -> U32 effects { alloc } {
     if nodo.forma == Forma.Esta { return esta(ref l, mut a, n); }
     if nodo.forma == Forma.Texto { return pon(mut a, Forma.Texto, ficha, ficha, []); }
     if nodo.forma == Forma.Bloque { return resto(ref l, mut a, n, ficha, 0, []); }
+    if nodo.forma in [Forma.Si, Forma.Mientras]
+            and l.arbol.nodos[analizador.hijo(ref l.arbol, n, 0)].forma == Forma.Encaja {
+        return con_let(ref l, mut a, n);
+    }
     let mut hijos: List[U32] = [];
     for k in 0..nodo.cuantos { hijos.push(pasa(ref l, mut a, analizador.hijo(ref l.arbol, n, k))); }
     if nodo.forma == Forma.Si and hijos[2] != 0 {
         let otro = hijos[2];
-        if a.nodos[otro].forma == Forma.Si { hijos[2] = pon(mut a, Forma.Bloque, a.nodos[otro].ficha, 1, [otro]); }
+        if a.nodos[otro].forma != Forma.Bloque { hijos[2] = pon(mut a, Forma.Bloque, a.nodos[otro].ficha, 1, [otro]); }
     }
     if nodo.forma == Forma.Asigna and l.fichas[nodo.dato].texto != "=" {
         hijos[1] = pon(mut a, Forma.Binario, nodo.dato, 1, [hijos[0], hijos[1]]);

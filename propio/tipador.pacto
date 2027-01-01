@@ -475,7 +475,8 @@ fn segun_forma(t: mut Tipador, n: U32, esp: U32, consume: Bool) -> U32 effects {
         },
         Forma.Texto => { pon(mut t, Que.Texto, texto, f, t.c.l.arbol.nodos[n].dato, []) },
         Forma.Logico => {
-            let vale: U32 = if t.c.l.fichas[f].texto == "true" { 1 } else { 0 };
+            // La de un `while let` es la del `let` (`llano.con_let`).
+            let vale: U32 = if t.c.l.fichas[f].texto == "false" { 0 } else { 1 };
             pon(mut t, Que.Logico, logico, f, vale, [])
         },
         Forma.Unidad => { pon(mut t, Que.Unidad, t.c.t.b.unidad, f, 0, []) },
@@ -1154,8 +1155,25 @@ fn vale(t: ref Tipador, bloque: U32) -> U32 {
     if t.nodos[bloque].dato == 0 { 0 } else { suyo(ref t, bloque, t.nodos[bloque].cuantos - 1) }
 }
 
+/// Un bloque que hace lo mismo y no da nada.
+fn tira(t: mut Tipador, bloque: U32) -> U32 effects { alloc } {
+    let x = vale(ref t, bloque);
+    if x == 0 { return bloque; }
+    let s = suelta(mut t, x);
+    cambia_lo_que_vale(mut t, bloque, s);
+    t.nodos[bloque].tipo = t.c.t.b.unidad;
+    t.nodos[bloque].dato = 0;
+    bloque
+}
+
+/// `x;`
+fn suelta(t: mut Tipador, x: U32) -> U32 effects { alloc } {
+    pon(mut t, Que.Suelta, de_tipo(ref t, x), t.nodos[x].ficha, 0, [x])
+}
+
 fn si(t: mut Tipador, n: U32, esp: U32, consume: Bool) -> U32 effects { alloc } {
     let f = ficha(ref t.c, n);
+    let esp = if t.c.se_tira[f] { 0 } else { esp };
     let cond = hijo(ref t.c, n, 0);
     let una = hijo(ref t.c, n, 1);
     let otra = hijo(ref t.c, n, 2);
@@ -1179,9 +1197,14 @@ fn si(t: mut Tipador, n: U32, esp: U32, consume: Bool) -> U32 effects { alloc } 
         let suyo = de_tipo(ref t, a);
         b = bloque(mut t, otra, if esp != 0 { esp } else { suyo }, consume);
     }
-    // Con dos enteros distintos manda el que cabe a los dos: `if c { un_u8 } else { -1 }` en un I32 es I32.
     let ta = de_tipo(ref t, a);
     let tb = de_tipo(ref t, b);
+    if t.c.se_tira[f] and ta != tb and t.nunca not in [ta, tb] {
+        let x = tira(mut t, a);
+        let y = tira(mut t, b);
+        return pon(mut t, Que.Si, unidad, f, 0, [c, x, y]);
+    }
+    // Con dos enteros distintos manda el que cabe a los dos: `if c { un_u8 } else { -1 }` en un I32 es I32.
     let mut suyo = if ta == t.nunca or al_reves and tb != t.nunca { tb } else { ta };
     if not al_reves and es_entero(ref t, ta) and es_entero(ref t, tb) {
         // Si no hay un tipo para los dos, el de la primera, comprobado.
@@ -1365,6 +1388,7 @@ fn aparta_indices(t: mut Tipador, l: U32, todos: mut List[U32], numeros: Bool) e
 
 fn segun(t: mut Tipador, n: U32, esp: U32, consume: Bool) -> U32 effects { alloc } {
     let f = ficha(ref t.c, n);
+    let esp = if t.c.se_tira[f] { 0 } else { esp };
     let quien = hijo(ref t.c, n, 0);
     let inseguro = forma(ref t.c, quien) == Forma.Inseguro;
     let x = expresion(mut t, quien, 0, inseguro);
@@ -1405,6 +1429,25 @@ fn segun(t: mut Tipador, n: U32, esp: U32, consume: Bool) -> U32 effects { alloc
         }
     }
     if suyo == 0 { suyo = t.nunca; }
+    // Si no dan todos lo mismo y nadie lo usa, se hace lo de cada uno y no dan nada.
+    let mut uno: U32 = 0;
+    let mut distintos = false;
+    for k in 1..hay {
+        let da = de_tipo(ref t, valores_de[k]);
+        if da == t.nunca { continue; }
+        if uno != 0 and da != uno { distintos = true; }
+        uno = da;
+    }
+    if distintos and t.c.se_tira[f] {
+        suyo = t.c.t.b.unidad;
+        for k in 1..hay {
+            let y = valores_de[k];
+            if de_tipo(ref t, y) in [suyo, t.nunca] { continue; }
+            let suya = t.nodos[y].ficha;
+            let y = suelta(mut t, y);
+            valores_de[k] = pon(mut t, Que.Bloque, suyo, suya, 0, [y]);
+        }
+    }
     let mut todos = [x];
     for k in 1..hay {
         let suya = t.nodos[valores_de[k]].ficha;

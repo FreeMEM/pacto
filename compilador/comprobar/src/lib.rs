@@ -109,6 +109,21 @@ pub(crate) struct FnCtx {
     pub en_unsafe: bool,
 }
 
+/// Apunta los `if` y `match` que dan el valor de `e`, que nadie usa.
+pub(crate) fn descarta(e: &Expr, son: &mut HashSet<Pos>) {
+    let colas: Vec<&Expr> = match &e.k {
+        ExprK::If { then, els, .. } => then.cola.as_deref().into_iter().chain(els.as_ref().and_then(|b| b.cola.as_deref())).collect(),
+        ExprK::Match { brazos, .. } => brazos.iter().map(|b| &b.cuerpo).collect(),
+        ExprK::Block(b) | ExprK::Unsafe { cuerpo: b, .. } => b.cola.as_deref().into_iter().collect(),
+        ExprK::While { cuerpo, .. } | ExprK::For { cuerpo, .. } => cuerpo.cola.as_deref().into_iter().collect(),
+        _ => return,
+    };
+    son.insert(e.pos);
+    for c in colas {
+        descarta(c, son);
+    }
+}
+
 impl FnCtx {
     fn new(nombre: &str, efectos: &[(String, Pos)], ret: Ty) -> FnCtx {
         FnCtx {
@@ -820,7 +835,7 @@ impl<'a> Comprobador<'a> {
                 true
             }
             Stmt::Expr { expr, .. } => {
-                self.descarta(expr);
+                descarta(expr, &mut self.descartados);
                 self.expr(expr, true, false);
                 expr.sale()
             }

@@ -1,0 +1,77 @@
+module si_saca level 1
+
+// `if let Some(x) = v { … }`, con `else` y con `else if let`, y `while let Some(x) = l.pop() { … }`.
+
+enum Figura {
+    Punto,
+    Circulo(r: U64),
+    Caja(a: U64, b: U64),
+}
+
+type Persona {
+    nombre: Text,
+    edad: Option[U64],
+}
+
+fn busca(l: ref List[U64], x: U64) -> Option[U64] {
+    for i, y in l { if y == x { return Some(i); } }
+    None
+}
+
+fn lee(t: Text) -> Result[U64, Text] { if t.is_empty() { Err("vacío") } else { Ok(t.byte_len()) } }
+
+fn area(f: ref Figura) -> U64 {
+    if let Figura.Circulo(r) = f { 3 * r * r } else if let Figura.Caja(a, b) = f { a * b } else { 0 }
+}
+
+fn cambia(f: mut Figura) {
+    if let Figura.Circulo(r) = f {
+        f = Figura.Circulo(r + 1);
+    } else if let Figura.Caja(_, _) | Figura.Punto = f {
+        f = Figura.Circulo(1);
+    }
+}
+
+fn suma(l: List[U64]) -> U64 {
+    let mut l = l;
+    let mut s: U64 = 0;
+    while let Some(x) = l.pop() {
+        if x == 3 { continue; }
+        if x == 1 { break; }
+        s += x;
+    }
+    s
+}
+
+fn main(out: Key[Console]) effects { console.print, alloc } {
+    let l: List[U64] = [4, 5, 6];
+    if let Some(i) = busca(ref l, 5) { out.print(f"en {i}"); }
+    if let Some(i) = busca(ref l, 7) { out.print(f"en {i}"); } else { out.print("no está"); }
+    if let Ok(mut n) = lee("hola") {
+        n += 1;
+        out.print(n);
+    }
+    if let Err(e) = lee("") { out.print(e); }
+    let fs = [Figura.Punto, Figura.Circulo(2), Figura.Caja(3, 4)];
+    for f in fs { out.print(area(ref f)); }
+    let mut f = Figura.Caja(8, 9);
+    cambia(mut f);
+    out.print(area(ref f));
+    out.print(suma([1, 2, 1, 5, 3, 6]));
+    let p = Persona { nombre: "Ana".copy(), edad: Some(30) };
+    if let Some(e) = p.edad { out.print(f"{p.nombre} {e}"); }
+    let mut cola: List[Text] = ["a", "b", "c"];
+    while let Some(mut t) = cola.pop() {
+        t += "!";
+        out.print(t);
+    }
+    let v = if let Some(i) = busca(ref l, 6) { i * 10 } else { 99 };
+    out.print(v);
+    if v == 1 {
+        out.print("uno");
+    } else if let Some(i) = busca(ref l, 4) {
+        out.print(i);
+    } else if v == 3 {
+        out.print("x");
+    }
+}

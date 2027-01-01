@@ -110,13 +110,15 @@ pub enum Forma {
     Argumento,
     /// Solo tras `propio.llano`: escribe un valor dentro de un `f"…"`.
     EnTexto,
-    /// Condición, Bloque, Bloque o Si?.
+    /// Condición o Encaja, Bloque, Bloque o Si?.
     Si,
+    /// `let Some(x) = v`, detrás de un `if` o un `while`. Patrón, valor.
+    Encaja,
     /// Lo que se mira y un Brazo por caso.
     Segun,
     /// Patrón, expresión.
     Brazo,
-    /// Condición, Bloque.
+    /// Condición o Encaja, Bloque.
     Mientras,
     /// `dato`: la ficha de su variable. Inicio, fin?, Bloque, Lista? de Nombre (si es `par for`: las de `with mut`).
     Para,
@@ -872,15 +874,46 @@ fn hay_saca(p: ref Analizador) -> Bool {
     hay_en(ref p, 2, "(") or (hay_en(ref p, 2, ".") and not (clase(ref p, 3) == Clase.Nombre and hay_en(ref p, 4, "{")))
 }
 
+/// El patrón de un `let` y su `=`.
+fn patron_de_let(p: mut Analizador) -> Result[(), Fallo] effects { alloc } {
+    p.en_saca = true;
+    patron(mut p)?;
+    p.en_saca = false;
+    exige(mut p, "=")
+}
+
+/// Lo que se mira en un `if` o un `while`: algo que es cierto o no, o `let Some(x) = valor`.
+fn condicion(p: mut Analizador, que: Text) -> Result[(), Fallo] effects { alloc } {
+    if not hay(ref p, "let") { return expresion(mut p, true); }
+    let base = p.pila.len();
+    let ficha = p.i;
+    let vale = hay_saca(ref p);
+    p.i += 1;
+    if not vale {
+        return Err(sintaxis(
+            ref p,
+            p.i,
+            f"detrás de '{que} let' va una variante con lo que lleva, como Some(x) u Ok(x)",
+        ));
+    }
+    patron_de_let(mut p)?;
+    let guardado = p.sin_registro;
+    p.sin_registro = true;
+    binaria(mut p, 3)?;
+    p.sin_registro = guardado;
+    if hay(ref p, "and") or hay(ref p, "or") {
+        return Err(sintaxis(ref p, p.i, f"un '{que} let' no lleva más condiciones: pon un if dentro o fuera"));
+    }
+    cierra(mut p, Forma.Encaja, ficha, 0, base);
+    Ok(())
+}
+
 /// `let Some(x) = valor else { return; };`.
 fn saca(p: mut Analizador) -> Result[(), Fallo] effects { alloc } {
     let base = p.pila.len();
     let ficha = p.i;
     p.i += 1;
-    p.en_saca = true;
-    patron(mut p)?;
-    p.en_saca = false;
-    exige(mut p, "=")?;
+    patron_de_let(mut p)?;
     expresion(mut p, false)?;
     let otro = p.i;
     exige(mut p, "else")?;
@@ -1018,7 +1051,7 @@ fn sentencia(p: mut Analizador) -> Result[(), Fallo] effects { alloc } {
         return exige(mut p, ";");
     }
     if come(mut p, "while") {
-        expresion(mut p, true)?;
+        condicion(mut p, "while")?;
         bloque(mut p)?;
         cierra_bucle(mut p, Forma.Mientras, ficha, 0, base);
         return Ok(());
@@ -1301,7 +1334,7 @@ fn primaria(p: mut Analizador) -> Result[(), Fallo] effects { alloc } {
         return Ok(());
     }
     if come(mut p, "if") {
-        expresion(mut p, true)?;
+        condicion(mut p, "if")?;
         bloque(mut p)?;
         if come(mut p, "else") {
             if hay(ref p, "if") { primaria(mut p)?; } else { bloque(mut p)?; }
@@ -1326,6 +1359,13 @@ fn primaria(p: mut Analizador) -> Result[(), Fallo] effects { alloc } {
         exige(mut p, "}")?;
         cierra(mut p, Forma.Segun, ficha, 0, base);
         return Ok(());
+    }
+    if hay(ref p, "let") {
+        return Err(sintaxis(
+            ref p,
+            p.i,
+            "'let' solo va justo detrás de un 'if' o un 'while': pon un if dentro de otro",
+        ));
     }
     if es_reservada(ref p) { return Err(reservada(ref p, p.i, " para una versión futura de Pacto")); }
     Err(sintaxis(ref p, p.i, f"se esperaba una expresión y hay {como_se_ve(ref p.f[p.i])}"))

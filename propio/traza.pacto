@@ -78,10 +78,7 @@ pub fn pide(args: ref List[Text]) -> Result[Pedida, Text] effects { alloc } {
                 if suyo == "Listen" { q.puertas.push(0); }
                 if suyo.starts_with("Listen=") {
                     let partes = suyo.split(if suyo.contains(":") { ":" } else { "=" });
-                    match partes[partes.len() - 1].parse_int() {
-                        Some(p) => q.puertas.push(p),
-                        None => {},
-                    }
+                    if let Some(p) = partes[partes.len() - 1].parse_int() { q.puertas.push(p); }
                 }
                 i += 1;
             },
@@ -98,10 +95,7 @@ pub fn pide(args: ref List[Text]) -> Result[Pedida, Text] effects { alloc } {
 /// Todo lo que llega por la entrada, por líneas.
 fn entrada(out: ref Key[Console]) -> List[Text] effects { alloc, console.read } {
     let mut da: List[Text] = [];
-    while true {
-        let Some(l) = out.read_line() else { break; };
-        da.push(l);
-    }
+    while let Some(l) = out.read_line() { da.push(l); }
     da
 }
 
@@ -202,10 +196,7 @@ pub fn traza(
     let mut j = con_eventos;
     json.cierra(mut j, "]");
     let mut salida = fin.salida.copy();
-    match fin.error {
-        Some(e) => { salida += f"main terminó con error: {e}\n"; },
-        None => {},
-    }
+    if let Some(e) = fin.error { salida += f"main terminó con error: {e}\n"; }
     json.texto(mut j, "salida", ref salida);
     json.numero(mut j, "codigo", fin.codigo);
     match fin.fallo {
@@ -244,10 +235,7 @@ type Paro {
 fn cierra(j: mut json.Json, i: ref Informe, paro: ref Option[Paro]) effects { alloc } {
     json.abre(mut j, "diagnosticos", "[");
     informe.todas(ref i, mut j);
-    match paro {
-        Some(p) => informe.nota_en_json(ref i, ref p.nota, "ejecucion", p.tipo.copy(), mut j),
-        None => {},
-    }
+    if let Some(p) = paro { informe.nota_en_json(ref i, ref p.nota, "ejecucion", p.tipo.copy(), mut j); }
     json.cierra(mut j, "]");
     json.cierra(mut j, "}");
 }

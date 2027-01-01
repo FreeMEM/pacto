@@ -414,6 +414,9 @@ impl<'a> Comprobador<'a> {
                     self.pop();
                     if t_out.is_none() {
                         t_out = t.clone();
+                    } else if let (true, ExprK::Block(then)) = (b.pos == e.pos, &brazos[0].cuerpo.k) {
+                        // El otro caso de un `if let` sin `else` está en el sitio del `let`.
+                        t_out = self.sin_else(e, then, t_out, false);
                     } else if !self.descartados.contains(&e.pos) {
                         self.check_rama(&t_out, &t, b.cuerpo.pos);
                     }
@@ -646,21 +649,6 @@ impl<'a> Comprobador<'a> {
         }
         self.err("E0707", "tipos_incompatibles", format!("{bt} no tiene campos"), pos);
         None
-    }
-
-    /// Apunta los `if` y `match` que dan el valor de `e`, que nadie usa.
-    pub(crate) fn descarta(&mut self, e: &Expr) {
-        let colas: Vec<&Expr> = match &e.k {
-            ExprK::If { then, els, .. } => then.cola.as_deref().into_iter().chain(els.as_ref().and_then(|b| b.cola.as_deref())).collect(),
-            ExprK::Match { brazos, .. } => brazos.iter().map(|b| &b.cuerpo).collect(),
-            ExprK::Block(b) | ExprK::Unsafe { cuerpo: b, .. } => b.cola.as_deref().into_iter().collect(),
-            ExprK::While { cuerpo, .. } | ExprK::For { cuerpo, .. } => cuerpo.cola.as_deref().into_iter().collect(),
-            _ => return,
-        };
-        self.descartados.insert(e.pos);
-        for c in colas {
-            self.descarta(c);
-        }
     }
 
     /// Lo que da un `if` sin `else`: nada, porque si no se cumple no hay de dónde sacarlo. Es un error que su rama dé algo

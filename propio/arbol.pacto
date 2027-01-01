@@ -148,7 +148,15 @@ fn expresion(s: mut List[Text], l: ref Leido, prof: U64, n: U32) effects { alloc
         Forma.Decimal => linea(mut s, ref l, prof, ficha, f"decimal #{palabra(ref l, ficha)}#"),
         Forma.Texto => linea(mut s, ref l, prof, ficha, f"texto {l.fichas[dato].texto.bytes()}"),
         Forma.EnTexto => con_hijos(mut s, ref l, prof, n, "metodo {}"),
-        Forma.Logico => linea(mut s, ref l, prof, ficha, f"logico {palabra(ref l, ficha)}"),
+        Forma.Logico => {
+            linea(
+                mut s,
+                ref l,
+                prof,
+                ficha,
+                if palabra(ref l, ficha) == "false" { "logico false" } else { "logico true" },
+            );
+        },
         Forma.Unidad => linea(mut s, ref l, prof, ficha, "unidad"),
         Forma.Variable => linea(mut s, ref l, prof, ficha, f"variable {palabra(ref l, ficha)}"),
         Forma.Viejo => con_hijos(mut s, ref l, prof, n, "viejo"),

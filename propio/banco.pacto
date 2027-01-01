@@ -287,12 +287,9 @@ fn inventa(b: mut Banco, k: U32, hondo: U64) effects { alloc } {
         pon(mut b, valores.unidad());
         return;
     }
-    match tipador.debajo(ref b.q.p.t, k) {
-        Some(debajo) => {
-            con_condicion(mut b, k, debajo, hondo);
-            return;
-        },
-        None => {},
+    if let Some(debajo) = tipador.debajo(ref b.q.p.t, k) {
+        con_condicion(mut b, k, debajo, hondo);
+        return;
     }
     if n == s.lista {
         let suyo = tipos.arg(ref b.q.p.t.c.t, k, 0);
@@ -376,10 +373,7 @@ pub fn cuantos_hay(t: mut Tipador, k: U32) -> U64 effects { alloc } {
     if n == s.logico { return 2; }
     if n == s.unidad { return 1; }
     if tipador.es_decimal(ref t, k) or n == s.texto or n == s.lista or n == s.array { return sin_fin(); }
-    match tipador.debajo(ref t, k) {
-        Some(debajo) => { return cuantos_hay(mut t, debajo); },
-        None => {},
-    }
+    if let Some(debajo) = tipador.debajo(ref t, k) { return cuantos_hay(mut t, debajo); }
     if n == s.opcion { return 1 + de_todos(mut t, [tipos.arg(ref t.c.t, k, 0)]); }
     if n == s.resultado {
         return de_todos(mut t, [tipos.arg(ref t.c.t, k, 0)]) + de_todos(mut t, [tipos.arg(ref t.c.t, k, 1)]);
@@ -416,10 +410,7 @@ pub fn no_se_inventa(t: mut Tipador, k: U32, vistos: mut List[U32]) -> Text effe
     if n == t.c.t.s.cptr or tipador.es_recurso(ref t, k) { return "pide algo de una biblioteca de C"; }
     let mut dentro = base.valen(ref t.c, k);
     dentro += tipador.lo_que_lleva(mut t, k);
-    match tipador.debajo(ref t, k) {
-        Some(x) => dentro.push(x),
-        None => {},
-    }
+    if let Some(x) = tipador.debajo(ref t, k) { dentro.push(x); }
     for x in dentro {
         let no = no_se_inventa(mut t, x, mut vistos);
         if no != "" { return no; }
@@ -492,9 +483,8 @@ fn escritos(b: mut Banco, otro: U64) effects { alloc } {
         let f = b.q.p.t.c.l.fichas[k].copy();
         match f.clase {
             lexico.Clase.Entero => {
-                match enteros.lee(ref analizador.en_decimal(ref f.texto), 3) {
-                    Some(Ok(n)) => { if not b.numeros.contains(n.m) { b.numeros.push(n.m); } },
-                    _ => {},
+                if let Some(Ok(n)) = enteros.lee(ref analizador.en_decimal(ref f.texto), 3) {
+                    if not b.numeros.contains(n.m) { b.numeros.push(n.m); }
                 }
             },
             lexico.Clase.Decimal => b.decimales.push(traduce.en_f64(ref f.texto)),

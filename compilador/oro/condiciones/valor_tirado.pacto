@@ -1,0 +1,27 @@
+module valor_tirado level 1
+
+// Un `if` o un `match` del que nadie usa el valor: cada caso da lo que quiera, o nada.
+
+fn nombre(k: U64) -> Text effects { alloc } { f"n{k}" }
+
+fn corto(k: U64) -> U8 { if k > 9 { 9 } else { k } }
+
+fn main(out: Key[Console]) effects { console.print, alloc } {
+    let mut l: List[U64] = [1, 2, 3, 4, 5, 6, 7, 8];
+    for k in 0..4 {
+        match l.pop() {
+            Some(x) => x,
+            None => {},
+        }
+        match k {
+            0 => nombre(k),
+            1 => l.push(100),
+            2 => corto(k),
+            _ => k + 1000,
+        }
+        if k == 2 { nombre(k) } else { l.pop() }
+        if let Some(x) = l.pop() { nombre(x) } else if k == 3 { match k { 3 => l.pop(), _ => None } } else {}
+    }
+    while let Some(x) = l.pop() { if x > 1 { nombre(x) } }
+    out.print(l.len());
+}
