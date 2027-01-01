@@ -230,6 +230,7 @@ impl<'a> Comprobador<'a> {
                 if es_intlit(&el) && let Some(otro) = ts.iter().find(|t| t.is_some() && !es_intlit(t)) {
                     el = otro.clone();
                 }
+                el = ts.iter().fold(el, |a, t| juntos(&a, t));
                 Some(ty_args("List", vec![el]))
             }
             ExprK::Method { recv, nombre, args } if nombre == LLENA && let Some(a) = self.ctx().arrays.get(&(std::ptr::from_ref(e) as usize)).cloned() => {
@@ -344,7 +345,7 @@ impl<'a> Comprobador<'a> {
                 if els.is_none() {
                     return self.sin_else(e, then, t1, d1);
                 }
-                if sin_fijar(&t1) { fundir(&t1, &t2) } else if t1.is_some() { t1 } else { t2 }
+                if sin_fijar(&t1) { fundir(&t1, &t2) } else if t1.is_some() { juntos(&t1, &t2) } else { t2 }
             }
             ExprK::While { cond, cuerpo } => {
                 self.abre_bucle();
@@ -387,7 +388,7 @@ impl<'a> Comprobador<'a> {
                         }
                     }
                     el = if st.is_some() && !es_intlit(&st) {
-                        st.clone()
+                        juntos(&self.base_of(&st), &self.base_of(&et))
                     } else if et.is_some() && !es_intlit(&et) {
                         et.clone()
                     } else {
@@ -532,9 +533,7 @@ impl<'a> Comprobador<'a> {
                     } else if !self.descartados.contains(&e.pos) {
                         self.check_rama(&t_out, &t, b.cuerpo.pos);
                     }
-                    if sin_fijar(&t_out) {
-                        t_out = fundir(&t_out, &t);
-                    }
+                    t_out = if sin_fijar(&t_out) { fundir(&t_out, &t) } else { juntos(&t_out, &t) };
                     // De un brazo que sale con `return`, `break` o `continue` no se llega a lo de detrás.
                     if !b.cuerpo.sale() || e.sale() {
                         results.push(self.ctx().moved.clone());
@@ -670,8 +669,11 @@ impl<'a> Comprobador<'a> {
                 && let Some((_, max)) = crate::tipos::rango(&t.name) {
                     let bits = if t.name.starts_with('I') { 129 - max.leading_zeros() } else { 128 - max.leading_zeros() } as i128;
                     if *n >= bits {
+                        // Uno en el que quepa, con el mismo signo; de 64 en adelante no lo hay.
+                        let signo = &t.name[..1];
+                        let ancho = [32, 64].into_iter().find(|b| *n < *b);
                         self.err_con("E0708", "desplazamiento_fuera", format!("un {} tiene {bits} bits: desplazarlo {n} siempre falla", t.name), pos,
-                                     vec![Arreglo::nuevo("ensanchar", "guárdalo antes en un tipo más ancho: let x: U32 = ...;")]);
+                                     ancho.map(|b| Arreglo::nuevo("ensanchar", format!("guárdalo antes en un tipo más ancho: let x: {signo}{b} = ...;"))).into_iter().collect());
                     }
                 }
             return if bl.is_some() { bl } else { None };
@@ -679,12 +681,14 @@ impl<'a> Comprobador<'a> {
         if (op == "/" || op == "%") && matches!(der.escrito().k, ExprK::Int(0)) {
             self.err("E0712", "entre_cero", "dividir entre 0 falla siempre", pos);
         }
-        for t in [&lt, &rt] {
-            if t.is_some() && !es_intlit(t) && es_entero(&self.base_of(t).unwrap().name) {
-                return self.base_of(t);
-            }
+        let mut enteros = [&bl, &br].into_iter().filter(|t| t.as_ref().is_some_and(|x| es_entero(&x.name)));
+        match (enteros.next(), enteros.next()) {
+            // Las que dan la vuelta la dan en el tipo de la izquierda.
+            (Some(a), Some(b)) if !matches!(op, "+%" | "-%" | "*%") => juntos(a, b),
+            (Some(a), _) => a.clone(),
+            _ if es_intlit(&lt) || es_intlit(&rt) => Some(intlit()),
+            _ => None,
         }
-        if es_intlit(&lt) || es_intlit(&rt) { Some(intlit()) } else { None }
     }
 
     /// `a + b` entre listas: las dos de lo mismo, y de algo que se copia sin reservar memoria. Una escrita entre `[ ]`
@@ -1150,6 +1154,7 @@ impl<'a> Comprobador<'a> {
         if let (Some(a), Some(at)) = (args.first(), ats.first()) {
             self.expect_type(&bt, at, a.pos, "el otro número");
             self.literales(&a.expr, &bt, false);
+            return juntos(&bt, &self.base_of(at));
         }
         bt
     }

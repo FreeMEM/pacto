@@ -77,6 +77,16 @@ impl IntT {
     }
 }
 
+/// El tipo en el que se juntan dos enteros: el más estrecho en el que caben los dos. Si no lo hay (un `U64` y uno con signo), o no
+/// son enteros, el del primero.
+fn juntos(a: &TN, b: &TN) -> TN {
+    match (a, b) {
+        // 128 bits solo existe por dentro.
+        (TN::Int(x), TN::Int(y)) if IntT::comun(*x, *y).bits < 128 => TN::Int(IntT::comun(*x, *y)),
+        _ => a.clone(),
+    }
+}
+
 /// Un tipo concreto. `Never` es el de lo que no termina (un bloque que acaba en `return`); `Desconocido`, lo que el
 /// contexto no fija (es E0901 si queda en el resultado).
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
@@ -898,6 +908,9 @@ struct Tipador<'p> {
     /// Los brazos abiertos de un `match` sobre algo propio, y si se lo quedan: uno se lo queda si entrega algo de lo que liga.
     /// Las variables que ligan, cada una con su brazo.
     abiertos: Vec<bool>,
+    /// El tipo que se le pasa a la expresión que viene es solo una pista, para los números escritos: no se convierte a él. El otro
+    /// lado de una cuenta, otro caso de un `match` u otro elemento de una lista.
+    pista: bool,
     sacan: HashMap<usize, usize>,
     fijas: Vec<Fija>,
 }
@@ -1571,14 +1584,17 @@ impl<'p> Tipador<'p> {
     /// cabe en él conserva el suyo: `x < 300` con `x: U8`.
     fn lados(&mut self, izq: &Expr, der: &Expr, esp: Option<&TN>, compara: bool) -> (TExpr, TExpr) {
         let esp_int = esp.map(|t| self.base(t)).filter(|t| matches!(t, TN::Int(_) | TN::Float(_) | TN::List(_)));
+        self.pista = true;
         if manda_derecho(izq, der) {
             let d = self.expr(der, esp_int.as_ref(), false, false);
             let bd = self.base(&d.ty);
+            self.pista = true;
             let i = self.expr(izq, Some(&bd).filter(|t| !compara || !no_cabe(izq, t)), false, false);
             (i, d)
         } else {
             let i = self.expr(izq, if es_literal(izq) || es_lista_escrita(izq) { esp_int.as_ref() } else { None }, false, false);
             let bi = self.base(&i.ty);
+            self.pista = true;
             let d = self.expr(der, Some(&bi).filter(|t| !compara || !no_cabe(der, t)), false, false);
             (i, d)
         }
@@ -1670,6 +1686,7 @@ impl<'p> Tipador<'p> {
 
     fn expr_sin(&mut self, e: &Expr, esp: Option<&TN>, consume: bool, returning: bool) -> TExpr {
         let pos = e.pos;
+        let pista = std::mem::take(&mut self.pista);
         match &e.k {
             ExprK::Int(v) => self.entero(*v, *v, esp, pos, pos),
             ExprK::Float(x) => {
@@ -1751,25 +1768,25 @@ impl<'p> Tipador<'p> {
                     Some(TN::List(a)) => (None, *a),
                     _ => (None, TN::Desconocido),
                 };
-                // Sin un sitio que lo diga, el tipo lo dice el que menos calla: `[4, un_u8]`, `[None, Some(3)]`.
-                let dice = if el == TN::Desconocido { (0..items.len()).min_by_key(|i| calla(&items[*i])).filter(|i| *i > 0) } else { None };
-                let mut hecho = dice.map(|i| self.expr(&items[i], None, true, false));
-                if let Some(x) = hecho.as_ref().filter(|x| x.ty != TN::Never) {
+                // Sin un sitio que lo diga, el tipo lo dicen los que menos callan, que van antes: `[4, un_u8]`, `[None, Some(3)]`.
+                let suelta = el == TN::Desconocido;
+                let mut orden: Vec<usize> = (0..items.len()).collect();
+                if suelta {
+                    orden.sort_by_key(|i| calla(&items[*i]));
+                }
+                let mut v: Vec<_> = items.iter().map(|_| None).collect();
+                for i in orden {
+                    self.pista = suelta;
+                    let x = self.expr(&items[i], Some(&el).filter(|t| **t != TN::Desconocido), true, false);
+                    if suelta && x.ty != TN::Never {
+                        el = if el == TN::Desconocido { x.ty.clone() } else { juntos(&el, &x.ty) };
+                    }
+                    v[i] = Some(x);
+                }
+                if let Some(Some(x)) = v.first().filter(|_| el == TN::Desconocido) {
                     el = x.ty.clone();
                 }
-                let mut v = Vec::new();
-                for (i, it) in items.iter().enumerate() {
-                    if dice == Some(i) && let Some(x) = hecho.take() {
-                        v.push(self.coercer(x, &el.clone(), it.pos));
-                        continue;
-                    }
-                    let x = self.expr(it, if el == TN::Desconocido { None } else { Some(&el) }, true, false);
-                    if el == TN::Desconocido {
-                        el = x.ty.clone();
-                    }
-                    let x = self.coercer(x, &el.clone(), it.pos);
-                    v.push(x);
-                }
+                let v = items.iter().zip(v.into_iter().flatten()).map(|(it, x)| self.coercer(x, &el, it.pos)).collect();
                 // Un Array escrito como lista: sus N elementos, en la pila.
                 if let Some((a, n)) = arr {
                     return self.mk(TK::Lista(v), TN::Array(a, n), pos);
@@ -1777,6 +1794,7 @@ impl<'p> Tipador<'p> {
                 self.mk(TK::Lista(v), lista(el), pos)
             }
             ExprK::Block(b) | ExprK::Unsafe { cuerpo: b, .. } => {
+                self.pista = pista;
                 let b = self.bloque(b, esp, consume, returning);
                 let ty = b.ty.clone();
                 self.mk(TK::Bloque(b), ty, pos)
@@ -1789,7 +1807,10 @@ impl<'p> Tipador<'p> {
                 let esp_int = esp.map(|t| self.base(t)).or_else(|| (*op == "-" && es_el_menor(expr)).then_some(TN::Int(I64)));
                 let x = match &expr.k {
                     ExprK::Int(n) if *op == "-" => self.entero(*n, -n, esp_int.as_ref(), expr.pos, pos),
-                    _ => self.expr(expr, esp_int.as_ref(), false, false),
+                    _ => {
+                        self.pista = pista;
+                        self.expr(expr, esp_int.as_ref(), false, false)
+                    }
                 };
                 let ty = self.base(&x.ty);
                 let x = self.coercer(x, &ty, pos);
@@ -1897,9 +1918,12 @@ impl<'p> Tipador<'p> {
                     // Los literales toman el tipo de la otra rama, también si van en la primera.
                     eb = self.bloque(els, None, consume, returning);
                     let ty = Some(&eb.ty).filter(|t| **t != TN::Never);
+                    self.pista = true;
                     t = self.bloque(then, ty, consume, returning);
                 } else {
+                    self.pista = pista;
                     t = self.bloque(then, esp, consume, returning);
+                    self.pista = pista || esp.is_none();
                     let esp2 = if esp.is_some() { esp.cloned() } else if t.ty != TN::Never { Some(t.ty.clone()) } else { None };
                     eb = self.bloque(els, esp2.as_ref(), consume, returning);
                 }
@@ -1910,9 +1934,9 @@ impl<'p> Tipador<'p> {
                 let ty = match (&t.ty, &eb.ty) {
                     (TN::Never, _) => eb.ty.clone(),
                     (_, d) if al_reves && *d != TN::Never => d.clone(),
-                    // 128 bits solo existe por dentro: si no hay un tipo para los dos, el de la primera, comprobado.
-                    (TN::Int(a), TN::Int(b)) if IntT::comun(*a, *b).bits < 128 => TN::Int(IntT::comun(*a, *b)),
-                    _ => t.ty.clone(),
+                    // Uno `U64` y otro con signo, que no caben en ninguno: cada uno se convierte al del sitio al que van.
+                    (TN::Int(a), TN::Int(b)) if let Some(d) = esp.filter(|_| !pista) && IntT::comun(*a, *b).bits == 128 => d.clone(),
+                    (a, b) => juntos(a, b),
                 };
                 if let Some(c1) = t.cola.take() {
                     let c1 = self.coercer(*c1, &ty, then.pos);
@@ -1937,7 +1961,7 @@ impl<'p> Tipador<'p> {
                 if let Some(f) = fin {
                     let con: Option<Vec<usize>> = par.as_ref().map(|c| c.iter().filter_map(|(n, _)| self.buscar(n)).collect());
                     let (a, b) = self.lados(inicio, f, None, false);
-                    let ty = self.base(&a.ty);
+                    let ty = juntos(&self.base(&a.ty), &self.base(&b.ty));
                     let ty = if matches!(ty, TN::Int(_)) { ty } else { TN::Int(I64) };
                     let a = self.coercer(a, &ty, inicio.pos);
                     let b = self.coercer(b, &ty, f.pos);
@@ -1976,15 +2000,15 @@ impl<'p> Tipador<'p> {
                 // Un temporal recién hecho (una llamada o un constructor): lo ligado se saca de él.
                 let mueve = de_unsafe || matches!(s.k, TK::Llamada(..) | TK::Metodo { .. } | TK::Llave { .. } | TK::Variante(..));
                 let esp = esp.filter(|_| !self.descartados.contains(&pos));
-                let mut ty: Option<TN> = esp.cloned();
                 let mut out: Vec<_> = brazos.iter().map(|_| None).collect();
-                // Como en un `if`: si el primero es un literal, antes van los que dicen el tipo.
-                let menos = brazos.iter().map(|b| calla(&b.cuerpo)).min().unwrap_or(0);
-                let ultimos = esp.is_none() && brazos.first().is_some_and(|b| calla(&b.cuerpo) > menos);
+                // Como en una lista: antes van los que dicen el tipo.
+                let pista = pista && esp.is_some_and(|t| matches!(self.base(t), TN::Int(_)));
+                let suelta = esp.is_none() || pista;
+                let mut ty = esp.filter(|_| !suelta).cloned();
                 let propia = !con_mut && !mueve && self.es_propia(&s);
                 let mut toma = vec![false; brazos.len()];
                 let mut orden: Vec<usize> = (0..brazos.len()).collect();
-                if ultimos {
+                if suelta {
                     orden.sort_by_key(|i| calla(&brazos[*i].cuerpo));
                 }
                 for i in orden {
@@ -2000,7 +2024,14 @@ impl<'p> Tipador<'p> {
                         });
                     }
                     let si = b.si.as_ref().map(|c| self.expr(c, Some(&TN::Bool), false, false));
-                    let x = self.expr(&b.cuerpo, ty.as_ref(), consume, returning);
+                    // Un número escrito va en el tipo del otro lado de la cuenta, o en el de otro caso si es más ancho.
+                    let quiere = match (&ty, esp) {
+                        (Some(t), Some(e)) if pista => Some(juntos(&self.base(e), t)),
+                        (None, e) => e.cloned(),
+                        _ => ty.clone(),
+                    };
+                    self.pista = suelta;
+                    let x = self.expr(&b.cuerpo, quiere.as_ref(), consume, returning);
                     if saca {
                         toma[i] = self.abiertos.pop().unwrap_or(false);
                         ligadas(&p, &mut |id| {
@@ -2014,8 +2045,9 @@ impl<'p> Tipador<'p> {
                         }
                     }
                     self.ambitos.pop();
-                    if ty.is_none() && x.ty != TN::Never {
-                        ty = Some(x.ty.clone());
+                    if suelta && x.ty != TN::Never {
+                        let suyo = if pista { self.base(&x.ty) } else { x.ty.clone() };
+                        ty = Some(ty.map_or(suyo.clone(), |t| juntos(&t, &suyo)));
                     }
                     out[i] = Some((p, x, si));
                 }
@@ -2075,7 +2107,9 @@ impl<'p> Tipador<'p> {
             let b = self.coercer(b, &ba, der.pos);
             return self.mk(TK::Concat(caja(a), caja(b)), ba, pos);
         }
-        let ty = if manda_derecho(izq, der) { bb } else { ba };
+        // Las que dan la vuelta la dan en el tipo de la izquierda.
+        let (uno, otro) = if manda_derecho(izq, der) { (bb, ba) } else { (ba, bb) };
+        let ty = if matches!(op, "+%" | "-%" | "*%") { uno } else { juntos(&uno, &otro) };
         let a = self.coercer(a, &ty, izq.pos);
         let b = self.coercer(b, &ty, der.pos);
         let o = ARIT.into_iter().find(|o| *o == op).unwrap_or("+");
@@ -2287,6 +2321,7 @@ impl<'p> Tipador<'p> {
     }
 
     fn indice(&mut self, e: &Expr) -> TExpr {
+        self.pista = true;
         let i = self.expr(e, Some(&TN::Int(U64)), false, false);
         let bi = self.base(&i.ty);
         self.coercer(i, &bi, e.pos)
@@ -2384,10 +2419,12 @@ impl<'p> Tipador<'p> {
             return self.como(r, args, pos);
         }
         if let Some(o) = ["min", "max"].into_iter().find(|o| *o == nombre) {
-            let a = self.coercer(r, &br, recv.pos);
+            self.pista = true;
             let b = self.expr(&args[0].expr, Some(&br), false, false);
-            let b = self.coercer(b, &br, args[0].pos);
-            return self.mk(TK::Arit(o, caja(a), caja(b)), br, pos);
+            let ty = juntos(&br, &self.base(&b.ty));
+            let a = self.coercer(r, &ty, recv.pos);
+            let b = self.coercer(b, &ty, args[0].pos);
+            return self.mk(TK::Arit(o, caja(a), caja(b)), ty, pos);
         }
         let el = match &br {
             TN::List(a) | TN::Array(a, _) | TN::Opt(a) => (**a).clone(),
@@ -2608,6 +2645,7 @@ impl<'p> Tipador<'p> {
     }
 
     fn bloque(&mut self, b: &Bloque, esp: Option<&TN>, consume: bool, returning: bool) -> TBloque {
+        let pista = std::mem::take(&mut self.pista);
         if let Some(c) = b.cada() {
             return self.cada(b, c.para, esp);
         }
@@ -2637,6 +2675,7 @@ impl<'p> Tipador<'p> {
             };
             stmts.push(t);
         }
+        self.pista = pista && b.cola.is_some();
         let cola = b.cola.as_ref().map(|c| caja(self.expr(c, esp, consume, returning)));
         self.ambitos.pop();
         let ty = match &cola {
@@ -2859,6 +2898,7 @@ pub fn tipar(p: &Programa) -> Result<TPrograma, Vec<Diag>> {
         descartados: HashSet::new(),
         nace: None,
         abiertos: vec![],
+        pista: false,
         sacan: HashMap::new(),
         fijas: vec![],
     };

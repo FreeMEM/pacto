@@ -1,0 +1,13 @@
+module oro.valores_mal.e0708_enteros_mezclados level 1
+
+// Un U8 y un U32 dan un U32.
+fn corre(a: U8, b: U32) -> U32 { (a + b) << 40 }
+
+// Con '+%' manda el de la izquierda.
+fn da_la_vuelta(a: U8, b: U32) -> U32 { (a +% (b & 1)) << 9 }
+
+fn bien(a: U8, b: U32) -> U32 effects { alloc } {
+    (a + b) << 9 | a.max(b) << 9 | [a, b][0] << 9 | (if a > 3 { a } else { b }) << 9
+}
+
+fn casos(a: U8, b: U32) -> U32 { (match a { 0 => a, _ => b }) << 9 | (match a { 0 => a, _ => b }) << 32 }

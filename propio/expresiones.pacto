@@ -1024,6 +1024,7 @@ fn elementos(c: mut Comprobador, n: U32) -> U32 effects { alloc } {
             break;
         }
     }
+    for t in ts { el = tipos.juntos(mut c.t, el, t); }
     uno(mut c, c.t.s.lista, el)
 }
 
@@ -1167,12 +1168,20 @@ fn binaria(c: mut Comprobador, n: U32, entrega: Bool) -> U32 effects { alloc } {
                 else { "64" };
             let cuanto = analizador.en_decimal(ref c.l.fichas[ficha(ref c, suyo)].texto);
             if no_pasa(ref bits, ref cuanto) {
+                // Uno en el que quepa, con el mismo signo; de 64 en adelante no lo hay.
+                let signo = if como.starts_with("I") { "I" } else { "U" };
+                let ancho = if no_pasa(ref "32", ref cuanto) { "64" } else { "32" };
+                let arreglos = if no_pasa(ref "64", ref cuanto) {
+                    []
+                } else {
+                    arregla("ensanchar", f"guárdalo antes en un tipo más ancho: let x: {signo}{ancho} = ...;")
+                };
                 mal_con(
                     mut c,
                     "E0708",
                     f"un {como} tiene {bits} bits: desplazarlo {cuanto} siempre falla",
                     f,
-                    arregla("ensanchar", "guárdalo antes en un tipo más ancho: let x: U32 = ...;"),
+                    arreglos,
                 );
             }
         }
@@ -1184,7 +1193,10 @@ fn binaria(c: mut Comprobador, n: U32, entrega: Bool) -> U32 effects { alloc } {
             mal(mut c, "E0712", "dividir entre 0 falla siempre", f);
         }
     }
-    for b in [bl, br] { if b != 0 and tipos.es_entero(ref c.t, tipos.nombre(ref c.t, b)) { return b; } }
+    let son = [b for b in [bl, br] if b != 0 and tipos.es_entero(ref c.t, tipos.nombre(ref c.t, b))];
+    // Las que dan la vuelta la dan en el tipo de la izquierda.
+    if son.len() == 2 and op not in ["+%", "-%", "*%"] { return tipos.juntos(mut c.t, bl, br); }
+    if not son.is_empty() { return son[0]; }
     if l == c.t.b.entero or r == c.t.b.entero { c.t.b.entero } else { 0 }
 }
 
@@ -1408,7 +1420,9 @@ fn si(c: mut Comprobador, n: U32, consume: Bool, vuelve: Bool) -> U32 effects { 
         mira_rama(mut c, t1, t2, donde);
     }
     if otro == 0 { return sin_else(mut c, f, uno, t1, sale_uno); }
-    if tipos.sin_fijar(ref c.t, t1) { tipos.funde(mut c.t, t1, t2) } else if t1 != 0 { t1 } else { t2 }
+    if tipos.sin_fijar(ref c.t, t1) { tipos.funde(mut c.t, t1, t2) }
+        else if t1 != 0 { tipos.juntos(mut c.t, t1, t2) }
+        else { t2 }
 }
 
 /// Lo que da un `if` sin `else`: nada, porque si no se cumple no hay de dónde sacarlo. Es un error que su rama dé algo y
@@ -1528,7 +1542,7 @@ fn segun(c: mut Comprobador, n: U32, consume: Bool, vuelve: Bool) -> U32 effects
             let donde = ficha(ref c, x);
             mira_rama(mut c, da, t, donde);
         }
-        if tipos.sin_fijar(ref c.t, da) { da = tipos.funde(mut c.t, da, t); }
+        da = if tipos.sin_fijar(ref c.t, da) { tipos.funde(mut c.t, da, t) } else { tipos.juntos(mut c.t, da, t) };
     }
     c.d.idas = if sigue { despues } else { antes };
     casos.mira_casos(mut c, n, suyo);
@@ -1670,7 +1684,9 @@ fn para(c: mut Comprobador, n: U32) -> U32 effects { alloc } {
             if be != 0 and not es_entero(ref c, be) { rango_ajeno(mut c, et, ff); }
         }
         let suelto = c.t.b.entero;
-        el = if st not in [0, suelto] { st } else if et not in [0, suelto] { et } else { c.t.b.i64 };
+        el = if st not in [0, suelto] { tipos.juntos(mut c.t, bs, be) }
+            else if et not in [0, suelto] { et }
+            else { c.t.b.i64 };
     }
     let var = nombre_del_dato(mut c, n);
     let cambia = analizador.con_mut(ref c.l, n);
@@ -2585,6 +2601,8 @@ fn menor_o_mayor(c: mut Comprobador, n: U32, r: U32, m: ref Text) -> U32 effects
         let donde = ficha(ref c, arg);
         espera(mut c, b, otro, donde, "el otro número");
         literales(mut c, hijo(ref c, arg, 0), b, false);
+        let suyo = base_de(mut c, otro);
+        return tipos.juntos(mut c.t, b, suyo);
     }
     b
 }

@@ -1,5 +1,6 @@
 //! Tipos estáticos y las tablas del sistema (`pacto/tipos.py`).
 
+use crate::tipado::IntT;
 use pacto_sintaxis::ast::Tipo;
 use pacto_sintaxis::Pos;
 use std::fmt;
@@ -119,6 +120,15 @@ pub fn lee_entero(metodo: &str) -> Option<&'static str> {
 pub fn pide_entero(metodo: &str, con: &str) -> Option<&'static str> {
     let t = metodo.strip_prefix(con)?;
     INT_TYPES.into_iter().find(|x| x.to_lowercase() == t)
+}
+
+/// El tipo en el que se juntan dos enteros, como en `tipado::juntos`; de otra cosa, el del primero.
+pub fn juntos(a: &T, b: &T) -> T {
+    let entero = |t: &T| t.as_ref().and_then(|x| IntT::de_nombre(&x.name));
+    match (entero(a), entero(b)) {
+        (Some(x), Some(y)) if IntT::comun(x, y).bits < 128 => Some(ty(&IntT::comun(x, y).nombre())),
+        _ => a.clone(),
+    }
 }
 
 pub fn es_entero(n: &str) -> bool {
