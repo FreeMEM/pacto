@@ -163,13 +163,13 @@ fn una_lista_escrita_puede_estar_en_la_pila() {
     assert_eq!(String::from_utf8_lossy(&o.stderr), "reservas vivas: 0\nreservas hechas: 23\n");
 }
 
-/// Un `f"{a}{b}"` reserva una vez, con el sitio justo para todo, también con solo dos textos.
+/// Un `f"{a}{b}"` reserva una vez, con el sitio justo para todo, también con solo dos textos, o si una parte cambia o entrega algo.
 #[test]
 fn unos_textos_se_juntan_de_una_vez() {
     let bin = compilar("compilador/oro/nativo/textos_juntos.pacto");
     let o = ejecutar(&bin, &[], b"", &[("PACTO_RT_CONTAR", "1")]);
-    assert_eq!(String::from_utf8_lossy(&o.stdout), "1490 yayava\n");
-    assert_eq!(String::from_utf8_lossy(&o.stderr), "reservas vivas: 0\nreservas hechas: 203\n");
+    assert_eq!(String::from_utf8_lossy(&o.stdout), "1490 yayava a<b>ca a78a8\n");
+    assert_eq!(String::from_utf8_lossy(&o.stderr), "reservas vivas: 0\nreservas hechas: 206\n");
 }
 
 /// Un patrón copia lo que liga cuando ya ha encajado todo, y una condición que no se cumple suelta lo copiado.

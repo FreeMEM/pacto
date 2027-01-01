@@ -6,6 +6,19 @@ fn tres(a: ref Text, n: U64, b: ref Text) -> Text effects { alloc } { f"{a} {n}{
 
 fn mas(t: mut Text, a: ref Text) effects { alloc } { t += f"{t}{a}"; }
 
+fn avanza(n: mut U64) -> U64 {
+    n += 1;
+    n
+}
+
+fn entre(t: Text) -> Text effects { alloc } { "<" + t + ">" }
+
+/// Una parte entrega `b`, que no sale en otra.
+fn entrega(a: ref Text, b: Text, c: ref Text) -> Text effects { alloc } { f"{a}{entre(b)}{c}{a}" }
+
+/// Una parte cambia `n`, que sale en otra de antes: un número se aparta sin reservar.
+fn cuenta(a: ref Text, n: mut U64) -> Text effects { alloc } { f"{a}{n}{avanza(mut n)}{a}{n}" }
+
 fn main(c: ref Key[Console]) effects { console.print, alloc } {
     let mut largo: U64 = 0;
     for i in 0..100 {
@@ -14,5 +27,6 @@ fn main(c: ref Key[Console]) effects { console.print, alloc } {
     }
     let mut t = "ya";
     mas(mut t, ref "va");
-    c.print(f"{largo} {t}");
+    let mut n: U64 = 7;
+    c.print(f"{largo} {t} {entrega(ref "a", "b", ref "c")} {cuenta(ref "a", mut n)}");
 }
