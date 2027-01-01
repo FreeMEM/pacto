@@ -436,8 +436,13 @@ fn entrega(b: mut Baja, x: U32) effects { alloc } { if es_temporal(ref b, x) { m
 /// Un valor propio: se entrega o se copia, según dice el árbol.
 fn toma(b: mut Baja, n: U32) -> U32 effects { alloc } {
     let x = operando(mut b, n);
-    if es_variable(ref b, x) and (es_temporal(ref b, x) or se_entrega(ref b, n)) { marca_si(mut b, x, false); }
+    entrega_de(mut b, n, x);
     x
+}
+
+/// Alguien se queda con lo que vale `n`, que ya está en `x`: deja de ser de su temporal o de su variable.
+fn entrega_de(b: mut Baja, n: U32, x: U32) effects { alloc } {
+    if es_variable(ref b, x) and (es_temporal(ref b, x) or se_entrega(ref b, n)) { marca_si(mut b, x, false); }
 }
 
 /// Un valor propio también cuando la expresión solo mira algo de fuera, como lo que vale un `if`: entonces, una copia.
@@ -612,9 +617,12 @@ fn literal(b: mut Baja, como: Text, k: U32) -> U32 effects { alloc } {
     numero(mut b, Es.Entero, suyo, como)
 }
 
-/// Los valores de una lista de expresiones, que se entregan.
+/// Los valores de una lista de expresiones, que se entregan al final, todos juntos: si al calcular uno se sale de la función o
+/// del bucle (`f(a()?, b()?)`), los de antes aún son de su temporal o de su variable, que los suelta.
 fn tomados(b: mut Baja, n: U32) -> List[Arg] effects { alloc } {
-    [vale(toma(mut b, hijo(ref b, n, k))) for k in 0..cuantos(ref b, n)]
+    let args = [vale(operando(mut b, hijo(ref b, n, k))) for k in 0..cuantos(ref b, n)];
+    for k, a in args { entrega_de(mut b, hijo(ref b, n, k), a.n); }
+    args
 }
 
 fn lee_parte(b: mut Baja, n: U32) -> U32 effects { alloc } {
@@ -766,8 +774,13 @@ fn registro(b: mut Baja, n: U32) -> U32 effects { alloc } {
     let mut args: List[Arg] = [vale(b.unidad); cuantos(ref b, n)];
     for j in 0..cuantos(ref b, n) {
         let parte = hijo(ref b, n, j);
-        let x = toma(mut b, hijo(ref b, parte, 0));
+        let x = operando(mut b, hijo(ref b, parte, 0));
         args[dato(ref b, parte)] = vale(x);
+    }
+    // Como en `tomados`.
+    for j in 0..cuantos(ref b, n) {
+        let parte = hijo(ref b, n, j);
+        entrega_de(mut b, hijo(ref b, parte, 0), args[dato(ref b, parte)].n);
     }
     guarda(mut b, k, paso(Hace.Registro, k, 0, 0), args)
 }
@@ -791,7 +804,11 @@ fn llamada(b: mut Baja, n: U32) -> U32 effects { alloc } {
             continue;
         }
         let luego = not es_de_fuera and se_mira_dentro(ref b, x, f);
-        args.push(vale(toma(mut b, if luego { hijo(ref b, x, 0) } else { x })));
+        args.push(vale(operando(mut b, if luego { hijo(ref b, x, 0) } else { x })));
+    }
+    // Como en `tomados`.
+    for j, a in args {
+        if a.modo == analizador.modo_propio() { entrega_de(mut b, hijo(ref b, hijo(ref b, n, j), 0), a.n); }
     }
     if es_de_fuera {
         let da = guarda(mut b, k, paso(Hace.LlamaFuera, 0, cual, f), args.copy());
@@ -1507,8 +1524,10 @@ fn cambia(b: mut Baja, n: U32) effects { alloc } {
         b.sitio = l;
         b.ficha_del_sitio = b.m.t.nodos[en].ficha;
     }
-    let x = toma(mut b, nuevo);
+    let x = operando(mut b, nuevo);
     if antes { mira_otra_vez(mut b, en, l); } else { l = lugar(mut b, en); }
+    // Al calcular el sitio aún se puede salir: `l[busca(x)?] = v;`.
+    entrega_de(mut b, nuevo, x);
     let entera = que(ref b, en) == Que.Local and not es_direccion(ref b, l);
     if suelta(mut b, k) {
         if entera { suelta_si(mut b, l); } else { escribe(mut b, l, paso(Hace.Suelta, 0, 0, 0), []); }
