@@ -843,7 +843,10 @@ fn tablas(g: mut Gen, f: ref Funcion) -> List[Text] effects { alloc } {
     for b in f.bloques..f.hasta_bloque {
         for j in g.m.bloques[b].desde..g.m.bloques[b].hasta {
             let p = ref g.m.pasos[j];
-            let calla = match p.hace { Hace.Nada | Hace.Marca | Hace.Suelta | Hace.SueltaSi => true, _ => false };
+            let calla = match p.hace {
+                Hace.Nada | Hace.Marca | Hace.Suelta | Hace.SueltaSi | Hace.VaciaSi => true,
+                _ => false,
+            };
             if calla { continue; }
             for k in p.primero..p.primero + p.cuantos {
                 let a = ref g.m.args[k];
@@ -908,14 +911,20 @@ fn lista(g: mut Gen, x: mut Escribe, p: ref Paso, k: U32) -> Text effects { allo
     }
     if p.cuantos == 0 { return "zeroinitializer"; }
     let como = ty(mut g, p.tipo);
-    let bytes = moldes.ocupa(mut g, p.tipo) * p.cuantos;
-    let datos = da(mut x.c, f"call ptr @pacto_reserva(i64 {bytes})");
+    let en_la_pila = p.hace == Hace.ListaPila;
+    let datos = if en_la_pila {
+        reserva(mut x.c, ref f"[{p.cuantos} x {como}]")
+    } else {
+        let bytes = moldes.ocupa(mut g, p.tipo) * p.cuantos;
+        da(mut x.c, f"call ptr @pacto_reserva(i64 {bytes})")
+    };
     for j in 0..p.cuantos {
         let v = vale(mut g, mut x, arg(ref g, ref p, j));
         let d = da(mut x.c, f"getelementptr {como}, ptr {datos}, i64 {j}");
         guarda(mut g, mut x.c, p.tipo, ref v, ref d);
     }
-    cuerpo.cabecera(mut x.c, ref datos, ref f"{p.cuantos}")
+    let caben = if en_la_pila { 0 } else { p.cuantos };
+    cuerpo.cabecera(mut x.c, ref datos, ref p.cuantos.to_text(), ref caben.to_text())
 }
 
 fn variante(g: mut Gen, x: mut Escribe, p: ref Paso) -> Text effects { alloc } {
@@ -1196,7 +1205,7 @@ fn llena(g: mut Gen, x: mut Escribe, p: ref Paso) -> Text effects { alloc } {
     let b = cuerpo.abre_bucle(mut x.c, ref todos, ref como);
     guarda(mut g, mut x.c, el, ref v, ref b.elemento);
     cuerpo.cierra_bucle(mut x.c, ref b);
-    cuerpo.cabecera(mut x.c, ref datos, ref hay)
+    cuerpo.cabecera(mut x.c, ref datos, ref hay, ref hay)
 }
 
 /// Un `Option[Text]` que rellena pacto-rt.
@@ -1787,7 +1796,7 @@ fn valor(g: mut Gen, x: mut Escribe, p: ref Paso, k: U32) -> Text effects { allo
             }
             por_salida(mut x, ref "pacto_texto_concat", f"ptr {a}, ptr {b}")
         },
-        Hace.Lista => lista(mut g, mut x, ref p, k),
+        Hace.Lista | Hace.ListaPila => lista(mut g, mut x, ref p, k),
         Hace.ListaFija => { f"{{ ptr {tabla_de_partes(mut g, ref p, p.tipo)}, i64 {p.cuantos}, i64 0 }}" },
         Hace.Registro => {
             let como = ty(mut g, p.tipo);
@@ -1850,7 +1859,7 @@ fn paso(g: mut Gen, x: mut Escribe, p: ref Paso) effects { alloc } {
         ayudantes.suelta(mut g, mut x.c, ref d, k);
         return;
     }
-    if p.hace == Hace.SueltaSi {
+    if p.hace in [Hace.SueltaSi, Hace.VaciaSi] {
         let marca = f"%f{v - 1}";
         let tiene = lee(mut x.c, ref "i1", ref marca);
         let si = etiqueta(mut x.c);
@@ -1858,7 +1867,11 @@ fn paso(g: mut Gen, x: mut Escribe, p: ref Paso) effects { alloc } {
         elige(mut x.c, ref tiene, ref si, ref fin);
         pon(mut x.c, ref si);
         let d = direccion(mut g, mut x, p.en);
-        ayudantes.suelta(mut g, mut x.c, ref d, k);
+        if p.hace == Hace.VaciaSi {
+            ayudantes.vacia(mut g, mut x.c, ref d, k);
+        } else {
+            ayudantes.suelta(mut g, mut x.c, ref d, k);
+        }
         linea(mut x.c, f"store i1 false, ptr {marca}");
         salta(mut x.c, ref fin);
         pon(mut x.c, ref fin);
@@ -1988,7 +2001,7 @@ fn funcion(g: mut Gen, f: ref Funcion, cual: U64) -> List[List[Text]] effects { 
     for k in f.bloques..f.hasta_bloque {
         for j in g.m.bloques[k].desde..g.m.bloques[k].hasta {
             let hace = g.m.pasos[j].hace;
-            if hace not in [Hace.Marca, Hace.SueltaSi] { continue; }
+            if hace not in [Hace.Marca, Hace.SueltaSi, Hace.VaciaSi] { continue; }
             let v = variable(ref g, ref x, g.m.pasos[j].en) - 1;
             if x.marcadas[v] { continue; }
             x.marcadas[v] = true;

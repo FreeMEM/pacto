@@ -864,6 +864,39 @@ pub fn suelta_algo(t: mut Tipador, k: U32) -> Bool effects { alloc } {
     es_recurso(ref t, k)
 }
 
+/// Las palabras de 8 bytes que ocupa un valor de este tipo, como mucho. Si son `tope` o más, `tope`.
+pub fn palabras(t: mut Tipador, k: U32, tope: U32) -> U32 effects { alloc } {
+    let k = base_de(mut t, k);
+    if es(ref t, k, t.c.t.s.texto) or es(ref t, k, t.c.t.s.lista) { return tope.min(3); }
+    if es(ref t, k, t.c.t.s.array) {
+        let hay = escribe(ref t, tipos.arg(ref t.c.t, k, 1)).parse_u32().unwrap_or(0);
+        return tope.min(palabras(mut t, tipos.arg(ref t.c.t, k, 0), tope) * hay.min(tope));
+    }
+    if es(ref t, k, t.c.t.s.opcion) or es(ref t, k, t.c.t.s.resultado) {
+        let mut mayor: U32 = 0;
+        for x in base.valen(ref t.c, k) { mayor = mayor.max(palabras(mut t, x, tope)); }
+        return tope.min(mayor + 1);
+    }
+    if base.es_forma(ref t.c, tipos.nombre(ref t.c.t, k), Forma.Registro) {
+        let suyos = lo_que_lleva(mut t, k);
+        return de_varios(mut t, ref suyos, tope);
+    }
+    // Un número, o una enumeración: cuál es, y lo que lleva la variante mayor.
+    let mut mayor: U32 = 0;
+    for v in 0..variantes(ref t, k).len() {
+        let suyos = de_la_variante(mut t, k, v);
+        mayor = mayor.max(de_varios(mut t, ref suyos, tope));
+    }
+    tope.min(mayor + 1)
+}
+
+/// Lo mismo, de varios valores seguidos.
+fn de_varios(t: mut Tipador, son: ref List[U32], tope: U32) -> U32 effects { alloc } {
+    let mut da: U32 = 0;
+    for x in son { da = tope.min(da + palabras(mut t, x, tope)); }
+    da
+}
+
 /// Si es una lista de algo que hay que soltar.
 fn lista_que_suelta(t: mut Tipador, k: U32) -> Bool effects { alloc } {
     let b = base_de(mut t, k);

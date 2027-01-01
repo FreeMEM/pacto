@@ -1,5 +1,5 @@
 //! Quita las copias que nadie nota, las de pasar de un texto a sus bytes y al revés y las de sacar un trozo de una lista, y
-//! la memoria de las listas escritas que no cambian. Lo que hace el programa no cambia.
+//! la memoria de las listas escritas que no cambian de tamaño. Lo que hace el programa no cambia.
 //!
 //! - `t.bytes()` que solo se mira, mientras `t` no cambia: los bytes de `t`, sin copiarlos (`Valor::Vista`).
 //! - `l[a..b]` que solo se mira, mientras `l` no cambia: lo mismo (`m.trozo_visto`).
@@ -7,6 +7,7 @@
 //!   `m.utf8_suyos`, que copian si no es suya: un literal o un trozo de otro texto).
 //! - `[1, 2, 3]`, `["a", "b"]` y `[Nota { … }, Nota { … }]` que solo se miran: una tabla del programa, sin reservar memoria
 //!   (`Valor::ListaFija`).
+//! - `[x, y]`, no muy grande, a la que nadie mete ni quita nada ni la entrega: en la pila (`Valor::ListaPila`).
 //!
 //! Ante la duda, se copia o se reserva. Se hace igual en `propio/aprovecha.pacto`.
 
@@ -133,7 +134,7 @@ impl<'a> Apunta<'a> {
     fn valor(&mut self, v: &'a Valor) {
         match v {
             Valor::Usa(o) | Valor::Relleno(o) => self.lee(o),
-            Valor::Lista(_, v) | Valor::Registro(_, v) | Valor::Variante(_, _, v) => v.iter().for_each(|o| self.lee(o)),
+            Valor::Lista(_, v) | Valor::ListaPila(_, v) | Valor::Registro(_, v) | Valor::Variante(_, _, v) => v.iter().for_each(|o| self.lee(o)),
             Valor::Arit(_, a, b, _) | Valor::AritF(_, a, b, _) | Valor::Cmp(_, a, b, _) | Valor::Concat(a, b) => {
                 self.mira(a);
                 self.mira(b);
@@ -198,7 +199,7 @@ impl<'a> Apunta<'a> {
                 self.lugar(l, if l.proy.is_empty() { Trato::Nueva } else { Trato::Cambia });
             }
             Instr::Bandera(..) => {}
-            Instr::LiberaSi(l) => self.usos[*l].push(Uso { en: self.en, trato: Trato::Suelta, parte: &[] }),
+            Instr::LiberaSi(l) | Instr::VaciaSi(l) => self.usos[*l].push(Uso { en: self.en, trato: Trato::Suelta, parte: &[] }),
             Instr::Libera(l) => self.lugar(l, Trato::Cambia),
             Instr::Check(c) => self.check(c),
         }
@@ -220,8 +221,8 @@ fn usos<'a>(prog: &'a TPrograma, f: &'a FuncionMir) -> Vec<Vec<Uso<'a>>> {
     a.usos
 }
 
-/// Las variables por las que pasa lo que deja `t` si nadie lo cambia ni lo entrega; vacío si no es así.
-fn solo_miran(f: &FuncionMir, usos: &[Vec<Uso>], t: LocalId) -> Vec<LocalId> {
+/// Las variables por las que pasa lo que deja `t` si nadie lo cambia ni lo entrega, salvo lo que diga `vale`; vacío si no es así.
+fn solo_miran(f: &FuncionMir, usos: &[Vec<Uso>], t: LocalId, vale: &dyn Fn(LocalId, &Uso) -> bool) -> Vec<LocalId> {
     let mut suyas = vec![t];
     let mut k = 0;
     while k < suyas.len() {
@@ -229,7 +230,7 @@ fn solo_miran(f: &FuncionMir, usos: &[Vec<Uso>], t: LocalId) -> Vec<LocalId> {
         if s < f.n_params || f.locales[s].clase != ClaseMir::Valor || usos[s].iter().filter(|u| u.trato == Trato::Nueva).count() != 1 {
             return vec![];
         }
-        for u in usos[s].iter().filter(|u| u.trato == Trato::Cambia) {
+        for u in usos[s].iter().filter(|u| u.trato == Trato::Cambia && !vale(s, u)) {
             // Pasar entera a otra variable no es entregarla.
             match f.bloques[u.en.0].instr.get(u.en.1) {
                 Some(Instr::Asigna(x, Valor::Usa(Op::Lugar(l)))) if x.proy.is_empty() && l.proy.is_empty() && l.local == s && f.locales[x.local].ty == f.locales[t].ty => {
@@ -246,7 +247,7 @@ fn solo_miran(f: &FuncionMir, usos: &[Vec<Uso>], t: LocalId) -> Vec<LocalId> {
 /// Si lo que deja el paso `p` en `t` puede ser lo que hay en `l`, sin copiarlo, las variables por las que pasa.
 fn se_presta(f: &FuncionMir, usos: &[Vec<Uso>], p: Punto, t: LocalId, l: &Lugar) -> Vec<LocalId> {
     let de = l.local;
-    let suyas = solo_miran(f, usos, t);
+    let suyas = solo_miran(f, usos, t, &|_, _| false);
     let miran = || suyas.iter().flat_map(|s| &usos[*s]).filter(|u| u.trato != Trato::Nueva);
     // Lo que apunta a ellas no pasa de donde se sueltan.
     let hay_mas = miran().any(|u| u.trato == Trato::Presta);
@@ -369,6 +370,73 @@ fn listas_fijas(prog: &TPrograma, f: &mut FuncionMir, ajenas: &mut [bool]) -> Ve
     sobran
 }
 
+/// Las palabras de 8 bytes que pueden ocupar en la pila las listas escritas de una función. Cada llamada anidada tiene las suyas, y
+/// la pila es para 10.000 (en WASM, 8 MB para 2.000).
+const EN_LA_PILA: u64 = 64;
+
+/// Deja en la pila las listas escritas a las que nadie mete ni quita nada ni las entrega, las primeras que quepan. Sus elementos
+/// pueden cambiar.
+fn listas_en_la_pila(prog: &TPrograma, f: &mut FuncionMir) {
+    let mut listas: Vec<(Punto, LocalId, u64)> = vec![];
+    for (b, bloque) in f.bloques.iter().enumerate() {
+        for (i, ins) in bloque.instr.iter().enumerate() {
+            if let Instr::Asigna(t, Valor::Lista(_, v)) = ins
+                && t.proy.is_empty()
+                && (1..=EN_LA_PILA).contains(&(v.len() as u64))
+                && matches!(prog.base(&f.locales[t.local].ty), TN::List(_))
+            {
+                listas.push(((b, i), t.local, v.len() as u64));
+            }
+        }
+    }
+    if listas.is_empty() {
+        return;
+    }
+    let u = usos(prog, f);
+    // De una variable de una lista en la pila, si sus elementos llevan algo que liberar.
+    let mut suyas: Vec<Option<bool>> = vec![None; f.locales.len()];
+    let mut van = vec![];
+    let mut queda = EN_LA_PILA;
+    for (p, t, cuantos) in listas {
+        // `l += [a, b]` se lleva sus elementos y la deja vacía.
+        let vale = |s: LocalId, u: &Uso| {
+            matches!(u.parte.first(), Some(Proy::Indice(_)))
+                || matches!(f.bloques[u.en.0].instr.get(u.en.1), Some(Instr::Asigna(_, Valor::Intr(n, a, _)))
+                    if n == "m.vierte" && matches!(&a[0], Op::Lugar(l) if l.local != s))
+        };
+        let son = solo_miran(f, &u, t, &vale);
+        if let (false, TN::List(el)) = (son.is_empty(), prog.base(&f.locales[t].ty)) {
+            let ocupa = palabras(prog, &el).saturating_mul(cuantos);
+            if ocupa > queda {
+                continue;
+            }
+            queda -= ocupa;
+            son.into_iter().for_each(|s| suyas[s] = Some(necesita_liberar(prog, &el)));
+            van.push(p);
+        }
+    }
+    for (b, i) in van {
+        if let Instr::Asigna(_, v) = &mut f.bloques[b].instr[i]
+            && let Valor::Lista(el, x) = v
+        {
+            *v = Valor::ListaPila(el.clone(), std::mem::take(x));
+        }
+    }
+    for b in &mut f.bloques {
+        b.instr.retain_mut(|ins| match ins {
+            Instr::Bandera(x, _) => suyas[*x] != Some(false),
+            Instr::LiberaSi(x) => {
+                let s = suyas[*x];
+                if s == Some(true) {
+                    *ins = Instr::VaciaSi(*x);
+                }
+                s != Some(false)
+            }
+            _ => true,
+        });
+    }
+}
+
 /// Quita las copias y las reservas de una función.
 fn funcion(prog: &TPrograma, f: &mut FuncionMir) {
     let mut ajenas = vec![false; f.locales.len()];
@@ -401,6 +469,7 @@ fn funcion(prog: &TPrograma, f: &mut FuncionMir) {
             _ => true,
         });
     }
+    listas_en_la_pila(prog, f);
     if llaman(f, &["m.bytes", "m.utf8"]).is_empty() {
         return;
     }
@@ -413,7 +482,7 @@ fn funcion(prog: &TPrograma, f: &mut FuncionMir) {
     }
 }
 
-/// Quita de un programa las copias que nadie nota y la memoria de las listas que no cambian.
+/// Quita de un programa las copias que nadie nota y la memoria de las listas que no cambian de tamaño.
 pub fn aprovechar(m: &mut Mir) {
     for f in &mut m.funciones {
         funcion(&m.prog, f);

@@ -106,6 +106,9 @@ pub enum Valor {
     Fija(usize),
     /// Una `List` escrita que nadie cambia ni entrega (`aprovechar`): su memoria es del programa y no se suelta.
     ListaFija(TN, Vec<Fijo>),
+    /// Una `List` escrita, no muy grande, a la que nadie mete ni quita nada ni la entrega (`aprovechar`): lo que lleva está en la
+    /// pila.
+    ListaPila(TN, Vec<Op>),
     Registro(String, Vec<Op>),
     Variante(TN, usize, Vec<Op>),
     Llama(String, Vec<ArgM>),
@@ -164,6 +167,8 @@ pub enum Instr {
     Bandera(LocalId, bool),
     /// Libera la variable si su bandera está puesta, y la quita.
     LiberaSi(LocalId),
+    /// Lo mismo, de una `ListaPila` o de otra variable por la que pasa: libera lo que llevan sus elementos, y no su memoria.
+    VaciaSi(LocalId),
     /// Libera un lugar que seguro que tiene valor (un campo antes de reasignarlo).
     Libera(Lugar),
     Check(Check),
@@ -254,5 +259,19 @@ pub fn necesita_liberar(prog: &TPrograma, t: &TN) -> bool {
         TN::Rec(r) => prog.registro(r).iter().any(|(_, t)| necesita_liberar(prog, t)),
         TN::Enum(e) => prog.enumeracion(e).iter().any(|(_, f)| f.iter().any(|t| necesita_liberar(prog, t))),
         _ => false,
+    }
+}
+
+/// Las palabras de 8 bytes que ocupa un valor de este tipo, como mucho.
+pub fn palabras(prog: &TPrograma, t: &TN) -> u64 {
+    let varias = |v: &[TN]| v.iter().fold(0, |n: u64, t| n.saturating_add(palabras(prog, t)));
+    match prog.base(t) {
+        TN::Text | TN::List(_) => 3,
+        TN::Array(a, n) => palabras(prog, &a).saturating_mul(n),
+        TN::Opt(a) => palabras(prog, &a).saturating_add(1),
+        TN::Res(a, b) => palabras(prog, &a).max(palabras(prog, &b)).saturating_add(1),
+        TN::Rec(r) => prog.registro(&r).iter().fold(0, |n: u64, (_, t)| n.saturating_add(palabras(prog, t))),
+        TN::Enum(e) => prog.enumeracion(&e).iter().map(|(_, f)| varias(f)).max().unwrap_or(0).saturating_add(1),
+        _ => 1,
     }
 }

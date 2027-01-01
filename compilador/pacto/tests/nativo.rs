@@ -154,6 +154,15 @@ fn una_lista_que_no_cambia_no_reserva() {
     assert_eq!(String::from_utf8_lossy(&o.stderr), "reservas vivas: 0\nreservas hechas: 1\n");
 }
 
+/// Una lista escrita con variables a la que nadie mete ni quita nada ni la entrega está en la pila.
+#[test]
+fn una_lista_escrita_puede_estar_en_la_pila() {
+    let bin = compilar("compilador/oro/nativo/listas_en_la_pila.pacto");
+    let o = ejecutar(&bin, &[], b"", &[("PACTO_RT_CONTAR", "1")]);
+    assert_eq!(String::from_utf8_lossy(&o.stdout), "850168 30 [0, 0, 0, 0, 0, 1, 1, 2]\n");
+    assert_eq!(String::from_utf8_lossy(&o.stderr), "reservas vivas: 0\nreservas hechas: 23\n");
+}
+
 /// Como 0.1 prohíbe prestar lo mismo con `mut` y en otro argumento (E0505), todos los punteros que recibe una
 /// función llevan `noalias`; y lo compilado da lo mismo que el intérprete.
 #[test]

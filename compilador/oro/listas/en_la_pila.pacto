@@ -1,0 +1,221 @@
+module en_la_pila level 1
+
+// Listas escritas a las que nadie mete ni quita nada ni las entrega: lo que llevan está en la pila. Las demás, no.
+
+type Par {
+    a: Text,
+    n: U64,
+}
+
+enum Dato {
+    Nada,
+    Texto(t: Text),
+    Lista(l: List[U8]),
+}
+
+fn suma(l: ref List[U64]) -> U64 { sum(x for x in l) }
+
+fn texto(a: Text, n: U64) -> Text effects { alloc } {
+    let l = [Par { a: a + "!", n }, Par { a: "fijo", n: n + 1 }];
+    f"{l} {l[1].a}"
+}
+
+// Cambian sus elementos, no cuántos son.
+fn cambia(x: U64) -> Text effects { alloc } {
+    let mut l = [x, 2, 3];
+    l[1] = x * 2;
+    l[2] += 5;
+    for mut y in l { y += 1; }
+    let mut t = ["a".to_upper(), "b"];
+    t[0] = t[1] + "z";
+    t[1] += "w";
+    let mut d = [Dato.Nada, Dato.Lista([1, x.wrap_u8()])];
+    match mut d[1] {
+        Dato.Lista(l) => { l.push(9); },
+        _ => {},
+    }
+    d[0] = Dato.Texto(f"{x}");
+    f"{l} {t} {d}"
+}
+
+fn vueltas(n: U64) -> U64 effects { alloc } {
+    let mut s: U64 = 0;
+    for i in 0..n {
+        let l = [i, i + 1, s % 7];
+        s += suma(ref l);
+        for t in [f"{i}", f"{i}{i}"] { s += t.len(); }
+        if s % 5 == 0 { continue; }
+        let q = [f"{s}"];
+        if s % 7 == 0 { break; }
+        s += q[0].len();
+    }
+    s
+}
+
+fn anade(x: U64) -> Text effects { alloc } {
+    let mut l = [x];
+    l += [x + 1, x + 2];
+    l += [7];
+    let mut t: List[Text] = [];
+    t += [f"{x}", "b"];
+    t += ["c", f"{x}{x}"];
+    let mut q: List[List[U64]] = [[x]];
+    q += [[x, x], [1, 2]];
+    q[0] += [5, x];
+    f"{l} {t} {q}"
+}
+
+fn sale(x: U64, si: Bool) -> List[U64] effects { alloc } {
+    let l = [x, x + 1];
+    if si { return [x]; }
+    let otra = l;
+    otra
+}
+
+fn ramas(x: U64, si: Bool) -> Text effects { alloc } {
+    let l = if si { [f"{x}", "a"] } else { [f"{x}"] };
+    let uno = if si { [x, 1] } else { return "nada"; };
+    f"{l} {uno}"
+}
+
+fn guarda(x: U64) -> Option[List[U64]] effects { alloc } { Some([x, x]) }
+
+fn prestada(x: Text) -> U64 effects { alloc } {
+    let l = [x, "dos"];
+    let r = ref l[0];
+    let w = ref l;
+    let q = [w.len(), 2, 3];
+    let v = q[1..];
+    r.len() + v.len() * 10 + w.len() + v[0]
+}
+
+fn junta(x: ref Text) -> Text effects { alloc } { [x.copy(), "b", x.to_upper()].join("-") }
+
+fn bytes(x: U8) -> Text effects { alloc } { [72, x, 33].utf8().unwrap_or("mal") }
+
+// Cada llamada tiene la suya.
+fn hondo(n: U64) -> U64 effects { alloc } {
+    let l = [n, n + 1, n * 2];
+    if n == 0 { suma(ref l) } else { hondo(n - 1) + l[0] }
+}
+
+type Gordo {
+    a: Array[U64, 512],
+    n: U64,
+}
+
+enum Cara {
+    Cruz,
+    Canto(a: Array[U32, 5], t: Text),
+    Lado(g: Option[Result[U8, Text]]),
+}
+
+// Los elementos enormes no van a la pila, que no es para tanto: 1.900 llamadas con 40 KB cada una.
+fn enormes(n: U64, g: ref Gordo) -> U64 effects { alloc } {
+    if n == 0 { return 0; }
+    let l = [g.copy(), g.copy(), g.copy(), g.copy(), g.copy(), g.copy(), g.copy(), g.copy(), g.copy(), g.copy()];
+    sum(g.a[3] + g.n for g in l) + enormes(n - 1, ref l[3])
+}
+
+// Entre todas las de una función, 64 palabras de 8 bytes: aquí 36, 21, 27 (no cabe) y 6.
+fn varias(x: U32) -> Text effects { alloc } {
+    let a = [Cara.Cruz, Cara.Canto(Array.fill(x), f"{x}"), Cara.Lado(Some(Err(f"{x}!"))), Cara.Lado(None)];
+    let b: List[Option[Array[U32, 6]]] = [Some(Array.fill(x)), None, Some([x, 2, 3, 4, 5, 6])];
+    let c: List[Array[U32, 9]] = [Array.fill(x), Array.fill(1), Array.fill(2)];
+    let d = [[f"{x}"], []];
+    f"{a} {b} {c} {d}"
+}
+
+fn mide(x: U64) -> Bool effects { alloc } {
+    let a = [x, 3];
+    let b = [x, 3];
+    a == b and 3 in a and [x, 4] != a and max(y for y in [x, 9]) == Some(9)
+}
+
+fn muchas(x: U64) -> U64 effects { alloc } {
+    let l = [
+        x,
+        1,
+        2,
+        3,
+        4,
+        5,
+        6,
+        7,
+        8,
+        9,
+        10,
+        11,
+        12,
+        13,
+        14,
+        15,
+        16,
+        17,
+        18,
+        19,
+        20,
+        21,
+        22,
+        23,
+        24,
+        25,
+        26,
+        27,
+        28,
+        29,
+        30,
+        31,
+        x,
+        1,
+        2,
+        3,
+        4,
+        5,
+        6,
+        7,
+        8,
+        9,
+        10,
+        11,
+        12,
+        13,
+        14,
+        15,
+        16,
+        17,
+        18,
+        19,
+        20,
+        21,
+        22,
+        23,
+        24,
+        25,
+        26,
+        27,
+        28,
+        29,
+        30,
+        31,
+        99,
+    ];
+    suma(ref l)
+}
+
+fn hilos(x: U64) -> Text effects { alloc, par } {
+    let l = [x, x + 1, x + 2];
+    let mut da = [0, 0, x];
+    par for i in 0..3 with mut da { da[i] = l[i] * 2; }
+    f"{da}"
+}
+
+fn main(out: Key[Console]) effects { console.print, alloc, par } {
+    out.print(texto("hola", 4));
+    out.print(cambia(3));
+    out.print(f"{vueltas(40)} {anade(6)}");
+    out.print(f"{sale(1, true)} {sale(1, false)} {ramas(3, true)} {ramas(3, false)} {guarda(8)}");
+    out.print(f"{prestada("ñandú")} {junta(ref "ab")} {bytes(105)} {bytes(200)}");
+    out.print(f"{hondo(1900)} {mide(5)} {muchas(3)} {hilos(4)}");
+    out.print(f"{enormes(1900, ref Gordo { a: Array.fill(2), n: 1 })} {varias(7)}");
+}
