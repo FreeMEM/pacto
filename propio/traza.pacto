@@ -35,7 +35,7 @@ pub type Pedida {
 
 /// Un número de segundos: cifras, con decimales o sin ellos.
 fn segundos(t: ref Text) -> Option[F64] effects { alloc } {
-    let suyo = t.trim().copy();
+    let suyo = t.trim();
     let mut puntos: U64 = 0;
     let mut cifras: U64 = 0;
     for b in suyo.bytes() { if b == 46 { puntos += 1; } else if b in 48..=57 { cifras += 1; } else { return None; } }
@@ -203,7 +203,7 @@ pub fn traza(
     match fin.fallo {
         Some(f) => {
             let nota = de_fallo(ref hecho.t.c, ref f);
-            let tipo = if f.tipo == "" { informe.tipo(ref nota) } else { f.tipo.copy() };
+            let tipo = if f.tipo == "" { informe.tipo(ref nota) } else { f.tipo };
             cierra(mut j, ref i, ref Some(Paro { nota, tipo }));
         },
         None => cierra(mut j, ref i, ref sin_paro),

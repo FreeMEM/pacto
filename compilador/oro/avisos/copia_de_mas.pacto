@@ -1,0 +1,76 @@
+module copia_de_mas
+
+// Una copia que no hace falta da un aviso (W0205). Se sabe quitándola: si la función sigue sin errores, sobraba.
+type Caja {
+    nombre: Text,
+    l: List[U64],
+}
+
+type Par {
+    a: Caja,
+    b: Caja,
+}
+
+enum Quien {
+    Uno(de: Text),
+    Nadie,
+}
+
+fn guarda(t: Text) -> Caja { Caja { nombre: t, l: [] } }
+
+/// Entrega lo suyo la última vez que lo usa: la primera copia hace falta, y la segunda no.
+fn dos(t: Text) -> List[Caja] effects { alloc } { [guarda(t.copy()), guarda(t.copy())] }
+
+/// El caso se queda con lo que liga.
+fn de_quien(q: Quien) -> Text effects { alloc } { match q { Quien.Uno(t) => t.copy(), Quien.Nadie => "nadie".copy() } }
+
+/// Solo se mira: vale verlo donde está.
+fn largo(c: ref Caja) -> U64 effects { alloc } {
+    let n = c.nombre.copy();
+    let mut da = 0;
+    for x in c.l.copy() { da += x; }
+    da + n.byte_len()
+}
+
+/// Un número se copia solo.
+fn suma(a: U64, b: U64) -> U64 { a.copy() + b }
+
+/// Y un `T: Copy`.
+fn dobla[T: Copy](v: T) -> List[T] effects { alloc } { [v.copy(), v] }
+
+/// Lo que se acaba de hacer no es de nadie más.
+fn nuevo(n: U64) -> Text effects { alloc } { f"son {n}".copy() }
+
+/// Una por rama, y todas sobran.
+fn rama(t: Text, si: Bool) -> Text effects { alloc } { if si { t.copy() } else { t.copy() } }
+
+/// Aquí sobra una de las dos, no las dos: se quita la última.
+fn par(c: Caja) -> Par effects { alloc } { Par { a: c.copy(), b: c.copy() } }
+
+/// Todas estas hacen falta.
+fn hacen_falta(c: mut Caja, t: ref Text) -> Text effects { alloc } {
+    // `t` es de otro.
+    c.nombre = t.copy();
+    // La lista cambia mientras se recorre.
+    for x in c.l.copy() { c.l.push(x); }
+    // `era` tiene que ser lo de antes.
+    let era = c.nombre.copy();
+    c.nombre += "!";
+    // Otra vuelta la necesita.
+    let uno = "a" + era;
+    for _ in 0..2 { c.nombre += guarda(uno.copy()).nombre; }
+    era
+}
+
+fn main(out: Key[Console]) effects { console.print, alloc } {
+    for c in dos("dos") { out.print(c.nombre); }
+    out.print(de_quien(Quien.Uno("uno")) + de_quien(Quien.Nadie));
+    let mut c = Caja { nombre: "caja", l: [1, 2] };
+    out.print(largo(ref c) + suma(1, 2));
+    out.print(dobla(7)[1] + dobla(8)[0]);
+    out.print(nuevo(3) + rama("sí", true));
+    out.print(hacen_falta(mut c, ref "otra"));
+    out.print(f"{c.nombre} {c.l.len()}");
+    let p = par(c);
+    out.print(p.a.nombre.byte_len() + p.b.l.len());
+}

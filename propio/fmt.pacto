@@ -21,7 +21,7 @@ fn uno(
     ruta: ref Text,
     hace: Hace,
 ) -> Result[Bool, Text] effects { alloc, fs.read, fs.write, console.print } {
-    let fuente = match leer.read_text(ruta.copy()) { Ok(t) => t, Err(e) => return Err(f"no puedo leer {ruta}: {e}") };
+    let fuente = match leer.read_text(ruta) { Ok(t) => t, Err(e) => return Err(f"no puedo leer {ruta}: {e}") };
     let nuevo = match formato.da_forma(ref fuente) {
         Ok(t) => t,
         Err(e) => return Err(f"{ruta}:{e.linea}:{e.columna}: error[{e.codigo}] {e.mensaje}"),
@@ -35,7 +35,7 @@ fn uno(
         Hace.Comprueba => { if cambia { c.print(ruta); } },
         Hace.Escribe => {
             if cambia {
-                match escribir.write_text(ruta.copy(), nuevo) {
+                match escribir.write_text(ruta, nuevo) {
                     Ok(_) => c.print(ruta),
                     Err(e) => return Err(f"no puedo escribir {ruta}: {e}"),
                 }

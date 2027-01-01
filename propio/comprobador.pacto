@@ -169,10 +169,88 @@ fn mira_firma(c: mut Comprobador, n: U32, sin_doc: Bool) effects { alloc } {
     }
     mira_usados(mut c, n);
     // Con errores, lo que falta por arreglar puede usarla.
-    if c.errores.len() == habia {
+    if c.errores.len() == habia and c.tope.is_none() {
         casos.avisa(mut c);
         sobra.avisa(mut c, n);
+        copias_de_mas(mut c, n);
     }
+}
+
+/// Los nodos que cuelgan de `n`, y él: los de dentro, antes que el que los lleva.
+fn los_de(c: ref Comprobador, n: U32, suyos: mut List[U32]) effects { alloc } {
+    for k in 0..cuantos(ref c, n) { los_de(ref c, hijo(ref c, n, k), mut suyos); }
+    suyos.push(n);
+}
+
+/// Si es un `.copy()`.
+fn es_copia(c: ref Comprobador, n: U32) -> Bool {
+    forma(ref c, n) == Forma.Metodo and cuantos(ref c, n) == 1 and c.l.fichas[c.l.arbol.nodos[n].dato].texto == "copy"
+}
+
+/// W0205: las copias que no hacen falta. Se quita una y se comprueba otra vez la función: si sigue sin errores, sobraba, y las
+/// demás se prueban ya sin ella. La de un `let n = c.nombre.copy();` se prueba también con `ref c.nombre`. Así lo decide quien
+/// sabe qué se puede entregar, prestar o mirar, y no unas reglas aparte. `n` ya está comprobada, y no tiene errores.
+fn copias_de_mas(c: mut Comprobador, n: U32) effects { alloc } {
+    let mut suyos: List[U32] = [];
+    los_de(ref c, hijo(ref c, n, 6), mut suyos);
+    // En `x += y`, el lugar está dos veces.
+    let mut copias: List[U32] = [];
+    for x in suyos { if es_copia(ref c, x) and x not in copias { copias.push(x); } }
+    if copias.is_empty() { return; }
+    // Lo que se apunta al probar no es del programa.
+    let tipos_de = [c.tipo_de[x] for x in suyos];
+    let tiradas = [c.se_tira[ficha(ref c, x)] for x in suyos];
+    let eran = [c.l.arbol.nodos[x].copy() for x in suyos];
+    for x in copias {
+        let era = c.l.arbol.nodos[x].copy();
+        c.l.arbol.nodos[x] = c.l.arbol.nodos[hijo(ref c, x, 0)].copy();
+        let mut dice = "esta copia no hace falta: sin ella, la función también vale";
+        let mut arreglos = arregla("quitar_copia", "quita '.copy()'");
+        let mut vale = sigue_bien(mut c, n);
+        if not vale {
+            c.l.arbol.nodos[x] = era.copy();
+            let v = en_un_let(ref c, ref suyos, x);
+            if v != 0 {
+                let antes = c.l.arbol.nodos[v].copy();
+                c.l.arbol.nodos[v] = era.copy();
+                c.l.arbol.nodos[v].forma = Forma.Presta;
+                dice = "esta copia no hace falta: basta con verlo donde está";
+                arreglos = arregla("ver_con_ref", "quita '.copy()' y pon 'ref' delante");
+                vale = sigue_bien(mut c, n);
+                if not vale { c.l.arbol.nodos[v] = antes; }
+            }
+        }
+        if vale { aviso(mut c, "W0205", dice, era.ficha, arreglos); }
+        for k, y in suyos { c.tipo_de[y] = tipos_de[k]; }
+    }
+    for k, y in suyos { c.l.arbol.nodos[y] = eran[k].copy(); }
+    for k, y in suyos { c.se_tira[ficha(ref c, y)] = tiradas[k]; }
+}
+
+/// Si la función `n`, tal como está ahora el árbol, no tiene errores. No los apunta.
+fn sigue_bien(c: mut Comprobador, n: U32) -> Bool effects { alloc } {
+    let errores = c.errores.len();
+    let avisos = c.avisos.len();
+    entra(mut c, n);
+    c.tope = Some(errores);
+    mira_firma(mut c, n, false);
+    c.tope = None;
+    let bien = c.errores.len() == errores;
+    c.errores.truncate(errores);
+    c.avisos.truncate(avisos);
+    bien
+}
+
+/// Si `x` es lo que vale un `let` que podría llevar `ref`, sin `mut` ni tipo, el nodo de lo que vale, que puede ir entre
+/// paréntesis; si no, 0.
+fn en_un_let(c: ref Comprobador, suyos: ref List[U32], x: U32) -> U32 {
+    for y in suyos {
+        if forma(ref c, y) != Forma.Let or c.l.arbol.nodos[y].dato != 0 or hijo(ref c, y, 1) != 0 { continue; }
+        let mut v = hijo(ref c, y, 2);
+        while forma(ref c, v) == Forma.Parentesis { v = hijo(ref c, v, 0); }
+        if v == x { return hijo(ref c, y, 2); }
+    }
+    0
 }
 
 /// W0201: los efectos que declara y no usa.
@@ -324,6 +402,7 @@ pub fn comprueba(p: Programa) -> Comprobador effects { alloc } {
         enumerados: [],
         se_tira,
         d: fuera(),
+        tope: None,
     };
     del_preludio(mut c);
     declaraciones.declara(mut c);

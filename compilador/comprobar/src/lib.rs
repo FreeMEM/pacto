@@ -1,6 +1,7 @@
 //! Comprobador estático de Pacto 0.1 (`pacto/comprobador.py`): nombres, efectos, llaves, modos de paso,
 //! mutabilidad, uso tras mover, préstamos que escapan, `match` exhaustivo, aridad y tipos cuando se conocen.
 
+mod copias;
 mod expr;
 mod externo;
 mod generico;
@@ -211,6 +212,8 @@ pub(crate) struct Comprobador<'a> {
     /// Los que son un tamaño (`N: Size`).
     pub tamanos: &'a [String],
     pub ctx: Option<FnCtx>,
+    /// Al probar una función sin una de sus copias, los errores que había: con uno más, ya no hace falta seguir.
+    pub tope: Option<usize>,
     uids: u64,
 }
 
@@ -240,6 +243,7 @@ impl<'a> Comprobador<'a> {
             numeros: &[],
             tamanos: &[],
             ctx: None,
+            tope: None,
             uids: 0,
         }
     }
@@ -629,7 +633,7 @@ impl<'a> Comprobador<'a> {
     }
 
     /// `errores`: cuántos había antes de mirar esta función.
-    fn check_cuerpo(&mut self, f: &'a Funcion, errores: usize) {
+    pub(crate) fn check_cuerpo(&mut self, f: &Funcion, errores: usize) {
         self.check_type_node(&f.ret, f.pos, false, false);
         if Self::has_key(&Some(from_node(&f.ret))) {
             self.err_con("E0304", "llave_devuelta",
@@ -709,7 +713,7 @@ impl<'a> Comprobador<'a> {
             }
         }
         // Con errores, lo que falta por arreglar puede usarla.
-        if self.errores.len() == errores {
+        if self.errores.len() == errores && self.tope.is_none() {
             for (pos, que) in std::mem::take(&mut self.ctx().sobran) {
                 let (mensaje, arreglo) = que.dice();
                 let d = self.diag("W0204", "caso_de_sobra", mensaje.into(), pos, vec![Arreglo::nuevo("quitar_caso", arreglo)]);
@@ -720,6 +724,7 @@ impl<'a> Comprobador<'a> {
                 let d = self.diag(codigo, tipo, x.mensaje, x.pos, vec![Arreglo::nuevo(arreglo, x.arreglo)]);
                 self.avisos.push(d);
             }
+            self.copias_de_mas(f);
         }
         self.ctx = None;
     }
@@ -787,6 +792,9 @@ impl<'a> Comprobador<'a> {
     }
 
     fn stmt(&mut self, s: &Stmt) -> bool {
+        if self.tope.is_some_and(|t| self.errores.len() > t) {
+            return false;
+        }
         match s {
             Stmt::Let { nombre, mutable, ann, valor, pos } => {
                 // Una vista se puede guardar en una variable: la variable pasa a ser vista de lo mismo.

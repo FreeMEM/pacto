@@ -271,7 +271,7 @@ fn llega(q: mut Maquina, k: U32, c: U32, indices: ref List[Valor]) -> Option[Val
         let paso = q.p.codigo.caminos[c][n].copy();
         if paso.es_indice {
             if let Some(t) = falta(ref indices[van], valores.cuantos(ref q.p.m, ref v)) {
-                para(mut q, Mal { codigo: "R0004", tipo: "indice_fuera", mensaje: t.copy() }, paso.ficha);
+                para(mut q, Mal { codigo: "R0004", tipo: "indice_fuera", mensaje: t }, paso.ficha);
                 return None;
             }
             d = direccion(1, v.m, indices[van].m);
@@ -390,7 +390,7 @@ fn cuenta(q: mut Maquina, i: ref Instr) effects { alloc } {
     }
     match enteros.cuenta(i.a, ref a, ref b, i.b) {
         Ok(n) => mete(mut q, valores.de_entero(ref n)),
-        Err(t) => para(mut q, metodos.desborda(t.copy(), i.b), i.ficha),
+        Err(t) => para(mut q, metodos.desborda(t, i.b), i.ficha),
     }
 }
 
@@ -539,7 +539,7 @@ fn contrato(q: mut Maquina, i: ref Instr) effects { alloc } {
     if bien { return; }
     let por = if c.frase == "" { "" } else { ": " + c.frase };
     let mal = if c.asegura {
-        let como = dice(ref q, ref q.huecos[sitio(ref q, i.b)].copy());
+        let como = dice(ref q, ref q.huecos[sitio(ref q, i.b)]);
         Mal {
             codigo: "R0002",
             tipo: "ensures_incumplido",
@@ -570,15 +570,15 @@ fn metodo(q: mut Maquina, i: ref Instr) effects { alloc } {
         interno(mut q, "método desconocido", i.ficha);
         return;
     }
-    let cual = q.metodos[i.a].que.copy();
+    let cual = q.metodos[i.a].que;
     match metodos.hace(mut q.p.m, ref q.p.t.c.t.nombres, cual, ref v, ref a) {
         Ok(x) => {
             if cual in [Met.Mete, Met.Saca, Met.MeteEn, Met.Quita, Met.Acorta] and i.c != traduce.ninguno() {
                 cambio(mut q, i.c, ref v);
             }
-            mete(mut q, x.copy());
+            mete(mut q, x);
         },
-        Err(e) => para(mut q, e.copy(), i.ficha),
+        Err(e) => para(mut q, e, i.ficha),
     }
 }
 
@@ -594,7 +594,7 @@ fn con_llave(
 ) effects { alloc, fs.read, fs.write, process.run, clock.read, net.listen } {
     let mut a = saca_varios(mut q, i.b);
     let v = saca(mut q);
-    let cual = q.metodos[i.a].que.copy();
+    let cual = q.metodos[i.a].que;
     if cual == Met.Espera {
         // No se espera más allá del plazo.
         let ahora = reloj.now_ms();
@@ -616,9 +616,9 @@ fn con_llave(
         ref red,
     );
     let x = match r {
-        Ok(x) => x.copy(),
+        Ok(x) => x,
         Err(e) => {
-            para(mut q, e.copy(), i.ficha);
+            para(mut q, e, i.ficha);
             return;
         },
     };
@@ -740,7 +740,7 @@ fn hace(q: mut Maquina, i: ref Instr) effects { alloc } {
             let k = saca(mut q);
             let v = saca(mut q);
             match falta(ref k, valores.cuantos(ref q.p.m, ref v)) {
-                Some(t) => para(mut q, Mal { codigo: "R0004", tipo: "indice_fuera", mensaje: t.copy() }, i.ficha),
+                Some(t) => para(mut q, Mal { codigo: "R0004", tipo: "indice_fuera", mensaje: t }, i.ficha),
                 None => mete(mut q, valores.uno_de(ref q.p.m, ref v, k.m)),
             }
         },
@@ -773,7 +773,7 @@ fn hace(q: mut Maquina, i: ref Instr) effects { alloc } {
             let n = valores.entero(ref v);
             match enteros.en(enteros.negado(ref n), i.a) {
                 Ok(x) => mete(mut q, valores.de_entero(ref x)),
-                Err(t) => para(mut q, metodos.desborda(t.copy(), i.a), i.ficha),
+                Err(t) => para(mut q, metodos.desborda(t, i.a), i.ficha),
             }
         },
         Haz.AlReves => {
@@ -1021,7 +1021,7 @@ pub fn llama(q: mut Maquina, cual: U32, hay: U64, tope: U64) -> Salio effects { 
     q.huecos.truncate(0);
     q.pila.truncate(abajo);
     match fallo {
-        Some(f) => Salio.Falla(f.copy(), hondo),
+        Some(f) => Salio.Falla(f, hondo),
         None => if hondo > 0 { Salio.Largo } else { Salio.Bien },
     }
 }
@@ -1059,7 +1059,7 @@ pub fn ejecuta(
             }
         },
         Err(f) => {
-            q.fallo = Some(f.copy());
+            q.fallo = Some(f);
             q.parado = true;
         },
     }

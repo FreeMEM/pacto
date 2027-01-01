@@ -211,6 +211,7 @@ fn es_de_la_region(c: mut Comprobador, h: U32) -> Bool effects { alloc } {
 }
 
 fn sentencia(c: mut Comprobador, n: U32) effects { alloc } {
+    if let Some(t) = c.tope { if c.errores.len() > t { return; } }
     let f = ficha(ref c, n);
     match forma(ref c, n) {
         Forma.Let => guarda(mut c, n),
@@ -337,7 +338,7 @@ fn guarda(c: mut Comprobador, n: U32) effects { alloc } {
     }
     declara(mut c, nombre, cambia, 0, t);
     let v: U32 = c.d.vars.len() - 1;
-    propiedad.mira_a(mut c, v, origenes.copy(), puntero);
+    propiedad.mira_a(mut c, v, origenes, puntero);
 }
 
 /// Si es `Array.fill(…)`.

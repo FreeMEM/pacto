@@ -12,7 +12,7 @@ fn cuenta(t: ref Turno) -> Text effects { alloc } {
     da += f" para '{p.sitio}'";
     for c in p.cabeceras { if c.nombre != "host" { da += f", {c.nombre}={c.valor}"; } }
     if not p.cuerpo.is_empty() {
-        let suyo = p.cuerpo.copy().utf8().unwrap_or("(no es texto)");
+        let suyo = p.cuerpo.utf8().unwrap_or("(no es texto)");
         da += f", cuerpo '{suyo}'";
     }
     if p.ultima { da += ", y cierra"; }
@@ -30,7 +30,7 @@ fn llega(partes: List[List[U8]]) -> Text effects { alloc } {
         lote = http.llega(mut s, [NetEvent.Data(7, x.copy())], 0);
         for t in lote { da += (if da == "" { "" } else { "\n" }) + cuenta(ref t); }
         for x in http.salen(mut s, ref lote) {
-            let dice = x.bytes.copy().utf8().unwrap_or("");
+            let dice = x.bytes.utf8().unwrap_or("");
             if dice.starts_with("HTTP/1.1 500 ") or dice.starts_with("HTTP/1.1 100 ") { continue; }
             for l in dice.lines() {
                 da += (if da == "" { "" } else { "\n" }) + f"  -> {l.trim()}";
