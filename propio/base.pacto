@@ -211,14 +211,36 @@ pub fn sin_constante(c: ref Comprobador, n: U32) -> U32 {
     x
 }
 
-/// Una constante que es una `List` o un registro, o una parte de ella: está siempre en el mismo sitio del programa, y no es de
-/// nadie.
+/// Una constante que es una `List`, un registro o un caso de una enumeración, o una parte de ella: está siempre en el mismo sitio
+/// del programa, y no es de nadie.
 pub fn es_fija(c: ref Comprobador, n: U32) -> Bool {
     let mut x = n;
     while forma(ref c, x) in [Forma.Indice, Forma.Miembro] { x = hijo(ref c, x, 0); }
     if forma(ref c, x) != Forma.Cte { return false; }
-    c.l.fichas[ficha(ref c, hijo(ref c, x, 0))].texto == "List"
-        or forma(ref c, sin_constante(ref c, x)) == Forma.RegistroDado
+    c.l.fichas[ficha(ref c, hijo(ref c, x, 0))].texto != "Array"
+        and match forma(ref c, sin_constante(ref c, x)) {
+            Forma.Entero | Forma.Decimal | Forma.Texto | Forma.Logico | Forma.Unario => false,
+            _ => true,
+        }
+}
+
+/// Una constante que es un caso sin datos de una enumeración: si se entrega, es como escribirlo ahí.
+pub fn es_sin_datos(c: ref Comprobador, n: U32) -> Bool {
+    forma(ref c, n) == Forma.Cte and forma(ref c, sin_constante(ref c, n)) in [Forma.Miembro, Forma.Variable]
+}
+
+/// El nodo que nombra la enumeración de un caso con datos, `Cosa.Algo(3)` o `(Cosa.Algo)(3)`. 0 si es `Some(3)`.
+pub fn enumeracion_del_caso(c: ref Comprobador, n: U32) -> U32 {
+    let quien = hijo(ref c, n, 0);
+    if forma(ref c, n) == Forma.Metodo { return quien; }
+    if forma(ref c, quien) == Forma.Miembro { hijo(ref c, quien, 0) } else { 0 }
+}
+
+/// El nombre de ese caso.
+pub fn nombre_del_caso(c: mut Comprobador, n: U32) -> U32 effects { alloc } {
+    if forma(ref c, n) == Forma.Metodo { return nombre_del_dato(mut c, n); }
+    let quien = hijo(ref c, n, 0);
+    if forma(ref c, quien) == Forma.Miembro { nombre_del_dato(mut c, quien) } else { nombre_de(mut c, quien) }
 }
 
 /// Si el fichero de una ficha habla con C.

@@ -15,6 +15,7 @@ use propio.base.{
     declarada,
     devuelve,
     entra,
+    enumeracion_del_caso,
     enumerado,
     es_forma,
     ficha,
@@ -28,6 +29,7 @@ use propio.base.{
     mira_tipo,
     nombre,
     nombre_de,
+    nombre_del_caso,
     puede_cerrar,
     puntero_escapa,
     texto,
@@ -347,7 +349,64 @@ fn mira_constante(c: mut Comprobador, n: U32) effects { alloc } {
     let donde = ficha(ref c, valor);
     genericos.espera(mut c, t, vale, donde, f"'{texto(ref c, x)}'");
     genericos.literales(mut c, valor, t, false);
+    if c.errores.len() == habia {
+        let mut mirados: List[Caso] = [];
+        datos_de_constante(mut c, valor, mut mirados);
+    }
     c.d = fuera();
+}
+
+/// Un caso de una enumeración que ya se ha mirado.
+type Caso {
+    en: U32,
+    cual: U32,
+}
+
+/// E0713 si un caso de una enumeración lleva algo de un tipo que no puede ir en una constante, o si eso no es un caso. `mirados`:
+/// los que ya se han visto, que se dicen una vez.
+fn datos_de_constante(c: mut Comprobador, n: U32, mirados: mut List[Caso]) effects { alloc } {
+    let desde: U64 = if forma(ref c, n) == Forma.Elementos { 0 } else { 1 };
+    match forma(ref c, n) {
+        Forma.Elementos | Forma.RegistroDado => {},
+        Forma.Llamada | Forma.Metodo => {
+            let de = enumeracion_del_caso(ref c, n);
+            if de != 0 {
+                let en = nombre_de(mut c, de);
+                let cual = nombre_del_caso(mut c, n);
+                let f = ficha(ref c, n);
+                if enumerado(ref c, en).is_none() {
+                    mal_con(mut c, "E0713", constantes.NO_SE_CALCULA, f, constantes.para_calcular());
+                    return;
+                }
+                if not any(x.en == en and x.cual == cual for x in mirados) {
+                    mirados.push(Caso { en, cual });
+                    let otro = no_va_en_caso(mut c, en, cual);
+                    if otro != 0 {
+                        let como = tipos.escribe(ref c.t, otro);
+                        mal(mut c, "E0713", constantes.no_es_constante(ref como), f);
+                        return;
+                    }
+                }
+            }
+        },
+        _ => { return; },
+    }
+    for k in desde..cuantos(ref c, n) {
+        let x = hijo(ref c, n, k);
+        datos_de_constante(mut c, if desde == 0 { x } else { hijo(ref c, x, 0) }, mut mirados);
+    }
+}
+
+/// Lo primero que lleva un caso y no puede ir en una constante, o 0.
+fn no_va_en_caso(c: mut Comprobador, en: U32, cual: U32) -> U32 effects { alloc } {
+    let Some(e) = enumerado(ref c, en) else { return 0; };
+    let Some(v) = first(k for k, v in c.enumerados[e].variantes if v.nombre == cual) else { return 0; };
+    for t in c.enumerados[e].variantes[v].tipos.copy() {
+        let mut vistos: List[U32] = [];
+        let otro = no_va_en_constante(mut c, t, mut vistos);
+        if otro != 0 { return otro; }
+    }
+    0
 }
 
 /// Lo primero de un tipo que no puede ir en una constante, o 0.
@@ -359,7 +418,13 @@ fn no_va_en_constante(c: mut Comprobador, t: U32, vistos: mut List[U32]) -> U32 
             or vistos.contains(n) {
         return 0;
     }
-    if n in [c.t.s.lista, c.t.s.array] { return no_va_en_constante(mut c, tipos.arg(ref c.t, t, 0), mut vistos); }
+    if n in [c.t.s.lista, c.t.s.array, c.t.s.opcion, c.t.s.resultado] {
+        for k in 0..if n == c.t.s.array { 1 } else { tipos.cuantos(ref c.t, t) } {
+            let otro = no_va_en_constante(mut c, tipos.arg(ref c.t, t, k), mut vistos);
+            if otro != 0 { return otro; }
+        }
+        return 0;
+    }
     if tipos.cuantos(ref c.t, t) > 0 { return t; }
     if enumerado(ref c, n).is_some() { return 0; }
     if not es_forma(ref c, n, Forma.Registro) { return t; }

@@ -793,11 +793,13 @@ fn da(c: mut Comprobador, n: U32, consume: Bool, vuelve: Bool) -> U32 effects { 
         Forma.Unidad => c.t.b.unidad,
         Forma.Variable => variable(mut c, n, consume, vuelve),
         Forma.Cte => {
-            if consume and not c.d.en_constante and base.es_fija(ref c, n) {
+            let suyo = hijo(ref c, n, 0);
+            let t = tipo_en(mut c, suyo);
+            let entrega = consume and not c.d.en_constante and base.es_fija(ref c, n);
+            if entrega and not base.es_sin_datos(ref c, n) and not se_copia(mut c, t) {
                 propiedad.copia_escondida(mut c, n, "una constante no se entrega");
             }
-            let suyo = hijo(ref c, n, 0);
-            tipo_en(mut c, suyo)
+            t
         },
         Forma.Presta => {
             let x = hijo(ref c, n, 0);

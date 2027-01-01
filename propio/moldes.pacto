@@ -308,6 +308,13 @@ pub fn hueco(g: mut Gen, t: U32) -> U64 effects { alloc } {
     (mayor + 7) / 8
 }
 
+/// Los bytes de ese hueco que no usa la variante `v`.
+pub fn sobra(g: mut Gen, t: U32, v: U64) -> U64 effects { alloc } {
+    let suyos = lleva(mut g, t, v);
+    let suyo = de_varios(mut g, ref suyos).ocupa;
+    hueco(mut g, t) * 8 - suyo
+}
+
 /// Lo que ocupa un tipo y cómo se alinea, como lo hace LLVM en todos los destinos.
 fn mide(g: mut Gen, k: U32) -> Medida effects { alloc } {
     let t = norma(mut g, k);

@@ -641,7 +641,39 @@ impl<'a> Comprobador<'a> {
         let t = self.expr(&c.valor, true, false);
         self.expect_type(&pide, &t, c.valor.pos, &format!("'{}'", c.nombre));
         self.literales(&c.valor, &pide, false);
+        if self.errores.len() == hay {
+            self.datos_de_constante(&c.valor, &mut HashSet::new());
+        }
         self.ctx = None;
+    }
+
+    /// E0713 si un caso de una enumeración lleva algo de un tipo que no puede ir en una constante, o si eso no es un caso.
+    /// `vistos`: los ya mirados, que se dicen una vez.
+    fn datos_de_constante<'e>(&mut self, e: &'e Expr, vistos: &mut HashSet<(&'e str, &'e str)>) {
+        match &e.k {
+            ExprK::List(v) => v.iter().for_each(|x| self.datos_de_constante(x, vistos)),
+            ExprK::RecordLit { campos, .. } => campos.iter().for_each(|c| self.datos_de_constante(&c.1, vistos)),
+            _ => {
+                let Some((en, nombre, args)) = e.con_datos() else { return };
+                if !en.is_empty() && !self.enums.contains_key(en) {
+                    let d = constantes::no_se_calcula(e.pos);
+                    self.err_con(d.codigo, d.tipo, d.mensaje, d.pos, d.arreglos);
+                    return;
+                }
+                if vistos.insert((en, nombre)) && let Some(x) = self.no_va_en_caso(en, nombre) {
+                    self.err("E0713", "valor_de_constante", constantes::no_es_constante(&x), e.pos);
+                    return;
+                }
+                args.iter().for_each(|a| self.datos_de_constante(&a.expr, vistos));
+            }
+        }
+    }
+
+    /// Lo primero que lleva un caso y no puede ir en una constante.
+    fn no_va_en_caso(&self, en: &str, nombre: &str) -> Option<Tipo> {
+        let suya = self.prog.items.iter().find_map(|i| if let Item::Enum(e) = i && e.nombre == en { Some(e) } else { None })?;
+        let caso = suya.variantes.iter().find(|v| v.nombre == nombre)?;
+        caso.campos.iter().find_map(|c| self.no_va_en_constante(&c.tipo, &mut vec![]))
     }
 
     /// Lo primero de un tipo que no puede ir en una constante.
@@ -649,8 +681,9 @@ impl<'a> Comprobador<'a> {
         if es_entero(&t.nombre) || ["F32", "F64", "Bool", "Text"].contains(&t.nombre.as_str()) || dentro.contains(&t.nombre) {
             return None;
         }
-        if t.nombre == "List" || t.nombre == "Array" {
-            return self.no_va_en_constante(t.args.first()?, dentro);
+        if ["List", "Array", "Option", "Result"].contains(&t.nombre.as_str()) {
+            let suyos = if t.nombre == "Array" { 1 } else { t.args.len() };
+            return t.args[..suyos].iter().find_map(|x| self.no_va_en_constante(x, dentro));
         }
         if t.args.is_empty() && self.enums.contains_key(&t.nombre) {
             return None;

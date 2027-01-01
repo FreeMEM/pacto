@@ -69,7 +69,7 @@ type Lados {
 }
 
 /// Qué variante es, y los tipos de lo que lleva.
-type Suya {
+pub type Suya {
     cual: U32,
     tipos: List[U32],
 }
@@ -295,7 +295,7 @@ fn declara(t: mut Tipador, nombre: U32, tipo: U32, cambia: Bool, clase: Clase, f
     suya
 }
 
-/// La variable que es la constante del nodo `n`, una `List`, en esta función.
+/// La variable que es la constante del nodo `n`, una `List`, un registro o un caso, en esta función.
 fn fija(t: mut Tipador, n: U32) -> U32 effects { alloc } {
     let nombre = nombre_de(mut t.c, n);
     let tipo = tipo_en(mut t, hijo(ref t.c, n, 0));
@@ -336,8 +336,20 @@ fn caben(t: mut Tipador, n: U32, tipo: U32) effects { alloc } {
                 caben(mut t, dado, suyo);
             }
         },
+        Forma.Llamada | Forma.Metodo => {
+            for k, suyo in del_caso(mut t, x, tipo).tipos {
+                caben(mut t, hijo(ref t.c, hijo(ref t.c, x, k + 1), 0), suyo);
+            }
+        },
         _ => {},
     }
+}
+
+/// Cuál es el caso con datos del nodo `n`, de tipo `tipo`, y de qué son ellos.
+pub fn del_caso(t: mut Tipador, n: U32, tipo: U32) -> Suya effects { alloc } {
+    let nombre = base.nombre_del_caso(mut t.c, n);
+    let como = base.texto(ref t.c, nombre);
+    variante(mut t, tipo, ref como)
 }
 
 /// Los valores de un registro escrito, en el orden en que se declaran sus campos.
@@ -549,10 +561,11 @@ fn segun_forma(t: mut Tipador, n: U32, esp: U32, consume: Bool) -> U32 effects {
     match forma(ref t.c, n) {
         Forma.Entero => { entero(mut t, n, false, esp, f) },
         Forma.Cte => {
-            if base.es_fija(ref t.c, n) {
+            if base.es_fija(ref t.c, n) and not (consume and base.es_sin_datos(ref t.c, n)) {
                 let v = fija(mut t, n);
-                let x = pon(mut t, Que.Local, t.locales[v].tipo, f, v, []);
-                if consume { t.nodos[x].otro = 2; }
+                let suyo = t.locales[v].tipo;
+                let x = pon(mut t, Que.Local, suyo, f, v, []);
+                if consume and not es_copia(mut t, suyo) { t.nodos[x].otro = 2; }
                 return x;
             }
             let suyo = tipo_en(mut t, hijo(ref t.c, n, 0));

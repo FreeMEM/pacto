@@ -4,8 +4,9 @@ module propio.constantes level 1
 // y `propio.modulos` pone ese número, ya con su tipo, en cada sitio que la usa.
 //
 // Las cuentas entre enteros se hacen exactas, del menor I64 al mayor U64, y las de decimales, en F64: el tipo de la constante
-// solo dice dónde tiene que caber el resultado. Un registro, un caso de una enumeración y una lista de ellos se quedan como están
-// escritos, con las cuentas de dentro hechas: los mira el comprobador. Es compilador/sintaxis/src/constantes.rs.
+// solo dice dónde tiene que caber el resultado. Un registro, un caso de una enumeración, con sus datos o sin ellos, y una lista
+// de ellos se quedan como están escritos, con las cuentas de dentro hechas: los mira el comprobador. Es
+// compilador/sintaxis/src/constantes.rs.
 
 use propio.analizador
 use propio.analizador.{Forma, Leido, Nodo}
@@ -180,9 +181,20 @@ fn es_suelto(t: ref Text) -> Bool { es_entero(ref t) < enteros.cualquiera() or t
 /// Lo mismo en una `List`, que puede llevar también textos.
 fn va_en_lista(t: ref Text) -> Bool { t == "Text" or es_suelto(ref t) }
 
+/// Lo que se dice de algo que no se sabe hasta ejecutar.
+pub const NO_SE_CALCULA: Text = "el valor de una constante se calcula al compilar, y esto no se puede";
+
+/// Cómo se arregla.
+pub fn para_calcular() -> List[Arreglo] effects { alloc } {
+    arregla(
+        "escribir_valor",
+        "usa números, textos, true, false, otras constantes y cuentas entre ellos (+ - * / % << >> & | ^)",
+    )
+}
+
 /// Por qué no vale un tipo.
 pub fn no_es_constante(t: ref Text) -> Text effects { alloc } {
-    f"una constante es un número, un Bool, un Text, un registro, un caso sin datos de una enumeración o una lista de ellos, y {t} no lo es"
+    f"una constante es un número, un Bool, un Text, un registro, un caso de una enumeración, un Option, un Result o una lista de ellos, y {t} no lo es"
 }
 
 /// Si puede ir dentro de una constante que no es solo números y textos. De un nombre, el comprobador dirá si es un registro.
@@ -191,15 +203,18 @@ fn va_dentro(l: ref Leido, tipo: U32) -> Bool {
     if nodo.dato != 1 { return nodo.dato > 1 and nodo.cuantos == 0; }
     let como = ref l.fichas[nodo.ficha].texto;
     if nodo.cuantos == 0 { return como not in ["List", "Array", "Option", "Result", "Key", "CPtr"]; }
-    nodo.cuantos == 1 and como == "List" and va_dentro(ref l, analizador.hijo(ref l.arbol, tipo, 0))
+    if nodo.cuantos > 2 or not va_dentro(ref l, analizador.hijo(ref l.arbol, tipo, 0)) { return false; }
+    if nodo.cuantos == 1 { return como in ["List", "Option"]; }
+    como == "Result" and va_dentro(ref l, analizador.hijo(ref l.arbol, tipo, 1))
 }
 
 /// Si lo que vale una constante de este tipo lo mira el comprobador: un registro, un caso de una enumeración o una lista de
 /// ellos. Lo demás ya queda mirado aquí.
 pub fn es_compuesta(l: ref Leido, tipo: U32) -> Bool effects { alloc } {
-    let hay = l.arbol.nodos[tipo].cuantos;
-    let suyo = if hay == 0 { tipo } else { analizador.hijo(ref l.arbol, tipo, 0) };
-    va_dentro(ref l, tipo) and not va_en_lista(ref escribe_tipo(ref l, suyo))
+    if not va_dentro(ref l, tipo) { return false; }
+    let es_lista = l.fichas[ficha(ref l, tipo)].texto == "List" and l.arbol.nodos[tipo].cuantos == 1;
+    let suyo = if es_lista { analizador.hijo(ref l.arbol, tipo, 0) } else { tipo };
+    not va_en_lista(ref escribe_tipo(ref l, suyo))
 }
 
 /// Lo que vale la constante `k`.
@@ -257,8 +272,8 @@ fn clase_de(c: ref Calculo, l: ref Leido, n: U32) -> Text effects { alloc } {
     }
     match analizador.forma(ref l.arbol, n) {
         Forma.Elementos => "una lista de otra cosa",
-        Forma.Miembro => "un caso de una enumeración",
-        _ => "un registro",
+        Forma.RegistroDado => "un registro",
+        _ => "un caso de una enumeración",
     }
 }
 
@@ -285,7 +300,17 @@ fn compuesta(c: mut Calculo, l: ref Leido, k: U64, n: U32) -> Bool effects { all
             let es_nombre = analizador.forma(ref l.arbol, suyo) == Forma.Variable;
             if es_nombre and busca(mut c.c, ref l.fichas[ficha(ref l, suyo)].texto) == 0 { return true; }
         },
+        Forma.Llamada | Forma.Metodo => {
+            if lleva_datos(mut c, ref l, n) {
+                for j in 1..l.arbol.nodos[n].cuantos {
+                    let dado = analizador.hijo(ref l.arbol, n, j);
+                    if not compuesta(mut c, ref l, k, analizador.hijo(ref l.arbol, dado, 0)) { bien = false; }
+                }
+                return bien;
+            }
+        },
         Forma.Variable => {
+            if l.fichas[ficha(ref l, n)].texto == "None" { return true; }
             let otra = busca(mut c.c, ref l.fichas[ficha(ref l, n)].texto);
             if otra != 0 {
                 let vale = de(mut c, ref l, otra - 1);
@@ -309,6 +334,20 @@ fn compuesta(c: mut Calculo, l: ref Leido, k: U64, n: U32) -> Bool effects { all
             true
         },
     }
+}
+
+/// Si una llamada hace un caso con datos: `Some(3)` o `Cosa.Algo(3)`. Que `Cosa` lo tenga lo dirá el comprobador.
+fn lleva_datos(c: mut Calculo, l: ref Leido, n: U32) -> Bool effects { alloc } {
+    let mut quien = analizador.hijo(ref l.arbol, n, 0);
+    let suelta = analizador.forma(ref l.arbol, n) == Forma.Llamada;
+    if suelta and analizador.forma(ref l.arbol, quien) == Forma.Miembro {
+        quien = analizador.hijo(ref l.arbol, quien, 0);
+    } else if suelta {
+        return analizador.forma(ref l.arbol, quien) == Forma.Variable
+            and l.fichas[ficha(ref l, quien)].texto in ["Some", "Ok", "Err"];
+    }
+    let es_nombre = analizador.forma(ref l.arbol, quien) == Forma.Variable;
+    es_nombre and busca(mut c.c, ref l.fichas[ficha(ref l, quien)].texto) == 0
 }
 
 /// Cuántos lleva la constante `k`, un `Array`, que puede decirlo otra constante. 0 si no se sabe, y ya está dicho.
@@ -481,17 +520,7 @@ fn calcula_uno(c: mut Calculo, l: ref Leido, k: U64, n: U32) -> Lado effects { a
         },
         _ => {},
     }
-    let _mal = mal(
-        mut c,
-        k,
-        f,
-        "E0713",
-        "el valor de una constante se calcula al compilar, y esto no se puede",
-        arregla(
-            "escribir_valor",
-            "usa números, textos, true, false, otras constantes y cuentas entre ellos (+ - * / % << >> & | ^)",
-        ),
-    );
+    let _mal = mal(mut c, k, f, "E0713", NO_SE_CALCULA, para_calcular());
     nada()
 }
 
@@ -663,7 +692,8 @@ pub fn pon_valor(l: mut Leido, c: mut Constantes, k: U32, n: U32) effects { allo
     let tipo = analizador.hijo(ref l.arbol, c.suyas[k - 1].nodo, 1);
     let primero = l.arbol.hijos.len();
     l.arbol.hijos += [tipo, valor];
-    l.arbol.nodos[n] = Nodo { forma: Forma.Cte, ficha: f, dato: 0, primero, cuantos: 2 };
+    // Sus dos hijos no se cuentan: quien recorre una función no tiene que entrar en lo que vale una constante.
+    l.arbol.nodos[n] = Nodo { forma: Forma.Cte, ficha: f, dato: 0, primero, cuantos: 0 };
 }
 
 /// Hace de `n`, un patrón, el del valor de la constante `k`. Si ahí no vale, por qué.

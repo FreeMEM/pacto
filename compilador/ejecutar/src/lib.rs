@@ -85,6 +85,8 @@ pub struct Interprete<'p> {
     records: HashMap<String, &'p Registro>,
     refined: HashMap<String, &'p Refinado>,
     enums: Vec<String>,
+    /// Lo que lleva cada caso de las enumeraciones del programa.
+    casos: HashMap<String, &'p [Variante]>,
     /// Las constantes que son una tabla, ya hechas.
     ctes: HashMap<String, Valor>,
     contracts: bool,
@@ -145,6 +147,7 @@ impl<'p> Interprete<'p> {
     /// también sin el comprobador.
     pub fn nuevo(prog: &'p Programa, tipos: Option<&TPrograma>, raiz: &Path, salida: Box<dyn Write + 'p>, entrada: Box<dyn BufRead + 'p>, limite: Option<f64>) -> Self {
         let (mut fns, mut records, mut refined, mut enums) = (HashMap::new(), HashMap::new(), HashMap::new(), ["IoError", "RunError", "NetError", "NetEvent"].map(String::from).to_vec());
+        let mut casos = HashMap::new();
         for it in &prog.items {
             match it {
                 Item::Fn(f) => {
@@ -156,7 +159,10 @@ impl<'p> Interprete<'p> {
                 Item::Refinado(r) => {
                     refined.insert(r.nombre.clone(), r);
                 }
-                Item::Enum(e) => enums.push(e.nombre.clone()),
+                Item::Enum(e) => {
+                    enums.push(e.nombre.clone());
+                    casos.insert(e.nombre.clone(), &e.variantes[..]);
+                }
                 // Un programa con código de fuera no se interpreta: `pacto run` lo compila (F7).
                 Item::Externa(_) | Item::Recurso(_) | Item::Const(_) => {}
             }
@@ -169,6 +175,7 @@ impl<'p> Interprete<'p> {
             records,
             refined,
             enums,
+            casos,
             ctes: HashMap::new(),
             contracts: prog.nivel >= 1,
             fn_stack: vec![],
@@ -550,7 +557,7 @@ impl<'p> Interprete<'p> {
 
     /// Lo que vale una constante. Una tabla o un registro se hace una vez: quien solo lo mira ve ese mismo.
     fn cte(&mut self, nombre: &str, tipo: &Tipo, valor: &Expr) -> Valor {
-        if !matches!(valor.escrito().k, ExprK::List(_) | ExprK::RecordLit { .. }) {
+        if !matches!(valor.escrito().k, ExprK::List(_) | ExprK::RecordLit { .. } | ExprK::Call { .. } | ExprK::Method { .. }) {
             return self.fijo(valor, tipo);
         }
         if let Some(ya) = self.ctes.get(nombre) {
@@ -583,7 +590,17 @@ impl<'p> Interprete<'p> {
                 Valor::Rec(Rc::new(RefCell::new(Rec { nombre: nombre.clone(), campos: suyos })))
             }
             ExprK::Field { nombre, .. } => enumv(&tipo.nombre, nombre, vec![]),
-            _ => Valor::Unit,
+            ExprK::Var(_) => none(),
+            _ => {
+                let Some((en, nombre, args)) = e.escrito().con_datos() else { return Valor::Unit };
+                let suyos: Vec<&Tipo> = match self.casos.get(&tipo.nombre).and_then(|c| c.iter().find(|v| v.nombre == nombre)) {
+                    Some(v) => v.campos.iter().map(|c| &c.tipo).collect(),
+                    None if en.is_empty() => vec![&tipo.args[(nombre == "Err") as usize]],
+                    // Los de la biblioteca llevan textos y enteros, que no miran su tipo.
+                    None => vec![tipo; args.len()],
+                };
+                enumv(&tipo.nombre, nombre, args.iter().zip(suyos).map(|(a, t)| self.fijo(&a.expr, t)).collect())
+            }
         }
     }
 
@@ -777,7 +794,7 @@ impl<'p> Interprete<'p> {
             ExprK::Bool(b) => Ok(Valor::Bool(*b)),
             ExprK::Unit | ExprK::Extremo => Ok(Valor::Unit),
             ExprK::Cte { nombre, tipo, valor } => Ok(match self.cte(nombre, tipo, valor) {
-                v @ (Valor::List(_) | Valor::Rec(_)) => v.copia(),
+                v @ (Valor::List(_) | Valor::Rec(_) | Valor::Enum(_)) => v.copia(),
                 v => v,
             }),
             ExprK::Var(n) => {
@@ -940,6 +957,11 @@ impl<'p> Interprete<'p> {
                     Some(l) => {
                         let l = self.place(l, env)?;
                         (self.get(&l)?, Some(l))
+                    }
+                    // Lo de una constante se mira donde está.
+                    None if subj.es_fija() => {
+                        let l = self.place(subj, env)?;
+                        (self.get(&l)?, None)
                     }
                     None => (self.eval(subj, env)?, None),
                 };
