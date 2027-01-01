@@ -15,6 +15,8 @@ enum De<'a> {
     Campo(&'a str),
     /// Un nombre de un patrón, o la variable de un `for`: si no se usa, va `_`.
     Hueco,
+    /// Un nombre de un patrón que mira algo de una variable: con `mut` delante de ella, cambiarlo la cambiaría.
+    Sacado,
     /// La `i` de un `for i, x in lista`.
     Cual,
     /// `let v = mut lugar`: es un sitio de otra cosa, y darle un valor ya es usarla.
@@ -33,6 +35,8 @@ struct Nombre<'a> {
     con_mut: bool,
     usada: bool,
     cambia: bool,
+    /// Cambia algo de lo que lleva: un campo, un elemento o los que hay.
+    en_parte: bool,
     pos: Pos,
 }
 
@@ -53,7 +57,7 @@ struct Mira<'a> {
 impl<'a> Mira<'a> {
     fn declara(&mut self, nombre: &'a str, de: De<'a>, con_mut: bool, pos: Pos) {
         self.vivas.push(self.todas.len());
-        self.todas.push(Nombre { nombre, de, con_mut, usada: false, cambia: false, pos });
+        self.todas.push(Nombre { nombre, de, con_mut, usada: false, cambia: false, en_parte: false, pos });
     }
 
     fn busca(&mut self, n: &str) -> Option<&mut Nombre<'a>> {
@@ -74,6 +78,40 @@ impl<'a> Mira<'a> {
         }
     }
 
+    /// Un sitio al que se le da un valor, o al que se le meten o quitan cosas sin mirar cuáles. Eso no es usar la variable:
+    /// alguien tiene que leerla. Sus índices sí se usan.
+    fn sitio(&mut self, lugar: &'a Expr, en_parte: bool) {
+        if let Some(x) = crate::Comprobador::root_var(lugar).and_then(|n| self.busca(n)) {
+            x.cambia = true;
+            x.en_parte |= en_parte;
+        }
+        let mut l = lugar;
+        loop {
+            match &l.k {
+                ExprK::Var(_) => return,
+                ExprK::Field { base, .. } => l = base,
+                ExprK::Index { base, idx } => {
+                    self.expr(idx);
+                    l = base;
+                }
+                _ => return self.expr(l),
+            }
+        }
+    }
+
+    /// `tirado`: es una sentencia, y lo que da no lo quiere nadie.
+    fn metodo(&mut self, recv: &'a Expr, nombre: &str, args: &'a [Arg], tirado: bool) {
+        if !crate::tipado::CAMBIAN.contains(&nombre) {
+            self.expr(recv);
+        } else if tirado || ["push", "insert", "truncate"].contains(&nombre) {
+            self.sitio(recv, true);
+        } else {
+            self.expr(recv);
+            self.cambia(recv);
+        }
+        self.args(args);
+    }
+
     fn bloque(&mut self, b: &'a Bloque) {
         let antes = self.vivas.len();
         for s in &b.stmts {
@@ -91,7 +129,8 @@ impl<'a> Mira<'a> {
                 self.expr(valor);
                 // El analizador escribe así el `mut x` de un `let Some(mut x) = …`.
                 let de_patron = matches!(&valor.k, ExprK::Var(n) if n == nombre) && valor.pos == *pos;
-                self.declara(nombre, if de_patron { De::Hueco } else { De::Let }, *mutable, *pos);
+                let de = if !de_patron { De::Let } else { self.busca(nombre).map_or(De::Hueco, |x| x.de) };
+                self.declara(nombre, de, *mutable, *pos);
             }
             Stmt::Alias { nombre, lugar, pos } => {
                 self.expr(lugar);
@@ -107,12 +146,12 @@ impl<'a> Mira<'a> {
                 }
             }
             Stmt::Assign { destino, valor, .. } => {
-                self.expr(valor);
-                self.cambia(destino);
-                // Dar un valor nuevo a la variable entera no es usarla.
-                if !matches!(destino.k, ExprK::Var(_)) {
-                    self.expr(destino);
+                // En `x += y` se lee `x`, pero solo para cambiarla.
+                match &valor.k {
+                    ExprK::Bin { der, .. } if es_a_medias(destino, valor) => self.expr(der),
+                    _ => self.expr(valor),
                 }
+                self.sitio(destino, !matches!(destino.k, ExprK::Var(_)));
             }
             Stmt::Return { valor, .. } => {
                 if let Some(v) = valor {
@@ -120,7 +159,10 @@ impl<'a> Mira<'a> {
                 }
             }
             Stmt::Sale { .. } => {}
-            Stmt::Expr { expr, .. } => self.expr(expr),
+            Stmt::Expr { expr, .. } => match &expr.k {
+                ExprK::Method { recv, nombre, args } => self.metodo(recv, nombre, args, true),
+                _ => self.expr(expr),
+            },
         }
     }
 
@@ -156,13 +198,7 @@ impl<'a> Mira<'a> {
                 self.expr(callee);
                 self.args(args);
             }
-            ExprK::Method { recv, nombre, args } => {
-                self.expr(recv);
-                if crate::tipado::CAMBIAN.contains(&nombre.as_str()) {
-                    self.cambia(recv);
-                }
-                self.args(args);
-            }
+            ExprK::Method { recv, nombre, args } => self.metodo(recv, nombre, args, false),
             ExprK::If { cond, then, els } => {
                 self.expr(cond);
                 self.bloque(then);
@@ -175,11 +211,18 @@ impl<'a> Mira<'a> {
                 let suyo = self.todas.len();
                 if let Some(l) = subj.con_mut() {
                     self.cambia(l);
-                    self.todas.push(Nombre { nombre: "", de: De::Mut, con_mut: true, usada: true, cambia: false, pos: subj.pos });
+                    self.todas.push(Nombre { nombre: "", de: De::Mut, con_mut: true, usada: true, cambia: false, en_parte: false, pos: subj.pos });
                 }
+                let de = if subj.con_mut().is_some() {
+                    De::Dentro
+                } else if crate::Comprobador::root_var(subj).is_some() {
+                    De::Sacado
+                } else {
+                    De::Hueco
+                };
                 for b in brazos {
                     let antes = self.vivas.len();
-                    self.patron(&b.patron, if subj.con_mut().is_some() { De::Dentro } else { De::Hueco });
+                    self.patron(&b.patron, de);
                     let son = self.vivas[antes..].to_vec();
                     self.expr(&b.cuerpo);
                     self.vivas.truncate(antes);
@@ -235,9 +278,14 @@ pub(crate) fn sobra(f: &Funcion) -> Vec<Sobra> {
         let es_un_sitio = matches!(x.de, De::Sitio | De::Cada | De::Dentro);
         let usada = x.usada || x.de == De::Param || (es_un_sitio && x.cambia);
         if !usada {
-            let mensaje = if x.cambia { format!("a '{n}' se le da un valor y nadie lo lee") } else { format!("'{n}' no se usa") };
+            let mensaje = match (x.cambia, x.en_parte) {
+                (true, true) => format!("lo que se cambia en '{n}' no lo lee nadie"),
+                (true, false) => format!("a '{n}' se le da un valor y nadie lo lee"),
+                _ => format!("'{n}' no se usa"),
+            };
             let arreglo = match x.de {
-                De::Hueco | De::Dentro => format!("pon '_' en lugar de '{n}'"),
+                De::Sacado if x.cambia => "para cambiarlo en su sitio, pon 'mut' delante de lo que mira el patrón: 'match mut …', 'if let … = mut …'".into(),
+                De::Hueco | De::Sacado | De::Dentro => format!("pon '_' en lugar de '{n}'"),
                 De::Cada => format!("pon '_' en lugar de 'mut {n}'"),
                 De::Campo(c) => format!("si no hace falta, escribe '{c}: _'"),
                 De::Cual => format!("quita '{n}, ' del for"),
