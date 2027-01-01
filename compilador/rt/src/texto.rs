@@ -143,6 +143,15 @@ pub unsafe extern "C" fn pacto_texto_concat(out: *mut Texto, a: *const Texto, b:
     unsafe { out.write(r) };
 }
 
+/// Un texto vacío donde ya caben `n` bytes.
+///
+/// # Safety
+/// `out` es escribible.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn pacto_texto_con_sitio(out: *mut Texto, n: u64) {
+    unsafe { out.write(if n == 0 { Texto::VACIO } else { Texto { ptr: pacto_reserva(n), len: 0, cap: n } }) };
+}
+
 /// Añade bytes al final de un texto, sin rehacerlo si caben. Si es una vista (`cap` 0), pasa a ser propio.
 ///
 /// # Safety

@@ -267,6 +267,26 @@ impl Gen<'_> {
         c.i(format!("call void @\"{nombre}\"(ptr {out}, ptr {p})"));
     }
 
+    /// Añade el texto de lo que hay en `p` al de `out`.
+    pub fn anade(&mut self, c: &mut Cuerpo, out: &str, p: &str, t: &TN) {
+        if self.norm(t) == TN::Text {
+            c.i(format!("call void @pacto_texto_empuja_t(ptr {out}, ptr {p})"));
+        } else {
+            self.mostrar(c, out, p, t);
+        }
+    }
+
+    /// Los bytes que puede ocupar el texto de un número. De lo demás, unos cuantos: si no caben, crece.
+    pub fn ancho(&self, t: &TN) -> u64 {
+        match self.norm(t) {
+            TN::Text => 0,
+            TN::Int(i) => match i.bits { 8 => 4, 16 => 6, 32 => 11, _ => 20 },
+            TN::Float(_) => 24,
+            TN::Bool => 5,
+            _ => 16,
+        }
+    }
+
     /// Como `show_inner`: los textos van entre comillas.
     pub fn mostrar_dentro(&mut self, c: &mut Cuerpo, out: &str, p: &str, t: &TN) {
         if self.norm(t) == TN::Text {

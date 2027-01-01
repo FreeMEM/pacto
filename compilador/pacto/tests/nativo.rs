@@ -67,7 +67,13 @@ pub fn ejecutar(bin: &Path, args: &[&str], entrada: &[u8], vars: &[(&str, &str)]
     for (k, v) in vars {
         c.env(k, v);
     }
-    let mut h = c.spawn().unwrap();
+    // Un proceso que nace en otro hilo puede tener aún abierto lo que se acaba de escribir: se vuelve a intentar.
+    let mut h = loop {
+        match c.spawn() {
+            Err(e) if e.kind() == std::io::ErrorKind::ExecutableFileBusy => std::thread::sleep(std::time::Duration::from_millis(5)),
+            r => break r.unwrap(),
+        }
+    };
     h.stdin.take().unwrap().write_all(entrada).unwrap();
     h.wait_with_output().unwrap()
 }

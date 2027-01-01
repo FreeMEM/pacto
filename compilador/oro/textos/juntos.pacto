@@ -1,0 +1,89 @@
+module oro.textos.juntos level 1
+
+// `a + b + c` y `f"…"` se escriben de una vez, y `s += f"…"` en su sitio. Tienen que dar lo mismo que de dos en dos,
+// también cuando una parte cambia lo que mira otra.
+type Caja {
+    t: Text,
+    n: U64,
+    l: List[Text],
+}
+
+type Corto = Text where value.byte_len() < 12
+
+fn cambia(t: mut Text) -> Text effects { alloc } {
+    t += "!";
+    "<" + t + ">"
+}
+
+fn crece(l: mut List[I64]) -> U64 effects { alloc } {
+    l.push(9);
+    l.len()
+}
+
+fn avanza(n: mut U64) -> U64 {
+    n += 1;
+    n
+}
+
+fn consume(t: Text) -> U64 { t.byte_len() }
+
+fn quizas(si: Bool) -> Option[Text] { if si { Some("hay") } else { None } }
+
+fn con_salida(t: ref Text, si: Bool) -> Option[Text] effects { alloc } { Some("a" + t + quizas(si)? + "b") }
+
+fn linea(s: mut Text, nombre: ref Text, n: I64, x: F32) effects { alloc } {
+    s += f"{nombre}={n};{x} ";
+    s += nombre + "," + nombre;
+    s += n.to_text();
+}
+
+fn de_todo() -> Text effects { alloc } {
+    let a: Array[U8, 3] = [1, 2, 3];
+    let u: U64 = 18446744073709551615;
+    let i: I64 = -9223372036854775808;
+    f"{a}{[1.5, 2.0]}{true} {u} {i} {0.0 - 1.0 / 3.0} {Some(4)} {Caja { t: "ñ", n: 1, l: ["b"] }}"
+}
+
+fn nombre(n: U64) -> Text effects { alloc } { f"n{n}" }
+
+fn sin_puntas['a](t: ref['a] Text) -> ref['a] Text { ref t }
+
+fn main(out: Key[Console]) effects { alloc, console.print } {
+    let mut t = "uno" + 1.to_text();
+    out.print("a" + t + "b" + t);
+    out.print(cambia(mut t) + "." + 5.to_text());
+    out.print("" + "" + "");
+    out.print(f"{t}{cambia(mut t)}{t}{7}");
+    let mut l = [1, 2];
+    out.print(f"{l} {crece(mut l)} {l}");
+    let mut n: U64 = 3;
+    out.print(f"{n} {avanza(mut n)} {n} {avanza(mut n) + n}");
+    let suyo = "se va" + 2.to_text();
+    out.print("a" + suyo + consume(suyo).to_text() + "z");
+    out.print(con_salida(ref t, true).unwrap_or("nada") + con_salida(ref t, false).unwrap_or("nada"));
+    let mut todo = de_todo();
+    linea(mut todo, ref t, -4, 0.5);
+    out.print(todo);
+    let mut c = Caja { t: "caja", n: 7, l: ["uno", "dos"] };
+    c.t += f": {c.n}, {c.l}, {nombre(c.n)}, {c.l[0]}";
+    c.l[1] += f"-{c.n}-" + c.l[0] + nombre(8);
+    c.t = f"{c.t} {c.n}" + nombre(9);
+    out.print(f"{c}");
+    let mut corto: Corto = "corto";
+    corto = corto + "-" + 1.to_text();
+    out.print(corto + "." + corto);
+    // Lo que se añade mira a lo que cambia.
+    let mut s = "hola, mundo" + 3.to_text();
+    s += "[" + s + "]" + s;
+    s += sin_puntas(ref s) + sin_puntas(ref s) + s.byte_len().to_text();
+    out.print(s);
+    let mut v = "  vista  " + 4.to_text();
+    v += "<" + v.trim() + ">" + v.split("s")[1];
+    out.print(v);
+    s = s + "-" + s + "-";
+    out.print(s);
+    s = s + 1.to_text() + "," + 2.5.to_text() + "," + false.to_text();
+    out.print(s.byte_len());
+    s = "x" + s.bytes()[0..2].utf8().unwrap_or("?") + "y";
+    out.print(s);
+}

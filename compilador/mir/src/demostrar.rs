@@ -908,7 +908,7 @@ impl Analisis<'_> {
                             nuevos.push(Hecho { a: lt, b: xt, estricto: false });
                         }
                     }
-                    Valor::Intr(n, args, _) if n != "m.en_rango" => {
+                    Valor::Intr(n, args, _) if n != "m.en_rango" && n != "m.une" => {
                         // Cualquier otra operación puede cambiar el largo de las listas que recibe.
                         for a in args {
                             if let Op::Lugar(l) = a

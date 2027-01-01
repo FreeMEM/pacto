@@ -80,6 +80,7 @@ type Analisis {
     refinados: List[Suya],
     len: U32,
     en_rango: U32,
+    une: U32,
     /// De la función que se mira: su primera variable, cuántas tiene, cuáles son parámetros `ref` y dónde empiezan sus bloques.
     variables: U32,
     hay: U32,
@@ -174,6 +175,7 @@ fn analisis(m: mut Mir) -> Analisis effects { alloc } {
         refinados: [],
         len: nombres.numero(mut m.t.c.t.nombres, ref "len"),
         en_rango: nombres.numero(mut m.t.c.t.nombres, ref "en_rango"),
+        une: nombres.numero(mut m.t.c.t.nombres, ref "une"),
         variables: 0,
         hay: 0,
         prestadas: [],
@@ -835,7 +837,9 @@ fn paso(m: ref Mir, a: ref Analisis, e: mut Estado, p: ref Paso, s: mut Marcas) 
             None => {},
         }
         son = Some(Cotas { de: cotas.natural(0), a: cotas.natural(9223372036854775807) });
-    } else if (p.hace == Hace.Metodo and p.dato != a.en_rango) or p.hace == Hace.Llave or p.hace == Hace.DeDecimal {
+    } else if (p.hace == Hace.Metodo and p.dato != a.en_rango and p.dato != a.une)
+            or p.hace == Hace.Llave
+            or p.hace == Hace.DeDecimal {
         // Puede cambiar el largo de las listas que recibe.
         for k in p.primero..p.primero + p.cuantos {
             match raiz(ref m, ref a, m.args[k].n) {

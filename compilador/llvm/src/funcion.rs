@@ -774,9 +774,24 @@ impl F<'_, '_> {
                     let (s, _) = self.g.tam(&el);
                     self.c.i(format!("call void @pacto_lista_anade(ptr {p}, ptr {x}, i64 {s})"));
                 } else {
-                    self.c.i(format!("call void @pacto_texto_empuja_t(ptr {p}, ptr {x})"));
+                    let t = self.tipo_op(&ops[1]);
+                    self.g.anade(&mut self.c, &p, &x, &t);
                 }
                 "0".into()
+            }
+            // `a + b + c`: cuenta antes lo que ocupa todo y reserva una vez.
+            "m.une" => {
+                let partes: Vec<(String, TN)> = ops.iter().map(|o| (self.ptr_op(o), self.tipo_op(o))).collect();
+                let mut hay = partes.iter().map(|(_, t)| self.g.ancho(t)).sum::<u64>().to_string();
+                for (p, _) in partes.iter().filter(|(_, t)| self.g.norm(t) == TN::Text) {
+                    let lp = self.c.gep("%vec", p, "i32 0, i32 1");
+                    let l = self.c.load("i64", &lp);
+                    hay = self.c.op("add", "i64", &hay, &l);
+                }
+                self.por_salida("%vec", |x, o| {
+                    x.c.i(format!("call void @pacto_texto_con_sitio(ptr {o}, i64 {hay})"));
+                    partes.iter().for_each(|(p, t)| x.g.anade(&mut x.c, o, p, t));
+                })
             }
             "m.push" => {
                 let TN::List(el) = recv_t else { panic!("push sobre {recv_t:?}") };
