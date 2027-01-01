@@ -27,6 +27,7 @@ fn metodo_valor(n: &str) -> Option<(Option<&'static [&'static str]>, usize, bool
     const LA: &[&str] = &["List", "Array"];
     const LTA: &[&str] = &["List", "Text", "Array"];
     const NUM: &[&str] = &["U8", "U16", "U32", "U64", "I8", "I16", "I32", "I64", "IntLit", "F32", "F64", "FloatLit"];
+    const NT: &[&str] = &["U8", "U16", "U32", "U64", "I8", "I16", "I32", "I64", "IntLit", "F32", "F64", "FloatLit", "Text"];
     Some(match n {
         "len" | "is_empty" => (Some(LTA), 0, false),
         "push" => (Some(&["List"]), 1, true),
@@ -55,6 +56,8 @@ fn metodo_valor(n: &str) -> Option<(Option<&'static [&'static str]>, usize, bool
         "unwrap_or" => (Some(&["Option"]), 1, false),
         "is_ok" | "is_err" => (Some(&["Result"]), 0, false),
         "to_f64" | "to_f32" => (Some(NUM), 0, false),
+        // Un número que resume lo que vale, para buscarlo en una tabla.
+        "hash" => (Some(NT), 0, false),
         "to_i64" | "sqrt" | "abs" => (Some(&["F32", "F64", "FloatLit"]), 0, false),
         _ if lee_entero(n).is_some() => (Some(&["Text"]), 0, false),
         _ if envuelve(n).is_some() => (Some(&["U8", "U16", "U32", "U64", "I8", "I16", "I32", "I64", "IntLit"]), 0, false),
@@ -67,7 +70,7 @@ pub(crate) const VISTAS: &[&str] = &["lines", "split", "trim"];
 
 fn ret_metodo(n: &str, r: &T, a: &[T]) -> T {
     match n {
-        "len" | "byte_len" => Some(ty("U64")),
+        "len" | "byte_len" | "hash" => Some(ty("U64")),
         "bytes" => Some(ty_args("List", vec![Some(ty("U8"))])),
         "con_cero" | "utf8" => Some(ty_args("Option", vec![text_t()])),
         "is_empty" | "es_nulo" | "contains" | "starts_with" | "ends_with" | "is_some" | "is_none" | "is_ok" | "is_err" => bool_t(),
@@ -1175,7 +1178,12 @@ impl<'a> Comprobador<'a> {
             // Copiar sí, si lo que hay dentro se copia (`T: Copy`).
             let copia = matches!(nombre, "copy" | "get" | "unwrap_or") && !self.tiene_param_sin_copia(&rt);
             // Buscar un `T: Ord` entre otros es compararlo con cada uno.
-            let busca = nombre == "contains" && !suelto && self.es_ordenable(&elem(&bt));
+            let busca = nombre == "contains" && !suelto && self.es_ordenable(&elem(&bt)) || nombre == "hash" && self.es_ordenable(&rt);
+            if nombre == "hash" && !busca {
+                self.err_con("E1402", "operacion_de_parametro", format!("'hash' es de los números y los textos, y aquí llega {}, que puede ser otra cosa", rep(&rt)), pos,
+                             vec![Arreglo::nuevo("pedir_orden", format!("escribe '{}: Ord' en la firma de la función", rep(&rt)))]);
+                return None;
+            }
             let que = if nombre == EN_TEXTO { "escribirlo en un texto".to_string() } else { format!("'{nombre}'") };
             if !copia && !busca && self.pide_param(&rt, &que, pos) && suelto {
                 return None;
@@ -1270,7 +1278,7 @@ impl<'a> Comprobador<'a> {
             return None;
         };
         if let (Some(b), Some(ks)) = (&bt, kinds)
-            && !ks.contains(&b.name.as_str()) {
+            && !ks.contains(&b.name.as_str()) && !self.es_param(&rt) {
                 self.err_con("E0707", "tipos_incompatibles", format!("{b} no tiene el método '{nombre}'"), pos, otra_anchura(&bt, nombre));
             }
         if let Some(de) = match nombre { "utf8" => Some("U8"), "join" => Some("Text"), _ => None }

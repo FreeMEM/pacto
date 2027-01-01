@@ -501,7 +501,7 @@ fn pacto_prueba() {
     assert_eq!(prueba(&[r, "--rompe", "otro.pacto"]), (String::new(), format!("este programa no lleva otro.pacto; lleva: {r}\n"), Some(2)));
     assert_eq!(prueba(&[r, "--rompe"]).1, "--rompe pide un fichero\n");
     // Las bibliotecas, con otra semilla: lo que prometen no depende de ella.
-    for (p, cuantas) in [("bibliotecas", 32), ("http", 32)] {
+    for (p, cuantas) in [("bibliotecas", 33), ("http", 32)] {
         let (sale, mal, codigo) = prueba(&[&format!("compilador/oro/prueba/{p}.pacto"), "--casos", "2000", "--semilla", "7"]);
         assert!(codigo == Some(0) && mal.is_empty() && sale.lines().count() == cuantas && sale.lines().all(|l| l.contains(": bien, ")), "{sale}{mal}");
     }

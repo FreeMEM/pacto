@@ -1,0 +1,53 @@
+module compilador.oro.genericos.diccionario level 1
+
+// `bibliotecas/dic.pacto`: lo que vale cada clave. Las claves van en el orden en que entraron.
+use bibliotecas.dic
+use bibliotecas.dic.{Dic}
+
+type Ficha {
+    nombre: Text,
+    notas: List[U8],
+}
+
+fn cuenta(t: Text) -> Dic[Text, U64] effects { alloc } {
+    let mut da: Dic[Text, U64] = dic.nuevo();
+    for p in t.split(" ") {
+        let i = dic.mete(mut da, p.copy(), 0);
+        da.valores[i] += 1;
+    }
+    da
+}
+
+fn main(out: Key[Console]) effects { console.print, alloc } {
+    let hay = cuenta("el perro y el gato y el ratón");
+    for i, p in hay.claves { out.print(f"{p}: {hay.valores[i]}"); }
+    out.print(f"{dic.da(ref hay, ref "el")} {dic.da(ref hay, ref "la")} {dic.tiene(ref hay, ref "gato")}");
+
+    // Lo que no se copia solo se mira donde está.
+    let mut fichas: Dic[U32, Ficha] = dic.nuevo();
+    out.print(f"{dic.sitio(ref fichas, ref 7)} {dic.quita(mut fichas, ref 7).is_none()}");
+    for n in 0..20 {
+        let k: U32 = n * 1000;
+        dic.pon(mut fichas, k, Ficha { nombre: f"la {n}", notas: [] });
+    }
+    dic.pon(mut fichas, 3000, Ficha { nombre: "otra", notas: [5] });
+    if let Some(i) = dic.sitio(ref fichas, ref 3000) {
+        fichas.valores[i].notas.push(8);
+        out.print(f"{i} {fichas.valores[i]}");
+    }
+
+    // Al quitar, las demás siguen en su orden.
+    for n in 0..20 {
+        let k: U32 = n * 1000;
+        if n % 3 != 0 {
+            if let Some(f) = dic.quita(mut fichas, ref k) { if n > 15 { out.print(f.nombre); } }
+        }
+    }
+    out.print(f"{fichas.claves} {all(dic.sitio(ref fichas, ref k) == Some(i) for i, k in fichas.claves)}");
+
+    // También con decimales: los dos ceros son el mismo.
+    let mut d: Dic[F64, Bool] = dic.nuevo();
+    dic.pon(mut d, 0.0, true);
+    dic.pon(mut d, -0.0, false);
+    out.print(f"{d.claves.len()} {d.valores}");
+}

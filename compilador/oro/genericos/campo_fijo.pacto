@@ -1,0 +1,29 @@
+module campo_fijo level 1
+
+// Un campo de un genérico que no lleva un `T` es como el de cualquier registro: el entero se convierte, y se mira si cabe.
+type Tabla[K] {
+    claves: List[K],
+    sitios: List[U32],
+    hay: U8,
+}
+
+type Caja {
+    n: U8,
+}
+
+fn apunta[K](t: mut Tabla[K], i: U64) {
+    t.sitios[0] = i + 1;
+    t.hay = i;
+}
+
+/// También si `T` es un registro: su campo es de él.
+fn dentro(t: mut Tabla[Caja], i: U64) { t.claves[0].n = i; }
+
+fn main(args: List[Text], out: Key[Console]) effects { console.print, alloc } {
+    let mut t = Tabla { claves: ["a"], sitios: [1, 2], hay: 3 };
+    apunta(mut t, 200);
+    let mut c = Tabla { claves: [Caja { n: 1 }], sitios: [0], hay: 1 };
+    dentro(mut c, 77);
+    out.print(f"{t} {c}");
+    apunta(mut t, args.len() + 300);
+}

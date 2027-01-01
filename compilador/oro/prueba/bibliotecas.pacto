@@ -3,8 +3,55 @@ module compilador.oro.prueba.bibliotecas level 2
 // Lo que tiene que cumplirse siempre en las bibliotecas y en lo que trae el lenguaje, dicho en Pacto. En el nivel 2 no vale dejar
 // nada sin probar.
 
+use bibliotecas.dic
+use bibliotecas.dic.{Dic}
 use bibliotecas.json
 use bibliotecas.json.{Campo, Json}
+
+/// Algo que se le hace a un diccionario. Con pocas claves, para que se repitan.
+type Paso {
+    que: Que,
+    k: Clave,
+    v: U16,
+}
+
+type Que = U8 where value < 3
+
+type Clave = U8 where value < 23
+
+type Par {
+    k: Text,
+    v: U16,
+}
+
+/// Un diccionario hace lo mismo que una lista que se recorre, y deja las claves en el mismo orden.
+fn dic_como_una_lista(pasos: List[Paso]) -> Bool effects { alloc }
+    ensures result
+{
+    let mut d: Dic[Text, U16] = dic.nuevo();
+    let mut l: List[Par] = [];
+    for p in pasos {
+        let k = f"{p.k}";
+        let hay = first(i for i, x in l if x.k == k);
+        if p.que == 0 {
+            let suyo = match hay { Some(i) => Some(l.remove(i).v), None => None };
+            if dic.quita(mut d, ref k) != suyo or dic.tiene(ref d, ref k) { return false; }
+            continue;
+        }
+        if p.que == 1 {
+            dic.pon(mut d, k.copy(), p.v);
+            if let Some(i) = hay { l[i].v = p.v; }
+        } else if dic.mete(mut d, k.copy(), p.v) != hay.unwrap_or(l.len()) {
+            return false;
+        }
+        if hay.is_none() { l.push(Par { k, v: p.v }); }
+    }
+    let iguales = all(
+        d.claves[i] == x.k and d.valores[i] == x.v and dic.sitio(ref d, ref x.k) == Some(i)
+        for i, x in l
+    );
+    d.claves.len() == l.len() and d.valores.len() == l.len() and iguales and dic.da(ref d, ref "no").is_none()
+}
 
 fn json_va_y_vuelve(j: Json) -> Bool effects { alloc }
     ensures result

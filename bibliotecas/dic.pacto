@@ -1,0 +1,99 @@
+module bibliotecas.dic level 1
+
+// Un diccionario: lo que vale cada clave, que se encuentra sin mirar las demás. No usa ninguna llave.
+//
+//     let mut edades: Dic[Text, U64] = dic.nuevo();
+//     dic.pon(mut edades, "Ana", 31);
+//     dic.da(ref edades, ref "Ana")                                          // Some(31)
+//     let i = dic.mete(mut cuantas, palabra, 0); cuantas.valores[i] += 1;    // contar
+//     for i, quien in edades.claves { out.print(f"{quien}: {edades.valores[i]}"); }
+//
+// Una clave es un número o un texto. Las claves van en el orden en que entraron, así que recorrerlo da siempre lo mismo.
+// Quien elige las claves puede buscar unas que se estorben, y entonces va despacio: si llegan de fuera, hay que ponerles un tope.
+
+/// Lo que vale `claves[i]` es `valores[i]`. Los valores se pueden cambiar en su sitio; lo demás solo se mira: lo cambian `pon`,
+/// `mete` y `quita`.
+pub type Dic[K, V] {
+    claves: List[K],
+    valores: List[V],
+    /// Por el `hash()` de cada clave, su sitio más 1, o 0 si está libre. Son una potencia de 2, y siempre hay alguno libre.
+    huecos: List[U32],
+}
+
+/// Uno vacío.
+pub fn nuevo[K, V]() -> Dic[K, V] { Dic { claves: [], valores: [], huecos: [] } }
+
+/// El hueco de una clave: el suyo, o el primero libre desde donde le toca.
+fn hueco[K: Ord, V](d: ref Dic[K, V], clave: ref K) -> U64
+    requires d.huecos.len() > 0
+{
+    let tope = d.huecos.len() - 1;
+    let mut i = clave.hash() & tope;
+    while d.huecos[i] != 0 and d.claves[d.huecos[i] - 1] != clave { i = (i + 1) & tope; }
+    i
+}
+
+/// Dónde está una clave, para mirar o cambiar `d.valores[i]`. Vale hasta que se quite alguna.
+pub fn sitio[K: Ord, V](d: ref Dic[K, V], clave: ref K) -> Option[U64] {
+    if d.huecos.is_empty() { return None; }
+    let suyo = d.huecos[hueco(ref d, ref clave)];
+    if suyo == 0 { None } else { Some(suyo - 1) }
+}
+
+/// Si está esa clave.
+pub fn tiene[K: Ord, V](d: ref Dic[K, V], clave: ref K) -> Bool { sitio(ref d, ref clave).is_some() }
+
+/// Lo que vale una clave, si se copia solo. Si no, con `sitio` se mira donde está.
+pub fn da[K: Ord, V: Copy](d: ref Dic[K, V], clave: ref K) -> Option[V] { Some(d.valores[sitio(ref d, ref clave)?]) }
+
+/// El sitio de una clave. Si no estaba, es la última, y falta poner lo que vale.
+fn coloca[K: Ord, V](d: mut Dic[K, V], clave: K) -> U64 effects { alloc } {
+    let hay = d.claves.len();
+    if hay * 4 >= d.huecos.len() * 3 {
+        // Se queda pequeño: se reparten otra vez en el doble.
+        d.huecos = [0; (d.huecos.len() * 2).max(8)];
+        for i in 0..hay {
+            let h = hueco(ref d, ref d.claves[i]);
+            d.huecos[h] = i + 1;
+        }
+    }
+    let h = hueco(ref d, ref clave);
+    if d.huecos[h] != 0 { return d.huecos[h] - 1; }
+    d.huecos[h] = hay + 1;
+    d.claves.push(clave);
+    hay
+}
+
+/// Pone lo que vale una clave. Si ya estaba, lo cambia.
+pub fn pon[K: Ord, V](d: mut Dic[K, V], clave: K, valor: V) effects { alloc } {
+    let i = coloca(mut d, clave);
+    if i < d.valores.len() { d.valores[i] = valor; } else { d.valores.push(valor); }
+}
+
+/// Pone una clave solo si no estaba, y dice dónde está.
+pub fn mete[K: Ord, V](d: mut Dic[K, V], clave: K, valor: V) -> U64 effects { alloc } {
+    let i = coloca(mut d, clave);
+    if i == d.valores.len() { d.valores.push(valor); }
+    i
+}
+
+/// Quita una clave y da lo que valía. Las demás siguen en su orden, así que tarda más cuantas más hay, como `l.remove(i)`.
+pub fn quita[K: Ord, V](d: mut Dic[K, V], clave: ref K) -> Option[V] {
+    let i = sitio(ref d, ref clave)?;
+    let tope = d.huecos.len() - 1;
+    // Las que van detrás y no están donde les toca se acercan: entre una clave y donde le toca no puede haber un hueco libre.
+    let mut libre = hueco(ref d, ref clave);
+    let mut h = (libre + 1) & tope;
+    while d.huecos[h] != 0 {
+        let toca = d.claves[d.huecos[h] - 1].hash();
+        if (h -% toca) & tope >= (h -% libre) & tope {
+            d.huecos[libre] = d.huecos[h];
+            libre = h;
+        }
+        h = (h + 1) & tope;
+    }
+    d.huecos[libre] = 0;
+    for mut x in d.huecos { if x > i { x -= 1; } }
+    let _clave = d.claves.remove(i);
+    Some(d.valores.remove(i))
+}

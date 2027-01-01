@@ -1102,6 +1102,25 @@ fn metodo(g: mut Gen, x: mut Escribe, p: ref Paso, k: U32) -> Text effects { all
             let d = apunta(mut g, mut x, o);
             cuerpo.largo(mut x.c, ref d)
         },
+        "hash" => {
+            let con = if de == De.Texto {
+                f"resume(ptr {apunta(mut g, mut x, o)}"
+            } else {
+                let v = vale(mut g, mut x, o);
+                let suyo = ty(mut g, t);
+                if suyo == "double" {
+                    f"mezcla_decimal(double {v}"
+                } else if suyo == "float" {
+                    f"mezcla_decimal(double {da(mut x.c, f"fpext float {v} to double")}"
+                } else if suyo == "i64" {
+                    f"mezcla(i64 {v}"
+                } else {
+                    let como = if moldes.con_signo(mut g, t) { "sext" } else { "zext" };
+                    f"mezcla(i64 {da(mut x.c, f"{como} {suyo} {v} to i64")}"
+                }
+            };
+            da(mut x.c, f"call i64 @pacto.{con})")
+        },
         "es_nulo" => {
             let v = vale(mut g, mut x, o);
             da(mut x.c, f"icmp eq ptr {v}, null")
@@ -1899,6 +1918,7 @@ pub fn genera(
     funciones += entra(mut g, ref rutas, ref fuentes, d);
     let mut todo = [[f"; Programa de Pacto compilado: {rutas[0]}"], arranque.maquina(d), arranque.declaraciones()];
     todo.push(arranque.iguales(d));
+    todo.push(arranque.resume());
     // En WASM y en PowerPC `par for` va en orden. Allí, además, no puede haber variables por hilo: van por r2, que en los dos
     // Amigas es del sistema.
     todo.push(arranque.suelta(con_hilos and d != Destino.Wasm and not arranque.es_ppc(d)));

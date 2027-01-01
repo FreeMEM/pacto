@@ -677,7 +677,7 @@ fn no_cambia(c: mut Comprobador, v: U32, f: U32) effects { alloc } {
     mal_con(mut c, "E0401", f"'{como}' no es mutable", f, arreglo);
 }
 
-/// Un lugar en el que se puede poner algo: su tipo, y si se llega a él por un registro genérico.
+/// Un lugar en el que se puede poner algo: su tipo, y si es de un campo que un registro genérico declara con un `T`.
 type Lugar {
     hay: Bool,
     tipo: U32,
@@ -702,14 +702,11 @@ fn lugar(c: mut Comprobador, n: U32) -> Lugar effects { alloc } {
     let nombre = tipos.nombre(ref c.t, b);
     if not es_forma(ref c, nombre, Forma.Registro) { return no; }
     let x = nombre_del_dato(mut c, n);
-    let suyo = campo(mut c, b, x);
-    let Some(t) = suyo else { return no; };
-    let generico = l.generico or not params_del_tipo(mut c, nombre).is_empty();
-    Lugar { hay: true, tipo: t, generico }
+    campo(mut c, b, x).unwrap_or(no)
 }
 
-/// El tipo de un campo de un registro, con sus parámetros puestos.
-fn campo(c: mut Comprobador, b: U32, nombre: U32) -> Option[U32] effects { alloc } {
+/// Un campo de un registro. Su tipo, con sus parámetros puestos.
+fn campo(c: mut Comprobador, b: U32, nombre: U32) -> Option[Lugar] effects { alloc } {
     let tipo = tipos.nombre(ref c.t, b);
     for x in campos_de(ref c, declarada(ref c, tipo)) {
         if nombre_de(mut c, x) != nombre { continue; }
@@ -717,12 +714,14 @@ fn campo(c: mut Comprobador, b: U32, nombre: U32) -> Option[U32] effects { alloc
         let son = valen(ref c, b);
         let y = hijo(ref c, x, 0);
         let suyo = tipo_en(mut c, y);
-        return Some(tipos.sustituye(mut c.t, suyo, ref params, ref son));
+        let generico = any(tipos.nombra(ref c.t, suyo, p) for p in params);
+        return Some(Lugar { hay: true, tipo: tipos.sustituye(mut c.t, suyo, ref params, ref son), generico });
     }
     None
 }
 
-/// `c.valor = v` y `l[i] = v` donde el sitio es de un genérico o lleva un `T`: tiene que ser justo su tipo.
+/// `c.valor = v` y `l[i] = v` donde el sitio lleva un `T`, dentro o en lo que declara el genérico del que es: tiene que ser justo su
+/// tipo. El campo `List[U32]` de un genérico es como el de cualquier registro.
 /// Si no es de esos, `false`, y no mira nada.
 fn destino_generico(c: mut Comprobador, destino: U32, valor: U32, llega: U32) -> Bool effects { alloc } {
     let l = lugar(mut c, destino);
@@ -1239,7 +1238,7 @@ fn campo_de(c: mut Comprobador, n: U32, t: U32) -> U32 effects { alloc } {
         return 0;
     }
     match campo(mut c, b, x) {
-        Some(suyo) => suyo,
+        Some(suyo) => suyo.tipo,
         None => {
             mal(mut c, "E0101", f"'{texto(ref c, tipos.nombre(ref c.t, b))}' no tiene el campo '{texto(ref c, x)}'", f);
             0
@@ -2296,7 +2295,7 @@ fn aridad(m: ref Text) -> Option[U64] effects { alloc } {
         "insert" => Some(2),
         "len" | "is_empty" | "pop" | "take" | "lines" | "trim" | "to_upper" | "to_lower" | "parse_float" | "to_text"
         | "copy" | "{}" | "byte_len" | "bytes" | "utf8" | "con_cero" | "es_nulo" | "is_some" | "is_none" | "is_ok"
-        | "is_err" | "to_f64" | "to_f32" | "to_i64" | "sqrt" | "abs" => Some(0),
+        | "is_err" | "to_f64" | "to_f32" | "to_i64" | "sqrt" | "abs" | "hash" => Some(0),
         _ => if tipos.envuelve(ref m).is_some() or tipos.lee_entero(ref m).is_some() { Some(0) } else { None },
     }
 }
@@ -2337,6 +2336,8 @@ fn lo_tiene(c: ref Comprobador, m: ref Text, n: U32) -> Bool effects { alloc } {
         "is_ok" | "is_err" => n == c.t.s.resultado,
         "es_nulo" => n == c.t.s.cptr,
         "to_f64" | "to_f32" => es_numero(ref c, n),
+        // Un número que resume lo que vale, para buscarlo en una tabla.
+        "hash" => text or es_numero(ref c, n),
         "to_i64" | "sqrt" | "abs" => tipos.es_decimal(ref c.t, n) or n == c.t.s.decimal,
         "to_text" | "copy" | "{}" => true,
         _ => if tipos.envuelve(ref m).is_some() { es_de_enteros(ref c, n) } else { text },
@@ -2561,7 +2562,18 @@ fn metodo(c: mut Comprobador, n: U32) -> U32 effects { alloc } {
         let que = if en_texto { "escribirlo en un texto" } else { f"'{m}'" };
         // Buscar un `T: Ord` entre otros es compararlo con cada uno.
         let el = elemento(ref c, b);
-        let busca = m == "contains" and not suelto and se_ordena(mut c, el);
+        let busca = m == "contains" and not suelto and se_ordena(mut c, el) or m == "hash" and se_ordena(mut c, r);
+        if m == "hash" and not busca {
+            let como = tipos.escribe(ref c.t, r);
+            mal_con(
+                mut c,
+                "E1402",
+                f"'hash' es de los números y los textos, y aquí llega {como}, que puede ser otra cosa",
+                f,
+                arregla("pedir_orden", f"escribe '{como}: Ord' en la firma de la función"),
+            );
+            return 0;
+        }
         let se_puede = busca or copia and not tiene_param_sin_copia(mut c, r);
         if not se_puede and pide_param(mut c, r, que, f) and suelto { return 0; }
     }
@@ -2600,7 +2612,7 @@ fn metodo(c: mut Comprobador, n: U32) -> U32 effects { alloc } {
         }
         return 0;
     };
-    if b != 0 and not lo_tiene(ref c, ref m, tipos.nombre(ref c.t, b)) {
+    if b != 0 and not suelto and not lo_tiene(ref c, ref m, tipos.nombre(ref c.t, b)) {
         let arreglos = otra_anchura(ref c, b, ref m);
         mal_con(mut c, "E0707", f"{tipos.escribe(ref c.t, b)} no tiene el método '{m}'", f, arreglos);
     }
@@ -2702,7 +2714,7 @@ fn lo_que_da(c: mut Comprobador, m: ref Text, r: U32, primero: U32) -> U32 effec
     let i64 = c.t.b.i64;
     let f64 = c.t.b.f64;
     match m {
-        "len" | "byte_len" => c.t.b.u64,
+        "len" | "byte_len" | "hash" => c.t.b.u64,
         "bytes" => uno(mut c, lista, u8),
         "con_cero" | "utf8" => uno(mut c, opcion, text),
         "push" | "insert" | "truncate" => c.t.b.unidad,

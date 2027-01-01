@@ -275,6 +275,51 @@ no:
 }
 ";
 
+/// Lo que da `hash()`. De un texto, el resumen FNV-1a de sus bytes; de un entero, sus 64 bits mezclados (SplitMix64); de un decimal,
+/// los suyos como `F64`, con un solo cero y un solo `NaN`. Lo mismo hacen los intérpretes.
+const RESUME: &str = "define internal i64 @pacto.resume(ptr %t) #2 {
+entrada:
+  %p = load ptr, ptr %t
+  %ln = getelementptr %vec, ptr %t, i32 0, i32 1
+  %n = load i64, ptr %ln
+  br label %mira
+mira:
+  %i = phi i64 [ 0, %entrada ], [ %i1, %otro ]
+  %h = phi i64 [ -3750763034362895579, %entrada ], [ %h2, %otro ]
+  %mas = icmp ult i64 %i, %n
+  br i1 %mas, label %otro, label %ya
+otro:
+  %pb = getelementptr i8, ptr %p, i64 %i
+  %b = load i8, ptr %pb
+  %b64 = zext i8 %b to i64
+  %h1 = xor i64 %h, %b64
+  %h2 = mul i64 %h1, 1099511628211
+  %i1 = add i64 %i, 1
+  br label %mira
+ya:
+  ret i64 %h
+}
+define internal i64 @pacto.mezcla(i64 %n) alwaysinline {
+  %a = lshr i64 %n, 30
+  %b = xor i64 %n, %a
+  %c = mul i64 %b, -4658895280553007687
+  %d = lshr i64 %c, 27
+  %e = xor i64 %c, %d
+  %f = mul i64 %e, -7723592293110705685
+  %g = lshr i64 %f, 31
+  %h = xor i64 %f, %g
+  ret i64 %h
+}
+define internal i64 @pacto.mezcla_decimal(double %x) alwaysinline {
+  %y = fadd double %x, 0.0
+  %b = bitcast double %y to i64
+  %no = fcmp uno double %y, 0.0
+  %n = select i1 %no, i64 9221120237041090560, i64 %b
+  %h = call i64 @pacto.mezcla(i64 %n)
+  ret i64 %h
+}
+";
+
 /// Con `par for`: cada hilo lleva su cuenta de llamadas anidadas, y la de reservas la lleva pacto-rt.
 const SUELTA_HILOS: &str = "@pacto.prof = internal thread_local global i64 0
 define internal void @pacto.suelta(ptr %d) alwaysinline {
@@ -318,6 +363,7 @@ pub fn generar(m: &Mir, fuente: &str, archivo: &str, otros: &[(String, String)],
     s += IGUALES;
     s += if destino == Destino::Wasm32 || destino.es_ppc() { IGUALES_MIRA_EN_32 } else { IGUALES_MIRA };
     s += IGUALES_FIN;
+    s += RESUME;
     // En WASM y en PowerPC `par for` va en orden. Allí, además, no puede haber variables por hilo: van por r2, que en los dos
     // Amigas es del sistema.
     let hilos = destino != Destino::Wasm32 && !destino.es_ppc() && m.funciones.iter().any(|f| pacto_mir::es_cuerpo_par(&f.nombre));

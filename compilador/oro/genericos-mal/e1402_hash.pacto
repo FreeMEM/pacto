@@ -1,0 +1,23 @@
+module e1402_hash level 1
+
+// `hash()` es de los números y los textos: a un `T` hay que pedirle `Ord`.
+type Par {
+    a: U64,
+    b: U64,
+}
+
+fn suelto[T](x: T) -> U64 { x.hash() }
+
+fn copiado[T: Copy](x: T) -> U64 { x.hash() }
+
+fn en_lista[T: Ord](l: ref List[T]) -> U64 { l.hash() }
+
+fn main() effects { alloc } {
+    let p = Par { a: 1, b: 2 };
+    let _a = p.hash();
+    let _b = true.hash();
+    let _c = [1, 2].hash();
+    let _d = Some("a").hash();
+    let _e = "a".hash(3);
+    let _f: Text = "a".hash();
+}

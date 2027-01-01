@@ -5,25 +5,17 @@ module propio.nombres level 1
 
 pub type Nombres {
     textos: List[Text],
-    /// Por el resumen de cada texto, su número más 1, o 0 si está libre. Siempre hay el doble de sitios que de nombres.
+    /// Por el `hash()` de cada texto, su número más 1, o 0 si está libre. Siempre hay el doble de sitios que de nombres.
     sitios: List[U32],
 }
 
 /// Una tabla vacía.
 pub fn nuevos() -> Nombres effects { alloc } { Nombres { textos: [], sitios: [0; 256] } }
 
-/// El resumen FNV-1a de unos bytes.
-fn resume(b: ref List[U8]) -> U64 {
-    let mut h: U64 = 14695981039346656037;
-    for c in b { h = (h ^ c) *% 1099511628211; }
-    h
-}
-
 /// El sitio de un texto: el suyo, o el primero libre donde le toca.
-fn sitio(n: ref Nombres, t: ref Text) -> U64 effects { alloc } {
-    let b = t.bytes();
+fn sitio(n: ref Nombres, t: ref Text) -> U64 {
     let hay = n.sitios.len();
-    let mut i = resume(ref b) % hay;
+    let mut i = t.hash() % hay;
     while n.sitios[i] != 0 and n.textos[n.sitios[i] - 1] != t { i = (i + 1) % hay; }
     i
 }
