@@ -350,16 +350,16 @@ fn de_tipado(
     }
     let mut mal: U64 = 0;
     let mut probadas: List[Probada] = [];
-    for k in 0..suyas.len() {
-        if suyas[k].no != "" {
-            out.print(f"{suyas[k].nombre}: sin probar, {suyas[k].no}");
+    for k, suya in suyas {
+        if suya.no != "" {
+            out.print(f"{suya.nombre}: sin probar, {suya.no}");
             if exige { mal += 1; }
             continue;
         }
-        let ida = junta(ref tandas, k, ref suyas[k].nombre, suyas[k].hay <= q.casos);
+        let ida = junta(ref tandas, k, ref suya.nombre, suya.hay <= q.casos);
         for l in ida.dice { out.print(l); }
         if not ida.bien { mal += 1; }
-        probadas.push(suyas[k].copy());
+        probadas.push(suya.copy());
     }
     if q.rompe != "" {
         if mal > 0 {

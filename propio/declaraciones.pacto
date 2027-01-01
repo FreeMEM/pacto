@@ -68,14 +68,14 @@ pub fn mira_params(c: mut Comprobador, n: U32) effects { alloc } {
         let como = texto(ref c, x);
         let es_tamano = c.d.tamanos.contains(x);
         let mut usado = false;
-        for k in 0..donde.len() {
+        for k, y in donde {
             // Un tamaño sale de un parámetro Array: lo que devuelve la función, que es lo último, no lo dice.
             if es_tamano {
-                let t = donde[k];
+                let t = y;
                 if k + 1 < donde.len() and tipos.nombre(ref c.t, t) == c.t.s.array and tipos.cuantos(ref c.t, t) > 1 {
                     if tipos.nombre(ref c.t, tipos.arg(ref c.t, t, 1)) == x { usado = true; }
                 }
-            } else if tipos.nombra(ref c.t, donde[k], x) {
+            } else if tipos.nombra(ref c.t, y, x) {
                 usado = true;
             }
         }

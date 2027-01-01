@@ -334,14 +334,10 @@ pub fn lee(arbol: ref Text, quiero: ref List[Text]) -> Cabecera effects { alloc 
         crudas.push(Cruda { hoja: h, params });
     }
     for x in crudas {
-        let mut params: List[ParamC] = [];
-        for k in 0..x.params.len() {
-            let p = ref x.params[k];
-            params.push(ParamC {
-                nombre: if p.nombre == "" { f"a{k}" } else { p.nombre.copy() },
-                tipo: tipo_de(mut m, ref p.tipo),
-            });
-        }
+        let params: List[ParamC] = [
+            ParamC { nombre: if p.nombre == "" { f"a{k}" } else { p.nombre.copy() }, tipo: tipo_de(mut m, ref p.tipo) }
+            for k, p in x.params
+        ];
         let suyo = retorno(ref x.hoja.escrito);
         let f = FuncionC {
             nombre: x.hoja.nombre.copy(),

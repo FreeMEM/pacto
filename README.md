@@ -91,7 +91,8 @@ looks for the simplest input that still does. If there are fewer possible inputs
 `--rompe file.pacto` it breaks that file on purpose, one operator, number or `if` at a time, and lists the changes that no
 contract notices. It is written in Pacto too: `cargo tareas propio` builds it.
 
-`pacto mejora` rewrites loops written by hand as `any`, `all`, `count`, `sum`, `first`, `max`, `[… for …]` or `l += other`, and
+`pacto mejora` rewrites loops written by hand as `any`, `all`, `count`, `sum`, `first`, `max`, `[… for …]` or `l += other`,
+`for i in 0..l.len()` as `for x in l` when `i` is only used to read or change `l[i]`, and
 `l[l.len() - 1]` as `l[-1]`, `l[a..l.len()]` as `l[a..]` and `l[0..b]` as `l[..b]`, and `if a < b { a } else { b }` as
 `a.min(b)`, `x = x + y` as `x += y`, `l.len() == 0` as `l.is_empty()` and `"a" + n.to_text()` as `f"a{n}"`. A `match` with
 two cases becomes `v?`, `let … else`, `if let`, `unwrap_or` or `is_some`. It keeps a change only if the program still compiles

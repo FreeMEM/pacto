@@ -401,10 +401,7 @@ fn es_fijo(
 /// Lo mismo, de todos los de un paso.
 fn son_fijos(m: ref Mir, f: ref Funcion, u: ref Usos, en: ref Punto, partes: mut List[U32]) -> Bool effects { alloc } {
     let p = ref m.pasos[en.j];
-    for a in m.args[p.primero..p.primero + p.cuantos] {
-        if not es_fijo(ref m, ref f, ref u, ref en, a.n, mut partes) { return false; }
-    }
-    true
+    all(es_fijo(ref m, ref f, ref u, ref en, a.n, mut partes) for a in m.args[p.primero..p.primero + p.cuantos])
 }
 
 /// Lo que vale el operando `x` del paso `en`, que `es_fijo`, para una tabla.
@@ -428,10 +425,10 @@ fn en_tabla(m: mut Mir, u: ref Usos, en: ref Punto, x: U32) -> U32 effects { all
 /// Cambia los argumentos del paso `suyo`, que eran los de `en`, por lo que valen.
 fn pon_en_tabla(m: mut Mir, u: ref Usos, en: ref Punto, suyo: U32) effects { alloc } {
     let desde = m.pasos[suyo].primero;
-    let mut valen: List[Arg] = [];
-    for k in desde..desde + m.pasos[suyo].cuantos {
-        valen.push(Arg { n: en_tabla(mut m, ref u, ref en, m.args[k].n), modo: 0 });
-    }
+    let valen: List[Arg] = [
+        Arg { n: en_tabla(mut m, ref u, ref en, m.args[k].n), modo: 0 }
+        for k in desde..desde + m.pasos[suyo].cuantos
+    ];
     m.pasos[suyo].primero = m.args.len();
     m.args += valen;
 }
@@ -519,7 +516,7 @@ fn listas_fijas(m: mut Mir, f: ref Funcion, s: ref Metodos, ajenas: mut List[Boo
         if suya.es != Es.Variable or not son[suya.dato - f.variables] { continue; }
         pon_en_tabla(mut m, ref u, ref l.en, l.en.j);
         m.pasos[l.en.j].hace = Hace.ListaFija;
-        for x in l.partes { sobran.push(x); }
+        sobran += l.partes;
     }
     for x, es in son { if es { ajenas[x] = true; } }
     sobran

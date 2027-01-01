@@ -222,9 +222,9 @@ fn dato(e: ref Escritor, n: U32) -> U64 { e.a.nodos[n].dato }
 /// Cuántos bloques hay unos dentro de otros en cada nodo.
 fn mide_fondos(a: ref Arbol, f: ref List[Ficha]) -> List[U32] effects { alloc } {
     let mut fondo: List[U32] = [];
-    for n in 0..a.nodos.len() {
-        let mas: U32 = max(fondo[analizador.hijo(ref a, n, k)] for k in 0..a.nodos[n].cuantos).unwrap_or(0);
-        let es = a.nodos[n].forma in [Forma.Bloque, Forma.Segun] and not analizador.sin_llaves(ref f, ref a.nodos[n]);
+    for n, nodo in a.nodos {
+        let mas: U32 = max(fondo[analizador.hijo(ref a, n, k)] for k in 0..nodo.cuantos).unwrap_or(0);
+        let es = nodo.forma in [Forma.Bloque, Forma.Segun] and not analizador.sin_llaves(ref f, ref nodo);
         fondo.push(if es { mas + 1 } else { mas });
     }
     fondo
@@ -1333,12 +1333,12 @@ fn cuenta_lineas(h: ref Hoja, huecos: mut List[Hueco], empieza: U64) {
 fn con_huecos(sale: ref List[U8], huecos: ref List[Hueco]) -> List[U8] effects { alloc } {
     let mut da: List[U8] = [];
     let mut k: U64 = 0;
-    for i in 0..sale.len() {
+    for i, x in sale {
         if k < huecos.len() and huecos[k].en == i {
             if huecos[k].blanca or huecos[k].varias or (k > 0 and huecos[k - 1].varias) { da.push(10); }
             k += 1;
         }
-        da.push(sale[i]);
+        da.push(x);
     }
     da
 }
