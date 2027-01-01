@@ -528,12 +528,14 @@ fn operando(b: mut Baja, n: U32) -> U32 effects { alloc } {
         Que.Junta => {
             let ps = partes(ref b, n);
             if ps.len() == 1 and que(ref b, ps[0]) == Que.EnTexto { return operando(mut b, ps[0]); }
-            // Las partes se miran al final, todas juntas: mientras se calculan no puede cambiar ninguna.
-            let juntas = ps.len() > 1 and quietas(ref b, ref ps);
-            if juntas and (ps.len() > 2 or hay_en_texto(ref b, ref ps)) { return une(mut b, ref ps, 0, f); }
-            // `f"{a}{b}"` es `"" + a + b`: sin el vacío, son solo dos. Si `b` cambia `a`, hace falta lo que valía antes.
-            let x = operando(mut b, if juntas { ps[0] } else { hijo(ref b, n, 0) });
-            let y = operando(mut b, if juntas { ps[1] } else { hijo(ref b, n, 1) });
+            if ps.len() > 2 or hay_en_texto(ref b, ref ps) { return une(mut b, ref ps, 0, f); }
+            // `f"{a}{b}"` es `"" + a + b`: sin el vacío, son solo dos.
+            if ps.len() == 2 {
+                let xs = operandos(mut b, ref ps, 0);
+                return guarda(mut b, k, paso(Hace.Junta, 0, 0, 0), xs);
+            }
+            let x = operando(mut b, hijo(ref b, n, 0));
+            let y = operando(mut b, hijo(ref b, n, 1));
             guarda(mut b, k, paso(Hace.Junta, 0, 0, 0), [vale(x), vale(y)])
         },
         Que.Campo | Que.Indice | Que.Carga => lee_parte(mut b, n),
@@ -1438,28 +1440,45 @@ fn recorta_lista(b: mut Baja, n: U32) -> U32 effects { alloc } {
     b.unidad
 }
 
-/// Si calcularla puede cambiar o entregar una variable. Ante la duda, sí.
-fn cambia_algo(b: ref Baja, n: U32) -> Bool effects { alloc } {
-    let hay = cuantos(ref b, n);
-    let suyo = match que(ref b, n) {
+/// Apunta en `da` las variables que calcularla puede cambiar o entregar, como las da `raiz_de`. `false`, si no se sabe cuáles son
+/// todas.
+fn cambiadas(b: ref Baja, n: U32, da: mut List[U32]) -> Bool effects { alloc } {
+    let cambia = match que(ref b, n) {
         Que.Local => b.m.t.nodos[n].otro == 1,
-        Que.Mueve | Que.Mientras | Que.ParaRango | Que.ParRango | Que.Reparte | Que.ParaLista => true,
+        Que.Mueve | Que.Asigna => true,
+        Que.ParRango | Que.Reparte => return false,
         Que.Argumento => dato(ref b, n) == analizador.modo_mut(),
         Que.Metodo => {
             let m = base.texto(ref b.m.t.c, dato(ref b, n));
             tipos.cambia(ref m)
         },
-        // Con alguna sentencia.
-        Que.Bloque => hay > 1 or (hay == 1 and dato(ref b, n) == 0),
+        // Un caso que se queda con lo que se mira.
+        Que.Segun => any(dato(ref b, hijo(ref b, n, j)) == 1 for j in 1..cuantos(ref b, n)),
         _ => false,
     };
-    if suyo { return true; }
-    any(cambia_algo(ref b, hijo(ref b, n, j)) for j in 0..hay)
+    if cambia {
+        let suya = raiz_de(ref b, if que(ref b, n) == Que.Local { n } else { hijo(ref b, n, 0) });
+        if suya == 0 { return false; }
+        da.push(suya);
+    }
+    all(cambiadas(ref b, hijo(ref b, n, j), mut da) for j in 0..cuantos(ref b, n))
 }
 
-/// Si ninguna, después de la primera, cambia nada.
-fn quietas(b: ref Baja, ps: ref List[U32]) -> Bool effects { alloc } {
-    all(not cambia_algo(ref b, ps[j]) for j in 1..ps.len())
+/// Si en ella sale alguna de esas variables.
+fn nombra(b: ref Baja, n: U32, alguna: ref List[U32]) -> Bool {
+    que(ref b, n) == Que.Local and raiz_de(ref b, n) in alguna
+        or any(nombra(ref b, hijo(ref b, n, j), ref alguna) for j in 0..cuantos(ref b, n))
+}
+
+/// Si calcular alguna de esas partes, desde la `n`, cambia o entrega una variable que sale en `e`. Otra variable no puede ser una
+/// vista de ella: no la dejaría cambiar.
+fn pisan(b: ref Baja, ps: ref List[U32], n: U64, e: U32) -> Bool effects { alloc } {
+    for j in n..ps.len() {
+        let mut da: List[U32] = [];
+        if not cambiadas(ref b, ps[j], mut da) { return true; }
+        if not da.is_empty() and nombra(ref b, e, ref da) { return true; }
+    }
+    false
 }
 
 fn hay_en_texto(b: ref Baja, ps: ref List[U32]) -> Bool { any(que(ref b, p) == Que.EnTexto for p in ps) }
@@ -1484,27 +1503,42 @@ fn da_prestado(b: ref Baja, cual: U32) -> Bool {
 /// cambiar de sitio.
 fn de_otros(b: mut Baja, ps: ref List[U32], desde: U64, en: U32) -> Bool effects { alloc } {
     if tipo(ref b, en) != b.m.t.c.t.b.texto { return false; }
+    if pisan(ref b, ref ps, desde + 1, en) { return false; }
     for j in desde..ps.len() {
-        if j > desde and cambia_algo(ref b, ps[j]) { return false; }
         let p = pelada(ref b, ps[j]);
         let k = tipo(ref b, p);
-        let bien = match que(ref b, p) {
-            Que.Texto => true,
-            // Lo que da es suyo, salvo si lo da prestado.
-            Que.Llamada => not da_prestado(ref b, dato(ref b, p)),
-            // Otra variable no puede ser una vista de `en`: no la dejaría cambiar.
-            _ => {
-                let v = raiz_de(ref b, p);
-                tipador.es_copia(mut b.m.t, k) or (v != 0 and v != raiz_de(ref b, en))
-            },
-        };
-        if not bien { return false; }
+        if es_suya(ref b, p) { continue; }
+        // Otra variable no puede ser una vista de `en`: no la dejaría cambiar.
+        let v = raiz_de(ref b, p);
+        if not tipador.es_copia(mut b.m.t, k) and (v == 0 or v == raiz_de(ref b, en)) { return false; }
     }
     true
 }
 
+/// Si lo que da no es parte de otra cosa: un texto escrito, o lo que da una función que no lo presta.
+fn es_suya(b: ref Baja, n: U32) -> Bool {
+    que(ref b, n) == Que.Texto or que(ref b, n) == Que.Llamada and not da_prestado(ref b, dato(ref b, n))
+}
+
+/// Lo que vale cada parte, en orden. Se miran al final, todas juntas: si una cambia lo que mira otra de antes, de esa hace falta una
+/// copia.
 fn operandos(b: mut Baja, ps: ref List[U32], desde: U64) -> List[Arg] effects { alloc } {
-    [vale(operando(mut b, pelada(ref b, ps[j]))) for j in desde..ps.len()]
+    let mut da: List[Arg] = [];
+    let texto = b.m.t.c.t.b.texto;
+    for j in desde..ps.len() {
+        let p = pelada(ref b, ps[j]);
+        let k = tipo(ref b, p);
+        let sola = es_suya(ref b, p) or not pisan(ref b, ref ps, j + 1, p);
+        let se_copia = se_copia(mut b, k);
+        let mut x = operando(mut b, if sola or se_copia { p } else { ps[j] });
+        if not sola and se_copia {
+            x = guarda_lo_de(mut b, x, k);
+        } else if not sola and base_de(mut b, k) == texto {
+            x = copia(mut b, x, texto);
+        }
+        da.push(vale(x));
+    }
+    da
 }
 
 /// Un texto nuevo con esas partes, que se escriben cuando ya están todas.
@@ -1556,7 +1590,7 @@ fn cambia(b: mut Baja, n: U32) effects { alloc } {
     if k == b.m.t.c.t.b.texto and que(ref b, nuevo) == Que.Junta {
         // `s = s + a + b`, lo mismo.
         let ps = partes(ref b, nuevo);
-        if ps.len() > 1 and mismo_sitio(ref b, en, pelada(ref b, ps[0])) and quietas(ref b, ref ps) {
+        if ps.len() > 1 and mismo_sitio(ref b, en, pelada(ref b, ps[0])) and not pisan(ref b, ref ps, 1, en) {
             let l = lugar(mut b, en);
             let f = b.m.t.nodos[n].ficha;
             let suya = b.m.t.nodos[nuevo].ficha;

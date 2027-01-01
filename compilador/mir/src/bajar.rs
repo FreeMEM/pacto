@@ -89,20 +89,44 @@ fn partes(e: &TExpr) -> Vec<&TExpr> {
     if da.is_empty() { vec![e] } else { da }
 }
 
-/// Si calcularla puede cambiar o entregar una variable. Ante la duda, sí.
-fn cambia_algo(e: &TExpr) -> bool {
-    let suyo = match &e.k {
-        TK::Local(_, uso) => *uso == Uso::Mueve,
-        TK::Mover(_) | TK::Mientras(..) | TK::ParaRango(..) | TK::ParRango { .. } | TK::Par(..) | TK::ParaLista { .. } => true,
-        TK::Llamada(_, args) => args.iter().any(|a| a.modo == Modo::Mut),
-        TK::Metodo { nombre, .. } => CAMBIAN.contains(&nombre.as_str()),
-        TK::Bloque(b) => !b.stmts.is_empty(),
-        TK::Si(_, t, o) => !t.stmts.is_empty() || o.as_ref().is_some_and(|o| !o.stmts.is_empty()),
-        _ => false,
+/// Apunta en `da` las variables que calcularla puede cambiar o entregar. `false`, si no se sabe cuáles son todas.
+fn cambiadas(e: &TExpr, da: &mut Vec<LocalId>) -> bool {
+    fn apunta(e: &TExpr, da: &mut Vec<LocalId>) -> bool {
+        da.extend(raiz(e));
+        raiz(e).is_some()
+    }
+    fn en(b: &TBloque, da: &mut Vec<LocalId>) -> bool {
+        b.stmts.iter().all(|s| if let TStmt::Asigna(d, ..) = s { apunta(d, da) } else { true })
+    }
+    let mut bien = match &e.k {
+        TK::Local(_, Uso::Mueve) => apunta(e, da),
+        TK::Mover(x) => apunta(x, da),
+        TK::Par(..) | TK::ParRango { .. } => false,
+        TK::Llamada(_, args) => args.iter().all(|a| a.modo != Modo::Mut || apunta(&a.e, da)),
+        TK::Metodo { nombre, recv, .. } => !CAMBIAN.contains(&nombre.as_str()) || apunta(recv, da),
+        TK::Bloque(b) | TK::Mientras(_, b) | TK::ParaRango(.., b) | TK::ParaLista { cuerpo: b, .. } => en(b, da),
+        TK::Segun { subj, toma, .. } => !toma.contains(&true) || apunta(subj, da),
+        TK::Si(_, t, o) => en(t, da) && o.as_ref().is_none_or(|o| en(o, da)),
+        _ => true,
     };
-    let mut hay = suyo;
-    e.hijos(&mut |x| hay = hay || cambia_algo(x));
+    e.hijos(&mut |x| bien = bien && cambiadas(x, da));
+    bien
+}
+
+/// Si en ella sale alguna de esas variables.
+fn nombra(e: &TExpr, alguna: &[LocalId]) -> bool {
+    let mut hay = matches!(&e.k, TK::Local(id, _) if alguna.contains(id));
+    e.hijos(&mut |x| hay = hay || nombra(x, alguna));
     hay
+}
+
+/// Si calcular alguna de esas partes cambia o entrega una variable que sale en `e`. Otra variable no puede ser una vista de ella: no la
+/// dejaría cambiar.
+fn pisan(ps: &[&TExpr], e: &TExpr) -> bool {
+    ps.iter().any(|p| {
+        let mut da = vec![];
+        !cambiadas(p, &mut da) || !da.is_empty() && nombra(e, &da)
+    })
 }
 
 /// Lo que se escribe en el texto: en `f"{x}"`, `x`.
@@ -110,10 +134,10 @@ fn pelada(e: &TExpr) -> &TExpr {
     if let TK::ATexto(x) = &e.k { x } else { e }
 }
 
-/// Si `v` es `d + a + b`, y ni `a` ni `b` cambian nada.
+/// Si `v` es `d + a + b`, y ni `a` ni `b` cambian `d`.
 fn sigue(d: &TExpr, v: &TExpr) -> bool {
     let ps = partes(v);
-    ps.len() > 1 && mismo_sitio(d, pelada(ps[0])) && !ps[1..].iter().any(|p| cambia_algo(p))
+    ps.len() > 1 && mismo_sitio(d, pelada(ps[0])) && !pisan(&ps[1..], d)
 }
 
 /// La variable de la que es parte un lugar.
@@ -561,14 +585,12 @@ impl<'p> B<'p> {
                 {
                     return self.op(p);
                 }
-                // Las partes se miran al final, todas juntas: mientras se calculan no puede cambiar ninguna.
-                let quietas = ps.len() > 1 && !ps[1..].iter().any(|p| cambia_algo(p));
-                if quietas && (ps.len() > 2 || ps.iter().any(|p| matches!(p.k, TK::ATexto(_)))) {
+                if ps.len() > 2 || ps.iter().any(|p| matches!(p.k, TK::ATexto(_))) {
                     return self.une(&ps, e.pos);
                 }
-                // `f"{a}{b}"` es `"" + a + b`: sin el vacío, son solo dos. Si `b` cambia `a`, hace falta lo que valía antes.
-                let (a, b) = if quietas { (ps[0], ps[1]) } else { (&**a, &**b) };
-                let (a, b) = (self.op(a), self.op(b));
+                // `f"{a}{b}"` es `"" + a + b`: sin el vacío, son solo dos.
+                let xs = if ps.len() == 2 { self.partes_de(&ps) } else { vec![self.op(a), self.op(b)] };
+                let [a, b] = xs.try_into().expect("son dos");
                 self.guardar(Valor::Concat(a, b), ty)
             }
             TK::Campo(..) | TK::Indice(..) | TK::Carga(..) => {
@@ -1366,7 +1388,7 @@ impl<'p> B<'p> {
             {
                 let l = self.lugar(d);
                 let ps = partes(x);
-                let xs = if self.de_otros(&ps, d) { ps.iter().map(|p| self.op(pelada(p))).collect() } else { vec![self.op(x)] };
+                let xs = if self.de_otros(&ps, d) { self.partes_de(&ps) } else { vec![self.op(x)] };
                 self.empuja(d, &l, xs, *pos);
             }
             // `s = s + a + b`, lo mismo.
@@ -1374,7 +1396,7 @@ impl<'p> B<'p> {
                 let l = self.lugar(d);
                 let ps = partes(v);
                 let ps = &ps[1..];
-                let xs = if self.de_otros(ps, d) { ps.iter().map(|p| self.op(pelada(p))).collect() } else { vec![self.une(ps, v.pos)] };
+                let xs = if self.de_otros(ps, d) { self.partes_de(ps) } else { vec![self.une(ps, v.pos)] };
                 self.empuja(d, &l, xs, *pos);
             }
             TStmt::Asigna(d, v, pos) => {
@@ -1431,23 +1453,47 @@ impl<'p> B<'p> {
 
     /// Un texto nuevo con esas partes, que se escriben cuando ya están todas.
     fn une(&mut self, ps: &[&TExpr], pos: Pos) -> Op {
-        let xs = ps.iter().map(|p| self.op(pelada(p))).collect();
+        let xs = self.partes_de(ps);
         self.guardar(Valor::Intr("m.une".into(), xs, pos), TN::Text)
+    }
+
+    /// Lo que vale cada parte, en orden. Se miran al final, todas juntas: si una cambia lo que mira otra de antes, de esa hace falta una
+    /// copia.
+    fn partes_de(&mut self, ps: &[&TExpr]) -> Vec<Op> {
+        let una = |(i, p): (usize, &&TExpr)| {
+            let x = pelada(p);
+            if self.es_suya(x) || !pisan(&ps[i + 1..], x) {
+                return self.op(x);
+            }
+            if self.prog.es_copia(&x.ty) {
+                let o = self.op(x);
+                return self.guardar(Valor::Usa(o), x.ty.clone());
+            }
+            match self.op(p) {
+                Op::Lugar(l) if self.prog.base(&x.ty) == TN::Text => self.guardar(Valor::Copia(l), TN::Text),
+                o => o,
+            }
+        };
+        ps.iter().enumerate().map(una).collect()
+    }
+
+    /// Si lo que da no es parte de otra cosa: un texto escrito, o lo que da una función que no lo presta.
+    fn es_suya(&self, e: &TExpr) -> bool {
+        match &e.k {
+            TK::Str(_) => true,
+            TK::Llamada(n, _) => !self.prog.funciones.iter().any(|f| f.nombre == *n && f.ret_prestado),
+            _ => false,
+        }
     }
 
     /// Si esas partes se pueden añadir a `d` una a una: ninguna mira lo que hay en `d`, que puede cambiar de sitio.
     fn de_otros(&self, ps: &[&TExpr], d: &TExpr) -> bool {
         d.ty == TN::Text
-            && !ps[1..].iter().any(|p| cambia_algo(p))
+            && !pisan(&ps[1..], d)
             && ps.iter().all(|p| {
                 let p = pelada(p);
-                match &p.k {
-                    TK::Str(_) => true,
-                    // Lo que da es suyo, salvo si lo da prestado.
-                    TK::Llamada(n, _) => !self.prog.funciones.iter().any(|f| f.nombre == *n && f.ret_prestado),
-                    // Otra variable no puede ser una vista de `d`: no la dejaría cambiar.
-                    _ => self.prog.es_copia(&p.ty) || raiz(p).is_some_and(|v| raiz(d) != Some(v)),
-                }
+                // Otra variable no puede ser una vista de `d`: no la dejaría cambiar.
+                self.es_suya(p) || self.prog.es_copia(&p.ty) || raiz(p).is_some_and(|v| raiz(d) != Some(v))
             })
     }
 

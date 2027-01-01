@@ -133,11 +133,11 @@ fn el_sitio_se_calcula_una_vez() {
     assert!(f.find("check indice t").unwrap() < f.find("= llama g(").unwrap(), "{m}");
 }
 
-/// `a + b + c` hace un solo texto, con lo que se mira al final. Si una parte entrega otra, se hace de dos en dos. Y a un
-/// texto se le añade parte a parte, salvo si alguna es una vista de él.
+/// `a + b + c` hace un solo texto, con lo que se mira al final. Si una parte entrega otra, esa se
+/// copia antes. Y a un texto se le añade parte a parte, salvo si alguna es una vista de él.
 #[test]
 fn una_suma_de_textos_hace_un_solo_texto() {
     let m = mir("module t\nfn da(t: Text) -> Text { t }\nfn a(t: ref Text, n: U64) -> Text effects { alloc } { \"<\" + t + f\"{n}\" }\nfn b(t: Text) -> Text effects { alloc } { \"<\" + t + da(t) }\nfn c(s: mut Text, t: ref Text, n: U64) effects { alloc } { s += f\"{t}{n}\"; }\nfn d(s: mut Text) effects { alloc } { s += s.trim() + \",\" + s; }\nfn main() {}\n");
-    let hay = |f: &str| ["m.une", "concat", "mostrar", "m.empuja"].map(|x| funcion(&m, f).matches(x).count());
-    assert_eq!([hay("a"), hay("b"), hay("c"), hay("d")], [[1, 0, 0, 0], [0, 2, 0, 0], [0, 0, 0, 2], [1, 0, 0, 1]], "{m}");
+    let hay = |f: &str| ["m.une", "concat", "copia", "m.empuja"].map(|x| funcion(&m, f).matches(x).count());
+    assert_eq!([hay("a"), hay("b"), hay("c"), hay("d")], [[1, 0, 0, 0], [1, 0, 1, 0], [0, 0, 0, 2], [1, 0, 0, 1]], "{m}");
 }

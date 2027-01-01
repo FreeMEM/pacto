@@ -1,0 +1,365 @@
+module oro.textos.pisadas
+
+// Una suma de textos mira todas sus partes al final. Si una cambia o entrega lo que mira otra de antes, sale lo que había antes.
+type P {
+    t: Text,
+    l: List[Text],
+    n: I64,
+}
+
+fn lleva(t: Text) -> Text effects { alloc } { t + "!" }
+
+fn cambia(t: mut Text) -> Text effects { alloc } {
+    t += "-alargado-de-verdad-para-que-se-mueva-de-sitio";
+    "<" + t + ">"
+}
+
+fn sube(n: mut I64) -> I64 {
+    n = (n + 1) % 100;
+    n
+}
+
+fn de['a](p: ref['a] P) -> ref['a] Text { return ref p.t; }
+
+fn todo(p: P) -> Text effects { alloc } {
+    let P { t, l, n: _ } = p;
+    t + l.join("")
+}
+
+fn vacia(l: mut List[Text]) -> Text effects { alloc } {
+    let mut t = "";
+    while let Some(x) = l.pop() { t += x; }
+    t
+}
+
+fn lo(o: Option[Text]) -> Text { o.unwrap_or("-") }
+
+fn f0(u0: ref Text) -> Text effects { alloc } {
+    let o: Option[Text] = Some(u0 + "o");
+    f"{o}{match o { Some(x) => x, None => "" }}"
+}
+
+fn f1(u0: ref Text) -> Text effects { alloc } {
+    let u = u0 + "u";
+    f"{u}{lleva(u)}"
+}
+
+fn f2(u0: ref Text) -> Text effects { alloc } {
+    let u = u0 + "u";
+    let w = u0 + "w";
+    "a" + w + lleva(u) + w + "b"
+}
+
+fn f3(u0: ref Text) -> Text effects { alloc } {
+    let mut u = u0 + "u";
+    let w = u0 + "w";
+    let n: I64 = 5;
+    "a" + w + cambia(mut u) + w + n.to_text()
+}
+
+fn f4(u0: ref Text) -> Text effects { alloc } {
+    let mut u = u0 + "u";
+    let w = u0 + "w";
+    let n: I64 = 5;
+    "a" + w + cambia(mut u) + u + n.to_text()
+}
+
+fn f5(u0: ref Text) -> Text effects { alloc } {
+    let mut u = u0 + "u";
+    let n: I64 = 5;
+    "a" + u + cambia(mut u) + u + n.to_text()
+}
+
+fn f6(u0: ref Text) -> Text effects { alloc } {
+    let mut n: I64 = 5;
+    f"{n}{sube(mut n)}{n}"
+}
+
+fn f7(u0: ref Text) -> Text effects { alloc } {
+    let mut p = P { t: u0 + "t", l: [u0 + "l", u0 + "m"], n: 4 };
+    let n: I64 = 5;
+    f"{n}{sube(mut p.n)}{n}{p.n}"
+}
+
+fn f8(u0: ref Text) -> Text effects { alloc } {
+    let w = u0 + "w";
+    let p = P { t: u0 + "t", l: [u0 + "l", u0 + "m"], n: 4 };
+    f"a{w}{lleva(p.t)}{w}b"
+}
+
+fn f9(u0: ref Text) -> Text effects { alloc } {
+    let w = u0 + "w";
+    let mut p = P { t: u0 + "t", l: [u0 + "l", u0 + "m"], n: 4 };
+    f"{p.l[0]}{vacia(mut p.l)}{w}"
+}
+
+fn f10(u0: ref Text) -> Text effects { alloc } {
+    let w = u0 + "w";
+    let mut p = P { t: u0 + "t", l: [u0 + "l", u0 + "m"], n: 4 };
+    f"{p.l.len()}{vacia(mut p.l)}{w}"
+}
+
+fn f11(u0: ref Text) -> Text effects { alloc } {
+    let w = u0 + "w";
+    let mut p = P { t: u0 + "t", l: [u0 + "l", u0 + "m"], n: 4 };
+    f"{de(ref p)}{cambia(mut p.t)}{w}"
+}
+
+fn f12(u0: ref Text) -> Text effects { alloc } {
+    let w = u0 + "w";
+    let mut p = P { t: u0 + "t", l: [u0 + "l", u0 + "m"], n: 4 };
+    f"{p.t.trim()}{cambia(mut p.t)}{w}"
+}
+
+fn f13(u0: ref Text) -> Text effects { alloc } {
+    let w = u0 + "w";
+    let p = P { t: u0 + "t", l: [u0 + "l", u0 + "m"], n: 4 };
+    f"{w}{[x.to_upper() for x in p.l].join("-")}{w}"
+}
+
+fn f14(u0: ref Text) -> Text effects { alloc } {
+    let u = u0 + "u";
+    let w = u0 + "w";
+    let n: I64 = 5;
+    f"{w}{(if n > 2 { let z = u + "."; z + z } else { "" })}{w}"
+}
+
+fn f15(u0: ref Text) -> Text effects { alloc } {
+    let mut w = u0 + "w";
+    let mut n: I64 = 5;
+    f"{w}{({ n += 1; w += "q"; w + "." })}{n}"
+}
+
+fn f16(u0: ref Text) -> Text effects { alloc } {
+    let u = u0 + "u";
+    let mut w = u0 + "w";
+    let mut n: I64 = 5;
+    f"{u}{({ n += 1; w += "q"; w + "." })}{n}"
+}
+
+fn f17(u0: ref Text) -> Text effects { alloc } {
+    let u = u0 + "u";
+    let w = u0 + "w";
+    let p = P { t: u0 + "t", l: [u0 + "l", u0 + "m"], n: 4 };
+    let o: Option[Text] = Some(u0 + "o");
+    f"{w}{todo(p)}{u}{lo(o)}{lleva(u)}"
+}
+
+fn f18(u0: ref Text) -> Text effects { alloc } {
+    let u = u0 + "u";
+    let w = u0 + "w";
+    let p = P { t: u0 + "t", l: [u0 + "l", u0 + "m"], n: 4 };
+    let o: Option[Text] = Some(u0 + "o");
+    f"{w}{lo(o)}{u}{todo(p)}{w}"
+}
+
+fn f19(u0: ref Text) -> Text effects { alloc } {
+    let u = u0 + "u";
+    let mut w = u0 + "w";
+    let p = P { t: u0 + "t", l: [u0 + "l", u0 + "m"], n: 4 };
+    w = w + u + lleva(p.t) + ".";
+    w
+}
+
+fn f20(u0: ref Text) -> Text effects { alloc } {
+    let u = u0 + "u";
+    let mut w = u0 + "w";
+    let p = P { t: u0 + "t", l: [u0 + "l", u0 + "m"], n: 4 };
+    w += u + lleva(p.t) + ".";
+    w
+}
+
+fn f21(u0: ref Text) -> Text effects { alloc } {
+    let u = u0 + "u";
+    let mut w = u0 + "w";
+    w = w + u + cambia(mut w) + ".";
+    w
+}
+
+fn f22(u0: ref Text) -> Text effects { alloc } {
+    let u = u0 + "u";
+    let mut w = u0 + "w";
+    let mut p = P { t: u0 + "t", l: [u0 + "l", u0 + "m"], n: 4 };
+    w += p.l.pop().unwrap_or("") + p.l.pop().unwrap_or("") + u;
+    w
+}
+
+fn f23(u0: ref Text) -> Text effects { alloc } {
+    let u = u0 + "u";
+    let w = u0 + "w";
+    let mut p = P { t: u0 + "t", l: [u0 + "l", u0 + "m"], n: 4 };
+    f"{w}{p.l.pop().unwrap_or("")}{p.l.len()}{p.l.pop().unwrap_or("")}{u}"
+}
+
+fn f24(u0: ref Text) -> Text effects { alloc } {
+    let u = u0 + "u";
+    let w = u0 + "w";
+    let mut p = P { t: u0 + "t", l: [u0 + "l", u0 + "m"], n: 4 };
+    f"{w}{p.l.pop()}{u}"
+}
+
+fn f25(u0: ref Text) -> Text effects { alloc } {
+    let p = P { t: u0 + "t", l: [u0 + "l", u0 + "m"], n: 4 };
+    let i = p.l.len() - 1;
+    f"{p.l[i]}{lleva(p.t)}"
+}
+
+fn f26(u0: ref Text) -> Text effects { alloc } {
+    let u = u0 + "u";
+    let w = u0 + "w";
+    let mut p = P { t: u0 + "t", l: [u0 + "l", u0 + "m"], n: 4 };
+    let o: Option[Text] = Some(u0 + "o");
+    f"{u}{(match o { Some(x) => x, None => "" })}{w}{(if let Some(y) = p.l.pop() { y } else { "" })}"
+}
+
+fn f27(u0: ref Text) -> Text effects { alloc } {
+    let mut u = u0 + "u";
+    let w = u0 + "w";
+    let mut n: I64 = 5;
+    f"{w}{({ while n > 0 { n -= 1; u += "k"; } u })}{w}"
+}
+
+fn f28(u0: ref Text) -> Text effects { alloc } {
+    let mut u = u0 + "u";
+    let w = u0 + "w";
+    let mut n: I64 = 5;
+    f"{u}{({ while n > 0 { n -= 1; u += "k"; } u })}{w}"
+}
+
+fn f29(u0: ref Text) -> Text effects { alloc } {
+    let w = u0 + "w";
+    let mut p = P { t: u0 + "t", l: [u0 + "l", u0 + "m"], n: 4 };
+    f"{p.t}{({ for mut x in p.l { x += "z"; } p.l.join("") })}{w}"
+}
+
+fn f30(u0: ref Text) -> Text effects { alloc } {
+    let w = u0 + "w";
+    let mut p = P { t: u0 + "t", l: [u0 + "l", u0 + "m"], n: 4 };
+    f"{p.l[0]}{({ for mut x in p.l { x += "zzzzzzzzzzzzzzzzzzzzzzzzzzzzzz"; } "" })}{w}"
+}
+
+fn f31(u0: ref Text) -> Text effects { alloc } {
+    let w = u0 + "w";
+    let o: Option[Text] = Some(u0 + "o");
+    f"{o}{match o { Some(x) => lleva(x), None => "" }}{w}"
+}
+
+fn f32(u0: ref Text) -> Text effects { alloc } {
+    let w = u0 + "w";
+    let o: Option[Text] = Some(u0 + "o");
+    f"{w}{match o { Some(x) => lleva(x), None => "" }}{w}"
+}
+
+fn f33(u0: ref Text) -> Text effects { alloc } {
+    let mut u = u0 + "u";
+    let w = u0 + "w";
+    f"{u}{({ let v = mut u; v += "se-alarga-tanto-que-cambia-de-sitio"; "" })}{w}"
+}
+
+fn f34(u0: ref Text) -> Text effects { alloc } {
+    let mut u = u0 + "u";
+    let w = u0 + "w";
+    f"{w}{({ let v = mut u; v += "se-alarga-tanto-que-cambia-de-sitio"; "" })}{w}"
+}
+
+fn f35(u0: ref Text) -> Text effects { alloc } {
+    let w = u0 + "w";
+    let mut p = P { t: u0 + "t", l: [u0 + "l", u0 + "m"], n: 4 };
+    f"{p.l[0]}{({ let v = mut p.l[0]; v += "se-alarga-tanto-que-cambia-de-sitio"; "" })}{w}"
+}
+
+fn f36(u0: ref Text) -> Text effects { alloc } {
+    let w = u0 + "w";
+    let mut o: Option[Text] = Some(u0 + "o");
+    f"{o}{({ if let Some(x) = mut o { x += "se-alarga-tanto-que-cambia-de-sitio"; } "" })}{w}"
+}
+
+fn f37(u0: ref Text) -> Text effects { alloc } {
+    let w = u0 + "w";
+    let p = P { t: u0 + "t", l: [u0 + "l", u0 + "m"], n: 4 };
+    f"{p.t}{({ let P { t, l, n: _ } = p; lleva(t) + l.join("") })}{w}"
+}
+
+fn f38(u0: ref Text) -> Text effects { alloc } {
+    let w = u0 + "w";
+    let p = P { t: u0 + "t", l: [u0 + "l", u0 + "m"], n: 4 };
+    f"{w}{({ let P { t, l, n: _ } = p; lleva(t) + l.join("") })}{w}"
+}
+
+fn f39(u0: ref Text) -> Text effects { alloc } {
+    let w = u0 + "w";
+    let mut n: I64 = 5;
+    f"{n}{({ let mut s: I64 = 0; for i in 0..3 { s += i; n -= 1; } s })}{w}"
+}
+
+fn f41(u0: ref Text) -> Text effects { alloc } {
+    let w = u0 + "w";
+    let mut p = P { t: u0 + "t", l: [u0 + "l", u0 + "m"], n: 4 };
+    f"{p.n}{p.n}{({ p.n = 7; "" })}{w}"
+}
+
+fn f42(u0: ref Text) -> Text effects { alloc } {
+    let u = u0 + "u";
+    let w = u0 + "w";
+    let mut p = P { t: u0 + "t", l: [u0 + "l", u0 + "m"], n: 4 };
+    f"{p.t}{({ p.t = "otro" + u; "" })}{w}"
+}
+
+fn f43(u0: ref Text) -> Text effects { alloc } {
+    let w = u0 + "w";
+    let mut p = P { t: u0 + "t", l: [u0 + "l", u0 + "m"], n: 4 };
+    f"{p.t}{({ p = P { t: "y", l: [], n: 1 }; "" })}{w}"
+}
+
+fn f44(u0: ref Text) -> Text effects { alloc } {
+    let w = u0 + "w";
+    let mut p = P { t: u0 + "t", l: [u0 + "l", u0 + "m"], n: 4 };
+    f"{p.t}{p.l[1]}{({ p.l = []; "" })}{w}"
+}
+
+fn main(c: ref Key[Console]) effects { console.print, alloc } {
+    c.print(f0(ref "x"));
+    c.print(f1(ref "x"));
+    c.print(f2(ref "x"));
+    c.print(f3(ref "x"));
+    c.print(f4(ref "x"));
+    c.print(f5(ref "x"));
+    c.print(f6(ref "x"));
+    c.print(f7(ref "x"));
+    c.print(f8(ref "x"));
+    c.print(f9(ref "x"));
+    c.print(f10(ref "x"));
+    c.print(f11(ref "x"));
+    c.print(f12(ref "x"));
+    c.print(f13(ref "x"));
+    c.print(f14(ref "x"));
+    c.print(f15(ref "x"));
+    c.print(f16(ref "x"));
+    c.print(f17(ref "x"));
+    c.print(f18(ref "x"));
+    c.print(f19(ref "x"));
+    c.print(f20(ref "x"));
+    c.print(f21(ref "x"));
+    c.print(f22(ref "x"));
+    c.print(f23(ref "x"));
+    c.print(f24(ref "x"));
+    c.print(f25(ref "x"));
+    c.print(f26(ref "x"));
+    c.print(f27(ref "x"));
+    c.print(f28(ref "x"));
+    c.print(f29(ref "x"));
+    c.print(f30(ref "x"));
+    c.print(f31(ref "x"));
+    c.print(f32(ref "x"));
+    c.print(f33(ref "x"));
+    c.print(f34(ref "x"));
+    c.print(f35(ref "x"));
+    c.print(f36(ref "x"));
+    c.print(f37(ref "x"));
+    c.print(f38(ref "x"));
+    c.print(f39(ref "x"));
+    c.print(f41(ref "x"));
+    c.print(f42(ref "x"));
+    c.print(f43(ref "x"));
+    c.print(f44(ref "x"));
+}

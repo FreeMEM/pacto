@@ -925,8 +925,7 @@ fn con_mas(f: ref Fuente, n: U32) -> Option[Cambio] effects { alloc } {
     if palabra(ref f, igual) != "=" or s.son.len() < 3 or not de_textos(ref f, ref s) { return None; }
     if not sin_llamadas(ref f, lugar) or not iguales(ref f, lugar, s.son[0]) { return None; }
     let fin = acaba_en(ref f, s.signos[0]);
-    // Si algo cambia a mitad, el compilador junta los textos de dos en dos, y así pediría memoria una vez más.
-    if any(palabra(ref f, k) == "mut" for k in s.signos[0]..fin) { return None; }
+    if se_pisa(ref f, n, s.signos[0], fin) { return None; }
     let mut que = "";
     let mut va = f.l.fichas[s.signos[0] + 1].desde;
     for c in en_tiras(ref f, ref s, 1) {
