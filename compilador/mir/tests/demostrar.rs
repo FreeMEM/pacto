@@ -68,6 +68,13 @@ fn un_for_mut_no_comprueba_que_el_elemento_este() {
     assert!(!funcion(&m, "f").contains("check"), "{m}");
 }
 
+/// El sitio de un `let v = mut lugar` se mira una vez, al darle nombre.
+#[test]
+fn un_sitio_con_nombre_se_comprueba_una_vez() {
+    let (m, _) = tras("module t\ntype P { n: U8, l: List[U8] }\nfn g(p: mut P) { p.n = 2; }\nfn f(l: mut List[P], i: U64) {\n    let x = mut l[i];\n    x.n = 1;\n    g(mut x);\n    for j in 0..x.l.len() { x.l[j] = x.n; }\n    x.n = 3;\n}\nfn main() {}\n");
+    assert_eq!(funcion(&m, "f").matches("check indice l ").count(), 1, "{m}");
+}
+
 /// El índice de `for i, x in l` cabe en `l`, y no en otra.
 #[test]
 fn el_indice_de_un_for_cabe_en_su_lista() {

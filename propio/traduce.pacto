@@ -809,6 +809,20 @@ fn sentencia(r: mut Traductor, n: U32) effects { alloc } {
             let suyo = declara(mut r, x);
             pon(mut r, Haz.Guarda, suyo, 0, 0);
         },
+        // La variable lleva la dirección del sitio, como un parámetro `mut`.
+        Forma.Alias => {
+            let de = hijo(ref r.t.c, n, 2);
+            match lugar(
+                mut r,
+                de,
+            ) {
+                Some(l) => pon(mut r, Haz.Direccion, l.hueco, l.camino, ficha(ref r.t.c, de)),
+                None => expresion(mut r, de),
+            }
+            let x = base.nombre_de(mut r.t.c, hijo(ref r.t.c, n, 0));
+            let suyo = declara(mut r, x);
+            pon(mut r, Haz.Guarda, suyo, 0, 0);
+        },
         Forma.Abre => {
             expresion(mut r, hijo(ref r.t.c, n, 2));
             let campos = hijo(ref r.t.c, n, 1);

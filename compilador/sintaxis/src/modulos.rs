@@ -402,6 +402,11 @@ impl Resolver<'_> {
                     let (n, p) = (nombre.clone(), *pos);
                     self.declarar(&n, p);
                 }
+                Stmt::Alias { nombre, lugar, pos } => {
+                    self.expr(lugar);
+                    let (n, p) = (nombre.clone(), *pos);
+                    self.declarar(&n, p);
+                }
                 Stmt::Abre { tipo, campos, valor, pos } => {
                     self.nombre_tipo(tipo, *pos);
                     self.expr(valor);

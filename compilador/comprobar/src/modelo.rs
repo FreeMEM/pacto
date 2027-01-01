@@ -52,29 +52,60 @@ enum Nodo<'a> {
 
 /// Recorre en preorden, con los hijos en el orden de los campos de cada nodo en el prototipo.
 fn walk<'a>(b: &'a Bloque, out: &mut Vec<Nodo<'a>>) {
-    for s in &b.stmts {
-        match s {
-            Stmt::Let { nombre, valor, pos, .. } => {
-                out.push(Nodo::Let(nombre, valor, pos.linea));
-                walk_e(valor, out);
-            }
-            Stmt::Abre { valor, .. } => walk_e(valor, out),
-            Stmt::Assign { destino, valor, .. } => {
-                walk_e(destino, out);
-                walk_e(valor, out);
-            }
-            Stmt::Return { valor, .. } => {
-                if let Some(v) = valor {
-                    walk_e(v, out);
-                }
-            }
-            Stmt::Sale { .. } => {}
-            Stmt::Expr { expr, .. } => walk_e(expr, out),
-        }
-    }
+    b.stmts.iter().for_each(|s| walk_s(s, out));
     if let Some(c) = &b.cola {
         walk_e(c, out);
     }
+}
+
+fn walk_s<'a>(s: &'a Stmt, out: &mut Vec<Nodo<'a>>) {
+    match s {
+        Stmt::Let { nombre, valor, pos, .. } => {
+            out.push(Nodo::Let(nombre, valor, pos.linea));
+            walk_e(valor, out);
+        }
+        Stmt::Abre { valor, .. } | Stmt::Alias { lugar: valor, .. } => walk_e(valor, out),
+        Stmt::Assign { destino, valor, .. } => {
+            walk_e(destino, out);
+            walk_e(valor, out);
+        }
+        Stmt::Return { valor, .. } => {
+            if let Some(v) = valor {
+                walk_e(v, out);
+            }
+        }
+        Stmt::Sale { .. } => {}
+        Stmt::Expr { expr, .. } => walk_e(expr, out),
+    }
+}
+
+/// Si lo que queda de un bloque nombra la variable `n`, antes de que otra se quede con su nombre.
+pub(crate) fn nombra(quedan: &[Stmt], cola: Option<&Expr>, n: &str) -> bool {
+    let suya = |v: Vec<Nodo>| {
+        v.iter().any(|x| match x {
+            Nodo::Expr(e) => match &e.k {
+                ExprK::Var(m) => m == n,
+                ExprK::For { par: Some(con), .. } => con.iter().any(|(m, _)| m == n),
+                _ => false,
+            },
+            Nodo::Let(..) => false,
+        })
+    };
+    for s in quedan {
+        let mut v = vec![];
+        walk_s(s, &mut v);
+        if suya(v) {
+            return true;
+        }
+        if matches!(s, Stmt::Let { nombre, .. } | Stmt::Alias { nombre, .. } if nombre == n) {
+            return false;
+        }
+    }
+    cola.is_some_and(|c| {
+        let mut v = vec![];
+        walk_e(c, &mut v);
+        suya(v)
+    })
 }
 
 fn walk_e<'a>(e: &'a Expr, out: &mut Vec<Nodo<'a>>) {

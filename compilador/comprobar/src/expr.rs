@@ -330,7 +330,7 @@ impl<'a> Comprobador<'a> {
                     self.err_con("E0707", "tipos_incompatibles", "'for mut' cambia los elementos de una lista, y esto es un rango a..b", inicio.pos,
                                  vec![Arreglo::nuevo("sin_mut", format!("quita el mut: for {var} in a..b"))]);
                 } else if *cambia && st.is_some() {
-                    self.se_recorre_con_mut(inicio);
+                    self.se_presta_con_mut(inicio, "for mut");
                 }
                 let suelta = Self::root_var(inicio).is_none() && self.vista_de(inicio).is_none();
                 let recorridas = if fin.is_some() || *cambia {
@@ -357,7 +357,7 @@ impl<'a> Comprobador<'a> {
                 }
                 let prestadas = self.ctx().prestadas.len();
                 if *cambia {
-                    self.presta_al_bucle(inicio, var);
+                    self.presta_a(inicio, var, 0);
                 }
                 self.push();
                 if let Some(c) = cual {

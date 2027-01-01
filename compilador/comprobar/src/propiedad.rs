@@ -156,45 +156,54 @@ impl<'a> Comprobador<'a> {
         }
     }
 
-    /// E0505: lo que recorre un `for mut` solo se toca por su variable, ni para leerlo. Otro campo del mismo registro, sí.
+    /// E0505: lo que recorre un `for mut`, o el lugar de un `let v = mut lugar`, solo se toca por su variable, ni para
+    /// leerlo. Otro campo del mismo registro, sí.
     pub(crate) fn toca_prestada(&mut self, e: &Expr) -> bool {
         if self.ctx().prestadas.is_empty() {
             return false;
         }
         let Some(v) = Self::root_var(e).and_then(|n| self.lookup(n)) else { return false };
         let suyos = Self::pasos(e);
-        let Some(por) = self.ctx().prestadas.iter().find(|p| p.uid == v.uid && !Self::van_aparte(p.pasos.iter().map(|x| x.as_deref()), &suyos)).map(|p| p.por.clone()) else {
+        let Some((por, bucle)) = self.ctx().prestadas.iter().find(|p| p.uid == v.uid && !Self::van_aparte(p.pasos.iter().map(|x| x.as_deref()), &suyos)).map(|p| (p.por.clone(), p.suya == 0)) else {
             return false;
         };
         let pos = Self::root_pos(e);
         if !self.errores.iter().any(|d| d.codigo == "E0505" && d.pos == pos) {
-            self.err_con("E0505", "prestamo_solapado",
-                         format!("lo que recorre este 'for mut' solo se toca por '{por}' hasta que acabe, y aquí se llega por '{}'", v.name), pos,
-                         vec![Arreglo::nuevo("guardar_antes", format!("usa '{por}', o guarda antes del bucle lo que haga falta de '{}'", v.name))]);
+            let (m, a) = if bucle {
+                (format!("lo que recorre este 'for mut' solo se toca por '{por}' hasta que acabe, y aquí se llega por '{}'", v.name),
+                 Arreglo::nuevo("guardar_antes", format!("usa '{por}', o guarda antes del bucle lo que haga falta de '{}'", v.name)))
+            } else {
+                (format!("esto es de '{por}' hasta la última vez que se usa: antes solo se toca por '{por}', y aquí se llega por '{}'", v.name),
+                 Arreglo::nuevo("usar_la_variable", format!("usa '{por}', o haz esto cuando '{por}' ya no haga falta")))
+            };
+            self.err_con("E0505", "prestamo_solapado", m, pos, vec![a]);
         }
         true
     }
 
-    /// Lo que va a recorrer un `for mut`: un lugar que se puede cambiar, sin condiciones y que nadie más mira.
-    pub(crate) fn se_recorre_con_mut(&mut self, e: &Expr) {
+    /// Lo que va a recorrer un `for mut`, o el lugar de un `let v = mut lugar`: algo que se puede cambiar, sin condiciones y
+    /// que nadie más mira. `como`: cómo se escribe.
+    pub(crate) fn se_presta_con_mut(&mut self, e: &Expr, como: &str) {
+        let de_bucle = como == "for mut";
         let Some(v) = Self::root_var(e).and_then(|n| self.lookup(n)) else {
-            self.err_con("E0403", "modo_de_paso", "'for mut' recorre una variable o una parte de ella", e.pos,
+            self.err_con("E0403", "modo_de_paso", format!("'{como}' lleva una variable o una parte de ella"), e.pos,
                          vec![Arreglo::nuevo("guardar_en_variable", "guárdalo antes en una variable: let mut l = …;")]);
             return;
         };
         if !v.mutable {
-            self.err_con("E0402", "prestamo_mut", format!("'{}' no es mutable: no se recorre con 'for mut'", v.name), e.pos,
+            self.err_con("E0402", "prestamo_mut", format!("'{}' no es mutable: no vale con '{como}'", v.name), e.pos,
                          vec![Arreglo::nuevo("declarar_mut", format!("declara 'let mut {}'", v.name))]);
         }
         self.check_not_iterated(&v, e, e.pos);
-        // La condición de la lista, o la de lo que la lleva, se miraría a medio cambiar.
+        // La condición de eso, o la de lo que lo lleva, se miraría a medio cambiar.
+        // En un `let v = mut lugar`, la del lugar mismo se mira en cada cambio, como la de un parámetro.
         let mut x = e;
         loop {
             let t = self.sitio(x, true);
-            if self.base_of(&t) != t {
+            if (de_bucle || !std::ptr::eq(x, e)) && self.base_of(&t) != t {
                 self.err_con("E0707", "tipos_incompatibles",
-                             format!("'for mut' no entra en lo que tiene una condición, y '{}' es {}", pacto_sintaxis::formato::fmt_expr(x), rep(&t)), e.pos,
-                             vec![Arreglo::nuevo("por_indice", "recorre los índices: for i in 0..lista.len()")]);
+                             format!("'{como}' no entra en lo que tiene una condición, y '{}' es {}", pacto_sintaxis::formato::fmt_expr(x), rep(&t)), e.pos,
+                             vec![Arreglo::nuevo("sitio_entero", "escribe el sitio entero cada vez: así se mira en cada cambio")]);
                 return;
             }
             match &x.k {
@@ -204,10 +213,30 @@ impl<'a> Comprobador<'a> {
         }
     }
 
-    pub(crate) fn presta_al_bucle(&mut self, e: &Expr, por: &str) {
+    pub(crate) fn presta_a(&mut self, e: &Expr, por: &str, suya: u64) {
         if let Some(v) = Self::root_var(e).and_then(|n| self.lookup(n)) {
             let pasos = Self::pasos(e).into_iter().map(|p| p.map(str::to_string)).collect();
-            self.ctx().prestadas.push(crate::Prestada { uid: v.uid, pasos, por: por.into() });
+            let hondo = self.ctx().scopes.len();
+            self.ctx().prestadas.push(crate::Prestada { uid: v.uid, pasos, por: por.into(), suya, hondo });
+        }
+    }
+
+    /// Detrás de cada sentencia: el lugar de un `let v = mut lugar` queda libre cuando lo que falta de su bloque ya no nombra
+    /// `v`, y nada que se vea cuelga de ella.
+    pub(crate) fn suelta_prestadas(&mut self, quedan: &[Stmt], cola: Option<&Expr>) {
+        let hondo = self.ctx().scopes.len();
+        let mut k = self.ctx().prestadas.len();
+        while k > 0 {
+            k -= 1;
+            let c = self.ctx();
+            let p = &c.prestadas[k];
+            if p.suya == 0 || p.hondo != hondo {
+                return;
+            }
+            let cuelga = c.prestadas.iter().any(|q| q.uid == p.suya) || c.scopes.iter().flat_map(|s| s.values()).any(|w| w.vista && w.origenes.contains(&p.suya));
+            if !cuelga && !crate::modelo::nombra(quedan, cola, &p.por) {
+                c.prestadas.remove(k);
+            }
         }
     }
 
@@ -273,10 +302,11 @@ impl<'a> Comprobador<'a> {
     pub(crate) fn bloque_prestado(&mut self, b: &Bloque) -> (T, bool) {
         self.push();
         let mut div = false;
-        for s in &b.stmts {
+        for (k, s) in b.stmts.iter().enumerate() {
             if self.stmt(s) {
                 div = true;
             }
+            self.suelta_prestadas(&b.stmts[k + 1..], b.cola.as_deref());
         }
         let t = b.cola.as_ref().and_then(|c| self.devolver_prestado(c));
         div |= b.cola.as_ref().is_some_and(|c| c.sale());

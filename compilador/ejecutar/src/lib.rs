@@ -548,6 +548,10 @@ impl<'p> Interprete<'p> {
                 }
                 env.last_mut().unwrap().vars.insert(nombre.clone(), Lugar::Celda(celda(v)));
             }
+            Stmt::Alias { nombre, lugar, .. } => {
+                let l = self.place(lugar, env)?;
+                env.last_mut().unwrap().vars.insert(nombre.clone(), l);
+            }
             Stmt::Abre { campos, valor, .. } => {
                 let v = self.eval(valor, env)?;
                 for c in campos {

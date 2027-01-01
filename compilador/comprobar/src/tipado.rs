@@ -143,7 +143,8 @@ pub enum Uso {
     Lee,
     Mueve,
     Copia,
-    /// El índice de un `for mut` en lo que recorre: no se sale nunca, porque dentro del bucle esa lista no cambia de largo.
+    /// El índice de un `for mut` en lo que recorre, o el de un `let v = mut l[i]`: no se sale nunca, porque esa lista no cambia
+    /// de largo mientras se vea la variable.
     Cabe,
 }
 
@@ -736,7 +737,7 @@ struct Tipador<'p> {
     errores: Vec<Diag>,
     locales: Vec<Local>,
     ambitos: Vec<HashMap<String, usize>>,
-    /// La variable de un `for mut` es otro nombre de un lugar: el elemento por el que va.
+    /// La variable de un `for mut` o de un `let v = mut lugar` es otro nombre de un lugar.
     otros: HashMap<usize, TExpr>,
     ret: TN,
     ret_prestado: bool,
@@ -880,6 +881,7 @@ fn muta(e: &Expr, n: &str) -> bool {
     let en_bloque = |b: &Bloque| {
         b.stmts.iter().any(|s| match s {
             Stmt::Let { valor, .. } | Stmt::Abre { valor, .. } => muta(valor, n),
+            Stmt::Alias { lugar, .. } => raiz(lugar) == Some(n) || muta(lugar, n),
             Stmt::Assign { destino, valor, .. } => raiz(destino) == Some(n) || muta(destino, n) || muta(valor, n),
             Stmt::Return { valor, .. } => valor.as_ref().is_some_and(|v| muta(v, n)),
             Stmt::Sale { .. } => false,
@@ -1757,7 +1759,7 @@ impl<'p> Tipador<'p> {
         let en = lista.pos;
         self.ambitos.push(HashMap::new());
         let mut antes = vec![];
-        self.aparta_indices(&mut l, &mut antes);
+        self.aparta_indices(&mut l, &mut antes, false);
         let i = self.declarar(cual, TN::Int(U64), false, Clase::Propia, pos);
         let x = self.declarar(var, el.clone(), true, Clase::Mut, pos);
         let va = self.mk(TK::Local(i, Uso::Cabe), TN::Int(U64), en);
@@ -1774,14 +1776,45 @@ impl<'p> Tipador<'p> {
         self.mk(TK::Bloque(TBloque { stmts: antes, cola: Some(caja(da)), ty: TN::Unit }), TN::Unit, pos)
     }
 
-    /// Los índices de un lugar que podrían cambiar o que hacen algo, a una variable cada uno.
-    fn aparta_indices(&mut self, l: &mut TExpr, antes: &mut Vec<TStmt>) {
+    /// `let v = mut lugar;`: `v` es otro nombre de ese lugar. Se mira una vez que existe, y desde ahí no se comprueba más: nadie
+    /// puede quitarlo mientras `v` se vea.
+    fn alias(&mut self, nombre: &str, lugar: &Expr, pos: Pos, stmts: &mut Vec<TStmt>) {
+        let mut l = self.expr(lugar, None, false, false);
+        self.aparta_indices(&mut l, stmts, true);
+        if tiene_indice(&l) {
+            stmts.push(TStmt::Expr(l.clone()));
+        }
+        Self::cabe(&mut l);
+        let v = self.declarar(nombre, l.ty.clone(), true, Clase::Mut, pos);
+        self.otros.insert(v, l);
+    }
+
+    /// Los índices de ese lugar ya no se comprueban.
+    fn cabe(l: &mut TExpr) {
         match &mut l.k {
-            TK::Campo(b, _) => self.aparta_indices(b, antes),
+            TK::Campo(b, _) => Self::cabe(b),
             TK::Indice(b, i) => {
-                self.aparta_indices(b, antes);
-                if matches!(&i.k, TK::Int(_)) || matches!(&i.k, TK::Local(k, _) if !self.locales[*k].mutable) {
+                Self::cabe(b);
+                if let TK::Local(_, uso) = &mut i.k {
+                    *uso = Uso::Cabe;
+                }
+            }
+            _ => {}
+        }
+    }
+
+    /// Los índices de un lugar que podrían cambiar o que hacen algo, a una variable cada uno; si `todos`, también los números.
+    fn aparta_indices(&mut self, l: &mut TExpr, antes: &mut Vec<TStmt>, todos: bool) {
+        match &mut l.k {
+            TK::Campo(b, _) => self.aparta_indices(b, antes, todos),
+            TK::Indice(b, i) => {
+                self.aparta_indices(b, antes, todos);
+                if (!todos && matches!(&i.k, TK::Int(_))) || matches!(&i.k, TK::Local(k, _) if !self.locales[*k].mutable) {
                     return;
+                }
+                // Lo de fuera tiene que estar antes de calcular nada más.
+                if tiene_indice(b) && !matches!(&i.k, TK::Int(_) | TK::Local(..)) {
+                    antes.push(TStmt::Expr((**b).clone()));
                 }
                 let k = self.declarar("", i.ty.clone(), false, Clase::Propia, i.pos);
                 let suyo = self.mk(TK::Local(k, Uso::Lee), i.ty.clone(), i.pos);
@@ -1971,6 +2004,11 @@ impl<'p> Tipador<'p> {
         let mut stmts = Vec::new();
         let mut diverge = false;
         for s in &b.stmts {
+            if let Stmt::Alias { nombre, lugar, pos } = s {
+                self.alias(nombre, lugar, *pos, &mut stmts);
+                diverge = false;
+                continue;
+            }
             let t = self.stmt(s);
             diverge = match &t {
                 TStmt::Devuelve(..) | TStmt::Sale(_) => true,
@@ -1991,6 +2029,7 @@ impl<'p> Tipador<'p> {
 
     fn stmt(&mut self, s: &Stmt) -> TStmt {
         match s {
+            Stmt::Alias { .. } => unreachable!("lo hace `bloque`"),
             Stmt::Let { nombre, mutable, ann, valor, pos } => {
                 let at = ann.as_ref().map(|a| self.tn(a));
                 let v = self.expr(valor, at.as_ref(), true, false);

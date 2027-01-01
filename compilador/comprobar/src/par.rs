@@ -101,6 +101,11 @@ impl Reglas<'_> {
                     self.expr(valor);
                     self.declarar(nombre);
                 }
+                Stmt::Alias { nombre, lugar, .. } => {
+                    self.cambia(lugar, lugar.pos);
+                    self.lugar(lugar);
+                    self.declarar(nombre);
+                }
                 Stmt::Abre { campos, valor, .. } => {
                     self.expr(valor);
                     for n in campos.iter().filter_map(|c| c.var.as_ref()) {

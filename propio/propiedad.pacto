@@ -41,6 +41,12 @@ pub fn abre(c: mut Comprobador) effects { alloc } { c.d.bloques.push(c.d.vivas.l
 pub fn cierra(c: mut Comprobador) {
     let desde = c.d.bloques.pop().unwrap_or(0);
     while c.d.vivas.len() > desde { let _fuera = c.d.vivas.pop(); }
+    let quedan = c.d.bloques.len();
+    let mut k = c.d.prestadas.len();
+    while k > 0 and c.d.prestadas[k - 1].hondo > quedan {
+        let _fuera = c.d.prestadas.pop();
+        k -= 1;
+    }
 }
 
 /// Dónde empiezan, en las que se ven, las del último bloque.
@@ -272,6 +278,16 @@ pub fn toca_prestada(c: mut Comprobador, n: U32) -> Bool effects { alloc } {
         if not ya_dicho(ref c, f) {
             let como = suyo(ref c, v);
             let por = texto(ref c, p.por);
+            if p.suya != 0 {
+                mal_con(
+                    mut c,
+                    "E0505",
+                    f"esto es de '{por}' hasta la última vez que se usa: antes solo se toca por '{por}', y aquí se llega por '{como}'",
+                    f,
+                    arregla("usar_la_variable", f"usa '{por}', o haz esto cuando '{por}' ya no haga falta"),
+                );
+                return true;
+            }
             mal_con(
                 mut c,
                 "E0505",
@@ -285,12 +301,65 @@ pub fn toca_prestada(c: mut Comprobador, n: U32) -> Bool effects { alloc } {
     false
 }
 
-/// Lo que recorre un `for mut` con la variable `por` queda prestado hasta que acabe.
-pub fn presta_al_bucle(c: mut Comprobador, n: U32, por: U32) effects { alloc } {
+/// Lo que recorre un `for mut` con la variable `por`, o el lugar de un `let por = mut lugar`, queda prestado.
+pub fn presta_a(c: mut Comprobador, n: U32, por: U32, suya: U32) effects { alloc } {
+    let hondo = c.d.bloques.len();
     match la_de(mut c, n) {
-        Some(v) => c.d.prestadas.push(Prestada { var: v, lugar: n, por: por }),
+        Some(v) => c.d.prestadas.push(Prestada { var: v, lugar: n, por: por, suya: suya, hondo: hondo }),
         None => {},
     }
+}
+
+/// Detrás de la sentencia `k` del bloque `n`: el lugar de un `let v = mut lugar` queda libre cuando lo que falta del bloque ya
+/// no nombra `v`, y nada que se vea cuelga de ella.
+pub fn suelta_prestadas(c: mut Comprobador, n: U32, k: U64) effects { alloc } {
+    let hondo = c.d.bloques.len();
+    let mut j = c.d.prestadas.len();
+    while j > 0 {
+        j -= 1;
+        let p = c.d.prestadas[j].copy();
+        if p.suya == 0 or p.hondo != hondo { return; }
+        if cuelga_algo(ref c, p.suya) or queda_por_nombrar(mut c, n, k, p.por) { continue; }
+        for x in j + 1..c.d.prestadas.len() { c.d.prestadas[x - 1] = c.d.prestadas[x].copy(); }
+        let _fuera = c.d.prestadas.pop();
+    }
+}
+
+/// Si algo que se ve cuelga de la variable `v`: una vista, u otro `let … = mut`.
+fn cuelga_algo(c: ref Comprobador, v: U32) -> Bool {
+    for p in c.d.prestadas { if p.var == v { return true; } }
+    for w in c.d.vivas { if c.d.vars[w].vista and c.d.vars[w].origenes.contains(v) { return true; } }
+    false
+}
+
+/// Si lo que hay en el bloque `n` detrás de su sentencia `k` nombra una variable, antes de que otra se quede con su nombre.
+fn queda_por_nombrar(c: mut Comprobador, n: U32, k: U64, nombre: U32) -> Bool effects { alloc } {
+    for j in k + 1..cuantos(ref c, n) {
+        let s = hijo(ref c, n, j);
+        if nombra(mut c, s, nombre) { return true; }
+        if forma(ref c, s) != Forma.Let and forma(ref c, s) != Forma.Alias { continue; }
+        let x = hijo(ref c, s, 0);
+        if nombre_de(mut c, x) == nombre { return false; }
+    }
+    false
+}
+
+fn nombra(c: mut Comprobador, n: U32, nombre: U32) -> Bool effects { alloc } {
+    if n == 0 { return false; }
+    if forma(ref c, n) == Forma.Variable { return nombre_de(mut c, n) == nombre; }
+    // Los de `with mut` son nombres sueltos.
+    let con = if forma(ref c, n) == Forma.Para { hijo(ref c, n, 3) } else { 0 };
+    if con != 0 {
+        for k in 0..cuantos(ref c, con) {
+            let x = hijo(ref c, con, k);
+            if nombre_de(mut c, x) == nombre { return true; }
+        }
+    }
+    for k in 0..cuantos(ref c, n) {
+        let x = hijo(ref c, n, k);
+        if nombra(mut c, x, nombre) { return true; }
+    }
+    false
 }
 
 // --- el orden de una expresión ---

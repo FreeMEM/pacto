@@ -90,16 +90,17 @@ fn main(
     while true {
         let mut lote = http.llega(mut s, red.wait(1000), reloj.now_ms());
         // Lo que lee del disco o cambia las notas, en orden; lo que solo mira, a la vez.
-        for i in 0..lote.len() {
-            if not es_de_notas(ref lote[i].peticion) {
-                lote[i].respuesta = fichero(ref web, ref lote[i].peticion);
-            } else if lote[i].peticion.metodo == "POST" {
-                lote[i].respuesta = apunta(mut notas, ref lote[i].peticion);
+        for mut x in lote {
+            if not es_de_notas(ref x.peticion) {
+                x.respuesta = fichero(ref web, ref x.peticion);
+            } else if x.peticion.metodo == "POST" {
+                x.respuesta = apunta(mut notas, ref x.peticion);
             }
         }
         par for i in 0..lote.len() with mut lote {
-            if es_de_notas(ref lote[i].peticion) and lote[i].peticion.metodo != "POST" {
-                lote[i].respuesta = ensena(ref notas, ref lote[i].peticion);
+            let x = mut lote[i];
+            if es_de_notas(ref x.peticion) and x.peticion.metodo != "POST" {
+                x.respuesta = ensena(ref notas, ref x.peticion);
             }
         }
         for x in http.salen(mut s, ref lote) {

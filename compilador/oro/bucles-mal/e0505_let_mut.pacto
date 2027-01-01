@@ -1,0 +1,154 @@
+module e0505_let_mut level 1
+
+// `let v = mut lugar;`: hasta la última vez que se usa `v`, lo suyo solo se toca por `v`.
+
+type Nota {
+    alto: U64,
+}
+
+type Voz {
+    notas: List[Nota],
+    nombre: Text,
+    alto: U64,
+}
+
+type Banda {
+    voces: List[Voz],
+    tono: U64,
+}
+
+type Llena = List[U64] where value.len() > 0
+
+type Poco = U64 where value < 10
+
+type Caja {
+    llena: Llena,
+    poco: Poco,
+}
+
+fn mira(b: ref Banda) -> U64 { b.tono }
+
+fn toca(b: mut Banda) { b.tono += 1; }
+
+fn come(b: Banda) -> U64 { b.tono }
+
+fn dos(a: mut Nota, b: mut Nota) { a.alto = b.alto; }
+
+fn da() -> List[U64] effects { alloc } { [1] }
+
+fn leer(b: mut Banda) -> U64 {
+    let v = mut b.voces[0];
+    let otra = b.voces[1].alto;
+    v.alto = otra;
+    otra
+}
+
+fn entera(b: mut Banda) {
+    let v = mut b.voces[0];
+    let _n = mira(ref b);
+    toca(mut b);
+    v.alto = 1;
+}
+
+fn quitar(b: mut Banda) {
+    let v = mut b.voces[0];
+    let _fuera = b.voces.pop();
+    v.alto = 1;
+}
+
+fn entregar(b: Banda) -> U64 effects { alloc } {
+    let mut b = b.copy();
+    let v = mut b.voces[0];
+    let n = come(b);
+    v.alto = n;
+    n
+}
+
+fn en_un_bucle(b: mut Banda) {
+    let v = mut b.voces[0];
+    for i in 0..3 {
+        v.alto += i;
+        b.voces[1].alto = 0;
+    }
+}
+
+fn por_otra(b: mut Banda) effects { alloc } {
+    let v = mut b.voces[0];
+    let n = mut v.notas[0];
+    v.notas.push(Nota { alto: 1 });
+    b.voces[0].alto = 2;
+    n.alto = 3;
+}
+
+fn por_una_vista(b: mut Banda) -> U64 {
+    let v = mut b.voces[0];
+    let corto = v.nombre.trim();
+    b.voces[0].alto = 2;
+    corto.len()
+}
+
+fn dentro_de_un_for(b: mut Banda) {
+    for mut v in b.voces {
+        let otra = mut b.voces[0];
+        otra.alto = v.alto;
+    }
+    for v in b.voces {
+        let otra = mut b.voces[0];
+        otra.alto = v.alto;
+    }
+}
+
+fn los_dos(b: mut Banda) {
+    let a = mut b.voces[0].notas[0];
+    let c = mut b.voces[0].notas[1];
+    dos(mut a, mut c);
+    dos(mut a, mut a);
+}
+
+fn se_queda(b: mut Banda) -> Voz {
+    let v = mut b.voces[0];
+    v
+}
+
+fn sin_poder(b: ref Banda, c: Banda) {
+    let v = mut b.voces[0];
+    v.alto = 1;
+    let w = mut c.voces[0];
+    w.alto = 1;
+    let x = mut da();
+    x[0] = 1;
+    let y = mut noexiste.voces;
+    let z = mut b.noesta;
+}
+
+fn con_condicion(c: mut Caja) {
+    let a = mut c.llena;
+    a[0] = 1;
+    let e = mut c.llena[0];
+    e = 1;
+    let mut l: List[Poco] = [];
+    let p = mut l[0];
+    p = 200;
+}
+
+fn a_la_vez(l: mut List[U64], suma: mut U64) effects { par } {
+    let v = mut l;
+    par for i in 0..v.len() with mut l { l[i] = 1; }
+    v[0] = 1;
+    par for i in 0..l.len() with mut l {
+        let s = mut suma;
+        s += 1;
+        let otro = mut l[0];
+        otro = 1;
+        let toda = mut l;
+        toda[i] = 1;
+    }
+}
+
+fn tipo_distinto(l: mut List[U64]) {
+    let v = mut l[0];
+    v = "a";
+    let i = mut l["a"];
+}
+
+fn main() {}

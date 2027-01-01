@@ -249,6 +249,8 @@ pub struct CampoAbierto {
 #[derive(Debug, Clone)]
 pub enum Stmt {
     Let { nombre: String, mutable: bool, ann: Option<Tipo>, valor: Expr, pos: Pos },
+    /// `let v = mut lugar;`: hasta que acaba el bloque, `v` es ese lugar, y se puede cambiar.
+    Alias { nombre: String, lugar: Expr, pos: Pos },
     /// `let Par { primero, segundo: b } = p;`: abre un registro y se queda con todos sus campos.
     Abre { tipo: String, campos: Vec<CampoAbierto>, valor: Expr, pos: Pos },
     Assign { destino: Expr, valor: Expr, pos: Pos },
@@ -307,7 +309,7 @@ pub fn es_a_medias(destino: &Expr, valor: &Expr) -> bool {
 impl Stmt {
     pub fn pos(&self) -> Pos {
         match self {
-            Stmt::Let { pos, .. } | Stmt::Abre { pos, .. } | Stmt::Assign { pos, .. } | Stmt::Return { pos, .. } | Stmt::Sale { pos, .. } | Stmt::Expr { pos, .. } => *pos,
+            Stmt::Let { pos, .. } | Stmt::Alias { pos, .. } | Stmt::Abre { pos, .. } | Stmt::Assign { pos, .. } | Stmt::Return { pos, .. } | Stmt::Sale { pos, .. } | Stmt::Expr { pos, .. } => *pos,
         }
     }
 }

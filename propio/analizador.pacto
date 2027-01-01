@@ -55,6 +55,8 @@ pub enum Forma {
     Bloque,
     /// `dato`: 1 si lleva `mut`. Nombre, Tipo?, valor.
     Let,
+    /// `let v = mut lugar;`. Nombre, nada, lugar: como un Let.
+    Alias,
     /// `let Par { … } = p;`. Ruta, Lista de CampoAbierto, valor.
     Abre,
     /// `dato`: 1 si lleva `mut`. Nombre? (si se queda con otro).
@@ -1007,11 +1009,13 @@ fn sentencia(p: mut Analizador) -> Result[(), Fallo] effects { alloc } {
         p.i += 1;
         let cambia: U64 = if come(mut p, "mut") { 1 } else { 0 };
         nombre(mut p, "un nombre")?;
-        if come(mut p, ":") { tipo(mut p)?; } else { falta(mut p); }
+        let con_tipo = come(mut p, ":");
+        if con_tipo { tipo(mut p)?; } else { falta(mut p); }
         exige(mut p, "=")?;
+        let otro_nombre = cambia == 0 and not con_tipo and come(mut p, "mut");
         expresion(mut p, false)?;
         exige(mut p, ";")?;
-        cierra(mut p, Forma.Let, ficha, cambia, base);
+        cierra(mut p, if otro_nombre { Forma.Alias } else { Forma.Let }, ficha, cambia, base);
         return Ok(());
     }
     if come(mut p, "return") {
