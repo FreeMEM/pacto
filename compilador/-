@@ -1,0 +1,302 @@
+; Programa de Pacto compilado: /home/freemem/.cache/pacto-pruebas/v101/d.pacto
+target datalayout = "e-m:e-p270:32:32-p271:32:32-p272:64:64-i64:64-i128:128-f80:128-n8:16:32:64-S128"
+target triple = "x86_64-unknown-linux-gnu"
+
+%vec = type { ptr, i64, i64 }
+
+declare ptr @pacto_reserva(i64)
+declare void @pacto_libera(ptr)
+declare void @free(ptr)
+@pacto_vivas = external global i64
+declare void @pacto_lista_crece(ptr, i64)
+declare void @pacto_lista_junta(ptr, ptr, ptr, i64)
+declare void @pacto_lista_anade(ptr, ptr, i64)
+declare void @pacto_lista_trozo(ptr, ptr, i64, i64)
+declare void @pacto_texto_lit(ptr, ptr, i64)
+declare void @pacto_texto_copia(ptr, ptr)
+declare void @pacto_texto_concat(ptr, ptr, ptr)
+declare void @pacto_texto_con_sitio(ptr, i64)
+declare void @pacto_texto_empuja(ptr, ptr, i64)
+declare void @pacto_texto_empuja_t(ptr, ptr)
+declare void @pacto_texto_empuja_entero(ptr, i64, i32)
+declare void @pacto_texto_empuja_flotante(ptr, double, i32)
+declare void @pacto_texto_con_decimales(ptr, double, i64)
+declare void @pacto_texto_en_base(ptr, i64, i32, i32)
+declare void @pacto_texto_ajusta(ptr, i64, i32)
+declare double @llvm.sqrt.f64(double)
+declare float @llvm.sqrt.f32(float)
+declare double @llvm.fabs.f64(double)
+declare float @llvm.fabs.f32(float)
+declare void @llvm.memcpy.p0.p0.i64(ptr, ptr, i64, i1)
+declare void @llvm.memmove.p0.p0.i64(ptr, ptr, i64, i1)
+declare void @llvm.memset.p0.i64(ptr, i8, i64, i1)
+declare i64 @pacto_texto_len_chars(ptr)
+declare i32 @pacto_texto_cmp(ptr, ptr)
+declare i32 @memcmp(ptr, ptr, i64)
+declare i32 @pacto_texto_contains(ptr, ptr)
+declare i32 @pacto_texto_starts_with(ptr, ptr)
+declare i32 @pacto_texto_ends_with(ptr, ptr)
+declare void @pacto_texto_trim(ptr, ptr)
+declare void @pacto_texto_upper(ptr, ptr)
+declare void @pacto_texto_lower(ptr, ptr)
+declare void @pacto_texto_join(ptr, ptr, ptr)
+declare void @pacto_texto_split(ptr, ptr, ptr, i32, i32, ptr, i64)
+declare void @pacto_texto_lines(ptr, ptr)
+declare i32 @pacto_texto_entero(ptr, ptr, i32, i32)
+declare i32 @pacto_texto_parse_float(ptr, ptr)
+declare void @pacto_print(ptr)
+declare void @pacto_print_entero(i64, i32)
+declare void @pacto_print_flotante(double, i32)
+declare void @pacto_print_bool(i32)
+declare void @pacto_a_errores(i32)
+declare i32 @pacto_read_line(ptr)
+declare i32 @pacto_restrict_run(i32, ptr, i32, i32, ptr, i64)
+declare i32 @pacto_run(i32, ptr, ptr, ptr, ptr, ptr, ptr)
+declare i32 @pacto_restrict_listen(i32, i64, i32, i32, ptr, i64)
+declare i32 @pacto_listen(i32, i64, ptr)
+declare i32 @pacto_send(i64, ptr, ptr)
+declare void @pacto_wait(i64, ptr)
+declare void @pacto_close(i64)
+declare i64 @pacto_now_ms()
+declare i32 @pacto_restrict(i32, ptr, i32, i32, ptr, i64)
+declare i32 @pacto_read_text(i32, ptr, ptr, ptr)
+declare i32 @pacto_read_bytes(i32, ptr, ptr, ptr)
+declare i32 @pacto_write_text(i32, ptr, ptr, ptr)
+declare i32 @pacto_list(i32, ptr, ptr, ptr)
+declare void @pacto_trampa(ptr, i64, ptr, i32, i32, ptr, i64) #0
+declare void @pacto_trampa_fija(ptr, i64, ptr, i64, i32, i32, ptr, i64) #0
+declare void @pacto_trampa_desborde(i64, i64, i32, i32, i32, i32, ptr, i64) #0
+declare void @pacto_trampa_recursion(ptr, i64, i64, i32, i32, ptr, i64) #0
+declare void @pacto_error_main(ptr) #1
+declare void @pacto_salir(i32) #1
+declare i32 @pacto_en_su_pila(ptr, i32, ptr)
+declare i32 @pacto_arranque(i32, ptr, ptr, i64, ptr, i64)
+declare void @pacto_opciones(ptr)
+declare void @pacto_sin_opciones()
+declare void @pacto_par(ptr, ptr, i64, i64)
+declare void @pacto_fichero(i32, ptr, i64, ptr, i64)
+declare i32 @pacto_negada(ptr, i64)
+declare i32 @pacto_texto_con_cero(ptr, ptr)
+declare i32 @pacto_texto_de_c(ptr, ptr)
+declare void @pacto_texto_bytes(ptr, ptr)
+declare void @pacto_texto_bytes_suyos(ptr, ptr)
+declare i32 @pacto_bytes_utf8(ptr, ptr)
+declare i32 @pacto_bytes_utf8_suyos(ptr, ptr)
+declare i32 @pacto_texto_de_c_n(ptr, i64, ptr)
+declare i32 @pacto_ruta_c(i32, ptr, ptr, ptr)
+@pacto.cero = private constant i64 0
+
+
+attributes #0 = { cold noreturn nounwind }
+attributes #1 = { noreturn nounwind }
+; Quien reserva más de una página de pila las toca todas: así no se salta la guarda que hay al final.
+attributes #2 = { "probe-stack"="inline-asm" }
+define internal i1 @pacto.iguales(ptr %a, ptr %b) #2 {
+  %la = getelementptr %vec, ptr %a, i32 0, i32 1
+  %na = load i64, ptr %la
+  %lb = getelementptr %vec, ptr %b, i32 0, i32 1
+  %nb = load i64, ptr %lb
+  %mide = icmp eq i64 %na, %nb
+  br i1 %mide, label %hay, label %no
+hay:
+  %cero = icmp eq i64 %na, 0
+  br i1 %cero, label %si, label %mira
+mira:
+  %pa = load ptr, ptr %a
+  %pb = load ptr, ptr %b
+  %r = call i32 @memcmp(ptr %pa, ptr %pb, i64 %na)
+  %son = icmp eq i32 %r, 0
+  ret i1 %son
+si:
+  ret i1 true
+no:
+  ret i1 false
+}
+define internal i64 @pacto.resume(ptr %t) #2 {
+entrada:
+  %p = load ptr, ptr %t
+  %ln = getelementptr %vec, ptr %t, i32 0, i32 1
+  %n = load i64, ptr %ln
+  br label %mira
+mira:
+  %i = phi i64 [ 0, %entrada ], [ %i1, %otro ]
+  %h = phi i64 [ -3750763034362895579, %entrada ], [ %h2, %otro ]
+  %mas = icmp ult i64 %i, %n
+  br i1 %mas, label %otro, label %ya
+otro:
+  %pb = getelementptr i8, ptr %p, i64 %i
+  %b = load i8, ptr %pb
+  %b64 = zext i8 %b to i64
+  %h1 = xor i64 %h, %b64
+  %h2 = mul i64 %h1, 1099511628211
+  %i1 = add i64 %i, 1
+  br label %mira
+ya:
+  ret i64 %h
+}
+define internal i64 @pacto.mezcla(i64 %n) alwaysinline {
+  %a = lshr i64 %n, 30
+  %b = xor i64 %n, %a
+  %c = mul i64 %b, -4658895280553007687
+  %d = lshr i64 %c, 27
+  %e = xor i64 %c, %d
+  %f = mul i64 %e, -7723592293110705685
+  %g = lshr i64 %f, 31
+  %h = xor i64 %f, %g
+  ret i64 %h
+}
+define internal i64 @pacto.mezcla_decimal(double %x) alwaysinline {
+  %y = fadd double %x, 0.0
+  %b = bitcast double %y to i64
+  %no = fcmp uno double %y, 0.0
+  %n = select i1 %no, i64 9221120237041090560, i64 %b
+  %h = call i64 @pacto.mezcla(i64 %n)
+  ret i64 %h
+}
+@pacto.prof = internal global i64 0
+define internal void @pacto.suelta(ptr %d) alwaysinline {
+  %v = load i64, ptr @pacto_vivas
+  %v1 = sub i64 %v, 1
+  store i64 %v1, ptr @pacto_vivas
+  call void @free(ptr %d)
+  ret void
+}
+@s.0 = private unnamed_addr constant [158 x i8] c"module d\0A\0Atype P = U32 where value > 0\0A\0Afn f(l: ref List[U64], p: P) -> U64 { let mut s: U64 = 0; for i in 0..l.len() step p { s ^= l[i]; } s }\0A\0Afn main() {}\0A"
+@s.1 = private unnamed_addr constant [47 x i8] c"/home/freemem/.cache/pacto-pruebas/v101/d.pacto"
+
+define internal i1 @"p.refinado.P"(ptr noalias %a0) #2 {
+entry:
+  %x0 = alloca ptr
+  store ptr %a0, ptr %x0
+  %x1 = alloca i1
+  %x2 = alloca i32
+  %x3 = alloca i1
+  br label %b0
+b0:
+  %v1 = load ptr, ptr %x0
+  %v2 = load i32, ptr %v1
+  store i32 %v2, ptr %x2
+  %v3 = load i32, ptr %x2
+  %v4 = icmp ugt i32 %v3, 0
+  store i1 %v4, ptr %x3
+  %v5 = load i1, ptr %x3
+  store i1 %v5, ptr %x1
+  br label %b1
+b1:
+  %v6 = load i1, ptr %x1
+  ret i1 %v6
+}
+
+define internal i64 @"p.f"(ptr noalias readonly %a0, i32 %a1) #2 {
+entry:
+  %x0 = alloca ptr
+  store ptr %a0, ptr %x0
+  %h0.d = load ptr, ptr %a0
+  %h0.lp = getelementptr %vec, ptr %a0, i32 0, i32 1
+  %h0.l = load i64, ptr %h0.lp
+  %x1 = alloca i32
+  store i32 %a1, ptr %x1
+  %x2 = alloca i64
+  %x3 = alloca i64
+  %x4 = alloca i64
+  %x5 = alloca i64
+  %x6 = alloca i32
+  %x7 = alloca i64
+  %x8 = alloca i64
+  %x9 = alloca i64
+  %x10 = alloca i64
+  %x11 = alloca i1
+  %x12 = alloca i64
+  %x13 = alloca i64
+  %x14 = alloca i64
+  %x15 = alloca i64
+  %x16 = alloca i1
+  %x17 = alloca i64
+  br label %b0
+b0:
+  store i64 0, ptr %x2
+  %v1 = load ptr, ptr %x0
+  store i64 %h0.l, ptr %x5
+  %v2 = load i32, ptr %x1
+  store i32 %v2, ptr %x6
+  %v3 = load i32, ptr %x6
+  %v4 = zext i32 %v3 to i64
+  store i64 %v4, ptr %x7
+  %v5 = load i64, ptr %x7
+  store i64 %v5, ptr %x8
+  %v6 = load i64, ptr %x5
+  store i64 %v6, ptr %x9
+  %v7 = load i64, ptr %x8
+  %v8 = sub i64 -1, %v7
+  store i64 %v8, ptr %x10
+  store i64 0, ptr %x3
+  br label %b2
+b1:
+  %v9 = load i64, ptr %x4
+  ret i64 %v9
+b2:
+  %v10 = load i64, ptr %x3
+  %v11 = load i64, ptr %x9
+  %v12 = icmp ult i64 %v10, %v11
+  store i1 %v12, ptr %x11
+  %v13 = load i1, ptr %x11
+  br i1 %v13, label %b3, label %b5
+b3:
+  %v14 = load i64, ptr %x2
+  store i64 %v14, ptr %x12
+  %v15 = load i64, ptr %x3
+  store i64 %v15, ptr %x13
+  %v16 = load ptr, ptr %x0
+  %v17 = load i64, ptr %x13
+  %v18 = getelementptr i64, ptr %h0.d, i64 %v17
+  %v19 = load i64, ptr %v18
+  store i64 %v19, ptr %x14
+  %v20 = load i64, ptr %x12
+  %v21 = load i64, ptr %x14
+  %v22 = xor i64 %v20, %v21
+  store i64 %v22, ptr %x15
+  %v23 = load i64, ptr %x15
+  store i64 %v23, ptr %x2
+  %v24 = load i64, ptr %x3
+  %v25 = load i64, ptr %x10
+  %v26 = icmp ule i64 %v24, %v25
+  store i1 %v26, ptr %x16
+  br label %b4
+b4:
+  %v27 = load i64, ptr %x3
+  %v28 = load i64, ptr %x8
+  %v29 = add i64 %v27, %v28
+  store i64 %v29, ptr %x3
+  br label %b2
+b5:
+  %v30 = load i64, ptr %x2
+  store i64 %v30, ptr %x17
+  %v31 = load i64, ptr %x17
+  store i64 %v31, ptr %x4
+  br label %b1
+}
+
+define internal i8 @"p.main"() #2 {
+entry:
+  %x0 = alloca i8
+  br label %b0
+b0:
+  store i8 0, ptr %x0
+  br label %b1
+b1:
+  ret i8 0
+}
+
+define internal i32 @pacto.principal(i32 %argc, ptr %argv) #2 {
+entry:
+  %v1 = call i32 @pacto_arranque(i32 %argc, ptr %argv, ptr @s.0, i64 158, ptr @s.1, i64 47)
+  call void @pacto_sin_opciones()
+  %v2 = call i8 @"p.main"()
+  call void @pacto_salir(i32 0)
+  unreachable
+}
+
+define i32 @main(i32 %argc, ptr %argv) {
+  %sale = call i32 @pacto_en_su_pila(ptr @pacto.principal, i32 %argc, ptr %argv)
+  ret i32 %sale
+}

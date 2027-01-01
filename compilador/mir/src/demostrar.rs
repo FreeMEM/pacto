@@ -275,9 +275,13 @@ pub fn demostrar(m: &mut Mir) -> Informe {
     let todas = lo_que_sobra(m);
     for (f, quitar) in m.funciones.iter_mut().zip(todas) {
         for (b, bloque) in f.bloques.iter_mut().enumerate() {
+            // Un `if` que siempre va por el mismo lado, también.
+            if let Some(va) = quitar.as_ref().and_then(|q| q.siempre.get(&b)) {
+                bloque.fin = Fin::Salta(*va);
+            }
             let mut k = 0;
             bloque.instr.retain(|ins| {
-                let quita = quitar.as_ref().is_some_and(|q| q.contains(&(b, k)));
+                let quita = quitar.as_ref().is_some_and(|q| q.checks.contains(&(b, k)));
                 k += 1;
                 if quita {
                     inf.quitadas += 1;
@@ -291,8 +295,16 @@ pub fn demostrar(m: &mut Mir) -> Informe {
     inf
 }
 
-/// Lo que sobra en una función: bloque y puesto de cada comprobación.
-type Sobran = Option<HashSet<(BloqueId, usize)>>;
+/// Lo que sobra en una función, si se sabe.
+type Sobran = Option<Sobra>;
+
+#[derive(Clone, Default)]
+struct Sobra {
+    /// Bloque y puesto de cada comprobación que nunca falla.
+    checks: HashSet<(BloqueId, usize)>,
+    /// Los bloques que acaban en un `if` que siempre va al mismo lado, y a cuál.
+    siempre: HashMap<BloqueId, BloqueId>,
+}
 
 /// Lo que sobra en cada función. Cada una se mira sola, así que se reparten entre los núcleos; el resultado no depende de cuántos.
 fn lo_que_sobra(m: &Mir) -> Vec<Sobran> {
@@ -300,7 +312,7 @@ fn lo_que_sobra(m: &Mir) -> Vec<Sobran> {
         let (f, nombres) = con_nombres(&m.prog, f);
         let f = &f;
         let a = Analisis { prog: &m.prog, f, nombres, listas: listas(&m.prog, f), marcas: RefCell::new(Marcas::para(f.locales.len())) };
-        a.demostradas().map(|q| q.into_iter().collect())
+        a.demostradas()
     };
     // Con pocas funciones cuesta más repartir que mirarlas.
     let hilos = std::thread::available_parallelism().map_or(1, |n| n.get()).min(m.funciones.len() / 32);
@@ -336,6 +348,7 @@ fn tipo_check(c: &Check) -> &'static str {
     match c {
         Check::Desborde { .. } => "desbordamiento",
         Check::DivCero { .. } => "division_por_cero",
+        Check::Paso { .. } => "paso_de_un_for",
         Check::Desplaza { .. } => "desplazamiento",
         Check::Indice { .. } | Check::Trozo { .. } => "indice",
         Check::Rango { .. } => "rango",
@@ -351,6 +364,7 @@ fn pos_check(c: &Check, defecto: Pos) -> Pos {
     match c {
         Check::Desborde { pos, .. }
         | Check::DivCero { pos, .. }
+        | Check::Paso { pos, .. }
         | Check::Desplaza { pos, .. }
         | Check::Indice { pos, .. }
         | Check::Trozo { pos, .. }
@@ -581,7 +595,7 @@ fn usos(ins: &Instr) -> (HashSet<LocalId>, Option<LocalId>) {
                 usa_op(a, &mut r);
                 usa_op(b, &mut r);
             }
-            Check::DivCero { b, .. } | Check::Desplaza { b, .. } => usa_op(b, &mut r),
+            Check::DivCero { b, .. } | Check::Paso { b, .. } | Check::Desplaza { b, .. } => usa_op(b, &mut r),
             Check::Indice { lista, i, .. } => {
                 usa_lugar(lista, &mut r);
                 usa_op(i, &mut r);
@@ -1544,6 +1558,7 @@ impl Analisis<'_> {
             }
             Check::Desplaza { b, t, .. } => self.iv(e, b).is_some_and(|b| b.0 >= 0 && b.1 < t.bits as i128),
             Check::DivCero { b, .. } => self.iv(e, b).is_some_and(|b| b.0 > 0 || b.1 < 0),
+            Check::Paso { b, .. } => self.iv(e, b).is_some_and(|b| b.0 > 0),
             Check::Rango { v, de, a, .. } => {
                 limites(*de).is_some() && limites(*a).zip(self.iv(e, v)).is_some_and(|(lim, iv)| cabe(iv, lim))
             }
@@ -1710,11 +1725,11 @@ impl Analisis<'_> {
         r
     }
 
-    /// Las comprobaciones (bloque, posición) que nunca fallan, o `None` si no se sabe.
+    /// Las comprobaciones que nunca fallan y los `if` que no eligen, o `None` si no se sabe.
     ///
     /// Si algo se ensanchó, se miran con lo que sale de verdad de cada bloque, ya sin ensanchar: en `while k < 7 { k += 1; }`
     /// `k` se ensanchó hasta el límite de su tipo, y así se sabe que acaba en 7. Con una pasada basta.
-    fn demostradas(&self) -> Option<Vec<(BloqueId, usize)>> {
+    fn demostradas(&self) -> Sobran {
         let Fijo { mut entrada, ensanchado, orden, puesto, vivos } = self.punto_fijo()?;
         let atras = |b: BloqueId, s: BloqueId| puesto[s] <= puesto[b];
         let junta = |nueva: &mut Vec<Option<Estado>>, s: BloqueId, es: Estado| {
@@ -1736,16 +1751,22 @@ impl Analisis<'_> {
                 }
             }
         }
-        let mut r = Vec::new();
+        let mut r = Sobra::default();
         for &b in &orden {
             let Some(e) = (if ensanchado { nueva[b].take() } else { entrada[b].take() }) else { continue };
             let sale = self.salidas(b, e, &vivos, &mut |e, k| {
                 if let Instr::Check(c) = &self.f.bloques[b].instr[k]
                     && self.demuestra(e, c)
                 {
-                    r.push((b, k));
+                    r.checks.insert((b, k));
                 }
             });
+            if let [(si, es), (no, en)] = &sale[..]
+                && si != no
+                && es.muerto != en.muerto
+            {
+                r.siempre.insert(b, if es.muerto { *no } else { *si });
+            }
             if ensanchado {
                 sale.into_iter().filter(|x| !atras(b, x.0)).for_each(|(s, es)| junta(&mut nueva, s, es));
             }

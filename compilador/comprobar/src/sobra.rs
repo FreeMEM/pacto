@@ -236,14 +236,12 @@ impl<'a> Mira<'a> {
                 self.expr(cond);
                 self.bloque(cuerpo);
             }
-            ExprK::For { cual, cambia, var, inicio, fin, cuerpo, par, .. } => {
+            ExprK::For { cual, cambia, var, inicio, fin, paso, cuerpo, par, .. } => {
                 self.expr(inicio);
                 if *cambia {
                     self.cambia(inicio);
                 }
-                if let Some(f) = fin {
-                    self.expr(f);
-                }
+                fin.iter().chain(paso).for_each(|x| self.expr(x));
                 for (n, _) in par.iter().flatten() {
                     if let Some(x) = self.busca(n) {
                         x.usada = true;

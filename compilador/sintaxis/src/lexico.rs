@@ -171,9 +171,9 @@ pub fn tokenize_fichero(src: &str, fichero: u16) -> Result<(Vec<Token>, HashMap<
             i = j;
             continue;
         }
-        if c.is_alphabetic() || c == '_' {
+        if es_letra(c) {
             let mut j = i;
-            while j < n && (s[j].is_alphanumeric() || s[j] == '_') {
+            while j < n && (es_letra(s[j]) || s[j].is_ascii_digit()) {
                 j += 1;
             }
             let word: String = s[i..j].iter().collect();
@@ -218,8 +218,8 @@ pub fn tokenize_fichero(src: &str, fichero: u16) -> Result<(Vec<Token>, HashMap<
                         Arreglo::nuevo("usar_comillas", "como texto, va entre comillas")
                     }]));
             }
-            if j < n && (s[j].is_alphabetic() || s[j] == '_') {
-                while j < n && (s[j].is_alphanumeric() || s[j] == '_') {
+            if j < n && es_letra(s[j]) {
+                while j < n && (es_letra(s[j]) || s[j].is_ascii_digit()) {
                     j += 1;
                 }
                 toks.push(Token { tk: Tk::Region(s[i + 1..j].iter().collect()), pos });
@@ -299,6 +299,27 @@ pub fn tokenize_fichero(src: &str, fichero: u16) -> Result<(Vec<Token>, HashMap<
     }
     toks.push(Token { tk: Tk::Eof, pos: Pos { linea: line, columna: col, fichero } });
     Ok((toks, docs))
+}
+
+/// Una letra de un nombre: de los alfabetos latino, griego y cirílico, o '_'.
+fn es_letra(c: char) -> bool {
+    match c as u32 {
+        0..128 => c.is_ascii_alphabetic() || c == '_',
+        170 | 181 | 186 => true,
+        n => ((192..706).contains(&n) && n != 215 && n != 247) || ((880..1328).contains(&n) && n != 894 && n != 1154),
+    }
+}
+
+/// Si una letra de esas es mayúscula. Del latino, hasta la 'ſ'; del griego y del cirílico, las del alfabeto.
+pub(crate) fn es_mayuscula(c: char) -> bool {
+    match c as u32 {
+        0..128 => c.is_ascii_uppercase(),
+        // Van por parejas, la mayúscula delante, salvo en dos tramos, donde cae en los impares.
+        n @ 256..383 => n != 312 && n != 329 && (n == 376 || (n % 2 == 1) == matches!(n, 313..=328 | 377..=382)),
+        192..=222 => c != '×',
+        904..=939 => !matches!(c as u32, 907 | 909 | 912 | 930),
+        n => n == 902 || (1024..=1071).contains(&n),
+    }
 }
 
 /// Para qué es en otros lenguajes un signo que Pacto no tiene, y cómo se hace aquí.

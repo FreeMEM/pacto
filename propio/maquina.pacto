@@ -58,6 +58,9 @@ type Vueltas {
     k: U64,
     /// Va del último al primero: `x` y `k` empiezan uno por encima, y `fin` es el menor.
     atras: Bool,
+    /// De cuánto en cuánto va, y cuánto baja la primera vez si va del último al primero.
+    paso: U64,
+    primero: U64,
 }
 
 /// Cómo se ejecuta.
@@ -679,7 +682,7 @@ fn con_llave(
 fn bucle(q: mut Maquina, x: Entero, fin: Entero, lista: Valor, atras: Bool) effects { alloc } {
     let hay = q.pila.len();
     let k = if atras and lista.clase == Clase.Lista { valores.cuantos(ref q.p.m, ref lista) } else { 0 };
-    q.bucles.push(Vueltas { pila: hay, x, fin, lista, k, atras });
+    q.bucles.push(Vueltas { pila: hay, x, fin, lista, k, atras, paso: 1, primero: 1 });
 }
 
 fn siguiente(q: mut Maquina, i: ref Instr) effects { alloc } {
@@ -706,16 +709,13 @@ fn siguiente(q: mut Maquina, i: ref Instr) effects { alloc } {
         }
         if not atras { q.bucles[b].k += 1; }
     } else if atras {
-        let x = q.bucles[b].x.copy();
-        let va = if x.menos { enteros.entero(true, x.m + 1) }
-            else if x.m == 0 { enteros.entero(true, 1) }
-            else { enteros.natural(x.m - 1) };
+        let va = enteros.menos(ref q.bucles[b].x, q.bucles[b].primero);
         q.huecos[suyo] = valores.de_entero(ref va);
         q.bucles[b].x = va;
+        q.bucles[b].primero = q.bucles[b].paso;
     } else {
-        let x = q.bucles[b].x.copy();
-        q.huecos[suyo] = valores.de_entero(ref x);
-        q.bucles[b].x = if x.menos { enteros.entero(true, x.m - 1) } else { enteros.natural(x.m + 1) };
+        q.huecos[suyo] = valores.de_entero(ref q.bucles[b].x);
+        q.bucles[b].x = enteros.mas(ref q.bucles[b].x, q.bucles[b].paso);
     }
 }
 
@@ -857,12 +857,33 @@ fn hace(q: mut Maquina, i: ref Instr) effects { alloc } {
         Haz.NoEncaja => interno(mut q, "ningún caso del match encaja", i.ficha),
         Haz.Bucle => bucle(mut q, enteros.natural(0), enteros.natural(0), valores.unidad(), false),
         Haz.BucleRango => {
+            let p = if i.b == 1 { saca(mut q) } else { valores.natural(1) };
             let b = saca(mut q);
             let a = saca(mut q);
             let desde = valores.entero(ref a);
             let hasta = valores.entero(ref b);
             let nada = valores.unidad();
-            if i.a == 1 { bucle(mut q, hasta, desde, nada, true); } else { bucle(mut q, desde, hasta, nada, false); }
+            let p = valores.entero(ref p).m;
+            if i.a != 1 {
+                bucle(mut q, desde, hasta, nada, false);
+            } else {
+                // El primero no está a un paso de `hasta`, sino a lo que sobre.
+                let sobra = if enteros.menor(ref desde, ref hasta) {
+                    (enteros.distancia(ref desde, ref hasta) - 1) % p
+                } else {
+                    0
+                };
+                bucle(mut q, hasta, desde, nada, true);
+                q.bucles[-1].primero = sobra + 1;
+            }
+            q.bucles[-1].paso = p;
+        },
+        Haz.MiraPaso => {
+            let p = valores.entero(ref arriba(ref q));
+            if p.menos or p.m == 0 {
+                let como = f"el paso de un for tiene que ser 1 o más, y es {enteros.escribe(ref p)}";
+                para(mut q, Mal { codigo: "R0014", tipo: "paso_de_un_for", mensaje: como }, i.ficha);
+            }
         },
         Haz.BucleLista => {
             let v = saca(mut q);

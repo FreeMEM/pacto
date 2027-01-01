@@ -519,3 +519,35 @@ fn muchas_funciones_dan_lo_mismo_que_una_a_una() {
     assert_eq!(juntas.quitadas, sueltas.iter().map(|i| i.quitadas).sum::<usize>());
     assert!(juntas.quitadas > 100 && juntas.quedan.len() > 100, "{} y {}", juntas.quitadas, juntas.quedan.len());
 }
+
+/// En un `for … step` el índice está dentro de la lista, el paso escrito o con condición no se mira, y el `if` que dice si cabe otra
+/// vuelta se quita si siempre cabe.
+#[test]
+fn un_for_con_paso_no_sale_de_la_lista() {
+    let f = |firma: &str, c: &str| {
+        let (m, _) = tras(&format!("module t\ntype P = U32 where value > 0\nfn f({firma}) -> U64 {{ let mut s: U64 = 0; {c} s }}\nfn main() {{}}\n"));
+        let f = funcion(&m, "f");
+        (f.matches("check ").count(), f.matches(" si ").count())
+    };
+    assert_eq!(f("l: ref List[U64]", "for i in 0..l.len() step 4 { s ^= l[i]; }"), (0, 1));
+    assert_eq!(f("l: ref List[U64]", "for i in 0..l.len() step 4 reversed { s ^= l[i]; }"), (0, 2));
+    assert_eq!(f("l: ref List[U64], p: P", "for i in 0..l.len() step p { s ^= l[i]; }"), (0, 1));
+    assert_eq!(f("l: ref List[U64], n: U64", "for i in 0..l.len() step n { s ^= l[i]; }"), (1, 2));
+    // Cerca del mayor de su tipo, sí hay que mirarlo.
+    assert_eq!(f("n: U64", "for i in 0..n step 4 { s ^= i; }"), (0, 2));
+    assert_eq!(f("n: U8", "for i in 0..200 step 50 { s ^= i; }"), (0, 1));
+}
+
+/// Un `if` del que siempre se sale por el mismo lado se quita, sin perder el otro si hay quien llegue a él.
+#[test]
+fn un_if_que_no_elige_se_quita() {
+    let f = |c: &str| {
+        let (m, _) = tras(&format!("module t\nfn f(x: U64) -> U64 {{ {c} }}\nfn main() {{}}\n"));
+        funcion(&m, "f").matches(" si ").count()
+    };
+    assert_eq!(f("let y = x & 7; if y < 8 { 1 } else { 2 }"), 0);
+    assert_eq!(f("let y = x & 7; if y > 8 { 1 } else { 2 }"), 0);
+    assert_eq!(f("let y = x & 7; if y < 7 { 1 } else { 2 }"), 1);
+    assert_eq!(f("let y = x & 7; if y < 8 and x > 20 { 1 } else { 2 }"), 1);
+    assert_eq!(f("let mut i: U64 = 0; while i < 9 { if i > 9 { return 1; } i += 1; } i"), 1);
+}

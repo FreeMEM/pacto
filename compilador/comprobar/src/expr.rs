@@ -114,6 +114,9 @@ pub(crate) fn otra_anchura(b: &T, nombre: &str) -> Vec<Arreglo> {
     if !texto && !b.as_ref().is_some_and(|b| b.name == "IntLit" || es_entero(&b.name)) {
         return vec![];
     }
+    if nombre == "step_by" && !texto {
+        return vec![Arreglo::nuevo("con_paso", "para ir de dos en dos: for i in 0..n step 2")];
+    }
     if let ("abs", Some(b)) = (nombre, b) && !texto && b.name != "IntLit" {
         return vec![Arreglo::nuevo("sin_signo", format!("quítalo: un {} nunca es negativo", b.name))];
     }
@@ -354,7 +357,7 @@ impl<'a> Comprobador<'a> {
                 self.loop_body(cuerpo);
                 Some(ty("()"))
             }
-            ExprK::For { cual, cambia, var, inicio, fin, cuerpo, par, .. } => {
+            ExprK::For { cual, cambia, var, inicio, fin, paso, cuerpo, par, .. } => {
                 if let Some(con) = par {
                     self.need_effect("par", e.pos, "par for");
                     for (n, npos) in con {
@@ -401,6 +404,9 @@ impl<'a> Comprobador<'a> {
                                      format!("for recorre una lista o un rango a..b, y esto es {}", rep(&st)), inicio.pos, self.al_recorrer(&st));
                     }
                     el = elem(&b);
+                }
+                if let Some(p) = paso {
+                    self.paso(p);
                 }
                 if *cambia && fin.is_some() {
                     self.err_con("E0707", "tipos_incompatibles", "'for mut' cambia los elementos de una lista, y esto es un rango a..b", inicio.pos,
@@ -1499,6 +1505,22 @@ impl<'a> Comprobador<'a> {
         for (k, que) in (1..).step_by(2).zip([ancho.map(|_| "el ancho"), decimales.map(|_| "cuántos decimales")].into_iter().flatten()) {
             self.expect_type(&u64, &ats[k], args[k].pos, que);
             self.literales(&args[k].expr, &u64, false);
+        }
+    }
+}
+
+impl Comprobador<'_> {
+    /// El paso de un `for i in a..b step p`.
+    fn paso(&mut self, p: &Expr) {
+        let t = self.expr(p, false, false);
+        if t.is_some() && !es_intlit(&t) && !es_entero(&self.base_of(&t).unwrap().name) {
+            self.err_con("E0707", "tipos_incompatibles", format!("el paso de un for es un número entero, y esto es {}", rep(&t)), p.pos, self.en_una_cuenta(&t, &None));
+        }
+        match &p.escrito().k {
+            ExprK::Int(0) => self.err("E0707", "tipos_incompatibles", "con un paso de 0 el for no acabaría nunca: tiene que ser 1 o más", p.pos),
+            ExprK::Unary { op: "-", expr } if matches!(expr.k, ExprK::Int(_)) => self.err_con("E0707", "tipos_incompatibles", "el paso de un for tiene que ser 1 o más", p.pos,
+                                          vec![Arreglo::nuevo("del_reves", "para ir del último al primero: for i in a..b step 2 reversed")]),
+            _ => {}
         }
     }
 }

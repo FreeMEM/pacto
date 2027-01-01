@@ -250,16 +250,14 @@ impl Reglas<'_> {
                 self.bloque(cuerpo);
                 self.bucles -= 1;
             }
-            ExprK::For { cual, cambia, var, inicio, fin, cuerpo, .. } => {
+            ExprK::For { cual, cambia, var, inicio, fin, paso, cuerpo, .. } => {
                 if *cambia {
                     self.cambia(inicio, inicio.pos);
                     self.lugar(inicio);
                 } else {
                     self.expr(inicio);
                 }
-                if let Some(f) = fin {
-                    self.expr(f);
-                }
+                fin.iter().chain(paso).for_each(|x| self.expr(x));
                 self.locales.push(HashSet::new());
                 cual.iter().for_each(|v| self.declarar(v));
                 self.declarar(var);

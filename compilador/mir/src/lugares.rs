@@ -135,7 +135,7 @@ fn de_instr(ins: &mut Instr, ve: Ve) {
                 de_op(a, ve);
                 de_op(b, ve);
             }
-            Check::DivCero { b, .. } | Check::Desplaza { b, .. } => de_op(b, ve),
+            Check::DivCero { b, .. } | Check::Paso { b, .. } | Check::Desplaza { b, .. } => de_op(b, ve),
             Check::Indice { lista, i, .. } => {
                 de_lugar(lista, ve);
                 de_op(i, ve);

@@ -11,6 +11,7 @@ use propio.analizador
 use propio.base
 use propio.con_tipos
 use propio.con_tipos.{Clase, Contrato, Que}
+use propio.enteros
 use propio.mir.{Arg, Bloque, Es, Fin, Funcion, Hace, Mir, Operando, Origen, Paso, Variable}
 use propio.nombres
 use propio.reparto
@@ -1254,11 +1255,95 @@ fn hacia_atras(b: mut Baja, va: U32, menor_de: U32, k: U32) -> Atras effects { a
     Atras { cabeza, fuera }
 }
 
+/// Un `for` con `step p`. Del último no se pasa: antes de sumar el paso se mira si cabe en el tipo.
+fn con_paso(b: mut Baja, n: U32, v: U32, desde: U32, hasta: U32) -> U32 effects { alloc } {
+    let k = entero_de(mut b, tipo_de(ref b, v));
+    let p = hijo(ref b, n, 3);
+    let mut cada = operando(mut b, p);
+    let escrito: Option[U64] = if b.m.operandos[cada].es == Es.Entero {
+        b.m.textos[b.m.operandos[cada].dato].parse_u64()
+    } else {
+        None
+    };
+    // Con el número escrito no hay nada que mirar.
+    let escrito = escrito.unwrap_or(0);
+    if escrito == 0 {
+        cada = guarda_lo_de(mut b, cada, k);
+        mira(mut b, paso(Hace.MiraPaso, 0, 0, b.m.t.nodos[p].ficha), [vale(cada)]);
+    }
+    if b.m.t.nodos[n].otro == 2 { return con_paso_atras(mut b, n, v, desde, hasta, cada); }
+    let hasta = guarda_lo_de(mut b, hasta, k);
+    // Hasta dónde se puede sumar.
+    let mayor = enteros.mayor(tipador.sitio(ref b.m.t, k).wrap_u32());
+    let mut tope = entero(mut b, k, mayor - escrito);
+    if escrito == 0 { tope = guarda(mut b, k, paso(Hace.Cuenta, k, 1, 0), [vale(tope), vale(cada)]); }
+    asigna(mut b, v, desde);
+    let cabeza = bloque_nuevo(mut b);
+    let dentro = bloque_nuevo(mut b);
+    let sigue = bloque_nuevo(mut b);
+    let fuera = bloque_nuevo(mut b);
+    salta(mut b, cabeza, cabeza);
+    let queda = compara(mut b, menor(), k, v, hasta);
+    acaba(mut b, Fin.Si, queda, 0, dentro, fuera, dentro);
+    cuerpo(mut b, hijo(ref b, n, 2), fuera, 0);
+    let cabe = compara(mut b, menor() + 1, k, v, tope);
+    acaba(mut b, Fin.Si, cabe, 0, sigue, fuera, sigue);
+    escribe(mut b, v, paso(Hace.Cuenta, k, 0, 0), [vale(v), vale(cada)]);
+    salta(mut b, cabeza, fuera);
+    b.unidad
+}
+
+/// Lo mismo con `reversed`: empieza en el último, que es `b - 1 - (b - a - 1) % p`.
+fn con_paso_atras(b: mut Baja, n: U32, v: U32, desde: U32, hasta: U32, cada: U32) -> U32 effects { alloc } {
+    let k = entero_de(mut b, tipo_de(ref b, v));
+    let donde = tipador.sitio(ref b.m.t, k);
+    // Lo que va de uno a otro puede no caber con signo: la cuenta va sin él.
+    let sin = if donde < 4 { k } else { tipos.solo(mut b.m.t.c.t, b.m.t.c.t.s.enteros[donde - 4]) };
+    let desde = guarda_lo_de(mut b, desde, k);
+    let hasta = guarda_lo_de(mut b, hasta, k);
+    let uno = entero(mut b, k, 1);
+    let hay = bloque_nuevo(mut b);
+    let dentro = bloque_nuevo(mut b);
+    let sigue = bloque_nuevo(mut b);
+    let fuera = bloque_nuevo(mut b);
+    let alguno = compara(mut b, menor(), k, desde, hasta);
+    acaba(mut b, Fin.Si, alguno, 0, hay, fuera, hay);
+    let desde_sin = a_otro(mut b, desde, k, sin);
+    let hasta_sin = a_otro(mut b, hasta, k, sin);
+    let cada_sin = a_otro(mut b, cada, k, sin);
+    let uno_sin = entero(mut b, sin, 1);
+    let d = guarda(mut b, sin, paso(Hace.Cuenta, sin, 6, 0), [vale(hasta_sin), vale(desde_sin)]);
+    let d = guarda(mut b, sin, paso(Hace.Cuenta, sin, 6, 0), [vale(d), vale(uno_sin)]);
+    let resto = guarda(mut b, sin, paso(Hace.Cuenta, sin, 4, 0), [vale(d), vale(cada_sin)]);
+    let resto = a_otro(mut b, resto, sin, k);
+    let ultimo = guarda(mut b, k, paso(Hace.Cuenta, k, 1, 0), [vale(hasta), vale(resto)]);
+    escribe(mut b, v, paso(Hace.Cuenta, k, 1, 0), [vale(ultimo), vale(uno)]);
+    salta(mut b, dentro, dentro);
+    cuerpo(mut b, hijo(ref b, n, 2), fuera, 0);
+    let queda = compara(mut b, menor(), k, desde, v);
+    acaba(mut b, Fin.Si, queda, 0, sigue, fuera, sigue);
+    escribe(mut b, v, paso(Hace.Cuenta, k, 1, 0), [vale(v), vale(cada)]);
+    salta(mut b, dentro, fuera);
+    b.unidad
+}
+
+/// Los mismos bits en otro tipo igual de ancho.
+fn a_otro(b: mut Baja, x: U32, de: U32, a: U32) -> U32 effects { alloc } {
+    if de == a { return x; }
+    if b.m.operandos[x].es == Es.Entero and let Some(v) = b.m.textos[b.m.operandos[x].dato].parse_u64() {
+        return entero(mut b, a, v);
+    }
+    let mut p = paso(Hace.Recorta, a, 0, 0);
+    p.de = de;
+    guarda(mut b, a, p, [vale(x)])
+}
+
 fn para_rango(b: mut Baja, n: U32) -> U32 effects { alloc } {
     let v = suya(ref b, dato(ref b, n));
     let k = entero_de(mut b, tipo_de(ref b, v));
     let desde = operando(mut b, hijo(ref b, n, 0));
     let hasta = operando(mut b, hijo(ref b, n, 1));
+    if b.m.t.nodos[n].cuantos > 3 { return con_paso(mut b, n, v, desde, hasta); }
     if b.m.t.nodos[n].otro == 2 {
         let desde = guarda_lo_de(mut b, desde, k);
         asigna(mut b, v, hasta);

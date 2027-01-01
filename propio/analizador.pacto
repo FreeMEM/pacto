@@ -100,11 +100,13 @@ pub enum Forma {
     Presta,
     Elementos,
     /// `[v for i, x in l if c]`. `dato`: la ficha de la `x`. Lo que se mete, desde dónde (o la lista), hasta dónde?, una Lista
-    /// con la condición?, cuya ficha es el `if`, y AlReves?. La del `for` va delante de sus variables.
+    /// con la condición?, cuya ficha es el `if`, CadaTantos? y AlReves?. La del `for` va delante de sus variables.
     Cada,
     Alguno,
     /// El `reversed` de un `for`. Es su último hijo, si lo lleva.
     AlReves,
+    /// El `step 4` de un `for`, con su número. Va delante de ese.
+    CadaTantos,
     /// Texto (el motivo), Bloque.
     Inseguro,
     Unario,
@@ -1125,18 +1127,42 @@ pub fn al_reves(l: ref Leido, n: U32) -> Bool {
     hay > 0 and l.arbol.nodos[hijo(ref l.arbol, n, hay - 1)].forma == Forma.AlReves
 }
 
-/// La Lista de un `par for` con lo que va en su `with mut`; 0 si es un `for`.
-pub fn lista_de_par(l: ref Leido, n: U32) -> U32 { if al_reves(ref l, n) { 0 } else { hijo(ref l.arbol, n, 3) } }
-
-/// El `reversed` de un `for`, si está: solo es palabra clave detrás de lo que se recorre. Lo deja apartado.
-fn del_reves(p: mut Analizador) -> U32 effects { alloc } {
-    if not hay_palabra(ref p, "reversed") { return 0; }
-    hoja(mut p, Forma.AlReves, 0);
-    p.pila.pop().unwrap_or(0)
+/// El 4 de un `for i in a..b step 4`, suelto o dentro de un `[…]` o un `any(…)`; 0 si no lo lleva.
+pub fn paso_de(l: ref Leido, n: U32) -> U32 {
+    let x = hijo(ref l.arbol, n, l.arbol.nodos[n].cuantos - 2);
+    if x != 0 and l.arbol.nodos[x].forma == Forma.CadaTantos { hijo(ref l.arbol, x, 0) } else { 0 }
 }
 
-/// `for x in lista { }`, `for i, x in lista { }`, `for i in a..b { }`, con `reversed` detrás o sin él, o `par for i in a..b with mut
-/// l { }`.
+/// La Lista de un `par for` con lo que va en su `with mut`; 0 si es un `for`.
+pub fn lista_de_par(l: ref Leido, n: U32) -> U32 {
+    let x = hijo(ref l.arbol, n, 3);
+    if x != 0 and l.arbol.nodos[x].forma == Forma.Lista { x } else { 0 }
+}
+
+/// El `step 4` de un `for`, si está: solo es palabra clave detrás de un rango. Lo deja apartado.
+fn cada_tantos(p: mut Analizador, rango: Bool, sin_registro: Bool) -> Result[U32, Fallo] effects { alloc } {
+    if not hay_palabra(ref p, "step") { return Ok(0); }
+    if not rango { return Err(sintaxis(ref p, p.i, "'step' solo va detrás de un rango: for i in 0..l.len() step 2")); }
+    let base = p.pila.len();
+    let ficha = p.i;
+    p.i += 1;
+    expresion(mut p, sin_registro)?;
+    cierra(mut p, Forma.CadaTantos, ficha, 0, base);
+    Ok(p.pila.pop().unwrap_or(0))
+}
+
+/// El `reversed` de un `for`, si está: solo es palabra clave detrás de lo que se recorre. Lo deja apartado.
+fn del_reves(p: mut Analizador) -> Result[U32, Fallo] effects { alloc } {
+    if not hay_palabra(ref p, "reversed") { return Ok(0); }
+    hoja(mut p, Forma.AlReves, 0);
+    if hay_palabra(ref p, "step") {
+        return Err(sintaxis(ref p, p.i, "el paso va antes: for i in 0..n step 2 reversed"));
+    }
+    Ok(p.pila.pop().unwrap_or(0))
+}
+
+/// `for x in lista { }`, `for i, x in lista { }`, `for i in a..b step 2 { }`, con `reversed` detrás o sin él, o `par for i in a..b with
+/// mut l { }`.
 fn para(p: mut Analizador, es_par: Bool) -> Result[(), Fallo] effects { alloc } {
     let base = p.pila.len();
     let ficha = p.i;
@@ -1150,10 +1176,14 @@ fn para(p: mut Analizador, es_par: Bool) -> Result[(), Fallo] effects { alloc } 
     exige(mut p, "in")?;
     expresion(mut p, true)?;
     sin_final(ref p, "un for")?;
-    if come(mut p, "..") { expresion(mut p, true)?; } else { falta(mut p); }
-    let suya = p.i;
+    let rango = come(mut p, "..");
+    if rango { expresion(mut p, true)?; } else { falta(mut p); }
     // Van escritas delante del bloque, y en el árbol detrás: esperan aquí.
-    let mut escribe = del_reves(mut p);
+    let suya = p.i;
+    let paso = cada_tantos(mut p, rango, true)?;
+    if paso != 0 and es_par { return Err(sintaxis(ref p, suya, "un par for va de uno en uno: quita el 'step'")); }
+    let suya = p.i;
+    let mut escribe = del_reves(mut p)?;
     if escribe != 0 and es_par { return Err(sintaxis(ref p, suya, "un par for no va en orden: quita 'reversed'")); }
     let lista = p.pila.len();
     if es_par {
@@ -1169,6 +1199,7 @@ fn para(p: mut Analizador, es_par: Bool) -> Result[(), Fallo] effects { alloc } 
         let _espera = p.pila.pop();
     }
     bloque(mut p)?;
+    if paso != 0 { p.pila.push(paso); }
     p.pila.push(escribe);
     cierra_bucle(mut p, Forma.Para, ficha, variable, base);
     Ok(())
@@ -1182,8 +1213,10 @@ fn cada(p: mut Analizador, forma: Forma, cierre: Text, ficha: U64, base: U64) ->
     exige(mut p, "in")?;
     expresion(mut p, false)?;
     sin_final(ref p, "un for")?;
-    if come(mut p, "..") { expresion(mut p, false)?; } else { falta(mut p); }
-    let atras = del_reves(mut p);
+    let rango = come(mut p, "..");
+    if rango { expresion(mut p, false)?; } else { falta(mut p); }
+    let paso = cada_tantos(mut p, rango, false)?;
+    let atras = del_reves(mut p)?;
     let si = p.i;
     if come(mut p, "if") {
         let suya = p.pila.len();
@@ -1192,6 +1225,7 @@ fn cada(p: mut Analizador, forma: Forma, cierre: Text, ficha: U64, base: U64) ->
     } else {
         falta(mut p);
     }
+    if paso != 0 { p.pila.push(paso); }
     p.pila.push(atras);
     exige(mut p, cierre)?;
     cierra(mut p, forma, ficha, variable, base);

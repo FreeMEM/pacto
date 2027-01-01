@@ -78,10 +78,11 @@ fn fmt(e: &Expr, parent: u8) -> String {
 /// `v for x in l if c`.
 fn fmt_cada(c: &Cada) -> String {
     let mut s = format!("{} for ", fmt(c.valor, 0));
-    if let ExprK::For { cual, var, inicio, fin, al_reves, .. } = &c.para.k {
+    if let ExprK::For { cual, var, inicio, fin, paso, al_reves, .. } = &c.para.k {
         s += &cual.as_ref().map_or(String::new(), |i| format!("{i}, "));
         s += &format!("{var} in {}", fmt(inicio, 0));
         s += &fin.as_ref().map_or(String::new(), |f| format!("..{}", fmt(f, 0)));
+        s += &paso.as_ref().map_or(String::new(), |p| format!(" step {}", fmt(p, 0)));
         s += if *al_reves { " reversed" } else { "" };
     }
     s + &c.si.map_or(String::new(), |x| format!(" if {}", fmt(x, 0)))

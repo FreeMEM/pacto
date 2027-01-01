@@ -184,6 +184,20 @@ impl F<'_, '_> {
                 let pos = *pos;
                 self.si_no(&ok, |s| s.fija("R0005", "división por cero", pos, None));
             }
+            Check::Paso { b, pos } => {
+                let t = self.tipo_op(b);
+                let y = self.op(b);
+                let suyo = self.g.entero(&t).expect("entero");
+                let ok = self.c.op(if suyo.con_signo { "icmp sgt" } else { "icmp ugt" }, &format!("i{}", suyo.bits), &y, "0");
+                let p = self.ptr_op(b);
+                let pos = *pos;
+                self.si_no(&ok, |s| {
+                    s.con_texto("R0014", pos, None, |s, o| {
+                        s.g.empuja(&mut s.c, o, "el paso de un for tiene que ser 1 o más, y es ");
+                        s.g.mostrar_dentro(&mut s.c, o, &p, &t);
+                    });
+                });
+            }
             Check::Desplaza { b, t: que, pos } => {
                 let t = self.g.entero(&self.tipo_op(b)).expect("entero");
                 let y = self.op(b);

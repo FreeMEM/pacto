@@ -1232,6 +1232,10 @@ fn sobra(m: ref Mir, a: ref Analisis, e: ref Estado, p: ref Paso, s: mut Marcas)
             let Some(b) = vale(ref m, ref a, ref e, uno) else { return false; };
             cotas.menor(ref cotas.natural(0), ref b.de) or cotas.es_negativo(ref b.a)
         },
+        Hace.MiraPaso => {
+            let Some(b) = vale(ref m, ref a, ref e, uno) else { return false; };
+            cotas.menor(ref cotas.natural(0), ref b.de)
+        },
         Hace.MiraRango => {
             if a.tipos[p.de].bits == 0 { return false; }
             let Some(todas) = limites(ref a, p.tipo) else { return false; };
@@ -1650,8 +1654,20 @@ type Fijo {
     viven: Listas,
 }
 
-/// Lo que se sabe al salir de un bloque si se entra con `e`, según a cuál se vaya. Si `mira`, apunta en `sobran` las
-/// comprobaciones que nunca fallan.
+/// Un `if` que siempre va al mismo bloque.
+type Siempre {
+    bloque: U32,
+    a: U32,
+}
+
+/// Lo que se puede quitar: las comprobaciones que nunca fallan y los `if` que no eligen.
+type Sobran {
+    pasos: List[U32],
+    siempre: List[Siempre],
+}
+
+/// Lo que se sabe al salir de un bloque si se entra con `e`, según a cuál se vaya. Si `mira`, apunta en `sobran` lo que se puede
+/// quitar de él.
 fn salidas(
     m: ref Mir,
     a: ref Analisis,
@@ -1659,18 +1675,24 @@ fn salidas(
     k: U64,
     e: mut Estado,
     mira: Bool,
-    sobran: mut List[U32],
+    sobran: mut Sobran,
     s: mut Marcas,
 ) -> List[Va] effects { alloc } {
     if e.muerto { return []; }
     let b = ref m.bloques[a.bloques + k];
     for j in b.desde..b.hasta {
-        if mira and sobra(ref m, ref a, ref e, ref m.pasos[j], mut s) { sobran.push(j); }
+        if mira and sobra(ref m, ref a, ref e, ref m.pasos[j], mut s) { sobran.pasos.push(j); }
         paso(ref m, ref a, mut e, ref m.pasos[j], mut s);
         cambia_partes(ref m, ref a, mut e, ref m.pasos[j]);
     }
     let mut van = siguientes(ref m, ref a, k, ref e, mut s);
     for mut va in van { poda(ref m, ref a, mut va.e, ref viven, va.a, (a.hay + 63) / 64, mut s); }
+    if mira and van.len() == 2 and van[0].a != van[1].a and van[0].e.muerto != van[1].e.muerto {
+        sobran.siempre.push(Siempre {
+            bloque: a.bloques + k,
+            a: a.bloques + van[if van[0].e.muerto { 1 } else { 0 }].a,
+        });
+    }
     van
 }
 
@@ -1698,7 +1720,7 @@ fn punto_fijo(m: ref Mir, a: ref Analisis, f: ref Funcion, s: mut Marcas) -> Opt
     let mut entradas: List[Option[Estado]] = [None for _k in puesto];
     entradas[0] = Some(al_empezar(ref m, ref a, f.params));
     let mut cambios: List[U64] = [0; cuantos];
-    let mut nadie: List[U32] = [];
+    let mut nadie = Sobran { pasos: [], siempre: [] };
     // Siempre el primero que quede: así un bucle se asienta antes de seguir por lo que va detrás.
     let mut pendientes: List[Bool] = [false; orden.len()];
     pendientes[0] = true;
@@ -1751,13 +1773,13 @@ fn es_la_misma(m: ref Mir, ya: ref Option[Estado], e: ref Estado) -> Bool {
     match ya { Some(ya) => iguales(ref m, ref ya, ref e), None => false }
 }
 
-/// Las comprobaciones de una función que nunca fallan.
+/// Lo que se puede quitar de una función.
 ///
 /// Si algo se ensanchó, se miran con lo que sale de verdad de cada bloque, ya sin ensanchar: en `while k < 7 { k += 1; }`
 /// `k` se ensanchó hasta el límite de su tipo, y así se sabe que acaba en 7. Con una pasada basta.
-fn de_funcion(m: ref Mir, a: ref Analisis, f: ref Funcion) -> List[U32] effects { alloc } {
+fn de_funcion(m: ref Mir, a: ref Analisis, f: ref Funcion) -> Sobran effects { alloc } {
     let mut s = hechos.marcas(a.hay * 2);
-    let mut sobran: List[U32] = [];
+    let mut sobran = Sobran { pasos: [], siempre: [] };
     let Some(fijo) = punto_fijo(ref m, ref a, ref f, mut s) else { return sobran; };
     let mut nuevas: List[Option[Estado]] = [];
     if fijo.ensanchado {
@@ -1786,10 +1808,10 @@ fn de_funcion(m: ref Mir, a: ref Analisis, f: ref Funcion) -> List[U32] effects 
     sobran
 }
 
-/// Una parte de las funciones: con qué se miran y las comprobaciones que les sobran.
+/// Una parte de las funciones: con qué se miran y lo que les sobra.
 type Parte {
     a: Analisis,
-    sobran: List[U32],
+    sobran: Sobran,
 }
 
 /// Mira la función `k`.
@@ -1804,16 +1826,21 @@ fn mira(m: ref Mir, p: mut Parte, k: U64) effects { alloc } {
     if k >= condiciones {
         p.a.prestadas += [m.t.funciones[k - condiciones].locales[x].clase == Clase.Ref for x in 0..f.params];
     }
-    p.sobran += de_funcion(ref m, ref p.a, ref f);
+    let suyo = de_funcion(ref m, ref p.a, ref f);
+    p.sobran.pasos += suyo.pasos;
+    p.sobran.siempre += suyo.siempre;
 }
 
-/// Quita de un programa las comprobaciones que nunca fallan, y dice cuántas eran.
+/// Quita de un programa las comprobaciones que nunca fallan, y dice cuántas eran. También los `if` que siempre van al mismo sitio.
 ///
 /// Cada función se mira sola, así que se reparten entre los núcleos. A saltos: las que más cuestan suelen ir juntas.
 pub fn demuestra(m: mut Mir) -> U64 effects { alloc, par } {
     let a = analisis(mut m);
     let cuantas = (m.funciones.len() / 32 + 1).min(32);
-    let mut partes: List[Parte] = [Parte { a: a.copy(), sobran: [] } for _ in 0..cuantas];
+    let mut partes: List[Parte] = [
+        Parte { a: a.copy(), sobran: Sobran { pasos: [], siempre: [] } }
+        for _ in 0..cuantas
+    ];
     par for p in 0..cuantas with mut partes {
         let mut k = p;
         while k < m.funciones.len() {
@@ -1823,8 +1850,13 @@ pub fn demuestra(m: mut Mir) -> U64 effects { alloc, par } {
     }
     let mut quitadas: U64 = 0;
     for p in partes {
-        for j in p.sobran { m.pasos[j].hace = Hace.Nada; }
-        quitadas += p.sobran.len();
+        for j in p.sobran.pasos { m.pasos[j].hace = Hace.Nada; }
+        for x in p.sobran.siempre {
+            let b = mut m.bloques[x.bloque];
+            b.fin = Fin.Salta;
+            b.a = x.a;
+        }
+        quitadas += p.sobran.pasos.len();
     }
     quitadas
 }
