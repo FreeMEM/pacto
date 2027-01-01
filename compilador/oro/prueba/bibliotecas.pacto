@@ -6,7 +6,7 @@ module compilador.oro.prueba.bibliotecas level 2
 use bibliotecas.http
 use bibliotecas.http.{Respuesta, Turno}
 use bibliotecas.json
-use bibliotecas.json.{Json}
+use bibliotecas.json.{Campo, Json}
 
 /// Lo que se manda a un servidor: peticiones enteras, a trozos o con un largo que se sabe, y lo que no lo es.
 enum Envio {
@@ -85,6 +85,273 @@ fn json_no_para(b: List[U8]) -> Bool effects { alloc }
     ensures result
 {
     match json.lee(ref b) { Ok(_) => true, Err(f) => f.linea > 0 }
+}
+
+/// Las cuatro cifras de `\\u`, en mayúsculas o en minúsculas.
+fn barra_u(n: U32, mayusculas: Bool) -> Text effects { alloc } {
+    let cifras = if mayusculas { "0123456789ABCDEF" } else { "0123456789abcdef" };
+    let c = cifras.bytes();
+    let b = [c[n >> 12 & 15], c[n >> 8 & 15], c[n >> 4 & 15], c[n & 15]];
+    "\\u" + b.utf8().unwrap_or("")
+}
+
+/// Una letra como va en JSON sin salirse del ASCII: las que no caben en cuatro cifras, en dos mitades.
+fn letra(n: U32, mayusculas: Bool) -> Text effects { alloc } {
+    if n < 65536 { return barra_u(n, mayusculas); }
+    barra_u(55296 + (n - 65536 >> 10), mayusculas) + barra_u(56320 + (n - 65536 & 1023), mayusculas)
+}
+
+/// Los números de las letras de un texto.
+fn letras(t: ref Text) -> List[U32] effects { alloc } {
+    let b = t.bytes();
+    let mut da: List[U32] = [];
+    let mut k: U64 = 0;
+    while k < b.len() {
+        let x: U32 = b[k];
+        let son: U64 = if x < 128 { 1 } else if x < 224 { 2 } else if x < 240 { 3 } else { 4 };
+        let mut n = if son == 1 { x } else { x & (127 >> son) };
+        for j in 1..son { n = n * 64 + (b[k + j] & 63); }
+        da.push(n);
+        k += son;
+    }
+    da
+}
+
+fn json_con_barras(t: Text, mayusculas: Bool) -> Bool effects { alloc }
+    ensures result
+{
+    let mut l = "\"";
+    for n in letras(ref t) { l += letra(n, mayusculas); }
+    l += "\"";
+    json.lee_texto(ref l) == Ok(Json.Texto(t))
+}
+
+fn json_una_letra(n: U32) -> Bool effects { alloc }
+    requires n < 1114112 and (n < 55296 or n > 57343)
+    ensures result
+{
+    let l = "\"" + letra(n, false) + "\"";
+    match json.lee_texto(ref l) { Ok(Json.Texto(t)) => letras(ref t) == [n], _ => false }
+}
+
+/// Donde cambia lo que ocupa una letra.
+fn json_letra_del_borde(cual: U8, menos: U8) -> Bool effects { alloc }
+    ensures result
+{
+    json_una_letra([128, 2048, 55295, 57346, 65536, 1114111][cual % 6] - menos % 3)
+}
+
+fn json_no_saca_nada_raro(t: Text) -> Bool effects { alloc }
+    ensures result "ni saltos de línea ni nada por debajo del espacio"
+{
+    let mut da: List[U8] = [];
+    json.comillas(mut da, ref t);
+    for x in da { if x < 32 { return false; } }
+    true
+}
+
+fn json_hasta_200(mas: U8, objetos: Bool) -> Bool effects { alloc }
+    ensures result
+{
+    let n: U64 = 190 + mas % 20;
+    let abre = if objetos { "{\"\":" } else { "[" };
+    let cierra = if objetos { "}" } else { "]" };
+    let mut l = "";
+    for _k in 0..n { l += abre; }
+    l += "1";
+    for _k in 0..n { l += cierra; }
+    match json.lee_texto(ref l) { Ok(_) => n <= 200, Err(_) => n > 200 }
+}
+
+/// Un número, por partes.
+type Escrito {
+    menos: Bool,
+    cifras: U64,
+    /// Se escriben otra vez detrás.
+    otras: Option[U64],
+    decimales: Option[U32],
+    exponente: Option[Exponente],
+}
+
+type Exponente {
+    grande: Bool,
+    con_mas: Bool,
+    n: I16,
+}
+
+fn json_numero(e: Escrito) -> Bool effects { alloc }
+    ensures result "el mismo que lee 'parse_float', y entero si cabe"
+{
+    let mut t = if e.menos { "-" } else { "" };
+    t += e.cifras.to_text();
+    let mut llano = true;
+    match e.otras {
+        Some(n) => { if e.cifras > 0 { t += n.to_text(); } },
+        None => {},
+    }
+    match e.decimales {
+        Some(n) => {
+            t += f".{n}";
+            llano = false;
+        },
+        None => {},
+    }
+    match e.exponente {
+        Some(x) => {
+            t += (if x.grande { "E" } else { "e" }) + (if x.con_mas and x.n >= 0 { "+" } else { "" }) + x.n.to_text();
+            llano = false;
+        },
+        None => {},
+    }
+    match json.lee_texto(ref t) {
+        Ok(Json.Entero(n)) => llano and (n.to_text() == t or t == "-0"),
+        Ok(Json.Decimal(x)) => t.parse_float() == Some(x) and (not llano or x >= 9.2e18 or x <= -9.2e18),
+        Ok(_) => false,
+        Err(_) => t.parse_float() == None,
+    }
+}
+
+/// Los enteros del borde, que no salen casi nunca.
+fn json_del_borde(menos: Bool, mas: U8) -> Bool effects { alloc }
+    ensures result
+{
+    let mas: U64 = mas % 16;
+    let m = 9223372036854775800 + mas;
+    let t = (if menos { "-" } else { "" }) + m.to_text();
+    let cabe = m <= 9223372036854775807 or menos and m == 9223372036854775808;
+    match json.lee_texto(ref t) {
+        Ok(Json.Entero(n)) => cabe and n.to_text() == t,
+        Ok(Json.Decimal(_)) => not cabe,
+        _ => false,
+    }
+}
+
+fn json_bytes_sueltos(b: List[U8]) -> Bool effects { alloc }
+    requires not b.contains(34) and not b.contains(92)
+    ensures result "un texto con lo que sea dentro"
+{
+    let l = [34] + b + [34];
+    let mut raro = false;
+    for x in b { if x < 32 { raro = true; } }
+    match json.lee(ref l) {
+        Ok(Json.Texto(t)) => t.bytes() == b and not raro,
+        Ok(_) => false,
+        Err(_) => raro or b.utf8() == None,
+    }
+}
+
+fn json_dice_donde(linea: U64, columna: U64) -> Bool effects { alloc }
+    requires linea > 0 and linea < 50 and columna > 0 and columna < 50
+    ensures result
+{
+    let mut l = "";
+    for _k in 1..linea { l += " \n"; }
+    for _k in 1..columna { l += "\t"; }
+    l += "x";
+    match json.lee_texto(ref l) { Ok(_) => false, Err(f) => f.linea == linea and f.columna == columna }
+}
+
+fn json_sobra(a: Json, b: Json) -> Bool effects { alloc }
+    ensures result "dos valores seguidos no son JSON"
+{
+    let l = json.escribe(ref a) + " " + json.escribe(ref b);
+    match json.lee_texto(ref l) { Ok(_) => false, Err(_) => true }
+}
+
+/// Espacios, tabuladores y saltos de línea: dos bits, uno.
+fn hueco(n: U8) -> Text effects { alloc } {
+    let son = [" ", "\t", "\n", "\r"];
+    son[n & 3] + son[n >> 2 & 3]
+}
+
+fn json_con_espacios(j: Json, n: U8) -> Bool effects { alloc }
+    ensures result
+{
+    let e = hueco(n);
+    let t = json.escribe(ref j);
+    let l = f"{e}[{e}{t}{e},{e}{{{e}\"\"{e}:{e}{t}{e}}}{e}]{e}";
+    match json.lee_texto(
+        ref l,
+    ) { Ok(otro) => otro == Json.Lista([j.copy(), Json.Objeto([Campo { clave: "", valor: j }])]), Err(_) => false }
+}
+
+fn json_a_medias(j: Json, k: U64) -> Bool effects { alloc }
+    ensures result "un trozo del principio no es JSON"
+{
+    let t = json.escribe(ref j);
+    let l = f"[{t}]".bytes();
+    let trozo = l[0..k % l.len()].copy();
+    match json.lee(ref trozo) { Ok(_) => false, Err(_) => true }
+}
+
+fn json_mal_escrito(j: Json, cual: U64, sigue: Bool) -> Bool effects { alloc }
+    ensures result
+{
+    let mal = [
+        "01", "-", "-a", "1.", "1.e1", "1e", "1e+", ".5", "+1", "1e999", "nul", "True", "'a'", "", ",", "[1,]",
+        "[1 2]", "[1}", "{\"a\"}", "{\"a\" 1}", "{1:2}", "{\"a\":1,}", "{\"a\":1]", "\"\\x\"", "\"\\u12g4\"",
+        "\"\\u12G4\"", "\"\\u12/4\"", "\"\\u12:4\"", "\"\\u12@4\"", "\"\\u12`4\"", "\"\\ud800\"", "\"\\udc00\"",
+        "\"\\udc00\\udc00\"", "\"\\ud800\\u0041\"", "\"\\ud800\\ue000\"", "\"\\ud800\\n0041\"", "\"\\ud800/udc00\"",
+        "\"\n\"", "\"\t\"", "\"",
+    ];
+    let suyo = ref mal[cual % mal.len()];
+    let t = json.escribe(ref j);
+    let l = if sigue { f"[{suyo},{t}]" } else { f"[{t},{suyo}]" };
+    match json.lee_texto(ref l) { Ok(_) => false, Err(_) => true }
+}
+
+/// Lo que se mira en un objeto, contra lo mismo dicho de otra manera.
+fn json_mira(son: List[Campo], suya: U64) -> Bool effects { alloc }
+    ensures result
+{
+    let clave = if son.is_empty() { "a" } else { son[suya % son.len()].clave.copy() };
+    let mut ultimo = Json.Nulo;
+    for c in son { if c.clave == clave { ultimo = c.valor.copy(); } }
+    let hay = not son.is_empty();
+    let j = Json.Objeto(son);
+    json.tiene(ref j, ref clave) == hay
+        and match ultimo {
+            Json.Texto(t) => json.texto(ref j, ref clave) == Some(t.copy()) and json.entero(ref j, ref clave) == None,
+            Json.Entero(
+                n,
+            ) => json.entero(ref j, ref clave) == Some(n) and json.decimal(ref j, ref clave) == Some(n.to_f64()),
+            Json.Decimal(x) => json.decimal(ref j, ref clave) == Some(x) and json.texto(ref j, ref clave) == None,
+            Json.Logico(si) => json.logico(ref j, ref clave) == Some(si) and json.decimal(ref j, ref clave) == None,
+            _ => json.logico(ref j, ref clave) == None,
+        }
+}
+
+fn json_no_esta(j: Json, clave: Text) -> Bool effects { alloc }
+    ensures result "lo que no está no está, y no para el programa"
+{
+    match j {
+        Json.Objeto(son) => {
+            for c in son { if c.clave == clave { return json.tiene(ref j, ref clave); } }
+        },
+        _ => {},
+    }
+    not json.tiene(ref j, ref clave)
+        and json.texto(ref j, ref clave) == None
+        and json.entero(ref j, ref clave) == None
+        and json.decimal(ref j, ref clave) == None
+        and json.logico(ref j, ref clave) == None
+}
+
+fn json_de_control(cual: U8) -> Bool effects { alloc }
+    ensures result "las que van con barra"
+{
+    let t = [cual % 32].utf8().unwrap_or("");
+    let j = Json.Texto(t);
+    let l = json.escribe(ref j);
+    json.lee_texto(ref l) == Ok(j)
+}
+
+fn json_infinito(menos: Bool) -> Bool effects { alloc }
+    ensures result
+{
+    let x = 1.0e300 * 1.0e300;
+    let j = Json.Decimal(if menos { -x } else { x });
+    json.escribe(ref j) == "null"
 }
 
 fn decimal_va_y_vuelve(x: F64) -> Bool effects { alloc }

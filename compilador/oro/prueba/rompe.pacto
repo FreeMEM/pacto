@@ -1,0 +1,73 @@
+module compilador.oro.prueba.rompe level 1
+
+// Lo que dice `pacto prueba --rompe` de este mismo fichero: qué se puede cambiar sin que lo note nadie.
+
+type Caja {
+    lado: U64,
+    pintada: Bool,
+}
+
+/// El contrato lo dice todo: no queda nada sin notar.
+fn mayor(a: I64, b: I64) -> I64
+    ensures result >= a and result >= b and (result == a or result == b)
+{
+    if a > b { a } else { b }
+}
+
+/// Promete poco: cualquier cuenta vale mientras no pase de cien.
+fn rebaja(precio: U64) -> U64
+    ensures result <= 100
+{
+    if precio > 100 { return 100; }
+    if precio >= 50 and precio % 2 == 0 { return precio - 10; }
+    precio
+}
+
+/// Se nota que falte la primera asignación. Que falte sumar cero, no.
+fn pinta(c: Caja) -> Caja
+    ensures result.pintada and result.lado == c.lado
+{
+    let mut da = c;
+    da.pintada = true;
+    da.lado += 0;
+    da
+}
+
+/// Nadie mira qué caso es. El último texto no se cambia: con espacios, casi siempre es un mensaje.
+fn nombre(n: U8) -> Text effects { alloc }
+    ensures result != ""
+{
+    match n {
+        0 => "cero",
+        1 | 2 => "poco" + "s",
+        _ => "un montón",
+    }
+}
+
+fn media(x: F64) -> F64
+    requires x > 0.0 and x < 1.0e10
+    ensures result < x
+{
+    x * 0.5
+}
+
+/// Si se rompe, no acaba nunca: eso también se nota.
+fn cuenta(n: U8) -> U64
+    ensures result == n
+{
+    let mut k: U64 = 0;
+    while k < n { k += 1; }
+    k
+}
+
+/// Una genérica se rompe a la vez para todos sus tipos.
+fn hay[T](l: ref List[T], cuantos: U64) -> Bool { l.len() + 1 > cuantos }
+
+fn hay_uno(a: List[U8], b: List[Text]) -> Bool
+    ensures result
+{
+    hay(ref a, 1) != a.is_empty() and hay(ref b, 1) != b.is_empty()
+}
+
+/// A esta no la llama nadie.
+fn suelta(n: U64) -> U64 { n / 2 }

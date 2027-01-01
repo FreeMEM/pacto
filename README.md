@@ -87,7 +87,8 @@ compilador/target/release/pacto build ejemplos/hola.pacto -o hola  # native exec
 and `pacto explica` describes it in Spanish. All the commands are in [LEEME.md](LEEME.md).
 
 `pacto prueba` calls every function that promises something with `ensures` with 10,000 made-up inputs, and when one fails it
-looks for the simplest input that still does. It is written in Pacto too: `cargo tareas propio` builds it.
+looks for the simplest input that still does. With `--rompe file.pacto` it breaks that file on purpose, one operator, number
+or `if` at a time, and lists the changes that no contract notices. It is written in Pacto too: `cargo tareas propio` builds it.
 
 `pacto fmt` writes programs in their only format. It is written in Pacto, so it is built apart, with `cargo tareas fmt`
 in `compilador/`. `cargo tareas propio` also builds the compiler written in Pacto: with `PACTO_PROPIO=1`, the

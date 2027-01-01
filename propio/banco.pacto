@@ -21,7 +21,7 @@ use propio.tipos
 use propio.traduce
 use propio.traduce.{Traducido}
 use propio.valores
-use propio.valores.{Valor}
+use propio.valores.{Clase, Valor}
 
 /// Dónde se inventan las entradas y se hacen las llamadas.
 pub type Banco {
@@ -172,15 +172,30 @@ fn otra(b: mut Banco, hay: U64, quiere: U64) -> Bool effects { alloc } {
     sale(mut b, 1, if hay < quiere { 1 } else { 0 }) == 1 and b.vale
 }
 
+/// La letra que lleva ese número. "" si no es de ninguna, o si es de las que no se ven y casi nadie usa: no se sabría cuál falla.
+fn letra(n: U32) -> Text effects { alloc } {
+    if n > 126 and n < 161 { return ""; }
+    let b: List[U8] = if n < 128 { [n] }
+        else if n < 2048 { [192 + (n >> 6), 128 + (n & 63)] }
+        else if n < 65536 { [224 + (n >> 12), 128 + (n >> 6 & 63), 128 + (n & 63)] }
+        else { [240 + (n >> 18), 128 + (n >> 12 & 63), 128 + (n >> 6 & 63), 128 + (n & 63)] };
+    b.utf8().unwrap_or("")
+}
+
 fn texto(b: mut Banco, hondo: U64) -> Text effects { alloc } {
     let quiere = largo(mut b, hondo);
     let mut da = "";
     let mut hay: U64 = 0;
     while otra(mut b, hay, quiere) {
         let cuantos = b.trozos.len();
-        let quiere = tira(mut b, cuantos);
-        let k = sale(mut b, cuantos - 1, quiere);
-        da += b.trozos[k];
+        // Uno de cada diez es una letra cualquiera. Van detrás de los trozos, que se leen mejor.
+        let quiere = if tira(mut b, 10) == 0 {
+            cuantos + propone(mut b, 2, false) % 1114112
+        } else {
+            tira(mut b, cuantos)
+        };
+        let k = sale(mut b, cuantos + 1114111, quiere);
+        if k < cuantos { da += b.trozos[k]; } else { da += letra(k - cuantos); }
         hay += 1;
     }
     da
@@ -378,14 +393,15 @@ pub fn prepara(b: mut Banco, f: ref Probada, reloj: ref Key[Clock]) effects { al
 }
 
 /// Lo que lleva escrito el programa: números, decimales y textos.
-fn escritos(b: mut Banco) effects { alloc } {
+fn escritos(b: mut Banco, otro: U64) effects { alloc } {
     b.decimales = [0.1, 0.5, 1.0e-300, 5.0e-324, 1.0e300, 1.7976931348623157e308, -1.7976931348623157e308, -0.0];
     b.trozos = [
         "a", "b", "z", "A", "0", "1", "9", " ", "\n", "\t", "\"", "\\", "'", ",", ".", ":", ";", "-", "+", "_", "/",
         "=", "&", "%", "<", ">", "(", ")", "[", "]", "{", "}", "ñ", "é", "€", "🎵", "\r", "\0",
     ];
     for k in 0..b.q.p.t.c.l.fichas.len() {
-        if base.fichero(ref b.q.p.t.c, k) != 0 { continue; }
+        let suyo = base.fichero(ref b.q.p.t.c, k);
+        if suyo != 0 and suyo != otro { continue; }
         let f = b.q.p.t.c.l.fichas[k].copy();
         match f.clase {
             lexico.Clase.Entero => {
@@ -406,8 +422,8 @@ fn escritos(b: mut Banco) effects { alloc } {
     }
 }
 
-/// Un banco con ese programa.
-pub fn monta(p: Traducido) -> Banco effects { alloc } {
+/// Un banco con ese programa. Las entradas llevan lo que está escrito en él y en el fichero `otro`.
+pub fn monta(p: Traducido, otro: U64) -> Banco effects { alloc } {
     let condiciones = p.codigo.funciones.len() - p.t.refinados.len();
     let mundo = llaves.mundo([], ".", []);
     let mut b = Banco {
@@ -424,7 +440,7 @@ pub fn monta(p: Traducido) -> Banco effects { alloc } {
         condiciones: condiciones,
         queda: 0,
     };
-    escritos(mut b);
+    escritos(mut b, otro);
     b
 }
 
@@ -433,4 +449,60 @@ pub fn siembra(b: mut Banco, semilla: U64, nombre: ref Text) effects { alloc } {
     b.azar = semilla;
     for x in nombre.bytes() { b.azar = (b.azar ^ x) *% 1099511628211; }
     b.repite = false;
+}
+
+// --- escribirlos ---
+
+/// Un texto entre comillas, como se escribe en un programa.
+fn comillas(t: ref Text) -> Text effects { alloc } {
+    let mut da: List[U8] = [34];
+    for x in t.bytes() {
+        if x < 32 and x != 0 and x != 9 and x != 10 and x != 13 {
+            // Pacto no tiene cómo escribirlos, y en una pantalla no se ven.
+            da += f"\\x{x / 16}".bytes();
+            da.push("0123456789abcdef".bytes()[x % 16]);
+            continue;
+        }
+        let otro: U8 = match x {
+            0 => 48,
+            9 => 116,
+            10 => 110,
+            13 => 114,
+            34 | 92 => x,
+            _ => {
+                da.push(x);
+                continue;
+            },
+        };
+        da.push(92);
+        da.push(otro);
+    }
+    da.push(34);
+    da.utf8().unwrap_or("")
+}
+
+/// Un valor, como se escribe en un programa.
+pub fn escribe(q: ref Maquina, v: ref Valor) -> Text effects { alloc } {
+    let nombres = ref q.p.t.c.t.nombres;
+    let mut da = "";
+    match v.clase {
+        Clase.Texto => {
+            let suyo = valores.texto(ref q.p.m, ref v);
+            return comillas(ref suyo);
+        },
+        Clase.Lista | Clase.Registro | Clase.Variante => {},
+        _ => { return valores.escribe(ref q.p.m, ref nombres, ref v); },
+    }
+    let hay = if v.clase == Clase.Variante and v.m == 0 { 0 } else { valores.cuantos(ref q.p.m, ref v) };
+    for k in 0..hay {
+        if k > 0 { da += ", "; }
+        if v.clase == Clase.Registro { da += base.texto(ref q.p.t.c, q.p.m.formas[v.uno].campos[k]) + ": "; }
+        let x = valores.uno_de(ref q.p.m, ref v, k);
+        da += escribe(ref q, ref x);
+    }
+    if v.clase == Clase.Lista { return f"[{da}]"; }
+    if v.clase == Clase.Registro { return f"{base.texto(ref q.p.t.c, q.p.m.formas[v.uno].nombre)} {{ {da} }}"; }
+    let como = base.texto(ref q.p.t.c, v.otro);
+    let de = if v.uno == q.p.m.opcion or v.uno == q.p.m.resultado { "" } else { base.texto(ref q.p.t.c, v.uno) + "." };
+    if hay == 0 { de + como } else { f"{de}{como}({da})" }
 }

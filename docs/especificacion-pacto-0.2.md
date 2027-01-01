@@ -372,6 +372,27 @@ fallo en ejecución[R0003] desbordamiento: 4294967296 se sale del rango de U32 (
 - **Siempre salen las mismas entradas**, así que un fallo se repite. `--semilla N` da otras, y `--casos N` dice cuántas.
 - **Que no falle no demuestra que esté bien.** Si lo que se quiere probar pide una entrada muy rara, puede no salir ninguna. Se ve pronto prometiendo lo contrario: tiene que fallar.
 
+**Romper el programa.** Un `ensures` que promete poco se cumple siempre. `pacto prueba programa.pacto --rompe fichero.pacto` prueba primero los contratos y, si se cumplen, estropea ese fichero a propósito, un sitio cada vez, y mira si alguno deja de cumplirse. Escribe lo que no ha notado nadie:
+
+```
+fn rebaja(precio: U64) -> U64
+    ensures result <= precio
+{
+    if precio >= 50 { return precio - 10; }
+    precio
+}
+
+$ pacto prueba caja.pacto --rompe caja.pacto
+rebaja: bien, 10000 casos
+caja.pacto, roto de 6 maneras: 5 no las nota nadie
+  caja.pacto:6: 49 en vez de 50, '>' en vez de '>=', el 'if' no entra nunca, 9 en vez de 10, sin hacer '-'
+```
+
+- **Qué rompe.** Deja una cuenta sin hacer, cambia una comparación por la que solo se distingue al ser iguales, un número o un texto por otro, entra siempre o nunca en un `if`, quita un caso de un `match`, un lado de un `and` o una asignación. No toca los contratos ni los textos con espacios, que casi siempre son mensajes.
+- **Qué fichero.** El del programa o el de cualquiera de los módulos que usa. Así un fichero de propiedades prueba una biblioteca: `pacto prueba propiedades.pacto --rompe bibliotecas/json.pacto`.
+- **Qué quiere decir una línea.** Que ahí el contrato promete poco, que falta una propiedad o que ese código sobra. También puede ser un cambio que da lo mismo: `a > b` y `a >= b` devuelven igual el mayor de los dos. Por eso no cuenta como fallo.
+- **Cuánto tarda.** Cada rotura son otros 1000 casos (menos, si se pide con `--casos`) de cada función que llega a ese sitio. Al final dice a qué funciones no llega ninguna.
+
 La anotación de coste (`cost time O(n), memory 512`) del diseño general queda para una versión posterior.
 
 ## Memoria: propiedad y préstamos

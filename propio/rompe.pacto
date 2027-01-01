@@ -1,0 +1,242 @@
+module propio.rompe level 1
+
+// `pacto prueba --rompe`: cambia una sola cosa de un fichero (un signo, un número, un `if`) y mira si alguna función deja de cumplir
+// lo que promete. Lo deja como estaba y va a por otra. La rotura que no nota nadie dice que ahí algo sobra o nadie lo prueba.
+
+use propio.analizador.{Forma}
+use propio.banco
+use propio.banco.{Banco, Caso, Probada}
+use propio.base
+use propio.con_tipos
+use propio.lexico
+use propio.maquina.{Maquina}
+use propio.traduce.{Haz, Instr}
+use propio.valores
+use propio.valores.{Valor}
+
+/// Una instrucción que pasa a ser otra.
+type Cambio {
+    donde: U64,
+    otra: Instr,
+}
+
+/// Algo que se cambia. Una función genérica está traducida varias veces, y se cambia en todas.
+pub type Rotura {
+    ficha: U32,
+    linea: U64,
+    que: Text,
+    /// En qué función está, de las traducidas.
+    en: U64,
+    cambios: List[Cambio],
+}
+
+/// Cómo ha ido: cuántas se han hecho, las que nadie ha notado y las funciones a las que no llega ninguna prueba.
+pub type Roto {
+    hechas: U64,
+    quedan: List[Rotura],
+    sin_llegar: List[Text],
+}
+
+fn instr(que: Haz, a: U32) -> Instr { Instr { que: que, a: a, b: 0, c: 0, ficha: 0 } }
+
+/// Dónde acaba una función: en la primera instrucción de la siguiente.
+fn hasta(q: ref Maquina, k: U64) -> U64 {
+    if k + 1 < q.p.codigo.funciones.len() { q.p.codigo.funciones[k + 1].desde } else { q.p.codigo.instr.len() }
+}
+
+/// Las funciones a las que se llega desde una, contando ella.
+fn alcanza(q: ref Maquina, desde: U64) -> List[Bool] effects { alloc } {
+    let mut da: List[Bool] = [];
+    for _f in q.p.codigo.funciones { da.push(false); }
+    let mut faltan = [desde];
+    while true {
+        let Some(k) = faltan.pop() else { break; };
+        if da[k] { continue; }
+        da[k] = true;
+        for n in q.p.codigo.funciones[k].desde..hasta(ref q, k) {
+            if q.p.codigo.instr[n].que == Haz.Llama { faltan.push(q.p.codigo.instr[n].a); }
+        }
+    }
+    da
+}
+
+/// Otro valor en lugar del que hay escrito, si es de los que se cambian: un número, un lógico o un texto.
+fn otro_valor(b: mut Banco, v: ref Valor) -> Option[Valor] effects { alloc } {
+    match v.clase {
+        valores.Clase.Entero => Some(valores.natural(if v.m == 0 { 1 } else { v.m - 1 })),
+        valores.Clase.Decimal => Some(valores.decimal(v.x + 1.0, v.uno == 1)),
+        valores.Clase.Logico => Some(valores.logico(not valores.verdad(ref v))),
+        valores.Clase.Texto => {
+            let suyo = valores.texto(ref b.q.p.m, ref v).copy();
+            // Uno con espacios es casi siempre un mensaje: nadie promete lo que dice.
+            if suyo.contains(" ") { return None; }
+            let vacio = suyo == "";
+            Some(valores.de_texto(mut b.q.p.m, if vacio { "a" } else { "" }))
+        },
+        _ => None,
+    }
+}
+
+/// Si lo que hay en una ficha es un valor escrito.
+fn es_literal(f: ref lexico.Ficha) -> Bool {
+    match f.clase {
+        lexico.Clase.Entero | lexico.Clase.Decimal | lexico.Clase.Texto => true,
+        _ => f.texto == "true" or f.texto == "false",
+    }
+}
+
+fn pon(b: ref Banco, da: mut List[Rotura], en: U64, que: Text, donde: U64, otra: Instr) effects { alloc } {
+    let suyo = Cambio { donde: donde, otra: otra };
+    let ficha = b.q.p.codigo.instr[donde].ficha;
+    for k in 0..da.len() {
+        if da[k].ficha == ficha and da[k].en != en and da[k].que == que {
+            da[k].cambios.push(suyo);
+            return;
+        }
+    }
+    da.push(Rotura { ficha: ficha, linea: b.q.p.t.c.l.fichas[ficha].linea, que: que, en: en, cambios: [suyo] });
+}
+
+/// Las roturas de la instrucción `n`, que es de la función `en`.
+fn de_una(b: mut Banco, en: U64, n: U64, da: mut List[Rotura]) effects { alloc } {
+    let i = b.q.p.codigo.instr[n].copy();
+    let f = i.ficha;
+    let escrito = b.q.p.t.c.l.fichas[f].copy();
+    match i.que {
+        Haz.Cuenta | Haz.Anade => {
+            let signos = con_tipos.cuentas();
+            pon(ref b, mut da, en, f"sin hacer '{signos[i.a]}'", n, instr(Haz.Tira, 0));
+        },
+        Haz.Compara => {
+            let signos = con_tipos.comparaciones();
+            // Cada una por la que solo cambia al ser iguales.
+            let otra: U32 = i.a ^ 1;
+            let mut suya = i.copy();
+            suya.a = otra;
+            pon(ref b, mut da, en, f"'{signos[otra]}' en vez de '{signos[i.a]}'", n, suya);
+        },
+        Haz.Constante => {
+            if not es_literal(ref escrito) { return; }
+            let v = b.q.p.codigo.constantes[i.a].copy();
+            let Some(x) = otro_valor(mut b, ref v) else { return; };
+            b.q.p.codigo.constantes.push(x.copy());
+            let mut suya = i.copy();
+            suya.a = b.q.p.codigo.constantes.len() - 1;
+            let antes = banco.escribe(ref b.q, ref v);
+            pon(ref b, mut da, en, f"{banco.escribe(ref b.q, ref x)} en vez de {antes}", n, suya);
+        },
+        Haz.SaltaSiNo => {
+            match escrito.texto {
+                "if" => {
+                    pon(ref b, mut da, en, "el 'if' entra siempre", n, instr(Haz.Tira, 0));
+                    pon(ref b, mut da, en, "el 'if' no entra nunca", n, instr(Haz.SaltaSiempre, i.a));
+                },
+                "and" => pon(ref b, mut da, en, "sin mirar lo de antes del 'and'", n, instr(Haz.Tira, 0)),
+                "or" => pon(ref b, mut da, en, "sin mirar lo de antes del 'or'", n, instr(Haz.SaltaSiempre, i.a)),
+                _ => {},
+            }
+        },
+        Haz.Encaja => pon(ref b, mut da, en, "este caso no encaja nunca", n, instr(Haz.Salta, i.b)),
+        Haz.Asigna => {
+            for p in b.q.p.codigo.caminos[i.b] { if p.es_indice { return; } }
+            // En `x += 1` ya se ha quitado la cuenta, que es lo mismo.
+            if escrito.texto != "=" { return; }
+            pon(ref b, mut da, en, "sin esta asignación", n, instr(Haz.Tira, 0));
+        },
+        _ => {},
+    }
+}
+
+/// Todo lo que se puede romper en un fichero: solo en el cuerpo de sus funciones, y no en lo que prometen.
+fn roturas(b: mut Banco, fichero: U64) -> List[Rotura] effects { alloc } {
+    let mut da: List[Rotura] = [];
+    for k in 0..b.condiciones {
+        let n = base.declarada(ref b.q.p.t.c, b.q.p.codigo.funciones[k].nombre);
+        let suya = base.ficha(ref b.q.p.t.c, n);
+        if base.fichero(ref b.q.p.t.c, suya) != fichero { continue; }
+        let cuerpo = base.ficha(ref b.q.p.t.c, base.hijo(ref b.q.p.t.c, n, 6));
+        let mut fin: U32 = 4294967295;
+        for x in b.q.p.t.c.cosas {
+            let f = base.ficha(ref b.q.p.t.c, x);
+            if f > suya and f < fin { fin = f; }
+        }
+        for i in b.q.p.codigo.funciones[k].desde..hasta(ref b.q, k) {
+            let f = b.q.p.codigo.instr[i].ficha;
+            if f >= cuerpo and f < fin { de_una(mut b, k, i, mut da); }
+        }
+    }
+    da
+}
+
+/// Pone una rotura, o la quita: cambia lo que hay por lo que lleva, y se queda con lo que había.
+fn cambia(b: mut Banco, r: mut Rotura) {
+    for k in 0..r.cambios.len() {
+        let donde = r.cambios[k].donde;
+        let antes = b.q.p.codigo.instr[donde].copy();
+        b.q.p.codigo.instr[donde] = r.cambios[k].otra.copy();
+        r.cambios[k].otra = antes;
+    }
+}
+
+/// Si una función, con el programa roto, deja de cumplir lo que promete. `acaba`: si sin romper acababan todos sus casos.
+fn se_nota(
+    b: mut Banco,
+    f: ref Probada,
+    casos: U64,
+    acaba: Bool,
+    reloj: ref Key[Clock],
+) -> Bool effects { alloc, clock.read } {
+    let mut largos: U64 = 0;
+    for _k in 0..casos {
+        match banco.caso(mut b, ref f, ref reloj) {
+            Caso.Falla(_) => { return true; },
+            Caso.Largo => {
+                if acaba { return true; }
+                largos += 1;
+                if largos == 20 { return false; }
+            },
+            _ => {},
+        }
+    }
+    false
+}
+
+/// Rompe un fichero de todas las maneras. `acaban`: por cada función probada, si acababan todos sus casos.
+pub fn rompe(
+    b: mut Banco,
+    fichero: U64,
+    suyas: ref List[Probada],
+    acaban: ref List[Bool],
+    casos: U64,
+    semilla: U64,
+    reloj: ref Key[Clock],
+) -> Roto effects { alloc, clock.read } {
+    let mut llegan: List[List[Bool]] = [];
+    for f in suyas { llegan.push(alcanza(ref b.q, f.cual)); }
+    let mut da = Roto { hechas: 0, quedan: [], sin_llegar: [] };
+    for n in b.q.p.t.c.cosas.copy() {
+        if base.forma(ref b.q.p.t.c, n) != Forma.Funcion { continue; }
+        if base.fichero(ref b.q.p.t.c, base.ficha(ref b.q.p.t.c, n)) != fichero { continue; }
+        let suyo = base.nombre(mut b.q.p.t.c, n);
+        let mut llega = false;
+        for k in 0..b.condiciones { if b.q.p.codigo.funciones[k].nombre == suyo { llega = true; } }
+        if not llega { da.sin_llegar.push(base.texto(ref b.q.p.t.c, suyo)); }
+    }
+    for r in roturas(mut b, fichero) {
+        let mut r = r.copy();
+        cambia(mut b, mut r);
+        let mut notada = false;
+        // Casi todas se notan enseguida: primero unos pocos casos de cada función, y luego todos.
+        for hay in [casos / 50 + 1, casos] {
+            for k in 0..suyas.len() {
+                if notada or not llegan[k][r.en] { continue; }
+                banco.siembra(mut b, semilla, ref suyas[k].nombre);
+                notada = se_nota(mut b, ref suyas[k], hay, acaban[k], ref reloj);
+            }
+        }
+        cambia(mut b, mut r);
+        da.hechas += 1;
+        if not notada { da.quedan.push(r); }
+    }
+    da
+}

@@ -17,7 +17,7 @@ pacto resumen programa.pacto
 pacto explica programa.pacto
 pacto modelo  programa.pacto [--comprobaciones]
 pacto traza   programa.pacto [--root CARPETA] [--deny LLAVE ...] [--stdin] [--sin-ejecutar]
-pacto prueba  programa.pacto ... [--casos N] [--semilla N]
+pacto prueba  programa.pacto ... [--casos N] [--semilla N] [--rompe FICHERO.pacto]
 pacto fmt     [--root CARPETA] [--check | --ver] RUTA ...
 pacto build   programa.pacto [-o SALIDA] [--target x86_64|aarch64|wasm32-wasip1] [--emit-llvm]
 ```

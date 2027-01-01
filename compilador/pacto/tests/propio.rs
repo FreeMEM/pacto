@@ -448,9 +448,17 @@ fn pacto_prueba() {
         let (sale, mal, codigo) = prueba(&[&ruta]);
         assert_eq!((sale, mal, codigo), (std::fs::read_to_string(repo().join(ruta.replace(".pacto", ".esperado"))).unwrap(), String::new(), Some(1)), "{p}");
     }
+    // Lo que se puede romper sin que lo note nadie. Todo se queda como estaba: si no, la siguiente rotura saldría distinta.
+    let r = "compilador/oro/prueba/rompe.pacto";
+    assert_eq!(prueba(&[r, "--rompe", r]), (std::fs::read_to_string(repo().join("compilador/oro/prueba/rompe.esperado")).unwrap(), String::new(), Some(0)));
+    let f = "compilador/oro/prueba/fallan.pacto";
+    let (sale, mal, codigo) = prueba(&[f, "--rompe", f]);
+    assert!(sale.ends_with(&format!("no rompo {f}: antes tiene que cumplirse todo\n")) && mal.is_empty() && codigo == Some(1), "{sale}{mal}");
+    assert_eq!(prueba(&[r, "--rompe", "otro.pacto"]), (String::new(), format!("este programa no lleva otro.pacto; lleva: {r}\n"), Some(2)));
+    assert_eq!(prueba(&[r, "--rompe"]).1, "--rompe pide un fichero\n");
     // Las bibliotecas, con otra semilla: lo que prometen no depende de ella.
     let (sale, mal, codigo) = prueba(&["compilador/oro/prueba/bibliotecas.pacto", "--casos", "2000", "--semilla", "7"]);
-    assert!(codigo == Some(0) && mal.is_empty() && sale.lines().count() == 16 && sale.lines().all(|l| l.contains(": bien, ")), "{sale}{mal}");
+    assert!(codigo == Some(0) && mal.is_empty() && sale.lines().count() == 33 && sale.lines().all(|l| l.contains(": bien, ")), "{sale}{mal}");
 
     let d = Path::new(env!("CARGO_TARGET_TMPDIR")).join("prueba");
     std::fs::create_dir_all(&d).unwrap();
