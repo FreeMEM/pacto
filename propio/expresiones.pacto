@@ -511,11 +511,9 @@ fn asigna(c: mut Comprobador, n: U32) effects { alloc } {
     // El valor se calcula antes que los índices del destino.
     if not cambian.is_empty() and not se_copia(mut c, t) {
         let mirado = propiedad.lo_que_mira(mut c, valor);
-        let mut k = cambian.len();
-        while k > 0 {
-            k -= 1;
-            if mirado.contains(cambian[k]) {
-                propiedad.cambia_a_medias(mut c, cambian[k], f);
+        for y in cambian reversed {
+            if mirado.contains(y) {
+                propiedad.cambia_a_medias(mut c, y, f);
                 break;
             }
         }
@@ -1497,7 +1495,7 @@ fn para(c: mut Comprobador, n: U32) -> U32 effects { alloc } {
     let inicio = hijo(ref c, n, 0);
     let fin = hijo(ref c, n, 1);
     let dentro = hijo(ref c, n, 2);
-    let con = hijo(ref c, n, 3);
+    let con = analizador.lista_de_par(ref c.l, n);
     if con != 0 {
         pide_efecto(mut c, ref "par", f, "par for");
         for k in 0..cuantos(ref c, con) {
@@ -1968,7 +1966,7 @@ fn llamada(c: mut Comprobador, n: U32) -> U32 effects { alloc } {
                 arregla("poner_punto", f"entre dos números, x.{como}(y)")
             }
         } else {
-            []
+            otro_orden(ref como)
         };
         mal_con(mut c, "E0101", mensaje, f, arreglo);
         for k in 1..cuantos(ref c, n) {
@@ -2342,9 +2340,19 @@ fn aridad(m: ref Text) -> Option[U64] effects { alloc } {
 /// Si es un tipo entero, o el de un número escrito.
 fn es_de_enteros(c: ref Comprobador, n: U32) -> Bool { tipos.es_entero(ref c.t, n) or n == c.t.s.entero }
 
+/// Cómo se recorre una lista aquí, para quien lo pide como en otro lenguaje.
+fn otro_orden(como: ref Text) -> List[Arreglo] effects { alloc } {
+    if como in ["reversed", "reverse", "rev"] {
+        return arregla("del_reves", "para ir del último al primero: for x in lista reversed");
+    }
+    if como == "enumerate" { return arregla("con_indice", "para saber por cuál va: for i, x in lista"); }
+    []
+}
+
 /// Qué escribir en lugar de `x.to_i16()` o `x.as_i16()`, que ni un entero ni un texto tienen. `b`: su tipo.
 fn otra_anchura(c: ref Comprobador, b: U32, m: ref Text) -> List[Arreglo] effects { alloc } {
     if b == 0 { return []; }
+    if tipos.nombre(ref c.t, b) in [c.t.s.lista, c.t.s.array] { return otro_orden(ref m); }
     let de_texto = tipos.nombre(ref c.t, b) == c.t.s.texto;
     if not de_texto and not es_de_enteros(ref c, tipos.nombre(ref c.t, b)) { return []; }
     let mut pide = tipos.pide_entero(ref m, ref "to_");

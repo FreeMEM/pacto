@@ -93,8 +93,20 @@ fn ret_metodo(n: &str, r: &T, a: &[T]) -> T {
     }
 }
 
+/// Cómo se recorre una lista aquí, para quien lo pide como en otro lenguaje.
+fn otro_orden(nombre: &str) -> Vec<Arreglo> {
+    match nombre {
+        "reversed" | "reverse" | "rev" => vec![Arreglo::nuevo("del_reves", "para ir del último al primero: for x in lista reversed")],
+        "enumerate" => vec![Arreglo::nuevo("con_indice", "para saber por cuál va: for i, x in lista")],
+        _ => vec![],
+    }
+}
+
 /// Qué escribir en lugar de `x.to_i16()` o `x.as_i16()`, que ni un entero ni un texto tienen. `b`: su tipo.
 fn otra_anchura(b: &T, nombre: &str) -> Vec<Arreglo> {
+    if b.as_ref().is_some_and(|b| b.name == "List" || b.name == "Array") {
+        return otro_orden(nombre);
+    }
     let texto = b.as_ref().is_some_and(|b| b.name == "Text");
     if !texto && !b.as_ref().is_some_and(|b| b.name == "IntLit" || es_entero(&b.name)) {
         return vec![];
@@ -321,7 +333,7 @@ impl<'a> Comprobador<'a> {
                 self.loop_body(cuerpo);
                 Some(ty("()"))
             }
-            ExprK::For { cual, cambia, var, inicio, fin, cuerpo, par } => {
+            ExprK::For { cual, cambia, var, inicio, fin, cuerpo, par, .. } => {
                 if let Some(con) = par {
                     self.need_effect("par", e.pos, "par for");
                     for (n, npos) in con {
@@ -951,7 +963,7 @@ impl<'a> Comprobador<'a> {
                 "first" => vec![Arreglo::nuevo("poner_for", "di cuál se busca: first(x for x in lista if x > 0)")],
                 "max" | "min" if args.len() == 1 => vec![Arreglo::nuevo("poner_for", format!("di de qué: {name}(x for x in lista)"))],
                 "max" | "min" => vec![Arreglo::nuevo("poner_punto", format!("entre dos números, x.{name}(y)"))],
-                _ => vec![],
+                _ => otro_orden(name),
             };
             self.err_con("E0101", "nombre_no_definido", format!("no existe la función '{name}'"), pos, como);
             for a in args {

@@ -92,10 +92,12 @@ pub enum Forma {
     /// `ref lugar`.
     Presta,
     Elementos,
-    /// `[v for i, x in l if c]`. `dato`: la ficha de la `x`. Lo que se mete, desde dónde (o la lista), hasta dónde? y una Lista
-    /// con la condición?, cuya ficha es el `if`. La del `for` va delante de sus variables.
+    /// `[v for i, x in l if c]`. `dato`: la ficha de la `x`. Lo que se mete, desde dónde (o la lista), hasta dónde?, una Lista
+    /// con la condición?, cuya ficha es el `if`, y AlReves?. La del `for` va delante de sus variables.
     Cada,
     Alguno,
+    /// El `reversed` de un `for`. Es su último hijo, si lo lleva.
+    AlReves,
     /// Texto (el motivo), Bloque.
     Inseguro,
     Unario,
@@ -132,7 +134,8 @@ pub enum Forma {
     Brazo,
     /// Condición o Encaja, Bloque.
     Mientras,
-    /// `dato`: la ficha de su variable. Inicio, fin?, Bloque, Lista? de Nombre (si es `par for`: las de `with mut`).
+    /// `dato`: la ficha de su variable. Inicio, fin?, Bloque, y Lista de Nombre (si es `par for`: las de
+    /// `with mut`) o AlReves?.
     Para,
 
     PatronComodin,
@@ -269,7 +272,7 @@ pub fn en_decimal(escrito: ref Text) -> Text effects { alloc } {
             lleva /= 10;
         }
     }
-    let t: List[U8] = [48 + cifras[cifras.len() - 1 - k] for k in 0..cifras.len()];
+    let t: List[U8] = [48 + cifra for cifra in cifras reversed];
     let Some(s) = t.utf8() else { return "0"; };
     if s.is_empty() { "0" } else { s }
 }
@@ -321,7 +324,7 @@ pub fn entre_comillas(t: ref Text) -> Text effects { alloc } {
             let cifras: U64 = if n < 256 { 2 } else if n < 65536 { 4 } else { 8 };
             s.push(92);
             s.push(if cifras == 2 { 120 } else if cifras == 4 { 117 } else { 85 });
-            for k in 0..cifras { s.push(cifra_hexadecimal((n >> ((cifras - 1 - k) * 4)) & 15)); }
+            for k in 0..cifras reversed { s.push(cifra_hexadecimal((n >> (k * 4)) & 15)); }
         }
         i += largo;
     }
@@ -1086,7 +1089,24 @@ pub fn con_mut(l: ref Leido, n: U32) -> Bool {
     x > 0 and l.fichas[x - 1].texto == "mut"
 }
 
-/// `for x in lista { }`, `for i, x in lista { }`, `for i in a..b { }` o `par for i in a..b with mut l { }`.
+/// Si un `for`, suelto o dentro de un `[…]` o un `any(…)`, lleva `reversed`.
+pub fn al_reves(l: ref Leido, n: U32) -> Bool {
+    let hay = l.arbol.nodos[n].cuantos;
+    hay > 0 and l.arbol.nodos[hijo(ref l.arbol, n, hay - 1)].forma == Forma.AlReves
+}
+
+/// La Lista de un `par for` con lo que va en su `with mut`; 0 si es un `for`.
+pub fn lista_de_par(l: ref Leido, n: U32) -> U32 { if al_reves(ref l, n) { 0 } else { hijo(ref l.arbol, n, 3) } }
+
+/// El `reversed` de un `for`, si está: solo es palabra clave detrás de lo que se recorre. Lo deja apartado.
+fn del_reves(p: mut Analizador) -> U32 effects { alloc } {
+    if not hay_palabra(ref p, "reversed") { return 0; }
+    hoja(mut p, Forma.AlReves, 0);
+    p.pila.pop().unwrap_or(0)
+}
+
+/// `for x in lista { }`, `for i, x in lista { }`, `for i in a..b { }`, con `reversed` detrás o sin él, o `par for i in a..b with mut
+/// l { }`.
 fn para(p: mut Analizador, es_par: Bool) -> Result[(), Fallo] effects { alloc } {
     let base = p.pila.len();
     let ficha = p.i;
@@ -1101,9 +1121,11 @@ fn para(p: mut Analizador, es_par: Bool) -> Result[(), Fallo] effects { alloc } 
     expresion(mut p, true)?;
     sin_final(ref p, "un for")?;
     if come(mut p, "..") { expresion(mut p, true)?; } else { falta(mut p); }
+    let suya = p.i;
     // Van escritas delante del bloque, y en el árbol detrás: esperan aquí.
+    let mut escribe = del_reves(mut p);
+    if escribe != 0 and es_par { return Err(sintaxis(ref p, suya, "un par for no va en orden: quita 'reversed'")); }
     let lista = p.pila.len();
-    let mut escribe: U32 = 0;
     if es_par {
         let con = p.i;
         if hay_palabra(ref p, "with") {
@@ -1131,6 +1153,7 @@ fn cada(p: mut Analizador, forma: Forma, cierre: Text, ficha: U64, base: U64) ->
     expresion(mut p, false)?;
     sin_final(ref p, "un for")?;
     if come(mut p, "..") { expresion(mut p, false)?; } else { falta(mut p); }
+    let atras = del_reves(mut p);
     let si = p.i;
     if come(mut p, "if") {
         let suya = p.pila.len();
@@ -1139,6 +1162,7 @@ fn cada(p: mut Analizador, forma: Forma, cierre: Text, ficha: U64, base: U64) ->
     } else {
         falta(mut p);
     }
+    p.pila.push(atras);
     exige(mut p, cierre)?;
     cierra(mut p, forma, ficha, variable, base);
     Ok(())
@@ -1745,10 +1769,7 @@ pub fn analiza(fuente: ref Text) -> Result[Leido, Fallo] effects { alloc } {
 pub fn doc(l: ref Leido, b: ref List[U8], linea: U64) -> Text effects { alloc } {
     let mut t = "";
     let mut busca = linea;
-    let mut k = l.comentarios.len();
-    while k > 0 {
-        k -= 1;
-        let c = ref l.comentarios[k];
+    for c in l.comentarios reversed {
         if c.linea >= busca { continue; }
         let es_doc = c.hasta >= c.desde + 3 and b[c.desde + 2] == 47;
         if c.linea + 1 != busca or not es_doc { return t; }

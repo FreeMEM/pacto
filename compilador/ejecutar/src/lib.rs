@@ -916,7 +916,7 @@ impl<'p> Interprete<'p> {
                 }
                 Ok(Valor::Unit)
             }
-            ExprK::For { cual, cambia: true, var, inicio, fin: None, cuerpo, .. } => {
+            ExprK::For { cual, cambia: true, var, inicio, fin: None, al_reves, cuerpo, .. } => {
                 let suya = self.place(inicio, env)?;
                 let n = match self.get(&suya)? {
                     Valor::List(l) => l.borrow().len(),
@@ -924,6 +924,7 @@ impl<'p> Interprete<'p> {
                 };
                 for i in 0..n {
                     self.plazo(e.pos)?;
+                    let i = if *al_reves { n - 1 - i } else { i };
                     let x = Lugar::Indice(Box::new(suya.clone()), i as i128, inicio.pos);
                     if !self.vuelta(cual.as_deref().map(|c| (c, i)), var, x, cuerpo, env)? {
                         break;
@@ -931,12 +932,12 @@ impl<'p> Interprete<'p> {
                 }
                 Ok(Valor::Unit)
             }
-            ExprK::For { cual, var, inicio, fin, cuerpo, .. } => {
-                let seq: Vec<Valor> = match fin {
+            ExprK::For { cual, var, inicio, fin, al_reves, cuerpo, .. } => {
+                let mut seq: Vec<Valor> = match fin {
                     Some(f) => {
                         let (a, b) = (self.eval(inicio, env)?, self.eval(f, env)?);
                         let (Valor::Int(a), Valor::Int(b)) = (a, b) else { return Ok(Valor::Unit) };
-                        return self.bucle_rango(var, a, b, cuerpo, e.pos, env);
+                        return self.bucle_rango(var, (a, b), *al_reves, cuerpo, e.pos, env);
                     }
                     None => match self.eval(inicio, env)? {
                         Valor::List(l) => l.borrow().clone(),
@@ -944,8 +945,13 @@ impl<'p> Interprete<'p> {
                         _ => vec![],
                     },
                 };
+                let n = seq.len();
+                if *al_reves {
+                    seq.reverse();
+                }
                 for (i, x) in seq.into_iter().enumerate() {
                     self.plazo(e.pos)?;
+                    let i = if *al_reves { n - 1 - i } else { i };
                     if !self.vuelta(cual.as_deref().map(|c| (c, i)), var, Lugar::Celda(celda(x)), cuerpo, env)? {
                         break;
                     }
@@ -991,11 +997,12 @@ impl<'p> Interprete<'p> {
         }
     }
 
-    fn bucle_rango(&mut self, var: &str, a: i128, b: i128, cuerpo: &Bloque, pos: Pos, env: &mut Vec<Marco>) -> R<Valor> {
+    fn bucle_rango(&mut self, var: &str, (a, b): (i128, i128), al_reves: bool, cuerpo: &Bloque, pos: Pos, env: &mut Vec<Marco>) -> R<Valor> {
         let mut x = a;
         while x < b {
             self.plazo(pos)?;
-            if !self.vuelta(None, var, Lugar::Celda(celda(Valor::Int(x))), cuerpo, env)? {
+            let va = if al_reves { b - 1 - (x - a) } else { x };
+            if !self.vuelta(None, var, Lugar::Celda(celda(Valor::Int(va))), cuerpo, env)? {
                 break;
             }
             x += 1;

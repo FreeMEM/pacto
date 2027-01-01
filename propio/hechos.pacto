@@ -75,6 +75,16 @@ pub fn junta(x: ref List[U64], y: ref List[U64]) -> List[U64] effects { alloc } 
     da
 }
 
+/// Lo que se sabe de otros por pasar por `t`, que va a olvidarse: con `a <= t` y `t < b`, `a < b`.
+pub fn encadena(hs: mut List[U64], t: U32) effects { alloc } {
+    let llegan = [h for h in hs if a(h) == t];
+    if llegan.is_empty() { return; }
+    let salen = [h for h in hs if de(h) == t];
+    for p in llegan {
+        for q in salen { if de(p) != a(q) { mete(mut hs, hecho(de(p), a(q), (p | q) & 1 == 1)); } }
+    }
+}
+
 /// Quita los que nombran a `t`.
 pub fn olvida(hs: mut List[U64], t: U32) {
     let mut quedan: U64 = 0;

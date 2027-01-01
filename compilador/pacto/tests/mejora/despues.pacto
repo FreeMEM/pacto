@@ -640,6 +640,87 @@ fn contando(x: mut Coro) -> Text effects { alloc } {
     a
 }
 
+// Los que van del último al primero.
+fn hacia_atras(l: ref List[I64], desde: U64) -> Text effects { alloc } {
+    let mut da = "";
+    for y in l reversed { da += f"{y} "; }
+    // Y estos no llegan al primero.
+    for j in desde..l.len() reversed {
+        if l[j] == 24 { continue; }
+        da += f"{j}:{l[j]} ";
+    }
+    for _quedan in 0..l.len() / 2 { da += "!"; }
+    for x in l reversed { da += f"{x};"; }
+    for j, y in l reversed { da += f"{j}{y} "; }
+    for k in 0..4 reversed { da += f"{k * 2} "; }
+    for k in 0..desde reversed {
+        // Sin esta nota sería `reversed`.
+        da += f"{k}";
+    }
+    let son: List[I64] = [y for y in l reversed];
+    f"{da}{son} {[y for y in l reversed if y > 20]}"
+}
+
+// Estos se quedan: hace falta dónde se para, baja dos veces, cambia el tope o no es del mismo tipo.
+fn se_quedan_atras(l: ref List[I64], n: U8) -> Text effects { alloc } {
+    let mut i = l.len();
+    while i > 0 {
+        i -= 1;
+        if l[i] == 24 { break; }
+    }
+    let mut da = f"{i} ";
+    let mut j = l.len();
+    while j > 0 {
+        j -= 1;
+        da += f"{l[j]} ";
+        if j > 2 { j -= 1; }
+    }
+    let mut bajo: U64 = 0;
+    let mut k = l.len();
+    while k > bajo {
+        k -= 1;
+        bajo += 1;
+        da += f"{l[k]} ";
+    }
+    let mut x: I64 = n;
+    while x > 0 {
+        x -= 1;
+        da += f"{x} ";
+    }
+    let mut y = l.len();
+    while y > 0 {
+        // Una nota que se perdería.
+        y -= 1;
+        da += f"{y} ";
+    }
+    for k in 0..l.len() { da += f"{l.len() - 1 - k}{k} "; }
+    da
+}
+
+// La `i` de cada uno es otra, menos la del último.
+fn la_misma(l: ref List[I64]) -> Text effects { alloc } {
+    let mut da = "";
+    for i in 1..l.len() reversed { da += f"{i},"; }
+    for i in 0..2 { da += f"{i} "; }
+    for i in 0..3 reversed { da += f"{i}."; }
+    let mut i = l.len();
+    while i > 2 {
+        i -= 1;
+        da += f"{i};";
+    }
+    for k in 0..i { da += f"{k}"; }
+    da
+}
+
+// Uno que ya va al revés se queda así, y no es un `l += otra`.
+fn ya_atras(l: ref List[I64]) -> List[I64] effects { alloc } {
+    let mut da = l.copy();
+    for x in l reversed { da.push(x); }
+    let otra: List[I64] = [x * 2 for x in l reversed if x > 20];
+    for y in l reversed { da.push(y); }
+    da + otra
+}
+
 fn main(k: Key[Console]) effects { console.print, alloc } {
     let mut dos: List[U64] = [1, 9];
     let mut tres: U64 = 3;
@@ -701,6 +782,8 @@ fn main(k: Key[Console]) effects { console.print, alloc } {
         let fin = match se_queda_igual(ref l, mut hay) { Ok(x) => x.to_text(), Err(e) => e };
         let otro = match cuartos(l[0]) { Ok(x) => x.to_text(), Err(e) => e };
         k.print(f"{encadena(ref l).unwrap_or(-1)} {otro} {fin} {hay}");
+        k.print(hacia_atras(ref l, 1));
+        k.print(f"{se_quedan_atras(ref l, 3)} {la_misma(ref l)} {ya_atras(ref l)}");
     }
     for cual in 0..2 {
         let mut x = Coro {

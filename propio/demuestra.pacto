@@ -857,6 +857,34 @@ fn tapa(op: U32, k: ref Cotas) -> Option[Cotas] {
     if op == 8 and not cotas.es_negativo(ref k.de) { Some(Cotas { de: cotas.natural(0), a: k.a.copy() }) } else { None }
 }
 
+/// Lo que se sabe de `x`, que pasa a ser `s + k`, o `s - k` si no `sube`, por lo que se sabe de `s`. `k` no es negativo. Si `s < n`,
+/// `s + 1 <= n`; y si `n < s`, `n <= s - 1`. En `s -= k`, lo que no pasaba de algo sigue sin pasar.
+fn corre(e: ref Estado, s: U32, x: U32, sube: Bool, k: ref Option[Cotas], nuevos: mut List[U64]) effects { alloc } {
+    let uno = match k { Some(c) => cotas.iguales(ref c, ref cotas.justo(1)), None => false };
+    let la_misma = s == x;
+    if not uno and not la_misma { return; }
+    let mas = al_menos(ref k, 1);
+    for h in e.hechos {
+        let es_menor = h & 1 == 1;
+        let n = hechos.a(h);
+        if hechos.de(h) == s and n != x {
+            if sube and uno and es_menor {
+                nuevos.push(hecho(x, n, false));
+            } else if not sube and la_misma {
+                nuevos.push(hecho(x, n, es_menor or mas));
+            }
+        }
+        let n = hechos.de(h);
+        if hechos.a(h) == s and n != x {
+            if not sube and uno and es_menor {
+                nuevos.push(hecho(n, x, false));
+            } else if sube and la_misma {
+                nuevos.push(hecho(n, x, es_menor or mas));
+            }
+        }
+    }
+}
+
 /// Lo que se sabe después de un paso.
 fn paso(m: ref Mir, a: ref Analisis, e: mut Estado, p: ref Paso, s: mut Marcas) effects { alloc } {
     if p.en == 0 {
@@ -941,12 +969,14 @@ fn paso(m: ref Mir, a: ref Analisis, e: mut Estado, p: ref Paso, s: mut Marcas) 
             }
         }
         // Una suma no baja de ninguno de sus lados si el otro no es negativo; una resta no sube del primero.
-        if let Some(q) = cosa(ref m, ref a, uno) {
-            if p.dato == 0 and al_menos(ref de_otro, 0) { nuevos.push(hecho(q, suya, al_menos(ref de_otro, 1))); }
-            if p.dato == 1 and al_menos(ref de_otro, 0) { nuevos.push(hecho(suya, q, al_menos(ref de_otro, 1))); }
+        if let Some(q) = cosa(ref m, ref a, uno) and p.dato in [0, 1] and al_menos(ref de_otro, 0) {
+            let mas = al_menos(ref de_otro, 1);
+            nuevos.push(if p.dato == 0 { hecho(q, suya, mas) } else { hecho(suya, q, mas) });
+            corre(ref e, q, suya, p.dato == 0, ref de_otro, mut nuevos);
         }
         if let Some(r) = cosa(ref m, ref a, otro) and p.dato == 0 and al_menos(ref de_uno, 0) {
             nuevos.push(hecho(r, suya, al_menos(ref de_uno, 1)));
+            corre(ref e, r, suya, true, ref de_uno, mut nuevos);
         }
         son = cotas_de_cuenta(ref a, p.dato, ref de_uno, ref de_otro, p.tipo);
     } else if p.hace == Hace.Metodo and p.dato == a.len {
@@ -1016,6 +1046,7 @@ fn paso(m: ref Mir, a: ref Analisis, e: mut Estado, p: ref Paso, s: mut Marcas) 
         let las_dos = match son { Some(d) => cotas.corta(ref d, ref c), None => Some(c) };
         if las_dos.is_some() { son = las_dos; }
     }
+    hechos.encadena(mut e.hechos, suya);
     olvida(ref m, ref a, mut e, suya);
     olvida(ref m, ref a, mut e, largo);
     fija(ref m, ref a, mut e, x, son);

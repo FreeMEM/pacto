@@ -265,11 +265,7 @@ fn salta(b: mut Baja, a: U32, sigue: U32) { acaba(mut b, Fin.Salta, 0, 0, a, 0, 
 
 /// Suelta lo que hay en una lista de variables desde un sitio, de la última a la primera.
 fn suelta_desde(b: mut Baja, cuales: ref List[U32], desde: U64) effects { alloc } {
-    let mut k = cuales.len();
-    while k > desde {
-        k -= 1;
-        suelta_si(mut b, cuales[k]);
-    }
+    for k in desde..cuales.len() reversed { suelta_si(mut b, cuales[k]); }
 }
 
 fn abre_sentencia(b: mut Baja) effects { alloc } { b.sentencias.push(b.temporales.len()); }
@@ -1026,11 +1022,9 @@ fn deshace(b: mut Baja, x: U32) effects { alloc } {
         camino.push(esta);
         esta = b.m.operandos[esta].de;
     }
-    let mut j = camino.len();
-    while j > 0 {
-        j -= 1;
-        let de = b.m.operandos[camino[j]].de;
-        let cual = b.m.operandos[camino[j]].dato;
+    for z in camino reversed {
+        let de = b.m.operandos[z].de;
+        let cual = b.m.operandos[z].dato;
         let r = base_de(mut b, tipo_de(ref b, de));
         let campos = tipador.lo_que_lleva(mut b.m.t, r);
         for c, y in campos {
@@ -1100,11 +1094,39 @@ fn avanza(b: mut Baja, x: U32, k: U32) effects { alloc } {
     escribe(mut b, x, paso(Hace.Cuenta, k, 0, 0), [vale(x), vale(uno)]);
 }
 
+/// Por dónde sigue un `for` con `reversed`, y por dónde sale.
+type Atras {
+    cabeza: U32,
+    fuera: U32,
+}
+
+/// Empieza un `for` con `reversed`. `va` empieza uno por encima del mayor, y cada vuelta le quita uno antes de hacer nada, hasta llegar
+/// a `menor_de`.
+fn hacia_atras(b: mut Baja, va: U32, menor_de: U32, k: U32) -> Atras effects { alloc } {
+    let cabeza = bloque_nuevo(mut b);
+    let dentro = bloque_nuevo(mut b);
+    let fuera = bloque_nuevo(mut b);
+    salta(mut b, cabeza, cabeza);
+    let queda = compara(mut b, menor(), k, menor_de, va);
+    acaba(mut b, Fin.Si, queda, 0, dentro, fuera, dentro);
+    let uno = entero(mut b, k, 1);
+    escribe(mut b, va, paso(Hace.Cuenta, k, 1, 0), [vale(va), vale(uno)]);
+    Atras { cabeza, fuera }
+}
+
 fn para_rango(b: mut Baja, n: U32) -> U32 effects { alloc } {
     let v = suya(ref b, dato(ref b, n));
     let k = entero_de(mut b, tipo_de(ref b, v));
     let desde = operando(mut b, hijo(ref b, n, 0));
     let hasta = operando(mut b, hijo(ref b, n, 1));
+    if b.m.t.nodos[n].otro == 2 {
+        let desde = guarda_lo_de(mut b, desde, k);
+        asigna(mut b, v, hasta);
+        let Atras { cabeza, fuera } = hacia_atras(mut b, v, desde, k);
+        cuerpo(mut b, hijo(ref b, n, 2), fuera, 0);
+        salta(mut b, cabeza, fuera);
+        return b.unidad;
+    }
     let hasta = guarda_lo_de(mut b, hasta, k);
     asigna(mut b, v, desde);
     let cabeza = bloque_nuevo(mut b);
@@ -1122,8 +1144,19 @@ fn para_rango(b: mut Baja, n: U32) -> U32 effects { alloc } {
 fn para_lista(b: mut Baja, n: U32) -> U32 effects { alloc } {
     let f = b.m.t.nodos[n].ficha;
     let u64 = b.m.t.c.t.b.u64;
-    let copia_cada_uno = b.m.t.nodos[n].otro == 1;
+    let copia_cada_uno = b.m.t.nodos[n].otro & 1 == 1;
     let l = lugar(mut b, hijo(ref b, n, 0));
+    if b.m.t.nodos[n].otro >= 2 {
+        let hay = largo(mut b, l, f);
+        let i = guarda_lo_de(mut b, hay, u64);
+        let cero = entero(mut b, u64, 0);
+        let Atras { cabeza, fuera } = hacia_atras(mut b, i, cero, u64);
+        // La lista puede haberse quedado corta.
+        if copia_cada_uno { mira(mut b, paso(Hace.MiraIndice, 0, 0, f), [vale(l), vale(i)]); }
+        con_elemento(mut b, n, l, i, fuera);
+        salta(mut b, cabeza, fuera);
+        return b.unidad;
+    }
     let cero = entero(mut b, u64, 0);
     let i = guarda_lo_de(mut b, cero, u64);
     // Si el cuerpo no cambia la lista, su largo se lee una vez, antes del bucle.
@@ -1135,6 +1168,15 @@ fn para_lista(b: mut Baja, n: U32) -> U32 effects { alloc } {
     let hay = if copia_cada_uno { largo(mut b, l, f) } else { fijo };
     let queda = compara(mut b, menor(), u64, i, hay);
     acaba(mut b, Fin.Si, queda, 0, dentro, fuera, dentro);
+    con_elemento(mut b, n, l, i, fuera);
+    avanza(mut b, i, u64);
+    salta(mut b, cabeza, fuera);
+    b.unidad
+}
+
+/// Una vuelta de un `for` sobre una lista: su variable es el elemento `i`.
+fn con_elemento(b: mut Baja, n: U32, l: U32, i: U32, fuera: U32) effects { alloc } {
+    let copia_cada_uno = b.m.t.nodos[n].otro & 1 == 1;
     if cuantos(ref b, n) > 2 {
         let cual = suya(ref b, dato(ref b, hijo(ref b, n, 2)));
         asigna(mut b, cual, i);
@@ -1151,9 +1193,6 @@ fn para_lista(b: mut Baja, n: U32) -> U32 effects { alloc } {
         deja_direccion(mut b, v, x);
     }
     cuerpo(mut b, hijo(ref b, n, 1), fuera, propia);
-    avanza(mut b, i, u64);
-    salta(mut b, cabeza, fuera);
-    b.unidad
 }
 
 /// El tamaño de un Array, como operando, o 0 si no lo es.

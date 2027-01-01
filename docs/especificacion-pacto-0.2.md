@@ -197,6 +197,7 @@ fn apply_discount(price: U64, discount: Percent) -> U64
 - **Un caso que cambia algo o se va.** Lo que hace un caso de un `match` puede ser una asignación, un `return`, un `break` o un `continue`, sin llaves ni `;`: `match o { Orden.Suma(n) => total += n, Orden.Salta => continue, Orden.Para => return total, _ => {} }`. Vale lo mismo que `{ total += n; }`. Con más de una cosa, o con un `let`, un `for` o un `while`, van entre llaves.
 - **El valor que nadie usa.** En un `if`, un `match` o un bloque que es una sentencia, lo que da cada caso se tira, y puede ser distinto en cada uno: `match l.pop() { Some(x) => guarda(x), None => {} }` vale aunque `guarda` devuelva algo.
 - **Bucles.** `for i in 0..n { }` recorre un rango sin incluir `n`; `for x in lista { }` la recorre sin consumirla; `for i, x in lista { }` da además por cuál va, desde 0 y como `U64`; con `for mut x in lista { }` y `for i, mut x in lista { }` se cambia cada elemento (ver abajo); `while cond { }`. `break;` sale del bucle más cercano y `continue;` pasa a su vuelta siguiente; fuera de un bucle son un error (E0710). Entregar dentro algo de fuera es un error si después puede venir otra vuelta (E0504); con un `break` o un `return` detrás, no: `while true { if t.len() > 9 { return t; } … }`.
+- **Del último al primero.** `reversed` detrás de lo que se recorre: `for x in lista reversed { }`, `for mut x in lista reversed { }` y `for i in 0..n reversed { }`, que empieza en `n - 1` y acaba en 0. En `for i, x in lista reversed { }`, `i` es la posición de `x` en la lista, así que baja. También dentro de `[…]`, `any(…)`, `first(…)` y los demás, delante del `if`: `first(i for i, x in l reversed if x == n)` da la última posición de `n`. No copia ni da la vuelta a nada, y cuesta lo mismo que ir hacia delante. El rango se escribe igual, de menor a mayor: `for i in 9..0 reversed` no da ninguna vuelta. Un `par for` no va en orden y no lo lleva (E0001). `reversed` solo es una palabra del lenguaje en ese sitio: una variable se puede llamar así.
 - **Cambiar cada elemento.** En `for mut x in lista { }`, `x` es el elemento mismo, prestado con `mut`: `x.campo = 1`, `x = otro` y `f(mut x)` se quedan en la lista. Vale con una lista o un `Array` que se pueda cambiar (E0402 si no), o una parte de una variable, como `banda.voces`; de un temporal es E0403. Hasta que acaba el bucle, lo que se recorre solo se toca por `x`, ni para leerlo (E0505); otro campo del mismo registro, sí: `for mut v in banda.voces { v.alto += banda.tono; }`. Los índices del lugar se calculan una vez, antes de empezar. Si la lista, o algo que la lleva, tiene una condición, no compila (E0707), porque se miraría a medio cambiar; la de cada elemento se mira en cuanto cambia.
 - **Un sitio con nombre.** En `let v = mut banda.voces[i];`, `v` es ese sitio, prestado con `mut`: `v.alto = 1` y `f(mut v)` lo cambian ahí. Lleva una variable que se pueda cambiar (E0402 si no) o una parte de ella (E0403 si no lo es), y no se le pone tipo. Sus índices se calculan y se comprueban una vez, en el `let`: aunque luego cambie `i`, `v` no cambia de sitio. Hasta la última sentencia de su bloque que usa `v`, o que usa algo que cuelga de `v`, lo que hay en ese sitio solo se toca por `v`, ni para leerlo (E0505); otro campo del mismo registro, sí. Si algo que lleva ese sitio tiene una condición, no compila (E0707); la del sitio mismo se mira en cuanto cambia.
 - **match exhaustivo.** Debe cubrir todas las variantes, también las anidadas, o terminar en `_ =>`. Si falta alguna, el compilador dice cuál (E0601).
@@ -641,6 +642,17 @@ Un bucle que cuenta solo para recorrer una lista pasa a recorrerla, también den
 | `for i in 0..voces.len() { voces[i].nota += i; }` | `for i, mut voz in voces { voz.nota += i; }` |
 | `for i in 0..voces.len() { let v = ref voces[i]; … v.nota … }` | `for v in voces { … v.nota … }` |
 | `[l[i] * 2 for i in 0..l.len()]` | `[x * 2 for x in l]` |
+
+Uno que cuenta hacia atrás pasa a `reversed`, y si con la `i` solo se mira `l[i]`, recorre la lista:
+
+| Antes | Después |
+|---|---|
+| `let mut i = n; while i > 0 { i -= 1; … }` | `for i in 0..n reversed { … }` |
+| `let mut i = n; while i > k { i -= 1; … }` | `for i in k..n reversed { … }` |
+| `for i in 0..n { … l[n - 1 - i] … }` | `for i in 0..n reversed { … l[i] … }` |
+| `let mut quedan = n; while quedan > 0 { quedan -= 1; … }` | `for _quedan in 0..n { … }`, si dentro no se mira `quedan` |
+
+Un `while` se queda como está si su variable cambia más veces dentro, si hace falta después del bucle o si cambia su tope.
 
 El nombre sale del de la lista: `voces` da `voz`, y `canales`, `canal`. Si no acaba en `s`, o ese nombre ya sale en la función, es `x`, `y` o `z`. El bucle se queda como está si con la `i` se mira también otra lista, si dentro cambia el largo de la lista o cuál es, o si se cambia con un índice que no es `i`.
 

@@ -54,6 +54,8 @@ type Vueltas {
     fin: Entero,
     lista: Valor,
     k: U64,
+    /// Va del último al primero: `x` y `k` empiezan uno por encima, y `fin` es el menor.
+    atras: Bool,
 }
 
 /// Cómo se ejecuta.
@@ -654,19 +656,20 @@ fn con_llave(
 
 // --- los bucles ---
 
-fn bucle(q: mut Maquina, x: Entero, fin: Entero, lista: Valor) effects { alloc } {
+fn bucle(q: mut Maquina, x: Entero, fin: Entero, lista: Valor, atras: Bool) effects { alloc } {
     let hay = q.pila.len();
-    q.bucles.push(Vueltas { pila: hay, x, fin, lista, k: 0 });
+    let k = if atras and lista.clase == Clase.Lista { valores.cuantos(ref q.p.m, ref lista) } else { 0 };
+    q.bucles.push(Vueltas { pila: hay, x, fin, lista, k, atras });
 }
 
 fn siguiente(q: mut Maquina, i: ref Instr) effects { alloc } {
     let b = q.bucles.len() - 1;
     let es_lista = q.bucles[b].lista.clase == Clase.Lista;
-    let queda = if es_lista {
-        q.bucles[b].k < valores.cuantos(ref q.p.m, ref q.bucles[b].lista)
-    } else {
-        enteros.menor(ref q.bucles[b].x, ref q.bucles[b].fin)
-    };
+    let atras = q.bucles[b].atras;
+    let queda = if es_lista and atras { q.bucles[b].k > 0 }
+        else if atras { enteros.menor(ref q.bucles[b].fin, ref q.bucles[b].x) }
+        else if es_lista { q.bucles[b].k < valores.cuantos(ref q.p.m, ref q.bucles[b].lista) }
+        else { enteros.menor(ref q.bucles[b].x, ref q.bucles[b].fin) };
     if not queda {
         q.pc = i.b;
         return;
@@ -674,13 +677,21 @@ fn siguiente(q: mut Maquina, i: ref Instr) effects { alloc } {
     if valores.toca(ref q.p.m) { limpia(mut q); }
     let suyo = sitio(ref q, i.a);
     if es_lista {
+        if atras { q.bucles[b].k -= 1; }
         q.huecos[suyo] = valores.uno_de(ref q.p.m, ref q.bucles[b].lista, q.bucles[b].k);
         if i.c != 0 {
             let cual = enteros.natural(q.bucles[b].k);
             let en = sitio(ref q, i.c - 1);
             q.huecos[en] = valores.de_entero(ref cual);
         }
-        q.bucles[b].k += 1;
+        if not atras { q.bucles[b].k += 1; }
+    } else if atras {
+        let x = q.bucles[b].x.copy();
+        let va = if x.menos { enteros.entero(true, x.m + 1) }
+            else if x.m == 0 { enteros.entero(true, 1) }
+            else { enteros.natural(x.m - 1) };
+        q.huecos[suyo] = valores.de_entero(ref va);
+        q.bucles[b].x = va;
     } else {
         let x = q.bucles[b].x.copy();
         q.huecos[suyo] = valores.de_entero(ref x);
@@ -828,15 +839,18 @@ fn hace(q: mut Maquina, i: ref Instr) effects { alloc } {
         },
         Haz.Encaja => { if not encaja(mut q, i.a, ref arriba(ref q)) { q.pc = i.b; } },
         Haz.NoEncaja => interno(mut q, "ningún caso del match encaja", i.ficha),
-        Haz.Bucle => bucle(mut q, enteros.natural(0), enteros.natural(0), valores.unidad()),
+        Haz.Bucle => bucle(mut q, enteros.natural(0), enteros.natural(0), valores.unidad(), false),
         Haz.BucleRango => {
             let b = saca(mut q);
             let a = saca(mut q);
-            bucle(mut q, valores.entero(ref a), valores.entero(ref b), valores.unidad());
+            let desde = valores.entero(ref a);
+            let hasta = valores.entero(ref b);
+            let nada = valores.unidad();
+            if i.a == 1 { bucle(mut q, hasta, desde, nada, true); } else { bucle(mut q, desde, hasta, nada, false); }
         },
         Haz.BucleLista => {
             let v = saca(mut q);
-            bucle(mut q, enteros.natural(0), enteros.natural(0), v);
+            bucle(mut q, enteros.natural(0), enteros.natural(0), v, i.a == 1);
         },
         Haz.Vuelta => { if valores.toca(ref q.p.m) { limpia(mut q); } },
         Haz.Siguiente => siguiente(mut q, ref i),

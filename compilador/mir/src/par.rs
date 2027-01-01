@@ -102,7 +102,7 @@ impl Sacar {
         cada_local(&mut cuerpo, &mut renumera);
         let TK::Bloque(cuerpo) = cuerpo.k else { unreachable!() };
         let lee = |i| Box::new(TExpr { k: TK::Local(i, Uso::Lee), ty: t.clone(), pos });
-        let bucle = TExpr { k: TK::ParaRango(v, lee(0), lee(1), cuerpo), ty: TN::Unit, pos };
+        let bucle = TExpr { k: TK::ParaRango(v, lee(0), lee(1), cuerpo, false), ty: TN::Unit, pos };
         let nombre = format!("{}{MARCA}{}", self.nombre, self.n);
         self.n += 1;
         self.nuevas.push(TFuncion {

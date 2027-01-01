@@ -1,0 +1,109 @@
+module oro.bucles.del_reves level 1
+
+// `reversed`: del último al primero, en todas las formas de un `for`.
+
+type V {
+    n: I64,
+    t: Text,
+}
+
+type B {
+    voces: List[V],
+    k: I64,
+    nombres: List[Text],
+    tres: Array[I64, 3],
+}
+
+fn rango(n: U64) -> Text effects { alloc } {
+    let mut s = "";
+    for i in 0..n reversed { s += f"{i} "; }
+    for i in n..0 reversed { s += f"no {i}"; }
+    for i in 3..n + 1 reversed {
+        if i == 5 { continue; }
+        if i == 3 { break; }
+        s += f"{i},";
+    }
+    let bajo: U8 = 0;
+    for i in bajo..255 reversed { if i > 252 or i < 2 { s += f"{i};"; } }
+    for i in -2..3 reversed { s += f"{i} "; }
+    s
+}
+
+fn lista(b: mut B) -> Text effects { alloc } {
+    let mut s = "";
+    for v in b.voces reversed {
+        s += f"{v.t}{v.n} ";
+        b.k += v.n;
+        b.nombres.push(v.t.copy());
+    }
+    for i, v in b.voces reversed { s += f"{i}{v.t} "; }
+    for mut v in b.voces reversed {
+        v.n += b.k;
+        v.t += ".";
+        b.k += 1;
+    }
+    for i, mut v in b.voces reversed {
+        v.n += i.wrap_i64();
+        if i == 1 { break; }
+    }
+    for x in b.tres reversed { s += f"{x} "; }
+    for mut x in b.tres reversed {
+        x = b.k;
+        b.k += 1;
+    }
+    for t in b.nombres reversed { s += t; }
+    for x in [1, 2, 3] reversed { s += f"{x}"; }
+    for p in "a b c".split(" ") reversed { s += f"<{p}>"; }
+    s
+}
+
+fn dentro(l: ref List[I64]) -> Text effects { alloc } {
+    let a = [x * 2 for x in l reversed];
+    let b = [x for x in l reversed if x > 2];
+    let c = first(i for i, x in l reversed if x < 4);
+    let d = [i for i in 0..4 reversed if i != 2];
+    f"{a} {b} {c} {d} {first(x for x in l reversed)} {[[y for y in 0..x] for x in 0..3 reversed]}"
+}
+
+fn es_nombre(reversed: U64, l: ref List[U64]) -> U64 {
+    let mut s: U64 = 0;
+    for i in 0..reversed { s = s * 2 + i; }
+    for i in reversed..reversed + 2 reversed { s = s * 2 + i; }
+    for i in 0..reversed reversed { s = s * 2 + i; }
+    for x in l { s += x; }
+    s
+}
+
+// Cada tope se calcula una vez, y el de la izquierda primero.
+fn sube(k: mut I64) -> I64 {
+    k += 5;
+    k
+}
+
+fn topes(c: ref Key[Console], v: I64) effects { console.print, alloc } {
+    let mut k = v;
+    let mut t = "";
+    for i in k..sube(mut k) reversed { t += f"{i} "; }
+    for i in k..sube(mut k) { t += f"{i} "; }
+    k = 9;
+    for i in sube(mut k)..k reversed { t += f"no{i}"; }
+    for i in k - 3..k reversed {
+        k -= 1;
+        t += f"{i} ";
+    }
+    c.print(t);
+}
+
+fn main(c: ref Key[Console]) effects { console.print, alloc } {
+    c.print(rango(8));
+    let mut b = B {
+        voces: [V { n: 1, t: "a" }, V { n: 2, t: "b" }, V { n: 3, t: "c" }],
+        k: 0,
+        nombres: ["z"],
+        tres: [7, 8, 9],
+    };
+    c.print(lista(mut b));
+    c.print(f"{b}");
+    c.print(f"{dentro(ref [1, 2, 3, 4, 5])} {dentro(ref [])} {es_nombre(3, ref [1, 2])}");
+    topes(ref c, 1);
+}

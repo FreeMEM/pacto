@@ -461,11 +461,7 @@ fn declara(r: mut Traductor, nombre: U32) -> U32 effects { alloc } {
 
 /// El hueco de una variable.
 fn busca(r: ref Traductor, nombre: U32) -> Option[U32] {
-    for k in 0..r.vivas.len() {
-        let v = ref r.vivas[r.vivas.len() - 1 - k];
-        if v.nombre == nombre { return Some(v.hueco); }
-    }
-    None
+    first(v.hueco for v in r.vivas reversed if v.nombre == nombre)
 }
 
 /// Por dónde iban las variables, para olvidar las de un bloque al cerrarlo.
@@ -730,10 +726,8 @@ fn tras_cambio(r: mut Traductor, n: U32, indices: ref List[U32], f: U32) effects
     if not hay_vigilados(ref r, ref suyos) { return; }
     let como = base.nombre_de(mut r.t.c, suyos[0]);
     let Some(raiz) = busca(ref r, como) else { return; };
-    let mut quedan = suyos.len();
-    while quedan > 0 {
-        quedan -= 1;
-        let k = vigilado(ref r, suyos[quedan]);
+    for quedan, suyo in suyos reversed {
+        let k = vigilado(ref r, suyo);
         if k == 0 { continue; }
         let mut pasos: List[Paso] = [];
         let mut van: U64 = 0;
@@ -999,7 +993,8 @@ fn recorre(r: mut Traductor, n: U32) effects { alloc } {
         expresion(mut r, inicio);
     }
     if fin != 0 { expresion(mut r, fin); }
-    pon(mut r, if fin == 0 { Haz.BucleLista } else { Haz.BucleRango }, 0, 0, f);
+    let atras: U32 = if analizador.al_reves(ref r.t.c.l, n) { 1 } else { 0 };
+    pon(mut r, if fin == 0 { Haz.BucleLista } else { Haz.BucleRango }, atras, 0, f);
     let marca = abre(ref r);
     let en_cual = analizador.cual_de(ref r.t.c.l, n);
     let mut cual: U32 = 0;

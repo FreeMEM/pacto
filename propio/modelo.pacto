@@ -140,12 +140,7 @@ type Llaves {
 
 /// La llave que guarda una variable, o "". Vale lo último que se dijo de ella.
 fn llave_de(l: ref Llaves, variable: ref Text) -> Text effects { alloc } {
-    let mut k = l.variables.len();
-    while k > 0 {
-        k -= 1;
-        if l.variables[k] == variable { return l.suyas[k].copy(); }
-    }
-    ""
+    first(l.suyas[k].copy() for k in 0..l.variables.len() reversed if l.variables[k] == variable).unwrap_or("")
 }
 
 /// Un nodo y todo lo que lleva dentro, en el orden en que está escrito.
