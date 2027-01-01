@@ -1,0 +1,31 @@
+module recien_hecho
+
+// Lo que no se presta aunque se haga en la llamada.
+
+type Ficha {
+    t: Text,
+}
+
+fn nombre(k: U64) -> Text effects { alloc } { f"n{k}" }
+
+fn limpio['a](t: ref['a] Text) -> ref['a] Text { t.trim() }
+
+fn pone(t: mut Text, x: ref Text) effects { alloc } { t = x.copy(); }
+
+fn al_reves(x: ref Text, f: mut Ficha) effects { alloc } { f.t = x.copy(); }
+
+fn largo(t: ref Text) -> U64 { t.len() }
+
+fn main(out: Key[Console]) effects { console.print, alloc } {
+    let mut t = " a ".copy();
+    let mut f = Ficha { t: nombre(2) };
+    let v = limpio(ref nombre(3));
+    out.print(v);
+    pone(mut nombre(1), ref t);
+    pone(mut t, ref t.trim());
+    pone(mut t, ref limpio(ref t));
+    al_reves(ref f.t.trim(), mut f);
+    out.print(largo(ref 4));
+    out.print(largo(ref if f.t.len() > 2 { t } else { nombre(1) }));
+    out.print(t);
+}

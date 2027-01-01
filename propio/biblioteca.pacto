@@ -154,8 +154,7 @@ fn con_toml(raiz: ref Text, p: ref Key[Run]) -> Option[Text] effects { alloc, pr
     };
     if en == "/" { en = ""; }
     while true {
-        let suyo = en + "/pacto.toml";
-        if existe(ref p, "-f", ref suyo) { return Some(en); }
+        if existe(ref p, "-f", ref en + "/pacto.toml") { return Some(en); }
         if en == "" { return None; }
         let b = en.bytes();
         let mut i = b.len();
@@ -267,14 +266,8 @@ fn una(
         suyos.push(ruta);
     }
     let mut quiero: List[Text] = [];
-    for n in u.funciones {
-        let como = escrito(ref c, hijo(ref c, n, 0));
-        quiero.push(simbolo(ref como));
-    }
-    for n in u.recursos {
-        let como = escrito(ref c, hijo(ref c, n, 1));
-        quiero.push(simbolo(ref como));
-    }
+    for n in u.funciones { quiero.push(simbolo(ref escrito(ref c, hijo(ref c, n, 0)))); }
+    for n in u.recursos { quiero.push(simbolo(ref escrito(ref c, hijo(ref c, n, 1)))); }
     let m = match lee_cabeceras(ref cabeceras, ref suyos, ref cflags, ref carpeta, ref quiero, ref p) {
         Ok(m) => m,
         Err(e) => { return Err(f"clang no puede leer sus cabeceras:\n{e}"); },
@@ -449,8 +442,7 @@ fn c_escribe_en_ref(c: ref Comprobador, m: ref Cabecera, modo: U32, t: U32, x: U
 /// La función que cierra un recurso.
 fn mira_cierre(c: mut Comprobador, m: ref Cabecera, n: U32) effects { alloc } {
     let nombre = escrito(ref c, hijo(ref c, n, 0));
-    let su_cierre = escrito(ref c, hijo(ref c, n, 1));
-    let cierra = simbolo(ref su_cierre);
+    let cierra = simbolo(ref escrito(ref c, hijo(ref c, n, 1)));
     let Some(k) = cabecera.cual(ref m, ref cierra) else {
         no_coincide(mut c, f"la cabecera no declara '{cierra}', que cierra {nombre}", n, []);
         return;

@@ -963,13 +963,11 @@ fn sobra(m: ref Mir, a: ref Analisis, e: ref Estado, p: ref Paso, s: mut Marcas)
         },
         Hace.MiraDesplaza => {
             let Some(b) = vale(ref m, ref a, ref e, uno) else { return false; };
-            let tope = Cotas { de: cotas.natural(0), a: cotas.natural(a.tipos[p.tipo].bits - 1) };
-            cotas.cabe(ref b, ref tope)
+            cotas.cabe(ref b, ref Cotas { de: cotas.natural(0), a: cotas.natural(a.tipos[p.tipo].bits - 1) })
         },
         Hace.MiraCero => {
             let Some(b) = vale(ref m, ref a, ref e, uno) else { return false; };
-            let cero = cotas.natural(0);
-            cotas.menor(ref cero, ref b.de) or cotas.es_negativo(ref b.a)
+            cotas.menor(ref cotas.natural(0), ref b.de) or cotas.es_negativo(ref b.a)
         },
         Hace.MiraRango => {
             if a.tipos[p.de].bits == 0 { return false; }
@@ -1006,10 +1004,7 @@ fn sobra_cuenta(m: ref Mir, a: ref Analisis, e: ref Estado, p: ref Paso, s: mut 
 }
 
 /// Si es 0 o 1.
-fn es_uno(son: ref Cotas) -> Bool {
-    let hasta = Cotas { de: cotas.natural(0), a: cotas.natural(1) };
-    cotas.cabe(ref son, ref hasta)
-}
+fn es_uno(son: ref Cotas) -> Bool { cotas.cabe(ref son, ref Cotas { de: cotas.natural(0), a: cotas.natural(1) }) }
 
 /// Si se sabe que hay algo mayor que `o` que cabe en ese tipo.
 fn tiene_mayor(m: ref Mir, a: ref Analisis, e: ref Estado, o: U32, tipo: U32, s: mut Marcas) -> Bool effects { alloc } {

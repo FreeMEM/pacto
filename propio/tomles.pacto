@@ -26,17 +26,11 @@ fn dice(d: ref Documento, n: U32, donde: ref Text, out: ref Key[Console]) effect
     match x.clase {
         Clase.Tabla => {
             out.print(f"{donde} tabla");
-            for h in x.hijos {
-                let suyo = f"{donde}.{en_una(ref d.nodos[h].clave)}";
-                dice(ref d, h, ref suyo, ref out);
-            }
+            for h in x.hijos { dice(ref d, h, ref f"{donde}.{en_una(ref d.nodos[h].clave)}", ref out); }
         },
         Clase.Lista => {
             out.print(f"{donde} lista");
-            for k, h in x.hijos {
-                let suyo = f"{donde}[{k}]";
-                dice(ref d, h, ref suyo, ref out);
-            }
+            for k, h in x.hijos { dice(ref d, h, ref f"{donde}[{k}]", ref out); }
         },
         Clase.Texto => out.print(f"{donde} texto {en_una(ref x.texto)}"),
         Clase.Entero => out.print(f"{donde} entero"),

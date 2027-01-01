@@ -162,14 +162,8 @@ fn dentro_de_muestra(g: mut Gen, c: mut Cuerpo, t: U32) effects { alloc } {
         },
         De.Texto => linea(mut c, "call void @pacto_texto_empuja_t(ptr %o, ptr %v)"),
         De.Unidad => empuja(mut g, mut c, ref "%o", ref "()"),
-        De.Llave => {
-            let como = f"<llave {moldes.nombre(ref g, moldes.arg(ref g, t, 0))}>";
-            empuja(mut g, mut c, ref "%o", ref como);
-        },
-        De.Puntero => {
-            let como = f"<{moldes.nombre(ref g, t)}>";
-            empuja(mut g, mut c, ref "%o", ref como);
-        },
+        De.Llave => { empuja(mut g, mut c, ref "%o", ref f"<llave {moldes.nombre(ref g, moldes.arg(ref g, t, 0))}>"); },
+        De.Puntero => { empuja(mut g, mut c, ref "%o", ref f"<{moldes.nombre(ref g, t)}>"); },
         De.Lista => muestra_lista(mut g, mut c, t, ref "%v"),
         De.Array => {
             let p = de_array(mut c, ref "%v", g.moldes[t].cuantos);

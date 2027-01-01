@@ -57,16 +57,19 @@ fn prestamo_por_ramas_es_e0503() {
     assert_eq!(codigos(bien), Vec::<String>::new());
 }
 
-/// Un literal de texto se presta con `ref`, con región o sin ella; prestar cualquier otra expresión, o un literal con
-/// `mut`, sigue siendo E0403.
+/// Un literal de texto se presta con `ref`, con región o sin ella; algo recién hecho, solo sin ella (E0507). Con `mut`,
+/// ninguno de los dos (E0403).
 #[test]
 fn literal_prestado() {
     let bien = "module prueba\n\nfn limpio['a](t: ref['a] Text) -> ref['a] Text { t.trim() }\n\nfn lee(t: ref Text) -> U64 { t.len() }\n\n\
         fn main() {\n    let c = limpio(ref \"  abc  \");\n    let n = lee(ref \"a\");\n    let k = c.len() + n;\n}\n";
     assert_eq!(codigos(bien), Vec::<String>::new());
-    let mal = "module prueba\n\nfn lee(t: ref Text) -> U64 { t.len() }\n\nfn cambia(t: mut Text) {}\n\n\
-        fn main() effects { alloc } {\n    let n = lee(ref \"a\" + \"b\");\n    cambia(mut \"x\");\n}\n";
-    assert_eq!(codigos(mal), vec!["E0403", "E0403"]);
+    let hecho = "module prueba\n\nfn lee(t: ref Text) -> U64 { t.len() }\n\n\
+        fn main() effects { alloc } {\n    let n = lee(ref \"a\" + \"b\");\n}\n";
+    assert_eq!(codigos(hecho), Vec::<String>::new());
+    let mal = "module prueba\n\nfn limpio['a](t: ref['a] Text) -> ref['a] Text { t.trim() }\n\nfn cambia(t: mut Text) {}\n\n\
+        fn main() effects { alloc } {\n    let c = limpio(ref \"a\" + \"b\");\n    cambia(mut \"x\");\n    cambia(mut \"a\" + \"b\");\n}\n";
+    assert_eq!(codigos(mal), vec!["E0507", "E0403", "E0403"]);
 }
 
 /// `mut['a]`: la función puede cambiar lo prestado y devolver un préstamo de ello.

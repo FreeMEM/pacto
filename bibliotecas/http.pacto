@@ -303,10 +303,7 @@ fn es_nuestra(nombre: ref Text) -> Bool effects { alloc } {
 /// Una respuesta como sale por la red. Si alguna cabecera lleva un salto de línea, sale un 500 en su lugar. `hoy`: la
 /// fecha, o "". `a_un_head`: si es la respuesta a un `HEAD`, que va sin cuerpo.
 pub fn en_bytes(r: ref Respuesta, hoy: ref Text, a_un_head: Bool, cierra: Bool) -> List[U8] effects { alloc } {
-    if not vale(ref r) {
-        let otra = de_oficio(500);
-        return en_bytes(ref otra, ref hoy, a_un_head, cierra);
-    }
+    if not vale(ref r) { return en_bytes(ref de_oficio(500), ref hoy, a_un_head, cierra); }
     let mut t = f"HTTP/1.1 {r.codigo} {frase(r.codigo)}\r\n";
     for c in r.cabeceras {
         if es_nuestra(ref c.nombre) { continue; }
@@ -596,12 +593,7 @@ fn olvida(s: mut Servidor, k: U64) {
 
 /// Contesta por su cuenta a la conexión `k` y la cierra.
 fn despide(s: mut Servidor, k: U64, codigo: U16) effects { alloc } {
-    let bytes = if codigo == 0 {
-        []
-    } else {
-        let r = de_oficio(codigo);
-        en_bytes(ref r, ref s.hoy, false, true)
-    };
+    let bytes = if codigo == 0 { [] } else { en_bytes(ref de_oficio(codigo), ref s.hoy, false, true) };
     s.propias.push(Salida { con: s.conexiones[k].con, bytes, cierra: true });
     olvida(mut s, k);
 }

@@ -384,16 +384,12 @@ pub fn lo_que_mira(c: mut Comprobador, n: U32) -> List[U32] effects { alloc } {
         Forma.Inseguro => apuntado(ref c, hijo(ref c, n, 1)),
         Forma.Si => {
             let mut da = apuntado(ref c, hijo(ref c, n, 1));
-            let otro = apuntado(ref c, hijo(ref c, n, 2));
-            une(mut da, ref otro);
+            une(mut da, ref apuntado(ref c, hijo(ref c, n, 2)));
             da
         },
         Forma.Segun => {
             let mut da: List[U32] = [];
-            for k in 1..cuantos(ref c, n) {
-                let suyo = apuntado(ref c, hijo(ref c, n, k));
-                une(mut da, ref suyo);
-            }
+            for k in 1..cuantos(ref c, n) { une(mut da, ref apuntado(ref c, hijo(ref c, n, k))); }
             da
         },
         _ => [],
@@ -607,8 +603,11 @@ pub fn mira_argumentos(c: mut Comprobador, n: U32, son: ref List[U32], como: ref
         raices.push(if r == 0 { 0 } else { nombre_de(mut c, r) + 1 });
     }
     for j in 0..raices.len() {
-        if raices[j] == 0 { continue; }
         let arg = hijo(ref c, n, j + 1);
+        if raices[j] == 0 {
+            if c.l.arbol.nodos[arg].dato == analizador.modo_ref() { mira_lo_que_cambia(mut c, n, arg, ref como); }
+            continue;
+        }
         // Lo que se entrega ya se ha dicho al entregarlo.
         if c.l.arbol.nodos[arg].dato == analizador.modo_propio()
                 and ya_dicho(ref c, ficha(ref c, hijo(ref c, arg, 0))) {
@@ -622,17 +621,32 @@ pub fn mira_argumentos(c: mut Comprobador, n: U32, son: ref List[U32], como: ref
             let a = hijo(ref c, otro, 0);
             let b = hijo(ref c, arg, 0);
             if separados(mut c, a, b) { continue; }
-            let suya = texto(ref c, raices[j] - 1);
-            let f = ficha(ref c, arg);
-            mal_con(
-                mut c,
-                "E0505",
-                f"'{suya}' se presta con 'mut' y va también en otro argumento: '{como}' vería cambiar lo que lee",
-                f,
-                arregla("separar_argumentos", f"pasa en otra variable lo que '{como}' necesite leer de '{suya}'"),
-            );
+            va_dos_veces(mut c, ref texto(ref c, raices[j] - 1), ref como, arg);
             break;
         }
+    }
+}
+
+fn va_dos_veces(c: mut Comprobador, suya: ref Text, como: ref Text, arg: U32) effects { alloc } {
+    let f = ficha(ref c, arg);
+    mal_con(
+        mut c,
+        "E0505",
+        f"'{suya}' se presta con 'mut' y va también en otro argumento: '{como}' vería cambiar lo que lee",
+        f,
+        arregla("separar_argumentos", f"pasa en otra variable lo que '{como}' necesite leer de '{suya}'"),
+    );
+}
+
+/// Lo mismo, si `arg` no es una variable pero mira dentro de una: `f(mut t, ref t.trim())`.
+fn mira_lo_que_cambia(c: mut Comprobador, n: U32, arg: U32, como: ref Text) effects { alloc } {
+    let ve = lo_que_mira(mut c, hijo(ref c, arg, 0));
+    for k in 1..cuantos(ref c, n) {
+        let otro = hijo(ref c, n, k);
+        if c.l.arbol.nodos[otro].dato != analizador.modo_mut() { continue; }
+        let Some(v) = la_de(mut c, hijo(ref c, otro, 0)) else { continue; };
+        if not ve.contains(v) { continue; }
+        return va_dos_veces(mut c, ref texto(ref c, c.d.vars[v].nombre), ref como, arg);
     }
 }
 

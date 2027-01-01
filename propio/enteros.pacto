@@ -147,10 +147,7 @@ fn baja(x: ref Entero, cuanto: U64) -> Entero {
 pub fn cuenta(op: U32, x: ref Entero, y: ref Entero, tipo: U32) -> Result[Entero, Text] effects { alloc } {
     match op {
         0 => suma(ref x, ref y, tipo),
-        1 => {
-            let otro = negado(ref y);
-            suma(ref x, ref otro, tipo)
-        },
+        1 => { suma(ref x, ref negado(ref y), tipo) },
         2 => producto(ref x, ref y, tipo),
         3 => en(entero(x.menos != y.menos, x.m / y.m), tipo),
         4 => en(entero(x.menos, x.m % y.m), tipo),
@@ -161,10 +158,7 @@ pub fn cuenta(op: U32, x: ref Entero, y: ref Entero, tipo: U32) -> Result[Entero
         9 => Ok(de_bits(en_bits(ref x) | en_bits(ref y), tipo)),
         10 => Ok(de_bits(en_bits(ref x) ^ en_bits(ref y), tipo)),
         11 => Ok(de_bits(en_bits(ref x) << y.m, tipo)),
-        _ => {
-            let suyo = baja(ref x, y.m);
-            Ok(de_bits(en_bits(ref suyo), tipo))
-        },
+        _ => { Ok(de_bits(en_bits(ref baja(ref x, y.m)), tipo)) },
     }
 }
 

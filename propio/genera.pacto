@@ -278,8 +278,7 @@ fn mira_indice(g: mut Gen, x: mut Escribe, p: ref Paso) effects { alloc } {
         let t = a_cero(mut x.c, ref "%vec");
         empuja(mut g, mut x.c, ref t, ref "índice ");
         empuja_entero(mut x, ref t, ref largo, sin_signo);
-        let fin = f" fuera de la lista de {hay} elementos";
-        empuja(mut g, mut x.c, ref t, ref fin);
+        empuja(mut g, mut x.c, ref t, ref f" fuera de la lista de {hay} elementos");
         para_con(mut g, mut x, ref codigo, ref t, p.ficha, 0);
         sigue(mut x, ref sigue_en);
         return;
@@ -390,8 +389,7 @@ fn mira(g: mut Gen, x: mut Escribe, p: ref Paso) effects { alloc } {
             let t = a_cero(mut x.c, ref "%vec");
             empuja(mut g, mut x.c, ref t, ref "el valor ");
             muestra_dentro(mut g, mut x.c, ref t, ref d, k);
-            let fin = f" no cumple la condición de {suyo}";
-            empuja(mut g, mut x.c, ref t, ref fin);
+            empuja(mut g, mut x.c, ref t, ref f" no cumple la condición de {suyo}");
             para_con(mut g, mut x, ref "R0006", ref t, f, p.dato);
             sigue(mut x, ref sigue_en);
         },
@@ -408,19 +406,16 @@ fn mira(g: mut Gen, x: mut Escribe, p: ref Paso) effects { alloc } {
             let d = apunta(mut g, mut x, que_da);
             let sigue_en = si_no(mut x, ref bien);
             let t = a_cero(mut x.c, ref "%vec");
-            let principio = f"'{x.visible}' devolvió ";
-            empuja(mut g, mut x.c, ref t, ref principio);
+            empuja(mut g, mut x.c, ref t, ref f"'{x.visible}' devolvió ");
             muestra_dentro(mut g, mut x.c, ref t, ref d, tipo_de(ref g, que_da));
-            let fin = f" y no cumple su 'ensures'{frase(ref g, p.dato)}";
-            empuja(mut g, mut x.c, ref t, ref fin);
+            empuja(mut g, mut x.c, ref t, ref f" y no cumple su 'ensures'{frase(ref g, p.dato)}");
             para_con(mut g, mut x, ref "R0002", ref t, f, 0);
             sigue(mut x, ref sigue_en);
         },
         Hace.MiraHondo => {
             let van = lee(mut x.c, ref "i64", ref "@pacto.prof");
             let bien = da(mut x.c, f"icmp ult i64 {van}, {g.llamadas}");
-            let cual = base.texto(ref g.m.t.c, tipos.nombre(ref g.m.t.c.t, p.dato));
-            let suya = dos_fijos(mut g, ref cual);
+            let suya = dos_fijos(mut g, ref base.texto(ref g.m.t.c, tipos.nombre(ref g.m.t.c.t, p.dato)));
             let sigue_en = si_no(mut x, ref bien);
             let en = donde(mut g, ref x, 0);
             linea(mut x.c, f"call void @pacto_trampa_recursion({suya}, i64 {van}, {sitio(ref g, f)}, {en})");
@@ -585,8 +580,7 @@ fn tabla(g: mut Gen, p: ref Paso) -> Text effects { alloc } {
         if j > 0 { son += ", "; }
         son += f"{suyo} {escrito(mut g, arg(ref g, ref p, j))}";
     }
-    let toda = f"[{p.cuantos} x {suyo}] [{son}]";
-    moldes.tabla(mut g, ref toda)
+    moldes.tabla(mut g, ref f"[{p.cuantos} x {suyo}] [{son}]")
 }
 
 /// Por cada variable, dónde está en el programa la tabla de números escritos que es siempre, o vacío: no hace falta copiarla a
@@ -674,8 +668,7 @@ fn lista(g: mut Gen, x: mut Escribe, p: ref Paso, k: U32) -> Text effects { allo
         let d = da(mut x.c, f"getelementptr {como}, ptr {datos}, i64 {j}");
         guarda(mut g, mut x.c, p.tipo, ref v, ref d);
     }
-    let hay = f"{p.cuantos}";
-    cuerpo.cabecera(mut x.c, ref datos, ref hay)
+    cuerpo.cabecera(mut x.c, ref datos, ref f"{p.cuantos}")
 }
 
 fn variante(g: mut Gen, x: mut Escribe, p: ref Paso) -> Text effects { alloc } {
@@ -732,8 +725,7 @@ fn reparte(g: mut Gen, x: mut Escribe, p: ref Paso) -> Text effects { alloc } {
     let b = a_i64(mut g, mut x.c, ref b, k);
     let van = da(mut x.c, f"sub i64 {b}, {a}");
     let vueltas = da(mut x.c, f"select i1 {hay}, i64 {van}, i64 0");
-    let sitio_de = f"[{p.cuantos} x i64]";
-    let en = reserva(mut x.c, ref sitio_de);
+    let en = reserva(mut x.c, ref f"[{p.cuantos} x i64]");
     let hondo = lee(mut x.c, ref "i64", ref "@pacto.prof");
     linea(mut x.c, f"store i64 {hondo}, ptr {en}");
     let mut otra = [
@@ -1539,8 +1531,7 @@ fn acaba(g: mut Gen, x: mut Escribe, k: U32) effects { alloc } {
             let como = if es_direccion { "ptr" } else { ty(mut g, x.f.da) };
             let v = variable(ref g, ref x, b.mira);
             let r = if es_direccion and v > 0 {
-                let en = f"%x{v - 1}";
-                lee(mut x.c, ref "ptr", ref en)
+                lee(mut x.c, ref "ptr", ref f"%x{v - 1}")
             } else {
                 vale(mut g, mut x, b.mira)
             };
