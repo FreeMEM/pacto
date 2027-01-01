@@ -26,7 +26,7 @@ enum Vale {
     Dec(f64),
     Bool(bool),
     Texto(String),
-    /// Lo de un `Array`, cada uno ya en su tipo.
+    /// Lo de un `Array` o una `List`, cada uno ya en su tipo.
     Lista(Vec<Vale>),
 }
 
@@ -123,6 +123,10 @@ fn rango(tipo: &str) -> Option<(i128, i128)> {
     }
 }
 
+fn es_texto(t: &Tipo) -> bool {
+    t.args.is_empty() && t.nombre == "Text"
+}
+
 /// Si lo que hay dentro de un `Array` puede ser constante, o una constante suelta que no sea un texto.
 fn es_suelto(t: &Tipo) -> bool {
     t.args.is_empty() && (rango(&t.nombre).is_some() || ["F32", "F64", "Bool"].contains(&t.nombre.as_str()))
@@ -147,18 +151,18 @@ impl Calcula<'_> {
         self.van.insert(n.to_string(), Va::Dentro);
         let c = self.suyas[n].clone();
         let quien = format!("'{n}'");
-        let v = if es_suelto(&c.tipo) || c.tipo.nombre == "Text" && c.tipo.args.is_empty() {
+        let v = if es_suelto(&c.tipo) || es_texto(&c.tipo) {
             self.vale(&c.valor).and_then(|(v, escrito)| self.en_su_tipo(&quien, &c.tipo.nombre, v, escrito, c.valor.pos))
         } else if c.tipo.nombre == "Array" && c.tipo.args.first().is_none_or(es_suelto) {
-            self.tamano(n, &c.tipo).and_then(|n| self.tabla(&quien, &c.tipo.args[0].nombre, n, &c.valor))
+            self.tamano(n, &c.tipo).and_then(|n| self.tabla(&quien, &c.tipo.args[0].nombre, Some(n), &c.valor))
+        } else if let ("List", [t]) = (c.tipo.nombre.as_str(), &c.tipo.args[..]) && (es_suelto(t) || es_texto(t)) {
+            self.tabla(&quien, &t.nombre, None, &c.valor)
         } else {
-            let a = match (&c.tipo.args[..], &c.valor.k) {
-                ([t], ExprK::List(v)) if c.tipo.nombre == "List" && es_suelto(t) && !v.is_empty() => {
-                    vec![Arreglo::nuevo("usar_array", format!("escribe Array[{}, {}]", t.nombre, v.len()))]
-                }
+            let a = match &c.tipo.args[..] {
+                [t, _] if c.tipo.nombre == "Array" && es_texto(t) => vec![Arreglo::nuevo("usar_lista", "escribe List[Text]")],
                 _ => vec![],
             };
-            let msg = format!("una constante es un número, un Bool, un Text o un Array de números o de Bool, y {} no lo es", fmt_tipo(&c.tipo));
+            let msg = format!("una constante es un número, un Bool, un Text o una lista de ellos, y {} no lo es", fmt_tipo(&c.tipo));
             self.errores.push(Diag::nuevo("E0713", "valor_de_constante", msg, c.tipo.pos).con(a));
             None
         };
@@ -190,14 +194,15 @@ impl Calcula<'_> {
         Some(tam as usize)
     }
 
-    /// Los `n` elementos de un `Array`, escritos o de otra constante, cada uno en su tipo.
-    fn tabla(&mut self, quien: &str, t: &str, n: usize, e: &Expr) -> Option<Vale> {
+    /// Los `n` elementos de un `Array`, o los que haya en una `List`, escritos o de otra constante, cada uno en su tipo.
+    fn tabla(&mut self, quien: &str, t: &str, n: Option<usize>, e: &Expr) -> Option<Vale> {
         let llegan: Vec<(Option<(Vale, bool)>, Pos)> = match &e.k {
             ExprK::List(v) => v.iter().map(|x| (self.vale(x), x.pos)).collect(),
             _ => match self.vale(e)?.0 {
                 Vale::Lista(v) => v.into_iter().map(|x| (Some((x, false)), e.pos)).collect(),
                 v => {
-                    self.mal("E0707", "tipos_incompatibles", format!("{quien}: se esperaba Array[{t}, {n}] y llega {}", v.clase()), e.pos);
+                    let pide = n.map_or(format!("List[{t}]"), |n| format!("Array[{t}, {n}]"));
+                    self.mal("E0707", "tipos_incompatibles", format!("{quien}: se esperaba {pide} y llega {}", v.clase()), e.pos);
                     return None;
                 }
             },
@@ -207,11 +212,11 @@ impl Calcula<'_> {
         for (x, pos) in llegan {
             da.extend(x.and_then(|(v, escrito)| self.en_su_tipo("el elemento", t, v, escrito, pos)));
         }
-        if hay != n {
+        if let Some(n) = n.filter(|n| *n != hay) {
             self.mal("E0707", "tipos_incompatibles", format!("este Array lleva {n} elementos y la lista tiene {hay}"), e.pos);
             return None;
         }
-        (da.len() == n).then_some(Vale::Lista(da))
+        (da.len() == hay).then_some(Vale::Lista(da))
     }
 
     /// Lo que vale, en el tipo `t`, el que se le ha escrito.

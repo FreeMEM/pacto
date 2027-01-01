@@ -661,7 +661,7 @@ fn cuenta(b: mut Baja, n: U32) -> U32 effects { alloc } {
     let y = operando(mut b, hijo(ref b, n, 1));
     if not tipador.es_decimal(ref b.m.t, suyo) {
         suyo = entero_de(mut b, suyo);
-        let op = con_tipos.cuentas()[d].copy();
+        let op = ref con_tipos.CUENTAS[d];
         if op in ["/", "%"] { mira(mut b, paso(Hace.MiraCero, 0, 0, f), [vale(y)]); }
         let con_signo = suyo == b.m.t.i128 or tipador.sitio(ref b.m.t, suyo) > 3;
         if op in ["+", "-", "*"] or (op == "/" and con_signo) {
@@ -1629,6 +1629,12 @@ fn empieza(b: mut Baja, f: Funcion, locales: ref List[con_tipos.Local], da_direc
     let entrada = bloque_nuevo(mut b);
     b.salida = bloque_nuevo(mut b);
     entra(mut b, entrada);
+    for v, l in locales {
+        if l.fija != 0 {
+            let x = suya(ref b, v);
+            escribe(mut b, x, paso(Hace.Fija, 0, l.fija - 1, 0), []);
+        }
+    }
 }
 
 /// La acaba: el bloque que se escribe es el último.

@@ -115,7 +115,7 @@ impl<'a> Comprobador<'a> {
     pub(crate) fn expr(&mut self, e: &Expr, consume: bool, returning: bool) -> T {
         // Una vista que se consume (va a un campo, a una lista, a un parámetro propio o se devuelve) se guardaría
         // colgando de otro texto. Las variables lo miran en `mover`.
-        if consume && !matches!(e.k, ExprK::Var(_)) && self.vista_de(e).is_some() {
+        if consume && !matches!(e.k, ExprK::Var(_)) && !e.es_fija() && self.vista_de(e).is_some() {
             self.vista_guardada(e.pos);
         }
         let trozo = matches!(e.k, ExprK::Field { .. } | ExprK::Index { .. });
@@ -141,11 +141,16 @@ impl<'a> Comprobador<'a> {
             ExprK::Unit => Some(ty("()")),
             ExprK::Extremo => Some(ty("U64")),
             ExprK::Var(n) => self.x_var(n, e.pos, consume, returning),
-            ExprK::Cte { tipo, .. } => Some(from_node(tipo)),
+            ExprK::Cte { tipo, .. } => {
+                if consume && e.es_fija() {
+                    self.copia_escondida(e, "una constante no se entrega");
+                }
+                Some(from_node(tipo))
+            }
             ExprK::Ref(x) => {
                 if !self.ctx().ref_ok {
                     self.err("E0403", "modo_de_paso", "'ref' solo va en un let (let x = ref lugar) o al devolver un préstamo con región", e.pos);
-                } else if Self::root_var(x).is_none() {
+                } else if Self::root_var(x).is_none() && !x.es_fija() {
                     self.err("E0403", "modo_de_paso", "solo se presta una variable o una parte de ella", x.pos);
                 }
                 self.expr(x, false, false)
@@ -628,7 +633,8 @@ impl<'a> Comprobador<'a> {
                          vec![Arreglo::nuevo("usar_push", "para añadir un elemento: lista.push(x);")]);
             return if x.name == "List" { bl } else { br };
         }
-        let (a, b) = (x.args[0].clone(), y.args[0].clone());
+        // De una `List` que no dice de qué es ya se ha dicho que le falta.
+        let (a, b) = (x.args.first().cloned().flatten(), y.args.first().cloned().flatten());
         let escrita = crate::tipado::es_lista_escrita;
         let vale = self.mismo(&a, &b) || escrita(der) && self.compatible(&a, &b) || escrita(izq) && self.compatible(&b, &a);
         let sale = if crate::tipado::manda_derecho(izq, der) { &br } else { &bl };
@@ -688,7 +694,7 @@ impl<'a> Comprobador<'a> {
             self.err_con("E0707", "tipos_incompatibles", format!("solo se saca un trozo con [a..b] de una lista, y esto es {}", rep(&bt)), pos, como);
             return None;
         }
-        let el = b.args[0].clone();
+        let el = b.args.first().cloned().flatten();
         if !self.cabe_en_la_pila(&el, &mut Vec::new()) {
             self.err_con("E0707", "tipos_incompatibles", format!("[a..b] saca trozos de listas de cosas que se copian sin reservar memoria, y esto es {}", rep(&bt)), pos,
                          vec![Arreglo::nuevo("usar_push", "cópialas una a una: for i in a..b { trozo.push(l[i].copy()); }")]);
@@ -1302,6 +1308,9 @@ impl<'a> Comprobador<'a> {
                 }
                 self.check_not_iterated(&v, recv, pos);
             }
+        if mutates && let Some(n) = Self::root_cte(recv) {
+            self.err("E0401", "asignacion_inmutable", format!("'{nombre}' modifica '{n}', que es una constante"), pos);
+        }
         // Lo que se queda la lista, que se entrega.
         let mete = match nombre {
             "push" => Some(0),

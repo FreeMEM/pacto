@@ -547,7 +547,7 @@ fn usos(ins: &Instr) -> (HashSet<LocalId>, Option<LocalId>) {
                     }
                 }
                 Valor::Copia(l) | Valor::Direccion(l) | Valor::Etiqueta(l) | Valor::Vista(l) => usa_lugar(l, &mut r),
-                Valor::Texto(_) => {}
+                Valor::Texto(_) | Valor::Fija(_) => {}
             }
         }
         Instr::Bandera(x, _) | Instr::LiberaSi(x) => {
@@ -1132,6 +1132,10 @@ impl Analisis<'_> {
                         }
                     }
                     Valor::Lista(_, os) if self.listas[x] => mide = Some((os.len() as i128, os.len() as i128)),
+                    Valor::Fija(k) => {
+                        let n = self.prog.fijas[*k].son.len() as i128;
+                        mide = Some((n, n));
+                    }
                     Valor::Concat(a, b) if self.listas[x] => {
                         let (a, b) = (self.lista(e, Some(a)), self.lista(e, Some(b)));
                         for (l, _) in [a, b].into_iter().flatten() {

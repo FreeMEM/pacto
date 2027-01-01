@@ -38,8 +38,8 @@ fn dice(t: ref Tipador, n: U32) -> Text effects { alloc } {
         Que.Bloque => "bloque",
         Que.No => "no",
         Que.Neg => "neg",
-        Que.Cuenta => f"cuenta {con_tipos.cuentas()[d]}",
-        Que.Compara => f"compara {con_tipos.comparaciones()[d]}",
+        Que.Cuenta => f"cuenta {con_tipos.CUENTAS[d]}",
+        Que.Compara => f"compara {con_tipos.COMPARACIONES[d]}",
         Que.Y => "y",
         Que.O => "o",
         Que.Junta => "junta",
@@ -126,7 +126,8 @@ fn variables(s: mut List[Text], t: ref Tipador, locales: ref List[Local]) effect
             Clase.Vista => "vista",
         };
         let como = nombres.texto(ref t.c.t.nombres, v.nombre);
-        s.push(f"1 {sitio(ref t, v.ficha)} variable {como}: {escribe(ref t, v.tipo)} {v.cambia} {clase}");
+        let fija = if v.fija == 0 { "" } else { f" fija {v.fija - 1}" };
+        s.push(f"1 {sitio(ref t, v.ficha)} variable {como}: {escribe(ref t, v.tipo)} {v.cambia} {clase}{fija}");
     }
 }
 
@@ -158,6 +159,10 @@ fn programa(t: mut Tipador) -> List[Text] effects { alloc } {
             for x in tipador.de_la_variante(mut t, k, v) { da = f"{da} ({escribe(ref t, x)})"; }
         }
         s.push(da);
+    }
+    for k, x in t.fijas {
+        let como = base.texto(ref t.c, x.nombre);
+        s.push(f"0 fija {k} {como} {escribe(ref t, x.elemento)} {base.cuantos(ref t.c, x.n)}");
     }
     for r in t.refinados {
         s.push(f"0 refinado {base.texto(ref t.c, r.nombre)} {escribe(ref t, r.base)}");

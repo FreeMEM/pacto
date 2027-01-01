@@ -19,6 +19,7 @@ use propio.base.{
     base_de,
     cuantos,
     declarada,
+    es_fija,
     es_forma,
     ficha,
     forma,
@@ -99,6 +100,13 @@ pub fn raiz(c: ref Comprobador, n: U32) -> U32 {
     if forma(ref c, x) == Forma.Variable { x } else { 0 }
 }
 
+/// La constante de la que es parte un lugar: su nodo, o 0.
+pub fn constante(c: ref Comprobador, n: U32) -> U32 {
+    let mut x = n;
+    while forma(ref c, x) in [Forma.Miembro, Forma.Indice] { x = hijo(ref c, x, 0); }
+    if forma(ref c, x) == Forma.Cte { x } else { 0 }
+}
+
 /// Esa variable, si se ve.
 pub fn la_de(c: mut Comprobador, n: U32) -> Option[U32] effects { alloc } {
     let r = raiz(ref c, n);
@@ -132,6 +140,7 @@ fn desde_su_raiz(c: mut Comprobador, n: U32) -> Option[List[U32]] effects { allo
 /// memoria estática.
 pub fn vista_de(c: mut Comprobador, n: U32) -> Option[List[U32]] effects { alloc } {
     let nada: List[U32] = [];
+    if es_fija(ref c, n) { return Some(nada); }
     match forma(ref c, n) {
         Forma.Metodo => {
             if not da_vista(ref c.l.fichas[c.l.arbol.nodos[n].dato].texto) { return None; }
@@ -649,7 +658,8 @@ pub fn mueve_lugar(c: mut Comprobador, n: U32) effects { alloc } {
     }
 }
 
-fn copia_escondida(c: mut Comprobador, n: U32, porque: Text) effects { alloc } {
+/// E0506: leer un lugar donde se entrega lo copiaría sin decirlo.
+pub fn copia_escondida(c: mut Comprobador, n: U32, porque: Text) effects { alloc } {
     let como = escrito.expresion(ref c.l, n, 0);
     let f = ficha(ref c, n);
     let mut arreglos = arregla("prestar", f"guárdalo prestado con 'let x = ref {como};' si solo hay que leerlo");

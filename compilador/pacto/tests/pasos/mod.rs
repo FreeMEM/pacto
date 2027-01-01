@@ -75,6 +75,7 @@ fn valor(v: &Valor) -> (String, Vec<String>) {
         Valor::AEntero(a) => ("a_entero".into(), vec![op(a)]),
         Valor::Texto(s) => (format!("texto {:?}", s.as_bytes()), vec![]),
         Valor::Concat(a, b) => ("junta".into(), vec![op(a), op(b)]),
+        Valor::Fija(k) => (format!("fija {k}"), vec![]),
         Valor::Lista(t, v) => (format!("lista {}", t.nombre()), ops(v)),
         Valor::Relleno(a) => ("rellena".into(), vec![op(a)]),
         Valor::Registro(n, v) => (format!("registro {n}"), ops(v)),

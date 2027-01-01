@@ -517,7 +517,7 @@ impl<'a> Comprobador<'a> {
 
     /// ¿Es una lista de algo que no se copia sin reservar memoria?
     fn lleva_memoria(&self, t: &T) -> bool {
-        self.base_of(t).is_some_and(|x| x.name == "List" && !self.cabe_en_la_pila(&x.args[0], &mut Vec::new()))
+        self.base_of(t).is_some_and(|x| x.name == "List" && !self.cabe_en_la_pila(&x.args.first().cloned().flatten(), &mut Vec::new()))
     }
 
     /// ¿Se copia sin reservar memoria? Lo que se copia solo, un Array y un registro hecho de cosas así.
@@ -800,7 +800,7 @@ impl<'a> Comprobador<'a> {
                 // Una vista se puede guardar en una variable: la variable pasa a ser vista de lo mismo.
                 // Para cambiarla hace falta que sea propia: se saca de donde esté, si se puede. Un texto lleva su cabecera.
                 let sale = *mutable && matches!(&valor.k, ExprK::Var(n) if self.lookup(n).is_some_and(|v| v.saca.is_some() && self.base_of(&v.ty).is_some_and(|b| b.name != "Text")));
-                let vista = if sale { None } else { self.vista_de(valor) };
+                let vista = if sale || valor.es_fija() { None } else { self.vista_de(valor) };
                 let antes = std::mem::replace(&mut self.ctx().ref_ok, matches!(valor.k, ExprK::Ref(_)));
                 let pide = ann.as_ref().map(from_node);
                 let array = self.es_array(&pide);

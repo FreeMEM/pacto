@@ -1511,6 +1511,11 @@ fn nuevo<'p>(prog: &'p TPrograma, nombre: String, locales: &[pacto_comprobar::ti
     b.ret = b.local("_ret".into(), if ret == TN::Never { TN::Unit } else { ret }, clase_ret, false);
     b.cur = b.nuevo_bloque();
     b.salida = b.nuevo_bloque();
+    for (i, l) in locales.iter().enumerate() {
+        if let Some(k) = l.fija {
+            b.emit(Instr::Asigna(Lugar::de(i), Valor::Fija(k)));
+        }
+    }
     b
 }
 

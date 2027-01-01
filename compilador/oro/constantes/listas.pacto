@@ -1,0 +1,93 @@
+module listas level 1
+
+// Una List también puede ser constante, y de textos: no reserva nada, y usarla no la copia.
+
+use util.calendario
+use util.calendario.{DIAS}
+
+const VACIO: Text = "";
+const COLORES: List[Text] = ["rojo", VACIO, "verde \"claro\"", "azul\n", "ñandú", "rojo"];
+const TONOS: List[U16] = [856, 808, 760 + 3];
+const OTROS: List[U16] = TONOS;
+const JUSTOS: Array[U16, 3] = TONOS;
+const DE_UN_ARRAY: List[U16] = JUSTOS;
+const MENOS: List[I64] = [-9223372036854775808, -1, 9223372036854775807];
+const GRANDES: List[U64] = [18446744073709551615];
+const FINOS: List[F32] = [0.1, 1, -2.5, -0.0];
+const ANCHOS: List[F64] = [1 / 3.0, -0.0];
+const CUALES: List[Bool] = [true, false];
+const NADA: List[Text] = [];
+const NINGUNO: List[U8] = [];
+const INGLES: List[Text] = ["mon", "tue", "wed", "thu", "fri", "sat", "sun"];
+const PRIMOS: List[U64] = [2, 3, 5, 7];
+
+type Color = Text where value in COLORES
+type Primo = U64 where value in PRIMOS or value == TONOS[0]
+
+type Caja {
+    cosas: List[Text],
+    una: Text,
+}
+
+fn junta(l: ref List[Text], con: Text) -> Text effects { alloc } { l.join(con) }
+
+fn cual(t: ref Text) -> Option[U64]
+    requires t in COLORES
+    ensures result.unwrap_or(COLORES.len()) < COLORES.len()
+{
+    first(i for i, x in COLORES if x == t)
+}
+
+fn todos['a](_de: ref['a] Text) -> ref['a] List[Text] { ref COLORES }
+
+fn cuenta[T: Ord](l: ref List[T], x: T) -> U64 { count(y == x for y in l) + count(y == 3 for y in PRIMOS) }
+
+fn mayor(l: ref List[U64]) -> U64 {
+    let mut m = 0;
+    for x in l { if x > m { m = x; } }
+    m
+}
+
+fn traduce['a](d: ref['a] Text) -> ref['a] Text {
+    for i, x in DIAS { if x == d { return ref INGLES[i]; } }
+    d
+}
+
+fn main(out: Key[Console]) effects { console.print, alloc, par } {
+    // Se lee como cualquier otra.
+    out.print(f"{COLORES} {COLORES.len()} {COLORES[0]} {COLORES[-1]} {COLORES[1].is_empty()} {COLORES[4].len()}");
+    for i, d in DIAS { out.print(f"{i} {d} {traduce(ref d)}"); }
+    out.print(f"{"lunes" in DIAS} {"mardi" not in DIAS} {DIAS.contains("jueves")} {PRIMOS[1..3]} {PRIMOS[2..]}");
+    out.print(f"{[d.len() for d in DIAS]} {DIAS == DIAS} {DIAS[0] == DIAS[6]} {DIAS[0] < DIAS[1]}");
+    out.print(f"{TONOS} {OTROS == TONOS} {JUSTOS} {DE_UN_ARRAY[-1]} {sum(x for x in TONOS)}");
+    out.print(f"{MENOS} {GRANDES} {FINOS} {ANCHOS} {CUALES}");
+    out.print(f"{NADA} {NADA.len()} {NADA.is_empty()} [{NADA.join("-")}] {NINGUNO} {NADA.get(0)} {TONOS.get(1)}");
+    for x in NADA { out.print(x); }
+    // Se presta con ref, también desde una función, y se ve sin copiarla.
+    out.print(f"{junta(ref DIAS, ", ")} {mayor(ref PRIMOS)} {junta(ref NADA, "")}");
+    let d = ref DIAS[1];
+    let suyos = ref COLORES;
+    out.print(f"{d} {suyos.len()} {todos(ref d)[2]} {calendario.mira_dia(9, ref d)} {calendario.dia(6)}");
+    out.print(f"{cual(ref "ñandú")} {cual(ref COLORES[5])} {cuenta(ref PRIMOS, 7)} {cuenta(ref COLORES, "rojo")}");
+    for p in COLORES[2].split(" ") { out.print(p); }
+    match DIAS[3] { "jueves" => out.print("es jueves"), _ => out.print("otro") }
+    // Una copia es de quien la hace, y se cambia sin tocar la de todos.
+    let mut suya = DIAS.copy();
+    suya.push("otro");
+    suya[0] = "L";
+    suya.swap(1, 2);
+    suya += [x.copy() for x in DIAS if x.starts_with("m")];
+    out.print(f"{suya} {DIAS[0]} {DIAS.len()}");
+    let caja = Caja { cosas: COLORES.copy(), una: COLORES[0].copy() };
+    out.print(f"{caja.cosas == COLORES} {caja.una}");
+    // En las condiciones de los tipos y en los hilos.
+    let c: Color = "rojo";
+    let p: Primo = 7;
+    out.print(f"{c} {p + 1}");
+    let mut l: List[U64] = [0; 16];
+    par for i in 0..16 with mut l { l[i] = DIAS[i % DIAS.len()].byte_len() * 1000 + PRIMOS[i % 4]; }
+    out.print(f"{l}");
+    // Una variable con su nombre la tapa.
+    let PRIMOS = [1];
+    out.print(f"{PRIMOS}");
+}

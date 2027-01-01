@@ -99,6 +99,8 @@ pub(crate) struct Gen<'m> {
     cadenas: HashMap<Vec<u8>, usize>,
     /// Los `Array` de números escritos que no cambian: su tipo y sus valores.
     tablas: HashMap<String, usize>,
+    /// Las `List` constantes que ya están puestas, y dónde están sus elementos.
+    fijas: HashMap<usize, String>,
     pub globales: String,
     pub intrinsecos: BTreeSet<String>,
     /// Las funciones de C que se llaman (F7): símbolo y declaración.
@@ -116,6 +118,33 @@ impl<'m> Gen<'m> {
             self.globales += &format!("@t.{i} = private unnamed_addr constant {t}\n");
         }
         format!("@t.{i}")
+    }
+
+    /// Una `List` constante: su cabecera, `@l.N`, con `cap` 0, como la de un texto escrito. Da dónde están sus elementos y cuántos son.
+    pub fn fija(&mut self, k: usize) -> (String, usize) {
+        use pacto_comprobar::tipado::Fijo;
+        let prog = self.prog;
+        let f = &prog.fijas[k];
+        let n = f.son.len();
+        if let Some(t) = self.fijas.get(&k) {
+            return (t.clone(), n);
+        }
+        let et = self.ty(&f.elemento);
+        let entero = self.entero(&f.elemento);
+        let son: Vec<String> = f.son.iter().map(|x| match x {
+            Fijo::Int(v) => Gen::constante(*v, entero.expect("un entero")),
+            Fijo::Float(x) => format!("0x{:016X}", x.to_bits()),
+            Fijo::Bool(b) => b.to_string(),
+            Fijo::Texto(s) if s.is_empty() => "zeroinitializer".into(),
+            Fijo::Texto(s) => {
+                let (p, l) = self.cad(s.as_bytes());
+                format!("{{ ptr {p}, i64 {l}, i64 0 }}")
+            }
+        }).collect();
+        let t = if n == 0 { "null".into() } else { self.tabla(format!("[{n} x {et}] [{et} {}]", son.join(&format!(", {et} ")))) };
+        self.globales += &format!("@l.{k} = private unnamed_addr constant %vec {{ ptr {t}, i64 {n}, i64 0 }}\n");
+        self.fijas.insert(k, t.clone());
+        (t, n)
     }
 
     /// Una cadena fija en el módulo: (nombre del global, longitud en bytes).
@@ -343,6 +372,7 @@ pub fn generar(m: &Mir, fuente: &str, archivo: &str, otros: &[(String, String)],
         hechos: HashSet::new(),
         cadenas: HashMap::new(),
         tablas: HashMap::new(),
+        fijas: HashMap::new(),
         globales: String::new(),
         intrinsecos: BTreeSet::new(),
         externas: BTreeMap::new(),

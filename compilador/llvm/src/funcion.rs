@@ -31,7 +31,7 @@ fn tabla(g: &mut Gen, el: &TN, ops: &[Op]) -> Option<String> {
 }
 
 /// Las variables que son siempre la misma tabla de números escritos, y dónde está en el programa: no hace falta copiarla a
-/// la pila. Tienen un solo valor, y nada las cambia ni se presta con `mut`.
+/// la pila. Tienen un solo valor, y nada las cambia, tampoco con `swap`, ni se presta con `mut`.
 fn tablas(g: &mut Gen, f: &FuncionMir) -> HashMap<LocalId, String> {
     let mut valores: Vec<Vec<&Valor>> = vec![vec![]; f.locales.len()];
     let mut tocadas: HashSet<LocalId> = (0..f.n_params).collect();
@@ -40,6 +40,9 @@ fn tablas(g: &mut Gen, f: &FuncionMir) -> HashMap<LocalId, String> {
         if l.proy.is_empty() { valores[l.local].push(v); } else { tocadas.insert(l.local); }
         if let Valor::Llama(_, args) | Valor::Externa(_, args, _) | Valor::Par(_, args) = v {
             tocadas.extend(args.iter().filter_map(|a| if let ArgM::Mut(l) = a { Some(l.local) } else { None }));
+        }
+        if let Valor::Intr(n, args, _) = v && n == "m.swap" && let Op::Lugar(l) = &args[0] {
+            tocadas.insert(l.local);
         }
     }
     let mut da: HashMap<LocalId, String> = HashMap::new();
@@ -264,6 +267,11 @@ impl F<'_, '_> {
 
     fn instr(&mut self, ins: &Instr) {
         match ins {
+            Instr::Asigna(l, Valor::Fija(k)) => {
+                let (t, n) = self.g.fija(*k);
+                self.cabeceras.insert(l.local, (t, n.to_string()));
+                self.c.i(format!("store ptr @l.{k}, ptr %x{}", l.local));
+            }
             Instr::Asigna(l, Valor::Direccion(src)) if l.proy.is_empty() && self.f.locales[l.local].clase == ClaseMir::Puntero => {
                 let p = self.dir(src);
                 self.c.i(format!("store ptr {p}, ptr %x{}", l.local));
@@ -426,6 +434,7 @@ impl F<'_, '_> {
                 self.c.i(format!("{r} = {op} i{} {x} to i{}", de.bits, h.bits));
                 r
             }
+            Valor::Fija(_) => unreachable!("una constante va en una variable Puntero"),
             Valor::Texto(s) => {
                 // Un literal no reserva: apunta a su constante con `cap` 0 (ver `Texto` en pacto-rt).
                 let (n, l) = self.g.cad(s.as_bytes());

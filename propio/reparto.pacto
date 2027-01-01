@@ -78,9 +78,11 @@ fn saca(t: mut Tipador, cual: U64, n: U32, k: U32) effects { alloc } {
     let cuerpo = suyo(ref t, n, 2);
     let mut usos: List[U32] = [];
     nombran(ref t, cuerpo, mut usos);
-    // Las variables se numeran al declararlas: las de antes que la del bucle son de fuera; las demás, del cuerpo.
+    // Las variables se numeran al declararlas: las de antes que la del bucle son de fuera; las demás, del cuerpo. Una constante
+    // está en todas partes.
     let mut fuera: List[U32] = [];
     for v in 0..var {
+        if t.funciones[cual].locales[v].fija != 0 { continue; }
         for u in usos {
             if t.nodos[u].dato == v and t.nodos[u].que == Que.Local and not fuera.contains(v) { fuera.push(v); }
         }
@@ -88,7 +90,7 @@ fn saca(t: mut Tipador, cual: U64, n: U32, k: U32) effects { alloc } {
     let desde = nombres.numero(mut t.c.t.nombres, ref "_desde");
     let hasta = nombres.numero(mut t.c.t.nombres, ref "_hasta");
     let mut nuevas: List[Local] = [
-        Local { otro: 0, nombre: limite, tipo, cambia: false, clase: Clase.Propia, ficha: f, saca: None }
+        Local { otro: 0, nombre: limite, tipo, cambia: false, clase: Clase.Propia, ficha: f, saca: None, fija: 0 }
         for limite in [desde, hasta]
     ];
     // Por cada variable de la función, su número en la nueva más 1.

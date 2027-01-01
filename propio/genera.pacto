@@ -8,6 +8,7 @@ module propio.genera level 1
 
 use bibliotecas.ordena
 use propio.analizador
+use propio.analizador.{Forma}
 use propio.arranque
 use propio.arranque.{Destino}
 use propio.ayudantes
@@ -23,6 +24,7 @@ use propio.fuera
 use propio.mir.{Es, Fin, Funcion, Hace, Mir, Paso}
 use propio.moldes
 use propio.moldes.{De, Gen, a_i64, carga, constante, dos_fijos, fijo, grande, guarda, lee_de, nombre, norma, que, ty}
+use propio.nombres
 use propio.tipador
 use propio.tipos
 
@@ -32,10 +34,16 @@ type Escribe {
     f: Funcion,
     /// Cómo se llama en los fallos.
     visible: Text,
-    /// Por variable, si su marca está ya reservada, y si es una lista prestada con `ref`: nadie la cambia mientras dura la
-    /// llamada, así que sus datos y su largo se leen una vez al entrar.
+    /// Por variable, si su marca está ya reservada, y dónde están sus datos y su largo si es una lista prestada con `ref`, que
+    /// nadie cambia mientras dura la llamada y se leen una vez al entrar, o una constante.
     marcadas: List[Bool],
-    leidas: List[Bool],
+    leidas: List[Leida],
+}
+
+/// Lo que se sabe de la cabecera de una lista; vacío, si nada.
+type Leida {
+    datos: Text,
+    largo: Text,
 }
 
 /// Una función en LLVM.
@@ -69,7 +77,8 @@ fn direccion(g: mut Gen, x: mut Escribe, o: U32) -> Text effects { alloc } {
     let suyo_es = moldes.dentro(mut g, t);
     let como = ty(mut g, suyo_es);
     let v = variable(ref g, ref x, suyo.de);
-    let datos = if v > 0 and x.leidas[v - 1] { f"%h{v - 1}.d" } else { cuerpo.datos(mut x.c, ref p) };
+    let sabida = v > 0 and x.leidas[v - 1].datos != "";
+    let datos = if sabida { x.leidas[v - 1].datos.copy() } else { cuerpo.datos(mut x.c, ref p) };
     let i = indice(mut g, mut x, suyo.dato);
     da(mut x.c, f"getelementptr {como}, ptr {datos}, i64 {i}")
 }
@@ -258,10 +267,10 @@ fn cabe(g: mut Gen, x: mut Escribe, i: ref Text, largo: ref Text, k: U32, hay: r
     da(mut x.c, f"and i1 {no_lo_es}, {es_menor}")
 }
 
-/// El largo de la lista `o`, que está en `p`: el que se leyó al entrar, si es una prestada.
+/// El largo de la lista `o`, que está en `p`: el que se leyó al entrar, si es una prestada, o el que se sabe, si es constante.
 fn largo_de(g: ref Gen, x: mut Escribe, o: U32, p: ref Text) -> Text effects { alloc } {
     let v = variable(ref g, ref x, o);
-    if v > 0 and x.leidas[v - 1] { f"%h{v - 1}.l" } else { cuerpo.largo(mut x.c, ref p) }
+    if v > 0 and x.leidas[v - 1].datos != "" { x.leidas[v - 1].largo.copy() } else { cuerpo.largo(mut x.c, ref p) }
 }
 
 /// Un índice como se dice cuando no está: lo que está a `i + 1` del final, con su menos, que es `~i`.
@@ -597,13 +606,51 @@ fn tabla(g: mut Gen, p: ref Paso) -> Text effects { alloc } {
     moldes.tabla(mut g, ref f"[{p.cuantos} x {suyo}] [{son}]")
 }
 
+/// Una `List` constante: su cabecera, `@l.N`, con `cap` 0, como la de un texto escrito. Da dónde están sus elementos.
+fn lista_fija(g: mut Gen, k: U32) -> Text effects { alloc } {
+    while g.fijas.len() <= k { g.fijas.push(""); }
+    if g.fijas[k] != "" { return g.fijas[k].copy(); }
+    let suya = g.m.t.fijas[k].copy();
+    let como = ty(mut g, suya.elemento);
+    let n = base.cuantos(ref g.m.t.c, suya.n);
+    let mut son = "";
+    for j in 0..n {
+        let x = base.hijo(ref g.m.t.c, suya.n, j);
+        if j > 0 { son += ", "; }
+        son += f"{como} {escrito_en_fija(mut g, x, suya.elemento)}";
+    }
+    let da = if n == 0 { "null" } else { moldes.tabla(mut g, ref f"[{n} x {como}] [{son}]") };
+    g.globales.push(f"@l.{k} = private unnamed_addr constant %vec {{ ptr {da}, i64 {n}, i64 0 }}");
+    g.fijas[k] = da.copy();
+    da
+}
+
+/// Un elemento suyo, el del nodo `n`, escrito.
+fn escrito_en_fija(g: mut Gen, n: U32, tipo: U32) -> Text effects { alloc } {
+    let menos = base.forma(ref g.m.t.c, n) == Forma.Unario;
+    let x = if menos { base.hijo(ref g.m.t.c, n, 0) } else { n };
+    let mut como = g.m.t.c.l.fichas[base.ficha(ref g.m.t.c, x)].texto.copy();
+    if menos { como = "-" + como; }
+    match base.forma(ref g.m.t.c, x) {
+        Forma.Entero => constante(mut g, ref como, tipo),
+        Forma.Decimal => { f"0x{moldes.en_hexadecimal(decimal.en_bits(ref como, moldes.bits(mut g, tipo) == 32))}" },
+        Forma.Texto => {
+            if como == "" { return "zeroinitializer"; }
+            let suyo = fijo(mut g, ref como);
+            f"{{ ptr {suyo.nombre}, i64 {suyo.largo}, i64 0 }}"
+        },
+        _ => como,
+    }
+}
+
 /// Por cada variable, dónde está en el programa la tabla de números escritos que es siempre, o vacío: no hace falta copiarla a
-/// la pila. Tienen un solo valor, y nada las cambia ni se presta con `mut`.
+/// la pila. Tienen un solo valor, y nada las cambia, tampoco con `swap`, ni se presta con `mut`.
 fn tablas(g: mut Gen, f: ref Funcion) -> List[Text] effects { alloc } {
     let mut da: List[Text] = [];
     // El paso que le da su valor, más 1. Si tiene más de uno, o algo la cambia, `todos`.
     let mut suyo: List[U32] = [];
     let todos: U32 = g.m.pasos.len() + 1;
+    let swap = nombres.numero(mut g.m.t.c.t.nombres, ref "swap");
     for v in f.variables..f.hasta_variable {
         da.push("");
         suyo.push(if v < f.variables + f.params or g.m.variables[v].es_direccion { todos } else { 0 });
@@ -615,7 +662,8 @@ fn tablas(g: mut Gen, f: ref Funcion) -> List[Text] effects { alloc } {
             if calla { continue; }
             for k in p.primero..p.primero + p.cuantos {
                 let a = ref g.m.args[k];
-                if a.modo == analizador.modo_mut() { suyo[raiz(ref g, a.n) - f.variables] = todos; }
+                let cambia = a.modo == analizador.modo_mut() or p.hace == Hace.Metodo and p.dato == swap;
+                if cambia and es_lugar(ref g, a.n) { suyo[raiz(ref g, a.n) - f.variables] = todos; }
             }
             if p.en == 0 { continue; }
             let v = raiz(ref g, p.en) - f.variables;
@@ -1271,7 +1319,7 @@ fn metodo(g: mut Gen, x: mut Escribe, p: ref Paso, k: U32) -> Text effects { all
 fn largo(g: mut Gen, x: mut Escribe, o: U32, de: De) -> Text effects { alloc } {
     let d = apunta(mut g, mut x, o);
     let v = variable(ref g, ref x, o);
-    if de == De.Texto and (v == 0 or not x.leidas[v - 1]) {
+    if de == De.Texto and (v == 0 or x.leidas[v - 1].datos == "") {
         return da(mut x.c, f"call i64 @pacto_texto_len_chars(ptr {d})");
     }
     largo_de(ref g, mut x, o, ref d)
@@ -1630,6 +1678,13 @@ fn paso(g: mut Gen, x: mut Escribe, p: ref Paso) effects { alloc } {
         pon(mut x.c, ref fin);
         return;
     }
+    if p.hace == Hace.Fija {
+        let datos = lista_fija(mut g, p.dato);
+        let n = base.cuantos(ref g.m.t.c, g.m.t.fijas[p.dato].n);
+        x.leidas[v - 1] = Leida { datos, largo: n.to_text() };
+        linea(mut x.c, f"store ptr @l.{p.dato}, ptr %x{v - 1}");
+        return;
+    }
     if p.hace == Hace.Rellena {
         let uno = moldes.dentro(mut g, k);
         let como = ty(mut g, uno);
@@ -1715,7 +1770,7 @@ fn funcion(g: mut Gen, f: ref Funcion, cual: U64) -> List[List[Text]] effects { 
         let k = g.m.variables[v].tipo;
         let como = if es_direccion { "ptr" } else { ty(mut g, k) };
         x.marcadas.push(false);
-        x.leidas.push(false);
+        x.leidas.push(Leida { datos: "", largo: "" });
         if fijas[j] != "" {
             x.c.entrada.push(f"  %x{j} = getelementptr i8, ptr {fijas[j]}, i64 0");
             continue;
@@ -1739,7 +1794,7 @@ fn funcion(g: mut Gen, f: ref Funcion, cual: U64) -> List[List[Text]] effects { 
             x.c.entrada.push(f"  %h{j}.d = load ptr, ptr %a{j}");
             x.c.entrada.push(f"  %h{j}.lp = getelementptr %vec, ptr %a{j}, i32 0, i32 1");
             x.c.entrada.push(f"  %h{j}.l = load i64, ptr %h{j}.lp");
-            x.leidas[j] = true;
+            x.leidas[j] = Leida { datos: f"%h{j}.d", largo: f"%h{j}.l" };
         }
     }
     for k in f.bloques..f.hasta_bloque {

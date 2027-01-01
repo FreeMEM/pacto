@@ -42,7 +42,7 @@ type Constante {
     modulo: U64,
     va: Va,
     vale: Vale,
-    /// Si es una tabla, cuántos lleva, y el nodo de sus elementos en cuanto se usa: vale para todos los usos.
+    /// Si es un `Array`, cuántos lleva. De una tabla, el nodo de sus elementos en cuanto se usa: vale para todos los usos.
     cuantos: U64,
     hecho: U32,
 }
@@ -140,8 +140,8 @@ fn escribe_tipo(l: ref Leido, n: U32) -> Text effects { alloc } {
 }
 
 /// El sitio de un tipo entre los enteros, o 8 si no lo es.
-fn es_entero(tipo: ref Text) -> U32 effects { alloc } {
-    for k, t in enteros.tipos() { if t == tipo { return k; } }
+fn es_entero(tipo: ref Text) -> U32 {
+    for k, t in enteros.TIPOS { if t == tipo { return k; } }
     enteros.cualquiera()
 }
 
@@ -161,10 +161,11 @@ fn en_decimal(n: ref Entero) -> F64 {
     if n.menos { -x } else { x }
 }
 
-/// Si es el tipo de un número o de un Bool, lo que puede ir en un `Array`.
-fn es_suelto(t: ref Text) -> Bool effects { alloc } {
-    es_entero(ref t) < enteros.cualquiera() or t in ["F32", "F64", "Bool"]
-}
+/// Si es el tipo de un número o de un Bool, lo que puede ir en un `Array` constante.
+fn es_suelto(t: ref Text) -> Bool { es_entero(ref t) < enteros.cualquiera() or t in ["F32", "F64", "Bool"] }
+
+/// Lo mismo en una `List`, que puede llevar también textos.
+fn va_en_lista(t: ref Text) -> Bool { t == "Text" or es_suelto(ref t) }
 
 /// Lo que vale la constante `k`.
 fn de(c: mut Calculo, l: ref Leido, k: U64) -> Vale effects { alloc } {
@@ -184,38 +185,30 @@ fn de(c: mut Calculo, l: ref Leido, k: U64) -> Vale effects { alloc } {
     let quien = f"'{c.c.suyas[k].nombre}'";
     let hay = l.arbol.nodos[suyo].cuantos;
     let dentro = if hay == 0 { "" } else { escribe_tipo(ref l, analizador.hijo(ref l.arbol, suyo, 0)) };
-    let es_array = l.arbol.nodos[suyo].dato == 1 and l.fichas[ficha(ref l, suyo)].texto == "Array";
+    let sin_modulo = l.arbol.nodos[suyo].dato == 1;
+    let es_array = sin_modulo and l.fichas[ficha(ref l, suyo)].texto == "Array";
+    let es_lista = sin_modulo and l.fichas[ficha(ref l, suyo)].texto == "List";
     let da = if es_suelto(ref t) or t == "Text" {
         let Lado { vale: v, escrito } = calcula_uno(mut c, ref l, k, valor);
         en_su_tipo(mut c, k, ficha(ref l, valor), quien, t, v, escrito)
     } else if es_array and (hay == 0 or es_suelto(ref dentro)) {
         let cuantos = tamano(mut c, ref l, k, suyo);
-        if cuantos == 0 { Vale.Nada } else { tabla(mut c, ref l, k, quien, dentro, cuantos, valor) }
+        if cuantos == 0 { Vale.Nada } else { tabla(mut c, ref l, k, quien, dentro, Some(cuantos), valor) }
+    } else if es_lista and hay == 1 and va_en_lista(ref dentro) {
+        tabla(mut c, ref l, k, quien, dentro, None, valor)
     } else {
         mal(
             mut c,
             k,
             ficha(ref l, suyo),
             "E0713",
-            f"una constante es un número, un Bool, un Text o un Array de números o de Bool, y {t} no lo es",
-            mejor_array(ref l, suyo, valor, dentro),
+            f"una constante es un número, un Bool, un Text o una lista de ellos, y {t} no lo es",
+            if es_array and hay == 2 and dentro == "Text" { arregla("usar_lista", "escribe List[Text]") } else { [] },
         )
     };
     c.c.suyas[k].va = Va.Hecha;
     c.c.suyas[k].vale = da.copy();
     da
-}
-
-/// Qué escribir en lugar de una `List` de números.
-fn mejor_array(l: ref Leido, tipo: U32, valor: U32, dentro: Text) -> List[Arreglo] effects { alloc } {
-    let es_lista = l.arbol.nodos[tipo].dato == 1 and l.fichas[ficha(ref l, tipo)].texto == "List";
-    let hay = l.arbol.nodos[valor].cuantos;
-    let escrita = analizador.forma(ref l.arbol, valor) == Forma.Elementos and hay > 0;
-    if es_lista and escrita and l.arbol.nodos[tipo].cuantos == 1 and es_suelto(ref dentro) {
-        arregla("usar_array", f"escribe Array[{dentro}, {hay}]")
-    } else {
-        []
-    }
 }
 
 /// Cuántos lleva la constante `k`, un `Array`, que puede decirlo otra constante. 0 si no se sabe, y ya está dicho.
@@ -252,8 +245,16 @@ fn tamano(c: mut Calculo, l: ref Leido, k: U64, tipo: U32) -> U64 effects { allo
     n.m
 }
 
-/// Los `n` elementos de un `Array`, escritos o de otra constante, cada uno en su tipo.
-fn tabla(c: mut Calculo, l: ref Leido, k: U64, quien: Text, t: Text, n: U64, nodo: U32) -> Vale effects { alloc } {
+/// Los `n` elementos de un `Array`, o los que haya en una `List`, escritos o de otra constante, cada uno en su tipo.
+fn tabla(
+    c: mut Calculo,
+    l: ref Leido,
+    k: U64,
+    quien: Text,
+    t: Text,
+    n: Option[U64],
+    nodo: U32,
+) -> Vale effects { alloc } {
     let f = ficha(ref l, nodo);
     let mut llegan: List[Lado] = [];
     let mut donde: List[U32] = [];
@@ -273,7 +274,8 @@ fn tabla(c: mut Calculo, l: ref Leido, k: U64, quien: Text, t: Text, n: U64, nod
                 }
             },
             v => {
-                return mal(mut c, k, f, "E0707", f"{quien}: se esperaba Array[{t}, {n}] y llega {que_es(ref v)}", []);
+                let pide = match n { Some(n) => f"Array[{t}, {n}]", None => f"List[{t}]" };
+                return mal(mut c, k, f, "E0707", f"{quien}: se esperaba {pide} y llega {que_es(ref v)}", []);
             },
         }
     }
@@ -285,8 +287,10 @@ fn tabla(c: mut Calculo, l: ref Leido, k: U64, quien: Text, t: Text, n: U64, nod
         }
     }
     let hay = llegan.len();
-    if hay != n { return mal(mut c, k, f, "E0707", f"este Array lleva {n} elementos y la lista tiene {hay}", []); }
-    if da.len() == n { Vale.Lista(da) } else { Vale.Nada }
+    if let Some(n) = n {
+        if hay != n { return mal(mut c, k, f, "E0707", f"este Array lleva {n} elementos y la lista tiene {hay}", []); }
+    }
+    if da.len() == hay { Vale.Lista(da) } else { Vale.Nada }
 }
 
 /// Lo que vale, en el tipo `t`, el que se le ha escrito.
@@ -541,7 +545,7 @@ pub fn pon_valor(l: mut Leido, c: mut Constantes, k: U32, n: U32) effects { allo
     let mut valor = c.suyas[k - 1].hecho;
     if valor == 0 {
         valor = escribe_valor(mut l, f, ref c.suyas[k - 1].vale);
-        if c.suyas[k - 1].cuantos > 0 { c.suyas[k - 1].hecho = valor; }
+        if let Vale.Lista(_) = c.suyas[k - 1].vale { c.suyas[k - 1].hecho = valor; }
     }
     l.fichas[f].texto = c.suyas[k - 1].nombre.copy();
     let tipo = analizador.hijo(ref l.arbol, c.suyas[k - 1].nodo, 1);
