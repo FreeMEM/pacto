@@ -49,7 +49,9 @@ impl Vale {
             Vale::Compuesta(e) => match &e.escrito().k {
                 ExprK::List(_) => "una lista de otra cosa",
                 ExprK::RecordLit { .. } => "un registro",
-                _ => "un caso de una enumeración",
+                ExprK::Field { .. } | ExprK::Method { .. } | ExprK::Call { .. } | ExprK::Var(_) => "un caso de una enumeración",
+                // Un número, un Bool o un texto en el sitio de uno de esos.
+                _ => "otra cosa",
             },
         }
     }

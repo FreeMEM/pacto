@@ -9,6 +9,7 @@
 use crate::analizar::analizar_fichero;
 use crate::ast::*;
 use crate::constantes::{self, Constantes};
+use crate::parecidos::quiere_decir;
 use crate::{Arreglo, Diag, Pos};
 use std::collections::{HashMap, HashSet};
 
@@ -190,7 +191,7 @@ fn juntar(mods: Vec<Programa>) -> Result<Programa, Vec<Diag>> {
                 Some(ns) => {
                     for (n, npos) in ns {
                         match t.get(n) {
-                            None => r.errores.push(no_esta(n, &modulo, *npos)),
+                            None => r.errores.push(no_esta(n, &modulo, t, *npos)),
                             Some((_, false)) => r.errores.push(e1103(n, &modulo, *npos)),
                             Some((completo, true)) => {
                                 if propia.contains_key(n) || r.nombres.get(n).is_some_and(|c| c != completo) {
@@ -269,8 +270,9 @@ fn e1106(n: &str, pos: Pos) -> Diag {
         .con(vec![Arreglo::nuevo("renombrar", format!("usa otro nombre en lugar de '{n}'"))])
 }
 
-fn no_esta(n: &str, modulo: &str, pos: Pos) -> Diag {
+fn no_esta(n: &str, modulo: &str, hay: &Tabla, pos: Pos) -> Diag {
     Diag::nuevo("E0101", "nombre_no_definido", format!("'{n}' no está en el módulo {modulo}"), pos)
+        .con(quiere_decir(n, hay.iter().filter(|x| x.1.1).map(|x| x.0.as_str())))
 }
 
 /// Pone los nombres completos en un módulo, sabiendo qué nombres son variables locales.
@@ -338,7 +340,7 @@ impl Resolver<'_> {
         let modulo = self.alias.get(alias)?.clone();
         match self.tablas[&modulo].get(n) {
             None => {
-                self.errores.push(no_esta(n, &modulo, pos));
+                self.errores.push(no_esta(n, &modulo, &self.tablas[&modulo], pos));
                 None
             }
             Some((_, false)) => {

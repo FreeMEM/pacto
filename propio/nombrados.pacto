@@ -1,0 +1,252 @@
+module propio.nombrados level 1
+
+// Qué se quería escribir, cuando un nombre no existe: lo que dicen las tablas de costumbres, un campo escrito como un método, el
+// caso de una enumeración sin ella delante, o el nombre más parecido de los que se ven. Lo mismo que
+// compilador/comprobar/src/nombres.rs. Lo de los tipos está en propio/base.pacto.
+
+use propio.analizador
+use propio.analizador.{Forma}
+use propio.base
+use propio.base.{
+    Comprobador,
+    base_de,
+    campos_de,
+    corto,
+    cuantos,
+    de_aqui,
+    declarada,
+    enumerado,
+    es_forma,
+    es_tipo,
+    ficha,
+    forma,
+    hijo,
+    sus_nombres,
+    texto,
+    tipo_en,
+}
+use propio.costumbres
+use propio.costumbres.{en_pacto}
+use propio.genericos.{es_numero}
+use propio.lexico.{Arreglo, arregla}
+use propio.parecidos.{quiere_decir}
+use propio.tipos
+
+/// Los métodos de los valores, para buscar el parecido. Los que llevan el nombre de un entero salen de sus tipos.
+const METODOS: List[Text] = [
+    "len", "is_empty", "push", "pop", "insert", "swap", "remove", "truncate", "take", "get", "contains", "split",
+    "lines", "trim", "to_upper", "to_lower", "parse_int", "parse_float", "starts_with", "ends_with", "join", "to_text",
+    "copy", "byte_len", "bytes", "utf8", "con_cero", "es_nulo", "is_some", "is_none", "unwrap_or", "is_ok", "is_err",
+    "to_f64", "to_f32", "to_i64", "hash", "sqrt", "abs", "min", "max",
+];
+
+/// Las funciones que no hay que declarar.
+const DE_SIEMPRE: List[Text] = ["any", "all", "count", "sum", "first", "max", "min", "Some", "Ok", "Err"];
+
+/// `Color.Rojo`, de `Rojo`, si es un caso de una enumeración de este fichero. `f`: dónde está escrito.
+fn su_caso(c: ref Comprobador, nombre: ref Text, f: U32) -> List[Arreglo] effects { alloc } {
+    for e in de_aqui(ref c, f, [Forma.Enumeracion]) {
+        let dentro = hijo(ref c, e, 2);
+        for k in 0..cuantos(ref c, dentro) {
+            let v = hijo(ref c, dentro, k);
+            if c.l.fichas[ficha(ref c, v)].texto != nombre { continue; }
+            let suya = corto(ref c.l.fichas[ficha(ref c, hijo(ref c, e, 0))].texto);
+            return arregla(
+                "poner_enumeracion",
+                f"es {suya}.{nombre}" + (if cuantos(ref c, v) == 0 { "" } else { "(…)" }),
+            );
+        }
+    }
+    []
+}
+
+/// De una variable o de lo que va delante de un punto.
+pub fn otro_valor(c: ref Comprobador, nombre: ref Text, f: U32) -> List[Arreglo] effects { alloc } {
+    let mut como = en_pacto("valor", ref nombre);
+    if como.is_empty() { como = su_caso(ref c, ref nombre, f); }
+    if como.is_empty() {
+        let mut hay = sus_nombres(ref c, f, [Forma.Constante, Forma.Enumeracion]);
+        for v in c.d.vivas { hay.push(texto(ref c, c.d.vars[v].nombre)); }
+        for x in ["None", "true", "false", "Array"] { hay.push(x.copy()); }
+        como = quiere_decir(ref nombre, ref hay);
+    }
+    como
+}
+
+/// De una función. `x`: el número de su nombre.
+pub fn otra_funcion(c: ref Comprobador, x: U32, nombre: ref Text, f: U32) -> List[Arreglo] effects { alloc } {
+    if es_forma(ref c, x, Forma.Registro) {
+        let campos = [c.l.fichas[ficha(ref c, n)].texto + ": …" for n in campos_de(ref c, declarada(ref c, x))];
+        let dentro = if campos.is_empty() { "{}" } else { "{ " + campos.join(", ") + " }" };
+        return arregla("escribir_registro", f"un registro se escribe con sus campos: {corto(ref nombre)} {dentro}");
+    }
+    let mut como = en_pacto("función", ref nombre);
+    if como.is_empty() { como = su_caso(ref c, ref nombre, f); }
+    if como.is_empty() {
+        let mut hay = sus_nombres(ref c, f, [Forma.Funcion, Forma.Refinado]);
+        for x in DE_SIEMPRE { hay.push(x.copy()); }
+        como = quiere_decir(ref nombre, ref hay);
+    }
+    como
+}
+
+/// `x.mueve(…)`, si `mueve` es una función de este fichero que recibe primero algo como `x`.
+fn es_una_funcion(c: mut Comprobador, b: U32, nombre: ref Text, f: U32) -> List[Arreglo] effects { alloc } {
+    if b == 0 { return []; }
+    for n in de_aqui(ref c, f, [Forma.Funcion]) {
+        let params = hijo(ref c, n, 2);
+        if cuantos(ref c, params) == 0 { continue; }
+        if corto(ref c.l.fichas[ficha(ref c, hijo(ref c, n, 0))].texto) != nombre { continue; }
+        let p = hijo(ref c, params, 0);
+        let suyo = tipo_en(mut c, hijo(ref c, p, 1));
+        let debajo = base_de(mut c, suyo);
+        if debajo == 0 or tipos.nombre(ref c.t, debajo) != tipos.nombre(ref c.t, b) { return []; }
+        let m = c.l.arbol.nodos[p].dato;
+        let modo = if m == analizador.modo_ref() { "ref " } else if m == analizador.modo_mut() { "mut " } else { "" };
+        let mas = if cuantos(ref c, params) > 1 { ", …" } else { "" };
+        return arregla("llamar_funcion", f"'{nombre}' es una función: {nombre}({modo}x{mas})");
+    }
+    []
+}
+
+/// De un método que no existe, o que no tiene el tipo `b`.
+pub fn otro_metodo(c: mut Comprobador, b: U32, m: ref Text, f: U32) -> List[Arreglo] effects { alloc } {
+    let n = if b == 0 { 0 } else { tipos.nombre(ref c.t, b) };
+    if b != 0 and es_forma(ref c, n, Forma.Registro) {
+        let suyos = campos_de(ref c, declarada(ref c, n));
+        if any(c.l.fichas[ficha(ref c, x)].texto == m for x in suyos) {
+            return arregla("quitar_parentesis", f"es un campo, y va sin paréntesis: x.{m}");
+        }
+    }
+    let mut como = es_una_funcion(mut c, b, ref m, f);
+    if como.is_empty() { como = otra_anchura(ref c, b, ref m); }
+    let de = if b == 0 { "" }
+        else if n in [c.t.s.lista, c.t.s.array] { "List" }
+        else if n in [c.t.s.texto, c.t.s.opcion, c.t.s.resultado, c.t.s.unidad] { texto(ref c, n) }
+        else if es_numero(ref c, n) { "número" }
+        else if es_tipo(ref c, n) { "type" }
+        else { "" };
+    if como.is_empty() { como = en_pacto(de.copy(), ref m); }
+    if como.is_empty() {
+        let mut hay = [x.copy() for x in METODOS if b == 0 or lo_tiene(ref c, ref x, n)];
+        for k in c.t.s.enteros {
+            let suyo = texto(ref c, k).to_lower();
+            for x in [f"parse_{suyo}", f"wrap_{suyo}"] {
+                if b == 0 or lo_tiene(ref c, ref x, n) { hay.push(x.copy()); }
+            }
+        }
+        como = quiere_decir(ref m, ref hay);
+    }
+    if como.is_empty() { como = costumbres.lo_de_dentro(ref de); }
+    como
+}
+
+/// De un campo que no tiene el tipo `b`.
+pub fn otro_campo(c: mut Comprobador, b: U32, m: ref Text, f: U32) -> List[Arreglo] effects { alloc } {
+    let n = tipos.nombre(ref c.t, b);
+    if let Some(lleva) = aridad(ref m) and lo_tiene(ref c, ref m, n) {
+        let dentro = if lleva > 0 { "…" } else { "" };
+        return arregla("poner_parentesis", f"es un método, y lleva paréntesis: x.{m}({dentro})");
+    }
+    if not es_forma(ref c, n, Forma.Registro) { return otro_metodo(mut c, b, ref m, f); }
+    quiere_decir(ref m, ref [c.l.fichas[ficha(ref c, x)].texto.copy() for x in campos_de(ref c, declarada(ref c, n))])
+}
+
+/// De un registro que se escribe o que se abre.
+pub fn otro_registro(c: ref Comprobador, nombre: ref Text, f: U32) -> List[Arreglo] effects { alloc } {
+    quiere_decir(ref nombre, ref sus_nombres(ref c, f, [Forma.Registro]))
+}
+
+/// De una enumeración, en un patrón.
+pub fn otra_enumeracion(c: ref Comprobador, nombre: ref Text, f: U32) -> List[Arreglo] effects { alloc } {
+    let mut hay = sus_nombres(ref c, f, [Forma.Enumeracion]);
+    for x in base.DEL_SISTEMA { hay.push(x.copy()); }
+    quiere_decir(ref nombre, ref hay)
+}
+
+/// De un caso de la enumeración `en`.
+pub fn otra_variante(c: ref Comprobador, en: U32, nombre: ref Text) -> List[Arreglo] effects { alloc } {
+    let Some(e) = enumerado(ref c, en) else { return []; };
+    quiere_decir(ref nombre, ref [texto(ref c, v.nombre) for v in c.enumerados[e].variantes])
+}
+
+/// De un patrón con un nombre solo, que no es `Some`, `None`, `Ok` ni `Err`.
+pub fn otro_patron(c: ref Comprobador, nombre: ref Text, f: U32) -> List[Arreglo] effects { alloc } {
+    let como = su_caso(ref c, ref nombre, f);
+    if como.is_empty() { quiere_decir(ref nombre, ref ["Some", "None", "Ok", "Err"]) } else { como }
+}
+
+/// Cuántos argumentos lleva un método de un valor.
+pub fn aridad(m: ref Text) -> Option[U64] effects { alloc } {
+    match m {
+        "push" | "remove" | "truncate" | "get" | "contains" | "split" | "starts_with" | "ends_with" | "join"
+        | "unwrap_or" => Some(1),
+        "insert" | "swap" => Some(2),
+        "len" | "is_empty" | "pop" | "take" | "lines" | "trim" | "to_upper" | "to_lower" | "parse_float" | "to_text"
+        | "copy" | "{}" | ":" | "byte_len" | "bytes" | "utf8" | "con_cero" | "es_nulo" | "is_some" | "is_none"
+        | "is_ok" | "is_err" | "to_f64" | "to_f32" | "to_i64" | "sqrt" | "abs" | "hash" => Some(0),
+        _ => if tipos.envuelve(ref m).is_some() or tipos.lee_entero(ref m).is_some() { Some(0) } else { None },
+    }
+}
+
+/// Si es un tipo entero, o el de un número escrito.
+pub fn es_de_enteros(c: ref Comprobador, n: U32) -> Bool { tipos.es_entero(ref c.t, n) or n == c.t.s.entero }
+
+/// Si es un entero con signo.
+fn con_signo(c: ref Comprobador, n: U32) -> Bool { any(n == c.t.s.enteros[k] for k in 4..8) }
+
+/// Cómo se recorre una lista aquí, para quien lo pide como en otro lenguaje.
+pub fn otro_orden(como: ref Text) -> List[Arreglo] effects { alloc } {
+    if como in ["reversed", "reverse", "rev"] {
+        return arregla("del_reves", "para ir del último al primero: for x in lista reversed");
+    }
+    if como == "enumerate" { return arregla("con_indice", "para saber por cuál va: for i, x in lista"); }
+    []
+}
+
+/// Qué escribir en lugar de `x.to_i16()` o `x.as_i16()`, que ni un entero ni un texto tienen. `b`: su tipo.
+fn otra_anchura(c: ref Comprobador, b: U32, m: ref Text) -> List[Arreglo] effects { alloc } {
+    if b == 0 { return []; }
+    if tipos.nombre(ref c.t, b) in [c.t.s.lista, c.t.s.array] { return otro_orden(ref m); }
+    let de_texto = tipos.nombre(ref c.t, b) == c.t.s.texto;
+    if not de_texto and not es_de_enteros(ref c, tipos.nombre(ref c.t, b)) { return []; }
+    if m == "abs" and tipos.es_entero(ref c.t, tipos.nombre(ref c.t, b)) {
+        return arregla("sin_signo", f"quítalo: un {tipos.escribe(ref c.t, b)} nunca es negativo");
+    }
+    let mut pide = tipos.pide_entero(ref m, ref "to_");
+    if pide.is_none() { pide = tipos.pide_entero(ref m, ref "as_"); }
+    let Some(k) = pide else { return []; };
+    let t = base.texto(ref c, c.t.s.enteros[k]);
+    if de_texto {
+        return arregla(
+            "leer_numero",
+            f"para leer el número que lleva escrito, x.parse_{t.to_lower()}(), que da un Option[{t}]",
+        );
+    }
+    arregla(
+        "convertir",
+        f"si cabe siempre, let y: {t} = x; para quedarte con los bits que caben, x.wrap_{t.to_lower()}()",
+    )
+}
+
+/// Si un tipo, por su nombre, tiene ese método.
+pub fn lo_tiene(c: ref Comprobador, m: ref Text, n: U32) -> Bool effects { alloc } {
+    let lista = n == c.t.s.lista;
+    let text = n == c.t.s.texto;
+    match m {
+        "min" | "max" => es_numero(ref c, n),
+        "len" | "is_empty" | "contains" => lista or text or n == c.t.s.array,
+        "push" | "pop" | "insert" | "remove" | "truncate" | "utf8" | "join" => lista,
+        "get" | "swap" => lista or n == c.t.s.array,
+        "take" | "is_some" | "is_none" | "unwrap_or" => n == c.t.s.opcion,
+        "is_ok" | "is_err" => n == c.t.s.resultado,
+        "es_nulo" => n == c.t.s.cptr,
+        "to_f64" | "to_f32" => es_numero(ref c, n),
+        // Un número que resume lo que vale, para buscarlo en una tabla.
+        "hash" => text or es_numero(ref c, n),
+        "to_i64" | "sqrt" => tipos.es_decimal(ref c.t, n) or n == c.t.s.decimal,
+        "abs" => tipos.es_decimal(ref c.t, n) or n == c.t.s.decimal or con_signo(ref c, n),
+        "to_text" | "copy" | "{}" | ":" => true,
+        _ => if tipos.envuelve(ref m).is_some() { es_de_enteros(ref c, n) } else { text },
+    }
+}

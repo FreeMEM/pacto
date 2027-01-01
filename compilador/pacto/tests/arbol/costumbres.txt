@@ -217,6 +217,29 @@ dentro let x = f"{n:.2}"; ⇒ E0707 I64 no tiene decimales: el '.' dice cuántos
 dentro let x = f"{2.5:x}"; ⇒ E0707 en base 16 y en base 2 se escriben los enteros, y esto es un número con decimales ▸ pásalo antes con to_i64()
 dentro let x = f"{2.5:}"; ⇒ E0001 no se entiende cómo hay que escribirlo: ':' ▸ detrás de los dos puntos va el ancho y los decimales, {x:8.2}, {n:03}, {t:<10} o {t:>10}, o la base: {n:x}, {n:X} o {n:b}
 dentro let x = f"{o:05}"; ⇒ E0707 los ceros de delante son de los números, y esto es Option[I64] ▸ sin el 0 se rellena con espacios
+dentro let contador = 3; n = contdor; ⇒ E0101 'contdor' no está definido ▸ ¿querías decir 'contador'?
+dentro let contador = 3; contdor += 1; ⇒ E0101 'contdor' no está definido ▸ ¿querías decir 'contador'?
+dentro let max_largo = 3; n = maxLargo; ⇒ E0101 'maxLargo' no está definido ▸ ¿querías decir 'max_largo'?
+dentro let año = 3; n = ano; ⇒ E0101 'ano' no está definido ▸ ¿querías decir 'año'?
+dentro let x = summ(l); ⇒ E0101 no existe la función 'summ' ▸ ¿querías decir 'sum'?
+dentro let x = Oka(3); ⇒ E0101 no existe la función 'Oka' ▸ ¿querías decir 'Ok'?
+dentro let x = Nonee; ⇒ E0101 'Nonee' no está definido ▸ ¿querías decir 'None'?
+dentro n = l.lenn(); ⇒ E0101 no existe el método 'lenn' ▸ ¿querías decir 'len'?
+dentro n = l.len; ⇒ E0707 List[I64] no tiene campos ▸ es un método, y lleva paréntesis: x.len()
+dentro n = l.length; ⇒ E0707 List[I64] no tiene campos ▸ es x.len()
+dentro n = l.get; ⇒ E0707 List[I64] no tiene campos ▸ es un método, y lleva paréntesis: x.get(…)
+dentro o.is_non(); ⇒ E0101 no existe el método 'is_non' ▸ ¿querías decir 'is_none'?
+dentro o.nada(); ⇒ E0101 no existe el método 'nada' ▸ está dentro de un Option: if let Some(x) = o { … }
+dentro "a".start_with("b"); ⇒ E0101 no existe el método 'start_with' ▸ ¿querías decir 'starts_with'?
+dentro n = "3".parse_u9().unwrap_or(1); ⇒ E0101 no existe el método 'parse_u9' ▸ ¿querías decir 'parse_u8'?
+dentro n = n.wrap_u9(); ⇒ E0101 no existe el método 'wrap_u9' ▸ ¿querías decir 'wrap_u8'?
+dentro n = n.maxx(3); ⇒ E0101 no existe el método 'maxx' ▸ ¿querías decir 'max'?
+dentro let x: Txt = "a"; ⇒ E0702 tipo desconocido 'Txt' ▸ ¿querías decir 'Text'?
+dentro let x: U46 = 3; ⇒ E0702 tipo desconocido 'U46' ▸ ¿querías decir 'U64'?
+dentro let x: T = 3; ⇒ E0702 tipo desconocido 'T' ▸ si vale cualquier tipo, dilo detrás del nombre: fn f[T](x: T), o type C[T] { x: T }
+dentro match o { Som(_) => 1, _ => 2 }; ⇒ E0101 'Som' no es una variante conocida; escribe Enumeracion.Som ▸ ¿querías decir 'Some'?
+dentro match o { Nome => 1, _ => 2 }; ⇒ E0101 'Nome' no es una variante conocida; escribe Enumeracion.Nome ▸ ¿querías decir 'None'?
+dentro let x: IoErorr = 3; ⇒ E0702 tipo desconocido 'IoErorr' ▸ ¿querías decir 'IoError'?
 fuera struct P { x: U8 } ⇒ E0001 Pacto no tiene 'struct' ▸ es type Nombre { campo: Tipo }
 fuera class P { } ⇒ E0001 Pacto no tiene 'class' ▸ es type Nombre { campo: Tipo }
 fuera enum E { A(U8), B } ⇒ E0001 se esperaba ':' y hay ')' ▸ cada dato lleva su nombre: A(valor: U8)
@@ -287,3 +310,12 @@ fuera fn f(out: Key[Console]) effects { console.print } { out.println("a"); } �
 fuera fn f(x: i32, l: Vec[i32]) -> i32 { let y: i32 = x + 1; y * l[0] } ⇒ E0702 tipo desconocido 'i32' ▸ es I32 ⏐ E0702 tipo desconocido 'i32' ▸ es I32 ⏐ E0702 tipo desconocido 'Vec' ▸ es List[T] ⏐ E0702 tipo desconocido 'i32' ▸ es I32 ⏐ E0702 tipo desconocido 'i32' ▸ es I32
 fuera fn f(t: ref Text, k: I64) effects { alloc } { let x: U8 = t; t.iter(); } ⇒ E0502 't' es un préstamo (ref): no se puede entregar; pásalo como 'ref t' ▸ usa 'ref t' ⏐ E0707 'x': se esperaba U8 y llega Text ⏐ E0101 no existe el método 'iter'
 fuera fn f(e: IoError) { e.message(); } ⇒ E0101 no existe el método 'message' ▸ un type no lleva métodos: llama a la función, f(ref x), o f(mut x) si lo cambia
+fuera const MAXIMO: I64 = 9;⏎⏎fn f() -> I64 { MAXMO } ⇒ E0101 'MAXMO' no está definido ▸ ¿querías decir 'MAXIMO'?
+fuera type Gato { vidas: I64, nombre: Text }⏎⏎fn f(g: mut Gato) -> I64 { g.vidsa += 1; g.vidas() + g.vids + g.copy } ⇒ E0101 'Gato' no tiene el campo 'vidsa' ▸ ¿querías decir 'vidas'? ⏐ E0101 no existe el método 'vidas' ▸ es un campo, y va sin paréntesis: x.vidas ⏐ E0101 'Gato' no tiene el campo 'vids' ▸ ¿querías decir 'vidas'? ⏐ E0101 'Gato' no tiene el campo 'copy' ▸ es un método, y lleva paréntesis: x.copy()
+fuera type Gato { vidas: I64 }⏎⏎fn f(g: Gatto) { let h = Gat { vidas: 3 }; let Gatoo { vidas } = g; } ⇒ E0702 tipo desconocido 'Gatto' ▸ ¿querías decir 'Gato'? ⏐ E0101 no existe el registro 'Gat' ▸ ¿querías decir 'Gato'? ⏐ E0101 no existe el registro 'Gatoo' ▸ ¿querías decir 'Gato'?
+fuera type Gato { vidas: I64 }⏎⏎fn maulla(g: mut Gato, n: I64) { g.vidas += n; }⏎⏎fn come(g: ref Gato) { }⏎⏎fn f(g: mut Gato, n: I64) { g.maulla(3); g.come(); n.maulla(3); g.ladra(); } ⇒ E0101 no existe el método 'maulla' ▸ 'maulla' es una función: maulla(mut x, …) ⏐ E0101 no existe el método 'come' ▸ 'come' es una función: come(ref x) ⏐ E0101 no existe el método 'maulla' ⏐ E0101 no existe el método 'ladra' ▸ un type no lleva métodos: llama a la función, f(ref x), o f(mut x) si lo cambia
+fuera enum Color { Rojo, Otro(n: I64) }⏎⏎fn f() { let a = Color.Roj; let b = Color.Otra(3); let c = Colr.Rojo; let d = Rojo; let e = Otro(3); } ⇒ E0101 'Color' no tiene la variante 'Roj' ▸ ¿querías decir 'Rojo'? ⏐ E0101 'Color' no tiene la variante 'Otra' ▸ ¿querías decir 'Otro'? ⏐ E0101 'Colr' no está definido ▸ ¿querías decir 'Color'? ⏐ E0101 'Rojo' no está definido ▸ es Color.Rojo ⏐ E0101 no existe la función 'Otro' ▸ es Color.Otro(…)
+fuera enum Color { Rojo, Otro(n: I64) }⏎⏎fn f(c: Color) -> I64 { match c { Color.Roj => 1, Colr.Rojo => 2, Rojo => 3, Otro(n) => n, _ => 5 } } ⇒ E0101 'Color' no tiene la variante 'Roj' ▸ ¿querías decir 'Rojo'? ⏐ E0101 no existe la enumeración 'Colr' ▸ ¿querías decir 'Color'? ⏐ E0101 'Rojo' no es una variante conocida; escribe Enumeracion.Rojo ▸ es Color.Rojo ⏐ E0101 'Otro' no es una variante conocida; escribe Enumeracion.Otro ▸ es Color.Otro(…) ⏐ E0101 'n' no está definido
+fuera fn suma(a: I64) -> I64 { a }⏎⏎fn f() { sumar(3); smua(3); 3.suma(); } ⇒ E0101 no existe la función 'sumar' ▸ ¿querías decir 'suma'? ⏐ E0101 no existe la función 'smua' ▸ ¿querías decir 'suma'? ⏐ E0101 no existe el método 'suma'
+fuera fn f(out: Key[Console]) effects { console.print } { out.prnt("a"); out.read_lin(); out.nada(); } ⇒ E0101 una llave Console no tiene el método 'prnt' ▸ ¿querías decir 'print'? ⏐ E0101 una llave Console no tiene el método 'read_lin' ▸ ¿querías decir 'read_line'? ⏐ E0101 una llave Console no tiene el método 'nada'
+fuera fn f[T](x: T) -> T { x }⏎⏎fn g[Clave](x: Calve) { } ⇒ E1401 el parámetro de tipo 'Clave' no se usa en la firma de 'g' ▸ borra 'Clave' ⏐ E0702 tipo desconocido 'Calve' ▸ ¿querías decir 'Clave'?

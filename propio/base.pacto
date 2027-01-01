@@ -9,6 +9,7 @@ use propio.costumbres.{en_pacto}
 use propio.lexico
 use propio.lexico.{Arreglo, arregla, con_riesgo}
 use propio.nombres
+use propio.parecidos.{quiere_decir}
 use propio.tipos
 use propio.tipos.{Tipos}
 
@@ -484,6 +485,48 @@ pub fn se_copia(c: mut Comprobador, t: U32) -> Bool effects { alloc } {
     false
 }
 
+/// Un nombre sin la ruta de su módulo.
+pub fn corto(nombre: ref Text) -> Text effects { alloc } {
+    let partes = nombre.split(".");
+    partes[-1].copy()
+}
+
+/// Las declaraciones de esas formas que hay en el fichero de la ficha `f`.
+pub fn de_aqui(c: ref Comprobador, f: U32, formas: List[Forma]) -> List[U32] effects { alloc } {
+    let suyo = fichero(ref c, f);
+    [n for n in c.cosas if forma(ref c, n) in formas and fichero(ref c, ficha(ref c, n)) == suyo]
+}
+
+/// Cómo se llaman.
+pub fn sus_nombres(c: ref Comprobador, f: U32, formas: List[Forma]) -> List[Text] effects { alloc } {
+    [corto(ref c.l.fichas[ficha(ref c, hijo(ref c, n, 0))].texto) for n in de_aqui(ref c, f, formas)]
+}
+
+const TIPOS: List[Text] = [
+    "U8", "U16", "U32", "U64", "I8", "I16", "I32", "I64", "F32", "F64", "Bool", "Text", "List", "Array", "Option",
+    "Result", "Key",
+];
+
+/// Las enumeraciones que trae el sistema.
+pub const DEL_SISTEMA: List[Text] = ["IoError", "RunError", "NetError", "NetEvent"];
+
+/// Qué tipo se quería escribir, si ese no existe.
+fn otro_tipo(c: ref Comprobador, nombre: ref Text, f: U32) -> List[Arreglo] effects { alloc } {
+    let como = en_pacto("tipo", ref nombre);
+    if not como.is_empty() { return como; }
+    if nombre.byte_len() == 1 and nombre.bytes()[0] in b'A'..=b'Z' {
+        return arregla(
+            "declarar_tipo",
+            f"si vale cualquier tipo, dilo detrás del nombre: fn f[{nombre}](x: {nombre}), o type C[{nombre}] {{ x: {nombre} }}",
+        );
+    }
+    let mut hay = sus_nombres(ref c, f, [Forma.Registro, Forma.Refinado, Forma.Enumeracion, Forma.Recurso]);
+    for x in TIPOS { hay.push(x.copy()); }
+    for x in DEL_SISTEMA { hay.push(x.copy()); }
+    for p in c.d.params { hay.push(corto(ref texto(ref c, p))); }
+    quiere_decir(ref nombre, ref hay)
+}
+
 /// Un tipo escrito en la ficha `f`. `guardado`: en un campo. `dentro`: es un argumento de otro.
 pub fn mira_tipo(c: mut Comprobador, t: U32, f: U32, guardado: Bool, dentro: Bool) effects { alloc } {
     let n = tipos.nombre(ref c.t, t);
@@ -537,7 +580,7 @@ pub fn mira_tipo(c: mut Comprobador, t: U32, f: U32, guardado: Bool, dentro: Boo
         return ();
     }
     if not tipos.es_del_sistema(ref c.t, n) and not es_tipo(ref c, n) {
-        mal_con(mut c, "E0702", f"tipo desconocido '{como}'", f, en_pacto("tipo", ref como));
+        mal_con(mut c, "E0702", f"tipo desconocido '{como}'", f, otro_tipo(ref c, ref como, f));
     }
     let lleva = if n == c.t.s.lista or n == c.t.s.opcion { 1 }
         else if n == c.t.s.resultado { 2 }

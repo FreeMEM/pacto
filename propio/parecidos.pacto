@@ -1,0 +1,93 @@
+module propio.parecidos level 1
+
+// "¿querías decir 'contador'?": de los nombres que sí hay, el que más se parece a uno que no está. Lo mismo que
+// compilador/sintaxis/src/parecidos.rs.
+
+use propio.lexico.{Arreglo, arregla}
+
+/// Un nombre sin mayúsculas, sin `_` y sin acentos: `máxLargo` y `max_largo` son el mismo.
+fn llano(n: ref Text) -> List[U8] effects { alloc } {
+    let suyos = n.to_lower().bytes();
+    let mut da: List[U8] = [];
+    let mut k = 0;
+    while k < suyos.len() {
+        let b = suyos[k];
+        k += 1;
+        if b == b'_' { continue; }
+        // En UTF-8, las letras con acento son este byte y otro.
+        if b == 195 and k < suyos.len() {
+            let suya = sin_acento(suyos[k]);
+            if suya != 0 {
+                da.push(suya);
+                k += 1;
+                continue;
+            }
+        }
+        da.push(b);
+    }
+    da
+}
+
+/// La letra de `á`, por su segundo byte, o 0.
+fn sin_acento(b: U8) -> U8 {
+    match b {
+        161 => b'a',
+        169 => b'e',
+        173 => b'i',
+        179 => b'o',
+        186 | 188 => b'u',
+        177 => b'n',
+        _ => 0,
+    }
+}
+
+/// Cuántas letras hay que poner, quitar, cambiar o cruzar con la de al lado para ir de una palabra a otra.
+fn distancia(a: ref List[U8], b: ref List[U8]) -> U64 effects { alloc } {
+    let mut antes: List[U64] = [];
+    let mut fila: List[U64] = [j for j in 0..b.len() + 1];
+    for i in 1..a.len() + 1 {
+        let mut esta: List[U64] = [i];
+        for j in 1..b.len() + 1 {
+            let cambia = fila[j - 1] + (if a[i - 1] == b[j - 1] { 0 } else { 1 });
+            let mut va = cambia.min(fila[j] + 1).min(esta[j - 1] + 1);
+            if i > 1 and j > 1 and a[i - 1] == b[j - 2] and a[i - 2] == b[j - 1] { va = va.min(antes[j - 2] + 1); }
+            esta.push(va);
+        }
+        antes = fila;
+        fila = esta;
+    }
+    fila[b.len()]
+}
+
+/// Si llevan las mismas letras, en otro orden.
+fn mismas_letras(a: ref List[U8], b: ref List[U8]) -> Bool {
+    a.len() == b.len() and all(count(y == x for y in a) == count(y == x for y in b) for x in a)
+}
+
+/// Cuánto se separan dos nombres ya llanos: el doble de su distancia, y uno más si no llevan las mismas letras.
+fn lejos(a: ref List[U8], b: ref List[U8]) -> U64 effects { alloc } {
+    2 * distancia(ref a, ref b) + (if mismas_letras(ref a, ref b) { 0 } else { 1 })
+}
+
+/// El nombre de `hay` que más se parece a `nombre`, si se parece de verdad: una letra distinta por cada tres, y tres como mucho.
+/// Entre dos igual de cerca, el que solo las lleva cambiadas de sitio: de `U46`, `U64` y no `U16`.
+pub fn parecido(nombre: ref Text, hay: ref List[Text]) -> Option[Text] effects { alloc } {
+    let suyo = llano(ref nombre);
+    let mut cerca = 2 * (suyo.len() / 3).min(3) + 2;
+    let mut da: Option[U64] = None;
+    for k, x in hay {
+        if x == nombre { continue; }
+        let d = lejos(ref suyo, ref llano(ref x));
+        let gana = match da { Some(j) => d < cerca or d == cerca and x < hay[j], None => d < cerca };
+        if gana {
+            cerca = d;
+            da = Some(k);
+        }
+    }
+    match da { Some(k) => Some(hay[k].copy()), None => None }
+}
+
+/// Lo mismo, como consejo.
+pub fn quiere_decir(nombre: ref Text, hay: ref List[Text]) -> List[Arreglo] effects { alloc } {
+    match parecido(ref nombre, ref hay) { Some(x) => arregla("parecido", f"¿querías decir '{x}'?"), None => [] }
+}
