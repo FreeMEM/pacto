@@ -686,7 +686,15 @@ Uno que cuenta hacia atrás pasa a `reversed`, y si con la `i` solo se mira `l[i
 | `for i in 0..n { … l[n - 1 - i] … }` | `for i in 0..n reversed { … l[i] … }` |
 | `let mut quedan = n; while quedan > 0 { quedan -= 1; … }` | `for _quedan in 0..n { … }`, si dentro no se mira `quedan` |
 
-Un `while` se queda como está si su variable cambia más veces dentro, si hace falta después del bucle o si cambia su tope.
+Uno que suma al final de cada vuelta pasa a un `for`, con `step` si no va de uno en uno:
+
+| Antes | Después |
+|---|---|
+| `let mut i = a; while i < n { …; i += 1; }` | `for i in a..n { … }` |
+| `let mut i = a; while i < n { …; i += 4; }` | `for i in a..n step 4 { … }` |
+| `while hecho < n { let k = (n - hecho).min(64); …; hecho += k; }` | `for hecho in 0..n step 64 { let k = (n - hecho).min(64); … }` |
+
+Un `while` se queda como está si su variable cambia más veces dentro, si hace falta después del bucle o si cambia su tope. Tampoco pasa el que suma al final si lleva un `continue`, que se salta la suma; si la variable sería de otro tipo, como en `let mut i: U64 = 0; while i < 16`, que en `for i in 0..16` es un `I64`; ni si es de un tipo de menos de 64 bits y va de varios en varios, porque al sumar se podía pasar de su mayor.
 
 El nombre sale del de la lista: `voces` da `voz`, y `canales`, `canal`. Si no acaba en `s`, o ese nombre ya sale en la función, es `x`, `y` o `z`. El bucle se queda como está si con la `i` se mira también otra lista, si dentro cambia el largo de la lista o cuál es, o si se cambia con un índice que no es `i`.
 
