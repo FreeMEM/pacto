@@ -449,13 +449,13 @@ fn baja(
             t = n;
             continue;
         }
-        if l.nodos[h].de_tablas {
-            t = l.nodos[h].hijos[-1];
+        t = if l.nodos[h].de_tablas {
+            l.nodos[h].hijos[-1]
         } else if l.nodos[h].clase == Clase.Tabla and (dentro or not l.nodos[h].en_linea) {
-            t = h;
+            h
         } else {
             return Err(mal(ref l, f"a '{como}' no se le puede añadir nada"));
-        }
+        };
         if puntos and not l.nodos[t].implicita { return Err(mal(ref l, f"'{como}' ya está")); }
     }
     Ok(t)

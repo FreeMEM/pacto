@@ -96,7 +96,8 @@ contract notices. It is written in Pacto too: `cargo tareas propio` builds it.
 `for i in 0..n reversed`, `l[l.len() - 1]` as `l[-1]`, `l[a..l.len()]` as `l[a..]` and `l[0..b]` as `l[..b]`,
 `if a < b { a } else { b }` as `a.min(b)`, `x = x + y` as `x += y`, `l.len() == 0` as `l.is_empty()` and
 `"a" + n.to_text()` as `f"a{n}"`. A `match` with two cases becomes `v?`, `let … else`, `if let`, `unwrap_or` or `is_some`,
-`x >= a and x <= b` becomes `x in a..=b`, and `x == 3 or x == 5`, `x in [3, 5]`.
+`x >= a and x <= b` becomes `x in a..=b`, and `x == 3 or x == 5`, `x in [3, 5]`. `if c { x = a; } else { x = b; }` becomes
+`x = if c { a } else { b };`, and `Point { x: x }`, `Point { x }`.
 It keeps a change only if the program still compiles without new warnings. It is built together with `pacto prueba`.
 
 `pacto fmt` writes programs in their only format. It is written in Pacto, so it is built apart, with `cargo tareas fmt`

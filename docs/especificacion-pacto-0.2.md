@@ -724,6 +724,18 @@ Y los `if` que se quedan con el menor o con el mayor de dos números del mismo t
 
 Solo si se comparan variables, campos, números y cuentas: si se llama a una función, se llamaría una vez en lugar de dos. Con decimales mira también qué da cuando uno no es un número: `if x > 1.0 { 1.0 } else { x }` es `x.min(1.0)`, pero `if x < 1.0 { x } else { 1.0 }` se queda como está, porque con un `NaN` da 1.0. Y `if x < 0.0 { -x } else { x }` no cambia: de un -0.0 da -0.0, y `x.abs()`, 0.0.
 
+Lo que se asigna en todos los casos se dice una vez, y un campo que se llama como lo que lleva, también:
+
+| Antes | Después |
+|---|---|
+| `if c { x = a; } else { x = b; }` | `x = if c { a } else { b };`, también con varios `else if`, con un campo o con una posición |
+| `match v { 0 => { x = 1; }, _ => { x = 2; } }` | `x = match v { 0 => 1, _ => 2 };` |
+| `let mut x = 0; if c { x = 5; }` | `let x = if c { 5 } else { 0 };`, si `x` no cambia después y cabe en una línea |
+| `let mut x = 0; match v { 1 => { x = 5; }, _ => {} }` | `let x = match v { 1 => 5, _ => 0 };` |
+| `Punto { x: x, y: 2 }` | `Punto { x, y: 2 }`, y lo mismo en `let Punto { x: x } = p;` |
+
+Cada caso solo puede asignar, o salir con `return`, `break` o `continue`; delante puede llevar algún `let`. Si `let mut x = 0;` no dice su tipo y sin él saldría otro, se escribe: `let x: I64 = if c { un_u8 } else { 0 };`. Lo que valía `x` al principio tiene que ser un valor escrito, una variable o un campo, y no puede cambiar al mirar la condición.
+
 Y los `match` de dos casos, y los `if` que van uno dentro de otro:
 
 | Antes | Después |
