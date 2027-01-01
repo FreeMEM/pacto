@@ -532,6 +532,47 @@ fn elemento_de(c: mut Comprobador, n: U32, b: U32) -> U32 effects { alloc } {
     elemento(ref c, b)
 }
 
+/// `l[a..b]`: una lista nueva con los elementos de `l` desde `a` hasta antes de `b`, copiados sin reservar para ellos.
+fn trozo(c: mut Comprobador, n: U32) -> U32 effects { alloc } {
+    let f = ficha(ref c, n);
+    let de = hijo(ref c, n, 0);
+    let bt = mira(mut c, de);
+    let bt = tipos.fija_dentro(mut c.t, bt);
+    let entero = c.t.b.u64;
+    for k in 1..3 {
+        let i = hijo(ref c, hijo(ref c, n, k), 0);
+        let it = indice(mut c, de, i);
+        let donde = ficha(ref c, hijo(ref c, n, k));
+        espera(mut c, entero, it, donde, if k == 1 { "el principio del trozo" } else { "el final del trozo" });
+    }
+    pide_efecto(mut c, ref "alloc", f, "sacar un trozo de una lista");
+    let b = base_de(mut c, bt);
+    if b == 0 { return 0; }
+    let como = tipos.escribe(ref c.t, bt);
+    if not es_lista(ref c, b) {
+        let ayuda = if tipos.nombre(ref c.t, b) == c.t.s.texto {
+            arregla("usar_bytes", "corta sus bytes: t.bytes()[a..b].utf8()")
+        } else {
+            []
+        };
+        mal_con(mut c, "E0707", f"solo se saca un trozo con [a..b] de una lista, y esto es {como}", f, ayuda);
+        return 0;
+    }
+    let el = elemento(ref c, b);
+    let mut dentro: List[U32] = [];
+    if not cabe_en_la_pila(mut c, el, mut dentro) {
+        mal_con(
+            mut c,
+            "E0707",
+            f"[a..b] saca trozos de listas de cosas que se copian sin reservar memoria, y esto es {como}",
+            f,
+            arregla("usar_push", "cópialas una a una: for i in a..b { trozo.push(l[i].copy()); }"),
+        );
+    }
+    let lista = c.t.s.lista;
+    uno(mut c, lista, el)
+}
+
 /// El tipo de un índice de `de`, que ya está calculado.
 fn indice(c: mut Comprobador, de: U32, i: U32) -> U32 effects { alloc } {
     let antes = c.d.miradas.len();
@@ -2082,6 +2123,7 @@ fn metodo(c: mut Comprobador, n: U32) -> U32 effects { alloc } {
     let en_texto = forma(ref c, n) == Forma.EnTexto;
     let m = if en_texto { "{}" } else { c.l.fichas[c.l.arbol.nodos[n].dato].texto.copy() };
     let hay = cuantos(ref c, n) - 1;
+    if m == "[" { return trozo(mut c, n); }
     if es_nombre(mut c, de) {
         let x = nombre_de(mut c, de);
         // `Array.fill(v)`: un Array con todos sus elementos iguales a `v`; su tipo lo dice el `let`.

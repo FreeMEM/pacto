@@ -245,3 +245,11 @@ fn g(i: U8) -> I64 { let j: I64 = i; if j > 1 and j < 9 { 100 / j } else { j / (
 fn f(i: I64) -> I64 { let mut j = i; let c = j >= 0 and j < 9; j = j * 2; if c { j + 1 } else { i + 1 } }⏎fn g(i: I64) -> I64 { let mut j = i; let c = j >= 0 and j < 9; j = 9223372036854775807; if c { (i + 1) + (j + 1) } else { 0 } }⏎fn main() {}
 fn f(n: I64) -> I64 { let mut s: I64 = 0; let mut k: I64 = 0; while k < n { if k >= 0 and k < 9 { s = k + 1; } else if k < 0 or k > 100 { s = s - 1; } k = k + 1; } s }⏎fn main() {}
 fn f(i: I64, l: ref List[U8]) -> U8 { if i >= 0 and i < l.len() { l[i] } else { 0 } }⏎fn g(i: I64, a: I64, b: I64) -> I64 { if i >= a and i < b and a > 0 and b < 50 { i * 2 } else { i * 2 } }⏎fn main() {}
+fn f(l: ref List[U8]) -> List[U8] effects { alloc } { l[0..l.len()] }
+fn f(l: ref List[U8], n: U64) -> List[U8] effects { alloc } { if n <= l.len() { l[0..n] } else { l[0..0] } }
+fn f(l: ref List[U8], a: U64, b: U64) -> U64 effects { alloc } { if a <= b and b < l.len() { l[a..b].len() } else { l[b..a].len() } }
+fn f(l: ref List[U8], a: I64, b: I64) -> U64 effects { alloc } { let x = l[a..b]; if a < b { l[a] + l[a..b].len() } else { x.len() } }
+fn f(l: ref List[U8], a: U64) -> U64 effects { alloc } { let n = l.len(); let mut da: U64 = 0; for i in a..n { da += l[i..n].len() + l[a..i].len() + l[i..i + 1].len(); } da }
+fn f(l: ref Array[U8, 8], a: U64, b: U8) -> List[U8] effects { alloc } { let n = b & 7; l[0..8] + l[n..8] + l[0..n] + l[2..5] + l[a..8] + l[3..a] }
+fn f(l: ref List[List[U8]], a: U64) -> List[U8] effects { alloc } { let mut da: List[U8] = []; for i in 0..l.len() { da += l[i][0..l[i].len()]; } da }
+type M { l: List[U8] }⏎fn f(m: mut M, a: U64) -> List[U8] effects { alloc } { let n = m.l.len(); let x = m.l[0..n]; m.l = m.l[a..n]; x }

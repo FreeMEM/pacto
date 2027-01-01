@@ -147,6 +147,7 @@ fn apply_discount(price: U64, discount: Percent) -> U64
 - **Todo es expresión** salvo `let`, la asignación, `return`, `break` y `continue`. `if` y `match` devuelven valor: `let label = if n < 10 { "0" + n.to_text() } else { n.to_text() };` Un `if` sin `else` no da ningún valor: usar el de su rama es E0707.
 - **Variables.** `let x = ...` no cambia nunca; `let mut x = ...` puede reasignarse con `=` o con una operación delante: `+=`, `-=`, `*=`, `+%=`, `-%=`, `*%=`, `&=`, `|=`, `^=`, `<<=` y `>>=`.
 - **Sumar listas.** `a + b` da una lista nueva con los elementos de las dos, y `l += otra` añade los de `otra` al final de `l`. Las dos llevan lo mismo, y algo que se copia sin reservar memoria: números, `Bool`, `Array`, registros hechos de ellos. Con lo demás (`List[Text]`), o con algo que no es una lista, es E0707: se añade uno a uno con `push`. Una lista escrita entre `[ ]` toma el tipo de la otra: en `l + [1, 2]`, el de `l`.
+- **Sacar un trozo.** `l[a..b]` da una lista nueva con los elementos de `l` desde `a` hasta antes de `b`. Vale para una `List` y para un `Array`, de lo que se copia sin reservar memoria, como al sumar; con lo demás es E0707. `a` no pasa de `b` ni `b` del largo: si no, es R0004. `l[a..a]` es una lista vacía. Los dos se escriben siempre: hasta el final es `l[a..l.len()]`. No se le da otro valor en su sitio (`l[0..2] = x` es E0001). De un texto se sacan sus bytes: `t.bytes()[a..b]`.
 - **Bits.** `&`, `|`, `^`, `~`, `<<` y `>>`, solo entre enteros. `>>` conserva el signo en los tipos con signo. `<<` pierde los bits que se salen. Desplazar menos de 0 bits, o tantos como tiene el tipo o más, para el programa (R0013). Un literal desplazado toma el tipo del otro lado de la cuenta: en `(1 << n) + x`, el de `x`. Van por encima de las comparaciones: `a & 8 == 8` es `(a & 8) == 8`.
 - **Aritmética que da la vuelta.** `+%`, `-%` y `*%` no fallan al pasarse: se quedan con los bits que caben en el tipo. En un `U8`, `200 +% 100` es 44. Con `+`, `-` y `*`, pasarse sigue siendo un fallo (R0003).
 - **Quedarse con los bits bajos.** `let b: U8 = x & 255;` no lleva comprobación de rango: el compilador ve que siempre cabe.
@@ -265,7 +266,8 @@ fn etiqueta(n: U64) -> Text effects { alloc } {
 
 - **`s += x` no rehace el texto:** añade `x` al final del mismo, y solo reserva cuando no cabe, el doble cada vez. Vale también para `s = s + x`, con `s` una variable o un campo. Escribir un texto a trozos en un bucle cuesta lo que ocupa. Con `l += otra`, entre listas, pasa lo mismo.
 - **`t.bytes()` y `l.utf8()` solo copian si se nota:** si los bytes solo se miran y `t` no cambia mientras tanto, son los de `t`; y si `t` o `l` ya no se usan más, se aprovecha su memoria. Lo decide el compilador, y el programa da siempre lo mismo que si se copiara. En la firma sigue haciendo falta `alloc`.
-- **Reservan:** una lista con elementos (`[1, 2]`), `push`, `+` entre textos o entre listas, `to_text`, `to_upper`, `bytes`, `utf8`, `.copy()` de algo que lleva dentro un texto, una lista o una variante con datos (copiar un `Array` o un registro de números no reserva), `lines` y `split` (la lista de trozos), los métodos de llave que dan un texto o una lista nuevos (`read_text`, `read_bytes`, `list`, `read_line`), y convertir en texto, para una llave, lo que no es un número, un `Bool` ni un texto.
+- **`l[a..b]` tampoco:** si el trozo solo se mira y `l` no cambia mientras tanto, son los elementos de `l`. Así, `da += l[a..b]` y `for x in l[a..b]` no reservan una lista para el trozo.
+- **Reservan:** una lista con elementos (`[1, 2]`), `push`, `+` entre textos o entre listas, `l[a..b]`, `to_text`, `to_upper`, `bytes`, `utf8`, `.copy()` de algo que lleva dentro un texto, una lista o una variante con datos (copiar un `Array` o un registro de números no reserva), `lines` y `split` (la lista de trozos), los métodos de llave que dan un texto o una lista nuevos (`read_text`, `read_bytes`, `list`, `read_line`), y convertir en texto, para una llave, lo que no es un número, un `Bool` ni un texto.
 - **No reservan:** `[]`, mover, prestar, leer, construir registros y variantes, `pop`, `len`, `contains`, `trim`, `Array` y escribir con `print` un número, un `Bool` o un texto.
 - Un contrato no puede reservar (E0202), como no puede tener ningún otro efecto. Eso incluye `old(x)` de algo que no se copia solo, que lo copiaría entero al entrar: se escribe `old(l.len())` o el campo que haga falta.
 - Si el programa se para por un fallo, el mensaje puede reservar memoria: el programa ya se está acabando. El arranque tampoco cuenta: ocurre una vez, antes de `main`.
@@ -624,7 +626,7 @@ shift      = sum { ( "<<" | ">>" ) sum } ;
 sum        = prod { ( "+" | "-" | "+%" | "-%" ) prod } ;
 prod       = unary { ( "*" | "/" | "%" | "*%" ) unary } ;
 unary      = ( "not" | "-" | "~" | "ref" ) unary | postfix ;      (* ref: en un let o al devolver con región *)
-postfix    = primary { "(" args ")" | "." IDENT [ "(" args ")" ] | "[" expr "]" | "?" } ;
+postfix    = primary { "(" args ")" | "." IDENT [ "(" args ")" ] | "[" expr [ ".." expr ] "]" | "?" } ;
 args       = [ arg { "," arg } ] ;
 arg        = [ "ref" | "mut" ] expr ;
 primary    = INT | STRING | FSTRING | "true" | "false" | "(" ")" | "(" expr ")"

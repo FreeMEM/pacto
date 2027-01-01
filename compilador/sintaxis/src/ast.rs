@@ -269,6 +269,9 @@ impl Param {
 /// en un programa.
 pub const EN_TEXTO: &str = "{}";
 
+/// `l[a..b]`, los elementos de `l` desde `a` hasta antes de `b`: el método `[` de `l`, que tampoco se puede escribir.
+pub const TROZO: &str = "[";
+
 /// Si de un bloque no se llega nunca al final: sale con `return`, `break` o `continue` por todos los caminos.
 pub fn bloque_sale(b: &Bloque) -> bool {
     b.stmts.iter().any(|s| match s {

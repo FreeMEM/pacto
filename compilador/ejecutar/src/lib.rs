@@ -1067,6 +1067,14 @@ impl<'p> Interprete<'p> {
                 let b: Vec<u8> = l.borrow().iter().map(|x| if let Valor::Int(n) = x { *n as u8 } else { 0 }).collect();
                 String::from_utf8(b).map(|s| some(Valor::Str(s))).unwrap_or_else(|_| none())
             }
+            TROZO => {
+                let (Valor::List(l), Valor::Int(x), Valor::Int(y)) = (&r, &a[0], &a[1]) else { return Ok(Valor::Unit) };
+                let hay = l.borrow().len();
+                if !(0 <= *x && x <= y && *y <= hay as i128) {
+                    return Err(self.trap("R0004", "indice_fuera", format!("trozo {x}..{y} fuera de la lista de {hay} elementos"), pos));
+                }
+                lista(l.borrow()[*x as usize..*y as usize].iter().map(Valor::copia).collect())
+            }
             "is_empty" => Valor::Bool(largo(&r) == 0),
             "take" => {
                 self.set(&lugar, none())?;

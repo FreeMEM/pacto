@@ -63,12 +63,9 @@ fn ensena(notas: ref List[Text], p: ref Peticion) -> Respuesta effects { alloc }
     if p.metodo != "GET" and p.metodo != "HEAD" { return solo("GET, HEAD, POST"); }
     let mut j = json.nuevo(1);
     json.abre(mut j, "", "[");
-    for x in notas {
-        let suya = json.cadena(ref x);
-        json.tal_cual(mut j, "", ref suya);
-    }
+    for x in notas { json.texto(mut j, "", ref x); }
     json.cierra(mut j, "]");
-    http.respuesta(200, "application/json", j.da.bytes())
+    http.respuesta(200, "application/json", j.da)
 }
 
 fn es_de_notas(p: ref Peticion) -> Bool { p.ruta == "/notas" }

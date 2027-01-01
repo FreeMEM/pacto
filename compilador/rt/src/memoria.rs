@@ -126,6 +126,20 @@ pub unsafe extern "C" fn pacto_lista_junta(out: *mut Lista, a: *const Lista, b: 
     }
 }
 
+/// `l[a..b]`: una lista nueva con una copia de los `n` elementos que hay desde `p`.
+///
+/// # Safety
+/// `p` apunta a `n` elementos de `tam` bytes que se copian sin reservar, o `n` es 0; `out` es escribible.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn pacto_lista_trozo(out: *mut Lista, p: *const u8, n: u64, tam: u64) {
+    let mut l = Lista::VACIA;
+    if n > 0 {
+        l = Lista { ptr: pacto_reserva(bytes(n, tam).max(1) as u64), len: n, cap: n };
+        unsafe { std::ptr::copy_nonoverlapping(p, l.ptr, bytes(n, tam)) };
+    }
+    unsafe { out.write(l) };
+}
+
 /// `l += otra`: añade sus elementos al final, sin rehacer `l` si caben y, si no, con el doble de sitio.
 ///
 /// # Safety

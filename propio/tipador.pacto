@@ -493,10 +493,7 @@ fn segun_forma(t: mut Tipador, n: U32, esp: U32, consume: Bool) -> U32 effects {
             let de = hijo(ref t.c, n, 0);
             let i = hijo(ref t.c, n, 1);
             let x = expresion(mut t, de, 0, false);
-            // El índice conserva su tipo: uno negativo cae fuera de la lista.
-            let u64 = t.c.t.b.u64;
-            let y = expresion(mut t, i, u64, false);
-            let y = a_su_base(mut t, y, ficha(ref t.c, i));
+            let y = indice(mut t, i);
             let b = base_de(mut t, de_tipo(ref t, x));
             let suyo = elemento(ref t, b);
             pon(mut t, Que.Indice, suyo, f, 0, [x, y])
@@ -537,6 +534,13 @@ fn a_su_base(t: mut Tipador, x: U32, f: U32) -> U32 effects { alloc } {
     let suyo = de_tipo(ref t, x);
     let b = base_de(mut t, suyo);
     lleva(mut t, x, b, f)
+}
+
+/// Un índice conserva su tipo: uno negativo cae fuera de la lista.
+fn indice(t: mut Tipador, i: U32) -> U32 effects { alloc } {
+    let u64 = t.c.t.b.u64;
+    let y = expresion(mut t, i, u64, false);
+    a_su_base(mut t, y, ficha(ref t.c, i))
 }
 
 /// Lo que hay en una lista o en un Array; 0 si no lo es.
@@ -983,6 +987,13 @@ fn metodo(t: mut Tipador, n: U32, esp: U32) -> U32 effects { alloc } {
     }
     let r = if m == "utf8" { bytes_de(mut t, de) } else { expresion(mut t, de, 0, false) };
     let br = base_de(mut t, de_tipo(ref t, r));
+    if m == "[" {
+        let lista = t.c.t.s.lista;
+        let da = base.uno(mut t.c, lista, elemento(ref t, br));
+        let mut todos = [r];
+        for x in xs { todos.push(indice(mut t, x)); }
+        return pon(mut t, Que.Metodo, da, f, como, todos);
+    }
     if es(ref t, br, t.c.t.s.llave) { return de_llave(mut t, n, r, br, ref m, como); }
     let b = t.c.t.b.copy();
     if m == "to_text" { return pon(mut t, Que.EnTexto, b.texto, f, 0, [r]); }
