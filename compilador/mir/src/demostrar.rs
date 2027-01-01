@@ -735,7 +735,34 @@ fn poda(e: &mut Estado, vivos: &HashSet<LocalId>, listas: &[bool], m: &mut Marca
     for d in e.defs.values_mut() {
         *d = (d.0, canon_op(d.1), canon_op(d.2));
     }
-    // Un local que guarda `a op b` con `a` y `b` vivos sigue sirviendo de nombre para ese cálculo.
+    // Un local que guarda `a op b` con `a` y `b` vivos sigue sirviendo de nombre para ese cálculo. Con uno por cálculo basta:
+    // uno vivo o, si no hay, el primero. Con cien `l[k & 7]` seguidos habría cien, y todo lo que se sabe entre ellos.
+    let mut nombres: HashMap<_, LocalId>;
+    loop {
+        nombres = HashMap::new();
+        for (x, d) in &e.defs {
+            let n = nombres.entry(*d).or_insert(*x);
+            if (!vivos.contains(x), *x) < (!vivos.contains(n), *n) {
+                *n = *x;
+            }
+        }
+        // Los cálculos que usan otro de los nombres pasan a usar ese, y así pueden quedar dos iguales.
+        let mut cambian = Vec::new();
+        for (x, d) in &e.defs {
+            let el_suyo = |o: Operando| match o {
+                Operando::T(Termino::Local(y)) if !vivos.contains(&y) => e.defs.get(&y).map_or(o, |d| Operando::T(Termino::Local(nombres[d]))),
+                o => o,
+            };
+            let nuevo = (d.0, el_suyo(d.1), el_suyo(d.2));
+            if nuevo != *d {
+                cambian.push((*x, nuevo));
+            }
+        }
+        if cambian.is_empty() {
+            break;
+        }
+        e.defs.extend(cambian);
+    }
     // Se repite porque un cálculo puede usar otro (`izq + t` con `t = 2 * ancho`).
     let mut vivos = vivos.clone();
     loop {
@@ -744,7 +771,7 @@ fn poda(e: &mut Estado, vivos: &HashSet<LocalId>, listas: &[bool], m: &mut Marca
             Operando::K(_) => true,
         };
         let nuevos: Vec<LocalId> =
-            e.defs.iter().filter(|(x, (_, a, b))| !vivos.contains(*x) && v_op(a) && v_op(b)).map(|(x, _)| *x).collect();
+            nombres.iter().filter(|((_, a, b), x)| !vivos.contains(*x) && v_op(a) && v_op(b)).map(|(_, x)| *x).collect();
         if nuevos.is_empty() {
             break;
         }
