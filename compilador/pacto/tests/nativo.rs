@@ -386,12 +386,12 @@ fn la_pila_llena_para() {
 #[test]
 fn trampas_de_enteros() {
     let casos = [
-        ("let x: I8 = -128;\n    let y = x - 1;", "desbordamiento: -129 se sale del rango de I8 (-128..127)"),
-        ("let x: U8 = 255;\n    let y = x + 1;", "desbordamiento: 256 se sale del rango de U8 (0..255)"),
-        ("let x: I64 = -9223372036854775808;\n    let y = x / -1;", "desbordamiento: 9223372036854775808 se sale del rango de I64 (-9223372036854775808..9223372036854775807)"),
-        ("let x: I64 = 7;\n    let z: I64 = 0;\n    let y = x / z;", "división por cero"),
-        ("let x: U16 = 7;\n    let z: U16 = 0;\n    let y = x % z;", "división por cero"),
-        ("let x: I32 = -2147483648;\n    let y = -x;", "desbordamiento: 2147483648 se sale del rango de I32 (-2147483648..2147483647)"),
+        ("let x: I8 = -128;\n    let _y = x - 1;", "desbordamiento: -129 se sale del rango de I8 (-128..127)"),
+        ("let x: U8 = 255;\n    let _y = x + 1;", "desbordamiento: 256 se sale del rango de U8 (0..255)"),
+        ("let x: I64 = -9223372036854775808;\n    let _y = x / -1;", "desbordamiento: 9223372036854775808 se sale del rango de I64 (-9223372036854775808..9223372036854775807)"),
+        ("let x: I64 = 7;\n    let z: I64 = 0;\n    let _y = x / z;", "división por cero"),
+        ("let x: U16 = 7;\n    let z: U16 = 0;\n    let _y = x % z;", "división por cero"),
+        ("let x: I32 = -2147483648;\n    let _y = -x;", "desbordamiento: 2147483648 se sale del rango de I32 (-2147483648..2147483647)"),
     ];
     let dir = scratch();
     let mut mal = Vec::new();

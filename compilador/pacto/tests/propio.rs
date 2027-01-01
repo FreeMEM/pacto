@@ -783,7 +783,7 @@ fn la_orden_hace_lo_mismo() {
         v.sort();
         v
     };
-    a_la_vez(&[en("fallos"), en("ejemplos"), en("compilador/oro/modulos-mal"), en("compilador/oro/genericos-mal"), en("compilador/oro/bits-mal")].concat(), |r| {
+    a_la_vez(&[en("fallos"), en("compilador/oro/avisos"), en("ejemplos"), en("compilador/oro/modulos-mal"), en("compilador/oro/genericos-mal"), en("compilador/oro/bits-mal")].concat(), |r| {
         for a in [&["check", r][..], &["check", r, "--json"]] {
             assert_eq!(suya(a), de_rust(a), "{a:?}");
         }

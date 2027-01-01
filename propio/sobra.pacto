@@ -1,0 +1,208 @@
+module propio.sobra level 1
+
+// Lo que sobra en una función que ya está bien: variables que nadie usa (W0202) y permisos para cambiar que no hacen falta
+// (W0203). Mira solo el árbol llano, con los nombres de cada bloque. De un nombre que empieza por `_` no se dice nada. Es
+// lo de compilador/comprobar/src/sobra.rs.
+
+use propio.analizador
+use propio.analizador.{Forma}
+use propio.base.{Comprobador, aviso, cuantos, ficha, forma, hijo, nombre_de, nombre_del_dato, nombre_en, texto}
+use propio.lexico.{arregla}
+use propio.propiedad
+
+/// De dónde sale un nombre.
+enum De {
+    /// Un parámetro: si no se usa, no se dice, que la firma puede venir dada.
+    Param,
+    Let,
+    /// Con lo que se queda un campo, al abrir un registro.
+    Campo,
+    /// Un nombre de un patrón, o la variable de un `for`: si no se usa, va `_`.
+    Hueco,
+    /// La `i` de un `for i, x in lista`.
+    Cual,
+    /// `let v = mut lugar`: es un sitio de otra cosa, y darle un valor ya es usarla.
+    Sitio,
+    /// Lo mismo, en un `for mut`.
+    Cada,
+}
+
+type Nombre {
+    nombre: U32,
+    de: De,
+    con_mut: Bool,
+    usada: Bool,
+    cambia: Bool,
+    ficha: U32,
+    /// En Campo, el suyo.
+    campo: U32,
+}
+
+type Mira {
+    todas: List[Nombre],
+    /// Los que se ven, por su sitio en `todas`.
+    vivas: List[U32],
+}
+
+fn declara(m: mut Mira, nombre: U32, de: De, con_mut: Bool, f: U32, campo: U32) effects { alloc } {
+    m.vivas.push(m.todas.len());
+    let nuevo = Nombre {
+        nombre: nombre,
+        de: de,
+        con_mut: con_mut,
+        usada: false,
+        cambia: false,
+        ficha: f,
+        campo: campo,
+    };
+    m.todas.push(nuevo);
+}
+
+/// La última variable que se ve con ese nombre se usa, o cambia.
+fn apunta(m: mut Mira, nombre: U32, usada: Bool, cambia: Bool) {
+    let mut k = m.vivas.len();
+    while k > 0 {
+        k -= 1;
+        let x = mut m.todas[m.vivas[k]];
+        if x.nombre == nombre {
+            if usada { x.usada = true; }
+            if cambia { x.cambia = true; }
+            return;
+        }
+    }
+}
+
+/// Lo que cambia es la variable de la que cuelga.
+fn cambia(c: mut Comprobador, m: mut Mira, lugar: U32) effects { alloc } {
+    let r = propiedad.raiz(ref c, lugar);
+    if r != 0 { apunta(mut m, nombre_de(mut c, r), false, true); }
+}
+
+fn cierra(m: mut Mira, antes: U64) { while m.vivas.len() > antes { let _fuera = m.vivas.pop(); } }
+
+fn hijos(c: mut Comprobador, m: mut Mira, n: U32) effects { alloc } {
+    for k in 0..cuantos(ref c, n) { mira(mut c, mut m, hijo(ref c, n, k)); }
+}
+
+fn abre(c: mut Comprobador, m: mut Mira, n: U32) effects { alloc } {
+    mira(mut c, mut m, hijo(ref c, n, 2));
+    let campos = hijo(ref c, n, 1);
+    for k in 0..cuantos(ref c, campos) {
+        let x = hijo(ref c, campos, k);
+        let otro = hijo(ref c, x, 0);
+        let con_mut = c.l.arbol.nodos[x].dato == 1;
+        let suyo = nombre_de(mut c, if otro == 0 { x } else { otro });
+        let campo = nombre_de(mut c, x);
+        if texto(ref c, suyo) != "_" { declara(mut m, suyo, De.Campo, con_mut, ficha(ref c, x), campo); }
+    }
+}
+
+fn para(c: mut Comprobador, m: mut Mira, n: U32) effects { alloc } {
+    let f = ficha(ref c, n);
+    let con_mut = analizador.con_mut(ref c.l, n);
+    let inicio = hijo(ref c, n, 0);
+    let con = hijo(ref c, n, 3);
+    mira(mut c, mut m, inicio);
+    if con_mut { cambia(mut c, mut m, inicio); }
+    mira(mut c, mut m, hijo(ref c, n, 1));
+    if con != 0 {
+        for k in 0..cuantos(ref c, con) { apunta(mut m, nombre_de(mut c, hijo(ref c, con, k)), true, true); }
+    }
+    let antes = m.vivas.len();
+    let cual = analizador.cual_de(ref c.l, n);
+    if cual != 0 { declara(mut m, nombre_en(mut c, cual), De.Cual, false, f, 0); }
+    let var = nombre_del_dato(mut c, n);
+    declara(mut m, var, if con_mut { De.Cada } else { De.Hueco }, con_mut, f, 0);
+    mira(mut c, mut m, hijo(ref c, n, 2));
+    cierra(mut m, antes);
+}
+
+fn mira(c: mut Comprobador, m: mut Mira, n: U32) effects { alloc } {
+    let f = ficha(ref c, n);
+    let dato = c.l.arbol.nodos[n].dato;
+    match forma(ref c, n) {
+        Forma.Variable => apunta(mut m, nombre_de(mut c, n), true, false),
+        Forma.Bloque | Forma.Brazo => {
+            let antes = m.vivas.len();
+            hijos(mut c, mut m, n);
+            cierra(mut m, antes);
+        },
+        Forma.Let => {
+            let valor = hijo(ref c, n, 2);
+            mira(mut c, mut m, valor);
+            let nombre = nombre_de(mut c, hijo(ref c, n, 0));
+            // `llano` escribe así el `mut x` de un `let Some(mut x) = …`.
+            let de_patron = forma(ref c, valor) == Forma.Variable and ficha(ref c, valor) == f;
+            declara(mut m, nombre, if de_patron { De.Hueco } else { De.Let }, dato == 1, f, 0);
+        },
+        Forma.Alias => {
+            let lugar = hijo(ref c, n, 2);
+            mira(mut c, mut m, lugar);
+            cambia(mut c, mut m, lugar);
+            declara(mut m, nombre_de(mut c, hijo(ref c, n, 0)), De.Sitio, true, f, 0);
+        },
+        Forma.Abre => abre(mut c, mut m, n),
+        Forma.Asigna => {
+            let destino = hijo(ref c, n, 0);
+            mira(mut c, mut m, hijo(ref c, n, 1));
+            cambia(mut c, mut m, destino);
+            // Dar un valor nuevo a la variable entera no es usarla.
+            if forma(ref c, destino) != Forma.Variable { mira(mut c, mut m, destino); }
+        },
+        Forma.PatronNombre => declara(mut m, nombre_de(mut c, n), De.Hueco, false, f, 0),
+        Forma.Argumento => {
+            hijos(mut c, mut m, n);
+            if dato == analizador.modo_mut() { cambia(mut c, mut m, hijo(ref c, n, 0)); }
+        },
+        Forma.Metodo => {
+            hijos(mut c, mut m, n);
+            let suyo = c.l.fichas[dato].texto.copy();
+            if ["push", "pop", "take"].contains(suyo) { cambia(mut c, mut m, hijo(ref c, n, 0)); }
+        },
+        Forma.Para => para(mut c, mut m, n),
+        _ => hijos(mut c, mut m, n),
+    }
+}
+
+/// Avisa de lo que sobra en la función `n`, en el orden en que se escribe.
+pub fn avisa(c: mut Comprobador, n: U32) effects { alloc } {
+    let mut m = Mira { todas: [], vivas: [] };
+    let params = hijo(ref c, n, 2);
+    for k in 0..cuantos(ref c, params) {
+        let p = hijo(ref c, params, k);
+        let con_mut = c.l.arbol.nodos[p].dato == analizador.modo_mut();
+        declara(mut m, nombre_de(mut c, p), De.Param, con_mut, ficha(ref c, p), 0);
+    }
+    mira(mut c, mut m, hijo(ref c, n, 5));
+    mira(mut c, mut m, hijo(ref c, n, 6));
+    let quien = texto(ref c, c.d.funcion - 1);
+    for x in m.todas {
+        let como = texto(ref c, x.nombre);
+        if como.starts_with("_") { continue; }
+        let es_un_sitio = x.de == De.Sitio or x.de == De.Cada;
+        let usada = x.usada or x.de == De.Param or es_un_sitio and x.cambia;
+        if not usada {
+            let mensaje = if x.cambia { f"a '{como}' se le da un valor y nadie lo lee" } else { f"'{como}' no se usa" };
+            let ayuda = match x.de {
+                De.Hueco => f"pon '_' en lugar de '{como}'",
+                De.Cada => f"pon '_' en lugar de 'mut {como}'",
+                De.Campo => f"si no hace falta, escribe '{texto(ref c, x.campo)}: _'",
+                De.Cual => f"quita '{como}, ' del for",
+                _ => f"bórrala, o llámala '_{como}' si es a propósito",
+            };
+            aviso(mut c, "W0202", mensaje, x.ficha, arregla("quitar_variable", ayuda));
+        } else if x.con_mut and not x.cambia {
+            let mensaje = if x.de == De.Param {
+                f"'{quien}' pide '{como}' con mut y no lo cambia"
+            } else {
+                f"'{como}' no cambia nunca: le sobra el mut"
+            };
+            let ayuda = match x.de {
+                De.Param => "pídelo con 'ref', o sin nada si se copia solo",
+                De.Sitio => "pon 'ref' en lugar de 'mut'",
+                _ => "quita el mut",
+            };
+            aviso(mut c, "W0203", mensaje, x.ficha, arregla("quitar_mut", ayuda));
+        }
+    }
+}
