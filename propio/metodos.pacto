@@ -176,6 +176,26 @@ pub fn hace(
             let x = valores.saca(mut m, ref v);
             Ok(quiza(mut m, x))
         },
+        Met.MeteEn | Met.Quita => {
+            let i = valores.entero(ref a[0]);
+            let hay = largo(ref m, ref v);
+            let mete = cual == Met.MeteEn;
+            if i.menos or i.m > hay or (i.m == hay and not mete) {
+                let mensaje = if mete {
+                    f"no se puede meter en el índice {enteros.escribe(ref i)} de una lista de {hay} elementos"
+                } else {
+                    f"índice {enteros.escribe(ref i)} fuera de la lista de {hay} elementos"
+                };
+                return Err(Mal { codigo: "R0004", tipo: "indice_fuera", mensaje });
+            }
+            if not mete { return Ok(valores.quita(mut m, ref v, i.m)); }
+            valores.mete_en(mut m, ref v, i.m, a[1].copy());
+            Ok(valores.unidad())
+        },
+        Met.Acorta => {
+            valores.deja(mut m, ref v, a[0].m);
+            Ok(valores.unidad())
+        },
         Met.Coge => {
             let k = ref a[0];
             if k.uno == 1 or k.m >= valores.cuantos(ref m, ref v) { return Ok(valores.nada(ref m)); }

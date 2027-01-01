@@ -1,0 +1,66 @@
+--- stdout
+--- stderr
+error[E0201] 'insert' usa el efecto 'alloc', que 'mete' no declara
+  --> compilador/oro/listas-mal/e0505_mete.pacto:4:6 (en mete)
+   |     t.insert(0, "x");
+   |      ^
+  arreglo: añade 'alloc' a effects {...} de 'mete'
+  arreglo: quita la llamada
+error[E0201] 'insert' usa el efecto 'alloc', que 'mete' no declara
+  --> compilador/oro/listas-mal/e0505_mete.pacto:5:6 (en mete)
+   |     t.insert(1, t.remove(0));
+   |      ^
+  arreglo: añade 'alloc' a effects {...} de 'mete'
+  arreglo: quita la llamada
+error[E0505] 't' se usa en otra parte de esta misma expresión, que aún no ha acabado: no puede cambiar ni entregarse en medio
+  --> compilador/oro/listas-mal/e0505_mete.pacto:5:18 (en mete)
+   |     t.insert(1, t.remove(0));
+   |                  ^
+  arreglo: guarda antes en una variable lo que cambia o entrega 't'
+error[E0201] 'insert' usa el efecto 'alloc', que 'mete' no declara
+  --> compilador/oro/listas-mal/e0505_mete.pacto:6:6 (en mete)
+   |     t.insert(0, t[1]);
+   |      ^
+  arreglo: añade 'alloc' a effects {...} de 'mete'
+  arreglo: quita la llamada
+error[E0506] leer 't[1]' aquí lo copiaría sin decirlo: de una lista no se saca nada
+  --> compilador/oro/listas-mal/e0505_mete.pacto:6:18 (en mete)
+   |     t.insert(0, t[1]);
+   |                  ^
+  arreglo: guárdalo prestado con 'let x = ref t[1];' si solo hay que leerlo
+  arreglo: escribe 't[1].copy()' si hace falta una copia propia
+error[E0505] 't' se está recorriendo con for: no se puede cambiar dentro del bucle
+  --> compilador/oro/listas-mal/e0505_mete.pacto:7:33 (en mete)
+   |     for x in t { if x == "a" { t.remove(0); } }
+   |                                 ^
+  arreglo: guarda los cambios en otra variable y aplícalos al salir del bucle
+error[E0505] 'uno' es una vista de 't' y sigue viva: 't' no puede cambiar ni entregarse mientras tanto
+  --> compilador/oro/listas-mal/e0505_mete.pacto:9:6 (en mete)
+   |     t.truncate(1);
+   |      ^
+  arreglo: guarda 'uno' con .copy() si tiene que sobrevivir a 't'
+error[E0201] una lista con elementos usa el efecto 'alloc', que 'mete' no declara
+  --> compilador/oro/listas-mal/e0505_mete.pacto:10:28 (en mete)
+   |     let otro: List[Text] = [uno.copy()];
+   |                            ^
+  arreglo: añade 'alloc' a effects {...} de 'mete'
+  arreglo: quita la llamada
+error[E0201] 'copy' usa el efecto 'alloc', que 'mete' no declara
+  --> compilador/oro/listas-mal/e0505_mete.pacto:10:32 (en mete)
+   |     let otro: List[Text] = [uno.copy()];
+   |                                ^
+  arreglo: añade 'alloc' a effects {...} de 'mete'
+  arreglo: quita la llamada
+error[E0401] 'remove' modifica 'otro', que no es mutable
+  --> compilador/oro/listas-mal/e0505_mete.pacto:11:9 (en mete)
+   |     otro.remove(0);
+   |         ^
+  arreglo: declara 'let mut otro' o recíbelo con 'mut'
+error[E0201] 'insert' usa el efecto 'alloc', que 'quita' no declara
+  --> compilador/oro/listas-mal/e0505_mete.pacto:16:6 (en quita)
+   |     l.insert(0, 300);
+   |      ^
+  arreglo: añade 'alloc' a effects {...} de 'quita'
+  arreglo: quita la llamada
+--- código
+1

@@ -213,12 +213,9 @@ fn mete(q: mut Maquina, v: Valor) effects { alloc } { q.pila.push(v); }
 pub fn saca_varios(q: mut Maquina, cuantos: U64) -> List[Valor] effects { alloc } {
     let hay = q.pila.len();
     let da = q.pila[hay - cuantos..hay];
-    recorta(mut q.pila, hay - cuantos);
+    q.pila.truncate(hay - cuantos);
     da
 }
-
-/// Quita los últimos, y deja `hasta`.
-pub fn recorta(l: mut List[Valor], hasta: U64) { while l.len() > hasta { let _fuera = l.pop(); } }
 
 fn arriba(q: ref Maquina) -> Valor { q.pila[-1].copy() }
 
@@ -517,13 +514,13 @@ fn entra(q: mut Maquina, cual: U32, hay: U64, ficha: U32, faltan: U32) effects {
     });
     q.huecos += q.pila[desde..desde + hay];
     for _k in hay..q.p.codigo.funciones[cual].huecos { q.huecos.push(valores.unidad()); }
-    recorta(mut q.pila, desde);
+    q.pila.truncate(desde);
     q.pc = q.p.codigo.funciones[cual].desde;
 }
 
 fn vuelve(q: mut Maquina) effects { alloc } {
     let Some(m) = q.marcos.pop() else { return; };
-    recorta(mut q.huecos, m.huecos);
+    q.huecos.truncate(m.huecos);
     q.pc = m.vuelve;
     if evento(mut q, "retorno") {
         json.texto(mut q.j, "fn", ref nombre(ref q, m.nombre));
@@ -582,7 +579,7 @@ fn metodo(q: mut Maquina, i: ref Instr) effects { alloc } {
     let cual = q.metodos[i.a].que.copy();
     match metodos.hace(mut q.p.m, ref q.p.t.c.t.nombres, cual, ref v, ref a) {
         Ok(x) => {
-            if cual in [Met.Mete, Met.Saca] { cambio(mut q, i.c, ref v); }
+            if cual in [Met.Mete, Met.Saca, Met.MeteEn, Met.Quita, Met.Acorta] { cambio(mut q, i.c, ref v); }
             mete(mut q, x.copy());
         },
         Err(e) => para(mut q, e.copy(), i.ficha),
@@ -838,7 +835,7 @@ fn hace(q: mut Maquina, i: ref Instr) effects { alloc } {
         Haz.Siguiente => siguiente(mut q, ref i),
         Haz.Corta => {
             let hay = q.bucles[-1].pila;
-            recorta(mut q.pila, hay);
+            q.pila.truncate(hay);
         },
         Haz.FinBucle => { let _acabado = q.bucles.pop(); },
         Haz.Direccion => {
@@ -866,8 +863,8 @@ fn hace(q: mut Maquina, i: ref Instr) effects { alloc } {
         Haz.Recoge => {
             let v = saca(mut q);
             let m = q.marcos[-1].copy();
-            recorta(mut q.pila, m.pila);
-            while q.bucles.len() > m.bucles { let _abierto = q.bucles.pop(); }
+            q.pila.truncate(m.pila);
+            q.bucles.truncate(m.bucles);
             mete(mut q, v);
         },
         Haz.SinLlave => {
@@ -1017,8 +1014,8 @@ pub fn llama(q: mut Maquina, cual: U32, hay: U64, tope: U64) -> Salio effects { 
     q.parado = false;
     q.marcos = [];
     q.bucles = [];
-    recorta(mut q.huecos, 0);
-    recorta(mut q.pila, abajo);
+    q.huecos.truncate(0);
+    q.pila.truncate(abajo);
     match fallo {
         Some(f) => Salio.Falla(f.copy(), hondo),
         None => if hondo > 0 { Salio.Largo } else { Salio.Bien },

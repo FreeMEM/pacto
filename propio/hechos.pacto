@@ -44,13 +44,7 @@ pub fn mete(hs: mut List[U64], h: U64) effects { alloc } {
         hs[k] = hs[k] | h;
         return;
     }
-    hs.push(h);
-    let mut j = hs.len() - 1;
-    while j > k {
-        hs[j] = hs[j - 1];
-        j -= 1;
-    }
-    hs[k] = h;
+    hs.insert(k, h);
 }
 
 /// Si se sabe `a <= b` y no `a < b`.
@@ -90,7 +84,7 @@ pub fn olvida(hs: mut List[U64], t: U32) {
         hs[quedan] = h;
         quedan += 1;
     }
-    while hs.len() > quedan { let _fuera = hs.pop(); }
+    hs.truncate(quedan);
 }
 
 /// A dónde se llega desde `t` siguiendo los hechos. Hasta el siguiente recorrido, `llega` dice cómo.
@@ -153,7 +147,7 @@ pub fn crece(hs: mut List[U64], t: U32, uno: Bool) {
         hs[quedan] = if uno and a(h) == t { h | 1 } else { h };
         quedan += 1;
     }
-    while hs.len() > quedan { let _fuera = hs.pop(); }
+    hs.truncate(quedan);
 }
 
 /// La lista de largo `t` tiene uno menos, si lo había: lo que era menor que su largo, como mucho es igual.
@@ -165,7 +159,7 @@ pub fn mengua(hs: mut List[U64], t: U32) {
         hs[quedan] = if a(h) == t { h & ~1 } else { h };
         quedan += 1;
     }
-    while hs.len() > quedan { let _fuera = hs.pop(); }
+    hs.truncate(quedan);
 }
 
 /// Si el último recorrido llegó a `t`: 0 si no, 1 si se sabe `<=` y 2 si se sabe `<`.

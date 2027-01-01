@@ -651,10 +651,13 @@ fn viene_de(x: LocalId, v: &Valor, cuenta: bool, dado: &HashMap<LocalId, &Valor>
     })
 }
 
+/// Los métodos que cambian el largo de una lista de forma que se puede seguir.
+const ALARGAN: [&str; 5] = ["m.push", "m.pop", "m.insert", "m.remove", "m.empuja"];
+
 /// La lista a la que `v` le cambia el largo poco a poco. Lo que cambia una llamada, u otra operación, se olvida en el acto.
 fn alarga(v: &Valor) -> Option<LocalId> {
     match v {
-        Valor::Intr(n, args, _) if matches!(n.as_str(), "m.push" | "m.pop" | "m.empuja") => match args.first() {
+        Valor::Intr(n, args, _) if ALARGAN.contains(&n.as_str()) => match args.first() {
             Some(Op::Lugar(l)) if l.proy.is_empty() => Some(l.local),
             _ => None,
         },
@@ -1165,11 +1168,11 @@ impl Analisis<'_> {
                             cond = Some((lado((0, 0)), lado((1, MAYOR_LARGO))));
                         }
                     }
-                    Valor::Intr(n, args, _) if matches!(n.as_str(), "m.push" | "m.pop" | "m.empuja") => {
+                    Valor::Intr(n, args, _) if ALARGAN.contains(&n.as_str()) => {
                         if let Some((l, iv)) = self.lista(e, args.first()) {
                             let (como, suyo) = match n.as_str() {
-                                "m.push" => (Cambio::Suma, (iv.0 + 1, iv.1 + 1)),
-                                "m.pop" => (Cambio::Mengua, ((iv.0 - 1).max(0), (iv.1 - 1).max(0))),
+                                "m.push" | "m.insert" => (Cambio::Suma, (iv.0 + 1, iv.1 + 1)),
+                                "m.pop" | "m.remove" => (Cambio::Mengua, ((iv.0 - 1).max(0), (iv.1 - 1).max(0))),
                                 _ => (Cambio::Crece, self.lista(e, args.get(1)).map_or((iv.0, MAYOR_LARGO), |l| (iv.0 + l.1.0, iv.1 + l.1.1))),
                             };
                             self.cambia_largo(e, l, como, suyo);

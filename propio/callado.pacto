@@ -9,6 +9,7 @@ use propio.con_tipos
 use propio.genericos
 use propio.llano
 use propio.propiedad
+use propio.tipos
 
 /// El texto de la ficha de un nodo.
 fn escrito(c: ref Comprobador, n: U32) -> Text effects { alloc } { c.l.fichas[ficha(ref c, n)].texto.copy() }
@@ -193,7 +194,7 @@ fn cuelga(c: ref Comprobador, n: U32, nombre: ref Text) -> Bool effects { alloc 
     r != 0 and escrito(ref c, r) == nombre
 }
 
-/// Si algo de este código cambia la variable que se llama así: asignar, `push`, `pop`, `take` o prestarla con `mut`.
+/// Si algo de este código cambia la variable que se llama así: asignar, un método como `push` o prestarla con `mut`.
 pub fn cambia(c: ref Comprobador, n: U32, nombre: ref Text) -> Bool effects { alloc } {
     let suya = match forma(ref c, n) {
         Forma.Asigna => cuelga(ref c, hijo(ref c, n, 0), ref nombre),
@@ -204,7 +205,7 @@ pub fn cambia(c: ref Comprobador, n: U32, nombre: ref Text) -> Bool effects { al
             and cuelga(ref c, hijo(ref c, n, 0), ref nombre),
         Forma.Metodo => {
             let m = ref c.l.fichas[c.l.arbol.nodos[n].dato].texto;
-            ["push", "pop", "take"].contains(m) and cuelga(ref c, hijo(ref c, n, 0), ref nombre)
+            tipos.cambia(ref m) and cuelga(ref c, hijo(ref c, n, 0), ref nombre)
         },
         _ => false,
     };

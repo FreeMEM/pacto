@@ -529,13 +529,9 @@ fn explica(f: ref Funcion) -> List[Text] effects { alloc } {
         let mut usa: List[Text] = [];
         for l in f.llamadas {
             if usa.contains(l.a) { continue; }
-            usa.push(l.a.copy());
-            let mut k = usa.len() - 1;
-            while k > 0 and va_antes(ref l.a, ref usa[k - 1]) {
-                usa[k] = usa[k - 1].copy();
-                k -= 1;
-            }
-            usa[k] = l.a.copy();
+            let mut k = usa.len();
+            while k > 0 and va_antes(ref l.a, ref usa[k - 1]) { k -= 1; }
+            usa.insert(k, l.a.copy());
         }
         da.push(f"Usa {juntos(ref usa)}.");
     }

@@ -6,7 +6,7 @@
 //! carga enseguida (el intérprete evalúa de izquierda a derecha y una llamada con `mut` podría cambiarla después).
 
 use crate::*;
-use pacto_comprobar::tipado::{Clase, TBloque, TExpr, TFuncion, TPatron, TStmt, TK, Uso};
+use pacto_comprobar::tipado::{CAMBIAN, Clase, TBloque, TExpr, TFuncion, TPatron, TStmt, TK, Uso};
 use pacto_comprobar::tipos::envuelve;
 use pacto_sintaxis::ast::{LLENA, Lit, Modo, TROZO};
 use std::collections::HashMap;
@@ -95,7 +95,7 @@ fn cambia_algo(e: &TExpr) -> bool {
         TK::Local(_, uso) => *uso == Uso::Mueve,
         TK::Mover(_) | TK::Mientras(..) | TK::ParaRango(..) | TK::ParRango { .. } | TK::Par(..) | TK::ParaLista { .. } => true,
         TK::Llamada(_, args) => args.iter().any(|a| a.modo == Modo::Mut),
-        TK::Metodo { nombre, .. } => ["push", "pop", "take"].contains(&nombre.as_str()),
+        TK::Metodo { nombre, .. } => CAMBIAN.contains(&nombre.as_str()),
         TK::Bloque(b) => !b.stmts.is_empty(),
         TK::Si(_, t, o) => !t.stmts.is_empty() || o.as_ref().is_some_and(|o| !o.stmts.is_empty()),
         _ => false,
@@ -935,10 +935,49 @@ impl<'p> B<'p> {
                 self.tras_cambio(recv, &l, true, pos);
                 Op::Const(Const::Unit)
             }
+            "insert" => {
+                let l = self.lugar(recv);
+                let i = self.indice(&args[0]);
+                let x = self.tomar(&args[1]);
+                let cero = Op::Const(Const::Int(0, U64));
+                self.check(Check::Trozo { lista: l.clone(), a: cero, b: i.clone(), mete: true, pos });
+                let t = self.temp(TN::Unit);
+                self.emit(Instr::Asigna(Lugar::de(t), Valor::Intr("m.insert".into(), vec![Op::Lugar(l.clone()), i, x], pos)));
+                self.tras_cambio(recv, &l, true, pos);
+                Op::Const(Const::Unit)
+            }
+            "remove" => {
+                let l = self.lugar(recv);
+                let i = self.indice(&args[0]);
+                self.check(Check::Indice { lista: l.clone(), i: i.clone(), del_final: false, pos });
+                let da = self.guardar(Valor::Intr("m.remove".into(), vec![Op::Lugar(l.clone()), i], pos), ty.clone());
+                self.tras_cambio(recv, &l, true, pos);
+                da
+            }
+            // Saca del final los que sobran, uno a uno: cada uno se suelta.
+            "truncate" => {
+                let l = self.lugar(recv);
+                let n = self.indice(&args[0]);
+                let (cab, dentro, fuera) = (self.nuevo_bloque(), self.nuevo_bloque(), self.nuevo_bloque());
+                self.f.bloques[self.cur].fin = Fin::Salta(cab);
+                self.cur = cab;
+                let hay = self.largo(&l, pos);
+                let sobra = self.guardar(Valor::Cmp("<", n, hay, TN::Int(U64)), TN::Bool);
+                self.f.bloques[self.cur].fin = Fin::Si(sobra, dentro, fuera);
+                self.cur = dentro;
+                self.abrir_temps();
+                let TN::List(el) = self.prog.base(&recv.ty) else { unreachable!() };
+                self.guardar(Valor::Intr("m.pop".into(), vec![Op::Lugar(l.clone())], pos), TN::Opt(el));
+                self.cerrar_temps();
+                self.f.bloques[self.cur].fin = Fin::Salta(cab);
+                self.cur = fuera;
+                self.tras_cambio(recv, &l, true, pos);
+                Op::Const(Const::Unit)
+            }
             TROZO => {
                 let l = self.lugar(recv);
                 let (a, b) = (self.indice(&args[0]), self.indice(&args[1]));
-                self.check(Check::Trozo { lista: l.clone(), a: a.clone(), b: b.clone(), pos });
+                self.check(Check::Trozo { lista: l.clone(), a: a.clone(), b: b.clone(), mete: false, pos });
                 self.guardar(Valor::Intr("m.trozo".into(), vec![Op::Lugar(l), a, b], pos), ty.clone())
             }
             LLENA => {

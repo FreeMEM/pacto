@@ -332,11 +332,16 @@ fn mira_trozo(g: mut Gen, x: mut Escribe, p: ref Paso) effects { alloc } {
     let bien = da(mut x.c, f"and i1 {en_orden}, {dentro}");
     let sigue_en = si_no(mut x, ref bien);
     let t = a_cero(mut x.c, ref "%vec");
-    empuja(mut g, mut x.c, ref t, ref "trozo ");
-    empuja_entero(mut x, ref t, ref desde, not moldes.con_signo(mut g, tipo_de(ref g, arg(ref g, ref p, 1))));
-    empuja(mut g, mut x.c, ref t, ref "..");
+    let mete = p.dato == 1;
+    if mete {
+        empuja(mut g, mut x.c, ref t, ref "no se puede meter en el índice ");
+    } else {
+        empuja(mut g, mut x.c, ref t, ref "trozo ");
+        empuja_entero(mut x, ref t, ref desde, not moldes.con_signo(mut g, tipo_de(ref g, arg(ref g, ref p, 1))));
+        empuja(mut g, mut x.c, ref t, ref "..");
+    }
     empuja_entero(mut x, ref t, ref hasta, not moldes.con_signo(mut g, tipo_de(ref g, arg(ref g, ref p, 2))));
-    empuja(mut g, mut x.c, ref t, ref " fuera de la lista de ");
+    empuja(mut g, mut x.c, ref t, ref (if mete { " de una lista de " } else { " fuera de la lista de " }));
     empuja_entero(mut x, ref t, ref hay, true);
     empuja(mut g, mut x.c, ref t, ref " elementos");
     para_con(mut g, mut x, ref "R0004", ref t, p.ficha, 0);
@@ -1141,7 +1146,9 @@ fn metodo(g: mut Gen, x: mut Escribe, p: ref Paso, k: U32) -> Text effects { all
             "0"
         },
         "une" => une(mut g, mut x, ref p),
-        "push" => mete(mut g, mut x, o, otro, moldes.arg(ref g, t, 0)),
+        "push" => mete(mut g, mut x, o, otro, 0, moldes.arg(ref g, t, 0)),
+        "insert" => mete(mut g, mut x, o, arg(ref g, ref p, 2), otro, moldes.arg(ref g, t, 0)),
+        "remove" => quita(mut g, mut x, o, otro, moldes.arg(ref g, t, 0)),
         "pop" => saca(mut g, mut x, o, moldes.arg(ref g, t, 0), k),
         "take" => {
             let suyo = ty(mut g, k);
@@ -1239,10 +1246,22 @@ fn largo(g: mut Gen, x: mut Escribe, o: U32, de: De) -> Text effects { alloc } {
     largo_de(ref g, mut x, o, ref d)
 }
 
-/// `l.push(v)`. `a`: de qué es la lista.
-fn mete(g: mut Gen, x: mut Escribe, l: U32, o: U32, a: U32) -> Text effects { alloc } {
+/// Corre a `a` los elementos de `i` a `hasta`, que empiezan en `de`. `bytes`: lo que ocupa cada uno.
+fn corre(c: mut Cuerpo, a: ref Text, de: ref Text, hasta: ref Text, i: ref Text, bytes: U64) effects { alloc } {
+    let n = da(mut c, f"sub i64 {hasta}, {i}");
+    let n = da(mut c, f"mul i64 {n}, {bytes}");
+    linea(mut c, f"call void @llvm.memmove.p0.p0.i64(ptr {a}, ptr {de}, i64 {n}, i1 false)");
+}
+
+/// `l.push(v)`, o `l.insert(i, v)` si `sitio` no es 0. `a`: de qué es la lista.
+fn mete(g: mut Gen, x: mut Escribe, l: U32, o: U32, sitio: U32, a: U32) -> Text effects { alloc } {
     let como = ty(mut g, a);
     let bytes = moldes.ocupa(mut g, a);
+    let mut i = "";
+    if sitio != 0 {
+        let suyo = vale(mut g, mut x, sitio);
+        i = a_i64(mut g, mut x.c, ref suyo, tipo_de(ref g, sitio));
+    }
     let v = vale(mut g, mut x, o);
     let d = apunta(mut g, mut x, l);
     let en = cuerpo.parte(mut x.c, ref d, 1);
@@ -1258,11 +1277,38 @@ fn mete(g: mut Gen, x: mut Escribe, l: U32, o: U32, a: U32) -> Text effects { al
     salta(mut x.c, ref cabe_ya);
     pon(mut x.c, ref cabe_ya);
     let datos = cuerpo.datos(mut x.c, ref d);
-    let e = da(mut x.c, f"getelementptr {como}, ptr {datos}, i64 {hay}");
+    let e = da(mut x.c, f"getelementptr {como}, ptr {datos}, i64 {if sitio == 0 { hay } else { i }}");
+    if sitio != 0 {
+        let otro = da(mut x.c, f"getelementptr {como}, ptr {e}, i64 1");
+        corre(mut x.c, ref otro, ref e, ref hay, ref i, bytes);
+    }
     guarda(mut g, mut x.c, a, ref v, ref e);
     let mas = da(mut x.c, f"add i64 {hay}, 1");
     linea(mut x.c, f"store i64 {mas}, ptr {en}");
     "0"
+}
+
+/// `l.remove(i)`.
+fn quita(g: mut Gen, x: mut Escribe, l: U32, sitio: U32, a: U32) -> Text effects { alloc } {
+    let como = ty(mut g, a);
+    let bytes = moldes.ocupa(mut g, a);
+    let suyo = vale(mut g, mut x, sitio);
+    let i = a_i64(mut g, mut x.c, ref suyo, tipo_de(ref g, sitio));
+    let d = apunta(mut g, mut x, l);
+    let en = cuerpo.parte(mut x.c, ref d, 1);
+    let hay = lee(mut x.c, ref "i64", ref en);
+    let menos = da(mut x.c, f"sub i64 {hay}, 1");
+    let datos = cuerpo.datos(mut x.c, ref d);
+    let e = da(mut x.c, f"getelementptr {como}, ptr {datos}, i64 {i}");
+    let mut v = lee_de(mut g, mut x.c, a, ref e);
+    if grande(mut g, a) {
+        v = reserva(mut x.c, ref como);
+        guarda(mut g, mut x.c, a, ref e, ref v);
+    }
+    let otro = da(mut x.c, f"getelementptr {como}, ptr {e}, i64 1");
+    corre(mut x.c, ref e, ref otro, ref menos, ref i, bytes);
+    linea(mut x.c, f"store i64 {menos}, ptr {en}");
+    v
 }
 
 /// `l.pop()`, que da un `Option` de tipo `k`.
@@ -1801,14 +1847,9 @@ fn llama_a_main(g: mut Gen, c: mut Cuerpo, k: U64, carpeta: ref Text) -> Text ef
 fn ordenadas(l: ref List[Text]) -> List[Text] effects { alloc } {
     let mut da: List[Text] = [];
     for t in l {
-        da.push(t.copy());
-        let mut j = da.len() - 1;
-        while j > 0 and da[j - 1] > t {
-            let otra = da[j - 1].copy();
-            da[j] = otra;
-            j -= 1;
-        }
-        da[j] = t.copy();
+        let mut j = da.len();
+        while j > 0 and da[j - 1] > t { j -= 1; }
+        da.insert(j, t.copy());
     }
     da
 }

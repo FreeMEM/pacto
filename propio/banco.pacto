@@ -251,7 +251,7 @@ fn con_condicion(b: mut Banco, k: U32, debajo: U32, hondo: U64) effects { alloc 
         pon(mut b, v);
         if maquina.llama(mut b.q, cual, 1, tope()) == Salio.Bien { return; }
         if solo_una { break; }
-        maquina.recorta(mut b.q.pila, abajo - 1);
+        b.q.pila.truncate(abajo - 1);
         b.dados = b.dados[0..antes];
     }
     b.vale = false;
@@ -442,18 +442,14 @@ fn pasa(b: mut Banco, f: ref Probada) -> Bool effects { alloc } {
 
 /// Deja el caso `n` como siguiente. Solo va hacia delante.
 pub fn salta(b: mut Banco, f: ref Probada, n: U64) effects { alloc } {
-    if b.recorre {
-        while b.pasan < n and pasa(mut b, ref f) { maquina.recorta(mut b.q.pila, 0); }
-    } else {
-        b.pasan = n;
-    }
+    if b.recorre { while b.pasan < n and pasa(mut b, ref f) { b.q.pila.truncate(0); } } else { b.pasan = n; }
 }
 
 /// Inventa una entrada, o la repite, y llama a la función con ella.
 pub fn caso(b: mut Banco, f: ref Probada) -> Caso effects { alloc } {
     if not pasa(mut b, ref f) { return Caso.Fin; }
     if not b.vale {
-        maquina.recorta(mut b.q.pila, 0);
+        b.q.pila.truncate(0);
         return Caso.NoVale;
     }
     match maquina.llama(mut b.q, f.cual, f.tipos.len(), tope()) {

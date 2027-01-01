@@ -634,7 +634,7 @@ pub struct Copia {
 }
 
 /// Los métodos que cambian aquello sobre lo que se llaman.
-pub const CAMBIAN: [&str; 3] = ["push", "pop", "take"];
+pub const CAMBIAN: [&str; 6] = ["push", "pop", "take", "insert", "remove", "truncate"];
 
 /// El nombre de un tipo en el que tiene que caber un valor, y dónde se dice si no cabe.
 pub struct Cambio {
@@ -905,7 +905,7 @@ fn muta(e: &Expr, n: &str) -> bool {
     let args = |a: &[Arg]| a.iter().any(|a| (a.modo == Modo::Mut && raiz(&a.expr) == Some(n)) || muta(&a.expr, n));
     match &e.k {
         ExprK::Method { recv, nombre, args: a } => {
-            (matches!(nombre.as_str(), "push" | "pop" | "take") && raiz(recv) == Some(n)) || muta(recv, n) || args(a)
+            (CAMBIAN.contains(&nombre.as_str()) && raiz(recv) == Some(n)) || muta(recv, n) || args(a)
         }
         ExprK::Call { callee, args: a } => muta(callee, n) || args(a),
         ExprK::Unary { op: "mut", expr } => raiz(expr) == Some(n) || muta(expr, n),
@@ -2021,6 +2021,9 @@ impl<'p> Tipador<'p> {
             "push" => (Some(el.clone()), TN::Unit),
             "pop" => (None, opt(el.clone())),
             "take" => (None, br.clone()),
+            "insert" => (Some(TN::Int(U64)), TN::Unit),
+            "remove" => (Some(TN::Int(U64)), el.clone()),
+            "truncate" => (Some(TN::Int(U64)), TN::Unit),
             "get" => (Some(TN::Int(U64)), opt(el.clone())),
             "contains" => (Some(if br == TN::Text { TN::Text } else { el.clone() }), TN::Bool),
             "split" => (Some(TN::Text), lista(TN::Text)),
@@ -2038,12 +2041,13 @@ impl<'p> Tipador<'p> {
             _ if let Some(t) = lee_entero(nombre).and_then(IntT::de_nombre) => (None, opt(TN::Int(t))),
             _ => (None, envuelve(nombre).and_then(IntT::de_nombre).map_or(TN::Desconocido, TN::Int)),
         };
-        let mutates = nombre == "push";
         let mut v = Vec::new();
-        for a in args {
-            let x = self.expr(&a.expr, esp_arg.as_ref(), mutates || nombre == "unwrap_or", false);
-            let x = match &esp_arg {
-                Some(_) if nombre == "get" => {
+        for (k, a) in args.iter().enumerate() {
+            // Lo que se mete con `insert` va detrás de su sitio.
+            let esp_arg = if k == 1 { Some(&el) } else { esp_arg.as_ref() };
+            let x = self.expr(&a.expr, esp_arg, k == 1 || matches!(nombre, "push" | "unwrap_or"), false);
+            let x = match esp_arg {
+                Some(_) if k == 0 && matches!(nombre, "get" | "insert" | "remove") => {
                     let bx = self.base(&x.ty);
                     self.coercer(x, &bx, a.pos)
                 }

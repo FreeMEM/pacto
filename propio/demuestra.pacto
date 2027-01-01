@@ -85,6 +85,8 @@ type Analisis {
     is_empty: U32,
     push: U32,
     pop: U32,
+    insert: U32,
+    remove: U32,
     empuja: U32,
     llena: U32,
     trozo: U32,
@@ -195,6 +197,8 @@ fn analisis(m: mut Mir) -> Analisis effects { alloc } {
         is_empty: nombres.numero(mut m.t.c.t.nombres, ref "is_empty"),
         push: nombres.numero(mut m.t.c.t.nombres, ref "push"),
         pop: nombres.numero(mut m.t.c.t.nombres, ref "pop"),
+        insert: nombres.numero(mut m.t.c.t.nombres, ref "insert"),
+        remove: nombres.numero(mut m.t.c.t.nombres, ref "remove"),
         empuja: nombres.numero(mut m.t.c.t.nombres, ref "empuja"),
         llena: nombres.numero(mut m.t.c.t.nombres, ref "llena"),
         trozo: nombres.numero(mut m.t.c.t.nombres, ref "trozo"),
@@ -262,31 +266,13 @@ fn busca(l: ref List[Suya], x: U32) -> Option[Cotas] {
 }
 
 fn quita(l: mut List[Suya], x: U32) {
-    let mut k = sitio(ref l, x);
-    if k == l.len() or l[k].x != x { return; }
-    while k + 1 < l.len() {
-        let otra = l[k + 1].copy();
-        l[k] = otra;
-        k += 1;
-    }
-    let _fuera = l.pop();
+    let k = sitio(ref l, x);
+    if k < l.len() and l[k].x == x { l.remove(k); }
 }
 
 fn pon(l: mut List[Suya], x: U32, son: Cotas) effects { alloc } {
     let k = sitio(ref l, x);
-    if k < l.len() and l[k].x == x {
-        l[k].son = son;
-        return;
-    }
-    let nueva = Suya { x, son };
-    l.push(nueva.copy());
-    let mut j = l.len() - 1;
-    while j > k {
-        let otra = l[j - 1].copy();
-        l[j] = otra;
-        j -= 1;
-    }
-    l[k] = nueva;
+    if k < l.len() and l[k].x == x { l[k].son = son; } else { l.insert(k, Suya { x, son }); }
 }
 
 /// Las de dos listas: de la que está en las dos, lo que dicen a la vez.
@@ -990,12 +976,12 @@ fn paso(m: ref Mir, a: ref Analisis, e: mut Estado, p: ref Paso, s: mut Marcas) 
             pon(mut no.cotas, l, Cotas { de: cotas.natural(1), a: mayor_largo() });
             condicion = Some(Condicion { x, si, no });
         }
-    } else if p.hace == Hace.Metodo and p.dato in [a.push, a.pop, a.empuja] {
+    } else if p.hace == Hace.Metodo and alarga_el(ref a, p.dato) {
         if let Some(l) = lista(ref m, ref a, uno) {
             let suyo = su_largo(ref m, ref a, ref e, uno);
-            if p.dato == a.push {
+            if p.dato in [a.push, a.insert] {
                 cambia_largo(ref m, ref a, mut e, l, Cambio.Suma, cotas.mas(ref suyo, ref cotas.justo(1)));
-            } else if p.dato == a.pop {
+            } else if p.dato in [a.pop, a.remove] {
                 let queda = cotas.menos(ref suyo, ref cotas.justo(1));
                 cambia_largo(ref m, ref a, mut e, l, Cambio.Mengua, cotas.al_menos(ref queda, 0));
             } else {
@@ -1510,10 +1496,13 @@ fn viene_de(
     false
 }
 
+/// Si es un método que cambia el largo de una lista de forma que se puede seguir.
+fn alarga_el(a: ref Analisis, metodo: U32) -> Bool { metodo in [a.push, a.pop, a.insert, a.remove, a.empuja] }
+
 /// La lista a la que un paso le cambia el largo poco a poco. Lo que cambia una llamada, u otra operación, se olvida en el
 /// acto.
 fn alarga(m: ref Mir, a: ref Analisis, p: ref Paso) -> Option[U32] {
-    if p.hace != Hace.Metodo or p.dato not in [a.push, a.pop, a.empuja] { return None; }
+    if p.hace != Hace.Metodo or not alarga_el(ref a, p.dato) { return None; }
     let Some(t) = cosa(ref m, ref a, m.args[p.primero].n) else { return None; };
     Some(t >> 1)
 }

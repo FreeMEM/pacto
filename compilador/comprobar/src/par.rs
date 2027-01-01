@@ -185,7 +185,7 @@ impl Reglas<'_> {
             }
             ExprK::Method { recv, nombre, args } => {
                 let es_len = nombre == "len" && args.is_empty() && matches!(&recv.k, ExprK::Var(n) if self.es_con(n));
-                if matches!(nombre.as_str(), "push" | "pop" | "take") {
+                if crate::tipado::CAMBIAN.contains(&nombre.as_str()) {
                     self.cambia(recv, e.pos);
                     self.lugar(recv);
                 } else if !es_len {

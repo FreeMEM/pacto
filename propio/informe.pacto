@@ -218,13 +218,9 @@ fn va_antes(a: ref Nota, b: ref Nota) -> Bool {
 fn por_sitio(notas: ref List[Nota]) -> List[U64] effects { alloc } {
     let mut da: List[U64] = [];
     for k in 0..notas.len() {
-        da.push(k);
         let mut j = k;
-        while j > 0 and va_antes(ref notas[k], ref notas[da[j - 1]]) {
-            da[j] = da[j - 1];
-            j -= 1;
-        }
-        da[j] = k;
+        while j > 0 and va_antes(ref notas[k], ref notas[da[j - 1]]) { j -= 1; }
+        da.insert(j, k);
     }
     da
 }

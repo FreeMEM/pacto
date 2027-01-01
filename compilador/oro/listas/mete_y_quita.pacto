@@ -1,0 +1,84 @@
+module mete_y_quita level 1
+
+// `insert` mete un elemento en su sitio, `remove` lo saca y `truncate` deja solo los primeros.
+
+type Ficha {
+    nombre: Text,
+    notas: List[U64],
+}
+
+type Grande {
+    puntos: Array[U64, 40],
+    nombre: Text,
+}
+
+type Corta = List[U64] where value.len() <= 4
+
+/// Mete `x` donde le toca en una lista ordenada.
+fn en_orden(l: mut List[Text], x: Text) effects { alloc } {
+    let mut k: U64 = 0;
+    while k < l.len() and l[k] <= x { k += 1; }
+    l.insert(k, x);
+}
+
+/// Pasa al principio el elemento `k`.
+fn delante[T](l: mut List[T], k: U64) effects { alloc } {
+    let x = l.remove(k);
+    l.insert(0, x);
+}
+
+fn main(con: Key[Console]) effects { console.print, alloc } {
+    let mut l = [1, 2, 3];
+    l.insert(0, 9);
+    l.insert(l.len(), 8);
+    l.insert(2, 7);
+    con.print(l);
+    let x = l.remove(1);
+    con.print(f"{x} {l} {l.remove(l.len() - 1)} {l.len()}");
+    l.truncate(2);
+    l.truncate(5);
+    con.print(l);
+    let mut bytes: List[U8] = [250];
+    for k in 0..30 { bytes.insert(k / 3, k); }
+    bytes.truncate(12);
+    con.print(bytes);
+
+    // Lo que se quita y nadie se queda se suelta, y lo que sobra al recortar, también.
+    let mut t: List[Text] = [];
+    for x in "la casa de la pradera es de madera".split(" ") { en_orden(mut t, x.copy()); }
+    con.print(t);
+    t.remove(0);
+    t.insert(1, f"{t.len()} palabras");
+    delante(mut t, 3);
+    con.print(t);
+    t.truncate(3);
+    con.print(t);
+    t.truncate(0);
+    con.print(t.is_empty());
+
+    let mut fichas: List[Ficha] = [];
+    for k in 0..9 { fichas.insert(k / 2, Ficha { nombre: f"n{k}", notas: [k; k] }); }
+    while fichas.len() > 3 { con.print(fichas.remove(fichas.len() / 2).nombre); }
+    fichas[1].notas.insert(1, 0);
+    fichas[1].notas.truncate(2);
+    con.print(fichas);
+
+    let mut grandes: List[Grande] = [];
+    for k in 0..6 { grandes.insert(0, Grande { puntos: Array.fill(k), nombre: f"g{k}" }); }
+    let suya = grandes.remove(2);
+    con.print(f"{suya.puntos[39]} {suya.nombre} {grandes[2].puntos[0]} {grandes[2].nombre}");
+
+    let i: I8 = 1;
+    let mut corta: Corta = [5, 6];
+    corta.insert(i, 4);
+    corta.remove(i);
+    corta.insert(0, 3);
+    con.print(corta);
+    let mut nada: List[()] = [(), ()];
+    nada.insert(1, ());
+    nada.remove(0);
+    nada.truncate(1);
+    con.print(nada.len());
+    corta.insert(1, 2);
+    corta.insert(1, 1);
+}

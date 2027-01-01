@@ -158,7 +158,7 @@ impl<'a> Mira<'a> {
             }
             ExprK::Method { recv, nombre, args } => {
                 self.expr(recv);
-                if matches!(nombre.as_str(), "push" | "pop" | "take") {
+                if crate::tipado::CAMBIAN.contains(&nombre.as_str()) {
                     self.cambia(recv);
                 }
                 self.args(args);

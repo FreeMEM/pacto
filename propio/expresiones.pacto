@@ -1553,14 +1553,15 @@ fn para(c: mut Comprobador, n: U32) -> U32 effects { alloc } {
         let ultima = c.d.vivas.len() - 1;
         presta(mut c, ultima, ref origenes);
     }
+    let ya = c.d.recorridas.len();
     c.d.recorridas += recorridas;
     let antes = c.d.en_par;
     c.d.en_par = antes or con != 0;
     propiedad.abre_bucle(mut c);
     vueltas(mut c, dentro);
     c.d.en_par = antes;
-    for _v in recorridas { let _fuera = c.d.recorridas.pop(); }
-    while c.d.prestadas.len() > prestadas { let _fuera = c.d.prestadas.pop(); }
+    c.d.recorridas.truncate(ya);
+    c.d.prestadas.truncate(prestadas);
     cierra(mut c);
     c.t.b.unidad
 }
@@ -2261,7 +2262,9 @@ fn usa_llave(c: mut Comprobador, n: U32, b: U32, m: ref Text) -> U32 effects { a
 /// Cuántos argumentos lleva un método de un valor.
 fn aridad(m: ref Text) -> Option[U64] effects { alloc } {
     match m {
-        "push" | "get" | "contains" | "split" | "starts_with" | "ends_with" | "join" | "unwrap_or" => Some(1),
+        "push" | "remove" | "truncate" | "get" | "contains" | "split" | "starts_with" | "ends_with" | "join"
+        | "unwrap_or" => Some(1),
+        "insert" => Some(2),
         "len" | "is_empty" | "pop" | "take" | "lines" | "trim" | "to_upper" | "to_lower" | "parse_float" | "to_text"
         | "copy" | "{}" | "byte_len" | "bytes" | "utf8" | "con_cero" | "es_nulo" | "is_some" | "is_none" | "is_ok"
         | "is_err" | "to_f64" | "to_f32" | "to_i64" | "sqrt" | "abs" => Some(0),
@@ -2299,7 +2302,7 @@ fn lo_tiene(c: ref Comprobador, m: ref Text, n: U32) -> Bool effects { alloc } {
     let text = n == c.t.s.texto;
     match m {
         "len" | "is_empty" | "contains" => lista or text or n == c.t.s.array,
-        "push" | "pop" | "utf8" | "join" => lista,
+        "push" | "pop" | "insert" | "remove" | "truncate" | "utf8" | "join" => lista,
         "get" => lista or n == c.t.s.array,
         "take" | "is_some" | "is_none" | "unwrap_or" => n == c.t.s.opcion,
         "is_ok" | "is_err" => n == c.t.s.resultado,
@@ -2438,10 +2441,10 @@ fn metodo(c: mut Comprobador, n: U32) -> U32 effects { alloc } {
     if m == "con_cero" and not base.hay_extern(ref c, f) {
         mal(mut c, "E1303", "con_cero solo se usa en un módulo con un bloque extern", f);
     }
-    // Estos copian lo que dan; `pop` lo saca, y si nadie se lo queda se cierra.
+    // Estos copian lo que dan; `pop` y `remove` lo sacan, y si nadie se lo queda se cierra.
     let copia = m in ["copy", "get", "unwrap_or"];
     if copia { recurso_copiado(mut c, r, ref m, f); }
-    if m in ["pop", "take"] { puede_cerrar(mut c, r, f); }
+    if m in ["pop", "take", "remove", "truncate"] { puede_cerrar(mut c, r, f); }
     // Lo que copia, compara o escribe un valor no vale para un `T` cualquiera; sobre un `T` suelto, nada.
     let suelto = es_param(ref c, r);
     if suelto or copia or m in ["contains", "to_text"] or en_texto {
@@ -2474,7 +2477,9 @@ fn metodo(c: mut Comprobador, n: U32) -> U32 effects { alloc } {
     let reserva = if m == "copy" {
         not cabe_en_la_pila(mut c, r, mut dentro)
     } else {
-        ["push", "lines", "split", "to_upper", "to_lower", "join", "to_text", "con_cero", "bytes", "utf8"].contains(m)
+        [
+            "push", "insert", "lines", "split", "to_upper", "to_lower", "join", "to_text", "con_cero", "bytes", "utf8",
+        ].contains(m)
     };
     if reserva { pide_efecto(mut c, ref "alloc", f, f"'{m}'"); }
     let Some(lleva) = aridad(ref m) else {
@@ -2499,7 +2504,7 @@ fn metodo(c: mut Comprobador, n: U32) -> U32 effects { alloc } {
         }
     }
     if hay != lleva { mal(mut c, "E0701", f"'{m}' recibe {lleva} argumento(s)", f); }
-    let cambia = m in ["push", "pop", "take"];
+    let cambia = tipos.cambia(ref m);
     let de_quien = if cambia { propiedad.la_de(mut c, de) } else { None };
     if let Some(v) = de_quien {
         if not c.d.vars[v].cambia {
@@ -2514,34 +2519,43 @@ fn metodo(c: mut Comprobador, n: U32) -> U32 effects { alloc } {
         }
         mira_si_cambia(mut c, v, de, f);
     }
-    let mut primero: U32 = 0;
+    // Lo que se queda la lista, que se entrega.
+    let mete = match m {
+        "push" => 1,
+        "insert" => 2,
+        _ => 0,
+    };
+    let mut suyos: List[U32] = [];
     let antes = c.d.miradas.len();
     if cambia { propiedad.se_mira(mut c, de); } else { se_mira_valor(mut c, de, r); }
     for k in 1..cuantos(ref c, n) {
         let arg = hijo(ref c, n, k);
         sin_modo(mut c, arg, "los métodos de los valores reciben valores");
         let x = hijo(ref c, arg, 0);
-        if ["push", "contains", "unwrap_or"].contains(m) and tipos.cuantos(ref c.t, b) > 0 {
+        if (k == mete or m in ["contains", "unwrap_or"]) and tipos.cuantos(ref c.t, b) > 0 {
             let el = elemento(ref c, b);
             se_espera(mut c, x, el);
         }
-        let t = expresion(mut c, x, cambia, false);
-        if k == 1 { primero = t; }
+        let t = expresion(mut c, x, k == mete, false);
+        suyos.push(t);
     }
     deja_de_mirar(mut c, antes);
-    if m == "push" and hay > 0 {
-        let arg = hijo(ref c, n, 1);
+    if mete in 1..=hay {
+        let arg = hijo(ref c, n, mete);
         let donde = ficha(ref c, arg);
-        if lleva_llave(ref c, primero) { llave_escondida(mut c, donde); }
+        if lleva_llave(ref c, suyos[mete - 1]) { llave_escondida(mut c, donde); }
     }
-    if hay > 0 and b != 0 {
-        let arg = hijo(ref c, n, 1);
+    for k in 0..hay.min(lleva) {
+        if b == 0 { break; }
+        let arg = hijo(ref c, n, k + 1);
         let donde = ficha(ref c, arg);
         let x = hijo(ref c, arg, 0);
         let el = if tipos.cuantos(ref c.t, b) > 0 { elemento(ref c, b) } else { 0 };
         let text = c.t.b.texto;
         let suyo = match m {
             "push" => el,
+            "insert" => if k == 1 { el } else { c.t.b.u64 },
+            "remove" | "truncate" => c.t.b.u64,
             "contains" => if es_texto { text } else { el },
             "split" | "starts_with" | "ends_with" | "join" => text,
             "get" => c.t.b.u64,
@@ -2550,6 +2564,9 @@ fn metodo(c: mut Comprobador, n: U32) -> U32 effects { alloc } {
         };
         let que = match m {
             "push" => "el elemento",
+            "insert" => if k == 1 { "el elemento" } else { "el índice" },
+            "remove" => "el índice",
+            "truncate" => "cuántos quedan",
             "contains" => "lo que se busca",
             "split" => "lo que separa",
             "starts_with" => "el principio",
@@ -2559,11 +2576,11 @@ fn metodo(c: mut Comprobador, n: U32) -> U32 effects { alloc } {
             _ => "lo que vale si no hay",
         };
         if suyo != 0 {
-            espera(mut c, suyo, primero, donde, que);
+            espera(mut c, suyo, suyos[k], donde, que);
             literales(mut c, x, suyo, false);
         }
     }
-    lo_que_da(mut c, ref m, b, primero)
+    lo_que_da(mut c, ref m, b, if hay > 0 { suyos[0] } else { 0 })
 }
 
 /// El tipo de lo que da un método de un valor de tipo `r`.
@@ -2578,7 +2595,8 @@ fn lo_que_da(c: mut Comprobador, m: ref Text, r: U32, primero: U32) -> U32 effec
         "len" | "byte_len" => c.t.b.u64,
         "bytes" => uno(mut c, lista, u8),
         "con_cero" | "utf8" => uno(mut c, opcion, text),
-        "push" => c.t.b.unidad,
+        "push" | "insert" | "truncate" => c.t.b.unidad,
+        "remove" => elemento(ref c, r),
         "pop" => {
             let el = elemento(ref c, r);
             uno(mut c, opcion, el)

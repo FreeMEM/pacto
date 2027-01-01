@@ -60,6 +60,8 @@ type Metodos {
     push: U32,
     pop: U32,
     take: U32,
+    insert: U32,
+    remove: U32,
     empuja: U32,
     trim: U32,
     lines: U32,
@@ -178,7 +180,7 @@ fn trato_de(m: mut Mir, p: ref Paso, k: U32, s: ref Metodos) -> Trato effects { 
     let entrega = match p.hace {
         Hace.Usa | Hace.Rellena | Hace.Lista | Hace.Registro | Hace.Variante => true,
         Hace.Llama | Hace.LlamaFuera | Hace.Reparte => a.modo == analizador.modo_propio(),
-        Hace.Metodo => p.dato == s.push and k > 0,
+        Hace.Metodo => p.dato in [s.push, s.insert] and k > 0,
         _ => false,
     };
     if entrega { return al_leer(mut m, a.n); }
@@ -191,11 +193,7 @@ fn trato_de(m: mut Mir, p: ref Paso, k: U32, s: ref Metodos) -> Trato effects { 
     };
     if presta { return Trato.Presta; }
     if p.hace != Hace.Metodo or k > 0 { return Trato.Mira; }
-    if p.dato == s.push or p.dato == s.pop or p.dato == s.take or p.dato == s.empuja {
-        Trato.Cambia
-    } else {
-        Trato.Mira
-    }
+    if p.dato in [s.push, s.pop, s.take, s.insert, s.remove, s.empuja] { Trato.Cambia } else { Trato.Mira }
 }
 
 fn da_prestado(m: ref Mir, cual: U32) -> Bool {
@@ -395,7 +393,7 @@ fn metodos(m: mut Mir) -> Metodos effects { alloc } {
     for t in ["bytes", "utf8", "bytes_suyos", "utf8_suyos", "push", "pop", "take", "empuja", "trim", "lines", "split"] {
         n.push(nombres.numero(mut m.t.c.t.nombres, ref t));
     }
-    for t in ["trozo", "trozo_visto"] { n.push(nombres.numero(mut m.t.c.t.nombres, ref t)); }
+    for t in ["trozo", "trozo_visto", "insert", "remove"] { n.push(nombres.numero(mut m.t.c.t.nombres, ref t)); }
     Metodos {
         bytes: n[0],
         utf8: n[1],
@@ -410,6 +408,8 @@ fn metodos(m: mut Mir) -> Metodos effects { alloc } {
         split: n[10],
         trozo: n[11],
         trozo_visto: n[12],
+        insert: n[13],
+        remove: n[14],
     }
 }
 
