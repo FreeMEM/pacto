@@ -103,7 +103,8 @@ several `push` in a row as `l += [a, b]`, `for i in 0..l.len()` as `for x in l` 
 It keeps a change only if the program still compiles without new warnings. It is built together with `pacto prueba`.
 
 `pacto arregla` fixes the errors that have only one possible fix: a missing `alloc` or `par` in `effects`, all the way up to
-`main`, the `ref` or `mut` that a call leaves out, `let` for a variable that changes, and `Red` for `Color.Red`. It never
+`main`, the `ref` or `mut` that a call leaves out, a variable that changes and is not `mut` where it is born (a `let`, a
+pattern, a `for`), and `Red` for `Color.Red`. It never
 adds an effect that reaches outside the program, such as `fs.write`, and it says how many errors are left.
 
 `pacto fmt` writes programs in their only format. It is written in Pacto, so it is built apart, with `cargo tareas fmt`

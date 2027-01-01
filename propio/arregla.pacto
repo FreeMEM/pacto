@@ -16,7 +16,7 @@ use propio.lexico.{Clase, Ficha}
 use propio.modulos
 use propio.tipador
 
-/// Un error de este fichero. `accion` y `dice` son de su arreglo, si solo tiene uno. `clave`: lo que lo distingue de otros, aunque cambie de
+/// Un error de este fichero. `accion`, `dice` y `donde` son de su arreglo, si solo tiene uno. `clave`: lo que lo distingue de otros, aunque cambie de
 /// columna: los arreglos no cambian las líneas.
 type Error {
     clave: Text,
@@ -25,6 +25,7 @@ type Error {
     mensaje: Text,
     accion: Text,
     dice: Text,
+    donde: U64,
 }
 
 /// Un programa comprobado. `quedan`: todos los errores que tiene, también los de otros ficheros.
@@ -76,6 +77,7 @@ fn mira(ruta: ref Text, fuente: ref Text, en: ref Text, leer: ref Key[FsRead]) -
             mensaje: e.mensaje.copy(),
             accion: if hay { e.arreglos[0].accion.copy() } else { "" },
             dice: if hay { e.arreglos[0].descripcion.copy() } else { "" },
+            donde: if hay { e.arreglos[0].donde } else { 0 },
         });
     }
     Visto { fichas, errores, quedan: t.c.errores.len() }
@@ -129,26 +131,21 @@ fn con_modo(f: ref List[Ficha], e: ref Error) -> Option[Cambio] effects { alloc 
     delante(ref f, i, f"{modo} ", dice)
 }
 
-/// El `let` de la variable que cambia lleva `mut`. Es el que se ve desde el error: lo que hay en un bloque ya cerrado, no.
+/// La variable que cambia nace con `mut`: en su `let`, en un patrón o en un `for`.
 fn con_mut(f: ref List[Ficha], e: ref Error) -> Option[Cambio] effects { alloc } {
-    // "declara 'let mut n'".
-    let dicho = e.dice.split("'");
-    let partes = dicho[1].split(" ");
-    let mut k = e.ficha;
-    let mut hondo: U64 = 0;
-    while k > 0 {
-        k -= 1;
-        if es_signo(ref f, k, "}") { hondo += 1; }
-        if hondo > 0 {
-            if es_signo(ref f, k, "{") { hondo -= 1; }
-            continue;
-        }
-        if es_palabra(ref f, k, "fn") { return None; }
-        if es_palabra(ref f, k, "let") and es_palabra(ref f, k + 1, partes[2].copy()) {
-            return delante(ref f, k + 1, "mut ", f"let mut {partes[2]}");
-        }
-    }
-    None
+    if e.donde == 0 { return None; }
+    let delante_va = first(x.copy() for x in ["let", "for"] if es_palabra(ref f, e.donde - 1, x.copy()));
+    let como = f"mut {f[e.donde].texto}";
+    delante(ref f, e.donde, "mut ", if let Some(x) = delante_va { f"{x} {como}" } else { como })
+}
+
+/// Lo primero que hace la función es guardar lo que recibe en otra variable que se llama igual.
+fn con_otra(f: ref List[Ficha], e: ref Error) -> Option[Cambio] effects { alloc } {
+    if e.donde == 0 { return None; }
+    // "para cambiar 'n' solo aquí: let mut n = n;".
+    let pone = e.dice.split(": ")[1].copy();
+    let tras = f[e.donde].hasta;
+    Some(Cambio { desde: tras, hasta: tras, pone: f" {pone}", dice: pone })
 }
 
 /// `Color.Rojo`, donde pone `Rojo`.
@@ -167,7 +164,8 @@ fn de_error(f: ref List[Ficha], e: ref Error) -> Option[Cambio] effects { alloc 
     match e.accion {
         "declarar_efecto" => con_efecto(ref f, ref e),
         "ajustar_llamada" => con_modo(ref f, ref e),
-        "declarar_mut" => con_mut(ref f, ref e),
+        "declarar_mut" | "recorrer_con_mut" => con_mut(ref f, ref e),
+        "otra_variable" => con_otra(ref f, ref e),
         "poner_enumeracion" => con_enumeracion(ref f, ref e),
         _ => None,
     }
@@ -201,13 +199,15 @@ fn de_fuente(
     while true {
         let mut son: List[Cambio] = [];
         let mut de: List[Text] = [];
+        // Dónde estaba cada error, y dónde va su cambio.
         let mut lineas: List[U64] = [];
+        let mut otras: List[U64] = [];
         let mut cuenta: List[Hecho] = [];
         for e in v.errores {
             if no.contains(e.clave) { continue; }
             // Con `f(mut x)` donde se pide `ref`, lo que sobra es ese `mut`, y a la variable no le falta nada.
             let otro = any(x.ficha == e.ficha and x.accion == "ajustar_llamada" for x in v.errores);
-            if otro and e.accion == "declarar_mut" { continue; }
+            if otro and e.accion in ["declarar_mut", "recorrer_con_mut", "otra_variable"] { continue; }
             let Some(c) = de_error(ref v.fichas, ref e) else { continue; };
             // Varios errores se pueden arreglar con lo mismo. Si uno pide otra cosa en ese sitio, se queda para la vuelta siguiente.
             let donde = count(x.desde < c.desde for x in son);
@@ -219,18 +219,21 @@ fn de_fuente(
             }
             de.push(e.clave.copy());
             lineas.push(e.linea);
+            otras.push(if e.donde > 0 { v.fichas[e.donde].linea } else { e.linea });
         }
         if son.is_empty() { break; }
         let nuevo = queda(ref texto, ref son);
         let w = mira(ref ruta, ref nuevo, ref en, ref leer);
         let eran = [e.clave.copy() for e in v.errores];
-        let mut mal = false;
+        // Lo que no se puede ni leer no vale.
+        let mut mal = w.fichas.is_empty();
+        if mal { no += [x.copy() for x in de]; }
         for e in w.errores {
             if de.contains(e.clave) {
                 no.push(e.clave.copy());
                 mal = true;
-            } else if e.linea in lineas and not eran.contains(e.clave) and not se_arregla(ref e) {
-                no += [x.copy() for k, x in de if lineas[k] == e.linea];
+            } else if (e.linea in lineas or e.linea in otras) and not eran.contains(e.clave) and not se_arregla(ref e) {
+                no += [x.copy() for k, x in de if e.linea in [lineas[k], otras[k]]];
                 mal = true;
             }
         }
@@ -250,7 +253,9 @@ fn de_fuente(
 
 /// Si es de los que se arreglan: uno así puede salir al arreglar otro.
 fn se_arregla(e: ref Error) -> Bool {
-    e.accion in ["declarar_efecto", "ajustar_llamada", "declarar_mut", "poner_enumeracion"]
+    e.accion in [
+        "declarar_efecto", "ajustar_llamada", "declarar_mut", "recorrer_con_mut", "otra_variable", "poner_enumeracion",
+    ]
 }
 
 fn uso() -> Text { "Uso: pacto arregla [--ver] RUTA ..." }

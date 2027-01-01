@@ -10,6 +10,7 @@ use propio.base.{
     Comprobador,
     Enumerado,
     Variante,
+    Viene,
     aviso,
     campos_de,
     cuantos,
@@ -132,7 +133,11 @@ fn mira_firma(c: mut Comprobador, n: U32, sin_doc: Bool) effects { alloc } {
     // Un tamaño se lee como un U64 que no cambia.
     propiedad.abre(mut c);
     let u64 = c.t.b.u64;
-    for x in c.d.tamanos.copy() { propiedad.declara(mut c, x, false, 0, u64); }
+    let cuerpo = ficha(ref c, hijo(ref c, n, 6));
+    for x in c.d.tamanos.copy() {
+        propiedad.declara(mut c, x, false, 0, u64);
+        propiedad.nace(mut c, Viene.Parametro, cuerpo);
+    }
     let mut vistos: List[U32] = [];
     for k in 0..cuantos(ref c, suyos) {
         let p = hijo(ref c, suyos, k);
@@ -147,6 +152,7 @@ fn mira_firma(c: mut Comprobador, n: U32, sin_doc: Bool) effects { alloc } {
         let modo = c.l.arbol.nodos[p].dato;
         if modo == analizador.modo_propio() { puede_cerrar(mut c, t, en); }
         propiedad.declara(mut c, x, modo == analizador.modo_mut(), modo, t);
+        propiedad.nace(mut c, Viene.Parametro, cuerpo);
         let r = hijo(ref c, p, 0);
         let v: U32 = c.d.vars.len() - 1;
         if r != 0 and propiedad.region_en(mut c, r) == c.d.su_region { c.d.de_la_region.push(v); }
@@ -326,6 +332,7 @@ fn mira_contratos(c: mut Comprobador, n: U32, cuales: Forma) effects { alloc } {
             let r = nombres.numero(mut c.t.nombres, ref "result");
             let da = c.d.da;
             propiedad.declara(mut c, r, false, analizador.modo_ref(), da);
+            propiedad.nace(mut c, Viene.Fija, 0);
         }
         c.d.al_salir = cuales == Forma.Asegura;
         es_condicion(mut c, hijo(ref c, x, 0), "un contrato");
@@ -490,6 +497,7 @@ fn mira_predicado(c: mut Comprobador, n: U32) effects { alloc } {
     let y = hijo(ref c, n, 1);
     let debajo = tipo_en(mut c, y);
     propiedad.declara(mut c, v, false, 0, debajo);
+    propiedad.nace(mut c, Viene.Fija, 0);
     let pred = hijo(ref c, n, 2);
     let errores = c.errores.len();
     let avisos = c.avisos.len();

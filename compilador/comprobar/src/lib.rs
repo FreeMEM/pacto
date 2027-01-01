@@ -48,9 +48,28 @@ fn nombra(mensaje: &str, n: &str) -> bool {
     partes.windows(2).any(|p| !sigue(p[0].last()) && !sigue(p[1].first()))
 }
 
+/// Dónde nace una variable: de eso depende cómo se hace para poder cambiarla.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(crate) enum Viene {
+    Let,
+    /// Del patrón de un `match` o de un `let Some(x)`.
+    Patron,
+    /// De abrir un registro.
+    Campo,
+    /// De una lista, en un `for`.
+    Vuelta,
+    /// La cuenta de un `for`.
+    Cuenta,
+    /// También un tamaño.
+    Parametro,
+    /// El `value` de un tipo con condición y el `result` de un `ensures`: no se cambian.
+    Fija,
+}
+
 #[derive(Clone, Debug)]
 pub(crate) struct Var {
     pub name: String,
+    pub viene: Viene,
     pub mutable: bool,
     pub mode: Modo,
     pub ty: T,
@@ -336,18 +355,52 @@ impl<'a> Comprobador<'a> {
 
     pub(crate) fn nueva_var(&mut self, name: &str, mutable: bool, mode: Modo, ty: T) -> Var {
         self.uids += 1;
-        Var { name: name.into(), mutable, mode, ty, uid: self.uids, vista: false, puntero: false, origenes: vec![], sitios: vec![], dentro: false, saca: None, por_saber: None, nace: None, sabido: false }
+        Var { name: name.into(), viene: Viene::Let, mutable, mode, ty, uid: self.uids, vista: false, puntero: false, origenes: vec![], sitios: vec![], dentro: false, saca: None, por_saber: None, nace: None, sabido: false }
     }
 
-    /// Qué hacer para poder cambiar una variable: `si_no`, salvo si es un parámetro o si la liga un patrón.
-    pub(crate) fn para_cambiar(v: &Var, si_no: Arreglo) -> Arreglo {
-        if v.dentro {
-            return Arreglo::nuevo("mirar_con_mut", format!("para cambiar '{}' en su sitio, pon 'mut' delante de lo que mira el patrón: 'match mut …', 'if let … = mut …'", v.name));
+    /// Qué hacer para poder cambiar una variable. Si hay dos maneras, no son lo mismo.
+    pub(crate) fn para_cambiar(&self, v: &Var) -> Vec<Arreglo> {
+        // La condición de un caso mira lo que saca su patrón antes de que se pueda cambiar.
+        let en_su_condicion = self.ctx.as_ref().filter(|c| c.en_condicion.is_some()).and_then(|c| c.scopes.last())
+            .is_some_and(|s| s.values().any(|w| w.uid == v.uid));
+        if v.viene == Viene::Patron && en_su_condicion {
+            return vec![Arreglo::nuevo("cambiar_dentro", "una condición no cambia lo que saca el patrón: hazlo dentro del caso")];
         }
-        if v.mode != Modo::Own {
-            return Arreglo::nuevo("pedir_mut", format!("recibe '{}' como 'mut' en lugar de 'ref'", v.name));
+        let x = &v.name;
+        let otra = |donde: &str| Arreglo::nuevo("otra_variable", format!("para cambiar '{x}' solo {donde}: let mut {x} = {x};"));
+        let en_el_patron = |dice: &str| Arreglo::nuevo("declarar_mut", format!("{dice}: mut {x}"));
+        let copia = self.is_copy(&v.ty);
+        // Lo prestado de una constante no cuelga de nada.
+        let una_copia = || vec![Arreglo::nuevo("copiar", "guarda una copia con .copy() y cámbiala")];
+        match v.viene {
+            Viene::Fija => vec![],
+            Viene::Let if v.puntero && v.origenes.is_empty() => una_copia(),
+            Viene::Let if v.puntero => vec![Arreglo::nuevo("prestar_con_mut", format!("para cambiar lo que mira: let {x} = mut …"))],
+            Viene::Let => vec![Arreglo::nuevo("declarar_mut", format!("declara 'let mut {x}'"))],
+            Viene::Campo => vec![en_el_patron("pon 'mut' al abrirlo")],
+            Viene::Patron if v.dentro => {
+                let mira = format!("para cambiar '{x}' en su sitio, pon 'mut' delante de lo que mira el patrón: 'match mut …', 'if let … = mut …'");
+                let mut da = vec![Arreglo::nuevo("mirar_con_mut", mira)];
+                // De algo propio también se saca, si se entrega.
+                if copia || v.saca.is_some() {
+                    da.push(en_el_patron("para cambiarlo solo aquí, pon 'mut' en el patrón"));
+                }
+                da
+            }
+            Viene::Patron if v.puntero && !copia => una_copia(),
+            Viene::Patron => vec![en_el_patron("pon 'mut' en el patrón")],
+            Viene::Vuelta => {
+                let mut da = vec![Arreglo::nuevo("recorrer_con_mut", format!("para cambiar los de la lista: for mut {x} in …"))];
+                if copia {
+                    da.push(otra("en esta vuelta"));
+                }
+                da
+            }
+            Viene::Cuenta => vec![otra("en esta vuelta"), Arreglo::nuevo("usar_while", "para cambiar por dónde va, usa un while")],
+            Viene::Parametro if v.mode != Modo::Own => vec![Arreglo::nuevo("pedir_mut", format!("recibe '{x}' como 'mut' en lugar de 'ref'"))],
+            Viene::Parametro if copia => vec![otra("aquí")],
+            Viene::Parametro => vec![otra("aquí"), Arreglo::nuevo("pedir_mut", format!("para que lo vea quien llama, recibe '{x}' como 'mut'"))],
         }
-        si_no
     }
 
     // --- declaración ---
@@ -894,7 +947,8 @@ impl<'a> Comprobador<'a> {
         self.ctx().region_mal = !regiones_bien;
         // Un tamaño se lee como un U64 que no cambia.
         for n in &f.tamanos {
-            let v = self.nueva_var(n, false, Modo::Own, Some(ty("U64")));
+            let mut v = self.nueva_var(n, false, Modo::Own, Some(ty("U64")));
+            v.viene = Viene::Parametro;
             self.declare(v);
         }
         let mut seen = HashSet::new();
@@ -903,7 +957,8 @@ impl<'a> Comprobador<'a> {
             if !seen.insert(p.nombre.clone()) {
                 self.err("E0102", "nombre_duplicado", format!("parámetro '{}' repetido", p.nombre), p.pos);
             }
-            let v = self.nueva_var(&p.nombre, p.modo == Modo::Mut, p.modo, Some(from_node(&p.tipo)));
+            let mut v = self.nueva_var(&p.nombre, p.modo == Modo::Mut, p.modo, Some(from_node(&p.tipo)));
+            v.viene = Viene::Parametro;
             // Un recurso que se recibe entero se cierra aquí, o se entrega a quien lo cierre.
             if p.modo == Modo::Own {
                 self.puede_cerrar(&v.ty.clone(), p.pos);
@@ -983,7 +1038,8 @@ impl<'a> Comprobador<'a> {
         self.push();
         if allow_result {
             let ret = Some(self.ctx().ret.clone());
-            let v = self.nueva_var("result", false, Modo::Ref, ret);
+            let mut v = self.nueva_var("result", false, Modo::Ref, ret);
+            v.viene = Viene::Fija;
             self.declare(v);
         }
         self.ctx().al_salir = allow_result;
@@ -1010,7 +1066,8 @@ impl<'a> Comprobador<'a> {
         let antes = (self.errores.len(), self.avisos.len());
         self.ctx = Some(FnCtx::new(&format!("<predicado de {}>", r.nombre), &[], ty("()")));
         self.ctx().in_contract = true;
-        let v = self.nueva_var("value", false, Modo::Own, Some(from_node(&r.base)));
+        let mut v = self.nueva_var("value", false, Modo::Own, Some(from_node(&r.base)));
+        v.viene = Viene::Fija;
         self.declare(v);
         let t = self.expr(&r.pred, false, false);
         self.expect_type(&Some(ty("Bool")), &t, r.pred.pos, "la condición del tipo");
@@ -1095,9 +1152,11 @@ impl<'a> Comprobador<'a> {
                     if v.puntero && *mutable {
                         // El analizador escribe así el `mut x` de un `let Some(mut x) = …`.
                         let de_patron = if let ExprK::Var(n) = &valor.k { self.lookup(n).filter(|w| w.dentro && n == nombre) } else { None };
-                        self.err_con("E0401", "asignacion_inmutable", format!("'{nombre}' mira algo prestado, y por ahí solo se lee: no puede ser mut"), *pos,
-                                     [Arreglo::nuevo("copiar", "guarda una copia con .copy() y cámbiala")].into_iter()
-                                         .chain(de_patron.map(|v| Self::para_cambiar(&v, Arreglo::nuevo("", "")))).collect());
+                        let mut arreglos = vec![Arreglo::nuevo("copiar", "guarda una copia con .copy() y cámbiala")];
+                        if let Some(v) = de_patron {
+                            arreglos.extend(self.para_cambiar(&v));
+                        }
+                        self.err_con("E0401", "asignacion_inmutable", format!("'{nombre}' mira algo prestado, y por ahí solo se lee: no puede ser mut"), *pos, arreglos);
                     }
                     v.origenes = o;
                     v.sitios = self.sitios_de(valor);

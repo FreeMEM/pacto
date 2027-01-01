@@ -67,6 +67,39 @@ fn junta(otros: List[U64]) -> List[U64] effects { alloc } {
     l
 }
 
+fn cual(n: U64) -> Option[Marco] effects { alloc } {
+    if n > 0 { Some(Marco { suma: n, notas: [n], nombre: "de la llamada" }) } else { None }
+}
+
+// El `mut` va donde nace la variable: en un patrón, al abrir un registro o en un `for`.
+fn nacen(m: Marco, veces: U64) -> U64 effects { alloc } {
+    let mut veces = veces;
+    if let Some(mut a) = cual(3) {
+        a.suma += 1;
+        sube(mut a, 2);
+        veces += a.suma;
+    }
+    let Some(mut b) = cual(veces) else { return 0; };
+    b.notas.push(1);
+    match cual(5) {
+        Some(mut c) => { c.suma = 4; },
+        None => {},
+    }
+    let Marco { mut suma, notas: mut suyas, nombre: _ } = m;
+    suma += b.notas.len();
+    suyas.push(suma);
+    let mut filas = [suyas, [1]];
+    for mut f in filas { f.push(veces); }
+    while veces > 3 { veces -= 1; }
+    filas.len() + filas[0].len() + veces
+}
+
+fn sin_resto[N: Size](a: ref Array[U8, N]) -> U64 {
+    let mut N = N;
+    while N % 4 != 0 { N += 1; }
+    N + a.len()
+}
+
 fn main(k: Key[Console]) effects { alloc, par, console.print } {
     let mut m = Marco { suma: 2, notas: [1, 2], nombre: "ana" };
     sube(mut m, 3);
@@ -90,4 +123,6 @@ fn main(k: Key[Console]) effects { alloc, par, console.print } {
         // Lo tienen las dos, pero lo que se mira es un `Gesto`.
         Gesto.Escape => { k.print("escape"); },
     }
+    let tres: Array[U8, 3] = [1, 2, 3];
+    k.print(nacen(Marco { suma: 1, notas: [], nombre: "" }, 2) + sin_resto(ref tres));
 }

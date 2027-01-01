@@ -22,9 +22,29 @@ pub type Dicho {
     ficha: U32,
 }
 
+/// Dónde nace una variable: de eso depende cómo se hace para poder cambiarla.
+pub enum Viene {
+    Let,
+    /// Del patrón de un `match` o de un `let Some(x)`.
+    Patron,
+    /// De abrir un registro.
+    Campo,
+    /// De una lista, en un `for`.
+    Vuelta,
+    /// La cuenta de un `for`.
+    Cuenta,
+    /// También un tamaño.
+    Parametro,
+    /// El `value` de un tipo con condición y el `result` de un `ensures`: no se cambian.
+    Fija,
+}
+
 /// Una variable. `modo`: cómo se recibe, si es un parámetro.
 pub type Var {
     nombre: U32,
+    viene: Viene,
+    /// La ficha de su nombre, o si es un parámetro, la del cuerpo de su función. 0 si no está escrita.
+    donde: U32,
     cambia: Bool,
     modo: U32,
     tipo: U32,
@@ -754,7 +774,7 @@ pub fn pide_efecto(c: mut Comprobador, efecto: ref Text, f: U32, porque: Text) e
         f"añade '{efecto}' a effects {{...}} de '{quien}'",
         "pide_revision",
     );
-    arreglos.push(Arreglo { accion: "quitar_llamada", descripcion: "quita la llamada", riesgo: "ninguno" });
+    arreglos += con_riesgo("quitar_llamada", "quita la llamada", "ninguno");
     mal_con(mut c, "E0201", f"{porque} usa el efecto '{efecto}', que '{quien}' no declara", f, arreglos);
 }
 

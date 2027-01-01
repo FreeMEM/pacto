@@ -1,0 +1,94 @@
+module mut_en_casos level 1
+
+// `mut` delante de un nombre en el patrón de un caso: lo que sale se puede cambiar.
+
+enum Dato {
+    Numero(n: U64),
+    Par(a: Text, n: U64),
+    Dentro(o: Option[U64]),
+    Nada,
+}
+
+fn escribe(d: Dato) -> Text effects { alloc } {
+    match d {
+        // La condición mira lo que había.
+        Dato.Numero(mut n) if n > 5 => {
+            n += 1;
+            f"grande {n}"
+        },
+        Dato.Numero(mut n) => {
+            n *= 10;
+            f"{n}"
+        },
+        // Dos, y uno de ellos se tapa después.
+        Dato.Par(mut a, mut n) => {
+            a += "!";
+            n += 1;
+            let n = n * 2;
+            f"{a}{n}"
+        },
+        // Dentro de otro, y en un caso sin llaves.
+        Dato.Dentro(Some(mut n)) => f"{dobla(mut n)} {n}",
+        Dato.Dentro(None) => "vacío",
+        Dato.Nada => "nada",
+    }
+}
+
+fn dobla(n: mut U64) -> U64 {
+    n *= 2;
+    n
+}
+
+fn sube(n: mut U64) { n += 1; }
+
+/// Con un nombre solo, que vale para todo.
+fn suma_hasta(n: U64) -> U64 {
+    match n {
+        0 => 0,
+        mut quedan => {
+            let mut suma = 0;
+            while quedan > 0 {
+                suma += quedan;
+                quedan -= 1;
+            }
+            suma
+        },
+    }
+}
+
+/// Sin dar nada, y saliendo de la vuelta.
+fn recorre(l: ref List[Option[U64]]) -> U64 {
+    let mut suma: U64 = 0;
+    for x in l {
+        match x { Some(mut n) => sube(mut n), None => suma += 100 }
+        match x { Some(mut n) => suma += dobla(mut n), None => continue }
+    }
+    suma
+}
+
+/// La lista que da una llamada es de quien la recibe: se puede cambiar y entregar.
+fn con_uno(l: Result[List[U64], Text]) -> List[U64] effects { alloc } {
+    match l {
+        Ok(mut l) => {
+            l.push(1);
+            l
+        },
+        Err(_) => [],
+    }
+}
+
+fn main(out: Key[Console]) effects { console.print, alloc } {
+    out.print(escribe(Dato.Numero(3)));
+    out.print(escribe(Dato.Numero(7)));
+    out.print(escribe(Dato.Par("hola", 4)));
+    out.print(escribe(Dato.Dentro(Some(6))));
+    out.print(escribe(Dato.Dentro(None)));
+    out.print(escribe(Dato.Nada));
+    out.print(suma_hasta(4));
+    out.print(recorre(ref [Some(1), None, Some(5)]));
+    out.print(con_uno(Ok([3, 2])));
+    // Lo de una variable se queda como estaba.
+    let o: Option[U64] = Some(4);
+    let doble: U64 = match o { Some(mut n) => dobla(mut n), None => 0 };
+    out.print(f"{doble} {o.unwrap_or(0)}");
+}

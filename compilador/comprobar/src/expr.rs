@@ -2,7 +2,7 @@
 
 use crate::generico::{abierto, fijar_dentro, fundir, sin_fijar, sustituir, Solucion};
 use crate::tipos::*;
-use crate::Comprobador;
+use crate::{Comprobador, Viene};
 use pacto_sintaxis::ast::*;
 use pacto_sintaxis::medidas::{self, Cuanto};
 use pacto_sintaxis::parecidos::quiere_decir;
@@ -443,10 +443,12 @@ impl<'a> Comprobador<'a> {
                 }
                 self.push();
                 if let Some(c) = cual {
-                    let v = self.nueva_var(c, false, Modo::Own, Some(ty("U64")));
+                    let mut v = self.nueva_var(c, false, Modo::Own, Some(ty("U64")));
+                    v.viene = Viene::Cuenta;
                     self.declare(v);
                 }
                 let mut v = self.nueva_var(var, *cambia, if *cambia { Modo::Mut } else { Modo::Own }, el);
+                v.viene = if fin.is_some() { Viene::Cuenta } else { Viene::Vuelta };
                 if let Some((o, s)) = vista {
                     v.vista = true;
                     v.puntero = true;
@@ -926,7 +928,8 @@ impl<'a> Comprobador<'a> {
         for c in campos {
             let t = tipos.iter().find(|(n, _)| *n == c.campo).and_then(|(_, t)| t.clone());
             if let Some(n) = &c.var {
-                let v = self.nueva_var(n, c.mutable, Modo::Own, t);
+                let mut v = self.nueva_var(n, c.mutable, Modo::Own, t);
+                v.viene = Viene::Campo;
                 self.declare(v);
             }
         }
@@ -1406,8 +1409,8 @@ impl<'a> Comprobador<'a> {
         if mutates
             && let Some(v) = Self::root_var(recv).and_then(|n| self.lookup(n)) {
                 if !v.mutable {
-                    self.err_con("E0401", "asignacion_inmutable", format!("'{nombre}' modifica '{}', que no es mutable", v.name), pos,
-                                 vec![Self::para_cambiar(&v, Arreglo::nuevo("declarar_mut", format!("declara 'let mut {}' o recíbelo con 'mut'", v.name)))]);
+                    let arreglos = self.para_cambiar(&v);
+                    self.err_con("E0401", "asignacion_inmutable", format!("'{nombre}' modifica '{}', que no es mutable", v.name), pos, arreglos);
                 }
                 self.check_not_iterated(&v, recv, pos);
             }
