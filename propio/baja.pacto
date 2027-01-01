@@ -686,6 +686,22 @@ fn mira_condicion(b: mut Baja, x: U32, a: U32, f: U32, en: U32) effects { alloc 
     mira(mut b, paso(Hace.MiraRefinado, a, en, f), [vale(x)]);
 }
 
+/// Si es una variable o una parte de una. Lo que se cambia dentro de un valor suelto no lo ve nadie después.
+fn es_de_variable(b: ref Baja, n: U32) -> Bool {
+    let que_es = que(ref b, n);
+    que_es == Que.Local or ((que_es == Que.Campo or que_es == Que.Indice) and es_de_variable(ref b, hijo(ref b, n, 0)))
+}
+
+/// Algo que está en `l` ha cambiado por dentro: se vuelve a mirar la condición de todo lo que lo lleva, desde dentro, y la suya
+/// si `es_suya`.
+fn tras_cambio(b: mut Baja, n: U32, l: U32, es_suya: Bool, f: U32) effects { alloc } {
+    if b.m.t.refinados.is_empty() or not es_de_variable(ref b, n) { return; }
+    if es_suya { mira_condicion(mut b, l, tipo(ref b, n), f, 0); }
+    if que(ref b, n) == Que.Local { return; }
+    let de = b.m.operandos[l].de;
+    tras_cambio(mut b, hijo(ref b, n, 0), de, true, f);
+}
+
 /// `x?`.
 fn intenta(b: mut Baja, n: U32) -> U32 effects { alloc } {
     let de = hijo(ref b, n, 0);
@@ -745,20 +761,50 @@ fn llamada(b: mut Baja, n: U32) -> U32 effects { alloc } {
         let luego = not es_de_fuera and se_mira_dentro(ref b, x, f);
         args.push(vale(toma(mut b, if luego { hijo(ref b, x, 0) } else { x })));
     }
-    if es_de_fuera { return guarda(mut b, k, paso(Hace.LlamaFuera, 0, cual, f), args); }
+    if es_de_fuera {
+        let da = guarda(mut b, k, paso(Hace.LlamaFuera, 0, cual, f), args.copy());
+        let piden: List[U32] = [];
+        tras_llamar(mut b, n, ref args, ref piden);
+        return da;
+    }
     mira(mut b, paso(Hace.MiraHondo, 0, cual, f), []);
+    let piden = tipador.piden(ref b.m.t, cual);
     for j in 0..cuantos(ref b, n) {
         let x = hijo(ref b, hijo(ref b, n, j), 0);
-        if args[j].modo != analizador.modo_propio() or not se_mira_dentro(ref b, x, f) { continue; }
+        if args[j].modo != analizador.modo_propio() {
+            // Lo prestado también, si no trae ya esa condición.
+            if not piden.is_empty() and tipo(ref b, x) != piden[j] {
+                mira_condicion(mut b, args[j].n, piden[j], f, cual);
+            }
+            continue;
+        }
+        if not se_mira_dentro(ref b, x, f) { continue; }
         let de = tipo(ref b, hijo(ref b, x, 0));
         let suya_es = b.m.t.nodos[x].ficha;
         args[j] = vale(convierte(mut b, args[j].n, de, tipo(ref b, x), suya_es, cual));
     }
     let p = paso(Hace.Llama, 0, cual, 0);
-    if not tipador.da_direccion(mut b.m.t, n) { return guarda(mut b, k, p, args); }
-    let da = variable(mut b, Origen.Direccion, 0, k, true);
-    escribe(mut b, da, p, args);
+    let da = if tipador.da_direccion(mut b.m.t, n) {
+        let da = variable(mut b, Origen.Direccion, 0, k, true);
+        escribe(mut b, da, p, args.copy());
+        da
+    } else {
+        guarda(mut b, k, p, args.copy())
+    };
+    tras_llamar(mut b, n, ref args, ref piden);
     da
+}
+
+/// Lo que se ha dado con `mut` puede haber cambiado. Quien pide ese mismo tipo ya lo ha mirado.
+fn tras_llamar(b: mut Baja, n: U32, args: ref List[Arg], piden: ref List[U32]) effects { alloc } {
+    if b.m.t.refinados.is_empty() { return; }
+    for j in 0..args.len() {
+        if args[j].modo != analizador.modo_mut() { continue; }
+        let x = hijo(ref b, hijo(ref b, n, j), 0);
+        let es_otro = piden.is_empty() or tipo(ref b, x) != piden[j];
+        let f = b.m.t.nodos[n].ficha;
+        tras_cambio(mut b, x, args[j].n, es_otro, f);
+    }
 }
 
 /// Lo que vale una rama, a donde va lo que vale el `if` o el `match` entero. Si solo se va a mirar, también es una copia: lo que
@@ -1059,7 +1105,14 @@ fn metodo(b: mut Baja, n: U32) -> U32 effects { alloc } {
             let l = lugar(mut b, de);
             let x = toma(mut b, hijo(ref b, n, 1));
             let _nada = guarda(mut b, k, paso(Hace.Metodo, 0, dato(ref b, n), f), [vale(l), vale(x)]);
+            tras_cambio(mut b, de, l, true, f);
             b.unidad
+        },
+        "pop" | "take" => {
+            let l = lugar(mut b, de);
+            let da = guarda(mut b, k, paso(Hace.Metodo, 0, dato(ref b, n), f), [vale(l)]);
+            tras_cambio(mut b, de, l, true, f);
+            da
         },
         "[" => {
             let l = lugar(mut b, de);
@@ -1215,6 +1268,7 @@ fn cambia(b: mut Baja, n: U32) effects { alloc } {
         let unidad = b.m.t.c.t.b.unidad;
         let f = b.m.t.nodos[n].ficha;
         let _nada = guarda(mut b, unidad, paso(Hace.Metodo, 0, empuja, f), [vale(l), vale(x)]);
+        tras_cambio(mut b, en, l, false, f);
         return;
     }
     let antes = juntos and con_indice(ref b, en);
@@ -1232,6 +1286,8 @@ fn cambia(b: mut Baja, n: U32) effects { alloc } {
     }
     asigna(mut b, l, x);
     if entera { marca_si(mut b, l, true); }
+    let f = b.m.t.nodos[n].ficha;
+    tras_cambio(mut b, en, l, false, f);
 }
 
 fn sentencia(b: mut Baja, n: U32) effects { alloc } {

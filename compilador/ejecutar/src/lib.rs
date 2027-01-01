@@ -262,6 +262,19 @@ impl<'p> Interprete<'p> {
         Ok(())
     }
 
+    /// Lo que hay en `l`, que es `e`, ha cambiado por dentro: tiene que seguir cumpliendo su condición, y todo lo que lo lleva.
+    fn tras_cambio(&mut self, e: &Expr, l: &Lugar, pos: Pos) -> R<()> {
+        let Some(c) = self.tipos().filter(|c| !c.vigilados.is_empty()) else { return Ok(()) };
+        if let Some(n) = c.vigilados.get(&e.pos).cloned() {
+            let v = self.get(l)?;
+            self.check_value(&n, &v, pos)?;
+        }
+        match (&e.k, l) {
+            (ExprK::Field { base, .. }, Lugar::Campo(b, _)) | (ExprK::Index { base, .. }, Lugar::Indice(b, ..)) => self.tras_cambio(base, b, pos),
+            _ => Ok(()),
+        }
+    }
+
     // --- ejecución ---
     /// Ejecuta `main` con las opciones escritas detrás del programa: (código de salida, error de `main` si devolvió
     /// `Err`) o el fallo que lo paró.
@@ -556,11 +569,11 @@ impl<'p> Interprete<'p> {
                 if matches!(valor.k, ExprK::Field { .. } | ExprK::Index { .. }) {
                     v = v.copia();
                 }
-                let l = match sitio {
+                let sitio = match sitio {
                     Some(l) => l,
                     None => self.place(destino, env)?,
                 };
-                self.set(&l, v)?;
+                self.set(&sitio, v)?;
                 let mut root = destino;
                 while let ExprK::Field { base, .. } | ExprK::Index { base, .. } = &root.k {
                     root = base;
@@ -570,6 +583,7 @@ impl<'p> Interprete<'p> {
                 let rv = self.get(&rl)?;
                 let (f, l) = (self.fn_actual(), self.label(&rv));
                 self.emit("cambio", vec![("fn", f), ("var", json!(rn)), ("destino", json!(fmt_expr(destino))), ("valor", json!(l))]);
+                self.tras_cambio(destino, &sitio, *pos)?;
             }
             Stmt::Return { valor, .. } => {
                 let v = match valor {
@@ -1008,10 +1022,18 @@ impl<'p> Interprete<'p> {
         let Some(f) = self.fns.get(name).copied() else {
             return Err(self.trap("R0099", "interno", format!("no existe la función '{name}'"), pos));
         };
-        let (mut cells, mut faltan) = (Vec::new(), Vec::new());
+        let (mut cells, mut faltan, mut cambian) = (Vec::new(), Vec::new(), Vec::new());
+        let vigila = self.tipos().is_some_and(|c| !c.vigilados.is_empty());
+        let prestados = self.tipos().and_then(|c| c.prestados.get(&pos)).cloned().unwrap_or_default();
         for (i, a) in args.iter().enumerate() {
+            // Lo prestado a quien pide un tipo con condición también se mira ya dentro.
+            faltan.extend(prestados.iter().filter(|x| x.0 == i).cloned());
             if a.modo == Modo::Mut {
-                cells.push(self.place(&a.expr, env)?);
+                let l = self.place(&a.expr, env)?;
+                if vigila {
+                    cambian.push((&a.expr, l.clone()));
+                }
+                cells.push(l);
                 continue;
             }
             // `f(Poco(12))`: lo que se mira es el 12, para `Poco` ya y para `f` después.
@@ -1030,7 +1052,11 @@ impl<'p> Interprete<'p> {
             }
             cells.push(Lugar::Celda(celda(v)));
         }
-        self.call(f, cells, &faltan, pos)
+        let v = self.call(f, cells, &faltan, pos)?;
+        for (e, l) in cambian {
+            self.tras_cambio(e, &l, pos)?;
+        }
+        Ok(v)
     }
 
     fn e_method(&mut self, recv: &Expr, n: &str, args: &[Arg], pos: Pos, env: &mut Vec<Marco>) -> R<Valor> {
@@ -1099,6 +1125,7 @@ impl<'p> Interprete<'p> {
                 self.set(&lugar, none())?;
                 let (f, lab) = (self.fn_actual(), self.label(&none()));
                 self.emit("cambio", vec![("fn", f), ("var", json!(fmt_expr(recv))), ("destino", json!(format!("{}.take()", fmt_expr(recv)))), ("valor", json!(lab))]);
+                self.tras_cambio(recv, &lugar, pos)?;
                 r
             }
             "push" | "pop" => {
@@ -1113,6 +1140,7 @@ impl<'p> Interprete<'p> {
                 let (f, lab) = (self.fn_actual(), self.label(&r));
                 let destino = format!("{}{}", fmt_expr(recv), if n == "push" { ".push(…)" } else { ".pop()" });
                 self.emit("cambio", vec![("fn", f), ("var", json!(fmt_expr(recv))), ("destino", json!(destino)), ("valor", json!(lab))]);
+                self.tras_cambio(recv, &lugar, pos)?;
                 res
             }
             "get" => {

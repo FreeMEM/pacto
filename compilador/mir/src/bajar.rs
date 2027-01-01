@@ -483,15 +483,26 @@ impl<'p> B<'p> {
                     Modo::Own => ArgM::Valor(self.tomar(&x.e)),
                     Modo::Ref => ArgM::Ref(self.lugar(&x.e)),
                     Modo::Mut => ArgM::Mut(self.lugar(&x.e)),
-                }).collect();
-                self.guardar(Valor::Externa(n.clone(), a, e.pos), ty)
+                }).collect::<Vec<_>>();
+                let da = self.guardar(Valor::Externa(n.clone(), a.clone(), e.pos), ty);
+                for (x, a) in args.iter().zip(&a) {
+                    if let ArgM::Mut(l) = a {
+                        self.tras_cambio(&x.e, l, true, e.pos);
+                    }
+                }
+                da
             }
             TK::Llamada(n, args) => {
                 // Como el intérprete: primero los argumentos, luego R0009 y luego, ya "dentro" de la función, la
                 // comprobación de cada parámetro.
                 let mut a = Vec::new();
                 let mut convs = Vec::new();
+                let piden = &self.prog.funcion(n).locales;
                 for (k, x) in args.iter().enumerate() {
+                    if x.modo != Modo::Own && matches!(piden[k].ty, TN::Refin(_)) {
+                        // Lo prestado también, si no trae ya esa condición.
+                        convs.push((k, x.e.ty.clone(), piden[k].ty.clone(), e.pos));
+                    }
                     a.push(match (x.modo, &x.e.k) {
                         // `f(Poco(12))` ya se mira aquí: solo espera lo que se da tal cual.
                         (Modo::Own, TK::Conv(inner)) if x.e.pos == e.pos => {
@@ -505,13 +516,22 @@ impl<'p> B<'p> {
                 }
                 self.check(Check::Recursion { f: crate::nombre_visible(&n).to_string(), pos: e.pos });
                 for (k, de, a_ty, pos) in convs {
-                    let ArgM::Valor(o) = a[k].clone() else { unreachable!() };
-                    a[k] = ArgM::Valor(self.conv(o, &de, &a_ty, pos, Some(n)));
+                    match a[k].clone() {
+                        ArgM::Valor(o) => a[k] = ArgM::Valor(self.conv(o, &de, &a_ty, pos, Some(n))),
+                        ArgM::Ref(l) | ArgM::Mut(l) => {
+                            self.conv(Op::Lugar(l), &de, &a_ty, pos, Some(n));
+                        }
+                    }
                 }
-                if self.prog.devuelve_puntero(n) {
-                    return self.puntero(Valor::Llama(n.clone(), a), ty);
+                let v = Valor::Llama(n.clone(), a.clone());
+                let da = if self.prog.devuelve_puntero(n) { self.puntero(v, ty) } else { self.guardar(v, ty) };
+                for ((x, a), pide) in args.iter().zip(&a).zip(piden) {
+                    if let ArgM::Mut(l) = a {
+                        // Quien pide ese mismo tipo ya lo ha mirado.
+                        self.tras_cambio(&x.e, l, x.e.ty != pide.ty, e.pos);
+                    }
                 }
-                self.guardar(Valor::Llama(n.clone(), a), ty)
+                da
             }
             TK::ParRango { .. } => unreachable!("par::sacar los quita"),
             TK::Par(n, args) => {
@@ -694,6 +714,20 @@ impl<'p> B<'p> {
         o
     }
 
+    /// Algo que está en `l` ha cambiado por dentro: se vuelve a mirar la condición de todo lo que lo lleva, desde dentro,
+    /// y la suya si `propio`.
+    fn tras_cambio(&mut self, e: &TExpr, l: &Lugar, propio: bool, pos: Pos) {
+        if !e.es_de_variable() {
+            return;
+        }
+        if propio && let TN::Refin(n) = &e.ty {
+            self.refinado(n, &Op::Lugar(l.clone()), pos, None);
+        }
+        if let (TK::Campo(b, _) | TK::Indice(b, _), Some((_, antes))) = (&e.k, l.proy.split_last()) {
+            self.tras_cambio(b, &Lugar { local: l.local, proy: antes.to_vec() }, true, pos);
+        }
+    }
+
     fn refinado(&mut self, n: &str, o: &Op, pos: Pos, en: Option<&str>) {
         if let TN::Refin(m) = &self.prog.refinado(n).base.clone() {
             self.refinado(m, o, pos, en);
@@ -779,7 +813,8 @@ impl<'p> B<'p> {
                 let l = self.lugar(recv);
                 let x = self.tomar(&args[0]);
                 let t = self.temp(TN::Unit);
-                self.emit(Instr::Asigna(Lugar::de(t), Valor::Intr("m.push".into(), vec![Op::Lugar(l), x], pos)));
+                self.emit(Instr::Asigna(Lugar::de(t), Valor::Intr("m.push".into(), vec![Op::Lugar(l.clone()), x], pos)));
+                self.tras_cambio(recv, &l, true, pos);
                 Op::Const(Const::Unit)
             }
             TROZO => {
@@ -790,7 +825,9 @@ impl<'p> B<'p> {
             }
             "pop" | "take" => {
                 let l = self.lugar(recv);
-                self.guardar(Valor::Intr(format!("m.{nombre}"), vec![Op::Lugar(l)], pos), ty.clone())
+                let da = self.guardar(Valor::Intr(format!("m.{nombre}"), vec![Op::Lugar(l.clone())], pos), ty.clone());
+                self.tras_cambio(recv, &l, true, pos);
+                da
             }
             "is_some" | "is_none" | "is_ok" | "is_err" => {
                 let l = self.lugar(recv);
@@ -1059,9 +1096,10 @@ impl<'p> B<'p> {
                 let l = self.lugar(d);
                 let x = self.op(x);
                 let t = self.temp(TN::Unit);
-                self.emit(Instr::Asigna(Lugar::de(t), Valor::Intr("m.empuja".into(), vec![Op::Lugar(l), x], *pos)));
+                self.emit(Instr::Asigna(Lugar::de(t), Valor::Intr("m.empuja".into(), vec![Op::Lugar(l.clone()), x], *pos)));
+                self.tras_cambio(d, &l, false, *pos);
             }
-            TStmt::Asigna(d, v, _) => {
+            TStmt::Asigna(d, v, pos) => {
                 let junto = if con_indice(d) && a_medias(d, v) { Some(self.lugar(d)) } else { None };
                 self.sitio = junto.clone().map(|l| (d.pos, l));
                 let o = self.tomar(v);
@@ -1084,7 +1122,8 @@ impl<'p> B<'p> {
                         if self.libera(&ty) {
                             self.emit(Instr::Libera(l.clone()));
                         }
-                        self.emit(Instr::Asigna(l, Valor::Usa(o)));
+                        self.emit(Instr::Asigna(l.clone(), Valor::Usa(o)));
+                        self.tras_cambio(d, &l, false, *pos);
                     }
                 }
             }

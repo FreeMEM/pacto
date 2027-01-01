@@ -208,6 +208,10 @@ type Datos {
     /// El primero de los de `van` que tiene lo que vale cada expresión, más 1.
     cambios: List[U32],
     van: List[Cambio],
+    /// El tipo con condición de cada sitio que cambia por dentro: tras el cambio, se vuelve a mirar. 0 si no lo es.
+    vigilados: List[U32],
+    /// Lo que cada llamada presta a quien pide un tipo con condición: el primero de los de `van`, más 1, y `a` es cuál de los que da.
+    prestados: List[U32],
 }
 
 /// Algo se lleva al tipo `a`, en el que tiene que caber. `sigue`: cuál va detrás, más 1.
@@ -431,7 +435,17 @@ fn cierra(r: mut Traductor, m: Marca) {
 // --- lo que se sabe por los tipos ---
 
 fn sin_datos() -> Datos {
-    Datos { desde: 0, cuentas: [], decimales: [], rellenos: [], llamadas: [], cambios: [], van: [] }
+    Datos {
+        desde: 0,
+        cuentas: [],
+        decimales: [],
+        rellenos: [],
+        llamadas: [],
+        cambios: [],
+        van: [],
+        vigilados: [],
+        prestados: [],
+    }
 }
 
 fn extremos(t: ref Tipador, n: U32, de: mut U32, a: mut U32) {
@@ -445,14 +459,53 @@ fn extremos(t: ref Tipador, n: U32, de: mut U32, a: mut U32) {
 /// Lo que vale la expresión de una ficha tiene que caber en el tipo `a`, después de lo que ya haya apuntado.
 fn cambia_a(d: mut Datos, donde: U64, a: U32, f: U32) effects { alloc } {
     d.van.push(Cambio { a: a, ficha: f, sigue: 0 });
-    let nuevo: U32 = d.van.len();
-    let mut k = d.cambios[donde];
+    encadena(mut d.van, mut d.cambios[donde]);
+}
+
+/// El último de `van` va detrás de los que empiezan en `primero`.
+fn encadena(van: mut List[Cambio], primero: mut U32) {
+    let nuevo: U32 = van.len();
+    let mut k = primero;
     if k == 0 {
-        d.cambios[donde] = nuevo;
+        primero = nuevo;
         return;
     }
-    while d.van[k - 1].sigue != 0 { k = d.van[k - 1].sigue; }
-    d.van[k - 1].sigue = nuevo;
+    while van[k - 1].sigue != 0 { k = van[k - 1].sigue; }
+    van[k - 1].sigue = nuevo;
+}
+
+/// Si es una variable o una parte de una. Lo que se cambia dentro de un valor suelto no lo ve nadie después.
+fn es_de_variable(t: ref Tipador, n: U32) -> Bool {
+    let que = t.nodos[n].que;
+    que == Que.Local or ((que == Que.Campo or que == Que.Indice) and es_de_variable(ref t, tipador.suyo(ref t, n, 0)))
+}
+
+/// `n` cambia por dentro: se vigilan los tipos con condición de todo lo que lo lleva y, si `es_suyo`, el suyo.
+fn vigila(t: ref Tipador, n: U32, es_suyo: Bool, d: mut Datos) {
+    if t.refinados.is_empty() or not es_de_variable(ref t, n) { return; }
+    let k = t.nodos[n].tipo;
+    let donde: U64 = t.nodos[n].ficha - d.desde;
+    if es_suyo and tipador.debajo(ref t, k).is_some() { d.vigilados[donde] = k; }
+    if t.nodos[n].que != Que.Local { vigila(ref t, tipador.suyo(ref t, n, 0), true, mut d); }
+}
+
+/// Lo que presta una llamada, y lo que puede cambiar.
+fn apunta_prestado(t: ref Tipador, n: U32, d: mut Datos) effects { alloc } {
+    if t.refinados.is_empty() { return; }
+    let piden = tipador.piden(ref t, t.nodos[n].dato);
+    let donde: U64 = t.nodos[n].ficha - d.desde;
+    for k in 0..t.nodos[n].cuantos {
+        let arg = tipador.suyo(ref t, n, k);
+        let modo = t.nodos[arg].dato;
+        if modo == analizador.modo_propio() { continue; }
+        let x = tipador.suyo(ref t, arg, 0);
+        let es_otro = piden.is_empty() or piden[k] != t.nodos[x].tipo;
+        if es_otro and not piden.is_empty() and tipador.debajo(ref t, piden[k]).is_some() {
+            d.van.push(Cambio { a: k, ficha: 0, sigue: 0 });
+            encadena(mut d.van, mut d.prestados[donde]);
+        }
+        if modo == analizador.modo_mut() { vigila(ref t, x, es_otro, mut d); }
+    }
 }
 
 /// Apunta en `d` lo que dice un árbol con tipos.
@@ -508,7 +561,17 @@ fn apunta(t: mut Tipador, n: U32, d: mut Datos) effects { alloc } {
                 _ => {},
             }
         },
-        Que.Llamada => { d.llamadas[donde] = t.nodos[n].dato + 1; },
+        Que.Llamada => {
+            d.llamadas[donde] = t.nodos[n].dato + 1;
+            apunta_prestado(ref t, n, mut d);
+        },
+        Que.Metodo => {
+            let como = base.texto(ref t.c, t.nodos[n].dato);
+            if como == "push" or como == "pop" or como == "take" {
+                vigila(ref t, tipador.suyo(ref t, n, 0), true, mut d);
+            }
+        },
+        Que.Asigna => vigila(ref t, tipador.suyo(ref t, n, 0), false, mut d),
         _ => {},
     }
     for k in 0..t.nodos[n].cuantos {
@@ -530,6 +593,8 @@ fn datos(t: mut Tipador, arboles: ref List[U32]) -> Datos effects { alloc } {
         d.rellenos.push(0);
         d.llamadas.push(0);
         d.cambios.push(0);
+        d.vigilados.push(0);
+        d.prestados.push(0);
     }
     for n in arboles { apunta(mut t, n, mut d); }
     d
@@ -615,27 +680,78 @@ fn trozos(r: mut Traductor, n: U32) -> List[U32] effects { alloc } {
     da
 }
 
-/// Lo que hay en un lugar.
-fn lee(r: mut Traductor, n: U32) effects { alloc } {
+/// El tipo con condición que hay que volver a mirar si cambia por dentro lo que hay en un nodo. 0 si no lo es.
+fn vigilado(r: ref Traductor, n: U32) -> U32 { dice(ref r.datos.vigilados, ref r.datos, ficha(ref r.t.c, n)) }
+
+fn hay_vigilados(r: ref Traductor, suyos: ref List[U32]) -> Bool {
+    for x in suyos { if vigilado(ref r, x) != 0 { return true; } }
+    false
+}
+
+/// El índice que acaba de calcularse, también en un hueco, si después habrá que volver a su sitio.
+fn aparta(r: mut Traductor, indices: mut List[U32]) effects { alloc } {
+    let suyo = hueco(mut r);
+    pon(mut r, Haz.Duplica, 0, 0, 0);
+    pon(mut r, Haz.Guarda, suyo, 0, 0);
+    indices.push(suyo);
+}
+
+/// Algo que hay en `n` ha cambiado por dentro: tiene que seguir cumpliendo su condición, y todo lo que lo lleva, desde dentro.
+/// `indices`: los huecos donde están los suyos.
+fn tras_cambio(r: mut Traductor, n: U32, indices: ref List[U32], f: U32) effects { alloc } {
     let suyos = trozos(mut r, n);
+    if not hay_vigilados(ref r, ref suyos) { return; }
+    let como = base.nombre_de(mut r.t.c, suyos[0]);
+    let Some(raiz) = busca(ref r, como) else { return; };
+    let mut quedan = suyos.len();
+    while quedan > 0 {
+        quedan -= 1;
+        let k = vigilado(ref r, suyos[quedan]);
+        if k == 0 { continue; }
+        let mut pasos: List[Paso] = [];
+        let mut van: U64 = 0;
+        for x in suyos[1..quedan + 1] {
+            let es_indice = forma(ref r.t.c, x) == Forma.Indice;
+            let campo = if es_indice { 0 } else { base.nombre_del_dato(mut r.t.c, x) };
+            pasos.push(Paso { es_indice: es_indice, campo: campo, ficha: ficha(ref r.t.c, x) });
+            if es_indice {
+                pon(mut r, Haz.Local, indices[van], 0, 0);
+                van += 1;
+            }
+        }
+        r.da.caminos.push(pasos);
+        pon(mut r, Haz.Lee, raiz, r.da.caminos.len() - 1, f);
+        comprueba(mut r, k, f);
+        for _x in 0..van + 1 { pon(mut r, Haz.Tira, 0, 0, 0); }
+    }
+}
+
+/// Lo que hay en un lugar. Da los huecos de sus índices, si harán falta.
+fn lee(r: mut Traductor, n: U32) -> List[U32] effects { alloc } {
+    let suyos = trozos(mut r, n);
+    let se_vigila = hay_vigilados(ref r, ref suyos);
+    let mut indices: List[U32] = [];
     expresion(mut r, suyos[0]);
     for x in suyos {
         if x == suyos[0] { continue; }
         let f = ficha(ref r.t.c, x);
         if forma(ref r.t.c, x) == Forma.Indice {
             expresion(mut r, hijo(ref r.t.c, x, 1));
+            if se_vigila { aparta(mut r, mut indices); }
             pon(mut r, Haz.Indice, 0, 0, f);
         } else {
             let campo = base.nombre_del_dato(mut r.t.c, x);
             pon(mut r, Haz.Campo, campo, 0, f);
         }
     }
+    indices
 }
 
-/// Un lugar donde se escribe. Deja sus índices en la pila.
+/// Un lugar donde se escribe. Deja sus índices en la pila, y en `indices` los huecos donde también están, si harán falta.
 type Lugar {
     hueco: U32,
     camino: U32,
+    indices: List[U32],
 }
 
 /// `None` si no cuelga de una variable.
@@ -644,6 +760,8 @@ fn lugar(r: mut Traductor, n: U32) -> Option[Lugar] effects { alloc } {
     if forma(ref r.t.c, suyos[0]) != Forma.Variable { return None; }
     let x = base.nombre_de(mut r.t.c, suyos[0]);
     let Some(suyo) = busca(ref r, x) else { return None; };
+    let se_vigila = hay_vigilados(ref r, ref suyos);
+    let mut indices: List[U32] = [];
     let mut pasos: List[Paso] = [];
     let mut con_indice = false;
     for x in suyos {
@@ -659,6 +777,7 @@ fn lugar(r: mut Traductor, n: U32) -> Option[Lugar] effects { alloc } {
             }
             con_indice = true;
             expresion(mut r, i);
+            if se_vigila { aparta(mut r, mut indices); }
             pasos.push(Paso { es_indice: true, campo: 0, ficha: f });
         } else {
             let campo = base.nombre_del_dato(mut r.t.c, x);
@@ -666,7 +785,7 @@ fn lugar(r: mut Traductor, n: U32) -> Option[Lugar] effects { alloc } {
         }
     }
     r.da.caminos.push(pasos);
-    Some(Lugar { hueco: suyo, camino: r.da.caminos.len() - 1 })
+    Some(Lugar { hueco: suyo, camino: r.da.caminos.len() - 1, indices: indices })
 }
 
 fn cita(r: mut Traductor, var: Text, destino: Text) -> U32 effects { alloc } {
@@ -744,6 +863,7 @@ fn sentencia(r: mut Traductor, n: U32) effects { alloc } {
             let raiz = trozos(mut r, destino)[0];
             let suya = cita(mut r, escribe_ficha(ref r, raiz), escrito.expresion(ref r.t.c.l, destino, 0));
             pon(mut r, Haz.Cambia, l.hueco, suya, f);
+            tras_cambio(mut r, destino, ref l.indices, f);
         },
         Forma.Retorna => {
             let valor = hijo(ref r.t.c, n, 0);
@@ -916,13 +1036,21 @@ fn llamada(r: mut Traductor, n: U32) effects { alloc } {
     }
     let hay = cuantos(ref r.t.c, n) - 1;
     let mut faltan: List[U32] = [];
+    let mut cambian: List[Cambiado] = [];
     for k in 0..hay {
+        // Lo prestado a quien pide un tipo con condición también se mira ya dentro.
+        let mut c = dice(ref r.datos.prestados, ref r.datos, f);
+        while c != 0 {
+            if r.datos.van[c - 1].a == k { faltan.push(k); }
+            c = r.datos.van[c - 1].sigue;
+        }
         let a = hijo(ref r.t.c, n, k + 1);
         let x = hijo(ref r.t.c, a, 0);
         if r.t.c.l.arbol.nodos[a].dato == analizador.modo_mut() {
             match lugar(mut r, x) {
                 Some(l) => {
                     pon(mut r, Haz.Direccion, l.hueco, l.camino, ficha(ref r.t.c, x));
+                    cambian.push(Cambiado { n: x, indices: l.indices });
                     continue;
                 },
                 None => {},
@@ -942,9 +1070,17 @@ fn llamada(r: mut Traductor, n: U32) effects { alloc } {
     let cual = if dicha == 0 { tipos.solo(mut r.t.c.t, nombre) } else { dicha - 1 };
     let suya = funcion_de(mut r, nombre, cual);
     pon(mut r, Haz.Llama, suya, hay, f);
-    if faltan.is_empty() { return; }
-    r.da.faltan.push(faltan);
-    r.da.instr[r.da.instr.len() - 1].c = r.da.faltan.len();
+    if not faltan.is_empty() {
+        r.da.faltan.push(faltan);
+        r.da.instr[r.da.instr.len() - 1].c = r.da.faltan.len();
+    }
+    for x in cambian { tras_cambio(mut r, x.n, ref x.indices, f); }
+}
+
+/// Lo que una función puede haber cambiado: su nodo y los huecos de sus índices.
+type Cambiado {
+    n: U32,
+    indices: List[U32],
 }
 
 /// Lo que hay dentro de `Poco(…)`, si es un tipo con condición; si no, lo mismo.
@@ -977,17 +1113,23 @@ fn metodo(r: mut Traductor, n: U32) effects { alloc } {
     let escribe = escrito.expresion(ref r.t.c.l, de, 0);
     if como == "take" {
         let suya = cita(mut r, escribe.copy(), escribe + ".take()");
+        let mut indices: List[U32] = [];
         match lugar(mut r, de) {
-            Some(l) => pon(mut r, Haz.Toma, l.hueco, l.camino, f),
+            Some(l) => {
+                pon(mut r, Haz.Toma, l.hueco, l.camino, f);
+                indices = l.indices;
+            },
             None => {
                 expresion(mut r, de);
                 pon(mut r, Haz.Toma, ninguno(), 0, f);
             },
         }
         r.da.instr[r.da.instr.len() - 1].c = suya;
+        tras_cambio(mut r, de, ref indices, f);
         return;
     }
-    if es_trozo(mut r, de) { lee(mut r, de); } else { expresion(mut r, de); }
+    let mut indices: List[U32] = [];
+    if es_trozo(mut r, de) { indices = lee(mut r, de); } else { expresion(mut r, de); }
     let hay = cuantos(ref r.t.c, n) - 1;
     for k in 0..hay { expresion(mut r, argumento(ref r, n, k)); }
     let mut cual = ninguno();
@@ -996,6 +1138,7 @@ fn metodo(r: mut Traductor, n: U32) effects { alloc } {
     let suya = cita(mut r, escribe, destino);
     pon(mut r, Haz.Metodo, cual, hay, f);
     r.da.instr[r.da.instr.len() - 1].c = suya;
+    tras_cambio(mut r, de, ref indices, f);
 }
 
 /// Si dos expresiones son la misma variable, o el mismo campo de la misma.
@@ -1208,7 +1351,7 @@ fn calcula(r: mut Traductor, n: U32) effects { alloc } {
                 pon(mut r, Haz.Campo, suyo, 0, f);
             }
         },
-        Forma.Indice => lee(mut r, n),
+        Forma.Indice => { let _indices = lee(mut r, n); },
         Forma.Intenta => {
             expresion(mut r, hijo(ref r.t.c, n, 0));
             let k = salto(mut r, Haz.Intenta);
@@ -1323,7 +1466,8 @@ fn funcion(r: mut Traductor, cual: U64) effects { alloc } {
     }
     for k in 0..hay {
         let tipo = if suya == 0 { 0 } else { r.t.funciones[suya - 1].locales[k].tipo };
-        if params[k].modo == analizador.modo_propio() and se_comprueba(ref r, tipo) {
+        let es_propio = params[k].modo == analizador.modo_propio();
+        if se_comprueba(ref r, tipo) and (es_propio or not tipador.es_entero(ref r.t, tipo)) {
             let no = salto(mut r, Haz.SiFalta);
             r.da.instr[no].b = k;
             pon(mut r, Haz.Local, huecos[k], 0, 0);

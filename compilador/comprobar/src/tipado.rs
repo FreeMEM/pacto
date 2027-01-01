@@ -394,6 +394,29 @@ impl TPrograma {
 }
 
 impl TExpr {
+    /// Si es una variable o una parte de una. Lo que se cambia dentro de un valor suelto no lo ve nadie después.
+    pub fn es_de_variable(&self) -> bool {
+        match &self.k {
+            TK::Local(..) => true,
+            TK::Campo(b, _) | TK::Indice(b, _) => b.es_de_variable(),
+            _ => false,
+        }
+    }
+
+    /// Los bloques que lleva directamente.
+    pub fn bloques(&self, f: &mut dyn FnMut(&TBloque)) {
+        match &self.k {
+            TK::Bloque(b) | TK::Mientras(_, b) | TK::ParaRango(_, _, _, b) | TK::ParRango { cuerpo: b, .. } | TK::ParaLista { cuerpo: b, .. } => f(b),
+            TK::Si(_, a, b) => {
+                f(a);
+                if let Some(b) = b {
+                    f(b);
+                }
+            }
+            _ => {}
+        }
+    }
+
     /// Las subexpresiones directas (también las de bloques y brazos), para recorrer el árbol.
     pub fn hijos(&self, f: &mut dyn FnMut(&TExpr)) {
         let bloque = |b: &TBloque, f: &mut dyn FnMut(&TExpr)| {
@@ -591,7 +614,14 @@ pub struct Copia {
     pub llamadas: PorPos<String>,
     /// A qué se lleva lo que da cada expresión, en orden: a otro entero o a un tipo con condición.
     pub cambios: PorPos<std::rc::Rc<[Cambio]>>,
+    /// El tipo con condición de cada sitio que cambia por dentro: tras el cambio, se vuelve a mirar.
+    pub vigilados: PorPos<String>,
+    /// Lo que cada llamada presta (`ref` o `mut`) a quien pide un tipo con condición: cuál de los que da, y qué tipo.
+    pub prestados: PorPos<Vec<(usize, String)>>,
 }
+
+/// Los métodos que cambian aquello sobre lo que se llaman.
+pub const CAMBIAN: [&str; 3] = ["push", "pop", "take"];
 
 /// El nombre de un tipo en el que tiene que caber un valor, y dónde se dice si no cabe.
 pub struct Cambio {
@@ -601,6 +631,25 @@ pub struct Cambio {
 
 /// Las copias de cada función por su nombre (`suma[U8]`), y en `""` lo de las condiciones de los refinados.
 pub fn copias(p: &TPrograma) -> HashMap<String, std::rc::Rc<Copia>> {
+    /// `e` cambia por dentro: se vigilan los tipos con condición de todo lo que lo lleva y, si `propio`, el suyo.
+    fn vigila(e: &TExpr, propio: bool, c: &mut Copia) {
+        if !e.es_de_variable() {
+            return;
+        }
+        if propio && let TN::Refin(n) = &e.ty {
+            c.vigilados.insert(e.pos, n.clone());
+        }
+        if let TK::Campo(b, _) | TK::Indice(b, _) = &e.k {
+            vigila(b, true, c);
+        }
+    }
+    fn asignaciones(b: &TBloque, c: &mut Copia) {
+        for s in &b.stmts {
+            if let TStmt::Asigna(d, _, _) = s {
+                vigila(d, false, c);
+            }
+        }
+    }
     fn mira(p: &TPrograma, e: &TExpr, c: &mut Copia) {
         match &e.k {
             TK::Conv(_) => {
@@ -637,14 +686,26 @@ pub fn copias(p: &TPrograma) -> HashMap<String, std::rc::Rc<Copia>> {
             TK::Float(_) => {
                 c.decimales.insert(e.pos, p.base(&e.ty) == TN::Float(32));
             }
-            TK::Llamada(n, _) => {
+            TK::Llamada(n, args) => {
                 c.llamadas.insert(e.pos, n.clone());
+                let suya = p.funciones.iter().find(|f| f.nombre == *n);
+                for (k, a) in args.iter().enumerate().filter(|x| x.1.modo != Modo::Own) {
+                    let pide = suya.map(|f| &f.locales[k].ty);
+                    if let Some(TN::Refin(t)) = pide.filter(|t| **t != a.e.ty) {
+                        c.prestados.entry(e.pos).or_default().push((k, t.clone()));
+                    }
+                    if a.modo == Modo::Mut {
+                        vigila(&a.e, pide != Some(&a.e.ty), c);
+                    }
+                }
             }
+            TK::Metodo { nombre, recv, .. } if CAMBIAN.contains(&nombre.as_str()) => vigila(recv, true, c),
             TK::Relleno(_) => if let TN::Array(_, n) = e.ty {
                 c.rellenos.insert(e.pos, n);
             },
             _ => {}
         }
+        e.bloques(&mut |b| asignaciones(b, c));
         // `-128` cabe en un `I8` aunque 128 no: se mira el número con su signo.
         if !matches!(&e.k, TK::Neg(x) if matches!(x.k, TK::Int(_))) {
             e.hijos(&mut |h| mira(p, h, c));
@@ -653,6 +714,7 @@ pub fn copias(p: &TPrograma) -> HashMap<String, std::rc::Rc<Copia>> {
     let mut m = HashMap::new();
     for f in &p.funciones {
         let mut c = Copia::default();
+        asignaciones(&f.cuerpo, &mut c);
         f.cada_expr(&mut |e| mira(p, e, &mut c));
         m.insert(f.nombre.clone(), std::rc::Rc::new(c));
     }
