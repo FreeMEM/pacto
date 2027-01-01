@@ -205,17 +205,17 @@ fn pide(args: ref List[Text], en: ref Text, p: ref Key[Run]) -> Result[Pedido, T
                 i += 1;
             },
             "--target" => {
-                match suyo {
-                    "x86_64" | "x86-64" => destino = Destino.X86,
-                    "aarch64" | "arm64" => destino = Destino.Arm,
-                    "wasm32-wasip1" | "wasm32" | "wasm" | "wasi" => destino = Destino.Wasm,
-                    "amigaos4" | "os4" => destino = Destino.Os4,
-                    "morphos" => destino = Destino.Mos,
-                    "powerpc" | "ppc" => destino = Destino.Ppc,
+                destino = match suyo {
+                    "x86_64" | "x86-64" => Destino.X86,
+                    "aarch64" | "arm64" => Destino.Arm,
+                    "wasm32-wasip1" | "wasm32" | "wasm" | "wasi" => Destino.Wasm,
+                    "amigaos4" | "os4" => Destino.Os4,
+                    "morphos" => Destino.Mos,
+                    "powerpc" | "ppc" => Destino.Ppc,
                     _ => return Err(
                         f"destino desconocido '{suyo}': usa x86_64, aarch64, wasm32-wasip1, amigaos4, morphos o powerpc",
                     ),
-                }
+                };
                 i += 1;
             },
             "--emit-llvm" => solo_llvm = true,
