@@ -7,7 +7,8 @@ module propio.mejora level 1
 // quedan con el menor o con el mayor de dos pasan a `.min` y `.max`. Y al final, los `match` de dos casos pasan a `v?`, `let … else`,
 // `if let`, `unwrap_or` o `is_some`; dos `if` que van uno dentro de otro, a uno con `and`; y `else { if … }`, a `else if …`. Lo último, `x >= a and x < b`, que pasa a `x in a..b`, y `x == a or x == b`, a `x in [a, b]`.
 // Y antes de esos bucles, `for i in 0..l.len()` pasa a `for x in l` si con la `i` solo se mira `l[i]`, y `while i > 0 { i -= 1; … }`, a
-// `for i in 0..n reversed`, y `while i < n { …; i += 4; }`, a `for i in 0..n step 4`. Solo está escrita en Pacto.
+// `for i in 0..n reversed`, y `while i < n { …; i += 4; }`, a `for i in 0..n step 4`. Con los mínimos, `if y > 127 { y - 256 } else { y }`
+// pasa a `y.wrap_i8()`. Solo está escrita en Pacto.
 //
 // Busca lo que cambia en el árbol y copia los trozos del fuente tal cual. Quien decide es el compilador: un cambio solo se queda si
 // el programa sigue sin errores y sin más avisos que antes. Un bucle con un comentario dentro no se pasa a una línea.
@@ -17,6 +18,7 @@ use propio.analizador.{Forma, Leido}
 use propio.base.{Dicho}
 use propio.carpetas
 use propio.comprobador
+use propio.con_tipos
 use propio.con_tipos.{Que}
 use propio.escrito
 use propio.formato
@@ -53,6 +55,18 @@ type Fuente {
     comparan: List[U32],
     /// Por cada ficha en la que empieza una asignación, lo que se sabe de ella.
     asignan: List[Asignado],
+    /// Por cada ficha que es el signo de una cuenta o de una comparación, o un `if`, lo que se sabe de ella.
+    saben: List[Sabido],
+}
+
+/// El nombre del tipo de lo que da, si es un número, o "" si no; lo más que puede valer cada lado, o el mayor `U64` si no se sabe o
+/// puede ser negativo; y si los dos lados son ya del tipo que da, sin convertirlos. `veces`: en cuántas copias está; 0, si no es eso.
+type Sabido {
+    veces: U64,
+    tipo: Text,
+    izq: U64,
+    der: U64,
+    juntos: Bool,
 }
 
 /// A qué tipo se asigna: su nombre, si es un número; "-" si no se sabe, "?" si lleva una condición y "" si es otra cosa. `pasa`: si lo
@@ -1448,6 +1462,217 @@ fn topes(f: ref Fuente, bloque: U32, k: U64) -> Option[Varias] effects { alloc }
     Some(Varias { cambio: cambio(ref f, a, fin, formas)?, sigue })
 }
 
+// --- leer los bits bajos con su signo ---
+
+/// El entero que hay escrito, sin signo.
+fn entero_de(f: ref Fuente, n: U32) -> Option[U64] effects { alloc } {
+    match forma(ref f, n) {
+        Forma.Entero => analizador.en_decimal(ref palabra(ref f, ficha(ref f, n))).parse_u64(),
+        Forma.Parentesis => entero_de(ref f, hijo(ref f, n, 0)),
+        _ => None,
+    }
+}
+
+/// `n`, que va de la ficha `a` a la `b`, para ponerle un punto detrás, sin paréntesis ni un `& 255` que no haga falta si solo se
+/// miran los bits que caben en `largo`.
+fn lo_de_abajo(f: ref Fuente, n: U32, a: U64, b: U64, largo: U64) -> Text effects { alloc } {
+    let que = forma(ref f, n);
+    if que == Forma.Parentesis { return lo_de_abajo(ref f, hijo(ref f, n, 0), a + 1, b - 1, largo); }
+    if que == Forma.Binario and palabra(ref f, ficha(ref f, n)) == "&" {
+        let signo = ficha(ref f, n);
+        for k in 0..2 {
+            let Some(m) = entero_de(ref f, hijo(ref f, n, 1 - k)) else { continue; };
+            if m % largo != largo - 1 { continue; }
+            let suyo = hijo(ref f, n, k);
+            return if k == 0 {
+                lo_de_abajo(ref f, suyo, a, signo - 1, largo)
+            } else {
+                lo_de_abajo(ref f, suyo, signo + 1, b, largo)
+            };
+        }
+    }
+    con_punto(ref f, n, ref copia(ref f, a, b))
+}
+
+/// Un entero del que se leen los bits bajos con su signo: dónde está, y cuántos valores caben en esos bits.
+type Bajos {
+    n: U32,
+    a: U64,
+    b: U64,
+    largo: U64,
+}
+
+/// Lo que se sabe de la cuenta, la comparación o el `if` de una ficha.
+fn sabe['a](f: ref['a] Fuente, i: U64) -> Option[Sabido] effects { alloc } {
+    if i < f.saben.len() and f.saben[i].veces > 0 { Some(f.saben[i].copy()) } else { None }
+}
+
+/// Cuántos valores caben, si `corte` es el primero que sería negativo en 8, 16 o 32 bits.
+fn hasta_el_corte(corte: U64) -> Option[U64] { if corte in [128, 32768, 2147483648] { Some(corte * 2) } else { None } }
+
+/// Si es `y - largo`, también con `-%`.
+fn le_quita(f: ref Fuente, n: U32, y: U32, largo: U64) -> Bool effects { alloc } {
+    let x = analizador.sin_parentesis(ref f.l.arbol, n);
+    forma(ref f, x) == Forma.Binario
+        and palabra(ref f, ficha(ref f, x)) in ["-", "-%"]
+        and entero_de(ref f, hijo(ref f, x, 1)) == Some(largo)
+        and iguales(ref f, hijo(ref f, x, 0), y)
+}
+
+/// `if y > 127 { y - 256 } else { y }`, o `(y ^ 128) - 128`, si `y` va de 0 a 255 y lo que da lleva signo. Lo mismo con 16 y con 32
+/// bits.
+fn bajos(f: ref Fuente, n: U32) -> Option[Bajos] effects { alloc } {
+    let a = ficha(ref f, n);
+    let tipo = sabe(ref f, a)?.tipo;
+    if tipo not in ["I16", "I32", "I64"] { return None; }
+    if forma(ref f, n) == Forma.Binario {
+        let x = hijo(ref f, n, 0);
+        let y = analizador.sin_parentesis(ref f.l.arbol, x);
+        if palabra(ref f, a) not in ["-", "-%"] or x == y or forma(ref f, y) != Forma.Binario { return None; }
+        let signo = ficha(ref f, y);
+        let largo = hasta_el_corte(entero_de(ref f, hijo(ref f, n, 1))?)?;
+        if palabra(ref f, signo) != "^" or entero_de(ref f, hijo(ref f, y, 1)) != Some(largo / 2) { return None; }
+        if sabe(ref f, signo)?.izq >= largo { return None; }
+        let mut abre = signo;
+        while f.l.fichas[abre].desde > f.l.fichas[empieza_en(ref f, y)].desde { abre -= 1; }
+        return Some(Bajos { n: hijo(ref f, y, 0), a: abre, b: signo - 1, largo });
+    }
+    if forma(ref f, n) != Forma.Si { return None; }
+    let m = compara(ref f, n)?;
+    let signo = ficha(ref f, hijo(ref f, n, 0));
+    let en_izq = entero_de(ref f, m.der).is_some();
+    let y = if en_izq { m.izq } else { m.der };
+    // `y > 127` y `127 >= y` cortan en 128; `y >= 128` y `128 > y`, también.
+    let en_el = palabra(ref f, signo) in [">=", "<"];
+    let largo = hasta_el_corte(
+        entero_de(ref f, if en_izq { m.der } else { m.izq })? + (if en_el == en_izq { 0 } else { 1 }),
+    )?;
+    let uno = lo_que_vale(ref f, hijo(ref f, n, 1))?;
+    let otro = lo_que_vale(ref f, hijo(ref f, n, 2))?;
+    let es_menor = m.menor == en_izq;
+    let grande = if es_menor { otro } else { uno };
+    let chico = if es_menor { uno } else { otro };
+    let s = sabe(ref f, signo)?;
+    let llega = if en_izq { s.izq } else { s.der };
+    if llega >= largo or not iguales(ref f, chico, y) or not le_quita(ref f, grande, y, largo) { return None; }
+    Some(if en_izq {
+        Bajos { n: hijo(ref f, hijo(ref f, n, 0), 0), a: a + 1, b: signo - 1, largo }
+    } else {
+        Bajos { n: hijo(ref f, hijo(ref f, n, 0), 1), a: signo + 1, b: ficha(ref f, hijo(ref f, n, 1)) - 1, largo }
+    })
+}
+
+/// De cada nodo, en cuál está.
+fn padres(f: ref Fuente) -> List[U32] effects { alloc } {
+    let mut da: List[U32] = [0; f.l.arbol.nodos.len()];
+    for n, x in f.l.arbol.nodos { for k in 0..x.cuantos { da[hijo(ref f, n, k)] = n; } }
+    da
+}
+
+/// Si cambiar `n` por un entero más corto que vale lo mismo no cambia nada de lo que tiene alrededor. Un `let` sin tipo necesita que
+/// se le diga el que tenía. `dan`: lo que da `colas`.
+fn cabe_ahi(f: ref Fuente, n: U32, en: ref List[U32], dan: ref List[U64]) -> Bool effects { alloc } {
+    let mut x = n;
+    while forma(ref f, en[x]) == Forma.Parentesis { x = en[x]; }
+    let p = en[x];
+    match forma(ref f, p) {
+        Forma.Retorna => true,
+        Forma.Let => hijo(ref f, p, 2) == x,
+        Forma.Asigna => hijo(ref f, p, 1) == x and palabra(ref f, dato(ref f, p)) == "=",
+        Forma.Metodo => {
+            hijo(ref f, p, 0) == x and palabra(ref f, dato(ref f, p)) in ["to_f32", "to_f64", "to_text"]
+        },
+        // Si el otro lado ya era de ese tipo, la cuenta se sigue haciendo en él. Un número escrito tomaría el corto, y si el otro se
+        // acorta también, los dos.
+        Forma.Binario => {
+            let signo = ficha(ref f, p);
+            let en_izq = hijo(ref f, p, 0) == x;
+            let otro = analizador.sin_parentesis(ref f.l.arbol, hijo(ref f, p, if en_izq { 1 } else { 0 }));
+            let Some(s) = sabe(ref f, signo) else { return false; };
+            s.juntos
+                and not es_de_numeros(ref f, otro)
+                and palabra(ref f, signo) in ["+", "-", "*", "/", "%", "&", "|", "^", "<", "<=", ">", ">=", "==", "!="]
+                and (en_izq or bajos(ref f, otro).is_none())
+        },
+        _ => dan[x] != 0,
+    }
+}
+
+/// El `let y = …;` que va justo delante de la sentencia que empieza por `n`, si la `y` solo sale en `n`.
+fn solo_para(f: ref Fuente, n: U32, y: ref Text, en: ref List[U32]) -> Option[U32] {
+    let mut x = n;
+    while forma(ref f, en[x]) in [Forma.Parentesis, Forma.Let, Forma.Retorna, Forma.Suelta, Forma.Metodo] {
+        if forma(ref f, en[x]) == Forma.Metodo and hijo(ref f, en[x], 0) != x { return None; }
+        x = en[x];
+    }
+    let bloque = en[x];
+    if forma(ref f, bloque) != Forma.Bloque { return None; }
+    let k = first(k for k in 1..cuantos(ref f, bloque) if hijo(ref f, bloque, k) == x)?;
+    let nace = hijo(ref f, bloque, k - 1);
+    if not se_llama(ref f, nace, ref y) or dato(ref f, nace) == 1 { return None; }
+    let valor = forma(ref f, analizador.sin_parentesis(ref f.l.arbol, hijo(ref f, nace, 2)));
+    if valor in [Forma.Si, Forma.Segun, Forma.Entero, Forma.Unario] { return None; }
+    let acaba = acaba_en(ref f, ficha(ref f, nace));
+    let hasta = acaba_en(ref f, acaba + 2);
+    let todas = veces(ref f, acaba + 1, cierre(ref f, ficha(ref f, bloque)), ref y);
+    let suyas: U64 = if forma(ref f, n) == Forma.Si { 3 } else { 1 };
+    if todas != suyas or hay_nota(ref f, f.l.fichas[ficha(ref f, nace)].desde, f.l.fichas[hasta].hasta) { return None; }
+    Some(nace)
+}
+
+/// `if y > 127 { y - 256 } else { y }` es `y.wrap_i8()`. Si la `y` era solo para eso, con lo que valía.
+fn con_su_signo(f: ref Fuente, n: U32, en: ref List[U32], dan: ref List[U64]) -> Option[Cambio] effects { alloc } {
+    let Bajos { n: y, a, b, largo } = bajos(ref f, n)?;
+    if not cabe_ahi(ref f, n, ref en, ref dan) { return None; }
+    let que = if largo == 256 { "wrap_i8()" } else if largo == 65536 { "wrap_i16()" } else { "wrap_i32()" };
+    // De dónde a dónde va, con sus paréntesis.
+    let es_si = forma(ref f, n) == Forma.Si;
+    let mut x = n;
+    let mut desde = if es_si { ficha(ref f, n) } else { a - 1 };
+    let mut hasta = if es_si {
+        cierre(ref f, ficha(ref f, hijo(ref f, n, 2)))
+    } else {
+        ultima(ref f, hijo(ref f, n, 1))
+    };
+    while forma(ref f, en[x]) == Forma.Parentesis {
+        x = en[x];
+        desde -= 1;
+        hasta += 1;
+    }
+    // Un `let` sin tipo sigue con el que tenía.
+    let mut delante = "";
+    if forma(ref f, en[x]) == Forma.Let and hijo(ref f, en[x], 1) == 0 {
+        desde = ficha(ref f, hijo(ref f, en[x], 0));
+        delante = f"{palabra(ref f, desde)}: {sabe(ref f, ficha(ref f, n))?.tipo} = ";
+    }
+    let suya = analizador.sin_parentesis(ref f.l.arbol, y);
+    if forma(ref f, suya) == Forma.Variable
+            and let Some(nace) = solo_para(ref f, n, ref palabra(ref f, ficha(ref f, suya)), ref en) {
+        let acaba = acaba_en(ref f, ficha(ref f, nace));
+        let igual = first(k for k in ficha(ref f, nace)..acaba if es_signo(ref f, k, "="))?;
+        let da = f"{delante}{lo_de_abajo(ref f, hijo(ref f, nace, 2), igual + 1, acaba, largo)}.{que}";
+        // Si es lo único que queda en el bloque, cabe en una línea.
+        let abre = ficha(ref f, nace) - 1;
+        if es_signo(ref f, abre, "{") and es_signo(ref f, hasta + 1, "}") and desde == acaba + 2 {
+            return Some(Cambio {
+                desde: f.l.fichas[abre].hasta,
+                hasta: f.l.fichas[hasta + 1].desde,
+                linea: f.l.fichas[ficha(ref f, n)].linea,
+                formas: [f" {da} "],
+                dicen: [da],
+            });
+        }
+        return Some(Cambio {
+            desde: f.l.fichas[ficha(ref f, nace)].desde,
+            hasta: f.l.fichas[hasta].hasta,
+            linea: f.l.fichas[ficha(ref f, n)].linea,
+            formas: [lexico.trozo_de(ref f.b, f.l.fichas[acaba + 2].desde, f.l.fichas[desde].desde) + da],
+            dicen: [da],
+        });
+    }
+    cambio(ref f, desde, hasta, [f"{delante}{lo_de_abajo(ref f, y, a, b, largo)}.{que}"])
+}
+
 /// Los `if` que se quedan con el menor o con el mayor de dos, o con un número sin su signo, por orden.
 fn menores(f: ref Fuente) -> List[Cambio] effects { alloc } {
     let mut son: List[Cambio] = [];
@@ -1463,6 +1688,12 @@ fn menores(f: ref Fuente) -> List[Cambio] effects { alloc } {
                 k += 1;
             }
         }
+    }
+    let en = padres(ref f);
+    let dan = colas(ref f);
+    for n, nodo in f.l.arbol.nodos {
+        if nodo.forma not in [Forma.Si, Forma.Binario] { continue; }
+        if let Some(c) = con_su_signo(ref f, n, ref en, ref dan) { pon_en_orden(mut son, c); }
     }
     // Primero los de dos topes, que llevan dentro uno de uno.
     for n, nodo in f.l.arbol.nodos {
@@ -1571,7 +1802,9 @@ fn lee(fuente: ref Text, t: ref Tipador) -> Option[Fuente] effects { alloc } {
         sin_signo: sin_signo(ref t),
         comparan: que_comparan(ref t),
         asignan: que_asignan(ref t),
+        saben: [],
     };
+    f.saben = que_saben(ref t, f.l.fichas.len());
     for n in 0..f.l.arbol.nodos.len() {
         if forma(ref f, n) != Forma.Funcion { continue; }
         let cuerpo = hijo(ref f, n, 6);
@@ -3375,6 +3608,181 @@ fn que_comparan(t: ref Tipador) -> List[U32] effects { alloc } {
         while da.len() <= x.ficha { da.push(0); }
         // Si es entero en todas las copias y en alguna no lleva signo, no lo lleva.
         da[x.ficha] = if da[x.ficha] in [0, es] { es } else if da[x.ficha] + es == 5 { 4 } else { 3 };
+    }
+    da
+}
+
+/// Lo que hace falta para saber hasta dónde llega un entero.
+type Mirado {
+    /// Por cada uso de una variable que no cambia, el nodo de lo que vale; 0 si no se sabe.
+    viene: List[U32],
+    /// De cada función, el primero de sus nodos.
+    desde: List[U32],
+    /// Lo ya mirado: 0, nada; 1, no se sabe; si no, lo más que vale, más 2.
+    ya: List[U64],
+}
+
+fn por_mirar(t: ref Tipador) -> Mirado effects { alloc } {
+    let mut viene: List[U32] = [0; t.nodos.len()];
+    let mut empiezan: List[U32] = [];
+    let mut desde: U32 = 0;
+    for f in t.funciones {
+        empiezan.push(desde);
+        let mut nacen: List[U32] = [0; f.locales.len()];
+        for n in desde..f.cuerpo + 1 {
+            let x = ref t.nodos[n];
+            if x.que == Que.Let and not f.locales[x.dato].cambia { nacen[x.dato] = tipador.suyo(ref t, n, 0); }
+            if x.que == Que.Local { viene[n] = nacen[x.dato]; }
+        }
+        desde = desde.max(f.cuerpo + 1);
+    }
+    Mirado { viene, desde: empiezan, ya: [0; t.nodos.len()] }
+}
+
+/// El nombre de un tipo.
+fn como_se_llama(t: ref Tipador, k: U32) -> Text effects { alloc } {
+    if k == 0 { "" } else { nombres.texto(ref t.c.t.nombres, tipos.nombre(ref t.c.t, k)) }
+}
+
+/// Lo más que cabe en un tipo de entero.
+fn lo_que_cabe(tipo: ref Text) -> Option[U64] {
+    match tipo {
+        "I8" => Some(127),
+        "U8" => Some(255),
+        "I16" => Some(32767),
+        "U16" => Some(65535),
+        "I32" => Some(2147483647),
+        "U32" => Some(4294967295),
+        "I64" => Some(9223372036854775807),
+        "U64" => Some(18446744073709551615),
+        _ => None,
+    }
+}
+
+/// Lo más que puede valer un entero que nunca es negativo, o `None` si no se sabe o puede serlo.
+fn lo_mas(t: ref Tipador, m: mut Mirado, n: U32) -> Option[U64] effects { alloc } {
+    if m.ya[n] > 0 { return if m.ya[n] == 1 { None } else { Some(m.ya[n] - 2) }; }
+    // Lo que se pregunta por sí mismo, como una función que se llama a sí misma, no se sabe.
+    m.ya[n] = 1;
+    let x = ref t.nodos[n];
+    let suyo = match x.que {
+        Que.Entero => t.textos[x.dato].parse_u64(),
+        Que.Convierte => lo_mas(ref t, mut m, tipador.suyo(ref t, n, 0)),
+        Que.Local if m.viene[n] != 0 => {
+            let de = m.viene[n];
+            lo_mas(ref t, mut m, de)
+        },
+        Que.Bloque if x.dato == 1 => lo_mas(ref t, mut m, tipador.suyo(ref t, n, x.cuantos - 1)),
+        Que.Si if x.cuantos == 3 => {
+            match lo_mas(ref t, mut m, tipador.suyo(ref t, n, 1)) {
+                Some(
+                    a,
+                ) => match lo_mas(ref t, mut m, tipador.suyo(ref t, n, 2)) { Some(b) => Some(a.max(b)), None => None },
+                None => None,
+            }
+        },
+        Que.Cuenta => de_una_cuenta(ref t, mut m, n),
+        Que.Llamada => de_una_funcion(ref t, mut m, x.dato),
+        _ => None,
+    };
+    let tipo = como_se_llama(ref t, x.tipo);
+    let cabe = lo_que_cabe(ref tipo)?;
+    let da = match suyo {
+        Some(v) => v.min(cabe),
+        None => {
+            if not es_sin_signo(ref tipo) { return None; }
+            cabe
+        },
+    };
+    if da > 18446744073709551612 { return None; }
+    m.ya[n] = da + 2;
+    Some(da)
+}
+
+/// Lo más que puede dar una función: lo que vale su bloque, y lo que devuelven sus `return`.
+fn de_una_funcion(t: ref Tipador, m: mut Mirado, cual: U32) -> Option[U64] effects { alloc } {
+    let k = first(k for k, f in t.funciones if f.cual == cual and f.par == 0)?;
+    let cuerpo = t.funciones[k].cuerpo;
+    if cuerpo == 0 { return None; }
+    let mut da: U64 = 0;
+    for n in m.desde[k]..cuerpo {
+        if t.nodos[n].que != Que.Devuelve { continue; }
+        if t.nodos[n].cuantos == 0 { return None; }
+        da = da.max(lo_mas(ref t, mut m, tipador.suyo(ref t, n, 0))?);
+    }
+    if t.nodos[cuerpo].que == Que.Bloque and t.nodos[cuerpo].dato == 0 { return None; }
+    Some(da.max(lo_mas(ref t, mut m, cuerpo)?))
+}
+
+fn de_una_cuenta(t: ref Tipador, m: mut Mirado, n: U32) -> Option[U64] effects { alloc } {
+    let x = ref t.nodos[n];
+    let izq = tipador.suyo(ref t, n, 0);
+    let der = tipador.suyo(ref t, n, 1);
+    let uno = lo_mas(ref t, mut m, izq);
+    let otro = lo_mas(ref t, mut m, der);
+    let literal = if t.nodos[der].que == Que.Entero { t.textos[t.nodos[der].dato].parse_u64() } else { None };
+    let op = ref con_tipos.CUENTAS[x.dato];
+    if op == "&" { return match uno { Some(a) => Some(a.min(otro.unwrap_or(a))), None => otro }; }
+    if op == "%" {
+        let b = otro?;
+        if b == 0 or uno.is_none() and not es_sin_signo(ref como_se_llama(ref t, t.nodos[izq].tipo)) { return None; }
+        return Some((b - 1).min(uno.unwrap_or(b)));
+    }
+    if op == ">>" {
+        let cuantos = literal?;
+        let tipo = como_se_llama(ref t, t.nodos[izq].tipo);
+        let a = match uno {
+            Some(a) => a,
+            None => { if es_sin_signo(ref tipo) { lo_que_cabe(ref tipo)? } else { return None; } },
+        };
+        return if cuantos < 64 { Some(a >> cuantos) } else { None };
+    }
+    let a = uno?;
+    if op == "<<" {
+        let cuantos = literal?;
+        // Los bits que se salen se pierden, y el de arriba puede ser el signo.
+        let cabe = lo_que_cabe(ref como_se_llama(ref t, x.tipo))?;
+        return if cuantos < 64 and a <= cabe >> cuantos { Some(a << cuantos) } else { None };
+    }
+    let b = otro?;
+    match op {
+        "+" => if a > 18446744073709551615 - b { None } else { Some(a + b) },
+        "*" => if b > 0 and a > 18446744073709551615 / b { None } else { Some(a * b) },
+        "/" => Some(a / literal.unwrap_or(1).max(1)),
+        "min" => Some(a.min(b)),
+        "max" => Some(a.max(b)),
+        // Como mucho, todos los bits que lleva el mayor.
+        "|" | "^" => {
+            let mut todos = a.max(b);
+            for k in [1, 2, 4, 8, 16, 32] { todos |= todos >> k; }
+            Some(todos)
+        },
+        _ => None,
+    }
+}
+
+/// Lo que se sabe de cada cuenta, comparación e `if` del fichero de entrada, que tiene `hay` fichas (`Fuente.saben`). Una función
+/// genérica está una vez por copia.
+fn que_saben(t: ref Tipador, hay: U64) -> List[Sabido] effects { alloc } {
+    let mut da = [Sabido { veces: 0, tipo: "", izq: 0, der: 0, juntos: true } for _k in 0..hay];
+    let mut m = por_mirar(ref t);
+    for n, x in t.nodos {
+        if x.que not in [Que.Si, Que.Compara, Que.Cuenta] or x.ficha >= hay { continue; }
+        let tipo = como_se_llama(ref t, x.tipo);
+        let mut nuevo = da[x.ficha].copy();
+        nuevo.tipo = if nuevo.veces == 0 or nuevo.tipo == tipo { tipo } else { "" };
+        nuevo.veces += 1;
+        if x.que != Que.Si {
+            let a = tipador.suyo(ref t, n, 0);
+            let b = tipador.suyo(ref t, n, 1);
+            nuevo.izq = nuevo.izq.max(lo_mas(ref t, mut m, a).unwrap_or(18446744073709551615));
+            nuevo.der = nuevo.der.max(lo_mas(ref t, mut m, b).unwrap_or(18446744073709551615));
+            nuevo.juntos = nuevo.juntos
+                and t.nodos[a].que != Que.Convierte
+                and t.nodos[b].que != Que.Convierte
+                and t.nodos[a].tipo == t.nodos[b].tipo;
+        }
+        da[x.ficha] = nuevo;
     }
     da
 }
