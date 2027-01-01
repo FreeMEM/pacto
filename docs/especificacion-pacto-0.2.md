@@ -740,6 +740,19 @@ Y los `match` de dos casos, y los `if` que van uno dentro de otro:
 
 El `let … else` vale también si el `match` es lo que da la función, aunque el caso corto no lleve `return`: `None => 0`. Un caso que empieza por `let mut y = x;` pasa a `Some(mut y)`. Un `match` se queda como está si lo de detrás usa otra variable que se llama igual que una de las de dentro, y si el caso que se va usa el error: `Err(e) => { return Err(e.to_text()); }`.
 
+Y al final, lo que pregunta varias veces por lo mismo:
+
+| Antes | Después |
+|---|---|
+| `x >= a and x <= b` | `x in a..=b`; con `x < b`, `x in a..b` |
+| `x > 0 and x < n`, entre enteros | `x in 1..n` |
+| `x < a or x > b`, entre enteros | `x not in a..=b` |
+| `x == 3 or x == 5 or x == 7` | `x in [3, 5, 7]` |
+| `x != 3 and x != 5` | `x not in [3, 5]` |
+| `not (x == 3 or x == 5)` | `x not in [3, 5]`; los paréntesis que sobran se van |
+
+Las comparaciones tienen que ir seguidas, y `x` y los extremos no pueden llamar a una función. Con decimales, `x < a or x > b` se queda como está: si `x` no es un número, es falso, y `x not in a..=b`, cierto. `x >= a - 8 and x < b` tampoco cambia, porque se leería peor, ni lo que solo deja un valor, como `x >= 3 and x < 4`.
+
 El compilador prueba cada cambio: solo se queda si el programa sigue sin errores y sin más avisos que antes. No toca un programa con errores ni un trozo con un comentario que se perdería. El programa hace lo mismo, con una salvedad: un `sum` se desborda en 64 bits, así que puede no pararse a medias donde antes se paraba, y mira si cabe al acabar. Si el fichero estaba con su formato, sigue con él; si no, solo cambia eso.
 
 ## Pacto para personas

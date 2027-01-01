@@ -112,11 +112,11 @@ pub fn arg(g: ref Gen, k: U32, j: U64) -> U32 { tipos.arg(ref g.m.t.c.t, k, j) }
 /// Sin condiciones, a cualquier hondura.
 fn sin_condiciones(g: mut Gen, k: U32) -> U32 effects { alloc } {
     let suyo = tipador.base_de(mut g.m.t, k);
-    if suyo == 0 or suyo == g.m.t.nunca { return g.m.t.c.t.b.unidad; }
+    if suyo in [0, g.m.t.nunca] { return g.m.t.c.t.b.unidad; }
     let n = tipos.nombre(ref g.m.t.c.t, suyo);
     let entra = {
         let s = ref g.m.t.c.t.s;
-        n == s.lista or n == s.array or n == s.opcion or n == s.resultado
+        n in [s.lista, s.array, s.opcion, s.resultado]
     };
     if not entra { return suyo; }
     let hay = tipos.cuantos(ref g.m.t.c.t, suyo);

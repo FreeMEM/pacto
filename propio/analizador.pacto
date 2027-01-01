@@ -284,7 +284,7 @@ pub fn en_decimal(escrito: ref Text) -> Text effects { alloc } {
 
 /// Si una letra se ve al escribirla. No, las de control ni los espacios que no son el espacio.
 fn se_ve(c: U64) -> Bool {
-    if c < 160 { return c >= 32 and (c < 127); }
+    if c < 160 { return c in 32..127; }
     c not in [160, 173, 5760]
         and c not in 8192..=8207
         and c not in 8232..=8239
@@ -315,7 +315,7 @@ pub fn entre_comillas(t: ref Text) -> Text effects { alloc } {
             _ => c & 7,
         };
         for k in 1..largo { n = n * 64 + b[i + k] % 64; }
-        let corta: U8 = if c == b'\\' or c == comilla { c }
+        let corta: U8 = if c in [b'\\', comilla] { c }
             else if c == b'\n' { b'n' }
             else if c == b'\r' { b'r' }
             else if c == b'\t' { b't' }

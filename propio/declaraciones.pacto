@@ -155,7 +155,7 @@ fn vuelve(c: mut Comprobador, primeras: ref List[U32], t: U32, b: mut Busca) -> 
         return true;
     }
     let args = tipos.cuantos(ref c.t, t);
-    if n == c.t.s.opcion or n == c.t.s.resultado {
+    if n in [c.t.s.opcion, c.t.s.resultado] {
         for k in 0..args {
             let a = tipos.arg(ref c.t, t, k);
             if vuelve(mut c, ref primeras, a, mut b) { return true; }
@@ -300,9 +300,9 @@ fn cruza(c: ref Comprobador, t: U32, modo: U32) -> Bool {
     let de = if hay { tipos.nombre(ref c.t, tipos.arg(ref c.t, t, 0)) } else { n };
     let recurso = es_forma(ref c, n, Forma.Recurso);
     let quiza = n == c.t.s.opcion and hay and es_forma(ref c, de, Forma.Recurso);
-    let simple = tipos.es_entero(ref c.t, n) or tipos.es_decimal(ref c.t, n) or n == c.t.s.logico or n == c.t.s.cptr;
+    let simple = tipos.es_entero(ref c.t, n) or tipos.es_decimal(ref c.t, n) or n in [c.t.s.logico, c.t.s.cptr];
     let numeros = hay and (tipos.es_entero(ref c.t, de) or tipos.es_decimal(ref c.t, de));
-    let elementos = (n == c.t.s.lista or n == c.t.s.array) and numeros;
+    let elementos = n in [c.t.s.lista, c.t.s.array] and numeros;
     if modo == analizador.modo_ref() { return recurso or n == c.t.s.texto or elementos; }
     simple or recurso or quiza or (modo == analizador.modo_mut() and elementos)
 }

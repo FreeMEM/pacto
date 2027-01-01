@@ -979,6 +979,56 @@ fn ya_atras(l: ref List[I64]) -> List[I64] effects { alloc } {
     da + otra
 }
 
+enum Dia { Lunes, Jueves, Sabado, Domingo }
+
+const TECHO: I64 = 9;
+
+type Sitio {
+    x: I64,
+    son: List[U8],
+    dia: Dia,
+    dice: Text,
+}
+
+/// Lo que cabe en un `in`.
+fn estan(s: ref Sitio, c: U8, x: I64, y: F64, k: U64) -> List[Bool] effects { alloc } {
+    [
+        c >= 48 and c <= 57 or c >= 65 and c < 91 or c == 45 or c == 46 or c == 95,
+        c < 48 or c > 57,
+        47 < c and 58 > c,
+        k < s.son.len() and s.son[k] >= 2 and s.son[k] <= 7,
+        s.x > 0 and s.x < TECHO,
+        s.x <= 0 or TECHO < s.x,
+        x < s.x and -3 <= x,
+        y >= 0.5 and y < 1.5,
+        not (y >= 0.5 and y <= 2.0),
+        s.dia == Dia.Sabado or s.dia == Dia.Domingo,
+        not (s.dice == "uno" or s.dice == "dos") and s.dice != "tres" and s.dice != "",
+        x != 0 and x != TECHO and (x + 1 == 3 or x + 1 == 5),
+        (x == 3 or x == 7) == (k == 1 or k == 2),
+        s.son.len() >= 1 and s.son.len() <= 2,
+    ]
+}
+
+/// Lo que no cabe, o se leería peor: con decimales, uno que no es un número; un solo valor; una llamada; una cuenta delante de los
+/// puntos; un comentario; y lo que podría fallar antes de tiempo.
+fn no_estan(s: ref Sitio, x: I64, y: F64, k: U64) -> List[Bool] effects { alloc } {
+    [
+        y < 0.5 or y > 2.0,
+        x >= 3 and x < 4,
+        por_dos(x) == 4 or por_dos(x) == 6,
+        x >= s.x - 2 and x < s.x + 2,
+        // Un comentario en medio.
+        x == 3 // la primera
+            or x == 7,
+        x < 0 and x >= s.x / k.wrap_i64(),
+        x == 3 or k == 3,
+        x > 3 and x <= 7,
+    ]
+}
+
+fn por_dos(x: I64) -> I64 { x * 2 }
+
 fn main(k: Key[Console]) effects { console.print, alloc, fs.read } {
     let mut dos: List[U64] = [1, 9];
     let mut tres: U64 = 3;
@@ -1063,5 +1113,14 @@ fn main(k: Key[Console]) effects { console.print, alloc, fs.read } {
         k.print(f"{x} {sin_contar_dentro(ref x)}");
         k.print(contando(mut x));
         k.print(f"{x}");
+    }
+    let nada = 0.0 / 0.0;
+    for x in [-4, -3, 0, 2, 3, 4, 7, 9, 10] {
+        let dia = [Dia.Lunes, Dia.Jueves, Dia.Sabado, Dia.Domingo][x & 3];
+        let s = Sitio { x, son: [x.wrap_u8(), 2, 8][..x & 3], dia, dice: ["", "uno", "tres", "ocho"][x & 3].copy() };
+        for c in "/0z9:A[-._".bytes() { k.print(estan(ref s, c, x - 1, x.to_f64() / 2.0, 1)); }
+        k.print(estan(ref s, 50, 3, nada, 0));
+        k.print(no_estan(ref s, x + 1, nada, 2));
+        k.print(no_estan(ref s, x, x.to_f64(), 3));
     }
 }

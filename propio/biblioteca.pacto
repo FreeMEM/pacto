@@ -372,7 +372,7 @@ fn coincide(c: mut Comprobador, m: ref Cabecera, modo: U32, t: U32, x: U64) -> B
         return en.de == De.Puntero and m.tipos[en.a].de != De.Puntero;
     }
     if nombre == c.t.s.texto { return apunta(mut c, ref m, c.t.b.u8, x); }
-    if nombre == c.t.s.lista or nombre == c.t.s.array {
+    if nombre in [c.t.s.lista, c.t.s.array] {
         let a = tipos.arg(ref c.t, t, 0);
         return apunta(mut c, ref m, a, x);
     }
@@ -408,7 +408,7 @@ fn coincide(c: mut Comprobador, m: ref Cabecera, modo: U32, t: U32, x: U64) -> B
 /// memoria de solo lectura. Un recurso solo lo toca C: ahí no importa.
 fn c_escribe_en_ref(c: ref Comprobador, m: ref Cabecera, modo: U32, t: U32, x: U64) -> Bool {
     let n = tipos.nombre(ref c.t, t);
-    let datos = n == c.t.s.texto or n == c.t.s.lista or n == c.t.s.array;
+    let datos = n in [c.t.s.texto, c.t.s.lista, c.t.s.array];
     modo == analizador.modo_ref() and datos and m.tipos[x].de == De.Puntero and not m.tipos[x].fijo
 }
 

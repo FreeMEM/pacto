@@ -5,7 +5,7 @@ module propio.mejora level 1
 // escribe más corto lo que se cuenta desde el final de una lista, `l[-1]`, `l[2..]`, y también `x += y`, `l.is_empty()` y las sumas
 // de textos, `f"a{x}"`. Después, los `if` que se quedan con el menor o con el mayor de dos pasan a `.min` y `.max`. Y al final, los
 // `match` de dos casos pasan a `v?`, `let … else`, `if let`, `unwrap_or` o `is_some`; dos `if` que van uno dentro de otro, a uno con
-// `and`; y `else { if … }`, a `else if …`.
+// `and`; y `else { if … }`, a `else if …`. Lo último, `x >= a and x < b`, que pasa a `x in a..b`, y `x == a or x == b`, a `x in [a, b]`.
 // Y antes de esos bucles, `for i in 0..l.len()` pasa a `for x in l` si con la `i` solo se mira `l[i]`, y `while i > 0 { i -= 1; … }`, a
 // `for i in 0..n reversed`. Solo está escrita en Pacto.
 //
@@ -48,8 +48,8 @@ type Fuente {
     dan: List[U64],
     /// Los `for` sobre un rango de enteros sin signo, y las asignaciones de uno.
     sin_signo: List[U64],
-    /// Por cada ficha, si es un `if` que compara dos números del mismo tipo: 1, enteros con signo; 4, sin él; 2, con decimales; otra
-    /// cosa, no.
+    /// Por cada ficha, si es un `if` que compara dos números del mismo tipo, o el signo de una comparación: 1, enteros con signo; 4,
+    /// sin él; 2, con decimales; otra cosa, no.
     comparan: List[U32],
 }
 
@@ -263,7 +263,7 @@ fn el_primero(f: ref Fuente, v: ref Vuelta, da: U32, fin: U64, si_no: U32) -> Op
 fn cambio(f: ref Fuente, a: U64, b: U64, formas: List[Text]) -> Option[Cambio] {
     let desde = f.l.fichas[a].desde;
     let hasta = f.l.fichas[b].hasta;
-    if any(c.desde >= desde and c.desde < hasta for c in f.l.comentarios) { return None; }
+    if any(c.desde in desde..hasta for c in f.l.comentarios) { return None; }
     Some(Cambio { desde, hasta, linea: f.l.fichas[a].linea, formas, dicen: [] })
 }
 
@@ -309,7 +309,7 @@ fn con_let(
         }
     }
     let dicho = if hay_tipo { copia(ref f, a + 4, igual - 1) } else { sin_tipo };
-    let tipo = if dicho == "" or dicho == sobra { "" } else { ": " + dicho };
+    let tipo = if dicho in ["", sobra] { "" } else { ": " + dicho };
     // Con `mut` solo si cambia después.
     let mut formas: List[Text] = [];
     for x in valen { formas += [f"let {nombre}{tipo} = {x};", f"let mut {nombre}{tipo} = {x};"]; }
@@ -1445,6 +1445,196 @@ fn lee(fuente: ref Text, t: ref Tipador) -> Option[Fuente] effects { alloc } {
     Some(f)
 }
 
+// --- estar entre dos, o entre varios ---
+
+/// Lo que se mira, dónde tiene que estar, y la última de las comparaciones que lo dicen.
+type Entre {
+    mira: U32,
+    donde: Text,
+    hasta: U64,
+}
+
+/// La última ficha de una expresión de las de `sin_llamadas`, o de un texto.
+fn ultima(f: ref Fuente, n: U32) -> U64 {
+    match forma(ref f, n) {
+        Forma.Unario => ultima(ref f, hijo(ref f, n, 0)),
+        Forma.Binario => ultima(ref f, hijo(ref f, n, 1)),
+        Forma.Miembro => dato(ref f, n),
+        Forma.Metodo if palabra(ref f, dato(ref f, n)) != "[" => cierre(ref f, dato(ref f, n) + 1),
+        Forma.Parentesis | Forma.Indice | Forma.Metodo => cierre(ref f, ficha(ref f, n)),
+        _ => ficha(ref f, n),
+    }
+}
+
+/// Cómo va `n` en el fuente.
+fn tal_cual(f: ref Fuente, n: U32) -> Text effects { alloc } { copia(ref f, empieza_en(ref f, n), ultima(ref f, n)) }
+
+/// Las condiciones que une un mismo signo, `and` u `or`, de izquierda a derecha.
+fn unidas(f: ref Fuente, n: U32, op: ref Text, son: mut List[U32]) effects { alloc } {
+    if forma(ref f, n) == Forma.Binario and palabra(ref f, ficha(ref f, n)) == op {
+        unidas(ref f, hijo(ref f, n, 0), ref op, mut son);
+        unidas(ref f, hijo(ref f, n, 1), ref op, mut son);
+    } else {
+        son.push(n);
+    }
+}
+
+/// El signo de la comparación `n`. Con `vuelta`, leída de derecha a izquierda; con `niega`, el contrario.
+fn signo_de(f: ref Fuente, n: U32, vuelta: Bool, niega: Bool) -> Text effects { alloc } {
+    let op = palabra(ref f, ficha(ref f, n));
+    let al_derecho = match op {
+        "<" if vuelta => ">",
+        "<=" if vuelta => ">=",
+        ">" if vuelta => "<",
+        ">=" if vuelta => "<=",
+        _ => op.copy(),
+    };
+    match al_derecho {
+        "<" if niega => ">=",
+        "<=" if niega => ">",
+        ">" if niega => "<=",
+        ">=" if niega => "<",
+        _ => al_derecho,
+    }
+}
+
+/// Si calcularlo no puede fallar.
+fn no_falla(f: ref Fuente, n: U32) -> Bool {
+    match forma(ref f, n) {
+        Forma.Entero | Forma.Decimal | Forma.Variable => true,
+        Forma.Miembro | Forma.Parentesis => no_falla(ref f, hijo(ref f, n, 0)),
+        Forma.Unario => forma(ref f, hijo(ref f, n, 0)) in [Forma.Entero, Forma.Decimal],
+        _ => false,
+    }
+}
+
+/// `a..b`, si se mira que sea `>= a` y `< b`; `a..=b`, si `<= b`. `> 0` es `>= 1`: el `0` solo lo lleva un entero.
+fn limites(f: ref Fuente, bajo: ref Text, desde: U32, alto: ref Text, hasta: U32) -> Option[Text] effects { alloc } {
+    if not sin_llamadas(ref f, desde) or not sin_llamadas(ref f, hasta) { return None; }
+    // `a - 8..b` se lee peor.
+    if forma(ref f, desde) == Forma.Binario { return None; }
+    let de_uno = bajo == ">" and forma(ref f, desde) == Forma.Entero and es_cero(ref f, desde);
+    if bajo != ">=" and not de_uno or alto not in ["<", "<="] { return None; }
+    let a = if de_uno { Some(1.0) } else { numero(ref f, desde) };
+    let b = numero(ref f, hasta);
+    if a.is_some() and b.is_some() {
+        // En `3..4` no hay más que un entero, y en `4..3`, ninguno.
+        let hay = b.unwrap_or(0.0) - a.unwrap_or(0.0);
+        let decimal = forma(ref f, hasta) == Forma.Decimal;
+        if hay <= 0.0 or alto == "<" and hay <= 1.0 and not decimal { return None; }
+    }
+    let de = if de_uno { "1" } else { tal_cual(ref f, desde) };
+    let une = if alto == "<" { ".." } else { "..=" };
+    Some(f"{de}{une}{tal_cual(ref f, hasta)}")
+}
+
+/// `x >= a and x < b` es `x in a..b`, y `x < a or x >= b`, con `niega`, `x not in a..b`. `k`: cuál es la primera de las dos.
+fn en_rango(f: ref Fuente, son: ref List[U32], k: U64, niega: Bool) -> Option[Entre] effects { alloc } {
+    if k + 1 >= son.len() { return None; }
+    let uno = analizador.sin_parentesis(ref f.l.arbol, son[k]);
+    let otro = analizador.sin_parentesis(ref f.l.arbol, son[k + 1]);
+    for n in [uno, otro] {
+        if forma(ref f, n) != Forma.Binario { return None; }
+        // Con decimales, si `x` no es un número, `x < a or x > b` es falso, y `x not in a..=b`, cierto.
+        let signo = ficha(ref f, n);
+        if niega and (signo >= f.comparan.len() or f.comparan[signo] not in [1, 4]) { return None; }
+    }
+    for lados in 0..4 {
+        let a: U64 = lados % 2;
+        let b: U64 = lados / 2;
+        let mira = hijo(ref f, uno, a);
+        if es_fijo(ref f, mira) or not sin_llamadas(ref f, mira) or not iguales(ref f, mira, hijo(ref f, otro, b)) {
+            continue;
+        }
+        let es = signo_de(ref f, uno, a == 1, niega);
+        let y_es = signo_de(ref f, otro, b == 1, niega);
+        let desde = hijo(ref f, uno, 1 - a);
+        let hasta = hijo(ref f, otro, 1 - b);
+        let mut donde = limites(ref f, ref es, desde, ref y_es, hasta);
+        // Si antes iba el final, ahora el principio se calcula siempre.
+        if donde.is_none() and no_falla(ref f, desde) and no_falla(ref f, hasta) {
+            donde = limites(ref f, ref y_es, hasta, ref es, desde);
+        }
+        if let Some(donde) = donde { return Some(Entre { mira, donde, hasta: k + 1 }); }
+    }
+    None
+}
+
+/// `x == a or x == b` es `x in [a, b]`, y `x != a and x != b`, `x not in [a, b]`. `k`: cuál es la primera; `op`, `==` o `!=`.
+fn en_varios(f: ref Fuente, son: ref List[U32], k: U64, op: Text) -> Option[Entre] effects { alloc } {
+    let mut valen: List[Text] = [];
+    let mut mira: U32 = 0;
+    for n in son[k..] {
+        let c = analizador.sin_parentesis(ref f.l.arbol, n);
+        if forma(ref f, c) != Forma.Binario or palabra(ref f, ficha(ref f, c)) != op { break; }
+        let x = hijo(ref f, c, 0);
+        let v = hijo(ref f, c, 1);
+        if valen.is_empty() {
+            if es_fijo(ref f, x) or not sin_llamadas(ref f, x) { break; }
+            mira = x;
+        } else if not iguales(ref f, mira, x) {
+            break;
+        }
+        if es_none(ref f, v) or not sin_llamadas(ref f, v) and forma(ref f, v) != Forma.Texto { break; }
+        valen.push(tal_cual(ref f, v));
+    }
+    if valen.len() < 2 { return None; }
+    Some(Entre { mira, donde: f"[{valen.join(", ")}]", hasta: k + valen.len() - 1 })
+}
+
+/// Lo que se pregunta con varias comparaciones unidas por `and` u `or` y cabe en un `in`. Si no hay más que eso entre unos paréntesis,
+/// sobran, y un `not` delante le da la vuelta.
+fn estar(f: ref Fuente) -> List[Cambio] effects { alloc } {
+    let mut son: List[Cambio] = [];
+    let mut encima: List[U32] = [0; f.l.arbol.nodos.len()];
+    for n in 0..encima.len() { for k in 0..cuantos(ref f, n) { encima[hijo(ref f, n, k)] = n; } }
+    for n, nodo in f.l.arbol.nodos {
+        let op = palabra(ref f, nodo.ficha);
+        if nodo.forma != Forma.Binario or op not in ["and", "or"] { continue; }
+        let arriba = encima[n];
+        if forma(ref f, arriba) == Forma.Binario and palabra(ref f, ficha(ref f, arriba)) == op { continue; }
+        let mut unen: List[U32] = [];
+        unidas(ref f, n, ref op, mut unen);
+        let mut k: U64 = 0;
+        while k < unen.len() {
+            let mut niega = op == "or";
+            let mut es = en_rango(ref f, ref unen, k, niega);
+            if es.is_none() {
+                niega = not niega;
+                es = en_varios(ref f, ref unen, k, if niega { "!=" } else { "==" });
+            }
+            let Some(e) = es else {
+                k += 1;
+                continue;
+            };
+            let mut a = empieza_en(ref f, unen[k]);
+            let mut b = ultima(ref f, unen[e.hasta]);
+            if k == 0 and e.hasta + 1 == unen.len() and forma(ref f, arriba) == Forma.Parentesis {
+                let fuera = encima[arriba];
+                let signo = ficha(ref f, fuera);
+                let le_da_la_vuelta = forma(ref f, fuera) == Forma.Unario and palabra(ref f, signo) == "not";
+                let sobran = forma(ref f, fuera) == Forma.Binario and palabra(ref f, signo) in ["and", "or"]
+                    or forma(ref f, fuera) == Forma.Brazo and hijo(ref f, fuera, 2) == arriba;
+                if le_da_la_vuelta {
+                    a = signo;
+                    b += 1;
+                    niega = not niega;
+                } else if sobran and f.b[f.l.fichas[a - 1].desde - 1] == b' ' {
+                    a -= 1;
+                    b += 1;
+                }
+            }
+            k = e.hasta + 1;
+            if hay_nota(ref f, f.l.fichas[a].desde, f.l.fichas[b].hasta) { continue; }
+            let no = if niega { "not " } else { "" };
+            if let Some(c) = cambio(ref f, a, b, [f"{tal_cual(ref f, e.mira)} {no}in {e.donde}"]) {
+                pon_en_orden(mut son, c);
+            }
+        }
+    }
+    son
+}
+
 // --- los `match` de dos casos ---
 
 /// Un caso de un `match` sin condición: su patrón, lo que hace, y la primera y la última ficha de lo que hace.
@@ -1615,9 +1805,7 @@ fn corrido(f: ref Fuente, desde: U64, hasta: U64, antes: U64, ahora: U64) -> Tex
 }
 
 /// Si hay un comentario entre dos bytes.
-fn hay_nota(f: ref Fuente, desde: U64, hasta: U64) -> Bool {
-    any(c.desde >= desde and c.desde < hasta for c in f.l.comentarios)
-}
+fn hay_nota(f: ref Fuente, desde: U64, hasta: U64) -> Bool { any(c.desde in desde..hasta for c in f.l.comentarios) }
 
 /// Un cambio que se lleva trozos enteros del fuente: `quedan`, de un byte a otro. Un comentario que no esté en uno de ellos se perdería.
 fn con_trozos(
@@ -1631,10 +1819,8 @@ fn con_trozos(
     let desde = f.l.fichas[a].desde;
     let hasta = f.l.fichas[b].hasta;
     for c in f.l.comentarios {
-        if c.desde < desde or c.desde >= hasta { continue; }
-        if not any(quedan[2 * k] <= c.desde and c.desde < quedan[2 * k + 1] for k in 0..quedan.len() / 2) {
-            return None;
-        }
+        if c.desde not in desde..hasta { continue; }
+        if not any(c.desde in quedan[2 * k]..quedan[2 * k + 1] for k in 0..quedan.len() / 2) { return None; }
     }
     Some(Cambio { desde, hasta, linea: f.l.fichas[a].linea, formas, dicen })
 }
@@ -2588,13 +2774,13 @@ fn sin_signo(t: ref Tipador) -> List[U64] effects { alloc } {
     [x for x in da if x not in no]
 }
 
-/// Por cada ficha, lo que compara el `if` que empieza en ella (`Fuente.comparan`). Una función genérica está una vez por copia: si no
-/// dicen lo mismo, 3.
+/// Por cada ficha, lo que compara, si es un signo, o el `if` que empieza en ella (`Fuente.comparan`). Una función genérica está una vez
+/// por copia: si no dicen lo mismo, 3.
 fn que_comparan(t: ref Tipador) -> List[U32] effects { alloc } {
     let mut da: List[U32] = [];
     for n, x in t.nodos {
-        if x.que != Que.Si { continue; }
-        let c = tipador.suyo(ref t, n, 0);
+        if x.que not in [Que.Si, Que.Compara] { continue; }
+        let c = if x.que == Que.Si { tipador.suyo(ref t, n, 0) } else { n };
         let mut es: U32 = 3;
         if t.nodos[c].que == Que.Compara {
             let a = tipador.suyo(ref t, c, 0);
@@ -2707,20 +2893,21 @@ fn de_fuente(
     let mut paso: U64 = 0;
     // Los bucles que cuentan y los `match` que no se han podido cambiar.
     let mut no: List[Text] = [];
-    while paso < 7 {
+    while paso < 8 {
         let Some(t) = mira(ref ruta, ref nuevo, ref en, ref leer) else {
             return Err(f"{ruta} tiene errores: míralos con pacto check {ruta}");
         };
         let Some(f) = lee(ref nuevo, ref t) else { return Err(f"no puedo leer {ruta}"); };
         let mut cambia = false;
-        while paso < 7 and not cambia {
+        while paso < 8 and not cambia {
             let son = match paso {
                 0 => de_avisos(ref f, ref t.c.avisos),
                 1 | 6 => cortos(ref f),
                 2 => sin_indices(ref f, ref no),
                 3 => todos(ref f),
                 4 => menores(ref f),
-                _ => casos(ref f, ref no),
+                5 => casos(ref f, ref no),
+                _ => estar(ref f),
             };
             let hay = not son.is_empty();
             let mut o = obra(ref ruta, ref en, ref f, son, t.c.avisos.len());

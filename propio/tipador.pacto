@@ -405,7 +405,7 @@ fn olvida(t: mut Tipador, hasta: U64) { t.vivas.truncate(hasta); }
 /// Lleva un valor a otro tipo: si es el mismo, tal cual; un entero de otra anchura o uno con condición, comprobándolo.
 fn lleva(t: mut Tipador, x: U32, a: U32, f: U32) -> U32 effects { alloc } {
     let de = de_tipo(ref t, x);
-    if de == a or de == t.nunca or a == 0 { return x; }
+    if de in [a, t.nunca] or a == 0 { return x; }
     let ba = base_de(mut t, a);
     let bd = base_de(mut t, de);
     let de_enteros = es_entero(ref t, ba) and es_entero(ref t, bd);
@@ -889,12 +889,8 @@ fn mira_si_suelta(t: mut Tipador, k: U32) -> Bool effects { alloc } {
     let k = base_de(mut t, k);
     if k == 0 { return false; }
     let n = tipos.nombre(ref t.c.t, k);
-    if n == t.c.t.s.texto or n == t.c.t.s.lista { return true; }
-    let lleva = if n == t.c.t.s.opcion or n == t.c.t.s.resultado {
-        base.valen(ref t.c, k)
-    } else {
-        lo_que_lleva(mut t, k)
-    };
+    if n in [t.c.t.s.texto, t.c.t.s.lista] { return true; }
+    let lleva = if n in [t.c.t.s.opcion, t.c.t.s.resultado] { base.valen(ref t.c, k) } else { lo_que_lleva(mut t, k) };
     for x in lleva { if suelta_algo(mut t, x) { return true; } }
     es_recurso(ref t, k)
 }
