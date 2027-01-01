@@ -1464,7 +1464,18 @@ fn patron_literal(c: mut Comprobador, n: U32, t: U32) effects { alloc } {
     if b == 0 { return; }
     let que = forma(ref c, n);
     if que == Forma.PatronEntero {
-        if not es_entero(ref c, b) { patron_ajeno(mut c, "el patrón es un número entero", t, f); }
+        if not es_entero(ref c, b) {
+            patron_ajeno(mut c, "el patrón es un número entero", t, f);
+            return;
+        }
+        if b == c.t.b.entero { return; }
+        let menos = c.l.arbol.nodos[n].dato == 1;
+        let cifras = analizador.en_decimal(ref c.l.fichas[if menos { f + 1 } else { f }].texto);
+        let como = if menos and cifras != "0" { "-" + cifras } else { cifras };
+        let tipo = texto(ref c, tipos.nombre(ref c.t, b));
+        if not genericos.cabe(ref como, ref tipo) {
+            mal(mut c, "E0707", f"{genericos.no_cabe_en(ref como, ref tipo)}: este caso no encaja nunca", f);
+        }
     } else if que == Forma.PatronTexto {
         if tipos.nombre(ref c.t, b) != c.t.s.texto { patron_ajeno(mut c, "el patrón es un texto", t, f); }
     } else if tipos.nombre(ref c.t, b) != c.t.s.logico {

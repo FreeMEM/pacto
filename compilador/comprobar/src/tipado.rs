@@ -6,7 +6,7 @@
 //! compilado comprueba), y qué lecturas mueven, copian o solo miran. Lo que no se puede deducir es E0901.
 
 use crate::expr::es_el_menor;
-use crate::tipos::{metodo_llave, preludio, recibe_llave, Ty, T};
+use crate::tipos::{metodo_llave, no_cabe_en, preludio, recibe_llave, Ty, T};
 use pacto_sintaxis::ast::*;
 use pacto_sintaxis::{fmt_expr, Arreglo, Diag, Pos};
 use std::cell::RefCell;
@@ -667,19 +667,9 @@ pub fn copias(p: &TPrograma) -> HashMap<String, std::rc::Rc<Copia>> {
                     return;
                 }
                 van.reverse();
-                // Un literal que no cabe ya ha apuntado lo suyo.
-                let antes = c.cambios.remove(&x.pos);
-                let antes = antes.iter().flat_map(|l| l.iter()).map(|y| Cambio { a: y.a.clone(), pos: y.pos });
-                let todos = antes.chain(van).collect();
-                c.cambios.insert(x.pos, todos);
+                c.cambios.insert(x.pos, van.into());
                 return;
             }
-            TK::Int(n) => if let TN::Int(t) = p.base(&e.ty) {
-                let (menor, mayor) = t.rango();
-                if *n < menor || *n > mayor {
-                    c.cambios.insert(e.pos, [Cambio { a: t.nombre(), pos: e.pos }].into());
-                }
-            },
             TK::Arit(..) | TK::Neg(_) => if let TN::Int(t) = p.base(&e.ty) {
                 c.cuentas.insert(e.pos, t);
             },
@@ -706,10 +696,7 @@ pub fn copias(p: &TPrograma) -> HashMap<String, std::rc::Rc<Copia>> {
             _ => {}
         }
         e.bloques(&mut |b| asignaciones(b, c));
-        // `-128` cabe en un `I8` aunque 128 no: se mira el número con su signo.
-        if !matches!(&e.k, TK::Neg(x) if matches!(x.k, TK::Int(_))) {
-            e.hijos(&mut |h| mira(p, h, c));
-        }
+        e.hijos(&mut |h| mira(p, h, c));
     }
     let mut m = HashMap::new();
     for f in &p.funciones {
@@ -792,15 +779,16 @@ fn nombre_copia(base: &str, args: &[TN]) -> String {
     format!("{base}[{}]", a.join(", "))
 }
 
-/// ¿Es un número escrito, con su menos o sin él, que se sale de un tipo entero?
-fn no_cabe(e: &Expr, t: &TN) -> bool {
-    let TN::Int(t) = t else { return false };
+/// ¿Es un número escrito, con su menos o sin él, o una cuenta de ellos, y alguno se sale de un tipo entero?
+fn no_cabe(e: &Expr, tipo: &TN) -> bool {
+    let TN::Int(t) = tipo else { return false };
     let n = match &e.k {
         ExprK::Int(n) => *n,
         ExprK::Unary { op: "-", expr } => match &expr.k {
             ExprK::Int(n) => -*n,
             _ => return false,
         },
+        ExprK::Bin { izq, der, .. } => return es_literal(e) && (no_cabe(izq, tipo) || no_cabe(der, tipo)),
         _ => return false,
     };
     let (menor, mayor) = t.rango();
@@ -1175,12 +1163,36 @@ impl<'p> Tipador<'p> {
     }
 
     fn e0901(&mut self, pos: Pos, msg: String) {
-        if self.errores.iter().any(|d| d.pos == pos) {
-            return;
+        let arreglo = Arreglo::nuevo("anotar_tipo", "escribe el tipo: let nombre: Tipo = ...");
+        self.mal(Diag::nuevo("E0901", "tipo_sin_resolver", msg, pos).con(vec![arreglo]));
+    }
+
+    /// Un error, una vez en cada sitio.
+    fn mal(&mut self, d: Diag) {
+        if self.errores.iter().all(|x| x.pos != d.pos) {
+            self.errores.push(d);
         }
-        let d = Diag::nuevo("E0901", "tipo_sin_resolver", msg, pos)
-            .con(vec![Arreglo::nuevo("anotar_tipo", "escribe el tipo: let nombre: Tipo = ...")]);
-        self.errores.push(d);
+    }
+
+    /// Un número entero escrito: toma el tipo que se pide o, si nada lo dice, es `I64`, o `U64` si no cabe. E0707 si no cabe en
+    /// el que toma. `n` es el número y `vale`, el mismo con su menos: -128 cabe en un I8, y 128 no.
+    fn entero(&mut self, n: i128, vale: i128, esp: Option<&TN>, pos: Pos, donde: Pos) -> TExpr {
+        let t = match esp.map(|t| self.base(t)) {
+            Some(TN::Int(i)) => i,
+            // Un literal en una genérica con `T: Num`, en su copia para decimales.
+            Some(TN::Float(b)) => return self.mk(TK::Float(n as f64), TN::Float(b), pos),
+            _ => IntT { bits: 64, con_signo: n <= i64::MAX as i128 },
+        };
+        let cabe = |t: &IntT, n: i128| (t.rango().0..=t.rango().1).contains(&n);
+        if !cabe(&t, vale) {
+            // Uno más ancho, en el que quepa también lo que ya cabía. No lo hay para un U64 y un número negativo.
+            let con_signo = t.con_signo || vale < 0;
+            let otros = [(16, con_signo), (32, con_signo), (64, con_signo), (64, false)].map(|(bits, con_signo)| IntT { bits, con_signo });
+            let otro = otros.into_iter().find(|o| cabe(o, vale) && cabe(o, t.rango().1)).or(Some(I64).filter(|o| cabe(o, vale)));
+            let arreglo = otro.map(|t| Arreglo::nuevo("ensanchar", format!("usa un tipo en el que quepa: {}", t.nombre())));
+            self.mal(Diag::nuevo("E0707", "tipos_incompatibles", no_cabe_en(vale, &t.nombre()), donde).con(arreglo.into_iter().collect()));
+        }
+        self.mk(TK::Int(n), TN::Int(t), pos)
     }
 
     fn declarar(&mut self, nombre: &str, ty: TN, mutable: bool, clase: Clase, pos: Pos) -> usize {
@@ -1223,18 +1235,19 @@ impl<'p> Tipador<'p> {
         }
     }
 
-    /// El tipo entero de una cuenta y sus dos lados, con los literales tomando el tipo del otro lado.
-    fn lados(&mut self, izq: &Expr, der: &Expr, esp: Option<&TN>) -> (TExpr, TExpr) {
+    /// El tipo entero de una cuenta y sus dos lados, con los literales tomando el tipo del otro lado. Si `compara`, el que no
+    /// cabe en él conserva el suyo: `x < 300` con `x: U8`.
+    fn lados(&mut self, izq: &Expr, der: &Expr, esp: Option<&TN>, compara: bool) -> (TExpr, TExpr) {
         let esp_int = esp.map(|t| self.base(t)).filter(|t| matches!(t, TN::Int(_) | TN::Float(_) | TN::List(_)));
         if manda_derecho(izq, der) {
             let d = self.expr(der, esp_int.as_ref(), false, false);
             let bd = self.base(&d.ty);
-            let i = self.expr(izq, Some(&bd), false, false);
+            let i = self.expr(izq, Some(&bd).filter(|t| !compara || !no_cabe(izq, t)), false, false);
             (i, d)
         } else {
             let i = self.expr(izq, if es_literal(izq) || es_lista_escrita(izq) { esp_int.as_ref() } else { None }, false, false);
             let bi = self.base(&i.ty);
-            let d = self.expr(der, Some(&bi), false, false);
+            let d = self.expr(der, Some(&bi).filter(|t| !compara || !no_cabe(der, t)), false, false);
             (i, d)
         }
     }
@@ -1292,16 +1305,7 @@ impl<'p> Tipador<'p> {
     fn expr_sin(&mut self, e: &Expr, esp: Option<&TN>, consume: bool, returning: bool) -> TExpr {
         let pos = e.pos;
         match &e.k {
-            ExprK::Int(v) => {
-                let ty = match esp.map(|t| self.base(t)) {
-                    Some(TN::Int(i)) => TN::Int(i),
-                    // Un literal en una genérica con `T: Num`, en su copia para decimales.
-                    Some(TN::Float(b)) => return self.mk(TK::Float(*v as f64), TN::Float(b), pos),
-                    _ if *v > i64::MAX as i128 => TN::Int(IntT { bits: 64, con_signo: false }),
-                    _ => TN::Int(I64),
-                };
-                self.mk(TK::Int(*v), ty, pos)
-            }
+            ExprK::Int(v) => self.entero(*v, *v, esp, pos, pos),
             ExprK::Float(x) => {
                 let ty = match esp.map(|t| self.base(t)) {
                     Some(TN::Float(b)) => TN::Float(b),
@@ -1392,7 +1396,10 @@ impl<'p> Tipador<'p> {
                     return self.mk(TK::No(caja(x)), TN::Bool, pos);
                 }
                 let esp_int = esp.map(|t| self.base(t)).or_else(|| (*op == "-" && es_el_menor(expr)).then_some(TN::Int(I64)));
-                let x = self.expr(expr, esp_int.as_ref(), false, false);
+                let x = match &expr.k {
+                    ExprK::Int(n) if *op == "-" => self.entero(*n, -n, esp_int.as_ref(), expr.pos, pos),
+                    _ => self.expr(expr, esp_int.as_ref(), false, false),
+                };
                 let ty = self.base(&x.ty);
                 let x = self.coercer(x, &ty, pos);
                 // `~x` es `x ^ todos los bits`.
@@ -1515,7 +1522,7 @@ impl<'p> Tipador<'p> {
             ExprK::For { var, inicio, fin, cuerpo, par } => {
                 if let Some(f) = fin {
                     let con: Option<Vec<usize>> = par.as_ref().map(|c| c.iter().filter_map(|(n, _)| self.buscar(n)).collect());
-                    let (a, b) = self.lados(inicio, f, None);
+                    let (a, b) = self.lados(inicio, f, None, false);
                     let ty = self.base(&a.ty);
                     let ty = if matches!(ty, TN::Int(_)) { ty } else { TN::Int(I64) };
                     let a = self.coercer(a, &ty, inicio.pos);
@@ -1589,13 +1596,7 @@ impl<'p> Tipador<'p> {
         }
         let cmp = ["==", "!=", "<", "<=", ">", ">="].iter().find(|o| **o == op).copied();
         if let Some(o) = cmp {
-            let (mut a, mut b) = self.lados(izq, der, None);
-            // Un número escrito que no cabe en el tipo del otro lado conserva el suyo: `x < 300` con `x: U8`.
-            if no_cabe(der, &self.base(&a.ty)) {
-                b = self.expr(der, None, false, false);
-            } else if no_cabe(izq, &self.base(&b.ty)) {
-                a = self.expr(izq, None, false, false);
-            }
+            let (a, b) = self.lados(izq, der, None, true);
             let (ba, bb) = (self.base(&a.ty), self.base(&b.ty));
             let comun = match (&ba, &bb) {
                 (TN::Int(x), TN::Int(y)) => TN::Int(IntT::comun(*x, *y)),
@@ -1616,7 +1617,7 @@ impl<'p> Tipador<'p> {
             let b = self.coercer(b, &bb, der.pos);
             return self.mk(TK::Arit(o, caja(a), caja(b)), ty, pos);
         }
-        let (a, b) = self.lados(izq, der, esp);
+        let (a, b) = self.lados(izq, der, esp, false);
         let (ba, bb) = (self.base(&a.ty), self.base(&b.ty));
         if op == "+" && (ba == TN::Text || bb == TN::Text) {
             return self.mk(TK::Concat(caja(a), caja(b)), TN::Text, pos);

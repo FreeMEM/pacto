@@ -1,0 +1,25 @@
+module oro.bits.caben level 1
+
+// Los números del borde caben, y al comparar da igual que uno no quepa: conserva su tipo.
+type Nota = U8 where value <= 1000
+
+fn compara(x: U8, y: I8) -> Text effects { alloc } {
+    f"{x < 300} {x == 256} {-1 < x} {x < 1000 + 1} {1000 + 1 > x} {x != 2 * 300 - 1} {y > -129} {y <= 128}"
+}
+
+fn main(out: Key[Console]) effects { alloc, console.print } {
+    let menor: I8 = -128;
+    let mayor: U8 = 255;
+    let largo: I64 = -9223372036854775808;
+    let entero: U64 = 18446744073709551615;
+    let nota: Nota = 200;
+    out.print(f"{menor} {mayor} {largo} {entero} {nota} {menor + 127} {mayor - 255} {-0 + mayor}");
+    out.print(compara(255, 127));
+    out.print(compara(0, -128));
+    // Sin nadie que lo diga es I64, y U64 si no cabe.
+    let suelto = 300;
+    let grande = 9223372036854775808;
+    out.print(f"{suelto + 1000} {grande + 1}");
+    // Una cuenta de números que caben, y que se pasa, sigue siendo cosa de la ejecución.
+    let mucho: U8 = 200 + 100;
+}

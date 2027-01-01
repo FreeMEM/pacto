@@ -1,0 +1,26 @@
+module oro.bits_mal.e0707_patron level 1
+
+// Un caso con un número que no cabe en lo que se mira no encaja nunca.
+type Nota = U8 where value <= 10
+
+fn como(b: U8, n: Nota, i: Option[I8]) -> U8 {
+    let x = match b {
+        255 => 1,
+        256 => 2,
+        -1 => 3,
+        _ => 4,
+    };
+    let y = match n {
+        11 => 1,
+        300 | 7 => 2,
+        _ => 3,
+    };
+    match i {
+        Some(-128) => x,
+        Some(-129) => y,
+        Some(128) => 0,
+        _ => 1,
+    }
+}
+
+fn main(out: Key[Console]) effects { console.print } { out.print(como(1, 2, None)); }

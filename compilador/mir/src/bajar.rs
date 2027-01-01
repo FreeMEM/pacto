@@ -329,10 +329,6 @@ impl<'p> B<'p> {
         match &e.k {
             TK::Int(v) => {
                 let t = self.base_int(&ty).unwrap_or(I128);
-                let (lo, hi) = t.rango();
-                if *v < lo || *v > hi {
-                    self.check(Check::Rango { v: Op::Const(Const::Int(*v, I128)), de: I128, a: t, pos: e.pos, en: None });
-                }
                 Op::Const(Const::Int(*v, t))
             }
             TK::Float(x) => {

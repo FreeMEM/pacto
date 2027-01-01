@@ -460,7 +460,7 @@ fn extremos(t: ref Tipador, n: U32, de: mut U32, a: mut U32) {
     for k in 0..t.nodos[n].cuantos { extremos(ref t, tipador.suyo(ref t, n, k), mut de, mut a); }
 }
 
-/// Lo que vale la expresión de una ficha tiene que caber en el tipo `a`, después de lo que ya haya apuntado.
+/// Lo que vale la expresión de una ficha tiene que caber en el tipo `a`.
 fn cambia_a(d: mut Datos, donde: U64, a: U32, f: U32) effects { alloc } {
     d.van.push(Cambio { a: a, ficha: f, sigue: 0 });
     encadena(mut d.van, mut d.cambios[donde]);
@@ -533,21 +533,9 @@ fn apunta(t: mut Tipador, n: U32, d: mut Datos) effects { alloc } {
             cambia_a(mut d, sitio, suyo, f);
             return;
         },
-        Que.Entero => {
-            let b = tipador.base_de(mut t, suyo);
-            if not tipador.es_entero(ref t, b) or b == t.i128 { return; }
-            let cabe = match enteros.lee(
-                ref t.textos[t.nodos[n].dato],
-                tipador.sitio(ref t, b),
-            ) { Some(Ok(_)) => true, _ => false };
-            if not cabe { cambia_a(mut d, donde, b, f); }
-            return;
-        },
         Que.Neg => {
             let b = tipador.base_de(mut t, suyo);
             if tipador.es_entero(ref t, b) and b != t.i128 { d.cuentas[donde] = tipador.sitio(ref t, b) + 1; }
-            // `-128` cabe en un `I8` aunque 128 no: se mira el número con su signo.
-            if t.nodos[tipador.suyo(ref t, n, 0)].que == Que.Entero { return; }
         },
         Que.Cuenta => {
             let b = tipador.base_de(mut t, suyo);

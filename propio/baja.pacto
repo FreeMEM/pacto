@@ -463,7 +463,7 @@ fn operando(b: mut Baja, n: U32) -> U32 effects { alloc } {
     let texto = b.m.t.c.t.b.texto;
     let logico_es = b.m.t.c.t.b.logico;
     match que(ref b, n) {
-        Que.Entero => literal(mut b, b.m.t.textos[d].copy(), k, f),
+        Que.Entero => literal(mut b, b.m.t.textos[d].copy(), k),
         Que.Decimal => {
             let suyo = base_de(mut b, k);
             numero(mut b, Es.Decimal, suyo, b.m.t.textos[d].copy())
@@ -577,16 +577,9 @@ fn operando(b: mut Baja, n: U32) -> U32 effects { alloc } {
     }
 }
 
-/// Un entero escrito. Si no cabe en su tipo, lo dice al ejecutarse.
-fn literal(b: mut Baja, como: Text, k: U32, f: U32) -> U32 effects { alloc } {
+/// Un entero escrito, que ya se sabe que cabe en su tipo.
+fn literal(b: mut Baja, como: Text, k: U32) -> U32 effects { alloc } {
     let suyo = entero_de(mut b, k);
-    if not tipador.cabe(ref b.m.t, ref como, suyo) {
-        let i128 = b.m.t.i128;
-        let x = numero(mut b, Es.Entero, i128, como.copy());
-        let mut p = paso(Hace.MiraRango, suyo, 0, f);
-        p.de = i128;
-        mira(mut b, p, [vale(x)]);
-    }
     numero(mut b, Es.Entero, suyo, como)
 }
 
@@ -612,7 +605,7 @@ fn niega(b: mut Baja, n: U32) -> U32 effects { alloc } {
     if que(ref b, de) == Que.Decimal { return numero(mut b, Es.Decimal, suyo, "-" + b.m.t.textos[dato(ref b, de)]); }
     if que(ref b, de) == Que.Entero {
         let como = b.m.t.textos[dato(ref b, de)].copy();
-        return literal(mut b, if como == "0" { como } else { "-" + como }, k, f);
+        return literal(mut b, if como == "0" { como } else { "-" + como }, k);
     }
     if tipador.es_decimal(ref b.m.t, suyo) {
         let x = operando(mut b, de);
