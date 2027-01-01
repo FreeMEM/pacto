@@ -12,16 +12,34 @@ fn es_video(t: ref Text) -> Bool effects { alloc } {
     t in videos
 }
 
+type Tecla {
+    nombre: Text,
+    dedo: Option[U8],
+}
+
+fn dedo(k: U64) -> U64 effects { alloc } {
+    let teclas = [Tecla { nombre: "do", dedo: Some(1) }, Tecla { nombre: "re", dedo: None }];
+    let t = ref teclas[k % 2];
+    t.nombre.len() + t.dedo.unwrap_or(0)
+}
+
+fn hondas(k: U64) -> U64 effects { alloc } {
+    let suyas = [Some([1, 2]), None, Some([3])];
+    if let Some(l) = suyas[k % 3] { l.len() } else { 0 }
+}
+
 fn main(out: Key[Console]) effects { console.print, alloc } {
     let mut notas: U64 = 0;
+    let mut teclas: U64 = 0;
     let mut videos: U64 = 0;
     let mut vueltas: U64 = 0;
     for k in 0..1000 {
         notas += nota(k);
+        teclas += dedo(k) + hondas(k);
         for t in ["MP3", "MP4", "OGV"] {
             vueltas += 1;
             if es_video(ref t) { videos += 1; }
         }
     }
-    out.print(f"{notas} {videos} {vueltas}");
+    out.print(f"{notas} {teclas} {videos} {vueltas}");
 }

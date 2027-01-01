@@ -150,7 +150,7 @@ fn sin_alloc_no_reserva() {
 fn una_lista_que_no_cambia_no_reserva() {
     let bin = compilar("compilador/oro/nativo/listas_escritas.pacto");
     let o = ejecutar(&bin, &[], b"", &[("PACTO_RT_CONTAR", "1")]);
-    assert_eq!(String::from_utf8_lossy(&o.stdout), "4000 2000 3000\n");
+    assert_eq!(String::from_utf8_lossy(&o.stdout), "4000 3501 2000 3000\n");
     assert_eq!(String::from_utf8_lossy(&o.stderr), "reservas vivas: 0\nreservas hechas: 1\n");
 }
 

@@ -661,14 +661,45 @@ fn iguales(g: mut Gen, n: U32, tipo: U32) -> Fijo effects { alloc } {
     let uno = moldes.dentro(mut g, tipo);
     let hay = base.cuantos(ref g.m.t.c, n);
     let mut son = Seguidos { tipos: "", valores: "", cambia: false };
-    for j in 0..hay { junta(mut g, mut son, base.hijo(ref g.m.t.c, n, j), uno); }
+    for j in 0..hay {
+        let suyo = en_fija(mut g, base.hijo(ref g.m.t.c, n, j), uno);
+        junta(mut g, mut son, suyo, uno);
+    }
+    de_iguales(mut g, ref son, hay, uno)
+}
+
+/// Unos valores seguidos, todos de tipo `uno`.
+fn de_iguales(g: mut Gen, son: ref Seguidos, hay: U64, uno: U32) -> Fijo effects { alloc } {
     if son.cambia { return Fijo { como: f"{{ {son.tipos} }}", vale: f"{{ {son.valores} }}" }; }
     Fijo { como: f"[{hay} x {ty(mut g, uno)}]", vale: f"[{son.valores}]" }
 }
 
-/// Añade a unos valores seguidos el del nodo `n`, de tipo `tipo`.
-fn junta(g: mut Gen, son: mut Seguidos, n: U32, tipo: U32) effects { alloc } {
-    let Fijo { como, vale } = en_fija(mut g, n, tipo);
+/// Un registro con esos campos.
+fn de_registro(g: mut Gen, son: ref Seguidos, tipo: U32) -> Fijo effects { alloc } {
+    let como = if son.cambia { f"{{ {son.tipos} }}" } else { ty(mut g, tipo) };
+    Fijo { como, vale: f"{{ {son.valores} }}" }
+}
+
+/// La variante `cual` del tipo `t` con esos datos. Lleva otro tipo que ocupa lo mismo, con ellos en lugar de la carga.
+fn de_caso(g: mut Gen, son: ref Seguidos, t: U32, cual: U64) -> Fijo effects { alloc } {
+    let sobra = moldes.sobra(mut g, t, cual);
+    // `[0 x i64]` no ocupa, pero pone lo que le sigue donde empieza la carga.
+    let dentro = f"{{ {son.tipos} }} {{ {son.valores} }}";
+    Fijo {
+        como: f"{{ i32, [0 x i64], {{ {son.tipos} }}, [{sobra} x i8] }}",
+        vale: f"{{ i32 {cual}, [0 x i64] zeroinitializer, {dentro}, [{sobra} x i8] zeroinitializer }}",
+    }
+}
+
+/// Esa variante, sin datos.
+fn caso_suelto(g: mut Gen, t: U32, cual: U64) -> Text effects { alloc } {
+    let hay = moldes.hueco(mut g, t);
+    if hay == 0 { f"{{ i32 {cual} }}" } else { f"{{ i32 {cual}, [{hay} x i64] zeroinitializer }}" }
+}
+
+/// Añade uno a unos valores seguidos, de tipo `tipo`.
+fn junta(g: mut Gen, son: mut Seguidos, suyo: Fijo, tipo: U32) effects { alloc } {
+    let Fijo { como, vale } = suyo;
     if son.valores != "" {
         son.tipos += ", ";
         son.valores += ", ";
@@ -689,25 +720,22 @@ fn en_fija(g: mut Gen, entero: U32, tipo: U32) -> Fijo effects { alloc } {
             let t = norma(mut g, tipo);
             let suyos = moldes.campos(mut g, t);
             let mut son = Seguidos { tipos: "", valores: "", cambia: false };
-            for j, x in tipador.en_sus_campos(mut g.m.t.c, n) { junta(mut g, mut son, x, suyos[j]); }
-            let como = if son.cambia { f"{{ {son.tipos} }}" } else { ty(mut g, tipo) };
-            return Fijo { como, vale: f"{{ {son.valores} }}" };
+            for j, x in tipador.en_sus_campos(mut g.m.t.c, n) {
+                let suyo = en_fija(mut g, x, suyos[j]);
+                junta(mut g, mut son, suyo, suyos[j]);
+            }
+            return de_registro(mut g, ref son, tipo);
         },
         Forma.Llamada | Forma.Metodo => {
             let t = norma(mut g, tipo);
             let Suya { cual, tipos: suyos } = tipador.del_caso(mut g.m.t, n, t);
-            let sobra = moldes.sobra(mut g, t, cual);
             let mut son = Seguidos { tipos: "", valores: "", cambia: false };
-            for j, suyo in suyos {
+            for j, t in suyos {
                 let dado = base.hijo(ref g.m.t.c, n, j + 1);
-                junta(mut g, mut son, base.hijo(ref g.m.t.c, dado, 0), suyo);
+                let suyo = en_fija(mut g, base.hijo(ref g.m.t.c, dado, 0), t);
+                junta(mut g, mut son, suyo, t);
             }
-            // `[0 x i64]` no ocupa, pero pone lo que le sigue donde empieza la carga.
-            let dentro = f"{{ {son.tipos} }} {{ {son.valores} }}";
-            return Fijo {
-                como: f"{{ i32, [0 x i64], {{ {son.tipos} }}, [{sobra} x i8] }}",
-                vale: f"{{ i32 {cual}, [0 x i64] zeroinitializer, {dentro}, [{sobra} x i8] zeroinitializer }}",
-            };
+            return de_caso(mut g, ref son, t, cual);
         },
         _ => {},
     }
@@ -731,8 +759,7 @@ fn suelto(g: mut Gen, n: U32, tipo: U32) -> Text effects { alloc } {
             } else {
                 first(k for k, v in tipador.variantes(ref g.m.t, t) if v == suyo).unwrap_or(0)
             };
-            let hay = moldes.hueco(mut g, t);
-            return if hay == 0 { f"{{ i32 {cual} }}" } else { f"{{ i32 {cual}, [{hay} x i64] zeroinitializer }}" };
+            return caso_suelto(mut g, t, cual);
         },
         _ => {},
     }
@@ -746,6 +773,59 @@ fn suelto(g: mut Gen, n: U32, tipo: U32) -> Text effects { alloc } {
         Forma.Texto => texto_escrito(mut g, ref como),
         _ => como,
     }
+}
+
+/// Lo que lleva una `ListaFija`, el paso `p`, en una tabla del programa.
+fn tabla_de_partes(g: mut Gen, p: ref Paso, uno: U32) -> Text effects { alloc } {
+    if p.cuantos == 0 { return "null"; }
+    let Fijo { como, vale } = iguales_de_partes(mut g, ref p, uno);
+    moldes.tabla(mut g, ref f"{como} {vale}")
+}
+
+/// Sus elementos, de tipo `uno`, y de qué tipo son juntos.
+fn iguales_de_partes(g: mut Gen, p: ref Paso, uno: U32) -> Fijo effects { alloc } {
+    let suyos: List[U32] = [uno; p.cuantos];
+    let son = de_partes(mut g, ref p, ref suyos);
+    de_iguales(mut g, ref son, p.cuantos, uno)
+}
+
+/// Los argumentos del paso `p`, cada uno de su tipo.
+fn de_partes(g: mut Gen, p: ref Paso, suyos: ref List[U32]) -> Seguidos effects { alloc } {
+    let mut son = Seguidos { tipos: "", valores: "", cambia: false };
+    for j, tipo in suyos {
+        let suyo = en_partes(mut g, arg(ref g, ref p, j), tipo);
+        junta(mut g, mut son, suyo, tipo);
+    }
+    son
+}
+
+/// Lo mismo que `en_fija`, de un operando de una `ListaFija`.
+fn en_partes(g: mut Gen, o: U32, tipo: U32) -> Fijo effects { alloc } {
+    let suyo = g.m.operandos[o].copy();
+    if suyo.es != Es.Parte {
+        let como = ty(mut g, tipo);
+        return Fijo { como, vale: escrito(mut g, o) };
+    }
+    let p = g.m.pasos[suyo.dato].copy();
+    let t = norma(mut g, tipo);
+    if p.hace == Hace.Registro {
+        let suyos = moldes.campos(mut g, t);
+        let son = de_partes(mut g, ref p, ref suyos);
+        return de_registro(mut g, ref son, tipo);
+    }
+    if p.hace == Hace.Variante and p.cuantos > 0 {
+        let suyos = moldes.lleva(mut g, t, p.dato);
+        let son = de_partes(mut g, ref p, ref suyos);
+        return de_caso(mut g, ref son, t, p.dato);
+    }
+    if p.hace == Hace.Variante {
+        let como = ty(mut g, tipo);
+        return Fijo { como, vale: caso_suelto(mut g, t, p.dato) };
+    }
+    let uno = moldes.dentro(mut g, tipo);
+    if que(mut g, tipo) == De.Array { return iguales_de_partes(mut g, ref p, uno); }
+    let como = ty(mut g, tipo);
+    Fijo { como, vale: f"{{ ptr {tabla_de_partes(mut g, ref p, uno)}, i64 {p.cuantos}, i64 0 }}" }
 }
 
 /// Por cada variable, dónde está en el programa la tabla de números escritos que es siempre, o vacío: no hace falta copiarla a
@@ -1708,10 +1788,7 @@ fn valor(g: mut Gen, x: mut Escribe, p: ref Paso, k: U32) -> Text effects { allo
             por_salida(mut x, ref "pacto_texto_concat", f"ptr {a}, ptr {b}")
         },
         Hace.Lista => lista(mut g, mut x, ref p, k),
-        Hace.ListaFija => {
-            let datos = if p.cuantos == 0 { "null" } else { tabla(mut g, ref p) };
-            f"{{ ptr {datos}, i64 {p.cuantos}, i64 0 }}"
-        },
+        Hace.ListaFija => { f"{{ ptr {tabla_de_partes(mut g, ref p, p.tipo)}, i64 {p.cuantos}, i64 0 }}" },
         Hace.Registro => {
             let como = ty(mut g, p.tipo);
             if p.cuantos == 0 { return "zeroinitializer"; }

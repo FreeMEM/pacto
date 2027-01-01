@@ -6,11 +6,11 @@ module propio.aprovecha level 1
 // `t.bytes()` que solo se mira, mientras `t` no cambia, son los bytes de `t`, sin copiarlos (`Hace.Vista`). Y `t.bytes()` y
 // `l.utf8()`, cuando `t` o `l` ya no se usan más, se quedan con su memoria (`bytes_suyos` y `utf8_suyos`, que copian si no es
 // suya: un literal o un trozo de otro texto). `l[a..b]` que solo se mira, mientras `l` no cambia, son los elementos de `l`
-// (`trozo_visto`). Y `[1, 2, 3]` y `["a", "b"]` que solo se miran son una tabla del programa, sin reservar memoria
-// (`Hace.ListaFija`). Ante la duda, se copia o se reserva.
+// (`trozo_visto`). Y `[1, 2, 3]`, `["a", "b"]` y `[Nota { … }, Nota { … }]` que solo se miran son una tabla del programa, sin
+// reservar memoria (`Hace.ListaFija`). Ante la duda, se copia o se reserva.
 
 use propio.analizador
-use propio.mir.{Es, Fin, Funcion, Hace, Mir, Operando, Origen, Paso}
+use propio.mir.{Arg, Es, Fin, Funcion, Hace, Mir, Operando, Origen, Paso}
 use propio.nombres
 use propio.tipador
 
@@ -344,22 +344,79 @@ fn llaman(m: ref Mir, f: ref Funcion, uno: U32, otro: U32) -> List[Punto] effect
     da
 }
 
-/// La ficha del texto que hay en `x`, si es una variable a la que solo se le da valor una vez, con un texto escrito, y solo se
-/// entrega en el paso `en`.
-fn texto_de(m: ref Mir, u: ref Usos, en: ref Punto, x: U32) -> Option[U32] {
-    if m.operandos[x].es != Es.Variable { return None; }
-    let mut da: Option[U32] = None;
-    let mut va = de(ref u, m.operandos[x].dato);
+/// El paso que da su valor a la variable `x`, que se usa en el paso `en`, si es el único y no se usa en otro sitio. De un parámetro
+/// no hay, que ya trae el suyo.
+fn lo_hace(m: ref Mir, u: ref Usos, en: ref Punto, x: U32) -> Option[Punto] {
+    if m.variables[x].es_direccion { return None; }
+    let mut da: Option[Punto] = None;
+    let mut va = de(ref u, x);
     while va > 0 {
         let uso = ref u.todos[va - 1];
         va = uso.otro;
         if uso.trato == Trato.Suelta or (uso.en.b == en.b and uso.en.j == en.j) { continue; }
-        if da.is_some() or uso.en.j == m.bloques[uso.en.b].hasta { return None; }
-        let p = ref m.pasos[uso.en.j];
-        if p.hace != Hace.Texto { return None; }
-        da = Some(p.dato);
+        if da.is_some() or uso.trato != Trato.Nueva { return None; }
+        da = Some(Punto { b: uso.en.b, j: uso.en.j });
     }
     da
+}
+
+/// Si lo que vale el operando `x` del paso `en` es siempre lo mismo. Un texto, un registro, un caso o una lista están en una
+/// variable, que se apunta en `partes`: solo se le da valor una vez y solo se usa en ese paso.
+fn es_fijo(
+    m: ref Mir,
+    f: ref Funcion,
+    u: ref Usos,
+    en: ref Punto,
+    x: U32,
+    partes: mut List[U32],
+) -> Bool effects { alloc } {
+    let o = ref m.operandos[x];
+    if o.es in [Es.Entero, Es.Decimal, Es.Logico] { return true; }
+    if o.es != Es.Variable or o.dato < f.variables + f.params { return false; }
+    let Some(hecho) = lo_hace(ref m, ref u, ref en, o.dato) else { return false; };
+    partes.push(o.dato);
+    let p = ref m.pasos[hecho.j];
+    if p.hace == Hace.Texto { return true; }
+    p.hace in [Hace.Registro, Hace.Variante, Hace.Lista, Hace.Usa]
+        and son_fijos(ref m, ref f, ref u, ref hecho, mut partes)
+}
+
+/// Lo mismo, de todos los de un paso.
+fn son_fijos(m: ref Mir, f: ref Funcion, u: ref Usos, en: ref Punto, partes: mut List[U32]) -> Bool effects { alloc } {
+    let p = ref m.pasos[en.j];
+    for a in m.args[p.primero..p.primero + p.cuantos] {
+        if not es_fijo(ref m, ref f, ref u, ref en, a.n, mut partes) { return false; }
+    }
+    true
+}
+
+/// Lo que vale el operando `x` del paso `en`, que `es_fijo`, para una tabla.
+fn en_tabla(m: mut Mir, u: ref Usos, en: ref Punto, x: U32) -> U32 effects { alloc } {
+    let o = m.operandos[x].copy();
+    if o.es != Es.Variable { return x; }
+    let Some(hecho) = lo_hace(ref m, ref u, ref en, o.dato) else { return x; };
+    let p = m.pasos[hecho.j].copy();
+    if p.hace == Hace.Usa { return en_tabla(mut m, ref u, ref hecho, m.args[p.primero].n); }
+    if p.hace == Hace.Texto {
+        m.operandos.push(Operando { es: Es.Texto, tipo: o.tipo, de: 0, dato: p.dato, otro: 0 });
+    } else {
+        m.pasos.push(p);
+        let suyo = m.pasos.len() - 1;
+        pon_en_tabla(mut m, ref u, ref hecho, suyo);
+        m.operandos.push(Operando { es: Es.Parte, tipo: o.tipo, de: 0, dato: suyo, otro: 0 });
+    }
+    m.operandos.len() - 1
+}
+
+/// Cambia los argumentos del paso `suyo`, que eran los de `en`, por lo que valen.
+fn pon_en_tabla(m: mut Mir, u: ref Usos, en: ref Punto, suyo: U32) effects { alloc } {
+    let desde = m.pasos[suyo].primero;
+    let mut valen: List[Arg] = [];
+    for k in desde..desde + m.pasos[suyo].cuantos {
+        valen.push(Arg { n: en_tabla(mut m, ref u, ref en, m.args[k].n), modo: 0 });
+    }
+    m.pasos[suyo].primero = m.args.len();
+    m.args += valen;
 }
 
 /// Si un paso pasa entera una variable de `son` a otra de ellas.
@@ -387,7 +444,7 @@ fn lleva_fijas(
         va = uso.otro;
         let pasa = uso.trato in [Trato.Nueva, Trato.Cambia];
         if not pasa or pasa_entera(ref m, ref f, ref son, ref uso.en) { continue; }
-        if uso.trato == Trato.Cambia or not any(l.j == uso.en.j for l in listas) { return false; }
+        if uso.trato == Trato.Cambia or not any(l.en.j == uso.en.j for l in listas) { return false; }
     }
     true
 }
@@ -412,16 +469,17 @@ fn llevan_fijas(m: mut Mir, f: ref Funcion, u: ref Usos, listas: ref List[Escrit
     son
 }
 
-/// Una lista de la que se sabe todo lo que lleva: el paso que la hace, y de cada elemento, la ficha de su texto, o 0.
+/// Una lista de la que se sabe todo lo que lleva: el paso que la hace, y las variables de sus partes.
 type Escrita {
-    j: U32,
-    textos: List[U32],
+    en: Punto,
+    partes: List[U32],
 }
 
-/// Pone en el programa las listas escritas que solo se miran, y apunta en `ajenas` las variables que las llevan y las de sus
-/// textos.
-fn listas_fijas(m: mut Mir, f: ref Funcion, s: ref Metodos, ajenas: mut List[Bool]) effects { alloc } {
+/// Pone en el programa las listas escritas que solo se miran, y apunta en `ajenas` las variables que las llevan. Da las de sus
+/// partes, que ya no hacen falta.
+fn listas_fijas(m: mut Mir, f: ref Funcion, s: ref Metodos, ajenas: mut List[Bool]) -> List[U32] effects { alloc } {
     let mut pasos: List[Punto] = [];
+    let mut sobran: List[U32] = [];
     let mut hay = false;
     for b in f.bloques..f.hasta_bloque {
         for j in m.bloques[b].desde..m.bloques[b].hasta {
@@ -431,33 +489,23 @@ fn listas_fijas(m: mut Mir, f: ref Funcion, s: ref Metodos, ajenas: mut List[Boo
         }
     }
     // Las vacías no reservan nada.
-    if not hay { return; }
+    if not hay { return sobran; }
     let u = usos(mut m, ref f, ref s);
     let mut listas: List[Escrita] = [];
     for en in pasos {
-        let p = ref m.pasos[en.j];
-        let mut textos: List[U32] = [];
-        for a in m.args[p.primero..p.primero + p.cuantos] {
-            let ficha = texto_de(ref m, ref u, ref en, a.n);
-            if ficha.is_none() and m.operandos[a.n].es not in [Es.Entero, Es.Decimal, Es.Logico] { break; }
-            textos.push(ficha.unwrap_or(0));
-        }
-        if textos.len() == p.cuantos { listas.push(Escrita { j: en.j, textos }); }
+        let mut partes: List[U32] = [];
+        if son_fijos(ref m, ref f, ref u, ref en, mut partes) { listas.push(Escrita { en: en.copy(), partes }); }
     }
     let son = llevan_fijas(mut m, ref f, ref u, ref listas);
     for l in listas {
-        let p = m.pasos[l.j].copy();
-        if m.operandos[p.en].es != Es.Variable or not son[m.operandos[p.en].dato - f.variables] { continue; }
-        m.pasos[l.j].hace = Hace.ListaFija;
-        for k, ficha in l.textos {
-            let n = m.args[p.primero + k].n;
-            if m.operandos[n].es != Es.Variable { continue; }
-            ajenas[m.operandos[n].dato - f.variables] = true;
-            m.operandos.push(Operando { es: Es.Texto, tipo: m.operandos[n].tipo, de: 0, dato: ficha, otro: 0 });
-            m.args[p.primero + k].n = m.operandos.len() - 1;
-        }
+        let suya = m.operandos[m.pasos[l.en.j].en].copy();
+        if suya.es != Es.Variable or not son[suya.dato - f.variables] { continue; }
+        pon_en_tabla(mut m, ref u, ref l.en, l.en.j);
+        m.pasos[l.en.j].hace = Hace.ListaFija;
+        for x in l.partes { sobran.push(x); }
     }
     for x, es in son { if es { ajenas[x] = true; } }
+    sobran
 }
 
 fn de_funcion(m: mut Mir, f: ref Funcion, s: ref Metodos) effects { alloc } {
@@ -478,12 +526,15 @@ fn de_funcion(m: mut Mir, f: ref Funcion, s: ref Metodos) effects { alloc } {
         let paso = mut m.pasos[p.j];
         if paso.dato == s.trozo { paso.dato = s.trozo_visto; } else { paso.hace = Hace.Vista; }
     }
-    listas_fijas(mut m, ref f, ref s, mut ajenas);
+    let mut sobra: List[Bool] = [false for _x in f.variables..f.hasta_variable];
+    for x in listas_fijas(mut m, ref f, ref s, mut ajenas) { sobra[x - f.variables] = true; }
     for b in f.bloques..f.hasta_bloque {
         for j in m.bloques[b].desde..m.bloques[b].hasta {
-            // Lo que no es suyo no se suelta, y los textos que ya están en una tabla no hacen falta.
-            if m.pasos[j].hace not in [Hace.Marca, Hace.SueltaSi, Hace.Texto] { continue; }
-            if ajenas[raiz(ref m, m.pasos[j].en) - f.variables] { m.pasos[j].hace = Hace.Nada; }
+            if m.pasos[j].en == 0 { continue; }
+            // Lo que no es suyo no se suelta, y lo que ya está en una tabla no hace falta.
+            let x = raiz(ref m, m.pasos[j].en) - f.variables;
+            let suelta = m.pasos[j].hace in [Hace.Marca, Hace.SueltaSi];
+            if sobra[x] or (suelta and ajenas[x]) { m.pasos[j].hace = Hace.Nada; }
         }
     }
     if llaman(ref m, ref f, s.bytes, s.utf8).is_empty() { return; }
