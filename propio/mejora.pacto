@@ -1,7 +1,7 @@
 module propio.mejora level 1
 
-// `pacto mejora`: cambia los bucles que se pueden escribir en una línea por `any`, `all`, `count`, `sum`, `[… for …]`,
-// `[v; n]` o `l += otra`.
+// `pacto mejora`: cambia los bucles que se pueden escribir en una línea por `any`, `all`, `count`, `sum`, `first`,
+// `[… for …]`, `[v; n]` o `l += otra`.
 // Solo está escrita en Pacto.
 //
 // Busca los bucles en el árbol y copia los trozos del fuente tal cual. Quien decide es el compilador: un cambio solo se queda si
@@ -206,6 +206,42 @@ fn logico(f: ref Fuente, n: U32) -> Option[Bool] {
     if forma(ref f, n) == Forma.Logico { Some(palabra(ref f, ficha(ref f, n)) == "true") } else { None }
 }
 
+/// Si es `None`, sin nada más.
+fn es_none(f: ref Fuente, n: U32) -> Bool {
+    forma(ref f, n) == Forma.Variable and palabra(ref f, ficha(ref f, n)) == "None"
+}
+
+/// Si es algo que se puede calcular aunque no haga falta: un literal o una variable.
+fn es_llano(f: ref Fuente, n: U32) -> Bool {
+    let que = forma(ref f, n);
+    que in [Forma.Entero, Forma.Decimal, Forma.Texto, Forma.Logico] or que == Forma.Variable and not es_none(ref f, n)
+}
+
+/// El primero de un bucle que da `da`, que acaba en la ficha `fin`, y si no hay ninguno, `si_no`: `Some(v)` y `None`, o un valor y
+/// otro, que tiene que ser llano.
+fn el_primero(f: ref Fuente, v: ref Vuelta, da: U32, fin: U64, si_no: U32) -> Option[Text] effects { alloc } {
+    let si = if v.mira.is_empty() { "" } else { " if " + condicion(ref f, ref v) };
+    let de = cabecera(ref f, ref v);
+    // Una expresión no dice dónde empieza: detrás de `return` o de `=`.
+    let mut a = fin;
+    while palabra(ref f, a) not in ["return", "="] or f.l.fichas[a].clase == Clase.Texto { a -= 1; }
+    if es_none(ref f, si_no) {
+        if forma(ref f, da) != Forma.Llamada or palabra(ref f, a + 1) != "Some" or ficha(ref f, da) != a + 2 {
+            return None;
+        }
+        return Some(f"first({copia(ref f, a + 3, fin - 1)} {de}{si})");
+    }
+    // Si lo que da no depende de cuál es, no busca nada.
+    let x = dato(ref f, v.nodo);
+    let cual = analizador.cual_de(ref f.l, v.nodo);
+    let depende = nombra(ref f, a + 1, fin, ref palabra(ref f, x))
+        or cual != 0 and nombra(ref f, a + 1, fin, ref palabra(ref f, cual));
+    if not depende or not es_llano(ref f, si_no) { return None; }
+    Some(
+        f"first({copia(ref f, a + 1, fin)} {de}{si}).unwrap_or({copia(ref f, ficha(ref f, si_no), ficha(ref f, si_no))})",
+    )
+}
+
 // --- lo que se puede cambiar ---
 
 /// Un cambio, si no hay un comentario por medio, que se perdería.
@@ -219,8 +255,7 @@ fn cambio(f: ref Fuente, a: U64, b: U64, formas: List[Text]) -> Option[Cambio] {
 /// Si la sentencia `k` de un bloque es lo que vale una función, da en qué puesto está esa función.
 fn da_la_funcion(f: ref Fuente, bloque: U32, k: U64) -> Option[U64] {
     if k + 1 != cuantos(ref f, bloque) or dato(ref f, bloque) != 1 { return None; }
-    for cual, x in f.cuerpos { if x == bloque { return Some(cual); } }
-    None
+    first(cual for cual, x in f.cuerpos if x == bloque)
 }
 
 /// Si el tipo que hay escrito entre dos fichas, con las dos, es el que devuelve esa función.
@@ -278,36 +313,45 @@ fn empieza(f: ref Fuente, bloque: U32, k: U64, v: ref Vuelta, nombre: ref Text) 
     hijo(ref f, n, 2)
 }
 
-/// `for … { if c { return true; } } false`.
+/// `for … { if c { return true; } } false`, y lo mismo con `Some(v)` y `None`, o con dos valores.
 fn devuelve(f: ref Fuente, bloque: U32, k: U64, v: ref Vuelta) -> Option[Cambio] effects { alloc } {
     let sale = hijo(ref f, v.dentro, 0);
-    let Some(da) = logico(ref f, hijo(ref f, sale, 0)) else { return None; };
-    if v.mira.is_empty() or k + 1 == cuantos(ref f, bloque) { return None; }
+    if k + 1 == cuantos(ref f, bloque) { return None; }
     let detras = hijo(ref f, bloque, k + 1);
     let con_return = forma(ref f, detras) == Forma.Retorna;
     if not con_return and (forma(ref f, detras) != Forma.Suelta or da_la_funcion(ref f, bloque, k + 1).is_none()) {
         return None;
     }
     let ultimo = hijo(ref f, detras, 0);
-    let Some(si_no) = logico(ref f, ultimo) else { return None; };
-    if da == si_no { return None; }
-    let vale = pregunta(ref f, ref v, da);
+    if ultimo == 0 { return None; }
+    let vale = lo_que_da(ref f, ref v, hijo(ref f, sale, 0), cierre(ref f, ficha(ref f, v.dentro)) - 2, ultimo)?;
     let fin = ficha(ref f, ultimo);
     if con_return { cambio(ref f, v.ficha, fin + 1, [f"return {vale};"]) } else { cambio(ref f, v.ficha, fin, [vale]) }
 }
 
-/// `let mut hay = false; for … { if c { hay = true; break; } }`.
+/// Lo que vale un bucle que se para en el primero que cumple sus condiciones: `da`, que acaba en la ficha `fin`, o `si_no`.
+fn lo_que_da(f: ref Fuente, v: ref Vuelta, da: U32, fin: U64, si_no: U32) -> Option[Text] effects { alloc } {
+    let Some(si) = logico(ref f, da) else { return el_primero(ref f, ref v, da, fin, si_no); };
+    if v.mira.is_empty() or logico(ref f, si_no) != Some(not si) { None } else { Some(pregunta(ref f, ref v, si)) }
+}
+
+/// `let mut hay = false; for … { if c { hay = true; break; } }`, y lo mismo con `None` y `Some(v)`, o con dos valores.
 fn marca(f: ref Fuente, bloque: U32, k: U64, v: ref Vuelta) -> Option[Cambio] effects { alloc } {
     let n = hijo(ref f, v.dentro, 0);
     let donde = hijo(ref f, n, 0);
-    if v.mira.is_empty() or forma(ref f, donde) != Forma.Variable or palabra(ref f, dato(ref f, n)) != "=" {
-        return None;
-    }
+    if forma(ref f, donde) != Forma.Variable or palabra(ref f, dato(ref f, n)) != "=" { return None; }
     if forma(ref f, hijo(ref f, v.dentro, 1)) != Forma.Rompe { return None; }
-    let Some(da) = logico(ref f, hijo(ref f, n, 1)) else { return None; };
     let era = empieza(ref f, bloque, k, ref v, ref palabra(ref f, ficha(ref f, donde)));
-    if era == 0 or logico(ref f, era) != Some(not da) { return None; }
-    con_let(ref f, bloque, k, ref v, [pregunta(ref f, ref v, da)], "", "Bool")
+    if era == 0 { return None; }
+    // `hay = v; break; }`.
+    let vale = lo_que_da(ref f, ref v, hijo(ref f, n, 1), cierre(ref f, ficha(ref f, v.dentro)) - 4, era)?;
+    // Sin decirlo, un número escrito es de estos tipos.
+    let sin_tipo = match forma(ref f, era) {
+        Forma.Entero => "I64",
+        Forma.Decimal => "F64",
+        _ => "",
+    };
+    con_let(ref f, bloque, k, ref v, [vale], sin_tipo, "Bool")
 }
 
 /// `let mut n = 0; for … { n += v; }`, con un `if` o sin él.

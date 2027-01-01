@@ -786,7 +786,7 @@ fn es_debil(e: &Expr) -> bool {
 }
 
 fn bloque_debil(b: &Bloque) -> bool {
-    if let Some(c) = b.cada() {
+    if let Some(c) = b.lleva() {
         return es_debil(c.valor);
     }
     b.cola.as_ref().is_some_and(|c| es_debil(c))
@@ -857,7 +857,7 @@ fn calla(e: &Expr) -> u8 {
 }
 
 fn bloque_calla(b: &Bloque) -> u8 {
-    if let Some(c) = b.cada() {
+    if let Some(c) = b.lleva() {
         return calla(c.valor);
     }
     if b.stmts.is_empty() { b.cola.as_ref().map_or(0, |c| calla(c)) } else { 0 }
@@ -2169,6 +2169,28 @@ impl<'p> Tipador<'p> {
         TBloque { stmts: vec![TStmt::Let(id, cero), TStmt::Expr(para)], cola, ty }
     }
 
+    /// El bloque de un `first(v for x in l)`: un `Option` de lo que diga el sitio al que va o, si no lo dice, de lo que sea `v`.
+    fn primero(&mut self, b: &Bloque, para: &Expr, esp: Option<&TN>) -> TBloque {
+        let [Stmt::Let { valor: nada, .. }, ..] = &b.stmts[..] else { unreachable!("lo hace el analizador") };
+        let suyo = esp.map(|t| self.base(t)).filter(|t| matches!(t, TN::Opt(_))).unwrap_or(opt(TN::Desconocido));
+        self.ambitos.push(HashMap::new());
+        let id = self.declarar(HAY, suyo, true, Clase::Propia, b.pos);
+        let para = self.expr(para, None, true, false);
+        let ty = self.locales[id].ty.clone();
+        let nada = self.expr(nada, Some(&ty), true, false);
+        let cola = b.cola.as_ref().map(|c| caja(self.expr(c, None, true, false)));
+        self.ambitos.pop();
+        TBloque { stmts: vec![TStmt::Let(id, nada), TStmt::Expr(para)], cola, ty }
+    }
+
+    fn primero_en(&mut self, destino: &Expr, valor: &Expr, pos: Pos) -> TStmt {
+        let id = self.buscar(HAY).expect("la hace `primero`");
+        let esp = self.locales[id].ty.clone();
+        let v = self.expr(valor, Some(&esp), true, false);
+        self.locales[id].ty = v.ty.clone();
+        TStmt::Asigna(self.expr(destino, None, false, false), v, pos)
+    }
+
     fn suma_en(&mut self, destino: &Expr, v: &Expr, pos: Pos) -> TStmt {
         let esp = es_la_cuenta(destino, v).then_some(TN::Int(U64));
         let x = self.expr(v, esp.as_ref(), false, false);
@@ -2192,6 +2214,9 @@ impl<'p> Tipador<'p> {
         }
         if let Some(("sum" | "count", c)) = b.resume() {
             return self.suma(b, c.para);
+        }
+        if let Some(c) = b.primero() {
+            return self.primero(b, c.para, esp);
         }
         self.ambitos.push(HashMap::new());
         let mut stmts = Vec::new();
@@ -2265,6 +2290,7 @@ impl<'p> Tipador<'p> {
                 TStmt::Abre(ids, v)
             }
             Stmt::Assign { destino: d @ Expr { k: ExprK::Var(n), .. }, valor: Expr { k: ExprK::Bin { der, .. }, .. }, pos } if n == HAY => self.suma_en(d, der, *pos),
+            Stmt::Assign { destino: d @ Expr { k: ExprK::Var(n), .. }, valor: valor @ Expr { k: ExprK::Call { .. }, .. }, pos } if n == HAY => self.primero_en(d, valor, *pos),
             Stmt::Assign { destino, valor, pos } => {
                 let d = self.expr(destino, None, false, false);
                 let dt = d.ty.clone();

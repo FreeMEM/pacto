@@ -708,8 +708,7 @@ pub fn salen(s: mut Servidor, lote: ref List[Turno]) -> List[Salida] effects { a
 
 /// El valor de una cabecera, por su nombre en minúsculas. Si está varias veces, el de la primera.
 pub fn cabecera(p: ref Peticion, nombre: Text) -> Option[Text] effects { alloc } {
-    for c in p.cabeceras { if c.nombre == nombre { return Some(c.valor.copy()); } }
-    None
+    first(c.valor.copy() for c in p.cabeceras if c.nombre == nombre)
 }
 
 /// Cambia cada `%41` por su letra y, si `mas`, cada `+` por un espacio. `None` si está mal escrito.

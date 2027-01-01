@@ -809,6 +809,11 @@ impl<'a> Comprobador<'a> {
                 self.suma_en(d, der);
                 false
             }
+            Stmt::Assign { destino: Expr { k: ExprK::Var(n), .. }, valor: valor @ Expr { k: ExprK::Call { .. }, .. }, .. } if n == HAY => {
+                let t = self.expr(valor, true, false);
+                self.es_lo_que_hay(t);
+                false
+            }
             Stmt::Assign { destino, valor, pos } => {
                 let suya = if matches!(destino.k, ExprK::Var(_)) { None } else { Self::root_var(destino).and_then(|n| self.lookup(n)) };
                 let suya = suya.filter(|v| !self.ctx().moved.contains(&v.uid));

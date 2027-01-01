@@ -99,6 +99,35 @@ fn listas(k: ref Key[Console]) effects { console.print, alloc } {
     k.print(f"{ceros(3)} {trozo(ref ceros(4), 2)} {ancho(ref ceros(4), 2)} {desde(ref ceros(4), 9)} {m} {t} {x}");
 }
 
+type Bulto {
+    nombre: Text,
+    peso: U64,
+}
+
+fn donde(l: ref List[Text], t: ref Text) -> Option[U64] { first(i for i, x in l if x == t) }
+
+fn peso(l: ref List[Bulto], n: ref Text) -> U64 { first(c.peso + 1 for c in l if c.nombre == n).unwrap_or(0) }
+
+fn nombre(l: ref List[Bulto], n: U64) -> Text effects { alloc } {
+    return first(c.nombre.copy() for c in l if c.peso == n).unwrap_or("nadie");
+}
+
+fn cuenta(l: ref List[Bulto], n: U64) -> U64 {
+    for c in l { if c.peso == n { return 7; } }
+    n
+}
+
+fn alguno(l: ref List[Bulto]) -> Option[U64] { first(c.peso for c in l) }
+
+fn guarda(l: ref List[Bulto]) -> U64 effects { alloc } {
+    let hay: Option[U64] = first(i * 2 for i, c in l if c.peso > 3);
+    let largo: U64 = first(c.nombre.byte_len() for c in l if c.peso > 3).unwrap_or(0);
+    let mut otro: U64 = 0;
+    for c in l { if c.peso > 3 { otro = c.nombre.byte_len(); } }
+    let igual = first(f"return {c.peso}" for c in l if c.nombre == "=").unwrap_or("=");
+    hay.unwrap_or(0) + largo + otro + igual.byte_len()
+}
+
 fn main(k: Key[Console]) effects { console.print, alloc } {
     let l: List[U64] = [1, 2, 3, 4, 5];
     let c = [Caja { peso: 3, son: ["a"] }, Caja { peso: 4, son: ["b", "c"] }];
@@ -114,4 +143,9 @@ fn main(k: Key[Console]) effects { console.print, alloc } {
     crece(ref l, mut da, mut e);
     k.print(f"{da.len()} {e.son.len()}");
     listas(ref k);
+    let b = [Bulto { nombre: "uno", peso: 3 }, Bulto { nombre: "tres", peso: 4 }];
+    k.print(
+        f"{donde(ref ["a", "b"], ref "b")} {peso(ref b, ref "tres")} {nombre(ref b, 3)} {nombre(ref b, 9)} {cuenta(ref b, 4)} {alguno(ref b)}",
+    );
+    k.print(guarda(ref b));
 }

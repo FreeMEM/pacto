@@ -908,6 +908,7 @@ impl<'a> Comprobador<'a> {
             let como = match name.as_str() {
                 "any" | "all" | "count" => vec![Arreglo::nuevo("poner_for", format!("di qué se mira de cada uno: {name}(x > 0 for x in lista)"))],
                 "sum" => vec![Arreglo::nuevo("poner_for", "di qué se suma de cada uno: sum(x for x in lista)")],
+                "first" => vec![Arreglo::nuevo("poner_for", "di cuál se busca: first(x for x in lista if x > 0)")],
                 _ => vec![],
             };
             self.err_con("E0101", "nombre_no_definido", format!("no existe la función '{name}'"), pos, como);
@@ -1080,6 +1081,11 @@ impl<'a> Comprobador<'a> {
                 });
             }
         }
+        self.es_lo_que_hay(t);
+    }
+
+    /// El tipo de lo que va guardando un `sum(…)` o un `first(…)`.
+    pub(crate) fn es_lo_que_hay(&mut self, t: T) {
         if let Some(s) = self.ctx().scopes.iter_mut().rev().find_map(|s| s.get_mut(HAY)) {
             s.ty = t;
         }

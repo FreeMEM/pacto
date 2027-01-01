@@ -162,8 +162,9 @@ fn esta(l: ref Leido, a: mut Arbol, n: U32) -> U32 effects { alloc } {
     if dato % 2 == 1 { pon(mut a, Forma.Unario, ficha - 1, 0, [da]) } else { da }
 }
 
-/// El bloque en el que no hay más que la sentencia `x;`, o la asignación `x`.
+/// El bloque en el que no hay más que la sentencia `x;`, o la asignación `x`. Si `x` ya es un bloque, él mismo.
 fn solo(a: mut Arbol, ficha: U32, x: U32) -> U32 effects { alloc } {
+    if a.nodos[x].forma == Forma.Bloque { return x; }
     if a.nodos[x].forma == Forma.Asigna { return pon(mut a, Forma.Bloque, ficha, 0, [x]); }
     let suelta = pon(mut a, Forma.Suelta, ficha, 1, [x]);
     pon(mut a, Forma.Bloque, ficha, 0, [suelta])
@@ -188,6 +189,7 @@ fn cada(l: ref Leido, a: mut Arbol, n: U32) -> U32 effects { alloc } {
 fn alguno(l: ref Leido, a: mut Arbol, n: U32) -> U32 effects { alloc } {
     let ficha = l.arbol.nodos[n].ficha;
     if l.fichas[ficha - 1].texto in ["count", "sum"] { return suma(ref l, mut a, n); }
+    if l.fichas[ficha - 1].texto == "first" { return primero(ref l, mut a, n); }
     let suya = del_for(ref l, n);
     let todos = l.fichas[ficha - 1].texto == "all";
     let c = pasa(ref l, mut a, analizador.hijo(ref l.arbol, n, 1));
@@ -219,6 +221,47 @@ fn suma(l: ref Leido, a: mut Arbol, n: U32) -> U32 effects { alloc } {
     }
     let cero = pon(mut a, Forma.Entero, suya, 1, []);
     repite(ref l, mut a, n, 2, cero, hace)
+}
+
+/// `first(v for x in l if si)` es `{ let mut hay = None; for x in l { if si { hay = Some(v); break; } } hay }`. El `Some` está en su
+/// nombre, y el `None`, en el `for`.
+fn primero(l: ref Leido, a: mut Arbol, n: U32) -> U32 effects { alloc } {
+    let ficha = l.arbol.nodos[n].ficha;
+    let suya = del_for(ref l, n);
+    let v = pasa(ref l, mut a, analizador.hijo(ref l.arbol, n, 1));
+    let arg = pon(mut a, Forma.Argumento, a.nodos[v].ficha, analizador.modo_propio(), [v]);
+    let some = pon(mut a, Forma.Variable, anadida(ref l, ficha - 1, "Some"), 0, []);
+    let da = pon(mut a, Forma.Llamada, ficha - 1, 0, [some, arg]);
+    let hay = pon(mut a, Forma.Variable, ficha, 0, []);
+    let da = pon(mut a, Forma.Asigna, ficha - 1, 0, [hay, da]);
+    let sale = pon(mut a, Forma.Rompe, suya, 0, []);
+    let hace = pon(mut a, Forma.Bloque, suya, 0, [da, sale]);
+    let nada = pon(mut a, Forma.Variable, anadida(ref l, suya, "None"), 0, []);
+    repite(ref l, mut a, n, 2, nada, hace)
+}
+
+/// Una ficha que no está escrita, en el sitio de `en`.
+fn en_su_sitio(l: ref Leido, en: U32, texto: Text) -> Ficha effects { alloc } {
+    let Ficha { clase: _, texto: _, mayuscula: _, linea, columna, desde, hasta } = l.fichas[en].copy();
+    Ficha { clase: Clase.Nombre, texto, mayuscula: true, linea, columna, desde, hasta }
+}
+
+/// El `Some` y el `None` de cada `first(…)`.
+fn anadidas(l: ref Leido) -> List[Ficha] effects { alloc } {
+    let mut da: List[Ficha] = [];
+    for n, nodo in l.arbol.nodos {
+        if nodo.forma != Forma.Alguno or l.fichas[nodo.ficha - 1].texto != "first" { continue; }
+        da.push(en_su_sitio(ref l, nodo.ficha - 1, "Some"));
+        da.push(en_su_sitio(ref l, del_for(ref l, n), "None"));
+    }
+    da
+}
+
+/// Dónde está la que se añadió en el sitio de `en`.
+fn anadida(l: ref Leido, en: U32, texto: Text) -> U32 {
+    let mut k = l.fichas.len() - 1;
+    while l.fichas[k].desde != l.fichas[en].desde or l.fichas[k].texto != texto { k -= 1; }
+    k
 }
 
 /// La ficha del `for` de un `[v for x in l]` o un `any(…)`.
@@ -262,6 +305,15 @@ pub fn de_cada(l: ref Leido, n: U32) -> U32 {
     analizador.hijo(ref a, analizador.hijo(ref a, x, 1), 0)
 }
 
+/// Lo que lleva dentro una lista o un `Option` hechos con un `for`: la `v` de un `[v for x in l]` o un `first(v for x in l)`; si no
+/// es uno, 0.
+pub fn lo_que_lleva(l: ref Leido, n: U32) -> U32 {
+    let mete = de_cada(ref l, n);
+    if mete != 0 { return mete; }
+    let hace = de_alguno(ref l, n);
+    if hace != 0 and es_del_primero(ref l, hace) { mirado(ref l, hace) } else { 0 }
+}
+
 /// La expresión de la única sentencia de un bloque.
 fn sola(l: ref Leido, n: U32) -> U32 { analizador.hijo(ref l.arbol, analizador.hijo(ref l.arbol, n, 0), 0) }
 
@@ -278,8 +330,8 @@ fn empieza_con(l: ref Leido, n: U32, como: Text) -> Bool {
     hace.forma == Forma.Let and l.fichas[hace.ficha].texto == como
 }
 
-/// Si es el bloque en que se convierte un `any(c for x in l)`, un `all(…)`, un `count(…)` o un `sum(…)`, lo que hace cada
-/// vuelta: el `if` que mira `c` o la asignación que suma. Si no, 0.
+/// Si es el bloque en que se convierte un `any(c for x in l)`, un `all(…)`, un `count(…)`, un `sum(…)` o un `first(…)`, lo que
+/// hace cada vuelta: el `if` que mira `c` o la asignación que suma o que guarda. Si no, 0.
 pub fn de_alguno(l: ref Leido, n: U32) -> U32 {
     if not empieza_con(ref l, n, "(") { return 0; }
     let si = si_de(ref l, n);
@@ -292,10 +344,11 @@ pub fn de_alguno(l: ref Leido, n: U32) -> U32 {
     if l.arbol.nodos[hace].forma == Forma.Asigna { hace } else { sola(ref l, dentro) }
 }
 
-/// La `c` de ese `any(c for x in l)`, o la `v` de un `sum(v for x in l)`. `n`: lo que da `de_alguno`.
+/// La `c` de ese `any(c for x in l)`, o la `v` de un `sum(v for x in l)` o un `first(…)`. `n`: lo que da `de_alguno`.
 pub fn mirado(l: ref Leido, n: U32) -> U32 {
     if l.arbol.nodos[n].forma == Forma.Si { return analizador.hijo(ref l.arbol, n, 0); }
-    analizador.hijo(ref l.arbol, analizador.hijo(ref l.arbol, n, 1), 1)
+    let v = analizador.hijo(ref l.arbol, analizador.hijo(ref l.arbol, n, 1), 1);
+    if l.arbol.nodos[v].forma == Forma.Argumento { analizador.hijo(ref l.arbol, v, 0) } else { v }
 }
 
 /// El `if` de cada vuelta de un `[v for x in l if c]` o un `any(…)`, si lo lleva; si no, 0.
@@ -341,6 +394,19 @@ pub fn es_suma(l: ref Leido, n: U32) -> Bool {
         and l.arbol.nodos[analizador.hijo(ref l.arbol, n, 1)].forma == Forma.Binario
 }
 
+/// Si es la asignación que guarda en un `first(…)`.
+pub fn es_del_primero(l: ref Leido, n: U32) -> Bool {
+    l.arbol.nodos[n].forma == Forma.Asigna
+        and es_escondida(ref l, analizador.hijo(ref l.arbol, n, 0))
+        and l.arbol.nodos[analizador.hijo(ref l.arbol, n, 1)].forma == Forma.Llamada
+}
+
+/// Si es el bloque de un `first(…)`.
+pub fn es_de_primero(l: ref Leido, n: U32) -> Bool {
+    let hace = de_alguno(ref l, n);
+    hace != 0 and es_del_primero(ref l, hace)
+}
+
 /// Si es el bloque de un `sum(…)` o un `count(…)`: su variable empieza en un 0.
 pub fn es_de_suma(l: ref Leido, n: U32) -> Bool {
     empieza_con(ref l, n, "(")
@@ -354,7 +420,7 @@ pub fn cifras(l: ref Leido, n: U32) -> Text effects { alloc } {
     if en.dato == 0 { analizador.en_decimal(ref l.fichas[en.ficha].texto) } else if en.dato == 1 { "0" } else { "1" }
 }
 
-/// Si es la variable que guarda lo que contesta un `any(…)`, un `all(…)`, un `count(…)` o un `sum(…)`.
+/// Si es la variable que guarda lo que contesta un `any(…)`, un `all(…)`, un `count(…)`, un `sum(…)` o un `first(…)`.
 pub fn es_escondida(l: ref Leido, n: U32) -> Bool {
     let en = ref l.arbol.nodos[n];
     en.forma == Forma.Variable and l.fichas[en.ficha].texto == "("
@@ -404,13 +470,16 @@ fn pasa(l: ref Leido, a: mut Arbol, n: U32) -> U32 effects { alloc } {
 
 /// Un programa que ya se ha leído, con el árbol de lo que quiere decir.
 pub fn llano(l: Leido) -> Leido effects { alloc } {
+    let fin = l.fichas[-1].copy();
+    let mas = anadidas(ref l);
+    let Leido { mut fichas, comentarios, arbol } = l;
+    fichas += mas;
+    let l = Leido { fichas, comentarios, arbol };
     let nada = Nodo { forma: Forma.Nada, ficha: 0, dato: 0, primero: 0, cuantos: 0 };
     let mut a = Arbol { nodos: [nada], hijos: [], raiz: 0 };
     a.raiz = pasa(ref l, mut a, l.arbol.raiz);
     let Leido { mut fichas, comentarios, arbol: _ } = l;
-    // Las que llevan el nombre del método de un `x in l` y el de un `[v for x in l]`. La última que hay es la del final del
-    // programa.
-    let fin = fichas[-1].copy();
+    // Las que llevan el nombre del método de un `x in l` y el de un `[v for x in l]`, en el sitio del final del programa.
     let Ficha { clase: _, texto: _, mayuscula, linea, columna, desde, hasta } = fin;
     for texto in ["contains", "push"] {
         fichas.push(Ficha { clase: Clase.Nombre, texto: texto.copy(), mayuscula, linea, columna, desde, hasta });
