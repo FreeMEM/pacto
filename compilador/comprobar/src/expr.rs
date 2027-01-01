@@ -1039,12 +1039,28 @@ impl<'a> Comprobador<'a> {
         bt
     }
 
+    /// Lo que mete en su lista cada vuelta de un `[v for x in l]`: dice el tipo de la lista, como el primero de una escrita.
+    fn mete_en_cada(&mut self, v: &Expr, pos: Pos) -> T {
+        self.need_effect("alloc", pos, "una lista con elementos");
+        let t = self.expr(v, true, false);
+        if Self::has_key(&t) {
+            self.key_hidden(v.pos);
+        }
+        if let Some(l) = self.ctx().scopes.iter_mut().rev().find_map(|s| s.get_mut(CADA)) {
+            l.ty = Some(ty_args("List", vec![t]));
+        }
+        Some(ty("()"))
+    }
+
     fn x_method(&mut self, recv: &Expr, nombre: &str, args: &[Arg], pos: Pos) -> T {
         if nombre == TROZO {
             return self.trozo_de(recv, args, pos);
         }
         if nombre == LLENA {
             return self.llena(recv, args, pos);
+        }
+        if matches!(&recv.k, ExprK::Var(n) if n == CADA) {
+            return self.mete_en_cada(&args[0].expr, recv.pos);
         }
         if let ExprK::Var(b) = &recv.k
             && b == "List" && nombre == "fill" && self.lookup(b).is_none() {

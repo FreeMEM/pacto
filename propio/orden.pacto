@@ -158,8 +158,7 @@ fn cuenta(
     }
     let Some(a) = abre(ref args[1], ref en, ref out, ref leer) else { return 1; };
     let Abierto { p, i } = a;
-    let mut suyos: List[Text] = [];
-    for m in p.modulos { suyos.push(m.nombre.copy()); }
+    let suyos: List[Text] = [m.nombre.copy() for m in p.modulos];
     let nivel = modulos.nivel(ref p);
     let con_doc = p.con_doc.copy();
     let docs = p.docs.copy();
@@ -187,8 +186,7 @@ fn resume(
     }
     let Some(a) = abre(ref args[1], ref en, ref out, ref leer) else { return 1; };
     let Abierto { p, i } = a;
-    let mut suyos: List[Text] = [];
-    for m in p.modulos { suyos.push(m.nombre.copy()); }
+    let suyos: List[Text] = [m.nombre.copy() for m in p.modulos];
     let nivel = modulos.nivel(ref p);
     let c = comprobador.comprueba(p);
     for l in resumen.de(ref c, ref i, ref suyos, ref nivel) { out.print(l); }
@@ -435,8 +433,7 @@ fn en_ppc(
         out.print_error("PACTO_GCC_PPC está vacía");
         return 2;
     }
-    let mut args: List[Text] = [];
-    for i in 1..suyas.len() { args.push(suyas[i].copy()); }
+    let mut args: List[Text] = [suyas[i].copy() for i in 1..suyas.len()];
     match q.destino {
         Destino.Os4 => { args.push("-mcrt=newlib"); },
         // Su enlazador pide la marca de su SDK en cada objeto, y el de LLVM no la lleva. No usa nada de sus cabeceras.

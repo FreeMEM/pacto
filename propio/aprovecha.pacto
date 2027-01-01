@@ -348,8 +348,7 @@ fn de_funcion(m: mut Mir, f: ref Funcion, s: ref Metodos) effects { alloc } {
     if llaman(ref m, ref f, s.bytes, s.utf8).is_empty() and llaman(ref m, ref f, s.trozo, s.trozo).is_empty() {
         return;
     }
-    let mut ajenas: List[Bool] = [];
-    for _x in f.variables..f.hasta_variable { ajenas.push(false); }
+    let mut ajenas: List[Bool] = [false for _x in f.variables..f.hasta_variable];
     // De una en una y de atrás adelante: si de una lista ya se presta un trozo, eso cuenta al mirar si ella se presta.
     let todos = llaman(ref m, ref f, s.bytes, s.trozo);
     for k in 0..todos.len() {
@@ -389,10 +388,12 @@ fn de_funcion(m: mut Mir, f: ref Funcion, s: ref Metodos) effects { alloc } {
 }
 
 fn metodos(m: mut Mir) -> Metodos effects { alloc } {
-    let mut n: List[U32] = [];
-    for t in ["bytes", "utf8", "bytes_suyos", "utf8_suyos", "push", "pop", "take", "empuja", "trim", "lines", "split"] {
-        n.push(nombres.numero(mut m.t.c.t.nombres, ref t));
-    }
+    let mut n: List[U32] = [
+        nombres.numero(mut m.t.c.t.nombres, ref t)
+        for t in [
+            "bytes", "utf8", "bytes_suyos", "utf8_suyos", "push", "pop", "take", "empuja", "trim", "lines", "split",
+        ]
+    ];
     for t in ["trozo", "trozo_visto", "insert", "remove"] { n.push(nombres.numero(mut m.t.c.t.nombres, ref t)); }
     Metodos {
         bytes: n[0],

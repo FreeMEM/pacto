@@ -367,8 +367,7 @@ pub fn de(
         modulos: [],
     };
     let cosas = c.cosas.copy();
-    let mut suyas: List[U32] = [];
-    for n in cosas { if forma(ref c, n) == Forma.Funcion and hijo(ref c, n, 6) != 0 { suyas.push(n); } }
+    let suyas: List[U32] = [n for n in cosas if forma(ref c, n) == Forma.Funcion and hijo(ref c, n, 6) != 0];
     let mut vistas: List[Text] = [];
     for x in suyas {
         let nombre = resumen.escrito(ref c, hijo(ref c, x, 0));
@@ -519,8 +518,7 @@ fn explica(f: ref Funcion) -> List[Text] effects { alloc } {
     if f.efectos.is_empty() {
         da.push("Es pura: no toca pantalla, teclado, disco ni reloj.");
     } else {
-        let mut dice: List[Text] = [];
-        for e in f.efectos { dice.push(de_efecto(ref e)); }
+        let dice: List[Text] = [de_efecto(ref e) for e in f.efectos];
         da.push(f"Puede {juntos(ref dice)}.");
     }
     for l in f.limites { da.push(f"Limita su llave de {de_llave(ref l.llave)} a la carpeta {l.carpeta}/."); }
@@ -555,8 +553,7 @@ fn va_antes(a: ref Text, b: ref Text) -> Bool effects { alloc } {
 pub fn en_frases(m: ref Modelo) -> List[Text] effects { alloc } {
     let mut da = [f"Módulo {m.nombre} (nivel {m.nivel})."];
     if not m.llaves.is_empty() {
-        let mut dice: List[Text] = [];
-        for k in m.llaves { dice.push(de_llave(ref k)); }
+        let dice: List[Text] = [de_llave(ref k) for k in m.llaves];
         da.push(f"Pide al sistema: {juntos(ref dice)}.");
     }
     for f in m.funciones {

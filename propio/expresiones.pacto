@@ -1802,8 +1802,7 @@ type Llega {
 
 /// Un tipo del programa con lo que valen sus parámetros.
 fn hecho(c: mut Comprobador, tipo: U32, params: ref List[U32], son: ref List[U32]) -> U32 effects { alloc } {
-    let mut args: List[U32] = [];
-    for p in params { args.push(genericos.lo_que_vale(ref params, ref son, p)); }
+    let args: List[U32] = [genericos.lo_que_vale(ref params, ref son, p) for p in params];
     tipos.tipo(mut c.t, tipo, ref args)
 }
 
@@ -2400,6 +2399,19 @@ fn menor_o_mayor(c: mut Comprobador, n: U32, r: U32, m: ref Text) -> U32 effects
     b
 }
 
+/// Lo que mete en su lista cada vuelta de un `[v for x in l]`: dice el tipo de la lista, como el primero de una escrita.
+fn mete_en_cada(c: mut Comprobador, n: U32) -> U32 effects { alloc } {
+    let en = hijo(ref c, n, 0);
+    let v = hijo(ref c, hijo(ref c, n, 1), 0);
+    pide_efecto(mut c, ref "alloc", ficha(ref c, en), "una lista con elementos");
+    let t = expresion(mut c, v, true, false);
+    if lleva_llave(ref c, t) { llave_escondida(mut c, ficha(ref c, v)); }
+    let nombre = nombre_de(mut c, en);
+    let suyo = uno(mut c, c.t.s.lista, t);
+    if let Some(l) = propiedad.busca(ref c, nombre) { c.d.vars[l].tipo = suyo; }
+    c.t.b.unidad
+}
+
 fn metodo(c: mut Comprobador, n: U32) -> U32 effects { alloc } {
     let f = ficha(ref c, n);
     let de = hijo(ref c, n, 0);
@@ -2408,6 +2420,7 @@ fn metodo(c: mut Comprobador, n: U32) -> U32 effects { alloc } {
     let hay = cuantos(ref c, n) - 1;
     if m == "[" { return trozo(mut c, n); }
     if m == ";" { return llena(mut c, n); }
+    if m == "push" and llano.es_de_cada(ref c.l, n) { return mete_en_cada(mut c, n); }
     if es_nombre(mut c, de) {
         let x = nombre_de(mut c, de);
         if x == c.t.s.lista and m == "fill" {

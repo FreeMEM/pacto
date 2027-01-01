@@ -46,15 +46,13 @@ pub fn en_bytes(m: ref Monton, v: ref Valor) -> List[U8] effects { alloc } {
 
 /// Una lista de textos.
 pub fn de_textos(m: mut Monton, l: List[Text]) -> Valor effects { alloc } {
-    let mut da: List[Valor] = [];
-    for t in l { da.push(valores.de_texto(mut m, t.copy())); }
+    let da: List[Valor] = [valores.de_texto(mut m, t.copy()) for t in l];
     valores.de_lista(mut m, da)
 }
 
 /// Una lista de bytes.
 pub fn de_bytes(m: mut Monton, l: List[U8]) -> Valor effects { alloc } {
-    let mut da: List[Valor] = [];
-    for b in l { da.push(valores.natural(b)); }
+    let da: List[Valor] = [valores.natural(b) for b in l];
     valores.de_lista(mut m, da)
 }
 
@@ -206,13 +204,11 @@ pub fn hace(
         Met.Parte => {
             let por = en_texto(ref m, ref a[0]);
             if por.is_empty() { return Err(interno("separador vacío")); }
-            let mut da: List[Text] = [];
-            for t in valores.texto(ref m, ref v).split(por) { da.push(t.copy()); }
+            let da: List[Text] = [t.copy() for t in valores.texto(ref m, ref v).split(por)];
             Ok(de_textos(mut m, da))
         },
         Met.Lineas => {
-            let mut da: List[Text] = [];
-            for t in valores.texto(ref m, ref v).lines() { da.push(t.copy()); }
+            let da: List[Text] = [t.copy() for t in valores.texto(ref m, ref v).lines()];
             Ok(de_textos(mut m, da))
         },
         Met.Recorta => {
@@ -232,8 +228,7 @@ pub fn hace(
         },
         Met.AcabaPor => { Ok(valores.logico(valores.texto(ref m, ref v).ends_with(valores.texto(ref m, ref a[0])))) },
         Met.Une => {
-            let mut todos: List[Text] = [];
-            for x in valores.dentro(ref m, ref v) { todos.push(en_texto(ref m, ref x)); }
+            let todos: List[Text] = [en_texto(ref m, ref x) for x in valores.dentro(ref m, ref v)];
             let t = todos.join(valores.texto(ref m, ref a[0]));
             Ok(valores.de_texto(mut m, t))
         },

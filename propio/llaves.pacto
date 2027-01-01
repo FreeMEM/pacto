@@ -177,17 +177,17 @@ fn sucesos(m: mut Monton, n: mut Nombres, l: List[NetEvent]) -> Valor effects { 
     let abre = nombres.numero(mut n, ref "Open");
     let llega = nombres.numero(mut n, ref "Data");
     let cierra = nombres.numero(mut n, ref "Closed");
-    let mut da: List[Valor] = [];
-    for e in l {
-        da.push(match e {
+    let da: List[Valor] = [
+        match e {
             NetEvent.Open(con) => valores.variante(mut m, suya, abre, [valores.natural(con)]),
             NetEvent.Data(con, bytes) => {
                 let b = metodos.de_bytes(mut m, bytes.copy());
                 valores.variante(mut m, suya, llega, [valores.natural(con), b])
             },
             NetEvent.Closed(con) => valores.variante(mut m, suya, cierra, [valores.natural(con)]),
-        });
-    }
+        }
+        for e in l
+    ];
     valores.de_lista(mut m, da)
 }
 

@@ -599,8 +599,7 @@ fn operando(b: mut Baja, n: U32) -> U32 effects { alloc } {
             guarda(mut b, k, p, args)
         },
         Que.Llave => {
-            let mut args: List[Arg] = [];
-            for j in 0..cuantos(ref b, n) { args.push(vale(operando(mut b, hijo(ref b, n, j)))); }
+            let args: List[Arg] = [vale(operando(mut b, hijo(ref b, n, j))) for j in 0..cuantos(ref b, n)];
             guarda(mut b, k, paso(Hace.Llave, 0, d, f), args)
         },
         Que.Metodo => metodo(mut b, n),
@@ -625,9 +624,7 @@ fn literal(b: mut Baja, como: Text, k: U32) -> U32 effects { alloc } {
 
 /// Los valores de una lista de expresiones, que se entregan.
 fn tomados(b: mut Baja, n: U32) -> List[Arg] effects { alloc } {
-    let mut da: List[Arg] = [];
-    for k in 0..cuantos(ref b, n) { da.push(vale(toma(mut b, hijo(ref b, n, k)))); }
-    da
+    [vale(toma(mut b, hijo(ref b, n, k))) for k in 0..cuantos(ref b, n)]
 }
 
 fn lee_parte(b: mut Baja, n: U32) -> U32 effects { alloc } {
@@ -1455,9 +1452,7 @@ fn de_otros(b: mut Baja, ps: ref List[U32], desde: U64, en: U32) -> Bool effects
 }
 
 fn operandos(b: mut Baja, ps: ref List[U32], desde: U64) -> List[Arg] effects { alloc } {
-    let mut da: List[Arg] = [];
-    for j in desde..ps.len() { da.push(vale(operando(mut b, pelada(ref b, ps[j])))); }
-    da
+    [vale(operando(mut b, pelada(ref b, ps[j]))) for j in desde..ps.len()]
 }
 
 /// Un texto nuevo con esas partes, que se escriben cuando ya están todas.

@@ -173,14 +173,17 @@ fn pasa(e: mut Escritor) {
     e.i += 1;
 }
 
+/// Los comentarios de delante de la ficha que toca. Van antes de abrir el grupo que empieza por ella: dentro, lo harían saltar.
+fn comenta_delante(e: mut Escritor) effects { alloc } {
+    // Un comentario delante de uno de estos se entiende mejor detrás.
+    if toca(ref e, ",") or toca(ref e, ";") or toca(ref e, "{") or toca(ref e, "else") { return; }
+    comenta_detras(mut e);
+    while hay_comentario(ref e) { aparte(mut e); }
+}
+
 /// Escribe la ficha que toca, y delante, sus comentarios.
 fn pon(e: mut Escritor) effects { alloc } {
-    // Un comentario delante de uno de estos se entiende mejor detrás.
-    let espera = toca(ref e, ",") or toca(ref e, ";") or toca(ref e, "{") or toca(ref e, "else");
-    if not espera {
-        comenta_detras(mut e);
-        while hay_comentario(ref e) { aparte(mut e); }
-    }
+    comenta_delante(mut e);
     let p = Pieza { que: Que.Trozo, desde: e.f[e.i].desde, hasta: e.f[e.i].hasta, blanca: false };
     e.piezas.push(p);
     pasa(mut e);
@@ -417,6 +420,7 @@ fn cuenta(e: mut Escritor, n: U32, doble: Bool) effects { alloc } {
         suyos.push(hijo(ref e, x, 1));
         x = hijo(ref e, x, 0);
     }
+    comenta_delante(mut e);
     let g = abre(mut e, false, false);
     expresion(mut e, x);
     pieza(mut e, Que.Mete);
@@ -435,6 +439,7 @@ fn cuenta(e: mut Escritor, n: U32, doble: Bool) effects { alloc } {
 fn esta(e: mut Escritor, n: U32, doble: Bool) effects { alloc } {
     let x = hijo(ref e, n, 0);
     let junto = forma(ref e, x) in [Forma.Variable, Forma.Miembro];
+    comenta_delante(mut e);
     let g = abre(mut e, false, false);
     expresion(mut e, x);
     pieza(mut e, Que.Mete);
@@ -458,12 +463,46 @@ fn esta(e: mut Escritor, n: U32, doble: Bool) effects { alloc } {
     cierra(mut e, g);
 }
 
+/// `[v for x in l if c]`. Si no cabe, el `for` y el `if` van cada uno en su línea.
+fn cada(e: mut Escritor, n: U32) effects { alloc } {
+    pon(mut e);
+    let g = abre(mut e, false, false);
+    pieza(mut e, Que.Mete);
+    salto(mut e, Que.Pegada, false);
+    expresion(mut e, hijo(ref e, n, 0));
+    salto(mut e, Que.Linea, false);
+    pon_y_espacio(mut e);
+    pon(mut e);
+    if toca(ref e, ",") {
+        pon_y_espacio(mut e);
+        pon(mut e);
+    }
+    espacio(mut e);
+    pon_y_espacio(mut e);
+    expresion(mut e, hijo(ref e, n, 1));
+    if hijo(ref e, n, 2) != 0 {
+        pon(mut e);
+        expresion(mut e, hijo(ref e, n, 2));
+    }
+    let si = hijo(ref e, n, 3);
+    if si != 0 {
+        salto(mut e, Que.Linea, false);
+        pon_y_espacio(mut e);
+        expresion(mut e, hijo(ref e, si, 0));
+    }
+    comenta_dentro(mut e);
+    pieza(mut e, Que.Saca);
+    salto(mut e, Que.Pegada, false);
+    pon(mut e);
+    cierra(mut e, g);
+}
+
 /// Los argumentos de una llamada, detrás de su '('. Si hay uno solo y ya sabe saltar por dentro, va pegado.
 fn argumentos(e: mut Escritor, n: U32) effects { alloc } {
     if cuantos(ref e, n) == 2 and not hay_comentario(ref e) {
         let solo = hijo(ref e, n, 1);
         let pegado = match forma(ref e, hijo(ref e, solo, 0)) {
-            Forma.Llamada | Forma.Metodo | Forma.RegistroDado | Forma.Elementos | Forma.Si | Forma.Segun
+            Forma.Llamada | Forma.Metodo | Forma.RegistroDado | Forma.Elementos | Forma.Cada | Forma.Si | Forma.Segun
             | Forma.Bloque => true,
             _ => false,
         };
@@ -607,6 +646,7 @@ fn escribe(e: mut Escritor, n: U32, doble: Bool) effects { alloc } {
             pon(mut e);
             lista(mut e, n, 0, false, false, false);
         },
+        Forma.Cada => cada(mut e, n),
         Forma.Inseguro => {
             pon_y_espacio(mut e);
             pon_y_espacio(mut e);
@@ -721,6 +761,7 @@ fn patron(e: mut Escritor, n: U32) effects { alloc } {
             patron(mut e, hijo(ref e, n, 1));
         },
         Forma.PatronVarios => {
+            comenta_delante(mut e);
             let g = abre(mut e, false, false);
             for k in 0..cuantos(ref e, n) {
                 if k > 0 {
@@ -1134,10 +1175,7 @@ fn cabe_en_escalera(h: ref Hoja, i: U64, fin: U64) -> Bool {
         empieza = (h.sangria + 1) * 4;
     }
     // Detrás va, al menos, un ';' o una coma.
-    empieza
-        + h.ocupa[fin]
-        - h.ocupa[desde]
-        < ancho_de_linea()
+    empieza + h.ocupa[fin] - h.ocupa[desde] < ancho_de_linea()
 }
 
 /// Cómo va el grupo que abre la pieza `i`, si el que lo lleva salta.

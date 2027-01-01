@@ -1,0 +1,66 @@
+module con_for level 1
+
+// Una lista hecha con un `for`: lo que se mete, de dónde sale y qué se deja fuera.
+
+type Caja {
+    n: U64,
+    t: Text,
+}
+
+fn copias[T: Copy](l: ref List[T]) -> List[T] effects { alloc } { [x for x in l] }
+
+fn enteros(l: ref List[Text]) -> Option[List[I64]] effects { alloc } { Some([t.parse_int()? for t in l]) }
+
+fn los_que_son(l: ref List[Text]) -> List[U8] effects { alloc } {
+    [
+        match t.parse_u8() {
+            Some(n) => n,
+            None => { continue; },
+        }
+        for t in l
+    ]
+}
+
+fn hasta_el_cero(l: ref List[I64]) -> List[I64] effects { alloc } { [if x == 0 { break; } else { x * x } for x in l] }
+
+fn main(k: Key[Console]) effects { console.print, alloc } {
+    let l: List[U64] = [3, 1, 4, 1, 5];
+    k.print([x * 2 for x in l]);
+    k.print([x for x in l if x > 1]);
+    k.print([x + i for i, x in l if i != 2]);
+    k.print([j * j for j in 0..6]);
+    k.print([x for x in l if x > 9]);
+    k.print([j for j in 3..3]);
+    // El sitio dice de qué es la lista, y si no lo dice nadie, lo que se mete.
+    let pocos: List[U8] = [7 for _x in l];
+    k.print(pocos + [1 for _x in 0..2]);
+    k.print([1 for _x in l] + l);
+    let varias: List[Option[U8]] = [if x > 3 { None } else { Some(0) } for x in l];
+    k.print(varias.len());
+    // Una dentro de otra.
+    let tabla = [[i * j for j in 1..i + 1] for i in 1..5];
+    k.print(tabla);
+    k.print([[x for x in fila if x % 2 == 0] for fila in tabla]);
+    // Con textos y registros, que se copian o se hacen.
+    let cajas = [Caja { n: x, t: f"n{x}" } for x in l];
+    k.print([c.t.copy() for c in cajas if c.n > 3].join(" "));
+    k.print([t.to_upper() for t in "uno,,dos".split(",") if not t.is_empty()]);
+    k.print(copias(ref l));
+    // `?`, `continue` y `break` hacen lo que harían en el `for`.
+    k.print(enteros(ref ["1", "-22"]).unwrap_or([]));
+    k.print(enteros(ref ["1", "x"]).is_none());
+    k.print(los_que_son(ref ["1", "x", "300", "4"]));
+    k.print(hasta_el_cero(ref [3, -2, 0, 5]));
+    let mut veces: U64 = 0;
+    let vistas = [
+        {
+            veces += 1;
+            veces * x
+        }
+        for x in l
+    ];
+    k.print(f"{vistas} {veces}");
+    let mut suma: U64 = 0;
+    for x in [y * 10 for y in l if y < 5] { suma += x; }
+    k.print(suma);
+}

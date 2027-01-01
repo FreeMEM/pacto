@@ -314,9 +314,7 @@ fn cotas_iguales(p: ref List[Suya], q: ref List[Suya]) -> Bool {
 }
 
 fn solo_vivas(l: ref List[Suya], vivas: ref List[U64]) -> List[Suya] effects { alloc } {
-    let mut da: List[Suya] = [];
-    for s in l { if hechos.esta(ref vivas, s.x) { da.push(s.copy()); } }
-    da
+    [s.copy() for s in l if hechos.esta(ref vivas, s.x)]
 }
 
 /// El sitio de la condición de `x`, si la hay.
@@ -451,10 +449,11 @@ fn apunta(bits: mut List[U64], x: U32) { bits[x >> 6] |= 1 << (x & 63); }
 /// La variable viva que vale lo mismo que `t`, si `t` no lo está; si no hay ninguna, `t`. Si hay varias, la primera.
 fn viva_igual(e: ref Estado, t: U32, bits: ref List[U64], s: mut Marcas) -> U32 effects { alloc } {
     if t >= desde_numeros() or hechos.esta(ref bits, t >> 1) { return t; }
-    let mut iguales: List[U32] = [];
-    for b in hechos.alcanza(ref e.hechos, t, mut s) {
-        if b != t and hechos.llega(ref s, b) == 1 and hechos.esta(ref bits, b >> 1) { iguales.push(b); }
-    }
+    let iguales: List[U32] = [
+        b
+        for b in hechos.alcanza(ref e.hechos, t, mut s)
+        if b != t and hechos.llega(ref s, b) == 1 and hechos.esta(ref bits, b >> 1)
+    ];
     let mut da = t;
     for b in iguales {
         if da != t and da < b { continue; }
@@ -549,9 +548,7 @@ fn dan_nombre(m: ref Mir, e: mut Estado, bits: ref List[U64]) -> List[Bool] effe
             cambia = true;
         }
     }
-    let mut da: List[Bool] = [];
-    for k, j in cual { da.push(j == k); }
-    da
+    [j == k for k, j in cual]
 }
 
 /// Si `x` da mejor nombre que `y` a una cuenta: vive e `y` no, o va antes.
@@ -601,8 +598,7 @@ fn olvida(m: ref Mir, a: ref Analisis, e: mut Estado, t: U32) effects { alloc } 
     let suya = duenyo(ref m, ref a, t).is_some();
     if suya { quita(mut e.cotas, x); }
     if not es_largo and condicion_de(ref e, x).is_some() {
-        let mut quedan: List[Condicion] = [];
-        for c in e.condiciones { if c.x != x { quedan.push(c.copy()); } }
+        let quedan: List[Condicion] = [c.copy() for c in e.condiciones if c.x != x];
         e.condiciones = quedan;
     }
     for mut c in e.condiciones {
@@ -1425,14 +1421,12 @@ fn bucles(
 ) -> List[List[U64]] effects { alloc } {
     let mut llegan = listas(puesto.len());
     for k in orden { for otro in a_donde(ref m, ref a, k) { mete(mut llegan, otro, k); } }
-    let mut da: List[List[U64]] = [];
-    for _k in puesto { da.push([]); }
+    let mut da: List[List[U64]] = [[] for _k in puesto];
     // El último bloque, contando desde 1, en cuyo bucle está cada uno de los mirados.
     let mut dentro: List[U64] = [0; puesto.len()];
     for k in orden {
         // Los de dentro: los que llegan a donde vuelve sin pasar por él.
-        let mut faltan: List[U64] = [];
-        for otro in los_de(ref llegan, k) { if puesto[k] <= puesto[otro] { faltan.push(otro); } }
+        let mut faltan: List[U64] = [otro for otro in los_de(ref llegan, k) if puesto[k] <= puesto[otro]];
         if faltan.is_empty() { continue; }
         let mut cambia: List[U64] = [0; (a.hay + 63) / 64];
         dentro[k] = k + 1;
@@ -1537,8 +1531,7 @@ type Va {
 /// A dónde se va al acabar un bloque.
 fn siguientes(m: ref Mir, a: ref Analisis, k: U64, e: ref Estado, s: mut Marcas) -> List[Va] effects { alloc } {
     let b = ref m.bloques[a.bloques + k];
-    let mut van: List[Va] = [];
-    for otro in a_donde(ref m, ref a, k) { van.push(Va { a: otro, e: e.copy() }); }
+    let mut van: List[Va] = [Va { a: otro, e: e.copy() } for otro in a_donde(ref m, ref a, k)];
     if b.fin != Fin.Si { return van; }
     if m.operandos[b.mira].es == Es.Logico {
         return [Va { a: van[if m.operandos[b.mira].dato == 1 { 0 } else { 1 }].a, e: e.copy() }];
@@ -1610,8 +1603,7 @@ fn punto_fijo(m: ref Mir, a: ref Analisis, f: ref Funcion, s: mut Marcas) -> Opt
     let vuelven = bucles(ref m, ref a, ref orden, ref puesto);
     let crecen = crecen(ref m, ref a, cuantos);
     let mut ensanchado = false;
-    let mut entradas: List[Option[Estado]] = [];
-    for _k in puesto { entradas.push(None); }
+    let mut entradas: List[Option[Estado]] = [None for _k in puesto];
     entradas[0] = Some(al_empezar(ref m, ref a, f.params));
     let mut cambios: List[U64] = [0; cuantos];
     let mut nadie: List[U32] = [];
@@ -1730,8 +1722,7 @@ fn mira(m: ref Mir, p: mut Parte, k: U64) effects { alloc } {
 pub fn demuestra(m: mut Mir) -> U64 effects { alloc, par } {
     let a = analisis(mut m);
     let cuantas = (m.funciones.len() / 32 + 1).min(32);
-    let mut partes: List[Parte] = [];
-    for _ in 0..cuantas { partes.push(Parte { a: a.copy(), sobran: [] }); }
+    let mut partes: List[Parte] = [Parte { a: a.copy(), sobran: [] } for _ in 0..cuantas];
     par for p in 0..cuantas with mut partes {
         let mut k = p;
         while k < m.funciones.len() {

@@ -1264,6 +1264,10 @@ impl<'p> Interprete<'p> {
                 let res = match n {
                     "push" => {
                         l.borrow_mut().push(a[0].clone());
+                        // La lista de un `[v for x in l]` no tiene nombre: no se cuenta como cambia.
+                        if matches!(&recv.k, ExprK::Var(n) if n == CADA) {
+                            return Ok(Valor::Unit);
+                        }
                         Valor::Unit
                     }
                     "insert" => {

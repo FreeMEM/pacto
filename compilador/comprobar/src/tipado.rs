@@ -784,6 +784,9 @@ fn es_debil(e: &Expr) -> bool {
 }
 
 fn bloque_debil(b: &Bloque) -> bool {
+    if let Some(c) = b.cada() {
+        return es_debil(c.valor);
+    }
     b.cola.as_ref().is_some_and(|c| es_debil(c))
 }
 
@@ -852,6 +855,9 @@ fn calla(e: &Expr) -> u8 {
 }
 
 fn bloque_calla(b: &Bloque) -> u8 {
+    if let Some(c) = b.cada() {
+        return calla(c.valor);
+    }
     if b.stmts.is_empty() { b.cola.as_ref().map_or(0, |c| calla(c)) } else { 0 }
 }
 
@@ -875,6 +881,7 @@ pub(crate) fn manda_derecho(izq: &Expr, der: &Expr) -> bool {
 pub(crate) fn es_lista_escrita(e: &Expr) -> bool {
     match &e.k {
         ExprK::List(_) => true,
+        ExprK::Block(b) => b.cada().is_some(),
         ExprK::Method { nombre, .. } => nombre == LLENA,
         ExprK::Bin { op, izq, der } => op == "+" && es_lista_escrita(izq) && es_lista_escrita(der),
         _ => false,
@@ -1535,6 +1542,7 @@ impl<'p> Tipador<'p> {
                 let n = self.coercer(n, &TN::Int(U64), args[0].pos);
                 self.mk(TK::Metodo { nombre: nombre.clone(), recv: caja(x), args: vec![n] }, lista(el), pos)
             }
+            ExprK::Method { recv, args, .. } if matches!(&recv.k, ExprK::Var(n) if n == CADA) => self.mete_en_cada(recv, &args[0].expr, pos),
             ExprK::Method { recv, nombre, args } => self.metodo(recv, nombre, args, esp, pos),
             ExprK::If { cond, then, els } => {
                 let c = self.expr(cond, Some(&TN::Bool), false, false);
@@ -2101,7 +2109,38 @@ impl<'p> Tipador<'p> {
         }
     }
 
+    /// El bloque de un `[v for x in l]`. Si nadie dice el tipo de la lista, lo dice lo que se mete (`mete_en_cada`), que va
+    /// detrás de ella.
+    fn cada(&mut self, b: &Bloque, para: &Expr, esp: Option<&TN>) -> TBloque {
+        let el = match esp.map(|t| self.base(t)) {
+            Some(TN::List(a)) => *a,
+            _ => TN::Desconocido,
+        };
+        self.ambitos.push(HashMap::new());
+        let id = self.declarar(CADA, lista(el), true, Clase::Propia, b.pos);
+        let para = self.expr(para, None, true, false);
+        let ty = self.locales[id].ty.clone();
+        let vacia = self.mk(TK::Lista(vec![]), ty.clone(), b.pos);
+        let cola = b.cola.as_ref().map(|c| caja(self.expr(c, None, true, false)));
+        self.ambitos.pop();
+        TBloque { stmts: vec![TStmt::Let(id, vacia), TStmt::Expr(para)], cola, ty }
+    }
+
+    fn mete_en_cada(&mut self, recv: &Expr, v: &Expr, pos: Pos) -> TExpr {
+        let id = self.buscar(CADA).expect("la hace `cada`");
+        let el = if let TN::List(a) = &self.locales[id].ty { (**a).clone() } else { TN::Desconocido };
+        let x = self.expr(v, Some(&el).filter(|t| **t != TN::Desconocido), true, false);
+        let el = if el == TN::Desconocido { x.ty.clone() } else { el };
+        let x = self.coercer(x, &el, v.pos);
+        self.locales[id].ty = lista(el);
+        let r = self.expr(recv, None, false, false);
+        self.mk(TK::Metodo { nombre: "push".into(), recv: caja(r), args: vec![x] }, TN::Unit, pos)
+    }
+
     fn bloque(&mut self, b: &Bloque, esp: Option<&TN>, consume: bool, returning: bool) -> TBloque {
+        if let Some(c) = b.cada() {
+            return self.cada(b, c.para, esp);
+        }
         self.ambitos.push(HashMap::new());
         let mut stmts = Vec::new();
         let mut diverge = false;

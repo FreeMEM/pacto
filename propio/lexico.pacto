@@ -298,8 +298,7 @@ fn sigue_f(l: mut Lector, es: Clase) -> Result[(), Fallo] effects { alloc } {
 }
 
 fn sin_rayas(b: ref List[U8], desde: U64, hasta: U64) -> Text effects { alloc } {
-    let mut t: List[U8] = [];
-    for i in desde..hasta { if b[i] != 95 { t.push(b[i]); } }
+    let t: List[U8] = [b[i] for i in desde..hasta if b[i] != 95];
     let Some(s) = t.utf8() else { return ""; };
     s
 }
@@ -369,8 +368,7 @@ fn pone(b: ref List[U8], i: U64, t: ref List[U8]) -> Bool {
 /// Parte un programa en fichas; la última es `Fin`.
 pub fn lee(fuente: ref Text) -> Result[Lexico, Fallo] effects { alloc } {
     let claves = claves();
-    let mut signos_b: List[List[U8]] = [];
-    for s in signos() { signos_b.push(s.bytes()); }
+    let signos_b: List[List[U8]] = [s.bytes() for s in signos()];
     let mut l = Lector {
         b: fuente.bytes(),
         i: 0,
