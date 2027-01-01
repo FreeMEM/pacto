@@ -164,13 +164,14 @@ fn juntar(mods: Vec<Programa>) -> Result<Programa, Vec<Diag>> {
     let mut errores = Vec::new();
     let mut items = Vec::new();
     let (nombre, nivel, pos) = (mods[0].nombre.clone(), mods[0].nivel, mods[0].pos);
+    let entrada = &nombre;
     let mut usos0 = Vec::new();
     let hechas: Constantes;
     let mut suyas = Vec::new();
     let mut listos = Vec::new();
     for mut m in mods {
         let propia = &tablas[&m.nombre];
-        let mut r = Resolver { nombres: HashMap::new(), alias: HashMap::new(), tablas: &tablas, constantes: None, locales: vec![], tipos: vec![], apartados: HashMap::new(), errores: vec![] };
+        let mut r = Resolver { modulo: m.nombre.clone(), entrada, nombres: HashMap::new(), alias: HashMap::new(), tablas: &tablas, constantes: None, locales: vec![], tipos: vec![], apartados: HashMap::new(), errores: vec![] };
         for (corto, (completo, _)) in propia {
             r.nombres.insert(corto.clone(), completo.clone());
         }
@@ -269,6 +270,9 @@ fn no_esta(n: &str, modulo: &str, pos: Pos) -> Diag {
 
 /// Pone los nombres completos en un módulo, sabiendo qué nombres son variables locales.
 struct Resolver<'a> {
+    /// El módulo que se mira, y el del fichero de entrada.
+    modulo: String,
+    entrada: &'a str,
     /// Nombre corto → completo: lo del propio módulo y lo traído con `use a.b.{x}`.
     nombres: HashMap<String, String>,
     /// Alias de módulo (`texto`) → nombre del módulo.
@@ -340,6 +344,26 @@ impl Resolver<'_> {
         }
     }
 
+    /// E0101: un nombre que está en otro módulo, o escrito con la ruta de uno, y que aquí no se ve. Los del fichero de entrada van
+    /// sin ruta en el programa junto, y los demás con ella entera: sin mirarlo, el comprobador los daría por buenos.
+    fn ajeno(&mut self, n: &str, pos: Pos) {
+        let (modulo, corto) = n.rsplit_once('.').unwrap_or((self.entrada, n));
+        if !self.tablas.get(modulo).is_some_and(|t| t.contains_key(corto)) || (modulo == self.modulo && corto == n) {
+            return;
+        }
+        let (porque, arreglo) = if modulo == self.modulo {
+            ("lo de este módulo se escribe sin su ruta".into(), Arreglo::nuevo("quitar_ruta", format!("escribe '{corto}'")))
+        } else if modulo == self.entrada {
+            (format!("es de {modulo}, el fichero de entrada, y un módulo no ve lo suyo"),
+             Arreglo::nuevo("mover_a_modulo", format!("lleva '{corto}' a un módulo que usen los dos")))
+        } else {
+            let ultimo = modulo.rsplit('.').next().unwrap_or(modulo);
+            ("lo de otro módulo se trae con use y se escribe con su último nombre".into(),
+             Arreglo::nuevo("traer_modulo", format!("con 'use {modulo}' arriba, escribe '{ultimo}.{corto}'")))
+        };
+        self.errores.push(Diag::nuevo("E0101", "nombre_no_definido", format!("'{n}' no está definido: {porque}"), pos).con(vec![arreglo]));
+    }
+
     /// Un nombre de tipo, de registro o de enumeración: `T` o `texto.T`.
     fn nombre_tipo(&mut self, n: &mut String, pos: Pos) {
         if let Some(otro) = self.apartados.get(n) {
@@ -349,15 +373,15 @@ impl Resolver<'_> {
         if self.tipos.contains(n) {
             return;
         }
-        if let Some((a, resto)) = n.split_once('.') {
-            if self.alias.contains_key(a) && !resto.contains('.') {
-                let (a, resto) = (a.to_string(), resto.to_string());
-                if let Some(c) = self.de_modulo(&a, &resto, pos) {
-                    *n = c;
-                }
+        if let Some((a, resto)) = n.split_once('.').filter(|(a, resto)| self.alias.contains_key(*a) && !resto.contains('.')) {
+            let (a, resto) = (a.to_string(), resto.to_string());
+            if let Some(c) = self.de_modulo(&a, &resto, pos) {
+                *n = c;
             }
         } else if let Some(c) = self.nombres.get(n.as_str()) {
             *n = c.clone();
+        } else {
+            self.ajeno(n, pos);
         }
     }
 
@@ -590,12 +614,15 @@ impl Resolver<'_> {
                     && !self.local(n)
                 {
                     *n = otro.clone();
-                } else if !self.local(n)
-                    && let Some(c) = self.nombres.get(n.as_str())
-                {
-                    *n = c.clone();
-                    if let Some(k) = self.valor_de(n, pos) {
-                        e.k = k;
+                } else if !self.local(n) {
+                    if let Some(c) = self.nombres.get(n.as_str()) {
+                        *n = c.clone();
+                        if let Some(k) = self.valor_de(n, pos) {
+                            e.k = k;
+                        }
+                    } else {
+                        let n = n.clone();
+                        self.ajeno(&n, pos);
                     }
                 }
             }

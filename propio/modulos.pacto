@@ -424,6 +424,34 @@ fn aparta(r: mut Resuelve, f: U32) effects { alloc } {
     r.p.l.fichas[f].texto = suyo;
 }
 
+/// E0101: un nombre de `partes` nombres desde `f`, que está en otro módulo o escrito con la ruta de uno, y que aquí no se ve.
+/// Los del fichero de entrada van sin ruta en el programa junto, y los demás con ella entera: sin mirarlo, el comprobador los
+/// daría por buenos.
+fn ajeno(r: mut Resuelve, f: U32, partes: U64, donde: U32) effects { alloc } {
+    // Uno que ya se ha completado.
+    if partes == 0 or r.p.l.fichas[f].texto.contains(".") { return; }
+    let ultima: U32 = f + (partes - 1) * 2;
+    let modulo = if partes == 1 { r.p.modulos[0].nombre.copy() } else { puntos(ref r.p.l, f, partes - 1) };
+    let Some(m) = busca(ref r.p, ref modulo) else { return; };
+    let x = nombre(mut r, ultima);
+    if en(ref r.tablas[m], x) == 0 or m == r.cual and partes == 1 { return; }
+    let corto = r.p.l.fichas[ultima].texto.copy();
+    let como = puntos(ref r.p.l, f, partes);
+    let mut porque = "lo de otro módulo se trae con use y se escribe con su último nombre";
+    let mut arreglos: List[Arreglo] = [];
+    if m == r.cual {
+        porque = "lo de este módulo se escribe sin su ruta";
+        arreglos = arregla("quitar_ruta", f"escribe '{corto}'");
+    } else if m == 0 {
+        porque = f"es de {modulo}, el fichero de entrada, y un módulo no ve lo suyo";
+        arreglos = arregla("mover_a_modulo", f"lleva '{corto}' a un módulo que usen los dos");
+    } else {
+        let ultimo = r.p.l.fichas[ultima - 2].texto.copy();
+        arreglos = arregla("traer_modulo", f"con 'use {modulo}' arriba, escribe '{ultimo}.{corto}'");
+    }
+    mal(mut r, "E0101", f"'{como}' no está definido: {porque}", donde, arreglos);
+}
+
 /// Se declara una variable con el nombre que hay en `f`.
 fn declara(r: mut Resuelve, f: U32, donde: U32) effects { alloc } {
     let x = nombre(mut r, f);
@@ -436,17 +464,20 @@ fn declara(r: mut Resuelve, f: U32, donde: U32) effects { alloc } {
 
 fn olvida(r: mut Resuelve, hasta: U64) { r.locales.truncate(hasta); }
 
-/// Un nombre de tipo, de `partes` nombres desde `f`: `T` o `texto.T`. Con más, o ninguno, no es de ningún módulo.
+/// Un nombre de tipo, de `partes` nombres desde `f`: `T` o `texto.T`. Con ninguno, no es de ningún módulo.
 fn nombre_de_tipo(r: mut Resuelve, f: U32, partes: U64, donde: U32) effects { alloc } {
     let x = nombre(mut r, f);
     if partes == 1 and r.apartados.contains(x) {
         aparta(mut r, f);
     } else if partes == 1 {
         let m = en(ref r.vistos, x);
-        if m != 0 and not r.tipos.contains(x) { completa(mut r, m, f); }
-    } else if partes == 2 {
+        if r.tipos.contains(x) { return; }
+        if m != 0 { completa(mut r, m, f); } else { ajeno(mut r, f, 1, donde); }
+    } else if partes == 2 and en(ref r.alias, x) != 0 {
         let m = en(ref r.alias, x);
-        if m != 0 and se_puede(mut r, m, f + 2, donde) { r.p.l.fichas[f].texto = r.p.modulos[m - 1].nombre.copy(); }
+        if se_puede(mut r, m, f + 2, donde) { r.p.l.fichas[f].texto = r.p.modulos[m - 1].nombre.copy(); }
+    } else {
+        ajeno(mut r, f, partes, donde);
     }
 }
 
@@ -702,6 +733,8 @@ fn expresion(r: mut Resuelve, n: U32) effects { alloc } {
             } else if m != 0 {
                 completa(mut r, m, f);
                 quiza_constante(mut r, n);
+            } else {
+                ajeno(mut r, f, 1, f);
             }
         },
         // Una que ya se ha puesto: en `x += 1`, la `x` está dos veces en el árbol.
