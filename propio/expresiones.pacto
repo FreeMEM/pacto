@@ -308,7 +308,9 @@ fn guarda(c: mut Comprobador, n: U32) effects { alloc } {
     let ann = hijo(ref c, n, 1);
     let valor = hijo(ref c, n, 2);
     let donde = ficha(ref c, valor);
-    let pide = if ann == 0 { 0 } else { tipo_en(mut c, ann) };
+    // El que no está escrito puede haberse sabido ya por lo que se hace con ella.
+    let sabido = ann == 0 and c.tipo_de[n] != 0;
+    let pide = if ann == 0 { c.tipo_de[n] } else { tipo_en(mut c, ann) };
     let es_array = array_de(mut c, pide) != 0;
     se_espera(mut c, valor, pide);
     // Una vista se puede guardar en una variable: la variable pasa a ser vista de lo mismo.
@@ -329,7 +331,7 @@ fn guarda(c: mut Comprobador, n: U32) effects { alloc } {
     let mut t = expresion(mut c, valor, vista.is_none(), false);
     c.d.vale_ref = antes;
     if pide != 0 {
-        mira_tipo(mut c, pide, f, false, false);
+        if not sabido { mira_tipo(mut c, pide, f, false, false); }
         espera(mut c, pide, t, donde, f"'{como}'");
         literales(mut c, valor, pide, false);
         t = pide;
@@ -338,8 +340,12 @@ fn guarda(c: mut Comprobador, n: U32) effects { alloc } {
         mal(mut c, "E0303", "una llave no puede ser mutable", f);
     }
     if pide == 0 { t = tipos.fija(mut c.t, t); }
+    let por_saber = if t != 0 and genericos.le_falta(ref c, t) and como != "(" { n } else { 0 };
     let Some(origenes) = vista else {
         declara(mut c, nombre, cambia, 0, t);
+        let v: U32 = c.d.vars.len() - 1;
+        c.d.vars[v].por_saber = por_saber;
+        c.d.vars[v].sabido = sabido;
         return;
     };
     let puntero = propiedad.es_puntero(mut c, valor, t);
@@ -357,6 +363,8 @@ fn guarda(c: mut Comprobador, n: U32) effects { alloc } {
     let sitios = propiedad.sitios_de(mut c, valor);
     declara(mut c, nombre, cambia, 0, t);
     let v: U32 = c.d.vars.len() - 1;
+    c.d.vars[v].por_saber = por_saber;
+    c.d.vars[v].sabido = sabido;
     propiedad.mira_a(mut c, v, origenes, sitios, puntero);
 }
 
@@ -551,6 +559,7 @@ fn asigna(c: mut Comprobador, n: U32) effects { alloc } {
     puede_cerrar(mut c, t, f);
     let donde = ficha(ref c, valor);
     if forma(ref c, destino) != Forma.Variable {
+        genericos.aprende(mut c, destino, t, false);
         if destino_generico(mut c, destino, valor, t) { return; }
         let como = escrito.expresion(ref c.l, destino, 0);
         espera(mut c, suyo, t, donde, f"'{como}'");
@@ -559,7 +568,11 @@ fn asigna(c: mut Comprobador, n: U32) effects { alloc } {
     }
     let x = nombre_de(mut c, destino);
     let Some(v) = busca(ref c, x) else { return; };
+    genericos.aprende(mut c, destino, t, false);
+    suyo = c.d.vars[v].tipo;
+    let habia = c.errores.len();
     espera(mut c, suyo, t, donde, f"'{texto(ref c, x)}'");
+    genericos.de_donde_sale(mut c, destino, habia, suyo);
     literales(mut c, valor, suyo, false);
     // Vuelve a tener algo.
     let idas: List[U32] = [w for w in c.d.idas if w != v];
@@ -822,7 +835,12 @@ fn da(c: mut Comprobador, n: U32, consume: Bool, vuelve: Bool) -> U32 effects { 
         Forma.Texto => c.t.b.texto,
         Forma.Logico => c.t.b.logico,
         Forma.Unidad => c.t.b.unidad,
-        Forma.Variable => variable(mut c, n, consume, vuelve),
+        Forma.Variable => {
+            let t = c.tipo_de[n];
+            c.tipo_de[n] = 0;
+            if t != 0 { genericos.aprende(mut c, n, t, true); }
+            variable(mut c, n, consume, vuelve)
+        },
         Forma.Cte => {
             let suyo = hijo(ref c, n, 0);
             let t = tipo_en(mut c, suyo);
@@ -1067,9 +1085,15 @@ fn binaria(c: mut Comprobador, n: U32, entrega: Bool) -> U32 effects { alloc } {
     if es_comparacion(ref op) {
         consejos.niega_la_cuenta(mut c, izq, ref op);
         se_espera(mut c, der, l);
+    } else if op == "+" and genericos.es_de_otro(mut c, izq) {
+        // Dos listas que se juntan son de lo mismo.
+        se_espera(mut c, der, l);
     }
     let r = expresion(mut c, der, entrega, false);
     deja_de_mirar(mut c, antes);
+    let manda = op == "+" and genericos.es_de_otro(mut c, der);
+    genericos.aprende(mut c, izq, r, manda);
+    if op == "+" { genericos.aprende(mut c, der, l, false); }
     // `[1] + [2]` sigue sin decir de qué son sus números.
     let abierta = callado.es_lista_escrita(ref c, n) and tipos.sin_fijar(ref c.t, l) and tipos.sin_fijar(ref c.t, r);
     let junta = if abierta { tipos.funde(mut c.t, l, r) } else { 0 };
@@ -2413,11 +2437,13 @@ fn usa_llave(c: mut Comprobador, n: U32, b: U32, m: ref Text) -> U32 effects { a
         se_mira_valor(mut c, x, t);
         if como == "Listen" {
             let quiere = recibe_en_red(mut c, ref m, k - 1);
+            genericos.aprende(mut c, x, quiere, true);
             genericos.espera(mut c, quiere, t, donde, f"argumento de '{m}'");
             continue;
         }
         if m == "write_bytes" and k == 2 {
             let bytes = uno(mut c, c.t.s.lista, c.t.b.u8);
+            genericos.aprende(mut c, x, bytes, true);
             if not vale_por(mut c, bytes, t) {
                 mal(mut c, "E0707", f"'write_bytes' escribe una List[U8] y llega {tipos.escribe(ref c.t, t)}", donde);
             }
@@ -2425,6 +2451,7 @@ fn usa_llave(c: mut Comprobador, n: U32, b: U32, m: ref Text) -> U32 effects { a
         }
         if m in ["run", "run_with"] and k == 2 {
             let textos = uno(mut c, c.t.s.lista, text);
+            genericos.aprende(mut c, x, textos, true);
             if not vale_por(mut c, textos, t) {
                 mal(
                     mut c,
@@ -2513,6 +2540,10 @@ fn menor_o_mayor(c: mut Comprobador, n: U32, r: U32, m: ref Text) -> U32 effects
         if k == 1 { otro = t; }
     }
     deja_de_mirar(mut c, antes);
+    if hay > 0 {
+        genericos.aprende(mut c, hijo(ref c, n, 0), otro, false);
+        genericos.aprende(mut c, hijo(ref c, hijo(ref c, n, 1), 0), r, false);
+    }
     let b = base_de(mut c, r);
     if b == 0 { return 0; }
     if tipos.es_literal(ref c.t, b) {
@@ -2730,6 +2761,7 @@ fn metodo(c: mut Comprobador, n: U32) -> U32 effects { alloc } {
         let lista = c.t.s.lista;
         let de = if m == "utf8" { c.t.b.u8 } else { c.t.b.texto };
         let suya = uno(mut c, lista, de);
+        genericos.aprende(mut c, hijo(ref c, n, 0), suya, true);
         if not vale_por(mut c, suya, b) {
             let cual = tipos.escribe(ref c.t, suya);
             mal(mut c, "E0707", f"'{m}' es de {cual} y esto es {tipos.escribe(ref c.t, b)}", f);
@@ -2784,6 +2816,10 @@ fn metodo(c: mut Comprobador, n: U32) -> U32 effects { alloc } {
         if lleva_llave(ref c, suyos[mete - 1]) { llave_escondida(mut c, donde); }
     }
     if m == ":" { mira_como(mut c, n, b, ref suyos); }
+    if mete in 1..=suyos.len() {
+        let lista = uno(mut c, c.t.s.lista, suyos[mete - 1]);
+        genericos.aprende(mut c, de, lista, false);
+    }
     for k in 0..hay.min(lleva) {
         if b == 0 or ajeno { break; }
         let arg = hijo(ref c, n, k + 1);
@@ -2815,12 +2851,14 @@ fn metodo(c: mut Comprobador, n: U32) -> U32 effects { alloc } {
             _ => "lo que vale si no hay",
         };
         if suyo != 0 {
+            let habia = c.errores.len();
             let enteras = if m == "push" { consejos.una_lista_entera(mut c, suyo, suyos[k]) } else { [] };
             if not enteras.is_empty() {
                 consejos.otro_tipo_llega(mut c, suyo, suyos[k], donde, ref que, enteras);
                 continue;
             }
             espera(mut c, suyo, suyos[k], donde, que);
+            if k + 1 == mete { genericos.de_donde_sale(mut c, de, habia, b); }
             literales(mut c, x, suyo, false);
         }
     }

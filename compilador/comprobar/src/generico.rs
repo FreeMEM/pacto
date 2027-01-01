@@ -19,7 +19,7 @@ use std::collections::HashMap;
 /// Lo que se sabe de cada parámetro de tipo. Sin entrada, o `None`: todavía nada.
 pub(crate) type Solucion = HashMap<String, T>;
 
-fn es_lit(t: &Ty) -> bool {
+pub(crate) fn es_lit(t: &Ty) -> bool {
     t.args.is_empty() && (t.name == "IntLit" || t.name == "FloatLit")
 }
 
@@ -332,6 +332,11 @@ impl<'a> Comprobador<'a> {
     /// Apunta qué listas escritas dentro de `e` van donde se espera un `Array`: no son una `List`, y no reservan memoria.
     /// Se llama antes de comprobar `e`, con el tipo del sitio al que va.
     pub(crate) fn se_espera(&mut self, e: &Expr, t: &T) {
+        if matches!(e.k, ExprK::Var(_)) {
+            // Lo último de un bloque se espera antes de llegar a los `let` que lleva.
+            self.ctx().esperan.insert(std::ptr::from_ref(e) as usize, t.clone());
+            return;
+        }
         let Some(x) = self.base_of(t) else { return };
         match &e.k {
             ExprK::Method { nombre, .. } if x.name == "Array" && nombre == LLENA => {
@@ -431,6 +436,7 @@ impl<'a> Comprobador<'a> {
     /// Lo que llega a cada sitio de un genérico (un argumento o un campo), con la solución ya completa.
     pub(crate) fn expect_generico(&mut self, pat: &T, act: &T, e: &Expr, params: &[(String, Pos)], sol: &Solucion, pos: Pos, what: &str) {
         let quiere = sustituir(pat, params, sol);
+        self.aprende(e, &quiere, false);
         if self.encaja(pat, act, params, sol) {
             let es_t = pat.as_ref().is_some_and(|p| params.iter().any(|q| nombra_ty(p, &q.0)));
             self.literales(e, &quiere, es_t);

@@ -93,6 +93,7 @@ fn mira_region(c: mut Comprobador, n: U32, r: U32, f: U32) effects { alloc } {
 /// La firma de una función que no es de fuera. `sin_doc`: es pública y nadie ha escrito para qué sirve.
 fn mira_firma(c: mut Comprobador, n: U32, sin_doc: Bool) effects { alloc } {
     let habia = c.errores.len();
+    let avisaba = c.avisos.len();
     c.d.funcion = nombre(mut c, n) + 1;
     let quien = texto(ref c, c.d.funcion - 1);
     let f = ficha(ref c, n);
@@ -166,6 +167,13 @@ fn mira_firma(c: mut Comprobador, n: U32, sin_doc: Bool) effects { alloc } {
     genericos.se_espera(mut c, cola, da);
     c.d.entrega = [];
     let vale = expresiones.cuerpo(mut c, cuerpo);
+    if sabe_mas(mut c) {
+        // Como si estuviera escrito en su `let`.
+        c.errores.truncate(habia);
+        c.avisos.truncate(avisaba);
+        entra(mut c, n);
+        return mira_firma(mut c, n, sin_doc);
+    }
     ensures_entregado(mut c);
     if cola != 0 {
         let donde = ficha(ref c, cola);
@@ -185,6 +193,27 @@ fn mira_firma(c: mut Comprobador, n: U32, sin_doc: Bool) effects { alloc } {
         sobra.avisa(mut c, n);
         copias_de_mas(mut c, n);
     }
+}
+
+/// Si al mirar la función, o la condición de un tipo, se ha sabido el tipo de alguna variable que no lo decía: hay que mirarla otra vez.
+fn sabe_mas(c: mut Comprobador) -> Bool {
+    let mut hay = c.aprendido;
+    if not hay {
+        for s in c.metidos {
+            c.tipo_de[s.nodo] = s.tipo;
+            hay = true;
+        }
+    }
+    if not hay {
+        for s in c.de_numeros {
+            c.tipo_de[s.nodo] = s.tipo;
+            hay = true;
+        }
+    }
+    c.aprendido = false;
+    c.metidos = [];
+    c.de_numeros = [];
+    hay
 }
 
 /// Los nodos que cuelgan de `n`, y él: los de dentro, antes que el que los lleva.
@@ -462,8 +491,15 @@ fn mira_predicado(c: mut Comprobador, n: U32) effects { alloc } {
     let debajo = tipo_en(mut c, y);
     propiedad.declara(mut c, v, false, 0, debajo);
     let pred = hijo(ref c, n, 2);
+    let errores = c.errores.len();
+    let avisos = c.avisos.len();
     es_condicion(mut c, pred, "la condición del tipo");
     c.d = fuera();
+    if sabe_mas(mut c) {
+        c.errores.truncate(errores);
+        c.avisos.truncate(avisos);
+        mira_predicado(mut c, n);
+    }
 }
 
 fn variante(c: mut Comprobador, como: Text, sus_campos: List[Text], suyos: List[U32]) -> Variante effects { alloc } {
@@ -532,6 +568,9 @@ pub fn comprueba(p: Programa) -> Comprobador effects { alloc } {
         se_tira,
         d: fuera(),
         tope: None,
+        aprendido: false,
+        metidos: [],
+        de_numeros: [],
     };
     del_preludio(mut c);
     declaraciones.declara(mut c);

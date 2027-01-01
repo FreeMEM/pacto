@@ -9,7 +9,7 @@ use crate::*;
 fn bloque(b: &mut Bloque, haz: &mut dyn FnMut(&mut Expr, bool)) {
     for s in &mut b.stmts {
         match s {
-            Stmt::Let { valor, mutable: false, ann: None, .. } => cada(valor, true, haz),
+            Stmt::Let { valor, mutable: false, ann, .. } if ann.get().is_none() => cada(valor, true, haz),
             Stmt::Let { valor: e, .. } | Stmt::Abre { valor: e, .. } | Stmt::Alias { lugar: e, .. } | Stmt::Return { valor: Some(e), .. } | Stmt::Expr { expr: e, .. } => {
                 expr(e, haz);
             }

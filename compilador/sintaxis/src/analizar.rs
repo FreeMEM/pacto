@@ -5,6 +5,7 @@ use crate::medidas;
 use crate::lexico::{ABRE_F, CIERRA_F, tokenize_fichero, Tk, Token, RESERVED_FUTURE};
 use crate::{Arreglo, Diag, Pos};
 use std::collections::HashMap;
+use std::sync::OnceLock;
 
 type R<T> = Result<T, Diag>;
 
@@ -59,7 +60,7 @@ fn bloque(b: Bloque) -> Expr {
 
 /// `match subj { patron if si => cuerpo, _ => otro }`. Cada nombre con `mut` del patrón es un `let mut x = x;` delante del cuerpo.
 fn si_encaja(pos: Pos, subj: Box<Expr>, (patron, ppos, mutables, si): (Patron, Pos, Vec<(String, Pos)>, Option<Expr>), mut cuerpo: Bloque, epos: Pos, otro: Expr) -> Expr {
-    let copias = mutables.into_iter().map(|(n, pos)| Stmt::Let { nombre: n.clone(), mutable: true, ann: None, valor: Expr { k: ExprK::Var(n), pos }, pos });
+    let copias = mutables.into_iter().map(|(n, pos)| Stmt::Let { nombre: n.clone(), mutable: true, ann: OnceLock::new(), valor: Expr { k: ExprK::Var(n), pos }, pos });
     cuerpo.stmts.splice(0..0, copias);
     let brazos = vec![
         Brazo { patron, si, cuerpo: bloque(cuerpo), pos: ppos, puesto: false },
@@ -723,12 +724,12 @@ impl Parser {
             }
             let mutable = self.eat_kw("mut").is_some();
             let nombre = self.ident("un nombre")?.0;
-            let mut ann = None;
+            let ann = OnceLock::new();
             if self.eat_p(":").is_some() {
-                ann = Some(self.type_expr()?);
+                let _ = ann.set(self.type_expr()?);
             }
             self.expect_p("=")?;
-            if !mutable && ann.is_none() && self.eat_kw("mut").is_some() {
+            if !mutable && ann.get().is_none() && self.eat_kw("mut").is_some() {
                 let lugar = self.expr(false)?;
                 self.expect_p(";")?;
                 return Ok(Stmt::Alias { nombre, lugar, pos });
@@ -1064,7 +1065,7 @@ impl Parser {
         let hay = Expr { k: ExprK::Var(HAY.into()), pos };
         let hasta = va(ExprK::Method { recv: Box::new(hay.clone()), nombre: "unwrap_or".into(), args: mirado() });
         let da = Expr { k: ExprK::Method { recv: Box::new(hasta), nombre: cual.into(), args: mirado() }, pos: nombre };
-        let mira = Stmt::Let { nombre: MIRADO.into(), mutable: false, ann: None, valor: v, pos: suya };
+        let mira = Stmt::Let { nombre: MIRADO.into(), mutable: false, ann: OnceLock::new(), valor: v, pos: suya };
         let este = Expr { k: ExprK::Block(Bloque { stmts: vec![mira], cola: Some(Box::new(da)), pos: donde }), pos: donde };
         let valor = self.con_some(este, nombre);
         self.repite(HAY, va(ExprK::Var("None".into())), vec![Stmt::Assign { destino: hay, valor, pos: nombre }], ")", pos)
@@ -1098,7 +1099,7 @@ impl Parser {
         }
         self.expect_p(cierre)?;
         let stmts = vec![
-            Stmt::Let { nombre: nombre.into(), mutable: true, ann: None, valor: nace, pos },
+            Stmt::Let { nombre: nombre.into(), mutable: true, ann: OnceLock::new(), valor: nace, pos },
             Stmt::Expr { expr: Expr { k: ExprK::For { cual, cambia: false, var, inicio, fin, al_reves, cuerpo, par: None }, pos: suya }, semi: true, pos: suya },
         ];
         Ok(bloque(Bloque { stmts, cola: Some(Box::new(Expr { k: ExprK::Var(nombre.into()), pos })), pos }))

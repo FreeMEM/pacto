@@ -94,7 +94,7 @@ dentro let x = 3u8; ⇒ E0001 se esperaba ';' y hay 'u8' ▸ el tipo se dice al 
 dentro let x = 3.5f32; ⇒ E0001 se esperaba ';' y hay 'f32' ▸ el tipo se dice al guardarlo: let x: U8 = 3;
 dentro let x = .5; ⇒ E0001 se esperaba una expresión y hay '.' ▸ lleva un cero delante: 0.5
 dentro let x = 5.; ⇒ E0001 se esperaba 'un campo o un método' y hay ';' ▸ lleva una cifra detrás del punto: 5.0
-dentro let x = {"a": 1}; ⇒ E0001 falta ';' al final de la sentencia ▸ no hay diccionarios escritos: use bibliotecas.dic, let mut d: dic.Dic[Text, I64] = dic.nuevo();, y dic.pon(mut d, "a", 1)
+dentro let x = {"a": 1}; ⇒ E0001 falta ';' al final de la sentencia ▸ no hay diccionarios escritos: use bibliotecas.dic, let mut d = dic.nuevo();, y dic.pon(mut d, "a", 1)
 dentro let x = "a" * 3; ⇒ E0707 '*' necesita números y llega Text ▸ es x.parse_i64(), que da un Option[I64]
 dentro let x = "a" + 3; ⇒ E0707 solo se suma Text con Text; usa .to_text() para convertir ▸ añade .to_text() al número
 dentro let x = $"a{n}"; ⇒ E0001 carácter inesperado '$' ▸ un texto con datos dentro es f"hola {nombre}"
@@ -183,7 +183,7 @@ dentro let x = sorted(l); ⇒ E0101 no existe la función 'sorted' ▸ use bibli
 dentro let x = pow(n, 2); ⇒ E0101 no existe la función 'pow' ▸ no hay potencias: escribe x * x
 dentro let x = input(); ⇒ E0101 no existe la función 'input' ▸ con una llave en main, tec: Key[Console], tec.read_line() da un Option[Text]
 dentro let x = Text.from_bytes(l); ⇒ E0101 'Text' no está definido ▸ un texto vacío es "", y de una List[U8] sale con l.utf8() ⏐ E0101 no existe el método 'from_bytes'
-dentro let x: HashMap[Text, U8] = []; ⇒ E0702 tipo desconocido 'HashMap' ▸ use bibliotecas.dic, let mut d: dic.Dic[Text, I64] = dic.nuevo();, dic.pon(mut d, "a", 1), y dic.da(ref d, ref "a"), que da un Option
+dentro let x: HashMap[Text, U8] = []; ⇒ E0702 tipo desconocido 'HashMap' ▸ use bibliotecas.dic, let mut d = dic.nuevo();, dic.pon(mut d, "a", 1), y dic.da(ref d, ref "a"), que da un Option
 dentro let x: void = 3; ⇒ E0702 tipo desconocido 'void' ▸ lo que no da nada no lleva ->: fn f(x: U8) { … }
 dentro let x: f64 = 1.5; ⇒ E0702 tipo desconocido 'f64' ▸ es F64
 dentro let x = l.get(0)?; ⇒ E0705 '?' solo se usa en funciones que devuelven Option o Result ▸ recógelo aquí: let Some(x) = … else { … };, o let Ok(x) si es un Result
@@ -201,7 +201,7 @@ dentro let x = a ! b; ⇒ E0004 Pacto escribe 'not' en lugar de '!' ▸ cambia '
 dentro let x = n⏎    if n > 3 { } ⇒ E0001 se esperaba ';' y hay 'if' ▸ añade ';' al final de la línea de antes
 dentro let x = o⏎    else { return; }; ⇒ E0001 se esperaba ';' y hay 'else' ▸ si puede no encajar, di con qué: let Some(x) = … else { … };
 dentro let x = n⏎    for i in 0..3 { } ⇒ E0001 se esperaba ';' y hay 'for' ▸ añade ';' al final de la línea de antes
-dentro let x: HashMap[Text, U8] = {}; ⇒ E0702 tipo desconocido 'HashMap' ▸ use bibliotecas.dic, let mut d: dic.Dic[Text, I64] = dic.nuevo();, dic.pon(mut d, "a", 1), y dic.da(ref d, ref "a"), que da un Option
+dentro let x: HashMap[Text, U8] = {}; ⇒ E0702 tipo desconocido 'HashMap' ▸ use bibliotecas.dic, let mut d = dic.nuevo();, dic.pon(mut d, "a", 1), y dic.da(ref d, ref "a"), que da un Option
 dentro let x = Text.from_utf8(l); ⇒ E0101 'Text' no está definido ▸ un texto vacío es "", y de una List[U8] sale con l.utf8() ⏐ E0101 no existe el método 'from_utf8'
 dentro let x = 2.5.toFixed(2); ⇒ E0101 no existe el método 'toFixed' ▸ dentro de un texto, con dos decimales: f"{x:.2}"
 dentro let x = n.to_hex(); ⇒ E0101 no existe el método 'to_hex' ▸ dentro de un texto, en base 16: f"{n:x}", y en base 2: f"{n:b}"
@@ -246,6 +246,8 @@ dentro let x: T = 3; ⇒ E0702 tipo desconocido 'T' ▸ si vale cualquier tipo, 
 dentro match o { Som(_) => 1, _ => 2 }; ⇒ E0101 'Som' no es una variante conocida; escribe Enumeracion.Som ▸ ¿querías decir 'Some'?
 dentro match o { Nome => 1, _ => 2 }; ⇒ E0101 'Nome' no es una variante conocida; escribe Enumeracion.Nome ▸ ¿querías decir 'None'?
 dentro let x: IoErorr = 3; ⇒ E0702 tipo desconocido 'IoErorr' ▸ ¿querías decir 'IoError'?
+dentro let mut x = []; x.push(n); x.push("a"); ⇒ E0707 el elemento: se esperaba I64 y llega Text ▸ es x.parse_i64(), que da un Option[I64] ▸ 'x' es List[I64] por cómo se usa: si es otra cosa, escribe su tipo en el let
+dentro let mut x = None; x = Some("a"); x = Some(n); ⇒ E0707 'x': se esperaba Option[Text] y llega Option[I64] ▸ 'x' es Option[Text] por cómo se usa: si es otra cosa, escribe su tipo en el let
 dentro let x: F64 = 3; ⇒ E0707 'x': se esperaba F64 y llega un número entero ▸ un número con decimales lleva punto: 3.0
 dentro let x: I64 = 3.5; ⇒ E0707 'x': se esperaba I64 y llega un número con decimales ▸ un entero va sin punto: 3
 dentro let x: F64 = n; ⇒ E0707 'x': se esperaba F64 y llega I64 ▸ es x.to_f64()

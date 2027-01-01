@@ -46,6 +46,8 @@ pub type Tipador {
     /// (`recursivas.llamada`).
     esta: U32,
     llaman: List[U64],
+    /// El `let` sin tipo que se mira, o 0: para decir cómo se le pone.
+    nace: U32,
     /// Por cada nombre, si es el de una función que acaba llamándose a sí misma: las que cuentan para R0009.
     recursivas: List[Bool],
     /// La función que se mira: sus variables, las que se ven, lo que devuelve y sus `old(…)`.
@@ -294,7 +296,10 @@ fn falla(t: mut Tipador, codigo: Text, mensaje: Text, f: U32, arreglos: List[Arr
 }
 
 /// En una copia de una genérica, el mensaje dice también qué es cada parámetro del que habla.
-fn sin_tipo(t: mut Tipador, f: U32, mensaje: Text) effects { alloc } {
+fn sin_tipo(t: mut Tipador, f: U32, mensaje: Text) effects { alloc } { sin_su_tipo(mut t, f, mensaje, "Tipo"); }
+
+/// `tipo`: lo que se sabe de él.
+fn sin_su_tipo(t: mut Tipador, f: U32, mensaje: Text, tipo: Text) effects { alloc } {
     let mut son: List[Text] = [];
     for k, p in t.params {
         let suyo = tipos.escribe(ref t.c.t, t.valen[k]);
@@ -303,7 +308,13 @@ fn sin_tipo(t: mut Tipador, f: U32, mensaje: Text) effects { alloc } {
         }
     }
     let mensaje = if son.is_empty() { mensaje } else { f"{mensaje} (aquí, {son.join(" y ")})" };
-    falla(mut t, "E0901", mensaje, f, arregla("anotar_tipo", "escribe el tipo: let nombre: Tipo = ..."));
+    let mut como = "escribe el tipo: let nombre: Tipo = ...";
+    if t.nace != 0 and ficha(ref t.c, hijo(ref t.c, t.nace, 2)) == f {
+        let suyo = ref t.c.l.fichas[ficha(ref t.c, hijo(ref t.c, t.nace, 0))].texto;
+        let cambia = if t.c.l.arbol.nodos[t.nace].dato == 1 { "mut " } else { "" };
+        como = f"escribe el tipo: let {cambia}{suyo}: {tipo.split("?").join("…")} = …;";
+    }
+    falla(mut t, "E0901", mensaje, f, arregla("anotar_tipo", como));
 }
 
 fn declara(t: mut Tipador, nombre: U32, tipo: U32, cambia: Bool, clase: Clase, f: U32) -> U32 effects { alloc } {
@@ -481,7 +492,11 @@ fn casa(t: mut Tipador, pide: U32, llega: U32, params: ref List[U32], son: mut L
     if pide == 0 or llega == t.nunca { return; }
     let n = tipos.nombre(ref t.c.t, pide);
     if tipos.cuantos(ref t.c.t, pide) == 0 {
-        for j in 0..params.len() { if params[j] == n and abierto(ref t, son[j]) { son[j] = llega; } }
+        for j in 0..params.len() {
+            if params[j] == n and (son[j] == 0 or abierto(ref t, son[j]) and not abierto(ref t, llega)) {
+                son[j] = llega;
+            }
+        }
         return;
     }
     let b = base_de(mut t, llega);
@@ -559,7 +574,8 @@ fn expresion(t: mut Tipador, n: U32, esp: U32, consume: Bool) -> U32 effects { a
         // Una vez, donde empieza: si es por algo de dentro, ya se ha dicho; si es una variable, al darle valor.
         if t.fallos == 0 or t.fallos == antes and que != Que.Local {
             let como = escribe(ref t, suyo);
-            sin_tipo(mut t, f, f"no sé de qué tipo es esta expresión ({como}): anótalo");
+            let dice = f"no sé de qué tipo es esta expresión ({como}): anótalo";
+            sin_su_tipo(mut t, f, dice, como);
         } else {
             t.fallos += 1;
         }
@@ -1208,7 +1224,9 @@ fn llamada(t: mut Tipador, n: U32, esp: U32) -> U32 effects { alloc } {
         for k in 0..params.len() {
             if not abierto(ref t, son[k]) { continue; }
             let p = base.texto(ref t.c, params[k]);
-            sin_tipo(mut t, f, f"no sé qué es '{p}' en esta llamada a '{como}': anótalo");
+            let suyo = tipos.sustituye(mut t.c.t, da, ref params, ref son);
+            let tipo = escribe(ref t, suyo);
+            sin_su_tipo(mut t, f, f"no sé qué es '{p}' en esta llamada a '{como}': anótalo", tipo);
         }
     }
     let mut args: List[U32] = [];
@@ -2104,12 +2122,18 @@ fn sentencia(t: mut Tipador, n: U32) -> U32 effects { alloc } {
         Forma.Let => {
             let puesto = hijo(ref t.c, n, 1);
             let valor = hijo(ref t.c, n, 2);
-            let anotado = if puesto == 0 { 0 } else { tipo_en(mut t, puesto) };
+            // Si no está escrito, puede saberse por lo que se hace con ella.
+            let anotado = if puesto != 0 { tipo_en(mut t, puesto) }
+                else if t.c.tipo_de[n] != 0 { tipo_en(mut t, n) }
+                else { 0 };
             let cambia = t.c.l.arbol.nodos[n].dato == 1;
             let mirada = mirada_de(mut t, valor, cambia);
             let saca = if mirada == 0 { None } else { t.locales[mirada - 1].saca };
             if mirada != 0 { t.locales[mirada - 1].saca = None; }
+            let de_fuera = t.nace;
+            t.nace = if anotado == 0 { n } else { 0 };
             let mut x = expresion(mut t, valor, anotado, true);
+            t.nace = de_fuera;
             if mirada != 0 { t.locales[mirada - 1].saca = saca; }
             if anotado != 0 { x = lleva(mut t, x, anotado, f); }
             let suyo = if anotado == 0 { de_tipo(ref t, x) } else { anotado };
@@ -2450,6 +2474,7 @@ pub fn tipa(c: Comprobador) -> Tipador effects { alloc } {
         pedidas: [],
         esta: 0,
         llaman: [],
+        nace: 0,
         recursivas: [],
         locales: [],
         vivas: [],
