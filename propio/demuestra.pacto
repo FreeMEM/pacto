@@ -193,7 +193,7 @@ fn analisis(m: mut Mir) -> Analisis effects { alloc } {
         let suyo = tipos.solo(mut m.t.c.t, m.t.refinados[k].nombre);
         if suyo >= a.tipos.len() or a.tipos[suyo].bits == 0 { continue; }
         match de_condicion(ref m, m.t.refinados[k].pred, a.tipos[suyo].son.copy()) {
-            Some(son) => a.refinados.push(Suya { x: suyo, son: son }),
+            Some(son) => a.refinados.push(Suya { x: suyo, son }),
             None => {},
         }
     }
@@ -248,7 +248,7 @@ fn pon(l: mut List[Suya], x: U32, son: Cotas) effects { alloc } {
         l[k].son = son;
         return;
     }
-    let nueva = Suya { x: x, son: son };
+    let nueva = Suya { x, son };
     l.push(nueva.copy());
     let mut j = l.len() - 1;
     while j > k {
@@ -338,7 +338,7 @@ fn listas(cuantas: U64) -> Listas effects { alloc } {
 
 fn mete(l: mut Listas, k: U64, x: U32) effects { alloc } {
     let sigue = l.primero[k];
-    l.todos.push(Eslabon { vale: x, sigue: sigue });
+    l.todos.push(Eslabon { vale: x, sigue });
     l.primero[k] = l.todos.len();
 }
 
@@ -489,7 +489,7 @@ fn poda(e: mut Estado, vivas_en: ref Listas, k: U64, ancho: U64, s: mut Marcas) 
         // Lo que ya se sabía vale también cuando valga cada condición.
         let si = poda_lado(ref e, ref c.si, ref bits, mut s);
         let no = poda_lado(ref e, ref c.no, ref bits, mut s);
-        quedan.push(Condicion { x: c.x, si: si, no: no });
+        quedan.push(Condicion { x: c.x, si, no });
     }
     e.condiciones = quedan;
     let suyos = hechos.cierra(ref e.hechos, ref bits, mut s);
@@ -684,7 +684,7 @@ fn comparacion(m: ref Mir, a: ref Analisis, e: ref Estado, op: U32, p: U32, q: U
             compara(ref m, ref a, ref e, mut no, p, q, true);
         },
     }
-    Condicion { x: 0, si: si, no: no }
+    Condicion { x: 0, si, no }
 }
 
 // --- los pasos ---
@@ -787,7 +787,7 @@ fn paso(m: ref Mir, a: ref Analisis, e: mut Estado, p: ref Paso, s: mut Marcas) 
         if p.hace == Hace.Usa and m.operandos[uno].es == Es.Logico {
             let es_verdad = m.operandos[uno].dato == 1;
             condicion = Some(Condicion {
-                x: x,
+                x,
                 si: if es_verdad { sin_saber() } else { imposible() },
                 no: if es_verdad { imposible() } else { sin_saber() },
             });
@@ -798,7 +798,7 @@ fn paso(m: ref Mir, a: ref Analisis, e: mut Estado, p: ref Paso, s: mut Marcas) 
             Some(y) => match condicion_de(ref e, y >> 1) {
                 Some(k) => {
                     let c = ref e.condiciones[k];
-                    condicion = Some(Condicion { x: x, si: c.no.copy(), no: c.si.copy() });
+                    condicion = Some(Condicion { x, si: c.no.copy(), no: c.si.copy() });
                 },
                 None => {},
             },
@@ -815,7 +815,7 @@ fn paso(m: ref Mir, a: ref Analisis, e: mut Estado, p: ref Paso, s: mut Marcas) 
                         nuevos.push(hecho(suya, y * 2, false));
                         nuevos.push(hecho(y * 2, suya, false));
                     }
-                    if q != suya and r != suya { guarda = Some(Guarda { x: x, op: p.dato, a: q, b: r }); }
+                    if q != suya and r != suya { guarda = Some(Guarda { x, op: p.dato, a: q, b: r }); }
                 },
                 None => {},
             },
@@ -887,7 +887,7 @@ fn paso(m: ref Mir, a: ref Analisis, e: mut Estado, p: ref Paso, s: mut Marcas) 
         None => {},
     }
     match condicion {
-        Some(c) => e.condiciones.push(Condicion { x: x, si: c.si.copy(), no: c.no.copy() }),
+        Some(c) => e.condiciones.push(Condicion { x, si: c.si.copy(), no: c.no.copy() }),
         None => { return; },
     }
     let k = e.condiciones.len() - 1;
@@ -1115,7 +1115,7 @@ fn une(m: ref Mir, p: ref Estado, q: ref Estado, s: mut Marcas) -> Estado effect
 fn une_condicion(p: ref Estado, q: ref Estado, x: U32, s: mut Marcas) -> Condicion effects { alloc } {
     let una = con_lo_suyo(ref p, x);
     let otra = con_lo_suyo(ref q, x);
-    Condicion { x: x, si: une_lados(ref una.si, ref otra.si, mut s), no: une_lados(ref una.no, ref otra.no, mut s) }
+    Condicion { x, si: une_lados(ref una.si, ref otra.si, mut s), no: une_lados(ref una.no, ref otra.no, mut s) }
 }
 
 /// Una condición, con lo que ya se sabía en su camino.
@@ -1123,11 +1123,11 @@ fn con_lo_suyo(e: ref Estado, x: U32) -> Condicion effects { alloc } {
     match condicion_de(ref e, x) {
         Some(k) => {
             let c = ref e.condiciones[k];
-            Condicion { x: x, si: amplia(ref c.si, ref e), no: amplia(ref c.no, ref e) }
+            Condicion { x, si: amplia(ref c.si, ref e), no: amplia(ref c.no, ref e) }
         },
         None => {
             let l = Lado { nunca: false, hechos: e.hechos.copy(), cotas: e.cotas.copy() };
-            Condicion { x: x, si: l.copy(), no: l }
+            Condicion { x, si: l.copy(), no: l }
         },
     }
 }
@@ -1159,8 +1159,8 @@ fn ensancha(m: ref Mir, a: ref Analisis, viejo: ref Estado, nuevo: mut Estado) e
         let Some(antes) = busca(ref viejo.cotas, c.x) else { continue; };
         let de = if cotas.menor(ref c.son.de, ref antes.de) { todas.de.copy() } else { c.son.de.copy() };
         let hasta = if cotas.menor(ref antes.a, ref c.son.a) { todas.a.copy() } else { c.son.a.copy() };
-        match recorta(ref m, ref a, c.x, Some(Cotas { de: de, a: hasta })) {
-            Some(son) => quedan.push(Suya { x: c.x, son: son }),
+        match recorta(ref m, ref a, c.x, Some(Cotas { de, a: hasta })) {
+            Some(son) => quedan.push(Suya { x: c.x, son }),
             None => {},
         }
     }

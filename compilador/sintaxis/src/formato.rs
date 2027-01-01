@@ -53,7 +53,7 @@ fn fmt(e: &Expr, parent: u8) -> String {
         ExprK::Try(x) => format!("{}?", fmt(x, 11)),
         ExprK::List(items) => format!("[{}]", items.iter().map(|i| fmt(i, 0)).collect::<Vec<_>>().join(", ")),
         ExprK::RecordLit { nombre, campos } => {
-            format!("{nombre} {{ {} }}", campos.iter().map(|(n, v, _)| format!("{n}: {}", fmt(v, 0))).collect::<Vec<_>>().join(", "))
+            format!("{nombre} {{ {} }}", campos.iter().map(|(n, v, p)| if v.pos == *p { n.clone() } else { format!("{n}: {}", fmt(v, 0)) }).collect::<Vec<_>>().join(", "))
         }
         _ => "…".into(),
     }

@@ -650,7 +650,7 @@ fn lugar(c: mut Comprobador, n: U32) -> Lugar effects { alloc } {
     let suyo = campo(mut c, b, x);
     let Some(t) = suyo else { return no; };
     let generico = l.generico or not params_del_tipo(mut c, nombre).is_empty();
-    Lugar { hay: true, tipo: t, generico: generico }
+    Lugar { hay: true, tipo: t, generico }
 }
 
 /// El tipo de un campo de un registro, con sus parámetros puestos.
@@ -1712,7 +1712,7 @@ fn registro_dado(c: mut Comprobador, n: U32) -> U32 effects { alloc } {
             literales(mut c, valor, pide, false);
         } else {
             casa(mut c, pide, t, ref params, mut son);
-            luego.push(Llega { pide: pide, tipo: t, valor: valor, ficha: donde, que: que });
+            luego.push(Llega { pide, tipo: t, valor, ficha: donde, que });
         }
         if dados.contains(x) { mal(mut c, "E0704", f"campo '{texto(ref c, x)}' repetido", donde); }
         dados.push(x);
@@ -1772,7 +1772,7 @@ fn construye(c: mut Comprobador, en: U32, variante: U32, n: U32, con_args: Bool)
                 literales(mut c, x, v.tipos[k], false);
             } else {
                 casa(mut c, v.tipos[k], t, ref params, mut son);
-                luego.push(Llega { pide: v.tipos[k], tipo: t, valor: x, ficha: donde, que: que });
+                luego.push(Llega { pide: v.tipos[k], tipo: t, valor: x, ficha: donde, que });
             }
         }
         deja_de_mirar(mut c, antes);
@@ -1895,7 +1895,7 @@ fn llama(c: mut Comprobador, n: U32, fun: U32, como: Text) -> U32 effects { allo
             literales(mut c, valor, pide, false);
         } else {
             casa(mut c, pide, t, ref params, mut son);
-            luego.push(Llega { pide: pide, tipo: t, valor: valor, ficha: donde, que: que });
+            luego.push(Llega { pide, tipo: t, valor, ficha: donde, que });
         }
     }
     deja_de_mirar(mut c, antes);

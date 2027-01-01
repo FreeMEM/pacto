@@ -165,14 +165,7 @@ fn para(q: mut Maquina, mal: Mal, ficha: U32) effects { alloc } {
         acaba(mut q);
     }
     let Mal { codigo, tipo, mensaje } = mal;
-    q.fallo = Some(Fallo {
-        codigo: codigo,
-        tipo: tipo,
-        mensaje: mensaje,
-        arreglos: [],
-        funcion: funcion,
-        ficha: ficha,
-    });
+    q.fallo = Some(Fallo { codigo, tipo, mensaje, arreglos: [], funcion, ficha });
     q.parado = true;
 }
 
@@ -241,9 +234,7 @@ fn limpia(q: mut Maquina) effects { alloc } {
 
 // --- los lugares ---
 
-fn direccion(uno: U32, m: U64, otro: U64) -> Valor {
-    Valor { clase: Clase.Direccion, uno: uno, otro: otro, m: m, x: 0.0 }
-}
+fn direccion(uno: U32, m: U64, otro: U64) -> Valor { Valor { clase: Clase.Direccion, uno, otro, m, x: 0.0 } }
 
 /// Dónde está un campo en un registro.
 fn campo(q: ref Maquina, v: ref Valor, como: U32) -> U64 {
@@ -316,7 +307,7 @@ fn cambio(q: mut Maquina, cita: U32, v: ref Valor) effects { alloc } {
 // --- las cuentas ---
 
 /// Dos valores que no van juntos. Solo pasa en programas que no se podrían compilar.
-fn no_van(mensaje: Text) -> Mal { Mal { codigo: "R0008", tipo: "tipos_incompatibles", mensaje: mensaje } }
+fn no_van(mensaje: Text) -> Mal { Mal { codigo: "R0008", tipo: "tipos_incompatibles", mensaje } }
 
 fn compara(q: mut Maquina, i: ref Instr) effects { alloc } {
     let y = saca(mut q);
@@ -502,8 +493,8 @@ fn entra(q: mut Maquina, cual: U32, hay: U64, ficha: U32, faltan: U32) effects {
         pila: desde,
         bucles: q.bucles.len(),
         vuelve: q.pc,
-        ficha: ficha,
-        faltan: faltan,
+        ficha,
+        faltan,
     });
     q.huecos += q.pila[desde..desde + hay];
     for _k in hay..q.p.codigo.funciones[cual].huecos { q.huecos.push(valores.unidad()); }
@@ -659,7 +650,7 @@ fn con_llave(
 
 fn bucle(q: mut Maquina, x: Entero, fin: Entero, lista: Valor) effects { alloc } {
     let hay = q.pila.len();
-    q.bucles.push(Vueltas { pila: hay, x: x, fin: fin, lista: lista, k: 0 });
+    q.bucles.push(Vueltas { pila: hay, x, fin, lista, k: 0 });
 }
 
 fn siguiente(q: mut Maquina, i: ref Instr) effects { alloc } {
@@ -963,19 +954,19 @@ fn pide(q: mut Maquina, negar: ref List[Text]) -> Result[U64, Fallo] effects { a
 /// Una máquina parada, con el programa `p`. Tiene que acabar a la hora `hasta`.
 pub fn nueva(p: Traducido, j: Json, w: Mundo, limite: F64, hasta: U64, cuenta: Bool) -> Maquina effects { alloc } {
     Maquina {
-        p: p,
-        j: j,
-        w: w,
+        p,
+        j,
+        w,
         metodos: traduce.metodos(),
         pila: [],
         huecos: [],
         marcos: [],
         bucles: [],
         pc: 0,
-        cuenta: cuenta,
+        cuenta,
         eventos: 0,
-        limite: limite,
-        hasta: hasta,
+        limite,
+        hasta,
         fallo: None,
         parado: false,
         sello: 0,
@@ -1090,7 +1081,7 @@ pub fn ejecuta(
     da.fallo = fallo;
     let Mundo { lineas: _, leidas: _, salida, carpeta: _, puertas: _ } = w;
     da.salida = salida;
-    Ejecutado { p: p, j: j, fin: da }
+    Ejecutado { p, j, fin: da }
 }
 
 /// Un programa que ya se ha ejecutado, y cómo acabó.

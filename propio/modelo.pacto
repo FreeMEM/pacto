@@ -196,7 +196,7 @@ fn dados(c: ref Comprobador, n: U32, otra: U32, llaves: ref Llaves) -> List[Dado
             parametro: resumen.escrito(ref c, hijo(ref c, params, k - 1)),
             modo: modo(ref c, arg),
             expresion: escrito.expresion(ref c.l, vale, 0),
-            llave: llave,
+            llave,
         });
     }
     da
@@ -265,7 +265,7 @@ fn funcion(c: mut Comprobador, n: U32, suyas: ref List[U32], doc: Text) -> Funci
                 escrito.expresion(ref c.l, suya, 0)
             };
         }
-        limites.push(Limite { de: de, a: a, llave: llave, carpeta: carpeta, linea: linea(ref c, x) });
+        limites.push(Limite { de, a, llave, carpeta, linea: linea(ref c, x) });
     }
     let mut usos: List[Uso] = [];
     let mut llamadas: List[Llamada] = [];
@@ -286,7 +286,7 @@ fn funcion(c: mut Comprobador, n: U32, suyas: ref List[U32], doc: Text) -> Funci
                 ref llave,
                 ref metodo,
             ) { Some(m) => m.efecto.copy(), None => "" };
-            let uso = Uso { variable: variable, llave: llave, metodo: metodo, efecto: efecto, linea: linea(ref c, x) };
+            let uso = Uso { variable, llave, metodo, efecto, linea: linea(ref c, x) };
             // Uno por método: en el sitio del primero, lo que dice el último.
             let mut esta = false;
             for mut u in usos {
@@ -301,7 +301,7 @@ fn funcion(c: mut Comprobador, n: U32, suyas: ref List[U32], doc: Text) -> Funci
             let a = resumen.escrito(ref c, hijo(ref c, x, 0));
             let otra = funcion_de(ref c, ref suyas, ref a);
             if otra == 0 { continue; }
-            let suya = Llamada { a: a, args: dados(ref c, x, otra, ref llaves), linea: linea(ref c, x) };
+            let suya = Llamada { a, args: dados(ref c, x, otra, ref llaves), linea: linea(ref c, x) };
             let mut esta = false;
             for y in llamadas { if es_igual(ref y, ref suya) { esta = true; } }
             if not esta { llamadas.push(suya); }
@@ -316,22 +316,22 @@ fn funcion(c: mut Comprobador, n: U32, suyas: ref List[U32], doc: Text) -> Funci
     let mut f = Funcion {
         nombre: resumen.escrito(ref c, hijo(ref c, n, 0)),
         publica: c.l.arbol.nodos[n].dato == 1,
-        doc: doc,
+        doc,
         linea: linea(ref c, n),
-        params: params,
+        params,
         devuelve: resumen.devuelve(ref c, n),
-        efectos: efectos,
+        efectos,
         pide: condiciones(ref c, hijo(ref c, n, 5), Forma.Requiere),
         asegura: condiciones(ref c, hijo(ref c, n, 5), Forma.Asegura),
-        limites: limites,
-        usos: usos,
-        llamadas: llamadas,
+        limites,
+        usos,
+        llamadas,
         de_tipo: [],
         tamanos: [],
         numeros: [],
         se_ordenan: [],
         se_copian: [],
-        inseguros: inseguros,
+        inseguros,
     };
     let lista = hijo(ref c, n, 1);
     for k in 0..cuantos(ref c, lista) {
@@ -363,7 +363,7 @@ pub fn de(
 ) -> Modelo effects { alloc } {
     let mut m = Modelo {
         nombre: modulos[0].copy(),
-        nivel: nivel,
+        nivel,
         funciones: [],
         tipos: [],
         llaves: [],
@@ -393,7 +393,7 @@ pub fn de(
         };
         if clase == "" { continue; }
         let con_tipos = clase == "record" or clase == "enum";
-        let mut t = Tipo { nombre: resumen.escrito(ref c, hijo(ref c, n, 0)), clase: clase, de_tipo: [] };
+        let mut t = Tipo { nombre: resumen.escrito(ref c, hijo(ref c, n, 0)), clase, de_tipo: [] };
         if con_tipos {
             let lista = hijo(ref c, n, 1);
             for k in 0..cuantos(ref c, lista) { t.de_tipo.push(resumen.escrito(ref c, hijo(ref c, lista, k))); }
@@ -453,7 +453,7 @@ pub fn comprobaciones(c: Comprobador) -> Option[Comprobaciones] effects { alloc 
                 };
                 if tipo == "" { continue; }
                 let en = ref m.t.c.l.fichas[if tipo == "recursion" { f.ficha } else { p.ficha }];
-                da.quedan.push(Queda { funcion: nombre.copy(), tipo: tipo, linea: en.linea, columna: en.columna });
+                da.quedan.push(Queda { funcion: nombre.copy(), tipo, linea: en.linea, columna: en.columna });
             }
         }
     }

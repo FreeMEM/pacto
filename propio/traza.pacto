@@ -185,7 +185,7 @@ pub fn traza(
             linea: 0,
             columna: 0,
         };
-        let paro = Some(Paro { nota: nota, tipo: "main" });
+        let paro = Some(Paro { nota, tipo: "main" });
         cierra(mut j, ref i, ref paro);
         out.print(json.en_texto(j));
         return 0;
@@ -193,11 +193,7 @@ pub fn traza(
     let Pedida { programa: _, raiz, negar, puertas, limite, con_entrada: _, ejecuta: _ } = q;
     let suya = modulos.para_llave(ref en, ref raiz);
     let carpeta = modulos.desde(ref en, ref raiz);
-    let como = Como {
-        negar: negar,
-        limite: limite,
-        mundo: llaves.mundo(lineas, if carpeta == "" { "." } else { carpeta }, puertas),
-    };
+    let como = Como { negar, limite, mundo: llaves.mundo(lineas, if carpeta == "" { "." } else { carpeta }, puertas) };
     let cuales = ["main"];
     let traducido = traduce.traduce(t, nivel != "0", ref cuales);
     let suyo_leer = leer.restrict(suya);
@@ -220,7 +216,7 @@ pub fn traza(
         Some(f) => {
             let nota = de_fallo(ref hecho.t.c, ref f);
             let tipo = if f.tipo == "" { informe.tipo(ref nota) } else { f.tipo.copy() };
-            let paro = Some(Paro { nota: nota, tipo: tipo });
+            let paro = Some(Paro { nota, tipo });
             cierra(mut j, ref i, ref paro);
         },
         None => cierra(mut j, ref i, ref sin_paro),

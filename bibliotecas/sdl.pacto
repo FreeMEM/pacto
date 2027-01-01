@@ -83,7 +83,7 @@ pub fn abrir_ventana(titulo: ref Text, ancho: I32, alto: I32) -> Result[Ventana,
     match titulo.con_cero() {
         None => Err("el título lleva un cero"),
         Some(z) => match unsafe "z acaba en cero" { pacto_sdl_abre(ref z, ancho, alto) } {
-            Some(v) => Ok(Ventana { v: v }),
+            Some(v) => Ok(Ventana { v }),
             None => Err(error()),
         },
     }
@@ -185,7 +185,7 @@ pub fn abrir_sonido(frecuencia: U32, canales: U32) -> Result[Sonido, Text] effec
     requires canales >= 1 and canales <= 8 "SDL admite de 1 a 8 canales"
 {
     match unsafe "la función no guarda nada nuestro" { pacto_sdl_sonido(frecuencia, canales) } {
-        Some(s) => Ok(Sonido { s: s, canales: canales }),
+        Some(s) => Ok(Sonido { s, canales }),
         None => Err(error()),
     }
 }

@@ -15,7 +15,7 @@ pub fn analizar(fuente: &str) -> R<Programa> {
 /// Analiza un fichero de un programa de varios: sus posiciones llevan su número.
 pub fn analizar_fichero(fuente: &str, fichero: u16) -> R<Programa> {
     let (toks, docs) = tokenize_fichero(fuente, fichero)?;
-    Parser { t: toks, i: 0, docs, no_record: false, olds: 0, empezada: None, mutables: None }.programa()
+    Parser { t: toks, i: 0, docs, no_record: false, en_contrato: false, olds: 0, empezada: None, mutables: None }.programa()
 }
 
 struct Parser {
@@ -23,6 +23,8 @@ struct Parser {
     i: usize,
     docs: HashMap<u32, String>,
     no_record: bool,
+    /// En un `requires` o un `ensures`: lo que sigue puede ser el cuerpo, `requires i < N { i }`.
+    en_contrato: bool,
     olds: u32,
     /// El bloque con el que empieza la sentencia, ya leído: `unary` sigue desde él.
     empezada: Option<Expr>,
@@ -425,7 +427,10 @@ impl Parser {
     }
 
     fn contrato(&mut self, pos: Pos) -> R<Contrato> {
-        let expr = self.expr(false)?;
+        self.en_contrato = true;
+        let expr = self.expr(false);
+        self.en_contrato = false;
+        let expr = expr?;
         let frase = match &self.cur().tk {
             Tk::Str(s) => {
                 let s = s.clone();
@@ -943,20 +948,25 @@ impl Parser {
             // `texto.Punto { x: 1 }`: un registro de otro módulo.
             let mayuscula = |t: &Tk| matches!(t, Tk::Ident(n) if n.chars().next().is_some_and(char::is_uppercase));
             if !self.no_record && self.at_p(".") && mayuscula(&self.peek(1).tk) && matches!(self.peek(2).tk, Tk::P("{"))
-                && matches!(self.peek(3).tk, Tk::Ident(_)) && matches!(self.peek(4).tk, Tk::P(":"))
+                && self.abre_campos(2)
             {
                 self.i += 1;
                 nombre = format!("{nombre}.{}", self.ident("un tipo")?.0);
             }
-            let es_registro = nombre.rsplit('.').next().is_some_and(|n| n.chars().next().is_some_and(char::is_uppercase)) && !self.no_record && self.at_p("{")
-                && matches!(self.peek(1).tk, Tk::Ident(_)) && matches!(self.peek(2).tk, Tk::P(":"));
+            let es_registro = nombre.rsplit('.').next().is_some_and(|n| n.chars().next().is_some_and(char::is_uppercase)) && !self.no_record && self.abre_campos(0);
             if es_registro {
                 self.expect_p("{")?;
                 let mut campos = Vec::new();
                 while !self.at_p("}") {
+                    let corto = self.campo_corto(0);
                     let (fnombre, fpos) = self.ident("un nombre")?;
-                    self.expect_p(":")?;
-                    campos.push((fnombre, self.expr(false)?, fpos));
+                    let valor = if corto {
+                        Expr { k: ExprK::Var(fnombre.clone()), pos: fpos }
+                    } else {
+                        self.expect_p(":")?;
+                        self.expr(false)?
+                    };
+                    campos.push((fnombre, valor, fpos));
                     if self.eat_p(",").is_none() {
                         break;
                     }
@@ -970,6 +980,17 @@ impl Parser {
             return Err(Diag::nuevo("E0002", "palabra_reservada", format!("'{k}' está reservada para una versión futura de Pacto"), pos));
         }
         Err(sintaxis(format!("se esperaba una expresión y hay {}", self.cur().repr()), pos))
+    }
+
+    /// ¿Hay en `i` un campo sin su valor, `x` por `x: x`? Los nombres con mayúscula no son de variables.
+    fn campo_corto(&self, i: usize) -> bool {
+        matches!(&self.peek(i).tk, Tk::Ident(n) if !n.chars().next().is_some_and(char::is_uppercase)) && matches!(self.peek(i + 1).tk, Tk::P("," | "}"))
+    }
+
+    /// ¿Hay en `i` lo que abre un registro: `{ campo:`, `{ campo,` o `{ campo }`? En un contrato, `{ campo }` es el cuerpo.
+    fn abre_campos(&self, i: usize) -> bool {
+        matches!(self.peek(i).tk, Tk::P("{")) && matches!(self.peek(i + 1).tk, Tk::Ident(_))
+            && (matches!(self.peek(i + 2).tk, Tk::P(":")) || self.campo_corto(i + 1) && !(self.en_contrato && matches!(self.peek(i + 2).tk, Tk::P("}"))))
     }
 
     fn patron(&mut self) -> R<Patron> {

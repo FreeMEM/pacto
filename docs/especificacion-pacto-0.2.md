@@ -429,6 +429,7 @@ Nada que no se copie solo (enteros, decimales, `Bool` y lo que solo los lleva) s
 - **Una vista no se guarda sin copiarla** (E0506). Para meterla en un registro, una variante o una lista, entregarla a un parámetro propio o devolverla, se escribe `.copy()` (o `.to_text()`, que en un texto hace lo mismo).
 - **No hay vista de un temporal** (E0507): `(a + b).trim()` no compila, porque el texto se liberaría con el trozo vivo. Se guarda antes en una variable. Un literal sí vale: está en memoria fija.
 - **Leer un campo que no se copia** donde se consume (un `let`, un argumento propio, un campo, `push`, `return`) lo mueve si el registro es una variable propia: el registro queda deshecho y usarlo después es E0501. Si el registro es prestado, es E0506, con dos arreglos: `let x = ref r.campo;` para leerlo, o `r.campo.copy()` para tener una copia propia.
+- **Hacer un registro** sin repetir nombres: `Punto { x, y }` es `Punto { x: x, y: y }`, y se pueden mezclar, `Punto { x, y: 0 }`. `x` tiene que ser una variable, así que un nombre con mayúscula lleva siempre su valor. En un `requires` o un `ensures`, un registro con un solo campo también: en `requires i < N { i }`, la llave abre el cuerpo.
 - **Abrir un registro** saca todos sus campos a la vez, sin copiar: `let Par { primero, mut segundo } = p;`. `campo: nombre` lo llama de otra forma y `campo: _` lo descarta. Se nombran todos (E0704) y el registro queda entregado.
 - **De una lista no se saca nada** (E0506): `let x = l[i];` con un elemento que no se copia no compila; `let x = ref l[i];` o `l[i].copy()`.
 - **`let x = ref lugar;`** guarda un préstamo de solo lectura. Mientras viva, el lugar no cambia.
@@ -659,6 +660,7 @@ variant    = IDENT [ "(" field { "," field } ")" ] ;
 field      = IDENT ":" type ;
 type       = "(" ")" | INT | IDENT [ "[" type { "," type } "]" ] ;   (* INT: el tamaño de Array *)
 
+given      = IDENT [ ":" expr ] ;              (* sin valor, la variable que se llama como el campo *)
 block      = "{" { stmt } [ expr ] "}" ;
 stmt       = "let" [ "mut" ] IDENT [ ":" type ] "=" expr ";"
            | "let" IDENT "=" "mut" expr ";"                             (* un sitio con nombre, para cambiarlo *)
@@ -689,7 +691,7 @@ args       = [ arg { "," arg } ] ;
 arg        = [ "ref" | "mut" ] expr ;
 primary    = INT | STRING | FSTRING | "true" | "false" | "(" ")" | "(" expr ")"
            | "[" [ expr { "," expr } ] "]"
-           | IDENT "{" IDENT ":" expr { "," IDENT ":" expr } "}"   (* registro *)
+           | [ IDENT "." ] IDENT "{" given { "," given } [ "," ] "}"   (* registro *)
            | IDENT | "result" | "value" | "old" "(" expr ")"
            | block | "unsafe" STRING block | if | match ;
 if         = "if" expr block [ "else" ( if | block ) ] ;

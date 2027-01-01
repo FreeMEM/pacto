@@ -249,7 +249,7 @@ pub fn frase(codigo: U16) -> Text {
 
 /// Una respuesta con ese tipo de contenido: `application/json`.
 pub fn respuesta(codigo: U16, tipo: Text, cuerpo: List[U8]) -> Respuesta effects { alloc } {
-    Respuesta { codigo: codigo, cabeceras: [Cabecera { nombre: "Content-Type", valor: tipo }], cuerpo: cuerpo }
+    Respuesta { codigo, cabeceras: [Cabecera { nombre: "Content-Type", valor: tipo }], cuerpo }
 }
 
 /// Una respuesta de texto.
@@ -386,9 +386,9 @@ fn primera(l: ref List[U8], t: Tramo, con: U64) -> Result[Peticion, U16] effects
     }
     let parte = busca(ref l, 63, empieza, b);
     Ok(Peticion {
-        con: con,
-        metodo: metodo,
-        sitio: sitio,
+        con,
+        metodo,
+        sitio,
         ruta: if parte == empieza { "/" } else { escrito(ref l, empieza, parte, false) },
         consulta: if parte < b { escrito(ref l, parte + 1, b, false) } else { "" },
         cabeceras: [],
@@ -408,7 +408,7 @@ fn de_cabecera(l: ref List[U8], t: Tramo) -> Result[Cabecera, U16] effects { all
     while de < a and (l[a - 1] == 32 or l[a - 1] == 9) { a -= 1; }
     for j in de..a { if not es_de_valor(l[j]) { return Err(400); } }
     let Some(valor) = l[de..a].utf8() else { return Err(400); };
-    Ok(Cabecera { nombre: escrito(ref l, t.de, k, true), valor: valor })
+    Ok(Cabecera { nombre: escrito(ref l, t.de, k, true), valor })
 }
 
 /// Un número escrito solo con cifras. De más de 18, uno que no cabe en ningún sitio.
@@ -602,7 +602,7 @@ fn despide(s: mut Servidor, k: U64, codigo: U16) effects { alloc } {
         let r = de_oficio(codigo);
         en_bytes(ref r, ref s.hoy, false, true)
     };
-    s.propias.push(Salida { con: s.conexiones[k].con, bytes: bytes, cierra: true });
+    s.propias.push(Salida { con: s.conexiones[k].con, bytes, cierra: true });
     olvida(mut s, k);
 }
 
@@ -624,7 +624,7 @@ fn limpia(s: mut Servidor) effects { alloc } {
 
 fn nueva(con: U64, ahora: U64) -> Conexion {
     Conexion {
-        con: con,
+        con,
         tiene: [],
         va: 0,
         mirado: 0,

@@ -18,10 +18,10 @@ pub type Cotas {
 fn tope() -> U64 { 18446744073709551615 }
 
 /// Un número de ese signo que mide `m`.
-pub fn num(signo: I64, m: U64) -> Num { Num { signo: if m == 0 { 1 } else { signo }, m: m } }
+pub fn num(signo: I64, m: U64) -> Num { Num { signo: if m == 0 { 1 } else { signo }, m } }
 
 /// Un número sin signo.
-pub fn natural(m: U64) -> Num { Num { signo: 1, m: m } }
+pub fn natural(m: U64) -> Num { Num { signo: 1, m } }
 
 fn infinito(signo: I64) -> Num { Num { signo: if signo < 0 { -2 } else { 2 }, m: 0 } }
 
@@ -103,7 +103,7 @@ pub fn abarca(x: ref Cotas, y: ref Cotas) -> Cotas {
 fn veces(x: ref Num, y: ref Num) -> Num {
     if x.m == 0 or y.m == 0 { return natural(0); }
     let signo: I64 = if x.signo == y.signo { 1 } else { -1 };
-    if x.m > tope() / y.m { infinito(signo) } else { Num { signo: signo, m: x.m * y.m } }
+    if x.m > tope() / y.m { infinito(signo) } else { Num { signo, m: x.m * y.m } }
 }
 
 /// La división tira los decimales.

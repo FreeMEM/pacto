@@ -172,6 +172,8 @@ type Analizador {
     arbol: Arbol,
     /// Detrás de `if`, `while`, `for` y `match`, `A { … }` no es un registro: la llave abre el bloque.
     sin_registro: Bool,
+    /// En un `requires` o un `ensures`: lo que sigue puede ser el cuerpo, `requires i < N { i }`.
+    en_contrato: Bool,
     /// El bloque con el que empieza la sentencia ya está en la pila: `unaria` sigue desde él.
     empezada: Bool,
     /// Dentro del patrón de un `let … else`, donde vale `mut`.
@@ -313,7 +315,7 @@ fn como_se_ve(f: ref Ficha) -> Text effects { alloc } {
 }
 
 fn fallo_en(p: ref Analizador, i: U64, codigo: Text, mensaje: Text, arreglos: List[Arreglo]) -> Fallo {
-    Fallo { codigo: codigo, mensaje: mensaje, arreglos: arreglos, linea: p.f[i].linea, columna: p.f[i].columna }
+    Fallo { codigo, mensaje, arreglos, linea: p.f[i].linea, columna: p.f[i].columna }
 }
 
 fn sintaxis(p: ref Analizador, i: U64, mensaje: Text) -> Fallo { fallo_en(ref p, i, "E0001", mensaje, []) }
@@ -385,7 +387,7 @@ fn cierra(p: mut Analizador, forma: Forma, ficha: U64, dato: U64, base: U64) eff
     p.arbol.hijos += p.pila[base..p.pila.len()];
     for _k in 0..cuantos { let _fuera = p.pila.pop(); }
     p.pila.push(p.arbol.nodos.len());
-    p.arbol.nodos.push(Nodo { forma: forma, ficha: ficha, dato: dato, primero: primero, cuantos: cuantos });
+    p.arbol.nodos.push(Nodo { forma, ficha, dato, primero, cuantos });
 }
 
 /// Un nodo sin hijos, de la ficha en la que está; pasa por delante.
@@ -729,7 +731,9 @@ fn firma(p: mut Analizador) -> Result[(), Fallo] effects { alloc } {
         let ficha = p.i;
         let f = if hay(ref p, "requires") { Forma.Requiere } else { Forma.Asegura };
         p.i += 1;
+        p.en_contrato = true;
         expresion(mut p, false)?;
+        p.en_contrato = false;
         if p.f[p.i].clase == Clase.Texto { hoja(mut p, Forma.Texto, 0); } else { falta(mut p); }
         cierra(mut p, f, ficha, 0, base);
     }
@@ -1304,10 +1308,21 @@ fn primaria(p: mut Analizador) -> Result[(), Fallo] effects { alloc } {
 /// Si la ficha que está `k` más allá es un nombre con mayúscula.
 fn mayuscula(p: ref Analizador, k: U64) -> Bool { p.i + k < p.f.len() and p.f[p.i + k].mayuscula }
 
-/// Si desde `k` hay `{ campo:`: lo que abre un registro.
-fn abre_campos(p: ref Analizador, k: U64) -> Bool {
-    hay_en(ref p, k, "{") and clase(ref p, k + 1) == Clase.Nombre and hay_en(ref p, k + 2, ":")
+/// Si `k` más allá hay un campo sin su valor, `x` por `x: x`. Los nombres con mayúscula no son de variables.
+fn campo_corto(p: ref Analizador, k: U64) -> Bool {
+    clase(ref p, k) == Clase.Nombre
+        and not mayuscula(ref p, k)
+        and (hay_en(ref p, k + 1, ",") or hay_en(ref p, k + 1, "}"))
 }
+
+/// Si desde `k` hay lo que abre un registro: `{ campo:`, `{ campo,` o `{ campo }`. En un contrato, `{ campo }` es el cuerpo.
+fn abre_campos(p: ref Analizador, k: U64) -> Bool {
+    if not hay_en(ref p, k, "{") or clase(ref p, k + 1) != Clase.Nombre { return false; }
+    hay_en(ref p, k + 2, ":") or (campo_corto(ref p, k + 1) and not (p.en_contrato and hay_en(ref p, k + 2, "}")))
+}
+
+/// Si un CampoDado es `x`, y no `x: x`.
+pub fn es_corto(l: ref Leido, n: U32) -> Bool { l.arbol.nodos[hijo(ref l.arbol, n, 0)].ficha == l.arbol.nodos[n].ficha }
 
 /// Una variable, o un registro: `Punto { x: 1 }`, `texto.Punto { x: 1 }`.
 fn con_nombre(p: mut Analizador) -> Result[(), Fallo] effects { alloc } {
@@ -1325,6 +1340,14 @@ fn con_nombre(p: mut Analizador) -> Result[(), Fallo] effects { alloc } {
     p.i += nombres * 2;
     while not hay(ref p, "}") {
         let campo = p.pila.len();
+        if campo_corto(ref p, 0) {
+            // La variable, con la misma ficha que el campo.
+            let suya = p.i;
+            hoja(mut p, Forma.Variable, 0);
+            cierra(mut p, Forma.CampoDado, suya, 0, campo);
+            if not come(mut p, ",") { break; }
+            continue;
+        }
         let suya = salta_nombre(mut p, "un nombre")?;
         exige(mut p, ":")?;
         expresion(mut p, false)?;
@@ -1408,6 +1431,7 @@ pub fn analiza(fuente: ref Text) -> Result[Leido, Fallo] effects { alloc } {
         pila: [],
         arbol: Arbol { nodos: [], hijos: [], raiz: 0 },
         sin_registro: false,
+        en_contrato: false,
         empezada: false,
         en_saca: false,
     };
@@ -1415,8 +1439,8 @@ pub fn analiza(fuente: ref Text) -> Result[Leido, Fallo] effects { alloc } {
     let _nada = p.pila.pop();
     programa(mut p)?;
     p.arbol.raiz = ultimo(ref p);
-    let Analizador { f, i: _, pila: _, arbol, sin_registro: _, empezada: _, en_saca: _ } = p;
-    Ok(Leido { fichas: f, comentarios: comentarios, arbol: arbol })
+    let Analizador { f, i: _, pila: _, arbol, sin_registro: _, en_contrato: _, empezada: _, en_saca: _ } = p;
+    Ok(Leido { fichas: f, comentarios, arbol })
 }
 
 /// Lo escrito con `///` en las líneas de encima de la `linea`. `b`: los bytes del fuente.

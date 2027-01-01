@@ -94,7 +94,7 @@ fn abre(ruta: ref Text, modo: I32) -> Result[Db, Fallo] effects { extern, alloc,
                     if r != 0 { return Err(fallo_de(ref con, r)); }
                     let e = unsafe "la conexión está recién abierta" { pacto_sqlite_encierra(ref con) };
                     if e != 0 { return Err(fallo_de(ref con, e)); }
-                    Ok(Db { con: con })
+                    Ok(Db { con })
                 },
             }
         },
@@ -143,7 +143,7 @@ pub fn preparar(db: ref Db, sql: ref Text) -> Result[Consulta, Fallo] effects { 
                 sqlite3_prepare_v2(ref db.con, ref z, -1, mut o, CPtr.nulo())
             };
             if r != 0 { return Err(fallo_de(ref db.con, r)); }
-            match o.take() { Some(s) => Ok(Consulta { s: s }), None => Err(Fallo.Sql(21, "la consulta está vacía")) }
+            match o.take() { Some(s) => Ok(Consulta { s }), None => Err(Fallo.Sql(21, "la consulta está vacía")) }
         },
     }
 }

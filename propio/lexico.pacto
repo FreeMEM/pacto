@@ -42,7 +42,7 @@ pub fn arregla(accion: Text, descripcion: Text) -> List[Arreglo] effects { alloc
 
 /// Un solo arreglo, y su riesgo.
 pub fn con_riesgo(accion: Text, descripcion: Text, riesgo: Text) -> List[Arreglo] effects { alloc } {
-    [Arreglo { accion: accion, descripcion: descripcion, riesgo: riesgo }]
+    [Arreglo { accion, descripcion, riesgo }]
 }
 
 /// Los arreglos en una línea, para las pruebas.
@@ -168,7 +168,7 @@ fn fin_de_nombre(b: ref List[U8], desde: U64) -> U64 {
 }
 
 fn fallo(codigo: Text, mensaje: Text, arreglos: List[Arreglo], linea: U64, columna: U64) -> Fallo {
-    Fallo { codigo: codigo, mensaje: mensaje, arreglos: arreglos, linea: linea, columna: columna }
+    Fallo { codigo, mensaje, arreglos, linea, columna }
 }
 
 /// La letra que ocupa desde `i` hasta `fin`, para enseñarla: la que no se ve sale con su número.
@@ -214,15 +214,7 @@ fn avanza(l: mut Lector, hasta: U64) {
 /// Apunta la ficha que va de donde está el lector hasta el byte `hasta`, y pasa por delante.
 fn apunta(l: mut Lector, clase: Clase, texto: Text, hasta: U64) effects { alloc } {
     let mayuscula = clase == Clase.Nombre and es_mayuscula(ref l.b, l.i);
-    l.da.fichas.push(Ficha {
-        clase: clase,
-        texto: texto,
-        mayuscula: mayuscula,
-        linea: l.linea,
-        columna: l.columna,
-        desde: l.i,
-        hasta: hasta,
-    });
+    l.da.fichas.push(Ficha { clase, texto, mayuscula, linea: l.linea, columna: l.columna, desde: l.i, hasta });
     avanza(mut l, hasta);
 }
 

@@ -90,7 +90,7 @@ fn entero_de(b: mut Baja, k: U32) -> U32 effects { alloc } {
 // --- los operandos ---
 
 fn pon(b: mut Baja, es: Es, tipo: U32, de: U32, dato: U32, otro: U32) -> U32 effects { alloc } {
-    b.m.operandos.push(Operando { es: es, tipo: tipo, de: de, dato: dato, otro: otro });
+    b.m.operandos.push(Operando { es, tipo, de, dato, otro });
     b.m.operandos.len() - 1
 }
 
@@ -156,13 +156,7 @@ fn raiz(b: ref Baja, x: U32) -> U32 {
 fn variable(b: mut Baja, origen: Origen, nombre: U32, tipo: U32, es_direccion: Bool) -> U32 effects { alloc } {
     let suya = b.m.variables.len();
     let x = pon(mut b, Es.Variable, tipo, 0, suya, 0);
-    b.m.variables.push(Variable {
-        origen: origen,
-        nombre: nombre,
-        tipo: tipo,
-        es_direccion: es_direccion,
-        operando: x,
-    });
+    b.m.variables.push(Variable { origen, nombre, tipo, es_direccion, operando: x });
     x
 }
 
@@ -180,7 +174,7 @@ fn temporal(b: mut Baja, tipo: U32) -> U32 effects { alloc } {
 // --- los pasos y los bloques ---
 
 fn paso(hace: Hace, tipo: U32, dato: U32, f: U32) -> Paso {
-    Paso { hace: hace, en: 0, tipo: tipo, de: 0, dato: dato, otro: 0, ficha: f, primero: 0, cuantos: 0 }
+    Paso { hace, en: 0, tipo, de: 0, dato, otro: 0, ficha: f, primero: 0, cuantos: 0 }
 }
 
 /// Un argumento que se entrega o solo se lee.
@@ -559,7 +553,7 @@ fn operando(b: mut Baja, n: U32) -> U32 effects { alloc } {
                 let x = hijo(ref b, hijo(ref b, n, j), 0);
                 let modo = dato(ref b, hijo(ref b, n, j));
                 if modo != analizador.modo_propio() {
-                    args.push(Arg { n: lugar(mut b, x), modo: modo });
+                    args.push(Arg { n: lugar(mut b, x), modo });
                     continue;
                 }
                 let y = operando(mut b, x);
@@ -765,7 +759,7 @@ fn llamada(b: mut Baja, n: U32) -> U32 effects { alloc } {
         let modo = dato(ref b, arg);
         let x = hijo(ref b, arg, 0);
         if modo != analizador.modo_propio() {
-            args.push(Arg { n: lugar(mut b, x), modo: modo });
+            args.push(Arg { n: lugar(mut b, x), modo });
             continue;
         }
         let luego = not es_de_fuera and se_mira_dentro(ref b, x, f);
@@ -980,7 +974,7 @@ fn deshace(b: mut Baja, x: U32) effects { alloc } {
 /// El cuerpo de un bucle. `propia`: la copia del elemento de esa vuelta, si hay que soltarla, o 0. Acaba donde empieza el
 /// paso a la vuelta siguiente.
 fn cuerpo(b: mut Baja, n: U32, fuera: U32, propia: U32) effects { alloc } {
-    b.bucles.push(Bucle { fuera: fuera, sigue: 0, propias: b.propias.len(), temporales: b.temporales.len() });
+    b.bucles.push(Bucle { fuera, sigue: 0, propias: b.propias.len(), temporales: b.temporales.len() });
     abre_bloque(mut b);
     if propia != 0 { b.propias.push(propia); }
     abre_sentencia(mut b);
@@ -1578,14 +1572,14 @@ fn funcion(b: mut Baja, k: U64) effects { alloc } {
 
 fn vacia(cual: U32, par: U32, da: U32, params: U32, f: U32) -> Funcion {
     Funcion {
-        cual: cual,
-        par: par,
+        cual,
+        par,
         de_un_tipo: false,
         cuenta: par == 0,
         ficha: f,
-        da: da,
+        da,
         en: 0,
-        params: params,
+        params,
         variables: 0,
         hasta_variable: 0,
         bloques: 0,
@@ -1624,7 +1618,7 @@ pub fn baja(t: Tipador) -> Mir effects { alloc } {
     let ningun_bloque = Bloque { desde: 0, hasta: 0, fin: Fin.Nunca, mira: 0, cual: 0, a: 0, b: 0 };
     let mut b = Baja {
         m: Mir {
-            t: t,
+            t,
             funciones: [],
             variables: [],
             bloques: [ningun_bloque],
@@ -1646,7 +1640,7 @@ pub fn baja(t: Tipador) -> Mir effects { alloc } {
         ficha_del_sitio: 0,
         sitio: 0,
         se_suelta: [],
-        i32: i32,
+        i32,
         unidad: 1,
     };
     for k in 0..b.m.t.refinados.len() { condicion(mut b, k); }

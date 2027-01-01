@@ -109,7 +109,7 @@ pub fn nuevo(n: mut Nombres) -> Monton effects { alloc } {
 
 // --- hacer valores ---
 
-fn suelto(clase: Clase, uno: U32, m: U64) -> Valor { Valor { clase: clase, uno: uno, otro: 0, m: m, x: 0.0 } }
+fn suelto(clase: Clase, uno: U32, m: U64) -> Valor { Valor { clase, uno, otro: 0, m, x: 0.0 } }
 
 /// `()`.
 pub fn unidad() -> Valor { suelto(Clase.Unidad, 0, 0) }
@@ -144,7 +144,7 @@ fn guarda(m: mut Monton, texto: Text, vals: List[Valor]) -> U64 effects { alloc 
             k
         },
         None => {
-            m.cosas.push(Cosa { texto: texto, vals: vals, marca: 0 });
+            m.cosas.push(Cosa { texto, vals, marca: 0 });
             m.cosas.len() - 1
         },
     }
@@ -161,7 +161,7 @@ pub fn de_lista(m: mut Monton, vals: List[Valor]) -> Valor effects { alloc } {
 /// El número de la forma de un registro. Si es la primera vez que sale, la apunta.
 pub fn forma(m: mut Monton, nombre: U32, campos: ref List[U32]) -> U32 effects { alloc } {
     for k, f in m.formas { if f.nombre == nombre { return k; } }
-    m.formas.push(FormaDe { nombre: nombre, campos: campos.copy() });
+    m.formas.push(FormaDe { nombre, campos: campos.copy() });
     m.formas.len() - 1
 }
 
