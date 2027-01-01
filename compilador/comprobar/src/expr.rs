@@ -217,8 +217,8 @@ impl<'a> Comprobador<'a> {
                 }
                 for (i, t) in items.iter().zip(&ts) {
                     if !self.compatible(&el, t) && !self.compatible(t, &el) && !self.mismo(&el, t) {
-                        self.err("E0707", "tipos_incompatibles",
-                                 format!("los elementos de una lista son del mismo tipo, y aquí hay {} y {}", rep(&el), rep(t)), i.pos);
+                        self.err_con("E0707", "tipos_incompatibles",
+                                     format!("los elementos de una lista son del mismo tipo, y aquí hay {} y {}", rep(&el), rep(t)), i.pos, self.los_dos(&el, t));
                     }
                 }
                 // `[4, n]`: un número escrito toma el tipo del primero que lo dice.
@@ -248,7 +248,10 @@ impl<'a> Comprobador<'a> {
                     return None;
                 }
                 if *op == "not" {
-                    self.expect_type(&bool_t(), &t, expr.pos, "'not'");
+                    if !self.compatible(&bool_t(), &t) {
+                        self.otro_tipo_llega(&bool_t(), &t, expr.pos, "'not'", self.lo_contrario(&t));
+                        return None;
+                    }
                     return bool_t();
                 }
                 if *op == "~" {
@@ -259,7 +262,7 @@ impl<'a> Comprobador<'a> {
                     return b;
                 }
                 if let Some(x) = self.base_of(&t) && !es_numero(&x.name) {
-                    self.err("E0707", "tipos_incompatibles", format!("'-' necesita un número y llega {x}"), expr.pos);
+                    self.err_con("E0707", "tipos_incompatibles", format!("'-' necesita un número y llega {x}"), expr.pos, self.en_una_cuenta(&t, &None));
                     return None;
                 }
                 // Sin signo, el menos solo valdría para el cero: el tipo del resultado es el de lo que se niega.
@@ -368,11 +371,11 @@ impl<'a> Comprobador<'a> {
                     for (side, t) in [(inicio.pos, &st), (f.pos, &et)] {
                         let n = self.base_of(t).map(|x| x.name).unwrap_or_default();
                         if es_floatlit(t) || es_flotante(&n) {
-                            self.err("E0707", "tipos_incompatibles", "un rango a..b necesita enteros, no números con decimales", side);
+                            self.err_con("E0707", "tipos_incompatibles", "un rango a..b necesita enteros, no números con decimales", side, self.en_un_rango(t));
                             break;
                         }
                         if t.is_some() && !es_intlit(t) && !es_entero(&self.base_of(t).unwrap().name) {
-                            self.err("E0707", "tipos_incompatibles", "un rango a..b necesita números", side);
+                            self.err_con("E0707", "tipos_incompatibles", "un rango a..b necesita números", side, self.en_un_rango(t));
                         }
                     }
                     el = if st.is_some() && !es_intlit(&st) {
@@ -385,8 +388,8 @@ impl<'a> Comprobador<'a> {
                 } else {
                     let b = self.base_of(&st);
                     if matches!(&b, Some(x) if x.name != "List" && x.name != "Array") {
-                        self.err("E0707", "tipos_incompatibles",
-                                 format!("for recorre una lista o un rango a..b, y esto es {}", rep(&st)), inicio.pos);
+                        self.err_con("E0707", "tipos_incompatibles",
+                                     format!("for recorre una lista o un rango a..b, y esto es {}", rep(&st)), inicio.pos, self.al_recorrer(&st));
                     }
                     el = elem(&b);
                 }
@@ -452,6 +455,9 @@ impl<'a> Comprobador<'a> {
                 // El valor de un `unsafe` es de quien lo mira, como el de una llamada.
                 let lugar = subj.con_mut();
                 let st = self.expr(lugar.unwrap_or(subj), matches!(subj.k, ExprK::Unsafe { .. }), false);
+                if e.es_in() {
+                    self.niega_la_cuenta(subj, "in");
+                }
                 if let (Some(l), Some(_)) = (lugar, &st) {
                     self.se_presta_con_mut(l, "mut");
                 }
@@ -562,6 +568,7 @@ impl<'a> Comprobador<'a> {
         let n = self.ctx().miradas.len();
         self.mira_valor(izq, &lt);
         if ["==", "!=", "<", "<=", ">", ">="].contains(&op) {
+            self.niega_la_cuenta(izq, op);
             self.se_espera(der, &lt);
         }
         let rt = self.expr(der, entrega, false);
@@ -595,7 +602,7 @@ impl<'a> Comprobador<'a> {
         }
         if ["==", "!=", "<", "<=", ">", ">="].contains(&op) {
             if lt.is_some() && rt.is_some() && !(self.compatible(&lt, &rt) || self.compatible(&rt, &lt)) {
-                self.err("E0707", "tipos_incompatibles", format!("no se puede comparar {} con {}", rep(&lt), rep(&rt)), pos);
+                self.err_con("E0707", "tipos_incompatibles", format!("no se puede comparar {} con {}", rep(&lt), rep(&rt)), pos, self.al_comparar(op, &lt, &rt));
             } else if op != "==" && op != "!=" {
                 if let Some(t) = [&lt, &rt].into_iter().find(|t| !self.tiene_orden(t)) {
                     self.err("E0707", "tipos_incompatibles", format!("{} no se ordena: '{op}' compara números, Bool, textos y listas de ellos", rep(t)), pos);
@@ -607,15 +614,18 @@ impl<'a> Comprobador<'a> {
         if op == "+" && (bl == text_t() || br == text_t()) {
             self.need_effect("alloc", pos, "juntar textos con +");
             if bl.is_some() && br.is_some() && (bl != text_t() || br != text_t()) {
-                self.err_con("E0707", "tipos_incompatibles", "solo se suma Text con Text; usa .to_text() para convertir", pos,
-                             vec![Arreglo::nuevo("convertir", "añade .to_text() al número")]);
+                let otro = if bl == text_t() { &br } else { &bl };
+                // De un `Option` se saca antes: con `.to_text()` saldría `Some(…)`.
+                let metido = otro.as_ref().is_some_and(|o| o.name == "Option" || o.name == "Result");
+                let como = if metido { self.otra_forma(&text_t(), otro) } else { vec![Arreglo::nuevo("convertir", "añade .to_text() al número")] };
+                self.err_con("E0707", "tipos_incompatibles", "solo se suma Text con Text; usa .to_text() para convertir", pos, como);
             }
             return text_t();
         }
-        for (side, t) in [(izq.pos, &bl), (der.pos, &br)] {
+        for (side, t, otro) in [(izq.pos, &bl, &br), (der.pos, &br, &bl)] {
             if let Some(x) = t
                 && !es_numero(&x.name) {
-                    self.err("E0707", "tipos_incompatibles", format!("'{op}' necesita números y llega {x}"), side);
+                    self.err_con("E0707", "tipos_incompatibles", format!("'{op}' necesita números y llega {x}"), side, self.en_una_cuenta(t, otro));
                 }
         }
         // Con decimales: los dos lados con decimales y del mismo tipo, y sin '%'.
@@ -703,7 +713,8 @@ impl<'a> Comprobador<'a> {
         self.expect_type(&Some(ty("U64")), &it, idx.pos, "el índice");
         let b = self.base_of(bt);
         if matches!(&b, Some(x) if x.name != "List" && x.name != "Array") {
-            self.err("E0707", "tipos_incompatibles", format!("solo las listas se indexan con [ ] y esto es {}", rep(bt)), pos);
+            let arreglos = self.al_indexar(bt);
+            self.err_con("E0707", "tipos_incompatibles", format!("solo las listas se indexan con [ ] y esto es {}", rep(bt)), pos, arreglos);
             return None;
         }
         elem(&b)
@@ -725,7 +736,7 @@ impl<'a> Comprobador<'a> {
         self.need_effect("alloc", pos, "sacar un trozo de una lista");
         let b = self.base_of(&bt)?;
         if b.name != "List" && b.name != "Array" {
-            let como = if b.name == "Text" { vec![Arreglo::nuevo("usar_bytes", "corta sus bytes: t.bytes()[a..b].utf8()")] } else { vec![] };
+            let como = if b.name == "Text" { vec![Arreglo::nuevo("usar_bytes", "corta sus bytes: t.bytes()[a..b].utf8()")] } else { self.al_indexar(&bt) };
             self.err_con("E0707", "tipos_incompatibles", format!("solo se saca un trozo con [a..b] de una lista, y esto es {}", rep(&bt)), pos, como);
             return None;
         }
@@ -789,7 +800,8 @@ impl<'a> Comprobador<'a> {
     /// Las ramas de un `if` o un `match` cuyo valor se usa dan el mismo tipo (o uno que vale por el otro).
     fn check_rama(&mut self, primera: &T, otra: &T, pos: Pos) {
         if !self.compatible(primera, otra) && !self.compatible(otra, primera) && !self.mismo(primera, otra) {
-            self.err("E0707", "tipos_incompatibles", format!("las ramas dan tipos distintos: la primera, {}, y esta, {}", rep(primera), rep(otra)), pos);
+            self.err_con("E0707", "tipos_incompatibles", format!("las ramas dan tipos distintos: la primera, {}, y esta, {}", rep(primera), rep(otra)), pos,
+                         self.los_dos(primera, otra));
         }
     }
 
@@ -894,8 +906,8 @@ impl<'a> Comprobador<'a> {
         for (vname, fields) in vs {
             if vname == variante {
                 if fields.len() != args.len() {
-                    self.err("E0701", "aridad",
-                             format!("{enumeracion}.{variante} lleva {} valor(es) y recibe {}", fields.len(), args.len()), pos);
+                    self.err_con("E0701", "aridad", format!("{enumeracion}.{variante} lleva {} valor(es) y recibe {}", fields.len(), args.len()), pos,
+                                 self.su_forma(enumeracion, variante, false));
                 }
                 let params = self.params_de(enumeracion);
                 let mut sol = Solucion::new();
@@ -945,7 +957,8 @@ impl<'a> Comprobador<'a> {
         }
         if ["Some", "Ok", "Err"].contains(&name.as_str()) {
             if args.len() != 1 {
-                self.err("E0701", "aridad", format!("{name} lleva un valor"), pos);
+                let como = if name == "Ok" && args.is_empty() { vec![Arreglo::nuevo("poner_nada", "si no hay nada que dar, es Ok(())")] } else { vec![] };
+                self.err_con("E0701", "aridad", format!("{name} lleva un valor"), pos, como);
                 return None;
             }
             let t = self.expr(&args[0].expr, true, false);
@@ -995,7 +1008,7 @@ impl<'a> Comprobador<'a> {
             self.need_effect(eff, pos, &format!("la llamada a '{name}'"));
         }
         if args.len() != f.params.len() {
-            self.err("E0701", "aridad", format!("'{name}' recibe {} argumento(s) y le llegan {}", f.params.len(), args.len()), pos);
+            self.err_con("E0701", "aridad", format!("'{name}' recibe {} argumento(s) y le llegan {}", f.params.len(), args.len()), pos, self.su_firma(f));
         }
         let n = self.ctx().miradas.len();
         let sale = |p: &Param| p.region.is_some() && p.region == f.ret_region;
@@ -1138,8 +1151,12 @@ impl<'a> Comprobador<'a> {
             if !self.es_num(&t) && !self.pide_param(&t, "sum", v.pos) {
                 t = self.base_of(&t);
                 if let Some(x) = t.take_if(|x| !es_numero(&x.name)) {
-                    let como = (x.name == "Text").then(|| Arreglo::nuevo("juntar", "junta los textos con [… for x in lista].join(\"\")"));
-                    self.err_con("E0707", "tipos_incompatibles", format!("lo que suma sum: se esperaba un número y llega {}", rep(&Some(x))), v.pos, como.into_iter().collect());
+                    let como = if x.name == "Text" {
+                        vec![Arreglo::nuevo("juntar", "junta los textos con [… for x in lista].join(\"\")")]
+                    } else {
+                        self.en_una_cuenta(&Some(x.clone()), &None)
+                    };
+                    self.err_con("E0707", "tipos_incompatibles", format!("lo que suma sum: se esperaba un número y llega {}", rep(&Some(x))), v.pos, como);
                 }
                 t = t.map(|x| match x.name.as_str() {
                     "FloatLit" => ty("F64"),
@@ -1158,7 +1175,8 @@ impl<'a> Comprobador<'a> {
         if !self.es_num(&t) && !self.pide_param(&t, cual, v.pos) {
             t = self.base_of(&t);
             if let Some(x) = t.take_if(|x| !es_numero(&x.name)) {
-                self.err("E0707", "tipos_incompatibles", format!("lo que compara {cual}: se esperaba un número y llega {}", rep(&Some(x))), v.pos);
+                let como = self.en_una_cuenta(&Some(x.clone()), &None);
+                self.err_con("E0707", "tipos_incompatibles", format!("lo que compara {cual}: se esperaba un número y llega {}", rep(&Some(x))), v.pos, como);
             }
         }
         Some(ty_args("Option", vec![t]))
@@ -1329,8 +1347,10 @@ impl<'a> Comprobador<'a> {
             }
             return None;
         };
+        let mut ajeno = false;
         if let (Some(b), Some(ks)) = (&bt, kinds)
             && !ks.contains(&b.name.as_str()) && !self.es_param(&rt) {
+                ajeno = true;
                 self.err_con("E0707", "tipos_incompatibles", format!("{b} no tiene el método '{nombre}'"), pos, self.otro_metodo(&bt, nombre, pos));
             }
         if let Some(de) = match nombre { "utf8" => Some("U8"), "join" => Some("Text"), _ => None }
@@ -1368,6 +1388,10 @@ impl<'a> Comprobador<'a> {
                 self.se_espera(&a.expr, &b.args.first().cloned().flatten());
             }
             ats.push(self.expr(&a.expr, mete == Some(k), false));
+            // En `x in l`, lo que se busca va delante.
+            if nombre == "contains" && (a.pos.linea, a.pos.columna) < (pos.linea, pos.columna) {
+                self.niega_la_cuenta(&a.expr, "in");
+            }
         }
         self.ctx().miradas.truncate(n);
         if let Some(k) = mete.filter(|k| ats.get(*k).is_some_and(Self::has_key)) {
@@ -1376,7 +1400,7 @@ impl<'a> Comprobador<'a> {
         if nombre == COMO {
             self.mira_como(&bt, args, &ats);
         }
-        for (k, at) in ats.iter().enumerate().take(arity) {
+        for (k, at) in ats.iter().enumerate().take(if ajeno { 0 } else { arity }) {
             let Some(b) = &bt else { break };
             let el = b.args.first().cloned();
             let (espera, que) = match nombre {
@@ -1395,6 +1419,10 @@ impl<'a> Comprobador<'a> {
                 _ => (None, ""),
             };
             if let Some(t) = espera {
+                if nombre == "push" && let Some(como) = self.una_lista_entera(&t, at) {
+                    self.otro_tipo_llega(&t, at, args[k].pos, que, como);
+                    continue;
+                }
                 self.expect_type(&t, at, args[k].pos, que);
                 self.literales(&args[k].expr, &t, false);
             }

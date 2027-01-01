@@ -786,3 +786,83 @@ pub fn valen(c: ref Comprobador, t: U32) -> List[U32] effects { alloc } {
     for k in 0..tipos.cuantos(ref c.t, t) { da.push(tipos.arg(ref c.t, t, k)); }
     da
 }
+
+/// Si es, entero, un parámetro de tipo de la función que se comprueba.
+pub fn es_param(c: ref Comprobador, t: U32) -> Bool {
+    if t == 0 or tipos.cuantos(ref c.t, t) > 0 { return false; }
+    let n = tipos.nombre(ref c.t, t);
+    c.d.params.contains(n) and not c.d.tamanos.contains(n)
+}
+
+/// Si lleva dentro alguno.
+pub fn tiene_param(c: ref Comprobador, t: U32) -> Bool {
+    if t == 0 or c.d.params.is_empty() { return false; }
+    if es_param(ref c, t) { return true; }
+    any(tiene_param(ref c, tipos.arg(ref c.t, t, k)) for k in 0..tipos.cuantos(ref c.t, t))
+}
+
+/// Si es un `T: Num`.
+pub fn es_num(c: ref Comprobador, t: U32) -> Bool {
+    t != 0 and tipos.cuantos(ref c.t, t) == 0 and c.d.numeros.contains(tipos.nombre(ref c.t, t))
+}
+
+/// Si es el nombre de un número, también de uno sin tipo.
+pub fn es_numero(c: ref Comprobador, n: U32) -> Bool {
+    tipos.es_entero(ref c.t, n) or tipos.es_decimal(ref c.t, n) or n == c.t.s.entero or n == c.t.s.decimal
+}
+
+// --- qué vale por qué ---
+
+/// El mismo tipo: dentro de un genérico no se convierte nada. Un número sin tipo vale por cualquier entero, y uno con
+/// decimales, por F32 o F64; y lo escrito, por un tipo con condición (`[1, 2]` donde va un `Cortos`).
+pub fn mismo(c: mut Comprobador, a: U32, b: U32) -> Bool effects { alloc } {
+    if a == 0 or b == 0 or a == b { return true; }
+    let na = tipos.nombre(ref c.t, a);
+    let nb = tipos.nombre(ref c.t, b);
+    if tipos.es_literal(ref c.t, a) { return vale_literal(mut c, a, b); }
+    if tipos.es_literal(ref c.t, b) { return vale_literal(mut c, b, a); }
+    if na != nb {
+        let bb = base_de(mut c, b);
+        if bb != b and tipos.sin_fijar(ref c.t, a) { return mismo(mut c, bb, a); }
+        let ba = base_de(mut c, a);
+        if ba != a and tipos.sin_fijar(ref c.t, b) { return mismo(mut c, ba, b); }
+    }
+    if na != nb or tipos.cuantos(ref c.t, a) != tipos.cuantos(ref c.t, b) { return false; }
+    for k in 0..tipos.cuantos(ref c.t, a) {
+        let x = tipos.arg(ref c.t, a, k);
+        let y = tipos.arg(ref c.t, b, k);
+        if not mismo(mut c, x, y) { return false; }
+    }
+    true
+}
+
+fn vale_literal(c: mut Comprobador, l: U32, t: U32) -> Bool effects { alloc } {
+    let suyo = tipos.nombre(ref c.t, t);
+    if suyo == tipos.nombre(ref c.t, l) or l == c.t.b.entero and c.d.numeros.contains(suyo) { return true; }
+    let b = base_de(mut c, t);
+    let n = tipos.nombre(ref c.t, b);
+    if l == c.t.b.decimal { tipos.es_decimal(ref c.t, n) } else { tipos.es_entero(ref c.t, n) }
+}
+
+/// Si donde se espera `quiere` vale un `llega`.
+pub fn vale_por(c: mut Comprobador, quiere: U32, llega: U32) -> Bool effects { alloc } {
+    if quiere == 0 or llega == 0 { return true; }
+    let q = base_de(mut c, quiere);
+    let l = base_de(mut c, llega);
+    let nq = tipos.nombre(ref c.t, q);
+    let nl = tipos.nombre(ref c.t, l);
+    // Un literal entero vale para un `T: Num` si es pequeño: lo mira `literales`.
+    if llega == c.t.b.entero { return tipos.es_entero(ref c.t, nq) or q == c.t.b.entero or es_num(ref c, quiere); }
+    if llega == c.t.b.decimal { return tipos.es_decimal(ref c.t, nq) or nq == c.t.s.decimal; }
+    if tipos.es_entero(ref c.t, nq) and tipos.es_entero(ref c.t, nl) { return true; }
+    if nq != nl { return false; }
+    if not params_del_tipo(mut c, nq).is_empty() { return mismo(mut c, q, l); }
+    let hay = tipos.cuantos(ref c.t, q);
+    let otros = tipos.cuantos(ref c.t, l);
+    for k in 0..hay.min(otros) {
+        let x = tipos.arg(ref c.t, q, k);
+        let y = tipos.arg(ref c.t, l, k);
+        if not vale_por(mut c, x, y) { return false; }
+    }
+    true
+}

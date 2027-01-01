@@ -127,8 +127,8 @@ impl<'a> Comprobador<'a> {
                     return;
                 };
                 if fields.len() != subs.len() {
-                    self.err("E0701", "aridad",
-                             format!("la variante '{nombre}' tiene {} valor(es) y el patrón {}", fields.len(), subs.len()), p.pos);
+                    self.err_con("E0701", "aridad", format!("la variante '{nombre}' tiene {} valor(es) y el patrón {}", fields.len(), subs.len()), p.pos,
+                                 self.su_forma(enumeracion.as_deref().unwrap_or(""), nombre, true));
                 }
                 let suyo = match enumeracion.as_deref() {
                     Some(en) => en,
@@ -136,7 +136,7 @@ impl<'a> Comprobador<'a> {
                     None => "Result",
                 };
                 if b.as_ref().is_some_and(|x| x.name != suyo) {
-                    self.patron_ajeno(&format!("la variante '{nombre}' es de {suyo}"), t, p.pos);
+                    self.patron_ajeno(&format!("la variante '{nombre}' es de {suyo}"), suyo, t, p.pos);
                 }
                 for (sp, ft) in subs.iter().zip(&fields) {
                     self.patron(sp, ft, entre);
@@ -149,12 +149,12 @@ impl<'a> Comprobador<'a> {
                     Lit::Bool(_) => n == "Bool",
                 };
                 if !self.pide_param(t, "comparar con un literal", p.pos) && self.base_of(t).is_some_and(|x| !vale(&x.name)) {
-                    let que = match l {
-                        Lit::Int(_) => "el patrón es un número entero",
-                        Lit::Str(_) => "el patrón es un texto",
-                        Lit::Bool(_) => "el patrón es un Bool",
+                    let (que, suyo) = match l {
+                        Lit::Int(_) => ("el patrón es un número entero", "I64"),
+                        Lit::Str(_) => ("el patrón es un texto", "Text"),
+                        Lit::Bool(_) => ("el patrón es un Bool", "Bool"),
                     };
-                    self.patron_ajeno(que, t, p.pos);
+                    self.patron_ajeno(que, suyo, t, p.pos);
                 } else if let Lit::Int(v) = l
                     && let Some(x) = self.base_of(t)
                     && rango(&x.name).is_some_and(|(lo, hi)| *v < lo || *v > hi)
@@ -177,7 +177,7 @@ impl<'a> Comprobador<'a> {
         }
         let Some(b) = self.base_of(t) else { return };
         if !es_entero(&b.name) && b.name != "IntLit" {
-            self.patron_ajeno("el patrón es un rango de números enteros", t, p.pos);
+            self.patron_ajeno("el patrón es un rango de números enteros", "I64", t, p.pos);
         } else if a < de {
             self.err("E0707", "tipos_incompatibles", format!("{}: este caso no encaja nunca", vacio(p, de, a)), p.pos);
         } else if let Some((lo, hi)) = rango(&b.name)
@@ -187,9 +187,9 @@ impl<'a> Comprobador<'a> {
         }
     }
 
-    /// E0707: el patrón es de otro tipo que lo que se mira.
-    fn patron_ajeno(&mut self, que: &str, t: &T, pos: Pos) {
-        self.err("E0707", "tipos_incompatibles", format!("{que}, y lo que se mira es {}", rep(t)), pos);
+    /// E0707: el patrón es de otro tipo, `suyo`, que lo que se mira.
+    fn patron_ajeno(&mut self, que: &str, suyo: &str, t: &T, pos: Pos) {
+        self.err_con("E0707", "tipos_incompatibles", format!("{que}, y lo que se mira es {}", rep(t)), pos, self.al_abrir(suyo, t));
     }
 
     /// Los casos que faltan (vacío si el conjunto de patrones es exhaustivo). `t`: el tipo de lo que se mira.

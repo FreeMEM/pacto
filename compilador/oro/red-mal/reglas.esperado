@@ -20,10 +20,12 @@ error[E0707] argumento de 'listen': se esperaba U64 y llega Text
   --> compilador/oro/red-mal/reglas.pacto:11:25 (en mal)
    |     let _a = red.listen("80");
    |                         ^
+  arreglo: es x.parse_u64(), que da un Option[U64]
 error[E0707] argumento de 'send': se esperaba List[U8] y llega Text
   --> compilador/oro/red-mal/reglas.pacto:12:26 (en mal)
    |     let _b = red.send(1, "hola");
    |                          ^
+  arreglo: es x.bytes()
 error[E0701] 'send' recibe 2 argumento(s)
   --> compilador/oro/red-mal/reglas.pacto:13:17 (en mal)
    |     let _c = red.send(1);
@@ -40,10 +42,12 @@ error[E0707] argumento de 'restrict': se esperaba U64 y llega Bool
   --> compilador/oro/red-mal/reglas.pacto:17:27 (en mal)
    |     let _e = red.restrict(true);
    |                           ^
+  arreglo: es if x { 1 } else { 0 }
 error[E0707] '_f': se esperaba Text y llega List[NetEvent]
   --> compilador/oro/red-mal/reglas.pacto:18:23 (en mal)
    |     let _f: Text = red.wait(5);
    |                       ^
+  arreglo: es f"{x}"
 error[E0601] faltan casos en el match: NetEvent.Data
   --> compilador/oro/red-mal/reglas.pacto:21:37 (en faltan)
    | fn faltan(e: ref NetEvent) -> U64 { match e { NetEvent.Open(con) => con, NetEvent.Closed(con) => con, } }
