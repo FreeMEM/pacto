@@ -271,12 +271,7 @@ fn letra(l: ref List[U8], va: mut U64, da: mut List[U8]) -> Result[(), Text] eff
     if n < 2048 {
         da.push(192 + (n >> 6));
     } else {
-        if n < 65536 {
-            da.push(224 + (n >> 12));
-        } else {
-            da.push(240 + (n >> 18));
-            da.push(128 + (n >> 12 & 63));
-        }
+        if n < 65536 { da.push(224 + (n >> 12)); } else { da += [240 + (n >> 18), 128 + (n >> 12 & 63)]; }
         da.push(128 + (n >> 6 & 63));
     }
     da.push(128 + (n & 63));
@@ -391,12 +386,7 @@ pub fn comillas(da: mut List[U8], t: ref Text) effects { alloc } {
             _ => b'u',
         };
         da.push(corto);
-        if corto == b'u' {
-            da.push(b'0');
-            da.push(b'0');
-            da.push(cifra(c >> 4));
-            da.push(cifra(c & 15));
-        }
+        if corto == b'u' { da += [b'0', b'0', cifra(c >> 4), cifra(c & 15)]; }
     }
     da += l[desde..];
     da.push(b'"');

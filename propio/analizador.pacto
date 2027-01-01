@@ -326,15 +326,13 @@ pub fn entre_comillas(t: ref Text) -> Text effects { alloc } {
             else if c == b'\t' { b't' }
             else { 0 };
         if corta > 0 {
-            s.push(b'\\');
-            s.push(corta);
+            s += [b'\\', corta];
         } else if se_ve(n) {
             s += b[i..i + largo];
         } else {
             let cifras: U64 = if n < 256 { 2 } else if n < 65536 { 4 } else { 8 };
-            s.push(b'\\');
-            s.push(if cifras == 2 { b'x' } else if cifras == 4 { b'u' } else { b'U' });
-            for k in 0..cifras reversed { s.push(cifra_hexadecimal((n >> (k * 4)) & 15)); }
+            s += [b'\\', if cifras == 2 { b'x' } else if cifras == 4 { b'u' } else { b'U' }];
+            s += [cifra_hexadecimal((n >> (k * 4)) & 15) for k in 0..cifras reversed];
         }
         i += largo;
     }

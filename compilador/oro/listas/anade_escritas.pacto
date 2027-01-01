@@ -47,6 +47,16 @@ fn en_indice(l: mut List[List[U32]], i: U32) effects { alloc } {
     l += [[k, i] for k in 0..2];
 }
 
+fn repetido(c: mut Caja) -> Option[U32] effects { alloc } {
+    c.a += [c.a[0] + c.a.len().wrap_u32(); 3];
+    c.b += [sube(mut c.n); 2];
+    c.b += [sube(mut c.n); 0];
+    c.a += [9; 8];
+    c.a += [c.n; 9];
+    c.b += [c.t.get(1)?.byte_len().wrap_u32(); 2];
+    Some(c.n)
+}
+
 fn con_salida(l: mut List[U8], t: ref List[Text]) -> Option[U32] effects { alloc } {
     l += [x.parse_u8()? for x in t];
     Some(1)
@@ -95,6 +105,9 @@ fn main(k: Key[Console]) effects { console.print, alloc } {
     k.print(f"{c.a} {c.b} {c.t}");
     cambia_otra(mut c);
     k.print(f"{c.a} {c.b} {c.n}");
+    k.print(f"{repetido(mut c)} {c.a} {c.b} {c.n}");
+    c.t.truncate(1);
+    k.print(f"{repetido(mut c)} {c.a.len()} {c.b} {c.n}");
     let mut m: List[List[U32]] = [[1, 2], [3]];
     en_indice(mut m, 0);
     k.print(f"{m}");

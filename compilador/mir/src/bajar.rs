@@ -1627,12 +1627,22 @@ impl<'p> B<'p> {
             {
                 let l = self.lugar(d);
                 let os = self.tomar_todos(xs.iter());
-                let os: Vec<Op> = os.into_iter().zip(xs).map(|(o, x)| self.suelto(o, &x.ty)).collect();
-                for o in os {
-                    let t = self.temp(TN::Unit);
-                    self.emit(Instr::Asigna(Lugar::de(t), Valor::Intr("m.push".into(), vec![Op::Lugar(l.clone()), o], *pos)));
-                }
-                self.tras_cambio(d, &l, true, *pos);
+                let os = os.into_iter().zip(xs).map(|(o, x)| self.suelto(o, &x.ty)).collect();
+                self.mete(d, &l, os, *pos);
+            }
+            // `l += [v; 3]`, con pocos, lo mismo.
+            TStmt::Asigna(d, TExpr { k: TK::Concat(a, x), .. }, pos)
+                if let TK::Metodo { nombre, recv, args } = &x.k
+                    && nombre == LLENA
+                    && let TK::Int(n) = args[0].k
+                    && matches!(d.ty, TN::List(_))
+                    && (a.pos == d.pos || mismo_sitio(d, a))
+                    && n as usize <= DE_UNO_EN_UNO =>
+            {
+                let l = self.lugar(d);
+                let o = self.op(recv);
+                let o = self.suelto(o, &recv.ty);
+                self.mete(d, &l, vec![o; n as usize], *pos);
             }
             // `l += [v for x in y]` es `for x in y { l.push(v); }`.
             TStmt::Asigna(d, TExpr { k: TK::Concat(a, x), .. }, pos)
@@ -1783,13 +1793,22 @@ impl<'p> B<'p> {
     /// no se sale de la función con unos metidos y otros no.
     fn cabe_en(&self, b: &TBloque, d: &TExpr) -> bool {
         let [TStmt::Let(id, _), TStmt::Expr(para)] = &b.stmts[..] else { return false };
-        self.f.locales[*id].nombre == CADA && !puede_salir(para) && !lo_mira(para, d) && !pisan(&[para], d)
+        self.f.locales[*id].nombre == CADA && !puede_salir(para) && !lo_mira(para, d) && !(con_indice(d) && pisan(&[para], d))
     }
 
     /// Un valor que se copia solo, sacado del sitio en el que está si no es ya de un temporal o una variable: ese sitio puede cambiar.
     fn suelto(&mut self, o: Op, ty: &TN) -> Op {
         let suyo = matches!(&o, Op::Lugar(l) if !l.proy.is_empty() || self.f.locales[l.local].clase != ClaseMir::Valor);
         if suyo && self.prog.es_copia(ty) { self.guardar(Valor::Usa(o), ty.clone()) } else { o }
+    }
+
+    /// Mete cada uno de esos valores al final de la lista que hay en `l`, que es el sitio de `d`.
+    fn mete(&mut self, d: &TExpr, l: &Lugar, xs: Vec<Op>, pos: Pos) {
+        for x in xs {
+            let t = self.temp(TN::Unit);
+            self.emit(Instr::Asigna(Lugar::de(t), Valor::Intr("m.push".into(), vec![Op::Lugar(l.clone()), x], pos)));
+        }
+        self.tras_cambio(d, l, true, pos);
     }
 
     /// Añade `xs` al final de lo que hay en `l`, que es el sitio de `d`.

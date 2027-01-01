@@ -91,7 +91,7 @@ pub fn lo_que_lleva(c: mut Comprobador, en: U32, suyos: ref List[U32], t: U32) -
 fn son_por_nombre(params: ref List[U32], de_el: ref List[U32], son: List[U32]) -> List[U32] effects { alloc } {
     let mut da: List[U32] = [];
     let hasta = son.len().min(de_el.len());
-    for p in params { da.push(match tipos.sitio_de(ref de_el, p, hasta) { Some(k) => son[k], None => 0 }); }
+    da += [match tipos.sitio_de(ref de_el, p, hasta) { Some(k) => son[k], None => 0 } for p in params];
     da
 }
 
@@ -249,12 +249,10 @@ fn faltan(
     }
     if con_variante.is_empty() {
         if literales > 0 and logicos.len() == literales {
-            for v in ["true", "false"] {
-                if not logicos.contains(v) { da.push(escribe(ref delante, v.copy(), abiertos)); }
-            }
+            da += [escribe(ref delante, v.copy(), abiertos) for v in ["true", "false"] if not logicos.contains(v)];
         } else {
             match numeros_que_faltan(ref c, ref pats, t) {
-                Some(son) => { for x in son { da.push(escribe(ref delante, x.copy(), abiertos)); } },
+                Some(son) => { da += [escribe(ref delante, x.copy(), abiertos) for x in son]; },
                 None => da.push(escribe(ref delante, "_", abiertos)),
             }
         }

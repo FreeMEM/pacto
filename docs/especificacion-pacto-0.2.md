@@ -661,6 +661,9 @@ tienda.pacto:27: precios += otros;
 | `let mut n: T = 0; for x in l { n += v; }` | `let n: T = sum(v for x in l);` |
 | `let mut m: List[T] = []; for x in l { m.push(v); }` | `let m: List[T] = [v for x in l];`, y con un rango, `[v; n]` o `l[..n]` |
 | `for x in otra { l.push(x); }` | `l += otra;` |
+| `for x in otra { if c { l.push(v); } }` | `l += [v for x in otra if c];`, si `v` y `c` no miran `l` |
+| `l.push(a); l.push(b);` | `l += [a, b];`, si `b` no mira `l` y cabe en una línea |
+| `let mut l: List[T] = []; l.push(a); l.push(b);` | `let l: List[T] = [a, b];` |
 | `let mut m: List[T] = []; for x in l { m.push(x); }` | `let m: List[T] = l.copy();` |
 
 Un bucle que cuenta solo para recorrer una lista pasa a recorrerla, también dentro de `[…]`, `any(…)` y los demás:

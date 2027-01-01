@@ -181,7 +181,7 @@ fn haz(b: mut Banco, t: mut Tanda, f: ref Probada, casos: U64, i: ref Informe) e
                 b.repite = true;
                 b.dados = dados;
                 banco.prepara(mut b, ref f);
-                for k, p in f.params { t.falla.push(f"  {p} = {banco.escribe(ref b.q, ref b.q.pila[k])}"); }
+                t.falla += [f"  {p} = {banco.escribe(ref b.q, ref b.q.pila[k])}" for k, p in f.params];
                 if let Salio.Falla(x, _) = maquina.llama(mut b.q, f.cual, f.tipos.len(), banco.tope()) {
                     let nota = traza.de_fallo(ref b.q.p.t.c, ref x);
                     t.falla += informe.una_en_texto(ref i, ref nota, "fallo en ejecución");
@@ -276,13 +276,13 @@ fn de_programa(
     };
     let p = modulos.carga(ref ruta, ref fuente, ref en, ref leer);
     let mut i = Informe { rutas: p.rutas.copy(), fuentes: p.fuentes.copy(), errores: [], avisos: [] };
-    for e in p.errores { i.errores.push(informe.de_mal(ref e)); }
+    i.errores += [informe.de_mal(ref e) for e in p.errores];
     // En el nivel 2 no vale con que nada falle: hay que poder probarlo todo.
     let nivel = if i.errores.is_empty() { modulos.nivel(ref p) } else { "1" };
     let exige = nivel not in ["0", "1"];
     if i.errores.is_empty() {
         let t = tipador.tipa(comprobador.comprueba(p));
-        for e in t.c.errores { i.errores.push(informe.de_dicho(ref t.c, ref e)); }
+        i.errores += [informe.de_dicho(ref t.c, ref e) for e in t.c.errores];
         if i.errores.is_empty() {
             for n in 0..t.c.l.arbol.nodos.len() {
                 if base.forma(ref t.c, n) == Forma.Externo {
@@ -327,9 +327,7 @@ fn de_tipado(
     // En tandas, para repartirlas entre los núcleos. Cuántas son no depende de la máquina: siempre salen las mismas entradas.
     let mut tandas: List[Tanda] = [];
     let cuantas: U64 = if q.casos < 160 { 1 } else { 16 };
-    for k, s in suyas {
-        if s.no == "" { for n in 0..cuantas { tandas.push(tanda(k, n)); } }
-    }
+    for k, s in suyas { if s.no == "" { tandas += [tanda(k, n) for n in 0..cuantas]; } }
     par for n in 0..tandas.len() with mut tandas {
         let f = ref suyas[tandas[n].funcion];
         let mut suyo = b.copy();

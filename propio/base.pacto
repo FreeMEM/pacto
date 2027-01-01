@@ -401,7 +401,7 @@ pub fn campos_de(c: ref Comprobador, n: U32) -> List[U32] effects { alloc } {
         if forma(ref c, x) == Forma.Campo {
             da.push(x);
         } else {
-            for j in 0..cuantos(ref c, x) { da.push(hijo(ref c, x, j)); }
+            da += [hijo(ref c, x, j) for j in 0..cuantos(ref c, x)];
         }
     }
     da
@@ -545,7 +545,7 @@ fn otro_tipo(c: ref Comprobador, nombre: ref Text, f: U32) -> List[Arreglo] effe
     let mut hay = sus_nombres(ref c, f, [Forma.Registro, Forma.Refinado, Forma.Enumeracion, Forma.Recurso]);
     for x in TIPOS { hay.push(x.copy()); }
     for x in DEL_SISTEMA { hay.push(x.copy()); }
-    for p in c.d.params { hay.push(corto(ref texto(ref c, p))); }
+    hay += [corto(ref texto(ref c, p)) for p in c.d.params];
     quiere_decir(ref nombre, ref hay)
 }
 
@@ -797,7 +797,7 @@ pub fn enumerado(c: ref Comprobador, nombre: U32) -> Option[U64] {
 pub fn params_del_tipo(c: mut Comprobador, nombre: U32) -> List[U32] effects { alloc } {
     let mut da: List[U32] = [];
     if not es_forma(ref c, nombre, Forma.Registro) and not es_forma(ref c, nombre, Forma.Enumeracion) { return da; }
-    for p in params_de(ref c, declarada(ref c, nombre)) { da.push(nombre_de(mut c, p)); }
+    da += [nombre_de(mut c, p) for p in params_de(ref c, declarada(ref c, nombre))];
     da
 }
 
@@ -805,7 +805,7 @@ pub fn params_del_tipo(c: mut Comprobador, nombre: U32) -> List[U32] effects { a
 pub fn valen(c: ref Comprobador, t: U32) -> List[U32] effects { alloc } {
     let mut da: List[U32] = [];
     if t == 0 { return da; }
-    for k in 0..tipos.cuantos(ref c.t, t) { da.push(tipos.arg(ref c.t, t, k)); }
+    da += [tipos.arg(ref c.t, t, k) for k in 0..tipos.cuantos(ref c.t, t)];
     da
 }
 

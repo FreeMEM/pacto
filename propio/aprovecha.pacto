@@ -104,7 +104,7 @@ fn salidas(m: ref Mir, b: U32, faltan: mut List[U32]) effects { alloc } {
 
 fn llega(m: ref Mir, f: ref Funcion, desde: Punto, para: List[Punto]) -> Llega effects { alloc } {
     let mut l = Llega { desde, entra: [], para, base: f.bloques };
-    for _b in f.bloques..f.hasta_bloque { l.entra.push(false); }
+    l.entra += [false for _b in f.bloques..f.hasta_bloque];
     let mut faltan: List[U32] = [];
     let b = l.desde.b;
     if pasa(ref l, b, l.desde.j + 1, m.bloques[b].hasta + 1) { salidas(ref m, b, mut faltan); }
@@ -204,7 +204,7 @@ fn da_prestado(m: ref Mir, cual: U32) -> Bool {
 
 fn usos(m: mut Mir, f: ref Funcion, s: ref Metodos) -> Usos effects { alloc } {
     let mut u = Usos { todos: [], ultimo: [], base: f.variables };
-    for _x in f.variables..f.hasta_variable { u.ultimo.push(0); }
+    u.ultimo += [0 for _x in f.variables..f.hasta_variable];
     for b in f.bloques..f.hasta_bloque {
         for j in m.bloques[b].desde..m.bloques[b].hasta {
             let p = m.pasos[j].copy();

@@ -218,9 +218,7 @@ fn analisis(m: mut Mir) -> Analisis effects { alloc } {
         prestadas: [],
         bloques: 0,
     };
-    for x in "en_rango une contains join swap".split(" ") {
-        a.solo_miran.push(nombres.numero(mut m.t.c.t.nombres, ref x));
-    }
+    a.solo_miran += [nombres.numero(mut m.t.c.t.nombres, ref x) for x in "en_rango une contains join swap".split(" ")];
     // Mirar un tipo puede hacer otro.
     let mut k: U32 = 0;
     while k < m.t.c.t.tipos.len() {
@@ -228,7 +226,7 @@ fn analisis(m: mut Mir) -> Analisis effects { alloc } {
         a.se_siguen.push(a.tipos[k].es_entero or a.tipos[k].es_lista);
         k += 1;
     }
-    for _t in m.textos { a.numeros.push(cotas.natural(0)); }
+    a.numeros += [cotas.natural(0) for _t in m.textos];
     for o in m.operandos { if o.es == Es.Entero { a.numeros[o.dato] = cotas.lee(ref m.textos[o.dato]); } }
     for refinado in m.t.refinados {
         let suyo = tipos.solo(mut m.t.c.t, refinado.nombre);
@@ -859,11 +857,11 @@ fn de_cuenta(m: ref Mir, a: ref Analisis, o: U32) -> Option[U32] {
 fn que_guardan(m: ref Mir, e: ref Estado, op: U32, p: U32, q: U32, s: mut Marcas) -> List[U32] effects { alloc } {
     let mut van: List[Guarda] = [];
     marca_iguales(ref e, p, mut s);
-    for g in e.guardan { if g.op == op and vale_igual(ref m, g.a, p, ref s) { van.push(g.copy()); } }
+    van += [g.copy() for g in e.guardan if g.op == op and vale_igual(ref m, g.a, p, ref s)];
     let mut da: List[U32] = [];
     if van.is_empty() { return da; }
     marca_iguales(ref e, q, mut s);
-    for g in van { if vale_igual(ref m, g.b, q, ref s) { da.push(g.x); } }
+    da += [g.x for g in van if vale_igual(ref m, g.b, q, ref s)];
     da
 }
 
@@ -1019,8 +1017,7 @@ fn paso(m: ref Mir, a: ref Analisis, e: mut Estado, p: ref Paso, s: mut Marcas) 
         if let Some(q) = de_cuenta(ref m, ref a, uno) and let Some(r) = de_cuenta(ref m, ref a, otro) {
             for y in que_guardan(ref m, ref e, p.dato, q, r, mut s) {
                 if y == x { continue; }
-                nuevos.push(hecho(suya, y * 2, false));
-                nuevos.push(hecho(y * 2, suya, false));
+                nuevos += [hecho(suya, y * 2, false), hecho(y * 2, suya, false)];
                 let Some(suyas) = busca(ref e.cotas, y) else { continue; };
                 ya = Some(match ya { Some(c) => cotas.cruza(ref c, ref suyas), None => suyas });
             }
@@ -1373,7 +1370,7 @@ fn une(m: ref Mir, p: ref Estado, q: ref Estado, s: mut Marcas) -> Estado effect
             }
         }
     }
-    for c in p.condiciones { da.condiciones.push(une_condicion(ref p, ref q, c.x, mut s)); }
+    da.condiciones += [une_condicion(ref p, ref q, c.x, mut s) for c in p.condiciones];
     for c in q.condiciones {
         if condicion_de(ref p, c.x).is_none() { da.condiciones.push(une_condicion(ref p, ref q, c.x, mut s)); }
     }
@@ -1764,7 +1761,7 @@ fn de_funcion(m: ref Mir, a: ref Analisis, f: ref Funcion) -> List[U32] effects 
     let Some(fijo) = punto_fijo(ref m, ref a, ref f, mut s) else { return sobran; };
     let mut nuevas: List[Option[Estado]] = [];
     if fijo.ensanchado {
-        for _k in fijo.puesto { nuevas.push(None); }
+        nuevas += [None for _k in fijo.puesto];
         nuevas[0] = Some(al_empezar(ref m, ref a, f.params));
         // Lo que llega dando la vuelta sale de lo que ya se sabía.
         for k in fijo.orden {
@@ -1805,7 +1802,7 @@ fn mira(m: ref Mir, p: mut Parte, k: U64) effects { alloc } {
     let condiciones = m.t.refinados.len();
     // Un parámetro `ref` no cambia mientras dura la función.
     if k >= condiciones {
-        for x in 0..f.params { p.a.prestadas.push(m.t.funciones[k - condiciones].locales[x].clase == Clase.Ref); }
+        p.a.prestadas += [m.t.funciones[k - condiciones].locales[x].clase == Clase.Ref for x in 0..f.params];
     }
     p.sobran += de_funcion(ref m, ref p.a, ref f);
 }

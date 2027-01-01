@@ -119,7 +119,7 @@ pub fn traza(
     };
     let p = modulos.carga(ref q.programa, ref fuente, ref en, ref leer);
     let mut i = Informe { rutas: p.rutas.copy(), fuentes: p.fuentes.copy(), errores: [], avisos: [] };
-    for e in p.errores { i.errores.push(informe.de_mal(ref e)); }
+    i.errores += [informe.de_mal(ref e) for e in p.errores];
     let sin_paro: Option[Paro] = None;
     let lineas = if q.con_entrada { entrada(ref out) } else { [] };
     let mut j = json.nuevo(1);
@@ -140,8 +140,8 @@ pub fn traza(
     let con_doc = p.con_doc.copy();
     let docs = p.docs.copy();
     let mut t = tipador.tipa(comprobador.comprueba(p));
-    for e in t.c.errores { i.errores.push(informe.de_dicho(ref t.c, ref e)); }
-    for e in t.c.avisos { i.avisos.push(informe.de_dicho(ref t.c, ref e)); }
+    i.errores += [informe.de_dicho(ref t.c, ref e) for e in t.c.errores];
+    i.avisos += [informe.de_dicho(ref t.c, ref e) for e in t.c.avisos];
     let bien = i.errores.is_empty();
     if bien and q.ejecuta {
         for n in 0..t.c.l.arbol.nodos.len() {

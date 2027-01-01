@@ -1804,17 +1804,22 @@ fn empuja(b: mut Baja, en: U32, l: U32, xs: List[Arg], f: U32) effects { alloc }
 /// Cuántos valores de una lista escrita se meten en otra de uno en uno. Si son más, sale mejor hacerla y copiarla entera.
 const DE_UNO_EN_UNO: U64 = 8;
 
-/// `l += [a, b]` es `l.push(a); l.push(b);`, con los dos calculados antes, y `l += [v for x in y]`, `for x in y { l.push(v); }`.
-/// `false` si `otra` no es ninguna de las dos, o no se puede hacer así.
+/// `l += [a, b]` es `l.push(a); l.push(b);`, con los dos calculados antes; `l += [v; 2]`, lo mismo, y `l += [v for x in y]`,
+/// `for x in y { l.push(v); }`.
+/// `false` si `otra` no es ninguna de ellas, o no se puede hacer así.
 fn anade(b: mut Baja, en: U32, otra: U32, f: U32) -> Bool effects { alloc } {
     if que(ref b, otra) == Que.Lista and cuantos(ref b, otra) <= DE_UNO_EN_UNO {
         let l = lugar(mut b, en);
         let xs = tomados(mut b, otra);
         let os = [suelto(mut b, x.n, tipo(ref b, hijo(ref b, otra, j))) for j, x in xs];
-        let push = nombres.numero(mut b.m.t.c.t.nombres, ref "push");
-        let unidad = b.m.t.c.t.b.unidad;
-        for o in os { let _nada = guarda(mut b, unidad, paso(Hace.Metodo, 0, push, f), [vale(l), vale(o)]); }
-        tras_cambio(mut b, en, l, true, f);
+        mete(mut b, en, l, ref os, f);
+        return true;
+    }
+    if let Some(n) = pocas_veces(ref b, otra) {
+        let l = lugar(mut b, en);
+        let x = operando(mut b, hijo(ref b, otra, 0));
+        let x = suelto(mut b, x, tipo(ref b, hijo(ref b, otra, 0)));
+        mete(mut b, en, l, ref [x; n], f);
         return true;
     }
     if not cabe_en(ref b, otra, en) { return false; }
@@ -1829,6 +1834,23 @@ fn anade(b: mut Baja, en: U32, otra: U32, f: U32) -> Bool effects { alloc } {
     true
 }
 
+/// Mete cada uno de esos valores al final de la lista que hay en `l`, que es el sitio de `en`.
+fn mete(b: mut Baja, en: U32, l: U32, xs: ref List[U32], f: U32) effects { alloc } {
+    let push = nombres.numero(mut b.m.t.c.t.nombres, ref "push");
+    let unidad = b.m.t.c.t.b.unidad;
+    for x in xs { let _nada = guarda(mut b, unidad, paso(Hace.Metodo, 0, push, f), [vale(l), vale(x)]); }
+    tras_cambio(mut b, en, l, true, f);
+}
+
+/// Cuántos hay en un `[v; 3]`, si se meten de uno en uno.
+fn pocas_veces(b: ref Baja, n: U32) -> Option[U64] effects { alloc } {
+    if que(ref b, n) != Que.Metodo or base.texto(ref b.m.t.c, dato(ref b, n)) != ";" { return None; }
+    let veces = hijo(ref b, n, 1);
+    if que(ref b, veces) != Que.Entero { return None; }
+    let hay: U64 = b.m.t.textos[dato(ref b, veces)].parse_u64()?;
+    if hay <= DE_UNO_EN_UNO { Some(hay) } else { None }
+}
+
 /// Si `n` es un `[v for x in y]` que puede ir metiendo cada valor en `en`: no mira lo que hay en ella ni cambia cuál es, y no se sale
 /// de la función con unos metidos y otros no.
 fn cabe_en(b: ref Baja, n: U32, en: U32) -> Bool effects { alloc } {
@@ -1838,7 +1860,8 @@ fn cabe_en(b: ref Baja, n: U32, en: U32) -> Bool effects { alloc } {
     let v = b.base + dato(ref b, hijo(ref b, n, 0));
     if base.texto(ref b.m.t.c, b.m.variables[v].nombre) != "[" { return false; }
     let para = hijo(ref b, n, 1);
-    not puede_salir(ref b, para) and not lo_mira(ref b, para, en) and not pisan(ref b, ref [para], 0, en)
+    if puede_salir(ref b, para) or lo_mira(ref b, para, en) { return false; }
+    not con_indice(ref b, en) or not pisan(ref b, ref [para], 0, en)
 }
 
 /// Un valor que se copia solo, sacado del sitio en el que está si no es ya de un temporal o una variable: ese sitio puede cambiar.

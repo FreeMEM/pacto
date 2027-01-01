@@ -134,7 +134,7 @@ fn abre(
     };
     let p = modulos.carga(ref ruta, ref fuente, ref en, ref leer);
     let mut i = Informe { rutas: p.rutas.copy(), fuentes: p.fuentes.copy(), errores: [], avisos: [] };
-    for e in p.errores { i.errores.push(informe.de_mal(ref e)); }
+    i.errores += [informe.de_mal(ref e) for e in p.errores];
     if not i.errores.is_empty() {
         dice_en(ref out, ref i);
         return None;
@@ -248,8 +248,8 @@ fn escribe(
     let raiz = modulos.raiz_de(ref ruta, ref p.modulos[0].nombre);
     let raiz = modulos.desde(ref q.en, ref raiz);
     let mut t = tipador.tipa(comprobador.comprueba(p));
-    for e in t.c.errores { i.errores.push(informe.de_dicho(ref t.c, ref e)); }
-    for e in t.c.avisos { i.avisos.push(informe.de_dicho(ref t.c, ref e)); }
+    i.errores += [informe.de_dicho(ref t.c, ref e) for e in t.c.errores];
+    i.avisos += [informe.de_dicho(ref t.c, ref e) for e in t.c.avisos];
     dice_en(ref out, ref i);
     if not i.errores.is_empty() { return Err(1); }
     i.avisos = [];
@@ -264,7 +264,7 @@ fn escribe(
         let suyo = if arranque.es_ppc(q.destino) { arranque.nombre(q.destino) } else { "" };
         enlace = biblioteca.prepara(mut t.c, ref raiz, ref suyo, ref lanza);
     }
-    for e in t.c.errores { i.errores.push(informe.de_dicho(ref t.c, ref e)); }
+    i.errores += [informe.de_dicho(ref t.c, ref e) for e in t.c.errores];
     if not i.errores.is_empty() {
         dice_en(ref out, ref i);
         return Err(1);
