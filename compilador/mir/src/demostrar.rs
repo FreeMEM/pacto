@@ -175,11 +175,6 @@ impl Hechos {
         self.0 = da;
     }
 
-    /// Si se sabe `a <= b` y no `a < b`.
-    fn dice(&self, a: Termino, b: Termino) -> bool {
-        self.sitio(a, b).is_ok_and(|k| !self.0[k].estricto)
-    }
-
     /// Los que dicen que `t` es menor que algo.
     fn desde(&self, t: Termino) -> &[Hecho] {
         let k = self.0.partition_point(|h| h.a < t);
@@ -217,6 +212,16 @@ impl Hechos {
         }
         vienen.0.sort_unstable_by_key(|h| (h.a, h.b));
         vienen.alcanza(t, m);
+    }
+
+    /// Los otros términos que valen lo mismo que `t`.
+    fn mismos(&self, t: Termino, m: &mut Marcas) -> Vec<Termino> {
+        let mut van: Vec<Termino> = self.alcanza(t, m).into_iter().filter(|u| *u != t && m.llega(*u) == Some(false)).collect();
+        if !van.is_empty() {
+            self.marca_iguales(t, m);
+            van.retain(|u| m.llega(*u).is_some());
+        }
+        van
     }
 
     /// Todos los hechos que se deducen encadenando estos, entre los términos que valen.
@@ -838,17 +843,14 @@ fn poda(e: &mut Estado, vivos: &HashSet<LocalId>, listas: &[bool], m: &mut Marca
     for (v, f) in e.conds.values_mut() {
         for lado in [v, f].into_iter().flatten() {
             lado.hechos.junta(hechos);
-            for (x, iv) in inter {
-                let c = lado.cotas.entry(*x).or_insert(*iv);
-                *c = (c.0.max(iv.0), c.1.min(iv.1));
-            }
-            // Las cotas de una copia que muere pasan a lo vivo que vale lo mismo: en `i >= 0 and i < 9` se compara una de `i`.
-            let pasan: Vec<(LocalId, Iv)> = lado.hechos.0.iter().filter_map(|h| match (h.a, duenyo(h.b, listas)) {
-                (Termino::Local(x), Some(y)) if !h.estricto && !vivos.contains(&x) && vivos.contains(&y) && lado.hechos.dice(h.b, h.a) =>
-                    lado.cotas.get(&x).map(|iv| (y, *iv)),
-                _ => None,
+            // Las cotas de una copia que muere pasan a lo vivo que vale lo mismo: en `i >= 0 and i < 9` se compara una de `i`. Las
+            // del camino ya las tienen todos los que valen lo mismo (`aplica`).
+            let muertas = lado.cotas.iter().filter(|(x, _)| !listas[**x] && !vivos.contains(x));
+            let pasan: Vec<(LocalId, Iv)> = muertas.flat_map(|(x, iv)| {
+                let mismos = lado.hechos.mismos(Termino::Local(*x), m).into_iter().filter_map(|u| duenyo(u, listas));
+                mismos.filter(|y| vivos.contains(y)).map(|y| (y, *iv)).collect::<Vec<_>>()
             }).collect();
-            for (y, iv) in pasan {
+            for (y, iv) in pasan.into_iter().chain(inter.iter().map(|(x, iv)| (*x, *iv))) {
                 let c = lado.cotas.entry(y).or_insert(iv);
                 *c = (c.0.max(iv.0), c.1.min(iv.1));
             }
@@ -921,14 +923,8 @@ impl Analisis<'_> {
     /// Los locales con el mismo intervalo que `x`: los que valen lo mismo, y las listas que miden eso.
     fn iguales(&self, e: &Estado, x: LocalId) -> Vec<LocalId> {
         let t = if self.listas[x] { Termino::Largo(x) } else { Termino::Local(x) };
-        let m = &mut self.marcas.borrow_mut();
-        let van: Vec<Termino> = e.hechos.alcanza(t, m).into_iter().filter(|u| *u != t && m.llega(*u) == Some(false)).collect();
-        if van.is_empty() {
-            return vec![x];
-        }
-        e.hechos.marca_iguales(t, m);
-        let mismos = van.into_iter().filter(|u| m.llega(*u).is_some());
-        mismos.filter_map(|u| duenyo(u, &self.listas)).chain([x]).collect()
+        let mismos = e.hechos.mismos(t, &mut self.marcas.borrow_mut());
+        mismos.into_iter().filter_map(|u| duenyo(u, &self.listas)).chain([x]).collect()
     }
 
     /// Olvida todo lo que nombra el término `t`.
@@ -1426,10 +1422,7 @@ impl Analisis<'_> {
                 }
             }
             Check::Refinado { nombre, v: Op::Lugar(l), .. } if l.proy.is_empty() => {
-                if let Some(r) = intervalo_refinado(self.prog, nombre) {
-                    let iv = self.iv_local(e, l.local).and_then(|a| corta(a, r));
-                    self.fija(e, l.local, iv.or(Some(r)));
-                }
+                self.queda_entre(e, l.local, intervalo_refinado(self.prog, nombre));
             }
             _ => {}
         }
@@ -1465,8 +1458,14 @@ impl Analisis<'_> {
         if let Check::Rango { v: Op::Lugar(l), a, .. } = c
             && l.proy.is_empty()
         {
-            let iv = self.iv_local(e, l.local).zip(limites(*a)).and_then(|(r, t)| corta(r, t));
-            self.fija(e, l.local, iv);
+            self.queda_entre(e, l.local, limites(*a));
+        }
+    }
+
+    /// `x`, y todo lo que vale lo mismo, está en `iv`: lo que se mira es una copia de la variable.
+    fn queda_entre(&self, e: &mut Estado, x: LocalId, iv: Option<Iv>) {
+        if let Some(iv) = iv {
+            self.aplica(e, &Some(Lado { cotas: BTreeMap::from([(x, iv)]), ..Lado::default() }));
         }
     }
 

@@ -1897,7 +1897,10 @@ fn patron(t: mut Tipador, n: U32, k: U32, copia: Bool, en: U32) -> U32 effects {
                 t.locales[v].otro = en;
                 return pon(mut t, Que.PatronComodin, k, f, 0, []);
             }
-            let v = declara(mut t, x, k, false, if copia { Clase.Propia } else { Clase.Vista }, f);
+            // Un número se guarda él, y no dónde está: así se sabe que es el mismo que se miró.
+            let b = base_de(mut t, k);
+            let suya = copia or es_entero(ref t, b) or es_decimal(ref t, b) or b == t.c.t.b.logico;
+            let v = declara(mut t, x, k, false, if suya { Clase.Propia } else { Clase.Vista }, f);
             pon(mut t, Que.PatronLiga, k, f, v, [])
         },
         Forma.PatronEntero => {

@@ -1236,7 +1236,11 @@ impl<'p> B<'p> {
                 self.emit(Instr::Asigna(Lugar::de(*id), Valor::Usa(Op::Lugar(l.clone()))));
             }
             TPatron::Liga(_) if copia => {}
-            TPatron::Liga(id) => self.emit(Instr::Asigna(Lugar::de(*id), Valor::Direccion(l.clone()))),
+            TPatron::Liga(id) => {
+                let es_valor = self.f.locales[*id].clase == ClaseMir::Valor;
+                let v = if es_valor { Valor::Usa(Op::Lugar(l.clone())) } else { Valor::Direccion(l.clone()) };
+                self.emit(Instr::Asigna(Lugar::de(*id), v));
+            }
             TPatron::Lit(lit) => {
                 let bt = self.prog.base(t);
                 let c = match lit {

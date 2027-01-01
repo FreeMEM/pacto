@@ -2484,7 +2484,11 @@ impl<'p> Tipador<'p> {
                 self.otros.extend(en.map(|l| (v, l.clone())));
                 TPatron::Comodin
             }
-            PatronK::Bind(n) => TPatron::Liga(self.declarar(n, t.clone(), false, if copia { Clase::Propia } else { Clase::Vista }, p.pos)),
+            PatronK::Bind(n) => {
+                // Un número se guarda él, y no dónde está: así se sabe que es el mismo que se miró.
+                let suya = copia || matches!(self.base(t), TN::Int(_) | TN::Float(_) | TN::Bool);
+                TPatron::Liga(self.declarar(n, t.clone(), false, if suya { Clase::Propia } else { Clase::Vista }, p.pos))
+            }
             PatronK::Lit(l) => TPatron::Lit(l.clone()),
             PatronK::Rango(..) => p.tramo().map_or(TPatron::Comodin, |(de, a)| TPatron::Rango(de, a)),
             PatronK::Varios(v) => TPatron::Varios(v.iter().map(|s| self.patron(s, t, copia, en)).collect()),
