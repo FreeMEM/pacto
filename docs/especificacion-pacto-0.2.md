@@ -520,7 +520,7 @@ fn main(out: Key[Console]) effects { alloc, console.print } {
 - **Solo lo `pub` se ve desde fuera** (E1103; el arreglo, poner `pub`, pide revisión). Los campos de un registro público se ven todos.
 - **Un módulo no ve lo del archivo de entrada** (E0101), ni aunque sea `pub`: compilaría con ese programa y no con otro. Lo que usen los dos va en otro módulo. Tampoco vale la ruta entera, `a.b.c.Punto`: es `c.Punto`, con su `use`.
 - **Sin ciclos entre módulos** (E1104) y **`main` solo en el archivo de entrada** (E1105). Las llaves siguen naciendo en `main` y pasan a otros módulos como parámetros.
-- **Un nombre local no tapa un módulo** ni algo traído con `use` (E1106).
+- **Un nombre local no tapa un módulo** (E1106), ni una declaración, algo traído con `use`. Una variable sí puede llamarse como una función, de este módulo o traída: en `let doble = doble(3);`, lo que se llama es la función.
 - Dentro del compilador, lo de otro módulo lleva su nombre completo (`util.texto.euros`), y así sale en los mensajes. Un fallo en otro módulo cita su archivo: `util/texto.pacto:6:16`.
 - `pacto resumen` da un bloque por módulo con su **hash de contenido** (SHA-256 de sus tokens: no cambia al reformatearlo ni al tocar sus comentarios); `pacto modelo` lo da en `modulos`. El almacén de hashes y las dependencias fijas entre paquetes llegarán con los paquetes.
 - El nivel de verificación que cuenta es el del archivo de entrada.

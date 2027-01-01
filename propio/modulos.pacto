@@ -743,14 +743,22 @@ fn expresion(r: mut Resuelve, n: U32) effects { alloc } {
             let quien = hijo(ref r, n, 0);
             let g = ficha(ref r, quien);
             let x = nombre(mut r, g);
-            let m = en(ref r.vistos, x);
-            let mut k: U32 = 0;
-            if forma(ref r, quien) == Forma.Variable and m != 0 and not r.locales.contains(x) {
-                let como = completo(ref r, m, ref r.p.l.fichas[g].texto);
-                k = es_constante(mut r, ref como);
-                if k != 0 { no_se_llama(mut r, como, f); }
+            // Una variable puede llamarse como una función: lo que se llama es la función.
+            let suya = forma(ref r, quien) == Forma.Variable and (r.locales.contains(x) or not r.apartados.contains(x));
+            if suya {
+                let m = en(ref r.vistos, x);
+                if m == 0 {
+                    ajeno(mut r, g, 1, g);
+                } else {
+                    let como = completo(ref r, m, ref r.p.l.fichas[g].texto);
+                    if es_constante(mut r, ref como) != 0 {
+                        no_se_llama(mut r, como, f);
+                    } else {
+                        completa(mut r, m, g);
+                    }
+                }
             }
-            hijos(mut r, n, if k == 0 { 0 } else { 1 });
+            hijos(mut r, n, if suya { 1 } else { 0 });
         },
         Forma.Asigna => {
             hijos(mut r, n, 0);
