@@ -25,7 +25,9 @@ pub fn recorre(
     let Ok(dentro) = leer.list(para_llave) else { return false; };
     for nombre in dentro {
         if se_salta(ref nombre) { continue; }
-        let ruta = if carpeta == "." { nombre.copy() } else { f"{carpeta}/{nombre}" };
+        let ruta = if carpeta in [".", "./"] { nombre.copy() }
+            else if carpeta.ends_with("/") { f"{carpeta}{nombre}" }
+            else { f"{carpeta}/{nombre}" };
         // Lo que no es un programa ni una carpeta no se puede listar, y se deja. El tope es por los enlaces que dan vueltas.
         if es_programa(ref nombre) {
             da.push(ruta);

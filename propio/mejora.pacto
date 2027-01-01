@@ -1,7 +1,7 @@
 module propio.mejora level 1
 
 // `pacto mejora`: cambia los bucles que se pueden escribir en una línea por `any`, `all`, `count`, `sum`, `first`,
-// `max`, `[… for …]`, `[v; n]` o `l += otra`.
+// `max`, `[… for …]`, `[v; n]` o `l += otra`. Antes arregla los avisos que se arreglan solos: la copia, el `mut` y el efecto de más.
 // Solo está escrita en Pacto.
 //
 // Busca los bucles en el árbol y copia los trozos del fuente tal cual. Quien decide es el compilador: un cambio solo se queda si
@@ -9,6 +9,7 @@ module propio.mejora level 1
 
 use propio.analizador
 use propio.analizador.{Forma, Leido}
+use propio.base.{Dicho}
 use propio.carpetas
 use propio.comprobador
 use propio.con_tipos.{Que}
@@ -21,12 +22,14 @@ use propio.tipador
 use propio.tipador.{Tipador}
 use propio.tipos
 
-/// Un cambio: de `desde` a `hasta`, en bytes, va la primera de esas `formas` que valga.
+/// Un cambio: de `desde` a `hasta`, en bytes, va la primera de esas `formas` que valga. `dice` lo cuenta; si no dice nada, se enseña
+/// la forma.
 type Cambio {
     desde: U64,
     hasta: U64,
     linea: U64,
     formas: List[Text],
+    dice: Text,
 }
 
 /// Un programa leído, para copiar trozos de él.
@@ -251,7 +254,7 @@ fn cambio(f: ref Fuente, a: U64, b: U64, formas: List[Text]) -> Option[Cambio] {
     let desde = f.l.fichas[a].desde;
     let hasta = f.l.fichas[b].hasta;
     if any(c.desde >= desde and c.desde < hasta for c in f.l.comentarios) { return None; }
-    Some(Cambio { desde, hasta, linea: f.l.fichas[a].linea, formas })
+    Some(Cambio { desde, hasta, linea: f.l.fichas[a].linea, formas, dice: "" })
 }
 
 /// Si la sentencia `k` de un bloque es lo que vale una función, da en qué puesto está esa función.
@@ -572,6 +575,80 @@ fn todos(f: ref Fuente) -> List[Cambio] effects { alloc } {
     son
 }
 
+// --- los avisos que se arreglan solos ---
+
+/// Quita de la ficha `a` a la `b`, con las dos, y el hueco que queda hasta la de detrás.
+fn quita(f: ref Fuente, a: U64, b: U64) -> Option[Cambio] effects { alloc } {
+    let mut c = cambio(ref f, a, b + 1, [""])?;
+    c.hasta = f.l.fichas[b + 1].desde;
+    Some(c)
+}
+
+/// La copia que acaba en `punto`, `.copy()`, no hace falta. Con `con_ref`, es lo que vale un `let`, y se ve donde está.
+fn sin_copia(f: ref Fuente, punto: U64, con_ref: Bool) -> Option[Cambio] effects { alloc } {
+    if not con_ref { return cambio(ref f, punto, punto + 3, [""]); }
+    // Detrás solo puede haber paréntesis que se cierran.
+    let mut a = punto;
+    while palabra(ref f, a) != "=" or f.l.fichas[a].clase == Clase.Texto { a -= 1; }
+    let mut b = punto + 3;
+    while es_signo(ref f, b + 1, ")") { b += 1; }
+    let cola = if b > punto + 3 { copia(ref f, punto + 4, b) } else { "" };
+    cambio(ref f, a + 1, b, [f"ref {copia(ref f, a + 1, punto - 1)}{cola}"])
+}
+
+/// El efecto que empieza o acaba en la ficha `i` no se usa. Si es el único, se va todo el `effects`.
+fn sin_efecto(f: ref Fuente, i: U64) -> Option[Cambio] effects { alloc } {
+    let mut a = i;
+    while not es_signo(ref f, a - 1, "{") and not es_signo(ref f, a - 1, ",") { a -= 1; }
+    let mut b = i;
+    while not es_signo(ref f, b + 1, "}") and not es_signo(ref f, b + 1, ",") { b += 1; }
+    if es_signo(ref f, b + 1, ",") and not es_signo(ref f, b + 2, "}") { return quita(ref f, a, b + 1); }
+    if es_signo(ref f, a - 1, ",") { return cambio(ref f, a - 1, b, [""]); }
+    if es_signo(ref f, b + 1, ",") { b += 1; }
+    quita(ref f, a - 2, b + 1)
+}
+
+/// El `mut` del que se queja la ficha `i`: es ella, la de delante, o, si es la de un `let` o un `for`, el que va detrás.
+fn sin_mut(f: ref Fuente, i: U64, con_ref: Bool) -> Option[Cambio] effects { alloc } {
+    let es = first(k for k in [i, i - 1, i + 1, i + 2, i + 3, i + 4, i + 5] if palabra(ref f, k) == "mut")?;
+    if con_ref { cambio(ref f, es, es, ["ref"]) } else { quita(ref f, es, es) }
+}
+
+/// Lo que arregla un aviso, si se arregla solo.
+fn de_aviso(f: ref Fuente, a: ref Dicho) -> Option[Cambio] effects { alloc } {
+    let i: U64 = a.ficha;
+    // Las del fichero de entrada van las primeras: lo demás es de otro módulo.
+    if a.arreglos.is_empty() or i >= f.l.fichas.len() { return None; }
+    let x = ref a.arreglos[0];
+    let mut c = match x.accion {
+        "quitar_copia" => sin_copia(ref f, i, false),
+        "ver_con_ref" => sin_copia(ref f, i, true),
+        "quitar_efecto" => sin_efecto(ref f, i),
+        "quitar_mut" => if x.descripcion.starts_with("pídelo") {
+            // Habría que cambiar también a quien la llama.
+            None
+        } else {
+            sin_mut(ref f, i, x.descripcion.starts_with("pon"))
+        },
+        _ => None,
+    }?;
+    c.linea = f.l.fichas[i].linea;
+    c.dice = x.descripcion.split("pon ").join("pone ");
+    Some(c)
+}
+
+/// Lo que arregla los avisos, por orden. Si dos se pisan, el segundo se queda para la vuelta siguiente.
+fn de_avisos(f: ref Fuente, avisos: ref List[Dicho]) -> List[Cambio] effects { alloc } {
+    let mut son: List[Cambio] = [];
+    for a in avisos {
+        let Some(c) = de_aviso(ref f, ref a) else { continue; };
+        if any(c.desde < x.hasta and x.desde < c.hasta for x in son) { continue; }
+        let donde = count(x.desde < c.desde for x in son);
+        son.insert(donde, c);
+    }
+    son
+}
+
 fn lee(fuente: ref Text, sin_signo: List[U64]) -> Option[Fuente] effects { alloc } {
     let Ok(l) = analizador.analiza(ref fuente) else { return None; };
     let mut f = Fuente { b: fuente.bytes(), l, cuerpos: [], dan: [], sin_signo };
@@ -633,6 +710,11 @@ fn sin_signo(t: ref Tipador) -> List[U64] effects { alloc } {
     [x for x in da if x not in no]
 }
 
+fn obra(ruta: ref Text, en: ref Text, f: ref Fuente, son: List[Cambio], avisos: U64) -> Obra effects { alloc } {
+    let hay = son.len();
+    Obra { ruta: ruta.copy(), en: en.copy(), b: f.b.copy(), son, pone: [0; hay], avisos }
+}
+
 fn vale(o: ref Obra, leer: ref Key[FsRead]) -> Bool effects { alloc, fs.read } {
     match mira(ref o.ruta, ref queda(ref o), ref o.en, ref leer) {
         Some(t) => t.c.avisos.len() <= o.avisos,
@@ -668,23 +750,48 @@ type Mejorado {
     dice: List[Text],
 }
 
+/// Lo que se ha cambiado, y en qué línea.
+type Hecho {
+    linea: U64,
+    que: Text,
+}
+
+/// Apunta los cambios que se han puesto, por su línea.
+fn apunta(o: ref Obra, hechos: mut List[Hecho]) effects { alloc } {
+    for k, c in o.son {
+        if o.pone[k] == 0 { continue; }
+        let que = if c.dice.is_empty() { en_una_linea(ref c.formas[o.pone[k] - 1]) } else { c.dice.copy() };
+        let donde = count(h.linea <= c.linea for h in hechos);
+        hechos.insert(donde, Hecho { linea: c.linea, que });
+    }
+}
+
 fn de_fuente(
     ruta: ref Text,
     fuente: ref Text,
     en: ref Text,
     leer: ref Key[FsRead],
 ) -> Result[Mejorado, Text] effects { alloc, fs.read } {
-    let Some(t) = mira(ref ruta, ref fuente, ref en, ref leer) else {
-        return Err(f"{ruta} tiene errores: míralos con pacto check {ruta}");
-    };
-    let Some(f) = lee(ref fuente, sin_signo(ref t)) else { return Err(f"no puedo leer {ruta}"); };
-    let son = todos(ref f);
-    let hay = son.len();
-    let Fuente { b, l: _, cuerpos: _, dan: _, sin_signo: _ } = f;
-    let mut o = Obra { ruta: ruta.copy(), en: en.copy(), b, son, pone: [0; hay], avisos: t.c.avisos.len() };
-    intenta(mut o, 0, hay, ref leer);
-    let dice = [f"{ruta}:{c.linea}: {en_una_linea(ref c.formas[o.pone[k] - 1])}" for k, c in o.son if o.pone[k] > 0];
-    let nuevo = queda(ref o);
+    let mut nuevo = fuente.copy();
+    let mut hechos: List[Hecho] = [];
+    // Un aviso arreglado puede dar otro: sin una copia, sobra el efecto `alloc`. Los bucles, al final: cambian las líneas de sitio.
+    let mut bucles = false;
+    while not bucles {
+        let Some(t) = mira(ref ruta, ref nuevo, ref en, ref leer) else {
+            return Err(f"{ruta} tiene errores: míralos con pacto check {ruta}");
+        };
+        let Some(f) = lee(ref nuevo, sin_signo(ref t)) else { return Err(f"no puedo leer {ruta}"); };
+        let mut o = obra(ref ruta, ref en, ref f, de_avisos(ref f, ref t.c.avisos), t.c.avisos.len());
+        intenta(mut o, 0, o.son.len(), ref leer);
+        if not any(p > 0 for p in o.pone) {
+            bucles = true;
+            o = obra(ref ruta, ref en, ref f, todos(ref f), t.c.avisos.len());
+            intenta(mut o, 0, o.son.len(), ref leer);
+        }
+        apunta(ref o, mut hechos);
+        nuevo = queda(ref o);
+    }
+    let dice = [f"{ruta}:{h.linea}: {h.que}" for h in hechos];
     // Si estaba con su formato, sigue con él. Si no, no se toca lo demás.
     let con_forma = match formato.da_forma(ref fuente) { Ok(t) => t == fuente, Err(_) => false };
     if con_forma { if let Ok(t) = formato.da_forma(ref nuevo) { return Ok(Mejorado { texto: t, dice }); } }
