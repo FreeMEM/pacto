@@ -48,6 +48,8 @@ pub type Tipador {
     abiertos: List[Bool],
     /// Si tiene algún `T: Num`.
     con_num: Bool,
+    /// Cuántas veces ha salido algo mal, también las que no se dicen por estar ya dichas.
+    fallos: U64,
 
     funciones: List[Funcion],
     refinados: List[Refinado],
@@ -265,11 +267,21 @@ pub fn de_la_variante(t: mut Tipador, k: U32, v: U64) -> List[U32] effects { all
 
 /// Un error, una vez en cada sitio.
 fn falla(t: mut Tipador, codigo: Text, mensaje: Text, f: U32, arreglos: List[Arreglo]) effects { alloc } {
+    t.fallos += 1;
     for e in t.c.errores { if e.ficha == f { return; } }
     base.mal_con(mut t.c, codigo, mensaje, f, arreglos);
 }
 
+/// En una copia de una genérica, el mensaje dice también qué es cada parámetro del que habla.
 fn sin_tipo(t: mut Tipador, f: U32, mensaje: Text) effects { alloc } {
+    let mut son: List[Text] = [];
+    for k, p in t.params {
+        let suyo = tipos.escribe(ref t.c.t, t.valen[k]);
+        if mensaje.contains(suyo) and not base.es_un_tamano(ref suyo) {
+            son.push(f"{base.texto(ref t.c, p)} es {suyo}");
+        }
+    }
+    let mensaje = if son.is_empty() { mensaje } else { f"{mensaje} (aquí, {son.join(" y ")})" };
     falla(mut t, "E0901", mensaje, f, arregla("anotar_tipo", "escribe el tipo: let nombre: Tipo = ..."));
 }
 
@@ -445,6 +457,7 @@ fn con_params(t: mut Tipador, nombre: U32, params: ref List[U32]) -> U32 effects
 
 /// Una expresión. E0901 si no se sabe del todo de qué tipo es.
 fn expresion(t: mut Tipador, n: U32, esp: U32, consume: Bool) -> U32 effects { alloc } {
+    let antes = t.fallos;
     let mut x = segun_forma(mut t, n, esp, consume);
     let f = ficha(ref t.c, n);
     let suyo = de_tipo(ref t, x);
@@ -455,8 +468,13 @@ fn expresion(t: mut Tipador, n: U32, esp: U32, consume: Bool) -> U32 effects { a
         x = pon(mut t, Que.Mueve, suyo, f, 0, [x]);
     }
     if abierto(ref t, suyo) {
-        let como = escribe(ref t, suyo);
-        sin_tipo(mut t, f, f"no sé de qué tipo es esta expresión ({como}): anótalo");
+        // Una vez, donde empieza: si es por algo de dentro, ya se ha dicho; si es una variable, al darle valor.
+        if t.fallos == 0 or t.fallos == antes and que != Que.Local {
+            let como = escribe(ref t, suyo);
+            sin_tipo(mut t, f, f"no sé de qué tipo es esta expresión ({como}): anótalo");
+        } else {
+            t.fallos += 1;
+        }
     }
     x
 }
@@ -2104,6 +2122,51 @@ fn copias(t: mut Tipador) effects { alloc } {
     }
 }
 
+/// Las copias que se han pedido, desde la que se dice. Al mirarlas pueden pedir otras.
+fn copias_pedidas(t: mut Tipador, desde: U64) effects { alloc } {
+    let mut hechas = desde;
+    while hechas < t.pedidas.len() {
+        let cual = t.pedidas[hechas];
+        hechas += 1;
+        funcion(mut t, base.declarada(ref t.c, tipos.nombre(ref t.c.t, cual)), cual);
+    }
+}
+
+/// Las genéricas que nadie llama no hacen copias, pero sus errores se dicen igual: se miran con unos tipos cualesquiera, y de eso
+/// no queda nada en el programa.
+fn las_que_nadie_llama(t: mut Tipador, cosas: ref List[U32]) effects { alloc } {
+    let funciones = t.funciones.len();
+    let nodos = t.nodos.len();
+    let hijos = t.hijos.len();
+    let textos = t.textos.len();
+    for n in cosas {
+        if forma(ref t.c, n) != Forma.Funcion or hijo(ref t.c, n, 6) == 0 { continue; }
+        let params = genericos.params_de_fn(mut t.c, n);
+        let nombre = base.nombre(mut t.c, n);
+        if params.is_empty() or any(tipos.nombre(ref t.c.t, p) == nombre for p in t.pedidas) { continue; }
+        let mut son: List[U32] = [];
+        for p in base.params_de(ref t.c, n) {
+            let pide = [t.c.l.fichas[ficha(ref t.c, hijo(ref t.c, p, k))].texto.copy() for k in 0..cuantos(ref t.c, p)];
+            son.push(if "Size" in pide {
+                let dos = nombres.numero(mut t.c.t.nombres, ref "2");
+                tipos.solo(mut t.c.t, dos)
+            } else if "Copy" in pide or "Num" in pide {
+                tipos.el_entero(mut t.c.t, 5)
+            } else {
+                t.c.t.b.texto
+            });
+        }
+        let cual = tipos.tipo(mut t.c.t, nombre, ref son);
+        let hay = t.pedidas.len();
+        pide_copia(mut t, cual, ficha(ref t.c, n));
+        copias_pedidas(mut t, hay);
+    }
+    t.funciones.truncate(funciones);
+    t.nodos.truncate(nodos);
+    t.hijos.truncate(hijos);
+    t.textos.truncate(textos);
+}
+
 /// Los tipos de un programa que el comprobador ha dado por bueno. Si no se pueden saber, `c.errores` lo dice. Si ya había errores,
 /// no hace nada.
 pub fn tipa(c: Comprobador) -> Tipador effects { alloc } {
@@ -2125,6 +2188,7 @@ pub fn tipa(c: Comprobador) -> Tipador effects { alloc } {
         viejos: [],
         abiertos: [],
         con_num: false,
+        fallos: 0,
         funciones: [],
         refinados: [],
         registros: [],
@@ -2156,13 +2220,8 @@ pub fn tipa(c: Comprobador) -> Tipador effects { alloc } {
         let cual = tipos.solo(mut t.c.t, nombre);
         funcion(mut t, n, cual);
     }
-    // Las copias de las genéricas, que al mirarlas pueden pedir otras.
-    let mut hechas: U64 = 0;
-    while hechas < t.pedidas.len() {
-        let cual = t.pedidas[hechas];
-        hechas += 1;
-        funcion(mut t, base.declarada(ref t.c, tipos.nombre(ref t.c.t, cual)), cual);
-    }
+    copias_pedidas(mut t, 0);
+    las_que_nadie_llama(mut t, ref cosas);
     t.params = [];
     t.valen = [];
     if t.c.errores.is_empty() { copias(mut t); }
