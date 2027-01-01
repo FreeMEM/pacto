@@ -54,9 +54,9 @@ pub fn declaraciones() -> List[Text] effects { alloc } {
         "declare float @llvm.sqrt.f32(float)", "declare double @llvm.fabs.f64(double)",
         "declare float @llvm.fabs.f32(float)", "declare void @llvm.memcpy.p0.p0.i64(ptr, ptr, i64, i1)",
         "declare void @llvm.memset.p0.i64(ptr, i8, i64, i1)", "declare i64 @pacto_texto_len_chars(ptr)",
-        "declare i32 @pacto_texto_cmp(ptr, ptr)", "declare i32 @pacto_texto_contains(ptr, ptr)",
-        "declare i32 @pacto_texto_starts_with(ptr, ptr)", "declare void @pacto_texto_trim(ptr, ptr)",
-        "declare void @pacto_texto_upper(ptr, ptr)",
+        "declare i32 @pacto_texto_cmp(ptr, ptr)", "declare i32 @memcmp(ptr, ptr, i64)",
+        "declare i32 @pacto_texto_contains(ptr, ptr)", "declare i32 @pacto_texto_starts_with(ptr, ptr)",
+        "declare void @pacto_texto_trim(ptr, ptr)", "declare void @pacto_texto_upper(ptr, ptr)",
         "declare void @pacto_texto_split(ptr, ptr, ptr, i32, i32, ptr, i64)",
         "declare void @pacto_texto_lines(ptr, ptr)",
         "declare i32 @pacto_texto_parse_int(ptr, ptr, i32, i32, ptr, i64)", "declare void @pacto_print(ptr)",
@@ -87,6 +87,29 @@ pub fn declaraciones() -> List[Text] effects { alloc } {
         "; Quien reserva más de una página de pila las toca todas: así no se salta la guarda que hay al final.",
         "attributes #2 = { \"probe-stack\"=\"inline-asm\" }",
     ]
+}
+
+/// Si dos textos son iguales. Los largos se miran aquí: casi siempre basta con eso, y con un texto fijo LLVM quita la llamada.
+/// Con cero bytes no se llama a `memcmp`: el puntero de un texto vacío puede ser nulo, y en los procesadores con AVX-512
+/// tarda cien veces más.
+pub fn iguales(d: Destino) -> List[Text] effects { alloc } {
+    let mut todo = [
+        "define internal i1 @pacto.iguales(ptr %a, ptr %b) #2 {", "  %la = getelementptr %vec, ptr %a, i32 0, i32 1",
+        "  %na = load i64, ptr %la", "  %lb = getelementptr %vec, ptr %b, i32 0, i32 1", "  %nb = load i64, ptr %lb",
+        "  %mide = icmp eq i64 %na, %nb", "  br i1 %mide, label %hay, label %no", "hay:",
+        "  %cero = icmp eq i64 %na, 0", "  br i1 %cero, label %si, label %mira", "mira:",
+    ];
+    // En WASM y en PowerPC los largos de C son de 32 bits: lo mira pacto-rt.
+    let mira = if d == Destino.Wasm or es_ppc(d) {
+        ["  %r = call i32 @pacto_texto_cmp(ptr %a, ptr %b)"]
+    } else {
+        ["  %pa = load ptr, ptr %a", "  %pb = load ptr, ptr %b", "  %r = call i32 @memcmp(ptr %pa, ptr %pb, i64 %na)"]
+    };
+    for x in mira { todo.push(x.copy()); }
+    for x in ["  %son = icmp eq i32 %r, 0", "  ret i1 %son", "si:", "  ret i1 true", "no:", "  ret i1 false", "}"] {
+        todo.push(x.copy());
+    }
+    todo
 }
 
 /// Cómo se suelta la memoria. Con `par for`, cada hilo lleva su cuenta de llamadas anidadas, y la de lo reservado la lleva

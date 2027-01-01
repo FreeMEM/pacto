@@ -576,8 +576,8 @@ impl Gen<'_> {
             TN::Unit => return "true".into(),
             TN::Text => {
                 let r = c.t();
-                c.i(format!("{r} = call i32 @pacto_texto_cmp(ptr {a}, ptr {b})"));
-                return c.op("icmp eq", "i32", &r, "0");
+                c.i(format!("{r} = call i1 @pacto.iguales(ptr {a}, ptr {b})"));
+                return r;
             }
             _ => {}
         }
