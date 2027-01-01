@@ -377,3 +377,24 @@ fn una_cuenta_repetida_se_reconoce() {
     // Si una de las dos partes ha cambiado, ya no es la misma cuenta.
     assert_eq!(f("let mut q = p; if q + 16 + n < d.len() { q += 1; s = d[q + 16 + n]; }"), 1);
 }
+
+/// Con muchas funciones se reparten entre los núcleos: sale lo mismo, y en el mismo orden, que mirándolas de una en una.
+#[test]
+fn muchas_funciones_dan_lo_mismo_que_una_a_una() {
+    let una = |k: usize| {
+        let cuerpo = match k % 4 {
+            0 => format!("let mut s: U64 = 0; let mut k: U64 = 0; while k < {k} {{ s = s +% l[k]; k += 1; }} s"),
+            1 => format!("if n < l.len() {{ l[n] }} else {{ l[{k}] }}"),
+            2 => "let mut s: U64 = 0; for i in 0..l.len() { s += l[i] / n; } s".to_string(),
+            _ => format!("(n & 7) + {k}"),
+        };
+        format!("fn f{k}(l: ref List[U64], n: U64) -> U64 {{ {cuerpo} }}\n")
+    };
+    let sitios = |inf: &Informe| inf.quedan.iter().map(|q| (q.funcion.clone(), q.tipo, q.pos.columna)).collect::<Vec<_>>();
+    let programa = |f: &str| format!("module t\n{f}fn main() {{}}\n");
+    let (_, juntas) = tras(&programa(&(0..300).map(una).collect::<String>()));
+    let sueltas: Vec<Informe> = (0..300).map(|k| tras(&programa(&una(k))).1).collect();
+    assert_eq!(sitios(&juntas), sueltas.iter().flat_map(sitios).collect::<Vec<_>>());
+    assert_eq!(juntas.quitadas, sueltas.iter().map(|i| i.quitadas).sum::<usize>());
+    assert!(juntas.quitadas > 100 && juntas.quedan.len() > 100, "{} y {}", juntas.quitadas, juntas.quedan.len());
+}
