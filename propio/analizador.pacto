@@ -850,10 +850,10 @@ fn bloque(p: mut Analizador) -> Result[(), Fallo] effects { alloc } {
             break;
         }
         // Sin ';' solo vale lo que acaba en un bloque.
-        let acaba = match forma(
-            ref p.arbol,
-            sin_parentesis(ref p.arbol, hijo(ref p.arbol, n, 0)),
-        ) { Forma.Si | Forma.Segun | Forma.Bloque | Forma.Inseguro | Forma.Mientras | Forma.Para => true, _ => false };
+        let acaba = match forma(ref p.arbol, sin_parentesis(ref p.arbol, hijo(ref p.arbol, n, 0))) {
+            Forma.Si | Forma.Segun | Forma.Bloque | Forma.Inseguro | Forma.Mientras | Forma.Para => true,
+            _ => false,
+        };
         if not acaba {
             return Err(fallo_en(
                 ref p,
@@ -1060,6 +1060,55 @@ fn es_asignacion(p: ref Analizador) -> Bool {
     t in ["=", "+=", "-=", "*=", "/=", "%=", "+%=", "-%=", "*%=", "&=", "|=", "^=", "<<=", ">>="]
 }
 
+/// `return`, `break` o `continue`, sin su `;`: si lo había.
+fn se_va(p: mut Analizador) -> Result[Bool, Fallo] effects { alloc } {
+    let base = p.pila.len();
+    let ficha = p.i;
+    if come(mut p, "return") {
+        if hay(ref p, ";") or hay(ref p, ",") or hay(ref p, "}") { falta(mut p); } else { expresion(mut p, false)?; }
+        cierra(mut p, Forma.Retorna, ficha, 0, base);
+        return Ok(true);
+    }
+    if not hay(ref p, "break") and not hay(ref p, "continue") { return Ok(false); }
+    hoja(mut p, if hay(ref p, "break") { Forma.Rompe } else { Forma.Continua }, 0);
+    Ok(true)
+}
+
+/// Lo que va detrás de `x` en `x = valor` o `x += valor`, sin su `;`. `x` está en `base`, y empieza en `ficha`.
+fn asigna(p: mut Analizador, ficha: U64, base: U64) -> Result[(), Fallo] effects { alloc } {
+    let signo = p.i;
+    p.i += 1;
+    expresion(mut p, false)?;
+    let x = sin_parentesis(ref p.arbol, p.pila[base]);
+    if forma(ref p.arbol, x) not in [Forma.Variable, Forma.Miembro, Forma.Indice] {
+        return Err(sintaxis(ref p, signo, "solo se puede asignar a una variable, un campo o una posición"));
+    }
+    cierra(mut p, Forma.Asigna, ficha, signo, base);
+    Ok(())
+}
+
+/// Lo que hace un brazo de un `match`: una expresión o, sin llaves, una asignación, un `return`, un `break` o un
+/// `continue`, que valen lo que un bloque con ellos.
+fn hace(p: mut Analizador) -> Result[(), Fallo] effects { alloc } {
+    let base = p.pila.len();
+    let ficha = p.i;
+    if hay(ref p, "let") or hay(ref p, "for") or hay(ref p, "while") {
+        let mensaje = f"en un caso de un match, '{p.f[p.i].texto}' va entre llaves";
+        let como = arregla("poner_llaves", "escribe entre '{' y '}' lo que hace ese caso");
+        return Err(fallo_en(ref p, p.i, "E0001", mensaje, como));
+    }
+    if not se_va(mut p)? {
+        expresion(mut p, false)?;
+        if not es_asignacion(ref p) { return Ok(()); }
+        asigna(mut p, ficha, base)?;
+    }
+    cierra(mut p, Forma.Bloque, ficha, 0, base);
+    Ok(())
+}
+
+/// Si un bloque es lo que hace un brazo sin llaves.
+pub fn sin_llaves(f: ref List[Ficha], n: ref Nodo) -> Bool { n.forma == Forma.Bloque and f[n.ficha].texto != "{" }
+
 fn sentencia(p: mut Analizador) -> Result[(), Fallo] effects { alloc } {
     let base = p.pila.len();
     let ficha = p.i;
@@ -1077,16 +1126,7 @@ fn sentencia(p: mut Analizador) -> Result[(), Fallo] effects { alloc } {
         cierra(mut p, if otro_nombre { Forma.Alias } else { Forma.Let }, ficha, cambia, base);
         return Ok(());
     }
-    if come(mut p, "return") {
-        if hay(ref p, ";") { falta(mut p); } else { expresion(mut p, false)?; }
-        exige(mut p, ";")?;
-        cierra(mut p, Forma.Retorna, ficha, 0, base);
-        return Ok(());
-    }
-    if hay(ref p, "break") or hay(ref p, "continue") {
-        hoja(mut p, if hay(ref p, "break") { Forma.Rompe } else { Forma.Continua }, 0);
-        return exige(mut p, ";");
-    }
+    if se_va(mut p)? { return exige(mut p, ";"); }
     if come(mut p, "while") {
         condicion(mut p, "while")?;
         bloque(mut p)?;
@@ -1110,19 +1150,8 @@ fn sentencia(p: mut Analizador) -> Result[(), Fallo] effects { alloc } {
     }
     if sigue { expresion(mut p, false)?; }
     if es_asignacion(ref p) {
-        let signo = p.i;
-        p.i += 1;
-        expresion(mut p, false)?;
-        exige(mut p, ";")?;
-        let vale = match forma(
-            ref p.arbol,
-            sin_parentesis(ref p.arbol, p.pila[base]),
-        ) { Forma.Variable | Forma.Miembro | Forma.Indice => true, _ => false };
-        if not vale {
-            return Err(sintaxis(ref p, signo, "solo se puede asignar a una variable, un campo o una posición"));
-        }
-        cierra(mut p, Forma.Asigna, ficha, signo, base);
-        return Ok(());
+        asigna(mut p, ficha, base)?;
+        return exige(mut p, ";");
     }
     let cierre: U64 = if come(mut p, ";") { 1 } else { 0 };
     cierra(mut p, Forma.Suelta, ficha, cierre, base);
@@ -1315,7 +1344,7 @@ fn primaria(p: mut Analizador) -> Result[(), Fallo] effects { alloc } {
             hoja(mut p, Forma.Texto, 0);
             return Ok(());
         },
-        Clase.Nombre => { return con_nombre(mut p); },
+        Clase.Nombre => return con_nombre(mut p),
         _ => {},
     }
     if come(mut p, "f\"") { return texto_f(mut p, ficha); }
@@ -1401,8 +1430,20 @@ fn primaria(p: mut Analizador) -> Result[(), Fallo] effects { alloc } {
             let suya = p.i;
             patron(mut p)?;
             exige(mut p, "=>")?;
-            expresion(mut p, false)?;
+            hace(mut p)?;
             cierra(mut p, Forma.Brazo, suya, 0, brazo);
+            if hay(ref p, ";") {
+                return Err(fallo_en(
+                    ref p,
+                    p.i,
+                    "E0001",
+                    "los casos de un match se separan con ',', no con ';'",
+                    arregla(
+                        "cambiar_por_coma",
+                        "cambia el ';' por ','; si el caso hace varias cosas, ponlas entre llaves",
+                    ),
+                ));
+            }
             if not come(mut p, ",") { break; }
         }
         exige(mut p, "}")?;

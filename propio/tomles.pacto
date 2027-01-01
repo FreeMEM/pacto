@@ -44,8 +44,9 @@ fn main(args: List[Text], out: Key[Console], disco: Key[FsRead]) effects { alloc
     for ruta in args {
         out.print(f"= {ruta}");
         let Some(t) = modulos.lee(ref "", ref ruta, ref disco) else { continue; };
-        match toml.lee(
-            ref t,
-        ) { Ok(d) => dice(ref d, 0, ref "", ref out), Err(e) => out.print(f"mal {e.linea}: {e.mensaje}") }
+        match toml.lee(ref t) {
+            Ok(d) => dice(ref d, 0, ref "", ref out),
+            Err(e) => out.print(f"mal {e.linea}: {e.mensaje}"),
+        }
     }
 }

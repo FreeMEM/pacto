@@ -114,7 +114,7 @@ pub fn abrir(
             // SQLITE_OPEN_READWRITE | CREATE | NOFOLLOW
             match unsafe "solo se compara con la otra" { leer.ruta_c(nombre) } {
                 Ok(otra) => { if otra != ruta { return Err(Fallo.Carpetas); } },
-                Err(m) => { return Err(Fallo.Fichero(m)); },
+                Err(m) => return Err(Fallo.Fichero(m)),
             }
             abre(ref ruta, 16777222)
         },
@@ -217,7 +217,7 @@ pub fn consultar(
     while sigue {
         match siguiente(ref db, ref q)? {
             Some(f) => { filas.push(f); },
-            None => { sigue = false; },
+            None => sigue = false,
         }
     }
     Ok(filas)

@@ -393,12 +393,7 @@ fn cuenta(q: mut Maquina, i: ref Instr) effects { alloc } {
         para(mut q, Mal { codigo: "R0013", tipo: "desplazamiento_fuera", mensaje: como }, i.ficha);
         return;
     }
-    match enteros.cuenta(
-        i.a,
-        ref a,
-        ref b,
-        i.b,
-    ) {
+    match enteros.cuenta(i.a, ref a, ref b, i.b) {
         Ok(n) => mete(mut q, valores.de_entero(ref n)),
         Err(t) => para(mut q, metodos.desborda(t.copy(), i.b), i.ficha),
     }
@@ -748,10 +743,7 @@ fn hace(q: mut Maquina, i: ref Instr) effects { alloc } {
         Haz.Indice => {
             let k = saca(mut q);
             let v = saca(mut q);
-            match falta(
-                ref k,
-                valores.cuantos(ref q.p.m, ref v),
-            ) {
+            match falta(ref k, valores.cuantos(ref q.p.m, ref v)) {
                 Some(t) => para(mut q, Mal { codigo: "R0004", tipo: "indice_fuera", mensaje: t.copy() }, i.ficha),
                 None => mete(mut q, valores.uno_de(ref q.p.m, ref v, k.m)),
             }
@@ -772,10 +764,7 @@ fn hace(q: mut Maquina, i: ref Instr) effects { alloc } {
                 return;
             }
             let n = valores.entero(ref v);
-            match enteros.en(
-                enteros.negado(ref n),
-                i.a,
-            ) {
+            match enteros.en(enteros.negado(ref n), i.a) {
                 Ok(x) => mete(mut q, valores.de_entero(ref x)),
                 Err(t) => para(mut q, metodos.desborda(t.copy(), i.a), i.ficha),
             }
@@ -796,7 +785,7 @@ fn hace(q: mut Maquina, i: ref Instr) effects { alloc } {
             let f = donde(ref q, ref i);
             para(mut q, Mal { codigo: "R0006", tipo: "tipo_refinado", mensaje: como }, f);
         },
-        Haz.Salta => { q.pc = i.a; },
+        Haz.Salta => q.pc = i.a,
         Haz.SaltaSiNo => {
             let v = saca(mut q);
             if not valores.verdad(ref v) { q.pc = i.a; }

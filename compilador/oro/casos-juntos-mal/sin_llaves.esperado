@@ -1,0 +1,40 @@
+--- stdout
+--- stderr
+error[E0706] return sin valor en una función que devuelve U64
+  --> compilador/oro/casos-juntos-mal/sin_llaves.pacto:5:20 (en da)
+   |     match x { 0 => return, _ => return "uno" }
+   |                    ^
+error[E0707] valor devuelto: se esperaba U64 y llega Text
+  --> compilador/oro/casos-juntos-mal/sin_llaves.pacto:5:40 (en da)
+   |     match x { 0 => return, _ => return "uno" }
+   |                                        ^
+error[E0401] 'fija' no es mutable
+  --> compilador/oro/casos-juntos-mal/sin_llaves.pacto:12:32 (en main)
+   |     match l.pop() { Some(x) => fija = x, None => break }
+   |                                ^
+  arreglo: declara 'let mut fija'
+error[E0710] break solo vale dentro de un while o un for
+  --> compilador/oro/casos-juntos-mal/sin_llaves.pacto:12:50 (en main)
+   |     match l.pop() { Some(x) => fija = x, None => break }
+   |                                                  ^
+error[E0505] 'l' se está recorriendo con for: no se puede cambiar dentro del bucle
+  --> compilador/oro/casos-juntos-mal/sin_llaves.pacto:15:18 (en main)
+   |             1 => l = [3],
+   |                  ^
+  arreglo: guarda los cambios en otra variable y aplícalos al salir del bucle
+error[E0707] las ramas dan tipos distintos: la primera, (), y esta, un número entero
+  --> compilador/oro/casos-juntos-mal/sin_llaves.pacto:19:44 (en main)
+   |     let n = match fija { 1 => l = [], _ => 3 };
+   |                                            ^
+error[E0707] solo se suma Text con Text; usa .to_text() para convertir
+  --> compilador/oro/casos-juntos-mal/sin_llaves.pacto:22:37 (en main)
+   |     match fija { 1 => t = s, _ => t += 1 }
+   |                                     ^
+  arreglo: añade .to_text() al número
+error[E0501] 's' ya se entregó (se movió) antes y no se puede volver a usar
+  --> compilador/oro/casos-juntos-mal/sin_llaves.pacto:23:16 (en main)
+   |     c.print(f"{s} {t} {n} {da(1)}");
+   |                ^
+  arreglo: pasa 'ref s' en la llamada anterior si solo había que leerlo
+--- código
+1

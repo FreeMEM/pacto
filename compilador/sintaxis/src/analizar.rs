@@ -700,19 +700,9 @@ impl Parser {
             self.expect_p(";")?;
             return Ok(Stmt::Let { nombre, mutable, ann, valor, pos });
         }
-        if self.eat_kw("return").is_some() {
-            let mut valor = None;
-            if !self.at_p(";") {
-                valor = Some(self.expr(false)?);
-            }
+        if let Some(s) = self.se_va()? {
             self.expect_p(";")?;
-            return Ok(Stmt::Return { valor, pos });
-        }
-        for (palabra, sigue) in [("break", false), ("continue", true)] {
-            if self.eat_kw(palabra).is_some() {
-                self.expect_p(";")?;
-                return Ok(Stmt::Sale { sigue, pos });
-            }
+            return Ok(s);
         }
         if self.eat_kw("while").is_some() {
             if self.at_kw("let") {
@@ -777,21 +767,67 @@ impl Parser {
         } else {
             self.expr(false)?
         };
-        for op in ["=", "+=", "-=", "*=", "/=", "%=", "+%=", "-%=", "*%=", "&=", "|=", "^=", "<<=", ">>="] {
-            if let Some(oppos) = self.eat_p(op) {
-                let mut valor = self.expr(false)?;
-                self.expect_p(";")?;
-                if !matches!(e.k, ExprK::Var(_) | ExprK::Field { .. } | ExprK::Index { .. }) {
-                    return Err(sintaxis("solo se puede asignar a una variable, un campo o una posición", oppos));
-                }
-                if op != "=" {
-                    valor = Expr { k: ExprK::Bin { op: op[..op.len() - 1].into(), izq: Box::new(e.clone()), der: Box::new(valor) }, pos: oppos };
-                }
-                return Ok(Stmt::Assign { destino: e, valor, pos });
-            }
+        if let Some(op) = self.hay_asigna() {
+            let s = self.asigna(e, op, pos)?;
+            self.expect_p(";")?;
+            return Ok(s);
         }
         let semi = self.eat_p(";").is_some();
         Ok(Stmt::Expr { expr: e, semi, pos })
+    }
+
+    /// `return`, `break` o `continue`, sin su `;`.
+    fn se_va(&mut self) -> R<Option<Stmt>> {
+        let pos = self.cur().pos;
+        if self.eat_kw("return").is_some() {
+            let solo = [";", ",", "}"].iter().any(|p| self.at_p(p));
+            let valor = if solo { None } else { Some(self.expr(false)?) };
+            return Ok(Some(Stmt::Return { valor, pos }));
+        }
+        let sigue = self.at_kw("continue");
+        if !sigue && !self.at_kw("break") {
+            return Ok(None);
+        }
+        self.i += 1;
+        Ok(Some(Stmt::Sale { sigue, pos }))
+    }
+
+    fn hay_asigna(&self) -> Option<&'static str> {
+        const OPS: [&str; 14] = ["=", "+=", "-=", "*=", "/=", "%=", "+%=", "-%=", "*%=", "&=", "|=", "^=", "<<=", ">>="];
+        OPS.into_iter().find(|op| self.at_p(op))
+    }
+
+    /// Lo que va detrás de `e` en `e = valor` o `e += valor`, sin su `;`.
+    fn asigna(&mut self, e: Expr, op: &str, pos: Pos) -> R<Stmt> {
+        let oppos = self.expect_p(op)?;
+        let mut valor = self.expr(false)?;
+        if !matches!(e.k, ExprK::Var(_) | ExprK::Field { .. } | ExprK::Index { .. }) {
+            return Err(sintaxis("solo se puede asignar a una variable, un campo o una posición", oppos));
+        }
+        if op != "=" {
+            valor = Expr { k: ExprK::Bin { op: op[..op.len() - 1].into(), izq: Box::new(e.clone()), der: Box::new(valor) }, pos: oppos };
+        }
+        Ok(Stmt::Assign { destino: e, valor, pos })
+    }
+
+    /// Lo que hace un brazo de un `match`: una expresión o, sin llaves, una asignación, un `return`, un `break` o un
+    /// `continue`, que valen lo que un bloque con ellos.
+    fn hace(&mut self) -> R<Expr> {
+        let pos = self.cur().pos;
+        for que in ["let", "for", "while"] {
+            if self.at_kw(que) {
+                return Err(sintaxis(format!("en un caso de un match, '{que}' va entre llaves"), pos)
+                    .con(vec![Arreglo::nuevo("poner_llaves", "escribe entre '{' y '}' lo que hace ese caso")]));
+            }
+        }
+        let s = if let Some(s) = self.se_va()? {
+            s
+        } else {
+            let e = self.expr(false)?;
+            let Some(op) = self.hay_asigna() else { return Ok(e) };
+            self.asigna(e, op, pos)?
+        };
+        Ok(bloque(Bloque { stmts: vec![s], cola: None, pos }))
     }
 
     // --- expresiones ---
@@ -1086,8 +1122,12 @@ impl Parser {
                 let ppos = self.cur().pos;
                 let patron = self.patron()?;
                 self.expect_p("=>")?;
-                let cuerpo = self.expr(false)?;
+                let cuerpo = self.hace()?;
                 brazos.push(Brazo { patron, cuerpo, pos: ppos });
+                if self.at_p(";") {
+                    return Err(sintaxis("los casos de un match se separan con ',', no con ';'", self.cur().pos)
+                        .con(vec![Arreglo::nuevo("cambiar_por_coma", "cambia el ';' por ','; si el caso hace varias cosas, ponlas entre llaves")]));
+                }
                 if self.eat_p(",").is_none() {
                     break;
                 }

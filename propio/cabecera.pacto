@@ -142,8 +142,8 @@ fn hoja(c: mut Cursor) -> Hoja effects { alloc } {
         let clave = texto(mut c);
         if not queda(mut c) { return h; }
         match clave {
-            "kind" => { h.clase = texto(mut c); },
-            "name" => { h.nombre = texto(mut c); },
+            "kind" => h.clase = texto(mut c),
+            "name" => h.nombre = texto(mut c),
             "variadic" => {
                 h.variable = byte(ref c) == 116;
                 salta(mut c);
@@ -154,8 +154,8 @@ fn hoja(c: mut Cursor) -> Hoja effects { alloc } {
                     let cual = texto(mut c);
                     if not queda(mut c) { return h; }
                     match cual {
-                        "qualType" => { h.escrito = texto(mut c); },
-                        "desugaredQualType" => { h.tipo = texto(mut c); },
+                        "qualType" => h.escrito = texto(mut c),
+                        "desugaredQualType" => h.tipo = texto(mut c),
                         _ => salta(mut c),
                     }
                 }
@@ -350,10 +350,7 @@ pub fn lee(arbol: ref Text, quiero: ref List[Text]) -> Cabecera effects { alloc 
             variable: x.hoja.variable,
             escrito: x.hoja.escrito.copy(),
         };
-        match cual(ref m, ref x.hoja.nombre) {
-            Some(k) => { m.funciones[k] = f; },
-            None => m.funciones.push(f),
-        }
+        match cual(ref m, ref x.hoja.nombre) { Some(k) => m.funciones[k] = f, None => m.funciones.push(f) }
     }
     m
 }

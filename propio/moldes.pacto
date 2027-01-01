@@ -253,12 +253,12 @@ pub fn suelta(g: mut Gen, k: U32) -> Bool effects { alloc } {
     if g.moldes[t].suelta != 0 { return g.moldes[t].suelta == 2; }
     let mut da = false;
     match g.moldes[t].de {
-        De.Texto | De.Lista => { da = true; },
-        De.Puntero => { da = tipador.es_recurso(ref g.m.t, t); },
+        De.Texto | De.Lista => da = true,
+        De.Puntero => da = tipador.es_recurso(ref g.m.t, t),
         De.Registro => {
             for x in campos(mut g, t) { if suelta(mut g, x) { da = true; } }
         },
-        De.Opcion => { da = suelta(mut g, arg(ref g, t, 0)); },
+        De.Opcion => da = suelta(mut g, arg(ref g, t, 0)),
         De.Resultado => {
             da = suelta(mut g, arg(ref g, t, 0));
             if suelta(mut g, arg(ref g, t, 1)) { da = true; }

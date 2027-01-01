@@ -147,10 +147,7 @@ pub fn prepara(
 /// La carpeta con `pacto.toml` más cercana, desde la del proyecto hacia arriba. La raíz de la máquina es "".
 fn con_toml(raiz: ref Text, p: ref Key[Run]) -> Option[Text] effects { alloc, process.run } {
     let r = p.run("realpath", ["--", if raiz == "" { "." } else { raiz.copy() }]);
-    let mut en = match r {
-        Ok(t) => t.trim().copy(),
-        Err(_) => { return None; },
-    };
+    let mut en = match r { Ok(t) => t.trim().copy(), Err(_) => return None };
     if en == "/" { en = ""; }
     while true {
         if existe(ref p, "-f", ref en + "/pacto.toml") { return Some(en); }
@@ -244,10 +241,10 @@ fn una(
             }
             if let Some(v) = pide {
                 if pkg_config(ref p, [f"--atleast-version={v}", q.copy()]).is_err() {
-                    let hay = match p.run(
-                        "pkg-config",
-                        ["--modversion", q.copy()],
-                    ) { Ok(t) => t.trim().copy(), Err(_) => "" };
+                    let hay = match p.run("pkg-config", ["--modversion", q.copy()]) {
+                        Ok(t) => t.trim().copy(),
+                        Err(_) => "",
+                    };
                     return Err(f"hace falta '{q}' {v} o más nueva y está la {hay}");
                 };
             }
@@ -267,7 +264,7 @@ fn una(
     for n in u.recursos { quiero.push(simbolo(ref escrito(ref c, hijo(ref c, n, 1)))); }
     let m = match lee_cabeceras(ref cabeceras, ref suyos, ref cflags, ref carpeta, ref quiero, ref p) {
         Ok(m) => m,
-        Err(e) => { return Err(f"clang no puede leer sus cabeceras:\n{e}"); },
+        Err(e) => return Err(f"clang no puede leer sus cabeceras:\n{e}"),
     };
     for n in u.recursos { mira_cierre(mut c, ref m, n); }
     for n in u.funciones { mira_funcion(mut c, ref m, n); }
@@ -304,7 +301,7 @@ pub fn opciones(lib: ref Text, en: ref Text, p: ref Key[Run]) -> Result[Opciones
         let Ok(t) = r else { return Err(f"no puedo leer {ruta}"); };
         let d = match toml.lee(ref t) {
             Ok(d) => d,
-            Err(e) => { return Err(f"no puedo leer {ruta}: línea {e.linea}: {e.mensaje}"); },
+            Err(e) => return Err(f"no puedo leer {ruta}: línea {e.linea}: {e.mensaje}"),
         };
         let suya = match tabla(ref d, 0, "biblioteca") { Some(b) => tabla(ref d, b, lib.copy()), None => None };
         if let Some(t) = suya {

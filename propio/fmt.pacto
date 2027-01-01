@@ -53,13 +53,10 @@ fn uno(
     ruta: ref Text,
     hace: Hace,
 ) -> Result[Bool, Text] effects { alloc, fs.read, fs.write, console.print } {
-    let fuente = match leer.read_text(ruta.copy()) {
-        Ok(t) => t,
-        Err(e) => { return Err(f"no puedo leer {ruta}: {e}"); },
-    };
+    let fuente = match leer.read_text(ruta.copy()) { Ok(t) => t, Err(e) => return Err(f"no puedo leer {ruta}: {e}") };
     let nuevo = match formato.da_forma(ref fuente) {
         Ok(t) => t,
-        Err(e) => { return Err(f"{ruta}:{e.linea}:{e.columna}: error[{e.codigo}] {e.mensaje}"); },
+        Err(e) => return Err(f"{ruta}:{e.linea}:{e.columna}: error[{e.codigo}] {e.mensaje}"),
     };
     // Lo escrito se tiene que poder leer y salir igual: si no, el fallo es de aquí, y el programa no se toca.
     let bien = match formato.da_forma(ref nuevo) { Ok(t) => t == nuevo, Err(_) => false };
@@ -72,7 +69,7 @@ fn uno(
             if cambia {
                 match escribir.write_text(ruta.copy(), nuevo) {
                     Ok(_) => c.print(ruta),
-                    Err(e) => { return Err(f"no puedo escribir {ruta}: {e}"); },
+                    Err(e) => return Err(f"no puedo escribir {ruta}: {e}"),
                 }
             }
         },
