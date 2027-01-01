@@ -77,8 +77,8 @@ fn indice(g: mut Gen, x: mut Escribe, o: U32) -> Text effects { alloc } {
     a_i64(mut g, mut x.c, ref i, tipo_de(ref g, o))
 }
 
-/// Lo que vale un operando.
-fn vale(g: mut Gen, x: mut Escribe, o: U32) -> Text effects { alloc } {
+/// Lo que vale un operando que no es un lugar.
+fn escrito(g: mut Gen, o: U32) -> Text effects { alloc } {
     let suyo = g.m.operandos[o].copy();
     match suyo.es {
         Es.Entero => {
@@ -91,13 +91,16 @@ fn vale(g: mut Gen, x: mut Escribe, o: U32) -> Text effects { alloc } {
             f"0x{moldes.en_hexadecimal(vale)}"
         },
         Es.Logico => if suyo.dato == 1 { "true" } else { "false" },
-        Es.Unidad => "0",
         Es.Nulo => "null",
-        _ => {
-            let p = direccion(mut g, mut x, o);
-            lee_de(mut g, mut x.c, suyo.tipo, ref p)
-        },
+        _ => "0",
     }
+}
+
+/// Lo que vale un operando.
+fn vale(g: mut Gen, x: mut Escribe, o: U32) -> Text effects { alloc } {
+    if not es_lugar(ref g, o) { return escrito(mut g, o); }
+    let p = direccion(mut g, mut x, o);
+    lee_de(mut g, mut x.c, tipo_de(ref g, o), ref p)
 }
 
 fn es_lugar(g: ref Gen, o: U32) -> Bool {
@@ -572,10 +575,84 @@ fn mete_en_la_pila(g: mut Gen, x: mut Escribe, p: ref Paso, t: U32, son: ref Lis
     en
 }
 
+/// El sitio en el programa de un Array de números escritos, o vacío si no lo es.
+fn tabla(g: mut Gen, p: ref Paso) -> Text effects { alloc } {
+    if p.cuantos == 0 { return ""; }
+    for j in 0..p.cuantos { if es_lugar(ref g, arg(ref g, ref p, j)) { return ""; } }
+    let suyo = ty(mut g, p.tipo);
+    let mut son = "";
+    for j in 0..p.cuantos {
+        if j > 0 { son += ", "; }
+        son += f"{suyo} {escrito(mut g, arg(ref g, ref p, j))}";
+    }
+    let toda = f"[{p.cuantos} x {suyo}] [{son}]";
+    moldes.tabla(mut g, ref toda)
+}
+
+/// Por cada variable, dónde está en el programa la tabla de números escritos que es siempre, o vacío: no hace falta copiarla a
+/// la pila. Tienen un solo valor, y nada las cambia ni se presta con `mut`.
+fn tablas(g: mut Gen, f: ref Funcion) -> List[Text] effects { alloc } {
+    let mut da: List[Text] = [];
+    // El paso que le da su valor, más 1. Si tiene más de uno, o algo la cambia, `todos`.
+    let mut suyo: List[U32] = [];
+    let todos: U32 = g.m.pasos.len() + 1;
+    for v in f.variables..f.hasta_variable {
+        da.push("");
+        suyo.push(if v < f.variables + f.params or g.m.variables[v].es_direccion { todos } else { 0 });
+    }
+    for b in f.bloques..f.hasta_bloque {
+        for j in g.m.bloques[b].desde..g.m.bloques[b].hasta {
+            let p = ref g.m.pasos[j];
+            let calla = match p.hace { Hace.Nada | Hace.Marca | Hace.Suelta | Hace.SueltaSi => true, _ => false };
+            if calla { continue; }
+            for k in p.primero..p.primero + p.cuantos {
+                let a = ref g.m.args[k];
+                if a.modo == analizador.modo_mut() { suyo[raiz(ref g, a.n) - f.variables] = todos; }
+            }
+            if p.en == 0 { continue; }
+            let v = raiz(ref g, p.en) - f.variables;
+            let entera = g.m.operandos[p.en].es == Es.Variable;
+            suyo[v] = if entera and suyo[v] == 0 { j + 1 } else { todos };
+        }
+    }
+    let mut cambia = true;
+    while cambia {
+        cambia = false;
+        for v in 0..suyo.len() {
+            if suyo[v] == 0 or suyo[v] == todos or da[v] != "" { continue; }
+            let t = g.m.variables[v + f.variables].tipo;
+            if que(mut g, t) != De.Array { continue; }
+            let p = g.m.pasos[suyo[v] - 1].copy();
+            let fija = match p.hace {
+                Hace.Lista => tabla(mut g, ref p),
+                Hace.Usa => {
+                    let o = arg(ref g, ref p, 0);
+                    if g.m.operandos[o].es == Es.Variable { da[raiz(ref g, o) - f.variables].copy() } else { "" }
+                },
+                _ => "",
+            };
+            if fija != "" {
+                da[v] = fija;
+                cambia = true;
+            }
+        }
+    }
+    da
+}
+
+/// La variable de la que cuelga un lugar.
+fn raiz(g: ref Gen, o: U32) -> U32 {
+    let mut va = o;
+    while g.m.operandos[va].es != Es.Variable { va = g.m.operandos[va].de; }
+    g.m.operandos[va].dato
+}
+
 fn lista(g: mut Gen, x: mut Escribe, p: ref Paso, k: U32) -> Text effects { alloc } {
     if que(mut g, k) == De.Array {
         let como = ty(mut g, k);
         if grande(mut g, k) {
+            let fija = tabla(mut g, ref p);
+            if fija != "" { return fija; }
             let suyo = ty(mut g, p.tipo);
             let en = reserva(mut x.c, ref como);
             for j in 0..p.cuantos {
@@ -1497,6 +1574,7 @@ fn funcion(g: mut Gen, f: ref Funcion, cual: U64) -> List[List[Text]] effects { 
     } else {
         visible = base.texto(ref g.m.t.c, tipos.nombre(ref g.m.t.c.t, f.cual));
     }
+    let fijas = tablas(mut g, ref f);
     let mut x = Escribe { c: cuerpo.nuevo(), f: f.copy(), visible: visible, marcadas: [], leidas: [] };
     let mut params = "";
     let por_fuera = not da_direccion(ref g, ref f) and grande(mut g, f.da);
@@ -1508,6 +1586,10 @@ fn funcion(g: mut Gen, f: ref Funcion, cual: U64) -> List[List[Text]] effects { 
         let como = if es_direccion { "ptr" } else { ty(mut g, k) };
         x.marcadas.push(false);
         x.leidas.push(false);
+        if fijas[j] != "" {
+            x.c.entrada.push(f"  %x{j} = getelementptr i8, ptr {fijas[j]}, i64 0");
+            continue;
+        }
         x.c.entrada.push(f"  %x{j} = alloca {como}");
         if j >= f.params { continue; }
         // Dos direcciones que se reciben no son de lo mismo (E0505), y lo prestado con `ref` no se escribe.
@@ -1550,7 +1632,8 @@ fn funcion(g: mut Gen, f: ref Funcion, cual: U64) -> List[List[Text]] effects { 
         x.c.sale.push(f"b{k - f.bloques}:");
         for j in g.m.bloques[k].desde..g.m.bloques[k].hasta {
             let p = g.m.pasos[j].copy();
-            paso(mut g, mut x, ref p);
+            let v = if p.en == 0 { 0 } else { variable(ref g, ref x, p.en) };
+            if v == 0 or fijas[v - 1] == "" { paso(mut g, mut x, ref p); }
         }
         acaba(mut g, mut x, k);
     }

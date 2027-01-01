@@ -1,0 +1,109 @@
+module arrays.tablas level 1
+
+// Un Array de números escritos que no cambia está una sola vez en el programa. Los que sí cambian, por el camino que sea, son
+// una copia: la siguiente llamada los encuentra como se escribieron.
+
+type Caja {
+    notas: Array[I64, 20],
+    nombre: Text,
+}
+
+fn fija(k: U64) -> I64 {
+    let t: Array[I64, 4] = [3, -1, 4, 1];
+    t[k & 3]
+}
+
+/// De más de 128 bytes, y la misma dos veces.
+fn grande(k: U64) -> I64 {
+    let t: Array[I64, 20] = [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, -20];
+    let u: Array[I64, 20] = [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, -20];
+    t[k % 20] + u[19 - k % 20]
+}
+
+fn pone(a: mut Array[I64, 4], x: I64) { a[0] = x; }
+
+fn suma(a: Array[I64, 4]) -> I64 {
+    let mut s = 0;
+    for x in a { s += x; }
+    s
+}
+
+/// Todas las maneras de cambiarla.
+fn cambian(x: I64) -> I64 effects { par } {
+    let mut a: Array[I64, 4] = [1, 2, 3, 4];
+    let mut b: Array[I64, 4] = [1, 2, 3, 4];
+    let mut c: Array[I64, 4] = [1, 2, 3, 4];
+    let mut d: Array[I64, 4] = [1, 2, 3, 4];
+    let mut e: Array[I64, 4] = [1, 2, 3, 4];
+    let mut f: Array[I64, 4] = [1, 2, 3, 4];
+    let mut g: Array[I64, 4] = [1, 2, 3, 4];
+    a[1] = x;
+    b[1] += x;
+    pone(mut c, x);
+    for mut y in d { y += x; }
+    let z = mut e[2];
+    z = x;
+    g = [x, 0, 0, 0];
+    let mut l: Array[I64, 4] = [0, 0, 0, 0];
+    par for i in 0..4 with mut l { l[i] = f[i] + x; }
+    f[0] = l[3];
+    suma(a) + 10 * suma(b) + 100 * suma(c) + 1000 * suma(d) + 10000 * suma(e) + 100000 * suma(f) + 1000000 * suma(g)
+}
+
+/// Una copia que cambia no toca a la de la que sale.
+fn copia(x: I64) -> I64 {
+    let t: Array[I64, 4] = [5, 6, 7, 8];
+    let mut u = t.copy();
+    u[0] = x;
+    let v = u;
+    t[0] * 100 + v[0]
+}
+
+/// Una u otra, según.
+fn elige(si: Bool, k: U64) -> I64 {
+    let mut t: Array[I64, 3] = [1, 2, 3];
+    if not si { t = [4, 5, 6]; }
+    t[k]
+}
+
+/// Dentro de un bucle, y con una condición que mira lo de antes.
+fn vueltas(n: U64) -> F64 {
+    let mut s = 0.0;
+    for i in 0..n {
+        let t: Array[F64, 3] = [0.5, -0.25, 1.0e3];
+        let mut u: Array[F32, 3] = [0.1, 0.2, 0.3];
+        u[i % 3] = 1.5;
+        s += t[i % 3] + u[0].to_f64();
+    }
+    s
+}
+
+fn da() -> Array[U8, 5] {
+    let t: Array[U8, 5] = [250, 251, 252, 253, 254];
+    t
+}
+
+fn banderas(k: U64) -> Bool {
+    let t: Array[Bool, 3] = [true, false, true];
+    t[k]
+}
+
+fn caja(n: Text) -> Caja {
+    Caja { notas: [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20], nombre: n }
+}
+
+fn main(out: Key[Console]) effects { console.print, alloc, par } {
+    for k in 0..4 { out.print(fija(k)); }
+    out.print(f"{grande(3)} {grande(19)}");
+    out.print(f"{cambian(7)} {cambian(7)}");
+    out.print(f"{copia(9)} {copia(9)}");
+    out.print(f"{elige(true, 1)} {elige(false, 1)}");
+    out.print(vueltas(7));
+    let mut d = da();
+    d[4] = 1;
+    out.print(f"{d} {da()}");
+    out.print(f"{banderas(0)} {banderas(1)}");
+    let mut c = caja("una");
+    c.notas[19] = 0;
+    out.print(f"{c.notas[19]} {caja("otra").notas[19]} {c.nombre}");
+}

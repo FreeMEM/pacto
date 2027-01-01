@@ -74,6 +74,8 @@ pub type Gen {
     como_son: List[Text],
     /// Los textos fijos, y cómo se escriben.
     fijos: Nombres,
+    /// Los Array de números escritos que no cambian: su tipo y sus valores.
+    tablas: Nombres,
     globales: List[Text],
     /// Los nombres de los ayudantes que ya están, y cómo son.
     hechos: Nombres,
@@ -94,6 +96,7 @@ pub fn nuevo(m: Mir, llamadas: U64) -> Gen effects { alloc } {
         de_fuera: [],
         como_son: [],
         fijos: nombres.nuevos(),
+        tablas: nombres.nuevos(),
         globales: [],
         hechos: nombres.nuevos(),
         ayudantes: [],
@@ -483,6 +486,14 @@ pub fn fijo(g: mut Gen, t: ref Text) -> Fijo effects { alloc } {
     let escrito = lexico.trozo_de(ref como, 0, como.len());
     g.globales.push(f"{suyo.nombre} = private unnamed_addr constant [{suyo.largo} x i8] c\"{escrito}\"");
     suyo
+}
+
+/// El sitio de una tabla que no cambia (`[4 x i8] [i8 1, …]`). Dos iguales son la misma.
+pub fn tabla(g: mut Gen, t: ref Text) -> Text effects { alloc } {
+    let hay = g.tablas.textos.len();
+    let k = nombres.numero(mut g.tablas, ref t);
+    if k == hay { g.globales.push(f"@t.{k} = private unnamed_addr constant {t}"); }
+    f"@t.{k}"
 }
 
 /// Lo mismo, como los dos argumentos con los que se le da a pacto-rt.
