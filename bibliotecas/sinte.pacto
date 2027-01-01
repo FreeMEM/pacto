@@ -20,10 +20,8 @@ pub type Sinte {
 pub fn abrir(frecuencia: U32) -> Option[Sinte] effects { extern, alloc }
     requires frecuencia in 8000..=96000 "FluidSynth no llega a más"
 {
-    match unsafe "la función no guarda nada nuestro" { pacto_sinte_abre(frecuencia) } {
-        Some(s) => Some(Sinte { s }),
-        None => None,
-    }
+    let s = unsafe "la función no guarda nada nuestro" { pacto_sinte_abre(frecuencia) }?;
+    Some(Sinte { s })
 }
 
 /// Manda un mensaje MIDI de los cortos: su primer byte y sus uno o dos datos.

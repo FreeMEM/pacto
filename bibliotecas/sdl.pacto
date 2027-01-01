@@ -80,12 +80,10 @@ fn error() -> Text effects { extern, alloc } {
 
 /// Abre una ventana de ese tamaño, que se puede cambiar.
 pub fn abrir_ventana(titulo: ref Text, ancho: I32, alto: I32) -> Result[Ventana, Text] effects { extern, alloc } {
-    match titulo.con_cero() {
-        None => Err("el título lleva un cero"),
-        Some(z) => match unsafe "z acaba en cero" { pacto_sdl_abre(ref z, ancho, alto) } {
-            Some(v) => Ok(Ventana { v }),
-            None => Err(error()),
-        },
+    let Some(z) = titulo.con_cero() else { return Err("el título lleva un cero"); };
+    match unsafe "z acaba en cero" { pacto_sdl_abre(ref z, ancho, alto) } {
+        Some(v) => Ok(Ventana { v }),
+        None => Err(error()),
     }
 }
 

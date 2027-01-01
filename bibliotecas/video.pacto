@@ -92,10 +92,8 @@ pub type Capitulo {
 pub enum Marcha { Lleno, Avanza, Acabado }
 
 fn abre_ruta(ruta: ref Text) -> Option[VideoC] effects { extern, alloc, fs.read } {
-    match ruta.con_cero() {
-        None => None,
-        Some(z) => unsafe "z acaba en cero" { pacto_video_abre(ref z) },
-    }
+    let z = ruta.con_cero()?;
+    unsafe "z acaba en cero" { pacto_video_abre(ref z) }
 }
 
 /// Abre un vídeo, o un fichero de sonido, de la carpeta de la llave.
@@ -265,7 +263,7 @@ pub fn pinta(
     };
     if not bien { return false; }
     let hdr = unsafe "el vídeo está abierto" { pacto_video_hdr(ref v.v) };
-    if hdr == 2 or hdr == 1 and v.tabla.len() == 0 { if not prepara_tabla(mut v) { return false; } }
+    if (hdr == 2 or hdr == 1 and v.tabla.len() == 0) and not prepara_tabla(mut v) { return false; }
     if hdr > 0 { pasa_a_pantalla(ref v.tabla, mut px, lan, y * lan + x, an, al); }
     true
 }

@@ -126,9 +126,8 @@ pub fn prepara(
     for u in libs {
         let suya = match tabla(ref doc, 0, "biblioteca") { Some(b) => tabla(ref doc, b, u.lib.copy()), None => None };
         match suya {
-            Some(t) => match una(mut c, ref doc, t, ref carpeta, ref u, ref destino, mut enlace, ref p) {
-                Ok(_) => {},
-                Err(m) => e1305(mut c, f"biblioteca '{u.lib}': {m}", u.ficha, []),
+            Some(t) => if let Err(m) = una(mut c, ref doc, t, ref carpeta, ref u, ref destino, mut enlace, ref p) {
+                e1305(mut c, f"biblioteca '{u.lib}': {m}", u.ficha, []);
             },
             None => e1305(
                 mut c,
@@ -162,18 +161,14 @@ fn con_toml(raiz: ref Text, p: ref Key[Run]) -> Option[Text] effects { alloc, pr
 
 /// La tabla que se llama así dentro de otra.
 fn tabla(d: ref Documento, en: U32, clave: Text) -> Option[U32] {
-    match toml.en(ref d, en, ref clave) {
-        Some(k) => if d.nodos[k].clase == Clase.Tabla { Some(k) } else { None },
-        None => None,
-    }
+    let k = toml.en(ref d, en, ref clave)?;
+    if d.nodos[k].clase == Clase.Tabla { Some(k) } else { None }
 }
 
 /// Lo que dice una clave, si es un texto.
 fn un_texto(d: ref Documento, en: U32, clave: Text) -> Option[Text] effects { alloc } {
-    match toml.en(ref d, en, ref clave) {
-        Some(k) => if d.nodos[k].clase == Clase.Texto { Some(d.nodos[k].texto.copy()) } else { None },
-        None => None,
-    }
+    let k = toml.en(ref d, en, ref clave)?;
+    if d.nodos[k].clase == Clase.Texto { Some(d.nodos[k].texto.copy()) } else { None }
 }
 
 /// Un texto o una lista de textos.
@@ -239,14 +234,12 @@ fn una(
             if let Err(e) = pkg_config(ref p, ["--exists", "--print-errors", q.copy()]) {
                 return Err(f"pkg-config no la encuentra: {e}");
             }
-            if let Some(v) = pide {
-                if pkg_config(ref p, [f"--atleast-version={v}", q.copy()]).is_err() {
-                    let hay = match p.run("pkg-config", ["--modversion", q.copy()]) {
-                        Ok(t) => t.trim().copy(),
-                        Err(_) => "",
-                    };
-                    return Err(f"hace falta '{q}' {v} o más nueva y está la {hay}");
+            if let Some(v) = pide and pkg_config(ref p, [f"--atleast-version={v}", q.copy()]).is_err() {
+                let hay = match p.run("pkg-config", ["--modversion", q.copy()]) {
+                    Ok(t) => t.trim().copy(),
+                    Err(_) => "",
                 };
+                return Err(f"hace falta '{q}' {v} o más nueva y está la {hay}");
             }
             cflags += pkg_config(ref p, ["--cflags", q.copy()])?;
             if destino == "" { enlace.libs += pkg_config(ref p, ["--libs", q.copy()])?; }

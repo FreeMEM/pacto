@@ -56,10 +56,8 @@ fn del_entorno(p: ref Key[Run], nombre: Text) -> Option[Text] effects { alloc, p
 
 fn nativo(p: ref Key[Run]) -> Destino effects { alloc, process.run } {
     let r = p.run("uname", ["-m"]);
-    match r {
-        Ok(t) => if t.trim() == "aarch64" { Destino.Arm } else { Destino.X86 },
-        Err(_) => Destino.X86,
-    }
+    let Ok(t) = r else { return Destino.X86; };
+    if t.trim() == "aarch64" { Destino.Arm } else { Destino.X86 }
 }
 
 /// Como lo llama LLVM.

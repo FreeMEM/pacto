@@ -609,7 +609,7 @@ Códigos de salida de `pacto run`: 0 bien, 1 error al compilar o `main` devolvi�
 
 `pacto fmt RUTA ...` acepta ficheros `.pacto` y carpetas (sin entrar en `target`, `node_modules` ni en lo oculto) y dice cuáles ha cambiado. Con `--check` no escribe: dice cuáles cambiarían y acaba con 1 si hay alguno. Con `--ver` enseña cómo quedarían. Un programa con un error de sintaxis no se toca. Solo llega a lo que hay bajo su carpeta, la actual o la de `--root`.
 
-**Las formas nuevas.** `pacto mejora RUTA ...` cambia los bucles escritos a mano que se pueden decir en una línea, y los `if` que son un `min` o un `max`, y dice cuáles. Está escrita en Pacto (`propio/mejora.pacto`) y acepta lo mismo que `pacto fmt`. Con `--ver` no escribe nada.
+**Las formas nuevas.** `pacto mejora RUTA ...` cambia los bucles escritos a mano que se pueden decir en una línea, los `if` que son un `min` o un `max` y los `match` de dos casos que se escriben mejor de otra forma, y dice cuáles. Está escrita en Pacto (`propio/mejora.pacto`) y acepta lo mismo que `pacto fmt`. Con `--ver` no escribe nada.
 
 ```
 $ pacto mejora tienda.pacto
@@ -661,7 +661,22 @@ Y los `if` que se quedan con el menor o con el mayor de dos números del mismo t
 
 Solo si se comparan variables, campos, números y cuentas: si se llama a una función, se llamaría una vez en lugar de dos. Con decimales mira también qué da cuando uno no es un número: `if x > 1.0 { 1.0 } else { x }` es `x.min(1.0)`, pero `if x < 1.0 { x } else { 1.0 }` se queda como está, porque con un `NaN` da 1.0.
 
-El compilador prueba cada cambio: solo se queda si el programa sigue sin errores y sin más avisos que antes. No toca un programa con errores ni un trozo con un comentario dentro. El programa hace lo mismo, con una salvedad: un `sum` se desborda en 64 bits, así que puede no pararse a medias donde antes se paraba, y mira si cabe al acabar. Si el fichero estaba con su formato, sigue con él; si no, solo cambia eso.
+Y los `match` de dos casos, y los `if` que van uno dentro de otro:
+
+| Antes | Después |
+|---|---|
+| `let x = match v { Some(x) => x, None => { return None; } };` | `let x = v?;`, y lo mismo con `Err(e) => { return Err(e); }` |
+| `let x = match v { Some(x) => x, None => { continue; } };` | `let Some(x) = v else { continue; };` |
+| `let x = match f() { Some(x) => x, None => 0 };` | `let x = f().unwrap_or(0);` |
+| `match v { Some(x) => { … }, None => {} }` | `if let Some(x) = v { … }` |
+| `match v { Ok(_) => true, Err(_) => false }` | `v.is_ok()`, y lo mismo con `is_err`, `is_some` e `is_none` |
+| `match t { Tecla.Uno => { … }, _ => {} }` | `if t == Tecla.Uno { … }` |
+| `match v { None => { return 0; }, Some(x) => { … } }` | `let Some(x) = v else { return 0; };`, y lo del otro caso, detrás y sin su sangría |
+| `if a { if b { … } }` | `if a and b { … }`, si cabe en una línea; también con `if let Some(x) = v` en el de fuera |
+
+El penúltimo vale también si el `match` es lo que da la función, aunque el caso corto no lleve `return`: `None => 0`. Un caso que empieza por `let mut y = x;` pasa a `Some(mut y)`. Un `match` se queda como está si lo de detrás usa otra variable que se llama igual que una de las de dentro, y si el caso que se va usa el error: `Err(e) => { return Err(e.to_text()); }`.
+
+El compilador prueba cada cambio: solo se queda si el programa sigue sin errores y sin más avisos que antes. No toca un programa con errores ni un trozo con un comentario que se perdería. El programa hace lo mismo, con una salvedad: un `sum` se desborda en 64 bits, así que puede no pararse a medias donde antes se paraba, y mira si cabe al acabar. Si el fichero estaba con su formato, sigue con él; si no, solo cambia eso.
 
 ## Pacto para personas
 

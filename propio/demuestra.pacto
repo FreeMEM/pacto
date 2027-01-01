@@ -736,9 +736,8 @@ fn compara(m: ref Mir, a: ref Analisis, e: ref Estado, l: mut Lado, p: U32, q: U
         }
     }
     if let Some(y) = cq {
-        match vale(ref m, ref a, ref e, p) {
-            Some(c) => acota(mut l, y >> 1, Cotas { de: cotas.suma(ref c.de, ref uno), a: cotas.todo().a }),
-            None => {},
+        if let Some(c) = vale(ref m, ref a, ref e, p) {
+            acota(mut l, y >> 1, Cotas { de: cotas.suma(ref c.de, ref uno), a: cotas.todo().a });
         };
     }
 }
@@ -844,10 +843,7 @@ fn cotas_de_cuenta(a: ref Analisis, op: U32, p: ref Option[Cotas], q: ref Option
     let como: U32 = if op in 5..=7 { op - 5 } else { op };
     match p {
         Some(x) => da = match q { Some(y) => cotas.cuenta(como, ref x, ref y), None => tapa(op, ref x) },
-        None => match q {
-            Some(y) => da = tapa(op, ref y),
-            None => {},
-        },
+        None => if let Some(y) = q { da = tapa(op, ref y); },
     }
     let Some(son) = da else { return None; };
     // Si una de las que dan la vuelta o pierden bits puede pasarse, no se sabe nada. Las demás, si se pasaran, ya habrían
@@ -915,30 +911,24 @@ fn paso(m: ref Mir, a: ref Analisis, e: mut Estado, p: ref Paso, s: mut Marcas) 
         if p.hace != Hace.Usa { son = en_su_tipo(ref a, p.tipo, son); }
     } else if p.hace == Hace.No {
         if let Some(y) = cosa(ref m, ref a, uno) {
-            match condicion_de(ref e, y >> 1) {
-                Some(k) => {
-                    let c = ref e.condiciones[k];
-                    condicion = Some(Condicion { x, si: c.no.copy(), no: c.si.copy() });
-                },
-                None => {},
+            if let Some(k) = condicion_de(ref e, y >> 1) {
+                let c = ref e.condiciones[k];
+                condicion = Some(Condicion { x, si: c.no.copy(), no: c.si.copy() });
             };
         }
     } else if p.hace == Hace.Compara and a.tipos[p.tipo].es_entero {
         condicion = Some(comparacion(ref m, ref a, ref e, p.dato, uno, otro));
     } else if p.hace == Hace.Cuenta and a.tipos[p.tipo].es_entero {
         if let Some(q) = de_cuenta(ref m, ref a, uno) {
-            match de_cuenta(ref m, ref a, otro) {
-                Some(r) => {
-                    for y in que_guardan(ref m, ref e, p.dato, q, r, mut s) {
-                        if y == x { continue; }
-                        nuevos.push(hecho(suya, y * 2, false));
-                        nuevos.push(hecho(y * 2, suya, false));
-                        let Some(suyas) = busca(ref e.cotas, y) else { continue; };
-                        ya = Some(match ya { Some(c) => cotas.cruza(ref c, ref suyas), None => suyas });
-                    }
-                    if q != suya and r != suya { guarda = Some(Guarda { x, op: p.dato, a: q, b: r }); }
-                },
-                None => {},
+            if let Some(r) = de_cuenta(ref m, ref a, otro) {
+                for y in que_guardan(ref m, ref e, p.dato, q, r, mut s) {
+                    if y == x { continue; }
+                    nuevos.push(hecho(suya, y * 2, false));
+                    nuevos.push(hecho(y * 2, suya, false));
+                    let Some(suyas) = busca(ref e.cotas, y) else { continue; };
+                    ya = Some(match ya { Some(c) => cotas.cruza(ref c, ref suyas), None => suyas });
+                }
+                if q != suya and r != suya { guarda = Some(Guarda { x, op: p.dato, a: q, b: r }); }
             };
         }
         let de_uno = vale(ref m, ref a, ref e, uno);
@@ -1032,7 +1022,8 @@ fn paso(m: ref Mir, a: ref Analisis, e: mut Estado, p: ref Paso, s: mut Marcas) 
     // Lo que nombra lo que valía antes `x` ya no vale.
     for h in nuevos { if hechos.de(h) != hechos.a(h) { hechos.mete(mut e.hechos, h); } }
     if let Some(g) = guarda { e.guardan.push(g); }
-    match condicion { Some(c) => e.condiciones.push(Condicion { x, si: c.si.copy(), no: c.no }), None => return }
+    let Some(c) = condicion else { return; };
+    e.condiciones.push(Condicion { x, si: c.si.copy(), no: c.no });
     let k = e.condiciones.len() - 1;
     olvida_lado(mut e.condiciones[k].si, suya, true);
     olvida_lado(mut e.condiciones[k].no, suya, true);
@@ -1532,12 +1523,9 @@ fn siguientes(m: ref Mir, a: ref Analisis, k: U64, e: ref Estado, s: mut Marcas)
         return [Va { a: van[if m.operandos[b.mira].dato == 1 { 0 } else { 1 }].a, e: e.copy() }];
     }
     if let Some(x) = cosa(ref m, ref a, b.mira) {
-        match condicion_de(ref e, x >> 1) {
-            Some(j) => {
-                aplica(ref m, ref a, mut van[0].e, ref e.condiciones[j].si, mut s);
-                aplica(ref m, ref a, mut van[1].e, ref e.condiciones[j].no, mut s);
-            },
-            None => {},
+        if let Some(j) = condicion_de(ref e, x >> 1) {
+            aplica(ref m, ref a, mut van[0].e, ref e.condiciones[j].si, mut s);
+            aplica(ref m, ref a, mut van[1].e, ref e.condiciones[j].no, mut s);
         };
     }
     van
