@@ -1192,6 +1192,18 @@ fn metodo(b: mut Baja, n: U32) -> U32 effects { alloc } {
             tras_cambio(mut b, de, l, true, f);
             da
         },
+        "swap" => {
+            let l = lugar(mut b, de);
+            let i = indice(mut b, hijo(ref b, n, 1));
+            let j = indice(mut b, hijo(ref b, n, 2));
+            mira(mut b, paso(Hace.MiraIndice, 0, 0, f), [vale(l), vale(i)]);
+            mira(mut b, paso(Hace.MiraIndice, 0, 0, f), [vale(l), vale(j)]);
+            let x = elemento(mut b, l, i);
+            let y = elemento(mut b, l, j);
+            let _nada = guarda(mut b, k, paso(Hace.Metodo, 0, dato(ref b, n), f), [vale(x), vale(y)]);
+            tras_cambio(mut b, de, l, true, f);
+            b.unidad
+        },
         "truncate" => recorta_lista(mut b, n),
         "[" => {
             let l = lugar(mut b, de);

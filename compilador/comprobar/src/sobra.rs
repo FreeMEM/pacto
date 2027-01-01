@@ -103,7 +103,7 @@ impl<'a> Mira<'a> {
     fn metodo(&mut self, recv: &'a Expr, nombre: &str, args: &'a [Arg], tirado: bool) {
         if !crate::tipado::CAMBIAN.contains(&nombre) {
             self.expr(recv);
-        } else if tirado || ["push", "insert", "truncate"].contains(&nombre) {
+        } else if tirado || ["push", "insert", "truncate", "swap"].contains(&nombre) {
             self.sitio(recv, true);
         } else {
             self.expr(recv);

@@ -1,0 +1,50 @@
+--- stdout
+--- stderr
+error[E0401] 'swap' modifica 'l', que no es mutable
+  --> compilador/oro/listas-mal/cambia_de_sitio.pacto:3:32 (en presta)
+   | fn presta(l: ref List[U64]) { l.swap(0, 1); }
+   |                                ^
+  arreglo: recibe 'l' como 'mut' en lugar de 'ref'
+error[E0701] 'swap' recibe 2 argumento(s)
+  --> compilador/oro/listas-mal/cambia_de_sitio.pacto:7:6 (en main)
+   |     l.swap(0);
+   |      ^
+error[E0707] el índice: se esperaba U64 y llega Text
+  --> compilador/oro/listas-mal/cambia_de_sitio.pacto:8:12 (en main)
+   |     l.swap("a", 1);
+   |            ^
+error[E0707] el índice: se esperaba U64 y llega un número con decimales
+  --> compilador/oro/listas-mal/cambia_de_sitio.pacto:9:15 (en main)
+   |     l.swap(0, 1.5);
+   |               ^
+error[E0401] 'swap' modifica 'fija', que no es mutable
+  --> compilador/oro/listas-mal/cambia_de_sitio.pacto:11:9 (en main)
+   |     fija.swap(0, 1);
+   |         ^
+  arreglo: declara 'let mut fija' o recíbelo con 'mut'
+error[E0505] 'l' se está recorriendo con for: no se puede cambiar dentro del bucle
+  --> compilador/oro/listas-mal/cambia_de_sitio.pacto:12:33 (en main)
+   |     for x in l { if x == "a" { l.swap(0, 1); } }
+   |                                 ^
+  arreglo: guarda los cambios en otra variable y aplícalos al salir del bucle
+error[E0707] Text no tiene el método 'swap'
+  --> compilador/oro/listas-mal/cambia_de_sitio.pacto:14:6 (en main)
+   |     t.swap(0, 1);
+   |      ^
+error[E0201] par for usa el efecto 'par', que 'main' no declara
+  --> compilador/oro/listas-mal/cambia_de_sitio.pacto:15:5 (en main)
+   |     par for i in 0..2 with mut l { l.swap(i, 0); }
+   |     ^
+  arreglo: añade 'par' a effects {...} de 'main'
+  arreglo: quita la llamada
+error[E1202] dentro de par for, 'l' solo se usa como l[i] o l.len(): otra posición puede ser de otra vuelta
+  --> compilador/oro/listas-mal/cambia_de_sitio.pacto:15:37 (en main)
+   |     par for i in 0..2 with mut l { l.swap(i, 0); }
+   |                                     ^
+  arreglo: usa l[i]
+error[E0707] '_v': se esperaba U64 y llega ()
+  --> compilador/oro/listas-mal/cambia_de_sitio.pacto:18:20 (en main)
+   |     let _v: U64 = l.swap(0, 1);
+   |                    ^
+--- código
+1

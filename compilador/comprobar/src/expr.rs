@@ -33,6 +33,8 @@ fn metodo_valor(n: &str) -> Option<(Option<&'static [&'static str]>, usize, bool
         "push" => (Some(&["List"]), 1, true),
         "pop" => (Some(&["List"]), 0, true),
         "insert" => (Some(&["List"]), 2, true),
+        // Cambia de sitio dos elementos, sin copiarlos.
+        "swap" => (Some(LA), 2, true),
         "remove" | "truncate" => (Some(&["List"]), 1, true),
         // Saca lo que hay y deja None.
         "take" => (Some(&["Option"]), 0, true),
@@ -74,7 +76,7 @@ fn ret_metodo(n: &str, r: &T, a: &[T]) -> T {
         "bytes" => Some(ty_args("List", vec![Some(ty("U8"))])),
         "con_cero" | "utf8" => Some(ty_args("Option", vec![text_t()])),
         "is_empty" | "es_nulo" | "contains" | "starts_with" | "ends_with" | "is_some" | "is_none" | "is_ok" | "is_err" => bool_t(),
-        "push" | "insert" | "truncate" => Some(ty("()")),
+        "push" | "insert" | "truncate" | "swap" => Some(ty("()")),
         "remove" => elem(r),
         "pop" | "get" => Some(ty_args("Option", vec![elem(r)])),
         "split" | "lines" => Some(ty_args("List", vec![text_t()])),
@@ -1323,7 +1325,7 @@ impl<'a> Comprobador<'a> {
             let el = b.args.first().cloned();
             let (espera, que) = match nombre {
                 "insert" if k == 1 => (el, "el elemento"),
-                "insert" | "remove" => (Some(Some(ty("U64"))), "el índice"),
+                "insert" | "remove" | "swap" => (Some(Some(ty("U64"))), "el índice"),
                 "truncate" => (Some(Some(ty("U64"))), "cuántos quedan"),
                 "push" => (el, "el elemento"),
                 "contains" if b.name == "Text" => (Some(text_t()), "lo que se busca"),

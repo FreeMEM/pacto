@@ -1,0 +1,151 @@
+module bibliotecas.ordena level 1
+
+// Ordenar listas. No usa ninguna llave.
+//
+//     ordena.lista(mut notas);                                               // números o textos, de menor a mayor
+//     ordena.por(mut fichas, [f.nombre.copy() for f in fichas]);             // lo que sea, por su clave
+//     let van = ordena.sitios(ref notas); for i in van { … notas[i] … }      // recorrer en orden sin mover nada
+//     ordena.al_reves(mut notas);                                            // de mayor a menor, después de ordenar
+//
+// Un NaN no es menor ni mayor que nada: una lista que lleve alguno se queda en un orden cualquiera.
+
+/// Ordena una lista de números o de textos, de menor a mayor, sin copiar nada.
+pub fn lista[T: Ord](l: mut List[T]) {
+    let mut vueltas: U64 = 0;
+    let mut n = l.len();
+    while n > 0 {
+        n = n / 2;
+        vueltas += 2;
+    }
+    let hay = l.len();
+    tramo(mut l, 0, hay, vueltas);
+}
+
+/// Ordena una lista de lo que sea por sus claves, una por elemento. Los de la misma clave siguen en el orden en que estaban.
+/// Por ejemplo, unas fichas por su nombre: `ordena.por(mut fichas, [f.nombre.copy() for f in fichas]);`
+pub fn por[T, K: Ord](l: mut List[T], claves: List[K]) effects { alloc }
+    requires claves.len() == l.len() "una clave por elemento"
+{
+    let mut van = sitios(ref claves);
+    for i in 0..l.len() {
+        // El que toca aquí puede haberse movido ya: se sigue por dónde ha ido pasando.
+        let mut j = van[i];
+        while j < i { j = van[j]; }
+        van[i] = j;
+        l.swap(i, j);
+    }
+}
+
+/// En qué orden hay que mirar una lista para verla de menor a mayor: primero, el sitio del menor. Los iguales, en el orden en que están.
+pub fn sitios[K: Ord](claves: ref List[K]) -> List[U64] effects { alloc } {
+    let n = claves.len();
+    let mut van = [i for i in 0..n];
+    let mut otra: List[U64] = [0; n];
+    // Se juntan tramos ya ordenados, cada vez el doble de largos.
+    let mut largo: U64 = 1;
+    while largo < n {
+        let mut desde: U64 = 0;
+        while desde < n {
+            let medio = (desde + largo).min(n);
+            let hasta = (medio + largo).min(n);
+            let mut a = desde;
+            let mut b = medio;
+            for k in desde..hasta {
+                if a < medio and (b == hasta or not (claves[van[b]] < claves[van[a]])) {
+                    otra[k] = van[a];
+                    a += 1;
+                } else {
+                    otra[k] = van[b];
+                    b += 1;
+                }
+            }
+            desde = hasta;
+        }
+        let suya = van;
+        van = otra;
+        otra = suya;
+        largo = largo * 2;
+    }
+    van
+}
+
+/// Le da la vuelta a una lista: lo último, lo primero.
+pub fn al_reves[T](l: mut List[T]) {
+    let n = l.len();
+    for i in 0..n / 2 { l.swap(i, n - 1 - i); }
+}
+
+/// Ordena de `a` a `b`, sin llegar a `b`. Si se ha partido ya muchas veces, de otra forma: siempre tarda parecido.
+fn tramo[T: Ord](l: mut List[T], a: U64, b: U64, vueltas: U64) {
+    let mut desde = a;
+    let mut hasta = b;
+    let mut quedan = vueltas;
+    while hasta - desde > 16 {
+        if quedan == 0 {
+            con_monton(mut l, desde, hasta);
+            return;
+        }
+        quedan -= 1;
+        let medio = parte(mut l, desde, hasta);
+        // El lado corto, aparte; con el largo se sigue aquí.
+        if medio - desde < hasta - medio {
+            tramo(mut l, desde, medio, quedan);
+            desde = medio + 1;
+        } else {
+            tramo(mut l, medio + 1, hasta, quedan);
+            hasta = medio;
+        }
+    }
+    for i in desde..hasta {
+        let mut j = i;
+        while j > desde and l[j] < l[j - 1] {
+            l.swap(j, j - 1);
+            j -= 1;
+        }
+    }
+}
+
+/// Deja los menores delante y los mayores detrás de uno de ellos, y dice dónde queda ese.
+fn parte[T: Ord](l: mut List[T], a: U64, b: U64) -> U64 {
+    let m = a + (b - a) / 2;
+    let fin = b - 1;
+    // El mediano de tres, al principio.
+    if l[m] < l[a] { l.swap(m, a); }
+    if l[fin] < l[a] { l.swap(fin, a); }
+    if l[fin] < l[m] { l.swap(fin, m); }
+    l.swap(a, m);
+    let mut i = a + 1;
+    let mut j = fin;
+    while true {
+        while l[i] < l[a] { i += 1; }
+        while l[a] < l[j] { j -= 1; }
+        if i >= j { break; }
+        l.swap(i, j);
+        i += 1;
+        j -= 1;
+    }
+    l.swap(a, j);
+    j
+}
+
+/// Ordena de `a` a `b` con un montón: más despacio, pero siempre igual.
+fn con_monton[T: Ord](l: mut List[T], a: U64, b: U64) {
+    let n = b - a;
+    for k in 0..n / 2 { baja(mut l, a, n / 2 - 1 - k, n); }
+    for k in 1..n {
+        l.swap(a, b - k);
+        baja(mut l, a, 0, n - k);
+    }
+}
+
+/// Baja el elemento `i` del montón que empieza en `a` y tiene `n`, hasta que ninguno de sus dos hijos sea mayor.
+fn baja[T: Ord](l: mut List[T], a: U64, i: U64, n: U64) {
+    let mut padre = i;
+    while padre * 2 + 1 < n {
+        let mut hijo = padre * 2 + 1;
+        if hijo + 1 < n and l[a + hijo] < l[a + hijo + 1] { hijo += 1; }
+        if not (l[a + padre] < l[a + hijo]) { return; }
+        l.swap(a + padre, a + hijo);
+        padre = hijo;
+    }
+}

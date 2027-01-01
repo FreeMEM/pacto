@@ -6,6 +6,7 @@ module compilador.oro.prueba.bibliotecas level 2
 use bibliotecas.dic
 use bibliotecas.dic.{Dic}
 use bibliotecas.json
+use bibliotecas.ordena
 use bibliotecas.json.{Campo, Json}
 
 /// Algo que se le hace a un diccionario. Con pocas claves, para que se repitan.
@@ -51,6 +52,62 @@ fn dic_como_una_lista(pasos: List[Paso]) -> Bool effects { alloc }
         for i, x in l
     );
     d.claves.len() == l.len() and d.valores.len() == l.len() and iguales and dic.da(ref d, ref "no").is_none()
+}
+
+/// Ordenar deja los mismos, del menor al mayor. Con la lista repetida, que pase de 16.
+fn ordena_numeros(l: List[U8], n: Clave) -> Bool effects { alloc }
+    ensures result
+{
+    let mut van: List[U8] = [];
+    for k in 0..n { van += [x ^ k.wrap_u8() for x in l]; }
+    let mut cuantos = [0; 256];
+    for x in van { cuantos[x] += 1; }
+    ordena.lista(mut van);
+    for x in van { cuantos[x] -= 1; }
+    all(van[i - 1] <= van[i] for i in 1..van.len()) and all(x == 0 for x in cuantos)
+}
+
+/// La lista que peor le sienta a partir por el mediano de tres: se acaba con el montón.
+fn ordena_lo_peor(n: U8, otro: U8) -> Bool effects { alloc }
+    ensures result
+{
+    let mitad: U64 = n % 100;
+    let mut l: List[U64] = [0; mitad * 2];
+    for i in 1..mitad + 1 {
+        if i % 2 == 1 {
+            l[i - 1] = i;
+            if i < mitad { l[i] = mitad + i; }
+        }
+        l[mitad + i - 1] = 2 * i;
+    }
+    if otro < l.len() { l[otro] = n % 100; }
+    let mut cuantos = [0; 200];
+    for x in l { cuantos[x] += 1; }
+    ordena.lista(mut l);
+    for x in l { cuantos[x] -= 1; }
+    all(l[i - 1] <= l[i] for i in 1..l.len()) and all(x == 0 for x in cuantos)
+}
+
+/// Ordenar textos por su largo deja los iguales en el orden en que estaban.
+fn ordena_por(l: List[Text]) -> Bool effects { alloc }
+    ensures result
+{
+    let mut da = [f"{i} {x}" for i, x in l];
+    ordena.por(mut da, [x.len() for x in l]);
+    let van = ordena.sitios(ref [x.len() for x in l]);
+    let bien = all(
+        l[van[i - 1]].len() < l[van[i]].len() or l[van[i - 1]].len() == l[van[i]].len() and van[i - 1] < van[i]
+        for i in 1..van.len()
+    );
+    bien and van.len() == l.len() and all(da[i] == f"{j} {l[j]}" for i, j in van)
+}
+
+fn ordena_al_reves(l: List[Text]) -> Bool effects { alloc }
+    ensures result
+{
+    let mut da = l.copy();
+    ordena.al_reves(mut da);
+    da.len() == l.len() and all(x == l[l.len() - 1 - i] for i, x in da)
 }
 
 fn json_va_y_vuelve(j: Json) -> Bool effects { alloc }

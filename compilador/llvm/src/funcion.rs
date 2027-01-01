@@ -978,6 +978,21 @@ impl F<'_, '_> {
                 self.c.i(format!("store i64 {l1}, ptr {lp}"));
                 v
             }
+            // Los dos sitios pueden ser el mismo.
+            "m.swap" => {
+                let t = self.tipo_op(&ops[0]);
+                let (p, q) = (self.ptr_op(&ops[0]), self.ptr_op(&ops[1]));
+                let mut v = self.g.lee(&mut self.c, &t, &p);
+                let w = self.g.lee(&mut self.c, &t, &q);
+                if self.g.grande(&t) {
+                    let et = self.g.ty(&t);
+                    v = self.c.alloca(&et);
+                    self.g.guarda(&mut self.c, &t, &p, &v);
+                }
+                self.g.guarda(&mut self.c, &t, &w, &p);
+                self.g.guarda(&mut self.c, &t, &v, &q);
+                "0".into()
+            }
             "m.take" => {
                 let ot = self.g.ty(dest);
                 let p = self.ptr_op(&ops[0]);

@@ -981,6 +981,18 @@ impl<'p> B<'p> {
                 self.tras_cambio(recv, &l, true, pos);
                 da
             }
+            "swap" => {
+                let l = self.lugar(recv);
+                let (i, j) = (self.indice(&args[0]), self.indice(&args[1]));
+                for x in [&i, &j] {
+                    self.check(Check::Indice { lista: l.clone(), i: x.clone(), del_final: false, pos });
+                }
+                let t = self.temp(TN::Unit);
+                let (a, b) = (Op::Lugar(l.con(Proy::Indice(i))), Op::Lugar(l.con(Proy::Indice(j))));
+                self.emit(Instr::Asigna(Lugar::de(t), Valor::Intr("m.swap".into(), vec![a, b], pos)));
+                self.tras_cambio(recv, &l, true, pos);
+                Op::Const(Const::Unit)
+            }
             // Saca del final los que sobran, uno a uno: cada uno se suelta.
             "truncate" => {
                 let l = self.lugar(recv);
