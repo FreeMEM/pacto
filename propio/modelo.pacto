@@ -152,6 +152,11 @@ fn llave_de(l: ref Llaves, variable: ref Text) -> Text effects { alloc } {
 fn recorre(c: ref Comprobador, n: U32, da: mut List[U32]) effects { alloc } {
     if n == 0 { return; }
     da.push(n);
+    if forma(ref c, n) == Forma.Brazo and cuantos(ref c, n) > 2 {
+        // Su condición va delante de lo que hace.
+        for k in [0, 2, 1] { recorre(ref c, hijo(ref c, n, k), mut da); }
+        return;
+    }
     for k in 0..cuantos(ref c, n) { recorre(ref c, hijo(ref c, n, k), mut da); }
 }
 

@@ -150,7 +150,7 @@ impl<'a> Comprobador<'a> {
         if self.toca_prestada(lugar) {
             return;
         }
-        if self.ctx().en_condicion.is_some_and(|u| v.uid <= u) {
+        if self.ctx().solo_mira.is_some_and(|u| v.uid <= u) {
             self.err_con("E0505", "prestamo_solapado", format!("la condición de un caso solo mira: no puede cambiar '{}'", v.name), pos,
                          vec![Arreglo::nuevo("cambiar_despues", "cámbialo en lo que hace el caso, o antes del match")]);
             return;
@@ -585,7 +585,7 @@ impl<'a> Comprobador<'a> {
         }
         if self.ctx().en_condicion.is_some_and(|u| v.uid <= u) {
             let n = &v.name;
-            self.err_con("E0506", "copia_escondida", format!("la condición de un caso solo mira: no puede entregar '{n}'"), pos,
+            self.err_con("E0506", "copia_escondida", format!("la condición de detrás de un patrón no puede entregar '{n}'"), pos,
                          vec![Arreglo::nuevo("copiar", format!("pásalo con 'ref {n}', o entrega una copia: {n}.copy()"))]);
             return;
         }

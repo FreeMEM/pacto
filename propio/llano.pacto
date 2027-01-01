@@ -55,12 +55,17 @@ fn resto(l: ref Leido, a: mut Arbol, n: U32, ficha: U32, desde: U64, antes: List
     pon(mut a, Forma.Bloque, ficha, l.arbol.nodos[n].dato, suyas)
 }
 
-/// `match valor { patrón => cuerpo, _ => otro }`, con el patrón y el valor de `n`. `en`: la ficha del segundo brazo.
+/// `match valor { patrón if condición => cuerpo, _ => otro }`, con lo que lleva `n`, que solo en un Encaja puede llevar
+/// condición. `en`: la ficha del segundo brazo.
 fn encaja(l: ref Leido, a: mut Arbol, n: U32, cuerpo: U32, en: U32, otro: U32) -> U32 effects { alloc } {
     let patron = analizador.hijo(ref l.arbol, n, 0);
     let mira = pasa(ref l, mut a, analizador.hijo(ref l.arbol, n, 1));
     let suyo = pasa(ref l, mut a, patron);
-    let uno = pon(mut a, Forma.Brazo, l.arbol.nodos[patron].ficha, 0, [suyo, cuerpo]);
+    let nodo = ref l.arbol.nodos[n];
+    let con_si = nodo.forma == Forma.Encaja and nodo.dato != 0;
+    let mut partes = [suyo, cuerpo];
+    if con_si { partes.push(pasa(ref l, mut a, analizador.hijo(ref l.arbol, n, 2))); }
+    let uno = pon(mut a, Forma.Brazo, l.arbol.nodos[patron].ficha, if con_si { nodo.dato } else { 0 }, partes);
     let comodin = pon(mut a, Forma.PatronComodin, en, 0, []);
     let otro = pon(mut a, Forma.Brazo, en, 0, [comodin, otro]);
     pon(mut a, Forma.Segun, l.arbol.nodos[n].ficha, 0, [mira, uno, otro])

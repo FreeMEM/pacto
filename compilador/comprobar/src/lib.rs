@@ -97,8 +97,10 @@ pub(crate) struct FnCtx {
     pub abiertos: Vec<Abierto>,
     /// Variables que un `for` está recorriendo: no se cambian dentro del bucle (E0505).
     pub recorridas: Vec<u64>,
-    /// En la condición de un caso: la última variable de fuera de ella. Ni esa ni las de antes cambian ni se entregan.
+    /// En la condición de detrás de un patrón: la última variable de fuera de ella. Ni esa ni las de antes se entregan.
     pub en_condicion: Option<u64>,
+    /// Lo mismo, si detrás hay más casos que miran: tampoco cambian.
+    pub solo_mira: Option<u64>,
     /// Los casos a los que no se llega nunca.
     pub sobran: Vec<(Pos, patrones::Sobra)>,
     pub prestadas: Vec<Prestada>,
@@ -164,6 +166,7 @@ impl FnCtx {
             abiertos: vec![],
             recorridas: vec![],
             en_condicion: None,
+            solo_mira: None,
             sobran: vec![],
             prestadas: vec![],
             en_lugar: false,

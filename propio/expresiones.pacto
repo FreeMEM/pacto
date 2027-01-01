@@ -211,7 +211,7 @@ fn es_de_la_region(c: mut Comprobador, h: U32) -> Bool effects { alloc } {
 }
 
 fn sentencia(c: mut Comprobador, n: U32) effects { alloc } {
-    if let Some(t) = c.tope { if c.errores.len() > t { return; } }
+    if let Some(t) = c.tope and c.errores.len() > t { return; }
     let f = ficha(ref c, n);
     match forma(ref c, n) {
         Forma.Let => guarda(mut c, n),
@@ -330,8 +330,8 @@ fn guarda(c: mut Comprobador, n: U32) effects { alloc } {
         let mut arreglos = arregla("copiar", "guarda una copia con .copy() y cámbiala");
         // `llano` escribe así el `mut x` de un `let Some(mut x) = …`.
         if forma(ref c, valor) == Forma.Variable {
-            if let Some(v) = propiedad.la_de(mut c, valor) {
-                if c.d.vars[v].dentro and c.d.vars[v].nombre == nombre { arreglos += para_cambiar(ref c, v, ""); }
+            if let Some(v) = propiedad.la_de(mut c, valor) and c.d.vars[v].dentro and c.d.vars[v].nombre == nombre {
+                arreglos += para_cambiar(ref c, v, "");
             }
         }
         mal_con(mut c, "E0401", f"'{como}' mira algo prestado, y por ahí solo se lee: no puede ser mut", f, arreglos);
@@ -1348,6 +1348,14 @@ fn mira_rama(c: mut Comprobador, primera: U32, otra: U32, f: U32) effects { allo
     );
 }
 
+/// Si detrás del caso `k` hay alguno que mira algo: no lo hace un `_` sin condición.
+fn miran_detras(c: ref Comprobador, n: U32, k: U64) -> Bool {
+    any(
+        cuantos(ref c, hijo(ref c, n, j)) > 2 or forma(ref c, hijo(ref c, hijo(ref c, n, j), 0)) != Forma.PatronComodin
+        for j in k + 1..cuantos(ref c, n)
+    )
+}
+
 fn segun(c: mut Comprobador, n: U32, consume: Bool, vuelve: Bool) -> U32 effects { alloc } {
     let f = ficha(ref c, n);
     let quien = hijo(ref c, n, 0);
@@ -1387,9 +1395,12 @@ fn segun(c: mut Comprobador, n: U32, consume: Bool, vuelve: Bool) -> U32 effects
         if cuantos(ref c, brazo) > 2 {
             let hay: U32 = c.d.vars.len();
             let fuera = c.d.en_condicion;
+            let mira = c.d.solo_mira;
             c.d.en_condicion = hay;
-            condicion(mut c, hijo(ref c, brazo, 2), "la condición de un caso");
+            if miran_detras(ref c, n, k) { c.d.solo_mira = hay; }
+            condicion(mut c, hijo(ref c, brazo, 2), "la condición de detrás de un patrón");
             c.d.en_condicion = fuera;
+            c.d.solo_mira = mira;
         }
         let t = expresion(mut c, x, consume, vuelve);
         propiedad.apunta_lo_que_mira(mut c, brazo, x);

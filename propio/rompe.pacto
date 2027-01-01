@@ -213,6 +213,11 @@ fn de_una(b: mut Banco, en: U64, n: U64, da: mut List[Rotura]) effects { alloc }
                     pon(ref b, mut da, en, "el 'if' entra siempre", n, instr(Haz.Tira, 0));
                     pon(ref b, mut da, en, "el 'if' no entra nunca", n, instr(Haz.SaltaSiempre, i.a));
                 },
+                // El de detrás de un `let`: si no se cumple, no se entra.
+                "and"
+                    if b.q.p.codigo.instr[n + 1].que == Haz.Tira => {
+                    pon(ref b, mut da, en, "sin mirar lo de después del 'and'", n, instr(Haz.Tira, 0));
+                },
                 "and" => {
                     pon(ref b, mut da, en, "sin mirar lo de antes del 'and'", n, instr(Haz.Tira, 0));
                     pon(ref b, mut da, en, "sin mirar lo de después del 'and'", n, instr(Haz.Salta, detras));

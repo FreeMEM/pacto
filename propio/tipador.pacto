@@ -1732,10 +1732,14 @@ fn segun(t: mut Tipador, n: U32, esp: U32, consume: Bool) -> U32 effects { alloc
     let mut cambian: List[Bool] = [false; hay];
     let mut menos: U64 = 0;
     for k in 1..hay {
-        let suyo = hijo(ref t.c, hijo(ref t.c, n, k), 1);
+        let brazo = hijo(ref t.c, n, k);
+        let suyo = hijo(ref t.c, brazo, 1);
         cambian[k] = r != 0
-            and not propiedad.liga(mut t.c, hijo(ref t.c, hijo(ref t.c, n, k), 0), como)
-            and callado.cambia(ref t.c, suyo, ref t.c.l.fichas[ficha(ref t.c, r)].texto);
+            and not propiedad.liga(mut t.c, hijo(ref t.c, brazo, 0), como)
+            and any(
+                callado.cambia(ref t.c, hijo(ref t.c, brazo, j), ref t.c.l.fichas[ficha(ref t.c, r)].texto)
+                for j in 1..cuantos(ref t.c, brazo)
+            );
         let calla = callado.calla(ref t.c, suyo);
         if k == 1 or calla < menos { menos = calla; }
     }
