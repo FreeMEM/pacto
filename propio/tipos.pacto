@@ -195,6 +195,11 @@ pub fn es_entero(t: ref Tipos, nombre: U32) -> Bool { t.s.enteros.contains(nombr
 /// El sitio, entre los enteros, del tipo del que `x.wrap_i16()` deja los bits, si es uno de esos métodos.
 pub fn envuelve(metodo: ref Text) -> Option[U32] effects { alloc } { pide_entero(ref metodo, ref "wrap_") }
 
+/// El del de los números que lee `t.parse_u16()`, si es uno de esos métodos. `parse_int` es `parse_i64`.
+pub fn lee_entero(metodo: ref Text) -> Option[U32] effects { alloc } {
+    if metodo == "parse_int" { Some(7) } else { pide_entero(ref metodo, ref "parse_") }
+}
+
 /// El del entero que pide un método como `to_i16`, que se llama con eso y el tipo en minúsculas.
 pub fn pide_entero(metodo: ref Text, con: ref Text) -> Option[U32] effects { alloc } {
     if not metodo.starts_with(con) { return None; }

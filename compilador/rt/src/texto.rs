@@ -29,9 +29,9 @@ pub fn recorta(s: &str) -> &str {
     &s[a..z]
 }
 
-/// `int(texto.strip())` de Python (copia de `parse_int` del intérprete): None si no es un número; Err con el número
-/// exacto si no cabe en i128.
-pub fn parse_int(s: &str) -> Option<Result<i128, String>> {
+/// `int(texto.strip())` de Python (copia de `parse_int` del intérprete): None si no es un número o si no
+/// cabe en i128, que tampoco cabe en ningún tipo.
+pub fn parse_int(s: &str) -> Option<i128> {
     let t = recorta(s);
     // Camino rápido: signo opcional y hasta 18 cifras ASCII, sin guiones bajos (cabe en i64 sin comprobar).
     let (neg, c) = match t.as_bytes().first() {
@@ -41,7 +41,7 @@ pub fn parse_int(s: &str) -> Option<Result<i128, String>> {
     };
     if !c.is_empty() && c.len() <= 18 && c.iter().all(u8::is_ascii_digit) {
         let v = c.iter().fold(0i128, |a, d| a * 10 + (d - b'0') as i128);
-        return Some(Ok(if neg { -v } else { v }));
+        return Some(if neg { -v } else { v });
     }
     let (neg, cuerpo) = match t.strip_prefix('-') {
         Some(r) => (true, r),
@@ -54,13 +54,7 @@ pub fn parse_int(s: &str) -> Option<Result<i128, String>> {
         return None;
     }
     let cifras: String = cuerpo.chars().filter(|c| *c != '_').collect();
-    match cifras.parse::<i128>() {
-        Ok(v) => Some(Ok(if neg { -v } else { v })),
-        Err(_) => {
-            let sin_ceros = cifras.trim_start_matches('0');
-            Some(Err(format!("{}{}", if neg { "-" } else { "" }, sin_ceros)))
-        }
-    }
+    cifras.parse::<i128>().ok().map(|v| if neg { -v } else { v })
 }
 
 /// Un número con decimales o sin ellos: signo, cifras con guiones bajos entre ellas, punto y exponente. None si no lo es o si es
@@ -430,21 +424,16 @@ pub fn lineas<'a>(b: &'a [u8], mut cada: impl FnMut(&'a [u8])) {
     }
 }
 
-/// `parse_int`: 1 y el valor en `out` si es un número de I64, 0 si no es un número; si no cabe, R0003.
+/// `parse_int`, `parse_u16`…: 1 y el valor en `out` si es un número que cabe en un entero de `bits`, con signo o sin él; si no, 0.
 ///
 /// # Safety
-/// Punteros válidos; `f` apunta a `fl` bytes.
+/// Punteros válidos.
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn pacto_texto_parse_int(t: *const Texto, out: *mut i64, linea: u32, col: u32, f: *const u8, fl: u64) -> i32 {
-    match parse_int(unsafe { st(t) }) {
-        None => 0,
-        Some(Ok(v)) if i64::try_from(v).is_ok() => {
-            unsafe { out.write(v as i64) };
-            1
-        }
-        Some(Ok(v)) => trampa::desborde_texto(&v.to_string(), "I64", linea, col, unsafe { cad(f, fl) }),
-        Some(Err(g)) => trampa::desborde_texto(&g, "I64", linea, col, unsafe { cad(f, fl) }),
-    }
+pub unsafe extern "C" fn pacto_texto_entero(t: *const Texto, out: *mut i64, bits: u32, signo: i32) -> i32 {
+    let (menor, mayor) = if signo != 0 { (-(1i128 << (bits - 1)), (1i128 << (bits - 1)) - 1) } else { (0, (1i128 << bits) - 1) };
+    let Some(v) = parse_int(unsafe { st(t) }).filter(|v| (menor..=mayor).contains(v)) else { return 0 };
+    unsafe { out.write(v as i64) };
+    1
 }
 
 /// `parse_float`: 1 y el valor en `out` si es un número que cabe en F64; si no, 0.
@@ -527,7 +516,7 @@ mod pruebas {
         for s in ["0", "-0", "+5", "123456789012345678", "1234567890123456789", "-9223372036854775808", " 7 ", "1_000", "", "-", "+", "12a", "٣"] {
             let rapido = parse_int(s);
             let t = recorta(s);
-            let lento = if t.contains('_') || t.len() > 18 || t.is_empty() { rapido.clone() } else { t.parse::<i128>().ok().map(Ok) };
+            let lento = if t.contains('_') || t.len() > 18 || t.is_empty() { rapido.clone() } else { t.parse::<i128>().ok() };
             assert_eq!(rapido, lento, "{s:?}");
         }
     }

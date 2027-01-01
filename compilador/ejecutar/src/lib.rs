@@ -7,7 +7,7 @@ pub mod valores;
 use pacto_comprobar::tipado::{Cambio, Copia, IntT, TPrograma, I64};
 use pacto_sintaxis::proceso::{self, Fin};
 use pacto_sintaxis::red::{self, Fallo, Suceso};
-use pacto_comprobar::tipos::{envuelve, metodo_llave, no_concedida, LLAMADAS, LLAMADAS_EN_WASM};
+use pacto_comprobar::tipos::{envuelve, lee_entero, metodo_llave, no_concedida, LLAMADAS, LLAMADAS_EN_WASM};
 use pacto_sintaxis::ast::*;
 use pacto_sintaxis::{fmt_expr, py, Diag, Pos};
 use serde_json::{json, Map, Value};
@@ -1290,11 +1290,6 @@ impl<'p> Interprete<'p> {
                 let Valor::List(l) = &r else { return Ok(Valor::Unit) };
                 Valor::Str(l.borrow().iter().map(texto).collect::<Vec<_>>().join(&texto(&a[0])))
             }
-            "parse_int" => match parse_int(&texto(&r)) {
-                None => none(),
-                Some(Ok(v)) => some(Valor::Int(self.check_int(v, pos, I64)?)),
-                Some(Err(grande)) => return Err(self.desborde(grande, pos, I64)),
-            },
             "parse_float" => parse_float(&texto(&r)).map_or_else(none, |x| some(Valor::Float(x, false))),
             "is_some" => Valor::Bool(r.variante() == Some("Some")),
             "is_none" => Valor::Bool(r.variante() == Some("None")),
@@ -1333,6 +1328,10 @@ impl<'p> Interprete<'p> {
                 Valor::Float(..) => return Err(self.trap("R0003", "desbordamiento", format!("el número {} no cabe en I64", show(&r)), pos)),
                 _ => return Err(self.trap("R0099", "interno", "to_i64 sobre algo que no es un decimal".into(), pos)),
             },
+            _ if let Some(t) = lee_entero(n).and_then(IntT::de_nombre) => {
+                let (menor, mayor) = t.rango();
+                parse_int(&texto(&r)).filter(|v| (menor..=mayor).contains(v)).map_or_else(none, |v| some(Valor::Int(v)))
+            }
             _ if let Some(t) = envuelve(n).and_then(IntT::de_nombre) => match r {
                 Valor::Int(x) => Valor::Int(da_la_vuelta(x, t)),
                 _ => return Err(self.trap("R0099", "interno", format!("{n} sobre algo que no es un entero"), pos)),
@@ -1518,9 +1517,9 @@ fn es_espacio(c: char) -> bool {
     c.is_whitespace() || ('\u{1c}'..='\u{1f}').contains(&c)
 }
 
-/// `int(texto.strip())` de Python: signo, cifras y guiones bajos entre cifras. None si no es un número;
-/// Err con el número exacto si no cabe en i128.
-fn parse_int(s: &str) -> Option<Result<i128, String>> {
+/// `int(texto.strip())` de Python: signo, cifras y guiones bajos entre cifras. None si no es un número
+/// o si no cabe en i128, que tampoco cabe en ningún tipo.
+fn parse_int(s: &str) -> Option<i128> {
     let t = s.trim_matches(es_espacio);
     let (neg, cuerpo) = match t.strip_prefix('-') {
         Some(r) => (true, r),
@@ -1533,13 +1532,7 @@ fn parse_int(s: &str) -> Option<Result<i128, String>> {
         return None;
     }
     let cifras: String = cuerpo.chars().filter(|c| *c != '_').collect();
-    match cifras.parse::<i128>() {
-        Ok(v) => Some(Ok(if neg { -v } else { v })),
-        Err(_) => {
-            let sin_ceros = cifras.trim_start_matches('0');
-            Some(Err(format!("{}{}", if neg { "-" } else { "" }, sin_ceros)))
-        }
-    }
+    cifras.parse::<i128>().ok().map(|v| if neg { -v } else { v })
 }
 
 /// Un número con decimales o sin ellos: signo, cifras con guiones bajos entre ellas, punto y exponente. None si no lo es o si es

@@ -1118,7 +1118,6 @@ fn lo_que_da(t: mut Tipador, m: ref Text, br: U32, el: U32) -> U32 effects { all
         "take" => br,
         "split" | "lines" => base.uno(mut t.c, lista, b.texto),
         "trim" | "to_upper" | "to_lower" | "join" => b.texto,
-        "parse_int" => base.uno(mut t.c, opcion, b.i64),
         "parse_float" => base.uno(mut t.c, opcion, b.f64),
         "to_f64" => b.f64,
         "to_f32" => b.f32,
@@ -1130,6 +1129,10 @@ fn lo_que_da(t: mut Tipador, m: ref Text, br: U32, el: U32) -> U32 effects { all
                 "es_nulo", "is_empty", "is_some", "is_none", "is_ok", "is_err", "contains", "starts_with", "ends_with",
             ];
             if preguntas.contains(m) { return b.logico; }
+            if let Some(k) = tipos.lee_entero(ref m) {
+                let suyo = tipos.el_entero(mut t.c.t, k);
+                return base.uno(mut t.c, opcion, suyo);
+            }
             match tipos.envuelve(ref m) { Some(k) => tipos.el_entero(mut t.c.t, k), None => 0 }
         },
     }
