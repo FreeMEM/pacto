@@ -39,11 +39,17 @@ pub fn cabe(x: ref Entero, tipo: U32) -> Bool { x.m <= (if x.menos { menor_de(ti
 /// Un número en decimal.
 pub fn escribe(x: ref Entero) -> Text effects { alloc } { if x.menos { "-" + x.m.to_text() } else { x.m.to_text() } }
 
-/// De qué número a qué número va un tipo.
-pub fn rango(tipo: U32) -> Text effects { alloc } {
-    let de = entero(true, menor_de(tipo));
-    f"{escribe(ref de)}..{mayor(tipo)}"
+/// El sitio de un tipo, por su nombre. Nada, si no es entero.
+pub fn cual(nombre: ref Text) -> Option[U32] effects { alloc } {
+    for k, x in tipos() { if x == nombre { return Some(k); } }
+    None
 }
+
+/// El menor de un tipo.
+pub fn el_menor(tipo: U32) -> Entero { entero(true, menor_de(tipo)) }
+
+/// De qué número a qué número va un tipo.
+pub fn rango(tipo: U32) -> Text effects { alloc } { f"{escribe(ref el_menor(tipo))}..{mayor(tipo)}" }
 
 /// Si dos números son el mismo.
 pub fn igual(x: ref Entero, y: ref Entero) -> Bool { x.menos == y.menos and x.m == y.m }

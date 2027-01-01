@@ -458,7 +458,7 @@ impl<'a> Comprobador<'a> {
                     }
                 }
                 self.ctx().moved = if results.is_empty() { start } else { results.into_iter().flatten().collect() };
-                self.exhaustive(brazos, e.pos);
+                self.exhaustive(brazos, &st, e.pos);
                 t_out
             }
         }

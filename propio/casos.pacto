@@ -2,15 +2,96 @@ module propio.casos level 1
 
 // E0601: los casos que le faltan a un `match`. Es la segunda mitad de compilador/comprobar/src/patrones.rs.
 
+use propio.analizador
 use propio.analizador.{Forma}
-use propio.base.{Comprobador, con_puntos, cuantos, enumerado, ficha, forma, hijo, mal_con, texto}
+use propio.base.{
+    Comprobador,
+    base_de,
+    con_puntos,
+    cuantos,
+    enumerado,
+    ficha,
+    forma,
+    hijo,
+    mal_con,
+    params_del_tipo,
+    texto,
+    valen,
+}
+use propio.enteros
+use propio.enteros.{Entero}
 use propio.lexico.{Arreglo, arregla}
 use propio.nombres
+use propio.tipos
 
-/// Una variante y cuántas cosas lleva.
+/// Una variante, cuántas cosas lleva y el tipo de la primera; 0 si no se sabe.
 type Caso {
     nombre: Text,
     lleva: U64,
+    primero: U32,
+}
+
+/// De qué número a cuál, los dos incluidos.
+pub type Tramo {
+    de: Entero,
+    a: Entero,
+}
+
+/// El número que va detrás. Del mayor `U64` no se pide.
+pub fn siguiente(x: ref Entero) -> Entero {
+    if x.menos { enteros.entero(true, x.m - 1) } else { enteros.natural(x.m + 1) }
+}
+
+/// El que va delante.
+fn anterior(x: ref Entero) -> Entero {
+    if not x.menos and x.m > 0 { return enteros.natural(x.m - 1); }
+    // Por debajo del menos mayor `U64` no hay nada escrito.
+    if x.m == enteros.mayor(enteros.cualquiera()) { x.copy() } else { enteros.entero(true, x.m + 1) }
+}
+
+/// El número de un patrón que lo es.
+fn numero(c: ref Comprobador, p: U32) -> Entero effects { alloc } {
+    let menos = c.l.arbol.nodos[p].dato == 1;
+    let f = ficha(ref c, p);
+    let como = analizador.en_decimal(ref c.l.fichas[if menos { f + 1 } else { f }].texto);
+    match enteros.lee(ref como, enteros.cualquiera()) {
+        Some(Ok(x)) => enteros.entero(menos, x.m),
+        _ => enteros.natural(0),
+    }
+}
+
+/// Con qué números encaja un patrón: `7` va del 7 al 7, y `a..b`, hasta el de antes de `b`. Nada, si no es de números.
+pub fn tramo(c: ref Comprobador, p: U32) -> Option[Tramo] effects { alloc } {
+    if forma(ref c, p) == Forma.PatronEntero {
+        let n = numero(ref c, p);
+        return Some(Tramo { de: n.copy(), a: n });
+    }
+    if forma(ref c, p) != Forma.PatronRango { return None; }
+    for k in 0..2 { if forma(ref c, hijo(ref c, p, k)) != Forma.PatronEntero { return None; } }
+    let a = numero(ref c, hijo(ref c, p, 1));
+    let hasta = if c.l.arbol.nodos[p].dato == 1 { a } else { anterior(ref a) };
+    Some(Tramo { de: numero(ref c, hijo(ref c, p, 0)), a: hasta })
+}
+
+/// Los tipos de lo que lleva una variante de la enumeración `en`, si lo que se mira es de tipo `t`.
+pub fn lo_que_lleva(c: mut Comprobador, en: U32, suyos: ref List[U32], t: U32) -> List[U32] effects { alloc } {
+    let params = params_del_tipo(mut c, en);
+    // Los parámetros son los de esta enumeración, y lo que valen, lo que diga el tipo que se mira.
+    let otros = if t == 0 { 0 } else { tipos.nombre(ref c.t, t) };
+    let de_el = if otros == 0 { params.copy() } else { params_del_tipo(mut c, otros) };
+    let son = son_por_nombre(ref params, ref de_el, valen(ref c, t));
+    let mut da: List[U32] = [];
+    for s in suyos { da.push(tipos.sustituye(mut c.t, s, ref params, ref son)); }
+    da
+}
+
+/// Lo que vale cada uno de `params` en un tipo cuyos parámetros se llaman `de_el` y valen `son`.
+fn son_por_nombre(params: ref List[U32], de_el: ref List[U32], son: List[U32]) -> List[U32] effects { alloc } {
+    let mut da: List[U32] = [];
+    let mut hasta = son.len();
+    if de_el.len() < hasta { hasta = de_el.len(); }
+    for p in params { da.push(match tipos.sitio_de(ref de_el, p, hasta) { Some(k) => son[k], None => 0 }); }
+    da
 }
 
 /// Apunta los patrones sueltos: los de `a | b`, uno a uno.
@@ -45,8 +126,13 @@ fn escribe(delante: ref Text, caso: Text, abiertos: U64) -> Text effects { alloc
 }
 
 /// Las variantes entre las que eligen unos patrones: las de su enumeración, `Some` y `None` u `Ok` y `Err`. Nada, si no
-/// se sabe. `como`: lo que se escribe delante de cada una.
-fn entre_cuales(c: mut Comprobador, pats: ref List[U32], como: mut Text) -> Option[List[Caso]] effects { alloc } {
+/// se sabe. `como`: lo que se escribe delante de cada una. `t`: el tipo de lo que se mira.
+fn entre_cuales(
+    c: mut Comprobador,
+    pats: ref List[U32],
+    t: U32,
+    como: mut Text,
+) -> Option[List[Caso]] effects { alloc } {
     let mut da: List[Caso] = [];
     for p in pats {
         let partes: U64 = c.l.arbol.nodos[p].dato;
@@ -55,7 +141,11 @@ fn entre_cuales(c: mut Comprobador, pats: ref List[U32], como: mut Text) -> Opti
         let x = nombres.numero(mut c.t.nombres, ref en);
         let Some(e) = enumerado(ref c, x) else { break; };
         como = en + ".";
-        for v in c.enumerados[e].variantes { da.push(Caso { nombre: texto(ref c, v.nombre), lleva: v.tipos.len() }); }
+        for v in c.enumerados[e].variantes.copy() {
+            let suyos = lo_que_lleva(mut c, x, ref v.tipos, t);
+            let primero = if suyos.is_empty() { 0 } else { suyos[0] };
+            da.push(Caso { nombre: texto(ref c, v.nombre), lleva: v.tipos.len(), primero });
+        }
         return Some(da);
     }
     let mut opcion = false;
@@ -66,13 +156,71 @@ fn entre_cuales(c: mut Comprobador, pats: ref List[U32], como: mut Text) -> Opti
         if v in ["Ok", "Err"] { resultado = true; }
     }
     if opcion {
-        da.push(Caso { nombre: "Some", lleva: 1 });
-        da.push(Caso { nombre: "None", lleva: 0 });
+        da.push(Caso { nombre: "Some", lleva: 1, primero: dentro(ref c, t, c.t.s.opcion, 0) });
+        da.push(Caso { nombre: "None", lleva: 0, primero: 0 });
     } else if resultado {
-        da.push(Caso { nombre: "Ok", lleva: 1 });
-        da.push(Caso { nombre: "Err", lleva: 1 });
+        da.push(Caso { nombre: "Ok", lleva: 1, primero: dentro(ref c, t, c.t.s.resultado, 0) });
+        da.push(Caso { nombre: "Err", lleva: 1, primero: dentro(ref c, t, c.t.s.resultado, 1) });
     } else {
         return None;
+    }
+    Some(da)
+}
+
+/// Lo que lleva un `Option` o un `Result`, `suyo`, en el sitio `k`. 0 si `t` es otra cosa.
+fn dentro(c: ref Comprobador, t: U32, suyo: U32, k: U64) -> U32 {
+    if t != 0 and tipos.nombre(ref c.t, t) == suyo and k < tipos.cuantos(ref c.t, t) {
+        tipos.arg(ref c.t, t, k)
+    } else {
+        0
+    }
+}
+
+/// Los números de un tipo entero, del menor al mayor. Nada, si es de otra cosa.
+fn todos_los_de(c: ref Comprobador, t: U32) -> Option[Tramo] effects { alloc } {
+    if t == 0 { return None; }
+    let k = enteros.cual(ref texto(ref c, tipos.nombre(ref c.t, t)))?;
+    Some(Tramo { de: enteros.el_menor(k), a: enteros.natural(enteros.mayor(k)) })
+}
+
+/// Lo que no cubren unos números y rangos, de `todo`.
+fn huecos(c: ref Comprobador, pats: ref List[U32], todo: ref Tramo) -> List[Tramo] effects { alloc } {
+    let mut quedan: List[Tramo] = [];
+    for p in pats {
+        if let Some(x) = tramo(ref c, p) { if not enteros.menor(ref x.a, ref x.de) { quedan.push(x); } }
+    }
+    let mut da: List[Tramo] = [];
+    let mut desde = todo.de.copy();
+    // Cada vez, el que antes empieza.
+    while not quedan.is_empty() {
+        let mut k: U64 = 0;
+        for j, x in quedan { if enteros.menor(ref x.de, ref quedan[k].de) { k = j; } }
+        let x = quedan[k].copy();
+        quedan[k] = quedan[-1].copy();
+        let _fuera = quedan.pop();
+        if enteros.menor(ref desde, ref x.de) {
+            let hasta = anterior(ref x.de);
+            da.push(Tramo { de: desde, a: if enteros.menor(ref todo.a, ref hasta) { todo.a.copy() } else { hasta } });
+            desde = x.de.copy();
+        }
+        // Detrás del último no hay más.
+        if not enteros.menor(ref x.a, ref todo.a) { return da; }
+        if not enteros.menor(ref x.a, ref desde) { desde = siguiente(ref x.a); }
+    }
+    da.push(Tramo { de: desde, a: todo.a.copy() });
+    da
+}
+
+/// Los números de los que nadie se ocupa, si están todos en medio y son pocos. Quien ha puesto el primero y el último quería
+/// ponerlos todos: se le dice cuáles se le han pasado.
+fn numeros_que_faltan(c: ref Comprobador, pats: ref List[U32], t: U32) -> Option[List[Text]] effects { alloc } {
+    let todo = todos_los_de(ref c, t)?;
+    let mut da: List[Text] = [];
+    for x in huecos(ref c, ref pats, ref todo) {
+        if da.len() == 3 or enteros.igual(ref x.de, ref todo.de) or enteros.igual(ref x.a, ref todo.a) { return None; }
+        let de = enteros.escribe(ref x.de);
+        let a = enteros.escribe(ref x.a);
+        da.push(if de == a { de } else { f"{de}..={a}" });
     }
     Some(da)
 }
@@ -81,10 +229,12 @@ fn entre_cuales(c: mut Comprobador, pats: ref List[U32], como: mut Text) -> Opti
 fn faltan(
     c: mut Comprobador,
     juntos: ref List[U32],
+    t: U32,
     delante: ref Text,
     abiertos: U64,
     da: mut List[Text],
 ) effects { alloc } {
+    let t = base_de(mut c, t);
     let mut pats: List[U32] = [];
     for p in juntos { sueltos(ref c, p, mut pats); }
     let mut con_variante: List[U32] = [];
@@ -107,12 +257,15 @@ fn faltan(
                 if not logicos.contains(v) { da.push(escribe(ref delante, v.copy(), abiertos)); }
             }
         } else {
-            da.push(escribe(ref delante, "_", abiertos));
+            match numeros_que_faltan(ref c, ref pats, t) {
+                Some(son) => { for x in son { da.push(escribe(ref delante, x.copy(), abiertos)); } },
+                None => da.push(escribe(ref delante, "_", abiertos)),
+            }
         }
         return;
     }
     let mut como = "";
-    let Some(todos) = entre_cuales(mut c, ref con_variante, mut como) else {
+    let Some(todos) = entre_cuales(mut c, ref con_variante, t, mut como) else {
         da.push(escribe(ref delante, "_", abiertos));
         return;
     };
@@ -134,19 +287,19 @@ fn faltan(
         }
         if cubierto { continue; }
         if caso.lleva == 1 {
-            faltan(mut c, ref primeros, ref delante + suyo + "(", abiertos + 1, mut da);
+            faltan(mut c, ref primeros, caso.primero, ref delante + suyo + "(", abiertos + 1, mut da);
         } else {
             da.push(escribe(ref delante, suyo + "(...)", abiertos));
         }
     }
 }
 
-/// E0601: un `match` cubre todos los valores.
-pub fn mira_casos(c: mut Comprobador, n: U32) effects { alloc } {
+/// E0601: un `match` cubre todos los valores. `t`: el tipo de lo que mira.
+pub fn mira_casos(c: mut Comprobador, n: U32, t: U32) effects { alloc } {
     let mut pats: List[U32] = [];
     for k in 1..cuantos(ref c, n) { pats.push(hijo(ref c, hijo(ref c, n, k), 0)); }
     let mut que_faltan: List[Text] = [];
-    faltan(mut c, ref pats, ref "", 0, mut que_faltan);
+    faltan(mut c, ref pats, t, ref "", 0, mut que_faltan);
     if que_faltan.is_empty() { return; }
     let f = ficha(ref c, n);
     if que_faltan[0] == "_" {

@@ -27,7 +27,7 @@ fn cada_local(e: &mut TExpr, f: &mut dyn FnMut(&mut usize)) {
         match p {
             TPatron::Liga(i) => f(i),
             TPatron::Variante(_, s) | TPatron::Varios(s) => s.iter_mut().for_each(|x| patron(x, f)),
-            TPatron::Comodin | TPatron::Lit(_) => {}
+            TPatron::Comodin | TPatron::Lit(_) | TPatron::Rango(..) => {}
         }
     }
     match &mut e.k {

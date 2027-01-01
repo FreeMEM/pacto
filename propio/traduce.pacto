@@ -10,6 +10,7 @@ use propio.analizador
 use propio.analizador.{Forma}
 use propio.base
 use propio.base.{cuantos, ficha, forma, hijo}
+use propio.casos
 use propio.con_tipos
 use propio.con_tipos.{Que}
 use propio.decimal
@@ -160,6 +161,8 @@ pub enum Pide {
     Igual,
     /// La variante de nombre `a`.
     Variante,
+    /// Desde la constante `a` hasta la siguiente, las dos incluidas.
+    Tramo,
     /// Alguno de los de dentro.
     Alguno,
 }
@@ -1295,6 +1298,14 @@ fn patron(r: mut Traductor, n: U32) -> U32 effects { alloc } {
         Forma.PatronLogico => {
             let si = r.t.c.l.fichas[f].texto == "true";
             igual(mut r, mut p, valores.logico(si));
+        },
+        Forma.PatronRango => {
+            if let Some(tramo) = casos.tramo(ref r.t.c, n) {
+                p.que = Pide.Tramo;
+                p.a = r.da.constantes.len();
+                r.da.constantes.push(valores.de_entero(ref tramo.de));
+                r.da.constantes.push(valores.de_entero(ref tramo.a));
+            }
         },
         Forma.PatronVarios => {
             p.que = Pide.Alguno;

@@ -251,6 +251,7 @@ impl Vuelca {
             PatronK::Wild => "comodin".into(),
             PatronK::Bind(n) => format!("liga {n}"),
             PatronK::Varios(_) => "varios".into(),
+            PatronK::Rango(_, _, incluido) => if *incluido { "rango entero" } else { "rango" }.into(),
             PatronK::Lit(Lit::Int(n)) => format!("entero #{n}#"),
             PatronK::Lit(Lit::Str(s)) => format!("texto {:?}", s.as_bytes()),
             PatronK::Lit(Lit::Bool(b)) => format!("logico {b}"),
@@ -261,6 +262,10 @@ impl Vuelca {
         self.en(prof, x.pos, que);
         if let PatronK::Variant { subs, .. } | PatronK::Varios(subs) = &x.k {
             subs.iter().for_each(|s| self.patron(prof + 1, s));
+        }
+        if let PatronK::Rango(de, a, _) = &x.k {
+            self.patron(prof + 1, de);
+            self.patron(prof + 1, a);
         }
     }
 }

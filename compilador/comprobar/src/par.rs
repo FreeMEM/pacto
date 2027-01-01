@@ -162,7 +162,7 @@ impl Reglas<'_> {
                 }
             }
             PatronK::Varios(v) => v.iter().for_each(|s| self.patron(s)),
-            PatronK::Wild | PatronK::Lit(_) => {}
+            PatronK::Wild | PatronK::Lit(_) | PatronK::Rango(..) => {}
         }
     }
 

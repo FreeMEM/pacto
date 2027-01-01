@@ -11,8 +11,10 @@ use propio.analizador.{Forma}
 use propio.base
 use propio.base.{Comprobador, Dicho, cuantos, ficha, forma, hijo, nombre_de}
 use propio.callado
+use propio.casos
 use propio.con_tipos
 use propio.con_tipos.{Clase, Contrato, Funcion, Local, Nodo, Que, Refinado}
+use propio.enteros
 use propio.escrito
 use propio.expresiones
 use propio.genericos
@@ -295,8 +297,8 @@ fn lleva(t: mut Tipador, x: U32, a: U32, f: U32) -> U32 effects { alloc } {
     if de == a or de == t.nunca or a == 0 { return x; }
     let ba = base_de(mut t, a);
     let bd = base_de(mut t, de);
-    let enteros = es_entero(ref t, ba) and es_entero(ref t, bd);
-    let convierte = es_refinado(ref t, a) or es_refinado(ref t, de) or enteros;
+    let de_enteros = es_entero(ref t, ba) and es_entero(ref t, bd);
+    let convierte = es_refinado(ref t, a) or es_refinado(ref t, de) or de_enteros;
     if convierte and (es_entero(ref t, ba) or ba == bd) { return pon(mut t, Que.Convierte, a, f, 0, [x]); }
     if not abierto(ref t, de) and ba != bd {
         let uno = escribe(ref t, de);
@@ -1537,10 +1539,17 @@ fn patron(t: mut Tipador, n: U32, k: U32, copia: Bool, en: U32) -> U32 effects {
             }
             pon(mut t, Que.PatronVariante, k, f, cual, subs)
         },
+        Forma.PatronRango => {
+            let Some(tramo) = casos.tramo(ref t.c, n) else { return pon(mut t, Que.PatronComodin, k, f, 0, []); };
+            let da = numero(mut t, Que.PatronRango, k, f, enteros.escribe(ref tramo.de));
+            t.textos.push(enteros.escribe(ref tramo.a));
+            t.nodos[da].otro = t.textos.len() - 1;
+            da
+        },
         Forma.PatronVarios => {
-            let mut casos: List[U32] = [];
-            for j in 0..cuantos(ref t.c, n) { casos.push(patron(mut t, hijo(ref t.c, n, j), k, copia, en)); }
-            pon(mut t, Que.PatronVarios, k, f, 0, casos)
+            let mut todos: List[U32] = [];
+            for j in 0..cuantos(ref t.c, n) { todos.push(patron(mut t, hijo(ref t.c, n, j), k, copia, en)); }
+            pon(mut t, Que.PatronVarios, k, f, 0, todos)
         },
         _ => pon(mut t, Que.PatronComodin, k, f, 0, []),
     }

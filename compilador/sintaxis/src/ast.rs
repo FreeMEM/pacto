@@ -472,4 +472,21 @@ pub enum PatronK {
     Variant { enumeracion: Option<String>, nombre: String, subs: Vec<Patron> },
     /// `1 | 2 | 3`: encaja si encaja alguno. Dentro no se liga ningún nombre (E0602).
     Varios(Vec<Patron>),
+    /// `48..=57`, con el último incluido si es `true`, y `48..58`. Cada lado es un número o el nombre de una constante.
+    Rango(Box<Patron>, Box<Patron>, bool),
+}
+
+impl Patron {
+    /// De qué número a cuál encaja, los dos incluidos: `7` va del 7 al 7, y `a..b`, hasta el de antes de `b`. Un número escrito
+    /// no pasa del mayor `U64`, ni con el menos delante.
+    pub fn tramo(&self) -> Option<(i128, i128)> {
+        match &self.k {
+            PatronK::Lit(Lit::Int(n)) => Some((*n, *n)),
+            PatronK::Rango(de, a, incluido) => match (&de.k, &a.k) {
+                (PatronK::Lit(Lit::Int(x)), PatronK::Lit(Lit::Int(y))) => Some((*x, if *incluido { *y } else { (y - 1).max(-(u64::MAX as i128)) })),
+                _ => None,
+            },
+            _ => None,
+        }
+    }
 }

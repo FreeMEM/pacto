@@ -198,11 +198,13 @@ fn otra(b: mut Banco, hay: U64, quiere: U64) -> Bool effects { alloc } {
 
 /// La letra que lleva ese número. "" si no es de ninguna, o si es de las que no se ven y casi nadie usa: no se sabría cuál falla.
 fn letra(n: U32) -> Text effects { alloc } {
-    if n > 126 and n < 161 { return ""; }
-    let b: List[U8] = if n < 128 { [n] }
-        else if n < 2048 { [192 + (n >> 6), 128 + (n & 63)] }
-        else if n < 65536 { [224 + (n >> 12), 128 + (n >> 6 & 63), 128 + (n & 63)] }
-        else { [240 + (n >> 18), 128 + (n >> 12 & 63), 128 + (n >> 6 & 63), 128 + (n & 63)] };
+    let b: List[U8] = match n {
+        127..161 => { return ""; },
+        0..127 => [n],
+        161..2048 => [192 + (n >> 6), 128 + (n & 63)],
+        2048..65536 => [224 + (n >> 12), 128 + (n >> 6 & 63), 128 + (n & 63)],
+        _ => [240 + (n >> 18), 128 + (n >> 12 & 63), 128 + (n >> 6 & 63), 128 + (n & 63)],
+    };
     b.utf8().unwrap_or("")
 }
 

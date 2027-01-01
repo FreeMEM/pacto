@@ -1062,6 +1062,17 @@ impl<'p> B<'p> {
                 self.f.bloques[self.cur].fin = Fin::Si(ig, si, no);
                 self.cur = si;
             }
+            TPatron::Rango(de, a) => {
+                let bt = self.prog.base(t);
+                let it = self.base_int(&bt).unwrap_or(I128);
+                for (op, v) in [(">=", *de), ("<=", *a)] {
+                    let c = Op::Const(Const::Int(v, it));
+                    let bien = self.guardar(Valor::Cmp(op, Op::Lugar(l.clone()), c, bt.clone()), TN::Bool);
+                    let si = self.nuevo_bloque();
+                    self.f.bloques[self.cur].fin = Fin::Si(bien, si, no);
+                    self.cur = si;
+                }
+            }
             TPatron::Variante(idx, subs) => {
                 let tag = self.guardar(Valor::Etiqueta(l.clone()), TN::Int(I32));
                 let si = self.nuevo_bloque();
@@ -1111,7 +1122,7 @@ impl<'p> B<'p> {
                 }
             }
             // De lo de `a | b` no se liga nada: se suelta entero.
-            TPatron::Comodin | TPatron::Lit(_) | TPatron::Varios(_) => {
+            TPatron::Comodin | TPatron::Lit(_) | TPatron::Rango(..) | TPatron::Varios(_) => {
                 if self.libera(t) {
                     self.emit(Instr::Libera(l.clone()));
                 }
