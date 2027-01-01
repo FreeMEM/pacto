@@ -160,6 +160,7 @@ fn juntar(mods: Vec<Programa>) -> Result<Programa, Vec<Diag>> {
     let de_entrada: HashSet<String> = mods[0].items.iter().filter(|it| !matches!(it, Item::Fn(_) | Item::Externa(_))).map(|it| it.nombre().to_string()).collect();
     let mut errores = Vec::new();
     let mut items = Vec::new();
+    let mut rellena = false;
     let (nombre, nivel, pos) = (mods[0].nombre.clone(), mods[0].nivel, mods[0].pos);
     let mut usos0 = Vec::new();
     for (i, m) in mods.into_iter().enumerate() {
@@ -197,6 +198,7 @@ fn juntar(mods: Vec<Programa>) -> Result<Programa, Vec<Diag>> {
                 }
             }
         }
+        rellena |= m.rellena;
         for mut it in m.items {
             r.apartados.clear();
             if i > 0 {
@@ -217,7 +219,7 @@ fn juntar(mods: Vec<Programa>) -> Result<Programa, Vec<Diag>> {
     if !errores.is_empty() {
         return Err(errores);
     }
-    Ok(Programa { nombre, nivel, usos: usos0, items, pos })
+    Ok(Programa { nombre, nivel, usos: usos0, items, rellena, pos })
 }
 
 fn renombrar(it: &mut Item, completo: &str) {

@@ -549,7 +549,7 @@ impl TFuncion {
     }
 }
 
-/// Lo que el intérprete necesita saber de una copia de una función genérica con `T: Num` (F8), por posición.
+/// Lo que el intérprete necesita saber de una copia de una función genérica (F8), por posición.
 #[derive(Default)]
 pub struct Copia {
     pub generica: bool,
@@ -557,6 +557,8 @@ pub struct Copia {
     pub cuentas: std::collections::HashMap<Pos, IntT>,
     /// Los literales que son decimales, y si son `F32`.
     pub decimales: std::collections::HashMap<Pos, bool>,
+    /// Cuántos elementos pone cada `Array.fill`.
+    pub rellenos: std::collections::HashMap<Pos, u64>,
     /// A qué copia llama cada llamada.
     pub llamadas: std::collections::HashMap<Pos, String>,
 }
@@ -574,6 +576,9 @@ pub fn copias(p: &TPrograma) -> std::collections::HashMap<String, std::rc::Rc<Co
             TK::Llamada(n, _) => {
                 c.llamadas.insert(e.pos, n.clone());
             }
+            TK::Relleno(_) => if let TN::Array(_, n) = e.ty {
+                c.rellenos.insert(e.pos, n);
+            },
             _ => {}
         }
         e.hijos(&mut |h| mira(p, h, c));

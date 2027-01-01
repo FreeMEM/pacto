@@ -1,0 +1,86 @@
+module rellena
+
+// `Array.fill` vale en cualquier sitio que diga cuántos elementos lleva, no solo en un `let` con su tipo.
+
+type Caja {
+    n: U64,
+    dentro: Array[U8, 3],
+}
+
+fn suma(a: ref Array[I64, 4]) -> I64 {
+    let mut s = 0;
+    for x in a { s += x; }
+    s
+}
+
+fn entrega(a: Array[F32, 2]) -> F32 { a[0] + a[1] }
+
+fn da(v: I64) -> Array[I64, 4] { Array.fill(v) }
+
+fn da_pronto(v: I64) -> Array[I64, 4] {
+    if v > 5 { return Array.fill(5); }
+    Array.fill(v + 1)
+}
+
+fn quiza(si: Bool) -> Option[Array[Bool, 6]] { if si { Some(Array.fill(true)) } else { None } }
+
+fn caja(n: U64, dentro: Array[U8, 3]) -> Caja { Caja { n: n, dentro: dentro } }
+
+/// Los dos del mismo tamaño: el de `b` lo dice el de `a`.
+fn cruza[N: Size](a: ref Array[I64, N], b: Array[I64, N]) -> I64 {
+    let mut s = 0;
+    for i in 0..N { s += a[i] * b[i]; }
+    s
+}
+
+/// Lo que rellena dentro cambia con cada copia.
+fn doble[N: Size](a: ref Array[I64, N]) -> I64 { cruza(ref a, Array.fill(2)) }
+
+fn dos[M: Size, N: Size](a: ref Array[I64, M], b: ref Array[I64, N]) -> I64 {
+    cruza(ref b, Array.fill(10)) + cruza(ref a, Array.fill(1))
+}
+
+fn elige[T](si: Bool, a: T, b: T) -> T { if si { a } else { b } }
+
+/// Aquí ni siquiera se sabe que `T` es un Array: lo dice quien llama.
+fn pone[T](a: T) -> T { elige(false, a, Array.fill(1)) }
+
+fn extremos(a: Array[U64, 4]) -> U64 { a[0] + a[3] }
+
+type Poco = U64 where value < extremos(Array.fill(5))
+
+fn sigue(p: Poco) -> U64
+    requires p < extremos(Array.fill(4))
+    ensures result < extremos(Array.fill(6))
+{
+    p + 1
+}
+
+fn main(out: Key[Console]) effects { console.print, alloc } {
+    let mut a = da(3);
+    out.print(suma(ref a));
+    a = Array.fill(7);
+    out.print(suma(ref a));
+    a = da_pronto(9);
+    out.print(suma(ref a));
+    a = da_pronto(1);
+    out.print(suma(ref a));
+    out.print(entrega(Array.fill(0.1)));
+    out.print(caja(4, Array.fill(200)));
+    match quiza(true) { Some(x) => out.print(x), None => out.print("nada") }
+    out.print(quiza(false).is_none());
+    let b: Array[I64, 2] = if a[0] == 2 { Array.fill(8) } else { Array.fill(9) };
+    out.print(b);
+    out.print(cruza(ref b, Array.fill(3)));
+    out.print(doble(ref a));
+    out.print(doble(ref b));
+    out.print(dos(ref a, ref b));
+    out.print(dos(ref b, ref a));
+    let c: Array[U8, 3] = [7, 8, 9];
+    out.print(pone(b));
+    out.print(pone(c));
+    out.print(sigue(Poco(3)));
+    let muchos = sigue(3) + 5;
+    out.print(Poco(muchos));
+    out.print(Poco(muchos + 1));
+}
