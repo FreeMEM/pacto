@@ -10,6 +10,7 @@ use crate::expr::es_el_menor;
 use crate::recursivas::recursivas;
 use crate::tipos::{envuelve, lee_entero, metodo_llave, no_cabe_en, preludio, recibe_llave, Ty, T};
 use pacto_sintaxis::ast::*;
+use pacto_sintaxis::medidas::{self, Cuanto};
 use pacto_sintaxis::{constantes, fmt_expr, Arreglo, Diag, Pos};
 use std::cell::RefCell;
 use std::collections::{BTreeMap, HashMap, HashSet, VecDeque};
@@ -2367,6 +2368,9 @@ impl<'p> Tipador<'p> {
             }
             return self.mk(TK::Llave { kind: kind.clone(), metodo: nombre.into(), recv: caja(r), args: v }, ret, pos);
         }
+        if nombre == COMO {
+            return self.como(r, args, pos);
+        }
         if let Some(o) = ["min", "max"].into_iter().find(|o| *o == nombre) {
             let a = self.coercer(r, &br, recv.pos);
             let b = self.expr(&args[0].expr, Some(&br), false, false);
@@ -2434,6 +2438,29 @@ impl<'p> Tipador<'p> {
             return self.mk(TK::Copia(caja(r)), ty, pos);
         }
         self.mk(TK::Metodo { nombre: nombre.into(), recv: caja(r), args: v }, ret, pos)
+    }
+
+    /// El método `COMO` de `r`, con sus cuatro datos: una letra (`.` si se dicen los decimales, la de la base o un 0), el ancho,
+    /// los decimales y el lado, que también es una letra, o un 0 si no hay ancho.
+    fn como(&mut self, r: TExpr, args: &[Arg], pos: Pos) -> TExpr {
+        let (como, ancho, decimales) = medidas::abre(args).expect("lo ha mirado el analizador");
+        let en = args[0].pos;
+        let es_numero = matches!(self.base(&r.ty), TN::Int(_) | TN::Float(_));
+        let que = if como.decimales != Cuanto::Nada { Some('.') } else { como.base };
+        let lado = como.lado.unwrap_or(if es_numero { '>' } else { '<' });
+        let lado = if como.ancho == Cuanto::Nada { None } else { Some(lado) };
+        let letra = |t: &Self, c: Option<char>| t.mk(TK::Int(c.map_or(0, |c| c as i128)), TN::Int(IntT { con_signo: false, bits: 8 }), en);
+        let mut medida = |m: Cuanto, a: Option<&Arg>| match (m, a) {
+            (Cuanto::Dada, Some(a)) => {
+                let x = self.expr(&a.expr, Some(&TN::Int(U64)), false, false);
+                self.coercer(x, &TN::Int(U64), a.pos)
+            }
+            (Cuanto::Escrita(n), _) => self.mk(TK::Int(n as i128), TN::Int(U64), en),
+            _ => self.mk(TK::Int(0), TN::Int(U64), en),
+        };
+        let (ancho, decimales) = (medida(como.ancho, ancho), medida(como.decimales, decimales));
+        let args = vec![letra(self, que), ancho, decimales, letra(self, lado)];
+        self.mk(TK::Metodo { nombre: COMO.into(), recv: caja(r), args }, TN::Text, pos)
     }
 
     /// Con `en`, el de un `match mut`, cada nombre es otro nombre de una parte de ese lugar: no se liga nada.

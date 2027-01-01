@@ -46,6 +46,20 @@ fn parse_int_como_python() {
 }
 
 #[test]
+fn los_decimales_las_bases_y_el_ancho() {
+    let decimales = |x: f64, n: u64| { let mut o = Texto::VACIO; unsafe { pacto_texto_con_decimales(&mut o, x, n) }; s(&o) };
+    assert_eq!([decimales(2.5, 0), decimales(-0.125, 2), decimales(1e22, 1)], ["2", "-0.12", "10000000000000000000000.0"]);
+    assert_eq!([decimales(f64::NAN, 2), decimales(f64::NEG_INFINITY, 2)], ["NaN", "-inf"]);
+    assert_eq!(decimales(0.5, 1500).len(), 1502);
+    let base = |v: i64, sin_signo: i32, letra: u8| { let mut o = Texto::VACIO; unsafe { pacto_texto_en_base(&mut o, v, sin_signo, letra.into()) }; s(&o) };
+    assert_eq!([base(-42, 0, b'x'), base(-1, 1, b'X'), base(0, 0, b'b')], ["-2a", "FFFFFFFFFFFFFFFF", "0"]);
+    assert_eq!(base(i64::MIN, 0, b'b'), format!("-1{}", "0".repeat(63)));
+    let ajusta = |x: &str, ancho: u64, lado: u8| { let mut o = t(x); unsafe { pacto_texto_ajusta(&mut o, ancho, lado.into()) }; s(&o) };
+    assert_eq!([ajusta("ñu", 4, b'<'), ajusta("ñu", 4, b'>'), ajusta("-7", 4, b'0')], ["ñu  ", "  ñu", "-007"]);
+    assert_eq!([ajusta("-inf", 6, b'0'), ajusta("c8", 4, b'0'), ajusta("largo", 2, b'<'), ajusta("", 2, b'>')], ["  -inf", "00c8", "largo", "  "]);
+}
+
+#[test]
 fn trim_upper_split_como_el_interprete() {
     let mut o = Texto::VACIO;
     unsafe { pacto_texto_trim(&mut o, &t("\u{1c} hola\t\n")) };

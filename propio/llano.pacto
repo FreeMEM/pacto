@@ -9,7 +9,7 @@ module propio.llano level 1
 // - Binario: `dato` es 0 si su ficha es el signo; 1 si es el signo con un `=` detrás; 2 si es la suma de un `f"…"`, y de 3 en
 //   adelante, uno de los que salen de un `in`: `signo` dice cuál.
 // - Texto: `dato` es la ficha que lleva el texto.
-// - EnTexto: lo que escribe un valor dentro de un `f"…"`.
+// - EnTexto: lo que escribe un valor dentro de un `f"…"`. Si dice cómo, es el método `:`: `{x:>{ancho}}` es `x.:(":>", ancho, "")`.
 
 use propio.lexico
 use propio.lexico.{Clase, Ficha}
@@ -107,13 +107,44 @@ fn texto_f(l: ref Leido, a: mut Arbol, n: U32) -> U32 effects { alloc } {
         let x = analizador.hijo(ref l.arbol, n, k);
         let suya = l.arbol.nodos[x].ficha;
         if k > 0 and k % 2 == 0 and l.fichas[suya].texto.is_empty() { continue; }
-        let mut parte = pasa(ref l, mut a, x);
-        if k % 2 == 1 { parte = pon(mut a, Forma.EnTexto, a.nodos[parte].ficha, 0, [parte]); }
+        let parte = if l.arbol.nodos[x].forma == Forma.Como {
+            con_forma(ref l, mut a, x)
+        } else {
+            let y = pasa(ref l, mut a, x);
+            if k % 2 == 1 { pon(mut a, Forma.EnTexto, a.nodos[y].ficha, 0, [y]) } else { y }
+        };
         da = if k == 0 { parte } else { pon(mut a, Forma.Binario, ficha, 2, [da, parte]) };
     }
     // Si no tiene más que un trozo, es ese texto, donde empieza el `f"`.
     if a.nodos[da].forma == Forma.Texto { a.nodos[da].ficha = ficha; }
     da
+}
+
+/// Un valor que dice cómo se escribe.
+fn con_forma(l: ref Leido, a: mut Arbol, n: U32) -> U32 effects { alloc } {
+    let de = pasa(ref l, mut a, analizador.hijo(ref l.arbol, n, 0));
+    let mut hijos = [de];
+    for k in 1..l.arbol.nodos[n].cuantos {
+        let x = pasa(ref l, mut a, analizador.hijo(ref l.arbol, n, k));
+        hijos.push(pon(mut a, Forma.Argumento, a.nodos[x].ficha, analizador.modo_propio(), [x]));
+    }
+    pon(mut a, Forma.Metodo, a.nodos[de].ficha, l.fichas.len() + 2, hijos)
+}
+
+/// Si es el método de un valor que dice cómo se escribe.
+pub fn es_como(l: ref Leido, n: U32) -> Bool {
+    let nodo = ref l.arbol.nodos[n];
+    nodo.forma == Forma.Metodo and l.fichas[nodo.dato].texto == ":"
+}
+
+/// Cómo se escribe, si lo es: lo de detrás de los dos puntos, con `{}` donde va una expresión.
+pub fn como_va(l: ref Leido, n: U32) -> Text effects { alloc } {
+    let mut s = "";
+    for k in 1..l.arbol.nodos[n].cuantos {
+        let x = analizador.hijo(ref l.arbol, analizador.hijo(ref l.arbol, n, k), 0);
+        s += if k % 2 == 1 { l.fichas[l.arbol.nodos[x].dato].texto } else { "{}" };
+    }
+    lexico.trozo_de(ref s.bytes(), 1, s.byte_len())
 }
 
 fn compara(a: mut Arbol, op: U32, mira: U32, v: U32) -> U32 effects { alloc } {
@@ -526,9 +557,10 @@ pub fn llano(l: Leido) -> Leido effects { alloc } {
     let mut a = Arbol { nodos: [nada], hijos: [], raiz: 0 };
     a.raiz = pasa(ref l, mut a, l.arbol.raiz);
     let Leido { mut fichas, comentarios, arbol: _ } = l;
-    // Las que llevan el nombre del método de un `x in l` y el de un `[v for x in l]`, en el sitio del final del programa.
+    // Las que llevan el nombre del método de un `x in l`, el de un `[v for x in l]` y el de un `{x:.2}`, en el sitio del final del
+    // programa.
     let Ficha { clase: _, texto: _, mayuscula, linea, columna, desde, hasta } = fin;
-    for texto in ["contains", "push"] {
+    for texto in ["contains", "push", ":"] {
         fichas.push(Ficha { clase: Clase.Nombre, texto: texto.copy(), mayuscula, linea, columna, desde, hasta });
     }
     Leido { fichas, comentarios, arbol: a }

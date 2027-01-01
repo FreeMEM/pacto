@@ -206,6 +206,79 @@ pub unsafe extern "C" fn pacto_texto_empuja_flotante(t: *mut Texto, x: f64, bits
     unsafe { pacto_texto_empuja(t, s.as_ptr(), s.len() as u64) };
 }
 
+/// Un número con `n` decimales, redondeado al más cercano y, si hay dos, al par. Un F64 no tiene más de 1.074: los demás son ceros.
+///
+/// # Safety
+/// `out` escribible.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn pacto_texto_con_decimales(out: *mut Texto, x: f64, n: u64) {
+    let s = format!("{x:.*}", n.min(1074) as usize);
+    unsafe { out.write(Texto::de(s.as_bytes())) };
+    if x.is_finite() && n > 1074 {
+        unsafe { rellena(&mut *out, (*out).len, n - 1074, b'0') };
+    }
+}
+
+/// Un entero en base 16 (`x`, o `X` con las letras mayúsculas) o en base 2 (`b`), con su signo.
+///
+/// # Safety
+/// `out` escribible.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn pacto_texto_en_base(out: *mut Texto, v: i64, sin_signo: i32, letra: i32) {
+    let (signo, n) = if sin_signo == 0 && v < 0 { ("-", v.unsigned_abs()) } else { ("", v as u64) };
+    let s = match letra as u8 {
+        b'x' => format!("{signo}{n:x}"),
+        b'X' => format!("{signo}{n:X}"),
+        _ => format!("{signo}{n:b}"),
+    };
+    unsafe { out.write(Texto::de(s.as_bytes())) };
+}
+
+/// Rellena un texto hasta que tenga `ancho` letras: con espacios detrás (`<`) o delante (`>`), o con ceros entre su signo y sus
+/// cifras (`0`; los que no tienen cifras, `inf` y `NaN`, con espacios delante).
+///
+/// # Safety
+/// `t` es un texto propio.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn pacto_texto_ajusta(t: *mut Texto, ancho: u64, lado: i32) {
+    let s = unsafe { st(t) };
+    let hay = s.chars().count() as u64;
+    if hay >= ancho {
+        return;
+    }
+    let signo = s.starts_with('-') as u64;
+    let (en, con) = match lado as u8 {
+        b'<' => (s.len() as u64, b' '),
+        b'0' if s.as_bytes().get(signo as usize).is_some_and(u8::is_ascii_hexdigit) => (signo, b'0'),
+        _ => (0, b' '),
+    };
+    unsafe { rellena(&mut *t, en, ancho - hay, con) };
+}
+
+/// Mete `n` veces el byte `con` en el byte `en` de un texto propio.
+unsafe fn rellena(t: &mut Texto, en: u64, n: u64, con: u8) {
+    let hay = t.len;
+    if t.cap.saturating_sub(hay) < n {
+        let cap = hay.saturating_add(n);
+        let q = pacto_reserva(cap);
+        unsafe {
+            if hay > 0 {
+                std::ptr::copy_nonoverlapping(t.ptr, q, hay as usize);
+            }
+            if t.cap > 0 {
+                pacto_libera(t.ptr);
+            }
+        }
+        (t.ptr, t.cap) = (q, cap);
+    }
+    unsafe {
+        let p = t.ptr.add(en as usize);
+        std::ptr::copy(p, p.add(n as usize), (hay - en) as usize);
+        p.write_bytes(con, n as usize);
+    }
+    t.len += n;
+}
+
 /// # Safety
 /// `t` válido.
 #[unsafe(no_mangle)]

@@ -96,6 +96,17 @@ pub fn expresion(l: ref Leido, n: U32, fuera: U64) -> Text effects { alloc } {
             f"[{hijo(ref l, n, 0, 0)}; {del_trozo(ref l, n, 1)}]"
         } else if l.fichas[dato].texto == "[" {
             f"{hijo(ref l, n, 0, 11)}[{del_trozo(ref l, n, 1)}..{del_trozo(ref l, n, 2)}]"
+        } else if llano.es_como(ref l, n) {
+            let mut como = "";
+            for k in 1..l.arbol.nodos[n].cuantos {
+                let x = analizador.hijo(ref l.arbol, analizador.hijo(ref l.arbol, n, k), 0);
+                como += if k % 2 == 1 {
+                    l.fichas[l.arbol.nodos[x].dato].texto
+                } else {
+                    f"{{{expresion(ref l, x, 0)}}}"
+                };
+            }
+            f"f\"{{{hijo(ref l, n, 0, 0)}{como}}}\""
         } else {
             f"{hijo(ref l, n, 0, 11)}.{l.fichas[dato].texto}({varios(ref l, n, 1)})"
         },

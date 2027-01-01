@@ -56,6 +56,20 @@ El código fuente es UTF-8. Las palabras clave están en inglés; los nombres, l
   - **Casos.** `const COMUN: Modo = Modo.Mayor;`, `const ESC: Tecla = Tecla.Mando(27, "salir");`, `const TOPE: Option[U8] = Some(99);` y `const NADIE: Option[Text] = None;`: con lo mismo dentro que un registro, y también en sus campos y en una lista. Un `match` y un `if let` los miran donde están, sin copiarlos ni reservar. No se entregan (E0506), salvo los que se copian solos, como `TOPE`, y los casos sin datos, que es como escribirlos. Si un caso lleva algo que no puede ir en una constante, los demás de su enumeración sí valen. No vale llamar a un método, tampoco de otra constante: ni `TOPE.unwrap_or(0)` (E0713).
 - **Texto.** Entre comillas dobles, con `\n`, `\r`, `\t`, `\0`, `\"` y `\\`. Otra letra tras la barra es E0001.
 - **Valores en un texto.** Con una `f` delante, lo que va entre llaves es una expresión: `f"hola {nombre}, {n + 1} veces"` vale lo mismo que `"hola " + nombre + ", " + (n + 1).to_text() + " veces"`, y también usa `alloc`. Un texto se lee, no se entrega. Una llave de verdad se escribe doble, `{{` y `}}`. Sin la `f`, las llaves de un texto son llaves.
+  - **Cómo se escribe.** Detrás de la expresión y de dos puntos va el ancho, los decimales o la base, sin espacios:
+
+    | Se escribe | Sale |
+    |---|---|
+    | `f"{x:.2}"`, con dos decimales | `3.14` |
+    | `f"{n:5}"`, hasta cinco letras de ancho | `"   42"` |
+    | `f"{t:10}"` | `"pan       "` |
+    | `f"{n:<5}"` y `f"{t:>10}"`, a la izquierda y a la derecha | `"42   "` y `"       pan"` |
+    | `f"{n:05}"`, con ceros delante | `00042` |
+    | `f"{n:x}"`, `f"{n:X}"` y `f"{n:b}"`, en base 16 y en base 2 | `2a`, `2A` y `101010` |
+    | `f"{x:08.2}"` y `f"{b:02x}"`, varias cosas a la vez | `00003.14` y `0a` |
+    | `f"{t:>{ancho}}"` y `f"{x:.{n}}"`, con una cuenta entre llaves | |
+
+    Si no se dice el lado, un número va a la derecha y lo demás a la izquierda. El ancho se cuenta en letras, como `t.len()`, y lo que no cabe no se corta. Los decimales son de un `F32` o un `F64`: se redondea lo que vale de verdad, y un empate va al par, así que `f"{2.5:.0}"` es `2`. La base es de un entero, y un negativo lleva su signo: `-2a`. Los ceros son de los números, van detrás del signo, y un infinito se rellena con espacios. El ancho y los decimales entre llaves son un `U64`, y se calculan detrás de lo que se escribe. Otra cosa es E0001, y una que ese tipo no tiene, E0707.
 - **Comentarios.** `//` hasta el final de la línea.
 - **Unidad.** `()` es el valor vacío, lo que devuelve una función sin resultado.
 
@@ -869,7 +883,7 @@ one        = "_" | INT | "-" INT | STRING | "true" | "false" | IDENT
            | [ IDENT "." ] IDENT [ "(" pattern { "," pattern } ")" ] ;
 ```
 
-`FSTRING` es `f"…"` con expresiones entre llaves. `REGION` es un apóstrofo seguido de un nombre (`'a`). Un registro literal solo se reconoce cuando el nombre empieza por mayúscula y tras `{` viene `nombre:`. Dentro de la condición de `if`, `while`, `for` y `match` no se reconoce, para no confundirlo con el bloque.
+`FSTRING` es `f"…"` con expresiones entre llaves, y detrás de cada una, si acaso, `":" [ "<" | ">" | "0" ] [ cuanto ] [ "." cuanto | "x" | "X" | "b" ]`, donde `cuanto` es `INT` o `"{" expr "}"`. `REGION` es un apóstrofo seguido de un nombre (`'a`). Un registro literal solo se reconoce cuando el nombre empieza por mayúscula y tras `{` viene `nombre:`. Dentro de la condición de `if`, `while`, `for` y `match` no se reconoce, para no confundirlo con el bloque.
 
 ## Programas de ejemplo
 
@@ -932,7 +946,7 @@ fn two_digits(n: U64) -> Text
     effects { alloc }
     requires n < 100 "solo números de dos cifras"
 {
-    if n < 10 { "0" + n.to_text() } else { n.to_text() }
+    f"{n:02}"
 }
 
 /// Lee datos/gastos.csv, avisa de las líneas malas y escribe el total.

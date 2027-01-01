@@ -624,6 +624,22 @@ fn para(e: mut Escritor, n: U32) effects { alloc } {
     bloque(mut e, hijo(ref e, n, 2));
 }
 
+/// Un `x:>{ancho}`, sin las llaves de fuera.
+fn como(e: mut Escritor, n: U32) effects { alloc } {
+    expresion(mut e, hijo(ref e, n, 0));
+    pon(mut e);
+    for k in 2..cuantos(ref e, n) {
+        if k % 2 == 1 {
+            e.piezas.push(Pieza { que: Que.Letra, desde: b'}', hasta: 0, blanca: false });
+            pon(mut e);
+        } else {
+            e.piezas.push(Pieza { que: Que.Letra, desde: b'{', hasta: 0, blanca: false });
+            if toca(ref e, "{") { espacio(mut e); }
+            expresion(mut e, hijo(ref e, n, k));
+        }
+    }
+}
+
 fn escribe(e: mut Escritor, n: U32, doble: Bool) effects { alloc } {
     match forma(ref e, n) {
         Forma.TextoF => {
@@ -637,7 +653,8 @@ fn escribe(e: mut Escritor, n: U32, doble: Bool) effects { alloc } {
                     e.piezas.push(Pieza { que: Que.Letra, desde: b'{', hasta: 0, blanca: false });
                     // Dos llaves juntas serían una llave escrita.
                     if toca(ref e, "{") { espacio(mut e); }
-                    expresion(mut e, hijo(ref e, n, k));
+                    let x = hijo(ref e, n, k);
+                    if forma(ref e, x) == Forma.Como { como(mut e, x); } else { expresion(mut e, x); }
                     e.piezas.push(Pieza { que: Que.Letra, desde: b'}', hasta: 0, blanca: false });
                 }
             }

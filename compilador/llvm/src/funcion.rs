@@ -1095,6 +1095,29 @@ impl F<'_, '_> {
                 let (pr, ps) = (self.ptr_op(&ops[0]), self.ptr_op(&ops[1]));
                 self.por_salida("%vec", |x, o| x.c.i(format!("call void @pacto_texto_join(ptr {o}, ptr {pr}, ptr {ps})")))
             }
+            "m.con_decimales" => {
+                let x = self.op(&ops[0]);
+                let x = if self.g.norm(&self.tipo_op(&ops[0])) == TN::Float(64) {
+                    x
+                } else {
+                    let r = self.c.t();
+                    self.c.i(format!("{r} = fpext float {x} to double"));
+                    r
+                };
+                let n = self.op(&ops[1]);
+                self.por_salida("%vec", |s, o| s.c.i(format!("call void @pacto_texto_con_decimales(ptr {o}, double {x}, i64 {n})")))
+            }
+            "m.en_base" => {
+                let (v, sin_signo) = self.op_i64(&ops[0]);
+                let cual = self.op(&ops[1]);
+                self.por_salida("%vec", |x, o| x.c.i(format!("call void @pacto_texto_en_base(ptr {o}, i64 {v}, i32 {}, i32 {cual})", sin_signo as i32)))
+            }
+            "m.ajusta" => {
+                let p = self.ptr_op(&ops[0]);
+                let (n, lado) = (self.op(&ops[1]), self.op(&ops[2]));
+                self.c.i(format!("call void @pacto_texto_ajusta(ptr {p}, i64 {n}, i32 {lado})"));
+                "0".into()
+            }
             "m.trim" | "m.to_upper" | "m.to_lower" | "m.lines" => {
                 let pr = self.ptr_op(&ops[0]);
                 let f = match n {

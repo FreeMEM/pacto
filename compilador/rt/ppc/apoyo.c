@@ -259,6 +259,26 @@ static void resta(Grande *a, const Grande *b) {                         /* (a >=
     for (i = 0; i < a->n; i++) { c += (int64_t)a->p[i] - (i < b->n ? b->p[i] : 0); a->p[i] = (uint32_t)c; c >>= 32; }
     while (a->n && !a->p[a->n - 1]) a->n--;
 }
+static uint32_t entre(Grande *g, uint32_t v) {                          /* (da lo que sobra) */
+    uint64_t c = 0;
+    int i;
+    for (i = g->n - 1; i >= 0; i--) { c = c << 32 | g->p[i]; g->p[i] = (uint32_t)(c / v); c %= v; }
+    while (g->n && !g->p[g->n - 1]) g->n--;
+    return (uint32_t)c;
+}
+/* g / 2^bits, al entero más cercano; justo a la mitad, al par. */
+static void parte(Grande *g, int bits) {
+    int k = (bits - 1) / 32, b = (bits - 1) % 32, i, mitad, sobra = 0;
+    if (k >= g->n) { g->n = 0; return; }
+    for (i = 0; i < k; i++) sobra |= g->p[i] != 0;
+    sobra |= (g->p[k] & (((uint32_t)1 << b) - 1)) != 0;
+    mitad = g->p[k] >> b & 1;
+    k = bits / 32; b = bits % 32;
+    for (i = k; i < g->n; i++) g->p[i - k] = g->p[i] >> b | (b && i + 1 < g->n ? g->p[i + 1] << (32 - b) : 0);
+    g->n = g->n > k ? g->n - k : 0;
+    while (g->n && !g->p[g->n - 1]) g->n--;
+    if (mitad && (sobra || (g->n && g->p[0] & 1))) por(g, 1, 1);
+}
 static double con_bits(uint64_t u) { double x; memcpy(&x, &u, 8); return x; }
 
 /* El F64 más cercano a un número escrito con signo, cifras, punto y exponente; si hay dos, el par. De la cifra 770 en adelante solo
@@ -360,6 +380,66 @@ static void decimal(char *o, double x, int32_t bits) {
     o[k] = 0;
 }
 void pacto_texto_empuja_flotante(Texto *t, double x, int32_t bits) { char b[64]; decimal(b, x, bits); pacto_texto_empuja(t, (uint8_t *)b, strlen(b)); }
+
+/* Mete n veces el byte c en el byte `en` de un texto propio. */
+static void rellena(Texto *t, uint64_t en, uint64_t n, int c) {
+    uint64_t hay = t->len;
+    if (t->cap < hay || t->cap - hay < n) {
+        uint64_t cap = hay + n < hay ? ~(uint64_t)0 : hay + n;
+        uint8_t *q = pacto_reserva(cap);
+        if (hay) memcpy(q, t->ptr, (size_t)hay);
+        if (t->cap) pacto_libera(t->ptr);
+        t->ptr = q; t->cap = cap;
+    }
+    memmove(t->ptr + en + n, t->ptr + en, (size_t)(hay - en));
+    memset(t->ptr + en, c, (size_t)n);
+    t->len = hay + n;
+}
+/* Un número con n decimales; justo a la mitad, a la par. Un F64 no tiene más de 1.074: los demás son ceros. */
+void pacto_texto_con_decimales(Texto *o, double x, uint64_t n) {
+    char b[1400], *p = b + sizeof b;                                   /* (309 cifras, su punto, su signo y 1.074 decimales) */
+    Grande g;
+    uint64_t u, m;
+    int d = n < 1074 ? (int)n : 1074, e, i, hay = 0;
+    if (x != x) { *o = copia("NaN", 3); return; }
+    if (x - x != 0) { *o = x < 0 ? copia("-inf", 4) : copia("inf", 3); return; }
+    memcpy(&u, &x, 8);
+    e = (int)(u >> 52 & 0x7ff);
+    m = u & (((uint64_t)1 << 52) - 1);
+    if (e) m |= (uint64_t)1 << 52; else e = 1;
+    g.p[0] = (uint32_t)m; g.p[1] = (uint32_t)(m >> 32); g.n = g.p[1] ? 2 : g.p[0] != 0;
+    /* Queda en `g` el entero que forman sus cifras, sin el punto. Si no tiene decimales, los ceros se ponen aparte. */
+    if (e >= 1075) { corre(&g, e - 1075); for (; hay < d; hay++) *--p = '0'; }
+    else { por_diez(&g, d); parte(&g, 1075 - e); }
+    do {
+        uint32_t c = entre(&g, 1000000000);
+        for (i = 0; i < 9 && (g.n || c || hay <= d); i++, hay++, c /= 10) {
+            if (d && hay == d) *--p = '.';
+            *--p = (char)('0' + c % 10);
+        }
+    } while (g.n || hay <= d);
+    if (u >> 63) *--p = '-';
+    *o = copia(p, (uint64_t)(b + sizeof b - p));
+    if (n > 1074) rellena(o, o->len, n - 1074, '0');
+}
+/* Un entero en base 16 ('x', o 'X' con las letras mayúsculas) o en base 2 ('b'), con su signo. */
+void pacto_texto_en_base(Texto *o, int64_t v, int32_t sin_signo, int32_t letra) {
+    char b[72], *p = b + sizeof b;
+    int neg = !sin_signo && v < 0, paso = letra == 'b' ? 1 : 4;
+    uint64_t n = neg ? 0 - (uint64_t)v : (uint64_t)v;
+    do { *--p = (letra == 'X' ? "0123456789ABCDEF" : "0123456789abcdef")[n & ((1u << paso) - 1)]; n >>= paso; } while (n);
+    if (neg) *--p = '-';
+    *o = copia(p, (uint64_t)(b + sizeof b - p));
+}
+/* Rellena un texto hasta que tenga `ancho` letras: con espacios detrás ('<') o delante ('>'), o con ceros entre su signo y sus cifras ('0'). */
+void pacto_texto_ajusta(Texto *t, uint64_t ancho, int32_t lado) {
+    uint64_t i, hay = 0, signo = t->len && *t->ptr == '-';
+    for (i = 0; i < t->len; i++) hay += (t->ptr[i] & 0xC0) != 0x80;
+    if (hay >= ancho) return;
+    if (lado == '<') rellena(t, t->len, ancho - hay, ' ');
+    else if (lado == '0' && signo < t->len && isxdigit(t->ptr[signo])) rellena(t, signo, ancho - hay, '0');
+    else rellena(t, 0, ancho - hay, ' ');
+}
 
 void pacto_print(const Texto *t) { if (t->len) escribe(t->ptr, (size_t)t->len); escribe("\n", 1); }
 void pacto_print_entero(int64_t v, int32_t s) { char b[48], *p = entero(b, v, s); escribe(p, strlen(p)); escribe("\n", 1); }

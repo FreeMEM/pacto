@@ -4,6 +4,9 @@ module propio.metodos level 1
 
 use propio.decimal
 use propio.enteros
+use propio.lexico
+use propio.medidas
+use propio.medidas.{Cuanto}
 use propio.nombres.{Nombres}
 use propio.traduce
 use propio.traduce.{Met}
@@ -130,6 +133,34 @@ fn resume(m: ref Monton, v: ref Valor) -> U64 {
     n ^ n >> 31
 }
 
+/// El ancho o los decimales de un `{x:8.2}`. `k`: qué argumento lo da, si es una expresión.
+fn medida(x: ref Cuanto, a: ref List[Valor], k: U64) -> U64 {
+    match x {
+        Cuanto.Dada => if k < a.len() { a[k].m } else { 0 },
+        Cuanto.Escrita(n) => n,
+        Cuanto.Nada => 0,
+    }
+}
+
+/// Un valor escrito como dice su `{x:.2}`: `a` son los trozos de detrás de los dos puntos y, entre cada dos, lo que vale una
+/// expresión.
+fn con_forma(m: ref Monton, n: ref Nombres, v: ref Valor, a: ref List[Valor]) -> Text effects { alloc } {
+    let mut s = "";
+    for k, x in a { s += if k % 2 == 0 { valores.texto(ref m, ref x) } else { "{}" }; }
+    let Some(va) = medidas.lee(ref lexico.trozo_de(ref s.bytes(), 1, s.byte_len())) else { return ""; };
+    let ancho = medida(ref va.ancho, ref a, 1);
+    let decimales = medida(ref va.decimales, ref a, if medidas.es_dada(ref va.ancho) { 3 } else { 1 });
+    let signo = if v.uno == 1 { "-" } else { "" };
+    let t = if not medidas.no_hay(ref va.decimales) { f"{v.x:.{decimales}}" }
+        else if va.base == b'x' { f"{signo}{v.m:x}" }
+        else if va.base == b'X' { f"{signo}{v.m:X}" }
+        else if va.base == b'b' { f"{signo}{v.m:b}" }
+        else if v.clase == Clase.Texto { valores.texto(ref m, ref v).copy() }
+        else { valores.escribe(ref m, ref n, ref v) };
+    let suyo = if v.clase in [Clase.Entero, Clase.Decimal] { b'>' } else { b'<' };
+    medidas.ajusta(t, ancho, if va.lado != 0 { va.lado } else { suyo })
+}
+
 /// Lo que da un método. `v`: de quién es. `a`: lo que recibe.
 pub fn hace(
     m: mut Monton,
@@ -142,6 +173,10 @@ pub fn hace(
         Met.EnTexto => {
             if v.clase == Clase.Texto { return Ok(v.copy()); }
             let t = valores.escribe(ref m, ref n, ref v);
+            Ok(valores.de_texto(mut m, t))
+        },
+        Met.ConForma => {
+            let t = con_forma(ref m, ref n, ref v, ref a);
             Ok(valores.de_texto(mut m, t))
         },
         Met.Copia => Ok(valores.copia(mut m, ref v)),

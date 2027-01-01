@@ -1,0 +1,111 @@
+module propio.medidas level 1
+
+// Cómo se escribe un valor en un `f"…"`: lo que va detrás de los dos puntos en `{x:.2}`.
+//
+// Primero el ancho, con `<` si va a la izquierda, `>` si va a la derecha o un 0 si lo que falta son ceros. Detrás, cuántos
+// decimales (`.2`) o en qué base (`x`, `X` o `b`). Los dos números pueden ser una expresión entre llaves: `{x:>{ancho}}`.
+// Es lo mismo que compilador/sintaxis/src/medidas.rs.
+
+use propio.lexico
+
+/// Un ancho o unos decimales. Dada: los de la expresión que va entre llaves.
+pub enum Cuanto {
+    Nada,
+    Escrita(n: U64),
+    Dada,
+}
+
+/// `lado` es `<`, `>` o `0`; `base`, `x`, `X` o `b`; y las dos, 0 si no se dicen.
+pub type Como {
+    lado: U8,
+    ancho: Cuanto,
+    decimales: Cuanto,
+    base: U8,
+}
+
+/// Si es la de la expresión que va entre llaves.
+pub fn es_dada(m: ref Cuanto) -> Bool { match m { Cuanto.Dada => true, _ => false } }
+
+/// Si no se dice.
+pub fn no_hay(m: ref Cuanto) -> Bool { match m { Cuanto.Nada => true, _ => false } }
+
+/// Un número sin ceros delante, o una expresión, que aquí es `{}`. Pasa por delante.
+fn medida(b: ref List[U8], i: mut U64) -> Option[Cuanto] effects { alloc } {
+    let de = i;
+    if de < b.len() and b[de] == b'{' {
+        i += 2;
+        return Some(Cuanto.Dada);
+    }
+    while i < b.len() and b[i] in b'0'..=b'9' { i += 1; }
+    if i == de { return Some(Cuanto.Nada); }
+    if i > de + 1 and b[de] == b'0' { return None; }
+    let n = lexico.trozo_de(ref b, de, i).parse_u64();
+    match n { Some(n) => Some(Cuanto.Escrita(n)), None => None }
+}
+
+/// Lo que va detrás de los dos puntos, con `{}` donde haya una expresión.
+pub fn lee(s: ref Text) -> Option[Como] effects { alloc } {
+    let b = s.bytes();
+    let mut i: U64 = 0;
+    let mut lado: U8 = 0;
+    if not b.is_empty() and b[0] in [b'<', b'>', b'0'] {
+        lado = b[0];
+        i = 1;
+    }
+    let ancho = medida(ref b, mut i)?;
+    let mut decimales = Cuanto.Nada;
+    let mut base: U8 = 0;
+    if i < b.len() and b[i] == b'.' {
+        i += 1;
+        decimales = medida(ref b, mut i)?;
+        if no_hay(ref decimales) { return None; }
+    } else if i + 1 == b.len() and b[i] in [b'x', b'X', b'b'] {
+        base = b[i];
+        i += 1;
+    }
+    let sin_ancho = match ancho {
+        Cuanto.Nada => true,
+        Cuanto.Escrita(n) => n == 0,
+        Cuanto.Dada => false,
+    };
+    if i < b.len() or sin_ancho and (lado != 0 or no_hay(ref decimales) and base == 0) { return None; }
+    Some(Como { lado, ancho, decimales, base })
+}
+
+/// Qué escribir en lugar de algo que no se entiende.
+pub fn consejo(s: ref Text) -> Text effects { alloc } {
+    let b = s.bytes();
+    let junto = [c for c in b if c != b' '].utf8().unwrap_or("");
+    if junto != s and lee(ref junto).is_some() { return f"va sin espacios: ':{junto}'"; }
+    if s.ends_with("?") { return "los valores de cualquier tipo se escriben igual: {x}"; }
+    if s.contains("#") { return "el 0x se escribe delante: 0x{n:x}"; }
+    if s.contains("^") { return "al centro no se puede: con '<' va a la izquierda y con '>' a la derecha"; }
+    if b.len() > 1 and b[0] in [b'<', b'>'] and b[1] == b'0' {
+        let r = lexico.trozo_de(ref b, 1, b.len());
+        if lee(ref r).is_some() { return f"con ceros delante siempre va a la derecha: ':{r}'"; }
+    }
+    if b.len() == 1 and ((b[0] in b'a'..=b'z') or (b[0] in b'A'..=b'Z')) {
+        return "para escribirlo como es, basta {x}";
+    }
+    // La última letra puede ocupar varios bytes.
+    let mut k = b.len();
+    while k > 0 {
+        k -= 1;
+        if b[k] < 128 or b[k] > 191 { break; }
+    }
+    if not b.is_empty() and b[k] not in b'0'..=b'9' {
+        let r = lexico.trozo_de(ref b, 0, k);
+        if lee(ref r).is_some() { return f"sobra '{lexico.trozo_de(ref b, k, b.len())}': basta ':{r}'"; }
+    }
+    "detrás de los dos puntos va el ancho y los decimales, {x:8.2}, {n:03}, {t:<10} o {t:>10}, o la base: {n:x}, {n:X} o {n:b}"
+}
+
+/// `t` con lo que le falte hasta que tenga `ancho` letras: espacios detrás (`<`) o delante (`>`), o ceros entre su signo y sus
+/// cifras (`0`; los que no tienen cifras, `inf` y `NaN`, con espacios delante).
+pub fn ajusta(t: Text, ancho: U64, lado: U8) -> Text effects { alloc } {
+    let hay = t.len();
+    if lado == b'<' { return f"{t:<{ancho}}"; }
+    if lado == b'>' or hay >= ancho or t.ends_with("inf") or t == "NaN" { return f"{t:>{ancho}}"; }
+    let ceros = f"{0:0{ancho - hay}}";
+    if t.starts_with("-") { f"-{ceros}{lexico.trozo_de(ref t.bytes(), 1, t.byte_len())}" } else { ceros + t }
+}

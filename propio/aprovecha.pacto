@@ -67,6 +67,7 @@ type Metodos {
     empuja: U32,
     vierte: U32,
     swap: U32,
+    ajusta: U32,
     trim: U32,
     lines: U32,
     split: U32,
@@ -195,7 +196,7 @@ fn trato_de(m: mut Mir, p: ref Paso, k: U32, s: ref Metodos) -> Trato effects { 
     if presta { return Trato.Presta; }
     if p.hace == Hace.Metodo and p.dato in [s.vierte, s.swap] { return Trato.Cambia; }
     if p.hace != Hace.Metodo or k > 0 { return Trato.Mira; }
-    if p.dato in [s.push, s.pop, s.take, s.insert, s.remove, s.empuja] { Trato.Cambia } else { Trato.Mira }
+    if p.dato in [s.push, s.pop, s.take, s.insert, s.remove, s.empuja, s.ajusta] { Trato.Cambia } else { Trato.Mira }
 }
 
 fn da_prestado(m: ref Mir, cual: U32) -> Bool {
@@ -613,7 +614,7 @@ fn metodos(m: mut Mir) -> Metodos effects { alloc } {
             "bytes", "utf8", "bytes_suyos", "utf8_suyos", "push", "pop", "take", "empuja", "trim", "lines", "split",
         ]
     ];
-    for t in ["trozo", "trozo_visto", "insert", "remove", "vierte", "swap"] {
+    for t in ["trozo", "trozo_visto", "insert", "remove", "vierte", "swap", "ajusta"] {
         n.push(nombres.numero(mut m.t.c.t.nombres, ref t));
     }
     Metodos {
@@ -634,6 +635,7 @@ fn metodos(m: mut Mir) -> Metodos effects { alloc } {
         remove: n[14],
         vierte: n[15],
         swap: n[16],
+        ajusta: n[17],
     }
 }
 

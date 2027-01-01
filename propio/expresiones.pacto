@@ -14,6 +14,7 @@ use propio.en_paralelo
 use propio.enteros
 use propio.escrito
 use propio.llano
+use propio.medidas
 use propio.nombres
 use propio.base
 use propio.tipos
@@ -2281,7 +2282,7 @@ pub fn recibe_en_red(c: mut Comprobador, m: ref Text, k: U64) -> U32 effects { a
 fn usa_llave(c: mut Comprobador, n: U32, b: U32, m: ref Text) -> U32 effects { alloc } {
     let f = ficha(ref c, n);
     let text = c.t.b.texto;
-    if forma(ref c, n) == Forma.EnTexto {
+    if forma(ref c, n) == Forma.EnTexto or m == ":" {
         mal(mut c, "E0707", "una llave no se escribe en un texto", f);
         return text;
     }
@@ -2351,8 +2352,8 @@ fn aridad(m: ref Text) -> Option[U64] effects { alloc } {
         | "unwrap_or" => Some(1),
         "insert" | "swap" => Some(2),
         "len" | "is_empty" | "pop" | "take" | "lines" | "trim" | "to_upper" | "to_lower" | "parse_float" | "to_text"
-        | "copy" | "{}" | "byte_len" | "bytes" | "utf8" | "con_cero" | "es_nulo" | "is_some" | "is_none" | "is_ok"
-        | "is_err" | "to_f64" | "to_f32" | "to_i64" | "sqrt" | "abs" | "hash" => Some(0),
+        | "copy" | "{}" | ":" | "byte_len" | "bytes" | "utf8" | "con_cero" | "es_nulo" | "is_some" | "is_none"
+        | "is_ok" | "is_err" | "to_f64" | "to_f32" | "to_i64" | "sqrt" | "abs" | "hash" => Some(0),
         _ => if tipos.envuelve(ref m).is_some() or tipos.lee_entero(ref m).is_some() { Some(0) } else { None },
     }
 }
@@ -2435,7 +2436,7 @@ fn lo_tiene(c: ref Comprobador, m: ref Text, n: U32) -> Bool effects { alloc } {
         "hash" => text or es_numero(ref c, n),
         "to_i64" | "sqrt" => tipos.es_decimal(ref c.t, n) or n == c.t.s.decimal,
         "abs" => tipos.es_decimal(ref c.t, n) or n == c.t.s.decimal or con_signo(ref c, n),
-        "to_text" | "copy" | "{}" => true,
+        "to_text" | "copy" | "{}" | ":" => true,
         _ => if tipos.envuelve(ref m).is_some() { es_de_enteros(ref c, n) } else { text },
     }
 }
@@ -2655,8 +2656,8 @@ fn metodo(c: mut Comprobador, n: U32) -> U32 effects { alloc } {
     if m in ["pop", "take", "remove", "truncate"] { puede_cerrar(mut c, r, f); }
     // Lo que copia, compara o escribe un valor no vale para un `T` cualquiera; sobre un `T` suelto, nada.
     let suelto = es_param(ref c, r);
-    if suelto or copia or m in ["contains", "to_text"] or en_texto {
-        let que = if en_texto { "escribirlo en un texto" } else { f"'{m}'" };
+    if suelto or copia or m in ["contains", "to_text", ":"] or en_texto {
+        let que = if en_texto or m == ":" { "escribirlo en un texto" } else { f"'{m}'" };
         // Buscar un `T: Ord` entre otros es compararlo con cada uno.
         let el = elemento(ref c, b);
         let busca = m == "contains" and not suelto and se_ordena(mut c, el) or m == "hash" and se_ordena(mut c, r);
@@ -2722,7 +2723,7 @@ fn metodo(c: mut Comprobador, n: U32) -> U32 effects { alloc } {
             mal(mut c, "E0707", f"'{m}' es de {cual} y esto es {tipos.escribe(ref c.t, b)}", f);
         }
     }
-    if hay != lleva { mal(mut c, "E0701", f"'{m}' recibe {lleva} argumento(s)", f); }
+    if hay != lleva and m != ":" { mal(mut c, "E0701", f"'{m}' recibe {lleva} argumento(s)", f); }
     let cambia = tipos.cambia(ref m);
     let de_quien = if cambia { propiedad.la_de(mut c, de) } else { None };
     if let Some(v) = de_quien {
@@ -2769,6 +2770,7 @@ fn metodo(c: mut Comprobador, n: U32) -> U32 effects { alloc } {
         let donde = ficha(ref c, arg);
         if lleva_llave(ref c, suyos[mete - 1]) { llave_escondida(mut c, donde); }
     }
+    if m == ":" { mira_como(mut c, n, b, ref suyos); }
     for k in 0..hay.min(lleva) {
         if b == 0 { break; }
         let arg = hijo(ref c, n, k + 1);
@@ -2807,6 +2809,43 @@ fn metodo(c: mut Comprobador, n: U32) -> U32 effects { alloc } {
     lo_que_da(mut c, ref m, b, if hay > 0 { suyos[0] } else { 0 })
 }
 
+/// Lo que va detrás de los dos puntos de `{x:.2}`, si es de los valores de ese tipo y sus números son enteros.
+fn mira_como(c: mut Comprobador, n: U32, b: U32, suyos: ref List[U32]) effects { alloc } {
+    let Some(como) = medidas.lee(ref llano.como_va(ref c.l, n)) else { return; };
+    if b != 0 {
+        let suyo = tipos.escribe(ref c.t, b);
+        let cual = tipos.nombre(ref c.t, b);
+        let entero = es_de_enteros(ref c, cual);
+        let decimal = tipos.es_decimal(ref c.t, cual) or cual == c.t.s.decimal;
+        let donde = ficha(ref c, hijo(ref c, n, 1));
+        if not medidas.no_hay(ref como.decimales) and not decimal {
+            let ayuda = if entero {
+                "quítalo, o pasa antes el número con to_f64()"
+            } else {
+                "quítalo: el ancho va sin punto"
+            };
+            let que = f"{suyo} no tiene decimales: el '.' dice cuántos se escriben";
+            mal_con(mut c, "E0707", que, donde, arregla("como_escribirlo", ayuda));
+        } else if como.base != 0 and not entero {
+            let ayuda = if decimal { "pásalo antes con to_i64()" } else { "quita la letra" };
+            let que = f"en base 16 y en base 2 se escriben los enteros, y esto es {suyo}";
+            mal_con(mut c, "E0707", que, donde, arregla("como_escribirlo", ayuda));
+        } else if como.lado == b'0' and not entero and not decimal {
+            let que = f"los ceros de delante son de los números, y esto es {suyo}";
+            mal_con(mut c, "E0707", que, donde, arregla("como_escribirlo", "sin el 0 se rellena con espacios"));
+        }
+    }
+    let ancho = medidas.es_dada(ref como.ancho);
+    let u64 = c.t.b.u64;
+    for k in 0..suyos.len() {
+        if k % 2 == 0 { continue; }
+        let arg = hijo(ref c, n, k + 1);
+        let donde = ficha(ref c, arg);
+        espera(mut c, u64, suyos[k], donde, if k == 1 and ancho { "el ancho" } else { "cuántos decimales" });
+        literales(mut c, hijo(ref c, arg, 0), u64, false);
+    }
+}
+
 /// El tipo de lo que da un método de un valor de tipo `r`.
 fn lo_que_da(c: mut Comprobador, m: ref Text, r: U32, primero: U32) -> U32 effects { alloc } {
     let text = c.t.b.texto;
@@ -2830,7 +2869,7 @@ fn lo_que_da(c: mut Comprobador, m: ref Text, r: U32, primero: U32) -> U32 effec
             uno(mut c, opcion, el)
         },
         "split" | "lines" => uno(mut c, lista, text),
-        "trim" | "to_upper" | "to_lower" | "join" | "to_text" | "{}" => text,
+        "trim" | "to_upper" | "to_lower" | "join" | "to_text" | "{}" | ":" => text,
         "copy" | "take" => r,
         "parse_float" => uno(mut c, opcion, f64),
         "to_f64" => f64,

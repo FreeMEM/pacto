@@ -1,6 +1,7 @@
 //! Análisis sintáctico: tokens → árbol, con los mismos errores (E0001–E0003) que el prototipo.
 
 use crate::ast::*;
+use crate::medidas;
 use crate::lexico::{ABRE_F, CIERRA_F, tokenize_fichero, Tk, Token, RESERVED_FUTURE};
 use crate::{Arreglo, Diag, Pos};
 use std::collections::HashMap;
@@ -1197,8 +1198,35 @@ impl Parser {
             }
             let v = self.expr(false)?;
             let vpos = v.pos;
-            todo = Some(suma(todo, Expr { k: ExprK::Method { recv: Box::new(v), nombre: EN_TEXTO.into(), args: vec![] }, pos: vpos }));
+            let args = self.como()?;
+            let nombre = if args.is_empty() { EN_TEXTO } else { COMO }.to_string();
+            todo = Some(suma(todo, Expr { k: ExprK::Method { recv: Box::new(v), nombre, args }, pos: vpos }));
         }
+    }
+
+    /// Lo que va detrás de los dos puntos de `{x:.2}`: los trozos escritos y, entre cada dos, la expresión de entre llaves.
+    fn como(&mut self) -> R<Vec<Arg>> {
+        let pos = self.cur().pos;
+        let suelto = |expr: Expr| Arg { modo: Modo::Own, pos: expr.pos, expr };
+        let mut args = vec![];
+        while let Tk::Como(s) = self.cur().tk.clone() {
+            args.push(suelto(Expr { k: ExprK::Str(s), pos: self.cur().pos }));
+            self.i += 1;
+            if matches!(self.cur().tk, Tk::Sigue(_)) {
+                let s = medidas::junta(&args);
+                let s = s.strip_prefix(':').unwrap_or(&s);
+                if medidas::lee(s).is_some() {
+                    return Ok(args);
+                }
+                return Err(Diag::nuevo("E0001", "sintaxis", format!("no se entiende cómo hay que escribirlo: ':{s}'"), pos)
+                    .con(vec![Arreglo::nuevo("como_escribirlo", medidas::consejo(s))]));
+            }
+            args.push(suelto(self.expr(false)?));
+            if !matches!(self.cur().tk, Tk::Como(_)) {
+                return Err(self.fallo_esperado("}"));
+            }
+        }
+        Ok(args)
     }
 
     fn primary(&mut self) -> R<Expr> {

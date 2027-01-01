@@ -97,7 +97,7 @@ pub fn huella(fuente: &str) -> String {
             let t = match &t.tk {
                 Tk::Int(n) => format!("Int({n})"),
                 Tk::Float(x, _) => format!("Float({})", x.to_bits()),
-                Tk::Str(s) | Tk::Sigue(s) => format!("Str({})", entre_comillas(s)),
+                Tk::Str(s) | Tk::Sigue(s) | Tk::Como(s) => format!("Str({})", entre_comillas(s)),
                 Tk::Ident(s) => format!("Ident({})", entre_comillas(s)),
                 Tk::Region(s) => format!("Region({})", entre_comillas(s)),
                 Tk::Kw(s) => format!("Kw({})", entre_comillas(s)),

@@ -523,7 +523,9 @@ fn operando(b: mut Baja, n: U32) -> U32 effects { alloc } {
         Que.O => corta(mut b, n, false),
         Que.Junta => {
             let ps = partes(ref b, n);
-            if ps.len() == 1 and que(ref b, ps[0]) == Que.EnTexto { return operando(mut b, ps[0]); }
+            if ps.len() == 1 and (que(ref b, ps[0]) == Que.EnTexto or es_como(ref b, ps[0])) {
+                return operando(mut b, ps[0]);
+            }
             if ps.len() > 2 or hay_en_texto(ref b, ref ps) { return une(mut b, ref ps, 0, f); }
             // `f"{a}{b}"` es `"" + a + b`: sin el vacío, son solo dos.
             if ps.len() == 2 {
@@ -1301,6 +1303,7 @@ fn metodo(b: mut Baja, n: U32) -> U32 effects { alloc } {
             let llena = nombres.numero(mut b.m.t.c.t.nombres, ref "llena");
             guarda(mut b, k, paso(Hace.Metodo, 0, llena, f), [vale(x), vale(y)])
         },
+        ":" => con_forma(mut b, n, f),
         "is_some" => es_la(mut b, de, 1),
         "is_none" | "is_ok" => es_la(mut b, de, 0),
         "is_err" => es_la(mut b, de, 1),
@@ -1530,6 +1533,40 @@ fn pisan(b: ref Baja, ps: ref List[U32], n: U64, e: U32) -> Bool effects { alloc
         if not da.is_empty() and nombra(ref b, e, ref da) { return true; }
     }
     false
+}
+
+/// Un valor que dice cómo se escribe: se escribe entero, y luego se le pone lo que falte hasta el ancho.
+fn con_forma(b: mut Baja, n: U32, f: U32) -> U32 effects { alloc } {
+    let texto = b.m.t.c.t.b.texto;
+    let de = hijo(ref b, n, 0);
+    let x = operando(mut b, de);
+    let suyos = [operando(mut b, hijo(ref b, n, k)) for k in 1..5];
+    let que = letra(ref b, n, 1);
+    let da = if que == b'.' {
+        let suyo = nombres.numero(mut b.m.t.c.t.nombres, ref "con_decimales");
+        guarda(mut b, texto, paso(Hace.Metodo, 0, suyo, f), [vale(x), vale(suyos[2])])
+    } else if que != 0 {
+        let suyo = nombres.numero(mut b.m.t.c.t.nombres, ref "en_base");
+        guarda(mut b, texto, paso(Hace.Metodo, 0, suyo, f), [vale(x), vale(suyos[0])])
+    } else if base_de(mut b, tipo(ref b, de)) == texto {
+        copia(mut b, x, texto)
+    } else {
+        guarda(mut b, texto, paso(Hace.Muestra, 0, 0, 0), [vale(x)])
+    };
+    if letra(ref b, n, 4) != 0 {
+        let suyo = nombres.numero(mut b.m.t.c.t.nombres, ref "ajusta");
+        let unidad = b.m.t.c.t.b.unidad;
+        let _nada = guarda(mut b, unidad, paso(Hace.Metodo, 0, suyo, f), [vale(da), vale(suyos[1]), vale(suyos[3])]);
+    }
+    da
+}
+
+/// La letra que lleva un método `:` en su hijo `k`, o 0.
+fn letra(b: ref Baja, n: U32, k: U64) -> U8 { b.m.t.textos[dato(ref b, hijo(ref b, n, k))].parse_u8().unwrap_or(0) }
+
+/// Si es el método `:`, el de un `{x:.2}`.
+fn es_como(b: ref Baja, n: U32) -> Bool effects { alloc } {
+    que(ref b, n) == Que.Metodo and base.texto(ref b.m.t.c, dato(ref b, n)) == ":"
 }
 
 fn hay_en_texto(b: ref Baja, ps: ref List[U32]) -> Bool { any(que(ref b, p) == Que.EnTexto for p in ps) }

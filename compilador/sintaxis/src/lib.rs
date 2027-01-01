@@ -7,6 +7,7 @@ pub use constantes::TOPE_DE_ARRAY;
 pub mod costumbres;
 pub mod formato;
 pub mod lexico;
+pub mod medidas;
 pub mod modulos;
 pub mod proceso;
 pub mod red;

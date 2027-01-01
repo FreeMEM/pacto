@@ -29,6 +29,8 @@ pub enum Tk {
     Str(String),
     /// Lo que sigue de un `f"…"` tras una `}`.
     Sigue(String),
+    /// Cómo se escribe lo de delante: los `:.2` de `{x:.2}`, con sus dos puntos. En `{x:>{ancho}.2}` son dos, `:>` y `.2`.
+    Como(String),
     Ident(String),
     /// Una región: `'a` (F3.3).
     Region(String),
@@ -50,7 +52,8 @@ impl Token {
             Tk::Int(n) => n.to_string(),
             Tk::Float(_, escrito) => escrito.clone(),
             Tk::Str(s) | Tk::Ident(s) => crate::py::repr(s),
-            Tk::Sigue(_) => crate::py::repr("}"),
+            Tk::Como(s) if s.starts_with(':') => crate::py::repr(":"),
+            Tk::Sigue(_) | Tk::Como(_) => crate::py::repr("}"),
             Tk::Region(r) => crate::py::repr(&format!("'{r}")),
             Tk::Kw(s) | Tk::P(s) => crate::py::repr(s),
             Tk::Eof => crate::py::repr("fin del archivo"),
@@ -178,7 +181,7 @@ pub fn tokenize_fichero(src: &str, fichero: u16) -> Result<(Vec<Token>, HashMap<
                 toks.push(Token { tk: Tk::P(ABRE_F), pos });
                 i = j + 1;
                 col += 2;
-                efes.push(Abierto { llaves: 0, inicio: pos, desde: 0 });
+                efes.push(Abierto { llaves: 0, grupos: 0, es_medida: false, inicio: pos, desde: 0 });
                 texto_f(&s, &mut i, &mut col, pos, line, &mut toks, &mut efes, Tk::Str)?;
                 continue;
             }
@@ -240,13 +243,40 @@ pub fn tokenize_fichero(src: &str, fichero: u16) -> Result<(Vec<Token>, HashMap<
                 f.llaves += 1;
             } else if c == '}' && f.llaves > 0 {
                 f.llaves -= 1;
-            } else if c == '}' {
-                let fpos = f.inicio;
-                i += 1;
-                col += 1;
-                if f.desde == toks.len() {
+            } else if matches!(c, '(' | '[') {
+                f.grupos += 1;
+            } else if matches!(c, ')' | ']') {
+                f.grupos = f.grupos.saturating_sub(1);
+            } else if c == '}' || (c == ':' && f.grupos == 0 && f.llaves == 0 && !f.es_medida) {
+                let (fpos, vacia, es_medida) = (f.inicio, f.desde == toks.len(), f.es_medida);
+                if c == '}' {
+                    i += 1;
+                    col += 1;
+                }
+                if vacia {
                     return Err(Diag::nuevo("E0001", "sintaxis", "unas llaves vacías no dicen qué escribir", Pos { columna: col, ..pos })
                         .con(vec![Arreglo::nuevo("escapar_llave", "para escribir una llave en un texto con f, ponla dos veces: '{{'")]));
+                }
+                if es_medida {
+                    efes.pop();
+                }
+                // Detrás de la expresión puede decir cómo se escribe, y ahí puede haber otra.
+                if c == ':' || es_medida {
+                    let pos = Pos { columna: col, ..pos };
+                    let hasta = s[i..].iter().position(|c| matches!(c, '{' | '}' | '"' | '\n')).map_or(n, |k| i + k);
+                    toks.push(Token { tk: Tk::Como(s[i..hasta].iter().collect()), pos });
+                    col += (hasta - i) as u32;
+                    i = hasta;
+                    if !matches!(s.get(i), Some('{' | '}')) {
+                        return Err(Diag::nuevo("E0001", "sintaxis", "falta la '}' de detrás de cómo se escribe", Pos { columna: col, ..pos })
+                            .con(vec![Arreglo::nuevo("cerrar_llave", "ciérrala antes de que acabe el texto: {x:.2}")]));
+                    }
+                    i += 1;
+                    col += 1;
+                    if s[i - 1] == '{' {
+                        efes.push(Abierto { llaves: 0, grupos: 0, es_medida: true, inicio: fpos, desde: toks.len() });
+                        continue;
+                    }
                 }
                 texto_f(&s, &mut i, &mut col, fpos, line, &mut toks, &mut efes, Tk::Sigue)?;
                 continue;
@@ -286,9 +316,12 @@ fn signo_de_otros(c: char) -> Option<&'static str> {
 pub const ABRE_F: &str = "f\"";
 pub const CIERRA_F: &str = "\"";
 
-/// Un `f"…"` a medias: las llaves abiertas dentro de su `{ }`, dónde empezó y cuántos tokens había al abrir esa `{`.
+/// Un `f"…"` a medias: las llaves, y los paréntesis y corchetes, abiertos dentro de su `{ }`, dónde empezó y cuántos tokens había al abrir esa `{`.
 struct Abierto {
     llaves: u32,
+    grupos: u32,
+    /// Si es un ancho o unos decimales: `{x:>{ancho}}`.
+    es_medida: bool,
     inicio: Pos,
     desde: usize,
 }
@@ -383,6 +416,7 @@ fn texto_f(s: &[char], i: &mut usize, col: &mut u32, inicio: Pos, linea: u32, to
         efes.pop();
     } else if let Some(f) = efes.last_mut() {
         f.desde = toks.len();
+        f.grupos = 0;
     }
     *i = j + 1;
     *col += 1;

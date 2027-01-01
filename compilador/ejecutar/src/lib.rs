@@ -898,9 +898,7 @@ impl<'p> Interprete<'p> {
                 let n = if let Valor::Int(n) = n { usize::try_from(n).unwrap_or(usize::MAX) } else { 0 };
                 let mut v = Vec::new();
                 if v.try_reserve_exact(n).is_err() {
-                    let _ = self.salida.flush();
-                    eprintln!("fallo en ejecución: no queda memoria");
-                    std::process::exit(3);
+                    self.sin_memoria();
                 }
                 v.extend((0..n).map(|_| x.copia()));
                 Ok(lista(v))
@@ -1253,6 +1251,12 @@ impl<'p> Interprete<'p> {
         Ok(v)
     }
 
+    fn sin_memoria(&mut self) -> ! {
+        let _ = self.salida.flush();
+        eprintln!("fallo en ejecución: no queda memoria");
+        std::process::exit(3);
+    }
+
     fn e_method(&mut self, recv: &Expr, n: &str, args: &[Arg], pos: Pos, env: &mut Vec<Marco>) -> R<Valor> {
         if let ExprK::Var(b) = &recv.k
             && self.enums.contains(b) && !Self::sombreado(env, b) {
@@ -1297,6 +1301,7 @@ impl<'p> Interprete<'p> {
         };
         Ok(match n {
             "to_text" | EN_TEXTO => Valor::Str(show(&r)),
+            COMO => Valor::Str(valores::con_forma(&r, args, &a).unwrap_or_else(|| self.sin_memoria())),
             "copy" => r.copia(),
             "len" => Valor::Int(largo(&r)),
             "byte_len" => Valor::Int(texto(&r).len() as i128),

@@ -1,0 +1,68 @@
+module oro.textos.medidas level 1
+
+// Detrás de los dos puntos va cómo se escribe: el ancho, los decimales o la base.
+
+type Linea {
+    nombre: Text,
+    total: F64,
+}
+
+enum Lado {
+    Uno,
+    Dos(n: I64),
+}
+
+type Poco = U8 where value < 100
+
+/// Una línea de la cuenta: el nombre a la izquierda y el total a la derecha.
+fn linea(l: ref Linea, ancho: U64) -> Text effects { alloc }
+    requires ancho < 40
+    ensures result.len() >= ancho
+{
+    f"{l.nombre:<{ancho}}{l.total:>10.2}"
+}
+
+fn dice(k: ref Key[Console], que: Text, n: U64) -> U64 effects { console.print } {
+    k.print(que);
+    n
+}
+
+fn decimales(k: ref Key[Console]) effects { console.print, alloc } {
+    let x = 3.14159;
+    let corto: F32 = 0.1;
+    k.print(f"[{x:.2}] [{x:8.3}] [{x:<8.1}] [{x:08.2}] [{-x:08.2}] [{x:.0}] [{corto:.10}] [{corto:6}]");
+    // Se redondea lo que vale de verdad; en un empate, al par.
+    k.print(f"{0.5:.0} {1.5:.0} {2.5:.0} {0.125:.2} {0.375:.2} {1.005:.2} {2.675:.2} {999.995:.2} {-0.001:.1}");
+    let cero = 0.0;
+    k.print(f"[{1.0 / cero:8.2}] [{-1.0 / cero:08.2}] [{cero / cero:08.1}] [{1.0e22:.1}] [{1.5:.20}]");
+}
+
+fn enteros(k: ref Key[Console]) effects { console.print, alloc } {
+    let n = -42;
+    let grande: U64 = 18446744073709551615;
+    let b: U8 = 200;
+    let menor: I64 = -9223372036854775808;
+    let p: Poco = 7;
+    k.print(f"[{n:6}] [{n:<6}] [{n:06}] [{n:x}] [{n:08b}] [{b:x}] [{b:X}] [{b:08b}] [{0:x}] [{p:02}] [{n:2}]");
+    k.print(f"{grande:x} {grande:b} {menor:x} {menor:25} {255:>6x}|{255:<6X}|{255:06x}");
+}
+
+fn main(k: Key[Console]) effects { console.print, alloc } {
+    decimales(ref k);
+    enteros(ref k);
+    let todas = [Linea { nombre: "pan", total: 1.5 }, Linea { nombre: "piña", total: 1234.567 }];
+    let ancho = max(l.nombre.len() for l in todas).unwrap_or(0) + 2;
+    for l in todas { k.print(linea(ref l, ancho)); }
+    // El ancho se cuenta en letras, y lo que no cabe no se corta.
+    k.print(f"[{"año":5}] [{"año":>5}] [{"日本":<4}] [{"":3}] [{"largo":2}] [{"a" + "b":>4}]");
+    let o: Option[I64] = Some(3);
+    k.print(f"[{Lado.Dos(4):>12}] [{Lado.Uno:<10}] [{o:>9}] [{[1, 2]:>8}] [{true:6}] [{():4}]");
+    // Primero lo que se escribe, luego el ancho y luego los decimales.
+    k.print(f"[{2.25:{dice(ref k, "ancho", 6)}.{dice(ref k, "decimales", 1)}}]");
+    let mut s = "";
+    for i, l in todas { s += f"{i:02}:{l.total:0{i + 7}.{i}} "; }
+    k.print(s);
+    k.print(f"{f"{7:03}":>6} {if s.is_empty() { 1 } else { 2 }:>3} {{{7:2}}} 12:30");
+    let t = f"{1.5:.1200}{"x":<300}{"x":>300}{5:0300}";
+    k.print(f"{t.len()} {t.ends_with("05")}");
+}

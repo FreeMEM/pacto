@@ -1,6 +1,8 @@
 //! Valores del intérprete, con la semántica de los objetos de Python del prototipo: listas y registros se
 //! comparten (varias celdas apuntan al mismo), y se copian a fondo solo donde el prototipo hace `deepcopy`.
 
+use pacto_sintaxis::ast::Arg;
+use pacto_sintaxis::medidas::{self, Cuanto};
 use std::cell::RefCell;
 use std::fmt::{self, Write};
 use std::path::PathBuf;
@@ -193,6 +195,51 @@ pub fn show(v: &Valor) -> String {
     let mut s = String::new();
     let _ = escribe(v, &mut s);
     s
+}
+
+/// `n` veces la misma letra, o None si no caben en la memoria.
+fn repite(c: &str, n: usize) -> Option<String> {
+    String::new().try_reserve_exact(n).ok().map(|()| c.repeat(n))
+}
+
+/// Lo que da el método `COMO`: un valor escrito como dicen `args`, que valen `dados`. None si no queda memoria.
+pub fn con_forma(v: &Valor, args: &[Arg], dados: &[Valor]) -> Option<String> {
+    let (como, ..) = medidas::abre(args)?;
+    let mut dadas = dados.iter().skip(1).step_by(2).map(|d| if let Valor::Int(n) = d { *n as usize } else { 0 });
+    let mut medida = |m: Cuanto| match m {
+        Cuanto::Nada => None,
+        Cuanto::Escrita(n) => Some(n as usize),
+        Cuanto::Dada => dadas.next(),
+    };
+    let (ancho, decimales) = (medida(como.ancho).unwrap_or(0), medida(como.decimales));
+    let s = match (v, decimales, como.base) {
+        // De los 1.074 en adelante son todo ceros.
+        (Valor::Float(x, _), Some(n), _) => {
+            let ceros = if x.is_finite() { n.saturating_sub(1074) } else { 0 };
+            format!("{x:.*}{}", n.min(1074), repite("0", ceros)?)
+        }
+        (Valor::Int(n), _, Some(b)) => {
+            let signo = if *n < 0 { "-" } else { "" };
+            let n = n.unsigned_abs();
+            match b {
+                'x' => format!("{signo}{n:x}"),
+                'X' => format!("{signo}{n:X}"),
+                _ => format!("{signo}{n:b}"),
+            }
+        }
+        _ => show(v),
+    };
+    let falta = ancho.saturating_sub(s.chars().count());
+    let es_numero = matches!(v, Valor::Int(_) | Valor::Float(..));
+    Some(match como.lado.unwrap_or(if es_numero { '>' } else { '<' }) {
+        '<' => s + &repite(" ", falta)?,
+        // `inf` y `NaN` no tienen cifras.
+        '0' if s.trim_start_matches('-').starts_with(|c: char| c.is_ascii_hexdigit()) => {
+            let (signo, cifras) = s.split_at(s.starts_with('-') as usize);
+            format!("{signo}{}{cifras}", repite("0", falta)?)
+        }
+        _ => repite(" ", falta)? + &s,
+    })
 }
 
 pub fn show_inner(v: &Valor) -> String {
