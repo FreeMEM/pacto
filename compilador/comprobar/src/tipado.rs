@@ -928,6 +928,8 @@ struct Tipador<'p> {
     /// El tipo que se le pasa a la expresión que viene es solo una pista, para los números escritos: no se convierte a él. El otro
     /// lado de una cuenta, otro caso de un `match` u otro elemento de una lista.
     pista: bool,
+    /// Lo que se tipa va al lado de un `==`: si es un `Some(x)`, `x` conserva su tipo.
+    compara: bool,
     sacan: HashMap<usize, usize>,
     fijas: Vec<Fija>,
 }
@@ -1613,12 +1615,14 @@ impl<'p> Tipador<'p> {
             let d = self.expr(der, esp_int.as_ref(), false, false);
             let bd = self.base(&d.ty);
             self.pista = true;
+            self.compara = compara;
             let i = self.expr(izq, Some(&bd).filter(|t| !compara || !no_cabe(izq, t)), false, false);
             (i, d)
         } else {
             let i = self.expr(izq, if es_literal(izq) || es_lista_escrita(izq) { esp_int.as_ref() } else { None }, false, false);
             let bi = self.base(&i.ty);
             self.pista = true;
+            self.compara = compara;
             let d = self.expr(der, Some(&bi).filter(|t| !compara || !no_cabe(der, t)), false, false);
             (i, d)
         }
@@ -1711,6 +1715,7 @@ impl<'p> Tipador<'p> {
     fn expr_sin(&mut self, e: &Expr, esp: Option<&TN>, consume: bool, returning: bool) -> TExpr {
         let pos = e.pos;
         let pista = std::mem::take(&mut self.pista);
+        let compara = std::mem::take(&mut self.compara);
         match &e.k {
             ExprK::Int(v) => self.entero(*v, *v, esp, pos, pos),
             ExprK::Float(x) => {
@@ -1905,7 +1910,7 @@ impl<'p> Tipador<'p> {
                 }
                 self.mk(TK::Registro(nombre.clone(), v), TN::Rec(nombre.clone()), pos)
             }
-            ExprK::Call { callee, args } => self.llamada(callee, args, esp, pos),
+            ExprK::Call { callee, args } => self.llamada(callee, args, esp, compara, pos),
             ExprK::Method { recv, nombre, args } if nombre == "fill" && matches!(&recv.k, ExprK::Var(b) if b == "Array" && self.buscar(b).is_none()) => {
                 let Some(TN::Array(a, n)) = esp.map(|t| self.base(t)) else {
                     self.e0901(pos, "Array.fill necesita el tipo escrito: let a: Array[U64, 8] = Array.fill(0);".into());
@@ -2109,6 +2114,21 @@ impl<'p> Tipador<'p> {
         no_se_juntan(&ba, &bb).then(|| (ancho(&ba), ancho(&bb), da))
     }
 
+    /// A qué se lleva `x` para compararlo con uno de tipo `t`: a él, si cabe siempre. Si no, se queda con el suyo: que no quepa es que
+    /// no son iguales.
+    fn para_comparar(&self, x: &TExpr, t: &TN) -> TN {
+        match (self.base(&x.ty), t) {
+            (TN::Int(suyo), TN::Int(a)) if IntT::comun(suyo, *a) != *a => TN::Int(suyo),
+            _ => t.clone(),
+        }
+    }
+
+    /// Dos `Option` de tipos distintos que se pueden comparar: llevan dos enteros, o uno es un tipo con condición.
+    fn opciones_parecidas(&self, a: &TN, b: &TN) -> bool {
+        let (TN::Opt(a), TN::Opt(b)) = (a, b) else { return false };
+        a != b && (self.base(a) == self.base(b) || matches!((self.base(a), self.base(b)), (TN::Int(_), TN::Int(_))))
+    }
+
     fn bin(&mut self, op: &str, izq: &Expr, der: &Expr, esp: Option<&TN>, pista: bool, pos: Pos) -> TExpr {
         if op == "and" || op == "or" {
             let a = self.expr(izq, Some(&TN::Bool), false, false);
@@ -2124,6 +2144,9 @@ impl<'p> Tipador<'p> {
                 (TN::Int(x), TN::Int(y)) => TN::Int(IntT::comun(*x, *y)),
                 _ => ba.clone(),
             };
+            if self.opciones_parecidas(&ba, &bb) {
+                return self.mk(TK::Cmp(o, caja(a), caja(b)), TN::Bool, pos);
+            }
             let a = self.coercer(a, &comun, izq.pos);
             let b = self.coercer(b, &comun, der.pos);
             return self.mk(TK::Cmp(o, caja(a), caja(b)), TN::Bool, pos);
@@ -2195,7 +2218,7 @@ impl<'p> Tipador<'p> {
         self.mk(TK::Variante(idx, v), TN::Enum(en.into()), pos)
     }
 
-    fn llamada(&mut self, callee: &Expr, args: &[Arg], esp: Option<&TN>, pos: Pos) -> TExpr {
+    fn llamada(&mut self, callee: &Expr, args: &[Arg], esp: Option<&TN>, compara: bool, pos: Pos) -> TExpr {
         if let ExprK::Field { base, nombre } = &callee.k
             && let ExprK::Var(b) = &base.k
             && self.enums.contains_key(b)
@@ -2206,11 +2229,14 @@ impl<'p> Tipador<'p> {
         match name.as_str() {
             "Some" => {
                 let inner = match esp.map(|t| self.base(t)) {
-                    Some(TN::Opt(a)) if !a.tiene_desconocido() => Some(*a),
+                    Some(TN::Opt(a)) if !a.tiene_desconocido() => Some(if compara { self.base(&a) } else { *a }),
                     _ => None,
                 };
                 let x = self.expr(&args[0].expr, inner.as_ref(), true, false);
-                let ty = inner.unwrap_or_else(|| x.ty.clone());
+                let ty = match inner {
+                    Some(t) if compara => self.para_comparar(&x, &t),
+                    t => t.unwrap_or_else(|| x.ty.clone()),
+                };
                 let x = self.coercer(x, &ty, args[0].pos);
                 return self.mk(TK::Variante(1, vec![x]), opt(ty), pos);
             }
@@ -2478,6 +2504,8 @@ impl<'p> Tipador<'p> {
             TN::Res(a, _) => (**a).clone(),
             _ => TN::Desconocido,
         };
+        // Lo que se busca no tiene que ser de los que hay: que no quepa es que no está.
+        let busca = nombre == "contains" && br != TN::Text;
         let (esp_arg, ret): (Option<TN>, TN) = match nombre {
             "len" | "byte_len" | "hash" => (None, TN::Int(U64)),
             "con_cero" | "utf8" => (None, opt(TN::Text)),
@@ -2490,7 +2518,7 @@ impl<'p> Tipador<'p> {
             "remove" => (Some(TN::Int(U64)), el.clone()),
             "truncate" | "swap" => (Some(TN::Int(U64)), TN::Unit),
             "get" => (Some(TN::Int(U64)), opt(el.clone())),
-            "contains" => (Some(if br == TN::Text { TN::Text } else { el.clone() }), TN::Bool),
+            "contains" => (Some(if busca { self.base(&el) } else { TN::Text }), TN::Bool),
             "split" => (Some(TN::Text), lista(TN::Text)),
             "lines" => (None, lista(TN::Text)),
             "trim" | "to_upper" | "to_lower" | "to_text" | EN_TEXTO => (None, TN::Text),
@@ -2517,6 +2545,10 @@ impl<'p> Tipador<'p> {
                 Some(_) if !mete && matches!(nombre, "get" | "insert" | "remove" | "swap") => {
                     let bx = self.base(&x.ty);
                     self.coercer(x, &bx, a.pos)
+                }
+                Some(t) if busca => {
+                    let va = self.para_comparar(&x, t);
+                    self.coercer(x, &va, a.pos)
                 }
                 Some(t) => self.coercer(x, t, a.pos),
                 None => x,
@@ -2946,6 +2978,7 @@ pub fn tipar(p: &Programa) -> Result<TPrograma, Vec<Diag>> {
         nace: None,
         abiertos: vec![],
         pista: false,
+        compara: false,
         sacan: HashMap::new(),
         fijas: vec![],
     };

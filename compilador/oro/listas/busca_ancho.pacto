@@ -1,0 +1,41 @@
+module busca_ancho level 1
+
+// Buscar un número entre los de otro tipo compara lo que valen: que no quepa es que no está, y no para.
+
+type Nota = U8 where value <= 10
+
+const PRIMOS: Array[U8, 5] = [2, 3, 5, 7, 11];
+
+fn estan(l: ref List[U8], a: U32, b: I64) -> Text effects { alloc } {
+    f"{a in l} {b in l} {a not in l} {l.contains(b)} {b in PRIMOS} {a & 255 in l}"
+}
+
+/// De uno con signo a uno sin él, y al revés: 255 y -1 tienen los mismos bits en 8.
+fn con_signo(l: ref List[I8], a: U8, b: U64) -> Text effects { alloc } { f"{a in l} {b in l} {a.wrap_i8() in l}" }
+
+/// Los de la lista llevan una condición, y el que se busca no la cumple.
+fn notas(l: ref List[Nota], a: U8, b: U32) -> Text effects { alloc } { f"{a in l} {b in l}" }
+
+fn primero(l: ref List[U8], a: U32, b: I64) -> Text effects { alloc } {
+    let o = l.get(0);
+    f"{o == Some(a)} {Some(b) == o} {o != Some(a)} {o in [Some(a), None]} {o == Some(1)}"
+}
+
+fn dos(x: Option[I8], y: Option[U64]) -> Text effects { alloc } { f"{x == y} {x != y}" }
+
+fn nota(o: Option[Nota], a: U8) -> Bool { o == Some(a) }
+
+fn main(k: Key[Console]) effects { console.print, alloc } {
+    k.print(estan(ref [1, 2, 3], 2, 3));
+    k.print(estan(ref [1, 2, 3], 258, -253));
+    k.print(con_signo(ref [-1, 5], 255, 18446744073709551615));
+    k.print(con_signo(ref [-1, 5], 5, 5));
+    k.print(f"{notas(ref [5, 10], 10, 5)} {notas(ref [5, 10], 200, 266)}");
+    k.print(primero(ref [1, 2], 1, 1));
+    k.print(primero(ref [1, 2], 257, -255));
+    k.print(primero(ref [], 1, 1));
+    k.print(
+        f"{dos(Some(5), Some(5))} {dos(Some(-1), Some(18446744073709551615))} {dos(None, None)} {dos(None, Some(0))}",
+    );
+    k.print(f"{nota(Some(3), 3)} {nota(Some(3), 99)} {nota(None, 99)}");
+}
