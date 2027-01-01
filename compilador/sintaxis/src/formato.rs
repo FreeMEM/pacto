@@ -35,7 +35,7 @@ fn fmt(e: &Expr, parent: u8) -> String {
         ExprK::Str(s) => format!("\"{}\"", s.replace('\\', "\\\\").replace('"', "\\\"")),
         ExprK::Bool(b) => if *b { "true" } else { "false" }.into(),
         ExprK::Unit => "()".into(),
-        ExprK::Var(n) => n.clone(),
+        ExprK::Var(n) | ExprK::Cte { nombre: n, .. } => n.clone(),
         ExprK::Old { expr, .. } => format!("old({})", fmt(expr, 0)),
         ExprK::Ref(x) => format!("ref {}", fmt(x, 0)),
         ExprK::Bin { op, izq, der } => {

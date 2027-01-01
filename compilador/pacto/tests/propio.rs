@@ -783,7 +783,7 @@ fn la_orden_hace_lo_mismo() {
         v.sort();
         v
     };
-    a_la_vez(&[en("fallos"), en("compilador/oro/avisos"), en("ejemplos"), en("compilador/oro/modulos-mal"), en("compilador/oro/genericos-mal"), en("compilador/oro/bits-mal")].concat(), |r| {
+    a_la_vez(&[en("fallos"), en("compilador/oro/avisos"), en("ejemplos"), en("compilador/oro/modulos-mal"), en("compilador/oro/genericos-mal"), en("compilador/oro/bits-mal"), en("compilador/oro/constantes-mal")].concat(), |r| {
         for a in [&["check", r][..], &["check", r, "--json"]] {
             assert_eq!(suya(a), de_rust(a), "{a:?}");
         }
@@ -804,7 +804,7 @@ fn la_orden_hace_lo_mismo() {
     todos.push(raros);
     let modelo = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/arbol/modelo.pacto").to_str().unwrap().to_string();
     todos.push(modelo);
-    todos.extend([en("compilador/oro/textos-mal"), en("compilador/oro/genericos-mal"), en("compilador/oro/par"), en("compilador/oro/bits")].concat());
+    todos.extend([en("compilador/oro/textos-mal"), en("compilador/oro/genericos-mal"), en("compilador/oro/par"), en("compilador/oro/bits"), en("compilador/oro/constantes")].concat());
     a_la_vez(&todos, |r| {
         for a in [&["explica", r][..], &["modelo", r, "--comprobaciones"]] { assert_eq!(suya(a), de_rust(a), "{a:?}"); }
         let x = suya(&["resumen", r]);
@@ -815,7 +815,7 @@ fn la_orden_hace_lo_mismo() {
     // Lo compilado, y lo que no se puede compilar.
     let tmp = Path::new(env!("CARGO_TARGET_TMPDIR")).join("orden");
     std::fs::create_dir_all(&tmp).unwrap();
-    let todos: Vec<String> = [en("ejemplos"), en("compilador/oro/modulos"), en("compilador/oro/salida"), en("compilador/oro/salida-mal"), en("compilador/oro/textos"),
+    let todos: Vec<String> = [en("ejemplos"), en("compilador/oro/modulos"), en("compilador/oro/constantes"), en("compilador/oro/salida"), en("compilador/oro/salida-mal"), en("compilador/oro/textos"),
         en("compilador/oro/externo"), en("compilador/oro/externo-mal"), en("compilador/oro/genericos-mal")].concat();
     let hechos = std::sync::atomic::AtomicUsize::new(0);
     a_la_vez(&todos, |r| {
@@ -831,7 +831,7 @@ fn la_orden_hace_lo_mismo() {
     });
     assert!(hechos.into_inner() > 10);
     // Lo que se ejecuta: lo mismo compilado que interpretado, con sus llaves, sus opciones y su plazo.
-    let todos: Vec<String> = [en("ejemplos"), en("fallos"), en("compilador/oro/salida"), en("compilador/oro/bucles"), en("compilador/oro/saca")].concat();
+    let todos: Vec<String> = [en("ejemplos"), en("fallos"), en("compilador/oro/constantes"), en("compilador/oro/salida"), en("compilador/oro/bucles"), en("compilador/oro/saca")].concat();
     a_la_vez(&todos, |r| if !r.contains("sqlite") && !r.contains("sin_fin") { assert_eq!(suya(&["run", r]), de_rust(&["run", r]), "{r}") });
     let saluda = "compilador/oro/opciones/saluda.pacto";
     for a in [&["run", saluda, "a", "b c", "--root"][..], &["run", saluda, "--root", ".", "--deny", "Console", "a"], &["run", saluda, "--", "--deny"],

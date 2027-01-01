@@ -42,6 +42,8 @@ pub enum Forma {
     Registro,
     /// `dato`: 1 si es público. Nombre, Tipo, la condición.
     Refinado,
+    /// `const X: T = v;`. `dato`: 1 si es pública. Nombre, Tipo, su valor.
+    Constante,
     /// `dato`: 1 si es pública. Nombre, Lista? de Nombre, Lista de Variante.
     Enumeracion,
     /// Un Campo por cada cosa que lleva.
@@ -80,6 +82,8 @@ pub enum Forma {
     Logico,
     Unidad,
     Variable,
+    /// Solo tras `propio.modulos`: una constante, donde se usa. Su ficha es su nombre. Tipo, y su valor ya calculado.
+    Cte,
     Parentesis,
     Viejo,
     /// `ref lugar`.
@@ -570,6 +574,36 @@ fn externo(p: mut Analizador) -> Result[(), Fallo] effects { alloc } {
     Ok(())
 }
 
+/// `const RELOJ: U64 = 3579545;`.
+fn constante(p: mut Analizador, publica: U64) -> Result[(), Fallo] effects { alloc } {
+    let base = p.pila.len();
+    let ficha = p.i;
+    p.i += 1;
+    let suya = p.i;
+    nombre(mut p, "el nombre de la constante")?;
+    let como = p.f[suya].texto.copy();
+    let alto = como.to_upper();
+    if alto != como or not p.f[suya].mayuscula {
+        let vale = alto != como and lexico.es_mayuscula(ref alto.bytes(), 0);
+        return Err(fallo_en(
+            ref p,
+            suya,
+            "E0001",
+            f"el nombre de una constante va en mayúsculas, y '{como}' no",
+            if vale { arregla("renombrar", f"llámala {alto}") } else { [] },
+        ));
+    }
+    if not come(mut p, ":") {
+        return Err(sintaxis(ref p, p.i, f"a la constante {como} le falta el tipo: const {como}: U64 = ...;"));
+    }
+    tipo(mut p)?;
+    exige(mut p, "=")?;
+    expresion(mut p, false)?;
+    exige(mut p, ";")?;
+    cierra(mut p, Forma.Constante, ficha, publica, base);
+    Ok(())
+}
+
 fn declaracion(p: mut Analizador) -> Result[(), Fallo] effects { alloc } {
     let base = p.pila.len();
     let publica: U64 = if come(mut p, "pub") { 1 } else { 0 };
@@ -582,9 +616,11 @@ fn declaracion(p: mut Analizador) -> Result[(), Fallo] effects { alloc } {
     }
     if hay(ref p, "type") { return tipo_nuevo(mut p, publica); }
     if hay(ref p, "enum") { return enumeracion(mut p, publica); }
+    // `const` solo es palabra clave aquí, delante de un nombre.
+    if hay_palabra(ref p, "const") and clase(ref p, 1) == Clase.Nombre { return constante(mut p, publica); }
     if es_reservada(ref p) { return Err(reservada(ref p, p.i, ": llegará en una versión posterior de Pacto")); }
     let que = if clase(ref p, 0) == Clase.Fin { "None" } else { como_se_ve(ref p.f[p.i]) };
-    Err(sintaxis(ref p, p.i, f"se esperaba fn, type o enum y hay {que}"))
+    Err(sintaxis(ref p, p.i, f"se esperaba fn, type, enum o const y hay {que}"))
 }
 
 fn tipo(p: mut Analizador) -> Result[(), Fallo] effects { alloc } {

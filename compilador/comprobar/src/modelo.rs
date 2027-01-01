@@ -312,7 +312,7 @@ pub fn modelo(p: &Programa) -> Value {
         }
     }
     let mut funciones: Vec<Map<String, Value>> = fns.claves.iter().map(|n| fn_model(fns.get(n).unwrap(), &fns)).collect();
-    let tipos: Vec<Value> = p.items.iter().filter(|i| i.clase() != "fn")
+    let tipos: Vec<Value> = p.items.iter().filter(|i| !matches!(i.clase(), "fn" | "const"))
         .map(|i| {
             let mut t = json!({"nombre": i.nombre(), "clase": i.clase()});
             if !i.tipos().is_empty() {

@@ -156,7 +156,7 @@ impl<'p> Interprete<'p> {
                 }
                 Item::Enum(e) => enums.push(e.nombre.clone()),
                 // Un programa con código de fuera no se interpreta: `pacto run` lo compila (F7).
-                Item::Externa(_) | Item::Recurso(_) => {}
+                Item::Externa(_) | Item::Recurso(_) | Item::Const(_) => {}
             }
         }
         Interprete {
@@ -717,6 +717,11 @@ impl<'p> Interprete<'p> {
             ExprK::Str(s) => Ok(Valor::Str(s.clone())),
             ExprK::Bool(b) => Ok(Valor::Bool(*b)),
             ExprK::Unit => Ok(Valor::Unit),
+            // Su número ya es de su tipo.
+            ExprK::Cte { tipo, valor, .. } => match (&valor.k, self.eval_k(valor, env)?) {
+                (_, Valor::Float(x, _)) => Ok(Valor::Float(x, tipo.nombre == "F32")),
+                (_, v) => Ok(v),
+            },
             ExprK::Var(n) => {
                 if n == "None" {
                     return Ok(none());

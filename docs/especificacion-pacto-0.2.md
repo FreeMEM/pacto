@@ -38,12 +38,17 @@ El código fuente es UTF-8. Las palabras clave están en inglés; los nombres, l
 | Efectos y contratos | `effects`, `requires`, `ensures`, `where`, `old`, `result`, `value` |
 | Valores | `true`, `false` |
 | Código de fuera | `unsafe`; y solo en su sitio, `extern`, `lib` y `drop` |
+| Solo en su sitio | `const`, al empezar una declaración |
 | Reservadas para después | `region`, `trait`, `impl` |
 
 - **Regiones.** Un apóstrofo y un nombre: `'a`, `'datos`. Solo van en la firma de una función.
 
 - **Nombres.** Valores y funciones en `snake_case`; tipos y variantes en `PascalCase`. `pacto fmt` escribe un programa de su única forma (véase "Formato").
 - **Enteros.** `42`, `1_000_000`, `0xFF`. Un literal no tiene tipo fijo hasta que se usa. Si nada lo dice, `I64`, o `U64` si no cabe; uno mayor que el mayor `U64` es un error de sintaxis (E0001). Si no cabe en el tipo que toma, no compila (E0707): `let x: U8 = 300;`, o `x + 300` con `x: U8`. Tampoco un caso de un `match` con un número que no cabe en lo que se mira, porque no encajaría nunca. Al comparar, en cambio, conserva el suyo: `x < 300` vale con `x: U8`.
+- **Constantes.** `const RELOJ: U64 = 3579545;`, fuera de las funciones, y con `pub` si se usa desde otro módulo. Su nombre va en mayúsculas y su tipo se escribe siempre (E0001 si no): un número, `Bool` o `Text` (E0713 con otro). Su valor se calcula al compilar, así que solo lleva valores escritos, otras constantes, en cualquier orden, y cuentas entre ellos con `+ - * / %` y, entre enteros, `<< >> & | ^` (E0713 si lleva otra cosa, E0714 si depende de sí misma). Esas cuentas entre enteros son exactas, del menor `I64` al mayor `U64`: solo importa que quepa el resultado (E0707). Las de decimales se hacen en `F64`.
+  - Usarla es como escribir su número, pero con su tipo: si `ESCALON` es `U8`, `x + ESCALON * 2` se hace en `U8`. El compilador ve cuánto vale: `l[i & TAPA]` no lleva comprobación si `TAPA` deja `i` dentro de la lista, y dividir entre una que vale 0 no compila (E0712).
+  - Sirve de tamaño, `Array[U8, CANALES]`, y de caso de un `match`, `chip.SILENCIO => …`, menos si lleva decimales (E0713). Una variable con el mismo nombre la tapa, y mientras tanto no sirve de caso.
+  - No es una función ni una variable: ni `RELOJ()` (E0101) ni `RELOJ = 3` (E0401). Una lista o un `Array` no pueden ser constantes.
 - **Texto.** Entre comillas dobles, con `\n`, `\r`, `\t`, `\0`, `\"` y `\\`. Otra letra tras la barra es E0001.
 - **Valores en un texto.** Con una `f` delante, lo que va entre llaves es una expresión: `f"hola {nombre}, {n + 1} veces"` vale lo mismo que `"hola " + nombre + ", " + (n + 1).to_text() + " veces"`, y también usa `alloc`. Un texto se lee, no se entrega. Una llave de verdad se escribe doble, `{{` y `}}`. Sin la `f`, las llaves de un texto son llaves.
 - **Comentarios.** `//` hasta el final de la línea.
@@ -478,7 +483,7 @@ fn main(out: Key[Console]) effects { alloc, console.print } {
 ```
 
 - **El nombre de un módulo es su ruta** desde la raíz del proyecto: `util.texto` vive en `util/texto.pacto` (E1101 si no está, E1102 si su cabecera dice otro nombre). La raíz es la carpeta del archivo de entrada menos tantas carpetas como tramos tenga su nombre antes del último: `ejemplos/informe.pacto` con `module ejemplos.informe` tiene la raíz arriba de `ejemplos/`.
-- **Los `use` van tras la cabecera.** `use a.b.c` deja usar lo público de `c` como `c.nombre` (funciones, tipos, `c.Color.Rojo`, `c.Punto { x: 1 }`); `use a.b.c.{x, Y}` trae esos nombres sin prefijo.
+- **Los `use` van tras la cabecera.** `use a.b.c` deja usar lo público de `c` como `c.nombre` (funciones, constantes, tipos, `c.Color.Rojo`, `c.Punto { x: 1 }`); `use a.b.c.{x, Y}` trae esos nombres sin prefijo.
 - **Solo lo `pub` se ve desde fuera** (E1103; el arreglo, poner `pub`, pide revisión). Los campos de un registro público se ven todos.
 - **Sin ciclos entre módulos** (E1104) y **`main` solo en el archivo de entrada** (E1105). Las llaves siguen naciendo en `main` y pasan a otros módulos como parámetros.
 - **Un nombre local no tapa un módulo** ni algo traído con `use` (E1106).
@@ -542,7 +547,7 @@ error[E0201] 'print' sobre una llave Console usa el efecto 'console.print', que 
 | E0506–E0508 | Copia escondida (guardar una vista, o sacar algo de una lista o de un préstamo), vista de un temporal, región sin declarar |
 | E0601 | `match` incompleto |
 | E0602 | Un nombre entre los casos de `a \| b` |
-| E0701–E0712 | Número de argumentos, campos, tipo desconocido, `?` mal usado, falta el retorno, tipos incompatibles, desplazar tantos bits como tiene el tipo, cambiar el signo de un entero sin signo, `break` o `continue` fuera de un bucle, un tipo que se contiene a sí mismo, dividir un entero entre un 0 escrito |
+| E0701–E0714 | Número de argumentos, campos, tipo desconocido, `?` mal usado, falta el retorno, tipos incompatibles, desplazar tantos bits como tiene el tipo, cambiar el signo de un entero sin signo, `break` o `continue` fuera de un bucle, un tipo que se contiene a sí mismo, dividir un entero entre un 0 escrito, una constante cuyo valor no se puede calcular al compilar, o que depende de sí misma |
 | E0801 | `main` mal formado |
 | E0901 | Tipo que no se puede saber (una lista vacía sin tipo, `Array.fill` donde nada dice cuántos elementos lleva), o dos que no se convierten sin copiar algo entero (`List[U8]` donde se pide `List[U64]`). Lo dice `check`, pero solo cuando ya no hay otros errores |
 | E1101–E1106 | Módulos: no se encuentra, su nombre no es su ruta, algo que no es `pub`, ciclo, `main` fuera del archivo de entrada, nombre local que tapa un módulo |
@@ -646,7 +651,8 @@ Esta es la gramática de 0.2 (la del prototipo es la de 0.1, sin regiones, `ref`
 ```
 program    = "module" path [ "level" INT ] { item } ;
 path       = IDENT { "." IDENT } ;
-item       = [ "pub" ] ( fn | record | refined | enum ) | extern ;
+item       = [ "pub" ] ( fn | record | refined | enum | const ) | extern ;
+const      = "const" IDENT ":" type "=" expr ";" ;
 extern     = "extern" STRING "lib" STRING "{" { ( "type" IDENT "drop" IDENT | extern_fn ) ";" } "}" ;
              (* extern_fn: una fn sin regiones, contratos ni bloque *)
 

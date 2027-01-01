@@ -284,6 +284,7 @@ impl<'a> Comprobador<'a> {
                     self.externas.insert(nombre.clone());
                     self.fns.insert(nombre, &x.f);
                 }
+                Item::Const(_) => {}
                 Item::Recurso(r) => {
                     self.con_extern.insert(r.pos.fichero);
                     self.recursos.insert(nombre);
@@ -325,7 +326,7 @@ impl<'a> Comprobador<'a> {
                         self.check_pure_expr(r);
                     }
                 }
-                Item::Fn(_) | Item::Externa(_) | Item::Recurso(_) => {}
+                Item::Fn(_) | Item::Externa(_) | Item::Recurso(_) | Item::Const(_) => {}
             }
         }
         self.check_sin_fin();

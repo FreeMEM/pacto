@@ -1060,7 +1060,7 @@ impl<'p> Tipador<'p> {
     /// Lo que se presta. Una variable, o una parte de ella, tal cual; algo recién hecho, del tipo que se pide, como si antes
     /// se guardara en una variable.
     fn prestado(&mut self, e: &Expr, pide: &TN) -> TExpr {
-        if raiz(e).is_some_and(|n| self.buscar(n).is_some()) || matches!(e.k, ExprK::Str(_)) {
+        if raiz(e).is_some_and(|n| self.buscar(n).is_some()) || matches!(e.escrito().k, ExprK::Str(_)) {
             return self.expr(e, None, false, false);
         }
         let pide = self.base(pide);
@@ -1345,6 +1345,10 @@ impl<'p> Tipador<'p> {
             ExprK::Str(s) => self.mk(TK::Str(s.clone()), TN::Text, pos),
             ExprK::Bool(b) => self.mk(TK::Bool(*b), TN::Bool, pos),
             ExprK::Unit => self.mk(TK::Unit, TN::Unit, pos),
+            ExprK::Cte { tipo, valor, .. } => {
+                let t = self.tn(tipo);
+                self.expr_sin(valor, Some(&t), consume, returning)
+            }
             ExprK::Var(n) if n == "None" && self.buscar(n).is_none() => {
                 let inner = match esp.map(|t| self.base(t)) {
                     Some(TN::Opt(a)) => *a,
@@ -2291,6 +2295,7 @@ pub fn tipar(p: &Programa) -> Result<TPrograma, Vec<Diag>> {
             Item::Externa(x) => {
                 t.fns.insert(x.f.nombre.clone(), &x.f);
             }
+            Item::Const(_) => {}
             Item::Recurso(r) => {
                 t.recursos.insert(r.nombre.clone(), r.cierre.clone());
             }

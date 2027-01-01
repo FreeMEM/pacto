@@ -274,7 +274,7 @@ impl<'a> Comprobador<'a> {
                 if let Some(o) = self.vista_de(recv) {
                     return Some(o);
                 }
-                if matches!(recv.k, ExprK::Str(_)) {
+                if matches!(recv.escrito().k, ExprK::Str(_)) {
                     return Some(vec![]);
                 }
                 let v = self.lookup(Self::root_var(recv)?)?;
@@ -591,7 +591,7 @@ impl<'a> Comprobador<'a> {
             // `None` y `Arbol.Vacio` no son variables: se hacen ahí.
             match Self::root_var(&a.expr).filter(|n| a.modo == Modo::Mut || self.lookup(n).is_some()) {
                 // Un literal de texto se presta para leer: está en memoria estática y no es de nadie.
-                None if a.modo == Modo::Ref && matches!(a.expr.k, ExprK::Str(_)) => {
+                None if a.modo == Modo::Ref && matches!(a.expr.escrito().k, ExprK::Str(_)) => {
                     t = self.expr(&a.expr, false, false);
                 }
                 // Algo recién hecho se presta como si antes se guardara en una variable, que muere al acabar la sentencia.

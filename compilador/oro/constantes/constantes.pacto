@@ -1,0 +1,73 @@
+module constantes level 1
+
+// Una constante vale lo mismo que su número escrito, pero con su tipo.
+
+use util.chip
+use util.chip.{CANALES, NOMBRE}
+
+// El orden no importa.
+const TAPA: U64 = VENTANA - 1;
+
+const VENTANA: U64 = CANALES;
+const CIENTO: U8 = (2 + 3) * 20 + 1000 / 7 % 2;
+const BITS: U32 = 0xFF00 >> 4 & 0xFF | 1 ^ 3;
+const ABAJO: I32 = -40;
+const EL_MAYOR: U64 = 18446744073709551615;
+const EL_MENOR: I64 = -9223372036854775808;
+
+// Las cuentas son exactas: solo importa que quepa el resultado.
+const LEJOS: I8 = 1000 - 999 * 1;
+
+const MITAD: F64 = 1 / 2.0;
+const PI: F64 = 3.141592653589793;
+const TAU: F64 = 2 * PI;
+const CORTO: F32 = 0.1;
+const MENOS_CERO: F64 = -0.0;
+const DEPURA: Bool = false;
+const LEMA: Text = "sin \"prisa\" ñ";
+
+type Canal = U64 where value < chip.CANALES
+
+fn que(nota: U8) -> Text effects { alloc } {
+    match nota {
+        chip.SILENCIO => "silencio".copy(),
+        0 | CIENTO => "suena".copy(),
+        _ => "otra".copy(),
+    }
+}
+
+fn de_texto(t: ref Text) -> Bool { match t { NOMBRE => true, _ => false } }
+
+fn canal(l: ref Array[U8, chip.CANALES], k: U64) -> U8
+    requires k < EL_MAYOR
+{
+    l[k & TAPA]
+}
+
+// El `N` de una genérica y una variable tapan a la constante de su nombre.
+const N: U64 = 3;
+
+fn largo[N: Size](l: ref Array[U8, N]) -> U64 { l.len() + N }
+
+fn main(out: Key[Console]) effects { console.print, alloc } {
+    out.print(f"{chip.RELOJ} {CANALES} {NOMBRE} {TAPA} {CIENTO} {BITS} {ABAJO} {LEJOS}");
+    out.print(f"{EL_MAYOR} {EL_MENOR} {MITAD} {TAU} {CORTO} {MENOS_CERO} {DEPURA} {LEMA}");
+    out.print(f"{que(0x9F)} {que(100)} {que(2)} {de_texto(ref "YM2612")} {NOMBRE.len()} {NOMBRE.starts_with("YM")}");
+    let suyos = chip.volumenes();
+    let otros: Array[U8, N] = Array.fill(1);
+    out.print(f"{canal(ref suyos, 1000)} {largo(ref suyos)} {largo(ref otros)}");
+    let mut t = LEMA;
+    t += "!";
+    out.print(t);
+    let TAPA = 5;
+    out.print(TAPA);
+    let elegido: Canal = CANALES - 1;
+    // `CIENTO` es U8: aquí pasa a U32, y la cuenta se hace en ese tipo.
+    let ancho: U32 = CIENTO;
+    out.print(ancho * 1000 + elegido);
+    for k in 0..VENTANA { if k in [N, TAPA] { out.print(k); } }
+    let mut suma: F32 = 1.0;
+    suma += CORTO;
+    out.print(suma);
+    if not DEPURA { out.print("fin"); }
+}

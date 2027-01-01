@@ -214,7 +214,7 @@ impl<'a> Mira<'a> {
                 self.bloque(cuerpo);
                 self.vivas.truncate(antes);
             }
-            ExprK::Int(_) | ExprK::Float(_) | ExprK::Str(_) | ExprK::Bool(_) | ExprK::Unit => {}
+            ExprK::Int(_) | ExprK::Float(_) | ExprK::Str(_) | ExprK::Bool(_) | ExprK::Unit | ExprK::Cte { .. } => {}
         }
     }
 }

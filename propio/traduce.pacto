@@ -982,25 +982,6 @@ fn recorre(r: mut Traductor, n: U32) effects { alloc } {
 
 // --- las expresiones ---
 
-/// Un número en decimal, en binario.
-pub fn en_f64(t: ref Text) -> F64 effects { alloc } {
-    let bits = decimal.en_bits(ref t, false);
-    let mut e: U64 = (bits >> 52) & 2047;
-    let mut m = bits & 4503599627370495;
-    if e == 0 { e = 1; } else { m = m | 4503599627370496; }
-    // Es `m` por 2 elevado a `e - 1075`. De potencia en potencia todas las cuentas son exactas.
-    let mut x = m.to_f64();
-    while e > 1075 {
-        x = x * 2.0;
-        e -= 1;
-    }
-    while e < 1075 {
-        x = x / 2.0;
-        e += 1;
-    }
-    if bits >> 63 == 1 { -x } else { x }
-}
-
 fn argumento(r: ref Traductor, n: U32, k: U64) -> U32 { hijo(ref r.t.c, hijo(ref r.t.c, n, k + 1), 0) }
 
 /// `Color.Rojo(x)`: `n` es la llamada, o el nombre solo.
@@ -1326,6 +1307,25 @@ fn cambia(r: mut Traductor, n: U32) effects { alloc } {
     }
 }
 
+/// Lo que vale una constante. Su número ya es de su tipo.
+fn cte(r: mut Traductor, n: U32, f: U32) effects { alloc } {
+    let mut x = hijo(ref r.t.c, n, 1);
+    let menos = forma(ref r.t.c, x) == Forma.Unario;
+    if menos { x = hijo(ref r.t.c, x, 0); }
+    let como = r.t.c.l.fichas[ficha(ref r.t.c, x)].texto.copy();
+    let v = match forma(ref r.t.c, x) {
+        Forma.Entero => { valores.de_entero(ref enteros.entero(menos, numero(ref como))) },
+        Forma.Decimal => {
+            let suyo = decimal.en_f64(ref como);
+            let tipo = r.t.c.l.fichas[ficha(ref r.t.c, hijo(ref r.t.c, n, 0))].texto == "F32";
+            valores.decimal(if menos { -suyo } else { suyo }, tipo)
+        },
+        Forma.Texto => valores.de_texto(mut r.m, como),
+        _ => valores.logico(como != "false"),
+    };
+    constante(mut r, v, f);
+}
+
 fn calcula(r: mut Traductor, n: U32) effects { alloc } {
     let f = ficha(ref r.t.c, n);
     match forma(ref r.t.c, n) {
@@ -1340,7 +1340,7 @@ fn calcula(r: mut Traductor, n: U32) effects { alloc } {
             }
         },
         Forma.Decimal => {
-            let x = en_f64(ref r.t.c.l.fichas[f].texto);
+            let x = decimal.en_f64(ref r.t.c.l.fichas[f].texto);
             let de_32 = dice(ref r.datos.decimales, ref r.datos, f) == 2;
             constante(mut r, valores.decimal(x, de_32), f);
         },
@@ -1353,6 +1353,7 @@ fn calcula(r: mut Traductor, n: U32) effects { alloc } {
             constante(mut r, valores.logico(si), f);
         },
         Forma.Unidad => unidad(mut r),
+        Forma.Cte => cte(mut r, n, f),
         Forma.Variable => {
             let x = base.nombre_de(mut r.t.c, n);
             let suya = if x == r.m.nada { None } else { busca(ref r, x) };

@@ -272,7 +272,7 @@ fn del_preludio(c: mut Comprobador) effects { alloc } {
 
 /// Lo que está mal en un programa que se ha leído bien.
 pub fn comprueba(p: Programa) -> Comprobador effects { alloc } {
-    let Programa { l, modulos: suyos, rutas: _, fuentes: _, con_doc, docs: _, errores: _ } = p;
+    let Programa { l, modulos: suyos, rutas: _, fuentes: _, con_doc, docs: _, errores: _, puestas } = p;
     let tipo_de: List[U32] = [0; l.arbol.nodos.len()];
     let se_tira: List[Bool] = [false; l.fichas.len()];
     let mut cosas: List[U32] = [];
@@ -281,6 +281,7 @@ pub fn comprueba(p: Programa) -> Comprobador effects { alloc } {
         modulos.declaraciones(ref l, m.raiz, mut cosas);
         empieza.push(m.empieza);
     }
+    empieza += puestas;
     let nivel = analizador.hijo(ref l.arbol, suyos[0].raiz, 1);
     let con_contratos = nivel == 0 or analizador.en_decimal(ref l.fichas[l.arbol.nodos[nivel].ficha].texto) != "0";
     let mut c = Comprobador {
@@ -293,6 +294,7 @@ pub fn comprueba(p: Programa) -> Comprobador effects { alloc } {
         decl: [],
         tipo_de,
         empieza,
+        ficheros: suyos.len(),
         con_extern: [],
         circulares: [],
         enumerados: [],
