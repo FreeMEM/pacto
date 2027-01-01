@@ -1,0 +1,109 @@
+module anade_escritas
+
+// `l += [a, b]` y `l += [v for x in y]` meten cada valor en `l`, sin hacer otra lista, y se nota solo en lo que tardan: lo que mira
+// `l` ve lo que había antes, y si se sale a medias de la función no se ha metido nada.
+
+type Caja {
+    a: List[U32],
+    b: List[U32],
+    n: U32,
+    t: List[Text],
+}
+
+type Par {
+    x: U32,
+    y: U32,
+}
+
+fn a_si_misma(l: mut List[U32]) effects { alloc } {
+    l += [l[0], l[1], l.len().wrap_u32()];
+    l += [x + 1 for x in l];
+    l += [l[k] for k in 0..2];
+}
+
+fn otra_parte(c: mut Caja) effects { alloc } {
+    c.a += [x * c.n for x in c.b];
+    c.b += [c.a[0], c.b[0], c.n];
+    c.t += [f"{x}" for x in c.a if x > 1];
+    c.t += ["a", c.t[0].copy(), f"{c.t.len()}"];
+    c.t += [t + "!" for t in c.t];
+}
+
+fn sube(n: mut U32) -> U32 {
+    n += 1;
+    n
+}
+
+fn cambia_otra(c: mut Caja) effects { alloc } {
+    c.a += [sube(mut c.n) for _ in 0..3];
+    c.b += [sube(mut c.n), sube(mut c.n)];
+}
+
+fn en_indice(l: mut List[List[U32]], i: U32) effects { alloc } {
+    l[i] += [l[1 - i].len().wrap_u32(), 5];
+    l[i] += [x for x in l[1 - i]];
+    l[-1] += [7; 2];
+    l += [[i], []];
+    l += [[k, i] for k in 0..2];
+}
+
+fn con_salida(l: mut List[U8], t: ref List[Text]) -> Option[U32] effects { alloc } {
+    l += [x.parse_u8()? for x in t];
+    Some(1)
+}
+
+fn con_salida_dos(l: mut List[U8], t: ref List[Text]) -> Option[U32] effects { alloc } {
+    l += [t[0].parse_u8()?, t[1].parse_u8()?];
+    Some(1)
+}
+
+fn primero['a](l: ref['a] List[U32]) -> ref['a] U32 { ref l[0] }
+
+fn de_ella(l: mut List[U32]) effects { alloc } {
+    l += [primero(ref l).copy(), primero(ref l).copy()];
+    l += [primero(ref l).copy() for _ in 0..2];
+}
+
+fn pares(l: mut List[Par], m: List[Text], n: Text) -> List[Text] effects { alloc } {
+    l += [Par { x: 1, y: 2 }, l[0].copy()];
+    l += [Par { x: p.y, y: p.x } for p in l];
+    let mut m = m;
+    m += [n, "z"];
+    m += [if p.x == 1 { "uno" } else { f"{p.x}" } for p in l];
+    m
+}
+
+fn anidada(l: mut List[List[U32]]) effects { alloc } {
+    l += [
+        {
+            let mut m: List[U32] = [k];
+            m += [j * k for j in 1..3];
+            m
+        }
+        for k in 1..4
+    ];
+}
+
+fn main(k: Key[Console]) effects { console.print, alloc } {
+    let mut l: List[U32] = [1, 2];
+    a_si_misma(mut l);
+    k.print(f"{l}");
+    de_ella(mut l);
+    k.print(f"{l}");
+    let mut c = Caja { a: [1], b: [3, 4], n: 10, t: [] };
+    otra_parte(mut c);
+    k.print(f"{c.a} {c.b} {c.t}");
+    cambia_otra(mut c);
+    k.print(f"{c.a} {c.b} {c.n}");
+    let mut m: List[List[U32]] = [[1, 2], [3]];
+    en_indice(mut m, 0);
+    k.print(f"{m}");
+    anidada(mut m);
+    k.print(f"{m}");
+    let mut b: List[U8] = [9];
+    k.print(f"{con_salida(mut b, ref ["1", "x"])} {b} {con_salida(mut b, ref ["1", "2"])} {b}");
+    k.print(f"{con_salida_dos(mut b, ref ["3", "x"])} {b} {con_salida_dos(mut b, ref ["3", "4"])} {b}");
+    let mut p = [Par { x: 8, y: 9 }];
+    let t = pares(mut p, ["m"], "n");
+    k.print(f"{[q.x for q in p]} {t}");
+}

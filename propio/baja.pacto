@@ -1801,12 +1801,103 @@ fn empuja(b: mut Baja, en: U32, l: U32, xs: List[Arg], f: U32) effects { alloc }
     tras_cambio(mut b, en, l, false, f);
 }
 
+/// Cuántos valores de una lista escrita se meten en otra de uno en uno. Si son más, sale mejor hacerla y copiarla entera.
+const DE_UNO_EN_UNO: U64 = 8;
+
+/// `l += [a, b]` es `l.push(a); l.push(b);`, con los dos calculados antes, y `l += [v for x in y]`, `for x in y { l.push(v); }`.
+/// `false` si `otra` no es ninguna de las dos, o no se puede hacer así.
+fn anade(b: mut Baja, en: U32, otra: U32, f: U32) -> Bool effects { alloc } {
+    if que(ref b, otra) == Que.Lista and cuantos(ref b, otra) <= DE_UNO_EN_UNO {
+        let l = lugar(mut b, en);
+        let xs = tomados(mut b, otra);
+        let os = [suelto(mut b, x.n, tipo(ref b, hijo(ref b, otra, j))) for j, x in xs];
+        let push = nombres.numero(mut b.m.t.c.t.nombres, ref "push");
+        let unidad = b.m.t.c.t.b.unidad;
+        for o in os { let _nada = guarda(mut b, unidad, paso(Hace.Metodo, 0, push, f), [vale(l), vale(o)]); }
+        tras_cambio(mut b, en, l, true, f);
+        return true;
+    }
+    if not cabe_en(ref b, otra, en) { return false; }
+    let l = lugar(mut b, en);
+    let v = b.base + dato(ref b, hijo(ref b, otra, 0));
+    // Mientras se hace, la lista que sería suya es la otra.
+    let suya_es = b.m.variables[v].operando;
+    b.m.variables[v].operando = l;
+    let _nada = operando(mut b, hijo(ref b, hijo(ref b, otra, 1), 0));
+    b.m.variables[v].operando = suya_es;
+    tras_cambio(mut b, en, l, true, f);
+    true
+}
+
+/// Si `n` es un `[v for x in y]` que puede ir metiendo cada valor en `en`: no mira lo que hay en ella ni cambia cuál es, y no se sale
+/// de la función con unos metidos y otros no.
+fn cabe_en(b: ref Baja, n: U32, en: U32) -> Bool effects { alloc } {
+    if que(ref b, n) != Que.Bloque or cuantos(ref b, n) != 3 or que(ref b, hijo(ref b, n, 0)) != Que.Let {
+        return false;
+    }
+    let v = b.base + dato(ref b, hijo(ref b, n, 0));
+    if base.texto(ref b.m.t.c, b.m.variables[v].nombre) != "[" { return false; }
+    let para = hijo(ref b, n, 1);
+    not puede_salir(ref b, para) and not lo_mira(ref b, para, en) and not pisan(ref b, ref [para], 0, en)
+}
+
+/// Un valor que se copia solo, sacado del sitio en el que está si no es ya de un temporal o una variable: ese sitio puede cambiar.
+fn suelto(b: mut Baja, x: U32, k: U32) -> U32 effects { alloc } {
+    let suyo = es_lugar(ref b, x) and (not es_variable(ref b, x) or es_direccion(ref b, x));
+    if suyo and se_copia(mut b, k) { guarda_lo_de(mut b, x, k) } else { x }
+}
+
+/// Lo que hay que andar para llegar a un lugar desde su variable.
+fn pasos(b: ref Baja, n: U32, da: mut List[U32]) effects { alloc } {
+    if que(ref b, n) in [Que.Campo, Que.Indice, Que.Carga] {
+        pasos(ref b, hijo(ref b, n, 0), mut da);
+        da.push(n);
+    }
+}
+
+/// Si dos lugares pueden ser el mismo, o uno parte del otro.
+fn se_tocan(b: ref Baja, x: U32, y: U32) -> Bool effects { alloc } {
+    let mut xs: List[U32] = [];
+    let mut ys: List[U32] = [];
+    pasos(ref b, x, mut xs);
+    pasos(ref b, y, mut ys);
+    let de_otro = any(
+        que(ref b, p) == Que.Campo and que(ref b, ys[k]) == Que.Campo and dato(ref b, p) != dato(ref b, ys[k])
+        for k, p in xs
+        if k < ys.len()
+    );
+    raiz_de(ref b, x) == raiz_de(ref b, y) and not de_otro
+}
+
+/// Si para calcular `n` se mira algo de lo que hay en el lugar `en`, o algo que lo lleva dentro.
+fn lo_mira(b: ref Baja, n: U32, en: U32) -> Bool effects { alloc } {
+    if raiz_de(ref b, n) == 0 { return any(lo_mira(ref b, hijo(ref b, n, j), en) for j in 0..cuantos(ref b, n)); }
+    let mut va = n;
+    while que(ref b, va) != Que.Local {
+        if que(ref b, va) == Que.Indice and lo_mira(ref b, hijo(ref b, va, 1), en) { return true; }
+        va = hijo(ref b, va, 0);
+    }
+    se_tocan(ref b, n, en)
+}
+
+/// Si al calcularla se puede salir de la función.
+fn puede_salir(b: ref Baja, n: U32) -> Bool {
+    que(ref b, n) in [Que.Intenta, Que.Devuelve]
+        or any(puede_salir(ref b, hijo(ref b, n, j)) for j in 0..cuantos(ref b, n))
+}
+
 fn cambia(b: mut Baja, n: U32) effects { alloc } {
     let en = hijo(ref b, n, 0);
     let k = tipo(ref b, en);
     let nuevo = hijo(ref b, n, 1);
     let junta = k == b.m.t.c.t.b.texto or tipos.nombre(ref b.m.t.c.t, k) == b.m.t.c.t.s.lista;
     let juntos = a_medias(ref b, en, nuevo);
+    if que(ref b, nuevo) == Que.Junta
+            and tipos.nombre(ref b.m.t.c.t, k) == b.m.t.c.t.s.lista
+            and (juntos or mismo_sitio(ref b, en, hijo(ref b, nuevo, 0)))
+            and anade(mut b, en, hijo(ref b, nuevo, 1), b.m.t.nodos[n].ficha) {
+        return;
+    }
     if juntos and lista_que_suelta(mut b, k) {
         // Los elementos de la otra lista pasan a esta, y la otra queda vacía: al soltarla solo se suelta su memoria.
         let f = b.m.t.nodos[n].ficha;
