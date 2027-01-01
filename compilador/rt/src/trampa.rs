@@ -113,6 +113,22 @@ pub fn trampa(codigo: &str, mensaje: &str, linea: u32, col: u32, f: &str) -> ! {
     salir(3)
 }
 
+/// R0009 cuando lo dice el sistema: la pila se ha llenado antes de llegar al máximo de llamadas. No se sabe en qué línea, y
+/// quien la llenó puede haberse quedado a medias de reservar o de escribir: aquí ni se reserva ni se espera a un búfer.
+#[cfg(not(target_family = "wasm"))]
+pub(crate) fn pila_llena() -> ! {
+    crate::par::espera_anteriores();
+    if let Ok(s) = SALIDA.try_lock() {
+        escribe_ya(1, &s.0[..s.1]);
+    }
+    let m = "fallo en ejecución[R0009] la pila está llena: lo que guardan las llamadas anidadas no cabe en ella; mira el caso que \
+             corta la recursión, o pasa a una List lo que más ocupa\n  --> ";
+    escribe_ya(2, m.as_bytes());
+    escribe_ya(2, FUENTE.get().map_or("", |f| f.0.as_str()).as_bytes());
+    escribe_ya(2, b"\n");
+    unsafe { libc::_exit(3) }
+}
+
 pub fn rango(tipo: &str) -> (i128, i128) {
     let bits: u32 = tipo[1..].parse().unwrap_or(64);
     if tipo.starts_with('I') {

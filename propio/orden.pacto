@@ -308,7 +308,14 @@ fn para(d: Destino, p: ref Key[Run]) -> Result[List[Text], Text] effects { alloc
                 let inicio = libc + "/crt1-command.o";
                 let suya = libc + "/libc.a";
                 if biblioteca.existe(ref p, "-f", ref inicio) and biblioteca.existe(ref p, "-f", ref suya) {
-                    return Ok(["-nostdlib", "-Wl,-z,stack-size=8388608", "-Wl,--strip-debug", inicio, suya]);
+                    return Ok([
+                        "-nostdlib",
+                        "-Wl,-z,stack-size=8388608",
+                        "-Wl,--stack-first",
+                        "-Wl,--strip-debug",
+                        inicio,
+                        suya,
+                    ]);
                 }
             }
             Err(

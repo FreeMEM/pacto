@@ -324,6 +324,38 @@ fn para_donde_para_lo_compilado() {
     assert!(paran.into_inner() > 50, "casi ninguno para: la prueba no mira nada");
 }
 
+/// Si la pila se llena antes de llegar al máximo de llamadas, R0009: ni se cae ni escribe en la pila de otro hilo. El
+/// `Array` que no se usa es el caso difícil: nadie toca las páginas que reserva, y la guarda podía quedar en medio.
+#[test]
+fn la_pila_llena_para() {
+    let usa = "let mut a: Array[U64, 32768] = Array.fill(n);\n    a[n] = 1;\n    if n == 0 { a[5] } else { f(n - 1) + a[7] }";
+    // Once Array que esa vez no se usan, 5,5 MB: de llamada en llamada se pasa por encima de la guarda, que es de 1 MB, sin
+    // caer en ella, la ponga glibc dentro o fuera de los 256 MB de la pila.
+    let pone: String = (0..11).map(|k| format!("        let mut a{k}: Array[U64, 65536] = Array.fill(n + {k});\n")).collect();
+    let mezcla: String = (0..11).map(|k| format!("            a{k}[i] = a{}[i * 7 % 65536] + n;\n", (k + 1) % 11)).collect();
+    let suma: String = (0..11).map(|k| format!("        for x in a{k} {{ s += x; }}\n")).collect();
+    let no_usa = &format!("let mut s = n;\n    if n > 1000000 {{\n{pone}        for i in 0..65536 {{\n{mezcla}        }}\n{suma}    }}\n    \
+                           if n == 0 {{ s }} else {{ f(n - 1) + s }}");
+    let uno = "consola.print(f(1900));";
+    let hilos = "let mut l: List[U64] = [0, 0, 0, 0, 0, 0, 0, 0];\n    par for i in 0..8 with mut l { l[i] = f(1900); }\n    consola.print(l);";
+    // Con la pila de otro hilo justo debajo, que es donde se escribía sin que se notase.
+    let encima = "let mut l: List[U64] = [0, 0, 0, 0, 0, 0, 0, 0];\n    par for i in 0..8 with mut l { l[i] = i; }\n    consola.print(f(100));";
+    let quiero = "fallo en ejecución[R0009] la pila está llena: ";
+    let mut mal = Vec::new();
+    for (k, (cuerpo, main)) in [(usa, uno), (no_usa, uno), (usa, hilos), (no_usa, hilos), (no_usa, encima)].iter().enumerate() {
+        let f = scratch().join(format!("pila{k}.pacto"));
+        std::fs::write(&f, format!("module t\nfn f(n: U64) -> U64 {{\n    {cuerpo}\n}}\n\
+                                    fn main(consola: Key[Console]) effects {{ console.print, alloc, par }} {{\n    \
+                                    consola.print(\"antes\");\n    {main}\n}}\n")).unwrap();
+        let o = ejecutar(&compilar(f.to_str().unwrap()), &[], b"", &[("PACTO_HILOS", "4")]);
+        let (sale, err) = (String::from_utf8_lossy(&o.stdout), String::from_utf8_lossy(&o.stderr));
+        if sale != "antes\n" || !err.starts_with(quiero) || o.status.code() != Some(3) {
+            mal.push(format!("pila{k}: {sale:?} {err:?} {:?}", o.status));
+        }
+    }
+    assert!(mal.is_empty(), "{}", mal.join("\n"));
+}
+
 /// Una trampa de enteros por programa: compilado e interpretado, cada operación se comprueba en su tipo.
 #[test]
 fn trampas_de_enteros() {

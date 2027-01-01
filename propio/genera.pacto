@@ -652,7 +652,7 @@ fn reparte(g: mut Gen, x: mut Escribe, p: ref Paso) -> Text effects { alloc } {
     let hondo = lee(mut x.c, ref "i64", ref "@pacto.prof");
     linea(mut x.c, f"store i64 {hondo}, ptr {en}");
     let mut otra = [
-        f"define internal void @\"par.{suya}\"(ptr %e, i64 %d, i64 %h) {{",
+        f"define internal void @\"par.{suya}\"(ptr %e, i64 %d, i64 %h) #2 {{",
         "  %p = load i64, ptr %e",
         "  store i64 %p, ptr @pacto.prof",
     ];
@@ -1505,7 +1505,7 @@ fn funcion(g: mut Gen, f: ref Funcion, cual: U64) -> List[List[Text]] effects { 
         acaba(mut g, mut x, k);
     }
     let da = if por_fuera { "void" } else if da_direccion(ref g, ref f) { "ptr" } else { ty(mut g, f.da) };
-    let cabeza = [f"define internal {da} {en_llvm(ref suya)}({params}) {{", "entry:"];
+    let cabeza = [f"define internal {da} {en_llvm(ref suya)}({params}) #2 {{", "entry:"];
     let Escribe { c, f: _, visible: _, marcadas: _, leidas: _ } = x;
     let Cuerpo { sale, entrada, n: _ } = c;
     [cabeza, entrada, ["  br label %b0"], sale, ["}", ""]]
@@ -1513,7 +1513,7 @@ fn funcion(g: mut Gen, f: ref Funcion, cual: U64) -> List[List[Text]] effects { 
 
 // --- el programa ---
 
-/// La `main` de C: arranca pacto-rt, pide las llaves que hacen falta, llama a la de Pacto y sale con 0, o con 1 si dio `Err`.
+/// La `main` de C, que solo cambia de pila, y lo que hace ya en ella: arranca pacto-rt, pide las llaves que hacen falta, llama a la de Pacto y sale con 0, o con 1 si dio `Err`.
 fn entra(g: mut Gen, rutas: ref List[Text], fuentes: ref List[Text], d: Destino) -> List[List[Text]] effects { alloc } {
     let mut c = cuerpo.nuevo();
     let fuente = dos_fijos(mut g, ref fuentes[0]);
@@ -1541,7 +1541,16 @@ fn entra(g: mut Gen, rutas: ref List[Text], fuentes: ref List[Text], d: Destino)
     // La libc de WASI llama así a la `main` que recibe argumentos.
     let como = if d == Destino.Wasm { "__main_argc_argv" } else { "main" };
     let Cuerpo { sale, entrada, n: _ } = c;
-    [[f"define i32 @{como}(i32 %argc, ptr %argv) {{", "entry:"], entrada, sale, ["}"]]
+    let suya = ["define internal i32 @pacto.principal(i32 %argc, ptr %argv) #2 {", "entry:"];
+    let de_c = [
+        "}",
+        "",
+        f"define i32 @{como}(i32 %argc, ptr %argv) {{",
+        "  %sale = call i32 @pacto_en_su_pila(ptr @pacto.principal, i32 %argc, ptr %argv)",
+        "  ret i32 %sale",
+        "}",
+    ];
+    [suya, entrada, sale, de_c]
 }
 
 /// Llama a `main` con lo que pide. Da el código con el que acaba el programa: el `U8` que devuelve, o 0.

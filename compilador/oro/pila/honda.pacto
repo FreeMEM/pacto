@@ -1,0 +1,33 @@
+module honda level 1
+
+// Muchas llamadas anidadas, y cada una con su Array en la pila: 48 MB en total, seis veces la pila que da el sistema.
+fn baja(n: U64, antes: ref Array[U64, 4096]) -> U64 {
+    let mut mio: Array[U64, 4096] = Array.fill(n);
+    mio[n] = antes[n];
+    if n == 0 { mio[0] } else { baja(n - 1, ref mio) + mio[5] }
+}
+
+// Aquí el Array se reserva y no se usa nunca. Cada llamada guarda ocho números y los mira al volver: en un `par for`,
+// ningún otro hilo ha podido cambiarlos.
+fn guarda(n: U64, marca: U64) -> U64 {
+    let mut suyos: Array[U64, 8] = Array.fill(marca);
+    let mut otros: U64 = 0;
+    if n > 1000000 {
+        let mut grande: Array[U64, 2048] = Array.fill(n);
+        for i in 0..2048 { grande[i] = grande[i * 7 % 2048] + n; }
+        for x in grande { otros += x; }
+    }
+    let debajo = if n == 0 { 0 } else { guarda(n - 1, marca) };
+    suyos[n % 8] = marca;
+    for x in suyos { if x != marca { otros += 1; } }
+    debajo + otros
+}
+
+fn main(consola: Key[Console]) effects { console.print, alloc, par } {
+    let uno: Array[U64, 4096] = Array.fill(1);
+    consola.print(baja(1500, ref uno));
+    let mut cambiados: List[U64] = [];
+    for _i in 0..16 { cambiados.push(0); }
+    par for i in 0..16 with mut cambiados { cambiados[i] = guarda(1200, i + 1); }
+    consola.print(cambiados);
+}

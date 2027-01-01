@@ -250,7 +250,7 @@ impl Gen<'_> {
         }
         let mut c = Cuerpo::default();
         escribe(self, &mut c);
-        self.ayudantes += &format!("define internal {cabeza} {{\nentrada:\n{}  br label %cuerpo\ncuerpo:\n{}}}\n\n", c.entrada, c.s);
+        self.ayudantes += &format!("define internal {cabeza} #2 {{\nentrada:\n{}  br label %cuerpo\ncuerpo:\n{}}}\n\n", c.entrada, c.s);
     }
 
     // --- show ---

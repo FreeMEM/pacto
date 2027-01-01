@@ -494,7 +494,7 @@ error[E0201] 'print' sobre una llave Console usa el efecto 'console.print', que 
 | E1301–E1307 | Código de fuera: llamada sin `unsafe`, tipo que no cruza, `CPtr` que se escapa, declaración distinta de la cabecera, biblioteca sin declarar o que no se encuentra, no disponible para ese destino, `unsafe` sin motivo |
 | E1401–E1406 | Genéricos: un parámetro de tipo repetido, sin usar o con el nombre de otro tipo; una operación que `T` no permite; copias sin fin (solo `pacto build`); un tipo que no se copia o no se ordena donde se pide `T: Copy` o `T: Ord`, o que no es un número donde se pide `T: Num` |
 | W0201 | Avisos: efecto declarado que no se usa (W0201), función pública sin documentación (W0301) |
-| R0001–R0009 | En ejecución: `requires`, `ensures`, desbordamiento, índice fuera, división por cero, tipo refinado, llave denegada o ampliada, tipos incompatibles, recursión demasiado honda (más de 2000 llamadas anidadas) |
+| R0001–R0009 | En ejecución: `requires`, `ensures`, desbordamiento, índice fuera, división por cero, tipo refinado, llave denegada o ampliada, tipos incompatibles, recursión demasiado honda (más de 2000 llamadas anidadas, o la pila llena) |
 | R0010, R0011 | En ejecución: pasó del límite de tiempo pedido; C dio un puntero nulo donde se declaró que no podía |
 | R0013 | En ejecución: desplazar un entero más bits de los que tiene |
 
@@ -774,6 +774,8 @@ pacto modelo  programa.pacto [--comprobaciones]
 **Lo que Pacto sabe, se lo dice a LLVM.** Como dos préstamos de lo mismo con `mut` no pueden ir a la vez (E0505), todos los parámetros prestados llevan `noalias`, y los prestados con `ref`, además `readonly`. Una lista prestada con `ref` no cambia mientras dura la llamada, así que su cabecera (dónde están sus datos y cuántos hay) se lee una vez al entrar; y un `for` lee una vez el largo de la lista que recorre, porque el cuerpo no puede cambiarla. Nada de eso añade comportamiento indefinido: ni `fast-math`, ni `nsw`/`nuw`/`inbounds` sin demostración.
 
 **El prototipo de Python**, de 0.1 (`especificacion-pacto-0.1.md`), ya no está en el repositorio (desde F4). Lo que respondía a cada programa sigue en `compilador/oro/casos/`, y el compilador da lo mismo.
+
+**La pila** de un programa compilado es de 256 MB, también la de cada hilo de un `par for`, y solo ocupa memoria lo que se usa. Ahí viven los `Array` y lo que guarda cada llamada. Si se llena antes de las 2000 llamadas anidadas, el programa para con R0009, sin línea: ni se cae ni escribe donde no es suyo. `pacto run` no tiene ese límite, así que un programa con muchos `Array` grandes en llamadas anidadas puede acabar bien interpretado y parar compilado. En WebAssembly son 8 MB, y quien para el programa es el motor que lo ejecuta, con su propio error.
 
 **En WebAssembly**, las llaves de disco se comprueban en la propia biblioteca de ejecución, nombre a nombre y sin seguir a ciegas los enlaces, porque no todos los entornos WASI impiden salir de la carpeta abierta (el de node no lo impide). El patio de juegos corre el intérprete en el navegador; allí la pila la pone el navegador, así que una recursión para con R0009 antes que en nativo, tanto antes cuanto más anidadas estén sus expresiones.
 

@@ -313,13 +313,14 @@ pub fn compilar(f: &Frente, path: &str, salida_a: &Path, destino: Destino, emiti
     cmd.arg("-O2").arg(format!("--target={}", destino.triple())).arg("-Wno-override-module").args(["-x", "ir", "-", "-x", "none"]).arg(&rt).arg("-o").arg(salida_a);
     if destino == Destino::Wasm32 {
         // WASI: la libc va a mano (clang no sabe dónde está la de Rust) y sin las bibliotecas de clang: las
-        // funciones de ayuda que pida LLVM (aritmética de 128 bits) las trae libpacto_rt.a. La pila, 8 MB. Sin la
+        // funciones de ayuda que pida LLVM (aritmética de 128 bits) las trae libpacto_rt.a. La pila, 8 MB,
+        // debajo de todo lo demás: salirse de ella para el programa, y no escribe en sus datos. Sin la
         // información de depuración de la biblioteca estándar de Rust: 77 KB en vez de 2 MB.
         let Some(libc) = libc_wasi() else {
             eprintln!("para compilar para wasm32-wasip1 falta la libc de WASI: 'rustup target add wasm32-wasip1', el paquete wasi-libc o PACTO_WASI_SYSROOT");
             return Err(2);
         };
-        cmd.args(["-nostdlib", "-Wl,-z,stack-size=8388608", "-Wl,--strip-debug"]).arg(libc.join("crt1-command.o")).arg(libc.join("libc.a"));
+        cmd.args(["-nostdlib", "-Wl,-z,stack-size=8388608", "-Wl,--stack-first", "-Wl,--strip-debug"]).arg(libc.join("crt1-command.o")).arg(libc.join("libc.a"));
     } else if destino != Destino::nativo() {
         // Compilación cruzada: la libc del destino y lld, que enlaza para cualquier arquitectura. Con los paquetes
         // de Debian/Ubuntu, clang encuentra solo la libc (/usr/<triple>) y el GCC cruzado (/usr/lib/gcc-cross);
