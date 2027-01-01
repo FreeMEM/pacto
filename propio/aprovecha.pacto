@@ -1,0 +1,406 @@
+module propio.aprovecha level 1
+
+// Quita las copias que nadie nota al pasar de un texto a sus bytes y al revés. Lo que hace el programa no cambia. Es
+// compilador/mir/src/aprovechar.rs.
+//
+// `t.bytes()` que solo se mira, mientras `t` no cambia, son los bytes de `t`, sin copiarlos (`Hace.Vista`). Y `t.bytes()` y
+// `l.utf8()`, cuando `t` o `l` ya no se usan más, se quedan con su memoria (`bytes_suyos` y `utf8_suyos`, que copian si no es
+// suya: un literal o un trozo de otro texto). Ante la duda, se copia.
+
+use propio.analizador
+use propio.mir.{Es, Fin, Funcion, Hace, Mir, Origen, Paso}
+use propio.nombres
+use propio.tipador
+
+/// Lo que hace un paso con una variable que nombra.
+enum Trato {
+    /// La suelta al cerrar su bloque, si aún es suya.
+    Suelta,
+    /// La mira, y al acabar el paso no queda nada que apunte a ella.
+    Mira,
+    /// Lo que deja apunta a ella.
+    Presta,
+    /// La cambia o la entrega, entera o en parte.
+    Cambia,
+    /// Le da otro valor, entera.
+    Nueva,
+}
+
+/// Un paso: su bloque y su número. La salida del bloque es el que va detrás del último.
+type Punto {
+    b: U32,
+    j: U32,
+}
+
+type Uso {
+    en: Punto,
+    trato: Trato,
+    /// El uso anterior de la misma variable, más 1.
+    otro: U64,
+}
+
+/// Lo que se hace con cada variable de una función.
+type Usos {
+    todos: List[Uso],
+    /// El último uso de cada una, más 1.
+    ultimo: List[U64],
+    /// Su primera variable en el programa.
+    base: U32,
+}
+
+/// Los nombres de los métodos que cuentan.
+type Metodos {
+    bytes: U32,
+    utf8: U32,
+    bytes_suyos: U32,
+    utf8_suyos: U32,
+    push: U32,
+    pop: U32,
+    take: U32,
+    empuja: U32,
+    trim: U32,
+    lines: U32,
+    split: U32,
+}
+
+/// Los pasos a los que se llega desde otro.
+type Llega {
+    desde: Punto,
+    /// Los bloques a los que se llega por el principio.
+    entra: List[Bool],
+    /// Donde se deja de seguir.
+    para: List[Punto],
+    /// El primer bloque de la función.
+    base: U32,
+}
+
+// --- a dónde se llega ---
+
+/// Si del paso `de` de un bloque se llega al `a` sin parar antes.
+fn pasa(l: ref Llega, b: U32, de: U32, a: U32) -> Bool {
+    for p in l.para { if p.b == b and p.j >= de and p.j < a { return false; } }
+    true
+}
+
+fn salidas(m: ref Mir, b: U32, faltan: mut List[U32]) effects { alloc } {
+    let suyo = ref m.bloques[b];
+    let va = match suyo.fin {
+        Fin.Salta => 1,
+        Fin.Si => 2,
+        Fin.Segun => 2,
+        _ => 0,
+    };
+    if va > 0 { faltan.push(suyo.a); }
+    if va > 1 { faltan.push(suyo.b); }
+}
+
+fn llega(m: ref Mir, f: ref Funcion, desde: Punto, para: List[Punto]) -> Llega effects { alloc } {
+    let mut l = Llega { desde: desde, entra: [], para: para, base: f.bloques };
+    for _b in f.bloques..f.hasta_bloque { l.entra.push(false); }
+    let mut faltan: List[U32] = [];
+    let b = l.desde.b;
+    if pasa(ref l, b, l.desde.j + 1, m.bloques[b].hasta + 1) { salidas(ref m, b, mut faltan); }
+    while true {
+        let Some(b) = faltan.pop() else { break; };
+        if l.entra[b - f.bloques] { continue; }
+        l.entra[b - f.bloques] = true;
+        if pasa(ref l, b, 0, m.bloques[b].hasta + 1) { salidas(ref m, b, mut faltan); }
+    }
+    l
+}
+
+fn llega_a(l: ref Llega, p: ref Punto) -> Bool {
+    if p.b == l.desde.b and p.j > l.desde.j and pasa(ref l, p.b, l.desde.j + 1, p.j) { return true; }
+    l.entra[p.b - l.base] and pasa(ref l, p.b, 0, p.j)
+}
+
+// --- lo que se hace con cada variable ---
+
+fn es_lugar(m: ref Mir, x: U32) -> Bool {
+    match m.operandos[x].es {
+        Es.Variable => true,
+        Es.Campo => true,
+        Es.Indice => true,
+        Es.Carga => true,
+        _ => false,
+    }
+}
+
+/// La variable de la que sale un lugar.
+fn raiz(m: ref Mir, x: U32) -> U32 {
+    let mut da = x;
+    while m.operandos[da].es != Es.Variable { da = m.operandos[da].de; }
+    m.operandos[da].dato
+}
+
+/// Apunta lo que se hace con un lugar; los índices por los que pasa solo se miran.
+fn apunta(m: ref Mir, u: mut Usos, x: U32, en: ref Punto, trato: Trato) effects { alloc } {
+    if not es_lugar(ref m, x) { return; }
+    let mut va = x;
+    while m.operandos[va].es != Es.Variable {
+        if m.operandos[va].es == Es.Indice { apunta(ref m, mut u, m.operandos[va].dato, ref en, Trato.Mira); }
+        va = m.operandos[va].de;
+    }
+    let suya = m.operandos[va].dato - u.base;
+    u.todos.push(Uso { en: en.copy(), trato: trato, otro: u.ultimo[suya] });
+    u.ultimo[suya] = u.todos.len();
+}
+
+/// Un valor que pasa a otro sitio: si no se copia solo, se entrega.
+fn al_leer(m: mut Mir, x: U32) -> Trato effects { alloc } {
+    let k = m.operandos[x].tipo;
+    if es_lugar(ref m, x) and not tipador.es_copia(mut m.t, k) { Trato.Cambia } else { Trato.Mira }
+}
+
+/// Lo que hace un paso con su argumento número `k`.
+fn trato_de(m: mut Mir, p: ref Paso, k: U32, s: ref Metodos) -> Trato effects { alloc } {
+    let a = m.args[p.primero + k].copy();
+    if a.modo == analizador.modo_mut() { return Trato.Cambia; }
+    let entrega = match p.hace {
+        Hace.Usa => true,
+        Hace.Rellena => true,
+        Hace.Lista => true,
+        Hace.Registro => true,
+        Hace.Variante => true,
+        Hace.Llama => a.modo == analizador.modo_propio(),
+        Hace.LlamaFuera => a.modo == analizador.modo_propio(),
+        Hace.Reparte => a.modo == analizador.modo_propio(),
+        Hace.Metodo => p.dato == s.push and k > 0,
+        _ => false,
+    };
+    if entrega { return al_leer(mut m, a.n); }
+    let presta = match p.hace {
+        Hace.LlamaFuera => true,
+        Hace.Direccion => true,
+        Hace.Vista => true,
+        Hace.Llama => da_prestado(ref m, p.dato),
+        Hace.Metodo => k == 0 and (p.dato == s.trim or p.dato == s.lines or p.dato == s.split),
+        _ => false,
+    };
+    if presta { return Trato.Presta; }
+    if p.hace != Hace.Metodo or k > 0 { return Trato.Mira; }
+    if p.dato == s.push or p.dato == s.pop or p.dato == s.take or p.dato == s.empuja {
+        Trato.Cambia
+    } else {
+        Trato.Mira
+    }
+}
+
+fn da_prestado(m: ref Mir, cual: U32) -> Bool {
+    for f in m.t.funciones { if f.cual == cual and f.par == 0 { return f.presta; } }
+    false
+}
+
+fn usos(m: mut Mir, f: ref Funcion, s: ref Metodos) -> Usos effects { alloc } {
+    let mut u = Usos { todos: [], ultimo: [], base: f.variables };
+    for _x in f.variables..f.hasta_variable { u.ultimo.push(0); }
+    for b in f.bloques..f.hasta_bloque {
+        for j in m.bloques[b].desde..m.bloques[b].hasta {
+            let p = m.pasos[j].copy();
+            let en = Punto { b: b, j: j };
+            for k in 0..p.cuantos {
+                let trato = trato_de(mut m, ref p, k, ref s);
+                apunta(ref m, mut u, m.args[p.primero + k].n, ref en, trato);
+            }
+            if p.en == 0 or p.hace == Hace.Marca or p.hace == Hace.Nada { continue; }
+            let trato = if p.hace == Hace.SueltaSi { Trato.Suelta }
+                else if p.hace == Hace.Suelta or m.operandos[p.en].es != Es.Variable { Trato.Cambia }
+                else { Trato.Nueva };
+            apunta(ref m, mut u, p.en, ref en, trato);
+        }
+        let en = Punto { b: b, j: m.bloques[b].hasta };
+        let x = m.bloques[b].mira;
+        let mira = m.bloques[b].fin != Fin.Nunca and m.bloques[b].fin != Fin.Salta;
+        if mira {
+            let trato = al_leer(mut m, x);
+            apunta(ref m, mut u, x, ref en, trato);
+        }
+    }
+    u
+}
+
+fn de(u: ref Usos, x: U32) -> U64 { u.ultimo[x - u.base] }
+
+// --- lo que se puede quitar ---
+
+/// Las variables por las que pasa lo que deja `x` si nadie lo cambia ni lo entrega; vacío si no es así.
+fn solo_miran(m: ref Mir, f: ref Funcion, u: ref Usos, x: U32) -> List[U32] effects { alloc } {
+    let mut suyas = [x];
+    let mut k: U64 = 0;
+    while k < suyas.len() {
+        let suya = suyas[k];
+        if suya < f.variables + f.params or m.variables[suya].es_direccion { return []; }
+        let mut nuevas: U64 = 0;
+        let mut va = de(ref u, suya);
+        while va > 0 {
+            let uso = ref u.todos[va - 1];
+            va = uso.otro;
+            if uso.trato == Trato.Nueva { nuevas += 1; }
+            if uso.trato != Trato.Cambia { continue; }
+            // Pasar entera a otra variable no es entregarla.
+            if uso.en.j == m.bloques[uso.en.b].hasta { return []; }
+            let p = ref m.pasos[uso.en.j];
+            if p.hace != Hace.Usa or m.operandos[p.en].es != Es.Variable { return []; }
+            if m.operandos[m.args[p.primero].n].es != Es.Variable { return []; }
+            let otra = m.operandos[p.en].dato;
+            if m.variables[otra].tipo != m.variables[x].tipo { return []; }
+            suyas.push(otra);
+        }
+        if nuevas != 1 { return []; }
+        k += 1;
+    }
+    suyas
+}
+
+/// Si, desde que `w` cambia o suelta la variable de la que sale, alguien vuelve a mirar una de `suyas`. `p`: donde se prestó.
+fn se_miran_luego(
+    m: ref Mir,
+    f: ref Funcion,
+    u: ref Usos,
+    suyas: ref List[U32],
+    w: ref Uso,
+    p: ref Punto,
+    hay_mas: Bool,
+) -> Bool effects { alloc } {
+    let luego = llega(ref m, ref f, w.en.copy(), [p.copy()]);
+    for x in suyas {
+        let mut va = de(ref u, x);
+        while va > 0 {
+            let uso = ref u.todos[va - 1];
+            va = uso.otro;
+            if uso.trato == Trato.Nueva { continue; }
+            if uso.trato == Trato.Suelta and (not hay_mas or w.trato == Trato.Suelta) { continue; }
+            if (uso.en.b == w.en.b and uso.en.j == w.en.j) or llega_a(ref luego, ref uso.en) { return true; }
+        }
+    }
+    false
+}
+
+/// Si lo que deja el paso `p` en `x` puede ser lo que hay en la variable `sale_de`, sin copiarlo, las variables por las que pasa.
+fn se_presta(
+    m: ref Mir,
+    f: ref Funcion,
+    u: ref Usos,
+    p: ref Punto,
+    x: U32,
+    sale_de: U32,
+) -> List[U32] effects { alloc } {
+    // De lo que no tiene nombre no se sabe si es un trozo de otra cosa, que sí puede cambiar.
+    if m.variables[sale_de].origen != Origen.Escrita { return []; }
+    let suyas = solo_miran(ref m, ref f, ref u, x);
+    // Lo que apunta a ellas no pasa de donde se sueltan.
+    let mut hay_mas = false;
+    for suya in suyas {
+        let mut va = de(ref u, suya);
+        while va > 0 {
+            if u.todos[va - 1].trato == Trato.Presta { hay_mas = true; }
+            va = u.todos[va - 1].otro;
+        }
+    }
+    let desde = llega(ref m, ref f, p.copy(), [p.copy()]);
+    let mut va = de(ref u, sale_de);
+    while va > 0 {
+        let w = ref u.todos[va - 1];
+        va = w.otro;
+        if w.trato == Trato.Mira or w.trato == Trato.Presta or not llega_a(ref desde, ref w.en) { continue; }
+        if se_miran_luego(ref m, ref f, ref u, ref suyas, ref w, ref p, hay_mas) { return []; }
+    }
+    suyas
+}
+
+/// Si tras el paso `p` nadie usa más la variable `x`, que es dueña de lo suyo.
+fn ya_no_se_usa(m: ref Mir, f: ref Funcion, u: ref Usos, p: ref Punto, x: U32) -> Bool effects { alloc } {
+    if m.variables[x].es_direccion { return false; }
+    let mut para: List[Punto] = [];
+    let mut va = de(ref u, x);
+    while va > 0 {
+        let uso = ref u.todos[va - 1];
+        va = uso.otro;
+        if uso.trato == Trato.Presta { return false; }
+        if uso.trato == Trato.Nueva { para.push(uso.en.copy()); }
+    }
+    let luego = llega(ref m, ref f, p.copy(), para);
+    let mut va = de(ref u, x);
+    while va > 0 {
+        let uso = ref u.todos[va - 1];
+        va = uso.otro;
+        if (uso.trato == Trato.Mira or uso.trato == Trato.Cambia) and llega_a(ref luego, ref uso.en) { return false; }
+    }
+    true
+}
+
+/// Los pasos que llaman a uno de esos dos métodos.
+fn llaman(m: ref Mir, f: ref Funcion, uno: U32, otro: U32) -> List[Punto] effects { alloc } {
+    let mut da: List[Punto] = [];
+    for b in f.bloques..f.hasta_bloque {
+        for j in m.bloques[b].desde..m.bloques[b].hasta {
+            let p = ref m.pasos[j];
+            if p.hace == Hace.Metodo and (p.dato == uno or p.dato == otro) { da.push(Punto { b: b, j: j }); }
+        }
+    }
+    da
+}
+
+fn de_funcion(m: mut Mir, f: ref Funcion, s: ref Metodos) effects { alloc } {
+    if llaman(ref m, ref f, s.bytes, s.utf8).is_empty() { return; }
+    let u = usos(mut m, ref f, ref s);
+    let mut ajenas: List[Bool] = [];
+    for _x in f.variables..f.hasta_variable { ajenas.push(false); }
+    for p in llaman(ref m, ref f, s.bytes, s.bytes) {
+        let paso = ref m.pasos[p.j];
+        let x = m.operandos[paso.en].dato;
+        let sale_de = raiz(ref m, m.args[paso.primero].n);
+        let suyas = se_presta(ref m, ref f, ref u, ref p, x, sale_de);
+        for suya in suyas { ajenas[suya - f.variables] = true; }
+    }
+    for b in f.bloques..f.hasta_bloque {
+        for j in m.bloques[b].desde..m.bloques[b].hasta {
+            let hace = m.pasos[j].hace;
+            if m.pasos[j].en == 0 { continue; }
+            let suya = raiz(ref m, m.pasos[j].en) - f.variables;
+            if not ajenas[suya] { continue; }
+            // Lo prestado no se suelta: su marca no se pone nunca.
+            if hace == Hace.Marca { m.pasos[j].dato = 0; }
+            if hace == Hace.Metodo and m.pasos[j].dato == s.bytes { m.pasos[j].hace = Hace.Vista; }
+        }
+    }
+    let u = usos(mut m, ref f, ref s);
+    let mut suyos: List[Punto] = [];
+    for p in llaman(ref m, ref f, s.bytes, s.utf8) {
+        let x = raiz(ref m, m.args[m.pasos[p.j].primero].n);
+        if ya_no_se_usa(ref m, ref f, ref u, ref p, x) { suyos.push(p.copy()); }
+    }
+    for p in suyos {
+        let es_bytes = m.pasos[p.j].dato == s.bytes;
+        m.pasos[p.j].dato = if es_bytes { s.bytes_suyos } else { s.utf8_suyos };
+    }
+}
+
+fn metodos(m: mut Mir) -> Metodos effects { alloc } {
+    let mut n: List[U32] = [];
+    for t in ["bytes", "utf8", "bytes_suyos", "utf8_suyos", "push", "pop", "take", "empuja", "trim", "lines", "split"] {
+        n.push(nombres.numero(mut m.t.c.t.nombres, ref t));
+    }
+    Metodos {
+        bytes: n[0],
+        utf8: n[1],
+        bytes_suyos: n[2],
+        utf8_suyos: n[3],
+        push: n[4],
+        pop: n[5],
+        take: n[6],
+        empuja: n[7],
+        trim: n[8],
+        lines: n[9],
+        split: n[10],
+    }
+}
+
+/// Quita de un programa las copias que nadie nota.
+pub fn aprovecha(m: mut Mir) effects { alloc } {
+    let s = metodos(mut m);
+    for k in 0..m.funciones.len() {
+        let f = m.funciones[k].copy();
+        de_funcion(mut m, ref f, ref s);
+    }
+}

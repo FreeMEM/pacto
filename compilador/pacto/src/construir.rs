@@ -286,6 +286,7 @@ pub fn compilar(f: &Frente, path: &str, salida_a: &Path, destino: Destino, emiti
     let mut mir = pacto_mir::bajar(tipado);
     // Las comprobaciones que nunca fallan, fuera (el intérprete las sigue haciendo todas).
     pacto_mir::demostrar(&mut mir);
+    pacto_mir::aprovechar(&mut mir);
     let otros: Vec<(String, String)> = f.ficheros[1..].iter().map(|x| (x.ruta.clone(), x.fuente.clone())).collect();
     let ll = pacto_llvm::generar(&mir, &f.fuente, path, &otros, destino);
     if emitir {

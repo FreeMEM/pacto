@@ -44,13 +44,16 @@ fn carpeta(nombre: &str) -> PathBuf {
     d
 }
 
+/// AddressSanitizer en todo, también en lo que sale de Pacto: LLVM solo mira las funciones que llevan el atributo.
+const VIGILADO: &str = "-fsanitize=address -g -mllvm -force-attribute=sanitize_address";
+
 /// AddressSanitizer (con el buscador de fugas) no dice nada: cada recurso se cierra una vez y nada se lee de más.
 #[test]
 fn sin_fugas_ni_dobles_cierres() {
     for p in ["tipos", "recursos", "genericos", "abrir", "bucles"] {
         let programa = format!("compilador/oro/externo/{p}.pacto");
         let bien = pacto(&["run", &programa], &[]);
-        let o = pacto(&["run", &programa], &[("PACTO_CLANG", "-fsanitize=address -g")]);
+        let o = pacto(&["run", &programa], &[("PACTO_CLANG", VIGILADO)]);
         assert_eq!(o.status.code(), Some(0), "{p}: {:?}", salida(&o));
         assert_eq!(salida(&o), salida(&bien), "{p}");
     }
@@ -131,7 +134,7 @@ fn sqlite_guarda_y_suma() {
     }
     let d = carpeta("gastos");
     for total in ["1515", "3030"] {
-        let o = pacto(&["run", "ejemplos/gastos_sqlite.pacto", "--root", d.to_str().unwrap()], &[("PACTO_CLANG", "-fsanitize=address -g")]);
+        let o = pacto(&["run", "ejemplos/gastos_sqlite.pacto", "--root", d.to_str().unwrap()], &[("PACTO_CLANG", VIGILADO)]);
         let (out, err) = salida(&o);
         assert_eq!((o.status.code(), err.as_str()), (Some(0), ""), "{out}");
         assert!(out.ends_with(&format!("Total: {total} céntimos\n")), "{out}");
@@ -148,7 +151,7 @@ fn sqlite_no_sale_de_la_carpeta() {
     std::fs::create_dir(d.join("sub")).unwrap();
     std::os::unix::fs::symlink(&fuera, d.join("carpeta_enlace")).unwrap();
     std::os::unix::fs::symlink(fuera.join("a.db"), d.join("enlace.db")).unwrap();
-    let o = pacto(&["run", "compilador/oro/sqlite/encierro.pacto", "--root", d.to_str().unwrap()], &[("PACTO_CLANG", "-fsanitize=address -g")]);
+    let o = pacto(&["run", "compilador/oro/sqlite/encierro.pacto", "--root", d.to_str().unwrap()], &[("PACTO_CLANG", VIGILADO)]);
     let (out, err) = salida(&o);
     let quiero = std::fs::read_to_string(repo().join("compilador/oro/sqlite/encierro.salida")).unwrap();
     assert_eq!((out, err.as_str(), o.status.code()), (quiero, "", Some(0)));

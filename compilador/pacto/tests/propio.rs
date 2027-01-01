@@ -601,6 +601,7 @@ fn llvm_de(ruta: &str, fuente: &str) -> String {
     pacto_comprobar::tipado::tipar(&p).map(|t| {
         let mut m = pacto_mir::bajar(&t);
         pacto_mir::demostrar(&mut m);
+        pacto_mir::aprovechar(&mut m);
         pacto_llvm::generar(&m, fuente, ruta, &otros, pacto_llvm::Destino::X86_64)
     }).unwrap_or_default()
 }

@@ -264,6 +264,7 @@ fn etiqueta(n: U64) -> Text effects { alloc } {
 ```
 
 - **`s += x` no rehace el texto:** añade `x` al final del mismo, y solo reserva cuando no cabe, el doble cada vez. Vale también para `s = s + x`, con `s` una variable o un campo. Escribir un texto a trozos en un bucle cuesta lo que ocupa. Con `l += otra`, entre listas, pasa lo mismo.
+- **`t.bytes()` y `l.utf8()` solo copian si se nota:** si los bytes solo se miran y `t` no cambia mientras tanto, son los de `t`; y si `t` o `l` ya no se usan más, se aprovecha su memoria. Lo decide el compilador, y el programa da siempre lo mismo que si se copiara. En la firma sigue haciendo falta `alloc`.
 - **Reservan:** una lista con elementos (`[1, 2]`), `push`, `+` entre textos o entre listas, `to_text`, `to_upper`, `bytes`, `utf8`, `.copy()` de algo que lleva dentro un texto, una lista o una variante con datos (copiar un `Array` o un registro de números no reserva), `lines` y `split` (la lista de trozos), los métodos de llave que dan un texto o una lista nuevos (`read_text`, `read_bytes`, `list`, `read_line`), y convertir en texto, para una llave, lo que no es un número, un `Bool` ni un texto.
 - **No reservan:** `[]`, mover, prestar, leer, construir registros y variantes, `pop`, `len`, `contains`, `trim`, `Array` y escribir con `print` un número, un `Bool` o un texto.
 - Un contrato no puede reservar (E0202), como no puede tener ningún otro efecto. Eso incluye `old(x)` de algo que no se copia solo, que lo copiaría entero al entrar: se escribe `old(l.len())` o el campo que haga falta.

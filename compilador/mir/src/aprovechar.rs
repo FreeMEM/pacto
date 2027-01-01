@@ -1,0 +1,305 @@
+//! Quita las copias que nadie nota al pasar de un texto a sus bytes y al revés. Lo que hace el programa no cambia.
+//!
+//! - `t.bytes()` que solo se mira, mientras `t` no cambia: los bytes de `t`, sin copiarlos (`Valor::Vista`).
+//! - `t.bytes()` y `l.utf8()` cuando `t` o `l` ya no se usan más: su memoria, sin copiarla (`m.bytes_suyos` y
+//!   `m.utf8_suyos`, que copian si no es suya: un literal o un trozo de otro texto).
+//!
+//! Ante la duda, se copia. Se hace igual en `propio/aprovecha.pacto`.
+
+use crate::*;
+
+/// Lo que hace un paso con una variable que nombra.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Trato {
+    /// La suelta al cerrar su bloque, si aún es suya.
+    Suelta,
+    /// La mira, y al acabar el paso no queda nada que apunte a ella.
+    Mira,
+    /// Lo que deja apunta a ella.
+    Presta,
+    /// La cambia o la entrega, entera o en parte.
+    Cambia,
+    /// Le da otro valor, entera.
+    Nueva,
+}
+
+/// Un paso: su bloque y su sitio en él. La salida del bloque es el que va detrás del último.
+type Punto = (BloqueId, usize);
+
+struct Uso {
+    en: Punto,
+    trato: Trato,
+}
+
+/// Los pasos a los que se llega desde otro.
+struct Llega {
+    desde: Punto,
+    /// Los bloques a los que se llega por el principio.
+    entra: Vec<bool>,
+    /// Donde se deja de seguir.
+    para: Vec<Punto>,
+}
+
+impl Llega {
+    fn nuevo(f: &FuncionMir, desde: Punto, para: Vec<Punto>) -> Llega {
+        let mut da = Llega { desde, entra: vec![false; f.bloques.len()], para };
+        let mut faltan = if da.pasa(desde.0, desde.1 + 1, usize::MAX) { salidas(&f.bloques[desde.0].fin) } else { vec![] };
+        while let Some(b) = faltan.pop() {
+            if !std::mem::replace(&mut da.entra[b], true) && da.pasa(b, 0, usize::MAX) {
+                faltan.extend(salidas(&f.bloques[b].fin));
+            }
+        }
+        da
+    }
+
+    /// Si del paso `de` de un bloque se llega al `a` sin parar antes.
+    fn pasa(&self, b: BloqueId, de: usize, a: usize) -> bool {
+        !self.para.iter().any(|p| p.0 == b && p.1 >= de && p.1 < a)
+    }
+
+    fn a(&self, p: Punto) -> bool {
+        (p.0 == self.desde.0 && p.1 > self.desde.1 && self.pasa(p.0, self.desde.1 + 1, p.1)) || (self.entra[p.0] && self.pasa(p.0, 0, p.1))
+    }
+}
+
+fn salidas(f: &Fin) -> Vec<BloqueId> {
+    match f {
+        Fin::Salta(a) => vec![*a],
+        Fin::Si(_, a, b) => vec![*a, *b],
+        Fin::Segun(_, casos, otro) => casos.iter().map(|c| c.1).chain([*otro]).collect(),
+        Fin::Devuelve(_) | Fin::Inalcanzable => vec![],
+    }
+}
+
+/// Apunta lo que se hace con cada variable en una función.
+struct Apunta<'a> {
+    prog: &'a TPrograma,
+    f: &'a FuncionMir,
+    en: Punto,
+    usos: Vec<Vec<Uso>>,
+}
+
+impl Apunta<'_> {
+    fn lugar(&mut self, l: &Lugar, trato: Trato) {
+        self.usos[l.local].push(Uso { en: self.en, trato });
+        for p in &l.proy {
+            if let Proy::Indice(i) = p {
+                self.mira(i);
+            }
+        }
+    }
+
+    fn mira(&mut self, o: &Op) {
+        if let Op::Lugar(l) = o {
+            self.lugar(l, Trato::Mira);
+        }
+    }
+
+    /// Un valor que pasa a otro sitio: si no se copia solo, se entrega.
+    fn lee(&mut self, o: &Op) {
+        if let Op::Lugar(l) = o {
+            self.lugar(l, if self.prog.es_copia(&self.f.tipo(self.prog, l)) { Trato::Mira } else { Trato::Cambia });
+        }
+    }
+
+    fn args(&mut self, args: &[ArgM], prestado: Trato) {
+        for a in args {
+            match a {
+                ArgM::Valor(o) => self.lee(o),
+                ArgM::Ref(l) => self.lugar(l, prestado),
+                ArgM::Mut(l) => self.lugar(l, Trato::Cambia),
+            }
+        }
+    }
+
+    fn valor(&mut self, v: &Valor) {
+        match v {
+            Valor::Usa(o) | Valor::Relleno(o) => self.lee(o),
+            Valor::Lista(_, v) | Valor::Registro(_, v) | Valor::Variante(_, _, v) => v.iter().for_each(|o| self.lee(o)),
+            Valor::Arit(_, a, b, _) | Valor::AritF(_, a, b, _) | Valor::Cmp(_, a, b, _) | Valor::Concat(a, b) => {
+                self.mira(a);
+                self.mira(b);
+            }
+            Valor::No(o) | Valor::NegF(o, _) | Valor::Conv(o, ..) | Valor::AFlot(o, _) | Valor::AEntero(o) | Valor::Mostrar(o) => self.mira(o),
+            Valor::Texto(_) => {}
+            Valor::Llama(n, a) => {
+                let presta = self.prog.funciones.iter().any(|t| t.nombre == *n && t.ret_prestado);
+                self.args(a, if presta { Trato::Presta } else { Trato::Mira });
+            }
+            Valor::Externa(_, a, _) => self.args(a, Trato::Presta),
+            Valor::Par(_, a) => self.args(a, Trato::Mira),
+            Valor::Intr(n, a, _) => {
+                let primero = match n.as_str() {
+                    "m.push" | "m.pop" | "m.take" | "m.empuja" => Trato::Cambia,
+                    "m.trim" | "m.lines" | "m.split" => Trato::Presta,
+                    _ => Trato::Mira,
+                };
+                for (k, o) in a.iter().enumerate() {
+                    match o {
+                        Op::Lugar(l) if k == 0 => self.lugar(l, primero),
+                        _ if n == "m.push" => self.lee(o),
+                        _ => self.mira(o),
+                    }
+                }
+            }
+            Valor::Copia(l) | Valor::Etiqueta(l) => self.lugar(l, Trato::Mira),
+            Valor::Direccion(l) | Valor::Vista(l) => self.lugar(l, Trato::Presta),
+        }
+    }
+
+    fn check(&mut self, c: &Check) {
+        match c {
+            Check::Desborde { a, b, .. } => {
+                self.mira(a);
+                self.mira(b);
+            }
+            Check::Indice { lista, i, .. } => {
+                self.lugar(lista, Trato::Mira);
+                self.mira(i);
+            }
+            Check::Ensures { cond, resultado, .. } => {
+                self.mira(cond);
+                self.mira(resultado);
+            }
+            Check::DivCero { b: o, .. } | Check::Desplaza { b: o, .. } | Check::Rango { v: o, .. } | Check::Refinado { v: o, .. } | Check::Requires { cond: o, .. }
+            | Check::AEntero { v: o, .. } => self.mira(o),
+            Check::Recursion { .. } => {}
+        }
+    }
+
+    fn paso(&mut self, ins: &Instr) {
+        match ins {
+            Instr::Asigna(l, v) => {
+                self.valor(v);
+                self.lugar(l, if l.proy.is_empty() { Trato::Nueva } else { Trato::Cambia });
+            }
+            Instr::Bandera(..) => {}
+            Instr::LiberaSi(l) => self.lugar(&Lugar::de(*l), Trato::Suelta),
+            Instr::Libera(l) => self.lugar(l, Trato::Cambia),
+            Instr::Check(c) => self.check(c),
+        }
+    }
+}
+
+fn usos(prog: &TPrograma, f: &FuncionMir) -> Vec<Vec<Uso>> {
+    let mut a = Apunta { prog, f, en: (0, 0), usos: f.locales.iter().map(|_| vec![]).collect() };
+    for (b, bloque) in f.bloques.iter().enumerate() {
+        for (i, ins) in bloque.instr.iter().enumerate() {
+            a.en = (b, i);
+            a.paso(ins);
+        }
+        a.en = (b, bloque.instr.len());
+        if let Fin::Si(o, ..) | Fin::Segun(o, ..) | Fin::Devuelve(o) = &bloque.fin {
+            a.lee(o);
+        }
+    }
+    a.usos
+}
+
+/// Las variables por las que pasa lo que deja `t` si nadie lo cambia ni lo entrega; vacío si no es así.
+fn solo_miran(f: &FuncionMir, usos: &[Vec<Uso>], t: LocalId) -> Vec<LocalId> {
+    let mut suyas = vec![t];
+    let mut k = 0;
+    while k < suyas.len() {
+        let s = suyas[k];
+        if s < f.n_params || f.locales[s].clase != ClaseMir::Valor || usos[s].iter().filter(|u| u.trato == Trato::Nueva).count() != 1 {
+            return vec![];
+        }
+        for u in usos[s].iter().filter(|u| u.trato == Trato::Cambia) {
+            // Pasar entera a otra variable no es entregarla.
+            match f.bloques[u.en.0].instr.get(u.en.1) {
+                Some(Instr::Asigna(x, Valor::Usa(Op::Lugar(l)))) if x.proy.is_empty() && l.proy.is_empty() && l.local == s && f.locales[x.local].ty == f.locales[t].ty => {
+                    suyas.push(x.local);
+                }
+                _ => return vec![],
+            }
+        }
+        k += 1;
+    }
+    suyas
+}
+
+/// Si lo que deja el paso `p` en `t` puede ser lo que hay en la variable `de`, sin copiarlo, las variables por las que pasa.
+fn se_presta(f: &FuncionMir, usos: &[Vec<Uso>], p: Punto, t: LocalId, de: LocalId) -> Vec<LocalId> {
+    // De lo que no tiene nombre no se sabe si es un trozo de otra cosa, que sí puede cambiar.
+    if !f.locales[de].escrita {
+        return vec![];
+    }
+    let suyas = solo_miran(f, usos, t);
+    let miran = || suyas.iter().flat_map(|s| &usos[*s]).filter(|u| u.trato != Trato::Nueva);
+    // Lo que apunta a ellas no pasa de donde se sueltan.
+    let hay_mas = miran().any(|u| u.trato == Trato::Presta);
+    let desde = Llega::nuevo(f, p, vec![p]);
+    let bien = usos[de].iter().filter(|w| !matches!(w.trato, Trato::Mira | Trato::Presta) && desde.a(w.en)).all(|w| {
+        let luego = Llega::nuevo(f, w.en, vec![p]);
+        !miran().any(|u| (u.trato != Trato::Suelta || (hay_mas && w.trato != Trato::Suelta)) && (u.en == w.en || luego.a(u.en)))
+    });
+    if bien { suyas } else { vec![] }
+}
+
+/// Si tras el paso `p` nadie usa más la variable `de`, que es dueña de lo suyo.
+fn ya_no_se_usa(f: &FuncionMir, usos: &[Vec<Uso>], p: Punto, de: LocalId) -> bool {
+    if f.locales[de].clase != ClaseMir::Valor || usos[de].iter().any(|u| u.trato == Trato::Presta) {
+        return false;
+    }
+    let luego = Llega::nuevo(f, p, usos[de].iter().filter(|u| u.trato == Trato::Nueva).map(|u| u.en).collect());
+    !usos[de].iter().any(|u| matches!(u.trato, Trato::Mira | Trato::Cambia) && luego.a(u.en))
+}
+
+/// Los pasos que llaman a ese método de un lugar, y la variable donde lo dejan.
+fn llaman<'f>(f: &'f FuncionMir, metodos: &[&str]) -> Vec<(Punto, LocalId, &'f Lugar)> {
+    let mut da = vec![];
+    for (b, bloque) in f.bloques.iter().enumerate() {
+        for (i, ins) in bloque.instr.iter().enumerate() {
+            if let Instr::Asigna(t, Valor::Intr(n, a, _)) = ins
+                && metodos.contains(&n.as_str())
+                && let Op::Lugar(l) = &a[0]
+            {
+                da.push(((b, i), t.local, l));
+            }
+        }
+    }
+    da
+}
+
+/// Quita las copias de una función.
+fn funcion(prog: &TPrograma, f: &mut FuncionMir) {
+    if llaman(f, &["m.bytes", "m.utf8"]).is_empty() {
+        return;
+    }
+    let u = usos(prog, f);
+    let mut ajenas = vec![false; f.locales.len()];
+    let mut prestados = vec![];
+    for (p, t, l) in llaman(f, &["m.bytes"]) {
+        let suyas = se_presta(f, &u, p, t, l.local);
+        if !suyas.is_empty() {
+            prestados.push((p, l.clone()));
+        }
+        suyas.iter().for_each(|s| ajenas[*s] = true);
+    }
+    for ((b, i), l) in prestados {
+        if let Instr::Asigna(_, v) = &mut f.bloques[b].instr[i] {
+            *v = Valor::Vista(l);
+        }
+    }
+    // Lo prestado no se suelta: su marca no se pone nunca.
+    for ins in f.bloques.iter_mut().flat_map(|b| &mut b.instr) {
+        if let Instr::Bandera(x, tiene) = ins {
+            *tiene &= !ajenas[*x];
+        }
+    }
+    let u = usos(prog, f);
+    let suyos: Vec<Punto> = llaman(f, &["m.bytes", "m.utf8"]).into_iter().filter(|(p, _, l)| ya_no_se_usa(f, &u, *p, l.local)).map(|x| x.0).collect();
+    for (b, i) in suyos {
+        if let Instr::Asigna(_, Valor::Intr(n, ..)) = &mut f.bloques[b].instr[i] {
+            *n += "_suyos";
+        }
+    }
+}
+
+/// Quita de un programa las copias que nadie nota.
+pub fn aprovechar(m: &mut Mir) {
+    for f in &mut m.funciones {
+        funcion(&m.prog, f);
+    }
+}

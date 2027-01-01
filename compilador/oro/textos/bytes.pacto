@@ -1,17 +1,265 @@
-module bytes level 1
+module bytes
 
-// `utf8` lee la memoria de la lista: en `[c].utf8()`, la lista se hace de bytes aunque `c` sea más grande.
+// `t.bytes()` y `l.utf8()` sin copiar cuando nadie lo nota, y copiando cuando hace falta: si el texto cambia, se entrega o
+// es un trozo de otro que cambia. `sin_fallos_de_memoria`, en `pacto/tests/solo_rust.rs`, lo pasa por AddressSanitizer.
 
-fn letra(c: I32) -> Option[Text] effects { alloc } {
-    if c < 128 { return [c].utf8(); }
-    [192 | (c >> 6), 128 | (c & 63)].utf8()
+type Caja {
+    t: Text,
+    otra: Text,
+    l: List[U8],
 }
 
-fn main(c: Key[Console]) effects { console.print, alloc } {
-    c.print("<" + letra(97).unwrap_or("nada") + ">");
-    c.print("<" + letra(241).unwrap_or("nada") + ">");
-    let suelto: I64 = 200;
-    c.print("<" + [suelto].utf8().unwrap_or("nada") + ">");
-    let l: List[U8] = [226, 130, 172];
-    c.print("<" + l.utf8().unwrap_or("nada") + ">");
+fn suma(l: ref List[U8]) -> U64 {
+    let mut n: U64 = 0;
+    for b in l { n += b; }
+    n
+}
+
+fn el_mismo['a](l: ref['a] List[U8]) -> ref['a] List[U8] { ref l }
+
+/// El texto cambia mientras se miran sus bytes: se copian.
+fn cambia_en_medio() -> U64 effects { alloc } {
+    let mut t = "uno dos" + "!";
+    let l = t.bytes();
+    t += " y tres, que ya no cabe donde estaba porque es bastante más largo que antes";
+    suma(ref l) + t.byte_len()
+}
+
+fn cambia_en_el_bucle() -> Text effects { alloc } {
+    let mut t = "abc" + "d";
+    for b in t.bytes() { t += if b == 98 { "[una be, y algo más para que tenga que crecer]" } else { "-" }; }
+    t
+}
+
+fn cambia_en_cada_vuelta() -> U64 effects { alloc } {
+    let mut t = "a" + "b";
+    let mut n: U64 = 0;
+    for _i in 0..20 {
+        let l = t.bytes();
+        n += suma(ref l);
+        t += "cdefghijklmnopqrstuvwxyz";
+    }
+    n
+}
+
+fn se_entrega(t: Text) -> U64 effects { alloc } {
+    let l = t.bytes();
+    let c = Caja { t: t, otra: "", l: [] };
+    let n = c.t.byte_len();
+    let c = Caja { t: "", otra: "x" + "y", l: [] };
+    suma(ref l) + n + c.otra.byte_len()
+}
+
+/// Lo que apunta a la lista sigue vivo cuando ella ya no se nombra.
+fn lo_que_da_otra() -> U64 effects { alloc } {
+    let mut t = "hola" + " mundo";
+    let l = t.bytes();
+    let r = ref l;
+    t = "otra cosa" + " distinta, y bastante más larga que la de antes";
+    suma(ref r) + t.byte_len()
+}
+
+fn lo_que_da_una_funcion() -> U64 effects { alloc } {
+    let mut t = "hola" + " mundo";
+    let l = t.bytes();
+    let n = el_mismo(ref l).len();
+    t += "?";
+    n + suma(ref l) + t.byte_len()
+}
+
+/// De un trozo de otro texto que cambia después.
+fn de_un_trozo() -> U64 effects { alloc } {
+    let mut t = "   con espacios   " + "  ";
+    let l = t.trim().bytes();
+    t += "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
+    suma(ref l) + t.byte_len()
+}
+
+fn de_un_trozo_en_un_bucle() -> U64 effects { alloc } {
+    let mut t = "   con espacios   " + "  ";
+    let mut n: U64 = 0;
+    for b in t.trim().bytes() {
+        t += "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
+        n += b;
+    }
+    n
+}
+
+fn con_nombre() -> U64 effects { alloc } {
+    let mut n: U64 = 0;
+    let t = "uno,dos;tres" + ",cuatro";
+    for x in t.split(",") {
+        let l = x.bytes();
+        n += suma(ref l) * l.len();
+        let y = x.trim();
+        for b in y.bytes() { n += b; }
+    }
+    n
+}
+
+/// Los mismos bytes dos veces: la segunda se queda con la memoria solo si nadie mira la primera.
+fn dos_veces() -> U64 effects { alloc } {
+    let t = "uno" + "dos";
+    let a = t.bytes();
+    let mut b = t.bytes();
+    for _i in 0..100 { b.push(1); }
+    suma(ref a) + suma(ref b)
+}
+
+fn dos_que_cambian() -> U64 effects { alloc } {
+    let t = "uno" + "dos";
+    let mut a = t.bytes();
+    let mut b = t.bytes();
+    a.push(1);
+    b.push(2);
+    suma(ref a) * suma(ref b)
+}
+
+fn o_una_o_otra(cual: Bool) -> U64 effects { alloc } {
+    let t = "uno" + "dos";
+    let u = "tres" + "cuatro";
+    let l = if cual { t.bytes() } else { u.bytes() };
+    suma(ref l) + t.byte_len()
+}
+
+fn sale_de_un_bloque() -> U64 effects { alloc } {
+    let l = {
+        let t = "uno" + "dos";
+        t.bytes()
+    };
+    let mut n: U64 = 0;
+    for b in {
+        let t = "tres" + "cuatro";
+        t.bytes()
+    } {
+        n += b;
+    }
+    n + suma(ref l)
+}
+
+fn a_medias(c: Caja, quita: Bool) -> U64 effects { alloc } {
+    let mut c = c;
+    if quita {
+        let b = c.t.bytes();
+        c.t = "nuevo" + "!";
+        return suma(ref b) + c.t.byte_len();
+    }
+    let mut b = c.otra.bytes();
+    b.push(1);
+    suma(ref b)
+}
+
+fn vuelve_a_ser_texto(malo: Bool) -> Text effects { alloc } {
+    let mut l: List[U8] = [104, 111, 108, 97];
+    if malo { l.push(255); }
+    match l.utf8() { Some(t) => t + "!", None => "no es texto" }
+}
+
+fn dos_textos() -> Text effects { alloc } {
+    let l: List[U8] = [104, 111, 108, 97];
+    let a = l.utf8().unwrap_or("");
+    let b = l.utf8().unwrap_or("");
+    a + b
+}
+
+fn en_cada_vuelta() -> Text effects { alloc } {
+    let l: List[U8] = [104, 111];
+    let mut da = "";
+    for _i in 0..5 { da += l.utf8().unwrap_or(""); }
+    let mut m: List[U8] = [];
+    for i in 0..5 {
+        m = [65, 66];
+        m.push(65 + i);
+        da += m.utf8().unwrap_or("");
+    }
+    da
+}
+
+fn se_sale_antes(t: Text, n: U64) -> List[U8] effects { alloc } {
+    let mut t = t;
+    let mut i: U64 = 0;
+    while true {
+        if i == n { return t.bytes(); }
+        t += "x";
+        i += 1;
+    }
+    []
+}
+
+fn de_un_literal() -> U64 effects { alloc } {
+    let t = "literal";
+    let mut l = t.bytes();
+    l[0] = 65;
+    l.push(66);
+    let m = el_mismo(ref l);
+    suma(ref l) + suma(ref m)
+}
+
+fn se_ordena(c: ref Caja) -> List[U8] effects { alloc } {
+    let mut l = c.t.bytes();
+    l[0] = 65;
+    l
+}
+
+fn con_un_if(t: ref Text) -> U64 effects { alloc } {
+    let l = t.bytes();
+    if l.len() > 3 { return suma(ref l); }
+    let m = l;
+    suma(ref m) + 1
+}
+
+fn de_una_opcion(o: Option[Text]) -> U64 effects { alloc } {
+    let mut o = o;
+    let n = match o {
+        Some(t) => {
+            let l = t.bytes();
+            suma(ref l)
+        },
+        None => 0,
+    };
+    o = Some("otra" + " cosa");
+    let Some(t) = o else { return 0; };
+    let mut l = t.bytes();
+    l.push(3);
+    n + suma(ref l)
+}
+
+fn a_la_vez() -> U64 effects { alloc, par } {
+    let t = "a la vez" + "!";
+    let l = t.bytes();
+    let mut da: List[U64] = [];
+    let k: List[U64] = [1, 2, 3];
+    for _i in 0..1000 { da.push(0); }
+    par for i in 0..1000 with mut da { da[i] = if l[i % 9] > 100 { i } else { k[i % 3] }; }
+    let mut n: U64 = 0;
+    for x in da { n += x; }
+    n
+}
+
+fn main(c: Key[Console]) -> () effects { console.print, alloc, par } {
+    c.print(cambia_en_medio());
+    c.print(cambia_en_el_bucle());
+    c.print(cambia_en_cada_vuelta());
+    c.print(se_entrega("hola" + "!"));
+    c.print(lo_que_da_otra());
+    c.print(lo_que_da_una_funcion());
+    c.print(de_un_trozo());
+    c.print(de_un_trozo_en_un_bucle());
+    c.print(con_nombre());
+    c.print(dos_veces());
+    c.print(dos_que_cambian());
+    c.print(o_una_o_otra(true) + o_una_o_otra(false));
+    c.print(sale_de_un_bloque());
+    c.print(a_medias(Caja { t: "a" + "b", otra: "c" + "d", l: [1] }, true));
+    c.print(a_medias(Caja { t: "a" + "b", otra: "c" + "d", l: [1] }, false));
+    c.print(vuelve_a_ser_texto(true) + vuelve_a_ser_texto(false));
+    c.print(dos_textos());
+    c.print(en_cada_vuelta());
+    c.print(se_sale_antes("a" + "b", 3).len());
+    c.print(de_un_literal());
+    let caja = Caja { t: "a" + "b", otra: "", l: [] };
+    c.print(se_ordena(ref caja).len() + caja.t.byte_len());
+    c.print(con_un_if(ref "ab") + con_un_if(ref "abcdef"));
+    c.print(de_una_opcion(Some("una" + "!")) + de_una_opcion(None));
+    c.print(a_la_vez());
 }

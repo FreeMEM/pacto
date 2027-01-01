@@ -775,6 +775,14 @@ fn opcion(g: mut Gen, x: mut Escribe, k: U32, hay: ref Text, de: ref Text, suyo:
     lee(mut x.c, ref como, ref o)
 }
 
+/// Los bytes de un texto, en una lista suya.
+fn bytes(g: mut Gen, x: mut Escribe, o: U32, como: Text) -> Text effects { alloc } {
+    let d = apunta(mut g, mut x, o);
+    let en = reserva(mut x.c, ref "%vec");
+    linea(mut x.c, f"call void @pacto_texto_bytes{como}(ptr {d}, ptr {en})");
+    lee(mut x.c, ref "%vec", ref en)
+}
+
 /// Un `Option[Text]` que rellena pacto-rt.
 fn texto_o_nada(g: mut Gen, x: mut Escribe, llamada: Text, k: U32) -> Text effects { alloc } {
     let t = a_cero(mut x.c, ref "%vec");
@@ -900,15 +908,15 @@ fn metodo(g: mut Gen, x: mut Escribe, p: ref Paso, k: U32) -> Text effects { all
             texto_o_nada(mut g, mut x, f"pacto_texto_con_cero(ptr {d}", k)
         },
         // Una lista de bytes y un texto son lo mismo en memoria: basta con copiar, y mirar que sea UTF-8.
-        "bytes" => {
-            let d = apunta(mut g, mut x, o);
-            let en = reserva(mut x.c, ref "%vec");
-            linea(mut x.c, f"call void @pacto_texto_bytes(ptr {d}, ptr {en})");
-            lee(mut x.c, ref "%vec", ref en)
-        },
+        "bytes" => bytes(mut g, mut x, o, ""),
+        "bytes_suyos" => bytes(mut g, mut x, o, "_suyos"),
         "utf8" => {
             let d = apunta(mut g, mut x, o);
             texto_o_nada(mut g, mut x, f"pacto_bytes_utf8(ptr {d}", k)
+        },
+        "utf8_suyos" => {
+            let d = apunta(mut g, mut x, o);
+            texto_o_nada(mut g, mut x, f"pacto_bytes_utf8_suyos(ptr {d}", k)
         },
         "de_c" => {
             let v = vale(mut g, mut x, o);
