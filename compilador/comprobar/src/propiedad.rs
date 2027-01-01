@@ -2,7 +2,7 @@
 
 use crate::expr::elem;
 use crate::tipos::*;
-use crate::{Comprobador, Var};
+use crate::{Comprobador, Usos, Var};
 use pacto_sintaxis::ast::*;
 use pacto_sintaxis::{Arreglo, Pos};
 use std::collections::HashSet;
@@ -180,7 +180,9 @@ impl<'a> Comprobador<'a> {
         }
         let Some(v) = Self::root_var(e).and_then(|n| self.lookup(n)) else { return false };
         let suyos = Self::pasos(e);
-        let Some((por, bucle)) = self.ctx().prestadas.iter().find(|p| p.uid == v.uid && !Self::van_aparte(p.pasos.iter().map(|x| x.as_deref()), &suyos)).map(|p| (p.por.clone(), p.suya == 0)) else {
+        let c = self.ctx();
+        let mira = |p: &&crate::Prestada| p.uid == v.uid && !Self::van_aparte(p.pasos.iter().map(|x| x.as_deref()), &suyos) && c.sigue(p);
+        let Some((por, bucle)) = c.prestadas.iter().find(mira).map(|p| (p.por.clone(), p.suya == 0)) else {
             return false;
         };
         let pos = Self::root_pos(e);
@@ -229,9 +231,8 @@ impl<'a> Comprobador<'a> {
         }
     }
 
-    /// Lo que acaba de ligar un patrón en un `match mut lugar` es una parte de ese lugar. En un bloque, queda libre como el de
-    /// un `let v = mut lugar`.
-    pub(crate) fn presta_dentro(&mut self, lugar: &Expr, en_bloque: bool) {
+    /// Lo que acaba de ligar un patrón en un `match mut lugar` es una parte de ese lugar.
+    pub(crate) fn presta_dentro(&mut self, lugar: &Expr) {
         let mut son = vec![];
         for v in self.ctx().scopes.last_mut().unwrap().values_mut() {
             v.mutable = true;
@@ -241,9 +242,6 @@ impl<'a> Comprobador<'a> {
         son.sort();
         for (uid, nombre) in son {
             self.presta_a(lugar, &nombre, uid);
-            if en_bloque && let Some(p) = self.ctx().prestadas.last_mut().filter(|p| p.suya == uid) {
-                p.hondo += 1;
-            }
         }
     }
 
@@ -255,36 +253,112 @@ impl<'a> Comprobador<'a> {
         }
     }
 
-    /// Detrás de cada sentencia: el lugar de un `let v = mut lugar` queda libre cuando lo que falta de su bloque ya no nombra
-    /// `v`, y nada que se vea cuelga de ella.
-    pub(crate) fn suelta_prestadas(&mut self, quedan: &[Stmt], cola: Option<&Expr>) {
-        let hondo = self.ctx().scopes.len();
-        let mut k = self.ctx().prestadas.len();
-        while k > 0 {
-            k -= 1;
-            let c = self.ctx();
-            let p = &c.prestadas[k];
-            if p.suya == 0 || p.hondo != hondo {
-                return;
-            }
-            let cuelga = c.prestadas.iter().any(|q| q.uid == p.suya) || c.scopes.iter().flat_map(|s| s.values()).any(|w| w.vista && w.origenes.contains(&p.suya));
-            if !cuelga && !crate::modelo::nombra(quedan, cola, &p.por) {
-                c.prestadas.remove(k);
-            }
+    // --- hasta cuándo vive una vista ---
+    //
+    // Hasta lo último que la nombra: detrás, lo que mira puede cambiar. Si lo último es un `if` o un `match`, cada rama va por
+    // su lado, y en la que no la nombra ya no está. En un bucle no: la puede nombrar la vuelta siguiente. Lo mismo, el `v` de
+    // un `let v = mut lugar`.
+
+    /// Empieza un bloque. De las de fuera, algunas puede que solo las nombre él.
+    pub(crate) fn abre_usos(&mut self, b: &Bloque) -> Usos {
+        let suyas = self.coge_acaban(std::ptr::from_ref(b) as usize);
+        let mut usos = Usos { son: vec![], de_fuera: suyas.iter().map(|s| s.0).collect() };
+        for (uid, nombre) in suyas {
+            self.apunta_uso(&mut usos, b, 0, uid, nombre);
+        }
+        usos
+    }
+
+    /// Las que solo puede nombrar ya lo que está en ese sitio del árbol.
+    pub(crate) fn coge_acaban(&mut self, donde: usize) -> Vec<(u64, String)> {
+        let c = self.ctx();
+        if c.acaban.0 == donde { std::mem::take(&mut c.acaban.1) } else { vec![] }
+    }
+
+    fn apunta_uso(&mut self, usos: &mut Usos, b: &Bloque, desde: usize, uid: u64, nombre: String) {
+        let Some((k, pos)) = crate::modelo::ultima(&b.stmts[desde..], b.cola.as_deref(), &nombre) else {
+            self.ctx().acabadas.insert(uid);
+            return;
+        };
+        self.ctx().usadas.insert(uid, pos);
+        usos.son.push((uid, nombre, desde + k));
+    }
+
+    /// Detrás de la sentencia `k`: si guarda una vista, hasta cuándo vive.
+    pub(crate) fn estrena(&mut self, usos: &mut Usos, b: &Bloque, k: usize) {
+        let (Stmt::Let { nombre, .. } | Stmt::Alias { nombre, .. }) = &b.stmts[k] else { return };
+        let c = self.ctx();
+        let suya = c.scopes.last().and_then(|s| s.get(nombre)).filter(|v| v.vista || c.prestadas.iter().any(|p| p.suya == v.uid)).map(|v| v.uid);
+        if let Some(uid) = suya {
+            self.apunta_uso(usos, b, k + 1, uid, nombre.clone());
         }
     }
 
-    /// E0505: lo que mira una vista que sigue en su ámbito no cambia ni se entrega. Si hay varias, lo dice la primera.
+    /// Antes de la sentencia `k`, o de lo que vale el bloque: se acaban las que ya no nombra nada desde ahí.
+    pub(crate) fn llega_a(&mut self, usos: &mut Usos, b: &Bloque, k: usize) {
+        if usos.son.is_empty() {
+            return;
+        }
+        let c = self.ctx();
+        usos.son.retain(|(uid, _, hasta)| *hasta >= k || !c.acabadas.insert(*uid));
+        // Lo que se asigna se calcula antes que los índices del destino.
+        let (e, luego) = match b.stmts.get(k) {
+            Some(Stmt::Expr { expr: e, .. } | Stmt::Let { valor: e, .. } | Stmt::Return { valor: Some(e), .. }) => (e, None),
+            Some(Stmt::Assign { destino, valor, .. }) => (valor, Some(destino)),
+            Some(_) => return,
+            None => match &b.cola {
+                Some(c) => (&**c, None),
+                None => return,
+            },
+        };
+        let aqui = usos.son.iter().filter(|(_, n, hasta)| *hasta == k && !luego.is_some_and(|d| crate::modelo::nombra(&[], Some(d), n)));
+        let suyas = aqui.map(|(uid, n, _)| (*uid, n.clone())).collect();
+        c.acaban = (std::ptr::from_ref(e) as usize, suyas);
+    }
+
+    /// Antes de lo que hace un caso: se acaban las que no nombra, de las de fuera y de las que liga él.
+    pub(crate) fn llega_al_caso(&mut self, acaban: &[(u64, String)], e: &Expr) {
+        let c = self.ctx();
+        let suyas = c.scopes.last().unwrap().values().filter(|v| v.vista || c.prestadas.iter().any(|p| p.suya == v.uid)).map(|v| (v.uid, v.name.clone()));
+        let mut quedan: Vec<(u64, String)> = acaban.iter().cloned().chain(suyas).collect();
+        quedan.retain(|(uid, n)| match crate::modelo::ultima(&[], Some(e), n) {
+            Some((_, pos)) => {
+                c.usadas.insert(*uid, pos);
+                true
+            }
+            None => {
+                c.acabadas.insert(*uid);
+                false
+            }
+        });
+        c.acaban = (std::ptr::from_ref(e) as usize, quedan);
+    }
+
+    /// Detrás de una rama: en las demás, las de fuera siguen.
+    pub(crate) fn vuelven(&mut self, suyas: &[u64]) {
+        let c = self.ctx();
+        suyas.iter().for_each(|u| {
+            c.acabadas.remove(u);
+        });
+    }
+
+    /// E0505: lo que mira una vista que aún se usa no cambia ni se entrega. Si hay varias, lo dice la primera.
     /// `suyos`: los pasos hasta lo que cambia de `v`.
     pub(crate) fn check_vista_viva(&mut self, v: &Var, suyos: &[Option<&str>], pos: Pos) -> bool {
+        let c = self.ctx();
         let mira = |w: &&Var| {
             let mut partes = w.sitios.iter().filter(|m| m.uid == v.uid).peekable();
-            w.vista && w.origenes.contains(&v.uid) && (partes.peek().is_none() || partes.any(|m| m.toca(suyos)))
+            w.vista && w.origenes.contains(&v.uid) && !c.acabadas.contains(&w.uid) && (partes.peek().is_none() || partes.any(|m| m.toca(suyos)))
         };
-        let vista = self.ctx().scopes.iter().flat_map(|s| s.values()).filter(mira).min_by_key(|w| w.uid).map(|w| w.name.clone());
-        if let Some(w) = vista {
-            self.err_con("E0505", "prestamo_solapado",
-                         format!("'{w}' es una vista de '{}' y sigue viva: '{}' no puede cambiar ni entregarse mientras tanto", v.name, v.name), pos,
+        let vista = c.scopes.iter().flat_map(|s| s.values()).filter(mira).min_by_key(|w| w.uid)
+            .map(|w| (w.name.clone(), c.usadas.get(&w.uid).map(|p| p.linea).filter(|l| *l > pos.linea)));
+        if let Some((w, luego)) = vista {
+            let n = &v.name;
+            let como = match luego {
+                Some(l) => format!("'{w}' es una vista de '{n}' y se usa después, en la línea {l}: '{n}' no puede cambiar ni entregarse antes"),
+                None => format!("'{w}' es una vista de '{n}' y sigue viva: '{n}' no puede cambiar ni entregarse mientras tanto"),
+            };
+            self.err_con("E0505", "prestamo_solapado", como, pos,
                          vec![Arreglo::nuevo("copiar", format!("guarda '{w}' con .copy() si tiene que sobrevivir a '{}'", v.name))]);
             return true;
         }
@@ -360,18 +434,7 @@ impl<'a> Comprobador<'a> {
 
     /// El cuerpo de una función que devuelve con región: su cola se devuelve prestada.
     pub(crate) fn bloque_prestado(&mut self, b: &Bloque) -> (T, bool) {
-        self.push();
-        let mut div = false;
-        for (k, s) in b.stmts.iter().enumerate() {
-            if self.stmt(s) {
-                div = true;
-            }
-            self.suelta_prestadas(&b.stmts[k + 1..], b.cola.as_deref());
-        }
-        let t = b.cola.as_ref().and_then(|c| self.devolver_prestado(c));
-        div |= b.cola.as_ref().is_some_and(|c| c.sale());
-        self.pop();
-        (t, div)
+        self.por_partes(b, |c, x| c.devolver_prestado(x))
     }
 
     /// Lo que devuelve una función con región: cada valor posible (por cada rama de `if` y `match`) cuelga de los

@@ -242,8 +242,14 @@ impl<'a> Comprobador<'a> {
                              vec![Arreglo::nuevo("array_lleno", "escribe Array.fill(v)")]);
                 Some(a)
             }
-            ExprK::Block(b) => self.block(b, consume, returning).0,
+            ExprK::Block(b) => {
+                let acaban = self.coge_acaban(std::ptr::from_ref(e) as usize);
+                self.ctx().acaban = (std::ptr::from_ref(b) as usize, acaban);
+                self.block(b, consume, returning).0
+            }
             ExprK::Unsafe { cuerpo, .. } => {
+                let acaban = self.coge_acaban(std::ptr::from_ref(e) as usize);
+                self.ctx().acaban = (std::ptr::from_ref(cuerpo) as usize, acaban);
                 self.unsafe_fuera(e.pos);
                 let antes = std::mem::replace(&mut self.ctx().en_unsafe, true);
                 let t = self.block(cuerpo, consume, returning).0;
@@ -319,6 +325,7 @@ impl<'a> Comprobador<'a> {
             ExprK::Call { callee, args } => self.x_call(callee, args, e.pos),
             ExprK::Method { recv, nombre, args } => self.x_method(recv, nombre, args, e.pos),
             ExprK::If { cond, then, els } => {
+                let acaban = self.coge_acaban(std::ptr::from_ref(e) as usize);
                 let ct = self.expr(cond, false, false);
                 // El `if` de un `while a and let …`, que da una vuelta mientras todo se cumpla.
                 let de_while = els.as_ref().is_some_and(|b| matches!(b.stmts[..], [Stmt::Sale { a: Salto::Rompe, pos }] if pos == e.pos));
@@ -326,10 +333,12 @@ impl<'a> Comprobador<'a> {
                 let que = e.pregunta().map_or(suya.into(), |n| format!("lo que mira {n}"));
                 self.expect_type(&bool_t(), &ct, cond.pos, &que);
                 let start = self.ctx().moved.clone();
+                self.ctx().acaban = (std::ptr::from_ref(then) as usize, acaban.clone());
                 let (t1, d1) = self.block(then, consume, returning);
                 let after_then = std::mem::replace(&mut self.ctx().moved, start);
                 let (mut t2, mut d2) = (None, false);
                 if let Some(b) = els {
+                    self.ctx().acaban = (std::ptr::from_ref(b) as usize, acaban);
                     (t2, d2) = self.block(b, consume, returning);
                 }
                 let after_else = self.ctx().moved.clone();
@@ -469,6 +478,8 @@ impl<'a> Comprobador<'a> {
                 Some(ty("()"))
             }
             ExprK::Match { subj, brazos } => {
+                let acaban = self.coge_acaban(std::ptr::from_ref(e) as usize);
+                let de_fuera: Vec<u64> = acaban.iter().map(|a| a.0).collect();
                 // El valor de un `unsafe` es de quien lo mira, como el de una llamada.
                 let lugar = subj.con_mut();
                 let antes = self.ctx().en_condicion;
@@ -497,7 +508,7 @@ impl<'a> Comprobador<'a> {
                     self.push();
                     self.pattern(&b.patron, &st);
                     if let Some(l) = lugar {
-                        self.presta_dentro(l, matches!(b.cuerpo.k, ExprK::Block(_)));
+                        self.presta_dentro(l);
                     }
                     let en_lugar = Self::root_var(subj).is_some();
                     self.ctx().scopes.last_mut().unwrap().values_mut().for_each(|v| v.dentro = en_lugar);
@@ -527,12 +538,15 @@ impl<'a> Comprobador<'a> {
                         (self.ctx().en_condicion, self.ctx().solo_mira) = antes;
                         self.expect_type(&bool_t(), &ct, c.pos, "la condición de detrás de un patrón");
                     }
+                    self.llega_al_caso(&acaban, &b.cuerpo);
                     let t = self.expr(&b.cuerpo, consume, returning);
                     self.apunta_lo_que_mira(&b.cuerpo);
                     self.pop();
+                    // Las que nombra el caso se usan después de que se quede lo que mira.
                     if let Some(v) = &propia {
                         self.cierra_brazo(v, b);
                     }
+                    self.vuelven(&de_fuera);
                     if t_out.is_none() {
                         t_out = t.clone();
                     } else if let (true, ExprK::Block(then)) = (b.pos == e.pos, &brazos[0].cuerpo.k) {

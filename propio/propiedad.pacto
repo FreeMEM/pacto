@@ -2,7 +2,7 @@ module propio.propiedad level 1
 
 // Quién tiene cada valor: mover, prestar, las vistas y lo que se entrega dentro de un bucle (E0401-E0403 y E0501-E0507).
 // Es compilador/comprobar/src/propiedad.rs. Una variable es su sitio en `Donde.vars`; una vista lleva las variables de las
-// que cuelga, también a través de otras vistas, y mientras se ve no cambian ni se entregan.
+// que cuelga, también a través de otras vistas, y mientras falte algo que la nombre no cambian ni se entregan.
 
 use propio.analizador
 use propio.analizador.{Forma}
@@ -15,6 +15,8 @@ use propio.base.{
     Mira,
     Mirada,
     Prestada,
+    Uso,
+    Usos,
     Var,
     Viene,
     base_de,
@@ -85,6 +87,8 @@ pub fn declara(c: mut Comprobador, nombre: U32, cambia: Bool, modo: U32, tipo: U
         saca: None,
         por_saber: 0,
         nace: tipo,
+        acabada: false,
+        usada: 0,
         sabido: false,
     });
 }
@@ -280,7 +284,7 @@ fn mira_eso(c: ref Comprobador, m: ref Mirada, v: U32, lugar: U32) -> Bool effec
 fn quien_la_mira(c: ref Comprobador, v: U32, lugar: U32) -> Option[U32] effects { alloc } {
     for w in c.d.vivas {
         let x = ref c.d.vars[w];
-        if not x.vista or not x.origenes.contains(v) { continue; }
+        if not x.vista or x.acabada or not x.origenes.contains(v) { continue; }
         if all(m.var != v for m in x.sitios) or any(mira_eso(ref c, ref m, v, lugar) for m in x.sitios) {
             return Some(w);
         }
@@ -288,15 +292,21 @@ fn quien_la_mira(c: ref Comprobador, v: U32, lugar: U32) -> Option[U32] effects 
     None
 }
 
-/// E0505: lo que mira una vista que se ve no cambia ni se entrega. `lugar`: lo que cambia de `v`, o 0. Devuelve si hubo error.
+/// E0505: lo que mira una vista que aún se usa no cambia ni se entrega. `lugar`: lo que cambia de `v`, o 0. Devuelve si hubo
+/// error.
 fn con_vista_viva(c: mut Comprobador, v: U32, lugar: U32, f: U32) -> Bool effects { alloc } {
     let Some(w) = quien_la_mira(ref c, v, lugar) else { return false; };
     let vista = suyo(ref c, w);
     let como = suyo(ref c, v);
+    let luego = c.d.vars[w].usada;
     mal_con(
         mut c,
         "E0505",
-        f"'{vista}' es una vista de '{como}' y sigue viva: '{como}' no puede cambiar ni entregarse mientras tanto",
+        if luego > c.l.fichas[f].linea {
+            f"'{vista}' es una vista de '{como}' y se usa después, en la línea {luego}: '{como}' no puede cambiar ni entregarse antes"
+        } else {
+            f"'{vista}' es una vista de '{como}' y sigue viva: '{como}' no puede cambiar ni entregarse mientras tanto"
+        },
         f,
         arregla("copiar", f"guarda '{vista}' con .copy() si tiene que sobrevivir a '{como}'"),
     );
@@ -351,7 +361,7 @@ pub fn toca_prestada(c: mut Comprobador, n: U32) -> Bool effects { alloc } {
     if c.d.prestadas.is_empty() { return false; }
     let Some(v) = la_de(mut c, n) else { return false; };
     for p in c.d.prestadas.copy() {
-        if p.var != v or separados(ref c, p.lugar, n) { continue; }
+        if p.var != v or separados(ref c, p.lugar, n) or not sigue(ref c, ref p) { continue; }
         let f = ficha(ref c, raiz(ref c, n));
         if not ya_dicho(ref c, f) {
             let como = suyo(ref c, v);
@@ -385,65 +395,157 @@ pub fn presta_a(c: mut Comprobador, n: U32, por: U32, suya: U32) effects { alloc
     if let Some(v) = la_de(mut c, n) { c.d.prestadas.push(Prestada { var: v, lugar: n, por, suya, hondo }); }
 }
 
-/// Lo que acaba de ligar un patrón en un `match mut lugar` es una parte de ese lugar. En un bloque, queda libre como el de un
-/// `let v = mut lugar`.
-pub fn presta_dentro(c: mut Comprobador, lugar: U32, en_bloque: Bool) effects { alloc } {
+/// Lo que acaba de ligar un patrón en un `match mut lugar` es una parte de ese lugar.
+pub fn presta_dentro(c: mut Comprobador, lugar: U32) effects { alloc } {
     for k in del_bloque(ref c)..c.d.vivas.len() {
         let v = c.d.vivas[k];
         c.d.vars[v].cambia = true;
         c.d.vars[v].modo = analizador.modo_mut();
-        let antes = c.d.prestadas.len();
         presta_a(mut c, lugar, c.d.vars[v].nombre, v);
-        if en_bloque and c.d.prestadas.len() > antes { c.d.prestadas[antes].hondo += 1; }
     }
 }
 
-/// Detrás de la sentencia `k` del bloque `n`: el lugar de un `let v = mut lugar` queda libre cuando lo que falta del bloque ya
-/// no nombra `v`, y nada que se vea cuelga de ella.
-pub fn suelta_prestadas(c: mut Comprobador, n: U32, k: U64) effects { alloc } {
-    let hondo = c.d.bloques.len();
-    for j in 0..c.d.prestadas.len() reversed {
-        let p = c.d.prestadas[j].copy();
-        if p.suya == 0 or p.hondo != hondo { return; }
-        if cuelga_algo(ref c, p.suya) or queda_por_nombrar(mut c, n, k + 1, p.por) { continue; }
-        c.d.prestadas.remove(j);
+/// Si un lugar prestado con `mut` aún es de su variable: falta algo que la nombre, o que nombre lo que cuelga de ella.
+fn sigue(c: ref Comprobador, p: ref Prestada) -> Bool {
+    let v = p.suya;
+    v == 0
+        or not c.d.vars[v].acabada
+        or any(q.var == v and sigue(ref c, ref q) for q in c.d.prestadas)
+        or any(c.d.vars[w].vista and not c.d.vars[w].acabada and c.d.vars[w].origenes.contains(v) for w in c.d.vivas)
+}
+
+// --- hasta cuándo vive una vista ---
+//
+// Hasta lo último que la nombra: detrás, lo que mira puede cambiar. Si lo último es un `if` o un `match`, cada rama va por su
+// lado, y en la que no la nombra ya no está. En un bucle no: la puede nombrar la vuelta siguiente. Lo mismo, el `v` de un
+// `let v = mut lugar`.
+
+/// Empieza el bloque `n`. De las de fuera, algunas puede que solo las nombre él.
+pub fn abre_usos(c: mut Comprobador, n: U32) -> Usos effects { alloc } {
+    let suyas = coge_acaban(mut c, n);
+    let mut usos = Usos { son: [], de_fuera: [] };
+    for v in suyas { apunta_uso(mut c, mut usos, n, 0, v); }
+    usos.de_fuera = suyas;
+    usos
+}
+
+/// Las que solo puede nombrar ya el nodo `n`.
+pub fn coge_acaban(c: mut Comprobador, n: U32) -> List[U32] effects { alloc } {
+    if c.d.acaban_en != n { return []; }
+    c.d.acaban_en = 0;
+    c.d.acaban.copy()
+}
+
+/// Eso mismo, para el nodo `n`.
+pub fn acaban_en(c: mut Comprobador, n: U32, suyas: List[U32]) {
+    c.d.acaban_en = n;
+    c.d.acaban = suyas;
+}
+
+fn apunta_uso(c: mut Comprobador, usos: mut Usos, n: U32, desde: U64, v: U32) effects { alloc } {
+    let Some(u) = ultimo_uso(mut c, n, desde, v) else {
+        c.d.vars[v].acabada = true;
+        return;
+    };
+    c.d.vars[v].usada = u.linea;
+    usos.son.push(u);
+}
+
+/// Detrás de la parte `k` del bloque `n`: si guarda una vista, hasta cuándo vive.
+pub fn estrena(c: mut Comprobador, usos: mut Usos, n: U32, k: U64) effects { alloc } {
+    if forma(ref c, hijo(ref c, n, k)) not in [Forma.Let, Forma.Alias] { return; }
+    let v = c.d.vivas[-1];
+    if c.d.vars[v].vista or es_de_mut(ref c, v) { apunta_uso(mut c, mut usos, n, k + 1, v); }
+}
+
+/// Si es la de un `let v = mut lugar`, o la liga un `match mut lugar`.
+fn es_de_mut(c: ref Comprobador, v: U32) -> Bool { any(p.suya == v for p in c.d.prestadas) }
+
+/// Antes de la parte `k` del bloque `n`: se acaban las que ya no nombra nada desde ahí.
+pub fn llega_a(c: mut Comprobador, usos: mut Usos, n: U32, k: U64) effects { alloc } {
+    if usos.son.is_empty() { return; }
+    for j in 0..usos.son.len() reversed {
+        if usos.son[j].hasta >= k { continue; }
+        c.d.vars[usos.son[j].var].acabada = true;
+        usos.son.remove(j);
     }
+    let x = hijo(ref c, n, k);
+    // Lo que se asigna se calcula antes que los índices del destino.
+    let luego = if forma(ref c, x) == Forma.Asigna { hijo(ref c, x, 0) } else { 0 };
+    let e = match forma(ref c, x) {
+        Forma.Let => hijo(ref c, x, 2),
+        Forma.Asigna => hijo(ref c, x, 1),
+        Forma.Retorna | Forma.Suelta => hijo(ref c, x, 0),
+        _ => x,
+    };
+    let suyas: List[U32] = [
+        u.var
+        for u in usos.son
+        if u.hasta == k and not nombra(mut c, luego, c.d.vars[u.var].nombre)
+    ];
+    acaban_en(mut c, e, suyas);
 }
 
-/// Si algo que se ve cuelga de la variable `v`: una vista, u otro `let … = mut`.
-fn cuelga_algo(c: ref Comprobador, v: U32) -> Bool {
-    for p in c.d.prestadas { if p.var == v { return true; } }
-    any(c.d.vars[w].vista and c.d.vars[w].origenes.contains(v) for w in c.d.vivas)
+/// Antes de lo que hace un caso, `x`: se acaban las que no nombra, de las de fuera y de las que liga él.
+pub fn llega_al_caso(c: mut Comprobador, de_fuera: ref List[U32], x: U32) effects { alloc } {
+    let mut suyas = de_fuera.copy();
+    for k in del_bloque(ref c)..c.d.vivas.len() {
+        let v = c.d.vivas[k];
+        if c.d.vars[v].vista or es_de_mut(ref c, v) { suyas.push(v); }
+    }
+    let mut quedan: List[U32] = [];
+    for v in suyas {
+        let linea = la_nombra(mut c, x, c.d.vars[v].nombre);
+        if linea == 0 {
+            c.d.vars[v].acabada = true;
+        } else {
+            c.d.vars[v].usada = linea;
+            quedan.push(v);
+        }
+    }
+    acaban_en(mut c, x, quedan);
 }
 
-/// Si lo que hay en el bloque `n` desde su sentencia `k` nombra una variable, antes de que otra se quede con su nombre.
-fn queda_por_nombrar(c: mut Comprobador, n: U32, k: U64, nombre: U32) -> Bool effects { alloc } {
+/// Detrás de una rama: en las demás, las de fuera siguen.
+pub fn vuelven(c: mut Comprobador, suyas: ref List[U32]) { for v in suyas { c.d.vars[v].acabada = false; } }
+
+/// Lo último del bloque `n`, desde su parte `k`, que nombra la variable `v`, antes de que otra se quede con su nombre.
+fn ultimo_uso(c: mut Comprobador, n: U32, k: U64, v: U32) -> Option[Uso] effects { alloc } {
+    let nombre = c.d.vars[v].nombre;
+    let mut da: Option[Uso] = None;
     for j in k..cuantos(ref c, n) {
         let s = hijo(ref c, n, j);
-        if nombra(mut c, s, nombre) { return true; }
-        if forma(ref c, s) != Forma.Let and forma(ref c, s) != Forma.Alias { continue; }
+        let linea = la_nombra(mut c, s, nombre);
+        if linea != 0 { da = Some(Uso { var: v, hasta: j, linea }); }
+        if forma(ref c, s) not in [Forma.Let, Forma.Alias] { continue; }
         let x = hijo(ref c, s, 0);
-        if nombre_de(mut c, x) == nombre { return false; }
+        if nombre_de(mut c, x) == nombre { break; }
     }
-    false
+    da
 }
 
-fn nombra(c: mut Comprobador, n: U32, nombre: U32) -> Bool effects { alloc } {
-    if n == 0 { return false; }
-    if forma(ref c, n) == Forma.Variable { return nombre_de(mut c, n) == nombre; }
+fn nombra(c: mut Comprobador, n: U32, nombre: U32) -> Bool effects { alloc } { la_nombra(mut c, n, nombre) != 0 }
+
+/// La última línea en la que el nodo `n` nombra una variable, o 0.
+fn la_nombra(c: mut Comprobador, n: U32, nombre: U32) -> U64 effects { alloc } {
+    if n == 0 { return 0; }
+    if forma(ref c, n) == Forma.Variable {
+        return if nombre_de(mut c, n) == nombre { c.l.fichas[ficha(ref c, n)].linea } else { 0 };
+    }
+    let mut da: U64 = 0;
     // Los de `with mut` son nombres sueltos.
     let con = if forma(ref c, n) == Forma.Para { analizador.lista_de_par(ref c.l, n) } else { 0 };
     if con != 0 {
         for k in 0..cuantos(ref c, con) {
             let x = hijo(ref c, con, k);
-            if nombre_de(mut c, x) == nombre { return true; }
+            if nombre_de(mut c, x) == nombre { da = da.max(c.l.fichas[ficha(ref c, x)].linea); }
         }
     }
     for k in 0..cuantos(ref c, n) {
         let x = hijo(ref c, n, k);
-        if nombra(mut c, x, nombre) { return true; }
+        da = da.max(la_nombra(mut c, x, nombre));
     }
-    false
+    da
 }
 
 // --- el orden de una expresión ---
@@ -584,12 +686,12 @@ pub fn cierra_brazo(c: mut Comprobador, v: U32, p: U32, x: U32) effects { alloc 
     let Some(brazo) = c.d.abiertos.pop() else { return; };
     let Some(f) = brazo.tomado else { return; };
     let nombre = c.d.vars[v].nombre;
-    let la_nombra = if forma(ref c, x) == Forma.Bloque {
-        queda_por_nombrar(mut c, x, 0, nombre)
+    let se_nombra = if forma(ref c, x) == Forma.Bloque {
+        ultimo_uso(mut c, x, 0, v).is_some()
     } else {
         nombra(mut c, x, nombre)
     };
-    if la_nombra and not liga(mut c, p, nombre) {
+    if se_nombra and not liga(mut c, p, nombre) {
         let como = suyo(ref c, v);
         let otro = arregla("sacar", f"o no nombres '{como}' en este caso: así sale de '{como}' sin copiarlo");
         vista_guardada_con(mut c, f, otro);

@@ -1,0 +1,56 @@
+module debajo level 1
+
+// Los bytes de un texto y un trozo de una lista que solo se miran no se copian. Si salen de una vista, lo que cambia es lo que hay
+// debajo de ella, y entonces sí.
+
+fn suma(l: ref List[U8]) -> U64 { sum(x for x in l) }
+
+fn de_una_vista(t: mut Text) -> U64 effects { alloc } {
+    let v = ref t;
+    let b = v.bytes();
+    t = "otro texto, también largo, que se reserva aparte";
+    suma(ref b)
+}
+
+fn de_un_bloque(t: mut Text) -> U64 effects { alloc } {
+    let b = {
+        let v = ref t;
+        v.bytes()
+    };
+    t = "otro texto, también largo, que se reserva aparte";
+    suma(ref b)
+}
+
+fn de_un_trozo(t: mut Text) -> U64 effects { alloc } {
+    let partes = t.split(",");
+    let una = partes[1].trim();
+    let b = una.bytes();
+    t = "";
+    suma(ref b)
+}
+
+fn de_una_lista(l: mut List[List[U64]]) -> U64 effects { alloc } {
+    let v = ref l[0];
+    let w = ref v;
+    let b = w[1..3];
+    l[0] = [9, 9, 9, 9];
+    l.push([1]);
+    sum(x for x in b)
+}
+
+/// Aquí no cambia nada: no hace falta ninguna copia.
+fn sin_cambiar(t: ref Text) -> U64 effects { alloc } {
+    let v = ref t;
+    let b = v.bytes();
+    suma(ref b)
+}
+
+fn main(k: Key[Console]) effects { console.print, alloc } {
+    let t = f" un texto largo {1 + 1}, hecho aquí, para que se reserve ";
+    for f in 0..3 {
+        let mut u = t.copy();
+        k.print(if f == 0 { de_una_vista(mut u) } else if f == 1 { de_un_bloque(mut u) } else { de_un_trozo(mut u) });
+    }
+    let mut l: List[List[U64]] = [[x for x in 0..5], [7]];
+    k.print(f"{de_una_lista(mut l)} {l.len()} {sin_cambiar(ref t)}");
+}

@@ -190,7 +190,7 @@ fn mira_hora(q: mut Maquina, ficha: U32, reloj: ref Key[Clock]) -> Bool effects 
     if reloj.now_ms() <= q.hasta { return true; }
     let como = q.limite.to_text();
     let partes = como.split(".");
-    let segundos = if partes.len() == 2 and partes[1] == "0" { partes[0].copy() } else { como.copy() };
+    let segundos = if partes.len() == 2 and partes[1] == "0" { partes[0].copy() } else { como };
     para(
         mut q,
         Mal {
@@ -920,7 +920,7 @@ fn hace(q: mut Maquina, i: ref Instr) effects { alloc } {
         Haz.Contrato => contrato(mut q, ref i),
         Haz.Recoge => {
             let v = saca(mut q);
-            let m = q.marcos[-1].copy();
+            let m = ref q.marcos[-1];
             q.pila.truncate(m.pila);
             q.bucles.truncate(m.bucles);
             mete(mut q, v);

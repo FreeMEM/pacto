@@ -51,7 +51,7 @@ fn otro_valor(b: mut Banco, v: ref Valor) -> Option[Valor] effects { alloc } {
         valores.Clase.Decimal => Some(valores.decimal(v.x + 1.0, v.uno == 1)),
         valores.Clase.Logico => Some(valores.logico(not valores.verdad(ref v))),
         valores.Clase.Texto => {
-            let suyo = valores.texto(ref b.q.p.m, ref v).copy();
+            let suyo = valores.texto(ref b.q.p.m, ref v);
             // Uno con espacios es casi siempre un mensaje: nadie promete lo que dice.
             if suyo.contains(" ") { return None; }
             let vacio = suyo == "";
@@ -181,7 +181,7 @@ fn de_metodo(b: ref Banco, en: U64, n: U64, da: mut List[Rotura]) effects { allo
 fn de_una(b: mut Banco, en: U64, n: U64, da: mut List[Rotura]) effects { alloc } {
     let i = b.q.p.codigo.instr[n].copy();
     let f = i.ficha;
-    let escrito = b.q.p.t.c.l.fichas[f].copy();
+    let escrito = ref b.q.p.t.c.l.fichas[f];
     match i.que {
         Haz.Cuenta | Haz.Anade => {
             pon(ref b, mut da, en, f"sin hacer '{con_tipos.CUENTAS[i.a]}'", n, instr(Haz.Tira, 0));

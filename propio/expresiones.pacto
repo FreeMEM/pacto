@@ -121,18 +121,21 @@ fn sale(c: ref Comprobador, n: U32) -> Bool { analizador.sale(ref c.l.arbol, n) 
 /// El tipo de lo que vale un bloque, o 0.
 pub fn bloque(c: mut Comprobador, n: U32, consume: Bool, vuelve: Bool) -> U32 effects { alloc } {
     abre(mut c);
+    let mut usos = propiedad.abre_usos(mut c, n);
     let cola = vale(ref c, n);
     let mut t = if cola == 0 and not sale(ref c, n) { c.t.b.unidad } else { 0 };
     for k in 0..cuantos(ref c, n) {
         let x = hijo(ref c, n, k);
+        propiedad.llega_a(mut c, mut usos, n, k);
         if x == cola {
             t = expresion(mut c, x, consume, vuelve);
             propiedad.apunta_lo_que_mira(mut c, n, x);
         } else {
             sentencia(mut c, x);
-            if not c.d.prestadas.is_empty() { propiedad.suelta_prestadas(mut c, n, k); }
+            propiedad.estrena(mut c, mut usos, n, k);
         }
     }
+    propiedad.vuelven(mut c, ref usos.de_fuera);
     cierra(mut c);
     t
 }
@@ -141,15 +144,17 @@ pub fn bloque(c: mut Comprobador, n: U32, consume: Bool, vuelve: Bool) -> U32 ef
 pub fn cuerpo(c: mut Comprobador, n: U32) -> U32 effects { alloc } {
     if c.d.su_region == 0 { return bloque(mut c, n, true, true); }
     abre(mut c);
+    let mut usos = propiedad.abre_usos(mut c, n);
     let cola = vale(ref c, n);
     let mut t: U32 = 0;
     for k in 0..cuantos(ref c, n) {
         let x = hijo(ref c, n, k);
+        propiedad.llega_a(mut c, mut usos, n, k);
         if x == cola {
             t = devuelve_prestado(mut c, x);
         } else {
             sentencia(mut c, x);
-            if not c.d.prestadas.is_empty() { propiedad.suelta_prestadas(mut c, n, k); }
+            propiedad.estrena(mut c, mut usos, n, k);
         }
     }
     cierra(mut c);
@@ -953,6 +958,8 @@ fn da(c: mut Comprobador, n: U32, consume: Bool, vuelve: Bool) -> U32 effects { 
             let antes = c.d.en_unsafe;
             c.d.en_unsafe = true;
             let x = hijo(ref c, n, 1);
+            let acaban = propiedad.coge_acaban(mut c, n);
+            propiedad.acaban_en(mut c, x, acaban);
             let t = bloque(mut c, x, consume, vuelve);
             c.d.en_unsafe = antes;
             t
@@ -1163,11 +1170,11 @@ fn binaria(c: mut Comprobador, n: U32, entrega: Bool) -> U32 effects { alloc } {
         espera(mut c, logico, r, fd, f"'{op}'");
         return logico;
     }
-    if es_num(ref c, l) or es_num(ref c, r) { return cuenta(mut c, n, ref op, l, r); }
     if op == "+" and (sobre_lista(mut c, l) or sobre_lista(mut c, r)) {
         let t = junta_listas(mut c, n, l, r, entrega);
         return if abierta { junta } else { t };
     }
+    if es_num(ref c, l) or es_num(ref c, r) { return cuenta(mut c, n, ref op, l, r); }
     let compara = es_comparacion(ref op);
     // Dos valores de un mismo `T: Ord` se comparan; el resto de tipos se mira debajo.
     if not (compara and se_ordena(mut c, l) and se_ordena(mut c, r)) {
@@ -1447,6 +1454,7 @@ fn si(c: mut Comprobador, n: U32, consume: Bool, vuelve: Bool) -> U32 effects { 
     let mira = llano.pregunta(ref c.l, n);
     let uno = hijo(ref c, n, 1);
     let otro = hijo(ref c, n, 2);
+    let acaban = propiedad.coge_acaban(mut c, n);
     // El `if` de un `while a and let …`, que da una vuelta mientras todo se cumpla.
     let de_while = otro != 0
         and cuantos(ref c, otro) == 1
@@ -1455,9 +1463,11 @@ fn si(c: mut Comprobador, n: U32, consume: Bool, vuelve: Bool) -> U32 effects { 
     let suya = if de_while { "la condición de while" } else { "la condición de if" };
     condicion(mut c, x, if mira == "" { suya } else { "lo que mira " + mira });
     let antes = c.d.idas.copy();
+    propiedad.acaban_en(mut c, uno, acaban.copy());
     let t1 = bloque(mut c, uno, consume, vuelve);
     let tras_uno = c.d.idas.copy();
     c.d.idas = antes;
+    propiedad.acaban_en(mut c, otro, acaban);
     let t2 = if otro == 0 { 0 } else { bloque(mut c, otro, consume, vuelve) };
     // De una rama que sale con `return`, `break` o `continue` no se llega a lo de detrás.
     let sale_uno = sale(ref c, uno);
@@ -1521,6 +1531,7 @@ fn miran_detras(c: ref Comprobador, n: U32, k: U64) -> Bool {
 fn segun(c: mut Comprobador, n: U32, consume: Bool, vuelve: Bool) -> U32 effects { alloc } {
     let f = ficha(ref c, n);
     let quien = hijo(ref c, n, 0);
+    let acaban = propiedad.coge_acaban(mut c, n);
     // El valor de un `unsafe` es de quien lo mira, como el de una llamada.
     let lo_consume = forma(ref c, quien) == Forma.Inseguro;
     let con_mut = analizador.lugar_mirado(ref c.l, quien);
@@ -1556,7 +1567,7 @@ fn segun(c: mut Comprobador, n: U32, consume: Bool, vuelve: Bool) -> U32 effects
         let abierto = if propia.is_some() { Some(propiedad.abre_brazo(mut c)) } else { None };
         abre(mut c);
         patron(mut c, p, suyo, false);
-        if con_mut != 0 { propiedad.presta_dentro(mut c, con_mut, forma(ref c, x) == Forma.Bloque); }
+        if con_mut != 0 { propiedad.presta_dentro(mut c, con_mut); }
         for v in propiedad.del_bloque(ref c)..c.d.vivas.len() {
             c.d.vars[c.d.vivas[v]].dentro = raiz(ref c, quien) != 0;
         }
@@ -1578,10 +1589,13 @@ fn segun(c: mut Comprobador, n: U32, consume: Bool, vuelve: Bool) -> U32 effects
             c.d.en_un_let = en_un_let;
             c.d.solo_mira = mira;
         }
+        propiedad.llega_al_caso(mut c, ref acaban, x);
         let t = expresion(mut c, x, consume, vuelve);
         propiedad.apunta_lo_que_mira(mut c, brazo, x);
         cierra(mut c);
+        // Las que nombra el caso se usan después de que se quede lo que mira.
         if let Some(v) = propia { propiedad.cierra_brazo(mut c, v, p, x); }
+        propiedad.vuelven(mut c, ref acaban);
         if not sale(ref c, x) or sale(ref c, n) {
             propiedad.une(mut despues, ref c.d.idas);
             sigue = true;

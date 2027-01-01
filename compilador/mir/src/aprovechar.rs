@@ -95,12 +95,12 @@ struct Apunta<'a> {
     prog: &'a TPrograma,
     f: &'a FuncionMir,
     en: Punto,
-    usos: Vec<Vec<Uso<'a>>>,
+    usos: Vec<(LocalId, Uso<'a>)>,
 }
 
 impl<'a> Apunta<'a> {
     fn lugar(&mut self, l: &'a Lugar, trato: Trato) {
-        self.usos[l.local].push(Uso { en: self.en, trato, parte: &l.proy });
+        self.usos.push((l.local, Uso { en: self.en, trato, parte: &l.proy }));
         for p in &l.proy {
             if let Proy::Indice(i) = p {
                 self.mira(i);
@@ -199,7 +199,7 @@ impl<'a> Apunta<'a> {
                 self.lugar(l, if l.proy.is_empty() { Trato::Nueva } else { Trato::Cambia });
             }
             Instr::Bandera(..) => {}
-            Instr::LiberaSi(l) | Instr::VaciaSi(l) => self.usos[*l].push(Uso { en: self.en, trato: Trato::Suelta, parte: &[] }),
+            Instr::LiberaSi(l) | Instr::VaciaSi(l) => self.usos.push((*l, Uso { en: self.en, trato: Trato::Suelta, parte: &[] })),
             Instr::Libera(l) => self.lugar(l, Trato::Cambia),
             Instr::Check(c) => self.check(c),
         }
@@ -207,7 +207,7 @@ impl<'a> Apunta<'a> {
 }
 
 fn usos<'a>(prog: &'a TPrograma, f: &'a FuncionMir) -> Vec<Vec<Uso<'a>>> {
-    let mut a = Apunta { prog, f, en: (0, 0), usos: f.locales.iter().map(|_| vec![]).collect() };
+    let mut a = Apunta { prog, f, en: (0, 0), usos: vec![] };
     for (b, bloque) in f.bloques.iter().enumerate() {
         for (i, ins) in bloque.instr.iter().enumerate() {
             a.en = (b, i);
@@ -218,7 +218,55 @@ fn usos<'a>(prog: &'a TPrograma, f: &'a FuncionMir) -> Vec<Vec<Uso<'a>>> {
             a.lee(o);
         }
     }
-    a.usos
+    let mut da: Vec<Vec<Uso>> = f.locales.iter().map(|_| vec![]).collect();
+    a.usos.into_iter().for_each(|(x, u)| da[x].push(u));
+    da
+}
+
+/// Una variable a la que apunta otra, y a qué parte. `None`: a ella no, a lo que ella apuntara, que se lo ha pasado.
+type Enlace = (LocalId, Option<Vec<Proy>>);
+
+/// De cada variable, a cuáles puede apuntar por lo que se le ha dado.
+fn enlaces(prog: &TPrograma, f: &FuncionMir) -> Vec<Vec<Enlace>> {
+    let mut da: Vec<Vec<Enlace>> = f.locales.iter().map(|_| vec![]).collect();
+    for ins in f.bloques.iter().flat_map(|b| &b.instr) {
+        let Instr::Asigna(l, v) = ins else { continue };
+        let mut reciben = vec![l.local];
+        match v {
+            Valor::Intr(_, a, _) => reciben.extend(a.first().and_then(|o| if let Op::Lugar(l) = o { Some(l.local) } else { None })),
+            Valor::Llama(_, a) | Valor::Externa(_, a, _) => reciben.extend(a.iter().filter_map(|a| if let ArgM::Mut(l) = a { Some(l.local) } else { None })),
+            _ => {}
+        }
+        let mut a = Apunta { prog, f, en: (0, 0), usos: vec![] };
+        a.valor(v);
+        for x in reciben {
+            for (y, u) in a.usos.iter().filter(|(y, _)| *y != x) {
+                match u.trato {
+                    Trato::Presta => da[x].push((*y, Some(u.parte.to_vec()))),
+                    Trato::Cambia => da[x].push((*y, None)),
+                    _ => {}
+                }
+            }
+        }
+    }
+    da
+}
+
+/// A qué variables puede apuntar lo que hay en `x`, y a qué parte de cada una.
+fn a_que_apunta(enlaces: &[Vec<Enlace>], x: LocalId) -> Vec<(LocalId, &[Proy])> {
+    let mut da = vec![];
+    let mut van = vec![false; enlaces.len()];
+    van[x] = true;
+    let mut faltan = vec![x];
+    while let Some(x) = faltan.pop() {
+        for (y, parte) in &enlaces[x] {
+            da.extend(parte.as_ref().map(|p| (*y, &p[..])));
+            if !std::mem::replace(&mut van[*y], true) {
+                faltan.push(*y);
+            }
+        }
+    }
+    da
 }
 
 /// Las variables por las que pasa lo que deja `t` si nadie lo cambia ni lo entrega, salvo lo que diga `vale`; vacío si no es así.
@@ -244,18 +292,21 @@ fn solo_miran(f: &FuncionMir, usos: &[Vec<Uso>], t: LocalId, vale: &dyn Fn(Local
     suyas
 }
 
-/// Si lo que deja el paso `p` en `t` puede ser lo que hay en `l`, sin copiarlo, las variables por las que pasa.
-fn se_presta(f: &FuncionMir, usos: &[Vec<Uso>], p: Punto, t: LocalId, l: &Lugar) -> Vec<LocalId> {
-    let de = l.local;
+/// Si lo que deja el paso `p` en `t` puede ser lo que hay en `l`, sin copiarlo, las variables por las que pasa. `l` puede ser una
+/// vista: entonces tampoco puede cambiar lo que mira.
+fn se_presta(f: &FuncionMir, usos: &[Vec<Uso>], enlaces: &[Vec<Enlace>], p: Punto, t: LocalId, l: &Lugar) -> Vec<LocalId> {
     let suyas = solo_miran(f, usos, t, &|_, _| false);
     let miran = || suyas.iter().flat_map(|s| &usos[*s]).filter(|u| u.trato != Trato::Nueva);
     // Lo que apunta a ellas no pasa de donde se sueltan.
     let hay_mas = miran().any(|u| u.trato == Trato::Presta);
     let desde = Llega::nuevo(f, p, vec![p]);
-    let bien = usos[de].iter().filter(|w| !matches!(w.trato, Trato::Mira | Trato::Presta) && !aparte(w.parte, &l.proy) && desde.a(w.en)).all(|w| {
-        let luego = Llega::nuevo(f, w.en, vec![p]);
-        !miran().any(|u| (u.trato != Trato::Suelta || (hay_mas && w.trato != Trato::Suelta)) && (u.en == w.en || luego.a(u.en)))
-    });
+    let sigue = |de: LocalId, parte: &[Proy]| {
+        usos[de].iter().filter(|w| !matches!(w.trato, Trato::Mira | Trato::Presta) && !aparte(w.parte, parte) && desde.a(w.en)).all(|w| {
+            let luego = Llega::nuevo(f, w.en, vec![p]);
+            !miran().any(|u| (u.trato != Trato::Suelta || (hay_mas && w.trato != Trato::Suelta)) && (u.en == w.en || luego.a(u.en)))
+        })
+    };
+    let bien = !suyas.is_empty() && sigue(l.local, &l.proy) && a_que_apunta(enlaces, l.local).into_iter().all(|(y, parte)| sigue(y, parte));
     if bien { suyas } else { vec![] }
 }
 
@@ -442,12 +493,13 @@ fn funcion(prog: &TPrograma, f: &mut FuncionMir) {
     let mut ajenas = vec![false; f.locales.len()];
     // De una en una y de atrás adelante: si de una lista ya se presta un trozo, eso cuenta al mirar si ella se presta.
     let todos: Vec<_> = llaman(f, &["m.bytes", "m.trozo"]).into_iter().map(|(p, t, l)| (p, t, l.clone())).collect();
+    let enlaces = if todos.is_empty() { vec![] } else { enlaces(prog, f) };
     for ((b, i), t, l) in todos.into_iter().rev() {
         // De lo que no tiene nombre no se sabe si es un trozo de otra cosa, que sí puede cambiar; lo prestado sí lo es.
         if !f.locales[l.local].escrita || ajenas[l.local] {
             continue;
         }
-        let suyas = se_presta(f, &usos(prog, f), (b, i), t, &l);
+        let suyas = se_presta(f, &usos(prog, f), &enlaces, (b, i), t, &l);
         if suyas.is_empty() {
             continue;
         }

@@ -23,7 +23,7 @@ fn regiones_bien() {
 #[test]
 fn origen_protegido_tras_la_llamada() {
     let src = "module prueba\n\ntype E {\n    n: U64,\n}\n\nfn primero['a](l: ref['a] List[E]) -> ref['a] E { ref l[0] }\n\n\
-        fn main() effects { alloc } {\n    let mut l = [E { n: 1 }];\n    let g = primero(ref l);\n    l.push(E { n: 2 });\n}\n";
+        fn main() effects { alloc } {\n    let mut l = [E { n: 1 }];\n    let g = primero(ref l);\n    l.push(E { n: 2 });\n    let n = g.n;\n}\n";
     assert_eq!(codigos(src), vec!["E0505"]);
 }
 
