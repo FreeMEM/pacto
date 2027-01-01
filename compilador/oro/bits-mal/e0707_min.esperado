@@ -1,0 +1,100 @@
+--- stdout
+--- stderr
+error[E1402] 'min' no vale para cualquier tipo, y aquí llega T: un parámetro de tipo solo se mueve, se presta y se guarda
+  --> compilador/oro/bits-mal/e0707_min.pacto:6:32 (en f)
+   | fn f[T](a: T, b: T) { let x = a.min(b); }
+   |                                ^
+  arreglo: haz esa operación fuera de la función genérica, donde se sabe el tipo
+error[E0707] 200 no cabe en todos los números: aquí solo valen los literales de 0 a 127
+  --> compilador/oro/bits-mal/e0707_min.pacto:8:53 (en g)
+   | fn g[T: Num](a: T, b: T, c: U8) -> T { a.min(b).max(200).min(c) }
+   |                                                     ^
+  arreglo: recíbelo como un parámetro de tipo T
+error[E0707] 'min' entre T y U8: dentro de una genérica no se convierte nada
+  --> compilador/oro/bits-mal/e0707_min.pacto:8:57 (en g)
+   | fn g[T: Num](a: T, b: T, c: U8) -> T { a.min(b).max(200).min(c) }
+   |                                                         ^
+error[E1402] 'max' no vale para cualquier tipo, y aquí llega T: un parámetro de tipo solo se mueve, se presta y se guarda
+  --> compilador/oro/bits-mal/e0707_min.pacto:10:37 (en h)
+   | fn h[T: Ord](a: T, b: T) { let x = a.max(b); }
+   |                                     ^
+  arreglo: haz esa operación fuera de la función genérica, donde se sabe el tipo
+error[E0707] Text no tiene el método 'min'
+  --> compilador/oro/bits-mal/e0707_min.pacto:13:14 (en prueba)
+   |     let a = t.min("a");
+   |              ^
+error[E0707] List[U8] no tiene el método 'max'
+  --> compilador/oro/bits-mal/e0707_min.pacto:14:14 (en prueba)
+   |     let b = l.max(3);
+   |              ^
+error[E0707] Option[U8] no tiene el método 'min'
+  --> compilador/oro/bits-mal/e0707_min.pacto:15:14 (en prueba)
+   |     let c = o.min(1);
+   |              ^
+error[E0707] el otro número: se esperaba U8 y llega un número con decimales
+  --> compilador/oro/bits-mal/e0707_min.pacto:16:19 (en prueba)
+   |     let k = n.min(1.5);
+   |                   ^
+error[E0707] el otro número: se esperaba F64 y llega un número entero
+  --> compilador/oro/bits-mal/e0707_min.pacto:17:19 (en prueba)
+   |     let m = d.min(1);
+   |                   ^
+error[E0707] el otro número: se esperaba F64 y llega F32
+  --> compilador/oro/bits-mal/e0707_min.pacto:18:19 (en prueba)
+   |     let p = d.max(e);
+   |                   ^
+error[E0707] 'min' no va detrás de un número escrito: su tipo lo pone el otro
+  --> compilador/oro/bits-mal/e0707_min.pacto:19:14 (en prueba)
+   |     let q = 3.min(n);
+   |              ^
+  arreglo: escribe antes el otro: n.min(5)
+error[E0707] 'max' no va detrás de un número escrito: su tipo lo pone el otro
+  --> compilador/oro/bits-mal/e0707_min.pacto:20:15 (en prueba)
+   |     let r = -5.max(3);
+   |               ^
+  arreglo: escribe antes el otro: n.max(5)
+error[E0701] 'min' recibe 1 argumento(s)
+  --> compilador/oro/bits-mal/e0707_min.pacto:21:14 (en prueba)
+   |     let s = n.min();
+   |              ^
+error[E0701] 'min' recibe 1 argumento(s)
+  --> compilador/oro/bits-mal/e0707_min.pacto:22:14 (en prueba)
+   |     let u = n.min(1, 2);
+   |              ^
+error[E0403] los métodos de los valores reciben valores
+  --> compilador/oro/bits-mal/e0707_min.pacto:23:19 (en prueba)
+   |     let v = n.min(ref n);
+   |                   ^
+error[E0707] el otro número: se esperaba U8 y llega Text
+  --> compilador/oro/bits-mal/e0707_min.pacto:24:19 (en prueba)
+   |     let w = n.max("a");
+   |                   ^
+error[E0201] juntar textos con + usa el efecto 'alloc', que 'prueba' no declara
+  --> compilador/oro/bits-mal/e0707_min.pacto:25:28 (en prueba)
+   |     let x: Nota = n.min(3) + "a";
+   |                            ^
+  arreglo: añade 'alloc' a effects {...} de 'prueba'
+  arreglo: quita la llamada
+error[E0707] solo se suma Text con Text; usa .to_text() para convertir
+  --> compilador/oro/bits-mal/e0707_min.pacto:25:28 (en prueba)
+   |     let x: Nota = n.min(3) + "a";
+   |                            ^
+  arreglo: añade .to_text() al número
+error[E0707] 'x': se esperaba Nota y llega Text
+  --> compilador/oro/bits-mal/e0707_min.pacto:25:28 (en prueba)
+   |     let x: Nota = n.min(3) + "a";
+   |                            ^
+error[E0701] 'min' recibe 1 argumento(s)
+  --> compilador/oro/bits-mal/e0707_min.pacto:26:14 (en prueba)
+   |     let y = l.min();
+   |              ^
+error[E0707] List[U8] no tiene el método 'min'
+  --> compilador/oro/bits-mal/e0707_min.pacto:26:14 (en prueba)
+   |     let y = l.min();
+   |              ^
+error[E0101] 'nada' no está definido
+  --> compilador/oro/bits-mal/e0707_min.pacto:27:13 (en prueba)
+   |     let z = nada.min(1);
+   |             ^
+--- código
+1

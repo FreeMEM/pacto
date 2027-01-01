@@ -154,7 +154,7 @@ pub fn vale_por(c: mut Comprobador, quiere: U32, llega: U32) -> Bool effects { a
     if not params_del_tipo(mut c, nq).is_empty() { return mismo(mut c, q, l); }
     let hay = tipos.cuantos(ref c.t, q);
     let otros = tipos.cuantos(ref c.t, l);
-    for k in 0..(if hay < otros { hay } else { otros }) {
+    for k in 0..hay.min(otros) {
         let x = tipos.arg(ref c.t, q, k);
         let y = tipos.arg(ref c.t, l, k);
         if not vale_por(mut c, x, y) { return false; }
@@ -288,7 +288,7 @@ pub fn cuenta_num(c: mut Comprobador, n: U32, op: ref Text, izq: U32, der: U32) 
     let num = if es_num(ref c, izq) { izq } else { der };
     let compara = es_comparacion(ref op);
     let sale = if compara { c.t.b.logico } else { num };
-    if not compara and not ["+", "-", "*", "/"].contains(op) {
+    if not compara and not ["+", "-", "*", "/", "min", "max"].contains(op) {
         let como = tipos.escribe(ref c.t, num);
         mal_con(
             mut c,
@@ -307,6 +307,7 @@ pub fn cuenta_num(c: mut Comprobador, n: U32, op: ref Text, izq: U32, der: U32) 
     }
     let a = hijo(ref c, n, 0);
     let b = hijo(ref c, n, 1);
+    let b = if forma(ref c, b) == Forma.Argumento { hijo(ref c, b, 0) } else { b };
     literal_num(mut c, a);
     literal_num(mut c, b);
     sale
@@ -353,7 +354,7 @@ pub fn casa(c: mut Comprobador, pide: U32, llega: U32, params: ref List[U32], so
     if b == 0 or tipos.nombre(ref c.t, b) != n { return; }
     let hay = tipos.cuantos(ref c.t, pide);
     let otros = tipos.cuantos(ref c.t, b);
-    for k in 0..(if hay < otros { hay } else { otros }) {
+    for k in 0..hay.min(otros) {
         let x = tipos.arg(ref c.t, pide, k);
         let y = tipos.arg(ref c.t, b, k);
         casa(mut c, x, y, ref params, mut son);
@@ -377,7 +378,7 @@ fn encaja(
     if tipos.nombre(ref c.t, b) != n { return false; }
     let hay = tipos.cuantos(ref c.t, pide);
     let otros = tipos.cuantos(ref c.t, b);
-    for k in 0..(if hay < otros { hay } else { otros }) {
+    for k in 0..hay.min(otros) {
         let x = tipos.arg(ref c.t, pide, k);
         let y = tipos.arg(ref c.t, b, k);
         if not encaja(mut c, x, y, ref params, ref son) { return false; }

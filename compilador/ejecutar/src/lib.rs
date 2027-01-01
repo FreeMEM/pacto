@@ -1222,6 +1222,12 @@ impl<'p> Interprete<'p> {
                 Valor::Float(x, f) => Valor::Float(x.abs(), f),
                 _ => return Err(self.trap("R0099", "interno", "abs sobre algo que no es un decimal".into(), pos)),
             },
+            // El otro solo si es menor (o mayor): con un NaN, o si son iguales, este.
+            "min" | "max" => match (&r, &a[0]) {
+                (Valor::Int(x), Valor::Int(y)) => Valor::Int(if n == "min" { *x.min(y) } else { *x.max(y) }),
+                (Valor::Float(x, f), Valor::Float(y, _)) => Valor::Float(if if n == "min" { y < x } else { y > x } { *y } else { *x }, *f),
+                _ => return Err(self.trap("R0099", "interno", format!("{n} sobre algo que no es un número"), pos)),
+            },
             "to_i64" => match r {
                 // Trunca hacia cero; NaN o lo que no cabe en I64 para el programa, como un desbordamiento.
                 Valor::Float(x, _) if !x.is_nan() && x.trunc() >= -9223372036854775808.0 && x.trunc() < 9223372036854775808.0 => Valor::Int(x.trunc() as i128),

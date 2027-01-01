@@ -2172,6 +2172,50 @@ fn recurso_copiado(c: mut Comprobador, t: U32, m: ref Text, f: U32) effects { al
     );
 }
 
+/// `x.min(y)` y `x.max(y)`, entre números: el tipo lo pone `x`, que es de tipo `r`.
+fn menor_o_mayor(c: mut Comprobador, n: U32, r: U32, m: ref Text) -> U32 effects { alloc } {
+    let f = ficha(ref c, n);
+    let hay = cuantos(ref c, n) - 1;
+    if hay != 1 { mal(mut c, "E0701", f"'{m}' recibe 1 argumento(s)", f); }
+    let antes = c.d.miradas.len();
+    se_mira_valor(mut c, hijo(ref c, n, 0), r);
+    let mut otro: U32 = 0;
+    for k in 1..cuantos(ref c, n) {
+        let arg = hijo(ref c, n, k);
+        sin_modo(mut c, arg, "los métodos de los valores reciben valores");
+        let t = expresion(mut c, hijo(ref c, arg, 0), false, false);
+        if k == 1 { otro = t; }
+    }
+    deja_de_mirar(mut c, antes);
+    let b = base_de(mut c, r);
+    if b == 0 { return 0; }
+    if tipos.es_literal(ref c.t, b) {
+        mal_con(
+            mut c,
+            "E0707",
+            f"'{m}' no va detrás de un número escrito: su tipo lo pone el otro",
+            f,
+            arregla("dar_la_vuelta", f"escribe antes el otro: n.{m}(5)"),
+        );
+        return 0;
+    }
+    if es_num(ref c, r) or es_num(ref c, otro) {
+        return if hay == 0 { r } else { genericos.cuenta_num(mut c, n, ref m, r, otro) };
+    }
+    if pide_param(mut c, r, f"'{m}'", f) { return 0; }
+    if not es_numero(ref c, tipos.nombre(ref c.t, b)) {
+        mal(mut c, "E0707", f"{tipos.escribe(ref c.t, b)} no tiene el método '{m}'", f);
+        return 0;
+    }
+    if hay > 0 {
+        let arg = hijo(ref c, n, 1);
+        let donde = ficha(ref c, arg);
+        espera(mut c, b, otro, donde, "el otro número");
+        literales(mut c, hijo(ref c, arg, 0), b, false);
+    }
+    b
+}
+
 fn metodo(c: mut Comprobador, n: U32) -> U32 effects { alloc } {
     let f = ficha(ref c, n);
     let de = hijo(ref c, n, 0);
@@ -2202,6 +2246,7 @@ fn metodo(c: mut Comprobador, n: U32) -> U32 effects { alloc } {
     let r = mira(mut c, de);
     let r = tipos.fija_dentro(mut c.t, r);
     let b = base_de(mut c, r);
+    if m == "min" or m == "max" { return menor_o_mayor(mut c, n, r, ref m); }
     if m == "con_cero" and not base.hay_extern(ref c, f) {
         mal(mut c, "E1303", "con_cero solo se usa en un módulo con un bloque extern", f);
     }

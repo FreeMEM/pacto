@@ -193,7 +193,7 @@ pub enum TK {
     Bloque(TBloque),
     No(Box<TExpr>),
     Neg(Box<TExpr>),
-    /// `+ - * / %` entre enteros del tipo de la expresión.
+    /// `+ - * / %` y las demás de `ARIT`, `min` y `max`, entre números del tipo de la expresión.
     Arit(&'static str, Box<TExpr>, Box<TExpr>),
     /// `== != < <= > >=`, con los dos lados del mismo tipo.
     Cmp(&'static str, Box<TExpr>, Box<TExpr>),
@@ -1826,6 +1826,12 @@ impl<'p> Tipador<'p> {
                 v.push(x);
             }
             return self.mk(TK::Llave { kind: kind.clone(), metodo: nombre.into(), recv: caja(r), args: v }, ret, pos);
+        }
+        if let Some(o) = ["min", "max"].into_iter().find(|o| *o == nombre) {
+            let a = self.coercer(r, &br, recv.pos);
+            let b = self.expr(&args[0].expr, Some(&br), false, false);
+            let b = self.coercer(b, &br, args[0].pos);
+            return self.mk(TK::Arit(o, caja(a), caja(b)), br, pos);
         }
         let el = match &br {
             TN::List(a) | TN::Opt(a) => (**a).clone(),

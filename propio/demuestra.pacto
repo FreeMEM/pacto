@@ -725,6 +725,13 @@ fn al_menos(son: ref Option[Cotas], cuanto: U64) -> Bool {
 /// Lo que da una cuenta entre enteros.
 fn cotas_de_cuenta(a: ref Analisis, op: U32, p: ref Option[Cotas], q: ref Option[Cotas], tipo: U32) -> Option[Cotas] {
     let Some(todas) = limites(ref a, tipo) else { return None; };
+    if op > 12 {
+        // `min` y `max`: de lo que no se sabe nada, al menos, que cabe en su tipo.
+        let x = match p { Some(x) => x.copy(), None => todas.copy() };
+        let y = match q { Some(y) => y.copy(), None => todas.copy() };
+        let Some(son) = cotas.cuenta(op, ref x, ref y) else { return None; };
+        return cotas.corta(ref son, ref todas);
+    }
     let mut da: Option[Cotas] = None;
     // Las que dan la vuelta se miran como las otras.
     let como: U32 = if op >= 5 and op <= 7 { op - 5 } else { op };
@@ -816,6 +823,16 @@ fn paso(m: ref Mir, a: ref Analisis, e: mut Estado, p: ref Paso, s: mut Marcas) 
         }
         let de_uno = vale(ref m, ref a, ref e, uno);
         let de_otro = vale(ref m, ref a, ref e, otro);
+        // `min` no pasa de ninguno de sus lados y `max` no baja de ninguno.
+        for lado in [uno, otro] {
+            match cosa(ref m, ref a, lado) {
+                Some(q) => {
+                    if p.dato == 13 { nuevos.push(hecho(suya, q, false)); }
+                    if p.dato == 14 { nuevos.push(hecho(q, suya, false)); }
+                },
+                None => {},
+            }
+        }
         // Una suma no baja de ninguno de sus lados si el otro no es negativo; una resta no sube del primero.
         match cosa(ref m, ref a, uno) {
             Some(q) => {

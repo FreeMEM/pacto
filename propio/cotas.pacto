@@ -131,7 +131,7 @@ fn cocientes(x: ref Cotas, y: ref Cotas) -> Cotas {
 
 /// Lo que queda al dividir: no llega al divisor, no se pasa de `x` y lleva su signo.
 fn restos(x: ref Cotas, y: ref Cotas) -> Cotas {
-    let mayor = natural((if y.de.m > y.a.m { y.de.m } else { y.a.m }) - 1);
+    let mayor = natural(y.de.m.max(y.a.m) - 1);
     let abajo = negado(ref mayor);
     let cero = natural(0);
     if not es_negativo(ref x.de) { Cotas { de: cero, a: el_menor(ref mayor, ref x.a) } }
@@ -181,10 +181,12 @@ pub fn cuenta(op: U32, x: ref Cotas, y: ref Cotas) -> Option[Cotas] {
             let otro = cuanto(ref y.a);
             Some(esquinas(baja(ref x.de, uno), baja(ref x.de, otro), baja(ref x.a, uno), baja(ref x.a, otro)))
         },
+        13 => Some(Cotas { de: el_menor(ref x.de, ref y.de), a: el_menor(ref x.a, ref y.a) }),
+        14 => Some(Cotas { de: el_mayor(ref x.de, ref y.de), a: el_mayor(ref x.a, ref y.a) }),
         _ => {
             // `|` y `^`. Sin signo, no salen más bits que los del mayor de los dos.
             if (op != 9 and op != 10) or not x_es or not y_es { return None; }
-            let techo = natural(unos(if x.a.m > y.a.m { x.a.m } else { y.a.m }));
+            let techo = natural(unos(x.a.m.max(y.a.m)));
             Some(Cotas { de: if op == 9 { el_mayor(ref x.de, ref y.de) } else { natural(0) }, a: techo })
         },
     }

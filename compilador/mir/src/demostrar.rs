@@ -345,6 +345,8 @@ fn aritmetica(op: &str, a: Iv, b: Iv) -> Option<Iv> {
             let m = b.0.checked_abs()?.max(b.1.checked_abs()?) - 1;
             Some(if a.0 >= 0 { (0, m.min(a.1)) } else if a.1 <= 0 { (-m.min(-a.0), 0) } else { (-m, m) })
         }
+        "min" => Some((a.0.min(b.0), a.1.min(b.1))),
+        "max" => Some((a.0.max(b.0), a.1.max(b.1))),
         "&" if a.0 >= 0 && b.0 >= 0 => Some((0, a.1.min(b.1))),
         "&" if b.0 >= 0 => Some((0, b.1)),
         "&" if a.0 >= 0 => Some((0, a.1)),
@@ -896,6 +898,13 @@ impl Analisis<'_> {
                                     nuevos.push(Hecho { a: xt, b: at, estricto: lo(ib) >= 1 });
                                 }
                             }
+                            // No pasa de ninguno de los dos, o no baja de ninguno.
+                            "min" | "max" => {
+                                for st in [a, b].into_iter().filter_map(Self::termino) {
+                                    let (a, b) = if *op == "min" { (xt, st) } else { (st, xt) };
+                                    nuevos.push(Hecho { a, b, estricto: false });
+                                }
+                            }
                             _ => {}
                         }
                     }
@@ -935,6 +944,7 @@ impl Analisis<'_> {
                             (Some(a), Some(b)) => aritmetica(match *op { "+%" => "+", "-%" => "-", "*%" => "*", o => o }, a, b),
                             // `x & 15` está entre 0 y 15 aunque de `x` no se sepa nada.
                             (None, Some(k)) | (Some(k), None) if *op == "&" && k.0 >= 0 => Some((0, k.1)),
+                            (a, b) if matches!(*op, "min" | "max") => limites(*t).and_then(|l| aritmetica(op, a.unwrap_or(l), b.unwrap_or(l))),
                             _ => None,
                         };
                         // Las que dan la vuelta o pierden bits: si pueden pasarse, no se sabe nada.

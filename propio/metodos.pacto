@@ -90,7 +90,7 @@ fn a_i64(m: ref Monton, n: ref Nombres, v: ref Valor) -> Result[Valor, Mal] effe
     // Quita los decimales. Un `NaN` no es mayor ni menor que nada.
     if v.x >= -9223372036854775808.0 and v.x < 9223372036854775808.0 {
         let x = v.x.to_i64();
-        let m = if x >= 0 { x } else { 0 };
+        let m = x.max(0);
         if x >= 0 { return Ok(valores.natural(m)); }
         // El más pequeño no cabe con el signo cambiado.
         let abajo: U64 = -(x + 1);
@@ -232,6 +232,9 @@ pub fn hace(
         Met.AF64 => Ok(en_decimal(ref v, false)),
         Met.AF32 => Ok(en_decimal(ref v, true)),
         Met.Raiz => Ok(valores.decimal(if v.uno == 1 { v.x.to_f32().sqrt().to_f64() } else { v.x.sqrt() }, v.uno == 1)),
+        // El otro solo si es menor (o mayor): con un NaN, o si son iguales, este.
+        Met.ElMenor => Ok(if valores.menor(ref m, ref a[0], ref v) { a[0].copy() } else { v.copy() }),
+        Met.ElMayor => Ok(if valores.menor(ref m, ref v, ref a[0]) { a[0].copy() } else { v.copy() }),
         Met.SinSigno => Ok(valores.decimal(v.x.abs(), v.uno == 1)),
         Met.AI64 => a_i64(ref m, ref n, ref v),
         _ => Err(interno("ese método es de una llave")),

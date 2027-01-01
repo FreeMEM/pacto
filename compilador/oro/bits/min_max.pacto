@@ -1,0 +1,53 @@
+module oro.bits.min_max level 1
+
+// `x.min(y)` y `x.max(y)`: el tipo lo pone `x`, y lo escrito toma ese tipo.
+type Nota = U8 where value <= 10
+
+fn recorta(x: I32) -> I32 { x.max(-32768).min(32767) }
+
+fn mayor_de[T: Num](l: ref List[T], si_no: T) -> T {
+    let mut m = si_no;
+    for x in l { m = m.max(x); }
+    m
+}
+
+fn iguales(a: ref List[U8], b: ref List[U8]) -> U64 {
+    let mut n: U64 = 0;
+    for i in 0..a.len().min(b.len()) { if a[i] == b[i] { n += 1; } }
+    n
+}
+
+fn sube(n: mut U64) -> U64 {
+    n += 1;
+    n
+}
+
+fn main(out: Key[Console]) effects { alloc, console.print } {
+    out.print(f"{recorta(40000)} {recorta(-40000)} {recorta(12)}");
+    let a: U64 = 18446744073709551615;
+    let b: I64 = -9223372036854775808;
+    out.print(f"{a.min(3)} {a.max(3)} {b.min(3)} {b.max(3)} {b.max(-1)}");
+    let n: U8 = 7;
+    let ancho: U64 = 12;
+    out.print(f"{n.min(ancho)} {ancho.min(n)} {(n + 1).max(3)} {n.max(n)}");
+    let nota: Nota = 9;
+    let otra: Nota = nota.min(4);
+    out.print(f"{otra} {nota.max(200)}");
+    let x: F32 = 0.1;
+    let y: F64 = 2.5;
+    out.print(f"{x.min(0.2)} {x.max(0.2)} {y.min(1.0)} {y.max(-1.0)}");
+    let nada = 0.0 / 0.0;
+    out.print(f"{nada.min(1.0)} {nada.max(1.0)} {y.min(nada)} {y.max(nada)}");
+    let cero = 0.0;
+    out.print(f"{cero.min(-0.0)} {(-cero).min(cero)}");
+    let enteros: List[I32] = [3, 9, 4];
+    let decimales = [0.5, 0.25];
+    out.print(f"{mayor_de(ref enteros, 0)} {mayor_de(ref decimales, 0.0)}");
+    let uno: List[U8] = [1, 2, 3];
+    let otro: List[U8] = [1, 0, 3, 4];
+    out.print(iguales(ref uno, ref otro));
+    let mut k: U64 = 0;
+    out.print(f"{sube(mut k).max(sube(mut k))} {k}");
+    let l: List[U64] = [5, 6];
+    out.print(l[l.len().min(9) - 1].min(l[0]));
+}
