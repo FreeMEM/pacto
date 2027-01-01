@@ -224,6 +224,11 @@ fn juntar(mods: Vec<Programa>) -> Result<Programa, Vec<Diag>> {
                 r.aparta(&mut it, &m.nombre, &de_entrada);
             }
             r.item(&mut it);
+            if let Item::Const(c) = &mut it
+                && let Some(e) = hechas.get(&propia[&c.nombre].0).and_then(|h| h.compuesta())
+            {
+                c.valor = e.clone();
+            }
             if i > 0 {
                 let completo = propia[it.nombre()].0.clone();
                 renombrar(&mut it, &completo);
@@ -491,7 +496,7 @@ impl Resolver<'_> {
                 Stmt::Assign { destino, valor, .. } => {
                     self.expr(destino);
                     let mut de = &*destino;
-                    while let ExprK::Index { base, .. } = &de.k {
+                    while let ExprK::Index { base, .. } | ExprK::Field { base, .. } = &de.k {
                         de = base;
                     }
                     if let ExprK::Cte { nombre, .. } = &de.k {

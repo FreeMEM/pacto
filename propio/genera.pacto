@@ -617,27 +617,74 @@ fn tabla(g: mut Gen, p: ref Paso) -> Text effects { alloc } {
     moldes.tabla(mut g, ref f"[{p.cuantos} x {suyo}] [{son}]")
 }
 
-/// Una `List` constante: su cabecera, `@l.N`, con `cap` 0, como la de un texto escrito. Da dónde están sus elementos.
-fn lista_fija(g: mut Gen, k: U32) -> Text effects { alloc } {
+/// Una `List` o un registro constantes: `@l.N`. De una lista, da dónde están sus elementos; de un registro, `no`.
+fn fija(g: mut Gen, k: U32) -> Text effects { alloc } {
     while g.fijas.len() <= k { g.fijas.push(""); }
     if g.fijas[k] != "" { return g.fijas[k].copy(); }
     let suya = g.m.t.fijas[k].copy();
-    let como = ty(mut g, suya.elemento);
-    let n = base.cuantos(ref g.m.t.c, suya.n);
-    let mut son = "";
-    for j in 0..n {
-        let x = base.hijo(ref g.m.t.c, suya.n, j);
-        if j > 0 { son += ", "; }
-        son += f"{como} {escrito_en_fija(mut g, x, suya.elemento)}";
-    }
-    let da = if n == 0 { "null" } else { moldes.tabla(mut g, ref f"[{n} x {como}] [{son}]") };
-    g.globales.push(f"@l.{k} = private unnamed_addr constant %vec {{ ptr {da}, i64 {n}, i64 0 }}");
+    let como = ty(mut g, suya.tipo);
+    let es_lista = base.forma(ref g.m.t.c, suya.n) == Forma.Elementos;
+    let da = if es_lista { tabla_de(mut g, suya.n, suya.tipo) } else { "no" };
+    let vale = if es_lista {
+        f"{{ ptr {da}, i64 {base.cuantos(ref g.m.t.c, suya.n)}, i64 0 }}"
+    } else {
+        escrito_en_fija(mut g, suya.n, suya.tipo)
+    };
+    g.globales.push(f"@l.{k} = private unnamed_addr constant {como} {vale}");
     g.fijas[k] = da.copy();
     da
 }
 
-/// Un elemento suyo, el del nodo `n`, escrito.
-fn escrito_en_fija(g: mut Gen, n: U32, tipo: U32) -> Text effects { alloc } {
+/// Los elementos de la lista del nodo `n`, de tipo `tipo`, en una tabla del programa.
+fn tabla_de(g: mut Gen, n: U32, tipo: U32) -> Text effects { alloc } {
+    let hay = base.cuantos(ref g.m.t.c, n);
+    if hay == 0 { return "null"; }
+    let son = elementos(mut g, n, tipo);
+    let uno = moldes.dentro(mut g, tipo);
+    let como = ty(mut g, uno);
+    moldes.tabla(mut g, ref f"[{hay} x {como}] [{son}]")
+}
+
+/// Los elementos de la lista del nodo `n`, cada uno con su tipo delante.
+fn elementos(g: mut Gen, n: U32, tipo: U32) -> Text effects { alloc } {
+    let uno = moldes.dentro(mut g, tipo);
+    let mut son = "";
+    for j in 0..base.cuantos(ref g.m.t.c, n) {
+        if j > 0 { son += ", "; }
+        son += ty(mut g, uno) + " ";
+        son += escrito_en_fija(mut g, base.hijo(ref g.m.t.c, n, j), uno);
+    }
+    son
+}
+
+/// Una constante, o una parte de ella, la del nodo `n`, escrita. Un texto y una lista llevan `cap` 0: su memoria es del programa.
+fn escrito_en_fija(g: mut Gen, entero: U32, tipo: U32) -> Text effects { alloc } {
+    let n = base.sin_constante(ref g.m.t.c, entero);
+    match base.forma(ref g.m.t.c, n) {
+        Forma.Elementos => {
+            if que(mut g, tipo) == De.Array { return f"[{elementos(mut g, n, tipo)}]"; }
+            return f"{{ ptr {tabla_de(mut g, n, tipo)}, i64 {base.cuantos(ref g.m.t.c, n)}, i64 0 }}";
+        },
+        Forma.RegistroDado => {
+            let t = norma(mut g, tipo);
+            let suyos = moldes.campos(mut g, t);
+            let mut son = "";
+            for j, x in tipador.en_sus_campos(mut g.m.t.c, n) {
+                if j > 0 { son += ", "; }
+                son += ty(mut g, suyos[j]) + " ";
+                son += escrito_en_fija(mut g, x, suyos[j]);
+            }
+            return f"{{ {son} }}";
+        },
+        Forma.Miembro => {
+            let t = norma(mut g, tipo);
+            let suyo = base.nombre_del_dato(mut g.m.t.c, n);
+            let cual = first(k for k, v in tipador.variantes(ref g.m.t, t) if v == suyo).unwrap_or(0);
+            let hay = moldes.hueco(mut g, t);
+            return if hay == 0 { f"{{ i32 {cual} }}" } else { f"{{ i32 {cual}, [{hay} x i64] zeroinitializer }}" };
+        },
+        _ => {},
+    }
     let menos = base.forma(ref g.m.t.c, n) == Forma.Unario;
     let x = if menos { base.hijo(ref g.m.t.c, n, 0) } else { n };
     let mut como = g.m.t.c.l.fichas[base.ficha(ref g.m.t.c, x)].texto.copy();
@@ -1690,9 +1737,11 @@ fn paso(g: mut Gen, x: mut Escribe, p: ref Paso) effects { alloc } {
         return;
     }
     if p.hace == Hace.Fija {
-        let datos = lista_fija(mut g, p.dato);
-        let n = base.cuantos(ref g.m.t.c, g.m.t.fijas[p.dato].n);
-        x.leidas[v - 1] = Leida { datos, largo: n.to_text() };
+        let datos = fija(mut g, p.dato);
+        if datos != "no" {
+            let n = base.cuantos(ref g.m.t.c, g.m.t.fijas[p.dato].n);
+            x.leidas[v - 1] = Leida { datos, largo: n.to_text() };
+        }
         linea(mut x.c, f"store ptr @l.{p.dato}, ptr %x{v - 1}");
         return;
     }

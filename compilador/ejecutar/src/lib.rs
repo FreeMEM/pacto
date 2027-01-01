@@ -548,29 +548,43 @@ impl<'p> Interprete<'p> {
         }
     }
 
-    /// Lo que vale una constante: sus números ya son de su tipo. Una tabla se hace una vez: quien solo la mira ve esa misma.
+    /// Lo que vale una constante. Una tabla o un registro se hace una vez: quien solo lo mira ve ese mismo.
     fn cte(&mut self, nombre: &str, tipo: &Tipo, valor: &Expr) -> Valor {
-        fn suelta(e: &Expr, f32_: bool) -> Valor {
-            match &e.k {
-                ExprK::Int(n) => Valor::Int(*n),
-                ExprK::Float(x) => Valor::Float(*x, f32_),
-                ExprK::Str(s) => Valor::Str(s.clone()),
-                ExprK::Bool(b) => Valor::Bool(*b),
-                ExprK::Unary { expr, .. } => match suelta(expr, f32_) {
-                    Valor::Int(n) => Valor::Int(-n),
-                    Valor::Float(x, f) => Valor::Float(-x, f),
-                    v => v,
-                },
-                _ => Valor::Unit,
-            }
+        if !matches!(valor.escrito().k, ExprK::List(_) | ExprK::RecordLit { .. }) {
+            return self.fijo(valor, tipo);
         }
-        let ExprK::List(v) = &valor.k else { return suelta(valor, tipo.nombre == "F32") };
         if let Some(ya) = self.ctes.get(nombre) {
             return ya.clone();
         }
-        let da = lista(v.iter().map(|x| suelta(x, tipo.args[0].nombre == "F32")).collect());
+        let da = self.fijo(valor, tipo);
         self.ctes.insert(nombre.to_string(), da.clone());
         da
+    }
+
+    /// Lo que vale una constante de ese tipo, o una parte de ella.
+    fn fijo(&self, e: &Expr, tipo: &Tipo) -> Valor {
+        match &e.escrito().k {
+            ExprK::Int(n) => Valor::Int(*n),
+            ExprK::Float(x) if tipo.nombre == "F32" => Valor::Float(*x as f32 as f64, true),
+            ExprK::Float(x) => Valor::Float(*x, false),
+            ExprK::Str(s) => Valor::Str(s.clone()),
+            ExprK::Bool(b) => Valor::Bool(*b),
+            ExprK::Unary { expr, .. } => match self.fijo(expr, tipo) {
+                Valor::Int(n) => Valor::Int(-n),
+                Valor::Float(x, f) => Valor::Float(-x, f),
+                v => v,
+            },
+            ExprK::List(v) => lista(v.iter().map(|x| self.fijo(x, &tipo.args[0])).collect()),
+            ExprK::RecordLit { nombre, campos } => {
+                let suyos = self.records[nombre].campos.iter().filter_map(|c| {
+                    let (_, x, _) = campos.iter().find(|x| x.0 == c.nombre)?;
+                    Some((c.nombre.clone(), self.fijo(x, &c.tipo)))
+                }).collect();
+                Valor::Rec(Rc::new(RefCell::new(Rec { nombre: nombre.clone(), campos: suyos })))
+            }
+            ExprK::Field { nombre, .. } => enumv(&tipo.nombre, nombre, vec![]),
+            _ => Valor::Unit,
+        }
     }
 
     fn eval_block(&mut self, b: &Bloque, env: &mut Vec<Marco>) -> R<Valor> {
@@ -763,7 +777,7 @@ impl<'p> Interprete<'p> {
             ExprK::Bool(b) => Ok(Valor::Bool(*b)),
             ExprK::Unit | ExprK::Extremo => Ok(Valor::Unit),
             ExprK::Cte { nombre, tipo, valor } => Ok(match self.cte(nombre, tipo, valor) {
-                v @ Valor::List(_) => v.copia(),
+                v @ (Valor::List(_) | Valor::Rec(_)) => v.copia(),
                 v => v,
             }),
             ExprK::Var(n) => {
@@ -805,6 +819,11 @@ impl<'p> Interprete<'p> {
                 }
             }
             ExprK::Bin { op, izq, der } => self.e_bin(op, izq, der, e.pos, env),
+            // Un campo de una constante se lee de ella, sin copiarla.
+            ExprK::Field { .. } if e.es_fija() => {
+                let l = self.place(e, env)?;
+                self.get(&l)
+            }
             ExprK::Field { base, nombre } => {
                 if let ExprK::Var(b) = &base.k
                     && self.enums.contains(b) && !Self::sombreado(env, b) {

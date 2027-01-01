@@ -39,7 +39,7 @@ pub fn programa(p: &TPrograma) -> String {
     let mut v = Vuelca { s: String::new(), viejos: vec![] };
     tipos(&mut v, p);
     for (k, f) in p.fijas.iter().enumerate() {
-        v.en(0, format!("fija {k} {} {} {}", f.nombre, f.elemento.nombre(), f.son.len()));
+        v.en(0, format!("fija {k} {} {}", f.nombre, f.ty.nombre()));
     }
     for r in &p.refinados {
         v.en(0, format!("refinado {} {}", r.nombre, r.base.nombre()));

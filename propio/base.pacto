@@ -144,6 +144,8 @@ pub type Donde {
     sacadas: List[U32],
     en_par: Bool,
     en_unsafe: Bool,
+    /// Lo que vale una constante: otra constante puede ir dentro.
+    en_constante: Bool,
     bucles: List[Bucle],
     abiertos: List[Brazo],
     /// Todas las variables que ha habido; las que se ven, de la más vieja a la última, y dónde empieza cada bloque en ellas.
@@ -204,14 +206,19 @@ pub fn fichero(c: ref Comprobador, f: U32) -> U64 {
 
 /// Lo que vale una constante, o la expresión misma.
 pub fn sin_constante(c: ref Comprobador, n: U32) -> U32 {
-    if forma(ref c, n) == Forma.Cte { hijo(ref c, n, 1) } else { n }
+    let mut x = n;
+    while forma(ref c, x) == Forma.Cte { x = hijo(ref c, x, 1); }
+    x
 }
 
-/// Una constante que es una `List`, o una parte de ella: está siempre en el mismo sitio del programa, y no es de nadie.
+/// Una constante que es una `List` o un registro, o una parte de ella: está siempre en el mismo sitio del programa, y no es de
+/// nadie.
 pub fn es_fija(c: ref Comprobador, n: U32) -> Bool {
     let mut x = n;
-    while forma(ref c, x) == Forma.Indice { x = hijo(ref c, x, 0); }
-    forma(ref c, x) == Forma.Cte and c.l.fichas[ficha(ref c, hijo(ref c, x, 0))].texto == "List"
+    while forma(ref c, x) in [Forma.Indice, Forma.Miembro] { x = hijo(ref c, x, 0); }
+    if forma(ref c, x) != Forma.Cte { return false; }
+    c.l.fichas[ficha(ref c, hijo(ref c, x, 0))].texto == "List"
+        or forma(ref c, sin_constante(ref c, x)) == Forma.RegistroDado
 }
 
 /// Si el fichero de una ficha habla con C.
@@ -372,6 +379,7 @@ pub fn fuera() -> Donde {
         sacadas: [],
         en_par: false,
         en_unsafe: false,
+        en_constante: false,
         bucles: [],
         abiertos: [],
         vars: [],

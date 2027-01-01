@@ -15,7 +15,7 @@ pub mod tipado;
 pub mod tipos;
 
 use pacto_sintaxis::ast::*;
-use pacto_sintaxis::{Arreglo, Diag, Pos};
+use pacto_sintaxis::{constantes, Arreglo, Diag, Pos};
 use std::collections::{HashMap, HashSet};
 use tipos::*;
 
@@ -131,6 +131,8 @@ pub(crate) struct FnCtx {
     pub par: bool,
     /// Dentro de `unsafe "motivo" { }` (F7).
     pub en_unsafe: bool,
+    /// Lo que vale una constante: otra constante puede ir dentro.
+    pub constante: bool,
 }
 
 /// Apunta los `if` y `match` que dan el valor de `e`, que nadie usa.
@@ -178,6 +180,7 @@ impl FnCtx {
             ref_ok: false,
             par: false,
             en_unsafe: false,
+            constante: false,
         }
     }
 }
@@ -376,6 +379,7 @@ impl<'a> Comprobador<'a> {
                     self.tamanos = &[];
                 }
                 Item::Externa(x) => self.check_externa(x),
+                Item::Const(c) => self.check_const(c),
                 _ => {}
             }
         }
@@ -614,6 +618,48 @@ impl<'a> Comprobador<'a> {
     }
 
     // --- funciones ---
+    /// Un registro, un caso de una enumeración o una lista de ellos: se miran como si los hiciera una función. De las demás
+    /// constantes ya está mirado todo (`constantes.rs`).
+    fn check_const(&mut self, c: &'a Constante) {
+        let hay = self.errores.len();
+        if !constantes::es_compuesta(&c.tipo) {
+            return;
+        }
+        self.check_type_node(&c.tipo, c.tipo.pos, false, false);
+        if self.errores.len() > hay {
+            return;
+        }
+        if let Some(x) = self.no_va_en_constante(&c.tipo, &mut vec![]) {
+            self.err("E0713", "valor_de_constante", constantes::no_es_constante(&x), c.tipo.pos);
+            return;
+        }
+        let pide = Some(from_node(&c.tipo));
+        let mut ctx = FnCtx::new(&c.nombre, &[("alloc".into(), c.pos)], from_node(&c.tipo));
+        ctx.constante = true;
+        self.ctx = Some(ctx);
+        self.se_espera(&c.valor, &pide);
+        let t = self.expr(&c.valor, true, false);
+        self.expect_type(&pide, &t, c.valor.pos, &format!("'{}'", c.nombre));
+        self.literales(&c.valor, &pide, false);
+        self.ctx = None;
+    }
+
+    /// Lo primero de un tipo que no puede ir en una constante.
+    fn no_va_en_constante(&self, t: &Tipo, dentro: &mut Vec<String>) -> Option<Tipo> {
+        if es_entero(&t.nombre) || ["F32", "F64", "Bool", "Text"].contains(&t.nombre.as_str()) || dentro.contains(&t.nombre) {
+            return None;
+        }
+        if t.nombre == "List" || t.nombre == "Array" {
+            return self.no_va_en_constante(t.args.first()?, dentro);
+        }
+        if t.args.is_empty() && self.enums.contains_key(&t.nombre) {
+            return None;
+        }
+        let Some(r) = self.records.get(&t.nombre).filter(|_| t.args.is_empty()) else { return Some(t.clone()) };
+        dentro.push(t.nombre.clone());
+        r.campos.iter().find_map(|c| self.no_va_en_constante(&c.tipo, dentro))
+    }
+
     fn check_fn(&mut self, f: &'a Funcion) {
         let errores = self.errores.len();
         self.ctx = Some(FnCtx::new(&f.nombre, &f.efectos, from_node(&f.ret)));

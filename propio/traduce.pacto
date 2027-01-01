@@ -1389,18 +1389,21 @@ fn cambia(r: mut Traductor, n: U32) effects { alloc } {
     }
 }
 
-/// Lo que vale algo que solo se va a mirar: una tabla constante es siempre la misma, sin copiarla.
+/// Lo que vale algo que solo se va a mirar: una tabla o un registro constante es siempre el mismo, sin copiarlo.
 fn mirando(r: mut Traductor, n: U32) effects { alloc } {
     if forma(ref r.t.c, n) == Forma.Cte { cte(mut r, n, ficha(ref r.t.c, n)); } else { expresion(mut r, n); }
 }
 
-/// Lo que vale una constante. Una tabla se hace una vez.
+/// Si es una constante que se hace una vez: una tabla o un registro.
+fn es_una_sola(r: ref Traductor, n: U32) -> Bool {
+    forma(ref r.t.c, base.sin_constante(ref r.t.c, n)) in [Forma.Elementos, Forma.RegistroDado]
+}
+
+/// Lo que vale una constante. Una tabla o un registro se hace una vez.
 fn cte(r: mut Traductor, n: U32, f: U32) effects { alloc } {
-    let mut tipo = hijo(ref r.t.c, n, 0);
-    let suyo = hijo(ref r.t.c, n, 1);
-    if forma(ref r.t.c, suyo) != Forma.Elementos {
-        let de_32 = escribe_ficha(ref r, tipo) == "F32";
-        let v = numero_de(mut r, suyo, de_32);
+    let tipo = hijo(ref r.t.c, n, 0);
+    if not es_una_sola(ref r, n) {
+        let v = valor_fijo(mut r, n, tipo);
         constante(mut r, v, f);
         return;
     }
@@ -1411,12 +1414,39 @@ fn cte(r: mut Traductor, n: U32, f: U32) effects { alloc } {
         pon(mut r, Haz.Constante, ya, 0, f);
         return;
     }
-    tipo = hijo(ref r.t.c, tipo, 0);
-    let de_32 = escribe_ficha(ref r, tipo) == "F32";
-    let suyos: List[Valor] = [numero_de(mut r, hijo(ref r.t.c, suyo, k), de_32) for k in 0..cuantos(ref r.t.c, suyo)];
-    let v = valores.de_lista(mut r.m, suyos);
+    let v = valor_fijo(mut r, n, tipo);
     constante(mut r, v, f);
     r.tablas.push(Liga { nombre: x, hueco: r.da.constantes.len() - 1 });
+}
+
+/// Lo que vale una constante, o una parte de ella, cuyo tipo está escrito en el nodo `tipo`.
+fn valor_fijo(r: mut Traductor, n: U32, tipo: U32) -> Valor effects { alloc } {
+    let x = base.sin_constante(ref r.t.c, n);
+    match forma(ref r.t.c, x) {
+        Forma.Elementos => {
+            let uno = hijo(ref r.t.c, tipo, 0);
+            let suyos: List[Valor] = [valor_fijo(mut r, hijo(ref r.t.c, x, k), uno) for k in 0..cuantos(ref r.t.c, x)];
+            valores.de_lista(mut r.m, suyos)
+        },
+        Forma.RegistroDado => {
+            let nombre = genericos.ruta(mut r.t.c, hijo(ref r.t.c, x, 0));
+            let campos = base.campos_de(ref r.t.c, base.declarada(ref r.t.c, nombre));
+            let como: List[U32] = [base.nombre_de(mut r.t.c, c) for c in campos];
+            let forma_suya = valores.forma(mut r.m, nombre, ref como);
+            let dados = tipador.en_sus_campos(mut r.t.c, x);
+            let suyos: List[Valor] = [valor_fijo(mut r, dado, hijo(ref r.t.c, campos[k], 0)) for k, dado in dados];
+            valores.de_registro(mut r.m, forma_suya, suyos)
+        },
+        Forma.Miembro => {
+            let en = base.nombre_de(mut r.t.c, hijo(ref r.t.c, x, 0));
+            let cual = base.nombre_del_dato(mut r.t.c, x);
+            valores.variante(mut r.m, en, cual, [])
+        },
+        _ => {
+            let de_32 = escribe_ficha(ref r, tipo) == "F32";
+            numero_de(mut r, x, de_32)
+        },
+    }
 }
 
 /// Un número, un Bool o un Text de una constante. Ya es de su tipo.
@@ -1462,7 +1492,7 @@ fn calcula(r: mut Traductor, n: U32) effects { alloc } {
         Forma.Unidad => unidad(mut r),
         Forma.Cte => {
             cte(mut r, n, f);
-            if forma(ref r.t.c, hijo(ref r.t.c, n, 1)) == Forma.Elementos { pon(mut r, Haz.Copia, 0, 0, 0); }
+            if es_una_sola(ref r, n) { pon(mut r, Haz.Copia, 0, 0, 0); }
         },
         Forma.Variable => {
             let x = base.nombre_de(mut r.t.c, n);
@@ -1507,7 +1537,7 @@ fn calcula(r: mut Traductor, n: U32) effects { alloc } {
             if en != 0 {
                 constructor(mut r, n, en - 1, suyo);
             } else {
-                expresion(mut r, de);
+                mirando(mut r, de);
                 pon(mut r, Haz.Campo, suyo, 0, f);
             }
         },

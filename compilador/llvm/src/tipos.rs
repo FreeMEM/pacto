@@ -69,7 +69,7 @@ impl Gen<'_> {
         (redondea(off, al), al)
     }
 
-    fn palabras_carga(&self, t: &TN) -> u64 {
+    pub(crate) fn palabras_carga(&self, t: &TN) -> u64 {
         let m = self.variantes(t).iter().map(|(_, f)| self.tam_estructura(f).0).max().unwrap_or(0);
         m.div_ceil(8)
     }

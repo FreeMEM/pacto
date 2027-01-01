@@ -7,7 +7,7 @@
 //! de 128 bits no se siguen, y si el análisis no converge la función se deja como estaba.
 
 use crate::*;
-use pacto_comprobar::tipado::{TExpr, TK};
+use pacto_comprobar::tipado::{self, TExpr, TK};
 use std::cell::RefCell;
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::sync::atomic::{AtomicUsize, Ordering};
@@ -1132,10 +1132,7 @@ impl Analisis<'_> {
                         }
                     }
                     Valor::Lista(_, os) if self.listas[x] => mide = Some((os.len() as i128, os.len() as i128)),
-                    Valor::Fija(k) => {
-                        let n = self.prog.fijas[*k].son.len() as i128;
-                        mide = Some((n, n));
-                    }
+                    Valor::Fija(k) if let tipado::Fijo::Lista(v) = &self.prog.fijas[*k].vale => mide = Some((v.len() as i128, v.len() as i128)),
                     Valor::Concat(a, b) if self.listas[x] => {
                         let (a, b) = (self.lista(e, Some(a)), self.lista(e, Some(b)));
                         for (l, _) in [a, b].into_iter().flatten() {

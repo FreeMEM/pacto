@@ -1,0 +1,44 @@
+module util.escala level 1
+
+// Registros y casos de una enumeración que son constantes, para otro módulo.
+
+pub enum Modo {
+    Mayor,
+    Menor,
+    Otro(t: Text),
+}
+
+pub type Nota {
+    nombre: Text,
+    midi: U8,
+    hz: F64,
+}
+
+pub type Escala {
+    modo: Modo,
+    notas: List[Nota],
+    pasos: Array[U8, 3],
+    sube: Bool,
+}
+
+const BASE: U8 = 60;
+
+/// La primera.
+pub const DO: Nota = Nota { nombre: "do", midi: BASE, hz: 261.625 };
+
+/// El modo de casi todas.
+pub const COMUN: Modo = Modo.Mayor;
+
+/// Las que se saben.
+pub const ESCALAS: List[Escala] = [
+    Escala { modo: COMUN, notas: [DO, Nota { midi: BASE + 2, nombre: "re", hz: 293.5 }], pasos: [2, 2, 1], sube: true },
+    Escala { modo: Modo.Menor, notas: [], pasos: PASOS, sube: false },
+];
+
+const PASOS: Array[U8, 3] = [2, 1, 2];
+
+/// La primera nota de una escala, si tiene.
+pub fn primera['a](e: ref['a] Escala, si_no: ref['a] Nota) -> ref['a] Nota {
+    if e.notas.is_empty() { return ref si_no; }
+    ref e.notas[0]
+}
