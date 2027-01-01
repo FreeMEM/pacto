@@ -1,0 +1,90 @@
+module compilador.oro.prueba.bien level 1
+
+// Lo que se cumple, y lo que no se puede probar.
+
+use bibliotecas.json
+use bibliotecas.json.{Json}
+
+type Nota = I64 where value >= 0 and value <= 10
+
+enum Color {
+    Rojo,
+    Verde,
+    Otro(r: U8, g: U8, b: U8),
+}
+
+type Ficha {
+    nombre: Text,
+    notas: List[Nota],
+    color: Option[Color],
+    lados: Array[F32, 3],
+    fallo: Result[(), IoError],
+}
+
+fn va_y_vuelve(j: Json) -> Bool effects { alloc }
+    ensures result "lo que se escribe se lee igual"
+{
+    let t = json.escribe(ref j);
+    match json.lee_texto(ref t) { Ok(otro) => otro == j, Err(_) => false }
+}
+
+fn no_para(b: List[U8]) -> Bool effects { alloc }
+    ensures result
+{
+    json.lee(ref b).is_ok() or json.lee(ref b).is_err()
+}
+
+fn copia(f: ref Ficha) -> Ficha effects { alloc }
+    ensures result == f
+{
+    f.copy()
+}
+
+fn finito(x: F64, y: F32) -> Bool
+    ensures result
+{
+    x - x == 0.0 and y - y == 0.0
+}
+
+fn mayor(a: I64, b: I64) -> I64
+    ensures result >= a and result >= b
+    ensures result == a or result == b
+{
+    if a > b { a } else { b }
+}
+
+fn cien(n: U32) -> U32
+    requires n > 100 and n % 7 == 3
+    ensures result % 7 == 3
+{
+    n - 7
+}
+
+/// Con un número grande no acaba nunca.
+fn cuenta(n: U64) -> U64
+    ensures result == n
+{
+    let mut k: U64 = 0;
+    while k < n { k += 1; }
+    k
+}
+
+fn dificil(a: U64) -> U64
+    requires a % 1000003 == 17 and a % 999983 == 5
+    ensures result > 0
+{
+    a
+}
+
+fn saluda(c: ref Key[Console], veces: U64) -> U64 effects { console.print }
+    ensures result == veces
+{
+    for _k in 0..veces { c.print("hola"); }
+    veces
+}
+
+fn el_mismo[T: Copy](x: T) -> T
+    ensures true
+{
+    x
+}

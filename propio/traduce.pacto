@@ -982,9 +982,7 @@ fn de_registro(r: mut Traductor, n: U32) effects { alloc } {
     let campos = base.campos_de(ref r.t.c, base.declarada(ref r.t.c, nombre));
     let mut suyos: List[U32] = [];
     for x in campos { suyos.push(base.nombre_de(mut r.t.c, x)); }
-    let mut forma_suya = r.m.formas.len();
-    for k in 0..r.m.formas.len() { if r.m.formas[k].nombre == nombre { forma_suya = k; } }
-    if forma_suya == r.m.formas.len() { r.m.formas.push(valores.FormaDe { nombre: nombre, campos: suyos.copy() }); }
+    let forma_suya = valores.forma(mut r.m, nombre, ref suyos);
     let mut orden: List[U64] = [];
     for _x in suyos { orden.push(0); }
     let mut en_orden = true;
@@ -1501,6 +1499,21 @@ fn funcion(r: mut Traductor, cual: U64) effects { alloc } {
     r.da.funciones.push(Funcion { nombre: nombre, params: params, desde: desde, huecos: r.tope });
 }
 
+/// Una función que recibe algo y mira si cumple la condición de un tipo.
+fn mira_condicion(r: mut Traductor, nombre: U32) effects { alloc } {
+    let desde = aqui(ref r);
+    r.vivas = [];
+    r.huecos = 0;
+    r.tope = 0;
+    let suyo = hueco(mut r);
+    let tipo = tipos.solo(mut r.t.c.t, nombre);
+    pon(mut r, Haz.Local, suyo, 0, 0);
+    comprueba(mut r, tipo, 0);
+    pon(mut r, Haz.Vuelve, 0, 0, 0);
+    let param = Param { nombre: nombre, modo: analizador.modo_propio() };
+    r.da.funciones.push(Funcion { nombre: nombre, params: [param], desde: desde, huecos: r.tope });
+}
+
 /// Un programa traducido, con el montón que lleva sus constantes.
 pub type Traducido {
     t: Tipador,
@@ -1508,8 +1521,9 @@ pub type Traducido {
     codigo: Codigo,
 }
 
-/// Traduce `main` y todo lo que se llama desde ella. `contratos`: si se comprueban.
-pub fn traduce(t: Tipador, contratos: Bool) -> Traducido effects { alloc } {
+/// Traduce unas funciones y todo lo que se llama desde ellas, que van primero y en ese orden; después de todas, una por cada tipo
+/// con condición, que para si lo que recibe no la cumple. `contratos`: si se comprueban.
+pub fn traduce(t: Tipador, contratos: Bool, cuales: ref List[Text]) -> Traducido effects { alloc } {
     let mut t = t;
     let m = valores.nuevo(mut t.c.t.nombres);
     let mut suyas: List[U32] = [];
@@ -1543,14 +1557,17 @@ pub fn traduce(t: Tipador, contratos: Bool) -> Traducido effects { alloc } {
         compara: con_tipos.comparaciones(),
         metodos: metodos(),
     };
-    let main = nombres.numero(mut r.t.c.t.nombres, ref "main");
-    let solo = tipos.solo(mut r.t.c.t, main);
-    let _primera = funcion_de(mut r, main, solo);
+    for como in cuales {
+        let suya = nombres.numero(mut r.t.c.t.nombres, ref como);
+        let solo = tipos.solo(mut r.t.c.t, suya);
+        let _sitio = funcion_de(mut r, suya, solo);
+    }
     let mut hechas: U64 = 0;
     while hechas < r.pedidas.len() {
         funcion(mut r, hechas);
         hechas += 1;
     }
+    for x in r.t.refinados.copy() { mira_condicion(mut r, x.nombre); }
     let Traductor {
         t,
         m,

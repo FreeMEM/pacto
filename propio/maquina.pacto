@@ -73,7 +73,7 @@ pub type Final {
     fallo: Option[Fallo],
 }
 
-type Maquina {
+pub type Maquina {
     p: Traducido,
     j: Json,
     w: Mundo,
@@ -84,6 +84,8 @@ type Maquina {
     bucles: List[Vueltas],
     /// La instrucción que toca.
     pc: U64,
+    /// Si se cuenta lo que va pasando, y cuánto se ha contado.
+    cuenta: Bool,
     eventos: U64,
     limite: F64,
     /// La hora a la que se acaba el tiempo.
@@ -96,7 +98,7 @@ type Maquina {
 
 /// Empieza un evento, si aún caben. Un fallo cabe siempre.
 fn evento(q: mut Maquina, que: Text) -> Bool effects { alloc } {
-    if q.eventos >= 3000 and que != "fallo" { return false; }
+    if not q.cuenta or q.eventos >= 3000 and que != "fallo" { return false; }
     json.abre(mut q.j, "", "{");
     json.numero(mut q.j, "id", q.eventos);
     json.texto(mut q.j, "t", ref que);
@@ -200,14 +202,15 @@ fn saca(q: mut Maquina) -> Valor { match q.pila.pop() { Some(v) => v, None => va
 fn mete(q: mut Maquina, v: Valor) effects { alloc } { q.pila.push(v); }
 
 /// Los `cuantos` de arriba, en su orden.
-fn saca_varios(q: mut Maquina, cuantos: U64) -> List[Valor] effects { alloc } {
+pub fn saca_varios(q: mut Maquina, cuantos: U64) -> List[Valor] effects { alloc } {
     let hay = q.pila.len();
     let da = q.pila[hay - cuantos..hay];
     recorta(mut q.pila, hay - cuantos);
     da
 }
 
-fn recorta(l: mut List[Valor], hasta: U64) { while l.len() > hasta { let _fuera = l.pop(); } }
+/// Quita los últimos, y deja `hasta`.
+pub fn recorta(l: mut List[Valor], hasta: U64) { while l.len() > hasta { let _fuera = l.pop(); } }
 
 fn arriba(q: ref Maquina) -> Valor { q.pila[q.pila.len() - 1].copy() }
 
@@ -559,7 +562,31 @@ fn contrato(q: mut Maquina, i: ref Instr) effects { alloc } {
 
 // --- los métodos ---
 
-fn metodo(
+/// Si una instrucción usa una llave.
+fn usa_llave(q: ref Maquina, i: ref Instr) -> Bool {
+    i.que == Haz.Metodo and q.pila[q.pila.len() - 1 - i.b].clase == Clase.Llave and i.a != traduce.ninguno()
+}
+
+/// Un método de un valor.
+fn metodo(q: mut Maquina, i: ref Instr) effects { alloc } {
+    let a = saca_varios(mut q, i.b);
+    let v = saca(mut q);
+    if i.a == traduce.ninguno() {
+        interno(mut q, "método desconocido", i.ficha);
+        return;
+    }
+    let cual = q.metodos[i.a].que.copy();
+    match metodos.hace(mut q.p.m, ref q.p.t.c.t.nombres, cual, ref v, ref a) {
+        Ok(x) => {
+            if cual == Met.Mete or cual == Met.Saca { cambio(mut q, i.c, ref v); }
+            mete(mut q, x.copy());
+        },
+        Err(e) => para(mut q, e.copy(), i.ficha),
+    }
+}
+
+/// Un método de una llave.
+fn con_llave(
     q: mut Maquina,
     i: ref Instr,
     leer: ref Key[FsRead],
@@ -570,21 +597,7 @@ fn metodo(
 ) effects { alloc, fs.read, fs.write, process.run, clock.read, net.listen } {
     let mut a = saca_varios(mut q, i.b);
     let v = saca(mut q);
-    if i.a == traduce.ninguno() {
-        interno(mut q, "método desconocido", i.ficha);
-        return;
-    }
     let cual = q.metodos[i.a].que.copy();
-    if v.clase != Clase.Llave {
-        match metodos.hace(mut q.p.m, ref q.p.t.c.t.nombres, cual, ref v, ref a) {
-            Ok(x) => {
-                if cual == Met.Mete or cual == Met.Saca { cambio(mut q, i.c, ref v); }
-                mete(mut q, x.copy());
-            },
-            Err(e) => para(mut q, e.copy(), i.ficha),
-        }
-        return;
-    }
     if cual == Met.Espera {
         // No se espera más allá del plazo.
         let ahora = reloj.now_ms();
@@ -678,15 +691,8 @@ fn siguiente(q: mut Maquina, i: ref Instr, reloj: ref Key[Clock]) effects { allo
 
 // --- una instrucción ---
 
-fn hace(
-    q: mut Maquina,
-    i: ref Instr,
-    leer: ref Key[FsRead],
-    escribir: ref Key[FsWrite],
-    programas: ref Key[Run],
-    reloj: ref Key[Clock],
-    red: ref Key[Listen],
-) effects { alloc, fs.read, fs.write, process.run, clock.read, net.listen } {
+/// Hace una instrucción que no usa ninguna llave.
+fn hace(q: mut Maquina, i: ref Instr, reloj: ref Key[Clock]) effects { alloc, clock.read } {
     match i.que {
         Haz.Constante => mete(mut q, q.p.codigo.constantes[i.a].copy()),
         Haz.Local => {
@@ -892,7 +898,7 @@ fn hace(
             let da = valores.de_lista(mut q.p.m, l);
             mete(mut q, da);
         },
-        Haz.Metodo => metodo(mut q, ref i, ref leer, ref escribir, ref programas, ref reloj, ref red),
+        Haz.Metodo => metodo(mut q, ref i),
         Haz.EnTexto => {
             let v = saca(mut q);
             if v.clase == Clase.Texto {
@@ -951,6 +957,69 @@ fn pide(q: mut Maquina, negar: ref List[Text]) -> Result[U64, Fallo] effects { a
     Ok(hay)
 }
 
+/// Una máquina parada, con el programa `p`. Tiene que acabar a la hora `hasta`.
+pub fn nueva(p: Traducido, j: Json, w: Mundo, limite: F64, hasta: U64, cuenta: Bool) -> Maquina effects { alloc } {
+    Maquina {
+        p: p,
+        j: j,
+        w: w,
+        metodos: traduce.metodos(),
+        pila: [],
+        huecos: [],
+        marcos: [],
+        bucles: [],
+        pc: 0,
+        cuenta: cuenta,
+        eventos: 0,
+        limite: limite,
+        hasta: hasta,
+        fallo: None,
+        parado: false,
+    }
+}
+
+/// Cómo acaba una llamada suelta.
+pub enum Salio {
+    Bien,
+    /// No ha acabado en las instrucciones que se le daban, o ha gastado demasiada memoria.
+    Largo,
+    /// `hondo`: cuántas funciones había abiertas.
+    Falla(f: Fallo, hondo: U64),
+}
+
+/// Llama a la función `cual` con los `hay` valores de arriba, que se quitan, y la deja hacer `tope` instrucciones. No puede llegar
+/// a nada de fuera: no hay llaves que darle.
+pub fn llama(
+    q: mut Maquina,
+    cual: U32,
+    hay: U64,
+    tope: U64,
+    reloj: ref Key[Clock],
+) -> Salio effects { alloc, clock.read } {
+    let abajo = q.pila.len() - hay;
+    entra(mut q, cual, hay, 0, 0, ref reloj);
+    let mut quedan = tope;
+    // Un texto que se dobla en cada vuelta llena la memoria en pocas instrucciones.
+    let lleno = q.p.m.bytes + 67108864;
+    while not q.parado and not q.marcos.is_empty() and quedan > 0 and q.p.m.bytes < lleno {
+        let i = q.p.codigo.instr[q.pc].copy();
+        q.pc += 1;
+        quedan -= 1;
+        hace(mut q, ref i, ref reloj);
+    }
+    let hondo = q.marcos.len();
+    let fallo = q.fallo.take();
+    q.parado = false;
+    q.marcos = [];
+    q.bucles = [];
+    recorta(mut q.huecos, 0);
+    recorta(mut q.pila, abajo);
+    match fallo {
+        Some(f) => Salio.Falla(f.copy(), hondo),
+        None => if hondo > 0 { Salio.Largo } else { Salio.Bien },
+    }
+}
+
 /// Ejecuta `main` y escribe en `j` lo que va pasando. Las llaves de disco son las de la carpeta del programa. `p` tiene que estar sin
 /// errores, menos los que da el tipador, que solo cuentan si hay alguna función `T: Num`.
 pub fn ejecuta(
@@ -967,22 +1036,7 @@ pub fn ejecuta(
     let plazo: U64 = if limite > 0.0 and limite < 1000000000.0 { (limite * 1000.0).to_i64() }
         else if limite > 0.0 { 1000000000000 }
         else { 0 };
-    let mut q = Maquina {
-        p: p,
-        j: j,
-        w: mundo,
-        metodos: traduce.metodos(),
-        pila: [],
-        huecos: [],
-        marcos: [],
-        bucles: [],
-        pc: 0,
-        eventos: 0,
-        limite: limite,
-        hasta: reloj.now_ms() + plazo,
-        fallo: None,
-        parado: false,
-    };
+    let mut q = nueva(p, j, mundo, limite, reloj.now_ms() + plazo, true);
     match pide(mut q, ref negar) {
         Ok(hay) => {
             let main = nombres.numero(mut q.p.t.c.t.nombres, ref "main");
@@ -991,7 +1045,11 @@ pub fn ejecuta(
             while not q.parado and not q.marcos.is_empty() {
                 let i = q.p.codigo.instr[q.pc].copy();
                 q.pc += 1;
-                hace(mut q, ref i, ref leer, ref escribir, ref programas, ref reloj, ref red);
+                if usa_llave(ref q, ref i) {
+                    con_llave(mut q, ref i, ref leer, ref escribir, ref programas, ref reloj, ref red);
+                } else {
+                    hace(mut q, ref i, ref reloj);
+                }
             }
         },
         Err(f) => {
@@ -1020,6 +1078,7 @@ pub fn ejecuta(
         marcos: _,
         bucles: _,
         pc: _,
+        cuenta: _,
         eventos: _,
         limite: _,
         hasta: _,

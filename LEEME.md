@@ -17,6 +17,7 @@ pacto resumen programa.pacto
 pacto explica programa.pacto
 pacto modelo  programa.pacto [--comprobaciones]
 pacto traza   programa.pacto [--root CARPETA] [--deny LLAVE ...] [--stdin] [--sin-ejecutar]
+pacto prueba  programa.pacto ... [--casos N] [--semilla N]
 pacto fmt     [--root CARPETA] [--check | --ver] RUTA ...
 pacto build   programa.pacto [-o SALIDA] [--target x86_64|aarch64|wasm32-wasip1] [--emit-llvm]
 ```
@@ -27,6 +28,7 @@ pacto build   programa.pacto [-o SALIDA] [--target x86_64|aarch64|wasm32-wasip1]
 - `explica` describe en español cada función a partir de su firma y sus contratos, sin IA.
 - `modelo` y `traza` dan en JSON el modelo del programa y los eventos de una ejecución.
 - `build` compila a un ejecutable, que acepta `--root` y `--deny` como `run`. Con `--target wasm32-wasip1` da un `.wasm` para un entorno WASI con la carpeta abierta: `wasmtime --dir . programa.wasm`.
+- `prueba` llama a cada función que promete algo con `ensures` con 10.000 entradas inventadas y, si una falla, busca la más sencilla que falla igual. Está escrito en Pacto y se construye con `cargo tareas propio`.
 - `fmt` reescribe programas de su única forma. Con `--check` solo dice cuáles cambiarían, y con `--ver` enseña cómo quedarían. Está escrito en Pacto y se construye aparte, con `cargo tareas fmt`.
 - `--json` da los diagnósticos en JSON, para agentes. `--root` es la carpeta a la que llegan las llaves de disco (por defecto, la actual). `--deny FsRead` simula que el sistema niega una llave.
 

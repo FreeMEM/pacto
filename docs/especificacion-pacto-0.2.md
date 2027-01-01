@@ -328,7 +328,7 @@ Usar varios núcleos es el efecto `par`, sin llave, como `alloc`. Si fallan vari
 
 ## Contratos
 
-Un contrato es la parte de la firma que lee la persona: qué exige la función al llamarla y qué promete al terminar. Se comprueban al ejecutar, salvo los que el compilador demuestra; la prueba formal llegará en los niveles 2 y 3.
+Un contrato es la parte de la firma que lee la persona: qué exige la función al llamarla y qué promete al terminar. Se comprueban al ejecutar, salvo los que el compilador demuestra; `pacto prueba` los prueba con miles de entradas, y la prueba formal llegará en el nivel 3.
 
 ```
 fn bump(c: mut Counter, by: U32)
@@ -343,16 +343,34 @@ fn bump(c: mut Counter, by: U32)
 - **`ensures`** se evalúa al salir. Puede usar `result` (el valor devuelto) y `old(expr)` (el valor de `expr` al entrar). Si falla, la culpa es de la función: R0002.
 - **Los contratos son puros** (E0202). No pueden llamar a nada con efectos: un contrato que escribe en pantalla o lee del disco no compila.
 - **Puede haber varios** `requires` y `ensures`; todos deben cumplirse.
-- **Nivel del módulo.** `module tienda level 1` en la cabecera. En 0.2: nivel 0, sin contratos al ejecutar; nivel 1 (por defecto), contratos al ejecutar, quitados si se demuestran. Los niveles 2 (pruebas por propiedades) y 3 (prueba formal) se aceptan pero aún se comportan como el 1.
+- **Nivel del módulo.** `module tienda level 1` en la cabecera. En 0.2: nivel 0, sin contratos al ejecutar; nivel 1 (por defecto), contratos al ejecutar, quitados si se demuestran. En el 2, `pacto prueba` tiene que poder probar todos sus `ensures`. El 3 (prueba formal) se acepta pero aún se comporta como el 2.
 
 | Nivel | Qué hace en 0.2 | Qué hará |
 | --- | --- | --- |
 | 0 | Tipos, efectos, llaves y préstamos al compilar | Igual |
 | 1 | Lo anterior y contratos al ejecutar | Igual |
-| 2 | Como el 1 | Contratos frente a miles de entradas generadas |
-| 3 | Como el 1 | Prueba formal con un solucionador SMT; sin comprobaciones en ejecución |
+| 2 | Lo anterior, y `pacto prueba` falla si algún `ensures` se queda sin probar | Igual |
+| 3 | Como el 2 | Prueba formal con un solucionador SMT; sin comprobaciones en ejecución |
 
 **Comprobaciones demostradas.** El ejecutable de `pacto build` comprueba en cada operación los desbordamientos, las divisiones por cero, los índices y los rangos de enteros. Las que el compilador demuestra que nunca fallan, las quita. Para eso usa las condiciones de `if`, `while` y `for`, `and`, `len()`, los `requires` y los refinados cuyo `where` compara `value` con números. Por ejemplo, dentro de `while i < xs.len()` el índice `xs[i]` no se comprueba, y `requires a.len() == de.len()` sirve para indexar `a` con lo que vale para `de`. Ante la duda, la comprobación se queda. `pacto modelo programa.pacto --comprobaciones` dice cuántas se quitaron y dónde quedan las demás. `pacto run` las hace todas.
+
+**Probar los contratos.** `pacto prueba programa.pacto` llama a cada función que tenga un `ensures` con 10.000 entradas inventadas y mira que lo cumpla y que no pare. Si alguna falla, busca la entrada más sencilla que falla igual:
+
+```
+$ pacto prueba ejemplos/contadores.pacto
+bump: FALLA con
+  c = Counter { name: "", count: 1 }
+  by = 4294967295
+fallo en ejecución[R0003] desbordamiento: 4294967296 se sale del rango de U32 (0..4294967295)
+```
+
+- **Qué se prueba.** Las funciones de ese fichero, no las de los módulos que usa. Una que pide una llave no se puede probar, y lo dice; las demás no pueden tocar nada de fuera, así que da igual con qué se las llame. Tampoco las genéricas, ni un programa con código de C.
+- **Qué entradas.** De cualquier tipo: textos, listas, registros, enumeraciones y tipos con condición, que siempre la cumplen. Salen sobre todo números pequeños, los que están en el borde de su tipo y los números y textos que lleva escritos el programa. Un número con decimales nunca es infinito ni `NaN`. La que no cumple el `requires` no cuenta.
+- **Qué es un fallo.** No cumplir el `ensures`, y también parar por cualquier otra cosa: si una función no vale para todo, lo tiene que decir en su `requires`.
+- **Una propiedad de varias funciones** se escribe como una función más: `fn va_y_vuelve(j: Json) -> Bool ensures result { ... }`.
+- **Un caso que no acaba pronto**, o que reserva más de 64 MB, se deja a medias y se cuenta aparte.
+- **Siempre salen las mismas entradas**, así que un fallo se repite. `--semilla N` da otras, y `--casos N` dice cuántas.
+- **Que no falle no demuestra que esté bien.** Si lo que se quiere probar pide una entrada muy rara, puede no salir ninguna. Se ve pronto prometiendo lo contrario: tiene que fallar.
 
 La anotación de coste (`cost time O(n), memory 512`) del diseño general queda para una versión posterior.
 
@@ -786,13 +804,12 @@ Límites conocidos:
 
 - **Genéricos con tres condiciones, `Copy`, `Ord` y `Num`.** No se puede poner una condición o un tamaño (`N: Size`) en un `type`. Tampoco hay rasgos ni paquetes: los módulos de un programa están en su carpeta.
 - **El patio de juegos** solo tiene un archivo.
-- **Niveles 2 y 3** se aceptan pero funcionan como el 1.
+- **El nivel 3** se acepta pero funciona como el 2.
 - **Un fallo en ejecución** termina el programa sin liberar lo que tenía reservado.
 
 ## Preguntas abiertas
 
 - ¿Los efectos deben admitir comodines, como `fs.*`, o siempre uno por uno? Uno por uno es más revisable; el comodín, más cómodo.
 - ¿Las palabras `result` y `value` deben estar reservadas en todo el lenguaje o solo dentro de contratos?
-- ¿Qué viene después: condiciones sobre los parámetros de tipo, o pruebas por propiedades (nivel 2)?
 - ¿Un préstamo `mut` que se devuelve con región (`-> mut['a] T`)? Hoy solo se devuelven préstamos `ref`.
 - ¿`alloc` con presupuesto (`alloc(4096)`), para que PactoCode diga cuánta memoria puede llegar a reservar una función?

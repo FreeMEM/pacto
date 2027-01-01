@@ -86,6 +86,9 @@ compilador/target/release/pacto build ejemplos/hola.pacto -o hola  # native exec
 `pacto build` targets x86-64, ARM64 and WebAssembly (WASI). `pacto resumen` lists the keys and signatures of a program,
 and `pacto explica` describes it in Spanish. All the commands are in [LEEME.md](LEEME.md).
 
+`pacto prueba` calls every function that promises something with `ensures` with 10,000 made-up inputs, and when one fails it
+looks for the simplest input that still does. It is written in Pacto too: `cargo tareas propio` builds it.
+
 `pacto fmt` writes programs in their only format. It is written in Pacto, so it is built apart, with `cargo tareas fmt`
 in `compilador/`. `cargo tareas propio` also builds the compiler written in Pacto: with `PACTO_PROPIO=1`, the
 commands use it instead of the one in Rust.
