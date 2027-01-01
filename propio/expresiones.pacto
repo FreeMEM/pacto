@@ -2269,9 +2269,9 @@ fn lo_tiene(c: ref Comprobador, m: ref Text, n: U32) -> Bool effects { alloc } {
     let lista = n == c.t.s.lista;
     let text = n == c.t.s.texto;
     match m {
-        "len" | "is_empty" => lista or text or n == c.t.s.array,
-        "push" | "pop" | "get" | "utf8" | "join" => lista,
-        "contains" => lista or text,
+        "len" | "is_empty" | "contains" => lista or text or n == c.t.s.array,
+        "push" | "pop" | "utf8" | "join" => lista,
+        "get" => lista or n == c.t.s.array,
         "take" | "is_some" | "is_none" | "unwrap_or" => n == c.t.s.opcion,
         "is_ok" | "is_err" => n == c.t.s.resultado,
         "es_nulo" => n == c.t.s.cptr,
@@ -2417,7 +2417,10 @@ fn metodo(c: mut Comprobador, n: U32) -> U32 effects { alloc } {
     let suelto = es_param(ref c, r);
     if suelto or copia or m in ["contains", "to_text"] or en_texto {
         let que = if en_texto { "escribirlo en un texto" } else { f"'{m}'" };
-        let se_puede = copia and not tiene_param_sin_copia(mut c, r);
+        // Buscar un `T: Ord` entre otros es compararlo con cada uno.
+        let el = elemento(ref c, b);
+        let busca = m == "contains" and not suelto and se_ordena(mut c, el);
+        let se_puede = busca or copia and not tiene_param_sin_copia(mut c, r);
         if not se_puede and pide_param(mut c, r, que, f) and suelto { return 0; }
     }
     let es_texto = b != 0 and tipos.nombre(ref c.t, b) == c.t.s.texto;
