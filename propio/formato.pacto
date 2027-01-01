@@ -398,13 +398,35 @@ fn expresion(e: mut Escritor, n: U32) effects { alloc } { escribe(mut e, n, fals
 /// Lo que se mira en un `if`, un `while` o un `match`: si salta, entra el doble, para que no se confunda con el bloque.
 fn condicion(e: mut Escritor, n: U32) effects { alloc } { escribe(mut e, n, true); }
 
-/// `let Some(x) = valor`.
+/// `let Some(x) = valor`, y si las lleva, sus condiciones a la misma altura.
 fn encaja(e: mut Escritor, n: U32, doble: Bool) effects { alloc } {
+    // El de un `let … else` es otra cosa: la ficha del `else`.
+    let con_si = forma(ref e, n) == Forma.Encaja and dato(ref e, n) != 0;
+    comenta_delante(mut e);
+    let g = if con_si { abre(mut e, false, false) } else { 0 };
     pon_y_espacio(mut e);
     patron(mut e, hijo(ref e, n, 0));
     espacio(mut e);
     pon_y_espacio(mut e);
     escribe(mut e, hijo(ref e, n, 1), doble);
+    if not con_si { return; }
+    let mut suyas: List[U32] = [];
+    let mut x = hijo(ref e, n, 2);
+    while forma(ref e, x) == Forma.Binario and e.f[e.a.nodos[x].ficha].texto == "and" {
+        suyas.push(hijo(ref e, x, 1));
+        x = hijo(ref e, x, 0);
+    }
+    suyas.push(x);
+    pieza(mut e, Que.Mete);
+    if doble { pieza(mut e, Que.Mete); }
+    while let Some(x) = suyas.pop() {
+        salto(mut e, Que.Linea, false);
+        pon_y_espacio(mut e);
+        expresion(mut e, x);
+    }
+    if doble { pieza(mut e, Que.Saca); }
+    pieza(mut e, Que.Saca);
+    cierra(mut e, g);
 }
 
 /// Una cuenta, con todos sus signos que unen lo mismo a la misma altura.

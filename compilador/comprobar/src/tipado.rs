@@ -1948,7 +1948,7 @@ impl<'p> Tipador<'p> {
                     Some(l) => self.lugar_fijo(l, &mut antes),
                     None => self.expr(subj, None, de_unsafe, false),
                 };
-                let cambia = |b: &Brazo| raiz(subj).is_some_and(|r| !b.patron.liga(r) && muta(&b.cuerpo, r));
+                let cambia = |b: &Brazo| raiz(subj).is_some_and(|r| !b.patron.liga(r) && (b.si.as_ref().is_some_and(|c| muta(c, r)) || muta(&b.cuerpo, r)));
                 let copia = brazos.iter().any(cambia);
                 // Un temporal recién hecho (una llamada o un constructor): lo ligado se saca de él.
                 let mueve = de_unsafe || matches!(s.k, TK::Llamada(..) | TK::Metodo { .. } | TK::Llave { .. } | TK::Variante(..));

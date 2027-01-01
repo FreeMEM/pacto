@@ -1,0 +1,118 @@
+module condiciones.let_con_and level 1
+
+// Detrás de un `if let` o un `while let` puede ir `and` con más condiciones, que ven lo que saca el patrón.
+
+enum D {
+    N(n: I64),
+    T(t: Text),
+    L(l: List[D]),
+    Nada,
+}
+
+type P {
+    d: D,
+    resto: List[Text],
+    i: U64,
+}
+
+fn sigue(p: mut P) -> Option[Text] {
+    p.i += 1;
+    p.resto.pop()
+}
+
+fn ultimo(l: ref List[Text]) -> Option[Text] effects { alloc } { if l.is_empty() { None } else { Some(l[-1].copy()) } }
+
+fn come(p: mut P, t: Text) -> Bool effects { alloc } {
+    if let Some(u) = ultimo(ref p.resto) and u == t {
+        p.i += 10;
+        true
+    } else {
+        false
+    }
+}
+
+fn lee(p: mut P) -> Text effects { alloc } {
+    if let Some(t) = sigue(mut p) and come(mut p, "x") { t } else { f"no {p.i}" }
+}
+
+fn mira(d: ref D, k: I64) -> Text effects { alloc } {
+    if let D.N(n) = d and n > k and n % 2 == 0 { f"par {n}" }
+        else if let D.T(t) = d and (t == "a" or k > 3) { t + "!" }
+        else if k == 9 { "nueve" }
+        else if let D.L(l) = d and let_uno(ref l) and not l.is_empty() { f"lista {l.len()}" }
+        else { "nada" }
+}
+
+fn let_uno(l: ref List[D]) -> Bool { l.len() < 3 }
+
+fn toma(o: Option[Text], l: mut List[Text], n: mut I64) -> I64 effects { alloc } {
+    if let Some(t) = o
+            and {
+                n += 1;
+                t.len() > 2
+            } {
+        l.push(t);
+    }
+    n
+}
+
+fn sin_sitio(o: Option[I64], tope: I64) -> I64 {
+    let mut m = o;
+    if let Some(mut x) = m
+            and {
+                m = None;
+                x > tope
+            } {
+        x += 1;
+        return x;
+    }
+    if m.is_none() { -1 } else { 0 }
+}
+
+fn vueltas(l: List[I64], tope: I64) -> I64 {
+    let mut m = l;
+    let mut s: I64 = 0;
+    while let Some(x) = m.pop() and x != tope and s < 100 {
+        if x == 1 { continue; }
+        s += x;
+    }
+    s * 1000 + m.len().wrap_i64()
+}
+
+fn cambia(o: mut Option[I64], k: I64) { if let Some(x) = mut o and x > k { x -= k; } else { o = Some(k); } }
+
+fn prueba(t: Text) -> Option[I64] { if let Some(n) = t.parse_int() and doble(n)? > 4 { Some(n) } else { Some(0) } }
+
+fn doble(n: I64) -> Option[I64] { if n == 9 { None } else { Some(n * 2) } }
+
+fn main(k: Key[Console]) effects { console.print, alloc } {
+    let ds = [
+        D.N(4),
+        D.N(5),
+        D.N(0),
+        D.T("a"),
+        D.T("b"),
+        D.L([D.Nada]),
+        D.L([]),
+        D.L([D.Nada, D.Nada, D.Nada]),
+        D.Nada,
+    ];
+    for n in [1, 4, 9] { for d in ds { k.print(mira(ref d, n)); } }
+    let mut p = P { d: D.Nada, resto: ["a", "x", "b", "c", "x", "d"], i: 0 };
+    for _ in 0..7 { k.print(lee(mut p)); }
+    let mut l: List[Text] = [];
+    let mut n: I64 = 0;
+    for o in [Some("uno"), Some("x"), None, Some("tres")] {
+        let t = toma(o.copy(), mut l, mut n);
+        k.print(f"{t} {n} {l}");
+    }
+    for o in [Some(3), Some(9), None] { k.print(f"{sin_sitio(o, 5)}"); }
+    for t in [3, 80, 99] { k.print(f"{vueltas([5, 7, 1, 3, 80, 40], t)}"); }
+    for t in [3, 7] {
+        let mut o = Some(5);
+        cambia(mut o, t);
+        cambia(mut o, t);
+        k.print(f"{o}");
+    }
+    for t in ["2", "3", "9", "x"] { k.print(f"{prueba(t.copy())}"); }
+}

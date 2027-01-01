@@ -1,0 +1,59 @@
+module condiciones_mal.let_con_and level 1
+
+// La condición de detrás de un patrón no entrega nada de fuera, y lo que liga solo está donde encaja.
+
+fn toma(t: Text) -> Bool { t.len() > 3 }
+
+fn a(o: Option[Text], u: Text) -> Text {
+    if let Some(t) = o and toma(t) { return "a"; }
+    if let Some(_) = Some(3) and toma(u) { return "a"; }
+    u
+}
+
+fn b(o: Option[I64]) -> I64 { if let Some(x) = o and x { 1 } else { 2 } }
+
+fn c(o: Option[Text]) -> I64 {
+    let mut m = o;
+    if let Some(t) = m
+            and {
+                m = None;
+                t.len() > 3
+            } {
+        1
+    } else {
+        2
+    }
+}
+
+/// En un `match` no puede cambiar lo que aún mirarán otros casos.
+fn d(o: Option[I64], n: I64) -> I64 {
+    let mut m = n;
+    match o {
+        Some(x)
+            if {
+                m += 1;
+                x > m
+            } => 1,
+        Some(_)
+            if {
+                if let Some(y) = o
+                        and {
+                            m += 1;
+                            y > 3
+                        } {
+                    true
+                } else {
+                    false
+                }
+            } => 2,
+        Some(3) => 3,
+        _
+            if {
+                m += 1;
+                m > 3
+            } => 4,
+        _ => 5,
+    }
+}
+
+fn e(o: Option[I64]) -> I64 { if let Some(x) = o and y > 3 { x } else { x } }

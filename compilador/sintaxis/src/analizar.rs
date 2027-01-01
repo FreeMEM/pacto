@@ -55,12 +55,12 @@ fn bloque(b: Bloque) -> Expr {
     Expr { pos: b.pos, k: ExprK::Block(b) }
 }
 
-/// `match subj { patron => cuerpo, _ => otro }`. Cada nombre con `mut` del patrón es un `let mut x = x;` delante del cuerpo.
-fn si_encaja(pos: Pos, subj: Box<Expr>, (patron, ppos, mutables): (Patron, Pos, Vec<(String, Pos)>), mut cuerpo: Bloque, epos: Pos, otro: Expr) -> Expr {
+/// `match subj { patron if si => cuerpo, _ => otro }`. Cada nombre con `mut` del patrón es un `let mut x = x;` delante del cuerpo.
+fn si_encaja(pos: Pos, subj: Box<Expr>, (patron, ppos, mutables, si): (Patron, Pos, Vec<(String, Pos)>, Option<Expr>), mut cuerpo: Bloque, epos: Pos, otro: Expr) -> Expr {
     let copias = mutables.into_iter().map(|(n, pos)| Stmt::Let { nombre: n.clone(), mutable: true, ann: None, valor: Expr { k: ExprK::Var(n), pos }, pos });
     cuerpo.stmts.splice(0..0, copias);
     let brazos = vec![
-        Brazo { patron, si: None, cuerpo: bloque(cuerpo), pos: ppos, puesto: false },
+        Brazo { patron, si, cuerpo: bloque(cuerpo), pos: ppos, puesto: false },
         Brazo { patron: Patron { k: PatronK::Wild, pos: epos }, si: None, cuerpo: otro, pos: epos, puesto: true },
     ];
     Expr { k: ExprK::Match { subj, brazos }, pos }
@@ -651,10 +651,10 @@ impl Parser {
         }
         self.expect_p(";")?;
         let resto = self.sentencias(pos)?;
-        Ok(si_encaja(pos, subj, (patron, ppos, mutables), resto, epos, bloque(otro)))
+        Ok(si_encaja(pos, subj, (patron, ppos, mutables, None), resto, epos, bloque(otro)))
     }
 
-    /// Detrás de un `if` o un `while`, `let Some(x) = valor { … }`: es un `match` con otro brazo, el que da `otro`.
+    /// Detrás de un `if` o un `while`, `let Some(x) = valor and x > 3 { … }`: es un `match` con otro brazo, el que da `otro`.
     fn encaja(&mut self, que: &str, otro: impl FnOnce(&mut Parser, Pos) -> R<(Pos, Expr)>) -> R<Expr> {
         let saca = self.saca_variante();
         let pos = self.expect_kw("let")?;
@@ -664,12 +664,19 @@ impl Parser {
         let ppos = self.cur().pos;
         let (patron, mutables) = self.patron_de_let()?;
         let subj = self.mirado(&mutables, 2, true)?;
-        if self.at_kw("and") || self.at_kw("or") {
-            return Err(sintaxis(format!("un '{que} let' no lleva más condiciones: pon un if dentro o fuera"), self.cur().pos));
+        let mut si = None;
+        if self.eat_kw("and").is_some() {
+            let fuera = std::mem::replace(&mut self.no_record, true);
+            let e = self.binary(1);
+            self.no_record = fuera;
+            si = Some(e?);
+        }
+        if self.at_kw("or") {
+            return Err(sintaxis("con 'or' puede no haber lo que saca el 'let': usa 'and', o pon el 'or' entre paréntesis", self.cur().pos));
         }
         let cuerpo = self.block()?;
         let (epos, otro) = otro(self, pos)?;
-        Ok(si_encaja(pos, subj, (patron, ppos, mutables), cuerpo, epos, otro))
+        Ok(si_encaja(pos, subj, (patron, ppos, mutables, si), cuerpo, epos, otro))
     }
 
     /// Detrás de `let`: `Par {` o `texto.Par {`.

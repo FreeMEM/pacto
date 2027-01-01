@@ -123,11 +123,12 @@ pub enum Forma {
     EnTexto,
     /// Condición o Encaja, Bloque, Bloque o Si?.
     Si,
-    /// `let Some(x) = v`, detrás de un `if` o un `while`. Patrón, valor.
+    /// `let Some(x) = v and c`, detrás de un `if` o un `while`. Patrón, valor y, si la lleva, su condición. `dato`: la ficha del
+    /// primer `and`, o 0.
     Encaja,
     /// Lo que se mira y un Brazo por caso.
     Segun,
-    /// Patrón, expresión y, si la lleva, su condición. `dato`: la ficha del `if` de ella, o 0.
+    /// Patrón, expresión y, si la lleva, su condición. `dato`: la ficha del `if` o del `and` de ella, o 0.
     Brazo,
     /// Condición o Encaja, Bloque.
     Mientras,
@@ -978,7 +979,7 @@ pub fn lugar_mirado(l: ref Leido, n: U32) -> U32 {
     if x.forma == Forma.Unario and l.fichas[x.ficha].texto == "mut" { hijo(ref l.arbol, n, 0) } else { 0 }
 }
 
-/// Lo que se mira en un `if` o un `while`: algo que es cierto o no, o `let Some(x) = valor`.
+/// Lo que se mira en un `if` o un `while`: algo que es cierto o no, o `let Some(x) = valor and x > 3`.
 fn condicion(p: mut Analizador, que: Text) -> Result[(), Fallo] effects { alloc } {
     if not hay(ref p, "let") { return expresion(mut p, true); }
     let base = p.pila.len();
@@ -995,10 +996,19 @@ fn condicion(p: mut Analizador, que: Text) -> Result[(), Fallo] effects { alloc 
     patron_de_let(mut p)?;
     let de = ultimo(ref p);
     mirado(mut p, de, 3, true)?;
-    if hay(ref p, "and") or hay(ref p, "or") {
-        return Err(sintaxis(ref p, p.i, f"un '{que} let' no lleva más condiciones: pon un if dentro o fuera"));
+    let une = p.i;
+    let lleva = come(mut p, "and");
+    if lleva {
+        let guardado = p.sin_registro;
+        p.sin_registro = true;
+        binaria(mut p, 2)?;
+        p.sin_registro = guardado;
     }
-    cierra(mut p, Forma.Encaja, ficha, 0, base);
+    if hay(ref p, "or") {
+        let como = "con 'or' puede no haber lo que saca el 'let': usa 'and', o pon el 'or' entre paréntesis";
+        return Err(sintaxis(ref p, p.i, como));
+    }
+    cierra(mut p, Forma.Encaja, ficha, if lleva { une } else { 0 }, base);
     Ok(())
 }
 

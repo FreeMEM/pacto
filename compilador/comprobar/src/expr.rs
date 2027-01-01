@@ -441,7 +441,7 @@ impl<'a> Comprobador<'a> {
                 let start = self.ctx().moved.clone();
                 let mut results = Vec::new();
                 let mut t_out = None;
-                for b in brazos {
+                for (k, b) in brazos.iter().enumerate() {
                     self.ctx().moved = start.clone();
                     let brazo = propia.is_some().then(|| self.abre_brazo());
                     self.push();
@@ -466,10 +466,14 @@ impl<'a> Comprobador<'a> {
                     }
                     if let Some(c) = &b.si {
                         let hasta = Some(self.uids);
-                        let antes = std::mem::replace(&mut self.ctx().en_condicion, hasta);
+                        let antes = (std::mem::replace(&mut self.ctx().en_condicion, hasta), self.ctx().solo_mira);
+                        // Con `_` detrás, lo que cambie ya no lo mira ningún otro caso.
+                        if brazos[k + 1..].iter().any(|b| b.si.is_some() || !matches!(b.patron.k, PatronK::Wild)) {
+                            self.ctx().solo_mira = hasta;
+                        }
                         let ct = self.expr(c, false, false);
-                        self.ctx().en_condicion = antes;
-                        self.expect_type(&bool_t(), &ct, c.pos, "la condición de un caso");
+                        (self.ctx().en_condicion, self.ctx().solo_mira) = antes;
+                        self.expect_type(&bool_t(), &ct, c.pos, "la condición de detrás de un patrón");
                     }
                     let t = self.expr(&b.cuerpo, consume, returning);
                     self.apunta_lo_que_mira(&b.cuerpo);

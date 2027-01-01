@@ -263,7 +263,7 @@ pub fn mira_si_cambia(c: mut Comprobador, v: U32, lugar: U32, f: U32) effects { 
 pub fn mira_si_cambia_hasta(c: mut Comprobador, v: U32, lugar: U32, f: U32, hay: U64) effects { alloc } {
     c.d.cambiadas.push(v);
     if toca_prestada(mut c, lugar) { return; }
-    if v < c.d.en_condicion {
+    if v < c.d.solo_mira {
         let como = suyo(ref c, v);
         mal_con(
             mut c,
@@ -593,7 +593,7 @@ pub fn mueve(c: mut Comprobador, v: U32, f: U32, vuelve: Bool) effects { alloc }
         mal_con(
             mut c,
             "E0506",
-            f"la condición de un caso solo mira: no puede entregar '{como}'",
+            f"la condición de detrás de un patrón no puede entregar '{como}'",
             f,
             arregla("copiar", f"pásalo con 'ref {como}', o entrega una copia: {como}.copy()"),
         );

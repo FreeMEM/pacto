@@ -149,8 +149,8 @@ fn restringe(
     // Un enlace también puede sacar de la carpeta: eso lo sabe la llave de verdad.
     let suya = leer.restrict(k.raiz);
     let sale = match suya.list(ruta) { Err(IoError.Denied) => true, _ => false };
-    if let Some(sub) = dentro(ref k.raiz, ref ruta) {
-        if not sale { return Ok(valores.de_llave(mut m, Llave { tipo: k.tipo.copy(), raiz: sub, solo: None })); }
+    if let Some(sub) = dentro(ref k.raiz, ref ruta) and not sale {
+        return Ok(valores.de_llave(mut m, Llave { tipo: k.tipo.copy(), raiz: sub, solo: None }));
     }
     Err(sin_permiso("restrict no puede salir de la carpeta de la llave"))
 }
