@@ -41,6 +41,7 @@ use propio.casos
 use propio.constantes
 use propio.declaraciones
 use propio.expresiones
+use propio.consejos
 use propio.genericos
 use propio.lexico.{arregla}
 use propio.modulos
@@ -168,11 +169,13 @@ fn mira_firma(c: mut Comprobador, n: U32, sin_doc: Bool) effects { alloc } {
     ensures_entregado(mut c);
     if cola != 0 {
         let donde = ficha(ref c, cola);
-        genericos.espera(mut c, da, vale, donde, "valor devuelto");
+        genericos.espera_que_de(mut c, da, vale, donde, false);
         genericos.literales(mut c, cola, da, false);
     } else if tipos.nombre(ref c.t, da) != c.t.s.unidad and not analizador.sale(ref c.l.arbol, cuerpo) {
         let como = tipos.escribe(ref c.t, da);
-        mal(mut c, "E0706", f"'{quien}' debe devolver {como} y su cuerpo no termina en un valor", f);
+        let sin_el_punto = consejos.acaba_en_algo(mut c, cuerpo);
+        let arreglos = consejos.sin_final(mut c, da, sin_el_punto);
+        mal_con(mut c, "E0706", f"'{quien}' debe devolver {como} y su cuerpo no termina en un valor", f, arreglos);
     }
     // Con errores, lo que falta por arreglar puede usarlo.
     if c.errores.len() != habia { return; }

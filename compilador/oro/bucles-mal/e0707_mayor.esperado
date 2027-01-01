@@ -9,14 +9,17 @@ error[E0707] lo que compara max: se esperaba un número y llega Text
   --> compilador/oro/bucles-mal/e0707_mayor.pacto:9:47 (en b)
    | fn b(l: ref List[Text]) -> Option[Text] { max(x for x in l) }
    |                                               ^
+  arreglo: es x.parse_i64(), que da un Option[I64]
 error[E0707] valor devuelto: se esperaba U64 y llega Option[U64]
   --> compilador/oro/bucles-mal/e0707_mayor.pacto:11:36 (en c)
    | fn c(l: ref List[U64]) -> U64 { max(x for x in l if x) }
    |                                    ^
+  arreglo: es x.unwrap_or(…), o let Some(v) = x else { … };
 error[E0707] la condición de if: se esperaba Bool y llega U64
   --> compilador/oro/bucles-mal/e0707_mayor.pacto:11:53 (en c)
    | fn c(l: ref List[U64]) -> U64 { max(x for x in l if x) }
    |                                                     ^
+  arreglo: es x != 0
 error[E0707] valor devuelto: se esperaba Option[Text] y llega Option[U64]
   --> compilador/oro/bucles-mal/e0707_mayor.pacto:13:45 (en d)
    | fn d(l: ref List[U64]) -> Option[Text] { max(x for x in l) }
@@ -47,14 +50,17 @@ error[E0707] valor devuelto: se esperaba Bool y llega Option[?]
   --> compilador/oro/bucles-mal/e0707_mayor.pacto:22:8 (en e)
    |     max(x > 1 for x in l)
    |        ^
+  arreglo: es x.is_some(), o if let Some(v) = x { … }
 error[E0707] lo que compara max: se esperaba un número y llega Bool
   --> compilador/oro/bucles-mal/e0707_mayor.pacto:22:11 (en e)
    |     max(x > 1 for x in l)
    |           ^
+  arreglo: es if x { 1 } else { 0 }
 error[E0707] lo que compara max: se esperaba un número y llega Text
   --> compilador/oro/bucles-mal/e0707_mayor.pacto:26:18 (en f)
    |     let x = max(c.t for c in l);
    |                  ^
+  arreglo: es x.parse_i64(), que da un Option[I64]
 error[E0201] una lista con elementos usa el efecto 'alloc', que 'f' no declara
   --> compilador/oro/bucles-mal/e0707_mayor.pacto:27:28 (en f)
    |     let mut q: List[U64] = [1];
@@ -74,6 +80,7 @@ error[E0707] 'u': se esperaba U64 y llega Option[I64]
   --> compilador/oro/bucles-mal/e0707_mayor.pacto:31:21 (en f)
    |     let u: U64 = max(3 for _x in l);
    |                     ^
+  arreglo: es x.unwrap_or(…), o let Some(v) = x else { … };
 error[E0707] lo que compara max: se esperaba un número y llega List[U64]
   --> compilador/oro/bucles-mal/e0707_mayor.pacto:33:17 (en f)
    |     let s = max(q for _x in 0..3);

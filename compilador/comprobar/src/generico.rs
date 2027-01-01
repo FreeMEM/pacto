@@ -435,11 +435,12 @@ impl<'a> Comprobador<'a> {
             let es_t = pat.as_ref().is_some_and(|p| params.iter().any(|q| nombra_ty(p, &q.0)));
             self.literales(e, &quiere, es_t);
         } else {
-            let mut a = vec![];
-            if act.as_ref().is_some_and(|x| x.name == "FloatLit") {
-                a.push(Arreglo::nuevo("convertir", "añade .to_f32() al número"));
-            }
-            self.err_con("E0707", "tipos_incompatibles", format!("{what}: se esperaba {} y llega {}", rep(&quiere), rep(act)), pos, a);
+            let como = if es_floatlit(act) && self.base_of(&quiere).is_some_and(|q| es_flotante(&q.name)) {
+                vec![Arreglo::nuevo("convertir", "añade .to_f32() al número")]
+            } else {
+                self.otra_forma(&quiere, act)
+            };
+            self.otro_tipo_llega(&quiere, act, pos, what, como);
         }
     }
 
@@ -474,7 +475,7 @@ impl<'a> Comprobador<'a> {
         if self.mismo(&t, act) {
             self.literales(valor, &t, true);
         } else {
-            self.err("E0707", "tipos_incompatibles", format!("'{}': se esperaba {} y llega {}", pacto_sintaxis::fmt_expr(destino), rep(&t), rep(act)), valor.pos);
+            self.otro_tipo_llega(&t, act, valor.pos, &format!("'{}'", pacto_sintaxis::fmt_expr(destino)), self.otra_forma(&t, act));
         }
         true
     }

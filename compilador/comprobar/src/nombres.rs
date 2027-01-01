@@ -24,11 +24,11 @@ const TIPOS: &[&str] =
     &["U8", "U16", "U32", "U64", "I8", "I16", "I32", "I64", "F32", "F64", "Bool", "Text", "List", "Array", "Option", "Result", "Key", "IoError", "RunError", "NetError", "NetEvent"];
 
 /// Un nombre sin la ruta de su módulo.
-fn corto(n: &str) -> &str {
+pub(crate) fn corto(n: &str) -> &str {
     n.rsplit('.').next().unwrap_or(n)
 }
 
-fn arreglo(que: &'static str, texto: String) -> Vec<Arreglo> {
+pub(crate) fn arreglo(que: &'static str, texto: String) -> Vec<Arreglo> {
     vec![Arreglo::nuevo(que, texto)]
 }
 

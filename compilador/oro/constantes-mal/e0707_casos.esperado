@@ -4,14 +4,17 @@ error[E0701] Cosa.Algo lleva 1 valor(es) y recibe 2
   --> compilador/oro/constantes-mal/e0707_casos.pacto:11:25 (en MUCHO)
    | const MUCHO: Cosa = Cosa.Algo(3, 4);
    |                         ^
+  arreglo: es Cosa.Algo(n: U8)
 error[E0701] Cosa.Algo lleva 1 valor(es) y recibe 0
   --> compilador/oro/constantes-mal/e0707_casos.pacto:12:24 (en POCO)
    | const POCO: Cosa = Cosa.Algo;
    |                        ^
+  arreglo: es Cosa.Algo(n: U8)
 error[E0701] Cosa.Nada lleva 0 valor(es) y recibe 1
   --> compilador/oro/constantes-mal/e0707_casos.pacto:13:25 (en SOBRA)
    | const SOBRA: Cosa = Cosa.Nada(3);
    |                         ^
+  arreglo: es Cosa.Nada, sin paréntesis
 error[E0101] 'Cosa' no tiene la variante 'Tres'
   --> compilador/oro/constantes-mal/e0707_casos.pacto:14:27 (en NO_ESTA)
    | const NO_ESTA: Cosa = Cosa.Tres(3);
@@ -28,6 +31,7 @@ error[E0707] el campo 'n': se esperaba U8 y llega Text
   --> compilador/oro/constantes-mal/e0707_casos.pacto:16:30 (en TIPO)
    | const TIPO: Cosa = Cosa.Algo("a");
    |                              ^
+  arreglo: es b'a' si es una letra, o x.parse_u8(), que da un Option[U8]
 error[E0707] el campo 'b': se esperaba Option[U8] y llega Option[Text]
   --> compilador/oro/constantes-mal/e0707_casos.pacto:17:36 (en DENTRO)
    | const DENTRO: Cosa = Cosa.Dos("a", Some("b"));
@@ -40,6 +44,7 @@ error[E0707] 'RESULTADO': se esperaba Option[U8] y llega Result[I64, ?]
   --> compilador/oro/constantes-mal/e0707_casos.pacto:19:33 (en RESULTADO)
    | const RESULTADO: Option[U8] = Ok(3);
    |                                 ^
+  arreglo: es if let Ok(v) = x { Some(v) } else { None }
 error[E0707] 'ERROR': se esperaba Result[U8, Text] y llega Result[?, I64]
   --> compilador/oro/constantes-mal/e0707_casos.pacto:20:36 (en ERROR)
    | const ERROR: Result[U8, Text] = Err(3);
@@ -52,5 +57,6 @@ error[E0707] 'SUELTO': se esperaba Option[U8] y llega un número entero
   --> compilador/oro/constantes-mal/e0707_casos.pacto:22:28 (en SUELTO)
    | const SUELTO: Option[U8] = 3;
    |                            ^
+  arreglo: es Some(x)
 --- código
 1

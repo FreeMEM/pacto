@@ -1,0 +1,459 @@
+module propio.consejos level 1
+
+// Qué se escribe cuando lo que llega no es del tipo que se pide: cómo se saca de un `Option`, cómo se mete en él, cómo pasa un
+// número a texto. El consejo llama `x` a lo que llega, y es Pacto que compila. Lo mismo que compilador/comprobar/src/consejos.rs.
+
+use propio.analizador
+use propio.analizador.{Forma}
+use propio.base.{
+    Comprobador,
+    base_de,
+    con_puntos,
+    corto,
+    cuantos,
+    declarada,
+    enumerado,
+    es_forma,
+    es_numero,
+    ficha,
+    forma,
+    hijo,
+    mal_con,
+    nombre_de,
+    texto,
+    tiene_param,
+    tipo_en,
+    vale_por,
+}
+use propio.costumbres
+use propio.lexico.{Arreglo, arregla}
+use propio.tipos
+
+/// El nombre de lo que hay debajo de un tipo: "Option", "I64"; de un número escrito, "IntLit" o "FloatLit". Vacío, si no se sabe.
+fn se_llama(c: mut Comprobador, t: U32) -> Text effects { alloc } {
+    let b = base_de(mut c, t);
+    if b == 0 { "" } else { texto(ref c, tipos.nombre(ref c.t, b)) }
+}
+
+/// Lo que lleva dentro un tipo, lo primero o lo segundo. 0 si no se sabe.
+fn dentro(c: mut Comprobador, t: U32, k: U64) -> U32 effects { alloc } {
+    let b = base_de(mut c, t);
+    if b == 0 or k >= tipos.cuantos(ref c.t, b) { 0 } else { tipos.arg(ref c.t, b, k) }
+}
+
+fn es_entero(n: ref Text) -> Bool { n in ["U8", "U16", "U32", "U64", "I8", "I16", "I32", "I64"] }
+
+fn es_de_enteros(n: ref Text) -> Bool { n == "IntLit" or es_entero(ref n) }
+
+fn es_flotante(n: ref Text) -> Bool { n in ["F32", "F64"] }
+
+fn es_decimal(n: ref Text) -> Bool { n == "FloatLit" or es_flotante(ref n) }
+
+fn es_de_numeros(n: ref Text) -> Bool { es_de_enteros(ref n) or es_decimal(ref n) }
+
+fn va_metido(n: ref Text) -> Bool { n in ["Option", "Result"] }
+
+/// Si uno de los dos vale por el otro: `3` y un `I64`.
+fn casan(c: mut Comprobador, a: U32, b: U32) -> Bool effects { alloc } {
+    a != 0 and b != 0 and (vale_por(mut c, a, b) or vale_por(mut c, b, a))
+}
+
+/// Lo que pasa `v`, de tipo `llega`, al que se pide, sin que pueda faltar nada. Vacío, si no se sabe cómo.
+fn cambiado(c: mut Comprobador, quiere: U32, llega: U32, v: ref Text) -> Text effects { alloc } {
+    let n = se_llama(mut c, quiere);
+    let m = se_llama(mut c, llega);
+    if n == "" or m == "" { return ""; }
+    if es_de_enteros(ref n) {
+        if m == "Bool" { return f"if {v} {{ 1 }} else {{ 0 }}"; }
+        return if es_flotante(ref m) { f"{v}.to_i64()" } else { "" };
+    }
+    if es_decimal(ref n) {
+        if not es_entero(ref m) and not es_flotante(ref m) { return ""; }
+        return if n == "F32" { f"{v}.to_f32()" } else { f"{v}.to_f64()" };
+    }
+    if n != "Text" or tiene_param(ref c, llega) { return ""; }
+    let b = base_de(mut c, llega);
+    let suyo = tipos.nombre(ref c.t, b);
+    let se_escribe = es_de_numeros(ref m)
+        or m in ["Bool", "List", "Array"]
+        or es_forma(ref c, suyo, Forma.Registro)
+        or enumerado(ref c, suyo).is_some();
+    if se_escribe { "f\"{" + v + "}\"" } else { "" }
+}
+
+/// Qué se hace con `x`, de tipo `llega`, donde se pide otro. Vacío, si no se sabe.
+fn como(c: mut Comprobador, quiere: U32, llega: U32) -> Text effects { alloc } {
+    let n = se_llama(mut c, quiere);
+    let m = se_llama(mut c, llega);
+    if n == "" or m == "" { return ""; }
+    let pide = dentro(mut c, quiere, 0);
+    let lleva = dentro(mut c, llega, 0);
+    // Sacarlo de donde va metido.
+    let da = c.d.da;
+    let sale = da != 0 and texto(ref c, tipos.nombre(ref c.t, da)) == m;
+    if m == "Option" {
+        if n == "Result" and casan(mut c, pide, lleva) { return "es if let Some(v) = x { Ok(v) } else { Err(…) }"; }
+        if casan(mut c, quiere, lleva) {
+            return "es " + (if sale { "x?, " } else { "" }) + "x.unwrap_or(…), o let Some(v) = x else { … };";
+        }
+    }
+    if m == "Result" {
+        if n == "Option" and casan(mut c, pide, lleva) { return "es if let Ok(v) = x { Some(v) } else { None }"; }
+        if casan(mut c, quiere, lleva) {
+            let falla = dentro(mut c, llega, 1);
+            let de_esta = if sale { dentro(mut c, da, 1) } else { 0 };
+            return "es " + (if casan(mut c, de_esta, falla) { "x?, o " } else { "" }) + "let Ok(v) = x else { … };";
+        }
+    }
+    // Meterlo.
+    if n == "Option" and casan(mut c, pide, llega) { return "es Some(x)"; }
+    if n == "Result" {
+        let falla = dentro(mut c, quiere, 1);
+        let mal = casan(mut c, falla, llega);
+        if casan(mut c, pide, llega) {
+            return if m == "()" { "es Ok(())" } else if mal { "es Ok(x), o Err(x) si es el fallo" } else { "es Ok(x)" };
+        }
+        return if mal { "es Err(x)" } else { "" };
+    }
+    if n == "Bool" {
+        return match m {
+            "Option" => "es x.is_some(), o if let Some(v) = x { … }",
+            "Result" => "es x.is_ok(), o if let Ok(v) = x { … }",
+            "IntLit" => "es true o false",
+            "Text" | "List" | "Array" => "es not x.is_empty()",
+            _ => if es_entero(ref m) { "es x != 0" } else if es_decimal(ref m) { "es x != 0.0" } else { "" },
+        };
+    }
+    // Ni sacándolo vale sin más.
+    if va_metido(ref m) {
+        let luego = cambiado(mut c, quiere, lleva, ref "v");
+        if luego == "" { return ""; }
+        let caso = if m == "Option" { "Some" } else { "Ok" };
+        return f"primero let {caso}(v) = x else {{ … }}; y luego {luego}";
+    }
+    if m == "Text" {
+        if n == "List" and se_llama(mut c, pide) == "U8" { return "es x.bytes()"; }
+        if n == "U8" { return "es b'a' si es una letra, o x.parse_u8(), que da un Option[U8]"; }
+        if es_decimal(ref n) { return "es x.parse_float(), que da un Option[F64]"; }
+        if es_de_enteros(ref n) {
+            let suyo = if n == "IntLit" { "I64" } else { n };
+            return f"es x.parse_{suyo.to_lower()}(), que da un Option[{suyo}]";
+        }
+    }
+    if es_de_enteros(ref n) and m == "FloatLit" { return "un entero va sin punto: 3"; }
+    if es_decimal(ref n) and m == "IntLit" { return "un número con decimales lleva punto: 3.0"; }
+    if es_de_enteros(ref n) and es_flotante(ref m) { return "es x.to_i64(), que le quita los decimales"; }
+    if n == "Text" and m in ["IntLit", "FloatLit"] { return "un texto va entre comillas: \"3\""; }
+    if n == "Text" and m == "List" {
+        let suyo = se_llama(mut c, lleva);
+        if suyo == "U8" { return "es x.utf8(), que da un Option[Text]"; }
+        if suyo == "Text" { return "es x.join(\", \")"; }
+    }
+    if n == "List" and m in ["List", "Array"] {
+        if tipos.es_literal(ref c.t, lleva) { return como(mut c, pide, lleva); }
+        let uno = if casan(mut c, pide, lleva) { "v" } else { cambiado(mut c, pide, lleva, ref "v") };
+        return if uno == "" { "" } else { f"es [{uno} for v in x]" };
+    }
+    if n == "List" and casan(mut c, pide, llega) { return "es [x]"; }
+    let pasa = cambiado(mut c, quiere, llega, ref "x");
+    if pasa == "" { "" } else { "es " + pasa }
+}
+
+fn consejo(que: Text, como: Text) -> List[Arreglo] effects { alloc } {
+    if como == "" { [] } else { arregla(que, como) }
+}
+
+/// De lo que llega donde se pide otro tipo.
+pub fn otra_forma(c: mut Comprobador, quiere: U32, llega: U32) -> List[Arreglo] effects { alloc } {
+    consejo("convertir", como(mut c, quiere, llega))
+}
+
+/// E0707: se esperaba `quiere` y llega `llega`.
+pub fn otro_tipo_llega(
+    c: mut Comprobador,
+    quiere: U32,
+    llega: U32,
+    f: U32,
+    que: ref Text,
+    arreglos: List[Arreglo],
+) effects { alloc } {
+    // Lo que se ha dicho de entregarlo sobra, cuando ni siquiera es del tipo que se pide.
+    let mut k: U64 = 0;
+    while k < c.errores.len() {
+        if c.errores[k].ficha == f and c.errores[k].codigo in ["E0502", "E0503"] {
+            c.errores.remove(k);
+        } else {
+            k += 1;
+        }
+    }
+    mal_con(
+        mut c,
+        "E0707",
+        f"{que}: se esperaba {tipos.escribe(ref c.t, quiere)} y llega {tipos.escribe(ref c.t, llega)}",
+        f,
+        arreglos,
+    );
+}
+
+/// De lo que va detrás de un `not` y no es un `Bool`.
+pub fn lo_contrario(c: mut Comprobador, llega: U32) -> List[Arreglo] effects { alloc } {
+    let n = se_llama(mut c, llega);
+    let da = match n {
+        "Option" => "es x.is_none(), sin not",
+        "Result" => "es x.is_err(), sin not",
+        "Text" | "List" | "Array" => "es x.is_empty(), sin not",
+        _ => if es_de_enteros(ref n) { "es x == 0, sin not" }
+            else if es_decimal(ref n) { "es x == 0.0, sin not" }
+            else { "" },
+    };
+    consejo("convertir", da)
+}
+
+/// De `a op b`, una comparación de dos cosas que no se comparan.
+pub fn al_comparar(c: mut Comprobador, op: ref Text, a: U32, b: U32) -> List[Arreglo] effects { alloc } {
+    consejo("comparar", comparado(mut c, ref op, a, b))
+}
+
+fn comparado(c: mut Comprobador, op: ref Text, a: U32, b: U32) -> Text effects { alloc } {
+    let x = se_llama(mut c, a);
+    let y = se_llama(mut c, b);
+    if x == "" or y == "" { return ""; }
+    let de_x = dentro(mut c, a, 0);
+    let de_y = dentro(mut c, b, 0);
+    let igual = op in ["==", "!="];
+    for de in ["Option", "Result"] {
+        let caso = if de == "Option" { "Some" } else { "Ok" };
+        if x == de and casan(mut c, de_x, b) {
+            return if igual { f"es a {op} {caso}(b)" } else { f"es if let {caso}(v) = a and v {op} b {{ … }}" };
+        }
+        if y == de and casan(mut c, de_y, a) {
+            return if igual { f"es {caso}(a) {op} b" } else { f"es if let {caso}(v) = b and a {op} v {{ … }}" };
+        }
+    }
+    // De los dos, el que es así y el otro.
+    if x == "Bool" or y == "Bool" {
+        let otro = if x == "Bool" { y.copy() } else { x.copy() };
+        if otro == "IntLit" { return "un Bool ya es la condición: if x, o if not x"; }
+        if es_entero(ref otro) { return "el Bool pasa a número con if x { 1 } else { 0 }"; }
+    }
+    if x == "Text" or y == "Text" {
+        let otro = if x == "Text" { y.copy() } else { x.copy() };
+        if otro == "U8" { return "el byte de una letra es b'a'"; }
+        if otro == "IntLit" { return "un texto va entre comillas: \"3\""; }
+        if es_de_numeros(ref otro) { return "el número pasa a texto con f\"{x}\""; }
+    }
+    let primera = x in ["List", "Array"];
+    if primera or y in ["List", "Array"] {
+        let lista = if primera { a } else { b };
+        let suelto = if primera { b } else { a };
+        let esta = casan(mut c, if primera { de_x } else { de_y }, suelto);
+        let numero = es_de_enteros(ref if primera { y } else { x });
+        return if esta and numero { "cuántos lleva es l.len(), y si lleva uno, x in l" }
+            else if esta { "si lo lleva es x in l" }
+            else if numero { "cuántos lleva es l.len()" }
+            else { como(mut c, lista, suelto) };
+    }
+    los_numeros(ref x, ref y)
+}
+
+/// De dos números, uno con decimales y otro sin ellos, o con otros.
+fn los_numeros(x: ref Text, y: ref Text) -> Text {
+    if not es_de_numeros(ref x) or not es_de_numeros(ref y) { return ""; }
+    if x == "IntLit" or y == "IntLit" { return "un número con decimales lleva punto: 3.0"; }
+    if es_decimal(ref x) and es_decimal(ref y) { return "el F32 pasa a F64 con x.to_f64()"; }
+    if x == "F32" or y == "F32" { "el entero pasa a F32 con x.to_f32()" } else { "el entero pasa a F64 con x.to_f64()" }
+}
+
+/// De dos cosas que tienen que ser del mismo tipo: las ramas de un `if` y los elementos de una lista.
+pub fn los_dos(c: mut Comprobador, a: U32, b: U32) -> List[Arreglo] effects { alloc } {
+    let x = se_llama(mut c, a);
+    let y = se_llama(mut c, b);
+    if x == "" or y == "" { return []; }
+    // `if c { 3 } else { None }`: el que no lleva nada dice que el otro tampoco es solo un número.
+    if va_metido(ref y) and x != y and dentro(mut c, b, 0) == 0 {
+        return arregla("convertir", if y == "Option" { "lo otro es Some(x)" } else { "lo otro es Ok(x)" });
+    }
+    if va_metido(ref x) or va_metido(ref y) { return otra_forma(mut c, a, b); }
+    consejo("convertir", los_numeros(ref x, ref y))
+}
+
+/// De lo que va en una cuenta y no es un número. `otro`: lo del otro lado.
+pub fn en_una_cuenta(c: mut Comprobador, llega: U32, otro: U32) -> List[Arreglo] effects { alloc } {
+    let n = se_llama(mut c, llega);
+    let lleva = dentro(mut c, llega, 0);
+    let suyo = se_llama(mut c, lleva);
+    if va_metido(ref n) and es_de_numeros(ref suyo) { return otra_forma(mut c, lleva, llega); }
+    let del_otro = se_llama(mut c, otro);
+    let pide = if es_de_numeros(ref del_otro) { otro } else { c.t.b.i64 };
+    otra_forma(mut c, pide, llega)
+}
+
+/// De un `for` por algo que no es una lista.
+pub fn al_recorrer(c: mut Comprobador, t: U32) -> List[Arreglo] effects { alloc } {
+    let n = se_llama(mut c, t);
+    let da = match n {
+        "Option" => "es if let Some(v) = x { … }",
+        "Result" => "es if let Ok(v) = x { … }",
+        "Text" => "es for b in x.bytes(), o for l in x.lines()",
+        _ => if es_de_enteros(ref n) { "es for i in 0..x" } else { "" },
+    };
+    consejo("recorrer", da)
+}
+
+/// De un `a..b` con algo que no es un número entero.
+pub fn en_un_rango(c: mut Comprobador, t: U32) -> List[Arreglo] effects { alloc } {
+    if se_llama(mut c, t) in ["List", "Array", "Text"] {
+        return arregla("recorrer", "hasta lo que lleva es 0..x.len()");
+    }
+    en_una_cuenta(mut c, t, 0)
+}
+
+/// De un `x[i]` con una `x` que no es una lista.
+pub fn al_indexar(c: mut Comprobador, t: U32) -> List[Arreglo] effects { alloc } {
+    let n = se_llama(mut c, t);
+    if n == "Text" { return arregla("usar_bytes", "de un texto se miran sus bytes: x.bytes()[i]"); }
+    costumbres.lo_de_dentro(ref n)
+}
+
+/// De un patrón de `suyo` para mirar algo de tipo `t`.
+pub fn al_abrir(c: mut Comprobador, suyo: ref Text, t: U32) -> List[Arreglo] effects { alloc } {
+    let n = se_llama(mut c, t);
+    if n == "" { return []; }
+    let lleva = dentro(mut c, t, 0);
+    let de_dentro = se_llama(mut c, lleva);
+    let va = de_dentro == suyo or suyo == "I64" and es_entero(ref de_dentro);
+    let da = if n == "Option" and suyo == "Result" {
+        "un Option se abre con Some(v) o None"
+    } else if n == "Result" and suyo == "Option" {
+        "un Result se abre con Ok(v) o Err(e)"
+    } else if va_metido(ref n) {
+        if not va { "" } else if n == "Option" { "va dentro: Some(…)" } else { "va dentro: Ok(…)" }
+    } else if n == "U8" and suyo == "Text" {
+        "el byte de una letra es b'a'"
+    } else if va_metido(ref suyo) {
+        "no hay nada que abrir: ya es lo que vale"
+    } else {
+        ""
+    };
+    consejo("otro_patron", da)
+}
+
+/// De un `l.push(otra)`, con una lista de lo mismo: se añade entera de otra forma.
+pub fn una_lista_entera(c: mut Comprobador, elemento: U32, llega: U32) -> List[Arreglo] effects { alloc } {
+    if se_llama(mut c, llega) != "List" or vale_por(mut c, elemento, llega) { return []; }
+    let lleva = dentro(mut c, llega, 0);
+    if not casan(mut c, elemento, lleva) { return []; }
+    arregla("sumar_listas", "para añadir todos los de otra, es l += x;")
+}
+
+/// De una llamada con más o menos argumentos: la firma. `fun`: la declaración de la función.
+pub fn su_firma(c: mut Comprobador, fun: U32) -> List[Arreglo] effects { alloc } {
+    let params = hijo(ref c, fun, 2);
+    let mut suyos: List[Text] = [];
+    for k in 0..cuantos(ref c, params) {
+        let p = hijo(ref c, params, k);
+        let m = c.l.arbol.nodos[p].dato;
+        let modo = if m == analizador.modo_ref() { "ref " } else if m == analizador.modo_mut() { "mut " } else { "" };
+        let t = tipo_en(mut c, hijo(ref c, p, 1));
+        suyos.push(f"{c.l.fichas[ficha(ref c, p)].texto}: {modo}{tipos.escribe(ref c.t, t)}");
+    }
+    let nombre = corto(ref c.l.fichas[ficha(ref c, hijo(ref c, fun, 0))].texto);
+    arregla("ver_firma", f"es {nombre}({suyos.join(", ")})")
+}
+
+/// De un caso de una enumeración, con más o menos valores. `patron`: se abre, y no se construye.
+pub fn su_forma(c: ref Comprobador, en: U32, caso: ref Text, patron: Bool) -> List[Arreglo] effects { alloc } {
+    let Some(e) = enumerado(ref c, en) else {
+        return arregla("ver_forma", if caso == "None" { "es None, sin paréntesis" } else { f"es {caso}(v)" });
+    };
+    let de = corto(ref texto(ref c, en));
+    for v in c.enumerados[e].variantes {
+        if texto(ref c, v.nombre) != caso { continue; }
+        if v.campos.is_empty() { return arregla("ver_forma", f"es {de}.{caso}, sin paréntesis"); }
+        let suyos = [
+            texto(ref c, x) + (if patron { "" } else { ": " + tipos.escribe(ref c.t, v.tipos[k]) })
+            for k, x in v.campos
+        ];
+        return arregla("ver_forma", f"es {de}.{caso}({suyos.join(", ")})");
+    }
+    []
+}
+
+/// De lo que da una función: `llega` donde tenía que dar `quiere`. `vuelve`: con un `return`.
+pub fn lo_que_da(c: mut Comprobador, quiere: U32, llega: U32, vuelve: Bool) -> List[Arreglo] effects { alloc } {
+    if se_llama(mut c, quiere) == "()" {
+        let nombre = if c.d.funcion == 0 { "" } else { corto(ref texto(ref c, c.d.funcion - 1)) };
+        let suyo = if tipos.es_literal(ref c.t, llega) { tipos.fija(mut c.t, llega) } else { llega };
+        let dilo = f"fn {nombre}(…) -> {tipos.escribe(ref c.t, suyo)}";
+        return arregla(
+            "decir_que_da",
+            if vuelve {
+                f"para que dé algo, dilo: {dilo}"
+            } else {
+                f"si no se usa, ponle ';' detrás; si es lo que da, dilo: {dilo}"
+            },
+        );
+    }
+    if not vuelve and se_llama(mut c, llega) == "()" { return sin_final(mut c, quiere, false); }
+    otra_forma(mut c, quiere, llega)
+}
+
+/// De una función que no acaba en un valor. `sobra`: si lo último sí lo es, pero lleva un `;` detrás.
+pub fn sin_final(c: mut Comprobador, quiere: U32, sobra: Bool) -> List[Arreglo] effects { alloc } {
+    if sobra { return arregla("quitar_punto_y_coma", "quita el ';' del final: lo último, sin él, es lo que da"); }
+    let nada = solo_falla(mut c, quiere);
+    arregla("poner_final", if nada { "acaba con Ok(())" } else { "acaba con lo que da, sin ';' detrás" })
+}
+
+/// De un `return` sin nada, donde la función da algo.
+pub fn vuelve_sin_nada(c: mut Comprobador, quiere: U32) -> List[Arreglo] effects { alloc } {
+    let nada = solo_falla(mut c, quiere);
+    arregla("poner_lo_que_da", if nada { "es return Ok(());" } else { "detrás va lo que da: return x;" })
+}
+
+/// Si es un `Result[(), E]`: no da nada, pero puede fallar.
+fn solo_falla(c: mut Comprobador, t: U32) -> Bool effects { alloc } {
+    let lleva = dentro(mut c, t, 0);
+    se_llama(mut c, t) == "Result" and se_llama(mut c, lleva) == "()"
+}
+
+/// Si lo último de un bloque es una expresión que da algo, a primera vista. De un método no se sabe.
+pub fn acaba_en_algo(c: mut Comprobador, bloque: U32) -> Bool effects { alloc } {
+    let hay = cuantos(ref c, bloque);
+    if hay == 0 { return false; }
+    let ultima = hijo(ref c, bloque, hay - 1);
+    forma(ref c, ultima) == Forma.Suelta and da_algo(mut c, hijo(ref c, ultima, 0))
+}
+
+fn da_algo(c: mut Comprobador, n: U32) -> Bool effects { alloc } {
+    match forma(ref c, n) {
+        Forma.Parentesis => da_algo(mut c, hijo(ref c, n, 0)),
+        Forma.Llamada => {
+            let quien = hijo(ref c, n, 0);
+            if forma(ref c, quien) != Forma.Variable { return true; }
+            let x = nombre_de(mut c, quien);
+            if not es_forma(ref c, x, Forma.Funcion) { return true; }
+            let da = hijo(ref c, declarada(ref c, x), 3);
+            da != 0 and tipo_en(mut c, da) != c.t.b.unidad
+        },
+        Forma.Binario | Forma.Unario | Forma.Variable | Forma.Cte | Forma.Miembro | Forma.Indice | Forma.Entero
+        | Forma.Decimal | Forma.Texto | Forma.Logico | Forma.Elementos | Forma.RegistroDado => true,
+        _ => false,
+    }
+}
+
+/// `not a == b` es `(not a) == b`: si `a` no es un `Bool`, lo que se quería negar era la comparación. Con `in`, igual.
+pub fn niega_la_cuenta(c: mut Comprobador, izq: U32, op: ref Text) effects { alloc } {
+    let mut izq = izq;
+    // `not a + 1 == b`.
+    while forma(ref c, izq) == Forma.Binario { izq = hijo(ref c, izq, 0); }
+    if forma(ref c, izq) != Forma.Unario or c.l.fichas[ficha(ref c, izq)].texto != "not" or c.errores.is_empty() {
+        return;
+    }
+    let k = c.errores.len() - 1;
+    if c.errores[k].ficha != ficha(ref c, hijo(ref c, izq, 0)) or not c.errores[k].mensaje.starts_with("'not'") {
+        return;
+    }
+    let es = if op == "in" { "a not in b" } else { f"not (a {op} b)" };
+    c.errores[k].arreglos = arregla("poner_parentesis", f"not va antes que {op}: es {es}");
+}

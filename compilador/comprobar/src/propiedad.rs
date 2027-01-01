@@ -744,7 +744,12 @@ impl<'a> Comprobador<'a> {
         } else {
             t = self.expr(&a.expr, pmode == Modo::Own, false);
         }
-        self.expect_type(ptype, &t, a.pos, what);
+        // Lo que se presta para cambiarlo no puede ser otra cosa hecha con ello.
+        if a.modo == Modo::Mut && !self.compatible(ptype, &t) {
+            self.otro_tipo_llega(ptype, &t, a.pos, what, vec![]);
+        } else {
+            self.expect_type(ptype, &t, a.pos, what);
+        }
         self.literales(&a.expr, ptype, false);
         if a.modo == Modo::Own {
             self.mira_valor(&a.expr, &t);

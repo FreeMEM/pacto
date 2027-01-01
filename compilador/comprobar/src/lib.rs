@@ -1,6 +1,7 @@
 //! Comprobador estático de Pacto 0.1 (`pacto/comprobador.py`): nombres, efectos, llaves, modos de paso,
 //! mutabilidad, uso tras mover, préstamos que escapan, `match` exhaustivo, aridad y tipos cuando se conocen.
 
+mod consejos;
 mod copias;
 mod expr;
 mod externo;
@@ -629,7 +630,20 @@ impl<'a> Comprobador<'a> {
 
     pub(crate) fn expect_type(&mut self, exp: &T, act: &T, pos: Pos, what: &str) {
         if !self.compatible(exp, act) {
-            self.err("E0707", "tipos_incompatibles", format!("{what}: se esperaba {} y llega {}", rep(exp), rep(act)), pos);
+            self.otro_tipo_llega(exp, act, pos, what, self.otra_forma(exp, act));
+        }
+    }
+
+    /// E0707: se esperaba `exp` y llega `act`.
+    pub(crate) fn otro_tipo_llega(&mut self, exp: &T, act: &T, pos: Pos, what: &str, como: Vec<Arreglo>) {
+        self.olvida_la_entrega(pos);
+        self.err_con("E0707", "tipos_incompatibles", format!("{what}: se esperaba {} y llega {}", rep(exp), rep(act)), pos, como);
+    }
+
+    /// Lo mismo, de lo que da la función. `vuelve`: con un `return`.
+    fn espera_que_de(&mut self, exp: &T, act: &T, pos: Pos, vuelve: bool) {
+        if !self.compatible(exp, act) {
+            self.otro_tipo_llega(exp, act, pos, "valor devuelto", self.lo_que_da(exp, act, vuelve));
         }
     }
 
@@ -811,10 +825,11 @@ impl<'a> Comprobador<'a> {
         let (t, div) = if self.ctx().ret_region.is_some() { self.bloque_prestado(&f.cuerpo) } else { self.block(&f.cuerpo, true, true) };
         self.ensures_entregado();
         if ret.as_ref().unwrap().name != "()" && !div && f.cuerpo.cola.is_none() {
-            self.err("E0706", "falta_retorno",
-                     format!("'{}' debe devolver {} y su cuerpo no termina en un valor", f.nombre, rep(&ret)), f.pos);
+            let sobra = matches!(f.cuerpo.stmts.last(), Some(Stmt::Expr { expr, .. }) if self.da_algo(expr));
+            self.err_con("E0706", "falta_retorno",
+                         format!("'{}' debe devolver {} y su cuerpo no termina en un valor", f.nombre, rep(&ret)), f.pos, self.sin_final(&ret, sobra));
         } else if let Some(cola) = &f.cuerpo.cola {
-            self.expect_type(&ret, &t, cola.pos, "valor devuelto");
+            self.espera_que_de(&ret, &t, cola.pos, false);
             self.literales(cola, &ret, false);
         }
         // Con errores, lo que falta por arreglar puede usarlo.
@@ -1030,10 +1045,11 @@ impl<'a> Comprobador<'a> {
                 if let Some(v) = valor {
                     self.se_espera(v, &ret);
                     let t = if self.ctx().ret_region.is_some() { self.devolver_prestado(v) } else { self.expr(v, true, true) };
-                    self.expect_type(&ret, &t, v.pos, "valor devuelto");
+                    self.espera_que_de(&ret, &t, v.pos, true);
                     self.literales(v, &ret, false);
                 } else if ret.as_ref().unwrap().name != "()" {
-                    self.err("E0706", "falta_retorno", format!("return sin valor en una función que devuelve {}", rep(&ret)), *pos);
+                    let arreglos = self.vuelve_sin_nada(&ret);
+                    self.err_con("E0706", "falta_retorno", format!("return sin valor en una función que devuelve {}", rep(&ret)), *pos, arreglos);
                 }
                 true
             }

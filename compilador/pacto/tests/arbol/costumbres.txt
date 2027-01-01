@@ -68,6 +68,7 @@ dentro for i = 0; i < 3; i += 1 { } ⇒ E0001 se esperaba 'in' y hay '=' ▸ es 
 dentro for (i = 0; i < 3; i++) { } ⇒ E0001 se esperaba 'una variable' y hay '(' ▸ es for i in 0..n { … }
 dentro for i in range(3) { } ⇒ E0101 no existe la función 'range' ▸ un rango es a..b: for i in 0..n
 dentro for i in 0...3 { } ⇒ E0001 se esperaba una expresión y hay '.' ▸ son dos puntos, y el final no entra: 0..3 es 0, 1 y 2
+dentro for i in l.len() { } ⇒ E0707 for recorre una lista o un rango a..b, y esto es U64 ▸ es for i in 0..x
 dentro for i in 0..10 step 2 { } ⇒ E0001 Pacto no tiene 'step' ▸ el paso se da a mano: while i < n { …; i += 2; }
 dentro for i in (0..10).step_by(2) { } ⇒ E0001 se esperaba ')' y hay '..' ▸ un rango no se guarda: va en for i in 0..n, en l[a..b] o en x in 0..=9
 dentro match n { 1 -> n, _ -> 2 }; ⇒ E0001 se esperaba '=>' y hay '->' ▸ es =>
@@ -83,6 +84,7 @@ dentro let x = o ?? 3; ⇒ E0001 se esperaba ';' y hay 3 ▸ lo que vale si falt
 dentro let x = o?.len(); ⇒ E0705 '?' solo se usa en funciones que devuelven Option o Result ▸ recógelo aquí: let Some(x) = … else { … };, o let Ok(x) si es un Result ⏐ E0707 I64 no tiene el método 'len'
 dentro let x = if n > 3 then 1 else 2; ⇒ E0001 Pacto no tiene 'then' ▸ quítalo: el cuerpo va entre llaves
 dentro let x = n if n > 3 else 2; ⇒ E0001 se esperaba ';' y hay 'if' ▸ va delante: if c { a } else { b }
+dentro let x = not n == 3; ⇒ E0707 'not': se esperaba Bool y llega I64 ▸ not va antes que ==: es not (a == b)
 dentro let x = n <> 3; ⇒ E0001 se esperaba una expresión y hay '>' ▸ distinto es !=
 dentro let x = n === 3; ⇒ E0001 se esperaba una expresión y hay '=' ▸ sobra un '='
 dentro let x = 0b101; ⇒ E0001 se esperaba ';' y hay 'b101' ▸ los enteros van en decimal o con 0x: 0xFF
@@ -93,6 +95,7 @@ dentro let x = 3.5f32; ⇒ E0001 se esperaba ';' y hay 'f32' ▸ el tipo se dice
 dentro let x = .5; ⇒ E0001 se esperaba una expresión y hay '.' ▸ lleva un cero delante: 0.5
 dentro let x = 5.; ⇒ E0001 se esperaba 'un campo o un método' y hay ';' ▸ lleva una cifra detrás del punto: 5.0
 dentro let x = {"a": 1}; ⇒ E0001 falta ';' al final de la sentencia ▸ no hay diccionarios escritos: use bibliotecas.dic, let mut d: dic.Dic[Text, I64] = dic.nuevo();, y dic.pon(mut d, "a", 1)
+dentro let x = "a" * 3; ⇒ E0707 '*' necesita números y llega Text ▸ es x.parse_i64(), que da un Option[I64]
 dentro let x = "a" + 3; ⇒ E0707 solo se suma Text con Text; usa .to_text() para convertir ▸ añade .to_text() al número
 dentro let x = $"a{n}"; ⇒ E0001 carácter inesperado '$' ▸ un texto con datos dentro es f"hola {nombre}"
 dentro let x = `a${n}`; ⇒ E0001 carácter inesperado '`' ▸ un texto con datos dentro es f"hola {nombre}"
@@ -134,6 +137,9 @@ dentro let x = Math.floor(2.5); ⇒ E0101 'Math' no está definido ▸ son méto
 dentro let x = l is None; ⇒ E0001 Pacto no tiene 'is' ▸ si falta o no lo dicen o.is_none() y o.is_some(); lo demás, == o match
 dentro let x = o == null; ⇒ E0101 'null' no está definido ▸ lo que puede faltar es Option[T]: Some(x) si está, None si falta
 dentro let x = o is some; ⇒ E0001 Pacto no tiene 'is' ▸ si falta o no lo dicen o.is_none() y o.is_some(); lo demás, == o match
+dentro if o { } ⇒ E0707 la condición de if: se esperaba Bool y llega Option[I64] ▸ es x.is_some(), o if let Some(v) = x { … }
+dentro if l.len() { } ⇒ E0707 la condición de if: se esperaba Bool y llega U64 ▸ es x != 0
+dentro while l { } ⇒ E0707 la condición de while: se esperaba Bool y llega List[I64] ▸ es not x.is_empty()
 dentro let x = !o; ⇒ E0004 Pacto escribe 'not' en lugar de '!' ▸ cambia '!' por 'not'
 dentro let x = 1..3; ⇒ E0001 se esperaba ';' y hay '..' ▸ un rango no se guarda: va en for i in 0..n, en l[a..b] o en x in 0..=9
 dentro l.push(1).push(2); ⇒ E0707 () no tiene el método 'push' ▸ lo de antes no da nada: ponlo en otra línea
@@ -240,6 +246,43 @@ dentro let x: T = 3; ⇒ E0702 tipo desconocido 'T' ▸ si vale cualquier tipo, 
 dentro match o { Som(_) => 1, _ => 2 }; ⇒ E0101 'Som' no es una variante conocida; escribe Enumeracion.Som ▸ ¿querías decir 'Some'?
 dentro match o { Nome => 1, _ => 2 }; ⇒ E0101 'Nome' no es una variante conocida; escribe Enumeracion.Nome ▸ ¿querías decir 'None'?
 dentro let x: IoErorr = 3; ⇒ E0702 tipo desconocido 'IoErorr' ▸ ¿querías decir 'IoError'?
+dentro let x: F64 = 3; ⇒ E0707 'x': se esperaba F64 y llega un número entero ▸ un número con decimales lleva punto: 3.0
+dentro let x: I64 = 3.5; ⇒ E0707 'x': se esperaba I64 y llega un número con decimales ▸ un entero va sin punto: 3
+dentro let x: F64 = n; ⇒ E0707 'x': se esperaba F64 y llega I64 ▸ es x.to_f64()
+dentro let x: Text = n; ⇒ E0707 'x': se esperaba Text y llega I64 ▸ es f"{x}"
+dentro let x: Text = l; ⇒ E0707 'x': se esperaba Text y llega List[I64] ▸ es f"{x}"
+dentro let x: I64 = o; ⇒ E0707 'x': se esperaba I64 y llega Option[I64] ▸ es x.unwrap_or(…), o let Some(v) = x else { … };
+dentro let x: Option[I64] = n; ⇒ E0707 'x': se esperaba Option[I64] y llega I64 ▸ es Some(x)
+dentro let x: Option[I64] = 3; ⇒ E0707 'x': se esperaba Option[I64] y llega un número entero ▸ es Some(x)
+dentro let x: Result[I64, Text] = n; ⇒ E0707 'x': se esperaba Result[I64, Text] y llega I64 ▸ es Ok(x)
+dentro let x: List[I64] = n; ⇒ E0707 'x': se esperaba List[I64] y llega I64 ▸ es [x]
+dentro let x: List[I64] = 3; ⇒ E0707 'x': se esperaba List[I64] y llega un número entero ▸ es [x]
+dentro let x: List[I32] = l; ⇒ E0502 'l' es un préstamo (mut): no se puede entregar; pásalo como 'mut l' ▸ usa 'mut l'
+dentro let x: Bool = n; ⇒ E0707 'x': se esperaba Bool y llega I64 ▸ es x != 0
+dentro let x: Bool = 1; ⇒ E0707 'x': se esperaba Bool y llega un número entero ▸ es true o false
+dentro if n { } ⇒ E0707 la condición de if: se esperaba Bool y llega I64 ▸ es x != 0
+dentro if r { } ⇒ E0707 la condición de if: se esperaba Bool y llega Result[(), Text] ▸ es x.is_ok(), o if let Ok(v) = x { … }
+dentro if l { } ⇒ E0707 la condición de if: se esperaba Bool y llega List[I64] ▸ es not x.is_empty()
+dentro if not n == 3 { } ⇒ E0707 'not': se esperaba Bool y llega I64 ▸ not va antes que ==: es not (a == b)
+dentro if not l { } ⇒ E0707 'not': se esperaba Bool y llega List[I64] ▸ es x.is_empty(), sin not
+dentro while 1 { } ⇒ E0707 la condición de while: se esperaba Bool y llega un número entero ▸ es true o false
+dentro if o == 3 { } ⇒ E0707 no se puede comparar Option[I64] con un número entero ▸ es a == Some(b)
+dentro if n == "3" { } ⇒ E0707 no se puede comparar I64 con Text ▸ el número pasa a texto con f"{x}"
+dentro if n == 3.5 { } ⇒ E0707 no se puede comparar I64 con un número con decimales ▸ el entero pasa a F64 con x.to_f64()
+dentro if l == 3 { } ⇒ E0707 no se puede comparar List[I64] con un número entero ▸ cuántos lleva es l.len(), y si lleva uno, x in l
+dentro if o > 3 { } ⇒ E0707 no se puede comparar Option[I64] con un número entero ▸ es if let Some(v) = a and v > b { … }
+dentro n = o + 1; ⇒ E0707 '+' necesita números y llega Option[I64] ▸ es x.unwrap_or(…), o let Some(v) = x else { … };
+dentro l.push(o); ⇒ E0707 el elemento: se esperaba I64 y llega Option[I64] ▸ es x.unwrap_or(…), o let Some(v) = x else { … };
+dentro l.push(l); ⇒ E0707 el elemento: se esperaba I64 y llega List[I64] ▸ para añadir todos los de otra, es l += x;
+dentro for x in o { } ⇒ E0707 for recorre una lista o un rango a..b, y esto es Option[I64] ▸ es if let Some(v) = x { … }
+dentro for x in r { } ⇒ E0707 for recorre una lista o un rango a..b, y esto es Result[(), Text] ▸ es if let Ok(v) = x { … }
+dentro for x in n { } ⇒ E0707 for recorre una lista o un rango a..b, y esto es I64 ▸ es for i in 0..x
+dentro let x = [1, 2.5]; ⇒ E0707 los elementos de una lista son del mismo tipo, y aquí hay un número entero y un número con decimales ▸ un número con decimales lleva punto: 3.0
+dentro let x = -o; ⇒ E0707 '-' necesita un número y llega Option[I64] ▸ es x.unwrap_or(…), o let Some(v) = x else { … };
+dentro let x = not o; ⇒ E0707 'not': se esperaba Bool y llega Option[I64] ▸ es x.is_none(), sin not
+dentro return o; ⇒ E0707 valor devuelto: se esperaba () y llega Option[I64] ▸ para que dé algo, dilo: fn f(…) -> Option[I64]
+dentro let x = Some(3) == 3; ⇒ E0707 no se puede comparar Option[I64] con un número entero ▸ es a == Some(b)
+dentro if any(n for x in l) { } ⇒ E0707 lo que mira any: se esperaba Bool y llega I64 ▸ es x != 0
 fuera struct P { x: U8 } ⇒ E0001 Pacto no tiene 'struct' ▸ es type Nombre { campo: Tipo }
 fuera class P { } ⇒ E0001 Pacto no tiene 'class' ▸ es type Nombre { campo: Tipo }
 fuera enum E { A(U8), B } ⇒ E0001 se esperaba ':' y hay ')' ▸ cada dato lleva su nombre: A(valor: U8)
@@ -308,7 +351,7 @@ fuera fn f(l: ref List[I64]) -> Result[I64, Text] { Ok(l.get(0)?) } ⇒ E0705 '?
 fuera fn f(r: Result[I64, Text]) -> Option[I64] { Some(r?) } ⇒ E0705 '?' sobre Result dentro de una función que devuelve Option ▸ let Ok(x) = … else { return None; };
 fuera fn f(out: Key[Console]) effects { console.print } { out.println("a"); } ⇒ E0101 una llave Console no tiene el método 'println' ▸ es out.print(x), que ya salta de línea
 fuera fn f(x: i32, l: Vec[i32]) -> i32 { let y: i32 = x + 1; y * l[0] } ⇒ E0702 tipo desconocido 'i32' ▸ es I32 ⏐ E0702 tipo desconocido 'i32' ▸ es I32 ⏐ E0702 tipo desconocido 'Vec' ▸ es List[T] ⏐ E0702 tipo desconocido 'i32' ▸ es I32 ⏐ E0702 tipo desconocido 'i32' ▸ es I32
-fuera fn f(t: ref Text, k: I64) effects { alloc } { let x: U8 = t; t.iter(); } ⇒ E0502 't' es un préstamo (ref): no se puede entregar; pásalo como 'ref t' ▸ usa 'ref t' ⏐ E0707 'x': se esperaba U8 y llega Text ⏐ E0101 no existe el método 'iter'
+fuera fn f(t: ref Text, k: I64) effects { alloc } { let x: U8 = t; t.iter(); } ⇒ E0707 'x': se esperaba U8 y llega Text ▸ es b'a' si es una letra, o x.parse_u8(), que da un Option[U8] ⏐ E0101 no existe el método 'iter'
 fuera fn f(e: IoError) { e.message(); } ⇒ E0101 no existe el método 'message' ▸ un type no lleva métodos: llama a la función, f(ref x), o f(mut x) si lo cambia
 fuera const MAXIMO: I64 = 9;⏎⏎fn f() -> I64 { MAXMO } ⇒ E0101 'MAXMO' no está definido ▸ ¿querías decir 'MAXIMO'?
 fuera type Gato { vidas: I64, nombre: Text }⏎⏎fn f(g: mut Gato) -> I64 { g.vidsa += 1; g.vidas() + g.vids + g.copy } ⇒ E0101 'Gato' no tiene el campo 'vidsa' ▸ ¿querías decir 'vidas'? ⏐ E0101 no existe el método 'vidas' ▸ es un campo, y va sin paréntesis: x.vidas ⏐ E0101 'Gato' no tiene el campo 'vids' ▸ ¿querías decir 'vidas'? ⏐ E0101 'Gato' no tiene el campo 'copy' ▸ es un método, y lleva paréntesis: x.copy()
@@ -319,3 +362,74 @@ fuera enum Color { Rojo, Otro(n: I64) }⏎⏎fn f(c: Color) -> I64 { match c { C
 fuera fn suma(a: I64) -> I64 { a }⏎⏎fn f() { sumar(3); smua(3); 3.suma(); } ⇒ E0101 no existe la función 'sumar' ▸ ¿querías decir 'suma'? ⏐ E0101 no existe la función 'smua' ▸ ¿querías decir 'suma'? ⏐ E0101 no existe el método 'suma'
 fuera fn f(out: Key[Console]) effects { console.print } { out.prnt("a"); out.read_lin(); out.nada(); } ⇒ E0101 una llave Console no tiene el método 'prnt' ▸ ¿querías decir 'print'? ⏐ E0101 una llave Console no tiene el método 'read_lin' ▸ ¿querías decir 'read_line'? ⏐ E0101 una llave Console no tiene el método 'nada'
 fuera fn f[T](x: T) -> T { x }⏎⏎fn g[Clave](x: Calve) { } ⇒ E1401 el parámetro de tipo 'Clave' no se usa en la firma de 'g' ▸ borra 'Clave' ⏐ E0702 tipo desconocido 'Calve' ▸ ¿querías decir 'Clave'?
+fuera fn f(n: I64) { n } ⇒ E0707 valor devuelto: se esperaba () y llega I64 ▸ si no se usa, ponle ';' detrás; si es lo que da, dilo: fn f(…) -> I64
+fuera fn f(n: I64) { 3.5 } ⇒ E0707 valor devuelto: se esperaba () y llega un número con decimales ▸ si no se usa, ponle ';' detrás; si es lo que da, dilo: fn f(…) -> F64
+fuera fn f(n: I64) -> I64 { n + 1; } ⇒ E0706 'f' debe devolver I64 y su cuerpo no termina en un valor ▸ quita el ';' del final: lo último, sin él, es lo que da
+fuera fn f(n: I64) -> I64 { let y = n; } ⇒ E0706 'f' debe devolver I64 y su cuerpo no termina en un valor ▸ acaba con lo que da, sin ';' detrás
+fuera fn f(n: I64) -> I64 { } ⇒ E0706 'f' debe devolver I64 y su cuerpo no termina en un valor ▸ acaba con lo que da, sin ';' detrás
+fuera fn g(n: I64) { }⏎⏎fn f(n: I64) -> I64 { g(n); } ⇒ E0706 'f' debe devolver I64 y su cuerpo no termina en un valor ▸ acaba con lo que da, sin ';' detrás
+fuera fn g(n: I64) -> I64 { n }⏎⏎fn f(n: I64) -> I64 { g(n); } ⇒ E0706 'f' debe devolver I64 y su cuerpo no termina en un valor ▸ quita el ';' del final: lo último, sin él, es lo que da
+fuera fn g(n: I64) { }⏎⏎fn f(n: I64) -> I64 { g(n) } ⇒ E0707 valor devuelto: se esperaba I64 y llega () ▸ acaba con lo que da, sin ';' detrás
+fuera fn g(n: I64) -> I64 { n }⏎⏎fn f(n: I64) { g(n) } ⇒ E0707 valor devuelto: se esperaba () y llega I64 ▸ si no se usa, ponle ';' detrás; si es lo que da, dilo: fn f(…) -> I64
+fuera fn f(n: I64) { return n; } ⇒ E0707 valor devuelto: se esperaba () y llega I64 ▸ para que dé algo, dilo: fn f(…) -> I64
+fuera fn f(n: I64) -> Option[I64] { if n > 3 { return n; } None } ⇒ E0707 valor devuelto: se esperaba Option[I64] y llega I64 ▸ es Some(x)
+fuera fn f(n: I64) -> Option[I64] { n } ⇒ E0707 valor devuelto: se esperaba Option[I64] y llega I64 ▸ es Some(x)
+fuera fn f(n: Option[I64]) -> Option[I64] { let x: I64 = n; Some(x) } ⇒ E0707 'x': se esperaba I64 y llega Option[I64] ▸ es x?, x.unwrap_or(…), o let Some(v) = x else { … };
+fuera fn f(n: Option[I64]) -> Option[I64] { let x: Text = n; None } ⇒ E0707 'x': se esperaba Text y llega Option[I64] ▸ primero let Some(v) = x else { … }; y luego f"{v}"
+fuera fn f(n: Result[I64, Text]) -> Result[I64, Text] { let x: I64 = n; Ok(x) } ⇒ E0707 'x': se esperaba I64 y llega Result[I64, Text] ▸ es x?, o let Ok(v) = x else { … };
+fuera fn f(n: Result[I64, U8]) -> Result[I64, Text] { let x: I64 = n; Ok(x) } ⇒ E0707 'x': se esperaba I64 y llega Result[I64, U8] ▸ es let Ok(v) = x else { … };
+fuera fn f(n: Option[I64]) -> Result[I64, Text] { n } ⇒ E0707 valor devuelto: se esperaba Result[I64, Text] y llega Option[I64] ▸ es if let Some(v) = x { Ok(v) } else { Err(…) }
+fuera fn f(n: Result[I64, U8]) -> Option[I64] { n } ⇒ E0707 valor devuelto: se esperaba Option[I64] y llega Result[I64, U8] ▸ es if let Ok(v) = x { Some(v) } else { None }
+fuera fn f(n: I64) -> Result[(), Text] { if n > 3 { return Err("a"); } } ⇒ E0707 valor devuelto: se esperaba Result[(), Text] y llega () ▸ acaba con Ok(())
+fuera fn f(n: I64) -> Result[(), Text] { return; } ⇒ E0706 return sin valor en una función que devuelve Result[(), Text] ▸ es return Ok(());
+fuera fn f(n: I64) -> Result[(), Text] { let x = n; } ⇒ E0706 'f' debe devolver Result[(), Text] y su cuerpo no termina en un valor ▸ acaba con Ok(())
+fuera fn f(n: I64) -> Result[I64, I64] { n } ⇒ E0707 valor devuelto: se esperaba Result[I64, I64] y llega I64 ▸ es Ok(x), o Err(x) si es el fallo
+fuera fn f(n: I64) -> Result[(), Text] { Ok() } ⇒ E0701 Ok lleva un valor ▸ si no hay nada que dar, es Ok(())
+fuera fn f(n: Text) -> Result[(), Text] { n } ⇒ E0707 valor devuelto: se esperaba Result[(), Text] y llega Text ▸ es Err(x)
+fuera fn f(n: U8) -> Bool { n == "a" } ⇒ E0707 no se puede comparar U8 con Text ▸ el byte de una letra es b'a'
+fuera fn f(n: U8) -> Bool { match n { "a" => true, _ => false } } ⇒ E0707 el patrón es un texto, y lo que se mira es U8 ▸ el byte de una letra es b'a'
+fuera fn f(n: U8) -> Bool { let x: U8 = "a"; true } ⇒ E0707 'x': se esperaba U8 y llega Text ▸ es b'a' si es una letra, o x.parse_u8(), que da un Option[U8]
+fuera fn f(t: Text) -> Bool { let x: U8 = t; true } ⇒ E0707 'x': se esperaba U8 y llega Text ▸ es b'a' si es una letra, o x.parse_u8(), que da un Option[U8]
+fuera fn f(l: List[I64]) -> List[Text] { l } ⇒ E0707 valor devuelto: se esperaba List[Text] y llega List[I64] ▸ es [f"{v}" for v in x]
+fuera fn f(l: List[Text]) -> Text { l } ⇒ E0707 valor devuelto: se esperaba Text y llega List[Text] ▸ es x.join(", ")
+fuera fn f(a: Array[I64, 3]) -> List[I64] { a } ⇒ E0707 valor devuelto: se esperaba List[I64] y llega Array[I64, 3] ▸ es [v for v in x]
+fuera fn f() -> List[F64] effects { alloc } { [1, 2] } ⇒ E0707 valor devuelto: se esperaba List[F64] y llega List[I64] ▸ un número con decimales lleva punto: 3.0
+fuera fn f[T](x: T) -> Option[T] { x } ⇒ E0707 valor devuelto: se esperaba Option[T] y llega T ▸ es Some(x)
+fuera enum C { A, B(n: I64, t: Text) }⏎⏎fn f(c: C) -> I64 { match c { C.A(x) => 1, C.B(n) => 2 } } ⇒ E0701 la variante 'A' tiene 0 valor(es) y el patrón 1 ▸ es C.A, sin paréntesis ⏐ E0701 la variante 'B' tiene 2 valor(es) y el patrón 1 ▸ es C.B(n, t)
+fuera enum C { A, B(n: I64, t: Text) }⏎⏎fn f(c: Result[C, Text]) -> I64 { match c { C.A => 1, Some(_) => 2, 3 => 3, _ => 2 } } ⇒ E0707 la variante 'A' es de C, y lo que se mira es Result[C, Text] ▸ va dentro: Ok(…) ⏐ E0707 la variante 'Some' es de Option, y lo que se mira es Result[C, Text] ▸ un Result se abre con Ok(v) o Err(e) ⏐ E0707 el patrón es un número entero, y lo que se mira es Result[C, Text]
+fuera enum C[T] { A, B(n: T) }⏎⏎fn f(c: C[I64]) -> C[I64] { C.B(); C.B(1, 2); C.A(3); C.B("a") } ⇒ E0701 C.B lleva 1 valor(es) y recibe 0 ▸ es C.B(n: T) ⏐ E0701 C.B lleva 1 valor(es) y recibe 2 ▸ es C.B(n: T) ⏐ E0701 C.A lleva 0 valor(es) y recibe 1 ▸ es C.A, sin paréntesis ⏐ E0707 valor devuelto: se esperaba C[I64] y llega C[Text]
+fuera fn f(o: Option[Text], t: Text) -> Text effects { alloc } { t + o } ⇒ E0707 solo se suma Text con Text; usa .to_text() para convertir ▸ es x.unwrap_or(…), o let Some(v) = x else { … };
+fuera fn f(o: Option[Text], r: Result[Text, U8], t: Text) { o == t; t == o; t != r; o < t; t < r; o > t; } ⇒ E0707 no se puede comparar Option[Text] con Text ▸ es a == Some(b) ⏐ E0707 no se puede comparar Text con Option[Text] ▸ es Some(a) == b ⏐ E0707 no se puede comparar Text con Result[Text, U8] ▸ es Ok(a) != b ⏐ E0707 no se puede comparar Option[Text] con Text ▸ es if let Some(v) = a and v < b { … } ⏐ E0707 no se puede comparar Text con Result[Text, U8] ▸ es if let Ok(v) = b and a < v { … } ⏐ E0707 no se puede comparar Option[Text] con Text ▸ es if let Some(v) = a and v > b { … }
+fuera fn f(l: List[Text], t: Text, n: I64, k: List[U8]) { l == t; t == l; l == n; n == l; k == t; t != k; k == 3; k == n; } ⇒ E0707 no se puede comparar List[Text] con Text ▸ si lo lleva es x in l ⏐ E0707 no se puede comparar Text con List[Text] ▸ si lo lleva es x in l ⏐ E0707 no se puede comparar List[Text] con I64 ▸ cuántos lleva es l.len() ⏐ E0707 no se puede comparar I64 con List[Text] ▸ cuántos lleva es l.len() ⏐ E0707 no se puede comparar List[U8] con Text ▸ es x.bytes() ⏐ E0707 no se puede comparar Text con List[U8] ▸ es x.bytes() ⏐ E0707 no se puede comparar List[U8] con un número entero ▸ cuántos lleva es l.len(), y si lleva uno, x in l ⏐ E0707 no se puede comparar List[U8] con I64 ▸ cuántos lleva es l.len(), y si lleva uno, x in l
+fuera fn f(b: Bool, n: I64) { b == n; n == b; b == 1; 0 != b; b < 3; } ⇒ E0707 no se puede comparar Bool con I64 ▸ el Bool pasa a número con if x { 1 } else { 0 } ⏐ E0707 no se puede comparar I64 con Bool ▸ el Bool pasa a número con if x { 1 } else { 0 } ⏐ E0707 no se puede comparar Bool con un número entero ▸ un Bool ya es la condición: if x, o if not x ⏐ E0707 no se puede comparar un número entero con Bool ▸ un Bool ya es la condición: if x, o if not x ⏐ E0707 no se puede comparar Bool con un número entero ▸ un Bool ya es la condición: if x, o if not x
+fuera fn f(a: I64, b: I64) -> Bool { not a < b } ⇒ E0707 'not': se esperaba Bool y llega I64 ▸ not va antes que <: es not (a < b)
+fuera fn f(a: I64, b: I64) -> Bool { not a + 1 == b } ⇒ E0707 'not': se esperaba Bool y llega I64 ▸ not va antes que ==: es not (a == b)
+fuera fn f(o: Option[F64], p: Option[U8]) { o + 1.5; p + 1; 2 * o; -p; ~p; p << 1; 1 << p; p - o; } ⇒ E0707 '+' necesita números y llega Option[F64] ▸ es x.unwrap_or(…), o let Some(v) = x else { … }; ⏐ E0707 '+' necesita números y llega Option[U8] ▸ es x.unwrap_or(…), o let Some(v) = x else { … }; ⏐ E0707 '*' necesita números y llega Option[F64] ▸ es x.unwrap_or(…), o let Some(v) = x else { … }; ⏐ E0707 '-' necesita un número y llega Option[U8] ▸ es x.unwrap_or(…), o let Some(v) = x else { … }; ⏐ E0707 '~' necesita un entero y llega Option[U8] ⏐ E0707 '<<' necesita números y llega Option[U8] ▸ es x.unwrap_or(…), o let Some(v) = x else { … }; ⏐ E0707 '<<' necesita números y llega Option[U8] ▸ es x.unwrap_or(…), o let Some(v) = x else { … }; ⏐ E0707 '-' necesita números y llega Option[U8] ▸ es x.unwrap_or(…), o let Some(v) = x else { … }; ⏐ E0707 '-' necesita números y llega Option[F64] ▸ es x.unwrap_or(…), o let Some(v) = x else { … };
+fuera fn f(l: mut List[I64], k: mut List[List[I64]]) effects { alloc } { l.push([1]); k.push([[1]]); k.push(1); l += 1; } ⇒ E0707 el elemento: se esperaba I64 y llega List[I64] ▸ para añadir todos los de otra, es l += x; ⏐ E0707 el elemento: se esperaba List[I64] y llega List[List[I64]] ▸ para añadir todos los de otra, es l += x; ⏐ E0707 el elemento: se esperaba List[I64] y llega un número entero ▸ es [x] ⏐ E0707 una lista solo se suma con otra lista ▸ para añadir un elemento: lista.push(x);
+fuera type N = U8 where not value fn f() { } ⇒ E0707 'not': se esperaba Bool y llega U8 ▸ es x == 0, sin not
+fuera fn f(x: I64) { let y = if x > 1 { Some(x) } else { x }; let z = match x { 1 => 2.5, 2 => 1, _ => x }; } ⇒ E0707 las ramas dan tipos distintos: la primera, Option[I64], y esta, I64 ▸ es Some(x) ⏐ E0707 las ramas dan tipos distintos: la primera, un número con decimales, y esta, un número entero ▸ un número con decimales lleva punto: 3.0
+fuera fn f(n: I64) -> F64 { n } ⇒ E0707 valor devuelto: se esperaba F64 y llega I64 ▸ es x.to_f64()
+fuera fn f(n: F64) -> I64 { n } ⇒ E0707 valor devuelto: se esperaba I64 y llega F64 ▸ es x.to_i64(), que le quita los decimales
+fuera fn f(t: Text) -> I64 { t } ⇒ E0707 valor devuelto: se esperaba I64 y llega Text ▸ es x.parse_i64(), que da un Option[I64]
+fuera fn f(t: Text) -> F64 { t } ⇒ E0707 valor devuelto: se esperaba F64 y llega Text ▸ es x.parse_float(), que da un Option[F64]
+fuera fn f(t: Text, x: U8) -> Text effects { alloc } { t + x } ⇒ E0707 solo se suma Text con Text; usa .to_text() para convertir ▸ añade .to_text() al número
+fuera fn f(t: Text) { for x in t { } } ⇒ E0707 for recorre una lista o un rango a..b, y esto es Text ▸ es for b in x.bytes(), o for l in x.lines()
+fuera fn f(t: Text) -> Bool { t } ⇒ E0707 valor devuelto: se esperaba Bool y llega Text ▸ es not x.is_empty()
+fuera fn f(t: ref Text) -> List[U8] effects { alloc } { t } ⇒ E0707 valor devuelto: se esperaba List[U8] y llega Text ▸ es x.bytes()
+fuera type Punto { x: I64 }⏎⏎fn f(p: Punto) -> Text effects { alloc } { p } ⇒ E0707 valor devuelto: se esperaba Text y llega Punto ▸ es f"{x}"
+fuera fn suma(a: I64, b: I64) -> I64 { a + b }⏎⏎fn f() { suma(1); suma(1, 2, 3); suma(1, 2.5); } ⇒ E0701 'suma' recibe 2 argumento(s) y le llegan 1 ▸ es suma(a: I64, b: I64) ⏐ E0701 'suma' recibe 2 argumento(s) y le llegan 3 ▸ es suma(a: I64, b: I64) ⏐ E0707 'b': se esperaba I64 y llega un número con decimales ▸ un entero va sin punto: 3
+fuera fn f(n: I64) -> I64 { return; } ⇒ E0706 return sin valor en una función que devuelve I64 ▸ detrás va lo que da: return x;
+fuera fn f() -> Result[(), Text] { return; } ⇒ E0706 return sin valor en una función que devuelve Result[(), Text] ▸ es return Ok(());
+fuera fn f(a: I64, b: I64) -> Bool { not (a + 1) * 2 > b } ⇒ E0707 'not': se esperaba Bool y llega I64 ▸ not va antes que >: es not (a > b)
+fuera fn f(a: I64, b: List[I64]) -> Bool { not a in b } ⇒ E0707 'not': se esperaba Bool y llega I64 ▸ not va antes que in: es a not in b
+fuera fn f(a: I64) -> Bool { not a in 1..3 } ⇒ E0707 'not': se esperaba Bool y llega I64 ▸ not va antes que in: es a not in b
+fuera fn f(a: I64) -> Bool { not a in [1, 2] } ⇒ E0707 'not': se esperaba Bool y llega I64 ▸ not va antes que in: es a not in b
+fuera fn f(a: I64, b: List[Bool]) -> Bool { b.contains(not a) } ⇒ E0707 'not': se esperaba Bool y llega I64 ▸ es x == 0, sin not
+fuera fn f(a: I64) -> Bool { not a and true } ⇒ E0707 'not': se esperaba Bool y llega I64 ▸ es x == 0, sin not
+fuera fn f(o: Option[List[I64]], r: Result[List[I64], Text], t: Text) { o[0]; r[0]; t[0]; } ⇒ E0707 solo las listas se indexan con [ ] y esto es Option[List[I64]] ▸ está dentro de un Option: if let Some(x) = o { … } ⏐ E0707 solo las listas se indexan con [ ] y esto es Result[List[I64], Text] ▸ está dentro de un Result: if let Ok(x) = r { … }, o r? ⏐ E0707 solo las listas se indexan con [ ] y esto es Text ▸ de un texto se miran sus bytes: x.bytes()[i]
+fuera fn f(o: Option[List[I64]], t: Text) -> List[I64] effects { alloc } { t[0..3]; o[0..3] } ⇒ E0707 solo se saca un trozo con [a..b] de una lista, y esto es Text ▸ corta sus bytes: t.bytes()[a..b].utf8() ⏐ E0707 solo se saca un trozo con [a..b] de una lista, y esto es Option[List[I64]] ▸ está dentro de un Option: if let Some(x) = o { … }
+fuera fn f(o: Option[I64], l: List[I64], t: Text) { for i in 0..o { } for i in 0..l { } for i in 0..t { } } ⇒ E0707 un rango a..b necesita números ▸ es x.unwrap_or(…), o let Some(v) = x else { … }; ⏐ E0707 un rango a..b necesita números ▸ hasta lo que lleva es 0..x.len() ⏐ E0707 un rango a..b necesita números ▸ hasta lo que lleva es 0..x.len()
+fuera fn f(x: F64) { for i in 0..x { } for i in 0.5..3 { } } ⇒ E0707 un rango a..b necesita enteros, no números con decimales ▸ es x.to_i64(), que le quita los decimales ⏐ E0707 un rango a..b necesita enteros, no números con decimales ▸ un entero va sin punto: 3
+fuera fn f(o: mut Option[List[I64]]) effects { alloc } { o.push(3); } ⇒ E0707 Option[List[I64]] no tiene el método 'push' ▸ está dentro de un Option: if let Some(x) = o { … }
+fuera fn f(o: Option[List[I64]], t: Text) { any(x > 3 for x in 3); any(x > 3 for x in t); } ⇒ E0707 for recorre una lista o un rango a..b, y esto es un número entero ▸ es for i in 0..x ⏐ E0707 for recorre una lista o un rango a..b, y esto es Text ▸ es for b in x.bytes(), o for l in x.lines()
+fuera fn suma[T: Num](a: List[T], b: mut T) { }⏎⏎fn f() { suma([1]); } ⇒ E0701 'suma' recibe 2 argumento(s) y le llegan 1 ▸ es suma(a: List[T], b: mut T) ⏐ E0201 una lista con elementos usa el efecto 'alloc', que 'f' no declara ▸ añade 'alloc' a effects {...} de 'f' ▸ quita la llamada

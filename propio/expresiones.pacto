@@ -8,6 +8,7 @@ module propio.expresiones level 1
 use propio.analizador
 use propio.analizador.{Forma}
 use propio.callado
+use propio.consejos
 use propio.casos
 use propio.costumbres.{en_pacto}
 use propio.nombrados
@@ -33,6 +34,9 @@ use propio.base.{
     dos,
     enumerado,
     es_forma,
+    es_num,
+    es_numero,
+    es_param,
     es_tipo,
     ficha,
     forma,
@@ -43,6 +47,7 @@ use propio.base.{
     mal,
     mal_con,
     mira_tipo,
+    mismo,
     nombre_de,
     nombre_del_dato,
     nombre_en,
@@ -52,8 +57,10 @@ use propio.base.{
     puntero_escapa,
     se_copia,
     texto,
+    tiene_param,
     tipo_en,
     uno,
+    vale_por,
     valen,
 }
 use propio.propiedad
@@ -75,11 +82,9 @@ use propio.genericos.{
     casa,
     declara_efecto,
     es_comparacion,
-    es_num,
-    es_numero,
-    es_param,
     espera,
     espera_generico,
+    espera_que_de,
     espera_sin,
     literales,
     mira_solucion,
@@ -89,10 +94,8 @@ use propio.genericos.{
     se_ordena,
     tiene_orden,
     sin_saber,
-    tiene_param,
     tiene_param_sin_copia,
     vale,
-    vale_por,
 }
 use propio.lexico.{Arreglo, arregla, con_riesgo}
 
@@ -247,11 +250,12 @@ fn sentencia(c: mut Comprobador, n: U32) effects { alloc } {
                 se_espera(mut c, x, da);
                 let t = if c.d.su_region != 0 { devuelve_prestado(mut c, x) } else { expresion(mut c, x, true, true) };
                 let donde = ficha(ref c, x);
-                espera(mut c, da, t, donde, "valor devuelto");
+                espera_que_de(mut c, da, t, donde, true);
                 literales(mut c, x, da, false);
             } else if tipos.nombre(ref c.t, da) != c.t.s.unidad {
                 let como = tipos.escribe(ref c.t, da);
-                mal(mut c, "E0706", f"return sin valor en una función que devuelve {como}", f);
+                let arreglos = consejos.vuelve_sin_nada(mut c, da);
+                mal_con(mut c, "E0706", f"return sin valor en una función que devuelve {como}", f, arreglos);
             }
         },
         Forma.Rompe => {
@@ -580,6 +584,12 @@ fn sitio(c: mut Comprobador, n: U32, a_medias: Bool) -> U32 effects { alloc } {
     elemento(ref c, b)
 }
 
+/// E0707: uno de los dos lados de un `a..b` no es un número.
+fn rango_ajeno(c: mut Comprobador, t: U32, f: U32) effects { alloc } {
+    let arreglos = consejos.en_un_rango(mut c, t);
+    mal_con(mut c, "E0707", "un rango a..b necesita números", f, arreglos);
+}
+
 /// El tipo de `de[i]`, con `de` de tipo `t`.
 fn elemento_de(c: mut Comprobador, n: U32, t: U32) -> U32 effects { alloc } {
     let f = ficha(ref c, n);
@@ -591,7 +601,8 @@ fn elemento_de(c: mut Comprobador, n: U32, t: U32) -> U32 effects { alloc } {
     let b = base_de(mut c, t);
     if b != 0 and not es_lista(ref c, b) {
         let como = tipos.escribe(ref c.t, t);
-        mal(mut c, "E0707", f"solo las listas se indexan con [ ] y esto es {como}", f);
+        let arreglos = consejos.al_indexar(mut c, t);
+        mal_con(mut c, "E0707", f"solo las listas se indexan con [ ] y esto es {como}", f, arreglos);
         return 0;
     }
     elemento(ref c, b)
@@ -619,7 +630,7 @@ fn trozo(c: mut Comprobador, n: U32) -> U32 effects { alloc } {
         let ayuda = if tipos.nombre(ref c.t, b) == c.t.s.texto {
             arregla("usar_bytes", "corta sus bytes: t.bytes()[a..b].utf8()")
         } else {
-            []
+            consejos.al_indexar(mut c, bt)
         };
         mal_con(mut c, "E0707", f"solo se saca un trozo con [a..b] de una lista, y esto es {como}", f, ayuda);
         return 0;
@@ -751,18 +762,14 @@ fn campo(c: mut Comprobador, b: U32, nombre: U32) -> Option[Lugar] effects { all
 fn destino_generico(c: mut Comprobador, destino: U32, valor: U32, llega: U32) -> Bool effects { alloc } {
     let l = lugar(mut c, destino);
     if not l.hay or (not l.generico and not tiene_param(ref c, l.tipo)) { return false; }
-    if genericos.mismo(mut c, l.tipo, llega) {
+    if mismo(mut c, l.tipo, llega) {
         literales(mut c, valor, l.tipo, true);
         return true;
     }
     let como = escrito.expresion(ref c.l, destino, 0);
     let f = ficha(ref c, valor);
-    mal(
-        mut c,
-        "E0707",
-        f"'{como}': se esperaba {tipos.escribe(ref c.t, l.tipo)} y llega {tipos.escribe(ref c.t, llega)}",
-        f,
-    );
+    let arreglos = consejos.otra_forma(mut c, l.tipo, llega);
+    consejos.otro_tipo_llega(mut c, l.tipo, llega, f, ref f"'{como}'", arreglos);
     true
 }
 
@@ -980,13 +987,15 @@ fn elementos(c: mut Comprobador, n: U32) -> U32 effects { alloc } {
     let mut el: U32 = first(t for t in ts if t != 0).unwrap_or(0);
     for t in ts { if tipos.abierto(ref c.t, el) and vale_por(mut c, t, el) { el = tipos.funde(mut c.t, el, t); } }
     for k, t in ts {
-        if vale_por(mut c, el, t) or vale_por(mut c, t, el) or genericos.mismo(mut c, el, t) { continue; }
+        if vale_por(mut c, el, t) or vale_por(mut c, t, el) or mismo(mut c, el, t) { continue; }
         let donde = ficha(ref c, hijo(ref c, n, k));
-        mal(
+        let arreglos = consejos.los_dos(mut c, el, t);
+        mal_con(
             mut c,
             "E0707",
             f"los elementos de una lista son del mismo tipo, y aquí hay {tipos.escribe(ref c.t, el)} y {tipos.escribe(ref c.t, t)}",
             donde,
+            arreglos,
         );
     }
     // `[4, n]`: un número escrito toma el tipo del primero que lo dice.
@@ -1010,8 +1019,10 @@ fn unaria(c: mut Comprobador, n: U32) -> U32 effects { alloc } {
     if pide_param(mut c, t, f"'{op}'", donde) { return 0; }
     let logico = c.t.b.logico;
     if op == "not" {
-        espera(mut c, logico, t, donde, "'not'");
-        return logico;
+        if vale_por(mut c, logico, t) { return logico; }
+        let arreglos = consejos.lo_contrario(mut c, t);
+        consejos.otro_tipo_llega(mut c, logico, t, donde, ref "'not'", arreglos);
+        return 0;
     }
     let b = base_de(mut c, t);
     if op == "~" {
@@ -1021,7 +1032,8 @@ fn unaria(c: mut Comprobador, n: U32) -> U32 effects { alloc } {
         return b;
     }
     if b != 0 and not es_numero(ref c, tipos.nombre(ref c.t, b)) {
-        mal(mut c, "E0707", f"'-' necesita un número y llega {tipos.escribe(ref c.t, b)}", donde);
+        let arreglos = consejos.en_una_cuenta(mut c, t, 0);
+        mal_con(mut c, "E0707", f"'-' necesita un número y llega {tipos.escribe(ref c.t, b)}", donde, arreglos);
         return 0;
     }
     // Sin signo, el menos solo valdría para el cero: el tipo del resultado es el de lo que se niega.
@@ -1052,7 +1064,10 @@ fn binaria(c: mut Comprobador, n: U32, entrega: Bool) -> U32 effects { alloc } {
     let l = mira(mut c, izq);
     let antes = c.d.miradas.len();
     se_mira_valor(mut c, izq, l);
-    if es_comparacion(ref op) { se_espera(mut c, der, l); }
+    if es_comparacion(ref op) {
+        consejos.niega_la_cuenta(mut c, izq, ref op);
+        se_espera(mut c, der, l);
+    }
     let r = expresion(mut c, der, entrega, false);
     deja_de_mirar(mut c, antes);
     // `[1] + [2]` sigue sin decir de qué son sus números.
@@ -1084,7 +1099,9 @@ fn binaria(c: mut Comprobador, n: U32, entrega: Bool) -> U32 effects { alloc } {
     }
     if compara {
         if not vale_por(mut c, l, r) and not vale_por(mut c, r, l) {
-            mal(mut c, "E0707", f"no se puede comparar {tipos.escribe(ref c.t, l)} con {tipos.escribe(ref c.t, r)}", f);
+            let arreglos = consejos.al_comparar(mut c, ref op, l, r);
+            let uno = tipos.escribe(ref c.t, l);
+            mal_con(mut c, "E0707", f"no se puede comparar {uno} con {tipos.escribe(ref c.t, r)}", f, arreglos);
         } else if op not in ["==", "!="] {
             let izquierdo = not tiene_orden(mut c, l);
             if izquierdo or not tiene_orden(mut c, r) {
@@ -1100,18 +1117,20 @@ fn binaria(c: mut Comprobador, n: U32, entrega: Bool) -> U32 effects { alloc } {
     if op == "+" and (bl == text or br == text) {
         pide_efecto(mut c, ref "alloc", f, "juntar textos con +");
         if bl != 0 and br != 0 and bl != br {
-            mal_con(
-                mut c,
-                "E0707",
-                "solo se suma Text con Text; usa .to_text() para convertir",
-                f,
-                arregla("convertir", "añade .to_text() al número"),
-            );
+            // De un `Option` se saca antes: con `.to_text()` saldría `Some(…)`.
+            let otro = if bl == text { br } else { bl };
+            let metido = tipos.nombre(ref c.t, otro) in [c.t.s.opcion, c.t.s.resultado];
+            let arreglos = if metido {
+                consejos.otra_forma(mut c, text, otro)
+            } else {
+                arregla("convertir", "añade .to_text() al número")
+            };
+            mal_con(mut c, "E0707", "solo se suma Text con Text; usa .to_text() para convertir", f, arreglos);
         }
         return text;
     }
-    necesita_numero(mut c, ref op, bl, fi);
-    necesita_numero(mut c, ref op, br, fd);
+    necesita_numero(mut c, ref op, bl, br, fi);
+    necesita_numero(mut c, ref op, br, bl, fd);
     if es_decimal(ref c, bl) or es_decimal(ref c, br) { return con_decimales(mut c, ref op, bl, br, f); }
     // Al desplazar, el tipo lo pone lo que se desplaza; cuántos bits, un entero cualquiera.
     if op in ["<<", ">>"] {
@@ -1177,9 +1196,7 @@ fn junta_listas(c: mut Comprobador, n: U32, l: U32, r: U32, entrega: Bool) -> U3
     let izq_escrita = callado.es_lista_escrita(ref c, izq);
     let der_escrita = callado.es_lista_escrita(ref c, der);
     let sale = if callado.manda_derecho(ref c, izq, der) { br } else { bl };
-    let vale = genericos.mismo(mut c, a, b)
-        or der_escrita and vale_por(mut c, a, b)
-        or izq_escrita and vale_por(mut c, b, a);
+    let vale = mismo(mut c, a, b) or der_escrita and vale_por(mut c, a, b) or izq_escrita and vale_por(mut c, b, a);
     if not vale {
         let uno = tipos.escribe(ref c.t, bl);
         let otro = tipos.escribe(ref c.t, br);
@@ -1207,9 +1224,10 @@ fn cuenta(c: mut Comprobador, n: U32, op: ref Text, l: U32, r: U32) -> U32 effec
     genericos.cuenta_num(mut c, n, ref op, l, r)
 }
 
-fn necesita_numero(c: mut Comprobador, op: ref Text, b: U32, f: U32) effects { alloc } {
+fn necesita_numero(c: mut Comprobador, op: ref Text, b: U32, otro: U32, f: U32) effects { alloc } {
     if b != 0 and not es_numero(ref c, tipos.nombre(ref c.t, b)) {
-        mal(mut c, "E0707", f"'{op}' necesita números y llega {tipos.escribe(ref c.t, b)}", f);
+        let arreglos = consejos.en_una_cuenta(mut c, b, otro);
+        mal_con(mut c, "E0707", f"'{op}' necesita números y llega {tipos.escribe(ref c.t, b)}", f, arreglos);
     }
 }
 
@@ -1384,14 +1402,14 @@ fn sin_else(c: mut Comprobador, f: U32, uno: U32, t: U32, se_va: Bool) -> U32 ef
 
 /// Las ramas de un `if` o un `match` cuyo valor se usa dan el mismo tipo, o uno que vale por el otro.
 fn mira_rama(c: mut Comprobador, primera: U32, otra: U32, f: U32) effects { alloc } {
-    if vale_por(mut c, primera, otra) or vale_por(mut c, otra, primera) or genericos.mismo(mut c, primera, otra) {
-        return;
-    }
-    mal(
+    if vale_por(mut c, primera, otra) or vale_por(mut c, otra, primera) or mismo(mut c, primera, otra) { return; }
+    let arreglos = consejos.los_dos(mut c, primera, otra);
+    mal_con(
         mut c,
         "E0707",
         f"las ramas dan tipos distintos: la primera, {tipos.escribe(ref c.t, primera)}, y esta, {tipos.escribe(ref c.t, otra)}",
         f,
+        arreglos,
     );
 }
 
@@ -1410,6 +1428,7 @@ fn segun(c: mut Comprobador, n: U32, consume: Bool, vuelve: Bool) -> U32 effects
     let lo_consume = forma(ref c, quien) == Forma.Inseguro;
     let con_mut = analizador.lugar_mirado(ref c.l, quien);
     let suyo = expresion(mut c, if con_mut == 0 { quien } else { con_mut }, lo_consume, false);
+    if c.l.fichas[f].texto == "in" { consejos.niega_la_cuenta(mut c, quien, ref "in"); }
     if con_mut != 0 and suyo != 0 { se_presta_con_mut(mut c, con_mut, "mut", true); }
     let suyo = tipos.fija_dentro(mut c.t, suyo);
     let mut es_lugar = raiz(ref c, quien) != 0 or vista_de(mut c, quien).is_some();
@@ -1586,7 +1605,9 @@ fn para(c: mut Comprobador, n: U32) -> U32 effects { alloc } {
     if fin == 0 {
         let b = base_de(mut c, st);
         if b != 0 and not es_lista(ref c, b) {
-            mal(mut c, "E0707", f"for recorre una lista o un rango a..b, y esto es {tipos.escribe(ref c.t, st)}", fi);
+            let arreglos = consejos.al_recorrer(mut c, st);
+            let como = tipos.escribe(ref c.t, st);
+            mal_con(mut c, "E0707", f"for recorre una lista o un rango a..b, y esto es {como}", fi, arreglos);
         }
         el = elemento(ref c, b);
     } else {
@@ -1595,18 +1616,18 @@ fn para(c: mut Comprobador, n: U32) -> U32 effects { alloc } {
         let bs = base_de(mut c, st);
         let be = base_de(mut c, et);
         if es_decimal(ref c, bs) or es_decimal(ref c, be) {
-            if bs != 0 and not es_decimal(ref c, bs) and not es_entero(ref c, bs) {
-                mal(mut c, "E0707", "un rango a..b necesita números", fi);
-            }
-            mal(
+            if bs != 0 and not es_decimal(ref c, bs) and not es_entero(ref c, bs) { rango_ajeno(mut c, st, fi); }
+            let arreglos = consejos.en_un_rango(mut c, if es_decimal(ref c, bs) { st } else { et });
+            mal_con(
                 mut c,
                 "E0707",
                 "un rango a..b necesita enteros, no números con decimales",
                 if es_decimal(ref c, bs) { fi } else { ff },
+                arreglos,
             );
         } else {
-            if bs != 0 and not es_entero(ref c, bs) { mal(mut c, "E0707", "un rango a..b necesita números", fi); }
-            if be != 0 and not es_entero(ref c, be) { mal(mut c, "E0707", "un rango a..b necesita números", ff); }
+            if bs != 0 and not es_entero(ref c, bs) { rango_ajeno(mut c, st, fi); }
+            if be != 0 and not es_entero(ref c, be) { rango_ajeno(mut c, et, ff); }
         }
         let suelto = c.t.b.entero;
         el = if st != 0 and st != suelto { st } else if et != 0 and et != suelto { et } else { c.t.b.i64 };
@@ -1710,9 +1731,10 @@ fn nombre_entre_casos(c: mut Comprobador, como: Text, f: U32) effects { alloc } 
     );
 }
 
-/// E0707: el patrón es de otro tipo que lo que se mira.
-fn patron_ajeno(c: mut Comprobador, que: Text, t: U32, f: U32) effects { alloc } {
-    mal(mut c, "E0707", f"{que}, y lo que se mira es {tipos.escribe(ref c.t, t)}", f);
+/// E0707: el patrón es de otro tipo, `suyo`, que lo que se mira.
+fn patron_ajeno(c: mut Comprobador, que: Text, suyo: ref Text, t: U32, f: U32) effects { alloc } {
+    let arreglos = consejos.al_abrir(mut c, ref suyo, t);
+    mal_con(mut c, "E0707", f"{que}, y lo que se mira es {tipos.escribe(ref c.t, t)}", f, arreglos);
 }
 
 fn patron_literal(c: mut Comprobador, n: U32, t: U32) effects { alloc } {
@@ -1723,7 +1745,7 @@ fn patron_literal(c: mut Comprobador, n: U32, t: U32) effects { alloc } {
     let que = forma(ref c, n);
     if que == Forma.PatronEntero {
         if not es_entero(ref c, b) {
-            patron_ajeno(mut c, "el patrón es un número entero", t, f);
+            patron_ajeno(mut c, "el patrón es un número entero", ref "I64", t, f);
             return;
         }
         if b == c.t.b.entero { return; }
@@ -1735,9 +1757,9 @@ fn patron_literal(c: mut Comprobador, n: U32, t: U32) effects { alloc } {
             mal(mut c, "E0707", f"{genericos.no_cabe_en(ref como, ref tipo)}: este caso no encaja nunca", f);
         }
     } else if que == Forma.PatronTexto {
-        if tipos.nombre(ref c.t, b) != c.t.s.texto { patron_ajeno(mut c, "el patrón es un texto", t, f); }
+        if tipos.nombre(ref c.t, b) != c.t.s.texto { patron_ajeno(mut c, "el patrón es un texto", ref "Text", t, f); }
     } else if tipos.nombre(ref c.t, b) != c.t.s.logico {
-        patron_ajeno(mut c, "el patrón es un Bool", t, f);
+        patron_ajeno(mut c, "el patrón es un Bool", ref "Bool", t, f);
     }
 }
 
@@ -1751,7 +1773,7 @@ fn patron_rango(c: mut Comprobador, n: U32, t: U32) effects { alloc } {
     let b = base_de(mut c, t);
     if b == 0 { return; }
     if not es_entero(ref c, b) {
-        patron_ajeno(mut c, "el patrón es un rango de números enteros", t, f);
+        patron_ajeno(mut c, "el patrón es un rango de números enteros", ref "I64", t, f);
         return;
     }
     let de = enteros.escribe(ref tramo.de);
@@ -1830,10 +1852,18 @@ fn patron_variante(c: mut Comprobador, n: U32, se_mira: U32, entre: Bool) effect
         }
     }
     if campos.len() != cuantos(ref c, n) {
-        mal(mut c, "E0701", f"la variante '{como}' tiene {campos.len()} valor(es) y el patrón {cuantos(ref c, n)}", f);
+        let arreglos = consejos.su_forma(ref c, suyo, ref como, true);
+        mal_con(
+            mut c,
+            "E0701",
+            f"la variante '{como}' tiene {campos.len()} valor(es) y el patrón {cuantos(ref c, n)}",
+            f,
+            arreglos,
+        );
     }
     if t != 0 and tipos.nombre(ref c.t, t) != suyo {
-        patron_ajeno(mut c, f"la variante '{como}' es de {texto(ref c, suyo)}", se_mira, f);
+        let de = texto(ref c, suyo);
+        patron_ajeno(mut c, f"la variante '{como}' es de {de}", ref de, se_mira, f);
     }
     for k, campo in campos {
         if k >= cuantos(ref c, n) { break; }
@@ -1932,7 +1962,10 @@ fn construye(c: mut Comprobador, en: U32, variante: U32, n: U32, con_args: Bool)
     let como = f"{texto(ref c, en)}.{texto(ref c, variante)}";
     for v in c.enumerados[e].variantes.copy() {
         if v.nombre != variante { continue; }
-        if v.tipos.len() != hay { mal(mut c, "E0701", f"{como} lleva {v.tipos.len()} valor(es) y recibe {hay}", f); }
+        if v.tipos.len() != hay {
+            let arreglos = consejos.su_forma(ref c, en, ref texto(ref c, variante), false);
+            mal_con(mut c, "E0701", f"{como} lleva {v.tipos.len()} valor(es) y recibe {hay}", f, arreglos);
+        }
         let params = params_del_tipo(mut c, en);
         let mut son = sin_saber(ref params);
         let mut luego: List[Llega] = [];
@@ -1990,7 +2023,12 @@ fn llamada(c: mut Comprobador, n: U32) -> U32 effects { alloc } {
     let como = texto(ref c, x);
     if como in ["Some", "Ok", "Err"] {
         if hay != 1 {
-            mal(mut c, "E0701", f"{como} lleva un valor", f);
+            let arreglos = if como == "Ok" and hay == 0 {
+                arregla("poner_nada", "si no hay nada que dar, es Ok(())")
+            } else {
+                []
+            };
+            mal_con(mut c, "E0701", f"{como} lleva un valor", f, arreglos);
             return 0;
         }
         let arg = hijo(ref c, n, 1);
@@ -2066,7 +2104,8 @@ fn llama(c: mut Comprobador, n: U32, fun: U32, como: Text) -> U32 effects { allo
     }
     let suyos = hijo(ref c, fun, 2);
     if hay != cuantos(ref c, suyos) {
-        mal(mut c, "E0701", f"'{como}' recibe {cuantos(ref c, suyos)} argumento(s) y le llegan {hay}", f);
+        let arreglos = consejos.su_firma(mut c, fun);
+        mal_con(mut c, "E0701", f"'{como}' recibe {cuantos(ref c, suyos)} argumento(s) y le llegan {hay}", f, arreglos);
     }
     let params = genericos.params_de_fn(mut c, fun);
     let mut son = sin_saber(ref params);
@@ -2094,7 +2133,12 @@ fn llama(c: mut Comprobador, n: U32, fun: U32, como: Text) -> U32 effects { allo
             propiedad.se_mira(mut c, valor);
         }
         if params.is_empty() {
-            espera(mut c, pide, t, donde, que);
+            if modo_de(ref c, arg) == analizador.modo_mut() and not vale_por(mut c, pide, t) {
+                // Lo que se presta para cambiarlo no puede ser otra cosa hecha con ello.
+                consejos.otro_tipo_llega(mut c, pide, t, donde, ref que, []);
+            } else {
+                espera(mut c, pide, t, donde, que);
+            }
             literales(mut c, valor, pide, false);
         } else {
             casa(mut c, pide, t, ref params, mut son);
@@ -2534,7 +2578,9 @@ fn mayor_de(c: mut Comprobador, cual: ref Text, v: U32) -> U32 effects { alloc }
     if not es_num(ref c, t) and not pide_param(mut c, t, cual.copy(), f) {
         t = base_de(mut c, t);
         if t != 0 and not es_numero(ref c, tipos.nombre(ref c.t, t)) {
-            mal(mut c, "E0707", f"lo que compara {cual}: se esperaba un número y llega {tipos.escribe(ref c.t, t)}", f);
+            let arreglos = consejos.en_una_cuenta(mut c, t, 0);
+            let como = tipos.escribe(ref c.t, t);
+            mal_con(mut c, "E0707", f"lo que compara {cual}: se esperaba un número y llega {como}", f, arreglos);
             t = 0;
         }
     }
@@ -2557,7 +2603,7 @@ fn de_una_suma(c: mut Comprobador, t: U32, f: U32) -> U32 effects { alloc } {
         let arreglo = if b == c.t.b.texto {
             arregla("juntar", "junta los textos con [… for x in lista].join(\"\")")
         } else {
-            []
+            consejos.en_una_cuenta(mut c, b, 0)
         };
         mal_con(
             mut c,
@@ -2675,7 +2721,8 @@ fn metodo(c: mut Comprobador, n: U32) -> U32 effects { alloc } {
         }
         return 0;
     };
-    if b != 0 and not suelto and not lo_tiene(ref c, ref m, tipos.nombre(ref c.t, b)) {
+    let ajeno = b != 0 and not suelto and not lo_tiene(ref c, ref m, tipos.nombre(ref c.t, b));
+    if ajeno {
         let arreglos = otro_metodo(mut c, b, ref m, f);
         mal_con(mut c, "E0707", f"{tipos.escribe(ref c.t, b)} no tiene el método '{m}'", f, arreglos);
     }
@@ -2728,6 +2775,7 @@ fn metodo(c: mut Comprobador, n: U32) -> U32 effects { alloc } {
         }
         let t = expresion(mut c, x, k == mete, false);
         suyos.push(t);
+        if c.l.fichas[f].texto == "in" { consejos.niega_la_cuenta(mut c, x, ref "in"); }
     }
     deja_de_mirar(mut c, antes);
     if mete in 1..=hay {
@@ -2737,7 +2785,7 @@ fn metodo(c: mut Comprobador, n: U32) -> U32 effects { alloc } {
     }
     if m == ":" { mira_como(mut c, n, b, ref suyos); }
     for k in 0..hay.min(lleva) {
-        if b == 0 { break; }
+        if b == 0 or ajeno { break; }
         let arg = hijo(ref c, n, k + 1);
         let donde = ficha(ref c, arg);
         let x = hijo(ref c, arg, 0);
@@ -2767,6 +2815,11 @@ fn metodo(c: mut Comprobador, n: U32) -> U32 effects { alloc } {
             _ => "lo que vale si no hay",
         };
         if suyo != 0 {
+            let enteras = if m == "push" { consejos.una_lista_entera(mut c, suyo, suyos[k]) } else { [] };
+            if not enteras.is_empty() {
+                consejos.otro_tipo_llega(mut c, suyo, suyos[k], donde, ref que, enteras);
+                continue;
+            }
             espera(mut c, suyo, suyos[k], donde, que);
             literales(mut c, x, suyo, false);
         }
