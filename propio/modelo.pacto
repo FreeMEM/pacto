@@ -390,7 +390,7 @@ pub fn de(
         let mut t = Tipo { nombre: resumen.escrito(ref c, hijo(ref c, n, 0)), clase, de_tipo: [] };
         if con_tipos {
             let lista = hijo(ref c, n, 1);
-            for k in 0..cuantos(ref c, lista) { t.de_tipo.push(resumen.escrito(ref c, hijo(ref c, lista, k))); }
+            t.de_tipo += [resumen.escrito(ref c, hijo(ref c, lista, k)) for k in 0..cuantos(ref c, lista)];
         }
         m.tipos.push(t);
     }
@@ -520,7 +520,7 @@ fn explica(f: ref Funcion) -> List[Text] effects { alloc } {
         let dice: List[Text] = [de_efecto(ref e) for e in f.efectos];
         da.push(f"Puede {juntos(ref dice)}.");
     }
-    for l in f.limites { da.push(f"Limita su llave de {de_llave(ref l.llave)} a la carpeta {l.carpeta}/."); }
+    da += [f"Limita su llave de {de_llave(ref l.llave)} a la carpeta {l.carpeta}/." for l in f.limites];
     if not f.llamadas.is_empty() {
         // Por orden, y cada una una vez.
         let mut usa: List[Text] = [];
@@ -532,8 +532,8 @@ fn explica(f: ref Funcion) -> List[Text] effects { alloc } {
         }
         da.push(f"Usa {juntos(ref usa)}.");
     }
-    for x in f.pide { da.push(f"Exige: {if x.frase == "" { x.codigo } else { x.frase }}."); }
-    for x in f.asegura { da.push(f"Garantiza: {if x.frase == "" { x.codigo } else { x.frase }}."); }
+    da += [f"Exige: {if x.frase == "" { x.codigo } else { x.frase }}." for x in f.pide];
+    da += [f"Garantiza: {if x.frase == "" { x.codigo } else { x.frase }}." for x in f.asegura];
     da
 }
 
@@ -556,9 +556,8 @@ pub fn en_frases(m: ref Modelo) -> List[Text] effects { alloc } {
         da.push(f"Pide al sistema: {juntos(ref dice)}.");
     }
     for f in m.funciones {
-        da.push("");
-        da.push(f.nombre.copy());
-        for l in explica(ref f) { da.push("  " + l); }
+        da += ["", f.nombre.copy()];
+        da += ["  " + l for l in explica(ref f)];
     }
     da
 }

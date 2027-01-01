@@ -148,7 +148,7 @@ pub fn mismas(hs: ref List[U64], t: U32, m: mut Marcas) -> List[U32] effects { a
     let mut da: List[U32] = [];
     if van.is_empty() { return da; }
     marca_iguales(ref hs, t, mut m);
-    for u in van { if llega(ref m, u) > 0 { da.push(u); } }
+    da += [u for u in van if llega(ref m, u) > 0];
     da
 }
 
@@ -228,9 +228,7 @@ pub fn cierra(hs: ref List[U64], vivas: ref List[U64], m: mut Marcas) -> List[U6
         while k < hs.len() and de(hs[k]) == t { k += 1; }
         if not vale(ref vivas, t) { continue; }
         let desde = da.len();
-        for b in alcanza(ref hs, t, mut m) {
-            if b != t and vale(ref vivas, b) { da.push(hecho(t, b, llega(ref m, b) == 2)); }
-        }
+        da += [hecho(t, b, llega(ref m, b) == 2) for b in alcanza(ref hs, t, mut m) if b != t and vale(ref vivas, b)];
         ordena(mut da, desde);
     }
     da

@@ -187,7 +187,7 @@ pub fn piden(t: ref Tipador, cual: U32) -> List[U32] effects { alloc } {
     if t.refinados.is_empty() { return da; }
     for f in t.funciones {
         if f.cual != cual or f.par != 0 { continue; }
-        for k in 0..f.params { da.push(f.locales[k].tipo); }
+        da += [f.locales[k].tipo for k in 0..f.params];
         break;
     }
     da
@@ -269,7 +269,7 @@ fn variante(t: mut Tipador, k: U32, nombre: ref Text) -> Suya effects { alloc } 
 pub fn variantes(t: ref Tipador, k: U32) -> List[U32] effects { alloc } {
     let mut da: List[U32] = [];
     let Some(e) = base.enumerado(ref t.c, tipos.nombre(ref t.c.t, k)) else { return da; };
-    for v in t.c.enumerados[e].variantes { da.push(v.nombre); }
+    da += [v.nombre for v in t.c.enumerados[e].variantes];
     da
 }
 
@@ -278,7 +278,7 @@ pub fn de_la_variante(t: mut Tipador, k: U32, v: U64) -> List[U32] effects { all
     let mut da: List[U32] = [];
     let Some(e) = base.enumerado(ref t.c, tipos.nombre(ref t.c.t, k)) else { return da; };
     let suyos = t.c.enumerados[e].variantes[v].tipos.copy();
-    for x in suyos { da.push(concreto(mut t, x, k)); }
+    da += [concreto(mut t, x, k) for x in suyos];
     da
 }
 
@@ -2497,7 +2497,7 @@ pub fn lo_que_lleva(t: mut Tipador, k: U32) -> List[U32] effects { alloc } {
     let mut da: List[U32] = [];
     if base.es_forma(ref t.c, n, Forma.Registro) {
         let hay = base.campos_de(ref t.c, base.declarada(ref t.c, n)).len();
-        for c in 0..hay { da.push(tipo_del_campo(mut t, k, c)); }
+        da += [tipo_del_campo(mut t, k, c) for c in 0..hay];
         return da;
     }
     let hay = variantes(ref t, k).len();

@@ -118,22 +118,10 @@ fn fin_de_linea(l: mut Lector) -> Result[(), Fallo] {
 fn pon_letra(t: mut List[U8], n: U64) -> Bool effects { alloc } {
     match n {
         0..128 => t.push(n),
-        128..2048 => {
-            t.push(192 | n >> 6);
-            t.push(128 | n & 63);
-        },
+        128..2048 => { t += [192 | n >> 6, 128 | n & 63]; },
         55296..57344 => return false,
-        2048..65536 => {
-            t.push(224 | n >> 12);
-            t.push(128 | n >> 6 & 63);
-            t.push(128 | n & 63);
-        },
-        65536..1114112 => {
-            t.push(240 | n >> 18);
-            t.push(128 | n >> 12 & 63);
-            t.push(128 | n >> 6 & 63);
-            t.push(128 | n & 63);
-        },
+        2048..65536 => { t += [224 | n >> 12, 128 | n >> 6 & 63, 128 | n & 63]; },
+        65536..1114112 => { t += [240 | n >> 18, 128 | n >> 12 & 63, 128 | n >> 6 & 63, 128 | n & 63]; },
         _ => return false,
     }
     true
@@ -213,7 +201,7 @@ fn entre_comillas(l: mut Lector, con: U8, varias: Bool) -> Result[Text, Fallo] e
             while n < 5 and byte(ref l, l.i + n) == con { n += 1; }
             l.i += n;
             // Las tres últimas cierran; hasta dos más son del texto.
-            for _k in 0..if n < 3 { n } else { n - 3 } { t.push(con); }
+            t += [con for _k in 0..if n < 3 { n } else { n - 3 }];
             if n >= 3 { break; }
             continue;
         }

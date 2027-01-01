@@ -28,13 +28,11 @@ fn entre_comillas(t: ref Text, da: mut List[U8]) effects { alloc } {
             _ => 0,
         };
         if corto != 0 {
-            da.push(b'\\');
-            da.push(corto);
+            da += [b'\\', corto];
         } else if c < 32 or c == 127 {
             da += "\\u{".bytes();
             if c > 15 { da.push(cifras[c >> 4]); }
-            da.push(cifras[c & 15]);
-            da.push(b'}');
+            da += [cifras[c & 15], b'}'];
         } else {
             da.push(c);
         }

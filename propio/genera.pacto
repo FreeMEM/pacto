@@ -1068,15 +1068,11 @@ fn reparte(g: mut Gen, x: mut Escribe, p: ref Paso) -> Text effects { alloc } {
         let d = direccion(mut g, mut x, arg(ref g, ref p, j));
         let sitio = da(mut x.c, f"getelementptr i64, ptr {en}, i64 {j}");
         linea(mut x.c, f"store ptr {d}, ptr {sitio}");
-        otra.push(f"  %d{j} = getelementptr i64, ptr %e, i64 {j}");
-        otra.push(f"  %a{j} = load ptr, ptr %d{j}");
+        otra += [f"  %d{j} = getelementptr i64, ptr %e, i64 {j}", f"  %a{j} = load ptr, ptr %d{j}"];
         pasa += f", ptr %a{j}";
     }
     let corto = moldes.bits(mut g, k) < 64;
-    if corto {
-        otra.push(f"  %dt = trunc i64 %d to {como}");
-        otra.push(f"  %ht = trunc i64 %h to {como}");
-    }
+    if corto { otra += [f"  %dt = trunc i64 %d to {como}", f"  %ht = trunc i64 %h to {como}"]; }
     let t = if corto { "t" } else { "" };
     otra.push(f"  %r = call i8 {en_llvm(ref suya)}({como} %d{t}, {como} %h{t}{pasa})");
     otra += ["  ret void", "}", ""];
@@ -2124,8 +2120,7 @@ fn funcion(g: mut Gen, f: ref Funcion, cual: U64) -> List[List[Text]] effects { 
             let v = variable(ref g, ref x, g.m.pasos[j].en) - 1;
             if x.marcadas[v] { continue; }
             x.marcadas[v] = true;
-            x.c.entrada.push(f"  %f{v} = alloca i1");
-            x.c.entrada.push(f"  store i1 false, ptr %f{v}");
+            x.c.entrada += [f"  %f{v} = alloca i1", f"  store i1 false, ptr %f{v}"];
         }
     }
     if f.cuenta {

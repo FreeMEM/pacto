@@ -1140,6 +1140,86 @@ fn no_seguidas(o: Option[Text], t: Text) -> Text effects { alloc } {
     "no"
 }
 
+type Bolsa {
+    sale: List[I64],
+    entra: List[I64],
+    dicen: List[Text],
+    filas: List[List[I64]],
+    va: I64,
+}
+
+// Varios que se meten seguidos, y los de un bucle, van de una vez.
+fn mete_varios(b: mut Bolsa, n: I64) effects { alloc } {
+    b.sale.push(n & 255);
+    b.sale.push(n >> 8);
+    for x in b.entra { b.sale.push(x * 2); }
+    for k, x in b.entra {
+        if x > 1 { if k < 3 { b.sale.push(x); } }
+    }
+    for k in 0..n { b.entra.push(k); }
+    for _ in 0..4 { b.entra.push(0); }
+    for _ in 0..n { b.entra.push(7); }
+    for k in 1..b.sale.len() reversed { b.dicen.push(f"{k}:{b.sale[k]}"); }
+    b.filas[b.va.wrap_u64() % 2].push(n);
+    b.filas[b.va.wrap_u64() % 2].push(n + 1);
+}
+
+fn pasa_al_siguiente(n: mut I64) -> I64 {
+    n += 1;
+    n
+}
+
+// Con la lista recién hecha, es lo que vale.
+fn nacen(a: I64, b: I64) -> List[I64] effects { alloc } {
+    let mut l: List[I64] = [];
+    l.push(a);
+    l.push(b);
+    let mut m: List[I64] = [];
+    m.push(b);
+    for x in l {
+        m.push(x * a);
+        m.push(m[0]);
+    }
+    m
+}
+
+fn nacen_y_salen(a: I64) -> List[I64] effects { alloc } {
+    let mut l: List[I64] = [];
+    l.push(a);
+    l.push(a * a);
+    l
+}
+
+// El segundo mira lo que ha metido el primero.
+fn se_miran(b: mut Bolsa) effects { alloc } {
+    b.sale.push(1);
+    b.sale.push(b.sale.len().wrap_i64());
+    for x in b.entra { b.sale.push(x + b.sale[-1]); }
+}
+
+// Se puede salir con uno metido y otro no.
+fn a_medias(b: mut Bolsa, t: ref List[Text]) -> Option[I64] effects { alloc } {
+    b.sale.push(t[0].parse_i64()?);
+    b.sale.push(t[1].parse_i64()?);
+    for x in t { b.sale.push(x.parse_i64()?); }
+    Some(b.sale[-1])
+}
+
+// El primero cambia a cuál va el segundo, y sin ninguna vuelta no se mira si está.
+fn a_otra(b: mut Bolsa, n: I64) effects { alloc } {
+    b.filas[b.va.wrap_u64() % 2].push(pasa_al_siguiente(mut b.va));
+    b.filas[b.va.wrap_u64() % 2].push(n);
+    for x in 0..n { b.filas[n.wrap_u64()].push(x); }
+}
+
+// Con una nota en medio, y uno que no cabe en una línea.
+fn no_se_juntan(b: mut Bolsa) effects { alloc } {
+    b.sale.push(1); // el primero
+    b.sale.push(2);
+    b.dicen.push(f"{b.va} es lo que va en esta bolsa, que se escribe entero");
+    b.dicen.push(f"{b.va + 1} es lo que irá en la bolsa siguiente, que también");
+}
+
 fn main(k: Key[Console]) effects { console.print, alloc, fs.read } {
     let nada = 0.0 / 0.0;
     for n in [-1, 2, 3, 4, 8, 9] {
@@ -1245,5 +1325,17 @@ fn main(k: Key[Console]) effects { console.print, alloc, fs.read } {
         k.print(f"{x} {sin_contar_dentro(ref x)}");
         k.print(contando(mut x));
         k.print(f"{x}");
+    }
+    for n in 0..3 {
+        let mut b = Bolsa { sale: [], entra: [1, 2, 3, 4], dicen: [], filas: [[], []], va: n };
+        mete_varios(mut b, n * 300);
+        b.entra.truncate(9);
+        se_miran(mut b);
+        k.print(
+            f"{a_medias(mut b, ref ["4", "5"])} {a_medias(mut b, ref ["4", "x"])} {nacen(n, 7)} {nacen_y_salen(n)}",
+        );
+        a_otra(mut b, 0);
+        no_se_juntan(mut b);
+        k.print(f"{b}");
     }
 }

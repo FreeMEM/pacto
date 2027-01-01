@@ -185,12 +185,8 @@ fn a_la_vista(b: ref List[U8], i: U64, fin: U64) -> Text effects { alloc } {
     if not no_se_ve { return trozo_de(ref b, i, fin); }
     let cifras = "0123456789abcdef".bytes();
     let mut da = if n < 256 { "\\x".bytes() } else { "\\u".bytes() };
-    if n >= 256 {
-        da.push(cifras[n >> 12]);
-        da.push(cifras[n >> 8 & 15]);
-    }
-    da.push(cifras[n >> 4 & 15]);
-    da.push(cifras[n & 15]);
+    if n >= 256 { da += [cifras[n >> 12], cifras[n >> 8 & 15]]; }
+    da += [cifras[n >> 4 & 15], cifras[n & 15]];
     da.utf8().unwrap_or("")
 }
 

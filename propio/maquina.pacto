@@ -514,7 +514,7 @@ fn entra(q: mut Maquina, cual: U32, hay: U64, ficha: U32, faltan: U32) effects {
     });
     if cuenta { q.anidadas += 1; }
     q.huecos += q.pila[desde..desde + hay];
-    for _k in hay..q.p.codigo.funciones[cual].huecos { q.huecos.push(valores.unidad()); }
+    q.huecos += [valores.unidad() for _k in hay..q.p.codigo.funciones[cual].huecos];
     q.pila.truncate(desde);
     q.pc = q.p.codigo.funciones[cual].desde;
 }
@@ -752,7 +752,7 @@ fn hace(q: mut Maquina, i: ref Instr) effects { alloc } {
         Haz.Registro => {
             let l = saca_varios(mut q, q.p.m.formas[i.a].campos.len());
             let mut suyos: List[Valor] = [];
-            if i.b > 0 { for k in q.p.codigo.ordenes[i.b - 1] { suyos.push(l[k].copy()); } } else { suyos = l; }
+            if i.b > 0 { suyos += [l[k].copy() for k in q.p.codigo.ordenes[i.b - 1]]; } else { suyos = l; }
             let v = valores.de_registro(mut q.p.m, i.a, suyos);
             mete(mut q, v);
         },

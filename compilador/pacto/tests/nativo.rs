@@ -184,7 +184,7 @@ fn una_lista_escrita_puede_estar_en_la_pila() {
 fn lo_que_se_anade_escrito_no_pasa_por_otra_lista() {
     let bin = compilar("compilador/oro/nativo/anade_sin_otra.pacto");
     let o = ejecutar(&bin, &[], b"", &[("PACTO_RT_CONTAR", "1")]);
-    assert_eq!(String::from_utf8_lossy(&o.stdout), "4000 15000\n");
+    assert_eq!(String::from_utf8_lossy(&o.stdout), "7000 24000\n");
     assert_eq!(String::from_utf8_lossy(&o.stderr), "reservas vivas: 0\nreservas hechas: 3\n");
 }
 

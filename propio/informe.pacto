@@ -67,13 +67,13 @@ pub fn de_programa(ruta: ref Text, en: ref Text, disco: ref Key[FsRead]) -> Opti
     let p = modulos.carga(ref ruta, ref fuente, ref en, ref disco);
     let mut i = Informe { rutas: p.rutas.copy(), fuentes: p.fuentes.copy(), errores: [], avisos: [] };
     if not p.errores.is_empty() {
-        for e in p.errores { i.errores.push(de_mal(ref e)); }
+        i.errores += [de_mal(ref e) for e in p.errores];
         return Some(i);
     }
     // Un tipo que no se puede saber solo se ve al darlos todos.
     let t = tipador.tipa(comprobador.comprueba(p));
-    for e in t.c.errores { i.errores.push(de_dicho(ref t.c, ref e)); }
-    for e in t.c.avisos { i.avisos.push(de_dicho(ref t.c, ref e)); }
+    i.errores += [de_dicho(ref t.c, ref e) for e in t.c.errores];
+    i.avisos += [de_dicho(ref t.c, ref e) for e in t.c.avisos];
     Some(i)
 }
 
@@ -191,15 +191,13 @@ fn linea(fuente: ref Text, cual: U64) -> Option[Text] effects { alloc } {
 /// Una nota en texto, con su línea y un `^` debajo de la columna. `que`: error o aviso.
 fn escribe(i: ref Informe, n: ref Nota, que: Text, da: mut List[Text]) effects { alloc } {
     let en = if n.funcion == "" { "" } else { f" (en {n.funcion})" };
-    da.push(f"{que}[{n.codigo}] {n.mensaje}");
-    da.push(f"  --> {i.rutas[n.fichero]}:{n.linea}:{n.columna}{en}");
+    da += [f"{que}[{n.codigo}] {n.mensaje}", f"  --> {i.rutas[n.fichero]}:{n.linea}:{n.columna}{en}"];
     if let Some(l) = linea(ref i.fuentes[n.fichero], n.linea) {
         let mut hueco = "";
         for _k in 1..n.columna { hueco += " "; }
-        da.push(f"   | {l}");
-        da.push(f"   | {hueco}^");
+        da += [f"   | {l}", f"   | {hueco}^"];
     }
-    for a in n.arreglos { da.push(f"  arreglo: {a.descripcion}"); }
+    da += [f"  arreglo: {a.descripcion}" for a in n.arreglos];
 }
 
 /// Una nota sola, por líneas.

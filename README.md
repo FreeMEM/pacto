@@ -92,6 +92,7 @@ looks for the simplest input that still does. If there are fewer possible inputs
 contract notices. It is written in Pacto too: `cargo tareas propio` builds it.
 
 `pacto mejora` rewrites loops written by hand as `any`, `all`, `count`, `sum`, `first`, `max`, `[… for …]` or `l += other`,
+several `push` in a row as `l += [a, b]`,
 `for i in 0..l.len()` as `for x in l` when `i` is only used to read or change `l[i]`, `while i > 0 { i -= 1; … }` as
 `for i in 0..n reversed`, `l[l.len() - 1]` as `l[-1]`, `l[a..l.len()]` as `l[a..]` and `l[0..b]` as `l[..b]`,
 `if a < b { a } else { b }` as `a.min(b)`, `x = x + y` as `x += y`, `l.len() == 0` as `l.is_empty()` and

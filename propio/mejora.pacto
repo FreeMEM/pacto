@@ -1,7 +1,7 @@
 module propio.mejora level 1
 
 // `pacto mejora`: cambia los bucles que se pueden escribir en una línea por `any`, `all`, `count`, `sum`, `first`,
-// `max`, `[… for …]`, `[v; n]` o `l += otra`. Antes arregla los avisos que se arreglan solos: la copia, el `mut` y el efecto de más; y
+// `max`, `[… for …]`, `[v; n]` o `l += otra`, y varios `push` seguidos, por `l += [a, b]`. Antes arregla los avisos que se arreglan solos: la copia, el `mut` y el efecto de más; y
 // escribe más corto lo que se cuenta desde el final de una lista, `l[-1]`, `l[2..]`, y también `x += y`, `l.is_empty()` y las sumas
 // de textos, `f"a{x}"`. Después, lo que se asigna en todos los casos sale fuera, `x = if c { a } else { b };`, y los `if` que se
 // quedan con el menor o con el mayor de dos pasan a `.min` y `.max`. Y al final, los `match` de dos casos pasan a `v?`, `let … else`,
@@ -301,6 +301,20 @@ fn con_let(
     sin_tipo: Text,
     sobra: Text,
 ) -> Option[Cambio] effects { alloc } {
+    con_let_hasta(ref f, bloque, k, k + 1, v.cierra, valen, sin_tipo, sobra)
+}
+
+/// Lo mismo, con lo que va de la sentencia `k` a la `tras`, sin ella, que acaba en la ficha `cierra`.
+fn con_let_hasta(
+    f: ref Fuente,
+    bloque: U32,
+    k: U64,
+    tras: U64,
+    cierra: U64,
+    valen: List[Text],
+    sin_tipo: Text,
+    sobra: Text,
+) -> Option[Cambio] effects { alloc } {
     let n = hijo(ref f, bloque, k - 1);
     let a = ficha(ref f, n);
     let nombre = palabra(ref f, a + 2);
@@ -308,10 +322,10 @@ fn con_let(
     // `let mut n: T = [];` acaba en el `;` que va delante del `for`.
     let mut igual = a + 3;
     while not es_signo(ref f, igual, "=") { igual += 1; }
-    if k + 1 < cuantos(ref f, bloque) {
-        let ultimo = suelta(ref f, hijo(ref f, bloque, k + 1));
+    if tras < cuantos(ref f, bloque) {
+        let ultimo = suelta(ref f, hijo(ref f, bloque, tras));
         let es_ella = forma(ref f, ultimo) == Forma.Variable and palabra(ref f, ficha(ref f, ultimo)) == nombre;
-        if let Some(cual) = da_la_funcion(ref f, bloque, k + 1)
+        if let Some(cual) = da_la_funcion(ref f, bloque, tras)
                 and es_ella
                 and (not hay_tipo or mismo_tipo(ref f, a + 4, igual - 1, cual)) {
             return cambio(ref f, a, ficha(ref f, ultimo), valen);
@@ -322,7 +336,7 @@ fn con_let(
     // Con `mut` solo si cambia después.
     let mut formas: List[Text] = [];
     for x in valen { formas += [f"let {nombre}{tipo} = {x};", f"let mut {nombre}{tipo} = {x};"]; }
-    cambio(ref f, a, v.cierra, formas)
+    cambio(ref f, a, cierra, formas)
 }
 
 /// Lo que vale la variable de `let mut n = …;`, si es lo que va delante del bucle y el bucle no la mira. 0 si no.
@@ -507,15 +521,102 @@ fn listas(f: ref Fuente, v: ref Vuelta, a: U64, b: U64) -> List[Text] effects { 
     da
 }
 
-/// `for … { l.push(v); }`: con `let mut l = [];` delante, una lista hecha con un `for`; si solo pasa lo de otra, `l += otra;`.
-fn mete(f: ref Fuente, bloque: U32, k: U64, v: ref Vuelta) -> Option[Cambio] effects { alloc } {
-    let n = suelta(ref f, hijo(ref f, v.dentro, 0));
+/// Un `l.push(v);`.
+type Mete {
+    lista: U32,
+    /// Las fichas en las que empiezan la sentencia y `v`, y en las que acaban.
+    empieza: U64,
+    a: U64,
+    b: U64,
+    acaba: U64,
+}
+
+fn que_mete(f: ref Fuente, sentencia: U32) -> Option[Mete] {
+    let n = suelta(ref f, sentencia);
     let como = dato(ref f, n);
-    if palabra(ref f, como) != "push" or cuantos(ref f, n) != 2 { return None; }
-    let a = como + 2;
-    let mut b = cierre(ref f, como + 1) - 1;
-    if es_signo(ref f, b, ",") { b -= 1; }
+    if forma(ref f, n) != Forma.Metodo or palabra(ref f, como) != "push" or cuantos(ref f, n) != 2 { return None; }
     let lista = hijo(ref f, n, 0);
+    if raiz(ref f, lista) == 0 { return None; }
+    let fin = cierre(ref f, como + 1);
+    Some(Mete {
+        lista,
+        empieza: empieza_en(ref f, lista),
+        a: como + 2,
+        b: if es_signo(ref f, fin - 1, ",") { fin - 2 } else { fin - 1 },
+        acaba: if es_signo(ref f, fin + 1, ";") { fin + 1 } else { fin },
+    })
+}
+
+/// La lista a la que se mete, como está escrita.
+fn a_cual(f: ref Fuente, m: ref Mete) -> Text effects { alloc } { copia(ref f, m.empieza, m.a - 4) }
+
+/// Si entre dos fichas, con las dos, sale algo de lo que hay en el lugar `n`, o algo que lo lleva dentro.
+fn se_mira(f: ref Fuente, n: U32, a: U64, b: U64) -> Bool effects { alloc } {
+    any(
+        forma(ref f, x) == Forma.Variable and se_tocan(ref f, con_sus_campos(ref f, x), n)
+        for x in los_de_dentro(ref f, f.l.arbol.nodos.len().wrap_u32(), a - 1, b + 1)
+    )
+}
+
+/// Si entre dos fichas, con las dos, hay algo con lo que se puede salir de ahí.
+fn se_sale(f: ref Fuente, a: U64, b: U64) -> Bool {
+    any(
+        palabra(ref f, k) in ["?", "return", "break", "continue"] and f.l.fichas[k].clase in [Clase.Signo, Clase.Clave]
+        for k in a..b + 1
+    )
+}
+
+/// Un cambio que se queda en una sola línea, que es cuando merece la pena.
+fn en_la_linea(f: ref Fuente, a: U64, b: U64, t: Text) -> Option[Cambio] effects { alloc } {
+    if t.contains("\n") or margen(ref f, a) + t.len() > 120 { None } else { cambio(ref f, a, b, [t]) }
+}
+
+/// Si al calcular lo que se mete se puede cambiar una variable.
+fn cambia_algo_suyo(f: ref Fuente, m: ref Mete) -> Bool { any(palabra(ref f, k) in ["mut", "{"] for k in m.a..m.b) }
+
+/// Los `l.push(v);` seguidos desde la sentencia `k` de un bloque, a la misma lista, que se pueden calcular todos antes de meter ninguno.
+/// `nace`: si la lista se hace en la sentencia de antes, y entonces no importa si se sale a medias.
+fn seguidos(f: ref Fuente, bloque: U32, k: U64, nace: Bool) -> List[Mete] effects { alloc } {
+    let Some(m) = que_mete(ref f, hijo(ref f, bloque, k)) else { return []; };
+    let lista = m.lista;
+    let cual = a_cual(ref f, ref m);
+    // Lo que se calcula puede cambiar cuál es la lista de los siguientes: `l[i].push(sube(mut i));`.
+    let con_indice = pasos(ref f, lista).contains(0);
+    let mut puede = not con_indice or not cambia_algo_suyo(ref f, ref m);
+    let mut son = [m];
+    for j in k + 1..cuantos(ref f, bloque) {
+        let Some(otro) = que_mete(ref f, hijo(ref f, bloque, j)) else { break; };
+        if a_cual(ref f, ref otro) != cual or se_mira(ref f, lista, otro.a, otro.b) { break; }
+        if not nace and se_sale(ref f, otro.a, otro.b) { break; }
+        if not puede { break; }
+        puede = not con_indice or not cambia_algo_suyo(ref f, ref otro);
+        son.push(otro);
+    }
+    son
+}
+
+/// `l.push(a); l.push(b);` es `l += [a, b];`, y con `let mut l = [];` delante, `let l = [a, b];`.
+fn de_golpe(f: ref Fuente, bloque: U32, k: U64, nace: Bool, son: ref List[Mete]) -> Option[Cambio] effects { alloc } {
+    let valen = f"[{[copia(ref f, m.a, m.b) for m in son].join(", ")}]";
+    let acaba = son[-1].acaba;
+    if nace { return con_let_hasta(ref f, bloque, k, k + son.len(), acaba, [valen], "", ""); }
+    if son.len() == 1 { return None; }
+    en_la_linea(ref f, son[0].empieza, acaba, f"{a_cual(ref f, ref son[0])} += {valen};")
+}
+
+/// Si la sentencia `k` de un bloque mete algo en una lista que se hace vacía justo antes.
+fn recien_hecha(f: ref Fuente, bloque: U32, k: U64) -> Bool {
+    let Some(m) = que_mete(ref f, hijo(ref f, bloque, k)) else { return false; };
+    if forma(ref f, m.lista) != Forma.Variable { return false; }
+    let nombre = palabra(ref f, m.empieza);
+    let era = era(ref f, bloque, k, ref nombre);
+    forma(ref f, era) == Forma.Elementos and cuantos(ref f, era) == 0 and not nombra(ref f, m.a, m.b, ref nombre)
+}
+
+/// `for … { l.push(v); }`: con `let mut l = [];` delante, una lista hecha con un `for`; si solo pasa lo de otra, `l += otra;`, y si no,
+/// `l += [v for …];`.
+fn mete(f: ref Fuente, bloque: U32, k: U64, v: ref Vuelta) -> Option[Cambio] effects { alloc } {
+    let Mete { lista, empieza: desde, a, b, acaba: _acaba } = que_mete(ref f, hijo(ref f, v.dentro, 0))?;
     if forma(ref f, lista) == Forma.Variable {
         let nombre = palabra(ref f, ficha(ref f, lista));
         let era = empieza(ref f, bloque, k, ref v, ref nombre);
@@ -526,21 +627,40 @@ fn mete(f: ref Fuente, bloque: U32, k: U64, v: ref Vuelta) -> Option[Cambio] eff
             return con_let(ref f, bloque, k, ref v, listas(ref f, ref v, a, b), "", "");
         }
     }
-    let punto = ficha(ref f, n);
-    let desde = v.abre + 1;
+    let punto = a - 3;
     let de_un_rango = hijo(ref f, v.nodo, 1) != 0;
-    if not v.mira.is_empty()
-            or de_un_rango
-            or analizador.cual_de(ref f.l, v.nodo) != 0
-            or analizador.al_reves(ref f.l, v.nodo) {
-        return None;
-    }
-    if any(es_signo(ref f, i, "(") for i in desde..punto) { return None; }
+    let sin_mas = v.mira.is_empty()
+        and not de_un_rango
+        and analizador.cual_de(ref f.l, v.nodo) == 0
+        and not analizador.al_reves(ref f.l, v.nodo);
     let x = palabra(ref f, v.ficha + 1);
     let mete = copia(ref f, a, b);
-    if mete != x and mete != x + ".copy()" { return None; }
-    let otra = copia(ref f, v.ficha + 3, v.abre - 1);
-    cambio(ref f, v.ficha, v.cierra, [f"{copia(ref f, desde, punto - 1)} += {otra};"])
+    if sin_mas and (mete == x or mete == x + ".copy()") and not any(es_signo(ref f, i, "(") for i in desde..punto) {
+        let otra = copia(ref f, v.ficha + 3, v.abre - 1);
+        return cambio(ref f, v.ficha, v.cierra, [f"{copia(ref f, desde, punto - 1)} += {otra};"]);
+    }
+    en_otra(ref f, ref v, lista, desde, a, b)
+}
+
+/// `for … { l.push(v); }` es `l += [v for …];`, si lo que se calcula no mira la lista y no se sale con unos metidos y otros no. Con un
+/// índice, `l[k].push(v);`, no: si no da ninguna vuelta, no se mira si está.
+fn en_otra(f: ref Fuente, v: ref Vuelta, lista: U32, desde: U64, a: U64, b: U64) -> Option[Cambio] effects { alloc } {
+    if pasos(ref f, lista).contains(0) or se_mira(ref f, lista, v.ficha + 1, desde - 1) or se_mira(ref f, lista, a, b) {
+        return None;
+    }
+    if se_sale(ref f, a, b) or any(se_sale(ref f, x, v.hasta[k]) for k, x in v.desde) { return None; }
+    let cual = copia(ref f, desde, a - 4);
+    // `[v; n]` se hace aparte y se copia: con una `n` pequeña tarda más que el bucle. Con un número escrito, no.
+    let hasta = hijo(ref f, v.nodo, 1);
+    let tope = if hasta == 0 or forma(ref f, hasta) == Forma.Entero {
+        ""
+    } else {
+        f"; {copia(ref f, v.ficha + 5, v.abre - 1)}]"
+    };
+    let formas = [f"{cual} += {t};" for t in listas(ref f, ref v, a, b) if tope == "" or not t.ends_with(tope)];
+    let largo = min(t.len() for t in formas).unwrap_or(0);
+    if formas[-1].contains("\n") or margen(ref f, v.ficha) + largo > 120 { return None; }
+    cambio(ref f, v.ficha, v.cierra, formas)
 }
 
 /// Un bucle que busca el mayor, si la sentencia `k` de un bloque es uno.
@@ -600,8 +720,15 @@ fn todos(f: ref Fuente) -> List[Cambio] effects { alloc } {
     let mut son: List[Cambio] = [];
     for n, nodo in f.l.arbol.nodos {
         if nodo.forma != Forma.Bloque or analizador.sin_llaves(ref f.l.fichas, ref nodo) { continue; }
+        // Hasta qué sentencia llegan los últimos `push` seguidos.
+        let mut hechas: U64 = 0;
         for k in 0..nodo.cuantos {
-            let Some(c) = de_una(ref f, n, k) else { continue; };
+            if k < hechas { continue; }
+            let nace = recien_hecha(ref f, n, k);
+            let son_de = seguidos(ref f, n, k, nace);
+            hechas = k + son_de.len();
+            let que = if son_de.is_empty() { de_una(ref f, n, k) } else { de_golpe(ref f, n, k, nace, ref son_de) };
+            let Some(c) = que else { continue; };
             // Los de dentro van delante en el árbol: el de fuera, que llega después, los quita.
             let mut donde = son.len();
             while donde > 0 and son[donde - 1].desde >= c.desde { donde -= 1; }
@@ -3140,7 +3267,7 @@ fn lineas(o: ref Obra, eran: ref List[U64]) -> List[U64] effects { alloc } {
             linea += 1;
             da.push(eran[linea]);
         }
-        for x in c.formas[o.pone[k] - 1].bytes() { if x == b'\n' { da.push(eran[linea]); } }
+        da += [eran[linea] for x in c.formas[o.pone[k] - 1].bytes() if x == b'\n'];
         linea += count(o.b[i] == b'\n' for i in c.desde..c.hasta);
         en = c.hasta;
     }
@@ -3203,7 +3330,7 @@ fn de_fuente(
             }
             // Lo de los dos primeros puede traer más; lo de los bucles, no.
             paso = if paso in [2, 4, 6] and hay {
-                for k, c in o.son { if o.pone[k] == 0 { no.push(que_era(ref f, ref c)); } }
+                no += [que_era(ref f, ref c) for k, c in o.son if o.pone[k] == 0];
                 paso
             } else if not cambia or paso == 3 {
                 paso + 1
