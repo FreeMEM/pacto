@@ -45,6 +45,7 @@ fn valor(f: &FuncionMir, prog: &TPrograma, v: &Valor) -> String {
         Valor::Fija(k) => format!("&{}", prog.fijas[*k].nombre),
         Valor::Lista(_, v) => format!("[{}]", ops(f, prog, v)),
         Valor::ListaFija(_, v) => format!("fija {v:?}"),
+        Valor::ListaPila(_, v) => format!("en la pila {v:?}"),
         Valor::Registro(n, v) => format!("{n} {{ {} }}", ops(f, prog, v)),
         Valor::Variante(t, i, v) => format!("{}#{i}({})", t.nombre(), ops(f, prog, v)),
         Valor::Llama(n, a) | Valor::Par(n, a) | Valor::Externa(n, a, _) => {
@@ -102,6 +103,7 @@ pub fn mostrar(m: &Mir) -> String {
                     Instr::Asigna(l, v) => format!("{} = {}", lugar(f, prog, l), valor(f, prog, v)),
                     Instr::Bandera(l, b) => format!("bandera {} = {}", f.locales[*l].nombre, if *b { "verdad" } else { "falso" }),
                     Instr::LiberaSi(l) => format!("libera_si {}", f.locales[*l].nombre),
+                    Instr::VaciaSi(l) => format!("vacia_si {}", f.locales[*l].nombre),
                     Instr::Libera(l) => format!("libera {}", lugar(f, prog, l)),
                     Instr::Check(c) => check(f, prog, c),
                 };

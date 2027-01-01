@@ -108,7 +108,7 @@ pub(crate) fn generar(g: &mut Gen, f: &FuncionMir) -> String {
     }
     for b in &f.bloques {
         for ins in &b.instr {
-            if let Instr::Bandera(l, _) | Instr::LiberaSi(l) = ins
+            if let Instr::Bandera(l, _) | Instr::LiberaSi(l) | Instr::VaciaSi(l) = ins
                 && !x.banderas.contains_key(l)
             {
                 let n = format!("%f{l}");
@@ -303,7 +303,7 @@ impl F<'_, '_> {
                 let f = self.banderas[l].clone();
                 self.c.i(format!("store i1 {b}, ptr {f}"));
             }
-            Instr::LiberaSi(l) => {
+            Instr::LiberaSi(l) | Instr::VaciaSi(l) => {
                 let Some(fl) = self.banderas.get(l).cloned() else { return };
                 let v = self.c.load("i1", &fl);
                 let (si, fin) = (self.c.l(), self.c.l());
@@ -311,7 +311,7 @@ impl F<'_, '_> {
                 self.c.etiqueta(&si);
                 let t = self.f.locales[*l].ty.clone();
                 let p = self.dir(&Lugar::de(*l));
-                self.g.soltar(&mut self.c, &p, &t);
+                if matches!(ins, Instr::VaciaSi(_)) { self.g.vaciar(&mut self.c, &p, &t) } else { self.g.soltar(&mut self.c, &p, &t) }
                 self.c.i(format!("store i1 false, ptr {fl}"));
                 self.c.i(format!("br label %{fin}"));
                 self.c.etiqueta(&fin);
@@ -482,15 +482,21 @@ impl F<'_, '_> {
             }
             Valor::Relleno(_) => unreachable!("el relleno se escribe en su sitio"),
             Valor::ListaFija(el, v) => format!("{{ ptr {}, i64 {}, i64 0 }}", self.g.tabla_de(el, v), v.len()),
-            Valor::Lista(el, ops) => {
+            Valor::Lista(el, ops) | Valor::ListaPila(el, ops) => {
                 if ops.is_empty() {
                     return "zeroinitializer".into();
                 }
                 let et = self.g.ty(el);
-                let (s, _) = self.g.tam(el);
                 let n = ops.len();
-                let p = self.c.t();
-                self.c.i(format!("{p} = call ptr @pacto_reserva(i64 {})", s * n as u64));
+                let en_la_pila = matches!(v, Valor::ListaPila(..));
+                let p = if en_la_pila {
+                    self.c.alloca(&format!("[{n} x {et}]"))
+                } else {
+                    let (s, _) = self.g.tam(el);
+                    let p = self.c.t();
+                    self.c.i(format!("{p} = call ptr @pacto_reserva(i64 {})", s * n as u64));
+                    p
+                };
                 for (i, o) in ops.iter().enumerate() {
                     let v = self.op(o);
                     let d = self.c.gep(&et, &p, &format!("i64 {i}"));
@@ -501,7 +507,7 @@ impl F<'_, '_> {
                 let r2 = self.c.t();
                 self.c.i(format!("{r2} = insertvalue %vec {r1}, i64 {n}, 1"));
                 let r3 = self.c.t();
-                self.c.i(format!("{r3} = insertvalue %vec {r2}, i64 {n}, 2"));
+                self.c.i(format!("{r3} = insertvalue %vec {r2}, i64 {}, 2", if en_la_pila { 0 } else { n }));
                 r3
             }
             Valor::Registro(n, ops) => {

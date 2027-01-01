@@ -1,0 +1,47 @@
+module oro.nativo.listas_en_la_pila
+
+// Listas escritas con variables, dentro de un bucle: ninguna reserva memoria. Se cuenta en pacto/tests/nativo.rs.
+
+enum Dato {
+    Nada,
+    Texto(t: Text),
+    Entero(n: U64),
+}
+
+fn mide(l: ref List[Dato]) -> U64 {
+    let mut s: U64 = 0;
+    for d in l {
+        match d {
+            Dato.Nada => {},
+            Dato.Texto(t) => { s += t.len(); },
+            Dato.Entero(n) => { s += n; },
+        }
+    }
+    s
+}
+
+fn consulta(k: U64) -> U64 effects { alloc } { mide(ref [Dato.Texto("uno"), Dato.Entero(k), Dato.Nada]) }
+
+fn cambia(k: U64) -> U64 effects { alloc } {
+    let mut l = [k, 1, 2];
+    l[k % 3] = 10;
+    for mut x in l { x += 1; }
+    sum(x for x in l)
+}
+
+// Suelta lo que llevan, que sí se reserva: dos textos en cada vuelta.
+fn textos(k: U64) -> U64 effects { alloc } {
+    let l = [f"{k}", "fijo", f"{k}{k}"];
+    l[0].len() + l[2].len()
+}
+
+fn main(out: Key[Console]) effects { console.print, alloc } {
+    let mut suyos: U64 = 0;
+    for k in 0..1000 { suyos += consulta(k) + cambia(k); }
+    let mut largos: U64 = 0;
+    for k in 0..10 { largos += textos(k); }
+    // La de fuera crece; las que se le añaden, no.
+    let mut l: List[U64] = [0; 4];
+    for k in 0..2 { l += [k, k + 1]; }
+    out.print(f"{suyos} {largos} {l}");
+}

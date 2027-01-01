@@ -535,7 +535,7 @@ fn usos(ins: &Instr) -> (HashSet<LocalId>, Option<LocalId>) {
                     usa_op(a, &mut r);
                     usa_op(b, &mut r);
                 }
-                Valor::Lista(_, os) | Valor::Registro(_, os) | Valor::Variante(_, _, os) | Valor::Intr(_, os, _) => {
+                Valor::Lista(_, os) | Valor::ListaPila(_, os) | Valor::Registro(_, os) | Valor::Variante(_, _, os) | Valor::Intr(_, os, _) => {
                     os.iter().for_each(|o| usa_op(o, &mut r))
                 }
                 Valor::Llama(_, args) | Valor::Par(_, args) | Valor::Externa(_, args, _) => {
@@ -550,7 +550,7 @@ fn usos(ins: &Instr) -> (HashSet<LocalId>, Option<LocalId>) {
                 Valor::Texto(_) | Valor::Fija(_) | Valor::ListaFija(..) => {}
             }
         }
-        Instr::Bandera(x, _) | Instr::LiberaSi(x) => {
+        Instr::Bandera(x, _) | Instr::LiberaSi(x) | Instr::VaciaSi(x) => {
             r.insert(*x);
         }
         Instr::Libera(l) => usa_lugar(l, &mut r),
@@ -1332,7 +1332,7 @@ impl Analisis<'_> {
                 }
             }
             Instr::Check(c) => self.tras_check(e, c),
-            Instr::Bandera(..) | Instr::LiberaSi(_) | Instr::Libera(_) => {}
+            Instr::Bandera(..) | Instr::LiberaSi(_) | Instr::VaciaSi(_) | Instr::Libera(_) => {}
         }
     }
 

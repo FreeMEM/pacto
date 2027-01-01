@@ -250,6 +250,23 @@ pub fn suelta(g: mut Gen, c: mut Cuerpo, p: ref Text, k: U32) effects { alloc } 
     linea(mut c, f"call void @\"{como}\"(ptr {p})");
 }
 
+/// Suelta lo que llevan los elementos de la lista que hay en `p`, y no la memoria donde están.
+pub fn vacia(g: mut Gen, c: mut Cuerpo, p: ref Text, k: U32) effects { alloc } {
+    let t = norma(mut g, k);
+    let como = f"vacia.{moldes.nombre(ref g, t)}";
+    if es_nuevo(mut g, ref como) {
+        let mut otro = cuerpo.nuevo();
+        let a = moldes.arg(ref g, t, 0);
+        let suyo = ty(mut g, a);
+        let b = abre_bucle(mut otro, ref "%v", ref suyo);
+        suelta(mut g, mut otro, ref b.elemento, a);
+        cierra_bucle(mut otro, ref b);
+        linea(mut otro, "ret void");
+        acaba(mut g, f"void @\"{como}\"(ptr %v)", otro);
+    }
+    linea(mut c, f"call void @\"{como}\"(ptr {p})");
+}
+
 /// Suelta los datos `d` y sigue en `fin`.
 fn suelta_datos(c: mut Cuerpo, d: ref Text, fin: ref Text) effects { alloc } {
     linea(mut c, f"call void @pacto.suelta(ptr {d})");
@@ -366,7 +383,7 @@ fn dentro_de_copia(g: mut Gen, c: mut Cuerpo, t: U32) -> Text effects { alloc } 
             let d = da(mut c, f"getelementptr {de_uno}, ptr {nuevo}, i64 {b.cual}");
             guarda(mut g, mut c, a, ref v, ref d);
             cierra_bucle(mut c, ref b);
-            cuerpo.cabecera(mut c, ref nuevo, ref hay)
+            cuerpo.cabecera(mut c, ref nuevo, ref hay, ref hay)
         },
         De.Registro => {
             let o = reserva(mut c, ref suyo);

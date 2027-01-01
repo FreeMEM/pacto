@@ -78,6 +78,7 @@ fn valor(v: &Valor) -> (String, Vec<String>) {
         Valor::Fija(k) => (format!("fija {k}"), vec![]),
         Valor::Lista(t, v) => (format!("lista {}", t.nombre()), ops(v)),
         Valor::ListaFija(t, _) => (format!("lista_fija {}", t.nombre()), vec![]),
+        Valor::ListaPila(t, _) => (format!("lista_pila {}", t.nombre()), vec![]),
         Valor::Relleno(a) => ("rellena".into(), vec![op(a)]),
         Valor::Registro(n, v) => (format!("registro {n}"), ops(v)),
         Valor::Variante(t, k, v) => (format!("variante {} {k}", t.nombre()), ops(v)),
@@ -150,6 +151,7 @@ fn funcion(f: &FuncionMir) -> String {
                 }
                 Instr::Bandera(l, b) => (format!("%{l} = marca {}", *b as u8), vec![]),
                 Instr::LiberaSi(l) => (format!("%{l} = suelta_si"), vec![]),
+                Instr::VaciaSi(l) => (format!("%{l} = vacia_si"), vec![]),
                 Instr::Libera(l) => (format!("{} = suelta", lugar(l)), vec![]),
                 Instr::Check(c) => mira(c),
             };

@@ -1,5 +1,5 @@
 //! Los tipos de Pacto en LLVM, su tamaño (para la carga de las enumeraciones) y las funciones de ayuda que se
-//! escriben una vez por tipo: `drop.T` (libera), `copy.T` (copia a fondo), `eq.T`, `cmp.T` (orden), `show.T`
+//! escriben una vez por tipo: `drop.T` (libera), `vacia.T` (libera lo que lleva una lista), `copy.T` (copia a fondo), `eq.T`, `cmp.T` (orden), `show.T`
 //! (añade el texto del valor) y `contiene.T`.
 //!
 //! - `Text` y `List[T]`: `%vec = { ptr, i64 len, i64 cap }`.
@@ -420,6 +420,19 @@ impl Gen<'_> {
         let tt = t.clone();
         self.ayudante(&nombre, format!("void @\"{nombre}\"(ptr %v)"), |g, c| {
             g.cuerpo_soltar(c, &tt);
+            c.i("ret void");
+        });
+        c.i(format!("call void @\"{nombre}\"(ptr {p})"));
+    }
+
+    /// Libera lo que llevan los elementos de la lista que hay en `p`, y no la memoria donde están.
+    pub fn vaciar(&mut self, c: &mut Cuerpo, p: &str, t: &TN) {
+        let t = self.norm(t);
+        let TN::List(a) = &t else { unreachable!("solo se vacía una lista") };
+        let (nombre, a) = (format!("vacia.{}", t.nombre()), (**a).clone());
+        self.ayudante(&nombre, format!("void @\"{nombre}\"(ptr %v)"), |g, c| {
+            let et = g.ty(&a);
+            c.bucle_lista("%v", &et, |c, ep, _| g.soltar(c, ep, &a));
             c.i("ret void");
         });
         c.i(format!("call void @\"{nombre}\"(ptr {p})"));
