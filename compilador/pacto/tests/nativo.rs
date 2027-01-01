@@ -443,6 +443,13 @@ fn trampas_de_enteros() {
         ("let x: I64 = -9223372036854775808;\n    let _y = x / -1;", "desbordamiento: 9223372036854775808 se sale del rango de I64 (-9223372036854775808..9223372036854775807)"),
         ("let x: I64 = 7;\n    let z: I64 = 0;\n    let _y = x / z;", "división por cero"),
         ("let x: U16 = 7;\n    let z: U16 = 0;\n    let _y = x % z;", "división por cero"),
+        // Un producto de dos U64 no cabe en 128 bits con signo; lo que baja de cero sí, y se sigue escribiendo con su signo.
+        ("let x: U64 = 18446744073709551615;\n    let _y = x * x;", "desbordamiento: 340282366920938463426481119284349108225 se sale del rango de U64 (0..18446744073709551615)"),
+        ("let x: U64 = 18446744073709551615;\n    let z: U64 = 9223372036854775808;\n    let _y = x * z;", "desbordamiento: 170141183460469231722463931679029329920 se sale del rango de U64 (0..18446744073709551615)"),
+        ("let x: U64 = 18446744073709551615;\n    let z: U64 = 0;\n    let _y = z - x;", "desbordamiento: -18446744073709551615 se sale del rango de U64 (0..18446744073709551615)"),
+        ("let x: I64 = -9223372036854775808;\n    let _y: U64 = x;", "desbordamiento: -9223372036854775808 se sale del rango de U64 (0..18446744073709551615)"),
+        ("let x: I64 = -9223372036854775808;\n    let _y = x * x;", "desbordamiento: 85070591730234615865843651857942052864 se sale del rango de I64 (-9223372036854775808..9223372036854775807)"),
+        ("let x: I64 = -9223372036854775808;\n    let z: I64 = 9223372036854775807;\n    let _y = x * z;", "desbordamiento: -85070591730234615856620279821087277056 se sale del rango de I64 (-9223372036854775808..9223372036854775807)"),
         ("let x: I32 = -2147483648;\n    let _y = -x;", "desbordamiento: 2147483648 se sale del rango de I32 (-2147483648..2147483647)"),
     ];
     let dir = scratch();
@@ -634,7 +641,7 @@ fn otro_destino_da_lo_mismo(destino: &str, rt: &Path, lanzar: impl Fn(&Path) -> 
         }
     }
     // Los decimales (F3.2), las vistas (F3.3), los arrays (F3.4), los módulos (F5) y los genéricos (F8), contra su `.esperado`: IEEE 754 sin `fast-math` da lo mismo en todos.
-    let mut flot: Vec<String> = ["flotante", "vistas", "arrays", "bits", "modulos", "par", "genericos", "abrir", "bucles", "saca", "textos", "salida", "grandes", "http", "listas", "casos-juntos", "condiciones", "constantes"].iter()
+    let mut flot: Vec<String> = ["flotante", "vistas", "arrays", "bits", "modulos", "par", "genericos", "abrir", "bucles", "saca", "textos", "salida", "grandes", "http", "listas", "casos-juntos", "condiciones", "constantes", "valores"].iter()
         .flat_map(|d| std::fs::read_dir(repo().join("compilador/oro").join(d)).unwrap())
         .map(|f| f.unwrap().path()).filter(|p| p.extension().is_some_and(|e| e == "pacto"))
         .map(|p| p.strip_prefix(repo()).unwrap().to_str().unwrap().to_string()).collect();

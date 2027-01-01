@@ -123,7 +123,8 @@ static FIN void desborde(const char *v, uint32_t bits, int signo, uint32_t li, u
 }
 FIN void pacto_trampa_desborde(uint64_t bajo, uint64_t alto, uint32_t bits, int32_t signo, uint32_t li, uint32_t co, const uint8_t *f, uint64_t fl) {
     char b[48];
-    desborde(en128(b, alto, bajo, 1), bits, signo, li, co, f, fl);
+    /* El producto de dos U64 ocupa los 128 bits, sin signo. Lo negativo, si el tipo no lleva signo, tiene la mitad alta a unos. */
+    desborde(en128(b, alto, bajo, signo || alto == ~(uint64_t)0), bits, signo, li, co, f, fl);
 }
 FIN void pacto_trampa_recursion(const uint8_t *g, uint64_t gl, uint64_t n, uint32_t li, uint32_t co, const uint8_t *f, uint64_t fl) {
     char m[400];
