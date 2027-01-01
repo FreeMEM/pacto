@@ -33,23 +33,22 @@ fn varios(l: ref Leido, n: U32, desde: U64) -> Text effects { alloc } {
     let mut da = "";
     for k in desde..l.arbol.nodos[n].cuantos {
         let x = analizador.hijo(ref l.arbol, n, k);
-        if k > desde { da = da + ", "; }
-        da = da
-            + match l.arbol.nodos[x].forma {
-                Forma.Argumento => {
-                    let modo = l.arbol.nodos[x].dato;
-                    let como = if modo == analizador.modo_ref() { "ref " }
-                        else if modo == analizador.modo_mut() { "mut " }
-                        else { "" };
-                    como + hijo(ref l, x, 0, 0)
-                },
-                Forma.CampoDado => if analizador.es_corto(ref l, x) {
-                    hijo(ref l, x, 0, 0)
-                } else {
-                    f"{suya(ref l, x)}: {hijo(ref l, x, 0, 0)}"
-                },
-                _ => expresion(ref l, x, 0),
-            };
+        if k > desde { da += ", "; }
+        da += match l.arbol.nodos[x].forma {
+            Forma.Argumento => {
+                let modo = l.arbol.nodos[x].dato;
+                let como = if modo == analizador.modo_ref() { "ref " }
+                    else if modo == analizador.modo_mut() { "mut " }
+                    else { "" };
+                como + hijo(ref l, x, 0, 0)
+            },
+            Forma.CampoDado => if analizador.es_corto(ref l, x) {
+                hijo(ref l, x, 0, 0)
+            } else {
+                f"{suya(ref l, x)}: {hijo(ref l, x, 0, 0)}"
+            },
+            _ => expresion(ref l, x, 0),
+        };
     }
     da
 }

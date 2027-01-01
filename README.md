@@ -93,8 +93,9 @@ contract notices. It is written in Pacto too: `cargo tareas propio` builds it.
 
 `pacto mejora` rewrites loops written by hand as `any`, `all`, `count`, `sum`, `first`, `max`, `[… for …]` or `l += other`, and
 `l[l.len() - 1]` as `l[-1]`, `l[a..l.len()]` as `l[a..]` and `l[0..b]` as `l[..b]`, and `if a < b { a } else { b }` as
-`a.min(b)`. A `match` with two cases becomes `v?`, `let … else`, `if let`, `unwrap_or` or `is_some`. It keeps a change only
-if the program still compiles without new warnings. It is built together with `pacto prueba`.
+`a.min(b)`, `x = x + y` as `x += y` and `l.len() == 0` as `l.is_empty()`. A `match` with two cases becomes `v?`,
+`let … else`, `if let`, `unwrap_or` or `is_some`. It keeps a change only if the program still compiles without new warnings.
+It is built together with `pacto prueba`.
 
 `pacto fmt` writes programs in their only format. It is written in Pacto, so it is built apart, with `cargo tareas fmt`
 in `compilador/`. `cargo tareas propio` also builds the compiler written in Pacto: with `PACTO_PROPIO=1`, the

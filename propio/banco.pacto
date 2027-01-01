@@ -84,7 +84,7 @@ pub fn tope() -> U64 { 300000 }
 // --- el azar ---
 
 fn azar(b: mut Banco) -> U64 {
-    b.azar = b.azar +% 11400714819323198485;
+    b.azar +%= 11400714819323198485;
     let mut z = b.azar;
     z = (z ^ (z >> 30)) *% 13787848793156543929;
     z = (z ^ (z >> 27)) *% 10723151780598845931;
@@ -173,7 +173,7 @@ fn decimal(b: mut Banco) -> F64 effects { alloc } {
     // Hasta 2 elevado a 53, todos los enteros se escriben exactos.
     let suyo = propone(mut b, 3, false) & 9007199254740991;
     let mut x = sale(mut b, 9007199254740991, suyo).to_f64();
-    if como == 1 { x = x / 100.0; }
+    if como == 1 { x /= 100.0; }
     if como > 1 {
         let quiere = tira(mut b, 290);
         for _k in 0..sale(mut b, 289, quiere) { x = if como == 2 { x / 10.0 } else { x * 10.0 }; }

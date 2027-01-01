@@ -157,7 +157,7 @@ pub fn poner(db: ref Db, q: ref Consulta, valores: ref List[Dato]) -> Result[(),
             }
         };
         if r != 0 { return Err(fallo_de(ref db.con, r)); }
-        i = i + 1;
+        i += 1;
     }
     Ok(())
 }
@@ -225,6 +225,6 @@ pub fn entero(
     valores: ref List[Dato],
 ) -> Result[I64, Fallo] effects { extern, alloc, fs.read, fs.write } {
     let filas = consultar(ref db, ref sql, ref valores)?;
-    if filas.len() > 0 and filas[0].len() > 0 { if let Dato.Entero(n) = filas[0][0] { return Ok(n); } }
+    if not filas.is_empty() and not filas[0].is_empty() { if let Dato.Entero(n) = filas[0][0] { return Ok(n); } }
     Ok(0)
 }

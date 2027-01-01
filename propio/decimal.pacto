@@ -29,7 +29,7 @@ fn bits(a: ref Largo) -> U64 {
     let mut alto = a.n[hay - 1];
     while alto > 0 {
         da += 1;
-        alto = alto >> 1;
+        alto >>= 1;
     }
     da
 }
@@ -160,11 +160,11 @@ pub fn de_f64(x: F64) -> U64 {
     // Doblar y partir por la mitad es exacto: hasta que las 53 cifras quedan delante de la coma.
     let mut dos: U64 = 1075;
     while a >= 9007199254740992.0 {
-        a = a / 2.0;
+        a /= 2.0;
         dos += 1;
     }
     while a < 4503599627370496.0 and dos > 1 {
-        a = a * 2.0;
+        a *= 2.0;
         dos -= 1;
     }
     let cifras: U64 = a.to_i64();
@@ -206,7 +206,7 @@ fn de_64(e: ref Escrito) -> U64 effects { alloc } {
     if hay < 0 { return 0; }
     let mut m: U64 = 0;
     for _k in 0..hay {
-        m = m << 1;
+        m <<= 1;
         if compara(ref a, ref b) >= 0 {
             m += 1;
             quita(mut a, ref b);
@@ -239,10 +239,10 @@ fn recorta(vale: U64) -> U64 {
     if resto > mitad or resto == mitad and suyo & 1 == 1 { suyo += 1; }
     if suyo == 0 { return 0; }
     // El primer bit, otra vez en su sitio.
-    suyo = suyo << sobran;
+    suyo <<= sobran;
     let mut da = dos;
     if suyo >> 53 == 1 {
-        suyo = suyo >> 1;
+        suyo >>= 1;
         da += 1;
     }
     if da > 127 { return infinito(); }
@@ -260,8 +260,8 @@ pub fn en_f64(t: ref Text) -> F64 effects { alloc } {
     if dos > 0 { m += 1 << 52; } else { dos = 1; }
     let mut x = m.to_f64();
     // Doblar o partir por la mitad es exacto.
-    for _k in 1075..dos { x = x * 2.0; }
-    for _k in dos..1075 { x = x * 0.5; }
+    for _k in 1075..dos { x *= 2.0; }
+    for _k in dos..1075 { x *= 0.5; }
     if suyo >> 63 == 1 { -x } else { x }
 }
 
