@@ -218,7 +218,7 @@ fn concreto(t: mut Tipador, k: U32, de: U32) -> U32 effects { alloc } {
 }
 
 fn es_enumeracion(t: ref Tipador, nombre: U32) -> Bool {
-    tipos.es_error(ref t.c.t, nombre) or base.es_forma(ref t.c, nombre, Forma.Enumeracion)
+    tipos.es_del_preludio(ref t.c.t, nombre) or base.es_forma(ref t.c, nombre, Forma.Enumeracion)
 }
 
 /// La variante de un tipo ya concreto que se llama así.
@@ -1051,7 +1051,14 @@ fn de_llave(t: mut Tipador, n: U32, r: U32, br: U32, m: ref Text, como: U32) -> 
     let mut todos = [r];
     let xs = argumentos(ref t, n);
     for k in 0..xs.len() {
-        if m == "write_bytes" and k == 1 {
+        if clase == "Listen" and (m != "send" or k == 0) {
+            let u64 = t.c.t.b.u64;
+            let x = expresion(mut t, xs[k], u64, false);
+            let donde = ficha(ref t.c, hijo(ref t.c, n, k + 1));
+            todos.push(lleva(mut t, x, u64, donde));
+            continue;
+        }
+        if (m == "write_bytes" or clase == "Listen") and k == 1 {
             // La memoria de la lista se escribe tal cual: sus elementos tienen que ser bytes.
             let lista = t.c.t.s.lista;
             let u8 = t.c.t.b.u8;
@@ -1545,7 +1552,7 @@ pub fn lo_que_lleva(t: mut Tipador, k: U32) -> List[U32] effects { alloc } {
 fn copias(t: mut Tipador) effects { alloc } {
     let mut vistos: List[Bool] = [];
     let mut faltan: List[U32] = [];
-    for e in [t.c.t.s.ioerror, t.c.t.s.runerror] {
+    for e in tipos.del_preludio(ref t.c.t) {
         let suyo = tipos.solo(mut t.c.t, e);
         t.enums.push(suyo);
     }

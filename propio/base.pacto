@@ -57,7 +57,7 @@ pub type Variante {
     tipos: List[U32],
 }
 
-/// Una enumeración del programa, o `IoError` o `RunError`.
+/// Una enumeración del programa, o de las que trae el sistema.
 pub type Enumerado {
     nombre: U32,
     variantes: List[Variante],
@@ -251,7 +251,7 @@ pub fn es_forma(c: ref Comprobador, nombre: U32, f: Forma) -> Bool {
 /// Si es un tipo del programa: un registro, una enumeración, uno con condición o un recurso.
 pub fn es_tipo(c: ref Comprobador, nombre: U32) -> Bool {
     let n = declarada(ref c, nombre);
-    tipos.es_error(ref c.t, nombre) or n != 0 and forma(ref c, n) != Forma.Funcion
+    tipos.es_del_preludio(ref c.t, nombre) or n != 0 and forma(ref c, n) != Forma.Funcion
 }
 
 /// La lista de sus parámetros de tipo, o 0. Las regiones de una función también van en ella.
@@ -346,6 +346,9 @@ pub fn es_un_tamano(t: ref Text) -> Bool effects { alloc } {
     t != "0" and (b.len() < 20 or (b.len() == 20 and t <= "18446744073709551615"))
 }
 
+/// Si un Array de este tamaño cabe en la pila, que es de 8 MB: con el tope, el mayor ocupa 1 MB.
+fn cabe_en_la_pila(t: ref Text) -> Bool { t.len() < 5 or (t.len() == 5 and t <= "65536") }
+
 /// Si un valor de este tipo se copia solo.
 pub fn se_copia(c: mut Comprobador, t: U32) -> Bool effects { alloc } {
     if t == 0 { return true; }
@@ -387,7 +390,7 @@ pub fn mira_tipo(c: mut Comprobador, t: U32, f: U32, guardado: Bool, dentro: Boo
             );
         }
         if args != 1 or not tipos.es_llave(ref c.t, tipos.nombre(ref c.t, tipos.arg(ref c.t, t, 0))) {
-            mal(mut c, "E0702", "Key necesita un tipo de llave: Clock, Console, FsRead, FsWrite, Run", f);
+            mal(mut c, "E0702", "Key necesita un tipo de llave: Clock, Console, FsRead, FsWrite, Listen, Run", f);
         }
         return ();
     }
@@ -437,6 +440,17 @@ pub fn mira_array(c: mut Comprobador, t: U32, f: U32, guardado: Bool) effects { 
     }
     if not bien {
         mal(mut c, "E0702", "Array lleva un tipo y un tamaño, un número mayor que 0: Array[U64, 16]", f);
+        return ();
+    }
+    let cuantos = texto(ref c, tipos.nombre(ref c.t, tipos.arg(ref c.t, t, 1)));
+    if es_un_tamano(ref cuantos) and not cabe_en_la_pila(ref cuantos) {
+        mal_con(
+            mut c,
+            "E0702",
+            f"un Array vive en la pila y lleva como mucho 65536 elementos, no {cuantos}",
+            f,
+            arregla("usar_lista", "usa List[...], que vive en el montón (pide alloc)"),
+        );
         return ();
     }
     let de = tipos.arg(ref c.t, t, 0);

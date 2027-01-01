@@ -128,6 +128,28 @@ fn etiqueta(q: ref Maquina, v: ref Valor) -> Text effects { alloc } {
     }
 }
 
+/// Lo que entra o sale por la red: de los bytes, solo cuántos son.
+fn en_red(q: ref Maquina, v: ref Valor) -> Text effects { alloc } {
+    if v.clase == Clase.Lista and valores.cuantos(ref q.p.m, ref v) > 0 {
+        let hay = valores.cuantos(ref q.p.m, ref v);
+        if valores.uno_de(ref q.p.m, ref v, 0).clase != Clase.Variante { return f"{hay} bytes"; }
+        let mut da = "[";
+        for k in 0..(if hay < 100 { hay } else { 100 }) {
+            let x = valores.uno_de(ref q.p.m, ref v, k);
+            let con = valores.uno_de(ref q.p.m, ref x, 0);
+            if k > 0 { da += ", "; }
+            da += f"{nombres.texto(ref q.p.t.c.t.nombres, x.otro)}({dice(ref q, ref con)}";
+            if valores.cuantos(ref q.p.m, ref x) > 1 {
+                let suyos = valores.uno_de(ref q.p.m, ref x, 1);
+                da += f", {valores.cuantos(ref q.p.m, ref suyos)} bytes";
+            }
+            da += ")";
+        }
+        return valores.acorta(da + "]");
+    }
+    etiqueta(ref q, ref v)
+}
+
 /// Un valor en un mensaje.
 fn dice(q: ref Maquina, v: ref Valor) -> Text effects { alloc } {
     valores.escribe_dentro(ref q.p.m, ref q.p.t.c.t.nombres, ref v)
@@ -514,13 +536,13 @@ fn contrato(q: mut Maquina, i: ref Instr) effects { alloc } {
 
 // --- los métodos ---
 
-/// `write_bytes` con algo que no es un byte: se dice antes de tocar el disco. Las listas no llevan el tipo de lo que hay dentro.
-fn son_bytes(q: mut Maquina, i: ref Instr, l: ref Valor) -> Bool effects { alloc } {
+/// Una lista con algo que no es un byte, en el argumento `a`: se dice antes de usar la llave. Las listas no llevan el tipo de lo que
+/// hay dentro.
+fn son_bytes(q: mut Maquina, a: U32, l: ref Valor) -> Bool effects { alloc } {
     for k in 0..valores.cuantos(ref q.p.m, ref l) {
         let v = valores.uno_de(ref q.p.m, ref l, k);
         let n = valores.entero(ref v);
         if enteros.cabe(ref n, 0) { continue; }
-        let a = q.p.codigo.citas[i.c].segundo;
         let suyo = base.hijo(ref q.p.t.c, a, 0);
         let en = if base.forma(ref q.p.t.c, suyo) == Forma.Elementos and k < base.cuantos(ref q.p.t.c, suyo) {
             base.hijo(ref q.p.t.c, suyo, k)
@@ -541,8 +563,9 @@ fn metodo(
     escribir: ref Key[FsWrite],
     programas: ref Key[Run],
     reloj: ref Key[Clock],
-) effects { alloc, fs.read, fs.write, process.run, clock.read } {
-    let a = saca_varios(mut q, i.b);
+    red: ref Key[Listen],
+) effects { alloc, fs.read, fs.write, process.run, clock.read, net.listen } {
+    let mut a = saca_varios(mut q, i.b);
     let v = saca(mut q);
     if i.a == traduce.ninguno() {
         interno(mut q, "método desconocido", i.ficha);
@@ -559,7 +582,16 @@ fn metodo(
         }
         return;
     }
-    if cual == Met.GuardaBytes and not son_bytes(mut q, ref i, ref a[1]) { return; }
+    if cual == Met.GuardaBytes {
+        let segundo = q.p.codigo.citas[i.c].segundo;
+        if not son_bytes(mut q, segundo, ref a[1]) { return; }
+    }
+    if cual == Met.Espera {
+        // No se espera más allá del plazo.
+        let ahora = reloj.now_ms();
+        let queda = if q.hasta > ahora { q.hasta - ahora + 1 } else { 1 };
+        if a[0].m > queda { a[0] = valores.natural(queda); }
+    }
     let k = q.p.m.llaves[v.m].copy();
     let r = llaves.usa(
         mut q.p.m,
@@ -572,6 +604,7 @@ fn metodo(
         ref escribir,
         ref programas,
         ref reloj,
+        ref red,
     );
     let x = match r {
         Ok(x) => x.copy(),
@@ -580,9 +613,11 @@ fn metodo(
             return;
         },
     };
+    if cual == Met.Espera and not mira_hora(mut q, i.ficha, ref reloj) { return; }
     let funcion = actual(ref q);
     let suya = llaves.etiqueta(ref k);
-    let da = etiqueta(ref q, ref x);
+    let de_red = k.tipo == "Listen";
+    let da = if de_red { en_red(ref q, ref x) } else { etiqueta(ref q, ref x) };
     if cual == Met.Restringe {
         if evento(mut q, "restriccion") {
             json.quiza(mut q.j, "fn", ref funcion);
@@ -600,7 +635,7 @@ fn metodo(
         json.texto(mut q.j, "variable", ref q.p.codigo.citas[i.c].var);
         json.abre(mut q.j, "detalle", "[");
         for y in a {
-            let como = etiqueta(ref q, ref y);
+            let como = if de_red { en_red(ref q, ref y) } else { etiqueta(ref q, ref y) };
             json.texto(mut q.j, "", ref como);
         }
         json.cierra(mut q.j, "]");
@@ -651,7 +686,8 @@ fn hace(
     escribir: ref Key[FsWrite],
     programas: ref Key[Run],
     reloj: ref Key[Clock],
-) effects { alloc, fs.read, fs.write, process.run, clock.read } {
+    red: ref Key[Listen],
+) effects { alloc, fs.read, fs.write, process.run, clock.read, net.listen } {
     match i.que {
         Haz.Constante => mete(mut q, q.p.codigo.constantes[i.a].copy()),
         Haz.Local => {
@@ -862,7 +898,19 @@ fn hace(
             let da = valores.de_lista(mut q.p.m, l);
             mete(mut q, da);
         },
-        Haz.Metodo => metodo(mut q, ref i, ref leer, ref escribir, ref programas, ref reloj),
+        Haz.EnRed => {
+            let llave = q.pila[q.pila.len() - 1 - i.a].copy();
+            if llave.clase != Clase.Llave or q.p.m.llaves[llave.m].tipo != "Listen" { return; }
+            let v = arriba(ref q);
+            if v.clase == Clase.Lista {
+                let _bien = son_bytes(mut q, i.b, ref v);
+                return;
+            }
+            let n = valores.entero(ref v);
+            // 3 es U64.
+            if not enteros.cabe(ref n, 3) { para(mut q, metodos.desborda(enteros.escribe(ref n), 3), i.ficha); }
+        },
+        Haz.Metodo => metodo(mut q, ref i, ref leer, ref escribir, ref programas, ref reloj, ref red),
         Haz.EnTexto => {
             let v = saca(mut q);
             if v.clase == Clase.Texto {
@@ -917,15 +965,10 @@ fn pide(q: mut Maquina, negar: ref List[Text]) -> Result[U64, Fallo] effects { a
             continue;
         }
         if negar.contains(como) {
-            let por = if como == "Run" {
-                ": lo que se lanza tiene todos tus permisos, así que se pide con --allow Run"
-            } else {
-                ""
-            };
             return Err(Fallo {
                 codigo: "R0007",
                 tipo: "llave_denegada",
-                mensaje: f"el sistema no concede la llave {como}{por}",
+                mensaje: tipos.no_concedida(ref como),
                 arreglos: [],
                 funcion: "main",
                 ficha: base.ficha(ref q.p.t.c, p),
@@ -947,7 +990,8 @@ pub fn ejecuta(
     escribir: ref Key[FsWrite],
     programas: ref Key[Run],
     reloj: ref Key[Clock],
-) -> Ejecutado effects { alloc, fs.read, fs.write, process.run, clock.read } {
+    red: ref Key[Listen],
+) -> Ejecutado effects { alloc, fs.read, fs.write, process.run, clock.read, net.listen } {
     let Como { negar, limite, mundo } = como;
     let plazo: U64 = if limite > 0.0 and limite < 1000000000.0 { (limite * 1000.0).to_i64() }
         else if limite > 0.0 { 1000000000000 }
@@ -977,7 +1021,7 @@ pub fn ejecuta(
             while not q.parado and not q.marcos.is_empty() {
                 let i = q.p.codigo.instr[q.pc].copy();
                 q.pc += 1;
-                hace(mut q, ref i, ref leer, ref escribir, ref programas, ref reloj);
+                hace(mut q, ref i, ref leer, ref escribir, ref programas, ref reloj, ref red);
             }
         },
         Err(f) => {
@@ -1014,7 +1058,7 @@ pub fn ejecuta(
         parado: _,
     } = q;
     da.fallo = fallo;
-    let Mundo { lineas: _, leidas: _, salida, carpeta: _ } = w;
+    let Mundo { lineas: _, leidas: _, salida, carpeta: _, puertas: _ } = w;
     da.salida = salida;
     Ejecutado { p: p, j: j, fin: da }
 }

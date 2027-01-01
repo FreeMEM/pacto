@@ -902,7 +902,7 @@ impl<'a> Comprobador<'a> {
                 if nombre == "ruta_c" {
                     self.pide_unsafe("sacar una ruta de su llave", pos);
                 }
-                if matches!(nombre, "read_text" | "read_bytes" | "list" | "read_line" | "ruta_c" | "run" | "run_with") {
+                if matches!(nombre, "read_text" | "read_bytes" | "list" | "read_line" | "ruta_c" | "run" | "run_with" | "wait") {
                     self.need_effect("alloc", pos, &format!("'{nombre}' (da un texto o una lista nuevos)"));
                 }
                 if args.len() != arity {
@@ -915,6 +915,10 @@ impl<'a> Comprobador<'a> {
                     }
                     let t = self.expr(&a.expr, false, false);
                     self.mira_valor(&a.expr, &t);
+                    if let Some(pide) = recibe_llave(&kd, nombre, i) {
+                        self.expect_type(&Some(pide), &t, a.pos, &format!("argumento de '{nombre}'"));
+                        continue;
+                    }
                     if nombre == "write_bytes" && i == 1 {
                         let bytes = Some(ty_args("List", vec![Some(ty("U8"))]));
                         if t.is_some() && !self.compatible(&bytes, &t) {

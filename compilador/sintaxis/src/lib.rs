@@ -6,6 +6,7 @@ pub mod formato;
 pub mod lexico;
 pub mod modulos;
 pub mod proceso;
+pub mod red;
 pub mod py;
 
 pub use analizar::{analizar, analizar_fichero};

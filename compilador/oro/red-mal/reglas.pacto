@@ -1,0 +1,23 @@
+// Lo que pide la llave de la red.
+module reglas
+
+enum NetEvent { Mio }
+
+fn sin_efecto(red: ref Key[Listen]) -> Result[(), NetError] { red.listen(80) }
+
+fn sin_reservar(red: ref Key[Listen]) -> U64 effects { net.listen } { red.wait(1).len() }
+
+fn mal(red: ref Key[Listen]) effects { net.listen, alloc } {
+    let _a = red.listen("80");
+    let _b = red.send(1, "hola");
+    let _c = red.send(1);
+    let b: List[U8] = [1];
+    let _d = red.send(1, ref b);
+    red.escucha(80);
+    let _e = red.restrict(true);
+    let _f: Text = red.wait(5);
+}
+
+fn faltan(e: ref NetEvent) -> U64 { match e { NetEvent.Open(con) => con, NetEvent.Closed(con) => con, } }
+
+fn main(red: Key[Listen]) effects { net.listen, alloc } { mal(ref red); }

@@ -1800,9 +1800,39 @@ pub fn metodo_de_llave(c: mut Comprobador, llave: ref Text, m: ref Text) -> Opti
             let t = tipos.solo(mut c.t, k);
             Some(DeLlave { efecto: "", aridad: 1, da: uno(mut c, clase, t) })
         },
+        // La red: una conexión es un número que no se repite.
+        "Listen.listen" => Some(DeLlave { efecto: "net.listen", aridad: 1, da: de_red(mut c) }),
+        "Listen.send" => Some(DeLlave { efecto: "net.listen", aridad: 2, da: de_red(mut c) }),
+        "Listen.wait" => {
+            let suceso = c.t.s.netevent;
+            let suceso = tipos.solo(mut c.t, suceso);
+            Some(DeLlave { efecto: "net.listen", aridad: 1, da: uno(mut c, lista, suceso) })
+        },
+        "Listen.close" => Some(DeLlave { efecto: "net.listen", aridad: 1, da: unidad }),
+        "Listen.restrict" => {
+            let k = nombres.numero(mut c.t.nombres, ref "Listen");
+            let t = tipos.solo(mut c.t, k);
+            Some(DeLlave { efecto: "", aridad: 1, da: uno(mut c, clase, t) })
+        },
         "Clock.now_ms" => Some(DeLlave { efecto: "clock.read", aridad: 0, da: u64 }),
         _ => None,
     }
+}
+
+/// `Result[(), NetError]`.
+fn de_red(c: mut Comprobador) -> U32 effects { alloc } {
+    let res = c.t.s.resultado;
+    let unidad = c.t.b.unidad;
+    let malo = c.t.s.neterror;
+    let malo = tipos.solo(mut c.t, malo);
+    dos(mut c, res, unidad, malo)
+}
+
+/// Lo que recibe un método de `Key[Listen]` en su argumento `k`: números y bytes.
+pub fn recibe_en_red(c: mut Comprobador, m: ref Text, k: U64) -> U32 effects { alloc } {
+    let u8 = c.t.b.u8;
+    let lista = c.t.s.lista;
+    if m == "send" and k == 1 { uno(mut c, lista, u8) } else { c.t.b.u64 }
 }
 
 fn usa_llave(c: mut Comprobador, n: U32, b: U32, m: ref Text) -> U32 effects { alloc } {
@@ -1827,7 +1857,8 @@ fn usa_llave(c: mut Comprobador, n: U32, b: U32, m: ref Text) -> U32 effects { a
             or m == "read_line"
             or m == "ruta_c"
             or m == "run"
-            or m == "run_with" {
+            or m == "run_with"
+            or m == "wait" {
         pide_efecto(mut c, ref "alloc", f, f"'{m}' (da un texto o una lista nuevos)");
     }
     if cuantos(ref c, n) - 1 != s.aridad { mal(mut c, "E0701", f"'{m}' recibe {s.aridad} argumento(s)", f); }
@@ -1839,6 +1870,11 @@ fn usa_llave(c: mut Comprobador, n: U32, b: U32, m: ref Text) -> U32 effects { a
         sin_modo(mut c, arg, "los métodos de las llaves reciben valores");
         let t = mira(mut c, x);
         se_mira_valor(mut c, x, t);
+        if como == "Listen" {
+            let quiere = recibe_en_red(mut c, ref m, k - 1);
+            genericos.espera(mut c, quiere, t, donde, f"argumento de '{m}'");
+            continue;
+        }
         if m == "write_bytes" and k == 2 {
             let lista = c.t.s.lista;
             let u8 = c.t.b.u8;

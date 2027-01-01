@@ -1,0 +1,10 @@
+// Una llave limitada a una puerta no se limita a otra.
+module amplia
+
+fn main(red: Key[Listen], c: Key[Console]) effects { net.listen, console.print, alloc } {
+    let una = red.restrict(8080);
+    let la_misma = una.restrict(8080);
+    c.print(la_misma.listen(8081));
+    c.print(la_misma.wait(1).len());
+    let _otra = la_misma.restrict(8081);
+}

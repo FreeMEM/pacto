@@ -1,6 +1,6 @@
 # Red y servidor web: diseño (F9)
 
-Fecha: 2026-12-25. Estado: **propuesto**, a la espera de que Francisco lo apruebe. No hay nada programado.
+Fecha: 2026-12-25. Estado: aprobado por Francisco el mismo día.
 
 El plan aceptado el 2026-12-24 acaba en un servidor web pequeño: red y muchos a la vez, para AliadaOS. Hoy un programa de Pacto no puede usar la red de ninguna forma. Este documento dice qué se añade al lenguaje, qué se escribe en Pacto encima y en qué orden.
 
@@ -31,6 +31,8 @@ Se propone una llave nueva, `Key[Listen]`, que **el sistema no da si no se le di
 - `--allow Listen=0.0.0.0:8080`: esa puerta, desde cualquier sitio. Hay que escribirlo entero.
 - `--allow Listen`: cualquier puerta, solo desde esta máquina.
 
+Se puede repetir; de una misma puerta manda el último que la nombra.
+
 Sin ella, el programa no arranca (R0007), y el mensaje dice qué escribir.
 
 ## Lo que se añade al lenguaje
@@ -56,14 +58,15 @@ enum NetError {
     InUse,
     Denied,
     Closed,
-    Invalid(motivo: Text),
+    Invalid(reason: Text),
 }
 ```
 
 - **La llave lleva las conexiones.** No hay un tipo "conexión": una es un número que no se repite nunca. Así se guarda en una lista sin reglas nuevas de propiedad, y usar una que ya se cerró es un error (`Closed`), no un fallo de memoria. Al acabar el programa se cierra todo.
 - **`wait(ms)`** espera hasta que haya algo, o ese tiempo, y da todo lo que haya. De cada conexión, en su orden.
 - **`send`** no espera: guarda lo que no cabe y lo manda según se pueda.
-- **`close`** cierra cuando se haya mandado lo pendiente.
+- **`close`** cierra cuando se haya mandado lo pendiente, y espera un poco a que el otro lo lea.
+- **`Closed`** quiere decir que el otro no va a mandar más. Lo que se le mande antes del siguiente `wait` aún le llega: hay quien manda su petición, cierra su lado y se queda escuchando.
 
 ### Los límites
 
@@ -71,7 +74,7 @@ Los pone el sistema, no el programa, para que nadie de fuera pueda agotar la mem
 
 - 1024 conexiones a la vez. Las demás esperan en la cola del sistema.
 - 64 KB de cada conexión en cada `wait`. Lo demás se queda en el sistema operativo, y quien manda tiene que esperar.
-- 1 MB pendiente de mandar. Si el otro no lee y se pasa, se cierra.
+- 1 MB pendiente de mandar. Si el otro no lee y, con eso ya esperando, se le manda más, se cierra. Una respuesta de más de 1 MB sí cabe, si no hay nada delante.
 
 Los tiempos de espera son de la biblioteca de HTTP, que sabe qué es ir lento.
 
@@ -129,7 +132,7 @@ fn main(red: Key[Listen], reloj: Key[Clock]) -> Result[(), NetError] effects { n
 
 | Fase | Qué | Se acaba cuando |
 | --- | --- | --- |
-| F9.1 | `Key[Listen]` en los dos compiladores | Un servidor de eco aguanta 1.000 conexiones a la vez, y otro que no lee no le hace gastar más memoria |
+| F9.1 (hecha) | `Key[Listen]` en los dos compiladores | Un servidor de eco aguanta 1.000 conexiones a la vez, y otro que no lee no le hace gastar más memoria |
 | F9.2 | `bibliotecas/http.pacto` | Contesta bien a `curl` y a peticiones rotas, partidas por cualquier byte y al azar |
 | F9.3 | `ejemplos/web.pacto` y su medida en `bancos/` | Sirve una carpeta y una lista de notas en JSON, y se sabe cuánto da frente a uno igual en C |
 

@@ -30,6 +30,8 @@ pub struct KeyV {
     pub root: PathBuf,
     /// El único programa que lanza una llave `Run` limitada.
     pub solo: Option<String>,
+    /// La única puerta que abre una llave `Listen` limitada, como la da `red::limita`: 0, cualquiera.
+    pub puerta: i32,
 }
 
 #[derive(Debug, Clone)]

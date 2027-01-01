@@ -3,6 +3,7 @@
 
 mod arbol;
 mod pasos;
+mod puerta;
 #[allow(dead_code)]
 #[path = "../src/salida.rs"]
 mod salida;
@@ -10,6 +11,7 @@ mod tipado;
 
 use pacto_sintaxis::modulos::cargar;
 use pacto_sintaxis::lexico::{Tk, tokenize};
+use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
@@ -81,14 +83,20 @@ fn por_su_valor(l: &str) -> String {
     format!("{linea} {col} {clase} {:?}", n.as_bytes())
 }
 
-/// Compila `propio/<cual>.pacto`. Da su carpeta, para lo que escriba la prueba, y el ejecutable.
+/// Compila `propio/<cual>.pacto`. Da su carpeta, para lo que escriba la prueba, y el ejecutable. Cada uno se compila una
+/// sola vez: si lo hicieran varias pruebas a la vez, una lo lanzaría mientras otra lo escribe.
 fn compila(cual: &str) -> (PathBuf, PathBuf) {
+    use std::sync::{Arc, Mutex, OnceLock};
+    static HECHOS: Mutex<BTreeMap<String, Arc<OnceLock<()>>>> = Mutex::new(BTreeMap::new());
     let d = Path::new(env!("CARGO_TARGET_TMPDIR")).join(format!("propio-{cual}"));
-    std::fs::create_dir_all(&d).unwrap();
     let bin = d.join("programa");
-    let o = Command::new(env!("CARGO_BIN_EXE_pacto")).args(["build", &format!("propio/{cual}.pacto"), "-o", bin.to_str().unwrap()])
-        .env("PACTO_RT", biblioteca()).current_dir(repo()).output().unwrap();
-    assert!(o.status.success() && o.stderr.is_empty(), "{}", String::from_utf8_lossy(&o.stderr));
+    let suyo = HECHOS.lock().unwrap().entry(cual.to_string()).or_default().clone();
+    suyo.get_or_init(|| {
+        std::fs::create_dir_all(&d).unwrap();
+        let o = Command::new(env!("CARGO_BIN_EXE_pacto")).args(["build", &format!("propio/{cual}.pacto"), "-o", bin.to_str().unwrap()])
+            .env("PACTO_RT", biblioteca()).current_dir(repo()).output().unwrap();
+        assert!(o.status.success() && o.stderr.is_empty(), "{}", String::from_utf8_lossy(&o.stderr));
+    });
     (d, bin)
 }
 
@@ -845,6 +853,10 @@ fn la_traza_cuenta_lo_mismo() {
         mira(r, &[]);
         // Las llaves que se niegan y las que hay que pedir, y solo comprobar.
         if r.contains("oro/lanza") { mira(r, &["--allow", "Run"]); }
+        if r.contains("oro/red/") {
+            mira(r, &["--allow", "Listen"]);
+            mira(r, &["--allow", "Listen=8081"]);
+        }
         if r.starts_with("ejemplos") || r.contains("oro/extra") {
             mira(r, &["--deny", "Console"]);
             mira(r, &["--sin-ejecutar"]);
@@ -1126,4 +1138,61 @@ fn los_enteros_cuentan_igual() {
     let mal: Vec<String> = (0..lineas.len()).filter(|i| suyas[*i] != esperado[*i])
         .map(|i| format!("{}: pacto {:?}, rust {:?}", lineas[i], suyas[i], esperado[i])).collect();
     assert!(mal.is_empty(), "{} distintas:\n{}", mal.len(), mal.iter().take(30).cloned().collect::<Vec<_>>().join("\n"));
+}
+
+/// La traza de un programa que atiende a alguien de verdad por la red: los mismos eventos, sin los bytes, y las mismas puertas.
+#[test]
+fn la_traza_atiende_por_la_red() {
+    use std::io::{Read, Write};
+    let (d, bin) = compila("orden");
+    let puerta = puerta::libre();
+    let p = d.join("atiende.pacto");
+    std::fs::write(&p, format!("module m
+fn main(red: Key[Listen], c: Key[Console]) -> Result[(), NetError] effects {{ net.listen, console.print, alloc }} {{
+    c.print(red.listen(9));
+    red.listen({puerta})?;
+    let mut hay: U64 = 0;
+    while hay < 100000 {{
+        for e in red.wait(5000) {{
+            match e {{
+                NetEvent.Open(con) => c.print(con),
+                NetEvent.Data(con, bytes) => {{ hay += bytes.len(); let _r = red.send(con, bytes); }},
+                NetEvent.Closed(con) => c.print(con),
+            }}
+        }}
+    }}
+    red.close(1);
+    c.print(red.wait(1));
+    Err(NetError.InUse)
+}}
+")).unwrap();
+    let mut salen = Vec::new();
+    for propio in [true, false] {
+        let mut c = Command::new(env!("CARGO_BIN_EXE_pacto"));
+        if propio { c.env("PACTO_PROPIO", "1").env("PACTO_ORDEN", &bin); }
+        let mut h = c.args(["traza", p.to_str().unwrap(), "--allow", &format!("Listen={puerta}")]).stdout(std::process::Stdio::piped()).spawn().unwrap();
+        let fin = std::time::Instant::now() + std::time::Duration::from_secs(20);
+        let mut s = loop {
+            match std::net::TcpStream::connect(("127.0.0.1", puerta)) {
+                Ok(s) => break s,
+                Err(e) => assert!(std::time::Instant::now() < fin && h.try_wait().unwrap().is_none(), "no abre la puerta: {e}, acabó {:?}", h.try_wait()),
+            }
+            std::thread::sleep(std::time::Duration::from_millis(20));
+        };
+        s.write_all(b"hola").unwrap();
+        s.read_exact(&mut [0; 4]).unwrap();
+        s.write_all(&vec![7; 99996]).unwrap();
+        let mut vuelve = Vec::new();
+        s.read_to_end(&mut vuelve).unwrap();
+        assert_eq!(vuelve, vec![7; 99996]);
+        let v: serde_json::Value = serde_json::from_slice(&h.wait_with_output().unwrap().stdout).unwrap();
+        assert_eq!(v["codigo"], 1, "{v}");
+        // En cuántos trozos llega depende de la prisa que se den.
+        let mut dice: Vec<String> = v["eventos"].as_array().unwrap().iter().filter(|e| e["efecto"] == "net.listen")
+            .map(|e| format!("{} {} {}", e["metodo"], e["detalle"], e["resultado"])).collect();
+        assert!(dice.iter().any(|t| t == r#""wait" ["5000"] "[Data(1, 4 bytes)]""#), "{dice:?}");
+        dice.truncate(5);
+        salen.push((dice, v["salida"].to_string()));
+    }
+    assert_eq!(salen[0], salen[1]);
 }

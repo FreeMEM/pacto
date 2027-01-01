@@ -180,6 +180,7 @@ pub unsafe extern "C" fn pacto_trampa_recursion(g: *const u8, gl: u64, n: u64, l
 /// `msg` es un texto válido.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn pacto_error_main(msg: *const Texto) -> ! {
+    crate::llaves::en_red(|r| r.acaba());
     vacia();
     eprintln!("main terminó con error: {}", unsafe { (*msg).como_str() });
     salir(1)
@@ -187,5 +188,6 @@ pub unsafe extern "C" fn pacto_error_main(msg: *const Texto) -> ! {
 
 #[unsafe(no_mangle)]
 pub extern "C" fn pacto_salir(codigo: i32) -> ! {
+    crate::llaves::en_red(|r| r.acaba());
     salir(codigo)
 }

@@ -42,7 +42,7 @@ type Escrito {
 }
 
 fn uso() -> Text {
-    "Uso:\n  pacto check programa.pacto [--json]\n  pacto resumen programa.pacto\n  pacto explica programa.pacto\n  pacto modelo programa.pacto [--comprobaciones]\n  pacto build programa.pacto [-o SALIDA] [--target x86_64|aarch64|wasm32-wasip1|amigaos4|morphos|powerpc] [--emit-llvm]\n  pacto enlazar BIBLIOTECA [--cabecera FICHERO.h ...] FUNCIÓN ...\n  pacto traza programa.pacto [--root CARPETA] [--deny LLAVE ...] [--allow Run] [--stdin] [--limite SEGUNDOS] [--sin-ejecutar]"
+    "Uso:\n  pacto check programa.pacto [--json]\n  pacto resumen programa.pacto\n  pacto explica programa.pacto\n  pacto modelo programa.pacto [--comprobaciones]\n  pacto build programa.pacto [-o SALIDA] [--target x86_64|aarch64|wasm32-wasip1|amigaos4|morphos|powerpc] [--emit-llvm]\n  pacto enlazar BIBLIOTECA [--cabecera FICHERO.h ...] FUNCIÓN ...\n  pacto traza programa.pacto [--root CARPETA] [--deny LLAVE ...] [--allow Run | Listen=PUERTA ...] [--stdin] [--limite SEGUNDOS] [--sin-ejecutar]"
 }
 
 /// Lo que dice una variable de entorno, si está.
@@ -565,7 +565,8 @@ fn main(
     escribir: Key[FsWrite],
     programas: Key[Run],
     reloj: Key[Clock],
-) -> U8 effects { alloc, console.print, console.read, fs.read, fs.write, process.run, clock.read } {
+    red: Key[Listen],
+) -> U8 effects { alloc, console.print, console.read, fs.read, fs.write, process.run, clock.read, net.listen } {
     let mut en = "";
     let mut suyos: List[Text] = [];
     for k in 0..args.len() {
@@ -591,7 +592,7 @@ fn main(
                 return 2;
             }
             match traza.pide(ref args) {
-                Ok(q) => traza.traza(q, ref en, ref out, ref leer, ref escribir, ref programas, ref reloj),
+                Ok(q) => traza.traza(q, ref en, ref out, ref leer, ref escribir, ref programas, ref reloj, ref red),
                 Err(e) => {
                     out.print_error(e);
                     2

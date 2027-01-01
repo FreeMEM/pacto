@@ -332,6 +332,13 @@ impl<'a> Comprobador<'a> {
                 self.err("E0702", "tipo_desconocido", "Array lleva un tipo y un tamaño, un número mayor que 0: Array[U64, 16]", donde);
                 return;
             }
+            // Vive en la pila, que es de 8 MB: con el tope, el mayor ocupa 1 MB.
+            if tn.args[1].nombre.parse::<u64>().is_ok_and(|v| v > TOPE_DE_ARRAY) {
+                self.err_con("E0702", "tipo_desconocido",
+                             format!("un Array vive en la pila y lleva como mucho {TOPE_DE_ARRAY} elementos, no {}", tn.args[1].nombre), donde,
+                             vec![Arreglo::nuevo("usar_lista", "usa List[...], que vive en el montón (pide alloc)")]);
+                return;
+            }
             self.check_type_node(&tn.args[0], donde, in_storage, true);
             if !self.is_copy(&Some(from_node(&tn.args[0]))) {
                 self.err_con("E0702", "tipo_desconocido",
