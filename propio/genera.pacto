@@ -1477,6 +1477,25 @@ fn metodo(g: mut Gen, x: mut Escribe, p: ref Paso, k: U32) -> Text effects { all
             let e = apunta(mut g, mut x, otro);
             por_salida(mut x, ref "pacto_texto_join", f"ptr {d}, ptr {e}")
         },
+        "con_decimales" => {
+            let v = vale(mut g, mut x, o);
+            let d = ayudantes.a_double(mut x.c, v, moldes.bits(mut g, t));
+            let n = vale(mut g, mut x, otro);
+            por_salida(mut x, ref "pacto_texto_con_decimales", f"double {d}, i64 {n}")
+        },
+        "en_base" => {
+            let v = en_i64(mut g, mut x, ref p, 0);
+            let sin_signo = if moldes.con_signo(mut g, t) { 0 } else { 1 };
+            let letra = vale(mut g, mut x, otro);
+            por_salida(mut x, ref "pacto_texto_en_base", f"i64 {v}, i32 {sin_signo}, i32 {letra}")
+        },
+        "ajusta" => {
+            let d = apunta(mut g, mut x, o);
+            let ancho = vale(mut g, mut x, otro);
+            let lado = vale(mut g, mut x, arg(ref g, ref p, 2));
+            linea(mut x.c, f"call void @pacto_texto_ajusta(ptr {d}, i64 {ancho}, i32 {lado})");
+            "0"
+        },
         "to_lower" => {
             let d = apunta(mut g, mut x, o);
             por_salida(mut x, ref "pacto_texto_lower", f"ptr {d}")

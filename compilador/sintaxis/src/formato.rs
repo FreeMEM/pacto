@@ -1,6 +1,6 @@
 //! Convierte nodos otra vez en texto (para contratos, explicaciones y trazas), como `pacto/formato.py`.
 
-use crate::ast::{Arg, Cada, EN_TEXTO, Expr, ExprK, LLENA, Modo, TROZO, Tipo};
+use crate::ast::{Arg, COMO, Cada, EN_TEXTO, Expr, ExprK, LLENA, Modo, TROZO, Tipo};
 
 fn prec(op: &str) -> u8 {
     match op {
@@ -48,6 +48,13 @@ fn fmt(e: &Expr, parent: u8) -> String {
         ExprK::Index { base, idx } => format!("{}[{}]", fmt(base, 11), fmt(idx, 0)),
         ExprK::Call { callee, args } => format!("{}({})", fmt(callee, 11), fmt_args(args)),
         ExprK::Method { recv, nombre, .. } if nombre == EN_TEXTO => fmt(recv, 11),
+        ExprK::Method { recv, nombre, args } if nombre == COMO => {
+            let trozo = |(k, a): (usize, &Arg)| match &a.expr.k {
+                ExprK::Str(s) if k % 2 == 0 => s.clone(),
+                _ => format!("{{{}}}", fmt(&a.expr, 0)),
+            };
+            format!("f\"{{{}{}}}\"", fmt(recv, 0), args.iter().enumerate().map(trozo).collect::<String>())
+        }
         ExprK::Method { recv, nombre, args } if nombre == TROZO => format!("{}[{}..{}]", fmt(recv, 11), fmt(&args[0].expr, 0), fmt(&args[1].expr, 0)),
         ExprK::Extremo => String::new(),
         ExprK::Method { recv, nombre, args } if nombre == LLENA => format!("[{}; {}]", fmt(recv, 0), fmt(&args[0].expr, 0)),

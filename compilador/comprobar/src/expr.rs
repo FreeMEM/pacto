@@ -4,6 +4,7 @@ use crate::generico::{abierto, fijar_dentro, fundir, sin_fijar, sustituir, Soluc
 use crate::tipos::*;
 use crate::Comprobador;
 use pacto_sintaxis::ast::*;
+use pacto_sintaxis::medidas::{self, Cuanto};
 use pacto_sintaxis::costumbres::en_pacto;
 use pacto_sintaxis::{Arreglo, Pos};
 
@@ -46,7 +47,7 @@ fn metodo_valor(n: &str) -> Option<(Option<&'static [&'static str]>, usize, bool
         "starts_with" | "ends_with" => (Some(&["Text"]), 1, false),
         // De `List[Text]`: un solo texto, con otro entre cada dos.
         "join" => (Some(&["List"]), 1, false),
-        "to_text" | "copy" | EN_TEXTO => (None, 0, false),
+        "to_text" | "copy" | EN_TEXTO | COMO => (None, 0, false),
         // `len` cuenta caracteres; esto, los bytes en UTF-8.
         "byte_len" => (Some(&["Text"]), 0, false),
         // Un texto en sus bytes de UTF-8, y al revés (None si no lo son).
@@ -82,7 +83,7 @@ fn ret_metodo(n: &str, r: &T, a: &[T]) -> T {
         "remove" => elem(r),
         "pop" | "get" => Some(ty_args("Option", vec![elem(r)])),
         "split" | "lines" => Some(ty_args("List", vec![text_t()])),
-        "trim" | "to_upper" | "to_lower" | "join" | "to_text" | EN_TEXTO => text_t(),
+        "trim" | "to_upper" | "to_lower" | "join" | "to_text" | EN_TEXTO | COMO => text_t(),
         "copy" | "take" => r.clone(),
         "parse_float" => Some(ty_args("Option", vec![Some(ty("F64"))])),
         "to_f64" => Some(ty("F64")),
@@ -1248,7 +1249,7 @@ impl<'a> Comprobador<'a> {
             return self.menor_o_mayor((recv, &rt), nombre, args, pos);
         }
         // Lo que copia, compara o escribe un valor no vale para un `T` cualquiera; sobre un `T` suelto, nada.
-        if self.es_param(&rt) || matches!(nombre, "copy" | "get" | "unwrap_or" | "contains" | "to_text" | EN_TEXTO) {
+        if self.es_param(&rt) || matches!(nombre, "copy" | "get" | "unwrap_or" | "contains" | "to_text" | EN_TEXTO | COMO) {
             let suelto = self.es_param(&rt);
             // Copiar sí, si lo que hay dentro se copia (`T: Copy`).
             let copia = matches!(nombre, "copy" | "get" | "unwrap_or") && !self.tiene_param_sin_copia(&rt);
@@ -1259,7 +1260,7 @@ impl<'a> Comprobador<'a> {
                              vec![Arreglo::nuevo("pedir_orden", format!("escribe '{}: Ord' en la firma de la función", rep(&rt)))]);
                 return None;
             }
-            let que = if nombre == EN_TEXTO { "escribirlo en un texto".to_string() } else { format!("'{nombre}'") };
+            let que = if matches!(nombre, EN_TEXTO | COMO) { "escribirlo en un texto".to_string() } else { format!("'{nombre}'") };
             if !copia && !busca && self.pide_param(&rt, &que, pos) && suelto {
                 return None;
             }
@@ -1271,7 +1272,7 @@ impl<'a> Comprobador<'a> {
         }
         if let Some(b) = &bt
             && b.name == "Key" {
-                if nombre == EN_TEXTO {
+                if matches!(nombre, EN_TEXTO | COMO) {
                     self.err("E0707", "tipos_incompatibles", "una llave no se escribe en un texto", pos);
                     return text_t();
                 }
@@ -1360,7 +1361,7 @@ impl<'a> Comprobador<'a> {
             && bt.as_ref().is_some_and(|b| b.name == "List") && !self.compatible(&Some(ty_args("List", vec![Some(ty(de))])), &bt) {
             self.err("E0707", "tipos_incompatibles", format!("'{nombre}' es de List[{de}] y esto es {}", rep(&bt)), pos);
         }
-        if args.len() != arity {
+        if args.len() != arity && nombre != COMO {
             self.err("E0701", "aridad", format!("'{nombre}' recibe {arity} argumento(s)"), pos);
         }
         if mutates
@@ -1396,6 +1397,9 @@ impl<'a> Comprobador<'a> {
         if let Some(k) = mete.filter(|k| ats.get(*k).is_some_and(Self::has_key)) {
             self.key_hidden(args[k].pos);
         }
+        if nombre == COMO {
+            self.mira_como(&bt, args, &ats);
+        }
         for (k, at) in ats.iter().enumerate().take(arity) {
             let Some(b) = &bt else { break };
             let el = b.args.first().cloned();
@@ -1420,6 +1424,34 @@ impl<'a> Comprobador<'a> {
             }
         }
         ret_metodo(nombre, &bt, &ats)
+    }
+
+    /// Lo que va detrás de los dos puntos de `{x:.2}`, si es de los valores de ese tipo y sus números son enteros.
+    fn mira_como(&mut self, bt: &T, args: &[Arg], ats: &[T]) {
+        let Some((como, ancho, decimales)) = medidas::abre(args) else { return };
+        if let Some(b) = bt {
+            let entero = es_entero(&b.name) || b.name == "IntLit";
+            let decimal = matches!(b.name.as_str(), "F32" | "F64" | "FloatLit");
+            let mal = if como.decimales != Cuanto::Nada && !decimal {
+                Some((format!("{b} no tiene decimales: el '.' dice cuántos se escriben"),
+                      if entero { "quítalo, o pasa antes el número con to_f64()" } else { "quítalo: el ancho va sin punto" }))
+            } else if como.base.is_some() && !entero {
+                Some((format!("en base 16 y en base 2 se escriben los enteros, y esto es {b}"),
+                      if decimal { "pásalo antes con to_i64()" } else { "quita la letra" }))
+            } else if como.lado == Some('0') && !entero && !decimal {
+                Some((format!("los ceros de delante son de los números, y esto es {b}"), "sin el 0 se rellena con espacios"))
+            } else {
+                None
+            };
+            if let Some((que, arreglo)) = mal {
+                self.err_con("E0707", "tipos_incompatibles", que, args[0].pos, vec![Arreglo::nuevo("como_escribirlo", arreglo)]);
+            }
+        }
+        let u64 = Some(ty("U64"));
+        for (k, que) in (1..).step_by(2).zip([ancho.map(|_| "el ancho"), decimales.map(|_| "cuántos decimales")].into_iter().flatten()) {
+            self.expect_type(&u64, &ats[k], args[k].pos, que);
+            self.literales(&args[k].expr, &u64, false);
+        }
     }
 }
 

@@ -5,7 +5,7 @@ module propio.lexico level 1
 
 use propio.decimal
 
-pub enum Clase { Entero, Decimal, Texto, Sigue, Nombre, Region, Clave, Signo, Fin }
+pub enum Clase { Entero, Decimal, Texto, Sigue, Como, Nombre, Region, Clave, Signo, Fin }
 
 /// Un trozo del programa con significado (`Sigue`: lo que sigue de un `f"…"` tras una `}`). `texto` es lo que vale: un
 /// texto, sin comillas y con sus escapes resueltos; un
@@ -66,9 +66,12 @@ pub type Lexico {
     comentarios: List[Comentario],
 }
 
-/// Un f"…" sin cerrar: cuántas llaves hay abiertas dentro de su { }, cuántas fichas había al abrirla y dónde empezó.
+/// Un f"…" sin cerrar: cuántas llaves, y cuántos paréntesis y corchetes, hay abiertos dentro de su { }, cuántas fichas había al
+/// abrirla y dónde empezó. `es_medida`: si es un ancho o unos decimales, `{x:>{ancho}}`.
 type Abierto {
     llaves: U64,
+    grupos: U64,
+    es_medida: Bool,
     fichas: U64,
     linea: U64,
     columna: U64,
@@ -289,8 +292,31 @@ fn sigue_f(l: mut Lector, es: Clase) -> Result[(), Fallo] effects { alloc } {
     } else {
         avanza(mut l, hasta + 1);
         l.efes[n].fichas = l.da.fichas.len();
+        l.efes[n].grupos = 0;
     }
     Ok(())
+}
+
+/// Lo que dice cómo se escribe lo de delante, los `:.2` de `{x:.2}`, hasta su '}' o hasta la '{' de un ancho que se calcula. Dice si
+/// es esa '{'.
+fn como(l: mut Lector) -> Result[Bool, Fallo] effects { alloc } {
+    let mut j = l.i;
+    while j < l.b.len() and l.b[j] not in [b'{', b'}', b'"', b'\n'] { j += 1; }
+    let texto = trozo_de(ref l.b, l.i, j);
+    apunta(mut l, Clase.Como, texto, j);
+    let c = byte(ref l.b, j);
+    if c not in [b'{', b'}'] {
+        let ayuda = arregla("cerrar_llave", "ciérrala antes de que acabe el texto: {x:.2}");
+        return Err(fallo("E0001", "falta la '}' de detrás de cómo se escribe", ayuda, l.linea, l.columna));
+    }
+    avanza(mut l, j + 1);
+    if c == b'{' {
+        let n = l.efes.len() - 1;
+        let linea = l.efes[n].linea;
+        let columna = l.efes[n].columna;
+        l.efes.push(Abierto { llaves: 0, grupos: 0, es_medida: true, fichas: l.da.fichas.len(), linea, columna });
+    }
+    Ok(c == b'{')
 }
 
 fn sin_rayas(b: ref List[U8], desde: U64, hasta: U64) -> Text effects { alloc } {
@@ -509,7 +535,14 @@ pub fn lee(fuente: ref Text) -> Result[Lexico, Fallo] effects { alloc } {
         if letra(ref l.b, i) > 0 {
             let j = fin_de_nombre(ref l.b, i);
             if c == b'f' and j == i + 1 and sigue == b'"' {
-                l.efes.push(Abierto { llaves: 0, fichas: 0, linea: l.linea, columna: l.columna });
+                l.efes.push(Abierto {
+                    llaves: 0,
+                    grupos: 0,
+                    es_medida: false,
+                    fichas: 0,
+                    linea: l.linea,
+                    columna: l.columna,
+                });
                 apunta(mut l, Clase.Signo, "f\"", i + 2);
                 sigue_f(mut l, Clase.Texto)?;
                 continue;
@@ -572,10 +605,13 @@ pub fn lee(fuente: ref Text) -> Result[Lexico, Fallo] effects { alloc } {
         }
         // Dentro de las llaves de un f"…", la que sobra devuelve al texto.
         if efes > 0 and c == b'{' { l.efes[efes - 1].llaves += 1; }
-        if efes > 0 and c == b'}' {
-            if l.efes[efes - 1].llaves == 0 {
-                avanza(mut l, i + 1);
-                if l.efes[efes - 1].fichas == l.da.fichas.len() {
+        if efes > 0 and c in [b'(', b'['] { l.efes[efes - 1].grupos += 1; }
+        if efes > 0 and c in [b')', b']'] and l.efes[efes - 1].grupos > 0 { l.efes[efes - 1].grupos -= 1; }
+        if efes > 0 and c in [b'}', b':'] {
+            let Abierto { llaves, grupos, es_medida, fichas, linea: _, columna: _ } = l.efes[efes - 1].copy();
+            if llaves == 0 and (c == b'}' or grupos == 0 and not es_medida) {
+                if c == b'}' { avanza(mut l, i + 1); }
+                if fichas == l.da.fichas.len() {
                     return Err(fallo(
                         "E0001",
                         "unas llaves vacías no dicen qué escribir",
@@ -584,10 +620,13 @@ pub fn lee(fuente: ref Text) -> Result[Lexico, Fallo] effects { alloc } {
                         l.columna,
                     ));
                 }
+                if es_medida { let _cerrado = l.efes.pop(); }
+                // Detrás de la expresión puede decir cómo se escribe, y ahí puede haber otra.
+                if (c == b':' or es_medida) and como(mut l)? { continue; }
                 sigue_f(mut l, Clase.Sigue)?;
                 continue;
             }
-            l.efes[efes - 1].llaves -= 1;
+            if c == b'}' { l.efes[efes - 1].llaves -= 1; }
         }
         let largo: U64 = first(s.len() for s in signos_b if pone(ref l.b, i, ref s)).unwrap_or(0);
         if largo == 0 {

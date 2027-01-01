@@ -7,6 +7,7 @@ module propio.analizador level 1
 // porque `pacto fmt` los tiene que volver a escribir. El de Rust los convierte al leerlos.
 
 use propio.costumbres
+use propio.medidas
 use propio.lexico
 use propio.lexico.{Arreglo, Clase, Comentario, Fallo, Ficha, arregla}
 
@@ -80,6 +81,9 @@ pub enum Forma {
     Texto,
     /// `f"…"`: Texto, expresión, Texto… Empieza y acaba por Texto, aunque esté vacío.
     TextoF,
+    /// Una expresión de un `f"…"` que dice cómo se escribe: ella y los trozos de detrás de sus dos puntos, cada uno un Texto,
+    /// con otra expresión entre cada dos.
+    Como,
     Logico,
     Unidad,
     /// Lo que falta en `l[a..]` o en `l[..b]`. Solo está ahí.
@@ -340,6 +344,7 @@ fn como_se_ve(f: ref Ficha) -> Text effects { alloc } {
         Clase.Decimal => f.texto.copy(),
         Clase.Region => { entre_comillas(ref "'" + f.texto) },
         Clase.Fin => "'fin del archivo'",
+        Clase.Como => if f.texto.starts_with(":") { "':'" } else { "'}'" },
         Clase.Sigue => "'}'",
         _ => entre_comillas(ref f.texto),
     }
@@ -1465,12 +1470,37 @@ fn texto_f(p: mut Analizador, ficha: U64) -> Result[(), Fallo] effects { alloc }
     // El primero va detrás de `f"`; los demás, de una '}': un texto suelto ahí no vale.
     texto(mut p, "}")?;
     while not come(mut p, "\"") {
+        let suya = p.pila.len();
+        let en = p.i;
         expresion(mut p, false)?;
+        if p.f[p.i].clase == Clase.Como {
+            como_va(mut p)?;
+            cierra(mut p, Forma.Como, en, 0, suya);
+        }
         if p.f[p.i].clase != Clase.Sigue { return Err(esperaba(ref p, "}")); }
         hoja(mut p, Forma.Texto, 0);
     }
     cierra(mut p, Forma.TextoF, ficha, 0, base);
     Ok(())
+}
+
+/// Lo que va detrás de los dos puntos de `{x:.2}`.
+fn como_va(p: mut Analizador) -> Result[(), Fallo] effects { alloc } {
+    let en = p.i;
+    let mut todo = "";
+    while p.f[p.i].clase == Clase.Como {
+        todo += p.f[p.i].texto;
+        hoja(mut p, Forma.Texto, 0);
+        if p.f[p.i].clase == Clase.Sigue {
+            let s = if todo.starts_with(":") { lexico.trozo_de(ref todo.bytes(), 1, todo.byte_len()) } else { todo };
+            if medidas.lee(ref s).is_some() { return Ok(()); }
+            let ayuda = arregla("como_escribirlo", medidas.consejo(ref s));
+            return Err(fallo_en(ref p, en, "E0001", f"no se entiende cómo hay que escribirlo: ':{s}'", ayuda));
+        }
+        expresion(mut p, false)?;
+        todo += "{}";
+    }
+    Err(esperaba(ref p, "}"))
 }
 
 fn primaria(p: mut Analizador) -> Result[(), Fallo] effects { alloc } {

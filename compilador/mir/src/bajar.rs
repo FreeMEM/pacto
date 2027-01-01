@@ -8,7 +8,7 @@
 use crate::*;
 use pacto_comprobar::tipado::{CAMBIAN, Clase, TArg, TBloque, TExpr, TFuncion, TPatron, TStmt, TK, Uso};
 use pacto_comprobar::tipos::envuelve;
-use pacto_sintaxis::ast::{LLENA, Lit, Modo, TROZO};
+use pacto_sintaxis::ast::{COMO, LLENA, Lit, Modo, TROZO};
 use std::collections::HashMap;
 
 const I32: IntT = IntT { con_signo: true, bits: 32 };
@@ -589,7 +589,7 @@ impl<'p> B<'p> {
             TK::Concat(a, b) => {
                 let ps = partes(e);
                 if let [p] = ps[..]
-                    && matches!(p.k, TK::ATexto(_))
+                    && (matches!(p.k, TK::ATexto(_)) || matches!(&p.k, TK::Metodo { nombre, .. } if nombre == COMO))
                 {
                     return self.op(p);
                 }
@@ -1118,6 +1118,24 @@ impl<'p> B<'p> {
                 drop(dados);
                 self.check(Check::Trozo { lista: l.clone(), a: a.clone(), b: b.clone(), mete: false, pos });
                 self.guardar(Valor::Intr("m.trozo".into(), vec![Op::Lugar(l), a, b], pos), ty.clone())
+            }
+            // Se escribe entero, y luego se le pone lo que falte hasta el ancho.
+            COMO => {
+                let x = self.op(recv);
+                let [que, ancho, decimales, lado] = &args.iter().map(|a| self.op(a)).collect::<Vec<_>>()[..] else { panic!("son cuatro") };
+                let letra = |o: &Op| if let Op::Const(Const::Int(n, _)) = o { *n as u8 } else { 0 };
+                let v = match (letra(que), &x) {
+                    (b'.', _) => Valor::Intr("m.con_decimales".into(), vec![x, decimales.clone()], pos),
+                    (0, Op::Lugar(l)) if self.prog.base(&recv.ty) == TN::Text => Valor::Copia(l.clone()),
+                    (0, _) => Valor::Mostrar(x),
+                    _ => Valor::Intr("m.en_base".into(), vec![x, que.clone()], pos),
+                };
+                let da = self.guardar(v, TN::Text);
+                if letra(lado) != 0 {
+                    let t = self.temp(TN::Unit);
+                    self.emit(Instr::Asigna(Lugar::de(t), Valor::Intr("m.ajusta".into(), vec![da.clone(), ancho.clone(), lado.clone()], pos)));
+                }
+                da
             }
             LLENA => {
                 let (x, n) = (self.op(recv), self.op(&args[0]));

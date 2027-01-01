@@ -288,6 +288,9 @@ impl Param {
 /// en un programa.
 pub const EN_TEXTO: &str = "{}";
 
+/// El de uno que dice cómo: en `f"{x:>{ancho}.2}"`, `x.:(":>", ancho, ".2")` (`medidas::abre`).
+pub const COMO: &str = ":";
+
 /// `l[a..b]`, los elementos de `l` desde `a` hasta antes de `b`: el método `[` de `l`, que tampoco se puede escribir. El que falte,
 /// en `l[a..]` o `l[..b]`, es un `Extremo`.
 pub const TROZO: &str = "[";

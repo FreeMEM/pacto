@@ -197,6 +197,26 @@ dentro let x = o⏎    else { return; }; ⇒ E0001 se esperaba ';' y hay 'else' 
 dentro let x = n⏎    for i in 0..3 { } ⇒ E0001 se esperaba ';' y hay 'for' ▸ añade ';' al final de la línea de antes
 dentro let x: HashMap[Text, U8] = {}; ⇒ E0702 tipo desconocido 'HashMap' ▸ use bibliotecas.dic, let mut d: dic.Dic[Text, I64] = dic.nuevo();, dic.pon(mut d, "a", 1), y dic.da(ref d, ref "a"), que da un Option
 dentro let x = Text.from_utf8(l); ⇒ E0101 'Text' no está definido ▸ un texto vacío es "", y de una List[U8] sale con l.utf8() ⏐ E0101 no existe el método 'from_utf8'
+dentro let x = 2.5.toFixed(2); ⇒ E0101 no existe el método 'toFixed' ▸ dentro de un texto, con dos decimales: f"{x:.2}"
+dentro let x = n.to_hex(); ⇒ E0101 no existe el método 'to_hex' ▸ dentro de un texto, en base 16: f"{n:x}", y en base 2: f"{n:b}"
+dentro let x = n.zfill(3); ⇒ E0101 no existe el método 'zfill' ▸ dentro de un texto, con ceros hasta tres cifras: f"{n:03}", y con espacios: f"{n:3}"
+dentro let x = round(2.5); ⇒ E0101 no existe la función 'round' ▸ dentro de un texto, con dos decimales: f"{x:.2}", y el entero más cercano de un positivo es (x + 0.5).to_i64()
+dentro let x = hex(n); ⇒ E0101 no existe la función 'hex' ▸ dentro de un texto, en base 16: f"{n:x}", y en base 2: f"{n:b}"
+dentro let x = format("{}", n); ⇒ E0101 no existe la función 'format' ▸ un texto con datos dentro es f"hola {nombre}", y con dos decimales, f"{x:.2}"
+dentro let x = "a".padStart(3); ⇒ E0101 no existe el método 'padStart' ▸ dentro de otro texto, a la derecha: f"{t:>10}", o a la izquierda: f"{t:<10}"
+dentro let x = f"{n:.2f}"; ⇒ E0001 no se entiende cómo hay que escribirlo: ':.2f' ▸ sobra 'f': basta ':.2'
+dentro let x = f"{n:d}"; ⇒ E0001 no se entiende cómo hay que escribirlo: ':d' ▸ para escribirlo como es, basta {x}
+dentro let x = f"{n:?}"; ⇒ E0001 no se entiende cómo hay que escribirlo: ':?' ▸ los valores de cualquier tipo se escriben igual: {x}
+dentro let x = f"{n:#x}"; ⇒ E0001 no se entiende cómo hay que escribirlo: ':#x' ▸ el 0x se escribe delante: 0x{n:x}
+dentro let x = f"{n:^10}"; ⇒ E0001 no se entiende cómo hay que escribirlo: ':^10' ▸ al centro no se puede: con '<' va a la izquierda y con '>' a la derecha
+dentro let x = f"{n:>05}"; ⇒ E0001 no se entiende cómo hay que escribirlo: ':>05' ▸ con ceros delante siempre va a la derecha: ':05'
+dentro let x = f"{n: 5}"; ⇒ E0001 no se entiende cómo hay que escribirlo: ': 5' ▸ va sin espacios: ':5'
+dentro let x = f"{n:,}"; ⇒ E0001 no se entiende cómo hay que escribirlo: ':,' ▸ detrás de los dos puntos va el ancho y los decimales, {x:8.2}, {n:03}, {t:<10} o {t:>10}, o la base: {n:x}, {n:X} o {n:b}
+dentro let x = f"{n:5"; ⇒ E0001 falta la '}' de detrás de cómo se escribe ▸ ciérrala antes de que acabe el texto: {x:.2}
+dentro let x = f"{n:.2}"; ⇒ E0707 I64 no tiene decimales: el '.' dice cuántos se escriben ▸ quítalo, o pasa antes el número con to_f64()
+dentro let x = f"{2.5:x}"; ⇒ E0707 en base 16 y en base 2 se escriben los enteros, y esto es un número con decimales ▸ pásalo antes con to_i64()
+dentro let x = f"{2.5:}"; ⇒ E0001 no se entiende cómo hay que escribirlo: ':' ▸ detrás de los dos puntos va el ancho y los decimales, {x:8.2}, {n:03}, {t:<10} o {t:>10}, o la base: {n:x}, {n:X} o {n:b}
+dentro let x = f"{o:05}"; ⇒ E0707 los ceros de delante son de los números, y esto es Option[I64] ▸ sin el 0 se rellena con espacios
 fuera struct P { x: U8 } ⇒ E0001 Pacto no tiene 'struct' ▸ es type Nombre { campo: Tipo }
 fuera class P { } ⇒ E0001 Pacto no tiene 'class' ▸ es type Nombre { campo: Tipo }
 fuera enum E { A(U8), B } ⇒ E0001 se esperaba ':' y hay ')' ▸ cada dato lleva su nombre: A(valor: U8)

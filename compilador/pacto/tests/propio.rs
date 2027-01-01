@@ -59,6 +59,7 @@ fn fichas(fuente: &str) -> String {
             Tk::Int(n) => ("entero", n.to_string()),
             Tk::Float(x, _) => ("decimal", x.to_string()),
             Tk::Str(x) | Tk::Sigue(x) => ("texto", x.clone()),
+            Tk::Como(x) => ("como", x.clone()),
             Tk::Ident(x) => ("nombre", x.clone()),
             Tk::Region(x) => ("region", x.clone()),
             Tk::Kw(x) => ("clave", x.to_string()),
@@ -145,7 +146,10 @@ fn el_lexico_da_las_mismas_fichas() {
                    "0x7fffffffffffffffffffffffffffffff", "0x80000000000000000000000000000000", "0x", "0x_",
                    r#"b'a'b' ' b'~' b'\'' b'\\' b'\0'b'\n' b'\t' b'\r' b'\"' b'0'..=b'9' b'"' ab 'a b f"{b'}'}{b'"'}{b'{'}""#,
                    "b''", "b'", "b'a", "b'ab'", "b'ñ'", "b'€'", "b'\t'", "b'\u{7f}'", "b'\u{85}'", "b'\u{a0}'", "b'\n'", r"b'\q'", r"b'\ñ'", r"b'\'", r"b'\",
-                   "b\"a\"", "_b'a'", "'a'", "'ñ'", "'{'", "'\t'", "'\n'", r"'\n'", r"'\''", r"'\ñ'", r"'\'", "''", "'''", "'", "'hola'"].map(String::from);
+                   "b\"a\"", "_b'a'", "'a'", "'ñ'", "'{'", "'\t'", "'\n'", r"'\n'", r"'\''", r"'\ñ'", r"'\'", "''", "'''", "'", "'hola'",
+                   r#"f"{x:5}{y:>{n}.2}{z:0{n}x}{a:.{b}}" x"#, r#"f"{x:{f"{y:{n}}"}}{{:5}}""#, r#"f"{x:""#, r#"f"{x:5""#, r#"f"{x:5"#, r#"f"{x:{""#, r#"f"{x:{n}""#,
+                   r#"f"{x:{n}a{m}}""#, r#"f"{(a:b)}{[a:b]}{ {a:b} }{a:b}""#, r#"f"{P { a: 1 }:ñ}""#, r#"f"{:}""#, r#"f"{x:\n}""#, "f\"{x:\n5}\"", r#"f"{x:5//}""#, r#"f"{x:5}//{x}""#,
+                   r#"f"{b':':5}{":":5}""#, r#"f"{x::5}{x:5:}""#].map(String::from);
     let mal: Vec<String> = pasa("fichas", &sueltos).iter().filter_map(|(ruta, fuente, suya)| {
         let suya: Vec<String> = suya.lines().filter(|l| l.split(' ').nth(2) != Some("comentario")).map(por_su_valor).collect();
         distinta(ruta, fuente, &suya, &fichas(fuente))

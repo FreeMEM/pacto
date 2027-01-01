@@ -21,6 +21,8 @@ use propio.expresiones
 use propio.genericos
 use propio.lexico.{Arreglo, arregla}
 use propio.llano
+use propio.medidas
+use propio.medidas.{Cuanto}
 use propio.nombres
 use propio.propiedad
 use propio.recursivas
@@ -1321,6 +1323,7 @@ fn metodo(t: mut Tipador, n: U32, esp: U32) -> U32 effects { alloc } {
         return pon(mut t, Que.Metodo, da, f, como, todos);
     }
     if es(ref t, br, t.c.t.s.llave) { return de_llave(mut t, n, r, br, ref m, como); }
+    if m == ":" { return con_forma(mut t, n, r, br, como); }
     let b = t.c.t.b.copy();
     if m == "to_text" { return pon(mut t, Que.EnTexto, b.texto, f, 0, [r]); }
     if m in ["min", "max"] {
@@ -1400,6 +1403,41 @@ fn lo_que_da(t: mut Tipador, m: ref Text, br: U32, el: U32) -> U32 effects { all
             match tipos.envuelve(ref m) { Some(k) => tipos.el_entero(mut t.c.t, k), None => 0 }
         },
     }
+}
+
+/// El ancho o los decimales de un `{x:8.2}`. `x`: la expresión que los da, si es una.
+fn medida(t: mut Tipador, m: ref Cuanto, x: U32, f: U32) -> U32 effects { alloc } {
+    let u64 = t.c.t.b.u64;
+    match m {
+        Cuanto.Dada => {
+            let donde = ficha(ref t.c, x);
+            let y = expresion(mut t, hijo(ref t.c, x, 0), u64, false);
+            lleva(mut t, y, u64, donde)
+        },
+        Cuanto.Escrita(n) => numero(mut t, Que.Entero, u64, f, n.to_text()),
+        Cuanto.Nada => numero(mut t, Que.Entero, u64, f, "0"),
+    }
+}
+
+/// El método `:` de `r`, con sus cuatro datos: una letra (`.` si se dicen los decimales, la de la base o un 0), el ancho, los
+/// decimales y el lado, que también es una letra, o un 0 si no hay ancho.
+fn con_forma(t: mut Tipador, n: U32, r: U32, br: U32, nombre: U32) -> U32 effects { alloc } {
+    let f = ficha(ref t.c, n);
+    let Some(va) = medidas.lee(ref llano.como_va(ref t.c.l, n)) else { return sin_saber(mut t, f); };
+    let en = ficha(ref t.c, hijo(ref t.c, n, 1));
+    let u8 = t.c.t.b.u8;
+    let que = if medidas.no_hay(ref va.decimales) { va.base } else { b'.' };
+    let es_numero = es_entero(ref t, br) or es_decimal(ref t, br);
+    let suyo = if va.lado != 0 { va.lado } else if es_numero { b'>' } else { b'<' };
+    let lado = if medidas.no_hay(ref va.ancho) { 0 } else { suyo };
+    // Las expresiones van entre cada dos trozos.
+    let primera = if cuantos(ref t.c, n) > 2 { hijo(ref t.c, n, 2) } else { 0 };
+    let segunda = if medidas.es_dada(ref va.ancho) and cuantos(ref t.c, n) > 4 { hijo(ref t.c, n, 4) } else { primera };
+    let letra = numero(mut t, Que.Entero, u8, en, que.to_text());
+    let ancho = medida(mut t, ref va.ancho, primera, en);
+    let decimales = medida(mut t, ref va.decimales, segunda, en);
+    let lado = numero(mut t, Que.Entero, u8, en, lado.to_text());
+    pon(mut t, Que.Metodo, t.c.t.b.texto, f, nombre, [r, letra, ancho, decimales, lado])
 }
 
 /// Un método de una llave, que ya está mirada en `r`.
