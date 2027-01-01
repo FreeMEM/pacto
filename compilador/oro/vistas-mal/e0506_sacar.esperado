@@ -1,0 +1,96 @@
+--- stdout
+--- stderr
+error[E0501] 't' ya se entregó (se movió) antes y no se puede volver a usar
+  --> compilador/oro/vistas-mal/e0506_sacar.pacto:16:5 (en detras)
+   |     t.is_some()
+   |     ^
+  arreglo: un caso de un match se la quedó al entregar algo de lo que lleva dentro: con .copy() ahí, seguiría aquí
+error[E0506] esto es una vista o un préstamo de otra cosa (sin copia): para guardarlo hace falta una copia propia
+  --> compilador/oro/vistas-mal/e0506_sacar.pacto:21:45 (en la_nombra)
+   |         Some(x) => { if t.is_some() { gasta(x) } else { 0 } },
+   |                                             ^
+  arreglo: escribe .copy() detrás para guardar una copia propia
+  arreglo: o no nombres 't' en este caso: así sale de 't' sin copiarlo
+error[E0506] esto es una vista o un préstamo de otra cosa (sin copia): para guardarlo hace falta una copia propia
+  --> compilador/oro/vistas-mal/e0506_sacar.pacto:26:70 (en prestada)
+   | fn prestada(t: ref Option[Text]) -> U64 { match t { Some(x) => gasta(x), None => 0 } }
+   |                                                                      ^
+  arreglo: escribe .copy() detrás para guardar una copia propia
+error[E0506] esto es una vista o un préstamo de otra cosa (sin copia): para guardarlo hace falta una copia propia
+  --> compilador/oro/vistas-mal/e0506_sacar.pacto:28:65 (en de_lista)
+   | fn de_lista(n: Nota) -> U64 { match n.son[0] { Some(x) => gasta(x), None => 0 } }
+   |                                                                 ^
+  arreglo: escribe .copy() detrás para guardar una copia propia
+error[E0506] esto es una vista o un préstamo de otra cosa (sin copia): para guardarlo hace falta una copia propia
+  --> compilador/oro/vistas-mal/e0506_sacar.pacto:31:56 (en de_un_for)
+   |     for t in n.son { if let Some(x) = t { return gasta(x); } }
+   |                                                        ^
+  arreglo: escribe .copy() detrás para guardar una copia propia
+error[E0504] 't' se entregaría en cada vuelta del bucle; tras la primera ya no existe
+  --> compilador/oro/vistas-mal/e0506_sacar.pacto:39:37 (en en_bucle)
+   |             Some(x) => { n += gasta(x); },
+   |                                     ^
+  arreglo: pasa 'ref t'
+error[E0501] 't' ya se entregó (se movió) antes y no se puede volver a usar
+  --> compilador/oro/vistas-mal/e0506_sacar.pacto:57:5 (en sale_antes)
+   |     t.is_some()
+   |     ^
+  arreglo: un caso de un match se la quedó al entregar algo de lo que lleva dentro: con .copy() ahí, seguiría aquí
+error[E0505] 'w' es una vista de 't' y sigue viva: 't' no puede cambiar ni entregarse mientras tanto
+  --> compilador/oro/vistas-mal/e0506_sacar.pacto:62:41 (en con_vista)
+   |     let _n = match t { Some(x) => gasta(x), None => 0 };
+   |                                         ^
+  arreglo: guarda 'w' con .copy() si tiene que sobrevivir a 't'
+error[E0505] 'y' es una vista de 'x' y sigue viva: 'x' no puede cambiar ni entregarse mientras tanto
+  --> compilador/oro/vistas-mal/e0506_sacar.pacto:70:19 (en mirada)
+   |             gasta(x) + y.byte_len()
+   |                   ^
+  arreglo: guarda 'y' con .copy() si tiene que sobrevivir a 'x'
+error[E0501] 'x' ya se entregó (se movió) antes y no se puede volver a usar
+  --> compilador/oro/vistas-mal/e0506_sacar.pacto:76:78 (en dos_veces)
+   | fn dos_veces(t: Option[Text]) -> U64 { match t { Some(x) => gasta(x) + gasta(x), None => 0 } }
+   |                                                                              ^
+  arreglo: pasa 'ref x' en la llamada anterior si solo había que leerlo
+error[E0505] 't' se usa en otra parte de esta misma expresión, que aún no ha acabado: no puede cambiar ni entregarse en medio
+  --> compilador/oro/vistas-mal/e0506_sacar.pacto:78:77 (en a_la_vez)
+   | fn a_la_vez(t: Option[Text]) -> U64 { dos(ref t, match t { Some(x) => gasta(x), None => 0 }) }
+   |                                                                             ^
+  arreglo: guarda antes en una variable lo que cambia o entrega 't'
+error[E0506] esto es una vista o un préstamo de otra cosa (sin copia): para guardarlo hace falta una copia propia
+  --> compilador/oro/vistas-mal/e0506_sacar.pacto:82:62 (en un_campo)
+   | fn un_campo(n: Nota) -> U64 { match n.que { Some(x) => gasta(x) + n.son.len(), None => n.son.len() } }
+   |                                                              ^
+  arreglo: escribe .copy() detrás para guardar una copia propia
+  arreglo: o no nombres 'n' en este caso: así sale de 'n' sin copiarlo
+error[E0506] esto es una vista o un préstamo de otra cosa (sin copia): para guardarlo hace falta una copia propia
+  --> compilador/oro/vistas-mal/e0506_sacar.pacto:85:42 (en en_contrato)
+   |     requires (match t { Some(x) => gasta(x), None => 1 }) > 0
+   |                                          ^
+  arreglo: escribe .copy() detrás para guardar una copia propia
+error[E0506] esto es una vista o un préstamo de otra cosa (sin copia): para guardarlo hace falta una copia propia
+  --> compilador/oro/vistas-mal/e0506_sacar.pacto:92:51 (en honda)
+   |         Some(n) => match n.que { Some(x) => gasta(x) + n.son.len(), None => 0 },
+   |                                                   ^
+  arreglo: escribe .copy() detrás para guardar una copia propia
+  arreglo: o no nombres 'n' en este caso: así sale de 'n' sin copiarlo
+error[E0501] 't' ya se entregó (se movió) antes y no se puede volver a usar
+  --> compilador/oro/vistas-mal/e0506_sacar.pacto:102:5 (en honda_detras)
+   |     t.is_some()
+   |     ^
+  arreglo: un caso de un match se la quedó al entregar algo de lo que lleva dentro: con .copy() ahí, seguiría aquí
+error[E0506] esto es una vista o un préstamo de otra cosa (sin copia): para guardarlo hace falta una copia propia
+  --> compilador/oro/vistas-mal/e0506_sacar.pacto:114:17 (en sobrevive)
+   |             w = ref a;
+   |                 ^
+  arreglo: escribe .copy() detrás para guardar una copia propia
+error[E0403] 'ref' solo va en un let (let x = ref lugar) o al devolver un préstamo con región
+  --> compilador/oro/vistas-mal/e0506_sacar.pacto:114:17 (en sobrevive)
+   |             w = ref a;
+   |                 ^
+error[E0506] esto es una vista o un préstamo de otra cosa (sin copia): para guardarlo hace falta una copia propia
+  --> compilador/oro/vistas-mal/e0506_sacar.pacto:128:17 (en da_una_vista)
+   |             mira(ref a)
+   |                 ^
+  arreglo: escribe .copy() detrás para guardar una copia propia
+--- código
+1

@@ -231,8 +231,9 @@ pub enum TK {
     Metodo { nombre: String, recv: Box<TExpr>, args: Vec<TExpr> },
     Si(Box<TExpr>, TBloque, Option<TBloque>),
     /// `copia`: las variables de los patrones son copias, porque algún brazo cambia lo que se mira.
-    /// `mueve`: el sujeto es un temporal y lo ligado se saca de él sin copiarlo.
-    Segun { subj: Box<TExpr>, brazos: Vec<(TPatron, TExpr)>, copia: bool, mueve: bool },
+    /// `mueve`: el sujeto es un temporal y lo ligado se saca de él sin copiarlo. `toma`: el sujeto es de una variable propia, y
+    /// ese brazo se la queda.
+    Segun { subj: Box<TExpr>, brazos: Vec<(TPatron, TExpr)>, copia: bool, mueve: bool, toma: Vec<bool> },
     Mientras(Box<TExpr>, TBloque),
     ParaRango(usize, Box<TExpr>, Box<TExpr>, TBloque),
     /// `par for` (F6), con las listas de `with mut`. `pacto_mir` saca su cuerpo a una función y deja un `Par`.
@@ -755,6 +756,10 @@ struct Tipador<'p> {
     olds: Vec<(u32, TExpr)>,
     /// Los `if` y `match` cuyo valor no se usa.
     descartados: HashSet<Pos>,
+    /// Los brazos abiertos de un `match` sobre algo propio, y si se lo quedan: uno se lo queda si entrega algo de lo que liga.
+    /// Las variables que ligan, cada una con su brazo.
+    abiertos: Vec<bool>,
+    sacan: HashMap<usize, usize>,
 }
 
 /// Lo que es cada parámetro de tipo (F8).
@@ -928,6 +933,15 @@ fn muta(e: &Expr, n: &str) -> bool {
         ExprK::While { cond, cuerpo } => muta(cond, n) || en_bloque(cuerpo),
         ExprK::For { cambia, inicio, fin, cuerpo, .. } => (*cambia && raiz(inicio) == Some(n)) || muta(inicio, n) || fin.as_ref().is_some_and(|f| muta(f, n)) || en_bloque(cuerpo),
         _ => false,
+    }
+}
+
+/// Las variables que liga un patrón.
+fn ligadas(p: &TPatron, f: &mut dyn FnMut(usize)) {
+    match p {
+        TPatron::Liga(i) => f(*i),
+        TPatron::Variante(_, s) => s.iter().for_each(|x| ligadas(x, f)),
+        _ => {}
     }
 }
 
@@ -1319,7 +1333,12 @@ impl<'p> Tipador<'p> {
         if consume && matches!(t.k, TK::Campo(..) | TK::Indice(..) | TK::Carga(..)) && !self.es_copia(&t.ty) {
             // El comprobador solo deja pasar un campo que cuelga de algo propio: se mueve.
             let ty = t.ty.clone();
-            let k = if matches!(t.k, TK::Campo(..)) && !tiene_indice(&t) { TK::Mover(caja(t)) } else { TK::Copia(caja(t)) };
+            let k = if matches!(t.k, TK::Campo(..)) && !tiene_indice(&t) {
+                self.se_queda(&t);
+                TK::Mover(caja(t))
+            } else {
+                TK::Copia(caja(t))
+            };
             t = TExpr { k, ty, pos: e.pos };
         }
         if t.ty.tiene_desconocido() {
@@ -1346,9 +1365,9 @@ impl<'p> Tipador<'p> {
                 b.cola = b.cola.map(|h| caja(self.hoja_prestada(*h)));
                 TK::Bloque(b)
             }
-            TK::Segun { subj, brazos, copia, mueve } if texto => {
+            TK::Segun { subj, brazos, copia, mueve, toma } if texto => {
                 let brazos = brazos.into_iter().map(|(p, h)| (p, self.hoja_prestada(h))).collect();
-                TK::Segun { subj, brazos, copia, mueve }
+                TK::Segun { subj, brazos, copia, mueve, toma }
             }
             TK::Ref(l) => if texto { TK::VistaDe(l) } else { TK::Ref(l) },
             TK::Local(i, _) if texto || self.locales[i].clase != Clase::Propia => {
@@ -1358,6 +1377,28 @@ impl<'p> Tipador<'p> {
             k => k,
         };
         TExpr { k, ty, pos }
+    }
+
+    /// Si un lugar es una variable propia o un campo suyo, sin pasar por un índice. También vale la que se puede sacar.
+    fn es_propia(&self, l: &TExpr) -> bool {
+        match &l.k {
+            TK::Campo(b, _) => self.es_propia(b),
+            TK::Local(i, _) => self.locales[*i].clase == Clase::Propia || self.sacan.contains_key(i),
+            _ => false,
+        }
+    }
+
+    /// Se entrega un lugar: si cuelga de algo que liga un brazo, ese brazo se queda lo que mira.
+    fn se_queda(&mut self, l: &TExpr) {
+        match &l.k {
+            TK::Campo(b, _) => self.se_queda(b),
+            TK::Local(i, _) => {
+                if let Some(k) = self.sacan.get(i) {
+                    self.abiertos[*k] = true;
+                }
+            }
+            _ => {}
+        }
     }
 
     fn mk(&self, k: TK, ty: TN, pos: Pos) -> TExpr {
@@ -1403,7 +1444,14 @@ impl<'p> Tipador<'p> {
                 let l = &self.locales[id];
                 let ty = l.ty.clone();
                 let uso = if consume && !self.es_copia(&ty) {
-                    if l.clase == Clase::Propia { Uso::Mueve } else { Uso::Copia }
+                    if l.clase == Clase::Propia {
+                        Uso::Mueve
+                    } else if let Some(k) = self.sacan.get(&id) {
+                        self.abiertos[*k] = true;
+                        Uso::Mueve
+                    } else {
+                        Uso::Copia
+                    }
                 } else {
                     Uso::Lee
                 };
@@ -1649,7 +1697,8 @@ impl<'p> Tipador<'p> {
                     Some(l) => self.lugar_fijo(l, &mut antes),
                     None => self.expr(subj, None, de_unsafe, false),
                 };
-                let copia = raiz(subj).is_some_and(|r| brazos.iter().any(|b| muta(&b.cuerpo, r)));
+                let cambia = |b: &Brazo| raiz(subj).is_some_and(|r| !b.patron.liga(r) && muta(&b.cuerpo, r));
+                let copia = brazos.iter().any(cambia);
                 // Un temporal recién hecho (una llamada o un constructor): lo ligado se saca de él.
                 let mueve = de_unsafe || matches!(s.k, TK::Llamada(..) | TK::Metodo { .. } | TK::Llave { .. } | TK::Variante(..));
                 let esp = esp.filter(|_| !self.descartados.contains(&pos));
@@ -1658,6 +1707,8 @@ impl<'p> Tipador<'p> {
                 // Como en un `if`: si el primero es un literal, antes van los que dicen el tipo.
                 let menos = brazos.iter().map(|b| calla(&b.cuerpo)).min().unwrap_or(0);
                 let ultimos = esp.is_none() && brazos.first().is_some_and(|b| calla(&b.cuerpo) > menos);
+                let propia = !con_mut && !mueve && self.es_propia(&s);
+                let mut toma = vec![false; brazos.len()];
                 let mut orden: Vec<usize> = (0..brazos.len()).collect();
                 if ultimos {
                     orden.sort_by_key(|i| calla(&brazos[*i].cuerpo));
@@ -1665,8 +1716,28 @@ impl<'p> Tipador<'p> {
                 for i in orden {
                     let b = &brazos[i];
                     self.ambitos.push(HashMap::new());
-                    let p = self.patron(&b.patron, &s.ty, copia || mueve, con_mut.then_some(&s));
+                    let saca = propia && !cambia(b);
+                    let p = self.patron(&b.patron, &s.ty, (copia || mueve) && !saca, con_mut.then_some(&s));
+                    if saca {
+                        let k = self.abiertos.len();
+                        self.abiertos.push(false);
+                        ligadas(&p, &mut |id| {
+                            self.sacan.insert(id, k);
+                        });
+                    }
                     let x = self.expr(&b.cuerpo, ty.as_ref(), consume, returning);
+                    if saca {
+                        toma[i] = self.abiertos.pop().unwrap_or(false);
+                        ligadas(&p, &mut |id| {
+                            self.sacan.remove(&id);
+                            if toma[i] || copia {
+                                self.locales[id].clase = Clase::Propia;
+                            }
+                        });
+                        if toma[i] {
+                            self.se_queda(&s);
+                        }
+                    }
                     self.ambitos.pop();
                     if ty.is_none() && x.ty != TN::Never {
                         ty = Some(x.ty.clone());
@@ -1675,7 +1746,7 @@ impl<'p> Tipador<'p> {
                 }
                 if self.descartados.contains(&pos) && distintos(out.iter().flatten().map(|(_, x)| &x.ty)) {
                     let out = out.into_iter().flatten().map(|(p, x)| (p, tirado(x))).collect();
-                    let da = self.mk(TK::Segun { subj: caja(s), brazos: out, copia, mueve }, TN::Unit, pos);
+                    let da = self.mk(TK::Segun { subj: caja(s), brazos: out, copia, mueve, toma }, TN::Unit, pos);
                     return self.tras(antes, da);
                 }
                 let ty = ty.unwrap_or(TN::Never);
@@ -1683,7 +1754,7 @@ impl<'p> Tipador<'p> {
                     let xp = x.pos;
                     (p, self.coercer(x, &ty, xp))
                 }).collect();
-                let da = self.mk(TK::Segun { subj: caja(s), brazos: out, copia, mueve }, ty, pos);
+                let da = self.mk(TK::Segun { subj: caja(s), brazos: out, copia, mueve, toma }, ty, pos);
                 self.tras(antes, da)
             }
         }
@@ -2268,7 +2339,12 @@ impl<'p> Tipador<'p> {
             Stmt::Alias { .. } => unreachable!("lo hace `bloque`"),
             Stmt::Let { nombre, mutable, ann, valor, pos } => {
                 let at = ann.as_ref().map(|a| self.tn(a));
+                // `let y = x`, con una `x` que se puede sacar de un `match`, la mira. Solo la saca si `y` va a cambiar.
+                let mirada = if let ExprK::Var(n) = &valor.k { self.buscar(n) } else { None }
+                    .filter(|id| !*mutable || self.base(&self.locales[*id].ty) == TN::Text)
+                    .and_then(|id| self.sacan.remove_entry(&id));
                 let v = self.expr(valor, at.as_ref(), true, false);
+                self.sacan.extend(mirada);
                 let (v, ty) = match at {
                     Some(t) => (self.coercer(v, &t, *pos), t),
                     None => {
@@ -2460,6 +2536,8 @@ pub fn tipar(p: &Programa) -> Result<TPrograma, Vec<Diag>> {
         otros: HashMap::new(),
         con_num: false,
         descartados: HashSet::new(),
+        abiertos: vec![],
+        sacan: HashMap::new(),
     };
     for it in &p.items {
         match it {

@@ -282,7 +282,8 @@ impl<'a> Comprobador<'a> {
                 o.extend(v.origenes.iter().copied());
                 Some(o)
             }
-            ExprK::Var(n) => self.lookup(n).filter(|v| v.vista).map(|v| v.origenes),
+            // De la que se puede sacar de un `match` también se cuelga: no se entrega mientras la miren.
+            ExprK::Var(n) => self.lookup(n).filter(|v| v.vista).map(|v| if v.saca.is_some() { std::iter::once(v.uid).chain(v.origenes).collect() } else { v.origenes }),
             ExprK::Ref(x) => Some(self.origenes_de(x)),
             // Una función que devuelve con región: lo devuelto cuelga de los argumentos de esa región.
             ExprK::Call { callee, args } => {
@@ -398,7 +399,7 @@ impl<'a> Comprobador<'a> {
         let Some(v) = self.lookup(n) else { return };
         if indice {
             self.copia_escondida(e, "de una lista no se saca nada");
-        } else if v.mode != Modo::Own || v.vista {
+        } else if v.mode != Modo::Own || (v.vista && v.saca.is_none()) {
             self.copia_escondida(e, &format!("'{}' es un préstamo: lo que tiene dentro no es tuyo", v.name));
         } else {
             self.mover(&v, e.pos, false);
@@ -415,9 +416,63 @@ impl<'a> Comprobador<'a> {
 
     /// E0506: una vista no se guarda (en un campo, una lista, un parámetro propio o un retorno) sin copiarla.
     pub(crate) fn vista_guardada(&mut self, pos: Pos) {
+        self.vista_guardada_con(pos, None);
+    }
+
+    fn vista_guardada_con(&mut self, pos: Pos, otro: Option<Arreglo>) {
         self.err_con("E0506", "copia_escondida",
                      "esto es una vista o un préstamo de otra cosa (sin copia): para guardarlo hace falta una copia propia", pos,
-                     vec![Arreglo::nuevo("copiar", "escribe .copy() detrás para guardar una copia propia")]);
+                     std::iter::once(Arreglo::nuevo("copiar", "escribe .copy() detrás para guardar una copia propia")).chain(otro).collect());
+    }
+
+    // --- sacar lo que lleva dentro una variable ---
+    //
+    // En un `match t`, lo que liga un brazo mira dentro de `t`. Si `t` es propia y el brazo entrega algo de lo que liga, el brazo
+    // se queda `t` al empezar: lo que liga pasa a ser suyo, y lo demás se suelta. Por eso el brazo no puede nombrarla, y detrás
+    // está entregada. Los otros brazos siguen mirando.
+
+    /// La variable que se quedaría un brazo de un `match` sobre `e`: una propia, o la de la que `e` es un campo. También una que se
+    /// puede sacar de otro `match`.
+    pub(crate) fn se_puede_sacar(&mut self, e: &Expr) -> Option<Var> {
+        let mut x = e;
+        while let ExprK::Field { base, .. } = &x.k {
+            x = base;
+        }
+        let ExprK::Var(n) = &x.k else { return None };
+        if self.ctx().in_contract {
+            return None;
+        }
+        self.lookup(n).filter(|v| v.mode == Modo::Own && (!v.vista || v.saca.is_some()))
+    }
+
+    pub(crate) fn abre_brazo(&mut self) -> usize {
+        let c = self.ctx();
+        let (salen, siguen) = c.bucles.last().map_or((0, 0), |b| (b.salen.len(), b.siguen.len()));
+        c.abiertos.push(crate::Abierto { tomado: None, salen, siguen });
+        c.abiertos.len() - 1
+    }
+
+    /// Detrás de un brazo: si ha entregado algo de lo que liga, `v` está entregada desde que empezó.
+    pub(crate) fn cierra_brazo(&mut self, v: &Var, b: &Brazo) {
+        let suyo = self.ctx().abiertos.pop().expect("brazo abierto");
+        let Some(pos) = suyo.tomado else { return };
+        let nombra = match &b.cuerpo.k {
+            ExprK::Block(x) => crate::modelo::nombra(&x.stmts, x.cola.as_deref(), &v.name),
+            _ => crate::modelo::nombra(&[], Some(&b.cuerpo), &v.name),
+        };
+        if nombra && !b.patron.liga(&v.name) {
+            let n = &v.name;
+            self.vista_guardada_con(pos, Some(Arreglo::nuevo("sacar", format!("o no nombres '{n}' en este caso: así sale de '{n}' sin copiarlo"))));
+            return;
+        }
+        self.mover(v, pos, false);
+        self.ctx().sacadas.insert(v.uid);
+        // De un `break` o un `continue` del brazo se sale con ella ya entregada.
+        if let Some(b) = self.ctx().bucles.last_mut() {
+            b.salen[suyo.salen..].iter_mut().chain(&mut b.siguen[suyo.siguen..]).for_each(|s| {
+                s.insert(v.uid);
+            });
+        }
     }
 
     /// Los pasos de un lugar desde su variable: `r.a[i].b` da `a`, un índice y `b`.
@@ -496,8 +551,14 @@ impl<'a> Comprobador<'a> {
 
     pub(crate) fn check_not_moved(&mut self, v: &Var, pos: Pos) {
         if self.ctx().moved.contains(&v.uid) {
-            self.err_con("E0501", "uso_tras_mover", format!("'{}' ya se entregó (se movió) antes y no se puede volver a usar", v.name), pos,
-                         vec![Arreglo::nuevo("prestar", format!("pasa 'ref {}' en la llamada anterior si solo había que leerlo", v.name))]);
+            let arreglos = if self.ctx().sacadas.contains(&v.uid) {
+                let copia = Arreglo::nuevo("copiar_al_sacar", "un caso de un match se la quedó al entregar algo de lo que lleva dentro: con .copy() ahí, seguiría aquí");
+                let cambia = v.mutable.then(|| Arreglo::nuevo("cambiar_en_su_sitio", "si ese caso solo la cambia, pon 'mut' delante de lo que mira el patrón: 'match mut …', 'if let … = mut …'"));
+                std::iter::once(copia).chain(cambia).collect()
+            } else {
+                vec![Arreglo::nuevo("prestar", format!("pasa 'ref {}' en la llamada anterior si solo había que leerlo", v.name))]
+            };
+            self.err_con("E0501", "uso_tras_mover", format!("'{}' ya se entregó (se movió) antes y no se puede volver a usar", v.name), pos, arreglos);
         }
     }
 
@@ -506,8 +567,11 @@ impl<'a> Comprobador<'a> {
             return;
         }
         if v.vista {
-            self.vista_guardada(pos);
-            return;
+            let Some(k) = v.saca else {
+                self.vista_guardada(pos);
+                return;
+            };
+            self.ctx().abiertos[k].tomado.get_or_insert(pos);
         }
         if self.check_vista_viva(v, pos) {
             return;
@@ -534,6 +598,7 @@ impl<'a> Comprobador<'a> {
             }
         let c = self.ctx();
         c.entrega.insert(v.uid);
+        c.sacadas.remove(&v.uid);
         c.cambiadas.push(v.uid);
         if c.moved.insert(v.uid) && c.miradas.iter().any(|m| m.uid == v.uid) {
             self.cambia_a_medias(v.uid, pos);

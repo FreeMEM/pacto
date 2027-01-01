@@ -1,0 +1,135 @@
+module e0506_sacar
+
+// Cuándo no se puede sacar lo que lleva dentro una variable.
+
+type Nota {
+    que: Option[Text],
+    son: List[Option[Text]],
+}
+
+fn gasta(t: Text) -> U64 { t.byte_len() }
+
+fn gasta_todo(t: Option[Text]) -> U64 { match t { Some(x) => gasta(x), None => 0 } }
+
+fn detras(t: Option[Text]) -> Bool {
+    let _n = match t { Some(x) => gasta(x), None => 0 };
+    t.is_some()
+}
+
+fn la_nombra(t: Option[Text]) -> U64 {
+    match t {
+        Some(x) => { if t.is_some() { gasta(x) } else { 0 } },
+        None => 0,
+    }
+}
+
+fn prestada(t: ref Option[Text]) -> U64 { match t { Some(x) => gasta(x), None => 0 } }
+
+fn de_lista(n: Nota) -> U64 { match n.son[0] { Some(x) => gasta(x), None => 0 } }
+
+fn de_un_for(n: Nota) -> U64 {
+    for t in n.son { if let Some(x) = t { return gasta(x); } }
+    0
+}
+
+fn en_bucle(t: Option[Text]) -> U64 {
+    let mut n: U64 = 0;
+    while n < 9 {
+        match t {
+            Some(x) => { n += gasta(x); },
+            None => {},
+        }
+    }
+    n
+}
+
+fn sale_antes(t: Option[Text], si: Bool) -> Bool {
+    while true {
+        match t {
+            Some(x) => {
+                if si { break; }
+                let _n = gasta(x);
+                return false;
+            },
+            None => return true,
+        }
+    }
+    t.is_some()
+}
+
+fn con_vista(t: Option[Text]) -> Bool {
+    let w = ref t;
+    let _n = match t { Some(x) => gasta(x), None => 0 };
+    w.is_some()
+}
+
+fn mirada(t: Option[Text]) -> U64 {
+    match t {
+        Some(x) => {
+            let y = x;
+            gasta(x) + y.byte_len()
+        },
+        None => 0,
+    }
+}
+
+fn dos_veces(t: Option[Text]) -> U64 { match t { Some(x) => gasta(x) + gasta(x), None => 0 } }
+
+fn a_la_vez(t: Option[Text]) -> U64 { dos(ref t, match t { Some(x) => gasta(x), None => 0 }) }
+
+fn dos(t: ref Option[Text], n: U64) -> U64 { if t.is_some() { n } else { 0 } }
+
+fn un_campo(n: Nota) -> U64 { match n.que { Some(x) => gasta(x) + n.son.len(), None => n.son.len() } }
+
+fn en_contrato(t: Option[Text]) -> U64
+    requires (match t { Some(x) => gasta(x), None => 1 }) > 0
+{
+    3
+}
+
+fn honda(t: Option[Nota]) -> U64 {
+    match t {
+        Some(n) => match n.que { Some(x) => gasta(x) + n.son.len(), None => 0 },
+        None => 0,
+    }
+}
+
+fn honda_detras(t: Option[Nota]) -> Bool {
+    let _n = match t {
+        Some(n) => match n.que { Some(x) => gasta(x), None => 0 },
+        None => 0,
+    };
+    t.is_some()
+}
+
+enum Forma {
+    Punto,
+    Dos(a: Text, b: Text),
+}
+
+fn sobrevive(f: Forma, s: Text) -> U64 {
+    let mut w = ref s;
+    match f {
+        Forma.Dos(a, b) => {
+            w = ref a;
+            let _n = gasta(b);
+        },
+        _ => {},
+    }
+    w.byte_len()
+}
+
+fn mira['a](x: ref['a] Text) -> ref['a] Text { ref x }
+
+fn da_una_vista(f: Forma) -> U64 {
+    let w = match f {
+        Forma.Dos(a, b) => {
+            let _n = gasta(b);
+            mira(ref a)
+        },
+        _ => "nada",
+    };
+    w.byte_len()
+}
+
+fn main(k: Key[Console]) effects { console.print } { k.print("no llega"); }

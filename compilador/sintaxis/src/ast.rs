@@ -587,6 +587,15 @@ pub enum PatronK {
 }
 
 impl Patron {
+    /// Si liga la variable `n`.
+    pub fn liga(&self, n: &str) -> bool {
+        match &self.k {
+            PatronK::Bind(m) => m == n,
+            PatronK::Variant { subs, .. } => subs.iter().any(|s| s.liga(n)),
+            _ => false,
+        }
+    }
+
     /// De qué número a cuál encaja, los dos incluidos: `7` va del 7 al 7, y `a..b`, hasta el de antes de `b`. Un número escrito
     /// no pasa del mayor `U64`, ni con el menos delante.
     pub fn tramo(&self) -> Option<(i128, i128)> {

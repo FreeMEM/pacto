@@ -42,6 +42,17 @@ pub(crate) struct Var {
     pub origenes: Vec<u64>,
     /// La liga un patrón, de algo que está en un lugar: con `mut` delante de ese lugar se podría cambiar.
     pub dentro: bool,
+    /// La liga un patrón, de algo propio: si se entrega, ese brazo se queda lo que se mira. Cuál es, en `abiertos`.
+    pub saca: Option<usize>,
+}
+
+/// Un brazo de un `match` sobre algo propio, mientras se comprueba.
+pub(crate) struct Abierto {
+    /// Dónde se entrega lo que liga, la primera vez.
+    pub tomado: Option<Pos>,
+    /// Cuántos `break` y `continue` del bucle de fuera había antes de él.
+    pub salen: usize,
+    pub siguen: usize,
 }
 
 /// Un bucle mientras se comprueba su cuerpo.
@@ -82,6 +93,7 @@ pub(crate) struct FnCtx {
     pub moved: HashSet<u64>,
     /// Los bucles abiertos, del de fuera al de dentro.
     pub bucles: Vec<Bucle>,
+    pub abiertos: Vec<Abierto>,
     /// Variables que un `for` está recorriendo: no se cambian dentro del bucle (E0505).
     pub recorridas: Vec<u64>,
     /// Los casos a los que no se llega nunca.
@@ -104,6 +116,8 @@ pub(crate) struct FnCtx {
     /// Lo que leen así los `ensures`, y todo lo que entrega el cuerpo por algún camino.
     pub lee_al_salir: Vec<(Var, Pos)>,
     pub entrega: HashSet<u64>,
+    /// De las entregadas, las que se quedó un brazo de un `match`.
+    pub sacadas: HashSet<u64>,
     pub ret: Ty,
     /// `-> ref['a] T` (F3.3): los parámetros de esa región, de los que tiene que colgar lo devuelto.
     pub ret_region: Option<String>,
@@ -142,6 +156,7 @@ impl FnCtx {
             scopes: vec![HashMap::new()],
             moved: HashSet::new(),
             bucles: vec![],
+            abiertos: vec![],
             recorridas: vec![],
             sobran: vec![],
             prestadas: vec![],
@@ -154,6 +169,7 @@ impl FnCtx {
             al_salir: false,
             lee_al_salir: vec![],
             entrega: HashSet::new(),
+            sacadas: HashSet::new(),
             ret,
             ret_region: None,
             region_params: vec![],
@@ -253,7 +269,7 @@ impl<'a> Comprobador<'a> {
 
     pub(crate) fn nueva_var(&mut self, name: &str, mutable: bool, mode: Modo, ty: T) -> Var {
         self.uids += 1;
-        Var { name: name.into(), mutable, mode, ty, uid: self.uids, vista: false, puntero: false, origenes: vec![], dentro: false }
+        Var { name: name.into(), mutable, mode, ty, uid: self.uids, vista: false, puntero: false, origenes: vec![], dentro: false, saca: None }
     }
 
     /// Qué hacer para poder cambiar una variable: `si_no`, salvo si es un parámetro o si la liga un patrón.
@@ -774,7 +790,9 @@ impl<'a> Comprobador<'a> {
         match s {
             Stmt::Let { nombre, mutable, ann, valor, pos } => {
                 // Una vista se puede guardar en una variable: la variable pasa a ser vista de lo mismo.
-                let vista = self.vista_de(valor);
+                // Para cambiarla hace falta que sea propia: se saca de donde esté, si se puede. Un texto lleva su cabecera.
+                let sale = *mutable && matches!(&valor.k, ExprK::Var(n) if self.lookup(n).is_some_and(|v| v.saca.is_some() && self.base_of(&v.ty).is_some_and(|b| b.name != "Text")));
+                let vista = if sale { None } else { self.vista_de(valor) };
                 let antes = std::mem::replace(&mut self.ctx().ref_ok, matches!(valor.k, ExprK::Ref(_)));
                 let pide = ann.as_ref().map(from_node);
                 let array = self.es_array(&pide);

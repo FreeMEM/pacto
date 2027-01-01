@@ -8,6 +8,7 @@ use propio.analizador
 use propio.analizador.{Forma}
 use propio.escrito
 use propio.base.{
+    Brazo,
     Bucle,
     Comprobador,
     Entrega,
@@ -67,7 +68,17 @@ pub fn declara(c: mut Comprobador, nombre: U32, cambia: Bool, modo: U32, tipo: U
     }
     c.d.vivas.truncate(quedan);
     c.d.vivas.push(c.d.vars.len());
-    c.d.vars.push(Var { nombre, cambia, modo, tipo, vista: false, puntero: false, origenes: [], dentro: false });
+    c.d.vars.push(Var {
+        nombre,
+        cambia,
+        modo,
+        tipo,
+        vista: false,
+        puntero: false,
+        origenes: [],
+        dentro: false,
+        saca: None,
+    });
 }
 
 /// La última variable que se ve con un nombre: su sitio en `vars`.
@@ -133,7 +144,11 @@ pub fn vista_de(c: mut Comprobador, n: U32) -> Option[List[U32]] effects { alloc
         Forma.Variable => {
             let x = nombre_de(mut c, n);
             let Some(v) = busca(ref c, x) else { return None; };
-            if c.d.vars[v].vista { Some(c.d.vars[v].origenes.copy()) } else { None }
+            if not c.d.vars[v].vista { return None; }
+            // De la que se puede sacar de un `match` también se cuelga: no se entrega mientras la miren.
+            let mut da: List[U32] = if c.d.vars[v].saca.is_some() { [v] } else { [] };
+            da += c.d.vars[v].origenes;
+            Some(da)
         },
         Forma.Presta => {
             let x = hijo(ref c, n, 0);
@@ -321,7 +336,7 @@ pub fn suelta_prestadas(c: mut Comprobador, n: U32, k: U64) effects { alloc } {
         j -= 1;
         let p = c.d.prestadas[j].copy();
         if p.suya == 0 or p.hondo != hondo { return; }
-        if cuelga_algo(ref c, p.suya) or queda_por_nombrar(mut c, n, k, p.por) { continue; }
+        if cuelga_algo(ref c, p.suya) or queda_por_nombrar(mut c, n, k + 1, p.por) { continue; }
         c.d.prestadas.remove(j);
     }
 }
@@ -332,9 +347,9 @@ fn cuelga_algo(c: ref Comprobador, v: U32) -> Bool {
     any(c.d.vars[w].vista and c.d.vars[w].origenes.contains(v) for w in c.d.vivas)
 }
 
-/// Si lo que hay en el bloque `n` detrás de su sentencia `k` nombra una variable, antes de que otra se quede con su nombre.
+/// Si lo que hay en el bloque `n` desde su sentencia `k` nombra una variable, antes de que otra se quede con su nombre.
 fn queda_por_nombrar(c: mut Comprobador, n: U32, k: U64, nombre: U32) -> Bool effects { alloc } {
-    for j in k + 1..cuantos(ref c, n) {
+    for j in k..cuantos(ref c, n) {
         let s = hijo(ref c, n, j);
         if nombra(mut c, s, nombre) { return true; }
         if forma(ref c, s) != Forma.Let and forma(ref c, s) != Forma.Alias { continue; }
@@ -449,14 +464,81 @@ pub fn cambia_a_medias(c: mut Comprobador, v: U32, f: U32) effects { alloc } {
 }
 
 /// E0506: una vista no se guarda sin copiarla.
-pub fn vista_guardada(c: mut Comprobador, f: U32) effects { alloc } {
+pub fn vista_guardada(c: mut Comprobador, f: U32) effects { alloc } { vista_guardada_con(mut c, f, []); }
+
+fn vista_guardada_con(c: mut Comprobador, f: U32, otros: List[Arreglo]) effects { alloc } {
+    let mut arreglos = arregla("copiar", "escribe .copy() detrás para guardar una copia propia");
+    arreglos += otros;
     mal_con(
         mut c,
         "E0506",
         "esto es una vista o un préstamo de otra cosa (sin copia): para guardarlo hace falta una copia propia",
         f,
-        arregla("copiar", "escribe .copy() detrás para guardar una copia propia"),
+        arreglos,
     );
+}
+
+// --- sacar lo que lleva dentro una variable ---
+//
+// En un `match t`, lo que liga un brazo mira dentro de `t`. Si `t` es propia y el brazo entrega algo de lo que liga, el brazo
+// se queda `t` al empezar: lo que liga pasa a ser suyo, y lo demás se suelta. Por eso el brazo no puede nombrarla, y detrás
+// está entregada. Los otros brazos siguen mirando.
+
+/// La variable que se quedaría un brazo de un `match` sobre `n`: una propia, o la de la que `n` es un campo. También una que se
+/// puede sacar de otro `match`.
+pub fn se_puede_sacar(c: mut Comprobador, n: U32) -> Option[U32] effects { alloc } {
+    let mut x = n;
+    while forma(ref c, x) == Forma.Miembro { x = hijo(ref c, x, 0); }
+    if forma(ref c, x) != Forma.Variable or c.d.en_contrato { return None; }
+    let nombre = nombre_de(mut c, x);
+    let Some(v) = busca(ref c, nombre) else { return None; };
+    if c.d.vars[v].modo != analizador.modo_propio() or es_ajena(ref c, v) { None } else { Some(v) }
+}
+
+/// Una vista de la que no se puede sacar nada.
+fn es_ajena(c: ref Comprobador, v: U32) -> Bool { c.d.vars[v].vista and c.d.vars[v].saca.is_none() }
+
+/// Empieza un brazo de un `match` sobre algo propio: da cuál es, en `abiertos`.
+pub fn abre_brazo(c: mut Comprobador) -> U64 effects { alloc } {
+    let hay = c.d.bucles.len();
+    let van = if hay == 0 { 0 } else { c.d.bucles[hay - 1].van };
+    let vuelven = if hay == 0 { 0 } else { c.d.bucles[hay - 1].vuelven };
+    c.d.abiertos.push(Brazo { tomado: None, van, vuelven });
+    c.d.abiertos.len() - 1
+}
+
+/// Detrás de un brazo, de patrón `p` y valor `x`: si ha entregado algo de lo que liga, `v` está entregada desde que empezó.
+pub fn cierra_brazo(c: mut Comprobador, v: U32, p: U32, x: U32) effects { alloc } {
+    let Some(brazo) = c.d.abiertos.pop() else { return; };
+    let Some(f) = brazo.tomado else { return; };
+    let nombre = c.d.vars[v].nombre;
+    let la_nombra = if forma(ref c, x) == Forma.Bloque {
+        queda_por_nombrar(mut c, x, 0, nombre)
+    } else {
+        nombra(mut c, x, nombre)
+    };
+    if la_nombra and not liga(mut c, p, nombre) {
+        let como = suyo(ref c, v);
+        let otro = arregla("sacar", f"o no nombres '{como}' en este caso: así sale de '{como}' sin copiarlo");
+        vista_guardada_con(mut c, f, otro);
+        return;
+    }
+    mueve(mut c, v, f, false);
+    c.d.sacadas.push(v);
+    // De un `break` o un `continue` del brazo se sale con ella ya entregada.
+    let hay = c.d.bucles.len();
+    if hay == 0 { return; }
+    if c.d.bucles[hay - 1].van > brazo.van { c.d.bucles[hay - 1].salen.push(v); }
+    if c.d.bucles[hay - 1].vuelven > brazo.vuelven { c.d.bucles[hay - 1].siguen.push(v); }
+}
+
+/// Si un patrón liga una variable.
+pub fn liga(c: mut Comprobador, p: U32, nombre: U32) -> Bool effects { alloc } {
+    match forma(ref c, p) {
+        Forma.PatronNombre => nombre_de(mut c, p) == nombre,
+        Forma.PatronVariante => any(liga(mut c, hijo(ref c, p, k), nombre) for k in 0..cuantos(ref c, p)),
+        _ => false,
+    }
 }
 
 // --- mover ---
@@ -465,21 +547,33 @@ pub fn vista_guardada(c: mut Comprobador, f: U32) effects { alloc } {
 pub fn mira_si_esta(c: mut Comprobador, v: U32, f: U32) effects { alloc } {
     if not c.d.idas.contains(v) { return; }
     let como = suyo(ref c, v);
-    mal_con(
-        mut c,
-        "E0501",
-        f"'{como}' ya se entregó (se movió) antes y no se puede volver a usar",
-        f,
-        arregla("prestar", f"pasa 'ref {como}' en la llamada anterior si solo había que leerlo"),
-    );
+    let mut arreglos: List[Arreglo] = [];
+    if c.d.sacadas.contains(v) {
+        arreglos += arregla(
+            "copiar_al_sacar",
+            "un caso de un match se la quedó al entregar algo de lo que lleva dentro: con .copy() ahí, seguiría aquí",
+        );
+        if c.d.vars[v].cambia {
+            arreglos += arregla(
+                "cambiar_en_su_sitio",
+                "si ese caso solo la cambia, pon 'mut' delante de lo que mira el patrón: 'match mut …', 'if let … = mut …'",
+            );
+        }
+    } else {
+        arreglos = arregla("prestar", f"pasa 'ref {como}' en la llamada anterior si solo había que leerlo");
+    }
+    mal_con(mut c, "E0501", f"'{como}' ya se entregó (se movió) antes y no se puede volver a usar", f, arreglos);
 }
 
 /// Entrega una variable, si no se copia sola.
 pub fn mueve(c: mut Comprobador, v: U32, f: U32, vuelve: Bool) effects { alloc } {
     if se_copia(mut c, c.d.vars[v].tipo) { return; }
     if c.d.vars[v].vista {
-        vista_guardada(mut c, f);
-        return;
+        let Some(k) = c.d.vars[v].saca else {
+            vista_guardada(mut c, f);
+            return;
+        };
+        if c.d.abiertos[k].tomado.is_none() { c.d.abiertos[k].tomado = Some(f); }
     }
     if con_vista_viva(mut c, v, f) { return; }
     let como = suyo(ref c, v);
@@ -502,6 +596,7 @@ pub fn mueve(c: mut Comprobador, v: U32, f: U32, vuelve: Bool) effects { alloc }
     // Lo que un `for` recorre no se entrega dentro, aunque sea la última vuelta: su variable aún lo mira.
     if c.d.recorridas.contains(v) { en_cada_vuelta(mut c, v, f); } else { apunta_entrega(mut c, v, f); }
     c.d.entrega.push(v);
+    if let Some(k) = first(k for k, x in c.d.sacadas if x == v) { c.d.sacadas.remove(k); }
     c.d.cambiadas.push(v);
     if c.d.idas.contains(v) { return; }
     c.d.idas.push(v);
@@ -547,7 +642,7 @@ pub fn mueve_lugar(c: mut Comprobador, n: U32) effects { alloc } {
     }
     let Some(v) = v else { return; };
     let f = ficha(ref c, n);
-    if c.d.vars[v].modo != analizador.modo_propio() or c.d.vars[v].vista {
+    if c.d.vars[v].modo != analizador.modo_propio() or es_ajena(ref c, v) {
         copia_escondida(mut c, n, f"'{suyo(ref c, v)}' es un préstamo: lo que tiene dentro no es tuyo");
     } else {
         mueve(mut c, v, f, false);
@@ -662,12 +757,13 @@ fn ya_dicho(c: ref Comprobador, f: U32) -> Bool { any(e.ficha == f and e.codigo 
 
 /// Empieza a mirar un bucle.
 pub fn abre_bucle(c: mut Comprobador) effects { alloc } {
-    c.d.bucles.push(Bucle { desde: c.d.vars.len(), entregadas: [], salen: [], siguen: [] });
+    c.d.bucles.push(Bucle { desde: c.d.vars.len(), entregadas: [], salen: [], siguen: [], van: 0, vuelven: 0 });
 }
 
 /// Un `break` o un `continue`: lo que ya se había entregado al llegar a él.
 pub fn salta(c: mut Comprobador, sigue: Bool) effects { alloc } {
     let k = c.d.bucles.len() - 1;
+    if sigue { c.d.bucles[k].vuelven += 1; } else { c.d.bucles[k].van += 1; }
     for v in c.d.idas.copy() { if sigue { c.d.bucles[k].siguen.push(v); } else { c.d.bucles[k].salen.push(v); } }
 }
 
@@ -675,7 +771,7 @@ pub fn salta(c: mut Comprobador, sigue: Bool) effects { alloc } {
 /// él. Entregar algo de fuera solo es un error si después puede venir otra vuelta.
 pub fn cierra_bucle(c: mut Comprobador, antes: List[U32], sale: Bool) effects { alloc } {
     let Some(b) = c.d.bucles.pop() else { return; };
-    let Bucle { desde: _, entregadas, salen, siguen: mut repite } = b;
+    let Bucle { desde: _, entregadas, salen, siguen: mut repite, van: _, vuelven: _ } = b;
     if not sale { une(mut repite, ref c.d.idas); }
     let mut idas = antes;
     une(mut idas, ref repite);

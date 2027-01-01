@@ -425,11 +425,13 @@ impl<'a> Comprobador<'a> {
                 let subj_origenes = (Self::root_var(subj).is_some() || self.vista_de(subj).is_some()).then(|| self.origenes_de(subj))
                     .or_else(|| Some(self.lo_que_mira(subj)).filter(|o| !o.is_empty() && !matches!(subj.k, ExprK::Unsafe { .. })))
                     .filter(|_| lugar.is_none());
+                let propia = if lugar.is_none() { self.se_puede_sacar(subj) } else { None };
                 let start = self.ctx().moved.clone();
                 let mut results = Vec::new();
                 let mut t_out = None;
                 for b in brazos {
                     self.ctx().moved = start.clone();
+                    let brazo = propia.is_some().then(|| self.abre_brazo());
                     self.push();
                     self.pattern(&b.patron, &st);
                     if let Some(l) = lugar {
@@ -446,12 +448,16 @@ impl<'a> Comprobador<'a> {
                                 v.vista = true;
                                 v.puntero = true;
                                 v.origenes = o.clone();
+                                v.saca = brazo;
                             }
                         }
                     }
                     let t = self.expr(&b.cuerpo, consume, returning);
                     self.apunta_lo_que_mira(&b.cuerpo);
                     self.pop();
+                    if let Some(v) = &propia {
+                        self.cierra_brazo(v, b);
+                    }
                     if t_out.is_none() {
                         t_out = t.clone();
                     } else if let (true, ExprK::Block(then)) = (b.pos == e.pos, &brazos[0].cuerpo.k) {

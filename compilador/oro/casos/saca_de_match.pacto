@@ -1,0 +1,175 @@
+module saca_de_match
+
+// Un `match` sobre una variable propia deja sacar lo que lleva dentro, sin copiarlo: si un brazo entrega algo de lo que liga, se
+// queda la variable.
+
+enum Forma {
+    Punto,
+    Letrero(t: Text, n: U64),
+    Dos(a: Text, b: Text),
+    Dentro(f: Option[Caja]),
+    Varias(l: List[Text]),
+}
+
+type Caja {
+    t: Text,
+    u: Text,
+    n: U64,
+}
+
+fn vale(t: Option[Text]) -> Text { match t { Some(x) => x, None => "nada" } }
+
+fn mete(t: Option[Text], l: mut List[Text]) effects { alloc } { if let Some(x) = t { l.push(x); } }
+
+fn deja(t: Option[Text]) -> Text {
+    let Some(t) = t else { return "nada"; };
+    t
+}
+
+fn cambia(t: Option[List[Text]]) -> List[Text] effects { alloc } {
+    let Some(mut l) = t else { return []; };
+    l.push("mas");
+    l
+}
+
+fn otra[T](t: Option[T], si_no: T) -> T { match t { Some(x) => x, None => si_no } }
+
+fn todas(f: Forma, l: mut List[Text]) effects { alloc } {
+    match f {
+        Forma.Punto => {},
+        Forma.Letrero(t, n) => { if n > 1 { l.push(t); } },
+        Forma.Dos(a, _) => l.push(a),
+        Forma.Dentro(Some(c)) => l.push(c.u),
+        Forma.Dentro(None) => l.push("vacía"),
+        Forma.Varias(son) => { for x in son { l.push(x.copy()); } },
+    }
+}
+
+/// Las dos a la vez, y una mirada antes de entregarla.
+fn junta(f: Forma) -> Caja {
+    match f {
+        Forma.Dos(a, b) => {
+            let n = a.byte_len();
+            Caja { t: b, u: a, n }
+        },
+        Forma.Letrero(t, n) => Caja { t, u: "", n },
+        _ => Caja { t: "", u: "", n: 0 },
+    }
+}
+
+/// Uno dentro de otro.
+fn honda(f: Forma) -> Text {
+    match f {
+        Forma.Dentro(d) => match d { Some(c) => c.t, None => "sin caja" },
+        Forma.Varias(l) => { if l.is_empty() { "ninguna" } else { "alguna" } },
+        _ => "otra",
+    }
+}
+
+/// Un campo: los demás se sueltan.
+type Nota {
+    de: Text,
+    que: Option[Text],
+    son: List[Text],
+}
+
+fn de_campo(n: Nota) -> Text { match n.que { Some(x) => x, None => n.de } }
+
+/// Si solo mira, sigue ahí detrás.
+fn solo_mira(t: Option[Text]) -> Text effects { alloc } {
+    let largo = match t { Some(x) => x.byte_len(), None => 0 };
+    f"{largo} {t}"
+}
+
+/// Este brazo se la queda; el otro, no.
+fn a_medias(t: Option[Text], l: mut List[Text]) -> Text effects { alloc } {
+    match t {
+        Some(x) => {
+            l.push(x);
+            return "puesta";
+        },
+        None => {},
+    }
+    f"{t}"
+}
+
+fn en_bucle(l: mut List[Option[Text]]) -> Text {
+    let mut da = "";
+    while let Some(t) = l.pop() {
+        match t {
+            Some(x) => {
+                if x == "fin" { break; }
+                if x == "salta" { continue; }
+                da = x;
+            },
+            None => {},
+        }
+    }
+    da
+}
+
+/// Con el mismo nombre: la de fuera ya no está, y la nueva es otra.
+fn mismo_nombre(t: Option[Text]) -> Text effects { alloc } {
+    let Some(x) = t else { return f"no hay: {t}"; };
+    let t = x + "!";
+    t
+}
+
+/// `m` solo mira; `son` cambia, así que se saca.
+fn mira_y_saca(f: Forma, g: Forma) -> U64 effects { alloc } {
+    let una = match f {
+        Forma.Varias(l) => {
+            let m = l;
+            m.len()
+        },
+        _ => 0,
+    };
+    let otra = match g {
+        Forma.Varias(l) => {
+            let mut son = l;
+            son.push("x");
+            son.len()
+        },
+        _ => 0,
+    };
+    if una == otra { 0 } else { una + otra }
+}
+
+/// Entregada en un caso, se le puede dar otro valor detrás.
+fn de_nuevo(l: mut List[Text]) -> Text effects { alloc } {
+    let mut t = Some("primera, que tampoco cabe en ninguna parte" + "");
+    if let Some(x) = t { l.push(x); }
+    t = Some("segunda" + "");
+    f"{t}"
+}
+
+fn main(k: Key[Console]) effects { console.print, alloc } {
+    let s = "una frase larga, que no cabe en ninguna parte, ";
+    k.print(f"{vale(Some(s + "a"))} {vale(None)}");
+    let mut l: List[Text] = [];
+    let nada: Option[U64] = None;
+    mete(Some(s + "b"), mut l);
+    mete(None, mut l);
+    k.print(f"{deja(Some(s + "c"))} {deja(None)}");
+    k.print(f"{cambia(Some([s + "d"]))} {cambia(None)}");
+    k.print(f"{otra(Some(s + "e"), "no")} {otra(nada, 3)} {otra(Some(4), 3)}");
+    todas(Forma.Punto, mut l);
+    todas(Forma.Letrero(s + "f", 2), mut l);
+    todas(Forma.Letrero(s + "no", 0), mut l);
+    todas(Forma.Dos(s + "g", s + "h"), mut l);
+    todas(Forma.Dentro(Some(Caja { t: s + "i", u: s + "j", n: 1 })), mut l);
+    todas(Forma.Dentro(None), mut l);
+    todas(Forma.Varias([s + "k", "l"]), mut l);
+    for x in l { k.print(x); }
+    let c = junta(Forma.Dos(s + "m", s + "n"));
+    k.print(f"{c.t} {c.u} {c.n} {junta(Forma.Letrero(s + "o", 7)).t}{junta(Forma.Punto).n}");
+    k.print(
+        f"{honda(Forma.Dentro(Some(Caja { t: s + "p", u: s + "q", n: 1 })))} {honda(Forma.Dentro(None))} {honda(Forma.Varias([s + "r"]))} {honda(Forma.Dos(s + "s", "t"))}",
+    );
+    k.print(solo_mira(Some(s + "u")));
+    k.print(f"{a_medias(Some(s + "v"), mut l)} {a_medias(None, mut l)} {l.len()}");
+    let mut son = [Some("fin" + ""), Some(s + "w"), Some("salta" + ""), None, Some(s + "x")];
+    k.print(f"{en_bucle(mut son)} {son}");
+    k.print(f"{mismo_nombre(Some(s + "y"))} {mismo_nombre(None)}");
+    k.print(f"{mira_y_saca(Forma.Varias([s + "z"]), Forma.Varias([s, "z"]))} {de_nuevo(mut l)} {l.len()}");
+}

@@ -44,6 +44,8 @@ pub type Tipador {
     da: U32,
     presta: Bool,
     viejos: List[U32],
+    /// Los brazos abiertos de un `match` sobre algo propio, y si se lo quedan.
+    abiertos: List[Bool],
     /// Si tiene algún `T: Num`.
     con_num: Bool,
 
@@ -272,7 +274,7 @@ fn sin_tipo(t: mut Tipador, f: U32, mensaje: Text) effects { alloc } {
 }
 
 fn declara(t: mut Tipador, nombre: U32, tipo: U32, cambia: Bool, clase: Clase, f: U32) -> U32 effects { alloc } {
-    t.locales.push(Local { otro: 0, nombre, tipo, cambia, clase, ficha: f });
+    t.locales.push(Local { otro: 0, nombre, tipo, cambia, clase, ficha: f, saca: None });
     let suya = t.locales.len() - 1;
     t.vivas.push(suya);
     suya
@@ -449,6 +451,7 @@ fn expresion(t: mut Tipador, n: U32, esp: U32, consume: Bool) -> U32 effects { a
     let que = t.nodos[x].que;
     if consume and que in [Que.Campo, Que.Carga] and not es_copia(mut t, suyo) {
         // El comprobador solo deja pasar un campo que cuelga de algo propio: se entrega.
+        se_queda(mut t, x);
         x = pon(mut t, Que.Mueve, suyo, f, 0, [x]);
     }
     if abierto(ref t, suyo) {
@@ -587,7 +590,9 @@ fn variable(t: mut Tipador, n: U32, esp: U32, consume: Bool) -> U32 effects { al
         let suyo = t.locales[suya].tipo;
         let da = pon(mut t, Que.Local, suyo, f, suya, []);
         if consume and not es_copia(mut t, suyo) {
-            t.nodos[da].otro = if t.locales[suya].clase == Clase.Propia { 1 } else { 2 };
+            let sale = t.locales[suya].clase == Clase.Propia or t.locales[suya].saca.is_some();
+            t.nodos[da].otro = if sale { 1 } else { 2 };
+            se_queda(mut t, da);
         }
         return da;
     }
@@ -1413,6 +1418,35 @@ fn tiene_indice(t: ref Tipador, l: U32) -> Bool {
     }
 }
 
+/// Si un lugar es una variable propia o un campo suyo, sin pasar por un índice. También vale la que se puede sacar.
+fn es_propia(t: ref Tipador, l: U32) -> Bool {
+    match t.nodos[l].que {
+        Que.Campo => es_propia(ref t, suyo(ref t, l, 0)),
+        Que.Local => t.locales[t.nodos[l].dato].clase == Clase.Propia or t.locales[t.nodos[l].dato].saca.is_some(),
+        _ => false,
+    }
+}
+
+/// La variable que mira un `let y = x`, más 1, si se puede sacar de un `match`; 0 si no lo es, o si la saca: solo si `y` va a
+/// cambiar, y no es un texto.
+fn mirada_de(t: mut Tipador, valor: U32, cambia: Bool) -> U32 effects { alloc } {
+    if forma(ref t.c, valor) != Forma.Variable { return 0; }
+    let x = nombre_de(mut t.c, valor);
+    let v = busca(ref t, x);
+    if v == 0 or t.locales[v - 1].saca.is_none() { return 0; }
+    let suyo = t.locales[v - 1].tipo;
+    if cambia and base_de(mut t, suyo) != t.c.t.b.texto { 0 } else { v }
+}
+
+/// Se entrega un lugar: si cuelga de algo que liga un brazo, ese brazo se queda lo que mira.
+fn se_queda(t: mut Tipador, l: U32) {
+    match t.nodos[l].que {
+        Que.Campo => se_queda(mut t, suyo(ref t, l, 0)),
+        Que.Local => { if let Some(k) = t.locales[t.nodos[l].dato].saca { t.abiertos[k] = true; } },
+        _ => {},
+    }
+}
+
 /// Los índices de ese lugar ya no se comprueban.
 fn cabe(t: mut Tipador, l: U32) {
     let que = t.nodos[l].que;
@@ -1465,17 +1499,23 @@ fn segun(t: mut Tipador, n: U32, esp: U32, consume: Bool) -> U32 effects { alloc
     let en = if con_mut == 0 { 0 } else { x };
     let hay = cuantos(ref t.c, n);
     let r = propiedad.raiz(ref t.c, quien);
-    let mut copia = false;
+    let como = if r == 0 { 0 } else { nombre_de(mut t.c, r) };
+    let mut cambian: List[Bool] = [false; hay];
     let mut menos: U64 = 0;
     for k in 1..hay {
         let suyo = hijo(ref t.c, hijo(ref t.c, n, k), 1);
-        if r != 0 and callado.cambia(ref t.c, suyo, ref t.c.l.fichas[ficha(ref t.c, r)].texto) { copia = true; }
+        cambian[k] = r != 0
+            and not propiedad.liga(mut t.c, hijo(ref t.c, hijo(ref t.c, n, k), 0), como)
+            and callado.cambia(ref t.c, suyo, ref t.c.l.fichas[ficha(ref t.c, r)].texto);
         let calla = callado.calla(ref t.c, suyo);
         if k == 1 or calla < menos { menos = calla; }
     }
     // Un temporal recién hecho: lo ligado se saca de él.
     let que = t.nodos[x].que;
     let saca = inseguro or que in [Que.Llamada, Que.Metodo, Que.Llave, Que.Variante];
+    let copia = cambian.contains(true);
+    let propia = con_mut == 0 and not saca and es_propia(ref t, x);
+    let mut toma: List[Bool] = [false; hay];
     let mut suyo = esp;
     // Como en un `if`: si el primero es un literal, antes van los que dicen el tipo.
     let ultimos = esp == 0 and hay > 1 and callado.calla(ref t.c, hijo(ref t.c, hijo(ref t.c, n, 1), 1)) > menos;
@@ -1488,8 +1528,23 @@ fn segun(t: mut Tipador, n: U32, esp: U32, consume: Bool) -> U32 effects { alloc
             let cuerpo = hijo(ref t.c, brazo, 1);
             if ultimos and callado.calla(ref t.c, cuerpo) != vuelta { continue; }
             let antes = t.vivas.len();
-            patrones[k] = patron(mut t, hijo(ref t.c, brazo, 0), mirado, copia or saca, en);
+            let puede = propia and not cambian[k];
+            patrones[k] = patron(mut t, hijo(ref t.c, brazo, 0), mirado, (copia or saca) and not puede, en);
+            let ligadas = t.vivas.len();
+            if puede {
+                let abierto = t.abiertos.len();
+                for j in antes..ligadas { t.locales[t.vivas[j]].saca = Some(abierto); }
+                t.abiertos.push(false);
+            }
             let y = expresion(mut t, cuerpo, suyo, consume);
+            if puede {
+                toma[k] = t.abiertos.pop() == Some(true);
+                for j in antes..ligadas {
+                    t.locales[t.vivas[j]].saca = None;
+                    if toma[k] or copia { t.locales[t.vivas[j]].clase = Clase.Propia; }
+                }
+                if toma[k] { se_queda(mut t, x); }
+            }
             olvida(mut t, antes);
             if suyo == 0 and de_tipo(ref t, y) != t.nunca { suyo = de_tipo(ref t, y); }
             valores_de[k] = y;
@@ -1519,7 +1574,7 @@ fn segun(t: mut Tipador, n: U32, esp: U32, consume: Bool) -> U32 effects { alloc
     for k in 1..hay {
         let suya = t.nodos[valores_de[k]].ficha;
         let y = lleva(mut t, valores_de[k], suyo, suya);
-        todos.push(pon(mut t, Que.Brazo, suyo, suya, 0, [patrones[k], y]));
+        todos.push(pon(mut t, Que.Brazo, suyo, suya, if toma[k] { 1 } else { 0 }, [patrones[k], y]));
     }
     let da = pon(mut t, Que.Segun, suyo, f, if copia { 1 } else { 0 }, todos);
     if saca { t.nodos[da].otro = 1; }
@@ -1765,7 +1820,12 @@ fn sentencia(t: mut Tipador, n: U32) -> U32 effects { alloc } {
             let puesto = hijo(ref t.c, n, 1);
             let valor = hijo(ref t.c, n, 2);
             let anotado = if puesto == 0 { 0 } else { tipo_en(mut t, puesto) };
+            let cambia = t.c.l.arbol.nodos[n].dato == 1;
+            let mirada = mirada_de(mut t, valor, cambia);
+            let saca = if mirada == 0 { None } else { t.locales[mirada - 1].saca };
+            if mirada != 0 { t.locales[mirada - 1].saca = None; }
             let mut x = expresion(mut t, valor, anotado, true);
+            if mirada != 0 { t.locales[mirada - 1].saca = saca; }
             if anotado != 0 { x = lleva(mut t, x, anotado, f); }
             let suyo = if anotado == 0 { de_tipo(ref t, x) } else { anotado };
             // Guardar un préstamo es guardar su dirección: el de otra variable, o el que devuelve una función con región.
@@ -1777,7 +1837,6 @@ fn sentencia(t: mut Tipador, n: U32) -> U32 effects { alloc } {
                 let k = de_tipo(ref t, x);
                 x = pon(mut t, Que.Presta, k, suya, 0, [x]);
             }
-            let cambia = t.c.l.arbol.nodos[n].dato == 1;
             // Un texto prestado en una variable que se puede cambiar lleva su propia cabecera: lo que cambia no es el otro.
             if cambia and t.nodos[x].que == Que.Presta {
                 let k = de_tipo(ref t, x);
@@ -2063,6 +2122,7 @@ pub fn tipa(c: Comprobador) -> Tipador effects { alloc } {
         da: 0,
         presta: false,
         viejos: [],
+        abiertos: [],
         con_num: false,
         funciones: [],
         refinados: [],
