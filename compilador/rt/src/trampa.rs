@@ -168,15 +168,21 @@ pub unsafe extern "C" fn pacto_trampa_fija(c: *const u8, cl: u64, m: *const u8, 
     unsafe { trampa(cad(c, cl), cad(m, ml), linea, col, cad(f, fl)) }
 }
 
-/// Desbordamiento: el valor exacto (en i128, partido en dos mitades) se sale del tipo `bits`/`con_signo`.
+/// Un valor de 128 bits partido en dos mitades, escrito. El producto de dos `U64` ocupa los 128 y no lleva signo. Lo que es
+/// negativo cabe en 65 bits si el tipo no lo lleva: su mitad alta es toda unos, y la de un producto nunca llega a serlo.
+fn exacto(bajo: u64, alto: u64, con_signo: bool) -> String {
+    let v = ((alto as u128) << 64) | bajo as u128;
+    if con_signo || alto == u64::MAX { (v as i128).to_string() } else { v.to_string() }
+}
+
+/// Desbordamiento: el valor exacto (128 bits, partidos en dos mitades) se sale del tipo `bits`/`con_signo`.
 ///
 /// # Safety
 /// Cadena fija válida.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn pacto_trampa_desborde(bajo: u64, alto: u64, bits: u32, con_signo: i32, linea: u32, col: u32, f: *const u8, fl: u64) -> ! {
-    let v = (((alto as u128) << 64) | bajo as u128) as i128;
     let tipo = format!("{}{bits}", if con_signo != 0 { "I" } else { "U" });
-    desborde_texto(&v.to_string(), &tipo, linea, col, unsafe { cad(f, fl) })
+    desborde_texto(&exacto(bajo, alto, con_signo != 0), &tipo, linea, col, unsafe { cad(f, fl) })
 }
 
 /// R0009: demasiadas llamadas anidadas.
