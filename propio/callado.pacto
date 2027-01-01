@@ -138,6 +138,12 @@ pub fn calla(c: ref Comprobador, n: U32) -> U64 effects { alloc } {
             }
             da
         },
+        Forma.Binario => {
+            if not es_lista_escrita(ref c, n) { return if es_literal(ref c, n) { 1 } else { 0 }; }
+            let una = calla(ref c, hijo(ref c, n, 0));
+            let otra = calla(ref c, hijo(ref c, n, 1));
+            if una < otra { una } else { otra }
+        },
         _ => if es_literal(ref c, n) { 1 } else { 0 },
     }
 }
@@ -155,9 +161,9 @@ fn toma_tipo(c: ref Comprobador, n: U32) -> Bool effects { alloc } {
 /// Si pone el tipo de la cuenta el lado derecho. Así `(1 << n) + x` se hace en el tipo de `x`, como `x + (1 << n)`, y
 /// `[1, 2] + l`, en el de `l`.
 pub fn manda_derecho(c: ref Comprobador, izq: U32, der: U32) -> Bool effects { alloc } {
-    es_literal(ref c, izq) and not es_literal(ref c, der)
-        or toma_tipo(ref c, izq) and not toma_tipo(ref c, der)
+    toma_tipo(ref c, izq) and not toma_tipo(ref c, der)
         or es_lista_escrita(ref c, izq) and not es_lista_escrita(ref c, der)
+        or calla(ref c, izq) > calla(ref c, der)
 }
 
 /// Si es una lista escrita entre `[ ]`, o una suma solo de ellas. Toma su tipo del otro lado o del sitio donde va.

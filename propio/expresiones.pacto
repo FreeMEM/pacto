@@ -896,11 +896,11 @@ fn elementos(c: mut Comprobador, n: U32) -> U32 effects { alloc } {
             donde,
         );
     }
-    // `[4, n]`: con otro que sí dice su tipo, un número escrito es `I64`, o `U64` si no cabe.
+    // `[4, n]`: un número escrito toma el tipo del primero que lo dice.
     if el == c.t.b.entero {
         for t in ts {
             if t == 0 or t == c.t.b.entero { continue; }
-            el = if base_de(mut c, t) == c.t.b.u64 { c.t.b.u64 } else { c.t.b.i64 };
+            el = t;
             break;
         }
     }
@@ -964,8 +964,12 @@ fn binaria(c: mut Comprobador, n: U32) -> U32 effects { alloc } {
     // `[1] + [2]` sigue sin decir de qué son sus números.
     let abierta = callado.es_lista_escrita(ref c, n) and tipos.sin_fijar(ref c.t, l) and tipos.sin_fijar(ref c.t, r);
     let junta = if abierta { tipos.funde(mut c.t, l, r) } else { 0 };
-    let l = tipos.fija_dentro(mut c.t, l);
-    let r = tipos.fija_dentro(mut c.t, r);
+    // Lo escrito toma el tipo del otro lado, también dentro de una lista o de un `Some`: `[0.5] + l`.
+    let toma_l = toma(mut c, l, r);
+    let toma_r = toma(mut c, r, l);
+    let de_l = if toma_l { r } else { tipos.fija_dentro(mut c.t, l) };
+    let r = if toma_r { l } else { tipos.fija_dentro(mut c.t, r) };
+    let l = de_l;
     let logico = c.t.b.logico;
     if op == "and" or op == "or" {
         espera(mut c, logico, l, fi, f"'{op}'");
@@ -1040,6 +1044,11 @@ fn binaria(c: mut Comprobador, n: U32) -> U32 effects { alloc } {
     if l == c.t.b.entero or r == c.t.b.entero { c.t.b.entero } else { 0 }
 }
 
+/// Si a `t` le falta algo que dice `otro`.
+fn toma(c: mut Comprobador, t: U32, otro: U32) -> Bool effects { alloc } {
+    tipos.abierto(ref c.t, t) and t != c.t.b.decimal and not tipos.sin_fijar(ref c.t, otro) and vale_por(mut c, otro, t)
+}
+
 fn sobre_lista(c: mut Comprobador, t: U32) -> Bool effects { alloc } {
     let b = base_de(mut c, t);
     b != 0 and tipos.nombre(ref c.t, b) == c.t.s.lista
@@ -1066,7 +1075,7 @@ fn junta_listas(c: mut Comprobador, n: U32, l: U32, r: U32) -> U32 effects { all
     let b = tipos.arg(ref c.t, br, 0);
     let izq_escrita = callado.es_lista_escrita(ref c, izq);
     let der_escrita = callado.es_lista_escrita(ref c, der);
-    let sale = if izq_escrita and not der_escrita { br } else { bl };
+    let sale = if callado.manda_derecho(ref c, izq, der) { br } else { bl };
     let vale = genericos.mismo(mut c, a, b)
         or der_escrita and vale_por(mut c, a, b)
         or izq_escrita and vale_por(mut c, b, a);
@@ -1226,7 +1235,7 @@ fn si(c: mut Comprobador, n: U32, consume: Bool, vuelve: Bool) -> U32 effects { 
         mira_rama(mut c, t1, t2, donde);
     }
     if otro == 0 { return sin_else(mut c, n, t1, sale_uno); }
-    if tipos.abierto(ref c.t, t1) { tipos.funde(mut c.t, t1, t2) } else if t1 != 0 { t1 } else { t2 }
+    if tipos.sin_fijar(ref c.t, t1) { tipos.funde(mut c.t, t1, t2) } else if t1 != 0 { t1 } else { t2 }
 }
 
 /// Lo que da un `if` sin `else`: nada, porque si no se cumple no hay de dónde sacarlo. Es un error que su rama dé algo y
@@ -1301,7 +1310,7 @@ fn segun(c: mut Comprobador, n: U32, consume: Bool, vuelve: Bool) -> U32 effects
             let donde = ficha(ref c, x);
             mira_rama(mut c, da, t, donde);
         }
-        if tipos.abierto(ref c.t, da) { da = tipos.funde(mut c.t, da, t); }
+        if tipos.sin_fijar(ref c.t, da) { da = tipos.funde(mut c.t, da, t); }
     }
     c.d.idas = if sigue { despues } else { antes };
     casos.mira_casos(mut c, n);
