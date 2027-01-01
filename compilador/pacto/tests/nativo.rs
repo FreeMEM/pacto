@@ -133,6 +133,21 @@ fn ref_lee_su_cabecera_al_entrar() {
     }
 }
 
+/// `if c { -v } else { v }` no salta según `c`: el único salto que queda es el de si el cambio de signo cabe.
+#[test]
+fn un_cambio_de_signo_no_salta() {
+    let ll = scratch().join("cambio_de_signo.ll");
+    let o = Command::new(env!("CARGO_BIN_EXE_pacto")).args(["build", "compilador/oro/nativo/cambio_de_signo.pacto", "--emit-llvm", "-o"]).arg(&ll)
+        .current_dir(repo()).output().unwrap();
+    assert!(o.status.success(), "{}", String::from_utf8_lossy(&o.stderr));
+    let ir = std::fs::read_to_string(&ll).unwrap();
+    for (funcion, saltos) in [("signo", 1), ("al_reves", 1), ("de_dos", 3)] {
+        let ini = ir.find(&format!("@\"p.{funcion}\"(")).expect("sin la función");
+        let f = &ir[ini..ini + ir[ini..].find("\n}\n").unwrap()];
+        assert_eq!(f.matches("br i1").count(), saltos, "{f}");
+    }
+}
+
 /// Un programa sin `alloc` (F3.4) no reserva memoria al correr: ni para escribir números.
 #[test]
 fn sin_alloc_no_reserva() {

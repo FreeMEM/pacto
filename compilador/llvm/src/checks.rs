@@ -7,6 +7,14 @@ use pacto_mir::*;
 impl F<'_, '_> {
     /// Si `ok` es falso, salta a un bloque frío que hace `trampa` y no vuelve.
     fn si_no(&mut self, ok: &str, trampa: impl FnOnce(&mut Self)) {
+        let ok = match self.toca.clone() {
+            // Con `select` y no con `or`, que LLVM le puede dar la vuelta: `ok` se mira primero, porque casi siempre se cumple.
+            Some(toca) => {
+                let no = self.c.op("xor", "i1", &toca, "true");
+                self.c.escoge("i1", ok, "true", &no)
+            }
+            None => ok.to_string(),
+        };
         let (bien, mal) = (self.c.l(), self.c.l());
         self.c.i(format!("br i1 {ok}, label %{bien}, label %{mal}"));
         self.c.etiqueta(&mal);

@@ -986,6 +986,8 @@ pacto modelo  programa.pacto [--comprobaciones]
 
 **Lo que Pacto sabe, se lo dice a LLVM.** Como dos préstamos de lo mismo con `mut` no pueden ir a la vez (E0505), todos los parámetros prestados llevan `noalias`, y los prestados con `ref`, además `readonly`. Una lista prestada con `ref` no cambia mientras dura la llamada, así que su cabecera (dónde están sus datos y cuántos hay) se lee una vez al entrar; y un `for` lee una vez el largo de la lista que recorre, porque el cuerpo no puede cambiarla. Nada de eso añade comportamiento indefinido: ni `fast-math`, ni `nsw`/`nuw`/`inbounds` sin demostración.
 
+**Cambiar el signo o no, sin saltar.** `if c { -v } else { v }` hace los dos lados y se queda con el que toca. Con `c` a cara o cruz, como en una onda que va arriba y abajo, el procesador fallaría la mitad de los saltos. Hace lo mismo que saltando: que `-v` no quepa para el programa solo si toca ese lado (R0003). Vale también si un lado copia otro número o no hace nada (`if c { v = -v; }`); con más cuentas, salta.
+
 **El prototipo de Python**, de 0.1 (`especificacion-pacto-0.1.md`), ya no está en el repositorio (desde F4). Lo que respondía a cada programa sigue en `compilador/oro/casos/`, y el compilador da lo mismo.
 
 **Compilar deprisa.** `pacto build --deprisa` reparte un programa grande en trozos y los compila a la vez, uno por núcleo. El programa hace lo mismo, pero va algo más lento. Es para mientras se trabaja; lo que se publica, sin ella. `PACTO_TROZOS` dice en cuántos trozos. Con un programa corto no cambia nada. `pacto run` lo hace siempre que tiene que compilar, que es cuando el programa usa código de fuera.

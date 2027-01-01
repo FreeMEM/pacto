@@ -16,6 +16,7 @@ use propio.ayudantes.{copia, empuja, muestra, muestra_dentro}
 use propio.base
 use propio.con_tipos
 use propio.con_tipos.{Clase}
+use propio.cortos
 use propio.cuerpo
 use propio.cuerpo.{Cuerpo, a_cero, da, elige, etiqueta, lee, linea, pon, reserva, salta}
 use propio.decimal
@@ -39,6 +40,10 @@ type Escribe {
     /// nadie cambia mientras dura la llamada y se leen una vez al entrar, o una constante.
     marcadas: List[Bool],
     leidas: List[Leida],
+    /// Mientras se escribe un lado de un `if` sin saltar (`propio.cortos`), si es el que toca; si no, vacío.
+    toca: Text,
+    /// Por variable, si puede valer algo de antes de ese lado.
+    de_antes: List[Bool],
 }
 
 /// Lo que se sabe de la cabecera de una lista; vacío, si nada.
@@ -160,9 +165,15 @@ fn donde(g: mut Gen, x: ref Escribe, en: U32) -> Text effects { alloc } {
 
 /// Si no se cumple `bien`, lo que se escriba hasta `sigue` es lo que pasa. Da dónde sigue.
 fn si_no(x: mut Escribe, bien: ref Text) -> Text effects { alloc } {
+    let mut se_cumple = bien.copy();
+    if x.toca != "" {
+        // Con `select` y no con `or`, que LLVM le puede dar la vuelta: `bien` se mira primero, porque casi siempre se cumple.
+        let no = da(mut x.c, f"xor i1 {x.toca}, true");
+        se_cumple = da(mut x.c, f"select i1 {bien}, i1 true, i1 {no}");
+    }
     let sigue_en = etiqueta(mut x.c);
     let mal = etiqueta(mut x.c);
-    elige(mut x.c, ref bien, ref sigue_en, ref mal);
+    elige(mut x.c, ref se_cumple, ref sigue_en, ref mal);
     pon(mut x.c, ref mal);
     sigue_en
 }
@@ -1905,6 +1916,13 @@ fn paso(g: mut Gen, x: mut Escribe, p: ref Paso) effects { alloc } {
         return;
     }
     let d = direccion(mut g, mut x, p.en);
+    if x.toca != "" and v > 0 and x.de_antes[v - 1] {
+        let antes = lee_de(mut g, mut x.c, k, ref d);
+        let como = ty(mut g, k);
+        let queda = da(mut x.c, f"select i1 {x.toca}, {como} {hecho}, {como} {antes}");
+        guarda(mut g, mut x.c, k, ref queda, ref d);
+        return;
+    }
     guarda(mut g, mut x.c, k, ref hecho, ref d);
 }
 
@@ -1947,6 +1965,25 @@ fn acaba(g: mut Gen, x: mut Escribe, k: U32) effects { alloc } {
     }
 }
 
+/// Los dos lados del `if` en el que acaba un bloque, seguidos (`propio.cortos`).
+fn sin_saltar(g: mut Gen, x: mut Escribe, k: U32) effects { alloc } {
+    let b = g.m.bloques[k].copy();
+    x.toca = vale(mut g, mut x, b.mira);
+    hace(mut g, mut x, b.a);
+    x.toca = da(mut x.c, f"xor i1 {x.toca}, true");
+    hace(mut g, mut x, b.b);
+    x.toca = "";
+    linea(mut x.c, f"br label %b{g.m.bloques[b.a].a - x.f.bloques}");
+}
+
+/// Los pasos de un bloque.
+fn hace(g: mut Gen, x: mut Escribe, k: U32) effects { alloc } {
+    for j in g.m.bloques[k].desde..g.m.bloques[k].hasta {
+        let p = g.m.pasos[j].copy();
+        paso(mut g, mut x, ref p);
+    }
+}
+
 fn da_direccion(g: ref Gen, f: ref Funcion) -> Bool {
     not f.de_un_tipo and f.par == 0 and g.dan_direccion.contains(f.cual)
 }
@@ -1962,7 +1999,7 @@ fn funcion(g: mut Gen, f: ref Funcion, cual: U64) -> List[List[Text]] effects { 
         visible = base.texto(ref g.m.t.c, tipos.nombre(ref g.m.t.c.t, f.cual));
     }
     let fijas = tablas(mut g, ref f);
-    let mut x = Escribe { c: cuerpo.nuevo(), f: f.copy(), visible, marcadas: [], leidas: [] };
+    let mut x = Escribe { c: cuerpo.nuevo(), f: f.copy(), visible, marcadas: [], leidas: [], toca: "", de_antes: [] };
     let mut params = "";
     let por_fuera = not da_direccion(ref g, ref f) and grande(mut g, f.da);
     if por_fuera { params = "ptr noalias %sale"; }
@@ -2015,18 +2052,21 @@ fn funcion(g: mut Gen, f: ref Funcion, cual: U64) -> List[List[Text]] effects { 
         x.c.entrada.push("  %prof1 = add i64 %prof, 1");
         x.c.entrada.push("  store i64 %prof1, ptr @pacto.prof");
     }
+    let suyos = cortos.cortos(mut g, ref f);
+    if suyos.son.contains(true) { x.de_antes = cortos.de_antes(ref g, ref f); }
     for k in f.bloques..f.hasta_bloque {
+        if suyos.lados[k - f.bloques] { continue; }
         x.c.sale.push(f"b{k - f.bloques}:");
         for j in g.m.bloques[k].desde..g.m.bloques[k].hasta {
             let p = g.m.pasos[j].copy();
             let v = if p.en == 0 { 0 } else { variable(ref g, ref x, p.en) };
             if v == 0 or fijas[v - 1] == "" { paso(mut g, mut x, ref p); }
         }
-        acaba(mut g, mut x, k);
+        if suyos.son[k - f.bloques] { sin_saltar(mut g, mut x, k); } else { acaba(mut g, mut x, k); }
     }
     let da = if por_fuera { "void" } else if da_direccion(ref g, ref f) { "ptr" } else { ty(mut g, f.da) };
     let cabeza = [f"define internal {da} {en_llvm(ref suya)}({params}) #2 {{", "entry:"];
-    let Escribe { c, f: _, visible: _, marcadas: _, leidas: _ } = x;
+    let Escribe { c, f: _, visible: _, marcadas: _, leidas: _, toca: _, de_antes: _ } = x;
     let Cuerpo { sale, entrada, n: _ } = c;
     [cabeza, entrada, ["  br label %b0"], sale, ["}", ""]]
 }

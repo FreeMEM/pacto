@@ -1,0 +1,107 @@
+module propio.cortos level 1
+
+// `if c { -v } else { v }`, sin saltar. Se hacen los dos lados, con `select` se queda lo del que toca, y que el cambio de signo
+// quepa se mira antes de si toca: casi siempre cabe, así que el procesador acierta ese salto. El de `c` suele ser a cara o cruz
+// (media onda hacia arriba y media hacia abajo), y fallarlo cuesta más que los dos lados.
+//
+// Sin esa comprobación ya lo escribe así LLVM; con ella no puede, porque salta fuera. Con más cuentas que una deja de
+// compensar. Es compilador/llvm/src/cortos.rs.
+
+use propio.mir.{Es, Fin, Funcion, Hace}
+use propio.moldes
+use propio.moldes.{De, Gen}
+
+/// Por cada bloque de una función, si acaba en uno de esos `if`, y si es un lado de alguno.
+pub type Cortos {
+    son: List[Bool],
+    lados: List[Bool],
+}
+
+/// Los de una función.
+pub fn cortos(g: mut Gen, f: ref Funcion) -> Cortos effects { alloc } {
+    let cuantos = f.hasta_bloque - f.bloques;
+    let mut van = Cortos { son: [false; cuantos], lados: [false; cuantos] };
+    let mut llegan: List[U32] = [0; cuantos];
+    for k in f.bloques..f.hasta_bloque {
+        let b = ref g.m.bloques[k];
+        if b.fin in [Fin.Salta, Fin.Si, Fin.Segun] { llegan[b.a - f.bloques] += 1; }
+        if b.fin in [Fin.Si, Fin.Segun] { llegan[b.b - f.bloques] += 1; }
+    }
+    for k in f.bloques..f.hasta_bloque {
+        if g.m.bloques[k].fin != Fin.Si { continue; }
+        let si = g.m.bloques[k].a;
+        let no = g.m.bloques[k].b;
+        if llegan[si - f.bloques] != 1 or llegan[no - f.bloques] != 1 { continue; }
+        if g.m.bloques[si].fin != Fin.Salta or g.m.bloques[no].fin != Fin.Salta { continue; }
+        if g.m.bloques[si].a != g.m.bloques[no].a or miradas(mut g, ref f, si) + miradas(mut g, ref f, no) != 1 {
+            continue;
+        }
+        van.son[k - f.bloques] = true;
+        van.lados[si - f.bloques] = true;
+        van.lados[no - f.bloques] = true;
+    }
+    van
+}
+
+/// Cuántas veces comprueba un lado que un cambio de signo quepa, o 2 si no es de los que solo copian números, también a otro
+/// tipo, y les cambian el signo.
+fn miradas(g: mut Gen, f: ref Funcion, k: U32) -> U32 effects { alloc } {
+    let mut van = 0;
+    for j in g.m.bloques[k].desde..g.m.bloques[k].hasta {
+        let p = g.m.pasos[j].copy();
+        if p.hace == Hace.Nada { continue; }
+        if p.hace != Hace.MiraCuenta and not se_pone(ref g, ref f, p.en) { return 2; }
+        let primero = g.m.args[p.primero].n;
+        let vale = match p.hace {
+            Hace.Usa | Hace.Convierte => se_lee(mut g, ref f, primero),
+            // La resta es la segunda de las cuentas (`con_tipos.CUENTAS`).
+            Hace.Cuenta | Hace.MiraCuenta => p.dato == 1
+                and es_cero(mut g, primero)
+                and se_lee(mut g, ref f, g.m.args[p.primero + 1].n),
+            _ => false,
+        };
+        if not vale { return 2; }
+        if p.hace == Hace.MiraCuenta { van += 1; }
+    }
+    van
+}
+
+fn es_cero(g: mut Gen, o: U32) -> Bool effects { alloc } {
+    if g.m.operandos[o].es != Es.Entero { return false; }
+    let como = g.m.textos[g.m.operandos[o].dato].copy();
+    moldes.constante(mut g, ref como, g.m.operandos[o].tipo) == "0"
+}
+
+/// Un número que se puede leer aunque no toque: uno escrito, o una variable o un campo suyo.
+fn se_lee(g: mut Gen, f: ref Funcion, o: U32) -> Bool effects { alloc } {
+    if g.m.operandos[o].es == Es.Entero { return true; }
+    let mut dentro = o;
+    while g.m.operandos[dentro].es == Es.Campo { dentro = g.m.operandos[dentro].de; }
+    se_pone(ref g, ref f, dentro) and moldes.que(mut g, g.m.operandos[o].tipo) == De.Entero
+}
+
+/// Una variable con su valor, o un parámetro.
+fn se_pone(g: ref Gen, f: ref Funcion, o: U32) -> Bool {
+    if o == 0 or g.m.operandos[o].es != Es.Variable { return false; }
+    let v = g.m.operandos[o].dato;
+    not g.m.variables[v].es_direccion or v - f.variables < f.params
+}
+
+/// Por cada variable, si puede valer algo de antes de su lado: las que se ponen en más de un sitio. A las demás solo se las
+/// nombra en él, porque fuera no tendrían valor.
+pub fn de_antes(g: ref Gen, f: ref Funcion) -> List[Bool] effects { alloc } {
+    let cuantas = f.hasta_variable - f.variables;
+    let mut van = [v < f.params for v in 0..cuantas];
+    let mut puestas: List[Bool] = [false; cuantas];
+    for k in f.bloques..f.hasta_bloque {
+        for j in g.m.bloques[k].desde..g.m.bloques[k].hasta {
+            let p = ref g.m.pasos[j];
+            if p.en == 0 or g.m.operandos[p.en].es != Es.Variable { continue; }
+            if p.hace in [Hace.Nada, Hace.Marca, Hace.SueltaSi, Hace.VaciaSi, Hace.Suelta] { continue; }
+            let v = g.m.operandos[p.en].dato - f.variables;
+            if puestas[v] { van[v] = true; }
+            puestas[v] = true;
+        }
+    }
+    van
+}
