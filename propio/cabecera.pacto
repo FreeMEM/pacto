@@ -57,16 +57,9 @@ fn byte(c: ref Cursor) -> U8 { if c.i < c.b.len() { c.b[c.i] } else { 0 } }
 
 /// Si queda algo en la lista o el objeto en el que se está; si no, sale de él. Lo que queda está en el cursor.
 fn queda(c: mut Cursor) -> Bool {
-    while byte(ref c) == 32
-            or byte(ref c) == 10
-            or byte(ref c) == 13
-            or byte(ref c) == 9
-            or byte(ref c) == 44
-            or byte(ref c) == 58 {
-        c.i += 1;
-    }
+    while byte(ref c) in [b' ', b'\n', b'\r', b'\t', b',', b':'] { c.i += 1; }
     let x = byte(ref c);
-    if x in [93, 125, 0] {
+    if x in [b']', b'}', 0] {
         c.i += 1;
         return false;
     }
@@ -76,7 +69,7 @@ fn queda(c: mut Cursor) -> Bool {
 /// Pasa por encima de un texto, desde sus comillas.
 fn salta_texto(c: mut Cursor) {
     c.i += 1;
-    while c.i < c.b.len() and c.b[c.i] != 34 { c.i += if c.b[c.i] == 92 { 2 } else { 1 }; }
+    while c.i < c.b.len() and c.b[c.i] != b'"' { c.i += if c.b[c.i] == b'\\' { 2 } else { 1 }; }
     c.i += 1;
 }
 
@@ -85,19 +78,19 @@ fn salta(c: mut Cursor) {
     let mut dentro: U64 = 0;
     while c.i < c.b.len() {
         let x = c.b[c.i];
-        if x == 34 {
+        if x == b'"' {
             salta_texto(mut c);
-        } else if x in [123, 91] {
+        } else if x in [b'{', b'['] {
             dentro += 1;
             c.i += 1;
             continue;
-        } else if x in [125, 93] {
+        } else if x in [b'}', b']'] {
             // El final de donde está el valor no es suyo.
             if dentro == 0 { return (); }
             dentro -= 1;
             c.i += 1;
         } else {
-            if dentro == 0 and x == 44 { return (); }
+            if dentro == 0 and x == b',' { return (); }
             c.i += 1;
             continue;
         }
@@ -107,7 +100,7 @@ fn salta(c: mut Cursor) {
 
 /// El texto que hay en el cursor; vacío si no es un texto.
 fn texto(c: mut Cursor) -> Text effects { alloc } {
-    if byte(ref c) != 34 {
+    if byte(ref c) != b'"' {
         salta(mut c);
         return "";
     }
@@ -118,7 +111,7 @@ fn texto(c: mut Cursor) -> Text effects { alloc } {
     let mut i = desde;
     while i < hasta {
         // Lo que clang escapa en un nombre o un tipo son comillas y barras.
-        if c.b[i] == 92 and i + 1 < hasta { i += 1; }
+        if c.b[i] == b'\\' and i + 1 < hasta { i += 1; }
         limpio.push(c.b[i]);
         i += 1;
     }
@@ -145,7 +138,7 @@ fn hoja(c: mut Cursor) -> Hoja effects { alloc } {
             "kind" => h.clase = texto(mut c),
             "name" => h.nombre = texto(mut c),
             "variadic" => {
-                h.variable = byte(ref c) == 116;
+                h.variable = byte(ref c) == b't';
                 salta(mut c);
             },
             "type" => {
@@ -285,8 +278,8 @@ fn retorno(q: ref Text) -> Text effects { alloc } {
     let b = q.bytes();
     let mut hondo: I64 = 0;
     for i, x in b reversed {
-        if x == 41 { hondo += 1; }
-        if x == 40 {
+        if x == b')' { hondo += 1; }
+        if x == b'(' {
             hondo -= 1;
             if hondo == 0 { return lexico.trozo_de(ref b, 0, i); }
         }

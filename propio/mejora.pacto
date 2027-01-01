@@ -750,7 +750,7 @@ fn con_vacio(f: ref Fuente, n: U32) -> Option[Cambio] effects { alloc } {
     }
     let sin = if vacio == negado { "not " } else { "" };
     // Unos paréntesis, para lo que ya es una sola cosa, sobran.
-    if entre and not negado and vacio and f.b[f.l.fichas[a - 1].desde - 1] in [32, 40] {
+    if entre and not negado and vacio and f.b[f.l.fichas[a - 1].desde - 1] in [b' ', b'('] {
         a -= 1;
         b += 1;
     }
@@ -838,11 +838,11 @@ fn en_hueco(f: ref Fuente, n: U32, a: U64, b: U64) -> Option[Text] effects { all
     if b < a or ficha(ref f, n) > b or metodo and dato(ref f, n) > b { return None; }
     let desde = f.l.fichas[a].desde;
     let hasta = f.l.fichas[b].hasta;
-    if any(f.b[k] == 10 for k in desde..hasta) { return None; }
+    if any(f.b[k] == b'\n' for k in desde..hasta) { return None; }
     if que == Forma.TextoF { return Some(lexico.trozo_de(ref f.b, desde + 2, hasta - 1)); }
     if que == Forma.Texto {
         // `f"{{{x}}}"` se lee peor que `"{" + x + "}"`.
-        if any(f.b[k] in [123, 125] for k in desde..hasta) { return None; }
+        if any(f.b[k] in [b'{', b'}'] for k in desde..hasta) { return None; }
         return Some(lexico.trozo_de(ref f.b, desde + 1, hasta - 1));
     }
     for k in a..b + 1 {
@@ -927,7 +927,7 @@ fn con_valores(f: ref Fuente, n: U32) -> List[Cambio] effects { alloc } {
         let a = ficha(ref f, n + 1);
         let b = cierre(ref f, a);
         let entero = da[0].desde == f.l.fichas[a + 1].desde and da[0].hasta == f.l.fichas[b - 1].hasta;
-        if entero and f.b[f.l.fichas[a].desde - 1] in [32, 40] {
+        if entero and f.b[f.l.fichas[a].desde - 1] in [b' ', b'('] {
             if let Some(c) = cambio(ref f, a, b, [da[0].formas[0].copy()]) { da[0] = c; }
         }
     }
@@ -1260,7 +1260,7 @@ fn un_tope(f: ref Fuente, sentencia: U32) -> Option[Tope] effects { alloc } {
 fn sangria(f: ref Fuente, a: U64) -> Text effects { alloc } {
     let mut desde = f.l.fichas[a].desde;
     let hasta = desde;
-    while desde > 0 and f.b[desde - 1] == 32 { desde -= 1; }
+    while desde > 0 and f.b[desde - 1] == b' ' { desde -= 1; }
     lexico.trozo_de(ref f.b, desde, hasta)
 }
 
@@ -1589,9 +1589,9 @@ fn da_lo_mismo(f: ref Fuente, c: ref Caso) -> U64 effects { alloc } {
 /// Los espacios con los que empieza la línea de una ficha.
 fn margen(f: ref Fuente, a: U64) -> U64 {
     let mut desde = f.l.fichas[a].desde;
-    while desde > 0 and f.b[desde - 1] != 10 { desde -= 1; }
+    while desde > 0 and f.b[desde - 1] != b'\n' { desde -= 1; }
     let mut k = desde;
-    while f.b[k] == 32 { k += 1; }
+    while f.b[k] == b' ' { k += 1; }
     k - desde
 }
 
@@ -2668,12 +2668,12 @@ fn lineas(o: ref Obra, eran: ref List[U64]) -> List[U64] effects { alloc } {
     for k, c in o.son {
         if o.pone[k] == 0 { continue; }
         for i in en..c.desde {
-            if o.b[i] != 10 { continue; }
+            if o.b[i] != b'\n' { continue; }
             linea += 1;
             da.push(eran[linea]);
         }
-        for x in c.formas[o.pone[k] - 1].bytes() { if x == 10 { da.push(eran[linea]); } }
-        linea += count(o.b[i] == 10 for i in c.desde..c.hasta);
+        for x in c.formas[o.pone[k] - 1].bytes() { if x == b'\n' { da.push(eran[linea]); } }
+        linea += count(o.b[i] == b'\n' for i in c.desde..c.hasta);
         en = c.hasta;
     }
     da + eran[linea + 1..]
@@ -2700,7 +2700,7 @@ fn de_fuente(
     let mut nuevo = fuente.copy();
     let mut hechos: List[Hecho] = [];
     // De cada línea de `nuevo`, cuál era al principio.
-    let mut eran: List[U64] = [k + 1 for k in 0..count(c == 10 for c in fuente.bytes()) + 1];
+    let mut eran: List[U64] = [k + 1 for k in 0..count(c == b'\n' for c in fuente.bytes()) + 1];
     // Un aviso arreglado puede dar otro: sin una copia, sobra el efecto `alloc`. Los bucles, después, y los mínimos, al final: hay
     // bucles que buscan el mayor con un `if`. Un mínimo puede estar en una suma de textos: los cortos, otra vez. Y antes que esos
     // bucles, los que cuentan para recorrer una lista: al quitarles la cuenta pueden ser de los otros.

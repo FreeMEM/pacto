@@ -51,7 +51,7 @@ pub fn lee(l: ref List[U8]) -> Result[Json, Fallo] effects { alloc } {
             let mut columna: U64 = 1;
             for k in 0..va {
                 if k >= l.len() { break; }
-                if l[k] == 10 {
+                if l[k] == b'\n' {
                     linea += 1;
                     columna = 1;
                 } else {
@@ -73,7 +73,7 @@ fn entero_y_ya(l: ref List[U8], va: mut U64) -> Result[Json, Text] effects { all
     Ok(j)
 }
 
-fn espacios(l: ref List[U8], va: mut U64) { while va < l.len() and l[va] in [32, 10, 13, 9] { va += 1; } }
+fn espacios(l: ref List[U8], va: mut U64) { while va < l.len() and l[va] in [b' ', b'\n', b'\r', b'\t'] { va += 1; } }
 
 /// El byte que toca, o 0 si no queda ninguno.
 fn toca(l: ref List[U8], va: U64) -> U8 { if va < l.len() { l[va] } else { 0 } }
@@ -82,15 +82,17 @@ fn valor(l: ref List[U8], va: mut U64, hondo: U64) -> Result[Json, Text] effects
     espacios(ref l, mut va);
     if va >= l.len() { return Err("falta un valor"); }
     let c = l[va];
-    if c in [91, 123] and hondo >= tope() { return Err(f"hay más de {tope()} listas y objetos, uno dentro de otro"); }
+    if c in [b'[', b'{'] and hondo >= tope() {
+        return Err(f"hay más de {tope()} listas y objetos, uno dentro de otro");
+    }
     match c {
-        34 => Ok(Json.Texto(cadena(ref l, mut va)?)),
-        91 => lista(ref l, mut va, hondo + 1),
-        123 => objeto(ref l, mut va, hondo + 1),
-        116 => palabra(ref l, mut va, "true", Json.Logico(true)),
-        102 => palabra(ref l, mut va, "false", Json.Logico(false)),
-        110 => palabra(ref l, mut va, "null", Json.Nulo),
-        _ => if c == 45 or es_cifra(c) { numero(ref l, mut va) } else { Err("aquí no empieza ningún valor") },
+        b'"' => Ok(Json.Texto(cadena(ref l, mut va)?)),
+        b'[' => lista(ref l, mut va, hondo + 1),
+        b'{' => objeto(ref l, mut va, hondo + 1),
+        b't' => palabra(ref l, mut va, "true", Json.Logico(true)),
+        b'f' => palabra(ref l, mut va, "false", Json.Logico(false)),
+        b'n' => palabra(ref l, mut va, "null", Json.Nulo),
+        _ => if c == b'-' or es_cifra(c) { numero(ref l, mut va) } else { Err("aquí no empieza ningún valor") },
     }
 }
 
@@ -105,13 +107,13 @@ fn lista(l: ref List[U8], va: mut U64, hondo: U64) -> Result[Json, Text] effects
     let mut son: List[Json] = [];
     va += 1;
     espacios(ref l, mut va);
-    if toca(ref l, va) == 93 {
+    if toca(ref l, va) == b']' {
         va += 1;
         return Ok(Json.Lista(son));
     }
     while true {
         son.push(valor(ref l, mut va, hondo)?);
-        if sigue(ref l, mut va, 93)? { return Ok(Json.Lista(son)); }
+        if sigue(ref l, mut va, b']')? { return Ok(Json.Lista(son)); }
     }
     Err("no se llega")
 }
@@ -120,20 +122,20 @@ fn objeto(l: ref List[U8], va: mut U64, hondo: U64) -> Result[Json, Text] effect
     let mut son: List[Campo] = [];
     va += 1;
     espacios(ref l, mut va);
-    if toca(ref l, va) == 125 {
+    if toca(ref l, va) == b'}' {
         va += 1;
         return Ok(Json.Objeto(son));
     }
     while true {
         espacios(ref l, mut va);
-        if toca(ref l, va) != 34 { return Err("se esperaba una clave entre comillas"); }
+        if toca(ref l, va) != b'"' { return Err("se esperaba una clave entre comillas"); }
         let clave = cadena(ref l, mut va)?;
         espacios(ref l, mut va);
-        if toca(ref l, va) != 58 { return Err("se esperaba ':'"); }
+        if toca(ref l, va) != b':' { return Err("se esperaba ':'"); }
         va += 1;
         let suyo = valor(ref l, mut va, hondo)?;
         son.push(Campo { clave, valor: suyo });
-        if sigue(ref l, mut va, 125)? { return Ok(Json.Objeto(son)); }
+        if sigue(ref l, mut va, b'}')? { return Ok(Json.Objeto(son)); }
     }
     Err("no se llega")
 }
@@ -142,14 +144,14 @@ fn objeto(l: ref List[U8], va: mut U64, hondo: U64) -> Result[Json, Text] effect
 fn sigue(l: ref List[U8], va: mut U64, cierra: U8) -> Result[Bool, Text] {
     espacios(ref l, mut va);
     let c = toca(ref l, va);
-    if c != cierra and c != 44 {
-        return Err(if cierra == 93 { "se esperaba ',' o ']'" } else { "se esperaba ',' o '}'" });
+    if c != cierra and c != b',' {
+        return Err(if cierra == b']' { "se esperaba ',' o ']'" } else { "se esperaba ',' o '}'" });
     }
     va += 1;
     Ok(c == cierra)
 }
 
-fn es_cifra(c: U8) -> Bool { c in 48..=57 }
+fn es_cifra(c: U8) -> Bool { c in b'0'..=b'9' }
 
 /// Pasa las cifras que hay. `Err` si no hay ninguna.
 fn cifras(l: ref List[U8], va: mut U64) -> Result[(), Text] {
@@ -160,20 +162,20 @@ fn cifras(l: ref List[U8], va: mut U64) -> Result[(), Text] {
 
 fn numero(l: ref List[U8], va: mut U64) -> Result[Json, Text] effects { alloc } {
     let de = va;
-    if toca(ref l, va) == 45 { va += 1; }
+    if toca(ref l, va) == b'-' { va += 1; }
     let primera = va;
     cifras(ref l, mut va)?;
-    if l[primera] == 48 and va > primera + 1 { return Err("un número no lleva ceros delante"); }
+    if l[primera] == b'0' and va > primera + 1 { return Err("un número no lleva ceros delante"); }
     let mut entero = true;
-    if toca(ref l, va) == 46 {
+    if toca(ref l, va) == b'.' {
         entero = false;
         va += 1;
         cifras(ref l, mut va)?;
     }
-    if toca(ref l, va) == 101 or toca(ref l, va) == 69 {
+    if toca(ref l, va) == b'e' or toca(ref l, va) == b'E' {
         entero = false;
         va += 1;
-        if toca(ref l, va) == 43 or toca(ref l, va) == 45 { va += 1; }
+        if toca(ref l, va) == b'+' or toca(ref l, va) == b'-' { va += 1; }
         cifras(ref l, mut va)?;
     }
     if entero { if let Some(n) = en_entero(ref l, primera, va, primera > de) { return Ok(Json.Entero(n)); } }
@@ -188,7 +190,7 @@ fn en_entero(l: ref List[U8], de: U64, a: U64, menos: Bool) -> Option[I64] {
     // 19 cifras caben siempre en U64.
     if a - de > 19 { return None; }
     let mut m: U64 = 0;
-    for k in de..a { m = m * 10 + (l[k] - 48); }
+    for k in de..a { m = m * 10 + (l[k] - b'0'); }
     if m <= 9223372036854775807 {
         let n: I64 = m;
         return Some(if menos { -n } else { n });
@@ -204,13 +206,13 @@ fn cadena(l: ref List[U8], va: mut U64) -> Result[Text, Text] effects { alloc } 
     let mut desde = va;
     while va < l.len() {
         let c = l[va];
-        if c == 34 {
+        if c == b'"' {
             da += l[desde..va];
             va += 1;
             return match da.utf8() { Some(t) => Ok(t), None => Err("ese texto no está en UTF-8") };
         }
         if c < 32 { return Err("hay un salto de línea o algo parecido dentro de un texto: va con su barra"); }
-        if c != 92 {
+        if c != b'\\' {
             va += 1;
             continue;
         }
@@ -218,13 +220,13 @@ fn cadena(l: ref List[U8], va: mut U64) -> Result[Text, Text] effects { alloc } 
         va += 1;
         let cual = toca(ref l, va);
         match cual {
-            34 | 92 | 47 => da.push(cual),
-            98 => da.push(8),
-            102 => da.push(12),
-            110 => da.push(10),
-            114 => da.push(13),
-            116 => da.push(9),
-            117 => letra(ref l, mut va, mut da)?,
+            b'"' | b'\\' | b'/' => da.push(cual),
+            b'b' => da.push(8),
+            b'f' => da.push(12),
+            b'n' => da.push(b'\n'),
+            b'r' => da.push(b'\r'),
+            b't' => da.push(b'\t'),
+            b'u' => letra(ref l, mut va, mut da)?,
             _ => return Err("esa barra no quiere decir nada"),
         }
         va += 1;
@@ -239,9 +241,9 @@ fn cuatro(l: ref List[U8], va: mut U64) -> Result[U32, Text] {
     for _k in 0..4 {
         va += 1;
         let c = toca(ref l, va);
-        let vale: U8 = if es_cifra(c) { c - 48 }
-            else if c in 97..=102 { c - 87 }
-            else if c in 65..=70 { c - 55 }
+        let vale: U8 = if es_cifra(c) { c - b'0' }
+            else if c in b'a'..=b'f' { c - b'a' + 10 }
+            else if c in b'A'..=b'F' { c - b'A' + 10 }
             else { 16 };
         if vale == 16 { return Err("detrás de \\u van cuatro cifras hexadecimales"); }
         n = n * 16 + vale;
@@ -254,7 +256,7 @@ fn letra(l: ref List[U8], va: mut U64, da: mut List[U8]) -> Result[(), Text] eff
     let mut n = cuatro(ref l, mut va)?;
     if n in 55296..=57343 {
         // Media letra: la primera mitad, con la segunda detrás.
-        if n >= 56320 or toca(ref l, va + 1) != 92 or toca(ref l, va + 2) != 117 {
+        if n >= 56320 or toca(ref l, va + 1) != b'\\' or toca(ref l, va + 2) != b'u' {
             return Err("a esa letra le falta la otra mitad");
         }
         va += 2;
@@ -344,58 +346,58 @@ pub fn pon(da: mut List[U8], j: ref Json) effects { alloc } {
         Json.Decimal(x) => da += (if x - x == 0.0 { x.to_text() } else { "null" }).bytes(),
         Json.Texto(t) => comillas(mut da, ref t),
         Json.Lista(son) => {
-            da.push(91);
+            da.push(b'[');
             for k, x in son {
-                if k > 0 { da.push(44); }
+                if k > 0 { da.push(b','); }
                 pon(mut da, ref x);
             }
-            da.push(93);
+            da.push(b']');
         },
         Json.Objeto(son) => {
-            da.push(123);
+            da.push(b'{');
             for k, x in son {
-                if k > 0 { da.push(44); }
+                if k > 0 { da.push(b','); }
                 comillas(mut da, ref x.clave);
-                da.push(58);
+                da.push(b':');
                 pon(mut da, ref x.valor);
             }
-            da.push(125);
+            da.push(b'}');
         },
     }
 }
 
 /// La cifra hexadecimal de un número de 0 a 15.
-fn cifra(n: U8) -> U8 { if n < 10 { 48 + n } else { 87 + n } }
+fn cifra(n: U8) -> U8 { if n < 10 { b'0' + n } else { b'a' + n - 10 } }
 
 /// Escribe un texto como va en JSON, con sus comillas.
 pub fn comillas(da: mut List[U8], t: ref Text) effects { alloc } {
     let l = t.bytes();
-    da.push(34);
+    da.push(b'"');
     // Desde dónde falta por escribir lo que va tal cual.
     let mut desde: U64 = 0;
     for k, c in l {
-        if c >= 32 and c not in [34, 92] { continue; }
+        if c >= 32 and c not in [b'"', b'\\'] { continue; }
         da += l[desde..k];
         desde = k + 1;
-        da.push(92);
+        da.push(b'\\');
         let corto: U8 = match c {
-            34 => 34,
-            92 => 92,
-            8 => 98,
-            9 => 116,
-            10 => 110,
-            12 => 102,
-            13 => 114,
-            _ => 117,
+            b'"' => b'"',
+            b'\\' => b'\\',
+            8 => b'b',
+            b'\t' => b't',
+            b'\n' => b'n',
+            12 => b'f',
+            b'\r' => b'r',
+            _ => b'u',
         };
         da.push(corto);
-        if corto == 117 {
-            da.push(48);
-            da.push(48);
+        if corto == b'u' {
+            da.push(b'0');
+            da.push(b'0');
             da.push(cifra(c >> 4));
             da.push(cifra(c & 15));
         }
     }
     da += l[desde..];
-    da.push(34);
+    da.push(b'"');
 }

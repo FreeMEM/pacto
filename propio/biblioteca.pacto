@@ -153,7 +153,7 @@ fn con_toml(raiz: ref Text, p: ref Key[Run]) -> Option[Text] effects { alloc, pr
         if en == "" { return None; }
         let b = en.bytes();
         let mut i = b.len();
-        while i > 0 and b[i - 1] != 47 { i -= 1; }
+        while i > 0 and b[i - 1] != b'/' { i -= 1; }
         en = if i == 0 { "" } else { lexico.trozo_de(ref b, 0, i - 1) };
     }
     None
@@ -202,7 +202,7 @@ fn es_trozo(ruta: ref Text) -> Bool effects { alloc } {
     for x in partes { if x == ".." { return false; } }
     let b = ruta.bytes();
     let n = b.len();
-    n > 2 and b[n - 2] == 46 and b[n - 1] == 99 and b[n - 3] != 47
+    n > 2 and b[n - 2] == b'.' and b[n - 1] == b'c' and b[n - 3] != b'/'
 }
 
 /// Una biblioteca. `Err`: por qué no se puede enlazar.

@@ -142,7 +142,10 @@ fn el_lexico_da_las_mismas_fichas() {
                    "f\"a } b\"", "f\"{\nx}\"", "a && b", "a || b", "!a", "a != b", "€", "x '1", "\"\\q\"", "\"\\ñ\"", "\"\\", "\"ñ\\0\\t\\\\\\\"\" x",
                    "// solo\r\n\t/// doc ñ\n", "", "\"a\\\n\"", "f\"ñ{x}ñ\" y", "a#b", "× ÷", "<<=>>=+%=..->", "a/=b%=c/%=", "a // ñ", "/// ñ",
                    "170141183460469231731687303715884105727", "170141183460469231731687303715884105728", "00000000000000000000000000000000000000000000000001",
-                   "0x7fffffffffffffffffffffffffffffff", "0x80000000000000000000000000000000", "0x", "0x_"].map(String::from);
+                   "0x7fffffffffffffffffffffffffffffff", "0x80000000000000000000000000000000", "0x", "0x_",
+                   r#"b'a'b' ' b'~' b'\'' b'\\' b'\0'b'\n' b'\t' b'\r' b'\"' b'0'..=b'9' b'"' ab 'a b f"{b'}'}{b'"'}{b'{'}""#,
+                   "b''", "b'", "b'a", "b'ab'", "b'ñ'", "b'€'", "b'\t'", "b'\u{7f}'", "b'\u{85}'", "b'\u{a0}'", "b'\n'", r"b'\q'", r"b'\ñ'", r"b'\'", r"b'\",
+                   "b\"a\"", "_b'a'", "'a'", "'ñ'", "'{'", "'\t'", "'\n'", r"'\n'", r"'\''", r"'\ñ'", r"'\'", "''", "'''", "'", "'hola'"].map(String::from);
     let mal: Vec<String> = pasa("fichas", &sueltos).iter().filter_map(|(ruta, fuente, suya)| {
         let suya: Vec<String> = suya.lines().filter(|l| l.split(' ').nth(2) != Some("comentario")).map(por_su_valor).collect();
         distinta(ruta, fuente, &suya, &fichas(fuente))

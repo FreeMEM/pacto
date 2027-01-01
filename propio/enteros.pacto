@@ -72,16 +72,16 @@ fn de_cifras(menos: Bool, suyas: List[U64]) -> Text effects { alloc } {
     let mut da: List[U8] = [];
     let mut lleva: U64 = 0;
     for c in suyas {
-        da.push(48 + (c + lleva) % 10);
+        da.push(b'0' + (c + lleva) % 10);
         lleva = (c + lleva) / 10;
     }
     while lleva > 0 {
-        da.push(48 + lleva % 10);
+        da.push(b'0' + lleva % 10);
         lleva /= 10;
     }
-    while da.len() > 1 and da[-1] == 48 { let _cero = da.pop(); }
+    while da.len() > 1 and da[-1] == b'0' { let _cero = da.pop(); }
     let mut texto: List[U8] = [];
-    if menos { texto.push(45); }
+    if menos { texto.push(b'-'); }
     for x in da reversed { texto.push(x); }
     texto.utf8().unwrap_or("")
 }
@@ -172,23 +172,23 @@ pub fn cuenta(op: U32, x: ref Entero, y: ref Entero, tipo: U32) -> Result[Entero
 pub fn lee(t: ref Text, tipo: U32) -> Option[Result[Entero, Text]] effects { alloc } {
     let b = t.trim().bytes();
     let mut k: U64 = 0;
-    let menos = not b.is_empty() and b[0] == 45;
-    if menos or (not b.is_empty() and b[0] == 43) { k = 1; }
-    if k == b.len() or b[k] == 95 or b[-1] == 95 { return None; }
+    let menos = not b.is_empty() and b[0] == b'-';
+    if menos or (not b.is_empty() and b[0] == b'+') { k = 1; }
+    if k == b.len() or b[k] == b'_' or b[-1] == b'_' { return None; }
     let mut suyas: List[U8] = [];
     while k < b.len() {
         let c = b[k];
-        if c == 95 {
-            if b[k - 1] == 95 { return None; }
+        if c == b'_' {
+            if b[k - 1] == b'_' { return None; }
         } else {
-            if c < 48 or c > 57 { return None; }
-            if c != 48 or not suyas.is_empty() { suyas.push(c); }
+            if c < b'0' or c > b'9' { return None; }
+            if c != b'0' or not suyas.is_empty() { suyas.push(c); }
         }
         k += 1;
     }
     let mut m: U64 = 0;
     for c in suyas {
-        let cifra: U64 = c - 48;
+        let cifra: U64 = c - b'0';
         if m > (18446744073709551615 - cifra) / 10 {
             let escrito = suyas.utf8().unwrap_or("");
             return Some(Err(if menos { "-" + escrito } else { escrito }));

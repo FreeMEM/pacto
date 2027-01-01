@@ -542,29 +542,29 @@ pub fn empieza(b: mut Banco, f: ref Probada, casos: U64, semilla: U64) effects {
 
 /// Un texto entre comillas, como se escribe en un programa.
 fn comillas(t: ref Text) -> Text effects { alloc } {
-    let mut da: List[U8] = [34];
+    let mut da: List[U8] = [b'"'];
     for x in t.bytes() {
-        if x < 32 and x not in [0, 9, 10, 13] {
+        if x < 32 and x not in [0, b'\t', b'\n', b'\r'] {
             // Pacto no tiene cómo escribirlos, y en una pantalla no se ven.
             da += f"\\x{x / 16}".bytes();
             da.push("0123456789abcdef".bytes()[x % 16]);
             continue;
         }
         let otro: U8 = match x {
-            0 => 48,
-            9 => 116,
-            10 => 110,
-            13 => 114,
-            34 | 92 => x,
+            0 => b'0',
+            b'\t' => b't',
+            b'\n' => b'n',
+            b'\r' => b'r',
+            b'"' | b'\\' => x,
             _ => {
                 da.push(x);
                 continue;
             },
         };
-        da.push(92);
+        da.push(b'\\');
         da.push(otro);
     }
-    da.push(34);
+    da.push(b'"');
     da.utf8().unwrap_or("")
 }
 

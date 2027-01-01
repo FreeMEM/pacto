@@ -38,7 +38,9 @@ fn segundos(t: ref Text) -> Option[F64] effects { alloc } {
     let suyo = t.trim();
     let mut puntos: U64 = 0;
     let mut cifras: U64 = 0;
-    for b in suyo.bytes() { if b == 46 { puntos += 1; } else if b in 48..=57 { cifras += 1; } else { return None; } }
+    for b in suyo.bytes() {
+        if b == b'.' { puntos += 1; } else if b in b'0'..=b'9' { cifras += 1; } else { return None; }
+    }
     if puntos > 1 or cifras == 0 { return None; }
     Some(decimal.en_f64(ref suyo))
 }

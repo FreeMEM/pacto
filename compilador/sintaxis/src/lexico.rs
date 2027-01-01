@@ -168,6 +168,17 @@ pub fn tokenize_fichero(src: &str, fichero: u16) -> Result<(Vec<Token>, HashMap<
                 texto_f(&s, &mut i, &mut col, pos, line, &mut toks, &mut efes, Tk::Str)?;
                 continue;
             }
+            if word == "b" && s.get(j) == Some(&'\'') {
+                let (c, fin) = byte(&s, j + 1, pos)?;
+                toks.push(Token { tk: Tk::Int(c as i128), pos });
+                col += (fin - i) as u32;
+                i = fin;
+                continue;
+            }
+            if word == "b" && s.get(j) == Some(&'"') {
+                return Err(Diag::nuevo("E0001", "sintaxis", "delante de un texto no va una b", pos)
+                    .con(vec![Arreglo::nuevo("usar_bytes", "los bytes de un texto son \"…\".bytes(), y el de una letra, b'x'")]));
+            }
             let tk = match KEYWORDS.iter().find(|k| **k == word) {
                 Some(k) => Tk::Kw(k),
                 None => Tk::Ident(word),
@@ -179,6 +190,17 @@ pub fn tokenize_fichero(src: &str, fichero: u16) -> Result<(Vec<Token>, HashMap<
         }
         if c == '\'' {
             let mut j = i + 1;
+            // Una letra entre apóstrofos, como en otros lenguajes.
+            let fin = if s.get(j) == Some(&'\\') { j + 2 } else { j + 1 };
+            if s.get(fin) == Some(&'\'') && !matches!(s[j], '\'' | '\n') && s[fin - 1] != '\n' {
+                let letra: String = s[i..=fin].iter().collect();
+                return Err(Diag::nuevo("E0001", "sintaxis", format!("una letra no se escribe entre apóstrofos: {letra}"), pos)
+                    .con(vec![if letra.bytes().all(|c| matches!(c, b' '..=b'~')) {
+                        Arreglo::nuevo("usar_byte", format!("su byte es b{letra}, y como texto va entre comillas"))
+                    } else {
+                        Arreglo::nuevo("usar_comillas", "como texto, va entre comillas")
+                    }]));
+            }
             if j < n && (s[j].is_alphabetic() || s[j] == '_') {
                 while j < n && (s[j].is_alphanumeric() || s[j] == '_') {
                     j += 1;
@@ -188,7 +210,8 @@ pub fn tokenize_fichero(src: &str, fichero: u16) -> Result<(Vec<Token>, HashMap<
                 i = j;
                 continue;
             }
-            return Err(Diag::nuevo("E0001", "sintaxis", "una región se escribe con un apóstrofo y un nombre: 'a", pos));
+            return Err(Diag::nuevo("E0001", "sintaxis", "una región se escribe con un apóstrofo y un nombre: 'a", pos)
+                .con(vec![Arreglo::nuevo("usar_comillas", "si es un texto, va entre comillas: \"…\"")]));
         }
         if c == '"' {
             let (buf, j) = trozo(&s, i + 1, false, pos, (i, pos))?;
@@ -297,6 +320,29 @@ fn trozo(s: &[char], mut j: usize, es_f: bool, inicio: Pos, desde: (usize, Pos))
         buf.push(ch);
         j += 1;
     }
+}
+
+/// `b'x'`: el byte de la letra que empieza en `j`, y dónde acaba, con su apóstrofo de cierre.
+fn byte(s: &[char], j: usize, pos: Pos) -> Result<(u8, usize), Diag> {
+    let mal = |que: &str, arreglo: &str| Err(Diag::nuevo("E0001", "sintaxis", que, pos).con(vec![Arreglo::nuevo("usar_byte", arreglo)]));
+    let letra = s.get(j).copied().unwrap_or('\n');
+    let (c, fin) = match (letra, s.get(j + 1)) {
+        ('\'', _) => return mal("en b'…' falta la letra", "el de un apóstrofo es b'\\''"),
+        ('\\', Some('n')) => (b'\n', j + 2),
+        ('\\', Some('t')) => (b'\t', j + 2),
+        ('\\', Some('r')) => (b'\r', j + 2),
+        ('\\', Some('0')) => (0, j + 2),
+        ('\\', Some(e @ ('\'' | '"' | '\\'))) => (*e as u8, j + 2),
+        ('\\', _) => return mal("esa barra '\\' no quiere decir nada en b'…'", "valen \\n, \\r, \\t, \\0, \\' y \\\\: el de una barra es b'\\\\'"),
+        (' '..='~', _) => (letra as u8, j + 1),
+        ('\u{a0}'.., _) => return mal("esa letra ocupa más de un byte, y b'…' es uno solo", "escríbela como texto: \"…\".bytes() da todos los suyos"),
+        _ => return mal("en b'…' va una letra que se vea", "para las demás, \\n, \\r, \\t y \\0, o su número"),
+    };
+    if s.get(fin) != Some(&'\'') {
+        let de_barra = letra == '\\' && c == b'\'';
+        return mal("b'…' es una sola letra entre apóstrofos", if de_barra { "el de una barra es b'\\\\'" } else { "los bytes de varias son \"…\".bytes()" });
+    }
+    Ok((c, fin + 1))
 }
 
 /// Sigue un `f"…"` desde `i`: su trozo de texto (`es`: el primero o lo que va tras una `}`) y, si acaba ahí, su cierre; si no, se queda detrás de la `{`.

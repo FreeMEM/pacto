@@ -234,14 +234,14 @@ pub fn sale(a: ref Arbol, n: U32) -> Bool {
 
 // --- lo que se dice en los errores ---
 
-fn cifra_hexadecimal(n: U64) -> U8 { if n < 10 { 48 + n } else { 87 + n } }
+fn cifra_hexadecimal(n: U64) -> U8 { if n < 10 { b'0' + n } else { b'a' + n - 10 } }
 
 /// Lo que vale una cifra, también en hexadecimal.
 fn valor_de_cifra(c: U8) -> U64 {
     match c {
-        48..58 => c - 48,
-        65..71 => c - 55,
-        97..103 => c - 87,
+        b'0'..=b'9' => c - b'0',
+        b'A'..=b'F' => c - b'A' + 10,
+        b'a'..=b'f' => c - b'a' + 10,
         _ => 0,
     }
 }
@@ -256,7 +256,7 @@ pub fn es_grande(escrito: ref Text) -> Bool effects { alloc } {
 /// Un entero como está escrito (`0x1F`, `007`), en decimal.
 pub fn en_decimal(escrito: ref Text) -> Text effects { alloc } {
     let b = escrito.bytes();
-    let hexadecimal = b.len() > 1 and b[1] == 120;
+    let hexadecimal = b.len() > 1 and b[1] == b'x';
     let base: U64 = if hexadecimal { 16 } else { 10 };
     // Las cifras, la de las unidades delante.
     let mut cifras: List[U64] = [];
@@ -272,7 +272,7 @@ pub fn en_decimal(escrito: ref Text) -> Text effects { alloc } {
             lleva /= 10;
         }
     }
-    let t: List[U8] = [48 + cifra for cifra in cifras reversed];
+    let t: List[U8] = [b'0' + cifra for cifra in cifras reversed];
     let Some(s) = t.utf8() else { return "0"; };
     if s.is_empty() { "0" } else { s }
 }
@@ -291,7 +291,7 @@ fn se_ve(c: U64) -> Bool {
 /// Un texto entre comillas simples, con lo que no se ve escrito con una barra; o entre dobles, si lleva simples y no dobles.
 pub fn entre_comillas(t: ref Text) -> Text effects { alloc } {
     let b = t.bytes();
-    let comilla: U8 = if b.contains(39) and not b.contains(34) { 34 } else { 39 };
+    let comilla: U8 = if b.contains(b'\'') and not b.contains(b'"') { b'"' } else { b'\'' };
     let mut s: List[U8] = [comilla];
     let mut i: U64 = 0;
     while i < b.len() {
@@ -310,20 +310,20 @@ pub fn entre_comillas(t: ref Text) -> Text effects { alloc } {
             _ => c & 7,
         };
         for k in 1..largo { n = n * 64 + b[i + k] % 64; }
-        let corta: U8 = if c == 92 or c == comilla { c }
-            else if c == 10 { 110 }
-            else if c == 13 { 114 }
-            else if c == 9 { 116 }
+        let corta: U8 = if c == b'\\' or c == comilla { c }
+            else if c == b'\n' { b'n' }
+            else if c == b'\r' { b'r' }
+            else if c == b'\t' { b't' }
             else { 0 };
         if corta > 0 {
-            s.push(92);
+            s.push(b'\\');
             s.push(corta);
         } else if se_ve(n) {
             s += b[i..i + largo];
         } else {
             let cifras: U64 = if n < 256 { 2 } else if n < 65536 { 4 } else { 8 };
-            s.push(92);
-            s.push(if cifras == 2 { 120 } else if cifras == 4 { 117 } else { 85 });
+            s.push(b'\\');
+            s.push(if cifras == 2 { b'x' } else if cifras == 4 { b'u' } else { b'U' });
             for k in 0..cifras reversed { s.push(cifra_hexadecimal((n >> (k * 4)) & 15)); }
         }
         i += largo;
@@ -1771,7 +1771,7 @@ pub fn doc(l: ref Leido, b: ref List[U8], linea: U64) -> Text effects { alloc } 
     let mut busca = linea;
     for c in l.comentarios reversed {
         if c.linea >= busca { continue; }
-        let es_doc = c.hasta >= c.desde + 3 and b[c.desde + 2] == 47;
+        let es_doc = c.hasta >= c.desde + 3 and b[c.desde + 2] == b'/';
         if c.linea + 1 != busca or not es_doc { return t; }
         let escrito = lexico.trozo_de(ref b, c.desde + 3, c.hasta);
         t = if busca == linea { escrito.trim().copy() } else { f"{escrito.trim()} {t}" };

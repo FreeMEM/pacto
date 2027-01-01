@@ -111,15 +111,15 @@ pub fn trozo_de(b: ref List[U8], desde: U64, hasta: U64) -> Text effects { alloc
 /// El byte de `i`, o 0 si el fuente ya se ha acabado.
 fn byte(b: ref List[U8], i: U64) -> U8 { if i < b.len() { b[i] } else { 0 } }
 
-fn es_cifra(c: U8) -> Bool { c in 48..=57 }
+fn es_cifra(c: U8) -> Bool { c in b'0'..=b'9' }
 
-fn es_hexadecimal(c: U8) -> Bool { es_cifra(c) or (c in 65..=70) or (c in 97..=102) }
+fn es_hexadecimal(c: U8) -> Bool { es_cifra(c) or (c in b'A'..=b'F') or (c in b'a'..=b'f') }
 
 /// Cuántos bytes ocupa la letra que empieza en `i`; 0 si no es una letra. Fuera del ASCII, las de los alfabetos latino,
 /// griego y cirílico.
 fn letra(b: ref List[U8], i: U64) -> U64 {
     let c = byte(ref b, i);
-    if (c in 65..=90) or (c in 97..=122) or c == 95 { return 1; }
+    if (c in b'A'..=b'Z') or (c in b'a'..=b'z') or c == b'_' { return 1; }
     if c < 194 or c > 223 { return 0; }
     let alto: U64 = c - 192;
     let bajo: U64 = byte(ref b, i + 1) % 64;
@@ -135,7 +135,7 @@ fn letra(b: ref List[U8], i: U64) -> U64 {
 /// Si la letra que empieza en `i` es mayúscula. Del latino, hasta la 'ſ'; del griego y del cirílico, las del alfabeto.
 pub fn es_mayuscula(b: ref List[U8], i: U64) -> Bool {
     let c: U64 = byte(ref b, i);
-    if c < 128 { return c in 65..=90; }
+    if c < 128 { return c in b'A'..=b'Z'; }
     if c < 194 or c > 223 { return false; }
     let n = (c - 192) * 64 + byte(ref b, i + 1) % 64;
     // Van por parejas, la mayúscula delante, salvo en dos tramos, donde cae en los impares.
@@ -168,7 +168,7 @@ fn fallo(codigo: Text, mensaje: Text, arreglos: List[Arreglo], linea: U64, colum
 
 /// La letra que ocupa desde `i` hasta `fin`, para enseñarla: la que no se ve sale con su número.
 fn a_la_vista(b: ref List[U8], i: U64, fin: U64) -> Text effects { alloc } {
-    if b[i] == 92 { return "\\\\"; }
+    if b[i] == b'\\' { return "\\\\"; }
     let mut n: U64 = b[i];
     if fin - i == 2 { n &= 31; } else if fin - i == 3 { n &= 15; } else if fin - i == 4 { n &= 7; }
     for k in i + 1..fin { n = n << 6 | b[k] & 63; }
@@ -216,15 +216,15 @@ fn trozo(l: ref Lector, desde: U64, es_f: Bool, linea: U64, columna: U64) -> Res
     let mut t: List[U8] = [];
     let mut j = desde;
     let mut letras: U64 = 0;
-    while j < l.b.len() and l.b[j] != 10 {
+    while j < l.b.len() and l.b[j] != b'\n' {
         let c = l.b[j];
         let sigue = byte(ref l.b, j + 1);
         let aqui = l.columna + (desde - l.i) + letras;
-        if c == 34 or (es_f and c == 123 and sigue != 123) {
+        if c == b'"' or (es_f and c == b'{' and sigue != b'{') {
             let Some(s) = t.utf8() else { return Err(fallo("E0001", "el texto no es UTF-8", [], linea, columna)); };
             return Ok(Trozo { texto: s, hasta: j });
         }
-        if es_f and c == 125 and sigue != 125 {
+        if es_f and c == b'}' and sigue != b'}' {
             return Err(fallo(
                 "E0001",
                 "esta '}' no cierra nada",
@@ -233,24 +233,23 @@ fn trozo(l: ref Lector, desde: U64, es_f: Bool, linea: U64, columna: U64) -> Res
                 aqui,
             ));
         }
-        if es_f and c in [123, 125] {
+        if es_f and c in [b'{', b'}'] {
             t.push(c);
             j += 2;
             letras += 2;
             continue;
         }
-        if c == 92 {
-            let vale: U8 = if sigue == 110 { 10 }
-                else if sigue == 116 { 9 }
-                else if sigue == 114 { 13 }
-                else if sigue == 48 { 0 }
-                else if sigue in [34, 92] { sigue }
+        if c == b'\\' {
+            let vale: U8 = if sigue == b'n' { b'\n' }
+                else if sigue == b't' { b'\t' }
+                else if sigue == b'r' { b'\r' }
+                else if sigue == b'0' { 0 }
+                else if sigue in [b'"', b'\\'] { sigue }
                 else { 255 };
             if vale == 255 {
                 let mut mensaje = "una barra '\\' al final de la línea no quiere decir nada en un texto";
                 if sigue >= 32 and sigue != 127 {
-                    let mut fin = j + 2;
-                    while byte(ref l.b, fin) >= 128 and byte(ref l.b, fin) <= 191 { fin += 1; }
+                    let fin = fin_de_letra(ref l.b, j + 1);
                     mensaje = f"'{trozo_de(ref l.b, j, fin)}' no quiere decir nada en un texto";
                 }
                 return Err(fallo(
@@ -283,7 +282,7 @@ fn sigue_f(l: mut Lector, es: Clase) -> Result[(), Fallo] effects { alloc } {
     let t = trozo(ref l, l.i, true, l.efes[n].linea, l.efes[n].columna)?;
     let hasta = t.hasta;
     apunta(mut l, es, t.texto, hasta);
-    if l.b[hasta] == 34 {
+    if l.b[hasta] == b'"' {
         apunta(mut l, Clase.Signo, "\"", hasta + 1);
         let _cerrado = l.efes.pop();
     } else {
@@ -294,7 +293,7 @@ fn sigue_f(l: mut Lector, es: Clase) -> Result[(), Fallo] effects { alloc } {
 }
 
 fn sin_rayas(b: ref List[U8], desde: U64, hasta: U64) -> Text effects { alloc } {
-    let t: List[U8] = [b[i] for i in desde..hasta if b[i] != 95];
+    let t: List[U8] = [b[i] for i in desde..hasta if b[i] != b'_'];
     let Some(s) = t.utf8() else { return ""; };
     s
 }
@@ -302,7 +301,7 @@ fn sin_rayas(b: ref List[U8], desde: U64, hasta: U64) -> Text effects { alloc } 
 /// Dónde acaban las cifras (y los '_') que empiezan en `desde`.
 fn cifras(b: ref List[U8], desde: U64, rayas: Bool) -> U64 {
     let mut i = desde;
-    while es_cifra(byte(ref b, i)) or (rayas and byte(ref b, i) == 95) { i += 1; }
+    while es_cifra(byte(ref b, i)) or (rayas and byte(ref b, i) == b'_') { i += 1; }
     i
 }
 
@@ -310,7 +309,7 @@ fn cifras(b: ref List[U8], desde: U64, rayas: Bool) -> U64 {
 fn cabe(cifras: ref Text, hexadecimal: Bool) -> Bool effects { alloc } {
     let b = cifras.bytes();
     let mut i: U64 = 0;
-    while i < b.len() and b[i] == 48 { i += 1; }
+    while i < b.len() and b[i] == b'0' { i += 1; }
     let largo = b.len() - i;
     if hexadecimal { return not b.is_empty() and largo <= 16; }
     if largo != 20 { return largo < 20; }
@@ -323,9 +322,9 @@ fn no_cabe(l: ref Lector, cifras: ref Text) -> Fallo effects { alloc } {
 
 fn numero(l: mut Lector) -> Result[(), Fallo] effects { alloc } {
     let i = l.i;
-    if l.b[i] == 48 and byte(ref l.b, i + 1) == 120 {
+    if l.b[i] == b'0' and byte(ref l.b, i + 1) == b'x' {
         let mut j = i + 2;
-        while es_hexadecimal(byte(ref l.b, j)) or byte(ref l.b, j) == 95 { j += 1; }
+        while es_hexadecimal(byte(ref l.b, j)) or byte(ref l.b, j) == b'_' { j += 1; }
         let solas = sin_rayas(ref l.b, i + 2, j);
         if not cabe(ref solas, true) { return Err(no_cabe(ref l, ref solas)); }
         apunta(mut l, Clase.Entero, "0x" + solas, j);
@@ -333,7 +332,7 @@ fn numero(l: mut Lector) -> Result[(), Fallo] effects { alloc } {
     }
     let mut j = cifras(ref l.b, i, true);
     // Un decimal lleva un punto y una cifra detrás: así `0..3` y `7.to_f64()` son enteros.
-    if byte(ref l.b, j) != 46 or not es_cifra(byte(ref l.b, j + 1)) {
+    if byte(ref l.b, j) != b'.' or not es_cifra(byte(ref l.b, j + 1)) {
         let t = sin_rayas(ref l.b, i, j);
         if not cabe(ref t, false) { return Err(no_cabe(ref l, ref t)); }
         apunta(mut l, Clase.Entero, t, j);
@@ -341,9 +340,9 @@ fn numero(l: mut Lector) -> Result[(), Fallo] effects { alloc } {
     }
     j = cifras(ref l.b, j + 1, true);
     let e = byte(ref l.b, j);
-    if e in [101, 69] {
+    if e in [b'e', b'E'] {
         let signo = byte(ref l.b, j + 1);
-        let k = if signo in [43, 45] { j + 2 } else { j + 1 };
+        let k = if signo in [b'+', b'-'] { j + 2 } else { j + 1 };
         if es_cifra(byte(ref l.b, k)) { j = cifras(ref l.b, k, false); }
     }
     let t = sin_rayas(ref l.b, i, j);
@@ -352,6 +351,63 @@ fn numero(l: mut Lector) -> Result[(), Fallo] effects { alloc } {
     }
     apunta(mut l, Clase.Decimal, t, j);
     Ok(())
+}
+
+/// Dónde acaba la letra que empieza en `i`, ocupe los bytes que ocupe.
+fn fin_de_letra(b: ref List[U8], i: U64) -> U64 {
+    let mut fin = i + 1;
+    while byte(ref b, fin) in 128..=191 { fin += 1; }
+    fin
+}
+
+/// `b'x'`: el byte de la letra que empieza en `j`. Detrás lleva su apóstrofo.
+fn un_byte(l: ref Lector, j: U64) -> Result[U8, Fallo] effects { alloc } {
+    let c = byte(ref l.b, j);
+    let sigue = byte(ref l.b, j + 1);
+    let vale: Option[U8] = match sigue {
+        _ if c != b'\\' => Some(c),
+        b'n' => Some(b'\n'),
+        b't' => Some(b'\t'),
+        b'r' => Some(b'\r'),
+        b'0' => Some(0),
+        b'\'' | b'"' | b'\\' => Some(sigue),
+        _ => None,
+    };
+    let Some(da) = vale else {
+        return Err(mal_byte(
+            ref l,
+            "esa barra '\\' no quiere decir nada en b'…'",
+            "valen \\n, \\r, \\t, \\0, \\' y \\\\: el de una barra es b'\\\\'",
+        ));
+    };
+    if c == b'\'' { return Err(mal_byte(ref l, "en b'…' falta la letra", "el de un apóstrofo es b'\\''")); }
+    if c > 127 and (c != 194 or sigue >= 160) {
+        return Err(mal_byte(
+            ref l,
+            "esa letra ocupa más de un byte, y b'…' es uno solo",
+            "escríbela como texto: \"…\".bytes() da todos los suyos",
+        ));
+    }
+    if c < 32 or c > 126 {
+        return Err(mal_byte(
+            ref l,
+            "en b'…' va una letra que se vea",
+            "para las demás, \\n, \\r, \\t y \\0, o su número",
+        ));
+    }
+    if byte(ref l.b, if c == b'\\' { j + 2 } else { j + 1 }) != b'\'' {
+        let de_barra = c == b'\\' and sigue == b'\'';
+        return Err(mal_byte(
+            ref l,
+            "b'…' es una sola letra entre apóstrofos",
+            if de_barra { "el de una barra es b'\\\\'" } else { "los bytes de varias son \"…\".bytes()" },
+        ));
+    }
+    Ok(da)
+}
+
+fn mal_byte(l: ref Lector, mensaje: Text, arreglo: Text) -> Fallo effects { alloc } {
+    fallo("E0001", mensaje, arregla("usar_byte", arreglo), l.linea, l.columna)
 }
 
 /// Si en `i` está escrito `t`.
@@ -376,31 +432,31 @@ pub fn lee(fuente: ref Text) -> Result[Lexico, Fallo] effects { alloc } {
         let c = l.b[i];
         let sigue = byte(ref l.b, i + 1);
         let efes = l.efes.len();
-        if c == 10 {
+        if c == b'\n' {
             if efes > 0 { return Err(sin_cerrar(l.efes[efes - 1].linea, l.efes[efes - 1].columna)); }
             l.i += 1;
             l.linea += 1;
             l.columna = 1;
             continue;
         }
-        if c in [32, 9, 13] {
+        if c in [b' ', b'\t', b'\r'] {
             avanza(mut l, i + 1);
             continue;
         }
-        if c == 47 and sigue == 47 {
+        if c == b'/' and sigue == b'/' {
             let mut j = i;
-            while j < l.b.len() and l.b[j] != 10 { j += 1; }
+            while j < l.b.len() and l.b[j] != b'\n' { j += 1; }
             l.da.comentarios.push(Comentario { linea: l.linea, columna: l.columna, desde: i, hasta: j });
             avanza(mut l, j);
             continue;
         }
         // Símbolos de otros lenguajes que Pacto escribe con palabras.
-        let palabra = if c == 38 and sigue == 38 { "and" }
-            else if c == 124 and sigue == 124 { "or" }
-            else if c == 33 and sigue != 61 { "not" }
+        let palabra = if c == b'&' and sigue == b'&' { "and" }
+            else if c == b'|' and sigue == b'|' { "or" }
+            else if c == b'!' and sigue != b'=' { "not" }
             else { "" };
         if palabra != "" {
-            let signo = trozo_de(ref l.b, i, if c == 33 { i + 1 } else { i + 2 });
+            let signo = trozo_de(ref l.b, i, if c == b'!' { i + 1 } else { i + 2 });
             return Err(fallo(
                 "E0004",
                 f"Pacto escribe '{palabra}' en lugar de '{signo}'",
@@ -415,24 +471,54 @@ pub fn lee(fuente: ref Text) -> Result[Lexico, Fallo] effects { alloc } {
         }
         if letra(ref l.b, i) > 0 {
             let j = fin_de_nombre(ref l.b, i);
-            if c == 102 and j == i + 1 and sigue == 34 {
+            if c == b'f' and j == i + 1 and sigue == b'"' {
                 l.efes.push(Abierto { llaves: 0, fichas: 0, linea: l.linea, columna: l.columna });
                 apunta(mut l, Clase.Signo, "f\"", i + 2);
                 sigue_f(mut l, Clase.Texto)?;
                 continue;
+            }
+            if c == b'b' and j == i + 1 and sigue == b'\'' {
+                let cual = un_byte(ref l, i + 2)?;
+                apunta(mut l, Clase.Entero, cual.to_text(), if l.b[i + 2] == b'\\' { i + 5 } else { i + 4 });
+                continue;
+            }
+            if c == b'b' and j == i + 1 and sigue == b'"' {
+                return Err(fallo(
+                    "E0001",
+                    "delante de un texto no va una b",
+                    arregla("usar_bytes", "los bytes de un texto son \"…\".bytes(), y el de una letra, b'x'"),
+                    l.linea,
+                    l.columna,
+                ));
             }
             let nombre = trozo_de(ref l.b, i, j);
             let clase = if nombre in CLAVES { Clase.Clave } else { Clase.Nombre };
             apunta(mut l, clase, nombre, j);
             continue;
         }
-        if c == 39 {
+        if c == b'\'' {
+            // Una letra entre apóstrofos, como en otros lenguajes.
+            let fin = fin_de_letra(ref l.b, if sigue == b'\\' { i + 2 } else { i + 1 });
+            if byte(ref l.b, fin) == b'\'' and sigue not in [b'\'', b'\n'] and l.b[fin - 1] != b'\n' {
+                let letra = trozo_de(ref l.b, i, fin + 1);
+                return Err(fallo(
+                    "E0001",
+                    f"una letra no se escribe entre apóstrofos: {letra}",
+                    if all(l.b[k] in 32..=126 for k in i..fin) {
+                        arregla("usar_byte", f"su byte es b{letra}, y como texto va entre comillas")
+                    } else {
+                        arregla("usar_comillas", "como texto, va entre comillas")
+                    },
+                    l.linea,
+                    l.columna,
+                ));
+            }
             let j = fin_de_nombre(ref l.b, i + 1);
             if letra(ref l.b, i + 1) == 0 {
                 return Err(fallo(
                     "E0001",
                     "una región se escribe con un apóstrofo y un nombre: 'a",
-                    [],
+                    arregla("usar_comillas", "si es un texto, va entre comillas: \"…\""),
                     l.linea,
                     l.columna,
                 ));
@@ -441,15 +527,15 @@ pub fn lee(fuente: ref Text) -> Result[Lexico, Fallo] effects { alloc } {
             apunta(mut l, Clase.Region, nombre, j);
             continue;
         }
-        if c == 34 {
+        if c == b'"' {
             let t = trozo(ref l, i + 1, false, l.linea, l.columna)?;
             let hasta = t.hasta + 1;
             apunta(mut l, Clase.Texto, t.texto, hasta);
             continue;
         }
         // Dentro de las llaves de un f"…", la que sobra devuelve al texto.
-        if efes > 0 and c == 123 { l.efes[efes - 1].llaves += 1; }
-        if efes > 0 and c == 125 {
+        if efes > 0 and c == b'{' { l.efes[efes - 1].llaves += 1; }
+        if efes > 0 and c == b'}' {
             if l.efes[efes - 1].llaves == 0 {
                 avanza(mut l, i + 1);
                 if l.efes[efes - 1].fichas == l.da.fichas.len() {
@@ -468,8 +554,7 @@ pub fn lee(fuente: ref Text) -> Result[Lexico, Fallo] effects { alloc } {
         }
         let largo: U64 = first(s.len() for s in signos_b if pone(ref l.b, i, ref s)).unwrap_or(0);
         if largo == 0 {
-            let mut fin = i + 1;
-            while byte(ref l.b, fin) >= 128 and byte(ref l.b, fin) <= 191 { fin += 1; }
+            let fin = fin_de_letra(ref l.b, i);
             return Err(fallo("E0001", f"carácter inesperado '{a_la_vista(ref l.b, i, fin)}'", [], l.linea, l.columna));
         }
         let signo = trozo_de(ref l.b, i, i + largo);

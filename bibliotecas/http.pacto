@@ -143,7 +143,7 @@ pub fn servidor() -> Servidor effects { alloc } {
 
 // --- los bytes ---
 
-fn minuscula(b: U8) -> U8 { if b in 65..=90 { b + 32 } else { b } }
+fn minuscula(b: U8) -> U8 { if b in b'A'..=b'Z' { b + 32 } else { b } }
 
 /// Un trozo como texto, en minúsculas si se pide. "" si no es UTF-8.
 fn escrito(b: ref List[U8], de: U64, a: U64, en_pequeno: Bool) -> Text effects { alloc } {
@@ -164,24 +164,24 @@ fn busca(l: ref List[U8], b: U8, de: U64, a: U64) -> U64 {
     k
 }
 
-fn es_cifra(b: U8) -> Bool { b in 48..=57 }
+fn es_cifra(b: U8) -> Bool { b in b'0'..=b'9' }
 
 /// Lo que vale una cifra en base 16, o 16 si no lo es.
 fn de_hexadecimal(b: U8) -> U64 {
     let m = minuscula(b);
-    if es_cifra(m) { m - 48 } else if m in 97..=102 { m - 87 } else { 16 }
+    if es_cifra(m) { m - b'0' } else if m in b'a'..=b'f' { m - b'a' + 10 } else { 16 }
 }
 
 /// Las letras de los nombres de cabeceras y de métodos.
 fn es_de_nombre(b: U8) -> Bool {
-    if es_cifra(b) or (minuscula(b) >= 97 and minuscula(b) <= 122) { return true; }
+    if es_cifra(b) or (minuscula(b) >= b'a' and minuscula(b) <= b'z') { return true; }
     // !, # $ % & ', *, +, -, ., ^ _ `, | y ~
-    if (b in 35..=39) or (b in 94..=96) { return true; }
-    b in [33, 42, 43, 45, 46, 124, 126]
+    if (b in b'#'..=b'\'') or (b in b'^'..=b'`') { return true; }
+    b in [b'!', b'*', b'+', b'-', b'.', b'|', b'~']
 }
 
 /// Lo que puede llevar el valor de una cabecera: ni saltos de línea ni nada que no se vea, salvo el tabulador.
-fn es_de_valor(b: U8) -> Bool { b == 9 or (b >= 32 and b != 127) }
+fn es_de_valor(b: U8) -> Bool { b == b'\t' or (b >= 32 and b != 127) }
 
 fn es_visible(b: U8) -> Bool { b > 32 and b < 127 }
 
@@ -189,8 +189,9 @@ fn es_visible(b: U8) -> Bool { b > 32 and b < 127 }
 fn es_de_sitio(b: U8) -> Bool {
     match b {
         // ! $ % & ' ( ) * + - . : ; = [ ] _ ~
-        33 | 36 | 37 | 38 | 39 | 40 | 41 | 42 | 43 | 45 | 46 | 58 | 59 | 61 | 91 | 93 | 95 | 126 => true,
-        _ => es_cifra(b) or (minuscula(b) >= 97 and minuscula(b) <= 122),
+        b'!' | b'$' | b'%' | b'&' | b'\'' | b'(' | b')' | b'*' | b'+' | b'-' | b'.' | b':' | b';' | b'=' | b'[' | b']'
+        | b'_' | b'~' => true,
+        _ => es_cifra(b) or (minuscula(b) >= b'a' and minuscula(b) <= b'z'),
     }
 }
 
@@ -335,12 +336,12 @@ type Tramo {
 /// Dónde está la línea siguiente, sin su final, o `None` si aún no está entera. `Err`: el código con que se contesta,
 /// `larga` si las de esta fase pasan de `tope`.
 fn linea(c: mut Conexion, tope: U64, larga: U16) -> Result[Option[Tramo], U16] {
-    c.mirado = busca(ref c.tiene, 10, c.mirado, c.tiene.len());
+    c.mirado = busca(ref c.tiene, b'\n', c.mirado, c.tiene.len());
     let k = c.mirado;
     let lleva = c.lineas + k - c.va;
     if lleva > tope { return Err(larga); }
     if k == c.tiene.len() { return Ok(None); }
-    if k == c.va or c.tiene[k - 1] != 13 { return Err(400); }
+    if k == c.va or c.tiene[k - 1] != b'\r' { return Err(400); }
     let l = Tramo { de: c.va, a: k - 1 };
     c.lineas = lleva + 1;
     c.va = k + 1;
@@ -350,7 +351,7 @@ fn linea(c: mut Conexion, tope: U64, larga: U16) -> Result[Option[Tramo], U16] {
 
 /// De `http://sitio/ruta`, dónde empieza el sitio. `None` si no es así.
 fn con_sitio(l: ref List[U8], de: U64, a: U64) -> Option[U64] effects { alloc } {
-    let k = busca(ref l, 58, de, a) + 3;
+    let k = busca(ref l, b':', de, a) + 3;
     if k > a { return None; }
     let antes = escrito(ref l, de, k, true);
     if antes in ["http://", "https://"] { Some(k) } else { None }
@@ -358,28 +359,28 @@ fn con_sitio(l: ref List[U8], de: U64, a: U64) -> Option[U64] effects { alloc } 
 
 /// `GET /ruta?consulta HTTP/1.1`.
 fn primera(l: ref List[U8], t: Tramo, con: U64) -> Result[Peticion, U16] effects { alloc } {
-    let a = busca(ref l, 32, t.de, t.a);
+    let a = busca(ref l, b' ', t.de, t.a);
     if a == t.a { return Err(400); }
-    let b = busca(ref l, 32, a + 1, t.a);
+    let b = busca(ref l, b' ', a + 1, t.a);
     if not es_nombre(ref l, t.de, a) or b == a + 1 { return Err(400); }
-    for k in a + 1..b { if not es_visible(l[k]) or l[k] == 35 { return Err(400); } }
+    for k in a + 1..b { if not es_visible(l[k]) or l[k] == b'#' { return Err(400); } }
     // " HTTP/1.1"
     if t.a - b != 9 or escrito(ref l, b, b + 6, false) != " HTTP/" { return Err(400); }
-    if not es_cifra(l[b + 6]) or l[b + 7] != 46 or not es_cifra(l[b + 8]) { return Err(400); }
-    if l[b + 6] != 49 { return Err(505); }
+    if not es_cifra(l[b + 6]) or l[b + 7] != b'.' or not es_cifra(l[b + 8]) { return Err(400); }
+    if l[b + 6] != b'1' { return Err(505); }
     let metodo = escrito(ref l, t.de, a, false);
     if metodo == "CONNECT" { return Err(501); }
     let mut sitio = "";
     let mut empieza = a + 1;
-    if l[empieza] != 47 and not (metodo == "OPTIONS" and b == empieza + 1 and l[empieza] == 42) {
+    if l[empieza] != b'/' and not (metodo == "OPTIONS" and b == empieza + 1 and l[empieza] == b'*') {
         let Some(k) = con_sitio(ref l, empieza, b) else { return Err(400); };
         empieza = k;
-        while empieza < b and l[empieza] not in [47, 63] { empieza += 1; }
+        while empieza < b and l[empieza] not in [b'/', b'?'] { empieza += 1; }
         if empieza == k { return Err(400); }
         sitio = escrito(ref l, k, empieza, true);
         if not es_sitio(ref sitio) { return Err(400); }
     }
-    let parte = busca(ref l, 63, empieza, b);
+    let parte = busca(ref l, b'?', empieza, b);
     Ok(Peticion {
         con,
         metodo,
@@ -389,18 +390,18 @@ fn primera(l: ref List[U8], t: Tramo, con: U64) -> Result[Peticion, U16] effects
         cabeceras: [],
         cuerpo: [],
         // Con HTTP/1.0 se cierra siempre.
-        ultima: l[b + 8] == 48,
+        ultima: l[b + 8] == b'0',
     })
 }
 
 /// `Nombre: valor`.
 fn de_cabecera(l: ref List[U8], t: Tramo) -> Result[Cabecera, U16] effects { alloc } {
-    let k = busca(ref l, 58, t.de, t.a);
+    let k = busca(ref l, b':', t.de, t.a);
     if k == t.a or not es_nombre(ref l, t.de, k) { return Err(400); }
     let mut de = k + 1;
     let mut a = t.a;
-    while de < a and l[de] in [32, 9] { de += 1; }
-    while de < a and (l[a - 1] in [32, 9]) { a -= 1; }
+    while de < a and l[de] in [b' ', b'\t'] { de += 1; }
+    while de < a and (l[a - 1] in [b' ', b'\t']) { a -= 1; }
     for j in de..a { if not es_de_valor(l[j]) { return Err(400); } }
     let Some(valor) = l[de..a].utf8() else { return Err(400); };
     Ok(Cabecera { nombre: escrito(ref l, t.de, k, true), valor })
@@ -411,7 +412,7 @@ fn numero(t: ref Text) -> Result[U64, U16] effects { alloc } {
     let mut n: U64 = 0;
     for b in t.bytes() {
         if not es_cifra(b) { return Err(400); }
-        n = if n < 100000000000000000 { n * 10 + (b - 48) } else { 1000000000000000000 };
+        n = if n < 100000000000000000 { n * 10 + (b - b'0') } else { 1000000000000000000 };
     }
     if t == "" { Err(400) } else { Ok(n) }
 }
@@ -478,7 +479,7 @@ fn de_tamano(l: ref List[U8], t: Tramo) -> Result[U64, U16] {
         n = n * 16 + de_hexadecimal(l[k]);
         k += 1;
     }
-    if k == t.de or (k < t.a and l[k] != 59) { return Err(400); }
+    if k == t.de or (k < t.a and l[k] != b';') { return Err(400); }
     for j in k..t.a { if not es_de_valor(l[j]) { return Err(400); } }
     Ok(n)
 }
@@ -517,9 +518,9 @@ fn paso(c: mut Conexion, p: mut Peticion, topes: ref Topes, acabada: mut Bool) -
         },
         Fase.TrasTrozo => {
             if c.va == c.tiene.len() { return Ok(false); }
-            if c.tiene[c.va] != 13 { return Err(400); }
+            if c.tiene[c.va] != b'\r' { return Err(400); }
             if c.va + 1 == c.tiene.len() { return Ok(false); }
-            if c.tiene[c.va + 1] != 10 { return Err(400); }
+            if c.tiene[c.va + 1] != b'\n' { return Err(400); }
             c.va += 2;
             c.mirado = c.va;
             c.fase = Fase.Tamano;
@@ -720,8 +721,8 @@ pub fn descifra(t: ref Text, mas: Bool) -> Option[Text] effects { alloc } {
     let mut da: List[U8] = [];
     let mut k: U64 = 0;
     while k < l.len() {
-        if l[k] != 37 {
-            da.push(if mas and l[k] == 43 { 32 } else { l[k] });
+        if l[k] != b'%' {
+            da.push(if mas and l[k] == b'+' { b' ' } else { l[k] });
             k += 1;
             continue;
         }
@@ -745,7 +746,7 @@ pub fn trozos(ruta: ref Text) -> Option[List[Text]] effects { alloc } {
     for k in 1..partes.len() {
         let x = descifra(ref partes[k], false)?;
         if x in [".", ".."] or (x == "" and k + 1 < partes.len()) { return None; }
-        for b in x.bytes() { if b < 32 or b in [127, 47, 92] { return None; } }
+        for b in x.bytes() { if b < 32 or b in [127, b'/', b'\\'] { return None; } }
         da.push(x);
     }
     Some(da)
@@ -757,7 +758,7 @@ pub fn datos(consulta: ref Text) -> Option[List[Dato]] effects { alloc } {
     for x in consulta.split("&") {
         if x == "" { continue; }
         let l = x.bytes();
-        let k = busca(ref l, 61, 0, l.len());
+        let k = busca(ref l, b'=', 0, l.len());
         let nombre = l[..k].utf8()?;
         let valor = if k < l.len() { l[k + 1..].utf8()? } else { "" };
         da.push(Dato { nombre: descifra(ref nombre, true)?, valor: descifra(ref valor, true)? });

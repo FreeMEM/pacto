@@ -23,20 +23,20 @@ pub fn nuevo(sangria: U64) -> Json { Json { da: [], hondo: 0, vacio: true, sangr
 pub fn en_texto(j: Json) -> Text effects { alloc } { j.da.utf8().unwrap_or("") }
 
 fn linea(j: mut Json) effects { alloc } {
-    j.da.push(10);
-    j.da += [32; j.hondo * j.sangria];
+    j.da.push(b'\n');
+    j.da += [b' '; j.hondo * j.sangria];
 }
 
 /// Lo que va delante de un valor: la coma, la línea y la clave.
 fn empieza(j: mut Json, clave: ref Text) effects { alloc } {
     if j.hondo > 0 {
-        if not j.vacio { j.da.push(44); }
+        if not j.vacio { j.da.push(b','); }
         linea(mut j);
     }
     if clave != "" {
         comillas(mut j.da, ref clave);
-        j.da.push(58);
-        j.da.push(32);
+        j.da.push(b':');
+        j.da.push(b' ');
     }
     j.vacio = false;
 }

@@ -66,12 +66,12 @@ pub fn expresion(l: ref Leido, n: U32, fuera: U64) -> Text effects { alloc } {
         Forma.Decimal => { decimal.corto(ref suya(ref l, n)) },
         Forma.Logico | Forma.Variable | Forma.Cte => suya(ref l, n),
         Forma.Texto => {
-            let mut b: List[U8] = [34];
+            let mut b: List[U8] = [b'"'];
             for x in l.fichas[dato].texto.bytes() {
-                if x in [34, 92] { b.push(92); }
+                if x in [b'"', b'\\'] { b.push(b'\\'); }
                 b.push(x);
             }
-            b.push(34);
+            b.push(b'"');
             b.utf8().unwrap_or("")
         },
         Forma.Unidad => "()",
