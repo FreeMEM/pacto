@@ -755,7 +755,7 @@ impl<'p> B<'p> {
                 l.local
             }
         };
-        let es_opt = matches!(xt, TN::Opt(_));
+        let es_opt = matches!(self.prog.base(&xt), TN::Opt(_));
         let ok = if es_opt { 1 } else { 0 };
         let tag = self.guardar(Valor::Etiqueta(Lugar::de(tl)), TN::Int(I32));
         let (bien, mal) = (self.nuevo_bloque(), self.nuevo_bloque());

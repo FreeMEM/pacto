@@ -272,7 +272,8 @@ fn guarda(c: mut Comprobador, n: U32) effects { alloc } {
     let valor = hijo(ref c, n, 2);
     let donde = ficha(ref c, valor);
     let pide = if ann == 0 { 0 } else { tipo_en(mut c, ann) };
-    let es_array = pide != 0 and tipos.nombre(ref c.t, pide) == c.t.s.array;
+    let array = array_de(mut c, pide);
+    let es_array = array != 0;
     // Una vista se puede guardar en una variable: la variable pasa a ser vista de lo mismo.
     let vista = vista_de(mut c, valor);
     let antes = c.d.vale_ref;
@@ -280,7 +281,7 @@ fn guarda(c: mut Comprobador, n: U32) effects { alloc } {
     let mut t: U32 = 0;
     // Un Array se escribe con una lista de exactamente N elementos: vive en la pila, sin alloc.
     if es_array and forma(ref c, valor) == Forma.Elementos {
-        t = array_escrito(mut c, valor, pide);
+        t = array_escrito(mut c, valor, array);
     } else {
         if not es_array and es_rellena(mut c, valor) {
             mal(
@@ -331,6 +332,12 @@ pub fn es_rellena(c: mut Comprobador, n: U32) -> Bool effects { alloc } {
 }
 
 /// `[a, b, ...]` como valor de un `Array[T, N]`: N elementos de tipo T.
+/// El `Array` que es un tipo, o el que hay debajo de su condición; 0 si no lo es.
+fn array_de(c: mut Comprobador, t: U32) -> U32 effects { alloc } {
+    let b = base_de(mut c, t);
+    if b != 0 and tipos.nombre(ref c.t, b) == c.t.s.array { b } else { 0 }
+}
+
 fn array_escrito(c: mut Comprobador, n: U32, pide: U32) -> U32 effects { alloc } {
     let f = ficha(ref c, n);
     let args = valen(ref c, pide);
@@ -472,8 +479,9 @@ fn asigna(c: mut Comprobador, n: U32) effects { alloc } {
             },
         }
     }
-    let es_array = forma(ref c, valor) == Forma.Elementos and suyo != 0 and tipos.nombre(ref c.t, suyo) == c.t.s.array;
-    let t = if es_array { array_escrito(mut c, valor, suyo) } else { expresion(mut c, valor, true, false) };
+    let array = array_de(mut c, suyo);
+    let es_array = array != 0 and forma(ref c, valor) == Forma.Elementos;
+    let t = if es_array { array_escrito(mut c, valor, array) } else { expresion(mut c, valor, true, false) };
     // El valor se calcula antes que los índices del destino.
     if not cambian.is_empty() and not se_copia(mut c, t) {
         let mirado = propiedad.lo_que_mira(mut c, valor);
@@ -524,11 +532,13 @@ fn sitio(c: mut Comprobador, n: U32, a_medias: Bool) -> U32 effects { alloc } {
     let de = hijo(ref c, n, 0);
     let t = sitio(mut c, de, a_medias);
     if que == Forma.Miembro { return campo_de(mut c, n, t); }
-    if a_medias { elemento(ref c, t) } else { elemento_de(mut c, n, t) }
+    if not a_medias { return elemento_de(mut c, n, t); }
+    let b = base_de(mut c, t);
+    elemento(ref c, b)
 }
 
-/// El tipo de `de[i]`, con `de` de tipo `b`.
-fn elemento_de(c: mut Comprobador, n: U32, b: U32) -> U32 effects { alloc } {
+/// El tipo de `de[i]`, con `de` de tipo `t`.
+fn elemento_de(c: mut Comprobador, n: U32, t: U32) -> U32 effects { alloc } {
     let f = ficha(ref c, n);
     let de = hijo(ref c, n, 0);
     let i = hijo(ref c, n, 1);
@@ -536,8 +546,9 @@ fn elemento_de(c: mut Comprobador, n: U32, b: U32) -> U32 effects { alloc } {
     let donde = ficha(ref c, i);
     let entero = c.t.b.u64;
     espera(mut c, entero, it, donde, "el índice");
+    let b = base_de(mut c, t);
     if b != 0 and not es_lista(ref c, b) {
-        let como = tipos.escribe(ref c.t, b);
+        let como = tipos.escribe(ref c.t, t);
         mal(mut c, "E0707", f"solo las listas se indexan con [ ] y esto es {como}", f);
         return 0;
     }
@@ -1153,6 +1164,7 @@ fn intenta(c: mut Comprobador, n: U32) -> U32 effects { alloc } {
     let x = hijo(ref c, n, 0);
     let t = expresion(mut c, x, true, false);
     let t = tipos.fija_dentro(mut c.t, t);
+    let t = base_de(mut c, t);
     if t == 0 { return 0; }
     let suyo = tipos.nombre(ref c.t, t);
     if suyo != opcion and suyo != resultado { return 0; }
@@ -1311,6 +1323,17 @@ fn para(c: mut Comprobador, n: U32) -> U32 effects { alloc } {
                     let b = base_de(mut c, t);
                     if b == 0 or not es_lista(ref c, b) {
                         mal(mut c, "E0707", f"with mut lleva listas, y '{como}' es {tipos.escribe(ref c.t, t)}", donde);
+                    } else if b != t {
+                        // Su condición se miraría a medio llenar, y desde varios hilos.
+                        let suyo = tipos.escribe(ref c.t, t);
+                        let ayuda = f"llena una variable de tipo {tipos.escribe(ref c.t, b)} y dale la condición después: {suyo}(variable)";
+                        mal_con(
+                            mut c,
+                            "E0707",
+                            f"with mut lleva listas sin condición, y '{como}' es {suyo}",
+                            donde,
+                            arregla("condicion_al_final", ayuda),
+                        );
                     }
                 },
             }
@@ -1322,10 +1345,11 @@ fn para(c: mut Comprobador, n: U32) -> U32 effects { alloc } {
     let fi = ficha(ref c, inicio);
     let mut el: U32 = 0;
     if fin == 0 {
-        if st != 0 and not es_lista(ref c, st) {
+        let b = base_de(mut c, st);
+        if b != 0 and not es_lista(ref c, b) {
             mal(mut c, "E0707", f"for recorre una lista o un rango a..b, y esto es {tipos.escribe(ref c.t, st)}", fi);
         }
-        el = elemento(ref c, st);
+        el = elemento(ref c, b);
     } else {
         let et = mira(mut c, fin);
         let ff = ficha(ref c, fin);
@@ -1439,8 +1463,9 @@ fn patron_literal(c: mut Comprobador, n: U32, t: U32) effects { alloc } {
 /// Las variantes que se escriben sin decir de qué son: `Some`, `None`, `Ok` y `Err`.
 fn es_del_preludio(v: ref Text) -> Bool { v == "Some" or v == "None" or v == "Ok" or v == "Err" }
 
-fn patron_variante(c: mut Comprobador, n: U32, t: U32, entre: Bool) effects { alloc } {
+fn patron_variante(c: mut Comprobador, n: U32, se_mira: U32, entre: Bool) effects { alloc } {
     let f = ficha(ref c, n);
+    let t = base_de(mut c, se_mira);
     let partes: U64 = c.l.arbol.nodos[n].dato;
     let v = nombre_en(mut c, f + (partes - 1) * 2);
     let como = texto(ref c, v);
@@ -1486,7 +1511,7 @@ fn patron_variante(c: mut Comprobador, n: U32, t: U32, entre: Bool) effects { al
         mal(mut c, "E0701", f"la variante '{como}' tiene {campos.len()} valor(es) y el patrón {cuantos(ref c, n)}", f);
     }
     if t != 0 and tipos.nombre(ref c.t, t) != suyo {
-        patron_ajeno(mut c, f"la variante '{como}' es de {texto(ref c, suyo)}", t, f);
+        patron_ajeno(mut c, f"la variante '{como}' es de {texto(ref c, suyo)}", se_mira, f);
     }
     for k in 0..campos.len() {
         if k >= cuantos(ref c, n) { break; }
@@ -1549,9 +1574,9 @@ fn registro_dado(c: mut Comprobador, n: U32) -> U32 effects { alloc } {
         }
         let que = f"el campo '{texto(ref c, x)}'";
         // Un campo Array se escribe como en un `let`: una lista de N elementos o `Array.fill(v)`.
-        let es_array = pide != 0 and tipos.nombre(ref c.t, pide) == c.t.s.array;
-        let t = if es_array and forma(ref c, valor) == Forma.Elementos {
-            array_escrito(mut c, valor, pide)
+        let array = array_de(mut c, pide);
+        let t = if array != 0 and forma(ref c, valor) == Forma.Elementos {
+            array_escrito(mut c, valor, array)
         } else {
             expresion(mut c, valor, true, false)
         };
@@ -1682,9 +1707,14 @@ fn llamada(c: mut Comprobador, n: U32) -> U32 effects { alloc } {
         }
         let arg = hijo(ref c, n, 1);
         let suyo = hijo(ref c, arg, 0);
-        let t = expresion(mut c, suyo, true, false);
         let debajo = hijo(ref c, declarada(ref c, x), 1);
         let pide = tipo_en(mut c, debajo);
+        let array = array_de(mut c, pide);
+        let t = if array != 0 and forma(ref c, suyo) == Forma.Elementos {
+            array_escrito(mut c, suyo, array)
+        } else {
+            expresion(mut c, suyo, true, false)
+        };
         let donde = ficha(ref c, arg);
         espera(mut c, pide, t, donde, f"'{como}'");
         return tipos.solo(mut c.t, x);

@@ -1,0 +1,73 @@
+module listas
+
+// Una lista, un Array, un Option o un Result con condición se escriben, se recorren y se abren como los que no la tienen.
+
+type Cortos = List[U64] where value.len() < 5
+type Mas = Cortos where value.len() < 3
+type Nombres = List[Text] where value.len() < 3
+type Octetos = List[U8] where value.len() < 5
+type Rueda = Array[U64, 4] where value[0] < 10
+type Lleno = Option[U64] where value.is_some()
+type Bien = Result[U64, Text] where match value { Ok(n) => n > 0, Err(_) => true }
+enum Figura { Punto, Linea(puntos: Cortos) }
+type Linea = Figura where match value { Figura.Linea(_) => true, Figura.Punto => false }
+type Ficha { cortos: Cortos, rueda: Rueda, lleno: Lleno }
+
+fn suma(l: Cortos) -> U64 { let mut da: U64 = 0; for x in l { da += x; } da }
+fn mira(l: ref Cortos, i: U64) -> U64 requires i < l.len() { l[i] }
+fn da(n: U64) -> Cortos effects { alloc } {
+    if n == 3 { return [1, 2, 3]; }
+    match n { 0 => [], 1 => [n], _ => [n, n], }
+}
+fn mas_uno(x: Lleno) -> Option[U64] { let n = x?; Some(n + 1) }
+fn vale(n: U64) -> Bien { if n > 3 { Err("mucho") } else { Ok(n) } }
+fn primero['a](l: ref['a] Nombres) -> ref['a] Text { ref l[0] }
+fn cuantos[N: Size](a: ref Array[U64, N]) -> U64 { a.len() + a[N - 1] }
+
+fn main(consola: Key[Console]) effects { console.print, alloc } {
+    // Escrita donde se espera: un `let`, un parámetro, lo que se devuelve, un campo, un elemento, un `Some` y una asignación.
+    let mut cortos: Cortos = [1, 2];
+    let vacia: Mas = [];
+    consola.print(f"{cortos} {vacia} {suma([3, 4])} {da(0)} {da(1)} {da(2)} {da(3)}");
+    let mut ficha = Ficha { cortos: [5], rueda: [1, 2, 3, 4], lleno: Some(6) };
+    let varias: List[Cortos] = [[1], [], [2, 3]];
+    let quiza: Option[Cortos] = Some([7, 8]);
+    ficha.cortos = [9, 9];
+    ficha.rueda = Array.fill(8);
+    ficha.lleno = Some(10);
+    consola.print(f"{ficha} {varias} {quiza}");
+    let elige: Cortos = if cortos.len() > 5 { [1] } else { [4, 5, 6] };
+    consola.print(elige);
+
+    // Leer y cambiar un elemento, un trozo y recorrerla.
+    cortos[0] = 7;
+    cortos[1] += 3;
+    ficha.cortos[1] = 1;
+    ficha.rueda[3] = 100;
+    for x in cortos { consola.print(x); }
+    for l in varias { for x in l { consola.print(x); } }
+    consola.print(f"{cortos[1]} {elige[1..3]} {mira(ref elige, 2)} {ficha.cortos[1]} {varias[2][1]}");
+    consola.print(cortos == [7, 5]);
+    let rueda: Rueda = [1, 2, 3, 4];
+    let otra = Rueda([5, 6, 7, 8]);
+    for x in rueda { consola.print(x + otra[x - 1]); }
+    consola.print(cuantos(ref otra));
+
+    // Textos: se miran o se copian, como en cualquier lista.
+    let nombres: Nombres = ["ana", "luis"];
+    for n in nombres { consola.print(n); }
+    consola.print(primero(ref nombres));
+    let mut octetos: Octetos = [1, 255];
+    octetos[0] += 254;
+    consola.print(octetos);
+
+    // Abrir lo que lleva.
+    let lleno: Lleno = Some(3);
+    match lleno { Some(n) => consola.print(n), None => consola.print("no"), }
+    let Some(n) = lleno else { return; };
+    consola.print(f"{n} {mas_uno(Some(4))}");
+    match vale(2) { Ok(n) => consola.print(n), Err(e) => consola.print(e), }
+    match vale(4) { Ok(n) => consola.print(n), Err(e) => consola.print(e), }
+    let linea: Linea = Figura.Linea([1, 2]);
+    match linea { Figura.Linea(puntos) => consola.print(puntos[1]), Figura.Punto => {}, }
+}

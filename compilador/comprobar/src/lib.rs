@@ -669,11 +669,11 @@ impl<'a> Comprobador<'a> {
                 // Una vista se puede guardar en una variable: la variable pasa a ser vista de lo mismo.
                 let vista = self.vista_de(valor);
                 let antes = std::mem::replace(&mut self.ctx().ref_ok, matches!(valor.k, ExprK::Ref(_)));
-                let es_array = ann.as_ref().is_some_and(|a| a.nombre == "Array");
+                let array = ann.as_ref().and_then(|a| self.es_array(&Some(from_node(a))));
                 let t = match &valor.k {
                     // Un Array se escribe con una lista de exactamente N elementos: vive en la pila, sin alloc.
-                    ExprK::List(items) if es_array => self.literal_array(items, &from_node(ann.as_ref().unwrap()), valor.pos),
-                    ExprK::Method { recv, nombre: m, .. } if !es_array && m == "fill" && matches!(&recv.k, ExprK::Var(b) if b == "Array") => {
+                    ExprK::List(items) if let Some(a) = &array => self.literal_array(items, a, valor.pos),
+                    ExprK::Method { recv, nombre: m, .. } if array.is_none() && m == "fill" && matches!(&recv.k, ExprK::Var(b) if b == "Array") => {
                         self.err("E0901", "tipo_sin_resolver", format!("Array.fill necesita el tipo escrito: let {nombre}: Array[U64, 8] = Array.fill(0);"), valor.pos);
                         self.expr(valor, false, false)
                     }
@@ -713,8 +713,8 @@ impl<'a> Comprobador<'a> {
                 let suya = if matches!(destino.k, ExprK::Var(_)) { None } else { Self::root_var(destino).and_then(|n| self.lookup(n)) };
                 let suya = suya.filter(|v| !self.ctx().moved.contains(&v.uid));
                 let (cambian, sitio) = self.assign_target(destino, es_a_medias(destino, valor), *pos);
-                let t = match (&valor.k, &sitio) {
-                    (ExprK::List(items), Some(a)) if a.name == "Array" => self.literal_array(items, a, valor.pos),
+                let t = match (&valor.k, self.es_array(&sitio)) {
+                    (ExprK::List(items), Some(a)) => self.literal_array(items, &a, valor.pos),
                     _ => self.expr(valor, true, false),
                 };
                 // El valor se calcula antes que los índices del destino.

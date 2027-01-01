@@ -1296,8 +1296,8 @@ impl<'p> Tipador<'p> {
             ExprK::Bool(b) => self.mk(TK::Bool(*b), TN::Bool, pos),
             ExprK::Unit => self.mk(TK::Unit, TN::Unit, pos),
             ExprK::Var(n) if n == "None" && self.buscar(n).is_none() => {
-                let inner = match esp {
-                    Some(TN::Opt(a)) => (**a).clone(),
+                let inner = match esp.map(|t| self.base(t)) {
+                    Some(TN::Opt(a)) => *a,
                     _ => TN::Desconocido,
                 };
                 self.mk(TK::Variante(0, vec![]), opt(inner), pos)
@@ -1334,13 +1334,10 @@ impl<'p> Tipador<'p> {
                 self.mk(TK::Old(*id), ty, pos)
             }
             ExprK::List(items) => {
-                let arr = match esp.map(|t| self.base(t)) {
-                    Some(TN::Array(a, n)) => Some((*a, n)),
-                    _ => None,
-                };
-                let mut el = match esp {
-                    Some(TN::List(a)) => (**a).clone(),
-                    _ => arr.as_ref().map(|(a, _)| a.clone()).unwrap_or(TN::Desconocido),
+                let (arr, mut el) = match esp.map(|t| self.base(t)) {
+                    Some(TN::Array(a, n)) => (Some((a.clone(), n)), *a),
+                    Some(TN::List(a)) => (None, *a),
+                    _ => (None, TN::Desconocido),
                 };
                 // Sin un sitio que lo diga, el tipo lo dice el que menos calla: `[0.5, un_f32]`, `[None, Some(3)]`.
                 let dice = if el == TN::Desconocido { (0..items.len()).min_by_key(|i| calla(&items[*i])).filter(|i| *i > 0) } else { None };
@@ -1363,7 +1360,7 @@ impl<'p> Tipador<'p> {
                 }
                 // Un Array escrito como lista: sus N elementos, en la pila.
                 if let Some((a, n)) = arr {
-                    return self.mk(TK::Lista(v), TN::Array(Box::new(a), n), pos);
+                    return self.mk(TK::Lista(v), TN::Array(a, n), pos);
                 }
                 self.mk(TK::Lista(v), lista(el), pos)
             }
@@ -1418,8 +1415,8 @@ impl<'p> Tipador<'p> {
             }
             ExprK::Try(x) => {
                 let v = self.expr(x, None, true, false);
-                let ty = match &v.ty {
-                    TN::Opt(a) | TN::Res(a, _) => (**a).clone(),
+                let ty = match self.base(&v.ty) {
+                    TN::Opt(a) | TN::Res(a, _) => *a,
                     _ => TN::Desconocido,
                 };
                 self.mk(TK::Prueba(caja(v)), ty, pos)
@@ -1665,8 +1662,8 @@ impl<'p> Tipador<'p> {
         let ExprK::Var(name) = &callee.k else { return self.mk(TK::Unit, TN::Desconocido, pos) };
         match name.as_str() {
             "Some" => {
-                let inner = match esp {
-                    Some(TN::Opt(a)) if !a.tiene_desconocido() => Some((**a).clone()),
+                let inner = match esp.map(|t| self.base(t)) {
+                    Some(TN::Opt(a)) if !a.tiene_desconocido() => Some(*a),
                     _ => None,
                 };
                 let x = self.expr(&args[0].expr, inner.as_ref(), true, false);
@@ -1675,8 +1672,8 @@ impl<'p> Tipador<'p> {
                 return self.mk(TK::Variante(1, vec![x]), opt(ty), pos);
             }
             "Ok" | "Err" => {
-                let (a, b) = match esp {
-                    Some(TN::Res(a, b)) => ((**a).clone(), (**b).clone()),
+                let (a, b) = match esp.map(|t| self.base(t)) {
+                    Some(TN::Res(a, b)) => (*a, *b),
                     _ => (TN::Desconocido, TN::Desconocido),
                 };
                 let es_ok = name == "Ok";

@@ -513,7 +513,7 @@ fn segun_forma(t: mut Tipador, n: U32, esp: U32, consume: Bool) -> U32 effects {
         Forma.Intenta => {
             let de = hijo(ref t.c, n, 0);
             let x = expresion(mut t, de, 0, true);
-            let k = de_tipo(ref t, x);
+            let k = base_de(mut t, de_tipo(ref t, x));
             let vale = es(ref t, k, t.c.t.s.opcion) or es(ref t, k, t.c.t.s.resultado);
             let suyo = if vale { tipos.arg(ref t.c.t, k, 0) } else { 0 };
             pon(mut t, Que.Intenta, suyo, f, 0, [x])
@@ -575,7 +575,8 @@ fn variable(t: mut Tipador, n: U32, esp: U32, consume: Bool) -> U32 effects { al
     }
     if t.c.l.fichas[f].texto == "None" {
         let opcion = t.c.t.s.opcion;
-        let lleva_dentro = dentro(ref t, esp, opcion, 0);
+        let b = base_de(mut t, esp);
+        let lleva_dentro = dentro(ref t, b, opcion, 0);
         let suyo = base.uno(mut t.c, opcion, lleva_dentro);
         return pon(mut t, Que.Variante, suyo, f, 0, []);
     }
@@ -595,7 +596,7 @@ fn elementos(t: mut Tipador, n: U32, esp: U32) -> U32 effects { alloc } {
     let hay = cuantos(ref t.c, n);
     let b = base_de(mut t, esp);
     let en_array = es(ref t, b, t.c.t.s.array);
-    let mut suyo = if en_array { tipos.arg(ref t.c.t, b, 0) } else { dentro(ref t, esp, t.c.t.s.lista, 0) };
+    let mut suyo = if en_array { tipos.arg(ref t.c.t, b, 0) } else { dentro(ref t, b, t.c.t.s.lista, 0) };
     // Sin un sitio que lo diga, el tipo lo dice el que menos calla: `[0.5, un_f32]`, `[None, Some(3)]`.
     let mut dice: U64 = 0;
     let mut hecho: U32 = 0;
@@ -868,9 +869,8 @@ fn llamada(t: mut Tipador, n: U32, esp: U32) -> U32 effects { alloc } {
         let donde = ficha(ref t.c, hijo(ref t.c, n, 1));
         let de = if como == "Some" { t.c.t.s.opcion } else { t.c.t.s.resultado };
         let lado: U64 = if como == "Err" { 1 } else { 0 };
-        let mut suyos = if es(ref t, esp, de) { base.valen(ref t.c, esp) }
-            else if como == "Some" { [0] }
-            else { [0, 0] };
+        let b = base_de(mut t, esp);
+        let mut suyos = if es(ref t, b, de) { base.valen(ref t.c, b) } else if como == "Some" { [0] } else { [0, 0] };
         if como == "Some" and abierto(ref t, suyos[0]) { suyos[0] = 0; }
         let x = expresion(mut t, xs[0], suyos[lado], true);
         if suyos[lado] == 0 { suyos[lado] = de_tipo(ref t, x); }

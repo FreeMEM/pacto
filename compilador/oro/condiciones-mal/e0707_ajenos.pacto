@@ -1,0 +1,17 @@
+module e0707_ajenos
+
+// Lo que no es una lista ni un Option no lo es tampoco con condición.
+
+type Nombre = Text where value.byte_len() < 9
+type Cortos = List[U64] where value.len() < 4
+type Rueda = Array[U64, 4] where value[0] < 10
+
+fn main(consola: Key[Console]) effects { console.print, alloc } {
+    let nombre: Nombre = "ana";
+    consola.print(nombre[0]);
+    for x in nombre { consola.print(x); }
+    let cortos: Cortos = ["a"];
+    match cortos { Some(_) => {}, None => {}, }
+    let rueda: Rueda = [1, 2, 3];
+    consola.print(rueda["a"]);
+}
