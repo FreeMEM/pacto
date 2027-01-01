@@ -222,3 +222,69 @@ fn array_con_indice_acotado_no_se_comprueba() {
     assert!(!funcion(&m, "caja").contains("check indice"), "{m}");
     assert!(funcion(&m, "fuera").contains("check indice"), "{m}");
 }
+
+/// Los índices que se comprueban en el cuerpo de `f(l, otra, i)`, en orden: la lista y el índice.
+fn se_comprueban(cuerpo: &str) -> Vec<String> {
+    let src = format!("module t\nfn mengua(l: mut List[U64]) {{ l.pop(); }}\nfn f(l: mut List[U64], otra: ref List[U64], i: U64) -> U64 effects {{ alloc }} {{ {cuerpo} }}\nfn main() {{}}\n");
+    let (m, _) = tras(&src);
+    let f = funcion(&m, "f");
+    f.lines().filter_map(|l| l.trim().strip_prefix("check indice ")).map(|l| l.split(" @").next().unwrap().to_string()).collect()
+}
+
+/// De una lista se sigue lo menos que mide: lo dicen una comparación con `len()`, `is_empty`, otro índice, y cómo se escribió.
+#[test]
+fn lo_que_mide_una_lista_quita_indices() {
+    for cuerpo in [
+        "if l.len() < 8 { return 0; } l[0] + l[7]",
+        "let hay = l.len(); if hay < 8 { return 0; } l[0] + l[7]",
+        "if i > 3 or l.len() != 4 { return 0; } l[3] + l[i]",
+        "if i == 0 and 3 < l.len() { l[3] } else { 1 }",
+        "if l.is_empty() { return 0; } l[0]",
+        "while not l.is_empty() { l[0] = 3; l.pop(); } 0",
+        "l = [1, 2, 3]; l[2]",
+        "l = [7; 5]; l[4]",
+        "l = [7; i]; if i > 2 { l[2] } else { 0 }",
+        "l = [1, 2] + [3; 2]; l += [4, 5]; l[5]",
+        "l.push(1); l.push(2); l[1]",
+        "let n = l.len(); l.push(1); l[n]",
+        "if l.len() < 4 { return 0; } l.pop(); l.pop(); l[1]",
+        "if l.len() < 4 { return 0; } let t = l[1..4]; t[2] + t.len()",
+        "if l.len() < 4 { return 0; } l[1..4].len()",
+        "if l.len() < 4 { l = [1, 2, 3, 4]; } l[3]",
+        "if l.len() < 4 { return 0; } let v = ref l; v[3] + l[3]",
+        "if l.len() < 4 { return 0; } let t = l.copy(); l = []; t[3]",
+        "\"a b\".split(\" \")[0].byte_len()",
+    ] {
+        assert_eq!(se_comprueban(cuerpo), Vec::<String>::new(), "{cuerpo}");
+    }
+    assert_eq!(se_comprueban("l[3] + l[2] + l[0]"), ["l 3_U64"]);
+}
+
+/// Y lo que deja de saberse, se comprueba.
+#[test]
+fn lo_que_puede_no_medir_se_comprueba() {
+    for cuerpo in [
+        "if l.len() < 4 { return 0; } l.pop(); l[3]",
+        "if l.len() < 4 { return 0; } mengua(mut l); l[2]",
+        "if l.len() < 4 { return 0; } match mut l { x => x.pop() } l[3]",
+        "if l.len() < 4 { return 0; } let v = mut l; v.pop(); l[3]",
+        "if l.len() < 4 { return 0; } for _ in 0..i { l.pop(); } l[0]",
+        "if l.len() < 4 { return 0; } if i > 2 { l = []; } l[0]",
+        "if l.len() < 4 { return 0; } l = otra.copy(); l[0]",
+        "if l.len() < 4 { return 0; } l = l[i..4]; l[1]",
+        "if l.len() > 3 or i == 0 { l[3] } else { 0 }",
+        "let n = l.len(); l.push(1); l.pop(); l[n]",
+        "let n = l.len(); l.pop(); if i < n { l[i] } else { 0 }",
+        "l = [7; i]; l[0]",
+    ] {
+        assert_eq!(se_comprueban(cuerpo).len(), 1, "{cuerpo}");
+    }
+}
+
+/// Lo que se sabe tras un bucle, aunque el bucle haya tardado en asentarse.
+#[test]
+fn tras_un_bucle_se_sigue_sabiendo() {
+    assert!(se_comprueban("for x in otra { l.push(x); } if i == 0 and l.len() > 64 { return l[28]; } if l.len() > 9 { l[9] } else { 0 }").is_empty());
+    let (m, _) = tras("module t\nfn f(l: ref List[U8], n: U64) -> U64 {\n    let mut hay: U64 = 0;\n    for i in 0..n { for x in l { if x == 3 { hay = i; } } }\n    let a = if n > 5 { hay % 7 } else { hay % 9 };\n    a + 1\n}\nfn main() {}\n");
+    assert!(!funcion(&m, "f").contains("check desborde"), "{m}");
+}

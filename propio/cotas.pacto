@@ -62,6 +62,22 @@ pub fn suma(x: ref Num, y: ref Num) -> Num {
 /// `x - y`.
 pub fn resta(x: ref Num, y: ref Num) -> Num { suma(ref x, ref negado(ref y)) }
 
+/// Las de lo que vale justo `m`.
+pub fn justo(m: U64) -> Cotas { Cotas { de: natural(m), a: natural(m) } }
+
+/// Las de la suma de dos cosas.
+pub fn mas(x: ref Cotas, y: ref Cotas) -> Cotas { Cotas { de: suma(ref x.de, ref y.de), a: suma(ref x.a, ref y.a) } }
+
+/// Las de su resta.
+pub fn menos(x: ref Cotas, y: ref Cotas) -> Cotas {
+    Cotas { de: resta(ref x.de, ref y.a), a: resta(ref x.a, ref y.de) }
+}
+
+/// Las mismas, sin bajar de `m`.
+pub fn al_menos(x: ref Cotas, m: U64) -> Cotas {
+    Cotas { de: el_mayor(ref x.de, ref natural(m)), a: el_mayor(ref x.a, ref natural(m)) }
+}
+
 /// Un número escrito en decimal.
 pub fn lee(texto: ref Text) -> Num effects { alloc } {
     let mut signo: I64 = 1;
