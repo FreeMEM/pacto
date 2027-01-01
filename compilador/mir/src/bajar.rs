@@ -28,6 +28,8 @@ struct B<'p> {
     salida: BloqueId,
     olds: HashMap<u32, LocalId>,
     bucles: Vec<Bucle>,
+    /// En `a[i] += x`, dónde está escrito `a[i]` y su sitio, que ya se ha calculado, hasta que se lee.
+    sitio: Option<(Pos, Lugar)>,
 }
 
 /// Un bucle abierto: a dónde van su `break` y su `continue`, y lo que había abierto antes, que no se libera al salir.
@@ -52,6 +54,25 @@ fn mismo_sitio(a: &TExpr, b: &TExpr) -> bool {
         (TK::Campo(x, i), TK::Campo(y, j)) => i == j && mismo_sitio(x, y),
         _ => false,
     }
+}
+
+fn con_indice(e: &TExpr) -> bool {
+    match &e.k {
+        TK::Campo(b, _) => con_indice(b),
+        k => matches!(k, TK::Indice(..)),
+    }
+}
+
+fn sin_convertir(mut e: &TExpr) -> &TExpr {
+    while let TK::Conv(x) = &e.k {
+        e = x;
+    }
+    e
+}
+
+/// Si es `d += x` o parecido (`ast::es_a_medias`).
+fn a_medias(d: &TExpr, v: &TExpr) -> bool {
+    matches!(&sin_convertir(v).k, TK::Arit(_, a, _) | TK::Concat(a, _) if sin_convertir(a).pos == d.pos)
 }
 
 impl<'p> B<'p> {
@@ -173,6 +194,9 @@ impl<'p> B<'p> {
     /// El lugar de una expresión: una variable con sus campos e índices (comprobando cada índice), o, si no es un
     /// lugar, un temporal con su valor.
     fn lugar(&mut self, e: &TExpr) -> Lugar {
+        if let Some((_, l)) = self.sitio.take_if(|s| s.0 == e.pos) {
+            return l;
+        }
         match &e.k {
             TK::Local(id, _) => Lugar::de(*id),
             TK::Campo(b, i) => self.lugar(b).con(Proy::Campo(*i)),
@@ -190,6 +214,23 @@ impl<'p> B<'p> {
                     Lugar::de(t)
                 }
             },
+        }
+    }
+
+    /// Vuelve a mirar los índices de un sitio que ya se calculó: lo que se ha hecho desde entonces puede cambiar la lista.
+    fn mira_otra_vez(&mut self, e: &TExpr, l: &Lugar) -> Lugar {
+        match (&e.k, l.proy.split_last()) {
+            (TK::Campo(b, _), Some((p, antes))) => {
+                self.mira_otra_vez(b, &Lugar { local: l.local, proy: antes.to_vec() }).con(p.clone())
+            }
+            (TK::Indice(b, _), Some((p, antes))) => {
+                let lista = self.mira_otra_vez(b, &Lugar { local: l.local, proy: antes.to_vec() });
+                if let Proy::Indice(i) = p {
+                    self.check(Check::Indice { lista: lista.clone(), i: i.clone(), pos: e.pos });
+                }
+                lista.con(p.clone())
+            }
+            _ => l.clone(),
         }
     }
 
@@ -1001,13 +1042,18 @@ impl<'p> B<'p> {
                 }
             }
             // `s = s + x`, que es también `s += x`: se añade al final del mismo texto o la misma lista, sin rehacerlos.
-            TStmt::Asigna(d, TExpr { k: TK::Concat(a, x), .. }, pos) if matches!(d.ty, TN::Text | TN::List(_)) && mismo_sitio(d, a) => {
+            // En `a[i] += x`, el sitio se calcula una sola vez, antes que `x`.
+            TStmt::Asigna(d, TExpr { k: TK::Concat(a, x), .. }, pos)
+                if matches!(d.ty, TN::Text | TN::List(_)) && (a.pos == d.pos || mismo_sitio(d, a)) =>
+            {
                 let l = self.lugar(d);
                 let x = self.op(x);
                 let t = self.temp(TN::Unit);
                 self.emit(Instr::Asigna(Lugar::de(t), Valor::Intr("m.empuja".into(), vec![Op::Lugar(l), x], *pos)));
             }
             TStmt::Asigna(d, v, _) => {
+                let junto = if con_indice(d) && a_medias(d, v) { Some(self.lugar(d)) } else { None };
+                self.sitio = junto.clone().map(|l| (d.pos, l));
                 let o = self.tomar(v);
                 let ty = d.ty.clone();
                 match &d.k {
@@ -1021,7 +1067,10 @@ impl<'p> B<'p> {
                         }
                     }
                     _ => {
-                        let l = self.lugar(d);
+                        let l = match junto {
+                            Some(l) => self.mira_otra_vez(d, &l),
+                            None => self.lugar(d),
+                        };
                         if self.libera(&ty) {
                             self.emit(Instr::Libera(l.clone()));
                         }
@@ -1132,6 +1181,7 @@ fn nuevo<'p>(prog: &'p TPrograma, nombre: String, locales: &[pacto_comprobar::ti
         ambitos: vec![],
         temps: vec![],
         bucles: vec![],
+        sitio: None,
         es_temp: vec![],
         ret: 0,
         salida: 0,

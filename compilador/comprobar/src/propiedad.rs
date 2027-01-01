@@ -1,5 +1,6 @@
 //! Propiedad y préstamos: mover, prestar, asignar y bucles (E0401–E0403, E0501–E0505).
 
+use crate::expr::elem;
 use crate::tipos::*;
 use crate::{Comprobador, Var};
 use pacto_sintaxis::ast::*;
@@ -19,7 +20,7 @@ impl<'a> Comprobador<'a> {
         }
     }
 
-    fn root_pos(e: &Expr) -> Pos {
+    pub(crate) fn root_pos(e: &Expr) -> Pos {
         let mut e = e;
         while let ExprK::Field { base, .. } | ExprK::Index { base, .. } = &e.k {
             e = base;
@@ -28,7 +29,8 @@ impl<'a> Comprobador<'a> {
     }
 
     /// Comprueba un destino. Da lo que cambian o entregan sus índices, y su tipo.
-    pub(crate) fn assign_target(&mut self, target: &Expr, pos: Pos) -> (Vec<u64>, T) {
+    /// Con `a_medias`, los índices ya se miran en el valor, que es donde se calculan.
+    pub(crate) fn assign_target(&mut self, target: &Expr, a_medias: bool, pos: Pos) -> (Vec<u64>, T) {
         let Some(rv) = Self::root_var(target) else {
             self.err("E0001", "sintaxis", "destino de asignación no válido", pos);
             return (vec![], None);
@@ -48,24 +50,24 @@ impl<'a> Comprobador<'a> {
         }
         self.check_not_iterated(&v, target, pos);
         let n = self.ctx().cambiadas.len();
-        if !matches!(target.k, ExprK::Var(_)) {
+        if !a_medias && !matches!(target.k, ExprK::Var(_)) {
             self.check_not_moved(&v, rpos);
         }
-        let t = self.sitio(target);
+        let t = self.sitio(target, a_medias);
         (self.ctx().cambiadas.split_off(n), t)
     }
 
     /// El tipo de un destino. Sus índices se comprueban de dentro afuera.
-    fn sitio(&mut self, e: &Expr) -> T {
+    fn sitio(&mut self, e: &Expr, a_medias: bool) -> T {
         match &e.k {
             ExprK::Var(n) => self.lookup(n)?.ty,
             ExprK::Field { base, nombre } => {
-                let t = self.sitio(base);
+                let t = self.sitio(base, a_medias);
                 self.campo_de(&t, nombre, e.pos)
             }
             ExprK::Index { base, idx } => {
-                let t = self.sitio(base);
-                self.elemento_de(base, &t, idx, e.pos)
+                let t = self.sitio(base, a_medias);
+                if a_medias { elem(&t) } else { self.elemento_de(base, &t, idx, e.pos) }
             }
             _ => None,
         }

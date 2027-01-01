@@ -431,15 +431,21 @@ impl<'p> Interprete<'p> {
                 _ => Ok(Valor::Unit),
             },
             Lugar::Indice(base, i, pos) => {
-                let lst = self.get(base)?;
-                let Valor::List(l) = lst else { return Ok(Valor::Unit) };
-                let n = l.borrow().len() as i128;
-                if !(0 <= *i && *i < n) {
-                    return Err(self.trap("R0004", "indice_fuera", format!("índice {i} fuera de la lista de {n} elementos"), *pos));
-                }
-                Ok(l.borrow()[*i as usize].clone())
+                let Some(l) = self.cabe(base, *i, *pos)? else { return Ok(Valor::Unit) };
+                let v = l.borrow()[*i as usize].clone();
+                Ok(v)
             }
         }
+    }
+
+    /// La lista que hay en un sitio, que tiene ese elemento.
+    fn cabe(&mut self, base: &Lugar, i: i128, pos: Pos) -> R<Option<Rc<RefCell<Vec<Valor>>>>> {
+        let Valor::List(l) = self.get(base)? else { return Ok(None) };
+        let n = l.borrow().len() as i128;
+        if !(0 <= i && i < n) {
+            return Err(self.trap("R0004", "indice_fuera", format!("índice {i} fuera de la lista de {n} elementos"), pos));
+        }
+        Ok(Some(l))
     }
 
     fn set(&mut self, l: &Lugar, v: Valor) -> R<()> {
@@ -452,11 +458,7 @@ impl<'p> Interprete<'p> {
                     }
             }
             Lugar::Indice(base, i, pos) => {
-                if let Valor::List(l) = self.get(base)? {
-                    let n = l.borrow().len() as i128;
-                    if !(0 <= *i && *i < n) {
-                        return Err(self.trap("R0004", "indice_fuera", format!("índice {i} fuera de la lista de {n} elementos"), *pos));
-                    }
+                if let Some(l) = self.cabe(base, *i, *pos)? {
                     l.borrow_mut()[*i as usize] = v;
                 }
             }
@@ -479,6 +481,7 @@ impl<'p> Interprete<'p> {
                     Valor::Bool(b) => b as i128,
                     _ => -1,
                 };
+                self.cabe(&b, i, e.pos)?;
                 Ok(Lugar::Indice(Box::new(b), i, e.pos))
             }
             _ => Ok(Lugar::Celda(celda(self.eval(e, env)?))),
@@ -522,10 +525,22 @@ impl<'p> Interprete<'p> {
                 }
             }
             Stmt::Assign { destino, valor, pos } => {
+                // En `a[i] += x`, el sitio se calcula una sola vez, antes que `x`.
+                let junto = es_a_medias(destino, valor);
+                let mut sitio = None;
                 let mut v = match &valor.k {
-                    // `l += otra`: se añade al final de la misma lista, sin rehacerla.
-                    ExprK::Bin { op, izq, der } if op == "+" && mismo_sitio(destino, izq) => {
-                        let (a, b) = (self.eval(izq, env)?, self.eval(der, env)?);
+                    ExprK::Bin { op, izq, der } if junto || (op == "+" && mismo_sitio(destino, izq)) => {
+                        let a = if junto {
+                            let l = self.place(destino, env)?;
+                            let a = self.get(&l)?;
+                            self.cambia(izq.pos, &a)?;
+                            sitio = Some(l);
+                            a
+                        } else {
+                            self.eval(izq, env)?
+                        };
+                        let b = self.eval(der, env)?;
+                        // `l += otra`: se añade al final de la misma lista, sin rehacerla.
                         let v = if let (Valor::List(x), Valor::List(y)) = (&a, &b) {
                             let mas: Vec<Valor> = y.borrow().iter().map(Valor::copia).collect();
                             x.borrow_mut().extend(mas);
@@ -541,7 +556,10 @@ impl<'p> Interprete<'p> {
                 if matches!(valor.k, ExprK::Field { .. } | ExprK::Index { .. }) {
                     v = v.copia();
                 }
-                let l = self.place(destino, env)?;
+                let l = match sitio {
+                    Some(l) => l,
+                    None => self.place(destino, env)?,
+                };
                 self.set(&l, v)?;
                 let mut root = destino;
                 while let ExprK::Field { base, .. } | ExprK::Index { base, .. } = &root.k {

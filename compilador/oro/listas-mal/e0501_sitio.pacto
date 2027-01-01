@@ -1,0 +1,27 @@
+module e0501_sitio
+
+type Caja {
+    nombre: Text,
+    l: List[I64],
+}
+
+fn come(l: List[I64]) -> I64 { l[0] }
+
+fn abre(c: Caja) -> Text { "abierta" }
+
+fn main(consola: Key[Console]) effects { console.print, alloc } {
+    let mut l = [1, 2, 3];
+    l[0] = come(l);
+    let mut m = [1, 2, 3];
+    m[0] += come(m);
+    let mut c = Caja { nombre: "a", l: [] };
+    c.nombre = abre(c);
+    // Aquí vuelve a tener algo antes de escribir en ella.
+    let mut n = [1, 2, 3];
+    n[0] = {
+        let x = come(n);
+        n = [4];
+        x
+    };
+    consola.print(f"{n}");
+}

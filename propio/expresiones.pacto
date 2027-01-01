@@ -450,6 +450,9 @@ fn asigna(c: mut Comprobador, n: U32) effects { alloc } {
     let r = raiz(ref c, destino);
     let mut cambian: List[U32] = [];
     let mut suyo: U32 = 0;
+    let a_medias = llano.es_a_medias(ref c.l, destino, valor);
+    // La variable en la que se escribe un trozo, si aún está.
+    let mut suya: Option[U32] = None;
     if r == 0 {
         mal(mut c, "E0001", "destino de asignación no válido", f);
     } else {
@@ -461,8 +464,11 @@ fn asigna(c: mut Comprobador, n: U32) effects { alloc } {
                 if not c.d.vars[v].cambia { no_cambia(mut c, v, f); }
                 mira_si_cambia(mut c, v, destino, f);
                 let antes = c.d.cambiadas.len();
-                if forma(ref c, destino) != Forma.Variable { mira_si_esta(mut c, v, donde); }
-                suyo = sitio(mut c, destino);
+                if forma(ref c, destino) != Forma.Variable {
+                    if not c.d.idas.contains(v) { suya = Some(v); }
+                    if not a_medias { mira_si_esta(mut c, v, donde); }
+                }
+                suyo = sitio(mut c, destino, a_medias);
                 while c.d.cambiadas.len() > antes { cambian.push(c.d.cambiadas.pop().unwrap_or(0)); }
             },
         }
@@ -480,6 +486,11 @@ fn asigna(c: mut Comprobador, n: U32) effects { alloc } {
                 break;
             }
         }
+    }
+    // El valor puede haberse llevado aquello en lo que se escribe.
+    match suya {
+        Some(v) => mira_si_esta(mut c, v, ficha(ref c, r)),
+        None => {},
     }
     // Lo que había en el destino se tira.
     puede_cerrar(mut c, t, f);
@@ -501,8 +512,9 @@ fn asigna(c: mut Comprobador, n: U32) effects { alloc } {
     c.d.idas = idas;
 }
 
-/// El tipo de un destino. Sus índices se comprueban de dentro afuera.
-fn sitio(c: mut Comprobador, n: U32) -> U32 effects { alloc } {
+/// El tipo de un destino. Sus índices se comprueban de dentro afuera; con `a_medias` ya se miran en el valor, que es donde se
+/// calculan.
+fn sitio(c: mut Comprobador, n: U32, a_medias: Bool) -> U32 effects { alloc } {
     let que = forma(ref c, n);
     if que == Forma.Variable {
         let x = nombre_de(mut c, n);
@@ -511,8 +523,9 @@ fn sitio(c: mut Comprobador, n: U32) -> U32 effects { alloc } {
     }
     if que != Forma.Miembro and que != Forma.Indice { return 0; }
     let de = hijo(ref c, n, 0);
-    let t = sitio(mut c, de);
-    if que == Forma.Indice { elemento_de(mut c, n, t) } else { campo_de(mut c, n, t) }
+    let t = sitio(mut c, de, a_medias);
+    if que == Forma.Miembro { return campo_de(mut c, n, t); }
+    if a_medias { elemento(ref c, t) } else { elemento_de(mut c, n, t) }
 }
 
 /// El tipo de `de[i]`, con `de` de tipo `b`.

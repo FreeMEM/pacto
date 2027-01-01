@@ -710,7 +710,9 @@ impl<'a> Comprobador<'a> {
                 false
             }
             Stmt::Assign { destino, valor, pos } => {
-                let (cambian, sitio) = self.assign_target(destino, *pos);
+                let suya = if matches!(destino.k, ExprK::Var(_)) { None } else { Self::root_var(destino).and_then(|n| self.lookup(n)) };
+                let suya = suya.filter(|v| !self.ctx().moved.contains(&v.uid));
+                let (cambian, sitio) = self.assign_target(destino, es_a_medias(destino, valor), *pos);
                 let t = match (&valor.k, &sitio) {
                     (ExprK::List(items), Some(a)) if a.name == "Array" => self.literal_array(items, a, valor.pos),
                     _ => self.expr(valor, true, false),
@@ -721,6 +723,10 @@ impl<'a> Comprobador<'a> {
                     if let Some(u) = cambian.into_iter().find(|u| mira.contains(u)) {
                         self.cambia_a_medias(u, *pos);
                     }
+                }
+                // El valor puede haberse llevado aquello en lo que se escribe.
+                if let Some(v) = suya {
+                    self.check_not_moved(&v, Self::root_pos(destino));
                 }
                 // Lo que había en el destino se tira.
                 self.puede_cerrar(&t, *pos);

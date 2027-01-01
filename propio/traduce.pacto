@@ -35,10 +35,6 @@ pub enum Haz {
     Guarda,
     Tira,
     Duplica,
-    /// Pone lo que hay `a` más abajo.
-    Sube,
-    /// Quita los `a` que hay debajo del de arriba.
-    Baja,
     /// Lo de arriba, copiado a fondo.
     Copia,
     /// Una lista con los `a` de arriba.
@@ -88,6 +84,8 @@ pub enum Haz {
     FinBucle,
     /// Pone la dirección de un lugar: el hueco `a` por el camino `b`.
     Direccion,
+    /// Pone lo que hay en un lugar, y deja sus índices debajo.
+    Lee,
     /// Llama a la función `a`, que recibe los `b` de arriba. `c`: cuál de `faltan` dice los que aún no se sabe si caben, más 1.
     Llama,
     /// Ya dentro de una función: si no falta mirar lo que ha recibido en el sitio `b`, salta a `a`.
@@ -103,6 +101,8 @@ pub enum Haz {
     Vuelve,
     /// Guarda en un lugar: el hueco `a` por el camino `b`.
     Asigna,
+    /// Lo mismo, con lo que se guarda encima de los índices.
+    Deja,
     /// Dice cómo ha quedado la variable del hueco `a`. `b`: cuál de `citas`.
     Cambia,
     /// `x.take()`, en un lugar. `c`: cuál de `citas`.
@@ -613,32 +613,21 @@ fn trozos(r: mut Traductor, n: U32) -> List[U32] effects { alloc } {
     da
 }
 
-/// Lo que hay en un lugar. Primero se calculan todos sus índices, y después se va a por él.
+/// Lo que hay en un lugar.
 fn lee(r: mut Traductor, n: U32) effects { alloc } {
     let suyos = trozos(mut r, n);
-    let suelto = forma(ref r.t.c, suyos[0]) != Forma.Variable;
-    if suelto { expresion(mut r, suyos[0]); }
-    let mut hay: U32 = 0;
-    for x in suyos {
-        if x == suyos[0] or forma(ref r.t.c, x) != Forma.Indice { continue; }
-        expresion(mut r, hijo(ref r.t.c, x, 1));
-        hay += 1;
-    }
-    if suelto { if hay > 0 { pon(mut r, Haz.Sube, hay, 0, 0); } } else { expresion(mut r, suyos[0]); }
-    let mut van: U32 = 0;
+    expresion(mut r, suyos[0]);
     for x in suyos {
         if x == suyos[0] { continue; }
         let f = ficha(ref r.t.c, x);
         if forma(ref r.t.c, x) == Forma.Indice {
-            pon(mut r, Haz.Indice, hay - van, 0, f);
-            van += 1;
+            expresion(mut r, hijo(ref r.t.c, x, 1));
+            pon(mut r, Haz.Indice, 0, 0, f);
         } else {
             let campo = base.nombre_del_dato(mut r.t.c, x);
             pon(mut r, Haz.Campo, campo, 0, f);
         }
     }
-    let debajo = if suelto and hay > 0 { hay + 1 } else { hay };
-    if debajo > 0 { pon(mut r, Haz.Baja, debajo, 0, 0); }
 }
 
 /// Un lugar donde se escribe. Deja sus índices en la pila.
@@ -654,11 +643,20 @@ fn lugar(r: mut Traductor, n: U32) -> Option[Lugar] effects { alloc } {
     let x = base.nombre_de(mut r.t.c, suyos[0]);
     let Some(suyo) = busca(ref r, x) else { return None; };
     let mut pasos: List[Paso] = [];
+    let mut con_indice = false;
     for x in suyos {
         if x == suyos[0] { continue; }
         let f = ficha(ref r.t.c, x);
         if forma(ref r.t.c, x) == Forma.Indice {
-            expresion(mut r, hijo(ref r.t.c, x, 1));
+            let i = hijo(ref r.t.c, x, 1);
+            // Lo de fuera tiene que estar antes de calcular nada más.
+            if con_indice and forma(ref r.t.c, i) != Forma.Variable and forma(ref r.t.c, i) != Forma.Entero {
+                r.da.caminos.push(pasos.copy());
+                pon(mut r, Haz.Lee, suyo, r.da.caminos.len() - 1, f);
+                pon(mut r, Haz.Tira, 0, 0, 0);
+            }
+            con_indice = true;
+            expresion(mut r, i);
             pasos.push(Paso { es_indice: true, campo: 0, ficha: f });
         } else {
             let campo = base.nombre_del_dato(mut r.t.c, x);
@@ -706,18 +704,41 @@ fn sentencia(r: mut Traductor, n: U32) effects { alloc } {
             let destino = hijo(ref r.t.c, n, 0);
             let valor = hijo(ref r.t.c, n, 1);
             let suma = forma(ref r.t.c, valor) == Forma.Binario and llano.signo(ref r.t.c.l, valor) == "+";
-            calcula(mut r, valor);
+            // En `a[i] += x`, el sitio se calcula una sola vez, antes que `x`.
+            let antes = if forma(ref r.t.c, destino) != Forma.Variable
+                    and llano.es_a_medias(ref r.t.c.l, destino, valor) {
+                lugar(mut r, destino)
+            } else {
+                None
+            };
+            match antes {
+                Some(l) => {
+                    pon(mut r, Haz.Lee, l.hueco, l.camino, f);
+                    cambia(mut r, destino);
+                    opera(mut r, valor);
+                },
+                None => calcula(mut r, valor),
+            }
             if suma and mismo_sitio(ref r, destino, hijo(ref r.t.c, valor, 0)) {
                 let k = aqui(ref r) - 1;
                 r.da.instr[k].que = Haz.Anade;
             }
             cambia(mut r, valor);
             if es_trozo(mut r, valor) { pon(mut r, Haz.Copia, 0, 0, 0); }
-            let Some(l) = lugar(mut r, destino) else {
-                pon(mut r, Haz.Tira, 0, 0, 0);
-                return;
+            let l = match antes {
+                Some(l) => {
+                    pon(mut r, Haz.Deja, l.hueco, l.camino, f);
+                    l.copy()
+                },
+                None => {
+                    let Some(l) = lugar(mut r, destino) else {
+                        pon(mut r, Haz.Tira, 0, 0, 0);
+                        return;
+                    };
+                    pon(mut r, Haz.Asigna, l.hueco, l.camino, f);
+                    l
+                },
             };
-            pon(mut r, Haz.Asigna, l.hueco, l.camino, f);
             let raiz = trozos(mut r, destino)[0];
             let suya = cita(mut r, escribe_ficha(ref r, raiz), escrito.expresion(ref r.t.c.l, destino, 0));
             pon(mut r, Haz.Cambia, l.hueco, suya, f);
@@ -1001,6 +1022,13 @@ fn binario(r: mut Traductor, n: U32) effects { alloc } {
         llega(mut r, fin);
         return;
     }
+    opera(mut r, n);
+}
+
+/// Una cuenta que ya tiene arriba su lado izquierdo.
+fn opera(r: mut Traductor, n: U32) effects { alloc } {
+    let f = ficha(ref r.t.c, n);
+    let op = llano.signo(ref r.t.c.l, n);
     expresion(mut r, hijo(ref r.t.c, n, 1));
     for k in 0..r.compara.len() {
         if r.compara[k] == op {

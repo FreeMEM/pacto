@@ -78,3 +78,13 @@ fn main(c: Key[Console]) effects { console.print, alloc } { let l: List[U8] = [1
 fn main(c: Key[Console]) effects { console.print, alloc } { let l: List[U8] = [1, 2]; let k: I8 = -1; c.print(f"{l[0..k]}"); }
 fn main(c: Key[Console]) effects { console.print, alloc } { let l: Array[U8, 3] = [1, 2, 3]; let k: U64 = 2; for x in l[k..1] { c.print(x); } }
 fn main(c: Key[Console]) effects { console.print, alloc } { let l: List[U8] = [1, 2]; let k: U64 = 18446744073709551615; c.print(l[k..k].len()); }
+type Poco = U64 where value < 100⏎fn main(c: Key[Console]) effects { console.print, alloc } { let mut p: List[Poco] = [Poco(98), Poco(1)]; p[0] += 1; c.print(f"{p}"); p[0] += 1; }
+fn dice(c: ref Key[Console], n: U64) -> U64 effects { console.print } { c.print(n); n }⏎fn main(c: Key[Console]) effects { console.print, alloc } { let m = [[1, 2], [3, 4]]; c.print(m[1][dice(ref c, 1)]); c.print(m[5][dice(ref c, 7)]); }
+fn dice(c: ref Key[Console], n: U64) -> U64 effects { console.print } { c.print(n); n }⏎fn main(c: Key[Console]) effects { console.print, alloc } { let mut m = [[1, 2], [3, 4]]; m[1][dice(ref c, 0)] = 3; m[5][dice(ref c, 7)] = 3; }
+fn dice(c: ref Key[Console], n: U64) -> U64 effects { console.print } { c.print(n); n }⏎fn main(c: Key[Console]) effects { console.print, alloc } { let mut m = [[1, 2], [3, 4]]; m[dice(ref c, 1)][dice(ref c, 0)] += dice(ref c, 9); m[dice(ref c, 5)][dice(ref c, 7)] += dice(ref c, 8); }
+fn dice(c: ref Key[Console], n: U64) -> U64 effects { console.print } { c.print(n); n }⏎fn pon(x: mut I64, n: U64) { x += n; }⏎fn main(c: Key[Console]) effects { console.print, alloc } { let mut l = [1, 2]; pon(mut l[1], dice(ref c, 3)); c.print(l[1]); pon(mut l[2], dice(ref c, 4)); }
+fn dice(c: ref Key[Console], n: U64) -> U64 effects { console.print } { c.print(n); n }⏎fn nada(x: mut List[U64]) {}⏎fn main(c: Key[Console]) effects { console.print, alloc } { let mut l: List[List[U64]] = [[1]]; l[0].push(dice(ref c, 3)); nada(mut l[0]); l[1].push(dice(ref c, 4)); }
+fn vacia(l: mut List[I64]) -> I64 { let _x = l.pop(); 1 }⏎fn main(c: Key[Console]) effects { console.print, alloc } { let mut l = [1, 2]; l[0] += vacia(mut l); c.print(f"{l}"); l[0] += vacia(mut l); c.print("no llega"); }
+fn vacia(l: mut List[I64]) -> I64 { let _x = l.pop(); 1 }⏎fn main(c: Key[Console]) effects { console.print, alloc } { let mut l = [1, 2]; l[1] -= vacia(mut l); c.print("no llega"); }
+fn main(c: Key[Console]) effects { console.print, alloc } { let mut l: List[U8] = [250, 1]; let mut i: U64 = 0; l[i] += { i = 1; 5 }; c.print(f"{l}"); l[i - 1] += { i = 0; 1 }; }
+fn main(c: Key[Console]) effects { console.print, alloc } { let mut t = ["a", "b"]; let mut i: U64 = 0; t[i] += { i = 1; "c" }; c.print(f"{t}"); t[i + 1] += { i = 0; "d" }; }

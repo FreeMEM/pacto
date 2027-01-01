@@ -43,6 +43,9 @@ type Baja {
     sentencias: List[U64],
     viejos: List[U32],
     bucles: List[Bucle],
+    /// En `a[i] += x`, la ficha de `a[i]` y su sitio, que ya se ha calculado, hasta que se lee. 0: no hay.
+    ficha_del_sitio: U32,
+    sitio: U32,
     /// Por cada tipo: 1 si no hay que soltar nada al tirarlo, 2 si sí, 0 si no se ha mirado.
     se_suelta: List[U32],
     i32: U32,
@@ -367,6 +370,10 @@ fn no_deja_nada(b: ref Baja, k: U32) -> Bool { k == b.m.t.c.t.b.unidad or k == b
 
 /// El lugar de una expresión: una variable con sus campos e índices, comprobando cada índice, o un temporal con su valor.
 fn lugar(b: mut Baja, n: U32) -> U32 effects { alloc } {
+    if b.ficha_del_sitio != 0 and b.ficha_del_sitio == b.m.t.nodos[n].ficha {
+        b.ficha_del_sitio = 0;
+        return b.sitio;
+    }
     match que(ref b, n) {
         Que.Local => suya(ref b, dato(ref b, n)),
         Que.Campo => {
@@ -387,6 +394,16 @@ fn lugar(b: mut Baja, n: U32) -> U32 effects { alloc } {
             da
         },
     }
+}
+
+/// Vuelve a mirar los índices de un sitio que ya se calculó: lo que se ha hecho desde entonces puede cambiar la lista.
+fn mira_otra_vez(b: mut Baja, n: U32, l: U32) effects { alloc } {
+    if que(ref b, n) == Que.Local { return; }
+    let de = b.m.operandos[l].de;
+    mira_otra_vez(mut b, hijo(ref b, n, 0), de);
+    if que(ref b, n) != Que.Indice { return; }
+    let x = b.m.operandos[l].dato;
+    mira(mut b, paso(Hace.MiraIndice, 0, 0, b.m.t.nodos[n].ficha), [vale(de), vale(x)]);
 }
 
 /// Un índice, ya leído: si está en una variable, una copia, que no cambia con lo que se calcule después.
@@ -1164,13 +1181,33 @@ fn mismo_sitio(b: ref Baja, x: U32, y: U32) -> Bool {
     que(ref b, x) == Que.Campo and mismo_sitio(ref b, hijo(ref b, x, 0), hijo(ref b, y, 0))
 }
 
+fn con_indice(b: ref Baja, n: U32) -> Bool {
+    que(ref b, n) == Que.Indice or (que(ref b, n) == Que.Campo and con_indice(ref b, hijo(ref b, n, 0)))
+}
+
+fn sin_convertir(b: ref Baja, n: U32) -> U32 {
+    let mut n = n;
+    while que(ref b, n) == Que.Convierte { n = hijo(ref b, n, 0); }
+    n
+}
+
+/// Si es `d += x` o parecido (`llano.es_a_medias`).
+fn a_medias(b: ref Baja, d: U32, v: U32) -> Bool {
+    let v = sin_convertir(ref b, v);
+    if que(ref b, v) != Que.Cuenta and que(ref b, v) != Que.Junta { return false; }
+    let x = sin_convertir(ref b, hijo(ref b, v, 0));
+    b.m.t.nodos[x].ficha == b.m.t.nodos[d].ficha
+}
+
 fn cambia(b: mut Baja, n: U32) effects { alloc } {
     let en = hijo(ref b, n, 0);
     let k = tipo(ref b, en);
     let nuevo = hijo(ref b, n, 1);
     let junta = k == b.m.t.c.t.b.texto or tipos.nombre(ref b.m.t.c.t, k) == b.m.t.c.t.s.lista;
-    if junta and que(ref b, nuevo) == Que.Junta and mismo_sitio(ref b, en, hijo(ref b, nuevo, 0)) {
+    let juntos = a_medias(ref b, en, nuevo);
+    if junta and que(ref b, nuevo) == Que.Junta and (juntos or mismo_sitio(ref b, en, hijo(ref b, nuevo, 0))) {
         // `s = s + x`, que es también `s += x`: se añade al final del mismo texto o la misma lista, sin rehacerlos.
+        // En `a[i] += x`, el sitio se calcula una sola vez, antes que `x`.
         let l = lugar(mut b, en);
         let x = operando(mut b, hijo(ref b, nuevo, 1));
         let empuja = nombres.numero(mut b.m.t.c.t.nombres, ref "empuja");
@@ -1179,8 +1216,15 @@ fn cambia(b: mut Baja, n: U32) effects { alloc } {
         let _nada = guarda(mut b, unidad, paso(Hace.Metodo, 0, empuja, f), [vale(l), vale(x)]);
         return;
     }
+    let antes = juntos and con_indice(ref b, en);
+    let mut l: U32 = 0;
+    if antes {
+        l = lugar(mut b, en);
+        b.sitio = l;
+        b.ficha_del_sitio = b.m.t.nodos[en].ficha;
+    }
     let x = toma(mut b, nuevo);
-    let l = lugar(mut b, en);
+    if antes { mira_otra_vez(mut b, en, l); } else { l = lugar(mut b, en); }
     let entera = que(ref b, en) == Que.Local and not es_direccion(ref b, l);
     if suelta(mut b, k) {
         if entera { suelta_si(mut b, l); } else { escribe(mut b, l, paso(Hace.Suelta, 0, 0, 0), []); }
@@ -1401,6 +1445,8 @@ pub fn baja(t: Tipador) -> Mir effects { alloc } {
         sentencias: [],
         viejos: [],
         bucles: [],
+        ficha_del_sitio: 0,
+        sitio: 0,
         se_suelta: [],
         i32: i32,
         unidad: 1,

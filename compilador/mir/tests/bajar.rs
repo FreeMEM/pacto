@@ -120,3 +120,15 @@ fn for_lee_el_largo_una_vez() {
     let antes_del_primer_salto = &main[..main.find("salta").unwrap()];
     assert!(antes_del_primer_salto.contains("m.len(xs)"), "{m}");
 }
+
+/// En `a[i] += x`, el sitio se calcula una vez y antes que `x`. A un texto se le añade; un número se vuelve a guardar en el
+/// mismo sitio, que se mira otra vez.
+#[test]
+fn el_sitio_se_calcula_una_vez() {
+    let m = mir("module t\nfn i(n: mut U64) -> U64 { n += 1; n }\nfn f(t: mut List[Text], l: mut List[U64], n: mut U64) effects { alloc } {\n    t[i(mut n)] += n.to_text();\n    l[i(mut n)] += i(mut n);\n}\nfn main() {}\n");
+    let f = funcion(&m, "f");
+    assert_eq!(f.matches("= llama i(").count(), 3, "{m}");
+    assert_eq!(f.matches("m.empuja").count(), 1, "{m}");
+    assert_eq!((f.matches("check indice t _t4").count(), f.matches("check indice l _t8").count()), (1, 2), "{m}");
+    assert!(f.find("check indice t").unwrap() < f.find("mostrar").unwrap(), "{m}");
+}
