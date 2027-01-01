@@ -190,8 +190,7 @@ fn por_donde_pasan(
             if como == Caso.Fin { break; }
             if como == Caso.Largo { continue; }
             for r in 0..todas.len() {
-                let mut pasa = false;
-                for c in todas[r].cambios { if suyo.q.pisadas[c.donde] == n + 1 { pasa = true; } }
+                let pasa = any(suyo.q.pisadas[c.donde] == n + 1 for c in todas[r].cambios);
                 if pasa { apunta(mut da[k][r], n); }
             }
         }
@@ -268,8 +267,7 @@ pub fn rompe(
         if base.forma(ref b.q.p.t.c, n) != Forma.Funcion { continue; }
         if base.fichero(ref b.q.p.t.c, base.ficha(ref b.q.p.t.c, n)) != fichero { continue; }
         let suyo = base.nombre(mut b.q.p.t.c, n);
-        let mut llega = false;
-        for k in 0..b.condiciones { if b.q.p.codigo.funciones[k].nombre == suyo { llega = true; } }
+        let llega = any(b.q.p.codigo.funciones[k].nombre == suyo for k in 0..b.condiciones);
         if not llega { da.sin_llegar.push(base.texto(ref b.q.p.t.c, suyo)); }
     }
     let todas = roturas(mut b, fichero);
@@ -294,8 +292,7 @@ pub fn rompe(
     for r in 0..todas.len() {
         if notadas[r] { continue; }
         let mut suya = todas[r].copy();
-        let mut pasa = false;
-        for f in pasan { if not f[r].is_empty() { pasa = true; } }
+        let pasa = any(not f[r].is_empty() for f in pasan);
         if not pasa { suya.que = "por aquí no pasa ninguna prueba"; }
         da.quedan.push(suya);
     }

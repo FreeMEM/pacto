@@ -236,10 +236,10 @@ fn prometen(t: mut Tipador) -> List[Probada] effects { alloc } {
     for n in t.c.cosas.copy() {
         if base.forma(ref t.c, n) != Forma.Funcion or base.fichero(ref t.c, base.ficha(ref t.c, n)) != 0 { continue; }
         let contratos = base.hijo(ref t.c, n, 5);
-        let mut promete = false;
-        for k in 0..base.cuantos(ref t.c, contratos) {
-            if base.forma(ref t.c, base.hijo(ref t.c, contratos, k)) == Forma.Asegura { promete = true; }
-        }
+        let promete = any(
+            base.forma(ref t.c, base.hijo(ref t.c, contratos, k)) == Forma.Asegura
+            for k in 0..base.cuantos(ref t.c, contratos)
+        );
         if not promete { continue; }
         let suyo = base.nombre(mut t.c, n);
         let mut f = Probada { nombre: base.texto(ref t.c, suyo), params: [], tipos: [], cual: 0, no: "", hay: 0 };

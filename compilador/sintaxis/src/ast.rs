@@ -304,7 +304,26 @@ pub struct Cada<'e> {
     pub si: Option<&'e Expr>,
 }
 
+/// Lo que contesta un `any(c for x in l)` o un `all(…)`, que tampoco se puede escribir: es un bloque que lo guarda, lo
+/// cambia en cuanto lo sabe y lo da.
+pub const HAY: &str = "(";
+
 impl Bloque {
+    /// Si es el bloque en que se convierte un `any(c for x in l)`, o un `all(…)`: entonces, `true`.
+    pub fn alguno(&self) -> Option<(bool, Cada<'_>)> {
+        let [Stmt::Let { nombre, .. }, Stmt::Expr { expr: para, .. }] = &self.stmts[..] else { return None };
+        let (ExprK::For { cuerpo, .. }, true) = (&para.k, nombre == HAY) else { return None };
+        let mut mira = primera(cuerpo)?;
+        let mut si = None;
+        if mira.pregunta().is_none() {
+            let ExprK::If { cond, then, .. } = &mira.k else { return None };
+            si = Some(&**cond);
+            mira = primera(then)?;
+        }
+        let ExprK::If { cond, .. } = &mira.k else { return None };
+        Some((mira.pregunta()? == "all", Cada { valor: cond, para, si }))
+    }
+
     /// Si es el bloque en que se convierte un `[v for x in l]`.
     pub fn cada(&self) -> Option<Cada<'_>> {
         let [Stmt::Let { nombre, .. }, Stmt::Expr { expr: para, .. }] = &self.stmts[..] else { return None };
@@ -331,7 +350,25 @@ pub fn bloque_sale(b: &Bloque) -> bool {
     }) || b.cola.as_ref().is_some_and(|c| c.sale())
 }
 
+/// La expresión con la que empieza un bloque.
+fn primera(b: &Bloque) -> Option<&Expr> {
+    match b.stmts.first()? {
+        Stmt::Expr { expr, .. } => Some(expr),
+        _ => None,
+    }
+}
+
 impl Expr {
+    /// Si es el `if` que mira cada vuelta de un `any(…)` o un `all(…)`, cuál de los dos.
+    pub fn pregunta(&self) -> Option<&'static str> {
+        let contesta = |b: &Bloque| matches!(b.stmts.first(), Some(Stmt::Assign { destino: Expr { k: ExprK::Var(n), .. }, .. }) if n == HAY);
+        match &self.k {
+            ExprK::If { then, .. } if contesta(then) => Some("any"),
+            ExprK::If { els: Some(b), .. } if contesta(b) => Some("all"),
+            _ => None,
+        }
+    }
+
     /// Lo que vale una constante, o esto mismo.
     pub fn escrito(&self) -> &Expr {
         match &self.k {

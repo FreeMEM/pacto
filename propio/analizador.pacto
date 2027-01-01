@@ -92,6 +92,7 @@ pub enum Forma {
     /// `[v for i, x in l if c]`. `dato`: la ficha de la `x`. Lo que se mete, desde dónde (o la lista), hasta dónde? y una Lista
     /// con la condición?, cuya ficha es el `if`. La del `for` va delante de sus variables.
     Cada,
+    Alguno,
     /// Texto (el motivo), Bloque.
     Inseguro,
     Unario,
@@ -214,10 +215,7 @@ pub fn sale(a: ref Arbol, n: U32) -> Bool {
         Forma.Retorna | Forma.Rompe | Forma.Continua => true,
         Forma.Suelta | Forma.Parentesis => sale(ref a, hijo(ref a, n, 0)),
         Forma.Inseguro => sale(ref a, hijo(ref a, n, 1)),
-        Forma.Bloque => {
-            for k in 0..cuantos { if sale(ref a, hijo(ref a, n, k)) { return true; } }
-            false
-        },
+        Forma.Bloque => any(sale(ref a, hijo(ref a, n, k)) for k in 0..cuantos),
         Forma.Si => hijo(ref a, n, 2) != 0 and sale(ref a, hijo(ref a, n, 1)) and sale(ref a, hijo(ref a, n, 2)),
         Forma.Segun => {
             for k in 1..cuantos { if not sale(ref a, hijo(ref a, hijo(ref a, n, k), 1)) { return false; } }
@@ -1111,8 +1109,8 @@ fn para(p: mut Analizador, es_par: Bool) -> Result[(), Fallo] effects { alloc } 
     Ok(())
 }
 
-/// `[v for x in l if c]`, desde el `for`.
-fn cada(p: mut Analizador, ficha: U64, base: U64) -> Result[(), Fallo] effects { alloc } {
+/// `[v for x in l if c]`, desde el `for`. También `any(v for x in l if c)`, con otra forma y otro cierre.
+fn cada(p: mut Analizador, forma: Forma, cierre: Text, ficha: U64, base: U64) -> Result[(), Fallo] effects { alloc } {
     p.i += 1;
     let mut variable = salta_nombre(mut p, "una variable")?;
     if come(mut p, ",") { variable = salta_nombre(mut p, "una variable")?; }
@@ -1128,8 +1126,8 @@ fn cada(p: mut Analizador, ficha: U64, base: U64) -> Result[(), Fallo] effects {
     } else {
         falta(mut p);
     }
-    exige(mut p, "]")?;
-    cierra(mut p, Forma.Cada, ficha, variable, base);
+    exige(mut p, cierre)?;
+    cierra(mut p, forma, ficha, variable, base);
     Ok(())
 }
 
@@ -1339,17 +1337,21 @@ fn unaria(p: mut Analizador) -> Result[(), Fallo] effects { alloc } {
     detras(mut p)
 }
 
-/// Los argumentos de una llamada, detrás de su '('; se come el ')'.
-fn argumentos(p: mut Analizador) -> Result[(), Fallo] effects { alloc } {
+/// Los argumentos de una llamada, detrás de su '('; se come el ')'. Si `pregunta` y detrás del primero va un `for`, se para
+/// ahí y da `true`.
+fn argumentos(p: mut Analizador, pregunta: Bool) -> Result[Bool, Fallo] effects { alloc } {
+    let primera = p.i;
     while not hay(ref p, ")") {
         let base = p.pila.len();
         let ficha = p.i;
         let m = modo(mut p);
         expresion(mut p, false)?;
+        if pregunta and ficha == primera and m == modo_propio() and hay(ref p, "for") { return Ok(true); }
         cierra(mut p, Forma.Argumento, ficha, m, base);
         if not come(mut p, ",") { break; }
     }
-    exige(mut p, ")")
+    exige(mut p, ")")?;
+    Ok(false)
 }
 
 /// Lo que va pegado detrás de una expresión, que está encima de la pila: `(…)`, `.x`, `.f(…)`, `[…]` y `?`.
@@ -1358,12 +1360,18 @@ fn detras(p: mut Analizador) -> Result[(), Fallo] effects { alloc } {
     while true {
         let ficha = p.i;
         if come(mut p, "(") {
-            argumentos(mut p)?;
+            // `any(` o `all(`, sin nada en medio. Sin un `for` detrás de lo primero, es una llamada como otra.
+            let pregunta = p.arbol.nodos[p.pila[base]].forma == Forma.Variable
+                and p.f[ficha - 1].texto in ["any", "all"];
+            if argumentos(mut p, pregunta)? {
+                cada(mut p, Forma.Alguno, ")", ficha, base)?;
+                continue;
+            }
             cierra(mut p, Forma.Llamada, ficha, 0, base);
         } else if come(mut p, ".") {
             let suyo = salta_nombre(mut p, "un campo o un método")?;
             if come(mut p, "(") {
-                argumentos(mut p)?;
+                let _para = argumentos(mut p, false)?;
                 cierra(mut p, Forma.Metodo, ficha, suyo, base);
             } else {
                 cierra(mut p, Forma.Miembro, ficha, suyo, base);
@@ -1465,7 +1473,7 @@ fn primaria(p: mut Analizador) -> Result[(), Fallo] effects { alloc } {
                 cierra(mut p, Forma.Metodo, ficha, signo, base);
                 return Ok(());
             }
-            if p.pila.len() == base + 1 and hay(ref p, "for") { return cada(mut p, ficha, base); }
+            if p.pila.len() == base + 1 and hay(ref p, "for") { return cada(mut p, Forma.Cada, "]", ficha, base); }
             if not come(mut p, ",") { break; }
         }
         exige(mut p, "]")?;

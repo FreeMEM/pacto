@@ -463,13 +463,14 @@ fn esta(e: mut Escritor, n: U32, doble: Bool) effects { alloc } {
     cierra(mut e, g);
 }
 
-/// `[v for x in l if c]`. Si no cabe, el `for` y el `if` van cada uno en su línea.
-fn cada(e: mut Escritor, n: U32) effects { alloc } {
+/// `[v for x in l if c]`, o lo que va detrás de `any` en `any(v for x in l if c)`. Si no cabe, el `for` y el `if` van cada uno
+/// en su línea. La `v` es el hijo `k`.
+fn cada(e: mut Escritor, n: U32, k: U64) effects { alloc } {
     pon(mut e);
     let g = abre(mut e, false, false);
     pieza(mut e, Que.Mete);
     salto(mut e, Que.Pegada, false);
-    expresion(mut e, hijo(ref e, n, 0));
+    expresion(mut e, hijo(ref e, n, k));
     salto(mut e, Que.Linea, false);
     pon_y_espacio(mut e);
     pon(mut e);
@@ -479,12 +480,12 @@ fn cada(e: mut Escritor, n: U32) effects { alloc } {
     }
     espacio(mut e);
     pon_y_espacio(mut e);
-    expresion(mut e, hijo(ref e, n, 1));
-    if hijo(ref e, n, 2) != 0 {
+    expresion(mut e, hijo(ref e, n, k + 1));
+    if hijo(ref e, n, k + 2) != 0 {
         pon(mut e);
-        expresion(mut e, hijo(ref e, n, 2));
+        expresion(mut e, hijo(ref e, n, k + 2));
     }
-    let si = hijo(ref e, n, 3);
+    let si = hijo(ref e, n, k + 3);
     if si != 0 {
         salto(mut e, Que.Linea, false);
         pon_y_espacio(mut e);
@@ -502,8 +503,8 @@ fn argumentos(e: mut Escritor, n: U32) effects { alloc } {
     if cuantos(ref e, n) == 2 and not hay_comentario(ref e) {
         let solo = hijo(ref e, n, 1);
         let pegado = match forma(ref e, hijo(ref e, solo, 0)) {
-            Forma.Llamada | Forma.Metodo | Forma.RegistroDado | Forma.Elementos | Forma.Cada | Forma.Si | Forma.Segun
-            | Forma.Bloque => true,
+            Forma.Llamada | Forma.Metodo | Forma.RegistroDado | Forma.Elementos | Forma.Cada | Forma.Alguno | Forma.Si
+            | Forma.Segun | Forma.Bloque => true,
             _ => false,
         };
         if pegado {
@@ -646,7 +647,11 @@ fn escribe(e: mut Escritor, n: U32, doble: Bool) effects { alloc } {
             pon(mut e);
             lista(mut e, n, 0, false, false, false);
         },
-        Forma.Cada => cada(mut e, n),
+        Forma.Cada => cada(mut e, n, 0),
+        Forma.Alguno => {
+            expresion(mut e, hijo(ref e, n, 0));
+            cada(mut e, n, 1);
+        },
         Forma.Inseguro => {
             pon_y_espacio(mut e);
             pon_y_espacio(mut e);

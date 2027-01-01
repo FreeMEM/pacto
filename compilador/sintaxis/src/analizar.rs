@@ -592,7 +592,10 @@ impl Parser {
                     cola = Some(Box::new(expr));
                     break;
                 }
+                // Un `[v for x in l]` y un `any(…)` son por dentro un bloque, pero no se escriben con llaves.
+                let sin_llaves = matches!(&expr.k, ExprK::Block(b) if b.cada().is_some() || b.alguno().is_some());
                 if expr.es_in()
+                    || sin_llaves
                     || !matches!(expr.k, ExprK::If { .. } | ExprK::Match { .. } | ExprK::Block(_) | ExprK::Unsafe { .. } | ExprK::While { .. } | ExprK::For { .. })
                 {
                     return Err(sintaxis("falta ';' al final de la sentencia", self.cur().pos)
@@ -959,12 +962,16 @@ impl Parser {
         self.postfix(p)
     }
 
-    fn args(&mut self) -> R<Vec<Arg>> {
+    /// Los argumentos de una llamada y su `)`. `pregunta`: si se para en un `for` que vaya detrás del primero.
+    fn args(&mut self, pregunta: bool) -> R<Vec<Arg>> {
         let mut args = Vec::new();
         while !self.at_p(")") {
             let pos = self.cur().pos;
             let modo = self.modo();
             args.push(Arg { modo, expr: self.expr(false)?, pos });
+            if pregunta && args.len() == 1 && modo == Modo::Own && self.at_kw("for") {
+                return Ok(args);
+            }
             if self.eat_p(",").is_none() {
                 break;
             }
@@ -973,10 +980,37 @@ impl Parser {
         Ok(args)
     }
 
-    /// `a..=b` solo va detrás de un `in` que pregunta y en un caso de un `match`.
     /// `[v for x in l if c]`, detrás de la `v`. Es `{ let mut l = []; for x in l { if c { l.push(v); } } l }`, con una `l` que
     /// no se puede escribir.
     fn cada(&mut self, v: Expr, pos: Pos) -> R<Expr> {
+        let suya = self.cur().pos;
+        let args = vec![Arg { modo: Modo::Own, pos: v.pos, expr: v }];
+        let mete = Expr { k: ExprK::Method { recv: Box::new(Expr { k: ExprK::Var(CADA.into()), pos }), nombre: "push".into(), args }, pos: suya };
+        self.repite(CADA, ExprK::List(vec![]), mete, "]", pos)
+    }
+
+    /// `any(c for x in l if si)`, detrás de la `c`. Es `{ let mut hay = false; for x in l { if si { if c { hay = true; break; } } }
+    /// hay }`, con una `hay` que no se puede escribir. En `all`, `hay` empieza en `true` y es `false` si alguno no cumple `c`.
+    fn alguno(&mut self, c: Expr, todos: bool, pos: Pos) -> R<Expr> {
+        let suya = self.cur().pos;
+        let hay = Expr { k: ExprK::Var(HAY.into()), pos };
+        let sabe = Bloque {
+            stmts: vec![
+                Stmt::Assign { destino: hay, valor: Expr { k: ExprK::Bool(!todos), pos: suya }, pos: suya },
+                Stmt::Sale { sigue: false, pos: suya },
+            ],
+            cola: None,
+            pos: suya,
+        };
+        let nada = Bloque { stmts: vec![], cola: None, pos: suya };
+        let (then, els) = if todos { (nada, Some(sabe)) } else { (sabe, None) };
+        let mira = Expr { k: ExprK::If { cond: Box::new(c), then, els }, pos: suya };
+        self.repite(HAY, ExprK::Bool(todos), mira, ")", pos)
+    }
+
+    /// El `for` de un `[v for x in l if c]` y lo que va detrás, hasta `cierre`: un bloque con una variable, que empieza en
+    /// `nace`, el `for` que hace `que` en cada vuelta y lo que vale esa variable.
+    fn repite(&mut self, nombre: &str, nace: ExprK, que: Expr, cierre: &'static str, pos: Pos) -> R<Expr> {
         let suya = self.cur().pos;
         self.i += 1;
         let mut var = self.ident("una variable")?.0;
@@ -989,20 +1023,19 @@ impl Parser {
         self.sin_final("un for")?;
         let fin = if self.eat_p("..").is_some() { Some(Box::new(self.expr(false)?)) } else { None };
         let solo = |k: ExprK, pos: Pos| Bloque { stmts: vec![Stmt::Expr { expr: Expr { k, pos }, semi: true, pos }], cola: None, pos };
-        let lista = || Expr { k: ExprK::Var(CADA.into()), pos };
-        let args = vec![Arg { modo: Modo::Own, pos: v.pos, expr: v }];
-        let mut cuerpo = solo(ExprK::Method { recv: Box::new(lista()), nombre: "push".into(), args }, suya);
+        let mut cuerpo = solo(que.k, suya);
         if let Some(si) = self.eat_kw("if") {
             cuerpo = solo(ExprK::If { cond: Box::new(self.expr(false)?), then: Bloque { pos: si, ..cuerpo }, els: None }, si);
         }
-        self.expect_p("]")?;
+        self.expect_p(cierre)?;
         let stmts = vec![
-            Stmt::Let { nombre: CADA.into(), mutable: true, ann: None, valor: Expr { k: ExprK::List(vec![]), pos }, pos },
+            Stmt::Let { nombre: nombre.into(), mutable: true, ann: None, valor: Expr { k: nace, pos }, pos },
             Stmt::Expr { expr: Expr { k: ExprK::For { cual, cambia: false, var, inicio, fin, cuerpo, par: None }, pos: suya }, semi: true, pos: suya },
         ];
-        Ok(bloque(Bloque { stmts, cola: Some(Box::new(lista())), pos }))
+        Ok(bloque(Bloque { stmts, cola: Some(Box::new(Expr { k: ExprK::Var(nombre.into()), pos })), pos }))
     }
 
+    /// `a..=b` solo va detrás de un `in` que pregunta y en un caso de un `match`.
     fn sin_final(&self, que: &str) -> R<()> {
         if !self.at_p("..=") {
             return Ok(());
@@ -1014,11 +1047,22 @@ impl Parser {
         loop {
             let pos = self.cur().pos;
             if self.eat_p("(").is_some() {
-                e = Expr { k: ExprK::Call { callee: Box::new(e), args: self.args()? }, pos };
+                // `any(` o `all(`, sin nada en medio. Sin un `for` detrás de lo primero, es una llamada como otra.
+                let todos = match (&e.k, &self.t[self.i - 2].tk) {
+                    (ExprK::Var(n), Tk::Ident(m)) if n.as_str() == m.as_str() && matches!(n.as_str(), "any" | "all") => Some(n == "all"),
+                    _ => None,
+                };
+                let args = self.args(todos.is_some())?;
+                if let ([Arg { modo: Modo::Own, .. }], Some(todos), true) = (&args[..], todos, self.at_kw("for")) {
+                    let c = args.into_iter().next().expect("hay uno").expr;
+                    e = self.alguno(c, todos, pos)?;
+                    continue;
+                }
+                e = Expr { k: ExprK::Call { callee: Box::new(e), args }, pos };
             } else if self.eat_p(".").is_some() {
                 let nombre = self.ident("un campo o un método")?.0;
                 if self.eat_p("(").is_some() {
-                    e = Expr { k: ExprK::Method { recv: Box::new(e), nombre, args: self.args()? }, pos };
+                    e = Expr { k: ExprK::Method { recv: Box::new(e), nombre, args: self.args(false)? }, pos };
                 } else {
                     e = Expr { k: ExprK::Field { base: Box::new(e), nombre }, pos };
                 }

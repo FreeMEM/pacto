@@ -427,10 +427,7 @@ fn encaja(q: mut Maquina, p: U32, v: ref Valor) -> Bool effects { alloc } {
                 and not enteros.menor(ref valores.entero(ref q.p.codigo.constantes[a + 1]), ref n)
         },
         Pide.Alguno => {
-            for k in 0..q.p.codigo.patrones[p].dentro.len() {
-                if encaja(mut q, q.p.codigo.patrones[p].dentro[k], ref v) { return true; }
-            }
-            false
+            any(encaja(mut q, q.p.codigo.patrones[p].dentro[k], ref v) for k in 0..q.p.codigo.patrones[p].dentro.len())
         },
         Pide.Variante => {
             if v.clase == Clase.Direccion { return encaja_en(mut q, p, ref v); }

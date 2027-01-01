@@ -273,7 +273,8 @@ impl<'a> Comprobador<'a> {
             ExprK::Method { recv, nombre, args } => self.x_method(recv, nombre, args, e.pos),
             ExprK::If { cond, then, els } => {
                 let ct = self.expr(cond, false, false);
-                self.expect_type(&bool_t(), &ct, cond.pos, "la condición de if");
+                let que = e.pregunta().map_or("la condición de if".into(), |n| format!("lo que mira {n}"));
+                self.expect_type(&bool_t(), &ct, cond.pos, &que);
                 let start = self.ctx().moved.clone();
                 let (t1, d1) = self.block(then, consume, returning);
                 let after_then = std::mem::replace(&mut self.ctx().moved, start);
@@ -904,7 +905,8 @@ impl<'a> Comprobador<'a> {
             return Some(ty(name));
         }
         let Some(f) = self.fns.get(name).copied() else {
-            self.err("E0101", "nombre_no_definido", format!("no existe la función '{name}'"), pos);
+            let como = matches!(name.as_str(), "any" | "all").then(|| Arreglo::nuevo("poner_for", format!("di qué se mira de cada uno: {name}(x > 0 for x in lista)")));
+            self.err_con("E0101", "nombre_no_definido", format!("no existe la función '{name}'"), pos, como.into_iter().collect());
             for a in args {
                 self.expr(&a.expr, false, false);
             }

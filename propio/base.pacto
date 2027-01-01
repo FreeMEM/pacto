@@ -612,8 +612,7 @@ pub fn pide_efecto(c: mut Comprobador, efecto: ref Text, f: U32, porque: Text) e
 pub fn lleva_llave(c: ref Comprobador, t: U32) -> Bool {
     if t == 0 { return false; }
     if tipos.nombre(ref c.t, t) == c.t.s.llave { return true; }
-    for k in 0..tipos.cuantos(ref c.t, t) { if lleva_llave(ref c, tipos.arg(ref c.t, t, k)) { return true; } }
-    false
+    any(lleva_llave(ref c, tipos.arg(ref c.t, t, k)) for k in 0..tipos.cuantos(ref c.t, t))
 }
 
 /// Un tipo con un argumento: `List[Text]`.
