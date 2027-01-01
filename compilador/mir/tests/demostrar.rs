@@ -465,6 +465,31 @@ fn una_cuenta_repetida_se_reconoce() {
     assert_eq!(f("let mut q = p; if q + 16 + n < d.len() { q += 1; s = d[q + 16 + n]; }"), 1);
 }
 
+/// Lo que se sabe del número que nombra un `match`, o de una copia, vale para lo que se copió.
+#[test]
+fn lo_que_se_sabe_de_una_copia_vale_para_lo_copiado() {
+    let f = |cuerpo: &str| {
+        let (m, _) = tras(&format!("module t\nfn f(l: ref List[U64], x: U32, n: U64, t: ref Array[U64, 36]) -> U64 {{ {cuerpo} }}\nfn main() {{}}\n"));
+        funcion(&m, "f").matches("check").count()
+    };
+    for cuerpo in [
+        "if x | 32 in 97..123 { return (x | 32) - 87; } 0",
+        "if x | 32 in [97, 98] { return (x | 32) - 87; } 0",
+        "if match x | 32 { k => k >= 97 } { return (x | 32) - 87; } 0",
+        // El largo, con un `or`: la cota de arriba la da la segunda condición.
+        "let k = l.len(); if k < 24 or k > 90 { return 0; } let corto: U8 = l.len(); corto",
+        "if l.len() not in 24..=90 { return 0; } let corto: U8 = l.len(); corto",
+        "let va = { let k = l.len(); k > 3 and k < 90 }; if va { let corto: U8 = l.len(); return corto + l[3] % 9; } 0",
+    ] {
+        assert_eq!(f(cuerpo), 0, "{cuerpo}");
+    }
+    // Lo que ya se ha mirado una vez no se mira dos.
+    assert_eq!(f("let a: I64 = n; let b: I64 = n; if a == b { 1 } else { 0 }"), 1);
+    // Si `x` cambia, lo que se sabía de la copia ya no vale para ella.
+    assert_eq!(f("let mut y = x; let k = y; if k not in 97..123 { return 0; } y = x / 2; y - 87"), 1);
+    assert_eq!(f("let k = x & 7; if k not in 3..6 { return 0; } (x & 15) - 3"), 1);
+}
+
 /// Con muchas funciones se reparten entre los núcleos: sale lo mismo, y en el mismo orden, que mirándolas de una en una.
 #[test]
 fn muchas_funciones_dan_lo_mismo_que_una_a_una() {

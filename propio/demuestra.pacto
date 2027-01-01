@@ -584,16 +584,22 @@ fn poda_lado(
     if l.nunca { return imposible(); }
     let todos = hechos.junta(ref l.hechos, ref e.hechos);
     let mut todas = suma_cotas(ref l.cotas, ref e.cotas);
-    // Las cotas de una copia que muere pasan a lo vivo que vale lo mismo: en `i >= 0 and i < 9` se compara una de `i`.
-    for h in todos {
-        let x = hechos.de(h);
-        let y = hechos.a(h);
-        if x & 1 == 1 or hechos.esta(ref bits, x >> 1) or not hechos.esta(ref bits, y >> 1) { continue; }
-        if duenyo(ref m, ref a, y).is_none() { continue; }
-        if not hechos.dice(ref todos, x, y) or not hechos.dice(ref todos, y, x) { continue; }
-        let Some(suyas) = busca(ref todas, x >> 1) else { continue; };
-        let juntas = match busca(ref todas, y >> 1) { Some(c) => cotas.cruza(ref c, ref suyas), None => suyas };
-        pon(mut todas, y >> 1, juntas);
+    // Las cotas de una copia que muere pasan a lo vivo que vale lo mismo: en `i >= 0 and i < 9` se compara una de `i`. Las del
+    // camino ya las tienen todos los que valen lo mismo.
+    let muertas: List[Suya] = [
+        c.copy()
+        for c in l.cotas
+        if not hechos.esta(ref bits, c.x) and not es_lista(ref m, ref a, c.x)
+    ];
+    for c in muertas {
+        for y in hechos.mismas(ref todos, c.x * 2, mut s) {
+            if not hechos.esta(ref bits, y >> 1) or duenyo(ref m, ref a, y).is_none() { continue; }
+            let juntas = match busca(ref todas, y >> 1) {
+                Some(suyas) => cotas.cruza(ref suyas, ref c.son),
+                None => c.son.copy(),
+            };
+            pon(mut todas, y >> 1, juntas);
+        }
     }
     Lado { nunca: false, hechos: hechos.cierra(ref todos, ref bits, mut s), cotas: solo_vivas(ref todas, ref bits) }
 }
@@ -1194,17 +1200,23 @@ fn tras_mirar(m: ref Mir, a: ref Analisis, e: mut Estado, p: ref Paso, s: mut Ma
         let l = e.condiciones[k].si.copy();
         aplica(ref m, ref a, mut e, ref l, mut s);
     } else if p.hace == Hace.MiraRefinado {
-        let Some(dice) = de_refinado(ref a, p.tipo) else { return; };
-        let mut son = Some(dice.copy());
-        if let Some(c) = de_variable(ref m, ref a, ref e, x) {
-            let las_dos = cotas.corta(ref c, ref dice);
-            if las_dos.is_some() { son = las_dos; }
-        }
-        fija(ref m, ref a, mut e, x, son);
+        queda_entre(ref m, ref a, mut e, x, de_refinado(ref a, p.tipo), mut s);
     } else if p.hace == Hace.MiraRango {
-        let son = en_su_tipo(ref a, p.tipo, de_variable(ref m, ref a, ref e, x));
-        fija(ref m, ref a, mut e, x, son);
+        queda_entre(ref m, ref a, mut e, x, limites(ref a, p.tipo), mut s);
     }
+}
+
+/// `x`, y todo lo que vale lo mismo, está entre esas cotas: lo que se mira es una copia de la variable.
+fn queda_entre(
+    m: ref Mir,
+    a: ref Analisis,
+    e: mut Estado,
+    x: U32,
+    dicen: Option[Cotas],
+    s: mut Marcas,
+) effects { alloc } {
+    let Some(son) = dicen else { return; };
+    aplica(ref m, ref a, mut e, ref Lado { nunca: false, hechos: [], cotas: [Suya { x, son }] }, mut s);
 }
 
 // --- lo que nunca falla ---
