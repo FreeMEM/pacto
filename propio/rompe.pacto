@@ -44,22 +44,6 @@ fn hasta(q: ref Maquina, k: U64) -> U64 {
     if k + 1 < q.p.codigo.funciones.len() { q.p.codigo.funciones[k + 1].desde } else { q.p.codigo.instr.len() }
 }
 
-/// Las funciones a las que se llega desde una, contando ella.
-fn alcanza(q: ref Maquina, desde: U64) -> List[Bool] effects { alloc } {
-    let mut da: List[Bool] = [];
-    for _f in q.p.codigo.funciones { da.push(false); }
-    let mut faltan = [desde];
-    while true {
-        let Some(k) = faltan.pop() else { break; };
-        if da[k] { continue; }
-        da[k] = true;
-        for n in q.p.codigo.funciones[k].desde..hasta(ref q, k) {
-            if q.p.codigo.instr[n].que == Haz.Llama { faltan.push(q.p.codigo.instr[n].a); }
-        }
-    }
-    da
-}
-
 /// Otro valor en lugar del que hay escrito, si es de los que se cambian: un número, un lógico o un texto.
 fn otro_valor(b: mut Banco, v: ref Valor) -> Option[Valor] effects { alloc } {
     match v.clase {
@@ -178,41 +162,110 @@ fn cambia(b: mut Banco, r: mut Rotura) {
     }
 }
 
-/// Si una función, con el programa roto, deja de cumplir lo que promete. `acaba`: si sin romper acababan todos sus casos.
-fn se_nota(
-    b: mut Banco,
-    f: ref Probada,
-    casos: U64,
-    acaba: Bool,
-    reloj: ref Key[Clock],
-) -> Bool effects { alloc, clock.read } {
-    let mut largos: U64 = 0;
-    for _k in 0..casos {
-        match banco.caso(mut b, ref f, ref reloj) {
-            Caso.Falla(_) => { return true; },
-            Caso.Largo => {
-                if acaba { return true; }
-                largos += 1;
-                if largos == 20 { return false; }
-            },
-            _ => {},
-        }
-    }
-    false
+/// Una lista de casos, con un bit por cada uno.
+fn apunta(son: mut List[U64], n: U64) effects { alloc } {
+    while son.len() <= n / 64 { son.push(0); }
+    son[n / 64] |= 1 << (n % 64);
 }
 
-/// Rompe un fichero de todas las maneras. `acaban`: por cada función probada, si acababan todos sus casos.
+fn esta(son: ref List[U64], n: U64) -> Bool { n / 64 < son.len() and (son[n / 64] >> (n % 64)) & 1 == 1 }
+
+/// En qué casos pasa cada función por lo que se va a romper: `da[función][rotura]`. Los que no acaban pronto no cuentan.
+fn por_donde_pasan(
+    b: ref Banco,
+    todas: ref List[Rotura],
+    suyas: ref List[Probada],
+    casos: U64,
+    semilla: U64,
+) -> List[List[List[U64]]] effects { alloc, par } {
+    let mut da: List[List[List[U64]]] = [];
+    for _f in suyas { da.push([]); }
+    par for k in 0..da.len() with mut da {
+        for _r in todas { da[k].push([]); }
+        let mut suyo = b.copy();
+        for _i in b.q.p.codigo.instr { suyo.q.pisadas.push(0); }
+        banco.empieza(mut suyo, ref suyas[k], casos, semilla);
+        for n in 0..casos {
+            suyo.q.sello = n + 1;
+            let como = banco.caso(mut suyo, ref suyas[k]);
+            if como == Caso.Fin { break; }
+            if como == Caso.Largo { continue; }
+            for r in 0..todas.len() {
+                let mut pasa = false;
+                for c in todas[r].cambios { if suyo.q.pisadas[c.donde] == n + 1 { pasa = true; } }
+                if pasa { apunta(mut da[k][r], n); }
+            }
+        }
+    }
+    da
+}
+
+/// Una rotura y una función que puede notarla.
+type Tarea {
+    rotura: U64,
+    funcion: U64,
+}
+
+/// Las roturas que nota alguien, por su número. Cada tarea va en el núcleo que esté libre, con los casos que pasan por lo roto: los
+/// `antes` primeros o los demás.
+fn se_notan(
+    b: ref Banco,
+    todas: ref List[Rotura],
+    tareas: ref List[Tarea],
+    pasan: ref List[List[List[U64]]],
+    suyas: ref List[Probada],
+    casos: U64,
+    semilla: U64,
+    antes: U64,
+    primeros: Bool,
+) -> List[Bool] effects { alloc, par } {
+    // Cada parte lleva su banco, que tiene el programa entero.
+    let mut partes: List[List[U64]] = [];
+    for _k in 0..256 { partes.push([]); }
+    par for k in 0..partes.len() with mut partes {
+        if k >= tareas.len() { continue; }
+        let mut suyo = b.copy();
+        let mut van = k;
+        while van < tareas.len() {
+            let t = ref tareas[van];
+            let f = ref suyas[t.funcion];
+            let son = ref pasan[t.funcion][t.rotura];
+            let mut r = todas[t.rotura].copy();
+            cambia(mut suyo, mut r);
+            banco.empieza(mut suyo, ref f, casos, semilla);
+            let mut hechos: U64 = 0;
+            for n in 0..son.len() * 64 {
+                if not esta(ref son, n) { continue; }
+                hechos += 1;
+                if (hechos <= antes) != primeros { continue; }
+                banco.salta(mut suyo, ref f, n);
+                match banco.caso(mut suyo, ref f) {
+                    // Antes acababa: si ahora no acaba, también se nota.
+                    Caso.Falla(_) | Caso.Largo => {
+                        partes[k].push(t.rotura);
+                        break;
+                    },
+                    _ => {},
+                }
+            }
+            cambia(mut suyo, mut r);
+            van += partes.len();
+        }
+    }
+    let mut da: List[Bool] = [];
+    for _r in todas { da.push(false); }
+    for p in partes { for k in p { da[k] = true; } }
+    da
+}
+
+/// Rompe un fichero de todas las maneras.
 pub fn rompe(
     b: mut Banco,
     fichero: U64,
     suyas: ref List[Probada],
-    acaban: ref List[Bool],
     casos: U64,
     semilla: U64,
-    reloj: ref Key[Clock],
-) -> Roto effects { alloc, clock.read } {
-    let mut llegan: List[List[Bool]] = [];
-    for f in suyas { llegan.push(alcanza(ref b.q, f.cual)); }
+) -> Roto effects { alloc, par } {
     let mut da = Roto { hechas: 0, quedan: [], sin_llegar: [] };
     for n in b.q.p.t.c.cosas.copy() {
         if base.forma(ref b.q.p.t.c, n) != Forma.Funcion { continue; }
@@ -222,21 +275,32 @@ pub fn rompe(
         for k in 0..b.condiciones { if b.q.p.codigo.funciones[k].nombre == suyo { llega = true; } }
         if not llega { da.sin_llegar.push(base.texto(ref b.q.p.t.c, suyo)); }
     }
-    for r in roturas(mut b, fichero) {
-        let mut r = r.copy();
-        cambia(mut b, mut r);
-        let mut notada = false;
-        // Casi todas se notan enseguida: primero unos pocos casos de cada función, y luego todos.
-        for hay in [casos / 50 + 1, casos] {
-            for k in 0..suyas.len() {
-                if notada or not llegan[k][r.en] { continue; }
-                banco.siembra(mut b, semilla, ref suyas[k].nombre);
-                notada = se_nota(mut b, ref suyas[k], hay, acaban[k], ref reloj);
-            }
+    let todas = roturas(mut b, fichero);
+    da.hechas = todas.len();
+    // El caso que no pasa por lo que está roto no puede notarlo: hará lo mismo que antes.
+    let pasan = por_donde_pasan(ref b, ref todas, ref suyas, casos, semilla);
+    // Casi todas se notan enseguida: primero unos pocos casos con todas, y luego los demás con las que quedan.
+    let mut notadas: List[Bool] = [];
+    for primeros in [true, false] {
+        let mut tareas: List[Tarea] = [];
+        for r in 0..todas.len() {
+            if not primeros and notadas[r] { continue; }
+            for f in 0..suyas.len() { if not pasan[f][r].is_empty() { tareas.push(Tarea { rotura: r, funcion: f }); } }
         }
-        cambia(mut b, mut r);
-        da.hechas += 1;
-        if not notada { da.quedan.push(r); }
+        let otras = se_notan(ref b, ref todas, ref tareas, ref pasan, ref suyas, casos, semilla, 10, primeros);
+        if primeros {
+            notadas = otras;
+        } else {
+            for r in 0..otras.len() { if otras[r] { notadas[r] = true; } }
+        }
+    }
+    for r in 0..todas.len() {
+        if notadas[r] { continue; }
+        let mut suya = todas[r].copy();
+        let mut pasa = false;
+        for f in pasan { if not f[r].is_empty() { pasa = true; } }
+        if not pasa { suya.que = "por aquí no pasa ninguna prueba"; }
+        da.quedan.push(suya);
     }
     da
 }

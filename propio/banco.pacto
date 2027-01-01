@@ -31,6 +31,12 @@ pub type Banco {
     dados: List[U64],
     repite: Bool,
     va: U64,
+    /// Si pasan todas las entradas que hay, una detrás de otra, y hasta dónde llega cada número.
+    recorre: Bool,
+    topes: List[U64],
+    /// Cuál es el caso siguiente. El azar de cada uno sale de `semilla` y de su número: se puede inventar sin los de antes.
+    pasan: U64,
+    semilla: U64,
     /// Si la entrada sirve: con los números cambiados puede salir algo que no cabe en su tipo.
     vale: Bool,
     /// Lo que hay escrito en el programa, que es lo que más veces da con algo.
@@ -53,11 +59,18 @@ pub type Probada {
     /// Cuál es de las traducidas, o por qué no se puede probar.
     cual: U64,
     no: Text,
+    /// Cuántas entradas distintas tiene, o `sin_fin()`.
+    hay: U64,
 }
+
+/// Con tantas entradas, da igual cuántas.
+pub fn sin_fin() -> U64 { 1000000 }
 
 /// Cómo acaba un caso.
 pub enum Caso {
     Bien,
+    /// Ya han pasado todas las entradas que hay.
+    Fin,
     /// La entrada no cumple lo que pide la función.
     NoVale,
     Largo,
@@ -82,6 +95,14 @@ fn tira(b: mut Banco, n: U64) -> U64 { (azar(mut b) >> 11) % n }
 
 /// El número que toca, hasta `hasta`: el que se propone, que se apunta, o el que está apuntado. El 0 es siempre lo más sencillo.
 fn sale(b: mut Banco, hasta: U64, propuesto: U64) -> U64 effects { alloc } {
+    if b.recorre {
+        if b.va == b.dados.len() {
+            b.dados.push(0);
+            b.topes.push(hasta);
+        }
+        b.va += 1;
+        return b.dados[b.va - 1];
+    }
     if not b.repite {
         b.dados.push(propuesto);
         return propuesto;
@@ -124,7 +145,9 @@ fn entero(b: mut Banco, tipo: U32) -> Entero effects { alloc } {
     let m = propone(mut b, tipo, menos);
     let x = enteros.entero(menos, m);
     let suyo = if enteros.cabe(ref x, tipo) { m } else { m & 63 };
-    let m = sale(mut b, 18446744073709551615, suyo);
+    let m = sale(mut b, enteros.mayor(tipo) + (if menos { 1 } else { 0 }), suyo);
+    // Con signo, el cero ya ha salido.
+    if b.recorre and menos and m == 0 { b.vale = false; }
     let x = enteros.entero(menos, m);
     if not enteros.cabe(ref x, tipo) {
         b.vale = false;
@@ -204,40 +227,36 @@ fn texto(b: mut Banco, hondo: U64) -> Text effects { alloc } {
 fn pon(b: mut Banco, v: Valor) effects { alloc } { b.q.pila.push(v); }
 
 /// Un valor de cada uno de esos tipos.
-fn varios(
-    b: mut Banco,
-    son: ref List[U32],
-    hondo: U64,
-    reloj: ref Key[Clock],
-) -> List[Valor] effects { alloc, clock.read } {
-    for k in son { inventa(mut b, k, hondo + 1, ref reloj); }
+fn varios(b: mut Banco, son: ref List[U32], hondo: U64) -> List[Valor] effects { alloc } {
+    for k in son { inventa(mut b, k, hondo + 1); }
     maquina.saca_varios(mut b.q, son.len())
 }
 
 /// Un valor de un tipo con condición: se prueba con varios hasta dar con uno que la cumpla.
-fn con_condicion(b: mut Banco, k: U32, debajo: U32, hondo: U64, reloj: ref Key[Clock]) effects { alloc, clock.read } {
+fn con_condicion(b: mut Banco, k: U32, debajo: U32, hondo: U64) effects { alloc } {
     let mut cual = b.condiciones;
     for r in b.q.p.t.refinados {
         if tipos.es_solo(ref b.q.p.t.c.t, k, r.nombre) { break; }
         cual += 1;
     }
-    for _k in 0..(if b.repite { 1 } else { 100 }) {
+    let solo_una = b.repite or b.recorre;
+    for _k in 0..(if solo_una { 1 } else { 100 }) {
         let antes = b.dados.len();
-        inventa(mut b, debajo, hondo, ref reloj);
+        inventa(mut b, debajo, hondo);
         let abajo = b.q.pila.len();
         let v = b.q.pila[abajo - 1].copy();
         pon(mut b, v);
-        if maquina.llama(mut b.q, cual, 1, tope(), ref reloj) == Salio.Bien { return; }
-        if b.repite { break; }
+        if maquina.llama(mut b.q, cual, 1, tope()) == Salio.Bien { return; }
+        if solo_una { break; }
         maquina.recorta(mut b.q.pila, abajo - 1);
         b.dados = b.dados[0..antes];
     }
     b.vale = false;
-    if not b.repite { pon(mut b, valores.unidad()); }
+    if not solo_una { pon(mut b, valores.unidad()); }
 }
 
 /// Deja arriba un valor de ese tipo.
-fn inventa(b: mut Banco, k: U32, hondo: U64, reloj: ref Key[Clock]) effects { alloc, clock.read } {
+fn inventa(b: mut Banco, k: U32, hondo: U64) effects { alloc } {
     if tipador.es_entero(ref b.q.p.t, k) {
         let x = entero(mut b, tipador.sitio(ref b.q.p.t, k));
         pon(mut b, valores.de_entero(ref x));
@@ -270,7 +289,7 @@ fn inventa(b: mut Banco, k: U32, hondo: U64, reloj: ref Key[Clock]) effects { al
     }
     match tipador.debajo(ref b.q.p.t, k) {
         Some(debajo) => {
-            con_condicion(mut b, k, debajo, hondo, ref reloj);
+            con_condicion(mut b, k, debajo, hondo);
             return;
         },
         None => {},
@@ -282,7 +301,7 @@ fn inventa(b: mut Banco, k: U32, hondo: U64, reloj: ref Key[Clock]) effects { al
         if hondo < 5 {
             let quiere = largo(mut b, hondo);
             while otra(mut b, hay, quiere) {
-                inventa(mut b, suyo, hondo + 1, ref reloj);
+                inventa(mut b, suyo, hondo + 1);
                 hay += 1;
             }
         }
@@ -298,7 +317,7 @@ fn inventa(b: mut Banco, k: U32, hondo: U64, reloj: ref Key[Clock]) effects { al
         // De uno grande, unos cuantos distintos y el resto como el último.
         for j in 0..hay {
             if j < 64 {
-                inventa(mut b, suyo, hondo + 1, ref reloj);
+                inventa(mut b, suyo, hondo + 1);
             } else {
                 let v = b.q.pila[b.q.pila.len() - 1].copy();
                 pon(mut b, v);
@@ -317,7 +336,7 @@ fn inventa(b: mut Banco, k: U32, hondo: U64, reloj: ref Key[Clock]) effects { al
             return;
         }
         let suyo = tipos.arg(ref b.q.p.t.c.t, k, if n == s.opcion { 0 } else { otro });
-        inventa(mut b, suyo, hondo + 1, ref reloj);
+        inventa(mut b, suyo, hondo + 1);
         let x = maquina.saca_varios(mut b.q, 1)[0].copy();
         let v = if n == s.opcion { valores.algo(mut b.q.p.m, x) }
             else if otro == 0 { valores.bien(mut b.q.p.m, x) }
@@ -327,7 +346,7 @@ fn inventa(b: mut Banco, k: U32, hondo: U64, reloj: ref Key[Clock]) effects { al
     }
     if base.es_forma(ref b.q.p.t.c, n, Forma.Registro) {
         let suyos = tipador.lo_que_lleva(mut b.q.p.t, k);
-        let l = varios(mut b, ref suyos, hondo, ref reloj);
+        let l = varios(mut b, ref suyos, hondo);
         let mut campos: List[U32] = [];
         for x in base.campos_de(ref b.q.p.t.c, base.declarada(ref b.q.p.t.c, n)) {
             campos.push(base.nombre_de(mut b.q.p.t.c, x));
@@ -341,9 +360,51 @@ fn inventa(b: mut Banco, k: U32, hondo: U64, reloj: ref Key[Clock]) effects { al
     let quiere = tira(mut b, variantes.len());
     let cual = sale(mut b, variantes.len() - 1, quiere);
     let suyos = tipador.de_la_variante(mut b.q.p.t, k, cual);
-    let l = varios(mut b, ref suyos, hondo, ref reloj);
+    let l = varios(mut b, ref suyos, hondo);
     let v = valores.variante(mut b.q.p.m, n, variantes[cual], l);
     pon(mut b, v);
+}
+
+/// Cuántos valores distintos tiene un tipo. Uno con condición, los del tipo que lleva debajo.
+pub fn cuantos_hay(t: mut Tipador, k: U32) -> U64 effects { alloc } {
+    if tipador.es_entero(ref t, k) {
+        let bits = enteros.bits(tipador.sitio(ref t, k));
+        return if bits < 20 { 1 << bits } else { sin_fin() };
+    }
+    let n = tipos.nombre(ref t.c.t, k);
+    let s = t.c.t.s.copy();
+    if n == s.logico { return 2; }
+    if n == s.unidad { return 1; }
+    if tipador.es_decimal(ref t, k) or n == s.texto or n == s.lista or n == s.array { return sin_fin(); }
+    match tipador.debajo(ref t, k) {
+        Some(debajo) => { return cuantos_hay(mut t, debajo); },
+        None => {},
+    }
+    if n == s.opcion { return 1 + de_todos(mut t, [tipos.arg(ref t.c.t, k, 0)]); }
+    if n == s.resultado {
+        return de_todos(mut t, [tipos.arg(ref t.c.t, k, 0)]) + de_todos(mut t, [tipos.arg(ref t.c.t, k, 1)]);
+    }
+    if base.es_forma(ref t.c, n, Forma.Registro) {
+        let suyos = tipador.lo_que_lleva(mut t, k);
+        return de_todos(mut t, suyos);
+    }
+    let mut da: U64 = 0;
+    for v in 0..tipador.variantes(ref t, k).len() {
+        let suyos = tipador.de_la_variante(mut t, k, v);
+        da += de_todos(mut t, suyos);
+        if da > sin_fin() { return sin_fin(); }
+    }
+    da
+}
+
+/// Cuántas entradas distintas dan varios tipos juntos.
+pub fn de_todos(t: mut Tipador, son: List[U32]) -> U64 effects { alloc } {
+    let mut da: U64 = 1;
+    for k in son {
+        da *= cuantos_hay(mut t, k);
+        if da >= sin_fin() { return sin_fin(); }
+    }
+    da
 }
 
 /// Por qué no se puede inventar un valor de ese tipo, o "".
@@ -368,14 +429,40 @@ pub fn no_se_inventa(t: mut Tipador, k: U32, vistos: mut List[U32]) -> Text effe
 
 // --- los casos ---
 
+/// Inventa la entrada del caso siguiente. `false` si ya han pasado todas las que hay.
+fn pasa(b: mut Banco, f: ref Probada) -> Bool effects { alloc } {
+    if b.recorre and b.pasan > 0 {
+        // Suma uno al último número y, si ya no puede, al de antes.
+        while not b.dados.is_empty() and b.dados[b.dados.len() - 1] >= b.topes[b.topes.len() - 1] {
+            let _d = b.dados.pop();
+            let _t = b.topes.pop();
+        }
+        if b.dados.is_empty() { return false; }
+        b.dados[b.dados.len() - 1] += 1;
+    }
+    b.azar = b.semilla ^ (b.pasan +% 1) *% 15111065706473189375;
+    prepara(mut b, ref f);
+    b.pasan += 1;
+    true
+}
+
+/// Deja el caso `n` como siguiente. Solo va hacia delante.
+pub fn salta(b: mut Banco, f: ref Probada, n: U64) effects { alloc } {
+    if b.recorre {
+        while b.pasan < n and pasa(mut b, ref f) { maquina.recorta(mut b.q.pila, 0); }
+    } else {
+        b.pasan = n;
+    }
+}
+
 /// Inventa una entrada, o la repite, y llama a la función con ella.
-pub fn caso(b: mut Banco, f: ref Probada, reloj: ref Key[Clock]) -> Caso effects { alloc, clock.read } {
-    prepara(mut b, ref f, ref reloj);
+pub fn caso(b: mut Banco, f: ref Probada) -> Caso effects { alloc } {
+    if not pasa(mut b, ref f) { return Caso.Fin; }
     if not b.vale {
         maquina.recorta(mut b.q.pila, 0);
         return Caso.NoVale;
     }
-    match maquina.llama(mut b.q, f.cual, f.tipos.len(), tope(), ref reloj) {
+    match maquina.llama(mut b.q, f.cual, f.tipos.len(), tope()) {
         Salio.Bien => Caso.Bien,
         Salio.Largo => Caso.Largo,
         // Con una sola función abierta, el `requires` es el suyo.
@@ -384,12 +471,12 @@ pub fn caso(b: mut Banco, f: ref Probada, reloj: ref Key[Clock]) -> Caso effects
 }
 
 /// Deja en la pila lo que recibe la función.
-pub fn prepara(b: mut Banco, f: ref Probada, reloj: ref Key[Clock]) effects { alloc, clock.read } {
-    if not b.repite { b.dados = []; }
+pub fn prepara(b: mut Banco, f: ref Probada) effects { alloc } {
+    if not b.repite and not b.recorre { b.dados = []; }
     b.va = 0;
     b.vale = true;
     b.vistos = [];
-    for k in f.tipos { inventa(mut b, k, 0, ref reloj); }
+    for k in f.tipos { inventa(mut b, k, 0); }
 }
 
 /// Lo que lleva escrito el programa: números, decimales y textos.
@@ -432,6 +519,10 @@ pub fn monta(p: Traducido, otro: U64) -> Banco effects { alloc } {
         dados: [],
         repite: false,
         va: 0,
+        recorre: false,
+        topes: [],
+        pasan: 0,
+        semilla: 0,
         vale: true,
         numeros: [],
         decimales: [],
@@ -440,15 +531,22 @@ pub fn monta(p: Traducido, otro: U64) -> Banco effects { alloc } {
         condiciones: condiciones,
         queda: 0,
     };
+    // Hay un banco por núcleo: que ninguno gaste mucho.
+    b.q.p.m.aguanta = 16777216;
     escritos(mut b, otro);
     b
 }
 
-/// Cada función tiene su azar: añadir otra no cambia lo que se prueba en esta.
-pub fn siembra(b: mut Banco, semilla: U64, nombre: ref Text) effects { alloc } {
-    b.azar = semilla;
-    for x in nombre.bytes() { b.azar = (b.azar ^ x) *% 1099511628211; }
+/// Prepara el banco para el primer caso de una función. Si tiene menos entradas distintas que `casos`, pasan todas. Cada función
+/// tiene su azar: añadir otra no cambia lo que se prueba en esta.
+pub fn empieza(b: mut Banco, f: ref Probada, casos: U64, semilla: U64) effects { alloc } {
+    b.semilla = semilla;
+    for x in f.nombre.bytes() { b.semilla = (b.semilla ^ x) *% 1099511628211; }
     b.repite = false;
+    b.recorre = f.hay <= casos;
+    b.dados = [];
+    b.topes = [];
+    b.pasan = 0;
 }
 
 // --- escribirlos ---

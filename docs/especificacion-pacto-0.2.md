@@ -367,10 +367,11 @@ fallo en ejecución[R0003] desbordamiento: 4294967296 se sale del rango de U32 (
 - **Qué se prueba.** Las funciones de ese fichero, no las de los módulos que usa. Una que pide una llave no se puede probar, y lo dice; las demás no pueden tocar nada de fuera, así que da igual con qué se las llame. Tampoco las genéricas, ni un programa con código de C.
 - **Qué entradas.** De cualquier tipo: textos, listas, registros, enumeraciones y tipos con condición, que siempre la cumplen. Salen sobre todo números pequeños, los que están en el borde de su tipo y los números y textos que lleva escritos el programa. Un número con decimales nunca es infinito ni `NaN`. La que no cumple el `requires` no cuenta.
 - **Qué es un fallo.** No cumplir el `ensures`, y también parar por cualquier otra cosa: si una función no vale para todo, lo tiene que decir en su `requires`.
+- **Si hay pocas entradas distintas, pasan todas.** Una función que recibe un `U8` tiene 256, y con dos `Bool` más, 1024: entonces dice `bien, los 256 casos que hay`, y ahí sí queda demostrado. Los textos, las listas y los números de 32 bits o más tienen demasiadas.
 - **Una propiedad de varias funciones** se escribe como una función más: `fn va_y_vuelve(j: Json) -> Bool ensures result { ... }`.
-- **Un caso que no acaba pronto**, o que reserva más de 64 MB, se deja a medias y se cuenta aparte.
-- **Siempre salen las mismas entradas**, así que un fallo se repite. `--semilla N` da otras, y `--casos N` dice cuántas.
-- **Que no falle no demuestra que esté bien.** Si lo que se quiere probar pide una entrada muy rara, puede no salir ninguna. Se ve pronto prometiendo lo contrario: tiene que fallar.
+- **Un caso que no acaba pronto**, o que reserva más de 16 MB, se deja a medias y se cuenta aparte.
+- **Siempre salen las mismas entradas**, así que un fallo se repite. `--semilla N` da otras, y `--casos N` dice cuántas. Se reparten entre los núcleos, y da igual cuántos haya.
+- **Que no falle no demuestra que esté bien**, salvo si han pasado todas. Si lo que se quiere probar pide una entrada muy rara, puede no salir ninguna. Se ve pronto prometiendo lo contrario: tiene que fallar.
 
 **Romper el programa.** Un `ensures` que promete poco se cumple siempre. `pacto prueba programa.pacto --rompe fichero.pacto` prueba primero los contratos y, si se cumplen, estropea ese fichero a propósito, un sitio cada vez, y mira si alguno deja de cumplirse. Escribe lo que no ha notado nadie:
 
@@ -391,7 +392,8 @@ caja.pacto, roto de 6 maneras: 5 no las nota nadie
 - **Qué rompe.** Deja una cuenta sin hacer, cambia una comparación por la que solo se distingue al ser iguales, un número o un texto por otro, entra siempre o nunca en un `if`, quita un caso de un `match`, un lado de un `and` o una asignación. No toca los contratos ni los textos con espacios, que casi siempre son mensajes.
 - **Qué fichero.** El del programa o el de cualquiera de los módulos que usa. Así un fichero de propiedades prueba una biblioteca: `pacto prueba propiedades.pacto --rompe bibliotecas/json.pacto`.
 - **Qué quiere decir una línea.** Que ahí el contrato promete poco, que falta una propiedad o que ese código sobra. También puede ser un cambio que da lo mismo: `a > b` y `a >= b` devuelven igual el mayor de los dos. Por eso no cuenta como fallo.
-- **Cuánto tarda.** Cada rotura son otros 1000 casos (menos, si se pide con `--casos`) de cada función que llega a ese sitio. Al final dice a qué funciones no llega ninguna.
+- **Por dónde no se pasa.** Si ningún caso llega a un sitio, dice `por aquí no pasa ninguna prueba`. Al final van las funciones a las que no llega ninguna.
+- **Cuánto tarda.** Cada rotura se prueba con 1000 casos de cada función (menos, si se pide con `--casos`), pero solo con los que pasan por ese sitio: los demás harían lo mismo que antes. Se reparten entre los núcleos.
 
 La anotación de coste (`cost time O(n), memory 512`) del diseño general queda para una versión posterior.
 
