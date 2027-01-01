@@ -1,0 +1,98 @@
+--- stdout
+sencilla
+  GET / para 'ejemplo.com:80'
+consulta
+  GET /a%20b?x=1&y=/?z para 'a'
+espacios en el valor
+  GET / para 'a', x-uno=dos  tres, x-nada=
+salto delante
+  GET / para 'a'
+dos seguidas
+  GET /1 para 'a'
+  HEAD /2 para 'a'
+con cuerpo
+  POST /n para 'a', content-length=4, cuerpo 'hola'
+  GET / para 'a'
+cuerpo vacío
+  POST /n para 'a', content-length=000
+cierra
+  GET / para 'a', connection=x, Close, y cierra
+HTTP/1.0
+  GET / para '', y cierra
+sitio en el destino
+  GET /?q para 'otro.es:81'
+OPTIONS *
+  OPTIONS * para 'a'
+a trozos
+  POST / para 'a', transfer-encoding=chunked, cuerpo 'hola, mundo
+!!'
+  GET / para 'a'
+a medias
+  (falta)
+--- rotas ---
+sin Host
+  -> HTTP/1.1 400 Bad Request
+dos Host
+  -> HTTP/1.1 400 Bad Request
+Host con barra
+  -> HTTP/1.1 400 Bad Request
+salto sin CR
+  -> HTTP/1.1 400 Bad Request
+CR suelto
+  -> HTTP/1.1 400 Bad Request
+espacio antes de los dos puntos
+  -> HTTP/1.1 400 Bad Request
+línea que sigue
+  -> HTTP/1.1 400 Bad Request
+dos espacios
+  -> HTTP/1.1 400 Bad Request
+ruta sin barra
+  -> HTTP/1.1 400 Bad Request
+ruta con ñ
+  -> HTTP/1.1 400 Bad Request
+otra versión
+  -> HTTP/1.1 505 HTTP Version Not Supported
+ninguna versión
+  -> HTTP/1.1 400 Bad Request
+CONNECT
+  -> HTTP/1.1 501 Not Implemented
+no es HTTP
+  -> HTTP/1.1 400 Bad Request
+dos largos
+  -> HTTP/1.1 400 Bad Request
+dos largos en uno
+  -> HTTP/1.1 400 Bad Request
+largo con signo
+  -> HTTP/1.1 400 Bad Request
+largo y a trozos
+  -> HTTP/1.1 400 Bad Request
+a trozos en HTTP/1.0
+  -> HTTP/1.1 400 Bad Request
+comprimida
+  -> HTTP/1.1 501 Not Implemented
+trozo sin tamaño
+  -> HTTP/1.1 400 Bad Request
+trozo con 0x
+  -> HTTP/1.1 400 Bad Request
+trozo más largo de lo que dice
+  -> HTTP/1.1 400 Bad Request
+trozo enorme
+  -> HTTP/1.1 400 Bad Request
+trozos que suman de más
+  -> HTTP/1.1 413 Content Too Large
+cuerpo de más
+  -> HTTP/1.1 413 Content Too Large
+largo sin fin
+  -> HTTP/1.1 413 Content Too Large
+espera otra cosa
+  -> HTTP/1.1 417 Expectation Failed
+destino sin fin
+  -> HTTP/1.1 414 URI Too Long
+cabeceras sin fin
+  -> HTTP/1.1 431 Request Header Fields Too Large
+buena y luego rota
+  GET /1 para 'a'
+  -> HTTP/1.1 400 Bad Request
+--- stderr
+--- código
+0

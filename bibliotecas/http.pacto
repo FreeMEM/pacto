@@ -1,0 +1,762 @@
+module bibliotecas.http level 1
+
+// HTTP/1.1 para quien contesta: de los bytes que llegan por una `Key[Listen]` a peticiones enteras, y de las respuestas a
+// bytes. No usa la red ni ninguna llave, así que se prueba sin ellas. Un servidor es este bucle:
+//
+//     let mut s = http.servidor();
+//     while true {
+//         let mut lote = http.llega(mut s, red.wait(1000), reloj.now_ms());
+//         par for i in 0..lote.len() with mut lote { lote[i].respuesta = responde(ref lote[i].peticion); }
+//         for x in http.salen(mut s, ref lote) {
+//             let _ido = red.send(x.con, x.bytes);
+//             if x.cierra { red.close(x.con); }
+//         }
+//     }
+//
+// Ante la duda, 400 y se cierra: una petición que otro programa podría entender de otra manera no se interpreta. De ahí
+// salen los ataques que cuelan una petición dentro de otra. Las reglas son las de RFC 9110 y 9112.
+
+/// Una cabecera. El nombre de las que llegan va en minúsculas.
+pub type Cabecera {
+    nombre: Text,
+    valor: Text,
+}
+
+/// Una petición entera.
+pub type Peticion {
+    con: U64,
+    metodo: Text,
+    /// Para qué sitio es, en minúsculas y con su puerta si la lleva: `ejemplo.com:8080`.
+    sitio: Text,
+    /// Tal como llega, sin lo que va detrás de `?`. `trozos` la parte y la descifra.
+    ruta: Text,
+    /// Lo que va detrás de `?`. `datos` lo parte y lo descifra.
+    consulta: Text,
+    cabeceras: List[Cabecera],
+    cuerpo: List[U8],
+    /// Si se cierra la conexión al contestarla. El programa puede pedirlo.
+    ultima: Bool,
+}
+
+/// Lo que se contesta. `Content-Length`, `Connection` y `Date` las pone la biblioteca.
+pub type Respuesta {
+    codigo: U16,
+    cabeceras: List[Cabecera],
+    cuerpo: List[U8],
+}
+
+/// Una petición y su respuesta, que es un 500 si nadie la cambia.
+pub type Turno {
+    peticion: Peticion,
+    respuesta: Respuesta,
+}
+
+/// Lo que hay que mandar a una conexión, y si se cierra detrás.
+pub type Salida {
+    con: U64,
+    bytes: List[U8],
+    cierra: Bool,
+}
+
+/// Un dato de una consulta o de un formulario.
+pub type Dato {
+    nombre: Text,
+    valor: Text,
+}
+
+/// Hasta dónde se aguanta a los de fuera. Los tamaños, en bytes; los tiempos, en milisegundos.
+pub type Topes {
+    /// La primera línea y las cabeceras.
+    cabeza: U64,
+    cuerpo: U64,
+    /// Lo que está a medias en todas las conexiones juntas.
+    todo: U64,
+    /// Desde que empieza a llegar una petición hasta que está entera.
+    plazo: U64,
+    /// Una conexión sin usar.
+    ocio: U64,
+}
+
+/// Por dónde va lo que se lee de una conexión.
+enum Fase {
+    /// La primera línea y las cabeceras.
+    Cabeza,
+    /// Un cuerpo del que se sabe el largo.
+    Cuerpo,
+    /// La línea que dice cuánto mide un trozo.
+    Tamano,
+    Trozo,
+    /// El salto de línea de detrás de un trozo.
+    TrasTrozo,
+    /// Las cabeceras de detrás del último trozo.
+    Cola,
+}
+
+type Conexion {
+    con: U64,
+    /// Lo que ha llegado; lo de antes de `va` ya está leído, y hasta `mirado` no hay ningún final de línea.
+    tiene: List[U8],
+    va: U64,
+    mirado: U64,
+    fase: Fase,
+    /// Lo que falta del cuerpo o del trozo.
+    faltan: U64,
+    /// Lo que llevan las líneas de esta fase.
+    lineas: U64,
+    /// La petición a medias, desde que se lee su primera línea.
+    peticion: Option[Peticion],
+    /// Si espera a que se le diga que puede mandar el cuerpo.
+    pregunta: Bool,
+    a_medias: Bool,
+    /// Cuándo empezó a llegar lo que está a medias o, si no hay nada, cuándo acabó lo último.
+    desde: U64,
+    /// Lo que ocupa.
+    peso: U64,
+    /// Si ya no hay que hacerle caso.
+    fuera: Bool,
+}
+
+/// Lo que se sabe de todas las conexiones.
+pub type Servidor {
+    topes: Topes,
+    /// De la más vieja a la más nueva.
+    conexiones: List[Conexion],
+    /// Lo que contesta la biblioteca por su cuenta.
+    propias: List[Salida],
+    peso: U64,
+    ahora: U64,
+}
+
+/// Un servidor sin conexiones, con los topes de siempre. Se pueden cambiar antes de empezar.
+pub fn servidor() -> Servidor {
+    Servidor {
+        topes: Topes { cabeza: 16384, cuerpo: 1048576, todo: 67108864, plazo: 10000, ocio: 60000 },
+        conexiones: [],
+        propias: [],
+        peso: 0,
+        ahora: 0,
+    }
+}
+
+// --- los bytes ---
+
+fn trozo(b: ref List[U8], de: U64, a: U64) -> List[U8] effects { alloc } {
+    let mut da: List[U8] = [];
+    for k in de..a { da.push(b[k]); }
+    da
+}
+
+fn minuscula(b: U8) -> U8 { if b >= 65 and b <= 90 { b + 32 } else { b } }
+
+fn en_minusculas(t: ref Text) -> Text effects { alloc } {
+    let mut da: List[U8] = [];
+    for b in t.bytes() { da.push(minuscula(b)); }
+    da.utf8().unwrap_or("")
+}
+
+/// Dónde está la primera `b` desde `de`, o el largo si no está.
+fn busca(l: ref List[U8], b: U8, de: U64) -> U64 {
+    let mut k = de;
+    while k < l.len() and l[k] != b { k += 1; }
+    k
+}
+
+fn es_cifra(b: U8) -> Bool { b >= 48 and b <= 57 }
+
+/// Lo que vale una cifra en base 16, o 16 si no lo es.
+fn de_hexadecimal(b: U8) -> U64 {
+    let m = minuscula(b);
+    if es_cifra(m) { m - 48 } else if m >= 97 and m <= 102 { m - 87 } else { 16 }
+}
+
+/// Las letras de los nombres de cabeceras y de métodos.
+fn es_de_nombre(b: U8) -> Bool {
+    if es_cifra(b) or (minuscula(b) >= 97 and minuscula(b) <= 122) { return true; }
+    // !, # $ % & ', *, +, -, ., ^ _ `, | y ~
+    if (b >= 35 and b <= 39) or (b >= 94 and b <= 96) { return true; }
+    b == 33 or b == 42 or b == 43 or b == 45 or b == 46 or b == 124 or b == 126
+}
+
+/// Lo que puede llevar el valor de una cabecera: ni saltos de línea ni nada que no se vea, salvo el tabulador.
+fn es_de_valor(b: U8) -> Bool { b == 9 or (b >= 32 and b != 127) }
+
+fn es_visible(b: U8) -> Bool { b > 32 and b < 127 }
+
+/// Si no está vacío y es todo letras de nombre.
+fn es_nombre(l: ref List[U8]) -> Bool {
+    for b in l { if not es_de_nombre(b) { return false; } }
+    not l.is_empty()
+}
+
+// --- lo que se contesta ---
+
+/// Lo que dice cada código.
+pub fn frase(codigo: U16) -> Text {
+    match codigo {
+        100 => "Continue",
+        200 => "OK",
+        201 => "Created",
+        202 => "Accepted",
+        204 => "No Content",
+        206 => "Partial Content",
+        301 => "Moved Permanently",
+        302 => "Found",
+        303 => "See Other",
+        304 => "Not Modified",
+        307 => "Temporary Redirect",
+        308 => "Permanent Redirect",
+        400 => "Bad Request",
+        401 => "Unauthorized",
+        403 => "Forbidden",
+        404 => "Not Found",
+        405 => "Method Not Allowed",
+        408 => "Request Timeout",
+        409 => "Conflict",
+        410 => "Gone",
+        413 => "Content Too Large",
+        414 => "URI Too Long",
+        415 => "Unsupported Media Type",
+        417 => "Expectation Failed",
+        422 => "Unprocessable Content",
+        429 => "Too Many Requests",
+        431 => "Request Header Fields Too Large",
+        500 => "Internal Server Error",
+        501 => "Not Implemented",
+        503 => "Service Unavailable",
+        505 => "HTTP Version Not Supported",
+        _ => "",
+    }
+}
+
+/// Una respuesta con ese tipo de contenido: `application/json`.
+pub fn respuesta(codigo: U16, tipo: Text, cuerpo: List[U8]) -> Respuesta effects { alloc } {
+    Respuesta { codigo: codigo, cabeceras: [Cabecera { nombre: "Content-Type", valor: tipo }], cuerpo: cuerpo }
+}
+
+/// Una respuesta de texto.
+pub fn texto(codigo: U16, t: Text) -> Respuesta effects { alloc } {
+    respuesta(codigo, "text/plain; charset=utf-8", t.bytes())
+}
+
+/// Lo que contesta la biblioteca por su cuenta.
+fn de_oficio(codigo: U16) -> Respuesta effects { alloc } { texto(codigo, f"{codigo} {frase(codigo)}\n") }
+
+fn dos_cifras(n: U64) -> Text effects { alloc } { if n < 10 { f"0{n}" } else { n.to_text() } }
+
+/// Un momento, en milisegundos desde 1970, como lo escribe HTTP: `Sun, 06 Nov 1994 08:49:37 GMT`.
+pub fn fecha(ms: U64) -> Text effects { alloc } {
+    let segundos = ms / 1000;
+    let dias = segundos / 86400;
+    let hoy = segundos % 86400;
+    // Con el año empezando en marzo, el día que sobra en los bisiestos va al final.
+    let desde_marzo = dias + 719468;
+    let era = desde_marzo / 146097;
+    let de_era = desde_marzo % 146097;
+    let de_ano = (de_era - de_era / 1460 + de_era / 36524 - de_era / 146096) / 365;
+    let dia_del_ano = de_era - (365 * de_ano + de_ano / 4 - de_ano / 100);
+    let mes = (5 * dia_del_ano + 2) / 153;
+    let dia = dia_del_ano - (153 * mes + 2) / 5 + 1;
+    let ano = de_ano + era * 400 + if mes >= 10 { 1 } else { 0 };
+    let semana = ["Thu", "Fri", "Sat", "Sun", "Mon", "Tue", "Wed"];
+    let meses = ["Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec", "Jan", "Feb"];
+    let hora = dos_cifras(hoy / 3600) + ":" + dos_cifras(hoy / 60 % 60) + ":" + dos_cifras(hoy % 60);
+    f"{semana[dias % 7]}, {dos_cifras(dia)} {meses[mes]} {ano} {hora} GMT"
+}
+
+/// Si una respuesta se puede mandar tal cual.
+fn vale(r: ref Respuesta) -> Bool effects { alloc } {
+    for c in r.cabeceras {
+        let nombre = c.nombre.bytes();
+        if not es_nombre(ref nombre) { return false; }
+        for b in c.valor.bytes() { if not es_de_valor(b) { return false; } }
+    }
+    r.codigo >= 200 and r.codigo <= 599
+}
+
+/// Una respuesta como sale por la red. Si alguna cabecera lleva un salto de línea, sale un 500 en su lugar. `hoy`: la
+/// fecha, o "". `a_un_head`: si es la respuesta a un `HEAD`, que va sin cuerpo.
+pub fn en_bytes(r: ref Respuesta, hoy: ref Text, a_un_head: Bool, cierra: Bool) -> List[U8] effects { alloc } {
+    if not vale(ref r) {
+        let otra = de_oficio(500);
+        return en_bytes(ref otra, ref hoy, a_un_head, cierra);
+    }
+    let mut t = f"HTTP/1.1 {r.codigo} {frase(r.codigo)}\r\n";
+    for c in r.cabeceras {
+        let n = en_minusculas(ref c.nombre);
+        if n == "content-length" or n == "transfer-encoding" or n == "connection" or n == "date" { continue; }
+        t += f"{c.nombre}: {c.valor}\r\n";
+    }
+    if hoy != "" { t += f"Date: {hoy}\r\n"; }
+    let sin_cuerpo = r.codigo == 204 or r.codigo == 304;
+    if not sin_cuerpo { t += f"Content-Length: {r.cuerpo.len()}\r\n"; }
+    if cierra { t += "Connection: close\r\n"; }
+    t += "\r\n";
+    let mut da = t.bytes();
+    if not sin_cuerpo and not a_un_head { for b in r.cuerpo { da.push(b); } }
+    da
+}
+
+// --- lo que llega ---
+
+/// La línea siguiente, sin su final, o `None` si aún no está entera. `Err`: el código con que se contesta, `larga` si las
+/// de esta fase pasan de `tope`.
+fn linea(c: mut Conexion, tope: U64, larga: U16) -> Result[Option[List[U8]], U16] effects { alloc } {
+    c.mirado = busca(ref c.tiene, 10, c.mirado);
+    let k = c.mirado;
+    let lleva = c.lineas + k - c.va;
+    if lleva > tope { return Err(larga); }
+    if k == c.tiene.len() { return Ok(None); }
+    if k == c.va or c.tiene[k - 1] != 13 { return Err(400); }
+    let l = trozo(ref c.tiene, c.va, k - 1);
+    c.lineas = lleva + 1;
+    c.va = k + 1;
+    c.mirado = k + 1;
+    Ok(Some(l))
+}
+
+/// De `http://sitio/ruta`, el sitio y dónde empieza la ruta. `None` si no es así.
+fn con_sitio(l: ref List[U8]) -> Option[U64] {
+    let k = busca(ref l, 58, 0);
+    if k + 2 >= l.len() or l[k + 1] != 47 or l[k + 2] != 47 { return None; }
+    if k == 4 or k == 5 { Some(k + 3) } else { None }
+}
+
+/// `GET /ruta?consulta HTTP/1.1`.
+fn primera(l: ref List[U8], con: U64) -> Result[Peticion, U16] effects { alloc } {
+    let a = busca(ref l, 32, 0);
+    let b = busca(ref l, 32, a + 1);
+    if b >= l.len() { return Err(400); }
+    let metodo = trozo(ref l, 0, a);
+    let destino = trozo(ref l, a + 1, b);
+    let version = trozo(ref l, b + 1, l.len()).utf8().unwrap_or("");
+    if not es_nombre(ref metodo) or destino.is_empty() { return Err(400); }
+    for x in destino { if not es_visible(x) or x == 35 { return Err(400); } }
+    if version.byte_len() != 8 or not version.starts_with("HTTP/") { return Err(400); }
+    let cifras = version.bytes();
+    if not es_cifra(cifras[5]) or cifras[6] != 46 or not es_cifra(cifras[7]) { return Err(400); }
+    if cifras[5] != 49 { return Err(505); }
+    let metodo = metodo.utf8().unwrap_or("");
+    if metodo == "CONNECT" { return Err(501); }
+    let mut sitio = "";
+    let mut empieza: U64 = 0;
+    if destino[0] != 47 and not (metodo == "OPTIONS" and destino.len() == 1 and destino[0] == 42) {
+        let Some(k) = con_sitio(ref destino) else { return Err(400); };
+        let antes = trozo(ref destino, 0, k).utf8().unwrap_or("");
+        let antes = en_minusculas(ref antes);
+        if antes != "http://" and antes != "https://" { return Err(400); }
+        empieza = k;
+        while empieza < destino.len() and destino[empieza] != 47 and destino[empieza] != 63 { empieza += 1; }
+        if empieza == k { return Err(400); }
+        sitio = trozo(ref destino, k, empieza).utf8().unwrap_or("");
+    }
+    let parte = busca(ref destino, 63, empieza);
+    let ruta = trozo(ref destino, empieza, parte).utf8().unwrap_or("");
+    Ok(Peticion {
+        con: con,
+        metodo: metodo,
+        sitio: en_minusculas(ref sitio),
+        ruta: if ruta == "" { "/" } else { ruta },
+        consulta: if parte < destino.len() {
+            trozo(ref destino, parte + 1, destino.len()).utf8().unwrap_or("")
+        } else {
+            ""
+        },
+        cabeceras: [],
+        cuerpo: [],
+        // Con HTTP/1.0 se cierra siempre.
+        ultima: cifras[7] == 48,
+    })
+}
+
+/// `Nombre: valor`.
+fn de_cabecera(l: ref List[U8]) -> Result[Cabecera, U16] effects { alloc } {
+    let k = busca(ref l, 58, 0);
+    if k == l.len() { return Err(400); }
+    let nombre = trozo(ref l, 0, k);
+    if not es_nombre(ref nombre) { return Err(400); }
+    let mut de = k + 1;
+    let mut a = l.len();
+    while de < a and (l[de] == 32 or l[de] == 9) { de += 1; }
+    while de < a and (l[a - 1] == 32 or l[a - 1] == 9) { a -= 1; }
+    let valor = trozo(ref l, de, a);
+    for b in valor { if not es_de_valor(b) { return Err(400); } }
+    let Some(valor) = valor.utf8() else { return Err(400); };
+    let nombre = nombre.utf8().unwrap_or("");
+    Ok(Cabecera { nombre: en_minusculas(ref nombre), valor: valor })
+}
+
+/// Un número escrito solo con cifras. De más de 18, uno que no cabe en ningún sitio.
+fn numero(t: ref Text) -> Result[U64, U16] effects { alloc } {
+    let mut n: U64 = 0;
+    for b in t.bytes() {
+        if not es_cifra(b) { return Err(400); }
+        n = if n < 100000000000000000 { n * 10 + (b - 48) } else { 1000000000000000000 };
+    }
+    if t == "" { Err(400) } else { Ok(n) }
+}
+
+/// Si una lista separada por comas lleva esa palabra, en minúsculas.
+fn lleva(valor: ref Text, palabra: Text) -> Bool effects { alloc } {
+    for x in valor.split(",") {
+        let suya = x.trim();
+        if en_minusculas(ref suya) == palabra { return true; }
+    }
+    false
+}
+
+/// Con las cabeceras enteras, qué viene detrás.
+fn tras_cabeza(c: mut Conexion, p: mut Peticion, topes: ref Topes) -> Result[Bool, U16] effects { alloc } {
+    let vieja = p.ultima;
+    let mut sitios: U64 = 0;
+    let mut largos: U64 = 0;
+    let mut a_trozos: U64 = 0;
+    let mut largo: U64 = 0;
+    let mut mal: U16 = 0;
+    let mut sitio = "";
+    let mut cierra = false;
+    for x in p.cabeceras {
+        match x.nombre {
+            "host" => {
+                sitios += 1;
+                sitio = en_minusculas(ref x.valor);
+            },
+            "content-length" => {
+                largos += 1;
+                largo = numero(ref x.valor)?;
+            },
+            "transfer-encoding" => {
+                a_trozos += 1;
+                if en_minusculas(ref x.valor) != "chunked" { mal = 501; }
+            },
+            "connection" => { if lleva(ref x.valor, "close") { cierra = true; } },
+            "expect" => {
+                if en_minusculas(ref x.valor) == "100-continue" { c.pregunta = not vieja; } else { mal = 417; }
+            },
+            _ => {},
+        }
+    }
+    if sitios > 1 or (sitios == 0 and not vieja) { return Err(400); }
+    for b in sitio.bytes() {
+        if not es_visible(b) or b == 47 or b == 63 or b == 35 or b == 64 or b == 44 { return Err(400); }
+    }
+    if p.sitio == "" { p.sitio = sitio; }
+    if cierra { p.ultima = true; }
+    if largos + a_trozos > 1 or (a_trozos > 0 and vieja) { return Err(400); }
+    if mal != 0 { return Err(mal); }
+    if largo > topes.cuerpo { return Err(413); }
+    c.lineas = 0;
+    c.faltan = largo;
+    if a_trozos > 0 { c.fase = Fase.Tamano; } else { c.fase = Fase.Cuerpo; }
+    Ok(a_trozos == 0 and largo == 0)
+}
+
+/// Lo que mide un trozo. Lo que va detrás de `;` no dice nada que importe.
+fn de_tamano(l: ref List[U8]) -> Result[U64, U16] {
+    let mut n: U64 = 0;
+    let mut k: U64 = 0;
+    while k < l.len() and de_hexadecimal(l[k]) < 16 {
+        if k == 15 { return Err(400); }
+        n = n * 16 + de_hexadecimal(l[k]);
+        k += 1;
+    }
+    if k == 0 or (k < l.len() and l[k] != 59) { return Err(400); }
+    for j in k..l.len() { if not es_de_valor(l[j]) { return Err(400); } }
+    Ok(n)
+}
+
+/// Pasa al cuerpo lo que haya de lo que falta. Si ya no falta nada, `true`.
+fn del_cuerpo(c: mut Conexion, p: mut Peticion) -> Bool effects { alloc } {
+    let hay = c.tiene.len() - c.va;
+    let n = if hay < c.faltan { hay } else { c.faltan };
+    for k in c.va..c.va + n { p.cuerpo.push(c.tiene[k]); }
+    c.va += n;
+    c.mirado = c.va;
+    c.faltan -= n;
+    c.faltan == 0
+}
+
+/// Lee lo siguiente de `c`, con su petición a medias. `Ok(false)`: hace falta que llegue más o ya está `acabada`.
+fn paso(c: mut Conexion, p: mut Peticion, topes: ref Topes, acabada: mut Bool) -> Result[Bool, U16] effects { alloc } {
+    match c.fase {
+        Fase.Cabeza => {
+            let Some(l) = linea(mut c, topes.cabeza, 431)? else { return Ok(false); };
+            if l.is_empty() {
+                acabada = tras_cabeza(mut c, mut p, ref topes)?;
+            } else {
+                p.cabeceras.push(de_cabecera(ref l)?);
+            }
+        },
+        Fase.Cuerpo => { if del_cuerpo(mut c, mut p) { acabada = true; } else { return Ok(false); } },
+        Fase.Trozo => { if del_cuerpo(mut c, mut p) { c.fase = Fase.TrasTrozo; } else { return Ok(false); } },
+        Fase.Tamano => {
+            let Some(l) = linea(mut c, 1024, 400)? else { return Ok(false); };
+            let n = de_tamano(ref l)?;
+            if n > topes.cuerpo - p.cuerpo.len() { return Err(413); }
+            c.lineas = 0;
+            c.faltan = n;
+            c.fase = if n == 0 { Fase.Cola } else { Fase.Trozo };
+        },
+        Fase.TrasTrozo => {
+            if c.va == c.tiene.len() { return Ok(false); }
+            if c.tiene[c.va] != 13 { return Err(400); }
+            if c.va + 1 == c.tiene.len() { return Ok(false); }
+            if c.tiene[c.va + 1] != 10 { return Err(400); }
+            c.va += 2;
+            c.mirado = c.va;
+            c.fase = Fase.Tamano;
+        },
+        Fase.Cola => {
+            let Some(l) = linea(mut c, topes.cabeza, 431)? else { return Ok(false); };
+            if l.is_empty() { acabada = true; } else { let _sobra = de_cabecera(ref l)?; }
+        },
+    }
+    Ok(not acabada)
+}
+
+/// Lee todo lo que ha llegado a `c` y deja en `lote` las peticiones enteras.
+fn lee(c: mut Conexion, topes: ref Topes, ahora: U64, lote: mut List[Turno]) -> Result[(), U16] effects { alloc } {
+    while true {
+        let Some(mut p) = c.peticion.take() else {
+            // Un salto de línea suelto delante de una petición no molesta.
+            let Some(l) = linea(mut c, topes.cabeza, 414)? else { return Ok(()); };
+            if not l.is_empty() { c.peticion = Some(primera(ref l, c.con)?); }
+            continue;
+        };
+        let mut acabada = false;
+        while paso(mut c, mut p, ref topes, mut acabada)? {}
+        if not acabada {
+            c.peticion = Some(p);
+            return Ok(());
+        }
+        c.fase = Fase.Cabeza;
+        c.lineas = 0;
+        c.pregunta = false;
+        c.a_medias = false;
+        c.desde = ahora;
+        c.fuera = p.ultima;
+        lote.push(Turno { peticion: p, respuesta: de_oficio(500) });
+        if c.fuera { return Ok(()); }
+    }
+    Ok(())
+}
+
+/// Suelta lo que ya se ha leído y dice cuánto queda.
+fn recoge(c: mut Conexion) -> U64 effects { alloc } {
+    if c.va == c.tiene.len() { c.tiene = []; } else if c.va > 0 { c.tiene = trozo(ref c.tiene, c.va, c.tiene.len()); }
+    c.mirado -= c.va;
+    c.va = 0;
+    let suyo = match c.peticion { Some(p) => p.cuerpo.len() + topes_de_una(), None => 0 };
+    c.tiene.len() + suyo
+}
+
+/// Lo que se cuenta por las cabeceras de una petición a medias, para no sumarlas.
+fn topes_de_una() -> U64 { 4096 }
+
+/// Cuál es esa conexión, o cuántas hay si no está. Van en orden: las nuevas tienen un número mayor.
+fn cual(l: ref List[Conexion], con: U64) -> U64 {
+    let mut de: U64 = 0;
+    let mut a = l.len();
+    while de < a {
+        let k = (de + a) / 2;
+        if l[k].con < con { de = k + 1; } else { a = k; }
+    }
+    if de < l.len() and l[de].con == con { de } else { l.len() }
+}
+
+/// Deja de hacer caso a la conexión `k`.
+fn olvida(s: mut Servidor, k: U64) {
+    s.conexiones[k].fuera = true;
+    s.peso -= s.conexiones[k].peso;
+    s.conexiones[k].peso = 0;
+}
+
+/// Contesta por su cuenta a la conexión `k` y la cierra.
+fn despide(s: mut Servidor, k: U64, codigo: U16) effects { alloc } {
+    let bytes = if codigo == 0 {
+        []
+    } else {
+        let r = de_oficio(codigo);
+        let hoy = fecha(s.ahora);
+        en_bytes(ref r, ref hoy, false, true)
+    };
+    s.propias.push(Salida { con: s.conexiones[k].con, bytes: bytes, cierra: true });
+    olvida(mut s, k);
+}
+
+/// Quita las conexiones a las que ya no se hace caso.
+fn limpia(s: mut Servidor) effects { alloc } {
+    let mut sobran = false;
+    for c in s.conexiones { if c.fuera { sobran = true; } }
+    if not sobran { return; }
+    let mut quedan: List[Conexion] = [];
+    while true {
+        let Some(c) = s.conexiones.pop() else { break; };
+        if not c.fuera { quedan.push(c); }
+    }
+    while true {
+        let Some(c) = quedan.pop() else { break; };
+        s.conexiones.push(c);
+    }
+}
+
+fn nueva(con: U64, ahora: U64) -> Conexion {
+    Conexion {
+        con: con,
+        tiene: [],
+        va: 0,
+        mirado: 0,
+        fase: Fase.Cabeza,
+        faltan: 0,
+        lineas: 0,
+        peticion: None,
+        pregunta: false,
+        a_medias: false,
+        desde: ahora,
+        peso: 0,
+        fuera: false,
+    }
+}
+
+/// Llegan unos bytes a la conexión `k`.
+fn llegan(s: mut Servidor, k: U64, bytes: ref List[U8], lote: mut List[Turno]) effects { alloc } {
+    let ahora = s.ahora;
+    for b in bytes { s.conexiones[k].tiene.push(b); }
+    let mal = match lee(mut s.conexiones[k], ref s.topes, ahora, mut lote) { Ok(_) => 0, Err(codigo) => codigo };
+    if mal != 0 { return despide(mut s, k, mal); }
+    if s.conexiones[k].fuera { return olvida(mut s, k); }
+    let peso = recoge(mut s.conexiones[k]);
+    s.peso = s.peso - s.conexiones[k].peso + peso;
+    s.conexiones[k].peso = peso;
+    if s.peso > s.topes.todo { return despide(mut s, k, 503); }
+    if peso > 0 and not s.conexiones[k].a_medias {
+        s.conexiones[k].a_medias = true;
+        s.conexiones[k].desde = ahora;
+    }
+}
+
+/// Junta lo que ha pasado en la red (`red.wait`) con lo que ya había y da las peticiones que están enteras, en orden.
+/// `ahora`: los milisegundos del reloj. Hay que llamarla aunque no pase nada: es la que ve lo que tarda demasiado.
+pub fn llega(s: mut Servidor, eventos: List[NetEvent], ahora: U64) -> List[Turno] effects { alloc } {
+    let mut lote: List[Turno] = [];
+    s.ahora = ahora;
+    limpia(mut s);
+    for e in eventos {
+        match e {
+            NetEvent.Open(con) => s.conexiones.push(nueva(con, ahora)),
+            NetEvent.Data(con, bytes) => {
+                let k = cual(ref s.conexiones, con);
+                if k < s.conexiones.len() and not s.conexiones[k].fuera { llegan(mut s, k, ref bytes, mut lote); }
+            },
+            NetEvent.Closed(con) => {
+                let k = cual(ref s.conexiones, con);
+                if k < s.conexiones.len() { olvida(mut s, k); }
+            },
+        }
+    }
+    for k in 0..s.conexiones.len() {
+        if s.conexiones[k].fuera { continue; }
+        // Si alguien atrasa el reloj, se vuelve a contar desde ahora.
+        if s.conexiones[k].desde > ahora { s.conexiones[k].desde = ahora; }
+        let hace = ahora - s.conexiones[k].desde;
+        if s.conexiones[k].a_medias {
+            if hace > s.topes.plazo {
+                despide(mut s, k, 408);
+                continue;
+            }
+            if s.conexiones[k].pregunta and s.conexiones[k].fase != Fase.Cabeza {
+                s.conexiones[k].pregunta = false;
+                s.propias.push(Salida {
+                    con: s.conexiones[k].con,
+                    bytes: "HTTP/1.1 100 Continue\r\n\r\n".bytes(),
+                    cierra: false,
+                });
+            }
+        } else if hace > s.topes.ocio {
+            despide(mut s, k, 0);
+        }
+    }
+    lote
+}
+
+/// Lo que hay que mandar: las respuestas de `lote` y lo que la biblioteca contesta por su cuenta.
+pub fn salen(s: mut Servidor, lote: ref List[Turno]) -> List[Salida] effects { alloc } {
+    let hoy = fecha(s.ahora);
+    let mut da: List[Salida] = [];
+    for t in lote {
+        let p = ref t.peticion;
+        if p.ultima {
+            let k = cual(ref s.conexiones, p.con);
+            if k < s.conexiones.len() { olvida(mut s, k); }
+        }
+        da.push(Salida {
+            con: p.con,
+            bytes: en_bytes(ref t.respuesta, ref hoy, p.metodo == "HEAD", p.ultima),
+            cierra: p.ultima,
+        });
+    }
+    // Como mucho hay una por conexión, así que da igual en qué orden salgan.
+    while true {
+        let Some(x) = s.propias.pop() else { break; };
+        da.push(x);
+    }
+    da
+}
+
+// --- para leer una petición ---
+
+/// El valor de una cabecera, por su nombre en minúsculas. Si está varias veces, el de la primera.
+pub fn cabecera(p: ref Peticion, nombre: Text) -> Option[Text] effects { alloc } {
+    for c in p.cabeceras { if c.nombre == nombre { return Some(c.valor.copy()); } }
+    None
+}
+
+/// Cambia cada `%41` por su letra y, si `mas`, cada `+` por un espacio. `None` si está mal escrito.
+pub fn descifra(t: ref Text, mas: Bool) -> Option[Text] effects { alloc } {
+    let l = t.bytes();
+    let mut da: List[U8] = [];
+    let mut k: U64 = 0;
+    while k < l.len() {
+        if l[k] != 37 {
+            da.push(if mas and l[k] == 43 { 32 } else { l[k] });
+            k += 1;
+            continue;
+        }
+        if k + 2 >= l.len() { return None; }
+        let alta = de_hexadecimal(l[k + 1]);
+        let baja = de_hexadecimal(l[k + 2]);
+        if alta == 16 or baja == 16 { return None; }
+        da.push(alta * 16 + baja);
+        k += 3;
+    }
+    da.utf8()
+}
+
+/// Los nombres de una ruta, descifrados: `/fotos/el%20mar.jpg` es `["fotos", "el mar.jpg"]`, y si acaba en `/`, el último
+/// es "". `None` si está mal escrita o si algún nombre es `..`, lleva una barra o algo que no se ve: con lo que da se
+/// puede formar la ruta de un fichero sin salir de su carpeta.
+pub fn trozos(ruta: ref Text) -> Option[List[Text]] effects { alloc } {
+    let mut da: List[Text] = [];
+    if not ruta.starts_with("/") { return None; }
+    let partes = ruta.split("/");
+    for k in 1..partes.len() {
+        let x = descifra(ref partes[k], false)?;
+        if x == "." or x == ".." or (x == "" and k + 1 < partes.len()) { return None; }
+        for b in x.bytes() { if b < 32 or b == 127 or b == 47 or b == 92 { return None; } }
+        da.push(x);
+    }
+    Some(da)
+}
+
+/// Los datos de una consulta (`a=1&b=dos+palabras`) o de un formulario, en orden. `None` si está mal escrita.
+pub fn datos(consulta: ref Text) -> Option[List[Dato]] effects { alloc } {
+    let mut da: List[Dato] = [];
+    for x in consulta.split("&") {
+        if x == "" { continue; }
+        let l = x.bytes();
+        let k = busca(ref l, 61, 0);
+        let nombre = trozo(ref l, 0, k).utf8()?;
+        let valor = if k < l.len() { trozo(ref l, k + 1, l.len()).utf8()? } else { "" };
+        da.push(Dato { nombre: descifra(ref nombre, true)?, valor: descifra(ref valor, true)? });
+    }
+    Some(da)
+}

@@ -1,0 +1,183 @@
+// Peticiones buenas y rotas: lo que entiende `bibliotecas/http.pacto`. Con "todo", además, que cada una da lo mismo entera
+// que partida por cualquier sitio, y 20.000 estropeadas al azar, siempre las mismas.
+module compilador.oro.http.partes
+
+use bibliotecas.http
+use bibliotecas.http.{Turno}
+
+fn cuenta(t: ref Turno) -> Text effects { alloc } {
+    let p = ref t.peticion;
+    let mut da = f"  {p.metodo} {p.ruta}";
+    if p.consulta != "" { da += f"?{p.consulta}"; }
+    da += f" para '{p.sitio}'";
+    for c in p.cabeceras { if c.nombre != "host" { da += f", {c.nombre}={c.valor}"; } }
+    if not p.cuerpo.is_empty() {
+        let suyo = p.cuerpo.copy().utf8().unwrap_or("(no es texto)");
+        da += f", cuerpo '{suyo}'";
+    }
+    if p.ultima { da += ", y cierra"; }
+    da
+}
+
+/// Lo que da una conexión a la que le llegan esos trozos.
+fn llega(partes: List[List[U8]]) -> Text effects { alloc } {
+    let mut s = http.servidor();
+    s.topes.cabeza = 200;
+    s.topes.cuerpo = 40;
+    let mut da = "";
+    let mut lote = http.llega(mut s, [NetEvent.Open(7)], 0);
+    for x in partes {
+        lote = http.llega(mut s, [NetEvent.Data(7, x.copy())], 0);
+        for t in lote { da += (if da == "" { "" } else { "\n" }) + cuenta(ref t); }
+        for x in http.salen(mut s, ref lote) {
+            let dice = x.bytes.copy().utf8().unwrap_or("");
+            if dice.starts_with("HTTP/1.1 500 ") or dice.starts_with("HTTP/1.1 100 ") { continue; }
+            for l in dice.lines() {
+                da += (if da == "" { "" } else { "\n" }) + f"  -> {l.trim()}";
+                break;
+            }
+        }
+    }
+    da
+}
+
+fn trozo(b: ref List[U8], de: U64, a: U64) -> List[U8] effects { alloc } {
+    let mut da: List[U8] = [];
+    for k in de..a { da.push(b[k]); }
+    da
+}
+
+fn prueba(
+    c: ref Key[Console],
+    casos: mut List[List[U8]],
+    nombre: Text,
+    bytes: List[U8],
+) effects { console.print, alloc } {
+    let entera = llega([bytes.copy()]);
+    c.print(nombre);
+    c.print(if entera == "" { "  (falta)" } else { entera });
+    casos.push(bytes);
+}
+
+/// Cada una, partida en dos por todos los sitios, y de byte en byte.
+fn partidas(c: ref Key[Console], casos: ref List[List[U8]]) effects { console.print, alloc } {
+    for j in 0..casos.len() {
+        let bytes = ref casos[j];
+        let n = bytes.len();
+        let entera = llega([bytes.copy()]);
+        for k in 1..n {
+            if llega([trozo(ref bytes, 0, k), trozo(ref bytes, k, n)]) != entera { c.print(f"¡DISTINTA la {j} partida en {k}!"); }
+        }
+        let mut sueltos: List[List[U8]] = [];
+        for b in bytes { sueltos.push([b]); }
+        if llega(sueltos) != entera { c.print(f"¡DISTINTA la {j} de byte en byte!"); }
+    }
+}
+
+/// Un número al azar menor que `n`.
+fn azar(x: mut U64, n: U64) -> U64 {
+    x = x *% 6364136223846793005 +% 1442695040888963407;
+    (x >> 33) % n
+}
+
+/// Trozos de unas y otras, con algún byte cambiado, partidos por cualquier sitio.
+fn al_azar(c: ref Key[Console], casos: ref List[List[U8]], cuantas: U64) effects { console.print, alloc } {
+    let raros: List[U8] = [13, 10, 32, 9, 58, 44, 59, 48, 57, 0, 255, 47, 63, 37];
+    let mut x: U64 = 2026;
+    let mut enteras: U64 = 0;
+    let mut rotas: U64 = 0;
+    for j in 0..cuantas {
+        let mut bytes: List[U8] = [];
+        for _k in 0..1 + azar(mut x, 3) {
+            let de = ref casos[azar(mut x, casos.len())];
+            let falla = azar(mut x, de.len() * 2);
+            for i in 0..de.len() {
+                if i != falla {
+                    bytes.push(de[i]);
+                    continue;
+                }
+                let como = azar(mut x, 4);
+                if como == 0 { bytes.push(raros[azar(mut x, raros.len())]); }
+                if como == 1 {
+                    bytes.push(de[i]);
+                    bytes.push(de[i]);
+                }
+                if como == 2 { break; }
+            }
+        }
+        let entera = llega([bytes.copy()]);
+        if entera.contains("->") { rotas += 1; } else { enteras += 1; }
+        let mut partes: List[List[U8]] = [];
+        let mut va: U64 = 0;
+        while va < bytes.len() {
+            let mut hasta = va + 1 + azar(mut x, 40);
+            if hasta > bytes.len() { hasta = bytes.len(); }
+            partes.push(trozo(ref bytes, va, hasta));
+            va = hasta;
+        }
+        if llega(partes) != entera { c.print(f"¡DISTINTA la {j} al azar!"); }
+    }
+    c.print(f"al azar: {enteras} buenas o a medias y {rotas} rotas");
+}
+
+fn main(args: List[Text], c: Key[Console]) effects { console.print, alloc } {
+    let mut casos: List[List[U8]] = [];
+    let h = "Host: a\r\n";
+    prueba(ref c, mut casos, "sencilla", "GET / HTTP/1.1\r\nHost: Ejemplo.COM:80\r\n\r\n".bytes());
+    prueba(ref c, mut casos, "consulta", f"GET /a%20b?x=1&y=/?z HTTP/1.1\r\n{h}\r\n".bytes());
+    prueba(ref c, mut casos, "espacios en el valor", "GET / HTTP/1.1\r\nhOsT:\t a \t\r\nX-Uno:dos  tres \r\nX-Nada:\r\n\r\n".bytes());
+    prueba(ref c, mut casos, "salto delante", f"\r\nGET / HTTP/1.1\r\n{h}\r\n".bytes());
+    prueba(ref c, mut casos, "dos seguidas", f"GET /1 HTTP/1.1\r\n{h}\r\nHEAD /2 HTTP/1.1\r\n{h}\r\n".bytes());
+    prueba(ref c, mut casos, "con cuerpo", f"POST /n HTTP/1.1\r\n{h}Content-Length: 4\r\n\r\nholaGET / HTTP/1.1\r\n{h}\r\n".bytes());
+    prueba(ref c, mut casos, "cuerpo vacío", f"POST /n HTTP/1.1\r\n{h}Content-Length: 000\r\n\r\n".bytes());
+    prueba(ref c, mut casos, "cierra", f"GET / HTTP/1.1\r\n{h}Connection: x, Close\r\n\r\nGET /no HTTP/1.1\r\n{h}\r\n".bytes());
+    prueba(ref c, mut casos, "HTTP/1.0", "GET / HTTP/1.0\r\n\r\n".bytes());
+    prueba(ref c, mut casos, "sitio en el destino", f"GET HTTP://Otro.es:81?q HTTP/1.1\r\n{h}\r\n".bytes());
+    prueba(ref c, mut casos, "OPTIONS *", f"OPTIONS * HTTP/1.1\r\n{h}\r\n".bytes());
+    let t = "Transfer-Encoding: chunked\r\n";
+    prueba(
+        ref c,
+        mut casos,
+        "a trozos",
+        f"POST / HTTP/1.1\r\n{h}{t}\r\n4;a=\"b\"\r\nhola\r\n00B\r\n, mundo\r\n!!\r\n0\r\nX-Fin: 1\r\n\r\nGET / HTTP/1.1\r\n{h}\r\n".bytes(),
+    );
+    prueba(ref c, mut casos, "a medias", f"GET / HTTP/1.1\r\n{h}".bytes());
+    c.print("--- rotas ---");
+    prueba(ref c, mut casos, "sin Host", "GET / HTTP/1.1\r\n\r\n".bytes());
+    prueba(ref c, mut casos, "dos Host", f"GET / HTTP/1.1\r\n{h}{h}\r\n".bytes());
+    prueba(ref c, mut casos, "Host con barra", "GET / HTTP/1.1\r\nHost: a/b\r\n\r\n".bytes());
+    prueba(ref c, mut casos, "salto sin CR", f"GET / HTTP/1.1\n{h}\r\n".bytes());
+    prueba(ref c, mut casos, "CR suelto", "GET / HTTP/1.1\r\nHost: a\rX: b\r\n\r\n".bytes());
+    prueba(ref c, mut casos, "espacio antes de los dos puntos", f"GET / HTTP/1.1\r\n{h}X : b\r\n\r\n".bytes());
+    prueba(ref c, mut casos, "línea que sigue", f"GET / HTTP/1.1\r\n{h}X: b\r\n c\r\n\r\n".bytes());
+    prueba(ref c, mut casos, "dos espacios", f"GET  / HTTP/1.1\r\n{h}\r\n".bytes());
+    prueba(ref c, mut casos, "ruta sin barra", f"GET a HTTP/1.1\r\n{h}\r\n".bytes());
+    prueba(ref c, mut casos, "ruta con ñ", f"GET /ñ HTTP/1.1\r\n{h}\r\n".bytes());
+    prueba(ref c, mut casos, "otra versión", f"GET / HTTP/2.0\r\n{h}\r\n".bytes());
+    prueba(ref c, mut casos, "ninguna versión", "GET /\r\n\r\n".bytes());
+    prueba(ref c, mut casos, "CONNECT", f"CONNECT a:443 HTTP/1.1\r\n{h}\r\n".bytes());
+    prueba(ref c, mut casos, "no es HTTP", [22, 3, 1, 2, 0, 10, 1]);
+    prueba(ref c, mut casos, "dos largos", f"POST / HTTP/1.1\r\n{h}Content-Length: 4\r\nContent-Length: 4\r\n\r\nhola".bytes());
+    prueba(ref c, mut casos, "dos largos en uno", f"POST / HTTP/1.1\r\n{h}Content-Length: 4, 4\r\n\r\nhola".bytes());
+    prueba(ref c, mut casos, "largo con signo", f"POST / HTTP/1.1\r\n{h}Content-Length: +4\r\n\r\nhola".bytes());
+    prueba(ref c, mut casos, "largo y a trozos", f"POST / HTTP/1.1\r\n{h}Content-Length: 4\r\n{t}\r\n0\r\n\r\n".bytes());
+    prueba(ref c, mut casos, "a trozos en HTTP/1.0", f"POST / HTTP/1.0\r\n{t}\r\n0\r\n\r\n".bytes());
+    prueba(ref c, mut casos, "comprimida", f"POST / HTTP/1.1\r\n{h}Transfer-Encoding: gzip, chunked\r\n\r\n0\r\n\r\n".bytes());
+    prueba(ref c, mut casos, "trozo sin tamaño", f"POST / HTTP/1.1\r\n{h}{t}\r\n;a\r\n".bytes());
+    prueba(ref c, mut casos, "trozo con 0x", f"POST / HTTP/1.1\r\n{h}{t}\r\n0x4\r\nhola\r\n0\r\n\r\n".bytes());
+    prueba(ref c, mut casos, "trozo más largo de lo que dice", f"POST / HTTP/1.1\r\n{h}{t}\r\n3\r\nhola\r\n0\r\n\r\n".bytes());
+    prueba(ref c, mut casos, "trozo enorme", f"POST / HTTP/1.1\r\n{h}{t}\r\nffffffffffffffff\r\n".bytes());
+    prueba(ref c, mut casos, "trozos que suman de más", f"POST / HTTP/1.1\r\n{h}{t}\r\n4\r\nhola\r\n25\r\n".bytes());
+    prueba(ref c, mut casos, "cuerpo de más", f"POST / HTTP/1.1\r\n{h}Content-Length: 41\r\n\r\n".bytes());
+    prueba(ref c, mut casos, "largo sin fin", f"POST / HTTP/1.1\r\n{h}Content-Length: 99999999999999999999999999\r\n\r\n".bytes());
+    prueba(ref c, mut casos, "espera otra cosa", f"POST / HTTP/1.1\r\n{h}Expect: magia\r\n\r\n".bytes());
+    let mut largo = "/";
+    for _k in 0..20 { largo += "0123456789"; }
+    prueba(ref c, mut casos, "destino sin fin", f"GET {largo} HTTP/1.1\r\n{h}\r\n".bytes());
+    prueba(ref c, mut casos, "cabeceras sin fin", f"GET / HTTP/1.1\r\n{h}X: {largo}\r\n\r\n".bytes());
+    prueba(ref c, mut casos, "buena y luego rota", f"GET /1 HTTP/1.1\r\n{h}\r\nGET\r\n\r\n".bytes());
+    if args.contains("todo") {
+        partidas(ref c, ref casos);
+        al_azar(ref c, ref casos, 20000);
+    }
+}

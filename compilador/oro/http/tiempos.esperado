@@ -1,0 +1,39 @@
+--- stdout
+--- una petición que no acaba de llegar ---
+1000:
+6000:
+11000:
+11001: (1 <- HTTP/1.1 408 Request Timeout, cierra)
+11002:
+--- una que no se usa ---
+20000:
+50000: [2 pide /] (2 <- HTTP/1.1 200 OK)
+110000:
+110001: (2 <- nada, cierra)
+--- el reloj va hacia atrás ---
+200000:
+1000:
+1001: [3 pide /atras] (3 <- HTTP/1.1 200 OK)
+--- espera permiso para mandar el cuerpo ---
+2000: (3 <- HTTP/1.1 100 Continue)
+2001:
+2002: [3 pide /largo] (3 <- HTTP/1.1 200 OK)
+2003: [3 pide /largo] (3 <- HTTP/1.1 200 OK)
+--- varias a la vez, y una que cierra el otro ---
+3000: [4 pide /] [3 pide /] (4 <- HTTP/1.1 200 OK) (3 <- HTTP/1.1 200 OK)
+3001: [4 pide /] [5 pide /5] (4 <- HTTP/1.1 200 OK) (5 <- HTTP/1.1 200 OK)
+3002:
+--- la cierra el programa ---
+4000: [5 pide /adios] (5 <- HTTP/1.1 200 OK, cierra)
+4001:
+--- demasiado entre todas ---
+5000:
+5001: (6 <- HTTP/1.1 503 Service Unavailable, cierra)
+5002:
+quedan 3, que ocupan 8219
+90000: (8 <- HTTP/1.1 408 Request Timeout, cierra) (7 <- HTTP/1.1 408 Request Timeout, cierra) (3 <- nada, cierra)
+90001:
+quedan 0, que ocupan 0
+--- stderr
+--- código
+0
