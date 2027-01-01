@@ -209,14 +209,24 @@ fn a_i128(g: mut Gen, x: mut Escribe, v: Text, k: U32) -> Text effects { alloc }
     da(mut x.c, f"{if moldes.con_signo(mut g, k) { "sext" } else { "zext" }} i{bits} {v} to i128")
 }
 
-/// Para el programa porque `v`, de 128 bits, no cabe en `k`.
-fn desborda(g: mut Gen, x: mut Escribe, v: ref Text, k: U32, f: U32, en: U32) effects { alloc } {
+/// Si `v`, de 128 bits, cabe en `k`.
+fn cabe_en(g: mut Gen, x: mut Escribe, v: ref Text, k: U32) -> Text effects { alloc } {
+    let bits = moldes.bits(mut g, k);
+    let signo = moldes.con_signo(mut g, k);
+    let por_abajo = da(mut x.c, f"icmp sge i128 {v}, {menor(bits, signo)}");
+    let por_arriba = da(mut x.c, f"icmp sle i128 {v}, {mayor(bits, signo)}");
+    da(mut x.c, f"and i1 {por_abajo}, {por_arriba}")
+}
+
+/// Para el programa porque `v`, de 128 bits, no cabe en `k`. `mezcla`: sale de un `U64` y uno con signo, así que lo lleva aunque
+/// `k` no; un producto de dos `U64` ocupa los 128 bits sin él.
+fn desborda(g: mut Gen, x: mut Escribe, v: ref Text, k: U32, mezcla: Bool, f: U32, en: U32) effects { alloc } {
     let abajo = da(mut x.c, f"trunc i128 {v} to i64");
     let alto = da(mut x.c, f"lshr i128 {v}, 64");
     let arriba = da(mut x.c, f"trunc i128 {alto} to i64");
     let otro = donde(mut g, ref x, en);
     let bits = moldes.bits(mut g, k);
-    let signo = if moldes.con_signo(mut g, k) { 1 } else { 0 };
+    let signo = (if moldes.con_signo(mut g, k) { 1 } else { 0 }) + (if mezcla { 2 } else { 0 });
     linea(
         mut x.c,
         f"call void @pacto_trampa_desborde(i64 {abajo}, i64 {arriba}, i32 {bits}, i32 {signo}, {sitio(ref g, f)}, {otro})",
@@ -239,13 +249,69 @@ fn frase(g: ref Gen, f: U32) -> Text effects { alloc } {
     if f == 0 or g.m.t.c.l.fichas[f].texto.is_empty() { "" } else { f": {g.m.t.c.l.fichas[f].texto}" }
 }
 
+/// Una división, o lo que sobra, sin su signo. `menos`: si es negativa, o nada si no puede serlo.
+type Dividido {
+    mide: Text,
+    menos: Text,
+}
+
+/// Una división entre un `U64` y uno con signo, o lo que sobra: se divide lo que miden. El resto lleva el signo del primero.
+/// `primero`: si es ese el que lo tiene.
+fn dividido(x: mut Escribe, op: U32, uno: ref Text, otro: ref Text, primero: Bool) -> Dividido effects { alloc } {
+    let suyo = if primero { uno.copy() } else { otro.copy() };
+    let menos = da(mut x.c, f"icmp slt i64 {suyo}, 0");
+    let mide = con_su_signo(mut x, ref "i64", suyo, ref menos);
+    let partes = if primero { f"{mide}, {otro}" } else { f"{uno}, {mide}" };
+    let r = da(mut x.c, f"{if op == 3 { "udiv" } else { "urem" }} i64 {partes}");
+    Dividido { mide: r, menos: if op == 3 or primero { menos } else { "" } }
+}
+
+/// `r`, o `-r` si `menos`.
+fn con_su_signo(x: mut Escribe, como: ref Text, r: Text, menos: ref Text) -> Text effects { alloc } {
+    if menos.is_empty() { return r; }
+    let n = da(mut x.c, f"sub {como} 0, {r}");
+    da(mut x.c, f"select i1 {menos}, {como} {n}, {como} {r}")
+}
+
+/// Lo que da una cuenta, con 128 bits. De las divisiones, solo la que se pasa: el menor entre -1.
+fn la_exacta(x: mut Escribe, op: U32, uno: ref Text, otro: ref Text) -> Text effects { alloc } {
+    match op {
+        0 => da(mut x.c, f"add i128 {uno}, {otro}"),
+        1 => da(mut x.c, f"sub i128 {uno}, {otro}"),
+        2 => da(mut x.c, f"mul i128 {uno}, {otro}"),
+        8 => da(mut x.c, f"and i128 {uno}, {otro}"),
+        9 => da(mut x.c, f"or i128 {uno}, {otro}"),
+        10 => da(mut x.c, f"xor i128 {uno}, {otro}"),
+        _ => da(mut x.c, f"sub i128 0, {uno}"),
+    }
+}
+
 fn mira_cuenta(g: mut Gen, x: mut Escribe, p: ref Paso) effects { alloc } {
     let como = ty(mut g, p.tipo);
+    let de_uno = tipo_de(ref g, arg(ref g, ref p, 0));
+    let de_otro = tipo_de(ref g, arg(ref g, ref p, 1));
     let a = vale(mut g, mut x, arg(ref g, ref p, 0));
     let b = vale(mut g, mut x, arg(ref g, ref p, 1));
     let bits = moldes.bits(mut g, p.tipo);
     let signo = moldes.con_signo(mut g, p.tipo);
     let op = p.dato;
+    if moldes.con_signo(mut g, de_uno) != moldes.con_signo(mut g, de_otro) {
+        // Un U64 y uno con signo: se hace la cuenta exacta, y se mira si cabe.
+        let exacto = if op in [3, 4] {
+            let r = dividido(mut x, op, ref a, ref b, moldes.con_signo(mut g, de_uno));
+            let mide = da(mut x.c, f"zext i64 {r.mide} to i128");
+            con_su_signo(mut x, ref "i128", mide, ref r.menos)
+        } else {
+            let uno = a_i128(mut g, mut x, a, de_uno);
+            let otro = a_i128(mut g, mut x, b, de_otro);
+            la_exacta(mut x, op, ref uno, ref otro)
+        };
+        let bien = cabe_en(mut g, mut x, ref exacto, p.tipo);
+        let sigue_en = si_no(mut x, ref bien);
+        desborda(mut g, mut x, ref exacto, p.tipo, true, p.ficha, 0);
+        sigue(mut x, ref sigue_en);
+        return;
+    }
     let mut bien = "";
     if op == 3 {
         // Solo se pasa el menor entre -1.
@@ -265,13 +331,8 @@ fn mira_cuenta(g: mut Gen, x: mut Escribe, p: ref Paso) effects { alloc } {
     let sigue_en = si_no(mut x, ref bien);
     let uno = a_i128(mut g, mut x, a, p.tipo);
     let otro = a_i128(mut g, mut x, b, p.tipo);
-    let exacto = match op {
-        0 => da(mut x.c, f"add i128 {uno}, {otro}"),
-        1 => da(mut x.c, f"sub i128 {uno}, {otro}"),
-        2 => da(mut x.c, f"mul i128 {uno}, {otro}"),
-        _ => da(mut x.c, f"sub i128 0, {uno}"),
-    };
-    desborda(mut g, mut x, ref exacto, p.tipo, p.ficha, 0);
+    let exacto = la_exacta(mut x, op, ref uno, ref otro);
+    desborda(mut g, mut x, ref exacto, p.tipo, false, p.ficha, 0);
     sigue(mut x, ref sigue_en);
 }
 
@@ -415,13 +476,9 @@ fn mira(g: mut Gen, x: mut Escribe, p: ref Paso) effects { alloc } {
         Hace.MiraRango => {
             let v = vale(mut g, mut x, uno);
             let v = a_i128(mut g, mut x, v, p.de);
-            let bits = moldes.bits(mut g, p.tipo);
-            let signo = moldes.con_signo(mut g, p.tipo);
-            let por_abajo = da(mut x.c, f"icmp sge i128 {v}, {menor(bits, signo)}");
-            let por_arriba = da(mut x.c, f"icmp sle i128 {v}, {mayor(bits, signo)}");
-            let bien = da(mut x.c, f"and i1 {por_abajo}, {por_arriba}");
+            let bien = cabe_en(mut g, mut x, ref v, p.tipo);
             let sigue_en = si_no(mut x, ref bien);
-            desborda(mut g, mut x, ref v, p.tipo, f, p.dato);
+            desborda(mut g, mut x, ref v, p.tipo, false, f, p.dato);
             sigue(mut x, ref sigue_en);
         },
         Hace.MiraRefinado => {
@@ -507,6 +564,11 @@ fn cuenta(g: mut Gen, x: mut Escribe, p: ref Paso) -> Text effects { alloc } {
         return da(mut x.c, f"{suya} {como} {a}, {b}");
     }
     let signo = moldes.con_signo(mut g, p.tipo);
+    let primero = moldes.con_signo(mut g, tipo_de(ref g, arg(ref g, ref p, 0)));
+    if p.dato in [3, 4] and primero != moldes.con_signo(mut g, tipo_de(ref g, o)) {
+        let Dividido { mide, menos } = dividido(mut x, p.dato, ref a, ref b, primero);
+        return con_su_signo(mut x, ref "i64", mide, ref menos);
+    }
     if p.dato == 4 {
         if not signo { return da(mut x.c, f"urem {como} {a}, {b}"); }
         // En LLVM, el menor entre -1 no está definido; aquí queda 0.

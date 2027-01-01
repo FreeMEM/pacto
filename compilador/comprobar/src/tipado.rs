@@ -75,16 +75,33 @@ impl IntT {
             IntT { con_signo: true, bits: 128 }
         }
     }
+
+    /// En el que se juntan los dos (`juntos`).
+    pub fn con(self, b: IntT) -> IntT {
+        let t = IntT::comun(self, b);
+        if t.bits < 128 { t } else { IntT { con_signo: true, bits: 64 } }
+    }
 }
 
-/// El tipo en el que se juntan dos enteros: el más estrecho en el que caben los dos. Si no lo hay (un `U64` y uno con signo), o no
-/// son enteros, el del primero.
+/// El tipo en el que se juntan dos enteros: el más estrecho en el que caben los dos. Si no lo hay, porque uno es un `U64` y el otro
+/// lleva signo, `I64`. Si no son enteros, el del primero.
 fn juntos(a: &TN, b: &TN) -> TN {
     match (a, b) {
-        // 128 bits solo existe por dentro.
-        (TN::Int(x), TN::Int(y)) if IntT::comun(*x, *y).bits < 128 => TN::Int(IntT::comun(*x, *y)),
+        (TN::Int(x), TN::Int(y)) => TN::Int(x.con(*y)),
         _ => a.clone(),
     }
+}
+
+/// Un `U64` y uno con signo: no hay un tipo en el que quepan los dos.
+fn no_se_juntan(a: &TN, b: &TN) -> bool {
+    // 128 bits solo existe por dentro.
+    matches!((a, b), (TN::Int(x), TN::Int(y)) if IntT::comun(*x, *y).bits == 128)
+}
+
+/// El tipo de un número escrito en un caso de un `if` o un `match` que va en una cuenta, si al otro lado hay un `lado` y otro caso da
+/// un `otro`: en el que se juntan o, si no hay uno para los dos, el del otro caso, que así no cambia. `cabe`: si cabe en él.
+fn de_otro_caso(lado: &TN, otro: &TN, cabe: bool) -> TN {
+    if no_se_juntan(lado, otro) && cabe { otro.clone() } else { juntos(lado, otro) }
 }
 
 /// Un tipo concreto. `Never` es el de lo que no termina (un bloque que acaba en `return`); `Desconocido`, lo que el
@@ -960,7 +977,7 @@ fn nombre_copia(base: &str, args: &[TN]) -> String {
     format!("{base}[{}]", a.join(", "))
 }
 
-/// ¿Es un número escrito, con su menos o sin él, o una cuenta de ellos, y alguno se sale de un tipo entero?
+/// ¿Es un número escrito, con su menos o sin él, una cuenta de ellos o algo que acaba en uno, y alguno se sale de un tipo entero?
 fn no_cabe(e: &Expr, tipo: &TN) -> bool {
     let TN::Int(t) = tipo else { return false };
     let n = match &e.k {
@@ -970,10 +987,17 @@ fn no_cabe(e: &Expr, tipo: &TN) -> bool {
             _ => return false,
         },
         ExprK::Bin { izq, der, .. } => return es_literal(e) && (no_cabe(izq, tipo) || no_cabe(der, tipo)),
+        ExprK::Block(b) => return bloque_no_cabe(b, tipo),
+        ExprK::If { then, els: Some(els), .. } => return bloque_no_cabe(then, tipo) || bloque_no_cabe(els, tipo),
+        ExprK::Match { brazos, .. } => return brazos.iter().any(|b| no_cabe(&b.cuerpo, tipo)),
         _ => return false,
     };
     let (menor, mayor) = t.rango();
     n < menor || n > mayor
+}
+
+fn bloque_no_cabe(b: &Bloque, tipo: &TN) -> bool {
+    b.cola.as_ref().is_some_and(|c| no_cabe(c, tipo))
 }
 
 /// ¿Es un literal entero (o una cuenta solo de literales)? Toma su tipo del otro lado o del contexto.
@@ -1825,7 +1849,7 @@ impl<'p> Tipador<'p> {
                 }
                 self.mk(TK::Neg(caja(x)), ty, pos)
             }
-            ExprK::Bin { op, izq, der } => self.bin(op, izq, der, esp, pos),
+            ExprK::Bin { op, izq, der } => self.bin(op, izq, der, esp, pista, pos),
             ExprK::Field { base, nombre } => {
                 if let ExprK::Var(b) = &base.k
                     && self.enums.contains_key(b)
@@ -1904,7 +1928,7 @@ impl<'p> Tipador<'p> {
                 self.mk(TK::Metodo { nombre: nombre.clone(), recv: caja(x), args: vec![n] }, lista(el), pos)
             }
             ExprK::Method { recv, args, .. } if matches!(&recv.k, ExprK::Var(n) if n == CADA) => self.mete_en_cada(recv, &args[0].expr, pos),
-            ExprK::Method { recv, nombre, args } => self.metodo(recv, nombre, args, esp, pos),
+            ExprK::Method { recv, nombre, args } => self.metodo(recv, nombre, args, esp, pista, pos),
             ExprK::If { cond, then, els } => {
                 let c = self.expr(cond, Some(&TN::Bool), false, false);
                 let esp = esp.filter(|_| !self.descartados.contains(&pos));
@@ -1913,19 +1937,26 @@ impl<'p> Tipador<'p> {
                     return self.mk(TK::Si(caja(c), t, None), TN::Unit, pos);
                 };
                 let (mut t, mut eb);
-                let al_reves = esp.is_none() && bloque_calla(then) > bloque_calla(els);
+                // En una cuenta, el entero que hay al otro lado.
+                let lado = esp.filter(|_| pista).map(|t| self.base(t)).filter(|t| matches!(t, TN::Int(_)));
+                let al_reves = (esp.is_none() || lado.is_some()) && bloque_calla(then) > bloque_calla(els);
+                let quiere = |s: &Self, otro: &TN, b: &Bloque| match &lado {
+                    _ if *otro == TN::Never => esp.cloned(),
+                    Some(l) => Some(de_otro_caso(l, &s.base(otro), !bloque_no_cabe(b, &s.base(otro)))),
+                    None => esp.or(Some(otro)).cloned(),
+                };
+                self.pista = pista;
                 if al_reves {
                     // Los literales toman el tipo de la otra rama, también si van en la primera.
-                    eb = self.bloque(els, None, consume, returning);
-                    let ty = Some(&eb.ty).filter(|t| **t != TN::Never);
+                    eb = self.bloque(els, esp, consume, returning);
+                    let suyo = quiere(self, &eb.ty, then);
                     self.pista = true;
-                    t = self.bloque(then, ty, consume, returning);
+                    t = self.bloque(then, suyo.as_ref(), consume, returning);
                 } else {
-                    self.pista = pista;
                     t = self.bloque(then, esp, consume, returning);
+                    let suyo = quiere(self, &t.ty, els);
                     self.pista = pista || esp.is_none();
-                    let esp2 = if esp.is_some() { esp.cloned() } else if t.ty != TN::Never { Some(t.ty.clone()) } else { None };
-                    eb = self.bloque(els, esp2.as_ref(), consume, returning);
+                    eb = self.bloque(els, suyo.as_ref(), consume, returning);
                 }
                 if self.descartados.contains(&pos) && distintos([&t.ty, &eb.ty]) {
                     return self.mk(TK::Si(caja(c), tira(t), Some(tira(eb))), TN::Unit, pos);
@@ -1933,9 +1964,10 @@ impl<'p> Tipador<'p> {
                 // Con dos enteros distintos manda el que cabe a los dos: `if c { un_u8 } else { -1 }` en un I32 es I32.
                 let ty = match (&t.ty, &eb.ty) {
                     (TN::Never, _) => eb.ty.clone(),
+                    (a, b) if lado.is_some() => juntos(&self.base(a), &self.base(b)),
                     (_, d) if al_reves && *d != TN::Never => d.clone(),
                     // Uno `U64` y otro con signo, que no caben en ninguno: cada uno se convierte al del sitio al que van.
-                    (TN::Int(a), TN::Int(b)) if let Some(d) = esp.filter(|_| !pista) && IntT::comun(*a, *b).bits == 128 => d.clone(),
+                    (a, b) if let Some(d) = esp.filter(|_| !pista) && no_se_juntan(a, b) => d.clone(),
                     (a, b) => juntos(a, b),
                 };
                 if let Some(c1) = t.cola.take() {
@@ -2026,7 +2058,7 @@ impl<'p> Tipador<'p> {
                     let si = b.si.as_ref().map(|c| self.expr(c, Some(&TN::Bool), false, false));
                     // Un número escrito va en el tipo del otro lado de la cuenta, o en el de otro caso si es más ancho.
                     let quiere = match (&ty, esp) {
-                        (Some(t), Some(e)) if pista => Some(juntos(&self.base(e), t)),
+                        (Some(t), Some(e)) if pista => Some(de_otro_caso(&self.base(e), t, !no_cabe(&b.cuerpo, t))),
                         (None, e) => e.cloned(),
                         _ => ty.clone(),
                     };
@@ -2068,7 +2100,16 @@ impl<'p> Tipador<'p> {
         }
     }
 
-    fn bin(&mut self, op: &str, izq: &Expr, der: &Expr, esp: Option<&TN>, pos: Pos) -> TExpr {
+    /// Una cuenta entre un `U64` y uno con signo, que no tienen un tipo para los dos, se hace exacta: a qué se lleva cada lado, que
+    /// sigue siendo lo que es, y en qué tiene que caber lo que sale. Es un `I64`, o un `U64` si `va` a uno.
+    fn exacta(&self, a: &TExpr, b: &TExpr, va: Option<&TN>) -> Option<(TN, TN, TN)> {
+        let (ba, bb) = (self.base(&a.ty), self.base(&b.ty));
+        let ancho = |t: &TN| TN::Int(IntT { con_signo: matches!(t, TN::Int(t) if t.con_signo), bits: 64 });
+        let da = va.map(|t| self.base(t)).filter(|t| *t == TN::Int(U64)).unwrap_or(TN::Int(I64));
+        no_se_juntan(&ba, &bb).then(|| (ancho(&ba), ancho(&bb), da))
+    }
+
+    fn bin(&mut self, op: &str, izq: &Expr, der: &Expr, esp: Option<&TN>, pista: bool, pos: Pos) -> TExpr {
         if op == "and" || op == "or" {
             let a = self.expr(izq, Some(&TN::Bool), false, false);
             let b = self.expr(der, Some(&TN::Bool), false, false);
@@ -2110,8 +2151,9 @@ impl<'p> Tipador<'p> {
         // Las que dan la vuelta la dan en el tipo de la izquierda.
         let (uno, otro) = if manda_derecho(izq, der) { (bb, ba) } else { (ba, bb) };
         let ty = if matches!(op, "+%" | "-%" | "*%") { uno } else { juntos(&uno, &otro) };
-        let a = self.coercer(a, &ty, izq.pos);
-        let b = self.coercer(b, &ty, der.pos);
+        let (da, db, ty) = self.exacta(&a, &b, esp.filter(|_| !pista)).filter(|_| !matches!(op, "+%" | "-%" | "*%")).unwrap_or((ty.clone(), ty.clone(), ty));
+        let a = self.coercer(a, &da, izq.pos);
+        let b = self.coercer(b, &db, der.pos);
         let o = ARIT.into_iter().find(|o| *o == op).unwrap_or("+");
         self.mk(TK::Arit(o, caja(a), caja(b)), ty, pos)
     }
@@ -2327,7 +2369,7 @@ impl<'p> Tipador<'p> {
         self.coercer(i, &bi, e.pos)
     }
 
-    fn metodo(&mut self, recv: &Expr, nombre: &str, args: &[Arg], esp: Option<&TN>, pos: Pos) -> TExpr {
+    fn metodo(&mut self, recv: &Expr, nombre: &str, args: &[Arg], esp: Option<&TN>, pista: bool, pos: Pos) -> TExpr {
         if let ExprK::Var(b) = &recv.k
             && self.enums.contains_key(b)
             && self.buscar(b).is_none()
@@ -2422,8 +2464,13 @@ impl<'p> Tipador<'p> {
             self.pista = true;
             let b = self.expr(&args[0].expr, Some(&br), false, false);
             let ty = juntos(&br, &self.base(&b.ty));
-            let a = self.coercer(r, &ty, recv.pos);
-            let b = self.coercer(b, &ty, args[0].pos);
+            let (da, db, ty) = self.exacta(&r, &b, esp.filter(|_| !pista)).unwrap_or((ty.clone(), ty.clone(), ty));
+            // El menor no se sale de un `I64` por arriba, ni el mayor de un `U64` por abajo: el que no cabe no gana. En los otros dos
+            // casos, si uno no cabe es lo que sale.
+            let siempre = matches!(ty, TN::Int(t) if t.con_signo == (o == "min"));
+            let (da, db) = if siempre { (da, db) } else { (ty.clone(), ty.clone()) };
+            let a = self.coercer(r, &da, recv.pos);
+            let b = self.coercer(b, &db, args[0].pos);
             return self.mk(TK::Arit(o, caja(a), caja(b)), ty, pos);
         }
         let el = match &br {

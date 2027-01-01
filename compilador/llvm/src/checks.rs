@@ -40,8 +40,9 @@ impl F<'_, '_> {
         self.c.i(format!("call void @pacto_trampa({co}, ptr {o}, i32 {}, i32 {}, {f})", crate::linea(&pos), pos.columna));
     }
 
-    /// Llama a `pacto_trampa_desborde` con un valor exacto en `i128`.
-    fn desborde(&mut self, v128: &str, t: IntT, pos: pacto_sintaxis::Pos, en: Option<&str>) {
+    /// Llama a `pacto_trampa_desborde` con un valor exacto en `i128`. `mezcla`: sale de un `U64` y uno con signo, así que lo lleva
+    /// aunque `t` no; un producto de dos `U64` ocupa los 128 bits sin él.
+    fn desborde(&mut self, v128: &str, t: IntT, mezcla: bool, pos: pacto_sintaxis::Pos, en: Option<&str>) {
         let lo = self.c.t();
         self.c.i(format!("{lo} = trunc i128 {v128} to i64"));
         let sh = self.c.op("lshr", "i128", v128, "64");
@@ -50,7 +51,7 @@ impl F<'_, '_> {
         let f = self.nombre_fn(en);
         self.c.i(format!(
             "call void @pacto_trampa_desborde(i64 {lo}, i64 {hi}, i32 {}, i32 {}, i32 {}, i32 {}, {f})",
-            t.bits, t.con_signo as i32, crate::linea(&pos), pos.columna
+            t.bits, t.con_signo as i32 | (mezcla as i32) << 1, crate::linea(&pos), pos.columna
         ));
     }
 
@@ -63,11 +64,69 @@ impl F<'_, '_> {
         r
     }
 
+    /// Si un valor de 128 bits cabe en `t`.
+    fn cabe_en(&mut self, v128: &str, t: IntT) -> String {
+        let (lo, hi) = t.rango();
+        let c1 = self.c.op("icmp sge", "i128", v128, &lo.to_string());
+        let c2 = self.c.op("icmp sle", "i128", v128, &hi.to_string());
+        self.c.op("and", "i1", &c1, &c2)
+    }
+
+    /// Una división entre un `U64` y uno con signo, o lo que sobra, sin él: se divide lo que miden. Y si es negativa, si puede serlo:
+    /// el resto lleva el signo del primero. `primero`: si es ese el que lo tiene.
+    pub fn dividido(&mut self, op: &str, x: &str, y: &str, primero: bool) -> (String, Option<String>) {
+        let s = if primero { x } else { y };
+        let menos = self.c.op("icmp slt", "i64", s, "0");
+        let mide = self.con_su_signo("i64", s.into(), Some(menos.clone()));
+        let (p, q) = if primero { (mide.as_str(), y) } else { (x, mide.as_str()) };
+        let r = self.c.op(if op == "/" { "udiv" } else { "urem" }, "i64", p, q);
+        (r, (op == "/" || primero).then_some(menos))
+    }
+
+    /// `r`, o `-r` si `menos`.
+    pub fn con_su_signo(&mut self, lt: &str, r: String, menos: Option<String>) -> String {
+        let Some(menos) = menos else { return r };
+        let n = self.c.op("sub", lt, "0", &r);
+        let da = self.c.t();
+        self.c.i(format!("{da} = select i1 {menos}, {lt} {n}, {lt} {r}"));
+        da
+    }
+
+    /// Lo que da una cuenta, con 128 bits. De las divisiones, solo la que se pasa: el menor entre -1.
+    fn exacto(&mut self, op: &str, x: &str, y: &str) -> String {
+        match op {
+            "+" => self.c.op("add", "i128", x, y),
+            "-" => self.c.op("sub", "i128", x, y),
+            "*" => self.c.op("mul", "i128", x, y),
+            "&" => self.c.op("and", "i128", x, y),
+            "|" => self.c.op("or", "i128", x, y),
+            "^" => self.c.op("xor", "i128", x, y),
+            _ => self.c.op("sub", "i128", "0", x),
+        }
+    }
+
     pub fn check(&mut self, ch: &Check) {
         match ch {
             Check::Desborde { op, a, b, t, pos } => {
                 let lt = format!("i{}", t.bits);
                 let (x, y) = (self.op(a), self.op(b));
+                let de = |s: &Self, o: &Op| s.g.entero(&s.tipo_op(o)).unwrap_or(*t);
+                let (ta, tb) = (de(self, a), de(self, b));
+                if ta.con_signo != tb.con_signo {
+                    // Un U64 y uno con signo: se hace la cuenta exacta, y se mira si cabe.
+                    let exacto = if matches!(*op, "/" | "%") {
+                        let (r, menos) = self.dividido(op, &x, &y, ta.con_signo);
+                        let r = self.a_i128(&r, IntT { con_signo: false, bits: 64 });
+                        self.con_su_signo("i128", r, menos)
+                    } else {
+                        let (xa, ya) = (self.a_i128(&x, ta), self.a_i128(&y, tb));
+                        self.exacto(op, &xa, &ya)
+                    };
+                    let ok = self.cabe_en(&exacto, *t);
+                    let (t, pos) = (*t, *pos);
+                    self.si_no(&ok, |s| s.desborde(&exacto, t, true, pos, None));
+                    return;
+                }
                 let ok = if *op == "/" {
                     let (min, _) = t.rango();
                     let es_min = self.c.op("icmp eq", &lt, &x, &Gen::constante(min, *t));
@@ -91,13 +150,8 @@ impl F<'_, '_> {
                 let (op, t, pos) = (*op, *t, *pos);
                 self.si_no(&ok, |s| {
                     let (xa, ya) = (s.a_i128(&x, t), s.a_i128(&y, t));
-                    let exacto = match op {
-                        "+" => s.c.op("add", "i128", &xa, &ya),
-                        "-" => s.c.op("sub", "i128", &xa, &ya),
-                        "*" => s.c.op("mul", "i128", &xa, &ya),
-                        _ => s.c.op("sub", "i128", "0", &xa),
-                    };
-                    s.desborde(&exacto, t, pos, None);
+                    let exacto = s.exacto(op, &xa, &ya);
+                    s.desborde(&exacto, t, false, pos, None);
                 });
             }
             // Truncado cabe en I64 si está en [-2^63, 2^63); las comparaciones ordenadas son falsas con NaN.
@@ -218,12 +272,9 @@ impl F<'_, '_> {
             Check::Rango { v, de, a, pos, en } => {
                 let x = self.op(v);
                 let x128 = self.a_i128(&x, *de);
-                let (lo, hi) = a.rango();
-                let c1 = self.c.op("icmp sge", "i128", &x128, &lo.to_string());
-                let c2 = self.c.op("icmp sle", "i128", &x128, &hi.to_string());
-                let ok = self.c.op("and", "i1", &c1, &c2);
+                let ok = self.cabe_en(&x128, *a);
                 let (a, pos, en) = (*a, *pos, en.clone());
-                self.si_no(&ok, |s| s.desborde(&x128, a, pos, en.as_deref()));
+                self.si_no(&ok, |s| s.desborde(&x128, a, false, pos, en.as_deref()));
             }
             Check::Refinado { nombre, v, pos, en } => {
                 let t = self.tipo_op(v);

@@ -212,8 +212,12 @@ pub fn comun(t: mut Tipos, a: U32, b: U32) -> Option[U32] effects { alloc } {
     None
 }
 
-/// El tipo en el que se juntan dos enteros, que es el común, si lo hay. Si no, o si no son enteros, el del primero.
-pub fn juntos(t: mut Tipos, a: U32, b: U32) -> U32 effects { alloc } { comun(mut t, a, b).unwrap_or(a) }
+/// El tipo en el que se juntan dos enteros, que es el común, si lo hay. Si no, porque uno es un `U64` y el otro lleva signo, `I64`.
+/// Si no son enteros, el del primero.
+pub fn juntos(t: mut Tipos, a: U32, b: U32) -> U32 effects { alloc } {
+    if let Some(x) = comun(mut t, a, b) { return x; }
+    if cual_es(ref t, a).is_some() and cual_es(ref t, b).is_some() { solo(mut t, t.s.enteros[7]) } else { a }
+}
 
 /// El sitio, entre los enteros, del tipo del que `x.wrap_i16()` deja los bits, si es uno de esos métodos.
 pub fn envuelve(metodo: ref Text) -> Option[U32] effects { alloc } { pide_entero(ref metodo, ref "wrap_") }

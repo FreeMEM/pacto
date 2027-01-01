@@ -133,6 +133,12 @@ fn de_bits(todos: U64, tipo: U32) -> Entero {
     if suyos > mayor(tipo) { entero(true, (0 -% suyos) & (18446744073709551615 >> fuera)) } else { natural(suyos) }
 }
 
+/// El número de esos 64 bits, con los de más arriba todos a uno si es negativo. Entre un `U64` y uno con signo puede no caber.
+fn con_sus_bits(menos: Bool, suyos: U64, tipo: U32) -> Result[Entero, Text] effects { alloc } {
+    if menos and suyos == 0 { return Err("-18446744073709551616"); }
+    en(if menos { entero(true, 0 -% suyos) } else { natural(suyos) }, tipo)
+}
+
 /// Los bits de `x` que caben en un tipo.
 pub fn recortado(x: ref Entero, tipo: U32) -> Entero { de_bits(en_bits(ref x), tipo) }
 
@@ -159,9 +165,9 @@ pub fn cuenta(op: U32, x: ref Entero, y: ref Entero, tipo: U32) -> Result[Entero
         5 => Ok(de_bits(en_bits(ref x) +% en_bits(ref y), tipo)),
         6 => Ok(de_bits(en_bits(ref x) -% en_bits(ref y), tipo)),
         7 => Ok(de_bits(en_bits(ref x) *% en_bits(ref y), tipo)),
-        8 => Ok(de_bits(en_bits(ref x) & en_bits(ref y), tipo)),
-        9 => Ok(de_bits(en_bits(ref x) | en_bits(ref y), tipo)),
-        10 => Ok(de_bits(en_bits(ref x) ^ en_bits(ref y), tipo)),
+        8 => con_sus_bits(x.menos and y.menos, en_bits(ref x) & en_bits(ref y), tipo),
+        9 => con_sus_bits(x.menos or y.menos, en_bits(ref x) | en_bits(ref y), tipo),
+        10 => con_sus_bits(x.menos != y.menos, en_bits(ref x) ^ en_bits(ref y), tipo),
         11 => Ok(de_bits(en_bits(ref x) << y.m, tipo)),
         _ => { Ok(de_bits(en_bits(ref baja(ref x, y.m)), tipo)) },
     }

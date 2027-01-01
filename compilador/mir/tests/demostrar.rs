@@ -52,6 +52,15 @@ fn bucle_que_crece_termina_y_comprueba() {
     assert!(funcion(&m, "main").contains("check desborde * U64"), "{m}");
 }
 
+/// Entre un `U64` y uno con signo, `x < y` no dice que `x + 1` quepa en un `U64`, ni `y <= x` que quepa `x - y`.
+#[test]
+fn con_signos_distintos_no_basta_comparar() {
+    let (m, _) = tras("module t\nfn f(x: I64, y: U64) -> U64 { if x < y { let z: U64 = x + (y & 1); z } else { 0 } }\nfn g(x: U64, y: I64) -> U64 { if y <= x { let z: U64 = x - y; z } else { 0 } }\nfn h(x: U64, y: I64) -> U64 { if y >= 0 and y <= x { let z: U64 = x - y; z } else { 0 } }\nfn main() {}\n");
+    assert!(funcion(&m, "f").contains("check desborde + U64"), "{m}");
+    assert!(funcion(&m, "g").contains("check desborde - U64"), "{m}");
+    assert!(!funcion(&m, "h").contains("check"), "{m}");
+}
+
 /// `min` no pasa de ninguno de los dos, y `max` no baja de ninguno.
 #[test]
 fn min_y_max_quitan_comprobaciones() {

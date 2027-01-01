@@ -56,7 +56,7 @@ fn miradas(g: mut Gen, f: ref Funcion, k: U32) -> U32 effects { alloc } {
             Hace.Usa | Hace.Convierte => se_lee(mut g, ref f, primero),
             // La resta es la segunda de las cuentas (`con_tipos.CUENTAS`).
             Hace.Cuenta | Hace.MiraCuenta => p.dato == 1
-                and es_cero(mut g, primero)
+                and es_cero(mut g, primero, g.m.args[p.primero + 1].n)
                 and se_lee(mut g, ref f, g.m.args[p.primero + 1].n),
             _ => false,
         };
@@ -66,10 +66,13 @@ fn miradas(g: mut Gen, f: ref Funcion, k: U32) -> U32 effects { alloc } {
     van
 }
 
-fn es_cero(g: mut Gen, o: U32) -> Bool effects { alloc } {
+/// Un cero del mismo tipo que `otro`: con un `U64` y uno con signo, la resta no es solo cambiarlo.
+fn es_cero(g: mut Gen, o: U32, otro: U32) -> Bool effects { alloc } {
     if g.m.operandos[o].es != Es.Entero { return false; }
+    let suyo = g.m.operandos[o].tipo;
+    if moldes.con_signo(mut g, suyo) != moldes.con_signo(mut g, g.m.operandos[otro].tipo) { return false; }
     let como = g.m.textos[g.m.operandos[o].dato].copy();
-    moldes.constante(mut g, ref como, g.m.operandos[o].tipo) == "0"
+    moldes.constante(mut g, ref como, suyo) == "0"
 }
 
 /// Un número que se puede leer aunque no toque: uno escrito, o una variable o un campo suyo.

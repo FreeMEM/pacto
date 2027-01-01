@@ -1139,13 +1139,14 @@ impl<'p> Interprete<'p> {
         // Las que dan la vuelta y las de bits necesitan su tipo.
         if matches!(op, "+%" | "-%" | "*%" | "&" | "|" | "^" | "<<" | ">>") {
             let t = self.tipo_op(pos);
+            // Entre un U64 y uno con signo, lo que sale puede no caber.
+            if let Some(r) = match op { "&" => Some(x & y), "|" => Some(x | y), "^" => Some(x ^ y), _ => None } {
+                return Ok(Valor::Int(self.check_int(r, pos, t)?));
+            }
             let r = match op {
                 "+%" => x.wrapping_add(y),
                 "-%" => x.wrapping_sub(y),
                 "*%" => x.wrapping_mul(y),
-                "&" => x & y,
-                "|" => x | y,
-                "^" => x ^ y,
                 _ if !(0..t.bits as i128).contains(&y) => {
                     return Err(self.trap("R0013", "desplazamiento_fuera",
                                          format!("no se puede desplazar {y} bits un {}: tiene que ser de 0 a {}", t.nombre(), t.bits - 1), pos));
@@ -1274,6 +1275,10 @@ impl<'p> Interprete<'p> {
             Lugar::Celda(celda(self.eval(recv, env)?))
         };
         let r = self.get(&lugar)?;
+        // En `u.max(i)`, lo que hay en `u` tiene que caber en lo que sale.
+        if matches!(r, Valor::Int(_)) {
+            self.cambia(recv.pos, &r)?;
+        }
         let mut a = Vec::new();
         for x in args {
             a.push(self.eval(&x.expr, env)?);

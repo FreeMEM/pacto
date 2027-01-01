@@ -1255,12 +1255,17 @@ fn sobra_cuenta(m: ref Mir, a: ref Analisis, e: ref Estado, p: ref Paso, s: mut 
     let Some(y) = de_otro else { return false; };
     if let Some(son) = cotas.cuenta(p.dato, ref x, ref y) and cotas.cabe(ref son, ref todas) { return true; }
     if p.dato == 0 {
-        // `x + 1` con `x < y`, si `y` es del mismo tipo o un largo que cabe en él: no se pasa.
-        return (es_uno(ref y) and tiene_mayor(ref m, ref a, ref e, uno, p.tipo, mut s))
-            or (es_uno(ref x) and tiene_mayor(ref m, ref a, ref e, otro, p.tipo, mut s));
+        // `x + 1` con `x < y`, si `y` es del mismo tipo o un largo que cabe en él: no se pasa. Por abajo sí, si uno lleva signo y el
+        // otro no.
+        return (es_uno(ref y)
+            and not cotas.menor(ref x.de, ref todas.de)
+            and tiene_mayor(ref m, ref a, ref e, uno, p.tipo, mut s))
+            or (es_uno(ref x)
+                and not cotas.menor(ref y.de, ref todas.de)
+                and tiene_mayor(ref m, ref a, ref e, otro, p.tipo, mut s));
     }
-    // Sin signo, `x - y` con `y <= x`.
-    if p.dato != 1 or cotas.es_negativo(ref todas.de) { return false; }
+    // Sin signo, `x - y` con `y <= x`. Si `y` lo lleva y es negativo, lo que puede pasar es que no quepa por arriba.
+    if p.dato != 1 or cotas.es_negativo(ref todas.de) or cotas.es_negativo(ref y.de) { return false; }
     let Some(q) = cosa(ref m, ref a, uno) else { return false; };
     let Some(r) = cosa(ref m, ref a, otro) else { return false; };
     hechos.menor_o_igual(ref e.hechos, r, q, mut s)

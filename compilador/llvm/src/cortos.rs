@@ -38,8 +38,8 @@ fn lado(prog: &TPrograma, f: &FuncionMir, b: BloqueId) -> Option<(usize, BloqueI
     let mut miradas = 0;
     for ins in &f.bloques[b].instr {
         match ins {
-            Instr::Check(Check::Desborde { op: "-", a, b, .. }) if es_cero(a) && se_lee(prog, f, b) => miradas += 1,
-            Instr::Asigna(l, Valor::Arit("-", a, b, _)) if l.proy.is_empty() && esta(f, l) && es_cero(a) && se_lee(prog, f, b) => {}
+            Instr::Check(Check::Desborde { op: "-", a, b, .. }) if es_cero(prog, f, a, b) && se_lee(prog, f, b) => miradas += 1,
+            Instr::Asigna(l, Valor::Arit("-", a, b, _)) if l.proy.is_empty() && esta(f, l) && es_cero(prog, f, a, b) && se_lee(prog, f, b) => {}
             Instr::Asigna(l, Valor::Usa(o) | Valor::Conv(o, ..)) if l.proy.is_empty() && esta(f, l) && se_lee(prog, f, o) => {}
             _ => return None,
         }
@@ -47,8 +47,9 @@ fn lado(prog: &TPrograma, f: &FuncionMir, b: BloqueId) -> Option<(usize, BloqueI
     Some((miradas, sigue))
 }
 
-fn es_cero(o: &Op) -> bool {
-    matches!(o, Op::Const(Const::Int(0, _)))
+/// Un cero del mismo tipo que `b`: con un `U64` y uno con signo, la resta no es solo cambiarlo.
+fn es_cero(prog: &TPrograma, f: &FuncionMir, o: &Op, b: &Op) -> bool {
+    matches!(o, Op::Const(Const::Int(0, t)) if prog.base(&f.tipo_op(prog, b)) == TN::Int(*t))
 }
 
 /// Un número que se puede leer aunque no toque: uno escrito, o una variable o un campo suyo.
