@@ -529,11 +529,11 @@ fn operando(b: mut Baja, n: U32) -> U32 effects { alloc } {
             let ps = partes(ref b, n);
             if ps.len() == 1 and que(ref b, ps[0]) == Que.EnTexto { return operando(mut b, ps[0]); }
             // Las partes se miran al final, todas juntas: mientras se calculan no puede cambiar ninguna.
-            if ps.len() > 1 and (ps.len() > 2 or hay_en_texto(ref b, ref ps)) and quietas(ref b, ref ps) {
-                return une(mut b, ref ps, 0, f);
-            }
-            let x = operando(mut b, hijo(ref b, n, 0));
-            let y = operando(mut b, hijo(ref b, n, 1));
+            let juntas = ps.len() > 1 and quietas(ref b, ref ps);
+            if juntas and (ps.len() > 2 or hay_en_texto(ref b, ref ps)) { return une(mut b, ref ps, 0, f); }
+            // `f"{a}{b}"` es `"" + a + b`: sin el vacío, son solo dos. Si `b` cambia `a`, hace falta lo que valía antes.
+            let x = operando(mut b, if juntas { ps[0] } else { hijo(ref b, n, 0) });
+            let y = operando(mut b, if juntas { ps[1] } else { hijo(ref b, n, 1) });
             guarda(mut b, k, paso(Hace.Junta, 0, 0, 0), [vale(x), vale(y)])
         },
         Que.Campo | Que.Indice | Que.Carga => lee_parte(mut b, n),

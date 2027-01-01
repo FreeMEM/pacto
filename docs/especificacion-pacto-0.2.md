@@ -653,7 +653,17 @@ Y escribe más corto lo que se cuenta desde el final de una lista, si la lista e
 | `l.len() == 0` | `l.is_empty()`, también con `< 1` y con el número delante |
 | `l.len() > 0` | `not l.is_empty()`, también con `!= 0` y `>= 1` |
 
-`x = x + a + b` se queda como está: con decimales, `x += a + b` no da lo mismo.
+`x = x + a + b` se queda como está: con decimales, `x += a + b` no da lo mismo. Con textos sí, y cambia.
+
+Una suma de textos pasa a un `f"…"`:
+
+| Antes | Después |
+|---|---|
+| `"pista " + n.to_text()` | `f"pista {n}"` |
+| `"(" + t + ")"` | `f"({t})"`, si son tres o más y alguno está escrito |
+| `t = t + " " + n.to_text();` | `t += f" {n}";` |
+
+Lo que dentro de las comillas se lee mal se sigue sumando: lo que lleva otras comillas, unas llaves, un salto de línea o un `mut`. `"a" + n.to_text() + (if c { "x" } else { "y" })` es `f"a{n}" + (if c { "x" } else { "y" })`. Una suma partida en varias líneas solo cambia si cabe en una. `"a" + t` no cambia.
 
 Y los `if` que se quedan con el menor o con el mayor de dos números del mismo tipo:
 

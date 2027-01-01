@@ -237,7 +237,7 @@ fn finales(f: mut Filas, i: U64) -> Text effects { alloc } {
         // Con un comentario por medio, tampoco.
         f.una.len() - 1];
     let dos: List[U64] = f.una[0..];
-    a + f" {f.una} {dos}"
+    f"{a} {f.una} {dos}"
 }
 
 /// El menor y el mayor de dos.
@@ -318,7 +318,7 @@ fn entre_dos(x: I64, y: I64, t: I64) -> Text effects { alloc } {
     let b = x.min(9).max(0 - 3);
     let c = 15 * 256 + x.min(31);
     let d = -x.max(0).min(9);
-    let e = x.min(y).to_text() + (x & 3).min(y).to_text();
+    let e = f"{x.min(y)}{(x & 3).min(y)}";
     let f = if x > 0x1F { 0x1F } else { x.max(-1_0) };
     // El de abajo es mayor que el de arriba, o no se sabe.
     let g = if x < 9 { 9 } else { x.min(3) };
@@ -484,7 +484,7 @@ fn con_signo(s: mut Saldo, k: U64) -> Text effects { alloc } {
     n = n + 1 + k.wrap_i64();
     n = 3 + n;
     n = n + sube(mut n);
-    s.dice = s.dice + "b" + "c";
+    s.dice += "b" + "c";
     f"{n} {s}"
 }
 
@@ -515,6 +515,36 @@ fn escalera(x: I64, da: mut List[I64]) -> I64 effects { alloc } {
         // Y este, entero.
         if x == 8 { 2 } else { 3 }
     }
+}
+
+// Las sumas de textos.
+
+fn grita(t: mut Text) -> Text effects { alloc } {
+    t += "!";
+    f"<{t}>"
+}
+
+/// `"a" + n.to_text()` es `f"a{n}"`.
+fn sumas(s: mut Saldo, n: I64, x: F64) -> Text effects { alloc } {
+    let mut t = f"vale {n}, {x / 2.0} y {s.son.len()}\n\"{s.dice}\"";
+    t += " " + s.dice;
+    t += f"a{n}{s.son[-1]}";
+    t += f"b{n}c{t}d";
+    // Lo que lleva comillas o llaves se queda fuera.
+    t += f"{n}-" + (if n > 1 { "más" } else { "menos" }) + f"-{n}-" + "{" + s.dice + "}";
+    s.dice = f"{s.dice}!{n}" + ["a", "b"].join(", ");
+    let largo = f"{s.dice}!{n}".len() + ("no " + s.dice).len();
+    t += f"{s.dice}.{largo}";
+    // Y esto, igual que estaba.
+    t += "una " + s.dice;
+    t = t + "a" + grita(mut t);
+    t += "una que no cabe en una línea, que tiene que seguir partida como está: "
+        + n.to_text()
+        + " y otra vez, para que siga sin caber: "
+        + n.to_text();
+    t += "con una nota " // aquí
+        + n.to_text();
+    t + "" + s.dice
 }
 
 fn main(k: Key[Console]) effects { console.print, alloc } {
@@ -562,6 +592,7 @@ fn main(k: Key[Console]) effects { console.print, alloc } {
     for n in 0..3 {
         let mut s = Saldo { va: 5, son: [40, 50, 60], dice: "" };
         k.print(con_signo(mut s, n));
+        k.print(sumas(mut s, n.wrap_i64(), 2.5));
         let mut da: List[I64] = [];
         k.print(
             f"{vacias(ref s.son[..n], ref s.dice)} {vacias(ref [], ref "")} {escalera(n.wrap_i64() + 1, mut da)} {escalera(n.wrap_i64() + 6, mut da)} {da}",

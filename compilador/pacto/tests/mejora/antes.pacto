@@ -701,6 +701,44 @@ fn escalera(x: I64, da: mut List[I64]) -> I64 effects { alloc } {
     }
 }
 
+// Las sumas de textos.
+
+fn grita(t: mut Text) -> Text effects { alloc } {
+    t += "!";
+    "<" + t + ">"
+}
+
+/// `"a" + n.to_text()` es `f"a{n}"`.
+fn sumas(s: mut Saldo, n: I64, x: F64) -> Text effects { alloc } {
+    let mut t = "vale "
+        + n.to_text()
+        + ", "
+        + (x / 2.0).to_text()
+        + " y "
+        + s.son.len().to_text()
+        + "\n\""
+        + s.dice
+        + "\"";
+    t = t + " " + s.dice;
+    t = t + "a" + n.to_text() + s.son[s.son.len() - 1].to_text();
+    t += "b" + f"{n}" + f"c{t}" + "d";
+    // Lo que lleva comillas o llaves se queda fuera.
+    t = t + n.to_text() + "-" + (if n > 1 { "más" } else { "menos" }) + "-" + n.to_text() + "-" + "{" + s.dice + "}";
+    s.dice = (s.dice + "!" + n.to_text()) + ["a", "b"].join(", ");
+    let largo = (s.dice + "!" + n.to_text()).len() + ("no " + s.dice).len();
+    t += s.dice + "." + "" + largo.to_text();
+    // Y esto, igual que estaba.
+    t += "una " + s.dice;
+    t = t + "a" + grita(mut t);
+    t += "una que no cabe en una línea, que tiene que seguir partida como está: "
+        + n.to_text()
+        + " y otra vez, para que siga sin caber: "
+        + n.to_text();
+    t += "con una nota " // aquí
+        + n.to_text();
+    t + "" + s.dice
+}
+
 fn main(k: Key[Console]) effects { console.print, alloc, fs.read } {
     let mut dos: List[U64] = [1, 9];
     let mut tres: U64 = 3;
@@ -746,6 +784,7 @@ fn main(k: Key[Console]) effects { console.print, alloc, fs.read } {
     for n in 0..3 {
         let mut s = Saldo { va: 5, son: [40, 50, 60], dice: "" };
         k.print(con_signo(mut s, n));
+        k.print(sumas(mut s, n.wrap_i64(), 2.5));
         let mut da: List[I64] = [];
         k.print(
             f"{vacias(ref s.son[..n], ref s.dice)} {vacias(ref [], ref "")} {escalera(n.wrap_i64() + 1, mut da)} {escalera(n.wrap_i64() + 6, mut da)} {da}",

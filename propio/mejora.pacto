@@ -2,10 +2,10 @@ module propio.mejora level 1
 
 // `pacto mejora`: cambia los bucles que se pueden escribir en una línea por `any`, `all`, `count`, `sum`, `first`,
 // `max`, `[… for …]`, `[v; n]` o `l += otra`. Antes arregla los avisos que se arreglan solos: la copia, el `mut` y el efecto de más; y
-// escribe más corto lo que se cuenta desde el final de una lista, `l[-1]`, `l[2..]`, y también `x += y` y `l.is_empty()`. Después, los
-// `if` que se quedan con el menor o con el mayor de dos pasan a `.min` y `.max`. Y al final, los `match` de dos casos pasan a `v?`,
-// `let … else`, `if let`, `unwrap_or` o `is_some`; dos `if` que van uno dentro de otro, a uno con `and`; y `else { if … }`, a
-// `else if …`.
+// escribe más corto lo que se cuenta desde el final de una lista, `l[-1]`, `l[2..]`, y también `x += y`, `l.is_empty()` y las sumas
+// de textos, `f"a{x}"`. Después, los `if` que se quedan con el menor o con el mayor de dos pasan a `.min` y `.max`. Y al final, los
+// `match` de dos casos pasan a `v?`, `let … else`, `if let`, `unwrap_or` o `is_some`; dos `if` que van uno dentro de otro, a uno con
+// `and`; y `else { if … }`, a `else if …`.
 // Solo está escrita en Pacto.
 //
 // Busca lo que cambia en el árbol y copia los trozos del fuente tal cual. Quien decide es el compilador: un cambio solo se queda si
@@ -165,7 +165,7 @@ fn condicion(f: ref Fuente, v: ref Vuelta) -> Text effects { alloc } {
     let varias = v.mira.len() > 1;
     let son = [
         if varias and forma(ref f, c) == Forma.Binario and palabra(ref f, ficha(ref f, c)) == "or" {
-            "(" + copia(ref f, v.desde[k], v.hasta[k]) + ")"
+            f"({copia(ref f, v.desde[k], v.hasta[k])})"
         } else {
             copia(ref f, v.desde[k], v.hasta[k])
         }
@@ -659,6 +659,16 @@ fn acaba_en(f: ref Fuente, a: U64) -> U64 {
     k - 1
 }
 
+/// Si lo que va entre dos fichas, lo que se suma, puede cambiar el sitio de la asignación `n`: `x + f(mut x)` y `x += f(mut x)` no dan
+/// lo mismo.
+fn se_pisa(f: ref Fuente, n: U32, a: U64, b: U64) -> Bool {
+    any(palabra(ref f, k) == "mut" for k in a..b)
+        and any(
+            f.l.fichas[k].clase == Clase.Nombre and nombra(ref f, a, b, ref palabra(ref f, k))
+            for k in ficha(ref f, n)..dato(ref f, n)
+        )
+}
+
 /// `x = x + y;` es `x += y;`, también con un campo o con una posición.
 fn con_signo(f: ref Fuente, n: U32) -> Option[Cambio] effects { alloc } {
     let igual = dato(ref f, n);
@@ -673,13 +683,7 @@ fn con_signo(f: ref Fuente, n: U32) -> Option[Cambio] effects { alloc } {
     let vale = op in ["+", "-", "*", "/", "%", "+%", "-%", "*%", "&", "|", "^", "<<", ">>"];
     if not vale or not sin_llamadas(ref f, lugar) or not iguales(ref f, lugar, hijo(ref f, valor, 0)) { return None; }
     let fin = acaba_en(ref f, signo);
-    // Si lo que se suma cambia algo de ese sitio, `x + f(mut x)` y `x += f(mut x)` no dan lo mismo.
-    let con_mut = any(palabra(ref f, k) == "mut" for k in signo..fin);
-    let usa_lo_suyo = any(
-        f.l.fichas[k].clase == Clase.Nombre and nombra(ref f, signo, fin, ref palabra(ref f, k))
-        for k in ficha(ref f, n)..igual
-    );
-    if con_mut and usa_lo_suyo { return None; }
+    if se_pisa(ref f, n, signo, fin) { return None; }
     let que = sin_los_suyos(ref f, hijo(ref f, valor, 1), signo + 1, fin);
     let mut c = cambio(ref f, igual, fin, [f"{op}= {que}"])?;
     c.dicen = [en_una_linea(ref f"{copia(ref f, ficha(ref f, n), igual - 1)} {op}= {que};")];
@@ -735,12 +739,220 @@ fn con_vacio(f: ref Fuente, n: U32) -> Option[Cambio] effects { alloc } {
     cambio(ref f, a, b, [f"{sin}{copia(ref f, suya, punto - 1)}.is_empty()"])
 }
 
+// --- las sumas de textos ---
+
+/// Lo que se suma en `a + b + c`, de izquierda a derecha, y las fichas de los `+`.
+type Suma {
+    son: List[U32],
+    signos: List[U64],
+}
+
+/// Varios de los que se suman, seguidos, que caben en un `f"…"`.
+type Tira {
+    /// La primera ficha y la última.
+    a: U64,
+    b: U64,
+    /// Lo que va entre las comillas.
+    texto: Text,
+    cuantos: U64,
+    /// Cuántos son un texto escrito, y cuántos, un `.to_text()` u otro `f"…"`.
+    escritos: U64,
+    escriben: U64,
+}
+
+fn es_suma(f: ref Fuente, n: U32) -> Bool {
+    forma(ref f, n) == Forma.Binario and palabra(ref f, ficha(ref f, n)) == "+"
+}
+
+fn sumandos(f: ref Fuente, n: U32, s: mut Suma) effects { alloc } {
+    if not es_suma(ref f, n) {
+        s.son.push(n);
+        return;
+    }
+    sumandos(ref f, hijo(ref f, n, 0), mut s);
+    s.signos.push(ficha(ref f, n));
+    s.son.push(hijo(ref f, n, 1));
+}
+
+fn es_to_text(f: ref Fuente, n: U32) -> Bool {
+    forma(ref f, n) == Forma.Metodo and cuantos(ref f, n) == 1 and palabra(ref f, dato(ref f, n)) == "to_text"
+}
+
+/// Si lo que se suma son textos: si uno lo es, lo son todos.
+fn de_textos(f: ref Fuente, s: ref Suma) -> Bool {
+    any(forma(ref f, n) in [Forma.Texto, Forma.TextoF] or es_to_text(ref f, n) for n in s.son)
+}
+
+/// La última ficha de `n`, el último de los que se suman, que empieza en `a`.
+fn acaba_el(f: ref Fuente, n: U32, a: U64) -> U64 {
+    let mut k = a;
+    if forma(ref f, n) == Forma.Texto { return a; }
+    if forma(ref f, n) == Forma.TextoF {
+        // Dentro puede haber otro.
+        let mut hondo: U64 = 1;
+        while hondo > 0 {
+            k += 1;
+            if es_signo(ref f, k, "f\"") { hondo += 1; }
+            if es_signo(ref f, k, "\"") { hondo -= 1; }
+        }
+        return k;
+    }
+    while true {
+        let clase = f.l.fichas[k].clase;
+        if es_signo(ref f, k, "(") or es_signo(ref f, k, "[") {
+            k = cierre(ref f, k) + 1;
+        } else if clase in [Clase.Nombre, Clase.Entero, Clase.Decimal]
+                or es_signo(ref f, k, ".")
+                or es_signo(ref f, k, "?") {
+            k += 1;
+        } else {
+            break;
+        }
+    }
+    k - 1
+}
+
+/// Cómo va `n`, uno de los que se suman, dentro de un `f"…"`, si ahí se lee bien: en una línea, sin otras comillas, sin llaves y
+/// sin cambiar nada con `mut`.
+fn en_hueco(f: ref Fuente, n: U32, a: U64, b: U64) -> Option[Text] effects { alloc } {
+    let que = forma(ref f, n);
+    let metodo = que in [Forma.Metodo, Forma.Miembro];
+    if b < a or ficha(ref f, n) > b or metodo and dato(ref f, n) > b { return None; }
+    let desde = f.l.fichas[a].desde;
+    let hasta = f.l.fichas[b].hasta;
+    if any(f.b[k] == 10 for k in desde..hasta) { return None; }
+    if que == Forma.TextoF { return Some(lexico.trozo_de(ref f.b, desde + 2, hasta - 1)); }
+    if que == Forma.Texto {
+        // `f"{{{x}}}"` se lee peor que `"{" + x + "}"`.
+        if any(f.b[k] in [123, 125] for k in desde..hasta) { return None; }
+        return Some(lexico.trozo_de(ref f.b, desde + 1, hasta - 1));
+    }
+    for k in a..b + 1 {
+        if f.l.fichas[k].clase in [Clase.Texto, Clase.Sigue] or es_signo(ref f, k, "{") or palabra(ref f, k) == "mut" {
+            return None;
+        }
+    }
+    let dentro = if es_to_text(ref f, n) {
+        sin_los_suyos(ref f, hijo(ref f, n, 0), a, ficha(ref f, n) - 1)
+    } else {
+        sin_los_suyos(ref f, n, a, b)
+    };
+    Some(f"{{{dentro}}}")
+}
+
+/// El `f"…"` de una tira, si se lee mejor que la suma.
+fn de_tira(f: ref Fuente, t: ref Tira) -> Option[Cambio] effects { alloc } {
+    let mejor = t.escriben > 0 or t.cuantos > 2 and t.escritos > 0;
+    if not mejor or t.cuantos < 2 or t.escritos == t.cuantos { return None; }
+    // Una suma se puede partir en líneas, y un `f"…"` no.
+    let partida = f.l.fichas[t.a].linea != f.l.fichas[t.b].linea;
+    if partida and f.l.fichas[t.a].columna + t.texto.len() + 4 > formato.ancho_de_linea() { return None; }
+    cambio(ref f, t.a, t.b, [f"f\"{t.texto}\""])
+}
+
+/// Los `f"…"` en los que se quedan los que se suman, desde el `k`.
+fn en_tiras(f: ref Fuente, s: ref Suma, k: U64) -> List[Cambio] effects { alloc } {
+    let mut da: List[Cambio] = [];
+    let mut t = Tira { a: 0, b: 0, texto: "", cuantos: 0, escritos: 0, escriben: 0 };
+    for i in k..s.son.len() {
+        let n = s.son[i];
+        let a = if i == 0 { empieza_en(ref f, n) } else { s.signos[i - 1] + 1 };
+        let b = if i < s.signos.len() { s.signos[i] - 1 } else { acaba_el(ref f, n, a) };
+        let Some(x) = en_hueco(ref f, n, a, b) else {
+            if let Some(c) = de_tira(ref f, ref t) { da.push(c); }
+            t = Tira { a: 0, b: 0, texto: "", cuantos: 0, escritos: 0, escriben: 0 };
+            continue;
+        };
+        if t.a == 0 { t.a = a; }
+        t.b = b;
+        // `"" + x` no es mejor como `f"{x}"`.
+        if x.is_empty() { continue; }
+        t.texto += x;
+        t.cuantos += 1;
+        if forma(ref f, n) == Forma.Texto { t.escritos += 1; }
+        if forma(ref f, n) == Forma.TextoF or es_to_text(ref f, n) { t.escriben += 1; }
+    }
+    if let Some(c) = de_tira(ref f, ref t) { da.push(c); }
+    da
+}
+
+/// Las sumas que no son parte de otra, por orden, sin las que ya están dentro de un `f"…"`.
+fn sumas(f: ref Fuente) -> List[U32] effects { alloc } {
+    let mut de_otra = [false for _n in f.l.arbol.nodos];
+    for n, _nodo in f.l.arbol.nodos { if es_suma(ref f, n) { de_otra[hijo(ref f, n, 0)] = true; } }
+    let mut dentro: List[Bool] = [];
+    let mut hondo: U64 = 0;
+    for k, _ficha in f.l.fichas {
+        if es_signo(ref f, k, "f\"") { hondo += 1; }
+        if es_signo(ref f, k, "\"") { hondo -= 1; }
+        dentro.push(hondo > 0);
+    }
+    [n for n, _nodo in f.l.arbol.nodos if es_suma(ref f, n) and not de_otra[n] and not dentro[ficha(ref f, n)]]
+}
+
+/// `"a" + x.to_text() + "b"` es `f"a{x}b"`. Lo que no se lee bien ahí dentro se sigue sumando.
+fn con_valores(f: ref Fuente, n: U32) -> List[Cambio] effects { alloc } {
+    let mut s = Suma { son: [], signos: [] };
+    sumandos(ref f, n, mut s);
+    if not de_textos(ref f, ref s) { return []; }
+    // En el árbol, lo que lleva algo dentro va detrás. `t = t + " " + x` lo mira `con_mas`.
+    let fuera = forma(ref f, n + 1);
+    if fuera == Forma.Asigna
+            and hijo(ref f, n + 1, 1) == n
+            and sin_llamadas(ref f, hijo(ref f, n + 1, 0))
+            and iguales(ref f, hijo(ref f, n + 1, 0), s.son[0]) {
+        return [];
+    }
+    let mut da = en_tiras(ref f, ref s, 0);
+    // Unos paréntesis, para lo que ya es una sola cosa, sobran.
+    if da.len() == 1 and fuera == Forma.Parentesis and hijo(ref f, n + 1, 0) == n {
+        let a = ficha(ref f, n + 1);
+        let b = cierre(ref f, a);
+        let entero = da[0].desde == f.l.fichas[a + 1].desde and da[0].hasta == f.l.fichas[b - 1].hasta;
+        if entero and f.b[f.l.fichas[a].desde - 1] in [32, 40] {
+            if let Some(c) = cambio(ref f, a, b, [da[0].formas[0].copy()]) { da[0] = c; }
+        }
+    }
+    da
+}
+
+/// `t = t + a + b;`, si son textos, es `t += a + b;`. Con números no siempre: con decimales no da lo mismo.
+fn con_mas(f: ref Fuente, n: U32) -> Option[Cambio] effects { alloc } {
+    let igual = dato(ref f, n);
+    let lugar = hijo(ref f, n, 0);
+    let mut s = Suma { son: [], signos: [] };
+    sumandos(ref f, hijo(ref f, n, 1), mut s);
+    if palabra(ref f, igual) != "=" or s.son.len() < 3 or not de_textos(ref f, ref s) { return None; }
+    if not sin_llamadas(ref f, lugar) or not iguales(ref f, lugar, s.son[0]) { return None; }
+    let fin = acaba_en(ref f, s.signos[0]);
+    // Si algo cambia a mitad, el compilador junta los textos de dos en dos, y así pediría memoria una vez más.
+    if any(palabra(ref f, k) == "mut" for k in s.signos[0]..fin) { return None; }
+    let mut que = "";
+    let mut va = f.l.fichas[s.signos[0] + 1].desde;
+    for c in en_tiras(ref f, ref s, 1) {
+        que += lexico.trozo_de(ref f.b, va, c.desde);
+        que += c.formas[0];
+        va = c.hasta;
+    }
+    que += lexico.trozo_de(ref f.b, va, f.l.fichas[fin].hasta);
+    let mut c = cambio(ref f, igual, fin, [f"+= {que}"])?;
+    c.dicen = [en_una_linea(ref f"{copia(ref f, ficha(ref f, n), igual - 1)} += {que};")];
+    Some(c)
+}
+
 /// Lo que se escribe más corto, por orden. Si uno está dentro de otro, el de fuera se queda para la vuelta siguiente.
 fn cortos(f: ref Fuente) -> List[Cambio] effects { alloc } {
     let mut son: List[Cambio] = [];
+    for n in sumas(ref f) {
+        let mut suyos = con_valores(ref f, n);
+        while let Some(c) = suyos.pop() { pon_en_orden(mut son, c); }
+    }
     for n, nodo in f.l.arbol.nodos {
         let que = match nodo.forma {
-            Forma.Asigna => con_signo(ref f, n),
+            Forma.Asigna => {
+                let c = con_signo(ref f, n);
+                if c.is_some() { c } else { con_mas(ref f, n) }
+            },
             Forma.Binario => con_vacio(ref f, n),
             _ => mas_corto(ref f, n),
         };
@@ -1942,20 +2154,20 @@ fn de_fuente(
     // De cada línea de `nuevo`, cuál era al principio.
     let mut eran: List[U64] = [k + 1 for k in 0..count(c == 10 for c in fuente.bytes()) + 1];
     // Un aviso arreglado puede dar otro: sin una copia, sobra el efecto `alloc`. Los bucles, después, y los mínimos, al final: hay
-    // bucles que buscan el mayor con un `if`.
+    // bucles que buscan el mayor con un `if`. Un mínimo puede estar en una suma de textos: los cortos, otra vez.
     let mut paso: U64 = 0;
     // Los `match` que no se han podido cambiar.
     let mut no: List[Text] = [];
-    while paso < 5 {
+    while paso < 6 {
         let Some(t) = mira(ref ruta, ref nuevo, ref en, ref leer) else {
             return Err(f"{ruta} tiene errores: míralos con pacto check {ruta}");
         };
         let Some(f) = lee(ref nuevo, ref t) else { return Err(f"no puedo leer {ruta}"); };
         let mut cambia = false;
-        while paso < 5 and not cambia {
+        while paso < 6 and not cambia {
             let son = match paso {
                 0 => de_avisos(ref f, ref t.c.avisos),
-                1 => cortos(ref f),
+                1 | 5 => cortos(ref f),
                 2 => todos(ref f),
                 3 => menores(ref f),
                 _ => casos(ref f, ref no),
