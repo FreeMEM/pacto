@@ -187,6 +187,20 @@ fn es_de_valor(b: U8) -> Bool { b == 9 or (b >= 32 and b != 127) }
 
 fn es_visible(b: U8) -> Bool { b > 32 and b < 127 }
 
+/// Lo que puede llevar el nombre de un sitio, con su puerta. La coma, que RFC 3986 admite, no: así se escriben dos juntos.
+fn es_de_sitio(b: U8) -> Bool {
+    match b {
+        // ! $ % & ' ( ) * + - . : ; = [ ] _ ~
+        33 | 36 | 37 | 38 | 39 | 40 | 41 | 42 | 43 | 45 | 46 | 58 | 59 | 61 | 91 | 93 | 95 | 126 => true,
+        _ => es_cifra(b) or (minuscula(b) >= 97 and minuscula(b) <= 122),
+    }
+}
+
+fn es_sitio(t: ref Text) -> Bool effects { alloc } {
+    for b in t.bytes() { if not es_de_sitio(b) { return false; } }
+    true
+}
+
 /// Si de `de` a `a` hay algo y es todo letras de nombre.
 fn es_nombre(l: ref List[U8], de: U64, a: U64) -> Bool {
     for k in de..a { if not es_de_nombre(l[k]) { return false; } }
@@ -368,6 +382,7 @@ fn primera(l: ref List[U8], t: Tramo, con: U64) -> Result[Peticion, U16] effects
         while empieza < b and l[empieza] != 47 and l[empieza] != 63 { empieza += 1; }
         if empieza == k { return Err(400); }
         sitio = escrito(ref l, k, empieza, true);
+        if not es_sitio(ref sitio) { return Err(400); }
     }
     let parte = busca(ref l, 63, empieza, b);
     Ok(Peticion {
@@ -447,9 +462,7 @@ fn tras_cabeza(c: mut Conexion, p: mut Peticion, topes: ref Topes) -> Result[Boo
         }
     }
     if sitios > 1 or (sitios == 0 and not vieja) { return Err(400); }
-    for b in sitio.bytes() {
-        if not es_visible(b) or b == 47 or b == 63 or b == 35 or b == 64 or b == 44 { return Err(400); }
-    }
+    if not es_sitio(ref sitio) { return Err(400); }
     if p.sitio == "" { p.sitio = sitio; }
     if cierra { p.ultima = true; }
     if largos + a_trozos > 1 or (a_trozos > 0 and vieja) { return Err(400); }
