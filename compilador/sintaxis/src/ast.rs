@@ -570,8 +570,9 @@ pub enum ExprK {
     Match { subj: Box<Expr>, brazos: Vec<Brazo> },
     While { cond: Box<Expr>, cuerpo: Bloque },
     /// `par`: es un `par for` (F6), con las listas de `with mut` en las que escribe cada vuelta.
-    /// `cual`: en `for i, x in lista`, la `i`. `cambia`: en `for mut x in lista`, cada elemento se puede cambiar.
-    For { cual: Option<String>, cambia: bool, var: String, inicio: Box<Expr>, fin: Option<Box<Expr>>, cuerpo: Bloque, par: Option<Vec<(String, Pos)>> },
+    /// `cual`: en `for i, x in lista`, la `i`. `cambia`: en `for mut x in lista`, cada elemento se puede cambiar. `al_reves`: en
+    /// `for x in lista reversed`, del último al primero.
+    For { cual: Option<String>, cambia: bool, var: String, inicio: Box<Expr>, fin: Option<Box<Expr>>, al_reves: bool, cuerpo: Bloque, par: Option<Vec<(String, Pos)>> },
 }
 
 impl ExprK {

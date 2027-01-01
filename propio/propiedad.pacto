@@ -85,13 +85,7 @@ pub fn declara(c: mut Comprobador, nombre: U32, cambia: Bool, modo: U32, tipo: U
 
 /// La última variable que se ve con un nombre: su sitio en `vars`.
 pub fn busca(c: ref Comprobador, nombre: U32) -> Option[U32] {
-    let mut k = c.d.vivas.len();
-    while k > 0 {
-        k -= 1;
-        let v = c.d.vivas[k];
-        if c.d.vars[v].nombre == nombre { return Some(v); }
-    }
-    None
+    first(v for v in c.d.vivas reversed if c.d.vars[v].nombre == nombre)
 }
 
 /// La variable de la que cuelga un lugar (`a.b[i]` → `a`): su nodo, o 0.
@@ -395,9 +389,7 @@ pub fn presta_dentro(c: mut Comprobador, lugar: U32, en_bloque: Bool) effects { 
 /// no nombra `v`, y nada que se vea cuelga de ella.
 pub fn suelta_prestadas(c: mut Comprobador, n: U32, k: U64) effects { alloc } {
     let hondo = c.d.bloques.len();
-    let mut j = c.d.prestadas.len();
-    while j > 0 {
-        j -= 1;
+    for j in 0..c.d.prestadas.len() reversed {
         let p = c.d.prestadas[j].copy();
         if p.suya == 0 or p.hondo != hondo { return; }
         if cuelga_algo(ref c, p.suya) or queda_por_nombrar(mut c, n, k + 1, p.por) { continue; }

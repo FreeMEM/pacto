@@ -33,6 +33,14 @@ struct B<'p> {
     sitio: Option<(Pos, Lugar)>,
 }
 
+/// Un `for` sobre una lista: la variable que dice por cuál va, si la hay; la del elemento, lo que hace, y si el elemento se copia.
+struct De<'a> {
+    cual: Option<usize>,
+    var: usize,
+    cuerpo: &'a TBloque,
+    copia: bool,
+}
+
 /// Un bucle abierto: a dónde van su `break` y su `continue`, y lo que había abierto antes, que no se libera al salir.
 struct Bucle {
     fuera: BloqueId,
@@ -104,7 +112,7 @@ fn cambiadas(e: &TExpr, da: &mut Vec<LocalId>) -> bool {
         TK::Par(..) | TK::ParRango { .. } => false,
         TK::Llamada(_, args) => args.iter().all(|a| a.modo != Modo::Mut || apunta(&a.e, da)),
         TK::Metodo { nombre, recv, .. } => !CAMBIAN.contains(&nombre.as_str()) || apunta(recv, da),
-        TK::Bloque(b) | TK::Mientras(_, b) | TK::ParaRango(.., b) | TK::ParaLista { cuerpo: b, .. } => en(b, da),
+        TK::Bloque(b) | TK::Mientras(_, b) | TK::ParaRango(.., b, _) | TK::ParaLista { cuerpo: b, .. } => en(b, da),
         TK::Segun { subj, toma, .. } => !toma.contains(&true) || apunta(subj, da),
         TK::Si(_, t, o) => en(t, da) && o.as_ref().is_none_or(|o| en(o, da)),
         _ => true,
@@ -789,10 +797,15 @@ impl<'p> B<'p> {
                 self.cur = fuera;
                 Op::Const(Const::Unit)
             }
-            TK::ParaRango(v, a, b, cuerpo) => {
+            TK::ParaRango(v, a, b, cuerpo, al_reves) => {
                 let t = self.base_int(&self.f.locales[*v].ty.clone()).unwrap_or(I128);
                 let ao = self.op(a);
                 let bo = self.op(b);
+                if *al_reves {
+                    let ao = self.guardar(Valor::Usa(ao), TN::Int(t));
+                    self.emit(Instr::Asigna(Lugar::de(*v), Valor::Usa(bo)));
+                    return self.hacia_atras(&Lugar::de(*v), ao, t, |b, fuera| b.cuerpo_bucle(cuerpo, fuera, None));
+                }
                 let bo = self.guardar(Valor::Usa(bo), TN::Int(t));
                 self.emit(Instr::Asigna(Lugar::de(*v), Valor::Usa(ao)));
                 let (cab, dentro, fuera) = (self.nuevo_bloque(), self.nuevo_bloque(), self.nuevo_bloque());
@@ -808,8 +821,21 @@ impl<'p> B<'p> {
                 self.cur = fuera;
                 Op::Const(Const::Unit)
             }
-            TK::ParaLista { cual, var, lista, cuerpo, copia } => {
+            TK::ParaLista { cual, var, lista, cuerpo, copia, al_reves } => {
                 let ll = self.lugar(lista);
+                let de = De { cual: *cual, var: *var, cuerpo, copia: *copia };
+                if *al_reves {
+                    let n = self.largo(&ll, e.pos);
+                    let i = self.guardar(Valor::Usa(n), TN::Int(U64));
+                    let Op::Lugar(il) = i.clone() else { unreachable!() };
+                    return self.hacia_atras(&il, Op::Const(Const::Int(0, U64)), U64, |b, fuera| {
+                        // La lista puede haberse quedado corta.
+                        if *copia {
+                            b.check(Check::Indice { lista: ll.clone(), i: i.clone(), del_final: false, pos: e.pos });
+                        }
+                        b.con_elemento(&de, &ll, &i, fuera);
+                    });
+                }
                 let i = self.guardar(Valor::Usa(Op::Const(Const::Int(0, U64))), TN::Int(U64));
                 let Op::Lugar(il) = i.clone() else { unreachable!() };
                 // El cuerpo no cambia la lista (E0505): su largo se lee una vez, antes del bucle.
@@ -824,22 +850,7 @@ impl<'p> B<'p> {
                 let c = self.guardar(Valor::Cmp("<", i.clone(), n, TN::Int(U64)), TN::Bool);
                 self.f.bloques[self.cur].fin = Fin::Si(c, dentro, fuera);
                 self.cur = dentro;
-                if let Some(c) = cual {
-                    self.emit(Instr::Asigna(Lugar::de(*c), Valor::Usa(i.clone())));
-                }
-                let elem = ll.con(Proy::Indice(i.clone()));
-                let vt = self.f.locales[*var].ty.clone();
-                if *copia {
-                    let v = if self.prog.es_copia(&vt) { Valor::Usa(Op::Lugar(elem)) } else { Valor::Copia(elem) };
-                    self.emit(Instr::Asigna(Lugar::de(*var), v));
-                    if self.libera(&vt) {
-                        self.emit(Instr::Bandera(*var, true));
-                    }
-                } else {
-                    self.emit(Instr::Asigna(Lugar::de(*var), Valor::Direccion(elem)));
-                }
-                let suya = (*copia && self.libera(&vt)).then_some(*var);
-                self.cuerpo_bucle(cuerpo, fuera, suya);
+                self.con_elemento(&de, &ll, &i, fuera);
                 let uno = Op::Const(Const::Int(1, U64));
                 self.emit(Instr::Asigna(il.clone(), Valor::Arit("+", i, uno, U64)));
                 self.f.bloques[self.cur].fin = Fin::Salta(cab);
@@ -847,6 +858,43 @@ impl<'p> B<'p> {
                 Op::Const(Const::Unit)
             }
         }
+    }
+
+    /// Una vuelta de un `for` sobre una lista: `var` es su elemento `i`.
+    fn con_elemento(&mut self, de: &De, lista: &Lugar, i: &Op, fuera: BloqueId) {
+        if let Some(c) = de.cual {
+            self.emit(Instr::Asigna(Lugar::de(c), Valor::Usa(i.clone())));
+        }
+        let elem = lista.con(Proy::Indice(i.clone()));
+        let vt = self.f.locales[de.var].ty.clone();
+        if de.copia {
+            let v = if self.prog.es_copia(&vt) { Valor::Usa(Op::Lugar(elem)) } else { Valor::Copia(elem) };
+            self.emit(Instr::Asigna(Lugar::de(de.var), v));
+            if self.libera(&vt) {
+                self.emit(Instr::Bandera(de.var, true));
+            }
+        } else {
+            self.emit(Instr::Asigna(Lugar::de(de.var), Valor::Direccion(elem)));
+        }
+        let suya = (de.copia && self.libera(&vt)).then_some(de.var);
+        self.cuerpo_bucle(de.cuerpo, fuera, suya);
+    }
+
+    /// Un `for` con `reversed`. `va` empieza uno por encima del mayor, y cada vuelta le quita uno antes de hacer `pasa`, hasta
+    /// llegar a `menor`.
+    fn hacia_atras(&mut self, va: &Lugar, menor: Op, t: IntT, pasa: impl FnOnce(&mut Self, BloqueId)) -> Op {
+        let (cab, dentro, fuera) = (self.nuevo_bloque(), self.nuevo_bloque(), self.nuevo_bloque());
+        self.f.bloques[self.cur].fin = Fin::Salta(cab);
+        self.cur = cab;
+        let c = self.guardar(Valor::Cmp("<", menor, Op::Lugar(va.clone()), TN::Int(t)), TN::Bool);
+        self.f.bloques[self.cur].fin = Fin::Si(c, dentro, fuera);
+        self.cur = dentro;
+        let uno = Op::Const(Const::Int(1, t));
+        self.emit(Instr::Asigna(va.clone(), Valor::Arit("-", Op::Lugar(va.clone()), uno, t)));
+        pasa(self, fuera);
+        self.f.bloques[self.cur].fin = Fin::Salta(cab);
+        self.cur = fuera;
+        Op::Const(Const::Unit)
     }
 
     /// Como `propio`, para un valor ya calculado: un lugar que no es un temporal se copia.

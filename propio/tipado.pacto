@@ -25,6 +25,7 @@ fn modo(m: U32) -> Text { if m == 1 { "ref" } else if m == 2 { "mut" } else { "o
 fn dice(t: ref Tipador, n: U32) -> Text effects { alloc } {
     let d = t.nodos[n].dato;
     let otro = t.nodos[n].otro;
+    let atras = if otro & 2 == 2 { " reversed" } else { "" };
     match t.nodos[n].que {
         Que.Nada => "nada",
         Que.Entero => f"entero {t.textos[d]}",
@@ -64,12 +65,12 @@ fn dice(t: ref Tipador, n: U32) -> Text effects { alloc } {
         Que.Segun => f"segun {d} {otro}",
         Que.Brazo => if d == 1 { "brazo toma" } else { "brazo" },
         Que.Mientras => "mientras",
-        Que.ParaRango => f"para_rango {d}",
+        Que.ParaRango => f"para_rango {d}{atras}",
         Que.ParRango => f"par_rango {d}",
         Que.Con => f"con {d}",
         // La pone `propio.reparto`, después.
         Que.Reparte => "reparte",
-        Que.ParaLista => f"para_lista {d} {otro}",
+        Que.ParaLista => f"para_lista {d} {otro & 1}{atras}",
         Que.EnTexto => "en_texto",
         Que.Rellena => "rellena",
         Que.Nulo => "nulo",

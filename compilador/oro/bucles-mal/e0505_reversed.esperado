@@ -1,0 +1,19 @@
+--- stdout
+--- stderr
+error[E0505] 'm' se está recorriendo con for: no se puede cambiar dentro del bucle
+  --> compilador/oro/bucles-mal/e0505_reversed.pacto:9:44 (en f)
+   |     for x in m.l reversed { if x == 3 { m.l.truncate(1); } }
+   |                                            ^
+  arreglo: guarda los cambios en otra variable y aplícalos al salir del bucle
+error[E0505] lo que recorre este 'for mut' solo se toca por 't' hasta que acabe, y aquí se llega por 'm'
+  --> compilador/oro/bucles-mal/e0505_reversed.pacto:10:33 (en f)
+   |     for mut t in m.t reversed { m.t.push("a" + t); }
+   |                                 ^
+  arreglo: usa 't', o guarda antes del bucle lo que haga falta de 'm'
+error[E0707] 'for mut' cambia los elementos de una lista, y esto es un rango a..b
+  --> compilador/oro/bucles-mal/e0505_reversed.pacto:13:29 (en g)
+   | fn g(n: U64) { for mut i in 0..n reversed { i += 1; } }
+   |                             ^
+  arreglo: quita el mut: for i in a..b
+--- código
+1

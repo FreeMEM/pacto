@@ -771,6 +771,11 @@ impl Parser {
             if self.eat_p("..").is_some() {
                 fin = Some(Box::new(self.expr(true)?));
             }
+            let suya = self.cur().pos;
+            let al_reves = self.al_reves();
+            if al_reves && es_par {
+                return Err(sintaxis("un par for no va en orden: quita 'reversed'", suya));
+            }
             let mut par = None;
             if es_par {
                 let mut con = Vec::new();
@@ -785,7 +790,7 @@ impl Parser {
                 par = Some(con);
             }
             let cuerpo = self.block()?;
-            return Ok(Stmt::Expr { expr: Expr { k: ExprK::For { cual, cambia, var, inicio, fin, cuerpo, par }, pos }, semi: false, pos });
+            return Ok(Stmt::Expr { expr: Expr { k: ExprK::For { cual, cambia, var, inicio, fin, al_reves, cuerpo, par }, pos }, semi: false, pos });
         }
         // Una sentencia que empieza por un bloque acaba con él: un '[', un '(' o un '-' detrás empiezan otra.
         let bloque = self.at_kw("if") || self.at_kw("match") || self.at_kw("unsafe") || self.at_p("{");
@@ -1083,6 +1088,7 @@ impl Parser {
         let inicio = Box::new(self.expr(false)?);
         self.sin_final("un for")?;
         let fin = if self.eat_p("..").is_some() { Some(Box::new(self.expr(false)?)) } else { None };
+        let al_reves = self.al_reves();
         let mut cuerpo = Bloque { stmts: que, cola: None, pos: suya };
         if let Some(si) = self.eat_kw("if") {
             let k = ExprK::If { cond: Box::new(self.expr(false)?), then: Bloque { pos: si, ..cuerpo }, els: None };
@@ -1091,9 +1097,16 @@ impl Parser {
         self.expect_p(cierre)?;
         let stmts = vec![
             Stmt::Let { nombre: nombre.into(), mutable: true, ann: None, valor: nace, pos },
-            Stmt::Expr { expr: Expr { k: ExprK::For { cual, cambia: false, var, inicio, fin, cuerpo, par: None }, pos: suya }, semi: true, pos: suya },
+            Stmt::Expr { expr: Expr { k: ExprK::For { cual, cambia: false, var, inicio, fin, al_reves, cuerpo, par: None }, pos: suya }, semi: true, pos: suya },
         ];
         Ok(bloque(Bloque { stmts, cola: Some(Box::new(Expr { k: ExprK::Var(nombre.into()), pos })), pos }))
+    }
+
+    /// El `reversed` de un `for`, si está: solo es palabra clave detrás de lo que se recorre.
+    fn al_reves(&mut self) -> bool {
+        let esta = matches!(&self.cur().tk, Tk::Ident(n) if n == "reversed");
+        self.i += esta as usize;
+        esta
     }
 
     /// `a..=b` solo va detrás de un `in` que pregunta y en un caso de un `match`.

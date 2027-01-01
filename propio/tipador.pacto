@@ -377,12 +377,7 @@ pub fn en_sus_campos(c: mut Comprobador, n: U32) -> List[U32] effects { alloc } 
 
 /// La variable que se ve con un nombre, más 1; 0 si no hay.
 fn busca(t: ref Tipador, nombre: U32) -> U32 {
-    let mut k = t.vivas.len();
-    while k > 0 {
-        k -= 1;
-        if t.locales[t.vivas[k]].nombre == nombre { return t.vivas[k] + 1; }
-    }
-    0
+    first(viva + 1 for viva in t.vivas reversed if t.locales[viva].nombre == nombre).unwrap_or(0)
 }
 
 fn olvida(t: mut Tipador, hasta: U64) { t.vivas.truncate(hasta); }
@@ -1520,7 +1515,8 @@ fn para(t: mut Tipador, n: U32) -> U32 effects { alloc } {
     let inicio = hijo(ref t.c, n, 0);
     let fin = hijo(ref t.c, n, 1);
     let dentro_de = hijo(ref t.c, n, 2);
-    let lista = hijo(ref t.c, n, 3);
+    let lista = analizador.lista_de_par(ref t.c.l, n);
+    let atras: U32 = if analizador.al_reves(ref t.c.l, n) { 2 } else { 0 };
     let nombre = base.nombre_del_dato(mut t.c, n);
     let unidad = t.c.t.b.unidad;
     let antes = t.vivas.len();
@@ -1543,7 +1539,7 @@ fn para(t: mut Tipador, n: U32) -> U32 effects { alloc } {
         let mut todos = [l, b];
         if en_cual != 0 { todos.push(pon(mut t, Que.Con, 0, f, cual, [])); }
         let da = pon(mut t, Que.ParaLista, unidad, f, v, todos);
-        if copia { t.nodos[da].otro = 1; }
+        t.nodos[da].otro = if copia { atras + 1 } else { atras };
         return da;
     }
     let mut con: List[U32] = [];
@@ -1562,7 +1558,9 @@ fn para(t: mut Tipador, n: U32) -> U32 effects { alloc } {
     let mut todos = [a, b, bloque(mut t, dentro_de, 0, true)];
     olvida(mut t, antes);
     todos += con;
-    pon(mut t, if lista == 0 { Que.ParaRango } else { Que.ParRango }, unidad, f, v, todos)
+    let da = pon(mut t, if lista == 0 { Que.ParaRango } else { Que.ParRango }, unidad, f, v, todos);
+    t.nodos[da].otro = atras;
+    da
 }
 
 /// Un nodo y todo lo que lleva, otra vez.
@@ -1609,6 +1607,7 @@ fn para_mut(t: mut Tipador, n: U32) -> U32 effects { alloc } {
     let b = bloque(mut t, hijo(ref t.c, n, 2), 0, true);
     olvida(mut t, antes);
     let da = pon(mut t, Que.ParaRango, unidad, f, i, [desde, hasta, b]);
+    t.nodos[da].otro = if analizador.al_reves(ref t.c.l, n) { 2 } else { 0 };
     if todos.is_empty() { return da; }
     todos.push(da);
     pon(mut t, Que.Bloque, unidad, f, 1, todos)

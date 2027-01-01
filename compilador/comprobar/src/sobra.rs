@@ -236,7 +236,7 @@ impl<'a> Mira<'a> {
                 self.expr(cond);
                 self.bloque(cuerpo);
             }
-            ExprK::For { cual, cambia, var, inicio, fin, cuerpo, par } => {
+            ExprK::For { cual, cambia, var, inicio, fin, cuerpo, par, .. } => {
                 self.expr(inicio);
                 if *cambia {
                     self.cambia(inicio);

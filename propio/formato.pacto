@@ -162,6 +162,9 @@ fn toca(e: ref Escritor, v: Text) -> Bool {
     c in [Clase.Signo, Clase.Clave] and e.f[e.i].texto == v
 }
 
+/// Si toca el `reversed` de un `for`, que no es una clave: detrás de lo que se recorre no puede ir otro nombre.
+fn es_del_reves(e: ref Escritor) -> Bool { e.f[e.i].clase == Clase.Nombre and e.f[e.i].texto == "reversed" }
+
 /// Pasa por delante de la ficha que toca.
 fn pasa(e: mut Escritor) {
     let linea = e.f[e.i].linea;
@@ -443,10 +446,10 @@ fn cuenta(e: mut Escritor, n: U32, doble: Bool) effects { alloc } {
     expresion(mut e, x);
     pieza(mut e, Que.Mete);
     if doble { pieza(mut e, Que.Mete); }
-    for k in 0..suyos.len() {
+    for suyo in suyos reversed {
         salto(mut e, Que.Linea, false);
         pon_y_espacio(mut e);
-        expresion(mut e, suyos[suyos.len() - 1 - k]);
+        expresion(mut e, suyo);
     }
     if doble { pieza(mut e, Que.Saca); }
     pieza(mut e, Que.Saca);
@@ -502,6 +505,10 @@ fn cada(e: mut Escritor, n: U32, k: U64) effects { alloc } {
     if hijo(ref e, n, k + 2) != 0 {
         pon(mut e);
         expresion(mut e, hijo(ref e, n, k + 2));
+    }
+    if es_del_reves(ref e) {
+        espacio(mut e);
+        pon(mut e);
     }
     let si = hijo(ref e, n, k + 3);
     if si != 0 {
@@ -602,6 +609,7 @@ fn para(e: mut Escritor, n: U32) effects { alloc } {
         condicion(mut e, hijo(ref e, n, 1));
     }
     espacio(mut e);
+    if es_del_reves(ref e) { pon_y_espacio(mut e); }
     let escribe = hijo(ref e, n, 3);
     if escribe != 0 and cuantos(ref e, escribe) > 0 {
         pon_y_espacio(mut e);

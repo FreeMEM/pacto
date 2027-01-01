@@ -53,12 +53,7 @@ fn dobla(a: ref Largo, veces: U64) -> Largo effects { alloc } {
 /// Menos de 0 si `a` es menor, 0 si son iguales y más si es mayor.
 fn compara(a: ref Largo, b: ref Largo) -> I64 {
     if a.n.len() != b.n.len() { return if a.n.len() < b.n.len() { -1 } else { 1 }; }
-    let mut k = a.n.len();
-    while k > 0 {
-        k -= 1;
-        if a.n[k] != b.n[k] { return if a.n[k] < b.n[k] { -1 } else { 1 }; }
-    }
-    0
+    first(if a.n[k] < b.n[k] { -1 } else { 1 } for k in 0..a.n.len() reversed if a.n[k] != b.n[k]).unwrap_or(0)
 }
 
 /// Quita `b`, que no es mayor.

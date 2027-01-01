@@ -139,6 +139,17 @@ impl Hechos {
         }
     }
 
+    /// Lo que se sabe de otros por pasar por `t`, que va a olvidarse: con `a <= t` y `t < b`, `a < b`.
+    fn encadena(&mut self, t: Termino) {
+        let nuevos: Vec<Hecho> = self
+            .0
+            .iter()
+            .filter(|p| p.b == t)
+            .flat_map(|p| self.desde(t).iter().filter(|q| q.b != p.a).map(|q| Hecho { a: p.a, b: q.b, estricto: p.estricto || q.estricto }))
+            .collect();
+        nuevos.into_iter().for_each(|h| self.mete(h));
+    }
+
     /// Mete también los de otra lista.
     fn junta(&mut self, otros: &Hechos) {
         if self.0.is_empty() {
@@ -1104,6 +1115,30 @@ impl Analisis<'_> {
         }
     }
 
+    /// Lo que se sabe de `x`, que pasa a ser `s + k`, o `s - k` si no `sube`, por lo que se sabe de `s`. Si `s < n`, `s + 1 <= n`; y
+    /// si `n < s`, `n <= s - 1`. En `s -= k`, lo que no pasaba de algo sigue sin pasar.
+    fn corre(&self, e: &Estado, s: Termino, x: Termino, sube: bool, k: Option<Iv>, nuevos: &mut Vec<Hecho>) {
+        let Some(k) = k else { return };
+        let (uno, la_misma) = (k == (1, 1), s == x);
+        if !uno && !la_misma {
+            return;
+        }
+        for h in e.hechos.0.iter().filter(|h| h.a == s && h.b != x) {
+            if sube && uno && h.estricto {
+                nuevos.push(Hecho { a: x, b: h.b, estricto: false });
+            } else if !sube && la_misma {
+                nuevos.push(Hecho { a: x, b: h.b, estricto: h.estricto || k.0 >= 1 });
+            }
+        }
+        for h in e.hechos.0.iter().filter(|h| h.b == s && h.a != x) {
+            if !sube && uno && h.estricto {
+                nuevos.push(Hecho { a: h.a, b: x, estricto: false });
+            } else if sube && la_misma {
+                nuevos.push(Hecho { a: h.a, b: x, estricto: h.estricto || k.0 >= 1 });
+            }
+        }
+    }
+
     fn paso(&self, e: &mut Estado, ins: &Instr) {
         match ins {
             Instr::Asigna(l, v) => {
@@ -1240,6 +1275,7 @@ impl Analisis<'_> {
                                         && lo(o) >= 0
                                     {
                                         nuevos.push(Hecho { a: st, b: xt, estricto: lo(o) >= 1 });
+                                        self.corre(e, st, xt, true, o, &mut nuevos);
                                     }
                                 }
                             }
@@ -1248,6 +1284,7 @@ impl Analisis<'_> {
                                     && lo(ib) >= 0
                                 {
                                     nuevos.push(Hecho { a: xt, b: at, estricto: lo(ib) >= 1 });
+                                    self.corre(e, at, xt, false, ib, &mut nuevos);
                                 }
                             }
                             // No pasa de ninguno de los dos, o no baja de ninguno.
@@ -1310,6 +1347,7 @@ impl Analisis<'_> {
                     _ => mide,
                 };
                 let iv = iv.zip(ya).and_then(|(a, b)| corta(a, b)).or(iv).or(ya);
+                e.hechos.encadena(xt);
                 self.olvida_termino(e, xt);
                 self.olvida_termino(e, Termino::Largo(x));
                 self.fija(e, x, iv);

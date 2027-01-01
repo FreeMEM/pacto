@@ -261,14 +261,15 @@ pub enum TK {
     /// Cada brazo: su patrón, lo que hace y su condición, si la lleva.
     Segun { subj: Box<TExpr>, brazos: Vec<(TPatron, TExpr, Option<TExpr>)>, copia: bool, mueve: bool, toma: Vec<bool> },
     Mientras(Box<TExpr>, TBloque),
-    ParaRango(usize, Box<TExpr>, Box<TExpr>, TBloque),
+    /// El último: del mayor al menor.
+    ParaRango(usize, Box<TExpr>, Box<TExpr>, TBloque, bool),
     /// `par for` (F6), con las listas de `with mut`. `pacto_mir` saca su cuerpo a una función y deja un `Par`.
     ParRango { var: usize, desde: Box<TExpr>, hasta: Box<TExpr>, cuerpo: TBloque, con: Vec<usize> },
     /// Reparte un rango (los dos primeros argumentos) entre los hilos: cada uno llama a la función con su trozo.
     Par(String, Vec<TArg>),
     /// `copia`: el cuerpo cambia la lista, así que cada elemento se copia en vez de mirarlo. `cual`: la variable que dice por
     /// cuál va, si la hay.
-    ParaLista { cual: Option<usize>, var: usize, lista: Box<TExpr>, cuerpo: TBloque, copia: bool },
+    ParaLista { cual: Option<usize>, var: usize, lista: Box<TExpr>, cuerpo: TBloque, copia: bool, al_reves: bool },
     /// El texto de un valor (`to_text`, y lo que se da a una llave donde pide texto).
     ATexto(Box<TExpr>),
     /// `Array.fill(v)` (0.2): un Array (el tipo de la expresión) con todos sus elementos iguales a `v`.
@@ -535,7 +536,7 @@ impl TExpr {
     /// Los bloques que lleva directamente.
     pub fn bloques(&self, f: &mut dyn FnMut(&TBloque)) {
         match &self.k {
-            TK::Bloque(b) | TK::Mientras(_, b) | TK::ParaRango(_, _, _, b) | TK::ParRango { cuerpo: b, .. } | TK::ParaLista { cuerpo: b, .. } => f(b),
+            TK::Bloque(b) | TK::Mientras(_, b) | TK::ParaRango(_, _, _, b, _) | TK::ParRango { cuerpo: b, .. } | TK::ParaLista { cuerpo: b, .. } => f(b),
             TK::Si(_, a, b) => {
                 f(a);
                 if let Some(b) = b {
@@ -602,7 +603,7 @@ impl TExpr {
                 f(c);
                 bloque(b, f);
             }
-            TK::ParaRango(_, a, b, c) | TK::ParRango { desde: a, hasta: b, cuerpo: c, .. } => {
+            TK::ParaRango(_, a, b, c, _) | TK::ParRango { desde: a, hasta: b, cuerpo: c, .. } => {
                 f(a);
                 f(b);
                 bloque(c, f);
@@ -670,7 +671,7 @@ impl TExpr {
                 f(c);
                 bloque(b, f);
             }
-            TK::ParaRango(_, a, b, c) | TK::ParRango { desde: a, hasta: b, cuerpo: c, .. } => {
+            TK::ParaRango(_, a, b, c, _) | TK::ParRango { desde: a, hasta: b, cuerpo: c, .. } => {
                 f(a);
                 f(b);
                 bloque(c, f);
@@ -685,7 +686,7 @@ impl TExpr {
     /// Los bloques directos de la expresión.
     pub fn bloques_mut(&mut self, f: &mut dyn FnMut(&mut TBloque)) {
         match &mut self.k {
-            TK::Bloque(b) | TK::Mientras(_, b) | TK::ParaRango(_, _, _, b) | TK::ParRango { cuerpo: b, .. } | TK::ParaLista { cuerpo: b, .. } => f(b),
+            TK::Bloque(b) | TK::Mientras(_, b) | TK::ParaRango(_, _, _, b, _) | TK::ParRango { cuerpo: b, .. } | TK::ParaLista { cuerpo: b, .. } => f(b),
             TK::Si(_, t, e) => {
                 f(t);
                 if let Some(e) = e {
@@ -1910,8 +1911,8 @@ impl<'p> Tipador<'p> {
                 let b = self.bloque(cuerpo, None, true, false);
                 self.mk(TK::Mientras(caja(c), b), TN::Unit, pos)
             }
-            ExprK::For { cual, cambia: true, var, inicio, fin: None, cuerpo, .. } => self.para_mut(cual.as_deref().unwrap_or(""), var, inicio, cuerpo, pos),
-            ExprK::For { cual, var, inicio, fin, cuerpo, par, .. } => {
+            ExprK::For { cual, cambia: true, var, inicio, fin: None, al_reves, cuerpo, .. } => self.para_mut(cual.as_deref().unwrap_or(""), var, inicio, *al_reves, cuerpo, pos),
+            ExprK::For { cual, var, inicio, fin, al_reves, cuerpo, par, .. } => {
                 if let Some(f) = fin {
                     let con: Option<Vec<usize>> = par.as_ref().map(|c| c.iter().filter_map(|(n, _)| self.buscar(n)).collect());
                     let (a, b) = self.lados(inicio, f, None, false);
@@ -1926,7 +1927,7 @@ impl<'p> Tipador<'p> {
                     if let Some(con) = con {
                         return self.mk(TK::ParRango { var: v, desde: caja(a), hasta: caja(b), cuerpo: c, con }, TN::Unit, pos);
                     }
-                    return self.mk(TK::ParaRango(v, caja(a), caja(b), c), TN::Unit, pos);
+                    return self.mk(TK::ParaRango(v, caja(a), caja(b), c, *al_reves), TN::Unit, pos);
                 }
                 let l = self.expr(inicio, None, false, false);
                 let el = match self.base(&l.ty) {
@@ -1939,7 +1940,7 @@ impl<'p> Tipador<'p> {
                 let v = self.declarar(var, el, false, if copia { Clase::Propia } else { Clase::Vista }, pos);
                 let c = self.bloque(cuerpo, None, true, false);
                 self.ambitos.pop();
-                self.mk(TK::ParaLista { cual, var: v, lista: caja(l), cuerpo: c, copia }, TN::Unit, pos)
+                self.mk(TK::ParaLista { cual, var: v, lista: caja(l), cuerpo: c, copia, al_reves: *al_reves }, TN::Unit, pos)
             }
             ExprK::Match { subj, brazos } => {
                 let de_unsafe = matches!(subj.k, ExprK::Unsafe { .. });
@@ -2174,7 +2175,7 @@ impl<'p> Tipador<'p> {
 
     /// Un índice conserva su tipo: uno negativo es R0004 (fuera de la lista), como en el intérprete.
     /// `for i, mut x in l`: un `for i in 0..l.len()` en el que `x` es `l[i]`. Los índices de `l` se calculan una vez, antes.
-    fn para_mut(&mut self, cual: &str, var: &str, lista: &Expr, cuerpo: &Bloque, pos: Pos) -> TExpr {
+    fn para_mut(&mut self, cual: &str, var: &str, lista: &Expr, al_reves: bool, cuerpo: &Bloque, pos: Pos) -> TExpr {
         let mut l = self.expr(lista, None, false, false);
         let el = match self.base(&l.ty) {
             TN::List(a) | TN::Array(a, _) => *a,
@@ -2193,7 +2194,7 @@ impl<'p> Tipador<'p> {
         let hasta = self.mk(TK::Metodo { nombre: "len".into(), recv: caja(l), args: vec![] }, TN::Int(U64), en);
         let c = self.bloque(cuerpo, None, true, false);
         self.ambitos.pop();
-        let da = self.mk(TK::ParaRango(i, caja(desde), caja(hasta), c), TN::Unit, pos);
+        let da = self.mk(TK::ParaRango(i, caja(desde), caja(hasta), c, al_reves), TN::Unit, pos);
         self.tras(antes, da)
     }
 
