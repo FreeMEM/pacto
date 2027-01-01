@@ -757,7 +757,7 @@ El compilador está en Rust (`compilador/`). `pacto check`, `run`, `resumen`, `e
 ```
 pacto check   programa.pacto [--json]
 pacto run     programa.pacto [--json] [--root CARPETA] [--deny LLAVE] [--allow Run]
-pacto build   programa.pacto [-o SALIDA] [--target x86_64|aarch64|wasm32-wasip1] [--emit-llvm]
+pacto build   programa.pacto [-o SALIDA] [--target x86_64|aarch64|wasm32-wasip1] [--emit-llvm] [--deprisa]
 pacto modelo  programa.pacto [--comprobaciones]
 ```
 
@@ -774,6 +774,8 @@ pacto modelo  programa.pacto [--comprobaciones]
 **Lo que Pacto sabe, se lo dice a LLVM.** Como dos préstamos de lo mismo con `mut` no pueden ir a la vez (E0505), todos los parámetros prestados llevan `noalias`, y los prestados con `ref`, además `readonly`. Una lista prestada con `ref` no cambia mientras dura la llamada, así que su cabecera (dónde están sus datos y cuántos hay) se lee una vez al entrar; y un `for` lee una vez el largo de la lista que recorre, porque el cuerpo no puede cambiarla. Nada de eso añade comportamiento indefinido: ni `fast-math`, ni `nsw`/`nuw`/`inbounds` sin demostración.
 
 **El prototipo de Python**, de 0.1 (`especificacion-pacto-0.1.md`), ya no está en el repositorio (desde F4). Lo que respondía a cada programa sigue en `compilador/oro/casos/`, y el compilador da lo mismo.
+
+**Compilar deprisa.** `pacto build --deprisa` reparte un programa grande en trozos y los compila a la vez, uno por núcleo. El programa hace lo mismo, pero va algo más lento. Es para mientras se trabaja; lo que se publica, sin ella. `PACTO_TROZOS` dice en cuántos trozos. Con un programa corto no cambia nada. `pacto run` lo hace siempre que tiene que compilar, que es cuando el programa usa código de fuera.
 
 **La pila** de un programa compilado es de 256 MB, también la de cada hilo de un `par for`, y solo ocupa memoria lo que se usa. Ahí viven los `Array` y lo que guarda cada llamada. Si se llena antes de las 10.000 llamadas anidadas, el programa para con R0009, sin línea: ni se cae ni escribe donde no es suyo. `pacto run` cuenta de otra manera: un programa con muchos `Array` grandes en llamadas anidadas puede acabar bien interpretado y parar compilado, y uno con decenas de expresiones entre una llamada y la siguiente, al revés. En WebAssembly son 8 MB y 2000 llamadas, porque la pila de quien lo ejecuta no se puede agrandar; si se llena, quien para el programa es el motor que lo ejecuta, con su propio error.
 

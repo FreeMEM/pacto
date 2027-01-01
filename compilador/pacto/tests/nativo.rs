@@ -41,10 +41,20 @@ pub fn compilar(programa: &str) -> PathBuf {
 
 /// Compila `programa` y devuelve el ejecutable y lo que `pacto build` dijo en la salida de errores (los avisos).
 pub fn compilar_con_avisos(programa: &str) -> (PathBuf, String) {
+    compilar_en(programa, 1)
+}
+
+/// Compila `programa` en `trozos` a la vez (con uno, entero).
+fn compilar_en(programa: &str, trozos: usize) -> (PathBuf, String) {
     let nombre = programa.replace('/', "__");
-    let salida = scratch().join(nombre.trim_end_matches(".pacto"));
-    let o = Command::new(env!("CARGO_BIN_EXE_pacto")).args(["build", programa, "-o"]).arg(&salida)
-        .env("PACTO_RT", biblioteca()).current_dir(repo()).output().unwrap();
+    let mut salida = scratch().join(nombre.trim_end_matches(".pacto"));
+    let mut c = Command::new(env!("CARGO_BIN_EXE_pacto"));
+    if trozos > 1 {
+        salida.as_mut_os_string().push(format!("-en{trozos}"));
+        c.env("PACTO_TROZOS", trozos.to_string());
+    }
+    c.args(["build", programa, "-o"]).arg(&salida).args((trozos > 1).then_some("--deprisa"));
+    let o = c.env("PACTO_RT", biblioteca()).current_dir(repo()).output().unwrap();
     assert!(o.status.success(), "pacto build {programa} falló:\n{}{}", String::from_utf8_lossy(&o.stdout), String::from_utf8_lossy(&o.stderr));
     (salida, String::from_utf8_lossy(&o.stderr).into_owned())
 }
@@ -216,8 +226,8 @@ fn como_el_caso(caso: &Path, bin: &Path, avisos: &str, raiz_f14: Option<&Path>) 
 }
 
 /// La carpeta con enlaces que necesita f14, como la monta `paridad.rs`.
-fn raiz_f14() -> PathBuf {
-    let r = scratch().join("raiz_f14");
+fn raiz_f14(de: &str) -> PathBuf {
+    let r = scratch().join(format!("raiz_f14{de}"));
     let _ = std::fs::remove_dir_all(&r);
     std::fs::create_dir_all(r.join("datos/sub")).unwrap();
     std::fs::create_dir_all(r.join("fuera")).unwrap();
@@ -235,8 +245,18 @@ const DISTINTOS_A_PROPOSITO: &[(&str, &str)] = &[
 
 #[test]
 fn ejemplos_dan_lo_mismo_que_el_interprete() {
+    ejemplos_en(1);
+}
+
+/// Con `--deprisa`, cada programa compilado en trozos da lo mismo. Aunque sean cortos: así casi todo se llama de uno a otro.
+#[test]
+fn a_trozos_dan_lo_mismo() {
+    ejemplos_en(4);
+}
+
+fn ejemplos_en(trozos: usize) {
     let casos_dir = repo().join("compilador/oro/casos");
-    let f14 = raiz_f14();
+    let f14 = raiz_f14(&trozos.to_string());
     let mut casos: Vec<PathBuf> = Vec::new();
     for prog in std::fs::read_dir(&casos_dir).unwrap() {
         let prog = prog.unwrap().path();
@@ -263,7 +283,7 @@ fn ejemplos_dan_lo_mismo_que_el_interprete() {
         if DISTINTOS_A_PROPOSITO.iter().any(|(c, _)| *c == cabeza) {
             continue;
         }
-        let (bin, avisos) = binarios.entry(programa.clone()).or_insert_with(|| compilar_con_avisos(&programa)).clone();
+        let (bin, avisos) = binarios.entry(programa.clone()).or_insert_with(|| compilar_en(&programa, trozos)).clone();
         if let Some(d) = como_el_caso(caso, &bin, &avisos, Some(&f14)) {
             distintos.push(d);
         }
@@ -510,7 +530,7 @@ fn node() -> Option<PathBuf> {
 /// Compila cada programa de los oros (y los de `flotante`, `vistas` y `arrays`) para `destino` y comprueba que da
 /// lo mismo que el intérprete. `lanzar(bin)` es la línea de shell que ejecuta el binario con sus argumentos.
 fn otro_destino_da_lo_mismo(destino: &str, rt: &Path, lanzar: impl Fn(&Path) -> String) {
-    let f14 = raiz_f14();
+    let f14 = raiz_f14(destino);
     let dir = scratch();
     let compilar = |programa: &str| {
         let bin = dir.join(format!("{}.{destino}", programa.replace('/', "__")));

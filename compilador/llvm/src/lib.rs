@@ -8,6 +8,7 @@ mod cuerpo;
 mod externo;
 mod funcion;
 mod tipos;
+pub mod trozos;
 
 use cuerpo::Cuerpo;
 use pacto_comprobar::tipos::{LLAMADAS, LLAMADAS_EN_WASM};

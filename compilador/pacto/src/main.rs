@@ -24,7 +24,7 @@ pub const USO: &str = "Uso:
   pacto explica programa.pacto
   pacto modelo  programa.pacto [--comprobaciones]
   pacto traza   programa.pacto [--root CARPETA] [--deny LLAVE ...] [--allow Run | Listen=PUERTA ...] [--stdin] [--limite SEGUNDOS] [--sin-ejecutar]
-  pacto build   programa.pacto [-o SALIDA] [--target x86_64|aarch64|wasm32-wasip1|amigaos4|morphos|powerpc] [--emit-llvm]
+  pacto build   programa.pacto [-o SALIDA] [--target x86_64|aarch64|wasm32-wasip1|amigaos4|morphos|powerpc] [--emit-llvm] [--deprisa]
   pacto fmt     [--root CARPETA] [--check | --ver] RUTA ...
   pacto enlazar BIBLIOTECA [--cabecera FICHERO.h ...] FUNCIÓN ...
   pacto --version
@@ -437,7 +437,8 @@ fn principal() -> ExitCode {
             eprintln!("{path} usa código de fuera: se compila para ejecutarlo, y así 'run' no da --json");
             return ExitCode::from(2);
         }
-        return ExitCode::from(construir::compilar_y_ejecutar(|bin| construir::compilar(&f, path, bin, Destino::nativo(), false), &como));
+        // Deprisa: aquí lo que se espera es a que arranque.
+        return ExitCode::from(construir::compilar_y_ejecutar(|bin| construir::compilar(&f, path, bin, Destino::nativo(), construir::Que::Deprisa), &como));
     }
     let stdin = std::io::stdin();
     let (_, r) = ejecutar(prog, f.tipado.as_ref().expect("sin errores hay tipos"), &como, opciones, limite, true, Box::new(std::io::stdout()), Box::new(stdin.lock()));

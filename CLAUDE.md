@@ -50,7 +50,7 @@ cd compilador && cargo tareas patio      # regenera patio/index.html y patio/pac
 cd compilador && cargo tareas fmt        # deja target/release/pacto-fmt, que lanza pacto fmt
 cd compilador && cargo tareas propio     # y target/release/pacto-orden: check y build en Pacto, con PACTO_PROPIO=1
 cd compilador && cargo tareas estudio    # regenera estudio/datos.json y estudio/index.html
-pacto build programa.pacto [-o SALIDA] [--target x86_64|aarch64|wasm32-wasip1] [--emit-llvm]
+pacto build programa.pacto [-o SALIDA] [--target x86_64|aarch64|wasm32-wasip1] [--emit-llvm] [--deprisa]
 bancos/medir.sh                          # Pacto contra C, C afinado y Rust; escribe bancos/RESULTADOS.md
 ```
 
@@ -89,6 +89,8 @@ bancos/medir.sh                          # Pacto contra C, C afinado y Rust; esc
 - Un `Array` lleva como mucho 65.536 elementos (E0702): vive en la pila. `TOPE_DE_ARRAY` en `comprobar/src/tipos.rs` y `cabe_en_la_pila` en `propio/base.pacto`.
 - La pila (hecho): 256 MB por hilo (`rt/src/pila.rs`). `main` agranda la del hilo principal; si no puede, corre en otro. Si se llena, un manejador de SIGSEGV dice R0009. Toda función que se escriba en LLVM lleva `#2` (`"probe-stack"`), que toca cada página que reserva: sin eso, un `Array` sin usar saltaba la guarda y se escribía en la pila de otro hilo. `la_pila_llena_para`, en `pacto/tests/nativo.rs`; `oro/pila/`.
 - Llamadas anidadas (hecho): 10.000 (`LLAMADAS` en `comprobar/src/tipos.rs`, `tope_de_llamadas` en `propio/base.pacto`), y 2000 en WASM. El intérprete de Rust mira además cuánta pila lleva (`PILA`). Con eso el compilador en Pacto llega a más de mil niveles (`lo_muy_anidado_se_compila`).
+- `--deprisa` (hecho): `llvm/src/trozos.rs` reparte el LLVM IR ya escrito en trozos y `construir.rs` lanza un clang por cada uno. Las funciones de menos de 6 KB escritas van copiadas (`available_externally`) en los trozos que las llaman: sin eso, un reproductor de Chipnotik iba hasta un 41 % más lento, y con eso, hasta un 12 %. Si `generar` escribe una clase de línea nueva (otra variable, otro enlace), hay que mirar si `repartir` la entiende: `a_trozos_dan_lo_mismo`, en `nativo.rs`. El compilador en Pacto acepta la opción y compila entero: Pacto no puede lanzar varios programas a la vez.
+- Casi todo el tiempo de compilar es de clang (62 de 66 segundos en Chipnotik), repartido entre miles de funciones. Acortar las trampas del LLVM IR, que son un 9 % de las líneas, solo quita un 3 %.
 - Comparar textos (hecho): `@pacto.iguales`, fija en cada programa (`IGUALES` en `llvm/src/lib.rs`, `iguales` en `propio/arranque.pacto`), mira los largos antes de llamar a `memcmp`. Nada de `memcmp` ni de `==` entre trozos de bytes que puedan estar los dos vacíos en `rt/`: con un puntero nulo y AVX-512 tarda 100 ns. `oro/textos/iguales.pacto`.
 - Lo que ocupa más de 128 bytes no es nunca un valor de LLVM (`Gen::grande` en `llvm/src/tipos.rs`, `grande` en `propio/moldes.pacto`): se maneja por su dirección (`lee`, `guarda`), se copia al recibirlo y se devuelve escribiéndolo en `%sale`. Como un solo valor, un `Array` de 16.384 números tardaba 10 segundos en compilar. Programas en `oro/grandes/`.
 - ARM64: `--target aarch64` necesita `gcc-aarch64-linux-gnu`, `libc6-dev-arm64-cross` (o `PACTO_SYSROOT`) y `lld`; `qemu-user` para probarlo (`aarch64_da_lo_mismo`; `cargo tareas probar` la salta si falta). En shiva falta.
