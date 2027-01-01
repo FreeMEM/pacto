@@ -49,6 +49,7 @@ fn fmt(e: &Expr, parent: u8) -> String {
         ExprK::Call { callee, args } => format!("{}({})", fmt(callee, 11), fmt_args(args)),
         ExprK::Method { recv, nombre, .. } if nombre == EN_TEXTO => fmt(recv, 11),
         ExprK::Method { recv, nombre, args } if nombre == TROZO => format!("{}[{}..{}]", fmt(recv, 11), fmt(&args[0].expr, 0), fmt(&args[1].expr, 0)),
+        ExprK::Extremo => String::new(),
         ExprK::Method { recv, nombre, args } if nombre == LLENA => format!("[{}; {}]", fmt(recv, 0), fmt(&args[0].expr, 0)),
         ExprK::Method { recv, nombre, args } => format!("{}.{nombre}({})", fmt(recv, 11), fmt_args(args)),
         ExprK::Try(x) => format!("{}?", fmt(x, 11)),

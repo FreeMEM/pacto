@@ -31,7 +31,7 @@ fn expr(e: &mut Expr, haz: &mut dyn FnMut(&mut Expr, bool)) {
 
 fn cada(e: &mut Expr, de_let: bool, haz: &mut dyn FnMut(&mut Expr, bool)) {
     match &mut e.k {
-        ExprK::Int(_) | ExprK::Float(_) | ExprK::Str(_) | ExprK::Bool(_) | ExprK::Unit | ExprK::Var(_) | ExprK::Cte { .. } => {}
+        ExprK::Int(_) | ExprK::Float(_) | ExprK::Str(_) | ExprK::Bool(_) | ExprK::Unit | ExprK::Extremo | ExprK::Var(_) | ExprK::Cte { .. } => {}
         ExprK::Old { expr: x, .. } | ExprK::Unary { expr: x, .. } | ExprK::Ref(x) | ExprK::Try(x) | ExprK::Field { base: x, .. } => expr(x, haz),
         ExprK::List(l) => l.iter_mut().for_each(|x| expr(x, haz)),
         ExprK::Block(b) | ExprK::Unsafe { cuerpo: b, .. } => bloque(b, haz),

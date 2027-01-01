@@ -1214,7 +1214,18 @@ fn metodo(r: mut Traductor, n: U32) effects { alloc } {
     let mut indices: List[U32] = [];
     if es_trozo(mut r, de) { indices = lee(mut r, de); } else { mirando(mut r, de); }
     let hay = cuantos(ref r.t.c, n) - 1;
-    for k in 0..hay { expresion(mut r, argumento(ref r, n, k)); }
+    for k in 0..hay {
+        let x = argumento(ref r, n, k);
+        let tantos = if como == "[" { llano.hasta_el_final(ref r.t.c.l, x) } else { None };
+        match tantos {
+            Some(t) => {
+                constante(mut r, valores.natural(numero(ref t)), f);
+                // El principio es el sitio 0. Lo demás, cuando se sepa de qué lista se habla.
+                if k > 0 or t != "0" { pon(mut r, Haz.DelFinal, 1, 0, f); }
+            },
+            None => expresion(mut r, x),
+        }
+    }
     let mut cual = ninguno();
     for k, m in r.metodos { if m.nombre == como { cual = k; } }
     let destino = if not tipos.cambia(ref como) { "" }

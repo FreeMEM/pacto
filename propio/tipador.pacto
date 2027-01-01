@@ -1102,7 +1102,16 @@ fn metodo(t: mut Tipador, n: U32, esp: U32) -> U32 effects { alloc } {
         let lista = t.c.t.s.lista;
         let da = base.uno(mut t.c, lista, elemento(ref t, br));
         let mut todos = [r];
-        for x in xs { todos.push(indice(mut t, x)); }
+        for k, x in xs {
+            let donde = ficha(ref t.c, hijo(ref t.c, n, k + 1));
+            todos.push(match llano.hasta_el_final(ref t.c.l, x) {
+                Some(tantos) => {
+                    let que = if k == 0 and tantos == "0" { Que.Entero } else { Que.DelFinal };
+                    numero(mut t, que, t.c.t.b.u64, donde, tantos)
+                },
+                None => indice(mut t, x),
+            });
+        }
         return pon(mut t, Que.Metodo, da, f, como, todos);
     }
     if es(ref t, br, t.c.t.s.llave) { return de_llave(mut t, n, r, br, ref m, como); }

@@ -75,7 +75,7 @@ fn marca(l: ref List[U64]) -> U64 {
 /// Con un rango: `[v; n]` y un trozo, si no cambia nada.
 fn ceros(n: U64) -> List[U8] effects { alloc } { [0; n] }
 
-fn trozo(l: ref List[U8], n: U64) -> List[U8] effects { alloc } { l[0..n * 2] }
+fn trozo(l: ref List[U8], n: U64) -> List[U8] effects { alloc } { l[..n * 2] }
 
 fn ancho(l: ref List[U8], n: U64) -> List[U64] effects { alloc } { [l[i] for i in 0..n] }
 
@@ -87,7 +87,7 @@ pub fn usa(n: I64) -> List[U8] effects { alloc } { negativos(n) }
 
 fn generica[T](l: ref List[U8], n: U64, _x: T) -> List[U8] effects { alloc } { [l[i] for i in 0..n] }
 
-fn otra[T](l: ref List[U8], n: U64, _x: T) -> List[U8] effects { alloc } { l[0..n] }
+fn otra[T](l: ref List[U8], n: U64, _x: T) -> List[U8] effects { alloc } { l[..n] }
 
 pub fn usa_otra(l: ref List[U8]) -> List[U8] effects { alloc } { otra(ref l, 2, "a") + otra(ref l, 2, 3) }
 
@@ -210,11 +210,43 @@ fn buscan(l: ref List[Text], t: Text) -> Bool {
     any(x == u for x in l)
 }
 
+/// Lo que se cuenta desde el final de una lista.
+type Filas {
+    una: List[U64],
+    varias: List[List[U64]],
+}
+
+fn crece_y_da(n: mut U64) -> List[U64] effects { alloc } {
+    n += 1;
+    [n, n + 1]
+}
+
+fn finales(f: mut Filas, i: U64) -> Text effects { alloc } {
+    let n = f.una.len();
+    let mut a = f"{f.una[-1]} {f.varias[i][-1]} {f.varias[-1][0]}";
+    a += f" {f.una[1..]} {f.una[..2]} {f.una[0..]} {f.una[..-1]}";
+    a += f" {f.una[-2..]} {f.una[i..-1]} {f.una[-2..n]}";
+    a += f" {f.varias[-1][-1]}";
+    // Estos se quedan como están: no es su largo, no es un número escrito, o es otra cuenta.
+    a += f" {f.una[f.varias.len() - 1]} {f.una[f.una.len() - i]} {f.una[f.una.len() - 1 - i]} {f.una[1..2]}";
+    // Aquí la lista es lo que da una llamada, y se calcula dos veces.
+    let mut veces: U64 = 0;
+    a += f" {crece_y_da(mut veces)[crece_y_da(mut veces).len() - 1]} {veces}";
+    f.una[-1] += 5;
+    f.una[-2] = f.una[
+        // Con un comentario por medio, tampoco.
+        f.una.len() - 1];
+    let dos: List[U64] = f.una[0..];
+    a + f" {f.una} {dos}"
+}
+
 fn main(k: Key[Console]) effects { console.print, alloc } {
     let mut dos: List[U64] = [1, 9];
     let mut tres: U64 = 3;
     k.print(f"{da("da")} {saluda(ref k, "ana")} {mide(ref Caja { peso: 1, son: ["a"] }, mut dos)}");
     k.print(f"{dobles("dos", mut tres)} {buscan(ref ["a"], "a")}");
+    let mut filas = Filas { una: [1, 2, 3], varias: [[1, 2], [3, 4]] };
+    k.print(finales(mut filas, 1));
     let l: List[U64] = [1, 2, 3, 4, 5];
     let c = [Caja { peso: 3, son: ["a"] }, Caja { peso: 4, son: ["b", "c"] }];
     k.print(

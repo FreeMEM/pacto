@@ -364,7 +364,7 @@ fn lugar(b: mut Baja, n: U32) -> U32 effects { alloc } {
             let l = lugar(mut b, hijo(ref b, n, 0));
             let i = hijo(ref b, n, 1);
             if que(ref b, i) == Que.DelFinal {
-                let x = del_final(mut b, l, i);
+                let x = del_final(mut b, l, i, b.m.t.nodos[i].ficha);
                 return elemento(mut b, l, x);
             }
             let x = indice(mut b, i);
@@ -408,11 +408,11 @@ fn mira_otra_vez(b: mut Baja, n: U32, l: U32) effects { alloc } {
     mira(mut b, paso(Hace.MiraIndice, 0, 0, b.m.t.nodos[n].ficha), [vale(de), vale(x)]);
 }
 
-/// El índice `i` de lo que está a tantos del final de la lista `l`, que tiene que tenerlos.
-fn del_final(b: mut Baja, l: U32, i: U32) -> U32 effects { alloc } {
+/// El índice `i` de lo que está a tantos del final de la lista `l`, que tiene que tenerlos. Con 0, su largo.
+fn del_final(b: mut Baja, l: U32, i: U32, f: U32) -> U32 effects { alloc } {
     let u64 = b.m.t.c.t.b.u64;
-    let f = b.m.t.nodos[i].ficha;
     let k = b.m.t.textos[dato(ref b, i)].parse_u64().unwrap_or(1);
+    if k == 0 { return largo(mut b, l, f); }
     let antes = entero(mut b, u64, k - 1);
     mira(mut b, paso(Hace.MiraIndice, 0, 1, f), [vale(l), vale(antes)]);
     let hay = largo(mut b, l, f);
@@ -490,7 +490,7 @@ fn operando(b: mut Baja, n: U32) -> U32 effects { alloc } {
     match que(ref b, n) {
         Que.DelFinal => {
             let l = lugar(mut b, hijo(ref b, n, 0));
-            del_final(mut b, l, n)
+            del_final(mut b, l, n, b.m.t.nodos[n].ficha)
         },
         Que.Entero => literal(mut b, b.m.t.textos[d].copy(), k),
         Que.Decimal => {
@@ -1207,8 +1207,15 @@ fn metodo(b: mut Baja, n: U32) -> U32 effects { alloc } {
         "truncate" => recorta_lista(mut b, n),
         "[" => {
             let l = lugar(mut b, de);
-            let desde = indice(mut b, hijo(ref b, n, 1));
-            let hasta = indice(mut b, hijo(ref b, n, 2));
+            // Lo que se cuenta desde el final, después de calcular los dos.
+            let x = hijo(ref b, n, 1);
+            let y = hijo(ref b, n, 2);
+            let x_del_final = que(ref b, x) == Que.DelFinal;
+            let y_del_final = que(ref b, y) == Que.DelFinal;
+            let mut desde = if x_del_final { 0 } else { indice(mut b, x) };
+            let mut hasta = if y_del_final { 0 } else { indice(mut b, y) };
+            if x_del_final { desde = del_final(mut b, l, x, f); }
+            if y_del_final { hasta = del_final(mut b, l, y, f); }
             mira(mut b, paso(Hace.MiraTrozo, 0, 0, f), [vale(l), vale(desde), vale(hasta)]);
             let trozo = nombres.numero(mut b.m.t.c.t.nombres, ref "trozo");
             guarda(mut b, k, paso(Hace.Metodo, 0, trozo, f), [vale(l), vale(desde), vale(hasta)])

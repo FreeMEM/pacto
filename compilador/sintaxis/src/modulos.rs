@@ -607,7 +607,7 @@ impl Resolver<'_> {
             return;
         }
         match &mut e.k {
-            ExprK::Int(_) | ExprK::Float(_) | ExprK::Str(_) | ExprK::Bool(_) | ExprK::Unit => {}
+            ExprK::Int(_) | ExprK::Float(_) | ExprK::Str(_) | ExprK::Bool(_) | ExprK::Unit | ExprK::Extremo => {}
             ExprK::Var(n) => {
                 // Un tamaño apartado se usa como variable con su otro nombre.
                 if let Some(otro) = self.apartados.get(n.as_str())

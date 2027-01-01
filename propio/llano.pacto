@@ -544,6 +544,13 @@ pub fn del_final(l: ref Leido, i: U32) -> U32 effects { alloc } {
     if analizador.es_grande(ref como) or analizador.en_decimal(ref como) == "0" { 0 } else { k }
 }
 
+/// Lo mismo, en lo que va detrás de los dos puntos de `l[a..b]`, con el número en cifras. Si no hay nada es el final: 0.
+pub fn hasta_el_final(l: ref Leido, i: U32) -> Option[Text] effects { alloc } {
+    if l.arbol.nodos[i].forma == Forma.Extremo { return Some("0"); }
+    let k = del_final(ref l, i);
+    if k == 0 { None } else { Some(analizador.en_decimal(ref l.fichas[l.arbol.nodos[k].ficha].texto)) }
+}
+
 /// Si es `[v; n]`, una lista de `n` elementos iguales a `v`.
 pub fn es_llena(l: ref Leido, n: U32) -> Bool {
     let nodo = ref l.arbol.nodos[n];
