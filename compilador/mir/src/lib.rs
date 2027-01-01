@@ -15,6 +15,7 @@ pub use mostrar::mostrar;
 pub use par::{es_cuerpo_par, nombre_visible};
 pub use pacto_comprobar::tipado::{Fijo, IntT, TPrograma, TN};
 use pacto_sintaxis::Pos;
+use std::collections::HashSet;
 
 pub type LocalId = usize;
 pub type BloqueId = usize;
@@ -251,27 +252,17 @@ impl FuncionMir {
 
 /// ¿Hay que liberar algo al tirar un valor de este tipo?
 pub fn necesita_liberar(prog: &TPrograma, t: &TN) -> bool {
-    match t {
-        TN::Text | TN::List(_) | TN::Recurso(_) => true,
-        TN::Refin(_) => necesita_liberar(prog, &prog.base(t)),
-        TN::Opt(a) => necesita_liberar(prog, a),
-        TN::Res(a, b) => necesita_liberar(prog, a) || necesita_liberar(prog, b),
-        TN::Rec(r) => prog.registro(r).iter().any(|(_, t)| necesita_liberar(prog, t)),
-        TN::Enum(e) => prog.enumeracion(e).iter().any(|(_, f)| f.iter().any(|t| necesita_liberar(prog, t))),
-        _ => false,
+    // `vistos`: los registros y las enumeraciones ya mirados, que no hay que mirar otra vez.
+    fn suelta<'a>(prog: &'a TPrograma, t: &'a TN, vistos: &mut HashSet<&'a str>) -> bool {
+        match t {
+            TN::Text | TN::List(_) | TN::Recurso(_) => true,
+            TN::Refin(n) => suelta(prog, &prog.refinado(n).base, vistos),
+            TN::Opt(a) => suelta(prog, a, vistos),
+            TN::Res(a, b) => suelta(prog, a, vistos) || suelta(prog, b, vistos),
+            TN::Rec(r) => vistos.insert(r) && prog.registro(r).iter().any(|(_, t)| suelta(prog, t, vistos)),
+            TN::Enum(e) => vistos.insert(e) && prog.enumeracion(e).iter().any(|(_, f)| f.iter().any(|t| suelta(prog, t, vistos))),
+            _ => false,
+        }
     }
-}
-
-/// Las palabras de 8 bytes que ocupa un valor de este tipo, como mucho.
-pub fn palabras(prog: &TPrograma, t: &TN) -> u64 {
-    let varias = |v: &[TN]| v.iter().fold(0, |n: u64, t| n.saturating_add(palabras(prog, t)));
-    match prog.base(t) {
-        TN::Text | TN::List(_) => 3,
-        TN::Array(a, n) => palabras(prog, &a).saturating_mul(n),
-        TN::Opt(a) => palabras(prog, &a).saturating_add(1),
-        TN::Res(a, b) => palabras(prog, &a).max(palabras(prog, &b)).saturating_add(1),
-        TN::Rec(r) => prog.registro(&r).iter().fold(0, |n: u64, (_, t)| n.saturating_add(palabras(prog, t))),
-        TN::Enum(e) => prog.enumeracion(&e).iter().map(|(_, f)| varias(f)).max().unwrap_or(0).saturating_add(1),
-        _ => 1,
-    }
+    suelta(prog, t, &mut HashSet::new())
 }

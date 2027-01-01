@@ -52,11 +52,6 @@ pub type Molde {
     con_signo: Bool,
     /// De un Array.
     cuantos: U64,
-    /// Lo que ocupa y cómo se alinea, o 0 si no se ha mirado.
-    ocupa: U64,
-    alinea: U64,
-    /// Si hay que soltarlo: 0 si no se ha mirado, 1 si no y 2 si sí.
-    suelta: U32,
     /// Como se llama en LLVM, o vacío.
     ty: Text,
 }
@@ -159,17 +154,7 @@ pub fn norma(g: mut Gen, k: U32) -> U32 effects { alloc } {
     if sitio < g.moldes.len() and g.moldes[k].de != De.Nada { return g.moldes[k].norma; }
     let suyo = sin_condiciones(mut g, k);
     while g.moldes.len() <= sitio or g.moldes.len() <= suyo {
-        g.moldes.push(Molde {
-            de: De.Nada,
-            norma: 0,
-            bits: 0,
-            con_signo: false,
-            cuantos: 0,
-            ocupa: 0,
-            alinea: 0,
-            suelta: 0,
-            ty: "",
-        });
+        g.moldes.push(Molde { de: De.Nada, norma: 0, bits: 0, con_signo: false, cuantos: 0, ty: "" });
     }
     let que = de_que(ref g, suyo);
     for x in [k, suyo] {
@@ -251,101 +236,22 @@ pub fn lleva(g: mut Gen, k: U32, v: U64) -> List[U32] effects { alloc } {
 }
 
 /// Si hay que soltar algo al tirar un valor de este tipo.
-pub fn suelta(g: mut Gen, k: U32) -> Bool effects { alloc } {
-    let t = norma(mut g, k);
-    if g.moldes[t].suelta != 0 { return g.moldes[t].suelta == 2; }
-    let mut da = false;
-    match g.moldes[t].de {
-        De.Texto | De.Lista => da = true,
-        De.Puntero => da = tipador.es_recurso(ref g.m.t, t),
-        De.Registro => {
-            for x in campos(mut g, t) { if suelta(mut g, x) { da = true; } }
-        },
-        De.Opcion => da = suelta(mut g, arg(ref g, t, 0)),
-        De.Resultado => {
-            da = suelta(mut g, arg(ref g, t, 0));
-            if suelta(mut g, arg(ref g, t, 1)) { da = true; }
-        },
-        De.Enumeracion => {
-            for v in 0..variantes(mut g, t) {
-                for x in lleva(mut g, t, v) { if suelta(mut g, x) { da = true; } }
-            }
-        },
-        _ => {},
-    }
-    g.moldes[t].suelta = if da { 2 } else { 1 };
-    da
-}
+pub fn suelta(g: mut Gen, k: U32) -> Bool effects { alloc } { tipador.suelta_algo(mut g.m.t, k) }
 
 // --- lo que ocupan ---
 
-fn redondea(n: U64, a: U64) -> U64 { (n + a - 1) / a * a }
-
-type Medida {
-    ocupa: U64,
-    alinea: U64,
-}
-
-fn de_varios(g: mut Gen, suyos: ref List[U32]) -> Medida effects { alloc } {
-    let mut da = Medida { ocupa: 0, alinea: 1 };
-    for x in suyos {
-        let una = mide(mut g, x);
-        da.ocupa = redondea(da.ocupa, una.alinea) + una.ocupa;
-        if una.alinea > da.alinea { da.alinea = una.alinea; }
-    }
-    da.ocupa = redondea(da.ocupa, da.alinea);
-    da
-}
-
 /// De cuántos números de 64 bits es el hueco para lo que lleva una enumeración.
-pub fn hueco(g: mut Gen, t: U32) -> U64 effects { alloc } {
-    let mut mayor: U64 = 0;
-    for v in 0..variantes(mut g, t) {
-        let suyos = lleva(mut g, t, v);
-        let una = de_varios(mut g, ref suyos).ocupa;
-        if una > mayor { mayor = una; }
-    }
-    (mayor + 7) / 8
-}
+pub fn hueco(g: mut Gen, t: U32) -> U64 effects { alloc } { tipador.hueco(mut g.m.t, t) }
 
 /// Los bytes de ese hueco que no usa la variante `v`.
 pub fn sobra(g: mut Gen, t: U32, v: U64) -> U64 effects { alloc } {
     let suyos = lleva(mut g, t, v);
-    let suyo = de_varios(mut g, ref suyos).ocupa;
+    let suyo = tipador.mide_juntos(mut g.m.t, ref suyos).ocupa;
     hueco(mut g, t) * 8 - suyo
 }
 
-/// Lo que ocupa un tipo y cómo se alinea, como lo hace LLVM en todos los destinos.
-fn mide(g: mut Gen, k: U32) -> Medida effects { alloc } {
-    let t = norma(mut g, k);
-    if g.moldes[t].alinea != 0 { return Medida { ocupa: g.moldes[t].ocupa, alinea: g.moldes[t].alinea }; }
-    let bytes = g.moldes[t].bits / 8;
-    let da = match g.moldes[t].de {
-        De.Entero | De.Decimal => Medida { ocupa: bytes, alinea: bytes },
-        De.Logico | De.Unidad => Medida { ocupa: 1, alinea: 1 },
-        De.Texto | De.Lista => Medida { ocupa: 24, alinea: 8 },
-        De.Llave => Medida { ocupa: 4, alinea: 4 },
-        De.Puntero => Medida { ocupa: 8, alinea: 8 },
-        De.Array => {
-            let uno = mide(mut g, arg(ref g, t, 0));
-            Medida { ocupa: uno.ocupa * g.moldes[t].cuantos, alinea: uno.alinea }
-        },
-        De.Registro => {
-            let suyos = campos(mut g, t);
-            de_varios(mut g, ref suyos)
-        },
-        _ => {
-            let hay = hueco(mut g, t);
-            if hay == 0 { Medida { ocupa: 4, alinea: 4 } } else { Medida { ocupa: 8 + 8 * hay, alinea: 8 } }
-        },
-    };
-    g.moldes[t].ocupa = da.ocupa;
-    g.moldes[t].alinea = da.alinea;
-    da
-}
-
 /// Los bytes que ocupa un tipo.
-pub fn ocupa(g: mut Gen, k: U32) -> U64 effects { alloc } { mide(mut g, k).ocupa }
+pub fn ocupa(g: mut Gen, k: U32) -> U64 effects { alloc } { tipador.mide(mut g.m.t, k).ocupa }
 
 /// Si un valor de este tipo se maneja por su dirección (`lee_de`, `guarda`): se pasa y se devuelve por puntero.
 pub fn grande(g: mut Gen, k: U32) -> Bool effects { alloc } { ocupa(mut g, k) > 128 }
@@ -359,7 +265,7 @@ pub fn lee_de(g: mut Gen, c: mut Cuerpo, k: U32, p: ref Text) -> Text effects { 
 /// La instrucción que guarda en `p` un valor.
 pub fn al_guardar(g: mut Gen, k: U32, v: ref Text, p: ref Text) -> Text effects { alloc } {
     if not grande(mut g, k) { return f"store {ty(mut g, k)} {v}, ptr {p}"; }
-    let m = mide(mut g, k);
+    let m = tipador.mide(mut g.m.t, k);
     f"call void @llvm.memcpy.p0.p0.i64(ptr align {m.alinea} {p}, ptr align {m.alinea} {v}, i64 {m.ocupa}, i1 false)"
 }
 
@@ -374,7 +280,7 @@ pub fn vacia(g: mut Gen, c: mut Cuerpo, k: U32, p: ref Text) effects { alloc } {
         linea(mut c, f"store {ty(mut g, k)} zeroinitializer, ptr {p}");
         return;
     }
-    let m = mide(mut g, k);
+    let m = tipador.mide(mut g.m.t, k);
     linea(mut c, f"call void @llvm.memset.p0.i64(ptr align {m.alinea} {p}, i8 0, i64 {m.ocupa}, i1 false)");
 }
 

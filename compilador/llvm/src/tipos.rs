@@ -15,10 +15,6 @@ use pacto_mir::{necesita_liberar, IntT, TN};
 /// números se parte en todos ellos, y compilarlo tarda minutos.
 const GRANDE: u64 = 128;
 
-fn redondea(n: u64, a: u64) -> u64 {
-    n.div_ceil(a) * a
-}
-
 impl Gen<'_> {
     /// El tipo de LLVM de un decimal de estos bits.
     pub fn flot(bits: u8) -> &'static str {
@@ -59,49 +55,14 @@ impl Gen<'_> {
         }
     }
 
-    pub(crate) fn tam_estructura(&self, ts: &[TN]) -> (u64, u64) {
-        let (mut off, mut al) = (0, 1);
-        for t in ts {
-            let (s, a) = self.tam(t);
-            off = redondea(off, a) + s;
-            al = al.max(a);
-        }
-        (redondea(off, al), al)
-    }
-
+    /// De cuántos números de 64 bits es el hueco para lo que lleva una enumeración.
     pub(crate) fn palabras_carga(&self, t: &TN) -> u64 {
-        let m = self.variantes(t).iter().map(|(_, f)| self.tam_estructura(f).0).max().unwrap_or(0);
-        m.div_ceil(8)
+        self.prog.hueco(self.variantes(t).iter().map(|(_, f)| f.as_slice()))
     }
 
-    /// (tamaño, alineación) como los calcula LLVM en x86-64, en ARM64 y en WASM (iguales para estos tipos: en WASM el
-    /// puntero de `%vec` ocupa 4 bytes, pero las longitudes de 64 bits lo rellenan hasta 8).
+    /// (tamaño, alineación) en bytes.
     pub fn tam(&self, t: &TN) -> (u64, u64) {
-        match self.norm(t) {
-            TN::Int(i) => {
-                let b = (i.bits / 8) as u64;
-                (b, b)
-            }
-            TN::Float(b) => ((b / 8) as u64, (b / 8) as u64),
-            TN::Bool | TN::Unit | TN::Never => (1, 1),
-            TN::Text | TN::List(_) => (24, 8),
-            TN::Array(a, n) => {
-                let (s, al) = self.tam(&a);
-                (s * n, al)
-            }
-            TN::Key(_) => (4, 4),
-            // F7 no compila para WASM: el puntero ocupa 8.
-            TN::Recurso(_) | TN::CPtr(_) => (8, 8),
-            TN::Rec(n) => {
-                let ts: Vec<TN> = self.prog.registro(&n).iter().map(|(_, t)| t.clone()).collect();
-                self.tam_estructura(&ts)
-            }
-            t @ (TN::Opt(_) | TN::Res(..) | TN::Enum(_)) => {
-                let k = self.palabras_carga(&t);
-                if k == 0 { (4, 4) } else { (8 + 8 * k, 8) }
-            }
-            t => panic!("tamaño de {t:?}"),
-        }
+        self.prog.tam(t)
     }
 
     /// Si un valor de este tipo se maneja por su dirección (`lee`, `guarda`): se pasa y se devuelve por puntero.

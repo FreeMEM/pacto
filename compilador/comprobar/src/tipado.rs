@@ -363,7 +363,14 @@ pub struct TPrograma {
     pub recursos: Vec<TRecurso>,
     /// Las constantes que son una `List` o un registro, por el orden en que se usan.
     pub fijas: Vec<Fija>,
+    /// Lo que ocupa cada registro y cada enumeración, y cómo se alinea (`tam`).
+    medidas: HashMap<String, (u64, u64)>,
 }
+
+/// Lo que mide la pila de un programa (`rt/src/pila.rs`). Un valor mayor no cabe nunca.
+const PILA: u64 = 1 << 28;
+/// Un tamaño que ya no importa cuál es: lo que ocupa más se cuenta como esto, y así no se desborda nada.
+const ENORME: u64 = 1 << 40;
 
 /// Un recurso de fuera y la función de C que lo cierra.
 #[derive(Clone, Debug)]
@@ -386,6 +393,88 @@ pub struct TExterna {
 }
 
 impl TPrograma {
+    /// (tamaño, alineación) en bytes, como los calcula LLVM en x86-64, en ARM64 y en WASM (iguales para estos tipos: en WASM el
+    /// puntero de una lista ocupa 4 bytes, pero las longitudes de 64 bits lo rellenan hasta 8).
+    pub fn tam(&self, t: &TN) -> (u64, u64) {
+        match t {
+            TN::Refin(n) => self.tam(&self.refinado(n).base),
+            TN::Int(i) => ((i.bits / 8) as u64, (i.bits / 8) as u64),
+            TN::Float(b) => ((b / 8) as u64, (b / 8) as u64),
+            TN::Bool | TN::Unit | TN::Never => (1, 1),
+            TN::Text | TN::List(_) => (24, 8),
+            TN::Array(a, n) => {
+                let (s, al) = self.tam(a);
+                ((s * n).min(ENORME), al)
+            }
+            TN::Key(_) => (4, 4),
+            // F7 no compila para WASM: el puntero ocupa 8.
+            TN::Recurso(_) | TN::CPtr(_) => (8, 8),
+            TN::Rec(n) | TN::Enum(n) => self.medidas[n],
+            TN::Opt(a) => self.tam_de_casos([std::slice::from_ref(&**a)]),
+            TN::Res(a, b) => self.tam_de_casos([std::slice::from_ref(&**a), std::slice::from_ref(&**b)]),
+            t => panic!("tamaño de {t:?}"),
+        }
+    }
+
+    /// Lo mismo, de varios valores seguidos.
+    pub fn tam_juntos(&self, ts: &[TN]) -> (u64, u64) {
+        let (mut off, mut al) = (0u64, 1);
+        for t in ts {
+            let (s, a) = self.tam(t);
+            off = off.next_multiple_of(a) + s;
+            al = al.max(a);
+        }
+        (off.next_multiple_of(al).min(ENORME), al)
+    }
+
+    /// De cuántos números de 64 bits es el hueco para lo que lleva una enumeración con estos casos.
+    pub fn hueco<'a>(&self, casos: impl IntoIterator<Item = &'a [TN]>) -> u64 {
+        casos.into_iter().map(|f| self.tam_juntos(f).0).max().unwrap_or(0).div_ceil(8)
+    }
+
+    fn tam_de_casos<'a>(&self, casos: impl IntoIterator<Item = &'a [TN]>) -> (u64, u64) {
+        let k = self.hueco(casos);
+        if k == 0 { (4, 4) } else { (8 + 8 * k, 8) }
+    }
+
+    /// Apunta en `medidas` los registros y las enumeraciones que hay en `t`, cada uno después de lo que lleva.
+    fn mide(&mut self, t: &TN) {
+        match t {
+            TN::Refin(n) => self.mide(&self.refinado(n).base.clone()),
+            TN::Array(a, _) | TN::Opt(a) => self.mide(a),
+            TN::Res(a, b) => {
+                self.mide(a);
+                self.mide(b);
+            }
+            TN::Rec(n) | TN::Enum(n) if !self.medidas.contains_key(n) => {
+                let casos = self.casos(t);
+                casos.iter().flatten().for_each(|t| self.mide(t));
+                let x = if let TN::Rec(_) = t { self.tam_juntos(&casos[0]) } else { self.tam_de_casos(casos.iter().map(|f| f.as_slice())) };
+                self.medidas.insert(n.clone(), x);
+            }
+            _ => {}
+        }
+    }
+
+    /// Si es, o lleva en un `Option` o un `Result`, un registro o una enumeración que no cabe en la pila.
+    fn lleva_uno_enorme(&self, t: &TN) -> bool {
+        match t {
+            TN::Rec(_) | TN::Enum(_) => self.tam(t).0 > PILA,
+            TN::Opt(a) => self.lleva_uno_enorme(a),
+            TN::Res(a, b) => self.lleva_uno_enorme(a) || self.lleva_uno_enorme(b),
+            _ => false,
+        }
+    }
+
+    /// Los tipos de lo que lleva un registro, o cada variante de una enumeración.
+    fn casos(&self, t: &TN) -> Vec<Vec<TN>> {
+        match t {
+            TN::Rec(n) => vec![self.registro(n).iter().map(|(_, t)| t.clone()).collect()],
+            TN::Enum(n) => self.enumeracion(n).iter().map(|(_, f)| f.clone()).collect(),
+            _ => vec![],
+        }
+    }
+
     /// Si la función devuelve un puntero: un préstamo con región que no es un texto.
     pub fn devuelve_puntero(&self, f: &str) -> bool {
         self.funciones.iter().find(|t| t.nombre == f).is_some_and(|t| t.ret_prestado && self.base(&t.ret) != TN::Text)
@@ -1307,18 +1396,19 @@ impl<'p> Tipador<'p> {
 
     /// ¿Hay que soltar algo de lo que lleva dentro? Una lista, si sus elementos llevan algo.
     fn lleva_memoria(&self, t: &TN) -> bool {
-        fn suelta(c: &Tipador, t: &TN) -> bool {
+        // `vistos`: los registros y las enumeraciones ya mirados, que no hay que mirar otra vez.
+        fn suelta(c: &Tipador, t: &TN, vistos: &mut HashSet<String>) -> bool {
             match t {
                 TN::Text | TN::List(_) | TN::Recurso(_) => true,
-                TN::Refin(_) => suelta(c, &c.base(t)),
-                TN::Opt(a) => suelta(c, a),
-                TN::Res(a, b) => suelta(c, a) || suelta(c, b),
-                TN::Rec(n) => c.campos_de(n).iter().any(|(_, t)| suelta(c, t)),
-                TN::Enum(n) => c.variantes_de(n).iter().any(|(_, f)| f.iter().any(|(_, t)| suelta(c, t))),
+                TN::Refin(_) => suelta(c, &c.base(t), vistos),
+                TN::Opt(a) => suelta(c, a, vistos),
+                TN::Res(a, b) => suelta(c, a, vistos) || suelta(c, b, vistos),
+                TN::Rec(n) => vistos.insert(n.clone()) && c.campos_de(n).iter().any(|(_, t)| suelta(c, t, vistos)),
+                TN::Enum(n) => vistos.insert(n.clone()) && c.variantes_de(n).iter().any(|(_, f)| f.iter().any(|(_, t)| suelta(c, t, vistos))),
                 _ => false,
             }
         }
-        if let TN::List(a) = t { suelta(self, a) } else { suelta(self, t) }
+        suelta(self, if let TN::List(a) = t { a } else { t }, &mut HashSet::new())
     }
 
     /// En una copia de una genérica, el mensaje dice también qué es cada parámetro del que habla.
@@ -2814,5 +2904,20 @@ pub fn tipar(p: &Programa) -> Result<TPrograma, Vec<Diag>> {
         _ => None,
     }).collect();
     let enums = enums.into_iter().map(|(n, vs)| (n, vs.into_iter().map(|(v, f)| (v, f.into_iter().map(|(_, t)| t).collect())).collect())).collect();
-    Ok(TPrograma { nombre: p.nombre.clone(), nivel: p.nivel, funciones, registros, enums, refinados, externas, recursos, fijas: t.fijas })
+    let mut prog = TPrograma {
+        nombre: p.nombre.clone(), nivel: p.nivel, funciones, registros, enums, refinados, externas, recursos, fijas: t.fijas, medidas: HashMap::new(),
+    };
+    // Lo que no cabe en la pila no se puede usar. Se dice del primero que no cabe, y no de los que lo llevan dentro.
+    let mut mal = vec![];
+    let todos: Vec<TN> = prog.registros.iter().map(|r| TN::Rec(r.0.clone())).chain(prog.enums.iter().map(|e| TN::Enum(e.0.clone()))).collect();
+    for x in todos {
+        prog.mide(&x);
+        if prog.tam(&x).0 > PILA && !prog.casos(&x).iter().flatten().any(|t| prog.lleva_uno_enorme(t)) {
+            let n = x.nombre();
+            let pos = p.items.iter().find(|i| i.nombre() == sin_tipos(&n)).map_or(p.pos, |i| i.pos());
+            let arreglo = Arreglo::nuevo("usar_lista", "pasa a una List lo que más ocupa, que vive en el montón (pide alloc)");
+            mal.push(Diag::nuevo("E0702", "tipo_desconocido", format!("un valor de '{n}' ocupa más de 256 MB, y vive en la pila"), pos).con(vec![arreglo]));
+        }
+    }
+    if mal.is_empty() { Ok(prog) } else { Err(mal) }
 }

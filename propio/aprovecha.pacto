@@ -525,9 +525,9 @@ fn listas_fijas(m: mut Mir, f: ref Funcion, s: ref Metodos, ajenas: mut List[Boo
     sobran
 }
 
-/// Las palabras de 8 bytes que pueden ocupar en la pila las listas escritas de una función. Cada llamada anidada tiene las suyas, y
+/// Los bytes que pueden ocupar en la pila las listas escritas de una función. Cada llamada anidada tiene las suyas, y
 /// la pila es para 10.000 (en WASM, 8 MB para 2.000).
-const EN_LA_PILA: U32 = 64;
+const EN_LA_PILA: U64 = 512;
 
 /// Deja en la pila las listas escritas a las que nadie mete ni quita nada ni las entrega, las primeras que quepan. Sus elementos
 /// pueden cambiar.
@@ -536,7 +536,7 @@ fn listas_en_la_pila(m: mut Mir, f: ref Funcion, s: ref Metodos) effects { alloc
     for b in f.bloques..f.hasta_bloque {
         for j in m.bloques[b].desde..m.bloques[b].hasta {
             let p = m.pasos[j].copy();
-            if p.hace != Hace.Lista or p.cuantos == 0 or p.cuantos > EN_LA_PILA { continue; }
+            if p.hace != Hace.Lista or p.cuantos == 0 { continue; }
             if m.operandos[p.en].es != Es.Variable { continue; }
             let suyo = tipador.base_de(mut m.t, m.operandos[p.en].tipo);
             if tipador.es(ref m.t, suyo, m.t.c.t.s.lista) { listas.push(j); }
@@ -550,7 +550,7 @@ fn listas_en_la_pila(m: mut Mir, f: ref Funcion, s: ref Metodos) effects { alloc
     for j in listas {
         let son = solo_miran(ref m, ref f, ref u, m.operandos[m.pasos[j].en].dato, s.vierte);
         if son.is_empty() { continue; }
-        let ocupa = tipador.palabras(mut m.t, m.pasos[j].tipo, EN_LA_PILA + 1) * m.pasos[j].cuantos;
+        let ocupa = tipador.mide(mut m.t, m.pasos[j].tipo).ocupa * m.pasos[j].cuantos;
         if ocupa > queda { continue; }
         queda -= ocupa;
         let lleva: U32 = if tipador.suelta_algo(mut m.t, m.pasos[j].tipo) { 2 } else { 1 };
