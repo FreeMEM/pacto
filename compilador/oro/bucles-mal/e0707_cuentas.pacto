@@ -1,0 +1,23 @@
+module e0707_cuentas
+
+type Caja {
+    t: Text,
+}
+
+fn total[T](l: ref List[T]) -> T { sum(x for x in l) }
+
+fn main(c: Key[Console]) effects { console.print, alloc } {
+    let mut l: List[U64] = [3, 1];
+    let a = sum(f"{x}" for x in l);
+    let b = sum([x] for x in l);
+    let d = sum(Caja { t: "a" } for _x in l);
+    let e = count(x for x in l);
+    let f: Text = count(x > 1 for x in l);
+    let g = sum(l);
+    let h = count(l);
+    let i = sum(l.pop().unwrap_or(1) for _x in l);
+    let j: F32 = sum(0.5 for _x in l);
+    let m = sum(x > 1 for x in l);
+    let n = sum(y for x in l);
+    c.print(f"{a} {b.len()} {e} {f} {g} {h} {i} {j} {m} {n} {total(ref l)}");
+}

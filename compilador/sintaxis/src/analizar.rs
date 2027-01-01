@@ -593,7 +593,7 @@ impl Parser {
                     break;
                 }
                 // Un `[v for x in l]` y un `any(…)` son por dentro un bloque, pero no se escriben con llaves.
-                let sin_llaves = matches!(&expr.k, ExprK::Block(b) if b.cada().is_some() || b.alguno().is_some());
+                let sin_llaves = matches!(&expr.k, ExprK::Block(b) if b.cada().is_some() || b.resume().is_some());
                 if expr.es_in()
                     || sin_llaves
                     || !matches!(expr.k, ExprK::If { .. } | ExprK::Match { .. } | ExprK::Block(_) | ExprK::Unsafe { .. } | ExprK::While { .. } | ExprK::For { .. })
@@ -986,17 +986,16 @@ impl Parser {
         let suya = self.cur().pos;
         let args = vec![Arg { modo: Modo::Own, pos: v.pos, expr: v }];
         let mete = Expr { k: ExprK::Method { recv: Box::new(Expr { k: ExprK::Var(CADA.into()), pos }), nombre: "push".into(), args }, pos: suya };
-        self.repite(CADA, ExprK::List(vec![]), mete, "]", pos)
+        self.repite(CADA, Expr { k: ExprK::List(vec![]), pos }, Stmt::Expr { expr: mete, semi: true, pos: suya }, "]", pos)
     }
 
     /// `any(c for x in l if si)`, detrás de la `c`. Es `{ let mut hay = false; for x in l { if si { if c { hay = true; break; } } }
     /// hay }`, con una `hay` que no se puede escribir. En `all`, `hay` empieza en `true` y es `false` si alguno no cumple `c`.
     fn alguno(&mut self, c: Expr, todos: bool, pos: Pos) -> R<Expr> {
         let suya = self.cur().pos;
-        let hay = Expr { k: ExprK::Var(HAY.into()), pos };
         let sabe = Bloque {
             stmts: vec![
-                Stmt::Assign { destino: hay, valor: Expr { k: ExprK::Bool(!todos), pos: suya }, pos: suya },
+                Stmt::Assign { destino: Expr { k: ExprK::Var(HAY.into()), pos }, valor: Expr { k: ExprK::Bool(!todos), pos: suya }, pos: suya },
                 Stmt::Sale { sigue: false, pos: suya },
             ],
             cola: None,
@@ -1005,12 +1004,27 @@ impl Parser {
         let nada = Bloque { stmts: vec![], cola: None, pos: suya };
         let (then, els) = if todos { (nada, Some(sabe)) } else { (sabe, None) };
         let mira = Expr { k: ExprK::If { cond: Box::new(c), then, els }, pos: suya };
-        self.repite(HAY, ExprK::Bool(todos), mira, ")", pos)
+        self.repite(HAY, Expr { k: ExprK::Bool(todos), pos }, Stmt::Expr { expr: mira, semi: true, pos: suya }, ")", pos)
+    }
+
+    /// `sum(v for x in l if si)`, detrás de la `v`: `{ let mut hay = 0; for x in l { if si { hay += v; } } hay }`. Y
+    /// `count(c for x in l if si)`, que hace `if c { hay += 1; }`. La cuenta está en su nombre, que es `nombre`.
+    fn suma(&mut self, v: Expr, cuenta: bool, nombre: Pos, pos: Pos) -> R<Expr> {
+        let suya = self.cur().pos;
+        let hay = Expr { k: ExprK::Var(HAY.into()), pos };
+        let (cond, v) = if cuenta { (Some(v), Expr { k: ExprK::Int(1), pos }) } else { (None, v) };
+        let valor = Expr { k: ExprK::Bin { op: "+".into(), izq: Box::new(hay.clone()), der: Box::new(v) }, pos: nombre };
+        let mut suma = Stmt::Assign { destino: hay, valor, pos: nombre };
+        if let Some(c) = cond {
+            let then = Bloque { stmts: vec![suma], cola: None, pos: suya };
+            suma = Stmt::Expr { expr: Expr { k: ExprK::If { cond: Box::new(c), then, els: None }, pos: suya }, semi: true, pos: suya };
+        }
+        self.repite(HAY, Expr { k: ExprK::Int(0), pos: suya }, suma, ")", pos)
     }
 
     /// El `for` de un `[v for x in l if c]` y lo que va detrás, hasta `cierre`: un bloque con una variable, que empieza en
     /// `nace`, el `for` que hace `que` en cada vuelta y lo que vale esa variable.
-    fn repite(&mut self, nombre: &str, nace: ExprK, que: Expr, cierre: &'static str, pos: Pos) -> R<Expr> {
+    fn repite(&mut self, nombre: &str, nace: Expr, que: Stmt, cierre: &'static str, pos: Pos) -> R<Expr> {
         let suya = self.cur().pos;
         self.i += 1;
         let mut var = self.ident("una variable")?.0;
@@ -1022,14 +1036,14 @@ impl Parser {
         let inicio = Box::new(self.expr(false)?);
         self.sin_final("un for")?;
         let fin = if self.eat_p("..").is_some() { Some(Box::new(self.expr(false)?)) } else { None };
-        let solo = |k: ExprK, pos: Pos| Bloque { stmts: vec![Stmt::Expr { expr: Expr { k, pos }, semi: true, pos }], cola: None, pos };
-        let mut cuerpo = solo(que.k, suya);
+        let mut cuerpo = Bloque { stmts: vec![que], cola: None, pos: suya };
         if let Some(si) = self.eat_kw("if") {
-            cuerpo = solo(ExprK::If { cond: Box::new(self.expr(false)?), then: Bloque { pos: si, ..cuerpo }, els: None }, si);
+            let k = ExprK::If { cond: Box::new(self.expr(false)?), then: Bloque { pos: si, ..cuerpo }, els: None };
+            cuerpo = Bloque { stmts: vec![Stmt::Expr { expr: Expr { k, pos: si }, semi: true, pos: si }], cola: None, pos: si };
         }
         self.expect_p(cierre)?;
         let stmts = vec![
-            Stmt::Let { nombre: nombre.into(), mutable: true, ann: None, valor: Expr { k: nace, pos }, pos },
+            Stmt::Let { nombre: nombre.into(), mutable: true, ann: None, valor: nace, pos },
             Stmt::Expr { expr: Expr { k: ExprK::For { cual, cambia: false, var, inicio, fin, cuerpo, par: None }, pos: suya }, semi: true, pos: suya },
         ];
         Ok(bloque(Bloque { stmts, cola: Some(Box::new(Expr { k: ExprK::Var(nombre.into()), pos })), pos }))
@@ -1047,15 +1061,18 @@ impl Parser {
         loop {
             let pos = self.cur().pos;
             if self.eat_p("(").is_some() {
-                // `any(` o `all(`, sin nada en medio. Sin un `for` detrás de lo primero, es una llamada como otra.
-                let todos = match (&e.k, &self.t[self.i - 2].tk) {
-                    (ExprK::Var(n), Tk::Ident(m)) if n.as_str() == m.as_str() && matches!(n.as_str(), "any" | "all") => Some(n == "all"),
+                // `any(`, `all(`, `count(` o `sum(`, sin nada en medio. Sin un `for` detrás de lo primero, es una llamada como otra.
+                let cual = match (&e.k, &self.t[self.i - 2].tk) {
+                    (ExprK::Var(n), Tk::Ident(m)) if n.as_str() == m.as_str() && RESUMEN.contains(&n.as_str()) => Some(n.clone()),
                     _ => None,
                 };
-                let args = self.args(todos.is_some())?;
-                if let ([Arg { modo: Modo::Own, .. }], Some(todos), true) = (&args[..], todos, self.at_kw("for")) {
+                let args = self.args(cual.is_some())?;
+                if let ([Arg { modo: Modo::Own, .. }], Some(cual), true) = (&args[..], cual, self.at_kw("for")) {
                     let c = args.into_iter().next().expect("hay uno").expr;
-                    e = self.alguno(c, todos, pos)?;
+                    e = match cual.as_str() {
+                        "any" | "all" => self.alguno(c, cual == "all", pos)?,
+                        _ => self.suma(c, cual == "count", e.pos, pos)?,
+                    };
                     continue;
                 }
                 e = Expr { k: ExprK::Call { callee: Box::new(e), args }, pos };

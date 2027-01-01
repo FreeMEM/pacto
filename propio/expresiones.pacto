@@ -458,6 +458,7 @@ fn abre_registro(c: mut Comprobador, n: U32) effects { alloc } {
 }
 
 fn asigna(c: mut Comprobador, n: U32) effects { alloc } {
+    if llano.es_suma(ref c.l, n) { return suma_en(mut c, n); }
     let f = ficha(ref c, n);
     let destino = hijo(ref c, n, 0);
     let valor = hijo(ref c, n, 1);
@@ -1905,12 +1906,14 @@ fn llamada(c: mut Comprobador, n: U32) -> U32 effects { alloc } {
     }
     if not es_forma(ref c, x, Forma.Funcion) {
         let mensaje = f"no existe la función '{como}'";
-        if como in ["any", "all"] {
-            let mira = arregla("poner_for", f"di qué se mira de cada uno: {como}(x > 0 for x in lista)");
-            mal_con(mut c, "E0101", mensaje, f, mira);
+        let arreglo = if como in ["any", "all", "count"] {
+            arregla("poner_for", f"di qué se mira de cada uno: {como}(x > 0 for x in lista)")
+        } else if como == "sum" {
+            arregla("poner_for", "di qué se suma de cada uno: sum(x for x in lista)")
         } else {
-            mal(mut c, "E0101", mensaje, f);
-        }
+            []
+        };
+        mal_con(mut c, "E0101", mensaje, f, arreglo);
         for k in 1..cuantos(ref c, n) {
             let y = hijo(ref c, hijo(ref c, n, k), 0);
             let _nada = mira(mut c, y);
@@ -2425,6 +2428,47 @@ fn mete_en_cada(c: mut Comprobador, n: U32) -> U32 effects { alloc } {
     let suyo = uno(mut c, c.t.s.lista, t);
     if let Some(l) = propiedad.busca(ref c, nombre) { c.d.vars[l].tipo = suyo; }
     c.t.b.unidad
+}
+
+/// Lo que suma cada vuelta de un `sum(v for x in l)`: dice el tipo de la suma. Los enteros se suman en 64 bits, salvo en una
+/// función con un `T: Num`: sus copias no saben cuáles eran `T`. Un `count(…)` es un U64.
+fn suma_en(c: mut Comprobador, n: U32) effects { alloc } {
+    let suma = hijo(ref c, n, 1);
+    let v = hijo(ref c, suma, 1);
+    let mut suyo = c.t.b.u64;
+    if not llano.es_la_cuenta(ref c.l, suma) {
+        let f = ficha(ref c, v);
+        let t = expresion(mut c, v, false, false);
+        suyo = t;
+        if not es_num(ref c, t) and not pide_param(mut c, t, "sum", f) { suyo = de_una_suma(mut c, t, f); }
+    }
+    let nombre = nombre_de(mut c, hijo(ref c, n, 0));
+    if let Some(s) = propiedad.busca(ref c, nombre) { c.d.vars[s].tipo = suyo; }
+}
+
+/// El tipo de una suma de valores de tipo `t`; 0 si no son números.
+fn de_una_suma(c: mut Comprobador, t: U32, f: U32) -> U32 effects { alloc } {
+    let b = base_de(mut c, t);
+    if b == 0 { return 0; }
+    if b == c.t.b.decimal { return c.t.b.f64; }
+    if b == c.t.b.entero { return c.t.b.i64; }
+    if not es_numero(ref c, tipos.nombre(ref c.t, b)) {
+        let arreglo = if b == c.t.b.texto {
+            arregla("juntar", "junta los textos con [… for x in lista].join(\"\")")
+        } else {
+            []
+        };
+        mal_con(
+            mut c,
+            "E0707",
+            f"lo que suma sum: se esperaba un número y llega {tipos.escribe(ref c.t, b)}",
+            f,
+            arreglo,
+        );
+        return 0;
+    }
+    if not es_entero(ref c, b) or not c.d.numeros.is_empty() { return b; }
+    if tipos.escribe(ref c.t, b).starts_with("I") { c.t.b.i64 } else { c.t.b.u64 }
 }
 
 fn metodo(c: mut Comprobador, n: U32) -> U32 effects { alloc } {

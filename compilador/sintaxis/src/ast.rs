@@ -304,24 +304,33 @@ pub struct Cada<'e> {
     pub si: Option<&'e Expr>,
 }
 
-/// Lo que contesta un `any(c for x in l)` o un `all(…)`, que tampoco se puede escribir: es un bloque que lo guarda, lo
-/// cambia en cuanto lo sabe y lo da.
+/// Lo que contesta un `any(c for x in l)`, un `all(…)`, un `count(…)` o un `sum(…)`, que tampoco se puede escribir: es un
+/// bloque que lo guarda, lo cambia en su `for` y lo da.
 pub const HAY: &str = "(";
 
+/// Los que llevan un `for` dentro.
+pub const RESUMEN: [&str; 4] = ["any", "all", "count", "sum"];
+
 impl Bloque {
-    /// Si es el bloque en que se convierte un `any(c for x in l)`, o un `all(…)`: entonces, `true`.
-    pub fn alguno(&self) -> Option<(bool, Cada<'_>)> {
+    /// Si es el bloque en que se convierte un `any(c for x in l)`, un `all(…)`, un `count(…)` o un `sum(…)`: cuál y lo suyo.
+    pub fn resume(&self) -> Option<(&'static str, Cada<'_>)> {
         let [Stmt::Let { nombre, .. }, Stmt::Expr { expr: para, .. }] = &self.stmts[..] else { return None };
         let (ExprK::For { cuerpo, .. }, true) = (&para.k, nombre == HAY) else { return None };
-        let mut mira = primera(cuerpo)?;
+        let mut hace = cuerpo.stmts.first()?;
         let mut si = None;
-        if mira.pregunta().is_none() {
-            let ExprK::If { cond, then, .. } = &mira.k else { return None };
+        if let Stmt::Expr { expr, .. } = hace && expr.pregunta().is_none() {
+            let ExprK::If { cond, then, .. } = &expr.k else { return None };
             si = Some(&**cond);
-            mira = primera(then)?;
+            hace = then.stmts.first()?;
         }
-        let ExprK::If { cond, .. } = &mira.k else { return None };
-        Some((mira.pregunta()? == "all", Cada { valor: cond, para, si }))
+        match hace {
+            Stmt::Assign { valor: Expr { k: ExprK::Bin { der, .. }, .. }, .. } => Some(("sum", Cada { valor: der, para, si })),
+            Stmt::Expr { expr, .. } => {
+                let ExprK::If { cond, .. } = &expr.k else { return None };
+                Some((expr.pregunta()?, Cada { valor: cond, para, si }))
+            }
+            _ => None,
+        }
     }
 
     /// Si es el bloque en que se convierte un `[v for x in l]`.
@@ -350,23 +359,18 @@ pub fn bloque_sale(b: &Bloque) -> bool {
     }) || b.cola.as_ref().is_some_and(|c| c.sale())
 }
 
-/// La expresión con la que empieza un bloque.
-fn primera(b: &Bloque) -> Option<&Expr> {
-    match b.stmts.first()? {
-        Stmt::Expr { expr, .. } => Some(expr),
-        _ => None,
-    }
-}
-
 impl Expr {
-    /// Si es el `if` que mira cada vuelta de un `any(…)` o un `all(…)`, cuál de los dos.
+    /// Si es el `if` que mira cada vuelta de un `any(…)`, un `all(…)` o un `count(…)`, cuál de los tres.
     pub fn pregunta(&self) -> Option<&'static str> {
-        let contesta = |b: &Bloque| matches!(b.stmts.first(), Some(Stmt::Assign { destino: Expr { k: ExprK::Var(n), .. }, .. }) if n == HAY);
-        match &self.k {
-            ExprK::If { then, .. } if contesta(then) => Some("any"),
-            ExprK::If { els: Some(b), .. } if contesta(b) => Some("all"),
+        let guarda = |b: &'_ Bloque| match b.stmts.first() {
+            Some(Stmt::Assign { destino: d @ Expr { k: ExprK::Var(n), .. }, valor, .. }) if n == HAY => match &valor.k {
+                ExprK::Bin { der, .. } => es_la_cuenta(d, der).then_some("count"),
+                _ => Some("any"),
+            },
             _ => None,
-        }
+        };
+        let ExprK::If { then, els, .. } = &self.k else { return None };
+        guarda(then).or_else(|| els.as_ref().and_then(guarda).map(|_| "all"))
     }
 
     /// Lo que vale una constante, o esto mismo.
@@ -415,6 +419,11 @@ impl Expr {
             _ => false,
         }
     }
+}
+
+/// Si lo que se suma es el 1 de un `count(…)`, que no está escrito: está donde la variable.
+pub fn es_la_cuenta(destino: &Expr, der: &Expr) -> bool {
+    destino.pos == der.pos
 }
 
 /// Si `valor` es lo que hay en `destino` con una operación: `a[i] += x`, que el analizador escribe `a[i] = a[i] + x` con

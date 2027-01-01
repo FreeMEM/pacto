@@ -748,6 +748,8 @@ struct Tipador<'p> {
     ambitos: Vec<HashMap<String, usize>>,
     /// La variable de un `for mut` o de un `let v = mut lugar` es otro nombre de un lugar.
     otros: HashMap<usize, TExpr>,
+    /// Si la función tiene algún `T: Num`.
+    con_num: bool,
     ret: TN,
     ret_prestado: bool,
     olds: Vec<(u32, TExpr)>,
@@ -2153,9 +2155,43 @@ impl<'p> Tipador<'p> {
         self.mk(TK::Metodo { nombre: "push".into(), recv: caja(r), args: vec![x] }, TN::Unit, pos)
     }
 
+    /// El bloque de un `sum(v for x in l)` o un `count(…)`. El tipo de la suma lo dice lo que se suma (`suma_en`), que va
+    /// detrás de ella.
+    fn suma(&mut self, b: &Bloque, para: &Expr) -> TBloque {
+        let [Stmt::Let { valor: cero, .. }, ..] = &b.stmts[..] else { unreachable!("lo hace el analizador") };
+        self.ambitos.push(HashMap::new());
+        let id = self.declarar(HAY, TN::Desconocido, true, Clase::Propia, b.pos);
+        let para = self.expr(para, None, true, false);
+        let ty = self.locales[id].ty.clone();
+        let cero = self.expr(cero, Some(&ty), true, false);
+        let cola = b.cola.as_ref().map(|c| caja(self.expr(c, None, true, false)));
+        self.ambitos.pop();
+        TBloque { stmts: vec![TStmt::Let(id, cero), TStmt::Expr(para)], cola, ty }
+    }
+
+    fn suma_en(&mut self, destino: &Expr, v: &Expr, pos: Pos) -> TStmt {
+        let esp = es_la_cuenta(destino, v).then_some(TN::Int(U64));
+        let x = self.expr(v, esp.as_ref(), false, false);
+        let ty = match self.base(&x.ty) {
+            TN::Int(t) if self.con_num => TN::Int(t),
+            TN::Int(t) => TN::Int(IntT { bits: 64, ..t }),
+            TN::Float(b) => TN::Float(b),
+            _ => TN::Int(I64),
+        };
+        let x = self.coercer(x, &ty, v.pos);
+        let id = self.buscar(HAY).expect("la hace `suma`");
+        self.locales[id].ty = ty.clone();
+        let (d, a) = (self.expr(destino, None, false, false), self.expr(destino, None, false, false));
+        let suma = self.mk(TK::Arit("+", caja(a), caja(x)), ty, pos);
+        TStmt::Asigna(d, suma, pos)
+    }
+
     fn bloque(&mut self, b: &Bloque, esp: Option<&TN>, consume: bool, returning: bool) -> TBloque {
         if let Some(c) = b.cada() {
             return self.cada(b, c.para, esp);
+        }
+        if let Some(("sum" | "count", c)) = b.resume() {
+            return self.suma(b, c.para);
         }
         self.ambitos.push(HashMap::new());
         let mut stmts = Vec::new();
@@ -2228,6 +2264,7 @@ impl<'p> Tipador<'p> {
                 }
                 TStmt::Abre(ids, v)
             }
+            Stmt::Assign { destino: d @ Expr { k: ExprK::Var(n), .. }, valor: Expr { k: ExprK::Bin { der, .. }, .. }, pos } if n == HAY => self.suma_en(d, der, *pos),
             Stmt::Assign { destino, valor, pos } => {
                 let d = self.expr(destino, None, false, false);
                 let dt = d.ty.clone();
@@ -2279,6 +2316,7 @@ impl<'p> Tipador<'p> {
         self.olds.clear();
         self.ambitos = vec![HashMap::new()];
         self.ret = self.tn(&f.ret);
+        self.con_num = !f.numeros.is_empty();
         for p in &f.params {
             let t = self.tn(&p.tipo);
             let clase = match p.modo {
@@ -2371,6 +2409,7 @@ pub fn tipar(p: &Programa) -> Result<TPrograma, Vec<Diag>> {
         ret_prestado: false,
         olds: vec![],
         otros: HashMap::new(),
+        con_num: false,
         descartados: HashSet::new(),
     };
     for it in &p.items {

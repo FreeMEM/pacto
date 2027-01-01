@@ -905,8 +905,12 @@ impl<'a> Comprobador<'a> {
             return Some(ty(name));
         }
         let Some(f) = self.fns.get(name).copied() else {
-            let como = matches!(name.as_str(), "any" | "all").then(|| Arreglo::nuevo("poner_for", format!("di qué se mira de cada uno: {name}(x > 0 for x in lista)")));
-            self.err_con("E0101", "nombre_no_definido", format!("no existe la función '{name}'"), pos, como.into_iter().collect());
+            let como = match name.as_str() {
+                "any" | "all" | "count" => vec![Arreglo::nuevo("poner_for", format!("di qué se mira de cada uno: {name}(x > 0 for x in lista)"))],
+                "sum" => vec![Arreglo::nuevo("poner_for", "di qué se suma de cada uno: sum(x for x in lista)")],
+                _ => vec![],
+            };
+            self.err_con("E0101", "nombre_no_definido", format!("no existe la función '{name}'"), pos, como);
             for a in args {
                 self.expr(&a.expr, false, false);
             }
@@ -1054,6 +1058,31 @@ impl<'a> Comprobador<'a> {
             l.ty = Some(ty_args("List", vec![t]));
         }
         Some(ty("()"))
+    }
+
+    /// Lo que suma cada vuelta de un `sum(v for x in l)`: dice el tipo de la suma. Los enteros se suman en 64 bits, salvo en
+    /// una función con un `T: Num`: sus copias no saben cuáles eran `T`. Un `count(…)` es un U64.
+    pub(crate) fn suma_en(&mut self, destino: &Expr, v: &Expr) {
+        let mut t = Some(ty("U64"));
+        if !es_la_cuenta(destino, v) {
+            t = self.expr(v, false, false);
+            if !self.es_num(&t) && !self.pide_param(&t, "sum", v.pos) {
+                t = self.base_of(&t);
+                if let Some(x) = t.take_if(|x| !es_numero(&x.name)) {
+                    let como = (x.name == "Text").then(|| Arreglo::nuevo("juntar", "junta los textos con [… for x in lista].join(\"\")"));
+                    self.err_con("E0707", "tipos_incompatibles", format!("lo que suma sum: se esperaba un número y llega {}", rep(&Some(x))), v.pos, como.into_iter().collect());
+                }
+                t = t.map(|x| match x.name.as_str() {
+                    "FloatLit" => ty("F64"),
+                    "IntLit" => ty("I64"),
+                    n if es_entero(n) && self.numeros.is_empty() => ty(if n.starts_with('I') { "I64" } else { "U64" }),
+                    _ => x,
+                });
+            }
+        }
+        if let Some(s) = self.ctx().scopes.iter_mut().rev().find_map(|s| s.get_mut(HAY)) {
+            s.ty = t;
+        }
     }
 
     fn x_method(&mut self, recv: &Expr, nombre: &str, args: &[Arg], pos: Pos) -> T {
