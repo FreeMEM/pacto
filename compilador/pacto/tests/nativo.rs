@@ -175,7 +175,17 @@ fn una_lista_escrita_puede_estar_en_la_pila() {
     let bin = compilar("compilador/oro/nativo/listas_en_la_pila.pacto");
     let o = ejecutar(&bin, &[], b"", &[("PACTO_RT_CONTAR", "1")]);
     assert_eq!(String::from_utf8_lossy(&o.stdout), "850168 30 [0, 0, 0, 0, 0, 1, 1, 2]\n");
-    assert_eq!(String::from_utf8_lossy(&o.stderr), "reservas vivas: 0\nreservas hechas: 23\n");
+    assert_eq!(String::from_utf8_lossy(&o.stderr), "reservas vivas: 0\nreservas hechas: 22\n");
+}
+
+/// `l += [a, b]` y `l += [v for x in y]` meten cada valor en `l` sin hacer antes otra lista: en 1.000 vueltas solo se reservan las dos
+/// del registro y el texto que se escribe.
+#[test]
+fn lo_que_se_anade_escrito_no_pasa_por_otra_lista() {
+    let bin = compilar("compilador/oro/nativo/anade_sin_otra.pacto");
+    let o = ejecutar(&bin, &[], b"", &[("PACTO_RT_CONTAR", "1")]);
+    assert_eq!(String::from_utf8_lossy(&o.stdout), "4000 15000\n");
+    assert_eq!(String::from_utf8_lossy(&o.stderr), "reservas vivas: 0\nreservas hechas: 3\n");
 }
 
 /// Un `f"{a}{b}"` reserva una vez, con el sitio justo para todo, también con solo dos textos, o si una parte cambia o entrega algo.

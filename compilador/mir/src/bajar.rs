@@ -8,7 +8,7 @@
 use crate::*;
 use pacto_comprobar::tipado::{CAMBIAN, Clase, TArg, TBloque, TExpr, TFuncion, TPatron, TStmt, TK, Uso};
 use pacto_comprobar::tipos::envuelve;
-use pacto_sintaxis::ast::{COMO, LLENA, Lit, Modo, Salto, TROZO};
+use pacto_sintaxis::ast::{CADA, COMO, LLENA, Lit, Modo, Salto, TROZO};
 use std::collections::HashMap;
 
 const I32: IntT = IntT { con_signo: true, bits: 32 };
@@ -34,6 +34,8 @@ struct B<'p> {
     por_sacar: Vec<(TPatron, Lugar, TN)>,
     /// En `a[i] += x`, dónde está escrito `a[i]` y su sitio, que ya se ha calculado, hasta que se lee.
     sitio: Option<(Pos, Lugar)>,
+    /// La lista de un `[v for x in y]` que no se hace aparte, y la otra en la que se mete lo que sería suyo.
+    en_otra: Vec<(LocalId, Lugar)>,
 }
 
 /// Un `for` sobre una lista: la variable que dice por cuál va, si la hay; la del elemento, lo que hace, y si el elemento se copia.
@@ -147,6 +149,55 @@ fn pisan(ps: &[&TExpr], e: &TExpr) -> bool {
         !cambiadas(p, &mut da) || !da.is_empty() && nombra(e, &da)
     })
 }
+
+/// Si dos lugares pueden ser el mismo, o uno parte del otro.
+fn se_tocan(a: &TExpr, b: &TExpr) -> bool {
+    fn pasos<'e>(e: &'e TExpr, da: &mut Vec<&'e TK>) {
+        if let TK::Campo(b, _) | TK::Indice(b, _) | TK::Carga(b, ..) = &e.k {
+            pasos(b, da);
+            da.push(&e.k);
+        }
+    }
+    let (mut x, mut y) = (vec![], vec![]);
+    pasos(a, &mut x);
+    pasos(b, &mut y);
+    raiz(a) == raiz(b) && !x.iter().zip(&y).any(|p| matches!(p, (TK::Campo(_, i), TK::Campo(_, j)) if i != j))
+}
+
+/// Si para calcular `e` se mira algo de lo que hay en el lugar `d`, o algo que lo lleva dentro.
+fn lo_mira(e: &TExpr, d: &TExpr) -> bool {
+    if raiz(e).is_some() {
+        let mut va = e;
+        while let TK::Campo(b, _) | TK::Indice(b, _) | TK::Carga(b, ..) = &va.k {
+            if let TK::Indice(_, i) = &va.k
+                && lo_mira(i, d)
+            {
+                return true;
+            }
+            va = b;
+        }
+        return se_tocan(e, d);
+    }
+    let mut hay = false;
+    e.hijos(&mut |x| hay = hay || lo_mira(x, d));
+    hay
+}
+
+/// Si al calcularla se puede salir de la función.
+fn puede_salir(e: &TExpr) -> bool {
+    let en = |b: &TBloque| b.stmts.iter().any(|s| matches!(s, TStmt::Devuelve(..)));
+    let mut sale = match &e.k {
+        TK::Prueba(_) => true,
+        TK::Bloque(b) | TK::Mientras(_, b) | TK::ParaRango(.., b, _) | TK::ParaLista { cuerpo: b, .. } => en(b),
+        TK::Si(_, t, o) => en(t) || o.as_ref().is_some_and(en),
+        _ => false,
+    };
+    e.hijos(&mut |x| sale = sale || puede_salir(x));
+    sale
+}
+
+/// Cuántos valores de una lista escrita se meten en otra de uno en uno. Si son más, sale mejor hacerla y copiarla entera.
+const DE_UNO_EN_UNO: usize = 8;
 
 /// Lo que se escribe en el texto: en `f"{x}"`, `x`.
 fn pelada(e: &TExpr) -> &TExpr {
@@ -317,7 +368,7 @@ impl<'p> B<'p> {
             return l;
         }
         match &e.k {
-            TK::Local(id, _) => Lugar::de(*id),
+            TK::Local(id, _) => self.en_otra.iter().rev().find(|(v, _)| v == id).map_or_else(|| Lugar::de(*id), |(_, l)| l.clone()),
             TK::Campo(b, i) => self.lugar(b).con(Proy::Campo(*i)),
             TK::Carga(b, v, i) => self.lugar(b).con(Proy::Carga(*v, *i)),
             TK::Indice(b, i) => {
@@ -1567,6 +1618,36 @@ impl<'p> B<'p> {
                     }
                 }
             }
+            // `l += [a, b]` es `l.push(a); l.push(b);`, con los dos calculados antes.
+            TStmt::Asigna(d, TExpr { k: TK::Concat(a, x), .. }, pos)
+                if let TK::Lista(xs) = &x.k
+                    && matches!(d.ty, TN::List(_))
+                    && (a.pos == d.pos || mismo_sitio(d, a))
+                    && xs.len() <= DE_UNO_EN_UNO =>
+            {
+                let l = self.lugar(d);
+                let os = self.tomar_todos(xs.iter());
+                let os: Vec<Op> = os.into_iter().zip(xs).map(|(o, x)| self.suelto(o, &x.ty)).collect();
+                for o in os {
+                    let t = self.temp(TN::Unit);
+                    self.emit(Instr::Asigna(Lugar::de(t), Valor::Intr("m.push".into(), vec![Op::Lugar(l.clone()), o], *pos)));
+                }
+                self.tras_cambio(d, &l, true, *pos);
+            }
+            // `l += [v for x in y]` es `for x in y { l.push(v); }`.
+            TStmt::Asigna(d, TExpr { k: TK::Concat(a, x), .. }, pos)
+                if let TK::Bloque(b) = &x.k
+                    && matches!(d.ty, TN::List(_))
+                    && (a.pos == d.pos || mismo_sitio(d, a))
+                    && self.cabe_en(b, d) =>
+            {
+                let l = self.lugar(d);
+                let [TStmt::Let(id, _), TStmt::Expr(para)] = &b.stmts[..] else { unreachable!("lo mira `cabe_en`") };
+                self.en_otra.push((*id, l.clone()));
+                self.op(para);
+                self.en_otra.pop();
+                self.tras_cambio(d, &l, true, *pos);
+            }
             // `l += x` con algo que hay que soltar: los elementos de `x` pasan a `l`, y `x` queda vacía. Al soltarla solo se
             // suelta su memoria.
             TStmt::Asigna(d, v, pos)
@@ -1698,6 +1779,19 @@ impl<'p> B<'p> {
             })
     }
 
+    /// Si `b` es el de un `[v for x in y]` que puede ir metiendo cada valor en `d`: no mira lo que hay en ella ni cambia cuál es, y
+    /// no se sale de la función con unos metidos y otros no.
+    fn cabe_en(&self, b: &TBloque, d: &TExpr) -> bool {
+        let [TStmt::Let(id, _), TStmt::Expr(para)] = &b.stmts[..] else { return false };
+        self.f.locales[*id].nombre == CADA && !puede_salir(para) && !lo_mira(para, d) && !pisan(&[para], d)
+    }
+
+    /// Un valor que se copia solo, sacado del sitio en el que está si no es ya de un temporal o una variable: ese sitio puede cambiar.
+    fn suelto(&mut self, o: Op, ty: &TN) -> Op {
+        let suyo = matches!(&o, Op::Lugar(l) if !l.proy.is_empty() || self.f.locales[l.local].clase != ClaseMir::Valor);
+        if suyo && self.prog.es_copia(ty) { self.guardar(Valor::Usa(o), ty.clone()) } else { o }
+    }
+
     /// Añade `xs` al final de lo que hay en `l`, que es el sitio de `d`.
     fn empuja(&mut self, d: &TExpr, l: &Lugar, xs: Vec<Op>, pos: Pos) {
         for x in xs {
@@ -1792,6 +1886,7 @@ fn nuevo<'p>(prog: &'p TPrograma, nombre: String, locales: &[pacto_comprobar::ti
         si_no: vec![],
         por_sacar: vec![],
         sitio: None,
+        en_otra: vec![],
         es_temp: vec![],
         ret: 0,
         salida: 0,
