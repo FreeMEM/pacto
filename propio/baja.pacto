@@ -355,7 +355,11 @@ fn hijo(b: ref Baja, n: U32, k: U64) -> U32 { tipador.suyo(ref b.m.t, n, k) }
 fn cuantos(b: ref Baja, n: U32) -> U64 { b.m.t.nodos[n].cuantos }
 
 /// Si es una variable que se entrega.
-fn se_entrega(b: ref Baja, n: U32) -> Bool { que(ref b, n) == Que.Local and b.m.t.nodos[n].otro == 1 }
+fn se_entrega(b: ref Baja, n: U32) -> Bool {
+    // También a un sitio con otra condición o sin ella: es el mismo valor.
+    let x = sin_convertir(ref b, n);
+    que(ref b, x) == Que.Local and b.m.t.nodos[x].otro == 1
+}
 
 /// Si es de los tipos que no dejan nada: `()` y lo que no termina.
 fn no_deja_nada(b: ref Baja, k: U32) -> Bool { k == b.m.t.c.t.b.unidad or k == b.m.t.nunca }

@@ -1,0 +1,73 @@
+module entrega
+
+// Entregar algo a un sitio con otra condición, o sin ella, es entregarlo: ni se copia ni se suelta dos veces.
+
+type Cortos = List[U64] where value.len() < 5
+type Nombre = Text where value.byte_len() < 20
+type Muy = Nombre where value.byte_len() < 10
+type Caja { l: List[U64], t: Text, m: Muy }
+type Buena = Caja where value.l.len() < 4
+enum Cosa { Lista(l: List[U64]), Una(c: Caja), Nada }
+
+fn cortos(n: U64) -> Cortos effects { alloc } { Cortos([n, n + 1]) }
+fn nombre(n: U64) -> Nombre effects { alloc } { n.to_text() + " gatos" }
+fn largo(l: List[U64]) -> U64 { l.len() }
+fn quiza(l: Cortos, da: Bool) -> Option[List[U64]] {
+    if da { return Some(l); }
+    None
+}
+fn sin(n: Nombre) -> Text { n }
+fn igual[T](x: T) -> T { x }
+
+fn main(consola: Key[Console]) effects { console.print, alloc } {
+    // En una lista, un campo, una variante, un registro y un `Option`.
+    let mut listas: List[List[U64]] = [cortos(1)];
+    let a = cortos(2);
+    listas.push(a);
+    let b = cortos(3);
+    listas[0] = b;
+    consola.print(f"{listas}");
+
+    let c = cortos(4);
+    let d = nombre(5);
+    let mut caja = Caja { l: c, t: d, m: Muy(nombre(6)) };
+    let e = cortos(7);
+    caja.l = e;
+    let f = nombre(8);
+    caja.t = f;
+    let buena: Buena = caja;
+    let otra: Caja = buena;
+    consola.print(f"{otra}");
+    let cosas = [Cosa.Una(otra), Cosa.Nada];
+    let g = cortos(9);
+    let cosa = Cosa.Lista(g);
+    consola.print(f"{cosas} {cosa}");
+
+    let h = cortos(10);
+    let i: Option[List[U64]] = Some(h);
+    let j = cortos(11);
+    consola.print(f"{i} {quiza(j, true)} {quiza(cortos(12), false)}");
+
+    // Por un `if`, un `match`, un bloque, una función y una variable que ya tenía otra cosa.
+    let k = cortos(13);
+    let l = cortos(14);
+    let m: List[U64] = if listas.len() == 2 { k } else { l };
+    let n: Cortos = match m.len() { 0 => igual(m), _ => m, };
+    let o: List[U64] = { let p = n; p };
+    consola.print(largo(o));
+    let mut q = "nada" + "!";
+    let r = nombre(15);
+    q = r;
+    q += "...";
+    consola.print(q);
+    let s: Nombre = q;
+    consola.print(sin(s));
+    let mut veces: U64 = 0;
+    while veces < 3 {
+        let t = cortos(veces);
+        let u: List[U64] = t;
+        let v: Cortos = u;
+        veces += v.len();
+    }
+    consola.print(veces);
+}
