@@ -1,0 +1,126 @@
+module propio.lugares level 1
+
+// Los lugares de una función a los que se llega solo por campos, como `x.voces` o `x.reloj.va`, y guardan un entero o una
+// lista. El demostrador (`propio.demuestra`) los sigue como a cualquier variable: aquí se le da una a cada uno, detrás de las de
+// la función. Es compilador/mir/src/lugares.rs.
+//
+// Que valga depende de que a un lugar solo se llegue por su nombre: lo que se presta con `ref` no cambia mientras dura el
+// préstamo (E0505), y lo que se presta con `mut` es el mismo lugar con otro nombre, no una dirección.
+
+use propio.mir.{Es, Fin, Funcion, Hace, Mir}
+
+/// Los lugares con variable propia de una función. Todas se cuentan desde la primera de la función.
+pub type Nombres {
+    /// La primera variable de la función, y cuántas tenía: el lugar `k` es la variable `suyas + k`.
+    primera: U32,
+    suyas: U32,
+    /// De cada lugar, uno de sus operandos y la variable de la función de la que es parte.
+    son: List[U32],
+    raices: List[U32],
+    /// De cada operando de la función, a partir de `desde`, la variable de su lugar, contando desde 1, o 0.
+    desde: U32,
+    cual: List[U32],
+    /// De cada variable de la función, si algún lugar es una parte suya.
+    con_partes: List[Bool],
+}
+
+/// Los de una función que aún no se ha mirado.
+pub fn ninguno() -> Nombres {
+    Nombres { primera: 0, suyas: 0, son: [], raices: [], desde: 0, cual: [], con_partes: [] }
+}
+
+/// Los de la función `k`, por el orden en que salen. `se_siguen`: por cada tipo, si es un entero o una lista.
+pub fn nombres(m: ref Mir, k: U64, se_siguen: ref List[Bool]) -> Nombres effects { alloc } {
+    let f = ref m.funciones[k];
+    // Los operandos de una función van seguidos, y el primero es el de su primera variable.
+    let desde = m.variables[f.variables].operando;
+    let hasta = if k + 1 < m.funciones.len() {
+        m.variables[m.funciones[k + 1].variables].operando
+    } else {
+        m.operandos.len()
+    };
+    let suyas = f.hasta_variable - f.variables;
+    let mut n = Nombres {
+        primera: f.variables,
+        suyas,
+        son: [],
+        raices: [],
+        desde,
+        cual: [0; hasta - desde],
+        con_partes: [false; suyas],
+    };
+    for b in f.bloques..f.hasta_bloque {
+        let b = ref m.bloques[b];
+        for j in b.desde..b.hasta {
+            let p = ref m.pasos[j];
+            for o in p.primero..p.primero + p.cuantos { nombra(ref m, mut n, m.args[o].n, ref se_siguen); }
+            if p.en != 0 and p.hace not in [Hace.Marca, Hace.SueltaSi] { nombra(ref m, mut n, p.en, ref se_siguen); }
+        }
+        if b.fin in [Fin.Si, Fin.Segun, Fin.Devuelve] { nombra(ref m, mut n, b.mira, ref se_siguen); }
+    }
+    n
+}
+
+/// Da variable al lugar de un operando, si le toca, y antes a los de sus índices.
+fn nombra(m: ref Mir, n: mut Nombres, o: U32, se_siguen: ref List[Bool]) effects { alloc } {
+    let mut dentro = o;
+    let mut de_campos = m.operandos[o].es == Es.Campo;
+    while m.operandos[dentro].es in [Es.Campo, Es.Indice, Es.Carga] {
+        if m.operandos[dentro].es != Es.Campo { de_campos = false; }
+        if m.operandos[dentro].es == Es.Indice { nombra(ref m, mut n, m.operandos[dentro].dato, ref se_siguen); }
+        dentro = m.operandos[dentro].de;
+    }
+    if not de_campos or not se_siguen[m.operandos[o].tipo] or n.cual[o - n.desde] != 0 { return; }
+    let raiz = m.operandos[dentro].dato - n.primera;
+    let ya = first(k for k, otro in n.son if n.raices[k] == raiz and es_el_mismo(ref m, otro, o));
+    if let Some(k) = ya {
+        n.cual[o - n.desde] = n.suyas + k + 1;
+        return;
+    }
+    n.son.push(o);
+    n.raices.push(raiz);
+    n.con_partes[raiz] = true;
+    n.cual[o - n.desde] = n.suyas + n.son.len();
+}
+
+/// Si dos operandos a los que se llega solo por campos son el mismo lugar.
+fn es_el_mismo(m: ref Mir, p: U32, q: U32) -> Bool {
+    if p == q { return true; }
+    let uno = ref m.operandos[p];
+    let otro = ref m.operandos[q];
+    if uno.es != otro.es or uno.dato != otro.dato { return false; }
+    uno.es == Es.Variable or es_el_mismo(ref m, uno.de, otro.de)
+}
+
+/// La variable de un operando: la que es, o la de su lugar.
+pub fn variable(m: ref Mir, n: ref Nombres, o: U32) -> Option[U32] {
+    let suyo = ref m.operandos[o];
+    if suyo.es == Es.Variable { return Some(suyo.dato - n.primera); }
+    if suyo.es != Es.Campo or n.cual[o - n.desde] == 0 { return None; }
+    Some(n.cual[o - n.desde] - 1)
+}
+
+/// La variable de la función de la que es parte `x`, que puede ser ella misma.
+pub fn raiz(n: ref Nombres, x: U32) -> U32 { if x < n.suyas { x } else { n.raices[x - n.suyas] } }
+
+/// De un operando al que se llega solo por campos, la variable de la función de la que sale, si tiene partes que se siguen.
+/// Un entero y una lista no las tienen.
+pub fn con_partes(m: ref Mir, n: ref Nombres, o: U32) -> Option[U32] {
+    if m.operandos[o].es == Es.Campo and n.cual[o - n.desde] != 0 { return None; }
+    let mut dentro = o;
+    while m.operandos[dentro].es == Es.Campo { dentro = m.operandos[dentro].de; }
+    if m.operandos[dentro].es != Es.Variable { return None; }
+    let x = m.operandos[dentro].dato - n.primera;
+    if n.con_partes[x] { Some(x) } else { None }
+}
+
+/// Si la variable `x` es una parte del lugar de `o`, que sale de `raiz`.
+pub fn es_parte(m: ref Mir, n: ref Nombres, x: U32, raiz: U32, o: U32) -> Bool {
+    if x < n.suyas or n.raices[x - n.suyas] != raiz { return false; }
+    let mut dentro = n.son[x - n.suyas];
+    while m.operandos[dentro].es == Es.Campo {
+        if es_el_mismo(ref m, dentro, o) { return true; }
+        dentro = m.operandos[dentro].de;
+    }
+    m.operandos[o].es == Es.Variable
+}

@@ -4,7 +4,8 @@ module propio.demuestra level 1
 //
 // Recorre los bloques de cada función hacia delante y sigue entre qué números está cada variable entera y el largo de cada
 // lista (`propio.cotas`), y qué variable o largo de lista es menor que otro (`propio.hechos`): lo dicen las comparaciones,
-// `len()`, las copias y las sumas. Una comprobación que eso demuestra se quita.
+// `len()`, las copias y las sumas. Una comprobación que eso demuestra se quita. Los campos que son un entero o una lista,
+// como `x.voces`, se siguen igual (`propio.lugares`).
 //
 // Ante la duda, la comprobación se queda. De lo que no se sabe vale todo su tipo, los enteros de 128 bits no se siguen, y si
 // el análisis no acaba la función se deja como estaba.
@@ -17,6 +18,8 @@ use propio.cotas
 use propio.cotas.{Cotas, Num}
 use propio.hechos
 use propio.hechos.{Marcas, hecho}
+use propio.lugares
+use propio.lugares.{Nombres}
 use propio.mir.{Es, Fin, Funcion, Hace, Mir, Paso}
 use propio.nombres
 use propio.tipador
@@ -93,8 +96,11 @@ type Analisis {
     llena: U32,
     trozo: U32,
     split: U32,
-    /// De la función que se mira: su primera variable, cuántas tiene, cuáles son parámetros `ref` y dónde empiezan sus bloques.
-    variables: U32,
+    /// Por cada tipo, si es un entero o una lista.
+    se_siguen: List[Bool],
+    /// De la función que se mira: los lugares que son una variable más, cuántas hay con ellos, cuáles son parámetros `ref` y
+    /// dónde empiezan sus bloques.
+    nombres: Nombres,
     hay: U32,
     prestadas: List[Bool],
     bloques: U32,
@@ -206,7 +212,8 @@ fn analisis(m: mut Mir) -> Analisis effects { alloc } {
         llena: nombres.numero(mut m.t.c.t.nombres, ref "llena"),
         trozo: nombres.numero(mut m.t.c.t.nombres, ref "trozo"),
         split: nombres.numero(mut m.t.c.t.nombres, ref "split"),
-        variables: 0,
+        se_siguen: [],
+        nombres: lugares.ninguno(),
         hay: 0,
         prestadas: [],
         bloques: 0,
@@ -218,6 +225,7 @@ fn analisis(m: mut Mir) -> Analisis effects { alloc } {
     let mut k: U32 = 0;
     while k < m.t.c.t.tipos.len() {
         a.tipos.push(de_tipo(mut m, k));
+        a.se_siguen.push(a.tipos[k].es_entero or a.tipos[k].es_lista);
         k += 1;
     }
     for _t in m.textos { a.numeros.push(cotas.natural(0)); }
@@ -240,7 +248,10 @@ fn limites(a: ref Analisis, k: U32) -> Option[Cotas] {
     if a.tipos[k].bits == 0 and not a.tipos[k].es_lista { None } else { Some(a.tipos[k].son.copy()) }
 }
 
-fn su_tipo(m: ref Mir, a: ref Analisis, x: U32) -> U32 { m.variables[a.variables + x].tipo }
+fn su_tipo(m: ref Mir, a: ref Analisis, x: U32) -> U32 {
+    let n = ref a.nombres;
+    if x < n.suyas { m.variables[n.primera + x].tipo } else { m.operandos[n.son[x - n.suyas]].tipo }
+}
 
 fn es_lista(m: ref Mir, a: ref Analisis, x: U32) -> Bool { a.tipos[su_tipo(ref m, ref a, x)].es_lista }
 
@@ -365,33 +376,33 @@ type Usos {
 
 /// Apunta que el bloque `k` lee las variables de un operando.
 fn lee(m: ref Mir, a: ref Analisis, o: U32, k: U32, u: mut Usos) effects { alloc } {
-    let suyo = ref m.operandos[o];
-    match suyo.es {
-        Es.Variable => {
-            let x: U64 = suyo.dato - a.variables;
-            if not acaba_en(ref u.ponen, x, k) and not acaba_en(ref u.leen, x, k) { mete(mut u.leen, x, k); }
-        },
-        Es.Campo | Es.Carga => lee(ref m, ref a, suyo.de, k, mut u),
-        Es.Indice => {
-            lee(ref m, ref a, suyo.de, k, mut u);
-            lee(ref m, ref a, suyo.dato, k, mut u);
-        },
-        _ => {},
+    if let Some(x) = lugares.variable(ref m, ref a.nombres, o) {
+        lee_suya(x, k, mut u);
+        return;
     }
+    let mut dentro = o;
+    while m.operandos[dentro].es in [Es.Campo, Es.Indice, Es.Carga] {
+        if m.operandos[dentro].es == Es.Indice { lee(ref m, ref a, m.operandos[dentro].dato, k, mut u); }
+        dentro = m.operandos[dentro].de;
+    }
+    if m.operandos[dentro].es == Es.Variable { lee_suya(m.operandos[dentro].dato - a.nombres.primera, k, mut u); }
+}
+
+fn lee_suya(x: U32, k: U32, u: mut Usos) effects { alloc } {
+    if not acaba_en(ref u.ponen, x, k) and not acaba_en(ref u.leen, x, k) { mete(mut u.leen, x, k); }
 }
 
 /// Apunta lo que lee y escribe un paso del bloque `k`.
 fn lee_paso(m: ref Mir, a: ref Analisis, p: ref Paso, k: U32, u: mut Usos) effects { alloc } {
     for j in p.primero..p.primero + p.cuantos { lee(ref m, ref a, m.args[j].n, k, mut u); }
     if p.en == 0 { return; }
-    let en = ref m.operandos[p.en];
-    let suelta = p.hace in [Hace.Marca, Hace.SueltaSi, Hace.Suelta];
-    if suelta or en.es != Es.Variable {
-        lee(ref m, ref a, p.en, k, mut u);
-        return;
+    if p.hace not in [Hace.Marca, Hace.SueltaSi, Hace.Suelta] {
+        if let Some(x) = lugares.variable(ref m, ref a.nombres, p.en) {
+            if not acaba_en(ref u.ponen, x, k) { mete(mut u.ponen, x, k); }
+            return;
+        }
     }
-    let x: U64 = en.dato - a.variables;
-    if not acaba_en(ref u.ponen, x, k) { mete(mut u.ponen, x, k); }
+    lee(ref m, ref a, p.en, k, mut u);
 }
 
 /// Las variables vivas al entrar en cada bloque: las que algo leerá antes de que valgan otra cosa. Cada una se sigue hacia
@@ -618,6 +629,46 @@ fn olvida_lado(l: mut Lado, t: U32, suya: Bool) {
     if suya { quita(mut l.cotas, t >> 1); }
 }
 
+/// Olvida las partes de lo que un paso puede cambiar sin nombrarlas: `f(mut x)` y `x = y` cambian `x.voces`.
+fn cambia_partes(m: ref Mir, a: ref Analisis, e: mut Estado, p: ref Paso) effects { alloc } {
+    if p.en == 0 or p.hace in [Hace.Marca, Hace.SueltaSi, Hace.Suelta] { return; }
+    olvida_partes(ref m, ref a, mut e, p.en);
+    if p.hace not in [Hace.Llama, Hace.LlamaFuera, Hace.Reparte] { return; }
+    for k in p.primero..p.primero + p.cuantos {
+        if m.args[k].modo == analizador.modo_mut() { olvida_partes(ref m, ref a, mut e, m.args[k].n); }
+    }
+}
+
+fn olvida_partes(m: ref Mir, a: ref Analisis, e: mut Estado, o: U32) effects { alloc } {
+    let Some(raiz) = lugares.con_partes(ref m, ref a.nombres, o) else { return; };
+    let n = ref a.nombres;
+    let mut van: List[U64] = [0; (a.hay + 63) / 64];
+    for x in n.suyas..a.hay { if lugares.es_parte(ref m, ref n, x, raiz, o) { apunta(mut van, x); } }
+    hechos.olvida_varias(mut e.hechos, ref van);
+    quita_varias(mut e.cotas, ref van);
+    if any(nombra_alguna(ref van, ref g) for g in e.guardan) {
+        let guardan: List[Guarda] = [g.copy() for g in e.guardan if not nombra_alguna(ref van, ref g)];
+        e.guardan = guardan;
+    }
+    for mut c in e.condiciones {
+        hechos.olvida_varias(mut c.si.hechos, ref van);
+        hechos.olvida_varias(mut c.no.hechos, ref van);
+        quita_varias(mut c.si.cotas, ref van);
+        quita_varias(mut c.no.cotas, ref van);
+    }
+}
+
+fn quita_varias(l: mut List[Suya], van: ref List[U64]) {
+    for k in 0..l.len() reversed { if hechos.esta(ref van, l[k].x) { l.remove(k); } }
+}
+
+/// Si una cuenta guardada nombra alguna de esas variables.
+fn nombra_alguna(van: ref List[U64], g: ref Guarda) -> Bool {
+    hechos.esta(ref van, g.x) or es_alguna(ref van, g.a) or es_alguna(ref van, g.b)
+}
+
+fn es_alguna(van: ref List[U64], t: U32) -> Bool { t < desde_numeros() and hechos.esta(ref van, t >> 1) }
+
 /// Cómo cambia el largo de una lista: uno más, los que sean o uno menos, si lo hay.
 enum Cambio { Suma, Crece, Mengua }
 
@@ -643,7 +694,7 @@ fn cambia_hechos(hs: mut List[U64], t: U32, como: Cambio) {
 
 /// La variable de un operando, como en los hechos, si es una entera.
 fn cosa(m: ref Mir, a: ref Analisis, o: U32) -> Option[U32] {
-    if m.operandos[o].es == Es.Variable { Some((m.operandos[o].dato - a.variables) * 2) } else { None }
+    match lugares.variable(ref m, ref a.nombres, o) { Some(x) => Some(x * 2), None => None }
 }
 
 /// La lista que guarda un operando, si es una variable.
@@ -652,14 +703,13 @@ fn lista(m: ref Mir, a: ref Analisis, o: U32) -> Option[U32] {
     if es_lista(ref m, ref a, t >> 1) { Some(t >> 1) } else { None }
 }
 
-/// La variable de la que sale un lugar.
+/// La variable de un lugar. Si no la tiene, aquella de la que sale.
 fn raiz(m: ref Mir, a: ref Analisis, o: U32) -> Option[U32] {
-    let suyo = ref m.operandos[o];
-    match suyo.es {
-        Es.Variable => Some(suyo.dato - a.variables),
-        Es.Campo | Es.Indice | Es.Carga => raiz(ref m, ref a, suyo.de),
-        _ => None,
-    }
+    let suya = lugares.variable(ref m, ref a.nombres, o);
+    if suya.is_some() { return suya; }
+    let mut dentro = o;
+    while m.operandos[dentro].es in [Es.Campo, Es.Indice, Es.Carga] { dentro = m.operandos[dentro].de; }
+    if m.operandos[dentro].es == Es.Variable { Some(m.operandos[dentro].dato - a.nombres.primera) } else { None }
 }
 
 fn de_variable(m: ref Mir, a: ref Analisis, e: ref Estado, x: U32) -> Option[Cotas] {
@@ -669,9 +719,9 @@ fn de_variable(m: ref Mir, a: ref Analisis, e: ref Estado, x: U32) -> Option[Cot
 
 /// Lo que puede valer un operando.
 fn vale(m: ref Mir, a: ref Analisis, e: ref Estado, o: U32) -> Option[Cotas] {
+    if let Some(x) = lugares.variable(ref m, ref a.nombres, o) { return de_variable(ref m, ref a, ref e, x); }
     let suyo = ref m.operandos[o];
     match suyo.es {
-        Es.Variable => de_variable(ref m, ref a, ref e, suyo.dato - a.variables),
         Es.Entero => {
             if a.tipos[suyo.tipo].bits == 0 { return None; }
             let k = ref a.numeros[suyo.dato];
@@ -1029,9 +1079,9 @@ fn paso(m: ref Mir, a: ref Analisis, e: mut Estado, p: ref Paso, s: mut Marcas) 
     } else if (p.hace == Hace.Metodo and p.dato not in a.solo_miran) or p.hace in [Hace.Llave, Hace.DeDecimal] {
         // Puede cambiar el largo de las listas que recibe.
         for k in p.primero..p.primero + p.cuantos {
-            if let Some(l) = raiz(ref m, ref a, m.args[k].n) and (l >= a.prestadas.len() or not a.prestadas[l]) {
-                olvida(ref m, ref a, mut e, l * 2 + 1);
-            }
+            let Some(l) = raiz(ref m, ref a, m.args[k].n) else { continue; };
+            let de = lugares.raiz(ref a.nombres, l);
+            if de >= a.prestadas.len() or not a.prestadas[de] { olvida(ref m, ref a, mut e, l * 2 + 1); }
         }
     } else if p.hace in [Hace.Llama, Hace.LlamaFuera, Hace.Reparte] {
         for k in p.primero..p.primero + p.cuantos {
@@ -1590,6 +1640,7 @@ fn salidas(
     for j in b.desde..b.hasta {
         if mira and sobra(ref m, ref a, ref e, ref m.pasos[j], mut s) { sobran.push(j); }
         paso(ref m, ref a, mut e, ref m.pasos[j], mut s);
+        cambia_partes(ref m, ref a, mut e, ref m.pasos[j]);
     }
     let mut van = siguientes(ref m, ref a, k, ref e, mut s);
     for mut va in van { poda(ref m, ref a, mut va.e, ref viven, va.a, (a.hay + 63) / 64, mut s); }
@@ -1717,8 +1768,8 @@ type Parte {
 /// Mira la función `k`.
 fn mira(m: ref Mir, p: mut Parte, k: U64) effects { alloc } {
     let f = ref m.funciones[k];
-    p.a.variables = f.variables;
-    p.a.hay = f.hasta_variable - f.variables;
+    p.a.nombres = lugares.nombres(ref m, k, ref p.a.se_siguen);
+    p.a.hay = p.a.nombres.suyas + p.a.nombres.son.len();
     p.a.bloques = f.bloques;
     p.a.prestadas = [];
     let condiciones = m.t.refinados.len();

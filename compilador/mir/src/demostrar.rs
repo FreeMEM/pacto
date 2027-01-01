@@ -1,11 +1,13 @@
 //! Quita las comprobaciones que nunca fallan. Un análisis hacia delante sobre los bloques de cada función sigue el
 //! intervalo de cada local entero y del largo de cada lista, y hechos `a < b` / `a <= b` entre locales y largos de
-//! listas (de comparaciones, `len()`, copias y sumas); una comprobación que eso demuestra se borra. Solo lo usa `pacto
-//! build`: el intérprete sigue con la MIR entera.
+//! listas (de comparaciones, `len()`, copias y sumas); una comprobación que eso demuestra se borra. Los campos que son un
+//! entero o una lista, como `x.voces`, se siguen igual (`lugares`). Solo lo usa `pacto build`: el intérprete sigue con la
+//! MIR entera.
 //!
 //! La regla de oro: ante la duda, la comprobación se queda. Un dato que no se sabe vale todo su tipo, los enteros
 //! de 128 bits no se siguen, y si el análisis no converge la función se deja como estaba.
 
+use crate::lugares::{Nombres, camino, con_nombres};
 use crate::*;
 use pacto_comprobar::tipado::{self, TExpr, TK};
 use std::cell::RefCell;
@@ -290,7 +292,9 @@ type Sobran = Option<HashSet<(BloqueId, usize)>>;
 /// Lo que sobra en cada función. Cada una se mira sola, así que se reparten entre los núcleos; el resultado no depende de cuántos.
 fn lo_que_sobra(m: &Mir) -> Vec<Sobran> {
     let una = |f: &FuncionMir| -> Sobran {
-        let a = Analisis { prog: &m.prog, f, listas: listas(&m.prog, f), marcas: RefCell::new(Marcas::para(f.locales.len())) };
+        let (f, nombres) = con_nombres(&m.prog, f);
+        let f = &f;
+        let a = Analisis { prog: &m.prog, f, nombres, listas: listas(&m.prog, f), marcas: RefCell::new(Marcas::para(f.locales.len())) };
         a.demostradas().map(|q| q.into_iter().collect())
     };
     // Con pocas funciones cuesta más repartir que mirarlas.
@@ -420,6 +424,8 @@ fn aritmetica(op: &str, a: Iv, b: Iv) -> Option<Iv> {
 struct Analisis<'a> {
     prog: &'a TPrograma,
     f: &'a FuncionMir,
+    /// Los lugares que son un local más.
+    nombres: Nombres,
     /// Los locales que son una lista, y así su intervalo es el de su largo.
     listas: Vec<bool>,
     marcas: RefCell<Marcas>,
@@ -868,6 +874,7 @@ fn poda(e: &mut Estado, vivos: &HashSet<LocalId>, listas: &[bool], m: &mut Marca
 impl Analisis<'_> {
     /// Un parámetro `ref`: no cambia mientras dure la función (E0505 y `noalias`).
     fn es_ref(&self, x: LocalId) -> bool {
+        let x = self.nombres.raiz(x);
         x < self.f.n_params
             && self.prog.funciones.iter().find(|t| t.nombre == self.f.nombre).is_some_and(|t| t.params.get(x) == Some(&pacto_sintaxis::ast::Modo::Ref))
     }
@@ -934,6 +941,28 @@ impl Analisis<'_> {
                     lado.cotas.remove(&x);
                 }
             }
+        }
+    }
+
+    /// Olvida las partes de lo que una instrucción puede cambiar sin nombrarlas: `f(mut x)` y `x = y` cambian `x.voces`.
+    fn cambia_partes(&self, e: &mut Estado, ins: &Instr) {
+        let Instr::Asigna(l, v) = ins else { return };
+        self.olvida_partes(e, l);
+        if let Valor::Llama(_, args) | Valor::Par(_, args) | Valor::Externa(_, args, _) = v {
+            args.iter().for_each(|a| if let ArgM::Mut(l) = a { self.olvida_partes(e, l) });
+        }
+    }
+
+    fn olvida_partes(&self, e: &mut Estado, l: &Lugar) {
+        let Some(l) = camino(l).filter(|l| self.nombres.tiene_partes(l)) else { return };
+        let va = |x: &LocalId| self.nombres.es_parte(*x, &l);
+        let va_op = |o: &Operando| matches!(o, Operando::T(t) if va(&t.local()));
+        e.hechos.0.retain(|h| !va(&h.a.local()) && !va(&h.b.local()));
+        e.defs.retain(|x, (_, a, b)| !va(x) && !va_op(a) && !va_op(b));
+        e.inter.retain(|x, _| !va(x));
+        for lado in e.conds.values_mut().flat_map(|(v, f)| [v, f]).flatten() {
+            lado.hechos.0.retain(|h| !va(&h.a.local()) && !va(&h.b.local()));
+            lado.cotas.retain(|x, _| !va(x));
         }
     }
 
@@ -1657,6 +1686,7 @@ impl Analisis<'_> {
         for (k, ins) in self.f.bloques[b].instr.iter().enumerate() {
             mira(&e, k);
             self.paso(&mut e, ins);
+            self.cambia_partes(&mut e, ins);
         }
         let mut r = self.sucesores(&e, &self.f.bloques[b].fin);
         for (s, es) in &mut r {
