@@ -115,11 +115,19 @@ impl<'a> Comprobador<'a> {
 
     /// Una parte de una expresión ya está calculada: lo que mira no cambia hasta que se quite de `miradas`.
     pub(crate) fn mira(&mut self, e: &Expr) {
-        let suya = Self::root_var(e).and_then(|n| self.lookup(n)).map(|v| v.uid);
+        let suyas = self.partes_que_mira(e);
+        self.ctx().miradas.extend(suyas);
+    }
+
+    /// Lo que mira el valor de una expresión, con qué parte de cada variable.
+    pub(crate) fn partes_que_mira(&self, e: &Expr) -> Vec<crate::Mirada> {
+        let mut da = self.sitios_de(e);
         for uid in self.lo_que_mira(e) {
-            let pasos = if Some(uid) == suya { Self::pasos(e).into_iter().map(|p| p.map(str::to_string)).collect() } else { vec![] };
-            self.ctx().miradas.push(crate::Mirada { uid, pasos });
+            if !da.iter().any(|m| m.uid == uid) {
+                da.push(crate::Mirada { uid, pasos: vec![] });
+            }
         }
+        da
     }
 
     /// Lo mismo, de un valor de tipo `t`: el de uno que se copia solo ya está leído.
@@ -155,14 +163,12 @@ impl<'a> Comprobador<'a> {
                          vec![Arreglo::nuevo("cambiar_despues", "cámbialo en lo que hace el caso, o antes del match")]);
             return;
         }
-        if self.ctx().recorridas.contains(&v.uid) {
+        let suyos = Self::pasos(lugar);
+        if self.ctx().recorridas.iter().any(|m| m.uid == v.uid && m.toca(&suyos)) {
             self.err_con("E0505", "prestamo_solapado", format!("'{}' se está recorriendo con for: no se puede cambiar dentro del bucle", v.name), pos,
                          vec![Arreglo::nuevo("cambiar_despues", "guarda los cambios en otra variable y aplícalos al salir del bucle")]);
-        } else if !self.check_vista_viva(v, pos) {
-            let suyos = Self::pasos(lugar);
-            if self.ctx().miradas[..n].iter().any(|m| m.uid == v.uid && !Self::van_aparte(m.pasos.iter().map(|p| p.as_deref()), &suyos)) {
-                self.cambia_a_medias(v.uid, pos);
-            }
+        } else if !self.check_vista_viva(v, &suyos, pos) && self.ctx().miradas[..n].iter().any(|m| m.uid == v.uid && m.toca(&suyos)) {
+            self.cambia_a_medias(v.uid, pos);
         }
     }
 
@@ -268,9 +274,14 @@ impl<'a> Comprobador<'a> {
         }
     }
 
-    /// E0505: el origen de una vista que sigue en su ámbito no cambia ni se entrega. Si hay varias, lo dice la primera.
-    pub(crate) fn check_vista_viva(&mut self, v: &Var, pos: Pos) -> bool {
-        let vista = self.ctx().scopes.iter().flat_map(|s| s.values()).filter(|w| w.vista && w.origenes.contains(&v.uid)).min_by_key(|w| w.uid).map(|w| w.name.clone());
+    /// E0505: lo que mira una vista que sigue en su ámbito no cambia ni se entrega. Si hay varias, lo dice la primera.
+    /// `suyos`: los pasos hasta lo que cambia de `v`.
+    pub(crate) fn check_vista_viva(&mut self, v: &Var, suyos: &[Option<&str>], pos: Pos) -> bool {
+        let mira = |w: &&Var| {
+            let mut partes = w.sitios.iter().filter(|m| m.uid == v.uid).peekable();
+            w.vista && w.origenes.contains(&v.uid) && (partes.peek().is_none() || partes.any(|m| m.toca(suyos)))
+        };
+        let vista = self.ctx().scopes.iter().flat_map(|s| s.values()).filter(mira).min_by_key(|w| w.uid).map(|w| w.name.clone());
         if let Some(w) = vista {
             self.err_con("E0505", "prestamo_solapado",
                          format!("'{w}' es una vista de '{}' y sigue viva: '{}' no puede cambiar ni entregarse mientras tanto", v.name, v.name), pos,
@@ -301,20 +312,39 @@ impl<'a> Comprobador<'a> {
             ExprK::Var(n) => self.lookup(n).filter(|v| v.vista).map(|v| if v.saca.is_some() { std::iter::once(v.uid).chain(v.origenes).collect() } else { v.origenes }),
             ExprK::Ref(x) => Some(self.origenes_de(x)),
             // Una función que devuelve con región: lo devuelto cuelga de los argumentos de esa región.
-            ExprK::Call { callee, args } => {
-                let ExprK::Var(n) = &callee.k else { return None };
-                let f = self.fns.get(n)?;
-                let r = f.ret_region.as_ref()?;
-                let mut o = Vec::new();
-                for (p, a) in f.params.iter().zip(args) {
-                    if p.region.as_ref() == Some(r) {
-                        o.extend(self.origenes_de(&a.expr));
-                    }
-                }
-                Some(o)
-            }
+            ExprK::Call { .. } => Some(self.args_de_la_region(e)?.into_iter().flat_map(|a| self.origenes_de(a)).collect()),
             _ => None,
         }
+    }
+
+    /// Los argumentos de los que cuelga lo que da una llamada, si devuelve con región.
+    fn args_de_la_region<'x>(&self, e: &'x Expr) -> Option<Vec<&'x Expr>> {
+        let ExprK::Call { callee, args } = &e.k else { return None };
+        let ExprK::Var(n) = &callee.k else { return None };
+        let f = self.fns.get(n)?;
+        let r = f.ret_region.as_ref()?;
+        Some(f.params.iter().zip(args).filter(|(p, _)| p.region.as_ref() == Some(r)).map(|(_, a)| &a.expr).collect())
+    }
+
+    /// Qué parte mira un lugar o una vista de cada variable de la que cuelga. De las que faltan, toda.
+    pub(crate) fn sitios_de(&self, e: &Expr) -> Vec<crate::Mirada> {
+        match &e.k {
+            ExprK::Ref(x) => self.sitios_de(x),
+            ExprK::Method { recv, nombre, .. } if crate::expr::VISTAS.contains(&nombre.as_str()) => self.sitios_de(recv),
+            ExprK::Call { .. } => self.args_de_la_region(e).into_iter().flatten().flat_map(|a| self.partes_que_mira(a)).collect(),
+            ExprK::Field { base, .. } | ExprK::Index { base, .. } if Self::root_var(e).is_none() => self.sitios_de(base),
+            _ => {
+                let Some(v) = Self::root_var(e).and_then(|n| self.lookup(n)) else { return vec![] };
+                let mut da = vec![Self::mirada(&v, e)];
+                da.extend(v.sitios);
+                da
+            }
+        }
+    }
+
+    /// El lugar `e`, que empieza en `v`.
+    pub(crate) fn mirada(v: &Var, e: &Expr) -> crate::Mirada {
+        crate::Mirada { uid: v.uid, pasos: Self::pasos(e).into_iter().map(|p| p.map(str::to_string)).collect() }
     }
 
     /// Si guardar la vista `e`, de tipo `t`, es guardar una dirección (ver `Var::puntero`).
@@ -514,11 +544,11 @@ impl<'a> Comprobador<'a> {
 
     /// ¿Seguro que dos lugares de la misma variable no se tocan? Sí si en algún paso van a campos distintos, como
     /// `r.a[i]` y `r.b`. Dos índices pueden ser el mismo.
-    fn separados(a: &Expr, b: &Expr) -> bool {
+    pub(crate) fn separados(a: &Expr, b: &Expr) -> bool {
         Self::van_aparte(Self::pasos(a).into_iter(), &Self::pasos(b))
     }
 
-    fn van_aparte<'x>(a: impl Iterator<Item = Option<&'x str>>, b: &[Option<&str>]) -> bool {
+    pub(crate) fn van_aparte<'x>(a: impl Iterator<Item = Option<&'x str>>, b: &[Option<&str>]) -> bool {
         a.zip(b).any(|(x, y)| matches!((x, y), (Some(x), Some(y)) if x != *y))
     }
 
@@ -551,9 +581,10 @@ impl<'a> Comprobador<'a> {
         if args[j].modo != Modo::Ref {
             return;
         }
-        let mira = self.lo_que_mira(&args[j].expr);
-        let cambia = args.iter().filter(|a| a.modo == Modo::Mut).filter_map(|a| self.lookup(Self::root_var(&a.expr)?)).find(|v| mira.contains(&v.uid));
-        if let Some(v) = cambia {
+        let mira = self.partes_que_mira(&args[j].expr);
+        let cambia = args.iter().filter(|a| a.modo == Modo::Mut).filter_map(|a| Some((self.lookup(Self::root_var(&a.expr)?)?, Self::pasos(&a.expr))))
+            .find(|(v, suyos)| mira.iter().any(|m| m.uid == v.uid && m.toca(suyos)));
+        if let Some((v, _)) = cambia {
             let n = &v.name;
             self.err_con("E0505", "prestamo_solapado",
                          format!("'{n}' se presta con 'mut' y va también en otro argumento: '{name}' vería cambiar lo que lee"), args[j].pos,
@@ -596,7 +627,7 @@ impl<'a> Comprobador<'a> {
             };
             self.ctx().abiertos[k].tomado.get_or_insert(pos);
         }
-        if self.check_vista_viva(v, pos) {
+        if self.check_vista_viva(v, &[], pos) {
             return;
         }
         if v.mode != Modo::Own {
@@ -613,7 +644,7 @@ impl<'a> Comprobador<'a> {
             return;
         }
         // Lo que un `for` recorre no se entrega dentro, aunque sea la última vuelta: su variable aún lo mira.
-        if self.ctx().recorridas.contains(&v.uid) {
+        if self.ctx().recorridas.iter().any(|m| m.uid == v.uid) {
             self.en_cada_vuelta(v, pos);
         } else if let Some(b) = self.ctx().bucles.last_mut()
             && b.fuera.contains(&v.uid) {

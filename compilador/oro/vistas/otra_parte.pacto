@@ -1,0 +1,809 @@
+module oro.vistas.otra_parte
+
+// Una vista mira una parte de una variable: lo demás de ella puede cambiar mientras tanto.
+type V {
+    n: I64,
+    t: Text,
+    l: List[I64],
+}
+
+enum E {
+    Nada,
+    Con(t: Text),
+    Dos(v: V, n: I64),
+}
+
+type M {
+    voces: List[V],
+    k: I64,
+    e: E,
+    s: Text,
+    cola: List[Text],
+    a: Array[I64, 4],
+    o: Option[V],
+    dos: List[List[I64]],
+    j: U64,
+}
+
+fn lee(t: ref Text) -> I64 { t.len().wrap_i64() }
+fn suma(n: mut I64, v: ref V) { n = (n + v.n) % 1000; }
+fn dos(t: ref Text, n: I64) -> I64 { t.len().wrap_i64() + n }
+fn anade(l: mut List[Text], t: ref Text) effects { alloc } { l.push(t.copy()); }
+
+fn cual['a](a: ref['a] V, b: ref['a] V, c: ref V) -> ref['a] V {
+    if c.n > 1 { return ref a; }
+    return ref b;
+}
+
+fn come(t: Text) -> Text effects { alloc } { t + "!" }
+fn traga(v: V) -> I64 { v.n }
+fn crece(t: mut Text) effects { alloc } { t += "-alargado-de-verdad-para-que-se-mueva"; }
+
+fn sube(n: mut I64) -> I64 {
+    n = (n + 1) % 100;
+    n
+}
+
+fn ve['a](v: ref['a] V) -> ref['a] Text { return ref v.t; }
+
+fn f0(m: mut M, u: ref Text) -> Text effects { alloc } {
+    let p = ref m.voces[0];
+    m.k += 1;
+    m.cola.push(come(p.t.copy()));
+    m.k += p.n + lee(ref p.t);
+    m.k.to_text()
+}
+
+fn f1(m: mut M, u: ref Text) -> Text effects { alloc } {
+    let p = ref m.voces[m.j];
+    m.j = 2;
+    m.k += p.n;
+    f"{p.t} {m.j}"
+}
+
+fn f2(m: mut M, u: ref Text) -> Text effects { alloc } {
+    let t = m.s.trim();
+    m.k += 1;
+    m.cola.push(t.copy());
+    crece(mut m.cola[0]);
+    t + "."
+}
+
+fn f3(m: mut M, u: ref Text) -> Text effects { alloc } {
+    let t = ref m.s;
+    crece(mut m.voces[1].t);
+    m.e = E.Nada;
+    f"{t}"
+}
+
+fn f4(m: mut M, u: ref Text) -> Text effects { alloc } {
+    match m.e {
+        E.Con(t) => {
+            m.k += lee(ref t);
+            m.cola.push(t.copy());
+            crece(mut m.s);
+            t.copy()
+        },
+        E.Dos(v, n) => {
+            m.k += v.n + n;
+            m.voces.push(v.copy());
+            m.cola.push(v.t + "z");
+            f"{v.t}{n}"
+        },
+        E.Nada => "nada",
+    }
+}
+
+fn f5(m: mut M, u: ref Text) -> Text effects { alloc } {
+    let mut da = "";
+    for v in m.voces {
+        m.k += v.n;
+        m.cola.push(v.t.copy());
+        if v.n == 2 { continue; }
+        da += v.t;
+    }
+    da
+}
+
+fn f6(m: mut M, u: ref Text) -> Text effects { alloc } {
+    let mut da = "";
+    for i, v in m.voces {
+        m.j = i;
+        crece(mut m.s);
+        da += f"{i}{v.t}{m.j}";
+    }
+    da
+}
+
+fn f7(m: mut M, u: ref Text) -> Text effects { alloc } {
+    let mut da = "";
+    for x in m.voces[m.j].l {
+        m.j = 2;
+        m.k += x;
+        da += x.to_text();
+    }
+    da
+}
+
+fn f8(m: mut M, u: ref Text) -> Text effects { alloc } {
+    let mut da = "";
+    for x in m.dos[m.j] {
+        m.j = 2;
+        m.k += x;
+        da += x.to_text();
+    }
+    da
+}
+
+fn f9(m: mut M, u: ref Text) -> Text effects { alloc } {
+    let mut da = "";
+    let mut i: U64 = 0;
+    for x in m.dos[i] {
+        i = 2;
+        m.k += x;
+        da += x.to_text();
+    }
+    f"{da} {i}"
+}
+
+fn f10(m: mut M, u: ref Text) -> Text effects { alloc } {
+    let mut da = "";
+    for x in m.a {
+        m.k += x;
+        m.dos[0].push(x);
+        da += x.to_text();
+    }
+    da
+}
+
+fn f11(m: mut M, u: ref Text) -> Text effects { alloc } {
+    let mut da = "";
+    for p in m.s.split(",") {
+        m.k += lee(ref p);
+        m.cola.push(p.copy());
+        m.voces[0].t += p;
+        da += p.trim();
+    }
+    da
+}
+
+fn f12(m: mut M, u: ref Text) -> Text effects { alloc } {
+    let mut da = "";
+    for v in m.voces {
+        let w = ref v.t;
+        for x in v.l {
+            m.k += x;
+            m.a[0] += x;
+        }
+        let z = w.trim();
+        m.cola = [z.copy()];
+        da += z;
+    }
+    da
+}
+
+fn f13(m: mut M, u: ref Text) -> Text effects { alloc } {
+    let mut da = "";
+    for mut v in m.voces {
+        let w = ref v.t;
+        v.n += lee(ref w);
+        m.k += 1;
+        v.l.push(v.n);
+        da += w;
+    }
+    da
+}
+
+fn f14(m: mut M, u: ref Text) -> Text effects { alloc } {
+    if let Some(v) = m.o {
+        m.k += v.n;
+        m.cola.push(v.t.copy());
+        crece(mut m.s);
+        m.voces[0].n = v.l.len().wrap_i64();
+    }
+    m.k.to_text()
+}
+
+fn f15(m: mut M, u: ref Text) -> Text effects { alloc } {
+    let Some(v) = m.o else { return "no"; };
+    m.k += v.n;
+    m.cola.push(v.t.copy());
+    m.voces = [];
+    f"{v.t}{m.k}"
+}
+
+fn f16(m: mut M, u: ref Text) -> Text effects { alloc } {
+    m.k += match m.o {
+        Some(v) => {
+            m.k = 50;
+            v.n
+        },
+        None => 0,
+    };
+    m.k.to_text()
+}
+
+fn f17(m: ref M, u: ref Text) -> Text effects { alloc } {
+    let p = ve(ref m.voces[0]);
+    p.copy()
+}
+
+fn f18(m: mut M, u: ref Text) -> Text effects { alloc } {
+    let p = ref m.voces[0];
+    let q = ref p.l;
+    m.k = q.len().wrap_i64();
+    m.e = E.Con(p.t.copy());
+    f"{q}{p.t}{m.k}"
+}
+
+fn f19(m: mut M, u: ref Text) -> Text effects { alloc } {
+    let a = ref m.voces;
+    let b = ref m.cola;
+    m.k += 1;
+    m.s += "x";
+    f"{a.len()}{b.len()}{a[0].t}{b[0]}"
+}
+
+fn f20(m: ref M, u: ref Text) -> Text effects { alloc } {
+    let mut x = V { n: 3, t: u + "xx", l: [1] };
+    for y in x.l {
+        x.n += y;
+        x.t += "r";
+    }
+    x.t + x.n.to_text()
+}
+
+fn f21(m: ref M, u: ref Text) -> Text effects { alloc } {
+    let mut x = V { n: 3, t: u + "xx", l: [1, 5] };
+    let t = x.t.trim();
+    for y in x.l { x.n += y; }
+    f"{t}{x.n}"
+}
+
+fn f22(m: ref M, u: ref Text) -> Text effects { alloc } {
+    let mut y = m.copy();
+    match y.o {
+        Some(v) => {
+            y.k += v.n;
+            y.cola.push("z");
+            y.s += v.t;
+        },
+        None => {},
+    }
+    f"{y}"
+}
+
+fn f23(m: ref M, u: ref Text) -> Text effects { alloc } {
+    let mut y = m.copy();
+    for v in y.voces {
+        match v.l.len() {
+            2 => { y.cola.push(v.t.copy()); },
+            _ => { y.k += v.n; },
+        }
+    }
+    f"{y}"
+}
+
+fn f24(m: mut M, u: ref Text) -> Text effects { alloc } {
+    let mut da = "";
+    for c in m.cola {
+        for v in m.voces {
+            m.k += v.n;
+            da += c + v.t;
+        }
+        m.s += c;
+    }
+    da
+}
+
+fn f25(m: mut M, u: ref Text) -> Text effects { alloc } {
+    let mut da = "";
+    for c in m.cola {
+        for mut v in m.voces {
+            v.n += lee(ref c);
+            v.t += c;
+        }
+        da += c;
+    }
+    da
+}
+
+fn f26(m: mut M, u: ref Text) -> Text effects { alloc } {
+    for fila in m.dos {
+        for x in fila {
+            m.k += x;
+            m.cola.push(x.to_text());
+        }
+        m.j += fila.len();
+    }
+    f"{m.k}"
+}
+
+fn f27(m: mut M, u: ref Text) -> Text effects { alloc } {
+    let t = m.voces[0].t.trim();
+    m.voces[1].n += 1;
+    t + "k"
+}
+
+fn f28(m: mut M, u: ref Text) -> Text effects { alloc } {
+    let t = ref m.voces[0].t;
+    m.voces[1].n += 1;
+    sube(mut m.voces[0].n);
+    f"{t}"
+}
+
+fn f29(m: mut M, u: ref Text) -> Text effects { alloc } {
+    let mut da = "";
+    for v in m.voces { da += f"{v.t}{sube(mut m.k)}"; }
+    da
+}
+
+fn f30(m: mut M, u: ref Text) -> Text effects { alloc } {
+    let mut da = "";
+    let t = ref m.s;
+    da += f"{t}{sube(mut m.k)}{m.k}";
+    da
+}
+
+fn f31(m: mut M, u: ref Text) -> Text effects { alloc } {
+    let n = count(v.n > 1 for v in m.voces);
+    m.k += n.wrap_i64();
+    m.k.to_text()
+}
+
+fn f32(m: mut M, u: ref Text) -> Text effects { alloc } {
+    let p = ref m.a;
+    m.k += p[1];
+    m.j = 3;
+    f"{p[2]}{m.k}"
+}
+
+fn f33(m: mut M, u: ref Text) -> Text effects { alloc } {
+    while let Some(x) = m.cola.pop() {
+        let t = ref m.s;
+        m.k += lee(ref x) + lee(ref t);
+    }
+    m.k.to_text()
+}
+
+fn f34(m: mut M, u: ref Text) -> Text effects { alloc } {
+    match m.e {
+        E.Con(t) if t.len() > 1 => {
+            m.k += 1;
+            t.copy()
+        },
+        E.Dos(v, n) if n > 2 => {
+            m.k += n;
+            v.t.copy()
+        },
+        _ => "",
+    }
+}
+
+fn f35(m: mut M, u: ref Text) -> Text effects { alloc } {
+    let p = ref m.voces;
+    for i in 0..p.len() {
+        m.k += p[i].n;
+        m.cola.push(p[i].t.copy());
+    }
+    m.k.to_text()
+}
+
+fn f36(m: mut M, u: ref Text) -> Text effects { alloc } {
+    let p = ref m.voces[0];
+    suma(mut m.k, ref p);
+    m.k.to_text()
+}
+
+fn f37(m: mut M, u: ref Text) -> Text effects { alloc } {
+    let p = ref m.voces[0];
+    suma(mut m.k, ref p);
+    m.k.to_text()
+}
+
+fn f38(m: mut M, u: ref Text) -> Text effects { alloc } {
+    for v in m.voces { suma(mut m.k, ref v); }
+    m.k.to_text()
+}
+
+fn f39(m: mut M, u: ref Text) -> Text effects { alloc } {
+    for v in m.voces {
+        suma(mut m.k, ref v);
+        dos(ref v.t, sube(mut m.k));
+    }
+    m.k.to_text()
+}
+
+fn f40(m: mut M, u: ref Text) -> Text effects { alloc } {
+    let p = ref m.voces[0];
+    let x = dos(ref p.t, sube(mut m.k));
+    x.to_text()
+}
+
+fn f41(m: mut M, u: ref Text) -> Text effects { alloc } {
+    let p = ref m.voces[0];
+    let x = p.n + sube(mut m.k);
+    x.to_text()
+}
+
+fn f42(m: mut M, u: ref Text) -> Text effects { alloc } {
+    let t = m.s.trim();
+    let x = dos(ref t, sube(mut m.k));
+    x.to_text()
+}
+
+fn f43(m: mut M, u: ref Text) -> Text effects { alloc } {
+    match m.o {
+        Some(v) => {
+            suma(mut m.k, ref v);
+            anade(mut m.cola, ref v.t);
+        },
+        None => {},
+    }
+    m.k.to_text()
+}
+
+fn f44(m: mut M, u: ref Text) -> Text effects { alloc } {
+    for v in m.voces { anade(mut m.cola, ref v.t); }
+    m.cola.len().to_text()
+}
+
+fn f45(m: mut M, u: ref Text) -> Text effects { alloc } {
+    let p = ref m.voces[0];
+    m.a[p.l.len() % 2] = sube(mut m.k);
+    m.k.to_text()
+}
+
+fn f46(m: mut M, u: ref Text) -> Text effects { alloc } {
+    let p = ref m.voces[0];
+    m.cola[0] = p.t + sube(mut m.k).to_text();
+    m.cola[0].copy()
+}
+
+fn f47(m: mut M, u: ref Text) -> Text effects { alloc } {
+    for v in m.voces { m.cola.insert(0, v.t.copy()); }
+    m.cola.join(",")
+}
+
+fn f48(m: mut M, u: ref Text) -> Text effects { alloc } {
+    let t = m.s.trim();
+    let da = t + come(m.k.to_text() + sube(mut m.k).to_text());
+    da
+}
+
+fn f49(m: mut M, u: ref Text) -> Text effects { alloc } {
+    if let Some(v) = m.o and v.n > sube(mut m.k) { m.k += v.n; }
+    m.k.to_text()
+}
+
+fn f50(m: mut M, u: ref Text) -> Text effects { alloc } {
+    let da = dos(ref m.s.trim(), sube(mut m.k));
+    da.to_text()
+}
+
+fn f51(m: mut M, u: ref Text) -> Text effects { alloc } {
+    anade(mut m.cola, ref m.s.trim());
+    m.cola.len().to_text()
+}
+
+fn f52(m: mut M, u: ref Text) -> Text effects { alloc } {
+    anade(mut m.cola, ref ve(ref m.voces[0]));
+    m.cola.len().to_text()
+}
+
+fn f53(m: mut M, u: ref Text) -> Text effects { alloc } {
+    let p = ve(ref m.voces[0]);
+    m.k += 1;
+    m.cola.push(p.copy());
+    p + sube(mut m.k).to_text()
+}
+
+fn f54(m: mut M, u: ref Text) -> Text effects { alloc } {
+    let p = cual(ref m.voces[0], ref m.voces[1], ref m.voces[1]);
+    m.k += p.n;
+    m.cola.push(p.t.copy());
+    m.s += "x";
+    f"{p}"
+}
+
+fn f55(m: mut M, u: ref Text) -> Text effects { alloc } {
+    let a = ref m.voces[0];
+    let p = cual(ref a, ref m.voces[1], ref a);
+    m.k += p.n;
+    f"{p}"
+}
+
+fn f56(m: mut M, u: ref Text) -> Text effects { alloc } {
+    anade(mut m.cola, ref ve(ref cual(ref m.voces[0], ref m.voces[1], ref m.voces[0])));
+    m.cola.join(",")
+}
+
+fn f57(m: mut M, u: ref Text) -> Text effects { alloc } {
+    for x in cual(ref m.voces[0], ref m.voces[1], ref m.voces[0]).l { m.k += x; }
+    m.k.to_text()
+}
+
+fn f58(m: mut M, u: ref Text) -> Text effects { alloc } {
+    let mut y = V { n: 1, t: u + "s", l: [] };
+    let p = cual(ref m.voces[0], ref m.voces[1], ref y);
+    y.n = 3;
+    y.t += "z";
+    m.k += 1;
+    f"{p}{y}"
+}
+
+fn f59(m: mut M, u: ref Text) -> Text effects { alloc } {
+    match ve(ref m.voces[0]) {
+        t => { m.k += lee(ref t); },
+    }
+    m.k.to_text()
+}
+
+fn f60(m: mut M, u: ref Text) -> Text effects { alloc } {
+    for x in cual(ref m.voces[0], ref m.voces[1], ref m.voces[0]).l { m.k += x; }
+    m.k.to_text()
+}
+
+fn f61(m: mut M, u: ref Text) -> Text effects { alloc } {
+    match cual(ref m.voces[0], ref m.voces[1], ref m.voces[0]).l.len() {
+        2 => { m.k += 1; },
+        _ => {},
+    }
+    m.k.to_text()
+}
+
+fn f62(m: mut M, u: ref Text) -> Text effects { alloc } {
+    for p in ve(ref m.voces[0]).split("a") { m.cola.push(p.copy()); }
+    m.cola.join("/")
+}
+
+fn f63(m: mut M) -> Text effects { alloc } {
+    let p = ref m.voces[0];
+    let p = ref p.t;
+    m.k += lee(ref p);
+    m.cola.push(p.copy());
+    p + "z"
+}
+
+fn f64(m: mut M) -> Text effects { alloc } {
+    let m2 = ref m.voces;
+    for m2 in m2 {
+        m.k += m2.n;
+        let m2 = m2.t.trim();
+        m.cola.push(m2.copy());
+    }
+    m.k.to_text()
+}
+
+fn f65(m: mut M) -> Text effects { alloc } {
+    let p = ref m.o;
+    match p {
+        Some(p) => {
+            let p = ref p.t;
+            m.k += lee(ref p);
+            m.s = p.copy();
+        },
+        None => {},
+    }
+    m.k.to_text()
+}
+
+fn nuevo(u: ref Text, j: U64) -> M effects { alloc } {
+    let w = V { n: 4, t: u + "w", l: [7] };
+    M {
+        voces: [V { n: 1, t: u + "a", l: [1, 2] }, V { n: 2, t: u + "b", l: [3] }, V { n: 3, t: u + "c,d", l: [] }],
+        k: 1,
+        e: if j == 0 { E.Con(u + "e") } else { E.Dos(w, 6) },
+        s: u + "x, y,z",
+        cola: [u + "q"],
+        a: [4, 5, 6, 7],
+        o: Some(V { n: 9, t: u + "o", l: [8, 9] }),
+        dos: [[1, 2], [3, 4], [5]],
+        j,
+    }
+}
+
+fn main(c: ref Key[Console]) effects { console.print, alloc } {
+    let u = "u";
+    for j in 0..2 {
+        let j: U64 = j;
+        let mut m = nuevo(ref u, j);
+        let t = f0(mut m, ref u);
+        c.print(f"0 {t} {m}");
+        let mut m = nuevo(ref u, j);
+        let t = f1(mut m, ref u);
+        c.print(f"1 {t} {m}");
+        let mut m = nuevo(ref u, j);
+        let t = f2(mut m, ref u);
+        c.print(f"2 {t} {m}");
+        let mut m = nuevo(ref u, j);
+        let t = f3(mut m, ref u);
+        c.print(f"3 {t} {m}");
+        let mut m = nuevo(ref u, j);
+        let t = f4(mut m, ref u);
+        c.print(f"4 {t} {m}");
+        let mut m = nuevo(ref u, j);
+        let t = f5(mut m, ref u);
+        c.print(f"5 {t} {m}");
+        let mut m = nuevo(ref u, j);
+        let t = f6(mut m, ref u);
+        c.print(f"6 {t} {m}");
+        let mut m = nuevo(ref u, j);
+        let t = f7(mut m, ref u);
+        c.print(f"7 {t} {m}");
+        let mut m = nuevo(ref u, j);
+        let t = f8(mut m, ref u);
+        c.print(f"8 {t} {m}");
+        let mut m = nuevo(ref u, j);
+        let t = f9(mut m, ref u);
+        c.print(f"9 {t} {m}");
+        let mut m = nuevo(ref u, j);
+        let t = f10(mut m, ref u);
+        c.print(f"10 {t} {m}");
+        let mut m = nuevo(ref u, j);
+        let t = f11(mut m, ref u);
+        c.print(f"11 {t} {m}");
+        let mut m = nuevo(ref u, j);
+        let t = f12(mut m, ref u);
+        c.print(f"12 {t} {m}");
+        let mut m = nuevo(ref u, j);
+        let t = f13(mut m, ref u);
+        c.print(f"13 {t} {m}");
+        let mut m = nuevo(ref u, j);
+        let t = f14(mut m, ref u);
+        c.print(f"14 {t} {m}");
+        let mut m = nuevo(ref u, j);
+        let t = f15(mut m, ref u);
+        c.print(f"15 {t} {m}");
+        let mut m = nuevo(ref u, j);
+        let t = f16(mut m, ref u);
+        c.print(f"16 {t} {m}");
+        let m = nuevo(ref u, j);
+        let t = f17(ref m, ref u);
+        c.print(f"17 {t} {m}");
+        let mut m = nuevo(ref u, j);
+        let t = f18(mut m, ref u);
+        c.print(f"18 {t} {m}");
+        let mut m = nuevo(ref u, j);
+        let t = f19(mut m, ref u);
+        c.print(f"19 {t} {m}");
+        let m = nuevo(ref u, j);
+        let t = f20(ref m, ref u);
+        c.print(f"20 {t} {m}");
+        let m = nuevo(ref u, j);
+        let t = f21(ref m, ref u);
+        c.print(f"21 {t} {m}");
+        let m = nuevo(ref u, j);
+        let t = f22(ref m, ref u);
+        c.print(f"22 {t} {m}");
+        let m = nuevo(ref u, j);
+        let t = f23(ref m, ref u);
+        c.print(f"23 {t} {m}");
+        let mut m = nuevo(ref u, j);
+        let t = f24(mut m, ref u);
+        c.print(f"24 {t} {m}");
+        let mut m = nuevo(ref u, j);
+        let t = f25(mut m, ref u);
+        c.print(f"25 {t} {m}");
+        let mut m = nuevo(ref u, j);
+        let t = f26(mut m, ref u);
+        c.print(f"26 {t} {m}");
+        let mut m = nuevo(ref u, j);
+        let t = f27(mut m, ref u);
+        c.print(f"27 {t} {m}");
+        let mut m = nuevo(ref u, j);
+        let t = f28(mut m, ref u);
+        c.print(f"28 {t} {m}");
+        let mut m = nuevo(ref u, j);
+        let t = f29(mut m, ref u);
+        c.print(f"29 {t} {m}");
+        let mut m = nuevo(ref u, j);
+        let t = f30(mut m, ref u);
+        c.print(f"30 {t} {m}");
+        let mut m = nuevo(ref u, j);
+        let t = f31(mut m, ref u);
+        c.print(f"31 {t} {m}");
+        let mut m = nuevo(ref u, j);
+        let t = f32(mut m, ref u);
+        c.print(f"32 {t} {m}");
+        let mut m = nuevo(ref u, j);
+        let t = f33(mut m, ref u);
+        c.print(f"33 {t} {m}");
+        let mut m = nuevo(ref u, j);
+        let t = f34(mut m, ref u);
+        c.print(f"34 {t} {m}");
+        let mut m = nuevo(ref u, j);
+        let t = f35(mut m, ref u);
+        c.print(f"35 {t} {m}");
+        let mut m = nuevo(ref u, j);
+        let t = f36(mut m, ref u);
+        c.print(f"36 {t} {m}");
+        let mut m = nuevo(ref u, j);
+        let t = f37(mut m, ref u);
+        c.print(f"37 {t} {m}");
+        let mut m = nuevo(ref u, j);
+        let t = f38(mut m, ref u);
+        c.print(f"38 {t} {m}");
+        let mut m = nuevo(ref u, j);
+        let t = f39(mut m, ref u);
+        c.print(f"39 {t} {m}");
+        let mut m = nuevo(ref u, j);
+        let t = f40(mut m, ref u);
+        c.print(f"40 {t} {m}");
+        let mut m = nuevo(ref u, j);
+        let t = f41(mut m, ref u);
+        c.print(f"41 {t} {m}");
+        let mut m = nuevo(ref u, j);
+        let t = f42(mut m, ref u);
+        c.print(f"42 {t} {m}");
+        let mut m = nuevo(ref u, j);
+        let t = f43(mut m, ref u);
+        c.print(f"43 {t} {m}");
+        let mut m = nuevo(ref u, j);
+        let t = f44(mut m, ref u);
+        c.print(f"44 {t} {m}");
+        let mut m = nuevo(ref u, j);
+        let t = f45(mut m, ref u);
+        c.print(f"45 {t} {m}");
+        let mut m = nuevo(ref u, j);
+        let t = f46(mut m, ref u);
+        c.print(f"46 {t} {m}");
+        let mut m = nuevo(ref u, j);
+        let t = f47(mut m, ref u);
+        c.print(f"47 {t} {m}");
+        let mut m = nuevo(ref u, j);
+        let t = f48(mut m, ref u);
+        c.print(f"48 {t} {m}");
+        let mut m = nuevo(ref u, j);
+        let t = f49(mut m, ref u);
+        c.print(f"49 {t} {m}");
+        let mut m = nuevo(ref u, j);
+        let t = f50(mut m, ref u);
+        c.print(f"50 {t} {m}");
+        let mut m = nuevo(ref u, j);
+        let t = f51(mut m, ref u);
+        c.print(f"51 {t} {m}");
+        let mut m = nuevo(ref u, j);
+        let t = f52(mut m, ref u);
+        c.print(f"52 {t} {m}");
+        let mut m = nuevo(ref u, j);
+        let t = f53(mut m, ref u);
+        c.print(f"53 {t} {m}");
+        let mut m = nuevo(ref u, j);
+        let t = f54(mut m, ref u);
+        c.print(f"54 {t} {m}");
+        let mut m = nuevo(ref u, j);
+        let t = f55(mut m, ref u);
+        c.print(f"55 {t} {m}");
+        let mut m = nuevo(ref u, j);
+        let t = f56(mut m, ref u);
+        c.print(f"56 {t} {m}");
+        let mut m = nuevo(ref u, j);
+        let t = f57(mut m, ref u);
+        c.print(f"57 {t} {m}");
+        let mut m = nuevo(ref u, j);
+        let t = f58(mut m, ref u);
+        c.print(f"58 {t} {m}");
+        let mut m = nuevo(ref u, j);
+        let t = f59(mut m, ref u);
+        c.print(f"59 {t} {m}");
+        let mut m = nuevo(ref u, j);
+        let t = f60(mut m, ref u);
+        c.print(f"60 {t} {m}");
+        let mut m = nuevo(ref u, j);
+        let t = f61(mut m, ref u);
+        c.print(f"61 {t} {m}");
+        let mut m = nuevo(ref u, j);
+        let t = f62(mut m, ref u);
+        c.print(f"62 {t} {m}");
+        let mut m = nuevo(ref u, j);
+        let t = f63(mut m);
+        c.print(f"63 {t} {m}");
+        let mut m = nuevo(ref u, j);
+        let t = f64(mut m);
+        c.print(f"64 {t} {m}");
+        let mut m = nuevo(ref u, j);
+        let t = f65(mut m);
+        c.print(f"65 {t} {m}");
+    }
+}

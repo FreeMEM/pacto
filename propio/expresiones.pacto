@@ -19,6 +19,7 @@ use propio.tipos
 use propio.base.{
     Comprobador,
     Entrega,
+    Mirada,
     base_de,
     campos_de,
     cuantos,
@@ -336,9 +337,11 @@ fn guarda(c: mut Comprobador, n: U32) effects { alloc } {
         }
         mal_con(mut c, "E0401", f"'{como}' mira algo prestado, y por ahí solo se lee: no puede ser mut", f, arreglos);
     }
+    // Antes de que se vea la nueva, que puede llamarse igual.
+    let sitios = propiedad.sitios_de(mut c, valor);
     declara(mut c, nombre, cambia, 0, t);
     let v: U32 = c.d.vars.len() - 1;
-    propiedad.mira_a(mut c, v, origenes, puntero);
+    propiedad.mira_a(mut c, v, origenes, sitios, puntero);
 }
 
 /// Si es `Array.fill(…)`.
@@ -1367,6 +1370,7 @@ fn segun(c: mut Comprobador, n: U32, consume: Bool, vuelve: Bool) -> U32 effects
     let suyo = tipos.fija_dentro(mut c.t, suyo);
     let mut es_lugar = raiz(ref c, quien) != 0 or vista_de(mut c, quien).is_some();
     let mut origenes = propiedad.origenes_de(mut c, quien);
+    let sitios = propiedad.sitios_de(mut c, quien);
     if not es_lugar and not lo_consume and con_mut == 0 {
         origenes = propiedad.lo_que_mira(mut c, quien);
         es_lugar = not origenes.is_empty();
@@ -1390,7 +1394,9 @@ fn segun(c: mut Comprobador, n: U32, consume: Bool, vuelve: Bool) -> U32 effects
         }
         // Lo ligado de un lugar es un préstamo de ese lugar; lo de un temporal se mueve.
         if es_lugar {
-            for v in propiedad.del_bloque(ref c)..c.d.vivas.len() { presta(mut c, v, ref origenes, abierto); }
+            for v in propiedad.del_bloque(ref c)..c.d.vivas.len() {
+                presta(mut c, v, ref origenes, ref sitios, abierto);
+            }
         }
         if cuantos(ref c, brazo) > 2 {
             let hay: U32 = c.d.vars.len();
@@ -1427,10 +1433,16 @@ fn segun(c: mut Comprobador, n: U32, consume: Bool, vuelve: Bool) -> U32 effects
 }
 
 /// La que está en el sitio `k` de las que se ven mira un trozo de otra cosa, si no se copia sola.
-fn presta(c: mut Comprobador, k: U64, origenes: ref List[U32], abierto: Option[U64]) effects { alloc } {
+fn presta(
+    c: mut Comprobador,
+    k: U64,
+    origenes: ref List[U32],
+    sitios: ref List[Mirada],
+    abierto: Option[U64],
+) effects { alloc } {
     let v = c.d.vivas[k];
     if se_copia(mut c, c.d.vars[v].tipo) { return; }
-    propiedad.mira_a(mut c, v, origenes.copy(), true);
+    propiedad.mira_a(mut c, v, origenes.copy(), sitios.copy(), true);
     c.d.vars[v].saca = abierto;
 }
 
@@ -1562,15 +1574,18 @@ fn para(c: mut Comprobador, n: U32) -> U32 effects { alloc } {
     } else if cambia and st != 0 {
         se_presta_con_mut(mut c, inicio, "for mut", true);
     }
-    let mut recorridas: List[U32] = [];
+    let mut recorridas: List[Mirada] = [];
     let mut origenes: List[U32] = [];
+    let mut sitios: List[Mirada] = [];
     if fin == 0 and not cambia {
         if raiz(ref c, inicio) == 0 and vista_de(mut c, inicio).is_none() {
-            recorridas = propiedad.lo_que_mira(mut c, inicio);
-            origenes = recorridas.copy();
+            origenes = propiedad.lo_que_mira(mut c, inicio);
+            sitios = propiedad.partes_que_mira(mut c, inicio);
+            recorridas = sitios.copy();
         } else {
-            if let Some(v) = propiedad.la_de(mut c, inicio) { recorridas.push(v); }
+            if let Some(v) = propiedad.la_de(mut c, inicio) { recorridas.push(Mirada { var: v, lugar: inicio }); }
             origenes = propiedad.origenes_de(mut c, inicio);
+            sitios = propiedad.sitios_de(mut c, inicio);
         }
     }
     let en_cual = analizador.cual_de(ref c.l, n);
@@ -1594,7 +1609,7 @@ fn para(c: mut Comprobador, n: U32) -> U32 effects { alloc } {
     // La variable de un `for` sobre una lista es un préstamo de cada elemento, si no se copia solo.
     if fin == 0 and not cambia {
         let ultima = c.d.vivas.len() - 1;
-        presta(mut c, ultima, ref origenes, None);
+        presta(mut c, ultima, ref origenes, ref sitios, None);
     }
     let ya = c.d.recorridas.len();
     c.d.recorridas += recorridas;

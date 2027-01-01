@@ -379,17 +379,17 @@ impl<'a> Comprobador<'a> {
                 let recorridas = if fin.is_some() || *cambia {
                     vec![]
                 } else if suelta {
-                    self.lo_que_mira(inicio)
+                    self.partes_que_mira(inicio)
                 } else {
-                    Self::root_var(inicio).and_then(|n| self.lookup(n)).map(|v| v.uid).into_iter().collect()
+                    Self::root_var(inicio).and_then(|n| self.lookup(n)).map(|v| Self::mirada(&v, inicio)).into_iter().collect::<Vec<_>>()
                 };
                 // La variable de un `for` sobre una lista es un préstamo de cada elemento (si no se copia solo).
                 let vista = if fin.is_some() || *cambia || self.is_copy(&el) {
                     None
                 } else if suelta {
-                    Some(recorridas.clone())
+                    Some((self.lo_que_mira(inicio), recorridas.clone()))
                 } else {
-                    Some(self.origenes_de(inicio))
+                    Some((self.origenes_de(inicio), self.sitios_de(inicio)))
                 };
                 if cual.is_some() && fin.is_some() {
                     self.err_con("E0707", "tipos_incompatibles", "'for i, x in' recorre una lista, y esto es un rango a..b", inicio.pos,
@@ -408,10 +408,11 @@ impl<'a> Comprobador<'a> {
                     self.declare(v);
                 }
                 let mut v = self.nueva_var(var, *cambia, if *cambia { Modo::Mut } else { Modo::Own }, el);
-                if let Some(o) = vista {
+                if let Some((o, s)) = vista {
                     v.vista = true;
                     v.puntero = true;
                     v.origenes = o;
+                    v.sitios = s;
                 }
                 self.declare(v);
                 let n = self.ctx().recorridas.len();
@@ -434,8 +435,8 @@ impl<'a> Comprobador<'a> {
                     self.se_presta_con_mut(l, "mut");
                 }
                 let st = fijar_dentro(st);
-                let subj_origenes = (Self::root_var(subj).is_some() || self.vista_de(subj).is_some()).then(|| self.origenes_de(subj))
-                    .or_else(|| Some(self.lo_que_mira(subj)).filter(|o| !o.is_empty() && !matches!(subj.k, ExprK::Unsafe { .. })))
+                let subj_origenes = (Self::root_var(subj).is_some() || self.vista_de(subj).is_some()).then(|| (self.origenes_de(subj), self.sitios_de(subj)))
+                    .or_else(|| Some((self.lo_que_mira(subj), self.sitios_de(subj))).filter(|(o, _)| !o.is_empty() && !matches!(subj.k, ExprK::Unsafe { .. })))
                     .filter(|_| lugar.is_none());
                 let propia = if lugar.is_none() { self.se_puede_sacar(subj) } else { None };
                 let start = self.ctx().moved.clone();
@@ -452,7 +453,7 @@ impl<'a> Comprobador<'a> {
                     let en_lugar = Self::root_var(subj).is_some();
                     self.ctx().scopes.last_mut().unwrap().values_mut().for_each(|v| v.dentro = en_lugar);
                     // Lo ligado de un lugar es un préstamo de ese lugar; lo de un temporal se mueve.
-                    if let Some(o) = subj_origenes.clone() {
+                    if let Some((o, s)) = &subj_origenes {
                         let copia: Vec<bool> = self.ctx().scopes.last().unwrap().values().map(|v| v.ty.clone()).collect::<Vec<_>>()
                             .iter().map(|t| self.is_copy(t)).collect();
                         for (v, c) in self.ctx().scopes.last_mut().unwrap().values_mut().zip(copia) {
@@ -460,6 +461,7 @@ impl<'a> Comprobador<'a> {
                                 v.vista = true;
                                 v.puntero = true;
                                 v.origenes = o.clone();
+                                v.sitios = s.clone();
                                 v.saca = brazo;
                             }
                         }
