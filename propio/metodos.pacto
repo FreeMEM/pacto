@@ -2,8 +2,10 @@ module propio.metodos level 1
 
 // Los métodos que no son de una llave, para un programa que se interpreta: `e_method` en compilador/ejecutar/src/lib.rs.
 
+use propio.decimal
 use propio.enteros
 use propio.nombres.{Nombres}
+use propio.traduce
 use propio.traduce.{Met}
 use propio.valores
 use propio.valores.{Clase, Monton, Valor}
@@ -109,6 +111,16 @@ fn lee_entero(m: mut Monton, v: ref Valor) -> Result[Valor, Mal] effects { alloc
     }
 }
 
+fn lee_decimal(m: mut Monton, v: ref Valor) -> Valor effects { alloc } {
+    let escrito = en_texto(ref m, ref v);
+    let t = escrito.trim().copy();
+    if not decimal.es_numero(ref t) { return valores.nada(ref m); }
+    let x = traduce.en_f64(ref t);
+    // Lo que no cabe es infinito, que restado de sí mismo no da 0.
+    if x - x != 0.0 { return valores.nada(ref m); }
+    valores.algo(mut m, valores.decimal(x, false))
+}
+
 /// Lo que da un método. `v`: de quién es. `a`: lo que recibe.
 pub fn hace(
     m: mut Monton,
@@ -200,6 +212,7 @@ pub fn hace(
             Ok(valores.logico(valores.texto(ref m, ref v).starts_with(valores.texto(ref m, ref a[0]))))
         },
         Met.LeeEntero => lee_entero(mut m, ref v),
+        Met.LeeDecimal => Ok(lee_decimal(mut m, ref v)),
         Met.EsAlgo => Ok(valores.logico(v.otro == m.algo)),
         Met.EsNada => Ok(valores.logico(v.otro == m.nada)),
         Met.EstaBien => Ok(valores.logico(v.otro == m.bien)),

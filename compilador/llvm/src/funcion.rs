@@ -872,20 +872,23 @@ impl F<'_, '_> {
                 let pa = self.pos_args(pos);
                 self.por_salida("%vec", |x, o| x.c.i(format!("call void @pacto_texto_split(ptr {o}, ptr {pr}, ptr {ps}, {pa})")))
             }
-            "m.parse_int" => {
+            "m.parse_int" | "m.parse_float" => {
                 let pr = self.ptr_op(&ops[0]);
-                let pa = self.pos_args(pos);
-                let v = self.c.alloca("i64");
-                self.c.i(format!("store i64 0, ptr {v}"));
+                let con_punto = n == "m.parse_float";
+                // Lo que no cabe para el programa con `parse_int`; con `parse_float` es None.
+                let pa = if con_punto { String::new() } else { format!(", {}", self.pos_args(pos)) };
+                let t = if con_punto { "double" } else { "i64" };
+                let v = self.c.alloca(t);
+                self.c.i(format!("store {t} {}, ptr {v}", if con_punto { "0.0" } else { "0" }));
                 let r = self.c.t();
-                self.c.i(format!("{r} = call i32 @pacto_texto_parse_int(ptr {pr}, ptr {v}, {pa})"));
+                self.c.i(format!("{r} = call i32 @pacto_texto_{}(ptr {pr}, ptr {v}{pa})", &n[2..]));
                 let ot = self.g.ty(dest);
                 let o = self.c.alloca(&ot);
                 self.c.i(format!("store {ot} zeroinitializer, ptr {o}"));
                 self.c.i(format!("store i32 {r}, ptr {o}"));
                 let d = self.g.carga(&mut self.c, dest, &o, 1, 0);
-                let x = self.c.load("i64", &v);
-                self.c.i(format!("store i64 {x}, ptr {d}"));
+                let x = self.c.load(t, &v);
+                self.c.i(format!("store {t} {x}, ptr {d}"));
                 self.c.load(&ot, &o)
             }
             "m.en_rango" => {

@@ -83,6 +83,39 @@ type Escrito {
     negativo: Bool,
 }
 
+fn es_cifra(b: ref List[U8], k: U64) -> Bool { k < b.len() and b[k] >= 48 and b[k] <= 57 }
+
+/// Dónde acaban las cifras que hay desde `de`; un `_`, solo entre dos.
+fn cifras(b: ref List[U8], de: U64) -> U64 {
+    let mut k = de;
+    while es_cifra(ref b, k)
+            or (k > de and k < b.len() and b[k] == 95 and es_cifra(ref b, k - 1) and es_cifra(ref b, k + 1)) {
+        k += 1;
+    }
+    k
+}
+
+/// Si es un número como los que lee `parse_float`, sin espacios alrededor: signo, cifras, punto y exponente.
+pub fn es_numero(t: ref Text) -> Bool effects { alloc } {
+    let b = t.bytes();
+    let n = b.len();
+    let mut de: U64 = if n > 0 and (b[0] == 43 or b[0] == 45) { 1 } else { 0 };
+    let mut k = cifras(ref b, de);
+    let mut hay = k > de;
+    if k < n and b[k] == 46 {
+        de = k + 1;
+        k = cifras(ref b, de);
+        hay = hay or k > de;
+    }
+    if not hay { return false; }
+    if k < n and (b[k] == 69 or b[k] == 101) {
+        de = if k + 1 < n and (b[k + 1] == 43 or b[k + 1] == 45) { k + 2 } else { k + 1 };
+        k = cifras(ref b, de);
+        hay = k > de;
+    }
+    hay and k == n
+}
+
 fn lee(t: ref Text) -> Escrito effects { alloc } {
     let mut da = Escrito { cifras: Largo { n: [] }, diez: 0, negativo: false };
     let mut con_punto = false;

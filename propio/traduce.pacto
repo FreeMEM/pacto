@@ -277,6 +277,7 @@ pub enum Met {
     Mayusculas,
     EmpiezaPor,
     LeeEntero,
+    LeeDecimal,
     EsAlgo,
     EsNada,
     SiNo,
@@ -334,6 +335,7 @@ pub fn metodos() -> List[Metodo] effects { alloc } {
         met("to_upper", Met.Mayusculas),
         met("starts_with", Met.EmpiezaPor),
         met("parse_int", Met.LeeEntero),
+        met("parse_float", Met.LeeDecimal),
         met("is_some", Met.EsAlgo),
         met("is_none", Met.EsNada),
         met("unwrap_or", Met.SiNo),
@@ -956,7 +958,7 @@ pub fn en_f64(t: ref Text) -> F64 effects { alloc } {
         x = x / 2.0;
         e += 1;
     }
-    x
+    if bits >> 63 == 1 { -x } else { x }
 }
 
 fn argumento(r: ref Traductor, n: U32, k: U64) -> U32 { hijo(ref r.t.c, hijo(ref r.t.c, n, k + 1), 0) }
