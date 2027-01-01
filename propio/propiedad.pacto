@@ -77,6 +77,7 @@ pub fn declara(c: mut Comprobador, nombre: U32, cambia: Bool, modo: U32, tipo: U
         vista: false,
         puntero: false,
         origenes: [],
+        sitios: [],
         dentro: false,
         saca: None,
     });
@@ -165,27 +166,33 @@ pub fn vista_de(c: mut Comprobador, n: U32) -> Option[List[U32]] effects { alloc
         },
         // Una función que devuelve con región: lo devuelto cuelga de los argumentos de esa región.
         Forma.Llamada => {
-            let quien = hijo(ref c, n, 0);
-            if forma(ref c, quien) != Forma.Variable { return None; }
-            let x = nombre_de(mut c, quien);
-            if not es_forma(ref c, x, Forma.Funcion) { return None; }
-            let fun = declarada(ref c, x);
-            let r = region_que_da(mut c, fun);
-            if r == 0 { return None; }
+            let Some(suyos) = args_de_la_region(mut c, n) else { return None; };
             let mut da = nada;
-            let suyos = hijo(ref c, fun, 2);
-            for k in 0..cuantos(ref c, suyos) {
-                if k + 1 >= cuantos(ref c, n) { break; }
-                let suya = hijo(ref c, hijo(ref c, suyos, k), 0);
-                if region_en(mut c, suya) != r { continue; }
-                let y = hijo(ref c, hijo(ref c, n, k + 1), 0);
-                let o = origenes_de(mut c, y);
-                une(mut da, ref o);
-            }
+            for x in suyos { une(mut da, ref origenes_de(mut c, x)); }
             Some(da)
         },
         _ => None,
     }
+}
+
+/// Los argumentos de los que cuelga lo que da una llamada, si devuelve con región.
+fn args_de_la_region(c: mut Comprobador, n: U32) -> Option[List[U32]] effects { alloc } {
+    let quien = hijo(ref c, n, 0);
+    if forma(ref c, quien) != Forma.Variable { return None; }
+    let x = nombre_de(mut c, quien);
+    if not es_forma(ref c, x, Forma.Funcion) { return None; }
+    let fun = declarada(ref c, x);
+    let r = region_que_da(mut c, fun);
+    if r == 0 { return None; }
+    let mut da: List[U32] = [];
+    let suyos = hijo(ref c, fun, 2);
+    for k in 0..cuantos(ref c, suyos) {
+        if k + 1 >= cuantos(ref c, n) { break; }
+        if region_en(mut c, hijo(ref c, hijo(ref c, suyos, k), 0)) == r {
+            da.push(hijo(ref c, hijo(ref c, n, k + 1), 0));
+        }
+    }
+    Some(da)
 }
 
 /// El nombre de la región que hay en un nodo, más 1; 0 si no hay.
@@ -208,6 +215,30 @@ pub fn origenes_de(c: mut Comprobador, n: U32) -> List[U32] effects { alloc } {
     match ya { Some(o) => o, None => [] }
 }
 
+/// Qué parte mira un lugar o una vista de cada variable de la que cuelga. De las que faltan, toda.
+pub fn sitios_de(c: mut Comprobador, n: U32) -> List[Mirada] effects { alloc } {
+    match forma(ref c, n) {
+        Forma.Presta => sitios_de(mut c, hijo(ref c, n, 0)),
+        Forma.Metodo => {
+            if not da_vista(ref c.l.fichas[c.l.arbol.nodos[n].dato].texto) { return []; }
+            sitios_de(mut c, hijo(ref c, n, 0))
+        },
+        Forma.Llamada => {
+            let mut da: List[Mirada] = [];
+            for x in args_de_la_region(mut c, n).unwrap_or([]) { da += partes_que_mira(mut c, x); }
+            da
+        },
+        que => {
+            if let Some(v) = la_de(mut c, n) {
+                let mut da = [Mirada { var: v, lugar: n }];
+                da += c.d.vars[v].sitios;
+                return da;
+            }
+            if que in [Forma.Miembro, Forma.Indice] { sitios_de(mut c, hijo(ref c, n, 0)) } else { [] }
+        },
+    }
+}
+
 /// Si guardar una vista de tipo `t` es guardar la dirección de algo, por la que solo se lee. Una de texto es un valor propio.
 pub fn es_puntero(c: mut Comprobador, n: U32, t: U32) -> Bool effects { alloc } {
     let b = base_de(mut c, t);
@@ -223,23 +254,36 @@ pub fn es_puntero(c: mut Comprobador, n: U32, t: U32) -> Bool effects { alloc } 
 }
 
 /// Apunta que una variable es una vista de otras.
-pub fn mira_a(c: mut Comprobador, v: U32, origenes: List[U32], puntero: Bool) {
+pub fn mira_a(c: mut Comprobador, v: U32, origenes: List[U32], sitios: List[Mirada], puntero: Bool) {
     c.d.vars[v].vista = true;
     c.d.vars[v].puntero = puntero;
     c.d.vars[v].origenes = origenes;
+    c.d.vars[v].sitios = sitios;
 }
 
 /// Si una variable se ve y es una vista.
 pub fn es_vista(c: ref Comprobador, v: U32) -> Bool { c.d.vars[v].vista and c.d.vivas.contains(v) }
 
-/// La primera vista que se ve y cuelga de una variable.
-fn quien_la_mira(c: ref Comprobador, v: U32) -> Option[U32] {
-    first(w for w in c.d.vivas if c.d.vars[w].vista and c.d.vars[w].origenes.contains(v))
+/// Si lo que se mira de la variable `v` puede ser parte de `lugar`, o al revés. Con 0, `lugar` es toda ella.
+fn mira_eso(c: ref Comprobador, m: ref Mirada, v: U32, lugar: U32) -> Bool effects { alloc } {
+    m.var == v and (m.lugar == 0 or lugar == 0 or not separados(ref c, m.lugar, lugar))
 }
 
-/// E0505: el origen de una vista que se ve no cambia ni se entrega. Devuelve si hubo error.
-fn con_vista_viva(c: mut Comprobador, v: U32, f: U32) -> Bool effects { alloc } {
-    let Some(w) = quien_la_mira(ref c, v) else { return false; };
+/// La primera vista que se ve y mira algo de ese lugar de la variable `v`. Con 0, de toda ella.
+fn quien_la_mira(c: ref Comprobador, v: U32, lugar: U32) -> Option[U32] effects { alloc } {
+    for w in c.d.vivas {
+        let x = ref c.d.vars[w];
+        if not x.vista or not x.origenes.contains(v) { continue; }
+        if all(m.var != v for m in x.sitios) or any(mira_eso(ref c, ref m, v, lugar) for m in x.sitios) {
+            return Some(w);
+        }
+    }
+    None
+}
+
+/// E0505: lo que mira una vista que se ve no cambia ni se entrega. `lugar`: lo que cambia de `v`, o 0. Devuelve si hubo error.
+fn con_vista_viva(c: mut Comprobador, v: U32, lugar: U32, f: U32) -> Bool effects { alloc } {
+    let Some(w) = quien_la_mira(ref c, v, lugar) else { return false; };
     let vista = suyo(ref c, w);
     let como = suyo(ref c, v);
     mal_con(
@@ -274,7 +318,7 @@ pub fn mira_si_cambia_hasta(c: mut Comprobador, v: U32, lugar: U32, f: U32, hay:
         );
         return;
     }
-    if c.d.recorridas.contains(v) {
+    if any(mira_eso(ref c, ref m, v, lugar) for m in c.d.recorridas) {
         let como = suyo(ref c, v);
         mal_con(
             mut c,
@@ -285,11 +329,11 @@ pub fn mira_si_cambia_hasta(c: mut Comprobador, v: U32, lugar: U32, f: U32, hay:
         );
         return;
     }
-    if con_vista_viva(mut c, v, f) { return; }
+    if con_vista_viva(mut c, v, lugar, f) { return; }
     for k in 0..hay {
         if c.d.miradas[k].var != v { continue; }
         let suyo = c.d.miradas[k].lugar;
-        if suyo != 0 and separados(mut c, suyo, lugar) { continue; }
+        if suyo != 0 and separados(ref c, suyo, lugar) { continue; }
         cambia_a_medias(mut c, v, f);
         return;
     }
@@ -300,7 +344,7 @@ pub fn toca_prestada(c: mut Comprobador, n: U32) -> Bool effects { alloc } {
     if c.d.prestadas.is_empty() { return false; }
     let Some(v) = la_de(mut c, n) else { return false; };
     for p in c.d.prestadas.copy() {
-        if p.var != v or separados(mut c, p.lugar, n) { continue; }
+        if p.var != v or separados(ref c, p.lugar, n) { continue; }
         let f = ficha(ref c, raiz(ref c, n));
         if not ya_dicho(ref c, f) {
             let como = suyo(ref c, v);
@@ -456,11 +500,14 @@ pub fn apunta_lo_que_mira(c: mut Comprobador, n: U32, x: U32) effects { alloc } 
 
 /// Una parte de una expresión ya está calculada: lo que mira no cambia hasta que se quite de las miradas.
 pub fn se_mira(c: mut Comprobador, n: U32) effects { alloc } {
-    let suya = la_de(mut c, n);
-    for v in lo_que_mira(mut c, n) {
-        let es_suya = match suya { Some(w) => w == v, None => false };
-        c.d.miradas.push(Mirada { var: v, lugar: if es_suya { n } else { 0 } });
-    }
+    for m in partes_que_mira(mut c, n) { c.d.miradas.push(m.copy()); }
+}
+
+/// Lo que mira el valor de una expresión, con qué parte de cada variable.
+pub fn partes_que_mira(c: mut Comprobador, n: U32) -> List[Mirada] effects { alloc } {
+    let mut da = sitios_de(mut c, n);
+    for var in lo_que_mira(mut c, n) { if all(m.var != var for m in da) { da.push(Mirada { var, lugar: 0 }); } }
+    da
 }
 
 /// Lo mismo, de un valor de tipo `t`: el de uno que se copia solo ya está leído.
@@ -606,7 +653,7 @@ pub fn mueve(c: mut Comprobador, v: U32, f: U32, vuelve: Bool) effects { alloc }
         };
         if c.d.abiertos[k].tomado.is_none() { c.d.abiertos[k].tomado = Some(f); }
     }
-    if con_vista_viva(mut c, v, f) { return; }
+    if con_vista_viva(mut c, v, 0, f) { return; }
     let como = suyo(ref c, v);
     let modo = c.d.vars[v].modo;
     if modo != analizador.modo_propio() {
@@ -625,7 +672,7 @@ pub fn mueve(c: mut Comprobador, v: U32, f: U32, vuelve: Bool) effects { alloc }
         return;
     }
     // Lo que un `for` recorre no se entrega dentro, aunque sea la última vuelta: su variable aún lo mira.
-    if c.d.recorridas.contains(v) { en_cada_vuelta(mut c, v, f); } else { apunta_entrega(mut c, v, f); }
+    if any(m.var == v for m in c.d.recorridas) { en_cada_vuelta(mut c, v, f); } else { apunta_entrega(mut c, v, f); }
     c.d.entrega.push(v);
     if let Some(k) = first(k for k, x in c.d.sacadas if x == v) { c.d.sacadas.remove(k); }
     c.d.cambiadas.push(v);
@@ -698,12 +745,12 @@ pub fn copia_escondida(c: mut Comprobador, n: U32, porque: Text) effects { alloc
 
 // --- los argumentos ---
 
-/// Los pasos de un lugar, del último al primero: el nombre de cada campo, más 1, y un 0 por cada índice.
-fn pasos(c: mut Comprobador, n: U32) -> List[U32] effects { alloc } {
-    let mut da: List[U32] = [];
+/// Los pasos de un lugar, del último al primero: la ficha del nombre de cada campo, y un 0 por cada índice.
+fn pasos(c: ref Comprobador, n: U32) -> List[U64] effects { alloc } {
+    let mut da: List[U64] = [];
     let mut x = n;
     while forma(ref c, x) == Forma.Miembro or forma(ref c, x) == Forma.Indice {
-        da.push(if forma(ref c, x) == Forma.Miembro { nombre_del_dato(mut c, x) + 1 } else { 0 });
+        da.push(if forma(ref c, x) == Forma.Miembro { c.l.arbol.nodos[x].dato } else { 0 });
         x = hijo(ref c, x, 0);
     }
     da
@@ -711,14 +758,14 @@ fn pasos(c: mut Comprobador, n: U32) -> List[U32] effects { alloc } {
 
 /// Si es seguro que dos lugares de la misma variable no se tocan: en algún paso van a campos distintos. Dos índices pueden
 /// ser el mismo.
-fn separados(c: mut Comprobador, a: U32, b: U32) -> Bool effects { alloc } {
-    let uno = pasos(mut c, a);
-    let otro = pasos(mut c, b);
+pub fn separados(c: ref Comprobador, a: U32, b: U32) -> Bool effects { alloc } {
+    let uno = pasos(ref c, a);
+    let otro = pasos(ref c, b);
     for k in 0..uno.len() {
         if k >= otro.len() { break; }
         let x = uno[uno.len() - 1 - k];
         let y = otro[otro.len() - 1 - k];
-        if x != 0 and y != 0 and x != y { return true; }
+        if x != 0 and y != 0 and c.l.fichas[x].texto != c.l.fichas[y].texto { return true; }
     }
     false
 }
@@ -756,7 +803,7 @@ pub fn mira_argumentos(c: mut Comprobador, n: U32, son: ref List[U32], como: ref
             if c.l.arbol.nodos[otro].dato != cambia and c.l.arbol.nodos[arg].dato != cambia { continue; }
             let a = hijo(ref c, otro, 0);
             let b = hijo(ref c, arg, 0);
-            if separados(mut c, a, b) { continue; }
+            if separados(ref c, a, b) { continue; }
             va_dos_veces(mut c, ref texto(ref c, raices[j] - 1), ref como, arg);
             break;
         }
@@ -776,12 +823,13 @@ fn va_dos_veces(c: mut Comprobador, suya: ref Text, como: ref Text, arg: U32) ef
 
 /// Lo mismo, si `arg` no es una variable pero mira dentro de una: `f(mut t, ref t.trim())`.
 fn mira_lo_que_cambia(c: mut Comprobador, n: U32, arg: U32, como: ref Text) effects { alloc } {
-    let ve = lo_que_mira(mut c, hijo(ref c, arg, 0));
+    let ve = partes_que_mira(mut c, hijo(ref c, arg, 0));
     for k in 1..cuantos(ref c, n) {
         let otro = hijo(ref c, n, k);
         if c.l.arbol.nodos[otro].dato != analizador.modo_mut() { continue; }
-        let Some(v) = la_de(mut c, hijo(ref c, otro, 0)) else { continue; };
-        if not ve.contains(v) { continue; }
+        let lugar = hijo(ref c, otro, 0);
+        let Some(v) = la_de(mut c, lugar) else { continue; };
+        if not any(mira_eso(ref c, ref m, v, lugar) for m in ve) { continue; }
         return va_dos_veces(mut c, ref texto(ref c, c.d.vars[v].nombre), ref como, arg);
     }
 }
@@ -799,7 +847,7 @@ pub fn abre_bucle(c: mut Comprobador) effects { alloc } {
 pub fn salta(c: mut Comprobador, sigue: Bool) effects { alloc } {
     let k = c.d.bucles.len() - 1;
     if sigue { c.d.bucles[k].vuelven += 1; } else { c.d.bucles[k].van += 1; }
-    for v in c.d.idas.copy() { if sigue { c.d.bucles[k].siguen.push(v); } else { c.d.bucles[k].salen.push(v); } }
+    for v in c.d.idas { if sigue { c.d.bucles[k].siguen.push(v); } else { c.d.bucles[k].salen.push(v); } }
 }
 
 /// Acaba el bucle que abrió `abre_bucle`. `antes`: lo entregado al empezar su cuerpo; `sale`: si nunca se llega al final de

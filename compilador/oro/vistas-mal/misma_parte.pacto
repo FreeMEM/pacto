@@ -1,0 +1,324 @@
+module oro.vistas_mal.misma_parte
+
+// Busca E0505: lo que mira una vista, o algo que lo lleva dentro, no cambia mientras siga viva.
+type V {
+    n: I64,
+    t: Text,
+    l: List[I64],
+}
+
+enum E {
+    Nada,
+    Con(t: Text),
+    Dos(v: V, n: I64),
+}
+
+type M {
+    voces: List[V],
+    k: I64,
+    e: E,
+    s: Text,
+    cola: List[Text],
+    a: Array[I64, 4],
+    o: Option[V],
+    dos: List[List[I64]],
+    j: U64,
+}
+
+fn lee(t: ref Text) -> I64 { t.len().wrap_i64() }
+fn suma(n: mut I64, v: ref V) { n = (n + v.n) % 1000; }
+fn dos(t: ref Text, n: I64) -> I64 { t.len().wrap_i64() + n }
+fn anade(l: mut List[Text], t: ref Text) effects { alloc } { l.push(t.copy()); }
+
+fn cual['a](a: ref['a] V, b: ref['a] V, c: ref V) -> ref['a] V {
+    if c.n > 1 { return ref a; }
+    return ref b;
+}
+
+fn come(t: Text) -> Text effects { alloc } { t + "!" }
+fn traga(v: V) -> I64 { v.n }
+fn crece(t: mut Text) effects { alloc } { t += "-alargado-de-verdad-para-que-se-mueva"; }
+
+fn sube(n: mut I64) -> I64 {
+    n = (n + 1) % 100;
+    n
+}
+
+fn ve['a](v: ref['a] V) -> ref['a] Text { return ref v.t; }
+
+fn f0(m: mut M, u: ref Text) -> Text effects { alloc } {
+    let p = ref m.voces[0];
+    m.voces.push(p.copy());
+    p.t.copy()
+}
+
+fn f1(m: mut M, u: ref Text) -> Text effects { alloc } {
+    let p = ref m.voces[0];
+    m.voces[1].n += 1;
+    p.t.copy()
+}
+
+fn f2(m: mut M, u: ref Text) -> Text effects { alloc } {
+    let p = ref m.voces;
+    let q = ref p[0];
+    m.voces[1].n += 1;
+    q.t.copy()
+}
+
+fn f3(m: mut M, u: ref Text) -> Text effects { alloc } {
+    let p = ref m.voces[0];
+    let q = ref p.t;
+    m.voces = [];
+    q.copy()
+}
+
+fn f4(m: mut M, u: ref Text) -> Text effects { alloc } {
+    let t = m.s.trim();
+    m.s = "x";
+    t.copy()
+}
+
+fn f5(m: mut M, u: ref Text) -> Text effects { alloc } {
+    let t = m.s.trim();
+    let w = t.trim();
+    m.s = "x";
+    w.copy()
+}
+
+fn f6(m: mut M, u: ref Text) -> Text effects { alloc } {
+    for v in m.voces { m.voces.push(v.copy()); }
+    ""
+}
+
+fn f7(m: mut M, u: ref Text) -> Text effects { alloc } {
+    for v in m.voces { for x in v.l { m.voces[0].l.push(x); } }
+    ""
+}
+
+fn f8(m: mut M, u: ref Text) -> Text effects { alloc } {
+    for v in m.voces {
+        m = m.copy();
+        m.k += v.n;
+    }
+    ""
+}
+
+fn f9(m: mut M, u: ref Text) -> Text effects { alloc } {
+    for x in m.a { m.a[0] += x; }
+    ""
+}
+
+fn f10(m: mut M, u: ref Text) -> Text effects { alloc } {
+    for p in m.s.split(",") { m.s += p; }
+    ""
+}
+
+fn f11(m: mut M, u: ref Text) -> Text effects { alloc } {
+    for l in m.dos { for x in l { m.dos[0].push(x); } }
+    ""
+}
+
+fn f12(m: mut M, u: ref Text) -> Text effects { alloc } {
+    match m.e {
+        E.Con(t) => {
+            m.e = E.Nada;
+            t.copy()
+        },
+        _ => "",
+    }
+}
+
+fn f13(m: mut M, u: ref Text) -> Text effects { alloc } {
+    match m.o {
+        Some(v) => {
+            m.o = None;
+            v.t.copy()
+        },
+        None => "",
+    }
+}
+
+fn f15(m: mut M, u: ref Text) -> Text effects { alloc } {
+    let v = mut m.voces[1];
+    let t = ref v.t;
+    m.voces[0].n += 1;
+    t.copy()
+}
+
+fn f16(m: mut M, u: ref Text) -> Text effects { alloc } {
+    let v = mut m.voces[1];
+    let t = ref v.t;
+    v.t = "a";
+    t.copy()
+}
+
+fn f17(m: mut M, u: ref Text) -> Text effects { alloc } {
+    let v = mut m.voces;
+    let t = ref v[0].t;
+    v.push(V { n: 1, t: "a", l: [] });
+    t.copy()
+}
+
+fn f18(m: mut M, u: ref Text) -> Text effects { alloc } {
+    let mut y = m.copy();
+    let t = ref y.s;
+    let z = y;
+    t.copy()
+}
+
+fn f19(m: mut M, u: ref Text) -> Text effects { alloc } {
+    let mut y = m.copy();
+    for v in y.voces { let z = y; }
+    ""
+}
+
+fn f20(m: mut M, u: ref Text) -> Text effects { alloc } {
+    let mut y = m.copy();
+    let t = ref y.s;
+    y = m.copy();
+    t.copy()
+}
+
+fn f21(m: mut M, u: ref Text) -> Text effects { alloc } {
+    let p = ref m.voces[0].l;
+    let q = ref p;
+    m.voces[0].l.push(1);
+    q.len().to_text()
+}
+
+fn f22(m: mut M, u: ref Text) -> Text effects { alloc } {
+    let a = ref m.voces;
+    for v in a { m.voces[0].n += v.n; }
+    ""
+}
+
+fn f23(m: mut M, u: ref Text) -> Text effects { alloc } {
+    let a = ref m.voces;
+    let b = ref a[0];
+    for x in b.l { m.voces[0].l.push(x); }
+    ""
+}
+
+fn f24(m: mut M, u: ref Text) -> Text effects { alloc } {
+    for v in m.voces {
+        let w = v.t.trim();
+        m.voces[0].t = "a";
+        m.cola.push(w.copy());
+    }
+    ""
+}
+
+fn f25(m: mut M, u: ref Text) -> Text effects { alloc } {
+    for i, v in m.voces {
+        crece(mut m.voces[i].t);
+        m.k += v.n;
+    }
+    ""
+}
+
+fn f26(m: mut M, u: ref Text) -> Text effects { alloc } {
+    for mut v in m.voces {
+        let w = ref v.t;
+        m.voces[0].n += 1;
+        v.n += lee(ref w);
+    }
+    ""
+}
+
+fn f27(m: mut M, u: ref Text) -> Text effects { alloc } {
+    let t = ref m.s;
+    m.k += lee(ref t);
+    crece(mut m.s);
+    t.copy()
+}
+
+fn f28(m: mut M, u: ref Text) -> Text effects { alloc } {
+    match m.e {
+        E.Con(t) if sube(mut m.k) > 1 => t.copy(),
+        E.Con(t) => "b" + t,
+        _ => "",
+    }
+}
+
+fn f29(m: mut M, u: ref Text) -> Text effects { alloc } {
+    anade(mut m.cola, ref m.cola[0].trim());
+    ""
+}
+
+fn f30(m: mut M, u: ref Text) -> Text effects { alloc } {
+    let t = m.cola[0].trim();
+    anade(mut m.cola, ref t);
+    ""
+}
+
+fn f31(m: mut M, u: ref Text) -> Text effects { alloc } {
+    let t = m.cola[0].trim();
+    dos(ref t, sube(mut m.k));
+    dos(
+        ref t,
+        {
+            m.cola = [];
+            1
+        },
+    );
+    ""
+}
+
+fn f32(m: mut M, u: ref Text) -> Text effects { alloc } {
+    let p = ref m.voces[0];
+    dos(
+        ref p.t,
+        {
+            m.voces = [];
+            1
+        },
+    );
+    ""
+}
+
+fn f33(m: mut M, u: ref Text) -> Text effects { alloc } {
+    let p = ref m.voces[0];
+    suma(mut m.voces[1].n, ref p);
+    ""
+}
+
+fn f34(m: mut M, u: ref Text) -> Text effects { alloc } {
+    let p = cual(ref m.voces[0], ref m.voces[1], ref m.voces[1]);
+    m.voces = [];
+    f"{p}"
+}
+
+fn f35(m: mut M, u: ref Text) -> Text effects { alloc } {
+    let y = V { n: 1, t: u + "s", l: [] };
+    let mut z = y.copy();
+    let p = cual(ref m.voces[0], ref z, ref y);
+    z.n = 3;
+    f"{p}"
+}
+
+fn f36(m: mut M, u: ref Text) -> Text effects { alloc } {
+    let a = ref m.voces[0];
+    let p = cual(ref a, ref a, ref a);
+    m.voces[1].n = 2;
+    f"{p}"
+}
+
+fn f37(m: mut M, u: ref Text) -> Text effects { alloc } {
+    let p = ve(ref m.voces[0]);
+    m.voces[0].t = "x";
+    p.copy()
+}
+
+fn f39(m: mut M, u: ref Text) -> Text effects { alloc } {
+    let p = cual(ref m.voces[0], ref m.voces[1], ref m.voces[0]);
+    let q = ve(ref p);
+    crece(mut m.voces[1].t);
+    q.copy()
+}
+
+fn f40(m: mut M, u: ref Text) -> Text effects { alloc } {
+    for x in cual(ref m.voces[0], ref m.voces[1], ref m.voces[0]).l { m.voces[2].n += x; }
+    ""
+}
+
+fn main() {}

@@ -1032,25 +1032,26 @@ fn raiz(e: &Expr) -> Option<&str> {
     }
 }
 
-/// ¿Cambia algo de este código la variable `n` (asignar, push/pop o prestarla con mut)? Por lo seguro: sí si duda.
-fn muta(e: &Expr, n: &str) -> bool {
+/// ¿Cambia algo de este código el lugar `n` (asignar, push/pop o prestarlo con mut)? Por lo seguro: sí si duda.
+fn muta(e: &Expr, n: &Expr) -> bool {
+    let en = |x: &Expr| raiz(x).is_some_and(|r| raiz(n) == Some(r)) && !crate::Comprobador::separados(x, n);
     let en_bloque = |b: &Bloque| {
         b.stmts.iter().any(|s| match s {
             Stmt::Let { valor, .. } | Stmt::Abre { valor, .. } => muta(valor, n),
-            Stmt::Alias { lugar, .. } => raiz(lugar) == Some(n) || muta(lugar, n),
-            Stmt::Assign { destino, valor, .. } => raiz(destino) == Some(n) || muta(destino, n) || muta(valor, n),
+            Stmt::Alias { lugar, .. } => en(lugar) || muta(lugar, n),
+            Stmt::Assign { destino, valor, .. } => en(destino) || muta(destino, n) || muta(valor, n),
             Stmt::Return { valor, .. } => valor.as_ref().is_some_and(|v| muta(v, n)),
             Stmt::Sale { .. } => false,
             Stmt::Expr { expr, .. } => muta(expr, n),
         }) || b.cola.as_ref().is_some_and(|c| muta(c, n))
     };
-    let args = |a: &[Arg]| a.iter().any(|a| (a.modo == Modo::Mut && raiz(&a.expr) == Some(n)) || muta(&a.expr, n));
+    let args = |a: &[Arg]| a.iter().any(|a| (a.modo == Modo::Mut && en(&a.expr)) || muta(&a.expr, n));
     match &e.k {
         ExprK::Method { recv, nombre, args: a } => {
-            (CAMBIAN.contains(&nombre.as_str()) && raiz(recv) == Some(n)) || muta(recv, n) || args(a)
+            (CAMBIAN.contains(&nombre.as_str()) && en(recv)) || muta(recv, n) || args(a)
         }
         ExprK::Call { callee, args: a } => muta(callee, n) || args(a),
-        ExprK::Unary { op: "mut", expr } => raiz(expr) == Some(n) || muta(expr, n),
+        ExprK::Unary { op: "mut", expr } => en(expr) || muta(expr, n),
         ExprK::Old { expr, .. } | ExprK::Ref(expr) | ExprK::Unary { expr, .. } | ExprK::Try(expr) | ExprK::Field { base: expr, .. } => muta(expr, n),
         ExprK::Bin { izq, der, .. } | ExprK::Index { base: izq, idx: der } => muta(izq, n) || muta(der, n),
         ExprK::List(v) => v.iter().any(|x| muta(x, n)),
@@ -1059,7 +1060,7 @@ fn muta(e: &Expr, n: &str) -> bool {
         ExprK::If { cond, then, els } => muta(cond, n) || en_bloque(then) || els.as_ref().is_some_and(en_bloque),
         ExprK::Match { subj, brazos } => muta(subj, n) || brazos.iter().any(|b| b.si.as_ref().is_some_and(|c| muta(c, n)) || muta(&b.cuerpo, n)),
         ExprK::While { cond, cuerpo } => muta(cond, n) || en_bloque(cuerpo),
-        ExprK::For { cambia, inicio, fin, cuerpo, .. } => (*cambia && raiz(inicio) == Some(n)) || muta(inicio, n) || fin.as_ref().is_some_and(|f| muta(f, n)) || en_bloque(cuerpo),
+        ExprK::For { cambia, inicio, fin, cuerpo, .. } => (*cambia && en(inicio)) || muta(inicio, n) || fin.as_ref().is_some_and(|f| muta(f, n)) || en_bloque(cuerpo),
         _ => false,
     }
 }
@@ -1932,7 +1933,7 @@ impl<'p> Tipador<'p> {
                     TN::List(a) | TN::Array(a, _) => *a,
                     _ => TN::Desconocido,
                 };
-                let copia = raiz(inicio).is_some_and(|r| muta(&Expr { k: ExprK::Block(cuerpo.clone()), pos }, r));
+                let copia = muta(&Expr { k: ExprK::Block(cuerpo.clone()), pos }, inicio);
                 self.ambitos.push(HashMap::new());
                 let cual = cual.as_ref().map(|c| self.declarar(c, TN::Int(U64), false, Clase::Propia, pos));
                 let v = self.declarar(var, el, false, if copia { Clase::Propia } else { Clase::Vista }, pos);
@@ -1948,7 +1949,7 @@ impl<'p> Tipador<'p> {
                     Some(l) => self.lugar_fijo(l, &mut antes),
                     None => self.expr(subj, None, de_unsafe, false),
                 };
-                let cambia = |b: &Brazo| raiz(subj).is_some_and(|r| !b.patron.liga(r) && (b.si.as_ref().is_some_and(|c| muta(c, r)) || muta(&b.cuerpo, r)));
+                let cambia = |b: &Brazo| raiz(subj).is_some_and(|r| !b.patron.liga(r)) && (b.si.as_ref().is_some_and(|c| muta(c, subj)) || muta(&b.cuerpo, subj));
                 let copia = brazos.iter().any(cambia);
                 // Un temporal recién hecho (una llamada o un constructor): lo ligado se saca de él.
                 let mueve = de_unsafe || matches!(s.k, TK::Llamada(..) | TK::Metodo { .. } | TK::Llave { .. } | TK::Variante(..));

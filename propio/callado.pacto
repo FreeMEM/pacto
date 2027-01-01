@@ -163,27 +163,28 @@ pub fn es_lista_escrita(c: ref Comprobador, n: U32) -> Bool effects { alloc } {
     }
 }
 
-/// Si un lugar cuelga de la variable que se llama así.
-fn cuelga(c: ref Comprobador, n: U32, nombre: ref Text) -> Bool effects { alloc } {
-    let r = propiedad.raiz(ref c, n);
-    r != 0 and escrito(ref c, r) == nombre
+/// Si un lugar puede ser parte de otro, o al revés: son de la misma variable y no van a campos distintos.
+fn se_tocan(c: ref Comprobador, a: U32, b: U32) -> Bool effects { alloc } {
+    let r = propiedad.raiz(ref c, a);
+    let s = propiedad.raiz(ref c, b);
+    r != 0 and s != 0 and escrito(ref c, r) == escrito(ref c, s) and not propiedad.separados(ref c, a, b)
 }
 
-/// Si algo de este código cambia la variable que se llama así: asignar, un método como `push` o prestarla con `mut`.
-pub fn cambia(c: ref Comprobador, n: U32, nombre: ref Text) -> Bool effects { alloc } {
+/// Si algo de este código cambia ese lugar: asignar, un método como `push` o prestarlo con `mut`.
+pub fn cambia(c: ref Comprobador, n: U32, lugar: U32) -> Bool effects { alloc } {
     let suya = match forma(ref c, n) {
-        Forma.Asigna => cuelga(ref c, hijo(ref c, n, 0), ref nombre),
-        Forma.Alias => cuelga(ref c, hijo(ref c, n, 2), ref nombre),
-        Forma.Unario => escrito(ref c, n) == "mut" and cuelga(ref c, hijo(ref c, n, 0), ref nombre),
-        Forma.Para => analizador.con_mut(ref c.l, n) and cuelga(ref c, hijo(ref c, n, 0), ref nombre),
+        Forma.Asigna => se_tocan(ref c, hijo(ref c, n, 0), lugar),
+        Forma.Alias => se_tocan(ref c, hijo(ref c, n, 2), lugar),
+        Forma.Unario => escrito(ref c, n) == "mut" and se_tocan(ref c, hijo(ref c, n, 0), lugar),
+        Forma.Para => analizador.con_mut(ref c.l, n) and se_tocan(ref c, hijo(ref c, n, 0), lugar),
         Forma.Argumento => c.l.arbol.nodos[n].dato == analizador.modo_mut()
-            and cuelga(ref c, hijo(ref c, n, 0), ref nombre),
+            and se_tocan(ref c, hijo(ref c, n, 0), lugar),
         Forma.Metodo => {
             let m = ref c.l.fichas[c.l.arbol.nodos[n].dato].texto;
-            tipos.cambia(ref m) and cuelga(ref c, hijo(ref c, n, 0), ref nombre)
+            tipos.cambia(ref m) and se_tocan(ref c, hijo(ref c, n, 0), lugar)
         },
         _ => false,
     };
     if suya { return true; }
-    any(cambia(ref c, hijo(ref c, n, k), ref nombre) for k in 0..cuantos(ref c, n))
+    any(cambia(ref c, hijo(ref c, n, k), lugar) for k in 0..cuantos(ref c, n))
 }

@@ -41,6 +41,8 @@ pub(crate) struct Var {
     pub puntero: bool,
     /// Las variables de las que cuelga, también a través de otras vistas.
     pub origenes: Vec<u64>,
+    /// De esas, las que mira en parte, y qué parte: lo demás sí puede cambiar. De la que no está aquí, toda.
+    pub sitios: Vec<Mirada>,
     /// La liga un patrón, de algo que está en un lugar: con `mut` delante de ese lugar se podría cambiar.
     pub dentro: bool,
     /// La liga un patrón, de algo propio: si se entrega, ese brazo se queda lo que se mira. Cuál es, en `abiertos`.
@@ -67,11 +69,19 @@ pub(crate) struct Bucle {
     pub siguen: Vec<HashSet<u64>>,
 }
 
-/// Una variable que mira una parte de una expresión.
+/// Una variable que mira una parte de una expresión, una vista o un `for`.
+#[derive(Clone, Debug)]
 pub(crate) struct Mirada {
     pub uid: u64,
     /// Los pasos hasta el trozo que mira (`None`, un índice): otro campo sí puede cambiar. Vacío, toda.
     pub pasos: Vec<Option<String>>,
+}
+
+impl Mirada {
+    /// Si lo que mira puede ser parte de ese lugar de su variable, o al revés.
+    pub fn toca(&self, lugar: &[Option<&str>]) -> bool {
+        !Comprobador::van_aparte(self.pasos.iter().map(|p| p.as_deref()), lugar)
+    }
 }
 
 /// Lo que recorre un `for mut`, hasta que acaba, o el lugar de un `let v = mut lugar`, mientras haga falta `v`: solo se toca
@@ -95,8 +105,8 @@ pub(crate) struct FnCtx {
     /// Los bucles abiertos, del de fuera al de dentro.
     pub bucles: Vec<Bucle>,
     pub abiertos: Vec<Abierto>,
-    /// Variables que un `for` está recorriendo: no se cambian dentro del bucle (E0505).
-    pub recorridas: Vec<u64>,
+    /// Lo que un `for` está recorriendo: no cambia dentro del bucle (E0505).
+    pub recorridas: Vec<Mirada>,
     /// En la condición de detrás de un patrón: la última variable de fuera de ella. Ni esa ni las de antes se entregan.
     pub en_condicion: Option<u64>,
     /// Lo mismo, si detrás hay más casos que miran: tampoco cambian.
@@ -282,7 +292,7 @@ impl<'a> Comprobador<'a> {
 
     pub(crate) fn nueva_var(&mut self, name: &str, mutable: bool, mode: Modo, ty: T) -> Var {
         self.uids += 1;
-        Var { name: name.into(), mutable, mode, ty, uid: self.uids, vista: false, puntero: false, origenes: vec![], dentro: false, saca: None }
+        Var { name: name.into(), mutable, mode, ty, uid: self.uids, vista: false, puntero: false, origenes: vec![], sitios: vec![], dentro: false, saca: None }
     }
 
     /// Qué hacer para poder cambiar una variable: `si_no`, salvo si es un parámetro o si la liga un patrón.
@@ -922,6 +932,7 @@ impl<'a> Comprobador<'a> {
                                          .chain(de_patron.map(|v| Self::para_cambiar(&v, Arreglo::nuevo("", "")))).collect());
                     }
                     v.origenes = o;
+                    v.sitios = self.sitios_de(valor);
                 }
                 self.declare(v);
                 false
