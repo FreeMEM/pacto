@@ -321,8 +321,11 @@ impl<'p> B<'p> {
         }
     }
 
-    /// El índice de lo que está a `k` del final de una lista, que tiene que tener tantos.
+    /// El índice de lo que está a `k` del final de una lista, que tiene que tener tantos. Con 0, su largo.
     fn del_final(&mut self, l: &Lugar, k: i128, pos: Pos) -> Op {
+        if k == 0 {
+            return self.largo(l, pos);
+        }
         self.check(Check::Indice { lista: l.clone(), i: Op::Const(Const::Int(k - 1, U64)), del_final: true, pos });
         match self.largo(l, pos) {
             Op::Const(Const::Int(n, t)) => Op::Const(Const::Int((n - k).max(0), t)),
@@ -1015,7 +1018,11 @@ impl<'p> B<'p> {
             }
             TROZO => {
                 let l = self.lugar(recv);
-                let (a, b) = (self.indice(&args[0]), self.indice(&args[1]));
+                // Lo que se cuenta desde el final, después de calcular los dos.
+                let dados: Vec<_> = args.iter().map(|x| if let TK::DelFinal(k, _) = x.k { Err(k) } else { Ok(self.indice(x)) }).collect();
+                let mut dados = dados.into_iter().map(|x| x.unwrap_or_else(|k| self.del_final(&l, k, pos)));
+                let (a, b) = (dados.next().expect("el principio"), dados.next().expect("el final"));
+                drop(dados);
                 self.check(Check::Trozo { lista: l.clone(), a: a.clone(), b: b.clone(), mete: false, pos });
                 self.guardar(Valor::Intr("m.trozo".into(), vec![Op::Lugar(l), a, b], pos), ty.clone())
             }

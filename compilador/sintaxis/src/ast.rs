@@ -287,7 +287,8 @@ impl Param {
 /// en un programa.
 pub const EN_TEXTO: &str = "{}";
 
-/// `l[a..b]`, los elementos de `l` desde `a` hasta antes de `b`: el método `[` de `l`, que tampoco se puede escribir.
+/// `l[a..b]`, los elementos de `l` desde `a` hasta antes de `b`: el método `[` de `l`, que tampoco se puede escribir. El que falte,
+/// en `l[a..]` o `l[..b]`, es un `Extremo`.
 pub const TROZO: &str = "[";
 
 /// `[v; n]`, una lista de `n` elementos iguales a `v`: el método `;` de `v`, que tampoco se puede escribir.
@@ -438,6 +439,11 @@ impl Expr {
         }
     }
 
+    /// Lo mismo, en lo que va detrás de los dos puntos de `l[a..b]`: si no hay nada, es el final.
+    pub fn hasta_el_final(&self) -> Option<i128> {
+        if matches!(self.k, ExprK::Extremo) { Some(0) } else { self.del_final() }
+    }
+
     /// ¿Es el `Array` de `Array.fill(…)`?
     pub fn es_array_fill(&self, metodo: &str) -> bool {
         metodo == "fill" && matches!(&self.k, ExprK::Var(n) if n == "Array")
@@ -517,6 +523,8 @@ pub enum ExprK {
     Bin { op: String, izq: Box<Expr>, der: Box<Expr> },
     Field { base: Box<Expr>, nombre: String },
     Index { base: Box<Expr>, idx: Box<Expr> },
+    /// Lo que falta en `l[a..]` o en `l[..b]`. Solo está ahí.
+    Extremo,
     Try(Box<Expr>),
     RecordLit { nombre: String, campos: Vec<(String, Expr, Pos)> },
     Call { callee: Box<Expr>, args: Vec<Arg> },
@@ -549,6 +557,7 @@ impl ExprK {
             ExprK::Bin { .. } => "bin",
             ExprK::Field { .. } => "field",
             ExprK::Index { .. } => "index",
+            ExprK::Extremo => "end",
             ExprK::Try(_) => "try",
             ExprK::RecordLit { .. } => "recordlit",
             ExprK::Call { .. } => "call",

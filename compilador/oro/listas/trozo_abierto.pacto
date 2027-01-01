@@ -1,0 +1,47 @@
+module trozo_abierto level 1
+
+// En un trozo puede faltar uno de los dos lados, y se puede contar desde el final.
+type Caja {
+    l: List[U8],
+    a: Array[I64, 4],
+}
+
+type Corta = List[I64] where value.len() < 4
+
+fn cola(l: ref List[I64]) -> List[I64] effects { alloc }
+    requires l.len() > 0
+    ensures result.len() == l.len() - 1
+{
+    l[1..]
+}
+
+fn sin_el_ultimo[T: Copy](l: ref List[T]) -> List[T] effects { alloc } { l[..-1] }
+
+fn hace(out: ref Key[Console]) -> List[I64] effects { console.print, alloc } {
+    out.print("una vez");
+    [1, 2, 3]
+}
+
+fn main(out: Key[Console]) effects { console.print, alloc } {
+    let l = [1, 2, 3, 4, 5];
+    let n = 2;
+    out.print(f"{l[n..]} {l[..n]} {l[n + 1..]} {l[..n * 2]} {l[0..]} {l[..l.len()]} {l[5..]} {l[..0]}");
+    out.print(f"{l[-2..]} {l[..-2]} {l[1..-1]} {l[-3..-1]} {l[-3..4]} {l[-5..]} {l[2..-3]}");
+    out.print(f"{cola(ref l)} {sin_el_ultimo(ref l)} {sin_el_ultimo(ref [0.5])}");
+
+    let mut c = Caja { l: "Pacto".bytes(), a: [10, 20, 30, 40] };
+    out.print(f"{c.l[1..].utf8()} {c.l[..-2].utf8()} {c.a[2..]} {c.a[..-1]} {c.a[-1..]}");
+    c.l = c.l[3..];
+    c.l += c.l[..1];
+    out.print(f"{c.l}");
+
+    // La lista se calcula una vez, aunque haga falta su largo.
+    out.print(f"{hace(ref out)[1..]} {hace(ref out)[..-1]} {hace(ref out)[1..][1..]}");
+    let corta: Corta = [7, 8, 9];
+    for x in corta[1..] { out.print(f"{x}"); }
+    out.print(f"{sum(x for x in l[2..])} {l[..3][-1]} {[x * 2 for x in l[-2..]]} {l[1..] + l[..1]}");
+
+    let nada: List[I64] = [];
+    out.print(f"{nada[0..]} {nada[..0]}");
+    out.print(f"{nada[..-1]}");
+}

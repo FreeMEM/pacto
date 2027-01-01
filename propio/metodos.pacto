@@ -114,6 +114,11 @@ fn lee_decimal(m: mut Monton, v: ref Valor) -> Valor effects { alloc } {
     valores.algo(mut m, valores.decimal(x, false))
 }
 
+/// Un extremo de un trozo de una lista de `hay` elementos, que puede contarse desde el final.
+fn sitio(x: ref Valor, hay: U64) -> enteros.Entero {
+    if x.clase == Clase.Unidad { enteros.natural(hay - x.m) } else { valores.entero(ref x) }
+}
+
 /// Lo que da `hash()`: lo mismo que `arranque.resume`.
 fn resume(m: ref Monton, v: ref Valor) -> U64 {
     let n = match v.clase {
@@ -149,9 +154,15 @@ pub fn hace(
             _ => largo(ref m, ref v) == 0,
         })),
         Met.Trozo => {
-            let desde = valores.entero(ref a[0]);
-            let hasta = valores.entero(ref a[1]);
             let hay = largo(ref m, ref v);
+            for x in a {
+                if x.clase == Clase.Unidad and x.m > hay {
+                    let mensaje = f"índice -{x.m} fuera de la lista de {hay} elementos";
+                    return Err(Mal { codigo: "R0004", tipo: "indice_fuera", mensaje });
+                }
+            }
+            let desde = sitio(ref a[0], hay);
+            let hasta = sitio(ref a[1], hay);
             if desde.menos or hasta.menos or desde.m > hasta.m or hasta.m > hay {
                 let cual = f"{enteros.escribe(ref desde)}..{enteros.escribe(ref hasta)}";
                 let como = f"trozo {cual} fuera de la lista de {hay} elementos";

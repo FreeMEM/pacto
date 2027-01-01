@@ -1478,7 +1478,7 @@ impl<'p> Tipador<'p> {
             }
             ExprK::Str(s) => self.mk(TK::Str(s.clone()), TN::Text, pos),
             ExprK::Bool(b) => self.mk(TK::Bool(*b), TN::Bool, pos),
-            ExprK::Unit => self.mk(TK::Unit, TN::Unit, pos),
+            ExprK::Unit | ExprK::Extremo => self.mk(TK::Unit, TN::Unit, pos),
             ExprK::Cte { tipo, valor, .. } => {
                 let t = self.tn(tipo);
                 self.expr_sin(valor, Some(&t), consume, returning)
@@ -2121,7 +2121,11 @@ impl<'p> Tipador<'p> {
                 TN::List(a) | TN::Array(a, _) => (**a).clone(),
                 _ => TN::Desconocido,
             };
-            let v = args.iter().map(|a| self.indice(&a.expr)).collect();
+            let v = args.iter().enumerate().map(|(k, a)| match a.expr.hasta_el_final() {
+                Some(0) if k == 0 => self.mk(TK::Int(0), TN::Int(U64), a.pos),
+                Some(n) => self.mk(TK::DelFinal(n, None), TN::Int(U64), a.pos),
+                None => self.indice(&a.expr),
+            }).collect();
             return self.mk(TK::Metodo { nombre: nombre.into(), recv: caja(r), args: v }, lista(el), pos);
         }
         if let TN::Key(kind) = &br {

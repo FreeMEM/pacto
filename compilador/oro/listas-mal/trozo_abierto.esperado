@@ -1,0 +1,33 @@
+--- stdout
+--- stderr
+error[E0201] sacar un trozo de una lista usa el efecto 'alloc', que 'sin_reservar' no declara
+  --> compilador/oro/listas-mal/trozo_abierto.pacto:3:49 (en sin_reservar)
+   | fn sin_reservar(l: ref List[U8]) -> List[U8] { l[1..] }
+   |                                                 ^
+  arreglo: añade 'alloc' a effects {...} de 'sin_reservar'
+  arreglo: quita la llamada
+error[E0707] solo se saca un trozo con [a..b] de una lista, y esto es Text
+  --> compilador/oro/listas-mal/trozo_abierto.pacto:7:19 (en main)
+   |     out.print(f"{t[1..]} {t[..2]}");
+   |                   ^
+  arreglo: corta sus bytes: t.bytes()[a..b].utf8()
+error[E0707] solo se saca un trozo con [a..b] de una lista, y esto es Text
+  --> compilador/oro/listas-mal/trozo_abierto.pacto:7:28 (en main)
+   |     out.print(f"{t[1..]} {t[..2]}");
+   |                            ^
+  arreglo: corta sus bytes: t.bytes()[a..b].utf8()
+error[E0707] el principio del trozo: se esperaba U64 y llega Text
+  --> compilador/oro/listas-mal/trozo_abierto.pacto:9:20 (en main)
+   |     out.print(f"{l["a"..]} {l[..1.5]} {l[..-0]}");
+   |                    ^
+error[E0707] el final del trozo: se esperaba U64 y llega un número con decimales
+  --> compilador/oro/listas-mal/trozo_abierto.pacto:9:33 (en main)
+   |     out.print(f"{l["a"..]} {l[..1.5]} {l[..-0]}");
+   |                                 ^
+error[E0707] [a..b] saca trozos de listas de cosas que se copian sin reservar memoria, y esto es List[Text]
+  --> compilador/oro/listas-mal/trozo_abierto.pacto:11:19 (en main)
+   |     out.print(f"{f[1..]}");
+   |                   ^
+  arreglo: cópialas una a una: for i in a..b { trozo.push(l[i].copy()); }
+--- código
+1

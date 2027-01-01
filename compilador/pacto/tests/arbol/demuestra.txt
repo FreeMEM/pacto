@@ -318,3 +318,9 @@ fn f(l: ref List[U8]) -> U64 { sum(l[i] for i in 0..l.len()) + count(l[i - 1] ==
 fn f(l: ref List[U8], n: U8) -> U8 { let Some(k) = first(i for i, x in l if x == n) else { return 0; }; l[k] + first(l[i] for i in 0..l.len()).unwrap_or(1) }⏎fn main() {}
 fn f(l: ref List[U8], n: U8) -> U8 { let k = max(i for i, x in l if x == n).unwrap_or(0); let t = max(l[i] for i in 0..l.len()).unwrap_or(1); if k < l.len() { return l[k]; } t + min(3 for _x in l).unwrap_or(2) }⏎fn main() {}
 fn f(l: mut List[Text], m: mut List[List[U8]]) { let n = l.len(); for i in 0..n / 2 { l.swap(i, n - 1 - i); } if m.len() > 2 { m.swap(0, 2); m[1].swap(0, m[1].len() - 1); m.swap(1, 2); } }⏎fn main() {}
+fn f(l: ref List[U8]) -> List[U8] effects { alloc } { l[0..] }
+fn f(l: ref List[U8]) -> U64 effects { alloc } { if l.len() > 1 { l[1..].len() + l[..-1].len() + l[-2..].len() + l[1..-1].len() } else { l[1..].len() } }
+fn f(l: ref List[U8], a: U64) -> U64 effects { alloc } { if a < l.len() { l[a..].len() + l[..a].len() } else { l[a..].len() + l[..a].len() } }
+fn f(l: ref Array[U8, 8], a: U8) -> List[U8] effects { alloc } { let n = a & 7; l[n..] + l[..n] + l[1..-1] + l[-8..] + l[a..] }
+fn f(l: ref Array[U8, 8], n: U64) -> List[U8] effects { alloc } { if n <= 9 { l[1..n] + l[0..9] } else { l[1..10] } }
+fn f(l: ref Array[U8, 8], n: U64) -> List[U8] effects { alloc } { if n <= 8 { l[0..n] + l[n..] } else { l[8..8] + l[9..9] } }

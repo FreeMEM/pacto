@@ -1118,11 +1118,15 @@ impl Parser {
                 }
             } else if self.eat_p("[").is_some() {
                 let suya = self.cur().pos;
-                let idx = self.expr(false)?;
+                let extremo = |pos| Expr { k: ExprK::Extremo, pos };
+                let idx = if self.at_p("..") || self.at_p("..=") { extremo(suya) } else { self.expr(false)? };
                 self.sin_final("un trozo")?;
                 if self.eat_p("..").is_some() {
                     let fin = self.cur().pos;
-                    let hasta = self.expr(false)?;
+                    if self.at_p("]") && matches!(idx.k, ExprK::Extremo) {
+                        return Err(sintaxis("[..] es la lista entera: escribe .copy()", suya));
+                    }
+                    let hasta = if self.at_p("]") { extremo(fin) } else { self.expr(false)? };
                     self.expect_p("]")?;
                     let args = [(idx, suya), (hasta, fin)].into_iter().map(|(expr, pos)| Arg { modo: Modo::Own, expr, pos }).collect();
                     e = Expr { k: ExprK::Method { recv: Box::new(e), nombre: TROZO.into(), args }, pos };

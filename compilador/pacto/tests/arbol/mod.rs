@@ -189,6 +189,7 @@ impl Vuelca {
             ExprK::Str(s) => (format!("texto {:?}", s.as_bytes()), vec![]),
             ExprK::Bool(b) => (format!("logico {b}"), vec![]),
             ExprK::Unit => ("unidad".into(), vec![]),
+            ExprK::Extremo => ("extremo".into(), vec![]),
             ExprK::Var(n) => (format!("variable {n}"), vec![]),
             ExprK::Cte { .. } => unreachable!("las constantes se ponen al juntar los módulos"),
             ExprK::Old { expr, .. } => ("viejo".into(), vec![expr]),

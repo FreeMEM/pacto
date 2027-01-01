@@ -1,10 +1,11 @@
 module propio.mejora level 1
 
 // `pacto mejora`: cambia los bucles que se pueden escribir en una línea por `any`, `all`, `count`, `sum`, `first`,
-// `max`, `[… for …]`, `[v; n]` o `l += otra`. Antes arregla los avisos que se arreglan solos: la copia, el `mut` y el efecto de más.
+// `max`, `[… for …]`, `[v; n]` o `l += otra`. Antes arregla los avisos que se arreglan solos: la copia, el `mut` y el efecto de más; y
+// escribe más corto lo que se cuenta desde el final de una lista: `l[-1]`, `l[2..]`.
 // Solo está escrita en Pacto.
 //
-// Busca los bucles en el árbol y copia los trozos del fuente tal cual. Quien decide es el compilador: un cambio solo se queda si
+// Busca lo que cambia en el árbol y copia los trozos del fuente tal cual. Quien decide es el compilador: un cambio solo se queda si
 // el programa sigue sin errores y sin más avisos que antes. Un bucle con un comentario dentro no se toca.
 
 use propio.analizador
@@ -13,9 +14,11 @@ use propio.base.{Dicho}
 use propio.carpetas
 use propio.comprobador
 use propio.con_tipos.{Que}
+use propio.escrito
 use propio.formato
 use propio.lexico
 use propio.lexico.{Clase}
+use propio.llano
 use propio.modulos
 use propio.nombres
 use propio.tipador
@@ -298,8 +301,8 @@ fn con_let(
             }
         }
     }
-    let escrito = if hay_tipo { copia(ref f, a + 4, igual - 1) } else { sin_tipo };
-    let tipo = if escrito == "" or escrito == sobra { "" } else { ": " + escrito };
+    let dicho = if hay_tipo { copia(ref f, a + 4, igual - 1) } else { sin_tipo };
+    let tipo = if dicho == "" or dicho == sobra { "" } else { ": " + dicho };
     // Con `mut` solo si cambia después.
     let mut formas: List[Text] = [];
     for x in valen { formas += [f"let {nombre}{tipo} = {x};", f"let mut {nombre}{tipo} = {x};"]; }
@@ -450,7 +453,7 @@ fn cuenta(f: ref Fuente, bloque: U32, k: U64, v: ref Vuelta) -> Option[Cambio] e
 }
 
 /// La lista con lo que va de la ficha `a` a la `b` en cada vuelta de un bucle: `[v for i in 0..n]`. Delante, si puede ser, `[v; n]`
-/// o `l[0..n]`.
+/// o `l[..n]`.
 fn listas(f: ref Fuente, v: ref Vuelta, a: U64, b: U64) -> List[Text] effects { alloc } {
     let mut da: List[Text] = [];
     // `for i in 0..n`. Un bucle de `a` a `b`, con `a > b`, no hace nada; un trozo así para el programa, y una lista de -1 también.
@@ -467,7 +470,9 @@ fn listas(f: ref Fuente, v: ref Vuelta, a: U64, b: U64) -> List[Text] effects { 
                 and es_signo(ref f, b - 2, "[")
                 and es_signo(ref f, b, "]")
                 and palabra(ref f, b - 1) == i {
-            if not nombra(ref f, a, b - 2, ref i) { da.push(f"{copia(ref f, a, b - 3)}[0..{tope}]"); }
+            let l = copia(ref f, a, b - 3);
+            let cual = if tope == l + ".len()" { "0.." } else { ".." + tope };
+            if not nombra(ref f, a, b - 2, ref i) { da.push(f"{l}[{cual}]"); }
         }
     }
     let si = if v.mira.is_empty() { "" } else { " if " + condicion(ref f, ref v) };
@@ -575,6 +580,73 @@ fn todos(f: ref Fuente) -> List[Cambio] effects { alloc } {
     son
 }
 
+// --- lo que se cuenta desde el final ---
+
+/// Lo que se pone en lugar de `base.len() - 2`, `-2`, y en lugar de `base.len()`, nada. `base` va como se escribe.
+fn desde_el_final(f: ref Fuente, base: ref Text, i: U32) -> Option[Text] effects { alloc } {
+    let mut largo = i;
+    let mut da = "";
+    if forma(ref f, i) == Forma.Binario {
+        let k = hijo(ref f, i, 1);
+        let tantos = palabra(ref f, ficha(ref f, k));
+        if llano.signo(ref f.l, i) != "-" or forma(ref f, k) != Forma.Entero or analizador.es_grande(ref tantos) {
+            return None;
+        }
+        if analizador.en_decimal(ref tantos) == "0" { return None; }
+        da = "-" + tantos;
+        largo = hijo(ref f, i, 0);
+    }
+    if forma(ref f, largo) != Forma.Metodo or palabra(ref f, dato(ref f, largo)) != "len" { return None; }
+    if escrito.expresion(ref f.l, hijo(ref f, largo, 0), 0) == base { Some(da) } else { None }
+}
+
+/// `l[l.len() - 1]` es `l[-1]`, `l[a..l.len()]` es `l[a..]` y `l[0..b]` es `l[..b]`.
+fn mas_corto(f: ref Fuente, n: U32) -> Option[Cambio] effects { alloc } {
+    let es_trozo = forma(ref f, n) == Forma.Metodo and palabra(ref f, dato(ref f, n)) == "[";
+    if forma(ref f, n) != Forma.Indice and not es_trozo { return None; }
+    let base = escrito.expresion(ref f.l, hijo(ref f, n, 0), 0);
+    // Lo que llama a algo se calcularía una vez, y no dos.
+    if base.contains("(") { return None; }
+    let abre = ficha(ref f, n);
+    let cierra = cierre(ref f, abre);
+    let mut queda = "";
+    if es_trozo {
+        let hasta = ficha(ref f, hijo(ref f, n, 2));
+        let a = if hasta > abre + 2 { copia(ref f, abre + 1, hasta - 2) } else { "" };
+        let b = if cierra > hasta { copia(ref f, hasta, cierra - 1) } else { "" };
+        let desde = desde_el_final(ref f, ref base, hijo(ref f, hijo(ref f, n, 1), 0)).unwrap_or(a);
+        let fin = desde_el_final(ref f, ref base, hijo(ref f, hijo(ref f, n, 2), 0)).unwrap_or(b);
+        queda = if desde == "" and fin == "" { "0.." }
+            else if desde == "0" and fin != "" { ".." + fin }
+            else { f"{desde}..{fin}" };
+        if queda == f"{a}..{b}" { return None; }
+    } else {
+        queda = desde_el_final(ref f, ref base, hijo(ref f, n, 1))?;
+        // `l[l.len()]` está mal, y así se queda.
+        if queda == "" { return None; }
+    }
+    let mut c = cambio(ref f, abre, cierra, [f"[{queda}]"])?;
+    c.dice = en_una_linea(ref f"{base}[{queda}]");
+    Some(c)
+}
+
+/// Lo que se escribe más corto, por orden. Si uno está dentro de otro, el de fuera se queda para la vuelta siguiente.
+fn cortos(f: ref Fuente) -> List[Cambio] effects { alloc } {
+    let mut son: List[Cambio] = [];
+    for n in 0..f.l.arbol.nodos.len() {
+        let Some(c) = mas_corto(ref f, n) else { continue; };
+        pon_en_orden(mut son, c);
+    }
+    son
+}
+
+/// Pone un cambio en su sitio, si no pisa a otro.
+fn pon_en_orden(son: mut List[Cambio], c: Cambio) effects { alloc } {
+    if any(c.desde < x.hasta and x.desde < c.hasta for x in son) { return; }
+    let donde = count(x.desde < c.desde for x in son);
+    son.insert(donde, c);
+}
+
 // --- los avisos que se arreglan solos ---
 
 /// Quita de la ficha `a` a la `b`, con las dos, y el hueco que queda hasta la de detrás.
@@ -642,9 +714,7 @@ fn de_avisos(f: ref Fuente, avisos: ref List[Dicho]) -> List[Cambio] effects { a
     let mut son: List[Cambio] = [];
     for a in avisos {
         let Some(c) = de_aviso(ref f, ref a) else { continue; };
-        if any(c.desde < x.hasta and x.desde < c.hasta for x in son) { continue; }
-        let donde = count(x.desde < c.desde for x in son);
-        son.insert(donde, c);
+        pon_en_orden(mut son, c);
     }
     son
 }
@@ -783,6 +853,10 @@ fn de_fuente(
         let Some(f) = lee(ref nuevo, sin_signo(ref t)) else { return Err(f"no puedo leer {ruta}"); };
         let mut o = obra(ref ruta, ref en, ref f, de_avisos(ref f, ref t.c.avisos), t.c.avisos.len());
         intenta(mut o, 0, o.son.len(), ref leer);
+        if not any(p > 0 for p in o.pone) {
+            o = obra(ref ruta, ref en, ref f, cortos(ref f), t.c.avisos.len());
+            intenta(mut o, 0, o.son.len(), ref leer);
+        }
         if not any(p > 0 for p in o.pone) {
             bucles = true;
             o = obra(ref ruta, ref en, ref f, todos(ref f), t.c.avisos.len());

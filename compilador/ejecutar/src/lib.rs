@@ -761,7 +761,7 @@ impl<'p> Interprete<'p> {
             }),
             ExprK::Str(s) => Ok(Valor::Str(s.clone())),
             ExprK::Bool(b) => Ok(Valor::Bool(*b)),
-            ExprK::Unit => Ok(Valor::Unit),
+            ExprK::Unit | ExprK::Extremo => Ok(Valor::Unit),
             ExprK::Cte { nombre, tipo, valor } => Ok(match self.cte(nombre, tipo, valor) {
                 v @ Valor::List(_) => v.copia(),
                 v => v,
@@ -1241,8 +1241,21 @@ impl<'p> Interprete<'p> {
                 String::from_utf8(b).map(|s| some(Valor::Str(s))).unwrap_or_else(|_| none())
             }
             TROZO => {
-                let (Valor::List(l), Valor::Int(x), Valor::Int(y)) = (&r, &a[0], &a[1]) else { return Ok(Valor::Unit) };
+                let Valor::List(l) = &r else { return Ok(Valor::Unit) };
                 let hay = l.borrow().len();
+                let mut van = [0, hay as i128];
+                for (k, x) in args.iter().enumerate() {
+                    match (x.expr.hasta_el_final(), &a[k]) {
+                        (Some(0), _) => {}
+                        (Some(n), _) if n > hay as i128 => {
+                            return Err(self.trap("R0004", "indice_fuera", format!("índice -{n} fuera de la lista de {hay} elementos"), pos));
+                        }
+                        (Some(n), _) => van[k] = hay as i128 - n,
+                        (None, Valor::Int(n)) => van[k] = *n,
+                        _ => return Ok(Valor::Unit),
+                    }
+                }
+                let [x, y] = &van;
                 if !(0 <= *x && x <= y && *y <= hay as i128) {
                     return Err(self.trap("R0004", "indice_fuera", format!("trozo {x}..{y} fuera de la lista de {hay} elementos"), pos));
                 }

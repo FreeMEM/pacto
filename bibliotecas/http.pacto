@@ -558,7 +558,7 @@ fn lee(c: mut Conexion, topes: ref Topes, ahora: U64, lote: mut List[Turno]) -> 
 
 /// Suelta lo que ya se ha leído y dice cuánto queda.
 fn recoge(c: mut Conexion) -> U64 effects { alloc } {
-    if c.va == c.tiene.len() { c.tiene = []; } else if c.va > 0 { c.tiene = c.tiene[c.va..c.tiene.len()]; }
+    if c.va == c.tiene.len() { c.tiene = []; } else if c.va > 0 { c.tiene = c.tiene[c.va..]; }
     c.mirado -= c.va;
     c.va = 0;
     let suyo = match c.peticion { Some(p) => p.cuerpo.len() + topes_de_una(), None => 0 };
@@ -755,8 +755,8 @@ pub fn datos(consulta: ref Text) -> Option[List[Dato]] effects { alloc } {
         if x == "" { continue; }
         let l = x.bytes();
         let k = busca(ref l, 61, 0, l.len());
-        let nombre = l[0..k].utf8()?;
-        let valor = if k < l.len() { l[k + 1..l.len()].utf8()? } else { "" };
+        let nombre = l[..k].utf8()?;
+        let valor = if k < l.len() { l[k + 1..].utf8()? } else { "" };
         da.push(Dato { nombre: descifra(ref nombre, true)?, valor: descifra(ref valor, true)? });
     }
     Some(da)

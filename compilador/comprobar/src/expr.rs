@@ -139,6 +139,7 @@ impl<'a> Comprobador<'a> {
             ExprK::Str(_) => text_t(),
             ExprK::Bool(_) => bool_t(),
             ExprK::Unit => Some(ty("()")),
+            ExprK::Extremo => Some(ty("U64")),
             ExprK::Var(n) => self.x_var(n, e.pos, consume, returning),
             ExprK::Cte { tipo, .. } => Some(from_node(tipo)),
             ExprK::Ref(x) => {
@@ -673,6 +674,9 @@ impl<'a> Comprobador<'a> {
         let n = self.ctx().miradas.len();
         self.mira(base);
         for (a, que) in args.iter().zip(["el principio del trozo", "el final del trozo"]) {
+            if a.expr.hasta_el_final().is_some() {
+                continue;
+            }
             let t = self.expr(&a.expr, false, false);
             self.expect_type(&Some(ty("U64")), &t, a.pos, que);
         }

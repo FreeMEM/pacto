@@ -81,6 +81,8 @@ pub enum Forma {
     TextoF,
     Logico,
     Unidad,
+    /// Lo que falta en `l[a..]` o en `l[..b]`. Solo está ahí.
+    Extremo,
     Variable,
     /// Solo tras `propio.modulos`: una constante, donde se usa. Su ficha es su nombre. Tipo, y su valor ya calculado.
     Cte,
@@ -407,7 +409,7 @@ fn salta_nombre(p: mut Analizador, que: Text) -> Result[U64, Fallo] effects { al
 fn cierra(p: mut Analizador, forma: Forma, ficha: U64, dato: U64, base: U64) effects { alloc } {
     let primero = p.arbol.hijos.len();
     let cuantos = p.pila.len() - base;
-    p.arbol.hijos += p.pila[base..p.pila.len()];
+    p.arbol.hijos += p.pila[base..];
     p.pila.truncate(base);
     p.pila.push(p.arbol.nodos.len());
     p.arbol.nodos.push(Nodo { forma, ficha, dato, primero, cuantos });
@@ -1378,13 +1380,24 @@ fn detras(p: mut Analizador) -> Result[(), Fallo] effects { alloc } {
             }
         } else if come(mut p, "[") {
             let suya = p.i;
-            expresion(mut p, false)?;
+            let desde_el_principio = hay(ref p, "..") or hay(ref p, "..=");
+            if desde_el_principio {
+                cierra(mut p, Forma.Extremo, suya, 0, base + 1);
+            } else {
+                expresion(mut p, false)?;
+            }
             sin_final(ref p, "un trozo")?;
             if come(mut p, "..") {
                 // `l[a..b]` es el método `[` de `l`, que no se puede escribir.
                 cierra(mut p, Forma.Argumento, suya, modo_propio(), base + 1);
                 let otra = p.i;
-                expresion(mut p, false)?;
+                if not hay(ref p, "]") {
+                    expresion(mut p, false)?;
+                } else if desde_el_principio {
+                    return Err(sintaxis(ref p, suya, "[..] es la lista entera: escribe .copy()"));
+                } else {
+                    cierra(mut p, Forma.Extremo, otra, 0, base + 2);
+                }
                 cierra(mut p, Forma.Argumento, otra, modo_propio(), base + 2);
                 exige(mut p, "]")?;
                 cierra(mut p, Forma.Metodo, ficha, ficha, base);
