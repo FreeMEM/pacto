@@ -145,7 +145,7 @@ pub enum Check {
     Refinado { nombre: String, v: Op, pos: Pos, en: Option<String> },
     Requires { f: String, cond: Op, frase: Option<String>, pos: Pos },
     Ensures { f: String, cond: Op, frase: Option<String>, resultado: Op, pos: Pos },
-    /// Antes de llamar a `f` (en la llamada): R0009 si ya van 2000 llamadas anidadas.
+    /// Antes de llamar a `f` (en la llamada): R0009 si ya van demasiadas llamadas anidadas (`LLAMADAS`).
     Recursion { f: String, pos: Pos },
     /// Un decimal que se pasa a `I64`: R0003 si es NaN o, truncado, no cabe.
     AEntero { v: Op, pos: Pos },

@@ -10,6 +10,7 @@ mod funcion;
 mod tipos;
 
 use cuerpo::Cuerpo;
+use pacto_comprobar::tipos::{LLAMADAS, LLAMADAS_EN_WASM};
 use pacto_mir::{Mir, TN};
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 
@@ -99,6 +100,8 @@ pub(crate) struct Gen<'m> {
     pub intrinsecos: BTreeSet<String>,
     /// Las funciones de C que se llaman (F7): símbolo y declaración.
     pub externas: BTreeMap<String, String>,
+    /// Cuántas llamadas anidadas caben (R0009).
+    pub llamadas: usize,
 }
 
 impl<'m> Gen<'m> {
@@ -246,6 +249,7 @@ pub fn generar(m: &Mir, fuente: &str, archivo: &str, otros: &[(String, String)],
         globales: String::new(),
         intrinsecos: BTreeSet::new(),
         externas: BTreeMap::new(),
+        llamadas: if destino == Destino::Wasm32 || destino.es_ppc() { LLAMADAS_EN_WASM } else { LLAMADAS },
     };
     let mut funciones = String::new();
     for f in &m.funciones {

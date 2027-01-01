@@ -248,7 +248,7 @@ impl F<'_, '_> {
             }
             Check::Recursion { f, pos } => {
                 let d = self.c.load("i64", "@pacto.prof");
-                let ok = self.c.op("icmp ult", "i64", &d, "2000");
+                let ok = self.c.op("icmp ult", "i64", &d, &self.g.llamadas.to_string());
                 let pos = *pos;
                 let callee = self.g.cad_args(f);
                 self.si_no(&ok, |s| {

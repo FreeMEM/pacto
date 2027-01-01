@@ -1,0 +1,18 @@
+module llamadas level 1
+
+// Hasta 10.000 llamadas anidadas, también dentro de un hilo, y cada una con algo suyo que soltar al volver.
+fn baja(n: U64) -> U64 effects { alloc } {
+    let suyo = f"nivel {n}";
+    if n == 0 { suyo.len() } else { baja(n - 1) + suyo.len() }
+}
+
+fn par_o_no(n: U64) -> Bool { if n == 0 { true } else { not par_o_no(n - 1) } }
+
+fn main(consola: Key[Console]) effects { console.print, alloc, par } {
+    consola.print(baja(9990));
+    let mut l: List[Bool] = [];
+    for _i in 0..8 { l.push(false); }
+    par for i in 0..8 with mut l { l[i] = par_o_no(9900 + i); }
+    consola.print(l);
+    consola.print(baja(20000));
+}

@@ -318,8 +318,8 @@ pub fn lanzamiento(argv: &[String]) -> Result<Lanzamiento, String> {
 
 #[cfg(not(target_family = "wasm"))]
 fn main() -> ExitCode {
-    // Pila grande: la recursión de Pacto llega a 2000 llamadas anidadas antes de cortar con R0009.
-    let hilo = std::thread::Builder::new().stack_size(1 << 30).spawn(principal).expect("hilo principal");
+    // Pila grande: la recursión de Pacto llega a 10.000 llamadas anidadas antes de cortar con R0009.
+    let hilo = std::thread::Builder::new().stack_size(pacto_ejecutar::PILA).spawn(principal).expect("hilo principal");
     hilo.join().unwrap_or(ExitCode::from(101))
 }
 
