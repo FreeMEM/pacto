@@ -2,8 +2,8 @@
    mensajes; al cambiar una hay que cambiar la otra. `pacto build` la lleva dentro y la compila con el gcc de cada sistema.
 
    Falta, y lo dice el enlazador si un programa lo usa: lanzar programas y la red.
-   Se quedan a medias: las mayúsculas (ASCII y las latinas), el reloj (segundos enteros), `--root` y `--deny` (no se miran) y
-   los hilos (`par for` se hace en orden, como en WebAssembly). Un enlace del disco puede llevar fuera de la carpeta.
+   Se quedan a medias: las mayúsculas y las minúsculas (ASCII y las latinas), el reloj (segundos enteros) y los hilos (`par for`
+   se hace en orden, como en WebAssembly). Un enlace del disco puede llevar fuera de la carpeta.
 
    La llave de disco es la carpeta desde la que se lanza el programa y las de dentro. Aquí no hay `openat`: una ruta se mira por
    trozos y no se acepta nada que salga (`..` por encima, una `/` al principio y, en un Amiga, los dos puntos). */
@@ -149,6 +149,39 @@ void pacto_lista_crece(Texto *l, uint64_t tam) {
     else { void *p = realloc(l->ptr, (size_t)n); if (!p) sin_memoria(); l->ptr = p; }
     l->cap = cap;
 }
+/* Listas de lo que se copia sin reservar: `l[a..b]`, `l += otra` (que puede ser la misma) y `a + b`. */
+static uint64_t ocupan(uint64_t n, uint64_t tam) { if (tam && n > 0x7fffffff / tam) sin_memoria(); return n * tam; }
+void pacto_lista_trozo(Texto *o, const uint8_t *p, uint64_t n, uint64_t tam) {
+    Texto l = { 0, 0, 0 };
+    uint64_t b = ocupan(n, tam);
+    if (n) { l.ptr = pacto_reserva(b ? b : 1); l.len = l.cap = n; if (b) memcpy(l.ptr, p, (size_t)b); }
+    *o = l;
+}
+void pacto_lista_anade(Texto *l, const Texto *otra, uint64_t tam) {
+    const uint8_t *p = otra->ptr;
+    uint64_t n = otra->len, hay = l->len + n, en = ocupan(l->len, tam), b = ocupan(n, tam);
+    if (!n) return;
+    if (hay > l->cap) {
+        uint64_t cap = hay > l->cap * 2 ? hay : l->cap * 2, k;
+        uint8_t *q;
+        if (cap < 4) cap = 4;
+        k = ocupan(cap, tam);
+        q = pacto_reserva(k ? k : 1);
+        if (en) memcpy(q, l->ptr, (size_t)en);
+        if (b) memcpy(q + en, p, (size_t)b);                           /* antes de soltar lo de antes: puede ser lo mismo */
+        pacto_libera(l->ptr);
+        l->ptr = q; l->cap = cap;
+    } else if (b) memcpy(l->ptr + en, p, (size_t)b);
+    l->len = hay;
+}
+void pacto_lista_junta(Texto *o, const Texto *a, const Texto *b, uint64_t tam) {
+    Texto l = { 0, 0, 0 };
+    uint64_t n = a->len + b->len, k = ocupan(n, tam);
+    if (n) { l.ptr = pacto_reserva(k ? k : 1); l.cap = n; }
+    pacto_lista_anade(&l, a, tam);
+    pacto_lista_anade(&l, b, tam);
+    *o = l;
+}
 
 /* ---- textos ---- */
 
@@ -163,6 +196,7 @@ static void empuja_en(Texto *l, Texto t) { if (l->len == l->cap) pacto_lista_cre
 void pacto_texto_lit(Texto *o, const uint8_t *p, uint64_t n) { *o = vista(p, n); }
 void pacto_texto_copia(Texto *o, const Texto *t) { *o = copia(t->ptr, t->len); }
 void pacto_texto_libera(const Texto *t) { if (t->cap) pacto_libera(t->ptr); }
+void pacto_texto_con_sitio(Texto *o, uint64_t n) { Texto t = { 0, 0, 0 }; if (n) { t.ptr = pacto_reserva(n); t.cap = n; } *o = t; }
 void pacto_texto_concat(Texto *o, const Texto *a, const Texto *b) {
     Texto t = { 0, 0, 0 };
     uint64_t n = a->len + b->len;
@@ -191,16 +225,124 @@ void pacto_texto_empuja_t(Texto *t, const Texto *s) { pacto_texto_empuja(t, s->p
 static char *entero(char *b, int64_t v, int32_t sin_signo) { return en128(b, sin_signo || v >= 0 ? 0 : ~(uint64_t)0, (uint64_t)v, !sin_signo); }
 void pacto_texto_empuja_entero(Texto *t, int64_t v, int32_t s) { char b[48], *p = entero(b, v, s); pacto_texto_empuja(t, (uint8_t *)p, strlen(p)); }
 
+/* ---- los decimales ---- */
+
+/* Leerlos y escribirlos se hace aquí, con la cuenta exacta: el strtod y el printf de MorphOS se equivocan en las últimas cifras y no
+   conocen los muy pequeños. Un número grande son sus trozos de 32 bits, el de menos valor primero. Caben de sobra: lo mayor es
+   10^1101, unos 3660 bits, y se corre hasta 33 más. */
+typedef struct { int n; uint32_t p[128]; } Grande;
+static void por(Grande *g, uint32_t v, uint32_t mas) {
+    uint64_t c = mas;
+    int i;
+    for (i = 0; i < g->n; i++) { c += (uint64_t)g->p[i] * v; g->p[i] = (uint32_t)c; c >>= 32; }
+    if (c) g->p[g->n++] = (uint32_t)c;
+}
+static void por_diez(Grande *g, int veces) { for (; veces >= 9; veces -= 9) por(g, 1000000000, 0); while (veces-- > 0) por(g, 10, 0); }
+static void corre(Grande *g, int bits) {
+    int k = bits / 32, i;
+    if (!g->n) return;
+    for (i = g->n - 1; k && i >= 0; i--) g->p[i + k] = g->p[i];
+    for (i = 0; i < k; i++) g->p[i] = 0;
+    g->n += k;
+    if (bits % 32) por(g, (uint32_t)1 << bits % 32, 0);
+}
+static int bits_de(const Grande *g) { int b = 0; uint32_t v; if (!g->n) return 0; for (v = g->p[g->n - 1]; v; v >>= 1) b++; return 32 * (g->n - 1) + b; }
+static int compara(const Grande *a, const Grande *b) {
+    int i;
+    if (a->n != b->n) return a->n < b->n ? -1 : 1;
+    for (i = a->n - 1; i >= 0; i--) if (a->p[i] != b->p[i]) return a->p[i] < b->p[i] ? -1 : 1;
+    return 0;
+}
+static void resta(Grande *a, const Grande *b) {                         /* (a >= b) */
+    int64_t c = 0;
+    int i;
+    for (i = 0; i < a->n; i++) { c += (int64_t)a->p[i] - (i < b->n ? b->p[i] : 0); a->p[i] = (uint32_t)c; c >>= 32; }
+    while (a->n && !a->p[a->n - 1]) a->n--;
+}
+static double con_bits(uint64_t u) { double x; memcpy(&x, &u, 8); return x; }
+
+/* El F64 más cercano a un número escrito con signo, cifras, punto y exponente; si hay dos, el par. De la cifra 770 en adelante solo
+   cuenta si queda algo. */
+static double lee_decimal(const char *s) {
+    Grande a, b;
+    uint64_t m = 0, signo = 0;
+    int64_t e = 0, x = 0;
+    int n = 0, punto = 0, sobra = 0, menos, k, p, i;
+    a.n = 0; b.n = 1; b.p[0] = 1;
+    if (*s == '-' || *s == '+') signo = (uint64_t)(*s++ == '-') << 63;
+    for (; *s == '.' || (*s >= '0' && *s <= '9'); s++) {
+        if (*s == '.') { punto = 1; continue; }
+        if (n < 770) { if (n || *s != '0') { por(&a, 10, (uint32_t)(*s - '0')); n++; } e -= punto; }
+        else { sobra |= *s != '0'; e += !punto; }
+    }
+    if (*s == 'e') {
+        menos = *++s == '-';
+        if (*s == '-' || *s == '+') s++;
+        for (; *s >= '0' && *s <= '9'; s++) if (x < 100000000000LL) x = x * 10 + (*s - '0');
+        e += menos ? -x : x;
+    }
+    if (sobra) { por(&a, 10, 1); n++; e--; }
+    if (!n || n + e < -330) return con_bits(signo);
+    if (n + e > 310) return con_bits(signo | (uint64_t)0x7ff << 52);
+    if (e > 0) por_diez(&a, (int)e); else por_diez(&b, (int)-e);
+    /* a / b = r * 2^k, con r de 1 a 2 */
+    k = bits_de(&a) - bits_de(&b);
+    if (k > 0) corre(&b, k); else corre(&a, -k);
+    if (compara(&a, &b) < 0) { por(&a, 2, 0); k--; }
+    p = k < -1022 ? k + 1075 : 53;                                     /* (los más pequeños tienen menos cifras) */
+    if (p < 0) return con_bits(signo);
+    for (i = 0; i < p; i++) { m *= 2; if (compara(&a, &b) >= 0) { resta(&a, &b); m++; } por(&a, 2, 0); }
+    i = compara(&a, &b);
+    if (i > 0 || (!i && m & 1)) m++;
+    if (k >= -1022) m += (uint64_t)(k + 1022) << 52;                   /* (si al redondear pasa de 2^53, sube solo el exponente) */
+    if (m > (uint64_t)0x7ff << 52) m = (uint64_t)0x7ff << 52;
+    return con_bits(signo | m);
+}
+
+/* Las 18 primeras cifras de `x`, que no es cero, en `c`; da el exponente de la primera. `sobra`: si detrás queda algo. */
+static int cifras_de(double x, char *c, int *sobra) {
+    Grande a, b;
+    uint64_t u;
+    int e, k = 0, i;
+    memcpy(&u, &x, 8);
+    e = (int)(u >> 52 & 0x7ff);
+    u &= ((uint64_t)1 << 52) - 1;
+    if (e) u |= (uint64_t)1 << 52; else e = 1;
+    a.p[0] = (uint32_t)u; a.p[1] = (uint32_t)(u >> 32); a.n = a.p[1] ? 2 : 1;
+    b.n = 1; b.p[0] = 1;
+    if (e > 1075) corre(&a, e - 1075); else corre(&b, 1075 - e);
+    while (compara(&a, &b) < 0) { por(&a, 10, 0); k--; }
+    for (;;) { Grande d = b; por(&d, 10, 0); if (compara(&a, &d) < 0) break; b = d; k++; }
+    for (i = 0; i < 18; i++) { c[i] = '0'; while (compara(&a, &b) >= 0) { resta(&a, &b); c[i]++; } por(&a, 10, 0); }
+    *sobra = a.n > 0;
+    return k;
+}
+
 /* Un decimal como lo escribe Rust: con las cifras justas para volver a leerlo igual, y siempre con su punto. */
 static void decimal(char *o, double x, int32_t bits) {
-    char b[64], cif[32];
-    int n, e, i, neg, k = 0;
+    char b[64], cif[32], todas[20];
+    int n, e = 0, i, neg, k = 0, sobra = 0, de = 0;
+    uint64_t u;
     if (x != x) { strcpy(o, "NaN"); return; }
     if (x - x != 0) { strcpy(o, x < 0 ? "-inf" : "inf"); return; }
-    for (n = 0; n < 17; n++) { snprintf(b, sizeof b, "%.*e", n, x); if (bits == 32 ? (float)strtod(b, 0) == (float)x : strtod(b, 0) == x) break; }
-    neg = b[0] == '-';
-    for (i = neg, n = 0; b[i] && b[i] != 'e'; i++) if (isdigit((unsigned char)b[i])) cif[n++] = b[i];
-    e = atoi(b + i + 1);
+    memcpy(&u, &x, 8);
+    neg = (int)(u >> 63);
+    if (x != 0) de = cifras_de(x, todas, &sobra); else memset(todas, '0', sizeof todas);
+    for (n = 1; n <= 17; n++) {
+        double y;
+        int sube;
+        /* Se redondea a `n` cifras; justo a la mitad, a la par. */
+        for (i = n + 1; i < 18 && todas[i] == '0'; i++) {}
+        sube = todas[n] > '5' || (todas[n] == '5' && (i < 18 || sobra || (todas[n - 1] & 1)));
+        memcpy(cif, todas, (size_t)n);
+        e = de;
+        for (i = n - 1; sube && i >= 0; i--) if (cif[i] == '9') cif[i] = '0'; else { cif[i]++; sube = 0; }
+        if (sube) { cif[0] = '1'; e++; }                               /* (999 pasa a 100, y uno más de exponente) */
+        sprintf(b, "%s%.*se%d", neg ? "-" : "", n, cif, e - n + 1);
+        y = lee_decimal(b);
+        if (bits == 32 ? (float)y == (float)x : y == x) break;
+    }
+    if (n > 17) n = 17;
     while (n > 1 && cif[n - 1] == '0') n--;
     if (neg) o[k++] = '-';
     if (x != 0 && (e < -5 || e >= 16)) {
@@ -237,6 +379,18 @@ static const uint8_t *busca(const uint8_t *p, uint64_t n, const Texto *s) {
 }
 int32_t pacto_texto_contains(const Texto *t, const Texto *s) { return !s->len || busca(t->ptr, t->len, s) != 0; }
 int32_t pacto_texto_starts_with(const Texto *t, const Texto *s) { return !s->len || (t->len >= s->len && !memcmp(t->ptr, s->ptr, (size_t)s->len)); }
+int32_t pacto_texto_ends_with(const Texto *t, const Texto *s) { return !s->len || (t->len >= s->len && !memcmp(t->ptr + (t->len - s->len), s->ptr, (size_t)s->len)); }
+void pacto_texto_join(Texto *o, const Texto *l, const Texto *sep) {
+    const Texto *t = (const Texto *)l->ptr;
+    Texto j = { 0, 0, 0 };
+    uint64_t i, n = l->len ? sep->len * (l->len - 1) : 0;
+    for (i = 0; i < l->len; i++) n += t[i].len;
+    if (n) {
+        j.ptr = pacto_reserva(n); j.cap = n;
+        for (i = 0; i < l->len; i++) { if (i) pacto_texto_empuja(&j, sep->ptr, sep->len); pacto_texto_empuja(&j, t[i].ptr, t[i].len); }
+    }
+    *o = j;
+}
 
 /* Cuántos bytes ocupa el espacio que empieza en p, o 0: los de ASCII y los de Unicode. */
 static int espacio(const uint8_t *p, uint64_t n) {
@@ -259,7 +413,16 @@ static Texto recorta(const Texto *t) {
     return vista(p, n);
 }
 void pacto_texto_trim(Texto *o, const Texto *t) { *o = recorta(t); }
-/* A mayúsculas: las letras de ASCII y las latinas de U+00E0 a U+00FE. Las demás se quedan como están. */
+/* A minúsculas y a mayúsculas: las letras de ASCII y las latinas de U+00C0 a U+00FE. Las demás se quedan como están. */
+void pacto_texto_lower(Texto *o, const Texto *t) {
+    uint64_t i;
+    *o = copia(t->ptr, t->len);
+    for (i = 0; i < o->len; i++) {
+        uint8_t *c = o->ptr + i;
+        if (*c >= 'A' && *c <= 'Z') *c += 32;
+        else if (*c == 0xC3 && i + 1 < o->len) { c++; i++; if (*c >= 0x80 && *c <= 0x9E && *c != 0x97) *c += 32; }
+    }
+}
 void pacto_texto_upper(Texto *o, const Texto *t) {
     uint64_t i;
     *o = copia(t->ptr, t->len);
@@ -312,6 +475,39 @@ int32_t pacto_texto_entero(const Texto *t, int64_t *o, uint32_t bits, int32_t si
     *o = neg ? (int64_t)(~v + 1) : (int64_t)v;
     return 1;
 }
+/* Las cifras que hay desde `k`, sin sus `_`, que solo valen entre dos: se añaden a `b`. Da si hay alguna. */
+static int cifras(const Texto *t, uint64_t *k, char *b, size_t *n) {
+    uint64_t de = *k;
+    const uint8_t *p = t->ptr;
+#define CIFRA(i) ((i) < t->len && p[i] >= '0' && p[i] <= '9')
+    while (CIFRA(*k) || (*k > de && *k < t->len && p[*k] == '_' && CIFRA(*k - 1) && CIFRA(*k + 1))) { if (p[*k] != '_') b[(*n)++] = (char)p[*k]; ++*k; }
+#undef CIFRA
+    return *k > de;
+}
+int32_t pacto_texto_parse_float(const Texto *t, double *o) {
+    Texto s = recorta(t);
+    uint64_t k = 0;
+    size_t n = 0;
+    int hay;
+    double x;
+    char *b;
+    if (!s.len) return 0;
+    if (s.len > 0x7ffffff0 || !(b = malloc((size_t)s.len + 1))) sin_memoria();
+    if (*s.ptr == '-' || *s.ptr == '+') b[n++] = (char)s.ptr[k++];
+    hay = cifras(&s, &k, b, &n);
+    if (k < s.len && s.ptr[k] == '.') { b[n++] = '.'; k++; hay |= cifras(&s, &k, b, &n); }
+    if (hay && k < s.len && (s.ptr[k] == 'e' || s.ptr[k] == 'E')) {
+        b[n++] = 'e'; k++;
+        if (k < s.len && (s.ptr[k] == '-' || s.ptr[k] == '+')) b[n++] = (char)s.ptr[k++];
+        hay = cifras(&s, &k, b, &n);
+    }
+    b[n] = 0;
+    x = hay && k == s.len ? lee_decimal(b) : 0;
+    free(b);
+    if (!hay || k != s.len || x - x != 0) return 0;                    /* (uno tan grande que no cabe, tampoco) */
+    *o = x;
+    return 1;
+}
 void pacto_texto_bytes(const Texto *t, Texto *o) { *o = copia(t->ptr, t->len); }
 /* Hasta dónde es UTF-8: `n` si lo es entero. En `mide`, cuántos bytes sobran ahí, o 0 si es que falta el final. */
 static uint64_t hasta(const uint8_t *p, uint64_t n, int *mide) {
@@ -338,6 +534,14 @@ int32_t pacto_bytes_utf8(const Texto *l, Texto *o) {
     int m;
     if (hasta(l->ptr, l->len, &m) != l->len) return 0;
     *o = copia(l->ptr, l->len);
+    return 1;
+}
+/* Lo mismo con lo que ya no se usa más: su memoria pasa al otro. Si no es suya, se copia. */
+void pacto_texto_bytes_suyos(Texto *t, Texto *o) { if (!t->cap) *o = copia(t->ptr, t->len); else { *o = *t; *t = vista(0, 0); } }
+int32_t pacto_bytes_utf8_suyos(Texto *l, Texto *o) {
+    int m;
+    if (hasta(l->ptr, l->len, &m) != l->len) return 0;
+    pacto_texto_bytes_suyos(l, o);
     return 1;
 }
 
@@ -591,12 +795,37 @@ static void __attribute__((destructor, used)) fin(void) { __asm__ volatile ("");
 
 static char **opciones;
 static int cuantas;
+static const char *negada[32];
+static int negadas;
+
+/* La pila ya se pide arriba, y aquí nadie la agranda: por eso las llamadas anidadas siguen en 2000. */
+int32_t pacto_en_su_pila(int32_t (*principal)(int32_t, char **), int32_t argc, char **argv) { return principal(argc, argv); }
+
 int32_t pacto_arranque(int32_t argc, char **argv, const uint8_t *fuente, uint64_t fl, const uint8_t *archivo, uint64_t al) {
+    const char *raiz = 0;
+    int i = 1;
     pacto_fichero(0, archivo, al, fuente, fl);
-    opciones = argv + 1;
-    cuantas = argc > 1 ? argc - 1 : 0;
+    /* `--root CARPETA`, `--deny LLAVE` y `--allow LLAVE`, solo delante; lo que siga a `--` ya es del programa. */
+    for (; i < argc; i += 2) {
+        if (!strcmp(argv[i], "--")) { i++; break; }
+        if (!strcmp(argv[i], "--root")) raiz = i + 1 < argc ? argv[i + 1] : "";
+        else if (!strcmp(argv[i], "--deny")) {
+            if (negadas == 32) { fputs("sobran --deny\n", stderr); exit(2); }     /* (callarlo dejaría pasar una llave) */
+            if (i + 1 < argc) negada[negadas++] = argv[i + 1];
+        }
+        else if (strcmp(argv[i], "--allow")) break;
+    }
+    if (i > argc) i = argc;
+    if (raiz && chdir(raiz)) { fprintf(stderr, "no puedo abrir la carpeta %s\n", raiz); exit(2); }
+    opciones = argv + i;
+    cuantas = argc > i ? argc - i : 0;
     return 0;
 }
 void pacto_opciones(Texto *o) { Texto l = { 0, 0, 0 }; int i; for (i = 0; i < cuantas; i++) empuja_en(&l, copia(opciones[i], strlen(opciones[i]))); *o = l; }
 void pacto_sin_opciones(void) { if (cuantas) { fprintf(stderr, "este programa no recibe opciones, y sobra '%s'\n", opciones[0]); exit(2); } }
-int32_t pacto_negada(const uint8_t *k, uint64_t kl) { return (kl == 3 && !memcmp(k, "Run", 3)) || (kl == 6 && !memcmp(k, "Listen", 6)); }
+/* Lanzar programas y abrir puertas, nunca: aquí no se sabe. */
+int32_t pacto_negada(const uint8_t *k, uint64_t kl) {
+    int i;
+    for (i = 0; i < negadas; i++) if (strlen(negada[i]) == kl && !memcmp(k, negada[i], (size_t)kl)) return 1;
+    return (kl == 3 && !memcmp(k, "Run", 3)) || (kl == 6 && !memcmp(k, "Listen", 6));
+}
